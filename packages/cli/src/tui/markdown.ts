@@ -12,6 +12,7 @@ import type { HighlightResult } from './highlight-core.ts'
 import type { LanguageFn } from './highlight-language.ts'
 import { Renderer, marked, type Tokens } from 'marked'
 import chalk from 'chalk'
+import { displayWidth } from './text-width.ts'
 import { DARK, 染色, type Theme, type ThemeSlots } from './theme.ts'
 import hljs from 'highlight.js/lib/core'
 import javascript from 'highlight.js/lib/languages/javascript'
@@ -190,13 +191,24 @@ class AnsiRenderer extends Renderer<string> {
     return `\n${this.parser.parseInline(tokens)}\n`
   }
 
+  /**
+   * 表格：cell 间用 `│` 连接，**列宽按本表各列的最大显示宽补齐**（刀23）。
+   *
+   * 原先这里写着「不做列宽对齐（终端宽窄不一，先保可读）」——那个理由**不成立**：对齐是**块内**的
+   * 事（只看这张表自己的各行），与终端多宽无关。实帧里不对齐的样子是竖线随内容长短左右跳，
+   * 一张三列表读起来像三行散句。宽度记账走 `displayWidth`（CJK 两列、ANSI 不着色不算宽），
+   * 所以带中文/行内代码的表格也齐。
+   */
   override table(token: Tokens.Table): string {
-    // 简化：cell 间用 │ 连接，不做列宽对齐（终端宽窄不一，先保可读）。
     const 线 = this.染('次要')
-    const row = (cells: Tokens.TableCell[]): string =>
-      cells.map((c) => this.parser.parseInline(c.tokens)).join(线(' │ '))
-    const header = chalk.bold(row(token.header))
-    const rows = token.rows.map(row)
+    const 全部 = [token.header, ...token.rows].map((r) => r.map((c) => this.parser.parseInline(c.tokens)))
+    const 列宽 = token.header.map((_, i) => Math.max(0, ...全部.map((r) => displayWidth(r[i] ?? ''))))
+    // 末列不补（补出来的只有行尾空格，看不见却要多字节）；其余列补到本列最大宽
+    const 排 = (cells: string[]): string =>
+      cells.map((c, i) => (i === cells.length - 1 ? c : c + ' '.repeat(Math.max(0, (列宽[i] ?? 0) - displayWidth(c)))))
+        .join(线(' │ '))
+    const header = chalk.bold(排(全部[0] ?? []))
+    const rows = 全部.slice(1).map(排)
     return `\n${header}\n${rows.join('\n')}\n`
   }
 

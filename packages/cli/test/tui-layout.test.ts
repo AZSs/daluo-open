@@ -8,8 +8,9 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  contentWidth, divider, GLYPH, GUTTER, headerLine, mark, PAGE_MARGIN, shortenPath,
+  bodyHeight, CHROME_ROWS, contentWidth, divider, GLYPH, GUTTER, headerLine, mark, PAGE_MARGIN, shortenPath,
 } from '../src/tui/layout.ts'
+import { bodyRows } from '../src/tui/chrome.ts'
 import { displayWidth } from '../src/tui/text-width.ts'
 import {
   applyReasoningDelta, applyStreamDelta, bodyLines, emptyTui, finishAssistant, pushSystem, pushToolCall,
@@ -22,6 +23,23 @@ describe('版式常量（layout）', () => {
     expect(contentWidth(undefined)).toBe(80 - 2 * PAGE_MARGIN)
     // 极窄终端不返回 0 或负数（负宽会让 ink 把整行折成一个字一列）
     expect(contentWidth(2)).toBeGreaterThanOrEqual(1)
+  })
+
+  /**
+   * ★ **钉底**（刀23）的算式不变量：`表头 + 分隔线 + 消息区 + 输入区 + 状态栏 ≡ 终端行数`。
+   *
+   * 为什么这条要在单测里钉着：ink 只给根节点设宽度、**不设高度**，根盒是「内容高度」——
+   * 消息区一旦用 `flexGrow` 而内容为空，它拿到的是 0 行，整块塌到顶部贴在表头下面（实帧量到）。
+   * 算式钉住以后，输入区与状态栏的位置就与内容多少无关了：恒在最后两行。
+   */
+  it('★ bodyHeight：三块的行数加起来 = 终端行数（输入区与状态栏恒在最后两行）', () => {
+    const 补 = (termRows: number, extraRows: number): number => CHROME_ROWS + extraRows + bodyHeight(termRows, extraRows)
+    expect(补(34, 1), '多行输入区（1 行）').toBe(34)
+    expect(补(40, 6), '输入区 6 行').toBe(40)
+    expect(补(24, 2), '模态层开着时输入区让位（extraRows 只剩补全列表那点）').toBe(24)
+    // 终端极矮：宁可挤掉 chrome 也不给 0 行（0 行消息区 = 看不见正文），故有下限 3
+    expect(bodyHeight(6, 1)).toBe(3)
+    expect(bodyHeight(0, 0)).toBe(3)
   })
 
   it('分隔线按显示列数给够；宽 0 ⇒ 空串（不画一条负长度的线）', () => {
@@ -105,6 +123,29 @@ describe('消息区栅格（screen，刀18）', () => {
   it('headless 的输入行也用同一个标记（`/` 与用户行长得一样）', () => {
     const m = { ...emptyTui('daluo TUI'), input: '在打的草稿' }
     expect(renderLines(m).join('\n')).toContain(`${mark(GLYPH.user)}在打的草稿`)
+  })
+
+  /**
+   * ★ 刀23 的**钉底**：消息区恒占 `height` 行（内容不足补空行）。
+   *
+   * 为什么这条是整套版式的**支点**：ink 的根盒是内容高度（`calculateLayout` 只 `setWidth`），
+   * 三块的落点只能由内容行数决定 ⇒ 只要消息区行数会随对话多少变，「输入区与状态栏钉在最后两行」
+   * 就是句空话（实帧：空会话时整块塌在顶部）。这里把「行数恒定」钉死，位置那条在真 pty 里判（e2e 刀23）。
+   */
+  it('★ 钉底：消息区恒占 `height` 行——空会话补空行，行数不随对话长短变', () => {
+    const 高 = 20
+    for (const m of [emptyTui(), 全会话()]) {
+      const 行 = bodyRows({ helpOpen: false, help: { lines: [] }, model: m, height: 高 })
+      expect(行.length, '内容多少都一样：正好 height 行').toBe(高)
+    }
+    // 空会话：整块都是补出来的空行（屏上是空白，但**位置**占住了）
+    const 空 = bodyRows({ helpOpen: false, help: { lines: [] }, model: emptyTui(), height: 高 })
+    expect(空.filter((l) => l === '').length, '空会话全是补的行').toBe(高)
+    // 帮助面板那一路也补（面板与消息区共用这块地方，行数不一致会让输入区上下跳）
+    expect(bodyRows({ helpOpen: true, help: { lines: ['甲', '乙'] }, model: emptyTui(), height: 高 }).length).toBe(高)
+    // 已经够长：原样返回，不截断（截断是 ink 的折行与 `overflowY` 的事，不在这里做第二份）
+    const 长 = bodyRows({ helpOpen: false, help: { lines: [] }, model: emptyTui(), height: 2 })
+    expect(长.length, '高度比内容还小 ⇒ 至少不能把内容吃掉').toBeGreaterThanOrEqual(2)
   })
 })
 
