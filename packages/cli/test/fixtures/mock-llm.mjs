@@ -19,12 +19,17 @@
  * 记录（`MOCK_LLM_RECORD=<文件>`）：把这些请求的 body 逐行追加进去（JSONL）。
  * **所有 mode 通用**，不设就完全不影响行为。TUI 那条端到端判据靠它把「用户到底提交了什么」
  * 从 mock 侧拿成事实——而不是去相信屏幕上重绘出来的那几帧 ANSI。
+ *
+ * `MOCK_LLM_MODELS=a,b,c`（刀16 `/model` 面板）：`GET /models` 回一份 OpenAI 形状的清单。
+ * **不设就 404**——这正是「提供方没有 /models」的真实情形（spec/session-model.md 决策 2：
+ * 探不到不是错误，但面板要把原因写出来），所以失败路径不必另造一个 mode。
  */
 import { appendFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 
 const mode = process.argv[2] ?? 'text'
 const recordFile = process.env.MOCK_LLM_RECORD
+const models = (process.env.MOCK_LLM_MODELS ?? '').split(',').map((s) => s.trim()).filter(Boolean)
 /** 记录请求 body（可选）：TUI 端到端判据靠它拿「用户提交的原文」，见文件头。 */
 function record(body) {
   if (!recordFile) return
@@ -36,6 +41,17 @@ const server = createServer((req, res) => {
   let body = ''
   req.on('data', (c) => { body += c })
   req.on('end', () => {
+    // `GET /models`（刀16）：**先于 record**——它没有 body，记进去只是一行空 JSON。
+    if ((req.url ?? '').replace(/\?.*$/u, '').endsWith('/models')) {
+      if (models.length === 0) {
+        res.writeHead(404, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ error: { message: 'no /models on this provider' } }))
+        return
+      }
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ data: models.map((id) => ({ id })) }))
+      return
+    }
     record(body)
     let message = { role: 'assistant', content: '干完了。' }
     let finish = 'stop'

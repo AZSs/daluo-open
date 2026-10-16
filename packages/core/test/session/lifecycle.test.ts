@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { EventLog } from '../../src/session/event-log.ts'
 import { foldSession } from '../../src/session/fold.ts'
-import { forkSession, renameSession, setArchived } from '../../src/session/lifecycle.ts'
+import { ensureSession, forkSession, renameSession, setArchived, setSessionModel } from '../../src/session/lifecycle.ts'
 import type { SessionEvent } from '../../src/session/event/schema.ts'
 
 /**
@@ -119,6 +119,71 @@ describe('renameSession', () => {
     const dir = await tempDir()
     const log = await EventLog.create(join(dir, 'empty.jsonl'))
     await expect(renameSession(log, '名')).rejects.toThrow(/sessionId/)
+  })
+})
+
+describe('setSessionModel（spec/session-model.md 决策 1；TUI `/model` 的写入点）', () => {
+  it('★ append session/model-changed；restore 重放后 `state.model` 是那个模型', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 's.jsonl')
+    const log = await seedSource(dir, 's.jsonl', 's1')
+    await setSessionModel(log, 'strong-1')
+
+    const again = await EventLog.restore(file)
+    expect(again.state.model).toBe('strong-1')
+    expect(again.snapshot().at(-1)!.type).toBe('session/model-changed')
+    // **不是消息**：改的是会话设置，不该在对话里多出一条（fold 的元数据约定）
+    expect(again.state.messages).toHaveLength(log.state.messages.length)
+  })
+
+  it('再切一次取最新值（一条条追加，不是覆盖写）', async () => {
+    const dir = await tempDir()
+    const log = await seedSource(dir, 's.jsonl', 's1')
+    await setSessionModel(log, 'cheap-1')
+    await setSessionModel(log, 'strong-1')
+    expect(log.state.model).toBe('strong-1')
+    expect(log.snapshot().filter((e) => e.type === 'session/model-changed')).toHaveLength(2)
+  })
+
+  it('空模型名 / 纯空白 → throw（写下去会让派生的模型成空串，那是脏数据）', async () => {
+    const dir = await tempDir()
+    const log = await seedSource(dir)
+    await expect(setSessionModel(log, '')).rejects.toThrow(/model/)
+    await expect(setSessionModel(log, '   ')).rejects.toThrow(/model/)
+  })
+})
+
+describe('ensureSession（空日志先落 created——`/model` 在没说过话时也写得下事件）', () => {
+  it('★ 空日志：落一条 seq 1 的 session/created，返回传进来的 sessionId', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'empty.jsonl')
+    const log = await EventLog.create(file)
+    expect(await ensureSession(log, 'T-1')).toBe('T-1')
+
+    const again = await EventLog.restore(file)
+    expect(again.state.sessionId).toBe('T-1')
+    expect(again.snapshot()).toHaveLength(1)
+    expect(again.snapshot()[0]).toMatchObject({ seq: 1, type: 'session/created', sessionId: 'T-1' })
+  })
+
+  it('★ 已有会话：一个事件都不写，且返回**历史的** sessionId（不许被入参改掉——那是串 session）', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 's.jsonl')
+    const log = await seedSource(dir, 's.jsonl', 's-src')
+    const 事件数 = log.snapshot().length
+    expect(await ensureSession(log, 'T-别覆盖我')).toBe('s-src')
+    expect(log.snapshot()).toHaveLength(事件数)
+  })
+
+  it('幂等：连调两次只落一条 created（`/model` 与 runner 各调一次也不会重复）', async () => {
+    const dir = await tempDir()
+    const log = await EventLog.create(join(dir, 'empty.jsonl'))
+    await ensureSession(log, 'T-1')
+    await ensureSession(log, 'T-1')
+    expect(log.snapshot().filter((e) => e.type === 'session/created')).toHaveLength(1)
+    // 落完 created 就能写 model-changed（这是本助手存在的**全部理由**）
+    await setSessionModel(log, 'strong-1')
+    expect(log.state.model).toBe('strong-1')
   })
 })
 

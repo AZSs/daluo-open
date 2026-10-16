@@ -1,8 +1,10 @@
 /**
  * ink TUI App：header + 可滚动消息流（spec/tui.md 刀1）+ 流式 assistant 尾 + **多行输入区**（刀8）
- * + **`/` 命令与过滤补全**（刀9）+ 状态栏（刀4）+ **`?` 帮助面板**（刀11）+ **`Ctrl+R` 反向历史搜索**（刀12）。
+ * + **`/` 命令与过滤补全**（刀9）+ 状态栏（刀4）+ **`?` 帮助面板**（刀11）+ **`Ctrl+R` 反向历史搜索**（刀12）
+ * + **模态层：模型选择器与 `/status` 只读面板**（刀16）。
  * 数据模型复用 tui/screen.ts（纯函数，可测）；输入区状态机复用 tui/editor.ts；命令与键位表复用
- * tui/commands.ts；面板开窗复用 tui/panel.ts；历史搜索复用 tui/history-search.ts。
+ * tui/commands.ts；面板开窗复用 tui/panel.ts；历史搜索复用 tui/history-search.ts；
+ * **模态层状态机复用 tui/dialog.ts**（过滤/光标/开窗/hint 都在那儿，这里是接线与着色）。
  * 流式经 runner.onModelDelta → applyStreamDelta 逐 delta 进模型；delta 按 33ms 节流合并 flush（刀6）。
  * 用官方 ink（react-reconciler）+ ink 7 的 alternate screen（刀7），不手写 raw 键解析/渲染；交互壳可依赖，核心仍自研。
  *
@@ -11,10 +13,11 @@
  * 输入非空 → 编辑（删到行首 / 前向删除）；输入为空 → 回落到半页滚动（借 `kimi-code`
  * `custom-editor.ts:477-494` 的「只在真有可操作对象时才吞键」不变量）。补全列表打开时，
  * `↑↓`/`Tab`/`Esc` 同理先归列表（有可操作对象）。帮助面板打开时同理归面板（见 `useInput` ⓪）；
- * 历史搜索打开时同理归搜索（见 `useInput` ①）。
+ * **模态层打开时归模态层**（见 `useInput` ⓪′，它压在帮助面板之前）；历史搜索打开时同理归搜索。
  *
  * **Enter 在搜索里是「采纳」不是「提交」**（刀12）：从历史里翻出一句话按 Enter 就把它发出去，
  * 等于按一下键花一次钱、还可能答非所问。填进输入区、再按一次 Enter 才发——多按一次，换掉一整类误触。
+ * **Enter 在模态层里是「采纳这一项」**（刀16）：同一个道理，面板挡着屏时按 Enter 不该是「把面板当输入发出去」。
  */
 import { createElement as h, useEffect, useRef, useState } from 'react'
 import { Box, Text, useInput, usePaste, useStdout } from 'ink'
@@ -36,6 +39,11 @@ import {
   type SearchState,
 } from './history-search.ts'
 import { applyMention, mentionAt, rankPaths } from './files.ts'
+import {
+  DIALOG_ROWS, dialogBackspace, dialogCurrent, dialogHint, dialogMove, dialogRows, dialogType, openDialog,
+  type DialogItem, type DialogState,
+} from './dialog.ts'
+import type { ModelChoices } from './models.ts'
 import { statusLine } from './status-bar.ts'
 import type { FileIndex } from './file-index.ts'
 import type { GitFacts, ModelDelta } from '@daluo/core'
@@ -63,6 +71,10 @@ export interface RunResult {
   cost?: { total: number; currency: string }
 }
 
+/**
+ * `/model` 的候选由装配方合并后给进来（刀16）：合并规则（当前恒在 / 次序 / 探不到不是错误）
+ * 在 `tui/models.ts`——那里有判据，壳只负责画那张表。
+ */
 export interface TuiAppProps {
   header: string
   meta: TuiMeta
@@ -85,6 +97,17 @@ export interface TuiAppProps {
    * 分支显示一挂载就冻住的话，跑完一小时回头看的是**别的分支名**。
    */
   git: () => Promise<GitFacts>
+  /**
+   * 列可选模型（刀16 `/model` 面板的候选）：**合并规则在装配方**（当前 + 设置里声明的 + 探到的），
+   * 壳只负责画。探不到不是错误（spec/session-model.md 决策 2）——失败时把原因放进 `note` 如实显示，
+   * 而不是给一张空表让用户猜。
+   */
+  loadModels: () => Promise<ModelChoices>
+  /**
+   * 切本会话的模型（刀16）：写一条 `session/model-changed`，之后的请求都用新模型
+   * （spec/session-model.md 决策 1 + 决策 4）。**失败如实回报**——壳把原因打进消息区，不静默。
+   */
+  switchModel: (model: string) => Promise<{ ok: true } | { ok: false; error: string }>
   /**
    * 跑一轮（流式增量经 `onDelta`——正文与思维链同一条通道，`kind` 在载荷里，刀15；
    * 工具 call/result 结构化落行——spec/agent-complete.md G2 / tui.md 刀3）。
@@ -188,6 +211,18 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    * 开搜前的草稿、以及游标，于是「取消要还回什么」不用另存一个 ref，也不可能忘记更新。
    */
   const [search, setSearch] = useState<SearchState | null>(null)
+  /**
+   * 模态层（刀16）：`null` = 没开。同一个可空状态装**两种形态**（选择器 / 只读面板）——
+   * 它们的键位、开窗、状态栏让位完全一样，分两份状态只会让「面板行为」有两处实现（同刀11 的手法：
+   * 状态里带够信息，就不需要第二份状态）。
+   */
+  const [dialog, setDialog] = useState<DialogState | null>(null)
+  /**
+   * **本会话当前模型**（刀16）：初值来自装配方（`meta.model`），`/model` 采纳成功后更新它。
+   * 它是壳的一份**镜像**——真相在会话日志（`session/model-changed`）与装配方那份 `llm` 里；
+   * 壳只需要知道「状态栏与 `/status` 该显示哪个」，所以镜像就是够用的最小值（不重复存第二份事实）。
+   */
+  const [模型, set模型] = useState(props.meta.model)
   const pendingRef = useRef({ text: '', reasoning: '' }) // 未 flush 的流式 delta 累积（正文与思维链分开，节流同一拍）
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const busy = model.busy
@@ -213,7 +248,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
 
   /** 补全候选：命令源优先（`/` 开头），否则文件提及源。两源都无 ⇒ 列表不弹。 */
   const 候选 = ((): { items: MenuItem[]; more: number } => {
-    if (busy || search !== null || menuDismissedFor === 输入原文) return { items: [], more: 0 }
+    if (busy || search !== null || dialog !== null || menuDismissedFor === 输入原文) return { items: [], more: 0 }
     const cmds = filterCommands(输入原文)
     if (cmds.length > 0) {
       const all = cmds.map((c) => ({
@@ -249,8 +284,11 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       } · ↑ 更早 · ↓ 更近 · Enter 采纳 · Esc 取消`
 
   const win = editorWindow(editor)
-  const editorRows = win.rows.length
-  const menuRows = menuOpen ? items.length + (hasMore ? 1 : 0) : (索引中 || 搜索行 !== null ? 1 : 0)
+  // 模态层开着时输入区与补全列表**都不画**（模态就是「别的都不能动」）——于是它们占的行
+  // 全部让给面板（`height` 跟着变大，长候选列表才装得下）。
+  const 面板开 = dialog !== null
+  const editorRows = 面板开 ? 0 : win.rows.length
+  const menuRows = 面板开 ? 0 : menuOpen ? items.length + (hasMore ? 1 : 0) : (索引中 || 搜索行 !== null ? 1 : 0)
   // 消息区之外占的行数：header(1) + 空行(1) + 补全列表 + 输入区(editorRows) + 状态栏(1) + 余量(1)。
   const chromeRows = 4 + editorRows + menuRows
   const height = Math.max(3, termRows - chromeRows)
@@ -294,23 +332,44 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   // 于是粘贴里的 `\r`/`\n` 永不会被当成 Enter（刀8 不变量1）。
   // 不支持 bracketed paste 的终端不触发此通道，那段文本仍会以「一次多字符 input」落到 useInput 兜底。
   usePaste((text) => {
-    if (busy) return // 运行中不收输入（与 handleKey 的插入闸门一致）
+    if (busy || dialog !== null) return // 运行中不收输入（与 handleKey 的插入闸门一致）；模态层挡住输入区时同理
     // 搜索态下输入区躺的是**预览**（历史里的一条）：粘贴先落回草稿再插——粘贴是用户的文本，
     // 不能悄悄接在一条历史记录后面（那样「搜到的东西 + 粘的东西」会一起被发出去）。
     setEditor((e) => insertPaste(search === null ? e : search.draft, text))
     setSearch(null)
   })
 
-  /** `/status` 正文（刀9）：壳能诚实回答的那几项——不猜、不编。 */
-  const statusLines = (): string =>
-    [
-      `模型：${props.meta.model}`,
-      `计划档：${props.meta.plan}`,
-      `本会话 token：↑${tokens.prompt} ↓${tokens.completion}`,
-      `会话：${props.info.sessionId}`,
-      `日志：${props.info.logFile}`,
-      `工作区：${props.info.cwd}`,
-    ].join('\n')
+  /** `/status` 面板的条目（刀16）：壳能诚实回答的那几项——不猜、不编。 */
+  const statusItems = (): DialogItem[] => [
+    { label: '模型', describe: 模型, value: '' },
+    { label: '计划档', describe: props.meta.plan, value: '' },
+    { label: '本会话 token', describe: `↑${tokens.prompt} ↓${tokens.completion}`, value: '' },
+    { label: '会话', describe: props.info.sessionId, value: '' },
+    { label: '日志', describe: props.info.logFile, value: '' },
+    { label: '工作区', describe: props.info.cwd, value: '' },
+  ]
+
+  /** 打开模型选择器（刀16）：**先把面板打开**（带上「正在列模型…」），候选回来再填进去。 */
+  const 打开模型面板 = (): void => {
+    setDialog(openDialog('select', '选择模型', [], '正在列模型…'))
+    void props.loadModels().then((r) => {
+      const 项: DialogItem[] = r.models.map((m) => ({ label: m, describe: m === 模型 ? '当前' : '', value: m }))
+      // 期间用户已经 Esc 掉了 ⇒ **别把它重新弹回来**（这是「异步回来的东西」最容易犯的错）
+      setDialog((d) => (d === null || d.kind !== 'select' ? d : { ...d, all: 项, note: r.note }))
+    })
+  }
+
+  /** 采纳选择器里光标那项（刀16）：写日志 + 换之后的模型；失败如实进消息区。 */
+  const 采纳模型 = (state: DialogState): void => {
+    const 项 = dialogCurrent(state)
+    setDialog(null) // 先关（不管成不成，面板的活干完了）
+    if (项 === undefined) return
+    if (项.value === 模型) return // 选的就是当前那个：无事发生（不必为「同值」写一条日志）
+    void props.switchModel(项.value).then((r) => {
+      if (r.ok) set模型(项.value)
+      else setModel((m) => pushSystem(m, `切模型失败：${r.error}`))
+    })
+  }
 
   /**
    * 执行一条命令（刀9）：**只分派已登记的命令**（`commands.ts` 表里没有的都算未知）。
@@ -325,7 +384,10 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     switch (cmd.name) {
       case 'help': setModel((m) => pushSystem(m, helpLines().join('\n'))); return
       case 'clear': setModel((m) => clearMessages(m)); return
-      case 'status': setModel((m) => pushSystem(m, statusLines())); return
+      // `/status` 与 `/model` 都**开面板**（刀16），不往消息区打字：面板是临时读数（关掉不留痕），
+      // 消息区留给对话——而 `/help` 留在消息区是有意的（那是要往回翻的长文，与 ? 面板分工见上）。
+      case 'status': setDialog(openDialog('info', '会话状态', statusItems())); return
+      case 'model': 打开模型面板(); return
       case 'exit': props.onExit(); return
       default:
         // 表里登记了、这里没分派 = 改了命令表忘了改分派。**出声**而不是静默——
@@ -419,6 +481,30 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     const half = Math.max(1, Math.floor(height / 2))
     const scroll = (delta: number): void =>
       setModel((m) => scrollByLines(m, delta, bodyLines(m).length, height))
+
+    // ⓪′ 模态层（刀16）：**压在帮助面板之前**——它是模态的（占着屏、挡着输入区），
+    // 让键漏下去就会在**看不见的地方**改文本（同刀11 的那条理由，这里更强：模态层把输入区整个顶掉了）。
+    // 归面板的：`↑↓`/`PgUp`/`PgDn` 移光标、`select` 形态的打字过滤与 `Backspace`、`Enter` 采纳/关闭、`Esc` 关闭。
+    // 其余键（含 `info` 形态的打字——只读面板不过滤）：**先关面板再照常处理**，同刀11 的「不吞想做的事」。
+    // 一律走函数式更新（不读闭包里的 `dialog`）：同一次 flush 里来两个键会互相覆盖（刀11 踩过）。
+    if (dialog !== null) {
+      const 面板态 = dialog
+      const 改 = (f: (d: DialogState) => DialogState): void => setDialog((d) => (d === null ? d : f(d)))
+      if (key.upArrow) { 改((d) => dialogMove(d, -1)); return }
+      if (key.downArrow) { 改((d) => dialogMove(d, 1)); return }
+      if (key.pageUp) { 改((d) => dialogMove(d, -DIALOG_ROWS)); return }
+      if (key.pageDown) { 改((d) => dialogMove(d, DIALOG_ROWS)); return }
+      if (面板态.kind === 'select' && key.backspace) { 改(dialogBackspace); return }
+      if (key.escape) { setDialog(null); return }
+      if (key.return) {
+        if (面板态.kind === 'select') 采纳模型(面板态)
+        else setDialog(null) // 只读面板：Enter 就是关
+        return
+      }
+      // 整段收（不是「取一个字符」）：一个 data chunk 可能带多个字符（中文一次两三个字是常态）
+      if (面板态.kind === 'select' && !key.ctrl && !key.meta && input >= ' ') { 改((d) => dialogType(d, input)); return }
+      setDialog(null) // 落到这里：先关面板，再让这个键做它本来该做的事
+    }
 
     // ⓪ 帮助面板（刀11）：开着时 ↑↓/PgUp/PgDn 归面板；`Esc`/`?` 关；**其他键先关面板再照常处理**。
     // 最后那条是关键取舍：若让「其他键」在面板开着时照常生效，用户会在**看不见自己打了什么**的
@@ -562,12 +648,16 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   })
 
   // 消息区：帮助面板开着时**顶掉**它（同一块区域，`height` 不变）。面板默认吸顶——帮助从第一条读起。
-  const shown = helpOpen ? help.lines : visibleBodyLines(model, height)
-  const body = shown.map((line, i) => h(Text, { key: i, color: helpOpen ? undefined : lineColor(line) }, line))
+  // 模态层（刀16）同理顶掉它，且**连输入区一起顶掉**（模态就是「别的都不能动」）：光标行反显。
+  const 模态行 = dialog === null ? null : dialogRows(dialog, termCols)
+  const body = 模态行 !== null
+    ? 模态行.map((r, i) => h(Text, { key: `d${i}`, ...(r.selected ? { inverse: true } : { color: 'gray' }) }, r.text))
+    : (helpOpen ? help.lines : visibleBodyLines(model, height))
+      .map((line, i) => h(Text, { key: i, color: helpOpen ? undefined : lineColor(line) }, line))
 
   // 补全列表（刀9/刀10）：画在输入区上方；高亮行用 `▸` + 青色，说明文字灰色（同 `wave-agent` `CommandMenu`）。
   // 搜索态下这一行让给搜索提示（刀12）——列表此刻是关的（见上面 `候选` 的闸门），位置正好空出来。
-  const menu = menuOpen
+  const menu = 面板开 ? [] : menuOpen
     ? [
         ...items.map((it, i) => {
           const sel = i === menuCur
@@ -592,8 +682,8 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
             h(Text, { color: 'gray' }, ` ${搜索行}`),
           )]
 
-  // 输入区（刀8）：首行 `> `，续行空缩进；光标处反色（同类一致的「反色块」光标）。
-  const inputRows = win.rows.map((line, i) => {
+  // 输入区（刀8）：首行 `> `，续行空缩进；光标处反色（同类一致的「反色块」光标）。模态层开着时不画（见上）。
+  const inputRows = 面板开 ? [] : win.rows.map((line, i) => {
     const isCaretRow = win.start + i === editor.row
     const gutter = i === 0 ? '> ' : '  '
     if (!isCaretRow) return h(Text, { key: `e${i}` }, h(Text, { color: 'gray' }, gutter), line)
@@ -610,28 +700,30 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
 
   // 状态栏（刀4 / 刀14）：模型 / 忙闲 / 上下文水位 / plan 档 / 累计 token / 分支 / 上轮耗时 / 成本。
   // 分段与「装不下丢谁」的规则在 `status-bar.ts`（纯函数，有判据）；这里只喂素材 + 给宽度。
-  // 面板开着时这一行**让给面板**（面板的键也不一样，继续显示「空闲」会误导）。
-  const status = helpOpen
-    ? `${HELP_TITLE} · ↑↓ 逐行 · PgUp/PgDn 翻页 · Esc/? 关闭`
-      + (help.below > 0 ? ` · 下面还有 ${help.below} 行` : '')
-      + (help.above > 0 ? ` · 上面还有 ${help.above} 行` : '')
-    : statusLine(
-      {
-        model: props.meta.model,
-        plan: props.meta.plan,
-        busy,
-        interrupted,
-        // 水位的分母是**配置声明的窗口**（装配方给），分子是上一轮的 promptTokens（上面那个 state）
-        ...(lastPrompt !== undefined ? { context: { used: lastPrompt, window: props.meta.contextWindow } } : {}),
-        tokens,
-        ...(lastMs !== undefined ? { lastMs } : {}),
-        ...(git !== null && git.isRepo && git.branch !== undefined
-          ? { branch: { name: git.branch, changed: git.changed.length, detached: git.detached === true } }
-          : {}),
-        ...(cost !== undefined ? { cost } : {}),
-      },
-      termCols,
-    )
+  // 面板开着时这一行**让给面板**（面板的键也不一样，继续显示「空闲」会误导）——模态层优先（刀16）。
+  const status = dialog !== null
+    ? dialogHint(dialog)
+    : helpOpen
+      ? `${HELP_TITLE} · ↑↓ 逐行 · PgUp/PgDn 翻页 · Esc/? 关闭`
+        + (help.below > 0 ? ` · 下面还有 ${help.below} 行` : '')
+        + (help.above > 0 ? ` · 上面还有 ${help.above} 行` : '')
+      : statusLine(
+        {
+          model: 模型,
+          plan: props.meta.plan,
+          busy,
+          interrupted,
+          // 水位的分母是**配置声明的窗口**（装配方给），分子是上一轮的 promptTokens（上面那个 state）
+          ...(lastPrompt !== undefined ? { context: { used: lastPrompt, window: props.meta.contextWindow } } : {}),
+          tokens,
+          ...(lastMs !== undefined ? { lastMs } : {}),
+          ...(git !== null && git.isRepo && git.branch !== undefined
+            ? { branch: { name: git.branch, changed: git.changed.length, detached: git.detached === true } }
+            : {}),
+          ...(cost !== undefined ? { cost } : {}),
+        },
+        termCols,
+      )
 
   return h(
     Box,

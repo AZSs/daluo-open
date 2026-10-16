@@ -65,8 +65,8 @@ export interface TruthReadPath {
 }
 
 /**
- * 第一方包读真相的全部路径（**20 条 / 20 文件**，2026-10-14 第 64 批 +`G8-16`；2026-10-13 实测，探针见
- * `.scratch/g3-38-2026-10-10/probe-truth-readers.mjs`）。
+ * 第一方包读真相的全部路径（**21 条 / 21 文件**，2026-10-14 第 64 批 +`G8-16`；2026-10-13 实测，探针见
+ * `.scratch/g3-38-2026-10-10/probe-truth-readers.mjs`；2026-10-16 TUI 刀16 +`cli/src/tui/tui.ts`）。
  *
  * 排序：按 `file` 字典序（与检测器输出同序，便于目视对账）。
  */
@@ -119,6 +119,13 @@ export const TRUTH_READ_PATHS: readonly TruthReadPath[] = [
     policy: 'tolerate-last-line',
     notice: 'repairs-ledger',
     why: '`session rename/archive/fork` 读源会话：末行残行容忍 + 落修复账。',
+  },
+  {
+    file: 'packages/cli/src/tui/tui.ts',
+    entry: 'EventLog.restore',
+    policy: 'tolerate-last-line',
+    notice: 'repairs-ledger',
+    why: 'TUI 的 `/model`（刀16）重开一次会话日志写下 `session/model-changed`：末行残行容忍 + 落修复账。**这条读点只取 `sessionId` 与 `nextSeq`**，不回告调用方（同本仓 TUI 的 run 路径——它也没接 `RunInput.onTruncated`）⇒ 如实记 `repairs-ledger` 而非声称「无」。',
   },
   {
     file: 'packages/cli/src/usage.ts',

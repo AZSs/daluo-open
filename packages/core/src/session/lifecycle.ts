@@ -37,6 +37,24 @@ export function requireSessionId(log: EventLog, who: string): string {
 }
 
 /**
+ * 确保日志里有一个会话（**空日志先落一条 `session/created`**），返回生效的 sessionId。
+ *
+ * 两个调用方**必须**共用这一条规矩——否则「空会话」在两处会有两种含义：
+ * - runner 新会话开跑（此后所有事件都以这个身份落盘）；
+ * - CLI/TUI 的 `/model` 在**还没说过话**时切模型：它要先有会话身份才写得下 `session/model-changed`
+ *   （否则由 `requireSessionId` fail loud，用户看到的是「切不了模型」这种查不出原因的假故障）。
+ *
+ * **已有事件就一个都不写**（幂等）：续跑会话的 sessionId 取自历史，不覆盖（防串 session）。
+ * 判据用「有事件 ⟺ 有 sessionId」——事件的 `sessionId` 是 schema 必填，空会话是唯一没有身份的状态。
+ */
+export async function ensureSession(log: EventLog, sessionId: string): Promise<string> {
+  const 现有 = log.state.sessionId
+  if (现有 !== undefined) return 现有
+  await log.append({ sessionId, seq: nextSeq(log), ts: new Date().toISOString(), type: 'session/created' })
+  return sessionId
+}
+
+/**
  * 改名：append 一条 `session/renamed`（title 非空——空 title 是用户错误，fail loud 不静默，
  * 否则「改名失败但命令成功退出」会骗过调用方）。
  */
@@ -52,6 +70,26 @@ export async function renameSession(log: EventLog, title: string, opts: { source
     title,
     // 缺省不写 = `'user'`（旧日志与所有既有调用方零迁移）
     ...(opts.source === undefined ? {} : { source: opts.source }),
+  })
+}
+
+/**
+ * 切会话模型：append 一条 `session/model-changed`（spec/session-model.md 决策 1）。
+ *
+ * **与 `renameSession`/`setArchived` 同族——只是写一条事件**：改设置默认、换客户端那两件是调用方的事
+ * （HTTP 端的 `POST /session-model` 与 TUI 的 `/model` 各自做，`.model` 的派生规则只有 fold 一处）。
+ * 空模型名 fail loud（与空 title 同口径）：写下去会让「某条事件生效的模型」变成空串，那是脏数据不是状态。
+ */
+export async function setSessionModel(log: EventLog, model: string): Promise<void> {
+  if (model.trim() === '') {
+    throw new LifecycleUserError('setSessionModel: model 不能为空（空模型名是用户错误，fail loud 不静默）')
+  }
+  await log.append({
+    sessionId: requireSessionId(log, 'setSessionModel'),
+    seq: nextSeq(log),
+    ts: new Date().toISOString(),
+    type: 'session/model-changed',
+    model,
   })
 }
 

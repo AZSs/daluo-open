@@ -219,3 +219,25 @@ dsh 的模型 pane 还有 `loading` 与「错误条 + Retry」两态（它的目
   ② `before/request` 改 model ⇒ 记改后的；③ 该字段**不进回传**（第二个请求的 assistant 消息里没有 `model` 键）；
   ④ 契约：带 model 原样解析保留（未知键被 strip 就会红）+ 旧日志缺它照读。
 - **留痕**：`schema.ts` 是点名巨石，本片 +7 行已按闸的正路在 `scripts/source-budget.json` **显式入账**。
+
+## 演进：切换入口从**只要 HTTP 页面**扩到 **CLI/TUI**（2026-10-16，TUI 刀16）
+
+- **补的洞**：决策 1/4/5 只落在 HTTP 端点那一处（`server.ts:1984` 内联写 `session/model-changed`），
+  **终端侧没有入口**——TUI 用户想把这一会话换成强模型，只能改全局配置再重启（那会连带改掉别的项目）。
+  TUI 刀16 把 `/model` 接上（选择器面板），并顺带把 `/status` 从打印改成只读面板。
+- **落法**：core 侧只加了 `ensureSession`（空日志补一条 `session/created`，幂等），写入复用既有的
+  `setSessionModel`；壳侧 `tui.ts` 的 `switchModel` = `EventLog.restore` → `ensureSession` →`setSessionModel`，
+  下一次请求由 `LlmClient.withModel(model)` **派生**客户端（决策 4 的机制，与团队议事会席位的成员 `model` 同源）。
+- **为什么必须补 `session/created`**：`setSessionModel` 走 `requireSessionId`（fail loud）。开局就 `/model` 的会话
+  日志是空的 ⇒ 用户看到的是「切不了模型」这种查不出原因的**假故障**；而只补 `model-changed` 不补 `created`
+  更糟——runner 之后会因 `snapshot().length !== 0` 而**永远不再写** `created`（`runner.ts` / `search.ts` 都消费它）。
+  这一条规矩原本在 runner 里内联着一份，本片收敛成 core 的 `ensureSession` 由两边共用（`runner.ts` 净减 8 行）。
+- **与决策 5 的一处有意差异**：TUI 的切换**不动** `models.default`。选择是**会话属性**；悄悄改全局默认等于
+  让一次会话内选择影响别的项目/别的会话——那是设置页该做的事，不是这里的副作用（HTTP 那份留给页面用，照旧）。
+- **缺口（如实记）**：HTTP 端点那份仍是**内联**实现，且语义与 core 的 `setSessionModel` **不同**——
+  它空日志时**回落到文件名**当 sessionId（不补 `created`），core 那份是 fail loud。两条路未合并；
+  要合并得先决定「空日志补 `created` 还是沿用文件名」，那是行为变更，不该由 TUI 这一刀顺带带进来。
+- **判据**：`packages/core/test/session/lifecycle.test.ts`（`ensureSession` 3 例：空日志落 seq 1 的 `created` /
+  已有会话一个事件都不写且返回**历史** sessionId / 幂等）+ 真 pty e2e（`MOCK_LLM_MODELS=m,strong-9`：
+  Esc 取消**一个事件都不写** → 打字过滤 → Enter 采纳 → 下一轮请求 **body 里的 `model`** 真变（看真发出去的
+  请求，不看返回值不看屏）→ 日志里有且只有一条 `session/model-changed`）。

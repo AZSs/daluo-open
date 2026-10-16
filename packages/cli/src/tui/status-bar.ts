@@ -4,12 +4,12 @@
  * 三件事在这里定死，因为它们都容易写成「看起来对」的假话：
  * ① **上下文占用 = 上一轮的 `promptTokens`**，不是累计值。累计 prompt 是**账单**（每轮都重发一遍历史，
  *    累计值一定是窗口的好几倍），而用户要知道的是**此刻的水位**——「还有多少余量、是不是该压缩了」。
- * ② **宽度要算显示列**（`string-width`：中日韩/全角/emoji 各占两列）。按 `.length` 算会让中文行
+ * ② **宽度要算显示列**（`text-width.ts`：中日韩/全角/emoji 各占两列）。按 `.length` 算会让中文行
  *    比屏幕上长一倍 ⇒ 在 80 列终端里折成两行，把输入区挤下去（ink 会把超宽的行硬折）。
  * ③ **装不下就从最低优先级丢**，而不是硬折：状态栏是一行**读数**，丢了「成本」比折行毁掉整个
  *    布局好得多。丢的次序是一份显式的优先级表（见 `statusLine`），不是「谁在右边谁先死」。
  */
-import stringWidth from 'string-width'
+import { clipToWidth, displayWidth } from './text-width.ts'
 
 /** 状态栏要用到的全部素材（缺省 = 不显示那一段，**不显示 `0`**——那是另一句假话）。 */
 export interface StatusInput {
@@ -72,21 +72,7 @@ function costSegment(c: { total: number; currency: string }): string {
 /** 拼一段行（` · ` 分隔），并按**显示列宽**判长度。 */
 function joinWidth(parts: readonly string[]): { text: string; width: number } {
   const text = parts.join(' · ')
-  return { text, width: stringWidth(text) }
-}
-
-/** 按显示列截断（加省略号）；`width <= 1` ⇒ 空串（放不下任何东西就别硬塞一个省略号）。 */
-function clip(text: string, width: number): string {
-  if (width <= 1) return ''
-  let out = ''
-  let w = 0
-  for (const ch of text) {
-    const cw = stringWidth(ch)
-    if (w + cw > width - 1) break
-    out += ch
-    w += cw
-  }
-  return `${out}…`
+  return { text, width: displayWidth(text) }
 }
 
 /**
@@ -113,5 +99,5 @@ export function statusLine(input: StatusInput, width?: number): string {
   let 留 = 可选
   while (留.length > 0 && joinWidth([...必留, ...留]).width > width) 留 = 留.slice(0, -1)
   const 行 = joinWidth([...必留, ...留])
-  return 行.width <= width ? 行.text : clip(行.text, width)
+  return 行.width <= width ? 行.text : clipToWidth(行.text, width)
 }

@@ -1,0 +1,136 @@
+/**
+ * 模态层（spec/tui.md 刀16）：**一个能在消息区上取代对话的面板**，纯状态机（渲染与键位在 `app.ts`）。
+ *
+ * 两种形态共用一套状态：
+ * - `select`：挑一项（`/model`），Enter 采纳；
+ * - `info`：只读面板（`/status`），Enter/Esc 关闭——**同一种渲染**，只是没有可采纳的值。
+ *   把它塞进同一个状态机而不是另起一个「信息面板」类型：它俩的键位、窗口、过滤、状态栏提示完全一样，
+ *   分两套只会让「面板行为」有两份实现（本仓同族教训）。**只读面板不画光标、也不过滤**
+ *   ——摆一个点不动的高亮行等于假入口（同 `commands.ts`「不登记僵尸条目」那条）。
+ *
+ * 三条判据：
+ * ① **窗口跟着光标走**：光标移出可见区间时窗口跟着挪（`rowWindow`），否则长列表里上下键会「按了没反应」；
+ * ② **过滤不猜**：只做大小写不敏感的子串匹配（`label` + `describe`），匹配为空时**如实显示「无匹配」**，
+ *    不自动清空过滤词、也不静默退回全表（那会让人分不清「列表变了」与「我打错字了」）；
+ * ③ **不画就别说**：没有候选时 `note` 要写清**为什么**（列模型失败的原因由调用方给），
+ *    而不是给一个空列表让人猜（同 `spec/session-model.md` 决策 2 的态度）。
+ */
+import { clipToWidth, displayWidth } from './text-width.ts'
+
+export interface DialogItem {
+  /** 列表里显示的主文字。 */
+  label: string
+  /** 右侧灰色说明（没有就不画）。 */
+  describe: string
+  /** 采纳时交回调用方的值（`info` 面板为空串）。 */
+  value: string
+}
+
+export interface DialogState {
+  kind: 'select' | 'info'
+  title: string
+  /** 标题下面的一行补充（原因/提示）；空串 = 不画。 */
+  note: string
+  /** 全量候选（过滤前的原件）。 */
+  all: readonly DialogItem[]
+  filter: string
+  cursor: number
+}
+
+/** 列表可见行数（超出就开窗——面板不该长到把整屏吃掉）。 */
+export const DIALOG_ROWS = 8
+
+export function openDialog(kind: 'select' | 'info', title: string, items: readonly DialogItem[], note = ''): DialogState {
+  return { kind, title, note, all: items, filter: '', cursor: 0 }
+}
+
+/** 过滤后可见的候选（大小写不敏感的子串匹配；`label` 与 `describe` 都算）。 */
+export function matchItems(items: readonly DialogItem[], filter: string): DialogItem[] {
+  const 词 = filter.trim().toLowerCase()
+  if (词 === '') return [...items]
+  return items.filter((it) => `${it.label} ${it.describe}`.toLowerCase().includes(词))
+}
+
+/** 当前光标下的那一项（空列表 ⇒ `undefined`）。 */
+export function dialogCurrent(state: DialogState): DialogItem | undefined {
+  return matchItems(state.all, state.filter)[state.cursor]
+}
+
+/** 打字过滤：过滤词变了就把光标归零（否则会指着一条不相关的行）。 */
+export function dialogType(state: DialogState, ch: string): DialogState {
+  return { ...state, filter: state.filter + ch, cursor: 0 }
+}
+
+/** 退格：删过滤词（空过滤词时是空操作——模态层不负责删别的东西）。 */
+export function dialogBackspace(state: DialogState): DialogState {
+  return state.filter === '' ? state : { ...state, filter: [...state.filter].slice(0, -1).join(''), cursor: 0 }
+}
+
+/** 移光标：**夹在可见范围内**（到底了就停住）——过滤词**不动**，否则没法「先过滤再挑」。 */
+export function dialogMove(state: DialogState, delta: number): DialogState {
+  const n = matchItems(state.all, state.filter).length
+  if (n === 0) return state
+  const cursor = Math.min(Math.max(0, state.cursor + delta), n - 1)
+  return cursor === state.cursor ? state : { ...state, cursor }
+}
+
+/**
+ * 可见窗口的起点：光标在窗内就保持不动，移出窗外才挪（保证窗口**永远含着光标**，
+ * 且窗口不越过列表尾部）——即「光标不动窗口就动」。
+ */
+export function dialogTop(state: DialogState, rows = DIALOG_ROWS): number {
+  const n = matchItems(state.all, state.filter).length
+  return Math.min(Math.max(0, state.cursor - rows + 1), Math.max(0, n - rows))
+}
+
+export interface DialogRow {
+  text: string
+  /** 光标所在那一行（渲染层加反显）；**只读面板恒为 false**（没有可采纳的行）。 */
+  selected: boolean
+}
+
+/**
+ * 面板行：标题、note（可选）、过滤行、窗口内的候选、计数/无匹配提示。
+ * 每行的着色由 `app.ts` 决定（这里只给文本与「是不是光标行」），与 `screen.ts` 的分工一致。
+ *
+ * **两种形态的排版规矩不同，这是有意的**：
+ * - `select` 是一张**表**（标记 + 名字 + 说明三列）：超宽就按显示列裁，宁可少几个字——
+ *   让它折行会把三列对齐与「一行一项」的窗口一起毁掉；
+ * - `info` 是一份**读数**（`/status` 的日志路径就是全部价值所在）：**不裁**，交给 ink 折行——
+ *   裁掉尾巴等于把「这次会话存在哪」答成半句话，而这正是看这个面板的原因。
+ */
+export function dialogRows(state: DialogState, width?: number): DialogRow[] {
+  const 命中 = matchItems(state.all, state.filter)
+  const 裁 = (t: string): string =>
+    (width === undefined || width <= 0 || state.kind === 'info' ? t : clipToWidth(t, width))
+  const rows: DialogRow[] = [{ text: 裁(state.title), selected: false }]
+  if (state.note !== '') rows.push({ text: 裁(state.note), selected: false })
+  rows.push({ text: 裁(state.kind === 'info' ? '（只读面板）' : `过滤：${state.filter}▏`), selected: false })
+  if (命中.length === 0) {
+    rows.push({ text: 裁('（无匹配）'), selected: false })
+    return rows
+  }
+  const top = dialogTop(state)
+  // 说明列的列位：取**全部候选**里最长的 label（不是过滤后那份）——过滤时列位不跳，双栏才稳；
+  // 上限 24 列，免得一个超长模型名把说明推到屏幕外。
+  const 列宽 = Math.min(24, Math.max(0, ...state.all.map((it) => displayWidth(it.label)))) + 1
+  // 只读面板**不画光标**：它不可采纳，画一个高亮行等于摆一个点不动的入口
+  // （位置由下面的计数行如实报出：「第 a–b 项」）。
+  const 可采纳 = state.kind === 'select'
+  for (const [i, it] of 命中.slice(top, top + DIALOG_ROWS).entries()) {
+    const 序号 = top + i
+    const 标记 = 可采纳 && 序号 === state.cursor ? '❯ ' : '  '
+    // 对齐说明列：按**显示列**补空格（中文标签用 `.length` 补会歪）
+    const 说明 = it.describe === '' ? '' : `${' '.repeat(Math.max(1, 列宽 - displayWidth(it.label)))}${it.describe}`
+    rows.push({ text: 裁(`${标记}${it.label}${说明}`), selected: 可采纳 && 序号 === state.cursor })
+  }
+  if (命中.length > DIALOG_ROWS) rows.push({ text: 裁(`（共 ${命中.length} 项，第 ${top + 1}–${Math.min(top + DIALOG_ROWS, 命中.length)} 项）`), selected: false })
+  return rows
+}
+
+/** 状态栏提示（模态层开着时状态栏**让给面板**——同刀11 的处置）。 */
+export function dialogHint(state: DialogState): string {
+  return state.kind === 'info'
+    ? `${state.title} · ↑↓/PgUp/PgDn 翻行 · Esc/Enter 关闭`
+    : `${state.title} · ↑↓ 选择 · 打字过滤 · Enter 采纳 · Esc 取消`
+}

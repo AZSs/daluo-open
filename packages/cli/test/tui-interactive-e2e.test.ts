@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it } from 'vitest'
  * bracketed paste 的开与分流、alternate screen 的进出。**这一段没有任何单测能覆盖**——
  * 本轮就是在这段里先踩了三个坑（见下），全靠真 pty 才量出来。
  *
- * 本片钉住的九条：
+ * 本片钉住的十条：
  * ① 多行输入：`Ctrl+J` 换行**不提交**，Enter 提交的是同一段多行原文；
  * ② 粘贴：bracketed paste 折成原子占位符、不触发提交，提交时展开回原文；
  * ③ `/` 命令：`/` 即弹补全、`Tab` 采纳、命令**不进模型**（用 mock 侧收到的请求数当判据）；
@@ -25,7 +25,8 @@ import { afterEach, describe, expect, it } from 'vitest'
  * ⑦ 工具卡正文：默认折到 5 行且**写明还剩几行**、`Ctrl+O` 展开看全、再按折回；
  * ⑧ 状态栏：上下文水位 / 上轮耗时 / git 分支 / 成本——**每一段都「没量到就不出现」**（挂载时先证明它们不在，
  *    跑完一轮再证明它们都在）；
- * ⑨ 思维链块：默认折到 3 行且**写明还剩几行**、`Ctrl+O` 展开、**上得了屏但进不了日志**。
+ * ⑨ 思维链块：默认折到 3 行且**写明还剩几行**、`Ctrl+O` 展开、**上得了屏也进得了日志**；
+ * ⑩ `/model` 模态层：顶掉消息区**与输入区**、Esc 取消不落事件、采纳后**下一轮请求真打到新模型**。
  *
  * **本轮在此量出来的三个坑（写给下一个改交互层的人）**：
  * · `Ctrl+J` 到达时是 `input === '\n'` 且 `key.ctrl === false`（Node 把 `\n` 命名为 `enter`，
@@ -70,12 +71,17 @@ async function tempDir(): Promise<string> {
   return d
 }
 
-/** 起 mock LLM（**独立进程**：见 `exit-code-e2e.test.ts` 顶部那段坑）。`record` 非空则逐请求记 body。 */
-async function startMock(mode: string, record?: string): Promise<{ port: number; close: () => void }> {
+/** 起 mock LLM（**独立进程**：见 `exit-code-e2e.test.ts` 顶部那段坑）。`record` 非空则逐请求记 body。
+ *  `models` 非空则 `GET /models` 回这份清单（刀16 的 `/model` 面板候选；不给就 404 = 探不到）。 */
+async function startMock(mode: string, record?: string, models?: string): Promise<{ port: number; close: () => void }> {
   const script = join(ROOT, 'packages', 'cli', 'test', 'fixtures', 'mock-llm.mjs')
   const child: ChildProcess = spawn(process.execPath, [script, mode], {
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { PATH: process.env.PATH ?? '/usr/bin:/bin', ...(record ? { MOCK_LLM_RECORD: record } : {}) },
+    env: {
+      PATH: process.env.PATH ?? '/usr/bin:/bin',
+      ...(record ? { MOCK_LLM_RECORD: record } : {}),
+      ...(models ? { MOCK_LLM_MODELS: models } : {}),
+    },
   })
   const port = await new Promise<number>((res, rej) => {
     let buf = ''
@@ -142,7 +148,7 @@ afterEach(async () => {
   dirs.length = 0
 })
 
-describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8–刀15）', () => {
+describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8–刀16）', () => {
   /** 每个用例的公共前半段：真装配 + 面板起来。 */
   async function 起面板(extraEnv: Record<string, string> = {}, record?: string, rows = 34) {
     const cwd = await tempDir()
@@ -256,14 +262,21 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       await tui.waitFor((s) => s.includes('没有 /nope 这条命令'), 5_000, '未知命令报错')
       expect(await 请求数()).toBe(0)
 
-      // `/status` 给出会话与事件日志落点（长路径会被硬折行，故先去掉换行再判）
+      // `/status` 在刀16 起是**只读面板**（临时读数，关掉不留痕）：会话与事件日志落点都在里面
+      // （长路径会被按显示列裁掉，故先去掉换行再判）。模态层的键位与渲染细节由下面那条刀16 用例管。
+      // 等的是**面板标题**（`会话状态`）而不是 `（只读面板）`：后者也出现在补全面板那一行里
+      // ——拿它当条件会在按 Enter **之前**就满足（本轮实测踩到）。
       tui.write('/status')
       await sleep(250)
       tui.write('\r')
-      await tui.waitFor((s) => s.includes('日志：'), 5_000, '/status 输出')
+      await tui.waitFor((s) => s.includes('会话状态') && s.includes('日志'), 5_000, '/status 面板')
       const 平 = tui.screen().replace(/\r?\n/g, '')
-      for (const k of ['模型：', '计划档：', '本会话 token：', '会话：', '日志：', '工作区：']) expect(平).toContain(k)
+      for (const k of ['模型', '计划档', '本会话 token', '会话', '日志', '工作区']) expect(平).toContain(k)
       expect(平).toMatch(/\.daluo\/sessions\/s-/)
+      expect(平, '模态层开着时状态栏让给面板').toContain('会话状态')
+      tui.write('\x1b') // Esc 关面板：后面的 `/clear` 判据不该踩在面板上
+      await sleep(400)
+      expect(tui.screen(), '关掉后面板不在屏上').not.toContain('会话状态')
 
       // `/clear` 只清屏上条目——会话日志（真相）仍在盘上
       tui.write('/clear')
@@ -574,6 +587,85 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       mock.close()
     }
   }, 150_000)
+
+  it('★ 刀16：`/model` 模态层——Esc 取消**不落事件**、采纳后**下一轮请求真打到新模型**', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const record = await tempDir()
+    const rec = join(record, 'rec.jsonl')
+    await writeFile(rec, '', 'utf8')
+    // `MOCK_LLM_MODELS=m,strong-9`：`GET /models` 回两份候选（含当前在用的 `m`）
+    const mock = await startMock('text', rec, 'm,strong-9')
+    const tui = startTui(cwd, home, mock.port)
+    /** 会话日志全文（判「写没写事件」用盘上的事实，不看屏）。 */
+    const 读日志 = async (): Promise<string> => {
+      const base = join(cwd, '.daluo')
+      if (!existsSync(base)) return ''
+      const 们 = (await readdir(base, { recursive: true })).filter((f) => f.endsWith('.jsonl'))
+      return (await Promise.all(们.map((f) => readFile(join(base, f), 'utf8')))).join('\n')
+    }
+    /** mock 侧收到的请求 body 们（「真发出去什么」的唯一事实来源）。 */
+    const 请求们 = async (): Promise<{ messages: { role: string; content: string }[]; model?: string }[]> =>
+      (await readFile(rec, 'utf8')).trim().split('\n').filter(Boolean).map((l) => (JSON.parse(l) as { body: { model?: string; messages: { role: string; content: string }[] } }).body)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      // 先跑一轮：① 会话身份落地 ② 拿到「切换**之前**请求打的是配置里那个模型」这条对照
+      tui.write('先来一轮')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('干完了。'), 30_000, '首轮收尾')
+      expect((await 请求们()).at(-1)?.model, '缺省用配置里的模型').toBe('m')
+
+      // `/model` → 面板开：候选 = 当前 + 探到的；状态栏让给面板
+      tui.write('/model')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('选择模型') && s.includes('strong-9'), 8_000, '模型面板')
+      expect(tui.screen(), '候选里一定有当前那个，且标着「当前」').toMatch(/❯ m\s+当前/)
+      expect(tui.screen(), '状态栏让给面板（不是继续显示「空闲」）').toContain('Enter 采纳')
+      expect(tui.screen(), '★ 模态层连输入区一起顶掉').not.toContain('> ')
+      expect(tui.screen(), '★ 也顶掉消息区').not.toContain('你> 先来一轮')
+
+      // Esc：取消 → 面板关、**一个 model-changed 都不写**
+      tui.write('\x1b')
+      await sleep(400)
+      expect(tui.screen(), 'Esc 关掉面板').not.toContain('选择模型')
+      expect(tui.screen(), '消息区回来了').toContain('你> 先来一轮')
+      expect(await 读日志(), 'Esc 取消不该落事件').not.toContain('"type":"session/model-changed"')
+
+      // 再开：打字过滤（只剩强模型那条）→ Enter 采纳
+      tui.write('/model')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('选择模型'), 8_000, '再开面板')
+      tui.write('strong')
+      await tui.waitFor((s) => s.includes('过滤：strong▏'), 5_000, '过滤行')
+      expect(tui.screen(), '过滤后当前那个不在候选里了（但过滤行留着它）').not.toMatch(/❯ m\s/)
+      expect(tui.screen()).toMatch(/❯ strong-9/)
+      tui.write('\r')
+      await tui.waitFor((s) => !s.includes('选择模型'), 5_000, '采纳后面板收掉')
+      // 状态栏（不是消息区）报出新模型——它是「本会话当前模型」的读数
+      await tui.waitFor((s) => s.includes('strong-9') && s.includes('空闲'), 5_000, '状态栏换模型')
+
+      // ★ 硬判据一：下一轮请求**真的**打到新模型（看真发出去的 body，不看返回值、不看屏）
+      tui.write('再问一句')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => (s.match(/干完了。/g) ?? []).length >= 2, 30_000, '第二轮收尾')
+      await sleep(800)
+      const 请求 = await 请求们()
+      expect(请求.some((r) => r.model === 'strong-9'), '切换必须对下一个请求生效（决策 4）').toBe(true)
+      expect(请求.at(-1)?.model, '此后每一条（含收尾后的记忆提取）都该用新模型').toBe('strong-9')
+
+      // ★ 硬判据二：切换**落进会话日志**（真相在日志，不在壳的状态里），且只写了一条
+      const 日志 = await 读日志()
+      expect(日志, '切换是会话事实，必须落进日志').toContain('"type":"session/model-changed","model":"strong-9"')
+      expect(日志.match(/"type":"session\/model-changed"/g), 'Esc 那次没写、真切换只写一条').toHaveLength(1)
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 180_000)
 
   it('★ 刀8：Ctrl+C 语义——回合中第一次**不退出**（中断），第二次退出', async () => {
     const cwd = await tempDir()
