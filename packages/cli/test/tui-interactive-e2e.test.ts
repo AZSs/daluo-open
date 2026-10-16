@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 /**
- * **交互层的真闭环**（spec/tui.md 刀8–刀12）。
+ * **交互层的真闭环**（spec/tui.md 刀8–刀13）。
  *
  * 为什么必须真起 pty：`tui-editor.test.ts` / `tui-commands.test.ts` / `tui-files.test.ts` 测的都是
  * **纯状态机**——它们答的是「按这个键状态机怎么变」。而「按下去的键**到底有没有**变成那个状态」
@@ -15,13 +15,14 @@ import { afterEach, describe, expect, it } from 'vitest'
  * bracketed paste 的开与分流、alternate screen 的进出。**这一段没有任何单测能覆盖**——
  * 本轮就是在这段里先踩了三个坑（见下），全靠真 pty 才量出来。
  *
- * 本片钉住的六条：
+ * 本片钉住的七条：
  * ① 多行输入：`Ctrl+J` 换行**不提交**，Enter 提交的是同一段多行原文；
  * ② 粘贴：bracketed paste 折成原子占位符、不触发提交，提交时展开回原文；
  * ③ `/` 命令：`/` 即弹补全、`Tab` 采纳、命令**不进模型**（用 mock 侧收到的请求数当判据）；
  * ④ `@` 提及：首次敲 `@` 才索引、`.daluo` 下文件不进候选、`Tab` 采纳整段替换；
  * ⑤ `?` 帮助面板：顶掉消息区、可滚动、**有草稿时 `?` 是问号本体**；
- * ⑥ `Ctrl+R` 反向搜历史：预览命中那条、`↑`/`Ctrl+R` 换更早、Esc 还草稿、**Enter 只采纳不提交**。
+ * ⑥ `Ctrl+R` 反向搜历史：预览命中那条、`↑`/`Ctrl+R` 换更早、Esc 还草稿、**Enter 只采纳不提交**；
+ * ⑦ 工具卡正文：默认折到 5 行且**写明还剩几行**、`Ctrl+O` 展开看全、再按折回。
  *
  * **本轮在此量出来的三个坑（写给下一个改交互层的人）**：
  * · `Ctrl+J` 到达时是 `input === '\n'` 且 `key.ctrl === false`（Node 把 `\n` 命名为 `enter`，
@@ -138,7 +139,7 @@ afterEach(async () => {
   dirs.length = 0
 })
 
-describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8–刀12）', () => {
+describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8–刀13）', () => {
   /** 每个用例的公共前半段：真装配 + 面板起来。 */
   async function 起面板(extraEnv: Record<string, string> = {}, record?: string, rows = 34) {
     const cwd = await tempDir()
@@ -445,6 +446,39 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       expect(tui.screen(), '采纳后搜索行收掉').not.toContain('反向搜索')
       expect(tui.screen(), '采纳：命中那条进了输入区').toMatch(/(?:^|[\r\n])> 第二条：查缓存/)
       expect(tui.screen(), 'Enter 只采纳不提交（历史里的一句不能按一下就变成真回合）').not.toContain('你> ')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 150_000)
+
+  it('★ 刀13：工具卡正文默认折到 5 行（并写明还剩几行）、`Ctrl+O` 展开看全、再按折回', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    // `tool-big`：让模型真跑一条打 12 行的命令（折叠阈值是 5，12 行才分得开「折着」与「摊开」）
+    const mock = await startMock('tool-big')
+    const tui = startTui(cwd, home, mock.port)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      tui.write('跑一条长输出')
+      await sleep(250)
+      tui.write('\r')
+
+      // 折着：前 5 行在、第 6 行不在。**正文第 1 行是 `[耗时 …]`**（G2-63 的耗时头，与日志同一份文本），
+      // 所以可见的是 LINE-1..LINE-4 —— 判据按「确实看不见 LINE-5」来，不去假定头几行是谁。
+      await tui.waitFor((s) => s.includes('LINE-4'), 60_000, '工具卡正文')
+      expect(tui.screen(), '折着：第 5 行之后不该在屏上').not.toContain('LINE-5')
+      expect(tui.screen(), '折起时要**如实报出**还剩几行（不是默默截掉）').toContain('… 还有 8 行')
+      expect(tui.screen(), '在哪展开要写在折叠提示里').toContain('Ctrl+O 展开')
+
+      tui.write('\x0f') // Ctrl+O
+      await tui.waitFor((s) => s.includes('LINE-12'), 5_000, '展开后的末行')
+      expect(tui.screen(), '展开后不再有折叠提示').not.toContain('还有 8 行')
+
+      tui.write('\x0f') // 再按一次：折回
+      await tui.waitFor((s) => !s.includes('LINE-12'), 5_000, '折回')
+      expect(tui.screen(), '折回后长行又看不见了').not.toContain('LINE-5')
+      expect(tui.screen()).toContain('… 还有 8 行')
     } finally {
       tui.kill()
       mock.close()

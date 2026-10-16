@@ -284,8 +284,8 @@ export interface RunInput {
    * 供 CLI/TUI 显示「正在做什么」（此前一次 tool 循环屏幕静止数十秒）。
    */
   onToolCall?: (event: { toolCallId: string; toolName: string; summary: string }) => void
-  /** 工具执行结束回调（G2）：含成败——失败也外发（不静默）。 */
-  onToolResult?: (event: { toolCallId: string; toolName: string; ok: boolean; summary: string }) => void
+  /** 工具执行结束回调（G2）：含成败——失败也外发（不静默）。`preview` = 结果正文预览（刀13）。 */
+  onToolResult?: (event: { toolCallId: string; toolName: string; ok: boolean; summary: string; preview: string }) => void
   /**
    * 会话日志恢复时发生 torn tail 截断（G3）：末行写一半被容忍时告知——
    * 不静默丢数据，调用方可提示用户「日志尾部有 X 行被跳过」。
@@ -607,7 +607,7 @@ export class AgentRunner {
     // registry.child()/restrict() 预留批5 异步 subagent 再接线）；annotate 串行落 start/report。
     // 子代理/工作流共享的 runSubagent：跑独立子会话（复用 this.run）。子 run 不 enableSubagent/enableWorkflow → 天然单层防递归。
     // sessionId 可注入（workflow 传规范名 workflowId/nodeId）；缺省 randomUUID 防并行同毫秒撞号。
-    const runSubagent = ({ prompt, logFile, tools, sessionId, signal, messageInbox, roleModel, extraSystem, cwd, origin, onToolCall: 子进度, onToolResult: 子结果 }: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal; messageInbox?: () => InboxMessage | undefined; roleModel?: string; extraSystem?: string; cwd?: string; origin?: Omit<import('../session/event/schema.ts').AskOrigin, 'childSessionId' | 'parentSessionId'>; onToolCall?: (event: { toolCallId: string; toolName: string; summary: string }) => void; onToolResult?: (event: { toolCallId: string; toolName: string; ok: boolean; summary: string }) => void }) => {
+    const runSubagent = ({ prompt, logFile, tools, sessionId, signal, messageInbox, roleModel, extraSystem, cwd, origin, onToolCall: 子进度, onToolResult: 子结果 }: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal; messageInbox?: () => InboxMessage | undefined; roleModel?: string; extraSystem?: string; cwd?: string; origin?: Omit<import('../session/event/schema.ts').AskOrigin, 'childSessionId' | 'parentSessionId'>; onToolCall?: (event: { toolCallId: string; toolName: string; summary: string }) => void; onToolResult?: (event: { toolCallId: string; toolName: string; ok: boolean; summary: string; preview: string }) => void }) => {
       // 子会话 id 只算**一次**：它同时是子 run 的 sessionId 与来源里的 childSessionId（两处必须同值）
       const 子会话 = sessionId ?? `sub-${randomUUID()}`
       const 子compact = childCompactBudget(input.compact, roleModel, input.compactForModel)
@@ -640,7 +640,7 @@ export class AgentRunner {
           : {}),
         ...(input.onToolResult !== undefined || 子结果 !== undefined
           ? {
-            onToolResult: (e: { toolCallId: string; toolName: string; ok: boolean; summary: string }) => {
+            onToolResult: (e: { toolCallId: string; toolName: string; ok: boolean; summary: string; preview: string }) => {
               input.onToolResult?.(e)
               子结果?.(e)
             },

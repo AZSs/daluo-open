@@ -133,7 +133,7 @@ export async function tuiOnce(prompt: string, cwd: string): Promise<{ reply: str
       // 一次性运行的输出就是「它在干什么」的全部证据，少了这两条只剩「等一会儿 → 突然有回复」。
       // 推进**同一份模型**（`pushTool`），不往 stdout 侧写：输出仍然只从 `renderLines` 一处来。
       onToolCall: (e) => { model = pushToolCall(model, e) },
-      onToolResult: (e) => { model = resolveTool(model, e.toolCallId, e.ok) },
+      onToolResult: (e) => { model = resolveTool(model, e.toolCallId, e.ok, e.preview) },
     })
     model.entries.push({ role: 'user', text: prompt }, { role: 'assistant', text: result.reply })
     return { reply: result.reply, output: renderLines(model).join('\n') }

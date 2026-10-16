@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   applyStreamDelta, bodyLines, emptyTui, finishAssistant, historyNext, historyPrev, pushToolCall,
-  renderLines, resolveTool, scrollByLines, scrollToBottom, submitUser,
+  renderLines, resolveTool, scrollByLines, scrollToBottom, submitUser, toggleToolExpand,
   visibleBodyLines, type TuiModel,
 } from '../src/tui/screen.ts'
 import { KeyParser } from '../src/tui/keys.ts'
@@ -216,5 +216,62 @@ describe('TUI 工具行结构化（spec/tui.md 刀3）', () => {
     const text = renderLines(m).join('\n')
     expect(text).toContain('grep 关键词') // 工具行仍在
     expect(text).toContain('完成') // assistant 回复也在
+  })
+})
+
+describe('TUI 工具卡正文（spec/tui.md 刀13）', () => {
+  const 十二行 = Array.from({ length: 12 }, (_, i) => `LINE-${i + 1}`).join('\n')
+
+  it('★ 结果正文挂到卡上：默认折叠 5 行 + 一行「还剩几行」，Ctrl+O 展开后全给、再按折回', () => {
+    let m = pushToolCall(emptyTui(), { toolCallId: 'c1', toolName: 'bash', summary: 'seq' })
+    m = resolveTool(m, 'c1', true, 十二行)
+    const 折 = bodyLines(m)
+    expect(折).toContain('  │ LINE-5')
+    expect(折).not.toContain('  │ LINE-6')
+    expect(折.join('\n')).toContain('… 还有 7 行（Ctrl+O 展开）')
+
+    m = toggleToolExpand(m)
+    expect(bodyLines(m), '展开：12 行全在').toContain('  │ LINE-12')
+    expect(bodyLines(m).join('\n'), '展开后不再有折叠提示').not.toContain('还有 7 行')
+
+    m = toggleToolExpand(m)
+    expect(bodyLines(m), '再按一次折回').not.toContain('  │ LINE-6')
+  })
+
+  it('缺省 preview（旧调用点/不解正文的宿主）：卡上只有工具行，不冒空正文行', () => {
+    let m = pushToolCall(emptyTui(), { toolCallId: 'c1', toolName: 'read_file', summary: 'a.txt' })
+    m = resolveTool(m, 'c1', true)
+    expect(bodyLines(m)).toEqual(['  ✓ read_file a.txt'])
+  })
+
+  it('没有可展开的卡时，Ctrl+O 是**空操作**（模型引用不变，不产生一行空条目）', () => {
+    let m = pushToolCall(emptyTui(), { toolCallId: 'c1', toolName: 'bash', summary: 'x' })
+    m = resolveTool(m, 'c1', true, '')
+    const before = bodyLines(m)
+    expect(toggleToolExpand(m)).toEqual(m)
+    expect(bodyLines(m)).toEqual(before)
+  })
+
+  it('新结果一律**从折叠起**：展开状态是当下意图，不跨卡复用', () => {
+    let m = pushToolCall(emptyTui(), { toolCallId: 'c1', toolName: 'bash', summary: 'a' })
+    m = resolveTool(m, 'c1', true, 十二行)
+    m = toggleToolExpand(m) // 用户展开了
+    m = pushToolCall(m, { toolCallId: 'c2', toolName: 'bash', summary: 'b' })
+    m = resolveTool(m, 'c2', true, 十二行)
+    const 行 = bodyLines(m)
+    // 两张卡都在，但 c2 是折着的：屏幕上「还有 7 行」这句只该来自新卡
+    expect(行.join('\n')).toContain('… 还有 7 行（Ctrl+O 展开）')
+    expect(行.filter((l) => l === '  │ LINE-12'), '只有第一张卡是展开的').toHaveLength(1)
+  })
+
+  it('Ctrl+O 的规则：**全展开才折**，只要还有一张折着就全展开（不做半套的逐卡记忆）', () => {
+    let m = pushToolCall(emptyTui(), { toolCallId: 'c1', toolName: 'bash', summary: 'a' })
+    m = resolveTool(m, 'c1', true, 十二行)
+    m = pushToolCall(m, { toolCallId: 'c2', toolName: 'bash', summary: 'b' })
+    m = resolveTool(m, 'c2', true, 十二行)
+    m = toggleToolExpand(m) // 有一张折着 ⇒ 全部展开
+    expect(bodyLines(m).filter((l) => l === '  │ LINE-12'), '两张都展开').toHaveLength(2)
+    m = toggleToolExpand(m) // 全展开 ⇒ 全折
+    expect(bodyLines(m).join('\n')).not.toContain('  │ LINE-6')
   })
 })

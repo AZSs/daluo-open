@@ -136,6 +136,18 @@ export function previewOf(full: string, max = PREVIEW_CHARS): string {
   return truncateMiddle(full, max)
 }
 
+/**
+ * **结果正文的展示预览**（`spec/tui.md` 刀13）：工具卡要在面板上画正文，而进度外发那一路原本只载
+ * `summary`（= **入参**摘要，`toolCallSummary` 还截到 120 字符）——壳拿它拼正文只能拼出一张假卡。
+ *
+ * 口径：**与落盘/送模型同一份文本同源**（先 `normalizeToolResultOutput` 补空结果文案，
+ * 再 `resultPersistText` 转成可读文本），最后 `previewOf` 裁成「头 + 省略标记 + 尾」。
+ * 于是「屏上看到的」「日志里的」「模型读到的」是同一份东西，不另造摘要（另造就一定会漂）。
+ */
+export function 结果展示预览(output: unknown, toolName: string, hasImages = false): string {
+  return previewOf(resultPersistText(normalizeToolResultOutput(output, toolName, hasImages)))
+}
+
 
 /** 产物侧车（`G2-34` 第四格 / `G2-36` 的完整性校验：`<id>.txt.meta.json`）。 */
 /**

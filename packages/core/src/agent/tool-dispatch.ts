@@ -16,7 +16,7 @@ import type { PermissionAnswer, PermissionRequest } from '../session/ask-channel
 import { sessionWrittenPaths } from './session-files.ts'
 import type { ToolPreExecution, ToolExecution, ToolPostResult } from '../hooks/decision-points.ts'
 import { parametersToZod } from './tool-schema.ts'
-import { budgetTurn } from './tool-result-budget.ts'
+import { budgetTurn, 结果展示预览 } from './tool-result-budget.ts'
 import { checkpointBeforeMutation } from '../workspace/mutation-checkpoint.ts'
 import { gateFileAccess, recordFileState, type FileState, type ReadSlice } from './file-gate.ts'
 import { BUDGET_GUARD_STEP_ID } from './budget.ts'
@@ -346,7 +346,8 @@ export async function executeCall(
   provenance?: { sessionId: string; seq: number },
   progress?: {
     onToolCall?: (e: { toolCallId: string; toolName: string; summary: string }) => void
-    onToolResult?: (e: { toolCallId: string; toolName: string; ok: boolean; summary: string }) => void
+    /** `preview`（刀13）= 结果**正文**预览：口径与理由见 `结果展示预览`（那是唯一一处算法）。 */
+    onToolResult?: (e: { toolCallId: string; toolName: string; ok: boolean; summary: string; preview: string }) => void
   },
   /**
    * 结构化权限确认通道（`spec/permission-response.md`）：**优先于** `askUser`（布尔旧路）。
@@ -395,7 +396,8 @@ export async function executeCall(
     falseGreen?: FalseGreenEvidence,
   ): ToolCallResult => {
     const ok = !toolResultFailed(output)
-    progress?.onToolResult?.({ toolCallId: call.toolCallId, toolName: call.toolName, ok, summary })
+    const preview = 结果展示预览(output, call.toolName, (images?.length ?? 0) > 0)
+    progress?.onToolResult?.({ toolCallId: call.toolCallId, toolName: call.toolName, ok, summary, preview })
     return {
       toolCallId: call.toolCallId,
       ...budgetMeta,
