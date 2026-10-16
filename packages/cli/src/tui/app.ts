@@ -20,7 +20,8 @@ import { createElement as h, useEffect, useRef, useState } from 'react'
 import { Box, Text, useInput, usePaste, useStdout } from 'ink'
 import {
   applyStreamDelta, bodyLines, clearMessages, emptyTui, finishAssistant, historyNext, historyPrev,
-  pushSystem, pushToolCall, resolveTool, scrollByLines, submitUser, visibleBodyLines, type TuiModel,
+  pushSystem, pushToolCall, resolveTool, scrollByLines, submitUser, toggleToolExpand, visibleBodyLines,
+  type TuiModel,
 } from './screen.ts'
 import {
   backspace, clearEditor, deleteForward, deleteToLineEnd, deleteToLineStart, deleteWordBefore, editorAt,
@@ -37,9 +38,11 @@ import {
 import { applyMention, mentionAt, rankPaths } from './files.ts'
 import type { FileIndex } from './file-index.ts'
 
-/** 工具事件（结构透传 core 的 onToolCall/onToolResult——spec/tui.md 刀3）。 */
+/** 工具事件（结构透传 core 的 onToolCall/onToolResult——spec/tui.md 刀3）。
+ *  `preview`（刀13）= 结果正文预览（core 已按 `PREVIEW_CHARS` 裁成「头+省略标记+尾」）；
+ *  **必填**：core 一定给（哪怕空串），壳这边缺了就画不出卡片正文——缺了会当场是类型错。 */
 export interface ToolCallEvent { toolCallId: string; toolName: string; summary: string }
-export interface ToolResultEvent extends ToolCallEvent { ok: boolean }
+export interface ToolResultEvent extends ToolCallEvent { ok: boolean; preview: string }
 
 /** 状态栏固定元信息（装配时已知——spec/tui.md 刀4）。 */
 export interface TuiMeta { model: string; plan: string }
@@ -323,7 +326,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       text,
       onDelta, // 流式增量（节流，见上）
       (e) => setModel((m) => pushToolCall(m, e)), // 工具开始（刀3）
-      (e) => setModel((m) => resolveTool(m, e.toolCallId, e.ok)), // 工具结果（刀3）
+      (e) => setModel((m) => resolveTool(m, e.toolCallId, e.ok, e.preview)), // 工具结果（刀3 / 正文预览刀13）
     ).then(
       (res) => {
         flushStream() // 收尾前把残余 delta 并入（不丢）
@@ -447,9 +450,11 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       if (key.escape) { setMenuDismissedFor(输入原文); return } // 关列表但**不**清输入
     }
 
-    // ⑥ `?` 开帮助面板（刀11）：**只在输入为空时**。有草稿时不吞——用户在打「这个怎么用?」
-    // 时敲下的 `?` 必须是个问号。同一条「只在真有可操作对象时才吞键」不变量的另一面：
-    // 没有草稿要保护，才轮得到 `?`。
+    // ⑥ 全局开关（刀11 / 刀13）：`?` 开帮助面板、`Ctrl+O` 折叠/展开工具卡正文。
+    // `?` **只在输入为空时**才吞——用户在打「这个怎么用?」时敲下的 `?` 必须是个问号
+    //（同一条「只在真有可操作对象时才吞键」不变量的另一面：没有草稿要保护，才轮得到 `?`）；
+    // `Ctrl+O` 改的是消息区、不产生任何输入，故不看输入是否为空（它不动输入区，吞不吞都一样）。
+    if (key.ctrl && input === 'o') { setModel(toggleToolExpand); return }
     if (input === '?' && editorEmpty(editor)) { setHelpTop(0); return }
 
     // ⑦ 输入区编辑（刀8）。

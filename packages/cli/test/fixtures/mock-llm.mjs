@@ -8,6 +8,8 @@
  * - `tool`    —— 每次请求都要求调一次 bash（模型永不收尾 ⇒ 由轮次预算收场）
  * - `tool-then-text` —— **第一次**要一条会打印两行的 bash，之后回正常文本（`G2-44` 的
  *   命令流端到端判据要的是「命令真跑过**且**这一轮正常收尾」）
+ * - `tool-big` —— **第一次**要一条打 12 行 `LINE-<n>` 的 bash，之后回正常文本（刀13 工具卡正文的
+ *   折叠/展开判据：12 行 > 折叠阈值 5，且末行只在展开后可见——正负两句断言都落在同一屏上）
  * - `hang`    —— 接了连接但**永不应答**（确定性触发首字节超时）
  *
  * 记录（`MOCK_LLM_RECORD=<文件>`）：把这些请求的 body 逐行追加进去（JSONL）。
@@ -62,6 +64,20 @@ const server = createServer((req, res) => {
           // 那一行」与「工具行里那条命令摘要」分开 —— 前者长得像 `命令输出-12345-尾`，后者是
           // `$(echo 命令输出)-$$-尾`。分不开的话，负控会把「摘要里有这几个字」当成「回显过了」。
           tool_calls: [{ id: 'cmd1', type: 'function', function: { name: 'bash', arguments: JSON.stringify({ command: 'printf "%s\\n" "$(echo 命令输出)-$$-尾"' }) } }],
+        }
+        finish = 'tool_calls'
+      }
+    }
+    if (mode === 'tool-big') {
+      let 有工具结果 = false
+      try { 有工具结果 = JSON.parse(body).messages.some((m) => m.role === 'tool') } catch { 有工具结果 = false }
+      if (!有工具结果) {
+        message = {
+          role: 'assistant',
+          content: '跑一条长输出',
+          // 命令本身**不含** `LINE-` 字样（只有 `seq` 与 `%s`），输出里的 `LINE-<n>` 只可能来自真跑：
+          // 这条判据才分得清「屏幕上出现了第 12 行」与「工具行摘要里就有这几个字」。
+          tool_calls: [{ id: 'big1', type: 'function', function: { name: 'bash', arguments: JSON.stringify({ command: "printf 'LINE-%s\\n' $(seq 1 12)" }) } }],
         }
         finish = 'tool_calls'
       }

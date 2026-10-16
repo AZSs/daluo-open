@@ -42,6 +42,7 @@ export const KEY_BINDINGS: readonly { keys: string; action: string }[] = [
   { keys: 'Ctrl+Z / Ctrl+- / Ctrl+Y', action: '撤销 / 撤销 / 重做' },
   { keys: 'Tab', action: '补全当前高亮的命令或文件' },
   { keys: 'Ctrl+R', action: '反向搜索输入历史（Enter 采纳、Esc 取消、↑↓ 更早/更近）' },
+  { keys: 'Ctrl+O', action: '工具卡正文折叠 / 展开（正文按 5 行折，折起时写明还剩几行）' },
   { keys: 'Esc', action: '关补全列表 / 关帮助面板 / 退出搜索；都没有时清空输入' },
   { keys: '?', action: '开/关帮助面板（只认空输入；有草稿时照常打出一个 ?）' },
   { keys: 'Ctrl+C', action: '回合中中断；空闲（或连按两次）收尾退出' },

@@ -54,6 +54,7 @@
 - **runner** 透传（与 `onAssistantText` 同层，均可选）。
 - **CLI 消费**：chat 打印 `⚙ tool summary`（失败打 `⚠`）；**TUI 接上 `pushTool`**——那个此前零调用的死 API 现在真的被喂数据了（`app.ts` 的 `run` 回调增第三参 `onTool`）。
 - **测试**：`tool-progress.test.ts` 5 例（含「失败 ok=false」「并行多工具不丢事件」「未传回调不炸」）；chat +1（断言输出含工具名与参数摘要）；tui +2（`pushTool` 渲染 ⚙ 行 + 与流式共存）。
+- **后续演进（2026-10，spec/tui.md 刀13）**：`onToolResult` 载荷再增一个 **`preview`**（结果正文预览，`previewOf(…, PREVIEW_CHARS)`，与落盘/送模型的文本同源）——面板要画工具卡正文，而 `summary` 是**入参**摘要（还截到 120 字符），拿它拼正文只能拼出一张假卡。仍在 `finish()` 一处发射，配对语义不变。
 
 ### G3 崩溃后整个会话不可恢复（torn tail）✅ 已完成（2026-09-11）
 

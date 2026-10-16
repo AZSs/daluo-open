@@ -10,7 +10,9 @@
  * markdown（spec/tui.md 刀2）：assistant 完成后整块走 markdown→ANSI（tui/markdown.ts）；
  * 流式中保持纯文本（逐 delta 重渲染太贵，完成时一次性美化）。
  */
+import chalk from 'chalk'
 import { renderMarkdownToAnsi, splitStableBlocks } from './markdown.ts'
+import { toolCardRows, type ToolCardRow, type ToolLineKind } from './tool-card.ts'
 
 /** markdown 渲染缓存：已完成的 assistant 文本固定，按文本 LRU memo（容量上限、逐条淘汰；借 dsh-TUI「不整体 clear() 防长会话卡顿」）。 */
 const MD_CACHE_MAX = 200
@@ -47,6 +49,10 @@ export interface TuiEntry {
   toolName?: string
   toolSummary?: string
   toolStatus?: ToolStatus
+  /** 工具结果正文预览（刀13）：core 侧 `previewOf` 已裁过（头+省略标记+尾），壳只折叠与着色。 */
+  toolPreview?: string
+  /** 该卡片正文是否展开（刀13，`Ctrl+O` 切换）；缺省 = 折叠。 */
+  toolExpanded?: boolean
 }
 
 export interface TuiModel {
@@ -133,17 +139,42 @@ export function pushToolCall(
   return next
 }
 
-/** 工具结果：按 `toolId` 就地把最近的同名 running 行改为 ok/fail（找不到则忽略）。 */
-export function resolveTool(model: TuiModel, toolCallId: string, ok: boolean): TuiModel {
+/**
+ * 工具结果：按 `toolId` 就地把最近的同名 running 行改为 ok/fail（找不到则忽略），并挂上**正文预览**（刀13）。
+ * `preview` 缺省空串 = 只有状态没有正文（不解正文的宿主）；新结果一律**从折叠起**（展开状态是人的当下意图，不跨卡复用）。
+ */
+export function resolveTool(model: TuiModel, toolCallId: string, ok: boolean, preview = ''): TuiModel {
   const next: TuiModel = { ...model }
   for (let i = next.entries.length - 1; i >= 0; i--) {
     const e = next.entries[i]
     if (e && e.role === 'tool' && e.toolId === toolCallId && e.toolStatus === 'running') {
       e.toolStatus = ok ? 'ok' : 'fail'
+      e.toolPreview = preview
+      e.toolExpanded = false
       break
     }
   }
   return next
+}
+
+/** 折叠/展开**所有**有正文的工具卡（刀13，`Ctrl+O`）：全展开 → 全折叠，否则全展开。
+ *  逐卡单独记忆要一套「当前光标在哪张卡」的模型（刀16 的选择器才有），现在不做半套。 */
+export function toggleToolExpand(model: TuiModel): TuiModel {
+  const 有正文 = model.entries.filter((e) => e.role === 'tool' && (e.toolPreview ?? '') !== '')
+  if (有正文.length === 0) return model
+  const 展开 = !有正文.every((e) => e.toolExpanded === true)
+  const next: TuiModel = { ...model, entries: model.entries.map((e) => (e.role === 'tool' && (e.toolPreview ?? '') !== '' ? { ...e, toolExpanded: 展开 } : e)) }
+  return next
+}
+
+/** 行类别 → 着色（刀13）：`plain` 不染（**非 diff 一律走这里**，见 `tool-card.ts` 的判据）。 */
+const TOOL_LINE_PAINT: Record<ToolLineKind, (s: string) => string> = {
+  add: chalk.green, del: chalk.red, hunk: chalk.cyan, more: chalk.gray, plain: (s) => s,
+}
+
+/** 预览正文行（刀13）：`  │ ` 前缀 + 按类别着色。空预览 ⇒ 零行（布局按行数算，多一行会挤歪消息区）。 */
+function pushToolPreview(lines: string[], rows: ToolCardRow[]): void {
+  for (const r of rows) lines.push(`  │ ${TOOL_LINE_PAINT[r.kind](r.text)}`)
 }
 
 /** 消息区行（header 与底部输入/footer 之外）——滚动的对象。
@@ -154,6 +185,7 @@ export function bodyLines(model: TuiModel): string[] {
     if (e.role === 'tool') {
       const dot = e.toolStatus === 'fail' ? '✗' : e.toolStatus === 'ok' ? '✓' : '●'
       lines.push(`  ${dot} ${e.toolName ?? ''}${e.toolSummary ? ` ${e.toolSummary}` : ''}`)
+      pushToolPreview(lines, toolCardRows(e.toolPreview ?? '', e.toolExpanded === true))
       continue
     }
     if (e.role === 'assistant') {
