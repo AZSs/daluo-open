@@ -23,6 +23,8 @@ import { createTuiApp, type RunResult, type ToolCallEvent, type ToolResultEvent 
 import type { DialogItem } from './dialog.ts'
 import { sessionChoices } from './sessions.ts'
 import { readSession } from './resume.ts'
+import { forkCurrent } from './branch.ts'
+import type { SwitchTarget } from './panels.ts'
 import { modelChoices, type ModelChoices } from './models.ts'
 import { fileIndex } from './file-index.ts'
 
@@ -294,37 +296,53 @@ export async function tuiChat(argv: string[]): Promise<void> {
     return sessionChoices(await listSessions(dir, { indexFile: sessionIndexFileOf(cwd) }), dir, 当前.logFile)
   }
   /**
-   * 换会话（刀17b `/new` 与 `/resume`）——**先备好新的，再换**：任何一步失败都原样退回，
+   * 换到一份日志（`/new` `/resume` `/fork` 三条路共用）：读出它的身份/标题/历史，换掉壳那四个会话值。
+   *
+   * `sessionId` 的来源一律是**日志里那条**——它才是这次会话的身份，而装配时新生成的 `t-<now>`
+   * （`buildSession` 的老行为）与既有的日志对不上：`/status` 摆一个这样的 id 是**假读数**，比不显示更糟。
+   * 只有「全新的空日志」才没有日志身份，那时才用 `回落`（`/new` 的新 id）。
+   *
+   * 标题同样以**日志投影**为准（`/rename` 写的就是它）：壳那份镜像可能还停在上一个会话的名字上。
+   * `fork` 会连前缀里的 `session/renamed` 一起复制 ⇒ 分叉出来的会话**继承**源的名字（那是对日志的忠实读数）。
+   */
+  const 切到日志 = async (file: string, 回落: string) => {
+    // 回放走 `tui/resume.ts` 的**只读**那条路（末行残行只报不修——它要交回原文，不改被看的那份日志）
+    const 历史 = await readSession(file)
+    当前.logFile = file
+    当前.sessionId = 历史.sessionId ?? 回落
+    当前.title = 历史.title
+    当前.memorySession = { injected: new Set(), used: 0 } // 换了会话 = 换一份「注入过哪些记忆」的账
+    return {
+      ok: true as const,
+      info: infoOf(),
+      model: 会话模型,
+      entries: 历史.entries,
+      省略: 历史.省略,
+      tornTail: 历史.tornTail,
+    }
+  }
+  /**
+   * 换会话（刀17b `/new` `/resume`、刀17c `/fork`）——**先备好新的，再换**：任何一步失败都原样退回，
    * 当前会话照旧能跑（换会话失败最不该付出的代价是「把手里这个也弄丢了」）。
    *
-   * `sessionId` 的来源（`/resume`）：**日志里那条**（`state.sessionId`）——它才是这次会话的身份，
-   * 而 `--resume` 那条路上壳显示的是装配时新生成的 `t-<now>`（`buildSession` 的老行为，此处不沿用：
-   * `/status` 摆一个与日志对不上的 id 是**假读数**，比不显示更糟）。空日志（还没建会话）⇒ 用新的。
+   * 三条路都只差「新文件怎么来」：`/new` 是新路径（还没落盘，回放自然是空的）、`/resume` 是用户挑的那份、
+   * `/fork` 由 core 把当前日志的前缀复制成一份新日志（**源一个字不改**，想接着原来的路走就 `/resume` 回去）。
    */
-  const 换会话 = async (目标: { kind: 'new' } | { kind: 'resume'; file: string }) => {
+  const 换会话 = async (目标: SwitchTarget) => {
     try {
       if (目标.kind === 'new') {
         const ts = Date.now()
-        当前.sessionId = `t-${ts}`
-        当前.logFile = makeNewSessionLogFile(cwd, ts)
-        当前.title = ''
-        当前.memorySession = { injected: new Set(), used: 0 } // 新会话 = 新的一份「注入过哪些记忆」的账
-        return { ok: true as const, info: infoOf(), model: 会话模型, entries: [], 省略: 0, tornTail: false }
+        return await 切到日志(makeNewSessionLogFile(cwd, ts), `t-${ts}`)
       }
-      // 回放走 `tui/resume.ts` 的**只读**那条路（末行残行只报不修——它要交回前一份日志的原文）
-      const 历史 = await readSession(目标.file)
-      当前.logFile = 目标.file
-      当前.sessionId = 历史.sessionId ?? `t-${Date.now()}`
-      // 标题以**日志投影**为准（`/rename` 写的就是它）：壳那份镜像可能还停在上一个会话的名字上
-      当前.title = 历史.title
-      return {
-        ok: true as const,
-        info: infoOf(),
-        model: 会话模型,
-        entries: 历史.entries,
-        省略: 历史.省略,
-        tornTail: 历史.tornTail,
+      if (目标.kind === 'fork') {
+        const { file } = await forkCurrent({
+          cwd,
+          sourceFile: 当前.logFile,
+          ...(目标.atSeq !== undefined ? { atSeq: 目标.atSeq } : {}),
+        })
+        return await 切到日志(file, '')
       }
+      return await 切到日志(目标.file, '')
     } catch (error) {
       return { ok: false as const, error: error instanceof Error ? error.message : String(error) }
     }
