@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 /**
- * **交互层的真闭环**（spec/tui.md 刀8–刀17）。
+ * **交互层的真闭环**（spec/tui.md 刀8–刀19）。
  *
  * 为什么必须真起 pty：`tui-editor.test.ts` / `tui-commands.test.ts` / `tui-files.test.ts` 测的都是
  * **纯状态机**——它们答的是「按这个键状态机怎么变」。而「按下去的键**到底有没有**变成那个状态」
@@ -235,7 +235,7 @@ async function 等日志静下来(cwd: string, 文件名: string, 静默ms = 400
   }
 }
 
-describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8–刀17）', () => {
+describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8–刀19）', () => {
   /** 每个用例的公共前半段：真装配 + 面板起来。 */
   async function 起面板(extraEnv: Record<string, string> = {}, record?: string, rows = 34) {
     const cwd = await tempDir()
@@ -1119,6 +1119,95 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       expect(JSON.stringify(第三轮请求?.body.messages), '保留窗口里的近况还在').toContain('第二轮：小问题')
     } finally {
       tui.kill()
+      mock.close()
+    }
+  }, 180_000)
+
+  it('★ 刀19：`/theme` 三档面板 → 采纳写进设置 + **铺面上真的换了色** → 重启仍是那一档', async () => {
+    const record = await tempDir()
+    const rec = join(record, 'rec.jsonl')
+    await writeFile(rec, '', 'utf8')
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMock('text', rec)
+    const 设置 = join(home, '.config', 'daluo', 'settings.json')
+    // 帧里的 ANSI 断言（`screen()` 是去过色的，故这两条走 `raw()`）：
+    // 深色主题的用户标记是 green ⇒ 256 色终端下 `\x1b[32m`；浅色主题每槽都是 hex ⇒ chalk 降级成 `\x1b[38;5;N`。
+    const 用户绿 = /\u001b\[32m/u
+    const 分隔灰 = /\u001b\[90m/u
+    const 降级色 = /\u001b\[38;5;\d+m/u
+    const tui = startTui(cwd, home, mock.port)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      expect(tui.raw(), '起手是深色（没探到终端底色 ⇒ 按深色）').toMatch(用户绿)
+      expect(tui.raw()).toMatch(分隔灰)
+
+      // ── 面板三档 + 判定依据（依据要能让人自己复核，不是一句「按终端」）──────────
+      tui.write('/theme')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('当前：跟随终端'), 15_000, '/theme 面板')
+      for (const 名 of ['跟随终端', '深色', '浅色']) expect(tui.screen()).toContain(名)
+      expect(tui.screen(), '探不到就要说出来（不假装那是「跟随终端」的结果）').toContain('没读到 COLORFGBG')
+
+      // ── 选「浅色」（↓ 两次：ink 每个 data chunk 只解一个键，必须一写一键）────────
+      tui.write('\u001b[B')
+      await sleep(250)
+      tui.write('\u001b[B')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('已写进'), 20_000, '换主题回执')
+      expect(消息区(tui.screen())).toContain('主题：浅色')
+      expect(消息区(tui.screen())).toContain('设置里钉的是浅色')
+      expect(消息区(tui.screen()), '回执要说清写去了哪个文件').toContain('.config/daluo/settings.json')
+
+      // ★ 立即生效：**从回执那一帧起**看原始流（截长窗口会把切换前的深色帧也圈进来，
+      // 而那是切换**之前**的帧——按固定字节数截尾判「还有没有绿」就是这么假红过的）
+      await sleep(300)
+      const 切点 = tui.raw().lastIndexOf('现在用浅色')
+      expect(切点, '回执要在原始流里').toBeGreaterThan(0)
+      const 末帧 = tui.raw().slice(切点)
+      expect(末帧, '浅色主题下不许再出现深色的 green').not.toMatch(用户绿)
+      expect(末帧, '浅色主题下不许再出现深色的 gray').not.toMatch(分隔灰)
+      expect(末帧, '浅色主题每槽都是 hex ⇒ 应该是 256 色降级码').toMatch(降级色)
+
+      // ── 盘上：偏好落在设置里（与网页端同一个键）────────────────────────────
+      const 盘上 = JSON.parse(await readFile(设置, 'utf8')) as { values?: Record<string, unknown> }
+      expect(盘上.values?.['ui.theme'], '★ /theme 写的是设置里的 ui.theme').toBe('light')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+
+    // ── 重启：从盘上读回来（这才是「写进设置」的意义）────────────────────────
+    const 二号 = startTui(cwd, home, mock.port)
+    try {
+      await 二号.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '第二面板起来')
+      expect(二号.raw(), '★ 重启后仍是浅色（偏好来自设置，不是进程内状态）').not.toMatch(用户绿)
+      expect(二号.raw()).toMatch(降级色)
+      二号.write('/theme')
+      await sleep(250)
+      二号.write('\r')
+      await 二号.waitFor((s) => s.includes('当前：浅色'), 15_000, '/theme 面板标出当前档')
+      expect(二号.screen()).toContain('设置里钉的是浅色')
+
+      // ── 带参数的两条路（同 `/rewind`/`/fork`：带了就不开面板）──────────────────
+      二号.write('\u001b') // Esc 关面板
+      await sleep(250)
+      二号.write('/theme purple')
+      await sleep(250)
+      二号.write('\r')
+      await 二号.waitFor((s) => s.includes('用法：/theme'), 15_000, '不认识的档要说用法')
+      expect(消息区(二号.screen()), '不静默落到缺省（那会把用户要的档悄悄换掉）').toContain('收到 "purple"')
+      二号.write('/theme dark')
+      await sleep(250)
+      二号.write('\r')
+      await 二号.waitFor((s) => s.includes('主题：深色 ⇒'), 20_000, '/theme dark 直切')
+      expect(消息区(二号.screen()), '带参数时**不开面板**（我就要这个，别让人再按一次 Enter）').not.toContain('过滤：')
+      const 改后 = JSON.parse(await readFile(设置, 'utf8')) as { values?: Record<string, unknown> }
+      expect(改后.values?.['ui.theme']).toBe('dark')
+    } finally {
+      二号.kill()
       mock.close()
     }
   }, 180_000)

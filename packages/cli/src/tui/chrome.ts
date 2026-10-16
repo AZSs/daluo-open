@@ -6,12 +6,20 @@
  * ⇒ 拿出去既压住了 `app.ts`，也让这三块能被单独量（对齐、光标切分不必起 pty）。
  *
  * 版式数字全部来自 `layout.ts`（页边距 / 标记字形 / 续行缩进），这里不再写第二份。
+ * **颜色全部来自 `theme.ts` 的语义槽**（刀19）：这里只写「这一块用哪个槽做边框/选中/说明」，
+ * 具体色值随主题走（缺省 `DARK`，故既有调用方不传也不变）。
  */
 import { createElement as h } from 'react'
 import { Box, Text } from 'ink'
 import { CONTINUATION, GLYPH, mark } from './layout.ts'
-import { dialogRows, type DialogState } from './dialog.ts'
+import { dialogHint, dialogRows, type DialogState } from './dialog.ts'
 import type { EditorState } from './editor.ts'
+import { lineColor, visibleBodyLines, type TuiModel } from './screen.ts'
+import { statusLine, type StatusInput } from './status-bar.ts'
+import { DARK, type Theme } from './theme.ts'
+
+/** 帮助面板的标题行（正文来自 `commands.ts` 的 `helpLines()`——不抄第二份）。 */
+const HELP_TITLE = '键位与命令'
 
 /** 光标所在行的三段切分：`[光标前, 光标下字符(可能为空格), 光标后]`。 */
 export function caretSegments(line: string, col: number): [string, string, string] {
@@ -20,17 +28,58 @@ export function caretSegments(line: string, col: number): [string, string, strin
 }
 
 /**
+ * 消息区那一块（刀18 的分区：表头 / **消息区** / 输入区）：模态面板、帮助面板、常规消息流
+ * 三者**在同一块区域里互相顶替**（`height` 不变，谁占着谁说了算）。
+ * 模态层连输入区一起顶掉（模态就是「别的都不能动」）；帮助面板顶掉消息区但从第一条读起（吸顶）。
+ */
+export function bodyView(o: {
+  dialog: DialogState | null
+  helpOpen: boolean
+  help: { lines: readonly string[] }
+  model: TuiModel
+  height: number
+  宽: number
+  主题?: Theme
+}): ReturnType<typeof h>[] {
+  const 主题 = o.主题 ?? DARK
+  if (o.dialog !== null) return [modalPanel(o.dialog, o.宽, o.height, 主题)]
+  const 行 = o.helpOpen ? o.help.lines : visibleBodyLines(o.model, o.height, 主题)
+  // 空行必须写成**一个空格**：ink 不给 `<Text>{''}</Text>` 行高（实帧量到：整帧里一个空行都没有），
+  // 于是刀18 的「条目之间留一行空隙」会被静默吞掉——屏上各块首尾相接，读不出边界。
+  return 行.map((line, i) => h(Text, { key: i, color: o.helpOpen ? undefined : lineColor(line, 主题) }, line === '' ? ' ' : line))
+}
+
+/**
+ * 状态栏那一行（刀4 / 刀14 / 刀16）：面板提示 / 帮助提示 / 常驻状态——**三段互斥**，写在一处。
+ * 素材与「装不下丢谁」的规则在 `status-bar.ts`（纯函数，有判据）；面板开着时这一行让给面板
+ * （面板的键也不一样，继续显示「空闲」会误导）——模态层优先（刀16）。
+ */
+export function statusView(o: {
+  dialog: DialogState | null
+  helpOpen: boolean
+  help: { above: number; below: number }
+  素材: StatusInput
+  宽: number
+}): string {
+  if (o.dialog !== null) return dialogHint(o.dialog)
+  if (!o.helpOpen) return statusLine(o.素材, o.宽)
+  return `${HELP_TITLE} · ↑↓ 逐行 · PgUp/PgDn 翻页 · Esc/? 关闭`
+    + (o.help.below > 0 ? ` · 下面还有 ${o.help.below} 行` : '')
+    + (o.help.above > 0 ? ` · 上面还有 ${o.help.above} 行` : '')
+}
+
+/**
  * 模态面板（刀16 的 `/model` 与 `/status`）：**圆角框**。
  * 它是「另一层」的东西——框把它与对话分开（此前只靠缩进，看着像消息的一部分）。
  * 宽度给**内容宽**（框自己占 2 列）、盒内左右各留 1 列，故候选表可用宽是 `内容宽 - 4`；
  * 行数按消息区可用高度夹住（框的上下边各占 1 行），免得长候选表把面板顶出屏幕。
  */
-export function modalPanel(dialog: DialogState, 内容宽: number, 高度: number): ReturnType<typeof h> {
+export function modalPanel(dialog: DialogState, 内容宽: number, 高度: number, 主题: Theme = DARK): ReturnType<typeof h> {
   const 行 = dialogRows(dialog, 内容宽 - 4).slice(0, Math.max(1, 高度 - 2))
   return h(
     Box,
-    { key: 'dialog', flexDirection: 'column', borderStyle: 'round', borderColor: 'gray', paddingX: 1, width: 内容宽 },
-    ...行.map((r, i) => h(Text, { key: `d${i}`, ...(r.selected ? { inverse: true } : { color: 'gray' }) }, r.text)),
+    { key: 'dialog', flexDirection: 'column', borderStyle: 'round', borderColor: 主题.色.次要, paddingX: 1, width: 内容宽 },
+    ...行.map((r, i) => h(Text, { key: `d${i}`, ...(r.selected ? { inverse: true } : { color: 主题.色.次要 }) }, r.text)),
   )
 }
 
@@ -51,7 +100,7 @@ export function menuView(o: {
   hasMore: boolean
   索引中: boolean
   搜索行: string | null
-}): ReturnType<typeof h>[] {
+}, 主题: Theme = DARK): ReturnType<typeof h>[] {
   if (o.让位) return []
   if (o.候选中) {
     return [
@@ -59,22 +108,22 @@ export function menuView(o: {
         const sel = i === o.cur
         return h(
           Text,
-          { key: `m${i}`, ...(sel ? { color: 'cyan' } : {}) },
+          { key: `m${i}`, ...(sel ? { color: 主题.色.强调 } : {}) },
           sel ? '▸ ' : '  ',
           it.label,
-          it.describe ? h(Text, { color: 'gray' }, `  ${it.describe}`) : null,
+          it.describe ? h(Text, { color: 主题.色.次要 }, `  ${it.describe}`) : null,
         )
       }),
-      ...(o.hasMore ? [h(Text, { key: 'm-more', color: 'gray' }, `  …还有更多（继续打字收窄）`)] : []),
+      ...(o.hasMore ? [h(Text, { key: 'm-more', color: 主题.色.次要 }, `  …还有更多（继续打字收窄）`)] : []),
     ]
   }
-  if (o.索引中) return [h(Text, { key: 'm-loading', color: 'gray' }, '  正在索引工作区文件…')]
+  if (o.索引中) return [h(Text, { key: 'm-loading', color: 主题.色.次要 }, '  正在索引工作区文件…')]
   if (o.搜索行 === null) return []
   return [h(
     Text,
     { key: 'search' },
-    h(Text, { color: 'yellow' }, '反向搜索'),
-    h(Text, { color: 'gray' }, ` ${o.搜索行}`),
+    h(Text, { color: 主题.色.强调 }, '反向搜索'),
+    h(Text, { color: 主题.色.次要 }, ` ${o.搜索行}`),
   )]
 }
 
@@ -87,16 +136,17 @@ export function inputView(
   win: { start: number; rows: readonly string[] },
   editor: EditorState,
   让位: boolean,
+  主题: Theme = DARK,
 ): ReturnType<typeof h>[] {
   if (让位) return []
   return win.rows.map((line, i) => {
     const gutter = i === 0 ? mark(GLYPH.user) : CONTINUATION
-    if (win.start + i !== editor.row) return h(Text, { key: `e${i}` }, h(Text, { color: 'green' }, gutter), line)
+    if (win.start + i !== editor.row) return h(Text, { key: `e${i}` }, h(Text, { color: 主题.色.用户 }, gutter), line)
     const [pre, at, post] = caretSegments(line, editor.col)
     return h(
       Text,
       { key: `e${i}` },
-      h(Text, { color: 'green' }, gutter),
+      h(Text, { color: 主题.色.用户 }, gutter),
       pre,
       h(Text, { inverse: true }, at),
       post,

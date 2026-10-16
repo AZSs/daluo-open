@@ -47,9 +47,10 @@ export interface DialogState {
 
 /**
  * 面板的「采纳」语义（见 `DialogState.intent`）：
- * `'model'` = 切本会话模型（刀16）、`'resume'` = 换会话（刀17b）、`'rewind'` = 回退到某个锚点（刀17d）。
+ * `'model'` = 切本会话模型（刀16）、`'resume'` = 换会话（刀17b）、`'rewind'` = 回退到某个锚点（刀17d）、
+ * `'theme'` = 换主题（刀19：写进设置，跨端同一份偏好）。
  */
-export type DialogIntent = 'model' | 'resume' | 'rewind'
+export type DialogIntent = 'model' | 'resume' | 'rewind' | 'theme'
 
 /** 列表可见行数（超出就开窗——面板不该长到把整屏吃掉）。 */
 export const DIALOG_ROWS = 8

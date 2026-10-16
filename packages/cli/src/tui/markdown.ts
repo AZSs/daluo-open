@@ -12,6 +12,7 @@ import type { HighlightResult } from './highlight-core.ts'
 import type { LanguageFn } from './highlight-language.ts'
 import { Renderer, marked, type Tokens } from 'marked'
 import chalk from 'chalk'
+import { DARK, 染色, type Theme, type ThemeSlots } from './theme.ts'
 import hljs from 'highlight.js/lib/core'
 import javascript from 'highlight.js/lib/languages/javascript'
 import typescript from 'highlight.js/lib/languages/typescript'
@@ -36,43 +37,50 @@ for (const [name, lang] of Object.entries(语言包)) hljs.registerLanguage(name
 /** `highlightAuto` 的候选集（不把全部注册语言都丢进去，避免错判到冷门语法）。 */
 const 自动候选 = ['javascript', 'typescript', 'bash', 'json', 'python', 'yaml']
 
-const theme: Record<string, (text: string) => string> = {
-  'hljs-keyword': chalk.blue,
-  'hljs-built_in': chalk.cyan,
-  'hljs-type': chalk.cyan,
-  'hljs-literal': chalk.magenta,
-  'hljs-number': chalk.magenta,
-  'hljs-operator': chalk.white,
-  'hljs-punctuation': chalk.white,
-  'hljs-property': chalk.yellow,
-  'hljs-attr': chalk.yellow,
-  'hljs-variable': chalk.white,
-  'hljs-template-variable': chalk.white,
-  'hljs-string': chalk.green,
-  'hljs-char': chalk.green,
-  'hljs-comment': chalk.gray,
-  'hljs-doctag': chalk.gray,
-  'hljs-function': chalk.yellow,
-  'hljs-title': chalk.yellow,
-  'hljs-params': chalk.white,
-  'hljs-tag': chalk.blue,
-  'hljs-name': chalk.blue,
-  'hljs-selector-tag': chalk.blue,
-  'hljs-section': chalk.blue.bold,
-  'hljs-bullet': chalk.magenta,
-  'hljs-emphasis': chalk.italic,
-  'hljs-strong': chalk.bold,
-  'hljs-addition': chalk.green,
-  'hljs-deletion': chalk.red,
-  'hljs-link': chalk.blue.underline,
+/**
+ * hljs 的类名 → 染色（**按主题现算**：类名到槽的对应关系是语义，与主题无关；
+ * 槽到色值那一步在 `theme.ts`——所以这里不再出现任何字面色名）。
+ */
+function 高亮主题(主题: Theme): Record<string, (text: string) => string> {
+  const 染 = (槽: keyof ThemeSlots): ((text: string) => string) => 染色(主题.色[槽])
+  return {
+    'hljs-keyword': 染('语法关键字'),
+    'hljs-built_in': 染('语法类型'),
+    'hljs-type': 染('语法类型'),
+    'hljs-literal': 染('语法字面量'),
+    'hljs-number': 染('语法字面量'),
+    'hljs-operator': 染('语法标点'),
+    'hljs-punctuation': 染('语法标点'),
+    'hljs-property': 染('语法属性'),
+    'hljs-attr': 染('语法属性'),
+    'hljs-variable': 染('语法标点'),
+    'hljs-template-variable': 染('语法标点'),
+    'hljs-string': 染('语法字符串'),
+    'hljs-char': 染('语法字符串'),
+    'hljs-comment': 染('次要'),
+    'hljs-doctag': 染('次要'),
+    'hljs-function': 染('语法属性'),
+    'hljs-title': 染('语法属性'),
+    'hljs-params': 染('语法标点'),
+    'hljs-tag': 染('语法关键字'),
+    'hljs-name': 染('语法关键字'),
+    'hljs-selector-tag': 染('语法关键字'),
+    'hljs-section': (t: string): string => 染('语法关键字')(chalk.bold(t)),
+    'hljs-bullet': 染('语法字面量'),
+    'hljs-emphasis': chalk.italic,
+    'hljs-strong': chalk.bold,
+    'hljs-addition': 染('语法字符串'),
+    'hljs-deletion': 染('工具失败'),
+    'hljs-link': (t: string): string => 染('链接')(chalk.underline(t)),
+  }
 }
 
-function nodeToAnsi(node: Node): string {
+function nodeToAnsi(node: Node, 主题色: Record<string, (text: string) => string>): string {
   if (node instanceof TextNode) return node.text
   if (node instanceof HTMLElement) {
-    const content = node.childNodes.map(nodeToAnsi).join('')
+    const content = node.childNodes.map((c) => nodeToAnsi(c, 主题色)).join('')
     for (const className of node.getAttribute('class')?.split(/\s+/) ?? []) {
-      const paint = theme[className]
+      const paint = 主题色[className]
       if (paint) return paint(content)
     }
     return content
@@ -89,12 +97,13 @@ function 高亮(code: string, language?: string): HighlightResult | null {
   }
 }
 
-/** 代码高亮：语言未注册则原样返回（避免 hljs 打日志）。 */
-export function highlightToAnsi(code: string, language?: string): string {
+/** 代码高亮：语言未注册则原样返回（避免 hljs 打日志）。`主题` 决定类名染成什么色（刀19）。 */
+export function highlightToAnsi(code: string, language?: string, 主题: Theme = DARK): string {
   if (!code) return ''
   if (language && !hljs.getLanguage(language)) return code
   const 结果 = 高亮(code, language)
-  return 结果 ? parse(结果.value).childNodes.map(nodeToAnsi).join('') : code
+  const 色 = 高亮主题(主题)
+  return 结果 ? parse(结果.value).childNodes.map((n) => nodeToAnsi(n, 色)).join('') : code
 }
 
 const unescapeHtml = (html: string): string =>
@@ -104,6 +113,25 @@ const unescapeHtml = (html: string): string =>
 
 class AnsiRenderer extends Renderer<string> {
   /**
+   * 主题（刀19）：**构造时注入**——渲染器是纯函数的一部分，主题变了就得换一个新的渲染器
+   * （不给它一个可在渲染中途变的字段：那会让「同一段文本渲两次」不再逐字节可复现）。
+   *
+   * 显式写字段而不用「构造函数参数属性」：本仓开着 `erasableSyntaxOnly`
+   * （Node 原生直跑的前提，见 `scripts/check-erasable.ts`），参数属性那种语法它不收。
+   */
+  readonly #主题: Theme
+
+  constructor(主题: Theme) {
+    super()
+    this.#主题 = 主题
+  }
+
+  /** 槽 → 染色函数（本类里所有着色都经这里，故本文件不出现字面色名）。 */
+  染(槽: keyof ThemeSlots): (text: string) => string {
+    return 染色(this.#主题.色[槽])
+  }
+
+  /**
    * 代码块画成**框**（刀18）：`┌ ts` / `│ <高亮代码>` / `└─`。
    *
    * 改掉的是「把 ``` 记号原样印出来」那种做法——markdown 的围栏是**记号不是内容**，
@@ -112,31 +140,35 @@ class AnsiRenderer extends Renderer<string> {
    * 硬画一条固定长度的右边缘反而会在窄终端里折行。左边框已经足够把「这段是代码」圈出来。
    */
   override code({ text, lang }: Tokens.Code): string {
-    const 头 = chalk.gray(lang ? `┌ ${lang}` : '┌')
-    const 体 = text.split('\n').map((l) => chalk.gray('│ ') + highlightToAnsi(l, lang))
-    return `\n${[头, ...体, chalk.gray('└─')].join('\n')}\n`
+    const 框 = this.染('次要')
+    const 头 = 框(lang ? `┌ ${lang}` : '┌')
+    const 体 = text.split('\n').map((l) => 框('│ ') + highlightToAnsi(l, lang, this.#主题))
+    return `\n${[头, ...体, 框('└─')].join('\n')}\n`
   }
 
   override blockquote({ tokens }: Tokens.Blockquote): string {
     const body = this.parser.parse(tokens).trim()
-    return `\n${body.split('\n').map((l) => chalk.gray('│ ') + l).join('\n')}\n`
+    const 框 = this.染('次要')
+    return `\n${body.split('\n').map((l) => 框('│ ') + l).join('\n')}\n`
   }
 
   /** 标题：**不印 `#` 记号**（它是标记不是内容），层级用「加粗 + 下划线 / 加粗」区分。 */
   override heading({ tokens, depth }: Tokens.Heading): string {
     const text = this.parser.parseInline(tokens)
-    return `\n${depth <= 2 ? chalk.cyan.bold.underline(text) : chalk.cyan.bold(text)}\n`
+    const 标题 = this.染('强调')
+    return `\n${depth <= 2 ? 标题(chalk.bold.underline(text)) : 标题(chalk.bold(text))}\n`
   }
 
   override hr(): string {
-    return `\n${chalk.gray('─'.repeat(20))}\n`
+    return `\n${this.染('次要')('─'.repeat(20))}\n`
   }
 
   override list(token: Tokens.List): string {
+    const 记号 = this.染('次要')
     const body = token.items
       .map((item, i) => {
         const text = this.listitem(item)
-        const prefix = token.ordered ? chalk.gray(`${(token.start || 1) + i}. `) : chalk.gray('• ')
+        const prefix = token.ordered ? 记号(`${(token.start || 1) + i}. `) : 记号('• ')
         const lines = text.split('\n')
         const first = prefix + (lines[0] ?? '')
         const rest = lines.slice(1).filter((l) => l.length > 0).map((l) => '  ' + l)
@@ -151,7 +183,7 @@ class AnsiRenderer extends Renderer<string> {
   }
 
   override checkbox({ checked }: Tokens.Checkbox): string {
-    return checked ? chalk.green('[x] ') : chalk.gray('[ ] ')
+    return checked ? this.染('工具成功')('[x] ') : this.染('次要')('[ ] ')
   }
 
   override paragraph({ tokens }: Tokens.Paragraph): string {
@@ -160,8 +192,9 @@ class AnsiRenderer extends Renderer<string> {
 
   override table(token: Tokens.Table): string {
     // 简化：cell 间用 │ 连接，不做列宽对齐（终端宽窄不一，先保可读）。
+    const 线 = this.染('次要')
     const row = (cells: Tokens.TableCell[]): string =>
-      cells.map((c) => this.parser.parseInline(c.tokens)).join(chalk.gray(' │ '))
+      cells.map((c) => this.parser.parseInline(c.tokens)).join(线(' │ '))
     const header = chalk.bold(row(token.header))
     const rows = token.rows.map(row)
     return `\n${header}\n${rows.join('\n')}\n`
@@ -176,7 +209,7 @@ class AnsiRenderer extends Renderer<string> {
   }
 
   override codespan({ text }: Tokens.Codespan): string {
-    return chalk.yellow(text)
+    return this.染('行内代码')(text)
   }
 
   override br(): string {
@@ -188,12 +221,12 @@ class AnsiRenderer extends Renderer<string> {
   }
 
   override link({ href, tokens }: Tokens.Link): string {
-    return `${chalk.blue.underline(this.parser.parseInline(tokens))} ${chalk.gray(`(${href})`)}`
+    return `${this.染('链接')(chalk.underline(this.parser.parseInline(tokens)))} ${this.染('次要')(`(${href})`)}`
   }
 
   override image({ href, tokens, text }: Tokens.Image): string {
     const alt = this.parser.parseInline(tokens) || text
-    return chalk.gray(`![${alt}](${href})`)
+    return this.染('次要')(`![${alt}](${href})`)
   }
 
   override text(token: Tokens.Text | Tokens.Escape): string {
@@ -201,9 +234,9 @@ class AnsiRenderer extends Renderer<string> {
   }
 }
 
-/** markdown → ANSI 字符串（纯函数，供渲染层与单测复用）。 */
-export function renderMarkdownToAnsi(content: string): string {
-  return (marked.parse(content, { renderer: new AnsiRenderer(), gfm: true, breaks: true }) as string).trim()
+/** markdown → ANSI 字符串（纯函数，供渲染层与单测复用）。`主题` 缺省 = 深色（= 刀19 之前的外观）。 */
+export function renderMarkdownToAnsi(content: string, 主题: Theme = DARK): string {
+  return (marked.parse(content, { renderer: new AnsiRenderer(主题), gfm: true, breaks: true }) as string).trim()
 }
 
 /**

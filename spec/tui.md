@@ -1,7 +1,7 @@
 # TUI（终端面板）
 
 > 状态：**accepted**（2026-10-15 起，随 TUI 增强分批落地）。B2 交付的 TUI 从「最小维持」长成「能用」。
-> 进度：刀1–刀18 已落地（刀1 滚动/吸底、刀2 markdown、刀3 工具行、刀4 状态栏、刀5 输入历史、刀6 渲染调度、刀7 真·全屏、刀8 多行输入区、刀9 `/` 命令与补全、刀10 `@` 文件提及、刀11 帮助面板、刀12 `Ctrl+R` 历史搜索、刀13 工具卡正文/折叠/`Ctrl+O`、刀14 状态栏增强、刀15 思维链块、刀16 模态层/`/model`/`/status`、刀18 版式重校）；**刀17 已完成**（`/rename` `/new` `/resume` `/fork` `/rewind` `/compact` 六条会话类命令全部落地）；刀19–刀23 见下节（续·对齐同类批次）。
+> 进度：刀1–刀19 已落地（刀1 滚动/吸底、刀2 markdown、刀3 工具行、刀4 状态栏、刀5 输入历史、刀6 渲染调度、刀7 真·全屏、刀8 多行输入区、刀9 `/` 命令与补全、刀10 `@` 文件提及、刀11 帮助面板、刀12 `Ctrl+R` 历史搜索、刀13 工具卡正文/折叠/`Ctrl+O`、刀14 状态栏增强、刀15 思维链块、刀16 模态层/`/model`/`/status`、刀18 版式重校、刀19 主题）；**刀17 已完成**（`/rename` `/new` `/resume` `/fork` `/rewind` `/compact` 六条会话类命令全部落地）；刀20–刀23 见下节（续·对齐同类批次）。
 
 ## 背景与判据
 
@@ -167,7 +167,11 @@ B2 的 TUI 只有 `packages/cli/src/tui/app.ts` 72 行：固定 header + 单列�
     表头恒一行 / **正文从同一列起** / 条目间恰好一行空隙 / 卡片规则线 / headless 输入行标记 /
     ★ 残尾不被拼到下一轮 + 反向那条）+ `tui.test.ts`（新增两条：工具边界固化的段落收尾时一并收盘、
     收尾无正文不落空条目；滚动窗口按新栅格重算）+ `tui-commands.test.ts` + 真 pty e2e 12 例全绿。
-19. ⬜ **主题（dark / light / auto，跟随终端）** —— `claudecode` `theme.ts:92-103`、`opencode` 33 套、`pi` `system-theme.ts:465`（WCAG 对比度自动生成）、`kimi-code` `theme/detect.ts`、`codex` `theme_picker.rs`、`dsh-TUI` `themeCatalog.ts`。本仓现状：颜色硬编码。
+19. ✅ **主题（dark / light / auto，跟随终端）**（2026-10-16，刀19） —— `claudecode` `theme.ts:92-103`、`opencode` 33 套、`pi` `system-theme.ts:465`（WCAG 对比度自动生成）、`kimi-code` `theme/detect.ts`、`codex` `theme_picker.rs`、`dsh-TUI` `themeCatalog.ts`。刀18 前现状：颜色硬编码。
+    **落地**：`tui/theme.ts`（**偏好 → 判定 → 主题** 三层：`ThemeChoice` `system|light|dark` / `resolveTheme()` / 16 个语义槽的 `Theme`）+ 线程化（`markdown.ts` 的 `AnsiRenderer` 改成按槽取色、`screen.ts` 的 `bodyLines/lineColor/visibleBodyLines/renderLines/renderMd`、`chrome.ts` 的面板/候选/输入区、`panels.ts` 的 `openThemePanel`/`theme`/`acceptTheme`、`app.ts` 的 `intent: 'theme'`、`tui.ts` 读设置并注入）。所有函数都带**缺省参数 `主题 = DARK`** ⇒ 既有调用方与既有用例零改动即保持旧行为。
+    **七条取舍**：① **偏好 ≠ 判定 ≠ 主题**：偏好（`ui.theme`，与网页端**同一个键**）只记「用户要哪一档」，判定把 `system` 档探成实际主题，主题才是色值——于是「跟随终端」不等于「我不知道」，面板能如实说出**判定依据**；② **深色预设逐字沿用旧字面色名**（`green`/`gray`/…）⇒ 外观不漂，有 golden 判据钉住；**浅色预设全部 hex 且每槽对白底 ≥4.5:1**（WCAG AA：色名在白底上挑不出可读的，也只有 hex 才算得出对比度；实测最低 5.0:1）；③ **只认 `COLORFGBG`**（取最后一段：0–6 深 / 8–15 亮 / 7·非数字·空 ⇒ 探不到）——OSC 11 要读终端回答，会与 ink 抢 stdin 字节；**探不到就按深色并如实说依据**（回执与面板都写「没读到 COLORFGBG…⇒ 按深色」），不把缺省说成探测结果；④ **不加 `DALUO_THEME` 环境旋钮**（一个偏好一个落点，也免动配置闸的旋钮登记）；⑤ **写设置失败就不换主题**——「屏上换了、下次启动变回去」比没换更难查；⑥ **渲染缓存键必须含主题名**（`${主题.name}\u0000${text}`），否则换主题后端上的是旧颜色的 ANSI；⑦ `/theme <档>` **带了参数就不开面板**直切（同 `/rewind` `/fork`），不认识的档**不静默落缺省**（那会把用户要的档悄悄换掉），回一句用法并原样回显收到的参数。
+    **判据**：`tui-theme.test.ts`（12 例：两套预设键集相同 / **DARK 逐条 golden** / **LIGHT 每槽 hex 且对白底 ≥4.5:1**（测试内自带 WCAG 计算）/ `染色` 在 level 1 给基本码、level 3 给 `38;2;…`、未知名不染 / `COLORFGBG` 各形状 + 三态 + 依据含原始值 / `lineColor` 缺省 == DARK / ★ **同一段正文换主题真的重渲**且重复调用各自稳定）+ 真 pty e2e（起手深色 → `/theme` 面板三档且写着「没读到 COLORFGBG」→ 选浅色 → 回执含「主题：浅色」「设置里钉的是浅色」与设置文件路径 → **从回执那一帧起**原始流里不再有深色的 `\x1b[32m`/`\x1b[90m`、而有 `38;5;N` 降级码 → 盘上 `ui.theme === 'light'`；**重启**后仍是浅色、面板标「当前：浅色」；`/theme purple` 说用法并回显 `"purple"`；`/theme dark` 直切、**不开面板**、盘上变 `dark`）。
+    **e2e 的一处坑**：判「切换之后还有没有旧颜色」必须**从回执那一帧起切**（`raw().lastIndexOf('现在用浅色')`）——按固定字节数截尾会把**切换之前**的深色帧也圈进来，那是假红。
 20. ⬜ **完成通知 + 终端标题 + OSC 9;4 进度** —— `claudecode` `services/notifier.ts:24-93`、`dsh-TUI` `terminal-notification.ts`、`kimi-code` `notifyTerminalOnce`、`codex` `notifications/mod.rs:14-53`、`pi` `terminal.ts:573`、`opencode` `attention.ts`。本仓现状：**零**（长任务跑完没有任何外提示）。
 21. ⬜ **`!` shell 模式**（整行走 shell，不进模型） —— `wave-agent` `useChat.tsx:1014-1024`、`claudecode` `inputModes.ts:16-20`、`opencode` `prompt/index.tsx:828-834`、`kimi-code` `custom-editor.ts:152-155`、`pi` `handleBashCommand`。本仓现状：**零**。
 22. ⬜ **草稿能力：外部编辑器（Ctrl+G）+ stash + undo** —— `claudecode`（`/vim` + stash + 50 步撤销）、`dsh-TUI` `PromptEditor.tsx` + `externalEditor.ts:4-63`、`opencode` `stash.tsx`、`pi` `undo-stack.ts` / `kill-ring.ts`、`kimi-code` `Ctrl-G`/`Ctrl--`、`codex` `external_editor.rs`。本仓现状：**零**。

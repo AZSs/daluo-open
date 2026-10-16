@@ -45,6 +45,7 @@ export const 非旋钮: readonly 非旋钮记载[] = [
   { 模式: 'DALUO_VERIFY_MAX_', 理由: '同上（`DALUO_VERIFY_MAX_TURNS` / `_MINUTES` 各自单独登记）' },
   { 模式: 'DALUO_FORMAT_VERSION', 理由: '导出常量：JSONL 格式版本号（`session/storage/jsonl.ts`），不是配置' },
   { 模式: 'DALUO_BRAND_MARK_', 前缀: true, 理由: 'UI 模板里的占位标记族（`server/src/ui/page.js` 与 `assets.ts`），不是配置' },
+  { 模式: 'DALUO_THEME', 理由: '**故意没有这个旋钮**（spec/tui.md 刀19 的取舍）：主题偏好走设置项 `ui.theme`（一个偏好一个落点，与网页端同一份）——源码里只出现在 `tui/theme.ts` 那段「为什么不加它」的注释里，没人读它' },
 ]
 
 /** 40 个真旋钮（按名字排序，便于对读）。 */
