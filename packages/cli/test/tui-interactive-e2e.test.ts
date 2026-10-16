@@ -2122,4 +2122,72 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       mock.close()
     }
   }, 180_000)
+
+  /**
+   * ★ 刀31：**assistant markdown 的按宽折行**（真帧）。刀30 把「纯文本、整行一个色」的那几档折了，
+   * 剩下的 markdown 当时写着「交给 ink」——80 列实帧证明那是错的：ink 折超宽行时**不补正文自己的
+   * 前缀**，于是段落/列表续行掉回版心左沿、**代码框与引用的 `│ ` 在续行上消失**（框破口）、长链接被
+   * 从中间劈开。这刀自研了 ANSI-aware 折行（`ansi-wrap.ts`：折点处收色、续行重放样式），markdown
+   * 在渲染器里按宽折。
+   *
+   * 判据按行读（`contains` 看不见「掉了一格」「丢了个边框」）：段落续行缩进 4（版心 2 + 正文列 2）、
+   * 代码框每一行都以 `  │ ` 起、拼回原文不吃字、整帧仍 34 行（折行不许把钉底的输入区顶出屏幕）。
+   */
+  it('★ 刀31：80 列下 markdown 的段落与代码框都折，续行留在栅格上（框不破口）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMock('md')
+    const tui = startTui(cwd, home, mock.port, {}, 34, 80)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await sleep(400)
+      tui.write('来一段 markdown')
+      await sleep(300)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('MARK31'), 30_000, 'markdown 正文落地')
+      await sleep(400)
+
+      /** **整屏**逐行（34 行都在），剥掉 ANSI——判行号/行数必须用整帧，见 `Tui.整屏`。 */
+      const 剥 = (s: string): string => s.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').replace(/\u001b\][^\u0007]*\u0007/g, '')
+      const 行 = 剥(await tui.整屏()).split('\n').map((l) => l.replace(/\r$/, ''))
+      while (行.length > 0 && (行[行.length - 1] ?? '') === '') 行.pop()
+      /** 行首空格数（页边距 2 + 这一行自己的缩进；标记字形不是空格，故条目首行只有 2）。 */
+      const 缩进 = (l: string): number => l.length - l.trimStart().length
+      /** 去掉页边距那两格（判据看的是版心内的栅格）。 */
+      const 版心 = (l: string): string => l.slice(2)
+
+      expect(行.length, '整帧照旧占满 34 行（折出来的行多了就会把钉底的输入区顶出屏幕）').toBe(34)
+
+      // ── ① 长段落：首行挂 `●`、续行缩到正文列（旧实况：续行掉回版心左沿，像新起一段没有标记的话） ──
+      const 首段 = 行.findIndex((l) => l.includes('M31段落'))
+      expect(首段, '段落那一行在消息区里').toBeGreaterThan(-1)
+      expect(缩进(行[首段]!), '条目首行：页边距 2（`●` 是字形不是空格）').toBe(2)
+      expect(版心(行[首段]!).startsWith('● '), '正文从第 3 列起').toBe(true)
+      let 段续 = 0
+      for (let i = 首段 + 1; i < 行.length && 行[i]!.trim() !== ''; i++) {
+        expect(缩进(行[i]!), `★ 段落续行的缩进：${JSON.stringify(行[i])}`).toBe(4)
+        段续++
+      }
+      expect(段续, '12×7 个宽字（≈170 列）在 74 列里必须折成多行').toBeGreaterThan(1)
+
+      // ── ② 长代码行：**每一行都带 `│ `**（旧实况：续行掉到版心左沿 ⇒ 代码框破口） ──────────
+      const 首框 = 行.findIndex((l) => l.includes('MARK31'))
+      expect(首框, '代码行在屏上').toBeGreaterThan(-1)
+      const 框行: string[] = []
+      for (let i = 首框; i < 行.length && 版心(行[i]!).startsWith('  │ '); i++) 框行.push(行[i]!)
+      expect(框行.length, '150 个 X 在 72 列（版心 76 - 边框 4）里必须折成多行').toBeGreaterThan(1)
+      for (const l of 框行) {
+        expect(缩进(l), `★ 代码框的每一行都在栅格上：${JSON.stringify(l)}`).toBe(4)
+        expect(版心(l).startsWith('  │ '), '每一行都从 `│ ` 起（续行不许丢边框）').toBe(true)
+      }
+      const 代码原文 = `const MARK31 = '${'X'.repeat(150)}'`
+      expect(
+        框行.map((l) => 版心(l).slice(4)).join('').replace(/\s+/g, ''),
+        '折行不许吃字（断点那个空白是允许丢的）',
+      ).toBe(代码原文.replace(/\s+/g, ''))
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 180_000)
 })

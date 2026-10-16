@@ -12,6 +12,7 @@ import type { HighlightResult } from './highlight-core.ts'
 import type { LanguageFn } from './highlight-language.ts'
 import { Renderer, marked, type Tokens } from 'marked'
 import chalk from 'chalk'
+import { wrapAnsiToWidth } from './ansi-wrap.ts'
 import { displayWidth } from './text-width.ts'
 import { DARK, 染色, type Theme, type ThemeSlots } from './theme.ts'
 import hljs from 'highlight.js/lib/core'
@@ -122,9 +123,16 @@ class AnsiRenderer extends Renderer<string> {
    */
   readonly #主题: Theme
 
-  constructor(主题: Theme) {
+  /**
+   * 正文可用宽（列，刀31）。**不给 = 不折**（= 刀31 之前的行为，逐字不变）。
+   * 构造时定死（与 `#主题` 一样是「渲染这段文本的一份配置」）。
+   */
+  readonly #宽?: number
+
+  constructor(主题: Theme, 宽?: number) {
     super()
     this.#主题 = 主题
+    this.#宽 = 宽 !== undefined && 宽 > 0 ? 宽 : undefined
   }
 
   /** 槽 → 染色函数（本类里所有着色都经这里，故本文件不出现字面色名）。 */
@@ -133,47 +141,80 @@ class AnsiRenderer extends Renderer<string> {
   }
 
   /**
+   * 折一行（`悬挂` 是行首那个前缀——代码框/引用的 `│ `——它**计入**可用宽）；不给宽 ⇒ 原样一行。
+   *
+   * **块级前缀是在折行之后拼的**，所以带前缀的块（`code` / `blockquote` / `list`）里，前缀是
+   * 折行输入的**一部分**：`wrapAnsiToWidth` 会把首行开头那几列当成「调用方拼的前缀」而不在那里断
+   * （见那条注释），这样「`• ` 后面一长串没空格的正文」不会把首行断成孤零零一个 `•`。
+   *
+   * 这里**不**给叶子层（`paragraph` 等）扣块级前缀的宽 —— 那些块在外层还会再折一次（用同一个
+   * 扣除后的可用宽），折行对「按 X 列切」是幂等的，所以先折后折结果一样（原先为它写了一层
+   * 「临时收窄再渲染」的机制，变异验证证明它**不可观察**，已删）。
+   */
+  折(行: string, 悬挂 = ''): string[] {
+    return this.#宽 === undefined ? [行] : wrapAnsiToWidth(行, this.#宽, 悬挂)
+  }
+
+  /**
    * 代码块画成**框**（刀18）：`┌ ts` / `│ <高亮代码>` / `└─`。
    *
    * 改掉的是「把 ``` 记号原样印出来」那种做法——markdown 的围栏是**记号不是内容**，
    * 印出来等于让读者看源码的标点（`#` 标题同理，见 `heading`）。框只画左边（竖线 + 上下角），
-   * **不画右边**：右边缘要在渲染时才知道内容宽，而本模块是纯函数 + 按文本 memo 的（宽度进不了缓存键）；
+   * **不画右边**：右边缘要在渲染时才知道内容宽（宽度是可选入参 `宽`，默认可缺）。
    * 硬画一条固定长度的右边缘反而会在窄终端里折行。左边框已经足够把「这段是代码」圈出来。
+   *
+   * **长代码行按宽折、续行补 `│ `**（刀31）：之前交给 ink 折，实帧里续行掉到版心左沿、
+   * 框破了个口；现在折在渲染器里，每行都自带边框（`悬挂` 就是那一列）。
    */
   override code({ text, lang }: Tokens.Code): string {
     const 框 = this.染('次要')
+    const 边框 = 框('│ ')
     const 头 = 框(lang ? `┌ ${lang}` : '┌')
-    const 体 = text.split('\n').map((l) => 框('│ ') + highlightToAnsi(l, lang, this.#主题))
+    const 体 = text.split('\n').flatMap((l) => this.折(边框 + highlightToAnsi(l, lang, this.#主题), 边框))
     return `\n${[头, ...体, 框('└─')].join('\n')}\n`
   }
 
   override blockquote({ tokens }: Tokens.Blockquote): string {
-    const body = this.parser.parse(tokens).trim()
     const 框 = this.染('次要')
-    return `\n${body.split('\n').map((l) => 框('│ ') + l).join('\n')}\n`
+    const 边框 = 框('│ ')
+    // 引文先按正文宽渲出来，再逐行补边框（补完那两列由这次折行的可用宽**扣掉**——所以不超宽）
+    const body = this.parser.parse(tokens).trim()
+    return `\n${body.split('\n').flatMap((l) => this.折(边框 + l, 边框)).join('\n')}\n`
   }
 
   /** 标题：**不印 `#` 记号**（它是标记不是内容），层级用「加粗 + 下划线 / 加粗」区分。 */
   override heading({ tokens, depth }: Tokens.Heading): string {
     const text = this.parser.parseInline(tokens)
     const 标题 = this.染('强调')
-    return `\n${depth <= 2 ? 标题(chalk.bold.underline(text)) : 标题(chalk.bold(text))}\n`
+    const 行 = depth <= 2 ? 标题(chalk.bold.underline(text)) : 标题(chalk.bold(text))
+    return `\n${this.折(行).join('\n')}\n`
   }
 
   override hr(): string {
-    return `\n${this.染('次要')('─'.repeat(20))}\n`
+    return `\n${this.折(this.染('次要')('─'.repeat(20))).join('\n')}\n`
   }
 
+  /**
+   * 列表：`• ` / `1. ` 起头，item 内部的多行（嵌套列表、多段）缩进到正文列——**用前缀的显示宽**
+   * （`10. ` 是 4 列不是 2 列）而不是写死的两个空格（刀31）。
+   *
+   * 折行落在这里（**拼上前缀之后**）：可用宽由这次折行自己扣掉前缀那几列（`悬挂` = 同宽的空格缩进），
+   * 而前缀里的那个空格不算断点（`wrapAnsiToWidth` 里专门跳过了首行前缀那几列）。
+   * 为什么非折不可：**tight list 的 item 走的是 `text` token 而不是 `paragraph`**（`text` 是行内上下文，
+   * 到不了 `paragraph` 那道折行）——80 列实帧里一个 120 列的长列表项就是从这儿漏出去的。
+   */
   override list(token: Tokens.List): string {
     const 记号 = this.染('次要')
     const body = token.items
       .map((item, i) => {
-        const text = this.listitem(item)
         const prefix = token.ordered ? 记号(`${(token.start || 1) + i}. `) : 记号('• ')
-        const lines = text.split('\n')
-        const first = prefix + (lines[0] ?? '')
-        const rest = lines.slice(1).filter((l) => l.length > 0).map((l) => '  ' + l)
-        return [first, ...rest].join('\n') + '\n'
+        const 缩 = ' '.repeat(displayWidth(prefix))
+        const lines = this.listitem(item).split('\n')
+        const 成行 = lines.flatMap((l, k) => {
+          if (l === '') return k === 0 ? [''] : []
+          return this.折((k === 0 ? prefix : 缩) + l, 缩)
+        })
+        return 成行.join('\n') + '\n'
       })
       .join('')
     return `\n${body}`
@@ -188,7 +229,8 @@ class AnsiRenderer extends Renderer<string> {
   }
 
   override paragraph({ tokens }: Tokens.Paragraph): string {
-    return `\n${this.parser.parseInline(tokens)}\n`
+    // 折行就落在这里（段落是版式的最内层）：`breaks: true` 会让单换行变成 `<br>` ⇒ 按行折
+    return `\n${this.折(this.parser.parseInline(tokens)).join('\n')}\n`
   }
 
   /**
@@ -198,6 +240,9 @@ class AnsiRenderer extends Renderer<string> {
    * 事（只看这张表自己的各行），与终端多宽无关。实帧里不对齐的样子是竖线随内容长短左右跳，
    * 一张三列表读起来像三行散句。宽度记账走 `displayWidth`（CJK 两列、ANSI 不着色不算宽），
    * 所以带中文/行内代码的表格也齐。
+   *
+   * 整行仍超宽时（刀31）按宽折、不挂悬挂前缀：折行会破坏这张表的对齐，但比特意画出一条跑到屏外的
+   * 竖线强——终端窄成这样时对齐本来也保不住。
    */
   override table(token: Tokens.Table): string {
     const 线 = this.染('次要')
@@ -209,7 +254,7 @@ class AnsiRenderer extends Renderer<string> {
         .join(线(' │ '))
     const header = chalk.bold(排(全部[0] ?? []))
     const rows = 全部.slice(1).map(排)
-    return `\n${header}\n${rows.join('\n')}\n`
+    return `\n${[header, ...rows].flatMap((l) => this.折(l)).join('\n')}\n`
   }
 
   override strong({ tokens }: Tokens.Strong): string {
@@ -246,9 +291,12 @@ class AnsiRenderer extends Renderer<string> {
   }
 }
 
-/** markdown → ANSI 字符串（纯函数，供渲染层与单测复用）。`主题` 缺省 = 深色（= 刀19 之前的外观）。 */
-export function renderMarkdownToAnsi(content: string, 主题: Theme = DARK): string {
-  return (marked.parse(content, { renderer: new AnsiRenderer(主题), gfm: true, breaks: true }) as string).trim()
+/**
+ * markdown → ANSI 字符串（纯函数，供渲染层与单测复用）。
+ * `主题` 缺省 = 深色（= 刀19 之前的外观）；`宽` 缺省 = **不折**（= 刀31 之前的行为，逐字不变）。
+ */
+export function renderMarkdownToAnsi(content: string, 主题: Theme = DARK, 宽?: number): string {
+  return (marked.parse(content, { renderer: new AnsiRenderer(主题, 宽), gfm: true, breaks: true }) as string).trim()
 }
 
 /**

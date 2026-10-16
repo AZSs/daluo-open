@@ -44,19 +44,24 @@ function 挂标(首: string, 续: string, 正文: string, 宽: number | undefine
   return 折行(正文, 可用).map((l, i) => `${i === 0 ? 首 : 续}${l}`)
 }
 
-/** markdown 渲染缓存：已完成的 assistant 文本固定，按 `主题 + 文本` LRU memo（容量上限、逐条淘汰；借 dsh-TUI「不整体 clear() 防长会话卡顿」）。 */
+/**
+ * markdown 渲染缓存：已完成的 assistant 文本固定，按 `主题 + 宽 + 文本` LRU memo（容量上限、逐条淘汰；借 dsh-TUI「不整体 clear() 防长会话卡顿」）。
+ *
+ * `宽` 必须进键（刀31）：markdown 现在是**按宽折行**渲出来的，同一段文本在 80 列与 100 列下是两份
+ * 不同的 ANSI；不把宽进键就会把上一档宽的折行结果端到别的宽度上去（终端 resize 一下就露）。
+ */
 const MD_CACHE_MAX = 200
 const mdCache = new Map<string, string>()
-function renderMd(text: string, 主题: Theme): string {
+function renderMd(text: string, 主题: Theme, 宽?: number): string {
   // 缓存键**含主题名**：换了主题还按旧键命中就会把上一套颜色的 ANSI 直接端上屏
   // （判据：同一段正文在浅色主题下重渲，颜色跟着变——`tui.test.ts`）
-  const key = `${主题.name}\u0000${text}`
+  const key = `${主题.name}\u0000${宽 ?? ''}\u0000${text}`
   const hit = mdCache.get(key)
   if (hit !== undefined) {
     mdCache.delete(key); mdCache.set(key, hit) // LRU：命中移到末尾
     return hit
   }
-  const out = renderMarkdownToAnsi(text, 主题)
+  const out = renderMarkdownToAnsi(text, 主题, 宽)
   if (mdCache.size >= MD_CACHE_MAX) {
     const oldest = mdCache.keys().next().value
     if (oldest !== undefined) mdCache.delete(oldest)
@@ -320,16 +325,19 @@ function toolLines(e: TuiEntry, 主题: Theme, 宽?: number): string[] {
  * 助手正文：完成后整块 markdown→ANSI；流式中**已闭合块走缓存、只对未稳定尾部每帧重渲染**（刀6）。
  * 两段拼成**一整段 ANSI** 再切行——逐块切行会让每块各挂一个 `●`，读起来像「好几个助手在说话」。
  *
- * **这里不折行**（刀30 的边界）：markdown 的 ANSI 里带着**版式**（代码框的竖线、表格的列宽都是按行算
- * 出来的），在 ANSI 串上折行要把样式跨行补重置、还得让代码框跟着重画——那是另一个量级的事，
- * 交给 ink 在盒内折（超宽行不常见：正文本身是散文，代码块里的长行交给用户自己横向看）。
- * 纯文本那几档（用户/系统/工具行/卡片正文/思维链/残尾）没有这个问题：它们的样式是**整行一个色**，
- * 先折后上色即可——`折行` 的注释里写着 ink 折行在两处留下的实况。
+ * **折行在 markdown 渲染器里**（刀31）：这里的 ANSI 里既有 markdown 的版式（代码框与引用的 `│ `、
+ * 列表的悬挂缩进）又有 highlight.js 的词法着色，所以走 `wrapAnsiToWidth`（认得样式序列、折点处收色 /
+ * 续行重放），而不是刀30 那套「先折后上色」（那只对**整行一个色**的正文成立）。
+ *
+ * 交给 markdown 的可用宽 = `宽` **减掉切行时补的那两列**（首行 `● `、续行 `CONTINUATION`，两者同宽）：
+ * 这是刀30 那条「折行必须在拼标记之前」的同一件事——补完标记再折就超宽两列。
+ * `宽` 不给 ⇒ 不折（= 刀31 之前的行为：交给 ink 在盒内折）。
  */
-function assistantLines(e: TuiEntry, 主题: Theme): string[] {
-  if (!e.running) return mdBlockLines(renderMd(e.text, 主题))
+function assistantLines(e: TuiEntry, 主题: Theme, 宽?: number): string[] {
+  const 可用 = 宽 === undefined || 宽 <= 0 ? undefined : 宽 - displayWidth(CONTINUATION)
+  if (!e.running) return mdBlockLines(renderMd(e.text, 主题, 可用))
   const { blocks, tail } = splitStableBlocks(e.text)
-  const 段 = [...blocks.map((b) => renderMd(b, 主题)), ...(tail.trim() ? [renderMarkdownToAnsi(tail, 主题)] : [])]
+  const 段 = [...blocks.map((b) => renderMd(b, 主题, 可用)), ...(tail.trim() ? [renderMarkdownToAnsi(tail, 主题, 可用)] : [])]
   return mdBlockLines(段.join('\n'))
 }
 
@@ -384,7 +392,7 @@ export function bodyLines(model: TuiModel, 主题: Theme = DARK, 宽?: number): 
   for (const e of model.entries) {
     if (e.role === 'reasoning') { 条目(reasoningLines(e, 主题, 宽)); continue }
     if (e.role === 'tool') { 条目(toolLines(e, 主题, 宽)); continue }
-    if (e.role === 'assistant') { 条目(assistantLines(e, 主题)); continue }
+    if (e.role === 'assistant') { 条目(assistantLines(e, 主题, 宽)); continue }
     条目(plainLines(e, 宽))
   }
   if (model.streamTail) {

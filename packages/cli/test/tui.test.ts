@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import chalk from 'chalk'
 
 import {
   applyReasoningDelta, applyStreamDelta, bodyLines, emptyTui, finishAssistant, historyNext, historyPrev, pushToolCall,
@@ -181,6 +182,92 @@ describe('TUI markdown 渲染（spec/tui.md 刀2）', () => {
     const final = bodyLines(m).join('\n')
     expect(final).toContain('加粗')
     expect(final).not.toContain('**')
+  })
+})
+
+describe('TUI markdown 按宽折行（spec/tui.md 刀31）', () => {
+  /** 窄终端下的 markdown 可用宽（比正文版心再窄一点，折起来快）。 */
+  const 宽 = 40
+
+  /** 每行都不得超宽（按显示列算）。 */
+  const 每行不超 = (行: string[]): void => {
+    for (const l of 行) expect(displayWidth(l), `超宽：${JSON.stringify(l)}`).toBeLessThanOrEqual(宽)
+  }
+
+  it('不给宽度 ⇒ 一行不折（刀31 之前的调用方逐字不变）', () => {
+    const 代码行 = 'x'.repeat(100)
+    const out = renderMarkdownToAnsi(`长段落：${'字'.repeat(100)}\n\n\`\`\`\n${代码行}\n\`\`\``)
+    expect(out.split('\n').some((l) => l.includes(代码行)), '长代码行原样留着').toBe(true)
+    expect(out.split('\n').some((l) => l.includes('字'.repeat(100))), '长段落也原样').toBe(true)
+  })
+
+  it('★ 代码框：长行折、续行**每行都补 `│ `**（此前交给 ink 折 ⇒ 续行掉到版心左沿、框破口）', () => {
+    const 代码行 = 'x'.repeat(100)
+    const 行 = renderMarkdownToAnsi(`\`\`\`\n${代码行}\n\`\`\``, undefined, 宽).split('\n')
+    每行不超(行)
+    const 框行 = 行.filter((l) => l.includes('x'))
+    expect(框行.length, '100 列代码在 40 列里必须折成多行').toBeGreaterThan(1)
+    for (const l of 框行) expect(l.startsWith('│ '), `续行丢了边框：${JSON.stringify(l)}`).toBe(true)
+    expect(框行.map((l) => l.slice(2)).join(''), '正文一字不差').toBe(代码行)
+    expect(行[0]).toBe('┌')
+    expect(行[行.length - 1]).toBe('└─')
+  })
+
+  it('★ 引用：长句折、续行同样补 `│ `（引文的每一行都在框里）', () => {
+    const 行 = renderMarkdownToAnsi(`> ${'长'.repeat(60)}`, undefined, 宽).split('\n')
+    每行不超(行)
+    expect(行.length, '60 个宽字在 40 列里必须折').toBeGreaterThan(1)
+    for (const l of 行) expect(l.startsWith('│ '), `引文的每一行都该在框里：${JSON.stringify(l)}`).toBe(true)
+    expect(行.map((l) => l.slice(2)).join('')).toBe('长'.repeat(60))
+  })
+
+  it('★ 列表：续行缩进到**正文列**（前缀的显示宽），不是掉回第 0 列', () => {
+    const 行 = renderMarkdownToAnsi(`- ${'长'.repeat(60)}`, undefined, 宽).split('\n')
+    每行不超(行)
+    expect(行.length, '必须折').toBeGreaterThan(1)
+    expect(行[0]!.startsWith('• '), '首行挂记号').toBe(true)
+    for (const l of 行.slice(1)) {
+      expect(l.startsWith('  '), `续行缩到正文列：${JSON.stringify(l)}`).toBe(true)
+      expect(l.slice(2).startsWith('长'), '续行紧接着正文').toBe(true)
+    }
+    // 有序列表的前缀更宽（`3. ` 仍是 2 列，`10. ` 是 4 列）⇒ 悬挂缩进跟着前缀走
+    const 有序 = renderMarkdownToAnsi(`10. ${'长'.repeat(60)}`, undefined, 宽).split('\n')
+    每行不超(有序)
+    expect(有序[0]!.startsWith('10. '), '序号原样').toBe(true)
+    for (const l of 有序.slice(1)) expect(l.startsWith('    '), `4 列悬挂：${JSON.stringify(l)}`).toBe(true)
+  })
+
+  it('★ 长段落与长链接也折（正文按显示列走：中文一字两列，不会超宽）', () => {
+    const 行 = renderMarkdownToAnsi(`${'中文段落'.repeat(12)}`, undefined, 宽).split('\n')
+    每行不超(行)
+    expect(行.length).toBeGreaterThan(1)
+    expect(行.join('')).toBe('中文段落'.repeat(12))
+    const 链 = renderMarkdownToAnsi(`看这里：[文字](https://example.com/${'a'.repeat(80)})`, undefined, 宽).split('\n')
+    每行不超(链)
+    expect(链.length).toBeGreaterThan(1)
+  })
+
+  it('★ 折行不许把样式劈开：续行**重放**边框与它的色（否则终端里高亮会掉、框破了口）', () => {
+    // vitest 的 stdout 不是 tty ⇒ chalk 默认降级成无色；要判 ANSI 得临时把能力拨到 16 色
+    const 原级 = chalk.level
+    chalk.level = 1
+    try {
+      const 行 = renderMarkdownToAnsi(`> ${'长'.repeat(60)}`, undefined, 宽).split('\n')
+      expect(行.length, '必须折成多行').toBeGreaterThan(1)
+      for (const l of 行) {
+        // ① 每一行的**边框**都带着它自己的色（续行的悬挂前缀是重放出来的，不是干巴巴的 `│ `）
+        expect(l, `续行的边框没重放：${JSON.stringify(l)}`).toMatch(/^\x1b\[[0-9;]+m│ /)
+        // ② 一行的样式**成对**（开着就必须在本行里收掉）——折点劈开序列的话这里会是奇数个
+        //    （本用例的正文无色、只有边框有色，所以「成对」与「闭合」是一回事；代码高亮那类
+        //    上下叠过几层样式的行不适用这条，故只用引文量）
+        const 序列 = l.match(/\x1b\[[0-9;]*m/g) ?? []
+        expect(序列.length % 2, `样式没成对（折行劈开了序列）：${JSON.stringify(l)}`).toBe(0)
+      }
+      // 每行都有自己的 `│ `（悬挂前缀）⇒ 拼回去时先把它剥掉，剩下的必须还是那句原文
+      expect(行.map((l) => l.replace(/\x1b\[[0-9;]*m/g, '').replace(/^│ /, '')).join('')).toBe('长'.repeat(60))
+    } finally {
+      chalk.level = 原级
+    }
   })
 })
 
