@@ -276,8 +276,11 @@ describe('补全候选表一行一条（menuRow，刀29）', () => {
  * 折行只能发生在**进窗口之前**（`bodyLines`）：`visibleBodyLines` 的裁剪与 `scrollByLines` 的滚动上限
  * 都按**行数**算——折在渲染层就会「状态栏读数与屏上对不上、滚不到末尾」（刀29 的 `overlay-keys` 同源）。
  *
- * 边界（同刀写下）：**assistant 的 markdown 行不折**。它的 ANSI 里带着版式（代码框竖线、表格列宽），
- * 折行要跨行补样式重置、还得重画代码框——那交给 ink。这里判据也钉住这条边界，免得下次有人顺手改。
+ * 边界（刀30 写下、**刀31 改掉了**）：那会儿写着「assistant 的 markdown 行不折，自带版式，交给 ink」。
+ * 80 列实帧证明交给 ink 是错的——ink 折超宽行时**不补正文自己的前缀**：代码框与引用的 `│ ` 在续行上
+ * 消失、段落/列表续行掉回版心左沿、长链接被从中间劈开。刀31 因此自研了 ANSI-aware 折行
+ * （`ansi-wrap.ts`），markdown 现在**按宽折**（在渲染器里折，续行跟着重放前缀），判据也跟着改成
+ * 「折了，且每一行都还是完整的一版」（见下面那条边界的用例）。
  */
 describe('消息区按宽折行（screen，刀30）', () => {
   /** 窄终端下的内容宽：40 列去掉左右页边距。 */
@@ -360,11 +363,20 @@ describe('消息区按宽折行（screen，刀30）', () => {
     }
   })
 
-  it('★ 边界：assistant 的 markdown 长行**不折**（自带版式，交给 ink）', () => {
+  it('★ 边界（刀31 起改了）：assistant 的 markdown 长行**也折**，代码框续行仍以 `│ ` 起（框不破口）', () => {
     const 代码行 = 'x'.repeat(200)
     const m = finishAssistant(emptyTui(), `看这段：\n\n\`\`\`\n${代码行}\n\`\`\``)
     const 行 = bodyLines(m, undefined, 窄)
-    expect(行.some((l) => l.includes(代码行)), '代码框里的长行原样留着（折了框就废了）').toBe(true)
+    每行不超(行, 窄)
+    const 框行 = 行.filter((l) => l.includes('x'))
+    expect(框行.length, '200 个 x 在 36 列里必须折成多行').toBeGreaterThan(1)
+    for (const l of 框行) {
+      // 每行先过 `mdBlockLines` 的栅格（首行 `● `、续行 `CONTINUATION`），再是 markdown 自己的 `│ `
+      expect(l.startsWith(mark(GLYPH.assistant)) || l.startsWith(CONTINUATION), `行首是助手栅格：${JSON.stringify(l)}`).toBe(true)
+      expect(l.slice(CONTINUATION.length).startsWith('│ '), `代码框的边框在续行上不能丢：${JSON.stringify(l)}`).toBe(true)
+    }
+    // 剥掉栅格与边框，拼回来还是那行代码（折行不许吃字、也不许把代码块之外的东西塞进来）
+    expect(框行.map((l) => l.slice(CONTINUATION.length + 2)).join('')).toBe(代码行)
   })
 
   it('★ 残尾（流式中还没换行的半句）也折，续行缩到正文列（`▊` 留在末尾）', () => {
