@@ -172,8 +172,10 @@ export interface SessionSetup {
   /**
    * 长会话压缩预算（spec/compaction.md 演进节）：**窗口取客户声明的 provider 值**（`DALUO_LLM_CONTEXT_WINDOW_TOKENS`），未声明则按保守兜底 128k；保留条数缺省 40、`DALUO_SESSION_KEEP_MESSAGES` 可覆盖。
    * **五个产品入口共用这一份**——先前 chat/server 各写一份字面量，run/tui/mcp 三处一个都没有。
+   * `keepTokens`（保留窗口的 token 上限）是 `sessionCompactBudget` **一直就返回**的第三个字段，
+   * 此前这个类型只声明了两个 ⇒ 壳侧读不到它（刀17e `/compact` 要与自动压缩用同一个窗口才发现）。
    */
-  compact: { contextWindowTokens: number; keepMessages: number }
+  compact: { contextWindowTokens: number; keepMessages: number; keepTokens: number }
   /**
    * 计划模式档（spec/plan-mode.md 演进节「auto 档」）：由 env `DALUO_PLAN_MODE` 定，
    * 缺省 `auto`（改动意图 + 大工作区 → 启动即进计划模式）。`--plan` / `--no-plan` 可按次覆盖。

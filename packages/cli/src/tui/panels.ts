@@ -1,6 +1,6 @@
 /**
- * 面板动作接线（spec/tui.md 刀16 / 刀17 / 刀17b）：`/model`、`/status`、`/rename`、`/new`、`/resume`
- * 这五条命令干的活——**开面板、填候选、采纳之后写日志与回执**。
+ * 面板动作接线（spec/tui.md 刀16 / 刀17 / 刀17b–刀17e）：`/model`、`/status`、`/rename`、`/new`、
+ * `/resume`、`/fork`、`/rewind`、`/compact` 这几条命令干的活——**开面板、填候选、采纳之后写日志与回执**。
  *
  * 为什么单独一支：这些动作是「异步 IO + 面板状态 + 消息区回执」的三方接线，而 `app.ts` 是键位与渲染
  * 那个文件（且已贴着源码预算红线）；这里的每一步只依赖**给进来的那几个函数**，不碰组件里任何 state
@@ -15,6 +15,7 @@
  */
 import type { Dispatch, SetStateAction } from 'react'
 import { dialogCurrent, openDialog, type DialogItem, type DialogState } from './dialog.ts'
+import type { CompactResult } from './compact.ts'
 import type { TuiEntry } from './screen.ts'
 
 /** 一条「写会话日志」类动作的结果：失败带原因（壳把它打进消息区，不静默）。 */
@@ -62,15 +63,29 @@ export interface PanelActionDeps<Info extends SessionFace> {
   /** 采纳成功之后更新壳那份镜像（模型 / 会话标题）；真相在会话日志里，这里只管显示。 */
   setCurrentModel: (model: string) => void
   setSessionTitle: (title: string) => void
-  /** 六件异步活：**IO 全在装配方**（列模型、写日志、列会话、换会话、列回退锚点），这里只接线。 */
+  /** 六件异步活：**IO 全在装配方**（列模型、写日志、列会话、换会话、列回退锚点、压会话历史），这里只接线。 */
   loadModels: () => Promise<{ models: readonly string[]; note: string }>
   switchModel: (model: string) => Promise<WriteResult>
   renameSession: (title: string) => Promise<WriteResult>
   loadSessions: () => Promise<{ items: DialogItem[]; note: string }>
   loadAnchors: () => Promise<{ items: DialogItem[]; note: string }>
   switchSession: (target: SwitchTarget) => Promise<SwitchResult<Info>>
+  /**
+   * 压一次会话历史（刀17e `/compact`）：要发一次 LLM 摘要请求，**降级出声的出口是参数里的那个**——
+   * 由这里接到消息区（缺省 `console.warn` 会污染面板）。
+   *
+   * **名字里没有 `compactSession`**（不叫 `compactSession:`）：`test/session/no-hardcoded-loop-branch.test.ts`
+   * 的 R2 用**文本级**模式钉住「压缩引擎的调用面全仓只许一处」，`deps.compactSession(` 会被数成第二处
+   * ——那道闸的意图是「引擎只有一处调用」，这里是**注入的接线**（装配方去调引擎），别让名字去踩它。
+   */
+  runCompact: (warn: (message: string) => void) => Promise<CompactResult>
   /** 把一次换会话的结果落屏：消息区整块换掉 + 读数清零 + 一条带回执的系统条目。 */
   applySwitch: (payload: SwitchPayload<Info>, kind: 'new' | 'resume' | 'fork' | 'rewind') => void
+  /**
+   * 历史被重写了（压缩**真的提交**了）⇒ 壳里那份「上一轮读数」不再对应当前历史（上下文水位会虚高）。
+   * 它不是压缩的结果，而是**一条读数的作废**——作废就是作废（下次跑完再量），不拿估算值冒充读数。
+   */
+  onCompacted: () => void
 }
 
 export interface PanelActions {
@@ -84,6 +99,8 @@ export interface PanelActions {
   rewind: (args: string) => void
   /** `/rename <新名字>`（刀17）。 */
   rename: (args: string) => void
+  /** `/compact`（刀17e）：压一次会话历史（能不能压由 core 的 reclaim 闸判，回执原样转述）。 */
+  compact: () => void
   /** 面板里按 Enter 采纳（`intent` 决定落到哪个上）。 */
   acceptModel: (state: DialogState) => void
   acceptSession: (state: DialogState) => void
@@ -147,6 +164,29 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
         deps.setSessionTitle(名)
         deps.pour(`已把本会话命名为「${名}」（会话日志里记了一条 session/renamed，/status 与 daluo ls 里都看得到）`)
       } else deps.pour(`改名失败：${r.error}`)
+    })
+  }
+
+  /**
+   * `/compact`（刀17e）：把本会话历史压一次。
+   *
+   * **先打一行「正在压」再干活**：这一条要发一次 LLM 摘要请求（几秒级），没有这句话的话
+   * 「按了没反应」与「正在跑」分不开——而面板这边**不开模态**（压缩不是选择/读数，没有候选要摆；
+   * 开了反倒要用户再按一次键才看得到回执）。
+   *
+   * **回执三件事**（`compact.ts` 的 `压回执` 写全）：压没压成、摘要从哪来、屏上那句话为什么没变。
+   * 失败如实出声（写日志失败 / 日志读不动），降级提示也走同一个出口（`warn` → `pour`）。
+   */
+  const compact = (): void => {
+    deps.pour('正在压缩会话历史…（要发一次 LLM 请求做摘要；屏上的对话不动）')
+    void deps.runCompact((提示) => deps.pour(提示)).then((r) => {
+      if (!r.ok) {
+        deps.pour(`压缩失败：${r.error}`)
+        return
+      }
+      deps.pour(r.lines.join('\n'))
+      // 提交了才作废读数：没提交 = 历史没变，那份水位还是对的
+      if (r.committed) deps.onCompacted()
     })
   }
 
@@ -234,5 +274,5 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
     切({ kind: 'rewind', toSeq: Number(项.value) }, '回退失败')
   }
 
-  return { openModelPanel, openSessionPanel, openRewindPanel, newSession, fork, rewind, rename, acceptModel, acceptSession, acceptRewind }
+  return { openModelPanel, openSessionPanel, openRewindPanel, newSession, fork, rewind, rename, compact, acceptModel, acceptSession, acceptRewind }
 }

@@ -10,6 +10,7 @@ import {
   buildCompactionAttachments, compactSession, REINJECT_MAX_FILES, REINJECT_MAX_PER_FILE_CHARS,
   recentTouchedPaths, ruleSummary, 保留条数,
 } from '../../src/session/compaction.ts'
+import { SUMMARY_INSTRUCTION, summaryRequestMessages } from '../../src/session/compact-prompt.ts'
 import type { SessionEvent } from '../../src/session/event/schema.ts'
 
 /** Compaction（spec/compaction.md）：compaction/summary 事件 fold 语义 + LLM 上下文裁剪。 */
@@ -181,6 +182,40 @@ describe('compactSession 触发原语', () => {
     ])
     expect(summary).toContain('user: 帮我写排序')
     expect(summary).toContain('assistant: 已实现冒泡')
+  })
+})
+
+describe('摘要请求从日志装配（`/compact` 那条路，刀17e）', () => {
+  /** 种一份「跑过一轮」的日志：`prompt/system`（只在变化时记）+ 一问一答。 */
+  async function seed(系统: readonly string[]): Promise<EventLog> {
+    const log = await EventLog.create(await tempLogFile())
+    let seq = 1
+    const 追加 = async (e: Record<string, unknown>): Promise<void> => {
+      await log.append({ sessionId: 's1', ts: '2026-09-07T00:00:00.000Z', seq, ...e } as SessionEvent)
+      seq += 1
+    }
+    await 追加({ type: 'session/created' })
+    for (const content of 系统) await 追加({ type: 'prompt/system', content, tools: [], toolsFingerprint: 'f' })
+    await 追加({ type: 'message/user', content: '第一句' })
+    await 追加({ type: 'message/assistant', content: [{ type: 'text', text: '答完了' }] })
+    return log
+  }
+
+  it('★ 用**最近一条** `prompt/system` 的正文当 system（不是按同样输入再算一份）+ 全部历史 + 尾部指令', async () => {
+    const log = await seed(['旧系统提示', '新系统提示'])
+    const messages = summaryRequestMessages(log)
+    expect(messages[0], 'system 取的是尾部那条——它才是「这一轮真发出去的那份」').toEqual({ role: 'system', content: '新系统提示' })
+    expect(messages[messages.length - 1], '尾部追加的是摘要指令本体').toEqual({ role: 'user', content: SUMMARY_INSTRUCTION })
+    const 中段 = messages.slice(1, -1)
+    expect(中段.map((m) => m.role), '中间就是 fold 投影（含工具往返，摘要要看到全貌）').toEqual(['user', 'assistant'])
+    expect(JSON.stringify(中段)).toContain('第一句')
+  })
+
+  it('★ 日志里没有 `prompt/system`（外部导入的会话）⇒ **不编一份出来**，只是不带 system', async () => {
+    const log = await seed([])
+    const messages = summaryRequestMessages(log)
+    expect(messages.some((m) => m.role === 'system'), '没记过就是没有——编一份「看起来像」的 system 是第二真相').toBe(false)
+    expect(messages[messages.length - 1]?.role).toBe('user')
   })
 })
 

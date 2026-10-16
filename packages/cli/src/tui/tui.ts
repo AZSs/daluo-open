@@ -22,6 +22,7 @@ import { emptyTui, pushToolCall, renderLines, resolveTool } from './screen.ts'
 import { createTuiApp, type RunResult, type ToolCallEvent, type ToolResultEvent } from './app.ts'
 import type { DialogItem } from './dialog.ts'
 import { anchorChoices, rewindExtra, sessionChoices } from './sessions.ts'
+import { compactNow, type CompactResult } from './compact.ts'
 import { readMessageIndex, readSession } from './resume.ts'
 import { forkCurrent, rewindCurrent } from './branch.ts'
 import type { SwitchTarget } from './panels.ts'
@@ -55,7 +56,7 @@ interface Session {
   /** 定价表（spec/pricing.md，G7-31）：`budget.maxCost` 的计价依据（没配就没有）。 */
   pricing?: import('@daluo/core/internal').PricingTable
   /** 长会话压缩预算（spec/compaction.md 演进节）：此前 tui 完全没有。 */
-  compact: { contextWindowTokens: number; keepMessages: number }
+  compact: { contextWindowTokens: number; keepMessages: number; keepTokens: number }
   /** 计划模式档（spec/plan-mode.md 演进节）。 */
   planMode: import('@daluo/core').PlanModeChoice
   /** 请求不变式检查（spec/llm-transport.md 演进3）：缺省关，`DALUO_INVARIANTS=1` 开。 */
@@ -215,12 +216,38 @@ export async function tuiChat(argv: string[]): Promise<void> {
   /** 收尾退出（空闲 Ctrl+C 与 `/exit` 同路——两处**共用一份**收尾逻辑，不抄第二份）。 */
   const exitApp = (): void => void (disposeFn?.() ?? Promise.resolve()).then(() => process.exit(0))
   const interrupt = new InterruptController({ exit: exitApp })
+  /**
+   * 正在跑的压缩（刀17e `/compact`）。
+   *
+   * **为什么得留住它**：压缩会 `await` 一次 LLM 摘要请求（几秒级），而那期间用户完全可能再提交一句话——
+   * 于是同一份日志上会同时有两个写者（回合走 runner 的 `EventLog.restore`、压缩走自己那份），
+   * `EventLog.append` 的 seq 单调校验会当场抛（那一轮白跑，而且报的是「seq 不单调」这种看不懂的话）。
+   * 顺序一摆正就没这回事：压缩先落事件，回合随后 restore 到的就是**压过的**历史（也正是用户想要的次序）。
+   * 第二次 `/compact` 落在压缩期间则直接拒绝——排队压两次没有意义（第二遍压的是刚压过的那份）。
+   */
+  let 压缩中: Promise<unknown> | undefined
+  const 压缩会话 = async (摘要提示: (message: string) => void): Promise<CompactResult> => {
+    if (压缩中 !== undefined) return { ok: false, error: '上一次压缩还在跑——它要发一次摘要请求，等它结束再来' }
+    const 跑 = compactNow({
+      logFile: 当前.logFile,
+      sessionId: 当前.sessionId,
+      keep: s.compact, // 与自动压缩**同一份**保留窗口（不另写一份数字）
+      memorySession: 当前.memorySession,
+      // 摘要那条请求只有**装配方**发得出去（llm + 本会话当前模型；改了模型就跟改后的，同一处推导）
+      summarize: async (messages) => (await (会话模型 === s.llm.model ? s.llm : s.llm.withModel(会话模型)).complete(messages)).content,
+      warn: 摘要提示, // 降级出声走消息区（缺省 console.warn 会把面板写花）
+    })
+    压缩中 = 跑
+    try { return await 跑 } finally { 压缩中 = undefined }
+  }
   const run = async (
     prompt: string,
     onDelta: (d: ModelDelta) => void,
     onToolCall: (e: ToolCallEvent) => void,
     onToolResult: (e: ToolResultEvent) => void,
   ): Promise<RunResult> => {
+    // 压缩还在飞就先等它（见 `压缩中` 的注释：同一份日志不能有两个写者）
+    if (压缩中 !== undefined) await 压缩中
     const signal = interrupt.beginTurn()
     try {
       const r = await s.runner.run({
@@ -398,6 +425,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
       loadSessions,
       loadAnchors,
       switchSession: 换会话,
+      runCompact: 压缩会话,
       run,
     }),
     { alternateScreen: true, exitOnCtrlC: false },

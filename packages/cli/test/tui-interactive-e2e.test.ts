@@ -341,8 +341,22 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       await sleep(400)
       expect(tui.screen(), 'Tab 采纳成 /help').toContain('/help')
       tui.write('\r')
-      await tui.waitFor((s) => s.includes('· 命令：'), 8_000, '/help 输出')
+      // `/help` 的正文比一屏长（命令 + 键位，长行还会折），而消息区**吸底** ⇒ 落屏先看到的是尾部。
+      // 于是分两步判：① 它**落屏了**（尾部那几行在）；② PgUp 翻到顶，命令那一段也在（都在才是完整的 help）。
+      // （刀17e 加 `/compact` 时这里红过一次：原来的判据隐含假设「/help 一屏装得下」。）
+      await tui.waitFor((s) => s.includes('键位：'), 8_000, '/help 输出')
       expect(tui.screen()).toMatch(/Ctrl\+C/) // 键位表也在
+      tui.write('\x1b[5~') // PgUp：翻到顶（一写一键——ink 每个 data chunk 只解一个键）
+      await sleep(250)
+      tui.write('\x1b[5~')
+      await tui.waitFor((s) => s.includes('· 命令：'), 5_000, '/help 的命令段（翻到顶之后）')
+      expect(tui.screen(), '命令表里新登记的那条也在（刀17e `/compact`）').toContain('/compact')
+      // **翻回底**再往下走：后面几条判据等的是「新落的那条在屏上」，而吸底（偏移 0）才是那个前提
+      // ——停在顶上时新条目落在视野之外（本轮实测：`/nope` 的报错明明落了，判据却等不到）。
+      tui.write('\x1b[6~') // PgDn
+      await sleep(250)
+      tui.write('\x1b[6~')
+      await sleep(250)
       expect(await 请求数(), '命令绝不该走 LLM（打错一条命令不许变成一次真回合）').toBe(0)
       expect(消息区(tui.screen()), '斜杠文本没被当成 prompt').not.toContain('❯ /help')
 
@@ -1027,6 +1041,82 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       expect(收尾.size, '回退不会每轮再造一份').toBe(2)
       expect(收尾.get(新名), '★ 回退之后的话写进新那份日志').toContain('第三句：回退后')
       expect(收尾.get(源名), '★ 源会话仍然一个字不改').toBe(源原文)
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 180_000)
+
+  it('★ 刀17e：`/compact` 压的是「发给模型的历史」——请求体里那一段真没了，屏上与日志里都还在', async () => {
+    const record = await tempDir()
+    const rec = join(record, 'rec.jsonl')
+    await writeFile(rec, '', 'utf8')
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMock('text', rec)
+    // 保留窗口调小：缺省 40 条时两个回合根本折不掉任何东西（`DALUO_SESSION_KEEP_MESSAGES` 下限是 3）
+    const tui = startTui(cwd, home, mock.port, { DALUO_SESSION_KEEP_MESSAGES: '3' })
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+
+      // 第一轮：一段**巨长**的正文（12k 字符 ≈ 3k token ⇒ 折掉它就过得了绝对地板 2000）
+      // 走真 bracketed paste（>1000 字符会折成占位符，提交时展开回原文）——逐字符打 12k 太慢。
+      tui.write(`\x1b[200~第一轮：${'甲'.repeat(12_000)}\x1b[201~`)
+      await sleep(500)
+      tui.write('\r')
+      await 等回合落盘(cwd, '第一轮', 40_000)
+      // 第二轮：紧接着的一句话（让「保留最近 3 条」之外真的存在一条可折的巨长消息）
+      tui.write('第二轮：小问题')
+      await sleep(250)
+      tui.write('\r')
+      const 一份 = await 等回合落盘(cwd, '第二轮：小问题', 40_000)
+      expect(一份.size, '开局只有一份日志').toBe(1)
+      const 名 = [...一份.keys()][0]!
+      expect(tui.screen(), '跑过两轮 ⇒ 状态栏有上下文水位（这一段的读数待会儿要被作废）').toContain('ctx ')
+      await 等日志静下来(cwd, 名)
+
+      // ── `/compact` ────────────────────────────────────────────────────
+      tui.write('/compact')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('正在压缩会话历史'), 10_000, '/compact 起手（要发一次摘要请求）')
+      await tui.waitFor((s) => s.includes('已压缩'), 30_000, '/compact 回执')
+      expect(tui.screen(), '★ 必须说清压的是「发给模型的历史」，不是你说过的话').toContain('屏上的对话与原始事件都没动')
+      expect(消息区(tui.screen()), '★ 屏上的对话不动（`/compact` 不是 `/clear`）').toContain('❯ 第一轮')
+      expect(tui.screen(), '摘要来自 LLM（手动压缩的价值就在这份摘要上）').toContain('LLM 生成')
+      expect(tui.screen(), '★ 历史被重写了 ⇒ 上一轮量到的水位不再对应当前历史：作废它（不是拿估算顶上去）').not.toContain('ctx ')
+
+      // ── 盘上的事实：提交了就得留痕，且**原始事件一条不动** ──────────────
+      const 压后 = await 等日志静下来(cwd, 名)
+      const 事件 = 解析事件(压后)
+      const 摘要事件 = 事件.find((e) => e.type === 'compaction/summary') as
+        { summarySource?: string; keepMessages?: number } | undefined
+      expect(摘要事件, '★ 提交了就必须落 compaction/summary').toBeDefined()
+      expect(摘要事件?.summarySource).toBe('llm')
+      expect(摘要事件?.keepMessages, '保留窗口按会话声明（DALUO_SESSION_KEEP_MESSAGES=3）').toBe(3)
+      expect(
+        事件.filter((e) => e.type === 'compaction/reclaim').map((e) => (e as { committed?: boolean }).committed),
+        '裁决留痕：压成没压成、为什么，都查得到',
+      ).toEqual([true])
+      expect(压后, '★ 压缩是 append-only 的：原始事件一条不改（改的是投影）').toContain('第二轮：小问题')
+
+      // ── ★ 硬判据：下一轮真发出去的请求里，那 12k 字符**没了** ────────────
+      // 三处各有各的事实：屏上（对话不动）、日志里（事件不动）、**请求体里**（真变了）。
+      tui.write('第三轮：压完了')
+      await sleep(250)
+      tui.write('\r')
+      await 等回合落盘(cwd, '第三轮：压完了', 40_000)
+      const 请求体 = (await readFile(rec, 'utf8')).trim().split('\n').filter(Boolean)
+        .map((l) => JSON.parse(l) as { body: { messages: { role: string; content: unknown }[] } })
+      const 摘要处 = 请求体.findIndex((b) => JSON.stringify(b.body.messages).includes('以上是本次会话的完整记录'))
+      expect(摘要处, '★ 压缩真发了一次摘要请求（尾部那条指令；这一笔就是它花的钱）').toBeGreaterThanOrEqual(0)
+      expect(JSON.stringify(请求体[摘要处]?.body.messages), '摘要请求带的是压之前的**整份**历史（摘要读的是全貌）')
+        .toContain('第一轮')
+      const 第三轮请求 = 请求体.slice(摘要处 + 1).find((b) => JSON.stringify(b.body.messages).includes('第三轮：压完了'))
+      expect(第三轮请求, '摘要之后那一轮真发出去了').toBeDefined()
+      expect(JSON.stringify(第三轮请求?.body.messages), '★ 压完之后，巨长那句不再进请求（压缩改的正是这一份）')
+        .not.toContain('第一轮')
+      expect(JSON.stringify(第三轮请求?.body.messages), '保留窗口里的近况还在').toContain('第二轮：小问题')
     } finally {
       tui.kill()
       mock.close()

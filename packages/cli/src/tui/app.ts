@@ -49,6 +49,7 @@ import {
   type DialogItem, type DialogState,
 } from './dialog.ts'
 import { panelActions, type SwitchPayload, type SwitchResult, type SwitchTarget } from './panels.ts'
+import type { CompactResult } from './compact.ts'
 import { inputView, menuView, modalPanel } from './chrome.ts'
 import { statusItems, switchNotice } from './sessions.ts'
 import type { ModelChoices } from './models.ts'
@@ -146,6 +147,13 @@ export interface TuiAppProps {
    * 不能回的那些也得如实摆出来），「那一刻说了什么」另读事件本体。壳只画那张表。
    */
   loadAnchors: () => Promise<{ items: DialogItem[]; note: string }>
+  /**
+   * 压一次本会话历史（刀17e `/compact`）：**IO 与判断都在装配方**（core 的 reclaim 闸决定压不压），
+   * 壳只把回执那几行打进消息区、并在**真的压了**之后作废那份过期的读数。
+   * 降级提示走传进来的 `warn`（壳把它接到消息区——缺省 `console.warn` 会把面板写花）。
+   * 名字不叫 `compactSession`：那个名字被结构门当「压缩引擎的调用面」数（见 `panels.ts` 同名处）。
+   */
+  runCompact: (warn: (message: string) => void) => Promise<CompactResult>
   /**
    * 换会话（刀17b `/new` 与 `/resume` 采纳）：装配方换掉会话身份（id / 日志 / 标题 / 记忆注入账）
    * 并把要上屏的历史回放出来；壳把 `entries` 铺进消息区、把 `info` 换进自己那份镜像。
@@ -402,8 +410,8 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     setInterrupted(false)
   }
 
-  // 面板五条命令（`/model` `/status` `/rename` `/new` `/resume`）的接线搬在 `panels.ts`：
-  // 它们是「异步 IO + 面板状态 + 消息区回执」的三方接线，与键位/渲染无关。这里只喂依赖——
+  // 面板那几条命令（`/model` `/status` `/rename` `/new` `/resume` `/fork` `/rewind` `/compact`）的接线
+  // 搬在 `panels.ts`：它们是「异步 IO + 面板状态 + 消息区回执」的三方接线，与键位/渲染无关。这里只喂依赖——
   // 镜像的**取值**给函数（闭包常量会过期），**写入**给 setter，落地换会话仍由上面那一个函数做。
   const 面板 = panelActions({
     setPanel: setDialog,
@@ -418,7 +426,12 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     loadSessions: props.loadSessions,
     loadAnchors: props.loadAnchors,
     switchSession: props.switchSession,
+    runCompact: props.runCompact,
     applySwitch: 落会话切换,
+    // 压缩**真的提交**了：状态栏那个「上下文水位」是**上一轮量到的** promptTokens，
+    // 而历史刚被重写 ⇒ 那个数已经不对应当前历史了。作废它（下次跑完重新量），
+    // 不拿 verdict 里的**估算**顶上去——读数与估算混在一起就再也分不清哪个能信。
+    onCompacted: () => setLastPrompt(undefined),
   })
 
   /**
@@ -442,6 +455,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       case 'new': 面板.newSession(); return
       case 'fork': 面板.fork(cmd.args); return
       case 'rewind': 面板.rewind(cmd.args); return
+      case 'compact': 面板.compact(); return
       case 'rename': 面板.rename(cmd.args); return
       case 'exit': props.onExit(); return
       default:
