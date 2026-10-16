@@ -9,9 +9,13 @@ import { join } from 'node:path'
 import { render } from 'ink'
 import { Context } from '@daluo/cordis'
 import {
-  AgentRunner, EventLog, LlmClient, TokenEstimator, readGitFacts, type IgnoredEventInfo, type MemoryStores, type ModelDelta,
+  AgentRunner, EventLog, LlmClient, TokenEstimator, readGitFacts, SETTING_UI_THEME, type IgnoredEventInfo, type MemoryStores, type ModelDelta,
 } from '@daluo/core'
-import { ensureSession, interruptedCallsReport, planRevert, planRevertAnchors, renameSession, setSessionModel, type CloseInterruptedTurnResult } from '@daluo/core/internal'
+import {
+  ensureSession, globalSettingsFile, interruptedCallsReport, loadSettingsSync, normalizeTheme, planRevert, planRevertAnchors, renameSession,
+  saveSettings, setSetting, setSessionModel, stringSetting,
+  type CloseInterruptedTurnResult,
+} from '@daluo/core/internal'
 import { setupSession, createConfirmChannel, charsPerTokenOf, makeNewSessionLogFile, sessionIndexFileOf, sessionsDirOf } from '../cli-shared.ts'
 import { activeProvider, configFilePath, loadUserConfig, userConfigDir } from '../user-config.ts'
 import { parseCliArgs, resolveResumeTarget } from '../args.ts'
@@ -25,9 +29,10 @@ import { anchorChoices, rewindExtra, sessionChoices } from './sessions.ts'
 import { compactNow, type CompactResult } from './compact.ts'
 import { readMessageIndex, readSession } from './resume.ts'
 import { forkCurrent, rewindCurrent } from './branch.ts'
-import type { SwitchTarget } from './panels.ts'
+import type { SwitchTarget, ThemeSwitchResult } from './panels.ts'
 import { modelChoices, type ModelChoices } from './models.ts'
 import { fileIndex } from './file-index.ts'
+import { resolveTheme, THEME_CHOICES, 主题名 } from './theme.ts'
 
 interface Session {
   /** 目标模式（spec/a2-plan-goal.md 演进）：缺省关。 */
@@ -216,6 +221,55 @@ export async function tuiChat(argv: string[]): Promise<void> {
   /** 收尾退出（空闲 Ctrl+C 与 `/exit` 同路——两处**共用一份**收尾逻辑，不抄第二份）。 */
   const exitApp = (): void => void (disposeFn?.() ?? Promise.resolve()).then(() => process.exit(0))
   const interrupt = new InterruptController({ exit: exitApp })
+  /**
+   * 主题（刀19 `/theme`）：偏好在设置 `ui.theme`（**与网页端同一个键**，`spec/settings.md` 决策 5）。
+   *
+   * **判定的三件事都在装配方**（`theme.ts` 的 `resolveTheme`）：读设置里钉的档 → `system` 档就地探终端
+   * 底色 → 留下**依据**（回执原样转述，壳不编）。壳只拿一份具体主题去渲染。
+   *
+   * **为什么不加 env 旋钮**：一个偏好一个落点（见 `theme.ts` 文件头）。测试要注入就换 `XDG_CONFIG_HOME`。
+   */
+  const settingsFile = globalSettingsFile()
+  let 主题判定 = resolveTheme(stringSetting(loadSettingsSync(settingsFile), SETTING_UI_THEME))
+  /** 列三档（面板候选）：当前是哪一档按**设置里钉的**标（不是按探出来的深浅——那两件事不一样）。 */
+  const 列主题 = async (): Promise<{ items: DialogItem[]; note: string }> => {
+    const 钉 = normalizeTheme(stringSetting(loadSettingsSync(settingsFile), SETTING_UI_THEME))
+    return {
+      items: THEME_CHOICES.map((c) => ({
+        label: 主题名(c),
+        describe: c === 钉 ? '当前' : '',
+        value: c,
+      })),
+      note: `当前：${主题名(钉)} · ${主题判定.依据}`,
+    }
+  }
+  /**
+   * 换主题：**先写设置，再换屏**——写不进去就当场报错、**不退化成「只在这次会话里换」**：
+   * 「屏上换了、重启变回去」比「没换」更坏（那是在骗人，而且下次启动时用户已经不记得自己按过）。
+   */
+  const 换主题 = async (选择: string): Promise<ThemeSwitchResult> => {
+    const 档 = normalizeTheme(选择)
+    const 判 = resolveTheme(档)
+    try {
+      await saveSettings(settingsFile, setSetting(loadSettingsSync(settingsFile), SETTING_UI_THEME, 档))
+    } catch (error) {
+      return {
+        ok: false,
+        error: `设置写不进去（${settingsFile}）：${error instanceof Error ? error.message : String(error)}——主题没换（屏上换了、下次启动变回去会更难查）`,
+      }
+    }
+    const 外观变没变 = 判.theme.name === 主题判定.theme.name
+    主题判定 = 判
+    return {
+      ok: true,
+      theme: 判.theme,
+      lines: [
+        `主题：${主题名(档)}${外观变没变 ? `（现在用的就是${主题名(判.theme.name)}，外观没变）` : ` ⇒ 现在用${主题名(判.theme.name)}`}`,
+        `判定依据：${判.依据}`,
+        `已写进 ${settingsFile}（下次启动仍是这一档）`,
+      ],
+    }
+  }
   /**
    * 正在跑的压缩（刀17e `/compact`）。
    *
@@ -426,6 +480,9 @@ export async function tuiChat(argv: string[]): Promise<void> {
       loadAnchors,
       switchSession: 换会话,
       runCompact: 压缩会话,
+      theme: 主题判定.theme,
+      loadTheme: 列主题,
+      switchTheme: 换主题,
       run,
     }),
     { alternateScreen: true, exitOnCtrlC: false },

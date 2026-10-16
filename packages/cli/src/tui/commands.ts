@@ -9,8 +9,8 @@
  * **只在真的能执行时才登记**（`kimi-code` 的 availability 门控精神）：命令表里没有僵尸条目——
  * 列出来却回一句「未实现」比不列更糟（用户会以为坏了）。`/model` 在刀16（模型选择器，真闭环）
  * 就登记；`/new` `/resume` 在刀17b、`/fork` 在刀17c、`/rewind` 在刀17d（换会话 / 回退真的闭环）登记；
- * `/compact` 在刀17e（真压缩闭环 + reclaim 闸如实回报）登记；`/export` 等其余会话类命令等它们各自
- * 接上会话生命週期时再登记。
+ * `/compact` 在刀17e（真压缩闭环 + reclaim 闸如实回报）登记；`/theme` 在刀19（主题真的能换、写进设置）登记；
+ * `/export` 等其余会话类命令等它们各自接上会话生命週期时再登记。
  */
 
 /** 一条命令的声明面。 */
@@ -36,13 +36,14 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { name: 'resume', describe: '切到历史会话（列 .daluo/sessions 里的会话，Enter 切过去）' },
   { name: 'rewind', args: '[seq]', describe: '把对话与工作区文件一起退回某一刻（源会话一个字不改；省略 seq 会列出可回的位置）' },
   { name: 'status', describe: '当前模型 / 计划档 / token / 会话与日志位置（只读面板）' },
+  { name: 'theme', args: '[system|dark|light]', describe: '主题：跟随终端 / 深色 / 浅色（写进设置，与网页端同一份偏好）' },
 ]
 
 /** 键位表（刀11 的帮助面板与 `/help` **共用这一份**，不抄两处）。 */
 export const KEY_BINDINGS: readonly { keys: string; action: string }[] = [
   { keys: 'Enter', action: '提交（折叠的粘贴块在此展开后发出）' },
   { keys: 'Alt+Enter / Ctrl+J', action: '输入区换行' },
-  { keys: '↑ / ↓', action: '编辑区内走光标；到头则翻输入历史；模态面板（/model、/resume、/rewind、/status）里移动候选' },
+  { keys: '↑ / ↓', action: '编辑区内走光标；到头则翻输入历史；模态面板（/model、/resume、/rewind、/theme、/status）里移动候选' },
   { keys: '← / →', action: '光标移动（可跨行）' },
   { keys: 'PgUp / PgDn', action: '消息区整页上下；模态面板里翻一屏候选' },
   { keys: 'Ctrl+U / Ctrl+D', action: '输入非空：删到行首 / 前向删除；为空：消息区半页' },

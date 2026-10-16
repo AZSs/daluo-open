@@ -1,7 +1,8 @@
 /**
  * ink TUI App：header + 可滚动消息流（spec/tui.md 刀1）+ 流式 assistant 尾 + **多行输入区**（刀8）
  * + **`/` 命令与过滤补全**（刀9）+ 状态栏（刀4）+ **`?` 帮助面板**（刀11）+ **`Ctrl+R` 反向历史搜索**（刀12）
- * + **模态层：模型选择器与 `/status` 只读面板**（刀16）+ **版式：页边距 / 栅格 / 分区线**（刀18）。
+ * + **模态层：模型选择器与 `/status` 只读面板**（刀16）+ **版式：页边距 / 栅格 / 分区线**（刀18）
+ * + **主题：dark / light / 跟随终端**（刀19，色值只在 `theme.ts` 一处）。
  * 数据模型复用 tui/screen.ts（纯函数，可测）；输入区状态机复用 tui/editor.ts；命令与键位表复用
  * tui/commands.ts；面板开窗复用 tui/panel.ts；历史搜索复用 tui/history-search.ts；
  * **模态层状态机复用 tui/dialog.ts**（过滤/光标/开窗/hint 都在那儿，这里是接线与着色）；
@@ -28,7 +29,7 @@ import { createElement as h, useEffect, useRef, useState } from 'react'
 import { Box, Text, useInput, usePaste, useStdout } from 'ink'
 import {
   applyReasoningDelta, applyStreamDelta, bodyLines, clearMessages, emptyTui, finishAssistant, historyNext, historyPrev,
-  lineColor, pushSystem, pushToolCall, resolveTool, scrollByLines, submitUser, toggleFolds, visibleBodyLines,
+  pushSystem, pushToolCall, resolveTool, scrollByLines, submitUser, toggleFolds,
   type TuiEntry, type TuiModel,
 } from './screen.ts'
 import {
@@ -45,15 +46,15 @@ import {
 } from './history-search.ts'
 import { applyMention, mentionAt, rankPaths } from './files.ts'
 import {
-  DIALOG_ROWS, dialogBackspace, dialogHint, dialogMove, dialogType, openDialog,
+  DIALOG_ROWS, dialogBackspace, dialogMove, dialogType, openDialog,
   type DialogItem, type DialogState,
 } from './dialog.ts'
-import { panelActions, type SwitchPayload, type SwitchResult, type SwitchTarget } from './panels.ts'
+import { panelActions, type SwitchPayload, type SwitchResult, type SwitchTarget, type ThemeSwitchResult } from './panels.ts'
 import type { CompactResult } from './compact.ts'
-import { inputView, menuView, modalPanel } from './chrome.ts'
+import type { Theme } from './theme.ts'
+import { bodyView, inputView, menuView, statusView } from './chrome.ts'
 import { statusItems, switchNotice } from './sessions.ts'
 import type { ModelChoices } from './models.ts'
-import { statusLine } from './status-bar.ts'
 import { contentWidth, divider, headerLine, PAGE_MARGIN } from './layout.ts'
 import type { FileIndex } from './file-index.ts'
 import type { GitFacts, ModelDelta } from '@daluo/core'
@@ -155,6 +156,15 @@ export interface TuiAppProps {
    */
   runCompact: (warn: (message: string) => void) => Promise<CompactResult>
   /**
+   * 起手那套主题（刀19）：**装配方判定**（设置里钉的档 + `system` 档探终端底色），壳只管渲染。
+   * 它是一份**具体主题**而不是偏好——壳不需要知道「为什么是深色」，那是回执要说的事。
+   */
+  theme: Theme
+  /** 列主题三档（`/theme` 面板的候选）：当前是哪一档由装配方标（它才知道设置里钉的是什么）。 */
+  loadTheme: () => Promise<{ items: DialogItem[]; note: string }>
+  /** 换主题（刀19）：写设置 + 立即生效；写不进去就**不换**并如实报错（见 `panels.ts` 同名处）。 */
+  switchTheme: (选择: string) => Promise<ThemeSwitchResult>
+  /**
    * 换会话（刀17b `/new` 与 `/resume` 采纳）：装配方换掉会话身份（id / 日志 / 标题 / 记忆注入账）
    * 并把要上屏的历史回放出来；壳把 `entries` 铺进消息区、把 `info` 换进自己那份镜像。
    *
@@ -194,9 +204,6 @@ interface MenuItem {
 
 /** 流式节流窗口（ms）：LLM delta 高频到达，按 ~30fps 合并 flush，避免每 delta 一次全屏重绘（借 dsh-TUI 帧节流）。 */
 const STREAM_FLUSH_MS = 33
-
-/** 帮助面板的标题行（正文来自 `commands.ts` 的 `helpLines()`——不抄第二份）。 */
-const HELP_TITLE = '键位与命令'
 
 function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const [model, setModel] = useState<TuiModel>(() => emptyTui())
@@ -256,6 +263,11 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    * 于是「面板上说的会话」永远等于「壳以为自己在哪个会话」（不存第二份、也不会各说各的）。
    */
   const [会话, set会话] = useState<TuiSessionInfo>(props.info)
+  /**
+   * 主题（刀19）：初值由装配方判定（设置 + 终端底色），`/theme` 采纳后换掉。
+   * 壳这份是**渲染用的当下值**——真相在设置文件里（`ui.theme`），装配方那份负责读写。
+   */
+  const [主题, setTheme] = useState<Theme>(props.theme)
   const pendingRef = useRef({ text: '', reasoning: '' }) // 未 flush 的流式 delta 累积（正文与思维链分开，节流同一拍）
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const busy = model.busy
@@ -427,6 +439,9 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     loadAnchors: props.loadAnchors,
     switchSession: props.switchSession,
     runCompact: props.runCompact,
+    loadTheme: props.loadTheme,
+    switchTheme: props.switchTheme,
+    setTheme,
     applySwitch: 落会话切换,
     // 压缩**真的提交**了：状态栏那个「上下文水位」是**上一轮量到的** promptTokens，
     // 而历史刚被重写 ⇒ 那个数已经不对应当前历史了。作废它（下次跑完重新量），
@@ -457,6 +472,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       case 'rewind': 面板.rewind(cmd.args); return
       case 'compact': 面板.compact(); return
       case 'rename': 面板.rename(cmd.args); return
+      case 'theme': 面板.theme(cmd.args); return
       case 'exit': props.onExit(); return
       default:
         // 表里登记了、这里没分派 = 改了命令表忘了改分派。**出声**而不是静默——
@@ -553,7 +569,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     if (key.eventType === 'release') return
     const half = Math.max(1, Math.floor(height / 2))
     const scroll = (delta: number): void =>
-      setModel((m) => scrollByLines(m, delta, bodyLines(m).length, height))
+      setModel((m) => scrollByLines(m, delta, bodyLines(m, 主题).length, height))
 
     // ⓪′ 模态层（刀16）：**压在帮助面板之前**——它是模态的（占着屏、挡着输入区），
     // 让键漏下去就会在**看不见的地方**改文本（同刀11 的那条理由，这里更强：模态层把输入区整个顶掉了）。
@@ -574,6 +590,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
         if (面板态.kind === 'select') {
           if (面板态.intent === 'resume') 面板.acceptSession(面板态)
           else if (面板态.intent === 'rewind') 面板.acceptRewind(面板态)
+          else if (面板态.intent === 'theme') 面板.acceptTheme(面板态)
           else 面板.acceptModel(面板态)
         } else setDialog(null) // 只读面板：Enter 就是关
         return
@@ -724,48 +741,33 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     if (input >= ' ') { setEditor((e) => insertText(e, input)); return }
   })
 
-  // 消息区：帮助面板开着时**顶掉**它（同一块区域，`height` 不变）。面板默认吸顶——帮助从第一条读起。
-  // 模态层（刀16）同理顶掉它，且**连输入区一起顶掉**（模态就是「别的都不能动」）：光标行反显。
-  // 外框三块（刀18）搬在 `chrome.ts`：模态面板、候选/搜索行、输入区——它们的形状只看各自入参，
-  // 这里只做「谁让位给谁」的接线（模态层优先，其次面板，再是候选表 / 搜索行）。
-  const 模态行 = dialog !== null
-  const body = 模态行
-    ? [modalPanel(dialog, 内容宽, height)]
-    : (helpOpen ? help.lines : visibleBodyLines(model, height))
-      // 空行必须写成**一个空格**：ink 不给 `<Text>{''}</Text>` 行高（实帧量到：整帧里一个空行都没有），
-      // 于是刀18 的「条目之间留一行空隙」会被静默吞掉——屏上各块首尾相接，读不出边界。
-      .map((line, i) => h(Text, { key: i, color: helpOpen ? undefined : lineColor(line) }, line === '' ? ' ' : line))
+  // 消息区 / 状态栏（刀18 / 刀19）搬在 `chrome.ts`：它们的形状只看**各自的入参**（对话框状态、
+  // 帮助窗口、消息模型），不碰组件里那一堆 state。这里只做「谁让位给谁」的接线：
+  // 模态层优先（顶掉消息区**连输入区一起**），其次帮助面板，再是候选表 / 搜索行。
+  const body = bodyView({ dialog, helpOpen, help, model, height, 宽: 内容宽, 主题 })
+  const menu = menuView({ 让位: 面板开, 候选中: menuOpen, items, cur: menuCur, hasMore, 索引中, 搜索行 }, 主题)
+  const inputRows = inputView(win, editor, 面板开, 主题)
+  const status = statusView({
+    dialog,
+    helpOpen,
+    help,
+    素材: {
+      model: 模型,
+      plan: props.meta.plan,
+      busy,
+      interrupted,
+      // 水位的分母是**配置声明的窗口**（装配方给），分子是上一轮的 promptTokens（上面那个 state）
+      ...(lastPrompt !== undefined ? { context: { used: lastPrompt, window: props.meta.contextWindow } } : {}),
+      tokens,
+      ...(lastMs !== undefined ? { lastMs } : {}),
+      ...(git !== null && git.isRepo && git.branch !== undefined
+        ? { branch: { name: git.branch, changed: git.changed.length, detached: git.detached === true } }
+        : {}),
+      ...(cost !== undefined ? { cost } : {}),
+    },
+    宽: 内容宽,
+  })
 
-  const menu = menuView({ 让位: 面板开, 候选中: menuOpen, items, cur: menuCur, hasMore, 索引中, 搜索行 })
-
-  const inputRows = inputView(win, editor, 面板开)
-
-  // 状态栏（刀4 / 刀14）：模型 / 忙闲 / 上下文水位 / plan 档 / 累计 token / 分支 / 上轮耗时 / 成本。
-  // 分段与「装不下丢谁」的规则在 `status-bar.ts`（纯函数，有判据）；这里只喂素材 + 给宽度。
-  // 面板开着时这一行**让给面板**（面板的键也不一样，继续显示「空闲」会误导）——模态层优先（刀16）。
-  const status = dialog !== null
-    ? dialogHint(dialog)
-    : helpOpen
-      ? `${HELP_TITLE} · ↑↓ 逐行 · PgUp/PgDn 翻页 · Esc/? 关闭`
-        + (help.below > 0 ? ` · 下面还有 ${help.below} 行` : '')
-        + (help.above > 0 ? ` · 上面还有 ${help.above} 行` : '')
-      : statusLine(
-        {
-          model: 模型,
-          plan: props.meta.plan,
-          busy,
-          interrupted,
-          // 水位的分母是**配置声明的窗口**（装配方给），分子是上一轮的 promptTokens（上面那个 state）
-          ...(lastPrompt !== undefined ? { context: { used: lastPrompt, window: props.meta.contextWindow } } : {}),
-          tokens,
-          ...(lastMs !== undefined ? { lastMs } : {}),
-          ...(git !== null && git.isRepo && git.branch !== undefined
-            ? { branch: { name: git.branch, changed: git.changed.length, detached: git.detached === true } }
-            : {}),
-          ...(cost !== undefined ? { cost } : {}),
-        },
-        内容宽,
-      )
 
   /**
    * 根布局（刀18）：左右页边距 + 三段分区（表头 / 消息区 / 输入区），段间通栏分隔线。
@@ -776,12 +778,12 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     Box,
     { flexDirection: 'column', height: '100%', paddingX: PAGE_MARGIN },
     h(Text, { bold: true }, 表头),
-    h(Text, { color: 'gray' }, divider(内容宽)),
+    h(Text, { color: 主题.色.次要 }, divider(内容宽)),
     h(Box, { flexDirection: 'column', flexGrow: 1, overflowY: 'hidden' }, ...body),
     h(Box, { flexDirection: 'column' }, ...menu),
-    h(Text, { color: 'gray' }, ''),
-    h(Text, { color: 'gray' }, divider(内容宽)),
+    h(Text, { color: 主题.色.次要 }, ''),
+    h(Text, { color: 主题.色.次要 }, divider(内容宽)),
     h(Box, { flexDirection: 'column' }, ...inputRows),
-    h(Text, { color: busy ? 'yellow' : 'gray' }, status),
+    h(Text, { color: busy ? 主题.色.忙碌 : 主题.色.次要 }, status),
   )
 }

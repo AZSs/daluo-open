@@ -18,22 +18,26 @@ import chalk from 'chalk'
 import { renderMarkdownToAnsi, splitStableBlocks } from './markdown.ts'
 import { contentLines, foldRows, FOLD_MORE_PREFIX, toolCardRows, type ToolCardRow, type ToolLineKind } from './tool-card.ts'
 import { CARD_RULE, CONTINUATION, GLYPH, mark } from './layout.ts'
+import { DARK, 染色, type Theme, type ThemeSlots } from './theme.ts'
 
-/** markdown 渲染缓存：已完成的 assistant 文本固定，按文本 LRU memo（容量上限、逐条淘汰；借 dsh-TUI「不整体 clear() 防长会话卡顿」）。 */
+/** markdown 渲染缓存：已完成的 assistant 文本固定，按 `主题 + 文本` LRU memo（容量上限、逐条淘汰；借 dsh-TUI「不整体 clear() 防长会话卡顿」）。 */
 const MD_CACHE_MAX = 200
 const mdCache = new Map<string, string>()
-function renderMd(text: string): string {
-  const hit = mdCache.get(text)
+function renderMd(text: string, 主题: Theme): string {
+  // 缓存键**含主题名**：换了主题还按旧键命中就会把上一套颜色的 ANSI 直接端上屏
+  // （判据：同一段正文在浅色主题下重渲，颜色跟着变——`tui.test.ts`）
+  const key = `${主题.name}\u0000${text}`
+  const hit = mdCache.get(key)
   if (hit !== undefined) {
-    mdCache.delete(text); mdCache.set(text, hit) // LRU：命中移到末尾
+    mdCache.delete(key); mdCache.set(key, hit) // LRU：命中移到末尾
     return hit
   }
-  const out = renderMarkdownToAnsi(text)
+  const out = renderMarkdownToAnsi(text, 主题)
   if (mdCache.size >= MD_CACHE_MAX) {
     const oldest = mdCache.keys().next().value
     if (oldest !== undefined) mdCache.delete(oldest)
   }
-  mdCache.set(text, out)
+  mdCache.set(key, out)
   return out
 }
 
@@ -246,36 +250,41 @@ export function toggleFolds(model: TuiModel): TuiModel {
 }
 
 /** 行类别 → 着色（刀13）：`plain` 不染（**非 diff 一律走这里**，见 `tool-card.ts` 的判据）。 */
-const TOOL_LINE_PAINT: Record<ToolLineKind, (s: string) => string> = {
-  add: chalk.green, del: chalk.red, hunk: chalk.cyan, more: chalk.gray, plain: (s) => s,
+const TOOL_LINE_SLOT: Record<ToolLineKind, keyof ThemeSlots | null> = {
+  add: '语法字符串', del: '工具失败', hunk: '语法类型', more: '次要', plain: null,
 }
 
 /** 工具卡正文行（刀13）：卡片竖线 + 按类别着色。空预览 ⇒ 零行（布局按行数算，多一行会挤歪消息区）。 */
-function toolPreviewLines(rows: ToolCardRow[]): string[] {
-  return rows.map((r) => CARD_RULE + TOOL_LINE_PAINT[r.kind](r.text))
+function toolPreviewLines(rows: ToolCardRow[], 主题: Theme): string[] {
+  const 线 = 染色(主题.色.次要)
+  return rows.map((r) => {
+    const 槽 = TOOL_LINE_SLOT[r.kind]
+    return 线(CARD_RULE) + (槽 === null ? r.text : 染色(主题.色[槽])(r.text))
+  })
 }
 
 /**
  * 思维链块（刀15）：`✻ 思考中…` / `✻ 思考` 头 + 灰体正文（默认折到 `REASONING_FOLD_LINES` 行）。
  * 空正文 ⇒ 只有头那行不画（`contentLines` 给零行）——模型不吐思维链时屏上**一个 ✻ 都没有**。
  */
-function reasoningLines(e: TuiEntry): string[] {
+function reasoningLines(e: TuiEntry, 主题: Theme): string[] {
   const 内容 = contentLines(e.text)
   if (内容.length === 0 && e.running !== true) return []
-  const 行 = [mark(GLYPH.reasoning) + chalk.gray(e.running === true ? '思考中…' : '思考')]
+  const 暗 = 染色(主题.色.次要)
+  const 行 = [mark(GLYPH.reasoning) + 暗(e.running === true ? '思考中…' : '思考')]
   for (const l of foldRows(内容, e.reasoningExpanded === true, REASONING_FOLD_LINES)) {
     // 提示行保持原样（它自己说明「Ctrl+O 展开」），内容行压暗——思维链是过程，不该抢正文的注意力
-    行.push(CARD_RULE + (l.startsWith(FOLD_MORE_PREFIX) ? chalk.gray(l) : chalk.dim(l)))
+    行.push(CARD_RULE + (l.startsWith(FOLD_MORE_PREFIX) ? 暗(l) : chalk.dim(l)))
   }
   return 行
 }
 
 /** 工具卡（刀3 的色点 + 刀13 的正文）：`✓ bash <摘要>` 一行 + 卡片正文。 */
-function toolLines(e: TuiEntry): string[] {
+function toolLines(e: TuiEntry, 主题: Theme): string[] {
   const g = e.toolStatus === 'fail' ? GLYPH.fail : e.toolStatus === 'ok' ? GLYPH.ok : GLYPH.running
   return [
     `${mark(g)}${e.toolName ?? ''}${e.toolSummary ? ` ${e.toolSummary}` : ''}`,
-    ...toolPreviewLines(toolCardRows(e.toolPreview ?? '', e.toolExpanded === true)),
+    ...toolPreviewLines(toolCardRows(e.toolPreview ?? '', e.toolExpanded === true), 主题),
   ]
 }
 
@@ -283,10 +292,10 @@ function toolLines(e: TuiEntry): string[] {
  * 助手正文：完成后整块 markdown→ANSI；流式中**已闭合块走缓存、只对未稳定尾部每帧重渲染**（刀6）。
  * 两段拼成**一整段 ANSI** 再切行——逐块切行会让每块各挂一个 `●`，读起来像「好几个助手在说话」。
  */
-function assistantLines(e: TuiEntry): string[] {
-  if (!e.running) return mdBlockLines(renderMd(e.text))
+function assistantLines(e: TuiEntry, 主题: Theme): string[] {
+  if (!e.running) return mdBlockLines(renderMd(e.text, 主题))
   const { blocks, tail } = splitStableBlocks(e.text)
-  const 段 = [...blocks.map((b) => renderMd(b)), ...(tail.trim() ? [renderMarkdownToAnsi(tail)] : [])]
+  const 段 = [...blocks.map((b) => renderMd(b, 主题)), ...(tail.trim() ? [renderMarkdownToAnsi(tail, 主题)] : [])]
   return mdBlockLines(段.join('\n'))
 }
 
@@ -300,7 +309,7 @@ function plainLines(e: TuiEntry): string[] {
  * 消息区行（header 与底部输入/footer 之外）——滚动的对象。每条 = 标记 + 正文，
  * 条目之间**留一行空隙**（实帧里它们首尾相接、读成一整片）。
  */
-export function bodyLines(model: TuiModel): string[] {
+export function bodyLines(model: TuiModel, 主题: Theme = DARK): string[] {
   const lines: string[] = []
   /** 追加一个条目（非首个之前留一行空隙）；空条目（零行）不留空隙。 */
   const 条目 = (块: string[]): void => {
@@ -309,9 +318,9 @@ export function bodyLines(model: TuiModel): string[] {
     lines.push(...块)
   }
   for (const e of model.entries) {
-    if (e.role === 'reasoning') { 条目(reasoningLines(e)); continue }
-    if (e.role === 'tool') { 条目(toolLines(e)); continue }
-    if (e.role === 'assistant') { 条目(assistantLines(e)); continue }
+    if (e.role === 'reasoning') { 条目(reasoningLines(e, 主题)); continue }
+    if (e.role === 'tool') { 条目(toolLines(e, 主题)); continue }
+    if (e.role === 'assistant') { 条目(assistantLines(e, 主题)); continue }
     条目(plainLines(e))
   }
   if (model.streamTail) {
@@ -325,24 +334,24 @@ export function bodyLines(model: TuiModel): string[] {
 }
 
 /**
- * 行首标记 → 颜色（颜色**名**是 ink 的词表，故这里只给字符串，渲染层原样交给 `<Text color>`）。
+ * 行首标记 → 颜色（**色值来自主题**：字符串交给 ink 的 `<Text color>`，故这里只给槽，不给画法）。
  *
  * 认的是 `layout.ts` 的**标记字形**——所以那些字形必须互不相同（助手正文的 `●` 与工具进行中的 `◌`
  * 分开正是为此）：撞车就会把助手正文首行染成工具色，并盖掉 markdown 自己的 ANSI。
  * 助手正文返回 `undefined`（**不加外层色**）：它自带 markdown 的 ANSI，外面再套一层会把它压掉。
  */
-export function lineColor(line: string): string | undefined {
-  if (line.startsWith(mark(GLYPH.running))) return 'yellow' // 工具进行中
-  if (line.startsWith(mark(GLYPH.ok))) return 'green' // 工具成功
-  if (line.startsWith(mark(GLYPH.fail))) return 'red' // 工具失败
-  if (line.startsWith(mark(GLYPH.user))) return 'green' // 用户说的话
-  if (line.startsWith(mark(GLYPH.system))) return 'gray' // 系统/命令输出
+export function lineColor(line: string, 主题: Theme = DARK): string | undefined {
+  if (line.startsWith(mark(GLYPH.running))) return 主题.色.工具进行中
+  if (line.startsWith(mark(GLYPH.ok))) return 主题.色.工具成功
+  if (line.startsWith(mark(GLYPH.fail))) return 主题.色.工具失败
+  if (line.startsWith(mark(GLYPH.user))) return 主题.色.用户
+  if (line.startsWith(mark(GLYPH.system))) return 主题.色.系统
   return undefined
 }
 
 /** 视口窗口：吸底时取最后 height 行；否则从 scrollTop 起的 height 行（绝对锚定）。 */
-export function visibleBodyLines(model: TuiModel, height: number): string[] {
-  const all = bodyLines(model)
+export function visibleBodyLines(model: TuiModel, height: number, 主题: Theme = DARK): string[] {
+  const all = bodyLines(model, 主题)
   if (height <= 0 || all.length <= height) return all
   if (model.follow) return all.slice(all.length - height)
   const maxTop = all.length - height
@@ -378,10 +387,10 @@ export function historyNext(history: string[], idx: number): { idx: number; text
 }
 
 /** 渲染成字符串（含头部清屏/归位 ANSI 由 draw 层负责；此处纯行内容）。headless 用全量。 */
-export function renderLines(model: TuiModel): string[] {
+export function renderLines(model: TuiModel, 主题: Theme = DARK): string[] {
   const lines: string[] = []
   if (model.header) lines.push(model.header, '')
-  lines.push(...bodyLines(model))
+  lines.push(...bodyLines(model, 主题))
   lines.push('', `${model.busy ? '' : mark(GLYPH.user)}${model.input}`)
   if (model.footer) lines.push(model.footer)
   return lines

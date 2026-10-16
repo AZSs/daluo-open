@@ -16,10 +16,14 @@
 import type { Dispatch, SetStateAction } from 'react'
 import { dialogCurrent, openDialog, type DialogItem, type DialogState } from './dialog.ts'
 import type { CompactResult } from './compact.ts'
+import type { Theme } from './theme.ts'
 import type { TuiEntry } from './screen.ts'
 
 /** 一条「写会话日志」类动作的结果：失败带原因（壳把它打进消息区，不静默）。 */
 export type WriteResult = { ok: true } | { ok: false; error: string }
+
+/** 换主题的结果（刀19）：`theme` = 换上的那套（壳拿去渲染），`lines` = 回执（判定依据 + 写到哪）。 */
+export type ThemeSwitchResult = { ok: true; theme: Theme; lines: readonly string[] } | { ok: false; error: string }
 
 /** 面板动作要用的会话事实下限（`/resume` 拿 `logFile` 认出「选中的就是当前会话」）。 */
 export interface SessionFace {
@@ -79,6 +83,18 @@ export interface PanelActionDeps<Info extends SessionFace> {
    * ——那道闸的意图是「引擎只有一处调用」，这里是**注入的接线**（装配方去调引擎），别让名字去踩它。
    */
   runCompact: (warn: (message: string) => void) => Promise<CompactResult>
+  /**
+   * 列主题三档（刀19 `/theme` 面板的候选）：**IO 与探测都在装配方**（读设置里钉的档 + 探终端底色），
+   * 壳只画那张表。与 `/model` 同手法——面板先开，候选回来再填。
+   */
+  loadTheme: () => Promise<{ items: DialogItem[]; note: string }>
+  /**
+   * 换主题（刀19）：**写设置 + 立即生效**。写不进去就**不换**并如实报错——「屏上换了、重启变回去」
+   * 比「没换」更坏（那是在骗人）。成功时把**判定依据**与**写去了哪个文件**一并给回来。
+   */
+  switchTheme: (选择: string) => Promise<ThemeSwitchResult>
+  /** 采纳之后把壳里那份主题换掉（真相在设置里，壳这份只管当下渲染）。 */
+  setTheme: (theme: Theme) => void
   /** 把一次换会话的结果落屏：消息区整块换掉 + 读数清零 + 一条带回执的系统条目。 */
   applySwitch: (payload: SwitchPayload<Info>, kind: 'new' | 'resume' | 'fork' | 'rewind') => void
   /**
@@ -89,10 +105,11 @@ export interface PanelActionDeps<Info extends SessionFace> {
 }
 
 export interface PanelActions {
-  /** 开模型选择器（刀16）/ 开会话选择器（刀17b）/ 开回退锚点选择器（刀17d）。 */
+  /** 开模型选择器（刀16）/ 开会话选择器（刀17b）/ 开回退锚点选择器（刀17d）/ 开主题选择器（刀19）。 */
   openModelPanel: () => void
   openSessionPanel: () => void
   openRewindPanel: () => void
+  openThemePanel: () => void
   /** 开新会话（刀17b）/ 从本会话分叉（刀17c）/ 回退到某个锚点（刀17d）。 */
   newSession: () => void
   fork: (args: string) => void
@@ -101,10 +118,13 @@ export interface PanelActions {
   rename: (args: string) => void
   /** `/compact`（刀17e）：压一次会话历史（能不能压由 core 的 reclaim 闸判，回执原样转述）。 */
   compact: () => void
+  /** `/theme [system|dark|light]`（刀19）：不带参数开选择器，带了就直切。 */
+  theme: (args: string) => void
   /** 面板里按 Enter 采纳（`intent` 决定落到哪个上）。 */
   acceptModel: (state: DialogState) => void
   acceptSession: (state: DialogState) => void
   acceptRewind: (state: DialogState) => void
+  acceptTheme: (state: DialogState) => void
 }
 
 export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Info>): PanelActions {
@@ -131,6 +151,40 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
     deps.setPanel(openDialog('select', '回退到哪一刻', [], '正在算可回退的位置…', 'rewind'))
     void deps.loadAnchors().then((r) => {
       deps.setPanel((d) => (d === null || d.kind !== 'select' || d.intent !== 'rewind' ? d : { ...d, all: r.items, note: r.note }))
+    })
+  }
+
+  /**
+   * 打开主题选择器（刀19 `/theme`）：先开面板，候选回来再填（同 `/model`）。
+   *
+   * **带参数就不开面板**：`/theme dark` 是「我就要这个」，再弹一个面板要人多按一次 Enter
+   * （同 `/rewind`/`/fork` 带参数时直切）。参数不认识则**说用法不猜**——静默当缺省等于把用户
+   * 要的档悄悄换掉。
+   */
+  const openThemePanel = (): void => {
+    deps.setPanel(openDialog('select', '主题', [], '正在看设置与终端…', 'theme'))
+    void deps.loadTheme().then((r) => {
+      deps.setPanel((d) => (d === null || d.kind !== 'select' || d.intent !== 'theme' ? d : { ...d, all: r.items, note: r.note }))
+    })
+  }
+
+  /** 采纳主题选择器里光标那项：`value` 就是档（`system`/`dark`/`light`）。 */
+  const acceptTheme = (state: DialogState): void => {
+    const 项 = dialogCurrent(state)
+    deps.setPanel(null)
+    if (项 === undefined) return
+    换主题(项.value)
+  }
+
+  /** 换主题（面板采纳与带参数直切共用一份）：失败如实出声，成功把回执原样打进消息区。 */
+  const 换主题 = (选择: string): void => {
+    void deps.switchTheme(选择).then((r) => {
+      if (!r.ok) {
+        deps.pour(`换主题失败：${r.error}`)
+        return
+      }
+      deps.setTheme(r.theme)
+      deps.pour(r.lines.join('\n'))
     })
   }
 
@@ -245,6 +299,20 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
   }
 
   /**
+   * `/theme [system|dark|light]`（刀19）：不带参数开选择器（「我该选哪个」要先看得见三档的说明）。
+   * 参数不认识就说用法——**不静默落到缺省**，那会把用户要的档悄悄换掉（同 `/fork` `/rewind`）。
+   */
+  const theme = (args: string): void => {
+    const 原 = args.trim()
+    if (原 === '') { openThemePanel(); return }
+    if (原 !== 'system' && 原 !== 'dark' && 原 !== 'light') {
+      deps.pour(`用法：/theme [system|dark|light]（收到 "${原}"；不带参数会列出三档并说明当前是哪一档）`)
+      return
+    }
+    换主题(原)
+  }
+
+  /**
    * 采纳会话选择器里光标那项（`/resume`）。
    *
    * 选中的就是当前会话 ⇒ **只给一句回执，不重放**：重放会把屏上已有的对话换成从日志 fold 出来的
@@ -274,5 +342,5 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
     切({ kind: 'rewind', toSeq: Number(项.value) }, '回退失败')
   }
 
-  return { openModelPanel, openSessionPanel, openRewindPanel, newSession, fork, rewind, rename, compact, acceptModel, acceptSession, acceptRewind }
+  return { openModelPanel, openSessionPanel, openRewindPanel, openThemePanel, newSession, fork, rewind, rename, compact, theme, acceptModel, acceptSession, acceptRewind, acceptTheme }
 }
