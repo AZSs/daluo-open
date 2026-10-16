@@ -1,12 +1,17 @@
 /**
  * ink TUI App：header + 可滚动消息流（spec/tui.md 刀1）+ 流式 assistant 尾 + **多行输入区**（刀8）
  * + **`/` 命令与过滤补全**（刀9）+ 状态栏（刀4）+ **`?` 帮助面板**（刀11）+ **`Ctrl+R` 反向历史搜索**（刀12）
- * + **模态层：模型选择器与 `/status` 只读面板**（刀16）。
+ * + **模态层：模型选择器与 `/status` 只读面板**（刀16）+ **版式：页边距 / 栅格 / 分区线**（刀18）。
  * 数据模型复用 tui/screen.ts（纯函数，可测）；输入区状态机复用 tui/editor.ts；命令与键位表复用
  * tui/commands.ts；面板开窗复用 tui/panel.ts；历史搜索复用 tui/history-search.ts；
- * **模态层状态机复用 tui/dialog.ts**（过滤/光标/开窗/hint 都在那儿，这里是接线与着色）。
+ * **模态层状态机复用 tui/dialog.ts**（过滤/光标/开窗/hint 都在那儿，这里是接线与着色）；
+ * **版式常量复用 tui/layout.ts**（页边距/标记字形/分隔线/表头一行，消息区与这里共用同一份数字）。
  * 流式经 runner.onModelDelta → applyStreamDelta 逐 delta 进模型；delta 按 33ms 节流合并 flush（刀6）。
  * 用官方 ink（react-reconciler）+ ink 7 的 alternate screen（刀7），不手写 raw 键解析/渲染；交互壳可依赖，核心仍自研。
+ *
+ * **分区**（刀18）：表头 / 消息区 / 输入区三段，段间由**通栏分隔线**画出来（此前只有空行，读不出边界）；
+ * 整页左右各留 `PAGE_MARGIN` 列页边距。超宽的行交给 ink 按盒宽折——续行落在版心左沿，
+ * 而不是第 0 列（自研折行要在 ANSI/宽字符/样式三处都对才不切坏颜色，不值得；取舍写在 spec 里）。
  *
  * **键位归属**（刀8 的取舍）：`Ctrl+A/E/U/K/W`、`←→`、`Backspace/Delete`、`Ctrl+Z` 归**输入区**
  * （同类 TUI 一致的语义）；消息区滚动只留 `PgUp/PgDn`。`Ctrl+U/Ctrl+D` 是唯一的**双义键**：
@@ -40,11 +45,13 @@ import {
 } from './history-search.ts'
 import { applyMention, mentionAt, rankPaths } from './files.ts'
 import {
-  DIALOG_ROWS, dialogBackspace, dialogCurrent, dialogHint, dialogMove, dialogRows, dialogType, openDialog,
+  DIALOG_ROWS, dialogBackspace, dialogCurrent, dialogHint, dialogMove, dialogType, openDialog,
   type DialogItem, type DialogState,
 } from './dialog.ts'
+import { inputView, menuView, modalPanel } from './chrome.ts'
 import type { ModelChoices } from './models.ts'
 import { statusLine } from './status-bar.ts'
+import { contentWidth, divider, GLYPH, headerLine, mark, PAGE_MARGIN } from './layout.ts'
 import type { FileIndex } from './file-index.ts'
 import type { GitFacts, ModelDelta } from '@daluo/core'
 
@@ -68,6 +75,11 @@ export interface TuiSessionInfo {
   logFile: string
   cwd: string
   /**
+   * 家目录（刀18，表头把长路径写成 `~/…` 用；`undefined` = 不缩写）。
+   * 它**不是**会话事实（不落日志、不进 `/status`），只是渲染表头的一件环境素材。
+   */
+  home?: string
+  /**
    * 会话标题（刀17 `/rename`）：空串 = 还没起过名字。**不显示「未命名」这种兜底字**——
    * 没名字就是没名字（与状态栏「没量到就不显示」同口径），起了名字才多一行。
    */
@@ -85,7 +97,6 @@ export interface RunResult {
  * 在 `tui/models.ts`——那里有判据，壳只负责画那张表。
  */
 export interface TuiAppProps {
-  header: string
   meta: TuiMeta
   info: TuiSessionInfo
   /**
@@ -161,20 +172,18 @@ const STREAM_FLUSH_MS = 33
 /** 帮助面板的标题行（正文来自 `commands.ts` 的 `helpLines()`——不抄第二份）。 */
 const HELP_TITLE = '键位与命令'
 
-/** 行首前缀 → 颜色（颜色属渲染层，不放 screen 纯数据）。 */
+/**
+ * 行首标记 → 颜色（颜色属渲染层，不放 screen 纯数据）。认的是 `layout.ts` 的**标记字形**——
+ * 所以那些字形必须互不相同（助手正文的 `●` 与工具进行中的 `◌` 分开正是为此）：
+ * 撞车就会把助手正文首行染成工具色，并盖掉 markdown 自己的 ANSI。
+ */
 function lineColor(line: string): string | undefined {
-  if (line.startsWith('  ●')) return 'yellow' // 工具进行中
-  if (line.startsWith('  ✓')) return 'green' // 工具成功
-  if (line.startsWith('  ✗')) return 'red' // 工具失败
-  if (line.startsWith('你> ')) return 'green'
-  if (line.startsWith('[系统] ')) return 'gray'
+  if (line.startsWith(mark(GLYPH.running))) return 'yellow' // 工具进行中
+  if (line.startsWith(mark(GLYPH.ok))) return 'green' // 工具成功
+  if (line.startsWith(mark(GLYPH.fail))) return 'red' // 工具失败
+  if (line.startsWith(mark(GLYPH.user))) return 'green' // 用户说的话
+  if (line.startsWith(mark(GLYPH.system))) return 'gray' // 系统/命令输出
   return undefined // assistant（含 markdown 自带 ANSI）与其他：不加外层色，避免覆盖内层
-}
-
-/** 光标所在行的三段切分：`[光标前, 光标下字符(可能为空格), 光标后]`。 */
-function caretSegments(line: string, col: number): [string, string, string] {
-  const at = Math.max(0, Math.min(col, line.length))
-  return [line.slice(0, at), line.charAt(at) || ' ', line.slice(at + 1)]
 }
 
 /** 输入区可见行窗口（行数超上限时绕光标开窗，保证光标在窗内）。 */
@@ -186,7 +195,7 @@ function editorWindow(editor: EditorState): { start: number; rows: string[] } {
 }
 
 function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
-  const [model, setModel] = useState<TuiModel>(() => emptyTui(props.header))
+  const [model, setModel] = useState<TuiModel>(() => emptyTui())
   const [editor, setEditor] = useState<EditorState>(emptyEditor)
   const [tokens, setTokens] = useState({ prompt: 0, completion: 0 }) // 状态栏累计 token（刀4）
   /**
@@ -248,6 +257,18 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const { stdout } = useStdout()
   const termRows = stdout?.rows ?? 24
   const termCols = stdout?.columns
+  /** 内容区宽（终端列数 - 左右页边距，刀18）：状态栏裁剪、表头硬裁、面板开窗共用这一个数。 */
+  const 内容宽 = contentWidth(termCols)
+  /**
+   * 表头（刀18）：从**同一批事实**拼一行（标题/会话 id + 模型 + 短 cwd）——此前是装配方拼好的一整串
+   * 传进来，长 cwd 把它折成两三行、还多一份模型名（状态栏里也有）。
+   * 超宽**硬裁不折行**：表头折一行就少吃一行消息区，而它承载的只是「我在哪、用哪个模型」
+   * （完整路径与全部读数在 `/status`）。
+   */
+  const 表头 = headerLine({
+    title: 标题, sessionId: props.info.sessionId, model: 模型, cwd: props.info.cwd,
+    ...(props.info.home !== undefined ? { home: props.info.home } : {}),
+  }, 内容宽)
 
   /**
    * 刷新 git 事实（刀14 的分支段）。拿不到就**不显示**（分支是读数不是功能）——
@@ -308,8 +329,9 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const 面板开 = dialog !== null
   const editorRows = 面板开 ? 0 : win.rows.length
   const menuRows = 面板开 ? 0 : menuOpen ? items.length + (hasMore ? 1 : 0) : (索引中 || 搜索行 !== null ? 1 : 0)
-  // 消息区之外占的行数：header(1) + 空行(1) + 补全列表 + 输入区(editorRows) + 状态栏(1) + 余量(1)。
-  const chromeRows = 4 + editorRows + menuRows
+  // 消息区之外占的行数（刀18 的分区）：表头(1) + 表头分隔线(1) + 空行(1) + 输入区分隔线(1)
+  // + 补全列表 + 输入区(editorRows) + 状态栏(1)。
+  const chromeRows = 5 + editorRows + menuRows
   const height = Math.max(3, termRows - chromeRows)
 
   // 帮助面板（刀11）：**占用消息区**（同一块 body 区域），所以上面的 `height` 不用改。
@@ -470,8 +492,12 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     props.run(
       text,
       onDelta, // 流式增量（节流，见上）
-      (e) => setModel((m) => pushToolCall(m, e)), // 工具开始（刀3）
-      (e) => setModel((m) => resolveTool(m, e.toolCallId, e.ok, e.preview)), // 工具结果（刀3 / 正文预览刀13）
+      // **工具事件前先把待落的增量 flush 掉**：节流窗口里的那半句（模型先说的话）若不先落地，
+      // 它会晚于工具条目进模型 ⇒ 排到工具卡**后面**，并与下一轮的正文并进同一条草稿、
+      // 在屏上粘成一行（刀18 实帧量到：`先看一下缓存 key 是怎么算的## 排查结论`）。
+      // 次序是「先说的话 → 工具卡 → 后说的话」，flush 就是把这个次序钉住。
+      (e) => { flushStream(); setModel((m) => pushToolCall(m, e)) }, // 工具开始（刀3）
+      (e) => { flushStream(); setModel((m) => resolveTool(m, e.toolCallId, e.ok, e.preview)) }, // 工具结果（刀3 / 正文预览刀13）
     ).then(
       (res) => {
         flushStream() // 收尾前把残余 delta 并入（不丢）
@@ -692,54 +718,19 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
 
   // 消息区：帮助面板开着时**顶掉**它（同一块区域，`height` 不变）。面板默认吸顶——帮助从第一条读起。
   // 模态层（刀16）同理顶掉它，且**连输入区一起顶掉**（模态就是「别的都不能动」）：光标行反显。
-  const 模态行 = dialog === null ? null : dialogRows(dialog, termCols)
-  const body = 模态行 !== null
-    ? 模态行.map((r, i) => h(Text, { key: `d${i}`, ...(r.selected ? { inverse: true } : { color: 'gray' }) }, r.text))
+  // 外框三块（刀18）搬在 `chrome.ts`：模态面板、候选/搜索行、输入区——它们的形状只看各自入参，
+  // 这里只做「谁让位给谁」的接线（模态层优先，其次面板，再是候选表 / 搜索行）。
+  const 模态行 = dialog !== null
+  const body = 模态行
+    ? [modalPanel(dialog, 内容宽, height)]
     : (helpOpen ? help.lines : visibleBodyLines(model, height))
-      .map((line, i) => h(Text, { key: i, color: helpOpen ? undefined : lineColor(line) }, line))
+      // 空行必须写成**一个空格**：ink 不给 `<Text>{''}</Text>` 行高（实帧量到：整帧里一个空行都没有），
+      // 于是刀18 的「条目之间留一行空隙」会被静默吞掉——屏上各块首尾相接，读不出边界。
+      .map((line, i) => h(Text, { key: i, color: helpOpen ? undefined : lineColor(line) }, line === '' ? ' ' : line))
 
-  // 补全列表（刀9/刀10）：画在输入区上方；高亮行用 `▸` + 青色，说明文字灰色（同 `wave-agent` `CommandMenu`）。
-  // 搜索态下这一行让给搜索提示（刀12）——列表此刻是关的（见上面 `候选` 的闸门），位置正好空出来。
-  const menu = 面板开 ? [] : menuOpen
-    ? [
-        ...items.map((it, i) => {
-          const sel = i === menuCur
-          return h(
-            Text,
-            { key: `m${i}`, ...(sel ? { color: 'cyan' } : {}) },
-            sel ? '▸ ' : '  ',
-            it.label,
-            it.describe ? h(Text, { color: 'gray' }, `  ${it.describe}`) : null,
-          )
-        }),
-        ...(hasMore ? [h(Text, { key: 'm-more', color: 'gray' }, `  …还有更多（继续打字收窄）`)] : []),
-      ]
-    : 索引中
-      ? [h(Text, { key: 'm-loading', color: 'gray' }, '  正在索引工作区文件…')]
-      : 搜索行 === null
-        ? []
-        : [h(
-            Text,
-            { key: 'search' },
-            h(Text, { color: 'yellow' }, '反向搜索'),
-            h(Text, { color: 'gray' }, ` ${搜索行}`),
-          )]
+  const menu = menuView({ 让位: 面板开, 候选中: menuOpen, items, cur: menuCur, hasMore, 索引中, 搜索行 })
 
-  // 输入区（刀8）：首行 `> `，续行空缩进；光标处反色（同类一致的「反色块」光标）。模态层开着时不画（见上）。
-  const inputRows = 面板开 ? [] : win.rows.map((line, i) => {
-    const isCaretRow = win.start + i === editor.row
-    const gutter = i === 0 ? '> ' : '  '
-    if (!isCaretRow) return h(Text, { key: `e${i}` }, h(Text, { color: 'gray' }, gutter), line)
-    const [pre, at, post] = caretSegments(line, editor.col)
-    return h(
-      Text,
-      { key: `e${i}` },
-      h(Text, { color: 'gray' }, gutter),
-      pre,
-      h(Text, { inverse: true }, at),
-      post,
-    )
-  })
+  const inputRows = inputView(win, editor, 面板开)
 
   // 状态栏（刀4 / 刀14）：模型 / 忙闲 / 上下文水位 / plan 档 / 累计 token / 分支 / 上轮耗时 / 成本。
   // 分段与「装不下丢谁」的规则在 `status-bar.ts`（纯函数，有判据）；这里只喂素材 + 给宽度。
@@ -765,15 +756,23 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
             : {}),
           ...(cost !== undefined ? { cost } : {}),
         },
-        termCols,
+        内容宽,
       )
 
+  /**
+   * 根布局（刀18）：左右页边距 + 三段分区（表头 / 消息区 / 输入区），段间通栏分隔线。
+   * 为什么整页 `paddingX` 而不是给每块加前缀空格：ink 的折行按**盒**的内容宽算——盒有边距，
+   * 超宽行的续行就落在版心左沿；靠前缀空格凑出来的边距，折行时续行会顶回第 0 列。
+   */
   return h(
     Box,
-    { flexDirection: 'column', height: '100%' },
-    h(Text, { bold: true }, model.header),
+    { flexDirection: 'column', height: '100%', paddingX: PAGE_MARGIN },
+    h(Text, { bold: true }, 表头),
+    h(Text, { color: 'gray' }, divider(内容宽)),
     h(Box, { flexDirection: 'column', flexGrow: 1, overflowY: 'hidden' }, ...body),
     h(Box, { flexDirection: 'column' }, ...menu),
+    h(Text, { color: 'gray' }, ''),
+    h(Text, { color: 'gray' }, divider(内容宽)),
     h(Box, { flexDirection: 'column' }, ...inputRows),
     h(Text, { color: busy ? 'yellow' : 'gray' }, status),
   )
