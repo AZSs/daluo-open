@@ -68,7 +68,7 @@ interface Session {
   /** 定价表（spec/pricing.md，G7-31）：`budget.maxCost` 的计价依据（没配就没有）。 */
   pricing?: import('@daluo/core/internal').PricingTable
   /** 长会话压缩预算（spec/compaction.md 演进节）：此前 tui 完全没有。 */
-  compact: { contextWindowTokens: number; keepMessages: number; keepTokens: number }
+  compact: { contextWindowTokens: number; keepMessages: number; keepTokens: number; enableLlmSummary: boolean }
   /** 计划模式档（spec/plan-mode.md 演进节）。 */
   planMode: import('@daluo/core').PlanModeChoice
   /** 请求不变式检查（spec/llm-transport.md 演进3）：缺省关，`DALUO_INVARIANTS=1` 开。 */

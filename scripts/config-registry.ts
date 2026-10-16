@@ -48,7 +48,7 @@ export const 非旋钮: readonly 非旋钮记载[] = [
   { 模式: 'DALUO_THEME', 理由: '**故意没有这个旋钮**（spec/tui.md 刀19 的取舍）：主题偏好走设置项 `ui.theme`（一个偏好一个落点，与网页端同一份）——源码里只出现在 `tui/theme.ts` 那段「为什么不加它」的注释里，没人读它' },
 ]
 
-/** 40 个真旋钮（按名字排序，便于对读）。 */
+/** 41 个真旋钮（按名字排序，便于对读）。 */
 export const 旋钮们: readonly 旋钮记载[] = [
   { 名: 'DALUO_BASH_ENV_PASSTHROUGH', 用途: 'bash 工具放行哪些父进程环境变量进子进程', 缺省: '只放行白名单那几项', 落点: 'spec/authorization.md' },
   { 名: 'DALUO_COMPUTER_USE', 用途: '计算机使用（cua）驱动开关', 缺省: '关', 落点: 'spec/tools.md', 默认关的子系统: true },
@@ -88,6 +88,7 @@ export const 旋钮们: readonly 旋钮记载[] = [
   { 名: 'DALUO_SERVE_TRUST_HOST_SUFFIX', 用途: '信任哪些 Host 后缀（跨主机访问）', 缺省: '空', 落点: 'spec/b3-server.md' },
   { 名: 'DALUO_SESSION_KEEP_MESSAGES', 用途: '压缩后保留多少条消息', 缺省: '40', 落点: 'spec/compaction.md' },
   { 名: 'DALUO_SESSION_KEEP_TOKENS', 用途: '压缩后保留窗口的 token 上限（与条数取小）', 缺省: '20000', 落点: 'spec/compaction.md' },
+  { 名: 'DALUO_SESSION_LLM_SUMMARY', 用途: '自动压缩的摘要是走 LLM 还是规则截断（`1` 走 LLM；手动 `/compact` 不受它管，一律 LLM）', 缺省: '关（规则摘要；开了多一次 LLM 调用，且那次调用不进成本账）', 落点: 'spec/compaction.md', 默认关的子系统: true },
   { 名: 'DALUO_SESSION_AUTO_TITLE', 用途: '会话跑完后自动生成标题（用户起的名字永不被覆盖）', 缺省: '关（多一次 LLM 调用）', 落点: 'spec/session-lifecycle.md', 默认关的子系统: true },
   { 名: 'DALUO_SESSION_MAX_COST', 用途: '本次 run 的成本上限（币种同定价表）', 缺省: '不设', 落点: 'spec/budget.md' },
   { 名: 'DALUO_SESSION_MAX_TURNS', 用途: '本次 run 的轮次上限', 缺省: '200', 落点: 'spec/budget.md' },

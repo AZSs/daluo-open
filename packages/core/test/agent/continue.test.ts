@@ -8,6 +8,7 @@ import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
 import { SUMMARY_INSTRUCTION } from '../../src/session/compact-prompt.ts'
+import { sessionCompactBudget } from '../../src/session/context-budget.ts'
 
 /** 摘要指令的首行（单行、无换行 ⇒ JSON 体里不被转义）——判据靠它认出「这次是摘要调用」。 */
 const SUMMARY_MARK = SUMMARY_INSTRUCTION.split('\n')[0]!
@@ -154,6 +155,51 @@ describe('AgentRunner 上下文预算压缩（token 驱动，长会话自愈）'
       '同一轮里只压一次（压缩后锚点作废，不能用老锚点接着压）',
     ).toHaveLength(1)
     await decision.fiber.dispose()
+  })
+
+  /**
+   * 刀28（`G1-15` 的产品入口）：**真跑**一次自动压缩，看摘要来源是不是跟着产品旋钮走。
+   *
+   * 为什么要有这条（而不是只测 `sessionCompactBudget` 返回的那个布尔）：布尔对了只说明函数读到了 env；
+   * 这条要证明的是**读到的值真的走到了压缩引擎**（预算对象 → runner → `request-step` 的自动压缩 →
+   * `compaction/summary.summarySource`）。接线里任何一段断了它都红——这正是刀28 之前的状态
+   * （core 认得 `enableLlmSummary`，可是没有产品入口能把它设成 true）。
+   */
+  it('★ 刀28：自动压缩的摘要来源跟着产品旋钮走（缺省 rule；`DALUO_SESSION_LLM_SUMMARY=1` ⇒ llm）', async () => {
+    // 触发压缩的手段沿用上一条（provider 实测 120k 超阈值 95k）；两遍只差一个 env。
+    const 跑一遍 = async (env: Record<string, string | undefined>): Promise<string | undefined> => {
+      const logFile = await tempLogFile()
+      const decision = new Context()
+      const runner = new AgentRunner()
+      const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+        const body = JSON.parse(init.body as string) as { messages: { content?: string | null }[] }
+        const isSummary = (body.messages.at(-1)?.content ?? '').includes(SUMMARY_MARK)
+        return new Response(JSON.stringify({
+          choices: [{
+            index: 0,
+            finish_reason: 'stop',
+            message: { role: 'assistant', content: isSummary ? '这是一条 LLM 写的摘要' : '好' },
+          }],
+          // 摘要那次调用不回 usage（同主路径的既有约定：它不进成本账）
+          ...(isSummary ? {} : { usage: { prompt_tokens: 120_000, completion_tokens: 3 } }),
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }) as unknown as typeof fetch
+      const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+      const compact = sessionCompactBudget(128_000, env) // ← **产品入口本身**（不是手写的字面量）
+      await runner.run({ prompt: `第一问：${'x'.repeat(20_000)}`, sessionId: 's1', logFile, llm, decision, compact })
+      await runner.run({ prompt: `第二问：${'x'.repeat(20_000)}`, sessionId: 's1', logFile, llm, decision, compact })
+      const log = await EventLog.restore(logFile)
+      const 摘要 = log.snapshot().filter((e) => e.type === 'compaction/summary').at(-1)
+      await decision.fiber.dispose()
+      return 摘要?.type === 'compaction/summary' ? 摘要.summarySource : undefined
+    }
+    // ① **产品缺省**：不设旋钮 ⇒ 规则摘要（这一半才是「缺省是什么」的判据）
+    expect(await 跑一遍({ DALUO_SESSION_KEEP_MESSAGES: '3' }), '缺省走规则摘要').toBe('rule')
+    // ② 显式开 ⇒ LLM 写的摘要
+    expect(
+      await 跑一遍({ DALUO_SESSION_KEEP_MESSAGES: '3', DALUO_SESSION_LLM_SUMMARY: '1' }),
+      '旋钮开了就该走 LLM——不通就说明某个入口没把预算传到压缩引擎',
+    ).toBe('llm')
   })
 
   it('★ 同一极小会话但 provider 不回 usage ⇒ 不压缩（对照：差别只来自实测锚点）', async () => {

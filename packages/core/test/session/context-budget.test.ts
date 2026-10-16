@@ -190,6 +190,24 @@ describe('压缩预算：窗口由**客户声明的 provider 值**决定（2026-
     expect(() => sessionCompactBudget(undefined, { DALUO_SESSION_KEEP_TOKENS: 'abc' })).toThrow(/DALUO_SESSION_KEEP_TOKENS/)
     expect(() => sessionCompactBudget(undefined, { DALUO_SESSION_KEEP_TOKENS: '999' })).toThrow(/DALUO_SESSION_KEEP_TOKENS/)
   })
+
+  /**
+   * 刀28（`G1-15` 的产品入口）：自动压缩的摘要来源。
+   *
+   * 缺省是**规则摘要**（不是 LLM）——理由写在 `SESSION_LLM_SUMMARY_ENV` 的注释里：自动压缩每轮都可能触发，
+   * 而摘要那次调用**不进成本账**（用量只认 `message/assistant.usage`），缺省就不该悄悄多打一次
+   * 用户看不见的调用。这条判据钉住「缺省 + 开关 + 非法值」三件事。
+   */
+  it('★ 自动压缩摘要来源：缺省规则摘要；`DALUO_SESSION_LLM_SUMMARY=1` 才走 LLM；非法 fail loud', () => {
+    expect(sessionCompactBudget(undefined).enableLlmSummary).toBe(false)
+    expect(sessionCompactBudget(undefined, { DALUO_SESSION_LLM_SUMMARY: '1' }).enableLlmSummary).toBe(true)
+    // `'0'` 与不设等价（部署里写出来比删掉更清楚）
+    expect(sessionCompactBudget(undefined, { DALUO_SESSION_LLM_SUMMARY: '0' }).enableLlmSummary).toBe(false)
+    // 只认 1/0：`'true'` / `'yes'` 这类看似合理的写法一律 fail loud（静默按「关」跑最坏——用户以为开了）
+    for (const 坏 of ['true', 'yes', 'on', '2']) {
+      expect(() => sessionCompactBudget(undefined, { DALUO_SESSION_LLM_SUMMARY: 坏 })).toThrow(/DALUO_SESSION_LLM_SUMMARY/)
+    }
+  })
 })
 
 /**
