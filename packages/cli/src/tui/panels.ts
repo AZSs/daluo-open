@@ -36,8 +36,9 @@ export interface SwitchPayload<Info> {
   tornTail: boolean
 }
 
-/** `/new` 与 `/resume` 的两种目标（`resume` 带**全路径**——候选的 `value` 就是它，见 `sessions.ts`）。 */
-export type SwitchTarget = { kind: 'new' } | { kind: 'resume'; file: string }
+/** 换会话的三种目标（`/new` `/resume` `/fork`）。`resume` 带**全路径**——候选的 `value` 就是它
+ *  （见 `sessions.ts`）；`fork` 的 `atSeq` 省略 = 整个会话，给了就得是**回合边界**（core 校验）。 */
+export type SwitchTarget = { kind: 'new' } | { kind: 'resume'; file: string } | { kind: 'fork'; atSeq?: number }
 
 export type SwitchResult<Info> = ({ ok: true } & SwitchPayload<Info>) | { ok: false; error: string }
 
@@ -59,15 +60,16 @@ export interface PanelActionDeps<Info extends SessionFace> {
   loadSessions: () => Promise<{ items: DialogItem[]; note: string }>
   switchSession: (target: SwitchTarget) => Promise<SwitchResult<Info>>
   /** 把一次换会话的结果落屏：消息区整块换掉 + 读数清零 + 一条带回执的系统条目。 */
-  applySwitch: (payload: SwitchPayload<Info>, kind: 'new' | 'resume') => void
+  applySwitch: (payload: SwitchPayload<Info>, kind: 'new' | 'resume' | 'fork') => void
 }
 
 export interface PanelActions {
   /** 开模型选择器（刀16）/ 开会话选择器（刀17b）。 */
   openModelPanel: () => void
   openSessionPanel: () => void
-  /** 开新会话（刀17b）。 */
+  /** 开新会话（刀17b）/ 从本会话分叉（刀17c）。 */
   newSession: () => void
+  fork: (args: string) => void
   /** `/rename <新名字>`（刀17）。 */
   rename: (args: string) => void
   /** 面板里按 Enter 采纳（`intent` 决定落到哪个上）。 */
@@ -127,12 +129,39 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
     })
   }
 
-  /** `/new`：开一个新会话（当前这个留在 `.daluo/sessions` 里，随时 `/resume` 回来）。 */
-  const newSession = (): void => {
-    void deps.switchSession({ kind: 'new' }).then((r) => {
-      if (r.ok) deps.applySwitch(r, 'new')
-      else deps.pour(`开新会话失败：${r.error}`)
+  /**
+   * 一次「换会话」的公共尾巴（`/new` `/resume` `/fork` 共用）：成功就整块落屏（`applySwitch` 的
+   * `kind` 就是目标自己的 kind——回执上的措辞只差一个词），失败按各自的话术如实出声。
+   */
+  const 切 = (目标: SwitchTarget, 失败话术: string): void => {
+    void deps.switchSession(目标).then((r) => {
+      if (r.ok) deps.applySwitch(r, 目标.kind)
+      else deps.pour(`${失败话术}：${r.error}`)
     })
+  }
+
+  /** `/new`：开一个新会话（当前这个留在 `.daluo/sessions` 里，随时 `/resume` 回来）。 */
+  const newSession = (): void => 切({ kind: 'new' }, '开新会话失败')
+
+  /**
+   * `/fork [seq]`（刀17c）：从**本会话**分叉出新会话并切过去。
+   *
+   * `seq` 省略 = 整个会话（忠实复制）；给了就截至那条，且必须是**回合边界**——校验只有 core 一处，
+   * 报错里会带上两侧最近的合法锚点（能照着改），壳原样转述。参数不是整数就说用法：
+   * 静默把它当「整个会话」= 悄悄把用户要的语义换掉（CLI 侧的 `--at` 同一条理由）。
+   */
+  const fork = (args: string): void => {
+    const 原 = args.trim()
+    if (原 === '') {
+      切({ kind: 'fork' }, '分叉失败')
+      return
+    }
+    const seq = Number(原)
+    if (!Number.isInteger(seq)) {
+      deps.pour(`用法：/fork [seq]（seq 是正整数序号，收到 "${原}"；要分叉整个会话就整个省略）`)
+      return
+    }
+    切({ kind: 'fork', atSeq: seq }, '分叉失败')
   }
 
   /**
@@ -149,11 +178,8 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
       deps.pour('已经是当前会话了（没有可切的东西——日志就是这一份）')
       return
     }
-    void deps.switchSession({ kind: 'resume', file: 项.value }).then((r) => {
-      if (r.ok) deps.applySwitch(r, 'resume')
-      else deps.pour(`切换会话失败：${r.error}`)
-    })
+    切({ kind: 'resume', file: 项.value }, '切换会话失败')
   }
 
-  return { openModelPanel, openSessionPanel, newSession, rename, acceptModel, acceptSession }
+  return { openModelPanel, openSessionPanel, newSession, fork, rename, acceptModel, acceptSession }
 }

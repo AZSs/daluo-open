@@ -109,14 +109,19 @@ export function historyEntries(
  * 两者都省掉就会变成「这次会话就是这些」——那是对真相的假陈述。
  */
 export function switchNotice(
-  kind: 'new' | 'resume',
+  kind: 'new' | 'resume' | 'fork',
   info: { sessionId: string; logFile: string; title: string },
   省略: number,
   tornTail = false,
 ): string {
   const 名 = info.title === '' ? '' : `「${info.title}」`
   const 行 = [
-    kind === 'new' ? `已开新会话（${info.sessionId}）` : `已切到会话${名}（${info.sessionId}）`,
+    kind === 'new'
+      ? `已开新会话（${info.sessionId}）`
+      : kind === 'fork'
+        // 分叉说的是「从哪来」：源会话一个字没动（想接着原来的路走就 `/resume` 回去）
+        ? `已从上一个会话分叉出新会话${名}（${info.sessionId}）——源会话未动`
+        : `已切到会话${名}（${info.sessionId}）`,
     `日志：${info.logFile}`,
   ]
   if (tornTail) 行.push('这份日志的末行是断的（物理残行，只读重放**不修**它）：最后那条没写完的事件没算进来')

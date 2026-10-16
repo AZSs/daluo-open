@@ -384,7 +384,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    */
   const 落会话切换 = (
     r: SwitchPayload<TuiSessionInfo>,
-    kind: 'new' | 'resume',
+    kind: 'new' | 'resume' | 'fork',
   ): void => {
     set会话(r.info)
     set模型(r.model)
@@ -433,6 +433,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       case 'model': 面板.openModelPanel(); return
       case 'resume': 面板.openSessionPanel(); return
       case 'new': 面板.newSession(); return
+      case 'fork': 面板.fork(cmd.args); return
       case 'rename': 面板.rename(cmd.args); return
       case 'exit': props.onExit(); return
       default:

@@ -8,8 +8,8 @@
  *
  * **只在真的能执行时才登记**（`kimi-code` 的 availability 门控精神）：命令表里没有僵尸条目——
  * 列出来却回一句「未实现」比不列更糟（用户会以为坏了）。`/model` 在刀16（模型选择器，真闭环）
- * 就登记；`/new` `/resume` 在刀17b（换会话真的闭环）登记；`/compact` `/export` 等其余会话类命令
- * 等它们各自接上会话生命週期时再登记。
+ * 就登记；`/new` `/resume` 在刀17b、`/fork` 在刀17c（换会话真的闭环）登记；
+ * `/rewind` `/compact` `/export` 等其余会话类命令等它们各自接上会话生命週期时再登记。
  */
 
 /** 一条命令的声明面。 */
@@ -26,6 +26,7 @@ export interface SlashCommand {
 export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { name: 'clear', describe: '清空消息区（会话日志不受影响）' },
   { name: 'exit', describe: '收尾退出（与空闲时按 Ctrl+C 同路）' },
+  { name: 'fork', args: '[seq]', describe: '从本会话分叉出新会话并切过去（省略 seq = 整个会话；给了就截至那条）' },
   { name: 'help', describe: '键位与命令一览' },
   { name: 'model', describe: '切换本会话的模型（落进会话日志，下一轮起生效）' },
   { name: 'new', describe: '开一个新会话（当前这个留在日志里，可用 /resume 回来）' },

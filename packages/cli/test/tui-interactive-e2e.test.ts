@@ -163,6 +163,31 @@ function 消息区(s: string): string {
   return 线 < 0 ? s : s.slice(0, 线)
 }
 
+/** 会话目录（`.daluo/sessions`）下的全部日志（文件名 → 全文）：判「写没写、写进哪一份」用**盘上的事实**，不看屏。 */
+async function 读会话目录(cwd: string): Promise<Map<string, string>> {
+  const dir = join(cwd, '.daluo', 'sessions')
+  if (!existsSync(dir)) return new Map()
+  const 名 = (await readdir(dir)).filter((f) => f.endsWith('.jsonl'))
+  return new Map(await Promise.all(名.map(async (f) => [f, await readFile(join(dir, f), 'utf8')] as const)))
+}
+
+/**
+ * 等某条文本出现在**任意一份**会话日志里，回来时连全部日志一起给出（判「落进哪一份」）。
+ *
+ * 为什么不能拿屏上的助手回答当同步点：换会话之后**回放上来的历史里本来就有它**，等那个词等于没等
+ * （刀17b 第一版就这么写错：读盘时新那句还没跑）。日志里的 user 事件在回合**刚开始**就 append，
+ * 所以它是「这句到底写进了哪一份」的可靠同步点——然后断言**是哪一份**。
+ */
+async function 等落盘(cwd: string, needle: string, ms: number): Promise<Map<string, string>> {
+  const t0 = Date.now()
+  for (;;) {
+    const 们 = await 读会话目录(cwd)
+    if ([...们.values()].some((文) => 文.includes(needle))) return 们
+    if (Date.now() - t0 > ms) throw new Error(`等不到「${needle}」落进任何一份会话日志；现有：${[...们.keys()].join(' / ')}`)
+    await sleep(100)
+  }
+}
+
 describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8–刀17）', () => {
   /** 每个用例的公共前半段：真装配 + 面板起来。 */
   async function 起面板(extraEnv: Record<string, string> = {}, record?: string, rows = 34) {
@@ -768,29 +793,6 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
     const home = await tempDir()
     const mock = await startMock('text')
     const tui = startTui(cwd, home, mock.port)
-    const sessionsDir = join(cwd, '.daluo', 'sessions')
-    /** 会话目录下的全部日志（文件名 → 全文）：判「写没写、写进哪一份」用盘上的事实，不看屏。 */
-    const 读日志 = async (): Promise<Map<string, string>> => {
-      if (!existsSync(sessionsDir)) return new Map()
-      const 名 = (await readdir(sessionsDir)).filter((f) => f.endsWith('.jsonl'))
-      return new Map(await Promise.all(名.map(async (f) => [f, await readFile(join(sessionsDir, f), 'utf8')] as const)))
-    }
-    /**
-     * 等某条文本出现在**任意一份**日志里。
-     *
-     * 为什么不能拿屏上的「干完了。」当同步点：`/resume` 之后**回放上来的历史里本来就有它**，
-     * 等这个词等于没等（本轮第一版就这么写错：读盘时第三句还没跑）。日志里的 user 事件在
-     * 回合**刚开始**就 append，所以它是「这句到底写进了哪一份」的可靠同步点——然后断言**是哪一份**。
-     */
-    const 等落盘 = async (needle: string, ms: number): Promise<Map<string, string>> => {
-      const t0 = Date.now()
-      for (;;) {
-        const 们 = await 读日志()
-        if ([...们.values()].some((文) => 文.includes(needle))) return 们
-        if (Date.now() - t0 > ms) throw new Error(`等不到「${needle}」落进任何一份会话日志；现有：${[...们.keys()].join(' / ')}`)
-        await sleep(100)
-      }
-    }
     try {
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
 
@@ -799,7 +801,7 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       await sleep(250)
       tui.write('\r')
       await tui.waitFor((s) => s.includes('干完了。'), 25_000, '甲的回答')
-      expect((await 读日志()).size, '开局只有一份日志').toBe(1)
+      expect((await 读会话目录(cwd)).size, '开局只有一份日志').toBe(1)
 
       // ── `/new`：身份换掉、屏上那些条目属于另一个会话 ⇒ 整块换掉 ────────
       tui.write('/new')
@@ -814,7 +816,7 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       await sleep(250)
       tui.write('\r')
       await tui.waitFor((s) => s.includes('干完了。'), 25_000, '乙的回答')
-      const 两份 = await 读日志()
+      const 两份 = await 读会话目录(cwd)
       expect(两份.size, '★ `/new` 之后是新的一份日志').toBe(2)
       const 乙 = [...两份.entries()].find(([, 文]) => 文.includes('第二句：会话乙'))
       expect(乙, '第二句落在新那份日志里').toBeDefined()
@@ -839,12 +841,66 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       tui.write('第三句：还在会话甲')
       await sleep(250)
       tui.write('\r')
-      const 收尾 = await 等落盘('第三句：还在会话甲', 25_000)
+      const 收尾 = await 等落盘(cwd, '第三句：还在会话甲', 25_000)
       expect(收尾.size, '切回去不该新开第三份日志').toBe(2)
       const 甲 = [...收尾.entries()].find(([, 文]) => 文.includes('第一句：会话甲'))
       expect(甲, '甲那份日志还在').toBeDefined()
       expect(甲?.[1], '★ 切回甲之后这句必须写进甲那份日志（不是新开一份、也不是写进乙）').toContain('第三句：还在会话甲')
       expect(甲?.[1], '甲里不该有乙的话').not.toContain('第二句：会话乙')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 180_000)
+
+  it('★ 刀17c：`/fork` 分叉出新会话并切过去——源会话一个字不改、新话落进新那份', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMock('text')
+    const tui = startTui(cwd, home, mock.port)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+
+      // 源会话（甲）：说一句，留下历史
+      tui.write('第一句：分叉源')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('干完了。'), 25_000, '甲的回答')
+      const 源 = await 读会话目录(cwd)
+      expect(源.size, '开局只有一份日志').toBe(1)
+      const 源名 = [...源.keys()][0]!
+      const 源原文 = 源.get(源名)!
+
+      // ── `/fork`：新日志 + 切过去 + 把前缀铺回屏上 ─────────────────────
+      tui.write('/fork')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('已从上一个会话分叉出'), 15_000, '/fork 回执')
+      expect(消息区(tui.screen()), '★ 分叉出来的会话要把源的历史铺回屏上（它本来就是那份前缀）')
+        .toContain('❯ 第一句：分叉源')
+      expect(tui.screen(), '回执要说清源会话没动').toContain('源会话未动')
+
+      const 两份 = await 读会话目录(cwd)
+      expect(两份.size, '★ `/fork` 造出新的一份日志').toBe(2)
+      expect(两份.get(源名), '★ 分叉是只读源：源会话一个字不改').toBe(源原文)
+
+      // 在分叉出来的会话里说话：**落进新那份**（这是「真换了身份」而不是「重放了屏」的硬判据）
+      tui.write('第二句：分叉后')
+      await sleep(250)
+      tui.write('\r')
+      const 收尾 = await 等落盘(cwd, '第二句：分叉后', 25_000)
+      expect(收尾.size, '分叉不会每轮再造一份').toBe(2)
+      const 新 = [...收尾.entries()].find(([f]) => f !== 源名)
+      expect(新?.[1], '★ 分叉之后这句写进新那份日志').toContain('第二句：分叉后')
+      expect(新?.[1], '新那份带着源的前缀（分叉 = 前缀的忠实复制）').toContain('第一句：分叉源')
+      expect(收尾.get(源名), '★ 源会话仍然一个字不改（连新那句都不该进去）').toBe(源原文)
+
+      // 参数不是整数 ⇒ 说用法、不静默当「整个会话」（否则悄悄把用户要的语义换掉）
+      tui.write('/fork abc')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('用法：/fork'), 5_000, '/fork 参数提示')
+      expect((await 读会话目录(cwd)).size, '说用法时不该落任何新日志').toBe(2)
     } finally {
       tui.kill()
       mock.close()
