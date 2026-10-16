@@ -1,7 +1,8 @@
 /**
  * ink TUI App：header + 可滚动消息流（spec/tui.md 刀1）+ 流式 assistant 尾 + **多行输入区**（刀8）
- * + **`/` 命令与过滤补全**（刀9）+ 状态栏（刀4）。
- * 数据模型复用 tui/screen.ts（纯函数，可测）；输入区状态机复用 tui/editor.ts；命令表复用 tui/commands.ts。
+ * + **`/` 命令与过滤补全**（刀9）+ 状态栏（刀4）+ **`?` 帮助面板**（刀11）。
+ * 数据模型复用 tui/screen.ts（纯函数，可测）；输入区状态机复用 tui/editor.ts；命令与键位表复用
+ * tui/commands.ts；面板开窗复用 tui/panel.ts。
  * 流式经 runner.onModelDelta → applyStreamDelta 逐 delta 进模型；delta 按 33ms 节流合并 flush（刀6）。
  * 用官方 ink（react-reconciler）+ ink 7 的 alternate screen（刀7），不手写 raw 键解析/渲染；交互壳可依赖，核心仍自研。
  *
@@ -9,7 +10,7 @@
  * （同类 TUI 一致的语义）；消息区滚动只留 `PgUp/PgDn`。`Ctrl+U/Ctrl+D` 是唯一的**双义键**：
  * 输入非空 → 编辑（删到行首 / 前向删除）；输入为空 → 回落到半页滚动（借 `kimi-code`
  * `custom-editor.ts:477-494` 的「只在真有可操作对象时才吞键」不变量）。补全列表打开时，
- * `↑↓`/`Tab`/`Esc` 同理先归列表（有可操作对象）。
+ * `↑↓`/`Tab`/`Esc` 同理先归列表（有可操作对象）。帮助面板打开时同理归面板（见 `useInput` ⓪）。
  */
 import { createElement as h, useEffect, useRef, useState } from 'react'
 import { Box, Text, useInput, usePaste, useStdout } from 'ink'
@@ -24,6 +25,7 @@ import {
   type EditorState,
 } from './editor.ts'
 import { filterCommands, helpLines, isKnownCommand, parseCommand } from './commands.ts'
+import { panelWindow, scrollPanel } from './panel.ts'
 import { applyMention, mentionAt, rankPaths } from './files.ts'
 import type { FileIndex } from './file-index.ts'
 
@@ -93,6 +95,9 @@ interface MenuItem {
 /** 流式节流窗口（ms）：LLM delta 高频到达，按 ~30fps 合并 flush，避免每 delta 一次全屏重绘（借 dsh-TUI 帧节流）。 */
 const STREAM_FLUSH_MS = 33
 
+/** 帮助面板的标题行（正文来自 `commands.ts` 的 `helpLines()`——不抄第二份）。 */
+const HELP_TITLE = '键位与命令'
+
 /** 行首前缀 → 颜色（颜色属渲染层，不放 screen 纯数据）。 */
 function lineColor(line: string): string | undefined {
   if (line.startsWith('  ●')) return 'yellow' // 工具进行中
@@ -129,6 +134,17 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const [menuIdx, setMenuIdx] = useState(0)
   const [menuDismissedFor, setMenuDismissedFor] = useState('')
   const [fileIdx, setFileIdx] = useState<FileIndex | null>(null) // 工作区文件索引（刀10，懒加载）
+  /**
+   * 帮助面板的 `top`（刀11）：`null` = 面板没开。
+   *
+   * 为什么用「一个可空数字」而不是 `open: boolean` + `top: number` 两份状态：两份状态一定有
+   * 「开着但 `top` 是上一轮残留」的中间态，而面板**每次打开都从第一条读起**才合直觉。
+   * 一个可空值把这个不变量写进了类型里：非 `null` 就是「开着，且 `top` 就该是这个数」。
+   *
+   * 与 `/help` 的分工：面板是**临时**的（关掉屏上不留痕），`/help` 是**打印**（留在消息区、
+   * 还能往回翻）。两者共用 `commands.ts` 的同一份 `helpLines()`，不是两份内容。
+   */
+  const [helpTop, setHelpTop] = useState<number | null>(null)
   const pendingRef = useRef('') // 未 flush 的流式 delta 累积（节流）
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const busy = model.busy
@@ -173,6 +189,11 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   // 消息区之外占的行数：header(1) + 空行(1) + 补全列表 + 输入区(editorRows) + 状态栏(1) + 余量(1)。
   const chromeRows = 4 + editorRows + menuRows
   const height = Math.max(3, termRows - chromeRows)
+
+  // 帮助面板（刀11）：**占用消息区**（同一块 body 区域），所以上面的 `height` 不用改。
+  // 内容来自 `commands.ts` 的 `helpLines()`；开窗在这里算（`top` 每次都被夹过，状态不会漂）。
+  const helpOpen = helpTop !== null
+  const help = panelWindow(helpLines(), helpTop ?? 0, height)
 
   // 第一次敲 `@` 才取索引（刀10，懒加载）；取到前列表显示「正在索引」。
   useEffect(() => {
@@ -298,6 +319,32 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     const scroll = (delta: number): void =>
       setModel((m) => scrollByLines(m, delta, bodyLines(m).length, height))
 
+    // ⓪ 帮助面板（刀11）：开着时 ↑↓/PgUp/PgDn 归面板；`Esc`/`?` 关；**其他键先关面板再照常处理**。
+    // 最后那条是关键取舍：若让「其他键」在面板开着时照常生效，用户会在**看不见自己打了什么**的
+    // 情况下把字打进输入区（面板压着消息区，视觉上像是没反应）——安静地做错事比多按一次糟。
+    // 反过来也不吞键（先关后照常处理），所以「想打字」的意图不会丢，只是要再敲一下。
+    // 不加 `q` 当关闭键：那样 `q` 会被吞掉而 `w` 不会，同一个面板里两种「字母键」行为不同，
+    // 读完规则还得记例外——宁可少一个快捷键。
+    if (helpOpen) {
+      const 行数 = helpLines().length
+      // 用**函数式更新**（不读闭包里那个 `help.top`）：这类「按当前值算下一值」的写法天生是闭包陷阱，
+      // 同一次 flush 里来两个键就会互相覆盖。这里不留这个雷——代价是零。
+      //
+      // **顺带记一条 ink 的硬约束**（写 e2e 时踩到的）：`use-input.js` 对**每个 stdin data chunk**
+      // 只调一次 `parseKeypress(data)` ⇒ 一个 chunk 里塞进多个转义序列（比如把 40 个 `\x1b[A`
+      // 一口气写完）只会解出**一个**畸形键，其余全丢。所以：① 壳这侧不要假设「一次 data = 一个键」；
+      // ② 测试里写方向键必须**一写一键**（`e2e` 里那个连按循环因此带 sleep）。
+      const 面板滚动 = (delta: number): void => {
+        if (delta !== 0) setHelpTop((t) => scrollPanel(t ?? 0, delta, 行数, height))
+      }
+      if (key.upArrow) { 面板滚动(-1); return }
+      if (key.downArrow) { 面板滚动(1); return }
+      if (key.pageUp) { 面板滚动(-height); return }
+      if (key.pageDown) { 面板滚动(height); return }
+      if (key.escape || input === '?') { setHelpTop(null); return }
+      setHelpTop(null) // 落到这里：先关，再用这个键做它本来该做的事
+    }
+
     // ① 消息区滚动（刀1）：PgUp/PgDn 整页。Ctrl+U/D 的双义见文件头（空输入才兜底半页）。
     if (key.pageUp) return scroll(height)
     if (key.pageDown) return scroll(-height)
@@ -320,7 +367,12 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       if (key.escape) { setMenuDismissedFor(输入原文); return } // 关列表但**不**清输入
     }
 
-    // ④ 输入区编辑（刀8）。
+    // ④ `?` 开帮助面板（刀11）：**只在输入为空时**。有草稿时不吞——用户在打「这个怎么用?」
+    // 时敲下的 `?` 必须是个问号。同一条「只在真有可操作对象时才吞键」不变量的另一面：
+    // 没有草稿要保护，才轮得到 `?`。
+    if (input === '?' && editorEmpty(editor)) { setHelpTop(0); return }
+
+    // ⑤ 输入区编辑（刀8）。
     if (key.escape) { setEditor((e) => clearEditor(e)); setHistIdx(-1); return }
     if (key.return) {
       if (key.shift || key.meta) { setEditor(insertNewline); return } // Shift/Alt+Enter = 换行
@@ -353,7 +405,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     if (key.ctrl && (input === 'z' || input === '\x1f')) { setEditor(undo); return }
     if (key.ctrl && input === 'y') { setEditor(redo); return }
 
-    // ⑤ ↑↓：编辑区内还能上下走就走光标（同类一致的语义）；到头了才翻历史（刀5）。
+    // ⑥ ↑↓：编辑区内还能上下走就走光标（同类一致的语义）；到头了才翻历史（刀5）。
     if (key.upArrow) {
       const moved = moveUp(editor)
       if (moved) { setEditor(moved); return }
@@ -371,14 +423,15 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       return
     }
 
-    // ⑥ 文本插入：`key.ctrl`/`key.meta` 的组合键不当成文本；多字符 = 终端一次性粘贴。
+    // ⑦ 文本插入：`key.ctrl`/`key.meta` 的组合键不当成文本；多字符 = 终端一次性粘贴。
     if (key.ctrl || key.meta || !input) return
     if (input.length > 1) { setEditor((e) => insertPaste(e, input)); return }
     if (input >= ' ') { setEditor((e) => insertText(e, input)); return }
   })
 
-  const shown = visibleBodyLines(model, height)
-  const body = shown.map((line, i) => h(Text, { key: i, color: lineColor(line) }, line))
+  // 消息区：帮助面板开着时**顶掉**它（同一块区域，`height` 不变）。面板默认吸顶——帮助从第一条读起。
+  const shown = helpOpen ? help.lines : visibleBodyLines(model, height)
+  const body = shown.map((line, i) => h(Text, { key: i, color: helpOpen ? undefined : lineColor(line) }, line))
 
   // 补全列表（刀9/刀10）：画在输入区上方；高亮行用 `▸` + 青色，说明文字灰色（同 `wave-agent` `CommandMenu`）。
   const menu = menuOpen
@@ -416,8 +469,13 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   })
 
   // 状态栏（刀4）：模型 / plan 档 / token / 忙闲——固定一行。中断态在这里可见（刀8）。
+  // 面板开着时这一行**让给面板**（面板的键也不一样，继续显示「空闲」会误导）。
   const 忙闲 = busy ? (interrupted ? '已中断（再按 Ctrl+C 退出）' : '运行中') : '空闲'
-  const status = `${props.meta.model} · plan ${props.meta.plan} · ↑${tokens.prompt} ↓${tokens.completion} tok · ${忙闲}`
+  const status = helpOpen
+    ? `${HELP_TITLE} · ↑↓ 逐行 · PgUp/PgDn 翻页 · Esc/? 关闭`
+      + (help.below > 0 ? ` · 下面还有 ${help.below} 行` : '')
+      + (help.above > 0 ? ` · 上面还有 ${help.above} 行` : '')
+    : `${props.meta.model} · plan ${props.meta.plan} · ↑${tokens.prompt} ↓${tokens.completion} tok · ${忙闲}`
 
   return h(
     Box,

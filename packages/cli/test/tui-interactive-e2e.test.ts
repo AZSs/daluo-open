@@ -93,10 +93,10 @@ interface Tui {
   kill: () => void
 }
 
-/** 真起一次 `daluo tui`（真 pty + 真 CLI 进程 + 隔离 HOME）。 */
-function startTui(cwd: string, home: string, port: number, extraEnv: Record<string, string> = {}): Tui {
+/** 真起一次 `daluo tui`（真 pty + 真 CLI 进程 + 隔离 HOME）。`rows` 显式给：屏幕高度决定「一屏装得下多少」，不给就跟着宿主的终端大小飘。 */
+function startTui(cwd: string, home: string, port: number, extraEnv: Record<string, string> = {}, rows = 34): Tui {
   const term = pty!.spawn(process.execPath, [CLI, 'tui', '--trust'], {
-    name: 'xterm-256color', cols: 110, rows: 34, cwd,
+    name: 'xterm-256color', cols: 110, rows, cwd,
     env: {
       PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, TERM: 'xterm-256color',
       XDG_CONFIG_HOME: join(home, '.config'),
@@ -135,11 +135,11 @@ afterEach(async () => {
 
 describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8/刀9/刀10）', () => {
   /** 每个用例的公共前半段：真装配 + 面板起来。 */
-  async function 起面板(extraEnv: Record<string, string> = {}, record?: string) {
+  async function 起面板(extraEnv: Record<string, string> = {}, record?: string, rows = 34) {
     const cwd = await tempDir()
     const home = await tempDir()
     const mock = await startMock('text', record)
-    const tui = startTui(cwd, home, mock.port, extraEnv)
+    const tui = startTui(cwd, home, mock.port, extraEnv, rows)
     await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
     return { cwd, home, mock, tui }
   }
@@ -307,6 +307,68 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8/
       await sleep(300)
       expect(tui.screen(), 'Esc 关列表但保留输入').toContain('@a')
       expect(tui.screen(), '列表确实收了').not.toContain('▸ @')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 150_000)
+
+  it('★ 刀11：`?` 开帮助面板、可滚动、Esc/`?` 关；**有草稿时 `?` 就是个问号**', async () => {
+    // 故意把终端**压矮**（16 行）：帮助正文 20 行装不下一屏，「滚动」才有东西可验。
+    // 不显式给 rows 的话，这块得跟着宿主的终端大小飘——同一份用例在不同人机器上结论不同。
+    const { mock, tui } = await 起面板({}, undefined, 16)
+    try {
+      // 先放一条消息当「消息区本来有什么」的对照
+      tui.write('占位消息')
+      await sleep(150)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('你> 占位消息'), 15_000, '提交占位消息')
+      await tui.waitFor((s) => s.includes('干完了。'), 25_000, '回合收尾')
+
+      // `?`（输入为空）→ 面板顶掉消息区；正文与 /help 同源
+      tui.write('?')
+      await tui.waitFor((s) => s.includes('键位与命令') && s.includes('命令：'), 5_000, '帮助面板')
+      expect(tui.screen(), '面板顶掉消息区').not.toContain('你> 占位消息')
+      expect(tui.screen(), '面板给了滚动提示').toContain('PgUp/PgDn 翻页')
+      expect(tui.screen(), '吸顶：下面还有').toContain('下面还有')
+      expect(tui.screen(), '还没滚，上面没有').not.toContain('上面还有')
+
+      // PgDn 整页 ↓：首条滚走，状态栏改报「上面还有」
+      tui.write('\x1b[6~') // PgDn
+      await sleep(500)
+      expect(tui.screen(), 'PgDn 之后状态栏报上面还有内容').toContain('上面还有')
+      expect(tui.screen(), '确实翻走了').not.toContain('命令：')
+
+      // ↑ 逐行回顶：提示消失、第一条回来。
+      // **一写一键、之间留 sleep**：ink 对每个 stdin data chunk 只解一次按键（`use-input.js`），
+      // 一口气写 40 个 `\x1b[A` 会被当成一个畸形键——那样测的是 ink 的解析而不是我们的滚动。
+      for (let i = 0; i < 12; i++) { tui.write('\x1b[A'); await sleep(50) }
+      await sleep(300)
+      expect(tui.screen(), '回到顶端：上面没了').not.toContain('上面还有')
+      expect(tui.screen()).toContain('命令：')
+
+      // Esc 关面板：消息区回来、输入没被清（本来也是空的）
+      tui.write('\x1b')
+      await sleep(400)
+      expect(tui.screen(), '面板关了').not.toContain('键位与命令')
+      expect(tui.screen(), '消息区回来了').toContain('你> 占位消息')
+      expect(tui.screen()).not.toContain('你> /help')
+
+      // ★ 有草稿时 `?` 必须是问号本体（否则用户打不出「这个怎么用?」）
+      tui.write('怎么用?')
+      await sleep(400)
+      expect(tui.screen(), '有草稿时 `?` 是文本，不是面板').toContain('怎么用?')
+      expect(tui.screen()).not.toContain('键位与命令')
+
+      // ★ 面板开着时敲字母：**先关面板**（不把字打进看不见的输入区），再照常插入
+      tui.write('\x15') // Ctrl+U 清掉草稿
+      await sleep(300)
+      tui.write('?')
+      await tui.waitFor((s) => s.includes('键位与命令'), 5_000, '再开面板')
+      tui.write('x')
+      await sleep(400)
+      expect(tui.screen(), '字母键先关面板').not.toContain('键位与命令')
+      expect(tui.screen(), '而且这个字母照常落进输入区').toContain('> x')
     } finally {
       tui.kill()
       mock.close()
