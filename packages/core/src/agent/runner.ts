@@ -403,6 +403,11 @@ export interface RunOutput {
   /** 本 run 的 token 账（同 `message/assistant.usage` 的命名与语义：没拿到就缺省不写）。 */
   usage?: import('../llm/client.ts').LlmUsage
   /**
+   * **累计花费**（`spec/pricing.md` 演进节 / `spec/tui.md` 刀14）：直接取预算状态里那份，壳不重算；
+   * **没配定价 / 模型无价 ⇒ 整块不出现**（口径同 `spec/pricing.md`：缺账不当 0）。
+   */
+  cost?: { total: number; currency: string }
+  /**
    * run 的结束原因（缺省 = 正常结束）：**预算耗尽**（spec/budget.md）或**目标未确认完成**
    * （spec/a2-plan-goal.md A2b）。调用方可据它判断「是干完了，还是被截断了」。
    */
@@ -1282,6 +1287,10 @@ export class AgentRunner {
       // turns 只在配了预算时才有口径（budgetState 由 input.budget 决定存在）——不编造
       ...(budgetState ? { turns: budgetState.turns } : {}),
       ...(usage ? { usage } : {}),
+      // 成本（刀14）：与 `budgetState.cost` 同一份，没定价就没这个字段（不编造）
+      ...(budgetState?.cost !== undefined && budgetState.costCurrency !== undefined
+        ? { cost: { total: budgetState.cost, currency: budgetState.costCurrency } }
+        : {}),
     }
   }
 }

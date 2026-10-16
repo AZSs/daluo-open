@@ -4,7 +4,7 @@
     "packages/server/src/ui/page.js": 7642,
     "packages/server/src/server.ts": 4403,
     "packages/core/src/agent/team/service.ts": 1531,
-    "packages/core/src/agent/runner.ts": 1287,
+    "packages/core/src/agent/runner.ts": 1296,
     "packages/core/src/session/event/schema.ts": 1181,
     "packages/core/src/terminal/session.ts": 819,
     "packages/core/src/session/storage/jsonl.ts": 809
@@ -238,6 +238,13 @@
       "file": "packages/core/src/agent/runner.ts",
       "from": 1288,
       "to": 1287
+    },
+    {
+      "date": "2026-10-15",
+      "file": "packages/core/src/agent/runner.ts",
+      "from": 1287,
+      "to": 1296,
+      "reason": "G2 刀14 状态栏增强（spec/tui.md 刀14 / spec/pricing.md 演进节）：`RunOutput` 增 `cost?: { total, currency }`（契约注释 4 行 + 字段 1 行）与返回处一行透出（+9 行）。**为什么必须加在这个文件**：成本只在 core 单点累计（`request-step.ts` 用真 `usage` × 定价表累进 `budgetState.cost` 并记 `costCurrency`），壳要显示它就得有这条出口 —— 让壳自己乘一遍等于**第二份计价实现**，口径必漂（`spec/jsonl-io-discipline.md` 明禁的那类漂移）。字段可选 ⇒ 既有调用方零改动。**治本路径**：本文件已在上限附近（历次均走显式入账），下一次为本文件新增能力前先拆（候选切法 = `runSubagent` 那一支自包含，且已有自己的判据）。理由与径路已同步写进 spec。走闸的正路显式入账，不静默上调。"
     }
   ]
 }

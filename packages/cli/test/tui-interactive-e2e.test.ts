@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process'
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 /**
- * **交互层的真闭环**（spec/tui.md 刀8–刀13）。
+ * **交互层的真闭环**（spec/tui.md 刀8–刀14）。
  *
  * 为什么必须真起 pty：`tui-editor.test.ts` / `tui-commands.test.ts` / `tui-files.test.ts` 测的都是
  * **纯状态机**——它们答的是「按这个键状态机怎么变」。而「按下去的键**到底有没有**变成那个状态」
@@ -15,14 +15,16 @@ import { afterEach, describe, expect, it } from 'vitest'
  * bracketed paste 的开与分流、alternate screen 的进出。**这一段没有任何单测能覆盖**——
  * 本轮就是在这段里先踩了三个坑（见下），全靠真 pty 才量出来。
  *
- * 本片钉住的七条：
+ * 本片钉住的八条：
  * ① 多行输入：`Ctrl+J` 换行**不提交**，Enter 提交的是同一段多行原文；
  * ② 粘贴：bracketed paste 折成原子占位符、不触发提交，提交时展开回原文；
  * ③ `/` 命令：`/` 即弹补全、`Tab` 采纳、命令**不进模型**（用 mock 侧收到的请求数当判据）；
  * ④ `@` 提及：首次敲 `@` 才索引、`.daluo` 下文件不进候选、`Tab` 采纳整段替换；
  * ⑤ `?` 帮助面板：顶掉消息区、可滚动、**有草稿时 `?` 是问号本体**；
  * ⑥ `Ctrl+R` 反向搜历史：预览命中那条、`↑`/`Ctrl+R` 换更早、Esc 还草稿、**Enter 只采纳不提交**；
- * ⑦ 工具卡正文：默认折到 5 行且**写明还剩几行**、`Ctrl+O` 展开看全、再按折回。
+ * ⑦ 工具卡正文：默认折到 5 行且**写明还剩几行**、`Ctrl+O` 展开看全、再按折回；
+ * ⑧ 状态栏：上下文水位 / 上轮耗时 / git 分支 / 成本——**每一段都「没量到就不出现」**（挂载时先证明它们不在，
+ *    跑完一轮再证明它们都在）。
  *
  * **本轮在此量出来的三个坑（写给下一个改交互层的人）**：
  * · `Ctrl+J` 到达时是 `input === '\n'` 且 `key.ctrl === false`（Node 把 `\n` 命名为 `enter`，
@@ -139,7 +141,7 @@ afterEach(async () => {
   dirs.length = 0
 })
 
-describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8–刀13）', () => {
+describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8–刀14）', () => {
   /** 每个用例的公共前半段：真装配 + 面板起来。 */
   async function 起面板(extraEnv: Record<string, string> = {}, record?: string, rows = 34) {
     const cwd = await tempDir()
@@ -479,6 +481,49 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       await tui.waitFor((s) => !s.includes('LINE-12'), 5_000, '折回')
       expect(tui.screen(), '折回后长行又看不见了').not.toContain('LINE-5')
       expect(tui.screen()).toContain('… 还有 8 行')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 150_000)
+
+  it('★ 刀14：状态栏给出上下文水位 / 上轮耗时 / 分支 / 成本——**没量到的不编造**', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    // 真仓库 + 真分支：分支段**只在仓库里**出现（非仓库时整段不显示，这里要的是一个会出现的环境）；
+    // `git init` 的空仓库 `rev-parse --abbrev-ref HEAD` 会失败（unborn branch）⇒ 必须先有一次提交。
+    execFileSync('git', ['init', '-q', '.'], { cwd })
+    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'init', '--allow-empty'], { cwd })
+    execFileSync('git', ['checkout', '-q', '-b', 'e2e-status'], { cwd })
+    // 定价表（`~/.config/daluo/settings.json`，spec/pricing.md）：成本段**只在配了价时**出现。
+    // 每百万 1e6 ⇒ 「5 prompt + 5 completion」刚好 $10（好认；断言只认「有金额且不是 0」，
+    // 因为每轮之后那次**异步**记忆提取也是一次同价请求，金额会随时间自己涨）。
+    await mkdir(join(home, '.config', 'daluo'), { recursive: true })
+    await writeFile(
+      join(home, '.config', 'daluo', 'settings.json'),
+      JSON.stringify({ values: { 'pricing.models': { m: { promptPerMillion: 1_000_000, completionPerMillion: 1_000_000 } } } }),
+      'utf8',
+    )
+    const mock = await startMock('text')
+    const tui = startTui(cwd, home, mock.port)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      // 挂载时就该有分支（`useEffect` 那一拍）；此刻**还没跑过任何一轮** ⇒ 水位与耗时两个段不出现
+      await tui.waitFor((s) => s.includes('⎇ e2e-status'), 10_000, '分支段')
+      expect(tui.screen(), '还没跑过一轮：上下文水位不出现（不是 0/128k）').not.toContain('ctx ')
+      expect(tui.screen(), '还没跑过一轮：上轮耗时不出现').not.toContain('上轮')
+      expect(tui.screen(), '没跑过就没花钱，成本段也不该凭空是 $0').not.toMatch(/\$\d/)
+
+      tui.write('你好')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('干完了。'), 30_000, '回合收尾')
+      // 水位 = **这一轮**的 promptTokens（mock 固定 5）/ 声明的窗口（缺省 128k）
+      await tui.waitFor((s) => s.includes('ctx 5/128k'), 10_000, '上下文水位')
+      expect(tui.screen(), '累计 token 与水位是两笔账（这里两轮之前都只有这一轮）').toContain('↑5 ↓5 tok')
+      expect(tui.screen(), '上一轮耗时').toMatch(/上轮 \d/)
+      expect(tui.screen(), '配了定价 ⇒ 出现金额（不是 $0）').toMatch(/\$\d/)
+      expect(tui.screen(), '工作区有未提交产物 ⇒ 分支段带改动数').toMatch(/⎇ e2e-status ±\d+/)
     } finally {
       tui.kill()
       mock.close()
