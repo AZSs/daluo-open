@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { diffKindOf, looksLikeDiff, TOOL_FOLD_LINES, toolCardRows } from '../src/tui/tool-card.ts'
+import { contentLines, diffKindOf, foldRows, looksLikeDiff, TOOL_FOLD_LINES, toolCardRows } from '../src/tui/tool-card.ts'
 
 /**
  * 工具卡正文的**纯函数**判据（spec/tui.md 刀13）。
@@ -62,6 +62,27 @@ describe('刀13 工具卡正文（纯函数）', () => {
 
     it('`@@` 在行中/行尾不算块头（正文里提到「@@ -1 +1 @@」不当成 diff 头）', () => {
       expect(looksLikeDiff(['这里写了 @@ -1 +1 @@ 这段'])).toBe(false)
+    })
+  })
+
+  // 刀15 起思维链共用这把折叠尺子（阈值不同、不上 diff 色）——共用件就得有自己的判据，
+  // 否则「换了个阈值的调用方」只能靠屏上那几行去反推。
+  describe('折叠加归一（刀15 起思维链共用）', () => {
+    it('`contentLines`：CRLF 归一、只裁末尾空行、空正文零行', () => {
+      expect(contentLines('a\r\nb\n\n')).toEqual(['a', 'b'])
+      expect(contentLines('  \n ')).toEqual([])
+    })
+
+    it('`foldRows` 的阈值是**参数**：同一段文本按 3 折与按 5 折给不同的行数', () => {
+      const 行 = ['1', '2', '3', '4', '5', '6']
+      expect(foldRows(行, false, 3)).toEqual(['1', '2', '3', '… 还有 3 行（Ctrl+O 展开）'])
+      expect(foldRows(行, false, 5)).toEqual(['1', '2', '3', '4', '5', '… 还有 1 行（Ctrl+O 展开）'])
+      expect(foldRows(行, true, 3)).toEqual(行)
+    })
+
+    it('不超阈值就不折（折了反而多一行提示，是负收益）', () => {
+      expect(foldRows(['1', '2', '3'], false, 3)).toEqual(['1', '2', '3'])
+      expect(foldRows([], false, 3)).toEqual([])
     })
   })
 })

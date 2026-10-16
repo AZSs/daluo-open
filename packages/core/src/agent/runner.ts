@@ -272,9 +272,9 @@ export interface RunInput {
   /**
    * 流式请求（B2）：request 用 completeStream，增量（正文与**思维链**）经 onModelDelta 实时外发渲染。
    *
-   * 思维链**只走这条通道、不进事件日志**（`spec/llm-transport.md` 决策 Q1：reasoning 不是会话真相，
-   * 仅供显示/诊断；不为它改 SessionEvent 契约）。所以它是「看着它在想」，不是「事后能翻」——
-   * 历史里没有它。判据把这条钉死：reasoning 增量到得了回调，且落盘的 message/assistant 里**没有**它。
+   * 思维链走这条通道**同时也落成日志里的 `reasoning` 分片**（2026-09-16 决策改判，
+   * `spec/llm-transport.md` 演进3：provider 在思考模式要求回传 `reasoning_content`，而续跑时
+   * 只有日志能把它带回来）。它不混进正文、不参与检索——「看着它在想」与「事后能翻」都成立。
    */
   stream?: boolean
   /** assistant 增量回调（流式渲染；配合 stream）。正文与思维链**同一条通道**，kind 在载荷里。 */

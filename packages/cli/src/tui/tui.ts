@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { render } from 'ink'
 import { Context } from '@daluo/cordis'
 import {
-  AgentRunner, LlmClient, TokenEstimator, readGitFacts, type IgnoredEventInfo, type MemoryStores,
+  AgentRunner, LlmClient, TokenEstimator, readGitFacts, type IgnoredEventInfo, type MemoryStores, type ModelDelta,
 } from '@daluo/core'
 import { interruptedCallsReport, type CloseInterruptedTurnResult } from '@daluo/core/internal'
 import { setupSession, createConfirmChannel, charsPerTokenOf } from '../cli-shared.ts'
@@ -171,14 +171,16 @@ export async function tuiChat(argv: string[]): Promise<void> {
   const interrupt = new InterruptController({ exit: exitApp })
   const run = async (
     prompt: string,
-    onDelta: (t: string) => void,
+    onDelta: (d: ModelDelta) => void,
     onToolCall: (e: ToolCallEvent) => void,
     onToolResult: (e: ToolResultEvent) => void,
   ): Promise<RunResult> => {
     const signal = interrupt.beginTurn()
     try {
       const r = await s.runner.run({
-        prompt, sessionId: s.sessionId, logFile: s.logFile, ...runOpts(s), onModelDelta: (d) => { if (d.kind === 'text') onDelta(d.text) }, signal,
+        // 增量**原样透传**（刀15）：正文与思维链同一条通道、`kind` 在载荷里——此前这里只放行
+        // `text`，把 core 已经送到的思维链白丢了（「能力在、壳没接」）。
+        prompt, sessionId: s.sessionId, logFile: s.logFile, ...runOpts(s), onModelDelta: onDelta, signal,
         // 工具进度（G2/刀3）：结构透传，由 screen 的 pushToolCall/resolveTool 落行并配对状态
         onToolCall,
         onToolResult,

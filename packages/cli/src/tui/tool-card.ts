@@ -1,5 +1,7 @@
 /**
  * 工具卡片正文（spec/tui.md 刀13）：**折叠**与**diff 分类**，纯函数。着色在 `screen.ts`（那里才碰 chalk）。
+ * 折叠规则（`foldRows`）与归一行（`contentLines`）自刀15 起**也给思维链用**（spec/tui.md 刀15）——
+ * 同一份「留头 + 如实报出还剩几行」的规矩，不抄第二份。
  *
  * 为什么先要「分类」再上色：统一 diff 的行首 `+`/`-` 与**普通输出的**行首很撞（markdown 列表、表格横线、
  * 命令行参数 `--flag`、负数）。只按行首上色会把一大片无关输出染红。故先判**整段像不像 diff**，
@@ -13,6 +15,9 @@
 
 /** 折叠后显示几行（对齐 `codex` `TOOL_CALL_MAX_LINES`）。 */
 export const TOOL_FOLD_LINES = 5
+
+/** 折叠提示行的前缀（刀13 定的措辞：**如实报出还有多少行**）。`screen.ts` 与判据都认这一段。 */
+export const FOLD_MORE_PREFIX = '… 还有 '
 
 /** 一行的着色类别。`more` = 折叠提示行（灰色，不属于 diff 也不属于正文）。 */
 export type ToolLineKind = 'add' | 'del' | 'hunk' | 'more' | 'plain'
@@ -43,19 +48,34 @@ export function diffKindOf(line: string, 是diff: boolean): ToolLineKind {
 }
 
 /**
- * 卡片正文行：折叠到 `TOOL_FOLD_LINES` 行；超出的部分折成一行提示（**如实报出还有多少行**）。
- *
+ * 正文归一：CRLF → LF、裁掉**末尾**空行（`\n` 结尾是命令输出的常态）；空正文 ⇒ 零行。
+ * 中间的空行是内容（代码块、段落分隔），一律留着。
+ */
+export function contentLines(text: string): string[] {
+  const 文本 = text.replace(/\r\n?/g, '\n').replace(/\n+$/, '')
+  return 文本.trim() === '' ? [] : 文本.split('\n')
+}
+
+/**
+ * **折叠规则**（刀13 定的，刀15 的思维链共用）：留头 `foldLines` 行，折起且还有剩余时
+ * **如实**追加一行「… 还有 N 行」——默默截断才是藏事实。`expanded` 或本来就不超 ⇒ 原样。
+ */
+export function foldRows(lines: readonly string[], expanded: boolean, foldLines: number): string[] {
+  if (expanded || lines.length <= foldLines) return [...lines]
+  const 显示 = lines.slice(0, foldLines)
+  return [...显示, `${FOLD_MORE_PREFIX}${lines.length - 显示.length} 行（Ctrl+O 展开）`]
+}
+
+/**
+ * 卡片正文行：折叠到 `TOOL_FOLD_LINES` 行；超出的部分折成一行提示。
  * 空预览 ⇒ **零行**（不是一行空串）：调用方按行数算布局，多出来的一行会把消息区挤歪。
- * 只裁掉**末尾**空行（`\n` 结尾是命令输出的常态），中间的空行是内容（代码块、段落分隔），一律留着。
  */
 export function toolCardRows(preview: string, expanded: boolean): ToolCardRow[] {
-  const 文本 = preview.replace(/\r\n?/g, '\n').replace(/\n+$/, '')
-  if (文本.trim() === '') return []
-  const 全行 = 文本.split('\n')
+  const 全行 = contentLines(preview)
   const 是diff = looksLikeDiff(全行)
-  const 显示 = expanded || 全行.length <= TOOL_FOLD_LINES ? 全行 : 全行.slice(0, TOOL_FOLD_LINES)
-  const rows: ToolCardRow[] = 显示.map((text) => ({ text, kind: diffKindOf(text, 是diff) }))
-  const 藏了 = 全行.length - 显示.length
-  if (藏了 > 0) rows.push({ text: `… 还有 ${藏了} 行（Ctrl+O 展开）`, kind: 'more' })
-  return rows
+  return foldRows(全行, expanded, TOOL_FOLD_LINES).map((text) => ({
+    text,
+    // 提示行不是正文：`diffKindOf` 判它 `plain`，但它该是灰的，故单列一类
+    kind: text.startsWith(FOLD_MORE_PREFIX) ? 'more' : diffKindOf(text, 是diff),
+  }))
 }

@@ -12,7 +12,7 @@
  */
 import chalk from 'chalk'
 import { renderMarkdownToAnsi, splitStableBlocks } from './markdown.ts'
-import { toolCardRows, type ToolCardRow, type ToolLineKind } from './tool-card.ts'
+import { contentLines, foldRows, FOLD_MORE_PREFIX, toolCardRows, type ToolCardRow, type ToolLineKind } from './tool-card.ts'
 
 /** markdown 渲染缓存：已完成的 assistant 文本固定，按文本 LRU memo（容量上限、逐条淘汰；借 dsh-TUI「不整体 clear() 防长会话卡顿」）。 */
 const MD_CACHE_MAX = 200
@@ -40,8 +40,11 @@ function pushMdLines(out: string[], ansi: string): void {
 /** 工具执行状态（spec/tui.md 刀3）：running 进行中，ok/fail 终态。 */
 export type ToolStatus = 'running' | 'ok' | 'fail'
 
+/** 思维链折叠后显示几行（刀15）：比工具卡（5 行）更少——它是**过程**，默认少占屏。 */
+export const REASONING_FOLD_LINES = 3
+
 export interface TuiEntry {
-  role: 'user' | 'assistant' | 'tool' | 'system'
+  role: 'user' | 'assistant' | 'tool' | 'system' | 'reasoning'
   text: string
   running?: boolean
   /** tool 行结构化字段（刀3）：`toolId` 用于 call/result 配对就地更新状态。 */
@@ -53,6 +56,8 @@ export interface TuiEntry {
   toolPreview?: string
   /** 该卡片正文是否展开（刀13，`Ctrl+O` 切换）；缺省 = 折叠。 */
   toolExpanded?: boolean
+  /** 思维链是否展开（刀15，同一把 `Ctrl+O`）；缺省 = 折叠。 */
+  reasoningExpanded?: boolean
 }
 
 export interface TuiModel {
@@ -100,10 +105,34 @@ export function applyStreamDelta(model: TuiModel, delta: string): TuiModel {
   return next
 }
 
+/**
+ * 思维链增量（刀15）：累积到**尾部那条 running 的思维链**（没有就开一条）。
+ *
+ * 自成一类条目（`role: 'reasoning'`），**不并进正文**——它是「看着它在想」，不是答案的一部分；
+ * core 侧同样只把它放进流式载荷（`spec/llm-transport.md` 决策 Q1：reasoning 不是会话真相，
+ * 不落日志、不为它改事件契约）。空增量 ⇒ 原样返回（不凭空开一个空块）。
+ */
+export function applyReasoningDelta(model: TuiModel, delta: string): TuiModel {
+  if (delta === '') return model
+  const next: TuiModel = { ...model }
+  const last = next.entries[next.entries.length - 1]
+  if (last && last.role === 'reasoning' && last.running) { last.text += delta; return next }
+  const 新: TuiEntry = { role: 'reasoning', text: delta, running: true }
+  // 正落到「刚写完的正文草稿」之后时**插在它前面**：思维链总是先于答案。真流式天然是这个次序
+  // （reasoning 增量先来），而一次性响应（非 SSE 的 JSON）是「正文先、reasoning 后」一次到齐——
+  // 不插的话屏上就成了「答案在上、思考在下」。有工具卡隔着（跨轮）就照常追加：那是新一轮。
+  if (last && last.role === 'assistant' && last.running) next.entries.splice(next.entries.length - 1, 0, 新)
+  else next.entries.push(新)
+  return next
+}
+
 /** assistant 完成：把残留半行并入草稿（若有）、清尾、标完成；reply 兜底。 */
 export function finishAssistant(model: TuiModel, reply: string): TuiModel {
   const tail = model.streamTail
   const next: TuiModel = { ...model, streamTail: '', busy: false }
+  // 思维链跟着这一轮一起收尾（刀15）：它的增量只走流式通道，回合结束就不会再来了——
+  // 不收的话屏幕上会永远停着「思考中…」，那是句假话。
+  for (const e of next.entries) if (e.role === 'reasoning' && e.running) e.running = false
   const last = next.entries[next.entries.length - 1]
   if (last && last.role === 'assistant' && last.running) {
     last.text += tail // 残留半行并入（先前 applyStreamDelta 未固化部分）
@@ -157,14 +186,28 @@ export function resolveTool(model: TuiModel, toolCallId: string, ok: boolean, pr
   return next
 }
 
-/** 折叠/展开**所有**有正文的工具卡（刀13，`Ctrl+O`）：全展开 → 全折叠，否则全展开。
- *  逐卡单独记忆要一套「当前光标在哪张卡」的模型（刀16 的选择器才有），现在不做半套。 */
-export function toggleToolExpand(model: TuiModel): TuiModel {
-  const 有正文 = model.entries.filter((e) => e.role === 'tool' && (e.toolPreview ?? '') !== '')
-  if (有正文.length === 0) return model
-  const 展开 = !有正文.every((e) => e.toolExpanded === true)
-  const next: TuiModel = { ...model, entries: model.entries.map((e) => (e.role === 'tool' && (e.toolPreview ?? '') !== '' ? { ...e, toolExpanded: 展开 } : e)) }
-  return next
+/** 该条目有没有可折叠的正文（刀13 的工具卡 / 刀15 的思维链）。 */
+function 有折叠正文(e: TuiEntry): boolean {
+  if (e.role === 'tool') return (e.toolPreview ?? '') !== ''
+  if (e.role === 'reasoning') return e.text.trim() !== ''
+  return false
+}
+
+/**
+ * 折叠/展开**所有**有正文的块（刀13 起 `Ctrl+O`，刀15 起一并管思维链）：全展开 → 全折叠，否则全展开。
+ * 一把键管所有「折着的东西」（claudecode 的 `Ctrl+O` 同此：思维链也是它）——逐块单独记忆要一套
+ * 「当前光标在哪块」的模型（刀16 的选择器才有），现在不做半套。
+ */
+export function toggleFolds(model: TuiModel): TuiModel {
+  const 可折 = model.entries.filter(有折叠正文)
+  if (可折.length === 0) return model
+  const 展开 = !可折.every((e) => e.toolExpanded === true || e.reasoningExpanded === true)
+  return {
+    ...model,
+    entries: model.entries.map((e) => (有折叠正文(e)
+      ? { ...e, ...(e.role === 'reasoning' ? { reasoningExpanded: 展开 } : { toolExpanded: 展开 }) }
+      : e)),
+  }
 }
 
 /** 行类别 → 着色（刀13）：`plain` 不染（**非 diff 一律走这里**，见 `tool-card.ts` 的判据）。 */
@@ -177,11 +220,26 @@ function pushToolPreview(lines: string[], rows: ToolCardRow[]): void {
   for (const r of rows) lines.push(`  │ ${TOOL_LINE_PAINT[r.kind](r.text)}`)
 }
 
+/**
+ * 思维链块（刀15）：`✻ 思考中…` / `✻ 思考` 头 + 灰体正文（默认折到 `REASONING_FOLD_LINES` 行）。
+ * 空正文 ⇒ 只有头那行不画（`contentLines` 给零行）——模型不吐思维链时屏上**一个 ✻ 都没有**。
+ */
+function pushReasoning(lines: string[], e: TuiEntry): void {
+  const 行 = contentLines(e.text)
+  if (行.length === 0 && e.running !== true) return
+  lines.push(`  ${chalk.gray(`✻ ${e.running === true ? '思考中…' : '思考'}`)}`)
+  for (const l of foldRows(行, e.reasoningExpanded === true, REASONING_FOLD_LINES)) {
+    // 提示行保持原样（它自己说明「Ctrl+O 展开」），内容行压暗——思维链是过程，不该抢正文的注意力
+    lines.push(`  │ ${l.startsWith(FOLD_MORE_PREFIX) ? chalk.gray(l) : chalk.dim(l)}`)
+  }
+}
+
 /** 消息区行（header 与底部输入/footer 之外）——滚动的对象。
  *  assistant 完成 → markdown→ANSI 整块（缩进 2 空格成块）；流式中 → 纯文本（见刀2 注释）。 */
 export function bodyLines(model: TuiModel): string[] {
   const lines: string[] = []
   for (const e of model.entries) {
+    if (e.role === 'reasoning') { pushReasoning(lines, e); continue }
     if (e.role === 'tool') {
       const dot = e.toolStatus === 'fail' ? '✗' : e.toolStatus === 'ok' ? '✓' : '●'
       lines.push(`  ${dot} ${e.toolName ?? ''}${e.toolSummary ? ` ${e.toolSummary}` : ''}`)
