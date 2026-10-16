@@ -141,6 +141,12 @@ export interface TuiAppProps {
    */
   loadSessions: () => Promise<{ items: DialogItem[]; note: string }>
   /**
+   * 列可回退的锚点（刀17d `/rewind` 面板的候选）：**IO 在装配方**——core 的 `planRevertAnchors`
+   * 逐条算「这个 seq 能不能当锚点、真回退时文件侧会怎样」（它**永不抛**：不可回也是一种结果，
+   * 不能回的那些也得如实摆出来），「那一刻说了什么」另读事件本体。壳只画那张表。
+   */
+  loadAnchors: () => Promise<{ items: DialogItem[]; note: string }>
+  /**
    * 换会话（刀17b `/new` 与 `/resume` 采纳）：装配方换掉会话身份（id / 日志 / 标题 / 记忆注入账）
    * 并把要上屏的历史回放出来；壳把 `entries` 铺进消息区、把 `info` 换进自己那份镜像。
    *
@@ -384,11 +390,11 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    */
   const 落会话切换 = (
     r: SwitchPayload<TuiSessionInfo>,
-    kind: 'new' | 'resume' | 'fork',
+    kind: 'new' | 'resume' | 'fork' | 'rewind',
   ): void => {
     set会话(r.info)
     set模型(r.model)
-    setModel({ ...emptyTui(), entries: [...r.entries, { role: 'system', text: switchNotice(kind, r.info, r.省略, r.tornTail) }] })
+    setModel({ ...emptyTui(), entries: [...r.entries, { role: 'system', text: switchNotice(kind, r.info, r.省略, r.tornTail, r.extra ?? []) }] })
     setTokens({ prompt: 0, completion: 0 })
     setLastPrompt(undefined)
     setLastMs(undefined)
@@ -410,6 +416,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     switchModel: props.switchModel,
     renameSession: props.renameSession,
     loadSessions: props.loadSessions,
+    loadAnchors: props.loadAnchors,
     switchSession: props.switchSession,
     applySwitch: 落会话切换,
   })
@@ -434,6 +441,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       case 'resume': 面板.openSessionPanel(); return
       case 'new': 面板.newSession(); return
       case 'fork': 面板.fork(cmd.args); return
+      case 'rewind': 面板.rewind(cmd.args); return
       case 'rename': 面板.rename(cmd.args); return
       case 'exit': props.onExit(); return
       default:
@@ -551,6 +559,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
         // `select` 有两种语义（`intent`）：切模型 / 换会话——面板态自己带着这个标签（见 `DialogState.intent`）
         if (面板态.kind === 'select') {
           if (面板态.intent === 'resume') 面板.acceptSession(面板态)
+          else if (面板态.intent === 'rewind') 面板.acceptRewind(面板态)
           else 面板.acceptModel(面板态)
         } else setDialog(null) // 只读面板：Enter 就是关
         return

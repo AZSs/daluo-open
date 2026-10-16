@@ -14,9 +14,9 @@
  *
  * 末行残行**不吞**（注册表的 notice 栏要的正是这句话）：它随返回值出去，壳在换会话的回执里写明。
  */
-import { replayFile } from '@daluo/core/internal'
+import { isTextPart, replayFile } from '@daluo/core/internal'
 
-import { historyEntries } from './sessions.ts'
+import { historyEntries, type MessageAtSeq } from './sessions.ts'
 import type { TuiEntry } from './screen.ts'
 
 /** 读完一份会话交回装配方的东西：身份（**日志里那条**）、标题、要铺上屏的历史、以及两份「少了什么」。 */
@@ -36,4 +36,26 @@ export async function readSession(file: string): Promise<OpenedSession> {
   const { state, truncated } = await replayFile(file)
   const { entries, 省略 } = historyEntries(state.messages)
   return { sessionId: state.sessionId, title: state.title ?? '', entries, 省略, tornTail: truncated !== undefined }
+}
+
+/**
+ * seq → 那一刻的正文（**键是那条消息自己的 seq**，因为回退锚点就是按 seq 指的）。
+ *
+ * 只认用户与助手的正文（同 `historyEntries` 的规矩：工具轮与思维链不是「那一刻说了什么」；
+ * 动态注入的上下文是另一种事件（`context/injected`），压根不会落进这两个分支）。
+ * `fold` 出的消息列表没有 seq，所以这里读的是**事件本身**。
+ */
+export async function readMessageIndex(file: string): Promise<Map<number, MessageAtSeq>> {
+  const { events } = await replayFile(file)
+  const 出 = new Map<number, MessageAtSeq>()
+  for (const e of events) {
+    if (e.type === 'message/user') {
+      const text = e.content.trim()
+      if (text !== '') 出.set(e.seq, { role: 'user', text })
+    } else if (e.type === 'message/assistant') {
+      const text = e.content.filter(isTextPart).map((p) => p.text).join('').trim()
+      if (text !== '') 出.set(e.seq, { role: 'assistant', text })
+    }
+  }
+  return 出
 }

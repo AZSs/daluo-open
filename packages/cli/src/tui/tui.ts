@@ -11,7 +11,7 @@ import { Context } from '@daluo/cordis'
 import {
   AgentRunner, EventLog, LlmClient, TokenEstimator, readGitFacts, type IgnoredEventInfo, type MemoryStores, type ModelDelta,
 } from '@daluo/core'
-import { ensureSession, interruptedCallsReport, renameSession, setSessionModel, type CloseInterruptedTurnResult } from '@daluo/core/internal'
+import { ensureSession, interruptedCallsReport, planRevert, planRevertAnchors, renameSession, setSessionModel, type CloseInterruptedTurnResult } from '@daluo/core/internal'
 import { setupSession, createConfirmChannel, charsPerTokenOf, makeNewSessionLogFile, sessionIndexFileOf, sessionsDirOf } from '../cli-shared.ts'
 import { activeProvider, configFilePath, loadUserConfig, userConfigDir } from '../user-config.ts'
 import { parseCliArgs, resolveResumeTarget } from '../args.ts'
@@ -21,9 +21,9 @@ import { listSessions } from '../ls.ts'
 import { emptyTui, pushToolCall, renderLines, resolveTool } from './screen.ts'
 import { createTuiApp, type RunResult, type ToolCallEvent, type ToolResultEvent } from './app.ts'
 import type { DialogItem } from './dialog.ts'
-import { sessionChoices } from './sessions.ts'
-import { readSession } from './resume.ts'
-import { forkCurrent } from './branch.ts'
+import { anchorChoices, rewindExtra, sessionChoices } from './sessions.ts'
+import { readMessageIndex, readSession } from './resume.ts'
+import { forkCurrent, rewindCurrent } from './branch.ts'
 import type { SwitchTarget } from './panels.ts'
 import { modelChoices, type ModelChoices } from './models.ts'
 import { fileIndex } from './file-index.ts'
@@ -296,6 +296,16 @@ export async function tuiChat(argv: string[]): Promise<void> {
     return sessionChoices(await listSessions(dir, { indexFile: sessionIndexFileOf(cwd) }), dir, 当前.logFile)
   }
   /**
+   * 列可回退的锚点（刀17d `/rewind` 的候选）：`planRevertAnchors` 是 core 的**只读**逐条计划
+   * （哪些位置能当锚点、真回退时文件侧会怎样——它永不抛，不可回也是一种结果）；
+   * 「那一刻说了什么」另由 `tui/resume.ts` 的 `readMessageIndex` 读**事件本体**给出
+   * （fold 出的消息列表没有 seq，而锚点就是按 seq 指的）。
+   */
+  const loadAnchors = async (): Promise<{ items: DialogItem[]; note: string }> => {
+    const 计划 = await planRevertAnchors({ sourceFile: 当前.logFile, cwd })
+    return anchorChoices(计划, await readMessageIndex(当前.logFile))
+  }
+  /**
    * 换到一份日志（`/new` `/resume` `/fork` 三条路共用）：读出它的身份/标题/历史，换掉壳那四个会话值。
    *
    * `sessionId` 的来源一律是**日志里那条**——它才是这次会话的身份，而装配时新生成的 `t-<now>`
@@ -342,6 +352,19 @@ export async function tuiChat(argv: string[]): Promise<void> {
         })
         return await 切到日志(file, '')
       }
+      if (目标.kind === 'rewind') {
+        // **先问只读的计划**（`planRevert` 永不抛），不能回就在动手之前把原因说清：
+        // 「世界被改了一半」不该是用户错误的代价（core 的 `revertToMessage` 同一条不变量，这里只是更早说）
+        const 计划 = await planRevert({ sourceFile: 当前.logFile, toSeq: 目标.toSeq, cwd })
+        if (计划.status !== 'boundary') {
+          const 邻 = 计划.nearestAnchor
+          const 提示 = 邻 === undefined ? '' : `（最近的合法锚点：${邻.before ?? '前方无'} / ${邻.after ?? '后方无'}）`
+          return { ok: false as const, error: `seq ${目标.toSeq} 不能当回退锚点：${计划.detail}${提示}` }
+        }
+        const { file, result } = await rewindCurrent({ cwd, sourceFile: 当前.logFile, toSeq: 目标.toSeq })
+        const 载荷 = await 切到日志(file, '')
+        return { ...载荷, extra: rewindExtra(result) }
+      }
       return await 切到日志(目标.file, '')
     } catch (error) {
       return { ok: false as const, error: error instanceof Error ? error.message : String(error) }
@@ -373,6 +396,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
       switchModel,
       renameSession: 改会话名,
       loadSessions,
+      loadAnchors,
       switchSession: 换会话,
       run,
     }),
