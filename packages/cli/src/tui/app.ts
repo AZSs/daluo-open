@@ -2,7 +2,7 @@
  * ink TUI App：header + 可滚动消息流（spec/tui.md 刀1）+ 流式 assistant 尾 + **多行输入区**（刀8）
  * + **`/` 命令与过滤补全**（刀9）+ 状态栏（刀4）+ **`?` 帮助面板**（刀11）+ **`Ctrl+R` 反向历史搜索**（刀12）
  * + **模态层：模型选择器与 `/status` 只读面板**（刀16）+ **版式：页边距 / 栅格 / 分区线**（刀18）
- * + **主题：dark / light / 跟随终端**（刀19，色值只在 `theme.ts` 一处）。
+ * + **主题：dark / light / 跟随终端**（刀19，色值只在 `theme.ts` 一处）+ **`!` 本机命令**（刀21）。
  * 数据模型复用 tui/screen.ts（纯函数，可测）；输入区状态机复用 tui/editor.ts；命令与键位表复用
  * tui/commands.ts；面板开窗复用 tui/panel.ts；历史搜索复用 tui/history-search.ts；
  * **模态层状态机复用 tui/dialog.ts**（过滤/光标/开窗/hint 都在那儿，这里是接线与着色）；
@@ -50,6 +50,7 @@ import {
   type DialogItem, type DialogState,
 } from './dialog.ts'
 import { panelActions, type SwitchPayload, type SwitchResult, type SwitchTarget, type ThemeSwitchResult } from './panels.ts'
+import { 是Shell输入, shellActions } from './shell-mode.ts'
 import type { CompactResult } from './compact.ts'
 import type { Theme } from './theme.ts'
 import { bodyView, inputView, menuView, statusView } from './chrome.ts'
@@ -182,6 +183,10 @@ export interface TuiAppProps {
     onToolCall: (e: ToolCallEvent) => void,
     onToolResult: (e: ToolResultEvent) => void,
   ) => Promise<RunResult>
+  /** `!` 本机命令（刀21）：走 core 的同一条 dispatch，但**不落事件**（口径与理由见 `tui/shell-mode.ts`）。 */
+  runShell: (
+    命令: string, onToolCall: (e: ToolCallEvent) => void, onToolResult: (e: ToolResultEvent) => void,
+  ) => Promise<{ ok: boolean; 耗时毫秒: number }>
 }
 
 export function createTuiApp(props: TuiAppProps): ReturnType<typeof h> {
@@ -448,6 +453,8 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     // 不拿 verdict 里的**估算**顶上去——读数与估算混在一起就再也分不清哪个能信。
     onCompacted: () => setLastPrompt(undefined),
   })
+  // `!` 本机命令（刀21）的接线同样搬在 `shell-mode.ts`（同形：异步 IO ↔ 消息区回执）。
+  const shell = shellActions({ 落: setModel, 跑: props.runShell })
 
   /**
    * 执行一条命令（刀9）：**只分派已登记的命令**（`commands.ts` 表里没有的都算未知）。
@@ -507,6 +514,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     historyRef.current.push(text) // 入历史（刀5）
     const cmd = parseCommand(text)
     if (cmd) { runCommand(cmd); return } // 命令走壳：不进模型、不占 busy（刀9）
+    if (是Shell输入(text)) { shell.提交(text); return } // `!` 本机命令（刀21）
     setModel((m) => submitUser(m, text))
     const 起 = Date.now() // 耗时（刀14）：从提交算到收尾（含工具与重试，那是「用户等了多久」）
     props.run(

@@ -9,12 +9,13 @@ import { join } from 'node:path'
 import { render } from 'ink'
 import { Context } from '@daluo/cordis'
 import {
-  AgentRunner, EventLog, LlmClient, TokenEstimator, readGitFacts, SETTING_UI_THEME, type IgnoredEventInfo, type MemoryStores, type ModelDelta,
+  AgentRunner, EventLog, LlmClient, TokenEstimator, executeCall, readGitFacts, SETTING_UI_THEME, ToolRegistry,
+  type IgnoredEventInfo, type MemoryStores, type ModelDelta,
 } from '@daluo/core'
 import {
-  ensureSession, globalSettingsFile, interruptedCallsReport, loadSettingsSync, normalizeTheme, planRevert, planRevertAnchors, renameSession,
-  saveSettings, setSetting, setSessionModel, stringSetting,
-  type CloseInterruptedTurnResult,
+  BASH, ensureSession, globalSettingsFile, interruptedCallsReport, loadSettingsSync, normalizeTheme, planRevert,
+  planRevertAnchors, renameSession, saveSettings, setSetting, setSessionModel, stringSetting, toolResultFailed, 当前工作目录,
+  type CloseInterruptedTurnResult, type FileStamp,
 } from '@daluo/core/internal'
 import { setupSession, createConfirmChannel, charsPerTokenOf, makeNewSessionLogFile, sessionIndexFileOf, sessionsDirOf } from '../cli-shared.ts'
 import { activeProvider, configFilePath, loadUserConfig, userConfigDir } from '../user-config.ts'
@@ -345,6 +346,47 @@ export async function tuiChat(argv: string[]): Promise<void> {
     }
   }
   /**
+   * 跑一条**本机命令**（刀21 `!`）：走 core 的同一条 `executeCall`——策略 / 确认 / 沙箱 / 结果预算
+   * 与模型自己调的 bash 是**同一道门**（`mcp.ts` 是这条用法的先例）。**不落任何事件**：会话日志里
+   * `tool-call` 只存在于 assistant 消息里，用户手敲的这条**没有 assistant 发起**（伪造它就是伪造溯源），
+   * 故末位那个「本会话日志」**故意不传**——命令流的过程帧只属于模型发起的那条链。
+   *
+   * 三处与模型那条链的有意差异，都是「两条链各自成立」而不是省事：
+   * · `readSet`/`fileState` **每次新起一份**（与 runner 的「单 run 内共享、跨 run 重置」同口径）——
+   *   于是 `!` 里的读**不构成**模型 edit 的 read-first 依据，模型的读也不会让 `!` 的写免检；
+   * · `planMode` 取**日志折叠态**（与 dispatch 同源）：计划模式只读护栏对手敲的命令一样生效；
+   * · 中断信号照用（Ctrl+C 收掉整条进程组），与「一次中断、两次退出」同一套。
+   */
+  const 跑用户命令 = async (
+    命令: string,
+    onToolCall: (e: ToolCallEvent) => void,
+    onToolResult: (e: ToolResultEvent) => void,
+  ): Promise<{ ok: boolean; 耗时毫秒: number }> => {
+    const signal = interrupt.beginTurn()
+    const 起 = Date.now() // 耗时由这一层量（壳那一支不持时钟）——含 restore 那一下，口径与模型那条一致
+    try {
+      const log = await EventLog.restore(当前.logFile, { onTruncated: () => undefined })
+      const registry = new ToolRegistry()
+      registry.registerMany(s.tools) // 与模型拿到的那份同一个装配面（内置 + 插件），不另列清单
+      const 结果 = await executeCall(
+        s.decision, registry,
+        { toolCallId: `shell-${起}`, toolName: BASH, input: { command: 命令 } },
+        new Set<string>(), new Map<string, FileStamp>(),
+        s.confirm, // 确认通道：与模型那条**同一个**；无通道（无 tty）时 core 自己 fail-safe 偏拒
+        log.state.planMode, // 计划模式只读护栏（折叠态，与 dispatch 同源）
+        signal,
+        undefined, undefined, // 会话归属 / 出处：只注入给声明了那两个标记的工具，bash 不在其中
+        { onToolCall, onToolResult },
+        undefined, undefined, undefined, // 结构化确认 / 会话授予 / 来源：TUI 没有前两者，主会话无后者
+        当前工作目录(log.state, cwd), // 执行基点（G3-43）：与 dispatch 同源（切过目录就以切后的为准）
+      )
+      return { ok: !toolResultFailed(结果.output), 耗时毫秒: Date.now() - 起 }
+    } finally {
+      interrupt.endTurn()
+    }
+  }
+
+  /**
    * 给本会话起名（刀17 `/rename`）：与 `/model` **同一条路子**——restore →（空日志先补 `session/created`）
    * →core 的写入函数，事件语义与 HTTP 端点、`daluo session rename` 完全一致（校验只有 core 一处）。
    */
@@ -514,6 +556,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
       loadTheme: 列主题,
       switchTheme: 换主题,
       run,
+      runShell: 跑用户命令, // `!` 本机命令（刀21）
     }),
     { alternateScreen: true, exitOnCtrlC: false },
   )

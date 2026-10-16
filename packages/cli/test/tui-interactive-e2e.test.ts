@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 /**
- * **交互层的真闭环**（spec/tui.md 刀8–刀20）。
+ * **交互层的真闭环**（spec/tui.md 刀8–刀21）。
  *
  * 为什么必须真起 pty：`tui-editor.test.ts` / `tui-commands.test.ts` / `tui-files.test.ts` 测的都是
  * **纯状态机**——它们答的是「按这个键状态机怎么变」。而「按下去的键**到底有没有**变成那个状态」
@@ -238,7 +238,7 @@ async function 等日志静下来(cwd: string, 文件名: string, 静默ms = 400
   }
 }
 
-describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8–刀20）', () => {
+describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8–刀21）', () => {
   /** 每个用例的公共前半段：真装配 + 面板起来。 */
   async function 起面板(extraEnv: Record<string, string> = {}, record?: string, rows = 34) {
     const cwd = await tempDir()
@@ -1323,4 +1323,64 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       mock.close()
     }
   }, 180_000)
+
+  it('★ 刀21：`!` 整行走本机 shell——屏上有输出与回执，但**不进对话上下文**、日志里也没它的痕', async () => {
+    const record = await tempDir()
+    const rec = join(record, 'rec.jsonl')
+    await writeFile(rec, '', 'utf8')
+    const { cwd, mock, tui } = await 起面板({}, rec)
+    /**
+     * 记录里的**对话请求**正文（拼在一起比对）。
+     *
+     * 为什么不能数「全部请求」：`!` 走的是**同一道门**，而 bash 是 guardian 的高风险工具
+     * （`guardian.ts` 的 edit/write/bash/multiedit 名单）⇒ 它一定会过一次**单发** LLM 审查
+     * （与模型自己调 bash 一模一样）。那次审查看不见会话历史、也不回写任何东西，它**不是**对话回合。
+     * 于是判据把两者分开：审查那几次挑出去，剩下的才是「模型看到的上下文」。
+     */
+    const 对话请求 = async (): Promise<string> => {
+      const 行 = (await readFile(rec, 'utf8')).trim().split('\n').filter(Boolean)
+      return 行
+        .map((l) => JSON.stringify((JSON.parse(l) as { body: unknown }).body))
+        .filter((b) => !b.includes('你是安全审查器'))
+        .join('\n')
+    }
+    const 请求数 = async (): Promise<number> => (await readFile(rec, 'utf8')).trim().split('\n').filter(Boolean).length
+    try {
+      tui.write('!echo SHELLOK777')
+      await sleep(200)
+      tui.write('\r')
+      // 同步点：回执（`finishAssistant` 之后才落）——它出现即「这条命令跑完了」
+      await tui.waitFor((s) => 消息区(s).includes('本机命令跑完了'), 20_000, '`!` 的回执')
+      const 帧 = tui.screen()
+      expect(消息区(帧), '用户敲的那一行留在屏上（含 `!` 前缀）').toContain('❯ !echo SHELLOK777')
+      expect(消息区(帧), '命令输出在工具卡正文里').toContain('SHELLOK777')
+      expect(消息区(帧), '★ 回执必须说清「模型看不到」——这是本刀的诚实底线').toContain('模型看不到')
+      expect(await 对话请求(), '`!` 本身**一个对话回合都不该发**').toBe('')
+      // 「同一道门」的证据（也是有意如此）：命令文本过了 guardian 那次单发审查
+      expect(await 请求数(), '★ bash 是 guardian 的高风险工具 ⇒ `!` 与模型自己调 bash 走同一条审查').toBeGreaterThan(0)
+
+      // ★ 硬判据：再真跑一轮，看**发给模型的上下文**里有没有上一轮 `!` 的输入与输出。
+      // （屏上有、模型看不到，正是这一刀最容易搞错的地方——所以判据直接盯请求体，不盯屏。）
+      tui.write('干活')
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('干完了。'), 25_000, '一轮回复')
+      const 对话 = await 对话请求()
+      expect(对话.length, '这一轮才该有对话请求').toBeGreaterThan(0)
+      expect(对话, '`!` 的输入与输出都不许进对话上下文').not.toContain('SHELLOK777')
+      const 日志 = [...(await 读会话目录(cwd)).values()].join('\n')
+      expect(日志, '会话日志里没有这条命令的痕（`tool-call` 只存在于 assistant 消息里）').not.toContain('SHELLOK777')
+
+      // 只敲 `!`：只回用法，**什么都不跑**（空命令交给 shell 只会再吐一次提示符）
+      const 一轮之后 = await 对话请求()
+      tui.write('!')
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => 消息区(s).includes('用法：`!<命令>`'), 10_000, '空命令的用法提示')
+      expect(await 对话请求(), '空命令同样不进对话（对话请求一动不动）').toBe(一轮之后)
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 120_000)
 })
