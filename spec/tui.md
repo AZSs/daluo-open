@@ -1,7 +1,7 @@
 # TUI（终端面板）
 
 > 状态：**accepted**（2026-10-15 起，随 TUI 增强分批落地）。B2 交付的 TUI 从「最小维持」长成「能用」。
-> 进度：刀1–刀11 已落地（刀1 滚动/吸底、刀2 markdown、刀3 工具行、刀4 状态栏、刀5 输入历史、刀6 渲染调度、刀7 真·全屏、刀8 多行输入区、刀9 `/` 命令与补全、刀10 `@` 文件提及、刀11 帮助面板）；刀12–刀22 见下节（续·对齐同类批次）。
+> 进度：刀1–刀12 已落地（刀1 滚动/吸底、刀2 markdown、刀3 工具行、刀4 状态栏、刀5 输入历史、刀6 渲染调度、刀7 真·全屏、刀8 多行输入区、刀9 `/` 命令与补全、刀10 `@` 文件提及、刀11 帮助面板、刀12 `Ctrl+R` 历史搜索）；刀13–刀22 见下节（续·对齐同类批次）。
 
 ## 背景与判据
 
@@ -64,7 +64,13 @@ B2 的 TUI 只有 `packages/cli/src/tui/app.ts` 72 行：固定 header + 单列�
     **三条判据**：① `?` **只在输入为空时**开面板——有草稿时 `?` 必须是问号本体（用户在打「这个怎么用?」），同一条「只在真有可操作对象时才吞键」不变量的另一面；② 面板开着时 `↑↓`/`PgUp/PgDn` 归面板，`Esc`/`?` 关；**其他键先关面板再照常处理**（若让其他键在面板开着时照常生效，用户会在**看不见自己打了什么**的情况下把字打进输入区）；③ **不加 `q` 当关闭键**——那样 `q` 被吞而 `w` 不被吞，同一个面板里两种字母键行为不同，读规则还得记例外。
     **与 `/help` 的分工**：面板是**临时**的（关掉屏上不留痕），`/help` 是**打印**（留在消息区、还能往回翻）。两者共用 `commands.ts` 的同一份 `helpLines()`，不是两份内容。
     **ink 的硬约束（写 e2e 时踩到）**：`use-input.js` 对**每个 stdin data chunk** 只调一次 `parseKeypress(data)` ⇒ 一个 chunk 塞进多个转义序列（把 40 个 `\x1b[A` 一口气写完）只解出**一个**畸形键，其余全丢。壳这侧不要假设「一次 data = 一个键」；e2e 里写方向键必须**一写一键**（那条连按循环因此带 sleep）。
-12. ⬜ **历史搜索（Ctrl+R）** —— `wave-agent` `HistorySearch.tsx:29-54`、`claudecode` `useHistorySearch.ts:18-56`、`dsh-TUI` `HistorySearchDialog.tsx`、`opencode` `prompt/history.tsx`、`codex` `history_search.rs`、`pi`/`kimi` 同族。本仓现状：只有 ↑↓ 线性翻（刀5）。
+12. ✅ **历史搜索（Ctrl+R）** —— `wave-agent` `HistorySearch.tsx:29-54`、`claudecode` `useHistorySearch.ts:18-56`、`dsh-TUI` `HistorySearchDialog.tsx`、`opencode` `prompt/history.tsx`、`codex` `history_search.rs`、`pi`/`kimi` 同族。
+    **落地**：`tui/history-search.ts` 纯查询 + 纯游标（`matchHistory` / `searchTyping` / `searchErase` / `searchCycle` / `searchIndex` / `searchPreview`）。
+    **形状取 reverse-i-search 而不是弹列表**（`codex` 那一支）：另一支（`dsh-TUI` `HistorySearchDialog.tsx`、`wave-agent` `HistorySearch.tsx`）要先有模态层，本仓还没有（刀16 才建）；预览式与现有输入区零冲突——命中的那条**直接敷进输入区**，于是「看到的就是 Enter 会得到的」，而输入区的光标、多行、绕行开窗一行都不用改。
+    **三条判据**：① **大小写不敏感的子串**（`dsh-TUI` `Chat.tsx:4191-4195`、`codex` `case_insensitive_match_ranges`）——用户记的是「我说过什么」，不是当初怎么打的大小写；② **相同文本只留最新一条**（`claudecode` `useHistorySearch.ts:48,116` 的 `seenPrompts`）——同一句话问过八遍，第七遍没有信息量；③ **刚开搜索不预览**（`codex` 测试 `history_search_opens_without_previewing_latest_entry`）——还没说要找什么就改掉用户输入，是抢答。
+    **`Enter` 是「采纳」不是「提交」**：填进输入区、再按一次 Enter 才发。从历史里翻出一句话按一下就发出去 = 按一下键花一次钱、还可能答非所问；多按一次换掉一整类误触。到头**夹住不绕圈**（`codex` 的 `AtBoundary`）：绕圈会让「已经很早了」看起来像「又从最新开始」。
+    **取消要还原的是草稿的「状态」不是「文本」**：草稿里可能有折叠的粘贴块，只留文本再 `editorFromText` 回来会丢掉 `pastes` 表 ⇒ 取消搜索后一提交就把 `[粘贴 #1 +42 行]` 原样发给模型（所以搜索态里存的是整个 `EditorState`）。
+    **`Ctrl+C` 在搜索里必须被接住**：漏下去会走到 `InterruptController`（空闲连按两次 = 退出），而按 `Ctrl+C` 的人想关的是搜索、不是整个 TUI（`codex` 同处处置）。其余键（`PgUp`、`←→`、`Ctrl+*`）**先取消搜索（还草稿）再照常处理**——同刀11 的取舍。
 13. ⬜ **工具卡片：折叠阈值 + Ctrl+O 展开 + diff 渲染** —— `wave-agent` `ToolDisplay.tsx:77-156`（折叠显结果末 5 行 + 左边框）、`Claude` `CtrlOToExpand.tsx:29`、`opencode` `util/collapse-tool-output.ts`、`codex` `exec_cell/render.rs:33`（`TOOL_CALL_MAX_LINES=5`）、`dsh-TUI` `SubagentCard.tsx`。本仓现状：刀3 只一行 `● name summary`，**无结果正文、无折叠**。上游 `onToolResult` 已带 `summary`（`runner.ts:288`），可先落摘要级折叠。
 14. ⬜ **状态栏增强：上下文占用 + 耗时 + git 分支 + 成本** —— `dsh-TUI` `screens/StatusLine.tsx`（分段占用条 + TPS sparkline）、`claudecode` `TokenWarning.tsx:166`、`opencode` `prompt/index.tsx:265-278`、`codex` `status_line_setup.rs:56-158`（20+ 可配项）、`pi` `footer.ts:159-212`、`kimi-code` `usage-panel.ts:308`。本仓现状：`model · plan · token · 忙闲`（刀4）。
 15. ⬜ **thinking / reasoning 块** —— `wave-agent` `ReasoningDisplay.tsx:22-42`、`opencode` `ReasoningPart` `:1572`、`codex` `keymap.rs:151`、`kimi-code` `messages/thinking.ts`、`pi` `ctrl+t`。本仓现状：**core 已经在流式载荷里给了 `kind:'reasoning'`**（`runner.ts:89`），但 `tui.ts` 只放行 `text` ⇒ 白丢。这是「能力在、壳没接」。
@@ -76,25 +82,26 @@ B2 的 TUI 只有 `packages/cli/src/tui/app.ts` 72 行：固定 header + 单列�
 21. ⬜ **草稿能力：外部编辑器（Ctrl+G）+ stash + undo** —— `claudecode`（`/vim` + stash + 50 步撤销）、`dsh-TUI` `PromptEditor.tsx` + `externalEditor.ts:4-63`、`opencode` `stash.tsx`、`pi` `undo-stack.ts` / `kill-ring.ts`、`kimi-code` `Ctrl-G`/`Ctrl--`、`codex` `external_editor.rs`。本仓现状：**零**。
 22. ⬜ **vim 模式** —— `claudecode` `vim/types.ts:1-60`（完整状态机）、`codex` `keymap.rs:186-262`（normal/operator/text-object 三态）、`dsh-TUI` `/vim`、`pi`/`kimi-code`。本仓现状：**零**。**放在最后**：依赖刀8 的编辑器状态机，且不是「人人都有」（`wave-agent` / `opencode` 都没有）。
 
-## 键位（刀1 + 刀8 + 刀9 + 刀11）
+## 键位（刀1 + 刀8 + 刀9 + 刀11 + 刀12）
 
-> **归属原则**（刀8/刀9/刀11 的取舍）：`Ctrl+A/E/U/K/W`、`←→`、`Backspace/Delete`、`Ctrl+Z/Y` 归**输入区**（同类一致的语义）；消息区滚动只留 `PgUp/PgDn`。`Ctrl+U/Ctrl+D` 是唯一的**双义键**：输入非空 → 编辑（删到行首 / 前向删除），输入为空 → 回落到半页滚动。补全列表打开时 `↑↓`/`Tab`/`Esc` 先归列表；帮助面板打开时 `↑↓`/`PgUp/PgDn` 先归面板。四处都出于同一条不变量——借 `kimi-code` `custom-editor.ts:477-494` 的「**只在真有可操作对象时才吞键**」。
+> **归属原则**（刀8/刀9/刀11/刀12 的取舍）：`Ctrl+A/E/U/K/W`、`←→`、`Backspace/Delete`、`Ctrl+Z/Y` 归**输入区**（同类一致的语义）；消息区滚动只留 `PgUp/PgDn`。`Ctrl+U/Ctrl+D` 是唯一的**双义键**：输入非空 → 编辑（删到行首 / 前向删除），输入为空 → 回落到半页滚动。补全列表打开时 `↑↓`/`Tab`/`Esc` 先归列表；帮助面板打开时 `↑↓`/`PgUp/PgDn` 先归面板；历史搜索打开时 `↑↓`/`Ctrl+R`/`Esc`/`Ctrl+C` 先归搜索。五处都出于同一条不变量——借 `kimi-code` `custom-editor.ts:477-494` 的「**只在真有可操作对象时才吞键**」（搜索态下输入区躺的是**预览**，所以那时几乎吞掉所有键：其余键先退出搜索、再照常处理）。
 
 | 键 | 动作 |
 |---|---|
-| Enter | 提交（`expandPastes` 展开折叠的粘贴块后发出）；以 `/` 开头则走命令分派，**不进模型** |
+| Enter | 提交（`expandPastes` 展开折叠的粘贴块后发出）；以 `/` 开头则走命令分派，**不进模型**；搜索中则是**采纳**（只填进输入区，刀12） |
 | Alt+Enter / Ctrl+J | 输入区换行（多行草稿） |
 | `?` | 帮助面板开/关（刀11）。**只认空输入**：有草稿时它就是问号本体 |
 | Tab | 补全列表打开时采纳当前高亮项（刀9） |
-| Esc | 补全列表打开时关列表（**不清输入**）；帮助面板打开时关面板；否则清空当前输入（刀5） |
-| ↑ / ↓ | 补全列表打开时选择候选项（刀9）；帮助面板打开时逐行滚动；否则编辑区内走光标，已在首/末行 ⇒ 翻输入历史（刀5） |
+| Ctrl+R | 反向搜索输入历史（刀12） |
+| Esc | 补全列表打开时关列表（**不清输入**）；帮助面板打开时关面板；搜索中退出搜索并**还原草稿**；否则清空当前输入（刀5） |
+| ↑ / ↓ | 补全列表打开时选择候选项（刀9）；帮助面板打开时逐行滚动；搜索中翻更早/更近一条（刀12）；否则编辑区内走光标，已在首/末行 ⇒ 翻输入历史（刀5） |
 | ← / → | 光标移动（跨行穿越：行首回上一行尾、行尾去下一行首） |
-| Backspace / Delete | 删字符（行首/行尾则并行；遇到折叠占位符**整块删**） |
+| Backspace / Delete | 删字符（行首/行尾则并行；遇到折叠占位符**整块删**）；搜索中删搜索词，**退成空再退一次 = 退出搜索** |
 | Ctrl+A / Ctrl+E | 行首 / 行尾 |
 | Ctrl+K / Ctrl+W | 删到行尾 / 删前一个词 |
 | Ctrl+Z / Ctrl+- / Ctrl+Y | 撤销 / 撤销 / 重做 |
 | Ctrl+U / Ctrl+D | 输入非空：删到行首 / 前向删除；输入为空：消息区半页上/下 |
 | PgUp / PgDn | 消息区整页上/下；帮助面板打开时翻页（刀11） |
-| Ctrl+C | 回合中 → 中断当前回合；空闲 / 连按两次 → 收尾退出（刀8 修正，见刀5 备注） |
+| Ctrl+C | 回合中 → 中断当前回合；空闲 / 连按两次 → 收尾退出（刀8 修正，见刀5 备注）；搜索中 → 退出搜索（**不是**退出 TUI，刀12） |
 
 滚到底（`follow` 恢复 `true`）即恢复吸底。
