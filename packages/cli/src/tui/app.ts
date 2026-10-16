@@ -63,7 +63,16 @@ export interface TuiMeta { model: string; plan: string; contextWindow: number }
  * 会话元信息（`/status` 用——刀9）：由装配方提供，壳不自己推算。
  * `logFile` 是**事件日志**落点，用户想知道「这次会话存在哪」时的唯一答案。
  */
-export interface TuiSessionInfo { sessionId: string; logFile: string; cwd: string }
+export interface TuiSessionInfo {
+  sessionId: string
+  logFile: string
+  cwd: string
+  /**
+   * 会话标题（刀17 `/rename`）：空串 = 还没起过名字。**不显示「未命名」这种兜底字**——
+   * 没名字就是没名字（与状态栏「没量到就不显示」同口径），起了名字才多一行。
+   */
+  title: string
+}
 /** 一轮结果：回复 + token 账（累计进状态栏）+ 花费（刀14，没配定价就没有）。 */
 export interface RunResult {
   reply: string
@@ -108,6 +117,11 @@ export interface TuiAppProps {
    * （spec/session-model.md 决策 1 + 决策 4）。**失败如实回报**——壳把原因打进消息区，不静默。
    */
   switchModel: (model: string) => Promise<{ ok: true } | { ok: false; error: string }>
+  /**
+   * 给本会话起名（刀17 `/rename`）：写一条 `session/renamed`，
+   * `daluo ls` / `/resume` 的候选里就按这个名字显示。**失败如实回报**（进消息区，不静默）。
+   */
+  renameSession: (title: string) => Promise<{ ok: true } | { ok: false; error: string }>
   /**
    * 跑一轮（流式增量经 `onDelta`——正文与思维链同一条通道，`kind` 在载荷里，刀15；
    * 工具 call/result 结构化落行——spec/agent-complete.md G2 / tui.md 刀3）。
@@ -223,6 +237,11 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    * 壳只需要知道「状态栏与 `/status` 该显示哪个」，所以镜像就是够用的最小值（不重复存第二份事实）。
    */
   const [模型, set模型] = useState(props.meta.model)
+  /**
+   * 本会话的标题（刀17 `/rename`）：初值取装配方读到的那份（续跑时可能已经有名字），
+   * 改名成功后就地更新——`/status` 与以后的选择器都读它这一处。
+   */
+  const [标题, set标题] = useState(props.info.title)
   const pendingRef = useRef({ text: '', reasoning: '' }) // 未 flush 的流式 delta 累积（正文与思维链分开，节流同一拍）
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const busy = model.busy
@@ -345,6 +364,8 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     { label: '计划档', describe: props.meta.plan, value: '' },
     { label: '本会话 token', describe: `↑${tokens.prompt} ↓${tokens.completion}`, value: '' },
     { label: '会话', describe: props.info.sessionId, value: '' },
+    // 没名字就不占一行（刀17）：`未命名` 是在替用户宣布一件他没做过的事
+    ...(标题 === '' ? [] : [{ label: '标题', describe: 标题, value: '' }]),
     { label: '日志', describe: props.info.logFile, value: '' },
     { label: '工作区', describe: props.info.cwd, value: '' },
   ]
@@ -372,6 +393,27 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   }
 
   /**
+   * 给本会话起名（刀17 `/rename <新名字>`）：事件落日志（真相），壳只更新自己那份镜像。
+   *
+   * **为什么必须带参数**（而不是弹一个输入框）：壳的模态层目前只有「选择」与「只读读数」两种形态，
+   * 文本输入要另建一套（光标、粘贴、IME…）——那是另一件事，不该由这条命令顺带带进来。
+   * 没给参数就说用法，不静默什么都不做。
+   */
+  const 改名 = (args: string): void => {
+    const 名 = args.trim()
+    if (名 === '') {
+      setModel((m) => pushSystem(m, '用法：/rename <新名字>（例：/rename 修好了缓存失效）'))
+      return
+    }
+    void props.renameSession(名).then((r) => {
+      if (r.ok) {
+        set标题(名)
+        setModel((m) => pushSystem(m, `已把本会话命名为「${名}」（会话日志里记了一条 session/renamed，/status 与 daluo ls 里都看得到）`))
+      } else setModel((m) => pushSystem(m, `改名失败：${r.error}`))
+    })
+  }
+
+  /**
    * 执行一条命令（刀9）：**只分派已登记的命令**（`commands.ts` 表里没有的都算未知）。
    * `claudecode` 同约定：`/` 开头即命令，未知则报错而**不**交给模型——
    * 否则「打字打错一条命令」会静默变成一次真实的 LLM 回合（既花钱又答非所问）。
@@ -388,6 +430,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       // 消息区留给对话——而 `/help` 留在消息区是有意的（那是要往回翻的长文，与 ? 面板分工见上）。
       case 'status': setDialog(openDialog('info', '会话状态', statusItems())); return
       case 'model': 打开模型面板(); return
+      case 'rename': 改名(cmd.args); return
       case 'exit': props.onExit(); return
       default:
         // 表里登记了、这里没分派 = 改了命令表忘了改分派。**出声**而不是静默——

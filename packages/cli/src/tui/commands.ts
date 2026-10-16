@@ -27,6 +27,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { name: 'exit', describe: '收尾退出（与空闲时按 Ctrl+C 同路）' },
   { name: 'help', describe: '键位与命令一览' },
   { name: 'model', describe: '切换本会话的模型（落进会话日志，下一轮起生效）' },
+  { name: 'rename', args: '<新名字>', describe: '给本会话起个名字（落进会话日志，daluo ls 里按它显示）' },
   { name: 'status', describe: '当前模型 / 计划档 / token / 会话与日志位置（只读面板）' },
 ]
 

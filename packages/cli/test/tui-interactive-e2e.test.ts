@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 /**
- * **交互层的真闭环**（spec/tui.md 刀8–刀15）。
+ * **交互层的真闭环**（spec/tui.md 刀8–刀17）。
  *
  * 为什么必须真起 pty：`tui-editor.test.ts` / `tui-commands.test.ts` / `tui-files.test.ts` 测的都是
  * **纯状态机**——它们答的是「按这个键状态机怎么变」。而「按下去的键**到底有没有**变成那个状态」
@@ -26,7 +26,8 @@ import { afterEach, describe, expect, it } from 'vitest'
  * ⑧ 状态栏：上下文水位 / 上轮耗时 / git 分支 / 成本——**每一段都「没量到就不出现」**（挂载时先证明它们不在，
  *    跑完一轮再证明它们都在）；
  * ⑨ 思维链块：默认折到 3 行且**写明还剩几行**、`Ctrl+O` 展开、**上得了屏也进得了日志**；
- * ⑩ `/model` 模态层：顶掉消息区**与输入区**、Esc 取消不落事件、采纳后**下一轮请求真打到新模型**。
+ * ⑩ `/model` 模态层：顶掉消息区**与输入区**、Esc 取消不落事件、采纳后**下一轮请求真打到新模型**；
+ * ⑪ `/rename`：**还没说过话**时也能用（空日志先补 `session/created`）、事件落日志、`/status` 多一行标题。
  *
  * **本轮在此量出来的三个坑（写给下一个改交互层的人）**：
  * · `Ctrl+J` 到达时是 `input === '\n'` 且 `key.ctrl === false`（Node 把 `\n` 命名为 `enter`，
@@ -148,7 +149,7 @@ afterEach(async () => {
   dirs.length = 0
 })
 
-describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8–刀16）', () => {
+describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8–刀17）', () => {
   /** 每个用例的公共前半段：真装配 + 面板起来。 */
   async function 起面板(extraEnv: Record<string, string> = {}, record?: string, rows = 34) {
     const cwd = await tempDir()
@@ -666,6 +667,67 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       mock.close()
     }
   }, 180_000)
+
+  it('★ 刀17：`/rename` 在**还没说过话**时也能用（先补 created）——事件落日志、`/status` 多一行标题', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMock('text')
+    const tui = startTui(cwd, home, mock.port)
+    /** 会话日志全文（判「写没写事件」用盘上的事实，不看屏）。 */
+    const 读日志 = async (): Promise<string> => {
+      const base = join(cwd, '.daluo')
+      if (!existsSync(base)) return ''
+      const 们 = (await readdir(base, { recursive: true })).filter((f) => f.endsWith('.jsonl'))
+      return (await Promise.all(们.map((f) => readFile(join(base, f), 'utf8')))).join('\n')
+    }
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+
+      // 先证明「没名字就不占一行」：这一拍日志还不存在，面板里不该有「标题」
+      tui.write('/status')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('会话状态'), 5_000, '/status 面板')
+      expect(tui.screen(), '还没起名 ⇒ 不画「标题」这一行（也不写「未命名」）').not.toContain('标题')
+      tui.write('\x1b') // 关面板
+      await sleep(400)
+
+      // 空日志直接改名：**这是最容易假故障的一条路**（没有会话身份就写不下事件）
+      tui.write('/rename 修好了缓存失效')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('已把本会话命名为'), 10_000, '改名回执')
+      expect(tui.screen(), '回执里带新名字').toContain('修好了缓存失效')
+
+      // ★ 硬判据：事件落进会话日志，且空日志**先补了一条 created**（否则 sessionId 是空的）
+      const 日志 = await 读日志()
+      expect(日志, '改名是会话事实，必须落进日志').toContain('"type":"session/renamed","title":"修好了缓存失效"')
+      expect(日志, '空日志先补 session/created（否则 event 的 sessionId 没有来处）').toContain('"type":"session/created"')
+      const created = JSON.parse(日志.split('\n').find((l) => l.includes('"type":"session/created"'))!) as { sessionId: string }
+      expect(JSON.parse(日志.split('\n').find((l) => l.includes('"type":"session/renamed"'))!) as { sessionId: string })
+        .toMatchObject({ sessionId: created.sessionId })
+
+      // 改完之后 `/status` 多一行「标题」，值就是刚起的那个
+      tui.write('/status')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('标题'), 5_000, '标题行')
+      expect(tui.screen()).toContain('修好了缓存失效')
+      tui.write('\x1b')
+      await sleep(300)
+
+      // 不带参数 ⇒ 说用法（不静默、也不写事件）
+      const 之前 = await 读日志()
+      tui.write('/rename')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('用法：/rename'), 5_000, '用法提示')
+      expect(await 读日志(), '没带名字就不该写事件').toBe(之前)
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 120_000)
 
   it('★ 刀8：Ctrl+C 语义——回合中第一次**不退出**（中断），第二次退出', async () => {
     const cwd = await tempDir()
