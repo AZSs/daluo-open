@@ -34,11 +34,20 @@ export interface SwitchPayload<Info> {
   省略: number
   /** 那份日志的末行是**断的**（只读重放只报不修，见 `tui/resume.ts`）——回执要如实说。 */
   tornTail: boolean
+  /** 这条路**自己**的几句事实（`/rewind` 的文件侧结果与「被撤销的那一步原本要跑什么」）——接在回执后面。 */
+  extra?: readonly string[]
 }
 
-/** 换会话的三种目标（`/new` `/resume` `/fork`）。`resume` 带**全路径**——候选的 `value` 就是它
- *  （见 `sessions.ts`）；`fork` 的 `atSeq` 省略 = 整个会话，给了就得是**回合边界**（core 校验）。 */
-export type SwitchTarget = { kind: 'new' } | { kind: 'resume'; file: string } | { kind: 'fork'; atSeq?: number }
+/**
+ * 换会话的四种目标（`/new` `/resume` `/fork` `/rewind`）。`resume` 带**全路径**——候选的 `value` 就是它
+ * （见 `sessions.ts`）；`fork` 的 `atSeq` 省略 = 整个会话，给了就得是**回合边界**（core 校验）；
+ * `rewind` 的 `toSeq` 由锚点候选给出（不能当锚点的位置在装配方就被 `planRevert` 挡住）。
+ */
+export type SwitchTarget =
+  | { kind: 'new' }
+  | { kind: 'resume'; file: string }
+  | { kind: 'fork'; atSeq?: number }
+  | { kind: 'rewind'; toSeq: number }
 
 export type SwitchResult<Info> = ({ ok: true } & SwitchPayload<Info>) | { ok: false; error: string }
 
@@ -53,28 +62,32 @@ export interface PanelActionDeps<Info extends SessionFace> {
   /** 采纳成功之后更新壳那份镜像（模型 / 会话标题）；真相在会话日志里，这里只管显示。 */
   setCurrentModel: (model: string) => void
   setSessionTitle: (title: string) => void
-  /** 五件异步活：**IO 全在装配方**（列模型、写日志、列会话、换会话），这里只接线。 */
+  /** 六件异步活：**IO 全在装配方**（列模型、写日志、列会话、换会话、列回退锚点），这里只接线。 */
   loadModels: () => Promise<{ models: readonly string[]; note: string }>
   switchModel: (model: string) => Promise<WriteResult>
   renameSession: (title: string) => Promise<WriteResult>
   loadSessions: () => Promise<{ items: DialogItem[]; note: string }>
+  loadAnchors: () => Promise<{ items: DialogItem[]; note: string }>
   switchSession: (target: SwitchTarget) => Promise<SwitchResult<Info>>
   /** 把一次换会话的结果落屏：消息区整块换掉 + 读数清零 + 一条带回执的系统条目。 */
-  applySwitch: (payload: SwitchPayload<Info>, kind: 'new' | 'resume' | 'fork') => void
+  applySwitch: (payload: SwitchPayload<Info>, kind: 'new' | 'resume' | 'fork' | 'rewind') => void
 }
 
 export interface PanelActions {
-  /** 开模型选择器（刀16）/ 开会话选择器（刀17b）。 */
+  /** 开模型选择器（刀16）/ 开会话选择器（刀17b）/ 开回退锚点选择器（刀17d）。 */
   openModelPanel: () => void
   openSessionPanel: () => void
-  /** 开新会话（刀17b）/ 从本会话分叉（刀17c）。 */
+  openRewindPanel: () => void
+  /** 开新会话（刀17b）/ 从本会话分叉（刀17c）/ 回退到某个锚点（刀17d）。 */
   newSession: () => void
   fork: (args: string) => void
+  rewind: (args: string) => void
   /** `/rename <新名字>`（刀17）。 */
   rename: (args: string) => void
   /** 面板里按 Enter 采纳（`intent` 决定落到哪个上）。 */
   acceptModel: (state: DialogState) => void
   acceptSession: (state: DialogState) => void
+  acceptRewind: (state: DialogState) => void
 }
 
 export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Info>): PanelActions {
@@ -93,6 +106,14 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
     deps.setPanel(openDialog('select', '切换会话', [], '正在列会话…', 'resume'))
     void deps.loadSessions().then((r) => {
       deps.setPanel((d) => (d === null || d.kind !== 'select' || d.intent !== 'resume' ? d : { ...d, all: r.items, note: r.note }))
+    })
+  }
+
+  /** 打开回退锚点选择器（`/rewind` 不带参数）：列锚点要读会话日志 + 影子快照表，故同样先开面板。 */
+  const openRewindPanel = (): void => {
+    deps.setPanel(openDialog('select', '回退到哪一刻', [], '正在算可回退的位置…', 'rewind'))
+    void deps.loadAnchors().then((r) => {
+      deps.setPanel((d) => (d === null || d.kind !== 'select' || d.intent !== 'rewind' ? d : { ...d, all: r.items, note: r.note }))
     })
   }
 
@@ -151,17 +172,36 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
    * 静默把它当「整个会话」= 悄悄把用户要的语义换掉（CLI 侧的 `--at` 同一条理由）。
    */
   const fork = (args: string): void => {
+    const seq = 序号(args)
+    if (seq === 'usage') {
+      deps.pour(`用法：/fork [seq]（seq 是正整数序号，收到 "${args.trim()}"；要分叉整个会话就整个省略）`)
+      return
+    }
+    切(seq === undefined ? { kind: 'fork' } : { kind: 'fork', atSeq: seq }, '分叉失败')
+  }
+
+  /**
+   * `/rewind [seq]`（刀17d）：把对话与**工作区文件**一起回到某一刻（源会话一个字不改）。
+   *
+   * 不带参数 ⇒ 开锚点选择器（「回哪一刻」这件事用数字问用户是问不出来的：`seq 12` 得先知道
+   * 那一条说了什么）。带了参数 ⇒ 直接回，能不能回由装配方先问 `planRevert`（只读、永不抛）。
+   */
+  const rewind = (args: string): void => {
+    const seq = 序号(args)
+    if (seq === 'usage') {
+      deps.pour(`用法：/rewind [seq]（seq 是正整数序号，收到 "${args.trim()}"；不知道回哪就整个省略，会列出可回的位置）`)
+      return
+    }
+    if (seq === undefined) openRewindPanel()
+    else 切({ kind: 'rewind', toSeq: seq }, '回退失败')
+  }
+
+  /** 参数解析（`/fork` `/rewind` 共用）：空 ⇒ `undefined`（走默认）；非正整数 ⇒ `'usage'`（说用法，不猜）。 */
+  const 序号 = (args: string): number | undefined | 'usage' => {
     const 原 = args.trim()
-    if (原 === '') {
-      切({ kind: 'fork' }, '分叉失败')
-      return
-    }
-    const seq = Number(原)
-    if (!Number.isInteger(seq)) {
-      deps.pour(`用法：/fork [seq]（seq 是正整数序号，收到 "${原}"；要分叉整个会话就整个省略）`)
-      return
-    }
-    切({ kind: 'fork', atSeq: seq }, '分叉失败')
+    if (原 === '') return undefined
+    const n = Number(原)
+    return Number.isInteger(n) ? n : 'usage'
   }
 
   /**
@@ -181,5 +221,18 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
     切({ kind: 'resume', file: 项.value }, '切换会话失败')
   }
 
-  return { openModelPanel, openSessionPanel, newSession, fork, rename, acceptModel, acceptSession }
+  /**
+   * 采纳锚点选择器里光标那项（`/rewind`）：`value` 就是 seq。
+   *
+   * **不回退到「当前这份会话的开头」以外的东西时也不做静默 no-op**：能不能回由装配方判
+   * （`planRevert`），失败原因原样进消息区——用户看得见「为什么这一条不行」比一句「没反应」有用得多。
+   */
+  const acceptRewind = (state: DialogState): void => {
+    const 项 = dialogCurrent(state)
+    deps.setPanel(null)
+    if (项 === undefined) return
+    切({ kind: 'rewind', toSeq: Number(项.value) }, '回退失败')
+  }
+
+  return { openModelPanel, openSessionPanel, openRewindPanel, newSession, fork, rewind, rename, acceptModel, acceptSession, acceptRewind }
 }

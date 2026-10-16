@@ -188,6 +188,53 @@ async function 等落盘(cwd: string, needle: string, ms: number): Promise<Map<s
   }
 }
 
+/**
+ * 等某个 needle 所在的那份日志**这一回合也落了**（`message/assistant` 出现）——
+ * 「用户事件在回合一开始就写、助手事件在收尾才写」，所以 `等落盘` 只证明「发出了」，
+ * 要证明「跑完了」得看助手那条。
+ *
+ * 为什么判据只能走盘（刀17d 实测的两条）：这个 mock 答得太快（~70ms），屏上「运行中」那一帧
+ * 根本采样不到；而累积流里每帧都会重绘「干完了。」，数它出现几次同样不可靠。
+ */
+async function 等回合落盘(cwd: string, needle: string, ms: number): Promise<Map<string, string>> {
+  const t0 = Date.now()
+  for (;;) {
+    const 们 = await 读会话目录(cwd)
+    for (const 文 of 们.values()) {
+      if (!文.includes(needle)) continue
+      if (解析事件(文).some((e) => e.type === 'message/assistant')) return 们
+    }
+    if (Date.now() - t0 > ms) throw new Error(`等不到「${needle}」这一轮跑完；现有：${[...们.keys()].join(' / ')}`)
+    await sleep(100)
+  }
+}
+
+/** 逐行解析（**跳过读不懂的行**：我们是在另一个进程往同一个文件写的同时读它，可能读到半行）。 */
+function 解析事件(文: string): { seq?: number; type?: string; sessionId?: string; content?: unknown }[] {
+  return 文.split('\n').filter(Boolean).flatMap((l) => {
+    try { return [JSON.parse(l) as { seq?: number; type?: string; sessionId?: string; content?: unknown }] } catch { return [] }
+  })
+}
+
+/**
+ * 等那份日志**静下来**（连续 `静默ms` 没变），回来时给它的全文。
+ *
+ * 为什么不能「一落盘就取快照」：回合收尾后还有尾巴事件（`memory/extract` 那类自动提取，实测
+ * 比助手那条晚 ~10ms 落），拿早了之后的「源会话一个字不改」会因为这个尾巴而红——那是**测试**
+ * 写错，不是产品错（本轮踩过）。
+ */
+async function 等日志静下来(cwd: string, 文件名: string, 静默ms = 400): Promise<string> {
+  const t0 = Date.now()
+  let 上次 = ''
+  for (;;) {
+    const 文 = (await 读会话目录(cwd)).get(文件名) ?? ''
+    if (文 !== '' && 文 === 上次) return 文
+    上次 = 文
+    if (Date.now() - t0 > 10_000) throw new Error(`日志 ${文件名} 一直没静下来`)
+    await sleep(静默ms)
+  }
+}
+
 describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8–刀17）', () => {
   /** 每个用例的公共前半段：真装配 + 面板起来。 */
   async function 起面板(extraEnv: Record<string, string> = {}, record?: string, rows = 34) {
@@ -901,6 +948,85 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       tui.write('\r')
       await tui.waitFor((s) => s.includes('用法：/fork'), 5_000, '/fork 参数提示')
       expect((await 读会话目录(cwd)).size, '说用法时不该落任何新日志').toBe(2)
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 180_000)
+
+  it('★ 刀17d：`/rewind` 把对话退回某一刻——源会话一个字不改、回执说清文件侧发生了什么', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMock('text')
+    const tui = startTui(cwd, home, mock.port)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+
+      // 源会话：说两句话。每轮都等**盘上**落定再往下走——回合中 `submit` 直接返回，写命令等于没写
+      // （判据为什么不能走屏，见 `等回合落盘` 的注释：本轮在「运行中那一帧采样不到」上踩了两次）。
+      tui.write('第一句：回退源')
+      await sleep(250)
+      tui.write('\r')
+      await 等回合落盘(cwd, '第一句：回退源', 25_000)
+      tui.write('第二句：回退源')
+      await sleep(250)
+      tui.write('\r')
+      const 源 = await 等回合落盘(cwd, '第二句：回退源', 25_000)
+      expect(源.size, '开局只有一份日志').toBe(1)
+      const 源名 = [...源.keys()][0]!
+      const 源原文 = await 等日志静下来(cwd, 源名)
+      // 锚点是**按 seq 指的**（面板上的 label 只是给眼睛看的）——目标 seq 从盘上的日志读，不猜
+      const 一句 = 解析事件(源原文).find((e) => e.type === 'message/user' && e.content === '第一句：回退源')
+      expect(一句, '日志里有第一句').toBeDefined()
+      const 目标 = 一句!.seq!
+
+      // ── 不带参数：开锚点选择器（「回哪一刻」用数字问不出来，得把「那一刻说了什么」摆出来）──
+      tui.write('/rewind')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('回退到哪一刻') && s.includes('你说：第一句：回退源'), 20_000, '/rewind 锚点列表')
+      expect(tui.screen(), '说明列答「真回退时文件侧会怎样」——这是选锚点时唯一要权衡的').toContain('文件不动')
+      tui.write('\x1b') // Esc：关面板，什么都不落
+      await sleep(400)
+      expect((await 读会话目录(cwd)).size, '只是看一眼不该落新日志').toBe(1)
+
+      // ── 带 seq：真回退（对话 + 文件一起去那一刻）──────────────────────────
+      tui.write(`/rewind ${目标}`)
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('已回退到新会话'), 20_000, '/rewind 回执')
+      expect(tui.screen(), '回退不是不可逆的：源还在').toContain('源会话未动')
+      expect(tui.screen(), '★ 回执要说清回到了哪一条').toContain(`对话已回到 seq ${目标}`)
+      expect(tui.screen(), '★ 文件侧的结果也是回执的一部分（「文件未动」不能被读成「回退失败」）').toContain('工作区文件')
+      expect(消息区(tui.screen()), '前缀铺回屏上：第一句还在').toContain('❯ 第一句：回退源')
+      expect(消息区(tui.screen()), '★ 被回退掉的那句没跟过来').not.toContain('第二句：回退源')
+
+      const 两份 = await 读会话目录(cwd)
+      expect(两份.size, '★ 回退造出一份新日志（不是原地截断源会话）').toBe(2)
+      expect(两份.get(源名), '★ 回退是只读源：源会话一个字不改').toBe(源原文)
+      const 新名 = [...两份.keys()].find((f) => f !== 源名)!
+      const 新文 = 两份.get(新名)!
+      expect(新文, '新日志带着被保留的前缀').toContain('第一句：回退源')
+      expect(新文, '★ 被回退掉的那句不在新日志里').not.toContain('第二句：回退源')
+      // 首行是格式头（`$daluoFormat`），身份在 `session/created` 那条上
+      const 出生 = 解析事件(新文).find((e) => e.type === 'session/created')
+      expect(出生?.sessionId, '新会话的身份 = 新文件名（不撞源）').toBe(新名.replace(/\.jsonl$/, ''))
+
+      // 参数不是整数 ⇒ 说用法、不静默当「回退到某处」（猜一个 seq 会退到用户没要的地方）
+      tui.write('/rewind abc')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('用法：/rewind'), 8_000, '/rewind 参数提示')
+      expect((await 读会话目录(cwd)).size, '说用法时不该落任何新日志').toBe(2)
+
+      // 回退之后这句写进**新那份**日志（这是「真换了会话」而不是「重放了屏」的硬判据）
+      tui.write('第三句：回退后')
+      await sleep(250)
+      tui.write('\r')
+      const 收尾 = await 等回合落盘(cwd, '第三句：回退后', 25_000)
+      expect(收尾.size, '回退不会每轮再造一份').toBe(2)
+      expect(收尾.get(新名), '★ 回退之后的话写进新那份日志').toContain('第三句：回退后')
+      expect(收尾.get(源名), '★ 源会话仍然一个字不改').toBe(源原文)
     } finally {
       tui.kill()
       mock.close()

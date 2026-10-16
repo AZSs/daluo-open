@@ -10,7 +10,7 @@
  */
 import { existsSync } from 'node:fs'
 
-import { forkSession } from '@daluo/core/internal'
+import { forkSession, revertToMessage, type RevertToMessageResult } from '@daluo/core/internal'
 import { makeNewSessionLogFile } from '../cli-shared.ts'
 
 /** 新会话的日志路径：`s-<ts>.jsonl`；同毫秒撞名就**递增到不撞**为止（不许覆盖既有会话）。 */
@@ -35,4 +35,23 @@ export async function forkCurrent(o: { cwd: string; sourceFile: string; atSeq?: 
     ...(o.atSeq !== undefined ? { atSeq: o.atSeq } : {}),
   })
   return { file }
+}
+
+/**
+ * 回退：把**当前会话**截到 `toSeq` 那一刻，并令**工作区文件**也回到那时的那份快照
+ * （`revertToMessage`；文件侧没快照 / 影子不可用时**就不动文件**，如实记在结果里）。
+ *
+ * 两条纪律与 `/fork` 相同：① **源会话一个字不改**（新文件装前缀）⇒「回退错了」不需要 unrevert，
+ * `/resume` 回源就是（CLI 侧 `daluo session revert` 同款）；② 能不能回**先由调用方问**
+ * `planRevert`（只读、永不抛）——不能回时**一个字节都不动**（不留半截新会话），核心里那条不变量的
+ * 前半段就在这里被用户看见。
+ */
+export async function rewindCurrent(o: {
+  cwd: string
+  sourceFile: string
+  toSeq: number
+}): Promise<{ file: string; result: RevertToMessageResult }> {
+  const file = newSessionFile(o.cwd)
+  const result = await revertToMessage({ sourceFile: o.sourceFile, toSeq: o.toSeq, newFile: file, cwd: o.cwd })
+  return { file, result }
 }

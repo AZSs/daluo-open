@@ -9,11 +9,18 @@
 import { join } from 'node:path'
 
 import type { SessionMessage } from '@daluo/core'
-import { isTextPart } from '@daluo/core/internal'
+import { callDigestLine, isTextPart, type RevertPlan, type RevertToMessageResult } from '@daluo/core/internal'
 import type { SessionMeta } from '../ls.ts'
 import { truncate } from '../ls.ts'
 import type { DialogItem } from './dialog.ts'
 import type { TuiEntry } from './screen.ts'
+
+/** 某一刻说了什么（`/rewind` 的锚点标签要它——「seq 12」对用户不是可读的位置）。
+ *  结构定义在这一侧（纯数据），读它的事件在 `resume.ts`。 */
+export interface MessageAtSeq {
+  role: 'user' | 'assistant'
+  text: string
+}
 
 /** 壳那份会话事实（`TuiSessionInfo` 的结构面——不 import `app.ts`，免得绕出一圈类型环）。 */
 export interface SessionFacts {
@@ -107,12 +114,14 @@ export function historyEntries(
  *
  * `省略` 与 `tornTail` 是**两回事**：前者是壳为了渲染快截掉的（日志里还在），后者是日志本身缺了尾巴，
  * 两者都省掉就会变成「这次会话就是这些」——那是对真相的假陈述。
+ * `extra` 是各条路自己的事实行（`/rewind` 的文件侧结果与「被撤销的那一步原本要跑什么」）。
  */
 export function switchNotice(
-  kind: 'new' | 'resume' | 'fork',
+  kind: 'new' | 'resume' | 'fork' | 'rewind',
   info: { sessionId: string; logFile: string; title: string },
   省略: number,
   tornTail = false,
+  extra: readonly string[] = [],
 ): string {
   const 名 = info.title === '' ? '' : `「${info.title}」`
   const 行 = [
@@ -121,12 +130,85 @@ export function switchNotice(
       : kind === 'fork'
         // 分叉说的是「从哪来」：源会话一个字没动（想接着原来的路走就 `/resume` 回去）
         ? `已从上一个会话分叉出新会话${名}（${info.sessionId}）——源会话未动`
-        : `已切到会话${名}（${info.sessionId}）`,
+        : kind === 'rewind'
+          // 回退也算「切到一份新会话」（源会话一个字没动）——seq 与文件侧的事实由 `extra` 说
+          ? `已回退到新会话${名}（${info.sessionId}）——源会话未动`
+          : `已切到会话${名}（${info.sessionId}）`,
     `日志：${info.logFile}`,
   ]
   if (tornTail) 行.push('这份日志的末行是断的（物理残行，只读重放**不修**它）：最后那条没写完的事件没算进来')
   if (省略 > 0) 行.push(`消息区只回放了最近的部分（更早的 ${省略} 条没上来；全部在日志里，用 daluo log 看）`)
+  行.push(...extra)
   return 行.join('\n')
+}
+
+/**
+ * `/rewind` 的候选（刀17d）：**能当回退锚点的那些位置**（`planRevertAnchors` 的逐条计划 + 「那一刻说了什么」）。
+ *
+ * 三条规矩：
+ * ① **只列边界**（`status === 'boundary'`）：`mid-turn` 的位置有工具调用还没拿到结果，回过去会得到一个
+ *    自相矛盾的前缀（core 也不收），摆成选项就是陷阱；**但要如实说有几条被滤掉了**（`note`）——
+ *    「列表比会话短」这件事用户有权知道为什么。
+ * ② **标签是「那一刻说了什么」**（`seq 12` 对用户不是可读的位置）：用户那句标「你说」、助手那句标「助手」；
+ *    不是消息的位置（会话开始 / 工具结果）只有 seq——如实标，不硬安一句原文。
+ * ③ **说明列答「真回退会发生什么」**（文件侧）：这是选锚点时唯一真正要权衡的东西——「文件会回到快照
+ *    `ab12cd34`」与「文件不动」对用户是两件完全不同的事。`value` 是 seq 的字符串（采纳时交回装配方）。
+ */
+export function anchorChoices(
+  plans: readonly RevertPlan[],
+  at: ReadonlyMap<number, MessageAtSeq>,
+): SessionChoices {
+  const 可回 = plans.filter((p) => p.status === 'boundary')
+  const items: DialogItem[] = 可回.map((p) => {
+    const m = at.get(p.toSeq)
+    return {
+      // 压成一行并去掉首尾空白（面板是一行一项；正文里换行会把面板撑变形，缩进则让标签看着像有前导空格）
+      label: m === undefined ? `seq ${p.toSeq}` : `${m.role === 'user' ? '你说' : '助手'}：${truncate(m.text.replace(/\s+/g, ' ').trim(), 40)}`,
+      describe: `seq ${p.toSeq} · ${文件侧(p)}`,
+      value: String(p.toSeq),
+    }
+  })
+  const 中段 = plans.filter((p) => p.status === 'mid-turn').length
+  const note = 可回.length === 0
+    ? '（这份会话还没有能当锚点的位置——回退锚点必须落在回合边界上）'
+    : 中段 > 0
+      ? `（另有 ${中段} 条落在回合中间，不能当锚点——那些位置有工具调用还没拿到结果）`
+      : ''
+  return { items, note }
+}
+
+/** 文件侧策略的人话（只有「会动我的工作区吗」这一个问题——选锚点时唯一要权衡的东西）。 */
+function 文件侧(p: RevertPlan): string {
+  if (p.strategy === 'restore-to-checkpoint') {
+    return `文件回到快照 ${p.checkpoint === undefined ? '' : p.checkpoint.hash.slice(0, 8)}`
+  }
+  if (p.strategy === 'shadow-unavailable') return '文件不动（影子快照不可用）'
+  return '文件不动（这条之后没有工具改过文件）'
+}
+
+/**
+ * 回退之后的几句事实（`/rewind` 的回执比 `/fork` 多这几件，`app.ts` 原样把它们接在回执后面）：
+ *
+ * ① **对话回到了哪**（源会话未动——「回退错了」不需要 unrevert，`/resume` 回源就是）；
+ * ② **工作区文件**是否跟着回去了。`no-file-change` / `shadow-unavailable` 都**不动文件**，那是如实结果
+ *    而不是失败：不说清的话，用户会以为「文件也回退了」或者「回退失败了」——两种都错。
+ * ③ 被撤销的那一步**原本要跑什么**（参数取自会话日志，core 的 `G3-16`）：不摆出来，「重跑 / 改参数 /
+ *    忽略」就不是可执行的选择。**本仓不自己跑它**（执行只有 dispatch + 权限闸一条路）。
+ */
+export function rewindExtra(r: RevertToMessageResult): string[] {
+  const 行 = [
+    `对话已回到 seq ${r.toSeq}（更早的都在这个新会话里，之后的没跟过来）——源会话未动，想接着原来的路走就 \`/resume\` 回源`,
+  ]
+  行.push(
+    r.fileRestore === undefined
+      ? `工作区文件未动：${r.fileRestoreSkipped ?? '没有可用的快照'}`
+      : `工作区文件已回到那一刻（快照 ${r.fileRestore.checkpoint.slice(0, 8)}，它记的位置是 seq ${r.fileRestore.checkpointSeq}）`,
+  )
+  if (r.reproposed.length > 0) {
+    行.push('被撤销的那一步原本要跑（参数取自会话日志）：')
+    for (const c of r.reproposed) 行.push(`  ${callDigestLine(c)}`)
+  }
+  return 行
 }
 
 /**

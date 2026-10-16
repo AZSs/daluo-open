@@ -3,9 +3,10 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import type { SessionMessage } from '@daluo/core'
+import type { RevertPlan, RevertToMessageResult } from '@daluo/core/internal'
 import type { SessionMeta } from '../src/ls.ts'
 import {
-  historyEntries, HISTORY_LIMIT, sessionChoices, sessionWhen, statusItems, switchNotice,
+  anchorChoices, historyEntries, HISTORY_LIMIT, rewindExtra, sessionChoices, sessionWhen, statusItems, switchNotice,
 } from '../src/tui/sessions.ts'
 
 /** 一条会话列表项（只填用得到的字段——`listSessions` 的返回值结构上就是这个）。 */
@@ -113,6 +114,80 @@ describe('换会话的回执（sessions）', () => {
     expect(断).toContain('末行是断的')
     expect(断).not.toContain('没上来') // 只断了尾巴，壳并没有截
     expect(switchNotice('new', { sessionId: 't-1', logFile: '/p/s-1.jsonl', title: '' }, 0)).not.toContain('末行是断的')
+  })
+
+  it('★ `/rewind` 的回执说的还是「源会话未动」，文件侧与「原本要跑什么」由 `extra` 接在后面', () => {
+    const 回 = switchNotice('rewind', { sessionId: 's-9', logFile: '/p/s-9.jsonl', title: '缓存' }, 0, false,
+      ['对话已回到 seq 2', '工作区文件未动：影子快照不可用'])
+    expect(回).toContain('已回退到新会话「缓存」（s-9）——源会话未动')
+    expect(回.indexOf('对话已回到 seq 2'), 'extra 接在身份/日志之后（先答「我在哪」再答「发生了什么」）').toBeGreaterThan(回.indexOf('日志：'))
+    expect(回).toContain('工作区文件未动')
+  })
+})
+
+describe('`/rewind` 的候选与回执补充（sessions，刀17d）', () => {
+  const at = new Map<number, { role: 'user' | 'assistant'; text: string }>([
+    [2, { role: 'user', text: '帮我看下\n这几行' }],
+    [5, { role: 'assistant', text: ' 看完了 ' }],
+  ])
+  const 计划 = (o: Partial<RevertPlan> & { toSeq: number }): RevertPlan => ({ status: 'boundary', strategy: 'no-file-change', detail: '', ...o })
+
+  it('★ 只列能当锚点的边界（回合中间那些摆出来就是陷阱），但**如实说有几条被滤掉**', () => {
+    const { items, note } = anchorChoices([
+      计划({ toSeq: 1, strategy: 'shadow-unavailable' }),
+      计划({ toSeq: 2 }),
+      计划({ toSeq: 3, status: 'mid-turn', nearestAnchor: { before: 2, after: 4 } }),
+      计划({ toSeq: 5, strategy: 'restore-to-checkpoint', checkpoint: { hash: 'ab12cd34ef56', seq: 6, label: '改 a.ts' } }),
+    ], at)
+    expect(items.map((i) => i.value), 'value 就是 seq（采纳时交回装配方）').toEqual(['1', '2', '5'])
+    expect(note).toContain('另有 1 条落在回合中间')
+  })
+
+  it('★ 标签是「那一刻说了什么」（`seq 12` 对用户不是可读的位置）；没有正文的位置如实只给 seq', () => {
+    const { items } = anchorChoices([
+      计划({ toSeq: 1 }), 计划({ toSeq: 2 }), 计划({ toSeq: 5 }),
+    ], at)
+    expect(items[0]?.label).toBe('seq 1') // 会话开始那条不是消息：不硬安一句原文
+    expect(items[1]?.label).toBe('你说：帮我看下 这几行') // 换行压成一行（面板是一行一项）
+    expect(items[2]?.label).toBe('助手：看完了')
+  })
+
+  it('★ 说明列答「真回退时文件侧会怎样」——三种策略各说各的（这是选锚点时唯一要权衡的）', () => {
+    const { items } = anchorChoices([
+      计划({ toSeq: 1, strategy: 'shadow-unavailable' }),
+      计划({ toSeq: 2 }),
+      计划({ toSeq: 5, strategy: 'restore-to-checkpoint', checkpoint: { hash: 'ab12cd34ef56', seq: 6, label: '' } }),
+    ], at)
+    expect(items[0]?.describe).toBe('seq 1 · 文件不动（影子快照不可用）')
+    expect(items[1]?.describe).toBe('seq 2 · 文件不动（这条之后没有工具改过文件）')
+    expect(items[2]?.describe).toBe('seq 5 · 文件回到快照 ab12cd34') // 短 hash 够用：完整哈希在日志里
+  })
+
+  it('★ 一个锚点都没有时说清为什么（空列表等于「按了没反应」）', () => {
+    const { items, note } = anchorChoices([计划({ toSeq: 3, status: 'mid-turn' })], at)
+    expect(items).toEqual([])
+    expect(note).toContain('还没有能当锚点的位置')
+  })
+
+  it('★ 回退之后：对话回到哪 + 文件动没动 + **被撤销的那一步原本要跑什么**，三样都得说', () => {
+    const 有文件: RevertToMessageResult = {
+      forkFile: '/p/s-9.jsonl', sourceFile: '/p/s-1.jsonl', toSeq: 4,
+      fileRestore: { checkpoint: 'ab12cd34ef56', checkpointSeq: 3, label: '改 a.ts', restored: '.' },
+      reproposed: [{ toolCallId: 'c1', toolName: 'edit_file', input: { path: 'a.ts' } }],
+    }
+    const 行 = rewindExtra(有文件)
+    expect(行[0]).toContain('对话已回到 seq 4')
+    expect(行[0], '回退不是不可逆的：源还在，路没断').toContain('源会话未动')
+    expect(行.some((l) => l.includes('工作区文件已回到那一刻（快照 ab12cd34，它记的位置是 seq 3）'))).toBe(true)
+    expect(行.join('\n'), '不摆出原参数，「重跑 / 改参数 / 忽略」就不是可执行的选择').toContain('edit_file')
+
+    const 没文件: RevertToMessageResult = {
+      forkFile: '/p/s-9.jsonl', sourceFile: '/p/s-1.jsonl', toSeq: 4,
+      fileRestoreSkipped: '影子快照不可用（不是 git 仓库）——文件未动', reproposed: [],
+    }
+    const 行2 = rewindExtra(没文件)
+    expect(行2.join('\n'), '「没动文件」是结果不是失败，要说出来（否则会被读成「文件也回退了」）').toContain('工作区文件未动：影子快照不可用')
+    expect(行2.join('\n')).not.toContain('原本要跑')
   })
 })
 
