@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 /**
- * **交互层的真闭环**（spec/tui.md 刀8/刀9/刀10）。
+ * **交互层的真闭环**（spec/tui.md 刀8–刀12）。
  *
  * 为什么必须真起 pty：`tui-editor.test.ts` / `tui-commands.test.ts` / `tui-files.test.ts` 测的都是
  * **纯状态机**——它们答的是「按这个键状态机怎么变」。而「按下去的键**到底有没有**变成那个状态」
@@ -15,18 +15,23 @@ import { afterEach, describe, expect, it } from 'vitest'
  * bracketed paste 的开与分流、alternate screen 的进出。**这一段没有任何单测能覆盖**——
  * 本轮就是在这段里先踩了三个坑（见下），全靠真 pty 才量出来。
  *
- * 本片钉住的四条：
+ * 本片钉住的六条：
  * ① 多行输入：`Ctrl+J` 换行**不提交**，Enter 提交的是同一段多行原文；
  * ② 粘贴：bracketed paste 折成原子占位符、不触发提交，提交时展开回原文；
  * ③ `/` 命令：`/` 即弹补全、`Tab` 采纳、命令**不进模型**（用 mock 侧收到的请求数当判据）；
- * ④ `@` 提及：首次敲 `@` 才索引、`.daluo` 下文件不进候选、`Tab` 采纳整段替换。
+ * ④ `@` 提及：首次敲 `@` 才索引、`.daluo` 下文件不进候选、`Tab` 采纳整段替换；
+ * ⑤ `?` 帮助面板：顶掉消息区、可滚动、**有草稿时 `?` 是问号本体**；
+ * ⑥ `Ctrl+R` 反向搜历史：预览命中那条、`↑`/`Ctrl+R` 换更早、Esc 还草稿、**Enter 只采纳不提交**。
  *
  * **本轮在此量出来的三个坑（写给下一个改交互层的人）**：
  * · `Ctrl+J` 到达时是 `input === '\n'` 且 `key.ctrl === false`（Node 把 `\n` 命名为 `enter`，
  *   不是 `return`）⇒ `key.ctrl && input === 'j'` 是**永不触发**的死分支；
  * · `Ctrl+-` 更彻底：`name: undefined`、`ctrl: false`，只能认 `'\x1f'` 序列本身；
  * · ink 的 `exitOnCtrlC` 默认 **true**，会在**自己内部**吞掉 Ctrl+C 并直接 unmount ⇒
- *   `InterruptController` 的「回合中中断」根本收不到（而且 unmount 绕过 `dispose`）。
+ *   `InterruptController` 的「回合中中断」根本收不到（而且 unmount 绕过 `dispose`）；
+ * · 还有一条不在键解码上而在**分片**上：`use-input.js` 对每个 stdin data chunk 只
+ *   `parseKeypress` 一次 ⇒ 一口气写多个转义序列只会解出一个畸形键（所以下面的方向键是**一写一键**）；
+ *   也意味着**一个 chunk 可能不止一个字符**（中文一次来两三个字），处理时别假设「一次一个键」。
  *
  * **确定性**：全程只碰本机回环与临时目录（HOME 与 XDG 都隔离，判据不读用户真实配置）。
  * `node-pty` 是**可选依赖**（同 `packages/core/src/terminal/pty.ts` 的处置）：拿不到就整片 skip——
@@ -133,7 +138,7 @@ afterEach(async () => {
   dirs.length = 0
 })
 
-describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8/刀9/刀10）', () => {
+describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8–刀12）', () => {
   /** 每个用例的公共前半段：真装配 + 面板起来。 */
   async function 起面板(extraEnv: Record<string, string> = {}, record?: string, rows = 34) {
     const cwd = await tempDir()
@@ -369,6 +374,77 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8/
       await sleep(400)
       expect(tui.screen(), '字母键先关面板').not.toContain('键位与命令')
       expect(tui.screen(), '而且这个字母照常落进输入区').toContain('> x')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 150_000)
+
+  it('★ 刀12：`Ctrl+R` 反向搜历史——预览命中那条、`↑`/`Ctrl+R` 换更早、Esc 还草稿、**Enter 只采纳不提交**', async () => {
+    const { mock, tui } = await 起面板()
+    try {
+      // 攒两条历史（都含「缓存」，才有「更早一条」可翻）
+      for (const 句 of ['第一条：查缓存', '第二条：查缓存']) {
+        tui.write(句)
+        await sleep(250)
+        tui.write('\r')
+        await tui.waitFor((s) => s.includes(`你> ${句}`), 15_000, `提交「${句}」`)
+        await tui.waitFor((s) => s.includes('干完了。'), 25_000, '回合收尾')
+      }
+      // 再 `/clear` 把消息区清空（历史是内存里的，**不受影响**）：于是「历史里有两句、屏上一句都没有」，
+      // 后面「Enter 是采纳还是提交」才有一个不被自家历史污染的判据——若按**请求数**判，
+      // 会混进每轮之后那次**异步**的记忆提取调用（它在回合收尾后才落地，本用例第一次就是这么飘的：
+      // 同一份代码快照拿到 3、收尾变 4）。看屏比看请求数稳，也不需要再读 mock 的记录。
+      tui.write('/clear')
+      await sleep(250)
+      tui.write('\r')
+      await sleep(800)
+      expect(tui.screen(), '清屏没生效的话，下面那条「不该冒出 user 行」就是白判').not.toContain('你> ')
+
+      // 有草稿时开搜索：**草稿被带走**（刚开搜索不该把它换成历史最后一条）
+      tui.write('草稿留一手')
+      await sleep(250)
+      tui.write('\x12') // Ctrl+R
+      await tui.waitFor((s) => s.includes('反向搜索'), 5_000, '搜索行')
+      expect(tui.screen(), '刚开搜索不预览任何东西，草稿还在输入区').toMatch(/(?:^|[\r\n])> 草稿留一手/)
+
+      tui.write('缓存')
+      await tui.waitFor((s) => s.includes('第 1/2 条'), 5_000, '命中计数')
+      expect(tui.screen(), '预览的是**最新**那条').toMatch(/(?:^|[\r\n])> 第二条：查缓存/)
+
+      tui.write('\x12') // 再按 Ctrl+R = 更早一条
+      await tui.waitFor((s) => s.includes('第 2/2 条'), 5_000, '更早一条')
+      expect(tui.screen()).toMatch(/(?:^|[\r\n])> 第一条：查缓存/)
+      tui.write('\x12') // 再往更早：到头**夹住**，不绕回最新那条
+      await sleep(400)
+      expect(tui.screen(), '到头夹住，不绕圈').toContain('第 2/2 条')
+      expect(tui.screen()).toMatch(/(?:^|[\r\n])> 第一条：查缓存/)
+
+      // ↓ / ↑ 同一件事（方向键这时不该去动光标——输入区躺的是预览）
+      tui.write('\x1b[B') // ↓
+      await sleep(500)
+      expect(tui.screen(), '↓ 回更近那条').toContain('第 1/2 条')
+      tui.write('\x1b[A') // ↑
+      await sleep(500)
+      expect(tui.screen(), '↑ 又往更早').toContain('第 2/2 条')
+
+      // Esc：取消 → 草稿原样回来（不是预览、也不是空的）
+      tui.write('\x1b')
+      await sleep(500)
+      expect(tui.screen(), '搜索行收掉').not.toContain('反向搜索')
+      expect(tui.screen(), '草稿原样还回来').toMatch(/(?:^|[\r\n])> 草稿留一手/)
+
+      // Enter 是**采纳**：历史那句填进输入区、搜索行收掉，但**不提交**（消息区里不冒 user 行）。
+      // 这条判据靠前面那次 `/clear`：屏上本来一句 user 都没有，冒出来的话只可能是「真提交了」。
+      tui.write('\x12')
+      await sleep(250)
+      tui.write('缓存')
+      await sleep(500)
+      tui.write('\r')
+      await sleep(800)
+      expect(tui.screen(), '采纳后搜索行收掉').not.toContain('反向搜索')
+      expect(tui.screen(), '采纳：命中那条进了输入区').toMatch(/(?:^|[\r\n])> 第二条：查缓存/)
+      expect(tui.screen(), 'Enter 只采纳不提交（历史里的一句不能按一下就变成真回合）').not.toContain('你> ')
     } finally {
       tui.kill()
       mock.close()

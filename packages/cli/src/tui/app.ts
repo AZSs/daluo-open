@@ -1,8 +1,8 @@
 /**
  * ink TUI App：header + 可滚动消息流（spec/tui.md 刀1）+ 流式 assistant 尾 + **多行输入区**（刀8）
- * + **`/` 命令与过滤补全**（刀9）+ 状态栏（刀4）+ **`?` 帮助面板**（刀11）。
+ * + **`/` 命令与过滤补全**（刀9）+ 状态栏（刀4）+ **`?` 帮助面板**（刀11）+ **`Ctrl+R` 反向历史搜索**（刀12）。
  * 数据模型复用 tui/screen.ts（纯函数，可测）；输入区状态机复用 tui/editor.ts；命令与键位表复用
- * tui/commands.ts；面板开窗复用 tui/panel.ts。
+ * tui/commands.ts；面板开窗复用 tui/panel.ts；历史搜索复用 tui/history-search.ts。
  * 流式经 runner.onModelDelta → applyStreamDelta 逐 delta 进模型；delta 按 33ms 节流合并 flush（刀6）。
  * 用官方 ink（react-reconciler）+ ink 7 的 alternate screen（刀7），不手写 raw 键解析/渲染；交互壳可依赖，核心仍自研。
  *
@@ -10,7 +10,11 @@
  * （同类 TUI 一致的语义）；消息区滚动只留 `PgUp/PgDn`。`Ctrl+U/Ctrl+D` 是唯一的**双义键**：
  * 输入非空 → 编辑（删到行首 / 前向删除）；输入为空 → 回落到半页滚动（借 `kimi-code`
  * `custom-editor.ts:477-494` 的「只在真有可操作对象时才吞键」不变量）。补全列表打开时，
- * `↑↓`/`Tab`/`Esc` 同理先归列表（有可操作对象）。帮助面板打开时同理归面板（见 `useInput` ⓪）。
+ * `↑↓`/`Tab`/`Esc` 同理先归列表（有可操作对象）。帮助面板打开时同理归面板（见 `useInput` ⓪）；
+ * 历史搜索打开时同理归搜索（见 `useInput` ①）。
+ *
+ * **Enter 在搜索里是「采纳」不是「提交」**（刀12）：从历史里翻出一句话按 Enter 就把它发出去，
+ * 等于按一下键花一次钱、还可能答非所问。填进输入区、再按一次 Enter 才发——多按一次，换掉一整类误触。
  */
 import { createElement as h, useEffect, useRef, useState } from 'react'
 import { Box, Text, useInput, usePaste, useStdout } from 'ink'
@@ -26,6 +30,10 @@ import {
 } from './editor.ts'
 import { filterCommands, helpLines, isKnownCommand, parseCommand } from './commands.ts'
 import { panelWindow, scrollPanel } from './panel.ts'
+import {
+  matchHistory, openSearch, searchCycle, searchErase, searchIndex, searchPreview, searchTyping,
+  type SearchState,
+} from './history-search.ts'
 import { applyMention, mentionAt, rankPaths } from './files.ts'
 import type { FileIndex } from './file-index.ts'
 
@@ -145,6 +153,13 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    * 还能往回翻）。两者共用 `commands.ts` 的同一份 `helpLines()`，不是两份内容。
    */
   const [helpTop, setHelpTop] = useState<number | null>(null)
+  /**
+   * 反向历史搜索（刀12）：`null` = 没在搜索。
+   *
+   * 同一个手法——**状态里带够信息，就不需要第二份状态**：`SearchState` 自己存着搜索词、
+   * 开搜前的草稿、以及游标，于是「取消要还回什么」不用另存一个 ref，也不可能忘记更新。
+   */
+  const [search, setSearch] = useState<SearchState | null>(null)
   const pendingRef = useRef('') // 未 flush 的流式 delta 累积（节流）
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const busy = model.busy
@@ -153,11 +168,12 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
 
   const 输入原文 = editorText(editor)
   // 光标处的 `@` 提及（刀10）：定位在**整段文本**的坐标系里，故用扁平偏移。
-  const mention = menuDismissedFor === 输入原文 ? null : mentionAt(输入原文, editorCursorOffset(editor))
+  // 搜索态下整段关掉提及：此刻输入区显示的是**预览**（历史里的一条），拿它去索引文件毫无意义。
+  const mention = search !== null || menuDismissedFor === 输入原文 ? null : mentionAt(输入原文, editorCursorOffset(editor))
 
   /** 补全候选：命令源优先（`/` 开头），否则文件提及源。两源都无 ⇒ 列表不弹。 */
   const 候选 = ((): { items: MenuItem[]; more: number } => {
-    if (busy || menuDismissedFor === 输入原文) return { items: [], more: 0 }
+    if (busy || search !== null || menuDismissedFor === 输入原文) return { items: [], more: 0 }
     const cmds = filterCommands(输入原文)
     if (cmds.length > 0) {
       const all = cmds.map((c) => ({
@@ -183,9 +199,18 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const menuOpen = items.length > 0
   const hasMore = 候选.more > 0
 
+  // 搜索提示行（刀12）：画在补全列表那一行的位置（输入区上方、离手最近；搜索态下列表本来就关着）。
+  // 计数读**夹过的**游标：状态里的 `idx` 只是意向，命中集可能刚变短。
+  const 搜索匹配 = search === null ? [] : matchHistory(historyRef.current, search.query)
+  const 搜索行 = search === null
+    ? null
+    : `“${search.query}” · ${
+        搜索匹配.length === 0 ? (search.query.trim() === '' ? '输入关键字' : '无匹配') : `第 ${searchIndex(search, 搜索匹配.length) + 1}/${搜索匹配.length} 条`
+      } · ↑ 更早 · ↓ 更近 · Enter 采纳 · Esc 取消`
+
   const win = editorWindow(editor)
   const editorRows = win.rows.length
-  const menuRows = menuOpen ? items.length + (hasMore ? 1 : 0) : (索引中 ? 1 : 0)
+  const menuRows = menuOpen ? items.length + (hasMore ? 1 : 0) : (索引中 || 搜索行 !== null ? 1 : 0)
   // 消息区之外占的行数：header(1) + 空行(1) + 补全列表 + 输入区(editorRows) + 状态栏(1) + 余量(1)。
   const chromeRows = 4 + editorRows + menuRows
   const height = Math.max(3, termRows - chromeRows)
@@ -228,7 +253,10 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   // 不支持 bracketed paste 的终端不触发此通道，那段文本仍会以「一次多字符 input」落到 useInput 兜底。
   usePaste((text) => {
     if (busy) return // 运行中不收输入（与 handleKey 的插入闸门一致）
-    setEditor((e) => insertPaste(e, text))
+    // 搜索态下输入区躺的是**预览**（历史里的一条）：粘贴先落回草稿再插——粘贴是用户的文本，
+    // 不能悄悄接在一条历史记录后面（那样「搜到的东西 + 粘的东西」会一起被发出去）。
+    setEditor((e) => insertPaste(search === null ? e : search.draft, text))
+    setSearch(null)
   })
 
   /** `/status` 正文（刀9）：壳能诚实回答的那几项——不猜、不编。 */
@@ -312,6 +340,29 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     )
   }
 
+  /**
+   * 搜索态的每次变化都走这里：**同时**落状态与「敷到输入区的预览」。
+   * 预览是直接写进 `editor`（而不是渲染时另算一份）——于是输入区（光标、多行、绕行开窗）
+   * 一行都不用改，而且「看到的就是 Enter 会得到的」。
+   * 无命中 / 查询为空时写回**草稿状态本身**（不是草稿文本——折叠的粘贴块会丢，见 `history-search.ts`）。
+   */
+  const 落搜索 = (next: SearchState): void => {
+    setSearch(next)
+    const 命中 = searchPreview(next, historyRef.current)
+    setEditor(命中 === undefined ? next.draft : editorFromText(命中))
+  }
+
+  /**
+   * 关搜索。`恢复` = 把草稿还回去（取消）；不恢复 = 留住当前预览（采纳，输入区已经就是它了）。
+   * 顺手把线性历史的游标归位（刀5 的 `histIdx`）：采纳之后这个草稿算「新的输入」，
+   * 而线性历史与搜索命中集**不是同一个列表**（后者去重过），游标不能跨着复用。
+   */
+  const 关搜索 = (恢复: boolean): void => {
+    if (恢复 && search !== null) setEditor(search.draft)
+    setSearch(null)
+    setHistIdx(-1)
+  }
+
   useInput((input, key) => {
     // kitty 协议终端对同一按键会发 press + release 两个事件——只认 press，避免重复插入。
     if (key.eventType === 'release') return
@@ -345,11 +396,40 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       setHelpTop(null) // 落到这里：先关，再用这个键做它本来该做的事
     }
 
-    // ① 消息区滚动（刀1）：PgUp/PgDn 整页。Ctrl+U/D 的双义见文件头（空输入才兜底半页）。
+    // ① 反向历史搜索（刀12）：**开着时几乎吞掉所有键**。因为输入区此刻显示的是「预览」，
+    // 键落下去改的是预览而不是草稿——那比不做更糟（改完的东西会被当成草稿发出去）。
+    // 归搜索的只有五类：可打印字符进查询、退格删字符（**空查询时退格 = 退出**，`claudecode` 同）、
+    // `Ctrl+R`/`↑`/`↓` 换一条、`Enter` 采纳、`Esc`/`Ctrl+C` 取消。
+    // **其余键（`PgUp`、`←→`、`Ctrl+*`…）先取消搜索（还原草稿）再照常处理**——同刀11 的取舍：
+    // 按这些键的人想做的不是搜索，别让搜索把它吞掉。
+    if (search !== null) {
+      const 匹配数 = matchHistory(historyRef.current, search.query).length
+      // `Ctrl+C` 必须在这里被接住：漏下去就会走到 onInterrupt（空闲连按两次 = 退出），
+      // 而搜索**不是**一个回合，按 Ctrl+C 想关的是搜索（`codex` 同一处的处置）。
+      if (key.escape || (key.ctrl && input === 'c')) { 关搜索(true); return }
+      if ((key.ctrl && input === 'r') || key.upArrow) { 落搜索(searchCycle(search, 匹配数, 1)); return }
+      if (key.downArrow) { 落搜索(searchCycle(search, 匹配数, -1)); return }
+      if (key.return) { 关搜索(false); return } // 采纳：只填进输入区，**不提交**（理由见文件头）
+      if (key.backspace) {
+        if (search.query === '') { 关搜索(true); return } // 退到空再退一次 = 退出搜索
+        落搜索(searchErase(search))
+        return
+      }
+      // 可打印文本一律当搜索词。**整段收**（不是「取一个字符」）：一个 data chunk 可能有多个字符
+      // ——中文一次来两三个字就是常态（刀11 量到的那条 ink 约束，别在这里重犯）。
+      if (!key.ctrl && !key.meta && input >= ' ') { 落搜索(searchTyping(search, input)); return }
+      关搜索(true) // 落到这里：先还草稿，再让这个键做它本来该做的事
+    }
+
+    // ② `Ctrl+R` 开搜索（刀12）：把**当前草稿**一并交给搜索态（取消时原样还回来）。
+    // 放在 ① 之后：搜索开着时 `Ctrl+R` 是「更早一条」，不该被这里重新开成一个空搜索。
+    if (key.ctrl && input === 'r') { 落搜索(openSearch(editor)); return }
+
+    // ③ 消息区滚动（刀1）：PgUp/PgDn 整页。Ctrl+U/D 的双义见文件头（空输入才兜底半页）。
     if (key.pageUp) return scroll(height)
     if (key.pageDown) return scroll(-height)
 
-    // ② Ctrl+C 归壳自己管（`render(..., { exitOnCtrlC: false })`）：ink 默认会**吞掉**它并直接卸载，
+    // ④ Ctrl+C 归壳自己管（`render(..., { exitOnCtrlC: false })`）：ink 默认会**吞掉**它并直接卸载，
     // 于是 InterruptController 永远收不到 ⇒ spec 宣称的「回合中中断、空闲退出」实际是死代码。
     // 现在交回控制器（一次中断当前 turn、两次退出）；中断态在状态栏可见，不做假条目以免次序错乱。
     if (key.ctrl && input === 'c') {
@@ -358,7 +438,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       return
     }
 
-    // ③ 补全列表（刀9 命令 / 刀10 文件提及）：列表打开时 ↑↓/Tab/Esc 先归列表——同一条不变量
+    // ⑤ 补全列表（刀9 命令 / 刀10 文件提及）：列表打开时 ↑↓/Tab/Esc 先归列表——同一条不变量
     // 「只在真有可操作对象时才吞键」（否则 ↑ 会去翻历史、Tab 会去打出一个制表符）。
     if (menuOpen) {
       if (key.upArrow) { setMenuIdx(menuCur <= 0 ? items.length - 1 : menuCur - 1); return }
@@ -367,12 +447,12 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       if (key.escape) { setMenuDismissedFor(输入原文); return } // 关列表但**不**清输入
     }
 
-    // ④ `?` 开帮助面板（刀11）：**只在输入为空时**。有草稿时不吞——用户在打「这个怎么用?」
+    // ⑥ `?` 开帮助面板（刀11）：**只在输入为空时**。有草稿时不吞——用户在打「这个怎么用?」
     // 时敲下的 `?` 必须是个问号。同一条「只在真有可操作对象时才吞键」不变量的另一面：
     // 没有草稿要保护，才轮得到 `?`。
     if (input === '?' && editorEmpty(editor)) { setHelpTop(0); return }
 
-    // ⑤ 输入区编辑（刀8）。
+    // ⑦ 输入区编辑（刀8）。
     if (key.escape) { setEditor((e) => clearEditor(e)); setHistIdx(-1); return }
     if (key.return) {
       if (key.shift || key.meta) { setEditor(insertNewline); return } // Shift/Alt+Enter = 换行
@@ -405,7 +485,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     if (key.ctrl && (input === 'z' || input === '\x1f')) { setEditor(undo); return }
     if (key.ctrl && input === 'y') { setEditor(redo); return }
 
-    // ⑥ ↑↓：编辑区内还能上下走就走光标（同类一致的语义）；到头了才翻历史（刀5）。
+    // ⑧ ↑↓：编辑区内还能上下走就走光标（同类一致的语义）；到头了才翻历史（刀5）。
     if (key.upArrow) {
       const moved = moveUp(editor)
       if (moved) { setEditor(moved); return }
@@ -423,7 +503,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       return
     }
 
-    // ⑦ 文本插入：`key.ctrl`/`key.meta` 的组合键不当成文本；多字符 = 终端一次性粘贴。
+    // ⑨ 文本插入：`key.ctrl`/`key.meta` 的组合键不当成文本；多字符 = 终端一次性粘贴。
     if (key.ctrl || key.meta || !input) return
     if (input.length > 1) { setEditor((e) => insertPaste(e, input)); return }
     if (input >= ' ') { setEditor((e) => insertText(e, input)); return }
@@ -434,6 +514,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const body = shown.map((line, i) => h(Text, { key: i, color: helpOpen ? undefined : lineColor(line) }, line))
 
   // 补全列表（刀9/刀10）：画在输入区上方；高亮行用 `▸` + 青色，说明文字灰色（同 `wave-agent` `CommandMenu`）。
+  // 搜索态下这一行让给搜索提示（刀12）——列表此刻是关的（见上面 `候选` 的闸门），位置正好空出来。
   const menu = menuOpen
     ? [
         ...items.map((it, i) => {
@@ -450,7 +531,14 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       ]
     : 索引中
       ? [h(Text, { key: 'm-loading', color: 'gray' }, '  正在索引工作区文件…')]
-      : []
+      : 搜索行 === null
+        ? []
+        : [h(
+            Text,
+            { key: 'search' },
+            h(Text, { color: 'yellow' }, '反向搜索'),
+            h(Text, { color: 'gray' }, ` ${搜索行}`),
+          )]
 
   // 输入区（刀8）：首行 `> `，续行空缩进；光标处反色（同类一致的「反色块」光标）。
   const inputRows = win.rows.map((line, i) => {
