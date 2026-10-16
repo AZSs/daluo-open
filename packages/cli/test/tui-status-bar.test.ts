@@ -54,6 +54,17 @@ describe('刀14 状态栏（纯函数）', () => {
     expect(行).toBe('m · 空闲 · plan off · ↑0 ↓0 tok')
   })
 
+  it('★ vim 模式（刀24）：开着时**最前面**多一段模式字样，且进必留（窄终端也不许把它丢掉）', () => {
+    expect(statusLine({ ...全素材, vim: 'normal' })).toBe(
+      '-- 普通 -- · m · 空闲 · ctx 12k/128k (10%) · plan off · ↑12k ↓456 tok · ⎇ main ±2 · 上轮 3.4s · $0.0123',
+    )
+    expect(statusLine({ ...全素材, vim: 'insert' })).toContain('-- 插入 --')
+    // 窄到只放得下「模式 + 模型 + 忙闲」：可选段全丢光，模式字样仍在（否则用户会以为键盘坏了）
+    const 窄 = stringWidth('-- 普通 -- · m · 空闲')
+    expect(statusLine({ ...全素材, vim: 'normal' }, 窄)).toBe('-- 普通 -- · m · 空闲')
+    expect(statusLine({ ...全素材, vim: undefined }), '关着就一段都不多').not.toContain('--')
+  })
+
   it('忙碌/中断：中断态写在忙闲段里（刀8 的那句提示不能丢）', () => {
     expect(statusLine({ ...全素材, busy: true })).toContain('运行中')
     expect(statusLine({ ...全素材, busy: true, interrupted: true })).toContain('已中断（再按 Ctrl+C 退出）')

@@ -63,6 +63,20 @@ export function normalizeGoalMode(value: unknown): 'on' | 'off' {
 }
 
 /**
+ * vim 按键模式（spec/tui.md 刀24）：`on` = TUI 输入区分「普通/插入」两态（Esc 回普通、i/a/o 回插入）。
+ *
+ * 钉在**设置文件**里（与 `ui.theme` 同一份）而不是环境旋钮：它是一条用户偏好，且改键位习惯的人
+ * 每次启动都要它生效——「屏上换了、下次启动变回去」正是 `theme.ts` 那条取舍里最难查的毛病。
+ * 它的**唯一消费者是 TUI**（网页端不读它）；这一份文件本来就是跨端偏好的落点（`spec/settings.md`）。
+ */
+export const SETTING_UI_VIM = 'ui.vim'
+
+/** 归一化：只认字面 `'on'`，其余一律 `'off'`——**缺省关**（不替所有人换掉输入习惯）。 */
+export function normalizeVim(value: unknown): 'on' | 'off' {
+  return value === 'on' ? 'on' : 'off'
+}
+
+/**
  * 界面缩放（spec/web-ui.md 决策 62）：`'auto'` = 按「窗口 vs 设计参照视口」的比例推断；数字 = 用户钉死。
  *
  * 为什么默认只能「自动 + 有限档位」：本页的 px 值是逐字对着 dsh 的 1280×800 视口比过的（不能重写），

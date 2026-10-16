@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { clampFontSize, normalizeGoalMode, normalizeProcessDisplay, normalizeSendWhileBusy, normalizeTheme } from '../../src/settings/settings.ts'
+import { clampFontSize, normalizeGoalMode, normalizeProcessDisplay, normalizeSendWhileBusy, normalizeTheme, normalizeVim } from '../../src/settings/settings.ts'
 import { goalModeFromEnv } from '../../src/agent/goal-mode.ts'
 
 describe('界面偏好的取值规则（spec/settings.md 决策 5）', () => {
@@ -31,6 +31,13 @@ describe('目标模式（spec/a2-plan-goal.md 演进：用户显式开启、缺�
     expect(normalizeGoalMode('off')).toBe('off')
     expect(normalizeGoalMode(undefined)).toBe('off')
     expect(normalizeGoalMode('true')).toBe('off') // 形状不对不猜
+  })
+
+  it('normalizeVim：只认 on，其余一律 off（缺省关——不替所有人换掉输入习惯）', () => {
+    expect(normalizeVim('on')).toBe('on')
+    expect(normalizeVim('off')).toBe('off')
+    expect(normalizeVim(undefined)).toBe('off')
+    expect(normalizeVim('true')).toBe('off') // 形状不对不猜（同 goalMode 那把尺子）
   })
 
   it('goalModeFromEnv：只认 1/true/on/yes（大小写不敏感），缺省关', () => {
