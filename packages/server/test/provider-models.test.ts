@@ -235,6 +235,19 @@ describe('每模型窗口真的驱动压缩（本片最承重的一条）', () =
     expect(compactBudgetForModel({ contextWindowTokens: '0' }, 'm', fallback), '0 也不认').toEqual(fallback)
     // env 能覆盖保留窗口数（那条链照旧走 sessionCompactBudget）
     expect(compactBudgetForModel(provider, 'big', fallback, { DALUO_SESSION_KEEP_MESSAGES: '12' }).keepMessages).toBe(12)
+    // ★ 刀28：按模型重算**只覆盖窗口与保留条数**，其余旋钮（`keepTokens` / `enableLlmSummary`）跟着
+    // fallback 一起带过去。改前这里是**新造一个两字段的对象** ⇒ 装配时那份里带的旋钮在
+    // 「客户声明了窗口」这条**正常路径**上被静默洗掉（web 入口的 `DALUO_SESSION_LLM_SUMMARY` 等于没接）。
+    const 带旋钮 = { contextWindowTokens: 128_000, keepMessages: 8, keepTokens: 5_000, enableLlmSummary: true }
+    expect(compactBudgetForModel(provider, 'big', 带旋钮), '换窗口不该把别的旋钮洗掉').toEqual({
+      ...带旋钮,
+      contextWindowTokens: 1_000_000,
+    })
+    expect(compactBudgetForModel(provider, 'big', 带旋钮, { DALUO_SESSION_KEEP_MESSAGES: '12' })).toEqual({
+      ...带旋钮,
+      contextWindowTokens: 1_000_000,
+      keepMessages: 12,
+    })
   })
 
   it('★ 接线：run 装配处用**它**算预算（不是装配时那份常量）', async () => {

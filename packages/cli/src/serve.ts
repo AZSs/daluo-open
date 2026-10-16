@@ -107,10 +107,14 @@ export interface StartServeInput {
  * 与 run/chat/mcp 同一条接线——经 `sessionCompactBudget` 随客户声明的窗口缩放，
  * **不得**直用 `SESSION_COMPACT_BUDGET` 兜底（客户声明 1M 窗口时按 128k 压缩，
  * 正是「上一轮读进来下一轮被压掉」的事故类别）。
+ *
+ * 返回类型照 `sessionCompactBudget` 的原样写全（含 `keepTokens` / `enableLlmSummary`）：
+ * 声明窄了不等于运行时没有那几个字段，只会让下一个读它的壳**以为没有**（`cli-shared.ts`
+ * 的 `compact` 就是这么被漏掉过一次）。
  */
 export function serveCompactBudget(
   env: Record<string, string | undefined>,
-): { contextWindowTokens: number; keepMessages: number } {
+): { contextWindowTokens: number; keepMessages: number; keepTokens: number; enableLlmSummary: boolean } {
   return sessionCompactBudget(loadLlmConfig(env).contextWindowTokens, env)
 }
 

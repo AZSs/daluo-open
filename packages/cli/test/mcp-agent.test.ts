@@ -108,7 +108,7 @@ describe('run_agent：压缩预算随客户声明的窗口缩放', () => {
 
   it('★ 声明 1M 窗口 → 预算随窗口缩放（不再恒为 128k 兜底）', () => {
     expect(runAgentCompactBudget({ ...CRED, DALUO_LLM_CONTEXT_WINDOW_TOKENS: '1000000' }))
-      .toEqual({ contextWindowTokens: 1_000_000, keepMessages: 40, keepTokens: 20_000 })
+      .toEqual({ contextWindowTokens: 1_000_000, keepMessages: 40, keepTokens: 20_000, enableLlmSummary: false })
   })
 
   it('★ DALUO_SESSION_KEEP_MESSAGES 覆盖保留条数（压缩策略旋钮）', () => {
@@ -116,10 +116,11 @@ describe('run_agent：压缩预算随客户声明的窗口缩放', () => {
       ...CRED,
       DALUO_LLM_CONTEXT_WINDOW_TOKENS: '1000000',
       DALUO_SESSION_KEEP_MESSAGES: '12',
-    })).toEqual({ contextWindowTokens: 1_000_000, keepMessages: 12, keepTokens: 20_000 })
+    })).toEqual({ contextWindowTokens: 1_000_000, keepMessages: 12, keepTokens: 20_000, enableLlmSummary: false })
   })
 
   it('未声明窗口 → 保守兜底 128k（不替客户猜一个值）', () => {
-    expect(runAgentCompactBudget(CRED)).toEqual({ contextWindowTokens: 128_000, keepMessages: 40, keepTokens: 20_000 })
+    expect(runAgentCompactBudget(CRED))
+      .toEqual({ contextWindowTokens: 128_000, keepMessages: 40, keepTokens: 20_000, enableLlmSummary: false })
   })
 })

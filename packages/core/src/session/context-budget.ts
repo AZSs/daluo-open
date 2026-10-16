@@ -70,6 +70,29 @@ export const SESSION_KEEP_MESSAGES_ENV = 'DALUO_SESSION_KEEP_MESSAGES'
 export const SESSION_KEEP_TOKENS_ENV = 'DALUO_SESSION_KEEP_TOKENS'
 
 /**
+ * 自动压缩的**摘要来源**旋钮（`G1-15` 的**产品入口**，2026-10-16 补）。
+ *
+ * 缺省 `false` ⇒ **规则摘要**（200 字截断）。这是 `spec/compaction.md` 一直写着的取舍，理由有两条：
+ * ① 自动压缩是**每轮都可能触发**的路径，规则摘要零调用、零延迟；
+ * ② 摘要那次 LLM 调用**不进成本账**（用量只认 `message/assistant.usage`，那次请求没有它）——
+ * 缺省就该避免「悄悄多打一次用户看不见的调用」。
+ * 显式 `=1` 才换成 LLM 摘要（多一次调用，命中暖前缀；被遮蔽的历史因此能被真正读懂）。
+ *
+ * 只认 `'1'`（开）/ `'0'`（关，与不设等价——但部署里写出来比删掉更清楚）；**其它值 fail loud**，
+ * 与 `DALUO_SESSION_KEEP_*` 同口径：旋钮写错了不该静默按另一个意思跑。
+ */
+export const SESSION_LLM_SUMMARY_ENV = 'DALUO_SESSION_LLM_SUMMARY'
+
+/** `DALUO_SESSION_LLM_SUMMARY` → 布尔（只认 1/0/不设；见常量注释）。 */
+function llmSummaryFromEnv(env: Record<string, string | undefined>): boolean {
+  const raw = env[SESSION_LLM_SUMMARY_ENV]
+  if (raw === undefined || raw === '') return false
+  if (raw === '1') return true
+  if (raw === '0') return false
+  throw new Error(`${SESSION_LLM_SUMMARY_ENV} 非法：'${raw}' —— 只认 '1'（LLM 摘要）/'0'（规则摘要）或不设`)
+}
+
+/**
  * 产品缺省的长会话压缩预算——**五个产品入口共用这一份**（spec/compaction.md 演进节）。
  *
  * 为什么要有这个常量：先前 `chat.ts` 与 `server.ts` **各写一份字面量**，而 `run.ts`/`tui.ts`/
@@ -109,12 +132,13 @@ function requirePositiveInt(raw: string, name: string): number {
 /**
  * 组装产品压缩预算：**窗口取客户声明的 provider 值**（`LlmConfig.contextWindowTokens`），
  * 未声明则回落到保守兜底（`SESSION_COMPACT_BUDGET.contextWindowTokens` = 128k）；
- * 保留条数由 `DALUO_SESSION_KEEP_MESSAGES` 覆盖（策略旋钮，非法值 fail loud）。
+ * 保留条数由 `DALUO_SESSION_KEEP_MESSAGES` 覆盖（策略旋钮，非法值 fail loud），
+ * 摘要来源由 `DALUO_SESSION_LLM_SUMMARY` 覆盖（同上；缺省规则摘要）。
  */
 export function sessionCompactBudget(
   providerContextWindowTokens: number | undefined,
   env: Record<string, string | undefined> = {},
-): { contextWindowTokens: number; keepMessages: number; keepTokens: number } {
+): { contextWindowTokens: number; keepMessages: number; keepTokens: number; enableLlmSummary: boolean } {
   const keepRaw = env[SESSION_KEEP_MESSAGES_ENV]
   let keepMessages = SESSION_COMPACT_BUDGET.keepMessages
   if (keepRaw !== undefined && keepRaw !== '') {
@@ -128,6 +152,7 @@ export function sessionCompactBudget(
     contextWindowTokens: providerContextWindowTokens ?? SESSION_COMPACT_BUDGET.contextWindowTokens,
     keepMessages,
     keepTokens: keepTokensFromEnv(env),
+    enableLlmSummary: llmSummaryFromEnv(env),
   }
 }
 
@@ -250,6 +275,11 @@ export function measureContextTokens(input: {
  * 链：**模型级窗口 > 提供方级窗口 > 装配时那份**（`fallback`）。声明缺失/非法一律回落到下一级——
  * 不在这里抛（配置坏一条不该让会话开不起来），也不在这里猜（猜一个窗口正是 2026-09-15 那条裁定否掉的）。
  *
+ * **只覆盖窗口与保留条数，其余旋钮随 `fallback` 一起带过去**（`{ ...fallback, … }`，与本文件的
+ * `childCompactBudget` 同一条「只做合并」的语义）：这里原先是**新造一个两字段的对象**，于是装配时
+ * 那份里带的 `keepTokens` / `enableLlmSummary` 在「客户声明了窗口」这条**正常路径**上被静默丢掉
+ * ——旋钮在 web 入口（serve）等于没接。判据：`provider-models.test.ts` 真输入跑。
+ *
  * **为什么抽成独立纯函数**：`server.ts` 的 run 装配处要它，而「按模型取窗口」这件事
  * 必须能被判据拿真输入跑（真配置 → 真模型名 → 真预算），不能只靠「源码里写了那一行」。
  */
@@ -276,9 +306,9 @@ export function childCompactBudget(
 export function compactBudgetForModel(
   provider: { contextWindowTokens?: string; models?: readonly { name: string; contextWindowTokens?: string; enabled?: boolean }[] } | undefined,
   model: string | undefined,
-  fallback: ContextBudget & { keepMessages: number },
+  fallback: ContextBudget & { keepMessages: number; keepTokens?: number; enableLlmSummary?: boolean },
   env: Record<string, string | undefined> = {},
-): ContextBudget & { keepMessages: number } {
+): ContextBudget & { keepMessages: number; keepTokens?: number; enableLlmSummary?: boolean } {
   const name = (model ?? '').trim()
   let 声明: string | undefined
   if (provider !== undefined) {
@@ -294,5 +324,5 @@ export function compactBudgetForModel(
   const keepMessages = keepRaw === undefined || keepRaw === ''
     ? fallback.keepMessages
     : sessionCompactBudget(n, env).keepMessages
-  return { contextWindowTokens: n, keepMessages }
+  return { ...fallback, contextWindowTokens: n, keepMessages }
 }

@@ -221,7 +221,9 @@ describe('压缩预算：CLI 三入口经 setupSession 同源装配', () => {
     const s = await setupSession({ cwd: await tempDir(), sessionId: 's1', env: ENV })
     // 具体数值由常量自身的测试负责（单源）；这里钉的是「三入口同源取它」这条契约。
     // （原先还硬写了一份 64_000/8 字面量——2026-09-15 活锁改判后它成了陈旧断言，删。）
-    expect(s.compact).toEqual({ ...SESSION_COMPACT_BUDGET })
+    // `enableLlmSummary` 不在常量里（它是 env 旋钮，缺省规则摘要）：一并钉住，
+    // 免得「产品缺省是什么」只活在实现里、判据看不见它。
+    expect(s.compact).toEqual({ ...SESSION_COMPACT_BUDGET, enableLlmSummary: false })
     await s.assembly.close()
   })
 
@@ -232,8 +234,29 @@ describe('压缩预算：CLI 三入口经 setupSession 同源装配', () => {
       sessionId: 's1',
       env: { ...ENV, DALUO_LLM_CONTEXT_WINDOW_TOKENS: '1000000', DALUO_SESSION_KEEP_MESSAGES: '12' },
     })
-    expect(s.compact).toEqual({ contextWindowTokens: 1_000_000, keepMessages: 12, keepTokens: 20_000 })
+    expect(s.compact).toEqual({ contextWindowTokens: 1_000_000, keepMessages: 12, keepTokens: 20_000, enableLlmSummary: false })
     await s.assembly.close()
+  })
+
+  it('★ DALUO_SESSION_LLM_SUMMARY=1 ⇒ 自动压缩改走 LLM 摘要（刀28 的产品入口；缺省规则摘要）', async () => {
+    // 这条钉的是**入口真的接通了**：`enableLlmSummary` 原先 core 里就有、`request-step` 也认它，
+    // 但没有任何产品入口设置它（spec/compaction.md 的 G1-15 缺口）⇒ 五个入口的自动压缩全走规则摘要。
+    const 关 = await setupSession({ cwd: await tempDir(), sessionId: 's1', env: ENV })
+    expect(关.compact.enableLlmSummary, '缺省关：多一次不进成本账的 LLM 调用').toBe(false)
+    await 关.assembly.close()
+    const 开 = await setupSession({
+      cwd: await tempDir(),
+      sessionId: 's2',
+      env: { ...ENV, DALUO_SESSION_LLM_SUMMARY: '1' },
+    })
+    expect(开.compact.enableLlmSummary).toBe(true)
+    await 开.assembly.close()
+    // 非法值 fail loud（与 KEEP_* 同口径）：写错了不许静默按「关」跑
+    await expect(setupSession({
+      cwd: await tempDir(),
+      sessionId: 's3',
+      env: { ...ENV, DALUO_SESSION_LLM_SUMMARY: 'yes' },
+    })).rejects.toThrow(/DALUO_SESSION_LLM_SUMMARY/)
   })
 
   it('★ 自动标题开关同源（`G3-41`）：缺省关；`DALUO_SESSION_AUTO_TITLE=1` 才开', async () => {
