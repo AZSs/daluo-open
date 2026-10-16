@@ -34,6 +34,11 @@ export * from './workspace/snapshot.ts'
 export * from './workspace/worktree.ts'
 export * from './workspace/dir-size.ts'
 export * from './session/compaction.ts'
+export * from './session/reclaim-gate.ts'
+// 压缩策略的单一来源 + 摘要尾部指令（2026-10-16 刀17e `/compact`）：CLI 是**第四个**调用方
+// （前三个在 core 里：预算主动压 / 溢出紧急压 / 议会场末压），它自己决定「带不带 LLM 摘要、要不要 force」。
+export * from './session/compaction-policy.ts'
+export * from './session/compact-prompt.ts'
 export * from './session/lifecycle.ts'
 export * from './session/external-import.ts'
 export * from './session/recovery.ts'

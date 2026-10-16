@@ -325,9 +325,11 @@ system + 把历史拍平成一段文本塞进新 user）**必然 0 命中**；�
   与现状投影逐条比 —— 不另写一份「压缩后会变成什么样」的推演（那种推演必然与 fold 漂移，而 fold 才是真相）。
   「变了」按**逐条字节**判（只比引用会把「重建出相同内容」的候选误判成变了）。
 - **`force` 的口径**（自审 M5 修正）：①**溢出/撞窗口 400 的紧急恢复**（`steps/overflow.ts`）——替代方案是这一轮
-  直接失败，地板在此放行；②`CompactOptions.force` 给库层调用方（本仓今天没有第二个真实调用方）。
-  **仓内没有用户可触发的压缩入口**（无 `/compact` 命令、无路由），所以此前写在 `council/tools.ts` 的
-  「用户显式请求 ⇒ force」是**错的**；而席位会话是**项目级持久、跨场复用**的（`runner.ts`）——场末用 force 把它的
+  直接失败，地板在此放行；②`CompactOptions.force` 给库层调用方（本仓今天仍只有溢出这一处真调用方）。
+  **用户可触发的压缩入口在 2026-10-16 有了**（TUI 的 `/compact`，`packages/cli/src/tui/compact.ts`，spec/tui.md 刀17e）——
+  它**故意不 force**：force 的正当理由只有「替代方案是 API 直接失败」，而手动压缩的替代方案只是「先别压」，
+  闸判「省不了多少」时正确行为就是不压 + 把原因说出来。所以此前写在 `council/tools.ts` 的
+  「用户显式请求 ⇒ force」仍然是**错的**；而席位会话是**项目级持久、跨场复用**的（`runner.ts`）——场末用 force 把它的
   历史头重写一遍，恰是在炸**下一场**要用的暖前缀（正是这道闸要防的形状）⇒ **已改成不 force，交给闸判**
   （判据：席位会话小到回收不够时场末**不压**、历史逐条不变）。
   **紧急路径也拦「没变小」**——那种提交不解决问题，且要把「压不动」如实报给上层。
@@ -496,8 +498,8 @@ LLM 成功 ⇒ `llm` 且不出声 / **抛错** ⇒ `rule-degraded` + 出声一�
 |---|---|
 | `G1-13` 阈值是**比例**（缺省 50%）而非绝对 token | **形态不同且更贴风险**：本仓 `threshold = effective − buffer(13k 绝对)`（`context-budget.ts`），与上游 claude-code 的 `AUTOCOMPACT_BUFFER_TOKENS` **同一个口径**。比例口径在**大窗口上白扔上下文**（200k 窗口按 50% 只用 100k）；而真正的风险是「下一轮会长出多少」——那是**绝对余量**能答的问题。**触发条件**：真出现「某 provider 的窗口语义与我们假定不同（例如 input+output 共享）⇒ 比例式更稳」的实测证据 |
 | `G1-14` 阈值作用域可切 total / body_after_prefix | **固定的**：阈值只判**会话历史**（`chatMessages.slice(1)` 口径），并把静态 system + 工具定义作为 `overheadChars` **扣掉**（`request-step.ts` 的注释与实现）—— 因为静态那两块**压不动**，把它们算进阈值只会让触发点提前而**无助于**解决问题。**触发条件**：真出现「静态部分巨大到单独就顶窗口」的现场 |
-| `G1-15` 压缩提示词可换（内联或文件加载） | **可换，走注入**：`compactSession({ summary?, summarize? })`（显式摘要优先，其次注入的 LLM 摘要回调，再次规则兜底）；提示词本体在 `session/compact-prompt.ts`（`SUMMARY_INSTRUCTION`），并且**能用 `budget.enableLlmSummary` 整条关掉**（关了就全走规则摘要）。**没有**「放个文件就换」那条路 —— **触发条件**：真出现「不同产品/租户要各自的压缩提示词」的现场（那时先定「谁读那个文件、怎么定位」） |
-| `G1-16` 压缩前后 hook 可观测（含 manual/auto 区分） | **前后都留痕**：前 = `compaction/reclaim`（`committed` + **7 值 reason 闭集** + estimate 四数）；后 = `compaction/summary`（`summarySource` 四态 + `keepMessages` + **重注清单** + `attachmentsSkipped`）。**auto 侧已分因**（阈值驱动 vs 溢出强压 `force: true` ⇒ `reason: 'forced'`）；**manual 侧当前没有生产者**（CLI/UI 没有「手动压缩」入口）⇒ 如实记，**触发条件**：真做手动压缩入口时再加 `trigger` 字段（今天加一个没有生产者的字段就是空壳）。**插件钩子**（上游 Pre/PostCompact）今天也不做：观测面是**事件**（append-only、可回放、`daluo log`/UI 都看得到）—— 先有观测再谈钩子 |
+| `G1-15` 压缩提示词可换（内联或文件加载） | **可换，走注入**：`compactSession({ summary?, summarize? })`（显式摘要优先，其次注入的 LLM 摘要回调，再次规则兜底）；提示词本体在 `session/compact-prompt.ts`（`SUMMARY_INSTRUCTION`），并且**能用 `budget.enableLlmSummary` 整条关掉**（关了就全走规则摘要）。**没有**「放个文件就换」那条路 —— **触发条件**：真出现「不同产品/租户要各自的压缩提示词」的现场（那时先定「谁读那个文件、怎么定位」）。**已知缺口（2026-10-16 记，spec/tui.md 刀17e）**：`enableLlmSummary` 至今**没有任何产品入口设置它**（`setupSession` 的 compact 预算里就没这一项）⇒ 五个入口的**自动**压缩全走规则摘要；手动 `/compact` 不走它（用户显式敲的那一下，摘要一律走 LLM） |
+| `G1-16` 压缩前后 hook 可观测（含 manual/auto 区分） | **前后都留痕**：前 = `compaction/reclaim`（`committed` + **7 值 reason 闭集** + estimate 四数）；后 = `compaction/summary`（`summarySource` 四态 + `keepMessages` + **重注清单** + `attachmentsSkipped`）。**auto 侧已分因**（阈值驱动 vs 溢出强压 `force: true` ⇒ `reason: 'forced'`）；**manual 侧的生产者 2026-10-16 落地**（TUI `/compact`）——它写的是**同一对事件**、走**同一个引擎入口**（`compactSession` 的调用面仍然只有一处，R2 闸钉着），差别只有「谁触发」与「不 force」；因此**仍然不加 `trigger` 字段**：加了也只有一处消费者（TUI 回执自己知道是谁按的），而 auto 侧那两种原因已由 `reason` 分开了。**触发条件**：真出现「同一事件流的读者需要区分手动与自动」的现场。**插件钩子**（上游 Pre/PostCompact）今天也不做：观测面是**事件**（append-only、可回放、`daluo log`/UI 都看得到）—— 先有观测再谈钩子 |
 | `G1-17` 压缩执行者被建模成**具名 agent** | **不做**：我们的压缩是一次**纯补全**（不是子代理/会话），它的账记在事件里（`summarySource` + reclaim 裁决）。「具名 agent」的价值是「谁干的、可寻址、可单独设权限/预算」—— 单调用形态下没有这个对象。**触发条件**：真需要「压缩由某个具体 agent 干并对它单独设权限/预算」时 |
 | `G1-18` 压缩模型可指定（same 或具体 ID） | **今天的形态 = 同一条 `llm`**（同 provider/model），且**这是有理由的**：①那次调用与主请求**逐字节同提示**（`spec/llm-transport.md` 决策 7 换来的性质）⇒ 它**命中暖前缀缓存**，换个模型会让这次调用不再命中任何缓存；②换模型=另一份定价与另一套提示适配。**触发条件**：真出现「摘要贵得心疼或质量明显不够」的现场（先看成本占比与质量证据） |
 | `G1-25` 压缩后摘要**保真核验**（源-摘要一致性） | **不做 LLM 判官**，我们的替代是结构性的三条：①被压掉的内容**仍在日志里**（压缩只 append；`daluo rewind` / 回放都取得到）；②`summarySource` 四态**如实标注**（`rule-degraded` 与 `rule` 分得开）；③reclaim 闸「只裁不涨」+ 干跑 ≡ 真折叠。**触发条件**：真出现「压完模型答不上压掉的事实」的现场 ⇒ 第一步做**结构化摘要**（点名必须保留的锚点：当前目标 / 未决问题 / 改过的文件），而不是加一个主观打分的判官 |

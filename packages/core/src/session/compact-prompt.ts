@@ -1,3 +1,7 @@
+import type { EventLog } from './event-log.ts'
+import { foldToLlmMessages } from '../agent/to-llm.ts'
+import type { ChatMessage } from '../llm/client.ts'
+
 /**
  * 会话压缩摘要**尾部指令**（spec/compaction.md 演进 + spec/llm-transport.md 缓存节）。
  *
@@ -35,4 +39,34 @@ export function extractSummary(raw: string): string {
   const trimmed = raw.trim()
   // 对齐上游：剥掉 <analysis>…</analysis> 草稿块，只留最终正文
   return trimmed.replace(/<analysis>[\s\S]*?<\/analysis>/gi, '').trim()
+}
+
+/**
+ * 从**日志**装配一次摘要请求（`/compact` 这类「不在请求路径里」的调用方用）。
+ *
+ * **与 `request-step.ts` 那条路的关系**：那里拿的是**正要发出去**的 `chatMessages`——含本轮刚注入的
+ * 动态 context 块、工具结果图、`reasoning_content` 这些**只活在内存里**的东西，所以它的暖前缀复用最完整。
+ * 这里只能拿日志里有的：最近一条 `prompt/system` 的正文（`spec/web-ui.md` 决策 49：那是「这一轮真发出去
+ * 的那份」，不是按同样输入再算一遍的第二真相）+ fold 投影。**不带工具面**（`LlmToolDef` 在
+ * `request-step` 里私有装配，日志里只有指纹）——少了它，这次请求的前缀缓存命中率低一截，
+ * 但**摘要正文读的是历史，不受影响**。日志里没有 `prompt/system`（外部导入的会话）就不带 system 那一行：
+ * **不编一份出来**。
+ */
+export function summaryRequestMessages(log: EventLog): ChatMessage[] {
+  const 系统 = 最近系统提示(log)
+  return [
+    ...(系统 === undefined ? [] : [{ role: 'system' as const, content: 系统 }]),
+    ...foldToLlmMessages(log.state),
+    { role: 'user' as const, content: SUMMARY_INSTRUCTION },
+  ]
+}
+
+/** 最近一条 `prompt/system` 的正文（只在内容变化时记 ⇒ 尾部那条就是当前在用的那份）。 */
+function 最近系统提示(log: EventLog): string | undefined {
+  const events = log.snapshot()
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const e = events[i]
+    if (e !== undefined && e.type === 'prompt/system' && typeof e.content === 'string') return e.content
+  }
+  return undefined
 }
