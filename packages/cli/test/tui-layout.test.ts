@@ -375,8 +375,9 @@ describe('消息区按宽折行（screen，刀30）', () => {
       expect(l.startsWith(mark(GLYPH.assistant)) || l.startsWith(CONTINUATION), `行首是助手栅格：${JSON.stringify(l)}`).toBe(true)
       expect(l.slice(CONTINUATION.length).startsWith('│ '), `代码框的边框在续行上不能丢：${JSON.stringify(l)}`).toBe(true)
     }
-    // 剥掉栅格与边框，拼回来还是那行代码（折行不许吃字、也不许把代码块之外的东西塞进来）
-    expect(框行.map((l) => l.slice(CONTINUATION.length + 2)).join('')).toBe(代码行)
+    // 剥掉栅格、左框与**右边框**（刀32 起框是四边闭合的）再拼回来：还是那行代码
+    // （折行不许吃字、也不许把代码块之外的东西塞进来）
+    expect(框行.map((l) => l.slice(CONTINUATION.length + 2).replace(/ +\│$/, '')).join('')).toBe(代码行)
   })
 
   it('★ 残尾（流式中还没换行的半句）也折，续行缩到正文列（`▊` 留在末尾）', () => {
