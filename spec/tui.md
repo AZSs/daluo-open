@@ -1,0 +1,94 @@
+# TUI（终端面板）
+
+> 状态：**accepted**（2026-10-15 起，随 TUI 增强分批落地）。B2 交付的 TUI 从「最小维持」长成「能用」。
+> 进度：刀1–刀10 已落地（刀1 滚动/吸底、刀2 markdown、刀3 工具行、刀4 状态栏、刀5 输入历史、刀6 渲染调度、刀7 真·全屏、刀8 多行输入区、刀9 `/` 命令与补全、刀10 `@` 文件提及）；刀11–刀22 见下节（续·对齐同类批次）。
+
+## 背景与判据
+
+B2 的 TUI 只有 `packages/cli/src/tui/app.ts` 72 行：固定 header + 单列消息流（`slice(-40)`，只留最后 40 行）+ 流式尾 + 底部一行输入。缺滚动、富文本、工具结构化、状态栏——真实使用手感差（用户自评「界面不好用」，2026-10-15）。
+
+判据（对齐全仓「能真正运行」）：终端里跑一次真实多轮任务，能翻历史、看得清代码/工具在干什么、知道当前模型与档位——而不是一个纯文本回声板。
+
+### 参考（`../` 下）
+
+- **`wave-agent/packages/code`** —— **主参考**：同为官方 ink（^7）+ React，模式可直接移植（`ScrolledContent` 视口、`Markdown` marked→ANSI、`ToolDisplay` 三段式、`LineScroll` 键位）。
+- `claudecode` —— 滚动/虚拟化/吸底思路（自维护 ink fork，含 `ScrollBox`、`useVirtualScroll`）。
+- `opencode` / `sirius` —— `@opentui/solid`，**不同栈，只借设计**（消息语义导航、inline/block 双形态工具、输入框下 meta 行）。
+- **`dsh-TUI`**（DeepSeek Harness 社区 TUI，`../dsh-TUI`）—— 成熟同类（React + react-reconciler，**自 fork ink**）。**只借设计，不抄架构**：可落地的做法是「流式帧节流（`ink.tsx` 16ms throttle）+ 稳定前缀增量 markdown + token 双预算 LRU 缓存 + 小项目用行数硬上限替代完整虚拟化」；而自 fork 的 `src/ink/`、完整虚拟化、inline/fullscreen 双模式、三层主题、事件投影框架属过度工程，不抄。
+
+## 选型
+
+- **用成熟库，不自研轮子**（2026-10-15 用户定：不为「零依赖」造轮子，哪套方便/好看用哪套）。沿用 **ink** 壳（`app.ts` 已在 ink 上），富文本与排版引现成库：`marked`（markdown）、`highlight.js`（代码高亮）、`chalk`（着色）、`string-width` / `wrap-ansi`（宽度与折行）、`diff`（工具 diff）—— 与主参考 `wave-agent/packages/code` 同栈，模式可直接搬。
+- **不换 @opentui**（`opencode` / `sirius` 用的 Solid 终端 UI）：它开箱提供 markdown/code/diff/scroll，但要把 TUI 层从 React 换到 Solid，与 daluo 现有 cordis / React 体系不一致、成本高；本仓 TUI 是「壳」，留 ink 更划算。§ 若后续 ink 效果不够再评估。
+- **滚动**：官方 ink，视口裁剪（消息区行按终端高度切片）；**吸底用 `follow` + `scrollTop`** —— `follow=true` 跟随最新，用户上滚 → `follow=false` 并锚定 `scrollTop`（绝对位置，新内容不推动视口；claudecode `stickyScroll` 语义），滚回底部自动恢复 `follow`。
+
+## 分刀（每刀独立可验、可提交）
+
+1. ✅ **滚动/翻页/吸底** —— `screen.ts` 纯函数（`bodyLines` / `visibleBodyLines` / `scrollByLines` / `scrollToBottom`）+ `app.ts` 接入（PgUp/PgDn 整页、Ctrl+u/Ctrl+d 半页）。
+2. ✅ **markdown / 代码块渲染** —— `packages/cli/src/tui/markdown.ts`（`marked` `Renderer<string>` 覆写 + `highlight.js` → ANSI，借 `wave-agent` `AnsiRenderer` 模式）；`screen.ts` 对完成的 assistant 整块渲染（流式中纯文本、完成时按文本 memo）。
+   **坑（2026-10-16）**：`highlight.js` 的官方 d.ts 里有一条 `/// <reference lib="dom" />`，会把 `lib.dom` 灌进**整个仓**的类型程序，连累 `packages/protocol` / `packages/server` 的 `fetch` 调用报错 ⇒ 根 `tsconfig.json` 用 `paths` 换成本仓的类型替身（只替类型，不替运行时）。**根因、实测 4 处报错与兜住的判据见 `spec/tech-stack.md` 的「外部化策略」一节**。
+3. ✅ **工具行结构化** —— running/ok/fail 色点（`●`/`✓`/`✗`）+ 名称 + 参数摘要；`pushToolCall` / `resolveTool` 按 `toolCallId` 配对，结果就地更新状态（借 `wave-agent` `ToolDisplay`）。结果正文：上游 `onToolResult` 只暴露 `ok`（无结果正文），折叠结果待 core 扩展。
+4. ✅ **状态栏** —— 底部固定一行：`model · plan 档 · ↑prompt ↓completion tok · 忙闲`（token 累计自每轮 `usage`；借 `wave-agent` 状态行）。
+5. ✅ **输入区** —— 输入历史（↑↓ 浏览、`Esc` 清空）已做；**多行输入见刀8**（`ink-text-input` 已由自研 `tui/editor.ts` 取代）。
+   **Ctrl+C 的语义（本轮一并修正）**：ink 的 `exitOnCtrlC` 默认 **true**，它会在**自己内部吞掉** Ctrl+C 并直接 unmount ⇒ `InterruptController` 的 SIGINT 处理器**永远收不到**（spec 此前把「回合中中断、空闲退出」写成已实现，实为死代码），而且 unmount 绕过了 `dispose`（装配的 LSP/MCP 子进程与 decision fiber 都不收尾）。现改为 `render(..., { exitOnCtrlC: false })`，Ctrl+C 作为普通按键进 `useInput` → 转交 `interrupt.handleSigint()`：**一次中断当前回合（状态栏显示「已中断（再按 Ctrl+C 退出）」）、两次退出（走 `dispose` 干净收尾）**。真 SIGINT（`kill -INT`）仍由 `interrupt.attach()` 接。
+   **双击 Esc 退出**仍未做（见刀21 草稿能力）。
+6. ✅ **渲染调度 + 流式 markdown 增量（借 `dsh-TUI`）** —— ①流式 delta 按 33ms 节流合并 flush（避免每 delta 一次全屏重绘）；②markdown 缓存改容量上限、逐条 LRU 淘汰（不整体 `clear()`）；③**流式 assistant 也渲染 markdown**：`splitStableBlocks`（`markdown.ts`）用 `marked.lexer` 取**顶层 token 的真实块边界**切块，末尾内容块作未稳定尾部——已闭合块走缓存、仅尾部每帧重渲染，避免每帧全量重排。
+7. ✅ **真·全屏（alt screen）** —— `render(..., { alternateScreen: true })`：ink **≥7 才有该选项**，故同刀把 `packages/cli` 从 ink `^5.2` + React 18 升到 **ink `^7.1.1` + React `^19.3`**（ink 7 的 peer 即 React ≥19.2；且与主参考 `wave-agent` 同为 ink ^7 线，模式可继续直接搬）。收益：与 vim/htop 同机制的真全屏，**退出时原屏内容与光标原样恢复**，不再把面板留在 scrollback 里；alt screen 下终端自身 scrollback 不可用，正合刀1 的自管滚动设计。非 TTY（CI/管道）下 ink 自动忽略该选项，headless 冒烟不受影响。
+
+## 分刀（续·对齐同类批次，2026-10-15）
+
+> **依据**：对 10 个同类 TUI 的功能盘点（`wave-agent` / `claudecode` / `dsh-TUI` / `opencode` / `codex` / `kimi-code` / `pi` / `sirius` / `ZCode`；`vega` 无 TUI）。
+> **判据**：下列每一刀都至少在 3 个以上同类里出现——即「别人都有的」。排序原则：先做**互相依赖的地基**（输入区 → 命令/补全 → 面板路由），再做展示层增强。
+> 标记：⬜ 未做 / 🚧 部分 / ✅ 已做。
+
+8. ✅ **输入区重做（自研多行编辑器，替掉 `ink-text-input`）** —— 同类里**全部**都有多行编辑与光标：`wave-agent` `inputReducer.ts:1193-1232`（Ctrl+A/E/U/K/W + ←→ + 按词）、`claudecode` `useTextInput.ts:253-264`、`dsh-TUI` `keymap.ts:391-394`、`opencode` `keybind.ts:173-197`、`codex` `keymap.rs:1528-1586`。
+   **落地**：`tui/editor.ts` 纯状态机（`lines/row/col` + 编辑算子 + 撤销栈 50 步）+ `app.ts` 键映射与渲染（多行输入区、超出 8 行绕光标开窗、光标处反色块）。`ink-text-input` 依赖已删。
+   **粘贴**（不变量：**粘贴绝不触发提交**）：走 ink 7 的 `usePaste` 专用通道（bracketed paste 自动开 `\x1b[?2004h`，与按键分流，故粘贴里的 `\r` 永不会被当成 Enter；不支持 bracketed paste 的终端落到 `useInput` 的「一次多字符 input」兜底）。超阈值（行 > 5 或字符 > 1000，借 `codex` `chat_composer.rs:364`）折叠成原子占位符 `[粘贴 #N +M 行]`（借 `claudecode` `inputPaste.ts:20-90`），**提交时 `expandPastes` 展开回原文**；退格/Delete 遇到占位符整块删（否则留下半个占位符、展开时静默丢内容）。
+   **实测定档的坑（写在这里免得下次再踩）**：Node 把 Ctrl+J 解成 `name:'enter'` + `ctrl=false` + 序列 `'\n'`（**不是** `return`），而 ink 在非 ctrl 时 `input = sequence` ⇒ 换行只能认 `input === '\n'`，`key.ctrl && input === 'j'` 是**永不触发**的死分支；Ctrl+- 更彻底：`name: undefined`、`ctrl: false`，只能认 `'\x1f'` 序列。Shift+Enter 在多数终端不可检测（CSI-u 形态下 ink 拿到 `name: undefined`），故换行键位定为 **Alt+Enter / Ctrl+J**，Shift+Enter 一并接受但不作承诺。
+   **`useCursor` 未采用**：ink 7 有原生光标定位（IME 友好），但反色块光标与主参考 `wave-agent` `InputBox.tsx:275-282` 一致且无需管光标坐标与终端的错位，先按反色块落地；IME 有实际体感问题再换（记在刀21 之后评估）。
+9. ✅ **`/` 斜杠命令 + 输入即过滤补全**（**首片**：注册表 + 补全 + 4 条真能执行的命令）—— 同类里**全部**都有：`claudecode` `commands.ts`（40+ 条）、`dsh-TUI` `commands.ts:55-125`、`wave-agent` `constants/commands.ts:3-131`、`opencode` `keymap.tsx:260-290`、`kimi-code` `registry.ts:147-459`（带 availability 门控）、`codex` `slash_command.rs:12-85`。
+   **落地**：`tui/commands.ts` 纯注册表（`SLASH_COMMANDS` / `filterCommands` / `parseCommand` / `isKnownCommand` / `KEY_BINDINGS` / `helpLines`）+ `app.ts` 补全列表（画在输入区上方、`↑↓` 选择、`Tab` 采纳、`Esc` 关列表但**不清输入**、前缀命中优先于「含」命中）+ Enter 分派。
+   **已接线的命令**：`/help`（命令表 + 键位，与刀11 面板共用 `KEY_BINDINGS`）、`/status`（模型/计划档/token/会话/日志落点/工作区）、`/clear`（**只清屏上条目**，会话日志不动——真相在事件日志里，不在屏上）、`/exit`（与空闲 Ctrl+C 共用同一份 `exitApp` 收尾）。
+   **两条约定**（写死为不变量）：
+   ① **命令表里不放僵尸条目**——只登记「真能执行」的，列出来却回一句「未实现」比不列更糟；表与分派不同步时**出声**（`/xxx 还没接线`），不静默。
+   ② **`/` 开头即命令，未知则报错而不交给模型**（`claudecode` 同约定）：否则打错一条命令会静默变成一次真实的 LLM 回合（既花钱又答非所问）。代价是从此「以 `/` 开头的提示词」发不出去（同类 TUI 共同的取舍）。
+   **待做（归刀17）**：会话类命令 `/new` `/resume` `/compact` `/rename` `/export` `/model` `/cost` `/context` `/rewind` —— 它们要动会话生命週期，与刀17 一起接。
+10. ✅ **`@` 文件补全** —— `wave-agent` `inputUtils.ts:62-82`、`dsh-TUI` `FileSuggestions.tsx:14-30`、`claudecode` `useTypeahead.tsx:37`、`opencode` `autocomplete.tsx:61`、`codex` `mentions_v2/`、`kimi-code` `file-mention-provider.ts`。
+    **落地**：`tui/files.ts` 纯函数（`mentionAt` 定位光标处的提及片段、`rankPaths` 三档排序、`applyMention` 整段替换）+ `tui/file-index.ts`（索引）+ `app.ts` 复用刀9 的补全列表（候选源按「在敲命令 / 在敲提及」切换，交互不分叉）。
+    **索引**：`git ls-files -z --cached --others --exclude-standard` **优先**（ignore 规则的权威在 git 手里——`node_modules`/`dist`/`.daluo` 都得排除，自己 walk 要么漏、要么重造 gitignore 解析器）；非 git 仓库回落有界遍历（同一条排除清单）。**懒加载**（第一次敲 `@` 才取，TUI 启动不为大仓库多等一拍）+ 按 cwd 缓存 + 上限 20000 条（超了如实标 `truncated`）。
+    **三条判据**：① 分隔符（空白/引号/括号/逗号）断段——`@foo bar` 的光标在 `bar` 后**不**弹（那是上一句的提及）；② `@` 前是词字符则不是提及（`a@b` 不当邮箱误触发）；③ 排序 **文件名前缀 > 路径前缀 > 路径里含**，同档短路径优先（刚敲 `@` 时浅层文件更可能是想要的）。
+    **取不到索引时不打断**：当空候选（提及是「省打字」不是「唯一入口」，用户仍可手打路径）。
+11. ⬜ **帮助 / 键位面板（`?` 与 `/help`）** —— `wave-agent` `HelpView.tsx:16-65`、`dsh-TUI` `HelpMenu.tsx:40-95`、`claudecode` `PromptInputHelpMenu.tsx:30-120`、`opencode` `ui/dialog-help.tsx`、`kimi-code` `help-panel.ts:33-44`（声明式键位表直接渲染）、`pi` `/hotkeys`。本仓现状：`/help` 已能把键位表打到消息区（刀9，共用 `KEY_BINDINGS`），**缺**的是 `?` 快捷键与可滚动面板。
+12. ⬜ **历史搜索（Ctrl+R）** —— `wave-agent` `HistorySearch.tsx:29-54`、`claudecode` `useHistorySearch.ts:18-56`、`dsh-TUI` `HistorySearchDialog.tsx`、`opencode` `prompt/history.tsx`、`codex` `history_search.rs`、`pi`/`kimi` 同族。本仓现状：只有 ↑↓ 线性翻（刀5）。
+13. ⬜ **工具卡片：折叠阈值 + Ctrl+O 展开 + diff 渲染** —— `wave-agent` `ToolDisplay.tsx:77-156`（折叠显结果末 5 行 + 左边框）、`Claude` `CtrlOToExpand.tsx:29`、`opencode` `util/collapse-tool-output.ts`、`codex` `exec_cell/render.rs:33`（`TOOL_CALL_MAX_LINES=5`）、`dsh-TUI` `SubagentCard.tsx`。本仓现状：刀3 只一行 `● name summary`，**无结果正文、无折叠**。上游 `onToolResult` 已带 `summary`（`runner.ts:288`），可先落摘要级折叠。
+14. ⬜ **状态栏增强：上下文占用 + 耗时 + git 分支 + 成本** —— `dsh-TUI` `screens/StatusLine.tsx`（分段占用条 + TPS sparkline）、`claudecode` `TokenWarning.tsx:166`、`opencode` `prompt/index.tsx:265-278`、`codex` `status_line_setup.rs:56-158`（20+ 可配项）、`pi` `footer.ts:159-212`、`kimi-code` `usage-panel.ts:308`。本仓现状：`model · plan · token · 忙闲`（刀4）。
+15. ⬜ **thinking / reasoning 块** —— `wave-agent` `ReasoningDisplay.tsx:22-42`、`opencode` `ReasoningPart` `:1572`、`codex` `keymap.rs:151`、`kimi-code` `messages/thinking.ts`、`pi` `ctrl+t`。本仓现状：**core 已经在流式载荷里给了 `kind:'reasoning'`**（`runner.ts:89`），但 `tui.ts` 只放行 `text` ⇒ 白丢。这是「能力在、壳没接」。
+16. ⬜ **面板框架 + 选择器**（模型 / 会话 / 主题 / 状态） —— `wave-agent` `ModelSelector.tsx` / `SessionSelector.tsx`、`dsh-TUI` 15+ `*Picker.tsx`、`opencode` `component/dialog-*`、`codex` `bottom_pane/list_selection_view.rs`、`kimi-code` `dialogs/`。本仓现状：**零模态层**。
+17. ⬜ **会话管理命令落地**（`/new` `/resume` `/rename` `/export` `/rewind` `/fork` `/compact`） —— `claudecode`、`dsh-TUI`（`/tree` `/fork` `/rewind`）、`opencode`（`/undo` `/redo` `/fork` `/share`）、`pi`（`/tree` `/fork` `/clone` `/import` `/share`）、`codex`（`/fork` `/archive` `/recap`）。本仓现状：只有启动参数 `--resume`。
+18. ⬜ **主题（dark / light / auto，跟随终端）** —— `claudecode` `theme.ts:92-103`、`opencode` 33 套、`pi` `system-theme.ts:465`（WCAG 对比度自动生成）、`kimi-code` `theme/detect.ts`、`codex` `theme_picker.rs`、`dsh-TUI` `themeCatalog.ts`。本仓现状：颜色硬编码。
+19. ⬜ **完成通知 + 终端标题 + OSC 9;4 进度** —— `claudecode` `services/notifier.ts:24-93`、`dsh-TUI` `terminal-notification.ts`、`kimi-code` `notifyTerminalOnce`、`codex` `notifications/mod.rs:14-53`、`pi` `terminal.ts:573`、`opencode` `attention.ts`。本仓现状：**零**（长任务跑完没有任何外提示）。
+20. ⬜ **`!` shell 模式**（整行走 shell，不进模型） —— `wave-agent` `useChat.tsx:1014-1024`、`claudecode` `inputModes.ts:16-20`、`opencode` `prompt/index.tsx:828-834`、`kimi-code` `custom-editor.ts:152-155`、`pi` `handleBashCommand`。本仓现状：**零**。
+21. ⬜ **草稿能力：外部编辑器（Ctrl+G）+ stash + undo** —— `claudecode`（`/vim` + stash + 50 步撤销）、`dsh-TUI` `PromptEditor.tsx` + `externalEditor.ts:4-63`、`opencode` `stash.tsx`、`pi` `undo-stack.ts` / `kill-ring.ts`、`kimi-code` `Ctrl-G`/`Ctrl--`、`codex` `external_editor.rs`。本仓现状：**零**。
+22. ⬜ **vim 模式** —— `claudecode` `vim/types.ts:1-60`（完整状态机）、`codex` `keymap.rs:186-262`（normal/operator/text-object 三态）、`dsh-TUI` `/vim`、`pi`/`kimi-code`。本仓现状：**零**。**放在最后**：依赖刀8 的编辑器状态机，且不是「人人都有」（`wave-agent` / `opencode` 都没有）。
+
+## 键位（刀1 + 刀8 + 刀9）
+
+> **归属原则**（刀8/刀9 的取舍）：`Ctrl+A/E/U/K/W`、`←→`、`Backspace/Delete`、`Ctrl+Z/Y` 归**输入区**（同类一致的语义）；消息区滚动只留 `PgUp/PgDn`。`Ctrl+U/Ctrl+D` 是唯一的**双义键**：输入非空 → 编辑（删到行首 / 前向删除），输入为空 → 回落到半页滚动。补全列表打开时 `↑↓`/`Tab`/`Esc` 先归列表。三处都出于同一条不变量——借 `kimi-code` `custom-editor.ts:477-494` 的「**只在真有可操作对象时才吞键**」。
+
+| 键 | 动作 |
+|---|---|
+| Enter | 提交（`expandPastes` 展开折叠的粘贴块后发出）；以 `/` 开头则走命令分派，**不进模型** |
+| Alt+Enter / Ctrl+J | 输入区换行（多行草稿） |
+| Tab | 补全列表打开时采纳当前高亮项（刀9） |
+| Esc | 补全列表打开时关列表（**不清输入**）；否则清空当前输入（刀5） |
+| ↑ / ↓ | 补全列表打开时选择候选项（刀9）；否则编辑区内走光标，已在首/末行 ⇒ 翻输入历史（刀5） |
+| ← / → | 光标移动（跨行穿越：行首回上一行尾、行尾去下一行首） |
+| Backspace / Delete | 删字符（行首/行尾则并行；遇到折叠占位符**整块删**） |
+| Ctrl+A / Ctrl+E | 行首 / 行尾 |
+| Ctrl+K / Ctrl+W | 删到行尾 / 删前一个词 |
+| Ctrl+Z / Ctrl+- / Ctrl+Y | 撤销 / 撤销 / 重做 |
+| Ctrl+U / Ctrl+D | 输入非空：删到行首 / 前向删除；输入为空：消息区半页上/下 |
+| PgUp / PgDn | 消息区整页上/下（按视口高度） |
+| Ctrl+C | 回合中 → 中断当前回合；空闲 / 连按两次 → 收尾退出（刀8 修正，见刀5 备注） |
+
+滚到底（`follow` 恢复 `true`）即恢复吸底。

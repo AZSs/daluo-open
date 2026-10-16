@@ -16,8 +16,9 @@ import { setupSession, createConfirmChannel, charsPerTokenOf } from '../cli-shar
 import { parseCliArgs, resolveResumeTarget } from '../args.ts'
 import { InterruptController } from '../interrupt.ts'
 import { resolveResumeAcrossWorktrees } from '../resume.ts'
-import { emptyTui, pushTool, renderLines } from './screen.ts'
-import { createTuiApp } from './app.ts'
+import { emptyTui, pushToolCall, renderLines, resolveTool } from './screen.ts'
+import { createTuiApp, type RunResult, type ToolCallEvent, type ToolResultEvent } from './app.ts'
+import { fileIndex } from './file-index.ts'
 
 interface Session {
   /** 目标模式（spec/a2-plan-goal.md 演进）：缺省关。 */
@@ -131,8 +132,8 @@ export async function tuiOnce(prompt: string, cwd: string): Promise<{ reply: str
       // 工具进度（G2）：headless 这条路此前**不画工具行**（只有交互面板传了 onToolCall）——
       // 一次性运行的输出就是「它在干什么」的全部证据，少了这两条只剩「等一会儿 → 突然有回复」。
       // 推进**同一份模型**（`pushTool`），不往 stdout 侧写：输出仍然只从 `renderLines` 一处来。
-      onToolCall: (e) => { model = pushTool(model, `⚙ ${e.toolName}${e.summary ? ` ${e.summary}` : ''}`) },
-      onToolResult: (e) => { if (!e.ok) model = pushTool(model, `⚠ ${e.toolName} 失败`) },
+      onToolCall: (e) => { model = pushToolCall(model, e) },
+      onToolResult: (e) => { model = resolveTool(model, e.toolCallId, e.ok) },
     })
     model.entries.push({ role: 'user', text: prompt }, { role: 'assistant', text: result.reply })
     return { reply: result.reply, output: renderLines(model).join('\n') }
@@ -165,24 +166,51 @@ export async function tuiChat(argv: string[]): Promise<void> {
   const header = `daluo TUI · model ${s.llm.model} · ${s.sessionId} · cwd ${cwd}`
   // 中断（G1）：Ctrl-C 中断进行中的回合（回空闲态）；空闲时 Ctrl-C 退出。dispose 由控制器统一走。
   let disposeFn: (() => Promise<void>) | undefined
-  const interrupt = new InterruptController({
-    exit: () => void (disposeFn?.() ?? Promise.resolve()).then(() => process.exit(0)),
-  })
-  const run = async (prompt: string, onDelta: (t: string) => void, onTool: (line: string) => void): Promise<string> => {
+  /** 收尾退出（空闲 Ctrl+C 与 `/exit` 同路——两处**共用一份**收尾逻辑，不抄第二份）。 */
+  const exitApp = (): void => void (disposeFn?.() ?? Promise.resolve()).then(() => process.exit(0))
+  const interrupt = new InterruptController({ exit: exitApp })
+  const run = async (
+    prompt: string,
+    onDelta: (t: string) => void,
+    onToolCall: (e: ToolCallEvent) => void,
+    onToolResult: (e: ToolResultEvent) => void,
+  ): Promise<RunResult> => {
     const signal = interrupt.beginTurn()
     try {
       const r = await s.runner.run({
         prompt, sessionId: s.sessionId, logFile: s.logFile, ...runOpts(s), onModelDelta: (d) => { if (d.kind === 'text') onDelta(d.text) }, signal,
-        // 工具进度（G2）：接上 pushTool——此前该 API 零调用，TUI 工具行永远空
-        onToolCall: (e) => onTool(`${e.toolName}${e.summary ? ` ${e.summary}` : ''}`),
-        onToolResult: (e) => { if (!e.ok) onTool(`${e.toolName} 失败`) },
+        // 工具进度（G2/刀3）：结构透传，由 screen 的 pushToolCall/resolveTool 落行并配对状态
+        onToolCall,
+        onToolResult,
       })
-      return r.reply
+      return { reply: r.reply, usage: r.usage }
     } finally {
       interrupt.endTurn()
     }
   }
-  const { unmount } = render(createTuiApp({ header, run }))
+  // 真·全屏（spec/tui.md 刀7）：ink 的 alternate screen——与 vim/htop 同机制，
+  // 退出时原屏内容与光标原样恢复（不再把面板留在 scrollback 里）。
+  // 代价：alt screen 下终端自身 scrollback 不可用——正合我们的设计，翻历史走刀1 的自管滚动模型。
+  // 非 TTY（CI/管道）下 ink 自动忽略该选项，headless 冒烟不受影响。
+  //
+  // `exitOnCtrlC: false`（刀8）：ink 默认会**在自己内部吞掉** Ctrl+C 并直接 unmount，
+  // 于是上面那台 InterruptController 永远收不到它 ⇒「回合中中断、空闲退出」是句空话
+  // （而且 unmount 绕过了 dispose：装配的 LSP/MCP 子进程与 decision fiber 都不收尾）。
+  // 关掉它，Ctrl+C 就作为普通按键进 useInput → app 转交 `interrupt.handleSigint()`。
+  const { unmount } = render(
+    createTuiApp({
+      header,
+      meta: { model: s.llm.model, plan: s.planMode },
+      // `/status` 的诚实答案（刀9）：会话 id / 事件日志落点 / 工作区——壳不自己推算，装配方给。
+      info: { sessionId: s.sessionId, logFile: s.logFile, cwd },
+      onInterrupt: () => interrupt.handleSigint(),
+      onExit: exitApp,
+      // 工作区文件索引（刀10 `@` 提及）：懒加载 + 进程内缓存（`file-index.ts`）。
+      loadFiles: () => fileIndex(cwd),
+      run,
+    }),
+    { alternateScreen: true, exitOnCtrlC: false },
+  )
   const dispose = async (): Promise<void> => {
     try { unmount() } catch { /* ignore */ }
     await s.assemblyClose()

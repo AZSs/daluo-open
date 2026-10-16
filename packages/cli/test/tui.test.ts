@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  applyStreamDelta, emptyTui, finishAssistant, pushTool, renderLines, submitUser,
+  applyStreamDelta, bodyLines, emptyTui, finishAssistant, historyNext, historyPrev, pushToolCall,
+  renderLines, resolveTool, scrollByLines, scrollToBottom, submitUser,
+  visibleBodyLines, type TuiModel,
 } from '../src/tui/screen.ts'
 import { KeyParser } from '../src/tui/keys.ts'
+import { renderMarkdownToAnsi, splitStableBlocks } from '../src/tui/markdown.ts'
 
 describe('TUI 屏幕模型（screen）', () => {
   it('submitUser：记 user、清输入、busy；render 含 header/行', () => {
@@ -35,6 +38,133 @@ describe('TUI 屏幕模型（screen）', () => {
   })
 })
 
+describe('TUI 滚动视口（spec/tui.md 刀1）', () => {
+  const build = (n: number): TuiModel => {
+    let m = emptyTui()
+    for (let i = 0; i < n; i++) m = pushToolCall(m, { toolCallId: `t${i}`, toolName: `行${i}`, summary: '' })
+    return m
+  }
+
+  it('visibleBodyLines：吸底时显示最后 height 行', () => {
+    const m = build(10) // bodyLines = 10 行
+    expect(visibleBodyLines(m, 3)).toEqual(['  ● 行7', '  ● 行8', '  ● 行9'])
+    expect(bodyLines(m).length).toBe(10)
+  })
+
+  it('不足一屏时全显示，不报错', () => {
+    const m = build(2)
+    expect(visibleBodyLines(m, 5)).toEqual(['  ● 行0', '  ● 行1'])
+  })
+
+  it('scrollByLines：向上看历史；clamp 到顶/底', () => {
+    let m = build(10)
+    m = scrollByLines(m, 3, bodyLines(m).length, 3) // 上滚 3 行（从底 maxTop=7 → 4）
+    expect(m.follow).toBe(false)
+    expect(m.scrollTop).toBe(4)
+    expect(visibleBodyLines(m, 3)).toEqual(['  ● 行4', '  ● 行5', '  ● 行6'])
+    m = scrollByLines(m, 100, bodyLines(m).length, 3) // 超顶 → clamp 到 0
+    expect(m.scrollTop).toBe(0)
+    expect(visibleBodyLines(m, 3)).toEqual(['  ● 行0', '  ● 行1', '  ● 行2'])
+    m = scrollByLines(m, -100, bodyLines(m).length, 3) // 超底 → 回吸底
+    expect(m.follow).toBe(true)
+    expect(visibleBodyLines(m, 3)).toEqual(['  ● 行7', '  ● 行8', '  ● 行9'])
+  })
+
+  it('吸底：follow 时新内容自动跟随', () => {
+    let m = build(3)
+    m = scrollToBottom(m)
+    m = pushToolCall(m, { toolCallId: 't3', toolName: '行3', summary: '' })
+    expect(m.follow).toBe(true)
+    expect(visibleBodyLines(m, 2)).toEqual(['  ● 行2', '  ● 行3'])
+  })
+
+  it('上滚锁定：follow=false 时新内容到来不改变窗口（stickyScroll 释放）', () => {
+    let m = build(10)
+    m = scrollByLines(m, 2, bodyLines(m).length, 3)
+    expect(m.follow).toBe(false)
+    const before = visibleBodyLines(m, 3)
+    m = pushToolCall(m, { toolCallId: 'tnew', toolName: '新行', summary: '' })
+    expect(visibleBodyLines(m, 3)).toEqual(before) // 阅读位置不动
+  })
+
+  it('submitUser 回吸底：上滚后发消息，恢复 follow', () => {
+    let m = build(10)
+    m = scrollByLines(m, 5, bodyLines(m).length, 3)
+    expect(m.follow).toBe(false)
+    m = submitUser(m, '新问题')
+    expect(m.follow).toBe(true)
+  })
+})
+
+describe('TUI markdown 渲染（spec/tui.md 刀2）', () => {
+  it('标题/粗体/行内代码：剥掉 markdown 记号留文本', () => {
+    const out = renderMarkdownToAnsi('# 标题\n\n**粗体**与`代码`')
+    expect(out).toContain('标题')
+    expect(out).toContain('粗体')
+    expect(out).toContain('代码')
+    expect(out).not.toContain('**')
+  })
+
+  it('代码块：保留源码与围栏；未注册语言不报错', () => {
+    const out = renderMarkdownToAnsi('```js\nconst a = 1\n```')
+    expect(out).toContain('const a = 1')
+    expect(out).toContain('```')
+  })
+
+  it('assistant 流式与完成后都走 markdown（无 ** 记号）', () => {
+    let m = emptyTui()
+    m = submitUser(m, '问')
+    m = applyStreamDelta(m, '**加粗**\n')
+    const streaming = bodyLines(m).join('\n')
+    expect(streaming).toContain('加粗') // 流式：也渲染 markdown（刀6）
+    expect(streaming).not.toContain('**')
+    m = finishAssistant(m, '**加粗**')
+    const final = bodyLines(m).join('\n')
+    expect(final).toContain('加粗')
+    expect(final).not.toContain('**')
+  })
+})
+
+describe('TUI 流式 markdown 切块（spec/tui.md 刀6）', () => {
+  it('按 marked 顶层块边界切；末尾内容块为未稳定尾部、块内含其尾随空行', () => {
+    // lexer：['a', '\n\n', 'b', '\n\n'] → 内容块 2 个 → 前一个稳定、后一个为尾部
+    expect(splitStableBlocks('a\n\nb\n\n')).toEqual({ blocks: ['a\n\n'], tail: 'b\n\n' })
+    expect(splitStableBlocks('a\n\nb')).toEqual({ blocks: ['a\n\n'], tail: 'b' })
+    expect(splitStableBlocks('第一段\n\n第二段\n\n第三段')).toEqual({ blocks: ['第一段\n\n', '第二段\n\n'], tail: '第三段' })
+    expect(splitStableBlocks('no boundary')).toEqual({ blocks: [], tail: 'no boundary' })
+  })
+
+  it('块内空行/围栏不误切（块边界来自 lexer 而非 \\n\\n 近似）', () => {
+    const text = '```\ncode\n\nmore\n```\n\nafter'
+    const r = splitStableBlocks(text)
+    expect(r.blocks).toEqual(['```\ncode\n\nmore\n```\n\n']) // 代码块内的空行不切
+    expect(r.tail).toBe('after')
+    expect(r.blocks.join('') + r.tail).toBe(text) // 拼回原文
+  })
+})
+
+describe('TUI 输入历史（spec/tui.md 刀5）', () => {
+  it('historyPrev：从底部依次上翻，到顶停住', () => {
+    const h = ['a', 'b', 'c']
+    let r = historyPrev(h, -1)
+    expect(r).toEqual({ idx: 2, text: 'c' })
+    r = historyPrev(h, r.idx)
+    expect(r).toEqual({ idx: 1, text: 'b' })
+    expect(historyPrev(h, 0)).toEqual({ idx: 0, text: 'a' }) // 到顶停住
+  })
+
+  it('historyNext：下翻；越过末条回底部空', () => {
+    const h = ['a', 'b']
+    expect(historyNext(h, 0)).toEqual({ idx: 1, text: 'b' })
+    expect(historyNext(h, 1)).toEqual({ idx: -1, text: '' })
+    expect(historyNext(h, -1)).toEqual({ idx: -1, text: '' }) // 已在底部
+  })
+
+  it('空历史：不进不退', () => {
+    expect(historyPrev([], -1)).toEqual({ idx: -1, text: '' })
+  })
+})
+
 describe('TUI 按键解析（keys）', () => {
   it('字符 / Enter / Backspace / Ctrl+C / 中文多字节', () => {
     const p = new KeyParser()
@@ -57,21 +187,29 @@ describe('TUI 按键解析（keys）', () => {
   })
 })
 
-describe('TUI 工具状态行（spec/agent-complete.md G2）', () => {
-  it('pushTool：追加 tool 行，render 出 ⚙ 前缀', () => {
+describe('TUI 工具行结构化（spec/tui.md 刀3）', () => {
+  it('pushToolCall：追加 running 行；resolveTool 按 id 更新为 ok/fail', () => {
     let m = emptyTui('daluo TUI')
     m = submitUser(m, '跑测试')
-    m = pushTool(m, 'bash pnpm test')
+    m = pushToolCall(m, { toolCallId: 'c1', toolName: 'bash', summary: 'pnpm test' })
+    expect(bodyLines(m).join('\n')).toContain('● bash pnpm test') // running
+    m = resolveTool(m, 'c1', true)
+    expect(bodyLines(m).join('\n')).toContain('✓ bash pnpm test') // ok
+    m = pushToolCall(m, { toolCallId: 'c2', toolName: 'grep', summary: '关键词' })
+    m = resolveTool(m, 'c2', false)
+    expect(bodyLines(m).join('\n')).toContain('✗ grep 关键词') // fail
+  })
 
-    const last = m.entries[m.entries.length - 1]
-    expect(last && last.role === 'tool').toBe(true)
-    expect(renderLines(m).join('\n')).toContain('bash pnpm test')
+  it('resolveTool：未知 id 不误伤（忽略）', () => {
+    let m = pushToolCall(emptyTui(), { toolCallId: 'c1', toolName: 'bash', summary: '' })
+    m = resolveTool(m, 'nope', false)
+    expect(bodyLines(m).join('\n')).toContain('● bash') // 仍 running
   })
 
   it('工具行与 assistant 流式共存（互不干扰）', () => {
     let m = emptyTui()
     m = submitUser(m, '问')
-    m = pushTool(m, 'grep 关键词')
+    m = pushToolCall(m, { toolCallId: 'c1', toolName: 'grep', summary: '关键词' })
     m = applyStreamDelta(m, '正在处理')
     m = finishAssistant(m, '完成')
 

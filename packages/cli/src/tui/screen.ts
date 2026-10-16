@@ -1,12 +1,52 @@
 /**
  * daluo TUI 屏幕模型与纯渲染（B2，自研零依赖）。
- * claudecode/dsh 语义对齐的精简形态：固定 header + 单列消息流 + 流式 assistant 尾 + 底部输入行 + footer。
- * 纯数据 + 纯函数（renderToString 可单测）；渲染层不碰真实 tty。
+ * claudecode/dsh 语义对齐的精简形态：固定 header + 可滚动消息流 + 流式 assistant 尾 + 底部输入行 + footer。
+ * 纯数据 + 纯函数（renderLines / visibleBodyLines 可单测）；渲染层不碰真实 tty。
+ *
+ * 滚动（spec/tui.md 刀1）：消息区（bodyLines）与底部输入/footer 分离——只滚动消息区。
+ * 吸底用 `follow`：true = 跟随最新；用户上滚 → false 并锚定 `scrollTop`（绝对位置），
+ * 新内容不推动视口（claudecode `stickyScroll` 语义）；滚回底部自动恢复 follow。
+ *
+ * markdown（spec/tui.md 刀2）：assistant 完成后整块走 markdown→ANSI（tui/markdown.ts）；
+ * 流式中保持纯文本（逐 delta 重渲染太贵，完成时一次性美化）。
  */
+import { renderMarkdownToAnsi, splitStableBlocks } from './markdown.ts'
+
+/** markdown 渲染缓存：已完成的 assistant 文本固定，按文本 LRU memo（容量上限、逐条淘汰；借 dsh-TUI「不整体 clear() 防长会话卡顿」）。 */
+const MD_CACHE_MAX = 200
+const mdCache = new Map<string, string>()
+function renderMd(text: string): string {
+  const hit = mdCache.get(text)
+  if (hit !== undefined) {
+    mdCache.delete(text); mdCache.set(text, hit) // LRU：命中移到末尾
+    return hit
+  }
+  const out = renderMarkdownToAnsi(text)
+  if (mdCache.size >= MD_CACHE_MAX) {
+    const oldest = mdCache.keys().next().value
+    if (oldest !== undefined) mdCache.delete(oldest)
+  }
+  mdCache.set(text, out)
+  return out
+}
+
+/** 把渲染后的 markdown ANSI 拆成带 2 空格缩进的消息区行（空行保留）。 */
+function pushMdLines(out: string[], ansi: string): void {
+  for (const l of ansi.split('\n')) out.push(l ? '  ' + l : l)
+}
+
+/** 工具执行状态（spec/tui.md 刀3）：running 进行中，ok/fail 终态。 */
+export type ToolStatus = 'running' | 'ok' | 'fail'
+
 export interface TuiEntry {
   role: 'user' | 'assistant' | 'tool' | 'system'
   text: string
   running?: boolean
+  /** tool 行结构化字段（刀3）：`toolId` 用于 call/result 配对就地更新状态。 */
+  toolId?: string
+  toolName?: string
+  toolSummary?: string
+  toolStatus?: ToolStatus
 }
 
 export interface TuiModel {
@@ -19,16 +59,20 @@ export interface TuiModel {
   input: string
   /** 忙碌（运行中，输入锁定）。 */
   busy: boolean
+  /** 吸底（默认 true）：新内容自动跟随。用户上滚即 false——锁定当前阅读位置。 */
+  follow: boolean
+  /** 距顶滚动行数（仅 follow=false 时生效）：绝对锚定，故新内容不推动视口。 */
+  scrollTop: number
   message?: string
 }
 
 export function emptyTui(header = ''): TuiModel {
-  return { header, footer: '', entries: [], streamTail: '', input: '', busy: false }
+  return { header, footer: '', entries: [], streamTail: '', input: '', busy: false, follow: true, scrollTop: 0 }
 }
 
-/** 用户提交：记录 user 条目、清输入、进入 busy。 */
+/** 用户提交：记录 user 条目、清输入、进入 busy，并回吸底。 */
 export function submitUser(model: TuiModel, text: string): TuiModel {
-  const next: TuiModel = { ...model, input: '', busy: true }
+  const next: TuiModel = { ...model, input: '', busy: true, follow: true, scrollTop: 0 }
   next.entries.push({ role: 'user', text })
   return next
 }
@@ -65,36 +109,119 @@ export function finishAssistant(model: TuiModel, reply: string): TuiModel {
   return next
 }
 
-/** tool 状态行（v1：整条结果落地后一行小结）。 */
-export function pushTool(model: TuiModel, line: string): TuiModel {
+/** 系统条目（刀9：命令输出/提示）。独立 role ⇒ 不走 markdown，也不会被当成 assistant 草稿。 */
+export function pushSystem(model: TuiModel, text: string): TuiModel {
   const next: TuiModel = { ...model }
-  next.entries.push({ role: 'tool', text: line })
+  next.entries.push({ role: 'system', text })
   return next
 }
 
-/** 文本 → 行（简单 wrap：整行不折行，交由外层截断；这里按 \n 切）。 */
-function textLines(text: string): string[] {
-  return text.split('\n')
+/** 清空消息区（刀9 `/clear`）：**只清屏上条目**，会话日志（事件流）不动——真相在日志里，不在屏上。 */
+export function clearMessages(model: TuiModel): TuiModel {
+  return { ...model, entries: [], streamTail: '', follow: true, scrollTop: 0 }
 }
 
-/** 渲染成字符串（含头部清屏/归位 ANSI 由 draw 层负责；此处纯行内容）。 */
-export function renderLines(model: TuiModel, maxLines = 1000): string[] {
+/** 工具调用开始（spec/tui.md 刀3）：追加一条 running 工具行，按 `toolId` 待结果配对。 */
+export function pushToolCall(
+  model: TuiModel,
+  e: { toolCallId: string; toolName: string; summary: string },
+): TuiModel {
+  const next: TuiModel = { ...model }
+  next.entries.push({
+    role: 'tool', text: '', toolId: e.toolCallId, toolName: e.toolName, toolSummary: e.summary, toolStatus: 'running',
+  })
+  return next
+}
+
+/** 工具结果：按 `toolId` 就地把最近的同名 running 行改为 ok/fail（找不到则忽略）。 */
+export function resolveTool(model: TuiModel, toolCallId: string, ok: boolean): TuiModel {
+  const next: TuiModel = { ...model }
+  for (let i = next.entries.length - 1; i >= 0; i--) {
+    const e = next.entries[i]
+    if (e && e.role === 'tool' && e.toolId === toolCallId && e.toolStatus === 'running') {
+      e.toolStatus = ok ? 'ok' : 'fail'
+      break
+    }
+  }
+  return next
+}
+
+/** 消息区行（header 与底部输入/footer 之外）——滚动的对象。
+ *  assistant 完成 → markdown→ANSI 整块（缩进 2 空格成块）；流式中 → 纯文本（见刀2 注释）。 */
+export function bodyLines(model: TuiModel): string[] {
   const lines: string[] = []
-  if (model.header) lines.push(model.header, '')
   for (const e of model.entries) {
     if (e.role === 'tool') {
-      for (const l of textLines(e.text)) lines.push(`  ⚙ ${l}`)
+      const dot = e.toolStatus === 'fail' ? '✗' : e.toolStatus === 'ok' ? '✓' : '●'
+      lines.push(`  ${dot} ${e.toolName ?? ''}${e.toolSummary ? ` ${e.toolSummary}` : ''}`)
       continue
     }
-    const marker = e.role === 'user' ? '你> ' : e.role === 'system' ? '[系统] ' : 'assistant> '
-    for (const l of textLines(e.text)) lines.push(marker + l)
-    if (e.role === 'assistant' && e.running) lines.push('  …（生成中）')
+    if (e.role === 'assistant') {
+      if (e.running) {
+        // 流式增量渲染（借 dsh-TUI）：已闭合块走缓存，只对未稳定尾部每帧渲染。
+        const { blocks, tail } = splitStableBlocks(e.text)
+        for (const b of blocks) { pushMdLines(lines, renderMd(b)); lines.push('') }
+        if (tail.trim()) pushMdLines(lines, renderMarkdownToAnsi(tail))
+        lines.push('  …（生成中）')
+      } else {
+        pushMdLines(lines, renderMd(e.text))
+      }
+      continue
+    }
+    // 多行系统块（`/help` 那种）只在首行挂标记，续行缩进——否则每行都顶一个 `[系统] `，读不成块。
+    const marker = e.role === 'user' ? '你> ' : '[系统] '
+    e.text.split('\n').forEach((l, i) => lines.push(i === 0 ? marker + l : '  ' + l))
   }
-  if (model.streamTail) lines.push('assistant> ' + model.streamTail + (model.busy ? ' ▊' : ''))
+  if (model.streamTail) lines.push(model.streamTail + (model.busy ? ' ▊' : ''))
   if (model.busy) lines.push('  ⏳ 运行中…')
+  return lines
+}
+
+/** 视口窗口：吸底时取最后 height 行；否则从 scrollTop 起的 height 行（绝对锚定）。 */
+export function visibleBodyLines(model: TuiModel, height: number): string[] {
+  const all = bodyLines(model)
+  if (height <= 0 || all.length <= height) return all
+  if (model.follow) return all.slice(all.length - height)
+  const maxTop = all.length - height
+  const top = Math.min(Math.max(0, model.scrollTop), maxTop)
+  return all.slice(top, top + height)
+}
+
+/** 用户滚动：delta>0 向上看更早（朝顶），<0 向下。滚到底部即恢复吸底。clamp 到 [0, total-height]。 */
+export function scrollByLines(model: TuiModel, delta: number, total: number, height: number): TuiModel {
+  const maxTop = Math.max(0, total - height)
+  const cur = model.follow ? maxTop : Math.min(Math.max(0, model.scrollTop), maxTop)
+  const scrollTop = Math.min(Math.max(0, cur - delta), maxTop)
+  return { ...model, scrollTop, follow: scrollTop >= maxTop }
+}
+
+/** 直接吸底（发消息、跳到底）。 */
+export function scrollToBottom(model: TuiModel): TuiModel {
+  return model.follow && model.scrollTop === 0 ? model : { ...model, follow: true, scrollTop: 0 }
+}
+
+/** 输入历史（spec/tui.md 刀5）：↑ → 上一条（`idx<0` 表示在底部“当前输入”）。返回新 idx 与文本。 */
+export function historyPrev(history: string[], idx: number): { idx: number; text: string } {
+  if (history.length === 0) return { idx, text: '' }
+  const i = idx < 0 ? history.length - 1 : Math.max(0, idx - 1)
+  return { idx: i, text: history[i] ?? '' }
+}
+
+/** 输入历史：↓ → 下一条；越过末条回到底部“当前输入”（空）。 */
+export function historyNext(history: string[], idx: number): { idx: number; text: string } {
+  if (idx < 0) return { idx: -1, text: '' }
+  const i = idx + 1
+  return i >= history.length ? { idx: -1, text: '' } : { idx: i, text: history[i] ?? '' }
+}
+
+/** 渲染成字符串（含头部清屏/归位 ANSI 由 draw 层负责；此处纯行内容）。headless 用全量。 */
+export function renderLines(model: TuiModel): string[] {
+  const lines: string[] = []
+  if (model.header) lines.push(model.header, '')
+  lines.push(...bodyLines(model))
   lines.push('', `${model.busy ? '' : '> '}${model.input}`)
   if (model.footer) lines.push(model.footer)
-  return lines.slice(0, maxLines)
+  return lines
 }
 
 /** 渲染为可直接 draw 的整屏字符串（home + 行 + 清剩余）。 */
