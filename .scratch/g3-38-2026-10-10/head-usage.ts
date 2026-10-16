@@ -1,0 +1,123 @@
+/**
+ * daluo usage（spec/session-event.md 演进节）：会话 token 用量表——**消费 `message/assistant.usage`**。
+ *
+ * 为什么要有这个命令：usage 落盘后若没有读侧，就是**死字段**（本仓已有 `Tool.timeoutMs` 的前车之鉴）。
+ * 它同时是「批阅/成本」的最小可用面：`sumUsage` 是纯函数原语，命令只是薄壳。
+ *
+ * 与 `ls` 同约定：纯逻辑收参数（不碰 cwd/exit），单会话损坏标 corrupt 不中断整表。
+ */
+import { readdir } from 'node:fs/promises'
+import { join } from 'node:path'
+
+import { replayFile } from '@daluo/core/internal'
+import { cacheDiagnosticsForEvents, estimateTokens, formatCacheBreaks, formatCacheDiagnostics, formatTokenMeasurement, measureSessionTokens, styleDriftForEvents, sumUsage, type CacheDiagnostics, type TokenMeasurement, type UsageTotals } from '@daluo/core/internal'
+
+export interface UsageReport extends UsageTotals {
+  /** logFile basename。 */
+  file: string
+  sessionId?: string
+  /** 会话日志损坏（replay throw）——仍列出但标注（不炸整表）。 */
+  corrupt?: boolean
+  /** 缓存诊断（G8-04）：稳态命中率、缺账、短前缀与异常排查清单。 */
+  cacheDiagnostics: CacheDiagnostics
+  /**
+   * **风格漂移**（G4-40）：零 LLM 算出来的「回复形态」漂移（代码占比/列表/句长…）。
+   * 前半段回复当基线、后半段当现状；样本不足或没漂到阈值 ⇒ `undefined` / 无 note。
+   */
+  styleDrift?: { drift: number; note?: string; baselineReplies: number; currentReplies: number }
+  /**
+   * **当前压力快照**（`spec/token-meter.md`，`G7-20` 合并片）：单一快照（实测锚定 / 自行估算 + 有符号增量）。
+   * 与 `sumUsage`（**累计**）是两个口径——这里答的是「窗口现在占了多少」，不是「一共烧了多少」。
+   * 会话损坏 ⇒ 不给（那份账本身不可信）。
+   */
+  tokens?: TokenMeasurement
+}
+
+/** 单文件用量（损坏 → corrupt 标注，全 0）。 */
+export async function usageForLog(logFile: string, file = logFile.split('/').pop() ?? logFile): Promise<UsageReport> {
+  try {
+    const { events, state } = await replayFile(logFile)
+    // 只读：报末行残行但**不修文件**——此前用 EventLog.restore ⇒ 列个目录就改会话（spec/session-replay.md 决策 3）。
+    return { file, sessionId: state.sessionId, ...sumUsage(events), cacheDiagnostics: cacheDiagnosticsForEvents(events), styleDrift: styleDriftForEvents(events), tokens: measureSessionTokens(events, estimateTokens) }
+  } catch {
+    return {
+      file,
+      corrupt: true,
+      requests: 0,
+      withUsage: 0,
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      cacheDiagnostics: cacheDiagnosticsForEvents([]),
+      styleDrift: undefined,
+    }
+  }
+}
+
+/** 目录下全部会话的用量（按 totalTokens desc；缺 usage 的排后面）。 */
+export async function usageForDir(sessionsDir: string): Promise<UsageReport[]> {
+  let files: string[]
+  try {
+    files = (await readdir(sessionsDir)).filter((f) => f.endsWith('.jsonl'))
+  } catch {
+    return [] // 目录不存在 → 无会话
+  }
+  const reports = await Promise.all(files.map((name) => usageForLog(join(sessionsDir, name), name)))
+  return reports.sort((a, b) => b.totalTokens - a.totalTokens)
+}
+
+/** 渲染用量表（纯函数：CLI 测试不依赖被 runner 接管的 stdout）。 */
+export function renderUsage(reports: readonly UsageReport[]): string {
+  if (reports.length === 0) {
+    return '无历史会话（.daluo/sessions 空）。\n'
+  }
+  const out: string[] = []
+  let sum: UsageTotals = { requests: 0, withUsage: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0 }
+  let anyCache = false
+  for (const r of reports) {
+    const note = r.corrupt ? '  [corrupt]' : r.withUsage < r.requests ? `  (${r.requests - r.withUsage} 轮无 usage 记录)` : ''
+    // 缓存命中率（有账才显示）：prompt cache 是否生效的唯一观测面——agent 长会话里它直接决定成本
+    const cache = r.cachedTokens !== undefined && r.promptTokens > 0
+      ? `  cache ${r.cachedTokens} (${Math.round((r.cachedTokens / r.promptTokens) * 100)}%)`
+      : ''
+    const reasoning = r.reasoningTokens !== undefined ? `  reasoning ${r.reasoningTokens}` : ''
+    out.push(
+      `${r.file}  ${r.withUsage}/${r.requests} 轮有账  prompt ${r.promptTokens}${cache}  completion ${r.completionTokens}${reasoning}  合计 ${r.totalTokens}${note}\n`,
+    )
+    out.push(`  ${formatCacheDiagnostics(r.cacheDiagnostics)}\n`)
+    // **当前压力**（spec/token-meter.md）：与上面的累计账是两个口径——这里回答「窗口现在占了多少」
+    if (r.tokens !== undefined) out.push(`  ${formatTokenMeasurement(r.tokens)}\n`)
+    // 断裂归因（G1-04）：只在**真断过**时多一行——「这次为什么没命中」的答案在这里
+    const 断裂 = formatCacheBreaks(r.cacheDiagnostics.breaks, r.cacheDiagnostics.breaksTotal)
+    if (断裂 !== undefined) out.push(`  ${断裂}\n`)
+    // **风格漂移**（G4-40）：零 LLM 算出来的形态漂移（代码占比/列表/句长…），超阈值才多一行。
+    // 放在**读侧**而不是主循环：给模型塞「你的文风漂了」的噪声收益不明，而这个数给人看才可行动。
+    if (r.styleDrift?.note !== undefined) out.push(`  ${r.styleDrift.note}\n`)
+    sum = {
+      requests: sum.requests + r.requests,
+      withUsage: sum.withUsage + r.withUsage,
+      promptTokens: sum.promptTokens + r.promptTokens,
+      completionTokens: sum.completionTokens + r.completionTokens,
+      totalTokens: sum.totalTokens + r.totalTokens,
+      ...(sum.cachedTokens !== undefined || r.cachedTokens !== undefined
+        ? { cachedTokens: (sum.cachedTokens ?? 0) + (r.cachedTokens ?? 0) }
+        : {}),
+      ...(sum.reasoningTokens !== undefined || r.reasoningTokens !== undefined
+        ? { reasoningTokens: (sum.reasoningTokens ?? 0) + (r.reasoningTokens ?? 0) }
+        : {}),
+    }
+    if (r.cachedTokens !== undefined) anyCache = true
+  }
+  const cacheSum = anyCache && sum.promptTokens > 0
+    ? `  cache ${sum.cachedTokens ?? 0} (${Math.round(((sum.cachedTokens ?? 0) / sum.promptTokens) * 100)}%)`
+    : ''
+  out.push(
+    `\n合计：${sum.withUsage}/${sum.requests} 轮有账  prompt ${sum.promptTokens}${cacheSum}  completion ${sum.completionTokens}  合计 ${sum.totalTokens} tokens\n`,
+  )
+  return out.join('')
+}
+
+/** 打印用量表（薄壳；纯逻辑在 renderUsage）。 */
+export async function printUsage(promise: Promise<UsageReport[]>): Promise<void> {
+  process.stdout.write(renderUsage(await promise))
+}

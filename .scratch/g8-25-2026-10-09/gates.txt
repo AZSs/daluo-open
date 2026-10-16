@@ -1,0 +1,34 @@
+
+> @daluo/daluo@0.1.0 typecheck
+> tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/tsbuildinfo
+
+
+> @daluo/daluo@0.1.0 check:erasable
+> node scripts/check-erasable.ts
+
+(node:39218) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✓ 已扫 267 个 .ts，全部可被 Node strip 模式解析（原生直跑前提满足）
+
+> @daluo/daluo@0.1.0 check:completeness
+> node scripts/check-completeness.ts
+
+✓ 完整度门通过：已扫 246 个源文件，注释无未完成标记（TODO.md 引用与技术性 stub 不误报）
+
+> @daluo/daluo@0.1.0 check:templates
+> node scripts/check-embedded-templates.ts
+
+✓ 已扫 1 段嵌入模板（uiHtml 的返回值），都是正常闭合
+
+> @daluo/daluo@0.1.0 check:site
+> node scripts/check-docs-site.ts
+
+闸自测通过：干净样例不报；重叠 / 未闭合 / 虚构引用 / 越界行号 / 摘录与出处不符 / code 内漏转义（含带属性）/ 摘录块配不上 / 引用不在基准 必报 / 裸 basename 重名不误报
+扫描 docs：6 个页面，样式表字号 19 条
+站点自检通过（6 个页面，含 5 个章节页）。
+
+> @daluo/daluo@0.1.0 check:budget
+> node scripts/check-source-budget.ts
+
+✓ 源码预算棘轮通过：已扫 253 个源文件，6 个点名巨石（红线 800 行）
+GATES_EXIT=0

@@ -46,14 +46,16 @@ describe('版式常量（layout）', () => {
   })
 
   it('★ 表头恒为**一行**：超宽硬裁不折行（折一行就少吃一行消息区）', () => {
-    const 长 = headerLine({ title: '', sessionId: 't-1792121971804', model: 'm', cwd: '/a/b/c/d/e/f/g/h' }, 30)
+    const 长 = headerLine({ title: '', model: 'gpt-5-codex-preview', cwd: '/a/b/c/d/e/f/g/h' }, 30)
     expect(长).not.toContain('\n')
     expect(displayWidth(长)).toBeLessThanOrEqual(30)
     expect(长.endsWith('…')).toBe(true)
     // 没超宽就不裁（不塞多余的省略号），且**有名字用名字**（`/rename` 的用处：一屏认出是哪次会话）
-    const 短 = headerLine({ title: '修好了缓存失效', sessionId: 't-1', model: 'm', cwd: '/tmp/x' })
+    const 短 = headerLine({ title: '修好了缓存失效', model: 'm', cwd: '/tmp/x' })
     expect(短).toBe('daluo TUI · 修好了缓存失效 · m · /tmp/x')
     expect(短).not.toContain('…')
+    // 没起名 ⇒ **不摆会话 id**：表头答「这是什么、在哪」，身份读数在 `/status`（id 会挤掉模型与路径）
+    expect(headerLine({ title: '', model: 'm', cwd: '/tmp/x' })).toBe('daluo TUI · m · /tmp/x')
   })
 })
 

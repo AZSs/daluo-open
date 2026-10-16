@@ -1,0 +1,14 @@
+✓ 基线绿（packages/core/test/session/storage/jsonl-io-discipline.test.ts packages/core/test/session/storage/jsonl-logs.test.ts）——开始跑 10 条变异
+
+✓ M1 会话侧把「头 + 事件」拆成两次 write（破坏 singleWritePerAppend）：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（81736ac0）
+✓ M2 会话侧去掉写失败回滚（破坏 rollbackOnFailure）：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（81736ac0）
+✓ M3 会话侧只在成功时 close（破坏 closeOnAnyFailure）：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（81736ac0）
+✓ M4 版本头生成漂移（+1）——破坏内容单一来源：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（81736ac0）
+✓ M5 记忆侧把「头/分隔 + 行」拆成两次 write（破坏 singleWritePerAppend）：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（7fa64cbe）
+✓ M6 记忆侧去掉写失败回滚（破坏 rollbackOnFailure）：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（7fa64cbe）
+✓ M7 记忆侧只在成功时 close（破坏 closeOnAnyFailure）：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（7fa64cbe）
+✓ M8 注册表漏认领 appendEvents（破坏双向穷尽）：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（7fa64cbe）
+✓ M9 纪律点理由忘了「无：」前缀（破坏逐条表态）：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（7fa64cbe）
+✓ M10 删掉 workspace 条目（破坏防塌陷自证的「条目 = 3 / kind 闭集」）：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（7fa64cbe）
+
+全部变异真红（每条都让目标判据**以断言失败**变红）

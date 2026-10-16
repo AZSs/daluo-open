@@ -1,0 +1,266 @@
+
+ RUN  v3.2.7 /Users/zhangzhi/Documents/myproject/daluo
+
+ ❯ packages/core/test/agent/tool-result-offload-degrade.test.ts (2 tests | 2 failed) 55ms
+   × 工具结果落盘失败的降级必须出声 > ★ A 级：产物根不可写 ⇒ 仍退内联（有界、无全量泄漏）且一条 warn 30ms
+     → expected false to be true // Object.is equality
+   × 工具结果落盘失败的降级必须出声 > ★ 批级：产物根 mkdir 失败 ⇒ 整批退化 A-only 且一条 warn 24ms
+     → expected false to be true // Object.is equality
+ ❯ packages/core/test/session/storage/side-channel-degrade.test.ts (4 tests | 2 failed) 95ms
+   ✓ 旁路降级 vs 真相 fail loud（同一故障，两种语义） > ★ 真相写失败仍 fail loud：会话日志写不进去 ⇒ 抛（不许被旁路 seam 吞） 16ms
+   × 旁路降级 vs 真相 fail loud（同一故障，两种语义） > ★ 旁路写失败降级：`recordRepair` 写不进去 ⇒ 不抛 + 一条 warn（含 repair-ledger） 20ms
+     → 旁路记录器绝不抛: expected Error: EISDIR: illegal operation on a dir… { …(4) } to be undefined
+   × 旁路降级 vs 真相 fail loud（同一故障，两种语义） > ★ 修账写失败 ⇒ `EventLog.restore` 仍成功：会话完整恢复，只多一条 warn 48ms
+     → 一份旁路账本写不进去，不该让整次续跑失败: expected Error: EISDIR: illegal operation on a dir… { …(4) } to be undefined
+   ✓ 旁路降级 vs 真相 fail loud（同一故障，两种语义） > 账本写得进去 ⇒ 不吵、账本恰一条（降级只在失败时出声） 11ms
+ ❯ packages/core/test/session/storage/side-channel.test.ts (10 tests | 8 failed) 2128ms
+   × seam 本体：成功不吵、失败降级且出声、绝不抛 > ★ 成功 ⇒ true，且不产生任何 warn（噪声防护） 9ms
+     → expected false to be true // Object.is equality
+   × seam 本体：成功不吵、失败降级且出声、绝不抛 > ★ 失败 ⇒ false + 恰一条 warn（含前缀 / what / 原因），且绝不抛 1ms
+     → expected Error: 磁盘满 to be undefined
+   × seam 本体：成功不吵、失败降级且出声、绝不抛 > 不注入 sink 时走缺省 console.warn（同一出口） 1ms
+     → 默认出口
+   × seam 本体：成功不吵、失败降级且出声、绝不抛 > sideChannelWarn 与 safeSideChannel 用同一个前缀（一条喊法） 14ms
+     → expected [] to have a length of 1 but got +0
+   × 写盘调用点注册表：双向穷尽 > ★ 检测器实测的文件集合 ⇄ WRITE_SITES 两向相等，且计数逐个相等 1267ms
+     → 检测到未登记的写盘文件 packages/core/src/agent/tool-result-budget.ts（×2）—— 新的写盘点必须登记: expected undefined to be 2 // Object.is equality
+   × 写盘调用点注册表：双向穷尽 > ★ side-channel 类必须经 seam；truth / tool-artifact / user-file 一律不许 0ms
+     → expected 0 to be greater than or equal to 8
+   × 写盘调用点注册表：双向穷尽 > ★ 防塌陷自证：扫描面与命中面都不许缩水，四种 role 都要出现 835ms
+     → 注册表里没有 truth 类的条目 —— 分类塌了: expected false to be true // Object.is equality
+   × 写盘调用点注册表：双向穷尽 > 条目保真：why 成文、role 合法、file 存在、sites ≥ 1 0ms
+     → expected 0 to be greater than or equal to 8
+   ✓ 检测器自证 > ★ 正例：真写盘点被数出来（含 `handle.writeFile` 形态） 0ms
+   ✓ 检测器自证 > 负例：注释里的 / 不带左括号的字符串不算 0ms
+
+⎯⎯⎯⎯⎯⎯ Failed Tests 12 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  packages/core/test/agent/tool-result-offload-degrade.test.ts > 工具结果落盘失败的降级必须出声 > ★ A 级：产物根不可写 ⇒ 仍退内联（有界、无全量泄漏）且一条 warn
+AssertionError: expected false to be true // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- true[39m
+[31m+ false[39m
+
+ ❯ packages/core/test/agent/tool-result-offload-degrade.test.ts:60:65
+     58|     expect(item.rawLen).toBeNull()
+     59|     // 但必须出声（修前：静默）
+     60|     expect(warn.some((行) => 行.includes('tool-result-offload'))).toBe(t…
+       |                                                                 ^
+     61|     expect(warn.some((行) => 行.includes('[side-channel]'))).toBe(true)
+     62|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/12]⎯
+
+ FAIL  packages/core/test/agent/tool-result-offload-degrade.test.ts > 工具结果落盘失败的降级必须出声 > ★ 批级：产物根 mkdir 失败 ⇒ 整批退化 A-only 且一条 warn
+AssertionError: expected false to be true // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- true[39m
+[31m+ false[39m
+
+ ❯ packages/core/test/agent/tool-result-offload-degrade.test.ts:79:63
+     77|       expect(String(o)).not.toContain('Full output saved to')
+     78|     }
+     79|     expect(warn.some((行) => 行.includes('tool-results-root'))).toBe(tru…
+       |                                                               ^
+     80|   })
+     81| })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/12]⎯
+
+ FAIL  packages/core/test/session/storage/side-channel-degrade.test.ts > 旁路降级 vs 真相 fail loud（同一故障，两种语义） > ★ 旁路写失败降级：`recordRepair` 写不进去 ⇒ 不抛 + 一条 warn（含 repair-ledger）
+AssertionError: 旁路记录器绝不抛: expected Error: EISDIR: illegal operation on a dir… { …(4) } to be undefined
+
+[32m- Expected:[39m 
+undefined
+
+[31m+ Received:[39m 
+Error {
+  "message": "EISDIR: illegal operation on a directory, open '/var/folders/t5/8wf84qq16pq1rxfzz07nbj5c0000gn/T/daluo-sidech-PqvLxj/s.jsonl.repairs'",
+  "errno": -21,
+  "code": "EISDIR",
+  "syscall": "open",
+  "path": "/var/folders/t5/8wf84qq16pq1rxfzz07nbj5c0000gn/T/daluo-sidech-PqvLxj/s.jsonl.repairs",
+}
+
+ ❯ packages/core/test/session/storage/side-channel-degrade.test.ts:90:31
+     88|     )
+     89| 
+     90|     expect(结果.错误, '旁路记录器绝不抛').toBeUndefined()
+       |                               ^
+     91|     expect(warn.some((行) => 行.includes('repair-ledger'))).toBe(true)
+     92|     expect(warn.some((行) => 行.includes('[side-channel]'))).toBe(true)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/12]⎯
+
+ FAIL  packages/core/test/session/storage/side-channel-degrade.test.ts > 旁路降级 vs 真相 fail loud（同一故障，两种语义） > ★ 修账写失败 ⇒ `EventLog.restore` 仍成功：会话完整恢复，只多一条 warn
+AssertionError: 一份旁路账本写不进去，不该让整次续跑失败: expected Error: EISDIR: illegal operation on a dir… { …(4) } to be undefined
+
+[32m- Expected:[39m 
+undefined
+
+[31m+ Received:[39m 
+Error {
+  "message": "EISDIR: illegal operation on a directory, open '/var/folders/t5/8wf84qq16pq1rxfzz07nbj5c0000gn/T/daluo-sidech-NZBhfN/t.jsonl.repairs'",
+  "errno": -21,
+  "code": "EISDIR",
+  "syscall": "open",
+  "path": "/var/folders/t5/8wf84qq16pq1rxfzz07nbj5c0000gn/T/daluo-sidech-NZBhfN/t.jsonl.repairs",
+}
+
+ ❯ packages/core/test/session/storage/side-channel-degrade.test.ts:104:43
+    102|     const 结果 = await 捕获(() => EventLog.restore(file, { onTruncated: ()…
+    103| 
+    104|     expect(结果.错误, '一份旁路账本写不进去，不该让整次续跑失败').toBeUndefined()
+       |                                           ^
+    105|     expect(结果.值?.snapshot(), '会话必须完整恢复（截掉残行后剩 1 条）').toHaveLength(1)
+    106|     expect(await readFile(file, 'utf8'), '残行仍必须真被截掉').toBe(完好)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/12]⎯
+
+ FAIL  packages/core/test/session/storage/side-channel.test.ts > seam 本体：成功不吵、失败降级且出声、绝不抛 > ★ 成功 ⇒ true，且不产生任何 warn（噪声防护）
+AssertionError: expected false to be true // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- true[39m
+[31m+ false[39m
+
+ ❯ packages/core/test/session/storage/side-channel.test.ts:101:18
+     99|     const 结果 = await 捕获(() => safeSideChannel('demo-ok', async () => u…
+    100|     expect(结果.错误).toBeUndefined()
+    101|     expect(结果.值).toBe(true)
+       |                  ^
+    102|     expect(袋子).toHaveLength(0)
+    103|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/12]⎯
+
+ FAIL  packages/core/test/session/storage/side-channel.test.ts > seam 本体：成功不吵、失败降级且出声、绝不抛 > ★ 失败 ⇒ false + 恰一条 warn（含前缀 / what / 原因），且绝不抛
+AssertionError: expected Error: 磁盘满 to be undefined
+
+[32m- Expected:[39m 
+undefined
+
+[31m+ Received:[39m 
+Error {
+  "message": "磁盘满",
+}
+
+ ❯ packages/core/test/session/storage/side-channel.test.ts:116:19
+    114|       ),
+    115|     )
+    116|     expect(结果.错误).toBeUndefined() // ← 桩版在这里就是 AssertionError（真抛出来了）
+       |                   ^
+    117|     expect(结果.值).toBe(false)
+    118|     expect(袋子).toHaveLength(1)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/12]⎯
+
+ FAIL  packages/core/test/session/storage/side-channel.test.ts > seam 本体：成功不吵、失败降级且出声、绝不抛 > 不注入 sink 时走缺省 console.warn（同一出口）
+Error: 默认出口
+ ❯ packages/core/test/session/storage/side-channel.test.ts:127:13
+    125|     const 间谍 = vi.spyOn(console, 'warn').mockImplementation(() => unde…
+    126|     await safeSideChannel('demo-default', async () => {
+    127|       throw new Error('默认出口')
+       |             ^
+    128|     })
+    129|     expect(间谍).toHaveBeenCalledTimes(1)
+ ❯ safeSideChannel packages/core/src/session/storage/side-channel.ts:22:9
+ ❯ packages/core/test/session/storage/side-channel.test.ts:126:11
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/12]⎯
+
+ FAIL  packages/core/test/session/storage/side-channel.test.ts > seam 本体：成功不吵、失败降级且出声、绝不抛 > sideChannelWarn 与 safeSideChannel 用同一个前缀（一条喊法）
+AssertionError: expected [] to have a length of 1 but got +0
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 1[39m
+[31m+ 0[39m
+
+ ❯ packages/core/test/session/storage/side-channel.test.ts:136:16
+    134|     const 袋子: string[] = []
+    135|     sideChannelWarn('demo-mark', new Error('x'), 收(袋子))
+    136|     expect(袋子).toHaveLength(1)
+       |                ^
+    137|     expect(袋子[0]?.startsWith(SIDE_CHANNEL_WARN_MARK)).toBe(true)
+    138|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/12]⎯
+
+ FAIL  packages/core/test/session/storage/side-channel.test.ts > 写盘调用点注册表：双向穷尽 > ★ 检测器实测的文件集合 ⇄ WRITE_SITES 两向相等，且计数逐个相等
+AssertionError: 检测到未登记的写盘文件 packages/core/src/agent/tool-result-budget.ts（×2）—— 新的写盘点必须登记: expected undefined to be 2 // Object.is equality
+
+[32m- Expected:[39m 
+2
+
+[31m+ Received:[39m 
+undefined
+
+ ❯ packages/core/test/session/storage/side-channel.test.ts:146:66
+    144|     const 登记 = new Map(WRITE_SITES.map((条目) => [条目.file, 条目.sites]))
+    145|     for (const [文件, 数] of 实测) {
+    146|       expect(登记.get(文件), `检测到未登记的写盘文件 ${文件}（×${数}）—— 新的写盘点必须登记`).toBe(…
+       |                                                                  ^
+    147|     }
+    148|     for (const 条目 of WRITE_SITES) {
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[9/12]⎯
+
+ FAIL  packages/core/test/session/storage/side-channel.test.ts > 写盘调用点注册表：双向穷尽 > ★ side-channel 类必须经 seam；truth / tool-artifact / user-file 一律不许
+AssertionError: expected 0 to be greater than or equal to 8
+ ❯ packages/core/test/session/storage/side-channel.test.ts:156:32
+    154|   it('★ side-channel 类必须经 seam；truth / tool-artifact / user-file 一律不许'…
+    155|     // 非空锚：注册表空 ⇒ 下面的循环空转、判据假绿（桩版实测踩到过）。
+    156|     expect(WRITE_SITES.length).toBeGreaterThanOrEqual(8)
+       |                                ^
+    157|     expect(
+    158|       WRITE_SITES.filter((条目) => 条目.role === 'side-channel').length,
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[10/12]⎯
+
+ FAIL  packages/core/test/session/storage/side-channel.test.ts > 写盘调用点注册表：双向穷尽 > ★ 防塌陷自证：扫描面与命中面都不许缩水，四种 role 都要出现
+AssertionError: 注册表里没有 truth 类的条目 —— 分类塌了: expected false to be true // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- true[39m
+[31m+ false[39m
+
+ ❯ packages/core/test/session/storage/side-channel.test.ts:180:55
+    178|     const 角色 = new Set(WRITE_SITES.map((条目) => 条目.role))
+    179|     for (const 应到 of ['truth', 'side-channel', 'tool-artifact', 'user-…
+    180|       expect(角色.has(应到), `注册表里没有 ${应到} 类的条目 —— 分类塌了`).toBe(true)
+       |                                                       ^
+    181|     }
+    182|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[11/12]⎯
+
+ FAIL  packages/core/test/session/storage/side-channel.test.ts > 写盘调用点注册表：双向穷尽 > 条目保真：why 成文、role 合法、file 存在、sites ≥ 1
+AssertionError: expected 0 to be greater than or equal to 8
+ ❯ packages/core/test/session/storage/side-channel.test.ts:185:32
+    183| 
+    184|   it('条目保真：why 成文、role 合法、file 存在、sites ≥ 1', () => {
+    185|     expect(WRITE_SITES.length).toBeGreaterThanOrEqual(8)
+       |                                ^
+    186|     for (const 条目 of WRITE_SITES) {
+    187|       expect(['truth', 'side-channel', 'tool-artifact', 'user-file']).…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[12/12]⎯
+
+
+ Test Files  3 failed (3)
+      Tests  12 failed | 4 passed (16)
+   Start at  17:00:56
+   Duration  4.23s (transform 257ms, setup 172ms, collect 1.75s, tests 2.28s, environment 0ms, prepare 1.64s)
+

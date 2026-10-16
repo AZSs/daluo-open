@@ -1,0 +1,80 @@
+
+ RUN  v3.2.7 /Users/zhangzhi/Documents/myproject/daluo
+
+ ❯ packages/cli/test/ls.test.ts (19 tests | 2 failed) 900ms
+   ✓ listSessions > 列会话：fold 态末条消息摘要 + 事件数 + 按 lastActive desc 114ms
+   ✓ listSessions > 末条是 user 消息（会话没生成完）→ 摘要是 user 原句 39ms
+   ✓ listSessions > 空目录 → []（无会话） 1ms
+   ✓ listSessions > 目录不存在 → []（不 throw） 1ms
+   ✓ listSessions > 损坏单会话标 corrupt，不中断其它会话 101ms
+   ✓ listSessions 归档语义（spec/session-lifecycle.md 决策 4） > 返回值带 title / archived（fold 态投影） 125ms
+   ✓ listSessions 归档语义（spec/session-lifecycle.md 决策 4） > 缺省排除 archived（旧会话不再永远混在列表里） 76ms
+   ✓ listSessions 归档语义（spec/session-lifecycle.md 决策 4） > corrupt 会话拿不到投影 → 维持现状列出（不因新增字段改变容错行为） 12ms
+   ✓ listSessions 归档语义（spec/session-lifecycle.md 决策 4） > printSessions 有 title 优先显示（title 进输出行） 76ms
+   ✓ summarize / truncate > assistant 多 text part 拼接 0ms
+   ✓ summarize / truncate > truncate 超长加省略号 0ms
+   ✓ printSessions（打印壳——防糊弄：真输出到 stdout） > 列会话：每行含 file/sessionId/事件数/摘要截断 + corrupt 标注 53ms
+   ✓ printSessions（打印壳——防糊弄：真输出到 stdout） > 无会话 → 提示文案 5ms
+   ✓ printSessions（打印壳——防糊弄：真输出到 stdout） > 输出续跑指引，且用最近的非损坏会话（G5：basename 可直接喂 --resume） 66ms
+   ✓ printSessions（打印壳——防糊弄：真输出到 stdout） > 损坏会话不被选为续跑目标 45ms
+   ✓ 只读纪律：列目录不改会话文件（spec/session-replay.md 决策 3） > ★ 对末行残行的会话跑 listSessions：文件字节不变、无修复账（修前必红） 55ms
+   × 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ 末行残行 ⇒ 该行标 truncated（不是 corrupt——残行可恢复） 62ms
+     → expected { file: 's-torn.jsonl', …(6) } to match object { file: 's-torn.jsonl', …(2) }
+(5 matching properties omitted from actual)
+   × 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ printSessions 把残行印成 [torn-tail]（与 [corrupt] 并列的第二个出口） 37ms
+     → expected 's-torn.jsonl  「hi」  s-torn  2 事件  202…' to contain '[torn-tail]'
+   ✓ 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > 干净会话 ⇒ 不带 truncated（不误报） 32ms
+
+ Test Files  1 failed (1)
+      Tests  2 failed | 17 passed (19)
+   Start at  14:26:13
+   Duration  10.22s (transform 1.70s, setup 96ms, collect 7.36s, tests 900ms, environment 0ms, prepare 308ms)
+
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  packages/cli/test/ls.test.ts > 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ 末行残行 ⇒ 该行标 truncated（不是 corrupt——残行可恢复）
+AssertionError: expected { file: 's-torn.jsonl', …(6) } to match object { file: 's-torn.jsonl', …(2) }
+(5 matching properties omitted from actual)
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[2m  {[22m
+[2m    "events": 3,[22m
+[2m    "file": "s-torn.jsonl",[22m
+[32m-   "truncated": true,[39m
+[2m  }[22m
+
+ ❯ packages/cli/test/ls.test.ts:238:18
+    236| 
+    237|     const [meta] = await listSessions(dir)
+    238|     expect(meta).toMatchObject({ file: 's-torn.jsonl', events: 3, trun…
+       |                  ^
+    239|     expect(meta?.corrupt).toBeUndefined() // 残行 ≠ 损坏：仍列出、仍可续跑
+    240|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  packages/cli/test/ls.test.ts > 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ printSessions 把残行印成 [torn-tail]（与 [corrupt] 并列的第二个出口）
+AssertionError: expected 's-torn.jsonl  「hi」  s-torn  2 事件  202…' to contain '[torn-tail]'
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- [7m[[27mtorn[7m-tail][27m[39m
+[31m+ [7ms-[27mtorn[7m.jsonl  「hi」  s-torn  2 事件  2026-10-10 06:26  「hi」[27m[39m
+[31m+[39m
+[31m+ 续跑：daluo chat --resume s-torn.jsonl[39m
+[31m+[39m
+
+ ❯ packages/cli/test/ls.test.ts:254:28
+    252|       vi.restoreAllMocks()
+    253|     }
+    254|     expect(lines.join('')).toContain('[torn-tail]')
+       |                            ^
+    255|   })
+    256| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+

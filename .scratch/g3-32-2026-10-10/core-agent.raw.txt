@@ -1,0 +1,527 @@
+
+ RUN  v3.2.7 /Users/zhangzhi/Documents/myproject/daluo
+
+ ✓ packages/core/test/agent/tool-result-offload-degrade.test.ts (2 tests) 70ms
+ ❯ packages/core/test/agent/sandbox-availability.test.ts (11 tests | 1 failed | 1 skipped) 78ms
+   ✓ selectSandboxBackend（纯函数：平台链 × 探针） > darwin + 探针通过 → seatbelt，且 enforcement 如实为 partial（黑名单） 1ms
+   ✓ selectSandboxBackend（纯函数：平台链 × 探针） > linux + 探针通过 → bwrap，enforcement = full（白名单挂载） 0ms
+   ✓ selectSandboxBackend（纯函数：平台链 × 探针） > ★ 探针失败 → none（装了 bwrap 但起不来时必须如实说不可用，不能假称有沙箱） 0ms
+   ✓ selectSandboxBackend（纯函数：平台链 × 探针） > ★ win32 → none，且说明是「缺口 + 有参照」（可行动，不是一句「不支持」） 0ms
+   ✓ selectSandboxBackend（纯函数：平台链 × 探针） > 未知平台 → none 0ms
+   ✓ selectSandboxBackend（纯函数：平台链 × 探针） > 多档链：首个探针通过者胜（第一档失败 → 下探第二档） 3ms
+   ✓ selectSandboxBackend（纯函数：平台链 × 探针） > 生产链本身：darwin 单档 seatbelt / linux 两级 [bwrap, unshare]（full 先 partial 后）/ win32 空链（缺口） 1ms
+   ✓ sandboxAvailability（进程级缓存 + 注入探针） > 注入探针 false → 无可用沙箱；hasActiveSandbox 与之一致 7ms
+   ✓ sandboxAvailability（进程级缓存 + 注入探针） > 缓存生效：注入改变后需复位才重算（避免「探针一次偶然失败被永久记住」的反向问题） 6ms
+   × 真环境探针（不打桩，跑当前平台的真实后端） > darwin：seatbelt 探针真跑通过 → 可用（partial） 58ms
+     → expected 'none' to be 'seatbelt' // Object.is equality
+   ↓ 真环境探针（不打桩，跑当前平台的真实后端） > win32：无后端 → none，说明点明缺口与参照
+ ❯ packages/core/test/agent/sandbox-c4.test.ts (8 tests | 1 failed) 79ms
+   × sandbox 平台探测 > platformSandboxKind：darwin→seatbelt，否则 bwrap/none；hasActiveSandbox 与之一致 77ms
+     → expected 'none' to be 'seatbelt' // Object.is equality
+   ✓ bwrap 计划器（linux，纯函数） > buildBwrapProfileArgs：禁网 + bind workspace 可写 + chdir + 只读系统 1ms
+   ✓ bwrap 计划器（linux，纯函数） > sandboxLaunch 按平台返回（darwin seatbelt 带 profile / 其它回退），不抛 0ms
+   ✓ seatbelt profile（回归，darwin 真跑由 bash sandbox 集成覆盖） > profile 结构：allow workspace 写 + deny 破坏面/网络 0ms
+   ✓ readOnlyRoots：只读挂进来，写不了（R16） > ★ bwrap：技能根是 `--ro-bind`（只读），绝不是 `--bind`（可写） 0ms
+   ✓ readOnlyRoots：只读挂进来，写不了（R16） > ★ bwrap：不给根时参数与改动前**逐字相同** 0ms
+   ✓ readOnlyRoots：只读挂进来，写不了（R16） > ★ seatbelt：技能根的写 deny 必须排在 allow workspace **之后**（SBPL 后写覆盖，反了就白 deny） 0ms
+   ✓ readOnlyRoots：只读挂进来，写不了（R16） > ★ seatbelt：不给根时 profile 与改动前逐字相同 0ms
+ ❯ packages/core/test/agent/tools/sandbox.test.ts (14 tests | 5 failed) 1631ms
+   ✓ sandboxLaunch 回落分支（无 OS 沙箱平台，含 Windows） > kind=none 用平台默认 shell——不硬编码 /bin/bash 54ms
+   ✓ sandboxLaunch 回落分支（无 OS 沙箱平台，含 Windows） > 回落的 shell 真能 spawn（真跑 `-c echo`，不是查字符串） 13ms
+   ✓ buildSandboxProfile > 生成 profile：deny /Users 等破坏面 + 末条 allow workspace + deny network 0ms
+   ✓ buildSandboxProfile > ★ 工作区路径含引号/换行/反斜杠 → fail loud（不给「注入 profile 规则」的机会） 0ms
+   × buildSandboxProfile > ★ fail **closed**：路径不安全时 bashTool 报错且命令**不执行**（不是回落成裸跑） 410ms
+     → expected 'success' to be 'error' // Object.is equality
+   ✓ buildSandboxProfile > 对照：正常路径（空格 / 中文 / 点）照常生成，不误伤 0ms
+   ✓ buildSandboxProfile > ★ workspace 在 /Users 下：allow 必须在 deny /Users **之后**（seatbelt 后写覆盖——旧顺序把写全拒了） 0ms
+   × bash sandbox 集成（macOS sandbox-exec） > sandbox 下写 /etc 被拒、workspace 内写成功、禁网 559ms
+     → expected '<!doctype html><html lang=en><head><m…' to match /Could not resolve|not permitted/i
+   ✓ buildSandboxProfile / buildBwrapProfileArgs：只读档 > ★ seatbelt 只读档：deny file-write* + 仅字符设备写豁免 + 仍禁网 0ms
+   ✓ buildSandboxProfile / buildBwrapProfileArgs：只读档 > ★ bwrap 只读档：workspace 用 --ro-bind 而非 --bind 0ms
+   × 只读档集成（真跑 sandbox-exec） > ★ 只读档三断言：工作区写被拒、读照常、写 /dev/null 放行（git 类命令可用） 15ms
+     → expected +0 not to be +0 // Object.is equality
+   ✓ 只读档集成（真跑 sandbox-exec） > ★ 工具级端到端：工作区在 $HOME 下时 bashTool 真能写（本 bug 的**用户可见症状**） 265ms
+   × 只读档集成（真跑 sandbox-exec） > ★ 可写档：工作区在 /Users 下（$HOME 内）——区内可写、区外仍拒（旧顺序下这里整条失败） 62ms
+     → expected +0 not to be +0 // Object.is equality
+   × 只读档集成（真跑 sandbox-exec） > ★ 只读档下 git 只读命令可用（真跑事现场：git log/status 曾整条 Operation not permitted） 250ms
+     → expected +0 not to be +0 // Object.is equality
+ ✓ packages/core/test/agent/error-hook.test.ts (2 tests) 3717ms
+   ✓ on/error 接线 > LLM 抛错 + on/error listener handled → run 正常结束（吞错）  1766ms
+   ✓ on/error 接线 > LLM 抛错 + 无 on/error listener → 默认 propagate 上抛  1950ms
+ ✓ packages/core/test/agent/team-tools.test.ts (71 tests) 4593ms
+   ✓ dismiss_member 工具（临时 team 用完就散） > **额度回收可验证**：maxMembers=2 下反复「建→散」不爆  554ms
+ ✓ packages/core/test/agent/team-service.test.ts (56 tests) 4583ms
+ ✓ packages/core/test/agent/team-service-members.test.ts (52 tests) 5836ms
+   ✓ 成员释放（临时 team 用完就散） > **额度按活跃算**：查 10 轮 bug（每轮 3 人散伙）不爆 maxMembers  1636ms
+ ✓ packages/core/test/agent/goal-completion.test.ts (18 tests) 5915ms
+   ✓ 显式完成契约 E2E（goal 活跃期文本出口不算完成） > ★ 敷衍「做完了」被拦下 → 显式 goal update completed 才放行（完成声明进日志）  364ms
+   ✓ 显式完成契约 E2E（goal 活跃期文本出口不算完成） > ★ 始终不表态 → 有界提醒后如实收尾（stopReason=goal-incomplete，绝不谎报完成）  311ms
+   ✓ 显式完成契约 E2E（goal 活跃期文本出口不算完成） > 计划模式中不触发（规划期本就还没进入执行）  302ms
+   ✓ 验证核验（A2b-2/A2b-5：改过文件要有证据；**与目标模式解耦**，缺省开） > ★ 改完不验证就宣布完成 → 被拦下；跑验证 + 独立验证才放行（**不需要目标**）  585ms
+   ✓ 验证核验（A2b-2/A2b-5：改过文件要有证据；**与目标模式解耦**，缺省开） > ★ 目标模式开 + 模型**自己建了目标** + 验证都过但没表态 → 仍被拦（契约只对活跃目标生效）  616ms
+   ✓ 验证核验（A2b-2/A2b-5：改过文件要有证据；**与目标模式解耦**，缺省开） > 验证命令失败（非零退出）不算核验 → 仍被拦  442ms
+   ✓ 验证核验（A2b-2/A2b-5：改过文件要有证据；**与目标模式解耦**，缺省开） > requireVerifiedCompletion:false → 只关验证核验；目标模式开时表态仍要（两条闸相互独立）  379ms
+   ✓ 自述未验证 → 未确认完成（A2b-4：把免责变成待办） > ★ 说「build 未实测」→ 被要求去跑；真跑了 build 才放行  341ms
+   ✓ 自述未验证 → 未确认完成（A2b-4：把免责变成待办） > ★ 始终只说「未实测」→ 有界提醒后如实收尾（verification-missing）  308ms
+   ✓ 自述未验证 → 未确认完成（A2b-4：把免责变成待办） > 已跑过成功验证后再自述未验证 → 不触发（自述被证据覆盖）  316ms
+   ✓ 自述未验证 → 未确认完成（A2b-4：把免责变成待办） > ★ 确实不可验证 → 登记结构化豁免后放行（不靠文本猜：字段齐全才算）  338ms
+ ✓ packages/core/test/agent/repeat-guard.test.ts (17 tests) 13998ms
+   ✓ runner E2E：无进展打转优雅收尾（事故场景回归） > ★ 同一工具同参数永远重复 + 无预算 → 不抛异常，repeat-loop 优雅停（此前 250 次后 Scheduler 抛错）  634ms
+   ✓ runner E2E：无进展打转优雅收尾（事故场景回归） > ★ class 档：同工具**变参**永远重复 + 无预算 → repeat-loop（kind=class），停在 class 档附近  732ms
+   ✓ runner E2E：无进展打转优雅收尾（事故场景回归） > ★ 决策 9.1 回归：只读变参探索（真跑 59 连 grep 的形态）→ 不被 repeat 拦，由预算兜  1039ms
+   ✓ runner E2E：无进展打转优雅收尾（事故场景回归） > 零误伤：两个工具交替 + 参数每次不同 → 两档都不触发，由预算兜住  882ms
+   ✓ runner E2E：无进展打转优雅收尾（事故场景回归） > ★ 活跃目标下 class 档放宽：同工具变参 20 次不停（预算兜），无目标则 16 次就停  1669ms
+   ✓ runner E2E：无进展打转优雅收尾（事故场景回归） > ★ 产品缺省预算（maxTurns 200）下打转也不崩：步数护栏必须高于业务闸（此前 250 轮撞 1000 步抛错）  9038ms
+ ✓ packages/core/test/agent/subagent-stall.test.ts (6 tests) 3444ms
+   ✓ ★ 子代理停顿看门狗（G5-15 之一） > ★ 任务越大 ⇒ 判死阈值越长（大任务不再被小阈值误杀；文案里带推导）  645ms
+   ✓ ★ 子代理停顿看门狗（G5-15 之一） > ★ 内层超时把阈值抬起来（阶梯下限参与推导，文案带分项）  2011ms
+   ✓ ★ 子代理停顿看门狗（G5-15 之一） > ★ 子代理的工具活动**同时**喂给父级回调与看门狗（组合，不是二选一）  583ms
+ ✓ packages/core/test/agent/team-service-tasks.test.ts (56 tests) 6509ms
+   ✓ 看板过滤 + 分页（决策 18，对齐 dsh team_task_list） > 缺省 limit 防整表灌爆（256 条默认页 50）  1166ms
+ ✓ packages/core/test/agent/council-tools.test.ts (38 tests) 5184ms
+   ✓ 场末压缩（常驻席位的上下文治理） > 议会结束后对**参与席位**的会话做一次压缩  355ms
+   ✓ 场末压缩（常驻席位的上下文治理） > ★ 回收不够 ⇒ 场末**不压**（不炸下一场要用的暖前缀），历史逐条不变  365ms
+   ✓ 议会超时护栏（决策 11：席位后台 + 限时 + 超时中断止损） > 某席位超时 → 计 `failures.kind=timeout`，**其他席位产出不丢**，法定人数照常判  1102ms
+ ✓ packages/core/test/agent/workflow-recheck-gate.test.ts (6 tests) 5014ms
+   ✓ workflow node 交付复现门（真 AgentRunner + 真 bash 工具） > ★①worker 自报的通过不可复现 ⇒ 本 node failed + 下游级联 skipped，理由点名那条命令  807ms
+   ✓ workflow node 交付复现门（真 AgentRunner + 真 bash 工具） > ②可复现 ⇒ completed（正例对照，防「一律判死」）  940ms
+   ✓ workflow node 交付复现门（真 AgentRunner + 真 bash 工具） > ③只读 node（没改过需验证的文件）⇒ 不重跑（对齐上游 worker-write-gate.ts:71-74）  1032ms
+   ✓ workflow node 交付复现门（真 AgentRunner + 真 bash 工具） > ★④主控跑的是 worker **自报**的那条，不是 node 声明的 verify（命令来源搞反就红）  1321ms
+   ✓ workflow node 交付复现门（真 AgentRunner + 真 bash 工具） > ⑥复现那次跑出假绿（exit 0 却自称零用例）⇒ 不算复现，理由点名「没验到东西」  913ms
+ ✓ packages/core/test/agent/team-e2e.test.ts (11 tests) 6732ms
+   ✓ Agent Teams E2E（真 AgentRunner，LLM mock） > Lead spawn 两 peer → peer 建任务 → 另一 peer 认领 → Lead 收结果（**共享 Root 日志**）  843ms
+   ✓ Agent Teams E2E（真 AgentRunner，LLM mock） > peer 的会话独立（临时成员按项目分桶 + 按名寻址），team 事件仍落 Root 日志  453ms
+   ✓ Agent Teams E2E（真 AgentRunner，LLM mock） > **项目隔离 E2E**：两个项目里的同名成员不共用会话（跨项目上下文不泄漏）  1007ms
+   ✓ Agent Teams E2E（真 AgentRunner，LLM mock） > **深度闸 E2E**：peer 无 spawn_teammate 工具 → 调用得未注册 error（不能再组队）  479ms
+   ✓ Agent Teams E2E（真 AgentRunner，LLM mock） > peer 可给 Lead 发消息（对等数据面——成员 → Lead 也是合法投递）  654ms
+   ✓ 成员独立模型 E2E（spec 决策 9：异构议事会） > Lead 给成员指定 model → 该成员的请求真打到那个模型  459ms
+   ✓ peer 装配继承（审计 A6：成员能力应与 Lead 一致） > peer 继承 signal——Lead 中断时成员可被取消  532ms
+   ✓ peer 装配继承（审计 A6：成员能力应与 Lead 一致） > peer 继承 env——成员 system prompt 含工作目录（不是残缺环境认知）  513ms
+   ✓ peer 装配继承（审计 A6：成员能力应与 Lead 一致） > peer 继承 skills——成员也能用技能（同一产品内能力一致）  542ms
+   ✓ peer 装配的**刻意不继承**项（判断，非疏漏） > 成员不继承 autoExtract：不在自己的 run 末尾提取记忆（防重复提取/半成品记忆）  607ms
+   ✓ 成员运行预算 E2E（spec/budget.md）：成员跑飞被截断，提示回流 Lead > 成员循环撞 maxTurns → 其回复带终止说明（Lead 从 spawn 回包就能看见）  642ms
+ ✓ packages/core/test/agent/background.test.ts (8 tests) 1371ms
+   ✓ BackgroundRegistry（进程内运行态） > 运行中查询 → running；完成后 → 累积全量输出 + exit code  332ms
+   ✓ BackgroundRegistry（进程内运行态） > stop 杀整个进程组——孙进程不残留（sleep 不继续执行）  809ms
+ ✓ packages/core/test/agent/workflow-wave-gate.test.ts (6 tests) 5308ms
+   ✓ workflow 波间门（真 AgentRunner + 真 bash 工具） > ★①本波声明的 verify 真跑且失败 ⇒ 余下 node 全 skipped（不静默放行），汇总带门失败原因  854ms
+   ✓ workflow 波间门（真 AgentRunner + 真 bash 工具） > ②verify 通过 ⇒ 后续波正常执行（正例对照，防「一律拦」）  1025ms
+   ✓ workflow 波间门（真 AgentRunner + 真 bash 工具） > ③不声明 verify ⇒ 门不跑、不拦（不误伤既有的 workflow 用法）  914ms
+   ✓ workflow 波间门（真 AgentRunner + 真 bash 工具） > ④非验证形状的命令 ⇒ 记 unverifiable 且**不执行**（副作用缺席），也不拦  937ms
+   ✓ workflow 波间门（真 AgentRunner + 真 bash 工具） > ⑤自愈复评：首次失败、复评通过 ⇒ 放行（有界一次）  956ms
+   ✓ workflow 波间门（真 AgentRunner + 真 bash 工具） > ⑥拦截理由落到 workflow/end 的 skipped node 上（真被消费的数据）  621ms
+ ✓ packages/core/test/agent/plan-guard.test.ts (9 tests) 4124ms
+   ✓ runner E2E：计划模式收敛（事故回归） > ★ 进 plan 后无限只读探索 → 两档提醒 + 到 20 轮优雅停（plan-unconverged），不再烧到预算  1739ms
+   ✓ runner E2E：计划模式收敛（事故回归） > 对照：进 plan 后按时 exit → 收尾为 plan-submitted、无提醒（零误伤）  594ms
+   ✓ plan-guard：kick 档（确定性，非模糊分数） > ★ turns === kickAt → 置 planKick + 注入 kick 说明（只置一次）  330ms
+   ✓ plan-guard：kick 档（确定性，非模糊分数） > ★ E2E：kick 轮的工具面只剩 exit_plan_mode（不含 read/grep），且该轮带说明  1167ms
+ ✓ packages/core/test/agent/plan.test.ts (24 tests) 3755ms
+   ✓ plan 模式只读约束（policy） > plan 活跃时 write/edit 被 deny；enter/exit/read 放行  423ms
+   ✓ plan 模式只读约束（policy） > plan 活跃时 goal/todo（会话元数据写，非外部副作用）放行；write 仍 deny  502ms
+   ✓ plan/goal 跨轮持久化（真 AgentRunner） > 回合1 enter_plan_mode + goal create → 回合2 restore 后 planMode/goal 仍在  446ms
+   ✓ plan 收敛指引（三处：静态 / 动态块 / 工具描述） > ★ 动态块带**实时预算**（已探索 N 轮 / 上限 M）——每轮可见，比一次性纠正显眼  425ms
+   ✓ 计划文件：plan 模式唯一可写对象（窄例外） > ★ 写 <cwd>/.daluo/plans/x.md → 放行（唯一的写例外）  315ms
+   ✓ 计划文件：plan 模式唯一可写对象（窄例外） > ★ 写 <cwd>/src/x.ts → 仍 deny（例外必须窄）  342ms
+   ✓ 计划文件：plan 模式唯一可写对象（窄例外） > ★ 写 <cwd>/.daluo/other/x.md（同前缀但不在 plans/）→ 仍 deny  539ms
+   ✓ 计划文件：plan 模式唯一可写对象（窄例外） > ★ 逃逸：../plans/x.md → 仍 deny  367ms
+   ✓ 计划文件：plan 模式唯一可写对象（窄例外） > ★ multiedit 混合路径（一个在 plans 内、一个在外）→ 仍 deny（全路径判据）  369ms
+ ✓ packages/core/test/agent/subagent-isolation.test.ts (7 tests) 2739ms
+   ✓ ★ 子代理 worktree 隔离（G5-07） > ★ isolation=worktree：真建出 worktree，runSubagent 收到它的 cwd，收尾干净则自动删  447ms
+   ✓ ★ 子代理 worktree 隔离（G5-07） > ★ 真跑：隔离子代理里的一条 bash 写出的文件**落在 worktree**，父仓没有  438ms
+   ✓ ★ 端到端：子代理的 workspace 提示词按 worktree 算（G5-07） > 子代理那次请求的 system 里带 worktree 路径，且**不带**父仓路径  1042ms
+   ✓ ★ 后台子代理的 worktree 隔离（G5-07 异步那半） > ★ 后台 + 有改动 ⇒ 保留（不静默丢后台产出）  417ms
+ ✓ packages/core/test/agent/permission-provenance.test.ts (10 tests) 4680ms
+   ✓ ★ 子代理的权限请求：真通道收到 + 来源指向那次调用（spec 决策 1/2/3） > ★ 子代理命中 ask ⇒ 父通道收到请求，origin 指向它自己那次调用  587ms
+   ✓ ★ 子代理的权限请求：真通道收到 + 来源指向那次调用（spec 决策 1/2/3） > ★ 落盘重读（不是内存 fold）：ask/requested 带同一个 origin，且落在**父**日志  565ms
+   ✓ ★ 子代理的权限请求：真通道收到 + 来源指向那次调用（spec 决策 1/2/3） > 被继承的不只是通道：`allow-session` 授予也过子代理（同一份 sessionGrants）  489ms
+   ✓ ★ 三类子运行的 kind 各不相同（spec 决策 2 的闭集） > workflow node ⇒ workflow-node  674ms
+   ✓ ★ 三类子运行的 kind 各不相同（spec 决策 2 的闭集） > 团队成员 ⇒ teammate（对等协作者，不是子代理）  651ms
+   ✓ ★ 三类子运行的 kind 各不相同（spec 决策 2 的闭集） > 续跑（wake_member）同款：成员被唤醒后发的确认指向**那次唤醒**（不是最初那次 spawn）  956ms
+   ✓ 兼容与边界（spec 的 Testing Decisions 末三条） > 只读档自动放行不产生请求 ⇒ 没有 origin 可言（与「不知道谁问的」必须分得开）  409ms
+ ✓ packages/core/test/agent/subagent-worker-session.test.ts (5 tests) 3192ms
+   ✓ ★ G5-01 子代理独立 worker 会话：三骨架 > ★ 只回最终结果：父的下一轮请求体里只有子的最终 reply，**没有**子的中间产物  682ms
+   ✓ ★ G5-01 子代理独立 worker 会话：三骨架 > ★ 独立上下文窗口：子的首次请求不含父的对话（父任务原话不在子里）  667ms
+   ✓ ★ G5-01 子代理独立 worker 会话：三骨架 > ★ 独立工具集：子的请求 tools 里没有工厂工具（单层防递归在**请求体**上可见）  619ms
+   ✓ ★ G5-01 子代理独立 worker 会话：三骨架 > ★ 独立工具集：模型传的 tools 子集在子代理里真的生效（收窄到那一件）  613ms
+   ✓ ★ G5-01 子代理独立 worker 会话：三骨架 > ★ 中间产物只进子会话日志：父日志里没有子的中间 tool/result  611ms
+ ✓ packages/core/test/agent/runner-overflow.test.ts (4 tests) 2009ms
+   ✓ AgentRunner overflow 恢复（context-length 400） > 溢出 → 自动 compact 折叠历史 → 回归重发 → 成功拿到 reply  772ms
+   ✓ AgentRunner overflow 恢复（context-length 400） > ★ 恒溢出 + 历史可回收 → 压满 3 次后熔断（优雅停 + 「已连续压缩 3 次」进返回文本），fetch 4 次  840ms
+ ✓ packages/core/test/agent/tool-dispatch-diag.test.ts (5 tests) 2467ms
+   ✓ write/edit 后置诊断注入（dispatch 层） > edit 成功 → output 并入诊断块，probe 被调一次  546ms
+   ✓ write/edit 后置诊断注入（dispatch 层） > write 成功 + probe 返回空串 → output 仅「已写入」（不加塞）  495ms
+   ✓ write/edit 后置诊断注入（dispatch 层） > edit 失败（old_string not found）→ probe 未被调用，output 为 error  381ms
+   ✓ write/edit 后置诊断注入（dispatch 层） > 不挂 post-execute 诊断 → edit 成功 output 原样（零回归护栏）  496ms
+   ✓ write/edit 后置诊断注入（dispatch 层） > 同批两个 write（不同文件）→ probe 并发各调一次、各 output 含各自块、seq 连续  549ms
+ ❯ packages/core/test/agent/tools/tool-names.test.ts (2 tests | 1 failed) 5120ms
+   × 结构门：工具名单一来源（names.ts） > ★ 判据①：工具名位置不得出现字面量；判据②：无歧义工具名不得作字面量 5119ms
+     → 硬编码工具名 3 处：
+packages/core/src/session/storage/side-channel.ts:96 [字面量] write_file
+packages/core/src/session/storage/side-channel.ts:105 [字面量] multiedit
+packages/core/src/session/storage/side-channel.ts:108 [字面量] multiedit: expected [ …(3) ] to deeply equal []
+   ✓ 结构门：工具名单一来源（names.ts） > ★ 渲染后不得残留未求值插值（守住「改了常量但插值没生效 → 模型看到 ${BASH}」这一失败模式） 0ms
+ ✓ packages/core/test/agent/auto-plan.test.ts (10 tests) 4436ms
+   ✓ countRepoFiles（有界扫描） > ★ 数得到文件；**有界**（超上限即停）；跳过 node_modules/.git/.daluo  1173ms
+   ✓ runner：planMode 档位接线 > ★ auto + 改动型 prompt + 大工作区 → 启动即计划模式（首请求带计划块）  972ms
+   ✓ runner：planMode 档位接线 > auto + 问题型 prompt → 不进（零回归）  996ms
+   ✓ runner：planMode 档位接线 > off / always：off 不进，always 无条件进  1292ms
+ ✓ packages/core/test/agent/bash-escape.test.ts (47 tests | 5 skipped) 719ms
+ ✓ packages/core/test/agent/continue.test.ts (9 tests) 8195ms
+   ✓ AgentRunner 多轮续跑 > 同 logFile 跑两轮：created 不重复、user 各一轮、seq 续  307ms
+   ✓ AgentRunner 多轮续跑 > 第二轮 LLM 收到第一轮历史上下文  300ms
+   ✓ AgentRunner 多轮续跑 > reply = 本轮最终答案（第二轮回复在日志末尾）  325ms
+   ✓ AgentRunner 上下文预算压缩（token 驱动，长会话自愈） > 历史按 token 估算超阈值 → request 发送前自动 compact 到 keepMessages，日志含 compaction/summary  4006ms
+   ✓ AgentRunner 上下文预算压缩（token 驱动，长会话自愈） > ★ provider 实测 promptTokens 超阈值 ⇒ 压缩（估算根本够不着：证明分级真接线了）  1294ms
+   ✓ AgentRunner 上下文预算压缩（token 驱动，长会话自愈） > ★ 同一极小会话但 provider 不回 usage ⇒ 不压缩（对照：差别只来自实测锚点）  398ms
+   ✓ AgentRunner 上下文预算压缩（token 驱动，长会话自愈） > ★ 锚点只对「最后一次压缩之后」的请求有效——压缩过的老 usage 不许再拿来判（否则每轮都压）  589ms
+   ✓ AgentRunner 上下文预算压缩（token 驱动，长会话自愈） > ★ reclaim 闸拒绝后**不再重试**：摘要那次调用只打一次（同一份历史再压一次是同一结论）  390ms
+   ✓ AgentRunner 上下文预算压缩（token 驱动，长会话自愈） > ★ 压缩摘要那一次 LLM 调用也接 signal：中断能打断它（不是「停不下来」）  586ms
+ ✓ packages/core/test/agent/memory-tools.test.ts (18 tests) 1857ms
+   ✓ 跨会话 E2E（mock LLM） > 会话 A remember 约定 → 会话 B（新 logFile，同 memory.jsonl）recall 引用——跨会话真实复用  611ms
+   ✓ ★ 端到端：dispatch 真把「这次调用」的出处注进去（G4-19 自审修正） > 模型调 remember ⇒ 落盘的 origin.seq == 承载该 tool-call 的事件 seq  350ms
+ ✓ packages/core/test/agent/false-green.test.ts (7 tests) 1404ms
+   ✓ ★ 真跑：假绿证据来自真命令，完成门不认它 > 真跑 vitest 无测试文件（exit 0）→ 带 falseGreen；完成门仍判「未验证」并点名假绿  1155ms
+ ✓ packages/core/test/agent/git-status-seam.test.ts (3 tests) 1253ms
+   ✓ gitStatus 接缝的生产者（真仓库 + 真 system 提示词） > ★ 给了 cwd 就现读一次：请求里出现分支与未提交改动（旧代码必红：没人生产）  622ms
+   ✓ gitStatus 接缝的生产者（真仓库 + 真 system 提示词） > ★ 显式传入仍然优先（调用方/测试覆盖不被现读盖掉）  381ms
+ ✓ packages/core/test/agent/auto-memory.test.ts (11 tests) 1801ms
+   ✓ run + autoExtract 集成（提取写入 store，静默不阻断） > ★ 只有过闸的候选入库（缺 transferableTo 的 admit 被降级为拒绝）  316ms
+   ✓ run + autoExtract 集成（提取写入 store，静默不阻断） > ★ 每轮提取都落 `memory/extract`（ignorable）：过了哪些、拒了哪些、**理由是什么**  304ms
+ ✓ packages/core/test/agent/tool-loop.test.ts (7 tests) 2498ms
+   ✓ 工具自带人话标题（present） > ★ 工具声明的 present 落进 tool/result.present；没声明的不带这个字段（可选，不破老行为）  519ms
+   ✓ tool 循环 > LLM 要求读文件 → 工具执行 → tool/result 落日志 → 再 request 得最终文本  342ms
+   ✓ tool 循环 > 工具失败 → tool/result 带 error → LLM 能继续给最终答复  357ms
+   ✓ tool 循环 > LLM 调未注册工具名 → tool/result 带 error result（不崩）  350ms
+   ✓ tool 循环 > tools/pre-execute 决策点拦截（listener 改 input）→ 改后的工具被调  339ms
+   ✓ tool 循环 > 动态 context 块 turn 内每轮都注入（最终回复轮也在场、位置正确、不堆积）  304ms
+ ✓ packages/core/test/agent/denial-loop-e2e.test.ts (3 tests) 1995ms
+   ✓ 拒绝熔断 E2E > ★ 反复撞拒绝 → 有界提醒后如实止损（stopReason=denial-loop，不谎报完成）  537ms
+   ✓ 拒绝熔断 E2E > ★ 模型从不停手（一路 tool-call、从不发文本）→ 累计越限时被**直接中止**  1184ms
+stderr | packages/core/test/agent/tool-result-budget.test.ts > B 级每批聚合预算 > 产物根 mkdir 失败（dir 是已有文件）→ 整批退化 A-only：超限项内联省略有界，无 stub、无全量泄漏（D1）
+[side-channel] tool-results-root 失败已降级：EEXIST: file already exists, mkdir '/var/folders/t5/8wf84qq16pq1rxfzz07nbj5c0000gn/T/daluo-budget-6m0mYr/not-a-dir'
+
+ ✓ packages/core/test/agent/tool-result-budget.test.ts (36 tests) 2232ms
+   ✓ dispatch 集成（bash 超限 → 事件存 stub + 文件可续读） > bash 真实超限输出 → tool/result output 是 stub + 溢出文件存在且 read_file 可读回全文  529ms
+   ✓ dispatch 集成（bash 超限 → 事件存 stub + 文件可续读） > ★ 退出码语义**不过结果预算**：正文被换成 stub，事件上的 exitSemantics 仍在（G2-20 自审修正）  350ms
+   ✓ dispatch 集成（bash 超限 → 事件存 stub + 文件可续读） > ★ 后置钩子把结果拦成 error 时，exitSemantics 一并丢掉（不许出现 {error}+语义 的自相矛盾组合）  348ms
+   ✓ dispatch 集成（bash 超限 → 事件存 stub + 文件可续读） > ★ 假绿证据**不过结果预算**：正文被换成 stub，事件上的 falseGreen 仍在（G5-48 / P0-04）  358ms
+   ✓ dispatch 集成（bash 超限 → 事件存 stub + 文件可续读） > ★ 后置钩子把结果拦成 error 时，falseGreen 一并丢掉（不许 {error}+假绿 的自相矛盾组合）  369ms
+ ✓ packages/core/test/agent/council-e2e.test.ts (2 tests) 2110ms
+   ✓ 议会 E2E（真 AgentRunner + 真 team，LLM mock） > Lead 召集议会 → 席位作为真成员被 spawn → 裁决回 Lead  1126ms
+   ✓ 议会 E2E（真 AgentRunner + 真 team，LLM mock） > 议会裁决含否决警告时 Lead 能看到（blocking 不被吞）  984ms
+ ✓ packages/core/test/agent/git-commit.test.ts (7 tests) 387ms
+ ✓ packages/core/test/agent/inbox-e2e.test.ts (5 tests) 2081ms
+   ✓ inbox E2E：steering 真改变下一轮请求 > ★ 运行中入队的 steering 项出现在**下一轮 request** 里，且投递回执落盘  388ms
+   ✓ inbox E2E：queued 项是**下一回合**的输入 > ★ 这一轮跑完后自动开新回合，新回合的 prompt = 队列内容，且回执在 message/user 上  434ms
+   ✓ inbox E2E：queued 项是**下一回合**的输入 > `consumeQueue: false` → 不消费（队列留着，只有一回合）  336ms
+   ✓ inbox E2E：queued 项是**下一回合**的输入 > ★ 运行中可**编辑/删除**待发项：投递的是编辑后的内容，被删的永不投递  591ms
+   ✓ inbox E2E：queued 项是**下一回合**的输入 > ★ 撞 queued 回合上限 → 收尾并**如实说明**（队列还剩多少），不静默丢下  332ms
+ ✓ packages/core/test/agent/policy.test.ts (56 tests) 680ms
+ ✓ packages/core/test/agent/workflow-evidence-gate.test.ts (4 tests) 3044ms
+   ✓ workflow node 交付证据门（G5-47） > ★① node 改过文件却无成功验证 ⇒ failed 且下游级联 skip（不静默放行）  878ms
+   ✓ workflow node 交付证据门（G5-47） > ★② node 改过文件且跑过成功验证 ⇒ completed（正例对照）  734ms
+   ✓ workflow node 交付证据门（G5-47） > ★③ node 没改过文件 ⇒ completed（不误伤探索型 node）  665ms
+   ✓ workflow node 交付证据门（G5-47） > ★④ 判 failed 时 subagent/report 落证据缺失标记（__evidence_missing__:）  767ms
+ ✓ packages/core/test/agent/verify-budget-e2e.test.ts (4 tests) 2770ms
+   ✓ 验证者预算（A2b-6：截断的验证不算通过） > ★ 验证者撞 maxTurns → 截断即降级 inconclusive + 如实写明原因  677ms
+   ✓ 验证者预算（A2b-6：截断的验证不算通过） > 对照：预算充足（缺省档够跑完）→ verdict 保持 verified、成本行如实  694ms
+   ✓ 去重 / 复用 + 进度转发（A2b-6 决策 3；真 AgentRunner） > ★ 同主张 + 主体未变 → 第二次 verify_work 复用（不新建验证者会话）  745ms
+   ✓ 去重 / 复用 + 进度转发（A2b-6 决策 3；真 AgentRunner） > 验证者的工具进度转发到主会话（不再 30 分钟一片空白）  654ms
+ ✓ packages/core/test/agent/bash-background.test.ts (6 tests) 1023ms
+   ✓ bash run_in_background + task_list/task_stop（工具级） > task_list（bash 明细）：运行中 → 运行中；完成后 → 已完成 + 全量输出 + exit 0  358ms
+   ✓ 后台任务 registry 豁免（原则①） > 真 AgentRunner：run_in_background → task_list → 只有 tool/result 落日志，无后台任务专属事件  321ms
+ ✓ packages/core/test/agent/tool-progress.test.ts (5 tests) 1617ms
+   ✓ 工具进度回调（G2） > onToolCall 收到工具名与参数摘要（供 UI 显示「在做什么」）  321ms
+   ✓ 工具进度回调（G2） > 并行多工具 → 每个都有 call/result（不丢事件）  553ms
+ ✓ packages/core/test/agent/request-invariant.test.ts (9 tests) 2288ms
+   ✓ ② 端到端：真发出去的消息必须能从日志独立重建 > ★ 工具往返一轮 + 块已进日志 ⇒ 每次真请求都通过 assertRequestRebuildable  436ms
+   ✓ ③ 接线：比对读的是**日志文件**，不是活跃内存态 > ★ 磁盘日志在飞行中被改动 ⇒ 独立重建当场报差异；开关关着则无人察觉  756ms
+   ✓ ④ 反例/变异：这条判据不是恒真 > ★ 把 sent 改一处 ⇒ 必须抛（带第 N 条 + 两侧内容的精确 diff）  422ms
+   ✓ ④ 反例/变异：这条判据不是恒真 > ★ 端到端非恒真：插件在 before/request 改写 messages ⇒ 开=抛、关=静默放行  525ms
+ ✓ packages/core/test/agent/budget.test.ts (26 tests) 2340ms
+   ✓ runner 集成（真循环 + 预算） > **maxTurns 到点即停**：不发下一次 request，返回文本带终止说明 + stopReason  339ms
+   ✓ runner 集成（真循环 + 预算） > 自然结束的循环不受预算影响（3 轮就完，够不着默认的 200 轮）；**缺省确有预算**（`turns` 有口径）  375ms
+   ✓ runner 集成（真循环 + 预算） > ★ R13：`budget` 不给 / 'default' ⇒ 有预算；只有显式 'none' 才是无界  749ms
+   ✓ runner 集成（真循环 + 预算） > ★ 文本出口回归也过预算闸：completion-guard nudge 后先经 budget-guard，不发第 3 次请求  348ms
+   ✓ runner 集成（真循环 + 预算） > ★ text-loop 恢复路径同样过预算闸：recover 后先经 budget-guard，撞限即停  523ms
+ ✓ packages/core/test/agent/concludes-turn.test.ts (4 tests) 1650ms
+   ✓ runner E2E：交计划即收尾（事故回归） > ★ exit_plan_mode → run 立刻结束：reply = 计划文本、stopReason = plan-submitted、不再继续探索  540ms
+   ✓ planOnly 门：非「只要计划」时 exit 只结束计划阶段（继续实现） > ★ 交计划后**继续**：模型可接着调写类工具（对齐 claudecode 批准后 start coding）  834ms
+ ✓ packages/core/test/agent/prefix-cache.test.ts (5 tests) 1889ms
+   ✓ ② 真请求：工具循环里第 2 次请求以第 1 次为前缀 > ★ 去掉每轮新注入的动态 context 块后，前缀逐条相同（且块确实在场——否则这条是空的）  331ms
+   ✓ ③ 压缩摘要那次调用复用主请求的前缀（暖前缀） > ★ 摘要请求用的是**同一份 system + 真实会话消息**（不是另拼的摘要 prompt），且 tools 一致  316ms
+   ✓ ③ 压缩摘要那次调用复用主请求的前缀（暖前缀） > ★ 摘要请求**以前一次真发出去的主请求为前缀**（暖前缀的直接证据）  1005ms
+ ✓ packages/core/test/agent/tool-dispatch-limits.test.ts (9 tests) 1041ms
+   ✓ tool-dispatch 批并发上限（真实 runner 路径） > ★ 一批 12 个调用 → 并发峰值 ≤ 默认上限 10（无上限则为 12）  831ms
+ ✓ packages/core/test/agent/permission-ask.test.ts (4 tests) 1574ms
+   ✓ C1 权限 ask 集成（executeCall + askUser） > askUser allow → 工具真执行（.env 被写，tool/result 非 error）  444ms
+   ✓ C1 权限 ask 集成（executeCall + askUser） > askUser deny → tool/result error「用户拒绝」，.env 未被写  358ms
+   ✓ C1 权限 ask 集成（executeCall + askUser） > 无 askUser（run/server 缺省）→ ask 命中 fail-safe deny（不悄悄放行）  429ms
+   ✓ C1 权限 ask 集成（executeCall + askUser） > ask 哨兵不进事件日志（tool/result 无 __policyAsk 残留）  343ms
+ ✓ packages/core/test/agent/system-prompt-record.test.ts (3 tests) 1596ms
+   ✓ prompt/system：这一轮真发出去的 system 落日志 > ★ 只在**变化时**记：同配置连跑两轮仍只有一条；换模型后多一条  705ms
+   ✓ prompt/system：这一轮真发出去的 system 落日志 > ★ 工具面指纹也落日志：**工具集变了要再记一条**，且记的是最终真发出去的那一套  618ms
+ ✓ packages/core/test/agent/tools/tools.test.ts (11 tests) 526ms
+ ✓ packages/core/test/agent/subagent.test.ts (6 tests) 1514ms
+   ✓ AgentRunner enableSubagent E2E > 主代理调 subagent → 子代理（独立 session）跑 read_file → 结果回主，主 log 记 start/report  735ms
+   ✓ AgentRunner enableSubagent E2E > 单层防线：子代理无 subagent 工具（enableSubagent 不继承）→ 调 subagent 得未注册 error  610ms
+ ✓ packages/core/test/agent/runner.test.ts (5 tests) 3293ms
+   ✓ AgentRunner.run > reasoning 落日志但**不混进正文**（content = text 分片 + reasoning 分片）  2270ms
+ ✓ packages/core/test/agent/tools/grep-glob.test.ts (24 tests) 6158ms
+   ✓ glob 截断 > 结果超 100 → truncated/notice + 前 100  4991ms
+ ✓ packages/core/test/agent/permission-session-grant.test.ts (4 tests) 660ms
+   ✓ 本会话总是允许：授予真的免掉后续确认（真通道 + 真 policy） > ★ 第一次选 allow-session ⇒ 授予进账本；第二次**不再问**（日志里没有新的 ask/requested）  330ms
+ ✓ packages/core/test/agent/assistant-text-with-toolcalls.test.ts (3 tests) 1248ms
+   ✓ assistant 文本 + 工具调用同轮落盘 > 对照：只有工具调用（无文本）→ 形状与从前一致（不塞空文本块）  313ms
+   ✓ assistant 文本 + 工具调用同轮落盘 > ★ 验证者那类路径：中间轮的文本现在能被 verify_work 看见（不再静默丢弃）  650ms
+ ✓ packages/core/test/agent/subagent-roles-wiring.test.ts (3 tests) 1382ms
+   ✓ R9 装配层：角色真的约束了子代理 > ★ 子代理发给模型的工具清单 = **角色白名单**（write_file/grep 都不在），persona 进系统提示，model 换成角色的  673ms
+   ✓ R9 装配层：角色真的约束了子代理 > ★ 角色没声明 model ⇒ 继承主代理的模型（决策：model 是可选的差异化，不是必填）  583ms
+ ✓ packages/core/test/agent/bash-exit-semantics.test.ts (11 tests) 970ms
+ ❯ packages/core/test/agent/turn-heartbeat-wiring.test.ts (2 tests | 1 failed) 1454ms
+   ✓ ★ turn 心跳接线（P0-03 第四件） > ★ 边界段卡住 ⇒ 硬顶把它按停（run 正常返回，不挂死），提示与硬顶各回调一次 271ms
+   × ★ turn 心跳接线（P0-03 第四件） > ★ 不装心跳 ⇒ 老行为（这一段仍会守着外部 signal，只是没有提示/硬顶） 1183ms
+     → 外部 signal 仍能中止这一段: expected false to be true // Object.is equality
+ ✓ packages/core/test/agent/edit-loop.test.ts (3 tests) 1302ms
+   ✓ read-first 门（dispatch 层） > 未 read_file 直接 edit → 被拦（tool/result error 需先 read）  307ms
+   ✓ read-first 门（dispatch 层） > read_file 后 edit → 放行改成功  664ms
+   ✓ read-first 门（dispatch 层） > write_file 覆盖已存在文件但未先 read_file → 被拦（dispatch 文件门）  332ms
+ ✓ packages/core/test/agent/prompt.test.ts (36 tests) 1423ms
+   ✓ extraSystem → 动态 context 块（不进 system，**进日志**） > run 带 extraSystem → context 块在 system 外、位于**消息尾部**，且**落在事件日志里**  375ms
+   ✓ extraSystem → 动态 context 块（不进 system，**进日志**） > env 快照 + 自动相关记忆：首轮注入、跨轮去重（第二轮不再注入该记忆）、块进日志  461ms
+   ✓ extraSystem → 动态 context 块（不进 system，**进日志**） > 自动记忆去重后回填：top-N 已注入时下一轮仍注入未注入 fact（先 filter 后 slice）  398ms
+ ✓ packages/core/test/agent/thinking-roundtrip.test.ts (4 tests) 701ms
+ ✓ packages/core/test/agent/async-subagent.test.ts (8 tests) 559ms
+ ✓ packages/core/test/agent/parallel-tools.test.ts (2 tests) 642ms
+   ✓ 并行工具执行 > LLM 一次回 2 个 read_file → 都执行、tool/result 内容正确、seq 连续  356ms
+ ✓ packages/core/test/agent/text-loop-recovery.test.ts (2 tests) 758ms
+   ✓ textLoop 真实接入（重复文本 → 兜底，而非等 nudges 耗尽） > ★ 调工具不表态 + 每次纠正都回同一段文本 → textLoop 介入并如实收尾（不死循环）  421ms
+   ✓ textLoop 真实接入（重复文本 → 兜底，而非等 nudges 耗尽） > 每轮回不同文本 → textLoop 静默（正常完成契约往返不受影响）  337ms
+ ✓ packages/core/test/agent/tools/read-file.test.ts (15 tests) 938ms
+ ✓ packages/core/test/agent/lsp-edit-loop.test.ts (1 test) 676ms
+   ✓ write/edit 后置诊断 E2E（真 demo LSP server） > write 含 BROKEN → result 带诊断块；edit 修复 → 诊断清空块消失  676ms
+ ✓ packages/core/test/agent/goal-mode.test.ts (3 tests) 692ms
+ ✓ packages/core/test/agent/workflow.test.ts (9 tests) 1070ms
+   ✓ workflow 真 AgentRunner（enableWorkflow + 事件溯源 + 单层防线） > 主代理调 workflow → node 真实跑子代理，主 log 落 workflow/start + subagent + workflow/end  598ms
+ ✓ packages/core/test/agent/start-in-plan.test.ts (3 tests) 804ms
+   ✓ startInPlanMode（--plan 的 runner 接缝） > ★ 护栏生效：plan 模式下写类工具被拒（除了计划文件）  366ms
+ ✓ packages/core/test/agent/cache-break.test.ts (18 tests) 698ms
+   ✓ E2E：缓存断裂被点名（G1-04） > ★ 改了一个工具的描述 ⇒ 日志里点名「字段 tool-schema 从 A 变 B（工具 X）」+ 复盘指针  339ms
+   ✓ E2E：缓存断裂被点名（G1-04） > 没有变化（同会话同工具面）⇒ 不写断裂事件（别把正常续跑当断裂）  354ms
+ ✓ packages/core/test/agent/permission-risk-level.test.ts (18 tests) 437ms
+ ✓ packages/core/test/agent/ask-user-question.test.ts (5 tests) 543ms
+   ✓ ask_user_question 装配（真 AgentRunner + mock LLM） > 不注入 askQuestion → 工具集里没有 ask_user_question  311ms
+ ✓ packages/core/test/agent/agent-session.test.ts (7 tests) 431ms
+ ✓ packages/core/test/agent/tools/bash-cap.test.ts (4 tests) 329ms
+ ✓ packages/core/test/agent/async-agent.test.ts (13 tests) 113ms
+ ✓ packages/core/test/agent/project-docs.test.ts (13 tests) 423ms
+ ✓ packages/core/test/agent/tools/repo-graph.test.ts (16 tests) 890ms
+ ✓ packages/core/test/agent/tools/sandbox-cloud.test.ts (26 tests) 390ms
+ ✓ packages/core/test/agent/repeat-reminder.test.ts (19 tests) 344ms
+   ✓ run 集成（命中提醒注入下一轮 request，不否决执行） > 连续 3 次相同 read_file → 第 4 轮 request 含 repeat-reminder，工具仍正常执行  339ms
+ ✓ packages/core/test/agent/policy-loop.test.ts (1 test) 326ms
+   ✓ policy + tool 循环 > 逃逸 cwd 的 read_file 被拒 → LLM 改允许路径 → 成功读到（spec 决策⑥）  326ms
+ ✓ packages/core/test/agent/denial.test.ts (11 tests) 2728ms
+   ✓ 前缀耦合：dispatch 渲染 ↔ 计数识别同源 > ★ 策略 deny 经 executeCall 落到结果时，用的是 POLICY_DENY_PREFIX  2724ms
+ ✓ packages/core/test/agent/file-gate.test.ts (13 tests) 313ms
+ ✓ packages/core/test/agent/workflow-orchestrator.test.ts (11 tests) 60ms
+ ✓ packages/core/test/agent/bash-command-scan.test.ts (59 tests) 43ms
+ ✓ packages/core/test/agent/todo.test.ts (7 tests) 372ms
+   ✓ todo_write 跨轮持久化（真 AgentRunner） > 回合1 写 todo → 回合2 restore 后 state.todos 仍在（事件日志真相）  369ms
+ ✓ packages/core/test/agent/team-peer.test.ts (24 tests) 225ms
+ ✓ packages/core/test/agent/task-list.test.ts (11 tests) 2972ms
+   ✓ ★ 无残留：已归一的三个查询工具名不得回到代码里 > packages/*/src 下非注释处 0 处出现  2969ms
+ ✓ packages/core/test/agent/tools/sandbox-unshare.test.ts (12 tests) 32ms
+ ✓ packages/core/test/agent/env-scrub.test.ts (5 tests) 44ms
+ ✓ packages/core/test/agent/runner-stream.test.ts (1 test) 246ms
+ ✓ packages/core/test/agent/skill-tool.test.ts (9 tests) 478ms
+ ✓ packages/core/test/agent/terminal-tool.test.ts (8 tests) 37434ms
+   ✓ 终端工具与 bash 共用同一扇门（spec/policy.md 演进节） > ★ 结构门：沙箱只有一处缝隙（不许长出第二条 spawn 路径）  3267ms
+   ✓ 终端工具（真 PTY） > ★ 真会话：open → send → read → list → close；窄档下 send 被拒（钉档）  30513ms
+   ✓ 接线：工具的声明必须真的进到执行元数据（活体抓到的那条链） > ★ 声明 interactiveShell → toolMetaOf 必须带出来（漏了 = 门在真跑里静默失效）  3432ms
+ ✓ packages/core/test/agent/tools/edit.test.ts (5 tests) 216ms
+ ✓ packages/core/test/agent/tools/multiedit.test.ts (6 tests) 237ms
+ ✓ packages/core/test/agent/code-graph.test.ts (14 tests) 10ms
+ ✓ packages/core/test/agent/verify-tool.test.ts (24 tests) 8ms
+ ✓ packages/core/test/agent/permission-modify.test.ts (6 tests) 26ms
+ ✓ packages/core/test/agent/tool-images.test.ts (7 tests) 64ms
+ ✓ packages/core/test/agent/escalation.test.ts (6 tests) 3ms
+ ✓ packages/core/test/agent/run-registry.test.ts (9 tests) 4ms
+ ✓ packages/core/test/agent/guardian.test.ts (9 tests) 10ms
+ ✓ packages/core/test/agent/style-drift.test.ts (18 tests) 5ms
+ ✓ packages/core/test/agent/escalation-ledger.test.ts (10 tests) 5ms
+ ✓ packages/core/test/agent/subagent-roles.test.ts (10 tests) 22ms
+ ✓ packages/core/test/agent/tool-schema.test.ts (4 tests) 5ms
+ ✓ packages/core/test/agent/command-semantics.test.ts (23 tests) 4ms
+ ✓ packages/core/test/agent/stall-watchdog.test.ts (17 tests) 4ms
+ ✓ packages/core/test/agent/declare-unverifiable.test.ts (8 tests) 3ms
+ ✓ packages/core/test/agent/council-plan.test.ts (20 tests) 6ms
+ ✓ packages/core/test/agent/bash-rules.test.ts (10 tests | 1 skipped) 4ms
+ ✓ packages/core/test/agent/tool-registry.test.ts (5 tests) 3ms
+ ✓ packages/core/test/agent/web-fetch.test.ts (7 tests) 3ms
+ ✓ packages/core/test/agent/permission-options.test.ts (15 tests) 3ms
+ ✓ packages/core/test/agent/timeout-ladder.test.ts (8 tests) 3ms
+ ✓ packages/core/test/agent/to-llm.test.ts (14 tests) 4ms
+ ✓ packages/core/test/agent/council-debate.test.ts (16 tests) 5ms
+ ✓ packages/core/test/agent/task-status.test.ts (8 tests) 3ms
+ ✓ packages/core/test/agent/turn-heartbeat.test.ts (7 tests) 3ms
+ ↓ packages/core/test/agent/sandbox-bwrap-real.test.ts (1 test | 1 skipped)
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 9 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  packages/core/test/agent/sandbox-availability.test.ts > 真环境探针（不打桩，跑当前平台的真实后端） > darwin：seatbelt 探针真跑通过 → 可用（partial）
+AssertionError: expected 'none' to be 'seatbelt' // Object.is equality
+
+Expected: [32m"seatbelt"[39m
+Received: [31m"none"[39m
+
+ ❯ packages/core/test/agent/sandbox-availability.test.ts:102:23
+    100|     setSandboxProbe(undefined)
+    101|     const a = sandboxAvailability()
+    102|     expect(a.backend).toBe('seatbelt')
+       |                       ^
+    103|     expect(a.enforcement).toBe('partial')
+    104|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/9]⎯
+
+ FAIL  packages/core/test/agent/sandbox-c4.test.ts > sandbox 平台探测 > platformSandboxKind：darwin→seatbelt，否则 bwrap/none；hasActiveSandbox 与之一致
+AssertionError: expected 'none' to be 'seatbelt' // Object.is equality
+
+Expected: [32m"seatbelt"[39m
+Received: [31m"none"[39m
+
+ ❯ packages/core/test/agent/sandbox-c4.test.ts:14:53
+     12|     const expected = process.platform === 'darwin' ? 'seatbelt' : proc…
+     13|     // linux 上若无 bwrap 则 none——期望放宽为「darwin 固定 seatbelt」
+     14|     if (process.platform === 'darwin') expect(kind).toBe('seatbelt')
+       |                                                     ^
+     15|     else expect(['bwrap', 'none']).toContain(kind)
+     16|     expect(hasActiveSandbox()).toBe(kind !== 'none')
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/9]⎯
+
+ FAIL  packages/core/test/agent/turn-heartbeat-wiring.test.ts > ★ turn 心跳接线（P0-03 第四件） > ★ 不装心跳 ⇒ 老行为（这一段仍会守着外部 signal，只是没有提示/硬顶）
+AssertionError: 外部 signal 仍能中止这一段: expected false to be true // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- true[39m
+[31m+ false[39m
+
+ ❯ packages/core/test/agent/turn-heartbeat-wiring.test.ts:122:47
+    120|     const result = await p
+    121|     await decision.fiber.dispose()
+    122|     expect(seen.aborted, '外部 signal 仍能中止这一段').toBe(true)
+       |                                               ^
+    123|     expect(result.reply).toBeTruthy()
+    124|   }, 20_000)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/9]⎯
+
+ FAIL  packages/core/test/agent/tools/sandbox.test.ts > buildSandboxProfile > ★ fail **closed**：路径不安全时 bashTool 报错且命令**不执行**（不是回落成裸跑）
+AssertionError: expected 'success' to be 'error' // Object.is equality
+
+Expected: [32m"error"[39m
+Received: [31m"success"[39m
+
+ ❯ packages/core/test/agent/tools/sandbox.test.ts:89:22
+     87| 
+     88|     const res = await bashTool.run({ command: `touch ${canary}`, cwd: …
+     89|     expect(res.kind).toBe('error') // 可见地失败（错误信息含「工作区路径」）
+       |                      ^
+     90|     expect(res.kind === 'error' && res.message).toMatch(/工作区路径/)
+     91|     expect(existsSync(canary)).toBe(false) // 且没跑（闭）
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/9]⎯
+
+ FAIL  packages/core/test/agent/tools/sandbox.test.ts > bash sandbox 集成（macOS sandbox-exec） > sandbox 下写 /etc 被拒、workspace 内写成功、禁网
+AssertionError: expected '<!doctype html><html lang=en><head><m…' to match /Could not resolve|not permitted/i
+
+[32m- Expected:[39m 
+/Could not resolve|not permitted/i
+
+[31m+ Received:[39m 
+"<!doctype html><html lang=en><head><meta charset=utf-8><link rel=icon href=data:,><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Example Domain</title><style>html{color-scheme:light dark;background:light-dark(#eee,#222)}body{font:16px/1.6 system-ui,sans-serif;max-width:26em;margin:auto;padding:25vh 2em 2em;text-align:center}</style></head><body><p>This domain is for use in documentation examples without needing permission. This is not a service; avoid relying on it for testing and monitoring purposes.</p><script src=/s.js></script></body></html>
+[未在 OS 沙箱内执行——seatbelt：sandbox-exec 存在但探针失败（系统策略拒绝了 profile——少见，需查 secure boot/企业策略）]"
+
+ ❯ packages/core/test/agent/tools/sandbox.test.ts:130:66
+    128|     // 禁网：curl 无法解析
+    129|     const net = await bashTool.run({ command: 'curl -sS -m 3 https://e…
+    130|     expect(net.kind === 'success' ? (net.output as string) : '').toMat…
+       |                                                                  ^
+    131| 
+    132|     // 对照：无 sandbox curl 正常
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/9]⎯
+
+ FAIL  packages/core/test/agent/tools/sandbox.test.ts > 只读档集成（真跑 sandbox-exec） > ★ 只读档三断言：工作区写被拒、读照常、写 /dev/null 放行（git 类命令可用）
+AssertionError: expected +0 not to be +0 // Object.is equality
+ ❯ packages/core/test/agent/tools/sandbox.test.ts:172:33
+    170| 
+    171|     const writeTry = run(`echo x > ${target}`)
+    172|     expect(writeTry.status).not.toBe(0) // ① 文件系统写被拒
+       |                                 ^
+    173|     expect(writeTry.stderr).toContain('Operation not permitted')
+    174| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/9]⎯
+
+ FAIL  packages/core/test/agent/tools/sandbox.test.ts > 只读档集成（真跑 sandbox-exec） > ★ 可写档：工作区在 /Users 下（$HOME 内）——区内可写、区外仍拒（旧顺序下这里整条失败）
+AssertionError: expected +0 not to be +0 // Object.is equality
+ ❯ packages/core/test/agent/tools/sandbox.test.ts:215:32
+    213|     expect(inside.status).toBe(0)
+    214|     const outside = run(`echo x > ${join(base, 'nope.txt')}`) // 区外（仍在…
+    215|     expect(outside.status).not.toBe(0)
+       |                                ^
+    216|     expect(outside.stderr).toContain('Operation not permitted')
+    217|     await rm(base, { recursive: true, force: true })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/9]⎯
+
+ FAIL  packages/core/test/agent/tools/sandbox.test.ts > 只读档集成（真跑 sandbox-exec） > ★ 只读档下 git 只读命令可用（真跑事现场：git log/status 曾整条 Operation not permitted）
+AssertionError: expected +0 not to be +0 // Object.is equality
+ ❯ packages/core/test/agent/tools/sandbox.test.ts:242:30
+    240|     // 同档下真写仍被拒（只读语义未被豁免破坏）
+    241|     const write = run(`cd ${repo} && echo z >> a.txt`)
+    242|     expect(write.status).not.toBe(0)
+       |                              ^
+    243|   })
+    244| })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/9]⎯
+
+ FAIL  packages/core/test/agent/tools/tool-names.test.ts > 结构门：工具名单一来源（names.ts） > ★ 判据①：工具名位置不得出现字面量；判据②：无歧义工具名不得作字面量
+AssertionError: 硬编码工具名 3 处：
+packages/core/src/session/storage/side-channel.ts:96 [字面量] write_file
+packages/core/src/session/storage/side-channel.ts:105 [字面量] multiedit
+packages/core/src/session/storage/side-channel.ts:108 [字面量] multiedit: expected [ …(3) ] to deeply equal []
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- [][39m
+[31m+ [[39m
+[31m+   "packages/core/src/session/storage/side-channel.ts:96 [字面量] write_file",[39m
+[31m+   "packages/core/src/session/storage/side-channel.ts:105 [字面量] multiedit",[39m
+[31m+   "packages/core/src/session/storage/side-channel.ts:108 [字面量] multiedit",[39m
+[31m+ ][39m
+
+ ❯ packages/core/test/agent/tools/tool-names.test.ts:161:84
+    159|       })
+    160|     }
+    161|     expect(violations, `硬编码工具名 ${violations.length} 处：\n${violations.j…
+       |                                                                                    ^
+    162|   }, 30_000)
+    163| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[9/9]⎯
+
+
+ Test Files  5 failed | 114 passed | 1 skipped (120)
+      Tests  9 failed | 1484 passed | 8 skipped (1501)
+   Start at  17:20:37
+   Duration  157.33s (transform 5.40s, setup 3.51s, collect 391.61s, tests 231.93s, environment 11ms, prepare 134.61s)
+
+EXIT=1

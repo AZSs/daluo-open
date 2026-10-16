@@ -1,0 +1,114 @@
+✓ 基线绿：packages/cli/test/doctor.test.ts —— Tests  14 passed (14)；开始跑 12 条变异
+
+✓ M1 全局记忆落点去掉 create:false（doctor 会 mkdir 出配置根）
+    退出码 1 · 目标跑过 ✓ · 断言失败 有 · 还原一致 ✓（40f5729d）
+    ↳ ❯ packages/cli/test/doctor.test.ts (14 tests | 2 failed) 283ms
+    ↳ × runDoctorCommand > ★ 只读：跑一遍，`cwd` 与配置根下**一个新条目都没建出来**（`.daluo/` 尤其不许冒） 26ms
+    ↳ × runDoctorCommand > ★ 造一个 fail（配置根被同名**文件**顶掉）⇒ 退出码 1，且输出点名是哪一项 27ms
+    ↳ Test Files  1 failed (1)
+    ↳ Tests  2 failed | 12 passed (14)
+    ↳ FAIL  packages/cli/test/doctor.test.ts > runDoctorCommand > ★ 只读：跑一遍，`cwd` 与配置根下**一个新条目都没建出来**（`.daluo/` 尤其不许冒）
+    ↳ FAIL  packages/cli/test/doctor.test.ts > runDoctorCommand > ★ 造一个 fail（配置根被同名**文件**顶掉）⇒ 退出码 1，且输出点名是哪一项
+
+✓ M2 项目记忆落点去掉 create:false（doctor 会 mkdir 出 cwd/.daluo）
+    退出码 1 · 目标跑过 ✓ · 断言失败 有 · 还原一致 ✓（40f5729d）
+    ↳ ❯ packages/cli/test/doctor.test.ts (14 tests | 1 failed) 264ms
+    ↳ × runDoctorCommand > ★ 只读：跑一遍，`cwd` 与配置根下**一个新条目都没建出来**（`.daluo/` 尤其不许冒） 29ms
+    ↳ Test Files  1 failed (1)
+    ↳ Tests  1 failed | 13 passed (14)
+    ↳ FAIL  packages/cli/test/doctor.test.ts > runDoctorCommand > ★ 只读：跑一遍，`cwd` 与配置根下**一个新条目都没建出来**（`.daluo/` 尤其不许冒）
+
+✓ M3 落点表删掉 workspace（覆盖守卫该抓）
+    退出码 1 · 目标跑过 ✓ · 断言失败 有 · 还原一致 ✓（40f5729d）
+    ↳ ❯ packages/cli/test/doctor.test.ts (14 tests | 2 failed) 203ms
+    ↳ × 日志落点 > ★ 覆盖 `JSONL_LOGS` 注册表的**每一种** kind（漏一种就红） 19ms
+    ↳ × 日志落点 > 渲染段落列出每个落点（路径 + 存在/缺失） 11ms
+    ↳ Test Files  1 failed (1)
+    ↳ Tests  2 failed | 12 passed (14)
+    ↳ FAIL  packages/cli/test/doctor.test.ts > 日志落点 > ★ 覆盖 `JSONL_LOGS` 注册表的**每一种** kind（漏一种就红）
+    ↳ FAIL  packages/cli/test/doctor.test.ts > 日志落点 > 渲染段落列出每个落点（路径 + 存在/缺失）
+
+✓ M4 退出码把 warn 也算 fail（doctor 变成门）
+    退出码 1 · 目标跑过 ✓ · 断言失败 有 · 还原一致 ✓（40f5729d）
+    ↳ ❯ packages/cli/test/doctor.test.ts (14 tests | 3 failed) 205ms
+    ↳ × runDoctorCommand > 默认环境（空仓 + 未配凭证 + 无沙箱）⇒ 退出码 0，两节都打出来 21ms
+    ↳ × runDoctorCommand > ★ `sandbox` / `llm-credentials` 缺是 `warn` 而非 `fail` —— 退出码仍 0 9ms
+    ↳ × runDoctorCommand > 有凭证 + 有沙箱 ⇒ 两项都 ok 9ms
+    ↳ Test Files  1 failed (1)
+    ↳ Tests  3 failed | 11 passed (14)
+    ↳ FAIL  packages/cli/test/doctor.test.ts > runDoctorCommand > 默认环境（空仓 + 未配凭证 + 无沙箱）⇒ 退出码 0，两节都打出来
+    ↳ FAIL  packages/cli/test/doctor.test.ts > runDoctorCommand > ★ `sandbox` / `llm-credentials` 缺是 `warn` 而非 `fail` —— 退出码仍 0
+    ↳ FAIL  packages/cli/test/doctor.test.ts > runDoctorCommand > 有凭证 + 有沙箱 ⇒ 两项都 ok
+
+✓ M5 config-dir 的 fail 判定失效（同名文件顶掉目录不再报错）
+    退出码 1 · 目标跑过 ✓ · 断言失败 有 · 还原一致 ✓（40f5729d）
+    ↳ ❯ packages/cli/test/doctor.test.ts (14 tests | 1 failed) 215ms
+    ↳ × runDoctorCommand > ★ 造一个 fail（配置根被同名**文件**顶掉）⇒ 退出码 1，且输出点名是哪一项 34ms
+    ↳ Test Files  1 failed (1)
+    ↳ Tests  1 failed | 13 passed (14)
+    ↳ FAIL  packages/cli/test/doctor.test.ts > runDoctorCommand > ★ 造一个 fail（配置根被同名**文件**顶掉）⇒ 退出码 1，且输出点名是哪一项
+
+✓ M6 坏设置文件被吞成 ok（正是该检查要抓的静默退化）
+    退出码 1 · 目标跑过 ✓ · 断言失败 有 · 还原一致 ✓（40f5729d）
+    ↳ ❯ packages/cli/test/doctor.test.ts (14 tests | 1 failed) 214ms
+    ↳ × runDoctorCommand > `settings`：不存在 ⇒ ok（明细写明用缺省）；写入坏 JSON ⇒ fail 35ms
+    ↳ Test Files  1 failed (1)
+    ↳ Tests  1 failed | 13 passed (14)
+    ↳ FAIL  packages/cli/test/doctor.test.ts > runDoctorCommand > `settings`：不存在 ⇒ ok（明细写明用缺省）；写入坏 JSON ⇒ fail
+
+✓ M7 Node 下限与 package.json 漂移
+    退出码 1 · 目标跑过 ✓ · 断言失败 有 · 还原一致 ✓（40f5729d）
+    ↳ ❯ packages/cli/test/doctor.test.ts (14 tests | 1 failed) 250ms
+    ↳ × Node 下限口径 > ★ `MIN_NODE_VERSION` 与 `package.json` 的 `engines.node` 下限一致 16ms
+    ↳ Test Files  1 failed (1)
+    ↳ Tests  1 failed | 13 passed (14)
+    ↳ FAIL  packages/cli/test/doctor.test.ts > Node 下限口径 > ★ `MIN_NODE_VERSION` 与 `package.json` 的 `engines.node` 下限一致
+
+✓ M8 会话数把非 .jsonl 也算进去
+    退出码 1 · 目标跑过 ✓ · 断言失败 有 · 还原一致 ✓（40f5729d）
+    ↳ ❯ packages/cli/test/doctor.test.ts (14 tests | 1 failed) 265ms
+    ↳ × runDoctorCommand > 会话目录存在时明细带**会话数**（读 `.jsonl` 计数） 54ms
+    ↳ Test Files  1 failed (1)
+    ↳ Tests  1 failed | 13 passed (14)
+    ↳ FAIL  packages/cli/test/doctor.test.ts > runDoctorCommand > 会话目录存在时明细带**会话数**（读 `.jsonl` 计数）
+
+✓ M9 位置参数 / 未知选项不拒（静默忽略）
+    退出码 1 · 目标跑过 ✓ · 断言失败 有 · 还原一致 ✓（40f5729d）
+    ↳ ❯ packages/cli/test/doctor.test.ts (14 tests | 1 failed) 237ms
+    ↳ × runDoctorCommand > 给位置参数 / 未知选项 ⇒ 退出码 42（EXIT.input）+ usage，不静默忽略 21ms
+    ↳ Test Files  1 failed (1)
+    ↳ Tests  1 failed | 13 passed (14)
+    ↳ FAIL  packages/cli/test/doctor.test.ts > runDoctorCommand > 给位置参数 / 未知选项 ⇒ 退出码 42（EXIT.input）+ usage，不静默忽略
+
+✓ M10 sessions-dir 缺失报 ok（存在性自我实现的反面）
+    退出码 1 · 目标跑过 ✓ · 断言失败 有 · 还原一致 ✓（40f5729d）
+    ↳ ❯ packages/cli/test/doctor.test.ts (14 tests | 1 failed) 253ms
+    ↳ × runDoctorCommand > ★ 存在性如实：`.daluo/sessions` 不存在 ⇒ `sessions-dir` **不是 ok**，且落点报「缺失」 22ms
+    ↳ Test Files  1 failed (1)
+    ↳ Tests  1 failed | 13 passed (14)
+    ↳ FAIL  packages/cli/test/doctor.test.ts > runDoctorCommand > ★ 存在性如实：`.daluo/sessions` 不存在 ⇒ `sessions-dir` **不是 ok**，且落点报「缺失」
+
+✓ M11 落点行永远标「存在」（存在性不如实）
+    退出码 1 · 目标跑过 ✓ · 断言失败 有 · 还原一致 ✓（40f5729d）
+    ↳ ❯ packages/cli/test/doctor.test.ts (14 tests | 1 failed) 267ms
+    ↳ × runDoctorCommand > ★ 存在性如实：`.daluo/sessions` 不存在 ⇒ `sessions-dir` **不是 ok**，且落点报「缺失」 27ms
+    ↳ Test Files  1 failed (1)
+    ↳ Tests  1 failed | 13 passed (14)
+    ↳ FAIL  packages/cli/test/doctor.test.ts > runDoctorCommand > ★ 存在性如实：`.daluo/sessions` 不存在 ⇒ `sessions-dir` **不是 ok**，且落点报「缺失」
+
+✓ M12 compareSemver 比较方向反转（node 判定失效）
+    退出码 1 · 目标跑过 ✓ · 断言失败 有 · 还原一致 ✓（40f5729d）
+    ↳ ❯ packages/cli/test/doctor.test.ts (14 tests | 4 failed) 253ms
+    ↳ × runDoctorCommand > 默认环境（空仓 + 未配凭证 + 无沙箱）⇒ 退出码 0，两节都打出来 25ms
+    ↳ × runDoctorCommand > `node` 检查：真版本满足下限 ⇒ ok；注入低版本 ⇒ fail + 退出码 1 12ms
+    ↳ × runDoctorCommand > ★ `sandbox` / `llm-credentials` 缺是 `warn` 而非 `fail` —— 退出码仍 0 12ms
+    ↳ × runDoctorCommand > 有凭证 + 有沙箱 ⇒ 两项都 ok 12ms
+    ↳ Test Files  1 failed (1)
+    ↳ Tests  4 failed | 10 passed (14)
+    ↳ FAIL  packages/cli/test/doctor.test.ts > runDoctorCommand > 默认环境（空仓 + 未配凭证 + 无沙箱）⇒ 退出码 0，两节都打出来
+    ↳ FAIL  packages/cli/test/doctor.test.ts > runDoctorCommand > `node` 检查：真版本满足下限 ⇒ ok；注入低版本 ⇒ fail + 退出码 1
+    ↳ FAIL  packages/cli/test/doctor.test.ts > runDoctorCommand > ★ `sandbox` / `llm-credentials` 缺是 `warn` 而非 `fail` —— 退出码仍 0
+    ↳ FAIL  packages/cli/test/doctor.test.ts > runDoctorCommand > 有凭证 + 有沙箱 ⇒ 两项都 ok
+
+
+全部变异真红（每条都让目标判据以断言失败变红）

@@ -1,0 +1,1506 @@
+
+> @daluo/daluo@0.1.0 check
+> npm run typecheck && npm run check:erasable && npm run check:completeness && npm run check:templates && npm run check:site && npm run check:budget && npm test
+
+
+> @daluo/daluo@0.1.0 typecheck
+> tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/tsbuildinfo
+
+
+> @daluo/daluo@0.1.0 check:erasable
+> node scripts/check-erasable.ts
+
+(node:67876) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✓ 已扫 267 个 .ts，全部可被 Node strip 模式解析（原生直跑前提满足）
+
+> @daluo/daluo@0.1.0 check:completeness
+> node scripts/check-completeness.ts
+
+✓ 完整度门通过：已扫 246 个源文件，注释无未完成标记（TODO.md 引用与技术性 stub 不误报）
+
+> @daluo/daluo@0.1.0 check:templates
+> node scripts/check-embedded-templates.ts
+
+✓ 已扫 1 段嵌入模板（uiHtml 的返回值），都是正常闭合
+
+> @daluo/daluo@0.1.0 check:site
+> node scripts/check-docs-site.ts
+
+闸自测通过：干净样例不报；重叠 / 未闭合 / 虚构引用 / 越界行号 / 摘录与出处不符 / code 内漏转义（含带属性）/ 摘录块配不上 / 引用不在基准 必报 / 裸 basename 重名不误报
+扫描 docs：6 个页面，样式表字号 19 条
+站点自检通过（6 个页面，含 5 个章节页）。
+
+> @daluo/daluo@0.1.0 check:budget
+> node scripts/check-source-budget.ts
+
+✓ 源码预算棘轮通过：已扫 253 个源文件，6 个点名巨石（红线 800 行）
+
+> @daluo/daluo@0.1.0 test
+> vitest run
+
+
+ RUN  v3.2.7 /Users/zhangzhi/Documents/myproject/daluo
+
+ ❯ packages/core/test/agent/sandbox-c4.test.ts (8 tests | 1 failed) 50ms
+   × sandbox 平台探测 > platformSandboxKind：darwin→seatbelt，否则 bwrap/none；hasActiveSandbox 与之一致 48ms
+     → expected 'none' to be 'seatbelt' // Object.is equality
+   ✓ bwrap 计划器（linux，纯函数） > buildBwrapProfileArgs：禁网 + bind workspace 可写 + chdir + 只读系统 1ms
+   ✓ bwrap 计划器（linux，纯函数） > sandboxLaunch 按平台返回（darwin seatbelt 带 profile / 其它回退），不抛 0ms
+   ✓ seatbelt profile（回归，darwin 真跑由 bash sandbox 集成覆盖） > profile 结构：allow workspace 写 + deny 破坏面/网络 0ms
+   ✓ readOnlyRoots：只读挂进来，写不了（R16） > ★ bwrap：技能根是 `--ro-bind`（只读），绝不是 `--bind`（可写） 0ms
+   ✓ readOnlyRoots：只读挂进来，写不了（R16） > ★ bwrap：不给根时参数与改动前**逐字相同** 0ms
+   ✓ readOnlyRoots：只读挂进来，写不了（R16） > ★ seatbelt：技能根的写 deny 必须排在 allow workspace **之后**（SBPL 后写覆盖，反了就白 deny） 0ms
+   ✓ readOnlyRoots：只读挂进来，写不了（R16） > ★ seatbelt：不给根时 profile 与改动前逐字相同 0ms
+ ❯ packages/core/test/agent/sandbox-availability.test.ts (11 tests | 1 failed | 1 skipped) 69ms
+   ✓ selectSandboxBackend（纯函数：平台链 × 探针） > darwin + 探针通过 → seatbelt，且 enforcement 如实为 partial（黑名单） 1ms
+   ✓ selectSandboxBackend（纯函数：平台链 × 探针） > linux + 探针通过 → bwrap，enforcement = full（白名单挂载） 0ms
+   ✓ selectSandboxBackend（纯函数：平台链 × 探针） > ★ 探针失败 → none（装了 bwrap 但起不来时必须如实说不可用，不能假称有沙箱） 0ms
+   ✓ selectSandboxBackend（纯函数：平台链 × 探针） > ★ win32 → none，且说明是「缺口 + 有参照」（可行动，不是一句「不支持」） 0ms
+   ✓ selectSandboxBackend（纯函数：平台链 × 探针） > 未知平台 → none 0ms
+   ✓ selectSandboxBackend（纯函数：平台链 × 探针） > 多档链：首个探针通过者胜（第一档失败 → 下探第二档） 4ms
+   ✓ selectSandboxBackend（纯函数：平台链 × 探针） > 生产链本身：darwin 单档 seatbelt / linux 两级 [bwrap, unshare]（full 先 partial 后）/ win32 空链（缺口） 0ms
+   ✓ sandboxAvailability（进程级缓存 + 注入探针） > 注入探针 false → 无可用沙箱；hasActiveSandbox 与之一致 6ms
+   ✓ sandboxAvailability（进程级缓存 + 注入探针） > 缓存生效：注入改变后需复位才重算（避免「探针一次偶然失败被永久记住」的反向问题） 6ms
+   × 真环境探针（不打桩，跑当前平台的真实后端） > darwin：seatbelt 探针真跑通过 → 可用（partial） 50ms
+     → expected 'none' to be 'seatbelt' // Object.is equality
+   ↓ 真环境探针（不打桩，跑当前平台的真实后端） > win32：无后端 → none，说明点明缺口与参照
+ ✓ packages/core/test/session/storage/event-size.test.ts (13 tests) 94ms
+ ❯ packages/core/test/agent/tools/sandbox.test.ts (14 tests | 5 failed) 1573ms
+   ✓ sandboxLaunch 回落分支（无 OS 沙箱平台，含 Windows） > kind=none 用平台默认 shell——不硬编码 /bin/bash 53ms
+   ✓ sandboxLaunch 回落分支（无 OS 沙箱平台，含 Windows） > 回落的 shell 真能 spawn（真跑 `-c echo`，不是查字符串） 15ms
+   ✓ buildSandboxProfile > 生成 profile：deny /Users 等破坏面 + 末条 allow workspace + deny network 0ms
+   ✓ buildSandboxProfile > ★ 工作区路径含引号/换行/反斜杠 → fail loud（不给「注入 profile 规则」的机会） 0ms
+   × buildSandboxProfile > ★ fail **closed**：路径不安全时 bashTool 报错且命令**不执行**（不是回落成裸跑） 385ms
+     → expected 'success' to be 'error' // Object.is equality
+   ✓ buildSandboxProfile > 对照：正常路径（空格 / 中文 / 点）照常生成，不误伤 0ms
+   ✓ buildSandboxProfile > ★ workspace 在 /Users 下：allow 必须在 deny /Users **之后**（seatbelt 后写覆盖——旧顺序把写全拒了） 0ms
+   × bash sandbox 集成（macOS sandbox-exec） > sandbox 下写 /etc 被拒、workspace 内写成功、禁网 581ms
+     → expected '<!doctype html><html lang=en><head><m…' to match /Could not resolve|not permitted/i
+   ✓ buildSandboxProfile / buildBwrapProfileArgs：只读档 > ★ seatbelt 只读档：deny file-write* + 仅字符设备写豁免 + 仍禁网 0ms
+   ✓ buildSandboxProfile / buildBwrapProfileArgs：只读档 > ★ bwrap 只读档：workspace 用 --ro-bind 而非 --bind 0ms
+   × 只读档集成（真跑 sandbox-exec） > ★ 只读档三断言：工作区写被拒、读照常、写 /dev/null 放行（git 类命令可用） 19ms
+     → expected +0 not to be +0 // Object.is equality
+   ✓ 只读档集成（真跑 sandbox-exec） > ★ 工具级端到端：工作区在 $HOME 下时 bashTool 真能写（本 bug 的**用户可见症状**） 238ms
+   × 只读档集成（真跑 sandbox-exec） > ★ 可写档：工作区在 /Users 下（$HOME 内）——区内可写、区外仍拒（旧顺序下这里整条失败） 49ms
+     → expected +0 not to be +0 // Object.is equality
+   × 只读档集成（真跑 sandbox-exec） > ★ 只读档下 git 只读命令可用（真跑事现场：git log/status 曾整条 Operation not permitted） 231ms
+     → expected +0 not to be +0 // Object.is equality
+ ✓ packages/core/test/session/scheduler/completion-guard.test.ts (68 tests) 4536ms
+ ✓ packages/core/test/session/scheduler/overflow.test.ts (9 tests) 7201ms
+   ✓ overflow step（注入信号） > ctx.overflow 触发 → compact（真跑）→ 回 request（游标回归，request 执行两次）  1168ms
+   ✓ compact step（真实 compaction 引擎） > 有 session → 真 append compaction/summary 且 next=request  1260ms
+   ✓ compact step（真实 compaction 引擎） > compact 后重置自动记忆去重/预算（镜像 request-step 预算压缩路径）  867ms
+   ✓ compact step（真实 compaction 引擎） > ★ 熔断：超过 maxCompactions → 优雅停（end + ctx.compactionStop），不再 throw  810ms
+   ✓ compact step（真实 compaction 引擎） > ★ 默认熔断阈值 = 3（对齐 claudecode/codex/sirius 的 3 次）  875ms
+   ✓ compact step（真实 compaction 引擎） > keepMessages 逐次减半（ctx.compactBudget.keepMessages 优先）+ minKeep 下限  2174ms
+ ✓ packages/cli/test/exit-code-e2e.test.ts (7 tests) 5398ms
+   ✓ 致命 LLM 错误 ⇒ 非 0 退出（真子进程，spec/b1-cli.md §2） > ★ network：base URL 指向没人听的端口 ⇒ exit 1（不许被当成成功）  2153ms
+   ✓ 致命 LLM 错误 ⇒ 非 0 退出（真子进程，spec/b1-cli.md §2） > ★ timeout：provider 卡住首字节 ⇒ exit 1（且提示可重试）  1455ms
+   ✓ 致命 LLM 错误 ⇒ 非 0 退出（真子进程，spec/b1-cli.md §2） > ★ config：三项凭证一个都没有 ⇒ exit 3（与网络类区分：配置要单独可判）  374ms
+   ✓ run 收了尾但「没干完」⇒ 非 0（对齐 claudecode headless，spec/b1-cli.md） > ★ 撞轮次预算：模型一直调工具、从不收尾 ⇒ exit 53 + 一行如实说明  493ms
+   ✓ run 收了尾但「没干完」⇒ 非 0（对齐 claudecode headless，spec/b1-cli.md） > ★ 阴性对照：正常收尾（模型给了文本）⇒ exit 0（别让这条修成「一律非 0」）  423ms
+ ✓ packages/core/test/terminal/session.test.ts (14 tests) 6216ms
+   ✓ 终端启动规格与受控环境（纯函数） > ★ 真 PTY：会话在 PTY 上跑（isatty=yes、真行列、job control 是真的）；rc 里不再要那两套 hack  3054ms
+   ✓ 终端会话（真进程 + 管道直连 shell） > ★ 首屏不被「空闲档」提前结掉：shell 起得比 idleSilenceMs 慢时，motd 仍是他的提示符（不是空串）  1440ms
+   ✓ 终端会话（真进程 + 管道直连 shell） > ★ 中断打得到前台命令（SIGINT 发给进程组）：sleep 被打断，shell 还活着  863ms
+   ✓ 终端会话（真进程 + 管道直连 shell） > ★ dispose 关掉进程组：状态转 exited，之后再写也没有输出  435ms
+ ✓ packages/cli/test/structured-output-e2e.test.ts (9 tests) 3793ms
+   ✓ --output-format json：stdout 恰好一个 result 对象，别无他物 > ★ 正常收尾 ⇒ 单行 JSON + result 字段 + exit 0（真子进程 + mock LLM）  467ms
+   ✓ --output-format json：stdout 恰好一个 result 对象，别无他物 > ★ 没干完（撞轮数预算）⇒ 仍是一个 result 对象，但 is_error=true + stop_reason，且退出码非 0  480ms
+   ✓ --output-format stream-json：流 ≡ 日志（同一份真相的实时通道） > ★ 事件行与日志文件逐行同序同内容；末行是 result；exit 0  428ms
+   ✓ --output-format 的参数面与老档回归 > ★ 老档回归：不带这个 flag 时 stdout 仍是「回复 + 日志:」两行（没被顺手改掉）  400ms
+   ✓ --stream 与 --output-format 正交：结构化档下增量走 stderr > ★ `--stream --output-format json` ⇒ stdout 仍是单个 result；增量出现在 stderr  405ms
+   ✓ --resume 时 result.session_id 取历史 id（不是本次新生成的） > ★ 同一日志续跑两次：两次的 session_id 相同；日志文件也只有那一个  883ms
+ ✓ packages/core/test/session/compaction.test.ts (11 tests) 4109ms
+   ✓ compactSession 触发原语 > 真 EventLog append 会话 → compact → 折叠为 [摘要]+保留窗口，遮蔽 toolCalls 清空  595ms
+   ✓ 压缩后重注文件附件（P0-2） > ★ 压缩后模型仍能看到刚读过的文件正文与路径（此前遮蔽即永久丢）  658ms
+   ✓ 压缩后重注文件附件（P0-2） > 单文件超限 → 截断并**明说只重注了前 N 字符**（不假装是全文）  558ms
+   ✓ 压缩后重注文件附件（P0-2） > 最多重注 N 个文件、同一文件读两次只重注一次（新→旧去重）  961ms
+   ✓ 压缩后重注文件附件（P0-2） > 读失败 → **如实记账**（skipped）且压缩仍成功（不成为新故障点）  513ms
+   ✓ 压缩后重注文件附件（P0-2） > 只认文件类工具：bash 的 tool-call 不产生重注（防把命令当路径去读）  616ms
+ ✓ packages/core/test/agent/repeat-guard.test.ts (17 tests) 11984ms
+   ✓ runner E2E：无进展打转优雅收尾（事故场景回归） > ★ 同一工具同参数永远重复 + 无预算 → 不抛异常，repeat-loop 优雅停（此前 250 次后 Scheduler 抛错）  602ms
+   ✓ runner E2E：无进展打转优雅收尾（事故场景回归） > ★ class 档：同工具**变参**永远重复 + 无预算 → repeat-loop（kind=class），停在 class 档附近  688ms
+   ✓ runner E2E：无进展打转优雅收尾（事故场景回归） > ★ 决策 9.1 回归：只读变参探索（真跑 59 连 grep 的形态）→ 不被 repeat 拦，由预算兜  1028ms
+   ✓ runner E2E：无进展打转优雅收尾（事故场景回归） > 零误伤：两个工具交替 + 参数每次不同 → 两档都不触发，由预算兜住  874ms
+   ✓ runner E2E：无进展打转优雅收尾（事故场景回归） > ★ 活跃目标下 class 档放宽：同工具变参 20 次不停（预算兜），无目标则 16 次就停  1714ms
+   ✓ runner E2E：无进展打转优雅收尾（事故场景回归） > ★ 产品缺省预算（maxTurns 200）下打转也不崩：步数护栏必须高于业务闸（此前 250 轮撞 1000 步抛错）  7073ms
+ ✓ packages/core/test/agent/council-tools.test.ts (38 tests) 4913ms
+   ✓ 场末压缩（常驻席位的上下文治理） > 议会结束后对**参与席位**的会话做一次压缩  360ms
+   ✓ 场末压缩（常驻席位的上下文治理） > ★ 回收不够 ⇒ 场末**不压**（不炸下一场要用的暖前缀），历史逐条不变  355ms
+   ✓ 议会超时护栏（决策 11：席位后台 + 限时 + 超时中断止损） > 某席位超时 → 计 `failures.kind=timeout`，**其他席位产出不丢**，法定人数照常判  1092ms
+ ✓ packages/core/test/session/reclaim-gate.test.ts (13 tests) 3250ms
+   ✓ compactSession 真的过闸（候选产出之后、历史替换之前） > ★ 真回收（历史大、摘要小）⇒ 提交并报告回收量  1290ms
+   ✓ compactSession 真的过闸（候选产出之后、历史替换之前） > ★ 干跑 ≡ 真折叠：提交后的投影与干跑那一份逐条相同；干跑不污染活状态；拒绝不消耗 seq  1418ms
+ ✓ packages/core/test/agent/team-service-members.test.ts (52 tests) 5118ms
+   ✓ 成员释放（临时 team 用完就散） > **额度按活跃算**：查 10 轮 bug（每轮 3 人散伙）不爆 maxMembers  1318ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+ ✓ packages/core/test/agent/error-hook.test.ts (2 tests) 5643ms
+   ✓ on/error 接线 > LLM 抛错 + on/error listener handled → run 正常结束（吞错）  1698ms
+   ✓ on/error 接线 > LLM 抛错 + 无 on/error listener → 默认 propagate 上抛  3944ms
+ ✓ packages/core/test/session/compaction-reclaim-visibility.test.ts (5 tests) 8964ms
+   ✓ ★ reclaim 闸的裁决出口（工作流② 自审后续） > ★ **提交**也留痕（同一个事件类型，`committed: true` 区分），且数字与裁决一致  1384ms
+   ✓ ★ reclaim 闸的裁决出口（工作流② 自审后续） > ★ 记事件**不改变行为**：committed / reason 与只有闸时一模一样  7283ms
+ ✓ packages/core/test/agent/team-tools.test.ts (71 tests) 9789ms
+   ✓ dismiss_member 工具（临时 team 用完就散） > **额度回收可验证**：maxMembers=2 下反复「建→散」不爆  439ms
+   ✓ 任务 description（subject 标题 / description 细节，对齐 dsh）+ team_task_get > edit：可改 description（三者至少给一）  816ms
+   ✓ 成员失败原因可见（对齐 dsh roster diagnostics） > list_agents 显示失败成员的原因（不只是「失败了」）  951ms
+   ✓ 成员 description（对齐 dsh spawn_teammate.description ≤200） > **必填**（缺/空白/超长 → error），并在 list_agents 显示为「职责」  743ms
+   ✓ task_report（决策 13：回执）+ 完成门 + 义务 > 回执 → 可完成；taskGet 显示回执与义务  1416ms
+   ✓ task_report（决策 13：回执）+ 完成门 + 义务 > **义务未覆盖 → complete 被拒**，回执回包里就提醒（模型能自己纠）  912ms
+   ✓ task_report（决策 13：回执）+ 完成门 + 义务 > 缺少成功回执 → complete 被拒（服务要求先交结论）  733ms
+   ✓ task_report（决策 13：回执）+ 完成门 + 义务 > task_report 参数校验：非法 status / 空 summary / 形状不对的 evidence → error  916ms
+ ✓ packages/server/test/files.test.ts (10 tests) 7552ms
+   ✓ 工作区文件读面（spec/web-files.md） > ★ 判据 5（截断口径）：大目录**截断但如实报** truncated  6742ms
+ ❯ packages/server/test/server.test.ts (32 tests | 1 failed) 13548ms
+   ✓ newLogFile：同毫秒不许撞名 > ★ 连续三次同 ts ⇒ 三个不同的名字（进程内占号，不靠 existsSync） 46ms
+   ✓ newLogFile：同毫秒不许撞名 > ★ 磁盘上已存在同名 ⇒ 跳过它（跨进程也不重号） 64ms
+   ✓ server HTTP 壳 > GET /health → 200 ok 55ms
+   ✓ server HTTP 壳 > POST /chat mock llm → 200 {reply, logFile}，会话落盘可重放（created/user/assistant）  425ms
+   ✓ server HTTP 壳 > /chat 带 logFile → 续跑（同 session 历史，第二条 user 追加）  628ms
+   ✓ server HTTP 壳 > ★ /chat logFile 路径门：越界/含路径分隔符/非 .jsonl → 400（与 /events 的 session 同走 resolveSessionFile 三道门） 45ms
+   ✓ server HTTP 壳 > 缺 prompt → 400；body 非 JSON → 400 15ms
+   ✓ server HTTP 壳 > GET /sessions 列会话文件；未知路径 → 404  554ms
+   ✓ server HTTP 壳 > ★ /sessions 的标题兜底：没起过名的会话用**首条用户消息**派生——且派生**不落日志**  494ms
+   × server HTTP 壳 > ★ 跑着的会话不许改名 / 归档 / 删除 → 409（日志归跑着的那轮写） 245ms
+     → 改名: expected 404 to be 409 // Object.is equality
+   ✓ server HTTP 壳 > ★ 启动根优先级：显式目录 > 设置里「上次选的项目」（目录真在）> cwd 209ms
+   ✓ server HTTP 壳 > ★ /settings：只认白名单里的界面偏好；未知键与别人的键**原样保留**；值一律归一化  903ms
+   ✓ server HTTP 壳 > ★ 会话行操作端点：改名 / 归档（缺省列表排除）/ 取回 / 删除（两步确认的第二步才真删）  587ms
+   ✓ server HTTP 壳 > ★ maxTurns 到点优雅截断（打转的 LLM 不再撞 Scheduler 步数护栏抛 500） 288ms
+   ✓ 传输载体：围栏与授权 > ★ 未带 cookie → 401（/chat、/sessions）；/health 免认证但**仍过围栏** 14ms
+   ✓ 传输载体：围栏与授权 > ★ /auth：错 token → 401；对 token → Set-Cookie（HttpOnly + SameSite=Strict + 故意不含 Secure） 12ms
+   ✓ 传输载体：围栏与授权 > ★ 跨站 Origin → 403；Sec-Fetch-Site: cross-site → 403（围栏在授权之前） 23ms
+   ✓ 传输载体：围栏与授权 > ★ 落地页 `GET /`：带 cookie → 200 HTML（如实说明「还没有 UI」）；不带 cookie → 401 14ms
+   ✓ 传输载体：围栏与授权 > ★ 伪造 Host（rebinding）→ 403 —— 打在 seam 层（undici 不让设 host header） 14ms
+   ✓ 传输载体：围栏与授权 > seam 可脱离 HTTP：直接构造 Request 断言 Response（桌面端换载体时复用的就是它） 18ms
+   ✓ 传输载体：自审证伪后修回的两条 > ★ HTTP/1.0 无 Host → 403（旧实现把它补成 127.0.0.1 放行，spec 的拒分支不可达） 12ms
+   ✓ 传输载体：自审证伪后修回的两条 > ★ seam 与适配器**同一口径**：seam 直调的体积上限也按字节（二次自审证伪过） 17ms
+   ✓ 传输载体：自审证伪后修回的两条 > ★ 超限**立刻**回 413（不等 body drain 完——否则「声明 50MB 只发 2KB」会占住连接） 15ms
+   ✓ 传输载体：自审证伪后修回的两条 > ★ 体积上限按**字节**（40 万汉字 ≈1.2MB）且超限回 413（不是掐连接） 275ms
+   ✓ SSE /events > ★ 先按 since 重放，再跟随追加（id = 事件 seq）  6352ms
+   ✓ SSE /events > ★ 重放 300 条必须秒级完成（自审实测过 ~8 帧/秒：队列腾空没有唤醒源）  578ms
+   ✓ SSE /events > ★ 路径门：编码过的越界 session → 400（不泄漏文件是否存在） 15ms
+   ✓ SSE /events > ★ 无 cookie → 401（长连接也不例外）；伪造 Host → 403（原始 socket：undici 不让设 host） 39ms
+   ✓ SSE /events > ★ 客户端断开 → 服务端停止轮询且定时器归零（**真断连**，不是只停读）  467ms
+   ✓ SSE：自审证伪后修回的三条 > ★ 软链指向目录外 → 400（路径门的 realpath 判定） 241ms
+   ✓ SSE：自审证伪后修回的三条 > ★ seam：`body.cancel()` 必须停止轮询（自审实测过永久泄漏 + 进程挂住）  384ms
+   ✓ SSE：自审证伪后修回的三条 > ★ 背压：消费者不读时内存有界（自审实测：46MB 日志 → 95MB/连接）  496ms
+ ✓ packages/server/test/terminal.test.ts (5 tests) 23901ms
+   ✓ 终端端点（spec/web-terminal.md） > ★ 开 → 写 → 读：命令的输出真能读到（走真 shell，不是回显）  3187ms
+   ✓ 终端端点（spec/web-terminal.md） > ★ 增量流：先给 motd，再一块块跟着吐；退出时发 status 帧  3024ms
+   ✓ 终端端点（spec/web-terminal.md） > ★ 信号：只认清单里的；中断真的打得到前台命令  4622ms
+   ✓ 终端端点（spec/web-terminal.md） > ★ 边界：cwd 越界 400、未知 id 404、缺 text 400、写太大 413  9479ms
+   ✓ 终端端点（spec/web-terminal.md） > ★ 收尾：服务关闭要把长驻 shell 一起收掉（不留孤儿进程）  3588ms
+ ✓ packages/core/test/workspace/worktree.test.ts (10 tests) 2995ms
+   ✓ worktree 原语（G3-26 / P0-13） > ★ create：建在 .daluo/worktrees/<name>（detached），且**父仓不受影响**  396ms
+   ✓ worktree 原语（G3-26 / P0-13） > ★ list 只列 daluo 管理的那些（主仓不在列表里）  369ms
+   ✓ worktree 原语（G3-26 / P0-13） > ★ remove：有未提交改动 → 拒（`worktree-dirty`），force 才删——不静默丢工作  408ms
+   ✓ worktree 原语（G3-26 / P0-13） > ★ reset：丢弃 worktree 内的改动与新增文件、回到基线；**父仓不动**  599ms
+   ✓ worktree 原语（G3-26 / P0-13） > ★ git 卡住 ⇒ 具名 `git-timeout`（不是干等，也不冒充其它错误）  342ms
+ ✓ packages/core/test/session/branch-summary.test.ts (12 tests) 2757ms
+   ✓ branchSummaryText：确定性渲染**被放弃路径**（源的 [atSeq+1..]） > 超长时保留**末尾**并标注省略（不假装是完整历史）  1310ms
+ ✓ packages/core/test/agent/subagent-stall.test.ts (6 tests) 3333ms
+   ✓ ★ 子代理停顿看门狗（G5-15 之一） > ★ 任务越大 ⇒ 判死阈值越长（大任务不再被小阈值误杀；文案里带推导）  648ms
+   ✓ ★ 子代理停顿看门狗（G5-15 之一） > ★ 内层超时把阈值抬起来（阶梯下限参与推导，文案带分项）  2005ms
+   ✓ ★ 子代理停顿看门狗（G5-15 之一） > ★ 子代理的工具活动**同时**喂给父级回调与看门狗（组合，不是二选一）  483ms
+ ✓ packages/core/test/agent/team-service.test.ts (56 tests) 3933ms
+ ✓ packages/core/test/agent/plan-guard.test.ts (9 tests) 3941ms
+   ✓ runner E2E：计划模式收敛（事故回归） > ★ 进 plan 后无限只读探索 → 两档提醒 + 到 20 轮优雅停（plan-unconverged），不再烧到预算  1405ms
+   ✓ runner E2E：计划模式收敛（事故回归） > 对照：进 plan 后按时 exit → 收尾为 plan-submitted、无提醒（零误伤）  469ms
+   ✓ plan-guard：kick 档（确定性，非模糊分数） > ★ turns === kickAt → 置 planKick + 注入 kick 说明（只置一次）  343ms
+   ✓ plan-guard：kick 档（确定性，非模糊分数） > 未到 kickAt → 不置 planKick（零打扰）  348ms
+   ✓ plan-guard：kick 档（确定性，非模糊分数） > ★ E2E：kick 轮的工具面只剩 exit_plan_mode（不含 read/grep），且该轮带说明  1374ms
+ ✓ packages/core/test/agent/team-e2e.test.ts (11 tests) 6760ms
+   ✓ Agent Teams E2E（真 AgentRunner，LLM mock） > Lead spawn 两 peer → peer 建任务 → 另一 peer 认领 → Lead 收结果（**共享 Root 日志**）  857ms
+   ✓ Agent Teams E2E（真 AgentRunner，LLM mock） > peer 的会话独立（临时成员按项目分桶 + 按名寻址），team 事件仍落 Root 日志  518ms
+   ✓ Agent Teams E2E（真 AgentRunner，LLM mock） > **项目隔离 E2E**：两个项目里的同名成员不共用会话（跨项目上下文不泄漏）  1200ms
+   ✓ Agent Teams E2E（真 AgentRunner，LLM mock） > **深度闸 E2E**：peer 无 spawn_teammate 工具 → 调用得未注册 error（不能再组队）  574ms
+   ✓ Agent Teams E2E（真 AgentRunner，LLM mock） > peer 可给 Lead 发消息（对等数据面——成员 → Lead 也是合法投递）  551ms
+   ✓ 成员独立模型 E2E（spec 决策 9：异构议事会） > Lead 给成员指定 model → 该成员的请求真打到那个模型  514ms
+   ✓ peer 装配继承（审计 A6：成员能力应与 Lead 一致） > peer 继承 signal——Lead 中断时成员可被取消  529ms
+   ✓ peer 装配继承（审计 A6：成员能力应与 Lead 一致） > peer 继承 env——成员 system prompt 含工作目录（不是残缺环境认知）  501ms
+   ✓ peer 装配继承（审计 A6：成员能力应与 Lead 一致） > peer 继承 skills——成员也能用技能（同一产品内能力一致）  495ms
+   ✓ peer 装配的**刻意不继承**项（判断，非疏漏） > 成员不继承 autoExtract：不在自己的 run 末尾提取记忆（防重复提取/半成品记忆）  479ms
+   ✓ 成员运行预算 E2E（spec/budget.md）：成员跑飞被截断，提示回流 Lead > 成员循环撞 maxTurns → 其回复带终止说明（Lead 从 spawn 回包就能看见）  540ms
+ ✓ packages/core/test/session/lifecycle.test.ts (15 tests) 2739ms
+   ✓ forkSession：锚点必须在**回合边界**上（上游 "completed-turn prefix"，自审补） > ★ 省略 --at（fork 整个会话）不被边界规则拦——忠实复制源自己的状态  315ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+(node:84517) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+ ✓ packages/core/test/agent/workflow-recheck-gate.test.ts (6 tests) 5145ms
+   ✓ workflow node 交付复现门（真 AgentRunner + 真 bash 工具） > ★①worker 自报的通过不可复现 ⇒ 本 node failed + 下游级联 skipped，理由点名那条命令  875ms
+   ✓ workflow node 交付复现门（真 AgentRunner + 真 bash 工具） > ②可复现 ⇒ completed（正例对照，防「一律判死」）  1132ms
+   ✓ workflow node 交付复现门（真 AgentRunner + 真 bash 工具） > ③只读 node（没改过需验证的文件）⇒ 不重跑（对齐上游 worker-write-gate.ts:71-74）  1030ms
+   ✓ workflow node 交付复现门（真 AgentRunner + 真 bash 工具） > ★④主控跑的是 worker **自报**的那条，不是 node 声明的 verify（命令来源搞反就红）  1319ms
+   ✓ workflow node 交付复现门（真 AgentRunner + 真 bash 工具） > ⑥复现那次跑出假绿（exit 0 却自称零用例）⇒ 不算复现，理由点名「没验到东西」  788ms
+ ✓ packages/server/test/project.test.ts (14 tests) 4929ms
+   ✓ 项目选择与切换（spec/settings.md 决策 2/3） > ★ 判据 3：选中即**登记 + 记住 + 当场生效**（读回注册表与设置文件，并用 /files 证明底下真切了）  476ms
+   ✓ 项目选择与切换（spec/settings.md 决策 2/3） > ★ 判据 6：切根会**作废并重建**工具装配——新项目的派生索引在新根下生成（旧根不被写）  1028ms
+   ✓ 项目选择与切换（spec/settings.md 决策 2/3） > ★ 判据 5：有会话在跑时切项目 → **409 明拒**（不把它正在用的资源拆一半）  1938ms
+   ✓ 工作区登记的卫生（自动登记不收临时目录 + 能移除） > ★ /workspaces 回 workspaceId（菜单靠它认人）+ /workspaces/unregister 真注销  375ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+ ✓ packages/core/test/agent/permission-provenance.test.ts (10 tests) 4080ms
+   ✓ ★ 子代理的权限请求：真通道收到 + 来源指向那次调用（spec 决策 1/2/3） > ★ 子代理命中 ask ⇒ 父通道收到请求，origin 指向它自己那次调用  490ms
+   ✓ ★ 子代理的权限请求：真通道收到 + 来源指向那次调用（spec 决策 1/2/3） > ★ 落盘重读（不是内存 fold）：ask/requested 带同一个 origin，且落在**父**日志  515ms
+   ✓ ★ 子代理的权限请求：真通道收到 + 来源指向那次调用（spec 决策 1/2/3） > 被继承的不只是通道：`allow-session` 授予也过子代理（同一份 sessionGrants）  576ms
+   ✓ ★ 三类子运行的 kind 各不相同（spec 决策 2 的闭集） > workflow node ⇒ workflow-node  515ms
+   ✓ ★ 三类子运行的 kind 各不相同（spec 决策 2 的闭集） > 团队成员 ⇒ teammate（对等协作者，不是子代理）  520ms
+   ✓ ★ 三类子运行的 kind 各不相同（spec 决策 2 的闭集） > 续跑（wake_member）同款：成员被唤醒后发的确认指向**那次唤醒**（不是最初那次 spawn）  737ms
+   ✓ 兼容与边界（spec 的 Testing Decisions 末三条） > 只读档自动放行不产生请求 ⇒ 没有 origin 可言（与「不知道谁问的」必须分得开）  350ms
+ ✓ packages/core/test/agent/goal-completion.test.ts (18 tests) 6060ms
+   ✓ 显式完成契约 E2E（goal 活跃期文本出口不算完成） > ★ 敷衍「做完了」被拦下 → 显式 goal update completed 才放行（完成声明进日志）  419ms
+   ✓ 显式完成契约 E2E（goal 活跃期文本出口不算完成） > ★ 始终不表态 → 有界提醒后如实收尾（stopReason=goal-incomplete，绝不谎报完成）  387ms
+   ✓ 显式完成契约 E2E（goal 活跃期文本出口不算完成） > 计划模式中不触发（规划期本就还没进入执行）  411ms
+   ✓ 验证核验（A2b-2/A2b-5：改过文件要有证据；**与目标模式解耦**，缺省开） > ★ 改完不验证就宣布完成 → 被拦下；跑验证 + 独立验证才放行（**不需要目标**）  589ms
+   ✓ 验证核验（A2b-2/A2b-5：改过文件要有证据；**与目标模式解耦**，缺省开） > ★ 目标模式开 + 模型**自己建了目标** + 验证都过但没表态 → 仍被拦（契约只对活跃目标生效）  666ms
+   ✓ 验证核验（A2b-2/A2b-5：改过文件要有证据；**与目标模式解耦**，缺省开） > ★ 始终不验证也不声明 → 有界提醒后如实收尾（verification-missing，不谎报完成）  308ms
+   ✓ 验证核验（A2b-2/A2b-5：改过文件要有证据；**与目标模式解耦**，缺省开） > 验证命令失败（非零退出）不算核验 → 仍被拦  408ms
+   ✓ 验证核验（A2b-2/A2b-5：改过文件要有证据；**与目标模式解耦**，缺省开） > requireVerifiedCompletion:false → 只关验证核验；目标模式开时表态仍要（两条闸相互独立）  367ms
+   ✓ 自述未验证 → 未确认完成（A2b-4：把免责变成待办） > ★ 说「build 未实测」→ 被要求去跑；真跑了 build 才放行  327ms
+   ✓ 自述未验证 → 未确认完成（A2b-4：把免责变成待办） > ★ 确实不可验证 → 登记结构化豁免后放行（不靠文本猜：字段齐全才算）  303ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+ ✓ packages/core/test/agent/workflow-wave-gate.test.ts (6 tests) 4931ms
+   ✓ workflow 波间门（真 AgentRunner + 真 bash 工具） > ★①本波声明的 verify 真跑且失败 ⇒ 余下 node 全 skipped（不静默放行），汇总带门失败原因  669ms
+   ✓ workflow 波间门（真 AgentRunner + 真 bash 工具） > ②verify 通过 ⇒ 后续波正常执行（正例对照，防「一律拦」）  819ms
+   ✓ workflow 波间门（真 AgentRunner + 真 bash 工具） > ③不声明 verify ⇒ 门不跑、不拦（不误伤既有的 workflow 用法）  779ms
+   ✓ workflow 波间门（真 AgentRunner + 真 bash 工具） > ④非验证形状的命令 ⇒ 记 unverifiable 且**不执行**（副作用缺席），也不拦  917ms
+   ✓ workflow 波间门（真 AgentRunner + 真 bash 工具） > ⑤自愈复评：首次失败、复评通过 ⇒ 放行（有界一次）  1056ms
+   ✓ workflow 波间门（真 AgentRunner + 真 bash 工具） > ⑥拦截理由落到 workflow/end 的 skipped node 上（真被消费的数据）  690ms
+ ✓ packages/server/test/permission-response.test.ts (5 tests) 4125ms
+   ✓ 结构化解——选项表 / 改后批准（spec/permission-response.md 决策 1/2） > ★ 选项表由**请求方**给：路径确认给「允许一次/本会话总是允许/拒绝」，shell 才多一个「改后批准」  898ms
+   ✓ 结构化解——选项表 / 改后批准（spec/permission-response.md 决策 1/2） > ★ 改后批准：改写后的输入**重过 policy**（不是「改了就放」）——新一轮问的是改写后那条  771ms
+   ✓ 结构化解——选项表 / 改后批准（spec/permission-response.md 决策 1/2） > ★ 认不出的 optionId → 409，且这次询问**仍在等待**（答错一次不许消耗掉它）  871ms
+   ✓ 本会话总是允许：可枚举、可撤销（spec/permission-response.md 决策 3） > ★ /answer 回 allow-session → /grants 数得出来 → 下一回合**不再问** → 撤销后**又问**  1556ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+ ✓ packages/server/test/session-model.test.ts (7 tests) 4915ms
+   ✓ 会话内模型切换（spec/session-model.md） > ★ 判据 3+4（端到端）：切换落日志；**该会话的下一次请求真的打到新模型**  980ms
+   ✓ 会话内模型切换（spec/session-model.md） > ★ 判据 5（默认起点）：切换同时更新默认 → **新会话**第一轮就用它  717ms
+   ✓ 会话内模型切换（spec/session-model.md） > ★ 判据 3（**翻面**：成员资格改 advisory）：目录里没有也**允许切**，只如实回报 found  802ms
+   ✓ 会话内模型切换（spec/session-model.md） > ★ 判据 6：会话在跑时切换 → **409 明拒**（单写者：日志归 run 写）  1988ms
+ ✓ packages/core/test/agent/subagent-isolation.test.ts (7 tests) 2228ms
+   ✓ ★ 子代理 worktree 隔离（G5-07） > ★ isolation=worktree：真建出 worktree，runSubagent 收到它的 cwd，收尾干净则自动删  416ms
+   ✓ ★ 端到端：子代理的 workspace 提示词按 worktree 算（G5-07） > 子代理那次请求的 system 里带 worktree 路径，且**不带**父仓路径  818ms
+   ✓ ★ 后台子代理的 worktree 隔离（G5-07 异步那半） > ★ 后台 + 有改动 ⇒ 保留（不静默丢后台产出）  403ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+ ✓ packages/core/test/workspace/snapshot.test.ts (10 tests) 2326ms
+   ✓ 影子 git 快照（P0-8 第一片） > ★ 不污染用户的 `.git`：用户仓库的 log/status 逐字节不变  486ms
+   ✓ 影子 git 快照（P0-8 第一片） > ★ 快照不把自己纳进去（`.daluo/` 排除）——防影子仓库自包含膨胀  312ms
+   ✓ 影子 git 快照（P0-8 第一片） > listCheckpoints 新→旧、带 label 与时间；未建过仓库 → ok:false（不抛）  344ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：after-edit-diag 已装载
+插件：5 已装载 / 0 未就绪
+ ✓ packages/core/test/agent/continue.test.ts (9 tests) 4589ms
+   ✓ AgentRunner 上下文预算压缩（token 驱动，长会话自愈） > 历史按 token 估算超阈值 → request 发送前自动 compact 到 keepMessages，日志含 compaction/summary  1597ms
+   ✓ AgentRunner 上下文预算压缩（token 驱动，长会话自愈） > ★ provider 实测 promptTokens 超阈值 ⇒ 压缩（估算根本够不着：证明分级真接线了）  496ms
+   ✓ AgentRunner 上下文预算压缩（token 驱动，长会话自愈） > ★ 同一极小会话但 provider 不回 usage ⇒ 不压缩（对照：差别只来自实测锚点）  323ms
+   ✓ AgentRunner 上下文预算压缩（token 驱动，长会话自愈） > ★ 锚点只对「最后一次压缩之后」的请求有效——压缩过的老 usage 不许再拿来判（否则每轮都压）  513ms
+   ✓ AgentRunner 上下文预算压缩（token 驱动，长会话自愈） > ★ reclaim 闸拒绝后**不再重试**：摘要那次调用只打一次（同一份历史再压一次是同一结论）  325ms
+   ✓ AgentRunner 上下文预算压缩（token 驱动，长会话自愈） > ★ 压缩摘要那一次 LLM 调用也接 signal：中断能打断它（不是「停不下来」）  545ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+(node:86077) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+ ✓ packages/server/test/server-assembly.test.ts (8 tests) 5085ms
+   ✓ G7 工具结果落盘根 > 缺省给出 toolResultsDir（大输出可落盘 → agent 能 read 续读）  562ms
+   ✓ 与 CLI/MCP 同源装配（消除 server 手写装配的漂移） > ★ 按 DALUO_LSP_SERVERS 挂 lsp 工具（此前 HTTP 侧完全没有——手写 buildTools 漏了）  446ms
+   ✓ G8 装配补齐（不再降级） > 记忆工具可用：remember 后能被 recall（跨请求持久）  1041ms
+   ✓ G8 装配补齐（不再降级） > session_search 工具可用（可检索历史会话）  580ms
+   ✓ G8 装配补齐（不再降级） > guardian 审查生效：高风险工具被执行前审查（deny 则真被拦）  492ms
+   ✓ G8 装配补齐（不再降级） > compact 预算生效：超预算长会话仍能完成（长会话自愈）  472ms
+   ✓ G8 装配补齐（不再降级） > askUser 接缝：policy ask 命中 → 通道被调；用户拒则工具不执行  552ms
+   ✓ G8 装配补齐（不再降级） > 命中 ask 规则 + 没人应答 → 超时按拒绝（fail-safe 不放行；延迟由 askTimeoutMs 界定）  940ms
+ ✓ packages/core/test/session/ask-channel.test.ts (15 tests) 1964ms
+   ✓ askChannel：权限 ask（布尔） > ★ 未知/已应答的 id 应答 → 抛（防同一条决定被重复沿用）  510ms
+(node:93712) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+ ✓ packages/core/test/session/search-index.test.ts (16 tests) 1705ms
+ ✓ packages/core/test/agent/team-service-tasks.test.ts (56 tests) 6367ms
+   ✓ 看板过滤 + 分页（决策 18，对齐 dsh team_task_list） > 缺省 limit 防整表灌爆（256 条默认页 50）  1233ms
+ ✓ packages/core/test/session/scheduler/denial-guard.test.ts (7 tests) 2080ms
+   ✓ denial-guard：循环中的连续提醒 > ★ 连续归零后重新计（新的一段打转值得再提醒）  388ms
+   ✓ denial-guard：累计越限直接中止（不等模型自己收尾） > ★ 累计 ≥20 且模型**从不发文本**也能被停下来（这正是挪进循环的意义）  913ms
+ ✓ packages/core/test/session/storage/jsonl.test.ts (27 tests) 1603ms
+ ✓ packages/core/test/scripts/source-budget.test.ts (11 tests) 13270ms
+   ✓ 闸：源码预算棘轮 > ★ 当前树上干净：退出码 0（零误报是这条闸能进 check 的前提）  3415ms
+   ✓ 闸：源码预算棘轮 > 受检面：vendor fork 与 test/ 不进面  408ms
+   ✓ 闸：源码预算棘轮 > ★ P3 的接线真跑过：真 git fixture 仓，旧账本已提交 ⇒ 静默上调红、留痕后绿  9200ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+ ✓ packages/server/test/events.test.ts (16 tests) 2429ms
+   ✓ followSession：重放 + 跟随（只读完整行） > ★ 从 since 重放，再跟随追加；半个 JSON 不出门  622ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+ ✓ packages/server/test/answer.test.ts (3 tests) 3467ms
+   ✓ 审批通道的服务端接管（spec/ask-channel.md 决策 3） > ★ /events 能看到 ask/requested；POST /answer 放行 → 动作**真的执行**  1165ms
+   ✓ 审批通道的服务端接管（spec/ask-channel.md 决策 3） > ★ 没人应答 → 超时按**拒绝**收尾（fail-safe），文件没被写  1209ms
+   ✓ 审批通道的服务端接管（spec/ask-channel.md 决策 3） > ★ 重复应答同一 id → 409（一条决定只用一次）；越界 session → 400；无 cookie → 401  1092ms
+ ✓ packages/server/test/page.test.ts (5 tests) 18589ms
+   ✓ GET /page：只读分页（spec/web-transport.md §6） > ★ 翻页不重不漏：nextFrom 链与 prevFrom 链拼接都等于全量事件（任意 limit）  17538ms
+   ✓ GET /page：只读分页（spec/web-transport.md §6） > ★ 页事件 fold 与 EventLog.restore 态逐字一致（页与 SSE 是同一份事件真值）  495ms
+ ✓ packages/cli/test/stdout-guard-e2e.test.ts (3 tests) 1228ms
+   ✓ 守卫在结构化档真的改了 stdout 的路由（真子进程 + 预载噪声） > ★ `--output-format json`：噪声不进 stdout（仍恰好一行 result），改道 stderr 且带标记  410ms
+   ✓ 守卫在结构化档真的改了 stdout 的路由（真子进程 + 预载噪声） > ★ `--output-format stream-json`：噪声不改道事件流 —— 事件行仍与日志逐行相同  426ms
+   ✓ 守卫在结构化档真的改了 stdout 的路由（真子进程 + 预载噪声） > ★ 阴性对照（`text` 档）：噪声**留在 stdout** —— 证明"拦住了"不是"本来就没有"  392ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+ ✓ packages/core/test/agent/background.test.ts (8 tests) 1386ms
+   ✓ BackgroundRegistry（进程内运行态） > 运行中查询 → running；完成后 → 累积全量输出 + exit code  334ms
+   ✓ BackgroundRegistry（进程内运行态） > stop 杀整个进程组——孙进程不残留（sleep 不继续执行）  805ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+ ✓ packages/core/test/agent/tool-dispatch-diag.test.ts (5 tests) 2317ms
+   ✓ write/edit 后置诊断注入（dispatch 层） > edit 成功 → output 并入诊断块，probe 被调一次  539ms
+   ✓ write/edit 后置诊断注入（dispatch 层） > write 成功 + probe 返回空串 → output 仅「已写入」（不加塞）  438ms
+   ✓ write/edit 后置诊断注入（dispatch 层） > 不挂 post-execute 诊断 → edit 成功 output 原样（零回归护栏）  527ms
+   ✓ write/edit 后置诊断注入（dispatch 层） > 同批两个 write（不同文件）→ probe 并发各调一次、各 output 含各自块、seq 连续  520ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+ ✓ packages/server/test/runs.test.ts (11 tests) 5967ms
+   ✓ run 注册表端点（R10） > ★ 起一个真在跑的 run：`/runs` 查得到（running）→ 取消 → `/runs/:id` 变 cancelled  468ms
+   ✓ run 注册表端点（R10） > ★ 幂等与 404：认不出的 id 回 404；已结束的再取消回 `cancelled:false` + 当前状态  478ms
+   ✓ run 注册表端点（R10） > ★ 装配方经 `handle.runs` 拿到**同一份事实**（端点只是它的只读投影）  616ms
+   ✓ run 注册表端点（R10） > ★ `/running` 也投影自注册表：在跑时 true、跑完 false、没这个会话 false  540ms
+   ✓ run 注册表端点（R10） > ★ R5 × R10：两个 principal 各起一条 ⇒ `?mine=1` 只回我启的那条  652ms
+   ✓ run 注册表端点（R10） > R14：run ↔ 业务实体关联 > ★ 显式 `meta`：写得出、读得回、`?meta=` 查得到（反例查不到）  876ms
+   ✓ run 注册表端点（R10） > R14：run ↔ 业务实体关联 > ★ 没给 `meta` ⇒ 快照会话标签；`meta: {}` 是**显式清空**（不继承）  1001ms
+   ✓ run 注册表端点（R10） > R14：run ↔ 业务实体关联 > ★ 快照语义：跑完再改会话标签，**已结束那条 run 的 meta 不变**  782ms
+   ✓ run 注册表端点（R10） > R14：run ↔ 业务实体关联 > ★ 决策 4：值里可以有 `=`（按**第一个** `=` 切分），键里不能  484ms
+ ✓ packages/core/test/agent/verify-budget-e2e.test.ts (4 tests) 2467ms
+   ✓ 验证者预算（A2b-6：截断的验证不算通过） > ★ 验证者撞 maxTurns → 截断即降级 inconclusive + 如实写明原因  616ms
+   ✓ 验证者预算（A2b-6：截断的验证不算通过） > 对照：预算充足（缺省档够跑完）→ verdict 保持 verified、成本行如实  570ms
+   ✓ 去重 / 复用 + 进度转发（A2b-6 决策 3；真 AgentRunner） > ★ 同主张 + 主体未变 → 第二次 verify_work 复用（不新建验证者会话）  707ms
+   ✓ 去重 / 复用 + 进度转发（A2b-6 决策 3；真 AgentRunner） > 验证者的工具进度转发到主会话（不再 30 分钟一片空白）  573ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+(node:96777) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+ ✓ packages/server/test/search.test.ts (6 tests) 2832ms
+   ✓ 会话全文检索（spec/session-search.md） > ★ 判据 1：命中的 seq **真的指向那条事件**（读回日志核对角色与时间戳）  926ms
+   ✓ 会话全文检索（spec/session-search.md） > ★ 判据 2：正文口径——**工具输出不参与检索**（只搜 user 文本 / assistant 文本块）  808ms
+   ✓ 会话全文检索（spec/session-search.md） > ★ 判据 3：可丢弃（C1）——删掉索引库文件，召回不回退  530ms
+   ✓ 会话全文检索（spec/session-search.md） > ★ 判据 5：limit 真的限制条数；读数如实（filesScanned/skipped 在响应里）  500ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+ ✓ packages/server/test/ui.test.ts (65 tests) 4235ms
+   ✓ Web UI：页面与脚本（spec/web-ui.md 判据 1–4） > ★ 判据 20：工作区菜单式切换 + 侧栏按工作区分组（别的根只读，点它=先切根）  506ms
+   ✓ Web UI：页面与脚本（spec/web-ui.md 判据 1–4） > ★ 轨迹视图：`/trajectory` 真答**派生投影**（只读、重算、每格带 seq），页面真的接了它  593ms
+   ✓ ★ 提供方列表：增/改/删/设为当前 + 密钥只写不读 + 每条独立（决策 44）  721ms
+   ✓ ★ 热替换（决策 43/44）：切到另一条提供方后**下一轮真打到新端点**——不用重启  889ms
+   ✓ ★ 反馈端点：记/撤/读都走 core（薄壳），不合规 400、缺 session 400、无 cookie 401，不合规 400、缺 session 400、无 cookie 401  628ms
+ ✓ packages/core/test/agent/plan.test.ts (24 tests) 3791ms
+   ✓ plan 模式只读约束（policy） > plan 活跃时 write/edit 被 deny；enter/exit/read 放行  364ms
+   ✓ plan 模式只读约束（policy） > plan 活跃时 goal/todo（会话元数据写，非外部副作用）放行；write 仍 deny  542ms
+   ✓ plan/goal 跨轮持久化（真 AgentRunner） > 回合1 enter_plan_mode + goal create → 回合2 restore 后 planMode/goal 仍在  463ms
+   ✓ plan 收敛指引（三处：静态 / 动态块 / 工具描述） > ★ 动态块带**实时预算**（已探索 N 轮 / 上限 M）——每轮可见，比一次性纠正显眼  564ms
+   ✓ 计划文件：plan 模式唯一可写对象（窄例外） > ★ 写 <cwd>/.daluo/plans/x.md → 放行（唯一的写例外）  404ms
+   ✓ 计划文件：plan 模式唯一可写对象（窄例外） > ★ 写 <cwd>/src/x.ts → 仍 deny（例外必须窄）  353ms
+   ✓ 计划文件：plan 模式唯一可写对象（窄例外） > ★ 写 <cwd>/.daluo/other/x.md（同前缀但不在 plans/）→ 仍 deny  364ms
+   ✓ 计划文件：plan 模式唯一可写对象（窄例外） > ★ 逃逸：../plans/x.md → 仍 deny  350ms
+   ✓ 计划文件：plan 模式唯一可写对象（窄例外） > ★ multiedit 混合路径（一个在 plans 内、一个在外）→ 仍 deny（全路径判据）  364ms
+ ✓ packages/cli/test/session.test.ts (17 tests) 4819ms
+   ✓ daluo session：真文件 E2E > ★ `session rename <file> ''` → exit 42，不静默（对齐 workspace spec 自审 1e 的空值纪律）  333ms
+   ✓ daluo session：真文件 E2E > ★ archive 后 `daluo ls` 不见 / `--archived` 见 / unarchive 后又见  506ms
+   ✓ daluo session：真文件 E2E > ★ fork 输出新文件名，且 --resume 可续（resolveResumeTarget 能找到、restore 能重放、append 不拒）  313ms
+   ✓ daluo session：真文件 E2E > fork 缺省 = 整个会话；--at 越界（<1 或 >末条）→ exit 42 不静默  364ms
+   ✓ daluo session：真文件 E2E > 整个流程不碰 LLM 凭证 env（本地状态命令，与 ls/workspace 同组）  448ms
+   ✓ daluo session：树与分支摘要（spec/session-tree.md） > ★ `session children` 列直接子会话（源自…@seq）；无子会话时明说  434ms
+   ✓ daluo session：树与分支摘要（spec/session-tree.md） > ★ `session tree` 打印以该会话为根的子树（含缩进的血缘）  428ms
+   ✓ daluo session：树与分支摘要（spec/session-tree.md） > ★ `fork --summarize`：新会话日志里真有那条分支摘要，且 fold 出模型可见的消息  344ms
+   ✓ daluo session：树与分支摘要（spec/session-tree.md） > ★ `fork --summarize` 但切割点已是末条 ⇒ 明确提示「无被放弃路径」且 exit 0（不硬安空摘要）  316ms
+   ✓ daluo session：树与分支摘要（spec/session-tree.md） > 不带 --summarize 的 fork 不注入（缺省行为不变）  335ms
+stdout | packages/server/test/check-templates.test.ts > 闸：嵌入模板的游离反引号 > ★ 纯函数：提前闭合判据对**真源码**给出正确区间
+✓ 已扫 1 段嵌入模板（uiHtml 的返回值），都是正常闭合
+
+ ✓ packages/cli/test/chat.test.ts (12 tests) 3327ms
+   ✓ chatLoop 多轮交互 > 喂两行 → 同 log 续跑两轮，回复输出；null 后退出  384ms
+   ✓ chatLoop 多轮交互 > 权限确认通道：policy ask 命中 → confirm 被调 → y 放行真执行  479ms
+   ✓ chatLoop 中断（spec/agent-complete.md G1） > 中断后新 turn 用新 signal（不复用已 aborted 的）  331ms
+   ✓ chat 缺省带运行预算（spec/budget.md：产品入口缺省 maxTurns 200，DALUO_SESSION_MAX_TURNS 可调） > ★ 打转的 LLM 被缺省预算优雅截断（此前 chat 不传 budget，只能撞 Scheduler 1000 步护栏抛异常）  356ms
+ ✓ packages/server/test/check-templates.test.ts (6 tests) 1715ms
+   ✓ 闸：嵌入模板的游离反引号 > ★ 当前树上干净：退出码 0（零误报是这条闸能进 check 的前提）  329ms
+   ✓ 闸：嵌入模板的游离反引号 > ★ 纯函数：提前闭合判据对**真源码**给出正确区间  354ms
+   ✓ 闸：嵌入模板的游离反引号 > ★ 覆盖口只认受检路径：指一个没受检的文件 ⇒ 退出码 2（防「静默恒绿的假判据」）  309ms
+   ✓ 闸：嵌入模板的游离反引号 > ★ 端到端：往真文件里塞一个游离反引号 ⇒ 闸红（退出码 1）且指出那一行  722ms
+ ✓ packages/core/test/terminal/screen.test.ts (7 tests) 1101ms
+   ✓ 屏幕模型：一屏格子（光标寻址 / 备用屏 / 样式） > ★ 备用屏进得去出得来（vim 就是这样全屏接管再还回来）  365ms
+ ✓ packages/core/test/agent/workflow-evidence-gate.test.ts (4 tests) 2363ms
+   ✓ workflow node 交付证据门（G5-47） > ★① node 改过文件却无成功验证 ⇒ failed 且下游级联 skip（不静默放行）  661ms
+   ✓ workflow node 交付证据门（G5-47） > ★② node 改过文件且跑过成功验证 ⇒ completed（正例对照）  523ms
+   ✓ workflow node 交付证据门（G5-47） > ★③ node 没改过文件 ⇒ completed（不误伤探索型 node）  496ms
+   ✓ workflow node 交付证据门（G5-47） > ★④ 判 failed 时 subagent/report 落证据缺失标记（__evidence_missing__:）  683ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+ ✓ packages/core/test/sdk-surface.test.ts (4 tests) 43950ms
+   ✓ 策展入口结构（spec/sdk-surface.md） > ★ 策展面 ⊆ 内部面（收窄不许丢符号：降级可以，消失不行）  23230ms
+   ✓ 策展入口结构（spec/sdk-surface.md） > 策展面确实是**收窄**过的（不是把 368 个原样搬过来）  20683ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+ ✓ packages/server/test/model-catalog.test.ts (13 tests) 2949ms
+   ✓ 模型目录：`{provider, model}` 是一体选择（改前没有提供方入口） > ★ 一次 POST 把两半都切了：活跃提供方换掉 + 模型落进日志 + 持久化  846ms
+   ✓ 模型目录：`{provider, model}` 是一体选择（改前没有提供方入口） > ★ 端到端：换完提供方，下一次请求**真的打到新端点**（看真发出去的 URL）  1022ms
+   ✓ 模型目录：`{provider, model}` 是一体选择（改前没有提供方入口） > ★ 关掉的提供方不能被切过去（409，与 /provider 的 activate 同一条守卫）  774ms
+ ✓ packages/cli/test/mcp-server.test.ts (8 tests) 67157ms
+   ✓ daluo mcp（MCP server 侧，本仓 client 当对手方） > ★ 只读收窄：列出的都 readOnly，写/执行类工具不在暴露面  7667ms
+   ✓ daluo mcp（MCP server 侧，本仓 client 当对手方） > ★ tools/call 真执行：外部 agent 通过 MCP 读到本机文件（同一条 dispatch）  7983ms
+   ✓ daluo mcp（MCP server 侧，本仓 client 当对手方） > ★ 未暴露的工具被边界拒（不是「模型不会去调」）  9739ms
+   ✓ daluo mcp（MCP server 侧，本仓 client 当对手方） > --all-tools 才放开收窄：bash 真能跑（显式选择，不是默认）  8462ms
+   ✓ daluo mcp（MCP server 侧，本仓 client 当对手方） > serverInfo 版本如实（不写假版本号）  8811ms
+   ✓ daluo mcp（MCP server 侧，本仓 client 当对手方） > ★ run_agent 默认不在暴露面（它是写类：会改文件/跑命令）  8243ms
+   ✓ daluo mcp（MCP server 侧，本仓 client 当对手方） > ★ --all-tools 下 run_agent 真跑一次会话（mock LLM）→ 回复 + 会话日志落盘  8176ms
+   ✓ daluo mcp（MCP server 侧，本仓 client 当对手方） > run_agent 缺凭证 → 可读错误（惰性：服务本身不需要 key 就能起）  8076ms
+ ✓ packages/core/test/agent/tools/tool-names.test.ts (2 tests) 4141ms
+   ✓ 结构门：工具名单一来源（names.ts） > ★ 判据①：工具名位置不得出现字面量；判据②：无歧义工具名不得作字面量  4140ms
+ ✓ packages/core/test/agent/runner-overflow.test.ts (4 tests) 1909ms
+   ✓ AgentRunner overflow 恢复（context-length 400） > 溢出 → 自动 compact 折叠历史 → 回归重发 → 成功拿到 reply  724ms
+   ✓ AgentRunner overflow 恢复（context-length 400） > ★ 恒溢出 + 历史可回收 → 压满 3 次后熔断（优雅停 + 「已连续压缩 3 次」进返回文本），fetch 4 次  761ms
+ ✓ packages/core/test/agent/false-green.test.ts (7 tests) 1191ms
+   ✓ ★ 真跑：假绿证据来自真命令，完成门不认它 > 真跑 vitest 无测试文件（exit 0）→ 带 falseGreen；完成门仍判「未验证」并点名假绿  994ms
+ ✓ packages/core/test/session/recovery.test.ts (8 tests) 913ms
+ ✓ packages/core/test/session/event-log.test.ts (18 tests) 799ms
+ ✓ packages/core/test/agent/auto-plan.test.ts (10 tests) 4212ms
+   ✓ countRepoFiles（有界扫描） > ★ 数得到文件；**有界**（超上限即停）；跳过 node_modules/.git/.daluo  1222ms
+   ✓ runner：planMode 档位接线 > ★ auto + 改动型 prompt + 大工作区 → 启动即计划模式（首请求带计划块）  933ms
+   ✓ runner：planMode 档位接线 > auto + 问题型 prompt → 不进（零回归）  858ms
+   ✓ runner：planMode 档位接线 > off / always：off 不进，always 无条件进  1196ms
+ ✓ packages/core/test/agent/memory-tools.test.ts (18 tests) 3456ms
+   ✓ 跨会话 E2E（mock LLM） > 会话 A remember 约定 → 会话 B（新 logFile，同 memory.jsonl）recall 引用——跨会话真实复用  1715ms
+   ✓ recall 预算滤噪（回炉5 演进） > 命中超上限 → 只回前 MAX_RECALL_HITS + 另有 N 条提示；超长单条截断  810ms
+ ✓ packages/core/test/git/facts.test.ts (8 tests) 1625ms
+   ✓ git 事实：真仓库 > ★ 分支 / 变更清单：未暂存、未跟踪、已暂存三种都认出来  443ms
+   ✓ git 事实：真仓库 > ★ 条数上限：超了要如实截断（不许装成看全了）  812ms
+   ✓ git 事实：真仓库 > ★ diff：已改文件给真 diff；未跟踪文件也有东西看（拿 /dev/null 比）  350ms
+ ✓ packages/core/test/session/reclaim-cooldown.test.ts (7 tests) 1079ms
+   ✓ ★ 端到端：冷却**真的省掉**那次摘要调用（工作流② 自审后续） > ★ 第一次拒绝后，第二次连摘要函数都不调（省钱是这条的全部意义）  339ms
+   ✓ ★ 端到端：冷却**真的省掉**那次摘要调用（工作流② 自审后续） > ★ 历史真的长过门槛 ⇒ 放行再试（冷却不是「永远不试」）  405ms
+   ✓ ★ 端到端：冷却**真的省掉**那次摘要调用（工作流② 自审后续） > ★ force 通道在冷却期间照样试（紧急恢复不该被冷却挡住）  333ms
+ ✓ packages/core/test/git/ambient-git-env.test.ts (4 tests) 1016ms
+   ✓ git 面不吃上层 git 传来的定位变量 > ★ 外来 GIT_DIR：`readGitFacts` 读的仍是项目自己的仓库（另一仓库故意有别的变更）  337ms
+   ✓ git 面不吃上层 git 传来的定位变量 > ★ 外来 GIT_INDEX_FILE（钩子给的绝对路径）：变更清单仍按项目自己的索引算  310ms
+   ✓ git 面不吃上层 git 传来的定位变量 > ★ 外来 GIT_DIR：`git_commit` 提交进的是项目仓库，另一个仓库的 HEAD 一动不动  367ms
+ ✓ packages/cli/test/rewind.test.ts (7 tests) 779ms
+ ✓ packages/core/test/agent/bash-escape.test.ts (47 tests | 5 skipped) 894ms
+ ✓ packages/core/test/session/feedback.test.ts (8 tests) 890ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+ ✓ packages/core/test/api-surface.test.ts (4 tests) 37995ms
+   ✓ 公开面快照 > ★ index.ts 的导出面与提交的快照一致（变化必须是一次可评审的 diff）  10223ms
+   ✓ 公开面快照 > ★ 编译器视角 ↔ 运行时视角互证：value + both 必须等于真实 import 的导出条数  15072ms
+   ✓ 公开面快照 > 快照覆盖运行时看不见的类型导出，并区分 kind  12699ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+ ✓ packages/server/test/session-profile.test.ts (3 tests) 3520ms
+   ✓ 会话内切权限档（spec/policy.md 决策 9） > ★ 切档落事件、可重放、刷新后还在；`by: user` 记清是谁改的  632ms
+   ✓ 会话内切权限档（spec/policy.md 决策 9） > ★ 用户可**双向**切（收紧也认）；坏输入与不存在的会话各自拒，且不写事件  615ms
+   ✓ 会话内切权限档（spec/policy.md 决策 9） > ★ 档位真的被 policy 读到：同一个「调 bash 写文件」的假模型，read-only 下被拦、danger-full 下放行  2272ms
+ ✓ packages/core/test/session/context-injected.test.ts (4 tests) 649ms
+   ✓ 去重与追加（真请求） > ★ 块变了 ⇒ 追加在**尾部**，旧前缀逐字节保留（不是就地改）  379ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+ ✓ packages/core/test/session/inbox.test.ts (12 tests) 652ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+ ✓ packages/core/test/session/storage/atomic-file.test.ts (8 tests) 901ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+ ✓ packages/core/test/agent/subagent-worker-session.test.ts (5 tests) 2700ms
+   ✓ ★ G5-01 子代理独立 worker 会话：三骨架 > ★ 只回最终结果：父的下一轮请求体里只有子的最终 reply，**没有**子的中间产物  541ms
+   ✓ ★ G5-01 子代理独立 worker 会话：三骨架 > ★ 独立上下文窗口：子的首次请求不含父的对话（父任务原话不在子里）  470ms
+   ✓ ★ G5-01 子代理独立 worker 会话：三骨架 > ★ 独立工具集：子的请求 tools 里没有工厂工具（单层防递归在**请求体**上可见）  526ms
+   ✓ ★ G5-01 子代理独立 worker 会话：三骨架 > ★ 独立工具集：模型传的 tools 子集在子代理里真的生效（收窄到那一件）  578ms
+   ✓ ★ G5-01 子代理独立 worker 会话：三骨架 > ★ 中间产物只进子会话日志：父日志里没有子的中间 tool/result  585ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+ ✓ packages/server/test/queue.test.ts (4 tests) 3419ms
+   ✓ 输入队列宿主面（spec/input-queue.md 演进节） > ★ 判据 1：四态——add 落日志、edit 改内容、steer 改档位、remove 移出（都以读回为准）  718ms
+   ✓ 输入队列宿主面（spec/input-queue.md 演进节） > ★ 判据 2：错误映射如实——空内容 / 未知 id / 未知 op / 越界 / 不存在 / 无 cookie  534ms
+   ✓ 输入队列宿主面（spec/input-queue.md 演进节） > ★ 判据 3a（端到端，确定性）：**开跑前**入队的项，会在本轮第一次 request 前被投递进对话  1136ms
+   ✓ 输入队列宿主面（spec/input-queue.md 演进节） > ★ 判据 3b：跑着的时候入队 → **下一次 request** 取到并投递（确定性：闸门卡住第一次调用）  1031ms
+ ✓ packages/core/test/lsp/wait-diagnostics.test.ts (6 tests) 819ms
+   ✓ waitForDiagnostics（真 demo server） > server 不推诊断 → 超时 resolve null（不 reject）  367ms
+ ✓ packages/core/test/workspace/mutation-checkpoint.test.ts (5 tests) 961ms
+   ✓ 自动打点：走真 dispatch 路径（端到端） > ★ 快照含**变更前**内容——回退到它就能撤销这次改动  529ms
+   ✓ 自动打点：走真 dispatch 路径（端到端） > DALUO_SNAPSHOT=off → 不打点（开关真生效，且不影响工具本身）  388ms
+ ✓ packages/core/test/agent/inbox-e2e.test.ts (5 tests) 1640ms
+   ✓ inbox E2E：steering 真改变下一轮请求 > ★ 运行中入队的 steering 项出现在**下一轮 request** 里，且投递回执落盘  349ms
+   ✓ inbox E2E：queued 项是**下一回合**的输入 > ★ 这一轮跑完后自动开新回合，新回合的 prompt = 队列内容，且回执在 message/user 上  337ms
+   ✓ inbox E2E：queued 项是**下一回合**的输入 > ★ 运行中可**编辑/删除**待发项：投递的是编辑后的内容，被删的永不投递  403ms
+ ✓ packages/cli/test/ls.test.ts (15 tests) 1735ms
+ ✓ packages/cli/test/log.test.ts (10 tests) 1367ms
+   ✓ runLogCommand > 缺省条数是 20（`DEFAULT_LOG_LINES`）——25 条里给最后 20 条  594ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+ ✓ packages/cli/test/worktree.test.ts (7 tests) 810ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+ ✓ packages/server/test/commands.test.ts (4 tests) 2276ms
+   ✓ 斜杠命令的 HTTP 面（spec/commands.md 决策 1） > ★ GET /commands 列出内置四条（与 CLI 同一份 core 装配）  508ms
+   ✓ 斜杠命令的 HTTP 面（spec/commands.md 决策 1） > ★ POST /command 真改会话（不是只回一句话）：/title 落 session/renamed + 两事件成对  606ms
+   ✓ 斜杠命令的 HTTP 面（spec/commands.md 决策 1） > ★ 未知命令 / 缺 line / 会话不存在：各自如实拒，且**一个事件都不写**  613ms
+   ✓ 斜杠命令的 HTTP 面（spec/commands.md 决策 1） > ★ handler 抛错也不把服务打挂：/title 空参数 → done kind:error，接口仍 200 并回转原话  549ms
+ ✓ packages/core/test/session/goal-ops.test.ts (7 tests) 836ms
+ ✓ packages/core/test/session/storage/jsonl-tail.test.ts (13 tests) 809ms
+ ✓ packages/core/test/agent/denial-loop-e2e.test.ts (3 tests) 1718ms
+   ✓ 拒绝熔断 E2E > ★ 反复撞拒绝 → 有界提醒后如实止损（stopReason=denial-loop，不谎报完成）  388ms
+   ✓ 拒绝熔断 E2E > ★ 模型从不停手（一路 tool-call、从不发文本）→ 累计越限时被**直接中止**  1129ms
+ ✓ packages/core/test/agent/policy.test.ts (56 tests) 971ms
+   ✓ createPolicy readOnlyRoots（只加读，不加写） > ★ 同一个路径：只读工具**放行**，写工具**仍然拒**  323ms
+ ✓ packages/core/test/session/storage/torn-tail.test.ts (12 tests) 684ms
+ ❯ packages/server/test/sse-parked-abort.test.ts (1 test | 1 failed) 8025ms
+   × SSE 背压泄漏（子进程判据） > ★ 队列已满时 cancel → 生产者必须退出（旧代码：事件循环不空、进程永不退出） 8024ms
+     → 子进程未自行退出（= 背压等待没被解开/定时器泄漏）——输出：: expected true to be false // Object.is equality
+ ✓ packages/core/test/agent/budget.test.ts (26 tests) 1943ms
+   ✓ runner 集成（真循环 + 预算） > ★ R13：`budget` 不给 / 'default' ⇒ 有预算；只有显式 'none' 才是无界  586ms
+   ✓ runner 集成（真循环 + 预算） > ★ text-loop 恢复路径同样过预算闸：recover 后先经 budget-guard，撞限即停  511ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：bash-guard-switch 已装载
+插件：policy 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：bash-guard-switch 已装载
+插件：policy 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：bash-guard-switch 已装载
+插件：policy 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：bash-guard-switch 已装载
+插件：policy 已装载
+插件：4 已装载 / 0 未就绪
+ ✓ packages/core/test/mcp/mcp.test.ts (13 tests) 934ms
+   ✓ MCP stdio client（真进程） > MCP 工具经 AgentRunner 被 LLM 调用（mock LLM 触发 echo → tool/result 正确）  307ms
+ ✓ packages/core/test/memory/memory.test.ts (32 tests) 1313ms
+ ✓ packages/core/test/session/context-budget.test.ts (18 tests) 569ms
+   ✓ compactSession summarize 回调 > summarize 回调 → 摘要用其产出；回调抛错 → 回落 ruleSummary（摘要不成为故障点）  565ms
+ ✓ packages/server/test/plugin-ui.test.ts (6 tests) 2110ms
+   ✓ GET /plugin-ui > 装了插件 → 行含 label/kind/value/note（值是**现问插件**要的）  363ms
+   ✓ POST /plugin-ui（服务端为准） > ★ 跨层：页面里打开开关 ⇒ 同一个进程跑的真会话里 bash 被插件拒（关掉则放行）  1015ms
+ ✓ packages/core/test/agent/git-commit.test.ts (7 tests) 351ms
+ ✓ packages/core/test/session/usage.test.ts (10 tests) 653ms
+ ✓ packages/core/test/mcp/http.test.ts (10 tests) 724ms
+   ✓ remote MCP 工具经 AgentRunner（真 demo http server + mock LLM） > LLM 触发 mcp__demo__echo → tool/result 正确  315ms
+ ✓ packages/core/test/agent/concludes-turn.test.ts (4 tests) 1043ms
+   ✓ runner E2E：交计划即收尾（事故回归） > ★ exit_plan_mode → run 立刻结束：reply = 计划文本、stopReason = plan-submitted、不再继续探索  453ms
+   ✓ planOnly 门：非「只要计划」时 exit 只结束计划阶段（继续实现） > ★ 交计划后**继续**：模型可接着调写类工具（对齐 claudecode 批准后 start coding）  367ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+ ✓ packages/core/test/agent/council-e2e.test.ts (2 tests) 1738ms
+   ✓ 议会 E2E（真 AgentRunner + 真 team，LLM mock） > Lead 召集议会 → 席位作为真成员被 spawn → 裁决回 Lead  1024ms
+   ✓ 议会 E2E（真 AgentRunner + 真 team，LLM mock） > 议会裁决含否决警告时 Lead 能看到（blocking 不被吞）  713ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+ ✓ packages/server/test/session-status.test.ts (4 tests) 2096ms
+   ✓ 存量会话里说话 = 续跑它（不另开会话） > ★ 同一个 logFile 发两次：只**一个**会话文件、sessionId 不变、两条 user 消息都在里面  916ms
+   ✓ 会话行状态 > ★ 有待应答审批 ⇒ waiting:true（**从日志判**，所以任何根都准）  527ms
+   ✓ 会话行状态 > ★ 跑着的会话 ⇒ running:true；跑完就没了（键要与运行态那张表对得上）  540ms
+ ✓ packages/core/test/agent/bash-background.test.ts (6 tests) 1180ms
+   ✓ bash run_in_background + task_list/task_stop（工具级） > task_list（bash 明细）：运行中 → 运行中；完成后 → 已完成 + 全量输出 + exit 0  416ms
+   ✓ 后台任务 registry 豁免（原则①） > 真 AgentRunner：run_in_background → task_list → 只有 tool/result 落日志，无后台任务专属事件  421ms
+ ✓ packages/core/test/agent/tools/grep-glob.test.ts (24 tests) 3705ms
+   ✓ glob 截断 > 结果超 100 → truncated/notice + 前 100  2504ms
+ ✓ packages/core/test/session/storage/log-io.test.ts (10 tests) 446ms
+ ✓ packages/server/test/git.test.ts (2 tests) 427ms
+   ✓ git 端点（spec/web-git.md） > ★ 真仓库：分支 + 三种变更都在；diff 给真内容；未跟踪也有东西看  389ms
+ ✓ packages/core/test/agent/tool-loop.test.ts (7 tests) 2076ms
+   ✓ 工具自带人话标题（present） > ★ 工具声明的 present 落进 tool/result.present；没声明的不带这个字段（可选，不破老行为）  535ms
+ ✓ packages/cli/test/onboarding.test.ts (14 tests) 1749ms
+   ✓ runConfigCommand（显式重配） > ★ 模型上下文窗口随 provider 一起配（第 4 问）；留空则不写该键  321ms
+ ✓ packages/core/test/agent/tool-result-budget.test.ts (36 tests) 1983ms
+   ✓ dispatch 集成（bash 超限 → 事件存 stub + 文件可续读） > bash 真实超限输出 → tool/result output 是 stub + 溢出文件存在且 read_file 可读回全文  481ms
+   ✓ dispatch 集成（bash 超限 → 事件存 stub + 文件可续读） > ★ 退出码语义**不过结果预算**：正文被换成 stub，事件上的 exitSemantics 仍在（G2-20 自审修正）  383ms
+   ✓ dispatch 集成（bash 超限 → 事件存 stub + 文件可续读） > ★ 假绿证据**不过结果预算**：正文被换成 stub，事件上的 falseGreen 仍在（G5-48 / P0-04）  320ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+ ✓ packages/server/test/upload.test.ts (8 tests) 1609ms
+   ✓ 附件上传（spec/attachments.md） > ★ 判据 7（端到端）：上传 → 提及它跑一轮 → **模型真 read_file 读回内容**  648ms
+ ✓ packages/core/test/session/storage/forward-compat.test.ts (7 tests) 371ms
+ ✓ packages/core/test/agent/auto-memory.test.ts (11 tests) 1762ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+ ✓ packages/server/test/session-fork.test.ts (4 tests) 1704ms
+   ✓ POST /sessions/fork > ★ 建成新会话：事件逐条等值、**sessionId 是新的**、带出生记录，且**源逐字节未变**  427ms
+   ✓ POST /sessions/fork > ★ 带 `at` 分叉：只复制到那条为止；锚点落在回合中间时**报错并给出最近的合法锚点**  463ms
+   ✓ POST /sessions/fork > 源正在跑 → 409（它要读完整前缀）；空会话 → 400 如实说  639ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+ ✓ packages/server/test/export.test.ts (4 tests) 2152ms
+   ✓ 会话日志导出（spec/session-export.md） > ★ 判据 1：导出与磁盘上的 JSONL **逐字节一致**（含首行格式头）  612ms
+   ✓ 会话日志导出（spec/session-export.md） > ★ 判据 2：导出的字节能**原样回灌**（restore 后事件序列与原文件一致）  552ms
+   ✓ 会话日志导出（spec/session-export.md） > ★ 判据 3：门与认证——越界 400 / 无 cookie 401 / 缺参 400 / 不存在 404  511ms
+   ✓ 会话日志导出（spec/session-export.md） > 判据 4：响应头（下载语义 + 正确的 basename）  477ms
+ ✓ packages/core/test/agent/tool-progress.test.ts (5 tests) 1249ms
+ ✓ packages/core/test/agent/prefix-cache.test.ts (5 tests) 998ms
+   ✓ ③ 压缩摘要那次调用复用主请求的前缀（暖前缀） > ★ 摘要请求**以前一次真发出去的主请求为前缀**（暖前缀的直接证据）  317ms
+ ✓ packages/core/test/agent/request-invariant.test.ts (9 tests) 1867ms
+   ✓ ② 端到端：真发出去的消息必须能从日志独立重建 > ★ 工具往返一轮 + 块已进日志 ⇒ 每次真请求都通过 assertRequestRebuildable  423ms
+   ✓ ③ 接线：比对读的是**日志文件**，不是活跃内存态 > ★ 磁盘日志在飞行中被改动 ⇒ 独立重建当场报差异；开关关着则无人察觉  684ms
+   ✓ ④ 反例/变异：这条判据不是恒真 > ★ 端到端非恒真：插件在 before/request 改写 messages ⇒ 开=抛、关=静默放行  436ms
+ ✓ packages/core/test/agent/git-status-seam.test.ts (3 tests) 1020ms
+   ✓ gitStatus 接缝的生产者（真仓库 + 真 system 提示词） > ★ 给了 cwd 就现读一次：请求里出现分支与未提交改动（旧代码必红：没人生产）  427ms
+   ✓ gitStatus 接缝的生产者（真仓库 + 真 system 提示词） > ★ 显式传入仍然优先（调用方/测试覆盖不被现读盖掉）  367ms
+ ✓ packages/core/test/agent/bash-exit-semantics.test.ts (11 tests) 1002ms
+ ✓ packages/cli/test/usage.test.ts (8 tests) 943ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+ ✓ packages/server/test/live.test.ts (5 tests) 1767ms
+   ✓ Web 端流式（spec/streaming.md 演进节） > ★ 判据 1+2：两个订阅者收到同样的增量；run 结束收到 done 帧  522ms
+   ✓ Web 端流式（spec/streaming.md 演进节） > ★ 判据 4：思维链经 `/live` 的 reasoning 帧外发，且**落日志**（2026-09-16 契约改判）  424ms
+   ✓ Web 端流式（spec/streaming.md 演进节） > ★ 判据 3：**日志没被弄脏**——跑完一轮后日志里不得出现 `assistant/delta`  383ms
+   ✓ Web 端流式（spec/streaming.md 演进节） > ★ 判据 4+5：门与认证；**没有订阅者时主流程照常**（广播是旁路）  371ms
+ ✓ packages/core/test/workspace/workspace.test.ts (20 tests) 1371ms
+ ✓ packages/core/test/agent/tool-dispatch-limits.test.ts (9 tests) 672ms
+   ✓ tool-dispatch 批并发上限（真实 runner 路径） > ★ 一批 12 个调用 → 并发峰值 ≤ 默认上限 10（无上限则为 12）  461ms
+ ✓ packages/server/test/integration-surface.test.ts (7 tests) 1267ms
+   ✓ 集成面：脚本经 Bearer 消费 HTTP API > ★ Bearer 不只能读：能驱动 `/chat` 跑完一次会话，且两条通道看到同一份真相  474ms
+   ✓ 集成面：脚本经 Bearer 消费 HTTP API > ★ Bearer 订阅 `/events` 能建成 SSE 流（事件流端点组对集成方可用）  392ms
+ ✓ packages/core/test/agent/edit-loop.test.ts (3 tests) 1152ms
+   ✓ read-first 门（dispatch 层） > read_file 后 edit → 放行改成功  525ms
+   ✓ read-first 门（dispatch 层） > write_file 覆盖已存在文件但未先 read_file → 被拦（dispatch 文件门）  343ms
+ ✓ packages/core/test/session/session-labels.test.ts (9 tests) 414ms
+ ✓ packages/cli/test/user-config.test.ts (22 tests) 1674ms
+ ✓ packages/core/test/agent/subagent-roles-wiring.test.ts (3 tests) 1279ms
+   ✓ R9 装配层：角色真的约束了子代理 > ★ 子代理发给模型的工具清单 = **角色白名单**（write_file/grep 都不在），persona 进系统提示，model 换成角色的  569ms
+   ✓ R9 装配层：角色真的约束了子代理 > ★ 角色没声明 model ⇒ 继承主代理的模型（决策：model 是可选的差异化，不是必填）  478ms
+ ✓ packages/core/test/agent/subagent.test.ts (6 tests) 1296ms
+   ✓ AgentRunner enableSubagent E2E > 主代理调 subagent → 子代理（独立 session）跑 read_file → 结果回主，主 log 记 start/report  579ms
+   ✓ AgentRunner enableSubagent E2E > 单层防线：子代理无 subagent 工具（enableSubagent 不继承）→ 调 subagent 得未注册 error  606ms
+ ✓ packages/cli/test/auth.test.ts (9 tests) 1443ms
+ ✓ packages/core/test/agent/system-prompt-record.test.ts (3 tests) 1302ms
+   ✓ prompt/system：这一轮真发出去的 system 落日志 > ★ 只在**变化时**记：同配置连跑两轮仍只有一条；换模型后多一条  536ms
+   ✓ prompt/system：这一轮真发出去的 system 落日志 > ★ 工具面指纹也落日志：**工具集变了要再记一条**，且记的是最终真发出去的那一套  542ms
+ ✓ packages/core/test/agent/text-loop-recovery.test.ts (2 tests) 894ms
+   ✓ textLoop 真实接入（重复文本 → 兜底，而非等 nudges 耗尽） > ★ 调工具不表态 + 每次纠正都回同一段文本 → textLoop 介入并如实收尾（不死循环）  448ms
+   ✓ textLoop 真实接入（重复文本 → 兜底，而非等 nudges 耗尽） > 每轮回不同文本 → textLoop 静默（正常完成契约往返不受影响）  446ms
+ ✓ packages/cli/test/workspace.test.ts (12 tests) 1481ms
+   ✓ daluo workspace：真跑（add / ls / rename / move / remove） > ★ 判据 8：add 两个目录 → ls 按序；rename / move 后 ls 如期  311ms
+ ✓ packages/core/test/agent/assistant-text-with-toolcalls.test.ts (3 tests) 1214ms
+   ✓ assistant 文本 + 工具调用同轮落盘 > ★ 同一轮既有文本又有工具调用 → 两块都进 message/assistant（顺序：文本在前）  342ms
+   ✓ assistant 文本 + 工具调用同轮落盘 > ★ 验证者那类路径：中间轮的文本现在能被 verify_work 看见（不再静默丢弃）  585ms
+ ✓ packages/core/test/agent/prompt.test.ts (36 tests) 1218ms
+   ✓ extraSystem → 动态 context 块（不进 system，**进日志**） > env 快照 + 自动相关记忆：首轮注入、跨轮去重（第二轮不再注入该记忆）、块进日志  378ms
+   ✓ extraSystem → 动态 context 块（不进 system，**进日志**） > 自动记忆去重后回填：top-N 已注入时下一轮仍注入未注入 fact（先 filter 后 slice）  407ms
+ ✓ packages/server/test/provider-models.test.ts (8 tests) 1589ms
+   ✓ 模型清单：读得回、密钥只写不读 > ★ 写入：整表替换（增删改排序开关都是同一次 POST）；没给 `models` 就不动它  527ms
+   ✓ 提供方开关：关掉的不许被设为当前，当前那条不许被关 > ★ activate 一条已关闭的 ⇒ 409（开关要真挡住，否则只是装饰）  378ms
+ ✓ packages/core/test/agent/start-in-plan.test.ts (3 tests) 854ms
+   ✓ startInPlanMode（--plan 的 runner 接缝） > ★ 护栏生效：plan 模式下写类工具被拒（除了计划文件）  366ms
+ ✓ packages/core/test/agent/permission-session-grant.test.ts (4 tests) 804ms
+   ✓ 本会话总是允许：授予真的免掉后续确认（真通道 + 真 policy） > ★ 第一次选 allow-session ⇒ 授予进账本；第二次**不再问**（日志里没有新的 ask/requested）  340ms
+ ✓ packages/core/test/agent/permission-ask.test.ts (4 tests) 1215ms
+   ✓ C1 权限 ask 集成（executeCall + askUser） > askUser allow → 工具真执行（.env 被写，tool/result 非 error）  371ms
+ ✓ packages/core/test/memory/provenance.test.ts (17 tests) 714ms
+ ✓ packages/core/test/session/scheduler/steps.test.ts (2 tests) 262ms
+ ❯ packages/core/test/agent/turn-heartbeat-wiring.test.ts (2 tests | 1 failed) 1432ms
+   ✓ ★ turn 心跳接线（P0-03 第四件） > ★ 边界段卡住 ⇒ 硬顶把它按停（run 正常返回，不挂死），提示与硬顶各回调一次 256ms
+   × ★ turn 心跳接线（P0-03 第四件） > ★ 不装心跳 ⇒ 老行为（这一段仍会守着外部 signal，只是没有提示/硬顶） 1176ms
+     → 外部 signal 仍能中止这一段: expected false to be true // Object.is equality
+ ✓ packages/core/test/agent/lsp-edit-loop.test.ts (1 test) 748ms
+   ✓ write/edit 后置诊断 E2E（真 demo LSP server） > write 含 BROKEN → result 带诊断块；edit 修复 → 诊断清空块消失  748ms
+ ✓ packages/server/test/ui-dsh-metrics.test.ts (170 tests) 283ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+ ✓ packages/cli/test/memory-grants.test.ts (8 tests) 1064ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+ ✓ packages/cli/test/serve.test.ts (16 tests) 1091ms
+   ✓ DALUO_PLAN_MODE 接线：真跑一轮，日志里必须有 plan/mode{active:true} > ★ always ⇒ 会话日志落 plan/mode 活跃；不设 ⇒ 不落（缺省 auto 不动既有行为）  937ms
+ ✓ packages/core/test/agent/terminal-tool.test.ts (8 tests) 5976ms
+   ✓ 终端工具与 bash 共用同一扇门（spec/policy.md 演进节） > ★ 结构门：沙箱只有一处缝隙（不许长出第二条 spawn 路径）  2751ms
+   ✓ 接线：工具的声明必须真的进到执行元数据（活体抓到的那条链） > ★ 声明 interactiveShell → toolMetaOf 必须带出来（漏了 = 门在真跑里静默失效）  2889ms
+ ✓ packages/core/test/agent/tools/tools.test.ts (11 tests) 523ms
+ ✓ packages/core/test/agent/runner.test.ts (5 tests) 957ms
+ ✓ packages/server/test/static.test.ts (18 tests) 2756ms
+   ✓ 静态挂载：接在 seam 上（真 HTTP + 真目录） > ★ 真文件按 MIME 回；未知扩展名 octet-stream + nosniff；目录回 index.html  362ms
+   ✓ 静态挂载：接在 seam 上（真 HTTP + 真目录） > ★ 链接指向挂载目录之外 ⇒ 读不到（且响应里没有外面的内容、也没有磁盘路径）  448ms
+(node:14194) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+ ✓ packages/core/test/search/derived-index.test.ts (18 tests) 541ms
+ ✓ packages/core/test/session/scheduler/text-loop-step.test.ts (5 tests) 369ms
+ ✓ packages/server/test/routes.test.ts (11 tests) 5863ms
+   ✓ 端点表接线（迁移进度闸） > ★ 迁移**收口**：`server.ts` 里顶层派发分支归零、表项数与迁移前分支数对上  5824ms
+ ✓ packages/core/test/session/commands.test.ts (9 tests) 333ms
+ ✓ packages/core/test/agent/goal-mode.test.ts (3 tests) 645ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+ ✓ packages/server/test/assembly-race.test.ts (1 test) 741ms
+   ✓ toolsAssembly 懒初始化竞态 > ★ 并发请求只装配一次（`??=` 跨 await 非原子——缓存 promise 而不是结果）  740ms
+ ✓ packages/server/test/refs.test.ts (5 tests) 1124ms
+   ✓ `@` 引用候选（spec/file-reference.md） > ★ 判据 1：排除表与隐藏规则——依赖/产物/版本控制目录不给，点文件要显式打点  345ms
+   ✓ `@` 引用候选（spec/file-reference.md） > ★ 判据 3：越界与成环——软链不跟随（自引用软链不许把磁盘走穿），`..` 前缀回空  431ms
+ ✓ packages/core/test/llm/generation.test.ts (16 tests) 675ms
+   ✓ 真消费方（不是「设了参数」自证，而是真调用点带上了） > ★ 压缩摘要调用带 tool_choice: none（结构性禁工具，不再只靠指令约束）  464ms
+ ✓ packages/core/test/agent/parallel-tools.test.ts (2 tests) 726ms
+   ✓ 并行工具执行 > LLM 一次回 2 个 read_file → 都执行、tool/result 内容正确、seq 连续  376ms
+   ✓ 并行工具执行 > 单工具失败不影响另一工具（error + success 并存）  349ms
+ ✓ packages/core/test/agent/thinking-roundtrip.test.ts (4 tests) 757ms
+ ✓ packages/core/test/agent/cache-break.test.ts (18 tests) 660ms
+   ✓ E2E：缓存断裂被点名（G1-04） > ★ 改了一个工具的描述 ⇒ 日志里点名「字段 tool-schema 从 A 变 B（工具 X）」+ 复盘指针  340ms
+   ✓ E2E：缓存断裂被点名（G1-04） > 没有变化（同会话同工具面）⇒ 不写断裂事件（别把正常续跑当断裂）  315ms
+ ✓ packages/server/test/session-order.test.ts (2 tests) 886ms
+   ✓ 会话列表的手工顺序 > ★ 排过的按用户次序；**没排过的按 mtime 跟在后面**（不能把没排过的挤没）  673ms
+ ✓ packages/core/test/session/search.test.ts (7 tests) 262ms
+ ✓ packages/cli/test/queue.test.ts (6 tests) 1235ms
+   ✓ daluo queue：真文件往返 > ★ add（缺省排队）→ ls 列出 → steer 改档 → rm 移出  417ms
+ ✓ packages/core/test/agent/async-subagent.test.ts (8 tests) 840ms
+   ✓ stop 真 abort 的底层链路（signal 贯穿 AgentRunner → request-step → fetch） > 外部 signal abort → fetch 收到 abort 且 run 静默结束（不落错误事件）  306ms
+   ✓ 运行中续写 messageInbox（request step 每轮 request 前取消息 append 为 user） > messageInbox 第二轮返回消息 → 第二轮 request 把它作为 user 消息发给 LLM  413ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+ ✓ packages/server/test/framed-carrier.test.ts (3 tests) 1352ms
+   ✓ 分帧载体跑真 seam（G9-15） > ★ 真会话端到端：换 cookie → `/chat` 跑一轮 → 拿真 `reply`（全程分帧字节）  724ms
+   ✓ 分帧载体跑真 seam（G9-15） > ★ 同一条通道也能流式：`GET /events` 连续拿到事件帧，取消后迭代**结束**（不挂着）  599ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+ ✓ packages/core/test/agent/workflow.test.ts (9 tests) 1116ms
+   ✓ workflow 真 AgentRunner（enableWorkflow + 事件溯源 + 单层防线） > 主代理调 workflow → node 真实跑子代理，主 log 落 workflow/start + subagent + workflow/end  566ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+ ✓ packages/cli/test/session-setup.test.ts (16 tests) 2655ms
+   ✓ setupSession 装配（G4 防再犯） > danger-full → 无 escalation、无 escalate 工具（已是最高档，无需升级）  301ms
+   ✓ setupSession 装配（G4 防再犯） > profile 经 getProfile 生效（escalation 提升后 policy 读到新档）  338ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：tool-contrib 已装载
+插件：policy 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：evil (/var/folders/t5/8wf84qq16pq1rxfzz07nbj5c0000gn/T/daluo-plugin-tools-qBRvRd/evil.ts)：apply 失败：插件工具 bash 必须显式声明 `external`（是否直接触达外部世界）
+插件：policy 已装载
+插件：3 已装载 / 1 未就绪
+ ✓ packages/server/test/plugin-tools.test.ts (2 tests) 1353ms
+   ✓ 插件工具端到端 > ★ 模型能看到它（请求带 name/schema）、能调它（日志里的结果是它的输出）、present 也落日志  916ms
+   ✓ 插件工具端到端 > ★ 插件工具冒充内置名（bash）→ 请求**失败并说明**，不静默覆盖  436ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+ ✓ packages/server/test/subagent-roles-server.test.ts (2 tests) 896ms
+   ✓ R9：`subagentRoles` 经 HTTP 真的到了 runner（服务端接缝） > ★ 好声明跑得通（缺省不声明也不变）  525ms
+   ✓ R9：`subagentRoles` 经 HTTP 真的到了 runner（服务端接缝） > ★ 坏声明（白名单里有工具集里没有的名字）⇒ 该轮装配就炸（fail loud 经 HTTP 可见）  370ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+ ✓ packages/server/test/body-limit.test.ts (7 tests) 634ms
+   ✓ 请求体上限：真 HTTP 与 seam（R4） > ★ 全局可配：调小到 2 KiB 之后，`/chat` 在**适配器那层**就回 413  518ms
+ ✓ packages/core/test/computer-use/cua-driver.test.ts (8 tests) 959ms
+   ✓ computer use：开关（缺省 off + fail loud） > ★ 开了开关但依赖不可用 ⇒ 说清为什么（不是默默没有工具）  869ms
+ ✓ packages/core/test/agent/tools/repo-graph.test.ts (16 tests) 937ms
+ ✓ packages/core/test/agent/ask-user-question.test.ts (5 tests) 612ms
+   ✓ ask_user_question 装配（真 AgentRunner + mock LLM） > 不注入 askQuestion → 工具集里没有 ask_user_question  359ms
+ ✓ packages/core/test/agent/tools/bash-cap.test.ts (4 tests) 338ms
+ ✓ packages/server/test/open-external.test.ts (8 tests) 383ms
+ ✓ packages/core/test/agent/permission-risk-level.test.ts (18 tests) 506ms
+ ✓ packages/core/test/llm/llm.test.ts (12 tests) 121ms
+ ✓ packages/core/test/agent/agent-session.test.ts (7 tests) 524ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：3 已装载 / 0 未就绪
+ ✓ packages/cli/test/trust.test.ts (10 tests) 688ms
+ ✓ packages/server/test/interrupt.test.ts (3 tests) 530ms
+   ✓ POST /interrupt > ★ 跑着的时候中断：/chat 立刻回来并标注 interrupted（不是空回复、也不是 500）  489ms
+ ✓ packages/core/test/lsp/lsp.test.ts (3 tests) 253ms
+ ✓ packages/core/test/plugin/tools.test.ts (10 tests) 1040ms
+   ✓ 装配：服务早于用户插件提供（顺序即语义） > ★ 端到端：插件工具进装配的 `tools`；与**内置**重名 ⇒ 装配期抛错（合并只有一处，也只在那一处判）  459ms
+ ✓ packages/core/test/memory/authorization.test.ts (15 tests) 3134ms
+   ✓ 工具面强制（撤销后三个工具一律拒，且不碰 store） > ★ remember / recall / forget 都被拒，且原因原样回灌给模型  2595ms
+stderr | packages/core/test/session/cross-process-writer.test.ts > 复现：跨进程往正在写的日志里 append > 看看发生什么
+PROBE 外部写入后，运行中的实例再 append → 失败：EventLog: 日志文件 "/var/folders/t5/8wf84qq16pq1rxfzz07nbj5c0000gn/T/daluo-xp-rHwrRn/s.jsonl" 已被外部改动（预期 dev=16777233 ino=202376296 size=102，实际 dev=16777233 ino=2023
+PROBE 运行中的实例看得见外部那条吗 = []
+
+ ✓ packages/core/test/session/cross-process-writer.test.ts (1 test) 132ms
+ ✓ packages/core/test/agent/async-agent.test.ts (13 tests) 113ms
+ ✓ packages/core/test/lsp/manager.test.ts (3 tests) 303ms
+ ✓ packages/core/test/agent/project-docs.test.ts (13 tests) 436ms
+ ✓ packages/core/test/lsp/diagnostics.test.ts (10 tests) 246ms
+(node:15223) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+ ✓ packages/cli/test/mcp-assembly.test.ts (4 tests) 159ms
+ ✓ packages/cli/test/search-index-assembly.test.ts (16 tests) 1216ms
+ ✓ packages/server/test/auth.test.ts (13 tests) 251ms
+ ✓ packages/core/test/plugin/loader.test.ts (11 tests) 758ms
+ ✓ packages/core/test/agent/tools/sandbox-cloud.test.ts (26 tests) 448ms
+ ✓ packages/core/test/session/extension-surface.test.ts (10 tests) 87ms
+ ✓ packages/core/test/agent/denial.test.ts (11 tests) 3098ms
+   ✓ 前缀耦合：dispatch 渲染 ↔ 计数识别同源 > ★ 策略 deny 经 executeCall 落到结果时，用的是 POLICY_DENY_PREFIX  3094ms
+ ✓ packages/core/test/agent/repeat-reminder.test.ts (19 tests) 363ms
+   ✓ run 集成（命中提醒注入下一轮 request，不否决执行） > 连续 3 次相同 read_file → 第 4 轮 request 含 repeat-reminder，工具仍正常执行  358ms
+ ✓ packages/core/test/llm/retry.test.ts (14 tests) 79ms
+ ✓ packages/core/test/skill/skill.test.ts (20 tests) 560ms
+ ✓ packages/server/test/error-contract.test.ts (9 tests) 75ms
+ ✓ packages/core/test/agent/policy-loop.test.ts (1 test) 346ms
+   ✓ policy + tool 循环 > 逃逸 cwd 的 read_file 被拒 → LLM 改允许路径 → 成功读到（spec 决策⑥）  345ms
+ ✓ packages/core/test/agent/todo.test.ts (7 tests) 364ms
+   ✓ todo_write 跨轮持久化（真 AgentRunner） > 回合1 写 todo → 回合2 restore 后 state.todos 仍在（事件日志真相）  361ms
+ ✓ packages/server/test/token-meter.test.ts (4 tests) 443ms
+ ✓ packages/core/test/agent/tools/read-file.test.ts (15 tests) 628ms
+ ✓ packages/core/test/llm/probe.test.ts (13 tests) 75ms
+ ✓ packages/core/test/net/ssrf.test.ts (11 tests) 50ms
+ ✓ packages/core/test/agent/file-gate.test.ts (13 tests) 244ms
+ ✓ packages/core/test/agent/task-list.test.ts (11 tests) 3277ms
+   ✓ ★ 无残留：已归一的三个查询工具名不得回到代码里 > packages/*/src 下非注释处 0 处出现  3273ms
+ ✓ packages/protocol/test/client.test.ts (10 tests) 57ms
+ ✓ packages/core/test/agent/workflow-orchestrator.test.ts (11 tests) 58ms
+ ✓ packages/server/test/theme.test.ts (5 tests) 361ms
+ ✓ packages/server/test/skills-portability.test.ts (10 tests) 539ms
+ ✓ packages/cli/test/lsp-assembly.test.ts (3 tests) 568ms
+ ✓ packages/server/test/trust-public.test.ts (14 tests) 191ms
+ ✓ packages/server/test/tasks.test.ts (2 tests) 89ms
+ ✓ packages/core/test/scripts/code-graph-indexer.test.ts (15 tests) 1229ms
+   ✓ buildIndexFromFs：端到端（含增量） > ★ 真实抽取：导出符号与四种边的 resolved/ambiguous 判定正确  427ms
+ ✓ packages/core/test/agent/bash-command-scan.test.ts (59 tests) 48ms
+ ✓ packages/core/test/agent/skill-tool.test.ts (9 tests) 489ms
+ ✓ packages/core/test/agent/runner-stream.test.ts (1 test) 216ms
+ ✓ packages/core/test/settings/settings.test.ts (4 tests) 489ms
+ ✓ packages/core/test/plugin/composition.test.ts (3 tests) 438ms
+ ✓ packages/core/test/session/scheduler/scheduler.test.ts (9 tests) 33ms
+ ✓ packages/core/test/plugin/config.test.ts (6 tests) 622ms
+ ✓ packages/cli/test/provider-models.test.ts (19 tests) 441ms
+ ✓ packages/server/test/theme-tokens.test.ts (16 tests) 30ms
+ ✓ packages/core/test/agent/tools/sandbox-unshare.test.ts (12 tests) 44ms
+ ✓ packages/core/test/agent/team-peer.test.ts (24 tests) 374ms
+ ✓ packages/core/test/authorization/env-passthrough.test.ts (8 tests) 186ms
+ ✓ packages/core/test/agent/env-scrub.test.ts (5 tests) 43ms
+ ✓ packages/core/test/plugin/ui.test.ts (8 tests) 445ms
+ ✓ packages/core/test/llm/error-classify.test.ts (19 tests) 16ms
+ ✓ packages/core/test/agent/tools/edit.test.ts (5 tests) 203ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+ ✓ packages/cli/test/project-docs-assembly.test.ts (2 tests) 451ms
+ ✓ packages/core/test/agent/permission-modify.test.ts (6 tests) 30ms
+ ✓ packages/core/test/session/event/schema.test.ts (49 tests) 15ms
+ ✓ packages/core/test/agent/tools/multiedit.test.ts (6 tests) 302ms
+ ✓ packages/core/test/session/team-schema.test.ts (52 tests) 44ms
+ ✓ packages/cli/test/policy-default.test.ts (4 tests) 14ms
+ ✓ packages/core/test/agent/code-graph.test.ts (14 tests) 15ms
+ ✓ packages/core/test/hooks/decision-points.test.ts (13 tests) 9ms
+ ✓ packages/core/test/llm/streaming.test.ts (17 tests) 10ms
+ ✓ packages/server/test/brand-mark.test.ts (7 tests) 9ms
+ ✓ packages/cli/test/mcp-agent.test.ts (8 tests) 50ms
+ ✓ packages/core/test/plugin/wiring.test.ts (3 tests) 90ms
+ ✓ packages/core/test/session/user-dir-rule.test.ts (2 tests) 47ms
+ ✓ packages/core/test/session/memory-log.test.ts (10 tests) 10ms
+ ✓ packages/core/test/agent/tool-images.test.ts (7 tests) 67ms
+ ✓ packages/core/test/agent/style-drift.test.ts (18 tests) 4ms
+ ✓ packages/core/test/mcp/server.test.ts (13 tests) 6ms
+ ✓ packages/server/test/ui-scale.test.ts (15 tests) 9ms
+ ✓ packages/core/test/agent/guardian.test.ts (9 tests) 8ms
+(node:16698) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+ ✓ packages/core/test/search/gram.test.ts (18 tests) 5ms
+ ✓ packages/core/test/agent/run-registry.test.ts (9 tests) 4ms
+ ✓ packages/core/test/agent/council-plan.test.ts (20 tests) 6ms
+ ✓ packages/core/test/llm/env.test.ts (22 tests) 9ms
+ ✓ packages/core/test/agent/verify-tool.test.ts (24 tests) 8ms
+ ✓ packages/server/test/ui-sidebar.test.ts (16 tests) 8ms
+ ✓ packages/core/test/session/tree.test.ts (8 tests) 3ms
+ ✓ packages/core/test/session/session-model.test.ts (5 tests) 8ms
+ ✓ packages/core/test/authorization/ledger.test.ts (25 tests) 5ms
+ ✓ packages/cli/test/errors.test.ts (21 tests) 40ms
+ ✓ packages/server/test/trust.test.ts (18 tests) 5ms
+ ✓ packages/server/test/ui-markdown.test.ts (11 tests) 4ms
+ ✓ packages/core/test/session/token-meter.test.ts (19 tests) 7ms
+ ✓ packages/server/test/ui-refs.test.ts (5 tests) 8ms
+ ✓ packages/core/test/agent/tool-schema.test.ts (4 tests) 5ms
+ ✓ packages/core/test/agent/escalation-ledger.test.ts (10 tests) 5ms
+ ✓ packages/core/test/llm/structured.test.ts (8 tests) 4ms
+ ✓ packages/core/test/agent/to-llm.test.ts (14 tests) 4ms
+ ✓ packages/protocol/test/messages.test.ts (6 tests) 5ms
+ ✓ packages/core/test/authorization/session-grants.test.ts (6 tests) 3ms
+ ✓ packages/core/test/session/trajectory.test.ts (10 tests) 5ms
+ ✓ packages/core/test/agent/subagent-roles.test.ts (10 tests) 25ms
+ ✓ packages/core/test/session/cache-observability.test.ts (11 tests) 4ms
+ ✓ packages/core/test/lsp/env.test.ts (6 tests) 3ms
+ ✓ packages/core/test/session/fold.test.ts (26 tests) 5ms
+ ✓ packages/protocol/test/framing.test.ts (10 tests) 4ms
+ ✓ packages/core/test/terminal/ansi.test.ts (10 tests) 4ms
+ ✓ packages/cli/test/interrupt.test.ts (10 tests) 4ms
+ ✓ packages/cli/test/errors-hardening.test.ts (7 tests) 5ms
+ ✓ packages/core/test/agent/stall-watchdog.test.ts (17 tests) 4ms
+ ✓ packages/server/test/ui-send-order.test.ts (4 tests) 3ms
+ ✓ packages/core/test/session/commitment-ledger.test.ts (16 tests) 5ms
+ ✓ packages/cli/test/entry-wiring.test.ts (9 tests) 162ms
+ ✓ packages/core/test/agent/tool-registry.test.ts (5 tests) 3ms
+ ✓ packages/core/test/agent/bash-rules.test.ts (10 tests | 1 skipped) 4ms
+ ✓ packages/core/test/smoke.test.ts (2 tests) 4ms
+ ✓ packages/core/test/memory/essence-gate.test.ts (10 tests) 3ms
+ ✓ packages/core/test/llm/vision-model.test.ts (4 tests) 4ms
+ ✓ packages/core/test/agent/command-semantics.test.ts (23 tests) 4ms
+ ✓ packages/core/test/agent/declare-unverifiable.test.ts (8 tests) 3ms
+ ✓ packages/core/test/agent/turn-heartbeat.test.ts (7 tests) 3ms
+ ✓ packages/core/test/mcp/env.test.ts (7 tests) 3ms
+ ✓ packages/core/test/agent/task-status.test.ts (8 tests) 3ms
+ ✓ packages/core/test/agent/permission-options.test.ts (15 tests) 3ms
+ ✓ packages/core/test/agent/web-fetch.test.ts (7 tests) 3ms
+ ✓ packages/core/test/agent/timeout-ladder.test.ts (8 tests) 3ms
+ ✓ packages/core/test/agent/escalation.test.ts (6 tests) 3ms
+ ✓ packages/core/test/session/team-write-scope.test.ts (15 tests) 3ms
+ ✓ packages/server/test/event-render-coverage.test.ts (5 tests) 3ms
+ ✓ packages/core/test/agent/council-debate.test.ts (16 tests) 4ms
+ ✓ packages/core/test/session/scheduler/text-loop.test.ts (10 tests) 3ms
+ ✓ packages/core/test/terminal/sanitize.test.ts (7 tests) 2ms
+ ✓ packages/cli/test/stdout-guard.test.ts (8 tests) 3ms
+ ✓ packages/cli/test/tui.test.ts (6 tests) 3ms
+ ✓ packages/core/test/session/title.test.ts (7 tests) 3ms
+ ✓ packages/core/test/session/log-ref.test.ts (3 tests) 2ms
+ ✓ packages/cli/test/exit-codes.test.ts (4 tests) 2ms
+ ✓ packages/cli/test/output.test.ts (11 tests) 3ms
+ ✓ packages/core/test/settings/pref.test.ts (4 tests) 2ms
+ ✓ packages/cli/test/args.test.ts (17 tests) 3ms
+ ✓ packages/core/test/session/token-estimator.test.ts (3 tests) 1ms
+ ✓ packages/cli/test/run-args.test.ts (1 test) 3ms
+ ↓ packages/core/test/agent/sandbox-bwrap-real.test.ts (1 test | 1 skipped)
+
+⎯⎯⎯⎯⎯⎯ Failed Tests 10 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  packages/server/test/server.test.ts > server HTTP 壳 > ★ 跑着的会话不许改名 / 归档 / 删除 → 409（日志归跑着的那轮写）
+AssertionError: 改名: expected 404 to be 409 // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 409[39m
+[31m+ 404[39m
+
+ ❯ packages/server/test/server.test.ts:277:98
+    275|       const op = (path: string, body: Record<string, unknown>): Promis…
+    276|         af(path, { method: 'POST', headers: { 'Content-Type': 'applica…
+    277|       expect((await op('/sessions/rename', { session: 'busy.jsonl', ti…
+       |                                                                                                  ^
+    278|       expect((await op('/sessions/archive', { session: 'busy.jsonl', a…
+    279|       expect((await op('/sessions/delete', { session: 'busy.jsonl' }))…
+ ❯ withServer packages/server/test/server.test.ts:82:5
+ ❯ packages/server/test/server.test.ts:267:5
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/10]⎯
+
+ FAIL  packages/server/test/sse-parked-abort.test.ts > SSE 背压泄漏（子进程判据） > ★ 队列已满时 cancel → 生产者必须退出（旧代码：事件循环不空、进程永不退出）
+AssertionError: 子进程未自行退出（= 背压等待没被解开/定时器泄漏）——输出：: expected true to be false // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- false[39m
+[31m+ true[39m
+
+ ❯ packages/server/test/sse-parked-abort.test.ts:33:77
+     31|       })
+     32|     })
+     33|     expect(result.timedOut, `子进程未自行退出（= 背压等待没被解开/定时器泄漏）——输出：${result.o…
+       |                                                                             ^
+     34|     expect(result.out).toContain('AFTER_CANCEL_TIMERS 0')
+     35|     expect(result.code).toBe(0)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/10]⎯
+
+ FAIL  packages/core/test/agent/sandbox-availability.test.ts > 真环境探针（不打桩，跑当前平台的真实后端） > darwin：seatbelt 探针真跑通过 → 可用（partial）
+AssertionError: expected 'none' to be 'seatbelt' // Object.is equality
+
+Expected: [32m"seatbelt"[39m
+Received: [31m"none"[39m
+
+ ❯ packages/core/test/agent/sandbox-availability.test.ts:102:23
+    100|     setSandboxProbe(undefined)
+    101|     const a = sandboxAvailability()
+    102|     expect(a.backend).toBe('seatbelt')
+       |                       ^
+    103|     expect(a.enforcement).toBe('partial')
+    104|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/10]⎯
+
+ FAIL  packages/core/test/agent/sandbox-c4.test.ts > sandbox 平台探测 > platformSandboxKind：darwin→seatbelt，否则 bwrap/none；hasActiveSandbox 与之一致
+AssertionError: expected 'none' to be 'seatbelt' // Object.is equality
+
+Expected: [32m"seatbelt"[39m
+Received: [31m"none"[39m
+
+ ❯ packages/core/test/agent/sandbox-c4.test.ts:14:53
+     12|     const expected = process.platform === 'darwin' ? 'seatbelt' : proc…
+     13|     // linux 上若无 bwrap 则 none——期望放宽为「darwin 固定 seatbelt」
+     14|     if (process.platform === 'darwin') expect(kind).toBe('seatbelt')
+       |                                                     ^
+     15|     else expect(['bwrap', 'none']).toContain(kind)
+     16|     expect(hasActiveSandbox()).toBe(kind !== 'none')
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/10]⎯
+
+ FAIL  packages/core/test/agent/turn-heartbeat-wiring.test.ts > ★ turn 心跳接线（P0-03 第四件） > ★ 不装心跳 ⇒ 老行为（这一段仍会守着外部 signal，只是没有提示/硬顶）
+AssertionError: 外部 signal 仍能中止这一段: expected false to be true // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- true[39m
+[31m+ false[39m
+
+ ❯ packages/core/test/agent/turn-heartbeat-wiring.test.ts:122:47
+    120|     const result = await p
+    121|     await decision.fiber.dispose()
+    122|     expect(seen.aborted, '外部 signal 仍能中止这一段').toBe(true)
+       |                                               ^
+    123|     expect(result.reply).toBeTruthy()
+    124|   }, 20_000)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/10]⎯
+
+ FAIL  packages/core/test/agent/tools/sandbox.test.ts > buildSandboxProfile > ★ fail **closed**：路径不安全时 bashTool 报错且命令**不执行**（不是回落成裸跑）
+AssertionError: expected 'success' to be 'error' // Object.is equality
+
+Expected: [32m"error"[39m
+Received: [31m"success"[39m
+
+ ❯ packages/core/test/agent/tools/sandbox.test.ts:89:22
+     87| 
+     88|     const res = await bashTool.run({ command: `touch ${canary}`, cwd: …
+     89|     expect(res.kind).toBe('error') // 可见地失败（错误信息含「工作区路径」）
+       |                      ^
+     90|     expect(res.kind === 'error' && res.message).toMatch(/工作区路径/)
+     91|     expect(existsSync(canary)).toBe(false) // 且没跑（闭）
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/10]⎯
+
+ FAIL  packages/core/test/agent/tools/sandbox.test.ts > bash sandbox 集成（macOS sandbox-exec） > sandbox 下写 /etc 被拒、workspace 内写成功、禁网
+AssertionError: expected '<!doctype html><html lang=en><head><m…' to match /Could not resolve|not permitted/i
+
+[32m- Expected:[39m 
+/Could not resolve|not permitted/i
+
+[31m+ Received:[39m 
+"<!doctype html><html lang=en><head><meta charset=utf-8><link rel=icon href=data:,><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Example Domain</title><style>html{color-scheme:light dark;background:light-dark(#eee,#222)}body{font:16px/1.6 system-ui,sans-serif;max-width:26em;margin:auto;padding:25vh 2em 2em;text-align:center}</style></head><body><p>This domain is for use in documentation examples without needing permission. This is not a service; avoid relying on it for testing and monitoring purposes.</p><script src=/s.js></script></body></html>
+[未在 OS 沙箱内执行——seatbelt：sandbox-exec 存在但探针失败（系统策略拒绝了 profile——少见，需查 secure boot/企业策略）]"
+
+ ❯ packages/core/test/agent/tools/sandbox.test.ts:130:66
+    128|     // 禁网：curl 无法解析
+    129|     const net = await bashTool.run({ command: 'curl -sS -m 3 https://e…
+    130|     expect(net.kind === 'success' ? (net.output as string) : '').toMat…
+       |                                                                  ^
+    131| 
+    132|     // 对照：无 sandbox curl 正常
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/10]⎯
+
+ FAIL  packages/core/test/agent/tools/sandbox.test.ts > 只读档集成（真跑 sandbox-exec） > ★ 只读档三断言：工作区写被拒、读照常、写 /dev/null 放行（git 类命令可用）
+AssertionError: expected +0 not to be +0 // Object.is equality
+ ❯ packages/core/test/agent/tools/sandbox.test.ts:172:33
+    170| 
+    171|     const writeTry = run(`echo x > ${target}`)
+    172|     expect(writeTry.status).not.toBe(0) // ① 文件系统写被拒
+       |                                 ^
+    173|     expect(writeTry.stderr).toContain('Operation not permitted')
+    174| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/10]⎯
+
+ FAIL  packages/core/test/agent/tools/sandbox.test.ts > 只读档集成（真跑 sandbox-exec） > ★ 可写档：工作区在 /Users 下（$HOME 内）——区内可写、区外仍拒（旧顺序下这里整条失败）
+AssertionError: expected +0 not to be +0 // Object.is equality
+ ❯ packages/core/test/agent/tools/sandbox.test.ts:215:32
+    213|     expect(inside.status).toBe(0)
+    214|     const outside = run(`echo x > ${join(base, 'nope.txt')}`) // 区外（仍在…
+    215|     expect(outside.status).not.toBe(0)
+       |                                ^
+    216|     expect(outside.stderr).toContain('Operation not permitted')
+    217|     await rm(base, { recursive: true, force: true })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[9/10]⎯
+
+ FAIL  packages/core/test/agent/tools/sandbox.test.ts > 只读档集成（真跑 sandbox-exec） > ★ 只读档下 git 只读命令可用（真跑事现场：git log/status 曾整条 Operation not permitted）
+AssertionError: expected +0 not to be +0 // Object.is equality
+ ❯ packages/core/test/agent/tools/sandbox.test.ts:242:30
+    240|     // 同档下真写仍被拒（只读语义未被豁免破坏）
+    241|     const write = run(`cd ${repo} && echo z >> a.txt`)
+    242|     expect(write.status).not.toBe(0)
+       |                              ^
+    243|   })
+    244| })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[10/10]⎯
+
+⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯
+
+Vitest caught 1 unhandled error during the test run.
+This might cause false positive tests. Resolve unhandled errors to make sure your tests are not affected.
+
+⎯⎯⎯⎯ Unhandled Rejection ⎯⎯⎯⎯⎯
+TypeError: fetch failed
+ ❯ node:internal/deps/undici/undici:14976:13
+
+This error originated in "packages/server/test/server.test.ts" test file. It doesn't mean the error was thrown inside the file itself, but while it was running.
+The latest test that might've caused the error is "★ 跑着的会话不许改名 / 归档 / 删除 → 409（日志归跑着的那轮写）". It might mean one of the following:
+- The error was thrown, while Vitest was running this test.
+- If the error occurred after the test had been completed, this was the last documented test before it was thrown.
+Caused by: SocketError: other side closed
+ ❯ Socket.<anonymous> node:internal/deps/undici/undici:6436:28
+ ❯ Socket.emit node:events:531:35
+ ❯ endReadableNT node:internal/streams/readable:1698:12
+ ❯ processTicksAndRejections node:internal/process/task_queues:89:21
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { code: 'UND_ERR_SOCKET', socket: { localAddress: '127.0.0.1', localPort: 65044, remoteAddress: '127.0.0.1', remotePort: 65042, remoteFamily: 'IPv4', timeout: undefined, bytesWritten: 394, bytesRead: +0 } }
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+
+
+ Test Files  6 failed | 312 passed | 1 skipped (319)
+      Tests  10 failed | 3753 passed | 8 skipped (3771)
+     Errors  1 error
+   Start at  16:37:41
+   Duration  389.04s (transform 10.41s, setup 8.43s, collect 946.99s, tests 635.77s, environment 28ms, prepare 313.42s)
+
+CHECK_EXIT=1

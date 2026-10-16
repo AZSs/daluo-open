@@ -1,0 +1,56 @@
+
+ RUN  v3.2.7 /Users/zhangzhi/Documents/myproject/daluo
+
+ ❯ packages/cli/test/ls.test.ts (19 tests | 1 failed) 752ms
+   ✓ listSessions > 列会话：fold 态末条消息摘要 + 事件数 + 按 lastActive desc 95ms
+   ✓ listSessions > 末条是 user 消息（会话没生成完）→ 摘要是 user 原句 32ms
+   ✓ listSessions > 空目录 → []（无会话） 1ms
+   ✓ listSessions > 目录不存在 → []（不 throw） 0ms
+   ✓ listSessions > 损坏单会话标 corrupt，不中断其它会话 58ms
+   ✓ listSessions 归档语义（spec/session-lifecycle.md 决策 4） > 返回值带 title / archived（fold 态投影） 105ms
+   ✓ listSessions 归档语义（spec/session-lifecycle.md 决策 4） > 缺省排除 archived（旧会话不再永远混在列表里） 71ms
+   ✓ listSessions 归档语义（spec/session-lifecycle.md 决策 4） > corrupt 会话拿不到投影 → 维持现状列出（不因新增字段改变容错行为） 11ms
+   ✓ listSessions 归档语义（spec/session-lifecycle.md 决策 4） > printSessions 有 title 优先显示（title 进输出行） 65ms
+   ✓ summarize / truncate > assistant 多 text part 拼接 0ms
+   ✓ summarize / truncate > truncate 超长加省略号 0ms
+   × printSessions（打印壳——防糊弄：真输出到 stdout） > 列会话：每行含 file/sessionId/事件数/摘要截断 + corrupt 标注 56ms
+     → expected 's-bad.jsonl  -  0 事件  2026-10-10 06:2…' to contain '[corrupt]'
+   ✓ printSessions（打印壳——防糊弄：真输出到 stdout） > 无会话 → 提示文案 1ms
+   ✓ printSessions（打印壳——防糊弄：真输出到 stdout） > 输出续跑指引，且用最近的非损坏会话（G5：basename 可直接喂 --resume） 59ms
+   ✓ printSessions（打印壳——防糊弄：真输出到 stdout） > 损坏会话不被选为续跑目标 42ms
+   ✓ 只读纪律：列目录不改会话文件（spec/session-replay.md 决策 3） > ★ 对末行残行的会话跑 listSessions：文件字节不变、无修复账（修前必红） 51ms
+   ✓ 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ 末行残行 ⇒ 该行标 truncated（不是 corrupt——残行可恢复） 43ms
+   ✓ 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ printSessions 把残行印成 [torn-tail]（与 [corrupt] 并列的第二个出口） 35ms
+   ✓ 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > 干净会话 ⇒ 不带 truncated（不误报） 29ms
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 18 passed (19)
+   Start at  14:26:44
+   Duration  9.24s (transform 1.56s, setup 63ms, collect 6.80s, tests 752ms, environment 0ms, prepare 292ms)
+
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  packages/cli/test/ls.test.ts > printSessions（打印壳——防糊弄：真输出到 stdout） > 列会话：每行含 file/sessionId/事件数/摘要截断 + corrupt 标注
+AssertionError: expected 's-bad.jsonl  -  0 事件  2026-10-10 06:2…' to contain '[corrupt]'
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- [corrupt][39m
+[31m+ s-bad.jsonl  -  0 事件  2026-10-10 06:26[39m
+[31m+ s-one.jsonl  「hi」  s-one  3 事件  2026-10-10 06:26  「xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…」[39m
+[31m+[39m
+[31m+ 续跑：daluo chat --resume s-one.jsonl[39m
+[31m+[39m
+
+ ❯ packages/cli/test/ls.test.ts:179:17
+    177|     expect(out).toContain('s-one')
+    178|     expect(out).toContain('…') // 摘要截断
+    179|     expect(out).toContain('[corrupt]') // 坏会话标注
+       |                 ^
+    180|   })
+    181| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+

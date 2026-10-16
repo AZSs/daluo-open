@@ -1,0 +1,41 @@
+== kill matrix（实测：每条变异打死哪几条判据）==
+
+▸ M1 失败也返回 true（seam 不说实话 ⇒ 调用方以为落盘成功）
+    ✗ 工具结果落盘失败的降级必须出声 ★ A 级：产物根不可写 ⇒ 仍退内联（有界、无全量泄漏）且一条 warn
+    ✗ seam 本体：成功不吵、失败降级且出声、绝不抛 ★ 失败 ⇒ false + 恰一条 warn（含前缀 / what / 原因），且绝不抛
+
+▸ M2 失败重新抛出（seam 不兜 ⇒ 旁路害主流程）
+    ✗ 旁路降级 vs 真相 fail loud（同一故障，两种语义） ★ 旁路写失败降级：`recordRepair` 写不进去 ⇒ 不抛 + 一条 warn（含 repair-ledger）
+    ✗ 旁路降级 vs 真相 fail loud（同一故障，两种语义） ★ 修账写失败 ⇒ `EventLog.restore` 仍成功：会话完整恢复，只多一条 warn
+
+▸ M3 warn 前缀被换掉（同一喊法失守）
+    ✗ 旁路降级 vs 真相 fail loud（同一故障，两种语义） ★ 旁路写失败降级：`recordRepair` 写不进去 ⇒ 不抛 + 一条 warn（含 repair-ledger）
+    ✗ seam 本体：成功不吵、失败降级且出声、绝不抛 ★ 前缀是**字面**的 `[side-channel]`（钉住字面量，不用导出常量自指）
+
+▸ M4 失败静默（不出声 —— Problem ② 的原始形态）
+    ✗ 工具结果落盘失败的降级必须出声 ★ A 级：产物根不可写 ⇒ 仍退内联（有界、无全量泄漏）且一条 warn
+    ✗ 工具结果落盘失败的降级必须出声 ★ 批级：产物根 mkdir 失败 ⇒ 整批退化 A-only 且一条 warn
+    ✗ 旁路降级 vs 真相 fail loud（同一故障，两种语义） ★ 旁路写失败降级：`recordRepair` 写不进去 ⇒ 不抛 + 一条 warn（含 repair-ledger）
+    ✗ 旁路降级 vs 真相 fail loud（同一故障，两种语义） ★ 修账写失败 ⇒ `EventLog.restore` 仍成功：会话完整恢复，只多一条 warn
+
+▸ M5 注册表漏登一个文件（双向穷尽失守）
+    ✗ 写盘调用点注册表：双向穷尽 ★ 检测器实测的文件集合 ⇄ WRITE_SITES 两向相等，且计数逐个相等
+
+▸ M6 role 写错（旁路被标成非旁路 ⇒ 守卫该拦住）
+    ✗ 写盘调用点注册表：双向穷尽 ★ side-channel 类必须经 seam；truth / tool-artifact / user-file 一律不许
+
+▸ M7 旁路写退回不经 seam（recordRepair 的原始写法）
+    ✗ 旁路降级 vs 真相 fail loud（同一故障，两种语义） ★ 旁路写失败降级：`recordRepair` 写不进去 ⇒ 不抛 + 一条 warn（含 repair-ledger）
+    ✗ 旁路降级 vs 真相 fail loud（同一故障，两种语义） ★ 修账写失败 ⇒ `EventLog.restore` 仍成功：会话完整恢复，只多一条 warn
+    ✗ 写盘调用点注册表：双向穷尽 ★ side-channel 类必须经 seam；truth / tool-artifact / user-file 一律不许
+
+▸ M8 批级 mkdir 的 what 标签写错（出声认不出是谁）
+    ✗ 工具结果落盘失败的降级必须出声 ★ 批级：产物根 mkdir 失败 ⇒ 整批退化 A-only 且一条 warn
+
+▸ M9 A 级降级后不留全量原文这条性质被拆掉（无条件 return）
+    ✗ 工具结果落盘失败的降级必须出声 ★ A 级：产物根不可写 ⇒ 仍退内联（有界、无全量泄漏）且一条 warn
+
+▸ M10 真相写也被塞进 seam（反向边界；本片明令禁止的形态）
+    ✗ 旁路降级 vs 真相 fail loud（同一故障，两种语义） ★ 真相写失败仍 fail loud：会话日志写不进去 ⇒ 抛（不许被旁路 seam 吞）
+
+合计打死判据 18 条；零红的变异 0 条

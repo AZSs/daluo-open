@@ -1,0 +1,216 @@
+
+ RUN  v3.2.7 /Users/zhangzhi/Documents/myproject/daluo
+
+ ❯ packages/core/test/session/storage/jsonl-logs.test.ts (7 tests | 5 failed) 28ms
+   × ★ 双向穷尽：源码实测的入口 ⇄ 注册表认领的入口 > 两向相等（漏一条即红、凭空多一条也即红） 18ms
+     → expected { '漏': [ 'appendEvent', …(5) ], …(1) } to deeply equal { '漏': [], '多': [] }
+   × ★ 纪律点逐条表态（不做必须带理由） > 七个点齐全，且每条要么 true 要么是「无：…」的非空理由 0ms
+     → expected 0 to be greater than 0
+   × ★ 防塌陷自证（表/扫描面/闭集都不能是空的） > 扫描面 ≥ 2 模块、实测入口 ≥ 6、条目 = 3、kind 是闭集 8ms
+     → expected +0 to be 3 // Object.is equality
+   × 条目保真 > file 真存在且真含那些导出；pathSources 真在 project-paths.ts 里导出 0ms
+     → expected 0 to be greater than 0
+   ✓ 检测器自证（诊断脚本自身的失败要与被测对象的失败区分开） > 正例：合规源码 ⇒ 只认出 `append*` / `load*` 的导出 0ms
+   × 检测器自证（诊断脚本自身的失败要与被测对象的失败区分开） > 负例：多一个 `appendXxx` ⇒ **报得出**是哪一条（不会静默放过） 1ms
+     → expected [ 'appendXxx', 'loadEventLines' ] to deeply equal [ 'appendXxx' ]
+   ✓ 本文件用到的既有出口仍可用（防「顺手改了符号名」） > DALUO_FORMAT_VERSION / parseVersionHeader 仍在 jsonl.ts 上导出 0ms
+ ❯ packages/core/test/session/storage/jsonl-io-discipline.test.ts (17 tests | 4 failed) 387ms
+   ✓ 落盘形态：一次 append = 一次 write（版本头与 torn-tail 分隔换行并入同一 payload） > ★ 会话日志：空文件首行 ⇒ 恰一次 write，且版本头与事件在**同一次**里 20ms
+   × 落盘形态：一次 append = 一次 write（版本头与 torn-tail 分隔换行并入同一 payload） > ★ 记忆 / 工作区日志（appendEventLine）：空文件首行 ⇒ 恰一次 write 28ms
+     → expected [ '{"$daluoFormat":1}\n', …(1) ] to have a length of 1 but got 2
+   ✓ 落盘形态：一次 append = 一次 write（版本头与 torn-tail 分隔换行并入同一 payload） > 记忆 / 工作区日志：有内容且末字节是换行 ⇒ 恰一次 write（不多写分隔行） 17ms
+   × 落盘形态：一次 append = 一次 write（版本头与 torn-tail 分隔换行并入同一 payload） > ★ torn tail（末字节无换行）：分隔换行与事件在**同一次** write 里 16ms
+     → expected [ '\n', '{"seq":2,"type":"x"}\n' ] to have a length of 1 but got 2
+   ✓ 落盘形态：一次 append = 一次 write（版本头与 torn-tail 分隔换行并入同一 payload） > 会话日志 torn tail ⇒ 恰一次 write（与记忆侧同形） 24ms
+   ✓ 落盘形态：一次 append = 一次 write（版本头与 torn-tail 分隔换行并入同一 payload） > ★ 批量 appendEvents 三行 ⇒ 恰一次 write（防将来「改回逐条」） 14ms
+   ✓ 失败路径：回滚到写前 size + 失败必关句柄（G3-09 的两条 + 句柄纪律） > ★ 写失败（字节已落盘后才报错）⇒ 回滚到写前 size，一个字都不留（记忆侧） 31ms
+   ✓ 失败路径：回滚到写前 size + 失败必关句柄（G3-09 的两条 + 句柄纪律） > ★ 写失败 ⇒ 回滚到写前 size（会话侧，同一性质） 31ms
+   ✓ 失败路径：回滚到写前 size + 失败必关句柄（G3-09 的两条 + 句柄纪律） > ★ sync 失败（write 已成功）⇒ 同样回滚到写前 size（写出去的字节被撤回） 53ms
+   ✓ 失败路径：回滚到写前 size + 失败必关句柄（G3-09 的两条 + 句柄纪律） > ★ 回滚自身失败（truncate 抛）⇒ 仍抛**原始写错误**，不是回滚错误 15ms
+   × 失败路径：回滚到写前 size + 失败必关句柄（G3-09 的两条 + 句柄纪律） > ★ open 成功后 stat 抛 ⇒ 句柄必须被关闭（记忆侧） 15ms
+     → expected +0 to be 1 // Object.is equality
+   × 失败路径：回滚到写前 size + 失败必关句柄（G3-09 的两条 + 句柄纪律） > ★ open 成功后 stat 抛 ⇒ 句柄必须被关闭（会话侧） 17ms
+     → expected +0 to be 1 // Object.is equality
+   ✓ 失败路径：回滚到写前 size + 失败必关句柄（G3-09 的两条 + 句柄纪律） > 成功路径：close 恰一次（不双关） 13ms
+   ✓ 失败路径：回滚到写前 size + 失败必关句柄（G3-09 的两条 + 句柄纪律） > 身份不符（外部改动）⇒ 拒写、不误截断、且 close 恰一次 15ms
+   ✓ 读侧容忍边界：两条读路径逐条一致（防漂移） > ★ 语料一：末行写一半（有完整事件作锚）⇒ 两条路径都容忍，且都只丢那一行 26ms
+   ✓ 读侧容忍边界：两条读路径逐条一致（防漂移） > ★ 语料二：**中间行**损坏（前后都有完整行）⇒ 两条路径都 fail loud 26ms
+   ✓ 读侧容忍边界：两条读路径逐条一致（防漂移） > ★ 语料三：末行 JSON 合法但 schema 非法 ⇒ 两条路径都 fail loud（脏数据 ≠ 崩溃残行） 24ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 9 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  packages/core/test/session/storage/jsonl-io-discipline.test.ts > 落盘形态：一次 append = 一次 write（版本头与 torn-tail 分隔换行并入同一 payload） > ★ 记忆 / 工作区日志（appendEventLine）：空文件首行 ⇒ 恰一次 write
+AssertionError: expected [ '{"$daluoFormat":1}\n', …(1) ] to have a length of 1 but got 2
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 1[39m
+[31m+ 2[39m
+
+ ❯ packages/core/test/session/storage/jsonl-io-discipline.test.ts:131:20
+    129|     const file = join(await tempDir(), 'memory.jsonl')
+    130|     await appendEventLine(file, 记忆行(1))
+    131|     expect(共享.账.写).toHaveLength(1)
+       |                    ^
+    132|     expect(共享.账.写[0]).toBe(版本头 + 记忆行(1))
+    133|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/9]⎯
+
+ FAIL  packages/core/test/session/storage/jsonl-io-discipline.test.ts > 落盘形态：一次 append = 一次 write（版本头与 torn-tail 分隔换行并入同一 payload） > ★ torn tail（末字节无换行）：分隔换行与事件在**同一次** write 里
+AssertionError: expected [ '\n', '{"seq":2,"type":"x"}\n' ] to have a length of 1 but got 2
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 1[39m
+[31m+ 2[39m
+
+ ❯ packages/core/test/session/storage/jsonl-io-discipline.test.ts:147:20
+    145|     await writeFile(file, 版本头 + '{"seq":1,"ty', 'utf8')
+    146|     await appendEventLine(file, 记忆行(2))
+    147|     expect(共享.账.写).toHaveLength(1)
+       |                    ^
+    148|     expect(共享.账.写[0]).toBe('\n' + 记忆行(2))
+    149|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/9]⎯
+
+ FAIL  packages/core/test/session/storage/jsonl-io-discipline.test.ts > 失败路径：回滚到写前 size + 失败必关句柄（G3-09 的两条 + 句柄纪律） > ★ open 成功后 stat 抛 ⇒ 句柄必须被关闭（记忆侧）
+AssertionError: expected +0 to be 1 // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 1[39m
+[31m+ 0[39m
+
+ ❯ packages/core/test/session/storage/jsonl-io-discipline.test.ts:205:21
+    203|     共享.故障 = { 状态: 1 }
+    204|     await expect(appendEventLine(file, 记忆行(2))).rejects.toThrow('注入：状态…
+    205|     expect(共享.账.关闭).toBe(1)
+       |                     ^
+    206|   })
+    207| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/9]⎯
+
+ FAIL  packages/core/test/session/storage/jsonl-io-discipline.test.ts > 失败路径：回滚到写前 size + 失败必关句柄（G3-09 的两条 + 句柄纪律） > ★ open 成功后 stat 抛 ⇒ 句柄必须被关闭（会话侧）
+AssertionError: expected +0 to be 1 // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 1[39m
+[31m+ 0[39m
+
+ ❯ packages/core/test/session/storage/jsonl-io-discipline.test.ts:213:21
+    211|     共享.故障 = { 状态: 1 }
+    212|     await expect(appendEvent(file, 事件2)).rejects.toThrow('注入：状态失败')
+    213|     expect(共享.账.关闭).toBe(1)
+       |                     ^
+    214|   })
+    215| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/9]⎯
+
+ FAIL  packages/core/test/session/storage/jsonl-logs.test.ts > ★ 双向穷尽：源码实测的入口 ⇄ 注册表认领的入口 > 两向相等（漏一条即红、凭空多一条也即红）
+AssertionError: expected { '漏': [ 'appendEvent', …(5) ], …(1) } to deeply equal { '漏': [], '多': [] }
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[2m  {[22m
+[2m    "多": [],[22m
+[32m-   "漏": [],[39m
+[31m+   "漏": [[39m
+[31m+     "appendEvent",[39m
+[31m+     "appendEventLine",[39m
+[31m+     "appendEvents",[39m
+[31m+     "loadEventLines",[39m
+[31m+     "loadEvents",[39m
+[31m+     "loadEventsDetailed",[39m
+[31m+   ],[39m
+[2m  }[22m
+
+ ❯ packages/core/test/session/storage/jsonl-logs.test.ts:61:30
+     59|     const 漏的 = 实测.filter((名) => !认领的入口.includes(名))
+     60|     const 多的 = 认领的入口.filter((名) => !实测.includes(名))
+     61|     expect({ 漏: 漏的, 多: 多的 }).toEqual({ 漏: [], 多: [] })
+       |                              ^
+     62|     expect(实测.length).toBeGreaterThanOrEqual(6)
+     63|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/9]⎯
+
+ FAIL  packages/core/test/session/storage/jsonl-logs.test.ts > ★ 纪律点逐条表态（不做必须带理由） > 七个点齐全，且每条要么 true 要么是「无：…」的非空理由
+AssertionError: expected 0 to be greater than 0
+ ❯ packages/core/test/session/storage/jsonl-logs.test.ts:69:31
+     67|   it('七个点齐全，且每条要么 true 要么是「无：…」的非空理由', () => {
+     68|     // 先钉「表非空」「键集正好」——否则下面的循环在空表上是**空转绿**（本仓踩过）。
+     69|     expect(JSONL_LOGS.length).toBeGreaterThan(0)
+       |                               ^
+     70|     let 表过态的条数 = 0
+     71|     for (const 日志 of JSONL_LOGS) {
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/9]⎯
+
+ FAIL  packages/core/test/session/storage/jsonl-logs.test.ts > ★ 防塌陷自证（表/扫描面/闭集都不能是空的） > 扫描面 ≥ 2 模块、实测入口 ≥ 6、条目 = 3、kind 是闭集
+AssertionError: expected +0 to be 3 // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 3[39m
+[31m+ 0[39m
+
+ ❯ packages/core/test/session/storage/jsonl-logs.test.ts:92:31
+     90|     expect(存储层.length).toBeGreaterThanOrEqual(2)
+     91|     expect(实测.length).toBeGreaterThanOrEqual(6)
+     92|     expect(JSONL_LOGS.length).toBe(3)
+       |                               ^
+     93|     const 种类 = JSONL_LOGS.map((l) => l.kind).sort()
+     94|     expect(种类).toEqual(['memory', 'session', 'workspace'])
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/9]⎯
+
+ FAIL  packages/core/test/session/storage/jsonl-logs.test.ts > 条目保真 > file 真存在且真含那些导出；pathSources 真在 project-paths.ts 里导出
+AssertionError: expected 0 to be greater than 0
+ ❯ packages/core/test/session/storage/jsonl-logs.test.ts:100:31
+     98| describe('条目保真', () => {
+     99|   it('file 真存在且真含那些导出；pathSources 真在 project-paths.ts 里导出', () => {
+    100|     expect(JSONL_LOGS.length).toBeGreaterThan(0) // 空表不许空转绿
+       |                               ^
+    101|     const 路径源码 = 读源码('packages/core/src/session/project-paths.ts')
+    102|     for (const 日志 of JSONL_LOGS) {
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/9]⎯
+
+ FAIL  packages/core/test/session/storage/jsonl-logs.test.ts > 检测器自证（诊断脚本自身的失败要与被测对象的失败区分开） > 负例：多一个 `appendXxx` ⇒ **报得出**是哪一条（不会静默放过）
+AssertionError: expected [ 'appendXxx', 'loadEventLines' ] to deeply equal [ 'appendXxx' ]
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[2m  [[22m
+[2m    "appendXxx",[22m
+[31m+   "loadEventLines",[39m
+[2m  ][22m
+
+ ❯ packages/core/test/session/storage/jsonl-logs.test.ts:133:50
+    131|     const 实测 = 提取入口(源码)
+    132|     expect(实测).toEqual(['appendXxx', 'loadEventLines'])
+    133|     expect(实测.filter((名) => !认领的入口.includes(名))).toEqual(['appendXxx'])
+       |                                                  ^
+    134|   })
+    135| })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[9/9]⎯
+
+
+ Test Files  2 failed (2)
+      Tests  9 failed | 15 passed (24)
+   Start at  09:33:31
+   Duration  3.22s (transform 160ms, setup 95ms, collect 2.14s, tests 415ms, environment 0ms, prepare 749ms)
+

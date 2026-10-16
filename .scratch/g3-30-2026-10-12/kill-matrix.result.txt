@@ -1,0 +1,59 @@
+
+=== M1 会话侧把「头 + 事件」拆成两次 write（破坏 singleWritePerAppend） ===
+  还原逐字节一致：✓，断言失败：有，红 3 条
+   × 落盘形态：一次 append = 一次 write（版本头与 torn-tail 分隔换行并入同一 payload） > ★ 会话日志：空文件首行 ⇒ 恰一次 write，且版本头与事件在**同一次**里
+   × 落盘形态：一次 append = 一次 write（版本头与 torn-tail 分隔换行并入同一 payload） > 会话日志 torn tail ⇒ 恰一次 write（与记忆侧同形）
+   × 落盘形态：一次 append = 一次 write（版本头与 torn-tail 分隔换行并入同一 payload） > ★ 批量 appendEvents 三行 ⇒ 恰一次 write（防将来「改回逐条」）
+
+=== M2 会话侧去掉写失败回滚（破坏 rollbackOnFailure） ===
+  还原逐字节一致：✓，断言失败：有，红 2 条
+   × 失败路径：回滚到写前 size + 失败必关句柄（G3-09 的两条 + 句柄纪律） > ★ 写失败 ⇒ 回滚到写前 size（会话侧，同一性质）
+   × 失败路径：回滚到写前 size + 失败必关句柄（G3-09 的两条 + 句柄纪律） > ★ sync 失败（write 已成功）⇒ 同样回滚到写前 size（写出去的字节被撤回）
+
+=== M3 会话侧只在成功时 close（破坏 closeOnAnyFailure） ===
+  还原逐字节一致：✓，断言失败：有，红 2 条
+   × 失败路径：回滚到写前 size + 失败必关句柄（G3-09 的两条 + 句柄纪律） > ★ open 成功后 stat 抛 ⇒ 句柄必须被关闭（会话侧）
+   × 失败路径：回滚到写前 size + 失败必关句柄（G3-09 的两条 + 句柄纪律） > 身份不符（外部改动）⇒ 拒写、不误截断、且 close 恰一次
+
+=== M4 版本头生成漂移（+1）——破坏内容单一来源 ===
+  还原逐字节一致：✓，断言失败：有，红 2 条
+   × 落盘形态：一次 append = 一次 write（版本头与 torn-tail 分隔换行并入同一 payload） > ★ 会话日志：空文件首行 ⇒ 恰一次 write，且版本头与事件在**同一次**里
+   × 落盘形态：一次 append = 一次 write（版本头与 torn-tail 分隔换行并入同一 payload） > ★ 记忆 / 工作区日志（appendEventLine）：空文件首行 ⇒ 恰一次 write
+
+=== M5 记忆侧把「头/分隔 + 行」拆成两次 write（破坏 singleWritePerAppend） ===
+  还原逐字节一致：✓，断言失败：有，红 3 条
+   × 落盘形态：一次 append = 一次 write（版本头与 torn-tail 分隔换行并入同一 payload） > ★ 记忆 / 工作区日志（appendEventLine）：空文件首行 ⇒ 恰一次 write
+   × 落盘形态：一次 append = 一次 write（版本头与 torn-tail 分隔换行并入同一 payload） > 记忆 / 工作区日志：有内容且末字节是换行 ⇒ 恰一次 write（不多写分隔行）
+   × 落盘形态：一次 append = 一次 write（版本头与 torn-tail 分隔换行并入同一 payload） > ★ torn tail（末字节无换行）：分隔换行与事件在**同一次** write 里
+
+=== M6 记忆侧去掉写失败回滚（破坏 rollbackOnFailure） ===
+  还原逐字节一致：✓，断言失败：有，红 1 条
+   × 失败路径：回滚到写前 size + 失败必关句柄（G3-09 的两条 + 句柄纪律） > ★ 写失败（字节已落盘后才报错）⇒ 回滚到写前 size，一个字都不留（记忆侧）
+
+=== M7 记忆侧只在成功时 close（破坏 closeOnAnyFailure） ===
+  还原逐字节一致：✓，断言失败：有，红 1 条
+   × 失败路径：回滚到写前 size + 失败必关句柄（G3-09 的两条 + 句柄纪律） > ★ open 成功后 stat 抛 ⇒ 句柄必须被关闭（记忆侧）
+
+=== M8 注册表漏认领 appendEvents（破坏双向穷尽） ===
+  还原逐字节一致：✓，断言失败：有，红 1 条
+   × ★ 双向穷尽：源码实测的入口 ⇄ 注册表认领的入口 > 两向相等（漏一条即红、凭空多一条也即红）
+
+=== M9 纪律点理由忘了「无：」前缀（破坏逐条表态） ===
+  还原逐字节一致：✓，断言失败：有，红 1 条
+   × ★ 纪律点逐条表态（不做必须带理由） > 七个点齐全，且每条要么 true 要么是「无：…」的非空理由
+
+=== M10 删掉 workspace 条目（破坏防塌陷自证的「条目 = 3 / kind 闭集」） ===
+  还原逐字节一致：✓，断言失败：有，红 1 条
+   × ★ 防塌陷自证（表/扫描面/闭集都不能是空的） > 扫描面 ≥ 2 模块、实测入口 ≥ 6、条目 = 3、kind 是闭集
+
+===== 汇总：变异 ⇄ 实际变红的判据（条数）=====
+ 3  M1 会话侧把「头 + 事件」拆成两次 write（破坏 singleWritePerAppend）
+ 2  M2 会话侧去掉写失败回滚（破坏 rollbackOnFailure）
+ 2  M3 会话侧只在成功时 close（破坏 closeOnAnyFailure）
+ 2  M4 版本头生成漂移（+1）——破坏内容单一来源
+ 3  M5 记忆侧把「头/分隔 + 行」拆成两次 write（破坏 singleWritePerAppend）
+ 1  M6 记忆侧去掉写失败回滚（破坏 rollbackOnFailure）
+ 1  M7 记忆侧只在成功时 close（破坏 closeOnAnyFailure）
+ 1  M8 注册表漏认领 appendEvents（破坏双向穷尽）
+ 1  M9 纪律点理由忘了「无：」前缀（破坏逐条表态）
+ 1  M10 删掉 workspace 条目（破坏防塌陷自证的「条目 = 3 / kind 闭集」）

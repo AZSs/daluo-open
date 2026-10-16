@@ -1,0 +1,148 @@
+
+> @daluo/daluo@0.1.0 check
+> npm run typecheck && npm run check:erasable && npm run check:completeness && npm run check:templates && npm run check:site && npm run check:budget && npm test
+
+
+> @daluo/daluo@0.1.0 typecheck
+> tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/tsbuildinfo
+
+
+> @daluo/daluo@0.1.0 check:erasable
+> node scripts/check-erasable.ts
+
+(node:60370) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✓ 已扫 271 个 .ts，全部可被 Node strip 模式解析（原生直跑前提满足）
+
+> @daluo/daluo@0.1.0 check:completeness
+> node scripts/check-completeness.ts
+
+✓ 完整度门通过：已扫 250 个源文件，注释无未完成标记（TODO.md 引用与技术性 stub 不误报）
+
+> @daluo/daluo@0.1.0 check:templates
+> node scripts/check-embedded-templates.ts
+
+✓ 已扫 1 段嵌入模板（uiHtml 的返回值），都是正常闭合
+
+> @daluo/daluo@0.1.0 check:site
+> node scripts/check-docs-site.ts
+
+闸自测通过：干净样例不报；重叠 / 未闭合 / 虚构引用 / 越界行号 / 摘录与出处不符 / code 内漏转义（含带属性）/ 摘录块配不上 / 引用不在基准 必报 / 裸 basename 重名不误报
+扫描 docs：6 个页面，样式表字号 19 条
+站点自检通过（6 个页面，含 5 个章节页）。
+
+> @daluo/daluo@0.1.0 check:budget
+> node scripts/check-source-budget.ts
+
+✓ 源码预算棘轮通过：已扫 257 个源文件，6 个点名巨石（红线 800 行）
+
+> @daluo/daluo@0.1.0 test
+> vitest run
+
+
+ RUN  v3.2.7 /Users/zhangzhi/Documents/myproject/daluo
+
+ ✓ packages/core/test/agent/tool-result-offload-degrade.test.ts (2 tests) 119ms
+ ❯ packages/core/test/agent/sandbox-c4.test.ts (8 tests | 1 failed) 81ms
+   × sandbox 平台探测 > platformSandboxKind：darwin→seatbelt，否则 bwrap/none；hasActiveSandbox 与之一致 78ms
+     → expected 'none' to be 'seatbelt' // Object.is equality
+   ✓ bwrap 计划器（linux，纯函数） > buildBwrapProfileArgs：禁网 + bind workspace 可写 + chdir + 只读系统 1ms
+   ✓ bwrap 计划器（linux，纯函数） > sandboxLaunch 按平台返回（darwin seatbelt 带 profile / 其它回退），不抛 0ms
+   ✓ seatbelt profile（回归，darwin 真跑由 bash sandbox 集成覆盖） > profile 结构：allow workspace 写 + deny 破坏面/网络 0ms
+   ✓ readOnlyRoots：只读挂进来，写不了（R16） > ★ bwrap：技能根是 `--ro-bind`（只读），绝不是 `--bind`（可写） 0ms
+   ✓ readOnlyRoots：只读挂进来，写不了（R16） > ★ bwrap：不给根时参数与改动前**逐字相同** 0ms
+   ✓ readOnlyRoots：只读挂进来，写不了（R16） > ★ seatbelt：技能根的写 deny 必须排在 allow workspace **之后**（SBPL 后写覆盖，反了就白 deny） 0ms
+   ✓ readOnlyRoots：只读挂进来，写不了（R16） > ★ seatbelt：不给根时 profile 与改动前逐字相同 0ms
+ ❯ packages/core/test/agent/sandbox-availability.test.ts (11 tests | 1 failed | 1 skipped) 101ms
+   ✓ selectSandboxBackend（纯函数：平台链 × 探针） > darwin + 探针通过 → seatbelt，且 enforcement 如实为 partial（黑名单） 3ms
+   ✓ selectSandboxBackend（纯函数：平台链 × 探针） > linux + 探针通过 → bwrap，enforcement = full（白名单挂载） 0ms
+   ✓ selectSandboxBackend（纯函数：平台链 × 探针） > ★ 探针失败 → none（装了 bwrap 但起不来时必须如实说不可用，不能假称有沙箱） 0ms
+   ✓ selectSandboxBackend（纯函数：平台链 × 探针） > ★ win32 → none，且说明是「缺口 + 有参照」（可行动，不是一句「不支持」） 0ms
+   ✓ selectSandboxBackend（纯函数：平台链 × 探针） > 未知平台 → none 0ms
+   ✓ selectSandboxBackend（纯函数：平台链 × 探针） > 多档链：首个探针通过者胜（第一档失败 → 下探第二档） 6ms
+   ✓ selectSandboxBackend（纯函数：平台链 × 探针） > 生产链本身：darwin 单档 seatbelt / linux 两级 [bwrap, unshare]（full 先 partial 后）/ win32 空链（缺口） 1ms
+   ✓ sandboxAvailability（进程级缓存 + 注入探针） > 注入探针 false → 无可用沙箱；hasActiveSandbox 与之一致 8ms
+   ✓ sandboxAvailability（进程级缓存 + 注入探针） > 缓存生效：注入改变后需复位才重算（避免「探针一次偶然失败被永久记住」的反向问题） 7ms
+   × 真环境探针（不打桩，跑当前平台的真实后端） > darwin：seatbelt 探针真跑通过 → 可用（partial） 75ms
+     → expected 'none' to be 'seatbelt' // Object.is equality
+   ↓ 真环境探针（不打桩，跑当前平台的真实后端） > win32：无后端 → none，说明点明缺口与参照
+ ✓ packages/core/test/session/storage/side-channel-degrade.test.ts (4 tests) 297ms
+ ❯ packages/core/test/agent/tools/sandbox.test.ts (14 tests | 5 failed) 1717ms
+   ✓ sandboxLaunch 回落分支（无 OS 沙箱平台，含 Windows） > kind=none 用平台默认 shell——不硬编码 /bin/bash 46ms
+   ✓ sandboxLaunch 回落分支（无 OS 沙箱平台，含 Windows） > 回落的 shell 真能 spawn（真跑 `-c echo`，不是查字符串） 14ms
+   ✓ buildSandboxProfile > 生成 profile：deny /Users 等破坏面 + 末条 allow workspace + deny network 0ms
+   ✓ buildSandboxProfile > ★ 工作区路径含引号/换行/反斜杠 → fail loud（不给「注入 profile 规则」的机会） 0ms
+   × buildSandboxProfile > ★ fail **closed**：路径不安全时 bashTool 报错且命令**不执行**（不是回落成裸跑） 400ms
+     → expected 'success' to be 'error' // Object.is equality
+   ✓ buildSandboxProfile > 对照：正常路径（空格 / 中文 / 点）照常生成，不误伤 0ms
+   ✓ buildSandboxProfile > ★ workspace 在 /Users 下：allow 必须在 deny /Users **之后**（seatbelt 后写覆盖——旧顺序把写全拒了） 0ms
+   × bash sandbox 集成（macOS sandbox-exec） > sandbox 下写 /etc 被拒、workspace 内写成功、禁网 661ms
+     → expected '<!doctype html><html lang=en><head><m…' to match /Could not resolve|not permitted/i
+   ✓ buildSandboxProfile / buildBwrapProfileArgs：只读档 > ★ seatbelt 只读档：deny file-write* + 仅字符设备写豁免 + 仍禁网 0ms
+   ✓ buildSandboxProfile / buildBwrapProfileArgs：只读档 > ★ bwrap 只读档：workspace 用 --ro-bind 而非 --bind 0ms
+   × 只读档集成（真跑 sandbox-exec） > ★ 只读档三断言：工作区写被拒、读照常、写 /dev/null 放行（git 类命令可用） 14ms
+     → expected +0 not to be +0 // Object.is equality
+   ✓ 只读档集成（真跑 sandbox-exec） > ★ 工具级端到端：工作区在 $HOME 下时 bashTool 真能写（本 bug 的**用户可见症状**） 290ms
+   × 只读档集成（真跑 sandbox-exec） > ★ 可写档：工作区在 /Users 下（$HOME 内）——区内可写、区外仍拒（旧顺序下这里整条失败） 43ms
+     → expected +0 not to be +0 // Object.is equality
+   × 只读档集成（真跑 sandbox-exec） > ★ 只读档下 git 只读命令可用（真跑事现场：git log/status 曾整条 Operation not permitted） 247ms
+     → expected +0 not to be +0 // Object.is equality
+ ✓ packages/core/test/session/storage/side-channel.test.ts (11 tests) 6559ms
+   ✓ 写盘调用点注册表：双向穷尽 > ★ 检测器实测的文件集合 ⇄ WRITE_SITES 两向相等，且计数逐个相等  3517ms
+   ✓ 写盘调用点注册表：双向穷尽 > ★ 防塌陷自证：扫描面与命中面都不许缩水，四种 role 都要出现  2952ms
+ ✓ packages/core/test/terminal/session.test.ts (14 tests) 5978ms
+   ✓ 终端启动规格与受控环境（纯函数） > ★ 真 PTY：会话在 PTY 上跑（isatty=yes、真行列、job control 是真的）；rc 里不再要那两套 hack  3042ms
+   ✓ 终端会话（真进程 + 管道直连 shell） > ★ 首屏不被「空闲档」提前结掉：shell 起得比 idleSilenceMs 慢时，motd 仍是他的提示符（不是空串）  1238ms
+   ✓ 终端会话（真进程 + 管道直连 shell） > ★ 中断打得到前台命令（SIGINT 发给进程组）：sleep 被打断，shell 还活着  860ms
+   ✓ 终端会话（真进程 + 管道直连 shell） > ★ dispose 关掉进程组：状态转 exited，之后再写也没有输出  438ms
+ ✓ packages/cli/test/exit-code-e2e.test.ts (7 tests) 4835ms
+   ✓ 致命 LLM 错误 ⇒ 非 0 退出（真子进程，spec/b1-cli.md §2） > ★ network：base URL 指向没人听的端口 ⇒ exit 1（不许被当成成功）  1870ms
+   ✓ 致命 LLM 错误 ⇒ 非 0 退出（真子进程，spec/b1-cli.md §2） > ★ timeout：provider 卡住首字节 ⇒ exit 1（且提示可重试）  1382ms
+   ✓ run 收了尾但「没干完」⇒ 非 0（对齐 claudecode headless，spec/b1-cli.md） > ★ 撞轮次预算：模型一直调工具、从不收尾 ⇒ exit 53 + 一行如实说明  457ms
+   ✓ run 收了尾但「没干完」⇒ 非 0（对齐 claudecode headless，spec/b1-cli.md） > ★ 阴性对照：正常收尾（模型给了文本）⇒ exit 0（别让这条修成「一律非 0」）  405ms
+ ✓ packages/core/test/workspace/worktree.test.ts (10 tests) 2831ms
+   ✓ worktree 原语（G3-26 / P0-13） > ★ create：建在 .daluo/worktrees/<name>（detached），且**父仓不受影响**  463ms
+   ✓ worktree 原语（G3-26 / P0-13） > ★ list 只列 daluo 管理的那些（主仓不在列表里）  317ms
+   ✓ worktree 原语（G3-26 / P0-13） > ★ reset：丢弃 worktree 内的改动与新增文件、回到基线；**父仓不动**  522ms
+   ✓ worktree 原语（G3-26 / P0-13） > ★ git 卡住 ⇒ 具名 `git-timeout`（不是干等，也不冒充其它错误）  331ms
+ ✓ packages/cli/test/structured-output-e2e.test.ts (9 tests) 4075ms
+   ✓ --output-format json：stdout 恰好一个 result 对象，别无他物 > ★ 正常收尾 ⇒ 单行 JSON + result 字段 + exit 0（真子进程 + mock LLM）  424ms
+   ✓ --output-format json：stdout 恰好一个 result 对象，别无他物 > ★ 没干完（撞轮数预算）⇒ 仍是一个 result 对象，但 is_error=true + stop_reason，且退出码非 0  468ms
+   ✓ --output-format stream-json：流 ≡ 日志（同一份真相的实时通道） > ★ 事件行与日志文件逐行同序同内容；末行是 result；exit 0  398ms
+   ✓ --output-format 的参数面与老档回归 > ★ 非法值 ⇒ exit 42（不静默退化成 text）  323ms
+   ✓ --output-format 的参数面与老档回归 > ★ 老档回归：不带这个 flag 时 stdout 仍是「回复 + 日志:」两行（没被顺手改掉）  525ms
+   ✓ --stream 与 --output-format 正交：结构化档下增量走 stderr > ★ `--stream --output-format json` ⇒ stdout 仍是单个 result；增量出现在 stderr  441ms
+   ✓ --resume 时 result.session_id 取历史 id（不是本次新生成的） > ★ 同一日志续跑两次：两次的 session_id 相同；日志文件也只有那一个  967ms
+ ✓ packages/core/test/session/scheduler/overflow.test.ts (9 tests) 8973ms
+   ✓ overflow step（注入信号） > ctx.overflow 触发 → compact（真跑）→ 回 request（游标回归，request 执行两次）  953ms
+   ✓ compact step（真实 compaction 引擎） > 有 session → 真 append compaction/summary 且 next=request  1196ms
+   ✓ compact step（真实 compaction 引擎） > compact 后重置自动记忆去重/预算（镜像 request-step 预算压缩路径）  1058ms
+   ✓ compact step（真实 compaction 引擎） > ★ 熔断：超过 maxCompactions → 优雅停（end + ctx.compactionStop），不再 throw  1349ms
+   ✓ compact step（真实 compaction 引擎） > ★ 默认熔断阈值 = 3（对齐 claudecode/codex/sirius 的 3 次）  1232ms
+   ✓ compact step（真实 compaction 引擎） > keepMessages 逐次减半（ctx.compactBudget.keepMessages 优先）+ minKeep 下限  3110ms
+ ✓ packages/core/test/agent/team-service-members.test.ts (52 tests) 9346ms
+   ✓ 任务状态机（审计 T12/T9/T10：状态前置与流转缺失） > T12：pending 无主任务**不可 complete**（须先 claim 认领）  400ms
+   ✓ 成员释放（临时 team 用完就散） > **额度按活跃算**：查 10 轮 bug（每轮 3 人散伙）不爆 maxMembers  1923ms
+   ✓ 任务写作用域（决策 16，对齐 dsh writeScope） > edit：**至少要给一项**（subject 或 writeScopes）——对齐 dsh TEAM_INVALID_ARGUMENT  355ms
+   ✓ 任务写作用域（决策 16，对齐 dsh writeScope） > edit：非 owner 且非 Lead 拒（授权与其它变更一致）  1976ms
+   ✓ 任务写作用域（决策 16，对齐 dsh writeScope） > edit：非法写作用域 fail loud（与建任务同规则）  592ms
+ ✓ packages/server/test/files.test.ts (10 tests) 8120ms
+   ✓ 工作区文件读面（spec/web-files.md） > ★ 判据 5（截断口径）：大目录**截断但如实报** truncated  7126ms
+file:///Users/zhangzhi/Documents/myproject/daluo/node_modules/tinypool/dist/utils-B--2TaWv.js:33
+		throw error;
+		^
+
+Error: connect failed: Connection refused
+    at tryBrokerFileTokenSync (/Applications/WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/vendor/shim/node-brokered-fs-shim.cjs:339:38)
+    at Object.wrappedOpenSync [as openSync] (/Applications/WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/vendor/shim/node-brokered-fs-shim.cjs:593:5)
+    at Object.readFileSync (node:fs:444:35)
+    at wrappedReadFileSync (/Applications/WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/vendor/shim/node-brokered-fs-shim.cjs:623:12)
+    at getSourceSync (node:internal/modules/esm/load:41:14)
+    at defaultLoad (node:internal/modules/esm/load:92:34)
+    at ModuleLoader.load (node:internal/modules/esm/loader:815:12)
+    at ModuleLoader.loadAndTranslate (node:internal/modules/esm/loader:594:31)
+    at #createModuleJob (node:internal/modules/esm/loader:624:36)
+    at #getJobFromResolveResult (node:internal/modules/esm/loader:343:34)
+
+Node.js v22.22.2
+CHECK_EXIT=1

@@ -1,0 +1,181 @@
+根 packages/core/src/session/storage/jsonl.ts
+  闭包 2 个模块；触达派生索引：无
+根 packages/core/src/session/storage/log-io.ts
+  闭包 3 个模块；触达派生索引：无
+根 packages/core/src/session/storage/atomic-file.ts
+  闭包 1 个模块；触达派生索引：无
+根 packages/core/src/session/event-log.ts
+  闭包 16 个模块；触达派生索引：无
+根 packages/core/src/session/fold.ts
+  闭包 16 个模块；触达派生索引：无
+根 packages/core/src/session/compaction.ts
+  闭包 16 个模块；触达派生索引：无
+根 packages/core/src/session/recovery.ts
+  闭包 17 个模块；触达派生索引：无
+根 packages/core/src/session/context-budget.ts
+  闭包 5 个模块；触达派生索引：无
+根 packages/core/src/session/reclaim-gate.ts
+  闭包 1 个模块；触达派生索引：无
+根 packages/core/src/agent/runner.ts
+  闭包 114 个模块；触达派生索引：packages/core/src/session/search-index.ts, packages/core/src/search/derived-index.ts, packages/core/src/search/gram.ts
+    packages/core/src/session/project-paths.ts --(值)--> packages/core/src/session/search-index.ts
+    packages/core/src/session/search.ts --(type)--> packages/core/src/session/search-index.ts
+    packages/core/src/session/search-index.ts --(值)--> packages/core/src/search/derived-index.ts
+    packages/core/src/session/search-index.ts --(type)--> packages/core/src/search/derived-index.ts
+    packages/core/src/search/derived-index.ts --(值)--> packages/core/src/search/gram.ts
+根 packages/core/src/agent/policy.ts
+  闭包 16 个模块；触达派生索引：无
+根 packages/core/src/agent/goal-mode.ts
+  闭包 1 个模块；触达派生索引：无
+根 packages/core/src/agent/auto-plan.ts
+  闭包 1 个模块；触达派生索引：无
+根 packages/core/src/workspace/snapshot.ts
+  闭包 20 个模块；触达派生索引：packages/core/src/session/search-index.ts, packages/core/src/search/derived-index.ts, packages/core/src/search/gram.ts
+    packages/core/src/session/project-paths.ts --(值)--> packages/core/src/session/search-index.ts
+    packages/core/src/session/search.ts --(type)--> packages/core/src/session/search-index.ts
+    packages/core/src/session/project-paths.ts --(值)--> packages/core/src/session/search-index.ts
+    packages/core/src/session/search.ts --(type)--> packages/core/src/session/search-index.ts
+    packages/core/src/session/search-index.ts --(值)--> packages/core/src/search/derived-index.ts
+    packages/core/src/session/search-index.ts --(type)--> packages/core/src/search/derived-index.ts
+    packages/core/src/session/search-index.ts --(值)--> packages/core/src/search/derived-index.ts
+    packages/core/src/session/search-index.ts --(type)--> packages/core/src/search/derived-index.ts
+    packages/core/src/search/derived-index.ts --(值)--> packages/core/src/search/gram.ts
+    packages/core/src/search/derived-index.ts --(值)--> packages/core/src/search/gram.ts
+
+=== 汇总 ===
+真相路径根 14 个；合并传递闭包 119 个模块
+闭包内派生索引模块：packages/core/src/session/search-index.ts, packages/core/src/search/derived-index.ts, packages/core/src/search/gram.ts
+指向派生索引的边：packages/core/src/session/project-paths.ts->packages/core/src/session/search-index.ts, packages/core/src/session/search-index.ts->packages/core/src/search/derived-index.ts, packages/core/src/session/search-index.ts->packages/core/src/search/derived-index.ts, packages/core/src/session/search.ts->packages/core/src/session/search-index.ts, packages/core/src/search/derived-index.ts->packages/core/src/search/gram.ts, packages/core/src/session/project-paths.ts->packages/core/src/session/search-index.ts, packages/core/src/session/search-index.ts->packages/core/src/search/derived-index.ts, packages/core/src/session/search-index.ts->packages/core/src/search/derived-index.ts, packages/core/src/session/search.ts->packages/core/src/session/search-index.ts, packages/core/src/search/derived-index.ts->packages/core/src/search/gram.ts
+
+=== 真相路径传递闭包全量（供 spec 引用）===
+  packages/core/src/agent/async-agent.ts
+  packages/core/src/agent/auto-memory.ts
+  packages/core/src/agent/auto-plan.ts
+  packages/core/src/agent/background.ts
+  packages/core/src/agent/bash-command-scan.ts
+  packages/core/src/agent/bash-escape.ts
+  packages/core/src/agent/bash-rules.ts
+  packages/core/src/agent/budget.ts
+  packages/core/src/agent/command-semantics.ts
+  packages/core/src/agent/content-hash.ts
+  packages/core/src/agent/context-block.ts
+  packages/core/src/agent/council/names.ts
+  packages/core/src/agent/council/tools.ts
+  packages/core/src/agent/denial.ts
+  packages/core/src/agent/env-scrub.ts
+  packages/core/src/agent/false-green.ts
+  packages/core/src/agent/file-gate.ts
+  packages/core/src/agent/goal-mode.ts
+  packages/core/src/agent/permission-options.ts
+  packages/core/src/agent/policy.ts
+  packages/core/src/agent/project-docs.ts
+  packages/core/src/agent/repeat-reminder.ts
+  packages/core/src/agent/request-invariant.ts
+  packages/core/src/agent/request-step.ts
+  packages/core/src/agent/runner.ts
+  packages/core/src/agent/session-files.ts
+  packages/core/src/agent/stall-watchdog.ts
+  packages/core/src/agent/system-prompt.ts
+  packages/core/src/agent/task-status.ts
+  packages/core/src/agent/team/peer.ts
+  packages/core/src/agent/team/service.ts
+  packages/core/src/agent/team/tools.ts
+  packages/core/src/agent/timeout-ladder.ts
+  packages/core/src/agent/to-llm.ts
+  packages/core/src/agent/tool-dispatch.ts
+  packages/core/src/agent/tool-images.ts
+  packages/core/src/agent/tool-registry.ts
+  packages/core/src/agent/tool-result-budget.ts
+  packages/core/src/agent/tool-schema.ts
+  packages/core/src/agent/tool.ts
+  packages/core/src/agent/tools/agent-message.ts
+  packages/core/src/agent/tools/agent-query.ts
+  packages/core/src/agent/tools/ask-user-question.ts
+  packages/core/src/agent/tools/bash.ts
+  packages/core/src/agent/tools/declare-unverifiable.ts
+  packages/core/src/agent/tools/goal.ts
+  packages/core/src/agent/tools/memory.ts
+  packages/core/src/agent/tools/names.ts
+  packages/core/src/agent/tools/plan.ts
+  packages/core/src/agent/tools/sandbox.ts
+  packages/core/src/agent/tools/shell.ts
+  packages/core/src/agent/tools/skill.ts
+  packages/core/src/agent/tools/subagent.ts
+  packages/core/src/agent/tools/task-list.ts
+  packages/core/src/agent/tools/task.ts
+  packages/core/src/agent/tools/todo.ts
+  packages/core/src/agent/tools/verify.ts
+  packages/core/src/agent/tools/workflow.ts
+  packages/core/src/agent/turn-heartbeat.ts
+  packages/core/src/agent/workflow/evidence-gate.ts
+  packages/core/src/agent/workflow/orchestrator.ts
+  packages/core/src/agent/workflow/recheck-gate.ts
+  packages/core/src/agent/workflow/wave-gate.ts
+  packages/core/src/authorization/session-grants.ts
+  packages/core/src/git/facts.ts
+  packages/core/src/git/spawn-env.ts
+  packages/core/src/hooks/decision-points.ts
+  packages/core/src/llm/abort.ts
+  packages/core/src/llm/client.ts
+  packages/core/src/llm/env.ts
+  packages/core/src/llm/error-classify.ts
+  packages/core/src/llm/retry.ts
+  packages/core/src/llm/structured.ts
+  packages/core/src/memory/authorization.ts
+  packages/core/src/memory/essence-gate.ts
+  packages/core/src/memory/memory.ts
+  packages/core/src/memory/scrub.ts
+  packages/core/src/search/derived-index.ts
+  packages/core/src/search/gram.ts
+  packages/core/src/session/ask-channel.ts
+  packages/core/src/session/commitment-ledger.ts
+  packages/core/src/session/compact-prompt.ts
+  packages/core/src/session/compaction.ts
+  packages/core/src/session/context-budget.ts
+  packages/core/src/session/event-log.ts
+  packages/core/src/session/event/schema.ts
+  packages/core/src/session/fold.ts
+  packages/core/src/session/inbox.ts
+  packages/core/src/session/lifecycle.ts
+  packages/core/src/session/log-ref.ts
+  packages/core/src/session/project-paths.ts
+  packages/core/src/session/reclaim-gate.ts
+  packages/core/src/session/recovery.ts
+  packages/core/src/session/scheduler/scheduler.ts
+  packages/core/src/session/scheduler/steps/completion-guard.ts
+  packages/core/src/session/scheduler/steps/denial-guard.ts
+  packages/core/src/session/scheduler/steps/detect-text-loop.ts
+  packages/core/src/session/scheduler/steps/overflow.ts
+  packages/core/src/session/scheduler/steps/plan-guard.ts
+  packages/core/src/session/scheduler/steps/recover-text-loop.ts
+  packages/core/src/session/scheduler/steps/repeat-guard.ts
+  packages/core/src/session/scheduler/steps/text-loop.ts
+  packages/core/src/session/search-index.ts
+  packages/core/src/session/search.ts
+  packages/core/src/session/storage/atomic-file.ts
+  packages/core/src/session/storage/jsonl.ts
+  packages/core/src/session/storage/log-io.ts
+  packages/core/src/session/team-write-scope.ts
+  packages/core/src/session/token-estimator.ts
+  packages/core/src/session/trajectory.ts
+  packages/core/src/session/usage.ts
+  packages/core/src/session/user-config.ts
+  packages/core/src/session/writer-lock.ts
+  packages/core/src/settings/settings.ts
+  packages/core/src/skill/provider.ts
+  packages/core/src/skill/registry.ts
+  packages/core/src/workspace/mutation-checkpoint.ts
+  packages/core/src/workspace/snapshot.ts
+  packages/core/src/workspace/worktree.ts
+
+=== 全仓 core 内谁 import 了派生索引 ===
+  packages/core/src/agent/assembly.ts --(type)--> packages/core/src/session/search-index.ts
+  packages/core/src/agent/tools/session-search.ts --(type)--> packages/core/src/session/search-index.ts
+  packages/core/src/index.ts --(值)--> packages/core/src/search/derived-index.ts
+  packages/core/src/index.ts --(值)--> packages/core/src/session/search-index.ts
+  packages/core/src/index.ts --(type)--> packages/core/src/session/search-index.ts
+  packages/core/src/internal.ts --(值)--> packages/core/src/session/search-index.ts
+  packages/core/src/internal.ts --(值)--> packages/core/src/search/gram.ts
+  packages/core/src/internal.ts --(值)--> packages/core/src/search/derived-index.ts
+  packages/core/src/session/project-paths.ts --(值)--> packages/core/src/session/search-index.ts
+  packages/core/src/session/search.ts --(type)--> packages/core/src/session/search-index.ts

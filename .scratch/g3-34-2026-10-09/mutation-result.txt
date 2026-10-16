@@ -1,0 +1,21 @@
+✓ M0 exit=0 | Tests  13 passed (13) | 基线自检（不变异，应全绿）
+✓ M1 exit=1 | Tests  2 failed | 11 passed (13) | eventMaxBytes 不查表（载荷型也按默认） | AssertionError=true
+✓ M2 exit=1 | Tests  8 failed | 5 passed (13) | 默认上限放宽到 16 MiB | AssertionError=true
+✓ M3 exit=1 | Tests  3 failed | 10 passed (13) | 载荷型上限收紧到 64 KiB | AssertionError=true
+✓ M4 exit=1 | Tests  8 failed | 5 passed (13) | 未知类型不落默认（返回 undefined） | AssertionError=true
+✓ M5 exit=1 | Tests  1 failed | 12 passed (13) | 边界符号 > 改 >=（恰好等于上限也被拒） | AssertionError=true
+✓ M6 exit=1 | Tests  8 failed | 5 passed (13) | 判定放宽 2 倍 | AssertionError=true
+✓ M7 exit=1 | Tests  6 failed | 7 passed (13) | 口径不含 $sha256（少 28 字节） | AssertionError=true
+✓ M8 exit=1 | Tests  1 failed | 12 passed (13) | 口径用字符数（不是字节） | AssertionError=true
+✓ M9 exit=1 | Tests  8 failed | 5 passed (13) | 永不抛（判定失效） | AssertionError=true
+✓ M10 exit=1 | Tests  1 failed | 12 passed (13) | 错误 name 改错（消费方无法判定） | AssertionError=true
+✓ M11 exit=1 | Tests  1 failed | 12 passed (13) | 错误消息不含上限 | AssertionError=true
+✓ M12 exit=1 | Tests  1 failed | 12 passed (13) | 批量路径去掉检查（绕过口） | AssertionError=true
+✓ M13 exit=1 | Tests  2 failed | 11 passed (13) | EventLog.append 去掉检查 | AssertionError=true
+✓ M14 exit=1 | Tests  2 failed | 11 passed (13) | 检查挪到内存推进之后（拒收时内存已前进） | AssertionError=true
+✓ M15 exit=1 | Tests  7 failed | 6 passed (13) | 类型取法错（一律按载荷型判） | AssertionError=true
+✓ M16 exit=1 | Tests  4 failed | 9 passed (13) | 覆盖表里混进第二个数字 | AssertionError=true
+✓ M17 exit=1 | Tests  1 failed | 12 passed (13) | assertEventSize 返回同型新对象（不再是 fluent） | AssertionError=true
+
+全部变异真红（M0 基线绿 + 17 条各以断言失败变红）
+HARNESS_EXIT=0
