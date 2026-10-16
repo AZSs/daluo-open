@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { render } from 'ink'
 import { Context } from '@daluo/cordis'
 import {
-  AgentRunner, LlmClient, TokenEstimator, type IgnoredEventInfo, type MemoryStores,
+  AgentRunner, LlmClient, TokenEstimator, readGitFacts, type IgnoredEventInfo, type MemoryStores,
 } from '@daluo/core'
 import { interruptedCallsReport, type CloseInterruptedTurnResult } from '@daluo/core/internal'
 import { setupSession, createConfirmChannel, charsPerTokenOf } from '../cli-shared.ts'
@@ -183,7 +183,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
         onToolCall,
         onToolResult,
       })
-      return { reply: r.reply, usage: r.usage }
+      return { reply: r.reply, usage: r.usage, ...(r.cost !== undefined ? { cost: r.cost } : {}) }
     } finally {
       interrupt.endTurn()
     }
@@ -200,13 +200,16 @@ export async function tuiChat(argv: string[]): Promise<void> {
   const { unmount } = render(
     createTuiApp({
       header,
-      meta: { model: s.llm.model, plan: s.planMode },
+      meta: { model: s.llm.model, plan: s.planMode, contextWindow: s.compact.contextWindowTokens },
       // `/status` 的诚实答案（刀9）：会话 id / 事件日志落点 / 工作区——壳不自己推算，装配方给。
       info: { sessionId: s.sessionId, logFile: s.logFile, cwd },
       onInterrupt: () => interrupt.handleSigint(),
       onExit: exitApp,
       // 工作区文件索引（刀10 `@` 提及）：懒加载 + 进程内缓存（`file-index.ts`）。
       loadFiles: () => fileIndex(cwd),
+      // git 事实（刀14 状态栏的分支段）：**复用 core 那一份**（`git/facts.ts` 是唯一的 git 事实来源，
+      // 页面与提示词都用它）——壳不另起一条 `git rev-parse`。不是仓库 ⇒ `isRepo:false`，面板那段不出现。
+      git: () => readGitFacts(cwd),
       run,
     }),
     { alternateScreen: true, exitOnCtrlC: false },

@@ -36,7 +36,9 @@ import {
   type SearchState,
 } from './history-search.ts'
 import { applyMention, mentionAt, rankPaths } from './files.ts'
+import { statusLine } from './status-bar.ts'
 import type { FileIndex } from './file-index.ts'
+import type { GitFacts } from '@daluo/core'
 
 /** 工具事件（结构透传 core 的 onToolCall/onToolResult——spec/tui.md 刀3）。
  *  `preview`（刀13）= 结果正文预览（core 已按 `PREVIEW_CHARS` 裁成「头+省略标记+尾」）；
@@ -44,17 +46,21 @@ import type { FileIndex } from './file-index.ts'
 export interface ToolCallEvent { toolCallId: string; toolName: string; summary: string }
 export interface ToolResultEvent extends ToolCallEvent { ok: boolean; preview: string }
 
-/** 状态栏固定元信息（装配时已知——spec/tui.md 刀4）。 */
-export interface TuiMeta { model: string; plan: string }
+/**
+ * 状态栏固定元信息（装配时已知——spec/tui.md 刀4 / 刀14）。
+ * `contextWindow` 是配置声明的**上下文窗口**（`compact.contextWindowTokens`）——壳不猜模型能装多少。
+ */
+export interface TuiMeta { model: string; plan: string; contextWindow: number }
 /**
  * 会话元信息（`/status` 用——刀9）：由装配方提供，壳不自己推算。
  * `logFile` 是**事件日志**落点，用户想知道「这次会话存在哪」时的唯一答案。
  */
 export interface TuiSessionInfo { sessionId: string; logFile: string; cwd: string }
-/** 一轮结果：回复 + token 账（累计进状态栏）。 */
+/** 一轮结果：回复 + token 账（累计进状态栏）+ 花费（刀14，没配定价就没有）。 */
 export interface RunResult {
   reply: string
   usage?: { promptTokens: number; completionTokens: number }
+  cost?: { total: number; currency: string }
 }
 
 export interface TuiAppProps {
@@ -73,6 +79,12 @@ export interface TuiAppProps {
    * 由装配方给（`tui/file-index.ts`：`git ls-files` 优先、非 git 回落遍历）。返回的 promise 会被缓存。
    */
   loadFiles: () => Promise<FileIndex>
+  /**
+   * git 事实（刀14 状态栏的分支段）：复用 core 的 `git/facts.ts`（唯一来源）。
+   * 面板在**挂载时**与**每轮跑完**各调一次——后者不是多余：agent 自己会 `git checkout`/建 worktree，
+   * 分支显示一挂载就冻住的话，跑完一小时回头看的是**别的分支名**。
+   */
+  git: () => Promise<GitFacts>
   /** 跑一轮（流式增量经 onDelta；工具 call/result 结构化落行——spec/agent-complete.md G2 / tui.md 刀3）。 */
   run: (
     prompt: string,
@@ -137,6 +149,16 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const [model, setModel] = useState<TuiModel>(() => emptyTui(props.header))
   const [editor, setEditor] = useState<EditorState>(emptyEditor)
   const [tokens, setTokens] = useState({ prompt: 0, completion: 0 }) // 状态栏累计 token（刀4）
+  /**
+   * 状态栏的**资源读数**（刀14）。三份都「没量到就不显示」，不编造：
+   * · `lastPrompt` = **上一轮**的 promptTokens（= 此刻的上下文水位，不是累计——见 `status-bar.ts` 文件头①）；
+   * · `lastMs` = 上一轮墙钟耗时（壳自己量的：从提交到收尾）；
+   * · `cost` = 累计花费（**core 给**的 `budgetState.cost` 那份，壳不重算；没配定价就没这个数）。
+   */
+  const [lastPrompt, setLastPrompt] = useState<number | undefined>(undefined)
+  const [lastMs, setLastMs] = useState<number | undefined>(undefined)
+  const [cost, setCost] = useState<{ total: number; currency: string } | undefined>(undefined)
+  const [git, setGit] = useState<GitFacts | null>(null) // 分支段素材（刀14）；非仓库 ⇒ isRepo:false
   const [interrupted, setInterrupted] = useState(false) // 本回合被 Ctrl+C 中断过（状态栏可见）
   const historyRef = useRef<string[]>([]) // 已提交输入历史（刀5）
   const [histIdx, setHistIdx] = useState(-1) // -1 = 底部“当前输入”
@@ -168,6 +190,18 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const busy = model.busy
   const { stdout } = useStdout()
   const termRows = stdout?.rows ?? 24
+  const termCols = stdout?.columns
+
+  /**
+   * 刷新 git 事实（刀14 的分支段）。拿不到就**不显示**（分支是读数不是功能）——
+   * `readGitFacts` 本就把「不是仓库」当正常情形（`isRepo:false`），真出错也只是没这段。
+   */
+  const 刷新分支 = async (): Promise<void> => {
+    try { setGit(await props.git()) } catch { setGit(null) }
+  }
+  // 挂载时取一次（不阻塞首帧：这是异步的，且状态栏本来就有 rest 撑住宽度）
+  // eslint 风格的空依赖：只跑一次即可——之后由每轮收尾时再刷新（见 `submit`）。
+  useEffect(() => { void 刷新分支() }, [])
 
   const 输入原文 = editorText(editor)
   // 光标处的 `@` 提及（刀10）：定位在**整段文本**的坐标系里，故用扁平偏移。
@@ -322,6 +356,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     const cmd = parseCommand(text)
     if (cmd) { runCommand(cmd); return } // 命令走壳：不进模型、不占 busy（刀9）
     setModel((m) => submitUser(m, text))
+    const 起 = Date.now() // 耗时（刀14）：从提交算到收尾（含工具与重试，那是「用户等了多久」）
     props.run(
       text,
       onDelta, // 流式增量（节流，见上）
@@ -331,11 +366,18 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       (res) => {
         flushStream() // 收尾前把残余 delta 并入（不丢）
         setModel((m) => finishAssistant(m, res.reply))
+        setLastMs(Date.now() - 起)
         const u = res.usage
-        if (u) setTokens((t) => ({ prompt: t.prompt + u.promptTokens, completion: t.completion + u.completionTokens }))
+        if (u) {
+          setTokens((t) => ({ prompt: t.prompt + u.promptTokens, completion: t.completion + u.completionTokens }))
+          setLastPrompt(u.promptTokens) // 上下文水位 = **这一轮**发出去多少（不是累计）
+        }
+        if (res.cost) setCost(res.cost)
+        void 刷新分支() // 这一轮里 agent 可能自己换了分支 / 建了 worktree（见 props.git 的注释）
       },
       (err: unknown) => {
         flushStream()
+        setLastMs(Date.now() - 起) // 失败也是「用户等了这么久」，照样如实记
         setModel((m) =>
           finishAssistant(m, `（运行失败）${err instanceof Error ? err.message : String(err)}`),
         )
@@ -561,14 +603,30 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     )
   })
 
-  // 状态栏（刀4）：模型 / plan 档 / token / 忙闲——固定一行。中断态在这里可见（刀8）。
+  // 状态栏（刀4 / 刀14）：模型 / 忙闲 / 上下文水位 / plan 档 / 累计 token / 分支 / 上轮耗时 / 成本。
+  // 分段与「装不下丢谁」的规则在 `status-bar.ts`（纯函数，有判据）；这里只喂素材 + 给宽度。
   // 面板开着时这一行**让给面板**（面板的键也不一样，继续显示「空闲」会误导）。
-  const 忙闲 = busy ? (interrupted ? '已中断（再按 Ctrl+C 退出）' : '运行中') : '空闲'
   const status = helpOpen
     ? `${HELP_TITLE} · ↑↓ 逐行 · PgUp/PgDn 翻页 · Esc/? 关闭`
       + (help.below > 0 ? ` · 下面还有 ${help.below} 行` : '')
       + (help.above > 0 ? ` · 上面还有 ${help.above} 行` : '')
-    : `${props.meta.model} · plan ${props.meta.plan} · ↑${tokens.prompt} ↓${tokens.completion} tok · ${忙闲}`
+    : statusLine(
+      {
+        model: props.meta.model,
+        plan: props.meta.plan,
+        busy,
+        interrupted,
+        // 水位的分母是**配置声明的窗口**（装配方给），分子是上一轮的 promptTokens（上面那个 state）
+        ...(lastPrompt !== undefined ? { context: { used: lastPrompt, window: props.meta.contextWindow } } : {}),
+        tokens,
+        ...(lastMs !== undefined ? { lastMs } : {}),
+        ...(git !== null && git.isRepo && git.branch !== undefined
+          ? { branch: { name: git.branch, changed: git.changed.length, detached: git.detached === true } }
+          : {}),
+        ...(cost !== undefined ? { cost } : {}),
+      },
+      termCols,
+    )
 
   return h(
     Box,

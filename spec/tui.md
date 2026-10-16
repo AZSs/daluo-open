@@ -1,7 +1,7 @@
 # TUI（终端面板）
 
 > 状态：**accepted**（2026-10-15 起，随 TUI 增强分批落地）。B2 交付的 TUI 从「最小维持」长成「能用」。
-> 进度：刀1–刀13 已落地（刀1 滚动/吸底、刀2 markdown、刀3 工具行、刀4 状态栏、刀5 输入历史、刀6 渲染调度、刀7 真·全屏、刀8 多行输入区、刀9 `/` 命令与补全、刀10 `@` 文件提及、刀11 帮助面板、刀12 `Ctrl+R` 历史搜索、刀13 工具卡正文/折叠/`Ctrl+O`）；刀14–刀22 见下节（续·对齐同类批次）。
+> 进度：刀1–刀14 已落地（刀1 滚动/吸底、刀2 markdown、刀3 工具行、刀4 状态栏、刀5 输入历史、刀6 渲染调度、刀7 真·全屏、刀8 多行输入区、刀9 `/` 命令与补全、刀10 `@` 文件提及、刀11 帮助面板、刀12 `Ctrl+R` 历史搜索、刀13 工具卡正文/折叠/`Ctrl+O`、刀14 状态栏增强）；刀15–刀22 见下节（续·对齐同类批次）。
 
 ## 背景与判据
 
@@ -28,7 +28,7 @@ B2 的 TUI 只有 `packages/cli/src/tui/app.ts` 72 行：固定 header + 单列�
 2. ✅ **markdown / 代码块渲染** —— `packages/cli/src/tui/markdown.ts`（`marked` `Renderer<string>` 覆写 + `highlight.js` → ANSI，借 `wave-agent` `AnsiRenderer` 模式）；`screen.ts` 对完成的 assistant 整块渲染（流式中纯文本、完成时按文本 memo）。
    **坑（2026-10-16）**：`highlight.js` 的官方 d.ts 里有一条 `/// <reference lib="dom" />`，会把 `lib.dom` 灌进**整个仓**的类型程序，连累 `packages/protocol` / `packages/server` 的 `fetch` 调用报错 ⇒ 根 `tsconfig.json` 用 `paths` 换成本仓的类型替身（只替类型，不替运行时）。**根因、实测 4 处报错与兜住的判据见 `spec/tech-stack.md` 的「外部化策略」一节**。
 3. ✅ **工具行结构化** —— running/ok/fail 色点（`●`/`✓`/`✗`）+ 名称 + 参数摘要；`pushToolCall` / `resolveTool` 按 `toolCallId` 配对，结果就地更新状态（借 `wave-agent` `ToolDisplay`）。结果**正文**与折叠在**刀13**（先把 core 的 `onToolResult` 从「只有 `ok`」扩成带 `preview` 的载荷）。
-4. ✅ **状态栏** —— 底部固定一行：`model · plan 档 · ↑prompt ↓completion tok · 忙闲`（token 累计自每轮 `usage`；借 `wave-agent` 状态行）。
+4. ✅ **状态栏** —— 底部固定一行：`model · plan 档 · ↑prompt ↓completion tok · 忙闲`（token 累计自每轮 `usage`；借 `wave-agent` 状态行）。**刀14** 把它扩成六段式（+ 上下文水位 / 上轮耗时 / git 分支 / 成本），见下节刀14。
 5. ✅ **输入区** —— 输入历史（↑↓ 浏览、`Esc` 清空）已做；**多行输入见刀8**（`ink-text-input` 已由自研 `tui/editor.ts` 取代）。
    **Ctrl+C 的语义（本轮一并修正）**：ink 的 `exitOnCtrlC` 默认 **true**，它会在**自己内部吞掉** Ctrl+C 并直接 unmount ⇒ `InterruptController` 的 SIGINT 处理器**永远收不到**（spec 此前把「回合中中断、空闲退出」写成已实现，实为死代码），而且 unmount 绕过了 `dispose`（装配的 LSP/MCP 子进程与 decision fiber 都不收尾）。现改为 `render(..., { exitOnCtrlC: false })`，Ctrl+C 作为普通按键进 `useInput` → 转交 `interrupt.handleSigint()`：**一次中断当前回合（状态栏显示「已中断（再按 Ctrl+C 退出）」）、两次退出（走 `dispose` 干净收尾）**。真 SIGINT（`kill -INT`）仍由 `interrupt.attach()` 接。
    **双击 Esc 退出**仍未做（见刀21 草稿能力）。
@@ -78,7 +78,11 @@ B2 的 TUI 只有 `packages/cli/src/tui/app.ts` 72 行：固定 header + 单列�
     **`Ctrl+O` 的语义**（与刀11 的 `?` 同一条不变量）：**全展开 → 全折叠，否则全展开**；逐卡单独记忆要一套「光标在哪张卡」的模型（刀16 的选择器才有），现在不做半套。新结果一律**从折叠起**（展开是人的当下意图，不跨卡复用）；没有可展开的卡时是**空操作**。它改的是消息区、不产生输入，故**不看输入是否为空**——与 `?`（有草稿时必须是问号本体）不同。
     **判据**：`tui-tool-card.test.ts`（纯函数：折叠/展开/正好 5 行/空预览零行/只裁末尾空行/CRLF/`@@` 才判 diff/非 diff 一律 plain）+ `tui.test.ts`（`bodyLines` 追加正文行、`toggleToolExpand` 的三态规则、新卡从折叠起）+ 真 pty e2e（`tool-big`：折着看不见第 5 行且有「还有 8 行」→ `\x0f` 后看见第 12 行 → 再按折回）。
     **别当成噪声删掉**：`[耗时 X.Xs]` 那行是 `G2-63` 给命令类工具加的**耗时头**（`加耗时头`），就在正文第一行——它是模型看得到的同一份文本的一部分，删了屏上就与日志/模型看到的不是一回事（那正是刀13 要避免的）。
-14. ⬜ **状态栏增强：上下文占用 + 耗时 + git 分支 + 成本** —— `dsh-TUI` `screens/StatusLine.tsx`（分段占用条 + TPS sparkline）、`claudecode` `TokenWarning.tsx:166`、`opencode` `prompt/index.tsx:265-278`、`codex` `status_line_setup.rs:56-158`（20+ 可配项）、`pi` `footer.ts:159-212`、`kimi-code` `usage-panel.ts:308`。本仓现状：`model · plan · token · 忙闲`（刀4）。
+14. ✅ **状态栏增强：上下文占用 + 耗时 + git 分支 + 成本** —— `dsh-TUI` `screens/StatusLine.tsx`（分段占用条 + TPS sparkline）、`claudecode` `TokenWarning.tsx:166`、`opencode` `prompt/index.tsx:265-278`、`codex` `status_line_setup.rs:56-158`（20+ 可配项）、`pi` `footer.ts:159-212`、`kimi-code` `usage-panel.ts:308`。刀4 后只有 `model · plan · token · 忙闲`。
+    **落地**：`tui/status-bar.ts` 纯函数（`formatTokens` / `formatDuration` / `formatPercent` / `statusLine(input, width?)`）+ `cli` 侧三处取数（`lastPrompt` ← 每轮 `usage.promptTokens`、`lastMs` ← 提交到收尾的墙钟差、`git` ← core 的 `readGitFacts`——git 事实**只此一处**，壳不自己调 `git`）+ core 侧新增可见面字段 `RunOutput.cost = { total, currency }`。
+    **四条判据**：① **水位取「上一轮」的 `promptTokens`，不是累计 token** —— 上下文窗口是**下一次请求**要吃掉的那块；累计值是「这会话一共烧了多少」，两者除以 128k 是两回事（`opencode` 同处口径）；② **按显示列裁剪**：用 `stringWidth`（CJK 算两列）而不是 `String.length`，装不下就按**显式优先级**从**尾**丢段（`ctx … %` > `plan <档>` > `↑↓ tok` > `⎇ 分支` > `上轮` > `$成本`），**必留**（`model`、忙闲）也装不下才 `clip` 加 `…`——硬折行会把输入区挤下去；③ **「没量到就不出现」**：新增三段全是**可选**（水位要有过一轮、耗时要有过一轮、分支要是 git 仓且非 unborn）——没有就是没有，不显示 `0` / `未知`；成本只在**配了定价且该模型有价**时才有（`spec/pricing.md` 决策 2 口径③：core 只在这一情形设 `budgetState.cost`）；④ `Ctrl+O` 与本刀**无关**（它动的是消息区，刀13）。
+    **为什么 `cost` 要加在 core 的返回值上**：成本已在 core 单点累计（`request-step.ts:488` 用真 `usage` × 定价表累进 `budgetState.cost`，并记 `costCurrency`）；壳再乘一遍就是**第二份计价实现**（口径必然漂）。壳只读现成的。
+    **判据**：`tui-status-bar.test.ts`（纯函数：三个格式化器的边界 + 段序 + 超宽丢尾 + 必留也装不下时 `clip` + 宽度缺省不裁）+ 真 pty e2e（临时 git 仓 + 定价配置：**挂载即有** `⎇ <分支>`；跑回合前**没有** `ctx ` / `上轮` / `$`；跑完四段全到）。
 15. ⬜ **thinking / reasoning 块** —— `wave-agent` `ReasoningDisplay.tsx:22-42`、`opencode` `ReasoningPart` `:1572`、`codex` `keymap.rs:151`、`kimi-code` `messages/thinking.ts`、`pi` `ctrl+t`。本仓现状：**core 已经在流式载荷里给了 `kind:'reasoning'`**（`runner.ts:89`），但 `tui.ts` 只放行 `text` ⇒ 白丢。这是「能力在、壳没接」。
 16. ⬜ **面板框架 + 选择器**（模型 / 会话 / 主题 / 状态） —— `wave-agent` `ModelSelector.tsx` / `SessionSelector.tsx`、`dsh-TUI` 15+ `*Picker.tsx`、`opencode` `component/dialog-*`、`codex` `bottom_pane/list_selection_view.rs`、`kimi-code` `dialogs/`。本仓现状：**零模态层**。
 17. ⬜ **会话管理命令落地**（`/new` `/resume` `/rename` `/export` `/rewind` `/fork` `/compact`） —— `claudecode`、`dsh-TUI`（`/tree` `/fork` `/rewind`）、`opencode`（`/undo` `/redo` `/fork` `/share`）、`pi`（`/tree` `/fork` `/clone` `/import` `/share`）、`codex`（`/fork` `/archive` `/recap`）。本仓现状：只有启动参数 `--resume`。

@@ -1,0 +1,92 @@
+import { describe, expect, it } from 'vitest'
+import stringWidth from 'string-width'
+
+import { formatDuration, formatPercent, formatTokens, statusLine, type StatusInput } from '../src/tui/status-bar.ts'
+
+/**
+ * 状态栏（spec/tui.md 刀14）的**纯函数**判据。
+ *
+ * 三件事只有在这里才判得动（`app.ts` 那边是 React 状态，量不到）：
+ * ① 数字口径（水位/耗时/百分比的折法——`999_999` 别写成 `1000k`、超窗要如实报 >100%）；
+ * ② **按显示列**裁剪（中日韩各占两列 ⇒ 按 `.length` 算会宽出一倍，80 列终端里当场折行）；
+ * ③ 装不下时**丢谁**：优先级表是显式的，不是「谁在右边谁先死」。
+ */
+describe('刀14 状态栏（纯函数）', () => {
+  const 全素材: StatusInput = {
+    model: 'm',
+    plan: 'off',
+    busy: false,
+    interrupted: false,
+    context: { used: 12_300, window: 128_000 },
+    tokens: { prompt: 12_300, completion: 456 },
+    lastMs: 3400,
+    branch: { name: 'main', changed: 2, detached: false },
+    cost: { total: 0.0123, currency: 'USD' },
+  }
+
+  it('数字口径：千位折 k/M，999_999 进位成 1.0M（不是 1000k）', () => {
+    expect(formatTokens(0)).toBe('0')
+    expect(formatTokens(999)).toBe('999')
+    expect(formatTokens(1000)).toBe('1.0k')
+    expect(formatTokens(12_345)).toBe('12k')
+    expect(formatTokens(999_999)).toBe('1.0M')
+  })
+
+  it('耗时口径：`850ms` / `3.4s` / `1m20s`', () => {
+    expect(formatDuration(850)).toBe('850ms')
+    expect(formatDuration(3400)).toBe('3.4s')
+    expect(formatDuration(80_000)).toBe('1m20s')
+  })
+
+  it('百分比：窗口是 0（没声明）⇒ 不给百分比；**超窗如实报 >100%**', () => {
+    expect(formatPercent(100, 0)).toBeUndefined()
+    expect(formatPercent(128_000, 128_000)).toBe('100%')
+    expect(formatPercent(134_400, 128_000)).toBe('105%')
+  })
+
+  it('★ 全素材：段序 + 水位是「上一轮 promptTokens/窗口」而不是累计', () => {
+    const 行 = statusLine(全素材)
+    expect(行).toBe('m · 空闲 · ctx 12k/128k (10%) · plan off · ↑12k ↓456 tok · ⎇ main ±2 · 上轮 3.4s · $0.0123')
+  })
+
+  it('没量到的段**不出现**（不是显示 0 / 未知）', () => {
+    const 行 = statusLine({ model: 'm', plan: 'off', busy: false, interrupted: false, tokens: { prompt: 0, completion: 0 } })
+    expect(行).toBe('m · 空闲 · plan off · ↑0 ↓0 tok')
+  })
+
+  it('忙碌/中断：中断态写在忙闲段里（刀8 的那句提示不能丢）', () => {
+    expect(statusLine({ ...全素材, busy: true })).toContain('运行中')
+    expect(statusLine({ ...全素材, busy: true, interrupted: true })).toContain('已中断（再按 Ctrl+C 退出）')
+  })
+
+  it('游离 HEAD / 无改动 / 非 USD：三种分支与币种都如实', () => {
+    const 游离 = statusLine({ ...全素材, branch: { name: 'main', changed: 0, detached: true } })
+    expect(游离).toContain('⎇ （游离 HEAD）')
+    expect(游离, '零改动不挂 ±0').not.toContain('±')
+    expect(statusLine({ ...全素材, cost: { total: 1.5, currency: 'CNY' } })).toContain('CNY 1.5')
+  })
+
+  it('★ 装不下按优先级从尾丢：先丢成本，再耗时，再分支……**模型与忙闲一个都不丢**', () => {
+    const 宽 = stringWidth(statusLine(全素材))
+    expect(statusLine(全素材, 宽), '宽度正好 ⇒ 全给').toBe(statusLine(全素材))
+    const 丢一个 = statusLine(全素材, 宽 - 1)
+    expect(丢一个, '先丢最低优先级的成本').not.toContain('$')
+    expect(丢一个, '其余仍在').toContain('⎇ main ±2')
+    const 丢两个 = statusLine(全素材, 宽 - stringWidth(' · $0.0123') - stringWidth(' · 上轮 3.4s'))
+    expect(丢两个).not.toContain('上轮')
+    expect(丢两个, '模型与忙闲（必留）永远在').toContain('m · 空闲')
+  })
+
+  it('连必留都装不下 ⇒ 按**显示列**截断加省略号，绝不溢出（ink 会硬折行把输入区挤下去）', () => {
+    const 行 = statusLine({ model: 'm'.repeat(30), plan: 'off', busy: true, interrupted: false, tokens: { prompt: 0, completion: 0 } }, 24)
+    expect(行.endsWith('…')).toBe(true)
+    expect(stringWidth(行)).toBeLessThanOrEqual(24)
+    // 「运行中」是 6 列（3 个 CJK 字），按 `.length` 算会以为只占 3 列而裁短
+    expect(stringWidth(行)).toBeGreaterThan(18)
+  })
+
+  it('宽度为 0/1：给空串（放不下任何东西时别硬塞一个省略号）', () => {
+    expect(statusLine(全素材, 0)).toBe('')
+    expect(statusLine(全素材, 1)).toBe('')
+  })
+})
