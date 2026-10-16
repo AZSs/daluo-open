@@ -14,7 +14,7 @@
  *
  * 末行残行**不吞**（注册表的 notice 栏要的正是这句话）：它随返回值出去，壳在换会话的回执里写明。
  */
-import { isTextPart, replayFile } from '@daluo/core/internal'
+import { isTextPart, replayFile, type SessionEvent } from '@daluo/core/internal'
 
 import { historyEntries, type MessageAtSeq } from './sessions.ts'
 import type { TuiEntry } from './screen.ts'
@@ -36,6 +36,30 @@ export async function readSession(file: string): Promise<OpenedSession> {
   const { state, truncated } = await replayFile(file)
   const { entries, 省略 } = historyEntries(state.messages)
   return { sessionId: state.sessionId, title: state.title ?? '', entries, 省略, tornTail: truncated !== undefined }
+}
+
+/**
+ * 导出用（刀26 `/export`）：整份**事件** + 转写头部要的几个事实。
+ *
+ * 为什么在**本文件**再开一个口子：回放这条要的是「上屏的条目」（fold 出的消息，被压缩改写过），
+ * 而导出要的是**逐事件**（这场对话真发生过的话，压缩不影响它）——两份不同的投影，同一条只读读法。
+ * 注册表是**一文件一条**，所以它排在这里而不是装配方 `tui.ts`（那条是活日志，要写事件）。
+ */
+export async function readExportSource(file: string): Promise<{
+  events: SessionEvent[]
+  sessionId: string | undefined
+  title: string
+  forkedFrom: { file: string; seq: number } | undefined
+  tornTail: boolean
+}> {
+  const { events, state, truncated } = await replayFile(file)
+  return {
+    events,
+    sessionId: state.sessionId,
+    title: state.title ?? '',
+    forkedFrom: state.forkedFrom,
+    tornTail: truncated !== undefined,
+  }
 }
 
 /**

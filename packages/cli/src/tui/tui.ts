@@ -25,12 +25,15 @@ import { resolveResumeAcrossWorktrees } from '../resume.ts'
 import { listSessions } from '../ls.ts'
 import { usageForLog } from '../usage.ts'
 import { emptyTui, pushToolCall, renderLines, resolveTool } from './screen.ts'
-import { createTuiApp, type RunResult, type ToolCallEvent, type ToolResultEvent } from './app.ts'
+import { createTuiApp } from './app.ts'
+// 壳的契约面（props / 结果类型）在 `app-types.ts`（刀26 从 `app.ts` 搬出去的）——`app.ts` 只留接线与渲染。
+import type { RunResult, ToolCallEvent, ToolResultEvent } from './app-types.ts'
 import type { DialogItem } from './dialog.ts'
 import type { UsageFacts } from './usage-panel.ts'
 import { anchorChoices, rewindExtra, sessionChoices } from './sessions.ts'
 import { compactNow, type CompactResult } from './compact.ts'
-import { readMessageIndex, readSession } from './resume.ts'
+import { readExportSource, readMessageIndex, readSession } from './resume.ts'
+import { 落导出, type 导出结果 } from './export.ts'
 import { forkCurrent, rewindCurrent } from './branch.ts'
 import type { SwitchTarget, ThemeSwitchResult } from './panels.ts'
 import { modelChoices, type ModelChoices } from './models.ts'
@@ -322,6 +325,37 @@ export async function tuiChat(argv: string[]): Promise<void> {
   }
 
   /**
+   * 导出本会话（刀26 `/export`）：**只读重放**日志（`readExportSource`，与 `/resume` 的回放同一条读法）
+   * → 转写成 Markdown → 落盘（`落导出`；缺省落点 `.daluo/exports/`，已存在就拒绝）。
+   *
+   * 时间由这里给（`new Date()`）：`落导出` 是纯函数 + 一次 `writeFile`，时钟是**它的入参**——
+   * 于是「导出文件名长什么样、回执里的时间是不是那一刻」在单测里可复现，不必等到某一天才发现。
+   */
+  const 导出会话 = async (路径?: string): Promise<导出结果> => {
+    // 损坏日志上 `readExportSource` 是 fail loud（`replayFile` 的策略，见 `corruption-policy`）——必须在这儿
+    // 兜住并**回一句原因**：面板那边是 `void … .then(…)`，抛出去就成了「按了没反应」（本仓禁止的失败静默）。
+    let src: Awaited<ReturnType<typeof readExportSource>>
+    try {
+      src = await readExportSource(当前.logFile)
+    } catch (error) {
+      return {
+        ok: false,
+        error: `日志读不动（${当前.logFile}）：${error instanceof Error ? error.message : String(error)}——导不出来；先看看 \`daluo log ${当前.logFile} --repairs\``,
+      }
+    }
+    return 落导出({
+      事件: src.events,
+      // 日志里没有会话 id（空日志）时说清楚，不编一个：转写头部那两行是要给人当线索用的
+      会话: src.sessionId ?? '(这份日志里没有会话 id)',
+      标题: src.title,
+      日志: 当前.logFile,
+      cwd,
+      ...(src.forkedFrom !== undefined ? { 分叉来源: src.forkedFrom } : {}),
+      tornTail: src.tornTail,
+    }, { now: new Date(), ...(路径 !== undefined ? { 路径 } : {}) })
+  }
+
+  /**
    * 正在跑的压缩（刀17e `/compact`）。
    *
    * **为什么得留住它**：压缩会 `await` 一次 LLM 摘要请求（几秒级），而那期间用户完全可能再提交一句话——
@@ -607,6 +641,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
       runCompact: 压缩会话,
       theme: 主题判定.theme,
       loadUsage: 读用量, // 刀25 `/cost` `/context`：读日志派生（与 `daluo usage` 同一份）
+      exportSession: 导出会话, // 刀26 `/export`：只读重放 + 写 Markdown（缺省落点 `.daluo/exports/`）
       loadTheme: 列主题,
       switchTheme: 换主题,
       initialVim: 起手键位, // vim 按键模式（刀24）
