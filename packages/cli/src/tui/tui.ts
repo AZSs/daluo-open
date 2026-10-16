@@ -9,15 +9,17 @@ import { join } from 'node:path'
 import { render } from 'ink'
 import { Context } from '@daluo/cordis'
 import {
-  AgentRunner, LlmClient, TokenEstimator, readGitFacts, type IgnoredEventInfo, type MemoryStores, type ModelDelta,
+  AgentRunner, EventLog, LlmClient, TokenEstimator, readGitFacts, type IgnoredEventInfo, type MemoryStores, type ModelDelta,
 } from '@daluo/core'
-import { interruptedCallsReport, type CloseInterruptedTurnResult } from '@daluo/core/internal'
+import { ensureSession, interruptedCallsReport, setSessionModel, type CloseInterruptedTurnResult } from '@daluo/core/internal'
 import { setupSession, createConfirmChannel, charsPerTokenOf } from '../cli-shared.ts'
+import { activeProvider, configFilePath, loadUserConfig, userConfigDir } from '../user-config.ts'
 import { parseCliArgs, resolveResumeTarget } from '../args.ts'
 import { InterruptController } from '../interrupt.ts'
 import { resolveResumeAcrossWorktrees } from '../resume.ts'
 import { emptyTui, pushToolCall, renderLines, resolveTool } from './screen.ts'
 import { createTuiApp, type RunResult, type ToolCallEvent, type ToolResultEvent } from './app.ts'
+import { modelChoices, type ModelChoices } from './models.ts'
 import { fileIndex } from './file-index.ts'
 
 interface Session {
@@ -84,9 +86,11 @@ async function buildSession(cwd: string, resumeLog?: string): Promise<Session> {
   }
 }
 
-function runOpts(s: Session) {
+function runOpts(s: Session, model: string) {
   return {
-    llm: s.llm,
+    // 会话模型（刀16 `/model`）：改过就用 `withModel` **派生**（同一 endpoint/fetch/超时/重试，只换 model）
+    // ——与团队议事会席位（`runner.ts` 的成员 `model` 字段）同一条同源先例；没改就复用原客户端（少造一个对象）。
+    llm: model === s.llm.model ? s.llm : s.llm.withModel(model),
     decision: s.decision,
     tools: s.tools,
     skills: s.skills, // 技能注册表（spec/skill.md）
@@ -127,7 +131,7 @@ export async function tuiOnce(prompt: string, cwd: string): Promise<{ reply: str
       prompt,
       sessionId: s.sessionId,
       logFile: s.logFile,
-      ...runOpts(s),
+      ...runOpts(s, s.llm.model),
       onModelDelta: () => undefined,
       // 工具进度（G2）：headless 这条路此前**不画工具行**（只有交互面板传了 onToolCall）——
       // 一次性运行的输出就是「它在干什么」的全部证据，少了这两条只剩「等一会儿 → 突然有回复」。
@@ -164,6 +168,11 @@ export async function tuiChat(argv: string[]): Promise<void> {
   }
   const s = await buildSession(cwd, resumeLog)
   const header = `daluo TUI · model ${s.llm.model} · ${s.sessionId} · cwd ${cwd}`
+  /**
+   * 本会话当前模型（刀16）：初值 = 配置/环境给的那个；`/model` 采纳后更新它，此后每轮都用它跑。
+   * 它是**装配方这一侧的镜像**（真相在会话日志的 `session/model-changed` 里）——只此一处，不另存。
+   */
+  let 会话模型 = s.llm.model
   // 中断（G1）：Ctrl-C 中断进行中的回合（回空闲态）；空闲时 Ctrl-C 退出。dispose 由控制器统一走。
   let disposeFn: (() => Promise<void>) | undefined
   /** 收尾退出（空闲 Ctrl+C 与 `/exit` 同路——两处**共用一份**收尾逻辑，不抄第二份）。 */
@@ -180,7 +189,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
       const r = await s.runner.run({
         // 增量**原样透传**（刀15）：正文与思维链同一条通道、`kind` 在载荷里——此前这里只放行
         // `text`，把 core 已经送到的思维链白丢了（「能力在、壳没接」）。
-        prompt, sessionId: s.sessionId, logFile: s.logFile, ...runOpts(s), onModelDelta: onDelta, signal,
+        prompt, sessionId: s.sessionId, logFile: s.logFile, ...runOpts(s, 会话模型), onModelDelta: onDelta, signal,
         // 工具进度（G2/刀3）：结构透传，由 screen 的 pushToolCall/resolveTool 落行并配对状态
         onToolCall,
         onToolResult,
@@ -188,6 +197,41 @@ export async function tuiChat(argv: string[]): Promise<void> {
       return { reply: r.reply, usage: r.usage, ...(r.cost !== undefined ? { cost: r.cost } : {}) }
     } finally {
       interrupt.endTurn()
+    }
+  }
+  /**
+   * 列可选模型（刀16 `/model` 的候选）：候选来源装配方给，**合并规则在 `tui/models.ts`**
+   * （当前恒在 / 次序 / 探不到不是错误——三条各有判据）。这里只把两份来源接上：
+   * 用户配置里声明的清单（顺序即用户在界面上排的顺序）+ endpoint 现探一次（不缓存：目录是快照）。
+   */
+  const loadModels = (): Promise<ModelChoices> => modelChoices({
+    current: 会话模型,
+    declared: async () =>
+      (activeProvider(await loadUserConfig(configFilePath(userConfigDir())))?.models ?? [])
+        .filter((m) => m.enabled !== false).map((m) => m.name),
+    probe: () => s.llm.listModels(),
+  })
+  /**
+   * 切本会话的模型（刀16）：写一条 `session/model-changed`（core 的 `setSessionModel`——与 HTTP 端点
+   * 写的是**同一个事件、同一份语义**），此后每轮请求都用 `withModel` 派生的客户端（决策 4：下一个请求生效）。
+   *
+   * **为什么必须空闲时写**：TUI 单线程 + 面板挡着提交 ⇒ `/model` 只可能在没跑回合时开；而 runner 每轮
+   * 自己 `EventLog.restore`（拿到最新 seq），两边不抢号。空日志（还没说过话就想换模型，很常见的开局）
+   * 先由 `ensureSession` 补 `session/created`——否则会写出「切不了模型」这种查不出原因的假故障。
+   *
+   * **与 HTTP 端点的一处有意差异**：这里**不动**用户配置里的默认模型（HTTP 那份会顺带
+   * `models.default`，见决策 5）。TUI 的切换是**会话属性**；悄悄改全局默认等于让一次会话内选择
+   * 影响别的项目/别的会话——那是设置页该做的事，不是这里的副作用。
+   */
+  const switchModel = async (model: string): Promise<{ ok: true } | { ok: false; error: string }> => {
+    try {
+      const log = await EventLog.restore(s.logFile, { onTruncated: () => undefined })
+      await ensureSession(log, s.sessionId)
+      await setSessionModel(log, model)
+      会话模型 = model
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) }
     }
   }
   // 真·全屏（spec/tui.md 刀7）：ink 的 alternate screen——与 vim/htop 同机制，
@@ -212,6 +256,8 @@ export async function tuiChat(argv: string[]): Promise<void> {
       // git 事实（刀14 状态栏的分支段）：**复用 core 那一份**（`git/facts.ts` 是唯一的 git 事实来源，
       // 页面与提示词都用它）——壳不另起一条 `git rev-parse`。不是仓库 ⇒ `isRepo:false`，面板那段不出现。
       git: () => readGitFacts(cwd),
+      loadModels,
+      switchModel,
       run,
     }),
     { alternateScreen: true, exitOnCtrlC: false },

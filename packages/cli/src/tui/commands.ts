@@ -7,8 +7,8 @@
  * 这样「有哪些命令」「输入 `/co` 命中什么」都能单测，不必起一整个 TUI。
  *
  * **只在真的能执行时才登记**（`kimi-code` 的 availability 门控精神）：命令表里没有僵尸条目——
- * 列出来却回一句「未实现」比不列更糟（用户会以为坏了）。会话类命令（`/new` `/compact`
- * `/model` …）在刀17 接会话时再登记。
+ * 列出来却回一句「未实现」比不列更糟（用户会以为坏了）。`/model` 在刀16（模型选择器，真闭环）
+ * 就登记；其余会话类命令（`/new` `/compact` …）等刀17 接会话时再登记。
  */
 
 /** 一条命令的声明面。 */
@@ -26,16 +26,17 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { name: 'clear', describe: '清空消息区（会话日志不受影响）' },
   { name: 'exit', describe: '收尾退出（与空闲时按 Ctrl+C 同路）' },
   { name: 'help', describe: '键位与命令一览' },
-  { name: 'status', describe: '当前模型 / 计划档 / token / 会话与日志位置' },
+  { name: 'model', describe: '切换本会话的模型（落进会话日志，下一轮起生效）' },
+  { name: 'status', describe: '当前模型 / 计划档 / token / 会话与日志位置（只读面板）' },
 ]
 
 /** 键位表（刀11 的帮助面板与 `/help` **共用这一份**，不抄两处）。 */
 export const KEY_BINDINGS: readonly { keys: string; action: string }[] = [
   { keys: 'Enter', action: '提交（折叠的粘贴块在此展开后发出）' },
   { keys: 'Alt+Enter / Ctrl+J', action: '输入区换行' },
-  { keys: '↑ / ↓', action: '编辑区内走光标；到头则翻输入历史' },
+  { keys: '↑ / ↓', action: '编辑区内走光标；到头则翻输入历史；模态面板（/model、/status）里移动候选' },
   { keys: '← / →', action: '光标移动（可跨行）' },
-  { keys: 'PgUp / PgDn', action: '消息区整页上下' },
+  { keys: 'PgUp / PgDn', action: '消息区整页上下；模态面板里翻一屏候选' },
   { keys: 'Ctrl+U / Ctrl+D', action: '输入非空：删到行首 / 前向删除；为空：消息区半页' },
   { keys: 'Ctrl+A / Ctrl+E', action: '行首 / 行尾' },
   { keys: 'Ctrl+K / Ctrl+W', action: '删到行尾 / 删前一个词' },
@@ -43,9 +44,9 @@ export const KEY_BINDINGS: readonly { keys: string; action: string }[] = [
   { keys: 'Tab', action: '补全当前高亮的命令或文件' },
   { keys: 'Ctrl+R', action: '反向搜索输入历史（Enter 采纳、Esc 取消、↑↓ 更早/更近）' },
   { keys: 'Ctrl+O', action: '折叠的正文 / 思维链：全展开 → 全折叠，否则全展开（工具卡按 5 行折、思维链按 3 行，折起时写明还剩几行）' },
-  { keys: 'Esc', action: '关补全列表 / 关帮助面板 / 退出搜索；都没有时清空输入' },
+  { keys: 'Esc', action: '关补全列表 / 关模态面板（不落任何事件）/ 关帮助面板 / 退出搜索；都没有时清空输入' },
   { keys: '?', action: '开/关帮助面板（只认空输入；有草稿时照常打出一个 ?）' },
-  { keys: 'Ctrl+C', action: '回合中中断；空闲（或连按两次）收尾退出' },
+  { keys: 'Ctrl+C', action: '回合中中断；空闲（或连按两次）收尾退出；模态面板里先只关面板' },
 ]
 
 /**

@@ -6,6 +6,7 @@ import { Scheduler, type StepContext } from '../session/scheduler/scheduler.ts'
 import { EventLog } from '../session/event-log.ts'
 import { claimWriterLock } from '../session/writer-lock.ts'
 import { closeInterruptedTurn, type CloseInterruptedTurnResult } from '../session/recovery.ts'
+import { ensureSession } from '../session/lifecycle.ts'
 import type { IgnoredEventInfo, TornTailInfo } from '../session/storage/jsonl.ts'
 import { TokenEstimator } from '../session/token-estimator.ts'
 import { 当前工作目录 } from '../session/working-directory.ts'
@@ -529,18 +530,10 @@ export class AgentRunner {
         ...(input.onEvent ? { onAppend: input.onEvent } : {}),
       },
     ) // 新文件 → 空会话；已存在 → 全量重放续跑
-    // sessionId：续跑用历史 sessionId（防串 session 校验），新会话用 input.sessionId
-    const sessionId = log.state.sessionId ?? input.sessionId
+    // sessionId + 空会话的 created：续跑用历史 sessionId（防串 session 校验），新会话用 input.sessionId。
+    // 这两件与「TUI 在没说过话时切模型」是**同一条规矩**，故共用 core 的 `ensureSession`（不再各写一份）。
+    const sessionId = await ensureSession(log, input.sessionId)
 
-    if (log.snapshot().length === 0) {
-      // 仅新会话 append created
-      await log.append({
-        sessionId,
-        seq: 1,
-        ts: new Date().toISOString(),
-        type: 'session/created',
-      })
-    }
     // 撕裂 turn 的**语义级闭合**（spec/session-lifecycle.md 演进：P0-5）：续跑/新回合开始前，把上一回合
     // 遗下的悬空 tool-call 补成「结果未知」并注入中断提示。**幂等**（已平衡 ⇒ 一个事件都不 append），
     // 故放在这里一次覆盖所有入口（CLI run/chat/tui + server）——同一个 run 内 request 与 tool-dispatch

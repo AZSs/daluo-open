@@ -1,7 +1,7 @@
 # TUI（终端面板）
 
 > 状态：**accepted**（2026-10-15 起，随 TUI 增强分批落地）。B2 交付的 TUI 从「最小维持」长成「能用」。
-> 进度：刀1–刀15 已落地（刀1 滚动/吸底、刀2 markdown、刀3 工具行、刀4 状态栏、刀5 输入历史、刀6 渲染调度、刀7 真·全屏、刀8 多行输入区、刀9 `/` 命令与补全、刀10 `@` 文件提及、刀11 帮助面板、刀12 `Ctrl+R` 历史搜索、刀13 工具卡正文/折叠/`Ctrl+O`、刀14 状态栏增强、刀15 思维链块）；刀16–刀22 见下节（续·对齐同类批次）。
+> 进度：刀1–刀16 已落地（刀1 滚动/吸底、刀2 markdown、刀3 工具行、刀4 状态栏、刀5 输入历史、刀6 渲染调度、刀7 真·全屏、刀8 多行输入区、刀9 `/` 命令与补全、刀10 `@` 文件提及、刀11 帮助面板、刀12 `Ctrl+R` 历史搜索、刀13 工具卡正文/折叠/`Ctrl+O`、刀14 状态栏增强、刀15 思维链块、刀16 模态层/`/model`/`/status`）；刀17–刀22 见下节（续·对齐同类批次）。
 
 ## 背景与判据
 
@@ -89,7 +89,14 @@ B2 的 TUI 只有 `packages/cli/src/tui/app.ts` 72 行：固定 header + 单列�
     **`Ctrl+O` 一并接管思维链**（不发明第二个键）：它是「折叠的东西展开」这把尺子的又一处用例，语义与 `?` 同一条不变量（改消息区、不产生输入 ⇒ 不看输入是否为空）；`toggleToolExpand` 因此更名 `toggleFolds`，`FOLD_MORE_PREFIX` / `foldRows` / `contentLines` 从工具卡模块出口共用。
     **顺手修掉两处过期注释（本轮实测踩到）**：`runner.ts` 的 `stream` 注释与 `request-step.ts` 的文件头都还写着「思维链不进事件日志」——**2026-09-16 已改判**（provider 在思考模式要求回传 `reasoning_content`，续跑时只有日志能带回来，`spec/llm-transport.md` 演进3 / `ReasoningPartSchema`）。我第一版 e2e 判据照着旧注释写「日志里不该有 THINK-」，**当场红了** —— 真相是「上得了屏、也进得了日志，但不混进正文分片」。旧注释留着比没有更糟（它会让下一个人写出反向判据）。
     **判据**：`tui.test.ts`（6 例：折叠/展开三态、收尾摘头、多片归一块、空增量原样、没有 reasoning 就没有 `✻`、次序）+ `tui-tool-card.test.ts`（`foldRows` 阈值是参数 / 不超阈值不折）+ 真 pty e2e（`reasoning` 模式真 SSE：折着看不见 `THINK-4` 且写着「还有 3 行」→ `Ctrl+O` 看见 `THINK-6` → 折回 → 收尾后「思考中」消失、日志里有 `reasoning` 分片而正文分片只有答案）。
-16. ⬜ **面板框架 + 选择器**（模型 / 会话 / 主题 / 状态） —— `wave-agent` `ModelSelector.tsx` / `SessionSelector.tsx`、`dsh-TUI` 15+ `*Picker.tsx`、`opencode` `component/dialog-*`、`codex` `bottom_pane/list_selection_view.rs`、`kimi-code` `dialogs/`。本仓现状：**零模态层**。
+16. ✅ **面板框架 + 模型选择器 + 状态面板**（会话选择器延刀17、主题选择器延刀18） —— `wave-agent` `ModelSelector.tsx` / `SessionSelector.tsx`、`dsh-TUI` 15+ `*Picker.tsx`、`opencode` `component/dialog-*`、`codex` `bottom_pane/list_selection_view.rs`、`kimi-code` `dialogs/`。刀15 前现状：**零模态层**。
+    **落地**：`tui/dialog.ts` 纯模态状态机（`openDialog` / `matchItems` / `dialogType` / `dialogBackspace` / `dialogMove` / `dialogTop` / `dialogRows` / `dialogHint`）+ `tui/models.ts` 纯候选合并（`modelChoices`）+ `app.ts` 接入（`dialog: DialogState | null` 一个可空值，同刀11 的理由：两份状态一定有「开着但内容是上一轮残留」的中间态）+ `tui.ts` 装配（`loadModels` / `switchModel`）。`/model` = 选择器，`/status` 从**打印**改成**只读面板**（临时读数，关掉不留痕；`/help` 仍是打印，两者分工同刀11）。
+    **一套状态机两种形态**（`select` / `info`）：移动、开窗、过滤、关闭全共用；差别只有三处——`info` 没有过滤行（那一行改写成「（只读面板）」）、没有光标标记、Enter 是关闭。**不可采纳的东西不摆入口**（给只读面板画 `❯` 会让人以为按 Enter 会发生什么）。
+    **四条判据**：① **面板开着时吞掉所有键**，只有不认识的键**先关面板再照常处理**（同刀11/刀12 的不变量）——面板压着输入区，让键漏下去就是「在看不见的地方改文本」；`Ctrl+C` 也被这条覆盖（先关面板 → 落回 ④ 的中断/退出）。② **模态层压在帮助面板之前**，且**连消息区与输入区一起顶掉**（只顶消息区会留下一块「看不见草稿的输入区」）；状态栏这一行让给 `dialogHint`（继续显示「空闲」是误导）。③ **Esc 取消不落事件，采纳才落**：切换是**会话事实**，写一条 `session/model-changed`（core 的 `setSessionModel`，与 HTTP 端点同一事件、同一语义），Esc 那次一个事件都不写。④ **生效于下一个请求**（`spec/session-model.md` 决策 4）：机制是 `LlmClient.withModel(model)` 派生客户端（同团队议事会席位那条同源先例），e2e 的判据落到「mock 记下的**真发出去的 body**」上，不看返回值也不看屏。
+    **两种形态的排版规矩不同，这是有意的**：`select` 是一张**表**（标记 + 名字 + 说明三列），超宽就按显示列裁——让它折行会把三列对齐与「一行一项」的窗口一起毁掉；`info` 是一份**读数**，**不裁**，交给 ink 折行。**实帧踩到**：第一版对 `info` 也裁，`/status` 的日志路径被裁成 `…/.daluo/sessions/…` —— 把「这次会话存在哪」答成半句话，而那正是看这个面板的原因。
+    **`/model` 在没有会话日志时也得能用**：空目录 + `/model` 会落一条 `session/model-changed`，若日志里还没有 `session/created`，后续 `requireSessionId` 会 fail loud ⇒ 用户看到的是「切不了模型」这种查不出原因的假故障。修法是 core 新增 `ensureSession`（空日志补 `session/created`，幂等），**runner 与 TUI 共用同一份**（原来 runner 里那段内联的「新会话补 created」随之收敛，`runner.ts` 净减 8 行）。
+    **与 HTTP 端点的两处有意差异**：① TUI 的切换**不动**用户配置里的默认模型（HTTP 那份顺带存 `models.default`，决策 5）——会话内选择不该影响别的项目/别的会话；② 写入收在 core 的 `setSessionModel` 里，而 **HTTP 端点那份仍是内联实现**（本次未合并，如实记在 `spec/session-model.md` 的演进节）。
+    **判据**：`tui-dialog.test.ts`（21 例：过滤不猜、打字/退格/移光标都夹得住、开窗含光标、`info` 无标记无计数、说明列按**显示列**对齐、`select` 不许超宽而 `info` 不裁、两形态提示各说自己的键）+ `tui-models.test.ts`（7 例：当前恒在 / 次序 / 去重 / 探测失败带「不是完整清单」/ 读设置失败不废探测）+ `packages/core/test/session/lifecycle.test.ts`（`ensureSession` 三例）+ 真 pty e2e（`MOCK_LLM_MODELS=m,strong-9`：Esc 不落事件 → 打字过滤 → Enter 采纳 → 状态栏换模型 → 下一轮请求 body 的 `model` 真变 `strong-9` → 日志里有且只有一条 `model-changed`）。
 17. ⬜ **会话管理命令落地**（`/new` `/resume` `/rename` `/export` `/rewind` `/fork` `/compact`） —— `claudecode`、`dsh-TUI`（`/tree` `/fork` `/rewind`）、`opencode`（`/undo` `/redo` `/fork` `/share`）、`pi`（`/tree` `/fork` `/clone` `/import` `/share`）、`codex`（`/fork` `/archive` `/recap`）。本仓现状：只有启动参数 `--resume`。
 18. ⬜ **主题（dark / light / auto，跟随终端）** —— `claudecode` `theme.ts:92-103`、`opencode` 33 套、`pi` `system-theme.ts:465`（WCAG 对比度自动生成）、`kimi-code` `theme/detect.ts`、`codex` `theme_picker.rs`、`dsh-TUI` `themeCatalog.ts`。本仓现状：颜色硬编码。
 19. ⬜ **完成通知 + 终端标题 + OSC 9;4 进度** —— `claudecode` `services/notifier.ts:24-93`、`dsh-TUI` `terminal-notification.ts`、`kimi-code` `notifyTerminalOnce`、`codex` `notifications/mod.rs:14-53`、`pi` `terminal.ts:573`、`opencode` `attention.ts`。本仓现状：**零**（长任务跑完没有任何外提示）。
@@ -97,27 +104,28 @@ B2 的 TUI 只有 `packages/cli/src/tui/app.ts` 72 行：固定 header + 单列�
 21. ⬜ **草稿能力：外部编辑器（Ctrl+G）+ stash + undo** —— `claudecode`（`/vim` + stash + 50 步撤销）、`dsh-TUI` `PromptEditor.tsx` + `externalEditor.ts:4-63`、`opencode` `stash.tsx`、`pi` `undo-stack.ts` / `kill-ring.ts`、`kimi-code` `Ctrl-G`/`Ctrl--`、`codex` `external_editor.rs`。本仓现状：**零**。
 22. ⬜ **vim 模式** —— `claudecode` `vim/types.ts:1-60`（完整状态机）、`codex` `keymap.rs:186-262`（normal/operator/text-object 三态）、`dsh-TUI` `/vim`、`pi`/`kimi-code`。本仓现状：**零**。**放在最后**：依赖刀8 的编辑器状态机，且不是「人人都有」（`wave-agent` / `opencode` 都没有）。
 
-## 键位（刀1 + 刀8 + 刀9 + 刀11 + 刀12 + 刀13 + 刀15）
+## 键位（刀1 + 刀8 + 刀9 + 刀11 + 刀12 + 刀13 + 刀15 + 刀16）
 
-> **归属原则**（刀8/刀9/刀11/刀12 的取舍）：`Ctrl+A/E/U/K/W`、`←→`、`Backspace/Delete`、`Ctrl+Z/Y` 归**输入区**（同类一致的语义）；消息区滚动只留 `PgUp/PgDn`。`Ctrl+U/Ctrl+D` 是唯一的**双义键**：输入非空 → 编辑（删到行首 / 前向删除），输入为空 → 回落到半页滚动。补全列表打开时 `↑↓`/`Tab`/`Esc` 先归列表；帮助面板打开时 `↑↓`/`PgUp/PgDn` 先归面板；历史搜索打开时 `↑↓`/`Ctrl+R`/`Esc`/`Ctrl+C` 先归搜索。五处都出于同一条不变量——借 `kimi-code` `custom-editor.ts:477-494` 的「**只在真有可操作对象时才吞键**」（搜索态下输入区躺的是**预览**，所以那时几乎吞掉所有键：其余键先退出搜索、再照常处理）。`Ctrl+O` 是这条不变量的**反例侧**：它改的是消息区、不动输入区，故不看输入是否为空；没有可展开的块时它也只是空操作（刀15 起它一并管思维链——同一把尺子的又一处用例，不发明第二个键）。
+> **归属原则**（刀8/刀9/刀11/刀12/刀16 的取舍）：`Ctrl+A/E/U/K/W`、`←→`、`Backspace/Delete`、`Ctrl+Z/Y` 归**输入区**（同类一致的语义）；消息区滚动只留 `PgUp/PgDn`。`Ctrl+U/Ctrl+D` 是唯一的**双义键**：输入非空 → 编辑（删到行首 / 前向删除），输入为空 → 回落到半页滚动。补全列表打开时 `↑↓`/`Tab`/`Esc` 先归列表；帮助面板打开时 `↑↓`/`PgUp/PgDn` 先归面板；历史搜索打开时 `↑↓`/`Ctrl+R`/`Esc`/`Ctrl+C` 先归搜索；**模态面板（刀16）在帮助面板之前**——它压着消息区与输入区，故连输入键一并吞掉。六处都出于同一条不变量——借 `kimi-code` `custom-editor.ts:477-494` 的「**只在真有可操作对象时才吞键**」（搜索态下输入区躺的是**预览**，模态层下输入区压根不在屏上，所以那两处都几乎吞掉所有键：其余键先退出、再照常处理）。`Ctrl+O` 是这条不变量的**反例侧**：它改的是消息区、不动输入区，故不看输入是否为空；没有可展开的块时它也只是空操作（刀15 起它一并管思维链——同一把尺子的又一处用例，不发明第二个键）。
 
 | 键 | 动作 |
 |---|---|
-| Enter | 提交（`expandPastes` 展开折叠的粘贴块后发出）；以 `/` 开头则走命令分派，**不进模型**；搜索中则是**采纳**（只填进输入区，刀12） |
+| Enter | 提交（`expandPastes` 展开折叠的粘贴块后发出）；以 `/` 开头则走命令分派，**不进模型**；搜索中则是**采纳**（只填进输入区，刀12）；模态面板打开时：`select` 采纳当前项、`info` 关闭（刀16） |
 | Alt+Enter / Ctrl+J | 输入区换行（多行草稿） |
 | `?` | 帮助面板开/关（刀11）。**只认空输入**：有草稿时它就是问号本体 |
 | Tab | 补全列表打开时采纳当前高亮项（刀9） |
 | Ctrl+R | 反向搜索输入历史（刀12） |
 | Ctrl+O | 折叠的正文/思维链（刀13 + 刀15）：全展开→全折叠，否则全展开；没有可展开的块时是空操作 |
-| Esc | 补全列表打开时关列表（**不清输入**）；帮助面板打开时关面板；搜索中退出搜索并**还原草稿**；否则清空当前输入（刀5） |
-| ↑ / ↓ | 补全列表打开时选择候选项（刀9）；帮助面板打开时逐行滚动；搜索中翻更早/更近一条（刀12）；否则编辑区内走光标，已在首/末行 ⇒ 翻输入历史（刀5） |
+| Esc | 补全列表打开时关列表（**不清输入**）；模态面板打开时关面板（**不落任何事件**，刀16）；帮助面板打开时关面板；搜索中退出搜索并**还原草稿**；否则清空当前输入（刀5） |
+| ↑ / ↓ | 补全列表打开时选择候选项（刀9）；模态面板打开时移动光标（刀16）；帮助面板打开时逐行滚动；搜索中翻更早/更近一条（刀12）；否则编辑区内走光标，已在首/末行 ⇒ 翻输入历史（刀5） |
 | ← / → | 光标移动（跨行穿越：行首回上一行尾、行尾去下一行首） |
-| Backspace / Delete | 删字符（行首/行尾则并行；遇到折叠占位符**整块删**）；搜索中删搜索词，**退成空再退一次 = 退出搜索** |
+| Backspace / Delete | 删字符（行首/行尾则并行；遇到折叠占位符**整块删**）；模态面板（`select`）中删过滤词，**退成空再退一次**不关面板；搜索中删搜索词，**退成空再退一次 = 退出搜索** |
 | Ctrl+A / Ctrl+E | 行首 / 行尾 |
 | Ctrl+K / Ctrl+W | 删到行尾 / 删前一个词 |
 | Ctrl+Z / Ctrl+- / Ctrl+Y | 撤销 / 撤销 / 重做 |
 | Ctrl+U / Ctrl+D | 输入非空：删到行首 / 前向删除；输入为空：消息区半页上/下 |
-| PgUp / PgDn | 消息区整页上/下；帮助面板打开时翻页（刀11） |
-| Ctrl+C | 回合中 → 中断当前回合；空闲 / 连按两次 → 收尾退出（刀8 修正，见刀5 备注）；搜索中 → 退出搜索（**不是**退出 TUI，刀12） |
+| PgUp / PgDn | 消息区整页上/下；模态面板打开时翻一屏候选（刀16）；帮助面板打开时翻页（刀11） |
+| Ctrl+C | 回合中 → 中断当前回合；空闲 / 连按两次 → 收尾退出（刀8 修正，见刀5 备注）；搜索中 → 退出搜索（**不是**退出 TUI，刀12）；模态面板打开时 → 关面板（**第一次不退出**，刀16） |
+| 其他键（模态面板打开时） | 先关面板、再照常处理（刀16——面板压着输入区，漏键等于在看不见的地方改文本） |
 
 滚到底（`follow` 恢复 `true`）即恢复吸底。
