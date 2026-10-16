@@ -1,7 +1,7 @@
 # TUI（终端面板）
 
 > 状态：**accepted**（2026-10-15 起，随 TUI 增强分批落地）。B2 交付的 TUI 从「最小维持」长成「能用」。
-> 进度：刀1–刀14 已落地（刀1 滚动/吸底、刀2 markdown、刀3 工具行、刀4 状态栏、刀5 输入历史、刀6 渲染调度、刀7 真·全屏、刀8 多行输入区、刀9 `/` 命令与补全、刀10 `@` 文件提及、刀11 帮助面板、刀12 `Ctrl+R` 历史搜索、刀13 工具卡正文/折叠/`Ctrl+O`、刀14 状态栏增强）；刀15–刀22 见下节（续·对齐同类批次）。
+> 进度：刀1–刀15 已落地（刀1 滚动/吸底、刀2 markdown、刀3 工具行、刀4 状态栏、刀5 输入历史、刀6 渲染调度、刀7 真·全屏、刀8 多行输入区、刀9 `/` 命令与补全、刀10 `@` 文件提及、刀11 帮助面板、刀12 `Ctrl+R` 历史搜索、刀13 工具卡正文/折叠/`Ctrl+O`、刀14 状态栏增强、刀15 思维链块）；刀16–刀22 见下节（续·对齐同类批次）。
 
 ## 背景与判据
 
@@ -75,7 +75,7 @@ B2 的 TUI 只有 `packages/cli/src/tui/app.ts` 72 行：固定 header + 单列�
     **为什么要改 core 的载荷**：`onToolResult` 原本只带 `ok` + `summary`，而 `summary` 是**入参**摘要（`toolCallSummary` 还截到 120 字符）——壳拿它拼「正文」只能拼出一张假卡（写的是「这条调用长什么样」，不是「它跑出了什么」）。故在 core 侧新增 `preview`：**与落盘/送模型的文本同源**（`normalizeToolResultOutput` → `resultPersistText` → `previewOf(…, PREVIEW_CHARS)`），壳不另算一份摘要。放在 `finish()` 一处发射（含 deny/早退各支，call/result 配对不丢）。
     **落地**：`tui/tool-card.ts` 纯函数（`looksLikeDiff` / `diffKindOf` / `toolCardRows`）+ `screen.ts` 的 `TuiEntry.toolPreview` / `toolExpanded` + `resolveTool(model, id, ok, preview)`（第 4 参**可选**，缺省空串 = 只有状态没有正文）+ `bodyLines` 在工具行后追加 `  │ ` 前缀的正文行（chalk 着色）+ `toggleToolExpand`（`Ctrl+O`）。
     **四条判据**：① 折叠阈值 **5 行**（`codex` 同值），且折起时**如实报出还剩几行**（`… 还有 N 行（Ctrl+O 展开）`）——默默截断才是「藏事实」；② **只留头不留尾**：正文本身已是「头 + 省略标记 + 尾」（`previewOf`），卡上再留尾是重复，要尾巴的人按 `Ctrl+O`；③ **diff 只认 `@@` 块头**——先判整段像不像 diff，不像就**一律不上色**；否则 markdown 列表、表格横线 `---`、命令行参数 `--flag`、负数会被染成红绿一片（比不画还糟）；`+++`/`---` 两个文件头即使真在 diff 里也仍然 `plain`（它们不是增删行）；④ **空预览 ⇒ 零行**：`bodyLines` 的行数是布局的输入，多一行空串会把消息区挤歪。
-    **`Ctrl+O` 的语义**（与刀11 的 `?` 同一条不变量）：**全展开 → 全折叠，否则全展开**；逐卡单独记忆要一套「光标在哪张卡」的模型（刀16 的选择器才有），现在不做半套。新结果一律**从折叠起**（展开是人的当下意图，不跨卡复用）；没有可展开的卡时是**空操作**。它改的是消息区、不产生输入，故**不看输入是否为空**——与 `?`（有草稿时必须是问号本体）不同。
+    **`Ctrl+O` 的语义**（与刀11 的 `?` 同一条不变量）：**全展开 → 全折叠，否则全展开**；逐卡单独记忆要一套「光标在哪张卡」的模型（刀16 的选择器才有），现在不做半套（刀15 起它的适用范围从工具卡扩到思维链，函数随之更名为 `toggleFolds`）。新结果一律**从折叠起**（展开是人的当下意图，不跨卡复用）；没有可展开的卡时是**空操作**。它改的是消息区、不产生输入，故**不看输入是否为空**——与 `?`（有草稿时必须是问号本体）不同。
     **判据**：`tui-tool-card.test.ts`（纯函数：折叠/展开/正好 5 行/空预览零行/只裁末尾空行/CRLF/`@@` 才判 diff/非 diff 一律 plain）+ `tui.test.ts`（`bodyLines` 追加正文行、`toggleToolExpand` 的三态规则、新卡从折叠起）+ 真 pty e2e（`tool-big`：折着看不见第 5 行且有「还有 8 行」→ `\x0f` 后看见第 12 行 → 再按折回）。
     **别当成噪声删掉**：`[耗时 X.Xs]` 那行是 `G2-63` 给命令类工具加的**耗时头**（`加耗时头`），就在正文第一行——它是模型看得到的同一份文本的一部分，删了屏上就与日志/模型看到的不是一回事（那正是刀13 要避免的）。
 14. ✅ **状态栏增强：上下文占用 + 耗时 + git 分支 + 成本** —— `dsh-TUI` `screens/StatusLine.tsx`（分段占用条 + TPS sparkline）、`claudecode` `TokenWarning.tsx:166`、`opencode` `prompt/index.tsx:265-278`、`codex` `status_line_setup.rs:56-158`（20+ 可配项）、`pi` `footer.ts:159-212`、`kimi-code` `usage-panel.ts:308`。刀4 后只有 `model · plan · token · 忙闲`。
@@ -83,7 +83,12 @@ B2 的 TUI 只有 `packages/cli/src/tui/app.ts` 72 行：固定 header + 单列�
     **四条判据**：① **水位取「上一轮」的 `promptTokens`，不是累计 token** —— 上下文窗口是**下一次请求**要吃掉的那块；累计值是「这会话一共烧了多少」，两者除以 128k 是两回事（`opencode` 同处口径）；② **按显示列裁剪**：用 `stringWidth`（CJK 算两列）而不是 `String.length`，装不下就按**显式优先级**从**尾**丢段（`ctx … %` > `plan <档>` > `↑↓ tok` > `⎇ 分支` > `上轮` > `$成本`），**必留**（`model`、忙闲）也装不下才 `clip` 加 `…`——硬折行会把输入区挤下去；③ **「没量到就不出现」**：新增三段全是**可选**（水位要有过一轮、耗时要有过一轮、分支要是 git 仓且非 unborn）——没有就是没有，不显示 `0` / `未知`；成本只在**配了定价且该模型有价**时才有（`spec/pricing.md` 决策 2 口径③：core 只在这一情形设 `budgetState.cost`）；④ `Ctrl+O` 与本刀**无关**（它动的是消息区，刀13）。
     **为什么 `cost` 要加在 core 的返回值上**：成本已在 core 单点累计（`request-step.ts:488` 用真 `usage` × 定价表累进 `budgetState.cost`，并记 `costCurrency`）；壳再乘一遍就是**第二份计价实现**（口径必然漂）。壳只读现成的。
     **判据**：`tui-status-bar.test.ts`（纯函数：三个格式化器的边界 + 段序 + 超宽丢尾 + 必留也装不下时 `clip` + 宽度缺省不裁）+ 真 pty e2e（临时 git 仓 + 定价配置：**挂载即有** `⎇ <分支>`；跑回合前**没有** `ctx ` / `上轮` / `$`；跑完四段全到）。
-15. ⬜ **thinking / reasoning 块** —— `wave-agent` `ReasoningDisplay.tsx:22-42`、`opencode` `ReasoningPart` `:1572`、`codex` `keymap.rs:151`、`kimi-code` `messages/thinking.ts`、`pi` `ctrl+t`。本仓现状：**core 已经在流式载荷里给了 `kind:'reasoning'`**（`runner.ts:89`），但 `tui.ts` 只放行 `text` ⇒ 白丢。这是「能力在、壳没接」。
+15. ✅ **thinking / reasoning 块** —— `wave-agent` `ReasoningDisplay.tsx:22-42`、`opencode` `ReasoningPart` `:1572`、`codex` `keymap.rs:151`、`kimi-code` `messages/thinking.ts`、`pi` `ctrl+t`。刀14 前现状：**core 已经在流式载荷里给了 `kind:'reasoning'`**，但 `tui.ts` 只放行 `text` ⇒ 白丢（「能力在、壳没接」）。
+    **落地**：`tui.ts` 的 `onModelDelta` **原样透传**（不再按 kind 过滤）+ `screen.ts` 的 `applyReasoningDelta` / `role:'reasoning'` 条目 + `bodyLines` 的 `pushReasoning`（`✻ 思考中…` / `✻ 思考` 头 + 灰体正文）+ 复用 `tool-card.ts` 的折叠尺子（`contentLines` / `foldRows`，阈值 3 行）。
+    **四条判据**：① **自成一类条目，不并进正文**：思维链是「看着它在想」，答案里混进去就成了假正文；空增量不凭空开块，模型不吐思维链时屏上**一个 `✻` 都没有**（不表态就不画）；② **折叠 3 行 + 如实报出还剩几行**（工具卡的规矩照搬，只是阈值更小——它是过程，默认少占屏）；③ **收尾必须把「思考中…」摘掉**：增量只走流式通道，回合结束不会再来——不收就是一句永远停着的假话；④ **次序「先想后答」**：真流式天然如此，而**一次性响应**（非 SSE 的 JSON）是「正文先、reasoning 后」一次到齐 ⇒ `applyReasoningDelta` 在「尾部正好是 running 的正文草稿」时把新块**插在它前面**（core 侧 2026-09-20 也是这么翻的面，见 `request-step.ts` 那条注释）。
+    **`Ctrl+O` 一并接管思维链**（不发明第二个键）：它是「折叠的东西展开」这把尺子的又一处用例，语义与 `?` 同一条不变量（改消息区、不产生输入 ⇒ 不看输入是否为空）；`toggleToolExpand` 因此更名 `toggleFolds`，`FOLD_MORE_PREFIX` / `foldRows` / `contentLines` 从工具卡模块出口共用。
+    **顺手修掉两处过期注释（本轮实测踩到）**：`runner.ts` 的 `stream` 注释与 `request-step.ts` 的文件头都还写着「思维链不进事件日志」——**2026-09-16 已改判**（provider 在思考模式要求回传 `reasoning_content`，续跑时只有日志能带回来，`spec/llm-transport.md` 演进3 / `ReasoningPartSchema`）。我第一版 e2e 判据照着旧注释写「日志里不该有 THINK-」，**当场红了** —— 真相是「上得了屏、也进得了日志，但不混进正文分片」。旧注释留着比没有更糟（它会让下一个人写出反向判据）。
+    **判据**：`tui.test.ts`（6 例：折叠/展开三态、收尾摘头、多片归一块、空增量原样、没有 reasoning 就没有 `✻`、次序）+ `tui-tool-card.test.ts`（`foldRows` 阈值是参数 / 不超阈值不折）+ 真 pty e2e（`reasoning` 模式真 SSE：折着看不见 `THINK-4` 且写着「还有 3 行」→ `Ctrl+O` 看见 `THINK-6` → 折回 → 收尾后「思考中」消失、日志里有 `reasoning` 分片而正文分片只有答案）。
 16. ⬜ **面板框架 + 选择器**（模型 / 会话 / 主题 / 状态） —— `wave-agent` `ModelSelector.tsx` / `SessionSelector.tsx`、`dsh-TUI` 15+ `*Picker.tsx`、`opencode` `component/dialog-*`、`codex` `bottom_pane/list_selection_view.rs`、`kimi-code` `dialogs/`。本仓现状：**零模态层**。
 17. ⬜ **会话管理命令落地**（`/new` `/resume` `/rename` `/export` `/rewind` `/fork` `/compact`） —— `claudecode`、`dsh-TUI`（`/tree` `/fork` `/rewind`）、`opencode`（`/undo` `/redo` `/fork` `/share`）、`pi`（`/tree` `/fork` `/clone` `/import` `/share`）、`codex`（`/fork` `/archive` `/recap`）。本仓现状：只有启动参数 `--resume`。
 18. ⬜ **主题（dark / light / auto，跟随终端）** —— `claudecode` `theme.ts:92-103`、`opencode` 33 套、`pi` `system-theme.ts:465`（WCAG 对比度自动生成）、`kimi-code` `theme/detect.ts`、`codex` `theme_picker.rs`、`dsh-TUI` `themeCatalog.ts`。本仓现状：颜色硬编码。
@@ -92,9 +97,9 @@ B2 的 TUI 只有 `packages/cli/src/tui/app.ts` 72 行：固定 header + 单列�
 21. ⬜ **草稿能力：外部编辑器（Ctrl+G）+ stash + undo** —— `claudecode`（`/vim` + stash + 50 步撤销）、`dsh-TUI` `PromptEditor.tsx` + `externalEditor.ts:4-63`、`opencode` `stash.tsx`、`pi` `undo-stack.ts` / `kill-ring.ts`、`kimi-code` `Ctrl-G`/`Ctrl--`、`codex` `external_editor.rs`。本仓现状：**零**。
 22. ⬜ **vim 模式** —— `claudecode` `vim/types.ts:1-60`（完整状态机）、`codex` `keymap.rs:186-262`（normal/operator/text-object 三态）、`dsh-TUI` `/vim`、`pi`/`kimi-code`。本仓现状：**零**。**放在最后**：依赖刀8 的编辑器状态机，且不是「人人都有」（`wave-agent` / `opencode` 都没有）。
 
-## 键位（刀1 + 刀8 + 刀9 + 刀11 + 刀12 + 刀13）
+## 键位（刀1 + 刀8 + 刀9 + 刀11 + 刀12 + 刀13 + 刀15）
 
-> **归属原则**（刀8/刀9/刀11/刀12 的取舍）：`Ctrl+A/E/U/K/W`、`←→`、`Backspace/Delete`、`Ctrl+Z/Y` 归**输入区**（同类一致的语义）；消息区滚动只留 `PgUp/PgDn`。`Ctrl+U/Ctrl+D` 是唯一的**双义键**：输入非空 → 编辑（删到行首 / 前向删除），输入为空 → 回落到半页滚动。补全列表打开时 `↑↓`/`Tab`/`Esc` 先归列表；帮助面板打开时 `↑↓`/`PgUp/PgDn` 先归面板；历史搜索打开时 `↑↓`/`Ctrl+R`/`Esc`/`Ctrl+C` 先归搜索。五处都出于同一条不变量——借 `kimi-code` `custom-editor.ts:477-494` 的「**只在真有可操作对象时才吞键**」（搜索态下输入区躺的是**预览**，所以那时几乎吞掉所有键：其余键先退出搜索、再照常处理）。`Ctrl+O` 是这条不变量的**反例侧**：它改的是消息区、不动输入区，故不看输入是否为空；没有可展开的卡时它也只是空操作。
+> **归属原则**（刀8/刀9/刀11/刀12 的取舍）：`Ctrl+A/E/U/K/W`、`←→`、`Backspace/Delete`、`Ctrl+Z/Y` 归**输入区**（同类一致的语义）；消息区滚动只留 `PgUp/PgDn`。`Ctrl+U/Ctrl+D` 是唯一的**双义键**：输入非空 → 编辑（删到行首 / 前向删除），输入为空 → 回落到半页滚动。补全列表打开时 `↑↓`/`Tab`/`Esc` 先归列表；帮助面板打开时 `↑↓`/`PgUp/PgDn` 先归面板；历史搜索打开时 `↑↓`/`Ctrl+R`/`Esc`/`Ctrl+C` 先归搜索。五处都出于同一条不变量——借 `kimi-code` `custom-editor.ts:477-494` 的「**只在真有可操作对象时才吞键**」（搜索态下输入区躺的是**预览**，所以那时几乎吞掉所有键：其余键先退出搜索、再照常处理）。`Ctrl+O` 是这条不变量的**反例侧**：它改的是消息区、不动输入区，故不看输入是否为空；没有可展开的块时它也只是空操作（刀15 起它一并管思维链——同一把尺子的又一处用例，不发明第二个键）。
 
 | 键 | 动作 |
 |---|---|
@@ -103,7 +108,7 @@ B2 的 TUI 只有 `packages/cli/src/tui/app.ts` 72 行：固定 header + 单列�
 | `?` | 帮助面板开/关（刀11）。**只认空输入**：有草稿时它就是问号本体 |
 | Tab | 补全列表打开时采纳当前高亮项（刀9） |
 | Ctrl+R | 反向搜索输入历史（刀12） |
-| Ctrl+O | 工具卡正文折叠/展开（刀13）：全展开→全折叠，否则全展开；没有可展开的卡时是空操作 |
+| Ctrl+O | 折叠的正文/思维链（刀13 + 刀15）：全展开→全折叠，否则全展开；没有可展开的块时是空操作 |
 | Esc | 补全列表打开时关列表（**不清输入**）；帮助面板打开时关面板；搜索中退出搜索并**还原草稿**；否则清空当前输入（刀5） |
 | ↑ / ↓ | 补全列表打开时选择候选项（刀9）；帮助面板打开时逐行滚动；搜索中翻更早/更近一条（刀12）；否则编辑区内走光标，已在首/末行 ⇒ 翻输入历史（刀5） |
 | ← / → | 光标移动（跨行穿越：行首回上一行尾、行尾去下一行首） |

@@ -10,6 +10,10 @@
  *   命令流端到端判据要的是「命令真跑过**且**这一轮正常收尾」）
  * - `tool-big` —— **第一次**要一条打 12 行 `LINE-<n>` 的 bash，之后回正常文本（刀13 工具卡正文的
  *   折叠/展开判据：12 行 > 折叠阈值 5，且末行只在展开后可见——正负两句断言都落在同一屏上）
+ * - `reasoning` —— **真 SSE**：先吐 6 片 `reasoning_content`（`THINK-1\n` … `THINK-6\n`），再吐正文，
+ *   最后一帧带 `finish_reason` 与 usage（刀15 思维链判据：6 行 > 折叠阈值 3，末行只在 `Ctrl+O` 后可见）。
+ *   **为什么这条必须真 SSE**：思维链增量只存在于流式通道（`client.ts` 的 `reasoning_content` 分片），
+ *   一次性 JSON 响应也会发一次 reasoning 增量，但那样「先想后答」的次序就测不出来了
  * - `hang`    —— 接了连接但**永不应答**（确定性触发首字节超时）
  *
  * 记录（`MOCK_LLM_RECORD=<文件>`）：把这些请求的 body 逐行追加进去（JSONL）。
@@ -41,6 +45,18 @@ const server = createServer((req, res) => {
     if (body.includes('outcome') && body.includes('approve|deny|review')) {
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: '{"outcome":"approve","reason":"只读打印"}' }, finish_reason: 'stop' }], usage: { prompt_tokens: 5, completion_tokens: 5 } }))
+      return
+    }
+    // 刀15：思维链 + 正文的**真 SSE**（帧格式同 `packages/core/test/llm/streaming.test.ts` 的桩）。
+    // 思维链在先、正文在后——与 provider 的真实次序一致，「先想后答」才测得出来。
+    if (mode === 'reasoning') {
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      const 帧 = (delta, extra = {}) => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: null }], ...extra })}\n\n`
+      for (let i = 1; i <= 6; i++) res.write(帧({ reasoning_content: `THINK-${i}\n` }))
+      res.write(帧({ content: '想完了，答案是 42。' }))
+      res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 5, completion_tokens: 5 } })}\n\n`)
+      res.write('data: [DONE]\n\n')
+      res.end()
       return
     }
     if (mode === 'tool') {

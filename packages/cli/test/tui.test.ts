@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  applyStreamDelta, bodyLines, emptyTui, finishAssistant, historyNext, historyPrev, pushToolCall,
-  renderLines, resolveTool, scrollByLines, scrollToBottom, submitUser, toggleToolExpand,
+  applyReasoningDelta, applyStreamDelta, bodyLines, emptyTui, finishAssistant, historyNext, historyPrev, pushToolCall,
+  renderLines, resolveTool, scrollByLines, scrollToBottom, submitUser, toggleFolds,
   visibleBodyLines, type TuiModel,
 } from '../src/tui/screen.ts'
 import { KeyParser } from '../src/tui/keys.ts'
@@ -230,11 +230,11 @@ describe('TUI 工具卡正文（spec/tui.md 刀13）', () => {
     expect(折).not.toContain('  │ LINE-6')
     expect(折.join('\n')).toContain('… 还有 7 行（Ctrl+O 展开）')
 
-    m = toggleToolExpand(m)
+    m = toggleFolds(m)
     expect(bodyLines(m), '展开：12 行全在').toContain('  │ LINE-12')
     expect(bodyLines(m).join('\n'), '展开后不再有折叠提示').not.toContain('还有 7 行')
 
-    m = toggleToolExpand(m)
+    m = toggleFolds(m)
     expect(bodyLines(m), '再按一次折回').not.toContain('  │ LINE-6')
   })
 
@@ -248,14 +248,14 @@ describe('TUI 工具卡正文（spec/tui.md 刀13）', () => {
     let m = pushToolCall(emptyTui(), { toolCallId: 'c1', toolName: 'bash', summary: 'x' })
     m = resolveTool(m, 'c1', true, '')
     const before = bodyLines(m)
-    expect(toggleToolExpand(m)).toEqual(m)
+    expect(toggleFolds(m)).toEqual(m)
     expect(bodyLines(m)).toEqual(before)
   })
 
   it('新结果一律**从折叠起**：展开状态是当下意图，不跨卡复用', () => {
     let m = pushToolCall(emptyTui(), { toolCallId: 'c1', toolName: 'bash', summary: 'a' })
     m = resolveTool(m, 'c1', true, 十二行)
-    m = toggleToolExpand(m) // 用户展开了
+    m = toggleFolds(m) // 用户展开了
     m = pushToolCall(m, { toolCallId: 'c2', toolName: 'bash', summary: 'b' })
     m = resolveTool(m, 'c2', true, 十二行)
     const 行 = bodyLines(m)
@@ -269,9 +269,74 @@ describe('TUI 工具卡正文（spec/tui.md 刀13）', () => {
     m = resolveTool(m, 'c1', true, 十二行)
     m = pushToolCall(m, { toolCallId: 'c2', toolName: 'bash', summary: 'b' })
     m = resolveTool(m, 'c2', true, 十二行)
-    m = toggleToolExpand(m) // 有一张折着 ⇒ 全部展开
+    m = toggleFolds(m) // 有一张折着 ⇒ 全部展开
     expect(bodyLines(m).filter((l) => l === '  │ LINE-12'), '两张都展开').toHaveLength(2)
-    m = toggleToolExpand(m) // 全展开 ⇒ 全折
+    m = toggleFolds(m) // 全展开 ⇒ 全折
     expect(bodyLines(m).join('\n')).not.toContain('  │ LINE-6')
+  })
+})
+
+describe('TUI 思维链块（spec/tui.md 刀15）', () => {
+  const 六行 = Array.from({ length: 6 }, (_, i) => `THINK-${i + 1}`).join('\n')
+
+  it('★ 思维链自成一类条目：默认折到 3 行 + 写明还剩几行，Ctrl+O 展开看全、再按折回', () => {
+    let m = emptyTui()
+    m = applyReasoningDelta(m, 六行)
+    const 折 = bodyLines(m)
+    expect(折).toContain('  ✻ 思考中…') // 流式中：如实标「还在想」
+    expect(折).toContain('  │ THINK-3')
+    expect(折).not.toContain('  │ THINK-4')
+    expect(折.join('\n')).toContain('… 还有 3 行（Ctrl+O 展开）')
+
+    m = toggleFolds(m)
+    expect(bodyLines(m), '展开：6 行全在').toContain('  │ THINK-6')
+    expect(bodyLines(m).join('\n'), '展开后不再有折叠提示').not.toContain('还有 3 行')
+
+    m = toggleFolds(m)
+    expect(bodyLines(m), '再按一次折回').not.toContain('  │ THINK-4')
+  })
+
+  it('回合收尾：头从「思考中…」变成「思考」——不收的话屏幕上永远停着假话', () => {
+    let m = emptyTui()
+    m = applyReasoningDelta(m, '想一下')
+    m = finishAssistant(m, '答案')
+    const 行 = bodyLines(m).join('\n')
+    expect(行).toContain('✻ 思考')
+    expect(行).not.toContain('思考中')
+  })
+
+  it('增量续接同一条：多片思维链归到一个块里，不一片一个 ✻', () => {
+    let m = emptyTui()
+    m = applyReasoningDelta(m, '第一片\n')
+    m = applyReasoningDelta(m, '第二片')
+    expect(m.entries.filter((e) => e.role === 'reasoning')).toHaveLength(1)
+    expect(m.entries[0]?.text).toBe('第一片\n第二片')
+  })
+
+  it('空增量 ⇒ 原样返回：不凭空开一个空块', () => {
+    const m = emptyTui()
+    expect(applyReasoningDelta(m, '')).toEqual(m)
+  })
+
+  it('模型不吐思维链（没有 reasoning 增量）⇒ 屏上**一个 ✻ 都没有**（不表态就不画）', () => {
+    let m = emptyTui()
+    m = applyStreamDelta(m, '只有正文\n')
+    m = finishAssistant(m, '只有正文')
+    expect(bodyLines(m).join('\n')).not.toContain('✻')
+  })
+
+  it('次序：思维链在答案之前——一次性响应（正文先到、reasoning 后到）也插在前面', () => {
+    let m = emptyTui()
+    m = applyStreamDelta(m, '答案正文\n') // 先到的是正文（非 SSE 的 JSON 响应就是一次给齐）
+    m = applyReasoningDelta(m, '先想了想')
+    const 行 = bodyLines(m)
+    const i思考 = 行.findIndex((l) => l.includes('✻'))
+    const i答案 = 行.findIndex((l) => l.includes('答案正文'))
+    expect(i思考, '思考块在屏上').toBeGreaterThanOrEqual(0)
+    expect(i答案, '答案在屏上').toBeGreaterThanOrEqual(0)
+    expect(i思考).toBeLessThan(i答案)
+    m = finishAssistant(m, '答案正文')
+    // 收尾时不再多出一段重复的正文（草稿原位收尾，不新推一条）
+    expect(bodyLines(m).join('\n').match(/答案正文/g)).toHaveLength(1)
   })
 })

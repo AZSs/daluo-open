@@ -5,7 +5,8 @@
  * 无 tool_calls → append text → textNext（缺省 end：单轮生成即停；真实装配指向
  * detect-text-loop——文本出口先过 textLoop 兜底，未命中再交 completion-guard，
  * 见 spec/scheduler.md §3.1 与 spec/a2-plan-goal.md A2b）。
- * LLM 错误经 on/error 决策点（plugin 可拦/改/吞）；reasoning_content 丢弃（契约决策）。
+ * LLM 错误经 on/error 决策点（plugin 可拦/改/吞）；思维链落成 `reasoning` 分片（2026-09-16 决策改判，
+ * 见 `spec/llm-transport.md` 演进3 与 `schema.ts` 的 `ReasoningPartSchema`）——**不是**丢弃。
  */
 import { join } from 'node:path'
 import type { Step, StepContext } from '../session/scheduler/scheduler.ts'

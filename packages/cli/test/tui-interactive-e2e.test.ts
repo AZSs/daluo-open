@@ -1,13 +1,13 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 /**
- * **交互层的真闭环**（spec/tui.md 刀8–刀14）。
+ * **交互层的真闭环**（spec/tui.md 刀8–刀15）。
  *
  * 为什么必须真起 pty：`tui-editor.test.ts` / `tui-commands.test.ts` / `tui-files.test.ts` 测的都是
  * **纯状态机**——它们答的是「按这个键状态机怎么变」。而「按下去的键**到底有没有**变成那个状态」
@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it } from 'vitest'
  * bracketed paste 的开与分流、alternate screen 的进出。**这一段没有任何单测能覆盖**——
  * 本轮就是在这段里先踩了三个坑（见下），全靠真 pty 才量出来。
  *
- * 本片钉住的八条：
+ * 本片钉住的九条：
  * ① 多行输入：`Ctrl+J` 换行**不提交**，Enter 提交的是同一段多行原文；
  * ② 粘贴：bracketed paste 折成原子占位符、不触发提交，提交时展开回原文；
  * ③ `/` 命令：`/` 即弹补全、`Tab` 采纳、命令**不进模型**（用 mock 侧收到的请求数当判据）；
@@ -24,7 +24,8 @@ import { afterEach, describe, expect, it } from 'vitest'
  * ⑥ `Ctrl+R` 反向搜历史：预览命中那条、`↑`/`Ctrl+R` 换更早、Esc 还草稿、**Enter 只采纳不提交**；
  * ⑦ 工具卡正文：默认折到 5 行且**写明还剩几行**、`Ctrl+O` 展开看全、再按折回；
  * ⑧ 状态栏：上下文水位 / 上轮耗时 / git 分支 / 成本——**每一段都「没量到就不出现」**（挂载时先证明它们不在，
- *    跑完一轮再证明它们都在）。
+ *    跑完一轮再证明它们都在）；
+ * ⑨ 思维链块：默认折到 3 行且**写明还剩几行**、`Ctrl+O` 展开、**上得了屏但进不了日志**。
  *
  * **本轮在此量出来的三个坑（写给下一个改交互层的人）**：
  * · `Ctrl+J` 到达时是 `input === '\n'` 且 `key.ctrl === false`（Node 把 `\n` 命名为 `enter`，
@@ -141,7 +142,7 @@ afterEach(async () => {
   dirs.length = 0
 })
 
-describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8–刀14）', () => {
+describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8–刀15）', () => {
   /** 每个用例的公共前半段：真装配 + 面板起来。 */
   async function 起面板(extraEnv: Record<string, string> = {}, record?: string, rows = 34) {
     const cwd = await tempDir()
@@ -524,6 +525,50 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       expect(tui.screen(), '上一轮耗时').toMatch(/上轮 \d/)
       expect(tui.screen(), '配了定价 ⇒ 出现金额（不是 $0）').toMatch(/\$\d/)
       expect(tui.screen(), '工作区有未提交产物 ⇒ 分支段带改动数').toMatch(/⎇ e2e-status ±\d+/)
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 150_000)
+
+  it('★ 刀15：思维链自成一类条目（默认折到 3 行、写明还剩几行）、`Ctrl+O` 展开、**答案里不混思维链**', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    // `reasoning`：真 SSE，先 6 片 `THINK-<n>\n` 再吐正文（折叠阈值 3，6 行才分得开折与摊）
+    const mock = await startMock('reasoning')
+    const tui = startTui(cwd, home, mock.port)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      tui.write('想一下')
+      await sleep(250)
+      tui.write('\r')
+
+      // 折着：头 3 行在、第 4 行不在；且**如实报出还剩 3 行**
+      await tui.waitFor((s) => s.includes('THINK-3'), 40_000, '思维链正文')
+      expect(tui.screen(), '折着：第 4 行不该在屏上').not.toContain('THINK-4')
+      expect(tui.screen(), '折起时要如实报出还剩几行').toContain('… 还有 3 行')
+      expect(tui.screen(), '思维链有自己的标头（不与正文混在一起）').toContain('✻')
+
+      tui.write('\x0f') // Ctrl+O
+      await tui.waitFor((s) => s.includes('THINK-6'), 5_000, '展开后的末行')
+      expect(tui.screen(), '展开后不再有折叠提示').not.toContain('还有 3 行')
+
+      tui.write('\x0f') // 再按一次：折回
+      await tui.waitFor((s) => !s.includes('THINK-6'), 5_000, '折回')
+      expect(tui.screen(), '折回后长行又看不见了').not.toContain('THINK-4')
+
+      // 收尾后标头不再说「思考中…」（那是句假话）；正文照旧
+      await tui.waitFor((s) => s.includes('想完了，答案是 42。'), 30_000, '回合收尾')
+      await tui.waitFor((s) => !s.includes('思考中'), 5_000, '标头回到「思考」')
+      // ★ 思维链**上得了屏、也进得了日志**（2026-09-16 决策改判：provider 在思考模式要求回传
+      //   `reasoning_content`，续跑时只有日志能把它带回来——`spec/llm-transport.md` 演进3），
+      //   但它**不混进正文**分片。壳这边只负责屏上那一块，日志形状由 core 的判据钉着
+      //   （`runner.test.ts` / `thinking-roundtrip.test.ts`）；这里只顺带核一遍两者确实并存。
+      const 日志们 = (await readdir(join(cwd, '.daluo'), { recursive: true })).filter((f) => f.endsWith('.jsonl'))
+      expect(日志们.length, '这一轮该真写了会话日志').toBeGreaterThan(0)
+      const 全部日志 = (await Promise.all(日志们.map((f) => readFile(join(cwd, '.daluo', f), 'utf8')))).join('\n')
+      expect(全部日志, '思维链落日志（改判后的契约）').toContain('"type":"reasoning"')
+      expect(全部日志, '正文分片只有答案本身，思维链没混进来').toContain('"text":"想完了，答案是 42。"')
     } finally {
       tui.kill()
       mock.close()

@@ -19,8 +19,8 @@
 import { createElement as h, useEffect, useRef, useState } from 'react'
 import { Box, Text, useInput, usePaste, useStdout } from 'ink'
 import {
-  applyStreamDelta, bodyLines, clearMessages, emptyTui, finishAssistant, historyNext, historyPrev,
-  pushSystem, pushToolCall, resolveTool, scrollByLines, submitUser, toggleToolExpand, visibleBodyLines,
+  applyReasoningDelta, applyStreamDelta, bodyLines, clearMessages, emptyTui, finishAssistant, historyNext, historyPrev,
+  pushSystem, pushToolCall, resolveTool, scrollByLines, submitUser, toggleFolds, visibleBodyLines,
   type TuiModel,
 } from './screen.ts'
 import {
@@ -38,7 +38,7 @@ import {
 import { applyMention, mentionAt, rankPaths } from './files.ts'
 import { statusLine } from './status-bar.ts'
 import type { FileIndex } from './file-index.ts'
-import type { GitFacts } from '@daluo/core'
+import type { GitFacts, ModelDelta } from '@daluo/core'
 
 /** 工具事件（结构透传 core 的 onToolCall/onToolResult——spec/tui.md 刀3）。
  *  `preview`（刀13）= 结果正文预览（core 已按 `PREVIEW_CHARS` 裁成「头+省略标记+尾」）；
@@ -85,10 +85,13 @@ export interface TuiAppProps {
    * 分支显示一挂载就冻住的话，跑完一小时回头看的是**别的分支名**。
    */
   git: () => Promise<GitFacts>
-  /** 跑一轮（流式增量经 onDelta；工具 call/result 结构化落行——spec/agent-complete.md G2 / tui.md 刀3）。 */
+  /**
+   * 跑一轮（流式增量经 `onDelta`——正文与思维链同一条通道，`kind` 在载荷里，刀15；
+   * 工具 call/result 结构化落行——spec/agent-complete.md G2 / tui.md 刀3）。
+   */
   run: (
     prompt: string,
-    onDelta: (t: string) => void,
+    onDelta: (d: ModelDelta) => void,
     onToolCall: (e: ToolCallEvent) => void,
     onToolResult: (e: ToolResultEvent) => void,
   ) => Promise<RunResult>
@@ -185,7 +188,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    * 开搜前的草稿、以及游标，于是「取消要还回什么」不用另存一个 ref，也不可能忘记更新。
    */
   const [search, setSearch] = useState<SearchState | null>(null)
-  const pendingRef = useRef('') // 未 flush 的流式 delta 累积（节流）
+  const pendingRef = useRef({ text: '', reasoning: '' }) // 未 flush 的流式 delta 累积（正文与思维链分开，节流同一拍）
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const busy = model.busy
   const { stdout } = useStdout()
@@ -273,14 +276,16 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   /** 把累积的流式 delta 一次性并入模型（节流 flush；发消息/收尾前也会显式调用，保证不丢）。 */
   const flushStream = (): void => {
     if (timerRef.current !== null) { clearTimeout(timerRef.current); timerRef.current = null }
-    const buf = pendingRef.current
-    if (!buf) return
-    pendingRef.current = ''
-    setModel((m) => applyStreamDelta(m, buf))
+    const { text, reasoning } = pendingRef.current
+    if (!text && !reasoning) return
+    pendingRef.current = { text: '', reasoning: '' }
+    // 思维链先于正文并入（同一拍里两者都有时也保持「先想后答」的次序）
+    setModel((m) => applyStreamDelta(applyReasoningDelta(m, reasoning), text))
   }
-  /** 流式增量入口：累积到缓冲，按 33ms 窗口调度一次 flush。 */
-  const onDelta = (t: string): void => {
-    pendingRef.current += t
+  /** 流式增量入口（刀15：正文与思维链**同一条通道**，kind 在载荷里——core 就是这么发的，壳别分两支）。 */
+  const onDelta = (d: ModelDelta): void => {
+    if (d.kind === 'reasoning') pendingRef.current.reasoning += d.text
+    else pendingRef.current.text += d.text
     if (timerRef.current === null) timerRef.current = setTimeout(flushStream, STREAM_FLUSH_MS)
   }
   useEffect(() => () => { if (timerRef.current !== null) clearTimeout(timerRef.current) }, [])
@@ -492,11 +497,11 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       if (key.escape) { setMenuDismissedFor(输入原文); return } // 关列表但**不**清输入
     }
 
-    // ⑥ 全局开关（刀11 / 刀13）：`?` 开帮助面板、`Ctrl+O` 折叠/展开工具卡正文。
+    // ⑥ 全局开关（刀11 / 刀13 / 刀15）：`?` 开帮助面板、`Ctrl+O` 折叠/展开工具卡正文与思维链。
     // `?` **只在输入为空时**才吞——用户在打「这个怎么用?」时敲下的 `?` 必须是个问号
     //（同一条「只在真有可操作对象时才吞键」不变量的另一面：没有草稿要保护，才轮得到 `?`）；
     // `Ctrl+O` 改的是消息区、不产生任何输入，故不看输入是否为空（它不动输入区，吞不吞都一样）。
-    if (key.ctrl && input === 'o') { setModel(toggleToolExpand); return }
+    if (key.ctrl && input === 'o') { setModel(toggleFolds); return }
     if (input === '?' && editorEmpty(editor)) { setHelpTop(0); return }
 
     // ⑦ 输入区编辑（刀8）。
