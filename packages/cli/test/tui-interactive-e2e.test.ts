@@ -404,8 +404,9 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       tui.write(`\x1b[200~${大段}\x1b[201~`) // 真 bracketed paste 序列
       await tui.waitFor((s) => s.includes('[粘贴 #1 +12 行]'), 10_000, '折叠占位符')
       expect(消息区(tui.screen()), '粘贴本身绝不触发提交').not.toContain('❯ P1')
-      // 没铺开：屏幕上不该出现粘贴里的第 2 行
-      expect(tui.screen()).not.toContain('P2')
+      // 没铺开：**输入区**里不该出现粘贴里的第 2 行（判**整帧**会被表头里的临时目录名撞上——随机后缀
+      // 出现过 `…-Q4RqP2`，于是 `not.toContain('P2')` 偶发红；这里判的是草稿，就该看输入区那一段）
+      expect(输入区(tui.screen())).not.toContain('P2')
 
       tui.write('\r')
       await sleep(1500)
@@ -1212,7 +1213,13 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       await tui.waitFor((s) => s.includes('正在压缩会话历史'), 10_000, '/compact 起手（要发一次摘要请求）')
       await tui.waitFor((s) => s.includes('已压缩'), 30_000, '/compact 回执')
       expect(tui.screen(), '★ 必须说清压的是「发给模型的历史」，不是你说过的话').toContain('屏上的对话与原始事件都没动')
-      expect(消息区(tui.screen()), '★ 屏上的对话不动（`/compact` 不是 `/clear`）').toContain('❯ 第一轮')
+      // ★ 屏上的对话不动（`/compact` 不是 `/clear`）。判据写「**最近那几轮**还在 + 巨长那条还在屏上」，
+      // 不写「屏上能找到 `❯ 第一轮`」：刀30 起巨长行在模型里也**真占** 115 行（此前只算一行、靠 ink
+      // 折完再被盒裁），吸底（刀1）于是把它的**头部**顶出了视口——那正是滚动该有的样子。
+      const 压后屏 = 消息区(tui.screen())
+      expect(压后屏, '★ 最近那轮还在（`/compact` 不是 `/clear`）').toContain('❯ 第二轮：小问题')
+      expect(压后屏, '★ 巨长那条也还在屏上（只是随吸底滚上去了）').toContain('甲甲甲甲')
+      expect(压后屏, '`/clear` 才会回到空会话的起手提示').not.toContain('说一句话就开始')
       expect(tui.screen(), '摘要来自 LLM（手动压缩的价值就在这份摘要上）').toContain('LLM 生成')
       expect(tui.screen(), '★ 历史被重写了 ⇒ 上一轮量到的水位不再对应当前历史：作废它（不是拿估算顶上去）').not.toContain('ctx ')
 
@@ -2027,4 +2034,92 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       mock.close()
     }
   }, 150_000)
+
+  /**
+   * 刀30 的判据：**长行在进渲染层之前就按宽收进版心**（80 列真帧量的三处）。
+   *
+   * 为什么不靠 ink 折（这三处都是 ink 折出来的实况）：ink 按**盒宽**折、续行只重写盒的 padding，
+   * **不补正文自己的缩进**——① 用户长句的续行落到第 2 列（与 `❯` 同列，看着像新起一条没有标记的
+   * 条目）、② 工具卡正文的续行落到**第 0 列**（`  │ ` 那 4 列栅格整段被吃掉）、
+   * ③ 长草稿把整帧撑到 39 行（根盒是内容高度 ⇒ 钉在最后两行的输入区与状态栏被顶出屏幕）。
+   * 判据一律**按行读**：折行的毛病是「多出几行」「缩进浅了一格」，`contains` 看不见。
+   */
+  it('★ 刀30：80 列下长句/卡片正文的续行都留在栅格上、长草稿不再把整帧撑高', async () => {
+    const { mock, tui } = await 起面板({}, undefined, 34, 80)
+    try {
+      await sleep(400)
+      /** **整屏**逐行（34 行都在）：判行号/行数必须用整帧，见 `Tui.整屏`。 */
+      const 帧 = async (): Promise<string[]> => {
+        const 剥 = (s: string): string => s.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').replace(/\u001b\][^\u0007]*\u0007/g, '')
+        const 行 = 剥(await tui.整屏()).split('\n').map((l) => l.replace(/\r$/, ''))
+        while (行.length > 0 && (行[行.length - 1] ?? '') === '') 行.pop()
+        return 行
+      }
+      /** 行首空格数（页边距 2 + 这一行自己的缩进；注意**标记字形不是空格**，故条目首行只有 2）。 */
+      const 缩进 = (l: string): number => l.length - l.trimStart().length
+      /** 去掉页边距那两格：判据看的是**版心内**的栅格（页边距由页面统一给）。 */
+      const 版心 = (l: string): string => l.slice(2)
+
+      // ── ① 长用户句：续行留在正文列（旧实况：只缩到 2 列，像一条没标记的新条目） ──────
+      const 长句 = '这是一句很长的话'.repeat(14)
+      tui.write(长句)
+      await sleep(300)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('干完了。'), 30_000, '回合收尾')
+      await sleep(400)
+      const 行1 = await 帧()
+      expect(行1.length, '整帧照旧占满 34 行（钉底：多出来的行会顶掉输入区与状态栏）').toBe(34)
+      const 首 = 行1.findIndex((l) => l.includes('❯') && l.includes('这是一句'))
+      expect(首, '你说的那句在消息区里').toBeGreaterThan(-1)
+      expect(缩进(行1[首]!), '条目首行：页边距 2（`❯` 是字形不是空格）').toBe(2)
+      expect(版心(行1[首]!).startsWith('❯ '), '正文从第 3 列起').toBe(true)
+      let 续 = 0
+      for (let i = 首 + 1; i < 行1.length && 行1[i]!.trim() !== ''; i++) {
+        expect(缩进(行1[i]!), '★ 续行缩进到正文列（2 列空格 + 页边距 2 = 4）').toBe(4)
+        expect(行1[i]!.trimStart().startsWith('❯'), '续行不许再挂一个标记（旧实况：与首行同一列，像新起一条）').toBe(false)
+        续++
+      }
+      expect(续, '长句在 74 列里必须折成多行（112 个宽字 = 224 列）').toBeGreaterThan(1)
+
+      // ── ② `!` 长输出：卡片正文的**每一行**都从 `  │ ` 起（旧实况：续行落到第 0 列） ────
+      tui.write("!printf 'X%.0s' $(seq 1 200)")
+      await sleep(300)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('本机命令跑完了'), 20_000, '本机命令跑完')
+      await sleep(400)
+      const 行2 = await 帧()
+      expect(行2.length, '整帧照旧占满 34 行').toBe(34)
+      // 只挑卡片正文那几行（你说的那句里也含 `X`——`!printf 'X%.0s'` 命令本身就带一个）
+      const 卡 = 行2.filter((l) => l.includes('XXXX'))
+      expect(卡.length, '200 个 X 在 72 列（版心 76 - 卡片 4）里必须折成多行').toBeGreaterThan(1)
+      for (const l of 卡) {
+        expect(缩进(l), `★ 卡片正文的每一行都在栅格上（0 列是刀30 的 bug）：${JSON.stringify(l)}`).toBe(4)
+        expect(版心(l).startsWith('  │ '), '正文行从规则线（`CARD_RULE`，4 列）起').toBe(true)
+      }
+      expect(卡.map((l) => 版心(l).slice(4)).join(''), '折行不许吃字').toBe('X'.repeat(200))
+
+      // ── ③ 长草稿（输入区）：整帧仍然 34 行、状态栏仍在最后一行 ─────────────────────
+      // 草稿**开头**放一个只此一处的词：窗口跟着光标挪走之后，它必须看不见（后面那句是周期串，判不了）
+      const 草稿 = '开头在这里' + '很长的草稿正文'.repeat(20)
+      tui.write(草稿)
+      await sleep(500)
+      const 行3 = await 帧()
+      expect(行3.length, '★ 长草稿不再把根盒撑高（旧实况：39 行）').toBe(34)
+      expect(行3[行3.length - 1], '状态栏还在最后一行').toContain('空闲')
+      expect(行3[行3.length - 2], '输入行还在倒数第二行').toContain('❯')
+      // 草稿是**横向开窗**的：窗口不溢出 ⇒ ink 不会折出第二行；且窗口**跟着光标**走（光标在行尾）
+      const 输入行 = 行3[行3.length - 2]!
+      expect(输入行.length, `输入行不许超过版心：${JSON.stringify(输入行)}`).toBeLessThanOrEqual(78)
+      expect(版心(输入行).startsWith('❯ '), '标记与正文列照旧').toBe(true)
+      expect(输入行.trimEnd().endsWith('文'), '★ 窗口跟着光标：行尾（光标所在处）看得见').toBe(true)
+      expect(输入行, '★ 窗口确实挪动了：草稿的头已经让位（290 列装不进 74 列）').not.toContain('开头在这里')
+      tui.write('\u0015') // Ctrl+U：清掉草稿（别把长草稿带进 afterEach 的清理）
+      await sleep(300)
+      const 行4 = await 帧()
+      expect(行4[行4.length - 2]!.trim(), '清掉之后输入行只剩标记').toBe('❯')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 180_000)
 })

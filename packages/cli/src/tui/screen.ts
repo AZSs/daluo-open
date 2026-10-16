@@ -18,7 +18,31 @@ import chalk from 'chalk'
 import { renderMarkdownToAnsi, splitStableBlocks } from './markdown.ts'
 import { contentLines, foldRows, FOLD_MORE_PREFIX, toolCardRows, type ToolCardRow, type ToolLineKind } from './tool-card.ts'
 import { CARD_RULE, CONTINUATION, GLYPH, mark } from './layout.ts'
+import { displayWidth, wrapToWidth } from './text-width.ts'
 import { DARK, 染色, type Theme, type ThemeSlots } from './theme.ts'
+
+/**
+ * 折一段**正文**（刀30）：`可用` 是这一段自己的可用列数；不给 / 装得下 ⇒ **原样一行**
+ * （`bodyLines(m)` 的老调用方——headless 渲染、绝大多数单测——因此一个字都不变）。
+ *
+ * **为什么在这里折、而不是交给 ink**（80 列实帧量到的两处）：超出盒宽的行由 ink 折，而 ink 的续行
+ * **不补正文自己的缩进**（也不补盒的 padding）——实帧里卡片正文的续行落到了**第 0 列**（页边距都被
+ * 吃掉了）、用户长句的续行落到第 2 列（看着像新起一条没有标记的条目）。折在**拼标记之前**
+ * 就没有这个问题：每一行都是我们自己按档位拼出来的。
+ */
+function 折行(text: string, 可用: number | undefined): string[] {
+  if (可用 === undefined || 可用 <= 0 || displayWidth(text) <= 可用) return [text]
+  return wrapToWidth(text, 可用)
+}
+
+/**
+ * 一行「标记 + 正文」按宽折行：首行挂 `首`、续行挂 `续`（两者同宽 ⇒ 续行与正文列对齐）。
+ * 用户行 `❯ ` / 卡片 `  │ ` 这两档都是从这儿出去的（`layout.ts` 的 `GUTTER` / `CARD_RULE`）。
+ */
+function 挂标(首: string, 续: string, 正文: string, 宽: number | undefined): string[] {
+  const 可用 = 宽 === undefined || 宽 <= 0 ? undefined : 宽 - displayWidth(首)
+  return 折行(正文, 可用).map((l, i) => `${i === 0 ? 首 : 续}${l}`)
+}
 
 /** markdown 渲染缓存：已完成的 assistant 文本固定，按 `主题 + 文本` LRU memo（容量上限、逐条淘汰；借 dsh-TUI「不整体 clear() 防长会话卡顿」）。 */
 const MD_CACHE_MAX = 200
@@ -254,12 +278,16 @@ const TOOL_LINE_SLOT: Record<ToolLineKind, keyof ThemeSlots | null> = {
   add: '语法字符串', del: '工具失败', hunk: '语法类型', more: '次要', plain: null,
 }
 
-/** 工具卡正文行（刀13）：卡片竖线 + 按类别着色。空预览 ⇒ 零行（布局按行数算，多一行会挤歪消息区）。 */
-function toolPreviewLines(rows: ToolCardRow[], 主题: Theme): string[] {
+/** 工具卡正文行（刀13）：卡片竖线 + 按类别着色。空预览 ⇒ 零行（布局按行数算，多一行会挤歪消息区）。
+ *  **先折后上色**（刀30）：着色包住**整行**时，折行的断点会把样式序列劈开（`染色` 的收尾在断点后面），
+ *  所以顺序只能是「按宽折出纯文本行 → 每行各自上色」——这样每行的 ANSI 都是自洽的一对。 */
+function toolPreviewLines(rows: ToolCardRow[], 主题: Theme, 宽?: number): string[] {
   const 线 = 染色(主题.色.次要)
-  return rows.map((r) => {
+  const 可用 = 宽 === undefined || 宽 <= 0 ? undefined : 宽 - displayWidth(CARD_RULE)
+  return rows.flatMap((r) => {
     const 槽 = TOOL_LINE_SLOT[r.kind]
-    return 线(CARD_RULE) + (槽 === null ? r.text : 染色(主题.色[槽])(r.text))
+    const 上色 = 槽 === null ? (s: string): string => s : 染色(主题.色[槽])
+    return 折行(r.text, 可用).map((l) => 线(CARD_RULE) + 上色(l))
   })
 }
 
@@ -267,30 +295,36 @@ function toolPreviewLines(rows: ToolCardRow[], 主题: Theme): string[] {
  * 思维链块（刀15）：`✻ 思考中…` / `✻ 思考` 头 + 灰体正文（默认折到 `REASONING_FOLD_LINES` 行）。
  * 空正文 ⇒ 只有头那行不画（`contentLines` 给零行）——模型不吐思维链时屏上**一个 ✻ 都没有**。
  */
-function reasoningLines(e: TuiEntry, 主题: Theme): string[] {
+function reasoningLines(e: TuiEntry, 主题: Theme, 宽?: number): string[] {
   const 内容 = contentLines(e.text)
   if (内容.length === 0 && e.running !== true) return []
   const 暗 = 染色(主题.色.次要)
   const 行 = [mark(GLYPH.reasoning) + 暗(e.running === true ? '思考中…' : '思考')]
+  const 可用 = 宽 === undefined || 宽 <= 0 ? undefined : 宽 - displayWidth(CARD_RULE)
   for (const l of foldRows(内容, e.reasoningExpanded === true, REASONING_FOLD_LINES)) {
     // 提示行保持原样（它自己说明「Ctrl+O 展开」），内容行压暗——思维链是过程，不该抢正文的注意力
-    行.push(CARD_RULE + (l.startsWith(FOLD_MORE_PREFIX) ? 暗(l) : chalk.dim(l)))
+    const 上色 = l.startsWith(FOLD_MORE_PREFIX) ? 暗 : chalk.dim
+    for (const 段 of 折行(l, 可用)) 行.push(CARD_RULE + 上色(段))
   }
   return 行
 }
 
 /** 工具卡（刀3 的色点 + 刀13 的正文）：`✓ bash <摘要>` 一行 + 卡片正文。 */
-function toolLines(e: TuiEntry, 主题: Theme): string[] {
+function toolLines(e: TuiEntry, 主题: Theme, 宽?: number): string[] {
   const g = e.toolStatus === 'fail' ? GLYPH.fail : e.toolStatus === 'ok' ? GLYPH.ok : GLYPH.running
-  return [
-    `${mark(g)}${e.toolName ?? ''}${e.toolSummary ? ` ${e.toolSummary}` : ''}`,
-    ...toolPreviewLines(toolCardRows(e.toolPreview ?? '', e.toolExpanded === true), 主题),
-  ]
+  const 头 = 挂标(mark(g), CONTINUATION, `${e.toolName ?? ''}${e.toolSummary ? ` ${e.toolSummary}` : ''}`, 宽)
+  return [...头, ...toolPreviewLines(toolCardRows(e.toolPreview ?? '', e.toolExpanded === true), 主题, 宽)]
 }
 
 /**
  * 助手正文：完成后整块 markdown→ANSI；流式中**已闭合块走缓存、只对未稳定尾部每帧重渲染**（刀6）。
  * 两段拼成**一整段 ANSI** 再切行——逐块切行会让每块各挂一个 `●`，读起来像「好几个助手在说话」。
+ *
+ * **这里不折行**（刀30 的边界）：markdown 的 ANSI 里带着**版式**（代码框的竖线、表格的列宽都是按行算
+ * 出来的），在 ANSI 串上折行要把样式跨行补重置、还得让代码框跟着重画——那是另一个量级的事，
+ * 交给 ink 在盒内折（超宽行不常见：正文本身是散文，代码块里的长行交给用户自己横向看）。
+ * 纯文本那几档（用户/系统/工具行/卡片正文/思维链/残尾）没有这个问题：它们的样式是**整行一个色**，
+ * 先折后上色即可——`折行` 的注释里写着 ink 折行在两处留下的实况。
  */
 function assistantLines(e: TuiEntry, 主题: Theme): string[] {
   if (!e.running) return mdBlockLines(renderMd(e.text, 主题))
@@ -300,9 +334,11 @@ function assistantLines(e: TuiEntry, 主题: Theme): string[] {
 }
 
 /** 用户/系统文本：逐**逻辑行**落地（首行挂标记、续行缩进）——粘贴进来的多行原文各自成行。 */
-function plainLines(e: TuiEntry): string[] {
+function plainLines(e: TuiEntry, 宽?: number): string[] {
   const g = e.role === 'user' ? GLYPH.user : GLYPH.system
-  return e.text.split('\n').map((l, i) => (l === '' ? '' : `${i === 0 ? mark(g) : CONTINUATION}${l}`))
+  return e.text.split('\n').flatMap((l, i) => (l === ''
+    ? ['']
+    : 挂标(i === 0 ? mark(g) : CONTINUATION, CONTINUATION, l, 宽)))
 }
 
 /**
@@ -319,22 +355,26 @@ function plainLines(e: TuiEntry): string[] {
  *
  * 标记用系统色点 `·`：`bodyView` 的 `lineColor` 会按行首字形把它压暗（提示是路标，不该抢注意力）。
  */
-export function 起手提示(): string[] {
+export function 起手提示(宽?: number): string[] {
   return [
-    mark(GLYPH.system) + '说一句话就开始（Enter 提交，Ctrl+J 换行）',
-    mark(GLYPH.system) + '? 键位与命令 · @ 提文件 · ! 跑本机命令 · /model 换模型',
-  ]
+    '说一句话就开始（Enter 提交，Ctrl+J 换行）',
+    '? 键位与命令 · @ 提文件 · ! 跑本机命令 · /model 换模型',
+  ].flatMap((l) => 挂标(mark(GLYPH.system), CONTINUATION, l, 宽))
 }
 
 /**
  * 消息区行（header 与底部输入/footer 之外）——滚动的对象。每条 = 标记 + 正文，
  * 条目之间**留一行空隙**（实帧里它们首尾相接、读成一整片）。
+ *
+ * `宽`（刀30）= 整行可用列数（`contentWidth(termCols)`）；**不给就是老行为**（不折，交给 ink）。
+ * 折行必须在**这里**（进窗口之前）：`visibleBodyLines` 的上下裁剪与 `scrollByLines` 的滚动上限
+ * 都按**行数**算 —— 折行留在渲染层就会出现「状态栏的读数与屏上对不上、滚不到末尾」。
  */
-export function bodyLines(model: TuiModel, 主题: Theme = DARK): string[] {
+export function bodyLines(model: TuiModel, 主题: Theme = DARK, 宽?: number): string[] {
   const lines: string[] = []
   // 空会话（刀27）：一个条目、一截残尾都没有 ⇒ 摆起手提示。它**不进** `entries`（不是会话内容、不落日志），
   // 只是这一屏的兜底画法；`/clear` 之后也回到这里（那时同样是一个空会话）。
-  if (model.entries.length === 0 && !model.streamTail) return 起手提示()
+  if (model.entries.length === 0 && !model.streamTail) return 起手提示(宽)
   /** 追加一个条目（非首个之前留一行空隙）；空条目（零行）不留空隙。 */
   const 条目 = (块: string[]): void => {
     if (块.length === 0) return
@@ -342,17 +382,17 @@ export function bodyLines(model: TuiModel, 主题: Theme = DARK): string[] {
     lines.push(...块)
   }
   for (const e of model.entries) {
-    if (e.role === 'reasoning') { 条目(reasoningLines(e, 主题)); continue }
-    if (e.role === 'tool') { 条目(toolLines(e, 主题)); continue }
+    if (e.role === 'reasoning') { 条目(reasoningLines(e, 主题, 宽)); continue }
+    if (e.role === 'tool') { 条目(toolLines(e, 主题, 宽)); continue }
     if (e.role === 'assistant') { 条目(assistantLines(e, 主题)); continue }
-    条目(plainLines(e))
+    条目(plainLines(e, 宽))
   }
   if (model.streamTail) {
     // 残尾属于尾部那条对话草稿（模型还没写到换行）：紧接着它续行，不另起一段。
     const last = model.entries[model.entries.length - 1]
     const 挂续行 = last !== undefined && last.role === 'assistant' && last.running
     if (lines.length > 0 && !挂续行) lines.push('')
-    lines.push(mark(GLYPH.assistant) + model.streamTail + (model.busy ? ' ▊' : ''))
+    lines.push(...挂标(mark(GLYPH.assistant), CONTINUATION, model.streamTail + (model.busy ? ' ▊' : ''), 宽))
   }
   return lines
 }
@@ -373,9 +413,12 @@ export function lineColor(line: string, 主题: Theme = DARK): string | undefine
   return undefined
 }
 
-/** 视口窗口：吸底时取最后 height 行；否则从 scrollTop 起的 height 行（绝对锚定）。 */
-export function visibleBodyLines(model: TuiModel, height: number, 主题: Theme = DARK): string[] {
-  const all = bodyLines(model, 主题)
+/**
+ * 视口窗口：吸底时取最后 height 行；否则从 scrollTop 起的 height 行（绝对锚定）。
+ * `宽` 必须与 `bodyLines` 用同一个（刀30）：两边折出来的行数不一致，视口就会多裁或少裁。
+ */
+export function visibleBodyLines(model: TuiModel, height: number, 主题: Theme = DARK, 宽?: number): string[] {
+  const all = bodyLines(model, 主题, 宽)
   if (height <= 0 || all.length <= height) return all
   if (model.follow) return all.slice(all.length - height)
   const maxTop = all.length - height

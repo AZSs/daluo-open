@@ -12,7 +12,7 @@
 import { createElement as h } from 'react'
 import { Box, Text } from 'ink'
 import { CONTINUATION, GLYPH, mark } from './layout.ts'
-import { clipToWidth, displayWidth } from './text-width.ts'
+import { clipToWidth, displayWidth, sliceColumns } from './text-width.ts'
 import { dialogHint, dialogRows, type DialogState } from './dialog.ts'
 import type { EditorState } from './editor.ts'
 import { lineColor, visibleBodyLines, type TuiModel } from './screen.ts'
@@ -26,6 +26,27 @@ const HELP_TITLE = '键位与命令'
 export function caretSegments(line: string, col: number): [string, string, string] {
   const at = Math.max(0, Math.min(col, line.length))
   return [line.slice(0, at), line.charAt(at) || ' ', line.slice(at + 1)]
+}
+
+/**
+ * **光标行**的横向窗口（刀30）：`{ 起, 左, 光标, 右 }`——三段拼起来的显示宽 ≤ `文宽`。
+ *
+ * 左沿按「光标顶到右沿就跟着挪」算：`前宽 - (文宽 - 光标宽)`。光标下那个字符可能是**两列宽**
+ * （中文/emoji），它自己也算进预算里，否则整行会多出一列、被 ink 折成两行（那就又回到老问题上）。
+ * 抽成纯函数是为了能单测（渲染那层要起 pty 才验得了）。
+ */
+export function inputWindow(line: string, col: number, 文宽: number): { 起: number; 左: string; 光标: string; 右: string } {
+  const [pre, at, post] = caretSegments(line, col)
+  const 光标宽 = displayWidth(at)
+  const 前宽 = displayWidth(pre)
+  const 起 = Math.max(0, 前宽 - Math.max(0, 文宽 - 光标宽))
+  const 左宽 = Math.max(0, 前宽 - 起)
+  return {
+    起,
+    左: sliceColumns(pre, 起, 左宽),
+    光标: at,
+    右: sliceColumns(post, 0, Math.max(0, 文宽 - 左宽 - 光标宽)),
+  }
 }
 
 /**
@@ -73,9 +94,10 @@ export function bodyRows(o: {
   help: { lines: readonly string[] }
   model: TuiModel
   height: number
+  宽?: number
   主题?: Theme
 }): string[] {
-  const 行 = o.helpOpen ? [...o.help.lines] : visibleBodyLines(o.model, o.height, o.主题 ?? DARK)
+  const 行 = o.helpOpen ? [...o.help.lines] : visibleBodyLines(o.model, o.height, o.主题 ?? DARK, o.宽)
   const 缺 = Math.max(0, o.height - 行.length)
   if (缺 === 0) return 行
   const 空 = Array.from({ length: 缺 }, () => '')
@@ -189,25 +211,34 @@ export function menuView(o: {
  * 输入区（刀8）：首行 `❯ `——与消息区里用户那行的标记**同一字形**（你说的那句和它落地的那行长一样）、
  * 续行缩进到正文列（`CONTINUATION`）；光标处反色（同类一致的「反色块」光标）。
  * 模态层开着时**连输入区一起顶掉**（模态就是「别的都不能动」）——由 `让位` 表达。
+ *
+ * **横向开窗**（刀30）：一行草稿比版心长时**不折行**——折出来的第二行会照样把根盒撑大，
+ * 而根盒是内容高度 ⇒ 输入区与状态栏那两行就被顶出屏幕（80 列实帧里整帧长到 39 行）。
+ * 所以屏幕只画贴着光标的那一窗（`sliceColumns`），其余行从头画起、超出的部分不画。
  */
 export function inputView(
   win: { start: number; rows: readonly string[] },
   editor: EditorState,
   让位: boolean,
+  内容宽: number,
   主题: Theme = DARK,
 ): ReturnType<typeof h>[] {
   if (让位) return []
   return win.rows.map((line, i) => {
     const gutter = i === 0 ? mark(GLYPH.user) : CONTINUATION
-    if (win.start + i !== editor.row) return h(Text, { key: `e${i}` }, h(Text, { color: 主题.色.用户 }, gutter), line)
-    const [pre, at, post] = caretSegments(line, editor.col)
+    // 正文可用宽 = 版心 - 标记列（标记是 2 列，与 `CONTINUATION` 同宽 ⇒ 两行正文对齐）
+    const 文宽 = Math.max(1, 内容宽 - displayWidth(gutter))
+    if (win.start + i !== editor.row) {
+      return h(Text, { key: `e${i}` }, h(Text, { color: 主题.色.用户 }, gutter), line)
+    }
+    const w = inputWindow(line, editor.col, 文宽)
     return h(
       Text,
       { key: `e${i}` },
       h(Text, { color: 主题.色.用户 }, gutter),
-      pre,
-      h(Text, { inverse: true }, at),
-      post,
+      w.左,
+      h(Text, { inverse: true }, w.光标),
+      w.右,
     )
   })
 }
