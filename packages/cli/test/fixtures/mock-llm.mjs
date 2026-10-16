@@ -15,6 +15,8 @@
  *   **为什么这条必须真 SSE**：思维链增量只存在于流式通道（`client.ts` 的 `reasoning_content` 分片），
  *   一次性 JSON 响应也会发一次 reasoning 增量，但那样「先想后答」的次序就测不出来了
  * - `hang`    —— 接了连接但**永不应答**（确定性触发首字节超时）
+ * - `slow`    —— 拖 `MOCK_LLM_DELAY_MS` 毫秒再回正常文本（刀20 的**完成通知**判据要用：
+ *   通知的闸门是「这一轮够久」，只有真拖过阈值才测得出「够久才响」这件事）
  *
  * 记录（`MOCK_LLM_RECORD=<文件>`）：把这些请求的 body 逐行追加进去（JSONL）。
  * **所有 mode 通用**，不设就完全不影响行为。TUI 那条端到端判据靠它把「用户到底提交了什么」
@@ -30,6 +32,8 @@ import { createServer } from 'node:http'
 const mode = process.argv[2] ?? 'text'
 const recordFile = process.env.MOCK_LLM_RECORD
 const models = (process.env.MOCK_LLM_MODELS ?? '').split(',').map((s) => s.trim()).filter(Boolean)
+/** `slow` 模式：这一轮里**已经拖过一次**了（只拖第一个请求，见下面那条注释）。 */
+let 已拖过 = false
 /** 记录请求 body（可选）：TUI 端到端判据靠它拿「用户提交的原文」，见文件头。 */
 function record(body) {
   if (!recordFile) return
@@ -117,6 +121,12 @@ const server = createServer((req, res) => {
       }
     }
     res.writeHead(200, { 'content-type': 'application/json' })
+    // `slow`（刀20）：**只拖第一个请求**——一个回合里不止一次 LLM 调用（正文那条之后还有记忆提取
+    // 之类的尾巴），每个都拖就成了「回合 = 2×delay」，判据要的是「这一轮够久」而不是「拖两次」。
+    // 不写在上面的分支里：那些分支会提前 `return` 自己写响应；这里只对「落到默认文本」的那条路生效。
+    const delay = mode === 'slow' && !已拖过 ? Number(process.env.MOCK_LLM_DELAY_MS ?? '0') : 0
+    已拖过 = true
+    if (Number.isFinite(delay) && delay > 0) { setTimeout(() => res.end(JSON.stringify({ choices: [{ message, finish_reason: finish }], usage: { prompt_tokens: 5, completion_tokens: 5 } })), delay); return }
     res.end(JSON.stringify({ choices: [{ message, finish_reason: finish }], usage: { prompt_tokens: 5, completion_tokens: 5 } }))
   })
 })

@@ -33,6 +33,7 @@ import type { SwitchTarget, ThemeSwitchResult } from './panels.ts'
 import { modelChoices, type ModelChoices } from './models.ts'
 import { fileIndex } from './file-index.ts'
 import { resolveTheme, THEME_CHOICES, 主题名 } from './theme.ts'
+import { 标题序列, 标题文案, 清标题序列, 完成提示序列, 进度序列 } from './terminal-osc.ts'
 
 interface Session {
   /** 目标模式（spec/a2-plan-goal.md 演进）：缺省关。 */
@@ -204,6 +205,15 @@ export async function tuiChat(argv: string[]): Promise<void> {
   }
   /** 家目录（表头把长路径写成 `~/…`；`/status` 里仍是完整路径）。只读环境素材，只取一次。 */
   const 家目录 = process.env.HOME !== undefined && process.env.HOME !== '' ? process.env.HOME : undefined
+  /**
+   * 终端外提示（刀20）：**只在真 TTY 上写**（headless / 管道里没有终端可提示，写了也只是往管道塞垃圾）。
+   * 三样都是零宽序列（标题 / OSC 9;4 进度 / 跑完通知），屏上一个字不动——ink 的帧渲染不受影响。
+   */
+  const 外提示 = (序列: string): void => {
+    if (序列 !== '' && process.stdout.isTTY === true) process.stdout.write(序列)
+  }
+  /** 摆标题（空闲/忙碌两态）：起名之后标题跟着名字走，改名字/换会话时也要重摆（各一处调用）。 */
+  const 摆标题 = (忙: boolean): string => 标题序列(标题文案(当前.title, 忙))
   /** 表头 / `/status` / 换会话回执读的**同一份**会话事实。 */
   const infoOf = (): { sessionId: string; logFile: string; cwd: string; title: string; home?: string } => ({
     sessionId: 当前.sessionId, logFile: 当前.logFile, cwd, title: 当前.title,
@@ -303,6 +313,10 @@ export async function tuiChat(argv: string[]): Promise<void> {
     // 压缩还在飞就先等它（见 `压缩中` 的注释：同一份日志不能有两个写者）
     if (压缩中 !== undefined) await 压缩中
     const signal = interrupt.beginTurn()
+    // 刀20：这一轮开始就摆忙碌标题 + 让 tab 转起来（零宽序列，屏上的东西一个字不动）
+    const 起跑 = Date.now()
+    外提示(摆标题(true) + 进度序列('运行中'))
+    let 失败 = false
     try {
       const r = await s.runner.run({
         // 增量**原样透传**（刀15）：正文与思维链同一条通道、`kind` 在载荷里——此前这里只放行
@@ -314,8 +328,20 @@ export async function tuiChat(argv: string[]): Promise<void> {
         onToolResult,
       })
       return { reply: r.reply, usage: r.usage, ...(r.cost !== undefined ? { cost: r.cost } : {}) }
+    } catch (error) {
+      失败 = true
+      throw error
     } finally {
       interrupt.endTurn()
+      // 收尾的外提示：标题交还空闲态；失败**不**把进度条清掉（那一格留着 ✗ 才是这一轮的结果，
+      // 也只有它能告诉已经切走的用户「刚才那次挂了」）；跑完了就清（一轮跑完 tab 该回到常态）。
+      外提示(摆标题(false) + 进度序列(失败 && !signal.aborted ? '出错' : '完成'))
+      外提示(完成提示序列({
+        耗时毫秒: Date.now() - 起跑,
+        会话标题: 当前.title,
+        失败,
+        被中断: signal.aborted,
+      }))
     }
   }
   /**
@@ -328,6 +354,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
       await ensureSession(log, 当前.sessionId)
       await renameSession(log, title)
       当前.title = title // 装配方这份与壳那份一起更新（`/resume` 候选里读的就是它）
+      外提示(摆标题(false)) // 刀20：终端标题跟着新名字走（改名之前 tab 上还是旧名字）
       return { ok: true }
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) }
@@ -403,6 +430,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
     当前.sessionId = 历史.sessionId ?? 回落
     当前.title = 历史.title
     当前.memorySession = { injected: new Set(), used: 0 } // 换了会话 = 换一份「注入过哪些记忆」的账
+    外提示(摆标题(false)) // 刀20：换会话把终端标题也换过来（tab 上不该还挂着上一个会话的名字）
     return {
       ok: true as const,
       info: infoOf(),
@@ -460,6 +488,8 @@ export async function tuiChat(argv: string[]): Promise<void> {
   // 于是上面那台 InterruptController 永远收不到它 ⇒「回合中中断、空闲退出」是句空话
   // （而且 unmount 绕过了 dispose：装配的 LSP/MCP 子进程与 decision fiber 都不收尾）。
   // 关掉它，Ctrl+C 就作为普通按键进 useInput → app 转交 `interrupt.handleSigint()`。
+  // 起手摆一次终端标题（刀20）：`daluo` / `daluo · <会话名>`——标签页上看得见自己开的是哪个会话。
+  外提示(摆标题(false))
   const { unmount } = render(
     createTuiApp({
       meta: { model: s.llm.model, plan: s.planMode, contextWindow: s.compact.contextWindowTokens },
@@ -488,6 +518,9 @@ export async function tuiChat(argv: string[]): Promise<void> {
     { alternateScreen: true, exitOnCtrlC: false },
   )
   const dispose = async (): Promise<void> => {
+    // 刀20：退出时把外提示**交还**给终端（清标题 + 清进度）——否则 `daluo` 这个名字会留在
+    // 用户的标签页上，跑挂过的那一格 ✗ 也一直挂着，而 daluo 已经不在了。
+    外提示(清标题序列() + 进度序列('完成'))
     try { unmount() } catch { /* ignore */ }
     await s.assemblyClose()
     await s.decision.fiber.dispose()
