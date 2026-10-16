@@ -1,0 +1,119 @@
+
+ RUN  v3.2.7 /Users/zhangzhi/Documents/myproject/daluo
+
+ ✓ packages/core/test/session/storage/side-channel-degrade.test.ts (4 tests) 267ms
+ ✓ packages/core/test/session/storage/side-channel.test.ts (11 tests) 6590ms
+   ✓ 写盘调用点注册表：双向穷尽 > ★ 检测器实测的文件集合 ⇄ WRITE_SITES 两向相等，且计数逐个相等  3494ms
+   ✓ 写盘调用点注册表：双向穷尽 > ★ 防塌陷自证：扫描面与命中面都不许缩水，四种 role 都要出现  2991ms
+ ✓ packages/core/test/session/reclaim-gate.test.ts (13 tests) 4975ms
+   ✓ compactSession 真的过闸（候选产出之后、历史替换之前） > ★ 回收不够（摘要几乎和原文一样长）⇒ **不落 `compaction/summary`**，如实报告跳过原因  323ms
+   ✓ compactSession 真的过闸（候选产出之后、历史替换之前） > ★ 真回收（历史大、摘要小）⇒ 提交并报告回收量  1661ms
+   ✓ compactSession 真的过闸（候选产出之后、历史替换之前） > ★ 干跑 ≡ 真折叠：提交后的投影与干跑那一份逐条相同；干跑不污染活状态；拒绝不消耗 seq  2666ms
+ ✓ packages/core/test/session/compaction.test.ts (11 tests) 5393ms
+   ✓ compactSession 触发原语 > 真 EventLog append 会话 → compact → 折叠为 [摘要]+保留窗口，遮蔽 toolCalls 清空  658ms
+   ✓ 压缩后重注文件附件（P0-2） > ★ 压缩后模型仍能看到刚读过的文件正文与路径（此前遮蔽即永久丢）  710ms
+   ✓ 压缩后重注文件附件（P0-2） > 单文件超限 → 截断并**明说只重注了前 N 字符**（不假装是全文）  642ms
+   ✓ 压缩后重注文件附件（P0-2） > 最多重注 N 个文件、同一文件读两次只重注一次（新→旧去重）  1171ms
+   ✓ 压缩后重注文件附件（P0-2） > 读失败 → **如实记账**（skipped）且压缩仍成功（不成为新故障点）  1229ms
+   ✓ 压缩后重注文件附件（P0-2） > 只认文件类工具：bash 的 tool-call 不产生重注（防把命令当路径去读）  714ms
+ ✓ packages/core/test/session/scheduler/completion-guard.test.ts (68 tests) 7524ms
+   ✓ 自述未验证 → 未确认完成（A2b-4：免责变待办） > ranVerificationCommand：只认**成功通过的验证命令**（失败/后台/非验证命令都不算）  871ms
+   ✓ 独立验证（A2b-5 / 审计 B6：不只「跑过一条命令」，还要独立复检） > ★ independentVerificationPassed 读**结构化事件**：改动之后 verified 才算通过  533ms
+   ✓ 结构化豁免通道（A2b-4 补充：不可验证 → 登记声明，不靠文本猜） > unverifiableDeclarations：只认**合规**的结构化声明（旧格式/字段不全/失败结果都不算）  325ms
+ ✓ packages/core/test/session/compaction-reclaim-visibility.test.ts (5 tests) 4057ms
+   ✓ ★ reclaim 闸的裁决出口（工作流② 自审后续） > ★ **提交**也留痕（同一个事件类型，`committed: true` 区分），且数字与裁决一致  1952ms
+   ✓ ★ reclaim 闸的裁决出口（工作流② 自审后续） > ★ 记事件**不改变行为**：committed / reason 与只有闸时一模一样  1696ms
+ ✓ packages/core/test/session/scheduler/overflow.test.ts (9 tests) 10578ms
+   ✓ overflow step（注入信号） > ctx.overflow 触发 → compact（真跑）→ 回 request（游标回归，request 执行两次）  1324ms
+   ✓ compact step（真实 compaction 引擎） > 有 session → 真 append compaction/summary 且 next=request  1327ms
+   ✓ compact step（真实 compaction 引擎） > compact 后重置自动记忆去重/预算（镜像 request-step 预算压缩路径）  1909ms
+   ✓ compact step（真实 compaction 引擎） > ★ 熔断：超过 maxCompactions → 优雅停（end + ctx.compactionStop），不再 throw  1540ms
+   ✓ compact step（真实 compaction 引擎） > ★ 默认熔断阈值 = 3（对齐 claudecode/codex/sirius 的 3 次）  1687ms
+   ✓ compact step（真实 compaction 引擎） > keepMessages 逐次减半（ctx.compactBudget.keepMessages 优先）+ minKeep 下限  2728ms
+ ✓ packages/core/test/session/branch-summary.test.ts (12 tests) 3049ms
+   ✓ branchSummaryText：确定性渲染**被放弃路径**（源的 [atSeq+1..]） > 超长时保留**末尾**并标注省略（不假装是完整历史）  1582ms
+ ✓ packages/core/test/session/scheduler/denial-guard.test.ts (7 tests) 1867ms
+   ✓ denial-guard：循环中的连续提醒 > ★ 连续归零后重新计（新的一段打转值得再提醒）  356ms
+   ✓ denial-guard：累计越限直接中止（不等模型自己收尾） > ★ 累计 ≥20 且模型**从不发文本**也能被停下来（这正是挪进循环的意义）  773ms
+ ✓ packages/core/test/session/ask-channel.test.ts (15 tests) 2608ms
+   ✓ askChannel：权限 ask（布尔） > ★ 未知/已应答的 id 应答 → 抛（防同一条决定被重复沿用）  513ms
+   ✓ askChannel：结构化权限确认（选项 / 会话授予 / 改后批准） > ★ 未知 optionId ⇒ 抛且**不写 ask/answered**（答错一次不消耗这次询问）  610ms
+(node:75642) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+ ✓ packages/core/test/session/search-index.test.ts (16 tests) 2107ms
+ ✓ packages/core/test/session/storage/torn-tail.test.ts (12 tests) 882ms
+   ✓ 崩溃恢复完整链路（G3 端到端） > 残行 → restore 修复 → 续写 → 再次 restore 成功（会话真能续跑）  328ms
+ ✓ packages/core/test/session/reclaim-cooldown.test.ts (7 tests) 1077ms
+   ✓ ★ 端到端：冷却**真的省掉**那次摘要调用（工作流② 自审后续） > ★ 第一次拒绝后，第二次连摘要函数都不调（省钱是这条的全部意义）  310ms
+   ✓ ★ 端到端：冷却**真的省掉**那次摘要调用（工作流② 自审后续） > ★ 历史真的长过门槛 ⇒ 放行再试（冷却不是「永远不试」）  355ms
+   ✓ ★ 端到端：冷却**真的省掉**那次摘要调用（工作流② 自审后续） > ★ force 通道在冷却期间照样试（紧急恢复不该被冷却挡住）  410ms
+ ✓ packages/core/test/session/recovery.test.ts (8 tests) 906ms
+ ✓ packages/core/test/session/context-budget.test.ts (18 tests) 697ms
+   ✓ compactSession summarize 回调 > summarize 回调 → 摘要用其产出；回调抛错 → 回落 ruleSummary（摘要不成为故障点）  692ms
+ ✓ packages/core/test/session/lifecycle.test.ts (15 tests) 3054ms
+   ✓ forkSession：锚点必须在**回合边界**上（上游 "completed-turn prefix"，自审补） > ★ 省略 --at（fork 整个会话）不被边界规则拦——忠实复制源自己的状态  302ms
+ ✓ packages/core/test/session/storage/jsonl.test.ts (27 tests) 1500ms
+ ✓ packages/core/test/session/goal-ops.test.ts (7 tests) 708ms
+ ✓ packages/core/test/session/feedback.test.ts (8 tests) 918ms
+ ✓ packages/core/test/session/replay.test.ts (12 tests) 2220ms
+   ✓ 端到端：一次真 run 只靠磁盘日志就能完整重建 > ★ 重放读出的事件与运行时写入流逐条相同，且盘上折出的态与运行时对象折出的态同态  355ms
+   ✓ 端到端：一次真 run 只靠磁盘日志就能完整重建 > 端到端：会话续写（同一文件跑第二轮）后重放仍与运行时同态  556ms
+   ✓ 确定性：同一份日志重放两次逐字相同 > ★ renderSession 输出逐字相同；state 深比较相等  311ms
+   ✓ 规范形态：写回再读是稳定态 > ★ 真 run 产出的日志：重放 → 规范转写 → 写回新日志 → 再重放，事件与态逐条相同  326ms
+ ✓ packages/core/test/session/event-log.test.ts (18 tests) 880ms
+ ✓ packages/core/test/session/storage/jsonl-tail.test.ts (13 tests) 774ms
+ ✓ packages/core/test/session/context-injected.test.ts (4 tests) 812ms
+   ✓ 去重与追加（真请求） > ★ 块变了 ⇒ 追加在**尾部**，旧前缀逐字节保留（不是就地改）  451ms
+ ✓ packages/core/test/session/storage/event-log-repair.test.ts (3 tests) 299ms
+ ✓ packages/core/test/session/storage/atomic-file.test.ts (8 tests) 1025ms
+ ✓ packages/core/test/session/scheduler/steps.test.ts (2 tests) 303ms
+ ✓ packages/core/test/session/scheduler/text-loop-step.test.ts (5 tests) 319ms
+ ✓ packages/core/test/session/inbox.test.ts (12 tests) 776ms
+ ✓ packages/core/test/session/commands.test.ts (9 tests) 325ms
+ ✓ packages/core/test/session/in-process-state.test.ts (8 tests) 10256ms
+   ✓ 进程内状态逐条声明豁免：模块级可变绑定（spec/in-process-state.md） > ★ 正向穷尽：检测器实测的每个模块级可变状态都已在注册表里  3491ms
+   ✓ 进程内状态逐条声明豁免：模块级可变绑定（spec/in-process-state.md） > ★ 反向穷尽（无幽灵）：注册表里每条都能被检测器实测到  3218ms
+   ✓ 进程内状态逐条声明豁免：模块级可变绑定（spec/in-process-state.md） > ★ 扫描面下限：实测命中数 ≥ 18，注册表条数 ≥ 18（防塌陷 ⇒ 空集上的真命题）  3545ms
+ ✓ packages/core/test/session/session-labels.test.ts (9 tests) 413ms
+ ✓ packages/core/test/session/storage/forward-compat.test.ts (7 tests) 389ms
+ ✓ packages/core/test/session/usage.test.ts (10 tests) 979ms
+   ✓ runner E2E：usage 真落日志 > ★ 流式：末块带 usage → 同样落盘（流式路径不是缺口）  451ms
+ ✓ packages/core/test/session/storage/log-io.test.ts (10 tests) 453ms
+ ✓ packages/core/test/session/storage/repair-ledger.test.ts (7 tests) 562ms
+ ✓ packages/core/test/session/storage/event-size.test.ts (13 tests) 147ms
+ ✓ packages/core/test/session/extension-surface.test.ts (10 tests) 94ms
+stderr | packages/core/test/session/cross-process-writer.test.ts > 复现：跨进程往正在写的日志里 append > 看看发生什么
+PROBE 外部写入后，运行中的实例再 append → 失败：EventLog: 日志文件 "/var/folders/t5/8wf84qq16pq1rxfzz07nbj5c0000gn/T/daluo-xp-w4ud4x/s.jsonl" 已被外部改动（预期 dev=16777233 ino=203146055 size=102，实际 dev=16777233 ino=2031
+PROBE 运行中的实例看得见外部那条吗 = []
+
+ ✓ packages/core/test/session/cross-process-writer.test.ts (1 test) 130ms
+ ✓ packages/core/test/session/scheduler/scheduler.test.ts (9 tests) 34ms
+ ✓ packages/core/test/session/search.test.ts (7 tests) 222ms
+ ✓ packages/core/test/session/corruption-policy.test.ts (9 tests) 14398ms
+   ✓ 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 正向穷尽：检测器实测的每个读真相文件都已在注册表里  3409ms
+   ✓ 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 反向穷尽（无幽灵）：注册表里每条都能被真源码检测器实测到  3835ms
+   ✓ 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 条目保真：每条声明的 entry = 检测器在该文件实测到的入口（加一种新入口也必红）  3522ms
+   ✓ 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 防塌陷：文件数 ≥ 15，且 5 个读入口在扫描面上**全部**出现过  3629ms
+ ✓ packages/core/test/session/team-schema.test.ts (52 tests) 16ms
+ ✓ packages/core/test/session/event/schema.test.ts (49 tests) 16ms
+ ✓ packages/core/test/session/memory-log.test.ts (10 tests) 10ms
+ ✓ packages/core/test/session/trajectory.test.ts (10 tests) 5ms
+ ✓ packages/core/test/session/tree.test.ts (8 tests) 3ms
+ ✓ packages/core/test/session/token-meter.test.ts (19 tests) 7ms
+ ✓ packages/core/test/session/fold.test.ts (26 tests) 5ms
+ ✓ packages/core/test/session/cache-observability.test.ts (11 tests) 4ms
+ ✓ packages/core/test/session/title.test.ts (7 tests) 2ms
+ ✓ packages/core/test/session/commitment-ledger.test.ts (16 tests) 4ms
+ ✓ packages/core/test/session/team-write-scope.test.ts (15 tests) 3ms
+ ✓ packages/core/test/session/scheduler/text-loop.test.ts (10 tests) 3ms
+ ✓ packages/core/test/session/log-ref.test.ts (3 tests) 2ms
+ ✓ packages/core/test/session/session-model.test.ts (5 tests) 8ms
+ ✓ packages/core/test/session/token-estimator.test.ts (3 tests) 1ms
+ ✓ packages/core/test/session/user-dir-rule.test.ts (2 tests) 12ms
+
+ Test Files  57 passed (57)
+      Tests  705 passed (705)
+   Start at  17:19:13
+   Duration  69.56s (transform 5.07s, setup 1.88s, collect 166.03s, tests 94.67s, environment 5ms, prepare 61.17s)
+
+EXIT=0

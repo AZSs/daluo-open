@@ -1,0 +1,71 @@
+
+ RUN  v3.2.7 /Users/zhangzhi/Documents/myproject/daluo
+
+ ❯ packages/cli/test/usage.test.ts (13 tests | 2 failed) 528ms
+   ✓ usageForLog / usageForDir > ★ 单文件：合计 prompt/completion，并如实报「有账轮数 / 总轮数」 51ms
+   ✓ usageForLog / usageForDir > 目录：多会话按合计降序；损坏文件标 corrupt 不炸整表 86ms
+   ✓ usageForLog / usageForDir > 目录不存在 → 空表（不抛） 1ms
+   ✓ 读侧展示：缓存命中率（prompt cache 是否生效的唯一观测面） > ★ 有 cachedTokens → 报表含 cache 数字与命中率；一轮都没报 → 不显示（不伪装 0%） 78ms
+   ✓ 读侧展示：缓存命中率（prompt cache 是否生效的唯一观测面） > ★ 报告带 G8-04 诊断：无缓存账时不伪装 0%，有首冷 + 稳态命中时给出排除口径 30ms
+   ✓ 当前压力（G7-20，spec/token-meter.md）：与累计账是两个口径 > ★ 每份报告带单一快照：有实测锚点 ⇒ 来源 usage、totalTokens 用实测值 37ms
+   ✓ 当前压力（G7-20，spec/token-meter.md）：与累计账是两个口径 > ★ renderUsage 多一行「当前压力」（含来源与带符号差额） 37ms
+   ✓ 当前压力（G7-20，spec/token-meter.md）：与累计账是两个口径 > ★ 损坏会话 ⇒ 不给快照（那份账本身不可信）⇒ 不多印那行 12ms
+   ✓ 只读纪律：算用量不改会话文件（spec/session-replay.md 决策 3） > ★ 对末行残行的会话跑 usageForDir：文件字节不变、无修复账（修前必红） 51ms
+   × 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ 末行残行 ⇒ 报告带 truncated: true（不是 corrupt——残行可恢复） 47ms
+     → expected undefined to be true // Object.is equality
+   × 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ renderUsage 把残行印成 [torn-tail]（与 [corrupt] 并列的第二个出口） 44ms
+     → expected 's.jsonl  1/2 轮有账  prompt 100  complet…' to contain '[torn-tail]'
+   ✓ 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > 干净会话 ⇒ 不带 truncated（不误报） 41ms
+   ✓ 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ 既有语义不回退：throw 类损坏仍印 [corrupt]（新增的 torn-tail 出口不许顶掉它） 12ms
+
+ Test Files  1 failed (1)
+      Tests  2 failed | 11 passed (13)
+   Start at  14:26:57
+   Duration  9.18s (transform 1.52s, setup 66ms, collect 6.80s, tests 528ms, environment 0ms, prepare 304ms)
+
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  packages/cli/test/usage.test.ts > 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ 末行残行 ⇒ 报告带 truncated: true（不是 corrupt——残行可恢复）
+AssertionError: expected undefined to be true // Object.is equality
+
+[32m- Expected:[39m 
+true
+
+[31m+ Received:[39m 
+undefined
+
+ ❯ packages/cli/test/usage.test.ts:170:25
+    168| 
+    169|     const r = await usageForLog(file, 's.jsonl')
+    170|     expect(r.truncated).toBe(true)
+       |                         ^
+    171|     expect(r.corrupt).toBeUndefined() // 残行 ≠ 损坏：用量照算
+    172|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  packages/cli/test/usage.test.ts > 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ renderUsage 把残行印成 [torn-tail]（与 [corrupt] 并列的第二个出口）
+AssertionError: expected 's.jsonl  1/2 轮有账  prompt 100  complet…' to contain '[torn-tail]'
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- [torn-tail][39m
+[31m+ s.jsonl  1/2 轮有账  prompt 100  completion 20  合计 120  (1 轮无 usage 记录)[39m
+[31m+   cache 诊断：provider 未回缓存指标（0/1 轮有账）——无法判定命中率[39m
+[31m+   当前压力 101 tok（表层 1 · 与锚点 -99）· 来源 实测锚点 · 读了 4 条事件[39m
+[31m+[39m
+[31m+ 合计：1/2 轮有账  prompt 100  completion 20  合计 120 tokens[39m
+[31m+[39m
+
+ ❯ packages/cli/test/usage.test.ts:180:63
+    178|     await appendFile(file, '{"sessionId":"s1","seq":5,"ts":"2026-09-14…
+    179| 
+    180|     expect(renderUsage([await usageForLog(file, 's.jsonl')])).toContai…
+       |                                                               ^
+    181|   })
+    182| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+

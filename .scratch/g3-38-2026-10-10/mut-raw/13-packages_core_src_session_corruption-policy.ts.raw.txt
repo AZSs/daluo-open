@@ -1,0 +1,35 @@
+
+ RUN  v3.2.7 /Users/zhangzhi/Documents/myproject/daluo
+
+ ❯ packages/core/test/session/corruption-policy.test.ts (9 tests | 1 failed) 3504ms
+   ✓ 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 正向穷尽：检测器实测的每个读真相文件都已在注册表里  920ms
+   ✓ 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 反向穷尽（无幽灵）：注册表里每条都能被真源码检测器实测到  856ms
+   ✓ 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 条目保真：每条声明的 entry = 检测器在该文件实测到的入口（加一种新入口也必红）  844ms
+   ✓ 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 防塌陷：文件数 ≥ 15，且 5 个读入口在扫描面上**全部**出现过  876ms
+   ✓ 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 清单自证：注册表里每个 file 都真实存在（错别字会让守卫永远返空） 0ms
+   × 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 声明成文：why 够长且 policy / notice 取值合法（静默必须是有据的） 6ms
+     → packages/core/src/session/storage/jsonl.ts 的 why 太短: expected 2 to be greater than or equal to 12
+   ✓ 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 检测器自证：真读点必须报出 0ms
+   ✓ 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 检测器自证（负例·注释）：注释里的入口名不许报 0ms
+   ✓ 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 检测器自证（负例·无读点）：不含读入口的源码不许报 0ms
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 8 passed (9)
+   Start at  14:28:35
+   Duration  5.69s (transform 65ms, setup 74ms, collect 94ms, tests 3.50s, environment 0ms, prepare 331ms)
+
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 声明成文：why 够长且 policy / notice 取值合法（静默必须是有据的）
+AssertionError: packages/core/src/session/storage/jsonl.ts 的 why 太短: expected 2 to be greater than or equal to 12
+ ❯ packages/core/test/session/corruption-policy.test.ts:141:50
+    139|   it('★ 声明成文：why 够长且 policy / notice 取值合法（静默必须是有据的）', () => {
+    140|     for (const e of TRUTH_READ_PATHS) {
+    141|       expect(e.why.length, `${e.file} 的 why 太短`).toBeGreaterThanOrEqua…
+       |                                                  ^
+    142|       expect(合法policy.has(e.policy), `${e.file} 的 policy 非法：${e.policy…
+    143|       expect(合法notice.has(e.notice), `${e.file} 的 notice 非法：${e.notice…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+

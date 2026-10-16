@@ -260,13 +260,13 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   /** 内容区宽（终端列数 - 左右页边距，刀18）：状态栏裁剪、表头硬裁、面板开窗共用这一个数。 */
   const 内容宽 = contentWidth(termCols)
   /**
-   * 表头（刀18）：从**同一批事实**拼一行（标题/会话 id + 模型 + 短 cwd）——此前是装配方拼好的一整串
-   * 传进来，长 cwd 把它折成两三行、还多一份模型名（状态栏里也有）。
+   * 表头（刀18）：从**同一批事实**拼一行（标题 + 模型 + 短 cwd）——此前是装配方拼好的一整串传进来，
+   * 长 cwd 把它折成两三行、还多一份模型名（状态栏里也有）。
    * 超宽**硬裁不折行**：表头折一行就少吃一行消息区，而它承载的只是「我在哪、用哪个模型」
-   * （完整路径与全部读数在 `/status`）。
+   * （完整路径、会话 id 与全部读数在 `/status`）。
    */
   const 表头 = headerLine({
-    title: 标题, sessionId: props.info.sessionId, model: 模型, cwd: props.info.cwd,
+    title: 标题, model: 模型, cwd: props.info.cwd,
     ...(props.info.home !== undefined ? { home: props.info.home } : {}),
   }, 内容宽)
 

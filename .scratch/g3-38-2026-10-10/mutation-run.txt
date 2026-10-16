@@ -1,0 +1,101 @@
+✓ 基线绿（packages/cli/test/ls.test.ts packages/cli/test/usage.test.ts packages/core/test/session/corruption-policy.test.ts）——       Tests  41 passed (41)
+  开始跑 17 条变异
+
+✓ M1 ls.ts 丢掉 truncated 出口（残行对使用者不可见）：退出码 1，目标跑过 ✓，断言失败 有，还原一致 ✓（03571a63）  Tests  2 failed | 17 passed (19)
+      ↳ 变红：packages/cli/test/ls.test.ts > 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ 末行残行 ⇒ 该行标 truncated（不是 corrupt——残行可恢复）
+      ↳ 变红：packages/cli/test/ls.test.ts > 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ printSessions 把残行印成 [torn-tail]（与 [corrupt] 并列的第二个出口）
+✓ M2 ls.ts 打印壳不再印 [torn-tail]：退出码 1，目标跑过 ✓，断言失败 有，还原一致 ✓（03571a63）  Tests  1 failed | 18 passed (19)
+      ↳ 变红：packages/cli/test/ls.test.ts > 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ printSessions 把残行印成 [torn-tail]（与 [corrupt] 并列的第二个出口）
+✓ M3 ls.ts 打印壳不再印 [corrupt]（既有出口被顶掉）：退出码 1，目标跑过 ✓，断言失败 有，还原一致 ✓（03571a63）  Tests  1 failed | 18 passed (19)
+      ↳ 变红：packages/cli/test/ls.test.ts > printSessions（打印壳——防糊弄：真输出到 stdout） > 列会话：每行含 file/sessionId/事件数/摘要截断 + corrupt 标注
+✓ M4 usage.ts 丢掉 truncated 出口：退出码 1，目标跑过 ✓，断言失败 有，还原一致 ✓（992921d2）  Tests  2 failed | 11 passed (13)
+      ↳ 变红：packages/cli/test/usage.test.ts > 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ 末行残行 ⇒ 报告带 truncated: true（不是 corrupt——残行可恢复）
+      ↳ 变红：packages/cli/test/usage.test.ts > 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ renderUsage 把残行印成 [torn-tail]（与 [corrupt] 并列的第二个出口）
+✓ M5 usage.ts 渲染丢掉 [torn-tail] 出口：退出码 1，目标跑过 ✓，断言失败 有，还原一致 ✓（992921d2）  Tests  1 failed | 12 passed (13)
+      ↳ 变红：packages/cli/test/usage.test.ts > 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ renderUsage 把残行印成 [torn-tail]（与 [corrupt] 并列的第二个出口）
+✓ M6 usage.ts 渲染丢掉 [corrupt] 分支（既有语义不回退）：退出码 1，目标跑过 ✓，断言失败 有，还原一致 ✓（992921d2）  Tests  1 failed | 12 passed (13)
+      ↳ 变红：packages/cli/test/usage.test.ts > 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ 既有语义不回退：throw 类损坏仍印 [corrupt]（新增的 torn-tail 出口不许顶掉它）
+✓ M7 检测器·去注释失效（注释里的入口名会被报出来）：退出码 1，目标跑过 ✓，断言失败 有，还原一致 ✓（968877ae）  Tests  3 failed | 6 passed (9)
+      ↳ 变红：packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 正向穷尽：检测器实测的每个读真相文件都已在注册表里
+      ↳ 变红：packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 条目保真：每条声明的 entry = 检测器在该文件实测到的入口（加一种新入口也必红）
+      ↳ 变红：packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 检测器自证（负例·注释）：注释里的入口名不许报
+✓ M8 检测器·定义处也计入（前界 (?<!function ) 失效）：退出码 1，目标跑过 ✓，断言失败 有，还原一致 ✓（968877ae）  Tests  1 failed | 8 passed (9)
+      ↳ 变红：packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 条目保真：每条声明的 entry = 检测器在该文件实测到的入口（加一种新入口也必红）
+✓ M9 检测器·永不登记（塌陷成空集）：退出码 1，目标跑过 ✓，断言失败 有，还原一致 ✓（968877ae）  Tests  4 failed | 5 passed (9)
+      ↳ 变红：packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 反向穷尽（无幽灵）：注册表里每条都能被真源码检测器实测到
+      ↳ 变红：packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 条目保真：每条声明的 entry = 检测器在该文件实测到的入口（加一种新入口也必红）
+      ↳ 变红：packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 防塌陷：文件数 ≥ 15，且 5 个读入口在扫描面上**全部**出现过
+      ↳ 变红：packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 检测器自证：真读点必须报出
+✓ M10 检测器·无读点的文件也登记（负例失效）：退出码 1，目标跑过 ✓，断言失败 有，还原一致 ✓（968877ae）  Tests  3 failed | 6 passed (9)
+      ↳ 变红：packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 正向穷尽：检测器实测的每个读真相文件都已在注册表里
+      ↳ 变红：packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 检测器自证（负例·注释）：注释里的入口名不许报
+      ↳ 变红：packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 检测器自证（负例·无读点）：不含读入口的源码不许报
+✓ M11 注册表·policy 取值非法：退出码 1，目标跑过 ✓，断言失败 有，还原一致 ✓（e70f3a3d）  Tests  1 failed | 8 passed (9)
+      ↳ 变红：packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 声明成文：why 够长且 policy / notice 取值合法（静默必须是有据的）
+✓ M12 注册表·notice 取值非法：退出码 1，目标跑过 ✓，断言失败 有，还原一致 ✓（e70f3a3d）  Tests  1 failed | 8 passed (9)
+      ↳ 变红：packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 声明成文：why 够长且 policy / notice 取值合法（静默必须是有据的）
+✓ M13 注册表·why 太短（声明不成文）：退出码 1，目标跑过 ✓，断言失败 有，还原一致 ✓（e70f3a3d）  Tests  1 failed | 8 passed (9)
+      ↳ 变红：packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 声明成文：why 够长且 policy / notice 取值合法（静默必须是有据的）
+✓ M14 注册表·file 指到不存在的路径：退出码 1，目标跑过 ✓，断言失败 有，还原一致 ✓（e70f3a3d）  Tests  4 failed | 5 passed (9)
+      ↳ 变红：packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 正向穷尽：检测器实测的每个读真相文件都已在注册表里
+      ↳ 变红：packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 反向穷尽（无幽灵）：注册表里每条都能被真源码检测器实测到
+      ↳ 变红：packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 条目保真：每条声明的 entry = 检测器在该文件实测到的入口（加一种新入口也必红）
+      ↳ 变红：packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 清单自证：注册表里每个 file 都真实存在（错别字会让守卫永远返空）
+✓ M15 注册表·整条删掉（实测有、声明无）：退出码 1，目标跑过 ✓，断言失败 有，还原一致 ✓（e70f3a3d）  Tests  1 failed | 8 passed (9)
+      ↳ 变红：packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 正向穷尽：检测器实测的每个读真相文件都已在注册表里
+✓ M16 注册表·塞一条幽灵（声明有、实测无）：退出码 1，目标跑过 ✓，断言失败 有，还原一致 ✓（e70f3a3d）  Tests  2 failed | 7 passed (9)
+      ↳ 变红：packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 反向穷尽（无幽灵）：注册表里每条都能被真源码检测器实测到
+      ↳ 变红：packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 条目保真：每条声明的 entry = 检测器在该文件实测到的入口（加一种新入口也必红）
+✓ M17 注册表·entry 改错（该文件的入口种类被写歪）：退出码 1，目标跑过 ✓，断言失败 有，还原一致 ✓（e70f3a3d）  Tests  1 failed | 8 passed (9)
+      ↳ 变红：packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 条目保真：每条声明的 entry = 检测器在该文件实测到的入口（加一种新入口也必红）
+
+════════ kill matrix（实测变红的判据）════════
+✓ M1 ls.ts 丢掉 truncated 出口（残行对使用者不可见）
+     packages/cli/test/ls.test.ts > 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ 末行残行 ⇒ 该行标 truncated（不是 corrupt——残行可恢复）
+     packages/cli/test/ls.test.ts > 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ printSessions 把残行印成 [torn-tail]（与 [corrupt] 并列的第二个出口）
+✓ M2 ls.ts 打印壳不再印 [torn-tail]
+     packages/cli/test/ls.test.ts > 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ printSessions 把残行印成 [torn-tail]（与 [corrupt] 并列的第二个出口）
+✓ M3 ls.ts 打印壳不再印 [corrupt]（既有出口被顶掉）
+     packages/cli/test/ls.test.ts > printSessions（打印壳——防糊弄：真输出到 stdout） > 列会话：每行含 file/sessionId/事件数/摘要截断 + corrupt 标注
+✓ M4 usage.ts 丢掉 truncated 出口
+     packages/cli/test/usage.test.ts > 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ 末行残行 ⇒ 报告带 truncated: true（不是 corrupt——残行可恢复）
+     packages/cli/test/usage.test.ts > 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ renderUsage 把残行印成 [torn-tail]（与 [corrupt] 并列的第二个出口）
+✓ M5 usage.ts 渲染丢掉 [torn-tail] 出口
+     packages/cli/test/usage.test.ts > 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ renderUsage 把残行印成 [torn-tail]（与 [corrupt] 并列的第二个出口）
+✓ M6 usage.ts 渲染丢掉 [corrupt] 分支（既有语义不回退）
+     packages/cli/test/usage.test.ts > 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ 既有语义不回退：throw 类损坏仍印 [corrupt]（新增的 torn-tail 出口不许顶掉它）
+✓ M7 检测器·去注释失效（注释里的入口名会被报出来）
+     packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 正向穷尽：检测器实测的每个读真相文件都已在注册表里
+     packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 条目保真：每条声明的 entry = 检测器在该文件实测到的入口（加一种新入口也必红）
+     packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 检测器自证（负例·注释）：注释里的入口名不许报
+✓ M8 检测器·定义处也计入（前界 (?<!function ) 失效）
+     packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 条目保真：每条声明的 entry = 检测器在该文件实测到的入口（加一种新入口也必红）
+✓ M9 检测器·永不登记（塌陷成空集）
+     packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 反向穷尽（无幽灵）：注册表里每条都能被真源码检测器实测到
+     packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 条目保真：每条声明的 entry = 检测器在该文件实测到的入口（加一种新入口也必红）
+     packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 防塌陷：文件数 ≥ 15，且 5 个读入口在扫描面上**全部**出现过
+     packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 检测器自证：真读点必须报出
+✓ M10 检测器·无读点的文件也登记（负例失效）
+     packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 正向穷尽：检测器实测的每个读真相文件都已在注册表里
+     packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 检测器自证（负例·注释）：注释里的入口名不许报
+     packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 检测器自证（负例·无读点）：不含读入口的源码不许报
+✓ M11 注册表·policy 取值非法
+     packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 声明成文：why 够长且 policy / notice 取值合法（静默必须是有据的）
+✓ M12 注册表·notice 取值非法
+     packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 声明成文：why 够长且 policy / notice 取值合法（静默必须是有据的）
+✓ M13 注册表·why 太短（声明不成文）
+     packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 声明成文：why 够长且 policy / notice 取值合法（静默必须是有据的）
+✓ M14 注册表·file 指到不存在的路径
+     packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 正向穷尽：检测器实测的每个读真相文件都已在注册表里
+     packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 反向穷尽（无幽灵）：注册表里每条都能被真源码检测器实测到
+     packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 条目保真：每条声明的 entry = 检测器在该文件实测到的入口（加一种新入口也必红）
+     packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 清单自证：注册表里每个 file 都真实存在（错别字会让守卫永远返空）
+✓ M15 注册表·整条删掉（实测有、声明无）
+     packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 正向穷尽：检测器实测的每个读真相文件都已在注册表里
+✓ M16 注册表·塞一条幽灵（声明有、实测无）
+     packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 反向穷尽（无幽灵）：注册表里每条都能被真源码检测器实测到
+     packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 条目保真：每条声明的 entry = 检测器在该文件实测到的入口（加一种新入口也必红）
+✓ M17 注册表·entry 改错（该文件的入口种类被写歪）
+     packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 条目保真：每条声明的 entry = 检测器在该文件实测到的入口（加一种新入口也必红）
+
+全部变异真红（每条都让目标判据**以断言失败**变红）

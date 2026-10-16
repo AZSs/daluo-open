@@ -1,0 +1,46 @@
+
+ RUN  v3.2.7 /Users/zhangzhi/Documents/myproject/daluo
+
+ ❯ packages/core/test/agent/tools/tool-names.test.ts (2 tests | 1 failed) 2666ms
+   × 结构门：工具名单一来源（names.ts） > ★ 判据①：工具名位置不得出现字面量；判据②：无歧义工具名不得作字面量 2665ms
+     → 硬编码工具名 3 处：
+packages/core/src/session/storage/side-channel.ts:96 [字面量] write_file
+packages/core/src/session/storage/side-channel.ts:105 [字面量] multiedit
+packages/core/src/session/storage/side-channel.ts:108 [字面量] multiedit: expected [ …(3) ] to deeply equal []
+   ✓ 结构门：工具名单一来源（names.ts） > ★ 渲染后不得残留未求值插值（守住「改了常量但插值没生效 → 模型看到 ${BASH}」这一失败模式） 0ms
+ ✓ packages/core/test/agent/turn-heartbeat-wiring.test.ts (2 tests) 285ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  packages/core/test/agent/tools/tool-names.test.ts > 结构门：工具名单一来源（names.ts） > ★ 判据①：工具名位置不得出现字面量；判据②：无歧义工具名不得作字面量
+AssertionError: 硬编码工具名 3 处：
+packages/core/src/session/storage/side-channel.ts:96 [字面量] write_file
+packages/core/src/session/storage/side-channel.ts:105 [字面量] multiedit
+packages/core/src/session/storage/side-channel.ts:108 [字面量] multiedit: expected [ …(3) ] to deeply equal []
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- [][39m
+[31m+ [[39m
+[31m+   "packages/core/src/session/storage/side-channel.ts:96 [字面量] write_file",[39m
+[31m+   "packages/core/src/session/storage/side-channel.ts:105 [字面量] multiedit",[39m
+[31m+   "packages/core/src/session/storage/side-channel.ts:108 [字面量] multiedit",[39m
+[31m+ ][39m
+
+ ❯ packages/core/test/agent/tools/tool-names.test.ts:161:84
+    159|       })
+    160|     }
+    161|     expect(violations, `硬编码工具名 ${violations.length} 处：\n${violations.j…
+       |                                                                                    ^
+    162|   }, 30_000)
+    163| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed | 1 passed (2)
+      Tests  1 failed | 3 passed (4)
+   Start at  17:24:25
+   Duration  7.48s (transform 1.16s, setup 147ms, collect 5.44s, tests 2.95s, environment 0ms, prepare 859ms)
+

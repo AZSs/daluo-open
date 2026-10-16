@@ -1,0 +1,14 @@
+工作区 = /var/folders/t5/8wf84qq16pq1rxfzz07nbj5c0000gn/T/daluo-probe-snap-LXJxLl
+并发 6 次打点（各自 scoped 到 f<i>.txt）…
+
+#0 ok=false 失败 files=- reason=git init 失败：致命错误：无法拷贝 '/opt/homebrew/opt/git/share/git-core/templates/info/exclude' 至 '/private/var/folders/t5/8wf84qq16pq1rxfzz07nbj5c0000gn/T/daluo-probe-snap-LXJxLl/.daluo/snapshots/shadow.git/info/exclude': File exists
+#1 ok=true 成 files=1 reason=-
+#2 ok=false 失败 files=- reason=git init 失败：致命错误：无法拷贝 '/opt/homebrew/opt/git/share/git-core/templates/info/exclude' 至 '/private/var/folders/t5/8wf84qq16pq1rxfzz07nbj5c0000gn/T/daluo-probe-snap-LXJxLl/.daluo/snapshots/shadow.git/info/exclude': File exists
+#3 ok=false 失败 files=- reason=git init 失败：致命错误：无法拷贝 '/opt/homebrew/opt/git/share/git-core/templates/info/exclude' 至 '/private/var/folders/t5/8wf84qq16pq1rxfzz07nbj5c0000gn/T/daluo-probe-snap-LXJxLl/.daluo/snapshots/shadow.git/info/exclude': File exists
+#4 ok=false 失败 files=- reason=git init 失败：致命错误：无法拷贝 '/opt/homebrew/opt/git/share/git-core/templates/info/exclude' 至 '/private/var/folders/t5/8wf84qq16pq1rxfzz07nbj5c0000gn/T/daluo-probe-snap-LXJxLl/.daluo/snapshots/shadow.git/info/exclude': File exists
+#5 ok=false 失败 files=- reason=git init 失败：致命错误：无法拷贝 '/opt/homebrew/opt/git/share/git-core/templates/info/exclude' 至 '/private/var/folders/t5/8wf84qq16pq1rxfzz07nbj5c0000gn/T/daluo-probe-snap-LXJxLl/.daluo/snapshots/shadow.git/info/exclude': File exists
+
+并发 6 次：ok 1 / fail 5；串味 0 条
+影子仓库里的快照条数 = 1（list ok=true）
+
+⇒ 并发面确有洞（丢快照 / 串味）—— 「per-key 串行」的靶子成立

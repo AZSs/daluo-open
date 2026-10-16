@@ -92,9 +92,8 @@ export function shortenPath(path: string, home?: string, keep = 2): string {
 
 /** 表头素材（壳按同一份事实拼——表头、状态栏、`/status` 读的是**同一批值**，不存三份）。 */
 export interface HeaderFacts {
-  /** 会话标题（`/rename` 起过名字才有；空串 = 没名字）。 */
+  /** 会话标题（`/rename` 起过名字才有；空串 = 没名字 ⇒ 这一段整个不出现）。 */
   title: string
-  sessionId: string
   model: string
   cwd: string
   /** 家目录（把长路径写成 `~/…`；缺省就按原路径截）。 */
@@ -102,12 +101,15 @@ export interface HeaderFacts {
 }
 
 /**
- * 表头**一行**（`daluo TUI · <会话> · <模型> · <短 cwd>`）。超宽**硬裁**不折行——
+ * 表头**一行**（`daluo TUI[ · <标题>] · <模型> · <短 cwd>`）。超宽**硬裁**不折行——
  * 表头折行会把消息区挤掉一行，而它承载的只是「我在哪、用哪个模型」这种一眼的事（细节在 `/status`）。
- * 会话有名字就显示名字（`/rename` 的用处就在这儿：一屏里认出是哪次会话）。
+ *
+ * 没起名时**不摆会话 id**：表头答的是「这是什么、在哪」，而 id 是身份、是「这是哪一次会话」的读数
+ * （`/status` 里给，`daluo ls` 也给）。摆在这里的是一串 `t-<时间戳>`，18 个字符会把模型与短路径
+ * 一路挤到折行边缘——标题起来了才值得占这一段（`/rename` 的用处就在这儿：一眼认出是哪次会话）。
  */
 export function headerLine(f: HeaderFacts, width?: number): string {
-  const 会话 = f.title === '' ? f.sessionId : f.title
-  const 文本 = `daluo TUI · ${会话} · ${f.model} · ${shortenPath(f.cwd, f.home)}`
+  const 段 = ['daluo TUI', ...(f.title === '' ? [] : [f.title]), f.model, shortenPath(f.cwd, f.home)]
+  const 文本 = 段.join(' · ')
   return width === undefined || width <= 0 ? 文本 : clipToWidth(文本, width)
 }

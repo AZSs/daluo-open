@@ -1,0 +1,14 @@
+
+ RUN  v3.2.7 /Users/zhangzhi/Documents/myproject/daluo
+
+ ✓ packages/core/test/scripts/gate-red-proof.test.ts (14 tests) 69480ms
+   ✓ 闸：闸的闸（G10-13） > ★ G2 真跑：声明的违规码与实际不符（声明 3、实际 1）⇒ 报违规  343ms
+   ✓ 闸：闸的闸（G10-13） > ★ G2 正控：同一份填充**不注入违规** ⇒ 零违规（排掉「永远红的闸」也合格）  358ms
+   ✓ 闸：闸的闸（G10-13） > ★ G2 主证：注册表里**每一条**违规夹具都真的红（退出码 == 声明的违规码）  44533ms
+   ✓ 闸：闸的闸（G10-13） > 真树下绿 + 自报读数（真跑全部六条）  23620ms
+
+ Test Files  1 passed (1)
+      Tests  14 passed (14)
+   Start at  15:50:07
+   Duration  72.03s (transform 103ms, setup 100ms, collect 171ms, tests 69.48s, environment 0ms, prepare 519ms)
+

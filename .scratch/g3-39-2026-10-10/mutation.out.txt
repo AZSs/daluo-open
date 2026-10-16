@@ -1,0 +1,10 @@
+✓ 基线绿（packages/core/test/session/replay.test.ts packages/cli/test/ls.test.ts packages/cli/test/usage.test.ts）——开始跑 6 条变异
+
+✓ M1 端到端等价：fold 漏折末条（盘上态 ≠ 运行时态）：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（2f02aaf4）
+✓ M2 只读：replayFile 注入 repairTornTail（读入口偷偷写文件）：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（2f02aaf4）
+✓ M3 如实报：torn tail 信息被吞（返回值不带 truncated）：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（2f02aaf4）
+✓ M4 规范转写：renderSession 漏首条（规范形态丢事件）：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（2f02aaf4）
+✓ M5 CLI 只读：daluo ls 回退到会写的 EventLog.restore：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（8702c5d4）
+✓ M6 CLI 只读：daluo usage 回退到会写的 EventLog.restore：退出码 1，目标测试跑过 ✓，断言失败 有，还原逐字节一致 ✓（34d4ef58）
+
+全部变异真红（每条都让目标判据**以断言失败**变红）

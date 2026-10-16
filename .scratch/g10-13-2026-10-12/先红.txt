@@ -1,0 +1,234 @@
+
+ RUN  v3.2.7 /Users/zhangzhi/Documents/myproject/daluo
+
+ ❯ packages/core/test/scripts/gate-red-proof.test.ts (14 tests | 12 failed) 304ms
+   × 闸：闸的闸（G10-13） > ★ G1 三向穷尽：多了一个没登记的闸 ⇒ 报违规 8ms
+     → expected '' to contain 'check-zed.ts'
+   × 闸：闸的闸（G10-13） > ★ G1 三向穷尽：登记了却不在 check 链里 ⇒ 报违规（这个闸根本没在跑） 0ms
+     → expected '' to contain 'check:completeness'
+   × 闸：闸的闸（G10-13） > ★ G1 三向穷尽：链里挂着一条不存在的闸 ⇒ 报违规 0ms
+     → expected '' to contain 'check-erasable.ts'
+   ✓ 闸：闸的闸（G10-13） > ★ G1 正控：三向一致 ⇒ 零违规 0ms
+   × 闸：闸的闸（G10-13） > ★ G3 退出码分档：违规码与失效码相同 ⇒ 报违规（红与「闸自己坏了」分不开） 1ms
+     → expected 0 to be greater than 0
+   × 闸：闸的闸（G10-13） > ★ G3 退出码分档：违规码为 0 ⇒ 报违规（0 是「通过」，不是「抓住人」） 0ms
+     → expected 0 to be greater than 0
+   × 闸：闸的闸（G10-13） > ★ G4 注册表塌陷 ⇒ 报违规（不是「三向穷尽在空集上通过」） 0ms
+     → expected 0 to be greater than 0
+   × 闸：闸的闸（G10-13） > ★ G2 真跑：声明的违规码与实际不符（声明 3、实际 1）⇒ 报违规 0ms
+     → expected '' to contain '3'
+   ✓ 闸：闸的闸（G10-13） > ★ G2 正控：同一份填充**不注入违规** ⇒ 零违规（排掉「永远红的闸」也合格） 0ms
+   × 闸：闸的闸（G10-13） > ★ G2 主证：注册表里**每一条**违规夹具都真的红（退出码 == 声明的违规码） 0ms
+     → expected 0 to be greater than 0
+   × 闸：闸的闸（G10-13） > ★ 内建自检：注入一个「永远放行」的判定 ⇒ 当场报失败 1ms
+     → expected true to be false // Object.is equality
+   × 闸：闸的闸（G10-13） > 真树下绿 + 自报读数（真跑全部六条） 90ms
+     → expected '' to contain '已核'
+   × 闸：闸的闸（G10-13） > 闸门失效与「有闸没红过」分得开：读不到 package.json ⇒ exit 2（不是 1） 88ms
+     → expected +0 to be 2 // Object.is equality
+   × 闸：闸的闸（G10-13） > ★ 端到端：合成仓里多一个未登记的闸 ⇒ 真跑闸 exit 1，并点名它 113ms
+     → expected +0 to be 1 // Object.is equality
+
+⎯⎯⎯⎯⎯⎯ Failed Tests 12 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  packages/core/test/scripts/gate-red-proof.test.ts > 闸：闸的闸（G10-13） > ★ G1 三向穷尽：多了一个没登记的闸 ⇒ 报违规
+AssertionError: expected '' to contain 'check-zed.ts'
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- check-zed.ts[39m
+
+ ❯ packages/core/test/scripts/gate-red-proof.test.ts:78:48
+     76|   it('★ G1 三向穷尽：多了一个没登记的闸 ⇒ 报违规', () => {
+     77|     const 违规 = 判定结构(现状({ 文件集: ['scripts/check-erasable.ts', 'scripts/c…
+     78|     expect(违规.map((v) => v.detail).join('\n')).toContain('check-zed.ts…
+       |                                                ^
+     79|     expect(违规.length).toBeGreaterThan(0)
+     80|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/12]⎯
+
+ FAIL  packages/core/test/scripts/gate-red-proof.test.ts > 闸：闸的闸（G10-13） > ★ G1 三向穷尽：登记了却不在 check 链里 ⇒ 报违规（这个闸根本没在跑）
+AssertionError: expected '' to contain 'check:completeness'
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- check:completeness[39m
+
+ ❯ packages/core/test/scripts/gate-red-proof.test.ts:84:48
+     82|   it('★ G1 三向穷尽：登记了却不在 check 链里 ⇒ 报违规（这个闸根本没在跑）', () => {
+     83|     const 违规 = 判定结构(现状({ 命令集: new Map([['check:erasable', 'node script…
+     84|     expect(违规.map((v) => v.detail).join('\n')).toContain('check:comple…
+       |                                                ^
+     85|     expect(违规.length).toBeGreaterThan(0)
+     86|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/12]⎯
+
+ FAIL  packages/core/test/scripts/gate-red-proof.test.ts > 闸：闸的闸（G10-13） > ★ G1 三向穷尽：链里挂着一条不存在的闸 ⇒ 报违规
+AssertionError: expected '' to contain 'check-erasable.ts'
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- check-erasable.ts[39m
+
+ ❯ packages/core/test/scripts/gate-red-proof.test.ts:90:48
+     88|   it('★ G1 三向穷尽：链里挂着一条不存在的闸 ⇒ 报违规', () => {
+     89|     const 违规 = 判定结构(现状({ 文件集: ['scripts/check-completeness.ts'] }))
+     90|     expect(违规.map((v) => v.detail).join('\n')).toContain('check-erasab…
+       |                                                ^
+     91|     expect(违规.length).toBeGreaterThan(0)
+     92|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/12]⎯
+
+ FAIL  packages/core/test/scripts/gate-red-proof.test.ts > 闸：闸的闸（G10-13） > ★ G3 退出码分档：违规码与失效码相同 ⇒ 报违规（红与「闸自己坏了」分不开）
+AssertionError: expected 0 to be greater than 0
+ ❯ packages/core/test/scripts/gate-red-proof.test.ts:104:23
+    102|       命令集: new Map([['check:erasable', 'node scripts/check-erasable.ts…
+    103|     }))
+    104|     expect(违规.length).toBeGreaterThan(0)
+       |                       ^
+    105|   })
+    106| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/12]⎯
+
+ FAIL  packages/core/test/scripts/gate-red-proof.test.ts > 闸：闸的闸（G10-13） > ★ G3 退出码分档：违规码为 0 ⇒ 报违规（0 是「通过」，不是「抓住人」）
+AssertionError: expected 0 to be greater than 0
+ ❯ packages/core/test/scripts/gate-red-proof.test.ts:113:23
+    111|       命令集: new Map([['check:erasable', 'node scripts/check-erasable.ts…
+    112|     }))
+    113|     expect(违规.length).toBeGreaterThan(0)
+       |                       ^
+    114|   })
+    115| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/12]⎯
+
+ FAIL  packages/core/test/scripts/gate-red-proof.test.ts > 闸：闸的闸（G10-13） > ★ G4 注册表塌陷 ⇒ 报违规（不是「三向穷尽在空集上通过」）
+AssertionError: expected 0 to be greater than 0
+ ❯ packages/core/test/scripts/gate-red-proof.test.ts:118:23
+    116|   it('★ G4 注册表塌陷 ⇒ 报违规（不是「三向穷尽在空集上通过」）', () => {
+    117|     const 违规 = 判定结构({ 仓根: '/tmp/(判据)', 文件集: [], 命令集: new Map(), 注册表: […
+    118|     expect(违规.length).toBeGreaterThan(0)
+       |                       ^
+    119|   })
+    120| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/12]⎯
+
+ FAIL  packages/core/test/scripts/gate-red-proof.test.ts > 闸：闸的闸（G10-13） > ★ G2 真跑：声明的违规码与实际不符（声明 3、实际 1）⇒ 报违规
+AssertionError: expected '' to contain '3'
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 3[39m
+
+ ❯ packages/core/test/scripts/gate-red-proof.test.ts:125:48
+    123|     expect(记).toBeDefined()
+    124|     const 违规 = 跑一条({ ...(记 as 闸记载), 违规退出码: 3 }, true)
+    125|     expect(违规.map((v) => v.detail).join('\n')).toContain('3')
+       |                                                ^
+    126|     expect(违规.length).toBeGreaterThan(0)
+    127|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/12]⎯
+
+ FAIL  packages/core/test/scripts/gate-red-proof.test.ts > 闸：闸的闸（G10-13） > ★ G2 主证：注册表里**每一条**违规夹具都真的红（退出码 == 声明的违规码）
+AssertionError: expected 0 to be greater than 0
+ ❯ packages/core/test/scripts/gate-red-proof.test.ts:140:28
+    138|     // 一个「永远返回空」的假判定交出来的（这种假过正是本片要防的）。
+    139|     const 篡改 = 闸们.map((记) => (记.脚本 === 'scripts/check-erasable.ts' ? {…
+    140|     expect(真跑红(篡改).length).toBeGreaterThan(0)
+       |                            ^
+    141|   })
+    142| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/12]⎯
+
+ FAIL  packages/core/test/scripts/gate-red-proof.test.ts > 闸：闸的闸（G10-13） > ★ 内建自检：注入一个「永远放行」的判定 ⇒ 当场报失败
+AssertionError: expected true to be false // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- false[39m
+[31m+ true[39m
+
+ ❯ packages/core/test/scripts/gate-red-proof.test.ts:145:29
+    143|   it('★ 内建自检：注入一个「永远放行」的判定 ⇒ 当场报失败', () => {
+    144|     const 放行: 判定组 = { 结构: () => [], 真跑: () => [] }
+    145|     expect(selfTest(放行).ok).toBe(false)
+       |                             ^
+    146|     expect(selfTest({ 结构: 默认判定组.结构, 真跑: () => [] }).ok).toBe(false)
+    147|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[9/12]⎯
+
+ FAIL  packages/core/test/scripts/gate-red-proof.test.ts > 闸：闸的闸（G10-13） > 真树下绿 + 自报读数（真跑全部六条）
+AssertionError: expected '' to contain '已核'
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 已核[39m
+
+ ❯ packages/core/test/scripts/gate-red-proof.test.ts:152:16
+    150|     const { 码, 输出 } = 跑闸()
+    151|     expect(码).toBe(0)
+    152|     expect(输出).toContain('已核')
+       |                ^
+    153|     expect(输出).toContain('个闸')
+    154|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[10/12]⎯
+
+ FAIL  packages/core/test/scripts/gate-red-proof.test.ts > 闸：闸的闸（G10-13） > 闸门失效与「有闸没红过」分得开：读不到 package.json ⇒ exit 2（不是 1）
+AssertionError: expected +0 to be 2 // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 2[39m
+[31m+ 0[39m
+
+ ❯ packages/core/test/scripts/gate-red-proof.test.ts:159:15
+    157|     const 根 = await 新临时目录()
+    158|     const { 码, 输出 } = 跑闸(根)
+    159|     expect(码).toBe(2)
+       |               ^
+    160|     expect(输出).toContain('闸门')
+    161|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[11/12]⎯
+
+ FAIL  packages/core/test/scripts/gate-red-proof.test.ts > 闸：闸的闸（G10-13） > ★ 端到端：合成仓里多一个未登记的闸 ⇒ 真跑闸 exit 1，并点名它
+AssertionError: expected +0 to be 1 // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 1[39m
+[31m+ 0[39m
+
+ ❯ packages/core/test/scripts/gate-red-proof.test.ts:174:15
+    172|       ]))
+    173|     const { 码, 输出 } = 跑闸(根)
+    174|     expect(码).toBe(1)
+       |               ^
+    175|     expect(输出).toContain('check-zed.ts')
+    176|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[12/12]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  12 failed | 2 passed (14)
+   Start at  15:40:46
+   Duration  2.80s (transform 81ms, setup 59ms, collect 98ms, tests 304ms, environment 0ms, prepare 317ms)
+

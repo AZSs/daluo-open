@@ -1,0 +1,138 @@
+
+ RUN  v3.2.7 /Users/zhangzhi/Documents/myproject/daluo
+
+ ❯ packages/cli/test/usage.test.ts (12 tests | 2 failed) 651ms
+   ✓ usageForLog / usageForDir > ★ 单文件：合计 prompt/completion，并如实报「有账轮数 / 总轮数」 62ms
+   ✓ usageForLog / usageForDir > 目录：多会话按合计降序；损坏文件标 corrupt 不炸整表 98ms
+   ✓ usageForLog / usageForDir > 目录不存在 → 空表（不抛） 4ms
+   ✓ 读侧展示：缓存命中率（prompt cache 是否生效的唯一观测面） > ★ 有 cachedTokens → 报表含 cache 数字与命中率；一轮都没报 → 不显示（不伪装 0%） 94ms
+   ✓ 读侧展示：缓存命中率（prompt cache 是否生效的唯一观测面） > ★ 报告带 G8-04 诊断：无缓存账时不伪装 0%，有首冷 + 稳态命中时给出排除口径 36ms
+   ✓ 当前压力（G7-20，spec/token-meter.md）：与累计账是两个口径 > ★ 每份报告带单一快照：有实测锚点 ⇒ 来源 usage、totalTokens 用实测值 48ms
+   ✓ 当前压力（G7-20，spec/token-meter.md）：与累计账是两个口径 > ★ renderUsage 多一行「当前压力」（含来源与带符号差额） 47ms
+   ✓ 当前压力（G7-20，spec/token-meter.md）：与累计账是两个口径 > ★ 损坏会话 ⇒ 不给快照（那份账本身不可信）⇒ 不多印那行 20ms
+   ✓ 只读纪律：算用量不改会话文件（spec/session-replay.md 决策 3） > ★ 对末行残行的会话跑 usageForDir：文件字节不变、无修复账（修前必红） 61ms
+   × 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ 末行残行 ⇒ 报告带 truncated: true（不是 corrupt——残行可恢复） 62ms
+     → expected undefined to be true // Object.is equality
+   × 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ renderUsage 把残行印成 [torn-tail]（与 [corrupt] 并列的第二个出口） 70ms
+     → expected 's.jsonl  1/2 轮有账  prompt 100  complet…' to contain '[torn-tail]'
+   ✓ 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > 干净会话 ⇒ 不带 truncated（不误报） 46ms
+ ❯ packages/cli/test/ls.test.ts (19 tests | 2 failed) 878ms
+   ✓ listSessions > 列会话：fold 态末条消息摘要 + 事件数 + 按 lastActive desc 107ms
+   ✓ listSessions > 末条是 user 消息（会话没生成完）→ 摘要是 user 原句 31ms
+   ✓ listSessions > 空目录 → []（无会话） 1ms
+   ✓ listSessions > 目录不存在 → []（不 throw） 1ms
+   ✓ listSessions > 损坏单会话标 corrupt，不中断其它会话 69ms
+   ✓ listSessions 归档语义（spec/session-lifecycle.md 决策 4） > 返回值带 title / archived（fold 态投影） 111ms
+   ✓ listSessions 归档语义（spec/session-lifecycle.md 决策 4） > 缺省排除 archived（旧会话不再永远混在列表里） 83ms
+   ✓ listSessions 归档语义（spec/session-lifecycle.md 决策 4） > corrupt 会话拿不到投影 → 维持现状列出（不因新增字段改变容错行为） 19ms
+   ✓ listSessions 归档语义（spec/session-lifecycle.md 决策 4） > printSessions 有 title 优先显示（title 进输出行） 82ms
+   ✓ summarize / truncate > assistant 多 text part 拼接 0ms
+   ✓ summarize / truncate > truncate 超长加省略号 0ms
+   ✓ printSessions（打印壳——防糊弄：真输出到 stdout） > 列会话：每行含 file/sessionId/事件数/摘要截断 + corrupt 标注 55ms
+   ✓ printSessions（打印壳——防糊弄：真输出到 stdout） > 无会话 → 提示文案 1ms
+   ✓ printSessions（打印壳——防糊弄：真输出到 stdout） > 输出续跑指引，且用最近的非损坏会话（G5：basename 可直接喂 --resume） 77ms
+   ✓ printSessions（打印壳——防糊弄：真输出到 stdout） > 损坏会话不被选为续跑目标 38ms
+   ✓ 只读纪律：列目录不改会话文件（spec/session-replay.md 决策 3） > ★ 对末行残行的会话跑 listSessions：文件字节不变、无修复账（修前必红） 60ms
+   × 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ 末行残行 ⇒ 该行标 truncated（不是 corrupt——残行可恢复） 67ms
+     → expected { file: 's-torn.jsonl', …(6) } to match object { file: 's-torn.jsonl', …(2) }
+(5 matching properties omitted from actual)
+   × 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ printSessions 把残行印成 [torn-tail]（与 [corrupt] 并列的第二个出口） 43ms
+     → expected 's-torn.jsonl  「hi」  s-torn  2 事件  202…' to contain '[torn-tail]'
+   ✓ 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > 干净会话 ⇒ 不带 truncated（不误报） 33ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 4 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  packages/cli/test/ls.test.ts > 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ 末行残行 ⇒ 该行标 truncated（不是 corrupt——残行可恢复）
+AssertionError: expected { file: 's-torn.jsonl', …(6) } to match object { file: 's-torn.jsonl', …(2) }
+(5 matching properties omitted from actual)
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[2m  {[22m
+[2m    "events": 3,[22m
+[2m    "file": "s-torn.jsonl",[22m
+[32m-   "truncated": true,[39m
+[2m  }[22m
+
+ ❯ packages/cli/test/ls.test.ts:238:18
+    236| 
+    237|     const [meta] = await listSessions(dir)
+    238|     expect(meta).toMatchObject({ file: 's-torn.jsonl', events: 3, trun…
+       |                  ^
+    239|     expect(meta?.corrupt).toBeUndefined() // 残行 ≠ 损坏：仍列出、仍可续跑
+    240|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/4]⎯
+
+ FAIL  packages/cli/test/ls.test.ts > 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ printSessions 把残行印成 [torn-tail]（与 [corrupt] 并列的第二个出口）
+AssertionError: expected 's-torn.jsonl  「hi」  s-torn  2 事件  202…' to contain '[torn-tail]'
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- [7m[[27mtorn[7m-tail][27m[39m
+[31m+ [7ms-[27mtorn[7m.jsonl  「hi」  s-torn  2 事件  2026-10-10 06:12  「hi」[27m[39m
+[31m+[39m
+[31m+ 续跑：daluo chat --resume s-torn.jsonl[39m
+[31m+[39m
+
+ ❯ packages/cli/test/ls.test.ts:254:28
+    252|       vi.restoreAllMocks()
+    253|     }
+    254|     expect(lines.join('')).toContain('[torn-tail]')
+       |                            ^
+    255|   })
+    256| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/4]⎯
+
+ FAIL  packages/cli/test/usage.test.ts > 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ 末行残行 ⇒ 报告带 truncated: true（不是 corrupt——残行可恢复）
+AssertionError: expected undefined to be true // Object.is equality
+
+[32m- Expected:[39m 
+true
+
+[31m+ Received:[39m 
+undefined
+
+ ❯ packages/cli/test/usage.test.ts:170:25
+    168| 
+    169|     const r = await usageForLog(file, 's.jsonl')
+    170|     expect(r.truncated).toBe(true)
+       |                         ^
+    171|     expect(r.corrupt).toBeUndefined() // 残行 ≠ 损坏：用量照算
+    172|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/4]⎯
+
+ FAIL  packages/cli/test/usage.test.ts > 损坏可见性：末行残行必须让使用者知道（G3-38 / spec/corruption-policy.md 决策 3） > ★ renderUsage 把残行印成 [torn-tail]（与 [corrupt] 并列的第二个出口）
+AssertionError: expected 's.jsonl  1/2 轮有账  prompt 100  complet…' to contain '[torn-tail]'
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- [torn-tail][39m
+[31m+ s.jsonl  1/2 轮有账  prompt 100  completion 20  合计 120  (1 轮无 usage 记录)[39m
+[31m+   cache 诊断：provider 未回缓存指标（0/1 轮有账）——无法判定命中率[39m
+[31m+   当前压力 101 tok（表层 1 · 与锚点 -99）· 来源 实测锚点 · 读了 4 条事件[39m
+[31m+[39m
+[31m+ 合计：1/2 轮有账  prompt 100  completion 20  合计 120 tokens[39m
+[31m+[39m
+
+ ❯ packages/cli/test/usage.test.ts:180:63
+    178|     await appendFile(file, '{"sessionId":"s1","seq":5,"ts":"2026-09-14…
+    179| 
+    180|     expect(renderUsage([await usageForLog(file, 's.jsonl')])).toContai…
+       |                                                               ^
+    181|   })
+    182| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/4]⎯
+
+
+ Test Files  2 failed (2)
+      Tests  4 failed | 27 passed (31)
+   Start at  14:12:31
+   Duration  8.48s (transform 1.47s, setup 121ms, collect 11.32s, tests 1.53s, environment 0ms, prepare 852ms)
+

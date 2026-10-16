@@ -1,0 +1,186 @@
+
+ RUN  v3.2.7 /Users/zhangzhi/Documents/myproject/daluo
+
+ ❯ packages/server/test/sse-parked-abort.test.ts (1 test | 1 failed) 8021ms
+   × SSE 背压泄漏（子进程判据） > ★ 队列已满时 cancel → 生产者必须退出（旧代码：事件循环不空、进程永不退出） 8020ms
+     → 子进程未自行退出（= 背压等待没被解开/定时器泄漏）——输出：: expected true to be false // Object.is equality
+ ❯ packages/core/test/agent/turn-heartbeat-wiring.test.ts (2 tests | 1 failed) 1419ms
+   ✓ ★ turn 心跳接线（P0-03 第四件） > ★ 边界段卡住 ⇒ 硬顶把它按停（run 正常返回，不挂死），提示与硬顶各回调一次 244ms
+   × ★ turn 心跳接线（P0-03 第四件） > ★ 不装心跳 ⇒ 老行为（这一段仍会守着外部 signal，只是没有提示/硬顶） 1174ms
+     → 外部 signal 仍能中止这一段: expected false to be true // Object.is equality
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+ ✓ packages/server/test/files.test.ts (10 tests) 8887ms
+   ✓ 工作区文件读面（spec/web-files.md） > ★ 判据 5（截断口径）：大目录**截断但如实报** truncated  7975ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：policy 已装载
+插件：guardian 已装载
+插件：4 已装载 / 0 未就绪
+ ❯ packages/server/test/server.test.ts (32 tests | 1 failed) 13085ms
+   ✓ newLogFile：同毫秒不许撞名 > ★ 连续三次同 ts ⇒ 三个不同的名字（进程内占号，不靠 existsSync） 49ms
+   ✓ newLogFile：同毫秒不许撞名 > ★ 磁盘上已存在同名 ⇒ 跳过它（跨进程也不重号） 49ms
+   ✓ server HTTP 壳 > GET /health → 200 ok 44ms
+   ✓ server HTTP 壳 > POST /chat mock llm → 200 {reply, logFile}，会话落盘可重放（created/user/assistant）  396ms
+   ✓ server HTTP 壳 > /chat 带 logFile → 续跑（同 session 历史，第二条 user 追加）  8162ms
+   ✓ server HTTP 壳 > ★ /chat logFile 路径门：越界/含路径分隔符/非 .jsonl → 400（与 /events 的 session 同走 resolveSessionFile 三道门） 19ms
+   ✓ server HTTP 壳 > 缺 prompt → 400；body 非 JSON → 400 13ms
+   ✓ server HTTP 壳 > GET /sessions 列会话文件；未知路径 → 404  307ms
+   ✓ server HTTP 壳 > ★ /sessions 的标题兜底：没起过名的会话用**首条用户消息**派生——且派生**不落日志**  329ms
+   × server HTTP 壳 > ★ 跑着的会话不许改名 / 归档 / 删除 → 409（日志归跑着的那轮写） 179ms
+     → 改名: expected 404 to be 409 // Object.is equality
+   ✓ server HTTP 壳 > ★ 启动根优先级：显式目录 > 设置里「上次选的项目」（目录真在）> cwd 133ms
+   ✓ server HTTP 壳 > ★ /settings：只认白名单里的界面偏好；未知键与别人的键**原样保留**；值一律归一化  372ms
+   ✓ server HTTP 壳 > ★ 会话行操作端点：改名 / 归档（缺省列表排除）/ 取回 / 删除（两步确认的第二步才真删）  421ms
+   ✓ server HTTP 壳 > ★ maxTurns 到点优雅截断（打转的 LLM 不再撞 Scheduler 步数护栏抛 500） 228ms
+   ✓ 传输载体：围栏与授权 > ★ 未带 cookie → 401（/chat、/sessions）；/health 免认证但**仍过围栏** 12ms
+   ✓ 传输载体：围栏与授权 > ★ /auth：错 token → 401；对 token → Set-Cookie（HttpOnly + SameSite=Strict + 故意不含 Secure） 9ms
+   ✓ 传输载体：围栏与授权 > ★ 跨站 Origin → 403；Sec-Fetch-Site: cross-site → 403（围栏在授权之前） 18ms
+   ✓ 传输载体：围栏与授权 > ★ 落地页 `GET /`：带 cookie → 200 HTML（如实说明「还没有 UI」）；不带 cookie → 401 11ms
+   ✓ 传输载体：围栏与授权 > ★ 伪造 Host（rebinding）→ 403 —— 打在 seam 层（undici 不让设 host header） 9ms
+   ✓ 传输载体：围栏与授权 > seam 可脱离 HTTP：直接构造 Request 断言 Response（桌面端换载体时复用的就是它） 16ms
+   ✓ 传输载体：自审证伪后修回的两条 > ★ HTTP/1.0 无 Host → 403（旧实现把它补成 127.0.0.1 放行，spec 的拒分支不可达） 10ms
+   ✓ 传输载体：自审证伪后修回的两条 > ★ seam 与适配器**同一口径**：seam 直调的体积上限也按字节（二次自审证伪过） 15ms
+   ✓ 传输载体：自审证伪后修回的两条 > ★ 超限**立刻**回 413（不等 body drain 完——否则「声明 50MB 只发 2KB」会占住连接） 10ms
+   ✓ 传输载体：自审证伪后修回的两条 > ★ 体积上限按**字节**（40 万汉字 ≈1.2MB）且超限回 413（不是掐连接） 233ms
+   ✓ SSE /events > ★ 先按 since 重放，再跟随追加（id = 事件 seq） 267ms
+   ✓ SSE /events > ★ 重放 300 条必须秒级完成（自审实测过 ~8 帧/秒：队列腾空没有唤醒源） 223ms
+   ✓ SSE /events > ★ 路径门：编码过的越界 session → 400（不泄漏文件是否存在） 23ms
+   ✓ SSE /events > ★ 无 cookie → 401（长连接也不例外）；伪造 Host → 403（原始 socket：undici 不让设 host） 11ms
+   ✓ SSE /events > ★ 客户端断开 → 服务端停止轮询且定时器归零（**真断连**，不是只停读）  464ms
+   ✓ SSE：自审证伪后修回的三条 > ★ 软链指向目录外 → 400（路径门的 realpath 判定） 187ms
+   ✓ SSE：自审证伪后修回的三条 > ★ seam：`body.cancel()` 必须停止轮询（自审实测过永久泄漏 + 进程挂住）  383ms
+   ✓ SSE：自审证伪后修回的三条 > ★ 背压：消费者不读时内存有界（自审实测：46MB 日志 → 95MB/连接）  481ms
+ ✓ packages/core/test/sdk-surface.test.ts (4 tests) 38005ms
+   ✓ 策展入口结构（spec/sdk-surface.md） > ★ 策展面 ⊆ 内部面（收窄不许丢符号：降级可以，消失不行）  26804ms
+   ✓ 策展入口结构（spec/sdk-surface.md） > 策展面确实是**收窄**过的（不是把 368 个原样搬过来）  11183ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  packages/core/test/agent/turn-heartbeat-wiring.test.ts > ★ turn 心跳接线（P0-03 第四件） > ★ 不装心跳 ⇒ 老行为（这一段仍会守着外部 signal，只是没有提示/硬顶）
+AssertionError: 外部 signal 仍能中止这一段: expected false to be true // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- true[39m
+[31m+ false[39m
+
+ ❯ packages/core/test/agent/turn-heartbeat-wiring.test.ts:122:47
+    120|     const result = await p
+    121|     await decision.fiber.dispose()
+    122|     expect(seen.aborted, '外部 signal 仍能中止这一段').toBe(true)
+       |                                               ^
+    123|     expect(result.reply).toBeTruthy()
+    124|   }, 20_000)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯
+
+ FAIL  packages/server/test/server.test.ts > server HTTP 壳 > ★ 跑着的会话不许改名 / 归档 / 删除 → 409（日志归跑着的那轮写）
+AssertionError: 改名: expected 404 to be 409 // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 409[39m
+[31m+ 404[39m
+
+ ❯ packages/server/test/server.test.ts:277:98
+    275|       const op = (path: string, body: Record<string, unknown>): Promis…
+    276|         af(path, { method: 'POST', headers: { 'Content-Type': 'applica…
+    277|       expect((await op('/sessions/rename', { session: 'busy.jsonl', ti…
+       |                                                                                                  ^
+    278|       expect((await op('/sessions/archive', { session: 'busy.jsonl', a…
+    279|       expect((await op('/sessions/delete', { session: 'busy.jsonl' }))…
+ ❯ withServer packages/server/test/server.test.ts:82:5
+ ❯ packages/server/test/server.test.ts:267:5
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯
+
+ FAIL  packages/server/test/sse-parked-abort.test.ts > SSE 背压泄漏（子进程判据） > ★ 队列已满时 cancel → 生产者必须退出（旧代码：事件循环不空、进程永不退出）
+AssertionError: 子进程未自行退出（= 背压等待没被解开/定时器泄漏）——输出：: expected true to be false // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- false[39m
+[31m+ true[39m
+
+ ❯ packages/server/test/sse-parked-abort.test.ts:33:77
+     31|       })
+     32|     })
+     33|     expect(result.timedOut, `子进程未自行退出（= 背压等待没被解开/定时器泄漏）——输出：${result.o…
+       |                                                                             ^
+     34|     expect(result.out).toContain('AFTER_CANCEL_TIMERS 0')
+     35|     expect(result.code).toBe(0)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯
+
+⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯
+
+Vitest caught 1 unhandled error during the test run.
+This might cause false positive tests. Resolve unhandled errors to make sure your tests are not affected.
+
+⎯⎯⎯⎯ Unhandled Rejection ⎯⎯⎯⎯⎯
+TypeError: fetch failed
+ ❯ node:internal/deps/undici/undici:14976:13
+
+This error originated in "packages/server/test/server.test.ts" test file. It doesn't mean the error was thrown inside the file itself, but while it was running.
+The latest test that might've caused the error is "★ 跑着的会话不许改名 / 归档 / 删除 → 409（日志归跑着的那轮写）". It might mean one of the following:
+- The error was thrown, while Vitest was running this test.
+- If the error occurred after the test had been completed, this was the last documented test before it was thrown.
+Caused by: SocketError: other side closed
+ ❯ Socket.<anonymous> node:internal/deps/undici/undici:6436:28
+ ❯ Socket.emit node:events:531:35
+ ❯ endReadableNT node:internal/streams/readable:1698:12
+ ❯ processTicksAndRejections node:internal/process/task_queues:89:21
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { code: 'UND_ERR_SOCKET', socket: { localAddress: '127.0.0.1', localPort: 60139, remoteAddress: '127.0.0.1', remotePort: 60137, remoteFamily: 'IPv4', timeout: undefined, bytesWritten: 394, bytesRead: +0 } }
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+
+
+ Test Files  3 failed | 2 passed (5)
+      Tests  3 failed | 46 passed (49)
+     Errors  1 error
+   Start at  14:49:06
+   Duration  41.16s (transform 3.89s, setup 506ms, collect 40.54s, tests 69.42s, environment 0ms, prepare 4.53s)
+

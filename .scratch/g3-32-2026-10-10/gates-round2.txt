@@ -1,0 +1,212 @@
+### seatbelt 探针
+
+ RUN  v3.2.7 /Users/zhangzhi/Documents/myproject/daluo
+
+ ❯ packages/core/test/agent/sandbox-c4.test.ts (8 tests | 1 failed) 47ms
+   × sandbox 平台探测 > platformSandboxKind：darwin→seatbelt，否则 bwrap/none；hasActiveSandbox 与之一致 44ms
+     → expected 'none' to be 'seatbelt' // Object.is equality
+   ✓ bwrap 计划器（linux，纯函数） > buildBwrapProfileArgs：禁网 + bind workspace 可写 + chdir + 只读系统 1ms
+   ✓ bwrap 计划器（linux，纯函数） > sandboxLaunch 按平台返回（darwin seatbelt 带 profile / 其它回退），不抛 0ms
+   ✓ seatbelt profile（回归，darwin 真跑由 bash sandbox 集成覆盖） > profile 结构：allow workspace 写 + deny 破坏面/网络 0ms
+   ✓ readOnlyRoots：只读挂进来，写不了（R16） > ★ bwrap：技能根是 `--ro-bind`（只读），绝不是 `--bind`（可写） 0ms
+   ✓ readOnlyRoots：只读挂进来，写不了（R16） > ★ bwrap：不给根时参数与改动前**逐字相同** 0ms
+   ✓ readOnlyRoots：只读挂进来，写不了（R16） > ★ seatbelt：技能根的写 deny 必须排在 allow workspace **之后**（SBPL 后写覆盖，反了就白 deny） 0ms
+   ✓ readOnlyRoots：只读挂进来，写不了（R16） > ★ seatbelt：不给根时 profile 与改动前逐字相同 0ms
+ ❯ packages/core/test/agent/sandbox-availability.test.ts (11 tests | 1 failed | 1 skipped) 66ms
+   ✓ selectSandboxBackend（纯函数：平台链 × 探针） > darwin + 探针通过 → seatbelt，且 enforcement 如实为 partial（黑名单） 1ms
+   ✓ selectSandboxBackend（纯函数：平台链 × 探针） > linux + 探针通过 → bwrap，enforcement = full（白名单挂载） 0ms
+   ✓ selectSandboxBackend（纯函数：平台链 × 探针） > ★ 探针失败 → none（装了 bwrap 但起不来时必须如实说不可用，不能假称有沙箱） 0ms
+   ✓ selectSandboxBackend（纯函数：平台链 × 探针） > ★ win32 → none，且说明是「缺口 + 有参照」（可行动，不是一句「不支持」） 0ms
+   ✓ selectSandboxBackend（纯函数：平台链 × 探针） > 未知平台 → none 0ms
+   ✓ selectSandboxBackend（纯函数：平台链 × 探针） > 多档链：首个探针通过者胜（第一档失败 → 下探第二档） 6ms
+   ✓ selectSandboxBackend（纯函数：平台链 × 探针） > 生产链本身：darwin 单档 seatbelt / linux 两级 [bwrap, unshare]（full 先 partial 后）/ win32 空链（缺口） 0ms
+   ✓ sandboxAvailability（进程级缓存 + 注入探针） > 注入探针 false → 无可用沙箱；hasActiveSandbox 与之一致 8ms
+   ✓ sandboxAvailability（进程级缓存 + 注入探针） > 缓存生效：注入改变后需复位才重算（避免「探针一次偶然失败被永久记住」的反向问题） 8ms
+   × 真环境探针（不打桩，跑当前平台的真实后端） > darwin：seatbelt 探针真跑通过 → 可用（partial） 40ms
+     → expected 'none' to be 'seatbelt' // Object.is equality
+   ↓ 真环境探针（不打桩，跑当前平台的真实后端） > win32：无后端 → none，说明点明缺口与参照
+ ❯ packages/core/test/agent/tools/sandbox.test.ts (14 tests | 5 failed) 1625ms
+   ✓ sandboxLaunch 回落分支（无 OS 沙箱平台，含 Windows） > kind=none 用平台默认 shell——不硬编码 /bin/bash 29ms
+   ✓ sandboxLaunch 回落分支（无 OS 沙箱平台，含 Windows） > 回落的 shell 真能 spawn（真跑 `-c echo`，不是查字符串） 15ms
+   ✓ buildSandboxProfile > 生成 profile：deny /Users 等破坏面 + 末条 allow workspace + deny network 0ms
+   ✓ buildSandboxProfile > ★ 工作区路径含引号/换行/反斜杠 → fail loud（不给「注入 profile 规则」的机会） 0ms
+   × buildSandboxProfile > ★ fail **closed**：路径不安全时 bashTool 报错且命令**不执行**（不是回落成裸跑） 320ms
+     → expected 'success' to be 'error' // Object.is equality
+   ✓ buildSandboxProfile > 对照：正常路径（空格 / 中文 / 点）照常生成，不误伤 0ms
+   ✓ buildSandboxProfile > ★ workspace 在 /Users 下：allow 必须在 deny /Users **之后**（seatbelt 后写覆盖——旧顺序把写全拒了） 0ms
+   × bash sandbox 集成（macOS sandbox-exec） > sandbox 下写 /etc 被拒、workspace 内写成功、禁网 719ms
+     → expected '<!doctype html><html lang=en><head><m…' to match /Could not resolve|not permitted/i
+   ✓ buildSandboxProfile / buildBwrapProfileArgs：只读档 > ★ seatbelt 只读档：deny file-write* + 仅字符设备写豁免 + 仍禁网 0ms
+   ✓ buildSandboxProfile / buildBwrapProfileArgs：只读档 > ★ bwrap 只读档：workspace 用 --ro-bind 而非 --bind 0ms
+   × 只读档集成（真跑 sandbox-exec） > ★ 只读档三断言：工作区写被拒、读照常、写 /dev/null 放行（git 类命令可用） 19ms
+     → expected +0 not to be +0 // Object.is equality
+   ✓ 只读档集成（真跑 sandbox-exec） > ★ 工具级端到端：工作区在 $HOME 下时 bashTool 真能写（本 bug 的**用户可见症状**） 227ms
+   × 只读档集成（真跑 sandbox-exec） > ★ 可写档：工作区在 /Users 下（$HOME 内）——区内可写、区外仍拒（旧顺序下这里整条失败） 72ms
+     → expected +0 not to be +0 // Object.is equality
+   × 只读档集成（真跑 sandbox-exec） > ★ 只读档下 git 只读命令可用（真跑事现场：git log/status 曾整条 Operation not permitted） 223ms
+     → expected +0 not to be +0 // Object.is equality
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 7 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  packages/core/test/agent/sandbox-availability.test.ts > 真环境探针（不打桩，跑当前平台的真实后端） > darwin：seatbelt 探针真跑通过 → 可用（partial）
+AssertionError: expected 'none' to be 'seatbelt' // Object.is equality
+
+Expected: [32m"seatbelt"[39m
+Received: [31m"none"[39m
+
+ ❯ packages/core/test/agent/sandbox-availability.test.ts:102:23
+    100|     setSandboxProbe(undefined)
+    101|     const a = sandboxAvailability()
+    102|     expect(a.backend).toBe('seatbelt')
+       |                       ^
+    103|     expect(a.enforcement).toBe('partial')
+    104|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/7]⎯
+
+ FAIL  packages/core/test/agent/sandbox-c4.test.ts > sandbox 平台探测 > platformSandboxKind：darwin→seatbelt，否则 bwrap/none；hasActiveSandbox 与之一致
+AssertionError: expected 'none' to be 'seatbelt' // Object.is equality
+
+Expected: [32m"seatbelt"[39m
+Received: [31m"none"[39m
+
+ ❯ packages/core/test/agent/sandbox-c4.test.ts:14:53
+     12|     const expected = process.platform === 'darwin' ? 'seatbelt' : proc…
+     13|     // linux 上若无 bwrap 则 none——期望放宽为「darwin 固定 seatbelt」
+     14|     if (process.platform === 'darwin') expect(kind).toBe('seatbelt')
+       |                                                     ^
+     15|     else expect(['bwrap', 'none']).toContain(kind)
+     16|     expect(hasActiveSandbox()).toBe(kind !== 'none')
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/7]⎯
+
+ FAIL  packages/core/test/agent/tools/sandbox.test.ts > buildSandboxProfile > ★ fail **closed**：路径不安全时 bashTool 报错且命令**不执行**（不是回落成裸跑）
+AssertionError: expected 'success' to be 'error' // Object.is equality
+
+Expected: [32m"error"[39m
+Received: [31m"success"[39m
+
+ ❯ packages/core/test/agent/tools/sandbox.test.ts:89:22
+     87| 
+     88|     const res = await bashTool.run({ command: `touch ${canary}`, cwd: …
+     89|     expect(res.kind).toBe('error') // 可见地失败（错误信息含「工作区路径」）
+       |                      ^
+     90|     expect(res.kind === 'error' && res.message).toMatch(/工作区路径/)
+     91|     expect(existsSync(canary)).toBe(false) // 且没跑（闭）
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/7]⎯
+
+ FAIL  packages/core/test/agent/tools/sandbox.test.ts > bash sandbox 集成（macOS sandbox-exec） > sandbox 下写 /etc 被拒、workspace 内写成功、禁网
+AssertionError: expected '<!doctype html><html lang=en><head><m…' to match /Could not resolve|not permitted/i
+
+[32m- Expected:[39m 
+/Could not resolve|not permitted/i
+
+[31m+ Received:[39m 
+"<!doctype html><html lang=en><head><meta charset=utf-8><link rel=icon href=data:,><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Example Domain</title><style>html{color-scheme:light dark;background:light-dark(#eee,#222)}body{font:16px/1.6 system-ui,sans-serif;max-width:26em;margin:auto;padding:25vh 2em 2em;text-align:center}</style></head><body><p>This domain is for use in documentation examples without needing permission. This is not a service; avoid relying on it for testing and monitoring purposes.</p><script src=/s.js></script></body></html>
+[未在 OS 沙箱内执行——seatbelt：sandbox-exec 存在但探针失败（系统策略拒绝了 profile——少见，需查 secure boot/企业策略）]"
+
+ ❯ packages/core/test/agent/tools/sandbox.test.ts:130:66
+    128|     // 禁网：curl 无法解析
+    129|     const net = await bashTool.run({ command: 'curl -sS -m 3 https://e…
+    130|     expect(net.kind === 'success' ? (net.output as string) : '').toMat…
+       |                                                                  ^
+    131| 
+    132|     // 对照：无 sandbox curl 正常
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/7]⎯
+
+ FAIL  packages/core/test/agent/tools/sandbox.test.ts > 只读档集成（真跑 sandbox-exec） > ★ 只读档三断言：工作区写被拒、读照常、写 /dev/null 放行（git 类命令可用）
+AssertionError: expected +0 not to be +0 // Object.is equality
+ ❯ packages/core/test/agent/tools/sandbox.test.ts:172:33
+    170| 
+    171|     const writeTry = run(`echo x > ${target}`)
+    172|     expect(writeTry.status).not.toBe(0) // ① 文件系统写被拒
+       |                                 ^
+    173|     expect(writeTry.stderr).toContain('Operation not permitted')
+    174| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/7]⎯
+
+ FAIL  packages/core/test/agent/tools/sandbox.test.ts > 只读档集成（真跑 sandbox-exec） > ★ 可写档：工作区在 /Users 下（$HOME 内）——区内可写、区外仍拒（旧顺序下这里整条失败）
+AssertionError: expected +0 not to be +0 // Object.is equality
+ ❯ packages/core/test/agent/tools/sandbox.test.ts:215:32
+    213|     expect(inside.status).toBe(0)
+    214|     const outside = run(`echo x > ${join(base, 'nope.txt')}`) // 区外（仍在…
+    215|     expect(outside.status).not.toBe(0)
+       |                                ^
+    216|     expect(outside.stderr).toContain('Operation not permitted')
+    217|     await rm(base, { recursive: true, force: true })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/7]⎯
+
+ FAIL  packages/core/test/agent/tools/sandbox.test.ts > 只读档集成（真跑 sandbox-exec） > ★ 只读档下 git 只读命令可用（真跑事现场：git log/status 曾整条 Operation not permitted）
+AssertionError: expected +0 not to be +0 // Object.is equality
+ ❯ packages/core/test/agent/tools/sandbox.test.ts:242:30
+    240|     // 同档下真写仍被拒（只读语义未被豁免破坏）
+    241|     const write = run(`cd ${repo} && echo z >> a.txt`)
+    242|     expect(write.status).not.toBe(0)
+       |                              ^
+    243|   })
+    244| })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/7]⎯
+
+
+ Test Files  3 failed (3)
+      Tests  7 failed | 25 passed | 1 skipped (33)
+   Start at  17:33:00
+   Duration  5.42s (transform 417ms, setup 268ms, collect 1.62s, tests 1.74s, environment 0ms, prepare 2.22s)
+
+seatbelt-exit=1
+
+### typecheck
+
+> @daluo/daluo@0.1.0 typecheck
+> tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/tsbuildinfo
+
+typecheck-exit=0
+
+### erasable
+
+> @daluo/daluo@0.1.0 check:erasable
+> node scripts/check-erasable.ts
+
+(node:1198) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✓ 已扫 271 个 .ts，全部可被 Node strip 模式解析（原生直跑前提满足）
+erasable-exit=0
+
+### completeness
+
+> @daluo/daluo@0.1.0 check:completeness
+> node scripts/check-completeness.ts
+
+✓ 完整度门通过：已扫 250 个源文件，注释无未完成标记（TODO.md 引用与技术性 stub 不误报）
+completeness-exit=0
+
+### templates
+
+> @daluo/daluo@0.1.0 check:templates
+> node scripts/check-embedded-templates.ts
+
+✓ 已扫 1 段嵌入模板（uiHtml 的返回值），都是正常闭合
+templates-exit=0
+
+### site
+
+> @daluo/daluo@0.1.0 check:site
+> node scripts/check-docs-site.ts
+
+闸自测通过：干净样例不报；重叠 / 未闭合 / 虚构引用 / 越界行号 / 摘录与出处不符 / code 内漏转义（含带属性）/ 摘录块配不上 / 引用不在基准 必报 / 裸 basename 重名不误报
+扫描 docs：6 个页面，样式表字号 19 条
+站点自检通过（6 个页面，含 5 个章节页）。
+site-exit=0
+
+### budget
+
+> @daluo/daluo@0.1.0 check:budget
+> node scripts/check-source-budget.ts
+
+✓ 源码预算棘轮通过：已扫 257 个源文件，6 个点名巨石（红线 800 行）
+budget-exit=0

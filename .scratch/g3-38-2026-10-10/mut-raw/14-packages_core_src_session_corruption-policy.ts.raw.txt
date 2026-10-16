@@ -1,0 +1,108 @@
+
+ RUN  v3.2.7 /Users/zhangzhi/Documents/myproject/daluo
+
+ ❯ packages/core/test/session/corruption-policy.test.ts (9 tests | 4 failed) 3515ms
+   × 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 正向穷尽：检测器实测的每个读真相文件都已在注册表里 951ms
+     → expected [ 'packages/cli/src/queue.ts' ] to deeply equal []
+   × 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 反向穷尽（无幽灵）：注册表里每条都能被真源码检测器实测到 845ms
+     → expected [ 'packages/cli/src/queue-typo.ts' ] to deeply equal []
+   × 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 条目保真：每条声明的 entry = 检测器在该文件实测到的入口（加一种新入口也必红） 845ms
+     → expected [ Array(1) ] to deeply equal []
+   ✓ 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 防塌陷：文件数 ≥ 15，且 5 个读入口在扫描面上**全部**出现过  872ms
+   × 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 清单自证：注册表里每个 file 都真实存在（错别字会让守卫永远返空） 1ms
+     → 清单里的 packages/cli/src/queue-typo.ts 不存在: expected false to be true // Object.is equality
+   ✓ 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 声明成文：why 够长且 policy / notice 取值合法（静默必须是有据的） 0ms
+   ✓ 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 检测器自证：真读点必须报出 0ms
+   ✓ 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 检测器自证（负例·注释）：注释里的入口名不许报 0ms
+   ✓ 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 检测器自证（负例·无读点）：不含读入口的源码不许报 0ms
+
+ Test Files  1 failed (1)
+      Tests  4 failed | 5 passed (9)
+   Start at  14:28:45
+   Duration  5.50s (transform 67ms, setup 75ms, collect 96ms, tests 3.51s, environment 0ms, prepare 337ms)
+
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 4 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 正向穷尽：检测器实测的每个读真相文件都已在注册表里
+AssertionError: expected [ 'packages/cli/src/queue.ts' ] to deeply equal []
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- [][39m
+[31m+ [[39m
+[31m+   "packages/cli/src/queue.ts",[39m
+[31m+ ][39m
+
+ ❯ packages/core/test/session/corruption-policy.test.ts:106:17
+    104|     const 登记 = new Set(TRUTH_READ_PATHS.map((e) => e.file))
+    105|     const 未登记 = [...检测读真相(真文件表, 读真源码).keys()].filter((f) => !登记.has(f)…
+    106|     expect(未登记).toEqual([])
+       |                 ^
+    107|   })
+    108| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/4]⎯
+
+ FAIL  packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 反向穷尽（无幽灵）：注册表里每条都能被真源码检测器实测到
+AssertionError: expected [ 'packages/cli/src/queue-typo.ts' ] to deeply equal []
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- [][39m
+[31m+ [[39m
+[31m+   "packages/cli/src/queue-typo.ts",[39m
+[31m+ ][39m
+
+ ❯ packages/core/test/session/corruption-policy.test.ts:112:16
+    110|     const 实测 = 检测读真相(真文件表, 读真源码)
+    111|     const 幽灵 = TRUTH_READ_PATHS.filter((e) => !实测.has(e.file)).map((e)…
+    112|     expect(幽灵).toEqual([])
+       |                ^
+    113|   })
+    114| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/4]⎯
+
+ FAIL  packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 条目保真：每条声明的 entry = 检测器在该文件实测到的入口（加一种新入口也必红）
+AssertionError: expected [ Array(1) ] to deeply equal []
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- [][39m
+[31m+ [[39m
+[31m+   "packages/cli/src/queue-typo.ts：声明 EventLog.restore，实测 []",[39m
+[31m+ ][39m
+
+ ❯ packages/core/test/session/corruption-policy.test.ts:121:16
+    119|       return 真 === undefined || 真.length !== 1 || 真[0] !== e.entry
+    120|     }).map((e) => `${e.file}：声明 ${e.entry}，实测 [${(实测.get(e.file) ?? []…
+    121|     expect(不符).toEqual([])
+       |                ^
+    122|   })
+    123| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/4]⎯
+
+ FAIL  packages/core/test/session/corruption-policy.test.ts > 读真相的路径 × 损坏策略：注册表逐条声明（spec/corruption-policy.md） > ★ 清单自证：注册表里每个 file 都真实存在（错别字会让守卫永远返空）
+AssertionError: 清单里的 packages/cli/src/queue-typo.ts 不存在: expected false to be true // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- true[39m
+[31m+ false[39m
+
+ ❯ packages/core/test/session/corruption-policy.test.ts:135:69
+    133|   it('★ 清单自证：注册表里每个 file 都真实存在（错别字会让守卫永远返空）', () => {
+    134|     for (const e of TRUTH_READ_PATHS) {
+    135|       expect(existsSync(resolve(仓根, e.file)), `清单里的 ${e.file} 不存在`).to…
+       |                                                                     ^
+    136|     }
+    137|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/4]⎯
+

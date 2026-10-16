@@ -1,0 +1,254 @@
+
+ RUN  v3.2.7 /Users/zhangzhi/Documents/myproject/daluo
+
+ ❯ packages/core/test/scripts/architecture.test.ts (12 tests | 12 failed) 1403ms
+   × 闸：架构边界闸 > ★ 当前树上干净：退出码 0（零误报是这条闸能进 check 的前提） 66ms
+     → 报出扫了几个包 / 几条包级边 / 几份源文件（防「空集上的真命题」）: expected '' to match /已扫 \d+ 个包/
+   × 闸：架构边界闸 > ★ 注释不产生边：注释里的 `@daluo/*` 不算依赖（合成样本 + 真源码各钉一次） 2ms
+     → expected [] to deeply equal [ '@daluo/cordis' ]
+   × 闸：架构边界闸 > ★ 正例对照：真源码里抽得出 `@daluo/*` 包级边，且有一条是 `core` 的 `./internal`（P3 的输入非空） 0ms
+     → expected 0 to be greater than or equal to 5
+   × 闸：架构边界闸 > ★ P0 未声明层：边的任一端不在 `layerOrder` 里 ⇒ 违规，且点名 0ms
+     → expected false to be true // Object.is equality
+   × 闸：架构边界闸 > ★ P1 层序越界：只能严格下行；上行违规，且与「未声明层」是两条不同的判定 7ms
+     → expected [] to have a length of 1 but got +0
+   × 闸：架构边界闸 > ★ P2 依赖成环：包级图有环 ⇒ 违规并打印环路径 0ms
+     → a → b → a 必须被判定为环: expected [] to have a length of 1 but got +0
+   × 闸：架构边界闸 > ★ P3 未公开的深导入：读**真** `exports` 表 —— `./internal` 合规、`./src/foo` 违规 0ms
+     → core 必须公开 ./internal（本仓 cli/server 都在用）: the given combination of arguments (undefined and string) is invalid for this assertion. You can use an array, a map, an object, a set, a string, or a weakset instead of a string
+   × 闸：架构边界闸 > ★ P4 禁用依赖：命中 forbiddenDeps（含 scoped 前缀）⇒ 违规 0ms
+     → 禁止第二套 DI（CLAUDE.md:53）: expected false to be true // Object.is equality
+   × 闸：架构边界闸 > ★ 内建自检不是空话：注入坏判定 ⇒ 必须报 ok:false（否则那句 exit 2 永远不触发） 0ms
+     → 判定失效时自检必须能报出来: expected true to be false // Object.is equality
+   × 闸：架构边界闸 > 层号：声明过的包给出下标，没声明的给 undefined（P0 的底座） 0ms
+     → expected undefined to be +0 // Object.is equality
+   × 闸：架构边界闸 > ★ 扫描面塌陷 ⇒ exit 2（不是「检查通过」） 88ms
+     → 空集上的「零违规」是真命题，必须当闸门失效: expected +0 to be 2 // Object.is equality
+   × 闸：架构边界闸 > ★ fixture 仓里真跑：合规 ⇒ 0；加一条上行边 ⇒ 1（真退出码，不只是纯函数） 1238ms
+     → 上行依赖 ⇒ 必须红: expected +0 to be 1 // Object.is equality
+
+⎯⎯⎯⎯⎯⎯ Failed Tests 12 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  packages/core/test/scripts/architecture.test.ts > 闸：架构边界闸 > ★ 当前树上干净：退出码 0（零误报是这条闸能进 check 的前提）
+AssertionError: 报出扫了几个包 / 几条包级边 / 几份源文件（防「空集上的真命题」）: expected '' to match /已扫 \d+ 个包/
+
+[32m- Expected:[39m 
+/已扫 \d+ 个包/
+
+[31m+ Received:[39m 
+""
+
+ ❯ packages/core/test/scripts/architecture.test.ts:99:58
+     97|     const r = runGate()
+     98|     expect(r.code, '健康树必须绿（闸误报会挡住提交，比漏报更糟）').toBe(0)
+     99|     expect(r.out, '报出扫了几个包 / 几条包级边 / 几份源文件（防「空集上的真命题」）').toMatch(/已扫 \…
+       |                                                          ^
+    100|     expect(r.out).toMatch(/\d+ 条包级边/)
+    101|     expect(r.out).toMatch(/\d+ 个源文件/)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/12]⎯
+
+ FAIL  packages/core/test/scripts/architecture.test.ts > 闸：架构边界闸 > ★ 注释不产生边：注释里的 `@daluo/*` 不算依赖（合成样本 + 真源码各钉一次）
+AssertionError: expected [] to deeply equal [ '@daluo/cordis' ]
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- [[39m
+[32m-   "@daluo/cordis",[39m
+[32m- ][39m
+[31m+ [][39m
+
+ ❯ packages/core/test/scripts/architecture.test.ts:105:111
+    103| 
+    104|   it('★ 注释不产生边：注释里的 `@daluo/*` 不算依赖（合成样本 + 真源码各钉一次）', () => {
+    105|     expect(抽说明符("// 见 @daluo/core 的说明\nimport { Context } from '@daluo…
+       |                                                                                                               ^
+    106|       '@daluo/cordis',
+    107|     ])
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/12]⎯
+
+ FAIL  packages/core/test/scripts/architecture.test.ts > 闸：架构边界闸 > ★ 正例对照：真源码里抽得出 `@daluo/*` 包级边，且有一条是 `core` 的 `./internal`（P3 的输入非空）
+AssertionError: expected 0 to be greater than or equal to 5
+ ❯ packages/core/test/scripts/architecture.test.ts:115:23
+    113|   it('★ 正例对照：真源码里抽得出 `@daluo/*` 包级边，且有一条是 `core` 的 `./internal`（P3 的输入…
+    114|     const 边s = 打包级边(process.cwd())
+    115|     expect(边s.length).toBeGreaterThanOrEqual(5)
+       |                       ^
+    116|     expect(边s.some((e) => e.to === 'core' && e.subpath === './internal…
+    117|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/12]⎯
+
+ FAIL  packages/core/test/scripts/architecture.test.ts > 闸：架构边界闸 > ★ P0 未声明层：边的任一端不在 `layerOrder` 里 ⇒ 违规，且点名
+AssertionError: expected false to be true // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- true[39m
+[31m+ false[39m
+
+ ❯ packages/core/test/scripts/architecture.test.ts:121:61
+    119|   it('★ P0 未声明层：边的任一端不在 `layerOrder` 里 ⇒ 违规，且点名', () => {
+    120|     const 目标 = 判定边([边('a', 'zzz')], 策略(), 导出表)
+    121|     expect(目标.some((x) => x.kind === 'undeclared-package')).toBe(true)
+       |                                                             ^
+    122|     expect(目标.map((x) => x.detail).join('\n')).toContain('zzz')
+    123| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/12]⎯
+
+ FAIL  packages/core/test/scripts/architecture.test.ts > 闸：架构边界闸 > ★ P1 层序越界：只能严格下行；上行违规，且与「未声明层」是两条不同的判定
+AssertionError: expected [] to have a length of 1 but got +0
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 1[39m
+[31m+ 0[39m
+
+ ❯ packages/core/test/scripts/architecture.test.ts:132:56
+    130|     expect(判定边([边('b', 'a')], 策略(), 导出表), '下行是唯一合法方向').toEqual([])
+    131|     const 上行 = 判定边([边('a', 'b')], 策略(), 导出表)
+    132|     expect(上行.filter((x) => x.kind === 'layer-order')).toHaveLength(1)
+       |                                                        ^
+    133|     expect(上行[0]?.detail, '要指出是哪条边、两端的层号').toContain('层 0')
+    134|     expect(上行[0]?.detail).toContain('层 1')
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/12]⎯
+
+ FAIL  packages/core/test/scripts/architecture.test.ts > 闸：架构边界闸 > ★ P2 依赖成环：包级图有环 ⇒ 违规并打印环路径
+AssertionError: a → b → a 必须被判定为环: expected [] to have a length of 1 but got +0
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 1[39m
+[31m+ 0[39m
+
+ ❯ packages/core/test/scripts/architecture.test.ts:144:36
+    142|     expect(判定环([边('b', 'a')], p)).toEqual([])
+    143|     const 环 = 判定环([边('a', 'b'), 边('b', 'a')], p)
+    144|     expect(环, 'a → b → a 必须被判定为环').toHaveLength(1)
+       |                                    ^
+    145|     expect(环[0]?.kind).toBe('cycle')
+    146|     expect(环[0]?.detail, '要打印环路径（供人直接去拆）').toContain('a')
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/12]⎯
+
+ FAIL  packages/core/test/scripts/architecture.test.ts > 闸：架构边界闸 > ★ P3 未公开的深导入：读**真** `exports` 表 —— `./internal` 合规、`./src/foo` 违规
+AssertionError: core 必须公开 ./internal（本仓 cli/server 都在用）: the given combination of arguments (undefined and string) is invalid for this assertion. You can use an array, a map, an object, a set, a string, or a weakset instead of a string
+ ❯ packages/core/test/scripts/architecture.test.ts:153:64
+    151|   it('★ P3 未公开的深导入：读**真** `exports` 表 —— `./internal` 合规、`./src/foo` 违…
+    152|     const 真表 = 读导出表(process.cwd())
+    153|     expect(真表.core, 'core 必须公开 ./internal（本仓 cli/server 都在用）').toConta…
+       |                                                                ^
+    154|     const p = 策略({ layerOrder: ['core', 'a', 'b'] }) // core 在层 0，`a` …
+    155|     expect(判定边([边('a', 'core', { subpath: './internal' })], p, 真表), '公…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/12]⎯
+
+ FAIL  packages/core/test/scripts/architecture.test.ts > 闸：架构边界闸 > ★ P4 禁用依赖：命中 forbiddenDeps（含 scoped 前缀）⇒ 违规
+AssertionError: 禁止第二套 DI（CLAUDE.md:53）: expected false to be true // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- true[39m
+[31m+ false[39m
+
+ ❯ packages/core/test/scripts/architecture.test.ts:163:81
+    161|   it('★ P4 禁用依赖：命中 forbiddenDeps（含 scoped 前缀）⇒ 违规', () => {
+    162|     const v = 判定边([边('a', 'effect', { spec: 'effect', subpath: '.' })]…
+    163|     expect(v.some((x) => x.kind === 'forbidden-dep'), '禁止第二套 DI（CLAUDE…
+       |                                                                                 ^
+    164|     const s = 判定边([边('b', 'a', { spec: '@effect/core' })], 策略({ forbid…
+    165|     expect(s.some((x) => x.kind === 'forbidden-dep'), 'scoped 前缀也要拦').…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/12]⎯
+
+ FAIL  packages/core/test/scripts/architecture.test.ts > 闸：架构边界闸 > ★ 内建自检不是空话：注入坏判定 ⇒ 必须报 ok:false（否则那句 exit 2 永远不触发）
+AssertionError: 判定失效时自检必须能报出来: expected true to be false // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- false[39m
+[31m+ true[39m
+
+ ❯ packages/core/test/scripts/architecture.test.ts:172:35
+    170|     expect(selfTest().ok, '真判定下自检应当通过').toBe(true)
+    171|     const 坏 = selfTest(() => [])
+    172|     expect(坏.ok, '判定失效时自检必须能报出来').toBe(false)
+       |                                   ^
+    173|     expect(坏.reason, '要给出原因，不能只给一个 false').toBeTruthy()
+    174|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[9/12]⎯
+
+ FAIL  packages/core/test/scripts/architecture.test.ts > 闸：架构边界闸 > 层号：声明过的包给出下标，没声明的给 undefined（P0 的底座）
+AssertionError: expected undefined to be +0 // Object.is equality
+
+[32m- Expected:[39m 
+0
+
+[31m+ Received:[39m 
+undefined
+
+ ❯ packages/core/test/scripts/architecture.test.ts:177:27
+    175| 
+    176|   it('层号：声明过的包给出下标，没声明的给 undefined（P0 的底座）', () => {
+    177|     expect(层号(策略(), 'a')).toBe(0)
+       |                           ^
+    178|     expect(层号(策略(), 'b')).toBe(1)
+    179|     expect(层号(策略(), 'zzz')).toBeUndefined()
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[10/12]⎯
+
+ FAIL  packages/core/test/scripts/architecture.test.ts > 闸：架构边界闸 > ★ 扫描面塌陷 ⇒ exit 2（不是「检查通过」）
+AssertionError: 空集上的「零违规」是真命题，必须当闸门失效: expected +0 to be 2 // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 2[39m
+[31m+ 0[39m
+
+ ❯ packages/core/test/scripts/architecture.test.ts:187:59
+    185|       'scripts/architecture-policy.json': 策略文件(['core']),
+    186|     })
+    187|     expect(runGate([], 稀疏).code, '空集上的「零违规」是真命题，必须当闸门失效').toBe(2)
+       |                                                           ^
+    188|     expect(runGate([], 稀疏).out).toContain('闸门失效')
+    189|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[11/12]⎯
+
+ FAIL  packages/core/test/scripts/architecture.test.ts > 闸：架构边界闸 > ★ fixture 仓里真跑：合规 ⇒ 0；加一条上行边 ⇒ 1（真退出码，不只是纯函数）
+AssertionError: 上行依赖 ⇒ 必须红: expected +0 to be 1 // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 1[39m
+[31m+ 0[39m
+
+ ❯ packages/core/test/scripts/architecture.test.ts:201:34
+    199|     await writeFile(join(root, 'packages/core/src/violating.ts'), "imp…
+    200|     const 红 = runGate([], root)
+    201|     expect(红.code, '上行依赖 ⇒ 必须红').toBe(1)
+       |                                  ^
+    202|     expect(红.out).toContain('layer-order')
+    203|   }, 60_000)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[12/12]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  12 failed (12)
+   Start at  14:12:46
+   Duration  3.13s (transform 56ms, setup 47ms, collect 60ms, tests 1.40s, environment 0ms, prepare 242ms)
+
+EXIT=1

@@ -1,0 +1,262 @@
+
+ RUN  v3.2.7 /Users/zhangzhi/Documents/myproject/daluo
+
+ ❯ packages/cli/test/doctor.test.ts (14 tests | 12 failed) 129ms
+   × runDoctorCommand > 默认环境（空仓 + 未配凭证 + 无沙箱）⇒ 退出码 0，两节都打出来 16ms
+     → expected '' to contain '环境检查'
+   ✓ runDoctorCommand > ★ 只读：跑一遍，`cwd` 与配置根下**一个新条目都没建出来**（`.daluo/` 尤其不许冒） 9ms
+   × runDoctorCommand > ★ 存在性如实：`.daluo/sessions` 不存在 ⇒ `sessions-dir` **不是 ok**，且落点报「缺失」 7ms
+     → expected '' to contain '/var/folders/t5/8wf84qq16pq1rxfzz07nb…'
+   × runDoctorCommand > 会话目录存在时明细带**会话数**（读 `.jsonl` 计数） 26ms
+     → expected undefined to be '✓' // Object.is equality
+   × runDoctorCommand > ★ 造一个 fail（配置根被同名**文件**顶掉）⇒ 退出码 1，且输出点名是哪一项 16ms
+     → expected +0 to be 1 // Object.is equality
+   × runDoctorCommand > `node` 检查：真版本满足下限 ⇒ ok；注入低版本 ⇒ fail + 退出码 1 6ms
+     → expected undefined to be '✓' // Object.is equality
+   × runDoctorCommand > `settings`：不存在 ⇒ ok（明细写明用缺省）；写入坏 JSON ⇒ fail 10ms
+     → expected undefined to be '✓' // Object.is equality
+   × runDoctorCommand > ★ `sandbox` / `llm-credentials` 缺是 `warn` 而非 `fail` —— 退出码仍 0 6ms
+     → expected undefined to be '⚠' // Object.is equality
+   × runDoctorCommand > 有凭证 + 有沙箱 ⇒ 两项都 ok 6ms
+     → expected undefined to be '✓' // Object.is equality
+   × runDoctorCommand > 给位置参数 / 未知选项 ⇒ 退出码 42（EXIT.input）+ usage，不静默忽略 6ms
+     → argv=["extra"] 应当拒: expected +0 to be 42 // Object.is equality
+   × 日志落点 > ★ 覆盖 `JSONL_LOGS` 注册表的**每一种** kind（漏一种就红） 5ms
+     → 落点清单漏了真相日志 kind=session（注册表见 log-io.ts 的 JSONL_LOGS）: expected false to be true // Object.is equality
+   ✓ 日志落点 > 注册表覆盖是**双向穷尽**的：落点里的每个 kind 都必须是注册表认得的（或状态文件 settings） 5ms
+   × 日志落点 > 渲染段落列出每个落点（路径 + 存在/缺失） 6ms
+     → expected '' to contain 'session'
+   × Node 下限口径 > ★ `MIN_NODE_VERSION` 与 `package.json` 的 `engines.node` 下限一致 4ms
+     → expected '0.0.0' to be '22.18.0' // Object.is equality
+
+⎯⎯⎯⎯⎯⎯ Failed Tests 12 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  packages/cli/test/doctor.test.ts > runDoctorCommand > 默认环境（空仓 + 未配凭证 + 无沙箱）⇒ 退出码 0，两节都打出来
+AssertionError: expected '' to contain '环境检查'
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 环境检查[39m
+
+ ❯ packages/cli/test/doctor.test.ts:103:16
+    101|     expect(r.code).toBe(0)
+    102|     const 全文 = r.out.join('\n')
+    103|     expect(全文).toContain('环境检查')
+       |                ^
+    104|     expect(全文).toContain('日志落点')
+    105|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/12]⎯
+
+ FAIL  packages/cli/test/doctor.test.ts > runDoctorCommand > ★ 存在性如实：`.daluo/sessions` 不存在 ⇒ `sessions-dir` **不是 ok**，且落点报「缺失」
+AssertionError: expected '' to contain '/var/folders/t5/8wf84qq16pq1rxfzz07nb…'
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- /var/folders/t5/8wf84qq16pq1rxfzz07nbj5c0000gn/T/daluo-doctor-dGynh2/repo/.daluo/sessions[39m
+
+ ❯ packages/cli/test/doctor.test.ts:131:16
+    129|     expect(检查项(r.out).get('sessions-dir')).not.toBe(OK)
+    130|     const 全文 = r.out.join('\n')
+    131|     expect(全文).toContain(join(cwd, '.daluo', 'sessions')) // 落点点名路径
+       |                ^
+    132|     expect(全文).toContain('缺失')
+    133|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/12]⎯
+
+ FAIL  packages/cli/test/doctor.test.ts > runDoctorCommand > 会话目录存在时明细带**会话数**（读 `.jsonl` 计数）
+AssertionError: expected undefined to be '✓' // Object.is equality
+
+[32m- Expected:[39m 
+"✓"
+
+[31m+ Received:[39m 
+undefined
+
+ ❯ packages/cli/test/doctor.test.ts:143:44
+    141|     await writeFile(join(sessions, 'README.txt'), 'not a session', 'ut…
+    142|     const r = await run([], { cwd, configHome })
+    143|     expect(检查项(r.out).get('sessions-dir')).toBe(OK)
+       |                                            ^
+    144|     const 行 = r.out.find((l) => /sessions-dir/.test(l))
+    145|     expect(行, '应当有一行 sessions-dir').toBeDefined()
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/12]⎯
+
+ FAIL  packages/cli/test/doctor.test.ts > runDoctorCommand > ★ 造一个 fail（配置根被同名**文件**顶掉）⇒ 退出码 1，且输出点名是哪一项
+AssertionError: expected +0 to be 1 // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 1[39m
+[31m+ 0[39m
+
+ ❯ packages/cli/test/doctor.test.ts:155:20
+    153|     await writeFile(configHome, 'not a directory', 'utf8') // 存在但不是目录
+    154|     const r = await run([], { cwd, configHome })
+    155|     expect(r.code).toBe(1)
+       |                    ^
+    156|     expect(检查项(r.out).get('config-dir')).toBe(FAIL)
+    157|     expect(r.out.join('\n')).toContain('config-dir')
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/12]⎯
+
+ FAIL  packages/cli/test/doctor.test.ts > runDoctorCommand > `node` 检查：真版本满足下限 ⇒ ok；注入低版本 ⇒ fail + 退出码 1
+AssertionError: expected undefined to be '✓' // Object.is equality
+
+[32m- Expected:[39m 
+"✓"
+
+[31m+ Received:[39m 
+undefined
+
+ ❯ packages/cli/test/doctor.test.ts:164:36
+    162|     const { cwd, configHome } = await world()
+    163|     const 真 = await run([], { cwd, configHome })
+    164|     expect(检查项(真.out).get('node')).toBe(OK)
+       |                                    ^
+    165| 
+    166|     const 旧 = await run([], { cwd, configHome, nodeVersion: 'v16.20.2'…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/12]⎯
+
+ FAIL  packages/cli/test/doctor.test.ts > runDoctorCommand > `settings`：不存在 ⇒ ok（明细写明用缺省）；写入坏 JSON ⇒ fail
+AssertionError: expected undefined to be '✓' // Object.is equality
+
+[32m- Expected:[39m 
+"✓"
+
+[31m+ Received:[39m 
+undefined
+
+ ❯ packages/cli/test/doctor.test.ts:176:40
+    174| 
+    175|     const 缺 = await run([], { cwd, configHome })
+    176|     expect(检查项(缺.out).get('settings')).toBe(OK)
+       |                                        ^
+    177|     expect(缺.out.find((l) => /settings/.test(l))).toMatch(/缺省/)
+    178| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/12]⎯
+
+ FAIL  packages/cli/test/doctor.test.ts > runDoctorCommand > ★ `sandbox` / `llm-credentials` 缺是 `warn` 而非 `fail` —— 退出码仍 0
+AssertionError: expected undefined to be '⚠' // Object.is equality
+
+[32m- Expected:[39m 
+"⚠"
+
+[31m+ Received:[39m 
+undefined
+
+ ❯ packages/cli/test/doctor.test.ts:189:38
+    187|     const r = await run([], { cwd, configHome, processEnv: {}, sandbox…
+    188|     const m = 检查项(r.out)
+    189|     expect(m.get('llm-credentials')).toBe(WARN) // 没凭证：run/chat 需要，doc…
+       |                                      ^
+    190|     expect(m.get('sandbox')).toBe(WARN) // 裸跑：告知，不是故障
+    191|     expect(r.code).toBe(0) // doctor 是报告，不是门
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/12]⎯
+
+ FAIL  packages/cli/test/doctor.test.ts > runDoctorCommand > 有凭证 + 有沙箱 ⇒ 两项都 ok
+AssertionError: expected undefined to be '✓' // Object.is equality
+
+[32m- Expected:[39m 
+"✓"
+
+[31m+ Received:[39m 
+undefined
+
+ ❯ packages/cli/test/doctor.test.ts:207:38
+    205|     })
+    206|     const m = 检查项(r.out)
+    207|     expect(m.get('llm-credentials')).toBe(OK)
+       |                                      ^
+    208|     expect(m.get('sandbox')).toBe(OK)
+    209|     expect(r.code).toBe(0)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/12]⎯
+
+ FAIL  packages/cli/test/doctor.test.ts > runDoctorCommand > 给位置参数 / 未知选项 ⇒ 退出码 42（EXIT.input）+ usage，不静默忽略
+AssertionError: argv=["extra"] 应当拒: expected +0 to be 42 // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 42[39m
+[31m+ 0[39m
+
+ ❯ packages/cli/test/doctor.test.ts:216:58
+    214|     for (const argv of [['extra'], ['--fix']]) {
+    215|       const r = await run(argv, { cwd, configHome })
+    216|       expect(r.code, `argv=${JSON.stringify(argv)} 应当拒`).toBe(42)
+       |                                                          ^
+    217|       expect(r.err.join('\n')).toContain('doctor')
+    218|     }
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[9/12]⎯
+
+ FAIL  packages/cli/test/doctor.test.ts > 日志落点 > ★ 覆盖 `JSONL_LOGS` 注册表的**每一种** kind（漏一种就红）
+AssertionError: 落点清单漏了真相日志 kind=session（注册表见 log-io.ts 的 JSONL_LOGS）: expected false to be true // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- true[39m
+[31m+ false[39m
+
+ ❯ packages/cli/test/doctor.test.ts:233:95
+    231|     const kinds = new Set(locs.map((l) => l.kind))
+    232|     for (const log of JSONL_LOGS) {
+    233|       expect(kinds.has(log.kind), `落点清单漏了真相日志 kind=${log.kind}（注册表见 lo…
+       |                                                                                               ^
+    234|     }
+    235|     for (const l of locs) expect(l.path, `${l.label} 缺路径`).toBeTruthy()
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[10/12]⎯
+
+ FAIL  packages/cli/test/doctor.test.ts > 日志落点 > 渲染段落列出每个落点（路径 + 存在/缺失）
+AssertionError: expected '' to contain 'session'
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- session[39m
+
+ ❯ packages/cli/test/doctor.test.ts:249:16
+    247|     const r = await run([], { cwd, configHome })
+    248|     const 段落 = r.out.slice(r.out.findIndex((l) => l.includes('日志落点')))…
+    249|     expect(段落).toContain('session')
+       |                ^
+    250|     expect(段落).toContain('memory')
+    251|     expect(段落).toContain('workspace')
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[11/12]⎯
+
+ FAIL  packages/cli/test/doctor.test.ts > Node 下限口径 > ★ `MIN_NODE_VERSION` 与 `package.json` 的 `engines.node` 下限一致
+AssertionError: expected '0.0.0' to be '22.18.0' // Object.is equality
+
+Expected: [32m"[7m22.18[27m.0"[39m
+Received: [31m"[7m0.0[27m.0"[39m
+
+ ❯ packages/cli/test/doctor.test.ts:268:30
+    266|     const 下限 = /(\d+\.\d+\.\d+)/.exec(声明 ?? '')?.[1]
+    267|     expect(下限, `engines.node="${声明}" 里取不到 x.y.z 下限`).toBeTruthy()
+    268|     expect(MIN_NODE_VERSION).toBe(下限)
+       |                              ^
+    269|   })
+    270| })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[12/12]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  12 failed | 2 passed (14)
+   Start at  12:37:44
+   Duration  6.99s (transform 1.38s, setup 50ms, collect 5.06s, tests 129ms, environment 0ms, prepare 273ms)
+
+EXIT=1
