@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 /**
- * **交互层的真闭环**（spec/tui.md 刀8–刀19）。
+ * **交互层的真闭环**（spec/tui.md 刀8–刀20）。
  *
  * 为什么必须真起 pty：`tui-editor.test.ts` / `tui-commands.test.ts` / `tui-files.test.ts` 测的都是
  * **纯状态机**——它们答的是「按这个键状态机怎么变」。而「按下去的键**到底有没有**变成那个状态」
@@ -73,8 +73,10 @@ async function tempDir(): Promise<string> {
 }
 
 /** 起 mock LLM（**独立进程**：见 `exit-code-e2e.test.ts` 顶部那段坑）。`record` 非空则逐请求记 body。
- *  `models` 非空则 `GET /models` 回这份清单（刀16 的 `/model` 面板候选；不给就 404 = 探不到）。 */
-async function startMock(mode: string, record?: string, models?: string): Promise<{ port: number; close: () => void }> {
+ *  `models` 非空则 `GET /models` 回这份清单（刀16 的 `/model` 面板候选；不给就 404 = 探不到）。
+ *  `extraEnv` 给 mock **自己**的旋钮（如刀20 `slow` 的 `MOCK_LLM_DELAY_MS`）——注意它与 `startTui`
+ *  的 `extraEnv` 是两个进程的环境，写在一边不会传到另一边的进程里。 */
+async function startMock(mode: string, record?: string, models?: string, extraEnv: Record<string, string> = {}): Promise<{ port: number; close: () => void }> {
   const script = join(ROOT, 'packages', 'cli', 'test', 'fixtures', 'mock-llm.mjs')
   const child: ChildProcess = spawn(process.execPath, [script, mode], {
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -82,6 +84,7 @@ async function startMock(mode: string, record?: string, models?: string): Promis
       PATH: process.env.PATH ?? '/usr/bin:/bin',
       ...(record ? { MOCK_LLM_RECORD: record } : {}),
       ...(models ? { MOCK_LLM_MODELS: models } : {}),
+      ...extraEnv,
     },
   })
   const port = await new Promise<number>((res, rej) => {
@@ -235,7 +238,7 @@ async function 等日志静下来(cwd: string, 文件名: string, 静默ms = 400
   }
 }
 
-describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8–刀19）', () => {
+describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8–刀20）', () => {
   /** 每个用例的公共前半段：真装配 + 面板起来。 */
   async function 起面板(extraEnv: Record<string, string> = {}, record?: string, rows = 34) {
     const cwd = await tempDir()
@@ -1240,4 +1243,84 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       mock.close()
     }
   }, 120_000)
+
+  it('★ 刀20：终端标题 / OSC 9;4 进度——起手摆标题、跑起来转圈、跑完清掉、退出交还；**短回合不响**', async () => {
+    const record = await tempDir()
+    const rec = join(record, 'rec.jsonl')
+    await writeFile(rec, '', 'utf8')
+    // `TERM_PROGRAM=iTerm.app`：这一条终端**认得**通知协议——于是「短回合不响」才是有意义的负控
+    // （不认得的那种终端本来就永远不响，测不出阈值这条闸）。
+    const { mock, tui } = await 起面板({ TERM_PROGRAM: 'iTerm.app' }, rec)
+    // 外提示都是零宽 OSC，`screen()` 去色去不掉它们，只有累积原始流里能看到「写没写出去」
+    const 设标题 = (名: string): string => `\x1b]0;${名}\x07`
+    const 转圈中 = '\x1b]9;4;3;\x07'
+    const 进度清 = '\x1b]9;4;0;\x07'
+    try {
+      expect(tui.raw(), '起手就把标题摆上（tab 上看得见开的是 daluo）').toContain(设标题('daluo'))
+
+      tui.write('干活')
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('干完了。'), 25_000, '回合收尾')
+      // 收尾的外提示是在 `run` 的 finally 里写的，而正文**先**上屏 ⇒ 再等一拍「状态栏回空闲」，
+      // 否则拿正文当同步点就是在跟收尾赛跑（同下面慢回合那条判据的坑）
+      await tui.waitFor((s) => !s.includes('运行中'), 15_000, '收尾（状态栏回空闲）')
+
+      // 进度：跑起来是不确定态（我们不知道还剩几轮，画假进度条不如转圈），跑完是**清除**
+      expect(tui.raw(), '回合中要让 tab 转起来').toContain(转圈中)
+      expect(tui.raw(), '跑完要把那格清掉（tab 该回到常态）').toContain(进度清)
+      expect(tui.raw(), '★ 短回合（<10s）不响：用户根本没走开').not.toContain('\x1b]9;\n\n')
+
+      // 起名之后标题跟着名字走（不然 tab 上一直挂着旧名字）
+      tui.write('/rename 修登录')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('已把本会话命名为'), 15_000, '改名回执')
+      expect(tui.raw()).toContain(设标题('daluo · 修登录'))
+
+      // 退出要把外提示**交还**（清标题 + 清进度）——不该把 `daluo` 留在别人的标签页上
+      tui.write('/exit')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor(() => tui.exitCode() !== null, 15_000, '退出')
+      expect(tui.raw(), '退出清标题').toContain('\x1b]0;\x07')
+      expect(tui.raw(), '退出清进度').toContain(进度清)
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 180_000)
+
+  it('★ 刀20：慢回合（真拖过阈值）跑完**真的响**——iTerm2 通知带抬头与用时', async () => {
+    const record = await tempDir()
+    const rec = join(record, 'rec.jsonl')
+    await writeFile(rec, '', 'utf8')
+    // `slow`：整段回答按住 10.6s 再发 ⇒ 这一轮越过 10s 阈值（阈值是产品里的常量，不给旋钮）
+    const mock = await startMock('slow', rec, undefined, { MOCK_LLM_DELAY_MS: '10600' })
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const tui = startTui(cwd, home, mock.port, {
+      TERM_PROGRAM: 'iTerm.app', DALUO_LLM_TIMEOUT_MS: '600000',
+    })
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      tui.write('慢慢想')
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('干完了。'), 60_000, '慢回合的正文到了')
+      // ★ 同步点必须是「这一轮**收尾**」而不是「正文到了」：正文先上屏，收尾的外提示在 `run` 的
+      // finally 里才写——拿正文当同步点就是在跟收尾赛跑（本刀头一次跑就是这么读早了，判成「没响」）。
+      await tui.waitFor((s) => !s.includes('运行中'), 30_000, '收尾（状态栏回空闲）')
+      // pty（与真终端）的 OPOST/ONLCR 会把我们写出去的 `\n` 变成 `\r\n` ⇒ 判据要容得下那个 `\r`，
+      // 拿裸 `\x1b]9;\n\n` 去 `lastIndexOf` 在真终端里同样找不到（那是**测试**写错，不是产品没响）
+      const 起 = tui.raw().search(/\x1b\]9;\r?\n\r?\n/u)
+      expect(起, 'iTerm2 那条通知（`OSC 9 ;` + 换行抬头）').toBeGreaterThan(-1)
+      const 通知 = tui.raw().slice(起)
+      expect(通知, '抬头是本会话的名字').toContain('daluo')
+      expect(通知, '正文说清「跑完了」与用时').toMatch(/这一轮跑完了（用了 1\d 秒）/)
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 180_000)
 })
