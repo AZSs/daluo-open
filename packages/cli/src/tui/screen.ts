@@ -306,11 +306,35 @@ function plainLines(e: TuiEntry): string[] {
 }
 
 /**
+ * 空会话的起手提示（刀27）：一句对话都还没有时，消息区摆这两行。
+ *
+ * 为什么摆（此前那一屏**真的一片空白**）：alt screen 一进去就是整屏空，表头与输入行各挂在屏幕一头，
+ * 看不出「这里能干什么」。同类工具都摆（`claudecode` 的 startup tips、`codex` 的 `>` 提示），
+ * 而这一屏是唯一一次能把入口讲清楚的地方——说过一句话之后就再也没有这个空位了。
+ *
+ * **每一条都是真入口**（与键位表 / 命令表同源，不摆点不动的东西）：Enter 提交、`Ctrl+J` 换行（刀8）、
+ * `?` 帮助（刀11）、`@` 提文件（刀10）、`!` 跑本机命令（刀21）、`/model` 换模型（刀16）。
+ * **它是内容，不是占位行**：一说话就被顶上去。刀18 删掉的那类占位（`⏳ 运行中…`）是**重复状态栏**
+ * 已经在说的话；这两行说的是状态栏与表头都没说的「你能做什么」，不重复。
+ *
+ * 标记用系统色点 `·`：`bodyView` 的 `lineColor` 会按行首字形把它压暗（提示是路标，不该抢注意力）。
+ */
+export function 起手提示(): string[] {
+  return [
+    mark(GLYPH.system) + '说一句话就开始（Enter 提交，Ctrl+J 换行）',
+    mark(GLYPH.system) + '? 键位与命令 · @ 提文件 · ! 跑本机命令 · /model 换模型',
+  ]
+}
+
+/**
  * 消息区行（header 与底部输入/footer 之外）——滚动的对象。每条 = 标记 + 正文，
  * 条目之间**留一行空隙**（实帧里它们首尾相接、读成一整片）。
  */
 export function bodyLines(model: TuiModel, 主题: Theme = DARK): string[] {
   const lines: string[] = []
+  // 空会话（刀27）：一个条目、一截残尾都没有 ⇒ 摆起手提示。它**不进** `entries`（不是会话内容、不落日志），
+  // 只是这一屏的兜底画法；`/clear` 之后也回到这里（那时同样是一个空会话）。
+  if (model.entries.length === 0 && !model.streamTail) return 起手提示()
   /** 追加一个条目（非首个之前留一行空隙）；空条目（零行）不留空隙。 */
   const 条目 = (块: string[]): void => {
     if (块.length === 0) return

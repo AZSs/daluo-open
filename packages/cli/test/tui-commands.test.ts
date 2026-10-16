@@ -4,7 +4,7 @@ import {
   commandName, filterCommands, helpLines, isCommandInput, isKnownCommand, KEY_BINDINGS, parseCommand,
   SLASH_COMMANDS,
 } from '../src/tui/commands.ts'
-import { bodyLines, emptyTui, clearMessages, pushSystem, submitUser } from '../src/tui/screen.ts'
+import { bodyLines, emptyTui, clearMessages, pushSystem, submitUser, 起手提示 } from '../src/tui/screen.ts'
 
 describe('TUI 斜杠命令（commands，spec/tui.md 刀9）', () => {
   it('isCommandInput：`/` 开头且在敲命令名（无空白）才算；进了参数就不是', () => {
@@ -99,6 +99,7 @@ describe('TUI 命令的落屏（screen 侧，刀9）', () => {
     expect(cleared.streamTail).toBe('')
     expect(cleared.follow).toBe(true) // 清完回吸底
     expect(cleared.scrollTop).toBe(0)
-    expect(bodyLines(cleared)).toEqual([])
+    // 清完就是一个**空会话**（刀27）：屏上摆回起手提示，而不是一片什么都没有的空白
+    expect(bodyLines(cleared)).toEqual(起手提示())
   })
 })
