@@ -242,8 +242,12 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
     const 请求数 = async (): Promise<number> => (await readFile(rec, 'utf8')).trim().split('\n').filter(Boolean).length
     try {
       tui.write('/')
-      await tui.waitFor((s) => s.includes('/clear') && s.includes('/help') && s.includes('/status'), 5_000, '全表补全')
+      // 敲 `/` 就弹列表。命令表已经长过一屏（8 条 > `MAX_MENU_ROWS` 6），所以这里断言的是
+      // **第一屏** + 「还有更多」的提示——列表是提示不是内容，截断是它该做的事；
+      // 但**不能截得没痕迹**（用户得知道还有没看见的）。
+      await tui.waitFor((s) => s.includes('/clear') && s.includes('/help') && s.includes('/model'), 5_000, '补全列表')
       expect(tui.screen()).toContain('/exit')
+      expect(tui.screen(), '被截掉的候选要有一行「还有更多」').toContain('…还有更多')
 
       // 过滤 + 前缀命中优先（`/e` 想要 exit 而不是只是「含 e」的 clear）
       tui.write('st')
@@ -758,6 +762,94 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       mock.close()
     }
   }, 120_000)
+
+  it('★ 刀17b：`/new` 换日志、`/resume` 把历史铺回屏上、切换后的输入**落进那份**日志', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMock('text')
+    const tui = startTui(cwd, home, mock.port)
+    const sessionsDir = join(cwd, '.daluo', 'sessions')
+    /** 会话目录下的全部日志（文件名 → 全文）：判「写没写、写进哪一份」用盘上的事实，不看屏。 */
+    const 读日志 = async (): Promise<Map<string, string>> => {
+      if (!existsSync(sessionsDir)) return new Map()
+      const 名 = (await readdir(sessionsDir)).filter((f) => f.endsWith('.jsonl'))
+      return new Map(await Promise.all(名.map(async (f) => [f, await readFile(join(sessionsDir, f), 'utf8')] as const)))
+    }
+    /**
+     * 等某条文本出现在**任意一份**日志里。
+     *
+     * 为什么不能拿屏上的「干完了。」当同步点：`/resume` 之后**回放上来的历史里本来就有它**，
+     * 等这个词等于没等（本轮第一版就这么写错：读盘时第三句还没跑）。日志里的 user 事件在
+     * 回合**刚开始**就 append，所以它是「这句到底写进了哪一份」的可靠同步点——然后断言**是哪一份**。
+     */
+    const 等落盘 = async (needle: string, ms: number): Promise<Map<string, string>> => {
+      const t0 = Date.now()
+      for (;;) {
+        const 们 = await 读日志()
+        if ([...们.values()].some((文) => 文.includes(needle))) return 们
+        if (Date.now() - t0 > ms) throw new Error(`等不到「${needle}」落进任何一份会话日志；现有：${[...们.keys()].join(' / ')}`)
+        await sleep(100)
+      }
+    }
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+
+      // ── 第一段会话（甲）────────────────────────────────────────────────
+      tui.write('第一句：会话甲')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('干完了。'), 25_000, '甲的回答')
+      expect((await 读日志()).size, '开局只有一份日志').toBe(1)
+
+      // ── `/new`：身份换掉、屏上那些条目属于另一个会话 ⇒ 整块换掉 ────────
+      tui.write('/new')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('已开新会话'), 10_000, '/new 回执')
+      expect(消息区(tui.screen()), '★ 换会话要把上一个会话的条目从屏上拿掉（混在一起就分不清哪句是哪个会话里说的）')
+        .not.toContain('第一句：会话甲')
+
+      // 新会话说一句：**日志要另起一份**（这是「真的换了会话」而不是「清了屏」的硬判据）
+      tui.write('第二句：会话乙')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('干完了。'), 25_000, '乙的回答')
+      const 两份 = await 读日志()
+      expect(两份.size, '★ `/new` 之后是新的一份日志').toBe(2)
+      const 乙 = [...两份.entries()].find(([, 文]) => 文.includes('第二句：会话乙'))
+      expect(乙, '第二句落在新那份日志里').toBeDefined()
+
+      // ── `/resume`：候选表里**当前会话标着「当前」**，往下走一项才到甲 ────
+      tui.write('/resume')
+      await sleep(250)
+      tui.write('\r')
+      // 候选是**异步**列出来的（要 fold 每个日志）⇒ 必须等**列表填好**再判内容：只等面板标题会在
+      // 「正在列会话…」那一帧上就过（本轮第一版就是这么写错的，帧里只有一句「（无匹配）」）。
+      // 排序是 lastActive desc ⇒ 第一项就是刚在用的乙（标着「当前」），第二项才是甲。
+      await tui.waitFor((s) => s.includes('当前 · '), 15_000, '会话候选（当前会话标着「当前」）')
+      tui.write('\x1b[B') // ↓：走到甲（一写一键——ink 每个 data chunk 只解一个键）
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('已切到会话'), 10_000, '切换回执')
+      expect(消息区(tui.screen()), '★ 甲的历史要铺回屏上（用户那句）').toContain('❯ 第一句：会话甲')
+      expect(消息区(tui.screen()), '★ 助手那条也回来').toContain('干完了。')
+      expect(消息区(tui.screen()), '别的会话说的话不在这份历史里').not.toContain('第二句：会话乙')
+
+      // ── 切回去之后，输入**写进甲那份日志**（「切会话」生效与否的硬判据）────
+      tui.write('第三句：还在会话甲')
+      await sleep(250)
+      tui.write('\r')
+      const 收尾 = await 等落盘('第三句：还在会话甲', 25_000)
+      expect(收尾.size, '切回去不该新开第三份日志').toBe(2)
+      const 甲 = [...收尾.entries()].find(([, 文]) => 文.includes('第一句：会话甲'))
+      expect(甲, '甲那份日志还在').toBeDefined()
+      expect(甲?.[1], '★ 切回甲之后这句必须写进甲那份日志（不是新开一份、也不是写进乙）').toContain('第三句：还在会话甲')
+      expect(甲?.[1], '甲里不该有乙的话').not.toContain('第二句：会话乙')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 180_000)
 
   it('★ 刀8：Ctrl+C 语义——回合中第一次**不退出**（中断），第二次退出', async () => {
     const cwd = await tempDir()

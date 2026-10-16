@@ -65,8 +65,9 @@ export interface TruthReadPath {
 }
 
 /**
- * 第一方包读真相的全部路径（**21 条 / 21 文件**，2026-10-14 第 64 批 +`G8-16`；2026-10-13 实测，探针见
- * `.scratch/g3-38-2026-10-10/probe-truth-readers.mjs`；2026-10-16 TUI 刀16 +`cli/src/tui/tui.ts`）。
+ * 第一方包读真相的全部路径（**22 条 / 22 文件**，2026-10-14 第 64 批 +`G8-16`；2026-10-13 实测，探针见
+ * `.scratch/g3-38-2026-10-10/probe-truth-readers.mjs`；2026-10-16 TUI 刀16 +`cli/src/tui/tui.ts`，
+ * 刀17b +`cli/src/tui/resume.ts`）。
  *
  * 排序：按 `file` 字典序（与检测器输出同序，便于目视对账）。
  */
@@ -119,6 +120,13 @@ export const TRUTH_READ_PATHS: readonly TruthReadPath[] = [
     policy: 'tolerate-last-line',
     notice: 'repairs-ledger',
     why: '`session rename/archive/fork` 读源会话：末行残行容忍 + 落修复账。',
+  },
+  {
+    file: 'packages/cli/src/tui/resume.ts',
+    entry: 'replayFile',
+    policy: 'tolerate-last-line',
+    notice: 'corrupt-flag',
+    why: 'TUI 的 `/resume` 采纳时只读重放被切过去的会话（不是它自己的那份，不会改写）：末行物理残行容忍，本模块把它记进返回值的 `tornTail`，壳在换会话的回执里写明「末行是断的」；中间行损坏 / 超版本头仍抛 ⇒ 报「切换会话失败」并**留在原会话**。',
   },
   {
     file: 'packages/cli/src/tui/tui.ts',

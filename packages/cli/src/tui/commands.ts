@@ -8,7 +8,8 @@
  *
  * **只在真的能执行时才登记**（`kimi-code` 的 availability 门控精神）：命令表里没有僵尸条目——
  * 列出来却回一句「未实现」比不列更糟（用户会以为坏了）。`/model` 在刀16（模型选择器，真闭环）
- * 就登记；其余会话类命令（`/new` `/compact` …）等刀17 接会话时再登记。
+ * 就登记；`/new` `/resume` 在刀17b（换会话真的闭环）登记；`/compact` `/export` 等其余会话类命令
+ * 等它们各自接上会话生命週期时再登记。
  */
 
 /** 一条命令的声明面。 */
@@ -27,7 +28,9 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { name: 'exit', describe: '收尾退出（与空闲时按 Ctrl+C 同路）' },
   { name: 'help', describe: '键位与命令一览' },
   { name: 'model', describe: '切换本会话的模型（落进会话日志，下一轮起生效）' },
+  { name: 'new', describe: '开一个新会话（当前这个留在日志里，可用 /resume 回来）' },
   { name: 'rename', args: '<新名字>', describe: '给本会话起个名字（落进会话日志，daluo ls 里按它显示）' },
+  { name: 'resume', describe: '切到历史会话（列 .daluo/sessions 里的会话，Enter 切过去）' },
   { name: 'status', describe: '当前模型 / 计划档 / token / 会话与日志位置（只读面板）' },
 ]
 
