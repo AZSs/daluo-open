@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest'
 import {
   backspace, clearEditor, deleteForward, deleteToLineEnd, deleteToLineStart, deleteWordBefore, EDITOR_UNDO_MAX,
   editorEmpty, editorFromText, editorText, emptyEditor, expandPastes, insertNewline, insertPaste, insertText,
-  moveDown, moveLeft, moveLineEnd, moveLineStart, moveRight, moveUp, PASTE_FOLD_CHARS, PASTE_FOLD_LINES, redo, undo,
+  moveDown, moveLeft, moveLineEnd, moveLineStart, moveRight, moveUp, PASTE_FOLD_CHARS, PASTE_FOLD_LINES, redo,
+  replaceText, undo,
   type EditorState,
 } from '../src/tui/editor.ts'
 
@@ -272,6 +273,29 @@ describe('TUI 输入区编辑器（editor，spec/tui.md 刀8）', () => {
     expect(s.col).toBe(1)
     expect(editorText(editorFromText(''))).toBe('')
     expect(editorEmpty(editorFromText(''))).toBe(true)
+  })
+
+  it('replaceText：整份换掉、光标落末尾、CRLF 归一（刀22 外部编辑器采纳结果用）', () => {
+    const s = replaceText(editorFromText('旧的'), 'a\r\nb\n')
+    expect(editorText(s)).toBe('a\nb\n')
+    expect([s.row, s.col]).toEqual([2, 0])
+  })
+
+  it('★ replaceText 保留撤销栈：Ctrl+Z 能回到「外部编辑器改之前」那份草稿（刀22）', () => {
+    const 改前 = editorFromText('改前的草稿')
+    const 改后 = replaceText(改前, '编辑器里写的')
+    expect(editorText(undo(改后))).toBe('改前的草稿')
+    expect(undo(改后).future).toHaveLength(1) // 可重做回去
+  })
+
+  it('★ replaceText 不动折叠块表：撤销回到带占位符的那份草稿，展开仍命中原文（刀22）', () => {
+    const big = 'z'.repeat(PASTE_FOLD_CHARS + 1)
+    const 带折叠块 = insertPaste(emptyEditor(), big)
+    const token = editorText(带折叠块)
+    const 改后 = replaceText(带折叠块, '短了很多')
+    const 回到 = undo(改后)
+    expect(editorText(回到)).toBe(token)
+    expect(expandPastes(回到)).toBe(big) // 表原样留着 ⇒ 占位符还能展开（清了就只剩字面 token）
   })
 
   it('算子不可变性：入参不被就地改写（React setState 依赖这一点）', () => {

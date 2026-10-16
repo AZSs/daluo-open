@@ -278,6 +278,19 @@ export function deleteWordBefore(s: EditorState): EditorState {
   return commit(s, { lines, row: s.row, col: i })
 }
 
+/**
+ * 整份换掉草稿（刀22：外部编辑器回来时采纳结果），光标落在末尾。
+ *
+ * **保留撤销栈**：这是一次「用户做的编辑」，`Ctrl+Z` 该能回到换之前那份（同类 `claudecode`
+ * 采纳前也先 push 一次撤销缓冲）。**折叠块表原样留着**（不动 `pastes`）：撤销回到的那份草稿里
+ * 可能还有占位符，那些 token 的原文还在表里才能展开得出正文。
+ */
+export function replaceText(s: EditorState, text: string): EditorState {
+  const 归一 = text.replace(/\r\n?/g, '\n')
+  const 新 = editorAt(归一, 归一.length)
+  return commit(s, { lines: 新.lines, row: 新.row, col: 新.col })
+}
+
 /** 整段清空（Esc 双按 / Ctrl+C 空输入）。 */
 export function clearEditor(s: EditorState): EditorState {
   if (editorEmpty(s)) return s

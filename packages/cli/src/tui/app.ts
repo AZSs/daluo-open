@@ -51,6 +51,7 @@ import {
 } from './dialog.ts'
 import { panelActions, type SwitchPayload, type SwitchResult, type SwitchTarget, type ThemeSwitchResult } from './panels.ts'
 import { 是Shell输入, shellActions } from './shell-mode.ts'
+import { useDraftTools } from './draft.ts'
 import type { CompactResult } from './compact.ts'
 import type { Theme } from './theme.ts'
 import { bodyView, inputView, menuView, statusView } from './chrome.ts'
@@ -455,6 +456,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   })
   // `!` 本机命令（刀21）的接线同样搬在 `shell-mode.ts`（同形：异步 IO ↔ 消息区回执）。
   const shell = shellActions({ 落: setModel, 跑: props.runShell })
+  const 草稿 = useDraftTools({ 当前: () => editor, 落编辑: setEditor, 落回执: (t) => setModel((m) => pushSystem(m, t)), 忙: () => busy }) // 刀22（`draft.ts`：暂存槽 + 终端交接）
 
   /**
    * 执行一条命令（刀9）：**只分派已登记的命令**（`commands.ts` 表里没有的都算未知）。
@@ -724,8 +726,9 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     // 所以 ink 给出的 `input` 就是 `'\x1f'` 本身，只能按序列认。
     if (key.ctrl && (input === 'z' || input === '\x1f')) { setEditor(undo); return }
     if (key.ctrl && input === 'y') { setEditor(redo); return }
-
-    // ⑧ ↑↓：编辑区内还能上下走就走光标（同类一致的语义）；到头了才翻历史（刀5）。
+    // ⑧ 草稿的两件工具（刀22 `Ctrl+S` 暂存对调 / `Ctrl+G` 外部编辑器）：整条链在 `draft.ts`，这里只转交按键
+    if (草稿.按键(input, key)) return
+    // ⑨ ↑↓：编辑区内还能上下走就走光标（同类一致的语义）；到头了才翻历史（刀5）。
     if (key.upArrow) {
       const moved = moveUp(editor)
       if (moved) { setEditor(moved); return }
@@ -743,7 +746,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       return
     }
 
-    // ⑨ 文本插入：`key.ctrl`/`key.meta` 的组合键不当成文本；多字符 = 终端一次性粘贴。
+    // ⑩ 文本插入：`key.ctrl`/`key.meta` 的组合键不当成文本；多字符 = 终端一次性粘贴。
     if (key.ctrl || key.meta || !input) return
     if (input.length > 1) { setEditor((e) => insertPaste(e, input)); return }
     if (input >= ' ') { setEditor((e) => insertText(e, input)); return }
@@ -775,7 +778,6 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     },
     宽: 内容宽,
   })
-
 
   /**
    * 根布局（刀18）：左右页边距 + 三段分区（表头 / 消息区 / 输入区），段间通栏分隔线。
