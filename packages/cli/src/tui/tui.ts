@@ -11,7 +11,7 @@ import { Context } from '@daluo/cordis'
 import {
   AgentRunner, EventLog, LlmClient, TokenEstimator, readGitFacts, type IgnoredEventInfo, type MemoryStores, type ModelDelta,
 } from '@daluo/core'
-import { ensureSession, interruptedCallsReport, setSessionModel, type CloseInterruptedTurnResult } from '@daluo/core/internal'
+import { ensureSession, interruptedCallsReport, renameSession, setSessionModel, type CloseInterruptedTurnResult } from '@daluo/core/internal'
 import { setupSession, createConfirmChannel, charsPerTokenOf } from '../cli-shared.ts'
 import { activeProvider, configFilePath, loadUserConfig, userConfigDir } from '../user-config.ts'
 import { parseCliArgs, resolveResumeTarget } from '../args.ts'
@@ -34,6 +34,8 @@ interface Session {
   assemblyClose: () => Promise<void> // LSP + MCP 外部资源 close（spec/c3-lsp.md + mcp-client.md 演进）
   logFile: string
   sessionId: string
+  /** 会话标题（刀17）：起过名字才有。续跑时从日志投影里读回来，`/rename` 后就地更新。 */
+  title: string
   cwd: string
   tools: never[]
   /** 确认通道（G4）：无 tty 时 undefined——传给 runner 的 askUser。 */
@@ -73,6 +75,11 @@ async function buildSession(cwd: string, resumeLog?: string): Promise<Session> {
     assemblyClose: s.assembly.close,
     logFile: resumeLog ?? s.logFile, // 续跑（G5）：用既有日志，runner restore 后沿用历史 sessionId
     sessionId: s.sessionId,
+    // 续跑时**顺手读回标题**（刀17 `/rename`）：这份投影只有这一个读点，跑起来后 runner 还会再折一次，
+    // 但面板要显示的东西在**挂载那一刻**就得有（不然「这个名字的会话」看起来像没名字）。
+    title: resumeLog === undefined
+      ? ''
+      : (await EventLog.restore(resumeLog, { onTruncated: () => undefined })).state.title ?? '',
     cwd,
     tools: s.tools as never[], // 内置 + 插件（spec/plugin-tools.md）
     requireGoalCompletion: s.goalMode, // 目标模式（缺省关）
@@ -200,6 +207,20 @@ export async function tuiChat(argv: string[]): Promise<void> {
     }
   }
   /**
+   * 给本会话起名（刀17 `/rename`）：与 `/model` **同一条路子**——restore →（空日志先补 `session/created`）
+   * →core 的写入函数，事件语义与 HTTP 端点、`daluo session rename` 完全一致（校验只有 core 一处）。
+   */
+  const 改会话名 = async (title: string): Promise<{ ok: true } | { ok: false; error: string }> => {
+    try {
+      const log = await EventLog.restore(s.logFile, { onTruncated: () => undefined })
+      await ensureSession(log, s.sessionId)
+      await renameSession(log, title)
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) }
+    }
+  }
+  /**
    * 列可选模型（刀16 `/model` 的候选）：候选来源装配方给，**合并规则在 `tui/models.ts`**
    * （当前恒在 / 次序 / 探不到不是错误——三条各有判据）。这里只把两份来源接上：
    * 用户配置里声明的清单（顺序即用户在界面上排的顺序）+ endpoint 现探一次（不缓存：目录是快照）。
@@ -248,7 +269,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
       header,
       meta: { model: s.llm.model, plan: s.planMode, contextWindow: s.compact.contextWindowTokens },
       // `/status` 的诚实答案（刀9）：会话 id / 事件日志落点 / 工作区——壳不自己推算，装配方给。
-      info: { sessionId: s.sessionId, logFile: s.logFile, cwd },
+      info: { sessionId: s.sessionId, logFile: s.logFile, cwd, title: s.title },
       onInterrupt: () => interrupt.handleSigint(),
       onExit: exitApp,
       // 工作区文件索引（刀10 `@` 提及）：懒加载 + 进程内缓存（`file-index.ts`）。
@@ -258,6 +279,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
       git: () => readGitFacts(cwd),
       loadModels,
       switchModel,
+      renameSession: 改会话名,
       run,
     }),
     { alternateScreen: true, exitOnCtrlC: false },

@@ -1,7 +1,7 @@
 # TUI（终端面板）
 
 > 状态：**accepted**（2026-10-15 起，随 TUI 增强分批落地）。B2 交付的 TUI 从「最小维持」长成「能用」。
-> 进度：刀1–刀16 已落地（刀1 滚动/吸底、刀2 markdown、刀3 工具行、刀4 状态栏、刀5 输入历史、刀6 渲染调度、刀7 真·全屏、刀8 多行输入区、刀9 `/` 命令与补全、刀10 `@` 文件提及、刀11 帮助面板、刀12 `Ctrl+R` 历史搜索、刀13 工具卡正文/折叠/`Ctrl+O`、刀14 状态栏增强、刀15 思维链块、刀16 模态层/`/model`/`/status`）；刀17–刀22 见下节（续·对齐同类批次）。
+> 进度：刀1–刀16 已落地（刀1 滚动/吸底、刀2 markdown、刀3 工具行、刀4 状态栏、刀5 输入历史、刀6 渲染调度、刀7 真·全屏、刀8 多行输入区、刀9 `/` 命令与补全、刀10 `@` 文件提及、刀11 帮助面板、刀12 `Ctrl+R` 历史搜索、刀13 工具卡正文/折叠/`Ctrl+O`、刀14 状态栏增强、刀15 思维链块、刀16 模态层/`/model`/`/status`）；**刀17 起步**（`/rename` 已落地，其余会话类命令见刀17）；刀18–刀22 见下节（续·对齐同类批次）。
 
 ## 背景与判据
 
@@ -97,7 +97,14 @@ B2 的 TUI 只有 `packages/cli/src/tui/app.ts` 72 行：固定 header + 单列�
     **`/model` 在没有会话日志时也得能用**：空目录 + `/model` 会落一条 `session/model-changed`，若日志里还没有 `session/created`，后续 `requireSessionId` 会 fail loud ⇒ 用户看到的是「切不了模型」这种查不出原因的假故障。修法是 core 新增 `ensureSession`（空日志补 `session/created`，幂等），**runner 与 TUI 共用同一份**（原来 runner 里那段内联的「新会话补 created」随之收敛，`runner.ts` 净减 8 行）。
     **与 HTTP 端点的两处有意差异**：① TUI 的切换**不动**用户配置里的默认模型（HTTP 那份顺带存 `models.default`，决策 5）——会话内选择不该影响别的项目/别的会话；② 写入收在 core 的 `setSessionModel` 里，而 **HTTP 端点那份仍是内联实现**（本次未合并，如实记在 `spec/session-model.md` 的演进节）。
     **判据**：`tui-dialog.test.ts`（21 例：过滤不猜、打字/退格/移光标都夹得住、开窗含光标、`info` 无标记无计数、说明列按**显示列**对齐、`select` 不许超宽而 `info` 不裁、两形态提示各说自己的键）+ `tui-models.test.ts`（7 例：当前恒在 / 次序 / 去重 / 探测失败带「不是完整清单」/ 读设置失败不废探测）+ `packages/core/test/session/lifecycle.test.ts`（`ensureSession` 三例）+ 真 pty e2e（`MOCK_LLM_MODELS=m,strong-9`：Esc 不落事件 → 打字过滤 → Enter 采纳 → 状态栏换模型 → 下一轮请求 body 的 `model` 真变 `strong-9` → 日志里有且只有一条 `model-changed`）。
-17. ⬜ **会话管理命令落地**（`/new` `/resume` `/rename` `/export` `/rewind` `/fork` `/compact`） —— `claudecode`、`dsh-TUI`（`/tree` `/fork` `/rewind`）、`opencode`（`/undo` `/redo` `/fork` `/share`）、`pi`（`/tree` `/fork` `/clone` `/import` `/share`）、`codex`（`/fork` `/archive` `/recap`）。本仓现状：只有启动参数 `--resume`。
+17. 🚧 **会话管理命令落地**（`/new` `/resume` `/rename` `/export` `/rewind` `/fork` `/compact`） —— `claudecode`、`dsh-TUI`（`/tree` `/fork` `/rewind`）、`opencode`（`/undo` `/redo` `/fork` `/share`）、`pi`（`/tree` `/fork` `/clone` `/import` `/share`）、`codex`（`/fork` `/archive` `/recap`）。本仓现状：只有启动参数 `--resume`。
+    **先做 `/rename`（刀17a，2026-10-16）**：`/rename <新名字>` → 写一条 `session/renamed`（core 的 `renameSession`，校验只有一处，与 `daluo session rename`、HTTP 端点同一事件）+ 壳更新自己那份标题镜像 + 消息区回执。
+    ① **为什么必须带参数**（而不是弹输入框）：壳的模态层只有「选择」与「只读读数」两种形态，文本输入要另建一套（光标/粘贴/IME），那是另一件事；没给参数就说用法，不静默什么都不做（也**不写事件**）。
+    ② **没名字就不占一行**：`/status` 里标题那一行只在有名字时出现——`未命名` 是在替用户宣布一件他没做过的事（与状态栏「没量到就不显示」同口径）。
+    ③ **空日志先补 `session/created`**（复用刀16 的 `ensureSession`）：开局第一件事就是改名的路子最容易变成假故障，e2e 专门钉了这条（断言 created 与 renamed 两条事件的 `sessionId` 一致）。
+    ④ **续跑读回标题**：`--resume` 挂载时折一次日志把 `state.title` 带进面板（同一个读点已登记在损坏策略注册表里）。
+    **判据**：命令表 12 例（表自洽，加一条自动入面：`/rename` 的前缀命中、`helpLines` 含它）+ 真 pty e2e（改名前后 `/status` 的标题行、事件落日志与 `sessionId` 一致、不带参数只说用法且不写事件）。
+    **待做**：`/new` `/resume`（要先把「换会话」从 `buildSession` 的常量提升成可切换的身份，并与会话选择器一起接）、`/fork` `/rewind`（core 的 `forkSession` / `revertToMessage` 现成，采纳后同样要切到新文件）、`/compact`（core `compactSession` 现成但**全仓没有用户可触发的入口**，要自己装配 `summarize` 回调并处理 `committed=false`）、`/export`（现有语义在 `daluo log --export`（stdout 字节口）与 server 的 `/sessions/export`（413 + 流式），TUI 侧的落点要先定：写文件还是只报路径）。
 18. ⬜ **主题（dark / light / auto，跟随终端）** —— `claudecode` `theme.ts:92-103`、`opencode` 33 套、`pi` `system-theme.ts:465`（WCAG 对比度自动生成）、`kimi-code` `theme/detect.ts`、`codex` `theme_picker.rs`、`dsh-TUI` `themeCatalog.ts`。本仓现状：颜色硬编码。
 19. ⬜ **完成通知 + 终端标题 + OSC 9;4 进度** —— `claudecode` `services/notifier.ts:24-93`、`dsh-TUI` `terminal-notification.ts`、`kimi-code` `notifyTerminalOnce`、`codex` `notifications/mod.rs:14-53`、`pi` `terminal.ts:573`、`opencode` `attention.ts`。本仓现状：**零**（长任务跑完没有任何外提示）。
 20. ⬜ **`!` shell 模式**（整行走 shell，不进模型） —— `wave-agent` `useChat.tsx:1014-1024`、`claudecode` `inputModes.ts:16-20`、`opencode` `prompt/index.tsx:828-834`、`kimi-code` `custom-editor.ts:152-155`、`pi` `handleBashCommand`。本仓现状：**零**。
