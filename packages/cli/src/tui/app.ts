@@ -470,8 +470,9 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     // kitty 协议终端对同一按键会发 press + release 两个事件——只认 press，避免重复插入。
     if (key.eventType === 'release') return
     const half = Math.max(1, Math.floor(height / 2))
+    // 滚动上限读的是**折行之后**的行数（与 `bodyRows` 同源，刀30）：不然宽终端里按 PgDn 会提前「到底」。
     const scroll = (delta: number): void =>
-      setModel((m) => scrollByLines(m, delta, bodyLines(m, 主题).length, height))
+      setModel((m) => scrollByLines(m, delta, bodyLines(m, 主题, 内容宽).length, height))
 
     // ⓪～⑤ 浮层的键先归浮层（模态层 / 帮助面板 / 历史搜索 / 补全列表）：优先级与逐段理由在
     // `overlay-keys.ts`；返回 `true` = 这一键已被浮层处置，返回 `false` = 与浮层无关，照常往下走。
@@ -600,7 +601,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   // 模态层优先（顶掉消息区**连输入区一起**），其次帮助面板，再是候选表 / 搜索行。
   const body = bodyView({ dialog, helpOpen, help, model, height, 宽: 内容宽, 主题 })
   const menu = menuView({ 让位: 面板开, 候选中: menuOpen, items, cur: menuCur, hasMore, 索引中, 搜索行, 宽: 内容宽 }, 主题)
-  const inputRows = inputView(win, editor, 面板开, 主题)
+  const inputRows = inputView(win, editor, 面板开, 内容宽, 主题)
   const status = statusView({
     dialog,
     helpOpen,

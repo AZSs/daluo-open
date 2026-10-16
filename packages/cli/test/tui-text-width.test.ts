@@ -10,7 +10,7 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { displayWidth, wrapToWidth } from '../src/tui/text-width.ts'
+import { displayWidth, sliceColumns, wrapToWidth } from '../src/tui/text-width.ts'
 import { helpLines } from '../src/tui/commands.ts'
 import { GUTTER } from '../src/tui/layout.ts'
 
@@ -68,6 +68,31 @@ describe('wrapToWidth（按显示列折行，刀29）', () => {
   it('极小宽度也不打转（一个宽字符都比可用宽还大时，硬吃一个）', () => {
     expect(wrapToWidth('中文', 1)).toEqual(['中', '文'])
     expect(wrapToWidth('中', 1)).toEqual(['中'])
+  })
+})
+
+/**
+ * 刀30 的**横向开窗**：输入区那行长草稿不许折行（折出来的第二行会把根盒撑大 ⇒ 输入区与状态栏
+ * 被顶出屏幕），屏幕只画贴着光标的那一窗。三条不变量：每窗不超宽、宽字符不切半格、拼回来不丢字。
+ */
+describe('sliceColumns（按列取一窗，刀30）', () => {
+  it('从中间取：只拿落在窗口里的字符', () => {
+    expect(sliceColumns('abcdefgh', 2, 3)).toBe('cde')
+    expect(sliceColumns('abcdefgh', 0, 8)).toBe('abcdefgh')
+    expect(sliceColumns('abcdefgh', 6, 10), '窗口伸出行尾 ⇒ 有多少给多少').toBe('gh')
+  })
+
+  it('★ 宽字符按列记：跨越窗口边界的那个**不切半格**（宁可空一格）', () => {
+    expect(sliceColumns('中文中文', 0, 4)).toBe('中文')
+    expect(sliceColumns('中文中文', 1, 4), '窗口从「中」中间起 ⇒ 那个字丢掉，不切半格').toBe('文')
+    expect(sliceColumns('中文中文', 2, 4)).toBe('文中')
+  })
+
+  it('窗口在文本之外：给空串（不是打转、也不是把整段端出来）', () => {
+    expect(sliceColumns('abc', 5, 3)).toBe('')
+    expect(sliceColumns('', 0, 10)).toBe('')
+    expect(sliceColumns('abc', 0, 0)).toBe('')
+    expect(sliceColumns('abc', 0, -1)).toBe('')
   })
 })
 

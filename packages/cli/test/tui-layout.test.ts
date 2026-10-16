@@ -6,11 +6,13 @@
  * 每个条目的正文都从同一列起、条目之间有且只有一行空隙、表头恒为一行。
  */
 import { describe, expect, it } from 'vitest'
+import chalk from 'chalk'
 
 import {
-  bodyHeight, CHROME_ROWS, contentWidth, divider, GLYPH, GUTTER, headerLine, mark, PAGE_MARGIN, shortenPath,
+  bodyHeight, CARD_RULE, CHROME_ROWS, contentWidth, CONTINUATION, divider, GLYPH, GUTTER, headerLine, mark,
+  PAGE_MARGIN, shortenPath,
 } from '../src/tui/layout.ts'
-import { bodyRows, menuRow } from '../src/tui/chrome.ts'
+import { bodyRows, inputWindow, menuRow } from '../src/tui/chrome.ts'
 import { displayWidth } from '../src/tui/text-width.ts'
 import {
   applyReasoningDelta, applyStreamDelta, bodyLines, emptyTui, finishAssistant, pushSystem, pushToolCall,
@@ -260,5 +262,186 @@ describe('补全候选表一行一条（menuRow，刀29）', () => {
     expect(r.标记).toBe('▸ ')
     expect(r.名).toBe('')
     expect(r.说明).toBe('')
+  })
+})
+
+/**
+ * ★ 刀30：**消息区的正文自己折行**（80 列实帧量到的三处）。
+ *
+ * 为什么必须自己折（不能再交给 ink）：ink 折超宽行时只重写**盒的** padding、**不补正文自己的缩进**——
+ * 实帧里 ① 用户长句的续行落到第 2 列（与 `❯` 同列，看着像新起一条没有标记的条目）、
+ * ② 工具卡正文的续行落到**第 0 列**（`  │ ` 那 4 列页边距被整段吃掉）、
+ * ③ 长草稿把整帧撑到 39 行（消息区超了 `height`，状态栏被顶出屏幕）。
+ *
+ * 折行只能发生在**进窗口之前**（`bodyLines`）：`visibleBodyLines` 的裁剪与 `scrollByLines` 的滚动上限
+ * 都按**行数**算——折在渲染层就会「状态栏读数与屏上对不上、滚不到末尾」（刀29 的 `overlay-keys` 同源）。
+ *
+ * 边界（同刀写下）：**assistant 的 markdown 行不折**。它的 ANSI 里带着版式（代码框竖线、表格列宽），
+ * 折行要跨行补样式重置、还得重画代码框——那交给 ink。这里判据也钉住这条边界，免得下次有人顺手改。
+ */
+describe('消息区按宽折行（screen，刀30）', () => {
+  /** 窄终端下的内容宽：40 列去掉左右页边距。 */
+  const 窄 = 40 - 2 * PAGE_MARGIN
+
+  /** 折行时每行都不得超宽（按**显示列**算：中文/宽字/emoji 都算 2 列的地方不能漏）。 */
+  const 每行不超 = (行: string[], 宽: number): void => {
+    for (const l of 行) expect(displayWidth(l), `超宽：${JSON.stringify(l)}`).toBeLessThanOrEqual(宽)
+  }
+
+  it('不给宽度 ⇒ 一行不折（老调用方与 headless 渲染逐字不变）', () => {
+    const 长 = 'x'.repeat(200)
+    let m = submitUser(emptyTui(), 长)
+    m = pushSystem(m, 长)
+    const 行 = bodyLines(m)
+    expect(行, '长句还是一行').toContain(`${mark(GLYPH.user)}${长}`)
+    expect(行).toContain(`${mark(GLYPH.system)}${长}`)
+  })
+
+  it('★ 用户长句：续行以 `CONTINUATION` 起头（2 列缩进），且拼回原文一字不差', () => {
+    // 没有空白的长话：断点只会落在字与字之间 ⇒ 拼回来必须**一字不差**（有空白时断点处的空白是允许丢的）
+    const 原话 = '这是一句很长的话'.repeat(8)
+    const 行 = bodyLines(submitUser(emptyTui(), 原话), undefined, 窄)
+    每行不超(行, 窄)
+    expect(行.length, '长句必须折成多行').toBeGreaterThan(1)
+    expect(行[0]!.startsWith(mark(GLYPH.user)), '首行挂 `❯`').toBe(true)
+    for (const l of 行.slice(1)) expect(l.startsWith(CONTINUATION), '续行缩到正文列（旧行为：落在第 2 列）').toBe(true)
+    // 续行去掉缩进、首行去掉标记，拼起来必须还是那句原话（折行不许吃字、不许塞字）
+    const 拼回 = 行[0]!.slice(mark(GLYPH.user).length) + 行.slice(1).map((l) => l.slice(CONTINUATION.length)).join('')
+    expect(拼回).toBe(原话)
+  })
+
+  it('★ 工具卡正文：**每一行**都以 `CARD_RULE` 起头（旧行为：续行落到第 0 列，页边距被吃掉）', () => {
+    let m = pushToolCall(emptyTui(), { toolCallId: 'c1', toolName: 'bash', summary: 'printf' })
+    m = resolveTool(m, 'c1', true, 'X'.repeat(200))
+    const 行 = bodyLines(m, undefined, 窄)
+    每行不超(行, 窄)
+    const 正文 = 行.filter((l) => l.includes('X'))
+    expect(正文.length, '200 个 X 在 36 列里必须折成多行').toBeGreaterThan(1)
+    for (const l of 正文) expect(l.startsWith(CARD_RULE), '卡片正文的每一行都从 `  │ ` 起（0 列是刀30 的 bug）').toBe(true)
+  })
+
+  it('★ 工具行头（`✓ bash …`）也折，且折完的行数 = 屏上行数（`bodyRows` 与 `bodyLines` 同源）', () => {
+    let m = pushToolCall(emptyTui(), { toolCallId: 'c1', toolName: 'bash', summary: 'S'.repeat(120) })
+    m = resolveTool(m, 'c1', true, 'ok')
+    const 宽 = 60 - 2 * PAGE_MARGIN
+    const 行 = bodyLines(m, undefined, 宽)
+    每行不超(行, 宽)
+    expect(行.filter((l) => l.includes('S')).length, '摘要撑不下 ⇒ 折行').toBeGreaterThan(1)
+    // 视口用的行数必须与渲染用的一致（否则状态栏的「上面/下面还有」与屏上对不上）
+    const 高 = 40
+    const 视口 = bodyRows({ helpOpen: false, help: { lines: [] }, model: m, height: 高, 宽 })
+    expect(视口.length, '钉底：折出来的行多了，补的空行就得少').toBe(高)
+    expect(视口.filter((l) => l !== '').length).toBe(行.length)
+  })
+
+  it('★ 思维链正文也折（卡片正文里的每一行都从 `│` 起，行内样式没丢）', () => {
+    // 折行发生在**上色之前**，所以断言「每行自己带一对完整的 ANSI」——这只有在颜色确实开着时才看得见
+    // （vitest 的 stdout 不是 tty ⇒ chalk 默认降级成无色）：这里临时把 chalk 的能力拨到 16 色。
+    const 原级 = chalk.level
+    chalk.level = 1
+    try {
+      let m = applyReasoningDelta(emptyTui(), '甲'.repeat(80))
+      m = applyStreamDelta(m, '答案\n')
+      m = finishAssistant(m, '答案')
+      const 行 = bodyLines(m, undefined, 窄)
+      每行不超(行, 窄)
+      const 正文 = 行.filter((l) => l.includes('甲'))
+      expect(正文.length, '80 个宽字在 36 列里必须折成多行').toBeGreaterThan(1)
+      for (const l of 正文) {
+        expect(l.startsWith(CARD_RULE), '正文行从 `│` 起').toBe(true)
+        // 「先折后上色」的证据：每一行**自己**有一对起止序列（老做法把样式包住整段，断点会把序列劈开）
+        expect(l, '折完还得是上了色的').toContain('\x1b[')
+        expect(l, `一行的 ANSI 必须自洽：${JSON.stringify(l)}`).toMatch(/\x1b\[[0-9;]*m$/)
+      }
+      // 拼回来还是原文（折行不许吃字）
+      expect(正文.map((l) => l.slice(CARD_RULE.length).replace(/\x1b\[[0-9;]*m/g, '')).join('')).toBe('甲'.repeat(80))
+    } finally {
+      chalk.level = 原级
+    }
+  })
+
+  it('★ 边界：assistant 的 markdown 长行**不折**（自带版式，交给 ink）', () => {
+    const 代码行 = 'x'.repeat(200)
+    const m = finishAssistant(emptyTui(), `看这段：\n\n\`\`\`\n${代码行}\n\`\`\``)
+    const 行 = bodyLines(m, undefined, 窄)
+    expect(行.some((l) => l.includes(代码行)), '代码框里的长行原样留着（折了框就废了）').toBe(true)
+  })
+
+  it('★ 残尾（流式中还没换行的半句）也折，续行缩到正文列（`▊` 留在末尾）', () => {
+    const m = { ...applyStreamDelta(emptyTui(), '半句'.repeat(30)), busy: true }
+    const 行 = bodyLines(m, undefined, 窄)
+    每行不超(行, 窄)
+    expect(行[0]!.startsWith(mark(GLYPH.assistant)), '首行挂 `●`').toBe(true)
+    for (const l of 行.slice(1)) expect(l.startsWith(CONTINUATION), '续行缩到正文列').toBe(true)
+    expect(行[行.length - 1], '光标留在最后一行的末尾').toContain('▊')
+  })
+
+  it('★ 起手提示按宽折（窄终端下每行都装得下，且折行不会把条目数折多）', () => {
+    const 行 = 起手提示(窄)
+    每行不超(行, 窄)
+    expect(行.length, '第二行（入口清单）在 36 列里要折').toBeGreaterThan(2)
+    expect(行.filter((l) => l.startsWith(mark(GLYPH.system))).length, '首行挂系统色点、一条只有一个首行').toBe(2)
+    for (const l of 行) {
+      expect(l.startsWith(mark(GLYPH.system)) || l.startsWith(CONTINUATION), '行首只许是色点或正文列').toBe(true)
+    }
+  })
+
+  it('极窄宽（比标记还窄）不折也不打转、不丢字（超宽那一行留给终端自己裁）', () => {
+    const 话 = '中文正文'
+    const 行 = bodyLines(submitUser(emptyTui(), 话), undefined, 1)
+    expect(行, '预算比标记还窄 ⇒ 原样一行，不做无谓的逐字折').toEqual([`${mark(GLYPH.user)}${话}`])
+  })
+})
+
+/**
+ * ★ 刀30：**输入区的横向开窗**。草稿比版心长时不能折行——ink 的根盒是内容高度，多出来的行会把
+ * 输入区与状态栏顶出屏幕（80 列实帧里长草稿让整帧长到 39 行）。屏幕只画贴着光标的那一窗，
+ * 与 `readline`/`bash`/`claude` 的提示行同一行为。
+ *
+ * 三条不变量（都是「屏上几行」这件事的直接后果）：① 一窗 + 标记列 **正好**装进版心（多一列就折行）；
+ * ② 光标**恒定可见**；③ 宽字符不切半格。
+ */
+describe('输入区横向开窗（inputWindow，刀30）', () => {
+  /** 一窗 + 标记列拼起来的显示宽（上游就是按它判「会不会折行」的）。 */
+  const 窗宽 = (w: { 左: string; 光标: string; 右: string }): number =>
+    displayWidth(w.左) + displayWidth(w.光标) + displayWidth(w.右)
+
+  it('短草稿：左沿不动（0），整行原样给出来', () => {
+    const w = inputWindow('半句', 1, 76)
+    expect(w).toEqual({ 起: 0, 左: '半', 光标: '句', 右: '' })
+  })
+
+  it('★ 一窗正好装进可用宽（长草稿 + 光标行尾）', () => {
+    const 长 = 'x'.repeat(200)
+    const w = inputWindow(长, 200, 76)
+    expect(窗宽(w), '窗 + 标记列 = 版心，不许溢出（溢出就被 ink 折成两行）').toBe(76)
+    expect(w.起, '光标在最右沿：左沿跟着往右挪').toBe(125)
+    expect(w.光标, '行尾那个光标是**空格**（反色块）').toBe(' ')
+  })
+
+  it('★ 光标恒在窗内：无论光标走到哪一列', () => {
+    const 长 = 'x'.repeat(300)
+    for (const col of [0, 1, 40, 75, 76, 77, 200, 299, 300]) {
+      const w = inputWindow(长, col, 76)
+      expect(窗宽(w), `col=${col} 时窗超宽了`).toBeLessThanOrEqual(76)
+      // 光标那一段在屏上的起点 = 标记列 + 左段宽；它必须落在 [0, 76) 里
+      expect(displayWidth(w.左), `col=${col} 时光标被推到窗外了`).toBeLessThan(76)
+    }
+  })
+
+  it('★ 宽字符光标（两列）也算进预算：不多出一列', () => {
+    const 长 = '中'.repeat(100)
+    for (const col of [0, 79, 80, 81, 199, 200]) {
+      const w = inputWindow(长, col, 76)
+      expect(窗宽(w), `col=${col} 时窗超宽了`).toBeLessThanOrEqual(76)
+    }
+    const w = inputWindow(长, 80, 76)
+    expect(displayWidth(w.光标), '光标下那个字是两列').toBe(2)
+  })
+
+  it('窗口在草稿之外（列比整行还长）：不炸、空窗', () => {
+    const w = inputWindow('短', 99, 76)
+    expect(窗宽(w)).toBeLessThanOrEqual(76)
+    expect(w.左 + w.光标 + w.右, '光标被夹到行尾（编辑器自己也夹，这是第二道保险）').toBe('短 ')
   })
 })

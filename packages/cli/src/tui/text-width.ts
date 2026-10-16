@@ -1,6 +1,7 @@
 /**
- * 显示列宽 / 按宽裁剪 / 按宽折行（刀14 起，折行是刀29）：**一处实现，四处消费**
- * （状态栏 `status-bar.ts`、选择器 `dialog.ts`、版式 `layout.ts`、补全表与帮助 `chrome.ts`/`commands.ts`）。
+ * 显示列宽 / 按宽裁剪 / 按宽折行 / 按列开窗（刀14 起，折行是刀29、开窗是刀30）：**一处实现，五处消费**
+ * （状态栏 `status-bar.ts`、选择器 `dialog.ts`、版式 `layout.ts`、补全表与帮助 `chrome.ts`/`commands.ts`、
+ * 输入区的横向窗口 `chrome.ts`）。
  *
  * 为什么不各写一份：宽度这件事有个只在中文下才暴露的坑——`String.length` 数的是**码元**，
  * 而中日韩/全角/emoji 在终端里占**两列**。按 `.length` 裁出来的中文行会比屏幕上长一倍，
@@ -34,7 +35,28 @@ export function clipToWidth(text: string, width: number): string {
 }
 
 /**
- * 按显示列折行（刀29）：**优先在空白处断**（不会把 `rewind` 劈成 `/re` + `wind`），一段里没有空白
+ * 按**显示列**取一窗（刀30）：从第 `起` 列起取 `宽` 列；跨越窗口边界的宽字符**不切半格**（跳过）。
+ *
+ * 给**输入区**用：草稿比版心长时，屏幕上只画贴着光标的那一窗（`readline`/`bash`/`claude` 的提示行
+ * 全是这个行为）。**输入区不能折行**：折出来的第二行会照样把根盒撑大 —— ink 的根盒是内容高度，
+ * 而「输入区与状态栏恒在最后两行」正是整套版式（刀23 的钉底）赖以成立的前提。
+ */
+export function sliceColumns(text: string, 起: number, 宽: number): string {
+  if (宽 <= 0) return ''
+  const 止 = 起 + 宽
+  let 列 = 0
+  let out = ''
+  for (const ch of text) {
+    const w = displayWidth(ch)
+    if (列 + w > 止) break
+    if (列 >= 起) out += ch
+    列 += w
+  }
+  return out
+}
+
+/**
+ * 按**显示列**折行（刀29）：**优先在空白处断**（不会把 `rewind` 劈成 `/re` + `wind`），一段里没有空白
  * 可断（中文正文、长 token）才按列硬断；续行缩进 `indent` 列（悬挂缩进）；宽字符按 `displayWidth`
  * 记，不切半格。装得下就原样返回（**一行进一行出**，调用方不必先判一次宽度）。
  *
