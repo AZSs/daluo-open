@@ -82,8 +82,8 @@ describe('TUI 命令的落屏（screen 侧，刀9）', () => {
   it('pushSystem：落一条 system 条目（多行也只首行挂标记、续行缩进）', () => {
     let m = pushSystem(emptyTui(), '第一行\n第二行')
     const lines = bodyLines(m)
-    expect(lines[0]).toBe('[系统] 第一行')
-    expect(lines[1]).toBe('  第二行') // 续行缩进，不再顶 `[系统] `
+    expect(lines[0]).toBe('· 第一行') // 刀18 的标记列：`·` 占 1 列 + 空格，正文与所有条目同列
+    expect(lines[1]).toBe('  第二行') // 续行缩进到正文列
     m = pushSystem(m, '又一条')
     expect(m.entries).toHaveLength(2)
   })

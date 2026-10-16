@@ -9,10 +9,15 @@
  *
  * markdown（spec/tui.md 刀2）：assistant 完成后整块走 markdown→ANSI（tui/markdown.ts）；
  * 流式中保持纯文本（逐 delta 重渲染太贵，完成时一次性美化）。
+ *
+ * **条目的栅格**（刀18）：每种条目 = **标记列**（`❯ `/`● `/`✓ `，见 `layout.ts` 的 `GLYPH`）+ 正文。
+ * 正文一律从第 3 列起，条目之间留一行空隙——版式的全部麻烦此前都出在「每条各有一套左边距」上
+ * （实帧：用户 0 列、助手 2 列、卡片正文 4 列，四条边距互相跳）。
  */
 import chalk from 'chalk'
 import { renderMarkdownToAnsi, splitStableBlocks } from './markdown.ts'
 import { contentLines, foldRows, FOLD_MORE_PREFIX, toolCardRows, type ToolCardRow, type ToolLineKind } from './tool-card.ts'
+import { CARD_RULE, CONTINUATION, GLYPH, mark } from './layout.ts'
 
 /** markdown 渲染缓存：已完成的 assistant 文本固定，按文本 LRU memo（容量上限、逐条淘汰；借 dsh-TUI「不整体 clear() 防长会话卡顿」）。 */
 const MD_CACHE_MAX = 200
@@ -32,9 +37,16 @@ function renderMd(text: string): string {
   return out
 }
 
-/** 把渲染后的 markdown ANSI 拆成带 2 空格缩进的消息区行（空行保留）。 */
-function pushMdLines(out: string[], ansi: string): void {
-  for (const l of ansi.split('\n')) out.push(l ? '  ' + l : l)
+/** 把渲染后的 markdown ANSI 切行：**首行挂助手标记**、续行缩进到正文列（`layout.ts` 的栅格）。 */
+function mdBlockLines(ansi: string): string[] {
+  const 行: string[] = []
+  let 挂过 = false
+  for (const l of ansi.split('\n')) {
+    if (l === '') { 行.push(''); continue }
+    行.push(`${挂过 ? CONTINUATION : mark(GLYPH.assistant)}${l}`)
+    挂过 = true
+  }
+  return 行
 }
 
 /** 工具执行状态（spec/tui.md 刀3）：running 进行中，ok/fail 终态。 */
@@ -130,16 +142,20 @@ export function applyReasoningDelta(model: TuiModel, delta: string): TuiModel {
 export function finishAssistant(model: TuiModel, reply: string): TuiModel {
   const tail = model.streamTail
   const next: TuiModel = { ...model, streamTail: '', busy: false }
-  // 思维链跟着这一轮一起收尾（刀15）：它的增量只走流式通道，回合结束就不会再来了——
-  // 不收的话屏幕上会永远停着「思考中…」，那是句假话。
-  for (const e of next.entries) if (e.role === 'reasoning' && e.running) e.running = false
+  // 这一轮里所有「还在写」的块一起收盘：思维链（刀15）+ **正文**。正文会被工具调用切断成好几段
+  // （`固化流式尾` 在工具边界把残尾固化成一条 running 草稿），只收盘最后一条的话，前面那几段会
+  // 永远停在「正在流式」上——渲染每帧按未稳定尾部重排，状态也是假的（这一轮的话早说完了）。
+  for (const e of next.entries) if (e.running === true) e.running = false
   const last = next.entries[next.entries.length - 1]
-  if (last && last.role === 'assistant' && last.running) {
+  if (last !== undefined && last.role === 'assistant') {
     last.text += tail // 残留半行并入（先前 applyStreamDelta 未固化部分）
-    last.running = false
     if (!last.text.trim()) last.text = reply
   } else {
-    next.entries.push({ role: 'assistant', text: reply })
+    // 没有正文草稿可并：**reply 优先、残尾兜底**（reply 是这一轮的权威全文，残尾只是流式累积的
+    // 最后一截——宿主既流式又给了 reply 时，取 reply 才不丢中间的内容）。
+    // **两者都空就不落条目**——空条目会在消息区多留一行空白（一轮里只有工具调用、模型没说话时就会踩到）。
+    const 文本 = reply.trim() !== '' ? reply : tail
+    if (文本.trim() !== '') next.entries.push({ role: 'assistant', text: 文本 })
   }
   return next
 }
@@ -156,12 +172,31 @@ export function clearMessages(model: TuiModel): TuiModel {
   return { ...model, entries: [], streamTail: '', follow: true, scrollTop: 0 }
 }
 
+/**
+ * 把**未固化的流式半行**并进尾部那条 running 的正文草稿（没有就开一条）。
+ *
+ * 为什么在工具调用处也要固化：`streamTail` 是模型级的「还没见到换行的残尾」，而工具调用意味着
+ * **这一轮的话说完了**（模型在等结果，不会再把这句话接下去）。不固化的话，残尾会一直挂在
+ * `streamTail` 上，等下一轮的正文增量到来时被拼到**同一个** `tail` 里——
+ * 实帧（2026-10-16，刀18 的截帧）量到的就是这一条：屏上印成
+ * `先看一下缓存 key 是怎么算的## 排查结论`，前一轮的话和后一轮的标题粘成一行。
+ */
+function 固化流式尾(model: TuiModel): void {
+  const tail = model.streamTail
+  if (tail === '') return
+  model.streamTail = ''
+  const last = model.entries[model.entries.length - 1]
+  if (last !== undefined && last.role === 'assistant' && last.running) last.text += tail
+  else model.entries.push({ role: 'assistant', text: tail, running: true })
+}
+
 /** 工具调用开始（spec/tui.md 刀3）：追加一条 running 工具行，按 `toolId` 待结果配对。 */
 export function pushToolCall(
   model: TuiModel,
   e: { toolCallId: string; toolName: string; summary: string },
 ): TuiModel {
   const next: TuiModel = { ...model }
+  固化流式尾(next)
   next.entries.push({
     role: 'tool', text: '', toolId: e.toolCallId, toolName: e.toolName, toolSummary: e.summary, toolStatus: 'running',
   })
@@ -215,55 +250,77 @@ const TOOL_LINE_PAINT: Record<ToolLineKind, (s: string) => string> = {
   add: chalk.green, del: chalk.red, hunk: chalk.cyan, more: chalk.gray, plain: (s) => s,
 }
 
-/** 预览正文行（刀13）：`  │ ` 前缀 + 按类别着色。空预览 ⇒ 零行（布局按行数算，多一行会挤歪消息区）。 */
-function pushToolPreview(lines: string[], rows: ToolCardRow[]): void {
-  for (const r of rows) lines.push(`  │ ${TOOL_LINE_PAINT[r.kind](r.text)}`)
+/** 工具卡正文行（刀13）：卡片竖线 + 按类别着色。空预览 ⇒ 零行（布局按行数算，多一行会挤歪消息区）。 */
+function toolPreviewLines(rows: ToolCardRow[]): string[] {
+  return rows.map((r) => CARD_RULE + TOOL_LINE_PAINT[r.kind](r.text))
 }
 
 /**
  * 思维链块（刀15）：`✻ 思考中…` / `✻ 思考` 头 + 灰体正文（默认折到 `REASONING_FOLD_LINES` 行）。
  * 空正文 ⇒ 只有头那行不画（`contentLines` 给零行）——模型不吐思维链时屏上**一个 ✻ 都没有**。
  */
-function pushReasoning(lines: string[], e: TuiEntry): void {
-  const 行 = contentLines(e.text)
-  if (行.length === 0 && e.running !== true) return
-  lines.push(`  ${chalk.gray(`✻ ${e.running === true ? '思考中…' : '思考'}`)}`)
-  for (const l of foldRows(行, e.reasoningExpanded === true, REASONING_FOLD_LINES)) {
+function reasoningLines(e: TuiEntry): string[] {
+  const 内容 = contentLines(e.text)
+  if (内容.length === 0 && e.running !== true) return []
+  const 行 = [mark(GLYPH.reasoning) + chalk.gray(e.running === true ? '思考中…' : '思考')]
+  for (const l of foldRows(内容, e.reasoningExpanded === true, REASONING_FOLD_LINES)) {
     // 提示行保持原样（它自己说明「Ctrl+O 展开」），内容行压暗——思维链是过程，不该抢正文的注意力
-    lines.push(`  │ ${l.startsWith(FOLD_MORE_PREFIX) ? chalk.gray(l) : chalk.dim(l)}`)
+    行.push(CARD_RULE + (l.startsWith(FOLD_MORE_PREFIX) ? chalk.gray(l) : chalk.dim(l)))
   }
+  return 行
 }
 
-/** 消息区行（header 与底部输入/footer 之外）——滚动的对象。
- *  assistant 完成 → markdown→ANSI 整块（缩进 2 空格成块）；流式中 → 纯文本（见刀2 注释）。 */
+/** 工具卡（刀3 的色点 + 刀13 的正文）：`✓ bash <摘要>` 一行 + 卡片正文。 */
+function toolLines(e: TuiEntry): string[] {
+  const g = e.toolStatus === 'fail' ? GLYPH.fail : e.toolStatus === 'ok' ? GLYPH.ok : GLYPH.running
+  return [
+    `${mark(g)}${e.toolName ?? ''}${e.toolSummary ? ` ${e.toolSummary}` : ''}`,
+    ...toolPreviewLines(toolCardRows(e.toolPreview ?? '', e.toolExpanded === true)),
+  ]
+}
+
+/**
+ * 助手正文：完成后整块 markdown→ANSI；流式中**已闭合块走缓存、只对未稳定尾部每帧重渲染**（刀6）。
+ * 两段拼成**一整段 ANSI** 再切行——逐块切行会让每块各挂一个 `●`，读起来像「好几个助手在说话」。
+ */
+function assistantLines(e: TuiEntry): string[] {
+  if (!e.running) return mdBlockLines(renderMd(e.text))
+  const { blocks, tail } = splitStableBlocks(e.text)
+  const 段 = [...blocks.map((b) => renderMd(b)), ...(tail.trim() ? [renderMarkdownToAnsi(tail)] : [])]
+  return mdBlockLines(段.join('\n'))
+}
+
+/** 用户/系统文本：逐**逻辑行**落地（首行挂标记、续行缩进）——粘贴进来的多行原文各自成行。 */
+function plainLines(e: TuiEntry): string[] {
+  const g = e.role === 'user' ? GLYPH.user : GLYPH.system
+  return e.text.split('\n').map((l, i) => (l === '' ? '' : `${i === 0 ? mark(g) : CONTINUATION}${l}`))
+}
+
+/**
+ * 消息区行（header 与底部输入/footer 之外）——滚动的对象。每条 = 标记 + 正文，
+ * 条目之间**留一行空隙**（实帧里它们首尾相接、读成一整片）。
+ */
 export function bodyLines(model: TuiModel): string[] {
   const lines: string[] = []
-  for (const e of model.entries) {
-    if (e.role === 'reasoning') { pushReasoning(lines, e); continue }
-    if (e.role === 'tool') {
-      const dot = e.toolStatus === 'fail' ? '✗' : e.toolStatus === 'ok' ? '✓' : '●'
-      lines.push(`  ${dot} ${e.toolName ?? ''}${e.toolSummary ? ` ${e.toolSummary}` : ''}`)
-      pushToolPreview(lines, toolCardRows(e.toolPreview ?? '', e.toolExpanded === true))
-      continue
-    }
-    if (e.role === 'assistant') {
-      if (e.running) {
-        // 流式增量渲染（借 dsh-TUI）：已闭合块走缓存，只对未稳定尾部每帧渲染。
-        const { blocks, tail } = splitStableBlocks(e.text)
-        for (const b of blocks) { pushMdLines(lines, renderMd(b)); lines.push('') }
-        if (tail.trim()) pushMdLines(lines, renderMarkdownToAnsi(tail))
-        lines.push('  …（生成中）')
-      } else {
-        pushMdLines(lines, renderMd(e.text))
-      }
-      continue
-    }
-    // 多行系统块（`/help` 那种）只在首行挂标记，续行缩进——否则每行都顶一个 `[系统] `，读不成块。
-    const marker = e.role === 'user' ? '你> ' : '[系统] '
-    e.text.split('\n').forEach((l, i) => lines.push(i === 0 ? marker + l : '  ' + l))
+  /** 追加一个条目（非首个之前留一行空隙）；空条目（零行）不留空隙。 */
+  const 条目 = (块: string[]): void => {
+    if (块.length === 0) return
+    if (lines.length > 0) lines.push('')
+    lines.push(...块)
   }
-  if (model.streamTail) lines.push(model.streamTail + (model.busy ? ' ▊' : ''))
-  if (model.busy) lines.push('  ⏳ 运行中…')
+  for (const e of model.entries) {
+    if (e.role === 'reasoning') { 条目(reasoningLines(e)); continue }
+    if (e.role === 'tool') { 条目(toolLines(e)); continue }
+    if (e.role === 'assistant') { 条目(assistantLines(e)); continue }
+    条目(plainLines(e))
+  }
+  if (model.streamTail) {
+    // 残尾属于尾部那条对话草稿（模型还没写到换行）：紧接着它续行，不另起一段。
+    const last = model.entries[model.entries.length - 1]
+    const 挂续行 = last !== undefined && last.role === 'assistant' && last.running
+    if (lines.length > 0 && !挂续行) lines.push('')
+    lines.push(mark(GLYPH.assistant) + model.streamTail + (model.busy ? ' ▊' : ''))
+  }
   return lines
 }
 
@@ -309,7 +366,7 @@ export function renderLines(model: TuiModel): string[] {
   const lines: string[] = []
   if (model.header) lines.push(model.header, '')
   lines.push(...bodyLines(model))
-  lines.push('', `${model.busy ? '' : '> '}${model.input}`)
+  lines.push('', `${model.busy ? '' : mark(GLYPH.user)}${model.input}`)
   if (model.footer) lines.push(model.footer)
   return lines
 }

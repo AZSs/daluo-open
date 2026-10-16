@@ -103,10 +103,18 @@ const unescapeHtml = (html: string): string =>
     .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&apos;/g, "'")
 
 class AnsiRenderer extends Renderer<string> {
+  /**
+   * 代码块画成**框**（刀18）：`┌ ts` / `│ <高亮代码>` / `└─`。
+   *
+   * 改掉的是「把 ``` 记号原样印出来」那种做法——markdown 的围栏是**记号不是内容**，
+   * 印出来等于让读者看源码的标点（`#` 标题同理，见 `heading`）。框只画左边（竖线 + 上下角），
+   * **不画右边**：右边缘要在渲染时才知道内容宽，而本模块是纯函数 + 按文本 memo 的（宽度进不了缓存键）；
+   * 硬画一条固定长度的右边缘反而会在窄终端里折行。左边框已经足够把「这段是代码」圈出来。
+   */
   override code({ text, lang }: Tokens.Code): string {
-    const fence = chalk.gray(lang ? `\`\`\`${lang}` : '```')
-    const body = text.split('\n').map((l) => `  ${highlightToAnsi(l, lang) || ''}`).join('\n')
-    return `\n${fence}\n${body}\n${chalk.gray('```')}\n`
+    const 头 = chalk.gray(lang ? `┌ ${lang}` : '┌')
+    const 体 = text.split('\n').map((l) => chalk.gray('│ ') + highlightToAnsi(l, lang))
+    return `\n${[头, ...体, chalk.gray('└─')].join('\n')}\n`
   }
 
   override blockquote({ tokens }: Tokens.Blockquote): string {
@@ -114,9 +122,10 @@ class AnsiRenderer extends Renderer<string> {
     return `\n${body.split('\n').map((l) => chalk.gray('│ ') + l).join('\n')}\n`
   }
 
+  /** 标题：**不印 `#` 记号**（它是标记不是内容），层级用「加粗 + 下划线 / 加粗」区分。 */
   override heading({ tokens, depth }: Tokens.Heading): string {
     const text = this.parser.parseInline(tokens)
-    return `\n${chalk.cyan.bold(`${'#'.repeat(depth)} ${text}`)}\n`
+    return `\n${depth <= 2 ? chalk.cyan.bold.underline(text) : chalk.cyan.bold(text)}\n`
   }
 
   override hr(): string {

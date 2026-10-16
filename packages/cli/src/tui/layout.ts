@@ -1,0 +1,113 @@
+/**
+ * 版式常量与分区（spec/tui.md 刀18）：**一处定义，三处消费**（消息区 `screen.ts`、壳 `app.ts`、面板 `dialog.ts`）。
+ *
+ * 为什么单独一个模块：这套数字此前散在三处且各不相同。2026-10-16 在真 pty 里把一整轮的帧
+ * **逐字节回放成字符网格**量出来的实况（100×32）：
+ * ```
+ * daluo TUI · model m · t-… · cwd                    ← 表头折成两行，吃掉一行消息区
+ * /private/var/folders/…/daluo-shot-BeVAUV
+ * 你> 看一下缓存 key 是怎么算的                        ← 用户行顶格（`你> ` 是 4 列）
+ *   ✓ bash printf 'LINE-%s\n' $(seq 1 9)             ← 工具行缩 2
+ *   │ LINE-1                                        ← 卡片正文再缩 2
+ * ```
+ * 四条不同的左边距、条目之间零空隙——每一块都在往上跳。版式的全部问题归结为一句话：
+ * **没有栅格**。这里把栅格写死成常量，三条规矩：
+ *
+ * ① **页边距**（`PAGE_MARGIN`）：内容不贴屏幕左右边缘（借 `dsh-TUI` `PageMargin.tsx` 的
+ *    `normal` 档 = 左右各 2 列）。它同时是**折行的兜底**：超宽的行交给 ink 按盒宽折，
+ *    续行落在版心左沿而不是第 0 列（自研折行要在 ANSI/宽字符/样式三者上都对，不值得——
+ *    代价是续行不保持悬挂缩进，这条取舍如实写在 spec 里）。
+ * ② **栅格**（`GUTTER` + `GLYPH`）：每个条目第 0–1 列是**标记列**（`❯ ` / `● ` / `✓ `…），
+ *    正文一律从第 3 列起。于是「谁在说话」靠标记区分，「正文从哪开始」全屏只有**一个**答案。
+ * ③ **分区**（`divider`）：表头与消息区之间、消息区与输入区之间各一条通栏线——
+ *    三块区域的边界由线画出来，而不是靠空行暗示。
+ *
+ * **宽字符记账**：`❯ ✻ ✓ ✗` 是东亚**窄**（N），`● ◌ ·` 是**歧义**（A）——`string-width` 两者都算
+ * 1 列，绝大多数终端也这么画（歧义=宽的终端少见）。选了 N/A 类的字形，避开 `⏳`（W，2 列）那种
+ * 会当场把栅格顶歪的字符。
+ */
+import { clipToWidth } from './text-width.ts'
+
+/** 页边距（左右各几列）。 */
+export const PAGE_MARGIN = 2
+
+/** 标记列宽（含标记后的那个空格）：正文从第 `GUTTER` 列起。 */
+export const GUTTER = 2
+
+/**
+ * 各条目的标记字形。**必须互不相同**：`app.ts` 的 `lineColor` 按行首两列判色（着色是渲染层的活，
+ * 消息区是纯字符串），字形撞车就会把助手正文的首行染成工具色——并盖掉 markdown 自己的 ANSI。
+ */
+export const GLYPH = {
+  /** 用户说的话。 */
+  user: '❯',
+  /** 助手正文（**不染色**：正文自带 markdown ANSI）。 */
+  assistant: '●',
+  /** 工具进行中（`✓`/`✗` 是终态。与助手的 `●` 分开，见上）。 */
+  running: '◌',
+  ok: '✓',
+  fail: '✗',
+  /** 思维链。 */
+  reasoning: '✻',
+  /** 系统/命令输出。 */
+  system: '·',
+} as const
+
+/** 标记行首：`❯ ` 这样两列。 */
+export function mark(glyph: string): string {
+  return `${glyph} `
+}
+
+/** 续行缩进：与标记同宽（正文列对齐）。 */
+export const CONTINUATION = ' '.repeat(GUTTER)
+
+/** 卡片正文行首（工具卡输出 / 思维链正文）：`│` 落在栅格第 2 列，正文再退一格，读成「这张卡的内容」。 */
+export const CARD_RULE = `${' '.repeat(GUTTER)}│ `
+
+/** 内容区宽（终端列数 - 左右页边距）。拿不到终端宽度 ⇒ 用 `fallback`（渲染层再按需裁）。 */
+export function contentWidth(termCols: number | undefined, fallback = 80): number {
+  return Math.max(1, (termCols ?? fallback) - 2 * PAGE_MARGIN)
+}
+
+/** 通栏分隔线（灰色由渲染层给色）。`width <= 0` ⇒ 空串（不画一条负长度的线）。 */
+export function divider(width: number): string {
+  return '─'.repeat(Math.max(0, width))
+}
+
+/**
+ * 路径短写：`/Users/me/proj/src` → `~/…/proj/src`（表头用）。
+ *
+ * 表头不是「cwd 是什么」的答案——**那个答案是 `/status` 里的完整路径**。表头只需要让人一眼认出
+ * 「在哪个项目里」，所以留尾两段 + `~` 前缀；长 cwd 把表头折成两三行是实帧里量到的第一个版式问题。
+ */
+export function shortenPath(path: string, home?: string, keep = 2): string {
+  const 归一 = home !== undefined && home !== '' && (path === home || path.startsWith(`${home}/`))
+    ? `~${path.slice(home.length)}`
+    : path
+  const 段 = 归一.split('/').filter((s) => s !== '')
+  if (段.length <= keep + 1) return 归一
+  const 头 = 段[0] === '~' ? '~/' : ''
+  return `${头}…/${段.slice(-keep).join('/')}`
+}
+
+/** 表头素材（壳按同一份事实拼——表头、状态栏、`/status` 读的是**同一批值**，不存三份）。 */
+export interface HeaderFacts {
+  /** 会话标题（`/rename` 起过名字才有；空串 = 没名字）。 */
+  title: string
+  sessionId: string
+  model: string
+  cwd: string
+  /** 家目录（把长路径写成 `~/…`；缺省就按原路径截）。 */
+  home?: string
+}
+
+/**
+ * 表头**一行**（`daluo TUI · <会话> · <模型> · <短 cwd>`）。超宽**硬裁**不折行——
+ * 表头折行会把消息区挤掉一行，而它承载的只是「我在哪、用哪个模型」这种一眼的事（细节在 `/status`）。
+ * 会话有名字就显示名字（`/rename` 的用处就在这儿：一屏里认出是哪次会话）。
+ */
+export function headerLine(f: HeaderFacts, width?: number): string {
+  const 会话 = f.title === '' ? f.sessionId : f.title
+  const 文本 = `daluo TUI · ${会话} · ${f.model} · ${shortenPath(f.cwd, f.home)}`
+  return width === undefined || width <= 0 ? 文本 : clipToWidth(文本, width)
+}

@@ -16,7 +16,7 @@ describe('TUI 屏幕模型（screen）', () => {
     expect(m.input).toBe('')
     const lines = renderLines(m)
     expect(lines.join('\n')).toContain('daluo TUI')
-    expect(lines.join('\n')).toContain('你> 如何运行测试')
+    expect(lines.join('\n')).toContain('❯ 如何运行测试')
   })
 
   it('流式：整行落地进 assistant 草稿，未完成半行留 streamTail（claudecode 语义）', () => {
@@ -39,6 +39,7 @@ describe('TUI 屏幕模型（screen）', () => {
 })
 
 describe('TUI 滚动视口（spec/tui.md 刀1）', () => {
+  // 每条工具卡 = 标记行 + （条目之间的）一行空隙 ⇒ n 条卡 = 2n-1 行：`行i` 落在第 `2i` 行。
   const build = (n: number): TuiModel => {
     let m = emptyTui()
     for (let i = 0; i < n; i++) m = pushToolCall(m, { toolCallId: `t${i}`, toolName: `行${i}`, summary: '' })
@@ -46,28 +47,28 @@ describe('TUI 滚动视口（spec/tui.md 刀1）', () => {
   }
 
   it('visibleBodyLines：吸底时显示最后 height 行', () => {
-    const m = build(10) // bodyLines = 10 行
-    expect(visibleBodyLines(m, 3)).toEqual(['  ● 行7', '  ● 行8', '  ● 行9'])
-    expect(bodyLines(m).length).toBe(10)
+    const m = build(10)
+    expect(visibleBodyLines(m, 3)).toEqual(['◌ 行8', '', '◌ 行9'])
+    expect(bodyLines(m).length).toBe(19) // 10 条 + 9 行空隙（刀18）
   })
 
   it('不足一屏时全显示，不报错', () => {
     const m = build(2)
-    expect(visibleBodyLines(m, 5)).toEqual(['  ● 行0', '  ● 行1'])
+    expect(visibleBodyLines(m, 5)).toEqual(['◌ 行0', '', '◌ 行1'])
   })
 
   it('scrollByLines：向上看历史；clamp 到顶/底', () => {
     let m = build(10)
-    m = scrollByLines(m, 3, bodyLines(m).length, 3) // 上滚 3 行（从底 maxTop=7 → 4）
+    m = scrollByLines(m, 3, bodyLines(m).length, 3) // 上滚 3 行（从底 maxTop=16 → 13）
     expect(m.follow).toBe(false)
-    expect(m.scrollTop).toBe(4)
-    expect(visibleBodyLines(m, 3)).toEqual(['  ● 行4', '  ● 行5', '  ● 行6'])
+    expect(m.scrollTop).toBe(13)
+    expect(visibleBodyLines(m, 3)).toEqual(['', '◌ 行7', ''])
     m = scrollByLines(m, 100, bodyLines(m).length, 3) // 超顶 → clamp 到 0
     expect(m.scrollTop).toBe(0)
-    expect(visibleBodyLines(m, 3)).toEqual(['  ● 行0', '  ● 行1', '  ● 行2'])
+    expect(visibleBodyLines(m, 3)).toEqual(['◌ 行0', '', '◌ 行1'])
     m = scrollByLines(m, -100, bodyLines(m).length, 3) // 超底 → 回吸底
     expect(m.follow).toBe(true)
-    expect(visibleBodyLines(m, 3)).toEqual(['  ● 行7', '  ● 行8', '  ● 行9'])
+    expect(visibleBodyLines(m, 3)).toEqual(['◌ 行8', '', '◌ 行9'])
   })
 
   it('吸底：follow 时新内容自动跟随', () => {
@@ -75,7 +76,7 @@ describe('TUI 滚动视口（spec/tui.md 刀1）', () => {
     m = scrollToBottom(m)
     m = pushToolCall(m, { toolCallId: 't3', toolName: '行3', summary: '' })
     expect(m.follow).toBe(true)
-    expect(visibleBodyLines(m, 2)).toEqual(['  ● 行2', '  ● 行3'])
+    expect(visibleBodyLines(m, 2)).toEqual(['', '◌ 行3'])
   })
 
   it('上滚锁定：follow=false 时新内容到来不改变窗口（stickyScroll 释放）', () => {
@@ -105,10 +106,21 @@ describe('TUI markdown 渲染（spec/tui.md 刀2）', () => {
     expect(out).not.toContain('**')
   })
 
-  it('代码块：保留源码与围栏；未注册语言不报错', () => {
+  it('代码块：画成框（`┌ <语言>` / `│ <源码>` / `└─`）而不是把 ``` 记号印出来；未注册语言不报错', () => {
     const out = renderMarkdownToAnsi('```js\nconst a = 1\n```')
     expect(out).toContain('const a = 1')
-    expect(out).toContain('```')
+    expect(out).toContain('┌ js')
+    expect(out).toContain('│ const a = 1')
+    expect(out).toContain('└─')
+    expect(out, '围栏是 markdown 的记号不是内容，不该印在屏上').not.toContain('```')
+    // 未注册的语言（hljs 里没有）也要出框、源码原样保留
+    expect(renderMarkdownToAnsi('```nope\nx = 1\n```')).toContain('│ x = 1')
+  })
+
+  it('标题：不印 `#` 记号（层级用加粗/下划线区分）', () => {
+    const out = renderMarkdownToAnsi('## 排查结论')
+    expect(out).toContain('排查结论')
+    expect(out, 'md 的 `#` 是标记不是内容').not.toContain('#')
   })
 
   it('assistant 流式与完成后都走 markdown（无 ** 记号）', () => {
@@ -192,7 +204,7 @@ describe('TUI 工具行结构化（spec/tui.md 刀3）', () => {
     let m = emptyTui('daluo TUI')
     m = submitUser(m, '跑测试')
     m = pushToolCall(m, { toolCallId: 'c1', toolName: 'bash', summary: 'pnpm test' })
-    expect(bodyLines(m).join('\n')).toContain('● bash pnpm test') // running
+    expect(bodyLines(m).join('\n')).toContain('◌ bash pnpm test') // running
     m = resolveTool(m, 'c1', true)
     expect(bodyLines(m).join('\n')).toContain('✓ bash pnpm test') // ok
     m = pushToolCall(m, { toolCallId: 'c2', toolName: 'grep', summary: '关键词' })
@@ -203,7 +215,7 @@ describe('TUI 工具行结构化（spec/tui.md 刀3）', () => {
   it('resolveTool：未知 id 不误伤（忽略）', () => {
     let m = pushToolCall(emptyTui(), { toolCallId: 'c1', toolName: 'bash', summary: '' })
     m = resolveTool(m, 'nope', false)
-    expect(bodyLines(m).join('\n')).toContain('● bash') // 仍 running
+    expect(bodyLines(m).join('\n')).toContain('◌ bash') // 仍 running
   })
 
   it('工具行与 assistant 流式共存（互不干扰）', () => {
@@ -216,6 +228,29 @@ describe('TUI 工具行结构化（spec/tui.md 刀3）', () => {
     const text = renderLines(m).join('\n')
     expect(text).toContain('grep 关键词') // 工具行仍在
     expect(text).toContain('完成') // assistant 回复也在
+  })
+
+  // 刀18 实帧量到的两条（都在「模型先说半句 → 调工具 → 再说答案」这条路上）：
+  it('★ 工具边界固化出的正文段，整轮收尾时也一并收盘（不留「还在流式」的假状态）', () => {
+    let m = submitUser(emptyTui(), '问')
+    m = applyStreamDelta(m, '先说半句没有换行的话') // 残尾：还没见到换行
+    m = pushToolCall(m, { toolCallId: 'c1', toolName: 'bash', summary: 'seq' }) // 边界固化 → 一条 running 草稿
+    m = resolveTool(m, 'c1', true, '')
+    m = applyStreamDelta(m, '答案')
+    m = finishAssistant(m, '答案')
+    // 两段正文都在，且**都不再是 running**（只收盘最后一条的话，第一段会永远挂着流式态）
+    expect(m.entries.filter((e) => e.role === 'assistant').map((e) => e.text)).toEqual(['先说半句没有换行的话', '答案'])
+    expect(m.entries.filter((e) => e.running === true)).toEqual([])
+  })
+
+  it('★ 收尾时既没有草稿也没有 reply：不落空条目（空条目会在消息区多留一行空白）', () => {
+    let m = submitUser(emptyTui(), '问')
+    m = pushToolCall(m, { toolCallId: 'c1', toolName: 'bash', summary: 'seq' })
+    m = resolveTool(m, 'c1', true, '')
+    const 收尾前 = bodyLines(m).length
+    m = finishAssistant(m, '')
+    expect(m.entries.some((e) => e.role === 'assistant')).toBe(false)
+    expect(bodyLines(m).length).toBe(收尾前) // 屏上行数一行都不多
   })
 })
 
@@ -241,7 +276,7 @@ describe('TUI 工具卡正文（spec/tui.md 刀13）', () => {
   it('缺省 preview（旧调用点/不解正文的宿主）：卡上只有工具行，不冒空正文行', () => {
     let m = pushToolCall(emptyTui(), { toolCallId: 'c1', toolName: 'read_file', summary: 'a.txt' })
     m = resolveTool(m, 'c1', true)
-    expect(bodyLines(m)).toEqual(['  ✓ read_file a.txt'])
+    expect(bodyLines(m)).toEqual(['✓ read_file a.txt'])
   })
 
   it('没有可展开的卡时，Ctrl+O 是**空操作**（模型引用不变，不产生一行空条目）', () => {
@@ -283,7 +318,7 @@ describe('TUI 思维链块（spec/tui.md 刀15）', () => {
     let m = emptyTui()
     m = applyReasoningDelta(m, 六行)
     const 折 = bodyLines(m)
-    expect(折).toContain('  ✻ 思考中…') // 流式中：如实标「还在想」
+    expect(折).toContain('✻ 思考中…') // 流式中：如实标「还在想」
     expect(折).toContain('  │ THINK-3')
     expect(折).not.toContain('  │ THINK-4')
     expect(折.join('\n')).toContain('… 还有 3 行（Ctrl+O 展开）')

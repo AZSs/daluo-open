@@ -106,7 +106,9 @@ const server = createServer((req, res) => {
       if (!有工具结果) {
         message = {
           role: 'assistant',
-          content: '跑一条长输出',
+          // 这一句是**工具调用前**先说的那半句（真流式里它先到、工具调用随后到）。文本故意与用户那句不同：
+          // 两边一样的话，「它自成一个助手条目」和「它与用户那句是同一串字」就分不开了（刀18 的回归判据要分）。
+          content: '先跑一条长输出看看',
           // 命令本身**不含** `LINE-` 字样（只有 `seq` 与 `%s`），输出里的 `LINE-<n>` 只可能来自真跑：
           // 这条判据才分得清「屏幕上出现了第 12 行」与「工具行摘要里就有这几个字」。
           tool_calls: [{ id: 'big1', type: 'function', function: { name: 'bash', arguments: JSON.stringify({ command: "printf 'LINE-%s\\n' $(seq 1 12)" }) } }],

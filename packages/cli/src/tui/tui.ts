@@ -174,7 +174,6 @@ export async function tuiChat(argv: string[]): Promise<void> {
     throw new Error(`daluo tui: --resume 文件不存在：${resumeLog}`)
   }
   const s = await buildSession(cwd, resumeLog)
-  const header = `daluo TUI · model ${s.llm.model} · ${s.sessionId} · cwd ${cwd}`
   /**
    * 本会话当前模型（刀16）：初值 = 配置/环境给的那个；`/model` 采纳后更新它，此后每轮都用它跑。
    * 它是**装配方这一侧的镜像**（真相在会话日志的 `session/model-changed` 里）——只此一处，不另存。
@@ -266,10 +265,13 @@ export async function tuiChat(argv: string[]): Promise<void> {
   // 关掉它，Ctrl+C 就作为普通按键进 useInput → app 转交 `interrupt.handleSigint()`。
   const { unmount } = render(
     createTuiApp({
-      header,
       meta: { model: s.llm.model, plan: s.planMode, contextWindow: s.compact.contextWindowTokens },
       // `/status` 的诚实答案（刀9）：会话 id / 事件日志落点 / 工作区——壳不自己推算，装配方给。
-      info: { sessionId: s.sessionId, logFile: s.logFile, cwd, title: s.title },
+      // `home`（刀18）只为表头把长路径写成 `~/…`（`/status` 里仍是完整路径）。
+      info: {
+        sessionId: s.sessionId, logFile: s.logFile, cwd, title: s.title,
+        ...(process.env.HOME !== undefined && process.env.HOME !== '' ? { home: process.env.HOME } : {}),
+      },
       onInterrupt: () => interrupt.handleSigint(),
       onExit: exitApp,
       // 工作区文件索引（刀10 `@` 提及）：懒加载 + 进程内缓存（`file-index.ts`）。
