@@ -400,11 +400,15 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
     const 请求数 = async (): Promise<number> => (await readFile(rec, 'utf8')).trim().split('\n').filter(Boolean).length
     try {
       tui.write('/')
-      // 敲 `/` 就弹列表。命令表已经长过一屏（8 条 > `MAX_MENU_ROWS` 6），所以这里断言的是
+      // 敲 `/` 就弹列表。命令表早就长过一屏（`MAX_MENU_ROWS` 6），所以这里断言的是
       // **第一屏** + 「还有更多」的提示——列表是提示不是内容，截断是它该做的事；
       // 但**不能截得没痕迹**（用户得知道还有没看见的）。
-      await tui.waitFor((s) => s.includes('/clear') && s.includes('/help') && s.includes('/model'), 5_000, '补全列表')
-      expect(tui.screen()).toContain('/exit')
+      // 第一屏是哪 6 条由 `commands.ts` 的字母序定，**加一条命令就会换人**：刀25 加了
+      // `/context` `/cost` 之后，原先这条「第一屏里有 `/help` `/model`」的期望就不成立了
+      // （那两条被挤去了第二屏）。判据改成按**屏上确实有**的那几条写，另外补一句「挤下去的确实不在」。
+      await tui.waitFor((s) => s.includes('/clear') && s.includes('/compact') && s.includes('/context'), 5_000, '补全列表')
+      expect(tui.screen()).toContain('/cost')
+      expect(tui.screen(), '第一屏装不下的（字母序在后）不该在屏上').not.toMatch(/\/vim\s/)
       expect(tui.screen(), '被截掉的候选要有一行「还有更多」').toContain('…还有更多')
 
       // 过滤 + 前缀命中优先（`/e` 想要 exit 而不是只是「含 e」的 clear）
@@ -1381,6 +1385,79 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       mock.close()
     }
   }, 180_000)
+
+  it('★ 刀25：`/cost` 与 `/context` 两条读数——数与状态栏**同源**（都问会话日志），面板不留痕', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    // 定价表（同刀14 那条）：金额那一行才会出现；每百万 1e6 ⇒ 「5 prompt + 5 completion」正好 $10
+    await mkdir(join(home, '.config', 'daluo'), { recursive: true })
+    await writeFile(
+      join(home, '.config', 'daluo', 'settings.json'),
+      JSON.stringify({ values: { 'pricing.models': { m: { promptPerMillion: 1_000_000, completionPerMillion: 1_000_000 } } } }),
+      'utf8',
+    )
+    const mock = await startMock('text')
+    const tui = startTui(cwd, home, mock.port)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+
+      // 跑**两轮**：这样「状态栏金额」与「面板合计」才分得开——状态栏若还按老口径拿 core 那一份
+      // **每一轮**的 `BudgetState.cost`，两轮之后它只会显示最后一轮的钱，与面板的会话合计对不上。
+      for (const 话 of ['你好', '再来一句']) {
+        tui.write(话)
+        await sleep(250)
+        tui.write('\r')
+        await tui.waitFor((s) => s.includes('干完了。'), 30_000, `回合收尾（${话}）`)
+        await sleep(400) // 等那一轮的外提示与读数都落下来（状态栏的金额段是最后写上的）
+      }
+
+      // 面板打开时状态栏让给面板提示（`status-bar.ts` 的三段互斥）⇒ 两处要比的数得**先**取下来
+      const 状态栏金额 = /\$([\d.]+)/.exec(输入区(tui.screen()))?.[1]
+      const 状态栏水位 = /ctx (\d+)\//.exec(输入区(tui.screen()))?.[1]
+      expect(状态栏金额, '两轮跑完，状态栏要有金额段').toBeDefined()
+      expect(状态栏水位, '两轮跑完，状态栏要有上下文水位段').toBeDefined()
+
+      // ── `/cost`：费用（按模型拆）+ 累计 token + 轮次 ──────────────────────────
+      tui.write('/cost')
+      await sleep(300)
+      tui.write('\r')
+      // 同步点必须取**面板那一行本身**：补全列表里那行 describe（「本会话花销：…」）也含这些字，
+      // 光等一个词会在「菜单刚弹出、命令还没跑」的那一帧就满足（刀25 第一版就是这么假绿的）。
+      await tui.waitFor((s) => /↑\d+ ↓\d+ = \d+/.test(s), 15_000, '/cost 面板填上账')
+      expect(tui.screen(), '面板标题').toContain('本会话花销')
+      expect(tui.screen(), '金额行（按模型明细）').toMatch(/费用 [\d.]+ USD（m [\d.]+）/)
+      expect(tui.screen(), '累计 token 行').toMatch(/↑\d+ ↓\d+ = \d+/)
+      expect(tui.screen(), '轮次行（有账/没账都说出来）').toMatch(/\d+ 轮/)
+
+      // ★ 硬判据一：面板的会话合计与状态栏那个数是**同一个数**（刀25 把状态栏也改成问日志要，
+      //   此前它是 core 每轮的 `BudgetState.cost` ⇒ 两轮之后两个数会不一样，是「同一个词两个值」）
+      const 面板金额 = /费用 ([\d.]+) USD/.exec(tui.screen())?.[1]
+      expect(面板金额, '面板要有金额').toBeDefined()
+      expect(状态栏金额, '★ 状态栏的金额与面板合计一致（一处读数、两处显示）').toBe(面板金额)
+
+      tui.write('\x1b') // Esc 关掉（只读面板）
+      await sleep(300)
+      expect(消息区(tui.screen()), '只读面板**不留痕**：关掉之后消息区里没有它').not.toContain('本会话费用')
+
+      // ── `/context`：窗口 / 上一轮实测 / 压缩保留窗口 ──────────────────────────
+      tui.write('/context')
+      await sleep(300)
+      tui.write('\r')
+      await tui.waitFor((s) => /最近 \d+ 条 \/ [\d.]+k token/.test(s), 15_000, '/context 面板填上读数')
+      expect(tui.screen()).toContain('窗口')
+      expect(tui.screen(), '窗口来自配置声明（缺省 128k）').toContain('128k')
+      expect(tui.screen(), '压缩保留窗口与自动压缩同一份数字').toMatch(/最近 \d+ 条 \/ [\d.]+k token/)
+
+      // ★ 硬判据二：「上一轮实测」与状态栏 `ctx N/128k` 里的 N 是同一个读数（都是上一次请求返回的
+      //   promptTokens）——两处口径一致，才不会让人以为屏上有两个上下文水位
+      const 实测 = /上一轮实测[^\n]*?(\d+) token/.exec(tui.screen())?.[1]
+      expect(实测, '面板要给「上一轮实测」').toBeDefined()
+      expect(状态栏水位, '★ 面板的「上一轮实测」= 状态栏的水位分子').toBe(实测)
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 150_000)
 
   it('★ 刀8：Ctrl+C 语义——回合中第一次**不退出**（中断），第二次退出', async () => {
     const cwd = await tempDir()
