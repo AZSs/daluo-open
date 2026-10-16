@@ -218,14 +218,18 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const 面板开 = dialog !== null
   const editorRows = 面板开 ? 0 : win.rows.length
   const menuRows = 面板开 ? 0 : menuOpen ? items.length + (hasMore ? 1 : 0) : (索引中 || 搜索行 !== null ? 1 : 0)
+  // 上面这个算式**按一项一行**数（刀29 之前它只是意图，不是事实：80 列下说明折行，6 条候选实占
+  // 13 行，多出来的 7 行没算进 `height` ⇒ 消息区被顶出屏幕）。现在 `menuView` 按宽硬裁、恒一行一条。
   // 消息区行数（刀18 的分区 + 刀23 的钉底）：算式在 `layout.ts`（`CHROME_ROWS` + `bodyHeight`），
   // 这里只把「输入区 + 补全列表」实际占的行数交进去。
   const height = bodyHeight(termRows, editorRows + menuRows)
 
   // 帮助面板（刀11）：**占用消息区**（同一块 body 区域），所以上面的 `height` 不用改。
   // 内容来自 `commands.ts` 的 `helpLines()`；开窗在这里算（`top` 每次都被夹过，状态不会漂）。
+  // **折行在这里发生**（刀29：`helpLines(内容宽)`）——面板的「上面/下面还有几行」按行数算，
+  // 交给 ink 折就会出现「状态栏说还有 3 行、屏上却不是那 3 行」。
   const helpOpen = helpTop !== null
-  const help = panelWindow(helpLines(), helpTop ?? 0, height)
+  const help = panelWindow(helpLines(内容宽), helpTop ?? 0, height)
 
   // 第一次敲 `@` 才取索引（刀10，懒加载）；取到前列表显示「正在索引」。
   useEffect(() => {
@@ -475,6 +479,9 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     // 这里只交**当下**这一版的读数与写入点（闭包常量会过期，所以历史给的是 getter）。
     if (overlayKeys(input, key, {
       height,
+      // 帮助面板折行后的**真行数**与渲染同源（`helpLines(内容宽)`）：`↑↓`/`PgUp` 的滚动上限读它
+      // ——给别人折行、给自己数另一份，就会滚不到末尾那几行（刀29 加折行时必须同改的一处）。
+      内容宽,
       dialog,
       setDialog,
       面板,
@@ -592,7 +599,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   // 帮助窗口、消息模型），不碰组件里那一堆 state。这里只做「谁让位给谁」的接线：
   // 模态层优先（顶掉消息区**连输入区一起**），其次帮助面板，再是候选表 / 搜索行。
   const body = bodyView({ dialog, helpOpen, help, model, height, 宽: 内容宽, 主题 })
-  const menu = menuView({ 让位: 面板开, 候选中: menuOpen, items, cur: menuCur, hasMore, 索引中, 搜索行 }, 主题)
+  const menu = menuView({ 让位: 面板开, 候选中: menuOpen, items, cur: menuCur, hasMore, 索引中, 搜索行, 宽: 内容宽 }, 主题)
   const inputRows = inputView(win, editor, 面板开, 主题)
   const status = statusView({
     dialog,

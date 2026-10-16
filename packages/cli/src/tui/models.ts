@@ -38,7 +38,11 @@ export async function modelChoices(源: ModelChoiceSources): Promise<ModelChoice
   try {
     for (const m of await 源.probe()) if (!次序.includes(m)) 次序.push(m)
   } catch (error) {
-    备注.push(`列模型失败：${error instanceof Error ? error.message : String(error)}（下面是当前与设置里声明的，不是完整清单）`)
+    // 前缀**幂等**：`listModels`（`llm/client.ts`）自己抛的就是 `列模型失败：HTTP 404（GET …）`，
+    // 再补一次前缀会变成「列模型失败：列模型失败：HTTP 404」（80 列实帧在 `/model` 面板里读到）。
+    // 两个来源各留一条判据在 `tui-models.test.ts`：`HTTP 404`（自带前缀，不重复）/`超时`（补前缀）。
+    const 因 = error instanceof Error ? error.message : String(error)
+    备注.push(`${因.startsWith('列模型失败：') ? 因 : `列模型失败：${因}`}（下面是当前与设置里声明的，不是完整清单）`)
   }
   return { models: 次序, note: 备注.join(' · ') }
 }

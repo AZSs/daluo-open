@@ -63,6 +63,8 @@ interface PtyLike {
   onData: (cb: (d: string) => void) => void
   onExit: (cb: (e: { exitCode: number }) => void) => void
   write: (d: string) => void
+  /** 改终端尺寸（`Tui.整屏` 用「顶出去一格再顶回来」逼 ink 整屏重画）。 */
+  resize: (cols: number, rows: number) => void
   kill: () => void
 }
 
@@ -114,15 +116,30 @@ interface Tui {
    *  （收尾标记没到的**半帧**不作数，见 `startTui` 里的注释）。拿累积流直接 `includes` 等于
    *  「历史上出现过」，会把已经不在屏上的东西算成还在——本轮踩过。 */
   screen: () => string
+  /**
+   * **整屏**（一帧里 34 行全在）——按行号/行数判的用例必须用它，不能拿 `screen()` 顶。
+   *
+   * 为什么：ink 每帧只写**变了的那些行**（`screen()` 拿到的就是这些），于是「第 23 行是什么」
+   * 这类判据在增量帧上根本无从谈起（`行.length` 都不是 34）。手法是把终端尺寸**顶出去一格再顶回来**
+   * ⇒ ink 认为整屏要重画（刀29 的临时脚手架量出来的；`resize` 后尺寸回原样，版式不受影响）。
+   */
+  整屏: () => Promise<string>
   exitCode: () => number | null
   waitFor: (pred: (s: string) => boolean, ms: number, label: string) => Promise<void>
   kill: () => void
 }
 
-/** 真起一次 `daluo tui`（真 pty + 真 CLI 进程 + 隔离 HOME）。`rows` 显式给：屏幕高度决定「一屏装得下多少」，不给就跟着宿主的终端大小飘。 */
-function startTui(cwd: string, home: string, port: number, extraEnv: Record<string, string> = {}, rows = 34): Tui {
+/**
+ * 真起一次 `daluo tui`（真 pty + 真 CLI 进程 + 隔离 HOME）。`rows` 显式给：屏幕高度决定
+ * 「一屏装得下多少」，不给就跟着宿主的终端大小飘。
+ *
+ * `cols` 同样必须显式给（缺省 110）：**宽度不是「好看的参数」而是判据的一部分**——刀29 的三处缺陷
+ * （候选表折行、帮助续行外凸、状态栏行数对不上）只在**窄终端**下出现，而 80×24 是最常见的终端尺寸。
+ * 缺省保持 110：既有那批按行号/按位置判的判据（刀23 的钉底、刀27 的下沿对齐）都是在 110 列下钉的。
+ */
+function startTui(cwd: string, home: string, port: number, extraEnv: Record<string, string> = {}, rows = 34, cols = 110): Tui {
   const term = pty!.spawn(process.execPath, [CLI, 'tui', '--trust'], {
-    name: 'xterm-256color', cols: 110, rows, cwd,
+    name: 'xterm-256color', cols, rows, cwd,
     env: {
       PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, TERM: 'xterm-256color',
       XDG_CONFIG_HOME: join(home, '.config'),
@@ -161,10 +178,21 @@ function startTui(cwd: string, home: string, port: number, extraEnv: Record<stri
     }
     throw new Error(`等不到「${label}」；末帧：\n${JSON.stringify(去色(out.slice(-800)))}`)
   }
+  /** 顶出去一格再顶回来 ⇒ ink 整屏重画（见 `Tui.整屏` 的注释）。回来的那一帧连同尺寸一起复位。 */
+  const 整屏 = async (): Promise<string> => {
+    if (rows > 1) {
+      term.resize(cols, rows - 1)
+      await sleep(150)
+    }
+    term.resize(cols, rows)
+    await sleep(250)
+    return 末帧()
+  }
   return {
     write: (d) => { term.write(d) },
     raw: () => out,
     screen: () => 去色(末帧()),
+    整屏,
     exitCode: () => code,
     waitFor,
     kill: () => { try { term.kill() } catch { /* 已死 */ } },
@@ -322,12 +350,12 @@ async function 等日志静下来(cwd: string, 文件名: string, 静默ms = 400
 }
 
 describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8–刀22）', () => {
-  /** 每个用例的公共前半段：真装配 + 面板起来。 */
-  async function 起面板(extraEnv: Record<string, string> = {}, record?: string, rows = 34) {
+  /** 每个用例的公共前半段：真装配 + 面板起来。`cols` 见 `startTui`（缺省 110）。 */
+  async function 起面板(extraEnv: Record<string, string> = {}, record?: string, rows = 34, cols = 110) {
     const cwd = await tempDir()
     const home = await tempDir()
     const mock = await startMock('text', record)
-    const tui = startTui(cwd, home, mock.port, extraEnv, rows)
+    const tui = startTui(cwd, home, mock.port, extraEnv, rows, cols)
     await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
     return { cwd, home, mock, tui }
   }
@@ -1886,4 +1914,117 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       mock.close()
     }
   }, 120_000)
+
+  /**
+   * 刀29 的判据：**窄终端（80 列）下版式依然成立**。
+   *
+   * 为什么单开一条：刀1–刀28 的实帧全是在 110–140 列下量的，而 80 列才是最常见的终端宽度——
+   * 三处缺陷都只在窄下去之后才出现（本轮用临时脚手架 dump 60/80/110/140 列的真帧读出来的）：
+   * ① 补全候选表的说明折了行，**续行比条目还浅**（条目缩进 2、续行回到 0）⇒ 6 条候选占 13 行、
+   *    看着像凭空多出来几条命令，而 `app.ts` 的 `height` 按「一项一行」算 ⇒ 消息区被顶出屏幕；
+   * ② 帮助面板的续行同样外凸，还把 `rewind` 从词中间劈成 `/re` + `wind`；
+   * ③ 状态栏那行「下面还有 N 行」按**行数**算，而折行发生在渲染层 ⇒ 数字与屏上对不上、滚不到末尾。
+   * 判据一律**按行读**（不是 `contains`）：折行的毛病是「多出几行」「缩进浅了一格」，只有行号看得见。
+   */
+  it('★ 刀29：80 列下候选表一行一条、帮助续行不外凸、翻页行数与屏上一致', async () => {
+    const { mock, tui } = await 起面板({}, undefined, 34, 80)
+    try {
+      await sleep(400)
+      /** **整屏**逐行（34 行都在）：剥 CSI 后按 `\n` 切——判行号/行数必须用整帧，见 `Tui.整屏`。 */
+      const 帧 = async (): Promise<string[]> => {
+        const 剥 = (s: string): string => s.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').replace(/\u001b\][^\u0007]*\u0007/g, '')
+        const 行 = 剥(await tui.整屏()).split('\n').map((l) => l.replace(/\r$/, ''))
+        while (行.length > 0 && (行[行.length - 1] ?? '') === '') 行.pop()
+        return 行
+      }
+      const 分隔线 = (l: string | undefined): boolean => /^\s*─{20,}\s*$/.test(l ?? '')
+      /** 版心左边那几格：页边距 2 列 + 这一行自己的缩进档位（0 / 2 / 4）——所以屏上的缩进是 2/4/6。 */
+      const 缩进 = (l: string): number => l.length - l.trimStart().length
+      /**
+       * 候选表那几行（`[菜单首行, 菜单末行]`）：锚点从**屏幕下沿**往上数——状态栏 / 输入行 / 分隔线 / 空行
+       * 四行是固定的（刀23 的钉底），再往上就是 `menuRows` 行菜单。**不写死绝对行号**：
+       * 「菜单从哪里开始」正是这一刀要判的东西，写死就变成自证了。
+       */
+      const 候选块 = (行: string[], 条数: number): string[] => {
+        const 末 = 行.length - 1
+        expect(行[末], '状态栏在最末一行').toContain('空闲')
+        expect(行[末 - 1], '输入行在倒数第二行').toContain('❯')
+        expect(分隔线(行[末 - 2]), '输入区上方那条通栏线').toBe(true)
+        expect(行[末 - 3], '分隔线上方留一行空').toMatch(/^\s*$/)
+        return 行.slice(末 - 3 - 条数, 末 - 3)
+      }
+      /** 候选行必须**以 `/` 起头**（trim 后）：折行会插进一行不以 `/` 起头的续行——那正是本条的判据。 */
+      const 每条独立 = (块: readonly string[]): void => {
+        for (const l of 块) {
+          expect(l.trimStart(), `这一行不是一条候选（是折出来的续行？）：${JSON.stringify(l)}`).toMatch(/^(▸ )?\//)
+        }
+      }
+
+      // ── ① 补全表：6 条候选 + 一行「还有更多」，且每条都自成一行 ─────────────────
+      tui.write('/')
+      await tui.waitFor((s) => s.includes('/clear') && s.includes('/compact'), 5_000, '补全列表')
+      const 行1 = await 帧()
+      expect(行1.length, '整帧照旧占满 34 行（折出来的行会挤掉消息区）').toBe(34)
+      expect(候选块(行1, 7)[6], '截断要有痕（列表是提示不是内容）').toContain('…还有更多')
+      每条独立(候选块(行1, 7).slice(0, 6))
+      // 收窄之后行数跟着变（`/co` 命中 compact/context/cost 三条）
+      tui.write('co')
+      await sleep(300)
+      const 行2 = await 帧()
+      每条独立(候选块(行2, 3))
+      expect(行2.join('\n'), '收窄后只剩命中：clear 该没了').not.toContain('/clear')
+      // 草稿清掉，列表收起来（后面几段都在空草稿上做）
+      tui.write('\u0015') // Ctrl+U
+      await sleep(300)
+
+      // ── ② 帮助面板：长条目的续行缩进到下一格（旧实况：续行只缩到条目那一档，看着像多一条命令） ──
+      tui.write('?')
+      await tui.waitFor((s) => s.includes('键位与命令') && s.includes('命令：'), 5_000, '帮助面板')
+      const 行3 = await 帧()
+      expect(行3.length, '整帧照旧占满 34 行').toBe(34)
+      const 起 = 行3.findIndex((l) => l.includes('/context'))
+      expect(起, '命令表里 /context 在屏上').toBeGreaterThan(1)
+      expect(行3[起]!.trimStart().startsWith('/context'), '首行照旧是缩进 2 列的条目').toBe(true)
+      expect(缩进(行3[起]!), '条目那一档：页边距 2 + 2').toBe(4)
+      expect(行3[起 + 1]!.trimStart().startsWith('/cost'), '（前提：80 列下 /context 这一条确实折了行）').toBe(false)
+      expect(缩进(行3[起 + 1]!), '★ 续行缩进到条目下一格（页边距 2 + 4）——与条目平齐就分不清谁是谁了').toBe(6)
+      // 折行的行都是**续行**：面板正文里不许出现「比条目浅、又比版心深」这种半吊子缩进
+      // （空行是「补位空格 + 页边距」，不在这条规矩里；表头那一行在最上面，也不看）
+      for (const l of 行3.slice(2)) {
+        if (l.trim() === '') continue
+        expect([2, 4, 6], `缩进档位乱了一行：${JSON.stringify(l)}`).toContain(缩进(l))
+      }
+
+      // ── ③ 翻到底：行数与屏上一致（帮助正文的行数按**折行后**算） ────────────────
+      tui.write('\x1b[6~') // PgDn
+      await sleep(300)
+      tui.write('\x1b[6~')
+      await sleep(400)
+      expect(tui.screen(), '★ 到底之后不该再说「下面还有」——说到底是行数算少了（折过的行没算进去）').toContain('上面还有')
+      expect(tui.screen(), '★ 到底之后不该再有没显示出来的行').not.toContain('下面还有')
+      expect(tui.screen(), '最后一段（vim 那条的尾）真的看见了').toContain('vim 模式')
+      tui.write('\x1b')
+      await sleep(300)
+      // 判「面板关了」不能用 `not.toContain('键位与命令')`：起手提示里那句 `· ? 键位与命令 · …`
+      // 也含这四个字（刀29 第一版就这么红过）。看**面板自己的东西**在不在，以及消息区回没回来。
+      expect(tui.screen(), 'Esc 关掉面板（状态栏让回来）').not.toContain('PgUp/PgDn 翻页')
+      expect(消息区(tui.screen()), '面板顶掉的起手提示回来了').toContain('说一句话就开始')
+
+      // ── ④ `/model` 面板里的失败说明不许叠前缀（旧实况：「列模型失败：列模型失败：HTTP 404」） ──
+      // mock 没给 `MOCK_LLM_MODELS` ⇒ `GET /models` 404 ⇒ 候选探不到，面板要把原因写出来
+      tui.write('/model')
+      await sleep(300)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('选择模型') && s.includes('列模型失败'), 8_000, '模型面板（探不到清单）')
+      const 平 = tui.screen().replace(/\s+/g, '')
+      expect(平).toContain('列模型失败')
+      expect(平, '前缀只许一层：`tui-models` 那侧会补，`llm/client.ts` 抛的已经带了').not.toContain('列模型失败：列模型失败：')
+      tui.write('\x1b')
+      await sleep(300)
+      expect(tui.screen(), 'Esc 关掉面板、消息区回来').not.toContain('选择模型')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 150_000)
 })

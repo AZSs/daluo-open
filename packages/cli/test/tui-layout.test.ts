@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest'
 import {
   bodyHeight, CHROME_ROWS, contentWidth, divider, GLYPH, GUTTER, headerLine, mark, PAGE_MARGIN, shortenPath,
 } from '../src/tui/layout.ts'
-import { bodyRows } from '../src/tui/chrome.ts'
+import { bodyRows, menuRow } from '../src/tui/chrome.ts'
 import { displayWidth } from '../src/tui/text-width.ts'
 import {
   applyReasoningDelta, applyStreamDelta, bodyLines, emptyTui, finishAssistant, pushSystem, pushToolCall,
@@ -215,5 +215,50 @@ describe('流式残尾在工具调用处固化（刀18 顺带修掉实帧里的�
     let m = applyStreamDelta(emptyTui(), '半行')
     expect(m.entries).toHaveLength(0)
     expect(m.streamTail).toBe('半行')
+  })
+})
+
+/**
+ * 补全候选表**一行一条**（刀29）。
+ *
+ * 为什么这条也得有判据：候选表的行数不是「好看不好看」，而是 `app.ts` 的 `height` 算式里的一项
+ * （`menuRows` 按**一项一行**数）。80 列下说明折了行，6 条候选实占 13 行 ⇒ 多出来的 7 行没算进
+ * `height`，消息区被顶出屏幕。屏上那 13 行肉眼看得见，但它**为什么**是 13 行（而不是 6 行）只有把
+ * 行宽不变量钉住才说得清。
+ */
+describe('补全候选表一行一条（menuRow，刀29）', () => {
+  it('短项：标记 + 名字 + 说明，三段拼起来就是那一行', () => {
+    const r = menuRow({ label: '/help', describe: '键位与命令一览' }, 76, true)
+    expect(r).toEqual({ 标记: '▸ ', 名: '/help', 说明: '键位与命令一览' })
+    expect(menuRow({ label: '/help', describe: '键位与命令一览' }, 76, false).标记).toBe('  ')
+  })
+
+  it('★ 说明超宽 ⇒ 裁到 `…` 收尾（不折行：续行会看着像多出来一条候选）', () => {
+    for (const 宽 of [12, 20, 40]) {
+      const r = menuRow({ label: '/context', describe: '上下文读数：窗口 / 当前压力 / 上一轮实测 / 压缩保留窗口' }, 宽, true)
+      const 行 = `${r.标记}${r.名}${r.说明 === '' ? '' : `  ${r.说明}`}`
+      expect(displayWidth(行), `宽 ${宽} 下超了：${JSON.stringify(行)}`).toBeLessThanOrEqual(宽)
+      if (r.说明 !== '') expect(r.说明.endsWith('…'), '裁了就得留痕').toBe(true)
+    }
+  })
+
+  it('★ 名字自己超宽（窄终端 + 长路径）：名字也裁——一行一条是硬约束（行数进 `height` 算式）', () => {
+    const r = menuRow({ label: '@packages/core/src/session/context-budget.ts', describe: '' }, 20, false)
+    expect(displayWidth(`${r.标记}${r.名}`)).toBeLessThanOrEqual(20)
+    expect(r.名.endsWith('…')).toBe(true)
+    expect(r.说明, '文件候选本来就没有说明').toBe('')
+  })
+
+  it('宽字/emoji 说明按**显示列**算，且不会留下第二个 `…`', () => {
+    const r = menuRow({ label: '/x', describe: '🚀很长的中文说明' + 'x'.repeat(30) }, 20, true)
+    expect(displayWidth(`▸ /x  ${r.说明}`)).toBeLessThanOrEqual(20)
+    expect(r.说明.match(/…/g)).toHaveLength(1)
+  })
+
+  it('极窄宽（比标记还窄）也不炸：宁可行是空的，也不许把这一行撑成两行', () => {
+    const r = menuRow({ label: '/context', describe: '说明' }, 2, true)
+    expect(r.标记).toBe('▸ ')
+    expect(r.名).toBe('')
+    expect(r.说明).toBe('')
   })
 })

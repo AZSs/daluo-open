@@ -40,6 +40,8 @@ export interface MenuItem {
 export interface OverlayKeyDeps {
   /** 屏幕行数：帮助面板整页滚动 = 一屏（与消息区那一页同一个数）。 */
   height: number
+  /** 内容区宽：帮助正文**折行后的真行数**由它算（与渲染那份同源，见下 `行数`）。 */
+  内容宽: number
   /** 模态层（刀16）：`null` = 没开。 */
   dialog: DialogState | null
   setDialog: Dispatch<SetStateAction<DialogState | null>>
@@ -105,7 +107,9 @@ export function overlayKeys(input: string, key: Key, d: OverlayKeyDeps): boolean
   // 不加 `q` 当关闭键：那样 `q` 会被吞掉而 `w` 不会，同一个面板里两种「字母键」行为不同，
   // 读完规则还得记例外——宁可少一个快捷键。
   if (d.helpOpen) {
-    const 行数 = helpLines().length
+    // **折叠后的**行数（与渲染那份同源）。原来读 `helpLines().length`（不折）也没错，因为那时折行
+    // 发生在渲染层；刀29 把折行提到 `helpLines(内容宽)` 之后，这里不跟着给宽度就会**滚不到末尾**。
+    const 行数 = helpLines(d.内容宽).length
     // 用**函数式更新**（不读闭包里那个 `help.top`）：这类「按当前值算下一值」的写法天生是闭包陷阱，
     // 同一次 flush 里来两个键就会互相覆盖。这里不留这个雷——代价是零。
     //

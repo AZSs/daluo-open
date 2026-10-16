@@ -61,4 +61,17 @@ describe('modelChoices（`/model` 的候选合并）', () => {
   it('两份都成功 ⇒ note 为空（没话说就不画一行）', async () => {
     expect((await modelChoices({ current: 'now', declared: 成功(['d']), probe: 成功(['p']) })).note).toBe('')
   })
+
+  it('★ 前缀幂等：探测自己抛的已经是「列模型失败：…」（`llm/client.ts` 就这么抛）⇒ 不叠第二层', async () => {
+    // 80 列实帧里在 `/model` 面板上读到的是「列模型失败：列模型失败：HTTP 404（GET …）」——
+    // 两边都以为自己是唯一那个加前缀的人。判据按**出现次数**写，不按 `not.toContain` 写得更细。
+    const r = await modelChoices({
+      current: 'now',
+      declared: 成功([]),
+      probe: 失败('列模型失败：HTTP 404（GET http://127.0.0.1:9/v1/models）'),
+    })
+    expect(r.note.match(/列模型失败：/g), '只许有一层前缀').toHaveLength(1)
+    expect(r.note).toContain('HTTP 404')
+    expect(r.note, '「为什么只有这几条」这句还得在').toContain('不是完整清单')
+  })
 })

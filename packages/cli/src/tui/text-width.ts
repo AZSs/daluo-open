@@ -1,10 +1,15 @@
 /**
- * 显示列宽与按宽裁剪（刀14 起）：**一处实现，两处消费**（状态栏 `status-bar.ts`、选择器 `dialog.ts`）。
+ * 显示列宽 / 按宽裁剪 / 按宽折行（刀14 起，折行是刀29）：**一处实现，四处消费**
+ * （状态栏 `status-bar.ts`、选择器 `dialog.ts`、版式 `layout.ts`、补全表与帮助 `chrome.ts`/`commands.ts`）。
  *
  * 为什么不各写一份：宽度这件事有个只在中文下才暴露的坑——`String.length` 数的是**码元**，
  * 而中日韩/全角/emoji 在终端里占**两列**。按 `.length` 裁出来的中文行会比屏幕上长一倍，
  * 于是 ink 把超宽行**硬折**，一个「一行读数」就把上面的输入区挤下去。两处各写一份，
  * 迟早只有一处记得这件事（本仓同族教训：口径散在入口必漂移）。
+ *
+ * **裁还是折**（刀29 把这条规矩写成一对函数）：`clipToWidth` 给**列表**（候选表——一行一条、
+ * 一眼扫过去挑一条，多出来的说明宁可截断也不能换成第二行）；`wrapToWidth` 给**文档**
+ * （帮助正文——裁掉尾巴等于把一句操作说明答成半句话，宁可折行也不丢字）。
  */
 import stringWidth from 'string-width'
 
@@ -26,4 +31,54 @@ export function clipToWidth(text: string, width: number): string {
     w += cw
   }
   return `${out}…`
+}
+
+/**
+ * 按显示列折行（刀29）：**优先在空白处断**（不会把 `rewind` 劈成 `/re` + `wind`），一段里没有空白
+ * 可断（中文正文、长 token）才按列硬断；续行缩进 `indent` 列（悬挂缩进）；宽字符按 `displayWidth`
+ * 记，不切半格。装得下就原样返回（**一行进一行出**，调用方不必先判一次宽度）。
+ *
+ * **为什么不交给 ink 折**（原来的做法，实帧量到两处翻车）：ink 按**盒宽**折、续行只重写盒的
+ * padding，**不补正文自己的缩进**——候选表条目缩进 4 列、续行回到 2 列，读起来像凭空多出来几条
+ * 命令；帮助正文同理（`/re` 与 `wind` 被劈到两行，还都挤在版心左沿）。而且折行发生在渲染层，
+ * `panelWindow` 的「上面/下面还有几行」是按**行数**算的 ⇒ 状态栏的数字与屏上对不上。
+ * 所以：**该折的地方在进窗口之前折**（`helpLines(内容宽)`），渲染层只管画定长的行。
+ *
+ * `width <= 0` ⇒ 原样一行（不知道宽度就不要假装知道）；`indent` 夹在 `width - 1` 以内
+ * （续行的可用宽至少 1 列，否则会原地打转）。
+ */
+export function wrapToWidth(text: string, width: number, indent = 0): string[] {
+  if (width <= 0 || displayWidth(text) <= width) return [text]
+  const 缩进 = ' '.repeat(Math.max(0, Math.min(indent, width - 1)))
+  const 字 = [...text]
+  const 行: string[] = []
+  let i = 0
+  while (i < 字.length) {
+    const 前 = 行.length === 0 ? '' : 缩进
+    const 可用 = width - displayWidth(前)
+    let 取 = ''
+    let 宽 = 0
+    /** 行内**最后一个空白之后**的切点（相对于 `i`）；-1 = 这一行没有空白可断。 */
+    let 切点 = -1
+    let j = i
+    while (j < 字.length) {
+      const cw = displayWidth(字[j]!)
+      if (宽 + cw > 可用) break
+      if (字[j] === ' ') 切点 = j + 1 - i
+      取 += 字[j]
+      宽 += cw
+      j++
+    }
+    if (j >= 字.length) { 行.push(前 + 取); break } // 剩下的全装下了
+    if (取 === '') { 行.push(前 + 字[i]!); i++; continue } // 单个宽字符比可用宽还大：硬吃一个（否则死循环）
+    if (切点 > 0 && 取.slice(0, 切点).trimEnd() !== '') { // 断点前得真有内容（否则白白挤出一个空行）
+      行.push(前 + 取.slice(0, 切点).trimEnd())
+      i += 切点
+    } else {
+      行.push(前 + 取)
+      i = j
+    }
+    while (i < 字.length && 字[i] === ' ') i++ // 断开处的空白不带到下一行行首
+  }
+  return 行
 }
