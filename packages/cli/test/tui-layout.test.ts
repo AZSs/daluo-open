@@ -14,7 +14,7 @@ import { bodyRows } from '../src/tui/chrome.ts'
 import { displayWidth } from '../src/tui/text-width.ts'
 import {
   applyReasoningDelta, applyStreamDelta, bodyLines, emptyTui, finishAssistant, pushSystem, pushToolCall,
-  renderLines, resolveTool, submitUser, type TuiModel,
+  renderLines, resolveTool, submitUser, 起手提示, type TuiModel,
 } from '../src/tui/screen.ts'
 
 describe('版式常量（layout）', () => {
@@ -138,14 +138,58 @@ describe('消息区栅格（screen，刀18）', () => {
       const 行 = bodyRows({ helpOpen: false, help: { lines: [] }, model: m, height: 高 })
       expect(行.length, '内容多少都一样：正好 height 行').toBe(高)
     }
-    // 空会话：整块都是补出来的空行（屏上是空白，但**位置**占住了）
+    // 空会话：起手提示那两行（刀27）占住最后两行，其余全是补出来的空行
     const 空 = bodyRows({ helpOpen: false, help: { lines: [] }, model: emptyTui(), height: 高 })
-    expect(空.filter((l) => l === '').length, '空会话全是补的行').toBe(高)
+    expect(空.filter((l) => l === '').length, '空会话只补得起手提示之外的行').toBe(高 - 起手提示().length)
     // 帮助面板那一路也补（面板与消息区共用这块地方，行数不一致会让输入区上下跳）
     expect(bodyRows({ helpOpen: true, help: { lines: ['甲', '乙'] }, model: emptyTui(), height: 高 }).length).toBe(高)
     // 已经够长：原样返回，不截断（截断是 ink 的折行与 `overflowY` 的事，不在这里做第二份）
     const 长 = bodyRows({ helpOpen: false, help: { lines: [] }, model: emptyTui(), height: 2 })
     expect(长.length, '高度比内容还小 ⇒ 至少不能把内容吃掉').toBeGreaterThanOrEqual(2)
+  })
+
+  /**
+   * ★ 刀27 的**下沿对齐**：内容不足时空行补在**上面**（对话从输入区上方长起来）。
+   *
+   * 为什么（实帧看到的）：补在下面时，短会话是一坨内容吊在表头底下、输入区与它隔着二十几行空白——
+   * 每看一次回答眼睛都要在屏幕两头跑一趟。补在上面之后，最新一行**永远**挨着输入区（与「吸底」
+   * 是同一条语义的两种情形：内容没满时靠补白对齐，满了靠滚动对齐）。
+   */
+  it('★ 下沿对齐：消息区内容不足时，空行补在**上面**（最后一条内容紧挨输入区）', () => {
+    const 高 = 12
+    let m = emptyTui()
+    m = submitUser(m, '就一句')
+    const 行 = bodyRows({ helpOpen: false, help: { lines: [] }, model: m, height: 高 })
+    expect(行.length, '行数照旧恒定').toBe(高)
+    const 首内容 = 行.findIndex((l) => l !== '')
+    expect(行[首内容], '第一行内容就是那句').toContain('就一句')
+    expect(首内容, '前面全是补出来的空行（补在上面）').toBe(高 - 行.filter((l) => l !== '').length)
+    expect(行[行.length - 1], '最后一行不留空：内容贴着输入区').not.toBe('')
+    // 帮助面板**不跟着转**：它是文档，吸顶（判据同上一条，这里只钉方向不同）
+    const 面板 = bodyRows({ helpOpen: true, help: { lines: ['甲', '乙'] }, model: m, height: 高 })
+    expect(面板[0], '面板第一行就是内容（吸顶）').toBe('甲')
+    expect(面板[高 - 1], '面板的空白补在下面').toBe('')
+  })
+
+  /**
+   * ★ 刀27 的**空会话起手提示**：一句对话都没有时，那一屏得告诉人「能干什么」。
+   *
+   * 为什么把它当判据（此前是一整屏空白）：这一屏只出现一次（说过一句话就再没有这个空位），
+   * 而它承载的是**入口**（`?` / `@` / `!` / `/model`）——这些入口是产品面，不该只存在于帮助面板里。
+   */
+  it('★ 空会话摆起手提示（入口清单），一说话就没', () => {
+    const 提示 = 起手提示()
+    expect(提示.length, '两三行：不占地方，也别只写一句「请输入」').toBeGreaterThanOrEqual(2)
+    for (const l of 提示) expect(l.startsWith(mark(GLYPH.system)), '用系统色点 ⇒ 渲染层按行首压暗').toBe(true)
+    // 每一条都是真入口（键位表 / 命令表里都有），且都要出现在提示里
+    const 全文 = 提示.join('\n')
+    for (const 入口 of ['Enter', 'Ctrl+J', '?', '@', '!', '/model']) expect(全文, `${入口} 是入口，提示里要提`).toContain(入口)
+    expect(bodyLines(emptyTui()), '空会话 ⇒ 就是这提示').toEqual(提示)
+    // 有草稿（还没提交）也还是空会话：提示不该在敲字时闪掉
+    expect(bodyLines({ ...emptyTui(), input: '半句' })).toEqual(提示)
+    // 一有内容（哪怕只有残尾）就换成真内容
+    expect(bodyLines(全会话())).not.toContain(提示[0]!)
+    expect(bodyLines(applyStreamDelta(emptyTui(), '正在想')), '有残尾 ⇒ 已经不是空会话').not.toEqual(提示)
   })
 })
 
