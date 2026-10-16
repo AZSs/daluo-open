@@ -1,0 +1,299 @@
+/**
+ * TUI 输入区编辑器（spec/tui.md 刀8）：**纯状态机** —— 多行 + 光标 + 按行/按词编辑 + 粘贴折叠 + 撤销。
+ *
+ * 为什么自研：同类 TUI **全部**有多行编辑与光标移动（`wave-agent` `inputReducer.ts`、
+ * `claudecode` `useTextInput.ts`、`dsh-TUI` `keymap.ts`、`opencode` `keybind.ts`、`codex` `keymap.rs`），
+ * 而 `ink-text-input` 是单行且无光标移动键。这里只做状态，渲染交给 `app.ts`（真光标见刀8 备注）。
+ *
+ * 两条不变量（照抄上游、也照抄它们的坑）：
+ * 1. **粘贴不触发提交**：终端的粘贴是「一次性一大段 input」（还可能跨 chunk 分片），
+ *    末尾常带 `\r`。`insertPaste` 只把 `\r\n?` 归一成 `\n` 后当普通文本插入，**绝不**把它当 Enter
+ *    （`wave-agent` `bracketedPaste.ts:62-161`、`codex` `chat_composer.rs:164-200`）。
+ * 2. **长粘贴折叠成原子占位符**：超过阈值折成 `[粘贴 #N +M 行]`，提交时 `expandPastes` 展开回原文
+ *    （`claudecode` `inputPaste.ts:20-90`、`codex` `chat_composer.rs:364`）。退格遇到占位符**整块删**，
+ *    否则会留下半个占位符、展开时静默丢内容。
+ */
+/** 折叠阈值与撤销深度（借上游常量）：行数或字符数任一超限即折叠；撤销栈 50 步（claudecode 同值）。 */
+export const PASTE_FOLD_LINES = 5
+export const PASTE_FOLD_CHARS = 1000
+export const EDITOR_UNDO_MAX = 50
+
+/** 折叠占位符（原子 token）：`[粘贴 #1 +42 行]`。 */
+const PLACEHOLDER_RE = /\[粘贴 #\d+ \+\d+ 行\]/
+const PLACEHOLDER_AT_END_RE = /\[粘贴 #\d+ \+\d+ 行\]$/
+
+/** 撤销栈里的一帧（只存编辑面；折叠块表不参与撤销）。 */
+interface Snapshot {
+  lines: string[]
+  row: number
+  col: number
+}
+
+export interface EditorState {
+  /** 逻辑行，恒 ≥ 1 行（空输入 = `['']`）。 */
+  lines: string[]
+  /** 光标所在行（0-based）。 */
+  row: number
+  /** 光标所在列（0-based，按 UTF-16 code unit 计，与 `String.prototype.slice` 同一坐标系）。 */
+  col: number
+  /** 折叠的粘贴块：占位符 token → 原文。 */
+  pastes: Map<string, string>
+  /** 下一个折叠块编号。 */
+  pasteSeq: number
+  /** 撤销栈（旧的在前）。 */
+  past: Snapshot[]
+  /** 重做栈（`undo` 推出的帧）。 */
+  future: Snapshot[]
+}
+
+export function emptyEditor(): EditorState {
+  return { lines: [''], row: 0, col: 0, pastes: new Map(), pasteSeq: 0, past: [], future: [] }
+}
+
+/**
+ * 用一段文本 + **扁平偏移**造编辑器（光标落在该偏移处）。`\r\n?` 先归一成 `\n`。
+ * 偏移与 `editorCursorOffset` **同一坐标系**（归一化后的文本）——先归一化再定位，
+ * 否则 `'a\r\nb'` 这种带 CR 的文本会把光标算到行尾之外（本函数最初就这么错过一次）。
+ */
+export function editorAt(text: string, offset: number): EditorState {
+  const norm = text.replace(/\r\n?/g, '\n')
+  const at = Math.max(0, Math.min(offset, norm.length))
+  const 前 = norm.slice(0, at)
+  return {
+    ...emptyEditor(),
+    lines: norm.split('\n'),
+    row: 前.split('\n').length - 1,
+    col: 前.length - (前.lastIndexOf('\n') + 1),
+  }
+}
+
+/** 用一段文本造一个「光标在末尾」的编辑器（输入历史回填用）。 */
+export function editorFromText(text: string): EditorState {
+  return editorAt(text, text.replace(/\r\n?/g, '\n').length)
+}
+
+/** 光标位置的**扁平偏移**（`@` 提及要在整段文本的坐标系里定位，见 tui/files.ts）。 */
+export function editorCursorOffset(s: EditorState): number {
+  let n = 0
+  for (let i = 0; i < s.row; i++) n += (s.lines[i] ?? '').length + 1 // +1 = 换行
+  return n + s.col
+}
+
+/** 屏上文本（含折叠占位符）。 */
+export function editorText(s: EditorState): string {
+  return s.lines.join('\n')
+}
+
+/** 提交用：把占位符展开回原文（不在文本里的占位符自然被忽略）。 */
+export function expandPastes(s: EditorState): string {
+  let out = editorText(s)
+  for (const [token, raw] of s.pastes) out = out.split(token).join(raw)
+  return out
+}
+
+export function editorEmpty(s: EditorState): boolean {
+  return s.lines.length === 1 && s.lines[0] === ''
+}
+
+function snapshot(s: EditorState): Snapshot {
+  return { lines: [...s.lines], row: s.row, col: s.col }
+}
+
+/** 所有改内容的算子都经这里：压撤销栈、清重做栈。 */
+function commit(s: EditorState, next: { lines: string[]; row: number; col: number }): EditorState {
+  const past = [...s.past, snapshot(s)]
+  if (past.length > EDITOR_UNDO_MAX) past.shift()
+  return { ...s, ...next, past, future: [] }
+}
+
+/** 光标所在行内容。 */
+function currentLine(s: EditorState): string {
+  return s.lines[s.row] ?? ''
+}
+
+/**
+ * 插入文本（含 `\n` 则分裂成多行）。`\r\n?` 先归一成 `\n`——终端粘贴常带 CR。
+ * 注意：**不做 Enter 语义**，`\n` 就是换行符，调用方负责区分「用户按 Enter」与「粘贴带的换行」。
+ */
+export function insertText(s: EditorState, text: string): EditorState {
+  const parts = text.replace(/\r\n?/g, '\n').split('\n')
+  const cur = currentLine(s)
+  const before = cur.slice(0, s.col)
+  const after = cur.slice(s.col)
+  if (parts.length === 1) {
+    const lines = [...s.lines]
+    const head = parts[0] ?? ''
+    lines[s.row] = before + head + after
+    return commit(s, { lines, row: s.row, col: s.col + head.length })
+  }
+  const last = parts[parts.length - 1] ?? ''
+  const inserted = [before + (parts[0] ?? ''), ...parts.slice(1, -1), last + after]
+  const lines = [...s.lines]
+  lines.splice(s.row, 1, ...inserted)
+  return commit(s, { lines, row: s.row + inserted.length - 1, col: last.length })
+}
+
+/** 换行（用户主动按 Ctrl+J / Shift+Enter）。 */
+export function insertNewline(s: EditorState): EditorState {
+  return insertText(s, '\n')
+}
+
+/**
+ * 粘贴：短粘贴原样插入；超阈值折叠成原子占位符（提交时展开）。
+ * 判据同上游：**行数**或**字符数**任一超限即折叠。
+ */
+export function insertPaste(s: EditorState, text: string): EditorState {
+  const norm = text.replace(/\r\n?/g, '\n')
+  const lineCount = norm.split('\n').length
+  if (lineCount <= PASTE_FOLD_LINES && norm.length <= PASTE_FOLD_CHARS) return insertText(s, norm)
+  const seq = s.pasteSeq + 1
+  const token = `[粘贴 #${seq} +${lineCount} 行]`
+  const next = insertText(s, token)
+  const pastes = new Map(next.pastes)
+  pastes.set(token, norm)
+  return { ...next, pastes, pasteSeq: seq }
+}
+
+/** 退格：行首则并上一行；紧挨折叠占位符则**整块删**。 */
+export function backspace(s: EditorState): EditorState {
+  if (s.col === 0) {
+    if (s.row === 0) return s
+    const lines = [...s.lines]
+    const prev = lines[s.row - 1] ?? ''
+    const cur = lines[s.row] ?? ''
+    lines.splice(s.row - 1, 2, prev + cur)
+    return commit(s, { lines, row: s.row - 1, col: prev.length })
+  }
+  const cur = currentLine(s)
+  const m = PLACEHOLDER_AT_END_RE.exec(cur.slice(0, s.col))
+  const del = m ? m[0].length : 1
+  const lines = [...s.lines]
+  lines[s.row] = cur.slice(0, s.col - del) + cur.slice(s.col)
+  return commit(s, { lines, row: s.row, col: s.col - del })
+}
+
+/** Delete（前向删除）：行尾则并下一行；紧接折叠占位符则整块删。 */
+export function deleteForward(s: EditorState): EditorState {
+  const cur = currentLine(s)
+  if (s.col >= cur.length) {
+    if (s.row >= s.lines.length - 1) return s
+    const lines = [...s.lines]
+    const nextLine = lines[s.row + 1] ?? ''
+    lines.splice(s.row, 2, cur + nextLine)
+    return commit(s, { lines, row: s.row, col: cur.length })
+  }
+  const m = PLACEHOLDER_RE.exec(cur.slice(s.col))
+  const del = m && m.index === 0 ? m[0].length : 1
+  const lines = [...s.lines]
+  lines[s.row] = cur.slice(0, s.col) + cur.slice(s.col + del)
+  return commit(s, { lines, row: s.row, col: s.col })
+}
+
+/** 左移一列（行首回上一行行尾）。 */
+export function moveLeft(s: EditorState): EditorState {
+  if (s.col > 0) return { ...s, col: s.col - 1 }
+  if (s.row === 0) return s
+  const prev = s.lines[s.row - 1] ?? ''
+  return { ...s, row: s.row - 1, col: prev.length }
+}
+
+/** 右移一列（行尾去下一行行首）。 */
+export function moveRight(s: EditorState): EditorState {
+  const cur = currentLine(s)
+  if (s.col < cur.length) return { ...s, col: s.col + 1 }
+  if (s.row >= s.lines.length - 1) return s
+  return { ...s, row: s.row + 1, col: 0 }
+}
+
+/** 上移一行（列 clamp 到该行长度）。返回 `null` 表示已在首行 ⇒ 调用方该去翻历史。 */
+export function moveUp(s: EditorState): EditorState | null {
+  if (s.row === 0) return null
+  const row = s.row - 1
+  const line = s.lines[row] ?? ''
+  return { ...s, row, col: Math.min(s.col, line.length) }
+}
+
+/** 下移一行。返回 `null` 表示已在末行 ⇒ 调用方该去翻历史。 */
+export function moveDown(s: EditorState): EditorState | null {
+  if (s.row >= s.lines.length - 1) return null
+  const row = s.row + 1
+  const line = s.lines[row] ?? ''
+  return { ...s, row, col: Math.min(s.col, line.length) }
+}
+
+/** 行首（Ctrl+A）。 */
+export function moveLineStart(s: EditorState): EditorState {
+  return s.col === 0 ? s : { ...s, col: 0 }
+}
+
+/** 行尾（Ctrl+E）。 */
+export function moveLineEnd(s: EditorState): EditorState {
+  const len = currentLine(s).length
+  return s.col === len ? s : { ...s, col: len }
+}
+
+/** 删到行首（Ctrl+U）；行首时并上一行（终端的 `Ctrl+U` 都是这个语义）。 */
+export function deleteToLineStart(s: EditorState): EditorState {
+  if (s.col === 0) return backspace(s)
+  const lines = [...s.lines]
+  lines[s.row] = currentLine(s).slice(s.col)
+  return commit(s, { lines, row: s.row, col: 0 })
+}
+
+/** 删到行尾（Ctrl+K）；行尾时删掉换行（并下一行）。 */
+export function deleteToLineEnd(s: EditorState): EditorState {
+  const cur = currentLine(s)
+  if (s.col >= cur.length) return deleteForward(s)
+  const lines = [...s.lines]
+  lines[s.row] = cur.slice(0, s.col)
+  return commit(s, { lines, row: s.row, col: s.col })
+}
+
+const WORD_CHAR = /[\p{L}\p{N}_]/u
+
+/** 删光标前一个词（Ctrl+W）：先吃空白，再吃词；两者都没有则删一列。 */
+export function deleteWordBefore(s: EditorState): EditorState {
+  if (s.col === 0) return backspace(s)
+  const cur = currentLine(s)
+  let i = s.col
+  while (i > 0 && !WORD_CHAR.test(cur[i - 1] ?? '')) i--
+  while (i > 0 && WORD_CHAR.test(cur[i - 1] ?? '')) i--
+  if (i === s.col) i = s.col - 1
+  const lines = [...s.lines]
+  lines[s.row] = cur.slice(0, i) + cur.slice(s.col)
+  return commit(s, { lines, row: s.row, col: i })
+}
+
+/** 整段清空（Esc 双按 / Ctrl+C 空输入）。 */
+export function clearEditor(s: EditorState): EditorState {
+  if (editorEmpty(s)) return s
+  return commit(s, { lines: [''], row: 0, col: 0 })
+}
+
+/** 撤销（Ctrl+Z / Ctrl+-）：把当前帧推入重做栈，弹出撤销栈。 */
+export function undo(s: EditorState): EditorState {
+  const prev = s.past[s.past.length - 1]
+  if (prev === undefined) return s
+  return {
+    ...s,
+    lines: [...prev.lines],
+    row: prev.row,
+    col: prev.col,
+    past: s.past.slice(0, -1),
+    future: [...s.future, snapshot(s)],
+  }
+}
+
+/** 重做。 */
+export function redo(s: EditorState): EditorState {
+  const next = s.future[s.future.length - 1]
+  if (next === undefined) return s
+  return {
+    ...s,
+    lines: [...next.lines],
+    row: next.row,
+    col: next.col,
+    past: [...s.past, snapshot(s)],
+    future: s.future.slice(0, -1),
+  }
+}

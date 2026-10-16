@@ -1,72 +1,431 @@
 /**
- * ink TUI App（B2，复刻 claudecode 单列消息流语义）：header + 滚动消息 + 流式 assistant 尾 + 底部输入。
- * 数据模型复用 tui/screen.ts（纯函数，可测）；流式经 runner.onModelDelta → applyStreamDelta 逐 delta 进模型。
- * 用官方 ink（react-reconciler），不手写 raw 键解析/渲染；交互壳可依赖，核心仍自研。
+ * ink TUI App：header + 可滚动消息流（spec/tui.md 刀1）+ 流式 assistant 尾 + **多行输入区**（刀8）
+ * + **`/` 命令与过滤补全**（刀9）+ 状态栏（刀4）。
+ * 数据模型复用 tui/screen.ts（纯函数，可测）；输入区状态机复用 tui/editor.ts；命令表复用 tui/commands.ts。
+ * 流式经 runner.onModelDelta → applyStreamDelta 逐 delta 进模型；delta 按 33ms 节流合并 flush（刀6）。
+ * 用官方 ink（react-reconciler）+ ink 7 的 alternate screen（刀7），不手写 raw 键解析/渲染；交互壳可依赖，核心仍自研。
+ *
+ * **键位归属**（刀8 的取舍）：`Ctrl+A/E/U/K/W`、`←→`、`Backspace/Delete`、`Ctrl+Z` 归**输入区**
+ * （同类 TUI 一致的语义）；消息区滚动只留 `PgUp/PgDn`。`Ctrl+U/Ctrl+D` 是唯一的**双义键**：
+ * 输入非空 → 编辑（删到行首 / 前向删除）；输入为空 → 回落到半页滚动（借 `kimi-code`
+ * `custom-editor.ts:477-494` 的「只在真有可操作对象时才吞键」不变量）。补全列表打开时，
+ * `↑↓`/`Tab`/`Esc` 同理先归列表（有可操作对象）。
  */
-import { createElement as h } from 'react'
-import { useState } from 'react'
-import { Box, Text } from 'ink'
-import TextInput from 'ink-text-input'
+import { createElement as h, useEffect, useRef, useState } from 'react'
+import { Box, Text, useInput, usePaste, useStdout } from 'ink'
 import {
-  applyStreamDelta, emptyTui, finishAssistant, pushTool, submitUser, type TuiModel,
+  applyStreamDelta, bodyLines, clearMessages, emptyTui, finishAssistant, historyNext, historyPrev,
+  pushSystem, pushToolCall, resolveTool, scrollByLines, submitUser, visibleBodyLines, type TuiModel,
 } from './screen.ts'
+import {
+  backspace, clearEditor, deleteForward, deleteToLineEnd, deleteToLineStart, deleteWordBefore, editorAt,
+  editorCursorOffset, editorEmpty, editorFromText, editorText, emptyEditor, expandPastes, insertNewline,
+  insertPaste, insertText, moveDown, moveLeft, moveLineEnd, moveLineStart, moveRight, moveUp, redo, undo,
+  type EditorState,
+} from './editor.ts'
+import { filterCommands, helpLines, isKnownCommand, parseCommand } from './commands.ts'
+import { applyMention, mentionAt, rankPaths } from './files.ts'
+import type { FileIndex } from './file-index.ts'
+
+/** 工具事件（结构透传 core 的 onToolCall/onToolResult——spec/tui.md 刀3）。 */
+export interface ToolCallEvent { toolCallId: string; toolName: string; summary: string }
+export interface ToolResultEvent extends ToolCallEvent { ok: boolean }
+
+/** 状态栏固定元信息（装配时已知——spec/tui.md 刀4）。 */
+export interface TuiMeta { model: string; plan: string }
+/**
+ * 会话元信息（`/status` 用——刀9）：由装配方提供，壳不自己推算。
+ * `logFile` 是**事件日志**落点，用户想知道「这次会话存在哪」时的唯一答案。
+ */
+export interface TuiSessionInfo { sessionId: string; logFile: string; cwd: string }
+/** 一轮结果：回复 + token 账（累计进状态栏）。 */
+export interface RunResult {
+  reply: string
+  usage?: { promptTokens: number; completionTokens: number }
+}
 
 export interface TuiAppProps {
   header: string
-  /** 跑一轮（流式增量经 onDelta；工具执行经 onTool 落状态行——spec/agent-complete.md G2）。 */
-  run: (prompt: string, onDelta: (t: string) => void, onTool: (line: string) => void) => Promise<string>
+  meta: TuiMeta
+  info: TuiSessionInfo
+  /**
+   * Ctrl+C（`exitOnCtrlC: false` 后归壳自己管）：语义由 `InterruptController` 定
+   * ——回合中中断当前 turn、空闲时退出（spec/agent-complete.md G1「一次中断、两次退出」）。
+   */
+  onInterrupt: () => void
+  /** 收尾退出（`/exit`；与空闲 Ctrl+C 同路——都由调用方的 dispose 负责收尾）。 */
+  onExit: () => void
+  /**
+   * 工作区文件索引（刀10 `@` 提及）：**第一次敲 `@` 才调**（懒加载，TUI 启动不为大仓库多等一拍），
+   * 由装配方给（`tui/file-index.ts`：`git ls-files` 优先、非 git 回落遍历）。返回的 promise 会被缓存。
+   */
+  loadFiles: () => Promise<FileIndex>
+  /** 跑一轮（流式增量经 onDelta；工具 call/result 结构化落行——spec/agent-complete.md G2 / tui.md 刀3）。 */
+  run: (
+    prompt: string,
+    onDelta: (t: string) => void,
+    onToolCall: (e: ToolCallEvent) => void,
+    onToolResult: (e: ToolResultEvent) => void,
+  ) => Promise<RunResult>
 }
 
 export function createTuiApp(props: TuiAppProps): ReturnType<typeof h> {
   return h(TuiApp, props)
 }
 
-const VIEWPORT = 40
+/** 输入区最多显示几行（超出则绕光标开窗）：防止长草稿把消息区挤没。 */
+const MAX_EDITOR_ROWS = 8
+
+/** 补全列表最多显示几行（超出只显示前 N 条——列表是提示不是内容，不该挤掉消息区）。 */
+const MAX_MENU_ROWS = 6
+
+/** 补全列表的一项：两套候选源（刀9 命令 / 刀10 文件提及）**归一成同一种条目**，列表 UI 就不分叉。 */
+interface MenuItem {
+  kind: 'command' | 'file'
+  /** 列表里显示的文字（含 `/` 或 `@` 前缀）。 */
+  label: string
+  /** 右侧灰色说明（文件项留空）。 */
+  describe: string
+  /** 采纳时写进输入区的内容（命令含其后的空格；文件是裸路径）。 */
+  value: string
+}
+
+/** 流式节流窗口（ms）：LLM delta 高频到达，按 ~30fps 合并 flush，避免每 delta 一次全屏重绘（借 dsh-TUI 帧节流）。 */
+const STREAM_FLUSH_MS = 33
+
+/** 行首前缀 → 颜色（颜色属渲染层，不放 screen 纯数据）。 */
+function lineColor(line: string): string | undefined {
+  if (line.startsWith('  ●')) return 'yellow' // 工具进行中
+  if (line.startsWith('  ✓')) return 'green' // 工具成功
+  if (line.startsWith('  ✗')) return 'red' // 工具失败
+  if (line.startsWith('你> ')) return 'green'
+  if (line.startsWith('[系统] ')) return 'gray'
+  return undefined // assistant（含 markdown 自带 ANSI）与其他：不加外层色，避免覆盖内层
+}
+
+/** 光标所在行的三段切分：`[光标前, 光标下字符(可能为空格), 光标后]`。 */
+function caretSegments(line: string, col: number): [string, string, string] {
+  const at = Math.max(0, Math.min(col, line.length))
+  return [line.slice(0, at), line.charAt(at) || ' ', line.slice(at + 1)]
+}
+
+/** 输入区可见行窗口（行数超上限时绕光标开窗，保证光标在窗内）。 */
+function editorWindow(editor: EditorState): { start: number; rows: string[] } {
+  const total = editor.lines.length
+  if (total <= MAX_EDITOR_ROWS) return { start: 0, rows: editor.lines }
+  const start = Math.min(Math.max(0, editor.row - MAX_EDITOR_ROWS + 1), total - MAX_EDITOR_ROWS)
+  return { start, rows: editor.lines.slice(start, start + MAX_EDITOR_ROWS) }
+}
 
 function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const [model, setModel] = useState<TuiModel>(() => emptyTui(props.header))
-  const [input, setInput] = useState('')
+  const [editor, setEditor] = useState<EditorState>(emptyEditor)
+  const [tokens, setTokens] = useState({ prompt: 0, completion: 0 }) // 状态栏累计 token（刀4）
+  const [interrupted, setInterrupted] = useState(false) // 本回合被 Ctrl+C 中断过（状态栏可见）
+  const historyRef = useRef<string[]>([]) // 已提交输入历史（刀5）
+  const [histIdx, setHistIdx] = useState(-1) // -1 = 底部“当前输入”
+  // 补全列表（刀9）：`menuDismissedFor` 记住「这一版输入已经按过 Esc」——输入一变就自动重开，
+  // 不必用 effect 去同步「要不要显示」，避免多一份会和输入不同步的状态。
+  const [menuIdx, setMenuIdx] = useState(0)
+  const [menuDismissedFor, setMenuDismissedFor] = useState('')
+  const [fileIdx, setFileIdx] = useState<FileIndex | null>(null) // 工作区文件索引（刀10，懒加载）
+  const pendingRef = useRef('') // 未 flush 的流式 delta 累积（节流）
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const busy = model.busy
+  const { stdout } = useStdout()
+  const termRows = stdout?.rows ?? 24
 
-  const submit = (value: string): void => {
-    const text = value.trim()
+  const 输入原文 = editorText(editor)
+  // 光标处的 `@` 提及（刀10）：定位在**整段文本**的坐标系里，故用扁平偏移。
+  const mention = menuDismissedFor === 输入原文 ? null : mentionAt(输入原文, editorCursorOffset(editor))
+
+  /** 补全候选：命令源优先（`/` 开头），否则文件提及源。两源都无 ⇒ 列表不弹。 */
+  const 候选 = ((): { items: MenuItem[]; more: number } => {
+    if (busy || menuDismissedFor === 输入原文) return { items: [], more: 0 }
+    const cmds = filterCommands(输入原文)
+    if (cmds.length > 0) {
+      const all = cmds.map((c) => ({
+        kind: 'command' as const,
+        label: `/${c.name}${c.args ? ` ${c.args}` : ''}`,
+        describe: c.describe,
+        value: `/${c.name}${c.args ? ' ' : ''}`,
+      }))
+      return { items: all.slice(0, MAX_MENU_ROWS), more: all.length - Math.min(all.length, MAX_MENU_ROWS) }
+    }
+    if (mention && fileIdx) {
+      // 多要一条：拿它判断「还有更多」（`rankPaths` 只给截断后的，不给总数）。
+      const ranked = rankPaths(fileIdx.files, mention.query, MAX_MENU_ROWS + 1)
+      const items = ranked.slice(0, MAX_MENU_ROWS).map((p) => ({ kind: 'file' as const, label: `@${p}`, describe: '', value: p }))
+      return { items, more: ranked.length - items.length }
+    }
+    return { items: [], more: 0 }
+  })()
+  const items = 候选.items
+  /** 提及已触发但索引还在取（第一次敲 `@`）：列表里给一行「正在索引」而不是什么都不弹。 */
+  const 索引中 = mention !== null && fileIdx === null && menuDismissedFor !== 输入原文 && !busy
+  const menuCur = Math.max(0, Math.min(menuIdx, items.length - 1))
+  const menuOpen = items.length > 0
+  const hasMore = 候选.more > 0
+
+  const win = editorWindow(editor)
+  const editorRows = win.rows.length
+  const menuRows = menuOpen ? items.length + (hasMore ? 1 : 0) : (索引中 ? 1 : 0)
+  // 消息区之外占的行数：header(1) + 空行(1) + 补全列表 + 输入区(editorRows) + 状态栏(1) + 余量(1)。
+  const chromeRows = 4 + editorRows + menuRows
+  const height = Math.max(3, termRows - chromeRows)
+
+  // 第一次敲 `@` 才取索引（刀10，懒加载）；取到前列表显示「正在索引」。
+  useEffect(() => {
+    if (mention === null || fileIdx !== null) return
+    let alive = true
+    props.loadFiles().then(
+      (idx) => { if (alive) setFileIdx(idx) },
+      // 取不到（git 不可用且遍历也失败）：当空索引——**不报错不打断**，只是没有候选，
+      // 用户仍可以手打路径（提及本来就是「省打字」，不是「唯一入口」）。
+      () => { if (alive) setFileIdx({ files: [], truncated: false, source: 'walk' }) },
+    )
+    return () => { alive = false }
+  }, [mention, fileIdx, props.loadFiles])
+
+  /** 把累积的流式 delta 一次性并入模型（节流 flush；发消息/收尾前也会显式调用，保证不丢）。 */
+  const flushStream = (): void => {
+    if (timerRef.current !== null) { clearTimeout(timerRef.current); timerRef.current = null }
+    const buf = pendingRef.current
+    if (!buf) return
+    pendingRef.current = ''
+    setModel((m) => applyStreamDelta(m, buf))
+  }
+  /** 流式增量入口：累积到缓冲，按 33ms 窗口调度一次 flush。 */
+  const onDelta = (t: string): void => {
+    pendingRef.current += t
+    if (timerRef.current === null) timerRef.current = setTimeout(flushStream, STREAM_FLUSH_MS)
+  }
+  useEffect(() => () => { if (timerRef.current !== null) clearTimeout(timerRef.current) }, [])
+
+  // 终端级粘贴（ink 7 的专用通道）：bracketed paste 走这里，与按键分流——
+  // 于是粘贴里的 `\r`/`\n` 永不会被当成 Enter（刀8 不变量1）。
+  // 不支持 bracketed paste 的终端不触发此通道，那段文本仍会以「一次多字符 input」落到 useInput 兜底。
+  usePaste((text) => {
+    if (busy) return // 运行中不收输入（与 handleKey 的插入闸门一致）
+    setEditor((e) => insertPaste(e, text))
+  })
+
+  /** `/status` 正文（刀9）：壳能诚实回答的那几项——不猜、不编。 */
+  const statusLines = (): string =>
+    [
+      `模型：${props.meta.model}`,
+      `计划档：${props.meta.plan}`,
+      `本会话 token：↑${tokens.prompt} ↓${tokens.completion}`,
+      `会话：${props.info.sessionId}`,
+      `日志：${props.info.logFile}`,
+      `工作区：${props.info.cwd}`,
+    ].join('\n')
+
+  /**
+   * 执行一条命令（刀9）：**只分派已登记的命令**（`commands.ts` 表里没有的都算未知）。
+   * `claudecode` 同约定：`/` 开头即命令，未知则报错而**不**交给模型——
+   * 否则「打字打错一条命令」会静默变成一次真实的 LLM 回合（既花钱又答非所问）。
+   */
+  const runCommand = (cmd: { name: string; args: string }): void => {
+    if (!isKnownCommand(cmd.name)) {
+      setModel((m) => pushSystem(m, `没有 /${cmd.name} 这条命令——用 /help 看全部`))
+      return
+    }
+    switch (cmd.name) {
+      case 'help': setModel((m) => pushSystem(m, helpLines().join('\n'))); return
+      case 'clear': setModel((m) => clearMessages(m)); return
+      case 'status': setModel((m) => pushSystem(m, statusLines())); return
+      case 'exit': props.onExit(); return
+      default:
+        // 表里登记了、这里没分派 = 改了命令表忘了改分派。**出声**而不是静默——
+        // 静默在这里会表现成「按了没反应」，最难查。
+        setModel((m) => pushSystem(m, `/${cmd.name} 还没接线（命令表与分派不同步）`))
+        return
+    }
+  }
+
+  /** 采纳补全（Tab）：命令替换整段输入（它只在未进参数时出现）；文件提及只替换光标处那一段。 */
+  const acceptItem = (it: MenuItem): void => {
+    if (it.kind === 'command') {
+      setEditor(editorFromText(it.value))
+      setMenuIdx(0)
+      setMenuDismissedFor(it.value) // 采纳即收（列表已完成使命，别挡着输入）
+      return
+    }
+    if (!mention) return
+    const { text: nt, col: nc } = applyMention(输入原文, mention, it.value)
+    setEditor(editorAt(nt, nc))
+    setMenuIdx(0)
+    setMenuDismissedFor(nt)
+  }
+
+  const submit = (): void => {
+    const text = expandPastes(editor).trim() // 折叠的粘贴块在此展开回原文
     if (!text || busy) return
-    setInput('')
+    setEditor(emptyEditor())
+    setHistIdx(-1)
+    setMenuIdx(0)
+    setInterrupted(false) // 新回合清掉上一回合的中断标记
+    historyRef.current.push(text) // 入历史（刀5）
+    const cmd = parseCommand(text)
+    if (cmd) { runCommand(cmd); return } // 命令走壳：不进模型、不占 busy（刀9）
     setModel((m) => submitUser(m, text))
     props.run(
       text,
-      (delta) => setModel((m) => applyStreamDelta(m, delta)),
-      (line) => setModel((m) => pushTool(m, line)), // 工具状态行（G2）
+      onDelta, // 流式增量（节流，见上）
+      (e) => setModel((m) => pushToolCall(m, e)), // 工具开始（刀3）
+      (e) => setModel((m) => resolveTool(m, e.toolCallId, e.ok)), // 工具结果（刀3）
     ).then(
-      (reply) => setModel((m) => finishAssistant(m, reply)),
-      (err: unknown) =>
+      (res) => {
+        flushStream() // 收尾前把残余 delta 并入（不丢）
+        setModel((m) => finishAssistant(m, res.reply))
+        const u = res.usage
+        if (u) setTokens((t) => ({ prompt: t.prompt + u.promptTokens, completion: t.completion + u.completionTokens }))
+      },
+      (err: unknown) => {
+        flushStream()
         setModel((m) =>
           finishAssistant(m, `（运行失败）${err instanceof Error ? err.message : String(err)}`),
-        ),
+        )
+      },
     )
   }
 
-  const shown = model.entries.slice(-VIEWPORT)
-  const rows = shown.map((e, i) => {
-    if (e.role === 'tool') {
-      return h(Text, { key: i, color: 'yellow' }, `  ⚙ ${e.text}`)
+  useInput((input, key) => {
+    // kitty 协议终端对同一按键会发 press + release 两个事件——只认 press，避免重复插入。
+    if (key.eventType === 'release') return
+    const half = Math.max(1, Math.floor(height / 2))
+    const scroll = (delta: number): void =>
+      setModel((m) => scrollByLines(m, delta, bodyLines(m).length, height))
+
+    // ① 消息区滚动（刀1）：PgUp/PgDn 整页。Ctrl+U/D 的双义见文件头（空输入才兜底半页）。
+    if (key.pageUp) return scroll(height)
+    if (key.pageDown) return scroll(-height)
+
+    // ② Ctrl+C 归壳自己管（`render(..., { exitOnCtrlC: false })`）：ink 默认会**吞掉**它并直接卸载，
+    // 于是 InterruptController 永远收不到 ⇒ spec 宣称的「回合中中断、空闲退出」实际是死代码。
+    // 现在交回控制器（一次中断当前 turn、两次退出）；中断态在状态栏可见，不做假条目以免次序错乱。
+    if (key.ctrl && input === 'c') {
+      if (busy) setInterrupted(true)
+      props.onInterrupt()
+      return
     }
-    const marker = e.role === 'user' ? '你> ' : e.role === 'system' ? '[系统] ' : 'assistant> '
-    const color = e.role === 'user' ? 'green' : e.role === 'assistant' ? 'white' : 'gray'
-    return h(Text, { key: i, color }, `${marker}${e.text}`)
+
+    // ③ 补全列表（刀9 命令 / 刀10 文件提及）：列表打开时 ↑↓/Tab/Esc 先归列表——同一条不变量
+    // 「只在真有可操作对象时才吞键」（否则 ↑ 会去翻历史、Tab 会去打出一个制表符）。
+    if (menuOpen) {
+      if (key.upArrow) { setMenuIdx(menuCur <= 0 ? items.length - 1 : menuCur - 1); return }
+      if (key.downArrow) { setMenuIdx(menuCur + 1 >= items.length ? 0 : menuCur + 1); return }
+      if (key.tab) { const it = items[menuCur] ?? items[0]; if (it) acceptItem(it); return }
+      if (key.escape) { setMenuDismissedFor(输入原文); return } // 关列表但**不**清输入
+    }
+
+    // ④ 输入区编辑（刀8）。
+    if (key.escape) { setEditor((e) => clearEditor(e)); setHistIdx(-1); return }
+    if (key.return) {
+      if (key.shift || key.meta) { setEditor(insertNewline); return } // Shift/Alt+Enter = 换行
+      submit()
+      return
+    }
+    // Ctrl+J 换行：Node 把 `\n` 命名为 `enter`（而非 `return`）且 `ctrl=false`，
+    // 所以这里只能认序列本身——ink 在非 ctrl 时 `input = keypress.sequence`，即 `'\n'`。
+    if (input === '\n') { setEditor(insertNewline); return }
+    if (key.backspace) { setEditor(backspace); return }
+    if (key.delete) { setEditor(deleteForward); return }
+    if (key.leftArrow) { setEditor(moveLeft); return }
+    if (key.rightArrow) { setEditor(moveRight); return }
+    if (key.ctrl && input === 'a') { setEditor(moveLineStart); return }
+    if (key.ctrl && input === 'e') { setEditor(moveLineEnd); return }
+    if (key.ctrl && input === 'k') { setEditor(deleteToLineEnd); return }
+    if (key.ctrl && input === 'w') { setEditor(deleteWordBefore); return }
+    if (key.ctrl && input === 'u') {
+      if (editorEmpty(editor)) return scroll(half)
+      setEditor(deleteToLineStart)
+      return
+    }
+    if (key.ctrl && input === 'd') {
+      if (editorEmpty(editor)) return scroll(-half)
+      setEditor(deleteForward)
+      return
+    }
+    // Ctrl+- 想当撤销：实测 Node 对它 `name=undefined`、`ctrl=false`（只有 0x1f 序列），
+    // 所以 ink 给出的 `input` 就是 `'\x1f'` 本身，只能按序列认。
+    if (key.ctrl && (input === 'z' || input === '\x1f')) { setEditor(undo); return }
+    if (key.ctrl && input === 'y') { setEditor(redo); return }
+
+    // ⑤ ↑↓：编辑区内还能上下走就走光标（同类一致的语义）；到头了才翻历史（刀5）。
+    if (key.upArrow) {
+      const moved = moveUp(editor)
+      if (moved) { setEditor(moved); return }
+      const r = historyPrev(historyRef.current, histIdx)
+      setHistIdx(r.idx)
+      if (r.text) setEditor(editorFromText(r.text))
+      return
+    }
+    if (key.downArrow) {
+      const moved = moveDown(editor)
+      if (moved) { setEditor(moved); return }
+      const r = historyNext(historyRef.current, histIdx)
+      setHistIdx(r.idx)
+      setEditor(r.text ? editorFromText(r.text) : emptyEditor())
+      return
+    }
+
+    // ⑥ 文本插入：`key.ctrl`/`key.meta` 的组合键不当成文本；多字符 = 终端一次性粘贴。
+    if (key.ctrl || key.meta || !input) return
+    if (input.length > 1) { setEditor((e) => insertPaste(e, input)); return }
+    if (input >= ' ') { setEditor((e) => insertText(e, input)); return }
   })
+
+  const shown = visibleBodyLines(model, height)
+  const body = shown.map((line, i) => h(Text, { key: i, color: lineColor(line) }, line))
+
+  // 补全列表（刀9/刀10）：画在输入区上方；高亮行用 `▸` + 青色，说明文字灰色（同 `wave-agent` `CommandMenu`）。
+  const menu = menuOpen
+    ? [
+        ...items.map((it, i) => {
+          const sel = i === menuCur
+          return h(
+            Text,
+            { key: `m${i}`, ...(sel ? { color: 'cyan' } : {}) },
+            sel ? '▸ ' : '  ',
+            it.label,
+            it.describe ? h(Text, { color: 'gray' }, `  ${it.describe}`) : null,
+          )
+        }),
+        ...(hasMore ? [h(Text, { key: 'm-more', color: 'gray' }, `  …还有更多（继续打字收窄）`)] : []),
+      ]
+    : 索引中
+      ? [h(Text, { key: 'm-loading', color: 'gray' }, '  正在索引工作区文件…')]
+      : []
+
+  // 输入区（刀8）：首行 `> `，续行空缩进；光标处反色（同类一致的「反色块」光标）。
+  const inputRows = win.rows.map((line, i) => {
+    const isCaretRow = win.start + i === editor.row
+    const gutter = i === 0 ? '> ' : '  '
+    if (!isCaretRow) return h(Text, { key: `e${i}` }, h(Text, { color: 'gray' }, gutter), line)
+    const [pre, at, post] = caretSegments(line, editor.col)
+    return h(
+      Text,
+      { key: `e${i}` },
+      h(Text, { color: 'gray' }, gutter),
+      pre,
+      h(Text, { inverse: true }, at),
+      post,
+    )
+  })
+
+  // 状态栏（刀4）：模型 / plan 档 / token / 忙闲——固定一行。中断态在这里可见（刀8）。
+  const 忙闲 = busy ? (interrupted ? '已中断（再按 Ctrl+C 退出）' : '运行中') : '空闲'
+  const status = `${props.meta.model} · plan ${props.meta.plan} · ↑${tokens.prompt} ↓${tokens.completion} tok · ${忙闲}`
 
   return h(
     Box,
     { flexDirection: 'column', height: '100%' },
     h(Text, { bold: true }, model.header),
-    h(Box, { flexDirection: 'column', flexGrow: 1 }, ...rows),
-    model.streamTail ? h(Text, { color: 'cyan' }, `assistant> ${model.streamTail}`) : null,
-    busy ? h(Text, { color: 'yellow' }, '  ⏳ 运行中…（工具执行/生成）') : null,
-    h(Box, { flexDirection: 'row' }, h(Text, { color: 'gray' }, '> '), h(TextInput, {
-      value: input,
-      onChange: setInput,
-      onSubmit: submit,
-    })),
+    h(Box, { flexDirection: 'column', flexGrow: 1, overflowY: 'hidden' }, ...body),
+    h(Box, { flexDirection: 'column' }, ...menu),
+    h(Box, { flexDirection: 'column' }, ...inputRows),
+    h(Text, { color: busy ? 'yellow' : 'gray' }, status),
   )
 }

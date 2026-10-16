@@ -9,16 +9,28 @@
  * - `tool-then-text` —— **第一次**要一条会打印两行的 bash，之后回正常文本（`G2-44` 的
  *   命令流端到端判据要的是「命令真跑过**且**这一轮正常收尾」）
  * - `hang`    —— 接了连接但**永不应答**（确定性触发首字节超时）
+ *
+ * 记录（`MOCK_LLM_RECORD=<文件>`）：把这些请求的 body 逐行追加进去（JSONL）。
+ * **所有 mode 通用**，不设就完全不影响行为。TUI 那条端到端判据靠它把「用户到底提交了什么」
+ * 从 mock 侧拿成事实——而不是去相信屏幕上重绘出来的那几帧 ANSI。
  */
+import { appendFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 
 const mode = process.argv[2] ?? 'text'
+const recordFile = process.env.MOCK_LLM_RECORD
+/** 记录请求 body（可选）：TUI 端到端判据靠它拿「用户提交的原文」，见文件头。 */
+function record(body) {
+  if (!recordFile) return
+  try { appendFileSync(recordFile, `${JSON.stringify({ body: JSON.parse(body) })}\n`) } catch { /* 记录失败不该影响应答 */ }
+}
 
 const server = createServer((req, res) => {
   if (mode === 'hang') return // 故意不响应
   let body = ''
   req.on('data', (c) => { body += c })
   req.on('end', () => {
+    record(body)
     let message = { role: 'assistant', content: '干完了。' }
     let finish = 'stop'
     // **Guardian 审查**也是走这个 mock 的（CLI 装配有 LLM 就挂 guardian，`spec/plugin-system.md` 决策 6）：

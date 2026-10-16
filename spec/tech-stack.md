@@ -72,12 +72,22 @@ ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING
 
 **实现**（对齐 claudecode 的「单文件 bundle 后由 node 跑」，用 esbuild 而非 bun）：
 
-- `npm run build`（`scripts/build.ts`）：esbuild bundle `src/run.ts` → `packages/cli/dist/run.js`（约 371 KB）。
-- **外部化策略**：`node:*` 与**全部 workspace 包 dependencies 的并集**（zod/@standard-schema/spec/react/ink/ink-text-input）
+- `npm run build`（`scripts/build.ts`）：esbuild bundle `src/run.ts` → `packages/cli/dist/run.js`（约 1790 KB）。
+- **外部化策略**：`node:*` 与**全部 workspace 包 dependencies 的并集**（zod/@standard-schema/spec/react/ink/
+  highlight.js/marked/chalk/node-html-parser/node-pty…）
   走 external（由 npm 装，不 inline）。理由：inline 会让体积翻 3 倍，且同一依赖可能在宿主出现两份实例
   （cordis 的 Context augmentation 会重复注册）。
 - **依赖自动提升**：`@daluo/*` 被 inline 进产物后，它们原本的 npm 依赖会变成**产物的直接 import**。
   构建脚本据此**自动写回** `cli/package.json` 的 `dependencies`（防手写漂移）——`@daluo/*` 移到 devDependencies。
+- **`highlight.js` 的 d.ts 会往全局灌 DOM（2026-10-16 踩到）**：它的 `types/index.d.ts` 第 4 行是
+  `/// <reference lib="dom" />`，而 `/// <reference lib>` 是**全局**的 —— 程序里只要有一个文件 import 到它，
+  整个仓的类型程序就被灌进 `lib.dom`，`fetch`/`RequestInit`/`BodyInit` 从 Node(undici) 版本换成 DOM 版本，
+  于是 `packages/protocol`、`packages/server` 里「把 Buffer 交给 fetch」的调用集体报
+  `Uint8Array<ArrayBufferLike> is not assignable to BodyInit`（**实测 4 处**，报错点离肇事点十万八千里）。
+  本仓是 Node-only（`lib: ["ESNext"]`），DOM 不该进来 ⇒ 根 `tsconfig.json` 用 `paths` 把它的**类型入口**
+  换成 `packages/cli/src/tui/highlight-{core,language}.d.ts` 两份替身（**只替类型，不替运行时**：它在
+  external 名单里，产物照常 `import "highlight.js/lib/core"`，`paths` 对 esbuild 不生效，实测产物字节数不变）。
+  替身的漂移由 `packages/cli/test/tui-highlight.test.ts` 兜住（四样 API 运行时真跑 + 看住那段 `paths`）。
 - `bin` → `./dist/run.js`；`files: ["dist"]`（**src 不进包**，构建脚本会校验 tarball 内无 `.ts`/`.map`）。
 
 **`npm run verify:install`（`scripts/verify-install.ts`）—— 价值最高的一步**：

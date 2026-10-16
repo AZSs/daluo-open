@@ -1,0 +1,99 @@
+/**
+ * TUI 斜杠命令（spec/tui.md 刀9）：**纯注册表 + 纯过滤/解析**，不碰 React、不碰会话。
+ *
+ * 为什么先要「纯」：命令的**可用面**要与**执行面**分开——同类 TUI 里命令表都是声明式的
+ * （`wave-agent` `constants/commands.ts:3-131`、`dsh-TUI` `commands.ts:55-125`、
+ * `kimi-code` `registry.ts:147-459` 带 availability 门控），执行才用到会话。
+ * 这样「有哪些命令」「输入 `/co` 命中什么」都能单测，不必起一整个 TUI。
+ *
+ * **只在真的能执行时才登记**（`kimi-code` 的 availability 门控精神）：命令表里没有僵尸条目——
+ * 列出来却回一句「未实现」比不列更糟（用户会以为坏了）。会话类命令（`/new` `/compact`
+ * `/model` …）在刀17 接会话时再登记。
+ */
+
+/** 一条命令的声明面。 */
+export interface SlashCommand {
+  /** 命令名（不含 `/`）。 */
+  name: string
+  /** 用法里的参数占位（`/help` 这种无参的留空）。 */
+  args?: string
+  /** 一句话说明（补全列表与 `/help` 都用它）。 */
+  describe: string
+}
+
+/** 命令表（按字母序——补全列表稳定，测试与截图都不会因顺序漂移）。 */
+export const SLASH_COMMANDS: readonly SlashCommand[] = [
+  { name: 'clear', describe: '清空消息区（会话日志不受影响）' },
+  { name: 'exit', describe: '收尾退出（与空闲时按 Ctrl+C 同路）' },
+  { name: 'help', describe: '键位与命令一览' },
+  { name: 'status', describe: '当前模型 / 计划档 / token / 会话与日志位置' },
+]
+
+/** 键位表（刀11 的帮助面板与 `/help` **共用这一份**，不抄两处）。 */
+export const KEY_BINDINGS: readonly { keys: string; action: string }[] = [
+  { keys: 'Enter', action: '提交（折叠的粘贴块在此展开后发出）' },
+  { keys: 'Alt+Enter / Ctrl+J', action: '输入区换行' },
+  { keys: '↑ / ↓', action: '编辑区内走光标；到头则翻输入历史' },
+  { keys: '← / →', action: '光标移动（可跨行）' },
+  { keys: 'PgUp / PgDn', action: '消息区整页上下' },
+  { keys: 'Ctrl+U / Ctrl+D', action: '输入非空：删到行首 / 前向删除；为空：消息区半页' },
+  { keys: 'Ctrl+A / Ctrl+E', action: '行首 / 行尾' },
+  { keys: 'Ctrl+K / Ctrl+W', action: '删到行尾 / 删前一个词' },
+  { keys: 'Ctrl+Z / Ctrl+- / Ctrl+Y', action: '撤销 / 撤销 / 重做' },
+  { keys: 'Tab', action: '补全当前高亮的命令' },
+  { keys: 'Esc', action: '关补全列表；无列表时清空输入' },
+  { keys: 'Ctrl+C', action: '回合中中断；空闲（或连按两次）收尾退出' },
+]
+
+/**
+ * 输入是否是「正在敲命令」：以 `/` 开头、且**还没进入参数**（不含空白）。
+ * 一进参数就不该再弹补全（`/status now` 不是在找命令）。
+ */
+export function isCommandInput(text: string): boolean {
+  return text.startsWith('/') && !/\s/.test(text)
+}
+
+/** 当前输入对应的命令名（去掉前导 `/`）；不是命令输入则 null。 */
+export function commandName(text: string): string | null {
+  return isCommandInput(text) ? text.slice(1) : null
+}
+
+/**
+ * 过滤候选：前缀命中优先，其次「名字里含」；**前缀命中排在包含命中之前**
+ * （`/co` 想要 `clear` 而不是 `exit`）。空输入（刚敲下 `/`）⇒ 全表。
+ */
+export function filterCommands(text: string): SlashCommand[] {
+  const q = commandName(text)
+  if (q === null) return []
+  const lower = q.toLowerCase()
+  if (!lower) return [...SLASH_COMMANDS]
+  const starts = SLASH_COMMANDS.filter((c) => c.name.startsWith(lower))
+  const contains = SLASH_COMMANDS.filter((c) => !c.name.startsWith(lower) && c.name.includes(lower))
+  return [...starts, ...contains]
+}
+
+/**
+ * 解析要执行的命令：`'/clear'` → `{name:'clear', args:''}`；
+ * 不是命令（不以 `/` 开头）→ null。命令名大小写不敏感，参数原样保留。
+ */
+export function parseCommand(text: string): { name: string; args: string } | null {
+  const trimmed = text.trim()
+  if (!trimmed.startsWith('/')) return null
+  const body = trimmed.slice(1)
+  const sp = body.search(/\s/)
+  const name = (sp < 0 ? body : body.slice(0, sp)).toLowerCase()
+  if (!name) return null
+  return { name, args: sp < 0 ? '' : body.slice(sp).trim() }
+}
+
+/** 命令名是否在表内（执行前校验——表外的名字要给出「没有这条」而不是静默）。 */
+export function isKnownCommand(name: string): boolean {
+  return SLASH_COMMANDS.some((c) => c.name === name)
+}
+
+/** `/help` 与帮助面板共用的正文（纯数据，便于断言）。 */
+export function helpLines(): string[] {
+  const 命令 = SLASH_COMMANDS.map((c) => `  /${c.name}${c.args ? ` ${c.args}` : ''}  —  ${c.describe}`)
+  const 键位 = KEY_BINDINGS.map((k) => `  ${k.keys}  —  ${k.action}`)
+  return ['命令：', ...命令, '', '键位：', ...键位]
+}

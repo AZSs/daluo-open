@@ -102,11 +102,11 @@ export const 盲区们: readonly 盲区记载[] = [
   {
     面: 'POSIX 终端会话 / 真 PTY',
     类: '平台',
-    挡住的: '真进程 + 管道直连 shell 的终端会话；真 PTY 的终端工具（`loadPty()` 可加载才跑）',
+    挡住的: '真进程 + 管道直连 shell 的终端会话；真 PTY 的终端工具（`loadPty()` 可加载才跑）；TUI 交互真闭环（真 pty 敲键 → 末帧断言，`pty` 拿得到才跑）',
     为什么此刻挡: '`POSIX` 常量在 win32 上不成立；PTY 依赖原生模块，装不上（或平台不支持）时整组跳过',
     触发条件: 'CI 上加 windows runner、并把 PTY 原生依赖纳入安装矩阵之后',
     落点: 'spec/test-blind-spots.md',
-    条件形态: ['!POSIX', 'loadPty() === null'],
+    条件形态: ['!POSIX', 'loadPty() === null', 'pty === null'],
   },
   {
     面: '外部工具 `git`',

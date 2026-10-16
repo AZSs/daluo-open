@@ -1,0 +1,344 @@
+import { spawn, type ChildProcess } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+
+/**
+ * **交互层的真闭环**（spec/tui.md 刀8/刀9/刀10）。
+ *
+ * 为什么必须真起 pty：`tui-editor.test.ts` / `tui-commands.test.ts` / `tui-files.test.ts` 测的都是
+ * **纯状态机**——它们答的是「按这个键状态机怎么变」。而「按下去的键**到底有没有**变成那个状态」
+ * 是另一条路：中间还夹着 Node 的 keypress 解码、ink 的归一化（`ctrl`/`sequence`/`name` 三条分支）、
+ * bracketed paste 的开与分流、alternate screen 的进出。**这一段没有任何单测能覆盖**——
+ * 本轮就是在这段里先踩了三个坑（见下），全靠真 pty 才量出来。
+ *
+ * 本片钉住的四条：
+ * ① 多行输入：`Ctrl+J` 换行**不提交**，Enter 提交的是同一段多行原文；
+ * ② 粘贴：bracketed paste 折成原子占位符、不触发提交，提交时展开回原文；
+ * ③ `/` 命令：`/` 即弹补全、`Tab` 采纳、命令**不进模型**（用 mock 侧收到的请求数当判据）；
+ * ④ `@` 提及：首次敲 `@` 才索引、`.daluo` 下文件不进候选、`Tab` 采纳整段替换。
+ *
+ * **本轮在此量出来的三个坑（写给下一个改交互层的人）**：
+ * · `Ctrl+J` 到达时是 `input === '\n'` 且 `key.ctrl === false`（Node 把 `\n` 命名为 `enter`，
+ *   不是 `return`）⇒ `key.ctrl && input === 'j'` 是**永不触发**的死分支；
+ * · `Ctrl+-` 更彻底：`name: undefined`、`ctrl: false`，只能认 `'\x1f'` 序列本身；
+ * · ink 的 `exitOnCtrlC` 默认 **true**，会在**自己内部**吞掉 Ctrl+C 并直接 unmount ⇒
+ *   `InterruptController` 的「回合中中断」根本收不到（而且 unmount 绕过 `dispose`）。
+ *
+ * **确定性**：全程只碰本机回环与临时目录（HOME 与 XDG 都隔离，判据不读用户真实配置）。
+ * `node-pty` 是**可选依赖**（同 `packages/core/src/terminal/pty.ts` 的处置）：拿不到就整片 skip——
+ * 交互层判据不该让「没装原生依赖」的机器变红。
+ */
+
+const require = createRequire(import.meta.url)
+/** 拿不到 node-pty（没装/平台没预编译/postinstall 被拦）返回 null。 */
+function loadPty(): { spawn: (file: string, args: string[], opts: Record<string, unknown>) => PtyLike } | null {
+  try {
+    return require('node-pty') as { spawn: (file: string, args: string[], opts: Record<string, unknown>) => PtyLike }
+  } catch {
+    return null
+  }
+}
+interface PtyLike {
+  onData: (cb: (d: string) => void) => void
+  onExit: (cb: (e: { exitCode: number }) => void) => void
+  write: (d: string) => void
+  kill: () => void
+}
+
+const pty = loadPty()
+const ROOT = resolve(import.meta.dirname, '..', '..', '..')
+const CLI = join(ROOT, 'packages', 'cli', 'src', 'run.ts')
+const sleep = (ms: number): Promise<void> => new Promise((r) => { setTimeout(r, ms) })
+
+const dirs: string[] = []
+async function tempDir(): Promise<string> {
+  const d = await mkdtemp(join(tmpdir(), 'daluo-tui-e2e-'))
+  dirs.push(d)
+  return d
+}
+
+/** 起 mock LLM（**独立进程**：见 `exit-code-e2e.test.ts` 顶部那段坑）。`record` 非空则逐请求记 body。 */
+async function startMock(mode: string, record?: string): Promise<{ port: number; close: () => void }> {
+  const script = join(ROOT, 'packages', 'cli', 'test', 'fixtures', 'mock-llm.mjs')
+  const child: ChildProcess = spawn(process.execPath, [script, mode], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { PATH: process.env.PATH ?? '/usr/bin:/bin', ...(record ? { MOCK_LLM_RECORD: record } : {}) },
+  })
+  const port = await new Promise<number>((res, rej) => {
+    let buf = ''
+    const t = setTimeout(() => rej(new Error(`mock-llm(${mode}) 没在 10s 内就绪：${buf}`)), 10_000)
+    child.stdout!.on('data', (c: Buffer) => {
+      buf += c.toString()
+      const m = /127\.0\.0\.1:(\d+)/.exec(buf)
+      if (m) { clearTimeout(t); res(Number(m[1])) }
+    })
+    child.on('exit', (code) => rej(new Error(`mock-llm(${mode}) 提前退出：code=${code}`)))
+  })
+  return { port, close: () => { child.kill() } }
+}
+
+interface Tui {
+  write: (d: string) => void
+  /** 累积的原始字节流（含全部历史帧）。 */
+  raw: () => string
+  /** **末帧**：alt screen 每帧以 `\x1b[?2026h` 起、`\x1b[?2026l` 止，取最后一个起点之后的内容。
+   *  拿累积流直接 `includes` 等于「历史上出现过」，会把已经不在屏上的东西算成还在——本轮踩过。 */
+  screen: () => string
+  exitCode: () => number | null
+  waitFor: (pred: (s: string) => boolean, ms: number, label: string) => Promise<void>
+  kill: () => void
+}
+
+/** 真起一次 `daluo tui`（真 pty + 真 CLI 进程 + 隔离 HOME）。 */
+function startTui(cwd: string, home: string, port: number, extraEnv: Record<string, string> = {}): Tui {
+  const term = pty!.spawn(process.execPath, [CLI, 'tui', '--trust'], {
+    name: 'xterm-256color', cols: 110, rows: 34, cwd,
+    env: {
+      PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, TERM: 'xterm-256color',
+      XDG_CONFIG_HOME: join(home, '.config'),
+      DALUO_LLM_BASE_URL: `http://127.0.0.1:${port}/v1`,
+      DALUO_LLM_API_KEY: 'k', DALUO_LLM_MODEL: 'm',
+      ...extraEnv,
+    },
+  })
+  let out = ''
+  let code: number | null = null
+  term.onData((d) => { out += d })
+  term.onExit(({ exitCode }) => { code = exitCode })
+  const 去色 = (s: string): string => s.replace(/\u001b\[[0-9;]*m/g, '')
+  const waitFor = async (pred: (s: string) => boolean, ms: number, label: string): Promise<void> => {
+    const t0 = Date.now()
+    while (Date.now() - t0 < ms) {
+      if (pred(去色(out.slice(out.lastIndexOf('\x1b[?2026h'))))) return
+      await sleep(50)
+    }
+    throw new Error(`等不到「${label}」；末帧：\n${JSON.stringify(去色(out.slice(-800)))}`)
+  }
+  return {
+    write: (d) => { term.write(d) },
+    raw: () => out,
+    screen: () => 去色(out.slice(out.lastIndexOf('\x1b[?2026h'))),
+    exitCode: () => code,
+    waitFor,
+    kill: () => { try { term.kill() } catch { /* 已死 */ } },
+  }
+}
+
+afterEach(async () => {
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 5 })))
+  dirs.length = 0
+})
+
+describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8/刀9/刀10）', () => {
+  /** 每个用例的公共前半段：真装配 + 面板起来。 */
+  async function 起面板(extraEnv: Record<string, string> = {}, record?: string) {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMock('text', record)
+    const tui = startTui(cwd, home, mock.port, extraEnv)
+    await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+    return { cwd, home, mock, tui }
+  }
+
+  it('★ 刀8：Ctrl+J 换行不提交；Enter 提交的是**同一段多行原文**', async () => {
+    const record = await tempDir()
+    const rec = join(record, 'rec.jsonl')
+    await writeFile(rec, '', 'utf8')
+    const { mock, tui } = await 起面板({}, rec)
+    try {
+      tui.write('第一行')
+      await sleep(150)
+      tui.write('\n') // Ctrl+J：换行（不是提交）
+      await sleep(150)
+      tui.write('第二行')
+      await sleep(250)
+      // 「还没提交」的判据：消息区里不该出现 user 行
+      expect(tui.screen(), 'Ctrl+J 不该提交').not.toContain('你> 第一行')
+
+      tui.write('\r') // Enter：提交
+      // 判据只认首行：多行 user 条目的续行是**缩进无标记**的（`  第二行`），
+      // 等 `你> 第二行` 永远等不到——这是测试写错，不是产品错。
+      await tui.waitFor((s) => s.includes('你> 第一行'), 15_000, '提交后的 user 行')
+      expect(tui.screen()).toContain('你> 第一行') // 多行各自成行落地
+
+      // ★ 硬判据：mock 侧收到的原文只可能是「真提交了什么」，与屏上重绘无关
+      await tui.waitFor((s) => s.includes('干完了。'), 25_000, '回合收尾')
+      const bodies = (await readFile(rec, 'utf8')).trim().split('\n').filter(Boolean).map((l) => JSON.parse(l) as { body: { messages: { role: string; content: string }[] } })
+      const 提交原文 = bodies
+        .flatMap((b) => b.body.messages)
+        .find((m) => m.role === 'user' && m.content.includes('第一行'))?.content
+      expect(提交原文, '换行必须保住（是同一段多行 prompt，不是两次提交）').toBe('第一行\n第二行')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 120_000)
+
+  it('★ 刀8：bracketed paste 折成原子占位符、不提交；提交时展开回原文', async () => {
+    const record = await tempDir()
+    const rec = join(record, 'rec.jsonl')
+    await writeFile(rec, '', 'utf8')
+    const { mock, tui } = await 起面板({}, rec)
+    try {
+      const 大段 = Array.from({ length: 12 }, (_, i) => `P${i + 1}`).join('\n')
+      tui.write(`\x1b[200~${大段}\x1b[201~`) // 真 bracketed paste 序列
+      await tui.waitFor((s) => s.includes('[粘贴 #1 +12 行]'), 10_000, '折叠占位符')
+      expect(tui.screen(), '粘贴本身绝不触发提交').not.toContain('你> P1')
+      // 没铺开：屏幕上不该出现粘贴里的第 2 行
+      expect(tui.screen()).not.toContain('P2')
+
+      tui.write('\r')
+      await sleep(1500)
+      const bodies = (await readFile(rec, 'utf8')).trim().split('\n').filter(Boolean).map((l) => JSON.parse(l) as { body: { messages: { role: string; content: string }[] } })
+      const 提交原文 = bodies
+        .flatMap((b) => b.body.messages)
+        .find((m) => m.role === 'user' && m.content.includes('P1'))?.content
+      expect(提交原文, '折叠块必须在提交时展开回原文（否则静默丢内容）').toBe(大段)
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 120_000)
+
+  it('★ 刀9：`/` 即弹补全、Tab 采纳、命令**不进模型**、未知命令出声', async () => {
+    const record = await tempDir()
+    const rec = join(record, 'rec.jsonl')
+    await writeFile(rec, '', 'utf8')
+    const { cwd, mock, tui } = await 起面板({}, rec)
+    const 请求数 = async (): Promise<number> => (await readFile(rec, 'utf8')).trim().split('\n').filter(Boolean).length
+    try {
+      tui.write('/')
+      await tui.waitFor((s) => s.includes('/clear') && s.includes('/help') && s.includes('/status'), 5_000, '全表补全')
+      expect(tui.screen()).toContain('/exit')
+
+      // 过滤 + 前缀命中优先（`/e` 想要 exit 而不是只是「含 e」的 clear）
+      tui.write('st')
+      await sleep(300)
+      expect(tui.screen(), '收窄到 status').toContain('/status')
+      expect(tui.screen(), 'clear 已被过滤掉').not.toContain('/clear')
+      tui.write('\x7f\x7f') // 退两格回 '/'
+      await sleep(200)
+      tui.write('e')
+      await sleep(300)
+      expect(tui.screen(), '前缀命中 exit 排第一').toMatch(/▸ \/exit/)
+
+      // Tab 采纳 → Enter 提交 → `/help` 落屏，且**一个请求都没发**
+      tui.write('\x7f') // 当前是 `/e`，回退一格即 `/`
+      await sleep(200)
+      tui.write('he')
+      await sleep(250)
+      tui.write('\x09') // Tab
+      await sleep(400)
+      expect(tui.screen(), 'Tab 采纳成 /help').toContain('/help')
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('[系统] 命令：'), 8_000, '/help 输出')
+      expect(tui.screen()).toMatch(/Ctrl\+C/) // 键位表也在
+      expect(await 请求数(), '命令绝不该走 LLM（打错一条命令不许变成一次真回合）').toBe(0)
+      expect(tui.screen(), '斜杠文本没被当成 prompt').not.toContain('你> /help')
+
+      // 未知命令：出声，且仍不发请求
+      tui.write('/nope')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('没有 /nope 这条命令'), 5_000, '未知命令报错')
+      expect(await 请求数()).toBe(0)
+
+      // `/status` 给出会话与事件日志落点（长路径会被硬折行，故先去掉换行再判）
+      tui.write('/status')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('日志：'), 5_000, '/status 输出')
+      const 平 = tui.screen().replace(/\r?\n/g, '')
+      for (const k of ['模型：', '计划档：', '本会话 token：', '会话：', '日志：', '工作区：']) expect(平).toContain(k)
+      expect(平).toMatch(/\.daluo\/sessions\/s-/)
+
+      // `/clear` 只清屏上条目——会话日志（真相）仍在盘上
+      tui.write('/clear')
+      await sleep(250)
+      tui.write('\r')
+      await sleep(600)
+      expect(tui.screen(), '清屏后旧条目不在屏上').not.toContain('命令：')
+      expect(await 请求数()).toBe(0)
+      // ★ `/clear` 只清屏上条目：会话事件日志（真相）仍在盘上
+      expect(existsSync(join(cwd, '.daluo', 'sessions'))).toBe(true)
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 150_000)
+
+  it('★ 刀10：`@` 懒索引 → 候选 → Tab 采纳整段替换；隐藏文件不进候选', async () => {
+    const { cwd, mock, tui } = await 起面板()
+    try {
+      // 造几个文件：含 `.daluo`（应被排除）
+      await writeFile(join(cwd, 'alpha.ts'), 'a', 'utf8')
+      await mkdir(join(cwd, 'src', 'tui'), { recursive: true })
+      await writeFile(join(cwd, 'src', 'tui', 'app.ts'), 'a', 'utf8')
+      await mkdir(join(cwd, '.daluo', 'sessions'), { recursive: true })
+      await writeFile(join(cwd, '.daluo', 'sessions', 'hidden.jsonl'), 'a', 'utf8')
+      // 索引是**懒**加载的：敲 @ 之前屏上不该有候选
+      expect(tui.screen()).not.toContain('@alpha.ts')
+
+      tui.write('看下 @')
+      await tui.waitFor((s) => s.includes('@alpha.ts'), 20_000, '@ 候选')
+      expect(tui.screen()).toContain('@src/tui/app.ts')
+      expect(tui.screen(), '被排除的目录不许进候选').not.toContain('hidden.jsonl')
+
+      tui.write('app') // basename 前缀命中
+      await sleep(400)
+      expect(tui.screen()).toContain('@src/tui/app.ts')
+      expect(tui.screen(), 'alpha.ts 已被过滤').not.toContain('@alpha.ts')
+
+      tui.write('\x09') // Tab：整段替换成 @src/tui/app.ts 并留光标在后
+      await sleep(400)
+      expect(tui.screen()).toMatch(/看下 @src\/tui\/app\.ts/)
+      expect(tui.screen(), '采纳后列表收起').not.toContain('▸ @')
+
+      // Esc 关列表但**不**清输入
+      tui.write(' 尾巴')
+      await sleep(250)
+      tui.write('@a')
+      await tui.waitFor((s) => s.includes('@alpha.ts'), 5_000, '再弹候选')
+      tui.write('\x1b')
+      await sleep(300)
+      expect(tui.screen(), 'Esc 关列表但保留输入').toContain('@a')
+      expect(tui.screen(), '列表确实收了').not.toContain('▸ @')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 150_000)
+
+  it('★ 刀8：Ctrl+C 语义——回合中第一次**不退出**（中断），第二次退出', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    // `hang`：接了连接永不应答 ⇒ 回合被钉在「运行中」，量到的就是中断本身
+    const mock = await startMock('hang')
+    const tui = startTui(cwd, home, mock.port, { DALUO_LLM_TIMEOUT_MS: '600000' })
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      tui.write('慢慢想')
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('运行中'), 10_000, '进入运行中')
+
+      tui.write('\x03')
+      await sleep(2500)
+      // ★ 判别式：ink 默认（exitOnCtrlC: true）在**这里就退出了**——还活着才说明交回了控制器
+      expect(tui.exitCode(), '回合中第一次 Ctrl+C 应当中断而不是退出').toBe(null)
+      expect(tui.raw(), '中断要在状态栏可见').toContain('已中断')
+
+      tui.write('\x03')
+      await tui.waitFor(() => tui.exitCode() !== null, 10_000, '第二次 Ctrl+C 退出')
+      expect(tui.exitCode()).toBe(0)
+      expect(tui.raw(), 'alt screen 要干净恢复').toContain('\x1b[?1049l')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 120_000)
+})

@@ -87,7 +87,7 @@ describe('TUI 真闭环（G10-22：tuiOnce 真会话 → 真输出）', () => {
 
       expect(reply).toBe('看完了：内容没问题。')
       expect(output).toContain('daluo TUI · model m') // 会话头（真装配给的模型名）
-      expect(output).toContain('⚙ read_file') // ★ 工具行：headless 这条路此前不画（本片补上）
+      expect(output).toContain('✓ read_file') // ★ 工具行（刀3：成功色点 ✓ + 名称）：headless 这条路此前不画（本片补上）
       expect(output).toContain('看完了：内容没问题。') // 模型回复
       // ★ 会话日志真的落了盘（不是只在内存里跑）
       const 文件 = (await readdir(join(cwd, '.daluo', 'sessions'))).filter((f) => f.endsWith('.jsonl'))
