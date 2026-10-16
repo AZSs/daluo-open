@@ -75,6 +75,25 @@ export function divider(width: number): string {
 }
 
 /**
+ * **消息区之外**占的固定行数（刀23）：表头(1) + 表头分隔线(1) + 空行(1) + 输入区分隔线(1) + 状态栏(1)。
+ * 输入区自己那些行与补全列表/搜索行按 `bodyHeight` 的第二参另算。
+ */
+export const CHROME_ROWS = 5
+
+/**
+ * 消息区行数（刀18 的分区 + 刀23 的**钉底**）：`终端行数 - 消息区之外的全部行数`。
+ *
+ * 这是「三块钉在屏幕上」的算式，也是它唯一该被算的地方：消息区**给死高度**（不再用
+ * `flexGrow`——ink 只给根节点设宽度、不设高度，根盒是内容高度，`flexGrow` 没有空间可分，
+ * 空会话时整块会塌到顶部贴在表头下面）。于是 `表头 + 分隔线 + 消息区 + 输入区 + 状态栏`
+ * **恒等于终端行数**，输入区与状态栏恒在最后两行。下限 3 行：终端极矮时宁可挤掉 chrome，
+ * 也不给一个 0 行（0 行的消息区在任何一侧都是「看不见正文」）。
+ */
+export function bodyHeight(termRows: number, extraRows = 0): number {
+  return Math.max(3, termRows - (CHROME_ROWS + extraRows))
+}
+
+/**
  * 路径短写：`/Users/me/proj/src` → `~/…/proj/src`（表头用）。
  *
  * 表头不是「cwd 是什么」的答案——**那个答案是 `/status` 里的完整路径**。表头只需要让人一眼认出

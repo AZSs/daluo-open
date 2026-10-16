@@ -43,10 +43,34 @@ export function bodyView(o: {
 }): ReturnType<typeof h>[] {
   const 主题 = o.主题 ?? DARK
   if (o.dialog !== null) return [modalPanel(o.dialog, o.宽, o.height, 主题)]
-  const 行 = o.helpOpen ? o.help.lines : visibleBodyLines(o.model, o.height, 主题)
   // 空行必须写成**一个空格**：ink 不给 `<Text>{''}</Text>` 行高（实帧量到：整帧里一个空行都没有），
   // 于是刀18 的「条目之间留一行空隙」会被静默吞掉——屏上各块首尾相接，读不出边界。
-  return 行.map((line, i) => h(Text, { key: i, color: o.helpOpen ? undefined : lineColor(line, 主题) }, line === '' ? ' ' : line))
+  return bodyRows({ ...o, 主题 }).map((line, i) =>
+    h(Text, { key: i, color: o.helpOpen ? undefined : lineColor(line, 主题) }, line === '' ? ' ' : line))
+}
+
+/**
+ * 消息区要画的行（刀23）：**恒定 `height` 行**——内容不足就补空行，多了原样交给 ink 折。
+ *
+ * 为什么必须补（这就是「钉底」）：ink 的根盒是**内容高度**（`calculateLayout` 只 `setWidth`，
+ * 从不设高度），`flexGrow` 没有可分配的空间 ⇒ 三块（表头 / 消息区 / 输入区）的位置**只由内容多少
+ * 决定**。空会话时消息区只有欢迎那两三行 ⇒ 整块塌到屏幕顶部，输入区离屏幕底还差二十几行。
+ * 把消息区**永远占满 `height` 行**，其余两块的落点就与对话长短无关了。
+ *
+ * 为什么不用「给盒写死 `height`」这条更直的路（同样是踩出来的）：给盒一个具体行数后内容折行
+ * 超出一行，ink 的裁剪就把**第一行**吃掉（实帧：`/help` 翻到顶后 `· 命令：` 那一行不见了，
+ * 刀9 的 e2e 当场红）。补行不动 ink 的裁剪路径。
+ */
+export function bodyRows(o: {
+  helpOpen: boolean
+  help: { lines: readonly string[] }
+  model: TuiModel
+  height: number
+  主题?: Theme
+}): string[] {
+  const 行 = o.helpOpen ? [...o.help.lines] : visibleBodyLines(o.model, o.height, o.主题 ?? DARK)
+  const 缺 = Math.max(0, o.height - 行.length)
+  return 缺 === 0 ? 行 : [...行, ...Array.from({ length: 缺 }, () => '')]
 }
 
 /**

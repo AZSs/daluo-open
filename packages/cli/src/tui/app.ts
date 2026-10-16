@@ -18,8 +18,10 @@
  * （同类 TUI 一致的语义）；消息区滚动只留 `PgUp/PgDn`。`Ctrl+U/Ctrl+D` 是唯一的**双义键**：
  * 输入非空 → 编辑（删到行首 / 前向删除）；输入为空 → 回落到半页滚动（借 `kimi-code`
  * `custom-editor.ts:477-494` 的「只在真有可操作对象时才吞键」不变量）。补全列表打开时，
- * `↑↓`/`Tab`/`Esc` 同理先归列表（有可操作对象）。帮助面板打开时同理归面板（见 `useInput` ⓪）；
- * **模态层打开时归模态层**（见 `useInput` ⓪′，它压在帮助面板之前）；历史搜索打开时同理归搜索。
+ * `↑↓`/`Tab`/`Esc` 同理先归列表（有可操作对象）。帮助面板打开时同理归面板；
+ * **模态层打开时归模态层**（它压在帮助面板之前）；历史搜索打开时同理归搜索。
+ * 这四类浮层的分派本身搬在 `overlay-keys.ts`（刀23：`app.ts` 的键位分派里唯一「与聊天无关」的部分，
+ * 那边写着它们之间的优先级与「先关浮层再照常处理」那条纪律）——这里只剩**浮层之外**的键。
  *
  * **Enter 在搜索里是「采纳」不是「提交」**（刀12）：从历史里翻出一句话按 Enter 就把它发出去，
  * 等于按一下键花一次钱、还可能答非所问。填进输入区、再按一次 Enter 才发——多按一次，换掉一整类误触。
@@ -39,25 +41,21 @@ import {
   redo, undo, type EditorState,
 } from './editor.ts'
 import { filterCommands, helpLines, isKnownCommand, parseCommand } from './commands.ts'
-import { panelWindow, scrollPanel } from './panel.ts'
-import {
-  matchHistory, openSearch, searchCycle, searchErase, searchIndex, searchPreview, searchTyping,
-  type SearchState,
-} from './history-search.ts'
+import { panelWindow } from './panel.ts'
+import { matchHistory, searchIndex, searchPreview, type SearchState } from './history-search.ts'
 import { applyMention, mentionAt, rankPaths } from './files.ts'
-import {
-  DIALOG_ROWS, dialogBackspace, dialogMove, dialogType, openDialog,
-  type DialogItem, type DialogState,
-} from './dialog.ts'
+import { openDialog, type DialogItem, type DialogState } from './dialog.ts'
 import { panelActions, type SwitchPayload, type SwitchResult, type SwitchTarget, type ThemeSwitchResult } from './panels.ts'
 import { 是Shell输入, shellActions } from './shell-mode.ts'
 import { useDraftTools } from './draft.ts'
 import type { CompactResult } from './compact.ts'
 import type { Theme } from './theme.ts'
+/** 补全列表的一项的类型搬在 `overlay-keys.ts`（那里还要按它采纳，见 `MenuItem`）。 */
+import { overlayKeys, type MenuItem } from './overlay-keys.ts'
 import { bodyView, inputView, menuView, statusView } from './chrome.ts'
 import { statusItems, switchNotice } from './sessions.ts'
 import type { ModelChoices } from './models.ts'
-import { contentWidth, divider, headerLine, PAGE_MARGIN } from './layout.ts'
+import { bodyHeight, contentWidth, divider, headerLine, PAGE_MARGIN } from './layout.ts'
 import type { FileIndex } from './file-index.ts'
 import type { GitFacts, ModelDelta } from '@daluo/core'
 
@@ -196,17 +194,6 @@ export function createTuiApp(props: TuiAppProps): ReturnType<typeof h> {
 
 /** 补全列表最多显示几行（超出只显示前 N 条——列表是提示不是内容，不该挤掉消息区）。 */
 const MAX_MENU_ROWS = 6
-
-/** 补全列表的一项：两套候选源（刀9 命令 / 刀10 文件提及）**归一成同一种条目**，列表 UI 就不分叉。 */
-interface MenuItem {
-  kind: 'command' | 'file'
-  /** 列表里显示的文字（含 `/` 或 `@` 前缀）。 */
-  label: string
-  /** 右侧灰色说明（文件项留空）。 */
-  describe: string
-  /** 采纳时写进输入区的内容（命令含其后的空格；文件是裸路径）。 */
-  value: string
-}
 
 /** 流式节流窗口（ms）：LLM delta 高频到达，按 ~30fps 合并 flush，避免每 delta 一次全屏重绘（借 dsh-TUI 帧节流）。 */
 const STREAM_FLUSH_MS = 33
@@ -352,10 +339,9 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const 面板开 = dialog !== null
   const editorRows = 面板开 ? 0 : win.rows.length
   const menuRows = 面板开 ? 0 : menuOpen ? items.length + (hasMore ? 1 : 0) : (索引中 || 搜索行 !== null ? 1 : 0)
-  // 消息区之外占的行数（刀18 的分区）：表头(1) + 表头分隔线(1) + 空行(1) + 输入区分隔线(1)
-  // + 补全列表 + 输入区(editorRows) + 状态栏(1)。
-  const chromeRows = 5 + editorRows + menuRows
-  const height = Math.max(3, termRows - chromeRows)
+  // 消息区行数（刀18 的分区 + 刀23 的钉底）：算式在 `layout.ts`（`CHROME_ROWS` + `bodyHeight`），
+  // 这里只把「输入区 + 补全列表」实际占的行数交进去。
+  const height = bodyHeight(termRows, editorRows + menuRows)
 
   // 帮助面板（刀11）：**占用消息区**（同一块 body 区域），所以上面的 `height` 不用改。
   // 内容来自 `commands.ts` 的 `helpLines()`；开窗在这里算（`top` 每次都被夹过，状态不会漂）。
@@ -581,91 +567,33 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     const scroll = (delta: number): void =>
       setModel((m) => scrollByLines(m, delta, bodyLines(m, 主题).length, height))
 
-    // ⓪′ 模态层（刀16）：**压在帮助面板之前**——它是模态的（占着屏、挡着输入区），
-    // 让键漏下去就会在**看不见的地方**改文本（同刀11 的那条理由，这里更强：模态层把输入区整个顶掉了）。
-    // 归面板的：`↑↓`/`PgUp`/`PgDn` 移光标、`select` 形态的打字过滤与 `Backspace`、`Enter` 采纳/关闭、`Esc` 关闭。
-    // 其余键（含 `info` 形态的打字——只读面板不过滤）：**先关面板再照常处理**，同刀11 的「不吞想做的事」。
-    // 一律走函数式更新（不读闭包里的 `dialog`）：同一次 flush 里来两个键会互相覆盖（刀11 踩过）。
-    if (dialog !== null) {
-      const 面板态 = dialog
-      const 改 = (f: (d: DialogState) => DialogState): void => setDialog((d) => (d === null ? d : f(d)))
-      if (key.upArrow) { 改((d) => dialogMove(d, -1)); return }
-      if (key.downArrow) { 改((d) => dialogMove(d, 1)); return }
-      if (key.pageUp) { 改((d) => dialogMove(d, -DIALOG_ROWS)); return }
-      if (key.pageDown) { 改((d) => dialogMove(d, DIALOG_ROWS)); return }
-      if (面板态.kind === 'select' && key.backspace) { 改(dialogBackspace); return }
-      if (key.escape) { setDialog(null); return }
-      if (key.return) {
-        // `select` 有两种语义（`intent`）：切模型 / 换会话——面板态自己带着这个标签（见 `DialogState.intent`）
-        if (面板态.kind === 'select') {
-          if (面板态.intent === 'resume') 面板.acceptSession(面板态)
-          else if (面板态.intent === 'rewind') 面板.acceptRewind(面板态)
-          else if (面板态.intent === 'theme') 面板.acceptTheme(面板态)
-          else 面板.acceptModel(面板态)
-        } else setDialog(null) // 只读面板：Enter 就是关
-        return
-      }
-      // 整段收（不是「取一个字符」）：一个 data chunk 可能带多个字符（中文一次两三个字是常态）
-      if (面板态.kind === 'select' && !key.ctrl && !key.meta && input >= ' ') { 改((d) => dialogType(d, input)); return }
-      setDialog(null) // 落到这里：先关面板，再让这个键做它本来该做的事
-    }
-
-    // ⓪ 帮助面板（刀11）：开着时 ↑↓/PgUp/PgDn 归面板；`Esc`/`?` 关；**其他键先关面板再照常处理**。
-    // 最后那条是关键取舍：若让「其他键」在面板开着时照常生效，用户会在**看不见自己打了什么**的
-    // 情况下把字打进输入区（面板压着消息区，视觉上像是没反应）——安静地做错事比多按一次糟。
-    // 反过来也不吞键（先关后照常处理），所以「想打字」的意图不会丢，只是要再敲一下。
-    // 不加 `q` 当关闭键：那样 `q` 会被吞掉而 `w` 不会，同一个面板里两种「字母键」行为不同，
-    // 读完规则还得记例外——宁可少一个快捷键。
-    if (helpOpen) {
-      const 行数 = helpLines().length
-      // 用**函数式更新**（不读闭包里那个 `help.top`）：这类「按当前值算下一值」的写法天生是闭包陷阱，
-      // 同一次 flush 里来两个键就会互相覆盖。这里不留这个雷——代价是零。
-      //
-      // **顺带记一条 ink 的硬约束**（写 e2e 时踩到的）：`use-input.js` 对**每个 stdin data chunk**
-      // 只调一次 `parseKeypress(data)` ⇒ 一个 chunk 里塞进多个转义序列（比如把 40 个 `\x1b[A`
-      // 一口气写完）只会解出**一个**畸形键，其余全丢。所以：① 壳这侧不要假设「一次 data = 一个键」；
-      // ② 测试里写方向键必须**一写一键**（`e2e` 里那个连按循环因此带 sleep）。
-      const 面板滚动 = (delta: number): void => {
-        if (delta !== 0) setHelpTop((t) => scrollPanel(t ?? 0, delta, 行数, height))
-      }
-      if (key.upArrow) { 面板滚动(-1); return }
-      if (key.downArrow) { 面板滚动(1); return }
-      if (key.pageUp) { 面板滚动(-height); return }
-      if (key.pageDown) { 面板滚动(height); return }
-      if (key.escape || input === '?') { setHelpTop(null); return }
-      setHelpTop(null) // 落到这里：先关，再用这个键做它本来该做的事
-    }
-
-    // ① 反向历史搜索（刀12）：**开着时几乎吞掉所有键**。因为输入区此刻显示的是「预览」，
-    // 键落下去改的是预览而不是草稿——那比不做更糟（改完的东西会被当成草稿发出去）。
-    // 归搜索的只有五类：可打印字符进查询、退格删字符（**空查询时退格 = 退出**，`claudecode` 同）、
-    // `Ctrl+R`/`↑`/`↓` 换一条、`Enter` 采纳、`Esc`/`Ctrl+C` 取消。
-    // **其余键（`PgUp`、`←→`、`Ctrl+*`…）先取消搜索（还原草稿）再照常处理**——同刀11 的取舍：
-    // 按这些键的人想做的不是搜索，别让搜索把它吞掉。
-    if (search !== null) {
-      const 匹配数 = matchHistory(historyRef.current, search.query).length
-      // `Ctrl+C` 必须在这里被接住：漏下去就会走到 onInterrupt（空闲连按两次 = 退出），
-      // 而搜索**不是**一个回合，按 Ctrl+C 想关的是搜索（`codex` 同一处的处置）。
-      if (key.escape || (key.ctrl && input === 'c')) { 关搜索(true); return }
-      if ((key.ctrl && input === 'r') || key.upArrow) { 落搜索(searchCycle(search, 匹配数, 1)); return }
-      if (key.downArrow) { 落搜索(searchCycle(search, 匹配数, -1)); return }
-      if (key.return) { 关搜索(false); return } // 采纳：只填进输入区，**不提交**（理由见文件头）
-      if (key.backspace) {
-        if (search.query === '') { 关搜索(true); return } // 退到空再退一次 = 退出搜索
-        落搜索(searchErase(search))
-        return
-      }
-      // 可打印文本一律当搜索词。**整段收**（不是「取一个字符」）：一个 data chunk 可能有多个字符
-      // ——中文一次来两三个字就是常态（刀11 量到的那条 ink 约束，别在这里重犯）。
-      if (!key.ctrl && !key.meta && input >= ' ') { 落搜索(searchTyping(search, input)); return }
-      关搜索(true) // 落到这里：先还草稿，再让这个键做它本来该做的事
-    }
-
-    // ② `Ctrl+R` 开搜索（刀12）：把**当前草稿**一并交给搜索态（取消时原样还回来）。
-    // 放在 ① 之后：搜索开着时 `Ctrl+R` 是「更早一条」，不该被这里重新开成一个空搜索。
-    if (key.ctrl && input === 'r') { 落搜索(openSearch(editor)); return }
+    // ⓪～⑤ 浮层的键先归浮层（模态层 / 帮助面板 / 历史搜索 / 补全列表）：优先级与逐段理由在
+    // `overlay-keys.ts`；返回 `true` = 这一键已被浮层处置，返回 `false` = 与浮层无关，照常往下走。
+    // 编号沿用拆分前的那一套（这里是 ⓪′/⓪/①/②/⑤），所以下面从 **③** 接着数、**没有 ⑤**。
+    // 这里只交**当下**这一版的读数与写入点（闭包常量会过期，所以历史给的是 getter）。
+    if (overlayKeys(input, key, {
+      height,
+      dialog,
+      setDialog,
+      面板,
+      helpOpen,
+      setHelpTop,
+      search,
+      editor,
+      落搜索,
+      关搜索,
+      历史: () => historyRef.current,
+      menuOpen,
+      items,
+      menuCur,
+      setMenuIdx,
+      setMenuDismissedFor,
+      输入原文,
+      采纳: acceptItem,
+    })) return
 
     // ③ 消息区滚动（刀1）：PgUp/PgDn 整页。Ctrl+U/D 的双义见文件头（空输入才兜底半页）。
+    // （浮层那四段里也有 `PgUp`/`PgDn`——它们只在自己占着屏时接，接不到才轮到这里。）
     if (key.pageUp) return scroll(height)
     if (key.pageDown) return scroll(-height)
 
@@ -676,15 +604,6 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       if (busy) setInterrupted(true)
       props.onInterrupt()
       return
-    }
-
-    // ⑤ 补全列表（刀9 命令 / 刀10 文件提及）：列表打开时 ↑↓/Tab/Esc 先归列表——同一条不变量
-    // 「只在真有可操作对象时才吞键」（否则 ↑ 会去翻历史、Tab 会去打出一个制表符）。
-    if (menuOpen) {
-      if (key.upArrow) { setMenuIdx(menuCur <= 0 ? items.length - 1 : menuCur - 1); return }
-      if (key.downArrow) { setMenuIdx(menuCur + 1 >= items.length ? 0 : menuCur + 1); return }
-      if (key.tab) { const it = items[menuCur] ?? items[0]; if (it) acceptItem(it); return }
-      if (key.escape) { setMenuDismissedFor(输入原文); return } // 关列表但**不**清输入
     }
 
     // ⑥ 全局开关（刀11 / 刀13 / 刀15）：`?` 开帮助面板、`Ctrl+O` 折叠/展开工具卡正文与思维链。
@@ -780,9 +699,17 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   })
 
   /**
-   * 根布局（刀18）：左右页边距 + 三段分区（表头 / 消息区 / 输入区），段间通栏分隔线。
+   * 根布局（刀18 的栅格 + 刀23 的**钉底**）：左右页边距 + 三段分区（表头 / 消息区 / 输入区），
+   * 段间通栏分隔线，输入区与状态栏**恒在屏幕最后两行**。
+   *
    * 为什么整页 `paddingX` 而不是给每块加前缀空格：ink 的折行按**盒**的内容宽算——盒有边距，
    * 超宽行的续行就落在版心左沿；靠前缀空格凑出来的边距，折行时续行会顶回第 0 列。
+   *
+   * **钉底落在「消息区恒占 `height` 行」上**（不做在这里、在 `chrome.ts` 的 `bodyRows`）：ink 的
+   * `calculateLayout` 只给根节点 `setWidth(终端列数)`、从不设高度 ⇒ 根盒与 `flexGrow` 都没有可分配
+   * 的空间，三块的落点只能由**内容行数**决定（实帧：空会话时消息区两三行 ⇒ 整块塌在顶部，
+   * 输入区离屏幕底还差二十几行）。所以下面这个盒仍是 `flexGrow`（写法与刀18 一致，别改它——见
+   * `bodyRows` 里那条「给盒写死 height 会被 ink 的裁剪吃掉第一行」的记录）。
    */
   return h(
     Box,
@@ -791,7 +718,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     h(Text, { color: 主题.色.次要 }, divider(内容宽)),
     h(Box, { flexDirection: 'column', flexGrow: 1, overflowY: 'hidden' }, ...body),
     h(Box, { flexDirection: 'column' }, ...menu),
-    h(Text, { color: 主题.色.次要 }, ''),
+    h(Text, { color: 主题.色.次要 }, ' '),
     h(Text, { color: 主题.色.次要 }, divider(内容宽)),
     h(Box, { flexDirection: 'column' }, ...inputRows),
     h(Text, { color: busy ? 主题.色.忙碌 : 主题.色.次要 }, status),

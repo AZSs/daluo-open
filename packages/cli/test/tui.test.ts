@@ -7,6 +7,7 @@ import {
 } from '../src/tui/screen.ts'
 import { KeyParser } from '../src/tui/keys.ts'
 import { renderMarkdownToAnsi, splitStableBlocks } from '../src/tui/markdown.ts'
+import { displayWidth } from '../src/tui/text-width.ts'
 
 describe('TUI 屏幕模型（screen）', () => {
   it('submitUser：记 user、清输入、busy；render 含 header/行', () => {
@@ -121,6 +122,52 @@ describe('TUI markdown 渲染（spec/tui.md 刀2）', () => {
     const out = renderMarkdownToAnsi('## 排查结论')
     expect(out).toContain('排查结论')
     expect(out, 'md 的 `#` 是标记不是内容').not.toContain('#')
+  })
+
+  /**
+   * 表格列宽对齐（刀23）：**每列按本表各列的最大显示宽补齐**，于是竖线逐行落在同一列。
+   *
+   * 为什么这条要钉着：原先「不做列宽对齐」的理由是「终端宽窄不一」——那个理由不成立（对齐只看
+   * 这张表自己），实帧里不对齐的样子是竖线随内容长短左右跳，一张三列表读起来像三行散句。
+   * 宽度记账必须走**显示列宽**：中文一字两列，按码元数补出来的「对齐」在屏上是歪的。
+   */
+  it('★ 表格：每列按最大显示宽补齐，竖线逐行同列（含中文与行内代码）', () => {
+    const out = renderMarkdownToAnsi([
+      '| 位置 | 现状 | 改动 |',
+      '|---|---|---|',
+      '| `cache/key.ts` | 拼绝对路径 | 归一后再拼 |',
+      '| `cache/store.ts` | 不做归一 | 复用 `buildKey` |',
+    ].join('\n'))
+    const 行 = out.split('\n').filter((l) => l.includes('│'))
+    expect(行.length, '表头 + 两行数据').toBe(3)
+    /** 第 n 根竖线落在哪一**列**（显示列，不是码元下标）：取它前面那一段的显示宽。 */
+    const 竖线列 = (l: string, n: number): number => {
+      let 余 = l
+      for (let i = 0; i < n; i++) 余 = 余.slice(余.indexOf('│') + 1)
+      return displayWidth(余.slice(0, 余.indexOf('│')))
+    }
+    expect(行.map((l) => 竖线列(l, 0)), '第一根竖线逐行同列——「对齐」就是这个')
+      .toEqual([displayWidth('cache/store.ts') + 1, displayWidth('cache/store.ts') + 1, displayWidth('cache/store.ts') + 1])
+    // 次列：中文按**两列**记账（`拼绝对路径` = 10 列；按码元数补的话这里会少 5 列）
+    expect(行.map((l) => 竖线列(l, 1)), '第二根竖线同理').toEqual(行.map(() => 竖线列(行[0] ?? '', 1)))
+    expect(displayWidth('现状'), '前提：这一格 4 列').toBe(4)
+    expect(displayWidth('拼绝对路径'), '前提：这一格 10 列').toBe(10)
+    // 末列**不补空格**（补出来的只有行尾空白，看不见却要多字节）
+    for (const l of 行) expect(l.endsWith(' ')).toBe(false)
+  })
+
+  it('表格：列宽只由**本表**决定（与终端多宽无关）；单列表/空格子不抛', () => {
+    /**
+     * 表头第一格的**内容宽**：切到第一根竖线处再减 1（`' │ '` 的分隔符自己在竖线前
+     * 留了一个空格，那一个空格不属于格子内容）。
+     */
+    const 首列宽 = (md: string): number => {
+      const 头 = renderMarkdownToAnsi(md).split('\n').find((l) => l.includes('│')) ?? ''
+      return displayWidth(头.slice(0, 头.indexOf('│'))) - 1
+    }
+    expect(首列宽('| a | b | c |\n|---|---|---|\n| 1 | 2 | 3 |'), '本表最宽一格只有 1 列').toBe(1)
+    expect(首列宽('| a | b | c |\n|---|---|---|\n| 很长很长的一格内容 | 2 | 3 |')).toBe(displayWidth('很长很长的一格内容'))
+    expect(() => renderMarkdownToAnsi('| x |\n|---|\n| |')).not.toThrow()
   })
 
   it('assistant 流式与完成后都走 markdown（无 ** 记号）', () => {
