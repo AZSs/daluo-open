@@ -12,6 +12,7 @@
 import { createElement as h } from 'react'
 import { Box, Text } from 'ink'
 import { CONTINUATION, GLYPH, mark } from './layout.ts'
+import { clipToWidth, displayWidth } from './text-width.ts'
 import { dialogHint, dialogRows, type DialogState } from './dialog.ts'
 import type { EditorState } from './editor.ts'
 import { lineColor, visibleBodyLines, type TuiModel } from './screen.ts'
@@ -119,10 +120,33 @@ export function modalPanel(dialog: DialogState, 内容宽: number, 高度: numbe
 export interface MenuItemView { label: string; describe?: string }
 
 /**
+ * 候选表一行的**三段片段**（刀29）：标记 / 名字 / 说明，三者加起来**不超过 `宽` 列**。
+ * 抽成纯函数是为了能单测（渲染那层要起 pty 才验得了）。
+ *
+ * 为什么列表是**硬裁**不是折行：候选表是「一眼扫过去挑一条」的东西，一行一条、「说明」在本行收尾
+ * 是最省读的形状。此前不裁、交给 ink 折，80 列（最常见的宽度）下说明绕到下一行，而 ink 的续行
+ * 只重写盒的边距、**不补正文自己的缩进** ⇒ 续行落在条目缩进的**上一层**，屏上看着像凭空多出来
+ * 几条命令（6 条候选占 13 行）。同一份取舍在 `dialog.ts` 里早有成文先例：`select` 按宽裁、
+ * `info` 只读面板不裁（裁掉尾巴等于把路径答成半句话）。
+ *
+ * 名字比宽度还长（窄终端 + 长路径）时**名字自己也会被裁**——宁可把 `@src/…` 截成 `@src/…`
+ * 也不能让它把这一行撑成两行（行数可预期是这一条的全部目的：`app.ts` 的 `menuRows` 按
+ * **一项一行**算高度，多出来的行会把消息区顶出屏幕）。
+ */
+export function menuRow(it: MenuItemView, 宽: number, 选中: boolean): { 标记: string; 名: string; 说明: string } {
+  const 标记 = 选中 ? '▸ ' : '  '
+  const 名 = clipToWidth(it.label, 宽 - displayWidth(标记))
+  const 有说明 = it.describe !== undefined && it.describe !== ''
+  const 余 = 宽 - displayWidth(标记) - displayWidth(名) - (有说明 ? 2 : 0)
+  return { 标记, 名, 说明: 有说明 && 余 > 0 ? clipToWidth(it.describe!, 余) : '' }
+}
+
+/**
  * 输入区上方那一行块（刀9/刀10/刀12）：**补全候选表**、索引中的提示、`Ctrl+R` 的搜索行。
  * 三者**互斥**（候选表的闸门在 `app.ts`：搜索态下它是关的），故用一份入参把优先级写在一处：
  * 面板开着 → 什么都不画（位置让给面板）；候选表 > 索引提示 > 搜索行。
  * 高亮行用 `▸` + 青色、说明文字灰色（同 `wave-agent` `CommandMenu`）。
+ * 每项**恒占一行**（刀29：`宽` 由调用方给，超出的说明在 `…` 处收尾，不折行——见 `menuRow`）。
  */
 export function menuView(o: {
   让位: boolean
@@ -132,18 +156,20 @@ export function menuView(o: {
   hasMore: boolean
   索引中: boolean
   搜索行: string | null
+  宽: number
 }, 主题: Theme = DARK): ReturnType<typeof h>[] {
   if (o.让位) return []
   if (o.候选中) {
     return [
       ...o.items.map((it, i) => {
         const sel = i === o.cur
+        const r = menuRow(it, o.宽, sel)
         return h(
           Text,
           { key: `m${i}`, ...(sel ? { color: 主题.色.强调 } : {}) },
-          sel ? '▸ ' : '  ',
-          it.label,
-          it.describe ? h(Text, { color: 主题.色.次要 }, `  ${it.describe}`) : null,
+          r.标记,
+          r.名,
+          r.说明 === '' ? null : h(Text, { color: 主题.色.次要 }, `  ${r.说明}`),
         )
       }),
       ...(o.hasMore ? [h(Text, { key: 'm-more', color: 主题.色.次要 }, `  …还有更多（继续打字收窄）`)] : []),

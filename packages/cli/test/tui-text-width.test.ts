@@ -1,0 +1,115 @@
+/**
+ * 按宽折行的判据（spec/tui.md 刀29）。
+ *
+ * 为什么这一层必须有单测：折行的两处消费（帮助正文、`/model` 那类只读面板之外的一切）都在真 pty 里，
+ * 而「续行缩进几列」「宽字符会不会被切半格」「没有空白可断时怎么办」在屏上只能靠肉眼读出来——
+ * 刀29 之前正是**没读**才把候选表折成两行（6 条候选占 13 行，续行比条目还浅，看着像多出几条命令）。
+ *
+ * 与 `clipToWidth`（裁）是一对：裁给**列表**，折给**文档**。两条不变量：
+ * ① 每行**显示列**不超宽（不是码元数）；② 串起来还是原话（折行不许丢字，断点处的空白除外）。
+ */
+import { describe, expect, it } from 'vitest'
+
+import { displayWidth, wrapToWidth } from '../src/tui/text-width.ts'
+import { helpLines } from '../src/tui/commands.ts'
+import { GUTTER } from '../src/tui/layout.ts'
+
+/** 行宽不变量：按**显示列**算（中文 2 列），不是码元数（`.length` 会让中文行在屏上长一倍）。 */
+function 每行不超(行: readonly string[], 宽: number): void {
+  for (const l of 行) {
+    expect(displayWidth(l), `宽度 ${宽} 下这行超了：${JSON.stringify(l)}`).toBeLessThanOrEqual(宽)
+  }
+}
+
+describe('wrapToWidth（按显示列折行，刀29）', () => {
+  it('装得下就**原样一行**（一行进一行出：调用方不必先判一次宽度）', () => {
+    expect(wrapToWidth('简短', 20)).toEqual(['简短'])
+    expect(wrapToWidth('abc def', 7)).toEqual(['abc def']) // 正好 7 列：不算超
+    expect(wrapToWidth('', 10)).toEqual(['']) // 空行还是空行（不是空数组）
+  })
+
+  it('不知道宽度就别假装知道（`width <= 0` ⇒ 原样一行）', () => {
+    expect(wrapToWidth('很长很长的一句话', 0)).toEqual(['很长很长的一句话'])
+  })
+
+  it('★ 优先在**空白处**断：不把词从中间劈开（`rewind` 不许拆成 `/re` + `wind`）', () => {
+    expect(wrapToWidth('aaa rewind', 6)).toEqual(['aaa', 'rewind'])
+    expect(wrapToWidth('aa bb cc dd', 6)).toEqual(['aa bb', 'cc dd'])
+  })
+
+  it('★ 没有空白可断（中文正文 / 长 token）才按列硬断——宽字符按列记，不切半格', () => {
+    expect(wrapToWidth('中文中文', 4)).toEqual(['中文', '中文'])
+    expect(wrapToWidth('中文', 3)).toEqual(['中', '文']) // 奇数宽：宁可只放一个，也不切半格
+    expect(wrapToWidth('abcdef', 4)).toEqual(['abcd', 'ef'])
+  })
+
+  it('★ 续行缩进 `indent` 列（悬挂缩进）：首行不带、续行都带', () => {
+    const 行 = wrapToWidth('中文中文中文', 6, 2)
+    expect(行).toEqual(['中文中', '  文中', '  文'])
+    expect(行[0]!.startsWith(' ')).toBe(false)
+    for (const l of 行.slice(1)) expect(l.startsWith('  ')).toBe(true)
+  })
+
+  it('断点处的空白不带到下一行行首（否则续行的缩进会越攒越深）', () => {
+    const 行 = wrapToWidth('甲 乙 丙 丁 戊', 6, 2)
+    每行不超(行, 6) // 缩进 + 正文一起算在宽里
+    for (const l of 行.slice(1)) expect(l).not.toMatch(/^ {3,}/) // 不会出现「缩进 + 断点空格」
+  })
+
+  it('★ 不丢字：把折行拼回去 == 原话（没空白的那种文本里，空白一个字都不该少）', () => {
+    const 原 = '缓存靠hash算，键是用户id与请求路径的拼接'
+    for (const 宽 of [4, 7, 13, 40]) {
+      const 行 = wrapToWidth(原, 宽)
+      每行不超(行, 宽)
+      expect(行.join(''), `宽度 ${宽} 下折出来的不是原话`).toBe(原)
+    }
+  })
+
+  it('极小宽度也不打转（一个宽字符都比可用宽还大时，硬吃一个）', () => {
+    expect(wrapToWidth('中文', 1)).toEqual(['中', '文'])
+    expect(wrapToWidth('中', 1)).toEqual(['中'])
+  })
+})
+
+describe('helpLines(内容宽)（文档折行，刀29）', () => {
+  const 宽s = [20, 40, 76]
+
+  it('★ 给了宽度：每一行都不超宽（80 列终端下版心是 76 列）', () => {
+    for (const 宽 of 宽s) 每行不超(helpLines(宽), 宽)
+  })
+
+  it('★ 续行缩进到条目正文的下一格（`GUTTER * 2`）——不许比条目**浅**（那正是刀29 修的实况）', () => {
+    for (const 宽 of 宽s) {
+      // 挑一条在 76 列下**确实会折**的长条目（`/context` 那行 94 列）来钉这条规矩：
+      // 折出来的第二行必须是「4 列缩进 + 正文」。缩进 2 列就是 ink 折行的样子（与条目平齐 ⇒ 像多出一条命令）。
+      const 行 = helpLines(宽)
+      const 起 = 行.findIndex((l) => l.includes('/context'))
+      expect(起, '/context 在命令表里').toBeGreaterThan(0)
+      expect(行[起]!.startsWith('  /context'), '首行照旧是 2 列缩进的条目').toBe(true)
+      const 续 = 行[起 + 1]!
+      expect(续.trimStart().startsWith('/cost'), `（前提：/context 的说明在 ${宽} 列下装不下，确实折行）`).toBe(false)
+      expect(续, `续行得是 4 列缩进（拿到的是 ${JSON.stringify(续)}）`).toMatch(/^ {4}\S/)
+      // 全部行的缩进只许有三档：0（分段标题）/ 2（条目首行）/ 4（续行）——档位混了就是「续行外凸」
+      for (const l of 行) {
+        const 缩进 = l.length - l.trimStart().length
+        expect([0, GUTTER, GUTTER * 2], `${JSON.stringify(l)} 的缩进 ${缩进} 不在档位上`).toContain(缩进)
+      }
+    }
+  })
+
+  it('不给宽度 ⇒ 原样（`/help` 落进消息区那条路：逐条一行，不在这一层分栏）', () => {
+    const 原样 = helpLines()
+    expect(原样[0]).toBe('命令：')
+    expect(原样).toContain('') // 命令段与键位段之间那个空行
+    expect(原样.length, '原样是「一条一行」，比任何折过的版本都短').toBeLessThan(helpLines(20).length)
+    expect(原样).toEqual(helpLines(1e6)) // 宽到没有任何行会被折 ⇒ 与不带宽度完全一致
+  })
+
+  it('内容还是那一份（折行不改字）：命令与键位都在', () => {
+    const 文 = helpLines(40).join('\n')
+    expect(文).toContain('/help')
+    expect(文).toContain('Ctrl+J')
+    expect(文).toContain('命令：')
+    expect(文).toContain('键位：')
+  })
+})

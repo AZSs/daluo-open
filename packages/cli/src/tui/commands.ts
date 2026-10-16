@@ -14,6 +14,8 @@
  * `/vim` 在刀24（两态按键真的闭环、偏好写进设置）登记；
  * `/export` 在刀26（真落盘 + 不覆盖 + 回执说清它**不是**字节备份）登记——**到此命令表没有待做的了**。
  */
+import { GUTTER } from './layout.ts'
+import { wrapToWidth } from './text-width.ts'
 
 /** 一条命令的声明面。 */
 export interface SlashCommand {
@@ -114,9 +116,22 @@ export function isKnownCommand(name: string): boolean {
   return SLASH_COMMANDS.some((c) => c.name === name)
 }
 
-/** `/help` 与帮助面板共用的正文（纯数据，便于断言）。 */
-export function helpLines(): string[] {
-  const 命令 = SLASH_COMMANDS.map((c) => `  /${c.name}${c.args ? ` ${c.args}` : ''}  —  ${c.describe}`)
-  const 键位 = KEY_BINDINGS.map((k) => `  ${k.keys}  —  ${k.action}`)
-  return ['命令：', ...命令, '', '键位：', ...键位]
+/**
+ * `/help` 与帮助面板共用的正文（纯数据，便于断言）。
+ *
+ * 给了 `内容宽` 就**按宽折行**（刀29）：帮助是**文档**——宁可折也不裁（裁掉尾巴等于把一句操作
+ * 说明答成半句话）；但折行必须发生在**进窗口之前**，`panelWindow` 的「上面/下面还有几行」是按
+ * 行数算的，留给渲染层去折会让状态栏的读数与屏上对不上（`overlay-keys` 的滚动上限也读同一个行数）。
+ * 续行缩进到条目正文的**再下一格**（`GUTTER * 2` = 4）：这样「这是上一条的继续」一眼看得出
+ * ——此前原样交给 ink 折，续行只补盒的边距、不补条目自己的缩进，续行**比条目还浅**，
+ * 看着像凭空多出来几条命令（80 列实帧量到）。
+ *
+ * 不给宽度 ⇒ 原样返回一行一条（`/help` 落进消息区那条路：消息区自己按行滚动，不在这一层分栏）。
+ */
+export function helpLines(内容宽?: number): string[] {
+  const 缩进 = ' '.repeat(GUTTER)
+  const 命令 = SLASH_COMMANDS.map((c) => `${缩进}/${c.name}${c.args ? ` ${c.args}` : ''}  —  ${c.describe}`)
+  const 键位 = KEY_BINDINGS.map((k) => `${缩进}${k.keys}  —  ${k.action}`)
+  const 行 = ['命令：', ...命令, '', '键位：', ...键位]
+  return 内容宽 === undefined ? 行 : 行.flatMap((l) => wrapToWidth(l, 内容宽, GUTTER * 2))
 }
