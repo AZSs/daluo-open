@@ -90,7 +90,10 @@ const 策略文件 = (层序: string[]): string =>
   `${JSON.stringify({ layerOrder: 层序, forbiddenDeps: ['effect'], notes: [] }, null, 2)}\n`
 
 afterEach(async () => {
-  while (待清.length > 0) await rm(待清.pop() as string, { recursive: true, force: true })
+  // P5 那几条 fixture 里**真跑 git**：git 可能还有后台写（gc/fsmonitor）落在 `.git` 上，
+  // 这时 rmdir 会撞 ENOTEMPTY（全量并发下实测偶发）。`maxRetries` 是 Node 针对这组错误码
+  // （ENOTEMPTY/EBUSY/EPERM…）的官方退避重试，不是把失败当成功。
+  while (待清.length > 0) await rm(待清.pop() as string, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
 })
 
 describe('闸：架构边界闸', () => {

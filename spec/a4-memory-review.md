@@ -1,14 +1,16 @@
 # daluo 记忆机制设计评审
 
-> 评审日期：2026-10-19
+> 评审日期：2026-10-19　冻结基准：commit `2844df05`
 > 评审对象：`packages/core/src/memory/`、`packages/core/src/agent/tools/memory.ts`、`packages/core/src/agent/runner.ts` 的记忆写入/召回链路、`packages/cli/src/memory-grants.ts`，以及 `spec/a4-memory.md`。
-> 方法：只读源码 + spec 对照。**初版（2026-10-19）未运行测试、未改代码**；文中行为判断均为静态阅读，动态结论以第 7 节「未核实」为界。
-> **修订（2026-10-19 下午）**：P0 已落地并跑过定向测试；以本节与第 3 节「P0（已修）」、第 7 节为准。
-> **修订（2026-10-19 傍晚）**：问题清单里**能今天修扎实的 P1/P2 已全部落地**（见各条标题上的「已修」与落地段）：
-> 召回 query 短句回溯、跨进程文件锁 + 写前追平、单条正文上限（写入 2000 / 注入 400）、提取失败留痕
-> （`memory/extract.error`）、`memory show` 规模可观测。**不修**的四条（词法召回天花板、global 不自动注入、
-> 非 TTY 默认信任、手动 remember 不受 essence gate）各带理由与触发条件 —— 它们是**裁定**，不是漏项。
-> 逐条落法在 `spec/a4-memory.md` 的「演进（2026-10-19 自审 P1/P2 收口）」。
+> 方法：只读源码 + spec 对照。初版未运行测试、未改代码，文中行为判断均为静态阅读。
+
+**这是一份评审快照，不是施工记录**：它记录「当时看到了什么、判了什么」。修法与判据不写在这里——
+统一在 `spec/a4-memory.md`「演进（2026-10-19 自审 P1/P2 收口）」，本条目的标题上标了状态
+（已修 / 维持现状 / 仍待实测），后面只留一句指针。
+
+**行号会漂，按符号名定位**：文中 `文件:行号` 是**冻结时**读到的位置，是「当时代码长这样」的证据，不是导航。
+已经发生的漂移举例：`memory.ts:481`（`recallRanked`）现在是 `617`；`runner.ts:972`（autoRecall 包装）现在
+那里是 scheduler 装配。引用时请按**符号名**查（`grep -n 'function 名字'`），别按行号。
 
 ## 0. 结论摘要
 
@@ -210,24 +212,18 @@
 
 撤销承诺在自动读路径上不成立。这不是「数据被删」级别的问题，而是**授权语义不闭合**，且用户可见的 `memory ls` 会显示「已撤销」，容易误导。
 
-**已落地的修法（2026-10-19）**
+**修法的形状（结论，细节不在这里）**：落法见 `spec/a4-memory.md` 自审节「自动通路也要过授权闸」。
+形状上有三个要点，评审要留的是这三条：
 
-1. `RunInput.autoRecall` 增加可选 `authorization`（`runner.ts:264-271`），与 `autoExtract` 的字段同形。
-2. `runner.ts` 的 autoRecall 包装先判授权再召回：撤销 projects 直接返回 `[]`。
-3. 五处装配全部传入 `memory.authorization`：
-   - CLI `run.ts:405`
-   - CLI `chat.ts:380`
-   - **CLI/TUI `tui.ts:131` 与 `tui.ts:135`**（初版漏了 TUI；且 TUI 的 `autoExtract` 当时根本没传授权）
-   - server `server.ts:1414`
-   - MCP `mcp-agent.ts:158`
-4. `autoExtract` 的授权检查前移到 `extractMemories` 之前：撤销后不再发起提取 LLM 调用（也不落 `memory/extract`——那次提取没发生）。
-5. 子代理继承 `autoRecall`（`runner.ts:849-853`）会连 `authorization` 一起继承，无需另开路径。
+1. `autoRecall` 的入参补一个可选 `authorization`，与 `autoExtract` **同形**（同一个 `MemoryStores.authorization` 注进来）——两个自动通路不该有第二种授权形态。
+2. **五处装配必须一致**：CLI `run.ts`、CLI `chat.ts`、**CLI/TUI `tui.ts`（它同时装配 `autoRecall` 与 `autoExtract`，是初版唯一漏掉的那处）**、server `server.ts`、MCP `mcp-agent.ts`。少了任何一处，「撤销」就在那个入口上不成立——而这条缺陷的特征正是**按入口漏**，不是按代码路径漏。
+3. `autoExtract` 的检查要**前移到 `extractMemories` 之前**：撤销后连那次 LLM 调用都不该发起（既省钱，也不把会话内容发出去）；同时**不落** `memory/extract`——那次提取根本没发生。
 
-**验收（已加）**
+**验收**：`packages/core/test/agent/auto-recall-auth.test.ts` 5 例（撤销 projects → 无 `[context:memory]`、
+`injected/used` 为空；不传 authorization → 仍注入；撤 global 不影响 projects；撤销 + autoExtract → 无新事实、
+无 `memory/extract`）。
 
-- `packages/core/test/agent/auto-recall-auth.test.ts`：撤销 projects → 无 `[context:memory]`、无记忆正文、`injected/used` 为空；不传 authorization → 仍注入；撤 global 不影响 projects；撤销 + autoExtract → LLM 调用数 = 1、无新事实、无 `memory/extract`；不传 authorization → 调用数 = 2 且正常写入。
-
-### P1：召回是词法匹配，存在语义天花板
+### P1：召回是词法匹配，存在语义天花板（维持现状，2026-10-19：缺基线，先不升级）
 
 **证据**
 
@@ -265,10 +261,13 @@
 - 或从当前 turn 的 goal/task 摘要取 query；
 - 不要直接改成「全量会话摘要」，那会引入额外 LLM 调用和噪音。
 
-**已落地（2026-10-19）**：抽 `autoRecallQuery`（`agent/auto-recall-query.ts`）——末条 ≥12 字就原样用它
-（与旧行为逐字一致，零回归），短句才往前补最近 3 条（封顶 1200 字、保留尾部）。
-判据：`auto-recall-query.test.ts` 7 条边界 + `auto-recall-shortquery.test.ts` 真跑两轮
-（第二轮只说「继续」，本轮注入账 `used=1`）。变异（改回只取末条）⇒ 3 红。
+**本条建议本身有坑（2026-10-19 实现时发现）**：「把最近 2–3 条拼起来」**不能无条件做**。
+`recallRanked` 按「命中词元数」加分，query 越长候选越散、精确匹配的权重被摊薄 ⇒ 一句完整提问
+（本身就够当 query）再拼上文，反而**稀释**排序。正确的形态是**按句长门槛**决定拼不拼
+（末条够长就原样用），而不是「一律拼最近 N 条」——否则就是把「不要改成全量摘要」那个坑换个小号再踩一遍。
+落法见演进节 ③ 的 `autoRecallQuery`。
+
+→ 落法与判据见 `spec/a4-memory.md` 演进节 ③（`autoRecallQuery`：末条 ≥12 字原样用，短句才回溯最近 3 条）。
 
 ### P1：跨进程并发没有文件锁（已修，2026-10-19）
 
@@ -289,9 +288,7 @@
 - 长期：`seq` 取 `max(现有 seq) + 1` 仍不能防并发，需要文件锁或单写者服务；
 - 不建议现在上 SQLite/数据库，代价大于收益。
 
-**已落地（2026-10-19）**：`带记忆锁`（`open(<file>.lock,'wx')` 原子创建，抢不到等约 1s，等满 fail loud）
-+ **写前追平磁盘**（`stat` 比「已知字节」，变了就重放——`seq` 按磁盘末条算）+ `refresh()`（模型主动检索前调一次）
-+ 陈旧锁按 mtime 10s 作废。判据：`concurrency.test.ts` 5 条；变异（去锁 / 去追平）⇒ 2 红 / 3 红。
+→ 落法与判据见 `spec/a4-memory.md` 演进节 ①（锁文件 + 写前追平 + `refresh()` + 陈旧锁 10s）。
 **边界**：锁是**本机**的，NFS 共享目录不在保证内。
 
 ### P1：日志无体积上限/GC，restore 全量重放（可观测已加，2026-10-19；GC 待触发条件）
@@ -304,7 +301,11 @@
 
 **影响**
 
-长期项目会线性增长。按自动提取最多 4 条/run 估算，增长不算快；但「每次启动全量 restore」是 O(事件数)，项目用几年后需要关注。
+长期项目会线性增长。但**「4 条/run」本身说明不了快慢**——得乘 run 频次：一天 5 次 run 是 20 条/天
+（一年约七千），一天 30 次是 120 条/天（一年四万多）。所以「增长不算快」这个判断只在**低频使用**下成立，
+而低频恰恰是最不需要 GC 的场景；高频使用时它是不成立的。
+真要判定，得先量**自己项目**的实际写入速率（`memory show` 现在给得出事件数），而不是拿单次上界当结论。
+另一头是「每次启动全量 restore」的 O(事件数)——它的体感阈值比条数更直接（启动慢才是疼）。
 
 **建议**
 
@@ -312,11 +313,10 @@
 - 触发条件：restore 明显影响启动，或文件达到数十 MB；
 - 届时再做「派生快照/索引」；注意快照只能是可丢弃派生件，不能成为第二真相。
 
-**第一步已落地（2026-10-19）**：`daluo memory show` 每行给出 `—— N 条（日志 M 个事件 / X KB）`，
-让「长到多大了」成为**可观察**的触发条件（拿不到就只说条数，不编数字）。
-跑数/restore 速度的直接读数仍没有——若真出现启动变慢，再看要不要把 restore 耗时也摆出来。
+→ 第一步已落地，见 `spec/a4-memory.md` 演进节 ⑤（`memory show` 给「N 条（日志 M 个事件 / X KB）」）。
+restore **耗时**的直接读数仍没有——真出现启动变慢，再看要不要把它也摆出来。
 
-### P2：冲突只留来源标签，不留 loser 正文
+### P2：冲突只留来源标签，不留 loser 正文（维持现状，2026-10-19 裁定）
 
 `conflictingOrigins` 只记「另一个来源是谁」，不记它说了什么（`memory.ts:143`）。好处是投影小、冲突信号可见；代价是召回时看不到「另一个说法」。原始 JSONL 仍可审计。是否要扩字段，取决于是否真出现「需要并列展示两种说法」的场景。
 
@@ -326,20 +326,15 @@
 
 建议在写入 API（不是 schema，避免旧日志读不了）加一个合理上限，或在自动注入时按条截断。
 
-**已落地（2026-10-19）**：两层各管一段 —— 写入侧 `MAX_MEMORY_CONTENT_CHARS = 2000`（**拒绝**并说清怎么办，
-不静默截断）；注入侧 `MAX_AUTO_RECALL_FACT_CHARS = 400` 按条截断（兜住存量日志里的超长条目）。
-判据：`concurrency.test.ts`（2001 拒 / 2000 过）+ `auto-recall-fact-limit.test.ts`（纯函数边界 + 真跑一轮：
-长条目被截、同块短条目仍在）。变异 ⇒ 1 红 / 2 红。
+→ 落法与判据见 `spec/a4-memory.md` 演进节 ②（写入 2000 字拒绝 + 注入按条 400 字截断）。
 
 ### P2：自动提取失败默认不可见（已修，2026-10-19）
 
 `autoExtract` 的失败痕迹要分两种：解析失败 → `extractMemories` 返回空 → 仍落 `memory/extract` 且带 `failedClosed: true`；但 LLM 调用本身抛错（网络/HTTP）会直接进 `catch {}`，**零痕迹**（`auto-memory.ts:131` 注释明确「LLM 失败 → 抛错，由调用方静默捕获」）。后者审计不够用：看不出「这次为什么一条都没记住」。可以考虑在 `daluo memory show` 增加提取审计视图，或加调试日志；不要为此阻断主流程。
 
-**已落地（2026-10-19）**：`memory/extract` 增加可选 `error`（错误摘要 ≤500 字）——「调用挂了」与
-「解析失败（`failedClosed`）」「都拒了」三者在日志里从此可区分。判据：`auto-extract-error.test.ts` 2 条；
-变异（去掉留痕）⇒ 1 红。撤销授权时仍**不落**这个事件（那次提取根本没发生）。
+→ 落法与判据见 `spec/a4-memory.md` 演进节 ④ 与 `spec/session-event.md`「演进：memory/extract 增加 error」。
 
-### P2：手动 `remember` 不受 essence gate 约束
+### P2：手动 `remember` 不受 essence gate 约束（维持现状，2026-10-19 裁定）
 
 spec 明确「有意不闸 remember 工具那条路」，理由是工具代表用户/模型的显式指令，不该让一次 LLM 裁决否掉用户要求（`spec/a4-memory.md` 知识准入闸节）。这个理由成立，但要注意：在 agent 里，模型自主调用 `remember` 也走这条路，等于给「模型自己想记的事件性描述」留了一个 bypass。是否要加轻量校验（例如 key 语义、content 非事件性），是产品判断；不建议直接把 essence gate 套到手动路径上。
 
@@ -347,15 +342,15 @@ spec 明确「有意不闸 remember 工具那条路」，理由是工具代表�
 
 CLI 只把 `memory.projects` 传给 `autoRecall` / `autoExtract`（`chat.ts:380-381`、`run.ts:405-406`）；global 只能显式 `recall(scope='global')`。这可能是「全局记忆噪音更大」的有意取舍，但目前没有自动注入。保持现状可以，前提是文档写清楚，避免用户以为全局记忆会「自动生效」。
 
-**裁定（2026-10-19）：保持现状**，理由写进 `spec/a4-memory.md` 本批演进节 ⑥ —— 跨项目知识的噪音/串味风险
-高于收益，显式 `recall(scope='global')` 更稳；这也是第 5 节「不建议做的事」第 4 条的同一条。
+→ **裁定：保持现状**。理由见 `spec/a4-memory.md` 演进节 ⑥（跨项目噪音/串味风险高于收益），
+与第 5 节「不建议做的事」第 4 条同源。
 
 ### P2：非 TTY 默认信任目录（维持现状，2026-10-19 写明）
 
 `trust.ts` 对非 TTY 直接放行，避免 CI 挂起。代价是管道/CI 场景默认信任项目内 `.daluo/memory.jsonl` 的自动注入内容。这是可接受的风险，但应在安全文档里明确；如果未来要收紧，需要提供 `--trust` / 环境变量，而不是让 CI 无法运行。
 
-**裁定（2026-10-19）：保持现状**（有意的取舍，不是遗漏）。理由：CI 里挂起比「管道场景默认信任工作目录内的
-`.daluo/memory.jsonl`」更常见、更难绕过；真要收紧，必须先给出 `--trust` / 环境变量的形态。
+→ **裁定：保持现状**（有意的取舍，不是遗漏）。CI 里挂起比「管道场景默认信任工作目录内的
+`.daluo/memory.jsonl`」更常见、更难绕过；真要收紧，必须先有 `--trust` / 环境变量的形态。
 
 ---
 
@@ -370,6 +365,10 @@ CLI 只把 `memory.projects` 传给 `autoRecall` / `autoExtract`（`chat.ts:380-
 
 预计改动面：1 个核心文件 + 3 个装配点 + 1–2 个测试文件。风险低，收益是让「撤销」真正成立。
 
+**事后对照（评审自己的预估错了）**：实际是**5 处**装配，不是 3 处——初版把 TUI 入口漏了（它那时连
+`autoExtract` 都没传授权）。这不是「多做了一处」，而是**这条缺陷的形态就是按入口漏**：每加一个
+运行入口，就多一个可能忘记传授权的地方。所以这类改动的正确预估单位是「有几种入口」，不是「有几个包」。
+
 ### 第二步（有实测再做）：召回质量 —— **仍待实测**（2026-10-19：未做，缺基线）
 
 - 先建 20 条 query 的人工基线；
@@ -381,6 +380,11 @@ CLI 只把 `memory.projects` 传给 `autoRecall` / `autoExtract`（`chat.ts:380-
 - 加 memory 日志大小/restore 耗时观测；
 - 真出现跨进程写，再加锁；
 - 真出现启动变慢，再做派生快照（必须可丢弃）。
+
+**事后对照**：第 2 条（跨进程写再加锁）评审说要「先等它出现」，实际判断是**不必等**——
+两个 daluo 同时在同一个仓库里跑完全正常（一个 TUI 查着、一个 `daluo run` 跑着），撞号是迟早的，
+而修法只是几十行 + 一个锁文件。所以这条被提前做了；代价是每次写入多一次 `stat` 与一次锁文件创建（毫秒级）。
+第 1 条只做了「大小/事件数」（`memory show`），restore **耗时**没做——那是「启动变慢」时才需要看的数。
 
 ---
 
@@ -406,10 +410,19 @@ npx vitest run \
   packages/core/test/memory \
   packages/core/test/agent/memory-tools.test.ts \
   packages/core/test/agent/auto-memory.test.ts \
+  packages/core/test/agent/auto-recall-auth.test.ts \
+  packages/core/test/agent/auto-recall-query.test.ts \
+  packages/core/test/agent/auto-recall-shortquery.test.ts \
+  packages/core/test/agent/auto-recall-fact-limit.test.ts \
+  packages/core/test/agent/auto-extract-error.test.ts \
+  packages/cli/test/memory-grants.test.ts \
   packages/core/test/session/storage/jsonl-logs.test.ts
 ```
 
-P0 修复新增了 `packages/core/test/agent/auto-recall-auth.test.ts`（**5 例全绿**，2026-10-19 实跑）：
+**已跑（2026-10-19，收口后）**：上述集合 **117 例全绿**（其中 `packages/core/test/memory` 含新增的
+`concurrency.test.ts` 7 例）。P0 与 P1/P2 各自覆盖什么，见 `spec/a4-memory.md` 演进节的 ①–⑤。
+
+P0 的 5 例（`auto-recall-auth.test.ts`）钉的是：
 
 - 撤销 projects → `autoRecall` 返回空、无 `kind=memory` 注入；
 - 未传 `authorization` → 行为不变；
@@ -421,27 +434,32 @@ P0 修复新增了 `packages/core/test/agent/auto-recall-auth.test.ts`（**5 例
 npx tsc --noEmit
 ```
 
-如果改了 `RunInput.autoRecall` 的形状，重点看 CLI/server/MCP 三处装配是否都满足类型。
+如果改了 `RunInput.autoRecall` 的形状，重点看**五处**装配是否都满足类型（CLI `run.ts` / `chat.ts` / `tui.ts`、server、MCP）——初版写「三处」是把 TUI 漏了，正是 P0 那处漏洞的来源。
 
 ### 6.3 全量
 
 按项目约定跑 `npm test` 或 `npm run check`；注意本机既有环境红灯（sandbox/listen EPERM、缺 ripgrep），不要把环境失败算成这次改动引入。
 
-**已跑（2026-10-19）**：`npm run check` 全绿 —— 443 文件 / **5033 passed | 7 skipped**（含本节的定向用例）。
+**已跑（2026-10-19，P0 收口后）**：`npm run check` 全绿 —— 443 文件 / **5033 passed | 7 skipped**。
+**已跑（2026-10-19，P1/P2 收口后）**：全绿 —— 448 文件 / **5057 passed | 7 skipped**。
 
 ---
 
 ## 7. 未核实项
 
-以下内容本轮没有动态验证，读者不要把它们当成已实测结论：
+冻结时这些内容**没有动态验证**。逐条现状（2026-10-19 收口后）：
 
-1. **初版未运行测试，已于 2026-10-19 下午补跑 P0 定向验证**：`auto-recall-auth.test.ts` 等 4 个文件 67 passed，`npm run typecheck` exit 0；**全量 `npm test` 未跑**。本节的其余条目仍然有效。
-2. **未验证 `autoRecall` 在 server/MCP 的全部装配点**。文中列了 `server.ts:1414` 与 `mcp-agent.ts:158`，但没有逐个跑起来确认 `authorization` 是否可用。
-3. **未验证跨进程 seq 撞车的实际后果**。这是基于「seq 取内存末条 + 1」与「无文件锁」的静态推导；没有起两个进程做对照实验。
-4. **未验证 memory 日志的真实增长曲线**。没有统计现有 `.daluo/memory.jsonl` 的事件数/大小/restore 耗时。
-5. **未核实是否存在离线 GC 脚本**。只确认 `JSONL_LOGS` 没有体积上限、`MemoryLog.restore` 全量重放；仓库里是否有其他清理工具，未逐个搜。
-6. **未核实 `dream` / `consolidation` 是否有写入者**。当前 grep 只看到 `source: 'auto'` 与默认 `manual`；这两个枚举值可能是预留。
-7. **未核实 `daluo memory show` 的全部输出细节**。只读了 `memory-grants.ts` 的入口与职责，没有逐一核对渲染字段。
+1. ~~全量 `npm test` 未跑~~ —— **已关闭**：全量 `npm run check` 绿（448 文件 / 5057 passed | 7 skipped）。
+2. ~~未验证 server/MCP 装配点~~ —— **已关闭**：五处装配逐处核对过，TUI 入口的 `autoExtract` 漏传也一并补了；
+   `auto-recall-auth.test.ts` 覆盖撤销路径。
+3. ~~未验证跨进程 seq 撞车的实际后果~~ —— **已关闭**：两个 `MemoryLog` 实例共写一份日志做对照实验，
+   旧形态（去掉锁）确实算出重复 `seq`（`concurrency.test.ts` 的 1..10 唯一性判据在变异下真红）。
+   **仍未验证**：NFS/共享目录（锁文件语义在那里不保证，已在 `a4-memory.md` 写明）。
+4. ~~未验证日志真实增长曲线~~ —— **部分关闭**：`memory show` 现在给得出「N 条（日志 M 个事件 / X KB）」；
+   但**没有**对某个真实项目做长期统计（本文不假装有曲线）。
+5. ~~未核实是否存在离线 GC 脚本~~ —— **已关闭**：没有 memory 的 GC；`daluo gc` 只清会话日志。
+6. **仍开放**：`dream` / `consolidation` 是否有生产写入者未逐个搜（枚举可能是预留）。
+7. ~~未核实 `memory show` 输出~~ —— **已关闭**：渲染字段逐个核对过，并补了规模三件套。
 
 ---
 
