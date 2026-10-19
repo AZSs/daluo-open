@@ -2229,12 +2229,26 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       const 首 = 行.findIndex((l) => l.includes('名称') && l.includes('│'))
       expect(首, '表头在屏上').toBeGreaterThan(-1)
       const 表行: string[] = []
+      let 分隔线 = ''
       for (let i = 首; i < 行.length; i++) {
         const l = 行[i]!
+        if (l.includes('┼')) { 分隔线 = l; continue } // 刀34 的分隔线不是数据行
         if (!l.includes('│')) break
         表行.push(l)
       }
       expect(表行.length, '超宽 ⇒ 在**单元格内**折成多行（不是整行折）').toBeGreaterThan(3)
+      expect(分隔线, '★ 刀34：表头下面有条分隔线').not.toBe('')
+      /** 某个字符落在第几列（按显示列）。 */
+      const 位置 = (l: string, ch: string): number[] => {
+        const 出: number[] = []
+        let 列 = 0
+        for (const c of l) {
+          if (c === ch) 出.push(列)
+          列 += displayWidth(c)
+        }
+        return 出
+      }
+      expect(位置(分隔线, '┼'), '★ 分隔线的十字正对每根竖线').toEqual(位置(表行[0]!, '│'))
       for (const [i, l] of 表行.entries()) {
         if (i === 0) {
           // 条目首行挂 `● `（字形不是空格，2 列）⇒ 缩进只有页边距那 2 格
