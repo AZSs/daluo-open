@@ -389,12 +389,35 @@ describe('消息区按宽折行（screen，刀30）', () => {
     expect(行[行.length - 1], '光标留在最后一行的末尾').toContain('▊')
   })
 
-  it('★ 起手提示按宽折（窄终端下每行都装得下，且折行不会把条目数折多）', () => {
-    const 行 = 起手提示(窄)
-    每行不超(行, 窄)
-    expect(行.length, '第二行（入口清单）在 36 列里要折').toBeGreaterThan(2)
-    expect(行.filter((l) => l.startsWith(mark(GLYPH.system))).length, '首行挂系统色点、一条只有一个首行').toBe(2)
-    for (const l of 行) {
+  /**
+   * 刀44：起手提示**按宽收档**。旧行为是「长句硬折」——46 列实测折出
+   * `· 说一句话就开始（Enter 提交，Ctrl+J 换` + `行）`，末行两个字孤悬。
+   * 现在的判据：宽够就长档（讲全），不够就短档（`Ctrl+J` 与 `!` 让位给 `?` 面板），
+   * **两档都以「每条不折行」为准**——判的是 `displayWidth`，不是拍一个列数阈值。
+   */
+  it('★ 起手提示按宽收档（窄终端换短文案，而不是把长句折出 `行）` 这种残行）', () => {
+    const 短 = 起手提示(窄)
+    每行不超(短, 窄)
+    expect(短.length, '36 列：短档两条各占一行（不再折）').toBe(2)
+    expect(短.every((l) => l.startsWith(mark(GLYPH.system))), '每条自己一个首行（色点）').toBe(true)
+    expect(短.join('\n'), '短档仍然讲**真入口**：Enter / ? / @ / /model').toContain('@ 提文件')
+    expect(短.join('\n'), '`Ctrl+J` 与 `!` 让位（它们的去处是 `?` 面板）').not.toContain('Ctrl+J')
+
+    const 长 = 起手提示(100)
+    expect(长.length, '100 列：长档也一条一行，讲全').toBe(2)
+    expect(长.join('\n'), '宽屏给全：换行键与 `!` 本机命令都在').toContain('Ctrl+J')
+
+    // ★ 判据是**文案有多宽**，不是拍一个列数阈值：40 列刚好放得下短档（33 + 标记 2）、
+    //   放不下长档（54 + 2）⇒ 必须走短档。把一个 40 列附近的魔数当开关就会在这儿折出来。
+    const 中 = 起手提示(40)
+    expect(中.length, '40 列：短档两条仍各占一行').toBe(2)
+    expect(中.join('\n'), '走的是短档（长档在这里放不下）').toContain('? 键位 · @ 提文件')
+
+    // 极窄（两档都装不下）⇒ 交给折行兜底，但一行一字地打转不许发生
+    const 极窄 = 起手提示(24)
+    每行不超(极窄, 24)
+    expect(极窄.filter((l) => l.startsWith(mark(GLYPH.system))).length, '折了也还是一条一个首行').toBe(2)
+    for (const l of 极窄) {
       expect(l.startsWith(mark(GLYPH.system)) || l.startsWith(CONTINUATION), '行首只许是色点或正文列').toBe(true)
     }
   })

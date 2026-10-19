@@ -350,6 +350,24 @@ function plainLines(e: TuiEntry, 宽?: number): string[] {
 }
 
 /**
+ * 起手提示的两档文案（刀44）。
+ *
+ * 为什么分档而不是全交给折行：46 列实测，长句折出来是
+ * `· 说一句话就开始（Enter 提交，Ctrl+J 换` + `行）`——末行只剩两个字孤悬，比短一档难看。
+ * 中文任意字间都能断（刀39 的规矩），所以折行本身没错：错在**让一句话在窄屏上说全**。
+ * 提示是「选讲」的东西（讲得下就讲全），短档少的是 `Ctrl+J` 与 `!` 这两条——
+ * 它们的去处是 `?` 帮助面板（同一份键位表 + 命令表），不是凭空消失。
+ */
+const 提示长 = [
+  '说一句话就开始（Enter 提交，Ctrl+J 换行）',
+  '? 键位与命令 · @ 提文件 · ! 跑本机命令 · /model 换模型',
+]
+const 提示短 = [
+  '说一句话就开始（Enter 提交）',
+  '? 键位 · @ 提文件 · /model 换模型',
+]
+
+/**
  * 空会话的起手提示（刀27）：一句对话都还没有时，消息区摆这两行。
  *
  * 为什么摆（此前那一屏**真的一片空白**）：alt screen 一进去就是整屏空，表头与输入行各挂在屏幕一头，
@@ -361,13 +379,16 @@ function plainLines(e: TuiEntry, 宽?: number): string[] {
  * **它是内容，不是占位行**：一说话就被顶上去。刀18 删掉的那类占位（`⏳ 运行中…`）是**重复状态栏**
  * 已经在说的话；这两行说的是状态栏与表头都没说的「你能做什么」，不重复。
  *
+ * **按宽收档**（刀44）：两档文案里挑「每句都不许折」的那一档（判据就是 `displayWidth`，
+ * 不是拍一个列数阈值——文案一改阈值就漂）。两档都装不下（极窄）才交给折行兜底。
+ *
  * 标记用系统色点 `·`：`bodyView` 的 `lineColor` 会按行首字形把它压暗（提示是路标，不该抢注意力）。
  */
 export function 起手提示(宽?: number): string[] {
-  return [
-    '说一句话就开始（Enter 提交，Ctrl+J 换行）',
-    '? 键位与命令 · @ 提文件 · ! 跑本机命令 · /model 换模型',
-  ].flatMap((l) => 挂标(mark(GLYPH.system), CONTINUATION, l, 宽))
+  const 正文可用 = 宽 === undefined || 宽 <= 0 ? undefined : 宽 - displayWidth(mark(GLYPH.system))
+  const 装得下 = (句: string): boolean => 正文可用 === undefined || displayWidth(句) <= 正文可用
+  const 选 = 提示长.every(装得下) ? 提示长 : 提示短
+  return 选.flatMap((l) => 挂标(mark(GLYPH.system), CONTINUATION, l, 宽))
 }
 
 /**
