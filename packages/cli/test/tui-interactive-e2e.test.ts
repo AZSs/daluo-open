@@ -1223,6 +1223,45 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
     }
   }, 180_000)
 
+  it('★ 刀51：`/r` 不唯一 ⇒ 点名候选（不再说「没有这条命令」）；`/res` 唯一前缀 ⇒ 真的当 `/resume` 走', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMock('text')
+    const tui = startTui(cwd, home, mock.port)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+
+      // 实机原样：用户想 resume，敲了 `/r` 就回车（输入时的补全列表在回车那一刻已经关了，
+      // 所以「其实有三条以 r 开头的命令」这件事只能由**回车之后**的那句话说出来）。
+      tui.write('/r')
+      await sleep(250)
+      tui.write('\r')
+      // 等**提交之后**那句话，别等 `/rename`：补全列表里本来就有 `/rename`，
+      // 在列表还开着的那一帧上断言等于什么都没判（本刀第一版就这么假绿过）。
+      await tui.waitFor((s) => s.includes('不是一条完整命令'), 10_000, '歧义提示')
+      const 屏 = 消息区(tui.screen())
+      expect(屏, '★ 歧义时三条候选都要点名（旧版只回一句「没有 /r 这条命令」）')
+        .toContain('/resume')
+      expect(屏).toContain('/rename')
+      expect(屏).toContain('/rewind')
+      expect(屏, '★ 这是「没打完整」而不是「不存在」——那句话会让人以为 resume 功能没有')
+        .not.toContain('没有 /r 这条命令')
+      expect(屏, '要告诉人怎么往下走（再打几个字 / Tab）').toMatch(/再打几个字|Tab/)
+
+      // 唯一前缀：`/res` 只可能指向 `/resume` ⇒ 直接当它就是 resume（不是再报一次错）
+      tui.write('/res')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('切换会话'), 15_000, '前缀解析到 /resume 面板')
+      // 临时目录里没有历史会话 ⇒ 面板必须解释「为什么空」（空面板等于「按了没反应」）
+      await tui.waitFor((s) => s.includes('还没有历史会话'), 15_000, '空面板的说明')
+      expect(消息区(tui.screen()), '前缀解析成功时不该再落一条报错').not.toContain('不是一条完整命令')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 150_000)
+
   it('★ 刀17c：`/fork` 分叉出新会话并切过去——源会话一个字不改、新话落进新那份', async () => {
     const cwd = await tempDir()
     const home = await tempDir()

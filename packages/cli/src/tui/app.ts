@@ -40,7 +40,7 @@ import {
   insertNewline, insertPaste, insertText, moveDown, moveLeft, moveLineEnd, moveLineStart, moveRight, moveUp,
   redo, undo, type EditorState,
 } from './editor.ts'
-import { filterCommands, helpLines, isKnownCommand, parseCommand } from './commands.ts'
+import { filterCommands, helpLines, lookupCommand, parseCommand } from './commands.ts'
 import { panelWindow, scrollPanel } from './panel.ts'
 import { matchHistory, searchIndex, searchPreview, type SearchState } from './history-search.ts'
 import { applyMention, mentionAt, rankPaths } from './files.ts'
@@ -392,11 +392,21 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    * 否则「打字打错一条命令」会静默变成一次真实的 LLM 回合（既花钱又答非所问）。
    */
   const runCommand = (cmd: { name: string; args: string }): void => {
-    if (!isKnownCommand(cmd.name)) {
+    // 命令名怎么理解（刀51）：精确 > 唯一前缀 > 歧义（点名候选）> 没有这条。
+    // 实机：用户敲 `/r` 想 resume，旧版只回一句「没有 /r 这条命令」——补全列表在回车那一刻已经关了，
+    // 于是「其实有 /resume」这件事在报错里一个字都没有。歧义时**点名候选**，不猜。
+    const 命中 = lookupCommand(cmd.name)
+    if (命中.kind === 'none') {
       setModel((m) => pushSystem(m, `没有 /${cmd.name} 这条命令——用 /help 看全部`))
       return
     }
-    switch (cmd.name) {
+    if (命中.kind === 'ambiguous') {
+      setModel((m) => pushSystem(m,
+        `/${cmd.name} 不是一条完整命令——有 ${命中.candidates.map((c) => `/${c}`).join(' · ')}；再打几个字，或按 Tab 从补全列表里选`))
+      return
+    }
+    const 名 = 命中.name
+    switch (名) {
       // 打印版 `/help`（刀41）：**在来源处折行**——按「内容宽 - 标记宽」折、续行缩进 4 列。
       // 不带宽地交给消息区，`plainLines` 会按同一宽度再折一次，但续行只挂 2 列缩进（`CONTINUATION`），
       // 比条目正文（`GUTTER` 2 列）还浅，读起来像凭空多出来几条命令。`?` 面板那条路本来就带。
@@ -416,13 +426,13 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       case 'vim': 切键位(cmd.args); return
       // 刀25：两条读数面板（`/context` 要的窗口/保留窗口/上一轮实测由面板那边现取）
       case 'cost':
-      case 'context': 面板.openUsagePanel(cmd.name); return
+      case 'context': 面板.openUsagePanel(名); return
       case 'export': 面板.导出(cmd.args); return
       case 'exit': props.onExit(); return
       default:
         // 表里登记了、这里没分派 = 改了命令表忘了改分派。**出声**而不是静默——
         // 静默在这里会表现成「按了没反应」，最难查。
-        setModel((m) => pushSystem(m, `/${cmd.name} 还没接线（命令表与分派不同步）`))
+        setModel((m) => pushSystem(m, `/${名} 还没接线（命令表与分派不同步）`))
         return
     }
   }
