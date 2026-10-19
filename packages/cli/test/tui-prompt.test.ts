@@ -28,7 +28,7 @@ function 键(改: Partial<Key> = {}): Key {
 }
 
 /** 一件权限确认（选项由桥生成：`[允许, 拒绝]`）。 */
-function 权限(question = '工具 bash 需要你拍板：\n命令只读，但会读 .env 的元数据'): PendingPrompt {
+function 权限(question = '要执行：echo GUARD-OK\nGuardian 的疑虑：命令只读，但会读 .env 的元数据'): PendingPrompt {
   return {
     id: 1, kind: 'permission', title: 'bash', question, multiSelect: false,
     options: [{ label: '允许这一次', description: '执行这次调用（仅这次）' }, { label: '拒绝', description: '不执行，把「用户拒绝」回给模型' }],
