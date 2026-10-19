@@ -60,6 +60,12 @@ export interface Session {
   planMode: import('@daluo/core').PlanModeChoice
   /** 请求不变式检查（spec/llm-transport.md 演进3）：缺省关，`DALUO_INVARIANTS=1` 开。 */
   invariants: boolean
+  /**
+   * 危险模式的**运行中开关**（刀62，`/danger`）：改本进程的档位 + Guardian 的审查开关（**不写设置**）。
+   * 装配时的初值仍由 `DALUO_DANGER` 决定（`isDanger()` 是当下值，不是快照）。
+   */
+  setDanger: (on: boolean) => void
+  isDanger: () => boolean
 }
 
 export async function buildSession(cwd: string, resumeLog?: string, 提问?: PromptBridge): Promise<Session> {
@@ -104,6 +110,8 @@ export async function buildSession(cwd: string, resumeLog?: string, 提问?: Pro
     compact: s.compact,
     planMode: s.planMode,
     invariants: s.invariants,
+    setDanger: s.setDanger,
+    isDanger: s.isDanger,
   }
 }
 

@@ -75,6 +75,8 @@ async function 跑一轮(
   verdict: string,
   /** `review` 的人工确认通道（刀58）：不给 = 老行为「review → error」。 */
   confirm?: (question: string) => Promise<boolean>,
+  /** 本会话是否还在审查（刀62）：不给 = 一直审查。 */
+  enabled?: () => boolean,
 ): Promise<{ 内容: string | undefined; log: EventLog; 审查次数: number; 被问: string[] }> {
   // 写一个**不存在**的新文件：若写已存在的文件，write_file 自己的 read-first 门会先拦下，
   // guardian 那条 `tools/execute` 钩子根本轮不到（这条 fixture 修正就是被第一版判据当场抓出来的）
@@ -91,6 +93,7 @@ async function 跑一轮(
     ...(confirm === undefined ? {} : {
       guardianConfirm: async (q: string) => { 被问.push(q); return confirm(q) },
     }),
+    ...(enabled === undefined ? {} : { guardianEnabled: enabled }),
   })
   const logFile = join(dir, 's.jsonl')
   try {
@@ -170,6 +173,19 @@ describe('Guardian review → 人工确认（刀58）', () => {
     const 载荷 = out?.type === 'tool/result' ? (out.output as { error?: string }) : {}
     expect(载荷.error).toContain('用户拒绝执行')
     expect(载荷.error).not.toContain('Guardian 拒绝：')
+  })
+
+  /**
+   * **运行中的开关**（刀62，TUI 的 `/danger`）：装配层要把 `guardianEnabled` 一路透到 listener 上。
+   * 这条用真装配 + 真 runner 钉住透传——单测只能证明 listener 认这个回调（`guardian.test.ts`），
+   * 证明不了「壳拨了开关之后，真正跑起来那一轮就不再审查」。
+   */
+  it('★ guardianEnabled 返回 false ⇒ 真循环里**一次审查请求都没有**，工具照常执行', async () => {
+    const dir = await tempDir()
+    const r = await 跑一轮(dir, '{"outcome":"deny","reason":"本该拦下的"}', undefined, () => false)
+
+    expect(r.审查次数, '开关关着 ⇒ 一个审查请求都不该发').toBe(0)
+    expect(r.内容, '★ 没审查也照常执行（这就是「绕过」的语义，不是「拒绝」）').toBe('v2\n')
   })
 
   it('★ 没有确认通道时行为**逐字不变**（run/headless 那条路：review → error，不问人）', async () => {

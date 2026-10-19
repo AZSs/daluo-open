@@ -228,6 +228,10 @@ export function statusItems(o: {
   return [
     { label: '模型', describe: 素.model, value: '' },
     { label: '计划档', describe: 素.plan, value: '' },
+    // 危险模式（刀62）：开着才占一行——它比上面几项都该被看见（审查被绕过 ≠ 权限档寻常）
+    ...(素.danger === true
+      ? [{ label: '危险模式', describe: '开（本会话）：Guardian 审查被绕过，权限档固定 danger-full；policy 硬墙与工具校验仍在', value: '' }]
+      : []),
     // 上下文水位 = **上一轮**的 promptTokens（口径见 `status-bar.ts` 文件头①）
     ...(素.context === undefined ? [] : [{ label: '上下文', describe: 状态段文案.context(素.context), value: '' }]),
     { label: '本会话 token', describe: `↑${素.tokens.prompt} ↓${素.tokens.completion}`, value: '' },

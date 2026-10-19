@@ -213,6 +213,10 @@ export interface SessionSetup {
    * 壳层用它决定要不要在状态栏/启动行提醒（**安全面被改动这件事要看得到**）。
    */
   danger: boolean
+  /** **运行中**开关危险模式（刀62）：TUI 的 `/danger` 用它——改的是本进程的档位与 Guardian 的审查开关，不写设置。 */
+  setDanger: (on: boolean) => void
+  /** 当下是不是危险模式（`setDanger` 之后**立刻**反映；`danger` 那个字段只是装配时的快照）。 */
+  isDanger: () => boolean
   invariants: boolean
   /**
    * **显式缓存断点**（`spec/llm-transport.md` 演进「显式断点」，`G1-03`）：`DALUO_LLM_CACHE_BREAKPOINTS=1` 开，
@@ -281,10 +285,17 @@ export async function setupSession(input: {
   const llm = new LlmClient(config)
   // 危险模式（`DALUO_DANGER=1`）：不挂 Guardian + 权限档固定 danger-full（见 `dangerModeFromEnv`）。
   // 两者一起放开才叫「危险模式」——只关审查、档位却停在 workspace 的话，副作用动作照样会 ask。
-  const danger = dangerModeFromEnv(env)
-  const profile = danger ? 'danger-full' : parseProfileEnv(env)
+  /**
+   * 危险模式**可变**（刀62）：`DALUO_DANGER=1` 只管初值；TUI 可以用 `/danger` 在**运行中**开关它
+   * （`setDanger`）。它是进程内状态，**不写设置**——「永久关掉审查」该由启动 env 决定，
+   * 不该被某个命令悄悄写进配置。
+   */
+  let dangerOn = dangerModeFromEnv(env)
+  const profile = dangerOn ? 'danger-full' : parseProfileEnv(env)
   const esc = setupEscalation(profile)
-  const getProfile = (): PolicyProfile => esc?.escalation.profile ?? profile
+  // 读**当下**的那个值（不再是装配期常量）：关掉危险模式时要落回 `DALUO_PROFILE` 的档位
+  // （`esc.escalation.profile` 是会话内提升后的档，提升过就按提升后的算）。
+  const getProfile = (): PolicyProfile => (dangerOn ? 'danger-full' : (esc?.escalation.profile ?? profile))
 
   const memory = await restoreMemoryStores(cwd)
   const assembly = await assembleTools({ cwd, env, memory })
@@ -311,12 +322,16 @@ export async function setupSession(input: {
     // **技能目录自动进只读白名单**（R16，spec/skills-portability.md）：技能根与策略根是同一份事实，
     // 分两处写必然漂 ⇒ 这里并入（`DALUO_SKILL_ROOTS` 配一次就够，脚本跑得到）。
     policy: { profile, getProfile, ...(技能根.length > 0 ? { readOnlyRoots: 技能根.map((r) => r.dir) } : {}) },
-    // 危险模式不挂 Guardian（`guardianLlm` 缺省即「不挂」，见 `assembleDecisionContext`）。
+    // 危险模式**启动时关**就不挂 Guardian（`guardianLlm` 缺省即「不挂」，见 `assembleDecisionContext`）；
+    // 启动时开着就照常挂，但给一个 `guardianEnabled` 回调（刀62）：`/danger on` 之后它返回 false，
+    // 审查被**绕过**而不是「摘掉」——插件汇报与 `/status` 里因此还看得见 guardian，
+    // 与「没挂」区分得开（摘不掉的 listener 不该假装被摘掉了）。
     // `guardianConfirm`（`spec/permission-response.md` 演进的补口）：`review` 那一态当场问人，
     // 而不是回一条 error 让模型自己绕路。有通道才给——没有通道（headless/CI）保持「review → error」。
-    ...(danger ? {} : {
+    ...(profile === 'danger-full' && dangerOn ? {} : {
       guardianLlm: llm,
       ...(input.confirm ? { guardianConfirm: input.confirm } : {}),
+      guardianEnabled: () => !dangerOn,
     }),
     ...(assembly.probe ? { afterEditDiag: assembly.probe } : {}),
     ...(input.pluginReport ? { report: input.pluginReport } : {}),
@@ -324,7 +339,7 @@ export async function setupSession(input: {
     pluginLoadDeadlineMs: pluginLoadDeadlineMsFromEnv(env),
   })
   // 开启时**出声一次**：这条开关改的是安全面，不该静悄悄生效（同 `spec/plugin-system.md` 决策 7）。
-  if (danger) {
+  if (dangerOn) {
     ;(input.pluginReport ?? ((l: string) => process.stderr.write(`${l}\n`)))(
       '⚠ 危险模式（DALUO_DANGER=1）：不挂 Guardian 审查，权限档固定 danger-full；policy 硬墙与工具校验仍在',
     )
@@ -386,7 +401,10 @@ export async function setupSession(input: {
     compact: sessionCompactBudget(config.contextWindowTokens, env),
     planMode: parsePlanModeEnv(env),
     // 请求不变式检查（spec/llm-transport.md 演进3）：**缺省关**，`DALUO_INVARIANTS=1` 开
-    danger,
+    danger: dangerOn,
+    /** **运行中**开关危险模式（刀62，TUI 的 `/danger`）：返回之后 `getProfile()` 与 Guardian 的 `enabled` 立刻跟着变。 */
+    setDanger: (on: boolean): void => { dangerOn = on },
+    isDanger: (): boolean => dangerOn,
     invariants: env.DALUO_INVARIANTS === '1',
     cacheBreakpoints: env.DALUO_LLM_CACHE_BREAKPOINTS === '1',
     autoTitle: env.DALUO_SESSION_AUTO_TITLE === '1',

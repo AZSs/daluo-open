@@ -43,13 +43,21 @@ export function policyEntry(config: PolicyConfig): PluginEntry {
  * `confirm` 是 `review` 那一态的**人工确认通道**（`spec/permission-response.md` 演进的补口）：
  * 不给就保持「review → error」的老行为（`run`/headless 那条路），给了就当场问人。
  */
-export function guardianEntry(llm: LlmClient, confirm?: (question: string) => Promise<boolean>): PluginEntry {
+export function guardianEntry(
+  llm: LlmClient,
+  confirm?: (question: string) => Promise<boolean>,
+  /** 本会话是否还在审查（刀62：危险模式可以在运行中开关，见 `createGuardianListener` 的 `enabled`）。 */
+  enabled?: () => boolean,
+): PluginEntry {
   return {
     id: 'guardian',
     plugin: {
       name: 'guardian',
       apply(ctx: Context, cfg: unknown) {
-        ctx.on('tools/execute', createGuardianListener(cfg as LlmClient, confirm === undefined ? {} : { confirm }))
+        ctx.on('tools/execute', createGuardianListener(cfg as LlmClient, {
+          ...(confirm === undefined ? {} : { confirm }),
+          ...(enabled === undefined ? {} : { enabled }),
+        }))
       },
     },
     config: llm,
@@ -81,6 +89,8 @@ export interface DecisionEntriesInput {
    * 与 `guardianLlm` 分开两个字段：**审查要 LLM、确认要人**，只有 TUI/chat 这类交互入口两者都有。
    */
   guardianConfirm?: (question: string) => Promise<boolean>
+  /** 本会话是否还在审查（刀62，缺省一直审查）：危险模式在 TUI 里开关时由壳给这个回调。 */
+  guardianEnabled?: () => boolean
   /** 给了就挂后置诊断（缺省不挂：LSP 未装配时没有 probe）。 */
   afterEditDiag?: DiagnosticsProbeFn
 }
@@ -98,7 +108,7 @@ export interface DecisionEntriesInput {
 export function decisionEntries(input: DecisionEntriesInput): PluginEntry[] {
   const entries: PluginEntry[] = [policyEntry({ enableBashSandbox: true, ...input.policy, cwd: input.cwd })]
   if (input.guardianLlm !== undefined) {
-    entries.push(guardianEntry(input.guardianLlm, input.guardianConfirm))
+    entries.push(guardianEntry(input.guardianLlm, input.guardianConfirm, input.guardianEnabled))
   }
   if (input.afterEditDiag !== undefined) entries.push(afterEditDiagEntry(input.afterEditDiag))
   return entries

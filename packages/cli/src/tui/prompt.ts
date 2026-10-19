@@ -70,6 +70,18 @@ export interface PromptState {
   text: string
 }
 
+/**
+ * 权限右侧那两个答案的文案**按场景覆盖**（刀62）。
+ *
+ * 缺省那两句（`允许这一次` / `拒绝`）说的是**工具调用**。可这条通道不只给工具用：`/danger` 也是
+ * 「要你点头才能改的一件事」，而它屏幕上写着「允许这一次 · 执行这次调用」——答非所问（刀61 那条
+ * 「问句要有对象」的同一类毛病：字对，指的东西不对）。位置语义不变（`[0]` 允许 / `[1]` 拒绝）。
+ */
+export interface 确认选项 {
+  允许?: PromptOption
+  拒绝?: PromptOption
+}
+
 /** 权限那两侧的固定文案：**允诺在前、拒在后**（与 `readline` 的 `[y/N]` 同序，但默认焦点在拒）。 */
 const 允许项: PromptOption = { label: '允许这一次', description: '执行这次调用（仅这次）' }
 const 拒绝项: PromptOption = { label: '拒绝', description: '不执行，把「用户拒绝」回给模型' }
@@ -345,7 +357,7 @@ export interface PromptBridge {
   /** 这一入口有没有 UI（headless `daluo tui <prompt>` 没有 ⇒ 不要给 core 装任何通道）。 */
   readonly 可用: boolean
   /** 权限确认（`RunInput.askUser` 的形状）。不可用 ⇒ 恒 `false`（fail-safe 偏拒）。 */
-  confirm: (question: string) => Promise<boolean>
+  confirm: (question: string, 选项?: 确认选项) => Promise<boolean>
   /** 模型提问（`RunInput.askQuestion` 的形状）。不可用 ⇒ 抛（工具变 error，不留悬挂）。 */
   ask: (q: UserQuestion) => Promise<UserAnswer>
   /** 队首那件（没有就是 `null`）——`useSyncExternalStore` 的 `getSnapshot`。 */
@@ -360,10 +372,13 @@ interface Waiter {
   resolve: (reply: PromptReply) => void
 }
 
-/** 权限那一侧的两个候选：位置有意义（`[0]` 允许 / `[1]` 拒绝），见 `选()`。 */
-function 权限问题(question: string): { question: string; options: PromptOption[] } {
+/**
+ * 权限那一侧的两个候选：位置有意义（`[0]` 允许 / `[1]` 拒绝），见 `选()`。
+ * 文案可被这一次覆盖（见 `确认选项`），位置语义不动。
+ */
+function 权限问题(question: string, 文案?: 确认选项): { question: string; options: PromptOption[] } {
   // 第一行习惯上已经是「Guardian 拿不准…」这类句子；有换行就用第一行当标题外的正文，原样保留。
-  return { question: question.trim(), options: [允许项, 拒绝项] }
+  return { question: question.trim(), options: [文案?.允许 ?? 允许项, 文案?.拒绝 ?? 拒绝项] }
 }
 
 export function createPromptBridge(opts: { 可用: boolean }): PromptBridge {
@@ -394,9 +409,9 @@ export function createPromptBridge(opts: { 可用: boolean }): PromptBridge {
     current: () => 队[0]?.prompt ?? null,
     subscribe: (fn) => { 听众.add(fn); return () => { 听众.delete(fn) } },
     settle,
-    confirm: async (question: string): Promise<boolean> => {
+    confirm: async (question: string, 选项?: 确认选项): Promise<boolean> => {
       if (!opts.可用) return false // fail-safe 偏拒（同 `createConfirmChannel` 无 tty 的处置）
-      const { question: 正, options } = 权限问题(question)
+      const { question: 正, options } = 权限问题(question, 选项)
       const reply = await 问({ kind: 'permission', title: '', question: 正, options, multiSelect: false })
       return reply.kind === 'permission' ? reply.allow : false
     },

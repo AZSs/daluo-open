@@ -332,6 +332,8 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     return {
       model: 模型,
       ...(vimOn ? { vim: vim.mode } : {}),
+      // 危险模式（刀62）：装配方那份可变状态，**现读**——它不是 React state，靠 `/danger` 的回执触发重渲染。
+      ...(props.isDanger() ? { danger: true } : {}),
       plan: props.meta.plan,
       busy,
       interrupted,
@@ -389,6 +391,10 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     loadTheme: props.loadTheme,
     switchTheme: props.switchTheme,
     setTheme,
+    // `/danger`（刀62）：确认走 ask 那条同源通道；开关直接接到 setupSession 的可变状态上
+    确认: props.confirm,
+    isDanger: props.isDanger,
+    setDanger: props.setDanger,
     loadUsage: props.loadUsage,
     // `/cost` `/context` 要的壳侧素材（刀25/刀26）：这里是**当下的**读数，故给取值函数而不是常量
     usageContext: () => ({
@@ -455,6 +461,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       case 'compact': 面板.compact(); return
       case 'rename': 面板.rename(cmd.args); return
       case 'theme': 面板.theme(cmd.args); return
+      case 'danger': 面板.danger(cmd.args); return
       case 'vim': 切键位(cmd.args); return
       // 刀25：两条读数面板（`/context` 要的窗口/保留窗口/上一轮实测由面板那边现取）
       case 'cost':

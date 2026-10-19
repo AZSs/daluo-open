@@ -21,6 +21,7 @@ import { 模型值, 解模型值, sameTarget, type ModelChoice, type ModelChoice
 import type { CompactResult } from './compact.ts'
 import type { 导出结果 } from './export.ts'
 import type { Theme } from './theme.ts'
+import type { 确认选项 } from './prompt.ts'
 import type { TuiEntry } from './screen.ts'
 
 /** 一条「写会话日志」类动作的结果：失败带原因（壳把它打进消息区，不静默）。 */
@@ -109,6 +110,15 @@ export interface PanelActionDeps<Info extends SessionFace> {
   /** 采纳之后把壳里那份主题换掉（真相在设置里，壳这份只管当下渲染）。 */
   setTheme: (theme: Theme) => void
   /**
+   * 危险模式的运行中开关（刀62 `/danger`）：**先问人**——改的是安全面。确认条与权限确认**共用同一条
+   * 通道**（它本来就是「要你拍板」那条）；没有通道（headless）⇒ 恒 false，开不起来（fail-safe）。
+   */
+  确认: (question: string, 选项?: 确认选项) => Promise<boolean>
+  /** 当下是不是危险模式（决定「不带参数」往哪边翻，回执要说清前后）。 */
+  isDanger: () => boolean
+  /** 真拨开关（装配方接到 `setupSession` 的 `setDanger`）：**不写设置**，退出即恢复 env 那份。 */
+  setDanger: (on: boolean) => void
+  /**
    * 读本会话的账（刀25 `/cost` `/context`）：**IO 在装配方**（`replayFile` 那份日志 + 定价表），
    * 壳只把回来的数摆成行（`usage-panel.ts` 的纯函数）。两个面板共用这一次读——它们看的是同一份日志。
    */
@@ -156,6 +166,8 @@ export interface PanelActions {
   compact: () => void
   /** `/theme [system|dark|light]`（刀19）：不带参数开选择器，带了就直切。 */
   theme: (args: string) => void
+  /** `/danger [on|off]`（刀62）：先确认再拨；不带参数就反过来。 */
+  danger: (args: string) => void
   /** `/export [路径]`（刀26）：把本会话转写成 Markdown 落盘（缺省落点由装配方定）。 */
   导出: (args: string) => void
   /** 面板里按 Enter 采纳（`intent` 决定落到哪个上）。 */
@@ -254,6 +266,52 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
       deps.setTheme(r.theme)
       deps.pour(r.lines.join('\n'))
     })
+  }
+
+  /**
+   * `/danger [on|off]`（刀62）：危险模式的**运行中**开关。
+   *
+   * 三条纪律：① **要问人**——改的是安全面，不弹出确认就等于一个命令把审查关了；
+   * ② **只影响本会话**（`setDanger` 不写设置）：下次启动仍由 `DALUO_DANGER` 决定，
+   *    「永久关掉」该是一个显式的启动决定，不该被某个命令悄悄做进配置；
+   * ③ **出声**（开与关都说，含「现在还留着什么」）——这条开关改的是安全面，静悄悄生效最坏。
+   */
+  const danger = (args: string): void => {
+    const 参 = args.trim().toLowerCase()
+    const 目标 = 参 === ''
+      ? !deps.isDanger()
+      : 参 === 'on' || 参 === '1' || 参 === 'true'
+        ? true
+        : 参 === 'off' || 参 === '0' || 参 === 'false'
+          ? false
+          : undefined
+    if (目标 === undefined) {
+      deps.pour('用法：/danger on|off（不带参数就切换）')
+      return
+    }
+    if (目标 === deps.isDanger()) {
+      deps.pour(`危险模式已经是「${目标 ? '开' : '关'}」——要改就用 /danger ${目标 ? 'off' : 'on'}`)
+      return
+    }
+    if (!目标) {
+      // 关**不需要**确认：它是「恢复审查」，往安全那边走的一步不该还要人点头。
+      deps.setDanger(false)
+      deps.pour('危险模式已关闭：Guardian 恢复审查，权限档回到环境里那份（DALUO_PROFILE）')
+      return
+    }
+    void deps.确认('开启危险模式：Guardian 审查被绕过、权限档固定 danger-full？\n只影响本会话（退出即恢复）；policy 硬墙与工具校验仍在', {
+      // 选项文案跟着场景走：这条路**不是**工具调用，写「执行这次调用」是答非所问（刀61 的同一类毛病）
+      允许: { label: '开启危险模式', description: '本会话内绕过 Guardian 审查，档位固定 danger-full' },
+      拒绝: { label: '保持现状', description: '不开，审查与档位都不动' },
+    })
+      .then((允许) => {
+        if (!允许) {
+          deps.pour('危险模式：已取消（安全面不变）')
+          return
+        }
+        deps.setDanger(true)
+        deps.pour('⚠ 危险模式已开启（本会话）：Guardian 审查被绕过，权限档固定 danger-full；policy 硬墙与工具校验仍在。再打 /danger 可关回来')
+      })
   }
 
   /** 采纳选择器里光标那项（刀16）：写日志 + 换之后的模型；失败如实进消息区。 */
@@ -431,5 +489,5 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
     切({ kind: 'rewind', toSeq: Number(项.value) }, '回退失败')
   }
 
-  return { openModelPanel, openSessionPanel, openRewindPanel, openThemePanel, openUsagePanel, newSession, fork, rewind, rename, compact, theme, 导出, acceptModel, acceptSession, acceptRewind, acceptTheme }
+  return { openModelPanel, openSessionPanel, openRewindPanel, openThemePanel, openUsagePanel, newSession, fork, rewind, rename, compact, theme, danger, 导出, acceptModel, acceptSession, acceptRewind, acceptTheme }
 }

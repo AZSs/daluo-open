@@ -74,6 +74,40 @@ describe('CircuitBreaker', () => {
   })
 })
 
+/**
+ * **运行中的开关**（刀62，TUI 的 `/danger`）：`enabled` 返回 false 时这不叫「把 guardian 摘掉」，
+ * 而是「审查被绕过」——listener 还在，插件汇报与 `/status` 里因此仍看得见它（摘不掉的别假装摘掉了）。
+ */
+describe('createGuardianListener 的 enabled 开关（刀62）', () => {
+  it('★ enabled 返回 false ⇒ **一次 LLM 都不调**，高风险工具直接执行', async () => {
+    // 「没调 LLM」的证据只能是**请求次数**（不是「结果是对的」——放行的结果与「审了但 approve」一样）
+    let 请求数 = 0
+    const fetchMock = (async () => {
+      请求数 += 1
+      return new Response(JSON.stringify({
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '{"outcome":"deny","reason":"该拒的"}' } }],
+      }), { status: 200 })
+    }) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+    const listener = createGuardianListener(llm, { enabled: () => false })
+    const r = await listener({ toolCallId: 'c', toolName: 'bash', input: { command: 'rm -rf build' } }, async () => ({ kind: 'success' as const, output: 'ran' }))
+    expect(请求数, '关掉审查 ⇒ 一个审查请求都不该发').toBe(0)
+    expect(r, '那条 deny 没机会发生').toEqual({ kind: 'success', output: 'ran' })
+  })
+
+  it('★ 开关是**每次现问**的：同一份 listener，先开后关，第二次就恢复审查', async () => {
+    let on = false
+    const listener = createGuardianListener(mockLlm('{"outcome":"deny","reason":"危险"}'), { enabled: () => on })
+    const 跑 = async (): Promise<string> => {
+      const r = await listener({ toolCallId: 'c', toolName: 'bash', input: { command: 'x' } }, async () => ({ kind: 'success' as const, output: 'ran' }))
+      return r.kind
+    }
+    expect(await 跑(), '关着 ⇒ 放行').toBe('success')
+    on = true
+    expect(await 跑(), '开着 ⇒ 审查拦下').toBe('error')
+  })
+})
+
 describe('createGuardianListener（tools/execute listener）', () => {
   it('低风险工具 → 直通 next（不调 LLM）', async () => {
     const llm = mockLlm('{}')

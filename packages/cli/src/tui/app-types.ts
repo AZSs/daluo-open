@@ -18,7 +18,7 @@ import type { 导出结果 } from './export.ts'
 import type { ModelChoice, ModelChoices, ModelTarget } from './models.ts'
 import type { FileIndex } from './file-index.ts'
 import type { ModelSwitchResult, SwitchResult, SwitchTarget, ThemeSwitchResult } from './panels.ts'
-import type { PromptBridge } from './prompt.ts'
+import type { PromptBridge, 确认选项 } from './prompt.ts'
 import type { GitFacts, ModelDelta } from '@daluo/core'
 
 /** 工具事件（结构透传 core 的 onToolCall/onToolResult——spec/tui.md 刀3）。
@@ -159,6 +159,14 @@ export interface TuiAppProps {
   loadTheme: () => Promise<{ items: DialogItem[]; note: string }>
   /** 换主题（刀19）：写设置 + 立即生效；写不进去就**不换**并如实报错（见 `panels.ts` 同名处）。 */
   switchTheme: (选择: string) => Promise<ThemeSwitchResult>
+  /**
+   * 危险模式的运行中开关（刀62 `/danger`）：三个都是**取值/拨动**函数，装配方直接接到
+   * `setupSession` 的 `setDanger` / `isDanger` 上（进程内状态，不写设置）。
+   * 确认走 `confirm`——与权限 ask **同一条通道**，它本来就是「要你拍板」那条。
+   */
+  confirm: (question: string, 选项?: 确认选项) => Promise<boolean>
+  isDanger: () => boolean
+  setDanger: (on: boolean) => void
   /**
    * 读本会话的账（刀25 `/cost` `/context`）：装配方读会话日志派生（`usageForLog`：累计 + 按模型费用 +
    * 当前压力），壳只负责把它摆成行。**一次读、两个面板共用**——它们看的是同一份日志。

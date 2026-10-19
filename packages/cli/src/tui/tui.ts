@@ -661,6 +661,11 @@ export async function tuiChat(argv: string[]): Promise<void> {
       exportSession: 导出会话, // 刀26 `/export`：只读重放 + 写 Markdown（缺省落点 `.daluo/exports/`）
       loadTheme: 列主题,
       switchTheme: 换主题,
+      // `/danger`（刀62）：确认走**同一块提问 UI**（`提问.confirm` 就是权限 ask 那条），
+      // 开关直接接到会话装配给出的可变状态上（不写设置，退出即恢复 env 那份）。
+      confirm: 提问.confirm,
+      isDanger: s.isDanger,
+      setDanger: s.setDanger,
       initialVim: 起手键位, // vim 按键模式（刀24）
       switchVim: 换键位,
       run,

@@ -317,6 +317,32 @@ describe('危险模式（DALUO_DANGER，刀57）', () => {
     }
   })
 
+  it('★ 运行中开关（刀62）：setDanger 之后 getProfile 立刻跟着变，Guardian 由「挂着的」变成「绕过」', async () => {
+    const 行: string[] = []
+    const s = await setupSession({
+      cwd: await tempDir(),
+      sessionId: 's1',
+      env: { ...ENV, DALUO_PROFILE: 'read-only' }, // 启动时**不是**危险模式
+      configHome: await tempDir(),
+      pluginReport: (l) => 行.push(l),
+    })
+    try {
+      expect(s.isDanger(), '初值来自 env（没设 ⇒ 关）').toBe(false)
+      expect(s.getProfile(), '档位照 DALUO_PROFILE').toBe('read-only')
+      s.setDanger(true)
+      expect(s.isDanger(), '开关真的拨了（不是只改了个显示值）').toBe(true)
+      expect(s.getProfile(), '★ 档位立刻拉平到 danger-full——只关审查、档位不动就是半开').toBe('danger-full')
+      s.setDanger(false)
+      expect(s.getProfile(), '★ 关回来要落回环境里那份档位（不是停在 danger-full）').toBe('read-only')
+      // 启动时关 ⇒ guardian 是**挂着的**（刀62 起不再「摘掉」，而是被 enabled 回调绕过——
+      // 摘不掉的 listener 不该假装被摘掉了；`/status` 与插件汇报据此还能说清「它在，只是不跑」）
+      expect(行.join('\n'), '启动时不是危险模式 ⇒ guardian 照常装载').toContain('guardian 已装载')
+    } finally {
+      await s.assembly.close()
+      await s.decision.fiber.dispose()
+    }
+  })
+
   it('★ DALUO_DANGER=1：不挂 Guardian、低档也被拉平到 danger-full、且**出声**', async () => {
     const 行: string[] = []
     const s = await setupSession({

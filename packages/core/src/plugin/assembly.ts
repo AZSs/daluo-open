@@ -53,6 +53,8 @@ export interface DecisionAssemblyInput {
   guardianLlm?: LlmClient
   /** Guardian `review` 的人工确认通道（不给 = 保持「review → error」；见 `builtins.ts` 的 `guardianConfirm`）。 */
   guardianConfirm?: (question: string) => Promise<boolean>
+  /** 本会话是否还在审查（刀62，缺省一直审查；危险模式运行中开关时由壳给）。 */
+  guardianEnabled?: () => boolean
   /** 给了就挂后置诊断（LSP 装配成功时给）。 */
   afterEditDiag?: DiagnosticsProbeFn
   /** 覆盖 HOME（测试隔离用）。 */
@@ -89,13 +91,14 @@ export interface DecisionAssembly {
 
 /** 组装条目表（不建 ctx、不装载）——给需要在建 context 之前就知道"会装什么"的调用方。 */
 export async function resolveDecisionEntries(
-  input: Pick<DecisionAssemblyInput, 'cwd' | 'env' | 'policy' | 'guardianLlm' | 'guardianConfirm' | 'afterEditDiag' | 'home'>,
+  input: Pick<DecisionAssemblyInput, 'cwd' | 'env' | 'policy' | 'guardianLlm' | 'guardianConfirm' | 'guardianEnabled' | 'afterEditDiag' | 'home'>,
 ): Promise<{ entries: PluginEntry[]; baseUrl: string; sources: string[] }> {
   const builtin = decisionEntries({
     cwd: input.cwd,
     ...(input.policy ? { policy: input.policy } : {}),
     ...(input.guardianLlm ? { guardianLlm: input.guardianLlm } : {}),
     ...(input.guardianConfirm ? { guardianConfirm: input.guardianConfirm } : {}),
+    ...(input.guardianEnabled ? { guardianEnabled: input.guardianEnabled } : {}),
     ...(input.afterEditDiag ? { afterEditDiag: input.afterEditDiag } : {}),
   })
   const config: ResolvePluginConfigInput = { cwd: input.cwd, env: input.env, ...(input.home ? { home: input.home } : {}) }
