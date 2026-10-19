@@ -12,7 +12,8 @@ import {
   bodyHeight, CARD_RULE, CHROME_ROWS, contentWidth, CONTINUATION, divider, GLYPH, GUTTER, headerLine, mark,
   PAGE_MARGIN, shortenPath,
 } from '../src/tui/layout.ts'
-import { bodyRows, helpHint, inputWindow, menuRow } from '../src/tui/chrome.ts'
+import { bodyRows, dialogPadRows, dialogPanelHeight, helpHint, inputWindow, menuRow } from '../src/tui/chrome.ts'
+import { openDialog } from '../src/tui/dialog.ts'
 import { displayWidth } from '../src/tui/text-width.ts'
 import {
   applyReasoningDelta, applyStreamDelta, bodyLines, emptyTui, finishAssistant, pushSystem, pushToolCall,
@@ -469,6 +470,43 @@ describe('帮助面板的提示行（helpHint，刀45）', () => {
     const 行 = helpHint({ above: 0, below: 0 }, 78)
     expect(行).not.toContain('还有')
     expect(行).toContain('Esc/? 关闭')
+  })
+})
+
+/**
+ * ★ 刀47：模态面板**钉底**——面板 + 补行恒等于消息区高度。
+ *
+ * 真帧（46×24，`/model`）：整帧只有 **12 行**内容（面板 6 行 + 表头 + 分隔线 + 提示），
+ * 终端下半屏留着上一帧的像素（重影）。根因：`bodyView` 的面板分支**绕过**了 `bodyRows` 的钉底
+ * ——「消息区恒占 `height` 行」这条不变量只在对话/帮助两条路上落了地。
+ */
+describe('模态面板钉底（dialogPanelHeight / dialogPadRows，刀47）', () => {
+  const 项 = (n: number) => Array.from({ length: n }, (_, i) => ({ label: `m${i}`, describe: '', value: `m${i}` }))
+
+  it('★ 短面板（/model 那种）：面板占几行 + 补几行 = 消息区高度', () => {
+    const d = openDialog('select', '选择模型', 项(1))
+    const 占 = dialogPanelHeight(d, 44, 20)
+    expect(占, '标题 + 过滤 + 1 项 + 上下框').toBe(5)
+    expect(占 + dialogPadRows(d, 44, 20), '★ 加起来正好是消息区高度（少一行就重影）').toBe(20)
+  })
+
+  it('长面板：先被 `DIALOG_ROWS` 夹住、再被可用高度夹住，剩余照样补（绝不超出消息区）', () => {
+    const d = openDialog('select', '选择模型', 项(50))
+    expect(dialogPanelHeight(d, 44, 20), '50 项也不会把面板撑到 20 行以上').toBeLessThanOrEqual(20)
+    expect(dialogPanelHeight(d, 44, 5), '可用高度更小时按它夹（上下框各占 1）').toBe(5)
+    expect(dialogPadRows(d, 44, 5)).toBe(0)
+  })
+
+  it('不变量：任何高度下 `面板 + 补行 === 高度`，且补行不为负', () => {
+    // 高度 < 3 时面板自己最小也要 3 行（上下框 + 一行正文），这一档靠 ink 裁——不在本不变量的射程内。
+    for (const 高度 of [3, 5, 12, 20, 34]) {
+      for (const 条 of [1, 5, 50]) {
+        const d = openDialog('select', '选择模型', 项(条))
+        const 占 = dialogPanelHeight(d, 44, 高度)
+        expect(占 + dialogPadRows(d, 44, 高度), `高度=${高度} 条=${条}`).toBe(高度)
+        expect(dialogPadRows(d, 44, 高度)).toBeGreaterThanOrEqual(0)
+      }
+    }
   })
 })
 

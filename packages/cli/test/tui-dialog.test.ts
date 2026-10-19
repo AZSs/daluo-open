@@ -196,3 +196,46 @@ describe('dialogHint（状态栏让给面板）', () => {
     expect(info).not.toContain('采纳')
   })
 })
+
+/**
+ * ★ 刀46：模态面板那一行提示**按宽收档**，绝不折行。
+ *
+ * 真帧（46×24，`/status`）：`会话状态 · ↑↓/PgUp/PgDn 翻行 · Esc/Enter ` + 续行 `关闭`——整帧正好吃掉
+ * 24 行，**输入区那一行被顶出屏幕**。收档只丢「怎么用」不丢「怎么退」，故每档都以 `Esc` 收尾。
+ */
+describe('dialogHint 按宽收档（刀46）', () => {
+  const 窄 = (kind: 'select' | 'info', 宽: number, title = '会话状态'): string =>
+    dialogHint(openDialog(kind, title, []), 宽)
+
+  it('宽裕时全档（键一个不少）', () => {
+    const sel = 窄('select', 78, '选择模型')
+    expect(sel).toContain('↑↓ 选择')
+    expect(sel).toContain('打字过滤')
+    expect(sel).toContain('Enter 采纳')
+    expect(窄('info', 78)).toContain('↑↓/PgUp/PgDn 翻行')
+  })
+
+  it('★ 真帧那两档：42 列（46 终端）下说完整句、退出方式还在', () => {
+    const info = 窄('info', 42)
+    expect(info, '42 列能装下收窄一档（翻行还留着，两个键并成一个写法）').toBe('会话状态 · PgUp/PgDn 翻行 · Esc 关闭')
+    expect(displayWidth(info)).toBeLessThanOrEqual(42)
+    const sel = 窄('select', 42, '选择模型')
+    expect(displayWidth(sel)).toBeLessThanOrEqual(42)
+    expect(sel).toContain('Esc 取消')
+    expect(sel, '丢的是「怎么用」里较次的那一段').not.toContain('打字过滤')
+  })
+
+  it('★ 宽度不变量：任何宽度都不超宽、且总说得出怎么退出去', () => {
+    for (const 宽 of [0, 1, 8, 18, 26, 30, 42, 50, 66, 78, 120]) {
+      for (const kind of ['select', 'info'] as const) {
+        const 文 = 窄(kind, 宽, '选择模型')
+        expect(displayWidth(文), `${kind}@${宽} 超宽了：${文}`).toBeLessThanOrEqual(宽)
+        if (宽 >= displayWidth('Esc 取消')) expect(文, `${kind}@${宽} 没写怎么退：${文}`).toMatch(/Esc/)
+      }
+    }
+  })
+
+  it('不给宽 ⇒ 老行为（全档、不裁）', () => {
+    expect(dialogHint(openDialog('info', '会话状态', []))).toBe('会话状态 · ↑↓/PgUp/PgDn 翻行 · Esc/Enter 关闭')
+  })
+})

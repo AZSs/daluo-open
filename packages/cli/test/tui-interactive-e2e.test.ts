@@ -363,6 +363,64 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
   }
 
   /**
+   * 起一个 46×24 的面板、打开某个模态面板、量整帧。
+   * **每次都要新会话**：`整屏()` 是靠「顶出一格再顶回来」逼 ink 整屏重画的，而 ink 只重画变过的行——
+   * 从 `/status` 直接切到 `/model` 时两屏的行大半相同，量出来的帧只有十来行（实测 12）。
+   */
+  async function 量模态帧(命令: string, 标题: string): Promise<string[]> {
+    const 剥 = (s: string): string => s.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').replace(/\u001b\][^\u0007]*\u0007/g, '')
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMock('text')
+    const tui = startTui(cwd, home, mock.port, {}, 24, 46)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await sleep(600)
+      tui.write(命令)
+      await sleep(300)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes(标题), 10_000, `${命令} 面板`)
+      await sleep(700)
+      return 剥(await tui.整屏()).split('\n')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }
+
+  /**
+   * 刀46：模态面板那行提示也**按宽收档**。
+   *
+   * 旧实况（46×24 真帧，`/status`）：`会话状态 · ↑↓/PgUp/PgDn 翻行 · Esc/Enter ` + 续行 `关闭`——
+   * 折出来的第二行把整帧撑到 25 行（终端 24 行），版式当场歪一格。
+   */
+  it('★ 刀46：46 列下模态面板的提示行不折行（整帧仍是 24 行）', async () => {
+    const 行 = await 量模态帧('/status', '会话状态')
+    expect(行.length, '★ 整帧行数 === 终端行数（折一行就是 25 行）').toBe(24)
+    // 判据落**最后一行**：折行时末行只剩「关闭」两个字（前一行收在 `Esc/Enter `），
+    // 而「屏上有一行含 Esc」对折行也成立——这就是第一版判据的洞（变异验证时抓到的）。
+    const 提示 = 行.filter((l) => l.trim() !== '').pop() ?? ''
+    expect(提示, '提示在**一行**里说完：末行就是它、且含退出方式（折了末行只剩「关闭」）').toContain('Esc')
+    expect(提示.trimEnd().length, '这一行不许超宽').toBeLessThanOrEqual(46)
+  }, 120_000)
+
+  /**
+   * 刀47：模态面板**钉底**——面板只占它内容那么高时，缺的行要补空行，否则终端下半屏留着上一帧的像素。
+   *
+   * 真帧（46×24，`/model`）：整帧只有 **12 行**内容（面板 5 行 + 表头 2 + 分隔线 + 提示），
+   * 而同一终端里 `/status` 是 24 行——差的那 12 行没有任何东西去擦。判据是刀23 那条不变量：
+   * 整帧行数 === 终端行数（`/model` 与 `/status` 两支都要成立，它们走同一个面板分支）。
+   */
+  it('★ 刀47：短的面板也把消息区占满（整帧仍是 24 行，不留上一帧的重影）', async () => {
+    for (const [命令, 标题] of [['/model', '选择模型'], ['/status', '会话状态']] as const) {
+      const 行 = await 量模态帧(命令, 标题)
+      expect(行.length, `★ ${命令}：整帧行数 === 终端行数`).toBe(24)
+      expect(行[0], `${命令}：表头仍在第一行（没被重影盖掉）`).toContain('daluo TUI ·')
+      expect(行.join('\n'), `${命令}：面板自己的提示还在`).toContain('Esc')
+    }
+  }, 120_000)
+
+  /**
    * 刀45：帮助面板那行提示**绝不折行**——46×24 真帧里它折成两行，整帧变成 **25 行**（终端 24 行），
    * 多出来那行把版式顶上去了。判据就是刀23 那条不变量本身：整帧行数 === 终端行数。
    */

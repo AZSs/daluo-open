@@ -64,7 +64,14 @@ export function bodyView(o: {
   主题?: Theme
 }): ReturnType<typeof h>[] {
   const 主题 = o.主题 ?? DARK
-  if (o.dialog !== null) return [modalPanel(o.dialog, o.宽, o.height, 主题)]
+  if (o.dialog !== null) {
+    // 钉底（刀47）：面板只占它**内容**那么高，缺的行补在下面。不补的后果不是「塌」，是**重影**——
+    // 真帧（46×24，`/model`）：整帧只有 12 行内容，终端下半屏留着上一帧的像素。
+    // 补在下面而不是上面：面板与帮助面板同属「文档」（从第一行读起），且吸底会让翻页时行号跳。
+    const 空 = Array.from({ length: dialogPadRows(o.dialog, o.宽, o.height) },
+      (_, i) => h(Text, { key: `p${i}` }, ' '))
+    return [modalPanel(o.dialog, o.宽, o.height, 主题), ...空]
+  }
   // 空行必须写成**一个空格**：ink 不给 `<Text>{''}</Text>` 行高（实帧量到：整帧里一个空行都没有），
   // 于是刀18 的「条目之间留一行空隙」会被静默吞掉——屏上各块首尾相接，读不出边界。
   return bodyRows({ ...o, 主题 }).map((line, i) =>
@@ -149,7 +156,7 @@ export function statusView(o: {
   素材: StatusInput
   宽: number
 }): string {
-  if (o.dialog !== null) return dialogHint(o.dialog)
+  if (o.dialog !== null) return dialogHint(o.dialog, o.宽)
   if (!o.helpOpen) return statusLine(o.素材, o.宽)
   return helpHint(o.help, o.宽)
 }
@@ -161,12 +168,25 @@ export function statusView(o: {
  * 行数按消息区可用高度夹住（框的上下边各占 1 行），免得长候选表把面板顶出屏幕。
  */
 export function modalPanel(dialog: DialogState, 内容宽: number, 高度: number, 主题: Theme = DARK): ReturnType<typeof h> {
-  const 行 = dialogRows(dialog, 内容宽 - 4).slice(0, Math.max(1, 高度 - 2))
+  const 行 = dialogRows(dialog, 内容宽 - 4).slice(0, dialogPanelHeight(dialog, 内容宽, 高度) - 2)
   return h(
     Box,
     { key: 'dialog', flexDirection: 'column', borderStyle: 'round', borderColor: 主题.色.次要, paddingX: 1, width: 内容宽 },
     ...行.map((r, i) => h(Text, { key: `d${i}`, ...(r.selected ? { inverse: true } : { color: 主题.色.次要 }) }, r.text)),
   )
+}
+
+/**
+ * 面板**整块**占几行（含上下边框）：`bodyView` 钉底要拿它算补多少空行，`modalPanel` 拿它夹正文。
+ * 抽成纯函数是为了两处用**同一个数**（各算一次迟早对不上，而这正是「重影」的来源）。
+ */
+export function dialogPanelHeight(dialog: DialogState, 内容宽: number, 高度: number): number {
+  return Math.min(dialogRows(dialog, 内容宽 - 4).length, Math.max(1, 高度 - 2)) + 2
+}
+
+/** 面板下面要补几行空行（刀47）：`面板 + 补行` 恒等于消息区高度。 */
+export function dialogPadRows(dialog: DialogState, 内容宽: number, 高度: number): number {
+  return Math.max(0, 高度 - dialogPanelHeight(dialog, 内容宽, 高度))
 }
 
 /** 候选表的一行（命令名 + 说明）；`describe` 缺失就不画说明。 */

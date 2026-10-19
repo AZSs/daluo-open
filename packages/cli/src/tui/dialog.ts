@@ -161,9 +161,34 @@ export function dialogRows(state: DialogState, width?: number): DialogRow[] {
   return rows
 }
 
-/** 状态栏提示（模态层开着时状态栏**让给面板**——同刀11 的处置）。 */
-export function dialogHint(state: DialogState): string {
-  return state.kind === 'info'
-    ? `${state.title} · ↑↓/PgUp/PgDn 翻行 · Esc/Enter 关闭`
-    : `${state.title} · ↑↓ 选择 · 打字过滤 · Enter 采纳 · Esc 取消`
+/**
+ * 状态栏提示（模态层开着时状态栏**让给面板**——同刀11 的处置）。
+ *
+ * **按宽收档**（刀46，与 `chrome.ts` 的 `helpHint` 同一条理由）：这一行折了会把整帧撑高一行。
+ * 真帧（46×24，`/status`）：`会话状态 · ↑↓/PgUp/PgDn 翻行 · Esc/Enter ` + `关闭`——末行只剩两个字，
+ * 整帧正好吃掉 24 行 ⇒ **输入区那一行被顶出屏幕**（模态面板压着输入区，屏上唯一能确认它还在的地方
+ * 就是那一行）。刀45 只收了帮助那一段，这一支同样是硬拼的，收法照抄：装得下就用最宽的档。
+ *
+ * 收档只丢「怎么用」，**不丢「怎么退」**：`Esc` 那一句是每一档的最后一段。
+ * `宽` 缺省（不带宽的老调用方）⇒ 全档、不裁，行为不变。
+ */
+export function dialogHint(state: DialogState, 宽?: number): string {
+  const 档们 = state.kind === 'info'
+    ? [
+      [state.title, '↑↓/PgUp/PgDn 翻行', 'Esc/Enter 关闭'],
+      [state.title, 'PgUp/PgDn 翻行', 'Esc 关闭'],
+      [state.title, 'Esc 关闭'],
+      ['Esc 关闭'],
+    ]
+    : [
+      [state.title, '↑↓ 选择', '打字过滤', 'Enter 采纳', 'Esc 取消'],
+      [state.title, '↑↓ 选择', 'Enter 采纳', 'Esc 取消'],
+      [state.title, 'Enter 采纳', 'Esc 取消'],
+      [state.title, 'Esc 取消'],
+      ['Esc 取消'],
+    ]
+  const 拼 = (段: readonly string[]): string => 段.join(' · ')
+  const 选 = 宽 === undefined ? 档们[0]! : (档们.find((段) => displayWidth(拼(段)) <= 宽) ?? 档们[档们.length - 1]!)
+  const 文 = 拼(选)
+  return 宽 === undefined || displayWidth(文) <= 宽 ? 文 : clipToWidth(文, 宽)
 }
