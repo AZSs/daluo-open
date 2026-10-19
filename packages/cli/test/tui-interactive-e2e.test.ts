@@ -2038,6 +2038,53 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
   }, 150_000)
 
   /**
+   * 刀41 的判据：**打印版 `/help` 的续行缩进到条目下一格**。
+   *
+   * 旧实况（80 列真帧量的）：`/help` 不带宽地交给消息区，`plainLines` 再按「内容宽 - 标记宽」折一次，
+   * 续行只挂 `CONTINUATION`（2 列）——比条目自己的 `GUTTER`（2 列）还浅，读起来像凭空多出来几条命令。
+   * 现在在**来源处**折（`helpLines(内容宽 - 标记宽)`，续行缩进 `GUTTER * 2`），消息区那一道折行成了空操作。
+   *
+   * 判据按行读（`contains` 看不见「浅了一格」）：条目 6 列（页边距 2 + `CONTINUATION` 2 + `GUTTER` 2，
+   * 首行是 `· ` 字形不是空格）、续行 8 列；且不许出现「比条目浅」的正文行。
+   */
+  it('★ 刀41：打印版 `/help` 的续行缩进到条目下一格（旧实况：续行比条目浅，像多出几条命令）', async () => {
+    const { mock, tui } = await 起面板({}, undefined, 30, 76)
+    try {
+      await sleep(400)
+      tui.write('/help')
+      await sleep(300)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('vim 模式'), 8_000, '打印版 /help 落屏')
+      const 剥 = (s: string): string => s
+        .replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '')
+        .replace(/\u001b\][^\u0007]*\u0007/g, '')
+      const 行 = 剥(await tui.整屏()).split('\n').map((l) => l.replace(/\r$/, ''))
+      /** 行首空格数（页边距 2 列 + 这一行自己的缩进档位；`· ` 是字形，不算空格）。 */
+      const 缩进 = (l: string): number => l.length - l.trimStart().length
+      const 线 = 行.map((l, i) => (/^\s*─{20,}\s*$/.test(l) ? i : -1)).filter((i) => i >= 0)
+      const 正文 = 行.slice(0, 线[线.length - 1] ?? 行.length).filter((l) => l.trim() !== '')
+      expect(正文.length, '整屏得真装着 help 的正文').toBeGreaterThan(8)
+
+      // ① 条目那一档：6 列。② 折出来的续行：8 列（**比条目深**，这才是「分得清谁是谁」）。
+      const 起 = 正文.findIndex((l) => l.includes('Ctrl+S  —  暂存草稿'))
+      expect(起, '键位表里 `Ctrl+S` 那条在屏上（吸底 ⇒ 尾部那段）').toBeGreaterThan(0)
+      expect(缩进(正文[起]!), '条目那一档：页边距 2 + `CONTINUATION` 2 + `GUTTER` 2').toBe(6)
+      expect(正文[起 + 1]!.trimStart().startsWith('取回来'), '（前提：76 列下这一条确实折了行）').toBe(true)
+      expect(缩进(正文[起 + 1]!), '★ 续行缩进到条目下一格（旧实况是 4——比条目还浅）').toBe(8)
+
+      // ③ 整个消息区不许出现「比条目浅、又比版心深」的正文行：4 列只留给段标题（`键位：` 一类）。
+      for (const l of 正文) {
+        const n = 缩进(l)
+        if (n === 4) expect(l.trim(), `只许段标题落这一档：${JSON.stringify(l)}`).toMatch(/^(命令|键位)：$/)
+        else expect([2, 6, 8], `缩进档位乱了一行：${JSON.stringify(l)}`).toContain(n)
+      }
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 150_000)
+
+  /**
    * 刀30 的判据：**长行在进渲染层之前就按宽收进版心**（80 列真帧量的三处）。
    *
    * 为什么不靠 ink 折（这三处都是 ink 折出来的实况）：ink 按**盒宽**折、续行只重写盒的 padding，
