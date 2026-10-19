@@ -16,7 +16,7 @@ import {
   skillRootsFromEnv,
   type PolicyProfile,
 } from '@daluo/core/internal'
-import { parseProfileEnv } from './cli-shared.ts'
+import { dangerModeFromEnv, parseProfileEnv } from './cli-shared.ts'
 import { EXIT } from './exit-codes.ts'
 
 const 档位们: readonly PolicyProfile[] = ['read-only', 'workspace', 'danger-full']
@@ -30,11 +30,21 @@ export interface PolicyCheckResult {
   detail?: string
   /** allow 时：是否会给这次执行挂 OS 沙箱、以及沙箱形态。 */
   sandbox?: { workspace: string; readOnly: boolean }
+  /**
+   * 这一档是不是**危险模式**钉出来的（`DALUO_DANGER`，`spec/permission-response.md` 刀57/刀62）。
+   * 要报：危险模式同时**绕过 Guardian 审查**，而预检只管 policy 这一层——不说，用户会把
+   * 「放行」读成「过了所有门」。
+   */
+  danger?: boolean
 }
 
 /** 渲染预检结论（人话；三态各自说清「接下来会发生什么」）。 */
 export function renderPolicyCheck(r: PolicyCheckResult): string {
   const 头 = `权限预检：档位 ${r.profile} · cwd ${r.cwd}\n`
+    + (r.danger === true
+      ? '说明：**危险模式**（`DALUO_DANGER`）—— 真会话里档位被钉在这、Guardian 审查也一并绕过；'
+        + '本预检只判 policy 这一层，别把「放行」读成「过了所有门」。\n'
+      : '')
   if (r.outcome === 'deny') {
     return `${头}结论：**拒绝**（命令不会执行，也不会问人）\n理由：${r.detail ?? '(未给)'}\n`
   }
@@ -69,7 +79,13 @@ export async function runPolicyCheckCommand(input: {
   if (指定 !== undefined && !档位们.includes(指定 as PolicyProfile)) {
     return { exitCode: EXIT.input, out: `daluo policy check: --profile 只认 ${档位们.join(' | ')}（收到 ${指定}）\n` }
   }
-  const profile = (指定 as PolicyProfile | undefined) ?? parseProfileEnv(input.env)
+  /**
+   * 档位解析要**与真实会话同源**（`cli-shared` 的 setupSession）：危险模式下真会话把档位钉成
+   * `danger-full`。此前这里只看 `DALUO_PROFILE` ⇒ `DALUO_DANGER=1 DALUO_PROFILE=read-only` 时
+   * 预检答「需要用户确认」，而真会话根本不问（实测：`npm test` 一条 ask、一条 allow）。
+   */
+  const danger = dangerModeFromEnv(input.env)
+  const profile = (指定 as PolicyProfile | undefined) ?? (danger ? 'danger-full' : parseProfileEnv(input.env))
   // **与真实会话同一份装配**（`cli-shared` 的 setupSession）：档位 + 技能根只读白名单 + 挂沙箱
   const 技能根 = skillRootsFromEnv(input.env)
   const policy = createPolicy({
@@ -84,18 +100,18 @@ export async function runPolicyCheckCommand(input: {
     meta: { shell: true },
   } as unknown as Parameters<typeof policy>[0])
   if (outcome.kind === 'deny') {
-    return { exitCode: 0, out: renderPolicyCheck({ cwd: input.cwd, profile, outcome: 'deny', detail: outcome.reason }) }
+    return { exitCode: 0, out: renderPolicyCheck({ cwd: input.cwd, profile, ...(danger ? { danger } : {}), outcome: 'deny', detail: outcome.reason }) }
   }
   if (outcome.kind === 'ask') {
     const 问 = (outcome as { question?: string; reason?: string })
-    return { exitCode: 0, out: renderPolicyCheck({ cwd: input.cwd, profile, outcome: 'ask', detail: 问.question ?? 问.reason }) }
+    return { exitCode: 0, out: renderPolicyCheck({ cwd: input.cwd, profile, ...(danger ? { danger } : {}), outcome: 'ask', detail: 问.question ?? 问.reason }) }
   }
   const 允许 = outcome as { input?: { sandbox?: { workspace: string; readOnly?: boolean } } }
   const 沙箱 = 允许.input?.sandbox
   return {
     exitCode: 0,
     out: renderPolicyCheck({
-      cwd: input.cwd, profile, outcome: 'allow',
+      cwd: input.cwd, profile, ...(danger ? { danger } : {}), outcome: 'allow',
       ...(沙箱 !== undefined ? { sandbox: { workspace: 沙箱.workspace, readOnly: 沙箱.readOnly === true } } : {}),
     }),
   }
