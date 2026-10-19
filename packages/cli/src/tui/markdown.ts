@@ -248,16 +248,30 @@ class AnsiRenderer extends Renderer<string> {
     return `\n${body.split('\n').flatMap((l) => this.折(l === '' ? 框('│') : 边框 + l, 边框)).join('\n')}\n`
   }
 
-  /** 标题：**不印 `#` 记号**（它是标记不是内容），层级用「加粗 + 下划线 / 加粗」区分。 */
+  /**
+   * 标题：**不印 `#` 记号**（它是标记不是内容），层级用**三种外观**区分（刀37）：
+   * `#` = 强调色 + 粗体 + 下划线（最重）、`##` = 强调色 + 粗体、`###` 及更深 = 次要色 + 粗体。
+   *
+   * 原来 `#` 与 `##` 都是「粗体 + 下划线」——实帧里两级标题长得一模一样，扫读时看不出层级
+   * （一份两级的回答，两级标题视觉同权，等于没有层级）。
+   */
   override heading({ tokens, depth }: Tokens.Heading): string {
     const text = this.parser.parseInline(tokens)
-    const 标题 = this.染('强调')
-    const 行 = depth <= 2 ? 标题(chalk.bold.underline(text)) : 标题(chalk.bold(text))
+    const 行 = depth === 1
+      ? this.染('强调')(chalk.bold.underline(text))
+      : depth === 2
+        ? this.染('强调')(chalk.bold(text))
+        : this.染('次要')(chalk.bold(text))
     return `\n${this.折(行).join('\n')}\n`
   }
 
+  /**
+   * 分隔线：**按可用宽画满**（刀37）。原来固定 20 个 `─`——76 列的版心里短得像打错了一个字，
+   * 而且与「按内容宽算」的表格分隔线、代码框成了三种口径。不知道宽（纯函数调用方）⇒ 维持 20。
+   */
   override hr(): string {
-    return `\n${this.折(this.染('次要')('─'.repeat(20))).join('\n')}\n`
+    const 长 = this.#宽 === undefined ? 20 : Math.max(3, this.#宽)
+    return `\n${this.折(this.染('次要')('─'.repeat(长))).join('\n')}\n`
   }
 
   /**
@@ -273,12 +287,16 @@ class AnsiRenderer extends Renderer<string> {
     const 记号 = this.染('次要')
     const body = token.items
       .map((item, i) => {
-        const 前缀文 = token.ordered ? `${(token.start || 1) + i}. ` : '• '
+        // 任务项自己的记号由 `checkbox` 画（`[x] ` 占 4 列），列表不再加 `• `——实帧里
+        // `• [x] 已完成` 是两个记号叠在一起，像笔误（刀37）
+        const 是任务 = item.task === true
+        const 前缀文 = 是任务 ? '' : token.ordered ? `${(token.start || 1) + i}. ` : '• '
+        const 前缀宽 = 是任务 ? 4 : displayWidth(前缀文)
         const prefix = 记号(前缀文)
-        const 缩 = ' '.repeat(displayWidth(前缀文))
+        const 缩 = ' '.repeat(前缀宽)
         // item 正文按**扣掉前缀**的宽渲（刀36）：loose list 的 item 是 `paragraph`，先按全宽折一遍
         // 再加前缀折第二遍，同样会折出残行。tight list 的 item 是 `text`（不折），这条对它无影响。
-        const lines = `${this.#窄渲(item.tokens, 前缀文).trim()}\n`.split('\n')
+        const lines = `${this.#窄渲(item.tokens, ' '.repeat(前缀宽)).trim()}\n`.split('\n')
         const 成行 = lines.flatMap((l, k) => {
           if (l === '') return k === 0 ? [''] : []
           return this.折((k === 0 ? prefix : 缩) + l, 缩)
