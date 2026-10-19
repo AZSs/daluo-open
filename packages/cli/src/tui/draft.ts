@@ -163,8 +163,18 @@ export function draftTools(
  * 槽若活在它的闭包里就等于「每次眨眼都丢一次」。终端交接也在这里取（ink 的 `useApp().suspendTerminal`）：
  * 它是**渲染上下文里的东西**，纯函数那一层不该知道 ink。这一层只做这两件事，语义全在上面。
  */
-export function useDraftTools(host: Omit<DraftHost, '挂起'>): DraftTools {
+export function useDraftTools(host: Omit<DraftHost, '挂起'>, 交接?: { 前: () => void; 后: () => void }): DraftTools {
   const [槽, 落槽] = useState<EditorState | undefined>(undefined)
   const { suspendTerminal } = useApp()
-  return draftTools({ ...host, 挂起: suspendTerminal }, 槽, 落槽)
+  /**
+   * 交接前后各给一次机会（刀49 用：**让位期间必须关掉鼠标上报**）。
+   * 为什么要有这个钩子：`suspendTerminal` 只管 alt screen 与光标（ink 自己的事），而鼠标上报是我们
+   * 主动开的终端级状态——开着它进外部编辑器，那边的鼠标（拖选、点位置）就全变成转义序列打进缓冲区。
+   * 放在这里而不是 `app.ts`：交接这件事**只有这里知道**（`suspendTerminal` 在这个 hook 里）。
+   */
+  const 挂起 = async (f: () => Promise<void>): Promise<void> => {
+    交接?.前()
+    try { await suspendTerminal(f) } finally { 交接?.后() }
+  }
+  return draftTools({ ...host, 挂起 }, 槽, 落槽)
 }

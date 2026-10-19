@@ -1901,6 +1901,15 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
         流.slice(流.lastIndexOf('\x1b[?1049l')).includes('\x1b[?1049h'),
         '★ 交接完又回到备用屏——不能把用户扔在主屏上（坐标/滚动全乱）',
       ).toBe(true)
+      // ★ 刀49：让位期间**鼠标上报要摘掉**。开着它进编辑器，那边的点击/拖选全变成转义序列打进缓冲区
+      //（用户看到的是「vim 里一按鼠标就蹦出 `[<0;12;5M`」）。交接前后各写一次，判「退出之后的那一段里又开了」。
+      // 判「顺序」而不是「某一段里有没有」：关上报发生在**退出备用屏之前**（那时编辑器还没起来），
+      // 子进程跑的整段时间里终端是干净的；回来（`1049h`）之后再开一次。
+      const 关 = 流.lastIndexOf('\x1b[?1006l')
+      const 回 = 流.lastIndexOf('\x1b[?1049h')
+      expect(关, '★ 交接时摘掉了鼠标上报（否则编辑器里一按鼠标就蹦出 `[<0;12;5M`）').toBeGreaterThan(-1)
+      expect(关 < 回, '摘掉发生在**退出备用屏之前**（编辑器起来时终端已经干净）').toBe(true)
+      expect(流.slice(回), '★ 回来后重新打开（否则滚轮从此失效）').toContain('\x1b[?1006h')
 
       // 编辑器里没改那份：一条命令一个回执，草稿一个字不动
       tui.write('\x15') // Ctrl+U：清掉输入区
@@ -2497,4 +2506,89 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       mock.close()
     }
   }, 180_000)
+
+  /**
+   * ★ 刀49：**鼠标滚轮能滚**（用户实机反馈「内容无法滚动，只能展示一部分」）。
+   *
+   * 这一条的取证链是两级的，缺一不可：
+   * ① 程序真的**开了上报**（`?1000h`/`?1006h` 出现在字节流里）——alt screen 没有 scrollback，
+   *    不开上报时终端把滚轮吞掉，按下去什么都不会发生（这不是「实现得不好」，是**没有任何交互**）；
+   * ② 上报上来的序列**真的让屏动了**，且动的幅度是「一格 = 3 行」而不是整页。
+   *
+   * 为什么用 `!seq 1 200`：它在一屏里造出确定的行号序列，且卡片默认**折叠**（`… 还有 196 行`）——
+   * 于是用例先按 `Ctrl+O` 展开，再滚。这也顺手复现了用户看到的那一幕：**折叠起来时看起来
+   * 「只有一部分」**（那一行提示写明 `Ctrl+O 展开`）。
+   */
+  it('★ 刀49：鼠标滚轮滚消息区（一格 3 行）、帮助面板里滚面板——且真的开了上报', async () => {
+    const { mock, tui } = await 起面板()
+    try {
+      await sleep(300)
+      const 剥 = (s: string): string => s.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').replace(/\u001b\][^\u0007]*\u0007/g, '')
+      const 行们 = async (): Promise<string[]> => {
+        const 行 = 剥(await tui.整屏()).split('\n').map((l) => l.replace(/\r$/, ''))
+        while (行.length > 0 && (行[行.length - 1] ?? '') === '') 行.pop()
+        return 行
+      }
+      /** 卡片正文行里的行号（`| 176` 这种）——整数序列，能一眼看出窗口挪了多少。 */
+      const 号们 = (行: readonly string[]): number[] =>
+        行.map((l) => /│\s*(\d+)\s*$/.exec(l)).filter((m): m is RegExpExecArray => m !== null).map((m) => Number(m[1]))
+
+      expect(tui.raw(), '★ ① 真开了鼠标上报（SGR：没有 1006 就是老式 X10，ink 会把三个裸字节当粘贴文本）').toContain('\u001b[?1000h')
+      expect(tui.raw(), '★ ① 同上：SGR 编码').toContain('\u001b[?1006h')
+
+      tui.write('!seq 1 200')
+      await sleep(300)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('本机命令跑完了'), 20_000, '本机命令跑完')
+      await sleep(500)
+      const 折叠 = await 行们()
+      expect(折叠.join('\n'), '★ 折叠时写明还剩多少行（这就是「只能展示一部分」的正解：展开是 Ctrl+O）').toMatch(/还有 \d+ 行/)
+      tui.write('\u000f') // Ctrl+O：全展开
+      await sleep(700)
+      const 展开 = await 行们()
+      expect(展开.length, '整帧照旧占满 34 行').toBe(34)
+      const 底 = 号们(展开)
+      expect(底.length, '展开后卡片正文占满整屏').toBeGreaterThan(15)
+      expect(Math.max(...底), '展开后吸底 ⇒ 屏上看得见 200').toBe(200)
+      // 判「挪了几行」要读**窗口顶部**那个行号，不能读最大行号：卡片末尾（`200`）在吸底时贴着屏底，
+      // 往上滚三行它还在窗内（后面还跟着回执与空行）⇒ 拿最大值判，滚了也是 200（这条第一版就栽在这里）。
+      const 顶 = (号: readonly number[]): number => Math.min(...号)
+      const 顶0 = 顶(底)
+
+      // 一格 = 3 行：滚一格后窗口正好退 3 行（不多不少，这一条才判得出「步长」而不是「有没有动」）
+      tui.write('\u001b[<64;10;5M')
+      await sleep(500)
+      const 顶1 = 顶(号们(await 行们()))
+      expect(顶0 - 顶1, '★ ② 一格滚 3 行').toBe(3)
+
+      // 连滚 5 格 = 15 行（滚轮可以一口气滚很远，不必一屏一页）
+      for (let i = 0; i < 5; i++) { tui.write('\u001b[<64;10;5M'); await sleep(120) }
+      await sleep(500)
+      expect(顶1 - 顶(号们(await 行们())), '★ 再五格累计 15 行').toBe(15)
+
+      // 往下滚回到底（滚轮下 = `65`）：滚到底之后**吸底**，窗口顶部回到原来的位置
+      for (let i = 0; i < 10; i++) { tui.write('\u001b[<65;10;5M'); await sleep(120) }
+      await sleep(600)
+      const 回底 = 号们(await 行们())
+      expect(顶(回底), '★ 下滚回到底').toBe(顶0)
+      expect(Math.max(...回底), '底之后又是最新那句（吸底恢复）').toBe(200)
+
+      // ── 帮助面板里滚轮滚的是**面板**，不是底下的消息区 ─────────────────────────────
+      tui.write('?')
+      await tui.waitFor((s) => s.includes('键位与命令') && s.includes('命令：'), 5_000, '帮助面板')
+      await sleep(400)
+      const 面板前 = await 行们()
+      expect(面板前.join('\n'), '帮助面板里如实写明滚轮与复制的关系').toContain('滚轮')
+      tui.write('\u001b[<65;10;5M'); await sleep(120)
+      tui.write('\u001b[<65;10;5M')
+      await sleep(500)
+      const 面板后 = await 行们()
+      expect(面板后.join('\n'), '面板往下滚之后行号读数跟着变（`上面还有`）').toContain('上面还有')
+      // 面板开着时最后一行是**面板的提示行**（状态栏让位，刀45/刀46 的同一套收档），故判 `Esc`
+      expect(面板后[面板后.length - 1], '整帧没被撑高：最后一行仍是提示行').toContain('Esc')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 120_000)
 })
