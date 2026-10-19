@@ -155,7 +155,7 @@ export function createRunAgentTool(deps: RunAgentDeps): Tool {
           const docs = loadProjectDocs({ cwd: deps.cwd, env: deps.env })
           return docs ? { projectDocs: docs } : {}
         })(),
-        ...(deps.memory ? { autoRecall: { store: deps.memory.projects, limit: 5 } } : {}),
+        ...(deps.memory ? { autoRecall: { store: deps.memory.projects, limit: 5, ...(deps.memory.authorization ? { authorization: deps.memory.authorization } : {}) } } : {}),
         env: { cwd: deps.cwd },
         ...(mcp
           ? {
