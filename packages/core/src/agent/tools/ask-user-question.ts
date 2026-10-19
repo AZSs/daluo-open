@@ -58,7 +58,13 @@ export function createAskUserQuestionTool(askQuestion: AskQuestion): Tool {
       try {
         const ans = await askQuestion({ question, ...(options.length ? { options } : {}), ...(input.multiSelect === true ? { multiSelect: true } : {}) })
         if (ans.selected && ans.selected.length > 0) {
-          return { kind: 'success', output: `用户选择：${ans.selected.join('、')}` }
+          // **多选**时用户还可能自己补一句（TUI 的「自己回答」那一行，刀58）：两者都要交给模型。
+          // 此前这里只写 selected，补的话被静默丢掉——用户打了字却等于没打，是这层最不该有的失败。
+          //
+          // 单选不拼：那里的 `answer` 就是**选中项本身**（通道的既有语义，见 `UserAnswer.answer`），
+          // 拼上去会写成「用户选择：方案 B（补充：b）」。测试钉住这条，是因为第一版真的这么写了。
+          const 补 = input.multiSelect === true ? (ans.answer ?? '').trim() : ''
+          return { kind: 'success', output: `用户选择：${ans.selected.join('、')}${补 === '' ? '' : `（补充：${补}）`}` }
         }
         return { kind: 'success', output: ans.answer || '(无回答)' }
       } catch (error) {

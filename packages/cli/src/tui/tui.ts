@@ -38,123 +38,12 @@ import { forkCurrent, rewindCurrent } from './branch.ts'
 import type { ModelSwitchResult, SwitchTarget, ThemeSwitchResult } from './panels.ts'
 import { modelChoices, type DeclaredProvider, type ModelChoice, type ModelChoices, type ModelTarget } from './models.ts'
 import { fileIndex } from './file-index.ts'
+import { createPromptBridge, type PromptBridge } from './prompt.ts'
+import { buildSession, runOpts, type Session } from './session.ts'
 import { resolveTheme, THEME_CHOICES, 主题名 } from './theme.ts'
 import { 标题序列, 标题文案, 清标题序列, 完成提示序列, 进度序列 } from './terminal-osc.ts'
 import { cliVersion } from '../version.ts'
 
-interface Session {
-  /** 目标模式（spec/a2-plan-goal.md 演进）：缺省关。 */
-  requireGoalCompletion?: boolean
-  runner: AgentRunner
-  llm: LlmClient
-  /**
-   * 这份会话**装配时**的 LLM 配置（连接 + 能力位）。`/model` 跨提供方切换时要按新家重算
-   * （`withLlmConfig`）——只换 baseUrl 会把一家的视觉位/窗口带到另一家（刀53）。
-   */
-  llmConfig: LlmConfig
-  decision: Context
-  memory: MemoryStores
-  memorySession: { injected: Set<string>; used: number }
-  tokenEstimator: TokenEstimator
-  assemblyClose: () => Promise<void> // LSP + MCP 外部资源 close（spec/c3-lsp.md + mcp-client.md 演进）
-  logFile: string
-  sessionId: string
-  /** 会话标题（刀17）：起过名字才有。续跑时从日志投影里读回来，`/rename` 后就地更新。 */
-  title: string
-  cwd: string
-  tools: never[]
-  /** 确认通道（G4）：无 tty 时 undefined——传给 runner 的 askUser。 */
-  confirm?: (question: string) => Promise<boolean>
-  /** 技能注册表（spec/skill.md）。 */
-  skills: import('@daluo/core').SkillRegistry
-  /** 项目规范（`AGENTS.md`/`CLAUDE.md`）：进静态 system（spec/system-prompt.md 决策 6）。 */
-  projectDocs?: import('@daluo/core/internal').ProjectDocs
-  /** 运行预算（spec/budget.md「产品入口缺省」）：主会话缺省 maxTurns 200。 */
-  budget: import('@daluo/core').RunBudget
-  /** 定价表（spec/pricing.md，G7-31）：`budget.maxCost` 的计价依据（没配就没有）。 */
-  pricing?: import('@daluo/core/internal').PricingTable
-  /** 长会话压缩预算（spec/compaction.md 演进节）：此前 tui 完全没有。 */
-  compact: { contextWindowTokens: number; keepMessages: number; keepTokens: number; enableLlmSummary: boolean }
-  /** 计划模式档（spec/plan-mode.md 演进节）。 */
-  planMode: import('@daluo/core').PlanModeChoice
-  /** 请求不变式检查（spec/llm-transport.md 演进3）：缺省关，`DALUO_INVARIANTS=1` 开。 */
-  invariants: boolean
-}
-
-async function buildSession(cwd: string, resumeLog?: string): Promise<Session> {
-  // 会话装配（G4 收口）：policy + guardian + escalation + 工具 + 确认通道一处装配，三入口共用
-  const s = await setupSession({
-    cwd,
-    sessionId: `t-${Date.now()}`,
-    confirm: createConfirmChannel({ isTTY: Boolean(process.stdin.isTTY) }),
-  })
-  const memorySession = { injected: new Set<string>(), used: 0 }
-  const tokenEstimator = new TokenEstimator(1 / charsPerTokenOf(s.llmConfig)) // 初始密度来自配置声明（spec/token-meter.md）
-  return {
-    runner: new AgentRunner(),
-    llm: s.llm,
-    llmConfig: s.llmConfig,
-    decision: s.decision,
-    memory: s.memory,
-    memorySession,
-    tokenEstimator,
-    assemblyClose: s.assembly.close,
-    logFile: resumeLog ?? s.logFile, // 续跑（G5）：用既有日志，runner restore 后沿用历史 sessionId
-    sessionId: s.sessionId,
-    // 续跑时**顺手读回标题**（刀17 `/rename`）：这份投影只有这一个读点，跑起来后 runner 还会再折一次，
-    // 但面板要显示的东西在**挂载那一刻**就得有（不然「这个名字的会话」看起来像没名字）。
-    title: resumeLog === undefined
-      ? ''
-      : (await EventLog.restore(resumeLog, { onTruncated: () => undefined })).state.title ?? '',
-    cwd,
-    tools: s.tools as never[], // 内置 + 插件（spec/plugin-tools.md）
-    requireGoalCompletion: s.goalMode, // 目标模式（缺省关）
-    ...(s.confirm ? { confirm: s.confirm } : {}),
-    skills: s.skills,
-    budget: s.budget,
-    ...(s.pricing !== undefined ? { pricing: s.pricing } : {}),
-    compact: s.compact,
-    planMode: s.planMode,
-    invariants: s.invariants,
-  }
-}
-
-function runOpts(s: Session, memorySession: Session['memorySession']) {
-  return {
-    // 会话模型/提供方（刀16 `/model`，刀53 起含提供方）：**切换时**已经把 `s.llm` 与 `s.compact` 换成新的那套
-    // （`应用选择`），所以这里直接用当下这份——「哪家 + 哪个模型」只有一处真相，不在每轮再推一遍
-    // （推一遍的写法会让「换了家」与「没换家」出现两条派生路径，判据也钉不住第二条）。
-    llm: s.llm,
-    decision: s.decision,
-    tools: s.tools,
-    skills: s.skills, // 技能注册表（spec/skill.md）
-    budget: s.budget, // 运行预算（spec/budget.md）：主会话缺省 maxTurns 200
-    ...(s.pricing !== undefined ? { pricing: s.pricing } : {}), // 成本预算要用的定价表（spec/pricing.md，G7-31）
-    compact: s.compact, // 长会话压缩预算（spec/compaction.md 演进节）
-    planMode: s.planMode, // 计划模式档（spec/plan-mode.md 演进节）
-    enableSubagent: true,
-    enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md）
-    enableTeam: true, // Agent Teams 对等协作（spec/agent-team.md）
-    ...(s.confirm ? { askUser: s.confirm } : {}), // 权限 ask 确认通道（G4——此前 tui 完全没有）
-    autoRecall: { store: s.memory.projects, limit: 5, session: memorySession, ...(s.memory.authorization ? { authorization: s.memory.authorization } : {}) },
-    // 工作区 cwd：动态上下文块（date/workspace）与**文件变更前自动打点**（spec/workspace-rewind.md）都用它。
-    // 此前 tui 不传 ⇒ 这两件在 TUI 里静默不生效（判据查不到那种「跑了但没接」）。
-    env: { cwd: s.cwd },
-    autoExtract: { store: s.memory.projects, ...(s.memory.authorization ? { authorization: s.memory.authorization } : {}) }, // 自动记忆提取（run 结束后 LLM 提取四类）
-    tokenEstimator: s.tokenEstimator,
-    toolResultsDir: join(s.cwd, '.daluo', 'tool-results'),
-    invariants: s.invariants, // 请求不变式检查（缺省关，DALUO_INVARIANTS=1 开）
-    ...(s.projectDocs ? { projectDocs: s.projectDocs } : {}), // 项目规范（AGENTS.md/CLAUDE.md）进静态 system
-    stream: true,
-    // 续跑的一致性告知（G3-19）：本版本不认识的条目被跳过时出声——
-    // TUI 的面板没有通知位，故与 G3-20 的跨 worktree 提示同路走 stderr（不污染面板）。
-    // 上一回合没跑完的调用（G3-16）：走 stderr（面板没有通知位，与 G3-20 的提示同路）
-    onInterruptedTurn: (info: CloseInterruptedTurnResult) => process.stderr.write(`${interruptedCallsReport(info.calls)}\n`),
-    onIgnored: (info: IgnoredEventInfo) => process.stderr.write(
-      `  ⚠ 会话日志含本版本不认识的事件（${info.type}，第 ${info.line} 行）——已跳过（它来自更新的版本）\n`,
-    ),
-  }
-}
 
 /** 一次性 headless：跑一轮并输出纯行（无 tty 依赖）。 */
 export async function tuiOnce(prompt: string, cwd: string): Promise<{ reply: string; output: string }> {
@@ -200,7 +89,10 @@ export async function tuiChat(argv: string[]): Promise<void> {
   if (resumeLog && !existsSync(resumeLog)) {
     throw new Error(`daluo tui: --resume 文件不存在：${resumeLog}`)
   }
-  const s = await buildSession(cwd, resumeLog)
+  // 提问/确认那一层的桥（刀58）：**在装配之前造**——`setupSession` 要把 `confirm` 接给
+  // policy 的 ask 与 Guardian 的 `review`（两者都在工具执行时才会调，那时面板早已挂载）。
+  const 提问 = createPromptBridge({ 可用: true })
+  const s = await buildSession(cwd, resumeLog, 提问)
   /**
    * **壳这一侧的会话身份**（刀17b `/new` `/resume`）：`buildSession` 之后它是可变的一份——换会话就是
    * 换这三个字符串 + 换一份记忆注入账。
@@ -750,6 +642,8 @@ export async function tuiChat(argv: string[]): Promise<void> {
       info: infoOf(),
       onInterrupt: () => interrupt.handleSigint(),
       onExit: exitApp,
+      // 待回答那一层（刀58）：权限确认 / Guardian review / 模型提问共用这一条通道
+      prompt: 提问,
       // 工作区文件索引（刀10 `@` 提及）：懒加载 + 进程内缓存（`file-index.ts`）。
       loadFiles: () => fileIndex(cwd),
       // git 事实（刀14 状态栏的分支段）：**复用 core 那一份**（`git/facts.ts` 是唯一的 git 事实来源，

@@ -312,7 +312,12 @@ export async function setupSession(input: {
     // 分两处写必然漂 ⇒ 这里并入（`DALUO_SKILL_ROOTS` 配一次就够，脚本跑得到）。
     policy: { profile, getProfile, ...(技能根.length > 0 ? { readOnlyRoots: 技能根.map((r) => r.dir) } : {}) },
     // 危险模式不挂 Guardian（`guardianLlm` 缺省即「不挂」，见 `assembleDecisionContext`）。
-    ...(danger ? {} : { guardianLlm: llm }),
+    // `guardianConfirm`（`spec/permission-response.md` 演进的补口）：`review` 那一态当场问人，
+    // 而不是回一条 error 让模型自己绕路。有通道才给——没有通道（headless/CI）保持「review → error」。
+    ...(danger ? {} : {
+      guardianLlm: llm,
+      ...(input.confirm ? { guardianConfirm: input.confirm } : {}),
+    }),
     ...(assembly.probe ? { afterEditDiag: assembly.probe } : {}),
     ...(input.pluginReport ? { report: input.pluginReport } : {}),
     // 插件加载超时（`G9-07`）：缺省 10s、上限 300s、`0` 关闭（照旧无限等）

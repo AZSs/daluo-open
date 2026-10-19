@@ -70,11 +70,17 @@ function twoRoleLlm(verdict: string): { llm: LlmClient; 审查次数: () => numb
 let TARGET = ''
 
 /** 真装配 + 真 runner 跑一轮，返回 `{内容, 日志}`。 */
-async function 跑一轮(dir: string, verdict: string): Promise<{ 内容: string | undefined; log: EventLog; 审查次数: number }> {
+async function 跑一轮(
+  dir: string,
+  verdict: string,
+  /** `review` 的人工确认通道（刀58）：不给 = 老行为「review → error」。 */
+  confirm?: (question: string) => Promise<boolean>,
+): Promise<{ 内容: string | undefined; log: EventLog; 审查次数: number; 被问: string[] }> {
   // 写一个**不存在**的新文件：若写已存在的文件，write_file 自己的 read-first 门会先拦下，
   // guardian 那条 `tools/execute` 钩子根本轮不到（这条 fixture 修正就是被第一版判据当场抓出来的）
   TARGET = join(dir, 'b.txt')
   const { llm, 审查次数 } = twoRoleLlm(verdict)
+  const 被问: string[] = []
   const asm = await assembleDecisionContext({
     builtinTools: [writeFileTool],
     cwd: dir,
@@ -82,6 +88,9 @@ async function 跑一轮(dir: string, verdict: string): Promise<{ 内容: string
     home: dir,
     quiet: true,
     guardianLlm: llm,
+    ...(confirm === undefined ? {} : {
+      guardianConfirm: async (q: string) => { 被问.push(q); return confirm(q) },
+    }),
   })
   const logFile = join(dir, 's.jsonl')
   try {
@@ -94,7 +103,7 @@ async function 跑一轮(dir: string, verdict: string): Promise<{ 内容: string
   }
   const log = await EventLog.restore(logFile)
   const 内容 = await readFile(TARGET, 'utf8').then((t) => t, () => undefined)
-  return { 内容, log, 审查次数: 审查次数() }
+  return { 内容, log, 审查次数: 审查次数(), 被问 }
 }
 
 describe('Guardian 真闭环（G10-22：真装配 + 真 dispatch + 真工具）', () => {
@@ -123,6 +132,50 @@ describe('Guardian 真闭环（G10-22：真装配 + 真 dispatch + 真工具）'
     const r = await 跑一轮(dir, '我看不出安全不安全')
 
     expect(r.内容, '看不懂 ≠ 放行').toBeUndefined()
+    const out = r.log.snapshot().find((e) => e.type === 'tool/result')
+    const 载荷 = out?.type === 'tool/result' ? (out.output as { error?: string }) : {}
+    expect(载荷.error).toContain('人工 review')
+  })
+})
+
+/**
+ * `review` 转成**真正的人工确认**（`spec/permission-response.md` 演进的补口，刀58）。
+ *
+ * 此前 `review` 实现成「回一条 error 给模型」，而**没有人被问过**——真实现场里一条只读的
+ * `echo`/`wc` 因为命令里带 `.env` 字样被判 review，模型被告知「需人工 review」却无人可问，
+ * 只能自己绕路，会话卡在那里。这一组钉住「问到的确实是那个工具 + 那个理由」，以及两条出口。
+ */
+describe('Guardian review → 人工确认（刀58）', () => {
+  it('★ 有人可问时**当场问人**：问题里写明工具名与审查理由；允许 ⇒ 工具真的执行', async () => {
+    const dir = await tempDir()
+    const r = await 跑一轮(dir, '{"outcome":"review","reason":"会读 .env 的元数据"}', async () => true)
+
+    expect(r.被问, 'review 必须落到人身上（不是回一条 error 就完）').toHaveLength(1)
+    expect(r.被问[0], '不写对象等于让人闭眼按 y').toContain('write_file')
+    expect(r.被问[0]).toContain('会读 .env 的元数据')
+    expect(r.内容, '用户允许 ⇒ 工具真的执行了').toBe('v2\n')
+    const out = r.log.snapshot().find((e) => e.type === 'tool/result')
+    const 载荷 = out?.type === 'tool/result' ? (out.output as { error?: string }) : {}
+    expect(载荷.error, '放行时不该有 error').toBeUndefined()
+  })
+
+  it('★ 用户拒绝 ⇒ **一个字节都没写**，error 说清是「用户拒绝执行」（与「Guardian 拒绝」可区分）', async () => {
+    const dir = await tempDir()
+    const r = await 跑一轮(dir, '{"outcome":"review","reason":"拿不准"}', async () => false)
+
+    expect(r.内容).toBeUndefined()
+    const out = r.log.snapshot().find((e) => e.type === 'tool/result')
+    const 载荷 = out?.type === 'tool/result' ? (out.output as { error?: string }) : {}
+    expect(载荷.error).toContain('用户拒绝执行')
+    expect(载荷.error).not.toContain('Guardian 拒绝：')
+  })
+
+  it('★ 没有确认通道时行为**逐字不变**（run/headless 那条路：review → error，不问人）', async () => {
+    const dir = await tempDir()
+    const r = await 跑一轮(dir, '{"outcome":"review","reason":"拿不准"}')
+
+    expect(r.内容).toBeUndefined()
+    expect(r.被问, '没有通道就没有「人」可问').toEqual([])
     const out = r.log.snapshot().find((e) => e.type === 'tool/result')
     const 载荷 = out?.type === 'tool/result' ? (out.output as { error?: string }) : {}
     expect(载荷.error).toContain('人工 review')
