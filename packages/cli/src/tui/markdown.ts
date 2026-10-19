@@ -396,13 +396,30 @@ class AnsiRenderer extends Renderer<string> {
     return chalk.strikethrough(this.parser.parseInline(tokens))
   }
 
+  /**
+   * 链接：`文本 (地址)`。**文本本身就是这个地址时只印一次**（刀38）——autolink（`<https://…>`）
+   * 与「`[url](url)`」「`[src/x.ts](src/x.ts)`」这两种写法在模型输出里都很常见，实帧里同一串
+   * URL 印两遍，第二遍还常把段落挤出一行孤零零的 `(https://…)`。
+   *
+   * 地址**不裁不省**：终端里链接不可点，唯一的用处是复制，掐掉尾巴等于把可复制的东西弄坏
+   * （超长地址靠折行硬断，断点无损）。
+   */
   override link({ href, tokens }: Tokens.Link): string {
-    return `${this.染('链接')(chalk.underline(this.parser.parseInline(tokens)))} ${this.染('次要')(`(${href})`)}`
+    const 文本 = this.parser.parseInline(tokens)
+    const 画 = this.染('链接')(chalk.underline(文本))
+    if (文本 === href || 文本 === unescapeHtml(href)) return 画
+    return `${画} ${this.染('次要')(`(${href})`)}`
   }
 
+  /**
+   * 图片：终端里显示不了图，但**也不该把 `![alt](url)` 这串记号原样印出来**（刀38）——
+   * `#`、``` ``` ``、`|` 的记号都不印，图片不该例外。画成 `[图] alt (地址)`：说清「这里是一张图」
+   * 和它的地址，比一串没人读的方括号诚实。
+   */
   override image({ href, tokens, text }: Tokens.Image): string {
     const alt = this.parser.parseInline(tokens) || text
-    return this.染('次要')(`![${alt}](${href})`)
+    const 次要 = this.染('次要')
+    return `${次要('[图]')}${alt ? ` ${alt}` : ''} ${次要(`(${href})`)}`
   }
 
   override text(token: Tokens.Text | Tokens.Escape): string {

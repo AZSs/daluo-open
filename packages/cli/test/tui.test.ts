@@ -575,6 +575,56 @@ describe('TUI 块级元素的视觉分层（spec/tui.md 刀37）', () => {
   })
 })
 
+/**
+ * 刀38：链接与图片的**记号处理**。
+ *
+ * 两条实帧问题：①「文本就是地址」的链接（autolink、`[url](url)`、`[src/x.ts](src/x.ts)`）
+ * 会把同一串 URL 印两遍，第二遍还常把段落挤出一行孤零零的 `(https://…)`；
+ * ② 图片原样印 `![alt](url)` —— `#`、```、`|` 那些记号都不印，图片不该例外。
+ * 一条不能碰的底线：**地址不裁不省**（终端里链接不可点，唯一的用处是复制）。
+ */
+describe('TUI 链接与图片（spec/tui.md 刀38）', () => {
+  const 剥 = (s: string): string => s.replace(/\x1b\[[0-9;]*m/g, '')
+  const 出现次数 = (s: string, 子: string): number => s.split(子).length - 1
+
+  it('★ 文本就是地址 ⇒ 只印一次（autolink 与 `[url](url)` 两种写法）', () => {
+    const 地 = 'https://example.com/a/b'
+    for (const md of [`<${地}>`, `[${地}](${地})`]) {
+      const out = renderMarkdownToAnsi(md, undefined, 76)
+      expect(剥(out), `${md} 把同一串地址印了两遍`).toBe(地)
+      expect(出现次数(剥(out), 地), '一次').toBe(1)
+    }
+    const 原级 = chalk.level
+    chalk.level = 1 // vitest 的 stdout 不是 tty，默认无色；要判「下划线」得临时拨到 16 色
+    try {
+      expect(renderMarkdownToAnsi(`<${地}>`, undefined, 76), '只印一次也还是「链接」的样子').toContain('\u001b[4m')
+    } finally {
+      chalk.level = 原级
+    }
+  })
+
+  it('★ 相对路径的同文链接也只印一次（模型最常见的写法）', () => {
+    expect(renderMarkdownToAnsi('改 [src/tui/markdown.ts](src/tui/markdown.ts) 即可。', undefined, 76))
+      .toBe('改 src/tui/markdown.ts 即可。')
+  })
+
+  it('★ 文本与地址不同 ⇒ 仍补 ` (地址)`（信息不丢）', () => {
+    expect(renderMarkdownToAnsi('详见 [官方文档](https://a.b/c) 这一节。', undefined, 76))
+      .toBe('详见 官方文档 (https://a.b/c) 这一节。')
+  })
+
+  it('★ 地址不裁不省：超长 URL 折行也一字不少（终端里它唯一的用处是复制）', () => {
+    const 地 = `https://example.com/${'x'.repeat(80)}`
+    const out = 剥(renderMarkdownToAnsi(`[文档](${地})`, undefined, 40))
+    expect(out.replace(/\n/g, ''), '完整地址还在').toContain(地)
+  })
+
+  it('★ 图片不印 `![alt](url)` 记号：画成 `[图] alt (地址)`，没 alt 就只有地址', () => {
+    expect(renderMarkdownToAnsi('![架构图](https://a.b/x.png)', undefined, 76)).toBe('[图] 架构图 (https://a.b/x.png)')
+    expect(renderMarkdownToAnsi('![](https://a.b/x.png)', undefined, 76), '没有 alt 就别留两个空格').toBe('[图] (https://a.b/x.png)')
+  })
+})
+
 describe('TUI 流式 markdown 切块（spec/tui.md 刀6）', () => {
   it('按 marked 顶层块边界切；末尾内容块为未稳定尾部、块内含其尾随空行', () => {
     // lexer：['a', '\n\n', 'b', '\n\n'] → 内容块 2 个 → 前一个稳定、后一个为尾部
