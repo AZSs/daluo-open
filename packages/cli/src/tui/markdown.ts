@@ -113,6 +113,36 @@ const unescapeHtml = (html: string): string =>
     .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&apos;/g, "'")
 
+/** 缩过的列每列至少留这么宽（再窄整列都是省略号，等于没这列）。 */
+const 最窄列宽 = 3
+
+/**
+ * 把「理想列宽」（每列最长单元格的显示宽）压进 `可用` 列；压不下就返回 `undefined`（调用方退回首版整行折）。
+ *
+ * 用**水填法**（从最窄的列开始：装得下就按需给，装不下就按「剩余宽 ÷ 剩余列数」均分），
+ * 而不是等比缩放或一刀切的平均水位：等比缩放会把本来就装得下的窄列也一起削掉；平均水位
+ * （`可用 ÷ 列数`）则会把窄列省下的空间白白扔掉——实测 100 列 3 列表只用到 59/94 列
+ * （`名称 24 │ 说明 31 │ 状态 4`），水填法给到 `24 │ 66 │ 4`，把空间都用在了最需要的那列上。
+ *
+ * 「装不下」的判据是**每列连 `最窄列宽` 都给不出**（列数多到没有可读性）——那种表缩出来也只
+ * 是一列列省略号，不如保留原样的整行折。
+ */
+function 分列宽(理想: number[], 可用: number): number[] | undefined {
+  if (理想.reduce((a, b) => a + b, 0) <= 可用) return 理想
+  if (可用 < 理想.length * 最窄列宽) return undefined
+  const 分 = 理想.map(() => 0)
+  let 剩 = 可用
+  let 待 = 理想.length
+  // 升序：窄列先拿（它装得下就不该被削），省下的空间留给后面更宽的列
+  for (const [w, i] of 理想.map((w, i) => [w, i] as const).sort((a, b) => a[0] - b[0])) {
+    const 给 = Math.min(w, Math.floor(剩 / 待))
+    分[i] = 给
+    剩 -= 给
+    待--
+  }
+  return 分
+}
+
 class AnsiRenderer extends Renderer<string> {
   /**
    * 主题（刀19）：**构造时注入**——渲染器是纯函数的一部分，主题变了就得换一个新的渲染器
@@ -250,27 +280,52 @@ class AnsiRenderer extends Renderer<string> {
   }
 
   /**
-   * 表格：cell 间用 `│` 连接，**列宽按本表各列的最大显示宽补齐**（刀23）。
+   * 表格：列宽装得下就按**理想宽**排（每列最长单元格的显示宽），装不下则**按列折行**（刀33）。
    *
-   * 原先这里写着「不做列宽对齐（终端宽窄不一，先保可读）」——那个理由**不成立**：对齐是**块内**的
-   * 事（只看这张表自己的各行），与终端多宽无关。实帧里不对齐的样子是竖线随内容长短左右跳，
-   * 一张三列表读起来像三行散句。宽度记账走 `displayWidth`（CJK 两列、ANSI 不着色不算宽），
-   * 所以带中文/行内代码的表格也齐。
+   * 对齐是**块内**的事（只看这张表自己的各行，与终端多宽无关），宽度记账走 `displayWidth`
+   * （CJK 两列、ANSI 不着色不算宽）⇒ 带中文/行内代码的表格也齐（刀23）。
    *
-   * 整行仍超宽时（刀31）按宽折、不挂悬挂前缀：折行会破坏这张表的对齐，但比特意画出一条跑到屏外的
-   * 竖线强——终端窄成这样时对齐本来也保不住。
+   * 首版在超宽时把整行交给 `折`——真帧里列对齐**全散**：`│ 状态` 被单独折到下一行，
+   * 行与行之间错位（80 列 3 列表格实测）。表格是「一行一条、靠列对齐扫读」的东西，
+   * 列一散就不成表了。所以：**先按可用宽给每列分宽，再在单元格内折**——行的结构（每行都是
+   * 完整的 `a │ b │ c`）永远保住。这与刀29 的「列表裁」同族（都对一行一行的东西），
+   * 但**不裁**：单元格里的路径/说明裁掉就没了，折行只是把这一行变高。
    */
   override table(token: Tokens.Table): string {
     const 线 = this.染('次要')
     const 全部 = [token.header, ...token.rows].map((r) => r.map((c) => this.parser.parseInline(c.tokens)))
-    const 列宽 = token.header.map((_, i) => Math.max(0, ...全部.map((r) => displayWidth(r[i] ?? ''))))
-    // 末列不补（补出来的只有行尾空格，看不见却要多字节）；其余列补到本列最大宽
-    const 排 = (cells: string[]): string =>
-      cells.map((c, i) => (i === cells.length - 1 ? c : c + ' '.repeat(Math.max(0, (列宽[i] ?? 0) - displayWidth(c)))))
+    const 理想 = token.header.map((_, i) => Math.max(0, ...全部.map((r) => displayWidth(r[i] ?? ''))))
+    /** 无宽可依（单测 / 无终端上下文的渲染）⇒ 理想宽（逐字照旧）；有宽但缩不动 ⇒ `undefined`（退回首版整行折）。 */
+    const 分 = this.#宽 === undefined ? 理想 : 分列宽(理想, this.#宽 - 3 * (理想.length - 1))
+    const 排 = (cells: string[], 宽: number[]): string =>
+      cells.map((c, i) => (i === cells.length - 1 ? c : c + ' '.repeat(Math.max(0, (宽[i] ?? 0) - displayWidth(c)))))
         .join(线(' │ '))
-    const header = chalk.bold(排(全部[0] ?? []))
-    const rows = 全部.slice(1).map(排)
-    return `\n${[header, ...rows].flatMap((l) => this.折(l)).join('\n')}\n`
+    if (分 === undefined) {
+      const 行 = [chalk.bold(排(全部[0] ?? [], 理想)), ...全部.slice(1).map((r) => 排(r, 理想))]
+      return `\n${行.flatMap((l) => this.折(l)).join('\n')}\n`
+    }
+    // 单元格超过自己那列宽 ⇒ 按列宽折（复用刀31 的 ANSI-aware 折行：单元格里带高亮/粗体也不劈开）
+    const 画 = (cells: string[], 粗: boolean): string[] => {
+      const 折过 = cells.map((c, i) => (displayWidth(c) <= (分[i] ?? 0) ? [c] : wrapAnsiToWidth(c, 分[i] ?? 0)))
+      const 高 = Math.max(1, ...折过.map((l) => l.length))
+      const 出: string[] = []
+      for (let k = 0; k < 高; k++) {
+        const 段们 = 折过.map((l, i) => {
+          const 文 = l[k] ?? ''
+          // 末列不补（补出来的只有行尾空格，看不见却要多字节）；其余列补到列宽 ⇒ 竖线对齐
+          return i === 折过.length - 1 ? 文 : 文 + ' '.repeat(Math.max(0, (分[i] ?? 0) - displayWidth(文)))
+        })
+        // 末列这行没有内容 ⇒ 连它前面那条分隔符一起省掉（否则行尾悬空一根 `│`，像被截断的表格）
+        const 有效 = (折过[折过.length - 1] ?? [])[k] === undefined || (折过[折过.length - 1] ?? [])[k] === ''
+          ? 段们.slice(0, -1)
+          : 段们
+        const 段 = 有效.join(线(' │ '))
+        出.push(粗 ? chalk.bold(段) : 段)
+      }
+      return 出
+    }
+    const 行 = [画(全部[0] ?? [], true), ...全部.slice(1).map((r) => 画(r, false))]
+    return `\n${行.flat().flatMap((l) => this.折(l)).join('\n')}\n`
   }
 
   override strong({ tokens }: Tokens.Strong): string {

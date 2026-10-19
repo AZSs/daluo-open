@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { displayWidth } from '../src/tui/text-width.ts'
+
 /**
  * **交互层的真闭环**（spec/tui.md 刀8–刀22）。
  *
@@ -2188,6 +2190,74 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
         框行.map((l) => 版心(l).slice(4).replace(/ │$/, '')).join('').replace(/\s+/g, ''),
         '折行不许吃字（断点那个空白是允许丢的）',
       ).toBe(代码原文.replace(/\s+/g, ''))
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 180_000)
+
+  /**
+   * ★ 刀33：**表格超宽时按列折行**（真帧）。首版把整行交给 `折`——80 列实帧里列对齐全散：
+   * `│ 状态` 被单独折到下一行、行与行之间错位，一张三列表读起来像几行散句。表格靠列对齐扫读，
+   * 列一散就不成表。现在先给每列分宽、再在单元格内折：每行都还是完整的 `a │ b │ c`。
+   *
+   * 判据按行读：竖线**逐行落在同一列**、每行不超版心、折行不吃字、整帧仍 34 行。
+   */
+  it('★ 刀33：80 列下超宽表格按列折、竖线逐行对齐（旧实况：一折列全散）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMock('table')
+    const tui = startTui(cwd, home, mock.port, {}, 34, 80)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await sleep(400)
+      tui.write('来一张表')
+      await sleep(300)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('MARK33'), 30_000, '表格落地')
+      await sleep(400)
+
+      const 剥 = (s: string): string => s.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').replace(/\u001b\][^\u0007]*\u0007/g, '')
+      const 行 = 剥(await tui.整屏()).split('\n').map((l) => l.replace(/\r$/, ''))
+      while (行.length > 0 && (行[行.length - 1] ?? '') === '') 行.pop()
+      const 缩进 = (l: string): number => l.length - l.trimStart().length
+      /** 去掉页边距那两格（判据看的是版心内的栅格）。 */
+      const 版心 = (l: string): string => l.slice(2)
+
+      expect(行.length, '整帧照旧占满 34 行').toBe(34)
+
+      const 首 = 行.findIndex((l) => l.includes('名称') && l.includes('│'))
+      expect(首, '表头在屏上').toBeGreaterThan(-1)
+      const 表行: string[] = []
+      for (let i = 首; i < 行.length; i++) {
+        const l = 行[i]!
+        if (!l.includes('│')) break
+        表行.push(l)
+      }
+      expect(表行.length, '超宽 ⇒ 在**单元格内**折成多行（不是整行折）').toBeGreaterThan(3)
+      for (const [i, l] of 表行.entries()) {
+        if (i === 0) {
+          // 条目首行挂 `● `（字形不是空格，2 列）⇒ 缩进只有页边距那 2 格
+          expect(缩进(l), '表格第一行 = 条目首行').toBe(2)
+          expect(版心(l).startsWith('● '), '正文从第 3 列起').toBe(true)
+        } else {
+          // 续行的第一列可能整格是空的（那一格的内容全在上一行）⇒ 行首是一串补齐空格，不能按 `trimStart` 判
+          expect(缩进(l), `★ 表格续行不许掉到版心左沿：${JSON.stringify(l)}`).toBeGreaterThanOrEqual(4)
+          expect(版心(l).slice(0, 2), '续行仍从正文列起（CONTINUATION 2 列）').toBe('  ')
+        }
+        expect(displayWidth(版心(l)), `版心内不许超宽：${JSON.stringify(l)}`).toBeLessThanOrEqual(76)
+      }
+      const 带竖线 = 表行.filter((l) => l.includes('│'))
+      const 竖线列 = 带竖线.map((l) => displayWidth(版心(l).slice(0, 版心(l).indexOf('│'))))
+      expect(new Set(竖线列).size, '★ 竖线逐行对齐（旧实况：一折列全散，竖线左右乱跳）').toBe(1)
+
+      // 折行不许吃字：按列把各行的片段累加回原文（末列为空的行没有第三段）
+      // 首行挂 `● `（2 列，与 CONTINUATION 同宽）——剥掉它才是表格自己的内容
+      const 正文 = (l: string): string => (版心(l).startsWith('● ') ? 版心(l).slice(2) : 版心(l))
+      const 列 = [0, 1, 2].map((i) => 表行.map((l) => 正文(l).split(' │ ')[i] ?? '').join('').replace(/\s+/g, ''))
+      expect(列[0], '第一列拼回（表头 + 两行数据）').toBe('名称甲乙')
+      expect(列[1], '★ 说明列一字不丢（含记号）').toBe(`说明MARK33${'很长的说明文字'.repeat(9)}短`)
+      expect(列[2], '末列的内容只在它自己那一行').toBe('状态待办完成')
     } finally {
       tui.kill()
       mock.close()
