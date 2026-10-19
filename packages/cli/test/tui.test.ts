@@ -465,6 +465,28 @@ describe('TUI 表格分隔线与列对齐（spec/tui.md 刀34）', () => {
   })
 })
 
+/**
+ * 刀35：避头尾在**版式层**也得成立（段落 / 列表都走 `折`）。
+ * 起因是实帧：80 列里一段中文，第二行以 `，` 开头——每一行都不超宽，但一眼就是机器折的。
+ * 引用块不在这条判据里：它还有一层「折两次」的老问题（内层先折、外层再加 `│ ` 重折），另刀处理。
+ */
+describe('TUI markdown 避头尾（spec/tui.md 刀35）', () => {
+  const 行首禁则 = '、。，．：；？！）］｝』」%'
+
+  it('★ 段落按列硬断时，断点落在逗号上就往回退一个字', () => {
+    const 行 = renderMarkdownToAnsi('甲乙丙丁戊，己庚辛壬癸', undefined, 10).split('\n').filter((l) => l !== '')
+    expect(行).toEqual(['甲乙丙丁', '戊，己庚辛', '壬癸'])
+    for (const l of 行.slice(1)) expect(行首禁则.includes(l[0]!), `行首是标点：${l}`).toBe(false)
+  })
+
+  it('★ 列表（悬挂缩进 + 前缀）里也一样：续行不以逗号开头', () => {
+    const 行 = renderMarkdownToAnsi('- 甲乙丙丁戊，己庚辛壬癸', undefined, 10).split('\n').filter((l) => l !== '')
+    expect(行[0]).toBe('• 甲乙丙丁')
+    expect(行[1], '退掉「丁」，续行仍从正文列起').toBe('  戊，己庚')
+    for (const l of 行.slice(1)) expect(行首禁则.includes(l.slice(2, 3)), `行首是标点：${l}`).toBe(false)
+  })
+})
+
 describe('TUI 流式 markdown 切块（spec/tui.md 刀6）', () => {
   it('按 marked 顶层块边界切；末尾内容块为未稳定尾部、块内含其尾随空行', () => {
     // lexer：['a', '\n\n', 'b', '\n\n'] → 内容块 2 个 → 前一个稳定、后一个为尾部
