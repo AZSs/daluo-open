@@ -209,7 +209,7 @@ afterEach(async () => {
 /**
  * 末帧里的**消息区**那一段（版心 + 其下那条通栏分隔线之前的全部内容）。
  *
- * 为什么不能拿 `❯ ` 直接判「消息区里有没有出现 user 条目」（刀18）：输入区首行用的**同一个标记字形**
+ * 为什么不能拿 `❯ ` 直接判「消息区里有没有出现 user 条目」：刀18–刀47 时输入区首行用**同一个字形**
  * ——这是有意的（你说的那句和它落地的那行长一样），代价是草稿还躺在输入区时屏上也有一行
  * `❯ 第一行`。于是「提交前不该有 / 提交后该有」这类判据必须按**区域**判，不能整帧 `includes`。
  * 边界是版式自己画的线（`layout.ts` 的 `divider`，长度 = 内容宽）；探针取 30 连字符——
@@ -706,7 +706,7 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       tui.write('x')
       await sleep(400)
       expect(tui.screen(), '字母键先关面板').not.toContain('键位与命令')
-      expect(tui.screen(), '而且这个字母照常落进输入区').toContain('❯ x')
+      expect(tui.screen(), '而且这个字母照常落进输入区').toContain('› x')
     } finally {
       tui.kill()
       mock.close()
@@ -732,8 +732,8 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       await sleep(250)
       tui.write('\r')
       await sleep(800)
-      // 判「屏上一条 user 条目都没有」，不能拿 `❯ ` 本身当条件——输入区那一行的标记**恒在**
-      // （刀18 起输入区首行是 `❯ ` 栅格），那样判永远为真。按**那两句的文本**判才有区分度。
+      // 判「屏上一条 user 条目都没有」，不能拿输入区那个标记当条件——它**恒在**
+      // （刀48 起输入区首行是 `› `，历史行是 `❯ `），那样判永远为真。按**那两句的文本**判才有区分度。
       expect(tui.screen(), '清屏没生效的话，下面那条「不该冒出 user 行」就是白判').not.toContain('❯ 第一条')
       expect(tui.screen(), '第二条也一起走了').not.toContain('❯ 第二条')
 
@@ -742,19 +742,19 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       await sleep(250)
       tui.write('\x12') // Ctrl+R
       await tui.waitFor((s) => s.includes('反向搜索'), 5_000, '搜索行')
-      expect(tui.screen(), '刚开搜索不预览任何东西，草稿还在输入区').toMatch(/(?:^|[\r\n]) *❯ 草稿留一手/)
+      expect(tui.screen(), '刚开搜索不预览任何东西，草稿还在输入区').toMatch(/(?:^|[\r\n]) *› 草稿留一手/)
 
       tui.write('缓存')
       await tui.waitFor((s) => s.includes('第 1/2 条'), 5_000, '命中计数')
-      expect(tui.screen(), '预览的是**最新**那条').toMatch(/(?:^|[\r\n]) *❯ 第二条：查缓存/)
+      expect(tui.screen(), '预览的是**最新**那条').toMatch(/(?:^|[\r\n]) *› 第二条：查缓存/)
 
       tui.write('\x12') // 再按 Ctrl+R = 更早一条
       await tui.waitFor((s) => s.includes('第 2/2 条'), 5_000, '更早一条')
-      expect(tui.screen()).toMatch(/(?:^|[\r\n]) *❯ 第一条：查缓存/)
+      expect(tui.screen()).toMatch(/(?:^|[\r\n]) *› 第一条：查缓存/)
       tui.write('\x12') // 再往更早：到头**夹住**，不绕回最新那条
       await sleep(400)
       expect(tui.screen(), '到头夹住，不绕圈').toContain('第 2/2 条')
-      expect(tui.screen()).toMatch(/(?:^|[\r\n]) *❯ 第一条：查缓存/)
+      expect(tui.screen()).toMatch(/(?:^|[\r\n]) *› 第一条：查缓存/)
 
       // ↓ / ↑ 同一件事（方向键这时不该去动光标——输入区躺的是预览）
       tui.write('\x1b[B') // ↓
@@ -768,7 +768,7 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       tui.write('\x1b')
       await sleep(500)
       expect(tui.screen(), '搜索行收掉').not.toContain('反向搜索')
-      expect(tui.screen(), '草稿原样还回来').toMatch(/(?:^|[\r\n]) *❯ 草稿留一手/)
+      expect(tui.screen(), '草稿原样还回来').toMatch(/(?:^|[\r\n]) *› 草稿留一手/)
 
       // Enter 是**采纳**：历史那句填进输入区、搜索行收掉，但**不提交**（消息区里不冒 user 行）。
       // 这条判据靠前面那次 `/clear`：屏上本来一句 user 都没有，冒出来的话只可能是「真提交了」。
@@ -779,11 +779,11 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       tui.write('\r')
       await sleep(800)
       expect(tui.screen(), '采纳后搜索行收掉').not.toContain('反向搜索')
-      expect(tui.screen(), '采纳：命中那条进了输入区').toMatch(/(?:^|[\r\n]) *❯ 第二条：查缓存/)
+      expect(tui.screen(), '采纳：命中那条进了输入区').toMatch(/(?:^|[\r\n]) *› 第二条：查缓存/)
       // 「只采纳不提交」也要按**那串文本出现的次数**判：输入区一次；真提交的话消息区会再来一次。
-      // （刀18 起输入区那行恒有 `❯ ` 标记，拿标记本身判永远为真——那样这条就白写了。）
+      // （输入区那行恒有标记（刀48 起是 `› `），拿标记本身判永远为真——那样这条就白写了。）
       expect(
-        tui.screen().split('❯ 第二条：查缓存').length - 1,
+        tui.screen().split('› 第二条：查缓存').length - 1,
         'Enter 只采纳不提交（历史里的一句不能按一下就变成真回合）',
       ).toBe(1)
     } finally {
@@ -1955,7 +1955,7 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       while (行.length > 0 && (行[行.length - 1] ?? '') === '') 行.pop()
       expect(行.length, '★ 整帧正好占满终端（34 行）——多一行会把表头挤出屏幕，少一行则底部留白').toBe(34)
       expect(行[33], '状态栏在最末一行').toContain('空闲')
-      expect(行[32], '输入行在倒数第二行').toContain('❯')
+      expect(行[32], '输入行在倒数第二行（刀48 起输入区用 `›`，历史才用 `❯`）').toContain('›')
       expect(行[31], '输入区上方那条通栏分隔线').toMatch(/^\s*─{20,}\s*$/)
       expect(行[30], '分隔线上方留一行空（输入区不贴着消息区）').toMatch(/^\s*$/) // 行里还带着页边距那两格
       expect(行[0], '表头仍在第一行（钉底不该把上面的东西顶掉）').toContain('daluo TUI ·')
@@ -2004,17 +2004,25 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
         return ''
       }
 
-      // ── ① 空会话：提示在消息区下沿 ──────────────────────────────────────────
+      // ── ① 空会话：横幅 + 入口清单**居中偏上**（刀48；刀27 时它贴在消息区下沿）──────────
       const 首屏 = 帧()
       expect(首屏.length, '整帧照旧占满 34 行').toBe(34)
-      const 尾 = 末行下标(首屏)
-      expect(首屏[尾], '最后一行是提示的第二条（扒着输入区）').toContain('/model')
-      expect(首屏[尾 - 1], '提示的第一条在它上面').toContain('说一句话就开始')
-      expect(首屏[尾 - 2], '★ 提示上方是空的（空行补在**上面**，内容吊不到表头下面去）').toMatch(/^\s*$/)
-      expect(首行(首屏), '消息区最上面那行没有内容（下沿对齐的反面判据）').toMatch(/^\s*$/)
-      // 提示里的入口都得是真入口（键位表 / 命令表里查得到）
-      expect(首屏[尾], '第二条给的是入口清单').toContain('@')
-      expect(首屏.join('\n'), '第一条里的键位').toContain('Ctrl+J')
+      const 区首 = 首屏.findIndex(分隔线) + 1
+      const 区末 = 末行下标(首屏)
+      const 区 = 首屏.slice(区首, 区末 + 1)
+      const 有字 = 区.map((l, i) => (l.trim() === '' ? -1 : i)).filter((i) => i >= 0)
+      const 首字 = 有字[0]!
+      const 末字 = 有字[有字.length - 1]!
+      expect(区[首字], '★ 横幅是消息区第一条内容（刀48：用户实机反馈「中间没内容」）').toContain('◆ 大罗 daluo')
+      const 引导 = 区.slice(首字, 末字 + 1).join('\n')
+      expect(引导, '入口清单跟在横幅下面').toContain('/model')
+      expect(引导, '第一条提示讲怎么开始').toContain('说一句话就开始')
+      expect(首字, '★ 不贴顶：上方留白（贴顶读成「内容没加载完」）').toBeGreaterThan(2)
+      const 下留白 = 区.length - 1 - 末字
+      expect(下留白, '★ 下方留白 ≥ 上方（居中偏上）').toBeGreaterThanOrEqual(首字)
+      expect(下留白, '★ 也不贴底（刀27 的实况：提示扒着输入区、上面空二十几行）').toBeGreaterThan(4)
+      expect(引导, '入口清单是真入口').toContain('@')
+      expect(引导, '第一条里的键位').toContain('Ctrl+J')
 
       // ── ② 说过一句之后：提示让位、新内容仍在下沿 ────────────────────────────
       tui.write('第一句')
@@ -2041,12 +2049,14 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       tui.write('\x1b')
       await sleep(300)
 
-      // ── ④ `/clear` 之后回到空会话：提示**回来**（不是首屏一次性画上去的） ──────
+      // ── ④ `/clear` 之后回到空会话：横幅与提示**回来**（不是首屏一次性画上去的） ──────
       tui.write('/clear')
       await sleep(300)
       tui.write('\r')
       await tui.waitFor((s) => 消息区(s).includes('说一句话就开始'), 15_000, '清屏后提示回来')
-      expect(帧()[末行下标(帧())], '回来之后还是扒着输入区').toContain('/model')
+      const 清后 = 帧()
+      const 清区 = 清后.slice(清后.findIndex(分隔线) + 1, 末行下标(清后) + 1)
+      expect(清区.join('\n'), '回来之后横幅也在（刀48）').toContain('◆ 大罗 daluo')
     } finally {
       tui.kill()
       mock.close()
@@ -2075,8 +2085,9 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       expect(文, '短档第二条：入口清单一条一行').toContain('· ? 键位 · @ 提文件 · /model 换模型')
       expect(文, '`Ctrl+J` 让位（窄屏讲不全，去处是 `?` 面板）').not.toContain('Ctrl+J')
       expect(行.some((l) => l.trim().endsWith('行）')), '★ 不许再有「行）」孤悬一行').toBe(false)
+      expect(文, '★ 窄屏横幅也在（刀48：短写法，长句会折）').toContain('◆ 大罗 daluo')
       const 提示行 = 行.filter((l) => l.trimStart().startsWith('· '))
-      expect(提示行.length, '两条各占一整行（折出来的续行缩进 4 列、还不带色点）').toBe(2)
+      expect(提示行.length, '三条各占一整行（折出来的续行缩进 4 列、还不带色点）').toBe(3)
     } finally {
       tui.kill()
       mock.close()
@@ -2116,7 +2127,7 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       const 候选块 = (行: string[], 条数: number): string[] => {
         const 末 = 行.length - 1
         expect(行[末], '状态栏在最末一行').toContain('空闲')
-        expect(行[末 - 1], '输入行在倒数第二行').toContain('❯')
+        expect(行[末 - 1], '输入行在倒数第二行（刀48 起输入区用 `›`）').toContain('›')
         expect(分隔线(行[末 - 2]), '输入区上方那条通栏线').toBe(true)
         expect(行[末 - 3], '分隔线上方留一行空').toMatch(/^\s*$/)
         return 行.slice(末 - 3 - 条数, 末 - 3)
@@ -2175,7 +2186,10 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       await sleep(300)
       // 判「面板关了」不能用 `not.toContain('键位与命令')`：起手提示里那句 `· ? 键位与命令 · …`
       // 也含这四个字（刀29 第一版就这么红过）。看**面板自己的东西**在不在，以及消息区回没回来。
-      expect(tui.screen(), 'Esc 关掉面板（状态栏让回来）').not.toContain('PgUp/PgDn 翻页')
+      // 刀48 起连 `PgUp/PgDn 翻页` 也不能用了：起手提示第三条就是它（空会话这一屏本来也要教翻页，
+      // 面板没开也得有）⇒ 面板一关这句反而从「必然没有」变成「必然有」。改用命令表里的条目
+      // `/context`：只有帮助面板才印，消息区里没有（此刻是空会话）。
+      expect(tui.screen(), 'Esc 关掉面板（状态栏让回来）').not.toContain('/context')
       expect(消息区(tui.screen()), '面板顶掉的起手提示回来了').toContain('说一句话就开始')
 
       // ── ④ `/model` 面板里的失败说明不许叠前缀（旧实况：「列模型失败：列模型失败：HTTP 404」） ──
@@ -2314,17 +2328,17 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       const 行3 = await 帧()
       expect(行3.length, '★ 长草稿不再把根盒撑高（旧实况：39 行）').toBe(34)
       expect(行3[行3.length - 1], '状态栏还在最后一行').toContain('空闲')
-      expect(行3[行3.length - 2], '输入行还在倒数第二行').toContain('❯')
+      expect(行3[行3.length - 2], '输入行还在倒数第二行（刀48 起输入区用 `›`）').toContain('›')
       // 草稿是**横向开窗**的：窗口不溢出 ⇒ ink 不会折出第二行；且窗口**跟着光标**走（光标在行尾）
       const 输入行 = 行3[行3.length - 2]!
       expect(输入行.length, `输入行不许超过版心：${JSON.stringify(输入行)}`).toBeLessThanOrEqual(78)
-      expect(版心(输入行).startsWith('❯ '), '标记与正文列照旧').toBe(true)
+      expect(版心(输入行).startsWith('› '), '标记与正文列照旧').toBe(true)
       expect(输入行.trimEnd().endsWith('文'), '★ 窗口跟着光标：行尾（光标所在处）看得见').toBe(true)
       expect(输入行, '★ 窗口确实挪动了：草稿的头已经让位（290 列装不进 74 列）').not.toContain('开头在这里')
       tui.write('\u0015') // Ctrl+U：清掉草稿（别把长草稿带进 afterEach 的清理）
       await sleep(300)
       const 行4 = await 帧()
-      expect(行4[行4.length - 2]!.trim(), '清掉之后输入行只剩标记').toBe('❯')
+      expect(行4[行4.length - 2]!.trim(), '清掉之后输入行只剩标记').toBe('›')
     } finally {
       tui.kill()
       mock.close()

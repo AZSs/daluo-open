@@ -361,34 +361,68 @@ function plainLines(e: TuiEntry, 宽?: number): string[] {
 const 提示长 = [
   '说一句话就开始（Enter 提交，Ctrl+J 换行）',
   '? 键位与命令 · @ 提文件 · ! 跑本机命令 · /model 换模型',
+  'PgUp/PgDn 翻页 · Ctrl+O 折叠 · Ctrl+C 退出',
 ]
 const 提示短 = [
   '说一句话就开始（Enter 提交）',
   '? 键位 · @ 提文件 · /model 换模型',
+  'PgUp/PgDn 翻页 · Ctrl+C 退出',
 ]
 
 /**
- * 空会话的起手提示（刀27）：一句对话都还没有时，消息区摆这两行。
+ * 空会话（刀48）：一个条目、一截残尾都没有——`bodyLines` 在这时画的是**起手引导**而不是对话，
+ * `bodyRows` 在这时把空行补在**下面**（顶部对齐）。`/clear` 之后也回到这一态。
+ * 写作独立函数是因为两处要问同一个问题，而「是不是空会话」这件事只有 `TuiModel` 自己知道。
+ */
+export function 空会话(model: TuiModel): boolean {
+  return model.entries.length === 0 && !model.streamTail
+}
+
+/**
+ * 起手横幅（刀48）：空会话时消息区**顶部**那一行——字形 `◆` + 名字 + 一句定位。
+ *
+ * 为什么加（用户实机反馈：「中间没内容，应该有填充，参考其他项目」）：此前的空会话是**下沿对齐**
+ * （刀27），34 行终端里 26 行纯空白、提示只贴着输入区两行——同类工具的首屏都是**顶部**有东西
+ * （`claudecode` 的 logo + 版本 + 模型 + cwd 三行、`codex` 的 welcome 动画），下面留白是呼吸，
+ * 上面空一片是「没加载出来」。**位置改顶部、内容加一行标识**，这两件事一起才成立：只挪位置
+ * 屏上还是那两行；只加内容仍挤在最底下。
+ *
+ * 为什么**不**把模型/cwd 也写进来：表头（`daluo TUI · m · …/path`）已经在说了，同一屏说两遍是噪音。
+ */
+const 横幅长 = '大罗 daluo —— 终端里的 coding agent'
+const 横幅短 = '大罗 daluo'
+
+/**
+ * 空会话的起手引导（刀27 起手提示 + 刀48 横幅）：一句对话都还没有时，消息区摆这几行。
  *
  * 为什么摆（此前那一屏**真的一片空白**）：alt screen 一进去就是整屏空，表头与输入行各挂在屏幕一头，
  * 看不出「这里能干什么」。同类工具都摆（`claudecode` 的 startup tips、`codex` 的 `>` 提示），
  * 而这一屏是唯一一次能把入口讲清楚的地方——说过一句话之后就再也没有这个空位了。
  *
  * **每一条都是真入口**（与键位表 / 命令表同源，不摆点不动的东西）：Enter 提交、`Ctrl+J` 换行（刀8）、
- * `?` 帮助（刀11）、`@` 提文件（刀10）、`!` 跑本机命令（刀21）、`/model` 换模型（刀16）。
+ * `?` 帮助（刀11）、`@` 提文件（刀10）、`!` 跑本机命令（刀21）、`/model` 换模型（刀16）、
+ * `PgUp/PgDn`（刀1）、`Ctrl+O`（刀13）、`Ctrl+C`（刀8）。
  * **它是内容，不是占位行**：一说话就被顶上去。刀18 删掉的那类占位（`⏳ 运行中…`）是**重复状态栏**
- * 已经在说的话；这两行说的是状态栏与表头都没说的「你能做什么」，不重复。
+ * 已经在说的话；这几行说的是状态栏与表头都没说的「你能做什么」，不重复。
  *
- * **按宽收档**（刀44）：两档文案里挑「每句都不许折」的那一档（判据就是 `displayWidth`，
- * 不是拍一个列数阈值——文案一改阈值就漂）。两档都装不下（极窄）才交给折行兜底。
+ * **按宽收档**（刀44/48）：两条横幅与三组提示里挑「每句都不许折」的写法（判据就是 `displayWidth`，
+ * 不是拍一个列数阈值——文案一改阈值就漂）。装不下（极窄）才交给折行兜底。
  *
- * 标记用系统色点 `·`：`bodyView` 的 `lineColor` 会按行首字形把它压暗（提示是路标，不该抢注意力）。
+ * 标记用系统色点 `·`：`bodyView` 的 `lineColor` 会按行首字形把它压暗（提示是路标，不该抢注意力）；
+ * 横幅用 `◆` 走强调色（它是这一屏的「标题」，压暗了就没有横幅的意义）。
  */
 export function 起手提示(宽?: number): string[] {
   const 正文可用 = 宽 === undefined || 宽 <= 0 ? undefined : 宽 - displayWidth(mark(GLYPH.system))
   const 装得下 = (句: string): boolean => 正文可用 === undefined || displayWidth(句) <= 正文可用
   const 选 = 提示长.every(装得下) ? 提示长 : 提示短
-  return 选.flatMap((l) => 挂标(mark(GLYPH.system), CONTINUATION, l, 宽))
+  const 横幅 = 装得下(横幅长) ? 横幅长 : 横幅短
+  return [
+    // 与表头那条分隔线之间留一口气（顶部对齐之后 banner 会紧贴分隔线，实帧里像被顶住）
+    '',
+    `◆ ${横幅}`,
+    '',
+    ...选.flatMap((l) => 挂标(mark(GLYPH.system), CONTINUATION, l, 宽)),
+  ]
 }
 
 /**
@@ -401,9 +435,9 @@ export function 起手提示(宽?: number): string[] {
  */
 export function bodyLines(model: TuiModel, 主题: Theme = DARK, 宽?: number): string[] {
   const lines: string[] = []
-  // 空会话（刀27）：一个条目、一截残尾都没有 ⇒ 摆起手提示。它**不进** `entries`（不是会话内容、不落日志），
-  // 只是这一屏的兜底画法；`/clear` 之后也回到这里（那时同样是一个空会话）。
-  if (model.entries.length === 0 && !model.streamTail) return 起手提示(宽)
+  // 空会话（刀27/刀48）：一个条目、一截残尾都没有 ⇒ 摆起手横幅 + 入口提示。它**不进** `entries`
+  // （不是会话内容、不落日志），只是这一屏的兜底画法；`/clear` 之后也回到这里（那时同样是一个空会话）。
+  if (空会话(model)) return 起手提示(宽)
   /** 追加一个条目（非首个之前留一行空隙）；空条目（零行）不留空隙。 */
   const 条目 = (块: string[]): void => {
     if (块.length === 0) return
@@ -434,6 +468,8 @@ export function bodyLines(model: TuiModel, 主题: Theme = DARK, 宽?: number): 
  * 助手正文返回 `undefined`（**不加外层色**）：它自带 markdown 的 ANSI，外面再套一层会把它压掉。
  */
 export function lineColor(line: string, 主题: Theme = DARK): string | undefined {
+  // 起手横幅（刀48）走强调色：它是空会话那一屏的「标题」。
+  if (line.startsWith('◆ ')) return 主题.色.强调
   if (line.startsWith(mark(GLYPH.running))) return 主题.色.工具进行中
   if (line.startsWith(mark(GLYPH.ok))) return 主题.色.工具成功
   if (line.startsWith(mark(GLYPH.fail))) return 主题.色.工具失败
