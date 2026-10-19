@@ -105,9 +105,42 @@ export function bodyRows(o: {
 }
 
 /**
+ * 帮助面板那一行提示（刀45）：**绝不折行**——它折了会把整帧撑高一行。
+ *
+ * 真帧（46×24，`?` 打开面板）：这一行原本是硬拼的字符串，`键位与命令 · ↑↓ 逐行 · PgUp/PgDn 翻页 · Esc/? 关闭`
+ * 50 列 > 内容宽 44 ⇒ ink 折成两行 ⇒ 整帧 **25 行**（终端只有 24 行）：多出来那行把版式顶上去了
+ * ——同刀14 那条不变量（一行读数丢了比折行毁掉布局好），只是这条分支当时没接宽度。
+ *
+ * 两档基座 + 读数（读数按优先级一个个加，装不下就丢，同 `status-bar.ts` 的「从尾丢」）：
+ * ① 宽裕档带标题（`键位与命令`）；② 装不下就把**标题**去掉、滚动键合成一段——
+ * 窄屏上「这一屏就是键位表」自明，而「下面还有 N 行」是**动态读数**，宁可省标题也要保住它。
+ * 两档都装不下（极窄）才截断（`clipToWidth` 自带省略号，仍然不折行）。
+ */
+export function helpHint(o: { above: number; below: number }, 宽: number): string {
+  const 拼 = (段: readonly string[]): string => 段.join(' · ')
+  /** 基座三档（从宽到窄）：装得下就用最宽的那一档。 */
+  const 档们 = [
+    [HELP_TITLE, '↑↓ 逐行', 'PgUp/PgDn 翻页', 'Esc/? 关闭'],
+    ['↑↓/PgUp/PgDn 翻页', 'Esc/? 关闭'],
+    ['Esc/? 关闭'],
+  ].map((段) => [...段])
+  const 选 = 档们.find((段) => displayWidth(拼(段)) <= 宽) ?? 档们[档们.length - 1]!
+  /** 一个读数：「宽裕档」用句子，窄了换记号（`↓69 行`）；记号都放不下才丢。 */
+  const 加 = (长: string, 短: string): void => {
+    for (const 写法 of [长, 短]) if (displayWidth(拼([...选, 写法])) <= 宽) { 选.push(写法); return }
+  }
+  // 「下面还有」优先：打开面板是从第一行读起的，下面剩多少决定了要不要继续读
+  if (o.below > 0) 加(`下面还有 ${o.below} 行`, `↓${o.below} 行`)
+  if (o.above > 0) 加(`上面还有 ${o.above} 行`, `↑${o.above} 行`)
+  const 文 = 拼(选)
+  return displayWidth(文) <= 宽 ? 文 : clipToWidth(文, 宽)
+}
+
+/**
  * 状态栏那一行（刀4 / 刀14 / 刀16）：面板提示 / 帮助提示 / 常驻状态——**三段互斥**，写在一处。
  * 素材与「装不下丢谁」的规则在 `status-bar.ts`（纯函数，有判据）；面板开着时这一行让给面板
  * （面板的键也不一样，继续显示「空闲」会误导）——模态层优先（刀16）。
+ * 三段都**按宽度收**（刀45 补齐了帮助那一段）：这一行折了就会把整帧撑高，版式随即对不上终端行数。
  */
 export function statusView(o: {
   dialog: DialogState | null
@@ -118,9 +151,7 @@ export function statusView(o: {
 }): string {
   if (o.dialog !== null) return dialogHint(o.dialog)
   if (!o.helpOpen) return statusLine(o.素材, o.宽)
-  return `${HELP_TITLE} · ↑↓ 逐行 · PgUp/PgDn 翻页 · Esc/? 关闭`
-    + (o.help.below > 0 ? ` · 下面还有 ${o.help.below} 行` : '')
-    + (o.help.above > 0 ? ` · 上面还有 ${o.help.above} 行` : '')
+  return helpHint(o.help, o.宽)
 }
 
 /**

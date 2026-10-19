@@ -12,7 +12,7 @@ import {
   bodyHeight, CARD_RULE, CHROME_ROWS, contentWidth, CONTINUATION, divider, GLYPH, GUTTER, headerLine, mark,
   PAGE_MARGIN, shortenPath,
 } from '../src/tui/layout.ts'
-import { bodyRows, inputWindow, menuRow } from '../src/tui/chrome.ts'
+import { bodyRows, helpHint, inputWindow, menuRow } from '../src/tui/chrome.ts'
 import { displayWidth } from '../src/tui/text-width.ts'
 import {
   applyReasoningDelta, applyStreamDelta, bodyLines, emptyTui, finishAssistant, pushSystem, pushToolCall,
@@ -426,6 +426,49 @@ describe('消息区按宽折行（screen，刀30）', () => {
     const 话 = '中文正文'
     const 行 = bodyLines(submitUser(emptyTui(), 话), undefined, 1)
     expect(行, '预算比标记还窄 ⇒ 原样一行，不做无谓的逐字折').toEqual([`${mark(GLYPH.user)}${话}`])
+  })
+})
+
+/**
+ * ★ 刀45：帮助面板那行提示**绝不折行**。
+ *
+ * 46×24 真帧（`?` 打开面板）：原来那行是硬拼的 50 列字符串 > 内容宽 44 ⇒ ink 折成两行 ⇒ 整帧
+ * **25 行**（终端 24 行），版式被顶上去了。这一行是**读数**（同刀14 的状态栏）：丢了比折行好。
+ */
+describe('帮助面板的提示行（helpHint，刀45）', () => {
+  it('宽裕：带标题 + 句子写法的读数，一行放得下', () => {
+    const 行 = helpHint({ above: 0, below: 69 }, 78)
+    expect(行).toBe('键位与命令 · ↑↓ 逐行 · PgUp/PgDn 翻页 · Esc/? 关闭 · 下面还有 69 行')
+    expect(helpHint({ above: 12, below: 69 }, 78), '上面也有内容时也报（句子放不下就换记号）').toContain('↑12 行')
+  })
+
+  it('★ 46 列（内容宽 44）：省掉标题、读数换记号——仍然一行、仍然说得清怎么退', () => {
+    const 行 = helpHint({ above: 0, below: 69 }, 44)
+    expect(displayWidth(行)).toBeLessThanOrEqual(44)
+    expect(行, '省掉的是标题（这一屏就是键位表，自明）').not.toContain('键位与命令')
+    expect(行, '退出方式永远在').toContain('Esc/? 关闭')
+    expect(行, '读数换记号（句子写法放不下）').toContain('↓69 行')
+  })
+
+  it('极窄：先丢读数、再丢滚动键，退出方式留到最后', () => {
+    expect(helpHint({ above: 0, below: 69 }, 26)).toBe('Esc/? 关闭 · ↓69 行')
+    expect(helpHint({ above: 0, below: 69 }, 18)).toBe('Esc/? 关闭')
+  })
+
+  it('★ 不变量：任何宽度下都不超宽、不含换行（折一行就是撑高整帧）', () => {
+    for (const 宽 of [0, 1, 8, 18, 26, 30, 44, 50, 66, 78, 120]) {
+      for (const 状态 of [{ above: 0, below: 0 }, { above: 0, below: 69 }, { above: 12, below: 69 }]) {
+        const 行 = helpHint(状态, 宽)
+        expect(displayWidth(行), `宽=${宽} 状态=${JSON.stringify(状态)}`).toBeLessThanOrEqual(宽)
+        expect(行).not.toContain('\n')
+      }
+    }
+  })
+
+  it('没有可滚的行 ⇒ 不画读数（不写「下面还有 0 行」）', () => {
+    const 行 = helpHint({ above: 0, below: 0 }, 78)
+    expect(行).not.toContain('还有')
+    expect(行).toContain('Esc/? 关闭')
   })
 })
 
