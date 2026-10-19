@@ -1966,6 +1966,36 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
   }, 120_000)
 
   /**
+   * 刀44：46 列下起手提示**换短档**，而不是把长句折出一条两字残行。
+   *
+   * 旧实况（真帧）：`· 说一句话就开始（Enter 提交，Ctrl+J 换` + `行）`——末行只剩两个字孤悬，
+   * 而且下一句同理会折成 `· ? 键位与命令 · @ 提文件 · ! 跑本机命令 ·` + `/model 换模型`。
+   * 判据落在「屏上不许出现 `行）` 孤行」与「短档那两句各占一整行」两处。
+   */
+  it('★ 刀44：46 列下起手提示换短档（不再折出 `行）` 这种残行）', async () => {
+    const 剥 = (s: string): string => s.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').replace(/\u001b\][^\u0007]*\u0007/g, '')
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMock('text')
+    const tui = startTui(cwd, home, mock.port, {}, 24, 46)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await sleep(600)
+      const 行 = 剥(await tui.整屏()).split('\n').map((l) => l.trimEnd())
+      const 文 = 行.join('\n')
+      expect(文, '短档第一条：Enter 提交（讲得下就讲全的那部分）').toContain('· 说一句话就开始（Enter 提交）')
+      expect(文, '短档第二条：入口清单一条一行').toContain('· ? 键位 · @ 提文件 · /model 换模型')
+      expect(文, '`Ctrl+J` 让位（窄屏讲不全，去处是 `?` 面板）').not.toContain('Ctrl+J')
+      expect(行.some((l) => l.trim().endsWith('行）')), '★ 不许再有「行）」孤悬一行').toBe(false)
+      const 提示行 = 行.filter((l) => l.trimStart().startsWith('· '))
+      expect(提示行.length, '两条各占一整行（折出来的续行缩进 4 列、还不带色点）').toBe(2)
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 120_000)
+
+  /**
    * 刀29 的判据：**窄终端（80 列）下版式依然成立**。
    *
    * 为什么单开一条：刀1–刀28 的实帧全是在 110–140 列下量的，而 80 列才是最常见的终端宽度——
