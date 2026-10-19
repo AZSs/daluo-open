@@ -2265,6 +2265,54 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
    * 而且下一句同理会折成 `· ? 键位与命令 · @ 提文件 · ! 跑本机命令 ·` + `/model 换模型`。
    * 判据落在「屏上不许出现 `行）` 孤行」与「短档那两句各占一整行」两处。
    */
+  /**
+   * ★ 刀55：110 列下首屏是**大字卡片**——左边品牌图形、右边六段两栏，底下落款。
+   *
+   * 为什么这条必须真起 pty（单测已经判过 `welcomeLines` 的拼装）：这里判的是**接线**——
+   * 图形/落款要真出现在 ink 画出来那一帧里，于是「壳有没有把 `<模型> · <路径> · v<版本>`
+   * 传进 `bodyLines`」「`lineColor` 有没有把星点那两行染成强调色」才被验到。单测把 `身份` 直接
+   * 喂给 `welcomeLines`，永远绿——哪怕 `app.ts` 一个字都没传。
+   */
+  it('★ 刀55：110 列首屏有大字图形与落款（模型 · 路径 · 版本），边框逐行对齐', async () => {
+    const 剥 = (s: string): string => s.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').replace(/\u001b\][^\u0007]*\u0007/g, '')
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMock('text')
+    const tui = startTui(cwd, home, mock.port, {}, 34, 110)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await sleep(600)
+      const 原始 = await tui.整屏()
+      const 行 = 剥(原始).split('\n').map((l) => l.trimEnd())
+      const 文 = 行.join('\n')
+      expect(文, '★ 图形画出来了（层天三层 + 顶上一点星）').toContain('╭───────╮')
+      // 六段**逐段**判（两栏是把两组并到同一行：屏上的文本顺序是 开始/会话、文件/浏览、模型/其它，
+      // 写成一个 `开始[\s\S]*模型[\s\S]*会话` 的式子会假红——刀54 那一批踩过一次）
+      for (const 段 of ['开始', '文件', '模型', '会话', '浏览', '其它']) expect(文, `六段都在：${段}`).toContain(段)
+      // 落款 = 底边之上最后一条内容行：模型（env 里的 `m`）+ 短路径 + 版本号
+      const 框行 = 行.filter((l) => /^\s*[╭│╰]/.test(l))
+      // 落款 = **`│` 行里**最后一条有内容的（上下边框不是内容行）
+      const 内容行 = 行.filter((l) => /^\s*│/.test(l) && l.replaceAll('│', '').trim() !== '')
+      const 落款 = 内容行.at(-1)!
+      expect(落款, '★ 落款带模型名').toMatch(/\bm\b/)
+      expect(落款, '★ 落款带短路径（`…/<尾两段>` 或原路径）').toContain('/')
+      expect(落款, '★ 落款带版本号（`version.ts` 读的是本包 package.json）').toMatch(/· v\d+\.\d+\.\d+/)
+      // 图形那 6 行里有星点 ⇒ `lineColor` 把整行染成强调色（深色主题的「强调」是 `cyan` ⇒ `\x1b[36m`）。
+      // 不染色时整块只是几根灰线（判据与刀19 的「用户绿」同一手法：看原始字节，不看剥色后的文本）
+      const 星行 = 原始.split('\n').find((l) => l.includes('✦'))!
+      expect(星行, '★ 星点那行走强调色').toMatch(/\u001b\[36m/u)
+      // 边框逐行等宽（图形是半角画的，中文正文两列——只要有一格错位这里就红）
+      const 宽度们 = new Set(框行.map((l) => displayWidth(l.trimEnd())))
+      expect([...宽度们], `卡片每行同宽，实际 ${[...宽度们].join(',')}`).toHaveLength(1)
+      // 撑满：卡片顶边与**通栏分隔线**同宽（分隔线就是 `divider(内容宽)`，不写魔数）
+      const 分隔 = 行.find((l) => /^\s*─{20,}$/u.test(l))!
+      expect(displayWidth(框行[0]!), '★ 卡片撑满内容宽（与通栏分隔线同宽）').toBe(displayWidth(分隔))
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 120_000)
+
   it('★ 刀44/54：46 列下首屏是单栏卡片（六段各一行、边框对齐、不折出残行）', async () => {
     const 剥 = (s: string): string => s.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').replace(/\u001b\][^\u0007]*\u0007/g, '')
     const cwd = await tempDir()
