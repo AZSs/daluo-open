@@ -18,18 +18,27 @@ const here = dirname(fileURLToPath(import.meta.url))
 const cliSrc = resolve(here, '..', 'src')
 const serverSrc = resolve(here, '..', '..', 'server', 'src')
 
-const ENTRIES: { name: string; file: string }[] = [
-  { name: 'run', file: join(cliSrc, 'run.ts') },
-  { name: 'tui', file: join(cliSrc, 'tui', 'tui.ts') },
-  { name: 'chat', file: join(cliSrc, 'chat.ts') },
-  { name: 'mcp-agent', file: join(cliSrc, 'mcp-agent.ts') },
-  { name: 'server', file: join(serverSrc, 'server.ts') },
+/**
+ * 入口 = **哪些文件**（刀59 起是复数）：tui 那一支把会话装配拆到了 `tui/session.ts`
+ * （`tui.ts` 贴 800 行预算），`runOpts` 的两个回调跟着搬过去。门要看的是「这个入口接上了没有」，
+ * 不是「接线写在哪一个文件里」——所以这里按**入口的文件集合**取全文，而不是钉死单个文件。
+ * （反过来说：把符号搬到没人读的新文件里就该红；这一条靠 `readFileSync` 真读，不认声明。）
+ */
+const ENTRIES: { name: string; files: string[] }[] = [
+  { name: 'run', files: [join(cliSrc, 'run.ts')] },
+  { name: 'tui', files: [join(cliSrc, 'tui', 'tui.ts'), join(cliSrc, 'tui', 'session.ts')] },
+  { name: 'chat', files: [join(cliSrc, 'chat.ts')] },
+  { name: 'mcp-agent', files: [join(cliSrc, 'mcp-agent.ts')] },
+  { name: 'server', files: [join(serverSrc, 'server.ts')] },
 ]
 
+/** 一个入口的全部源码（多文件拼起来看）。 */
+const 入口源码 = (files: string[]): string => files.map((f) => readFileSync(f, 'utf8')).join('\n')
+
 describe('产品入口：长会话压缩预算不得缺席', () => {
-  for (const { name, file } of ENTRIES) {
+  for (const { name, files } of ENTRIES) {
     it(`★ ${name} 引用了压缩预算（SESSION_COMPACT_BUDGET 或经 setupSession 转出）`, () => {
-      const code = readFileSync(file, 'utf8')
+      const code = 入口源码(files)
       const wired = code.includes('SESSION_COMPACT_BUDGET') || code.includes('s.compact') || code.includes('compact')
       expect(wired, `${name} 未引用压缩预算——新增入口必须接线（spec/compaction.md 演进节）`).toBe(true)
     })
@@ -97,18 +106,18 @@ describe('产品入口：计划模式档不得缺席', () => {
  * `core/test/agent/interrupted-resume.test.ts` 与 CLI 的 `session.test.ts` 覆盖。
  */
 describe('产品入口：上一回合没跑完的调用要摆到人类面前', () => {
-  for (const { name, file } of ENTRIES) {
+  for (const { name, files } of ENTRIES) {
     it(`★ ${name} 接上 onInterruptedTurn（重跑/修改/忽略才可选）`, () => {
-      const code = readFileSync(file, 'utf8')
+      const code = 入口源码(files)
       expect(code, `${name} 未接 onInterruptedTurn——用户看不见上一轮哪次调用没跑完（G3-16）`).toMatch(/onInterruptedTurn/)
     })
   }
 })
 
 describe('产品入口：续跑跳过的「比代码新」条目必须出声', () => {
-  for (const { name, file } of ENTRIES) {
+  for (const { name, files } of ENTRIES) {
     it(`★ ${name} 接上 onIgnored（不静默丢一段链）`, () => {
-      const code = readFileSync(file, 'utf8')
+      const code = 入口源码(files)
       expect(code, `${name} 未接 onIgnored——续跑会静默少一段链（spec/session-lifecycle.md 演进）`).toMatch(/onIgnored/)
     })
   }

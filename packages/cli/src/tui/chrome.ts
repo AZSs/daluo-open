@@ -17,6 +17,7 @@ import { dialogHint, dialogRows, type DialogState } from './dialog.ts'
 import type { EditorState } from './editor.ts'
 import { 空会话, lineColor, visibleBodyLines, type TuiModel } from './screen.ts'
 import { statusLine, type StatusInput } from './status-bar.ts'
+import { promptHint, promptRows, type PendingPrompt, type PromptRow, type PromptState } from './prompt.ts'
 import { DARK, type Theme } from './theme.ts'
 
 /** 帮助面板的标题行（正文来自 `commands.ts` 的 `helpLines()`——不抄第二份）。 */
@@ -161,14 +162,19 @@ export function helpHint(o: { above: number; below: number }, 宽: number): stri
  * 素材与「装不下丢谁」的规则在 `status-bar.ts`（纯函数，有判据）；面板开着时这一行让给面板
  * （面板的键也不一样，继续显示「空闲」会误导）——模态层优先（刀16）。
  * 三段都**按宽度收**（刀45 补齐了帮助那一段）：这一行折了就会把整帧撑高，版式随即对不上终端行数。
+ *
+ * **提问层最优先**（刀58）：它挡着的是「一个回合正等着一个答案」，屏上这一行此刻唯一的用处
+ * 就是告诉人怎么答（`prompt.ts` 的 `promptHint`）。
  */
 export function statusView(o: {
   dialog: DialogState | null
+  prompt?: PendingPrompt | null
   helpOpen: boolean
   help: { above: number; below: number }
   素材: StatusInput
   宽: number
 }): string {
+  if (o.prompt !== undefined && o.prompt !== null) return promptHint(o.prompt, o.宽)
   if (o.dialog !== null) return dialogHint(o.dialog, o.宽)
   if (!o.helpOpen) return statusLine(o.素材, o.宽)
   return helpHint(o.help, o.宽)
@@ -298,6 +304,37 @@ export function menuView(o: {
     { key: 'search' },
     h(Text, { color: 主题.色.强调 }, '反向搜索'),
     h(Text, { color: 主题.色.次要 }, ` ${o.搜索行}`),
+  )]
+}
+
+/**
+ * **提问块**（刀58）：权限确认与模型提问共用的一块，画在**输入区的位置**（不是顶掉消息区——
+ * 你需要边看模型刚才要干什么边决定放不放行；`claude code` / `dsh-TUI` 的确认条也在底部）。
+ *
+ * 用圆角框而不是裸行：它是**另一层**的东西（模态、要按键才能继续），框把「这一块在等你」
+ * 与上面的对话分开（同 `modalPanel` 的理由）。宽度给**内容宽**、盒内左右各 1 列 ⇒ 正文可用宽
+ * `内容宽 - 4`，与 `promptRows` 的入参同一个数（行数才与 `promptHeight` 算的一致）。
+ */
+export function promptView(
+  p: PendingPrompt,
+  s: PromptState,
+  内容宽: number,
+  正文上限: number,
+  主题: Theme = DARK,
+): ReturnType<typeof h>[] {
+  const rows = promptRows(p, s, 内容宽 - 4, 正文上限)
+  const 色 = (r: PromptRow): { color?: string; bold?: boolean; inverse?: boolean } => {
+    if (r.tone === '标题') return { color: 主题.色.强调, bold: true }
+    if (r.tone === '正文') return {}
+    if (r.tone === '选中') return { color: 主题.色.强调, bold: true }
+    if (r.tone === '自由') return { color: 主题.色.强调 }
+    return { color: 主题.色.次要 }
+  }
+  return [h(
+    Box,
+    { key: 'prompt', flexDirection: 'column', borderStyle: 'round', borderColor: 主题.色.强调, paddingX: 1, width: 内容宽 },
+    // 空行写 `' '`：ink 不给空 `<Text>` 行高（同 `bodyView` 的注释），否则框里那道间隔会被吞掉。
+    ...rows.map((r, i) => h(Text, { key: `q${i}`, ...色(r) }, r.text === '' ? ' ' : r.text)),
   )]
 }
 

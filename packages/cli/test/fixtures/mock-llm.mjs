@@ -14,6 +14,10 @@
  *   最后一帧带 `finish_reason` 与 usage（刀15 思维链判据：6 行 > 折叠阈值 3，末行只在 `Ctrl+O` 后可见）。
  *   **为什么这条必须真 SSE**：思维链增量只存在于流式通道（`client.ts` 的 `reasoning_content` 分片），
  *   一次性 JSON 响应也会发一次 reasoning 增量，但那样「先想后答」的次序就测不出来了
+ * - `ask`     —— **第一次**要模型调 `ask_user_question`（两个候选：pnpm / npm），拿到工具结果后
+ *   回一句带那段结果的话。刀58 的提问层判据用：屏上要出现问题与选项，按键之后模型要**收到**回答
+ * - `guardian-review` —— 审查请求恒回 `review`；会话请求先要一条 `echo GUARD-OK`。刀58 的
+ *   「Guardian 拿不准 → 当场问人」判据用：屏上要出现确认条，按 y 之后命令输出才出现
  * - `hang`    —— 接了连接但**永不应答**（确定性触发首字节超时）
  * - `slow`    —— 拖 `MOCK_LLM_DELAY_MS` 毫秒再回正常文本（刀20 的**完成通知**判据要用：
  *   通知的闸门是「这一轮够久」，只有真拖过阈值才测得出「够久才响」这件事）
@@ -84,7 +88,11 @@ const server = createServer((req, res) => {
     // **Guardian 审查**也是走这个 mock 的（CLI 装配有 LLM 就挂 guardian，`spec/plugin-system.md` 决策 6）：
     // 它要的是一段 JSON 判定，回自然语言会被判成「审查结论不可用」⇒ 高风险工具直接**被拦**。
     // 判据里遇到过一次（负控当场红了才发现 --stream 那条其实是假装跑过命令）。
-    if (body.includes('outcome') && body.includes('approve|deny|review')) {
+    //
+    // **`guardian-review` 要排除在这条兜底之外**（刀58 当场抓到）：这条恒回 `approve`，而那个 mode
+    // 存在的意义就是「裁决 = review」。被兜底吃掉时的表现极具误导性——审查请求**确实发出了**、
+    // 屏上却一路放行，看起来像 Guardian 没挂上，实际是有人替它答了「安全」。
+    if (mode !== 'guardian-review' && body.includes('outcome') && body.includes('approve|deny|review')) {
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: '{"outcome":"approve","reason":"只读打印"}' }, finish_reason: 'stop' }], usage: { prompt_tokens: 5, completion_tokens: 5 } }))
       return
@@ -126,6 +134,53 @@ const server = createServer((req, res) => {
           `| 甲 | MARK33 ${'很长的说明文字'.repeat(9)} | 待办 |`,
           '| 乙 | 短 | 完成 |',
         ].join('\n'),
+      }
+    }
+    if (mode === 'guardian-review') {
+      // 刀58：Guardian `review` → 人工确认。审查请求恒回 `review`（真实现场：只读命令因为带 `.env`
+      // 字样被判「拿不准」）；会话请求先要一条 `echo GUARD-OK`，拿到工具结果后收尾。
+      // 判据要的是「屏上真的弹出确认条、按 y 之后命令**真跑了**」——所以输出里那串字只在真跑时出现。
+      if (body.includes('你是安全审查器')) {
+        message = { role: 'assistant', content: '{"outcome":"review","reason":"会读 .env 的元数据"}' }
+      } else {
+        let 工具结果
+        try { 工具结果 = JSON.parse(body).messages.find((m) => m.role === 'tool') } catch { 工具结果 = undefined }
+        if (工具结果 === undefined) {
+          message = {
+            role: 'assistant',
+            content: '先跑一条只读命令。',
+            tool_calls: [{ id: 'g1', type: 'function', function: { name: 'bash', arguments: JSON.stringify({ command: 'echo GUARD-OK' }) } }],
+          }
+          finish = 'tool_calls'
+        } else {
+          message = { role: 'assistant', content: '工具跑完了。' }
+        }
+      }
+    }
+    if (mode === 'ask') {
+      // 刀58（TUI 的提问层）：**第一次**要模型调 `ask_user_question`（带两个候选），
+      // 拿到工具结果之后回正常文本。判据要的是「屏上真出现了问题与选项、按键真的答回了模型」——
+      // 所以第二轮的文本里带上工具结果那一段（模型看到的就是它）。
+      let 工具结果
+      try { 工具结果 = JSON.parse(body).messages.find((m) => m.role === 'tool') } catch { 工具结果 = undefined }
+      if (工具结果 === undefined) {
+        message = {
+          role: 'assistant',
+          content: '先确认一下用哪个包管理器。',
+          tool_calls: [{
+            id: 'q1', type: 'function', function: {
+              name: 'ask_user_question',
+              arguments: JSON.stringify({
+                question: '用哪个包管理器？',
+                options: [{ label: 'pnpm', description: '快、省磁盘' }, { label: 'npm', description: '随处都有' }],
+              }),
+            },
+          }],
+        }
+        finish = 'tool_calls'
+      } else {
+        const 答 = typeof 工具结果.content === 'string' ? 工具结果.content : JSON.stringify(工具结果.content)
+        message = { role: 'assistant', content: `收到：${答}` }
       }
     }
     if (mode === 'tool') {

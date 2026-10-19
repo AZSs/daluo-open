@@ -107,10 +107,21 @@ export async function guardianReview(llm: LlmClient, toolName: string, input: un
 }
 
 /**
- * 创建 Guardian 的 tools/execute listener：高风险工具审查（approve→执行 / deny→error / review→error 提示需人工）。
+ * 创建 Guardian 的 tools/execute listener：高风险工具审查（approve→执行 / deny→error / review→见下）。
  * 断路器开路 → fail-closed 直接 deny；审查 LLM 失败 → fail-closed 直接 deny。
+ *
+ * **`review` 这一态**（`spec/permission-response.md` 演进 2026-10-19 的补口）：它的本意是「拿不准，
+ * 让人看一眼」。此前实现成「回一条 error 给模型」，而**没有人被问过**——模型只被告知「需人工 review」，
+ * 只能自己绕路，用户看不到它在等谁（真实现场：一条只读的 `echo`/`wc` 因为命令里带 `.env` 字样被判
+ * `review`，会话卡在那里）。给了 `confirm` 通道就**当场问人**：允许 → 执行，拒绝 → error。
+ *
+ * 没有通道（`run`/`server` 的既有装配、headless）时行为**逐字不变**：review → error。
+ * 这不是 fail-open——`confirm` 抛错同样落到下面的 catch（fail-closed 拒绝）。
  */
-export function createGuardianListener(llm: LlmClient): (exec: import('../hooks/decision-points.ts').ToolExecution, next: () => Promise<ToolOutcome>) => Promise<ToolOutcome> {
+export function createGuardianListener(
+  llm: LlmClient,
+  opts: { confirm?: (question: string) => Promise<boolean> } = {},
+): (exec: import('../hooks/decision-points.ts').ToolExecution, next: () => Promise<ToolOutcome>) => Promise<ToolOutcome> {
   const breaker = new CircuitBreaker()
   return async (exec, next) => {
     if (!isHighRiskTool(exec.toolName)) return next()
@@ -122,7 +133,15 @@ export function createGuardianListener(llm: LlmClient): (exec: import('../hooks/
       breaker.recordSuccess()
       if (assessment.outcome === 'approve') return next()
       if (assessment.outcome === 'deny') return { kind: 'error', message: `Guardian 拒绝：${assessment.reason}` }
-      return { kind: 'error', message: `Guardian 需人工 review：${assessment.reasoning}` }
+      if (opts.confirm === undefined) {
+        return { kind: 'error', message: `Guardian 需人工 review：${assessment.reasoning}` }
+      }
+      // 问题文本的第一行写清是**哪个工具**：确认条上「允许」放行的是一个具体动作，
+      // 只说理由不说对象等于让人闭眼按 y。
+      const 允许 = await opts.confirm(`工具 ${exec.toolName} 需要你拍板：\n${assessment.reasoning}`)
+      return 允许
+        ? next()
+        : { kind: 'error', message: `Guardian review：用户拒绝执行（${assessment.reasoning}）` }
     } catch {
       breaker.recordFailure()
       return { kind: 'error', message: 'Guardian 审查失败（fail-closed），已拒绝高风险操作' }

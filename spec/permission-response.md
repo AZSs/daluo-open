@@ -557,9 +557,101 @@ ask/allow 判定是既有五步（禁命令→逃逸→DSL→ask 规则→profil
 
 ## Out of Scope（附理由）
 
-- **`review` 转成真正的人工确认**（有 `confirm` 通道时弹「Guardian 拿不准，执行吗？」）——
-  这是 `review` 这一态的本意，也把误报从「卡死」变成「问你一句」，但它**不解决「想全自动」**，
-  且要动 `tools/execute` 的异步询问通道（guardian 是 around 型 listener，得 await 用户）。
-  触发条件：再出现「误报把会话卡住」的现场时排。
 - **按工具/命令粒度的白名单**（`allow`/`deny`/`block` 三层名单，参考实现有）—— 那是 `spec/policy.md`
   的域，走它自己的演进。
+
+> 「`review` 转成真正的人工确认」**已落地**（刀58，见下一节）。
+
+# 演进（2026-10-19 刀58）：Guardian `review` 转成当场问人
+
+## Problem Statement
+
+上一节把 `review` 写成了「误报表现为卡住」，并把它排进 Out of Scope。**这一刀就是那笔账的收口**：
+`review` 的本意是「拿不准，让人看一眼」，但**从实现到 UI 都没有「人」这个角色**——
+`createGuardianListener` 在 `review` 分支直接 `return { kind: 'error' }`，模型收到的是一句
+「需人工 review」，而用户屏上什么都没发生。
+
+同一次会话里还有两处同型的「等待态没人接」：
+
+| 现象 | 现场 |
+|---|---|
+| 权限确认看不见 | TUI 的确认走 `createConfirmChannel` 的 **readline**，而 ink 在 alternate screen 里整帧重绘 ⇒ 问题被下一帧盖掉，用户只看到「卡住」 |
+| 模型提问根本发不出来 | `ask_user_question` 在 TUI **未注册**（`spec/ask-user-question.md` 决策 2 把它列为 v1 Out of Scope），模型想澄清只能猜 |
+
+用户的原话是「他突然想到，如果他调用的是 ask question 工具，他会让我确认吗，我目前暂时没看到让我确认的问题」
+——问的正是这三件事的共同点：**屏幕上有没有东西在等你按键**。
+
+## Solution
+
+**一处实现，两条通道**（`packages/cli/src/tui/prompt.ts` + `chrome.ts` 的 `promptView`）：
+
+1. **`PromptBridge`**（`confirm(question) => Promise<boolean>` / `ask(q) => Promise<UserAnswer>`）
+   以 **FIFO 队列**持有待答件，`useSyncExternalStore` 订阅 `current()`——React 与「React 之外发生的等待」
+   之间的桥（`current()` 返回稳定引用，否则每次 render 都换对象）。
+2. **提问块占输入区的位置，不顶掉消息区**：决定放不放行时要能看见模型刚说了什么、要跑的是什么。
+3. **权限确认只有「允许这一次 / 拒绝」两档**。不给 `allow-session`——TUI 没有 grants 账本，
+   给一个按了不生效的按钮比不给更糟（`PermissionOption` 的 `allow-session` 在 CLI 侧仍未接，见决策 3）。
+4. **fail-closed 两条**：初始焦点在**「拒绝」**（弹出瞬间那一下 Enter 只能是拒绝）、`Esc` / `Ctrl+C` = 拒绝。
+5. **键位照抄参考实现**（`dsh-TUI` 的 `docs/interaction.md`、`claudecode` 的 AskUserQuestion）：
+   `↑↓` 移/`Space` 勾选/`Tab` 切「自己回答」/`Enter` 提交/`1…9` 直选/权限 `y`/`n`。
+   同一份键位表同时服务权限与提问——两处交互面完全一样（屏上有东西等你按键），拆两套就是两份「等待态」实现。
+6. **Guardian 的 `review` 走 `confirm`**：`createGuardianListener(llm, { confirm })`，
+   `decisionEntries` / `assembleDecisionContext` / `cli-shared` 三层透传；**没有通道时行为逐字不变**（review → error）。
+
+## 边界（如实记未覆盖）
+
+- **`allow-session` / `modifiedInput` / `riskLevel` 仍未上 TUI 的确认条**：那是 `PermissionRequest` 那条
+  结构化通道（本 spec 决策 1–4）与 TUI 的接线，属另一笔账；本刀只借它的**语义**（两档、fail-closed），
+  不假装已经支持「总是允许」。
+- **`run` / `server` / `chat` 入口不给 `guardianConfirm`**：headless 没有人可问，保持既有 error 路径
+  （这条是刻意的，不是忘接）。
+- **多选 + 自由文本**以前在工具层会被静默丢掉（`selected` 有值时 `answer` 被无视）。本刀一并修：
+  `ask-user-question.ts` 在多选语境下把 `answer` 当**补充**写进 `用户选择：a、b（补充：…）`；
+  **单选不拼**（那里的 `answer` 就是选中项本身）。
+
+## Testing Decisions
+
+- `packages/cli/test/tui-prompt.test.ts`（23 条，纯函数层）：默认焦点在拒绝、`Esc`/`Ctrl+C` = 拒绝、
+  `y`/`n`/`1`/`2`、`↑` 到允许再 `Enter`、权限没有「自己回答」那一行（`Tab`/打字都不改游标）、
+  单选/多选/自由回答、空勾选与空文本**不提交**、选项行直接打字进自由行、每行 `displayWidth ≤ 宽`、
+  正文截断留 `…`、`promptHeight = rows + 2`、`promptHint` 每档不超宽且留 `Esc`、
+  桥的 FIFO / 只认队首 / 不可用语义（`confirm` 恒 false、`ask` reject）/ 订阅通知。
+- `packages/core/test/agent/guardian-loop.test.ts`（新增 3 条，真循环）：允许 ⇒ 文件真写；拒绝 ⇒ 未写且
+  文案含「用户拒绝执行」；**无通道 ⇒ 没有人被问**（`被问` 为空）+ 仍是老 error。
+- 真 pty e2e 两条（`tui-interactive-e2e.test.ts`）：★ 确认条上屏 → `y` → **命令真跑**（输出行前缀
+  `│ GUARD-OK`，不是裸 `GUARD-OK`：工具行的命令文本里也有那串字，粗断言会把「还没跑」判成「跑了」）；
+  ★ `ask_user_question` 提问块上屏 → 按键 → **模型真收到答案**（从 mock 侧记录的请求体取事实）。
+
+**变异验证 3/3**（实跑并已还原）：
+
+1. 初始焦点改成「允许」 ⇒ `tui-prompt.test.ts` 3 条红（含「弹出瞬间那一下 Enter 只能是拒绝」）。
+2. `Esc` 改成不提交（`return { state: s }`）⇒ 2 条红（权限 fail-closed 与「取消 = 空回答」）。
+3. `cli-shared.ts` 不传 `guardianConfirm` ⇒ e2e 的 guardian 那条红（等不到确认条 40s）。
+
+**一次假绿的现场（记录在案）**：e2e 第一版报了「确认条等不到」，诊断脚本显示审查请求**确实发出了**、
+mock 也回 `review`，但工具一路放行。真因是 `mock-llm.mjs` 里有一条**更早的通用兜底**：
+`body.includes('outcome') && body.includes('approve|deny|review')` ⇒ 恒回 `{"outcome":"approve"}`，
+把 `guardian-review` 这个 mode 应答掉了。它不是产品 bug，但它**长得完全像**「Guardian 没挂上」——
+修完 mock 后同一条判据立刻红转绿。兜底分支现在显式排除该 mode，并把这个陷阱写在注释里。
+
+## 真帧（110×32，真 pty）
+
+```
+  ● 先跑一条只读命令。
+
+  ◌ bash echo GUARD-OK
+  ╭────────────────────────────────────────────────────────────╮
+  │ 需要你确认                                                 │
+  │ 工具 bash 需要你拍板：                                     │
+  │ 会读 .env 的元数据                                         │
+  │                                                            │
+  │   1. 允许这一次  执行这次调用（仅这次）                    │
+  │ ❯ 2. 拒绝  不执行，把「用户拒绝」回给模型                  │
+  ╰────────────────────────────────────────────────────────────╯
+  ↑↓ 选择 · Enter 确认 · y 允许 · n 拒绝 · Esc 拒绝
+```
+
+按 `y` 之后同一屏变成 `✓ bash echo GUARD-OK / │ [耗时 0.2s] / │ GUARD-OK` + `● 工具跑完了。`
+（确认之前那行是 `◌`，且没有任何输出行——判据测的正是这个差别）。提问块同款边框，标题是
+`模型在问你`，选项带 `1. pnpm  快、省磁盘` 与末行 `自己回答…`。
+

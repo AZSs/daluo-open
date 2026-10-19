@@ -2881,4 +2881,87 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       mock.close()
     }
   }, 120_000)
+
+  /**
+   * **刀58：待用户回答的那一层**（`spec/tui.md`）。
+   *
+   * 这两条钉的是「在真终端里它真的能用」——纯状态机的判据（`tui-prompt.test.ts`）答不了这一段：
+   * 中间还夹着 ink 的键归一化、`busy` 期间的分派、`height` 算式（提问块占的行走没走进 `bodyHeight`）。
+   * 更要紧的是**等待者**：`ask_user_question` 与 Guardian 的 `review` 都是**工具执行里 await** 着的，
+   * 屏上没画出来 = 那个工具永远等下去（用户看到的正是「模型不动了」）。
+   */
+  it('★ 刀58：模型调 `ask_user_question` ⇒ 屏上出现提问块，按键后**模型真的收到**回答', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMock('ask')
+    const tui = startTui(cwd, home, mock.port)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
+
+      tui.write('帮我选一个包管理器')
+      await sleep(200)
+      tui.write('\r')
+
+      // 提问块：标题、问题正文、两个候选、以及「自己回答」那一行
+      await tui.waitFor((s) => s.includes('模型在问你') && s.includes('用哪个包管理器？'), 30_000, '提问块上屏')
+      const 帧 = tui.screen()
+      expect(帧, '候选与说明都在').toContain('pnpm')
+      expect(帧, '说明也画（不是只有 label）').toContain('快、省磁盘')
+      expect(帧, '候选之外的出路始终在（模型给的候选不全时不必被迫选一个错的）').toContain('自己回答')
+      expect(帧, '★ 消息区仍可见——决定之前要能看见模型刚才说了什么').toContain('帮我选一个包管理器')
+      expect(帧, '状态栏让给提问的键位').toContain('Esc 取消')
+
+      // 选第二项（npm）并确认：`↓` 一次
+      tui.write('\u001b[B')
+      await sleep(150)
+      tui.write('\r')
+
+      // 模型收到回答（mock 的第二次回复把工具结果原样带出来）
+      await tui.waitFor((s) => s.includes('用户选择：npm'), 30_000, '模型收到回答')
+      await tui.waitFor((s) => !s.includes('模型在问你'), 10_000, '提问块收掉')
+
+      // 日志里那次 `tool/result` 就是回答（零新事件：回答本来就在 tool/result 里）
+      const 日志 = [...(await 读会话目录(cwd)).values()].join('\n')
+      expect(日志, '回答进了会话日志（可重放）').toContain('用户选择：npm')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 120_000)
+
+  it('★ 刀58：Guardian `review` ⇒ 屏上弹确认条；按 y 之后命令**真跑了**（此前是回一条 error 让人卡住）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMock('guardian-review')
+    const tui = startTui(cwd, home, mock.port)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
+
+      tui.write('看看待办')
+      await sleep(200)
+      tui.write('\r')
+
+      await tui.waitFor((s) => s.includes('需要你确认') && s.includes('会读 .env 的元数据'), 40_000, '确认条上屏')
+      const 帧 = tui.screen()
+      expect(帧, '★ 说清是**哪个工具**要放行（不写对象等于让人闭眼按 y）').toContain('工具 bash 需要你拍板')
+      expect(帧, '两个答案都在').toContain('允许这一次')
+      expect(帧, '★ 默认焦点在「拒绝」上（弹出瞬间那一下 Enter 只能是拒绝）').toMatch(/❯ 2\. 拒绝/)
+      /**
+       * 「跑了没跑」的记号用**输出行的前缀** `│ GUARD-OK`，不能用裸 `GUARD-OK`：
+       * 工具行本身写着命令文本（`◌ bash echo GUARD-OK`），裸断言在「还没跑」的帧上一样能匹配到
+       * ——这条判据第一版就是这么红的（红得对：它把「命令文本还在屏上」当成「命令跑过了」）。
+       */
+      expect(帧, '命令还没跑（确认之前不许有输出）').not.toContain('│ GUARD-OK')
+
+      // `y` 放行（readline 的老习惯；判定与「↑ 到允许 + Enter」是同一条）
+      tui.write('y')
+      await tui.waitFor((s) => s.includes('│ GUARD-OK'), 30_000, '命令真跑出来的输出')
+      await tui.waitFor((s) => s.includes('工具跑完了'), 30_000, '模型收到工具结果')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 120_000)
 })

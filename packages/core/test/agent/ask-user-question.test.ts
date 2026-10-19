@@ -30,6 +30,19 @@ describe('ask_user_question 工具', () => {
     const boom = createAskUserQuestionTool(async () => { throw new Error('通道关闭') })
     expect(await boom.run({ question: 'x' })).toMatchObject({ kind: 'error', message: '通道关闭' })
   })
+
+  it('★ 多选 + 用户补充文本：两者都交给模型（刀58 起 TUI 有「自己回答」那一行）', async () => {
+    const tool = createAskUserQuestionTool(async () => ({ answer: '再加一个 pnpm', selected: ['方案 A', '方案 B'] }))
+    const out = await tool.run({ question: '要哪些？', options: [{ label: '方案 A' }, { label: '方案 B' }], multiSelect: true })
+    // 只写 selected 会把用户打的字静默丢掉——那比不提供这一行更糟（用户以为说过了）。
+    expect(out).toEqual({ kind: 'success', output: '用户选择：方案 A、方案 B（补充：再加一个 pnpm）' })
+  })
+
+  it('多选但没补充：输出与既有形状一致（不多出空括号）', async () => {
+    const tool = createAskUserQuestionTool(async () => ({ answer: '', selected: ['方案 A'] }))
+    const out = await tool.run({ question: '要哪些？', options: [{ label: '方案 A' }], multiSelect: true })
+    expect(out).toEqual({ kind: 'success', output: '用户选择：方案 A' })
+  })
 })
 
 describe('ask_user_question 装配（真 AgentRunner + mock LLM）', () => {

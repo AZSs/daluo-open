@@ -27,7 +27,7 @@
  * 等于按一下键花一次钱、还可能答非所问。填进输入区、再按一次 Enter 才发——多按一次，换掉一整类误触。
  * **Enter 在模态层里是「采纳这一项」**（刀16）：同一个道理，面板挡着屏时按 Enter 不该是「把面板当输入发出去」。
  */
-import { createElement as h, useEffect, useRef, useState } from 'react'
+import { createElement as h, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Box, Text, useInput, usePaste, useStdout } from 'ink'
 import {
   applyReasoningDelta, applyStreamDelta, bodyLines, clearMessages, emptyTui, finishAssistant, historyNext, historyPrev,
@@ -54,7 +54,8 @@ import type { Theme } from './theme.ts'
 /** 补全列表的一项的类型搬在 `overlay-keys.ts`（那里还要按它采纳，见 `MenuItem`）。 */
 import { overlayKeys, type MenuItem } from './overlay-keys.ts'
 import { emptyVim, 回到插入, vimKey, vimToggle, type VimState } from './vim.ts'
-import { bodyView, inputView, menuView, menuWindow, statusView } from './chrome.ts'
+import { bodyView, inputView, menuView, menuWindow, promptView, statusView } from './chrome.ts'
+import { initialPromptState, promptHeight, promptKey, 正文行数上限, type PromptState } from './prompt.ts'
 import { statusItems, switchNotice } from './sessions.ts'
 import type { StatusInput } from './status-bar.ts'
 import { bodyHeight, contentWidth, divider, GLYPH, headerLine, mark, PAGE_MARGIN, shortenPath } from './layout.ts'
@@ -161,6 +162,24 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   /** 内容区宽（终端列数 - 左右页边距，刀18）：状态栏裁剪、表头硬裁、面板开窗共用这一个数。 */
   const 内容宽 = contentWidth(termCols)
   /**
+   * **待用户回答的那一层**（刀58）：权限确认（policy ask / Guardian `review`）与模型提问
+   * （`ask_user_question`）共用一条通道。
+   *
+   * 用 `useSyncExternalStore` 而不是 `useState`：等待发生在 React **之外**（工具在 runner 里 await），
+   * 这边只有一个「队列变了」的事件源（`prompt.ts` 的桥）。`current` 返回的是桥里那件的**同一个引用**，
+   * 满足外存订阅的快照要求（每帧返回新对象会让 ink 无限重渲染）。
+   */
+  const pending = useSyncExternalStore(props.prompt.subscribe, props.prompt.current, props.prompt.current)
+  /**
+   * 这一件的按键累积。**用 `id` 认亲**：上一件答案的游标/勾选不该落到下一件上
+   * （`dialog.ts` 的 `intent` 那条教训：两件不同的事共用一个游标，切换那一刻就是错的）。
+   */
+  const [答题, set答题] = useState<PromptState | null>(null)
+  const 答 = pending === null ? null : 答题 !== null && 答题.id === pending.id ? 答题 : initialPromptState(pending)
+  const 正文上限 = 正文行数上限(termRows)
+  /** 提问块整块占几行（含边框）：与 `promptView` 里画的那份**同一个算式**（刀29 的教训）。 */
+  const 提问行数 = pending !== null && 答 !== null ? promptHeight(pending, 答, 内容宽 - 4, 正文上限) : 0
+  /**
    * 表头（刀18）：从**同一批事实**拼一行（标题 + 模型 + 短 cwd）——此前是装配方拼好的一整串传进来，
    * 长 cwd 把它折成两三行、还多一份模型名（状态栏里也有）。
    * 超宽**硬裁不折行**：表头折一行就少吃一行消息区，而它承载的只是「我在哪、用哪个模型」
@@ -209,7 +228,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
 
   /** 补全候选：命令源优先（`/` 开头），否则文件提及源。两源都无 ⇒ 列表不弹。**给全量**（刀56）。 */
   const items = ((): MenuItem[] => {
-    if (busy || search !== null || dialog !== null || menuDismissedFor === 输入原文) return []
+    if (busy || pending !== null || search !== null || dialog !== null || menuDismissedFor === 输入原文) return []
     const cmds = filterCommands(输入原文)
     if (cmds.length > 0) {
       return cmds.map((c) => ({
@@ -249,20 +268,23 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const win = editorWindow(editor)
   // 模态层开着时输入区与补全列表**都不画**（模态就是「别的都不能动」）——于是它们占的行
   // 全部让给面板（`height` 跟着变大，长候选列表才装得下）。
+  // **提问层**（刀58）同理让输入区与候选表，但它只占**输入区那一块**（消息区仍可见——
+  // 决定放不放行时要能看见模型刚才要干什么）。
   const 面板开 = dialog !== null
-  const editorRows = 面板开 ? 0 : win.rows.length
+  const 提问中 = pending !== null && 答 !== null
+  const editorRows = 面板开 || 提问中 ? 0 : win.rows.length
   // 候选表的可视窗口：**和 `menuView` 里画的那份同一个算式**（`menuWindow`）——画出来的行数与
   // 算出来的必须一致，否则消息区会被顶出屏幕（刀29 踩过；刀56 开窗后「上面/下面还有 N 条」
   // 那两行也必须算进来）。
   const menuWin = menuWindow(items.length, menuCur, 候选上限)
-  const menuRows = 面板开 ? 0 : menuOpen
+  const menuRows = 面板开 || 提问中 ? 0 : menuOpen
     ? menuWin.end - menuWin.start + (menuWin.上 > 0 ? 1 : 0) + (menuWin.下 > 0 ? 1 : 0)
     : (索引中 || 搜索行 !== null ? 1 : 0)
   // 上面这个算式**按一项一行**数（刀29 之前它只是意图，不是事实：80 列下说明折行，6 条候选实占
   // 13 行，多出来的 7 行没算进 `height` ⇒ 消息区被顶出屏幕）。现在 `menuView` 按宽硬裁、恒一行一条。
   // 消息区行数（刀18 的分区 + 刀23 的钉底）：算式在 `layout.ts`（`CHROME_ROWS` + `bodyHeight`），
   // 这里只把「输入区 + 补全列表」实际占的行数交进去。
-  const height = bodyHeight(termRows, editorRows + menuRows)
+  const height = bodyHeight(termRows, editorRows + menuRows + 提问行数)
 
   // 帮助面板（刀11）：**占用消息区**（同一块 body 区域），所以上面的 `height` 不用改。
   // 内容来自 `commands.ts` 的 `helpLines()`；开窗在这里算（`top` 每次都被夹过，状态不会漂）。
@@ -580,6 +602,19 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     // 否则面板开着时点击会变成面板的过滤词。什么都不做就是正确行为（本刀不引入点击语义）。
     if (是鼠标序列(input)) return
 
+    // ⑥″ 提问层（刀58）：**排在所有浮层之前**——它是唯一「有真等待者」的层（工具在 runner 里
+    // await 着一个答案），漏下去的键会在看不见的地方改输入区、翻面板、甚至中断回合。
+    // 全部键都吞（`promptKey` 恒返回状态，模态层同 `overlay-keys.ts` 的处置）。
+    if (pending !== null && 答 !== null) {
+      const r = promptKey(pending, 答, input, key)
+      if (r.state !== 答) set答题(r.state)
+      if (r.reply !== undefined) {
+        set答题(null) // 这一件已答完：下一件从它自己的初值起（`id` 认亲，见上）
+        props.prompt.settle(pending.id, r.reply)
+      }
+      return
+    }
+
     // ⓪～⑤ 浮层的键先归浮层（模态层 / 帮助面板 / 历史搜索 / 补全列表）：优先级与逐段理由在
     // `overlay-keys.ts`；返回 `true` = 这一键已被浮层处置，返回 `false` = 与浮层无关，照常往下走。
     // 编号沿用拆分前的那一套（这里是 ⓪′/⓪/①/②/⑤），所以下面从 **③** 接着数、**没有 ⑤**。
@@ -706,9 +741,12 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   // 帮助窗口、消息模型），不碰组件里那一堆 state。这里只做「谁让位给谁」的接线：
   // 模态层优先（顶掉消息区**连输入区一起**），其次帮助面板，再是候选表 / 搜索行。
   const body = bodyView({ dialog, helpOpen, help, model: { ...model, 身份: 落款 }, height, 宽: 内容宽, 主题 })
-  const menu = menuView({ 让位: 面板开, 候选中: menuOpen, items, cur: menuCur, 行上限: 候选上限, 索引中, 搜索行, 宽: 内容宽 }, 主题)
-  const inputRows = inputView(win, editor, 面板开, 内容宽, 主题)
-  const status = statusView({ dialog, helpOpen, help, 素材: 状态素材(), 宽: 内容宽 })
+  const menu = menuView({ 让位: 面板开 || 提问中, 候选中: menuOpen, items, cur: menuCur, 行上限: 候选上限, 索引中, 搜索行, 宽: 内容宽 }, 主题)
+  // 提问块占**输入区的位置**（见 `chrome.ts` 的 `promptView`）：消息区仍在上面，
+  // 输入区与候选表让位——它是一条「现在必须由你说话」的通道，背后没有草稿要保护。
+  const prompt = 提问中 && pending !== null && 答 !== null ? promptView(pending, 答, 内容宽, 正文上限, 主题) : []
+  const inputRows = inputView(win, editor, 面板开 || 提问中, 内容宽, 主题)
+  const status = statusView({ dialog, prompt: pending, helpOpen, help, 素材: 状态素材(), 宽: 内容宽 })
 
   /**
    * 根布局（刀18 的栅格 + 刀23 的**钉底**）：左右页边距 + 三段分区（表头 / 消息区 / 输入区），
@@ -730,6 +768,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     h(Text, { color: 主题.色.次要 }, divider(内容宽)),
     h(Box, { flexDirection: 'column', flexGrow: 1, overflowY: 'hidden' }, ...body),
     h(Box, { flexDirection: 'column' }, ...menu),
+    h(Box, { flexDirection: 'column' }, ...prompt),
     h(Text, { color: 主题.色.次要 }, ' '),
     h(Text, { color: 主题.色.次要 }, divider(内容宽)),
     h(Box, { flexDirection: 'column' }, ...inputRows),

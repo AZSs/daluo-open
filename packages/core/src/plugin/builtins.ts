@@ -37,14 +37,19 @@ export function policyEntry(config: PolicyConfig): PluginEntry {
   }
 }
 
-/** Guardian 兜底审批插件（挂在 `tools/execute`），只在给了 llm 时才有意义。 */
-export function guardianEntry(llm: LlmClient): PluginEntry {
+/**
+ * Guardian 兜底审批插件（挂在 `tools/execute`），只在给了 llm 时才有意义。
+ *
+ * `confirm` 是 `review` 那一态的**人工确认通道**（`spec/permission-response.md` 演进的补口）：
+ * 不给就保持「review → error」的老行为（`run`/headless 那条路），给了就当场问人。
+ */
+export function guardianEntry(llm: LlmClient, confirm?: (question: string) => Promise<boolean>): PluginEntry {
   return {
     id: 'guardian',
     plugin: {
       name: 'guardian',
       apply(ctx: Context, cfg: unknown) {
-        ctx.on('tools/execute', createGuardianListener(cfg as LlmClient))
+        ctx.on('tools/execute', createGuardianListener(cfg as LlmClient, confirm === undefined ? {} : { confirm }))
       },
     },
     config: llm,
@@ -71,6 +76,11 @@ export interface DecisionEntriesInput {
   policy?: Omit<PolicyConfig, 'cwd'>
   /** 给了就挂 guardian（缺省不挂：没有 LLM 就没有兜底审批，硬挂等于空转）。 */
   guardianLlm?: LlmClient
+  /**
+   * Guardian `review` 的人工确认通道（缺省不给 = 保持「review → error」）。
+   * 与 `guardianLlm` 分开两个字段：**审查要 LLM、确认要人**，只有 TUI/chat 这类交互入口两者都有。
+   */
+  guardianConfirm?: (question: string) => Promise<boolean>
   /** 给了就挂后置诊断（缺省不挂：LSP 未装配时没有 probe）。 */
   afterEditDiag?: DiagnosticsProbeFn
 }
@@ -87,7 +97,9 @@ export interface DecisionEntriesInput {
  */
 export function decisionEntries(input: DecisionEntriesInput): PluginEntry[] {
   const entries: PluginEntry[] = [policyEntry({ enableBashSandbox: true, ...input.policy, cwd: input.cwd })]
-  if (input.guardianLlm !== undefined) entries.push(guardianEntry(input.guardianLlm))
+  if (input.guardianLlm !== undefined) {
+    entries.push(guardianEntry(input.guardianLlm, input.guardianConfirm))
+  }
   if (input.afterEditDiag !== undefined) entries.push(afterEditDiagEntry(input.afterEditDiag))
   return entries
 }

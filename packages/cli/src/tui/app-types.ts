@@ -18,6 +18,7 @@ import type { 导出结果 } from './export.ts'
 import type { ModelChoice, ModelChoices, ModelTarget } from './models.ts'
 import type { FileIndex } from './file-index.ts'
 import type { ModelSwitchResult, SwitchResult, SwitchTarget, ThemeSwitchResult } from './panels.ts'
+import type { PromptBridge } from './prompt.ts'
 import type { GitFacts, ModelDelta } from '@daluo/core'
 
 /** 工具事件（结构透传 core 的 onToolCall/onToolResult——spec/tui.md 刀3）。
@@ -88,6 +89,14 @@ export interface RunResult {
 export interface TuiAppProps {
   meta: TuiMeta
   info: TuiSessionInfo
+  /**
+   * **待用户回答的那一层**（刀58）：权限确认与模型提问共用一条通道。
+   *
+   * 为什么由装配方持有而不是壳自己造：等待发生在 React 之外（工具在 runner 里 await），
+   * 装配方要用**同一个对象**把它接给 core（`askUser` / `askQuestion` / Guardian 的 `review`）。
+   * 壳只负责「订阅、画出来、按键、settle」。
+   */
+  prompt: PromptBridge
   /**
    * Ctrl+C（`exitOnCtrlC: false` 后归壳自己管）：语义由 `InterruptController` 定
    * ——回合中中断当前 turn、空闲时退出（spec/agent-complete.md G1「一次中断、两次退出」）。
