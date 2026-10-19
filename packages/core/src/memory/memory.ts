@@ -4,6 +4,8 @@
  * 的 fold 投影 key→latest——不是会话日志（无 sessionId），同是「JSONL append-only 唯一真相 + fold 推导」。
  * 契约独立于 SessionEvent（项目级语义与会话真相分离，会话契约防线不动）。
  */
+import { mkdir, open, stat, unlink } from 'node:fs/promises'
+import { dirname } from 'node:path'
 import { z } from 'zod'
 import { appendEventLine, loadEventLines } from '../session/storage/log-io.ts'
 import { scrubMemoryText } from './scrub.ts'
@@ -307,15 +309,88 @@ export function foldMemorySession(events: readonly MemoryEventType[]): MemorySta
 // --- JSONL 落盘：IO 纪律走 log-io.ts（与工作区注册表同一份实现，不各持一份） ---
 
 /**
+ * 单条记忆正文上限（字符）。超了**拒绝写入**（不是静默截断）。
+ *
+ * 为什么需要上限：自动召回把命中的条目拼进同一个 context 块，而块本身有 4000 字符预算
+ * （`context-block.ts` 的 `MAX_CONTEXT_BLOCK_CHARS`）——一条两万字的「记忆」能把同块里其它四条
+ * 全挤掉，而那四条往往才是真正需要的。自动注入侧另有**按条截断**（`MAX_AUTO_RECALL_FACT_CHARS`），
+ * 这里卡的是**写入**：一整段文档不该以「一条记忆」的身份进库。
+ *
+ * 为什么拒绝而不是截断：截断是**静默丢内容**（事后看不出少了什么，而记忆正被当作长期事实读）。
+ * 拒绝会把原因回灌给调用方/模型，让它拆成几条或改成「key + 出处指针」。
+ */
+export const MAX_MEMORY_CONTENT_CHARS = 2000
+
+/** 跨进程写作的锁文件后缀（与日志同目录，`memory.jsonl.lock`）。 */
+const 锁后缀 = '.lock'
+/** 锁被持有多久算**陈旧**（持锁进程崩了不会自己删）——超过就当作废。 */
+const 陈旧锁Ms = 10_000
+/** 抢锁的重试次数与间隔（合计约 1s：写一条记忆本来就该是毫秒级的事）。 */
+const 抢锁次数 = 40
+const 抢锁间隔Ms = 25
+
+/**
+ * 在**跨进程互斥**下跑一段写入（评审 P1「跨进程并发没有文件锁」）。
+ *
+ * 为什么需要：`chain` 只串行化**同一实例**（同一进程内的并发工具调用）；两个 daluo 进程同时写同一份
+ * 项目记忆时，各自按「内存末条 seq + 1」算 — **算出同一个 seq**。JSONL 行结构不会坏，但「seq 单调」
+ * 这条审计假设破了，稳定排序也跟着乱。
+ *
+ * 实现的取舍：
+ * - 用**锁文件**（`open(path,'wx')` 原子创建）而不是 flock：Node 没有跨平台的 flock，`wx` 在所有平台语义一致。
+ * - 持锁期间只做「读末条 + 追加 + fsync」，是毫秒级；抢不到就**等**（合计约 1s）而不是立刻失败——
+ *   短等待能自然覆盖正常的写竞争。
+ * - 等满还是抢不到 ⇒ **抛错**（fail loud）：宁可让这次写入失败并回灌原因，也不要落一条可能撞号的事件。
+ * - 陈旧锁（持有者崩了）：按 mtime 判 10s，作废重试——「进程被强杀、`finally` 没跑到」不会把日志锁死。
+ */
+async function 带记忆锁<T>(file: string, fn: () => Promise<T>): Promise<T> {
+  const 锁 = `${file}${锁后缀}`
+  await mkdir(dirname(file), { recursive: true })
+  let handle: Awaited<ReturnType<typeof open>> | undefined
+  for (let i = 0; handle === undefined; i++) {
+    try {
+      handle = await open(锁, 'wx')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      const st = await stat(锁).catch(() => undefined)
+      if (st !== undefined && Date.now() - st.mtimeMs > 陈旧锁Ms) {
+        await unlink(锁).catch(() => undefined)
+        continue
+      }
+      if (i >= 抢锁次数) {
+        throw new Error(
+          `MemoryLog: 另一个进程正在写 ${file}（锁 ${锁} 被占用 ${抢锁次数 * 抢锁间隔Ms}ms）——稍后重试；`
+            + '若确认没有别的进程在写，删掉那个锁文件即可',
+        )
+      }
+      await new Promise((r) => setTimeout(r, 抢锁间隔Ms))
+    }
+  }
+  try {
+    await handle.writeFile(`${process.pid}\n`)
+    return await fn()
+  } finally {
+    await handle.close()
+    await unlink(锁).catch(() => undefined)
+  }
+}
+
+/**
  * MemoryLog：项目记忆的 append→落盘→fold 闭环。
  * append（remember）串行化：executeCall 并行跑多个工具会并发算 seq 撞车——promise chain 逐个落盘。
- * 并发安全的边界：同 file 须共享同一 MemoryLog 实例（装配方保证——CLI/测试建单例传工具工厂）。
+ * 并发安全的边界：同 file 须共享同一 MemoryLog 实例（装配方保证——CLI/测试建单例传工具工厂）；
+ * **跨进程**由锁文件互斥（`带记忆锁`）+ 写前追平磁盘（`追平盘上`）保证，见评审 P1「跨进程并发」。
  */
 export class MemoryLog {
   readonly file: string
   private readonly events: MemoryEventType[]
   private current: MemoryState
   private chain: Promise<void> = Promise.resolve()
+  /**
+   * 上一次「我们知道磁盘上」的字节数。写入后与 `restore` 后各更新一次；
+   * 下次写前拿它跟真实 `stat` 比 —— 不等就说明**别的进程写过**，要重放。
+   */
+  private 已知字节 = 0
 
   private constructor(file: string, events: MemoryEventType[], current: MemoryState) {
     this.file = file
@@ -326,7 +401,48 @@ export class MemoryLog {
   /** 从磁盘恢复（不存在/空 → 空记忆；存在 → 全量重放 fold 同态）。 */
   static async restore(file: string): Promise<MemoryLog> {
     const events = await loadEventLines(file, (raw) => MemoryEvent.parse(raw), { label: 'memory' })
-    return new MemoryLog(file, events, foldMemorySession(events))
+    const log = new MemoryLog(file, events, foldMemorySession(events))
+    log.已知字节 = (await stat(file).catch(() => undefined))?.size ?? 0
+    return log
+  }
+
+  /**
+   * 写前把内存态**追平磁盘**（别的进程可能已经写过）。
+   *
+   * 只在文件大小与上次已知值不同时才重读：单进程常态下只多一次 `stat`（不重放），
+   * 并发写时才付全量重放的代价 —— 这比「每次写都全量重读」在长日志上便宜得多，
+   * 又比「只信内存」正确：否则本进程的 fold 态会缺别的进程刚写的事件，
+   * 连 `recall` 都看不到它们（那才是真正难查的那种「我明明记了它却说没有」）。
+   */
+  private async 追平盘上(): Promise<void> {
+    const st = await stat(this.file).catch(() => undefined)
+    if (st === undefined || st.size === this.已知字节) return
+    const events = await loadEventLines(this.file, (raw) => MemoryEvent.parse(raw), { label: 'memory' })
+    this.events.length = 0
+    this.events.push(...events)
+    this.current = foldMemorySession(events)
+    this.已知字节 = st.size
+  }
+
+  /** 写成功后对齐「已知字节」（`appendEventLine` 可能补版本头/补换行，所以重 stat 而不是自己加）。 */
+  private async 记下盘上大小(): Promise<void> {
+    this.已知字节 = (await stat(this.file).catch(() => undefined))?.size ?? this.已知字节
+  }
+
+  /**
+   * **读前追平磁盘**（跨进程）：把别的进程刚写的事件折进来。
+   *
+   * 为什么不让 `recall` 自己追平：`recall`/`recallRanked` 是**同步**纯读，被大量同步路径调用
+   * （工具装配、授权视图、测试）——为了多一次 stat 把它们全改成 async 不划算。改由**「要最新」的那个
+   * 入口**显式调用：模型主动检索（`recall` 工具）前 refresh 一次，它正是「别漏了刚记下的约定」的场景。
+   *
+   * 排队走 `chain`（不与同实例的写交错）；**不抢锁**——纯读，且 `loadEventLines` 对末行半写有容忍
+   * （抢锁会让一次纯读跟正在写的进程抢 1s，得不偿失）。
+   */
+  refresh(): Promise<void> {
+    const run = this.chain.then(() => this.追平盘上())
+    this.chain = run.then(() => undefined, () => undefined)
+    return run
   }
 
   /** 当前 fold 态（可丢弃；与全量重放等价——restore 等价测试证明）。 */
@@ -374,29 +490,41 @@ export class MemoryLog {
       if (scrubbed === null) {
         throw new Error('MemoryLog: 内容几乎全是敏感信息（API key/密码/私钥），拒绝写入')
       }
-      // 取**末条 seq + 1**而不是 length + 1：日志若被外部写坏留了跳号（1,2,4），后者会造出重复 seq
-      const seq = (this.events[this.events.length - 1]?.seq ?? 0) + 1
-      const ts = new Date().toISOString()
-      const event = {
-        seq,
-        ts,
-        type: 'memory/write' as const,
-        key: input.key,
-        content: scrubbed,
-        ...(input.memoryType ? { memoryType: input.memoryType } : {}),
-        ...(input.confidence !== undefined ? { confidence: input.confidence } : {}),
-        source,
-        ...(input.validFrom !== undefined ? { validFrom: input.validFrom } : {}),
-        // origin 逐字进事件（可审计）：形状由 schema 再校一遍
-        origin: input.origin,
+      // 单条正文上限（见 `MAX_MEMORY_CONTENT_CHARS`）：拒在写盘之前，原因回灌给调用方。
+      if (scrubbed.length > MAX_MEMORY_CONTENT_CHARS) {
+        throw new Error(
+          `MemoryLog: 记忆正文 ${scrubbed.length} 字，超过上限 ${MAX_MEMORY_CONTENT_CHARS}——`
+            + '拆成几条（每条一个可迁移的结论），或把长文留在仓库里、记忆只记 key 与该文件的出处',
+        )
       }
-      const parsed = MemoryEvent.safeParse(event)
-      if (!parsed.success) {
-        throw new Error(`MemoryLog: 事件 schema 校验失败：${parsed.error.issues.map((i) => i.message).join('; ')}`)
-      }
-      await appendEventLine(this.file, JSON.stringify(event) + '\n')
-      this.events.push(event)
-      this.current = foldMemoryEvent(this.current, event)
+      // **跨进程互斥**从这里开始：seq 必须按「落盘前的磁盘末条」算，所以抢到锁后先追平磁盘。
+      await 带记忆锁(this.file, async () => {
+        await this.追平盘上()
+        // 取**末条 seq + 1**而不是 length + 1：日志若被外部写坏留了跳号（1,2,4），后者会造出重复 seq
+        const seq = (this.events[this.events.length - 1]?.seq ?? 0) + 1
+        const ts = new Date().toISOString()
+        const event = {
+          seq,
+          ts,
+          type: 'memory/write' as const,
+          key: input.key,
+          content: scrubbed,
+          ...(input.memoryType ? { memoryType: input.memoryType } : {}),
+          ...(input.confidence !== undefined ? { confidence: input.confidence } : {}),
+          source,
+          ...(input.validFrom !== undefined ? { validFrom: input.validFrom } : {}),
+          // origin 逐字进事件（可审计）：形状由 schema 再校一遍
+          origin: input.origin,
+        }
+        const parsed = MemoryEvent.safeParse(event)
+        if (!parsed.success) {
+          throw new Error(`MemoryLog: 事件 schema 校验失败：${parsed.error.issues.map((i) => i.message).join('; ')}`)
+        }
+        await appendEventLine(this.file, JSON.stringify(event) + '\n')
+        this.events.push(event)
+        this.current = foldMemoryEvent(this.current, event)
+        await this.记下盘上大小()
+      })
     })
     this.chain = run.then(() => undefined, () => undefined)
     return run
@@ -415,6 +543,9 @@ export class MemoryLog {
    */
   forget(input: { key: string; reason: MemoryInvalidationReason; supersededBy?: string }): Promise<void> {
     const run = this.chain.then(async () => {
+      // 校验前先追平磁盘：`找不到这条记忆` / `取代目标不存在` 都得按**磁盘最新**判 ——
+      // 别的进程刚写的条目，在本进程的旧投影里等于不存在（`G4-37` 的完整性门会误拒）。
+      await this.追平盘上()
       const existing = this.current.facts.get(input.key)
       // 报错文案**不写工具名**（`remember`/`forget` 都是工具名单一来源里的无歧义名，写进字面量会被
       // `tool-names.test.ts` 的结构门判违规）——这里说清「该做什么」而不是「用哪个工具做」。
@@ -441,24 +572,29 @@ export class MemoryLog {
           )
         }
       }
-      const seq = (this.events[this.events.length - 1]?.seq ?? 0) + 1
-      const ts = new Date().toISOString()
-      const event = {
-        seq,
-        ts,
-        type: 'memory/invalidate' as const,
-        key: input.key,
-        reason: input.reason,
-        invalidatedAt: Date.now(), // 语义失效时刻（与 ts=落盘时刻**独立**，见 schema 注释）
-        ...(input.supersededBy !== undefined ? { supersededBy: input.supersededBy } : {}),
-      }
-      const parsed = MemoryEvent.safeParse(event)
-      if (!parsed.success) {
-        throw new Error(`MemoryLog: 事件 schema 校验失败：${parsed.error.issues.map((i) => i.message).join('; ')}`)
-      }
-      await appendEventLine(this.file, JSON.stringify(event) + '\n')
-      this.events.push(event)
-      this.current = foldMemoryEvent(this.current, event)
+      // 互斥 + 写前追平（同 remember）：seq 要按磁盘末条算，跨进程才不会撞号。
+      await 带记忆锁(this.file, async () => {
+        await this.追平盘上()
+        const seq = (this.events[this.events.length - 1]?.seq ?? 0) + 1
+        const ts = new Date().toISOString()
+        const event = {
+          seq,
+          ts,
+          type: 'memory/invalidate' as const,
+          key: input.key,
+          reason: input.reason,
+          invalidatedAt: Date.now(), // 语义失效时刻（与 ts=落盘时刻**独立**，见 schema 注释）
+          ...(input.supersededBy !== undefined ? { supersededBy: input.supersededBy } : {}),
+        }
+        const parsed = MemoryEvent.safeParse(event)
+        if (!parsed.success) {
+          throw new Error(`MemoryLog: 事件 schema 校验失败：${parsed.error.issues.map((i) => i.message).join('; ')}`)
+        }
+        await appendEventLine(this.file, JSON.stringify(event) + '\n')
+        this.events.push(event)
+        this.current = foldMemoryEvent(this.current, event)
+        await this.记下盘上大小()
+      })
     })
     this.chain = run.then(() => undefined, () => undefined)
     return run

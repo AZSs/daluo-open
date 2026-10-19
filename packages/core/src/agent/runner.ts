@@ -60,7 +60,7 @@ import { MAX_AUTO_MEMORY_TURN_FACTS } from './context-block.ts'
 import type { LlmClient } from '../llm/client.ts'
 import type { Context } from '@daluo/cordis'
 import type { Tool } from './tool.ts'
-import { extractMemories } from './auto-memory.ts'
+import { extractMemories, recordExtractFailure } from './auto-memory.ts'
 import { SUBAGENT_CHILD_PROMPT } from './system-prompt.ts'
 import { createTurnHeartbeat, type TurnHeartbeatConfig } from './turn-heartbeat.ts'
 import { RepeatCallTracker, describeRepeatStop, type RepeatStop } from './repeat-reminder.ts'
@@ -1132,8 +1132,8 @@ export class AgentRunner {
               await input.autoExtract.store.forget({ key: m.supersedesKey, reason: 'resolved', supersededBy: m.key })
             }
           }
-        } catch {
-          // 静默：自动提取失败不阻断
+        } catch (error) {
+          await recordExtractFailure(log, sessionId, error) // 静默不阻断，但**不留零痕迹**（评审 P2）
         }
       }
     }

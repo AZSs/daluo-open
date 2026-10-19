@@ -8,6 +8,7 @@
  *
  * 退出码：0 成功 / 2 用法错误（与 `daluo auth`/`workspace`/`queue` 同款）。
  */
+import { stat } from 'node:fs/promises'
 import {
   authorizationView,
   evaluateAuthorization,
@@ -56,6 +57,22 @@ export interface MemoryShowScope {
   scope: 'project' | 'global'
   file: string
   facts: readonly MemoryFact[]
+  /**
+   * 日志里的事件总数与文件字节数（**可观测**，评审 P1「日志无体积上限/GC」的第一步）。
+   *
+   * 为什么只做「看得见」而不做 GC/快照：增长是**线性的、可预测的**（自动提取每 run ≤4 条），
+   * 真问题要等「restore 明显拖慢启动」才出现；在没量到之前先做派生索引/归档，是拿复杂度换一个
+   * 还没发生的故障。所以先把三个数字摆出来（条数 / 事件数 / 体积），让触发条件**可被观察**。
+   */
+  events?: number
+  bytes?: number
+}
+
+/** 人话的体积（`memory show` 用；与 TUI 状态栏的 token 口径无关，不必统一）。 */
+function 格式化字节(n: number): string {
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KB`
+  return `${(n / 1024 / 1024).toFixed(1)} MB`
 }
 
 /**
@@ -77,7 +94,13 @@ export function renderMemoryShow(scopes: readonly MemoryShowScope[], opts: { inc
   ]
   for (const s of scopes) {
     const 条目 = [...s.facts].sort((a, b) => a.seq - b.seq)
-    行.push(`  [${s.scope}] ${s.file} —— ${条目.length} 条`)
+    // 规模三件套（评审 P1）：事实数看「现在有什么」，事件数/体积看「日志长到多大了」——
+    // 后者才是「要不要归档/派生索引」的触发条件，此前**没有任何地方**能看到它。
+    const 规模 = [
+      s.events === undefined ? undefined : `${s.events} 个事件`,
+      s.bytes === undefined ? undefined : 格式化字节(s.bytes),
+    ].filter((x): x is string => x !== undefined)
+    行.push(`  [${s.scope}] ${s.file} —— ${条目.length} 条${规模.length > 0 ? `（日志 ${规模.join(' / ')}）` : ''}`)
     for (const f of 条目) {
       const 态 = isCurrentFact(f)
         ? ''
@@ -127,9 +150,31 @@ export async function runMemoryGrantCommand(input: {
     // 某个作用域**读不出来**（文件不存在/损坏）时后面会打印空 —— 那是如实表达，不假装有/没有
     const factsOf = (log: { state: { facts: Map<string, MemoryFact> } } | undefined): MemoryFact[] =>
       log === undefined ? [] : [...log.state.facts.values()].filter((f) => includeHistory || isCurrentFact(f))
+    // 规模（事件数 + 字节数）：能从日志实例拿到事件数、从磁盘拿到体积；文件不存在就都不给（如实留空）
+    const 规模 = async (file: string, log: { snapshot(): readonly unknown[] } | undefined): Promise<Pick<MemoryShowScope, 'events' | 'bytes'>> => {
+      const st = await stat(file).catch(() => undefined)
+      return {
+        ...(log === undefined ? {} : { events: log.snapshot().length }),
+        ...(st === undefined ? {} : { bytes: st.size }),
+      }
+    }
     const scopes: MemoryShowScope[] = [
-      ...(要项目 ? [{ scope: 'project' as const, file: projectMemoryFile(project), facts: factsOf(stores.projects) }] : []),
-      ...(要全局 ? [{ scope: 'global' as const, file: globalMemoryFile(), facts: factsOf(stores.global) }] : []),
+      ...(要项目
+        ? [{
+          scope: 'project' as const,
+          file: projectMemoryFile(project),
+          facts: factsOf(stores.projects),
+          ...(await 规模(projectMemoryFile(project), stores.projects)),
+        }]
+        : []),
+      ...(要全局
+        ? [{
+          scope: 'global' as const,
+          file: globalMemoryFile(),
+          facts: factsOf(stores.global),
+          ...(await 规模(globalMemoryFile(), stores.global)),
+        }]
+        : []),
     ]
     return { exitCode: 0, out: renderMemoryShow(scopes, { includeHistory }) }
   }

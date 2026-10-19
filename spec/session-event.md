@@ -581,3 +581,25 @@ prompt/cache-break {
 - **`fold` 与渲染**：`fold` 里 no-op；Web 界面**显式不画行**（诊断事实不是对话内容，可见面在
   `daluo usage`）——`event-render-coverage.test.ts` 要求每种新类型都表态，这条就是表态。
 - 判据：schema 收该事件 + 脏形状拒；fold 显式表态且不改变其余语义；登录后 `daluo usage` 能读出并渲染。
+
+## 演进：`memory/extract` 增加 `error`（2026-10-19，记忆自审 P2）
+
+```ts
+memory/extract {
+  admitted: string[]; rejected: { key: string; reason: string }[]
+  superseded?: string[]
+  failedClosed?: boolean     // 已有：LLM 输出不可解析
+  error?: string             // 新增：提取那次 LLM 调用**自己抛错**（网络/HTTP/超时），取错误摘要（≤500 字）
+  ignorable: true
+}
+```
+
+- **为什么要**：`failedClosed` 只覆盖「拿到输出但解析不出来」；**调用本身抛错**（网络断、5xx 重试耗尽、
+  超时中止）此前直接进 runner 的空 `catch {}` ⇒ **零痕迹**。于是事后只看日志时，「这一轮为什么一条都
+  没记住」有三个完全不同的原因（没值得记的 / 解析失败 / 调用挂了）**不可区分**。
+- **只增不改**：可选字段 ⇒ 既有日志零迁移；`ignorable: true` 不变（纯诊断、不进 fold）。
+- **与撤销的关系**：授权撤销时**仍然不落**这个事件——那次提取根本没发生（见 `a4-memory.md` 自审修正）；
+  只有「真发起了调用、然后失败」才落，`error` 与 `admitted: []` 同时出现。
+- 判据：`auto-extract-error.test.ts`（真跑一轮：提取调用 5xx ⇒ 日志里恰有一条带 `error` 的事件、
+  `admitted` 为空、`failedClosed` 不出现、`ignorable` 为 true；成功路径不带 `error`）。
+

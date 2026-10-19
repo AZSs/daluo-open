@@ -8,6 +8,7 @@ import { z } from 'zod'
 import type { LlmClient } from '../llm/client.ts'
 import { parseStructured } from '../llm/structured.ts'
 import type { SessionMessage } from '../session/fold.ts'
+import type { EventLog } from '../session/event-log.ts'
 import type { MemoryFact, MemoryType } from '../memory/memory.ts'
 import { MEMORY_TYPES } from '../memory/memory.ts'
 
@@ -142,4 +143,31 @@ export async function extractMemories(input: {
   const prompt = buildExtractPrompt(input.messages, input.existingFacts)
   const res = await input.llm.complete([{ role: 'user', content: prompt }], input.signal ? { signal: input.signal } : {})
   return parseExtracted(res.content)
+}
+
+/**
+ * 提取失败**留痕**（评审 P2「自动提取失败默认不可见」）：落一条只有诊断意义的 `memory/extract`。
+ *
+ * 为什么不能继续空 catch：`extractMemories` 抛错（网络/HTTP/超时/中断）与「解析失败」
+ * （`failedClosed`）是两种失败，而二者与「这一轮确实没值得记的」在日志里**长得一样**——
+ * 事后复盘答不出「这次为什么一条都没记住」。
+ *
+ * 为什么自己吞错：自动提取是**旁路增强**，它连审计都落不下去（磁盘满/只读）时也不该把主循环拉下水。
+ * 抽到这里而不是写在 runner 的 catch 里：runner 有 800 行预算的棘轮（治本优先于入账）。
+ */
+export async function recordExtractFailure(log: EventLog, sessionId: string, error: unknown): Promise<void> {
+  try {
+    await log.append({
+      sessionId,
+      seq: log.nextSeq(),
+      ts: new Date().toISOString(),
+      type: 'memory/extract',
+      ignorable: true,
+      admitted: [],
+      rejected: [],
+      error: (error instanceof Error ? error.message : String(error)).slice(0, 500),
+    })
+  } catch {
+    // 审计也失败了：不阻断 run（旁路增强不能把主循环拉下水）。
+  }
 }

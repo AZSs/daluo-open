@@ -5,11 +5,18 @@
     "packages/server/src/server.ts": 4403,
     "packages/core/src/agent/team/service.ts": 1531,
     "packages/core/src/agent/runner.ts": 1260,
-    "packages/core/src/session/event/schema.ts": 1181,
+    "packages/core/src/session/event/schema.ts": 1183,
     "packages/core/src/terminal/session.ts": 819,
     "packages/core/src/session/storage/jsonl.ts": 809
   },
   "notes": [
+    {
+      "date": "2026-10-19",
+      "file": "packages/core/src/session/event/schema.ts",
+      "from": 1181,
+      "to": 1183,
+      "reason": "契约演进入账（+2 行）：memory/extract 增加可选字段 error（提取那次 LLM 调用自己抛错时带错误摘要），spec/session-event.md「演进：memory/extract 增加 error」+ spec/a4-memory.md 本批演进节 ④。为什么必须在本文件：schema.ts 是 SessionEvent 契约的单一来源（红线：改契约先改 spec + schema + 测试），字段只能加在这里。为什么 +2 而不是拆文件：本文件是纯声明（无逻辑可拆），加一个可选字段最省的行数形态就是「一条注释 + 一行 field」；注释已压到与 failedClosed 共用一条（把「解析不出来 vs 没拿到输出」的区别写在同处，避免两段注释各说一半）。下一次再动本文件前先考虑把 llm/usage、prompt/cache-break 这几段独立成子 schema 模块（它们各自自包含、各有判据），拆完把 ceiling 调回实测值。"
+    },
     {
       "date": "2026-10-15",
       "file": "packages/core/src/session/storage/jsonl.ts",

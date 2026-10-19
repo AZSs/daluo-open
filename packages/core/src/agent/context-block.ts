@@ -11,6 +11,21 @@ export const MAX_CONTEXT_BLOCK_CHARS = 4000
 export const MAX_AUTO_MEMORY_TURN_FACTS = 5
 /** 自动相关记忆：每会话累计注入上限（超出停止，防长会话反复注入同批约定噪音）。 */
 export const MAX_AUTO_MEMORY_SESSION_FACTS = 20
+/**
+ * 自动相关记忆：**单条正文**的显示上限（字符）。
+ *
+ * 为什么除了整块 4000 还要一条一条限：整块截断是**从尾部砍**，一条写坏的超长记忆会把同块里
+ * 后面那几条（往往才是真正需要的）整段切掉。写入侧另有 2000 字硬上限（`MAX_MEMORY_CONTENT_CHARS`），
+ * 但**存量日志里的超长条目**改不了，所以注入侧按条兜一层。`400` 与记忆检索工具的显示上限一致。
+ */
+export const MAX_AUTO_RECALL_FACT_CHARS = 400
+
+/** 自动召回块里单条正文的截断（按条，见 `MAX_AUTO_RECALL_FACT_CHARS`）。 */
+export function truncateAutoRecallFact(content: string): string {
+  return content.length > MAX_AUTO_RECALL_FACT_CHARS
+    ? `${content.slice(0, MAX_AUTO_RECALL_FACT_CHARS)}…（已截断，全文用记忆检索看）`
+    : content
+}
 
 /** 一个动态上下文条目（扩展点：后续加记忆/文档 = push 新 kind）。 */
 export interface ContextPart {
