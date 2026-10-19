@@ -188,6 +188,46 @@ describe('劈开词时退到词头（spec/tui.md 刀40）', () => {
 })
 
 /**
+ * 刀42：**长过一个词的东西**（日志路径、URL）怎么折。
+ *
+ * 刀40 的「整词挪下一行」在**词本身比一行还长**时反噬：整词下移后首行只剩前缀，末行剩一个字符
+ * （`/status` 实帧：`  日志` / `   /private/…/T/` / `   …json` / `   l`）。词既然放不下一行，
+ * 就该在它**内部**的天然断点上断——`/` 之后（路径段边界），其次是 `-` `.` `_` 之后。
+ */
+describe('长词的断点：软分隔（spec/tui.md 刀42）', () => {
+  const 路径 = '/private/var/folders/t5/8wf84qq16pq1rxfzz07nbj5c0000gn/T/daluo-tui-e2e-x/.daluo/sessions/s-1792377004834.jsonl'
+
+  it('★ 比一行还长的路径：断在 `/` 之后（不是 `.` 之后 ⇒ 末行不是孤零零的 `jsonl`）', () => {
+    const 行 = wrapToWidth(`  日志 ${路径}`, 72, 7)
+    expect(行).toEqual([
+      '  日志 /private/var/folders/t5/8wf84qq16pq1rxfzz07nbj5c0000gn/T/',
+      '       daluo-tui-e2e-x/.daluo/sessions/s-1792377004834.jsonl',
+    ])
+    每行不超(行, 72)
+    expect(行.join('').replace(/\s+/g, ''), '一字不差').toBe(`日志${路径}`)
+  })
+
+  it('★ 断得再窄也守两条：每行不超宽、断点之后两截都完整（末行不长于 8 列就行）', () => {
+    for (const 宽 of [24, 30, 40, 56]) {
+      const 行 = wrapToWidth(路径, 宽, 0)
+      每行不超(行, 宽)
+      expect(行.join(''), `宽度 ${宽} 下丢字了`).toBe(路径)
+      for (const l of 行.slice(0, -1)) expect(l.length, `宽度 ${宽} 下这行没断在分隔符之后：${l}`).toBeGreaterThan(宽 / 2)
+    }
+  })
+
+  it('★ 词装得下一行时照旧整块挪（软分隔只在「放不下」时才用）', () => {
+    expect(wrapToWidth('缓存靠 hash 算', 8)).toEqual(['缓存靠', 'hash 算'])
+    expect(wrapToWidth('说明见 src/tui/text-width.ts', 24), '`src/tui/text-width.ts`（21 列）在 24 列里装得下 ⇒ 整块下来')
+      .toEqual(['说明见', 'src/tui/text-width.ts'])
+  })
+
+  it('★ 一个分隔符都没有的纯长串：按列硬断（不许原地打转）', () => {
+    expect(wrapToWidth('x'.repeat(60), 20)).toEqual(['x'.repeat(20), 'x'.repeat(20), 'x'.repeat(20)])
+  })
+})
+
+/**
  * 刀30 的**横向开窗**：输入区那行长草稿不许折行（折出来的第二行会把根盒撑大 ⇒ 输入区与状态栏
  * 被顶出屏幕），屏幕只画贴着光标的那一窗。三条不变量：每窗不超宽、宽字符不切半格、拼回来不丢字。
  */

@@ -141,4 +141,18 @@ describe('wrapAnsiToWidth（带 ANSI 的按宽折行，刀31）', () => {
     每行不超(行, 76)
     每行闭色(行)
   })
+
+  /** 刀42：比一行还长的路径在**软分隔**（`/`）之后断——代码框/引用里的长路径走的就是这一层。 */
+  it('★ 长路径断在 `/` 之后，不劈成 `…4834.` + `jsonl`', () => {
+    const 原 = '/private/var/folders/t5/8wf84qq16pq1rxfzz07nbj5c0000gn/T/daluo-tui-e2e-x/.daluo/sessions/s-1792377004834.jsonl'
+    const 行 = wrapAnsiToWidth(`${灰}│ ${原}${前景清}`, 76, `${灰}│ `)
+    expect(行.map((l) => 剥(l))).toEqual([
+      '│ /private/var/folders/t5/8wf84qq16pq1rxfzz07nbj5c0000gn/T/daluo-tui-e2e-x/',
+      '│ .daluo/sessions/s-1792377004834.jsonl',
+    ])
+    for (const l of 行) expect(剥(l).endsWith('.'), `断在点号后面了：${JSON.stringify(剥(l))}`).toBe(false)
+    每行不超(行, 76)
+    每行闭色(行)
+    expect(剥(行.join('')).replace(/│ /g, '').replace(/\s+/g, ''), '一字不差').toBe(原)
+  })
 })

@@ -155,13 +155,36 @@ describe('dialogRows（面板长什么样）', () => {
     }
   })
 
-  it('★ 反过来：info **不裁**——超宽就让它超（ink 会折行），裁掉尾巴等于把路径答成半句话', () => {
+  /**
+   * 刀42：只读面板的排版。**不裁**（路径是全部价值）但**也不原样交给 ink**——
+   * ink 按盒宽折、续行不补正文缩进，实帧里折出来的续行落到框的最左边，与上面那行完全对不上。
+   */
+  it('★ info 按宽折行、续行缩进到值列，整条路径一字不差（旧实况：续行回到框左边）', () => {
     const 路径 = '/private/var/folders/t5/8wf84qq16pq1rxfzz07nbj5c0000gn/T/daluo-tui-e2e-x/.daluo/sessions/s-1792120397741.jsonl'
     const rows = dialogRows(openDialog('info', '会话状态', [项('日志', 路径)]), 40)
-    const 路径行 = rows.find((r) => r.text.includes('日志'))!
-    expect(路径行.text, '整条路径都得在（含文件名）——这正是看这个面板的原因').toContain('s-1792120397741.jsonl')
-    expect(路径行.text).not.toContain('…') // 没被裁
-    expect(displayWidth(路径行.text)).toBeGreaterThan(40) // 确实超了宽度：超了才对
+    // 说明列宽 = 最长 label（「日志」4 列）+ 1 ⇒ 首行是 `  日志 <路径>`，续行缩进到值列（2 + 5）
+    const 首 = rows.findIndex((r) => r.text.includes('日志'))
+    const 折 = rows.slice(首).filter((r) => !r.text.includes('（'))
+    expect(折.length, '40 列装不下 100+ 列的路径 ⇒ 一定折了').toBeGreaterThan(1)
+    for (const r of 折) expect(displayWidth(r.text), `宽度 40 下这行超了：${r.text}`).toBeLessThanOrEqual(40)
+    for (const r of 折.slice(1)) expect(r.text.startsWith(' '.repeat(2 + 5)), `续行得缩到值列：${JSON.stringify(r.text)}`).toBe(true)
+    // 拼回来一字不差（折行只吃断点处的空白，且路径本来没有空白）
+    expect(折.map((r) => r.text.trimEnd().replace(/\s+/g, '')).join(''), '整条路径都得在——这正是看这个面板的原因')
+      .toBe(`日志${路径}`)
+  })
+
+  it('★ info 折行也不许把词切成两半（`sessions/s-….jsonl` 整段下来）', () => {
+    const 路径 = '/a/b/.daluo/sessions/s-1792120397741.jsonl'
+    const rows = dialogRows(openDialog('info', '会话状态', [项('日志', 路径)]), 30)
+    for (const r of rows) expect(displayWidth(r.text)).toBeLessThanOrEqual(30)
+    expect(rows.map((r) => r.text).join('').replace(/\s+/g, '')).toContain('jsonl')
+  })
+
+  it('★ select 仍**裁**（折行会把三列对齐与一行一项一起毁掉）', () => {
+    const 长 = [项('甲', 'x'.repeat(80))]
+    const rows = dialogRows(openDialog('select', 't', 长), 40)
+    const 候选 = rows.filter((r) => r.text.includes('x'))
+    expect(候选, '一行一项，不许折出续行').toHaveLength(1)
   })
 })
 
