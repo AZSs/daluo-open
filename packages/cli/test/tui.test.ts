@@ -530,6 +530,51 @@ describe('TUI 引用块与列表：块级前缀先扣宽（spec/tui.md 刀36）'
   })
 })
 
+/**
+ * 刀37：块级元素的**视觉分层**（标题三档 / 分隔线画满 / 任务项一个记号）。
+ * 起因是把一份两级的真实回答渲出来看：`#` 与 `##` 长得一模一样、`---` 只有 20 列短得像打错字、
+ * 任务项顶着 `• [x]` 两个记号。三条都不影响「能不能读」，但都让版心看着像半成品。
+ */
+describe('TUI 块级元素的视觉分层（spec/tui.md 刀37）', () => {
+  const 线 = (宽?: number): string =>
+    renderMarkdownToAnsi('上\n\n---\n\n下', undefined, 宽).split('\n').find((l) => l.includes('─'))!
+
+  it('★ 分隔线按可用宽画满（旧实况：固定 20 个 `─`，76 列里短得像打错字）', () => {
+    expect(displayWidth(线(40))).toBe(40)
+    expect(displayWidth(线(76))).toBe(76)
+    expect(displayWidth(线()), '不给宽 ⇒ 维持 20（纯函数调用方逐字不变）').toBe(20)
+  })
+
+  it('★ 任务项只有一个记号（旧实况 `• [x] 甲`：两个记号叠在一起）', () => {
+    const 行 = renderMarkdownToAnsi('- [x] 甲\n- [ ] 乙\n- 普通项', undefined, 20).split('\n').filter((l) => l !== '')
+    expect(行, '任务项交给 `[x]`/`[ ]`，普通项仍挂 `• `').toEqual(['[x] 甲', '[ ] 乙', '• 普通项'])
+  })
+
+  it('★ 任务项的续行缩到 `[x] ` 之后（4 列），不回到第 0 列', () => {
+    const 行 = renderMarkdownToAnsi('- [x] 一条很长的任务项内容甲乙丙丁戊己庚辛', undefined, 20).split('\n').filter((l) => l !== '')
+    expect(行[0]).toBe('[x] 一条很长的任务项')
+    for (const l of 行.slice(1)) expect(l.startsWith('    '), `续行缩进 4 列：${JSON.stringify(l)}`).toBe(true)
+    for (const l of 行) expect(displayWidth(l)).toBeLessThanOrEqual(20)
+  })
+
+  it('★ 三级标题三种外观（旧实况：`#` 与 `##` 都是「粗体 + 下划线」，视觉同权）', () => {
+    const 原级 = chalk.level
+    chalk.level = 1 // vitest 的 stdout 不是 tty，默认无色；要判下划线/色系得临时拨到 16 色
+    try {
+      const 序 = (s: string): string => (s.match(/\x1b\[[0-9;]*m/g) ?? []).join('')
+      const 一 = renderMarkdownToAnsi('# 一级')
+      const 二 = renderMarkdownToAnsi('## 二级')
+      const 三 = renderMarkdownToAnsi('### 三级')
+      expect(序(一), '一级带下划线').toContain('\u001b[4m')
+      expect(序(二), '二级不带下划线').not.toContain('\u001b[4m')
+      expect(序(三), '三级换色系（次要色），不是「只少一条下划线」').not.toBe(序(二))
+      for (const s of [一, 二, 三]) expect(s, '`#` 是标记不是内容').not.toContain('#')
+    } finally {
+      chalk.level = 原级
+    }
+  })
+})
+
 describe('TUI 流式 markdown 切块（spec/tui.md 刀6）', () => {
   it('按 marked 顶层块边界切；末尾内容块为未稳定尾部、块内含其尾随空行', () => {
     // lexer：['a', '\n\n', 'b', '\n\n'] → 内容块 2 个 → 前一个稳定、后一个为尾部
