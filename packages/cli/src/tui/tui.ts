@@ -128,11 +128,11 @@ function runOpts(s: Session, model: string, memorySession: Session['memorySessio
     enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md）
     enableTeam: true, // Agent Teams 对等协作（spec/agent-team.md）
     ...(s.confirm ? { askUser: s.confirm } : {}), // 权限 ask 确认通道（G4——此前 tui 完全没有）
-    autoRecall: { store: s.memory.projects, limit: 5, session: memorySession },
+    autoRecall: { store: s.memory.projects, limit: 5, session: memorySession, ...(s.memory.authorization ? { authorization: s.memory.authorization } : {}) },
     // 工作区 cwd：动态上下文块（date/workspace）与**文件变更前自动打点**（spec/workspace-rewind.md）都用它。
     // 此前 tui 不传 ⇒ 这两件在 TUI 里静默不生效（判据查不到那种「跑了但没接」）。
     env: { cwd: s.cwd },
-    autoExtract: { store: s.memory.projects }, // 自动记忆提取（run 结束后 LLM 提取四类）
+    autoExtract: { store: s.memory.projects, ...(s.memory.authorization ? { authorization: s.memory.authorization } : {}) }, // 自动记忆提取（run 结束后 LLM 提取四类）
     tokenEstimator: s.tokenEstimator,
     toolResultsDir: join(s.cwd, '.daluo', 'tool-results'),
     invariants: s.invariants, // 请求不变式检查（缺省关，DALUO_INVARIANTS=1 开）
@@ -412,6 +412,8 @@ export async function tuiChat(argv: string[]): Promise<void> {
       return {
         reply: r.reply,
         usage: r.usage,
+        // 水位（刀50）：core 给的 `contextTokens` 是「最后一次请求的实测 prompt」，本轮累加在 `usage` 里
+        ...(r.contextTokens !== undefined ? { contextTokens: r.contextTokens } : {}),
         ...(账?.cost !== undefined
           ? { cost: { total: 账.cost.total, currency: 账.cost.currency } }
           : {}),

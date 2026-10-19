@@ -62,7 +62,16 @@ export interface TuiSessionInfo {
 /** 一轮结果：回复 + token 账（累计进状态栏）+ 花费（刀14，没配定价就没有）。 */
 export interface RunResult {
   reply: string
+  /**
+   * 本轮的 token 账 = **本轮所有请求的累加**（一轮多步工具调用时每一步都把整份上下文重发一遍）。
+   * 状态栏的 `↑/↓` 吃它；**上下文水位不能吃它**（看 `contextTokens`）。
+   */
   usage?: { promptTokens: number; completionTokens: number }
+  /**
+   * 此刻上下文占了多少 token（刀50）：**最后一次请求**的实测 `promptTokens`，压缩之后的才算。
+   * 状态栏的 `ctx 用它/窗口`、`/status` 的「上一轮」、`/context` 的「上一轮实测」都是这个数。
+   */
+  contextTokens?: number
   cost?: { total: number; currency: string }
 }
 

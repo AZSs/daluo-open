@@ -27,6 +27,11 @@
  * **所有 mode 通用**，不设就完全不影响行为。TUI 那条端到端判据靠它把「用户到底提交了什么」
  * 从 mock 侧拿成事实——而不是去相信屏幕上重绘出来的那几帧 ANSI。
  *
+ * `MOCK_LLM_USAGE_STEP=<n>`（刀50）：`prompt_tokens` 记成 `n × 请求里的 messages 条数`，
+ * 而不是恒 5。**这是「上下文水位 vs 本轮累加」那条判据的前提**：一轮多步工具调用时，
+ * 每次请求的 prompt 都不相同（上下文只追加）——固定 5 的话两种口径都读出 `5 × 步数` 这种巧合值，
+ * 分不开「最后一步」与「全部相加」。不设就说 5（既有判据一个字都不动）。
+ *
  * `MOCK_LLM_MODELS=a,b,c`（刀16 `/model` 面板）：`GET /models` 回一份 OpenAI 形状的清单。
  * **不设就 404**——这正是「提供方没有 /models」的真实情形（spec/session-model.md 决策 2：
  * 探不到不是错误，但面板要把原因写出来），所以失败路径不必另造一个 mode。
@@ -43,6 +48,18 @@ let 已拖过 = false
 function record(body) {
   if (!recordFile) return
   try { appendFileSync(recordFile, `${JSON.stringify({ body: JSON.parse(body) })}\n`) } catch { /* 记录失败不该影响应答 */ }
+}
+/**
+ * 回给客户端的 usage（刀50）。缺省 `prompt_tokens: 5`（既有判据都按这个数写）。
+ * 设了 `MOCK_LLM_USAGE_STEP` ⇒ `step × messages.length`：模拟「上下文只追加」的真实形状，
+ * 让「最后一次请求」与「本轮累加」是两个不同的数。
+ */
+function usageFor(body) {
+  const step = Number(process.env.MOCK_LLM_USAGE_STEP ?? '0')
+  if (!Number.isFinite(step) || step <= 0) return { prompt_tokens: 5, completion_tokens: 5 }
+  let n = 0
+  try { n = JSON.parse(body).messages.length } catch { n = 0 }
+  return { prompt_tokens: step * Math.max(1, n), completion_tokens: 5 }
 }
 
 const server = createServer((req, res) => {
@@ -158,8 +175,9 @@ const server = createServer((req, res) => {
     // 不写在上面的分支里：那些分支会提前 `return` 自己写响应；这里只对「落到默认文本」的那条路生效。
     const delay = mode === 'slow' && !已拖过 ? Number(process.env.MOCK_LLM_DELAY_MS ?? '0') : 0
     已拖过 = true
-    if (Number.isFinite(delay) && delay > 0) { setTimeout(() => res.end(JSON.stringify({ choices: [{ message, finish_reason: finish }], usage: { prompt_tokens: 5, completion_tokens: 5 } })), delay); return }
-    res.end(JSON.stringify({ choices: [{ message, finish_reason: finish }], usage: { prompt_tokens: 5, completion_tokens: 5 } }))
+    const usage = usageFor(body)
+    if (Number.isFinite(delay) && delay > 0) { setTimeout(() => res.end(JSON.stringify({ choices: [{ message, finish_reason: finish }], usage })), delay); return }
+    res.end(JSON.stringify({ choices: [{ message, finish_reason: finish }], usage }))
   })
 })
 
