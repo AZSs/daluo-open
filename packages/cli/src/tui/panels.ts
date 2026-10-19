@@ -17,6 +17,7 @@
 import type { Dispatch, SetStateAction } from 'react'
 import { dialogCurrent, openDialog, type DialogItem, type DialogState } from './dialog.ts'
 import { contextItems, costItems, type UsageFacts } from './usage-panel.ts'
+import { 模型值, 解模型值, sameTarget, type ModelChoice, type ModelChoices, type ModelTarget } from './models.ts'
 import type { CompactResult } from './compact.ts'
 import type { 导出结果 } from './export.ts'
 import type { Theme } from './theme.ts'
@@ -37,7 +38,8 @@ export interface SessionFace {
 /** 换会话成功后的载荷：新会话事实 + 之后该用哪个模型 + 要铺上屏的历史（`省略` = 被截掉几条）。 */
 export interface SwitchPayload<Info> {
   info: Info
-  model: string
+  /** 换到的那份会话最后用的「提供方 + 模型」（刀53：它可能和手里这份不同家）。 */
+  model: ModelChoice
   entries: TuiEntry[]
   省略: number
   /** 那份日志的末行是**断的**（只读重放只报不修，见 `tui/resume.ts`）——回执要如实说。 */
@@ -65,14 +67,14 @@ export interface PanelActionDeps<Info extends SessionFace> {
   /** 往消息区打一句（回执与错误都走它）。 */
   pour: (text: string) => void
   /** 当前模型 / 当前会话的日志路径：**取值函数**——闭包里的常量在切过之后就是过期的。 */
-  currentModel: () => string
+  currentModel: () => ModelTarget
   currentLogFile: () => string
   /** 采纳成功之后更新壳那份镜像（模型 / 会话标题）；真相在会话日志里，这里只管显示。 */
-  setCurrentModel: (model: string) => void
+  setCurrentModel: (choice: ModelChoice) => void
   setSessionTitle: (title: string) => void
   /** 六件异步活：**IO 全在装配方**（列模型、写日志、列会话、换会话、列回退锚点、压会话历史），这里只接线。 */
-  loadModels: () => Promise<{ models: readonly string[]; note: string }>
-  switchModel: (model: string) => Promise<WriteResult>
+  loadModels: () => Promise<ModelChoices>
+  switchModel: (target: ModelTarget) => Promise<WriteResult>
   renameSession: (title: string) => Promise<WriteResult>
   loadSessions: () => Promise<{ items: DialogItem[]; note: string }>
   loadAnchors: () => Promise<{ items: DialogItem[]; note: string }>
@@ -160,7 +162,18 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
   const openModelPanel = (): void => {
     deps.setPanel(openDialog('select', '选择模型', [], '正在列模型…'))
     void deps.loadModels().then((r) => {
-      const 项: DialogItem[] = r.models.map((m) => ({ label: m, describe: m === deps.currentModel() ? '当前' : '', value: m }))
+      // 每条带**提供方名**（刀53）：只标模型名时，「同一家不同模型」与「两家同一个模型名」在面板上看不出区别。
+      const 当前 = deps.currentModel()
+      const 项: DialogItem[] = r.choices.map((c) => {
+        const 是当前 = sameTarget(c, 当前)
+        return {
+          label: c.model,
+          // 提供方名可能为空（纯 env 配置没有「提供方」这个概念）：那时只写「当前」，
+          // 不摆一个空段（` · 当前` 在屏上看起来像少了半句）
+          describe: [c.providerName, 是当前 ? '当前' : ''].filter((x) => x !== '').join(' · '),
+          value: 模型值(c),
+        }
+      })
       // 期间用户已经 Esc 掉、或另开了会话面板 ⇒ **别把它塞回去**（同 `note` 那条路的教训）
       deps.setPanel((d) => (d === null || d.kind !== 'select' || d.intent !== 'model' ? d : { ...d, all: 项, note: r.note }))
     })
@@ -240,10 +253,15 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
     const 项 = dialogCurrent(state)
     deps.setPanel(null) // 先关（不管成不成，面板的活干完了）
     if (项 === undefined) return
-    if (项.value === deps.currentModel()) return // 选的就是当前那个：无事发生（不必为「同值」写一条日志）
-    void deps.switchModel(项.value).then((r) => {
-      if (r.ok) deps.setCurrentModel(项.value)
-      else deps.pour(`切模型失败：${r.error}`)
+    const 目标 = 解模型值(项.value)
+    if (目标 === undefined) return
+    if (sameTarget(目标, deps.currentModel())) return // 选的就是当前那个：无事发生（不必为「同值」写一条日志）
+    const 名 = 项.value === '' ? '' : 项.describe.replace(/ · 当前$/, '')
+    void deps.switchModel(目标).then((r) => {
+      if (r.ok) {
+        deps.setCurrentModel({ ...目标, providerName: 名 })
+        deps.pour(`已切到 ${名 === '' ? '' : `${名} · `}${目标.model}（本轮之后生效）`)
+      } else deps.pour(`切模型失败：${r.error}`)
     })
   }
 

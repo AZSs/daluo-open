@@ -15,7 +15,7 @@ import type { CompactResult } from './compact.ts'
 import type { Theme } from './theme.ts'
 import type { UsageFacts } from './usage-panel.ts'
 import type { 导出结果 } from './export.ts'
-import type { ModelChoices } from './models.ts'
+import type { ModelChoice, ModelChoices, ModelTarget } from './models.ts'
 import type { FileIndex } from './file-index.ts'
 import type { SwitchResult, SwitchTarget, ThemeSwitchResult } from './panels.ts'
 import type { GitFacts, ModelDelta } from '@daluo/core'
@@ -31,7 +31,8 @@ export interface ToolResultEvent extends ToolCallEvent { ok: boolean; preview: s
  * `contextWindow` 是配置声明的**上下文窗口**（`compact.contextWindowTokens`）——壳不猜模型能装多少。
  */
 export interface TuiMeta {
-  model: string
+  /** 本会话在用的那个**（带提供方，刀53）**：状态栏/表头显示成 `exampleai/deepseek-flash`。 */
+  model: ModelChoice
   plan: string
   contextWindow: number
   /**
@@ -110,7 +111,7 @@ export interface TuiAppProps {
    * 切本会话的模型（刀16）：写一条 `session/model-changed`，之后的请求都用新模型
    * （spec/session-model.md 决策 1 + 决策 4）。**失败如实回报**——壳把原因打进消息区，不静默。
    */
-  switchModel: (model: string) => Promise<{ ok: true } | { ok: false; error: string }>
+  switchModel: (target: ModelTarget) => Promise<{ ok: true } | { ok: false; error: string }>
   /**
    * 给本会话起名（刀17 `/rename`）：写一条 `session/renamed`，
    * `daluo ls` / `/resume` 的候选里就按这个名字显示。**失败如实回报**（进消息区，不静默）。

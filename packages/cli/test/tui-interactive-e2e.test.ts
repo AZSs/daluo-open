@@ -1056,6 +1056,84 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
     }
   }, 180_000)
 
+  it('★ 刀53：`/model` 跨提供方——列表标出供应商、切过去之后请求**真的换到另一家端点**', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const rec1 = join(await tempDir(), 'a.jsonl')
+    const rec2 = join(await tempDir(), 'b.jsonl')
+    await writeFile(rec1, '', 'utf8')
+    await writeFile(rec2, '', 'utf8')
+    // 甲家：当前在用（探测它会回 `m`）；乙家：只靠声明，**不该被探**（判据在 tui-models 里，这里看请求打没打过去）
+    const mock1 = await startMock('text', rec1, 'm')
+    const mock2 = await startMock('text', rec2)
+    // 两家提供方写进隔离 HOME 的用户配置（`XDG_CONFIG_HOME` 由 `startTui` 指到 `<home>/.config`）
+    await mkdir(join(home, '.config', 'daluo'), { recursive: true })
+    await writeFile(join(home, '.config', 'daluo', 'config.json'), JSON.stringify({
+      providers: [
+        { id: 'p1', name: '甲家', baseUrl: `http://127.0.0.1:${mock1.port}/v1`, apiKey: 'k1', model: 'm', models: [{ name: 'm' }] },
+        { id: 'p2', name: '乙家', baseUrl: `http://127.0.0.1:${mock2.port}/v1`, apiKey: 'k2', model: 'strong-9', models: [{ name: 'strong-9' }] },
+      ],
+      activeProviderId: 'p1',
+    }), 'utf8')
+    const tui = startTui(cwd, home, mock1.port)
+    const 收到 = async (rec: string): Promise<{ model?: string }[]> =>
+      (await readFile(rec, 'utf8')).trim().split('\n').filter(Boolean).map((l) => (JSON.parse(l) as { body: { model?: string } }).body)
+    const 读日志 = async (): Promise<string> => {
+      const base = join(cwd, '.daluo')
+      if (!existsSync(base)) return ''
+      const 们 = (await readdir(base, { recursive: true })).filter((f) => f.endsWith('.jsonl'))
+      return (await Promise.all(们.map((f) => readFile(join(base, f), 'utf8')))).join('\n')
+    }
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await tui.waitFor((s) => s.includes('甲家/m'), 8_000, '★ 状态栏写明「哪家/哪个模型」')
+      tui.write('先来一轮')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('干完了。'), 30_000, '首轮收尾')
+      // 首轮本身是**两条**请求（主循环那条带 tools，收尾时 autoExtract 那条不带）——
+      // 所以这里量的是「切家之后有没有新请求漏打到旧家」，不是「旧家总共只许有一条」。
+      const 切家前 = (await 收到(rec1)).length
+      expect(切家前, '首轮主循环 + 收尾各一条').toBeGreaterThan(0)
+      expect((await 收到(rec1)).at(-1)?.model, '首轮打的是甲家').toBe('m')
+      expect(await 收到(rec2), '别家一条都还没收到').toHaveLength(0)
+
+      // 开面板：两条候选各自**带着供应商名**（同名不同家靠它分辨）
+      tui.write('/model')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('选择模型') && s.includes('strong-9'), 8_000, '模型面板')
+      expect(tui.screen(), '当前的标着自家名与「当前」').toMatch(/❯ m\s+甲家 · 当前/)
+      expect(tui.screen(), '★ 别家的模型也列出来了，且标着乙家').toMatch(/strong-9\s+乙家/)
+      expect(tui.screen(), '别家没被探（note 只在真探不到时才出现）').not.toContain('列模型失败')
+
+      tui.write('strong')
+      await tui.waitFor((s) => s.includes('过滤：strong▏'), 5_000, '过滤行')
+      tui.write('\r')
+      await tui.waitFor((s) => !s.includes('选择模型'), 5_000, '采纳后面板收掉')
+      await tui.waitFor((s) => s.includes('乙家/strong-9'), 5_000, '★ 状态栏换成另一家')
+
+      // ★ 硬判据：下一轮请求**真的**发到乙家的端点（看两家各自收到的 body，不看返回值、不看屏）
+      tui.write('再问一句')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => (s.match(/干完了。/g) ?? []).length >= 2, 30_000, '第二轮收尾')
+      await sleep(800)
+      expect((await 收到(rec2)).at(-1)?.model, '第二轮打到乙家、用的是乙家的模型').toBe('strong-9')
+      expect(await 收到(rec1), '切走之后甲家不该再收到任何请求（条数停在切家那一刻）').toHaveLength(切家前)
+
+      // 日志里只存 provider **id**（baseUrl/密钥不进会话日志）
+      const 日志 = await 读日志()
+      expect(日志, '跨家切换落进会话日志').toContain('"type":"session/model-changed","model":"strong-9","provider":"p2"')
+      expect(日志, 'baseUrl 不进日志').not.toContain(String(mock2.port))
+      expect(日志, '密钥不进日志').not.toContain('k2')
+    } finally {
+      tui.kill()
+      mock1.close()
+      mock2.close()
+    }
+  }, 180_000)
+
   it('★ 刀17：`/rename` 在**还没说过话**时也能用（先补 created）——事件落日志、`/status` 多一行标题', async () => {
     const cwd = await tempDir()
     const home = await tempDir()

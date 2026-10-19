@@ -5,7 +5,7 @@
     "packages/server/src/server.ts": 4403,
     "packages/core/src/agent/team/service.ts": 1531,
     "packages/core/src/agent/runner.ts": 1260,
-    "packages/core/src/session/event/schema.ts": 1183,
+    "packages/core/src/session/event/schema.ts": 1185,
     "packages/core/src/terminal/session.ts": 819,
     "packages/core/src/session/storage/jsonl.ts": 809
   },
@@ -264,6 +264,13 @@
       "file": "packages/core/src/agent/runner.ts",
       "from": 1289,
       "to": 1260
+    },
+    {
+      "date": "2026-10-19",
+      "file": "packages/core/src/session/event/schema.ts",
+      "from": 1183,
+      "to": 1185,
+      "reason": "契约演进入账（+2 行，1183 → 1185）：session/model-changed 增加可选字段 provider（提供方 id），spec/session-model.md「演进：换模型可以跨提供方」+ spec/tui.md 刀53。**只存 id、不存 baseUrl/密钥**——会话日志可被分享/导入，连接信息不该跟着走；字段可选 ⇒ 老日志原样可读（缺省 = 沿用当前提供方）。为什么必须在本文件：schema.ts 是 SessionEvent 契约的单一来源（红线：改契约先改 spec + schema + 测试），字段只能加在这里；本文件是纯声明，加一个可选字段最省的行数形态就是「一条注释 + 一行 field」，注释与 model 字段共用一段。下一次再动本文件前先做 1183 那条 note 里说的拆分子 schema 模块。"
     }
   ]
 }

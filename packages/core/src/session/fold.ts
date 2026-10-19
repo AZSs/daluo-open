@@ -151,6 +151,12 @@ export interface FoldedSession {
   /** 会话内模型（session/model-changed 最新值；缺省 undefined = 用配置默认）。 */
   model?: string
   /**
+   * 会话内**提供方 id**（同一条 `session/model-changed` 的 `provider`；缺省 undefined = 沿用当前提供方）。
+   * 与 `model` 同生同灭：**跨家切换**才写它（老日志没有这个字段，读出来就是 undefined）。
+   * 只存 id：baseUrl 与密钥从不进会话日志（日志会被分享/导入）。
+   */
+  provider?: string
+  /**
    * **当前工作目录**（`working-directory/change` 最新值；`G3-43`）。
    * 缺省 undefined = 用**会话起点根**（本次 run 的 env.cwd）。**不进 messages**、
    * compaction 不触碰（同 model/title/goal/todos）——它是会话状态，不是对话内容。
@@ -519,6 +525,7 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       // 会话模型（spec/session-model.md 决策 1）：最新值覆盖。元数据事件——不进 messages、
       // 不被 compaction 触碰（同 session/renamed/goal/todos 的既有处理）。
       state.model = event.model
+      if (event.provider !== undefined) state.provider = event.provider
       return state
     case 'working-directory/change':
       // 会话工作目录（`G3-43`，spec/session-working-directory.md）：最新值覆盖，缺省 = 起点根。

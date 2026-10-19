@@ -425,3 +425,30 @@ describe('foldSession command 投影（spec/commands.md 演进：log-only，宿�
     expect(after).toEqual(before) // 整个投影状态深比较不变（不只 messages）
   })
 })
+
+describe('foldSession：跨提供方切换（session/model-changed.provider）', () => {
+  const 底 = { sessionId: 's1', ts: '2026-10-19T00:00:00.000Z' } as const
+
+  it('★ 带 provider ⇒ state.provider 跟着换（与 model 同生同灭）', () => {
+    const r = foldSession([
+      { ...底, seq: 1, type: 'session/created' },
+      { ...底, seq: 2, type: 'session/model-changed', model: 'strong-9', provider: 'pv-2' },
+    ])
+    expect(r.model).toBe('strong-9')
+    expect(r.provider).toBe('pv-2')
+  })
+
+  it('★ 不带 provider ⇒ 沿用上一个提供方（老日志原样可读；同家换模型不该把家抹掉）', () => {
+    const r = foldSession([
+      { ...底, seq: 1, type: 'session/created' },
+      { ...底, seq: 2, type: 'session/model-changed', model: 'a', provider: 'pv-1' },
+      { ...底, seq: 3, type: 'session/model-changed', model: 'b' },
+    ])
+    expect(r.model).toBe('b')
+    expect(r.provider, '缺省 = 不换家').toBe('pv-1')
+  })
+
+  it('从来没声明过提供方 ⇒ 空态里没有 provider（不是空串）', () => {
+    expect(emptySession().provider).toBeUndefined()
+  })
+})
