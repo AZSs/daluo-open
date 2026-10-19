@@ -308,6 +308,96 @@ describe('TUI markdown 代码框补右边框（spec/tui.md 刀32）', () => {
   })
 })
 
+describe('TUI 表格按列宽折行（spec/tui.md 刀33）', () => {
+  /** 3 列表：`名称` 列最长一格是 24 列的长 token、`说明` 列最宽 72 列、`状态` 列 4 列。 */
+  const 表 = [
+    '| 名称 | 说明 | 状态 |',
+    '| --- | --- | --- |',
+    `| ${'A'.repeat(24)} | ${'说明文字'.repeat(9)} | 待办 |`,
+    `| 短 | ${'B'.repeat(50)} | 完成 |`,
+  ].join('\n')
+  /** 一行的各段显示宽（末列为空的行只有 `列数 - 1` 段：那条分隔符也一并省掉了）。 */
+  const 段宽 = (l: string): number[] => l.split(' │ ').map((s) => displayWidth(s))
+  const 画 = (宽?: number): string[] => renderMarkdownToAnsi(表, undefined, 宽).split('\n').filter((l) => l !== '')
+
+  it('装得下 ⇒ 不折也不缩：每列按本表的理想宽补齐', () => {
+    const 行 = 画(120)
+    expect(行.length, '三行原样（不折）').toBe(3)
+    for (const l of 行) expect(段宽(l)).toEqual([24, 72, 4])
+  })
+
+  it('★ 超宽 ⇒ 在单元格内折：每行不超宽、每行都是完整的行、同列等宽（旧实况：整行一折，列全散）', () => {
+    const 宽 = 80
+    const 行 = 画(宽)
+    expect(行.length, '折过 ⇒ 行数变多').toBeGreaterThan(3)
+    for (const l of 行) {
+      expect(displayWidth(l), `超宽：${JSON.stringify(l)}`).toBeLessThanOrEqual(宽)
+      // 每行都还带分隔符（末列空的行只是少了它自己那条）⇒ 不会折出「半张表」的孤儿行
+      expect(段宽(l).length, `行结构破了：${JSON.stringify(l)}`).toBeGreaterThanOrEqual(2)
+      expect(段宽(l)[0], `名称列的竖线位置逐行一致：${JSON.stringify(l)}`).toBe(24)
+      // 末列这行没内容 ⇒ 连分隔符一起省掉（否则行尾悬空一根 `│`，像表格被截断）
+      if (段宽(l).length === 2) expect(l.trimEnd().endsWith('│'), `悬空的竖线：${JSON.stringify(l)}`).toBe(false)
+    }
+    for (const l of 行.filter((x) => 段宽(x).length === 3)) {
+      expect(段宽(l)[1], `说明列等宽（竖线对齐）：${JSON.stringify(l)}`).toBe(46)
+    }
+  })
+
+  it('★ 折行不丢字：按列拼回来就是原文（折点吃掉的空格不算）', () => {
+    const 行 = 画(80)
+    const 列 = [0, 1, 2].map((i) => 行.map((l) => l.split(' │ ')[i] ?? '').join('').replace(/\s+/g, ''))
+    expect(列[0]).toBe(`名称${'A'.repeat(24)}短`)
+    expect(列[1]).toBe(`说明${'说明文字'.repeat(9)}${'B'.repeat(50)}`)
+    expect(列[2], '末列的内容只在它自己那一行').toBe('状态待办完成')
+  })
+
+  it('★ 窄列省下的空间要还回去：余量全给最宽的列（平均水位那种分法会白扔一整列）', () => {
+    const 行 = 画(100)
+    const 满 = Math.max(...行.map((l) => displayWidth(l)))
+    // 可用 = 100 - 两条分隔符 × 3 列 = 94；每列取整最多各丢 1 列 ⇒ 满行至少到 97
+    expect(满, '空间没被浪费').toBeGreaterThanOrEqual(97)
+    expect(满, '但绝不超宽').toBeLessThanOrEqual(100)
+  })
+
+  it('列多到每列连 3 列都给不出 ⇒ 退回首版整行折（不把表压成一条条竖排的碎字）', () => {
+    const 列 = Array.from({ length: 10 }, (_, i) => `col${i}`)
+    const 体 = Array.from({ length: 10 }, () => 'abcdef')
+    const 十列 = [`| ${列.join(' | ')} |`, `|${'---|'.repeat(10)}`, `| ${体.join(' | ')} |`].join('\n')
+    const 行 = renderMarkdownToAnsi(十列, undefined, 40).split('\n').filter((l) => l !== '')
+    expect(行.length, '退回整行折 ⇒ 多行').toBeGreaterThan(2)
+    for (const l of 行) expect(displayWidth(l), `超宽：${JSON.stringify(l)}`).toBeLessThanOrEqual(40)
+    // 退回的标志：列宽**不被压**（第一列还是它自己的 6 列宽）。
+    // 硬缩到 1~2 列的话，`abcdef` 会变成一列一列的竖排碎字（每行一个字母）。
+    const 竖线列 = 行.filter((l) => l.includes('│')).map((l) => displayWidth(l.slice(0, l.indexOf('│'))))
+    expect(Math.max(...竖线列), '硬缩了（第一列被压窄）而不是退回').toBeGreaterThan(3)
+  })
+
+  it('不给宽度 ⇒ 与「装得下」时逐字一致（刀33 之前的调用方不受影响）', () => {
+    const 剥 = (行: string[]): string[] => 行.map((l) => l.replace(/\x1b\[[0-9;]*m/g, ''))
+    expect(剥(画())).toEqual(剥(画(120)))
+  })
+
+  it('★ 单元格里的行内代码（带色）也按列对齐，折行不劈开样式', () => {
+    const 原级 = chalk.level
+    chalk.level = 1 // vitest 的 stdout 不是 tty，默认无色；要判 ANSI 得临时拨到 16 色
+    try {
+      const md = `| 名 | \`${'code'.repeat(12)}\` |\n|---|---|\n| ${'长'.repeat(20)} | x |`
+      const 行 = renderMarkdownToAnsi(md, undefined, 40).split('\n').filter((l) => l !== '')
+      expect(行.length, '两列都折').toBeGreaterThan(3)
+      for (const l of 行) {
+        expect(displayWidth(l), `超宽：${JSON.stringify(l)}`).toBeLessThanOrEqual(40)
+        const 序列 = l.match(/\x1b\[[0-9;]*m/g) ?? []
+        expect(序列.length % 2, `样式没成对（折行劈开了序列）：${JSON.stringify(l)}`).toBe(0)
+      }
+      // 末列为空的行没有分隔符（刀33 省掉了悬空的那根），只看带竖线的行
+      const 竖线列 = 行.filter((l) => l.includes('│')).map((l) => displayWidth(l.slice(0, l.indexOf('│'))))
+      expect(new Set(竖线列).size, '竖线逐行对齐').toBe(1)
+    } finally {
+      chalk.level = 原级
+    }
+  })
+})
+
 describe('TUI 流式 markdown 切块（spec/tui.md 刀6）', () => {
   it('按 marked 顶层块边界切；末尾内容块为未稳定尾部、块内含其尾随空行', () => {
     // lexer：['a', '\n\n', 'b', '\n\n'] → 内容块 2 个 → 前一个稳定、后一个为尾部
