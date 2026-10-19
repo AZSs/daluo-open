@@ -15,7 +15,7 @@
  * ③ **不画就别说**：没有候选时 `note` 要写清**为什么**（列模型失败的原因由调用方给），
  *    而不是给一个空列表让人猜（同 `spec/session-model.md` 决策 2 的态度）。
  */
-import { clipToWidth, displayWidth } from './text-width.ts'
+import { clipToWidth, displayWidth, wrapToWidth } from './text-width.ts'
 
 export interface DialogItem {
   /** 列表里显示的主文字。 */
@@ -117,18 +117,29 @@ export interface DialogRow {
  * **两种形态的排版规矩不同，这是有意的**：
  * - `select` 是一张**表**（标记 + 名字 + 说明三列）：超宽就按显示列裁，宁可少几个字——
  *   让它折行会把三列对齐与「一行一项」的窗口一起毁掉；
- * - `info` 是一份**读数**（`/status` 的日志路径就是全部价值所在）：**不裁**，交给 ink 折行——
- *   裁掉尾巴等于把「这次会话存在哪」答成半句话，而这正是看这个面板的原因。
+ * - `info` 是一份**读数**（`/status` 的日志路径就是全部价值所在）：**不裁**，但**在这里按宽折行**
+ *   （刀42）、续行缩进到值列。
  */
 export function dialogRows(state: DialogState, width?: number): DialogRow[] {
   const 命中 = matchItems(state.all, state.filter)
-  const 裁 = (t: string): string =>
-    (width === undefined || width <= 0 || state.kind === 'info' ? t : clipToWidth(t, width))
-  const rows: DialogRow[] = [{ text: 裁(state.title), selected: false }]
-  if (state.note !== '') rows.push({ text: 裁(state.note), selected: false })
-  rows.push({ text: 裁(state.kind === 'info' ? '（只读面板）' : `过滤：${state.filter}▏`), selected: false })
+  const 只读 = state.kind === 'info'
+  const 有宽 = width !== undefined && width > 0
+  /**
+   * 一行文字 → 面板行。只读面板**折**、其余**裁**。
+   *
+   * 只读面板此前是「不裁也不折，交给 ink」（刀16 的取舍：裁掉尾巴等于把路径答成半句话）。
+   * 但 ink 按**盒宽**折、续行不补正文缩进 ⇒ 实帧里折出来的续行落到框的最左边
+   * （`│ daluo-tui-e2e-…/sessions/s-….jsonl`），与它上面那行 `日志  /private/…` 完全对不上，
+   * 看着像框里多了一条无主的路。所以**折在来源处**，续行缩进到**值列**（`2 + 列宽`）。
+   */
+  const 落 = (t: string, 悬挂 = 0): DialogRow[] =>
+    (只读 && 有宽 ? wrapToWidth(t, width, 悬挂) : [有宽 ? clipToWidth(t, width) : t])
+      .map((text) => ({ text, selected: false }))
+  const rows: DialogRow[] = 落(state.title)
+  if (state.note !== '') rows.push(...落(state.note))
+  rows.push(...落(只读 ? '（只读面板）' : `过滤：${state.filter}▏`))
   if (命中.length === 0) {
-    rows.push({ text: 裁('（无匹配）'), selected: false })
+    rows.push(...落('（无匹配）'))
     return rows
   }
   const top = dialogTop(state)
@@ -143,9 +154,10 @@ export function dialogRows(state: DialogState, width?: number): DialogRow[] {
     const 标记 = 可采纳 && 序号 === state.cursor ? '❯ ' : '  '
     // 对齐说明列：按**显示列**补空格（中文标签用 `.length` 补会歪）
     const 说明 = it.describe === '' ? '' : `${' '.repeat(Math.max(1, 列宽 - displayWidth(it.label)))}${it.describe}`
-    rows.push({ text: 裁(`${标记}${it.label}${说明}`), selected: 可采纳 && 序号 === state.cursor })
+    const 条目 = 落(`${标记}${it.label}${说明}`, 2 + 列宽)
+    for (const r of 条目) rows.push({ text: r.text, selected: 可采纳 && 序号 === state.cursor })
   }
-  if (命中.length > DIALOG_ROWS) rows.push({ text: 裁(`（共 ${命中.length} 项，第 ${top + 1}–${Math.min(top + DIALOG_ROWS, 命中.length)} 项）`), selected: false })
+  if (命中.length > DIALOG_ROWS) rows.push(...落(`（共 ${命中.length} 项，第 ${top + 1}–${Math.min(top + DIALOG_ROWS, 命中.length)} 项）`))
   return rows
 }
 
