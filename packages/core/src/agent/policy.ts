@@ -193,6 +193,17 @@ function 升一档(档: RiskLevel): RiskLevel {
 }
 
 /**
+ * 凭据类路径的短名单（刀60）：**跨根读也拒**的那一类。
+ *
+ * 为什么单独一份而不是复用 `git-commit.ts` 的 `SENSITIVE_RE`：那边管的是「别把密钥提交进 git」
+ * （所以它放行 `*.example` / `fixtures/`），这边管的是「别让模型把它读进上下文」——口径不同，
+ * 混用会把 `fixtures/id_rsa` 这种测试样本也放出去。名单本身刻意保守（只列没有正当阅读理由的）：
+ * 私钥族、云厂商/容器/K8s 凭证目录、`.env*`、`.netrc` / `.npmrc` / `.pgpass`、以及常见密钥扩展名。
+ */
+const 凭据类路径 =
+  /(^|\/)(\.ssh|\.aws|\.gnupg2?|\.docker|\.kube|\.config\/gcloud)(\/|$)|(^|\/)(\.env(\.[^/]*)?|\.netrc|\.npmrc|\.pgpass|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|credentials(\.[^/]*)?|\.?secrets?(\.[^/]*)?)(\/|$)|[^/]*\.(pem|key|p12|pfx|keystore)$/iu
+
+/**
  * 逐段 / 逐层 / 递归地匹配规则（`spec/policy.md` 演进节「S-04」）。
  *
  * **为什么不能只跑一次 `matchBashRules`**：那条路只看得见 `tokens[0]`（包装器名，如 `sudo`）
@@ -454,7 +465,31 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         const 绝对 = path === undefined || path === '' || isAbsolute(path) ? path : resolve(基点, path)
         if (绝对 !== undefined && 绝对 !== '' && !可及根.some((根) => isWithinDir(根, 绝对))) {
           const 说明 = 只读工具 && (config.readOnlyRoots?.length ?? 0) > 0 ? '（只读白名单里也没有它）' : ''
-          return { kind: 'deny', reason: `路径在允许的工作目录之外：${绝对}${说明}` }
+          /**
+           * **跨根的「读」改成问一句，不再不问就拒**（刀60，spec/policy.md 演进节）。
+           *
+           * 真实现场（用户贴的 TUI 帧）：`read_file` 读一个**上游/兄弟项目**的绝对路径，回一句
+           * 「仍被拒（路径在允许工作目录之外）」——用户的原话是「这是为什么」。查下来的答案是：
+           * 这里对**读**与**写**用了同一条硬墙。写跨出去确实是硬墙（手滑会毁家目录），但读跨出去
+           * 只是「要不要让它看这份文件」，那正是**该问人**的事——尤其在 TUI 已经有确认条的今天
+           * （刀58）：问一句的成本是一次按键，而硬拒的成本是模型绕路 + 用户看不懂为什么。
+           *
+           * 三层分档（读与写从此不再同一档）：
+           * ① **写**（含 edit/multiedit）：跨根 ⇒ deny，逐字不变（`!只读工具` 那条）。
+           * ② **凭据类短名单**：跨根读也 deny——`~/.ssh/id_rsa` / `~/.aws` / `.env` 这类读到了
+           *    就等于泄露，而 agent 需要凭证应该走 env，不该走文件（这条不问，问也只会答是）。
+           * ③ 其余跨根读 ⇒ `ask`（可会话记忆、风险档 medium）。无确认通道的入口
+           *    （headless/CI）由 `resolvePermissionAsk` fail-safe 拒，**不是放行**。
+           */
+          if (!只读工具) return { kind: 'deny', reason: `路径在允许的工作目录之外：${绝对}${说明}` }
+          if (凭据类路径.test(绝对)) {
+            return { kind: 'deny', reason: `拒绝读取凭据类文件：${绝对}（跨出工作目录，且命中敏感短名单——需要凭证请走环境变量）` }
+          }
+          return 问(
+            `${exec.toolName} 要读工作目录之外的文件：${绝对}${说明}`,
+            input,
+            { 可会话记忆: true, 风险档: 'medium' },
+          )
         }
       }
       // ask paths 命中（任一命中 → ask）

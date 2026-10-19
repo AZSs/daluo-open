@@ -55,9 +55,10 @@ describe('createPolicy cwd 白名单', () => {
     const 放行 = policy(call({ toolName: 'read_file', input: { path: 'a.txt' }, 工作目录: 子 }))
     expect(放行.kind).toBe('allow')
     expect((inputOf(放行) as { path?: string }).path).toBe(resolve(子, 'a.txt'))
-    // 绝对路径逃逸照旧拦（切目录不扩权限面）：基点只在界内、绝对路径判定仍按边界根
-    const 拒 = policy(call({ toolName: 'read_file', input: { path: '/etc/passwd' }, 工作目录: 子 }))
-    expect(拒.kind).toBe('deny')
+    // 绝对路径越界**改判为问一句**（刀60）：切目录不扩权限面（判定仍按边界根），
+    // 但「读到界外」是用户能批的事，不再是硬拒——写才继续是硬墙。
+    const 越界 = policy(call({ toolName: 'read_file', input: { path: '/etc/passwd' }, 工作目录: 子 }))
+    expect(越界.kind, '越界读 ⇒ ask（不是放行、也不是 deny）').toBe('ask')
   })
 
   it('read_file 在 cwd 内 → 放行', () => {
@@ -65,11 +66,12 @@ describe('createPolicy cwd 白名单', () => {
     expect(policy(call({ toolName: 'read_file', input: { path: resolve(cwd, 'a.txt') } })).kind).toBe('allow')
   })
 
-  it('read_file 逃逸 cwd（../）→ 拒绝', () => {
+  it('read_file 逃逸 cwd（../）→ 问一句（刀60：读跨界不再不问就拒）', () => {
     const policy = createPolicy({ cwd, forbiddenCommands: [] })
     const out = policy(call({ toolName: 'read_file', input: { path: resolve(cwd, '../etc/passwd') } }))
-    expect(out.kind).toBe('deny')
-    expect(out.kind === 'deny' ? out.reason : '').toMatch(/权限|cwd|外/)
+    expect(out.kind, '读跨界 ⇒ ask').toBe('ask')
+    // 问句要说清**那个绝对路径**：用户手上只有这一句，认不出对象就等于闭眼批（刀58 的同一条纪律）
+    expect(out.kind === 'ask' ? out.question : '').toMatch(/\/etc\/passwd/)
   })
 
   it('write_file 绝对路径出 cwd → 拒绝', () => {
@@ -108,23 +110,23 @@ describe('createPolicy readOnlyRoots（只加读，不加写）', () => {
     expect(policy(call({ toolName: 'multiedit', input: { path: 技能内 } })).kind).toBe('deny')
   })
 
-  it('★ 不配 `readOnlyRoots` 时与改动前**逐字相同**（技能目录同样越界拒）', () => {
+  it('★ 不配 `readOnlyRoots` ⇒ 技能目录不在白名单里，跨界读走 ask（不是自动放行）', () => {
     const policy = createPolicy({ cwd, forbiddenCommands: [] })
-    expect(policy(call({ toolName: 'read_file', input: { path: 技能内 } })).kind).toBe('deny')
+    expect(policy(call({ toolName: 'read_file', input: { path: 技能内 } })).kind, '没配白名单 ⇒ 不放行').toBe('ask')
   })
 
-  it('★ 白名单只覆盖它自己：别处越界照旧拒（不是"配了就哪都能读"）', () => {
+  it('★ 白名单只覆盖它自己：别处越界仍需用户点头（不是"配了就哪都能读"）', () => {
     const policy = createPolicy({ cwd, forbiddenCommands: [], readOnlyRoots: [技能根] })
-    expect(policy(call({ toolName: 'read_file', input: { path: '/etc/passwd' } })).kind).toBe('deny')
-    expect(policy(call({ toolName: 'read_file', input: { path: resolve(cwd, '../sibling') } })).kind).toBe('deny')
+    expect(policy(call({ toolName: 'read_file', input: { path: '/etc/passwd' } })).kind, '界外 ⇒ 问一句').toBe('ask')
+    expect(policy(call({ toolName: 'read_file', input: { path: resolve(cwd, '../sibling') } })).kind).toBe('ask')
     // 前缀相近但不是一个目录（`/repo/skills-x`）也不在里面
-    expect(policy(call({ toolName: 'read_file', input: { path: '/repo/skills-x/a' } })).kind).toBe('deny')
+    expect(policy(call({ toolName: 'read_file', input: { path: '/repo/skills-x/a' } })).kind).toBe('ask')
   })
 
-  it('★ 拒绝时的说明会点出"只读白名单里也没有它"（排障要能自证）', () => {
+  it('★ 问句会点出"只读白名单里也没有它"（排障要能自证）', () => {
     const policy = createPolicy({ cwd, forbiddenCommands: [], readOnlyRoots: [技能根] })
     const out = policy(call({ toolName: 'read_file', input: { path: '/etc/passwd' } }))
-    expect(out.kind === 'deny' ? out.reason : '').toMatch(/只读白名单/)
+    expect(out.kind === 'ask' ? out.question : '').toMatch(/只读白名单/)
   })
 
   it('★ **bash 也要认白名单**（技能自带的脚本要用 bash 跑起来，这是 R16 的原话）', () => {
@@ -142,15 +144,69 @@ describe('createPolicy readOnlyRoots（只加读，不加写）', () => {
   })
 })
 
+/**
+ * **跨根的读与写不再同一档**（刀60，`spec/policy.md` 演进节）。
+ *
+ * 真实现场（用户贴的 TUI 帧）：`read_file` 读一个上游/兄弟项目的绝对路径，回一句
+ * 「仍被拒（路径在允许工作目录之外）」。改前读与写共用同一条硬墙 ⇒ **连问都不问**。
+ * 现在三档分明：读 ⇒ ask、写 ⇒ deny、凭据类 ⇒ 读也 deny。
+ */
+describe('createPolicy 跨根路径：读问、写拒、凭据必拒（刀60）', () => {
+  const 外界 = '/Users/someone/other-project/src/a.ts'
+
+  it('★ 只读工具跨根 ⇒ ask，且问句写明**哪个绝对路径**（不是一句"越界了"）', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [] })
+    const out = policy(call({ toolName: 'read_file', input: { path: 外界 } }))
+    expect(out.kind, '读跨界 ⇒ 问一句').toBe('ask')
+    expect(out.kind === 'ask' ? out.question : '').toContain(外界)
+    expect(out.kind === 'ask' ? out.question : '', '要说是哪个工具在要').toContain('read_file')
+    // 可会话记忆：选项里带着 `allow-session`，产品侧才谈得上"批一次、后面别再问"
+    // （TUI 暂时只给两档，这条选项**在 wire 上**——`spec/permission-response.md` 决策 3）
+    expect(out.kind === 'ask' ? out.options?.some((o) => o.optionId === 'allow-session') : false).toBe(true)
+  })
+
+  it('★ 写工具跨根**仍然是硬拒**（读放宽不等于写放宽）', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [] })
+    for (const toolName of ['write_file', 'edit', 'multiedit']) {
+      const out = policy(call({ toolName, input: { path: 外界, content: 'x' } }))
+      expect(out.kind, `${toolName} 跨根写不许变成"问一句"`).toBe('deny')
+    }
+  })
+
+  it('★ 凭据类路径：**跨根读也拒**（不问——问也只会答是，而它没有正当阅读理由）', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [] })
+    const 名单 = [
+      '/home/u/.ssh/id_rsa',
+      '/home/u/.aws/credentials',
+      '/Users/someone/other-project/.env',
+      '/Users/someone/other-project/.env.local',
+      '/home/u/.netrc',
+      '/home/u/certs/server.pem',
+    ]
+    for (const path of 名单) {
+      const out = policy(call({ toolName: 'read_file', input: { path } }))
+      expect(out.kind, `${path} 应被硬拒`).toBe('deny')
+      expect(out.kind === 'deny' ? out.reason : '').toContain('凭据')
+    }
+  })
+
+  it('★ 工作目录内一切照旧（放宽只发生在跨界那一支）', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [] })
+    expect(policy(call({ toolName: 'read_file', input: { path: resolve(cwd, 'src/a.ts') } })).kind).toBe('allow')
+    // 目录内的 `.env` 不走跨根分支（它由 askPaths 那套按项目配置决定），这里确认没被凭据名单误伤成 deny
+    expect(policy(call({ toolName: 'read_file', input: { path: resolve(cwd, '.env') } })).kind).not.toBe('ask')
+  })
+})
+
 describe('createPolicy lsp 路径门（spec/c3-lsp.md 演进）', () => {
   it('lsp 查 cwd 内文件 → 放行', () => {
     const policy = createPolicy({ cwd, forbiddenCommands: [] })
     expect(policy(call({ toolName: 'lsp', input: { operation: 'hover', path: resolve(cwd, 'a.ts') } })).kind).toBe('allow')
   })
 
-  it('lsp 查 cwd 外文件 → 拒绝（只读工具也受 cwd 白名单约束）', () => {
+  it('lsp 查 cwd 外文件 → 问一句（只读工具也受 cwd 白名单约束，但界外是用户点头的事）', () => {
     const policy = createPolicy({ cwd, forbiddenCommands: [] })
-    expect(policy(call({ toolName: 'lsp', input: { operation: 'hover', path: resolve(cwd, '../etc/x.ts') } })).kind).toBe('deny')
+    expect(policy(call({ toolName: 'lsp', input: { operation: 'hover', path: resolve(cwd, '../etc/x.ts') } })).kind).toBe('ask')
   })
 
   it('multiedit 多文件：任一 path 逃逸 cwd → 拒绝；全 cwd 内 → 放行', () => {

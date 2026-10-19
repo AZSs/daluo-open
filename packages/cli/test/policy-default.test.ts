@@ -55,10 +55,12 @@ describe('assembleDecisionContext（三入口共用的默认安全装配）', ()
     expect(input.sandbox).toEqual({ workspace: '/ws' }) // darwin sandbox-exec 激活键
   })
 
-  it('read_file 逃逸 cwd 外 → 拒绝（白名单生效）', async () => {
+  it('read_file 逃逸 cwd 外 → 问（刀60：读跨根改成问一句；无通道的入口仍 fail-safe 拒）', async () => {
     const { ctx } = await assemble()
     const out = dispatchPreExecute(ctx, { toolCallId: 'r', toolName: 'read_file', input: { path: '/etc/passwd' }, meta: metaOf('read_file') })
-    expect(out.kind).toBe('deny')
+    // 这条守的是「决策点认路径、不一声不响偷读」——`/etc/passwd` 不是凭据类，故从硬拒降成问；
+    // 若这条路自己没接确认通道，`resolvePermissionAsk` 的 fail-safe 会把 ask 落成拒（那条判据在 core）。
+    expect(out.kind).toBe('ask')
   })
 
   it('条目面如实：注册表在最先、policy 随后、没给 llm/probe 就不挂 guardian/diag、没有配置文件就没有用户插件', async () => {
