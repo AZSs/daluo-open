@@ -40,6 +40,7 @@ import { modelChoices, type DeclaredProvider, type ModelChoice, type ModelChoice
 import { fileIndex } from './file-index.ts'
 import { resolveTheme, THEME_CHOICES, 主题名 } from './theme.ts'
 import { 标题序列, 标题文案, 清标题序列, 完成提示序列, 进度序列 } from './terminal-osc.ts'
+import { cliVersion } from '../version.ts'
 
 interface Session {
   /** 目标模式（spec/a2-plan-goal.md 演进）：缺省关。 */
@@ -743,7 +744,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
   外提示(摆标题(false))
   const { unmount } = render(
     createTuiApp({
-      meta: { model: 会话选择, plan: s.planMode, contextWindow: s.compact.contextWindowTokens, compactKeep: { messages: s.compact.keepMessages, tokens: s.compact.keepTokens } },
+      meta: { model: 会话选择, plan: s.planMode, contextWindow: s.compact.contextWindowTokens, compactKeep: { messages: s.compact.keepMessages, tokens: s.compact.keepTokens }, version: cliVersion() },
       // `/status` 的诚实答案（刀9）：会话 id / 事件日志落点 / 工作区——壳不自己推算，装配方给。
       // `home`（刀18）只为表头把长路径写成 `~/…`（`/status` 里仍是完整路径）。
       info: infoOf(),

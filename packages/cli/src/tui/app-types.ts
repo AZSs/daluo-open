@@ -40,6 +40,11 @@ export interface TuiMeta {
    * 壳不另写一份常量，否则「屏上说保留 40 条、实际按 20 条压」这种错永远查不出来。
    */
   compactKeep: { messages: number; tokens: number }
+  /**
+   * CLI 版本号（刀55 首屏落款用）：装配方从 `version.ts` 取（与 `daluo mcp` 的 `serverInfo`
+   * 同一个来源），壳不自己读 `package.json`。
+   */
+  version: string
 }
 /**
  * 会话元信息（`/status` 用——刀9）：由装配方提供，壳不自己推算。

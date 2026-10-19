@@ -107,6 +107,13 @@ export interface TuiModel {
   follow: boolean
   /** 距顶滚动行数（仅 follow=false 时生效）：绝对锚定，故新内容不推动视口。 */
   scrollTop: number
+  /**
+   * 首屏卡片的落款素材（刀55）：`<家>/<模型> · <短路径> · v<版本>`，壳拼好放进来。
+   *
+   * **不是会话事实**（不落日志、不进 `/status`）：模型会中途换、cwd 是启动时的，壳每帧重算即可。
+   * 空串/缺省 = 不画落款（同「没量到就不显示」的口径）。
+   */
+  身份?: string
   message?: string
 }
 
@@ -387,10 +394,10 @@ export function 空会话(model: TuiModel): boolean {
  * 标记用系统色点 `·`：`bodyView` 的 `lineColor` 会按行首字形把它压暗（提示是路标，不该抢注意力）；
  * 横幅用 `◆` 走强调色（它是这一屏的「标题」，压暗了就没有横幅的意义）。
  */
-export function 起手提示(宽?: number): string[] {
+export function 起手提示(宽?: number, 身份?: string): string[] {
   // 刀54：一行横幅 + 三行提示在 34 行终端里仍然「一条线浮在空屏上」（用户实机截图圈出上下两片空白）。
-  // 画法与收档全搬进 `welcome.ts`（盒子的宽度/栏数/折行都在那儿算，本文件只转手）。
-  return welcomeLines(宽)
+  // 画法与收档全搬进 `welcome.ts`（盒子的宽度/栏数/折行/图形/落款都在那儿算，本文件只转手）。
+  return welcomeLines(宽, 身份)
 }
 
 /**
@@ -405,7 +412,7 @@ export function bodyLines(model: TuiModel, 主题: Theme = DARK, 宽?: number): 
   const lines: string[] = []
   // 空会话（刀27/刀48）：一个条目、一截残尾都没有 ⇒ 摆起手横幅 + 入口提示。它**不进** `entries`
   // （不是会话内容、不落日志），只是这一屏的兜底画法；`/clear` 之后也回到这里（那时同样是一个空会话）。
-  if (空会话(model)) return 起手提示(宽)
+  if (空会话(model)) return 起手提示(宽, model.身份)
   /** 追加一个条目（非首个之前留一行空隙）；空条目（零行）不留空隙。 */
   const 条目 = (块: string[]): void => {
     if (块.length === 0) return
@@ -441,6 +448,9 @@ export function lineColor(line: string, 主题: Theme = DARK): string | undefine
   // 空会话首屏卡片（刀54）：**边框压暗、正文用系统色**。整框同色会让一屏全是框线，
   // 同亮度的高亮更糟（像是选中了什么）；两档都与卡片的「信息 vs 边界」分工对应。
   if (/^[╭╰]/.test(line) || /^│\s*│$/.test(line)) return 主题.色.次要
+  // 首屏图形里的星点（刀55）走强调色：整块同色时那几行只是几根灰线，亮起来才读得出是「星」。
+  // 判定用「行内含 `✦`/`◆`」——比行首字形窄得多，只可能命中那几行图形（正文在 `entries` 里，不在这里）。
+  if (/^│.*[✦◆]/.test(line)) return 主题.色.强调
   if (line.startsWith('│')) return 主题.色.系统
   if (line.startsWith(mark(GLYPH.running))) return 主题.色.工具进行中
   if (line.startsWith(mark(GLYPH.ok))) return 主题.色.工具成功

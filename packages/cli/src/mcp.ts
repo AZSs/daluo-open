@@ -14,22 +14,12 @@
  * **会话态跨调用保持**：`readSet`/`fileState` 在服务生命周期内共用一份——否则「先 read 再
  * write」的 read-first 门对外部客户端永远不可能通过（每次调用都当新会话就永远是首次读）。
  */
-import { readFileSync } from 'node:fs'
 import { Context } from '@daluo/cordis'
 import { ToolRegistry, assembleDecisionContext, executeCall, mergeTools, serveMcpStdio } from '@daluo/core'
 import type { ToolOutcome } from '@daluo/core'
 import { assembleTools, parseProfileEnv, restoreMemoryStores } from './cli-shared.ts'
 import { RUN_AGENT, createRunAgentTool } from './mcp-agent.ts'
-
-/** 版本单一来源：读本包 package.json（源码直跑与 bundle 产物都能对上）。 */
-function cliVersion(): string {
-  try {
-    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version?: string }
-    return pkg.version ?? '0.0.0'
-  } catch {
-    return '0.0.0'
-  }
-}
+import { cliVersion } from './version.ts'
 
 export interface McpCommandInput {
   cwd: string

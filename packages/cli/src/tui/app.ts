@@ -57,7 +57,7 @@ import { emptyVim, 回到插入, vimKey, vimToggle, type VimState } from './vim.
 import { bodyView, inputView, menuView, statusView } from './chrome.ts'
 import { statusItems, switchNotice } from './sessions.ts'
 import type { StatusInput } from './status-bar.ts'
-import { bodyHeight, contentWidth, divider, GLYPH, headerLine, mark, PAGE_MARGIN } from './layout.ts'
+import { bodyHeight, contentWidth, divider, GLYPH, headerLine, mark, PAGE_MARGIN, shortenPath } from './layout.ts'
 import { displayWidth } from './text-width.ts'
 import type { FileIndex } from './file-index.ts'
 import type { GitFacts, ModelDelta } from '@daluo/core'
@@ -173,6 +173,15 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     title: 会话.title, model: 模型, cwd: 会话.cwd,
     ...(会话.home !== undefined ? { home: 会话.home } : {}),
   }, 内容宽)
+
+  /**
+   * 首屏卡片的落款（刀55）：`<家>/<模型> · <短路径> · v<版本>`。
+   *
+   * 三段的**来源与表头同源**（同一个 `模型` 镜像、同一份 cwd/home、同一个 `props.meta.version`），
+   * 不另算一遍——首屏说的「在哪、用谁」必须与表头/状态栏说的一致。模型能中途换（刀53），
+   * 所以每帧现算，不做启动常量。
+   */
+  const 落款 = [模型, shortenPath(会话.cwd, 会话.home), `v${props.meta.version}`].join(' · ')
 
   /**
    * 刷新 git 事实（刀14 的分支段）。拿不到就**不显示**（分支是读数不是功能）——
@@ -691,7 +700,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   // 消息区 / 状态栏（刀18 / 刀19）搬在 `chrome.ts`：它们的形状只看**各自的入参**（对话框状态、
   // 帮助窗口、消息模型），不碰组件里那一堆 state。这里只做「谁让位给谁」的接线：
   // 模态层优先（顶掉消息区**连输入区一起**），其次帮助面板，再是候选表 / 搜索行。
-  const body = bodyView({ dialog, helpOpen, help, model, height, 宽: 内容宽, 主题 })
+  const body = bodyView({ dialog, helpOpen, help, model: { ...model, 身份: 落款 }, height, 宽: 内容宽, 主题 })
   const menu = menuView({ 让位: 面板开, 候选中: menuOpen, items, cur: menuCur, hasMore, 索引中, 搜索行, 宽: 内容宽 }, 主题)
   const inputRows = inputView(win, editor, 面板开, 内容宽, 主题)
   const status = statusView({ dialog, helpOpen, help, 素材: 状态素材(), 宽: 内容宽 })
