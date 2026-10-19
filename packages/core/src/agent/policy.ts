@@ -329,7 +329,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
           return { kind: 'deny', reason: `plan 模式只读：bash ${escape.detail}（cwd=${config.cwd}）` }
         }
         if (escape.kind === 'ambiguous') {
-          return 问(`plan 模式只读：bash 目录目标无法静态判定，需确认（${escape.detail}）`, bashInput(input, config, 基点), { 可会话记忆: false, 风险档: 'high', 受沙箱保护: true })
+          return 问(`plan 模式只读：bash 命令「${command}」的目录目标无法静态判定，需确认（${escape.detail}）`, bashInput(input, config, 基点), { 可会话记忆: false, 风险档: 'high', 受沙箱保护: true })
         }
         // ③ 有 OS 沙箱后端 → **放行任意命令**，但把沙箱切**只读档**（写被 OS 拒、读照跑）。
         //    见 spec/sandbox.md 演进节 + spec/plan-mode.md 演进节：把「plan 期间不许写」交给 OS 强制，
@@ -371,7 +371,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         return { kind: 'deny', reason: `bash 命令试图逃逸工作目录（${escape.detail}；cwd=${config.cwd}）` }
       }
       if (escape.kind === 'ambiguous') {
-        return 问(`bash 命令的目录目标无法静态判定，需确认（${escape.detail}）${bareRunCaveat(config)}`, bashInput(input, config, 基点), { 可会话记忆: true, 风险档: 'high', 受沙箱保护: true })
+        return 问(`bash 命令「${command}」的目录目标无法静态判定，需确认（${escape.detail}）${bareRunCaveat(config)}`, bashInput(input, config, 基点), { 可会话记忆: true, 风险档: 'high', 受沙箱保护: true })
       }
       // 规则 DSL（token 前缀 first-match；**逐段 / 逐层 / 递归**——S-04：包装、复合、内层三种写法
       // 此前都因「program 取 tokens[0]」或「分词歧义即不命中」而绕过，见 spec/policy.md 演进节）。

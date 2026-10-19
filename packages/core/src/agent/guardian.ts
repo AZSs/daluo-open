@@ -3,6 +3,9 @@
  * 挂载在 tools/execute 决策点（async around，能 await LLM 审查）；policy 的 pre-execute 是同步短路 listener，
  * 无法 await，故 Guardian 独立成 execute 层的外层 listener。
  */
+import { readFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
+
 import { z } from 'zod'
 
 import type { LlmClient } from '../llm/client.ts'
@@ -107,6 +110,92 @@ export async function guardianReview(llm: LlmClient, toolName: string, input: un
 }
 
 /**
+ * 命令里跑的是**哪个包管理脚本**（`npm run build` / `pnpm run build` / `yarn build` / `npm test`）。
+ *
+ * 只做识别、不判安全——认得出来才谈得上「它到底会跑什么」（见 `npmScriptBody`）。
+ * 前置的 `FOO=1` 赋值前缀跳过；程序名容忍带路径（`/usr/local/bin/npm`）。
+ */
+export function npmScriptOf(command: string): string | undefined {
+  const 词 = command.trim().split(/\s+/).filter((t) => t !== '')
+  let i = 0
+  while (i < 词.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(词[i]!)) i += 1
+  const 名 = 词[i]?.replace(/^.*\//, '')
+  const 次 = 词[i + 1]
+  const 三 = 词[i + 2]
+  if (名 === undefined) return undefined
+  if (名 === 'npm' || 名 === 'pnpm' || 名 === 'bun') {
+    if (次 === 'run' || 次 === 'run-script') return 三
+    // npm 的四个生命周期简写：`npm test` 就是 `npm run test`
+    if (名 === 'npm' && (次 === 'test' || 次 === 'start' || 次 === 'stop' || 次 === 'restart')) return 次
+    return undefined
+  }
+  if (名 === 'yarn') {
+    if (次 === 'run') return 三
+    return 次 !== undefined && !次.startsWith('-') ? 次 : undefined
+  }
+  return undefined
+}
+
+/**
+ * 那个脚本在这个项目里**实际的命令**（读 `<cwd>/package.json` 的 `scripts`）。
+ *
+ * 为什么值得多读一个文件：`npm run build` 这四个字对用户是**没有信息量**的——真正的动作
+ * （`next build` / `rm -rf dist && tsc`）写在项目的 `package.json` 里。确认条要让人看懂，
+ * 就得把项目里那份事实拿出来（用户原话：「根据项目，根据场景展示问题」）。
+ *
+ * 读不到 / 不是 JSON / 没这个脚本 ⇒ `undefined`，**一个字节都不猜**（确认条上宁可少一行，不可编一行）。
+ */
+export async function npmScriptBody(command: string, cwd: string | undefined): Promise<string | undefined> {
+  const 脚本 = npmScriptOf(command)
+  if (脚本 === undefined || cwd === undefined || cwd === '') return undefined
+  try {
+    const 解 = JSON.parse(await readFile(resolve(cwd, 'package.json'), 'utf8')) as { scripts?: Record<string, unknown> }
+    const 体 = 解.scripts?.[脚本]
+    return typeof 体 === 'string' && 体.trim() !== '' ? 体.trim() : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** 确认条上一行能放下的长度上限（单行压平后裁；再长的动作没人会读完）。 */
+const 动作行上限 = 160
+
+/** 压成一行并截断：确认条正文是折行显示的，换行符只会把一条命令读成两条。 */
+function 压平(text: string): string {
+  const 一 = text.replace(/\s+/g, ' ').trim()
+  return 一.length <= 动作行上限 ? 一 : `${一.slice(0, 动作行上限)}…`
+}
+
+/**
+ * **要批的是哪个动作**（确认问句的第一段）：从**调用入参**里取事实，不从审查模型那句话里取。
+ *
+ * 改前问句是 `工具 bash 需要你拍板：\n<审查模型的 reason>`——主体是模型生成的一整句自然语言，
+ * 同一个命令两次能得两种说法（实测：`执行未审查的 Node 脚本可能运行任意代码…` /
+ * `运行未知的本地 Node 脚本…`），而且**没写是哪个命令**。用户的原话是「客户都不知道什么问题」。
+ * 现在的次序是「先事实、后疑虑」：事实（命令 / 文件 / 脚本内容）在前，模型的疑虑排在最后一行。
+ */
+export async function 动作要点(toolName: string, input: unknown): Promise<string[]> {
+  const 取 = (k: string): string | undefined => {
+    const v = (input as Record<string, unknown> | null)?.[k]
+    return typeof v === 'string' ? v : undefined
+  }
+  if (toolName === BASH) {
+    const 命令 = 取('command')
+    const 行 = [命令 === undefined || 命令.trim() === '' ? '要执行一条 bash 命令（入参里没有 command）' : `要执行：${压平(命令)}`]
+    if (命令 !== undefined) {
+      const 体 = await npmScriptBody(命令, 取('cwd'))
+      if (体 !== undefined) 行.push(`脚本「${npmScriptOf(命令)}」在 package.json 里是：${压平(体)}`)
+    }
+    return 行
+  }
+  const 路径 = 取('path') ?? '（入参里没有 path）'
+  if (toolName === WRITE_FILE) return [`要写文件：${路径}`]
+  const 处 = (input as { edits?: unknown }).edits
+  return [`要改文件：${路径}${Array.isArray(处) ? `（${处.length} 处）` : ''}`]
+}
+
+
+/**
  * 创建 Guardian 的 tools/execute listener：高风险工具审查（approve→执行 / deny→error / review→见下）。
  * 断路器开路 → fail-closed 直接 deny；审查 LLM 失败 → fail-closed 直接 deny。
  *
@@ -136,9 +225,10 @@ export function createGuardianListener(
       if (opts.confirm === undefined) {
         return { kind: 'error', message: `Guardian 需人工 review：${assessment.reasoning}` }
       }
-      // 问题文本的第一行写清是**哪个工具**：确认条上「允许」放行的是一个具体动作，
-      // 只说理由不说对象等于让人闭眼按 y。
-      const 允许 = await opts.confirm(`工具 ${exec.toolName} 需要你拍板：\n${assessment.reasoning}`)
+      // **问句 = 事实 + 疑虑**（`动作要点` 的注释里记了改前的现场）：第一段从入参取「要批的是哪个动作」，
+      // 审查模型那句自然语言排在最后一行。只看理由不看对象，等于让人觉得在批一个没有对象的问题。
+      const 行 = await 动作要点(exec.toolName, exec.input)
+      const 允许 = await opts.confirm(`${行.join('\n')}\nGuardian 的疑虑：${assessment.reasoning}`)
       return 允许
         ? next()
         : { kind: 'error', message: `Guardian review：用户拒绝执行（${assessment.reasoning}）` }

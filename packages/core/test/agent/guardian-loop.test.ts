@@ -151,8 +151,10 @@ describe('Guardian review → 人工确认（刀58）', () => {
     const r = await 跑一轮(dir, '{"outcome":"review","reason":"会读 .env 的元数据"}', async () => true)
 
     expect(r.被问, 'review 必须落到人身上（不是回一条 error 就完）').toHaveLength(1)
-    expect(r.被问[0], '不写对象等于让人闭眼按 y').toContain('write_file')
-    expect(r.被问[0]).toContain('会读 .env 的元数据')
+    // **问句的主体是对象，不是审查模型那句话**（刀61）：`要写文件：<那个路径>` 必须在第一行——
+    // 改前这里断言的是工具名 `write_file`，可工具名对用户不是对象（他要批的是**这个文件**）。
+    expect(r.被问[0]?.split('\n')[0], '第一行就得是要批的那个动作（写到哪个文件）').toBe(`要写文件：${TARGET}`)
+    expect(r.被问[0], '审查模型那句疑虑排在后面（是补充，不是主体）').toContain('Guardian 的疑虑：会读 .env 的元数据')
     expect(r.内容, '用户允许 ⇒ 工具真的执行了').toBe('v2\n')
     const out = r.log.snapshot().find((e) => e.type === 'tool/result')
     const 载荷 = out?.type === 'tool/result' ? (out.output as { error?: string }) : {}

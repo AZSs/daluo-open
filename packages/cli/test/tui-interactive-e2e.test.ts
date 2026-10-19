@@ -2997,7 +2997,13 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
 
       await tui.waitFor((s) => s.includes('需要你确认') && s.includes('会读 .env 的元数据'), 40_000, '确认条上屏')
       const 帧 = tui.screen()
-      expect(帧, '★ 说清是**哪个工具**要放行（不写对象等于让人闭眼按 y）').toContain('工具 bash 需要你拍板')
+      /**
+       * ★ **要批的那个动作本身在屏上**（刀61）：改前这里断言的是工具名（`工具 bash 需要你拍板`），
+       * 可工具名不是对象——用户要批的是**这条命令**。现在第一行从调用入参取事实，审查模型那句
+       * 自然语言退到末行（`Guardian 的疑虑：…`）。这条判据盯的就是「对象有没有出现在屏上」。
+       */
+      expect(帧, '第一行是那条命令本身').toContain('要执行：echo GUARD-OK')
+      expect(帧, '审查模型那句排在后面（是补充，不是主体）').toContain('Guardian 的疑虑')
       expect(帧, '两个答案都在').toContain('允许这一次')
       expect(帧, '★ 默认焦点在「拒绝」上（弹出瞬间那一下 Enter 只能是拒绝）').toMatch(/❯ 2\. 拒绝/)
       /**
