@@ -10,7 +10,7 @@
  */
 import type { HighlightResult } from './highlight-core.ts'
 import type { LanguageFn } from './highlight-language.ts'
-import { Renderer, marked, type Tokens } from 'marked'
+import { Parser, Renderer, marked, type Token, type Tokens } from 'marked'
 import chalk from 'chalk'
 import { wrapAnsiToWidth } from './ansi-wrap.ts'
 import { displayWidth } from './text-width.ts'
@@ -177,9 +177,12 @@ class AnsiRenderer extends Renderer<string> {
    * 折行输入的**一部分**：`wrapAnsiToWidth` 会把首行开头那几列当成「调用方拼的前缀」而不在那里断
    * （见那条注释），这样「`• ` 后面一长串没空格的正文」不会把首行断成孤零零一个 `•`。
    *
-   * 这里**不**给叶子层（`paragraph` 等）扣块级前缀的宽 —— 那些块在外层还会再折一次（用同一个
-   * 扣除后的可用宽），折行对「按 X 列切」是幂等的，所以先折后折结果一样（原先为它写了一层
-   * 「临时收窄再渲染」的机制，变异验证证明它**不可观察**，已删）。
+   * 这里**不**给叶子层（`paragraph` 等）扣块级前缀的宽：前缀由外层拼，扣宽由外层自己做。
+   *
+   * **刀36 更正过一条旧结论**：这里原本写着「先折后折结果一样（幂等）」，并据此删掉过一层「临时
+   * 收窄再渲染」的机制。**只有宽度不变时才幂等**——引用块是「内层按全宽折 → 外层加 `│ ` 再折」，
+   * 中间插进 2 列前缀，第二遍必然把第一遍的行再断一次，折出一串残行。所以前缀那几列现在在
+   * **内层渲染时**就扣掉（`#窄渲`）；这条 `折` 只剩一道兜底（内层没折动的超长 token 仍留在这里断）。
    */
   折(行: string, 悬挂 = ''): string[] {
     return this.#宽 === undefined ? [行] : wrapAnsiToWidth(行, this.#宽, 悬挂)
@@ -220,12 +223,29 @@ class AnsiRenderer extends Renderer<string> {
     return `\n${[头, ...行们, 框(`└${'─'.repeat(内宽)}┘`)].join('\n')}\n`
   }
 
+  /**
+   * 按**扣掉块级前缀之后的宽**渲一段块级 token（刀36）——`│ ` 给引用、`• ` / `10. ` 给列表。
+   *
+   * 为什么要另起一个渲染器：`#宽` 是构造时定死的（一份渲染配置）。原来引用块是「内层按**全宽**
+   * 折一遍 → 外层加 `│ ` 再折一遍」，内层折出来的行已经吃满全宽，加上 2 列前缀就超了 ⇒ 外层只能
+   * 把每行**再断一次**，于是引文折成一串残行（12 列下实测 `│ 话，` / `│ 不` / `│ 会撞脸吧。`）。
+   * 条目的原注释写着「折行是按 X 列切，先折后折结果一样（幂等）」——**只有宽度不变时才幂等**，
+   * 中间插进 2 列前缀就不成立了。
+   *
+   * 不给宽 ⇒ 子渲染器也是不折（逐字照旧，纯函数调用方不受影响）。
+   */
+  #窄渲(tokens: Token[], 前缀: string): string {
+    const 内宽 = this.#宽 === undefined ? undefined : this.#宽 - displayWidth(前缀)
+    return new Parser({ renderer: new AnsiRenderer(this.#主题, 内宽) }).parse(tokens)
+  }
+
   override blockquote({ tokens }: Tokens.Blockquote): string {
     const 框 = this.染('次要')
     const 边框 = 框('│ ')
-    // 引文先按正文宽渲出来，再逐行补边框（补完那两列由这次折行的可用宽**扣掉**——所以不超宽）
-    const body = this.parser.parse(tokens).trim()
-    return `\n${body.split('\n').flatMap((l) => this.折(边框 + l, 边框)).join('\n')}\n`
+    // 引文**先按扣掉边框的宽**渲出来，再逐行补边框（刀36，见 `#窄渲`）
+    const body = this.#窄渲(tokens, '│ ').trim()
+    // 空行只留 `│`（块与块之间的空行，别在行尾多一个看不见的空格）
+    return `\n${body.split('\n').flatMap((l) => this.折(l === '' ? 框('│') : 边框 + l, 边框)).join('\n')}\n`
   }
 
   /** 标题：**不印 `#` 记号**（它是标记不是内容），层级用「加粗 + 下划线 / 加粗」区分。 */
@@ -253,9 +273,12 @@ class AnsiRenderer extends Renderer<string> {
     const 记号 = this.染('次要')
     const body = token.items
       .map((item, i) => {
-        const prefix = token.ordered ? 记号(`${(token.start || 1) + i}. `) : 记号('• ')
-        const 缩 = ' '.repeat(displayWidth(prefix))
-        const lines = this.listitem(item).split('\n')
+        const 前缀文 = token.ordered ? `${(token.start || 1) + i}. ` : '• '
+        const prefix = 记号(前缀文)
+        const 缩 = ' '.repeat(displayWidth(前缀文))
+        // item 正文按**扣掉前缀**的宽渲（刀36）：loose list 的 item 是 `paragraph`，先按全宽折一遍
+        // 再加前缀折第二遍，同样会折出残行。tight list 的 item 是 `text`（不折），这条对它无影响。
+        const lines = `${this.#窄渲(item.tokens, 前缀文).trim()}\n`.split('\n')
         const 成行 = lines.flatMap((l, k) => {
           if (l === '') return k === 0 ? [''] : []
           return this.折((k === 0 ? prefix : 缩) + l, 缩)
@@ -264,10 +287,6 @@ class AnsiRenderer extends Renderer<string> {
       })
       .join('')
     return `\n${body}`
-  }
-
-  override listitem(item: Tokens.ListItem): string {
-    return `${this.parser.parse(item.tokens).trim()}\n`
   }
 
   override checkbox({ checked }: Tokens.Checkbox): string {
