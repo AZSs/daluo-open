@@ -67,13 +67,27 @@ export function formatPercent(used: number, window: number): string | undefined 
 function contextSegment(c: { used: number; window: number }): string {
   const 百分比 = formatPercent(c.used, c.window)
   const 水位 = `${formatTokens(c.used)}/${formatTokens(c.window)}`
-  return 百分比 === undefined ? `ctx ${水位}` : `ctx ${水位} (${百分比})`
+  return 百分比 === undefined ? 水位 : `${水位} (${百分比})`
 }
 
 function costSegment(c: { total: number; currency: string }): string {
   const 数字 = c.total.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')
   return c.currency === 'USD' ? `$${数字}` : `${c.currency} ${数字}`
 }
+
+function branchSegment(b: { name: string; changed: number; detached: boolean }): string {
+  return `${b.detached ? '（游离 HEAD）' : b.name}${b.changed > 0 ? ` ±${b.changed}` : ''}`
+}
+
+/**
+ * 这几段的**文案口径**（刀43）：`/status` 面板也读这一份。
+ *
+ * 为什么必须同一份：状态栏是「装不下就从尾部丢」的一行读数（见文件头③），窄终端下分支/耗时/成本
+ * 会**一个都看不见**；面板就是它们的去处。两处各写一遍数字格式，迟早会漂成两种说法（同一个成本
+ * 一边 `$0.0123` 一边 `$0.012`），那时用户面对的是「两个都不像假话」的局面。
+ * 小前缀（`ctx` / `⎇`）留在 `statusLine` 那一侧：面板每行已经有 label，再带一个记号是噪声。
+ */
+export const 状态段文案 = { context: contextSegment, cost: costSegment, branch: branchSegment }
 
 /** 拼一段行（` · ` 分隔），并按**显示列宽**判长度。 */
 function joinWidth(parts: readonly string[]): { text: string; width: number } {
@@ -88,17 +102,19 @@ function joinWidth(parts: readonly string[]): { text: string; width: number } {
  * `模型`、`忙闲` → **必留**（「它是谁、它在跑吗」是这一行存在的理由）；vim 模式开着时
  * 前面还要加一段模式字样（`-- 普通 --` / `-- 插入 --`，刀24）——同样是「不看见就会误判」的那一类，故也在必留里；
  * 然后 `上下文水位` > `plan 档`（会不会写盘 > 花了多少）> `累计 token` > `分支` > `上轮耗时` > `成本`。
+ *
+ * **丢掉的读数有去处**（刀43）：`/status` 面板读**同一份素材**、把它们一条不少地列出来（`sessions.ts`
+ * 的 `statusItems`）。此前 46–80 列终端里分支/耗时/成本是**静默消失**的，而面板里也没有 ⇒ 那几项
+ * 等于这条命令不存在（`/cost` 只给账、`/context` 只给水位）。
  */
 export function statusLine(input: StatusInput, width?: number): string {
   const 忙闲 = input.busy ? (input.interrupted ? '已中断（再按 Ctrl+C 退出）' : '运行中') : '空闲'
   const 必留 = [...(input.vim === undefined ? [] : [vim模式字样(input.vim)]), input.model, 忙闲]
   const 可选: string[] = []
-  if (input.context !== undefined) 可选.push(contextSegment(input.context))
+  if (input.context !== undefined) 可选.push(`ctx ${contextSegment(input.context)}`)
   可选.push(`plan ${input.plan}`)
   可选.push(`↑${formatTokens(input.tokens.prompt)} ↓${formatTokens(input.tokens.completion)} tok`)
-  if (input.branch !== undefined) {
-    可选.push(`⎇ ${input.branch.detached ? '（游离 HEAD）' : input.branch.name}${input.branch.changed > 0 ? ` ±${input.branch.changed}` : ''}`)
-  }
+  if (input.branch !== undefined) 可选.push(`⎇ ${branchSegment(input.branch)}`)
   if (input.lastMs !== undefined) 可选.push(`上轮 ${formatDuration(input.lastMs)}`)
   if (input.cost !== undefined) 可选.push(costSegment(input.cost))
 
