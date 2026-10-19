@@ -318,19 +318,22 @@ describe('TUI 表格按列宽折行（spec/tui.md 刀33）', () => {
   ].join('\n')
   /** 一行的各段显示宽（末列为空的行只有 `列数 - 1` 段：那条分隔符也一并省掉了）。 */
   const 段宽 = (l: string): number[] => l.split(' │ ').map((s) => displayWidth(s))
+  /** 表头下那条 `─┼─` 分隔线（刀34）不是数据行，量列宽的判据要跳过它。 */
+  const 是线 = (l: string): boolean => l.includes('┼')
   const 画 = (宽?: number): string[] => renderMarkdownToAnsi(表, undefined, 宽).split('\n').filter((l) => l !== '')
 
   it('装得下 ⇒ 不折也不缩：每列按本表的理想宽补齐', () => {
     const 行 = 画(120)
-    expect(行.length, '三行原样（不折）').toBe(3)
-    for (const l of 行) expect(段宽(l)).toEqual([24, 72, 4])
+    expect(行.length, '四行：表头 + 分隔线 + 两行数据').toBe(4)
+    expect(是线(行[1]!), '表头下面就是分隔线').toBe(true)
+    for (const l of 行.filter((x) => !是线(x))) expect(段宽(l)).toEqual([24, 72, 4])
   })
 
   it('★ 超宽 ⇒ 在单元格内折：每行不超宽、每行都是完整的行、同列等宽（旧实况：整行一折，列全散）', () => {
     const 宽 = 80
     const 行 = 画(宽)
     expect(行.length, '折过 ⇒ 行数变多').toBeGreaterThan(3)
-    for (const l of 行) {
+    for (const l of 行.filter((x) => !是线(x))) {
       expect(displayWidth(l), `超宽：${JSON.stringify(l)}`).toBeLessThanOrEqual(宽)
       // 每行都还带分隔符（末列空的行只是少了它自己那条）⇒ 不会折出「半张表」的孤儿行
       expect(段宽(l).length, `行结构破了：${JSON.stringify(l)}`).toBeGreaterThanOrEqual(2)
@@ -338,14 +341,14 @@ describe('TUI 表格按列宽折行（spec/tui.md 刀33）', () => {
       // 末列这行没内容 ⇒ 连分隔符一起省掉（否则行尾悬空一根 `│`，像表格被截断）
       if (段宽(l).length === 2) expect(l.trimEnd().endsWith('│'), `悬空的竖线：${JSON.stringify(l)}`).toBe(false)
     }
-    for (const l of 行.filter((x) => 段宽(x).length === 3)) {
+    for (const l of 行.filter((x) => !是线(x) && 段宽(x).length === 3)) {
       expect(段宽(l)[1], `说明列等宽（竖线对齐）：${JSON.stringify(l)}`).toBe(46)
     }
   })
 
   it('★ 折行不丢字：按列拼回来就是原文（折点吃掉的空格不算）', () => {
     const 行 = 画(80)
-    const 列 = [0, 1, 2].map((i) => 行.map((l) => l.split(' │ ')[i] ?? '').join('').replace(/\s+/g, ''))
+    const 列 = [0, 1, 2].map((i) => 行.filter((x) => !是线(x)).map((l) => l.split(' │ ')[i] ?? '').join('').replace(/\s+/g, ''))
     expect(列[0]).toBe(`名称${'A'.repeat(24)}短`)
     expect(列[1]).toBe(`说明${'说明文字'.repeat(9)}${'B'.repeat(50)}`)
     expect(列[2], '末列的内容只在它自己那一行').toBe('状态待办完成')
@@ -395,6 +398,70 @@ describe('TUI 表格按列宽折行（spec/tui.md 刀33）', () => {
     } finally {
       chalk.level = 原级
     }
+  })
+})
+
+describe('TUI 表格分隔线与列对齐（spec/tui.md 刀34）', () => {
+  /** 某个字符落在第几列（按显示列；用来判 `┼` 是否正对 `│`）。 */
+  const 位置 = (l: string, ch: string): number[] => {
+    const 出: number[] = []
+    let 列 = 0
+    for (const c of l) {
+      if (c === ch) 出.push(列)
+      列 += displayWidth(c)
+    }
+    return 出
+  }
+  const 表 = [
+    '| 项 | 数量 | 说明 |',
+    '| --- | ---: | :---: |',
+    '| a | 1 | 居中 |',
+    '| 长长长 | 12345 | 中间 |',
+  ].join('\n')
+  const 画 = (宽?: number): string[] => renderMarkdownToAnsi(表, undefined, 宽).split('\n').filter((l) => l !== '')
+
+  it('★ 表头下有一条分隔线：`┼` 正对每根 `│`（多行表格一眼能看出表头到哪儿结束）', () => {
+    const 行 = 画(80)
+    expect(行.length, '表头 + 分隔线 + 两行数据').toBe(4)
+    expect(行[1], '只有横线与十字').toMatch(/^─+┼─+┼─+$/)
+    expect(位置(行[1]!, '┼'), '十字落在竖线的列上').toEqual(位置(行[0]!, '│'))
+    expect(new Set(行.map((l) => displayWidth(l))).size, '整块一样宽').toBe(1)
+  })
+
+  it('★ 列对齐：`---:` 顶到段尾（补齐在左）、`:---:` 两边空格差 ≤ 1', () => {
+    for (const l of 画(80).slice(2)) {
+      const 段 = l.split(' │ ')
+      const 数量 = 段[1]!
+      expect(displayWidth(数量), `段宽仍是列宽：${JSON.stringify(l)}`).toBe(5)
+      expect(数量, `右对齐：内容顶到段尾，补齐在左：${JSON.stringify(l)}`).toBe(数量.trimEnd())
+      const 居中 = 段[2]!
+      const 左 = 居中.length - 居中.trimStart().length
+      const 右 = 居中.length - 居中.trimEnd().length
+      expect(Math.abs(左 - 右), `居中：两边空格差 ≤ 1（差一格是多出来的那列给右边）：${JSON.stringify(l)}`).toBeLessThanOrEqual(1)
+    }
+  })
+
+  it('★ 末列声明 `---:` 也补齐（不补就看不出「靠右」：表格没有右边框，右边界跟着最长那行走）', () => {
+    const 两列 = ['| 项 | 数量 |', '| --- | ---: |', '| a | 1 |', '| 长长长 | 12345 |'].join('\n')
+    const 行 = renderMarkdownToAnsi(两列, undefined, 40).split('\n').filter((l) => l !== '')
+    expect(new Set(行.map((l) => displayWidth(l))).size, '每行一样宽').toBe(1)
+    for (const l of 行.slice(2)) {
+      const 末 = l.split(' │ ')[1]!
+      expect(displayWidth(末), '末列补齐到列宽').toBe(5)
+      expect(末, '内容顶到段尾').toBe(末.trimEnd())
+    }
+  })
+
+  it('不给宽度也画分隔线（与给了「装得下」的宽逐字一致）', () => {
+    const 剥 = (行: string[]): string[] => 行.map((l) => l.replace(/\x1b\[[0-9;]*m/g, ''))
+    expect(剥(画())).toEqual(剥(画(120)))
+  })
+
+  it('超宽折行时分隔线跟着缩（宽度 = 各列宽 + 分隔符，不超可用宽）', () => {
+    const 行 = 画(20)
+    const 线 = 行.find((l) => l.includes('┼'))
+    expect(线, '折行时也得有分隔线').toBeDefined()
+    expect(displayWidth(线!), '分隔线不超宽').toBeLessThanOrEqual(20)
   })
 })
 

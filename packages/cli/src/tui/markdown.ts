@@ -297,11 +297,26 @@ class AnsiRenderer extends Renderer<string> {
     const 理想 = token.header.map((_, i) => Math.max(0, ...全部.map((r) => displayWidth(r[i] ?? ''))))
     /** 无宽可依（单测 / 无终端上下文的渲染）⇒ 理想宽（逐字照旧）；有宽但缩不动 ⇒ `undefined`（退回首版整行折）。 */
     const 分 = this.#宽 === undefined ? 理想 : 分列宽(理想, this.#宽 - 3 * (理想.length - 1))
+    /**
+     * 按列补齐（刀34）：`null`/`left` 补右、`right` 补左、`center` 两边分（左少右多，多出来的那格留给右边）。
+     *
+     * **末列不补**（行尾空格看不见却要多字节），除非它声明了 `right`/`center`——不补的话「靠右」
+     * 就永远看不出来（表格没有右边框，右边界跟着最长的那行跑）。
+     */
+    const 补 = (文: string, i: number, 宽: number[], 末: boolean): string => {
+      const 对 = token.align[i]
+      if (末 && 对 !== 'right' && 对 !== 'center') return 文
+      const 空 = Math.max(0, (宽[i] ?? 0) - displayWidth(文))
+      if (对 === 'right') return ' '.repeat(空) + 文
+      if (对 === 'center') return ' '.repeat(Math.floor(空 / 2)) + 文 + ' '.repeat(空 - Math.floor(空 / 2))
+      return 文 + ' '.repeat(空)
+    }
+    /** 表头下的分隔线（刀34）：`┼` 正对每根 `│` 所在的列 ⇒ 多行表格一眼能看出表头到哪儿结束。 */
+    const 分隔 = (宽: number[]): string => 宽.map((w) => '─'.repeat(Math.max(1, w))).join(线('─┼─'))
     const 排 = (cells: string[], 宽: number[]): string =>
-      cells.map((c, i) => (i === cells.length - 1 ? c : c + ' '.repeat(Math.max(0, (宽[i] ?? 0) - displayWidth(c)))))
-        .join(线(' │ '))
+      cells.map((c, i) => 补(c, i, 宽, i === cells.length - 1)).join(线(' │ '))
     if (分 === undefined) {
-      const 行 = [chalk.bold(排(全部[0] ?? [], 理想)), ...全部.slice(1).map((r) => 排(r, 理想))]
+      const 行 = [chalk.bold(排(全部[0] ?? [], 理想)), 分隔(理想), ...全部.slice(1).map((r) => 排(r, 理想))]
       return `\n${行.flatMap((l) => this.折(l)).join('\n')}\n`
     }
     // 单元格超过自己那列宽 ⇒ 按列宽折（复用刀31 的 ANSI-aware 折行：单元格里带高亮/粗体也不劈开）
@@ -310,11 +325,7 @@ class AnsiRenderer extends Renderer<string> {
       const 高 = Math.max(1, ...折过.map((l) => l.length))
       const 出: string[] = []
       for (let k = 0; k < 高; k++) {
-        const 段们 = 折过.map((l, i) => {
-          const 文 = l[k] ?? ''
-          // 末列不补（补出来的只有行尾空格，看不见却要多字节）；其余列补到列宽 ⇒ 竖线对齐
-          return i === 折过.length - 1 ? 文 : 文 + ' '.repeat(Math.max(0, (分[i] ?? 0) - displayWidth(文)))
-        })
+        const 段们 = 折过.map((l, i) => 补(l[k] ?? '', i, 分, i === 折过.length - 1))
         // 末列这行没有内容 ⇒ 连它前面那条分隔符一起省掉（否则行尾悬空一根 `│`，像被截断的表格）
         const 有效 = (折过[折过.length - 1] ?? [])[k] === undefined || (折过[折过.length - 1] ?? [])[k] === ''
           ? 段们.slice(0, -1)
@@ -324,7 +335,7 @@ class AnsiRenderer extends Renderer<string> {
       }
       return 出
     }
-    const 行 = [画(全部[0] ?? [], true), ...全部.slice(1).map((r) => 画(r, false))]
+    const 行 = [画(全部[0] ?? [], true), [分隔(分)], ...全部.slice(1).map((r) => 画(r, false))]
     return `\n${行.flat().flatMap((l) => this.折(l)).join('\n')}\n`
   }
 
