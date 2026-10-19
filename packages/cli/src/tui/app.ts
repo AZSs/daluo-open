@@ -54,7 +54,8 @@ import { overlayKeys, type MenuItem } from './overlay-keys.ts'
 import { emptyVim, 回到插入, vimKey, vimToggle, type VimState } from './vim.ts'
 import { bodyView, inputView, menuView, statusView } from './chrome.ts'
 import { statusItems, switchNotice } from './sessions.ts'
-import { bodyHeight, contentWidth, divider, headerLine, PAGE_MARGIN } from './layout.ts'
+import { bodyHeight, contentWidth, divider, GLYPH, headerLine, mark, PAGE_MARGIN } from './layout.ts'
+import { displayWidth } from './text-width.ts'
 import type { FileIndex } from './file-index.ts'
 import type { GitFacts, ModelDelta } from '@daluo/core'
 // 契约面（props / 结果 / 壳内部小结构）搬在 `app-types.ts`（刀26：本文件贴着 800 行红线）。
@@ -353,7 +354,10 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       return
     }
     switch (cmd.name) {
-      case 'help': setModel((m) => pushSystem(m, helpLines().join('\n'))); return
+      // 打印版 `/help`（刀41）：**在来源处折行**——按「内容宽 - 标记宽」折、续行缩进 4 列。
+      // 不带宽地交给消息区，`plainLines` 会按同一宽度再折一次，但续行只挂 2 列缩进（`CONTINUATION`），
+      // 比条目正文（`GUTTER` 2 列）还浅，读起来像凭空多出来几条命令。`?` 面板那条路本来就带。
+      case 'help': setModel((m) => pushSystem(m, helpLines(内容宽 - displayWidth(mark(GLYPH.system))).join('\n'))); return
       case 'clear': setModel((m) => clearMessages(m)); return
       // `/status` 与 `/model` 都**开面板**（刀16），不往消息区打字：面板是临时读数（关掉不留痕），
       // 消息区留给对话——而 `/help` 留在消息区是有意的（那是要往回翻的长文，与 ? 面板分工见上）。
