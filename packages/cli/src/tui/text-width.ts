@@ -56,6 +56,41 @@ export function sliceColumns(text: string, 起: number, 宽: number): string {
 }
 
 /**
+ * **避头点**（行首禁则，刀35）：这些字符不许出现在一行**开头**。
+ * 中文排版的老规矩——标点跟着前一句走；行首冒出一个句号，读起来像上一行被截断了。
+ */
+const 避头点 = new Set([...'、。，．：；？！）］｝〕〉》」』】〙〗〟’”｠»・…‥～%‰℃,.;:?!)]}'])
+
+/**
+ * **避尾点**（行尾禁则，刀35）：这些字符不许出现在一行**末尾**。
+ * 开括号/开引号挂在行尾，等于把后半句整个甩到下一行（`│ 引用（` 后面空一片，最难看）。
+ */
+const 避尾点 = new Set([...'（［｛〔〈《「『【〘〖〝‘“｟«([{'])
+
+/**
+ * 把断点退到**不违反避头尾**的位置（刀35）：一次退一个字，直到「行首那个字不是避头点」
+ * 且「行尾那个字不是避尾点」。
+ *
+ * 为什么是**往回退**（追い出し）而不是把标点硬塞进上一行（追い込み）：塞进去就是**超宽**，
+ * 终端会自己再折一次，把整行的版式打乱（刀29/31 的教训）。往回退只会让上一行少一个字、
+ * 下一行多一个字——两行都还在宽里。
+ *
+ * `下界` 是本行起点（退到 `下界 + 1` 就打住：一行至少留一个字，否则原地打转）。
+ * 连续标点（`……`、`」》`）会连着退几步，退到下界为止。
+ */
+export function 退回禁则(字: readonly (string | undefined)[], 断: number, 下界: number): number {
+  let i = 断
+  while (i > 下界 + 1) {
+    const 首 = 字[i]
+    const 末 = 字[i - 1]
+    if (首 === undefined || 末 === undefined) break
+    if (!避头点.has(首) && !避尾点.has(末)) break
+    i--
+  }
+  return i
+}
+
+/**
  * 按**显示列**折行（刀29）：**优先在空白处断**（不会把 `rewind` 劈成 `/re` + `wind`），一段里没有空白
  * 可断（中文正文、长 token）才按列硬断；续行缩进 `indent` 列（悬挂缩进）；宽字符按 `displayWidth`
  * 记，不切半格。装得下就原样返回（**一行进一行出**，调用方不必先判一次宽度）。
@@ -68,6 +103,9 @@ export function sliceColumns(text: string, 起: number, 宽: number): string {
  *
  * `width <= 0` ⇒ 原样一行（不知道宽度就不要假装知道）；`indent` 夹在 `width - 1` 以内
  * （续行的可用宽至少 1 列，否则会原地打转）。
+ *
+ * **避头尾（刀35）**：中文正文没有空白，硬断的断点会正好落在句号/逗号上 ⇒ 行首一个 `。`、
+ * 行尾一个 `（`。断点过 `退回禁则` 往回退一格（见那里的注释）。
  */
 export function wrapToWidth(text: string, width: number, indent = 0): string[] {
   if (width <= 0 || displayWidth(text) <= width) return [text]
@@ -93,13 +131,12 @@ export function wrapToWidth(text: string, width: number, indent = 0): string[] {
     }
     if (j >= 字.length) { 行.push(前 + 取); break } // 剩下的全装下了
     if (取 === '') { 行.push(前 + 字[i]!); i++; continue } // 单个宽字符比可用宽还大：硬吃一个（否则死循环）
-    if (切点 > 0 && 取.slice(0, 切点).trimEnd() !== '') { // 断点前得真有内容（否则白白挤出一个空行）
-      行.push(前 + 取.slice(0, 切点).trimEnd())
-      i += 切点
-    } else {
-      行.push(前 + 取)
-      i = j
-    }
+    /** 软断（断在最后一个空白处）——断点前得真有内容，否则白白挤出一个空行。 */
+    const 软 = 切点 > 0 && 取.slice(0, 切点).trimEnd() !== ''
+    // 避头尾（刀35）：中文没有空白可断时按列硬断，断点会正好落在句号/逗号上（标点成了行首）
+    const 断 = 退回禁则(字, 软 ? i + 切点 : j, i)
+    行.push(前 + 取.slice(0, 断 - i).trimEnd())
+    i = 断
     while (i < 字.length && 字[i] === ' ') i++ // 断开处的空白不带到下一行行首
   }
   return 行

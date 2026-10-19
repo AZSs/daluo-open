@@ -15,7 +15,7 @@
  * 认的只是**我们自己渲染器产出的那几族 SGR**（chalk + highlight.js）：粗体/暗/斜体/下划线/反色/
  * 删除线 + 前景/背景（含 256 与真彩）。认不出的转义序列原样吞吐（零宽）。
  */
-import { displayWidth } from './text-width.ts'
+import { displayWidth, 退回禁则 } from './text-width.ts'
 
 /** 一条转义序列（`\x1b[…m` 之类）或一个字符——折行只在**字符**之间发生。 */
 interface 原子 { 序?: string; 字?: string; 宽: number }
@@ -93,7 +93,8 @@ const 取文 = (原子们: 原子[], 起: number, 止: number): string =>
  * 前缀（代码框的 `│ `、引用的 `│ `、列表的悬挂缩进），它**计入 `宽`**。
  *
  * 折点与 `wrapToWidth` 同规则：**优先在最后一个装得下的空白处断**（不是能吃多少吃多少），
- * 一段里没有空白可断才按列断；宽字符不切半格。
+ * 一段里没有空白可断才按列断；宽字符不切半格。**避头尾（刀35）也同规则**：断点落在句号/逗号上
+ * 就交给 `退回禁则` 往回退——两条实现必须一致，否则「同一段文本两边结果逐字相同」那条判据会响。
  *
  * 三种「不折」：`宽` 非正、装得下、以及**连一个字都放不下**（`宽` 比最窄的字符还小，或悬挂前缀
  * 自己就把可用宽吃光）——最后一种折了只会一行一个字，不如原样交出去（ink 那边还有一道兜底）。
@@ -105,6 +106,16 @@ export function wrapAnsiToWidth(line: string, 宽: number, 悬挂 = ''): string[
   const 可见 = 原子们.filter((a) => a.宽 > 0)
   const 最窄 = 可见.length > 0 ? Math.min(...可见.map((a) => a.宽)) : Infinity
   if (前缀宽 >= 宽 || 最窄 > 宽 - 前缀宽) return [line]
+  /** 可见字（转义序列不占列），留给避头尾判标点（刀35）。 */
+  const 可见字 = 可见.map((a) => a.字 ?? '')
+  /** 可见原子的下标（原子下标 → 见序号要过这一张表）。 */
+  const 可见下标: number[] = []
+  原子们.forEach((a, k) => { if (a.宽 > 0) 可见下标.push(k) })
+  /** 原子下标 → 可见序号（落在转义序列中间就归到它后面那个可见字；没有 ⇒ 末尾）。 */
+  const 到可见 = (原子i: number): number => {
+    const n = 可见下标.findIndex((k) => k >= 原子i)
+    return n === -1 ? 可见下标.length : n
+  }
 
   const 行: string[] = []
   const 表: 样式表 = new Map() // 游标**左边**（已吐出的部分）留下的样式
@@ -130,7 +141,9 @@ export function wrapAnsiToWidth(line: string, 宽: number, 悬挂 = ''): string[
     }
     const 到尾 = j >= 原子们.length
     // 断在最后一个装得下的空白处；整段一个空白都没有才断在「装不下的那一个」上
-    const 断在 = 到尾 ? 原子们.length : 切点 > 0 ? 切点 : j
+    const 候选 = 到尾 ? 原子们.length : 切点 > 0 ? 切点 : j
+    // 避头尾（刀35）：断点落在标点上 ⇒ 往回退一格（上一行少一个字、下一行多一个字，两边都不超宽）
+    const 断在 = 可见下标[退回禁则(可见字, 到可见(候选), 到可见(i))] ?? 原子们.length
     // 本行**折点处**的样式：本行结尾收掉它，续行开头重放它
     const 到断: 样式表 = new Map(开)
     for (const a of 原子们.slice(i, 断在)) if (a.序 !== undefined) 作用(a.序, 到断)

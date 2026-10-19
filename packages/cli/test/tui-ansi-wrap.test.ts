@@ -100,4 +100,17 @@ describe('wrapAnsiToWidth（带 ANSI 的按宽折行，刀31）', () => {
     expect(wrapAnsiToWidth('中文', 1)).toEqual(['中文'])
     expect(wrapAnsiToWidth('很长的一句话很长的一句话', 3, '│ ')).toEqual(['很长的一句话很长的一句话'])
   })
+
+  /**
+   * 刀35：避头尾在**带 ANSI + 悬挂前缀**这条路上也要生效——引用块整段是「`│ ` + 正文」，
+   * 中文按列硬断时 `，` 会落到行首。判据三条：每行不超宽、每行自己闭色、拼回来一字不差。
+   */
+  it('★ 避头尾：下一行不以 `，` 开头（退一个字，不是硬塞进上一行）', () => {
+    const 行 = wrapAnsiToWidth(`${灰}│ 甲乙丙丁，戊己${前景清}`, 10, `${灰}│ `)
+    expect(剥(行[0]!), '退掉「丁」，让「丁，」一起到下一行').toBe('│ 甲乙丙')
+    每行不超(行, 10)
+    每行闭色(行)
+    for (const l of 行) expect(剥(l).startsWith('│ '), `续行丢了边框：${JSON.stringify(l)}`).toBe(true)
+    expect(剥(行.join('')).replace(/│ /g, '')).toBe('甲乙丙丁，戊己')
+  })
 })
