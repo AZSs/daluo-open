@@ -162,6 +162,9 @@ export function recallTool(stores: MemoryStores): Tool {
       const memoryType = parseMemoryType(input.memoryType)
       const store = resolveStore(stores, input.scope)
       const includeHistory = input.includeHistory === true
+      // 读前追平磁盘（跨进程）：别的 daluo 进程刚记下的约定也要能被这次检索看到。
+      // 只在**主动检索**这一条路上付这次 stat —— 自动召回是每轮热路径，不值得每次问磁盘。
+      await store.refresh()
       const ranked = store.recallRanked(query, memoryType, includeHistory)
       if (ranked.length === 0) return { kind: 'success', output: '无相关记忆' }
       // 相关性排序 + 预算滤噪：取前 MAX_RECALL_HITS、单条截断（防命中一堆噪音全文灌给 LLM）

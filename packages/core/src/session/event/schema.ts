@@ -378,8 +378,10 @@ export const MemoryExtractSchema = BaseEventSchema.extend({
   rejected: z.array(z.object({ key: z.string(), reason: z.string() })),
   /** 走取代链的 key（可选）。 */
   superseded: z.array(z.string()).optional(),
-  /** true = LLM 输出不可解析 ⇒ **fail-closed 一条没写**（与「判完都拒了」区分开）。 */
+  /** true = LLM 输出不可解析 ⇒ **fail-closed 一条没写**（与「判完都拒了」区分开）；`error` 是另一种失败：
+   *  提取那次 LLM 调用**自己抛错**（网络/HTTP/超时）——「解析不出来」与「没拿到输出」日志里要分得开。 */
   failedClosed: z.boolean().optional(),
+  error: z.string().optional(),
 })
 
 /**

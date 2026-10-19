@@ -83,6 +83,24 @@ describe('daluo memory（授权写入方）', () => {
     expect(历史).toContain('已失效（forgotten，被 新约定 取代）')
   })
 
+  /**
+   * 规模可观测（评审 P1「日志无体积上限/GC」的第一步）：事实数之外还要能看到**日志长到多大了** ——
+   * 没有这三个数字，「要不要归档/派生索引」这件事根本没有触发条件可观察。
+   */
+  it('★ show：规模三件套（事实数 / 事件数 / 体积）——增长看得见', () => {
+    const 出 = renderMemoryShow(
+      [{ scope: 'project', file: '/p/.daluo/memory.jsonl', facts: [事实({ key: 'k' })], events: 47, bytes: 32 * 1024 }],
+      { includeHistory: false },
+    )
+    expect(出).toContain('1 条（日志 47 个事件 / 32 KB）')
+  })
+
+  it('★ show：拿不到规模时只说条数（文案与从前一致，不编数字）', () => {
+    const 出 = renderMemoryShow([{ scope: 'project', file: '/p/.daluo/memory.jsonl', facts: [事实({ key: 'k' })] }], { includeHistory: false })
+    expect(出).toContain('—— 1 条\n')
+    expect(出).not.toContain('个事件')
+  })
+
   it('★ show：空作用域如实说「还没有记忆」，且参数面坏值拒（不静默当 ls）', async () => {
     const { dir, settingsFile, restore } = await tempHome()
     try {

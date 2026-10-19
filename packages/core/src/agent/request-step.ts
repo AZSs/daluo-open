@@ -40,8 +40,9 @@ import type { ChatMessage, LlmToolDef } from '../llm/client.ts'
 import type { Tool } from './tool.ts'
 import { assembleSystemPrompt } from './system-prompt.ts'
 import {
-  buildContextBlock, contextNotePart, shouldInjectContext, MAX_AUTO_MEMORY_SESSION_FACTS, MAX_AUTO_MEMORY_TURN_FACTS, type ContextPart,
+  buildContextBlock, contextNotePart, shouldInjectContext, truncateAutoRecallFact, MAX_AUTO_MEMORY_SESSION_FACTS, MAX_AUTO_MEMORY_TURN_FACTS, type ContextPart,
 } from './context-block.ts'
+import { autoRecallQuery } from './auto-recall-query.ts'
 import { BASH, EDIT, EXIT_PLAN_MODE, GLOB, GREP, LSP, READ_FILE, VERIFY_WORK, WRITE_FILE } from './tools/names.ts'
 import { 目录还在, 当前工作目录 } from '../session/working-directory.ts'
 
@@ -236,10 +237,9 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
           if (ws.length) parts.push({ kind: 'workspace', text: ws.join('\n') })
         }
         if (ctx.autoRecall && ctx.memorySession && ctx.memorySession.used < MAX_AUTO_MEMORY_SESSION_FACTS) {
-          const current = [...chatMessages]
-            .reverse()
-            .find((m) => m.role === 'user' && typeof m.content === 'string')
-          const q = current && typeof current.content === 'string' ? current.content : ''
+          // query 的选法见 `auto-recall-query.ts`：完整提问原样用；短句（「继续」「修一下」）往前回溯两句——
+          // 旧实现死盯**最后一条** user 消息，于是多轮任务里短句一来，整轮召回就归零。
+          const q = autoRecallQuery(chatMessages)
           if (q) {
             // 跨轮去重（先 filter 已注入、再 slice 每轮 limit——防 top-N 全命中不回填）；
             // 累计上限 clamp（used 不超过 MAX_AUTO_MEMORY_SESSION_FACTS，防 off-by-one 超到 limit+room）
@@ -252,7 +252,8 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
                 ctx.memorySession.injected.add(f.key)
                 ctx.memorySession.used += 1
               }
-              parts.push({ kind: 'memory', text: fresh.map((f) => `- ${f.key}: ${f.content}`).join('\n') })
+              // 按条截断（不是只靠整块 4000 从尾部砍）：一条超长记忆不该把同块的其它条挤掉。
+              parts.push({ kind: 'memory', text: fresh.map((f) => `- ${f.key}: ${truncateAutoRecallFact(f.content)}`).join('\n') })
             }
           }
         }
