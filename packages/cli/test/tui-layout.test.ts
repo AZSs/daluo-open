@@ -12,7 +12,7 @@ import {
   bodyHeight, CARD_RULE, CHROME_ROWS, contentWidth, CONTINUATION, divider, GLYPH, GUTTER, headerLine, mark,
   PAGE_MARGIN, shortenPath,
 } from '../src/tui/layout.ts'
-import { bodyRows, dialogPadRows, dialogPanelHeight, helpHint, inputWindow, menuRow } from '../src/tui/chrome.ts'
+import { bodyRows, dialogPadRows, dialogPanelHeight, helpHint, inputWindow, menuRow, menuWindow } from '../src/tui/chrome.ts'
 import { openDialog } from '../src/tui/dialog.ts'
 import { displayWidth } from '../src/tui/text-width.ts'
 import {
@@ -290,6 +290,48 @@ describe('补全候选表一行一条（menuRow，刀29）', () => {
     expect(r.标记).toBe('▸ ')
     expect(r.名).toBe('')
     expect(r.说明).toBe('')
+  })
+})
+
+/**
+ * ★ 刀56：候选表**开窗滚动**（以前是硬截断 6 条 + 一行「…还有更多（继续打字收窄）」）。
+ *
+ * 为什么截断是错的那一版：真帧里 `/` 的候选表停在 `/export`，下面一行「…还有更多（继续打字收窄）」——
+ * 于是 `/vim` 这种排在字母序末尾的命令**游标根本走不到**，只能靠继续打字收到它，而收窄的前提是
+ * 你已经知道那条命令叫什么。用户圈的就是这行字：要「滚出来或者全展示」。
+ *
+ * 判据为什么落在 `menuWindow` 这个纯函数上：它是「屏上摆哪几条」的唯一算式，而 `app.ts` 的
+ * `menuRows` 用同一份算高（画的行数与算的行数必须一致，否则消息区被顶出屏幕——刀29 踩过）。
+ */
+describe('候选表的滚动窗口（menuWindow，刀56）', () => {
+  it('候选比一屏少 ⇒ 全展示，上下都不出读数', () => {
+    const w = menuWindow(4, 2, 9)
+    expect(w).toEqual({ start: 0, end: 4, 上: 0, 下: 0 })
+  })
+
+  it('★ 游标在前几行时窗口不动（贴顶，不出「上面还有」）', () => {
+    const w = menuWindow(16, 3, 9)
+    expect(w.start).toBe(0)
+    expect(w.end).toBe(9)
+    expect(w.上, '顶部不留「上面还有 0 条」这种话').toBe(0)
+    expect(w.下).toBe(7)
+  })
+
+  it('★ 游标走到哪儿窗口跟到哪儿（贴底滚动），到底时最后一条在窗口里', () => {
+    const w = menuWindow(16, 15, 9)
+    expect(w.end, '到底：窗口贴住末尾').toBe(16)
+    expect(w.下).toBe(0)
+    expect(w.上).toBe(7)
+    // 游标必须可见——这是「以前选不到」那个 bug 的正向判据
+    expect(15 >= w.start && 15 < w.end, '游标落在窗口内').toBe(true)
+  })
+
+  it('上限比总数还大 / 为 0 / 游标越界：都不炸，且夹在合法范围里', () => {
+    expect(menuWindow(3, 0, 99)).toEqual({ start: 0, end: 3, 上: 0, 下: 0 })
+    expect(menuWindow(5, 0, 0)).toEqual({ start: 0, end: 0, 上: 0, 下: 5 })
+    const w = menuWindow(5, 99, 2)
+    expect(w.end).toBeLessThanOrEqual(5)
+    expect(w.上 + w.end - w.start + w.下, '三段加起来恒等于总数').toBe(5)
   })
 })
 

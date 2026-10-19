@@ -53,6 +53,7 @@ export const 旋钮们: readonly 旋钮记载[] = [
   { 名: 'DALUO_BASH_ENV_PASSTHROUGH', 用途: 'bash 工具放行哪些父进程环境变量进子进程', 缺省: '只放行白名单那几项', 落点: 'spec/authorization.md' },
   { 名: 'DALUO_COMPUTER_USE', 用途: '计算机使用（cua）驱动开关', 缺省: '关', 落点: 'spec/tools.md', 默认关的子系统: true },
   { 名: 'DALUO_GOAL', 用途: '目标模式（goal）缺省档', 缺省: 'off（`spec/a2-plan-goal.md` 的改判）', 落点: 'spec/goal.md', 默认关的子系统: true },
+  { 名: 'DALUO_DANGER', 用途: '危险模式：不挂 Guardian 审查 + 权限档固定 danger-full（policy 硬墙仍在）', 缺省: '关', 落点: 'spec/permission-response.md', 默认关的子系统: true },
   { 名: 'DALUO_INVARIANTS', 用途: '每轮请求前后跑「可重建」不变式断言', 缺省: '关（一次检查 = 一次全量 IO）', 落点: 'spec/llm-transport.md', 默认关的子系统: true },
   { 名: 'DALUO_LLM_API_KEY', 用途: 'provider 凭证', 缺省: '无（缺则进引导）', 落点: 'spec/onboarding.md' },
   { 名: 'DALUO_LLM_BASE_URL', 用途: 'provider 端点（OpenAI 兼容）', 缺省: '无（缺则进引导）', 落点: 'spec/onboarding.md' },

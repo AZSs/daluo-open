@@ -228,26 +228,54 @@ export function menuRow(it: MenuItemView, 宽: number, 选中: boolean): { 标�
 }
 
 /**
+ * 候选表的可视窗口（刀56）：游标在**全量候选**里走，窗口跟着滚。
+ *
+ * 之前是硬截断（最多 6 条 + 一行「…还有更多（继续打字收窄）」），于是 `/vim` 这种排在字母序后面的
+ * 命令**根本选不到**——只能靠继续打字收窄，而收窄的前提是你已经知道那条命令叫什么。真帧里用户
+ * 圈的就是那行提示：他要的是「滚出来或者全展示」，不是「自己去猜还有哪些」。
+ *
+ * `start` 的算法同面板开窗（`panelWindow`）：游标走到窗口底才滚（`cur - 可见 + 1`），上方不留空行；
+ * 末尾那一段反过来被 `总 - 可见` 夹住，所以到最后几条时窗口不再抖。
+ */
+export interface MenuWindow { start: number; end: number; 上: number; 下: number }
+
+export function menuWindow(总: number, cur: number, 上限: number): MenuWindow {
+  const 可见 = Math.max(0, Math.min(总, Math.max(0, 上限)))
+  // 一行都摆不下（`上限` 为 0）时窗口位置没有意义：**归零**而不是跟着游标漂——
+  // 否则会报出「上面还有 1 条」而屏上一条候选都没有。
+  const start = 可见 === 0 ? 0 : Math.max(0, Math.min(cur - 可见 + 1, 总 - 可见))
+  return { start, end: start + 可见, 上: start, 下: 总 - start - 可见 }
+}
+
+/**
  * 输入区上方那一行块（刀9/刀10/刀12）：**补全候选表**、索引中的提示、`Ctrl+R` 的搜索行。
  * 三者**互斥**（候选表的闸门在 `app.ts`：搜索态下它是关的），故用一份入参把优先级写在一处：
  * 面板开着 → 什么都不画（位置让给面板）；候选表 > 索引提示 > 搜索行。
  * 高亮行用 `▸` + 青色、说明文字灰色（同 `wave-agent` `CommandMenu`）。
  * 每项**恒占一行**（刀29：`宽` 由调用方给，超出的说明在 `…` 处收尾，不折行——见 `menuRow`）。
+ * 一屏放不下时**开窗滚动**（刀56）：上下各一行「还有几条」的读数，行数由 `行上限` 定，
+ * 调用方按同一份 `menuWindow` 算高度（`app.ts` 的 `menuRows`）——**画出来的行数与算出来的必须一致**，
+ * 否则消息区会被顶出屏幕（刀29 踩过）。
  */
 export function menuView(o: {
   让位: boolean
   候选中: boolean
   items: readonly MenuItemView[]
   cur: number
-  hasMore: boolean
+  行上限: number
   索引中: boolean
   搜索行: string | null
   宽: number
 }, 主题: Theme = DARK): ReturnType<typeof h>[] {
   if (o.让位) return []
   if (o.候选中) {
+    const w = menuWindow(o.items.length, o.cur, o.行上限)
     return [
-      ...o.items.map((it, i) => {
+      ...(w.上 > 0
+        ? [h(Text, { key: 'm-up', color: 主题.色.次要 }, clipToWidth(`  ↑ 上面还有 ${w.上} 条`, o.宽))]
+        : []),
+      ...o.items.slice(w.start, w.end).map((it, k) => {
+        const i = w.start + k
         const sel = i === o.cur
         const r = menuRow(it, o.宽, sel)
         return h(
@@ -258,7 +286,9 @@ export function menuView(o: {
           r.说明 === '' ? null : h(Text, { color: 主题.色.次要 }, `  ${r.说明}`),
         )
       }),
-      ...(o.hasMore ? [h(Text, { key: 'm-more', color: 主题.色.次要 }, `  …还有更多（继续打字收窄）`)] : []),
+      ...(w.下 > 0
+        ? [h(Text, { key: 'm-down', color: 主题.色.次要 }, clipToWidth(`  ↓ 下面还有 ${w.下} 条`, o.宽))]
+        : []),
     ]
   }
   if (o.索引中) return [h(Text, { key: 'm-loading', color: 主题.色.次要 }, '  正在索引工作区文件…')]

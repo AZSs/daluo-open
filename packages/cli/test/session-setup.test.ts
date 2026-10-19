@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { SESSION_COMPACT_BUDGET } from '@daluo/core'
 import { loadSettingsSync, saveSettings, setSetting, SETTING_PRICING_MODELS } from '@daluo/core/internal'
-import { createConfirmChannel, pluginLoadDeadlineMsFromEnv, setupSession } from '../src/cli-shared.ts'
+import { createConfirmChannel, dangerModeFromEnv, pluginLoadDeadlineMsFromEnv, setupSession } from '../src/cli-shared.ts'
 
 /**
  * run/tui 会话装配（spec/agent-complete.md G4）：三入口装配曾各自内联而漂移——
@@ -278,5 +278,64 @@ describe('压缩预算：CLI 三入口经 setupSession 同源装配', () => {
     const s = await setupSession({ cwd: await tempDir(), sessionId: 's1', env: ENV, configHome: await tempDir() })
     expect(s.compact.contextWindowTokens).toBe(128_000)
     await s.assembly.close()
+  })
+})
+
+/**
+ * 危险模式（`DALUO_DANGER=1`，刀57）：**不挂 Guardian + 权限档固定 danger-full**。
+ *
+ * 为什么这一刀值得钉：它动的是**安全面**，而且动法是「少一道门」。判据必须同时说清三件事——
+ * ① 缺省那道门**还在**（Guardian 是默认挂的，不是被我悄悄关掉了）；
+ * ② 开关打开时**两道一起放开**（只关审查、档位停在工作区档的话，副作用动作照样 ask，等于没开）；
+ * ③ 打开时**出言**（改安全面不能静悄悄生效，同 `spec/plugin-system.md` 决策 7）。
+ */
+describe('危险模式（DALUO_DANGER，刀57）', () => {
+  it('解析：`1/true/on/yes` 开，其余（含未设/空串/别的字）关', () => {
+    for (const 开 of ['1', 'true', 'on', 'yes', ' TRUE ']) expect(dangerModeFromEnv({ DALUO_DANGER: 开 }), 开).toBe(true)
+    for (const 关 of [undefined, '', '0', 'false', 'off', 'no', 'y', '随便']) {
+      expect(dangerModeFromEnv({ DALUO_DANGER: 关 }), String(关)).toBe(false)
+    }
+  })
+
+  it('★ 缺省：Guardian **挂着**，权限档照 DALUO_PROFILE 走（这道门没被偷偷关掉）', async () => {
+    const 行: string[] = []
+    const s = await setupSession({
+      cwd: await tempDir(),
+      sessionId: 's1',
+      env: { ...ENV, DALUO_PROFILE: 'workspace' },
+      configHome: await tempDir(),
+      pluginReport: (l) => 行.push(l),
+    })
+    try {
+      expect(行.join('\n'), 'Guardian 是缺省挂的').toContain('guardian 已装载')
+      expect(s.danger).toBe(false)
+      expect(s.profile, '低档照配置生效').toBe('workspace')
+      expect(行.join('\n'), '没开危险模式就不该出现那行提醒').not.toMatch(/危险模式/)
+    } finally {
+      await s.assembly.close()
+      await s.decision.fiber.dispose()
+    }
+  })
+
+  it('★ DALUO_DANGER=1：不挂 Guardian、低档也被拉平到 danger-full、且**出声**', async () => {
+    const 行: string[] = []
+    const s = await setupSession({
+      cwd: await tempDir(),
+      sessionId: 's1',
+      env: { ...ENV, DALUO_PROFILE: 'read-only', DALUO_DANGER: '1' },
+      configHome: await tempDir(),
+      pluginReport: (l) => 行.push(l),
+    })
+    try {
+      expect(行.join('\n'), '★ 一道门少掉了：不装 Guardian').not.toContain('guardian 已装载')
+      expect(s.danger).toBe(true)
+      expect(s.profile, '★ 另一道也放开：档位被强制拉到最宽（只关审查、档位不动 = 半开）').toBe('danger-full')
+      expect(s.escalation, 'danger-full 无档可升，不需要升级器').toBeUndefined()
+      expect(行.join('\n'), '★ 改安全面必须出声').toMatch(/危险模式（DALUO_DANGER=1）/)
+      expect(行.join('\n'), '说清还留着什么，别让人以为「什么都不设防」').toMatch(/policy 硬墙/)
+    } finally {
+      await s.assembly.close()
+      await s.decision.fiber.dispose()
+    }
   })
 })

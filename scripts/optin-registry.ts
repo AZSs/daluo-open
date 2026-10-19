@@ -66,6 +66,14 @@ export const 默认关闭的面: readonly OptIn记载[] = [
     触发条件: '首个生产部署里真开过目标模式之后',
   },
   {
+    面: 'DALUO_DANGER',
+    开了才有什么: '不挂 Guardian 的 LLM 审查、权限档固定 danger-full（危险模式）',
+    消费方: '信任当前仓库、被 Guardian 误报反复卡住的人（CI 与长会话）',
+    证据: '只有测试证据',
+    落点: 'spec/permission-response.md',
+    触发条件: '有人在被误报卡住的现场真用它跑完一轮之后（Guardian 的 review 一旦能转人工确认，它的必要性会大幅下降）',
+  },
+  {
     面: 'DALUO_INVARIANTS',
     开了才有什么: '每轮请求前后跑「可重建」不变式断言（诊断开关）',
     消费方: '排查「请求不可从日志重建」类问题的开发者',

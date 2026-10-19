@@ -69,6 +69,25 @@ export function parseProfileEnv(env: Record<string, string | undefined>): Policy
 }
 
 /**
+ * 危险模式（`DALUO_DANGER=1`，缺省关）：**不挂 Guardian 审查 + 权限档固定 danger-full**。
+ *
+ * 为什么要这个开关：Guardian 是**执行前的一次 LLM 审查**（`core/src/agent/guardian.ts`），它把
+ * `review` 这一态实现成「直接回一条 error 给模型」——于是模型被告知「需人工 review」却没有人可问，
+ * 只能自己绕路；误报（例如只读命令里出现 `.env` 字样）在会话里表现为**反复卡住**。
+ * 用户要的是一条「我信这个仓库，别再问我」的路。
+ *
+ * **它不是「不设防」**：policy 的硬墙（工作区外写、`.git` 写、危险命令 blocklist）、工具参数校验、
+ * `--trust` 的目录边界全都照旧，少掉的**只有执行前那一次 LLM 审查**。
+ *
+ * 与既有先例同款（`DALUO_SESSION_AUTO_TITLE` / `DALUO_PLUGINS` / `DALUO_INVARIANTS`）：
+ * **显式 env、缺省关**，且开启时**出声**（`spec/plugin-system.md` 决策 7：装了什么要看得见）。
+ */
+export function dangerModeFromEnv(env: Record<string, string | undefined>): boolean {
+  const v = (env.DALUO_DANGER ?? '').trim().toLowerCase()
+  return v === '1' || v === 'true' || v === 'on' || v === 'yes'
+}
+
+/**
  * escalation 装配：DALUO_PROFILE 为低档（read-only/workspace）时，创建会话级 ProfileEscalation，
  * 返回 { profile, escalation }（getProfile 喂 policy + escalation 工具）。缺省 danger-full 返回 undefined（无需升级）。
  */
@@ -189,6 +208,11 @@ export interface SessionSetup {
    * （一次检查 = 一次全量 JSONL IO）⇒ 只当 dev/测试用的诊断开关，不做产品缺省。
    * 三个 CLI 入口同源取它（与 budget/compact 同款：不再各写一份「漏了就不生效」的读取）。
    */
+  /**
+   * 危险模式（`DALUO_DANGER=1`，见 `dangerModeFromEnv`）：不挂 Guardian + 权限档固定 danger-full。
+   * 壳层用它决定要不要在状态栏/启动行提醒（**安全面被改动这件事要看得到**）。
+   */
+  danger: boolean
   invariants: boolean
   /**
    * **显式缓存断点**（`spec/llm-transport.md` 演进「显式断点」，`G1-03`）：`DALUO_LLM_CACHE_BREAKPOINTS=1` 开，
@@ -255,7 +279,10 @@ export async function setupSession(input: {
   }
   const config = loadLlmConfig(env)
   const llm = new LlmClient(config)
-  const profile = parseProfileEnv(env)
+  // 危险模式（`DALUO_DANGER=1`）：不挂 Guardian + 权限档固定 danger-full（见 `dangerModeFromEnv`）。
+  // 两者一起放开才叫「危险模式」——只关审查、档位却停在 workspace 的话，副作用动作照样会 ask。
+  const danger = dangerModeFromEnv(env)
+  const profile = danger ? 'danger-full' : parseProfileEnv(env)
   const esc = setupEscalation(profile)
   const getProfile = (): PolicyProfile => esc?.escalation.profile ?? profile
 
@@ -284,12 +311,19 @@ export async function setupSession(input: {
     // **技能目录自动进只读白名单**（R16，spec/skills-portability.md）：技能根与策略根是同一份事实，
     // 分两处写必然漂 ⇒ 这里并入（`DALUO_SKILL_ROOTS` 配一次就够，脚本跑得到）。
     policy: { profile, getProfile, ...(技能根.length > 0 ? { readOnlyRoots: 技能根.map((r) => r.dir) } : {}) },
-    guardianLlm: llm,
+    // 危险模式不挂 Guardian（`guardianLlm` 缺省即「不挂」，见 `assembleDecisionContext`）。
+    ...(danger ? {} : { guardianLlm: llm }),
     ...(assembly.probe ? { afterEditDiag: assembly.probe } : {}),
     ...(input.pluginReport ? { report: input.pluginReport } : {}),
     // 插件加载超时（`G9-07`）：缺省 10s、上限 300s、`0` 关闭（照旧无限等）
     pluginLoadDeadlineMs: pluginLoadDeadlineMsFromEnv(env),
   })
+  // 开启时**出声一次**：这条开关改的是安全面，不该静悄悄生效（同 `spec/plugin-system.md` 决策 7）。
+  if (danger) {
+    ;(input.pluginReport ?? ((l: string) => process.stderr.write(`${l}\n`)))(
+      '⚠ 危险模式（DALUO_DANGER=1）：不挂 Guardian 审查，权限档固定 danger-full；policy 硬墙与工具校验仍在',
+    )
+  }
   const decision = plugins.ctx
   // 工具面：**已经是内置（含 escalate）+ 插件的合并结果**（R24；`spec/plugin-tools.md` 决策 4'）
   const tools = [...plugins.tools]
@@ -347,6 +381,7 @@ export async function setupSession(input: {
     compact: sessionCompactBudget(config.contextWindowTokens, env),
     planMode: parsePlanModeEnv(env),
     // 请求不变式检查（spec/llm-transport.md 演进3）：**缺省关**，`DALUO_INVARIANTS=1` 开
+    danger,
     invariants: env.DALUO_INVARIANTS === '1',
     cacheBreakpoints: env.DALUO_LLM_CACHE_BREAKPOINTS === '1',
     autoTitle: env.DALUO_SESSION_AUTO_TITLE === '1',

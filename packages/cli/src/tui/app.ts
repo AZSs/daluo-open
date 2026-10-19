@@ -54,7 +54,7 @@ import type { Theme } from './theme.ts'
 /** 补全列表的一项的类型搬在 `overlay-keys.ts`（那里还要按它采纳，见 `MenuItem`）。 */
 import { overlayKeys, type MenuItem } from './overlay-keys.ts'
 import { emptyVim, 回到插入, vimKey, vimToggle, type VimState } from './vim.ts'
-import { bodyView, inputView, menuView, statusView } from './chrome.ts'
+import { bodyView, inputView, menuView, menuWindow, statusView } from './chrome.ts'
 import { statusItems, switchNotice } from './sessions.ts'
 import type { StatusInput } from './status-bar.ts'
 import { bodyHeight, contentWidth, divider, GLYPH, headerLine, mark, PAGE_MARGIN, shortenPath } from './layout.ts'
@@ -67,9 +67,6 @@ import type { RunResult, ToolCallEvent, ToolResultEvent, TuiAppProps, TuiMeta, T
 export function createTuiApp(props: TuiAppProps): ReturnType<typeof h> {
   return h(TuiApp, props)
 }
-
-/** 补全列表最多显示几行（超出只显示前 N 条——列表是提示不是内容，不该挤掉消息区）。 */
-const MAX_MENU_ROWS = 6
 
 /** 流式节流窗口（ms）：LLM delta 高频到达，按 ~30fps 合并 flush，避免每 delta 一次全屏重绘（借 dsh-TUI 帧节流）。 */
 const STREAM_FLUSH_MS = 33
@@ -210,33 +207,35 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   // 搜索态下整段关掉提及：此刻输入区显示的是**预览**（历史里的一条），拿它去索引文件毫无意义。
   const mention = search !== null || menuDismissedFor === 输入原文 ? null : mentionAt(输入原文, editorCursorOffset(editor))
 
-  /** 补全候选：命令源优先（`/` 开头），否则文件提及源。两源都无 ⇒ 列表不弹。 */
-  const 候选 = ((): { items: MenuItem[]; more: number } => {
-    if (busy || search !== null || dialog !== null || menuDismissedFor === 输入原文) return { items: [], more: 0 }
+  /** 补全候选：命令源优先（`/` 开头），否则文件提及源。两源都无 ⇒ 列表不弹。**给全量**（刀56）。 */
+  const items = ((): MenuItem[] => {
+    if (busy || search !== null || dialog !== null || menuDismissedFor === 输入原文) return []
     const cmds = filterCommands(输入原文)
     if (cmds.length > 0) {
-      const all = cmds.map((c) => ({
+      return cmds.map((c) => ({
         kind: 'command' as const,
         label: `/${c.name}${c.args ? ` ${c.args}` : ''}`,
         describe: c.describe,
         value: `/${c.name}${c.args ? ' ' : ''}`,
       }))
-      return { items: all.slice(0, MAX_MENU_ROWS), more: all.length - Math.min(all.length, MAX_MENU_ROWS) }
     }
     if (mention && fileIdx) {
-      // 多要一条：拿它判断「还有更多」（`rankPaths` 只给截断后的，不给总数）。
-      const ranked = rankPaths(fileIdx.files, mention.query, MAX_MENU_ROWS + 1)
-      const items = ranked.slice(0, MAX_MENU_ROWS).map((p) => ({ kind: 'file' as const, label: `@${p}`, describe: '', value: p }))
-      return { items, more: ranked.length - items.length }
+      // 全量排序、**不截断**：一屏摆几条由下面的 `候选上限` 决定，游标能走到最后一条（`/vim` 那种
+      // 排在字母序末尾的命令以前根本选不到——那是「继续打字收窄」这条提示最硬的问题）。
+      return rankPaths(fileIdx.files, mention.query, Number.MAX_SAFE_INTEGER)
+        .map((p) => ({ kind: 'file' as const, label: `@${p}`, describe: '', value: p }))
     }
-    return { items: [], more: 0 }
+    return []
   })()
-  const items = 候选.items
   /** 提及已触发但索引还在取（第一次敲 `@`）：列表里给一行「正在索引」而不是什么都不弹。 */
   const 索引中 = mention !== null && fileIdx === null && menuDismissedFor !== 输入原文 && !busy
   const menuCur = Math.max(0, Math.min(menuIdx, items.length - 1))
   const menuOpen = items.length > 0
-  const hasMore = 候选.more > 0
+  /**
+   * 候选表一屏摆几行（刀56）：**按终端高度给**，不拍死 6 行——把列表让出屏幕等于又把
+   * 「还有哪些命令」藏回去。算完留出消息区（24 行终端给 9 行候选 ⇒ 消息区还有 7 行）。
+   */
+  const 候选上限 = Math.max(4, Math.min(12, Math.floor(termRows / 2) - 3))
 
   // 搜索提示行（刀12）：画在补全列表那一行的位置（输入区上方、离手最近；搜索态下列表本来就关着）。
   // 计数读**夹过的**游标：状态里的 `idx` 只是意向，命中集可能刚变短。
@@ -252,7 +251,13 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   // 全部让给面板（`height` 跟着变大，长候选列表才装得下）。
   const 面板开 = dialog !== null
   const editorRows = 面板开 ? 0 : win.rows.length
-  const menuRows = 面板开 ? 0 : menuOpen ? items.length + (hasMore ? 1 : 0) : (索引中 || 搜索行 !== null ? 1 : 0)
+  // 候选表的可视窗口：**和 `menuView` 里画的那份同一个算式**（`menuWindow`）——画出来的行数与
+  // 算出来的必须一致，否则消息区会被顶出屏幕（刀29 踩过；刀56 开窗后「上面/下面还有 N 条」
+  // 那两行也必须算进来）。
+  const menuWin = menuWindow(items.length, menuCur, 候选上限)
+  const menuRows = 面板开 ? 0 : menuOpen
+    ? menuWin.end - menuWin.start + (menuWin.上 > 0 ? 1 : 0) + (menuWin.下 > 0 ? 1 : 0)
+    : (索引中 || 搜索行 !== null ? 1 : 0)
   // 上面这个算式**按一项一行**数（刀29 之前它只是意图，不是事实：80 列下说明折行，6 条候选实占
   // 13 行，多出来的 7 行没算进 `height` ⇒ 消息区被顶出屏幕）。现在 `menuView` 按宽硬裁、恒一行一条。
   // 消息区行数（刀18 的分区 + 刀23 的钉底）：算式在 `layout.ts`（`CHROME_ROWS` + `bodyHeight`），
@@ -701,7 +706,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   // 帮助窗口、消息模型），不碰组件里那一堆 state。这里只做「谁让位给谁」的接线：
   // 模态层优先（顶掉消息区**连输入区一起**），其次帮助面板，再是候选表 / 搜索行。
   const body = bodyView({ dialog, helpOpen, help, model: { ...model, 身份: 落款 }, height, 宽: 内容宽, 主题 })
-  const menu = menuView({ 让位: 面板开, 候选中: menuOpen, items, cur: menuCur, hasMore, 索引中, 搜索行, 宽: 内容宽 }, 主题)
+  const menu = menuView({ 让位: 面板开, 候选中: menuOpen, items, cur: menuCur, 行上限: 候选上限, 索引中, 搜索行, 宽: 内容宽 }, 主题)
   const inputRows = inputView(win, editor, 面板开, 内容宽, 主题)
   const status = statusView({ dialog, helpOpen, help, 素材: 状态素材(), 宽: 内容宽 })
 
