@@ -57,11 +57,13 @@ describe('wrapAnsiToWidth（带 ANSI 的按宽折行，刀31）', () => {
   })
 
   it('★ 折点落在染色中间：第二行**重放**当前色，第一行**自己收色**（否则高亮会掉）', () => {
+    // 刀39 起断点规则变了：按列能到第 7 列（`aaa bbb`）就不退回第 3 列那个空白——断点落在空格上
+    // 也不算劈词，退回去白扔 4 列。旧期望是 `aaa` + `bbb ccc`。
     const 行 = wrapAnsiToWidth(`${红}aaa bbb ccc${前景清}`, 7)
-    expect(行).toEqual([`${红}aaa${清零}`, `${红}bbb ccc${前景清}`])
+    expect(行).toEqual([`${红}aaa bbb${清零}`, `${红}ccc${前景清}`])
     每行不超(行, 7)
     每行闭色(行)
-    expect(剥(行.join('')), '拼回来还是原话（断点那个空白允许丢）').toBe('aaabbb ccc')
+    expect(剥(行.join('')), '拼回来还是原话（断点那个空白允许丢）').toBe('aaa bbbccc')
   })
 
   it('★ 悬挂前缀计入宽：代码框/引用的续行每行都带 `│ ` 且不超宽', () => {
@@ -112,5 +114,18 @@ describe('wrapAnsiToWidth（带 ANSI 的按宽折行，刀31）', () => {
     每行闭色(行)
     for (const l of 行) expect(剥(l).startsWith('│ '), `续行丢了边框：${JSON.stringify(l)}`).toBe(true)
     expect(剥(行.join('')).replace(/│ /g, '')).toBe('甲乙丙丁，戊己')
+  })
+
+  /**
+   * 刀39：断点规则（只在会劈开 ASCII 词时才退到空白）在这条路上也要与 `wrapToWidth` **逐字同源**。
+   * 引用块 / 代码框走的是这一层，两处规则一旦漂开，同一条中文在正文里折 40 列、在引用里折 8 列。
+   */
+  it('★ 中文长串不留早空白当断点（与 `wrapToWidth` 逐行相同）', () => {
+    const 原 = '↑ / ↓  —  编辑区内走光标然后一直继续下去不要停'
+    const 行 = wrapAnsiToWidth(`${红}${原}${前景清}`, 40)
+    expect(行.map((l) => 剥(l)), '刀39 之前首行只有 8 列').toEqual(wrapToWidth(原, 40))
+    expect(剥(行[0]!), '首行用满版心').toBe('↑ / ↓  —  编辑区内走光标然后一直继续下去')
+    每行不超(行, 40)
+    每行闭色(行)
   })
 })

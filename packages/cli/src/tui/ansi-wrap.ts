@@ -15,7 +15,7 @@
  * 认的只是**我们自己渲染器产出的那几族 SGR**（chalk + highlight.js）：粗体/暗/斜体/下划线/反色/
  * 删除线 + 前景/背景（含 256 与真彩）。认不出的转义序列原样吞吐（零宽）。
  */
-import { displayWidth, 退回禁则 } from './text-width.ts'
+import { displayWidth, 是词字, 退回禁则 } from './text-width.ts'
 
 /** 一条转义序列（`\x1b[…m` 之类）或一个字符——折行只在**字符**之间发生。 */
 interface 原子 { 序?: string; 字?: string; 宽: number }
@@ -140,8 +140,10 @@ export function wrapAnsiToWidth(line: string, 宽: number, 悬挂 = ''): string[
       j++
     }
     const 到尾 = j >= 原子们.length
-    // 断在最后一个装得下的空白处；整段一个空白都没有才断在「装不下的那一个」上
-    const 候选 = 到尾 ? 原子们.length : 切点 > 0 ? 切点 : j
+    // 断在最后一个装得下的空白处——**只在按列断会劈开一个 ASCII 词时**（刀39，同 `wrapToWidth`）；
+    // 中文任意字间都能断，退到很早的那个空白等于白扔几十列
+    const 劈开词 = 是词字(可见字[到可见(j)]) && 是词字(可见字[到可见(j) - 1])
+    const 候选 = 到尾 ? 原子们.length : 切点 > 0 && 劈开词 ? 切点 : j
     // 避头尾（刀35）：断点落在标点上 ⇒ 往回退一格（上一行少一个字、下一行多一个字，两边都不超宽）
     const 断在 = 可见下标[退回禁则(可见字, 到可见(候选), 到可见(i))] ?? 原子们.length
     // 本行**折点处**的样式：本行结尾收掉它，续行开头重放它
