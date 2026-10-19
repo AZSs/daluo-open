@@ -83,11 +83,13 @@ export interface ChatLoopOptions {
     store: { recallRanked(query: string): readonly { key: string; content: string }[] }
     limit?: number
     session?: { injected: Set<string>; used: number }
+    authorization?: (scope: 'projects' | 'global') => { allowed: boolean; reason?: string }
   }
   /** 自动记忆提取（spec/a4-memory.md Phase 4/5）：run 结束后 LLM 提取四类记忆写入 store。 */
   autoExtract?: {
     store: import('@daluo/core').MemoryLog
     llm?: import('@daluo/core').LlmClient
+    authorization?: (scope: 'projects' | 'global') => { allowed: boolean; reason?: string }
   }
   /** 环境/工作区快照（动态 context：date 自动 + cwd/gitStatus）。 */
   env?: { date?: string; cwd?: string; gitStatus?: string }
@@ -377,7 +379,7 @@ export async function chatMain(argv: string[]): Promise<void> {
       cacheBreakpoints: s.cacheBreakpoints,
       invariants: s.invariants, // 请求不变式检查（缺省关，DALUO_INVARIANTS=1 开）
       ...(s.projectDocs ? { projectDocs: s.projectDocs } : {}), // 项目规范（AGENTS.md/CLAUDE.md）进静态 system
-      autoRecall: { store: memory.projects, limit: 5, session: memorySession }, // 自动相关记忆注入（动态 context，项目 scope）
+      autoRecall: { store: memory.projects, limit: 5, session: memorySession, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, // 自动相关记忆注入（动态 context，项目 scope）
       autoExtract: { store: memory.projects, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, // 自动记忆提取（run 结束后 LLM 提取四类，spec/a4-memory.md Phase 4/5）
       tokenEstimator, // 压缩阈值自校准
       env: { cwd }, // date 由 runner 自动锚定会话起点

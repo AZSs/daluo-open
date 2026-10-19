@@ -332,7 +332,9 @@ fold 投影、`isCurrentFact`、`recall`/`recallRanked` 默认只返回 current 
 ### 自审修正（2026-09-22）
 
 - **自动通路也要过授权闸**（审出的严重项）：撤销后 `autoExtract` 照写、`autoRecall` 照读 ⇒ 「撤销的是通路」
-  在自动路径上不成立。现 `autoExtract` 入参带 `authorization`（装配方从 `MemoryStores` 传），撤销即整段跳过。
+  在自动路径上不成立。现 `autoRecall` / `autoExtract` 入参都带 `authorization`（装配方从 `MemoryStores` 传），
+  撤销后自动注入整段跳过、自动提取连 LLM 调用都不发起（检查已前移到提取之前）。
+  **2026-10-19 补齐**：TUI 入口的 `autoExtract` 此前漏传授权，已补；五处装配（run/chat/tui/server/mcp）现已一致。
 - **未修（如实记，进 `TODO.md` 追加差距节）**：授权账本**没有生产写入方**（用户今天只能手改 `settings.json`）；
   出处的进程级单例（并发会话会串号）；`origin.seq` 不是当前 tool-call 那条；MCP 无会话入口记「用户当面要求」
   不可区分；撤销后**设置读失败 ⇒ 全放行**（fail-open）；essence gate 的 `rejected.reason` 在生产路径被丢弃；
