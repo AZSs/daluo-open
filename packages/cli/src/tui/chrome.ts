@@ -15,7 +15,7 @@ import { CONTINUATION, GLYPH, mark } from './layout.ts'
 import { clipToWidth, displayWidth, sliceColumns } from './text-width.ts'
 import { dialogHint, dialogRows, type DialogState } from './dialog.ts'
 import type { EditorState } from './editor.ts'
-import { lineColor, visibleBodyLines, type TuiModel } from './screen.ts'
+import { 空会话, lineColor, visibleBodyLines, type TuiModel } from './screen.ts'
 import { statusLine, type StatusInput } from './status-bar.ts'
 import { DARK, type Theme } from './theme.ts'
 
@@ -91,10 +91,12 @@ export function bodyView(o: {
  * 超出一行，ink 的裁剪就把**第一行**吃掉（实帧：`/help` 翻到顶后 `· 命令：` 那一行不见了，
  * 刀9 的 e2e 当场红）。补行不动 ink 的裁剪路径。
  *
- * **空行补在哪一头由「这一块是什么」定**（刀27）：消息区是**对话** ⇒ 补在**上面**（下沿对齐），
+ * **空行补在哪一头由「这一块是什么」定**（刀27 + 刀48）：消息区是**对话** ⇒ 补在**上面**（下沿对齐），
  * 第一句从输入区上方长起来、视线一直停在输入区附近（短会话时不再是一坨内容吊在表头下面）；
- * 帮助面板是**文档** ⇒ 补在**下面**（吸顶，从第一行读起、翻页时行号不跳）。同一块地方两种语义，
- * 故方向由这里给，调用方不必各判一次。
+ * 帮助面板是**文档** ⇒ 补在**下面**（吸顶，从第一行读起、翻页时行号不跳）。
+ * **空会话是第三种**（刀48，用户实机反馈「中间没内容」）：那时屏上的不是对话而是**首屏引导**——
+ * 一条横幅 + 三条入口，补在上面会让它贴着输入区、屏中间 20 多行全空，像没加载出来。
+ * 故空会话补在**下面**（顶部对齐），与「文档」同向；一开口就回到对话语义（下沿对齐）。
  */
 export function bodyRows(o: {
   helpOpen: boolean
@@ -107,8 +109,15 @@ export function bodyRows(o: {
   const 行 = o.helpOpen ? [...o.help.lines] : visibleBodyLines(o.model, o.height, o.主题 ?? DARK, o.宽)
   const 缺 = Math.max(0, o.height - 行.length)
   if (缺 === 0) return 行
-  const 空 = Array.from({ length: 缺 }, () => '')
-  return o.helpOpen ? [...行, ...空] : [...空, ...行]
+  const 空行 = (n: number): string[] => Array.from({ length: n }, () => '')
+  if (o.helpOpen) return [...行, ...空行(缺)]
+  // 空会话（刀48）：**居中偏上**（上 40% / 下 60%）。贴顶与贴底都不对——贴顶是「内容没加载完」，
+  // 贴底是「中间空一片」；居中才读成「有意的首屏」。偏上是照 claudecode 的 logo 位置（视线上方更稳）。
+  if (空会话(o.model)) {
+    const 上 = Math.floor(缺 * 0.4)
+    return [...空行(上), ...行, ...空行(缺 - 上)]
+  }
+  return [...空行(缺), ...行]
 }
 
 /**
@@ -276,7 +285,9 @@ export function inputView(
 ): ReturnType<typeof h>[] {
   if (让位) return []
   return win.rows.map((line, i) => {
-    const gutter = i === 0 ? mark(GLYPH.user) : CONTINUATION
+    // 输入区首行用 `prompt`（`› `）而不是历史的 `❯ `（刀48）：同形同色时，提交后的空输入框
+    // 与历史那条 `❯ 你好` 读成一体，用户以为没清空。
+    const gutter = i === 0 ? mark(GLYPH.prompt) : CONTINUATION
     // 正文可用宽 = 版心 - 标记列（标记是 2 列，与 `CONTINUATION` 同宽 ⇒ 两行正文对齐）
     const 文宽 = Math.max(1, 内容宽 - displayWidth(gutter))
     if (win.start + i !== editor.row) {
