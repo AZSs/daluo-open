@@ -362,6 +362,36 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
     return { cwd, home, mock, tui }
   }
 
+  /**
+   * 刀45：帮助面板那行提示**绝不折行**——46×24 真帧里它折成两行，整帧变成 **25 行**（终端 24 行），
+   * 多出来那行把版式顶上去了。判据就是刀23 那条不变量本身：整帧行数 === 终端行数。
+   */
+  it('★ 刀45：46 列下 `?` 面板的提示行不折行（整帧仍是 24 行）', async () => {
+    const 剥 = (s: string): string => s.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').replace(/\u001b\][^\u0007]*\u0007/g, '')
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMock('text')
+    const tui = startTui(cwd, home, mock.port, {}, 24, 46)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await sleep(500)
+      tui.write('?')
+      await tui.waitFor((s) => s.includes('命令：'), 10_000, '帮助面板')
+      await sleep(500)
+      const 行 = 剥(await tui.整屏()).split('\n')
+      expect(行.length, '★ 整帧行数 === 终端行数（折一行就是 25 行，版式当场被顶）').toBe(24)
+      const 提示 = 行.filter((l) => l.includes('Esc/? 关闭'))
+      expect(提示.length, '提示在一行里说完（含退出方式）').toBe(1)
+      expect(提示[0], '窄档省标题、读数换记号').toContain('↓')
+      expect(提示[0]!.trimEnd().length, '这一行不许超宽').toBeLessThanOrEqual(46)
+      tui.write('\u001b')
+      await sleep(300)
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 120_000)
+
   it('★ 刀8：Ctrl+J 换行不提交；Enter 提交的是**同一段多行原文**', async () => {
     const record = await tempDir()
     const rec = join(record, 'rec.jsonl')
