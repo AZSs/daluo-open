@@ -41,11 +41,12 @@ import {
   redo, undo, type EditorState,
 } from './editor.ts'
 import { filterCommands, helpLines, isKnownCommand, parseCommand } from './commands.ts'
-import { panelWindow } from './panel.ts'
+import { panelWindow, scrollPanel } from './panel.ts'
 import { matchHistory, searchIndex, searchPreview, type SearchState } from './history-search.ts'
 import { applyMention, mentionAt, rankPaths } from './files.ts'
-import { openDialog, type DialogItem, type DialogState } from './dialog.ts'
+import { dialogMove, openDialog, type DialogItem, type DialogState } from './dialog.ts'
 import { panelActions, type SwitchPayload } from './panels.ts'
+import { 关鼠标, 开鼠标, 滚轮行数 } from './mouse.ts'
 import { 是Shell输入, shellActions } from './shell-mode.ts'
 import { useDraftTools } from './draft.ts'
 import type { Theme } from './theme.ts'
@@ -171,6 +172,17 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   // 挂载时取一次（不阻塞首帧：这是异步的，且状态栏本来就有 rest 撑住宽度）
   // eslint 风格的空依赖：只跑一次即可——之后由每轮收尾时再刷新（见 `submit`）。
   useEffect(() => { void 刷新分支() }, [])
+
+  /**
+   * 鼠标滚轮上报（刀49）：**必须程序自己开**——alt screen 没有 scrollback，终端默认把滚轮吞掉，
+   * 于是「内容超出这一屏」时用户找不到任何滚动的办法（只有 `PgUp/PgDn`，而笔记本键盘没有这两个键）。
+   * 退出（卸载）时关掉；`stdout` 不是 TTY（被管道接走）时一个字都不写，否则那些字节会混进别人读的输出。
+   */
+  useEffect(() => {
+    if (stdout === undefined || !stdout.isTTY) return
+    stdout.write(开鼠标)
+    return () => { stdout.write(关鼠标) }
+  }, [stdout])
 
   const 输入原文 = editorText(editor)
   // 光标处的 `@` 提及（刀10）：定位在**整段文本**的坐标系里，故用扁平偏移。
@@ -368,7 +380,11 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     落回执: (text) => setModel((m) => pushSystem(m, text)),
     写设置: props.switchVim,
   })
-  const 草稿 = useDraftTools({ 当前: () => editor, 落编辑: setEditor, 落回执: (t) => setModel((m) => pushSystem(m, t)), 忙: () => busy }) // 刀22（`draft.ts`：暂存槽 + 终端交接）
+  // 刀22（`draft.ts`：暂存槽 + 终端交接）；交接前后摘掉鼠标上报（刀49：否则外部编辑器里的鼠标也变成转义序列）
+  const 草稿 = useDraftTools(
+    { 当前: () => editor, 落编辑: setEditor, 落回执: (t) => setModel((m) => pushSystem(m, t)), 忙: () => busy },
+    { 前: () => { if (stdout?.isTTY) stdout.write(关鼠标) }, 后: () => { if (stdout?.isTTY) stdout.write(开鼠标) } },
+  )
 
   /**
    * 执行一条命令（刀9）：**只分派已登记的命令**（`commands.ts` 表里没有的都算未知）。
@@ -504,6 +520,20 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     // 滚动上限读的是**折行之后**的行数（与 `bodyRows` 同源，刀30）：不然宽终端里按 PgDn 会提前「到底」。
     const scroll = (delta: number): void =>
       setModel((m) => scrollByLines(m, delta, bodyLines(m, 主题, 内容宽).length, height))
+
+    // ⓪‴ 鼠标滚轮（刀49）：**排在所有浮层之前**——它到手的形态是一段转义序列
+    // （`'[<64;10;5M'`，见 `mouse.ts`），漏下去就会被当成「用户在打字」插进输入区。
+    // 落在谁身上与键一致：模态层开着滚光标、帮助面板开着滚面板、否则滚消息区。
+    // **符号注意**：`滚轮行数` 与 `scrollByLines` 同号（正 = 看更早），而 `scrollPanel`/`dialogMove`
+    // 传的是**窗口/光标位移**（正 = 往下、看更晚）⇒ 那两处取反。三处口径不一致是既有函数各自的语义，
+    // 在这里一处对齐，别把其中任何一个改成另一种符号（会连带影响 `PgUp`/`↑` 与面板单测）。
+    const 轮 = 滚轮行数(input)
+    if (轮 !== 0) {
+      if (dialog !== null) setDialog((s) => (s === null ? s : dialogMove(s, -轮)))
+      else if (helpOpen) setHelpTop((t) => scrollPanel(t ?? 0, -轮, helpLines(内容宽).length, height))
+      else scroll(轮)
+      return
+    }
 
     // ⓪～⑤ 浮层的键先归浮层（模态层 / 帮助面板 / 历史搜索 / 补全列表）：优先级与逐段理由在
     // `overlay-keys.ts`；返回 `true` = 这一键已被浮层处置，返回 `false` = 与浮层无关，照常往下走。
