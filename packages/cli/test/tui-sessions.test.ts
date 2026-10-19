@@ -236,6 +236,16 @@ describe('`/status` 的条目（sessions）', () => {
 
   it('没量到的段在面板里也**不占一行**（`undefined` ⇒ 不出现，不是写「未知」）', () => {
     const rows = statusItems({ 素材: 素材(), 会话: 事实 })
-    for (const label of ['上下文', '上轮耗时', '分支', '成本']) expect(rows.map((i) => i.label)).not.toContain(label)
+    for (const label of ['上下文', '上轮耗时', '分支', '成本', '危险模式']) expect(rows.map((i) => i.label)).not.toContain(label)
+  })
+
+  /** 刀62：`/danger` 改得动之后，「现在审查是被绕过的」必须在面板里认得出（值是真的就够，别在壳里复述）。 */
+  it('★ 危险模式开着时面板多一行，关着不占一行', () => {
+    const 开 = statusItems({ 素材: 素材({ danger: true }), 会话: 事实 })
+    const 行 = 开.find((i) => i.label === '危险模式')?.describe
+    expect(行).toContain('审查被绕过')
+    expect(行).toContain('danger-full')
+    expect(行, '要写清作用范围：只这一会话').toContain('本会话')
+    expect(statusItems({ 素材: 素材({ danger: false }), 会话: 事实 }).map((i) => i.label)).not.toContain('危险模式')
   })
 })

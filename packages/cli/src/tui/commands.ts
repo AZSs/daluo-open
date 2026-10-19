@@ -32,6 +32,8 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { name: 'clear', describe: '清空消息区（会话日志不受影响）' },
   { name: 'compact', describe: '压缩会话历史（发给模型的那份；屏上对话与日志事件都不动）' },
   { name: 'context', describe: '上下文读数：窗口 / 当前压力 / 上一轮实测 / 压缩保留窗口（只读面板，读会话日志）' },
+  // 描述要与旁边那些**一样长**：帮助面板一行一条，长了就折行，把下面的键位表顶出首屏（刀62）
+  { name: 'danger', args: '[on|off]', describe: '危险模式：绕过 Guardian 审查、档位钉 danger-full（本会话，要先确认）' },
   { name: 'cost', describe: '本会话花销：按模型拆的费用 / 累计 token / 轮次（只读面板；没配定价就只报 token）' },
   { name: 'exit', describe: '收尾退出（与空闲时按 Ctrl+C 同路）' },
   { name: 'export', args: '[路径]', describe: '把本会话转写成 Markdown 落盘（省略路径 = .daluo/exports/；不覆盖既有文件）' },

@@ -234,6 +234,28 @@ describe('桥（刀58）：队列 + 可用性', () => {
     await expect(p).resolves.toEqual({ answer: 'a', selected: ['a'] })
   })
 
+  /**
+   * 刀62：这条通道不只给工具调用用（`/danger` 也走它）。缺省那两句说的是「执行这次调用」，
+   * 摆在一条开关的确认条上就是答非所问；所以**文案要能按这一次的事换**，而位置语义不能跟着漂。
+   */
+  it('★ 确认的选项文案可按场景覆盖（位置语义不变：`[0]` 允许 / `[1]` 拒绝）', async () => {
+    const 桥 = createPromptBridge({ 可用: true })
+    const p = 桥.confirm('开启危险模式？', {
+      允许: { label: '开启危险模式', description: '本会话内绕过 Guardian 审查' },
+      拒绝: { label: '保持现状', description: '不开，审查与档位都不动' },
+    })
+    const 件 = 桥.current()!
+    expect(件.options.map((o) => o.label)).toEqual(['开启危险模式', '保持现状'])
+    桥.settle(件.id, { kind: 'permission', allow: true })
+    await expect(p).resolves.toBe(true)
+
+    // 不覆盖 ⇒ 缺省那两句照旧（工具调用那条路的文案一个字都不动）
+    const q = 桥.confirm('要执行：echo hi')
+    expect(桥.current()!.options.map((o) => o.label)).toEqual(['允许这一次', '拒绝'])
+    桥.settle(桥.current()!.id, { kind: 'permission', allow: false })
+    await expect(q).resolves.toBe(false)
+  })
+
   it('★ 不可用（headless）：确认恒 false（fail-safe 偏拒）、提问抛（工具变 error，不留悬挂）', async () => {
     const 桥 = createPromptBridge({ 可用: false })
     await expect(桥.confirm('要我批吗')).resolves.toBe(false)

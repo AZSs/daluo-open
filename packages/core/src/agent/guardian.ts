@@ -209,10 +209,21 @@ export async function 动作要点(toolName: string, input: unknown): Promise<st
  */
 export function createGuardianListener(
   llm: LlmClient,
-  opts: { confirm?: (question: string) => Promise<boolean> } = {},
+  opts: {
+    confirm?: (question: string) => Promise<boolean>
+    /**
+     * **本会话是否还在审查**（刀62）：缺省 `undefined` = 一直审查。给了就**每次执行前现问一次**——
+     * 危险模式可以在 TUI 里开关（`/danger`），那是**运行中**的开关，装配期挂上去的 listener 摘不掉。
+     *
+     * 语义上它等价于「没挂 guardian」，差别只在**看得见**：插件汇报仍显示 guardian 已装载，
+     * `/status` 说明「本会话被绕过」——比「没挂」更接近真相（审查代码还在，只是不跑）。
+     */
+    enabled?: () => boolean
+  } = {},
 ): (exec: import('../hooks/decision-points.ts').ToolExecution, next: () => Promise<ToolOutcome>) => Promise<ToolOutcome> {
   const breaker = new CircuitBreaker()
   return async (exec, next) => {
+    if (opts.enabled !== undefined && !opts.enabled()) return next()
     if (!isHighRiskTool(exec.toolName)) return next()
     if (breaker.isOpen) {
       return { kind: 'error', message: 'Guardian 断路器开路（连续审查失败），已拒绝高风险操作' }

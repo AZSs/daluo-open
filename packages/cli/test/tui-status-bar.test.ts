@@ -65,9 +65,24 @@ describe('刀14 状态栏（纯函数）', () => {
     expect(statusLine({ ...全素材, vim: undefined }), '关着就一段都不多').not.toContain('--')
   })
 
-  it('忙碌/中断：中断态写在忙闲段里（刀8 的那句提示不能丢）', () => {
+  it('★ 危险模式（刀62）：开着时进必留、摆在最前面，窄终端也不许丢掉；关着不占一个字', () => {
+    expect(statusLine({ ...全素材, danger: true })).toBe(
+      '⚠ 危险 · m · 空闲 · ctx 12k/128k (10%) · plan off · ↑12k ↓456 tok · ⎇ main ±2 · 上轮 3.4s · $0.0123',
+    )
+    // 与 vim 模式字样同时开着：危险更靠前（审查被绕过比「现在敲字是命令」更该先看见）
+    expect(statusLine({ ...全素材, danger: true, vim: 'normal' })).toMatch(/^⚠ 危险 · -- 普通 -- · m · 空闲/)
+    // 窄到只放得下「记号 + 模型 + 忙闲」：可选段全丢光，记号仍在
+    const 窄 = stringWidth('⚠ 危险 · m · 空闲')
+    expect(statusLine({ ...全素材, danger: true }, 窄)).toBe('⚠ 危险 · m · 空闲')
+    expect(statusLine(全素材), '关着就一段都不多').not.toContain('危险')
+  })
+
+  it('忙碌/中断：中断态写在忙闲段里（刀8 的那句提示不能丢），且**收尾之后仍留着**（刀62）', () => {
     expect(statusLine({ ...全素材, busy: true })).toContain('运行中')
     expect(statusLine({ ...全素材, busy: true, interrupted: true })).toContain('已中断（再按 Ctrl+C 退出）')
+    // 收尾之后还在（`已中断`）：只写在收尾那几帧里等于看不见——中断与收尾常常只隔几毫秒
+    expect(statusLine({ ...全素材, busy: false, interrupted: true })).toContain('已中断')
+    expect(statusLine({ ...全素材, busy: false, interrupted: true }), '空闲态不该再说「再按 Ctrl+C 退出」').not.toContain('再按')
   })
 
   it('游离 HEAD / 无改动 / 非 USD：三种分支与币种都如实', () => {

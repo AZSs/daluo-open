@@ -751,3 +751,73 @@ mock 也回 `review`，但工具一路放行。真因是 `mock-llm.mjs` 里有�
   需要审查请求带上更多上下文（工具结果的读集合、git 状态），那是审查面的事，不是文案的事。
 - **策略侧的 ask 文案分散在 policy 的十几个分支里**：这一刀只补了缺命令的两处，没有做「统一从入参
   装配问句」的重构（那要改 `AskRound` 的形状）。
+
+# 演进（2026-10-19 刀62）：危险模式可以在运行中开关（`/danger`）
+
+## Problem Statement
+
+刀57 把危险模式做成了**启动期装配决定**（`DALUO_DANGER=1` ⇒ 不挂 Guardian + 档位钉 `danger-full`）。
+用户这一轮的问法是一句反问：「可以在tui里改吗」。那句反问指出的缺口是：**「这一轮我信它」是一个
+运行中的判断**，而它被一个环境变量卡在进程启动那一刻——要关掉审查只能退出重开、或者另起一个会话。
+
+## Solution
+
+**不摘 listener，让它现问一次**。装配期挂上去的 listener 摘不掉（`ctx.on` 只加不减），
+所以运行中开关做成 `createGuardianListener(llm, { confirm, enabled })` 的 `enabled?: () => boolean`：
+每个高风险动作进来先问一句「现在要审吗」，关着就 `next()` 放行。
+
+为什么是「绕过」而不是「假装没挂」（这是本刀唯一一处设计取舍）：插件汇报与 `/status` 都还会说
+guardian 装着——**审查代码确实还在，只是不跑**。说成「没挂」会让用户以为下次还要再装一遍，
+而真相是「本会话被一个开关按住了」。
+
+档位侧：`profile` 原来是常量、`esc` 本来就是可变的 ⇒ 加 `getProfile()`（危险 ⇒ `danger-full`，
+否则现读 `esc`）交给 `assembleDecisionContext`；`setDanger` 只改一个进程内布尔，下一个动作立刻生效。
+
+| 动作 | 要不要问人 | 说什么 |
+|---|---|---|
+| `/danger`（开） | **要**（确认条，焦点在「保持现状」） | 绕过什么、钉哪一档、**还留着什么**（policy 硬墙 + 工具校验）、**只影响本会话** |
+| `/danger`（关） | 不问 | 回到 `DALUO_PROFILE` 那份档位 |
+| 已经是要去的那一档 | 不问 | 说清「已经是开/关了」，并给出改它的命令 |
+
+确认条的**选项文案按场景覆盖**：缺省那两句（`允许这一次` / `执行这次调用`）是给工具调用写的，
+摆在一条**开关**的确认条上是答非所问（刀61 那条「问句要有对象」的同型毛病）。`confirm(question, 确认选项?)`
+只换文案，**位置语义不动**（`[0]` 允许 / `[1]` 拒绝，见 `prompt.ts` 的 `选()`）——权限那条路一个字不动。
+
+看得见：状态栏**必留**段最前面 `⚠ 危险`（窄终端丢的是可选段，这个记号丢不掉）；`/status` 多一行
+`危险模式 开（本会话）：Guardian 审查被绕过，权限档固定 danger-full；policy 硬墙与工具校验仍在`。
+
+## Testing Decisions
+
+- `packages/core/test/agent/guardian.test.ts`：`enabled` 恒 false ⇒ **LLM 请求数为 0**（自建计数 `fetchMock`；
+  「没调 LLM」只能靠请求次数证明，不能靠「结果对不对」——结果对也可能是审完照跑）；可变开关先关后开 ⇒ 先 success 后 error。
+- `packages/core/test/agent/guardian-loop.test.ts`：真装配 + 真 runner，`guardianEnabled: () => false` ⇒ 一次审查都没有、文件**真写了**。
+- `packages/cli/test/session-setup.test.ts`：`read-only` → `setDanger(true)` → `danger-full` → `setDanger(false)` → `read-only`（档位跟着拨，不用重装配）。
+- `packages/cli/test/tui-prompt.test.ts`：选项可覆盖；不覆盖时缺省两句一个字不变。
+- `packages/cli/test/tui-status-bar.test.ts` / `tui-sessions.test.ts`：记号进必留、摆在最前、窄终端仍在、关着不占一个字；面板那一行有值且说清范围。
+- 真 pty e2e 一条：确认条（三件事 + 选项文案）→ `y` → 状态栏记号 → `/status` 行 → `/danger` 关回来 → 记号消失。
+
+**变异验证 4/4**（实跑并已还原）：① `enabled` 忽略 ⇒ 3 条红；② 开不弹确认 ⇒ e2e 红（`等不到「确认条上屏」`）；
+③ 选项文案不覆盖 ⇒ e2e 红；④ `⚠ 危险` 挪进可选段 ⇒ 状态栏判据红。
+
+### 真帧（110×34，真 pty）
+
+```
+╭────────────────────────────────────────────────────────────────────────────────────────────╮
+│ 需要你确认                                                                                 │
+│ 开启危险模式：Guardian 审查被绕过、权限档固定 danger-full？                                │
+│ 只影响本会话（退出即恢复）；policy 硬墙与工具校验仍在                                      │
+│                                                                                            │
+│   1. 开启危险模式  本会话内绕过 Guardian 审查，档位固定 danger-full                        │
+│ ❯ 2. 保持现状  不开，审查与档位都不动                                                      │
+╰────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+按 `y` 之后：消息区 `⚠ 危险模式已开启（本会话）：…`，状态栏 `⚠ 危险 · m · 空闲 · plan auto · ↑0 ↓0 tok`；
+再 `/danger` ⇒ `危险模式已关闭：Guardian 恢复审查，权限档回到环境里那份（DALUO_PROFILE）`，状态栏记号消失。
+
+## Out of Scope（附理由）
+
+- **不写设置**：退出即恢复 `DALUO_DANGER` 那份。「永久关掉」该是一次显式的启动决定（同刀57 的
+  「显式 env、缺省关」），不该被某个命令悄悄做进配置。
+- **不加中间档**（`allow-session` / 按工具白名单）：档位仍只有 `danger-full` 一档，粒度的活归 `spec/policy.md`。
+- **headless 开不起来**：没有确认通道 ⇒ `confirm` 恒 false，`/danger` 只在 TUI/chat 这类有 UI 的入口存在。

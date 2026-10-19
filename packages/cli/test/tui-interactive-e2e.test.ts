@@ -1908,10 +1908,11 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       await tui.waitFor((s) => s.includes('运行中'), 10_000, '进入运行中')
 
       tui.write('\x03')
-      await sleep(2500)
-      // ★ 判别式：ink 默认（exitOnCtrlC: true）在**这里就退出了**——还活着才说明交回了控制器
+      // 「已中断」现在**留到下一轮**（刀62 顺带）：只写在收尾那几帧里等于看不见——中断到回合收尾常只隔
+      // 几毫秒，React 一合并就再也画不出来（全量负载下这条真红过两次）。★ 判别式放在等之后：
+      // **还活着**才说明控制器交回来了。
+      await tui.waitFor((s) => s.includes('已中断'), 15_000, '状态栏出现已中断')
       expect(tui.exitCode(), '回合中第一次 Ctrl+C 应当中断而不是退出').toBe(null)
-      expect(tui.raw(), '中断要在状态栏可见').toContain('已中断')
 
       tui.write('\x03')
       await tui.waitFor(() => tui.exitCode() !== null, 10_000, '第二次 Ctrl+C 退出')
@@ -2834,8 +2835,19 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       await tui.waitFor((s) => s.includes('键位与命令') && s.includes('命令：'), 5_000, '帮助面板')
       await sleep(400)
       const 面板前 = await 行们()
-      expect(面板前.join('\n'), '帮助面板里如实写明滚轮与复制的关系').toContain('滚轮')
-      tui.write('\u001b[<65;10;5M'); await sleep(120)
+      expect(面板前.join('\n'), '首屏是命令表').toContain('命令：')
+      // 「滚轮」那行在键位表靠后——刀62 加了 `/danger` 之后它落到首屏之外。于是**往下翻到它再判**：
+      // 判的仍是同一件事（帮助面板里如实写明滚轮与复制的关系），不再是「它恰好出现在第一屏」这种意外。
+      const 翻到 = async (needle: string): Promise<string> => {
+        for (let i = 0; i < 12; i++) {
+          const 屏 = (await 行们()).join('\n')
+          if (屏.includes(needle)) return 屏
+          tui.write('\u001b[<65;10;5M')
+          await sleep(150)
+        }
+        return (await 行们()).join('\n')
+      }
+      expect(await 翻到('滚轮'), '帮助面板里如实写明滚轮与复制的关系').toContain('滚轮')
       tui.write('\u001b[<65;10;5M')
       await sleep(500)
       const 面板后 = await 行们()
@@ -2981,6 +2993,55 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       mock.close()
     }
   }, 180_000)
+
+  /**
+   * **危险模式能在 TUI 里开关**（刀62）。用户原话是「可以在tui里改吗」——此前只有 `DALUO_DANGER=1`
+   * 这一条路（启动期装配决定），想关掉审查得退出重开。
+   *
+   * 两条纪律都在这条判据里：① 开 = **要确认**（改的是安全面，一个命令不该把审查关掉）；
+   * ② 关 = 不问（往安全那边走的一步不该还要人点头）。真值层面（档位被拉平、Guardian 被绕过）
+   * 由 `session-setup.test.ts` 与 `guardian-loop.test.ts` 钉，这条只管「命令面真接上了」。
+   */
+  it('★ 刀62：`/danger` 在 TUI 里开关危险模式（开要确认，关回来不问）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMock('text')
+    const tui = startTui(cwd, home, mock.port)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
+
+      tui.write('/danger')
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('开启危险模式'), 20_000, '确认条上屏')
+      const 帧 = tui.screen()
+      expect(帧, '说清要放开的是哪道门').toContain('Guardian 审查被绕过')
+      expect(帧, '★ 说清只影响本会话（否则用户会以为下次启动也这样）').toContain('只影响本会话')
+      expect(帧, '★ 说清还留着什么，别让人以为「什么都不设防」').toContain('policy 硬墙')
+      // 选项文案也要贴场景：这条路**不是**工具调用，缺省那两句（「执行这次调用」）是答非所问
+      expect(帧, '★ 选项说的是这次要做的事').toContain('本会话内绕过 Guardian 审查')
+      expect(帧, '缺省的「执行这次调用」不该出现在一条开关的确认条上').not.toContain('执行这次调用')
+
+      tui.write('y')
+      await tui.waitFor((s) => s.includes('⚠ 危险模式已开启'), 20_000, '回执：真的开了')
+      // ★ 「改得动」不够，还得**看得见**：状态栏是必留段（`status-bar.ts`），窄终端也丢不掉它。
+      //   审查被绕过这件事不摆在屏上，用户会以为接下来那几刀还在被审。
+      await tui.waitFor((s) => /⚠ 危险 · /.test(s), 20_000, '状态栏上出现危险记号')
+
+      // 关回来：**不弹确认条**，直接出声
+      tui.write('/danger')
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('危险模式已关闭'), 20_000, '回执：真的关了')
+      expect(tui.screen(), '关回去要说清回到哪份档位').toContain('DALUO_PROFILE')
+      // 记号跟着消失（「关掉了」不该只体现在回执里）
+      await tui.waitFor((s) => !/⚠ 危险 · /.test(s), 20_000, '状态栏上的危险记号消失')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 120_000)
 
   it('★ 刀58：Guardian `review` ⇒ 屏上弹确认条；按 y 之后命令**真跑了**（此前是回一条 error 让人卡住）', async () => {
     const cwd = await tempDir()

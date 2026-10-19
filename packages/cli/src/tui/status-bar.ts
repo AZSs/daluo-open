@@ -40,6 +40,11 @@ export interface StatusInput {
    * 它进**必留**段：普通态下敲字是命令、不进草稿——这一行不说，用户就是「敲了半天没反应」。
    */
   vim?: VimMode
+  /**
+   * 危险模式是否开着（`spec/tui.md` 刀62：`/danger` 改的就是它）。
+   * `undefined`/`false` ⇒ 整段不出现（常态下这行不该多一个字）；开着时进**必留**段。
+   */
+  danger?: boolean
 }
 
 /** 千位以上折成 `1.2k` / `12k` / `1.2M`（状态栏宽度是稀缺资源；精确值看 `/status`）。 */
@@ -103,6 +108,7 @@ function joinWidth(parts: readonly string[]): { text: string; width: number } {
  * 优先级（**从高到低**，装不下就从末尾丢）：
  * `模型`、`忙闲` → **必留**（「它是谁、它在跑吗」是这一行存在的理由）；vim 模式开着时
  * 前面还要加一段模式字样（`-- 普通 --` / `-- 插入 --`，刀24）——同样是「不看见就会误判」的那一类，故也在必留里；
+ * 危险模式（`spec/tui.md` 刀62）同理：**审查被绕过**这件事不摆在屏上，用户会以为刚才那几刀还在被审。
  * 然后 `上下文水位` > `plan 档`（会不会写盘 > 花了多少）> `累计 token` > `分支` > `上轮耗时` > `成本`。
  *
  * **丢掉的读数有去处**（刀43）：`/status` 面板读**同一份素材**、把它们一条不少地列出来（`sessions.ts`
@@ -110,8 +116,17 @@ function joinWidth(parts: readonly string[]): { text: string; width: number } {
  * 等于这条命令不存在（`/cost` 只给账、`/context` 只给水位）。
  */
 export function statusLine(input: StatusInput, width?: number): string {
-  const 忙闲 = input.busy ? (input.interrupted ? '已中断（再按 Ctrl+C 退出）' : '运行中') : '空闲'
-  const 必留 = [...(input.vim === undefined ? [] : [vim模式字样(input.vim)]), input.model, 忙闲]
+  // 中断标记要**留到下一轮**（刀62 顺带）：只写在「还在收尾」的那几帧里，等于几乎看不见——
+  // 中断与回合收尾之间常常只隔几毫秒（React 一合并就再也画不出来），用户看到的是「按了 Ctrl+C，屏上什么都没变」。
+  const 忙闲 = input.interrupted
+    ? (input.busy ? '已中断（再按 Ctrl+C 退出）' : '已中断')
+    : (input.busy ? '运行中' : '空闲')
+  const 必留 = [
+    ...(input.danger === true ? ['⚠ 危险'] : []),
+    ...(input.vim === undefined ? [] : [vim模式字样(input.vim)]),
+    input.model,
+    忙闲,
+  ]
   const 可选: string[] = []
   if (input.context !== undefined) 可选.push(`ctx ${contextSegment(input.context)}`)
   可选.push(`plan ${input.plan}`)
