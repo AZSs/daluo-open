@@ -473,10 +473,13 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
         setModel((m) => finishAssistant(m, res.reply))
         setLastMs(Date.now() - 起)
         const u = res.usage
-        if (u) {
-          setTokens((t) => ({ prompt: t.prompt + u.promptTokens, completion: t.completion + u.completionTokens }))
-          setLastPrompt(u.promptTokens) // 上下文水位 = **这一轮**发出去多少（不是累计）
-        }
+        if (u) setTokens((t) => ({ prompt: t.prompt + u.promptTokens, completion: t.completion + u.completionTokens }))
+        // 上下文水位（刀50）：**必须是「最后一次请求的实测 prompt」**，不是本轮累加。
+        // 实机事故（2026-10-19）：这里原来写的是 `u.promptTokens`，而 `usage` 是**本 run 所有请求的累加**
+        // ——一轮里十步工具调用 ⇒ 分子变成十份上下文之和，状态栏读出 `ctx 318k/128k (249%)`。
+        // 没量到就**不设**（`undefined` ⇒ 状态栏不出这一格）：宁可没有，也不给一个假水位。
+        // 独立于 `u` 判：`contextTokens` 是日志里的锚点（可能在上一轮），本轮没回 usage 也照样有值。
+        if (res.contextTokens !== undefined) setLastPrompt(res.contextTokens)
         if (res.cost) setCost(res.cost)
         void 刷新分支() // 这一轮里 agent 可能自己换了分支 / 建了 worktree（见 props.git 的注释）
       },

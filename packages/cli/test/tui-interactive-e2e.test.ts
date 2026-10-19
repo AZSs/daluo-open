@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { displayWidth } from '../src/tui/text-width.ts'
+import { formatTokens } from '../src/tui/status-bar.ts'
 
 /**
  * **交互层的真闭环**（spec/tui.md 刀8–刀22）。
@@ -862,12 +863,70 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       await sleep(250)
       tui.write('\r')
       await tui.waitFor((s) => s.includes('干完了。'), 30_000, '回合收尾')
-      // 水位 = **这一轮**的 promptTokens（mock 固定 5）/ 声明的窗口（缺省 128k）
+      // 水位 = **最后一次请求**实测的 prompt（mock 固定 5；这一轮只有一次请求 ⇒ 两种口径同值）/
+      // 声明的窗口（缺省 128k）。**「累加」与「水位」是不是一个数，靠下面刀50 那条分**——这条只钉
+      // 「有请求、有窗口 ⇒ 状态栏出这一格」。
       await tui.waitFor((s) => s.includes('ctx 5/128k'), 10_000, '上下文水位')
       expect(tui.screen(), '累计 token 与水位是两笔账（这里两轮之前都只有这一轮）').toContain('↑5 ↓5 tok')
       expect(tui.screen(), '上一轮耗时').toMatch(/上轮 \d/)
       expect(tui.screen(), '配了定价 ⇒ 出现金额（不是 $0）').toMatch(/\$\d/)
       expect(tui.screen(), '工作区有未提交产物 ⇒ 分支段带改动数').toMatch(/⎇ e2e-status ±\d+/)
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 150_000)
+
+  it('★ 刀50：状态栏的 `ctx` 是**最后一次请求**的 prompt，不是这一轮所有请求相加', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    // **真事故**（2026-10-19 实机截图）：`ctx 318k/128k (249%)`——占比读出 249%。根因不是状态栏画错，
+    // 是喂给它的数：`RunOutput.usage` 是**本 run 所有请求的累加**（`sumUsage`），而一轮里只要调过工具
+    // 就有多次请求，每次都把整份上下文重发一遍 ⇒ 十步工具调用 = 十份上下文相加。
+    //
+    // 判据的构造（`MOCK_LLM_USAGE_STEP=1000`）：让 mock 把 `prompt_tokens` 记成 `1000 × messages 条数`。
+    // 上下文只追加 ⇒ 第二步请求的 messages 比第一步多（`assistant(tool_calls)` + `tool` 两条），
+    // 「最后一次请求」与「全部相加」于是是两个**可算出来的、不同的**数——固定回 5 的 mock 分不开
+    // （5×2 = 10 与「最后一步 5」是巧合性接近，判据会假绿）。
+    const record = join(await tempDir(), 'req.jsonl')
+    const mock = await startMock('tool-then-text', record, undefined, { MOCK_LLM_USAGE_STEP: '1000' })
+    const tui = startTui(cwd, home, mock.port)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      tui.write('先跑一条再答')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('干完了。'), 60_000, '回合收尾')
+
+      // 从 mock 侧拿事实（不信屏幕上重绘出来的字）：两条以上请求 ⇒ 这个场景真有「多步」。
+      const 请求 = (await readFile(record, 'utf8'))
+        .split('\n')
+        .filter((l) => l.trim() !== '')
+        .map((l) => JSON.parse(l) as { body?: { messages?: { role?: string }[] } })
+        .map((x) => x.body?.messages)
+        .filter((m): m is { role?: string }[] => Array.isArray(m))
+      expect(请求.length, '一轮里至少两次请求（先要工具、再答）').toBeGreaterThanOrEqual(2)
+      const 带工具结果 = 请求.filter((m) => m.some((x) => x.role === 'tool'))
+      expect(带工具结果.length, '★ 只有一次请求带着工具结果（多步工具调用的话这条判据要改）').toBe(1)
+      const 末次 = 带工具结果[0]!.length
+      const 全部 = 请求.reduce((a, m) => a + m.length, 0)
+      expect(末次, '两步的 messages 条数必须不同，否则这条判据什么也没判').not.toBe(全部)
+
+      // 水位 = 1000 × 最后一次请求的 messages 条数；**累加** = 1000 × 所有请求条数之和（即错的那个数）
+      const 水位 = formatTokens(1000 * 末次)
+      const 累加 = formatTokens(1000 * 全部)
+      expect(水位, '两个候选读数必须长得不一样，否则反证那句是空的').not.toBe(累加)
+      await tui.waitFor((s) => s.includes(`ctx ${水位}/128k`), 10_000, `上下文水位 ${水位}`)
+      expect(tui.screen(), '★ 不能把这一轮所有请求的 prompt 相加当水位（就是 249% 那个 bug）').not.toContain(`ctx ${累加}/`)
+      // ↑（累计 token）**是**累加，两笔账各走各的：这一步里水位是「最后一次」那个数，
+      // 而 ↑ 比它大（这一轮有两次请求）。**不拿 `全部` 去钉 ↑**：每轮之后还有一次**异步**记忆提取，
+      // 它也会被 mock 记进 record，请求条数随时间自己变——钉死它就成了偶发红。
+      const 屏 = tui.screen()
+      const 累计 = /↑(\d+(?:\.\d+)?)(k?)/.exec(屏)
+      expect(累计, '状态栏要有累计 token 段').not.toBeNull()
+      const 累计值 = Number(累计![1]) * (累计![2] === 'k' ? 1_000 : 1)
+      expect(累计值, '★ 累计 `↑` 必须**大于**水位（一轮里两次请求）——相等说明有人拿同一个数冒充两笔账')
+        .toBeGreaterThan(1000 * 末次)
     } finally {
       tui.kill()
       mock.close()

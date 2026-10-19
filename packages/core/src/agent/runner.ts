@@ -16,9 +16,10 @@ import type { ProjectDocs } from './project-docs.ts'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { childCompactBudget, type ContextBudget } from '../session/context-budget.ts'
+import { childCompactBudget, contextAnchorTokens, type ContextBudget } from '../session/context-budget.ts'
 import { isTextPart, type SessionEvent } from '../session/event/schema.ts'
-import { BUDGET_GUARD_STEP_ID, DEFAULT_SESSION_BUDGET, createBudgetGuardStep, DEFAULT_SUBAGENT_BUDGET, DEFAULT_VERIFY_BUDGET, describeBudgetStop, describeVerifyStop, type BudgetState, type BudgetStopReason, type RunBudget } from './budget.ts'
+import { BUDGET_GUARD_STEP_ID, DEFAULT_SESSION_BUDGET, createBudgetGuardStep, DEFAULT_SUBAGENT_BUDGET, DEFAULT_VERIFY_BUDGET, describeBudgetStop, describeVerifyStop, type BudgetState, type RunBudget } from './budget.ts'
+import type { RunOutput, RunStopReason } from './run-output.ts'
 import { DENIAL_GUARD_STEP_ID, createDenialGuardStep } from '../session/scheduler/steps/denial-guard.ts'
 import { REPEAT_GUARD_STEP_ID, createRepeatGuardStep } from '../session/scheduler/steps/repeat-guard.ts'
 import { PLAN_GUARD_STEP_ID, createPlanGuardStep, describePlanStop, type PlanStop } from '../session/scheduler/steps/plan-guard.ts'
@@ -267,6 +268,8 @@ export interface RunInput {
     limit?: number
     /** 会话级去重/预算状态（chat 传同一对象实现跨轮去重与累计预算；缺省每 run 新建）。 */
     session?: { injected: Set<string>; used: number }
+    /** 授权判定（与 autoExtract 同形）：撤销 projects ⇒ 自动注入整段跳过；缺省 = 不设闸（零回归）。 */
+    authorization?: (scope: 'projects' | 'global') => { allowed: boolean; reason?: string }
   }
   /** 自适应 token 估算器（usage 自校准，压缩阈值用；chat 传共享单例跨 run 累积，缺省每 run 新建）。 */
   tokenEstimator?: import('../session/token-estimator.ts').TokenEstimator
@@ -391,45 +394,9 @@ export interface RunInput {
   teamService?: TeamService
 }
 
-export interface RunOutput {
-  reply: string
-  logFile: string
-  /**
-   * 本会话的 **sessionId**（`G9-02`）：新会话 = 入参那个；`--resume` = 从日志恢复出来的**历史** id
-   * （不是本次新生成的）——结构化输出的 `result.session_id` 取它，别拿文件名猜。
-   */
-  sessionId: string
-  /** 本 run 实际发起的 request 轮数（成本可见性：父级据它判断子运行到底跑了多少）。 */
-  turns?: number
-  /** 本 run 的 token 账（同 `message/assistant.usage` 的命名与语义：没拿到就缺省不写）。 */
-  usage?: import('../llm/client.ts').LlmUsage
-  /**
-   * **累计花费**（`spec/pricing.md` 演进节 / `spec/tui.md` 刀14）：直接取预算状态里那份，壳不重算；
-   * **没配定价 / 模型无价 ⇒ 整块不出现**（口径同 `spec/pricing.md`：缺账不当 0）。
-   */
-  cost?: { total: number; currency: string }
-  /**
-   * run 的结束原因（缺省 = 正常结束）：**预算耗尽**（spec/budget.md）或**目标未确认完成**
-   * （spec/a2-plan-goal.md A2b）。调用方可据它判断「是干完了，还是被截断了」。
-   */
-  stopReason?: RunStopReason
-}
-
-/**
- * run 的结束原因——预算截断 / 完成未被确认（目标未表态 / 改动未核验）/ 循环熔断
- * （拒绝回环 `denial-loop`、无进展重复 `repeat-loop`）。对齐 sirius 的 stopReason 语义。
- */
-export type RunStopReason =
-  | BudgetStopReason
-  | 'goal-incomplete'
-  | 'verification-missing'
-  | 'denial-loop'
-  | 'repeat-loop'
-  | 'plan-unconverged'
-  /** 计划已提交（`exit_plan_mode` 结束回合）——**成功收尾**，不是异常停。 */
-  | 'plan-submitted'
-  /** 溢出自动恢复熔断（连续压缩仍超窗口）——优雅停，非抛异常（spec/compaction.md 演进节）。 */
-  | 'compaction-failed'
+// 对外产物与结束原因搬到了 `run-output.ts`（纯声明，刀50 顺手把 runner 从预算 ceiling 上挪下来）：
+// 这里继续 re-export，既有 `import { RunOutput } from './runner.ts'` 与 `index.ts` 的导出面一个字不变。
+export type { RunOutput, RunStopReason }
 
 /** `concludesTurn` 工具 → 结束原因的**单一映射表**（新增此类工具时只改这一处）。 */
 const TURN_CONCLUSION_STOP_REASONS: Record<string, RunStopReason | undefined> = {
@@ -970,8 +937,11 @@ export class AgentRunner {
     }
     // 返回全量——去重（filter injected）与 limit 都在 request-step 做（先 filter 后 slice，防 top-N 全命中不回填）
     const autoRecall = input.autoRecall
-      ? (query: string): readonly { key: string; content: string }[] =>
-          input.autoRecall!.store.recallRanked(query)
+      ? (query: string): readonly { key: string; content: string }[] => {
+          // 撤销后自动读也要停：否则工具/自动写入被拒，注入仍照常发生。
+          if (input.autoRecall!.authorization?.('projects').allowed === false) return []
+          return input.autoRecall!.store.recallRanked(query)
+        }
       : undefined
     const autoRecallLimit = input.autoRecall?.limit ?? MAX_AUTO_MEMORY_TURN_FACTS
     const memorySession = input.autoRecall?.session ?? { injected: new Set<string>(), used: 0 }
@@ -1119,6 +1089,9 @@ export class AgentRunner {
       // **已中断就跳过**（2026-09-16 真跑查实）：旁路增强不该在用户按下「停止」之后再花一次
       // LLM 调用——既花 token，又把界面吊在"运行中"（服务端会等它跑完才回 /chat）。
       if (input.autoExtract && signal?.aborted !== true) {
+        // **授权闸前置**（2026-10-19）：撤销后连提取的 LLM 调用都不该发生——此前检查在提取之后，
+        // 仍会烧一次调用并把会话内容发出去。撤销时也不落 `memory/extract`（那次提取根本没发生）。
+        if (input.autoExtract.authorization?.('projects').allowed === false) return
         try {
           const extracted = await extractMemories({
             llm: input.autoExtract.llm ?? input.llm,
@@ -1130,11 +1103,6 @@ export class AgentRunner {
           // 「可迁移到哪」的降级为 reject）；`supersede` 走既有 `forget(supersededBy)`——旧条目**封口不删**
           // （invalidate-don't-delete）。**fail-closed**：解析失败 ⇒ `extractMemories` 返回空 ⇒ 一条都不写，
           // 绝不回退「把原始产出直接写进去」。
-          // **授权闸也要罩自动通路**（2026-09-22 自审严重项）：撤销后 autoExtract 不该继续写——
-          // 此前闸只包住三个工具，自动写入照旧，「撤销的是通路」在自动路径上不成立。
-          if (input.autoExtract.authorization?.('projects').allowed === false) {
-            throw new Error('autoExtract: 项目记忆已被撤销授权')
-          }
           const { admitted, rejected } = applyEssenceGate(extracted)
           // **闸的裁决留痕**（G4-01 自审中项）：拒绝理由此前只在内存里，产物里看不出「为什么没记住」。
           // `ignorable: true`（纯诊断，不进 fold）；解析失败 ⇒ 候选为空 ⇒ `failedClosed`（与「都拒了」区分开）。
@@ -1252,6 +1220,8 @@ export class AgentRunner {
     // 收尾时 reply 取**结束回合那个工具的产出**（计划文本）——不能只靠 assistant 文本：实测模型可能全程零文本
     const reply = conclusion ? conclusion.output : lastAssistantText(log)
     const usage = runUsage(log, runStartSeq)
+    // 水位（刀50）：**整份日志**扫（不是 `sinceSeq` 之后）——锚点可能落在上一轮，而压缩边界也可能更早。
+    const contextTokens = contextAnchorTokens(log.snapshot())
 
     // 队列里的 `queued` 项（spec/input-queue.md 决策 2）：这一轮跑完之后当**新一回合**的输入。
     // 递归复用 run() 而不是在同一个 scheduler 里续跑——本仓既有约定是「**用户介入即新 run → 链重置**」
@@ -1280,6 +1250,7 @@ export class AgentRunner {
       // turns 只在配了预算时才有口径（budgetState 由 input.budget 决定存在）——不编造
       ...(budgetState ? { turns: budgetState.turns } : {}),
       ...(usage ? { usage } : {}),
+      ...(contextTokens !== undefined ? { contextTokens } : {}),
       // 成本（刀14）：与 `budgetState.cost` 同一份，没定价就没这个字段（不编造）
       ...(budgetState?.cost !== undefined && budgetState.costCurrency !== undefined
         ? { cost: { total: budgetState.cost, currency: budgetState.costCurrency } }

@@ -276,6 +276,12 @@ var ctxSnap = null   // GET /tokens 的快照（含估算兜底与 baseline.kind
   `server.test.ts` 的 **409→404 前置 race**（HEAD 基线同红同断言）+ 2 条负载/broker 项；同一工作树的
   独立全量 `npx vitest run` 为 `3581 passed | 7 skipped` / **0 failed**。
 
+- **消费方修正（2026-10-19，`spec/tui.md` 刀50）**：TUI 状态栏的 `ctx` 一格长歪成 `318k/128k (249%)`
+  ——它拿的是 `RunOutput.usage.promptTokens`，而那是 **`sumUsage`（本 run 所有请求的累加）**，
+  不是「窗口现在占了多少」（正是上面 Problem Statement 里「没有产出者」那条的现场复发）。
+  修法**不新增口径**：`run()` 现在把 `contextAnchorTokens(log.snapshot())` 作为 `contextTokens`
+  透出去，消费方改吃它。「累计」与「水位」这两个数从此各有一个具名字段，不再靠调用方自觉。
+
 ---
 
 # 演进（2026-10-14 第 107 批）：分项预算与前缀归因（`G1-36`/`G1-37`，只读核对）
