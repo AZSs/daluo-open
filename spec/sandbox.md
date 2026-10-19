@@ -88,7 +88,7 @@ _Avoid_: 把 sandbox 规则硬编码进 policy（policy 是 plugin 可插拔的�
 | 包管理器（⇒ 可引入任意代码） | 能装包就能落任意代码；sandbox 是**黑名单**（只禁破坏面、不枚举 bash 依赖）⇒ 不约束「引入什么」 | 本文件 §1「黑名单而非白名单」 |
 | 插件 / 扩展代码 | 与本进程**同权限**（本仓插件 = 进程内 cordis 插件，能力面就是 cordis 已有的，非独立沙箱） | `spec/plugin-system.md:7,28-31` |
 | 网络 | **按档不同，别一句话概括**：seatbelt `(deny network*)` ✓ 实测（`:47`）；bwrap `--unshare-net` ✓ 真跑（`:182`）；`unshare` 档禁网由 `--net` 内核强制、S4 已真验（`:452,460`）；**`win32` 无后端 ⇒ 无沙箱**（缺口，`:130-132`） | 本文件 §1 + 各「演进」节 |
-| `danger-full` 档 | **不受沙箱约束**（决策文案里明写「将以无约束方式执行」） | 本文件「演进 2」 |
+| `danger-full` 档 | **同样挂沙箱**（写限 `workspace`、禁网）：档位只决定**问不问**，不决定挂不挂——`policy.ts` 的 `bashInput` 无条件注入。此前这里写的「不受沙箱约束」是**错的**，实测 `DALUO_PROFILE=danger-full daluo policy check 'echo hi > /tmp/x'` 回的正是「会挂 OS 沙箱」；所谓「无约束」只发生在**没有后端**的平台（那时 `bareRunCaveat` 才提，且只在 ask 文案里——`danger-full` 不问，所以看不到） | `agent/policy.ts`（`bashInput` / `bareRunCaveat`） |
 
 **上游同口径（pi，2026-09-22 实读）**：pi `docs/security.md:35` 写清了**为什么它干脆不内置沙箱**——
 

@@ -48,6 +48,25 @@ describe('daluo policy check（权限预检）', () => {
     expect(r.out, '别让用户把「会问」读成「会批」').toContain('批准与否由人决定')
   })
 
+  /**
+   * 危险模式（`DALUO_DANGER`）在真会话里把档位**钉**成 danger-full（`cli-shared` 的 setupSession）。
+   * 预检此前只看 `DALUO_PROFILE` ⇒ `DALUO_DANGER=1 DALUO_PROFILE=read-only` 时答「需要用户确认」，
+   * 而真会话根本不问——预检与真会话两张答案，比没有预检更坏。
+   */
+  it('★ 危险模式：档位被钉成 danger-full（不是照 DALUO_PROFILE 算），且**说明审查也一并绕过**', async () => {
+    const cwd = await tempDir()
+    const r = await runPolicyCheckCommand({ args: ['check', 'npm test'], cwd, env: { DALUO_DANGER: '1', DALUO_PROFILE: 'read-only' } })
+    expect(r.out, '真会话不问，预检就不该说「会问」').toContain('档位 danger-full')
+    expect(r.out).toContain('结论：**放行**')
+    expect(r.out, '★ 预检只判 policy 一层，别让「放行」被读成「过了所有门」').toContain('Guardian 审查也一并绕过')
+    // 显式 --profile 仍压过环境（预检要能问「换个档会怎样」）
+    const 指定 = await runPolicyCheckCommand({ args: ['check', 'npm test', '--profile', 'read-only'], cwd, env: { DALUO_DANGER: '1' } })
+    expect(指定.out).toContain('档位 read-only')
+    // 没有危险模式时不多这一行（常态下别加噪音）
+    const 常态 = await runPolicyCheckCommand({ args: ['check', 'ls -la'], cwd, env: {} })
+    expect(常态.out).not.toContain('危险模式')
+  })
+
   it('★ 参数面：--profile 覆盖 env；坏档位/缺命令/未知动作都**拒**（不静默按缺省档算）', async () => {
     const cwd = await tempDir()
     const 覆盖 = await runPolicyCheckCommand({ args: ['check', 'npm install', '--profile', 'read-only'], cwd, env: {} })
