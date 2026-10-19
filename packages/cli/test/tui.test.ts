@@ -487,6 +487,49 @@ describe('TUI markdown 避头尾（spec/tui.md 刀35）', () => {
   })
 })
 
+/**
+ * 刀36：**块级前缀要先从折行可用宽里扣掉**（引用块的 `│ `、列表的 `• ` / `10. `）。
+ *
+ * 起因：引用块是「内层先按全宽折一遍 → 外层加 `│ ` 再折一遍」，内层折出来的行已经吃满全宽，
+ * 加 2 列前缀就超 ⇒ 外层只能把每行再断一次，引文折成一串残行（12 列下实测 `│ 话，` / `│ 不` /
+ * `│ 会撞脸吧。`）。判据因此盯的是「**除最后一行外，每行都吃到大致的满宽**」——残行一眼就能量出来。
+ */
+describe('TUI 引用块与列表：块级前缀先扣宽（spec/tui.md 刀36）', () => {
+  const 宽 = 12
+
+  /** 除最后一行外，每行都得接近满宽（残行 = 折了两次的痕迹）。 */
+  const 无残行 = (行: string[], 上限: number, 前缀宽: number): void => {
+    for (const l of 行.slice(0, -1)) {
+      expect(displayWidth(l), `折出了残行：${JSON.stringify(l)}`).toBeGreaterThanOrEqual(上限 - 前缀宽)
+    }
+  }
+
+  it('★ 引用块：正文按「全宽 − 2」折，不再折出 `│ 不` 这种残行', () => {
+    const 行 = renderMarkdownToAnsi('> 甲乙丙丁戊，己庚辛壬癸子丑寅卯', undefined, 宽).split('\n').filter((l) => l !== '')
+    expect(行, '四行，每行都是满的（旧实况：六行残行）').toEqual(['│ 甲乙丙丁', '│ 戊，己庚辛', '│ 壬癸子丑寅', '│ 卯'])
+    for (const l of 行) expect(displayWidth(l)).toBeLessThanOrEqual(宽)
+    无残行(行, 宽, 2)
+  })
+
+  it('★ 引用块里的嵌套列表也跟着扣宽（前缀一层层加起来，不靠外层再折）', () => {
+    const 行 = renderMarkdownToAnsi('> - 甲乙丙丁戊己庚辛', undefined, 宽).split('\n').filter((l) => l !== '')
+    expect(行).toEqual(['│ • 甲乙丙丁', '│   戊己庚辛'])
+  })
+
+  it('★ loose list：item 正文（`paragraph`）也先扣前缀宽，续行不出现残行', () => {
+    const 行 = renderMarkdownToAnsi('- 甲乙丙丁戊己庚辛壬癸子丑寅卯\n\n- 第二项也是很长的一句中文内容', undefined, 14)
+      .split('\n').filter((l) => l !== '')
+    for (const l of 行) expect(displayWidth(l), `超宽：${JSON.stringify(l)}`).toBeLessThanOrEqual(14)
+    // 每一项按「14 − 2」折：残行的样子是「一条只剩两个字」的尾巴（旧实况每项都折出三条）
+    expect(行).toEqual(['• 甲乙丙丁戊己', '  庚辛壬癸子丑', '  寅卯', '• 第二项也是很', '  长的一句中文', '  内容'])
+  })
+
+  it('不给宽 ⇒ 老外观逐字不变（纯函数调用方不受影响）', () => {
+    expect(renderMarkdownToAnsi('> 甲乙丙丁戊，己庚辛壬癸子丑寅卯')).toBe('│ 甲乙丙丁戊，己庚辛壬癸子丑寅卯')
+    expect(renderMarkdownToAnsi('- 甲\n- 乙')).toBe('• 甲\n• 乙')
+  })
+})
+
 describe('TUI 流式 markdown 切块（spec/tui.md 刀6）', () => {
   it('按 marked 顶层块边界切；末尾内容块为未稳定尾部、块内含其尾随空行', () => {
     // lexer：['a', '\n\n', 'b', '\n\n'] → 内容块 2 个 → 前一个稳定、后一个为尾部
