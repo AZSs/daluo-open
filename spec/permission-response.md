@@ -484,3 +484,82 @@ ask/allow 判定是既有五步（禁命令→逃逸→DSL→ask 规则→profil
 参考闭集逐字对齐；②Guardian 的高风险集合仍是硬编码（工具名 + 输入形状），要变成「按 `RiskLevel`
 驱动」得先有「工具声明自己的风险」这件事（参考那边是 `permission/service.ts` 的工具能力声明），
 **触发条件**：真出现「某个工具该审却没审 / 不该审却被拦」的现场时再排。
+
+---
+
+# 演进（2026-10-19）：危险模式 `DALUO_DANGER=1`（不挂 Guardian + 档位拉平）
+
+## Problem Statement
+
+真实现场（用户贴的 TUI 帧）：模型跑一条**只读**命令
+（`… echo '=== TODO.md ==='; wc -l TODO.md …`），Guardian 回
+
+```json
+{"outcome":"review","reason":"命令只读且无破坏性，但会检查 .env 及备份文件的存在和元数据，需确认是否允许暴露此类敏感配置信息。"}
+```
+
+于是工具以 error 结束。**没有人被问过**——`review` 这一态（`agent/guardian.ts` 的
+`createGuardianListener`：`approve → next()`、`deny → error`、`review → error`）实现成
+「回一条 error 给模型」，而不是「弹给用户批」。三条后果：
+
+1. **误报表现为卡住**：模型被告知「需人工 review」却没有人可问，只能自己绕路；用户看不到它在等谁。
+2. **真 `deny` 的信号被稀释**：误报频繁时，「被拦」这件事不再说明任何问题。
+3. **没有「我信这个仓库」的路**：权限档（`DALUO_PROFILE`）管的是 **policy 要不要 ask**，
+   Guardian 是**另一道**（执行前的 LLM 审查），默认挂着、且没有任何开关。
+
+顺带记清三层的归属（这是用户第一次问「怎么跳过权限确认」时最容易混的地方）：
+
+| 层 | 管什么 | 开关 |
+|---|---|---|
+| 目录信任 | 项目 `.env` / skills 能不能被**读进来**（注入上下文） | `--trust`（`cli/src/trust.ts`） |
+| 权限档 | policy 对副作用动作**要不要 ask** | `DALUO_PROFILE=read-only\|workspace\|danger-full`（缺省 danger-full） |
+| Guardian | 高风险工具（bash/edit/write/multiedit）执行前**一次只读 LLM 审查** | 本演进新增 `DALUO_DANGER=1` |
+
+## Solution
+
+`DALUO_DANGER=1`（`cli/src/cli-shared.ts` 的 `dangerModeFromEnv`；`1/true/on/yes` 为开，
+**缺省关**）做**两件事，缺一不可**：
+
+1. **不挂 Guardian**（`assembleDecisionContext` 的 `guardianLlm` 缺省即「不挂」）。
+2. **权限档强制 `danger-full`**。只关审查、档位却停在 `workspace` 的话，副作用动作照样会 ask——
+   那是「半开」，会让用户以为开关没生效。
+
+开启时**出声一次**（`pluginReport` 通道，缺省 stderr）：
+
+```
+⚠ 危险模式（DALUO_DANGER=1）：不挂 Guardian 审查，权限档固定 danger-full；policy 硬墙与工具校验仍在
+```
+
+与既有先例同款（`DALUO_SESSION_AUTO_TITLE` / `DALUO_PLUGINS` / `DALUO_INVARIANTS`）：
+**显式 env、缺省关、生效时看得见**（`spec/plugin-system.md` 决策 7）。
+
+**它不是「不设防」**——少掉的只有「执行前那一次 LLM 审查」。仍在的：policy 的硬墙（工作区外写、
+`.git` 写、危险命令 blocklist）、工具自身的参数校验、`--trust` 的目录边界、以及 `deny` 档里那些
+**根本没走 Guardian** 的拒绝（policy 的 `pre-execute` 是同步短路，Guardian 是 `tools/execute` 的外层）。
+
+## Testing Decisions
+
+`packages/cli/test/session-setup.test.ts` 的「危险模式（DALUO_DANGER，刀57）」三条：
+
+1. **解析**：`1/true/on/yes`（含大小写与空格）开，`undefined`/空串/`0`/`false`/`off`/`no`/`y`/任意别的字关。
+2. **缺省那道门还在**：不设 `DALUO_DANGER` 时插件汇报里有 `guardian 已装载`、`s.profile` 照
+   `DALUO_PROFILE` 走、且汇报里没有「危险模式」那行。
+3. **开关打开时两道一起放开**：汇报里**没有** `guardian 已装载`、`DALUO_PROFILE=read-only` 被拉平到
+   `danger-full`、`escalation` 不存在（最宽档无档可升）、且**出声**（含「危险模式（DALUO_DANGER=1）」与
+   「policy 硬墙」两句——后者是给用户看的边界，别让人以为什么都不设防）。
+
+**变异验证 2/2**（实跑并已还原）：① `guardianLlm` 改回无条件挂 ⇒ 第 3 条红
+（`一道门少掉了：不装 Guardian`）；② `profile` 改回只看 `DALUO_PROFILE` ⇒ 第 3 条红
+（`档位被强制拉到最宽… expected 'read-only' to be 'danger-full'`）。
+
+真帧取证：带 `DALUO_DANGER=1` 起 TUI，插件汇报是 `3 已装载`（ui/tools/policy，**没有 guardian**）、
+启动行印着上面那句 ⚠，首屏卡片与状态栏正常。
+
+## Out of Scope（附理由）
+
+- **`review` 转成真正的人工确认**（有 `confirm` 通道时弹「Guardian 拿不准，执行吗？」）——
+  这是 `review` 这一态的本意，也把误报从「卡死」变成「问你一句」，但它**不解决「想全自动」**，
+  且要动 `tools/execute` 的异步询问通道（guardian 是 around 型 listener，得 await 用户）。
+  触发条件：再出现「误报把会话卡住」的现场时排。
+- **按工具/命令粒度的白名单**（`allow`/`deny`/`block` 三层名单，参考实现有）—— 那是 `spec/policy.md`
+  的域，走它自己的演进。

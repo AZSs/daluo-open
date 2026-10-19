@@ -520,16 +520,29 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
     const 请求数 = async (): Promise<number> => (await readFile(rec, 'utf8')).trim().split('\n').filter(Boolean).length
     try {
       tui.write('/')
-      // 敲 `/` 就弹列表。命令表早就长过一屏（`MAX_MENU_ROWS` 6），所以这里断言的是
-      // **第一屏** + 「还有更多」的提示——列表是提示不是内容，截断是它该做的事；
-      // 但**不能截得没痕迹**（用户得知道还有没看见的）。
-      // 第一屏是哪 6 条由 `commands.ts` 的字母序定，**加一条命令就会换人**：刀25 加了
-      // `/context` `/cost` 之后，原先这条「第一屏里有 `/help` `/model`」的期望就不成立了
-      // （那两条被挤去了第二屏）。判据改成按**屏上确实有**的那几条写，另外补一句「挤下去的确实不在」。
+      // 敲 `/` 就弹列表。命令表长过一屏，一屏摆几行由**终端高度**算（刀56：`⌊行/2⌋-3`，夹在 4–12），
+      // 摆不下的**滚出来**，不再截断成「…还有更多（继续打字收窄）」——那条提示的问题是 `/vim`
+      // 这类排在字母序末尾的命令**根本选不到**，而收窄的前提是你已经知道要打什么。
+      // 第一屏是哪几条由 `commands.ts` 的字母序定，**加一条命令就会换人**：刀25 加了 `/context`
+      // `/cost` 之后，原先「第一屏里有 `/help` `/model`」的期望就不成立了（被挤去了第二屏）。
+      // 判据改成按**屏上确实有**的那几条写，另外补一句「挤下去的确实不在」。
       await tui.waitFor((s) => s.includes('/clear') && s.includes('/compact') && s.includes('/context'), 5_000, '补全列表')
       expect(tui.screen()).toContain('/cost')
       expect(tui.screen(), '第一屏装不下的（字母序在后）不该在屏上').not.toMatch(/\/vim\s/)
-      expect(tui.screen(), '被截掉的候选要有一行「还有更多」').toContain('…还有更多')
+      expect(tui.screen(), '★ 摆不下的要有读数：下面还有几条').toMatch(/↓ 下面还有 \d+ 条/)
+      expect(tui.screen(), '★ 第一屏不该有「上面还有」（游标在最上面）').not.toMatch(/↑ 上面还有/)
+
+      // ★ 刀56 的另一半：**滚到底能选到最后一条**。以前这条路是不存在的（被 slice 掉的候选
+      // 连游标都走不到），所以这一条判的是「以前做不到的事现在做到了」。
+      // 一写一键、且**之间要留缝**：一口气写完一串 `\x1b[B` 会被 ink 当成一个畸形键（同刀1 那条注释）。
+      // **不按固定次数**：列表在末尾绕回开头（浮层那份 `↑↓` 是循环的），按 16 次会正好回到第 1 条。
+      for (let i = 0; i < 30 && !/▸ \/vim/.test(tui.screen()); i++) { tui.write('\x1b[B'); await sleep(60) }
+      await sleep(400)
+      expect(tui.screen(), '★ 滚到底：字母序最后一条 `/vim` 现在选得到').toMatch(/▸ \/vim/)
+      expect(tui.screen(), '★ 滚起来之后上面也有读数').toMatch(/↑ 上面还有 \d+ 条/)
+      for (let i = 0; i < 30 && !/▸ \/clear/.test(tui.screen()); i++) { tui.write('\x1b[A'); await sleep(60) }
+      await sleep(400)
+      expect(tui.screen(), '回到顶：第一屏那几条又回来了').toMatch(/▸ \/clear/)
 
       // 过滤 + 前缀命中优先（`/e` 想要 exit 而不是只是「含 e」的 clear）
       tui.write('st')
@@ -2386,13 +2399,16 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
         }
       }
 
-      // ── ① 补全表：6 条候选 + 一行「还有更多」，且每条都自成一行 ─────────────────
+      // ── ① 补全表：12 条候选 + 一行「下面还有」，且每条都自成一行 ────────────────
+      // 12 = 刀56 的上限算式 `clamp(⌊34/2⌋-3, 4, 12)`（34 行终端）。这一条判的是
+      // 「每条自成一行」与「行数与 `menuRows` 对得上」——候选表是 `height` 算式的一项。
       tui.write('/')
       await tui.waitFor((s) => s.includes('/clear') && s.includes('/compact'), 5_000, '补全列表')
       const 行1 = await 帧()
       expect(行1.length, '整帧照旧占满 34 行（折出来的行会挤掉消息区）').toBe(34)
-      expect(候选块(行1, 7)[6], '截断要有痕（列表是提示不是内容）').toContain('…还有更多')
-      每条独立(候选块(行1, 7).slice(0, 6))
+      const 块1 = 候选块(行1, 13)
+      expect(块1.at(-1), '★ 摆不下的要有读数（刀56：滚，不再截断成「…还有更多」）').toContain('↓ 下面还有')
+      每条独立(块1.slice(0, -1))
       // 收窄之后行数跟着变（`/co` 命中 compact/context/cost 三条）
       tui.write('co')
       await sleep(300)

@@ -272,6 +272,9 @@ async function main() {
         '      daluo memory [ls|revoke|grant] [--global|--project <路径>]   记忆授权（`daluo auth` 的兼容入口；无需凭证）\n' +
         '      daluo config                配置 LLM 凭证（写入用户级配置）\n' +
         '\n选项: --trust                    信任当前目录（跳过确认，CI 用）',
+        '\n环境: DALUO_PROFILE=read-only|workspace|danger-full   权限档（缺省 danger-full）',
+        '\n      DALUO_DANGER=1             危险模式：不挂 Guardian 审查 + 权限档固定 danger-full',
+        '\n                                 （policy 硬墙与工具校验仍在；开启时启动行会明说）',
     )
     process.exit(EXIT.input) // usage 错误稳定退出码（EXIT.input）
   }
