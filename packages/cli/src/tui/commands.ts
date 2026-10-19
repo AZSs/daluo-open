@@ -118,6 +118,35 @@ export function isKnownCommand(name: string): boolean {
 }
 
 /**
+ * 命令名**怎么理解**（刀51）：精确命中 > 唯一前缀 > 歧义 > 没有这条。
+ *
+ * 为什么要有它：用户实机敲 `/r` 想 resume，得到的是一句「没有 /r 这条命令」——而 `/r` 明明
+ * 指向三个以 r 开头的命令（`rename` / `resume` / `rewind`）。补全列表在输入时确实列了这三条，
+ * 但**回车那一刻列表就关了**，于是「有候选」这件事在报错里一个字都没有。同类工具
+ * （`claudecode` / `codex`）都接受唯一前缀，歧义时点名候选。
+ *
+ * 三条边界：
+ * ① **精确命中优先**（将来若真有一条命令叫 `r`，它不会被前缀规则抢走）；
+ * ② **只在前缀唯一时才当作它**：歧义绝不猜——`/re` 猜 `resume` 会把「想 rename 的人」送去换会话，
+ *    那是比报错更糟的静默错误；
+ * ③ 大小写不敏感（与 `parseCommand` 同一口径）。
+ */
+export type CommandLookup =
+  | { kind: 'exact' | 'prefix'; name: string }
+  | { kind: 'ambiguous'; candidates: string[] }
+  | { kind: 'none' }
+
+export function lookupCommand(name: string): CommandLookup {
+  const lower = name.toLowerCase()
+  if (lower === '') return { kind: 'none' }
+  if (SLASH_COMMANDS.some((c) => c.name === lower)) return { kind: 'exact', name: lower }
+  const 候选 = SLASH_COMMANDS.filter((c) => c.name.startsWith(lower)).map((c) => c.name)
+  if (候选.length === 1) return { kind: 'prefix', name: 候选[0]! }
+  if (候选.length > 1) return { kind: 'ambiguous', candidates: 候选 }
+  return { kind: 'none' }
+}
+
+/**
  * `/help` 与帮助面板共用的正文（纯数据，便于断言）。
  *
  * 给了 `内容宽` 就**按宽折行**（刀29）：帮助是**文档**——宁可折也不裁（裁掉尾巴等于把一句操作
@@ -135,6 +164,9 @@ export function helpLines(内容宽?: number): string[] {
   const 缩进 = ' '.repeat(GUTTER)
   const 命令 = SLASH_COMMANDS.map((c) => `${缩进}/${c.name}${c.args ? ` ${c.args}` : ''}  —  ${c.describe}`)
   const 键位 = KEY_BINDINGS.map((k) => `${缩进}${k.keys}  —  ${k.action}`)
-  const 行 = ['命令：', ...命令, '', '键位：', ...键位]
+  // 前缀这一行（刀51）：不写出来，用户就不知道 `/res` 能当 `/resume` 用——实机上他敲了 `/r`，
+  // 得到一句「没有 /r 这条命令」，于是以为 resume 功能不存在。放在**命令表末尾**（读完表才需要这条通则）。
+  const 通则 = `${缩进}（命令名可只打前缀：唯一时直接执行，如 \`/res\` = \`/resume\`；不唯一时点名候选）`
+  const 行 = ['命令：', ...命令, 通则, '', '键位：', ...键位]
   return 内容宽 === undefined ? 行 : 行.flatMap((l) => wrapToWidth(l, 内容宽, GUTTER * 2))
 }

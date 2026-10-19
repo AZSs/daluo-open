@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  commandName, filterCommands, helpLines, isCommandInput, isKnownCommand, KEY_BINDINGS, parseCommand,
+  commandName, filterCommands, helpLines, isCommandInput, isKnownCommand, KEY_BINDINGS, lookupCommand, parseCommand,
   SLASH_COMMANDS,
 } from '../src/tui/commands.ts'
 import { bodyLines, emptyTui, clearMessages, pushSystem, submitUser, 起手提示 } from '../src/tui/screen.ts'
@@ -58,6 +58,33 @@ describe('TUI 斜杠命令（commands，spec/tui.md 刀9）', () => {
   it('isKnownCommand：表内为真、表外为假（执行前校验，避免静默交给模型）', () => {
     expect(isKnownCommand('help')).toBe(true)
     expect(isKnownCommand('nope')).toBe(false)
+  })
+
+  // 刀51：实机反馈「使用 resume 命令，没有出现之前的 session」——他敲的是 `/r`，
+  // 而旧版对 `/r` 只回一句「没有 /r 这条命令」。`/r` 确实指向三条以 r 开头的命令，
+  // 这件事必须说出来（歧义点名候选），而唯一前缀（`/res`）应当直接当它就是 `/resume`。
+  it('lookupCommand：精确命中优先，其次唯一前缀（`/res` ⇒ resume）', () => {
+    expect(lookupCommand('resume')).toEqual({ kind: 'exact', name: 'resume' })
+    expect(lookupCommand('RES')).toEqual({ kind: 'prefix', name: 'resume' })
+    expect(lookupCommand('cos')).toEqual({ kind: 'prefix', name: 'cost' })
+  })
+
+  it('lookupCommand：歧义只点名候选，绝不猜（`/r` 三条、`/re` 三条）', () => {
+    expect(lookupCommand('r')).toEqual({ kind: 'ambiguous', candidates: ['rename', 'resume', 'rewind'] })
+    // `re` 同样三条前缀命中——把它猜成 resume 会把「想 rename 的人」送去换会话
+    expect(lookupCommand('re')).toEqual({ kind: 'ambiguous', candidates: ['rename', 'resume', 'rewind'] })
+    expect(lookupCommand('ren')).toEqual({ kind: 'prefix', name: 'rename' })
+  })
+
+  it('lookupCommand：表外与空名给 none（执行前仍要能报「没有这条」）', () => {
+    expect(lookupCommand('zzz')).toEqual({ kind: 'none' })
+    expect(lookupCommand('')).toEqual({ kind: 'none' })
+  })
+
+  it('lookupCommand 与命令表不脱节：每条命令的完整名字都必须精确命中（不会被前缀规则抢走）', () => {
+    for (const c of SLASH_COMMANDS) {
+      expect(lookupCommand(c.name), `/${c.name} 应精确命中`).toEqual({ kind: 'exact', name: c.name })
+    }
   })
 
   it('命令表：名字唯一、都有说明、不带前导斜杠（表本身的自洽性）', () => {
