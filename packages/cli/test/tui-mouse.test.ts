@@ -5,7 +5,7 @@
  * 一次真 pty 只能量到「上滚一格」，量不到 `Shift+滚轮`、量不到「一个 chunk 里挤了好几格」。
  */
 import { describe, expect, it } from 'vitest'
-import { 关鼠标, 开鼠标, 滚轮行数, 滚轮步长 } from '../src/tui/mouse.ts'
+import { 关鼠标, 开鼠标, 是鼠标序列, 滚轮行数, 滚轮步长 } from '../src/tui/mouse.ts'
 
 describe('鼠标滚轮（mouse，刀49）', () => {
   it('★ 上滚 / 下滚：正负与 `scrollByLines` 的 delta 同号（正 = 往上看更早）', () => {
@@ -45,5 +45,26 @@ describe('鼠标滚轮（mouse，刀49）', () => {
     expect(关鼠标).toContain('?1000l')
     expect(开鼠标.split('?').length, '开').toBe(3)
     expect(关鼠标.split('?').length, '关').toBe(3)
+  })
+
+  // 刀52：实机点一下消息区，输入区长出 `› [<0;21;33M[<0;21;33M`（按下 + 松开各一条）。
+  // `滚轮行数` 对这串返回 0，而 0 在 `app.ts` 里意味着「不是滚轮，继续往下走」⇒ 当成打字插进输入区。
+  // 所以除了「认滚轮」，还要能回答「这**整段**就是鼠标事件吗」。
+  it('★ `是鼠标序列`：点击 / 松开 / 拖动 / 连缀多段都算（不认出来就会变成输入区里的字符）', () => {
+    expect(是鼠标序列('[<0;21;33M'), '左键按下').toBe(true)
+    expect(是鼠标序列('[<0;21;33m'), '松开（小写 m）').toBe(true)
+    expect(是鼠标序列('[<32;21;33M'), '拖动').toBe(true)
+    expect(是鼠标序列('[<64;10;5M'), '滚轮（滚轮分支先接，这里只是不该漏）').toBe(true)
+    expect(是鼠标序列('[<0;21;33M[<0;21;33m'), '★ 按下+松开挤在同一个 chunk（实机就是这个形态）').toBe(true)
+    expect(是鼠标序列('\u001b[<0;21;33M'), 'ESC 没被切掉时也认').toBe(true)
+  })
+
+  it('★ `是鼠标序列` 不误吞真实文本：混进了别的东西就不是（整段都必须是鼠标事件）', () => {
+    expect(是鼠标序列(''), '空串').toBe(false)
+    expect(是鼠标序列('a')).toBe(false)
+    expect(是鼠标序列('[<0;21;33M你好'), '贴在鼠标序列后面的正文').toBe(false)
+    expect(是鼠标序列('x[<0;21;33M'), '前面有字符').toBe(false)
+    expect(是鼠标序列('[<64;10;5'), '半截序列（还没收完）').toBe(false)
+    expect(是鼠标序列('[A'), '普通方向键序列').toBe(false)
   })
 })

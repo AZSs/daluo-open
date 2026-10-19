@@ -2689,4 +2689,40 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       mock.close()
     }
   }, 120_000)
+
+  it('★ 刀52：点一下鼠标不会在输入区留下 `[<0;…M`（点击/松开也是 SGR 序列，ink 不认它们）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMock('text')
+    const tui = startTui(cwd, home, mock.port)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      // 草稿里先放一个字：点击之后它必须**一个字都不变**（不增不减）
+      tui.write('甲')
+      await tui.waitFor((s) => s.includes('甲'), 5_000, '草稿上屏')
+
+      // 实机原样：点一下消息区 = 按下 + 松开两条序列（用户截图里输入区长出两段 `[<0;21;33M`）
+      tui.write('\u001b[<0;10;5M')
+      await sleep(150)
+      tui.write('\u001b[<0;10;5m')
+      await sleep(500)
+      const 屏 = tui.screen()
+      expect(屏, '★ 点击不该把转义序列的残片打进输入区（就是 `[<0;21;33M` 那个 bug）').not.toContain('[<0;')
+      expect(屏, '草稿原样在（点击不改文本）').toContain('甲')
+
+      // 再点几下也照样干净（每点一次多一串 = 用户看到的「越点越长」）
+      for (let i = 0; i < 3; i++) { tui.write('\u001b[<0;12;7M'); await sleep(120); tui.write('\u001b[<0;12;7m'); await sleep(120) }
+      await sleep(400)
+      expect(tui.screen(), '连点多次仍然没有残片').not.toContain('[<0;')
+
+      // 滚轮仍然工作：点击的修复不该把滚轮一起吞掉（刀49 的能力必须还在）
+      tui.write('\u001b[<64;10;5M')
+      await sleep(300)
+      expect(tui.screen(), '滚轮序列同样不该在输入区留下残片').not.toContain('[<64;')
+      expect(tui.raw(), '鼠标上报仍开着（刀49 的 `?1000h`）').toContain('\u001b[?1000h')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 120_000)
 })

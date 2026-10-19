@@ -46,7 +46,7 @@ import { matchHistory, searchIndex, searchPreview, type SearchState } from './hi
 import { applyMention, mentionAt, rankPaths } from './files.ts'
 import { dialogMove, openDialog, type DialogItem, type DialogState } from './dialog.ts'
 import { panelActions, type SwitchPayload } from './panels.ts'
-import { 关鼠标, 开鼠标, 滚轮行数 } from './mouse.ts'
+import { 关鼠标, 开鼠标, 是鼠标序列, 滚轮行数 } from './mouse.ts'
 import { 是Shell输入, shellActions } from './shell-mode.ts'
 import { useDraftTools } from './draft.ts'
 import type { Theme } from './theme.ts'
@@ -547,6 +547,11 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       else scroll(轮)
       return
     }
+    // ⓪⁗ 滚轮**之外**的鼠标事件（刀52）：点击 / 拖动 / 松开也是同一套 SGR 序列，而 ink 不认它们 ——
+    // 不在这里吞掉，就会被当成「用户打了这些字符」插进输入区（实机：点一下消息区长出
+    // `› [<0;21;33M[<0;21;33M`，按下与松开的各一条）。与滚轮同一位置：**先于所有浮层**，
+    // 否则面板开着时点击会变成面板的过滤词。什么都不做就是正确行为（本刀不引入点击语义）。
+    if (是鼠标序列(input)) return
 
     // ⓪～⑤ 浮层的键先归浮层（模态层 / 帮助面板 / 历史搜索 / 补全列表）：优先级与逐段理由在
     // `overlay-keys.ts`；返回 `true` = 这一键已被浮层处置，返回 `false` = 与浮层无关，照常往下走。
