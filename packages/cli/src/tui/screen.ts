@@ -361,12 +361,12 @@ function plainLines(e: TuiEntry, 宽?: number): string[] {
 const 提示长 = [
   '说一句话就开始（Enter 提交，Ctrl+J 换行）',
   '? 键位与命令 · @ 提文件 · ! 跑本机命令 · /model 换模型',
-  'PgUp/PgDn 翻页 · Ctrl+O 折叠 · Ctrl+C 退出',
+  '滚轮 / PgUp 翻页 · Ctrl+O 折叠 · Ctrl+C 退出',
 ]
 const 提示短 = [
   '说一句话就开始（Enter 提交）',
   '? 键位 · @ 提文件 · /model 换模型',
-  'PgUp/PgDn 翻页 · Ctrl+C 退出',
+  '滚轮 / PgUp 翻页 · Ctrl+C 退出',
 ]
 
 /**
