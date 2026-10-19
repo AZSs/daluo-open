@@ -42,7 +42,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { name: 'rename', args: '<新名字>', describe: '给本会话起个名字（落进会话日志，daluo ls 里按它显示）' },
   { name: 'resume', describe: '切到历史会话（列 .daluo/sessions 里的会话，Enter 切过去）' },
   { name: 'rewind', args: '[seq]', describe: '把对话与工作区文件一起退回某一刻（源会话一个字不改；省略 seq 会列出可回的位置）' },
-  { name: 'status', describe: '当前模型 / 计划档 / token / 会话与日志位置（只读面板）' },
+  { name: 'status', describe: '模型 / 计划档 / 水位 / token / 耗时 / 分支 / 成本 + 会话与日志位置（只读面板；状态栏装不下而丢掉的读数在这儿）' },
   { name: 'theme', args: '[system|dark|light]', describe: '主题：跟随终端 / 深色 / 浅色（写进设置，与网页端同一份偏好）' },
   { name: 'vim', args: '[on|off]', describe: 'vim 按键模式：输入区分「普通/插入」两态（不带参数就切换；写进设置）' },
 ]

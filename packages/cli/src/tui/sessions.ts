@@ -14,6 +14,7 @@ import type { SessionMeta } from '../ls.ts'
 import { truncate } from '../ls.ts'
 import type { DialogItem } from './dialog.ts'
 import type { TuiEntry } from './screen.ts'
+import { formatDuration, 状态段文案, type StatusInput } from './status-bar.ts'
 
 /** 某一刻说了什么（`/rewind` 的锚点标签要它——「seq 12」对用户不是可读的位置）。
  *  结构定义在这一侧（纯数据），读它的事件在 `resume.ts`。 */
@@ -214,17 +215,25 @@ export function rewindExtra(r: RevertToMessageResult): string[] {
 /**
  * `/status` 面板的条目（刀16；刀17b 起读**壳那份会话镜像**——换会话后这几行跟着变，
  * 这也是「换会话有没有真的生效」在屏上的答案）。
+ *
+ * 素材就是**状态栏那一份**（刀43）：状态栏装不下时从尾部丢读数（窄终端里分支/耗时/成本会
+ * 一个都看不见），这个面板是它们的去处——两处各采一份素材，迟早会漂成两种说法。
+ * 缺的段照旧**不出现**（`undefined` ⇒ 不占一行），不是写「未知」。
  */
 export function statusItems(o: {
-  模型: string
-  计划档: string
-  tokens: { prompt: number; completion: number }
+  素材: StatusInput
   会话: SessionFacts
 }): DialogItem[] {
+  const 素 = o.素材
   return [
-    { label: '模型', describe: o.模型, value: '' },
-    { label: '计划档', describe: o.计划档, value: '' },
-    { label: '本会话 token', describe: `↑${o.tokens.prompt} ↓${o.tokens.completion}`, value: '' },
+    { label: '模型', describe: 素.model, value: '' },
+    { label: '计划档', describe: 素.plan, value: '' },
+    // 上下文水位 = **上一轮**的 promptTokens（口径见 `status-bar.ts` 文件头①）
+    ...(素.context === undefined ? [] : [{ label: '上下文', describe: 状态段文案.context(素.context), value: '' }]),
+    { label: '本会话 token', describe: `↑${素.tokens.prompt} ↓${素.tokens.completion}`, value: '' },
+    ...(素.lastMs === undefined ? [] : [{ label: '上轮耗时', describe: formatDuration(素.lastMs), value: '' }]),
+    ...(素.branch === undefined ? [] : [{ label: '分支', describe: 状态段文案.branch(素.branch), value: '' }]),
+    ...(素.cost === undefined ? [] : [{ label: '成本', describe: 状态段文案.cost(素.cost), value: '' }]),
     { label: '会话', describe: o.会话.sessionId, value: '' },
     // 没名字就不占一行（刀17）：`未命名` 是在替用户宣布一件他没做过的事
     ...(o.会话.title === '' ? [] : [{ label: '标题', describe: o.会话.title, value: '' }]),

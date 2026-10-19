@@ -970,6 +970,47 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
     }
   }, 120_000)
 
+  /**
+   * 刀43：状态栏是「装不下就从尾部丢」的一行读数（`status-bar.ts` 文件头③）。46 列下
+   * **上轮耗时/分支/成本** 会静默消失——如果 `/status` 里也没有，那几项等于这条命令不存在。
+   * 判据落在两处：状态栏真的丢了（不是没量到），面板真的补回来了（且是同一个数）。
+   */
+  it('★ 刀43：窄终端下状态栏丢掉的读数，`/status` 面板里找得回来（同一个数）', async () => {
+    const 剥 = (s: string): string => s.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').replace(/\u001b\][^\u0007]*\u0007/g, '')
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMock('text')
+    const tui = startTui(cwd, home, mock.port, {}, 24, 46)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      tui.write('你好')
+      await sleep(200)
+      tui.write('\r')
+      // 等这一轮真落地（助手那条上屏）——状态栏的上轮耗时是收尾时写的
+      await tui.waitFor((s) => 消息区(s).includes('你好') && s.includes('空闲'), 30_000, '这一轮落屏')
+      await sleep(1200)
+
+      const 屏1 = 剥(await tui.整屏())
+      const 状态行 = 屏1.split('\n').filter((l) => l.includes('ctx')).pop() ?? ''
+      expect(状态行, '46 列下水位还在（它是高优先级那几段）').toContain('ctx')
+      expect(状态行, '46 列下「上轮」被丢了——这正是要补回来的那一段').not.toContain('上轮')
+
+      tui.write('/status')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('会话状态'), 5_000, '/status 面板')
+      const 面板 = 剥(await tui.整屏())
+      expect(面板, '面板把状态栏丢掉的那一段补回来').toContain('上轮耗时')
+      const 值行 = 面板.split('\n').find((l) => l.includes('上轮耗时')) ?? ''
+      expect(值行, '有值（不是写了一行光秃秃的 label）').toMatch(/上轮耗时\s+[\d.]+m?s/)
+      tui.write('\x1b')
+      await sleep(300)
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 120_000)
+
   it('★ 刀17b：`/new` 换日志、`/resume` 把历史铺回屏上、切换后的输入**落进那份**日志', async () => {
     const cwd = await tempDir()
     const home = await tempDir()

@@ -8,6 +8,7 @@ import type { SessionMeta } from '../src/ls.ts'
 import {
   anchorChoices, historyEntries, HISTORY_LIMIT, rewindExtra, sessionChoices, sessionWhen, statusItems, switchNotice,
 } from '../src/tui/sessions.ts'
+import { statusLine, type StatusInput } from '../src/tui/status-bar.ts'
 
 /** 一条会话列表项（只填用得到的字段——`listSessions` 的返回值结构上就是这个）。 */
 const 项 = (o: Partial<SessionMeta> & { file: string }): SessionMeta => ({ events: 1, lastActiveMs: 0, ...o })
@@ -193,14 +194,48 @@ describe('`/rewind` 的候选与回执补充（sessions，刀17d）', () => {
 
 describe('`/status` 的条目（sessions）', () => {
   const 事实 = { sessionId: 't-1', logFile: '/p/s-1.jsonl', cwd: '/p', title: '' }
+  /** 状态栏那一份素材的最小形态（`/status` 面板读的就是它，刀43）。 */
+  const 素材 = (o: Partial<StatusInput> = {}): StatusInput =>
+    ({ model: 'm', plan: 'auto', busy: false, interrupted: false, tokens: { prompt: 5, completion: 6 }, ...o })
 
   it('读壳那份会话镜像（换会话后这几行跟着变）；没名字就不占一行', () => {
-    const 没名 = statusItems({ 模型: 'm', 计划档: 'auto', tokens: { prompt: 5, completion: 6 }, 会话: 事实 })
+    const 没名 = statusItems({ 素材: 素材(), 会话: 事实 })
     expect(没名.map((i) => i.label)).toEqual(['模型', '计划档', '本会话 token', '会话', '日志', '工作区'])
     expect(没名.find((i) => i.label === '本会话 token')?.describe).toBe('↑5 ↓6')
 
-    const 有名 = statusItems({ 模型: 'm', 计划档: 'auto', tokens: { prompt: 0, completion: 0 }, 会话: { ...事实, title: '缓存' } })
+    const 有名 = statusItems({ 素材: 素材({ tokens: { prompt: 0, completion: 0 } }), 会话: { ...事实, title: '缓存' } })
     expect(有名.map((i) => i.label)).toContain('标题')
     expect(有名.find((i) => i.label === '标题')?.describe).toBe('缓存')
+  })
+
+  /**
+   * 刀43：状态栏是「装不下从尾部丢」的一行读数——窄终端（46–80 列）里分支 / 耗时 / 成本
+   * 会一个都看不见。面板必须把它们补回来，否则那几项等于这条命令不存在。
+   */
+  it('★ 状态栏会丢的那几段，在面板里一条不少（且与状态栏同一份文案）', () => {
+    const rows = statusItems({
+      素材: 素材({
+        context: { used: 12345, window: 128000 },
+        lastMs: 3400,
+        branch: { name: 'main', changed: 3, detached: false },
+        cost: { total: 0.0123, currency: 'USD' },
+      }),
+      会话: 事实,
+    })
+    const 取 = (label: string): string | undefined => rows.find((i) => i.label === label)?.describe
+    expect(取('上下文'), '水位与状态栏一个口径（不带 `ctx ` 前缀）').toBe('12k/128k (10%)')
+    expect(取('上轮耗时')).toBe('3.4s')
+    expect(取('分支'), '分支不带 `⎇ `：这一行已经有 label').toBe('main ±3')
+    expect(取('成本')).toBe('$0.0123')
+    // 与状态栏逐字同源：同一份素材，两边算出来的数字段必须一模一样
+    const 行 = statusLine({ model: 'm', plan: 'auto', busy: false, interrupted: false, tokens: { prompt: 5, completion: 6 },
+      context: { used: 12345, window: 128000 }, lastMs: 3400, branch: { name: 'main', changed: 3, detached: false },
+      cost: { total: 0.0123, currency: 'USD' } })
+    for (const 段 of ['ctx 12k/128k (10%)', '上轮 3.4s', '⎇ main ±3', '$0.0123']) expect(行).toContain(段)
+  })
+
+  it('没量到的段在面板里也**不占一行**（`undefined` ⇒ 不出现，不是写「未知」）', () => {
+    const rows = statusItems({ 素材: 素材(), 会话: 事实 })
+    for (const label of ['上下文', '上轮耗时', '分支', '成本']) expect(rows.map((i) => i.label)).not.toContain(label)
   })
 })

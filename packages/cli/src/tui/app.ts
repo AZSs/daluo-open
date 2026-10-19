@@ -54,6 +54,7 @@ import { overlayKeys, type MenuItem } from './overlay-keys.ts'
 import { emptyVim, 回到插入, vimKey, vimToggle, type VimState } from './vim.ts'
 import { bodyView, inputView, menuView, statusView } from './chrome.ts'
 import { statusItems, switchNotice } from './sessions.ts'
+import type { StatusInput } from './status-bar.ts'
 import { bodyHeight, contentWidth, divider, GLYPH, headerLine, mark, PAGE_MARGIN } from './layout.ts'
 import { displayWidth } from './text-width.ts'
 import type { FileIndex } from './file-index.ts'
@@ -273,8 +274,34 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     setSearch(null)
   })
 
+  /**
+   * 状态栏与 `/status` 面板的**同一份素材**（刀43）：面板要把「状态栏装不下而从尾部丢掉的读数」
+   * 一条不少地补回来，两处各采一份等于给同一个读数留两条口径。`.length` 之外什么都不做——纯装配。
+   */
+  const 状态素材 = (): StatusInput => {
+    // 水位的分母是**配置声明的窗口**（装配方给），分子是上一轮的 promptTokens（上面那个 state）
+    const 上下文 = lastPrompt !== undefined ? { context: { used: lastPrompt, window: props.meta.contextWindow } } : {}
+    // vim 档（刀24）只放**当前模式**：状态栏只要那几个字，两态状态机里其余东西（寄存器、`.` 的记录）
+    // 不是给人看的状态。关着就不给这一段（`status-bar.ts` 那边是「`undefined` ⇒ 整段不出现」）。
+    const 分支 = git !== null && git.isRepo && git.branch !== undefined
+      ? { branch: { name: git.branch, changed: git.changed.length, detached: git.detached === true } }
+      : {}
+    return {
+      model: 模型,
+      ...(vimOn ? { vim: vim.mode } : {}),
+      plan: props.meta.plan,
+      busy,
+      interrupted,
+      ...上下文,
+      tokens,
+      ...(lastMs !== undefined ? { lastMs } : {}),
+      ...分支,
+      ...(cost !== undefined ? { cost } : {}),
+    }
+  }
+
   /** `/status` 面板的条目（刀16；刀17b 起读**壳那份会话镜像**——换会话后这几行跟着变）。 */
-  const 会话状态条目 = (): DialogItem[] => statusItems({ 模型, 计划档: props.meta.plan, tokens, 会话 })
+  const 会话状态条目 = (): DialogItem[] => statusItems({ 素材: 状态素材(), 会话 })
 
   /**
    * 把一次「换会话」的结果落到屏上（`/new` 与 `/resume` 走同一条，**只差**回执里的一个词）。
@@ -606,29 +633,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const body = bodyView({ dialog, helpOpen, help, model, height, 宽: 内容宽, 主题 })
   const menu = menuView({ 让位: 面板开, 候选中: menuOpen, items, cur: menuCur, hasMore, 索引中, 搜索行, 宽: 内容宽 }, 主题)
   const inputRows = inputView(win, editor, 面板开, 内容宽, 主题)
-  const status = statusView({
-    dialog,
-    helpOpen,
-    help,
-    素材: {
-      model: 模型,
-      // vim 档（刀24）只放**当前模式**：状态栏只要那几个字，两态状态机里其余东西（寄存器、`.` 的记录）
-      // 不是给人看的状态。关着就不给这一段（`status-bar.ts` 那边是「`undefined` ⇒ 整段不出现」）。
-      ...(vimOn ? { vim: vim.mode } : {}),
-      plan: props.meta.plan,
-      busy,
-      interrupted,
-      // 水位的分母是**配置声明的窗口**（装配方给），分子是上一轮的 promptTokens（上面那个 state）
-      ...(lastPrompt !== undefined ? { context: { used: lastPrompt, window: props.meta.contextWindow } } : {}),
-      tokens,
-      ...(lastMs !== undefined ? { lastMs } : {}),
-      ...(git !== null && git.isRepo && git.branch !== undefined
-        ? { branch: { name: git.branch, changed: git.changed.length, detached: git.detached === true } }
-        : {}),
-      ...(cost !== undefined ? { cost } : {}),
-    },
-    宽: 内容宽,
-  })
+  const status = statusView({ dialog, helpOpen, help, 素材: 状态素材(), 宽: 内容宽 })
 
   /**
    * 根布局（刀18 的栅格 + 刀23 的**钉底**）：左右页边距 + 三段分区（表头 / 消息区 / 输入区），
