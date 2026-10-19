@@ -35,7 +35,7 @@ import { compactNow, type CompactResult } from './compact.ts'
 import { readExportSource, readMessageIndex, readSession } from './resume.ts'
 import { 落导出, type 导出结果 } from './export.ts'
 import { forkCurrent, rewindCurrent } from './branch.ts'
-import type { SwitchTarget, ThemeSwitchResult } from './panels.ts'
+import type { ModelSwitchResult, SwitchTarget, ThemeSwitchResult } from './panels.ts'
 import { modelChoices, type DeclaredProvider, type ModelChoice, type ModelChoices, type ModelTarget } from './models.ts'
 import { fileIndex } from './file-index.ts'
 import { resolveTheme, THEME_CHOICES, 主题名 } from './theme.ts'
@@ -582,7 +582,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
     会话选择 = { providerId: target.providerId, providerName: 名, model: target.model }
   }
 
-  const switchModel = async (target: ModelTarget): Promise<{ ok: true } | { ok: false; error: string }> => {
+  const switchModel = async (target: ModelTarget): Promise<ModelSwitchResult> => {
     try {
       // ① 先把新那套算出来（配置不全/端点缺失在这里抛，日志一个字都还没写）
       const 跨家 = target.providerId !== 会话选择.providerId
@@ -605,7 +605,12 @@ export async function tuiChat(argv: string[]): Promise<void> {
         s.llm = s.llm.withModel(target.model)
         会话选择 = { ...会话选择, model: target.model }
       }
-      return { ok: true }
+      // 新窗口/保留预算一并交回壳：状态栏的 `ctx` 分母与 `/context` 面板读的都是它（刀25 的「一处读数」）
+      return {
+        ok: true,
+        contextWindow: s.compact.contextWindowTokens,
+        compactKeep: { messages: s.compact.keepMessages, tokens: s.compact.keepTokens },
+      }
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) }
     }

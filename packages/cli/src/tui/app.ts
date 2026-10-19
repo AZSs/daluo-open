@@ -133,6 +133,12 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    * 壳只需要知道「状态栏与 `/status` 该显示哪个」，所以镜像就是够用的最小值（不重复存第二份事实）。
    */
   const [选择, set选择] = useState<ModelChoice>(props.meta.model)
+  // 窗口与保留预算也是**会话当前那家**的属性（刀53）：跨家切换之后必须跟着换，否则状态栏的 `ctx` 分母
+  // 与 `/context` 面板仍按旧家算（A 家 1M、B 家 128k 时读出来是 `ctx 17k/1.0M`）。切模型时由 `panels` 推回来。
+  const [预算, set预算] = useState<{ contextWindow: number; compactKeep: { messages: number; tokens: number } }>({
+    contextWindow: props.meta.contextWindow,
+    compactKeep: props.meta.compactKeep,
+  })
   /**
    * 屏上显示的那一串：`提供方/模型`（刀53）。**显示与选择分开**——选择要 providerId+model 两个字段
    * （切换靠它），而表头/状态栏只要一行字；把显示串当状态用，切换那一步就得反解字符串（脆弱且没必要）。
@@ -298,7 +304,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    */
   const 状态素材 = (): StatusInput => {
     // 水位的分母是**配置声明的窗口**（装配方给），分子是上一轮的 promptTokens（上面那个 state）
-    const 上下文 = lastPrompt !== undefined ? { context: { used: lastPrompt, window: props.meta.contextWindow } } : {}
+    const 上下文 = lastPrompt !== undefined ? { context: { used: lastPrompt, window: 预算.contextWindow } } : {}
     // vim 档（刀24）只放**当前模式**：状态栏只要那几个字，两态状态机里其余东西（寄存器、`.` 的记录）
     // 不是给人看的状态。关着就不给这一段（`status-bar.ts` 那边是「`undefined` ⇒ 整段不出现」）。
     const 分支 = git !== null && git.isRepo && git.branch !== undefined
@@ -352,6 +358,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     currentModel: () => 选择,
     currentLogFile: () => 会话.logFile,
     setCurrentModel: set选择,
+    setLlmBudget: set预算,
     setSessionTitle: (title) => set会话((c) => ({ ...c, title })),
     loadModels: props.loadModels,
     switchModel: props.switchModel,
@@ -366,8 +373,8 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     loadUsage: props.loadUsage,
     // `/cost` `/context` 要的壳侧素材（刀25/刀26）：这里是**当下的**读数，故给取值函数而不是常量
     usageContext: () => ({
-      窗口: props.meta.contextWindow,
-      保留: props.meta.compactKeep,
+      窗口: 预算.contextWindow,
+      保留: 预算.compactKeep,
       ...(lastPrompt !== undefined ? { 上一轮: lastPrompt } : {}),
     }),
     exportSession: props.exportSession,

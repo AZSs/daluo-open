@@ -26,6 +26,12 @@ import type { TuiEntry } from './screen.ts'
 /** 一条「写会话日志」类动作的结果：失败带原因（壳把它打进消息区，不静默）。 */
 export type WriteResult = { ok: true } | { ok: false; error: string }
 
+/** 换模型的结果（刀53）：成功时**带回新的窗口与保留预算**——跨家之后分母必须跟着换（否则状态栏按旧家的
+ *  窗口算占比：A 家 1M、B 家 128k 时读出来是 `ctx 17k/1.0M`，压缩阈值也跟着错）。 */
+export type ModelSwitchResult =
+  | { ok: true; contextWindow: number; compactKeep: { messages: number; tokens: number } }
+  | { ok: false; error: string }
+
 /** 换主题的结果（刀19）：`theme` = 换上的那套（壳拿去渲染），`lines` = 回执（判定依据 + 写到哪）。 */
 export type ThemeSwitchResult = { ok: true; theme: Theme; lines: readonly string[] } | { ok: false; error: string }
 
@@ -74,7 +80,9 @@ export interface PanelActionDeps<Info extends SessionFace> {
   setSessionTitle: (title: string) => void
   /** 六件异步活：**IO 全在装配方**（列模型、写日志、列会话、换会话、列回退锚点、压会话历史），这里只接线。 */
   loadModels: () => Promise<ModelChoices>
-  switchModel: (target: ModelTarget) => Promise<WriteResult>
+  switchModel: (target: ModelTarget) => Promise<ModelSwitchResult>
+  /** 换模型之后把新的窗口/保留预算推回壳（`/status` 与状态栏的同一份素材，刀25 的「一处读数」）。 */
+  setLlmBudget: (budget: { contextWindow: number; compactKeep: { messages: number; tokens: number } }) => void
   renameSession: (title: string) => Promise<WriteResult>
   loadSessions: () => Promise<{ items: DialogItem[]; note: string }>
   loadAnchors: () => Promise<{ items: DialogItem[]; note: string }>
@@ -260,6 +268,7 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
     void deps.switchModel(目标).then((r) => {
       if (r.ok) {
         deps.setCurrentModel({ ...目标, providerName: 名 })
+        deps.setLlmBudget({ contextWindow: r.contextWindow, compactKeep: r.compactKeep })
         deps.pour(`已切到 ${名 === '' ? '' : `${名} · `}${目标.model}（本轮之后生效）`)
       } else deps.pour(`切模型失败：${r.error}`)
     })
