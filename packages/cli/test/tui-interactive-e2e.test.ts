@@ -1532,7 +1532,7 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       const 压后屏 = 消息区(tui.screen())
       expect(压后屏, '★ 最近那轮还在（`/compact` 不是 `/clear`）').toContain('❯ 第二轮：小问题')
       expect(压后屏, '★ 巨长那条也还在屏上（只是随吸底滚上去了）').toContain('甲甲甲甲')
-      expect(压后屏, '`/clear` 才会回到空会话的起手提示').not.toContain('说一句话就开始')
+      expect(压后屏, '`/clear` 才会回到空会话的首屏卡片').not.toContain('╭─ ◆ 大罗')
       expect(tui.screen(), '摘要来自 LLM（手动压缩的价值就在这份摘要上）').toContain('LLM 生成')
       expect(tui.screen(), '★ 历史被重写了 ⇒ 上一轮量到的水位不再对应当前历史：作废它（不是拿估算顶上去）').not.toContain('ctx ')
 
@@ -2204,16 +2204,20 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       const 有字 = 区.map((l, i) => (l.trim() === '' ? -1 : i)).filter((i) => i >= 0)
       const 首字 = 有字[0]!
       const 末字 = 有字[有字.length - 1]!
-      expect(区[首字], '★ 横幅是消息区第一条内容（刀48：用户实机反馈「中间没内容」）').toContain('◆ 大罗 daluo')
+      // 刀54：空会话是一张**贴顶的入口卡片**，不是刀48 那三行浮在空屏上的字
+      expect(区[首字], '★ 卡片顶边是消息区第一条内容（`╭─ ◆ 大罗 daluo …`）').toMatch(/^\s*╭─ ◆ 大罗 daluo/)
       const 引导 = 区.slice(首字, 末字 + 1).join('\n')
-      expect(引导, '入口清单跟在横幅下面').toContain('/model')
-      expect(引导, '第一条提示讲怎么开始').toContain('说一句话就开始')
-      expect(首字, '★ 不贴顶：上方留白（贴顶读成「内容没加载完」）').toBeGreaterThan(2)
+      expect(引导, '入口清单在卡片里').toContain('/model')
+      expect(引导, '★ 卡片有底边（一屏「完整的块」，不是几条字浮着）').toMatch(/╰─+╯/)
+      expect(引导, '六段入口都在').toMatch(/开始[\s\S]*文件[\s\S]*模型/u)
+      expect(引导, '「试试」那两行示例').toContain('解释这个仓库的架构')
+      // 刀54 的取舍：**贴顶**（表头下留一行）。刀48 是「居中偏上」，卡片撑满宽之后
+      // 上留白反而读成「上面空一片」——用户实机截图圈的就是那两块（spec/tui.md 刀54）。
+      expect(首字, '★ 贴顶：上方只留一口气').toBeLessThanOrEqual(1)
       const 下留白 = 区.length - 1 - 末字
-      expect(下留白, '★ 下方留白 ≥ 上方（居中偏上）').toBeGreaterThanOrEqual(首字)
-      expect(下留白, '★ 也不贴底（刀27 的实况：提示扒着输入区、上面空二十几行）').toBeGreaterThan(4)
+      expect(下留白, '★ 也不贴底（下面留呼吸，不是把内容钉在输入区上）').toBeGreaterThan(4)
       expect(引导, '入口清单是真入口').toContain('@')
-      expect(引导, '第一条里的键位').toContain('Ctrl+J')
+      expect(引导, '键位也在').toContain('Ctrl+J')
 
       // ── ② 说过一句之后：提示让位、新内容仍在下沿 ────────────────────────────
       tui.write('第一句')
@@ -2226,7 +2230,7 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       expect(一轮[尾2], '★ 最新那句在消息区最后一行（内容从下沿往上长）').toContain('干完了')
       expect(一轮[尾2 - 1], '再往上留一行空隙').toMatch(/^\s*$/)
       expect(一轮[尾2 - 2], '你说的那句就在它上面').toContain('第一句')
-      expect(消息区(tui.screen()), '提示已经被顶掉了（它不是占位层，是空会话的内容）').not.toContain('说一句话就开始')
+      expect(消息区(tui.screen()), '卡片已经被顶掉了（它不是占位层，是空会话的内容）').not.toContain('╭─ ◆ 大罗')
 
       // ── ③ `/help` 面板仍吸顶（与消息区方向相反） ───────────────────────────
       tui.write('?')
@@ -2244,10 +2248,10 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       tui.write('/clear')
       await sleep(300)
       tui.write('\r')
-      await tui.waitFor((s) => 消息区(s).includes('说一句话就开始'), 15_000, '清屏后提示回来')
+      await tui.waitFor((s) => 消息区(s).includes('╭─ ◆ 大罗'), 15_000, '清屏后卡片回来')
       const 清后 = 帧()
       const 清区 = 清后.slice(清后.findIndex(分隔线) + 1, 末行下标(清后) + 1)
-      expect(清区.join('\n'), '回来之后横幅也在（刀48）').toContain('◆ 大罗 daluo')
+      expect(清区.join('\n'), '回来之后是**完整一张卡片**（顶边 + 底边）').toMatch(/╭─ ◆ 大罗[\s\S]*╰─+╯/)
     } finally {
       tui.kill()
       mock.close()
@@ -2261,7 +2265,7 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
    * 而且下一句同理会折成 `· ? 键位与命令 · @ 提文件 · ! 跑本机命令 ·` + `/model 换模型`。
    * 判据落在「屏上不许出现 `行）` 孤行」与「短档那两句各占一整行」两处。
    */
-  it('★ 刀44：46 列下起手提示换短档（不再折出 `行）` 这种残行）', async () => {
+  it('★ 刀44/54：46 列下首屏是单栏卡片（六段各一行、边框对齐、不折出残行）', async () => {
     const 剥 = (s: string): string => s.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').replace(/\u001b\][^\u0007]*\u0007/g, '')
     const cwd = await tempDir()
     const home = await tempDir()
@@ -2272,13 +2276,17 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       await sleep(600)
       const 行 = 剥(await tui.整屏()).split('\n').map((l) => l.trimEnd())
       const 文 = 行.join('\n')
-      expect(文, '短档第一条：Enter 提交（讲得下就讲全的那部分）').toContain('· 说一句话就开始（Enter 提交）')
-      expect(文, '短档第二条：入口清单一条一行').toContain('· ? 键位 · @ 提文件 · /model 换模型')
-      expect(文, '`Ctrl+J` 让位（窄屏讲不全，去处是 `?` 面板）').not.toContain('Ctrl+J')
+      // 刀54：46 列走**单栏卡片**（两栏要约 86 列才摆得开）——六段各一行，示例换成短档
+      expect(文, '★ 卡片顶边在（窄档用短标题）').toContain('╭─ ◆ 大罗 daluo ')
+      expect(文, '短标题不写「终端里的 coding agent」（会折）').not.toContain('终端里的 coding agent')
+      for (const 段 of ['开始', '文件', '模型', '会话', '浏览', '其它']) expect(文, `六段都在：${段}`).toContain(段)
+      expect(文, '★ 示例句收成短档（长句放不下就不放，不折）').toContain('解释这个仓库的架构')
       expect(行.some((l) => l.trim().endsWith('行）')), '★ 不许再有「行）」孤悬一行').toBe(false)
-      expect(文, '★ 窄屏横幅也在（刀48：短写法，长句会折）').toContain('◆ 大罗 daluo')
-      const 提示行 = 行.filter((l) => l.trimStart().startsWith('· '))
-      expect(提示行.length, '三条各占一整行（折出来的续行缩进 4 列、还不带色点）').toBe(3)
+      // 边框必须对齐：所有以 `╭`/`│`/`╰` 开头的行等宽（宽度按 `displayWidth` 拼，中文两列）
+      const 框行 = 行.filter((l) => /^\s*[╭│╰]/.test(l))
+      const 宽度们 = new Set(框行.map((l) => displayWidth(l.trimEnd())))
+      expect(框行.length, '卡片确实画出来了（顶点至少十行）').toBeGreaterThan(8)
+      expect([...宽度们], `边框行宽度要一致，实际 ${[...宽度们].join(',')}`).toHaveLength(1)
     } finally {
       tui.kill()
       mock.close()
@@ -2381,7 +2389,7 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       // 面板没开也得有）⇒ 面板一关这句反而从「必然没有」变成「必然有」。改用命令表里的条目
       // `/context`：只有帮助面板才印，消息区里没有（此刻是空会话）。
       expect(tui.screen(), 'Esc 关掉面板（状态栏让回来）').not.toContain('/context')
-      expect(消息区(tui.screen()), '面板顶掉的起手提示回来了').toContain('说一句话就开始')
+      expect(消息区(tui.screen()), '面板顶掉的首屏卡片回来了').toContain('╭─ ◆ 大罗')
 
       // ── ④ `/model` 面板里的失败说明不许叠前缀（旧实况：「列模型失败：列模型失败：HTTP 404」） ──
       // mock 没给 `MOCK_LLM_MODELS` ⇒ `GET /models` 404 ⇒ 候选探不到，面板要把原因写出来
