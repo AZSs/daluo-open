@@ -241,3 +241,26 @@ dsh 的模型 pane 还有 `loading` 与「错误条 + Retry」两态（它的目
   已有会话一个事件都不写且返回**历史** sessionId / 幂等）+ 真 pty e2e（`MOCK_LLM_MODELS=m,strong-9`：
   Esc 取消**一个事件都不写** → 打字过滤 → Enter 采纳 → 下一轮请求 **body 里的 `model`** 真变（看真发出去的
   请求，不看返回值不看屏）→ 日志里有且只有一条 `session/model-changed`）。
+
+## 演进：换模型可以**跨提供方**（`session/model-changed` 增加可选 `provider`）（2026-10-19，TUI 刀53）
+
+- **补的洞**：决策 4 的机制是 `LlmClient.withModel(model)` —— 它只换**模型名**，连接（baseUrl/apiKey）与
+  提供方属性（`vision` / `charsPerToken` / `contextWindowTokens`）都留在原处。于是「换到另一家的模型」这件事
+  在终端侧**做不出来**：面板里就算列出了别家的名字，采纳后请求还是打在旧家的端点。用户实机问「为什么没有写
+  供应商呢」，指的是同一件事的两半——看不见来源，也切不过去。
+- **落法**：`session/model-changed` 增加**可选**字段 `provider`（`ProviderEntry.id`）；`SessionState.provider`
+  与 `model` 同生同灭（缺省 = 沿用当前提供方，老日志原样可读）；`setSessionModel(log, model, provider?)`
+  追加事件时带上；TUI 跨家时 `resolveLlmEnv({providerId, model})` → `withLlmConfig(整份)` → 落日志。
+- **只存 id，不存 baseUrl/密钥**：会话日志是会被分享/导入的产物，把连接信息（尤其密钥）写进去等于把凭据散出去。
+  恢复会话时用 id 去**当前**用户配置里再查一次，查不到就明说（stderr 警告、不阻断换会话）——日志与配置各自演进，
+  不能假设永远对得上。这也顺带保住了「日志可跨机器携带」这条性质。
+- **为什么整份换配置而不是只换连接**：能力位与窗口是**提供方属性**。只换 baseUrl/apiKey/model 会把 A 家的
+  `vision: true` 带到 B 家（模型以为自己看得见图，请求里却没有图——这是最坏的一种静默错），窗口停在旧家则
+  压缩阈值算错（A 家 1M、B 家 128k 时按 1M 算 = 永远不压缩，直到请求被端点拒）。
+- **别家不探测**：`GET /models` 要拿**当前连接的**密钥去问；别家的清单只取用户配置里**声明**的那份，没声明就在
+  面板的 `note` 里点名。理由：探测别家意味着在切过去之前就把别家的密钥用起来（用户并没有授权那一刻的调用），
+  而「哪些模型可用」本来就是提供方声明能覆盖的语义。
+- **判据**：`packages/cli/test/tui-models.test.ts`（14 例，含「两家同名不去重」「别家只列声明」「读配置失败也
+  照样探测」）+ `packages/core/test/session/fold.test.ts` 与 `lifecycle.test.ts`（`provider` 落 state / 空串
+  fail loud / 老日志缺省沿用）+ 真 pty e2e（两家 mock 端点：切家之后请求**真的**打到另一家的 record，日志含
+  `"provider":"p2"` 且不含端口与密钥）。

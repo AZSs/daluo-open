@@ -39,6 +39,14 @@ export interface ResolveLlmEnvInput {
   processEnv: Record<string, string | undefined>
   /** 用户配置目录（缺省按 XDG 规则推）。 */
   configHome?: string
+  /**
+   * 按**指定提供方**解析（缺省 = 当前 active 那家）。TUI 的 `/model` 跨家切模型要用它
+   * （spec/tui.md 刀53）：切过去之后连接、能力位（视觉/密度）、窗口**都得按那家重算**，
+   * 只换 baseUrl 会把 A 家的视觉位带到 B 家（那是「同一件事两处规则」的老毛病）。
+   */
+  providerId?: string
+  /** 覆盖模型名（缺省取提供方声明的那个）。同上：跨家切换时模型来自选择器而不是配置默认值。 */
+  model?: string
 }
 
 /**
@@ -90,11 +98,14 @@ export async function resolveLlmEnv(input: ResolveLlmEnvInput): Promise<{
     DALUO_LLM_MAX_TOKENS?: string
     DALUO_LLM_TEMPERATURE?: string
   } = {}
-  // **唯一规则**：用户配置那一层取**当前提供方**（activeProvider 一个函数说了算）
-  const provider = activeProvider(user)
+  // **唯一规则**：用户配置那一层取**当前提供方**（activeProvider 一个函数说了算）；
+  // 显式点名了 `providerId` 就是那家（跨家切换的唯一入口，找不到 ⇒ 当没有，走 env/.env 兜底）
+  const provider = input.providerId !== undefined
+    ? (user.providers ?? []).find((p) => p.id === input.providerId)
+    : activeProvider(user)
   const baseUrl = pick('DALUO_LLM_BASE_URL', provider?.baseUrl)
   const apiKey = pick('DALUO_LLM_API_KEY', provider?.apiKey)
-  const model = pick('DALUO_LLM_MODEL', provider?.model)
+  const model = input.model ?? pick('DALUO_LLM_MODEL', provider?.model)
   if (baseUrl) out.DALUO_LLM_BASE_URL = baseUrl
   if (apiKey) out.DALUO_LLM_API_KEY = apiKey
   if (model) out.DALUO_LLM_MODEL = model

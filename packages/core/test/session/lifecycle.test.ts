@@ -145,6 +145,35 @@ describe('setSessionModel（spec/session-model.md 决策 1；TUI `/model` 的写
     expect(log.snapshot().filter((e) => e.type === 'session/model-changed')).toHaveLength(2)
   })
 
+  it('★ 带上 provider：重放后 `state.provider` 是它（跨提供方切换，spec/session-model.md「演进：换模型可以跨提供方」）', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 's.jsonl')
+    const log = await seedSource(dir, 's.jsonl', 's1')
+    await setSessionModel(log, 'strong-9', 'pv-2')
+
+    const again = await EventLog.restore(file)
+    expect(again.state.provider).toBe('pv-2')
+    expect(again.state.model).toBe('strong-9')
+    const 事件 = again.snapshot().at(-1)!
+    expect(事件.type).toBe('session/model-changed')
+    expect(事件).toMatchObject({ model: 'strong-9', provider: 'pv-2' })
+  })
+
+  it('★ 不带 provider ⇒ 事件里**没有这个键**（缺省 = 沿用当前提供方，不是写个空串）', async () => {
+    const dir = await tempDir()
+    const log = await seedSource(dir, 's.jsonl', 's1')
+    await setSessionModel(log, 'same-family')
+    expect(Object.hasOwn(log.snapshot().at(-1)!, 'provider'), '缺省才让老日志与新日志同一个形状').toBe(false)
+  })
+
+  it('★ 空串 provider → throw（给了就得是有效 id；不想换家就别传这个参数）', async () => {
+    const dir = await tempDir()
+    const log = await seedSource(dir, 's.jsonl', 's1')
+    await expect(setSessionModel(log, 'm', '')).rejects.toThrow(/provider/)
+    await expect(setSessionModel(log, 'm', '   ')).rejects.toThrow(/provider/)
+    expect(log.snapshot().filter((e) => e.type === 'session/model-changed')).toHaveLength(0)
+  })
+
   it('空模型名 / 纯空白 → throw（写下去会让派生的模型成空串，那是脏数据）', async () => {
     const dir = await tempDir()
     const log = await seedSource(dir)

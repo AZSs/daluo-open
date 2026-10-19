@@ -9,16 +9,16 @@ import { join } from 'node:path'
 import { render } from 'ink'
 import { Context } from '@daluo/cordis'
 import {
-  AgentRunner, EventLog, LlmClient, TokenEstimator, executeCall, readGitFacts, SETTING_UI_THEME, SETTING_UI_VIM, ToolRegistry,
-  type IgnoredEventInfo, type MemoryStores, type ModelDelta,
+  AgentRunner, EventLog, LlmClient, TokenEstimator, executeCall, loadLlmConfig, readGitFacts, SETTING_UI_THEME, SETTING_UI_VIM, ToolRegistry,
+  type IgnoredEventInfo, type LlmConfig, type MemoryStores, type ModelDelta,
 } from '@daluo/core'
 import {
   BASH, ensureSession, globalSettingsFile, interruptedCallsReport, loadSettingsSync, normalizeTheme, normalizeVim, planRevert,
-  planRevertAnchors, renameSession, saveSettings, setSetting, setSessionModel, stringSetting, toolResultFailed, 当前工作目录,
+  planRevertAnchors, renameSession, saveSettings, sessionCompactBudget, setSetting, setSessionModel, stringSetting, toolResultFailed, 当前工作目录,
   type CloseInterruptedTurnResult, type FileStamp,
 } from '@daluo/core/internal'
 import { setupSession, createConfirmChannel, charsPerTokenOf, makeNewSessionLogFile, sessionIndexFileOf, sessionsDirOf } from '../cli-shared.ts'
-import { activeProvider, configFilePath, loadUserConfig, userConfigDir } from '../user-config.ts'
+import { activeProvider, configFilePath, loadUserConfig, resolveLlmEnv, userConfigDir } from '../user-config.ts'
 import { parseCliArgs, resolveResumeTarget } from '../args.ts'
 import { InterruptController } from '../interrupt.ts'
 import { resolveResumeAcrossWorktrees } from '../resume.ts'
@@ -36,7 +36,7 @@ import { readExportSource, readMessageIndex, readSession } from './resume.ts'
 import { 落导出, type 导出结果 } from './export.ts'
 import { forkCurrent, rewindCurrent } from './branch.ts'
 import type { SwitchTarget, ThemeSwitchResult } from './panels.ts'
-import { modelChoices, type ModelChoices } from './models.ts'
+import { modelChoices, type DeclaredProvider, type ModelChoice, type ModelChoices, type ModelTarget } from './models.ts'
 import { fileIndex } from './file-index.ts'
 import { resolveTheme, THEME_CHOICES, 主题名 } from './theme.ts'
 import { 标题序列, 标题文案, 清标题序列, 完成提示序列, 进度序列 } from './terminal-osc.ts'
@@ -46,6 +46,11 @@ interface Session {
   requireGoalCompletion?: boolean
   runner: AgentRunner
   llm: LlmClient
+  /**
+   * 这份会话**装配时**的 LLM 配置（连接 + 能力位）。`/model` 跨提供方切换时要按新家重算
+   * （`withLlmConfig`）——只换 baseUrl 会把一家的视觉位/窗口带到另一家（刀53）。
+   */
+  llmConfig: LlmConfig
   decision: Context
   memory: MemoryStores
   memorySession: { injected: Set<string>; used: number }
@@ -87,6 +92,7 @@ async function buildSession(cwd: string, resumeLog?: string): Promise<Session> {
   return {
     runner: new AgentRunner(),
     llm: s.llm,
+    llmConfig: s.llmConfig,
     decision: s.decision,
     memory: s.memory,
     memorySession,
@@ -112,11 +118,12 @@ async function buildSession(cwd: string, resumeLog?: string): Promise<Session> {
   }
 }
 
-function runOpts(s: Session, model: string, memorySession: Session['memorySession']) {
+function runOpts(s: Session, memorySession: Session['memorySession']) {
   return {
-    // 会话模型（刀16 `/model`）：改过就用 `withModel` **派生**（同一 endpoint/fetch/超时/重试，只换 model）
-    // ——与团队议事会席位（`runner.ts` 的成员 `model` 字段）同一条同源先例；没改就复用原客户端（少造一个对象）。
-    llm: model === s.llm.model ? s.llm : s.llm.withModel(model),
+    // 会话模型/提供方（刀16 `/model`，刀53 起含提供方）：**切换时**已经把 `s.llm` 与 `s.compact` 换成新的那套
+    // （`应用选择`），所以这里直接用当下这份——「哪家 + 哪个模型」只有一处真相，不在每轮再推一遍
+    // （推一遍的写法会让「换了家」与「没换家」出现两条派生路径，判据也钉不住第二条）。
+    llm: s.llm,
     decision: s.decision,
     tools: s.tools,
     skills: s.skills, // 技能注册表（spec/skill.md）
@@ -157,7 +164,7 @@ export async function tuiOnce(prompt: string, cwd: string): Promise<{ reply: str
       prompt,
       sessionId: s.sessionId,
       logFile: s.logFile,
-      ...runOpts(s, s.llm.model, s.memorySession),
+      ...runOpts(s, s.memorySession),
       onModelDelta: () => undefined,
       // 工具进度（G2）：headless 这条路此前**不画工具行**（只有交互面板传了 onToolCall）——
       // 一次性运行的输出就是「它在干什么」的全部证据，少了这两条只剩「等一会儿 → 突然有回复」。
@@ -231,7 +238,16 @@ export async function tuiChat(argv: string[]): Promise<void> {
    * 换会话**不重置**它：模型是这次 TUI 的会话属性之外的东西（同一个进程里挑的模型，切会话后照样用），
    * 而真要换回来只需再 `/model` 一次。
    */
-  let 会话模型 = s.llm.model
+  /**
+   * **本会话在用的那一家 + 那个模型**（刀16 的模型 + 刀53 的提供方）：壳的显示与切换都以它为唯一来源。
+   * 初值 = 装配时那套配置（`s.llmConfig` 属于当前 active 提供方）。**真相在会话日志**
+   * （`session/model-changed`，带 `provider` 字段）与 `s.llm` 那份运行件上，这里只是镜像。
+   */
+  let 会话选择: ModelChoice = {
+    providerId: activeProvider(await loadUserConfig(configFilePath(userConfigDir())))?.id ?? '',
+    providerName: activeProvider(await loadUserConfig(configFilePath(userConfigDir())))?.name ?? '',
+    model: s.llm.model,
+  }
   // 中断（G1）：Ctrl-C 中断进行中的回合（回空闲态）；空闲时 Ctrl-C 退出。dispose 由控制器统一走。
   let disposeFn: (() => Promise<void>) | undefined
   /** 收尾退出（空闲 Ctrl+C 与 `/exit` 同路——两处**共用一份**收尾逻辑，不抄第二份）。 */
@@ -373,7 +389,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
       keep: s.compact, // 与自动压缩**同一份**保留窗口（不另写一份数字）
       memorySession: 当前.memorySession,
       // 摘要那条请求只有**装配方**发得出去（llm + 本会话当前模型；改了模型就跟改后的，同一处推导）
-      summarize: async (messages) => (await (会话模型 === s.llm.model ? s.llm : s.llm.withModel(会话模型)).complete(messages)).content,
+      summarize: async (messages) => (await s.llm.complete(messages)).content,
       warn: 摘要提示, // 降级出声走消息区（缺省 console.warn 会把面板写花）
     })
     压缩中 = 跑
@@ -397,7 +413,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
         // 增量**原样透传**（刀15）：正文与思维链同一条通道、`kind` 在载荷里——此前这里只放行
         // `text`，把 core 已经送到的思维链白丢了（「能力在、壳没接」）。
         prompt, sessionId: 当前.sessionId, logFile: 当前.logFile,
-        ...runOpts(s, 会话模型, 当前.memorySession), onModelDelta: onDelta, signal,
+        ...runOpts(s, 当前.memorySession), onModelDelta: onDelta, signal,
         // 工具进度（G2/刀3）：结构透传，由 screen 的 pushToolCall/resolveTool 落行并配对状态
         onToolCall,
         onToolResult,
@@ -496,11 +512,21 @@ export async function tuiChat(argv: string[]): Promise<void> {
    * （当前恒在 / 次序 / 探不到不是错误——三条各有判据）。这里只把两份来源接上：
    * 用户配置里声明的清单（顺序即用户在界面上排的顺序）+ endpoint 现探一次（不缓存：目录是快照）。
    */
+  /**
+   * 可选的提供方（刀53）：`enabled === false` 的不进选择器（配置留着、随时开回来）。
+   * **每次开面板现读**（不缓存）：用户可能刚在网页/`daluo config` 里改了清单，
+   * 缓存住会让「改完还是老样子」（与 `listModels` 不缓存同一条理由：目录是快照）。
+   */
+  const 提供方们 = async (): Promise<DeclaredProvider[]> => {
+    const user = await loadUserConfig(configFilePath(userConfigDir()))
+    return (user.providers ?? [])
+      .filter((p) => p.enabled !== false)
+      .map((p) => ({ id: p.id, name: p.name, models: (p.models ?? []).filter((m) => m.enabled !== false).map((m) => m.name) }))
+  }
+
   const loadModels = (): Promise<ModelChoices> => modelChoices({
-    current: 会话模型,
-    declared: async () =>
-      (activeProvider(await loadUserConfig(configFilePath(userConfigDir())))?.models ?? [])
-        .filter((m) => m.enabled !== false).map((m) => m.name),
+    current: 会话选择,
+    providers: 提供方们,
     probe: () => s.llm.listModels(),
   })
   /**
@@ -515,12 +541,70 @@ export async function tuiChat(argv: string[]): Promise<void> {
    * `models.default`，见决策 5）。TUI 的切换是**会话属性**；悄悄改全局默认等于让一次会话内选择
    * 影响别的项目/别的会话——那是设置页该做的事，不是这里的副作用。
    */
-  const switchModel = async (model: string): Promise<{ ok: true } | { ok: false; error: string }> => {
+  /**
+   * 按**指定提供方**解析一份 LLM 环境（刀53）：`resolveLlmEnv` 是唯一那条解析链——这里只是把
+   * 「用哪家 + 哪个模型」告诉它，不另写一套「从 provider 拼 env」的实现（那会立刻变成两张表）。
+   *
+   * **连接三键的进程环境要摘掉**：`process.env` 里的 `DALUO_LLM_BASE_URL` 优先级高于用户配置，
+   * 不摘的话「在面板里切了别家」会被环境变量按回原来那家——用户看到的是「切了没反应」。
+   */
+  const 按提供方解析 = async (target: ModelTarget): Promise<Record<string, string | undefined>> => {
+    const 进程: Record<string, string | undefined> = { ...process.env }
+    for (const k of ['DALUO_LLM_BASE_URL', 'DALUO_LLM_API_KEY', 'DALUO_LLM_MODEL']) delete 进程[k]
+    const 解析 = await resolveLlmEnv({
+      cwd,
+      processEnv: 进程,
+      configHome: userConfigDir(),
+      providerId: target.providerId,
+      model: target.model,
+    })
+    // 合并回去：`sessionCompactBudget` 要读 `DALUO_SESSION_KEEP_MESSAGES` 这类会话键（在进程环境里）
+    return { ...进程, ...解析 }
+  }
+  /**
+   * 把「哪家 + 哪个模型」落到运行件上：连接 + **能力位**（视觉/密度）+ **窗口**一起换。
+   *
+   * 只换连接（`withConfig`）不够：`vision` / `charsPerToken` / `contextWindowTokens` 都是**提供方属性**，
+   * 留在旧家会让模型以为自己看得见图（请求里却没有图）、或按旧窗口算压缩阈值。
+   * 传输层参数（重试/超时/fallback/注入的 fetch）**不跟着漂**——那是「这台机器怎么发请求」。
+   */
+  const 应用选择 = (
+    cfg: LlmConfig,
+    环境: Record<string, string | undefined>,
+    target: ModelTarget,
+    名: string,
+  ): void => {
+    s.llm = s.llm.withLlmConfig(cfg)
+    s.llmConfig = cfg
+    s.compact = sessionCompactBudget(cfg.contextWindowTokens, 环境)
+    // 密度是模型/词表属性：换家后旧 EMA 的比值不再代表这家（重开一个，从声明值起算）
+    s.tokenEstimator = new TokenEstimator(1 / charsPerTokenOf(cfg))
+    会话选择 = { providerId: target.providerId, providerName: 名, model: target.model }
+  }
+
+  const switchModel = async (target: ModelTarget): Promise<{ ok: true } | { ok: false; error: string }> => {
     try {
+      // ① 先把新那套算出来（配置不全/端点缺失在这里抛，日志一个字都还没写）
+      const 跨家 = target.providerId !== 会话选择.providerId
+      const 名 = !跨家
+        ? 会话选择.providerName
+        : (await 提供方们()).find((p) => p.id === target.providerId)?.name ?? target.providerId
+      const env = 跨家 ? await 按提供方解析(target) : undefined
+      const cfg = env === undefined ? undefined : loadLlmConfig(env)
+      // ② 事实落日志（`provider` 只存 id：会话日志会被分享/导入，baseUrl 与密钥不进去）。
+      //    **同一家内换模型不写 `provider`**（那是没变的事实）；纯 env 配置（没有提供方 id）同样不写。
       const log = await EventLog.restore(当前.logFile, { onTruncated: () => undefined })
       await ensureSession(log, 当前.sessionId)
-      await setSessionModel(log, model)
-      会话模型 = model
+      await setSessionModel(log, target.model, 跨家 && target.providerId !== '' ? target.providerId : undefined)
+      // ③ 再换运行件（纯内存，不会抛）——顺序是「能失败的事先做」，不留「日志说换了、其实没换」
+      if (cfg !== undefined && env !== undefined) {
+        // 跨家：连接 + 能力位 + 窗口一起换（`withConfig` 不够，见 应用选择 的注释）
+        应用选择(cfg, env, target, 名)
+      } else {
+        // 同家（含纯 env 配置）：**只换模型**，连接与能力位原样——`withModel` 会带模型级能力位
+        s.llm = s.llm.withModel(target.model)
+        会话选择 = { ...会话选择, model: target.model }
+      }
       return { ok: true }
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) }
@@ -562,13 +646,44 @@ export async function tuiChat(argv: string[]): Promise<void> {
     当前.title = 历史.title
     当前.memorySession = { injected: new Set(), used: 0 } // 换了会话 = 换一份「注入过哪些记忆」的账
     外提示(摆标题(false)) // 刀20：换会话把终端标题也换过来（tab 上不该还挂着上一个会话的名字）
+    // 模型/提供方**按新那份日志**重算（刀16/刀53）：`/resume` 到另一个会话时，那场对话用的是哪家哪个模型
+    // 是它自己的事实（`session/model-changed`）。沿用手里这份会让状态栏显示上一个会话的选择。
+    await 跟到日志的选择(历史)
     return {
       ok: true as const,
       info: infoOf(),
-      model: 会话模型,
+      model: 会话选择,
       entries: 历史.entries,
       省略: 历史.省略,
       tornTail: 历史.tornTail,
+    }
+  }
+
+  /**
+   * 把「这份日志最后用的那家 + 那个模型」跟到运行件上（`/resume` `/new` `/fork` `/rewind` 共用）。
+   *
+   * 日志里没有 `provider`（老日志，或这家内换过模型）⇒ 沿用当前提供方，只换模型；
+   * 日志里连模型都没有（空会话）⇒ **什么都不动**（新会话沿用当前这套）。
+   * 解析/配置出问题 ⇒ **如实说，但不阻断换会话**：换会话是主线，模型回落是次要事实
+   * （与「列模型失败不是错误」同一条态度——面板该说清，而不是把用户卡在原地）。
+   */
+  const 跟到日志的选择 = async (历史: { model?: string; provider?: string }): Promise<void> => {
+    if (历史.model === undefined) return
+    const providerId = 历史.provider ?? 会话选择.providerId
+    if (providerId === 会话选择.providerId && 历史.model === 会话选择.model) return
+    if (providerId === '') {
+      // 纯 env 配置（没有提供方 id）：只跟模型，连接不动
+      s.llm = s.llm.withModel(历史.model)
+      会话选择 = { ...会话选择, model: 历史.model }
+      return
+    }
+    try {
+      const env = await 按提供方解析({ providerId, model: 历史.model })
+      const cfg = loadLlmConfig(env)
+      const 名 = (await 提供方们()).find((p) => p.id === providerId)?.name ?? 会话选择.providerName
+      应用选择(cfg, env, { providerId, model: 历史.model }, 名)
+    } catch (error) {
+      process.stderr.write(`  ⚠ 这个会话上次用的是 ${历史.model}，但按当前配置解析不出来：${error instanceof Error ? error.message : String(error)}\n`)
     }
   }
   /**
@@ -623,7 +738,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
   外提示(摆标题(false))
   const { unmount } = render(
     createTuiApp({
-      meta: { model: s.llm.model, plan: s.planMode, contextWindow: s.compact.contextWindowTokens, compactKeep: { messages: s.compact.keepMessages, tokens: s.compact.keepTokens } },
+      meta: { model: 会话选择, plan: s.planMode, contextWindow: s.compact.contextWindowTokens, compactKeep: { messages: s.compact.keepMessages, tokens: s.compact.keepTokens } },
       // `/status` 的诚实答案（刀9）：会话 id / 事件日志落点 / 工作区——壳不自己推算，装配方给。
       // `home`（刀18）只为表头把长路径写成 `~/…`（`/status` 里仍是完整路径）。
       info: infoOf(),

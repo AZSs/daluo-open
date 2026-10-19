@@ -29,13 +29,25 @@ export interface OpenedSession {
   省略: number
   /** 末行是**断的**（物理残行，`replayFile` 只报不修）——回执要如实说。 */
   tornTail: boolean
+  /** 会话内切过的模型（`session/model-changed` 最新值；缺省 undefined = 用配置默认）。 */
+  model?: string
+  /** 提供方 id（同一条事件的可选字段；缺省 = 沿用当前提供方，老日志如此）。 */
+  provider?: string
 }
 
 /** 只读重放 + 裁成上屏条目：`sessionId`/`title` 一概不新造（日志里没有就是没有）。 */
 export async function readSession(file: string): Promise<OpenedSession> {
   const { state, truncated } = await replayFile(file)
   const { entries, 省略 } = historyEntries(state.messages)
-  return { sessionId: state.sessionId, title: state.title ?? '', entries, 省略, tornTail: truncated !== undefined }
+  return {
+    sessionId: state.sessionId,
+    title: state.title ?? '',
+    entries,
+    省略,
+    tornTail: truncated !== undefined,
+    ...(state.model !== undefined ? { model: state.model } : {}),
+    ...(state.provider !== undefined ? { provider: state.provider } : {}),
+  }
 }
 
 /**

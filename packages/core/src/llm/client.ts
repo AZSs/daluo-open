@@ -309,6 +309,27 @@ export class LlmClient {
   }
 
   /**
+   * 派生一个**整套 LLM 配置都换掉**的客户端（连接 + 能力位 + 生成参数），传输层原样复用
+   * （doFetch、超时、重试、退避、流空闲上限）。
+   *
+   * **为什么 `withConfig` 不够**（spec/tui.md 刀53 跨提供方切模型）：`withConfig` 只换 baseUrl/apiKey/model，
+   * 而 `vision` / `visionByModel` / `charsPerToken` / `contextWindowTokens` 是**提供方属性**——
+   * 只换连接会把 A 家的视觉能力位带到 B 家（模型会以为自己看得见图，请求里却没有图），
+   * 窗口停在旧家则压缩阈值算错。所以跨家切换必须整份换，且**只换这一份**：传输层参数
+   * （重试/超时/fallback）属于「这台机器怎么发请求」，不该跟着提供方漂。
+   *
+   * 保留经构造注入的 `doFetch`：测试与网页端（决策 43）注入的 fetch 不能被一次切换抹掉。
+   */
+  withLlmConfig(config: LlmConfig): LlmClient {
+    return new LlmClient(config, this.doFetch, this.timeoutMs, {
+      maxRetries: this.maxRetries,
+      baseDelayMs: this.baseDelayMs,
+      fallbackModels: this.fallbackModels,
+      streamIdleTimeoutMs: this.streamIdleMs,
+    })
+  }
+
+  /**
    * 列这个 endpoint 的模型（OpenAI 兼容 `GET {baseUrl}/models`）——会话内模型切换的目录来源
    * （spec/session-model.md 决策 2）。复用同一份 baseUrl/apiKey/fetch/超时：**目录与调用走同一条路**，
    * 不给 UI 单开一条网络面。

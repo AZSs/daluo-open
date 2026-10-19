@@ -80,9 +80,14 @@ export async function renameSession(log: EventLog, title: string, opts: { source
  * （HTTP 端的 `POST /session-model` 与 TUI 的 `/model` 各自做，`.model` 的派生规则只有 fold 一处）。
  * 空模型名 fail loud（与空 title 同口径）：写下去会让「某条事件生效的模型」变成空串，那是脏数据不是状态。
  */
-export async function setSessionModel(log: EventLog, model: string): Promise<void> {
+export async function setSessionModel(log: EventLog, model: string, provider?: string): Promise<void> {
   if (model.trim() === '') {
     throw new LifecycleUserError('setSessionModel: model 不能为空（空模型名是用户错误，fail loud 不静默）')
+  }
+  // `provider` 是**可选**的：不传 = 只换模型（老调用点与「同一提供方内换模型」的语义都没变）。
+  // 传了 = 这轮起连**连接**也换（跨提供方切模型）——只落 id，baseUrl/密钥从不进会话日志。
+  if (provider !== undefined && provider.trim() === '') {
+    throw new LifecycleUserError('setSessionModel: provider 不能是空串（给了就得是有效 id；不想换提供方就别传）')
   }
   await log.append({
     sessionId: requireSessionId(log, 'setSessionModel'),
@@ -90,6 +95,7 @@ export async function setSessionModel(log: EventLog, model: string): Promise<voi
     ts: new Date().toISOString(),
     type: 'session/model-changed',
     model,
+    ...(provider !== undefined ? { provider } : {}),
   })
 }
 

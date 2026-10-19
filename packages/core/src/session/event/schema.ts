@@ -774,6 +774,8 @@ export const SessionRenamedSchema = BaseEventSchema.extend({
 export const SessionModelChangedSchema = BaseEventSchema.extend({
   type: z.literal('session/model-changed'),
   model: z.string().min(1),
+  /** 提供方 id（`user-config` 的 `ProviderEntry.id`）：**只存引用，不存 baseUrl/密钥**（会话日志可被分享/导入）。缺省 = 沿用当前提供方（老日志原样可读）。 */
+  provider: z.string().min(1).optional(),
 })
 
 /**

@@ -46,6 +46,7 @@ import { matchHistory, searchIndex, searchPreview, type SearchState } from './hi
 import { applyMention, mentionAt, rankPaths } from './files.ts'
 import { dialogMove, openDialog, type DialogItem, type DialogState } from './dialog.ts'
 import { panelActions, type SwitchPayload } from './panels.ts'
+import type { ModelChoice } from './models.ts'
 import { 关鼠标, 开鼠标, 是鼠标序列, 滚轮行数 } from './mouse.ts'
 import { 是Shell输入, shellActions } from './shell-mode.ts'
 import { useDraftTools } from './draft.ts'
@@ -131,7 +132,12 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    * 它是壳的一份**镜像**——真相在会话日志（`session/model-changed`）与装配方那份 `llm` 里；
    * 壳只需要知道「状态栏与 `/status` 该显示哪个」，所以镜像就是够用的最小值（不重复存第二份事实）。
    */
-  const [模型, set模型] = useState(props.meta.model)
+  const [选择, set选择] = useState<ModelChoice>(props.meta.model)
+  /**
+   * 屏上显示的那一串：`提供方/模型`（刀53）。**显示与选择分开**——选择要 providerId+model 两个字段
+   * （切换靠它），而表头/状态栏只要一行字；把显示串当状态用，切换那一步就得反解字符串（脆弱且没必要）。
+   */
+  const 模型 = 选择.providerName === '' ? 选择.model : `${选择.providerName}/${选择.model}`
   /**
    * **壳这一侧的会话身份镜像**（刀17 `/rename` 起、刀17b 扩成整份）：初值取装配方那份。
    * 改名只改 `title`，换会话（`/new` `/resume`）整份换掉——`/status` 与表头都读它这一处，
@@ -328,7 +334,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     kind: 'new' | 'resume' | 'fork' | 'rewind',
   ): void => {
     set会话(r.info)
-    set模型(r.model)
+    set选择(r.model)
     setModel({ ...emptyTui(), entries: [...r.entries, { role: 'system', text: switchNotice(kind, r.info, r.省略, r.tornTail, r.extra ?? []) }] })
     setTokens({ prompt: 0, completion: 0 })
     setLastPrompt(undefined)
@@ -343,9 +349,9 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const 面板 = panelActions({
     setPanel: setDialog,
     pour: (text) => setModel((m) => pushSystem(m, text)),
-    currentModel: () => 模型,
+    currentModel: () => 选择,
     currentLogFile: () => 会话.logFile,
-    setCurrentModel: set模型,
+    setCurrentModel: set选择,
     setSessionTitle: (title) => set会话((c) => ({ ...c, title })),
     loadModels: props.loadModels,
     switchModel: props.switchModel,
