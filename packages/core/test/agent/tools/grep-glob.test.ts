@@ -234,11 +234,14 @@ describe('ro 沙箱接线（spec/sandbox.md 演进：四个直 spawn 缺口收�
     expect(out.input?.cwd).toBe('/ws')
   })
 
-  it('★ 决策层路径门（pathScoped 翻面）：搜索根在允许根之外 ⇒ 拒（此前走「非路径工具放行」，任意路径可搜）', () => {
+  it('★ 决策层路径门（pathScoped 翻面）：搜索根在允许根之外 ⇒ 问（此前走「非路径工具放行」，任意路径可搜）', () => {
     const policy = createPolicy({ cwd: '/ws', profile: 'danger-full', enableBashSandbox: false, forbiddenCommands: [] })
-    const out = policy({ toolCallId: 'c1', toolName: grepTool.name, input: { pattern: 'x', path: '/etc' }, meta: toolMetaOf(grepTool) }) as { kind: string; reason?: string }
-    expect(out.kind, '即使 danger-full 也拒——路径门与档位独立（read_file 同款）').toBe('deny')
-    expect(String(out.reason)).toContain('/etc')
+    const out = policy({ toolCallId: 'c1', toolName: grepTool.name, input: { pattern: 'x', path: '/etc' }, meta: toolMetaOf(grepTool) }) as { kind: string; question?: string }
+    // **刀60 起是 ask 不是 deny**：grep/glob 是只读工具，跨根读在 `policy.ts` 里改成「问一句」
+    // （写工具仍硬拒、凭据类路径仍硬拒，见 `policy.test.ts` 那一节）。这条判据守的**没变**：
+    // 决策层认得路径、与档位无关（danger-full 也不能一声不响就搜到 `/etc`）。
+    expect(out.kind, '即使 danger-full 也要问——路径门与档位独立（read_file 同款）').toBe('ask')
+    expect(String(out.question)).toContain('/etc')
   })
 
   it('★ 相对搜索根：重写为 cwd 内绝对，注入不丢', () => {
