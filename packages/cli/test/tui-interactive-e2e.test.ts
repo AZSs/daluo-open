@@ -1111,7 +1111,9 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       const 切家前 = (await 收到(rec1)).length
       expect(切家前, '首轮主循环 + 收尾各一条').toBeGreaterThan(0)
       expect((await 收到(rec1)).at(-1)?.model, '首轮打的是甲家').toBe('m')
-      expect(tui.screen(), '甲家声明的是 1M ⇒ 首轮的分母是 1.0M').toMatch(/ctx [\d.]+k?\/1\.0M/)
+      // **不能拿 `干完了。` 当状态栏的同步点**：那是正文流出来的那一刻，回合还没收尾，`ctx` 要等收尾才落到状态栏。
+      // 第一版是直接 `tui.screen()` 快照断言，单跑永远绿、全量跑的负载下红过（读到 `运行中`、`↑0 ↓0 tok`）。
+      await tui.waitFor((s) => /ctx [\d.]+k?\/1\.0M/.test(s), 10_000, '★ 状态栏分母是甲家声明的 1M')
       expect(await 收到(rec2), '别家一条都还没收到').toHaveLength(0)
 
       // 开面板：两条候选各自**带着供应商名**（同名不同家靠它分辨）
@@ -2929,6 +2931,56 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       mock.close()
     }
   }, 120_000)
+
+  it('★ 刀60：回合跑着时按回车 = **排队**（屏上有读数），本轮结束自动发出、真到模型', async () => {
+    const record = await tempDir()
+    const rec = join(record, 'rec.jsonl')
+    await writeFile(rec, '', 'utf8')
+    // `slow`：第一轮按住 3s（够在它跑着的时候再打一句）；后续请求不再拖（mock 的 `已拖过` 只拖第一个）
+    const mock = await startMock('slow', rec, undefined, { MOCK_LLM_DELAY_MS: '3000' })
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const tui = startTui(cwd, home, mock.port, { DALUO_LLM_TIMEOUT_MS: '600000' })
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
+
+      tui.write('第一句')
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('运行中'), 20_000, '第一轮真的在跑')
+
+      /**
+       * ★ 这一下就是本刀要修的现场：改前 `submit` 第一句是 `if (!text || busy) return`，
+       * 跑到一半再打一句、回车，**屏上什么都没发生**（连"被拒"都没有）。
+       */
+      tui.write('第二句也一起看')
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('排队 1 条'), 20_000, '队列条上屏')
+      const 帧 = tui.screen()
+      expect(帧, '说清"会不会真发"——那是用户按下回车后唯一想知道的').toContain('本轮跑完依次发出')
+      expect(帧, '下一条的摘要（排了两条时要能确认顺序）').toContain('第二句也一起看')
+
+      // 第一轮跑完 ⇒ 队列里的第二句**自动发出**：它会作为用户条目上屏，再进模型
+      await tui.waitFor((s) => s.includes('❯ 第二句也一起看'), 40_000, '第二句自动发出并上屏')
+      /**
+       * 事实从 mock 侧取（不信屏上重绘的帧）：含第二句的那次请求里**已经带着第一轮的回答**
+       * ——这同时证明了「它是本轮之后发的」，不是并发塞进去的第二条。
+       *
+       * **必须用 `等请求` 而不是直接读记录**：屏上出现 `❯ 第二句` 的时刻是「用户条目刚进模型」，
+       * 请求未必已经打到 mock（第一版就是直接读的，全量跑的负载下红成 `expected 0 to be greater than 0`，
+       * 单跑又永远绿——`等请求` 的注释里把这个坑写过一遍，这次踩的是同一处）。
+       */
+      const 请求 = await 等请求(rec, '第二句也一起看', 30_000)
+      const 第二句请求 = 请求.filter((b) => JSON.stringify(b.body.messages).includes('第二句也一起看'))
+      expect(第二句请求.length, '第二句真的发到了模型').toBeGreaterThan(0)
+      expect(JSON.stringify(第二句请求[0]?.body.messages), '第二句排在第一轮之后（上下文里已有第一轮的回答）').toContain('干完了。')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 180_000)
 
   it('★ 刀58：Guardian `review` ⇒ 屏上弹确认条；按 y 之后命令**真跑了**（此前是回一条 error 让人卡住）', async () => {
     const cwd = await tempDir()

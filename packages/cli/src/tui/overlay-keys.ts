@@ -18,7 +18,8 @@
  */
 import type { Dispatch, SetStateAction } from 'react'
 import type { Key } from 'ink'
-import { helpLines } from './commands.ts'
+import { filterCommands, helpLines } from './commands.ts'
+import { mentionAt, rankPaths, type Mention } from './files.ts'
 import { DIALOG_ROWS, dialogBackspace, dialogMove, dialogType, type DialogState } from './dialog.ts'
 import type { EditorState } from './editor.ts'
 import { matchHistory, openSearch, searchCycle, searchErase, searchTyping, type SearchState } from './history-search.ts'
@@ -34,6 +35,61 @@ export interface MenuItem {
   describe: string
   /** 采纳时写进输入区的内容（命令含其后的空格；文件是裸路径）。 */
   value: string
+}
+
+/**
+ * **候选表的数据源**（刀60 从 `app.ts` 搬来）：命令源优先（`/` 开头），否则文件提及源；
+ * 两源都无 ⇒ 列表不弹。搬过来的理由与上面 `MenuItem` 同一条：它属于「候选 → 采纳」这条流，
+ * 与 `overlayKeys` 里那四段键位是同一件事的两端；而 `app.ts` 贴着 800 行预算。
+ *
+ * 三个返回值是一起算的（它们都从「原文 + 光标」派生）：`mention` 决定有没有 `@` 话题、
+ * `items` 决定列表摆什么、`索引中` 决定列表要不要给一行「正在索引」。
+ */
+export interface CompletionDeps {
+  /** 输入区原文（多行已扁平化）。 */
+  原文: string
+  /** 光标在**整段文本**坐标系里的偏移（`editorCursorOffset`）。 */
+  光标: number
+  /** 整段关掉：忙 / 提问层开着 / 搜索态 / 模态层（这四种情况下输入区显示的不是「要补全的东西」）。 */
+  关: boolean
+  已忽略: boolean
+  /** 工作区文件索引；还没取到时 `null`（第一次敲 `@` 的瞬间）。 */
+  文件: readonly string[] | null
+  /** 索引是否还在取（列表里给一行「正在索引」而不是什么都不弹）。 */
+  忙: boolean
+}
+
+export interface CompletionView {
+  mention: Mention | null
+  items: MenuItem[]
+  索引中: boolean
+}
+
+export function completionView(d: CompletionDeps): CompletionView {
+  // 光标处的 `@` 提及（刀10）：定位在**整段文本**的坐标系里，故用扁平偏移。
+  // 搜索/关掉时整段关掉提及：此刻输入区显示的是**预览**（历史里的一条），拿它去索引文件毫无意义。
+  const mention = d.关 || d.已忽略 ? null : mentionAt(d.原文, d.光标)
+  const items = ((): MenuItem[] => {
+    if (d.关 || d.已忽略) return []
+    const cmds = filterCommands(d.原文)
+    if (cmds.length > 0) {
+      return cmds.map((c) => ({
+        kind: 'command' as const,
+        label: `/${c.name}${c.args ? ` ${c.args}` : ''}`,
+        describe: c.describe,
+        value: `/${c.name}${c.args ? ' ' : ''}`,
+      }))
+    }
+    if (mention !== null && d.文件 !== null) {
+      // 全量排序、**不截断**（刀56）：一屏摆几条由 `app.ts` 的 `候选上限` 决定，游标能走到最后一条
+      // （`/vim` 那种排在字母序末尾的命令以前根本选不到）。
+      return rankPaths(d.文件, mention.query, Number.MAX_SAFE_INTEGER)
+        .map((p) => ({ kind: 'file' as const, label: `@${p}`, describe: '', value: p }))
+    }
+    return []
+  })()
+  const 索引中 = mention !== null && d.文件 === null && !d.已忽略 && !d.忙
+  return { mention, items, 索引中 }
 }
 
 /** 浮层按键这一处用到的**当下**读数与写入点（值都取最新的那份：闭包常量会过期）。 */

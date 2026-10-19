@@ -40,10 +40,10 @@ import {
   insertNewline, insertPaste, insertText, moveDown, moveLeft, moveLineEnd, moveLineStart, moveRight, moveUp,
   redo, undo, type EditorState,
 } from './editor.ts'
-import { filterCommands, helpLines, lookupCommand, parseCommand } from './commands.ts'
+import { helpLines, lookupCommand, parseCommand } from './commands.ts'
 import { panelWindow, scrollPanel } from './panel.ts'
 import { matchHistory, searchIndex, searchPreview, type SearchState } from './history-search.ts'
-import { applyMention, mentionAt, rankPaths } from './files.ts'
+import { applyMention } from './files.ts'
 import { dialogMove, openDialog, type DialogItem, type DialogState } from './dialog.ts'
 import { panelActions, type SwitchPayload } from './panels.ts'
 import type { ModelChoice } from './models.ts'
@@ -52,10 +52,12 @@ import { 是Shell输入, shellActions } from './shell-mode.ts'
 import { useDraftTools } from './draft.ts'
 import type { Theme } from './theme.ts'
 /** 补全列表的一项的类型搬在 `overlay-keys.ts`（那里还要按它采纳，见 `MenuItem`）。 */
-import { overlayKeys, type MenuItem } from './overlay-keys.ts'
+import { completionView, overlayKeys, type MenuItem } from './overlay-keys.ts'
 import { emptyVim, 回到插入, vimKey, vimToggle, type VimState } from './vim.ts'
 import { bodyView, inputView, menuView, menuWindow, promptView, statusView } from './chrome.ts'
 import { initialPromptState, promptHeight, promptKey, 正文行数上限, type PromptState } from './prompt.ts'
+import { useStreamThrottle } from './stream.ts'
+import { MAX_QUEUE, dequeue, emptyQueue, enqueue, queueLine, type QueueState } from './queue.ts'
 import { statusItems, switchNotice } from './sessions.ts'
 import type { StatusInput } from './status-bar.ts'
 import { bodyHeight, contentWidth, divider, GLYPH, headerLine, mark, PAGE_MARGIN, shortenPath } from './layout.ts'
@@ -153,8 +155,6 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    * 壳这份是**渲染用的当下值**——真相在设置文件里（`ui.theme`），装配方那份负责读写。
    */
   const [主题, setTheme] = useState<Theme>(props.theme)
-  const pendingRef = useRef({ text: '', reasoning: '' }) // 未 flush 的流式 delta 累积（正文与思维链分开，节流同一拍）
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const busy = model.busy
   const { stdout } = useStdout()
   const termRows = stdout?.rows ?? 24
@@ -170,6 +170,14 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    * 满足外存订阅的快照要求（每帧返回新对象会让 ink 无限重渲染）。
    */
   const pending = useSyncExternalStore(props.prompt.subscribe, props.prompt.current, props.prompt.current)
+  /**
+   * 队列（刀60）：回合跑着时按回车攒下来的那些话。
+   *
+   * `队列Ref` 是**同步副本**，不是冗余：`跑完一条` 在 `props.run(...).then` 里跑，那是**上一轮
+   * render 的闭包**——读 `队列` state 只会看到那一刻的旧值（连排两条时发出第一条、第二条永久卡住）。
+   */
+  const [队列, set队列] = useState<QueueState>(emptyQueue)
+  const 队列Ref = useRef<QueueState>(emptyQueue)
   /**
    * 这一件的按键累积。**用 `id` 认亲**：上一件答案的游标/勾选不该落到下一件上
    * （`dialog.ts` 的 `intent` 那条教训：两件不同的事共用一个游标，切换那一刻就是错的）。
@@ -222,32 +230,18 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   }, [stdout])
 
   const 输入原文 = editorText(editor)
-  // 光标处的 `@` 提及（刀10）：定位在**整段文本**的坐标系里，故用扁平偏移。
-  // 搜索态下整段关掉提及：此刻输入区显示的是**预览**（历史里的一条），拿它去索引文件毫无意义。
-  const mention = search !== null || menuDismissedFor === 输入原文 ? null : mentionAt(输入原文, editorCursorOffset(editor))
-
-  /** 补全候选：命令源优先（`/` 开头），否则文件提及源。两源都无 ⇒ 列表不弹。**给全量**（刀56）。 */
-  const items = ((): MenuItem[] => {
-    if (busy || pending !== null || search !== null || dialog !== null || menuDismissedFor === 输入原文) return []
-    const cmds = filterCommands(输入原文)
-    if (cmds.length > 0) {
-      return cmds.map((c) => ({
-        kind: 'command' as const,
-        label: `/${c.name}${c.args ? ` ${c.args}` : ''}`,
-        describe: c.describe,
-        value: `/${c.name}${c.args ? ' ' : ''}`,
-      }))
-    }
-    if (mention && fileIdx) {
-      // 全量排序、**不截断**：一屏摆几条由下面的 `候选上限` 决定，游标能走到最后一条（`/vim` 那种
-      // 排在字母序末尾的命令以前根本选不到——那是「继续打字收窄」这条提示最硬的问题）。
-      return rankPaths(fileIdx.files, mention.query, Number.MAX_SAFE_INTEGER)
-        .map((p) => ({ kind: 'file' as const, label: `@${p}`, describe: '', value: p }))
-    }
-    return []
-  })()
-  /** 提及已触发但索引还在取（第一次敲 `@`）：列表里给一行「正在索引」而不是什么都不弹。 */
-  const 索引中 = mention !== null && fileIdx === null && menuDismissedFor !== 输入原文 && !busy
+  /**
+   * 候选表的数据源（命令 / 文件提及）：`completionView` 在 `overlay-keys.ts`（刀60 搬出去）——
+   * 它和那里的四段键位是「候选 → 采纳」这条流的两端，而 `app.ts` 贴着 800 行预算。
+   */
+  const { mention, items, 索引中 } = completionView({
+    原文: 输入原文,
+    光标: editorCursorOffset(editor),
+    关: busy || pending !== null || search !== null || dialog !== null,
+    已忽略: menuDismissedFor === 输入原文,
+    文件: fileIdx?.files ?? null,
+    忙: busy,
+  })
   const menuCur = Math.max(0, Math.min(menuIdx, items.length - 1))
   const menuOpen = items.length > 0
   /**
@@ -284,7 +278,10 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   // 13 行，多出来的 7 行没算进 `height` ⇒ 消息区被顶出屏幕）。现在 `menuView` 按宽硬裁、恒一行一条。
   // 消息区行数（刀18 的分区 + 刀23 的钉底）：算式在 `layout.ts`（`CHROME_ROWS` + `bodyHeight`），
   // 这里只把「输入区 + 补全列表」实际占的行数交进去。
-  const height = bodyHeight(termRows, editorRows + menuRows + 提问行数)
+  // 队列条（刀60）：队空时**一行都不占**（`null`），队非空时占输入区上方一行——
+  // 与提问块同理，它是一条「你有东西在等」的读数，不能挤掉消息区。
+  const 队列行 = queueLine(队列, 内容宽)
+  const height = bodyHeight(termRows, editorRows + menuRows + 提问行数 + (队列行 === null ? 0 : 1))
 
   // 帮助面板（刀11）：**占用消息区**（同一块 body 区域），所以上面的 `height` 不用改。
   // 内容来自 `commands.ts` 的 `helpLines()`；开窗在这里算（`top` 每次都被夹过，状态不会漂）。
@@ -306,22 +303,8 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     return () => { alive = false }
   }, [mention, fileIdx, props.loadFiles])
 
-  /** 把累积的流式 delta 一次性并入模型（节流 flush；发消息/收尾前也会显式调用，保证不丢）。 */
-  const flushStream = (): void => {
-    if (timerRef.current !== null) { clearTimeout(timerRef.current); timerRef.current = null }
-    const { text, reasoning } = pendingRef.current
-    if (!text && !reasoning) return
-    pendingRef.current = { text: '', reasoning: '' }
-    // 思维链先于正文并入（同一拍里两者都有时也保持「先想后答」的次序）
-    setModel((m) => applyStreamDelta(applyReasoningDelta(m, reasoning), text))
-  }
-  /** 流式增量入口（刀15：正文与思维链**同一条通道**，kind 在载荷里——core 就是这么发的，壳别分两支）。 */
-  const onDelta = (d: ModelDelta): void => {
-    if (d.kind === 'reasoning') pendingRef.current.reasoning += d.text
-    else pendingRef.current.text += d.text
-    if (timerRef.current === null) timerRef.current = setTimeout(flushStream, STREAM_FLUSH_MS)
-  }
-  useEffect(() => () => { if (timerRef.current !== null) clearTimeout(timerRef.current) }, [])
+  /** 流式节流（刀6；刀60 搬进 `stream.ts`）：两个名字照旧，调用点一处都不用改。 */
+  const { flushStream, onDelta } = useStreamThrottle(setModel)
 
   // 终端级粘贴（ink 7 的专用通道）：bracketed paste 走这里，与按键分流——
   // 于是粘贴里的 `\r`/`\n` 永不会被当成 Enter（刀8 不变量1）。
@@ -501,20 +484,20 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     setMenuDismissedFor(nt)
   }
 
-  const submit = (): void => {
-    const text = expandPastes(editor).trim() // 折叠的粘贴块在此展开回原文
-    if (!text || busy) return
-    setEditor(emptyEditor())
+  /** **发出一条**（刀60）：用户按回车与「队列里的下一条」都走这里（两条接线纪律见 `queue.ts` 头注）。 */
+  function 发出(text: string): void {
     // 提交完回**插入态**：普通态下草稿被清空后接着敲字会是「命令」，屏上什么都没发生——
     // 那正是最难查的一种「坏了」（同 `vim.ts` 文件头里「交回 `/` 时也切插入态」的理由）。
     if (vimOn) setVim(回到插入)
     setHistIdx(-1)
     setMenuIdx(0)
     setInterrupted(false) // 新回合清掉上一回合的中断标记
-    historyRef.current.push(text) // 入历史（刀5）
+    historyRef.current.push(text) // 入历史（刀5）：排队的那条也**在这一刻**才入，见 `queue.ts` 头注
     const cmd = parseCommand(text)
-    if (cmd) { runCommand(cmd); return } // 命令走壳：不进模型、不占 busy（刀9）
-    if (是Shell输入(text)) { shell.提交(text); return } // `!` 本机命令（刀21）
+    // 命令与 `!` 不占 `busy` ⇒ 发完**立刻**看队列的下一条：否则排着的命令要等「下一轮」，
+    // 而那一轮不存在（本轮马上就结束了）。这条是「排队的两条命令只执行第一条」的根因。
+    if (cmd) { runCommand(cmd); 跑完一条(); return } // 命令走壳：不进模型、不占 busy（刀9）
+    if (是Shell输入(text)) { shell.提交(text); 跑完一条(); return } // `!` 本机命令（刀21）
     setModel((m) => submitUser(m, text))
     const 起 = Date.now() // 耗时（刀14）：从提交算到收尾（含工具与重试，那是「用户等了多久」）
     props.run(
@@ -541,6 +524,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
         if (res.contextTokens !== undefined) setLastPrompt(res.contextTokens)
         if (res.cost) setCost(res.cost)
         void 刷新分支() // 这一轮里 agent 可能自己换了分支 / 建了 worktree（见 props.git 的注释）
+        跑完一条() // 本轮收尾 ⇒ 队列里的下一条（刀60）
       },
       (err: unknown) => {
         flushStream()
@@ -548,8 +532,39 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
         setModel((m) =>
           finishAssistant(m, `（运行失败）${err instanceof Error ? err.message : String(err)}`),
         )
+        跑完一条() // **失败也发下一条**：排着的是用户的下一步，不是这一轮的补偿（顺序由他排）
       },
     )
+  }
+
+  /** **一条跑完了**：发队列的下一条（队空则什么都不做——「跑完自动发」只有这一处触发点）。 */
+  function 跑完一条(): void {
+    const r = dequeue(队列Ref.current)
+    if (r.next === undefined) return
+    队列Ref.current = r.queue
+    set队列(r.queue)
+    发出(r.next)
+  }
+
+  const submit = (): void => {
+    const text = expandPastes(editor).trim() // 折叠的粘贴块在此展开回原文
+    if (!text) return
+    // **回合跑着的时候回车 = 排队**（刀60）。改前这里是 `if (!text || busy) return`：
+    // 用户说了一句话、按了回车，屏上什么都没发生——比拒绝更糟，他会以为键没生效。
+    if (busy) {
+      const r = enqueue(队列Ref.current, text)
+      if (r.kind === 'full') {
+        setModel((m) => pushSystem(m, `⏸ 队列已满（${MAX_QUEUE} 条）：这一句没排上——等本轮跑完再发，或按 Ctrl+C 中断本轮`))
+        return
+      }
+      队列Ref.current = r.queue
+      set队列(r.queue)
+      setEditor(emptyEditor()) // 已经交给队列了：留在输入区会让用户以为没生效
+      if (vimOn) setVim(回到插入)
+      return
+    }
+    setEditor(emptyEditor())
+    发出(text)
   }
 
   /**
@@ -769,6 +784,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     h(Box, { flexDirection: 'column', flexGrow: 1, overflowY: 'hidden' }, ...body),
     h(Box, { flexDirection: 'column' }, ...menu),
     h(Box, { flexDirection: 'column' }, ...prompt),
+    ...(队列行 === null ? [] : [h(Text, { color: 主题.色.次要 }, 队列行)]),
     h(Text, { color: 主题.色.次要 }, ' '),
     h(Text, { color: 主题.色.次要 }, divider(内容宽)),
     h(Box, { flexDirection: 'column' }, ...inputRows),
