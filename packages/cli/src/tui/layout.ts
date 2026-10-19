@@ -26,7 +26,7 @@
  * 1 列，绝大多数终端也这么画（歧义=宽的终端少见）。选了 N/A 类的字形，避开 `⏳`（W，2 列）那种
  * 会当场把栅格顶歪的字符。
  */
-import { clipToWidth } from './text-width.ts'
+import { clipToWidth, displayWidth, wrapToWidth } from './text-width.ts'
 
 /** 页边距（左右各几列）。 */
 export const PAGE_MARGIN = 2
@@ -140,4 +140,24 @@ export function headerLine(f: HeaderFacts, width?: number): string {
   const 段 = ['daluo TUI', ...(f.title === '' ? [] : [f.title]), f.model, shortenPath(f.cwd, f.home)]
   const 文本 = 段.join(' · ')
   return width === undefined || width <= 0 ? 文本 : clipToWidth(文本, width)
+}
+
+/**
+ * 按宽折行：装得下就原样一行（`可用` 缺省/非正 ⇒ 不折，交给渲染层）。
+ *
+ * 为什么在 `layout.ts`（刀54 搬过来的）：折行是**排版**的公共动作，`screen.ts`（对话/提示）与
+ * `welcome.ts`（空会话首屏卡片）都要它——两份实现迟早一处改了另一处没改，而它们必须同规。
+ */
+export function 折行(text: string, 可用: number | undefined): string[] {
+  if (可用 === undefined || 可用 <= 0 || displayWidth(text) <= 可用) return [text]
+  return wrapToWidth(text, 可用)
+}
+
+/**
+ * 一行「标记 + 正文」按宽折行：首行挂 `首`、续行挂 `续`（两者同宽 ⇒ 续行与正文列对齐）。
+ * 用户行 `❯ ` / 卡片 `  │ ` 这两档都是从这儿出去的（本文件的 `GUTTER` / `CARD_RULE`）。
+ */
+export function 挂标(首: string, 续: string, 正文: string, 宽: number | undefined): string[] {
+  const 可用 = 宽 === undefined || 宽 <= 0 ? undefined : 宽 - displayWidth(首)
+  return 折行(正文, 可用).map((l, i) => `${i === 0 ? 首 : 续}${l}`)
 }

@@ -154,9 +154,11 @@ describe('消息区栅格（screen，刀18）', () => {
     // 变异实测：把 `Math.floor(缺 * 0.4)` 改成 `0`（贴顶，刀48 之前那版），只写「不贴顶」这类
     // 松判据仍然绿，因为下沿对齐时空行全在下面，`首 > 0` 靠提示自带的那行空行也能凑出来。
     const 缺 = 高 - 起手提示().length
-    const 上 = Math.floor(缺 * 0.4)
-    expect(首, '★ 上方补四成空行（+ 提示自带的那行空行 ⇒ 贴顶就红）').toBe(上 + 1)
-    expect(高 - 1 - 末, '★ 下方补剩下六成（下沿对齐会让上面变 0）').toBe(缺 - 上)
+    // 刀54：首屏是**贴顶**的入口卡片（表头下留一行），不是刀48 的「居中偏上」——
+    // 40% 上留白在卡片撑满宽之后反过来读成「上面空一片」（用户实机截图圈的就是那块）。
+    const 上 = 缺 > 2 ? 1 : 0
+    expect(首, '★ 上方只留一口气（卡片贴顶）').toBe(上)
+    expect(高 - 1 - 末, '★ 其余全补在下面（补在上面会让上留白不止一行）').toBe(缺 - 上)
     // 帮助面板那一路也补（面板与消息区共用这块地方，行数不一致会让输入区上下跳）
     expect(bodyRows({ helpOpen: true, help: { lines: ['甲', '乙'] }, model: emptyTui(), height: 高 }).length).toBe(高)
     // 已经够长：原样返回，不截断（截断是 ink 的折行与 `overflowY` 的事，不在这里做第二份）
@@ -193,15 +195,20 @@ describe('消息区栅格（screen，刀18）', () => {
    * 为什么把它当判据（此前是一整屏空白）：这一屏只出现一次（说过一句话就再没有这个空位），
    * 而它承载的是**入口**（`?` / `@` / `!` / `/model`）——这些入口是产品面，不该只存在于帮助面板里。
    */
-  it('★ 空会话摆起手横幅与入口清单，一说话就没', () => {
+  it('★ 空会话摆一张**入口卡片**（顶边带名字、六段入口、一条示例），一说话就没', () => {
     const 提示 = 起手提示()
-    expect(提示.length, '横幅 + 三条入口（刀48）：不占地方，也别只写一句「请输入」').toBeGreaterThanOrEqual(4)
-    const 横幅 = 提示.filter((l) => l.startsWith('◆ '))
-    expect(横幅, '★ 一行横幅（刀48）——`lineColor` 按这个字形给它强调色').toHaveLength(1)
+    // 刀54：从「一行横幅 + 三行提示」换成**带边框的卡片**——用户在 34 行终端里圈出上下两片空白，
+    // 说「太空了」；有边界的块本身就在说「这一屏是完整的」（同 claude code / dsh-TUI 的首屏）。
+    expect(提示[0], '★ 顶边：`╭─ ◆ 大罗 daluo …`').toMatch(/^╭─ ◆ 大罗 daluo/)
+    expect(提示.at(-1), '★ 底边').toMatch(/^╰─+╯$/)
+    expect(提示.length, '两栏卡片 10 行：边框 2 + 空行 2 + 三行栏 + 空行 1 + 两行示例').toBe(10)
     for (const l of 提示) {
-      if (l === '' || l.startsWith('◆ ')) continue
-      expect(l.startsWith(mark(GLYPH.system)), '入口行用系统色点 ⇒ 渲染层按行首压暗').toBe(true)
+      expect(l.startsWith('╭') || l.startsWith('╰') || l.startsWith('│'), '每一行都是卡片的一部分').toBe(true)
     }
+    for (const 段名 of ['开始', '文件', '模型', '会话', '浏览', '其它']) {
+      expect(提示.join('\n'), `★ 六段入口都在（与 \`?\` 键位表同源）：${段名}`).toContain(段名)
+    }
+    expect(提示.join('\n'), '一条「能照着打的」示例').toContain('试试')
     // 每一条都是真入口（键位表 / 命令表里都有），且都要出现在提示里
     const 全文 = 提示.join('\n')
     for (const 入口 of ['Enter', 'Ctrl+J', '?', '@', '!', '/model']) expect(全文, `${入口} 是入口，提示里要提`).toContain(入口)
@@ -414,36 +421,39 @@ describe('消息区按宽折行（screen，刀30）', () => {
    * 现在的判据：宽够就长档（讲全），不够就短档（`Ctrl+J` 与 `!` 让位给 `?` 面板），
    * **两档都以「每条不折行」为准**——判的是 `displayWidth`，不是拍一个列数阈值。
    */
-  it('★ 起手提示按宽收档（窄终端换短文案，而不是把长句折出 `行）` 这种残行）', () => {
-    /** 非空行（横幅 + 入口条）：行数判据只数它们，空行是刻意的呼吸位。 */
-    const 非空 = (ls: string[]): string[] => ls.filter((l) => l !== '')
-    const 短 = 起手提示(窄)
-    每行不超(短, 窄)
-    expect(非空(短).length, '36 列：横幅 + 三条入口各占一行（不再折）').toBe(4)
-    expect(非空(短).every((l) => l.startsWith(mark(GLYPH.system)) || l.startsWith('◆ ')), '每条自己一个首行').toBe(true)
-    expect(短.join('\n'), '短档仍然讲**真入口**：Enter / ? / @ / /model').toContain('@ 提文件')
-    expect(短.join('\n'), '`Ctrl+J` 与 `!` 让位（它们的去处是 `?` 面板）').not.toContain('Ctrl+J')
-    expect(短.join('\n'), '窄屏横幅用短写法（长句会折）').toContain('◆ 大罗 daluo')
-
-    const 长 = 起手提示(100)
-    expect(非空(长).length, '100 列：也是横幅 + 三条，讲全').toBe(4)
-    expect(长.join('\n'), '宽屏给全：换行键与 `!` 本机命令都在').toContain('Ctrl+J')
-    expect(长.join('\n'), '宽屏横幅讲清这是什么').toContain('coding agent')
-
-    // ★ 判据是**文案有多宽**，不是拍一个列数阈值：40 列刚好放得下短档（33 + 标记 2）、
-    //   放不下长档（54 + 2）⇒ 必须走短档。把一个 40 列附近的魔数当开关就会在这儿折出来。
-    const 中 = 起手提示(40)
-    expect(非空(中).length, '40 列：横幅 + 三条仍各占一行').toBe(4)
-    expect(中.join('\n'), '走的是短档（长档在这里放不下）').toContain('? 键位 · @ 提文件')
-
-    // 极窄（两档都装不下）⇒ 交给折行兜底，但一行一字地打转不许发生
+  it('★ 空会话首屏三档收档：三行提示（极窄）→ 单栏卡片（中屏）→ 两栏卡片（宽屏），每档都不超宽', () => {
+    // 极窄（< 40）：不画盒——盒在那种宽度里只剩边框和半句话，不如老实给三条短句（刀44 的老兜底）
     const 极窄 = 起手提示(24)
     每行不超(极窄, 24)
-    expect(极窄.filter((l) => l.startsWith(mark(GLYPH.system))).length, '折了也还是一条一个首行').toBe(3)
-    for (const l of 极窄) {
-      if (l === '' || l.startsWith('◆ ')) continue
-      expect(l.startsWith(mark(GLYPH.system)) || l.startsWith(CONTINUATION), '行首只许是色点或正文列').toBe(true)
-    }
+    expect(极窄.some((l) => l.startsWith('╭')), '太窄就不画盒').toBe(false)
+    expect(极窄.filter((l) => l.startsWith(mark(GLYPH.system))).length, '三条短句各一行').toBe(3)
+
+    // 中屏（46，e2e 的窄档）：**单栏卡片**——六段各一行，上下边框都在
+    const 中 = 起手提示(46)
+    每行不超(中, 46)
+    expect(中[0]!.startsWith('╭'), '顶边').toBe(true)
+    expect(中.at(-1)!.startsWith('╰'), '底边').toBe(true)
+    expect(中.join('\n'), '单栏时六段顺序排、一段不少').toMatch(/开始[\s\S]*文件[\s\S]*模型[\s\S]*会话[\s\S]*浏览[\s\S]*其它/u)
+    expect(中.length, '单栏 = 边框 2 + 空行共 3 + 六段 + 两行示例').toBe(13)
+
+    // 宽屏（100）：**两栏**——同一行摆两组（左「开始/文件/模型」右「会话/浏览/其它」），高只有 8 行
+    const 宽 = 起手提示(100)
+    每行不超(宽, 100)
+    expect(宽.length, '两栏 10 行（比单栏矮 3 行）').toBe(10)
+    const 内容行 = 宽.filter((l) => /开始|文件|模型/.test(l))
+    expect(内容行, '左栏三段').toHaveLength(3)
+    for (const l of 内容行) expect(l, '同一行里也带着右栏那一组').toMatch(/会话|浏览|其它/)
+
+    // 宽屏**撑满**（盒宽 = 可用宽，两栏左右分列）：120 列里留一个窄盒会读成「没画满」
+    const 满 = 起手提示(120)
+    expect(displayWidth(满[0]!), '120 列 ⇒ 盒宽 120（撑满）').toBe(120)
+    const 右栏 = 满.filter((l) => l.includes('会话'))[0]!
+    expect(displayWidth(右栏.trimEnd()), '右栏那行也顶到右边框（分列而不是挤在左半屏）').toBe(120)
+    expect(右栏.trimEnd().endsWith('│'), '右边框还在（不是被内容顶掉）').toBe(true)
+
+    // ★ 宽度不变量扫描（同刀44/45 的做法）：任何宽度都不许有一行超宽——
+    //   这一条专治「某个宽度上又折了」；盒子是按 `displayWidth` 拼的（中文两列）
+    for (const w of [10, 16, 24, 30, 36, 40, 46, 52, 60, 68, 76, 84, 100, 120, 160]) 每行不超(起手提示(w), w)
   })
 
   it('极窄宽（比标记还窄）不折也不打转、不丢字（超宽那一行留给终端自己裁）', () => {

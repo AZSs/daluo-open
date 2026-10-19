@@ -17,8 +17,9 @@
 import chalk from 'chalk'
 import { renderMarkdownToAnsi, splitStableBlocks } from './markdown.ts'
 import { contentLines, foldRows, FOLD_MORE_PREFIX, toolCardRows, type ToolCardRow, type ToolLineKind } from './tool-card.ts'
-import { CARD_RULE, CONTINUATION, GLYPH, mark } from './layout.ts'
-import { displayWidth, wrapToWidth } from './text-width.ts'
+import { CARD_RULE, CONTINUATION, GLYPH, mark, 折行, 挂标 } from './layout.ts'
+import { welcomeLines } from './welcome.ts'
+import { displayWidth } from './text-width.ts'
 import { DARK, 染色, type Theme, type ThemeSlots } from './theme.ts'
 
 /**
@@ -30,19 +31,6 @@ import { DARK, 染色, type Theme, type ThemeSlots } from './theme.ts'
  * 吃掉了）、用户长句的续行落到第 2 列（看着像新起一条没有标记的条目）。折在**拼标记之前**
  * 就没有这个问题：每一行都是我们自己按档位拼出来的。
  */
-function 折行(text: string, 可用: number | undefined): string[] {
-  if (可用 === undefined || 可用 <= 0 || displayWidth(text) <= 可用) return [text]
-  return wrapToWidth(text, 可用)
-}
-
-/**
- * 一行「标记 + 正文」按宽折行：首行挂 `首`、续行挂 `续`（两者同宽 ⇒ 续行与正文列对齐）。
- * 用户行 `❯ ` / 卡片 `  │ ` 这两档都是从这儿出去的（`layout.ts` 的 `GUTTER` / `CARD_RULE`）。
- */
-function 挂标(首: string, 续: string, 正文: string, 宽: number | undefined): string[] {
-  const 可用 = 宽 === undefined || 宽 <= 0 ? undefined : 宽 - displayWidth(首)
-  return 折行(正文, 可用).map((l, i) => `${i === 0 ? 首 : 续}${l}`)
-}
 
 /**
  * markdown 渲染缓存：已完成的 assistant 文本固定，按 `主题 + 宽 + 文本` LRU memo（容量上限、逐条淘汰；借 dsh-TUI「不整体 clear() 防长会话卡顿」）。
@@ -358,16 +346,6 @@ function plainLines(e: TuiEntry, 宽?: number): string[] {
  * 提示是「选讲」的东西（讲得下就讲全），短档少的是 `Ctrl+J` 与 `!` 这两条——
  * 它们的去处是 `?` 帮助面板（同一份键位表 + 命令表），不是凭空消失。
  */
-const 提示长 = [
-  '说一句话就开始（Enter 提交，Ctrl+J 换行）',
-  '? 键位与命令 · @ 提文件 · ! 跑本机命令 · /model 换模型',
-  '滚轮 / PgUp 翻页 · Ctrl+O 折叠 · Ctrl+C 退出',
-]
-const 提示短 = [
-  '说一句话就开始（Enter 提交）',
-  '? 键位 · @ 提文件 · /model 换模型',
-  '滚轮 / PgUp 翻页 · Ctrl+C 退出',
-]
 
 /**
  * 空会话（刀48）：一个条目、一截残尾都没有——`bodyLines` 在这时画的是**起手引导**而不是对话，
@@ -389,8 +367,6 @@ export function 空会话(model: TuiModel): boolean {
  *
  * 为什么**不**把模型/cwd 也写进来：表头（`daluo TUI · m · …/path`）已经在说了，同一屏说两遍是噪音。
  */
-const 横幅长 = '大罗 daluo —— 终端里的 coding agent'
-const 横幅短 = '大罗 daluo'
 
 /**
  * 空会话的起手引导（刀27 起手提示 + 刀48 横幅）：一句对话都还没有时，消息区摆这几行。
@@ -412,17 +388,9 @@ const 横幅短 = '大罗 daluo'
  * 横幅用 `◆` 走强调色（它是这一屏的「标题」，压暗了就没有横幅的意义）。
  */
 export function 起手提示(宽?: number): string[] {
-  const 正文可用 = 宽 === undefined || 宽 <= 0 ? undefined : 宽 - displayWidth(mark(GLYPH.system))
-  const 装得下 = (句: string): boolean => 正文可用 === undefined || displayWidth(句) <= 正文可用
-  const 选 = 提示长.every(装得下) ? 提示长 : 提示短
-  const 横幅 = 装得下(横幅长) ? 横幅长 : 横幅短
-  return [
-    // 与表头那条分隔线之间留一口气（顶部对齐之后 banner 会紧贴分隔线，实帧里像被顶住）
-    '',
-    `◆ ${横幅}`,
-    '',
-    ...选.flatMap((l) => 挂标(mark(GLYPH.system), CONTINUATION, l, 宽)),
-  ]
+  // 刀54：一行横幅 + 三行提示在 34 行终端里仍然「一条线浮在空屏上」（用户实机截图圈出上下两片空白）。
+  // 画法与收档全搬进 `welcome.ts`（盒子的宽度/栏数/折行都在那儿算，本文件只转手）。
+  return welcomeLines(宽)
 }
 
 /**
@@ -470,6 +438,10 @@ export function bodyLines(model: TuiModel, 主题: Theme = DARK, 宽?: number): 
 export function lineColor(line: string, 主题: Theme = DARK): string | undefined {
   // 起手横幅（刀48）走强调色：它是空会话那一屏的「标题」。
   if (line.startsWith('◆ ')) return 主题.色.强调
+  // 空会话首屏卡片（刀54）：**边框压暗、正文用系统色**。整框同色会让一屏全是框线，
+  // 同亮度的高亮更糟（像是选中了什么）；两档都与卡片的「信息 vs 边界」分工对应。
+  if (/^[╭╰]/.test(line) || /^│\s*│$/.test(line)) return 主题.色.次要
+  if (line.startsWith('│')) return 主题.色.系统
   if (line.startsWith(mark(GLYPH.running))) return 主题.色.工具进行中
   if (line.startsWith(mark(GLYPH.ok))) return 主题.色.工具成功
   if (line.startsWith(mark(GLYPH.fail))) return 主题.色.工具失败
