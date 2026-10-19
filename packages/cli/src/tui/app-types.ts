@@ -17,7 +17,7 @@ import type { UsageFacts } from './usage-panel.ts'
 import type { 导出结果 } from './export.ts'
 import type { ModelChoice, ModelChoices, ModelTarget } from './models.ts'
 import type { FileIndex } from './file-index.ts'
-import type { SwitchResult, SwitchTarget, ThemeSwitchResult } from './panels.ts'
+import type { ModelSwitchResult, SwitchResult, SwitchTarget, ThemeSwitchResult } from './panels.ts'
 import type { GitFacts, ModelDelta } from '@daluo/core'
 
 /** 工具事件（结构透传 core 的 onToolCall/onToolResult——spec/tui.md 刀3）。
@@ -111,7 +111,8 @@ export interface TuiAppProps {
    * 切本会话的模型（刀16）：写一条 `session/model-changed`，之后的请求都用新模型
    * （spec/session-model.md 决策 1 + 决策 4）。**失败如实回报**——壳把原因打进消息区，不静默。
    */
-  switchModel: (target: ModelTarget) => Promise<{ ok: true } | { ok: false; error: string }>
+  /** 换模型（刀53）：成功时带回新的窗口/保留预算——壳据此换掉状态栏那一格的分母。 */
+  switchModel: (target: ModelTarget) => Promise<ModelSwitchResult>
   /**
    * 给本会话起名（刀17 `/rename`）：写一条 `session/renamed`，
    * `daluo ls` / `/resume` 的候选里就按这个名字显示。**失败如实回报**（进消息区，不静默）。

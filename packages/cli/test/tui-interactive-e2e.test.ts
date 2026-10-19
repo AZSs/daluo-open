@@ -1070,8 +1070,10 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
     await mkdir(join(home, '.config', 'daluo'), { recursive: true })
     await writeFile(join(home, '.config', 'daluo', 'config.json'), JSON.stringify({
       providers: [
-        { id: 'p1', name: '甲家', baseUrl: `http://127.0.0.1:${mock1.port}/v1`, apiKey: 'k1', model: 'm', models: [{ name: 'm' }] },
-        { id: 'p2', name: '乙家', baseUrl: `http://127.0.0.1:${mock2.port}/v1`, apiKey: 'k2', model: 'strong-9', models: [{ name: 'strong-9' }] },
+        // 两家的**窗口不同**：跨家之后状态栏那一格的分母必须跟着换（`ctx …/1.0M` → `ctx …/128k`），
+        // 否则压缩阈值与占比读数都按旧家算——「整份换配置」最容易漏的就是这一格。
+        { id: 'p1', name: '甲家', baseUrl: `http://127.0.0.1:${mock1.port}/v1`, apiKey: 'k1', model: 'm', contextWindowTokens: '1000000', models: [{ name: 'm', contextWindowTokens: '1000000' }] },
+        { id: 'p2', name: '乙家', baseUrl: `http://127.0.0.1:${mock2.port}/v1`, apiKey: 'k2', model: 'strong-9', contextWindowTokens: '128000', models: [{ name: 'strong-9', contextWindowTokens: '128000' }] },
       ],
       activeProviderId: 'p1',
     }), 'utf8')
@@ -1096,6 +1098,7 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       const 切家前 = (await 收到(rec1)).length
       expect(切家前, '首轮主循环 + 收尾各一条').toBeGreaterThan(0)
       expect((await 收到(rec1)).at(-1)?.model, '首轮打的是甲家').toBe('m')
+      expect(tui.screen(), '甲家声明的是 1M ⇒ 首轮的分母是 1.0M').toMatch(/ctx [\d.]+k?\/1\.0M/)
       expect(await 收到(rec2), '别家一条都还没收到').toHaveLength(0)
 
       // 开面板：两条候选各自**带着供应商名**（同名不同家靠它分辨）
@@ -1121,6 +1124,9 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       await sleep(800)
       expect((await 收到(rec2)).at(-1)?.model, '第二轮打到乙家、用的是乙家的模型').toBe('strong-9')
       expect(await 收到(rec1), '切走之后甲家不该再收到任何请求（条数停在切家那一刻）').toHaveLength(切家前)
+
+      // ★ 分母也跟着换了家：`ctx` 那一格的窗口是**当前那家**声明的（刀53 的「整份换配置」里最易漏的一格）
+      expect(tui.screen(), '乙家声明的是 128k ⇒ 状态栏分母跟着换').toMatch(/ctx [\d.]+k?\/128k/)
 
       // 日志里只存 provider **id**（baseUrl/密钥不进会话日志）
       const 日志 = await 读日志()
