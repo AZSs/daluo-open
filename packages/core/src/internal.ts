@@ -103,6 +103,9 @@ export * from './llm/probe.ts'
 export * from './hooks/decision-points.ts'
 export * from './agent/runner.ts'
 export * from './agent/run-registry.ts'
+// 后台子代理的运行态（刀73b）：`runningBackgroundSubagents()` 是从**策展面**提到 index.ts 的唯一一件，
+// 其余（registry 那只带 stop/send/spawn 的手）留在内部门——策展面 ⊆ 内部面这条闸要求这里也能拿到。
+export * from './agent/async-agent.ts'
 export * from './agent/budget.ts'
 export * from './agent/auto-plan.ts'
 export * from './agent/assembly.ts'

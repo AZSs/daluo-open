@@ -238,6 +238,19 @@ export function statusItems(o: {
     ...(素.lastMs === undefined ? [] : [{ label: '上轮耗时', describe: formatDuration(素.lastMs), value: '' }]),
     ...(素.branch === undefined ? [] : [{ label: '分支', describe: 状态段文案.branch(素.branch), value: '' }]),
     ...(素.cost === undefined ? [] : [{ label: '成本', describe: 状态段文案.cost(素.cost), value: '' }]),
+    /**
+     * 后台子代理（刀73b）：状态栏只报个数（恰好一个时报名字），这里**一条一行**——
+     * 这才是「状态栏装不下从尾部丢的那几项，面板是它们的去处」那条纪律（刀43）在后台任务上的兑现。
+     *
+     * 每行把 **id 放在 label 位置**：id 是 `task_list task=subagent:<id>` 与 `subagent_stop` 的入参，
+     * 而这一段恰恰是「我想叫停其中一个」时用户会来看的地方——只给名字等于逼他再回去问一遍模型。
+     * 名字（角色名/派活那句话）放 describe，没有就不占位（不是写「未命名」）。
+     */
+    ...(素.background ?? []).map((a) => ({
+      label: `后台 ${a.id}`,
+      describe: a.label === undefined ? '' : a.label.replace(/\s+/g, ' ').trim(),
+      value: '',
+    })),
     { label: '会话', describe: o.会话.sessionId, value: '' },
     // 没名字就不占一行（刀17）：`未命名` 是在替用户宣布一件他没做过的事
     ...(o.会话.title === '' ? [] : [{ label: '标题', describe: o.会话.title, value: '' }]),

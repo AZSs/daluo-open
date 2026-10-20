@@ -399,7 +399,8 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
               reply: (error instanceof Error ? error.message : String(error)) + note + 看门狗后缀(后台.watchdog, 看门狗提示),
             }
           }
-        }, subagentId) // registry 用 subagentId 作为 agentId + 生成持久 logFile（resume 续写用）
+        }, subagentId, agentType ?? task) // registry 用 subagentId 作为 agentId + 生成持久 logFile（resume 续写用）；
+        // 第三个参数是**屏上的名字**（刀73b）：状态栏/`/status` 要认出「在跑的是哪个」，角色名优先，否则派活那句话
         return { kind: 'success', output: `已启动异步子代理 ${subagentId}（${TASK_LIST} task=subagent:${subagentId} 查结果 / ${SUBAGENT_STOP} ${subagentId} 停止 / ${SUBAGENT_SEND} ${subagentId} 续写）${隔离启动说明}` }
       }
 

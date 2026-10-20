@@ -45,6 +45,15 @@ export interface StatusInput {
    * `undefined`/`false` ⇒ 整段不出现（常态下这行不该多一个字）；开着时进**必留**段。
    */
   danger?: boolean
+  /**
+   * **还在跑的后台子代理**（刀73b）。`undefined`/空数组 ⇒ 整段不出现——**不显示 `0`**：
+   * 常态下这行不该多一个字，而一个永远挂着的 `0` 会让人以为它坏了（同 `context` 的口径）。
+   *
+   * 它是「用户按 Ctrl+C 也打不断、屏上又看不见」的那类东西（`subagent(run_in_background)`
+   * 一次返回就撒手），所以排位**紧跟忙闲**：`abc` 说这轮跑完了、后台却还有 3 个在烧钱，
+   * 那是用户此刻最该知道的一件事。
+   */
+  background?: readonly { id: string; label?: string }[]
 }
 
 /** 千位以上折成 `1.2k` / `12k` / `1.2M`（状态栏宽度是稀缺资源；精确值看 `/status`）。 */
@@ -87,6 +96,19 @@ function branchSegment(b: { name: string; changed: number; detached: boolean }):
 }
 
 /**
+ * 后台子代理那段（刀73b）：`↳2 后台`。`↳` 是刀73 给子执行体的字形（工具行/这里同一套语汇）。
+ *
+ * **只有一个的时候带上名字**（`↳ log-forensics`）：一个不说话的 `↳1` 会让人去翻 `task_list`；
+ * 名字裁到 16 列（状态栏是稀缺资源，且这一段本来就能丢）。多个时**只报数**——把 3 个名字
+ * 挤进一行会让这一行把上下文水位挤掉，而「谁在跑」有 `/status` 一条一个的地方。
+ */
+function backgroundSegment(agents: readonly { id: string; label?: string }[]): string {
+  const n = agents.length
+  const 名 = n === 1 ? agents[0]?.label?.replace(/\s+/g, ' ').trim() : undefined
+  return 名 === undefined || 名 === '' ? `↳${n} 后台` : `↳ ${clipToWidth(名, 16)}`
+}
+
+/**
  * 这几段的**文案口径**（刀43）：`/status` 面板也读这一份。
  *
  * 为什么必须同一份：状态栏是「装不下就从尾部丢」的一行读数（见文件头③），窄终端下分支/耗时/成本
@@ -94,7 +116,7 @@ function branchSegment(b: { name: string; changed: number; detached: boolean }):
  * 一边 `$0.0123` 一边 `$0.012`），那时用户面对的是「两个都不像假话」的局面。
  * 小前缀（`ctx` / `⎇`）留在 `statusLine` 那一侧：面板每行已经有 label，再带一个记号是噪声。
  */
-export const 状态段文案 = { context: contextSegment, cost: costSegment, branch: branchSegment }
+export const 状态段文案 = { context: contextSegment, cost: costSegment, branch: branchSegment, background: backgroundSegment }
 
 /** 拼一段行（` · ` 分隔），并按**显示列宽**判长度。 */
 function joinWidth(parts: readonly string[]): { text: string; width: number } {
@@ -109,7 +131,8 @@ function joinWidth(parts: readonly string[]): { text: string; width: number } {
  * `模型`、`忙闲` → **必留**（「它是谁、它在跑吗」是这一行存在的理由）；vim 模式开着时
  * 前面还要加一段模式字样（`-- 普通 --` / `-- 插入 --`，刀24）——同样是「不看见就会误判」的那一类，故也在必留里；
  * 危险模式（`spec/tui.md` 刀62）同理：**审查被绕过**这件事不摆在屏上，用户会以为刚才那几刀还在被审。
- * 然后 `上下文水位` > `plan 档`（会不会写盘 > 花了多少）> `累计 token` > `分支` > `上轮耗时` > `成本`。
+ * 然后 `后台子代理`（刀73b：这轮结束了但还有东西在烧钱）> `上下文水位` > `plan 档`（会不会写盘 > 花了多少）
+ * > `累计 token` > `分支` > `上轮耗时` > `成本`。
  *
  * **丢掉的读数有去处**（刀43）：`/status` 面板读**同一份素材**、把它们一条不少地列出来（`sessions.ts`
  * 的 `statusItems`）。此前 46–80 列终端里分支/耗时/成本是**静默消失**的，而面板里也没有 ⇒ 那几项
@@ -128,6 +151,8 @@ export function statusLine(input: StatusInput, width?: number): string {
     忙闲,
   ]
   const 可选: string[] = []
+  // 后台子代理**最先**（见 `StatusInput.background` 的理由）：它是「这轮结束了但还有东西在跑」
+  if (input.background !== undefined && input.background.length > 0) 可选.push(backgroundSegment(input.background))
   if (input.context !== undefined) 可选.push(`ctx ${contextSegment(input.context)}`)
   可选.push(`plan ${input.plan}`)
   可选.push(`↑${formatTokens(input.tokens.prompt)} ↓${formatTokens(input.tokens.completion)} tok`)

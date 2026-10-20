@@ -89,6 +89,10 @@ export type { SessionLabelMap } from './session/labels.ts'
 export { MAX_LABELS, MAX_LABEL_KEY_CHARS, MAX_LABEL_VALUE_CHARS } from './session/event/schema.ts'
 export { RunRegistry } from './agent/run-registry.ts'
 export type { RunFilter, RunHandle, RunRecord, RunStatus, StartRunInput } from './agent/run-registry.ts'
+// 后台子代理的**常驻读数**（刀73b）：屏上要显示「还有几个在跑」——只给只读的 id/label，
+// 不给 registry 那只带 stop/send/spawn 的手（那是模型工具的权，读数不该顺手能停任务）。
+export { runningBackgroundSubagents } from './agent/async-agent.ts'
+export type { RunningSubagentReadout } from './agent/async-agent.ts'
 export { LlmClient } from './llm/client.ts'
 export type { ChatMessage, LlmClientRetryOpts, LlmResponse, LlmToolCall, LlmToolCallWire, LlmToolDef } from './llm/client.ts'
 export { loadLlmConfig } from './llm/env.ts'
