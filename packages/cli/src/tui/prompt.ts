@@ -25,12 +25,22 @@
 import type { Key } from 'ink'
 
 import type { UserAnswer, UserQuestion } from '@daluo/core'
+import type { PermissionAnswer, PermissionRequest } from '@daluo/core/internal'
 import { clipToWidth, displayWidth, wrapToWidth } from './text-width.ts'
 
 /** 候选的一项（权限那一侧由本文件生成，提问那一侧来自模型）。 */
 export interface PromptOption {
   label: string
   description?: string
+  /**
+   * **权限**那一侧的选项 id（`PermissionOptionId`：`allow-once` / `allow-session` / `deny`…
+   * 或 `allow-persist`——见 `spec/permission-response.md` 决策 1「选项由请求方给出」）。
+   *
+   * 有了 id，位置就不再承载语义：刀67 起确认条可能有三种答案（允许一次 / 本会话总是允许 / 拒绝），
+   * 按位置认（`[0]` 允许、`[1]` 拒绝）会在插入第三档时把「拒绝」按成「本会话总是允许」。
+   * 提问那一侧的候选没有 id（它们靠文案本身回给模型）。
+   */
+  id?: string
 }
 
 /**
@@ -51,7 +61,8 @@ export interface PendingPrompt {
 
 /** 用户的回答（桥与 UI 之间流通的形状）。 */
 export type PromptReply =
-  | { kind: 'permission'; allow: boolean }
+  /** 权限：回**选项 id**（不猜语义——语义在 `effectOfOption` 那一处）。 */
+  | { kind: 'permission'; optionId: string }
   | { kind: 'question'; answer: UserAnswer }
 
 /**
@@ -98,7 +109,10 @@ export function initialPromptState(p: PendingPrompt): PromptState {
   const 选项数 = p.options.length
   return {
     id: p.id,
-    cursor: p.kind === 'permission' ? Math.min(1, Math.max(0, 选项数 - 1)) : 0,
+    // 权限的「拒绝」**恒在末位**（`permissionOptionsFor` 的投影顺序，构造处也照它排）⇒ 游标取末位。
+    // 不能写死第 2 项：有 `allow-session` 时第 2 项是「本会话总是允许」——把默认焦点落在放行上是
+    // 一次真实的误触面（上一个动作的 Enter 惯性，见文件头）。
+    cursor: p.kind === 'permission' ? Math.max(0, 选项数 - 1) : 0,
     checked: [],
     text: '',
   }
@@ -115,8 +129,9 @@ function 选(p: PendingPrompt, s: PromptState, i: number): PromptKeyResult {
   const opt = p.options[i]
   if (opt === undefined) return { state: s }
   if (p.kind === 'permission') {
-    // 权限两档按**位置**取义（不是按文案认）：`[0]` 允许、`[1]` 拒绝，见 `选项` 的生成处。
-    return { state: s, reply: { kind: 'permission', allow: i === 0 } }
+    // 权限按**选项 id**取义（不按位置、也不按文案）：位置有第三档之后就不承载语义了。
+    // 没有 id 的项（构造方漏了）当**拒绝**收——fail-closed，宁可多问一次也别放行。
+    return { state: s, reply: { kind: 'permission', optionId: opt.id ?? 'deny' } }
   }
   return { state: s, reply: { kind: 'question', answer: { answer: opt.label, selected: [opt.label] } } }
 }
@@ -150,7 +165,7 @@ export function promptKey(p: PendingPrompt, s: PromptState, input: string, key: 
   if (key.escape || (key.ctrl && input === 'c')) {
     return {
       state: s,
-      reply: p.kind === 'permission' ? { kind: 'permission', allow: false } : { kind: 'question', answer: { answer: '' } },
+      reply: p.kind === 'permission' ? { kind: 'permission', optionId: 'deny' } : { kind: 'question', answer: { answer: '' } },
     }
   }
 
@@ -201,10 +216,14 @@ export function promptKey(p: PendingPrompt, s: PromptState, input: string, key: 
   }
 
   // ⑦ 权限的 `y`/`n` 快捷（`readline` 的老习惯，别让常年用 `daluo chat` 的人多学一套）。
-  if (p.kind === 'permission' && 选项数 >= 2) {
-    const k = input.toLowerCase()
-    if (k === 'y') return 选(p, s, 0)
-    if (k === 'n') return 选(p, s, 1)
+  // **按 id 找下标**：`y` 是「允许一次」、`n` 是「拒绝」——不能按第 1/2 项取
+  //（有 `allow-session` 时第 2 项是放行，`n` 会一次放行并记下会话授予）。
+  if (p.kind === 'permission') {
+    const 要 = input.toLowerCase() === 'y' ? 'allow-once' : input.toLowerCase() === 'n' ? 'deny' : undefined
+    if (要 !== undefined) {
+      const i = p.options.findIndex((o) => o.id === 要)
+      if (i >= 0) return 选(p, s, i)
+    }
   }
 
   // ⑧ 编辑「自己回答」那一行。
@@ -360,6 +379,16 @@ export interface PromptBridge {
   confirm: (question: string, 选项?: 确认选项) => Promise<boolean>
   /** 模型提问（`RunInput.askQuestion` 的形状）。不可用 ⇒ 抛（工具变 error，不留悬挂）。 */
   ask: (q: UserQuestion) => Promise<UserAnswer>
+  /**
+   * **结构化权限确认**（`RunInput.askPermission` 的形状，刀67）：选项**由请求方给出**
+   * （`PermissionOption[]`，含 `effect`），这里只负责摆出来 + 回 id。
+   *
+   * 与 `confirm` 的分工：`confirm` 是**布尔**通道（Guardian `review`、`/danger`、判重确认都用它），
+   * 只有「要不要」这一个问题；权限 ask 走这条，因为它的答案有**不止两档**
+   * （允许一次 / 本会话总是允许 / 拒绝——将来还有「写进设置」）。
+   * 不可用 ⇒ `deny`（fail-closed，同 `confirm` 的 `false`）。
+   */
+  askPermission: (request: PermissionRequest) => Promise<PermissionAnswer>
   /** 队首那件（没有就是 `null`）——`useSyncExternalStore` 的 `getSnapshot`。 */
   current: () => PendingPrompt | null
   subscribe: (fn: () => void) => () => void
@@ -373,12 +402,27 @@ interface Waiter {
 }
 
 /**
- * 权限那一侧的两个候选：位置有意义（`[0]` 允许 / `[1]` 拒绝），见 `选()`。
- * 文案可被这一次覆盖（见 `确认选项`），位置语义不动。
+ * 布尔确认摆成的两个候选：**允许在前、拒在后**（id 分别是 `allow-once` / `deny`，
+ * 与结构化那条同一套 id —— 于是「按 id 取义」在两条路上是同一条规则）。
+ * 文案可被这一次覆盖（见 `确认选项`）。
  */
 function 权限问题(question: string, 文案?: 确认选项): { question: string; options: PromptOption[] } {
   // 第一行习惯上已经是「Guardian 拿不准…」这类句子；有换行就用第一行当标题外的正文，原样保留。
-  return { question: question.trim(), options: [文案?.允许 ?? 允许项, 文案?.拒绝 ?? 拒绝项] }
+  return {
+    question: question.trim(),
+    options: [{ ...(文案?.允许 ?? 允许项), id: 'allow-once' }, { ...(文案?.拒绝 ?? 拒绝项), id: 'deny' }],
+  }
+}
+
+/**
+ * 结构化权限请求 → 摆上屏的候选（刀67）。**只丢一种选项：`modify`（改后批准）**——
+ * 它要求用户把输入改掉再批，TUI 的确认条没有编辑输入的位置（模型给的 JSON 打进输入框再回填是一整套
+ * 编辑器功能），记在 spec 的 Out of Scope。丢掉它不影响别的档：请求方给的其余选项原样摆出。
+ */
+function 权限候选(request: PermissionRequest): PromptOption[] {
+  return request.options
+    .filter((o) => o.effect.kind !== 'modify')
+    .map((o) => ({ label: o.label, id: o.optionId, ...(o.description !== undefined ? { description: o.description } : {}) }))
 }
 
 export function createPromptBridge(opts: { 可用: boolean }): PromptBridge {
@@ -413,7 +457,27 @@ export function createPromptBridge(opts: { 可用: boolean }): PromptBridge {
       if (!opts.可用) return false // fail-safe 偏拒（同 `createConfirmChannel` 无 tty 的处置）
       const { question: 正, options } = 权限问题(question, 选项)
       const reply = await 问({ kind: 'permission', title: '', question: 正, options, multiSelect: false })
-      return reply.kind === 'permission' ? reply.allow : false
+      // 只有 `allow-once` 算放行（`deny` 与任何认不出的 id 都按拒收——fail-closed）
+      return reply.kind === 'permission' && reply.optionId === 'allow-once'
+    },
+    askPermission: async (request: PermissionRequest): Promise<PermissionAnswer> => {
+      if (!opts.可用) return { kind: 'deny' }
+      const options = 权限候选(request)
+      // 一个能摆的选项都没有（请求方只给了 `modify`）⇒ 拒，而不是摆一张空表
+      if (options.length === 0) return { kind: 'deny' }
+      const reply = await 问({ kind: 'permission', title: request.toolName, question: request.question, options, multiSelect: false })
+      const 选中 = reply.kind === 'permission' ? request.options.find((o) => o.optionId === reply.optionId) : undefined
+      // 语义**只从 `effect` 一处取**（同 `resolvePermissionAnswer` 的纪律：不按 id 字符串猜）
+      switch (选中?.effect.kind) {
+        case 'allow':
+          return { kind: 'allow' }
+        case 'allow-session':
+          return { kind: 'allow-session' }
+        case 'modify':
+          return { kind: 'deny' } // 上面已过滤：走到这里只可能是请求方塞了无法呈现的档
+        default:
+          return { kind: 'deny' }
+      }
     },
     ask: async (q: UserQuestion): Promise<UserAnswer> => {
       const 候选 = Array.isArray(q.options) ? q.options.filter((o) => typeof o?.label === 'string') : []

@@ -631,9 +631,13 @@ fail-safe 拒（`spec/permission-response.md` 决策 1 那条「无通道 = 拒�
 
 ### 边界（如实记）
 
-- **TUI 只给两档**（允许这一次 / 拒绝），所以 `可会话记忆: true` 目前**读不出效果**——每次跨根读都会再问。
-  `allow-session` 已经**在 wire 上**（`PermissionOption`），缺的是 TUI 侧把它接上（需要 grants 账本在前端可见）。
-  这条登记为下一步，不假装已经好了。
+- ~~**TUI 只给两档**（允许这一次 / 拒绝），所以 `可会话记忆: true` 目前**读不出效果**~~ ——
+  **已补（刀67，`spec/permission-response.md` 演进节）**：TUI 的权限确认改走结构化选项表
+  （`askPermission` 优先于 `askUser`），确认条上摆出「本会话总是允许」，选中即写会话账本
+  （`SessionGrants`，纯内存），dispatch 的读门命中就不再问——判据是 `tui-interactive-e2e.test.ts`
+  里那条真 pty（按 `2` 之后同一个工具的第二次调用不再弹条）。
+  **仍未做的**：持久那一档（把这次批准写进设置 `permission.rules`）是刀67b；`modify`（改后批准）
+  在 TUI 没有呈现面（确认条没有编辑输入的位置），请求方给了也被过滤掉。
 - **`readOnlyRoots`（技能目录）不变**：那是一条**显式配置**的额外可及根，与「用户当场点头」是两回事；
   配了它就不问、没配就问。
 - **`readOnlyRoots` 现在有第二个来源**（刀64，`spec/permission-response.md` 演进节）：用户级设置

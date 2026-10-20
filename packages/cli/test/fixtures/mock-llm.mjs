@@ -10,6 +10,9 @@
  *   命令流端到端判据要的是「命令真跑过**且**这一轮正常收尾」）
  * - `tool-big` —— **第一次**要一条打 12 行 `LINE-<n>` 的 bash，之后回正常文本（刀13 工具卡正文的
  *   折叠/展开判据：12 行 > 折叠阈值 5，且末行只在展开后可见——正负两句断言都落在同一屏上）
+ * - `tool-twice` —— **前两次**各要一条 bash（`echo PERM-1` / `echo PERM-2`），之后回正常文本。
+ *   刀67 的「本会话总是允许」判据用：第二次调用到同一个工具时**不该再弹确认条**
+ *   （要两次独立调用，`tool-then-text` 只给一次）
  * - `reasoning` —— **真 SSE**：先吐 6 片 `reasoning_content`（`THINK-1\n` … `THINK-6\n`），再吐正文，
  *   最后一帧带 `finish_reason` 与 usage（刀15 思维链判据：6 行 > 折叠阈值 3，末行只在 `Ctrl+O` 后可见）。
  *   **为什么这条必须真 SSE**：思维链增量只存在于流式通道（`client.ts` 的 `reasoning_content` 分片），
@@ -192,6 +195,33 @@ const server = createServer((req, res) => {
         tool_calls: [{ id: `c${n}`, type: 'function', function: { name: 'bash', arguments: JSON.stringify({ command: 'echo x' }) } }],
       }
       finish = 'tool_calls'
+    }
+    if (mode === 'tool-twice') {
+      // 刀67：「本会话总是允许」要的是**同一个工具的第二次调用不再问**——所以这一档恰恰要**两次**
+      // 独立的 bash 调用（各自一个 tool 结果），而非一次。按已回来的 tool 结果数分派：
+      // 0 → 第一条、1 → 第二条、≥2 → 正常收尾。
+      //
+      // 命令用 `awk` 而不是 `echo`：`echo` 在只读安全白名单里（`SAFE_READONLY_PROGRAMS`），
+      // `workspace` 档下**一律自动放行**，根本弹不出确认条。输出那串字也刻意**不写全**在命令里
+      // （`"PERM-" 1 "-DONE"` 拼出来）⇒ 判据里裸断言 `PERM-1-DONE` 只可能来自真跑，
+      // 不会撞上工具行里那条命令摘要（同 `tool-then-text` 那条的 `$$` 手法）。
+      let 工具条数 = 0
+      try { 工具条数 = JSON.parse(body).messages.filter((m) => m.role === 'tool').length } catch { 工具条数 = 0 }
+      const 命令 = 工具条数 === 0
+        ? `awk 'BEGIN{print "PERM-" 1 "-DONE"}'`
+        : 工具条数 === 1
+          ? `awk 'BEGIN{print "PERM-" 2 "-DONE"}'`
+          : undefined
+      if (命令 !== undefined) {
+        message = {
+          role: 'assistant',
+          content: `先跑第 ${工具条数 + 1} 条`,
+          tool_calls: [{ id: `p${工具条数 + 1}`, type: 'function', function: { name: 'bash', arguments: JSON.stringify({ command: 命令 }) } }],
+        }
+        finish = 'tool_calls'
+      } else {
+        message = { role: 'assistant', content: '两条都跑完了。' }
+      }
     }
     if (mode === 'tool-then-text') {
       let 有工具结果 = false

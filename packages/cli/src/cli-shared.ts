@@ -23,6 +23,8 @@ import {
   rememberTool, recallTool, createSessionSearchTool, ProfileEscalation, globalSettingsFile,
   // `/allow-dir`（刀64）要持久化只读根：读写设置是**管道件**，故走 internal（同 `auth.ts` 的 `authorizations`）
   saveSettings, setSetting, stringListSetting,
+  // 会话授权账本（刀67）：`allow-session` 的写门（读门在 dispatch，两处指向同一实例）
+  createSessionGrants, type SessionGrants,
   // 用户权限规则表（刀66）：设置里的 `permission.rules` 解析成匹配器，装配时交给 policy
   解析权限规则,
 } from '@daluo/core/internal'
@@ -235,6 +237,15 @@ export interface SessionSetup {
    * 失败（路径不存在/不是目录）**抛错**，由壳如实回执——静默成功是这里最坏的结果。
    */
   allowReadRoot: (dir: string, opts?: { 保存?: boolean }) => Promise<{ dir: string; 已在列: boolean; 保存: boolean; 文件?: string }>
+  /**
+   * **本会话的授权账本**（刀67）：`allow-session`（「本会话总是允许」）的**写门**。
+   *
+   * 读门在 dispatch（`RunInput.sessionGrants`，命中就免这道确认），写门在**拿到答案的那一侧**——
+   * server 是 `ask-channel`，TUI 是 `buildSession` 里包了一层 `askPermission`。
+   * 两处指向**同一个实例**（宿主注入），所以「批了就生效」不需要额外同步。
+   * 纯内存、绝不落盘（`scope: 'session'` 的全部意义就是进程结束即失效）。
+   */
+  sessionGrants: SessionGrants
   invariants: boolean
   /**
    * **显式缓存断点**（`spec/llm-transport.md` 演进「显式断点」，`G1-03`）：`DALUO_LLM_CACHE_BREAKPOINTS=1` 开，
@@ -339,6 +350,12 @@ export async function setupSession(input: {
    * 可读根是清单（按目录）——合成一个东西会让「拒绝」无处表达。脏项由 `解析权限规则` 丢掉。
    */
   const 权限规则 = 解析权限规则(设置.values[SETTING_PERMISSION_RULES])
+  /**
+   * 会话授权账本（刀67）：**这里建一份**，装配方把同一实例既递给壳（写门）又递给 runner（读门）。
+   * 建在装配层而不是各入口：两处各建一份的话，「本会话总是允许」会变成一句空承诺
+   * （批了只写进其中一份，判定看另一份）。
+   */
+  const sessionGrants = createSessionGrants()
   /**
    * escalate 工具（G4）：低档 + 有通道才暴露（无通道时模型看不到，免空转）。
    *
@@ -458,6 +475,7 @@ export async function setupSession(input: {
      * 可读根（刀64）：`/allow-dir` 无参时列的就是它。**返回副本**——调用方拿去排版/回执，
      * 拿到活引用再被本文件后续 push 改掉，回执就会与它印出去的内容不符。
      */
+    sessionGrants,
     readRoots: (): string[] => [...可读根],
     allowReadRoot: async (dir: string, opts?: { 保存?: boolean }): Promise<{ dir: string; 已在列: boolean; 保存: boolean; 文件?: string }> => {
       // 只收绝对路径：相对路径按谁解析这件事本身就该由用户说清（输入区打 `../x` 时，

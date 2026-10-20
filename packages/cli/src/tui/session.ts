@@ -16,6 +16,7 @@ import {
 } from '@daluo/core'
 import { interruptedCallsReport, type CloseInterruptedTurnResult } from '@daluo/core/internal'
 import { setupSession, createConfirmChannel, charsPerTokenOf } from '../cli-shared.ts'
+import type { PermissionAnswer, PermissionRequest, SessionGrants } from '@daluo/core/internal'
 import type { PromptBridge } from './prompt.ts'
 
 export interface Session {
@@ -41,6 +42,17 @@ export interface Session {
   tools: never[]
   /** 确认通道（G4）：无 tty 时 undefined——传给 runner 的 askUser。 */
   confirm?: (question: string) => Promise<boolean>
+  /**
+   * **结构化权限通道**（刀67）：有面板才有。选项由**请求方**（policy）给出，
+   * 壳摆出来 + 回 id —— 于是「本会话总是允许」终于有了呈现面（此前 `ask-session` 只在 wire 上）。
+   * 没有它（一次性 `tuiOnce`、无 TTY）⇒ dispatch 回落到布尔的 `confirm`（两档）。
+   */
+  askPermission?: (request: PermissionRequest) => Promise<PermissionAnswer>
+  /**
+   * 本会话授权账本（刀67）：**写门**在这一层（`buildSession` 包 `askPermission` 时记账），
+   * **读门**在 dispatch（`runOpts` 把它递给 runner 的 `sessionGrants`）。同一实例，所以批了就生效。
+   */
+  sessionGrants: SessionGrants
   /**
    * 模型提问通道（`spec/ask-user-question.md`）：**有通道才注册 `ask_user_question`**
    * （无通道 = 模型不可见，别让它问一个没人能答的问题）。刀58 起 TUI 有（同一块提问 UI）。
@@ -87,6 +99,23 @@ export async function buildSession(cwd: string, resumeLog?: string, 提问?: Pro
       ? (提问.可用 ? { confirm: 提问.confirm } : {})
       : { confirm: createConfirmChannel({ isTTY: Boolean(process.stdin.isTTY) }) }),
   })
+  // computer use 的首次同意走**同一块提问 UI**（刀58 的问答通道）；没有面板（tuiOnce/无 TTY）就不接，
+  // `cua_get_app` 回落到只认配置允许列表（不是静默授权）。
+  if (提问?.可用) s.assembly.cuaConsent?.setAsk(提问.ask)
+  /**
+   * 结构化权限（刀67）：面板可用时**接管**权限 ask（`askPermission` 优先于 `askUser`）。
+   *
+   * 「本会话总是允许」的落账写在**这里**——与 server 的 `ask-channel` 同一条规则（谁拿到答案谁记账），
+   * 而不是让 dispatch 或 policy 去写：那两处都不知道「用户到底点了哪个按钮」。
+   */
+  const grants = s.sessionGrants
+  const 权限应答 = 提问?.可用
+    ? async (req: PermissionRequest): Promise<PermissionAnswer> => {
+        const 答 = await 提问.askPermission(req)
+        if (答.kind === 'allow-session') grants.grant(req.toolName, { at: new Date().toISOString() })
+        return 答
+      }
+    : undefined
   const memorySession = { injected: new Set<string>(), used: 0 }
   const tokenEstimator = new TokenEstimator(1 / charsPerTokenOf(s.llmConfig)) // 初始密度来自配置声明（spec/token-meter.md）
   return {
@@ -109,6 +138,8 @@ export async function buildSession(cwd: string, resumeLog?: string, 提问?: Pro
     tools: s.tools as never[], // 内置 + 插件（spec/plugin-tools.md）
     requireGoalCompletion: s.goalMode, // 目标模式（缺省关）
     ...(s.confirm ? { confirm: s.confirm } : {}),
+    ...(权限应答 !== undefined ? { askPermission: 权限应答 } : {}),
+    sessionGrants: s.sessionGrants,
     ...(提问?.可用 ? { 问答: 提问.ask } : {}),
     skills: s.skills,
     budget: s.budget,
@@ -140,6 +171,10 @@ export function runOpts(s: Session, memorySession: Session['memorySession']) {
     enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md）
     enableTeam: true, // Agent Teams 对等协作（spec/agent-team.md）
     ...(s.confirm ? { askUser: s.confirm } : {}), // 权限 ask 确认通道（G4——此前 tui 完全没有）
+    // 结构化权限（刀67）：有它时 dispatch 走**选项表**而不是布尔（`askPermission` 优先于 `askUser`）。
+    ...(s.askPermission ? { askPermission: s.askPermission } : {}),
+    // 会话授予的**读门**（同 `askPermission` 的两面）：命中「本会话总是允许」就不再问。
+    sessionGrants: s.sessionGrants,
     // 模型提问（`ask_user_question`，刀58）：与权限确认**同一条 UI**，但决策类型不同
     // （无通道时那边 fail-safe 拒、这边工具根本不注册——`spec/ask-user-question.md` 决策 1）。
     ...(s.问答 ? { askQuestion: s.问答 } : {}),
