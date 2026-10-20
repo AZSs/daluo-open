@@ -3963,3 +3963,79 @@ describe('提问块「自己回答」的光标（刀81）', () => {
     }
   }, 120_000)
 })
+
+/**
+ * **`Ctrl+F` 在消息区里找一句话**（刀82）。
+ *
+ * 缺口现场：alt screen 没有 scrollback（刀7），找东西只能 `PgUp` 一页一页翻；刀80 的 `↕ 12–33/128`
+ * 告诉了你「在哪一屏、共多少」，但它答不了「你要找的那句在第几行」。`Ctrl+R` 找的是**输入历史**、
+ * `/resume` 找的是**会话**——屏上那些字一个都搜不了。
+ *
+ * 判据里那两个数是**独立来源**（不是从实现里抄的）：
+ * `1/1`——`LONG-5` 在 mock 的 40 项里只有一条；`1/11`——`LONG-2` 命中 11 条
+ * （`LONG-2` 自己 + `LONG-20..29`）。
+ */
+describe('消息区搜索（刀82）', () => {
+  it('★ `Ctrl+F` 搜到就跳过去、`↑` 翻命中、`Esc` 回原位、`Enter` 把位置留下', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMock('long')
+    const tui = startTui(cwd, home, mock.port, {}, 34, 110)
+    /** 整屏帧（判「某行在不在」必须用它：增量帧里「不在了」根本判不了）。 */
+    const 帧 = async (): Promise<string> => await tui.整屏()
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
+      tui.write('给我一屏长内容')
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('LONG-40'), 40_000, '长回答画完')
+
+      // ① `Ctrl+F` 打开：输入区上方多出那一行，且明说「还没输入」
+      tui.write('\u0006')
+      await tui.waitFor((s) => s.includes('输入关键词'), 10_000, '搜索提示行上屏')
+      expect(tui.screen(), '提示行要有查询框与退出口').toContain('/ ')
+      expect(tui.screen()).toContain('Esc')
+
+      // ② 打一条只有一处命中的词：视口**真的跳过去**（`LONG-5` 在靠顶的地方，跳过去之后
+      //    屏上该看得见 `LONG-1`、看不见 `LONG-40`）
+      tui.write('LONG-5')
+      await tui.waitFor((s) => s.includes('命中 1/1 ·'), 10_000, '唯一命中')
+      const 跳后 = await 帧()
+      expect(跳后, '★ 屏上没滚过去——读数说「找到了」，眼睛却还在原地').toMatch(/LONG-1(?!\d)/u)
+      expect(跳后, '★ 滚到顶了屏上还画着 LONG-40').not.toMatch(/LONG-40(?!\d)/u)
+      expect(跳后, '不在底部 ⇒ 状态栏该有滚动读数（刀80）').toContain('↕')
+
+      // ③ `Esc` 取消 = **回到打开前**（底部）
+      tui.write('\u001b')
+      await tui.waitFor((s) => !s.includes('输入关键词') && !s.includes('命中'), 10_000, '提示行收掉')
+      const 取消后 = await 帧()
+      expect(取消后, '★ 取消之后没回到底部').toMatch(/LONG-40(?!\d)/u)
+      expect(取消后, '回到底部 ⇒ 滚动读数该消失').not.toContain('↕')
+
+      // ④ 再搜一次：`LONG-2` 命中 11 条（`LONG-2` + `LONG-20..29`），`↑` 翻到更早一条
+      tui.write('\u0006')
+      await tui.waitFor((s) => s.includes('输入关键词'), 10_000, '第二次打开')
+      tui.write('LONG-2')
+      await tui.waitFor((s) => s.includes('命中 1/11 ·'), 10_000, '前缀命中 11 条')
+      tui.write('\u001b[A')
+      await tui.waitFor((s) => s.includes('命中 2/11 ·'), 10_000, '↑ 翻下一条')
+
+      // ⑤ `Enter` 留下：提示行收掉，但**位置不回原位**（`LONG-3` 在靠顶处，留下之后顶上仍在）
+      tui.write('\u001b') // 先 Esc 回原位，避开上面那 11 条的窗口
+      await tui.waitFor((s) => !s.includes('命中'), 10_000, '第二次收掉')
+      tui.write('\u0006')
+      await tui.waitFor((s) => s.includes('输入关键词'), 10_000, '第三次打开')
+      tui.write('LONG-9') // `LONG-3` 会连 `LONG-30..39` 一起命中，取一条真唯一的
+      await tui.waitFor((s) => s.includes('命中 1/1 ·'), 10_000, '唯一命中')
+      tui.write('\r')
+      await tui.waitFor((s) => !s.includes('命中'), 10_000, 'Enter 后提示行收掉')
+      const 留下 = await 帧()
+      expect(留下, '★ Enter 之后视口弹回底部了——「留下」没生效').not.toMatch(/LONG-40(?!\d)/u)
+      expect(留下, '停在原地时状态栏仍该说清位置').toContain('↕')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 180_000)
+})
