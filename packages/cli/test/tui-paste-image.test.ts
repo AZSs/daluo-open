@@ -231,13 +231,15 @@ describe('落盘与准备：失败语义必须分得开', () => {
  * 没有判据的接线——坏了也没人知道。
  */
 describe('通道一/三：按键归属与空粘贴兜底', () => {
-  function 建(结果: () => Promise<剪贴板结果>): {
+  function 建(结果: () => Promise<剪贴板结果>, 文本?: () => Promise<string | undefined>): {
     面: ReturnType<typeof 贴图能力>
     读了几次: () => number
+    读文本几次: () => number
     编辑: () => EditorState
     提示: string[]
   } {
     let 次数 = 0
+    let 文本次数 = 0
     let 状态: EditorState = emptyEditor()
     const 提示: string[] = []
     const 面 = 贴图能力({
@@ -245,8 +247,9 @@ describe('通道一/三：按键归属与空粘贴兜底', () => {
       setEditor: (up) => { 状态 = up(状态) },
       提示: (t) => 提示.push(t),
       读: async () => { 次数 += 1; return 结果() },
+      读文本: async () => { 文本次数 += 1; return 文本 === undefined ? undefined : 文本() },
     })
-    return { 面, 读了几次: () => 次数, 编辑: () => 状态, 提示 }
+    return { 面, 读了几次: () => 次数, 读文本几次: () => 文本次数, 编辑: () => 状态, 提示 }
   }
 
   it('★ `Ctrl+V` 归它（raw mode 下键能到程序）——并且真去读了剪贴板', async () => {
@@ -278,5 +281,27 @@ describe('通道一/三：按键归属与空粘贴兜底', () => {
     expect(t.面.接粘贴('就是一段话')).toBe(false)
     await new Promise((r) => setTimeout(r, 10))
     expect(t.读了几次()).toBe(0)
+  })
+
+  /**
+   * 刀72c：`Ctrl+V` 在剪贴板**没有图**时必须退化成一次普通粘贴。
+   * 为什么必须钉这条：用户可以把 `Cmd+V` 绑成 `\u0016`（VS Code 自己就在 pwsh 上这么干），
+   * 那一绑之后这个键是**唯一**的粘贴入口——只认图就等于「粘文字」当场失效。
+   */
+  it('★ 剪贴板里没有图、但有文本 ⇒ 当成一次普通粘贴插进输入区（不是「什么都没发生」）', async () => {
+    const t = 建(async () => ({ kind: 'empty' }), async () => '粘过来的字')
+    expect(t.面.按键('v', { ctrl: true })).toBe(true)
+    await new Promise((r) => setTimeout(r, 20))
+    expect(t.读了几次()).toBe(1)
+    expect(t.读文本几次(), '先去要图，没图才退到文本').toBe(1)
+    expect(t.编辑().lines.join('\n')).toBe('粘过来的字')
+  })
+
+  it('剪贴板既没图也没文本 ⇒ 安静（不插空串、不报警）', async () => {
+    const t = 建(async () => ({ kind: 'empty' }), async () => '')
+    t.面.按键('v', { ctrl: true })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(t.编辑().lines).toEqual([''])
+    expect(t.提示).toEqual([])
   })
 })
