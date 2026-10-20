@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { EventLog } from '@daluo/core'
 import { displayWidth } from '../src/tui/text-width.ts'
 import { formatTokens } from '../src/tui/status-bar.ts'
 
@@ -3430,6 +3431,74 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       const 再帧 = 消息区(tui.screen())
       expect(再帧, '★ 剩下的那条还在').toContain('1. allow bash ← npm test')
       expect(再帧, '★ 内存那份也删了（否则表里还有第 2 条）').not.toContain('git push')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 180_000)
+
+  /**
+   * **`/lessons`：把反复踩的坑摆出来**（刀75，`spec/tui.md` 第 75 条）。
+   *
+   * 为什么这条值得真起 pty：候选**是不是从这个 cwd 的会话目录里挖出来的**，只有让 TUI 自己去读那个目录
+   * 才说得清（纯函数测试里目录是我给的，路径对不对它答不了）。所以这一条故意把两份「同一个坑」的会话
+   * 放在 `<cwd>/.daluo/sessions/` 里，然后只用键盘要求它列出来。
+   *
+   * 四条判据：
+   * ① 抬头**说清扫了几份**（漏扫时「没挖到」不等于「没有」）；
+   * ② cue 是人话（「要 edit 一个没读过的文件」），不是我编的错原文；
+   * ③ **证据带文件名与 seq** 上屏（只读面板只画 `label`/`describe`，塞进 `value` 就一个字都不显示）；
+   * ④ 只读：被挖的那两份日志一个字节不变，也没有凭空多出 `AGENTS.md`（写回是下一刀的事）。
+   */
+  it('★ 刀75：`/lessons` 跨会话归并同一处硬失败，证据指回文件与 seq（只读）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const 会话目录 = join(cwd, '.daluo', 'sessions')
+    await mkdir(会话目录, { recursive: true })
+    /** 造一份「改文件前没 read_file」的真会话（seq 单调、checksum 由 EventLog 写）。 */
+    const 造会话 = async (名字: string): Promise<void> => {
+      const log = await EventLog.create(join(会话目录, 名字))
+      const ts = '2026-10-20T00:00:00.000Z'
+      await log.append({ sessionId: 's1', seq: log.nextSeq(), ts, type: 'session/created' })
+      await log.append({
+        sessionId: 's1', seq: log.nextSeq(), ts, type: 'message/assistant',
+        content: [{ type: 'tool-call', toolCallId: 'c1', toolName: 'edit_file', input: {} }],
+      })
+      await log.append({
+        sessionId: 's1', seq: log.nextSeq(), ts, type: 'tool/result', toolCallId: 'c1',
+        output: { error: `edit 需先 read_file：/p/${名字}.ts` },
+      })
+    }
+    await 造会话('s-a.jsonl')
+    await 造会话('s-b.jsonl')
+    const 前A = await readFile(join(会话目录, 's-a.jsonl'), 'utf8')
+    const 前B = await readFile(join(会话目录, 's-b.jsonl'), 'utf8')
+
+    const mock = await startMock('text')
+    const tui = startTui(cwd, home, mock.port)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
+
+      tui.write('/lessons')
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('教训候选'), 20_000, '面板打开')
+      await tui.waitFor((s) => s.includes('没读过的文件'), 20_000, '候选上屏')
+      const 帧 = tui.screen()
+      expect(帧, '★ 扫了几份要说出来（否则「没挖到」与「没扫到」分不清）').toMatch(/扫 \d+ 份会话/)
+      expect(帧, '★ cue 是人话，不是错误原文').toContain('要 edit 一个没读过的文件')
+      expect(帧, '★ 证据指回文件名（同目录的两份都被扫到了）').toContain('s-a.jsonl#3')
+      expect(帧, '★ 跨会话归并：不是「当前这一份日志」里的孤例').toContain('2 次 / 2 会话')
+      expect(帧, '只读面板的字样要在场').toContain('只读')
+
+      // Esc 关掉面板，回到输入区（模态层该让位）
+      tui.write('\u001b')
+      await sleep(300)
+
+      expect(await readFile(join(会话目录, 's-a.jsonl'), 'utf8'), '★ 只读：被挖的日志一个字节不变').toBe(前A)
+      expect(await readFile(join(会话目录, 's-b.jsonl'), 'utf8'), '★ 只读：被挖的日志一个字节不变').toBe(前B)
+      expect(existsSync(join(cwd, 'AGENTS.md')), '★ 这一刀不落盘：写回是下一刀的事').toBe(false)
     } finally {
       tui.kill()
       mock.close()

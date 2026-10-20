@@ -14,8 +14,10 @@
  * ③ **换会话只换身份**：要铺上屏的历史与新会话事实由装配方给（`switchSession`），
  *    本模块只决定「什么时候换」；**落地只有一处**（`applySwitch`），`/new` 与 `/resume` 共用。
  */
+import { dirname } from 'node:path'
 import type { Dispatch, SetStateAction } from 'react'
 import { dialogCurrent, openDialog, type DialogItem, type DialogState } from './dialog.ts'
+import { loadLessons } from './lessons.ts'
 import { contextItems, costItems, type UsageFacts } from './usage-panel.ts'
 import { 模型值, 解模型值, sameTarget, type ModelChoice, type ModelChoices, type ModelTarget } from './models.ts'
 import type { CompactResult } from './compact.ts'
@@ -178,6 +180,13 @@ export interface PanelActions {
    * （取值函数而不是常量：换过会话之后，窗口就该是新会话的）。
    */
   openUsagePanel: (kind: 'cost' | 'context') => void
+  /**
+   * `/lessons`（刀75）：扫**本工作区**的会话日志，把反复踩的硬失败摆成提案面板。
+   *
+   * 只读——面板里的候选**不会被自动写进任何文件**（写回 `AGENTS.md` 是下一刀的事），
+   * 因为那几个文件会自动进模型视野：自动改写等于自动改自己的行为规范。
+   */
+  lessons: () => void
   /** 开新会话（刀17b）/ 从本会话分叉（刀17c）/ 回退到某个锚点（刀17d）。 */
   newSession: () => void
   fork: (args: string) => void
@@ -309,6 +318,28 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
       const r = kind === 'cost'
         ? costItems(f)
         : contextItems({ ...deps.usageContext(), ...(f.压力 !== undefined ? { 压力: f.压力 } : {}) })
+      deps.setPanel((d) => (d === null || d.kind !== 'info' || d.title !== 标题 ? d : { ...d, all: r.items, note: r.note }))
+    })
+  }
+
+  /**
+   * `/lessons`（刀75）：扫**本工作区**的会话日志，把反复踩的硬失败列成提案（**只读**）。
+   *
+   * 三处口径：
+   * ① **扫的是会话目录，不是当前这一份日志**——教训要跨会话才成立（同一处坑在不同会话里各踩一次，
+   *    单看一份日志就只有孤例）。日志本身就躺在 `sessionsDirOf(cwd)` 里，目录 = 它的 dirname
+   *    （`project-paths.ts` 的 `makeNewSessionLogFile` 保证了这一点），故不必另要一份 cwd。
+   * ② **先开面板再扫**（同 `/model` `/resume` `/cost`）：读几十份 JSONL 不能让面板空着等。
+   * ③ **回填按标题认领**（`info` 面板没有 `intent` 可认，同 `/cost` `/context` 那条）：
+   *    用户若是「Esc 掉再另开一个」，回来的旧候选不塞进新面板。
+   */
+  const lessons = (): void => {
+    const 标题 = '教训候选'
+    const 日志 = deps.currentLogFile()
+    // `--no-log` 之类没有日志路径 ⇒ 没有会话目录可扫（交给纯函数给空态文案，这里不编一个路径出来）
+    const 目录 = 日志 === '' ? undefined : dirname(日志)
+    deps.setPanel(openDialog('info', 标题, [], '正在扫会话日志…'))
+    void loadLessons(目录).then((r) => {
       deps.setPanel((d) => (d === null || d.kind !== 'info' || d.title !== 标题 ? d : { ...d, all: r.items, note: r.note }))
     })
   }
@@ -672,5 +703,5 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
     切({ kind: 'rewind', toSeq: Number(项.value) }, '回退失败')
   }
 
-  return { openModelPanel, openSessionPanel, openRewindPanel, openThemePanel, openUsagePanel, newSession, fork, rewind, rename, compact, theme, danger, allowDir, permissions, 导出, acceptModel, acceptSession, acceptRewind, acceptTheme }
+  return { openModelPanel, openSessionPanel, openRewindPanel, openThemePanel, openUsagePanel, lessons, newSession, fork, rewind, rename, compact, theme, danger, allowDir, permissions, 导出, acceptModel, acceptSession, acceptRewind, acceptTheme }
 }
