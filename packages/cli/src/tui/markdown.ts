@@ -312,8 +312,12 @@ class AnsiRenderer extends Renderer<string> {
   }
 
   override paragraph({ tokens }: Tokens.Paragraph): string {
-    // 折行就落在这里（段落是版式的最内层）：`breaks: true` 会让单换行变成 `<br>` ⇒ 按行折
-    return `\n${this.折(this.parser.parseInline(tokens)).join('\n')}\n`
+    // 折行就落在这里（段落是版式的最内层）：`breaks: true` 会让单换行变成 `<br>` ⇒ **按行折**。
+    // 刀88：上一版只写了注释没写这一句——`br()` 返回 `\n`，而 `折` 只折**一行**；把含 `\n` 的整段
+    // 交给它，换行既不被认成行界、又原样留在参与宽度计算的那串字符里 ⇒ 折点错位。
+    // 实帧（100 列，模型输出几乎每段都带软换行）：二行只有 30 列就断了，白扔六十多列；
+    // 窄一点还会多折出一个只有 `\n` 的空行。所以先按 `\n` 拆开、各折各的。
+    return `\n${this.parser.parseInline(tokens).split('\n').flatMap((l) => this.折(l)).join('\n')}\n`
   }
 
   /**
