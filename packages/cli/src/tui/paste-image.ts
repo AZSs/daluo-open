@@ -243,6 +243,46 @@ async function 读剪贴板linux(): Promise<剪贴板结果> {
   return { kind: 'unavailable', 说明: `读剪贴板需要 wl-paste / xclip / xsel 之一（都没装到）${最后错误 === '' ? '' : `：${最后错误}`}` }
 }
 
+/**
+ * 读剪贴板里的**文本**（刀72c）：`Ctrl+V` 在剪贴板没有图时退化成一次普通粘贴。
+ *
+ * **为什么需要这条**：macOS 上 `Cmd+V` 由终端/编辑器处理，不是程序能收到的键——
+ * VS Code 内置终端的 `TerminalInstance.paste()` 是「先 `readText()`，再退回 `readResources()`（复制的文件），
+ * 两者都空就 `_paste(undefined)`」，而 xterm 的 `paste('')` 一个字节都不会写到 pty。所以截图 + `Cmd+V`
+ * 在这种终端里**没有任何信号**能到达程序（不是我们没接，是根本没发）。
+ *
+ * 唯一能符合习惯的办法是让 `Cmd+V` 发 `\x16`（= `Ctrl+V`）给 pty——**VS Code 自己就这么干**：
+ * `workbench.action.terminal.pastePwsh` 在「剪贴板既没文本也没资源」时执行
+ * `sendSequence {text:"\x16"}`，把粘贴交给程序。一旦用户照此把 `Cmd+V` 绑成 `\u0016`，
+ * 那个键就成了**唯一**的粘贴入口 ⇒ 它必须也能粘文本，否则「粘文字」这个习惯当场断掉。
+ *
+ * 读不到（没装工具/平台不支持）就 `undefined`：调用方安静收手，不编一段空文本。
+ */
+export async function 读剪贴板文本(平台: NodeJS.Platform = process.platform): Promise<string | undefined> {
+  const 试 = async (cmd: string, args: string[]): Promise<string | undefined> => {
+    try {
+      const { stdout } = await exec(cmd, args, { timeout: 3000, maxBuffer: 16 * 1024 * 1024 })
+      return stdout
+    } catch {
+      return undefined // 工具不存在 / 剪贴板空 / 超时：都按「没读到」
+    }
+  }
+  if (平台 === 'darwin') return 试('pbpaste', [])
+  if (平台 === 'win32') return 试('powershell', ['-NoProfile', '-Command', 'Get-Clipboard -Raw'])
+  if (平台 === 'linux') {
+    const wayland = (process.env.WAYLAND_DISPLAY ?? '') !== ''
+    const 候选 = wayland
+      ? [['wl-paste', ['--no-newline']], ['xclip', ['-selection', 'clipboard', '-o']], ['xsel', ['--clipboard', '--output']]]
+      : [['xclip', ['-selection', 'clipboard', '-o']], ['xsel', ['--clipboard', '--output']], ['wl-paste', ['--no-newline']]]
+    for (const [cmd, args] of 候选) {
+      const r = await 试(cmd as string, args as string[])
+      if (r !== undefined) return r
+    }
+    return undefined
+  }
+  return undefined
+}
+
 async function mkdirTemp(): Promise<string> {
   const { mkdtemp } = await import('node:fs/promises')
   const { tmpdir } = await import('node:os')
@@ -360,7 +400,7 @@ export async function 准备路径图片(cwd: string, text: string): Promise<贴
  * 也不会让人误以为它持有状态。
  */
 export interface 贴图能力面 {
-  /** `Ctrl+V` / `Alt+V`：读剪贴板位图。返回 `true` = 这一键归它（无论成没成）。 */
+  /** `Ctrl+V` / `Alt+V`：有图贴图，没图就当普通粘贴。返回 `true` = 这一键归它（无论成没成）。 */
   按键: (input: string, key: { meta?: boolean; ctrl?: boolean }) => boolean
   /** 粘贴的文本**恰好是图片路径**（或终端发来一次**空粘贴**）时收下并返回 `true`；否则 `false`。 */
   接粘贴: (text: string) => boolean
@@ -372,8 +412,11 @@ export function 贴图能力(deps: {
   提示: (text: string) => void
   /** 只有测试会传：真剪贴板在 pty 里造不出来，而「哪个键归它、空粘贴会不会去读」必须被打红。 */
   读?: typeof 读剪贴板图片
+  /** 同上（刀72c）：剪贴板没有图时退化成文本粘贴，这条也要能被判据钉住。 */
+  读文本?: typeof 读剪贴板文本
 }): 贴图能力面 {
   const 读 = deps.读 ?? 读剪贴板图片
+  const 读文本 = deps.读文本 ?? 读剪贴板文本
   const 插入 = (图: { path: string; mediaType: string; bytes: number; width?: number; height?: number; 描述: string }): void => {
     deps.setEditor((e) => insertImage(e, 图).editor)
   }
@@ -382,11 +425,16 @@ export function 贴图能力(deps: {
     // 那是编辑器的 paste 命令，键根本不到程序），而 `Ctrl+V` 在 raw mode 下能到 —— 但有些终端也把它
     // 绑成了粘贴，于是留 `Alt+V` 兜底（上游 dsh-TUI 同样是「Ctrl+V/Cmd+V 默认 + Alt+V 别名」）。
     if (input !== 'v' || (key.ctrl !== true && key.meta !== true)) return false
-    void 准备用户图片(deps.cwd, 读).then((r) => {
-      // 剪贴板里不是图就**安静**（用户按的可能是终端自己的粘贴，已经处理过了）
-      if (r.kind === 'ok') 插入(r.图)
-      else if (r.kind === 'warn') deps.提示(r.说明)
-    })
+    void (async () => {
+      const r = await 准备用户图片(deps.cwd, 读)
+      if (r.kind === 'ok') { 插入(r.图); return }
+      if (r.kind === 'warn') { deps.提示(r.说明); return }
+      // 剪贴板里没有图（`silent`）⇒ **当成一次普通粘贴**（刀72c）。为什么必须有这一步：
+      // 用户想把 `Cmd+V` 绑成 `\u0016`（VS Code 自己在 pwsh 上就这么干），那一绑之后它就成了唯一的
+      // 粘贴键——若这里只认图，「粘文字」会当场失效。读到空/读不到就安静收手。
+      const 文本 = await 读文本()
+      if (文本 !== undefined && 文本 !== '') deps.setEditor((e) => insertPaste(e, 文本))
+    })()
     return true
   }
   const 接粘贴 = (text: string): boolean => {
