@@ -948,3 +948,74 @@ guardian 装着——**审查代码确实还在，只是不跑**。说成「没�
 - **项目级规则表**（写进仓库的 `.daluo/permissions.json`）：安全边界必须是**用户级**的
   （项目里写不了自己的越权——同 `permission.readRoots` 的理由），本刀只有用户级。
 - **网页端不写这个键**：`/settings` 白名单仍只有那六个界面偏好（与刀64 同一条纪律）。
+
+## 演进（2026-10-19 刀67）：TUI 把选项表接上（`allow-session` 不再是一句空承诺）
+
+**Problem**（缺口早被登记，一直没补）：本文决策 1 之后「这次该给哪几个按钮」由**请求方投影**
+（`permissionOptionsFor`），`allow-session`（「本会话总是允许」）与账本（决策 3）也都做完了——
+但那条**结构化通道只在 `daluo serve` 有呈现面**（`session/ask-channel.ts`）。CLI / TUI 走的是
+legacy 布尔 `askUser`（readline 的 `[y/N]`），确认条上就两个答案。于是：
+
+| 早就有的东西 | 在交互式入口的真实状态 |
+|---|---|
+| `permissionOptionsFor` 投影出的 `allow-session` | 摆不上屏（`askUser` 只回布尔，`resolvePermissionAnswer` 对布尔明写「不猜会话语义」） |
+| `SessionGrants` 账本（决策 3） | 没有写入方 ⇒ 永远是空账本 |
+| dispatch 的读门（`会话已授予`） | 命不中任何东西 ⇒ 每次照样问 |
+
+`spec/policy.md` 里那句「TUI 只给两档，所以 `可会话记忆: true` 读不出效果」就是这件事的如实登记。
+本刀把这条链接上：**TUI 的权限确认改走选项表**。
+
+**Solution**
+
+| 环节 | 落点 | 关键决定 |
+|---|---|---|
+| 记账实例 | `cli-shared.setupSession` 建一份 `createSessionGrants()` | 建在**装配层**而不是各入口：两处各建一份 ⇒「批了只写进其中一份、判定看另一份」，按钮变成空承诺 |
+| 读门 | `runOpts.sessionGrants` → `RunInput.sessionGrants` → dispatch 的 `会话已授予` | 既有链路，一个字没改（`allow-session` 在 `pre.options` 里才可能命中，见 `tool-dispatch.ts`） |
+| 写门 | `tui/session.ts` 在 `buildSession` 包一层 `askPermission` | 谁**拿到答案**谁记账（与 server 的 `ask-channel` 同一条规则）——dispatch/policy 都不知道用户点了哪个按钮 |
+| 呈现 | `prompt.ts` 的 `askPermission` 桥 + `权限候选(request)` | 请求方给的选项**原样摆出**，只丢 `modify`（见取舍②） |
+| 语义 | `PromptReply = { kind:'permission'; optionId }` | 按 **id** 取义，不按位置、不按文案 |
+
+**四条取舍**
+
+① **按 id 取义，同时修掉一个真实误触面**：改前确认条按**位置**取义（`[0]`=允许 / `[1]`=拒绝），
+`y`/`n` 也按位置找。多出第三档之后，位置不再承载语义——不修的话 `2`（第二项）= 一次会话授予，
+而 `n`（原「第二项」）会**放行并记下「本会话总是允许」**。所以：`y`/`n` 改成按 id
+`findIndex`（`allow-once` / `deny`），初始游标改成**末位**（拒绝恒在末位，见 `permissionOptionsFor`），
+没有 id 的候选当**拒绝**收（fail-closed）。这也是 `PromptOption.id` 变成必需语义字段的原因。
+
+② **`modify`（改后批准）不呈现**：它要求用户把输入改掉再批——TUI 的确认条没有编辑输入的位置
+（把模型给的 JSON 打进输入区再回填是一整套编辑器功能）。丢它不影响别的档：请求方给的其余选项照摆。
+真正的门外汉风险为零：`askPermission` 拿到的应答仍按 `effect.kind` 映射（`modify` ⇒ deny），
+不认识的一律 deny。
+
+③ **只有面板可用时才接管**：`提问?.可用` 为假（`tuiOnce` / 非 TTY）⇒ 递 `undefined`，
+dispatch 落回 `askUser`——那条路**永不做会话授予**（`ask-channel.ts` 的同一条纪律）。
+
+④ **纯内存、不落盘**：`SessionGrants` 是 `scope: 'session'`，进程结束即失效（决策 3 已定）。
+「持久」那一档是要**写进设置**的另一件事，见 Out of Scope。
+
+**Testing Decisions**
+- 真 pty e2e 一条（`cli/test/tui-interactive-e2e.test.ts`）：`read-only` 档起会话，模型连调两次 bash
+  （`mock-llm.mjs` 新增 `tool-twice`）⇒ 确认条上**三档都在**（`允许一次` / `本会话总是允许` / `拒绝`）、
+  默认焦点在末位「拒绝」、`modify` 没被摆上来；按 `2` 之后第一条跑出 `PERM-1-DONE`，
+  **第二条不再问**直接跑出 `PERM-2-DONE`——判据全程**只按了一次键**，若第二次还问，那个输出永远等不到。
+  *为什么用 `read-only` 档 + `awk`*：`danger-full` 下 bash 一律自动放行；`workspace` 下「白名单之外」是否
+  自动放行取决于**本机沙箱后端**（`enableBashSandbox && hasActiveSandbox()`，mac 的 seatbelt 探针是通的
+  ⇒ 这台机器上 `awk` 也自动放行，判据第一版就是这么红的：两条命令一声不响全跑了）。`echo` 在
+  `SAFE_READONLY_PROGRAMS` 里、任何低档都自动放行，故用 `awk`。
+- 单测（`cli/test/tui-prompt.test.ts`，+8 条）：三档初始游标 = 末位且 Enter ⇒ deny；`n` ⇒ deny、
+  `y` ⇒ allow-once（本刀修的那个误触面）；数字 `2` ⇒ allow-session、`3` ⇒ deny；无 id ⇒ deny；
+  桥层三档透传（标题是工具名）、`modify` 被过滤、未知 id / 只剩 `modify` / 通道不可用 ⇒ deny。
+
+**变异验证 3/3**（实跑并已还原）：
+① 摘掉 `askPermission`（退回布尔确认）⇒ e2e 红在「第二档不在屏上」；
+② 断开 `runOpts.sessionGrants`（读门）⇒ e2e 红在「第二条不再问就跑了」（第二次还在等按键）；
+③ 初始游标改回第一项 ⇒ e2e 红在「默认焦点在拒绝上」。
+
+**Out of Scope（附理由）**
+- **`allow-persist`（把这次批准写成 `permission.rules` 里的一条）**：那是**写侧**，要动 `permissionOptionsFor`
+  的选项闭集、`AskRound` / `PreExecuteOutcome` 携带「将被持久化的那条规则」、通道注入落盘口、
+  写设置并让 policy 那份数组**即时生效**——另开一刀（刀67b）。
+- **账本的总览/撤销端点**（`GET /grants`、`POST /grants/revoke`）的 TUI 面：端点早就在，TUI 里没有
+  「看本会话批过什么」的面板。会话作用域随手可弃（重启即消失），先记录，不铺。
+- **`modify` 的呈现**：见取舍②。

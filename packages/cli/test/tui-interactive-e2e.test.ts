@@ -3159,4 +3159,66 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       mock.close()
     }
   }, 120_000)
+
+  /**
+   * **`本会话总是允许` 在 TUI 上是真按钮**（刀67）。此前 TUI 的确认只有两档（允许这一次 / 拒绝）：
+   * `permissionOptionsFor` 早就投影出 `allow-session`，但那条结构化通道只在 `daluo serve` 有呈现面，
+   * CLI/TUI 走的是 legacy 布尔 `askUser`——于是「会话授予」在交互式入口**是一句空承诺**
+   * （`spec/policy.md` 里那句「TUI 只给两档，所以 `可会话记忆: true` 读不出效果」正是这个缺口）。
+   *
+   * 这条判据盯三件事，缺一件这一刀就没做成：
+   * ① 确认条上**真摆出三档**（允许一次 / 本会话总是允许 / 拒绝），默认焦点仍落在末位「拒绝」；
+   * ② 按 `2` 选中**第二项**（`allow-session`）而不是「拒绝」——这是本刀修的那个真实误触面：
+   *    改前按键**按位置取义**（`[0]` 允许 / `[1]` 拒绝），多出第三档之后 `2` 会被按成拒绝；
+   * ③ 第二次调用**同一个工具不再弹确认条**、直接跑（dispatch 的读门 `sessionGrants` 接上了）。
+   *    判据全程只按了一次键：若第二次还问，`PERM-2-DONE` 永远等不到。
+   *
+   * 会话用 `read-only` 档起（这是**唯一**能确定弹得出确认条的档）：
+   * `danger-full` 下 bash 一律自动放行；`workspace` 下「只读安全白名单之外的程序」是否自动放行取决于
+   * **本机沙箱后端**（`enableBashSandbox && hasActiveSandbox()`，mac 的 seatbelt 探针是通的 ⇒ 这台机器上
+   * 也自动放行，第一版判据就是这么红的：两条命令一声不响全跑了）。命令用 `awk` 而非 `echo`：`echo` 在
+   * `SAFE_READONLY_PROGRAMS` 里，任何低档都自动放行。见 `mock-llm.mjs` 的 `tool-twice` 那段注释。
+   */
+  it('★ 刀67：确认条摆出「本会话总是允许」；按 2 之后**同一个工具第二次不再问**', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMock('tool-twice')
+    const tui = startTui(cwd, home, mock.port, { DALUO_PROFILE: 'read-only' })
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
+
+      tui.write('跑两条命令')
+      await sleep(200)
+      tui.write('\r')
+
+      await tui.waitFor((s) => s.includes('需要你确认') && s.includes('awk'), 40_000, '确认条上屏')
+      const 帧 = tui.screen()
+      /**
+       * 先判**第二档**（本刀的存在理由）：退回布尔确认通道时它根本不在屏上——这条判据的变异验证
+       * 就是这么红的（把 `askPermission` 摘掉 ⇒ 只剩「允许这一次 / 拒绝」两档）。
+       */
+      expect(帧, '★ 第二档：本会话总是允许（本刀的存在理由）').toContain('2. 本会话总是允许')
+      expect(帧, '★ 第一档：放这一次').toContain('1. 允许一次')
+      expect(帧, '★ 第三档：拒绝').toContain('3. 拒绝')
+      // 「改后批准」没有呈现面（TUI 没地方编辑输入），请求方给了也不该摆上来 ⇒ 三档而不是四档
+      expect(帧, 'modify 档被过滤掉了').not.toContain('改后批准')
+      expect(帧, '★ 默认焦点在「拒绝」上（弹出瞬间那一下 Enter 只能是拒绝）').toMatch(/❯ 3\. 拒绝/)
+      expect(帧, '第一条还没跑（确认之前不许有输出）').not.toContain('PERM-1-DONE')
+
+      // 按 `2` = 第二档（`allow-session`）。改前这里会按成「拒绝」，于是 PERM-2 永远跑不出来。
+      tui.write('2')
+      await tui.waitFor((s) => s.includes('PERM-1-DONE'), 30_000, '第一条真跑了')
+      // ★ 第二刀：**不再问**（判据全程只按过上面那一次键），且第二条真跑出了它自己的输出
+      await tui.waitFor((s) => s.includes('PERM-2-DONE'), 30_000, '第二条不再问就跑了')
+      await tui.waitFor((s) => s.includes('两条都跑完了'), 30_000, '本回合收尾')
+      // ★ 第二次调用没留下第二条确认条：取**整屏**判（`screen()` 只有变了的行，负控在上面是空的）
+      const 收尾帧 = await tui.整屏()
+      expect(收尾帧, '第二刀没再弹确认条（连「本会话总是允许」那一档都不该在屏上）').not.toContain('本会话总是允许')
+      expect(收尾帧, '两条输出都在（都在才说明第二刀真跑了）').toContain('PERM-2-DONE')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 180_000)
 })

@@ -16,6 +16,7 @@ import {
   type PendingPrompt, type PromptState,
 } from '../src/tui/prompt.ts'
 import { displayWidth } from '../src/tui/text-width.ts'
+import type { PermissionRequest } from '@daluo/core/internal'
 
 /** 一份「什么都没按」的 key（ink 的 `Key` 字段全是必填，给个全 false 的底再覆盖）。 */
 function 键(改: Partial<Key> = {}): Key {
@@ -31,7 +32,22 @@ function 键(改: Partial<Key> = {}): Key {
 function 权限(question = '要执行：echo GUARD-OK\nGuardian 的疑虑：命令只读，但会读 .env 的元数据'): PendingPrompt {
   return {
     id: 1, kind: 'permission', title: 'bash', question, multiSelect: false,
-    options: [{ label: '允许这一次', description: '执行这次调用（仅这次）' }, { label: '拒绝', description: '不执行，把「用户拒绝」回给模型' }],
+    options: [
+      { label: '允许这一次', description: '执行这次调用（仅这次）', id: 'allow-once' },
+      { label: '拒绝', description: '不执行，把「用户拒绝」回给模型', id: 'deny' },
+    ],
+  }
+}
+
+/** 一件**三档**权限确认（刀67：请求方给了「本会话总是允许」）。 */
+function 三档(): PendingPrompt {
+  return {
+    id: 3, kind: 'permission', title: 'bash', question: '要执行：npm test', multiSelect: false,
+    options: [
+      { label: '允许一次', id: 'allow-once' },
+      { label: '本会话总是允许', description: '本会话内不再询问这个工具', id: 'allow-session' },
+      { label: '拒绝', id: 'deny' },
+    ],
   }
 }
 
@@ -61,25 +77,47 @@ describe('权限确认（刀58）：默认焦点与取消都必须落在「拒�
     const s = initialPromptState(p)
     expect(s.cursor, '焦点不在拒绝上 ⇒ 一个惯性 Enter 就把命令放行了').toBe(1)
     const { reply } = 打(p, [{ key: { return: true } }])
-    expect(reply).toEqual({ kind: 'permission', allow: false })
+    expect(reply).toEqual({ kind: 'permission', optionId: 'deny' })
   })
 
   it('★ Esc / Ctrl+C = 拒绝（fail-closed），不是「关掉再说」', () => {
     for (const k of [{ escape: true }, { ctrl: true }] as Partial<Key>[]) {
       const { reply } = 打(权限(), [{ input: k.ctrl === true ? 'c' : '', key: k }])
-      expect(reply, JSON.stringify(k)).toEqual({ kind: 'permission', allow: false })
+      expect(reply, JSON.stringify(k)).toEqual({ kind: 'permission', optionId: 'deny' })
     }
   })
 
   it('↑ 到「允许」再 Enter ⇒ 放行；数字 1 / 2 与 y / n 是同一套语义（readline 的老习惯）', () => {
-    expect(打(权限(), [{ key: { upArrow: true } }, { key: { return: true } }]).reply).toEqual({ kind: 'permission', allow: true })
-    expect(打(权限(), [{ input: '1' }]).reply).toEqual({ kind: 'permission', allow: true })
-    expect(打(权限(), [{ input: '2' }]).reply).toEqual({ kind: 'permission', allow: false })
-    expect(打(权限(), [{ input: 'y' }]).reply).toEqual({ kind: 'permission', allow: true })
-    expect(打(权限(), [{ input: 'n' }]).reply).toEqual({ kind: 'permission', allow: false })
+    expect(打(权限(), [{ key: { upArrow: true } }, { key: { return: true } }]).reply).toEqual({ kind: 'permission', optionId: 'allow-once' })
+    expect(打(权限(), [{ input: '1' }]).reply).toEqual({ kind: 'permission', optionId: 'allow-once' })
+    expect(打(权限(), [{ input: '2' }]).reply).toEqual({ kind: 'permission', optionId: 'deny' })
+    expect(打(权限(), [{ input: 'y' }]).reply).toEqual({ kind: 'permission', optionId: 'allow-once' })
+    expect(打(权限(), [{ input: 'n' }]).reply).toEqual({ kind: 'permission', optionId: 'deny' })
   })
 
-  it('没有「自己回答」那一行（确认只有两个答案）：Tab / 打字都不改游标、也不产生答复', () => {
+  it('★ 三档（刀67）：初始焦点仍在**拒绝**（末位），而不是第 2 项「本会话总是允许」', () => {
+    const p = 三档()
+    expect(initialPromptState(p).cursor, '有第三档之后，按位置取第 2 项就是一次误放行').toBe(2)
+    expect(打(p, [{ key: { return: true } }]).reply).toEqual({ kind: 'permission', optionId: 'deny' })
+  })
+
+  it('★ 三档：`n` 仍是拒绝、`y` 是允许一次——按 **id** 找，不按第 2 项取', () => {
+    const p = 三档()
+    expect(打(p, [{ input: 'n' }]).reply, '按位置取第 2 项会变成「本会话总是允许」').toEqual({ kind: 'permission', optionId: 'deny' })
+    expect(打(p, [{ input: 'y' }]).reply).toEqual({ kind: 'permission', optionId: 'allow-once' })
+  })
+
+  it('★ 三档：数字直选把**那个 id** 传出去（`2` = 本会话总是允许）', () => {
+    expect(打(三档(), [{ input: '2' }]).reply).toEqual({ kind: 'permission', optionId: 'allow-session' })
+    expect(打(三档(), [{ input: '3' }]).reply).toEqual({ kind: 'permission', optionId: 'deny' })
+  })
+
+  it('选项没有 id（构造方漏了）⇒ 按**拒绝**收（fail-closed，不猜成放行）', () => {
+    const p: PendingPrompt = { id: 9, kind: 'permission', title: 'bash', question: 'q', multiSelect: false, options: [{ label: '?' }] }
+    expect(打(p, [{ key: { return: true } }]).reply).toEqual({ kind: 'permission', optionId: 'deny' })
+  })
+
+  it('没有「自己回答」那一行（确认只有几个答案）：Tab / 打字都不改游标、也不产生答复', () => {
     const p = 权限()
     const 只打 = 打(p, [{ key: { tab: true } }, { input: 'x' }])
     expect(只打.state.cursor).toBe(1)
@@ -212,13 +250,13 @@ describe('桥（刀58）：队列 + 可用性', () => {
     const a = 桥.confirm('第一件')
     const b = 桥.confirm('第二件')
     expect(桥.current()?.question).toBe('第一件')
-    桥.settle(桥.current()!.id, { kind: 'permission', allow: true })
+    桥.settle(桥.current()!.id, { kind: 'permission', optionId: 'allow-once' })
     await expect(a).resolves.toBe(true)
     expect(桥.current()?.question, '第一件答完，第二件才上屏').toBe('第二件')
     // 用**第一件的 id** 去答第二件：必须无效（否则「答错对象」会放行一个没人看过的动作）
-    桥.settle(1, { kind: 'permission', allow: true })
+    桥.settle(1, { kind: 'permission', optionId: 'allow-once' })
     expect(桥.current()?.question).toBe('第二件')
-    桥.settle(桥.current()!.id, { kind: 'permission', allow: false })
+    桥.settle(桥.current()!.id, { kind: 'permission', optionId: 'deny' })
     await expect(b).resolves.toBe(false)
     expect(桥.current()).toBeNull()
   })
@@ -246,14 +284,76 @@ describe('桥（刀58）：队列 + 可用性', () => {
     })
     const 件 = 桥.current()!
     expect(件.options.map((o) => o.label)).toEqual(['开启危险模式', '保持现状'])
-    桥.settle(件.id, { kind: 'permission', allow: true })
+    桥.settle(件.id, { kind: 'permission', optionId: 'allow-once' })
     await expect(p).resolves.toBe(true)
 
     // 不覆盖 ⇒ 缺省那两句照旧（工具调用那条路的文案一个字都不动）
     const q = 桥.confirm('要执行：echo hi')
     expect(桥.current()!.options.map((o) => o.label)).toEqual(['允许这一次', '拒绝'])
-    桥.settle(桥.current()!.id, { kind: 'permission', allow: false })
+    桥.settle(桥.current()!.id, { kind: 'permission', optionId: 'deny' })
     await expect(q).resolves.toBe(false)
+  })
+
+  /**
+   * **结构化权限（刀67）**：选项由**请求方**给出（`PermissionOption[]` + `effect`），桥只负责摆出来 + 回 id，
+   * 语义从 `effect` 取（不按 id 字符串猜）。这是「TUI 从布尔确认升到选项表」的那一步——
+   * 此前 CLI/TUI 只有 `askUser`，`allow-session` 在 wire 上却永远没有呈现面（`spec/policy.md` 的既有缺口）。
+   */
+  it('★ askPermission：三档原样摆出，选哪档回哪个 effect（不猜 id 字符串）', async () => {
+    const 桥 = createPromptBridge({ 可用: true })
+    const 请求: PermissionRequest = {
+      question: '要执行：npm test', toolName: 'bash', input: {},
+      options: [
+        { optionId: 'allow-once', label: '允许一次', effect: { kind: 'allow' } },
+        { optionId: 'allow-session', label: '本会话总是允许', effect: { kind: 'allow-session' } },
+        { optionId: 'deny', label: '拒绝', effect: { kind: 'deny' } },
+      ],
+    }
+    const p = 桥.askPermission(请求)
+    const 件 = 桥.current()!
+    expect(件.kind).toBe('permission')
+    expect(件.title, '确认条要写明是哪个工具').toBe('bash')
+    expect(件.options.map((o) => [o.id, o.label])).toEqual([
+      ['allow-once', '允许一次'],
+      ['allow-session', '本会话总是允许'],
+      ['deny', '拒绝'],
+    ])
+    桥.settle(件.id, { kind: 'permission', optionId: 'allow-session' })
+    await expect(p).resolves.toEqual({ kind: 'allow-session' })
+  })
+
+  it('★ askPermission：`modify`（改后批准）不摆出来（TUI 没有编辑输入的位置），其余档不受影响', async () => {
+    const 桥 = createPromptBridge({ 可用: true })
+    const p = 桥.askPermission({
+      question: '要执行：npm test', toolName: 'bash', input: {},
+      options: [
+        { optionId: 'allow-once', label: '允许一次', effect: { kind: 'allow' } },
+        { optionId: 'modify', label: '改后批准', effect: { kind: 'modify' } },
+        { optionId: 'deny', label: '拒绝', effect: { kind: 'deny' } },
+      ],
+    })
+    expect(桥.current()!.options.map((o) => o.id)).toEqual(['allow-once', 'deny'])
+    桥.settle(桥.current()!.id, { kind: 'permission', optionId: 'allow-once' })
+    await expect(p).resolves.toEqual({ kind: 'allow' })
+  })
+
+  it('★ askPermission：认不出的 id / 只剩 `modify` / 不可用 ⇒ 一律 deny（fail-closed）', async () => {
+    const 桥 = createPromptBridge({ 可用: true })
+    const p = 桥.askPermission({
+      question: 'q', toolName: 'bash', input: {},
+      options: [{ optionId: 'allow-once', label: '允许一次', effect: { kind: 'allow' } }, { optionId: 'deny', label: '拒绝', effect: { kind: 'deny' } }],
+    })
+    桥.settle(桥.current()!.id, { kind: 'permission', optionId: 'allow-session' }) // 请求方没给过这一档
+    await expect(p).resolves.toEqual({ kind: 'deny' })
+
+    const 只有改 = createPromptBridge({ 可用: true })
+    await expect(只有改.askPermission({ question: 'q', toolName: 'bash', input: {}, options: [{ optionId: 'modify', label: '改后批准', effect: { kind: 'modify' } }] }))
+      .resolves.toEqual({ kind: 'deny' })
+    expect(只有改.current(), '摆不出一档就不该上屏').toBeNull()
+
+    const 无面板 = createPromptBridge({ 可用: false })
+    await expect(无面板.askPermission({ question: 'q', toolName: 'bash', input: {}, options: [{ optionId: 'deny', label: '拒绝', effect: { kind: 'deny' } }] }))
+      .resolves.toEqual({ kind: 'deny' })
   })
 
   it('★ 不可用（headless）：确认恒 false（fail-safe 偏拒）、提问抛（工具变 error，不留悬挂）', async () => {
@@ -270,10 +370,10 @@ describe('桥（刀58）：队列 + 可用性', () => {
     void 桥.confirm('x').catch(() => undefined)
     expect(n).toBe(1)
     expect(桥.current()).not.toBeNull()
-    桥.settle(桥.current()!.id, { kind: 'permission', allow: false })
+    桥.settle(桥.current()!.id, { kind: 'permission', optionId: 'deny' })
     expect(n).toBe(2)
     退订()
-    桥.settle(桥.current()?.id ?? -1, { kind: 'permission', allow: false })
+    桥.settle(桥.current()?.id ?? -1, { kind: 'permission', optionId: 'deny' })
     expect(n).toBe(2)
   })
 })
