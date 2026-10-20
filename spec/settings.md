@@ -240,3 +240,5 @@ dsh 的设置是一棵树（General / Models / Plugins / Agent presets / Skin Ce
   同一条已在则不动（幂等）。落点与撤销方式印在选项说明里（「写进设置 `permission.rules`：allow bash ← …，
   删掉那条即可撤销」）。**记忆里的那份同时 push 一份**（policy 与 `命中权限规则` 看的是同一数组）
   ⇒ 本会话下一次调用就不问了。写盘失败时**这一次不放行**并如实说明（见 `spec/permission-response.md`）。
+- **也是第一个有删侧的用户级权限键**（刀69）：`/permissions rm <序号>` 会把那一条从内存与这个键里**一起**删掉
+  （盘上按**内容**过滤——用户手改过文件时顺序/条数都对不上，按下标切会删错一条且没有回执）。

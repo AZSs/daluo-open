@@ -1,0 +1,168 @@
+/**
+ * `/permissions`（刀69，`spec/permission-response.md` 演进「刀69」）：**看当下生效的权限规则，并撤掉一条**。
+ *
+ * 为什么要单独钉这些：刀67b 让规则**能写进去**（确认条上点一下），但写进去之后在终端里看不见、也删不掉
+ * ——想反悔只能去开编辑器找设置文件。「只能加不能减的权限表」迟早会变成「上次点错了，现在一直不问」。
+ *
+ * 这一层判的是**壳**：摆什么、序号怎么换算、回执怎么说（尤其**放宽与收紧要说反**这件事：删 `allow`
+ * 是收紧、删 `deny` 是放宽，同一句「已删掉」在两种方向下后果相反）。
+ * 真正动内存数组与设置文件的是装配层（`cli-shared.ts` 的 `removePermissionRule`，判据在
+ * `session-setup.test.ts`）；真帧与流程在 `tui-interactive-e2e.test.ts`。
+ */
+import { describe, expect, it } from 'vitest'
+
+import type { AuthorizationRow, PermissionRule, SessionGrants } from '@daluo/core/internal'
+import { panelActions, 权限总览, type PanelActionDeps } from '../src/tui/panels.ts'
+
+/** 摆几条规则（`permissionRules()` 的返回值形状）。 */
+const 规则 = (): PermissionRule[] => [
+  { action: 'allow', tool: 'bash', prefix: 'npm test' },
+  { action: 'deny', tool: 'bash', prefix: 'rm -rf' },
+  { action: 'allow', tool: 'read_file', prefix: '/Users/me/src/other' },
+]
+
+/** 一条账本行（`SessionGrants.list()` 的形状；只填本命令用得到的字段）。 */
+function 授予行(工具: string, at: string): AuthorizationRow {
+  return {
+    key: `tool:${工具}`, target: { kind: 'tool', name: 工具 }, description: `本会话内 ${工具} 的权限确认`,
+    allowed: true, basis: 'allow', scope: 'session', at, from: 'ledger',
+  }
+}
+
+/**
+ * 只喂 `/permissions` 用得到的那几个依赖，其余给空壳（`panelActions` 只定义闭包，不立即调用它们）。
+ * 这样这一层不必为了测一条命令去造一整份会话装配。
+ */
+function 造面板(输入: {
+  规则?: PermissionRule[]
+  授予?: AuthorizationRow[]
+  删?: (序号: number) => Promise<{ 移除: PermissionRule; 文件: string }>
+  撤?: (工具: string) => boolean
+} = {}) {
+  const 吐字: string[] = []
+  const 删过: number[] = []
+  const 撤过: string[] = []
+  const 规则表 = 输入.规则 ?? 规则()
+  const 授予表 = 输入.授予 ?? []
+  const 面板 = panelActions({
+    pour: (text: string) => 吐字.push(text),
+    permissionRules: () => 规则表,
+    removePermissionRule: 输入.删 ?? (async (序号: number) => {
+      删过.push(序号)
+      return { 移除: 规则表[序号]!, 文件: '/home/me/.config/daluo/settings.json' }
+    }),
+    sessionGrants: {
+      revoke: (工具: string) => { 撤过.push(工具); return 输入.撤?.(工具) ?? true },
+      // 账本那一面本命令不用（只读 `list`），给个最小实现即可
+      list: () => 授予表,
+    } as unknown as SessionGrants,
+  } as unknown as PanelActionDeps<{ logFile: string; title: string }>)
+  return { 面板, 吐字, 删过, 撤过, 文字: () => 吐字.join('\n') }
+}
+
+describe('/permissions（刀69）：看现在什么不被问', () => {
+  it('★ 不带参数：设置里的规则逐条编号 + 本会话授予（含时刻），两组的寿命分开说', () => {
+    const { 面板, 文字 } = 造面板({ 授予: [授予行('read_file', '2026-10-20T09:31:02.000Z')] })
+    面板.permissions('')
+    const 屏 = 文字()
+    expect(屏, '★ 跨会话那一组：编号 + `规则描述` 的形状').toContain('1. allow bash ← npm test')
+    expect(屏).toContain('2. deny bash ← rm -rf')
+    expect(屏, '三档都在（不截断）').toContain('3. allow read_file ← /Users/me/src/other')
+    expect(屏, '★ 删的用法就在这一组标题上（不必去查帮助）').toContain('/permissions rm <序号>')
+    expect(屏, '★ 本会话那一组：工具名 + 批的时刻').toContain('read_file（09:31:02 批的）')
+    expect(屏, '两组寿命不同，必须分开写').toContain('重启即消失')
+    expect(屏, '可读根不是「什么不问」，别混进来').toContain('/allow-dir')
+  })
+
+  it('空态说清「没有额外放行」并给出加/删两条路（一片空白看起来像没查到）', () => {
+    const { 面板, 文字 } = 造面板({ 规则: [], 授予: [] })
+    面板.permissions('')
+    expect(文字()).toContain('没有任何额外放行')
+    expect(文字(), '★ 要告诉用户怎么加一条').toContain('总是允许（写进设置）')
+    expect(文字()).toContain('/permissions rm <序号>')
+  })
+
+  it('★ `rm 2`：换算成下标 1 交给装配层，回执说清删了哪条', async () => {
+    const { 面板, 文字, 删过 } = 造面板()
+    面板.permissions('rm 2')
+    expect(删过, '用户看到的是 1-based 号，装配层收的是下标').toEqual([1])
+    await new Promise((r) => setTimeout(r, 0))
+    expect(文字()).toContain('已删掉第 2 条：deny bash ← rm -rf')
+  })
+
+  it('★ 删的是 allow ⇒ 回执说「之后会重新问你」并给出设置落点', async () => {
+    const { 面板, 文字 } = 造面板()
+    面板.permissions('rm 3')
+    await new Promise((r) => setTimeout(r, 0))
+    const 屏 = 文字()
+    expect(屏, '★ allow 被删 = 收紧').toContain('之后这类调用会重新问你')
+    expect(屏, '落点要可追溯').toContain('settings.json')
+  })
+
+  it('★ 删的是 deny ⇒ 回执必须说「放宽」（同一句「已删掉」在两种方向下后果相反）', async () => {
+    const { 面板, 吐字 } = 造面板()
+    面板.permissions('rm 2')
+    await new Promise((r) => setTimeout(r, 0))
+    const 屏 = 吐字.join('\n')
+    expect(屏, '★ deny 一删就是放宽').toContain('⚠ 删掉的是一条 deny（放宽）')
+    expect(屏).toContain('走到确认')
+  })
+
+  it('序号越界 / 不是数字：不调装配层，回一句带范围的用法', () => {
+    const 越界 = 造面板()
+    越界.面板.permissions('rm 9')
+    expect(越界.删过, '越界不许动装配层').toEqual([])
+    expect(越界.文字()).toContain('1–3')
+
+    const 非数字 = 造面板()
+    非数字.面板.permissions('rm abc')
+    expect(非数字.删过).toEqual([])
+    expect(非数字.文字()).toContain('用法：/permissions rm <序号>')
+
+    const 零 = 造面板()
+    零.面板.permissions('rm 0')
+    expect(零.删过, '序号从 1 起').toEqual([])
+  })
+
+  it('被删的规则本来就没有（空表）时说「没有可删的」，不说「越界」', () => {
+    const { 面板, 文字 } = 造面板({ 规则: [] })
+    面板.permissions('rm 1')
+    expect(文字()).toContain('没有设置里的权限规则可删')
+  })
+
+  it('★ 删失败：回执带错误原文并**明说那条仍在生效**（不是静默当成功）', async () => {
+    const { 面板, 吐字 } = 造面板({
+      删: async () => { throw new Error('EACCES: permission denied') },
+    })
+    面板.permissions('rm 1')
+    await new Promise((r) => setTimeout(r, 0))
+    const 屏 = 吐字.join('\n')
+    expect(屏).toContain('没删成')
+    expect(屏, '错误原文要转述').toContain('EACCES')
+    expect(屏, '★ 用户必须知道它还在生效').toContain('仍在生效')
+  })
+
+  it('★ `revoke <工具>`：撤本会话授予，回执说下一次会重新问、设置里的规则不受影响', () => {
+    const { 面板, 文字, 撤过 } = 造面板({ 授予: [授予行('read_file', '2026-10-20T09:31:02.000Z')] })
+    面板.permissions('revoke read_file')
+    expect(撤过).toEqual(['read_file'])
+    expect(文字()).toContain('已撤销本会话对 read_file 的授予')
+    expect(文字(), '★ 会话授予与持久规则是两件事，别让用户以为删了设置').toContain('设置里的规则不受影响')
+  })
+
+  it('撤一个没授予过的 ⇒ 如实说「没有授予过」，不假装撤掉了', () => {
+    const { 面板, 文字 } = 造面板({ 撤: () => false })
+    面板.permissions('revoke bash')
+    expect(文字()).toContain('本会话没有授予过 bash')
+  })
+
+  it('缺参数 / 认不出的子命令 ⇒ 回用法（不打进消息区当成功）', () => {
+    const 缺工具 = 造面板()
+    缺工具.面板.permissions('revoke')
+    expect(缺工具.文字()).toContain('用法：/permissions revoke <工具名>')
+
+    const 乱打 = 造面板()
+    乱打.面板.permissions('blah')
+    expect(乱打.文字()).toContain('用法：/permissions | /permissions rm <序号>')
+  })
+})

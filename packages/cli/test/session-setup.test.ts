@@ -712,3 +712,85 @@ describe('persistPermissionRule（刀67b 写侧）', () => {
     }
   })
 })
+
+/**
+ * **删一条权限规则**（刀69 `/permissions rm <序号>`，`spec/permission-response.md` 演进「刀69」）：
+ * 与 `persistPermissionRule` 正好一对（那边加、这边减），判据也只盯两件必须同时成立的事。
+ *
+ * ① **内存那份**：policy 读的是同一个数组 ⇒ 删完**同一个会话的下一次调用**就照旧走确认
+ *    （不删内存 ⇒ 用户以为删掉了，实际还在免问）；
+ * ② **盘上那份**：按**内容**删（下标可能与内存不同——用户手改过设置文件时顺序/条数都对不上），
+ *    且不碰别的条目（只删内存 ⇒ 重启之后它又回来了）。
+ */
+describe('removePermissionRule（刀69 /permissions rm）', () => {
+  const 规则 = (外部: string): PermissionRule => ({ action: 'allow', tool: 'read_file', prefix: 外部 })
+
+  it('★ 删一条 ⇒ 盘上没了，且**同一个会话的下一次调用重新问**（另一条仍在生效）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const 甲 = await tempDir()
+    const 乙 = await tempDir()
+    await writeFile(join(甲, 'a.txt'), 'A\n', 'utf8')
+    await writeFile(join(乙, 'b.txt'), 'B\n', 'utf8')
+    const s = await setupSession({ cwd, env: ENV, sessionId: 's1', configHome: home })
+    try {
+      await s.persistPermissionRule(规则(甲))
+      await s.persistPermissionRule(规则(乙))
+      expect(s.permissionRules(), '两条都在（`/permissions` 列的就是这份）').toEqual([规则(甲), 规则(乙)])
+
+      const 删 = await s.removePermissionRule(0)
+      expect(删.移除, '回执要说清删了哪条').toEqual(规则(甲))
+      expect(删.文件, '★ 落点要可追溯').toContain('settings.json')
+      expect(s.permissionRules(), '★ 内存那份同步（policy 读同一个数组）').toEqual([规则(乙)])
+      const 盘 = loadSettingsSync(join(home, 'settings.json'))
+      expect(解析权限规则(盘.values[SETTING_PERMISSION_RULES]), '★ 盘上也只剩另一条').toEqual([规则(乙)])
+
+      // ★ 删掉的那条：下一次调用重新问（改前这里是 0 条问题——规则还在免问）
+      const 甲轮 = await 跑一轮(s, 'read_file', { path: join(甲, 'a.txt') }, async () => false)
+      expect(甲轮.问题, '★ 删掉之后重新问').toHaveLength(1)
+      // 对照：没删的那条照旧不问（证明「重新问」是删对了，不是把整张表清了）
+      const 乙轮 = await 跑一轮(s, 'read_file', { path: join(乙, 'b.txt') }, async () => { throw new Error('另一条仍在生效，不该问') })
+      expect(乙轮.问题).toEqual([])
+    } finally {
+      await s.assembly.close()
+      await s.decision.fiber.dispose()
+    }
+  })
+
+  it('★ 盘上被手改过（顺序不同 + 多出一条）⇒ 按**内容**删对的那条，其余一条不丢', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const 手写: PermissionRule = { action: 'deny', tool: 'bash', prefix: 'rm' }
+    const 后加的: PermissionRule = { action: 'allow', tool: 'web_fetch' }
+    const f = join(home, 'settings.json')
+    await saveSettings(f, setSetting(loadSettingsSync(f), SETTING_PERMISSION_RULES, [规则('/in/memory')]))
+    const s = await setupSession({ cwd, env: ENV, sessionId: 's1', configHome: home })
+    try {
+      // 用户在另一个终端里把顺序改了、又加了一条 ⇒ 盘上下标与内存（0 = `/in/memory`）已经对不上
+      await saveSettings(f, setSetting(loadSettingsSync(f), SETTING_PERMISSION_RULES, [后加的, 手写, 规则('/in/memory')]))
+      await s.removePermissionRule(0)
+      const 盘 = loadSettingsSync(f)
+      expect(解析权限规则(盘.values[SETTING_PERMISSION_RULES]), '★ 按内容删：手改的那两条都还在')
+        .toEqual([后加的, 手写])
+    } finally {
+      await s.assembly.close()
+      await s.decision.fiber.dispose()
+    }
+  })
+
+  it('序号越界 ⇒ 抛错，且内存与盘**一个都没动**（不许「回执说删了、实际没删」）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const s = await setupSession({ cwd, env: ENV, sessionId: 's1', configHome: home })
+    try {
+      await s.persistPermissionRule(规则('/only'))
+      await expect(s.removePermissionRule(1)).rejects.toThrow(/没有第 2 条/)
+      expect(s.permissionRules()).toEqual([规则('/only')])
+      const 盘 = loadSettingsSync(join(home, 'settings.json'))
+      expect(解析权限规则(盘.values[SETTING_PERMISSION_RULES])).toEqual([规则('/only')])
+    } finally {
+      await s.assembly.close()
+      await s.decision.fiber.dispose()
+    }
+  })
+})

@@ -391,6 +391,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     // `/allow-dir`（刀64）：只加读的根目录，IO 与校验都在装配方
     readRoots: props.readRoots,
     allowReadRoot: props.allowReadRoot,
+    permissionRules: props.permissionRules, removePermissionRule: props.removePermissionRule, sessionGrants: props.sessionGrants, // `/permissions`（刀69）
     loadUsage: props.loadUsage,
     // `/cost` `/context` 要的壳侧素材（刀25/刀26）：这里是**当下的**读数，故给取值函数而不是常量
     usageContext: () => ({
@@ -459,6 +460,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       case 'theme': 面板.theme(cmd.args); return
       case 'danger': 面板.danger(cmd.args); return
       case 'allow-dir': 面板.allowDir(cmd.args); return
+      case 'permissions': 面板.permissions(cmd.args); return
       case 'vim': 切键位(cmd.args); return
       // 刀25：两条读数面板（`/context` 要的窗口/保留窗口/上一轮实测由面板那边现取）
       case 'cost':

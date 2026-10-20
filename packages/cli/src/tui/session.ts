@@ -59,6 +59,13 @@ export interface Session {
    */
   persistPermissionRule: (rule: import('@daluo/core/internal').PermissionRule) => Promise<{ 文件: string; 已在: boolean }>
   /**
+   * **看/删权限规则**（刀69 `/permissions`）：`permissionRules` 是当下生效那份的副本，
+   * `removePermissionRule(序号)` 内存与盘一起删（删完下一次调用就照旧走确认）。
+   * 壳只负责排版与序号换算——「哪条规则生效」的真相在装配层（policy 读的是同一份数组）。
+   */
+  permissionRules: () => import('@daluo/core/internal').PermissionRule[]
+  removePermissionRule: (序号: number) => Promise<{ 移除: import('@daluo/core/internal').PermissionRule; 文件: string }>
+  /**
    * 模型提问通道（`spec/ask-user-question.md`）：**有通道才注册 `ask_user_question`**
    * （无通道 = 模型不可见，别让它问一个没人能答的问题）。刀58 起 TUI 有（同一块提问 UI）。
    */
@@ -172,6 +179,8 @@ export async function buildSession(cwd: string, resumeLog?: string, 提问?: Pro
     ...(权限应答 !== undefined ? { askPermission: 权限应答 } : {}),
     sessionGrants: s.sessionGrants,
     persistPermissionRule: s.persistPermissionRule,
+    permissionRules: s.permissionRules,
+    removePermissionRule: s.removePermissionRule,
     ...(提问?.可用 ? { 问答: 提问.ask } : {}),
     skills: s.skills,
     budget: s.budget,
