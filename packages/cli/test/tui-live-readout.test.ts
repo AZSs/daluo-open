@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { runningToolReadout } from '../src/tui/running-tool.ts'
+import { liveReadout, runningToolReadout } from '../src/tui/live-readout.ts'
 import { emptyTui, pushToolCall, resolveTool, type TuiModel } from '../src/tui/screen.ts'
 
 const 起 = 1_000_000
@@ -15,6 +15,35 @@ const 起 = 1_000_000
 function 一个跑着的工具(): TuiModel {
   return pushToolCall(emptyTui(), { toolCallId: 'c1', toolName: 'bash', summary: 'npm test', at: 起 })
 }
+
+/**
+ * **「本轮已经跑了多久」**（刀86）：一次请求里屏上真正在动的只有「正文在流」那几秒，
+ * 模型首 token 之前、工具跑完等下一轮、core 内部重试——这三段 `busy` 但没有 running 工具行，
+ * 屏上只有静态的「运行中」。这个读数就是那几段唯一的心搏。
+ *
+ * `now` 由调用方给 ⇒ 判据可算（不用等真时钟，也不会 flaky）。
+ */
+describe('本轮已跑多久（刀86）', () => {
+  const 起 = 1_000_000
+
+  it('★ 忙 + 有起点 ⇒ 报差额；闲/没起点 ⇒ 不给字段', () => {
+    expect(liveReadout({ model: emptyTui(), busy: true, 起 }, 起 + 12_000)).toEqual({ elapsed: 12_000 })
+    expect(liveReadout({ model: emptyTui(), busy: false, 起 }, 起 + 12_000), '闲下来就交给「上轮 3.4s」').toEqual({})
+    expect(liveReadout({ model: emptyTui(), busy: true }, 起 + 12_000), '没有起点就不给（不猜）').toEqual({})
+  })
+
+  it('★ 等模型与跑工具可以同时出现（工具在跑时两个数都该有）', () => {
+    const m = pushToolCall(emptyTui(), { toolCallId: 'c1', toolName: 'bash', summary: '', at: 起 + 2000 })
+    expect(liveReadout({ model: m, busy: true, 起 }, 起 + 12_000)).toEqual({
+      running: { name: 'bash', ms: 10_000 },
+      elapsed: 12_000,
+    })
+  })
+
+  it('★ 时钟回拨（`now < 起`）⇒ 不给，不印负数', () => {
+    expect(liveReadout({ model: emptyTui(), busy: true, 起 }, 起 - 5000)).toEqual({})
+  })
+})
 
 describe('运行中工具的耗时读数（刀85）', () => {
   it('★ 跑着的工具报「名字 + 已跑多久」，毫秒按 `now - 开始` 算', () => {

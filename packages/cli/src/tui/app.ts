@@ -66,7 +66,7 @@ import { 状态素材 as statusFacts } from './status-facts.ts'
 import { use后台读数 } from './background-agents.ts'
 import { bodyHeight, contentWidth, headerLine, shortenPath } from './layout.ts'
 import { frameView } from './frame.ts'
-import { useRunningTool } from './running-tool.ts'
+import { useLiveReadout } from './live-readout.ts'
 import { dispatchCommand, helpBody } from './dispatch.ts'
 import type { FileIndex } from './file-index.ts'
 import type { GitFacts, ModelDelta } from '@daluo/core'
@@ -99,6 +99,12 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    */
   const [lastPrompt, setLastPrompt] = useState<number | undefined>(undefined)
   const [lastMs, setLastMs] = useState<number | undefined>(undefined)
+  /**
+   * 本轮提交那一刻（刀86）：忙时状态栏靠它算「已经跑了多久」（`运行中 12.0s`）。
+   * 与 `lastMs` 同源同口径（都是「用户等了多久」），只是这一个在**跑的时候**就在报——
+   * 一次请求里屏上真正在动的只有「正文在流」那几秒，其余时段没有任何别的心搏。
+   */
+  const [轮起, set轮起] = useState<number | undefined>(undefined)
   const [cost, setCost] = useState<{ total: number; currency: string } | undefined>(undefined)
   const [git, setGit] = useState<GitFacts | null>(null) // 分支段素材（刀14）；非仓库 ⇒ isRepo:false
   /**
@@ -331,7 +337,8 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const help = panelWindow(helpLines(内容宽), helpTop ?? 0, height)
 
   const 滚动读数 = scrollReadout(model, height, 主题, 内容宽) // 刀80（实现在 `screen.ts`）
-  const 在跑的工具 = useRunningTool(model) // 刀85（实现在 `running-tool.ts`）：有没有 running 工具决定订不订阅定时器
+  // 刀85/86（实现在 `live-readout.ts`）：忙或有工具在跑才订阅定时器，空闲时一个都不开
+  const 活读数 = useLiveReadout({ model, busy, ...(轮起 !== undefined ? { 起: 轮起 } : {}) })
 
   // 第一次敲 `@` 才取索引（刀10，懒加载）；取到前列表显示「正在索引」。
   useEffect(() => {
@@ -377,7 +384,8 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     ...(后台.length > 0 ? { background: 后台 } : {}),
     // 滚动位置（刀80）：只在**不在底部**时给（三条口径见 `screen.ts` 的 `scrollReadout`）
     ...(滚动读数 !== undefined ? { scroll: 滚动读数 } : {}),
-    ...(在跑的工具 !== undefined ? { running: 在跑的工具 } : {}),
+    ...(活读数.running !== undefined ? { running: 活读数.running } : {}),
+    ...(活读数.elapsed !== undefined ? { elapsed: 活读数.elapsed } : {}),
   })
 
   /** `/status` 面板的条目（刀16；刀17b 起读**壳那份会话镜像**——换会话后这几行跟着变）。 */
@@ -401,6 +409,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     setTokens({ prompt: 0, completion: 0 })
     setLastPrompt(undefined)
     setLastMs(undefined)
+    set轮起(undefined)
     setCost(undefined)
     setInterrupted(false)
   }
@@ -511,6 +520,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     if (是Shell输入(text)) { shell.提交(text); 跑完一条(); return } // `!` 本机命令（刀21）
     setModel((m) => submitUser(m, text))
     const 起 = Date.now() // 耗时（刀14）：从提交算到收尾（含工具与重试，那是「用户等了多久」）
+    set轮起(起) // 刀86：同一个起点，忙时状态栏靠它每秒报「运行中 12.0s」
     props.run(
       text,
       onDelta, // 流式增量（节流，见上）
@@ -527,6 +537,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
         flushStream() // 收尾前把残余 delta 并入（不丢）
         setModel((m) => finishAssistant(m, res.reply))
         setLastMs(Date.now() - 起)
+        set轮起(undefined)
         const u = res.usage
         if (u) setTokens((t) => ({ prompt: t.prompt + u.promptTokens, completion: t.completion + u.completionTokens }))
         // 上下文水位（刀50）：**必须是「最后一次请求的实测 prompt」**，不是本轮累加。
@@ -542,6 +553,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       (err: unknown) => {
         flushStream()
         setLastMs(Date.now() - 起) // 失败也是「用户等了这么久」，照样如实记
+        set轮起(undefined)
         setModel((m) =>
           finishAssistant(m, `（运行失败）${err instanceof Error ? err.message : String(err)}`),
         )

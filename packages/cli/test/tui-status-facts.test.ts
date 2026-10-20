@@ -13,7 +13,11 @@ import { describe, expect, it } from 'vitest'
 
 import { 状态素材 } from '../src/tui/status-facts.ts'
 
-const 事实 = (o: { running?: { name: string; ms: number }; scroll?: { top: number; height: number; total: number; 新?: number } } = {}) =>
+const 事实 = (o: {
+  running?: { name: string; ms: number }
+  scroll?: { top: number; height: number; total: number; 新?: number }
+  elapsed?: number
+} = {}) =>
   状态素材({
     model: 'm', danger: false, plan: 'off', busy: true, interrupted: false,
     window: 128_000, tokens: { prompt: 0, completion: 0 }, git: null, ...o,
@@ -24,6 +28,11 @@ describe('状态素材的透传（装配那一段不许静默丢字段）', () =
     expect(事实({ running: { name: 'bash', ms: 3400 } }).running).toEqual({ name: 'bash', ms: 3400 })
     expect(事实().running).toBeUndefined()
     expect('running' in 事实(), '没给就是**没有这个键**').toBe(false)
+  })
+
+  it('★ elapsed（刀86 的「运行中 12.0s」）原样透传；没给 ⇒ 键不出现', () => {
+    expect(事实({ elapsed: 12_000 }).elapsed).toBe(12_000)
+    expect('elapsed' in 事实(), '没给就是没有这个键').toBe(false)
   })
 
   it('★ scroll 的那些数原样透传（含刀84 的 `新`；类型是窄视图，运行时不能被剥掉）', () => {

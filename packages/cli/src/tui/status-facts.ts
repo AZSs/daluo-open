@@ -52,6 +52,8 @@ export interface 状态事实 {
    * 单测专门判「透传」，不靠类型。
    */
   running?: { name: string; ms: number }
+  /** 本轮已跑多久（刀86）：只在忙时给。**同样必须显式透传**（见上面 `running` 那段）。 */
+  elapsed?: number
 }
 
 export function 状态素材(f: 状态事实): StatusInput {
@@ -77,5 +79,6 @@ export function 状态素材(f: 状态事实): StatusInput {
     ...(f.background !== undefined && f.background.length > 0 ? { background: f.background } : {}),
     ...(f.scroll !== undefined ? { scroll: f.scroll } : {}),
     ...(f.running !== undefined ? { running: f.running } : {}),
+    ...(f.elapsed !== undefined ? { elapsed: f.elapsed } : {}),
   }
 }

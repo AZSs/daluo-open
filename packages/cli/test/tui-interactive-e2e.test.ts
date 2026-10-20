@@ -4130,3 +4130,39 @@ describe('运行中工具报耗时（刀85）', () => {
     }
   }, 180_000)
 })
+
+describe('忙时的心搏（刀86）', () => {
+  it('★ 等模型（首 token 之前屏上没有任何别的动静）时状态栏报「运行中 N s」且**在跳**；中断后不再报', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    // `hang`：mock 收下请求但**永不响应** ⇒ 这就是「等模型」最纯的一段静默（正文没流、没有工具行）。
+    const mock = await startMock('hang')
+    const tui = startTui(cwd, home, mock.port, {}, 34, 110)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
+
+      tui.write('问点东西')
+      await sleep(200)
+      tui.write('\r')
+
+      // ① 忙起来 ⇒ 状态栏从静态的「运行中」变成「运行中 N s」
+      await tui.waitFor((s) => /运行中 \d+\.\d+s/u.test(s), 20_000, '★ 忙时读数上屏')
+      // ② **数字在跳**：等到 2.x 秒。屏上这一段没有任何别的东西在动，这一条就是唯一的心搏
+      await tui.waitFor((s) => /运行中 2\.\d+s/u.test(s), 30_000, '★ 读数走到 2.x 秒（说明它每半秒都在重算）')
+      const 等着的 = await tui.整屏()
+      expect(等着的, '★ 屏上这段本来就该是静止的（正文没流、没有工具行）').not.toContain('●')
+      expect(等着的, '读数在屏上').toMatch(/运行中 \d+\.\d+s/u)
+
+      // ③ Ctrl+C 中断 ⇒ 该说的是「再按一次退出」，不再挂着耗时
+      tui.write('\x03')
+      await tui.waitFor((s) => !/运行中 \d/u.test(s), 20_000, '★ 中断后不再报耗时')
+      const 断后 = await tui.整屏()
+      expect(断后).toContain('已中断')
+      expect(断后, '中断时不该还挂着「运行中 42.0s」').not.toMatch(/运行中 \d/u)
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 180_000)
+})

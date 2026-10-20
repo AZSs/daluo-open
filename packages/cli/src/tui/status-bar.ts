@@ -47,6 +47,12 @@ export interface StatusInput {
   /** 正在跑的那个工具（刀85）：`bash` + 已跑多久。工具执行期间屏上静止，这一格是「它还活着」的证据。 */
   running?: { name: string; ms: number }
   /**
+   * 本轮已经跑了多久（刀86）。**它进必留段**（拼在「运行中」后面），不是可选段——
+   * 可选段装不下就被从尾部丢，而这一格的全部意义就是「一直都在」（等模型首 token、等下一轮、
+   * 重试，这三段屏上没有任何别的动静）。忙时不报它 ⇒ 用户看到的是静态三个字「运行中」。
+   */
+  elapsed?: number
+  /**
    * vim 模式的当前档（`spec/tui.md` 刀24；`undefined` = vim 没开 ⇒ 整段不出现）。
    * 它进**必留**段：普通态下敲字是命令、不进草稿——这一行不说，用户就是「敲了半天没反应」。
    */
@@ -183,7 +189,9 @@ export function statusLine(input: StatusInput, width?: number): string {
   // 中断与回合收尾之间常常只隔几毫秒（React 一合并就再也画不出来），用户看到的是「按了 Ctrl+C，屏上什么都没变」。
   const 忙闲 = input.interrupted
     ? (input.busy ? '已中断（再按 Ctrl+C 退出）' : '已中断')
-    : (input.busy ? '运行中' : '空闲')
+    // 忙时把「已经跑了多久」拼进来（刀86）：它不是可选段，所以任何宽度下都在。
+    // 中断态不走这里：那时该说的是「再按一次退出」，不是「跑了 42 秒」。
+    : (input.busy ? (input.elapsed === undefined ? '运行中' : `运行中 ${formatDuration(input.elapsed)}`) : '空闲')
   const 必留 = [
     ...(input.danger === true ? ['⚠ 危险'] : []),
     ...(input.vim === undefined ? [] : [vim模式字样(input.vim)]),
