@@ -97,6 +97,50 @@ describe('TUI 滚动视口（spec/tui.md 刀1）', () => {
     expect(scrollReadout(越界, 3)).toEqual({ top: 19 - 3, height: 3, total: 19 })
   })
 
+  /**
+   * 刀84：**走开之后下面又长出来多少行**。锚点是「离开底部那一刻的总行数」，不是每次滚动那一刻
+   * ——后者会让新行数永远算成 0（翻一页锚点就跟着走），这是这一刀最容易写错的地方。
+   */
+  it('刀84：离开底部时记锚点，之后新来的行数 = 现在总行数 - 锚点', () => {
+    let m = build(10)
+    const 总0 = bodyLines(m).length
+    expect(总0).toBe(19)
+    m = scrollByLines(m, 3, 总0, 3) // 上滚 ⇒ 离开底部
+    expect(m.detachedTotal, '走开那一刻记下当时的总行数').toBe(总0)
+    expect(scrollReadout(m, 3)?.新, '刚走开、还没新内容 ⇒ 不给这个字段（不是给 0）').toBeUndefined()
+
+    m = pushToolCall(m, { toolCallId: 'x1', toolName: '行10', summary: '' })
+    m = pushToolCall(m, { toolCallId: 'x2', toolName: '行11', summary: '' })
+    const 总 = bodyLines(m).length
+    expect(总, '内容真长了，判据不是空的').toBeGreaterThan(总0)
+    expect(scrollReadout(m, 3)?.新, '新来的行数按**渲染行**算').toBe(总 - 总0)
+
+    // 再翻一页：锚点不许动（否则「新来多少」永远算成 0）
+    m = scrollByLines(m, 1, 总, 3)
+    expect(m.follow).toBe(false)
+    expect(m.detachedTotal, '离开着的时候再滚，锚点不动').toBe(总0)
+    expect(scrollReadout(m, 3)?.新).toBe(总 - 总0)
+
+    // 回到底部：锚点跟 follow 一起清掉
+    m = scrollByLines(m, -999, 总, 3)
+    expect(m.follow).toBe(true)
+    expect(m.detachedTotal).toBeUndefined()
+    expect(scrollReadout(m, 3), '回底之后整段读数都不在，更谈不上「新」').toBeUndefined()
+  })
+
+  it('刀84：内容变短（压缩、/clear 的残值）⇒ 夹到 0，不说「新 -3 行」', () => {
+    const 走开 = scrollByLines(build(10), 3, 19, 3)
+    const 变短: TuiModel = { ...走开, detachedTotal: 40 } // 走开时有 40 行，现在只剩 19
+    expect(scrollReadout(变短, 3)?.新).toBeUndefined()
+  })
+
+  it('刀84：scrollToBottom 连锚点一起清（发消息、跳到底不该留一个幽灵「新 N 行」）', () => {
+    const 走开 = scrollByLines(build(10), 3, 19, 3)
+    const 回底 = scrollToBottom(走开)
+    expect(回底.follow).toBe(true)
+    expect(回底.detachedTotal).toBeUndefined()
+  })
+
   it('吸底：follow 时新内容自动跟随', () => {
     let m = build(3)
     m = scrollToBottom(m)

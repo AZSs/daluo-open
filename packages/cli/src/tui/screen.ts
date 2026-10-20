@@ -111,6 +111,15 @@ export interface TuiModel {
   /** 距顶滚动行数（仅 follow=false 时生效）：绝对锚定，故新内容不推动视口。 */
   scrollTop: number
   /**
+   * 离开底部那一刻消息区的**总行数**（刀84）：`undefined` = 在底部、没有「新内容」这回事。
+   *
+   * 有了它才算得出「你走开之后下面又长出来多少行」：`总 - detachedTotal`。没有它的后果不是
+   * 「难看」，是**用户翻着历史时模型一直在说话而他一个字都不知道**——`↕ 12–33/128` 的分母在涨，
+   * 可没人盯着数字变（刀80 只答「你在第几屏」，不答「又来了多少」）。
+   * 锚点是**走开那一刻**，不是每次滚动那一刻：离开着的时候再滚，锚点不动。
+   */
+  detachedTotal?: number
+  /**
    * 首屏卡片的落款素材（刀55）：`<家>/<模型> · <短路径> · v<版本>`，壳拼好放进来。
    *
    * **不是会话事实**（不落日志、不进 `/status`）：模型会中途换、cwd 是启动时的，壳每帧重算即可。
@@ -573,12 +582,16 @@ export function lineColor(line: string, 主题: Theme = DARK): string | undefine
  */
 export function scrollReadout(
   model: TuiModel, height: number, 主题: Theme = DARK, 宽?: number,
-): { top: number; height: number; total: number } | undefined {
+): { top: number; height: number; total: number; 新?: number } | undefined {
   if (model.follow || height <= 0) return undefined
   const 总 = bodyLines(model, 主题, 宽).length
   if (总 <= height) return undefined
   // 夹一次：`scrollTop` 是「上一次算出来的」值，内容一删（`/clear`、压缩）它就落在界外了
-  return { top: Math.min(Math.max(0, model.scrollTop), 总 - height), height, total: 总 }
+  const top = Math.min(Math.max(0, model.scrollTop), 总 - height)
+  // 刀84「走开之后又长出来多少行」：内容被压缩/折叠变短时为负，夹到 0（那时不该说「新 -3 行」）。
+  // 只在真加了行时才给这个字段——`新: 0` 不出现在状态栏上。
+  const 新 = model.detachedTotal === undefined ? 0 : Math.max(0, 总 - model.detachedTotal)
+  return { top, height, total: 总, ...(新 > 0 ? { 新 } : {}) }
 }
 
 /**
@@ -599,12 +612,17 @@ export function scrollByLines(model: TuiModel, delta: number, total: number, hei
   const maxTop = Math.max(0, total - height)
   const cur = model.follow ? maxTop : Math.min(Math.max(0, model.scrollTop), maxTop)
   const scrollTop = Math.min(Math.max(0, cur - delta), maxTop)
-  return { ...model, scrollTop, follow: scrollTop >= maxTop }
+  const follow = scrollTop >= maxTop
+  // 刀84：离开底部那一刻把「当时的总行数」记成锚点，回到底部就跟 `follow` 一起清掉。
+  // 已经离开着就不动它（拿 `??` 而不是直接覆盖）——否则每次翻页锚点都跟着走，「新来多少」永远算成 0。
+  const detachedTotal = follow ? undefined : model.follow ? total : model.detachedTotal ?? total
+  return { ...model, scrollTop, follow, detachedTotal }
 }
 
 /** 直接吸底（发消息、跳到底）。 */
 export function scrollToBottom(model: TuiModel): TuiModel {
-  return model.follow && model.scrollTop === 0 ? model : { ...model, follow: true, scrollTop: 0 }
+  if (model.follow && model.scrollTop === 0 && model.detachedTotal === undefined) return model
+  return { ...model, follow: true, scrollTop: 0, detachedTotal: undefined }
 }
 
 /** 输入历史（spec/tui.md 刀5）：↑ → 上一条（`idx<0` 表示在底部“当前输入”）。返回新 idx 与文本。 */

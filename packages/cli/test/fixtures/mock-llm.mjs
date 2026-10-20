@@ -138,6 +138,29 @@ const server = createServer((req, res) => {
         content: ['先看结果：', '', ...Array.from({ length: 40 }, (_, i) => `- LONG-${i + 1}`)].join('\n'),
       }
     }
+    if (mode === 'stream-long') {
+      // 刀84：**真流式**的一份长回答（40 个列表项 ≈ 44 行，34 行终端下高过一屏）。
+      // 判「翻着历史时新内容到了」必须有「翻到一半内容还在往里长」这件事，一次性回复做不到
+      // （回复落地时视口早已吸底，`follow` 也是 true）。步长用 `MOCK_LLM_STEP_MS` 调。
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      const 帧 = (delta) => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`
+      const 步 = Number(process.env.MOCK_LLM_STEP_MS ?? '60')
+      res.write(帧({ content: '先看结果：\n\n' }))
+      let i = 1
+      const tick = () => {
+        if (i > 40) {
+          res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 5, completion_tokens: 40 } })}\n\n`)
+          res.write('data: [DONE]\n\n')
+          res.end()
+          return
+        }
+        res.write(帧({ content: `- LONG-${i}\n` }))
+        i += 1
+        setTimeout(tick, 步)
+      }
+      setTimeout(tick, 步)
+      return
+    }
     if (mode === 'table') {
       // 刀33：一张 3 列表，`说明` 列会远超出 80 列的可用宽（判据：折行后列不许散、竖线逐行对齐）。
       // `MARK33` 只此一处，判据靠它定位并核对「折行没吃字」。

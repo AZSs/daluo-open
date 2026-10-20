@@ -43,7 +43,7 @@ export interface StatusInput {
    * 口径只有一份（`app.ts` 现算、`visibleBodyLines` 用的是同一对数）——两处各算一次迟早对不上，
    * 那时屏上会出现「读数说 12–33，画出来的却是另外 22 行」这种最难查的错。
    */
-  scroll?: { top: number; height: number; total: number }
+  scroll?: { top: number; height: number; total: number; 新?: number }
   /**
    * vim 模式的当前档（`spec/tui.md` 刀24；`undefined` = vim 没开 ⇒ 整段不出现）。
    * 它进**必留**段：普通态下敲字是命令、不进草稿——这一行不说，用户就是「敲了半天没反应」。
@@ -127,8 +127,12 @@ function backgroundSegment(agents: readonly { id: string; label?: string }[]): s
  * 为什么是行号不是百分比：百分比是**估算**（`top/total` 换个说法），而「下面还有 95 行」是
  * 可以直接换算成「再按几下」的事实。行号取 1 基（`top` 是 0 基内部坐标，屏上没人从 0 数）。
  */
-export function scrollSegment(s: { top: number; height: number; total: number }): string {
-  return `↕ ${s.top + 1}–${s.top + s.height}/${s.total}`
+export function scrollSegment(s: { top: number; height: number; total: number; 新?: number }): string {
+  const 位 = `↕ ${s.top + 1}–${s.top + s.height}/${s.total}`
+  // 刀84：走开之后下面又长出来多少行。只在真加了行时才缀上去（`新: 0` 不出现）——
+  // 这一格本来只在「不在底部」时才有，再常驻一个 `新 0 行` 就是纯噪声。
+  // 装不下时它跟着整行被从尾部丢（`statusLine` 的纪律），不会把 `↕` 那三个数挤掉。
+  return s.新 !== undefined && s.新 > 0 ? `${位} · 新 ${s.新} 行` : 位
 }
 
 /**
@@ -177,7 +181,8 @@ export function statusLine(input: StatusInput, width?: number): string {
   // 滚动位置**最先**（刀80）：它只在「你刚滚过」时才存在，那一刻这一行最该回答的就是
   // 「你现在看的是第几行」——而其余读数（水位/plan/token/分支）此时一个字没变，
   // 窄屏上把它们挤掉换这一格是划算的（「从这里往下还有多少」直接决定再按几下）。
-  if (input.scroll !== undefined) 可选.push(scrollSegment(input.scroll))
+  const 滚动全档 = input.scroll === undefined ? undefined : scrollSegment(input.scroll)
+  if (滚动全档 !== undefined) 可选.push(滚动全档)
   // 后台子代理**最先**（见 `StatusInput.background` 的理由）：它是「这轮结束了但还有东西在跑」
   if (input.background !== undefined && input.background.length > 0) 可选.push(backgroundSegment(input.background))
   if (input.context !== undefined) 可选.push(`ctx ${contextSegment(input.context)}`)
@@ -189,7 +194,19 @@ export function statusLine(input: StatusInput, width?: number): string {
 
   if (width === undefined) return joinWidth([...必留, ...可选]).text
   let 留 = 可选
-  while (留.length > 0 && joinWidth([...必留, ...留]).width > width) 留 = 留.slice(0, -1)
+  let 滚动降过档 = false
+  while (留.length > 0 && joinWidth([...必留, ...留]).width > width) {
+    // 刀84：滚动读数在**丢自己之前先退一档**——把「新 N 行」摘掉、留下 `↕ 12–33/128`。
+    // 不这么做的后果是实测到的：宽度刚好等于「必留 + 三个行号」时，多出来的几个字会让
+    // 整段（连行号一起）被丢掉，而刀80 的纪律恰恰是「窄屏先丢别的段、留下这一格」。
+    if (!滚动降过档 && input.scroll !== undefined && input.scroll.新 !== undefined) {
+      滚动降过档 = true
+      const 降档 = scrollSegment({ ...input.scroll, 新: undefined })
+      留 = 留.map((x) => (x === 滚动全档 ? 降档 : x))
+      continue
+    }
+    留 = 留.slice(0, -1)
+  }
   const 行 = joinWidth([...必留, ...留])
   return 行.width <= width ? 行.text : clipToWidth(行.text, width)
 }
