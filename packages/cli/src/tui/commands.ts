@@ -42,6 +42,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { name: 'help', describe: '键位与命令一览' },
   { name: 'model', describe: '切换本会话的模型（落进会话日志，下一轮起生效）' },
   { name: 'new', describe: '开一个新会话（当前这个留在日志里，可用 /resume 回来）' },
+  { name: 'permissions', args: '[rm <序号>|revoke <工具>]', describe: '看现在什么不被问：设置里的规则 + 本会话授予（删一条 / 撤一个）' },
   { name: 'rename', args: '<新名字>', describe: '给本会话起个名字（落进会话日志，daluo ls 里按它显示）' },
   { name: 'resume', describe: '切到历史会话（列 .daluo/sessions 里的会话，Enter 切过去）' },
   { name: 'rewind', args: '[seq]', describe: '把对话与工作区文件一起退回某一刻（源会话一个字不改；省略 seq 会列出可回的位置）' },

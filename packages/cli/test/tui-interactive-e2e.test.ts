@@ -3274,4 +3274,76 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       mock.close()
     }
   }, 180_000)
+
+  /**
+   * **`/permissions`：看现在什么不被问**（刀69，`spec/permission-response.md` 演进「刀69」）。
+   *
+   * 刀67b 让规则**写得进去**了（确认条上点一下「总是允许（写进设置）」），但在终端里**看不见、删不掉**
+   * ——想反悔只能去开编辑器找设置文件。一个只能加不能减的权限表迟早会变成「上次点错了，现在一直不问」。
+   *
+   * 这条判据钉三件事：
+   * ① 列出的是**生效的那份**（两条都在，编号与 `规则描述` 的形状一致，删的用法就写在组标题上）；
+   * ② `rm 2` 的回执说清**方向**——删掉的是一条 `deny` 就是「放宽」（同一句「已删掉」在两种方向下
+   *    后果相反，回执不说清等于让用户自己猜）；
+   * ③ **盘上真的少了一条**，且再列时表里也确实没有它了（只改文件不改内存会是另一种谎：
+   *    用户以为删了，本会话还在按旧规则免问）。
+   */
+  it('★ 刀69：`/permissions` 列出生效的规则；`rm <序号>` 从内存与设置里一起删掉', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const 设置 = join(home, '.config', 'daluo', 'settings.json')
+    await mkdir(join(home, '.config', 'daluo'), { recursive: true })
+    await writeFile(设置, JSON.stringify({
+      version: 1,
+      values: {
+        'permission.rules': [
+          { action: 'allow', tool: 'bash', prefix: 'npm test' },
+          { action: 'deny', tool: 'bash', prefix: 'git push' },
+        ],
+      },
+    }), 'utf8')
+    const mock = await startMock('text')
+    const tui = startTui(cwd, home, mock.port)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
+
+      tui.write('/permissions')
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('1. allow bash'), 20_000, '规则表上屏')
+      const 首帧 = 消息区(tui.screen())
+      expect(首帧, '★ 两条都在（编号 + 规则描述的形状）').toContain('2. deny bash ← git push')
+      expect(首帧, '★ 删的用法就在这一组标题上').toContain('/permissions rm <序号>')
+      expect(首帧, '★ 空的那一组要说清（一片空白看起来像没查到）').toContain('本会话：没有授予')
+      expect(首帧, '标题里的计数与条目数一致').toContain('设置里 2 条规则')
+
+      tui.write('/permissions rm 2')
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('已删掉第 2 条'), 20_000, '删除回执')
+      expect(消息区(tui.screen()), '★ 删掉一条 deny = 放宽，回执必须这么说').toContain('放宽')
+      const 盘 = JSON.parse(await readFile(设置, 'utf8')) as { values?: Record<string, unknown> }
+      expect(盘.values?.['permission.rules'], '★ 盘上真的只剩第一条')
+        .toEqual([{ action: 'allow', tool: 'bash', prefix: 'npm test' }])
+
+      // 再列：**生效的那份**里也少了（只改文件不改内存 ⇒ 本会话还在按旧规则免问）。
+      // 先 `/clear`：上面那条删除回执自己就带着 `git push`（「已删掉第 2 条：deny bash ← git push」），
+      // 不清屏的话**负控量到的是那条回执**，删得对不对它都会红/绿（假绿的一种）。
+      tui.write('/clear')
+      await sleep(200)
+      tui.write('\r')
+      await sleep(400)
+      tui.write('/permissions')
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('设置里 1 条规则'), 20_000, '删后再列')
+      const 再帧 = 消息区(tui.screen())
+      expect(再帧, '★ 剩下的那条还在').toContain('1. allow bash ← npm test')
+      expect(再帧, '★ 内存那份也删了（否则表里还有第 2 条）').not.toContain('git push')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 180_000)
 })

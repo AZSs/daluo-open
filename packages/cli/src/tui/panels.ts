@@ -23,6 +23,7 @@ import type { 导出结果 } from './export.ts'
 import type { Theme } from './theme.ts'
 import type { 确认选项 } from './prompt.ts'
 import type { TuiEntry } from './screen.ts'
+import { 规则描述, type AuthorizationRow, type PermissionRule, type SessionGrants } from '@daluo/core/internal'
 
 /** 一条「写会话日志」类动作的结果：失败带原因（壳把它打进消息区，不静默）。 */
 export type WriteResult = { ok: true } | { ok: false; error: string }
@@ -125,6 +126,16 @@ export interface PanelActionDeps<Info extends SessionFace> {
   readRoots: () => string[]
   allowReadRoot: (dir: string, opts?: { 保存?: boolean }) => Promise<{ dir: string; 已在列: boolean; 保存: boolean; 文件?: string }>
   /**
+   * 权限规则（刀69 `/permissions`）：`permissionRules` 是**当下生效**那份的副本，`removePermissionRule`
+   * 按序号删一条（内存与设置文件一起删）。壳只排版与换算序号——「哪条生效」的真相在装配层。
+   *
+   * `sessionGrants` 也走这里：会话授予（刀67「本会话总是允许」）存在**同一块**权限面板里，
+   * 因为它们回答的是同一个问题「现在什么不被问了」。分两处看，用户就得记住哪条在哪。
+   */
+  permissionRules: () => PermissionRule[]
+  removePermissionRule: (序号: number) => Promise<{ 移除: PermissionRule; 文件: string }>
+  sessionGrants: SessionGrants
+  /**
    * 读本会话的账（刀25 `/cost` `/context`）：**IO 在装配方**（`replayFile` 那份日志 + 定价表），
    * 壳只把回来的数摆成行（`usage-panel.ts` 的纯函数）。两个面板共用这一次读——它们看的是同一份日志。
    */
@@ -183,6 +194,47 @@ export interface PanelActions {
   acceptSession: (state: DialogState) => void
   acceptRewind: (state: DialogState) => void
   acceptTheme: (state: DialogState) => void
+  /**
+   * `/permissions [rm <序号> | revoke <工具名>]`（刀69）：看当下**生效**的权限规则，并撤掉一条。
+   *
+   * 不带参数列出两组：设置里的规则（`permission.rules`，跨会话）与本会话的授予（刀67，重启即消失）。
+   * 带 `rm <序号>` 删设置里第 n 条（内存与盘一起删），带 `revoke <工具名>` 撤本会话的授予。
+   */
+  permissions: (args: string) => void
+}
+
+/**
+ * `/permissions` 不带参数时那张总览（刀69）——抽成纯函数：**摆什么**能单独判，不必起 pty。
+ *
+ * 分两组，因为两者的**寿命**不同（一处跨会话、一处重启即消失），混成一张表用户就没法判断
+ * 「我现在删掉的这条，明天还在不在」。空态也要说清「没有额外放行」——一片空白看起来像没查到。
+ */
+export function 权限总览(规则: readonly PermissionRule[], 授予: readonly AuthorizationRow[]): string {
+  if (规则.length === 0 && 授予.length === 0) {
+    return [
+      '权限：除工作目录与当前档位之外，没有任何额外放行（既没有规则，也没有会话授予）。',
+      '加一条：确认条上选「总是允许（写进设置）」（写进 permission.rules）；撤一条：/permissions rm <序号>。',
+    ].join('\n')
+  }
+  const 段: string[] = [`权限：设置里 ${规则.length} 条规则，本会话 ${授予.length} 项授予（这些就是「不被再问」的东西）`, '']
+  if (规则.length > 0) {
+    段.push('跨会话（设置 `permission.rules`；删一条：/permissions rm <序号>）：')
+    规则.forEach((r, i) => 段.push(`  ${i + 1}. ${规则描述(r)}`))
+  } else {
+    段.push('跨会话：没有规则（确认条上选「总是允许（写进设置）」会往这里加）')
+  }
+  段.push('')
+  if (授予.length > 0) {
+    段.push('本会话（重启即消失；撤销：/permissions revoke <工具名>）：')
+    for (const r of 授予) {
+      const 工具 = r.target.kind === 'tool' ? r.target.name : r.description
+      段.push(`  · ${工具}（${r.at === undefined ? '时刻未记' : r.at.slice(11, 19)} 批的）`)
+    }
+  } else {
+    段.push('本会话：没有授予（确认条上选「本会话总是允许」会加到这里）')
+  }
+  段.push('', '可读根另有 /allow-dir 单列（那是「能读哪里」，不是「什么不问」）。')
+  return 段.join('\n')
 }
 
 export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Info>): PanelActions {
@@ -371,6 +423,65 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
     }, (e: unknown) => deps.pour(`/allow-dir 没加成：${e instanceof Error ? e.message : String(e)}`))
   }
 
+  /**
+   * `/permissions [rm <序号> | revoke <工具名>]`（刀69）：看当下**生效**的权限规则，并撤掉一条。
+   *
+   * **为什么要有它**：刀66 让 `permission.rules` 读得到、刀67b 让它写得进，但**在终端里看不见也删不掉**
+   * ——用户点了「总是允许（写进设置）」之后想反悔，只能去开编辑器找设置文件。一个只能加不能减的
+   * 权限表迟早会变成「上次点错了，现在一直不问」。
+   *
+   * 三条纪律（与 `/allow-dir` 同一套）：
+   * ① **看的是生效的那份**（装配层内存数组），不是设置文件快照——两者可能不同步（手改过盘）；
+   * ② **删要说清方向**：删 `allow` 是收紧（以后重新问），删 `deny` 是**放宽**（以前被拦的现在会走到
+   *    确认/自动放行）。同一句「已删掉」在两种方向上后果相反，回执不说清就是让用户自己去猜；
+   * ③ **问了就答、答不了就说为什么**：序号越界 / 不是数字 / 没有这条授予，都如实回一句，不静默。
+   *
+   * 不做「再问一遍确认」：这条命令**本身就是用户的撤权动作**（撤销是往收紧的方向），与 `/danger`
+   * 那种「一按就放宽一大片」的开关不同（那个才要确认）。
+   */
+  const permissions = (args: string): void => {
+    const 词 = args.trim().split(/\s+/).filter((w) => w !== '')
+    const 规则 = deps.permissionRules()
+    // 账本里的 `known` 行是「没表过态的缺省行」（`listAuthorization` 为凑总数补的），这里只列真授予
+    const 授予 = deps.sessionGrants.list().filter((r) => r.from !== 'known' && r.target.kind === 'tool' && r.allowed)
+    if (词.length === 0) {
+      deps.pour(权限总览(规则, 授予))
+      return
+    }
+    const [子命令, 参数] = 词
+    if (子命令 === 'rm') {
+      const 号 = Number(参数)
+      if (参数 === undefined || !Number.isInteger(号) || 号 < 1 || 号 > 规则.length) {
+        deps.pour(规则.length === 0
+          ? '现在没有设置里的权限规则可删'
+          : `用法：/permissions rm <序号>（1–${规则.length}）`)
+        return
+      }
+      const 目标 = 规则[号 - 1]!
+      void deps.removePermissionRule(号 - 1).then((r) => {
+        deps.pour([
+          `已删掉第 ${号} 条：${规则描述(r.移除)}`,
+          r.移除.action === 'allow'
+            ? `之后这类调用会重新问你（规则已从设置里删掉：${r.文件}）`
+            : `⚠ 删掉的是一条 deny（放宽）：之前被它拦下的调用现在会走到确认，或按当前档位自动放行；已同步设置 ${r.文件}`,
+        ].join('\n'))
+      }, (e: unknown) => deps.pour(`没删成：${e instanceof Error ? e.message : String(e)}（${规则描述(目标)} 仍在生效）`))
+      return
+    }
+    if (子命令 === 'revoke') {
+      if (参数 === undefined) {
+        deps.pour('用法：/permissions revoke <工具名>（不带参数看现有授予：/permissions）')
+        return
+      }
+      const 变了 = deps.sessionGrants.revoke(参数, { at: new Date().toISOString(), reason: '用户用 /permissions revoke 撤掉' })
+      deps.pour(变了
+        ? `已撤销本会话对 ${参数} 的授予：下一次调用会重新问你（设置里的规则不受影响）`
+        : `本会话没有授予过 ${参数}（/permissions 看现有的）`)
+      return
+    }
+    deps.pour('用法：/permissions | /permissions rm <序号> | /permissions revoke <工具名>')
+  }
+
   /** 采纳选择器里光标那项（刀16）：写日志 + 换之后的模型；失败如实进消息区。 */
   const acceptModel = (state: DialogState): void => {
     const 项 = dialogCurrent(state)
@@ -546,5 +657,5 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
     切({ kind: 'rewind', toSeq: Number(项.value) }, '回退失败')
   }
 
-  return { openModelPanel, openSessionPanel, openRewindPanel, openThemePanel, openUsagePanel, newSession, fork, rewind, rename, compact, theme, danger, allowDir, 导出, acceptModel, acceptSession, acceptRewind, acceptTheme }
+  return { openModelPanel, openSessionPanel, openRewindPanel, openThemePanel, openUsagePanel, newSession, fork, rewind, rename, compact, theme, danger, allowDir, permissions, 导出, acceptModel, acceptSession, acceptRewind, acceptTheme }
 }

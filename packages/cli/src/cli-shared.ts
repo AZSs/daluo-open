@@ -258,6 +258,25 @@ export interface SessionSetup {
    * 不许静默降级成「只放这一次」（那与按钮上写的字不符）。
    */
   persistPermissionRule: (rule: PermissionRule) => Promise<{ 文件: string; 已在: boolean }>
+  /**
+   * **当下生效的权限规则**（刀69 `/permissions`）：内存那份的**副本**——调用方拿去排版，
+   * 拿到活引用就会在下一帧印出与刚才不一致的表（同 `readRoots` 的理由）。
+   *
+   * 它与盘上那份可能不同步：`persistPermissionRule` 推的是内存，用户手改的是盘。
+   * 这条命令看的是**真正在生效的那份**（policy 每次 dispatch 现读它），不是设置文件的快照。
+   */
+  permissionRules: () => PermissionRule[]
+  /**
+   * **删掉一条权限规则**（刀69 `/permissions rm <n>`）：内存与盘上一起删。
+   *
+   * 缺任何一半都会说谎：只删盘 ⇒ 本会话还在按旧规则免问（用户以为删掉了）；只删内存 ⇒
+   * 重启后它又回来了（用户以为永远删掉了）。
+   *
+   * `序号` 是 `permissionRules()` 那份的**下标**（面板负责把用户看到的 1-based 号换算过来）。
+   * 越界 ⇒ 抛错（装配层也挡一道：越界静默不动会让回执说「删了」而实际没删）。
+   * 盘上按**内容**删（不是按同一个下标）：用户手改过的文件里，条目的顺序/条数可能已经与内存不同。
+   */
+  removePermissionRule: (序号: number) => Promise<{ 移除: PermissionRule; 文件: string }>
   invariants: boolean
   /**
    * **显式缓存断点**（`spec/llm-transport.md` 演进「显式断点」，`G1-03`）：`DALUO_LLM_CACHE_BREAKPOINTS=1` 开，
@@ -527,6 +546,24 @@ export async function setupSession(input: {
         await saveSettings(设置文件, setSetting(盘, SETTING_PERMISSION_RULES, [...现有, rule]))
       }
       return { 文件: 设置文件, 已在 }
+    },
+    // 刀69 `/permissions`：列当下生效的那份（副本）与删一条（内存 + 盘一起）
+    permissionRules: (): PermissionRule[] => 权限规则.map((r) => ({ ...r })),
+    removePermissionRule: async (序号: number): Promise<{ 移除: PermissionRule; 文件: string }> => {
+      const 移除 = 权限规则[序号]
+      // 越界/非整数一律抛：面板已校验过一道，这里挡的是「回执说删了、实际没删」那种谎
+      if (移除 === undefined) throw new Error(`没有第 ${序号 + 1} 条规则（现在共 ${权限规则.length} 条）`)
+      // ① 内存：同一数组（policy 读它）⇒ 删完**下一次调用**就照旧走确认
+      权限规则.splice(序号, 1)
+      // ② 盘上：按**内容**删（下标可能与内存不同——用户手改过设置文件时顺序会对不上），
+      //    重复的同形项一并删掉（正常不会有；留着一条会让「删了还是不问」变成一条查不出的怪事）
+      const 盘 = loadSettingsSync(设置文件)
+      const 现有 = 解析权限规则(盘.values[SETTING_PERMISSION_RULES])
+      const 剩下 = 现有.filter((r) => !(r.action === 移除.action && r.tool === 移除.tool && r.prefix === 移除.prefix))
+      if (剩下.length !== 现有.length) {
+        await saveSettings(设置文件, setSetting(盘, SETTING_PERMISSION_RULES, 剩下))
+      }
+      return { 移除, 文件: 设置文件 }
     },
     invariants: env.DALUO_INVARIANTS === '1',
     cacheBreakpoints: env.DALUO_LLM_CACHE_BREAKPOINTS === '1',

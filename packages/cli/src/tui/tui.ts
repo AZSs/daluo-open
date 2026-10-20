@@ -669,6 +669,10 @@ export async function tuiChat(argv: string[]): Promise<void> {
       // `/allow-dir`（刀64）：可读根同样是会话装配那份可变状态（推一个进去，下一次 dispatch 即生效）
       readRoots: s.readRoots,
       allowReadRoot: s.allowReadRoot,
+      // `/permissions`（刀69）：权限规则表与刀67 的会话账本（删/撤都在装配方那份状态上，壳只排版）
+      permissionRules: s.permissionRules,
+      removePermissionRule: s.removePermissionRule,
+      sessionGrants: s.sessionGrants,
       initialVim: 起手键位, // vim 按键模式（刀24）
       switchVim: 换键位,
       run,

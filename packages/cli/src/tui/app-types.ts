@@ -20,6 +20,7 @@ import type { FileIndex } from './file-index.ts'
 import type { ModelSwitchResult, SwitchResult, SwitchTarget, ThemeSwitchResult } from './panels.ts'
 import type { PromptBridge, 确认选项 } from './prompt.ts'
 import type { GitFacts, ModelDelta } from '@daluo/core'
+import type { PermissionRule, SessionGrants } from '@daluo/core/internal'
 
 /** 工具事件（结构透传 core 的 onToolCall/onToolResult——spec/tui.md 刀3）。
  *  `preview`（刀13）= 结果正文预览（core 已按 `PREVIEW_CHARS` 裁成「头+省略标记+尾」）；
@@ -174,6 +175,14 @@ export interface TuiAppProps {
    */
   readRoots: () => string[]
   allowReadRoot: (dir: string, opts?: { 保存?: boolean }) => Promise<{ dir: string; 已在列: boolean; 保存: boolean; 文件?: string }>
+  /**
+   * 权限规则与会话授予（刀69 `/permissions`）：`permissionRules` 是**当下生效**那份的副本，
+   * `removePermissionRule` 按序号删一条（内存与设置文件一起删），`sessionGrants` 是刀67 的账本
+   * （撤销走 `revoke`）。三者都直接接到 `setupSession` 的同名能力上——壳只排版与换算序号。
+   */
+  permissionRules: () => PermissionRule[]
+  removePermissionRule: (序号: number) => Promise<{ 移除: PermissionRule; 文件: string }>
+  sessionGrants: SessionGrants
   /**
    * 读本会话的账（刀25 `/cost` `/context`）：装配方读会话日志派生（`usageForLog`：累计 + 按模型费用 +
    * 当前压力），壳只负责把它摆成行。**一次读、两个面板共用**——它们看的是同一份日志。
