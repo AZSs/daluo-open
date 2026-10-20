@@ -3892,6 +3892,7 @@ describe('消息区滚动位置读数（刀80）', () => {
       expect(滚过!.首, '★ 44 行、一屏 28 行 ⇒ 一次 PgUp 就到底顶了，首行必须是 1').toBe(1)
       expect(滚过!.末, `★ 读数说看到第 ${滚过!.末} 行；一屏只有 ${可见} 行`).toBe(可见)
       expect(滚过!.总, '★ 总行数不是屏上真行数（用户 1 + 空 1 + ● 1 + 空 1 + 40 项 = 44）').toBe(44)
+      expect(顶帧, '★ 内容静止时却报「新 N 行」——这一格不是给「你下面本来就有几十行」用的，只给新来的').not.toContain('新')
       expect(顶帧, '★ 滚到顶了屏上还画着 LONG-40——读数在说假话').not.toMatch(/LONG-40(?!\d)/u)
       expect(顶帧, '★ 滚到顶了屏上却没有 LONG-1——内容是假的').toMatch(/LONG-1(?!\d)/u)
 
@@ -4035,6 +4036,59 @@ describe('消息区搜索（刀82）', () => {
       const 留下 = await 帧()
       expect(留下, '★ Enter 之后视口弹回底部了——「留下」没生效').not.toMatch(/LONG-40(?!\d)/u)
       expect(留下, '停在原地时状态栏仍该说清位置').toContain('↕')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 180_000)
+})
+
+describe('翻着历史时新内容到了（刀84）', () => {
+  it('★ 上滚之后模型还在输出 ⇒ 读数缀上「新 N 行」；回底整段消失、内容真的到了底', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    // 真流式的长回答（每项 80ms，40 项 ≈ 3.2s）：判「翻到一半内容还在往里长」得有这件事，
+    // 一次性回复做不到——回复落地时 `follow` 还是 true，视口早就吸底了。
+    const mock = await startMock('stream-long', undefined, undefined, { MOCK_LLM_STEP_MS: '80' })
+    const tui = startTui(cwd, home, mock.port, {}, 34, 110)
+    /** 状态栏（整屏帧最后一条非空行）里的「新 N 行」。 */
+    const 新行数 = (s: string): number | null => {
+      const 行 = s.split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l.trim() !== '')
+      const m = /↕ (\d+)–(\d+)\/(\d+) · 新 (\d+) 行/u.exec(行.at(-1) ?? '')
+      return m === null ? null : Number(m[4])
+    }
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
+
+      tui.write('慢慢说')
+      await sleep(200)
+      tui.write('\r')
+      // 先等流真跑起来、且内容已经**多到能滚**（34 行终端里消息区 28 行 ⇒ 要过 28 行才有得滚）
+      await tui.waitFor((s) => s.includes('LONG-30'), 40_000, '流到 LONG-30（已高过一屏）')
+
+      // ① 上滚（整页）：读数出现。
+      // **这里不断言「还没有新行数」**——流式期间「刚上滚那一瞬」根本抓不住（每帧都在长，
+      // `waitFor` 一返回就已经过了几帧，第一版就是这么假红的）。「静止时不许说」由刀80 那条
+      // 用例的 `long`（一次性回复、上滚后内容不动）当对照，两边合起来才是一个完整的前后。
+      tui.write('\x1b[5~')
+      await tui.waitFor((s) => s.includes('↕'), 10_000, '滚动读数')
+
+      // ② 流继续：读数缀上「新 N 行」（每一帧都会变，等到一个正数即可）
+      await tui.waitFor((s) => { const n = 新行数(s); return n !== null && n > 0 }, 20_000, '★ 新行数出现')
+      const 长着 = await tui.整屏()
+      expect(新行数(长着), '★ 新行数必须是正数').toBeGreaterThan(0)
+      expect(长着, '★ 报「新 N 行」的同时视口不许自己被拽回底部').not.toMatch(/LONG-40(?!\d)/u)
+
+      // ③ 回合跑完之后回底（PgDn 一直按到底）：读数整段消失，且最后一行内容真的在屏上。
+      // **不能等 `LONG-40` 上屏**：视口被上滚锁着，最后一行本来就不在窗口里（这正是本刀的意义），
+      // 而 `waitFor` 看的是增量帧——消息区不重画，它就是等不到。等状态栏回到 `空闲` 才是「回合结束」。
+      await tui.waitFor((s) => s.includes('空闲') && s.includes('↕'), 40_000, '回合跑完且视口没被拽回底部')
+      for (let i = 0; i < 4; i++) { tui.write('\x1b[6~'); await sleep(150) }
+      await tui.waitFor((s) => !s.includes('↕'), 10_000, '回底后读数消失')
+      const 回 = await tui.整屏()
+      expect(回, '★ 回到底了读数还挂着').not.toContain('↕')
+      expect(回, '回底之后内容该在（吸底语义没坏）').toMatch(/LONG-40(?!\d)/u)
     } finally {
       tui.kill()
       mock.close()

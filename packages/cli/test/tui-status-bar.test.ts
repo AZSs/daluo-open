@@ -142,6 +142,29 @@ describe('刀14 状态栏（纯函数）', () => {
     })
   })
 
+  /**
+   * **走开之后又长出来多少行**（刀84）：翻在历史里时模型还在说话，`↕` 的分母会涨，但没人盯着
+   * 数字变——这一格补的就是「下面又多了 N 行」。三条：真有了才说、`新 0` 不说、窄屏先丢它。
+   */
+  describe('「走开之后新来多少行」（刀84）', () => {
+    it('★ 有新行才缀上去，文案带单位', () => {
+      expect(scrollSegment({ top: 11, height: 22, total: 128, 新: 9 })).toBe('↕ 12–33/128 · 新 9 行')
+    })
+
+    it('`新: 0` / 没给 ⇒ 与刀80 一字不差（这一格不是常驻读数）', () => {
+      const 底 = '↕ 12–33/128'
+      expect(scrollSegment({ top: 11, height: 22, total: 128, 新: 0 })).toBe(底)
+      expect(scrollSegment({ top: 11, height: 22, total: 128 })).toBe(底)
+    })
+
+    it('★ 窄屏：`新 N 行` 从尾部先丢，`↕` 那三个数必须留住', () => {
+      const 素材: StatusInput = { ...全素材, scroll: { top: 11, height: 22, total: 128, 新: 9 } }
+      const 宽 = stringWidth('m · 空闲 · ↕ 12–33/128')
+      expect(statusLine(素材, 宽), '刚好只放得下三个数').toBe('m · 空闲 · ↕ 12–33/128')
+      expect(statusLine(素材, 宽), '不许为了「新 9 行」把行号挤掉').not.toContain('新')
+    })
+  })
+
   it('宽度为 0/1：给空串（放不下任何东西时别硬塞一个省略号）', () => {
     expect(statusLine(全素材, 0)).toBe('')
     expect(statusLine(全素材, 1)).toBe('')
