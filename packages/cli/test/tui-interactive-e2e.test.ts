@@ -3701,3 +3701,46 @@ describe('采纳教训：/lessons 回车写进 CLAUDE.md 的生成块（刀77）
     }
   }, 180_000)
 })
+
+/**
+ * **首屏不该被一条系统回执赶走**（刀78，用户实机截图：「设置 theme 之后，顶上就没内容了」）。
+ *
+ * 判据为什么必须真起 pty：这一屏的形状是「卡片行数 + 旁白行数 + 补多少空行」三者算出来的，
+ * 单测能钉住 `bodyLines`/`bodyRows` 各自的分支，但「37 行终端里第一行非空到底落在第几行」
+ * 只有整帧才能量（旧实况：一行回执贴底、上面三十多行空白）。
+ *
+ * 三条判据：① 卡片仍在（含品牌行与「试试」）；② 回执也在（不是二选一）；③ **首屏是贴顶的**——
+ * 第一个非空行在上部（下沿对齐时它会在三十多行之后，正是用户圈出来的那片空白）。
+ */
+describe('首屏与系统回执：切主题后顶上仍有内容（刀78）', () => {
+  it('★ 空会话里 `/theme light` ⇒ 卡片与回执都在，且仍是贴顶的首屏', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMock('text')
+    const tui = startTui(cwd, home, mock.port, {}, 37, 118)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
+      await tui.waitFor((s) => s.includes('◆ 大罗 daluo'), 20_000, '首屏卡片')
+
+      tui.write('/theme light')
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('现在用浅色'), 20_000, '切主题回执')
+
+      const 帧 = tui.screen()
+      expect(帧, '★ 首屏卡片被一条回执赶走了（用户实机看到的就是这一屏空）').toContain('◆ 大罗 daluo')
+      expect(帧, '★ 「试试」那几行也要在（卡片是完整的一张，不是个空框）').toContain('试试')
+      expect(帧, '★ 回执没了').toContain('现在用浅色')
+      // 贴顶：第一个非空行落在上部。下沿对齐时它是「37 行里的最后几行」，与用户截图那片空白同形
+      const 行们 = 帧.split('\n')
+      const 首 = 行们.findIndex((l) => l.replace(/^\s*[│╭╰─]?\s*/u, '') !== '')
+      expect(首, `★ 顶上三十多行空白（第一个非空行在第 ${首} 行）`).toBeLessThan(6)
+      // 顺序：卡片在上、回执在下（反了就是「回执顶掉了卡片」的另一种写法）
+      expect(帧.indexOf('◆ 大罗 daluo')).toBeLessThan(帧.indexOf('现在用浅色'))
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 180_000)
+})

@@ -15,7 +15,7 @@ import { CONTINUATION, GLYPH, mark } from './layout.ts'
 import { clipToWidth, displayWidth, sliceColumns } from './text-width.ts'
 import { dialogHint, dialogRows, type DialogState } from './dialog.ts'
 import type { EditorState } from './editor.ts'
-import { 空会话, lineColor, visibleBodyLines, type TuiModel } from './screen.ts'
+import { 空对话, lineColor, visibleBodyLines, type TuiModel } from './screen.ts'
 import { statusLine, type StatusInput } from './status-bar.ts'
 import { promptHint, promptRows, type PendingPrompt, type PromptRow, type PromptState } from './prompt.ts'
 import { DARK, type Theme } from './theme.ts'
@@ -95,7 +95,7 @@ export function bodyView(o: {
  * **空行补在哪一头由「这一块是什么」定**（刀27 + 刀48）：消息区是**对话** ⇒ 补在**上面**（下沿对齐），
  * 第一句从输入区上方长起来、视线一直停在输入区附近（短会话时不再是一坨内容吊在表头下面）；
  * 帮助面板是**文档** ⇒ 补在**下面**（吸顶，从第一行读起、翻页时行号不跳）。
- * **空会话是第三种**（刀48，用户实机反馈「中间没内容」）：那时屏上的不是对话而是**首屏引导**——
+ * **空对话是第三种**（刀48，用户实机反馈「中间没内容」；刀78 把口径收紧到「还没说过话」）：那时屏上的不是对话而是**首屏引导**——
  * 一条横幅 + 三条入口，补在上面会让它贴着输入区、屏中间 20 多行全空，像没加载出来。
  * 故空会话补在**下面**（顶部对齐），与「文档」同向；一开口就回到对话语义（下沿对齐）。
  */
@@ -112,13 +112,14 @@ export function bodyRows(o: {
   if (缺 === 0) return 行
   const 空行 = (n: number): string[] => Array.from({ length: n }, () => '')
   if (o.helpOpen) return [...行, ...空行(缺)]
-  // 空会话（刀54）：**贴顶**（表头下留一口气），其余全补在下面。
+  // 空对话（刀54/刀78）：**贴顶**（表头下留一口气），其余全补在下面。旁白回执也走这一支——
+  // 它跟着卡片往下排，不该把整块切成「对话语义」（那样一行回执会被下沿对齐推到屏幕最底下）。
   //
   // 刀48 那时候是「居中偏上（上 40%）」，当时屏上只有三行字——居中能让它不至于吊在顶部。
   // 刀54 把首屏换成**撑满宽、带边框的入口卡片**之后，40% 上留白反过来成了问题：34 行终端里
   // 卡片上方空 8 行，第一眼看到的仍是空白（用户实机截图圈的就是这两块）。卡片本身是一条边界，
   // 贴顶之后「屏上半屏是卡片、下面留白」正是 claude code / codex 的观感（见 spec/tui.md 刀54）。
-  if (空会话(o.model)) {
+  if (空对话(o.model)) {
     const 上 = 缺 > 2 ? 1 : 0
     return [...空行(上), ...行, ...空行(缺 - 上)]
   }
