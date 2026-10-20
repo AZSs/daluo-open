@@ -20,6 +20,7 @@ import type { FileIndex } from './file-index.ts'
 import type { ModelSwitchResult, SwitchResult, SwitchTarget, ThemeSwitchResult } from './panels.ts'
 import type { PromptBridge, 确认选项 } from './prompt.ts'
 import type { ReadRootEntry, RemoveReadRootResult } from '../read-roots.ts'
+import type { 编辑区图片 } from './editor.ts'
 import type { GitFacts, ModelDelta } from '@daluo/core'
 import type { PermissionRule, SessionGrants } from '@daluo/core/internal'
 
@@ -225,6 +226,11 @@ export interface TuiAppProps {
     onDelta: (d: ModelDelta) => void,
     onToolCall: (e: ToolCallEvent) => void,
     onToolResult: (e: ToolResultEvent) => void,
+    /**
+     * 用户随这句附上的图（刀72）：**引用**（路径/mime/字节/宽高），字节已落盘。
+     * 缺省不传 = 纯文本那一轮（老调用点一字不改）。
+     */
+    images?: readonly 编辑区图片[],
   ) => Promise<RunResult>
   /** `!` 本机命令（刀21）：走 core 的同一条 dispatch，但**不落事件**（口径与理由见 `tui/shell-mode.ts`）。 */
   runShell: (

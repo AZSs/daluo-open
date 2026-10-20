@@ -104,10 +104,29 @@ export const ContentPartSchema = z.discriminatedUnion('type', [
   ReasoningPartSchema,
 ])
 
+/**
+ * 用户消息里**用户自己附上的**图（刀72；spec/tui.md 第 72 条）。与 `ToolResultImage` 同一条纪律
+ * （**只记「图在哪」**，字节落盘不进日志），但来源不同（用户给的 vs 工具带回来的），且多 `width`/`height`
+ * ——回执要如实说清「贴的是哪一张」，见过的不是同一张图就没法确认。
+ */
+export const UserImageSchema = z.object({
+  /** 落盘后的**绝对路径**（字节在 `.daluo/tool-results/user-images/`；文件被清掉时那次请求退回纯文本）。 */
+  path: z.string(),
+  mediaType: z.string(),
+  bytes: z.number().int().nonnegative(),
+  /** 像素宽高（能读到才写：PNG/JPEG/GIF/WebP 四种头；读不出就省字段，**不编**）。 */
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional(),
+})
+
+export type UserImage = z.infer<typeof UserImageSchema>
+
 /** 用户消息（内容为单条文本）。 */
 export const MessageUserSchema = BaseEventSchema.extend({
   type: z.literal('message/user'),
   content: z.string(),
+  /** 用户随这条消息附上的图（刀72）：**可选**（老日志照常解析）；附不附由请求侧按视觉能力与上限定。 */
+  images: z.array(UserImageSchema).optional(),
   /**
    * 投递回执（spec/input-queue.md 决策 1）：这条 user 消息来自哪条待发项（`inbox/queued` 的 id）。
    * 它就是「**已投递**」这件事本身——`fold` 的 `pending = queued − removed − delivered` 据此收敛。

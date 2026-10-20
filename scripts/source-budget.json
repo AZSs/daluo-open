@@ -4,8 +4,8 @@
     "packages/server/src/ui/page.js": 7642,
     "packages/server/src/server.ts": 4403,
     "packages/core/src/agent/team/service.ts": 1531,
-    "packages/core/src/agent/runner.ts": 1260,
-    "packages/core/src/session/event/schema.ts": 1175,
+    "packages/core/src/agent/runner.ts": 1264,
+    "packages/core/src/session/event/schema.ts": 1194,
     "packages/core/src/terminal/session.ts": 819,
     "packages/core/src/session/storage/jsonl.ts": 809
   },
@@ -278,6 +278,20 @@
       "from": 1185,
       "to": 1175,
       "reason": "刀67b 加了 allow-persist 的 rule 后触到 1185 天花板，按上一条 note 的交代做了拆分子 schema 模块：权限选项（`PermissionOptionSchema` + `PermissionRuleSchema`）搬到 `session/event/permission-schema.ts`——它只依赖 zod、不引用同目录任何别的 schema，是自足的契约叶子；`schema.ts` 保留两行重新导出，`internal.ts` 的 `export *` 面不变。于是 1185 → 1175，天花板跟着收紧。"
+    },
+    {
+      "date": "2026-10-20",
+      "file": "packages/core/src/session/event/schema.ts",
+      "from": 1175,
+      "to": 1194,
+      "reason": "契约演进入账（+19 行，刀72 粘贴图片）：`message/user` 新增可选字段 `images`（`UserImageSchema`：路径/mime/字节/宽高）。为什么必须在本文件：schema.ts 是 SessionEvent 契约的单一来源（红线：改契约先改 spec + schema + 测试）。为什么不拆：这次是给**既有**事件加字段，`UserImageSchema` 只依赖 zod、但它是 `message/user` 的一部分，移到子模块只会让「这条消息长什么样」分散两处（上一条 note 拆的是权限选项那种自足叶子，性质不同）。注释已压到最省（类型注释 3 行、字段注释各 1 行）。下一次再动本文件前先做 1183 那条 note 里说的拆分子 schema 模块。"
+    },
+    {
+      "date": "2026-10-20",
+      "file": "packages/core/src/agent/runner.ts",
+      "from": 1260,
+      "to": 1264,
+      "reason": "契约演进入账（+4 行，刀72）：`RunInput` 加可选 `images`（用户随这句附的图），写 `message/user` 时一并落事件。为什么在 runner：用户消息的**唯一写入点**就在这里（别处写会绕开 run 边界与 inbox 回执）。+4 已经是「一个字段 + 一条注释 + 一处条件展开」的最省形态。"
     }
   ]
 }

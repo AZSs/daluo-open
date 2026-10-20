@@ -63,7 +63,7 @@ _Avoid_: 全局时间戳排序（墙钟不可作序）。
 | type | 角色 | 载荷要点 |
 |---|---|---|
 | `session/created` | 事实 | session 元数据起点（后续 v1+ 可扩展 model 等） |
-| `message/user` | 事实 | 用户文本（一个 string） |
+| `message/user` | 事实 | 用户文本（一个 string）+ 可选 `images`（用户自己附的图，刀72：**只记引用**，字节落 artifact 目录——见演进「message/user 加 images」） |
 | `context/injected` | 事实 | **动态上下文块的注入原文**（日期/工作区/技能列表/记忆/提醒…，含 `[context:<kind>]` 头）。**进日志**是 `spec/system-prompt.md` 决策 7 定的：块此前每轮临时重建、跨用户轮跳位 ⇒ 前缀缓存整段重算；落日志后位置固定、请求可逐字节重建（「模型可见 ⟺ 已持久引用」）。fold 渲染成 **user 侧消息**（带 `source: 'context'`，与真实用户消息区分）；界面**不画行**（`event-render-coverage` 门要求表态）。 |
 | `prompt/system` | 事实（审计） | **这一轮真正发出去的那份 system 提示词**（`content`）+ 可选 `tools`（真发出去的工具名清单，顺序=发送顺序）与 `toolsFingerprint`（schema 全文指纹；二者 2026-09-21 加）。来源与理由在 `spec/web-ui.md` 决策 49（页面要显示的就该是真的那一份，服务端「按同样输入再算一遍」是第二真相），工具面那半的缓存归因见 `spec/llm-transport.md` 演进3 规则 2。**只在内容或指纹变了才追加**（逐轮记会把日志灌成几 KB×N）；**不进 messages 投影**（fold 里 no-op——它不是对话内容，是「发出去的是什么」的审计留痕）。 |
 | `message/assistant` | 事实 | assistant 完整产物 = `content: ContentPart[]` |
@@ -603,3 +603,27 @@ memory/extract {
 - 判据：`auto-extract-error.test.ts`（真跑一轮：提取调用 5xx ⇒ 日志里恰有一条带 `error` 的事件、
   `admitted` 为空、`failedClosed` 不出现、`ignorable` 为 true；成功路径不带 `error`）。
 
+## 演进：message/user 加 images（2026-10-20，刀72）
+
+用户自己贴的图（`spec/tui.md` 第 72 条）——按契约演进法则给**既有事件**加可选字段：
+
+```ts
+const UserImageSchema = z.object({
+  path: z.string(),                          // 落盘后的绝对路径（字节在 .daluo/tool-results/user-images/）
+  mediaType: z.string(),
+  bytes: z.number().int().nonnegative(),
+  width: z.number().int().positive().optional(),   // PNG/JPEG/GIF/WebP 的头读得到才写，读不出不编
+  height: z.number().int().positive().optional(),
+})
+// message/user 新增：
+//   images?: UserImage[] —— 用户随这句话附上的图（可选；老日志没有它照常解析）
+```
+
+- **为什么只记引用、不记字节**：与 `tool/result.images` 同一条纪律——日志只记真相、不搬运大对象
+  （会话日志要被分享/导入/回放，几十 MB 的 base64 塞进去就废了）。代价是「图文件被清掉后那次请求退回纯文本」，
+  由 `planUserImages` 如实说明（同工具图）。
+- **为什么与那句话同一条事件**：拆成两条（一条文本、一条图）会让「这张图」与「这句话」在日志里对错位，
+  模型与重放都可能配错对。
+- **投影**：`to-llm` 里那条 user 消息**就地**变成 `[text, image_url…]`；没有图的消息**保持纯字符串**
+  （老形态一字不改，前缀缓存与既有 20+ 条判据都按字符串写）。没声明视觉则不发图、只加一句说明。
+- **零迁移**：可选字段，老日志与新日志互不影响（`user-images.test.ts` 里那条「没有 images 就不建键」的判据钉住它）。

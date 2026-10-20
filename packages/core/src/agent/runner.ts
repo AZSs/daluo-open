@@ -17,7 +17,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { childCompactBudget, contextAnchorTokens, type ContextBudget } from '../session/context-budget.ts'
-import { isTextPart, type SessionEvent } from '../session/event/schema.ts'
+import { isTextPart, type SessionEvent, type UserImage } from '../session/event/schema.ts'
 import { BUDGET_GUARD_STEP_ID, DEFAULT_SESSION_BUDGET, createBudgetGuardStep, DEFAULT_SUBAGENT_BUDGET, DEFAULT_VERIFY_BUDGET, describeBudgetStop, describeVerifyStop, type BudgetState, type RunBudget } from './budget.ts'
 import type { RunOutput, RunStopReason } from './run-output.ts'
 import { DENIAL_GUARD_STEP_ID, createDenialGuardStep } from '../session/scheduler/steps/denial-guard.ts'
@@ -94,6 +94,8 @@ export interface ModelDelta {
 
 export interface RunInput {
   prompt: string
+  /** 用户随这句附上的图（刀72）：**只记引用**（字节已由调用方落盘）；进 `message/user`，投影侧按视觉能力定发不发。 */
+  images?: UserImage[]
   sessionId: string
   logFile: string
   llm: LlmClient
@@ -536,6 +538,8 @@ export class AgentRunner {
       ts: new Date().toISOString(),
       type: 'message/user',
       content: input.prompt,
+      // 图与那句话**同一条事件**：拆开会让「这张图」与「这句话」在日志里对错位
+      ...(input.images === undefined || input.images.length === 0 ? {} : { images: input.images }),
       // 本轮 prompt 若来自队列待发项，带回首执（spec/input-queue.md）——投递与内容同一条事件，不可能不一致
       ...(input.promptInboxId !== undefined ? { inboxId: input.promptInboxId } : {}),
     })

@@ -150,6 +150,12 @@ export const WRITE_SITES: readonly WriteSite[] = [
     why: '`Ctrl+G` 外部编辑器的**一次性草稿件**（tmpdir 下的 `daluo-draft-xxxxxx/draft.md`，spec/tui.md 刀22）：既不是会话真相、也不是用户的持久文件（跑完即清）。写不进去的后果由**结局**表达 —— 归 `failed` 并由回执如实说出「外部编辑器没跑成」，所以**不许**经旁路 seam：经了就把「写不进」洗成静默成功，用户以为草稿交出去了、其实没有。',
   },
   {
+    file: 'packages/cli/src/tui/paste-image.ts',
+    role: 'tool-artifact',
+    sites: 1,
+    why: '粘贴图片的**落盘件**（`.daluo/tool-results/user-images/`，spec/tui.md 刀72）：与 MCP/截图那批 artifact 同族——它不是会话真相（事件里只记路径），也不是用户自己命名的文件。写不进去必须 fail loud 并由回执说出「没加成」，**不许**经旁路 seam：经了就成了「以为发了张图、其实盘上没有」，而请求侧读到空文件只会退回纯文本，用户永远不知道图没发出去。',
+  },
+  {
     file: 'packages/cli/src/tui/export.ts',
     role: 'user-file',
     sites: 1,

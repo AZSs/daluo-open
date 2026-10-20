@@ -2,7 +2,7 @@
  * 会话真相投影 fold v1（spec: spec/fold.md）。
  * 三原则①的重放侧：确定性纯函数，同输入任意次 fold 深比较相等。
  */
-import type { SessionEvent, ContentPart, Todo, Goal, ToolResultImage, AskOrigin } from './event/schema.ts'
+import type { SessionEvent, ContentPart, Todo, Goal, ToolResultImage, UserImage, AskOrigin } from './event/schema.ts'
 import { isToolCallPart } from './event/schema.ts'
 import type { PermissionOption, RiskLevel } from '../agent/permission-options.ts'
 import { isNormalizedWriteScope } from './team-write-scope.ts'
@@ -12,6 +12,11 @@ import { renderCompactionAttachments } from './compaction.ts'
 export interface FoldedUserMessage {
   role: 'user'
   content: string
+  /**
+   * 用户随这条消息附上的图（刀72）。**只记引用**（路径/mime/字节/宽高），字节在磁盘上：
+   * 请求侧按 `planUserImages` 决定这次附不附、附哪几张（模型声明没声明视觉）。
+   */
+  images?: UserImage[]
   /** 该消息来自哪条待发项（spec/input-queue.md 的投递回执；只有经队列投递的才有）。 */
   inboxId?: string
   /**
@@ -426,7 +431,13 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
           state.inbox = { ...state.inbox, pending: state.inbox.pending.filter((_, i) => i !== idx) }
         }
       }
-      state.messages.push({ role: 'user', content: event.content, ...(delivered !== undefined ? { inboxId: delivered } : {}) })
+      state.messages.push({
+        role: 'user',
+        content: event.content,
+        ...(delivered !== undefined ? { inboxId: delivered } : {}),
+        // 用户附的图（刀72）：**可选**，没有就不建键（老日志形态不变，判据也好写）
+        ...(event.images !== undefined && event.images.length > 0 ? { images: event.images } : {}),
+      })
       return state
     }
     case 'context/injected':
