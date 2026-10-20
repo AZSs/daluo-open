@@ -3448,9 +3448,10 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
    * ① 抬头**说清扫了几份**（漏扫时「没挖到」不等于「没有」）；
    * ② cue 是人话（「要 edit 一个没读过的文件」），不是我编的错原文；
    * ③ **证据带文件名与 seq** 上屏（只读面板只画 `label`/`describe`，塞进 `value` 就一个字都不显示）；
-   * ④ 只读：被挖的那两份日志一个字节不变，也没有凭空多出 `AGENTS.md`（写回是下一刀的事）。
+   * ④ 这一条**不采纳**：被挖的那两份日志一个字节不变，也没有凭空多出 `CLAUDE.md`/`AGENTS.md`
+   *    （采纳动作是刀77 那一刀的事，判据在下面那条）。
    */
-  it('★ 刀75：`/lessons` 跨会话归并同一处硬失败，证据指回文件与 seq（只读）', async () => {
+  it('★ 刀75：`/lessons` 跨会话归并同一处硬失败，证据指回文件与 seq（这一步不采纳）', async () => {
     const cwd = await tempDir()
     const home = await tempDir()
     const 会话目录 = join(cwd, '.daluo', 'sessions')
@@ -3490,7 +3491,7 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       expect(帧, '★ cue 是人话，不是错误原文').toContain('要 edit 一个没读过的文件')
       expect(帧, '★ 证据指回文件名（同目录的两份都被扫到了）').toContain('s-a.jsonl#3')
       expect(帧, '★ 跨会话归并：不是「当前这一份日志」里的孤例').toContain('2 次 / 2 会话')
-      expect(帧, '只读面板的字样要在场').toContain('只读')
+      expect(帧, '刀77 起这句话要说清「回车会写进规范」——留着「只读」就是个假承诺').toContain('回车采纳一条')
 
       // Esc 关掉面板，回到输入区（模态层该让位）
       tui.write('\u001b')
@@ -3619,6 +3620,81 @@ describe('粘贴图片：路径 → 输入区 token → 请求里真有 image_ur
       expect(图分片[0]?.image_url?.url.startsWith('data:image/png;base64,'), 'data URL 形态（OpenAI 兼容端收这个）').toBe(true)
       // 字节是**落盘那一份**（复制到 artifact 目录），不是原路径：两条路径都解出来比对 base64
       expect(图分片[0]?.image_url?.url).toContain(png.toString('base64'))
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 180_000)
+
+})
+
+/**
+ * **采纳一条教训：真的写进规范文件的生成块**（刀77，`spec/tui.md` 第 77 条）。
+ *
+ * 判据为什么落在**文件**上：屏上出现「已采纳」什么都不能证明——回执是壳体自己打的字，它可以照样在
+ * 「其实一个字节都没写」的时候出现在屏上（同 `/copy` 那条负控）。所以这里读的是 `CLAUDE.md` 本身：
+ * 块标记在不在、那条 bullet 在不在、块外原有规范有没有被改、以及**同一段再采纳一次文件是否原封不动**。
+ *
+ * 为什么必须是真 pty：这一段跨了「面板光标 → 回车 → 装配方重挖 → 挑规范文件 → 原子写」五跳，
+ * 单测里每一跳都是我注入的，路径对不对它答不了（刀75 那条注释里同一个理由）。
+ */
+describe('采纳教训：/lessons 回车写进 CLAUDE.md 的生成块（刀77）', () => {
+  it('★ 刀77：`/lessons` 回车 ⇒ 真写进 CLAUDE.md 的生成块；再采纳一次文件原封不动', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const 会话目录 = join(cwd, '.daluo', 'sessions')
+    await mkdir(会话目录, { recursive: true })
+    const 原文 = '# 这个项目的规范\n\n## 三纪律\n\n1. 先读后改\n'
+    await writeFile(join(cwd, 'CLAUDE.md'), 原文, 'utf8')
+    /** 两份会话踩同一个坑（跨会话才叫「反复」，一份是孤例）。 */
+    const 造会话 = async (名字: string): Promise<void> => {
+      const log = await EventLog.create(join(会话目录, 名字))
+      const ts = '2026-10-20T00:00:00.000Z'
+      await log.append({ sessionId: 's1', seq: log.nextSeq(), ts, type: 'session/created' })
+      await log.append({
+        sessionId: 's1', seq: log.nextSeq(), ts, type: 'message/assistant',
+        content: [{ type: 'tool-call', toolCallId: 'c1', toolName: 'edit_file', input: {} }],
+      })
+      await log.append({
+        sessionId: 's1', seq: log.nextSeq(), ts, type: 'tool/result', toolCallId: 'c1',
+        output: { error: `edit 需先 read_file：/p/${名字}.ts` },
+      })
+    }
+    await 造会话('s-a.jsonl')
+    await 造会话('s-b.jsonl')
+
+    const mock = await startMock('text')
+    const tui = startTui(cwd, home, mock.port)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
+
+      // 第一次采纳：光标默认在第 0 条上，直接回车
+      tui.write('/lessons')
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('没读过的文件'), 20_000, '候选上屏')
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('已采纳进 CLAUDE.md'), 20_000, '采纳回执')
+
+      const 写完 = await readFile(join(cwd, 'CLAUDE.md'), 'utf8')
+      expect(写完, '★ 回执说了但文件里没有块标记').toContain('<!-- daluo:lessons:start')
+      expect(写完, '★ 缺结束标记：块就没法整段回滚').toContain('<!-- daluo:lessons:end -->')
+      expect(写完, '★ 那个块少了标题，读文件的人不知道这段是生成的').toContain('## 本仓教训')
+      expect(写完, '★ 采纳的内容不是挖出来的那条').toContain('- **要 edit 一个没读过的文件**')
+      expect(写完, '★ 证据没进文件（被质疑时没人翻得回去）').toContain('s-a.jsonl#3')
+      expect(写完.startsWith(原文), '★ 块外原有规范被改动了').toBe(true)
+
+      // 第二次采纳同一条：文件必须**原封不动**（幂等），回执要说明「没重复写」
+      tui.write('/lessons')
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('没读过的文件'), 20_000, '候选再上屏')
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('没重复写'), 20_000, '幂等回执')
+      expect(await readFile(join(cwd, 'CLAUDE.md'), 'utf8'), '★ 第二次采纳把文件写了第二遍').toBe(写完)
+      // 只该有一个块（重复采纳不许另起一个块）
+      expect(写完.match(/<!-- daluo:lessons:start/g), '★ 文件里出现了两个块').toHaveLength(1)
     } finally {
       tui.kill()
       mock.close()

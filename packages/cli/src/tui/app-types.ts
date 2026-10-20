@@ -219,6 +219,11 @@ export interface TuiAppProps {
    */
   copyToClipboard: (请求: 复制请求) => Promise<{ ok: true; 回执: string } | { ok: false; error: string }>
   /**
+   * 采纳一条教训（刀77 `/lessons` 的回车）：按候选**签名**重挖一遍，写进工作区规范文件的生成块。
+   * IO 与「写哪个文件」都在装配方（壳不知道工作区根，也不该替谁挑规范文件）。
+   */
+  采纳教训: (签名: string) => Promise<{ ok: true; 回执: string } | { ok: false; error: string }>
+  /**
    * 起手那一档 vim 模式（刀24）：**装配方读设置**（`ui.vim`）——壳不需要知道设置文件在哪，
    * 只需要知道「这一刻它是开着还是关着」。
    */

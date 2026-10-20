@@ -131,6 +131,26 @@ describe('dialogRows（面板长什么样）', () => {
     expect(rows.some((r) => r.text.includes('❯'))).toBe(false) // 不可采纳就不摆入口
   })
 
+  it('★ 教训候选（intent=lesson）：说明列**折行**不裁——裁掉尾巴正好切掉证据', () => {
+    // 真形状：label = `序 cue`，说明 = 该怎么做 + 次数 + 证据。宽 40 下裁的话证据一定没了
+    const 说明 = '先 `read_file` 它再 edit——工具拒绝对没读过的文件动手 · 2 次 / 2 会话 · 证据：s-a.jsonl#3 s-b.jsonl#3'
+    const rows = dialogRows(openDialog('select', '教训候选', [项('序 要 edit 一个没读过的文件', 说明)], 'note', 'lesson'), 40)
+    const 全文 = rows.map((r) => r.text).join('\n')
+    expect(全文, '★ 证据被裁掉了（那是唯一能回去核对的信息）').toContain('s-a.jsonl#3')
+    expect(全文).toContain('s-b.jsonl#3')
+    // 折行仍不超宽（续行留在框里）
+    for (const r of rows) expect(displayWidth(r.text)).toBeLessThanOrEqual(40)
+    // 但它**可采纳**：光标标记要有，过滤行也不能被换成「（只读面板）」（那样是个假口径）
+    expect(rows.some((r) => r.text.startsWith('❯ '))).toBe(true)
+    expect(rows.map((r) => r.text)).toContain('过滤：▏')
+    expect(全文).not.toContain('（只读面板）')
+  })
+
+  it('★ 别的 select 面板仍然**裁**（教训面板那条例外不许外溢）', () => {
+    const rows = dialogRows(openDialog('select', '选择模型', [项('模型-a', '说明'.repeat(40))], '', 'model'), 40)
+    expect(rows.map((r) => r.text).join('\n')).not.toContain('说明说明说明说明说明说明说明说明说明')
+  })
+
   it('note 为空 ⇒ 不占一行（不画一个空行）', () => {
     expect(dialogRows(openDialog('select', 't', 造(1)))[1]!.text).toContain('过滤：')
   })

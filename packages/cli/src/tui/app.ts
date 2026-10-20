@@ -406,6 +406,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     }),
     exportSession: props.exportSession,
     copyToClipboard: props.copyToClipboard,
+    采纳教训: props.采纳教训,
     applySwitch: 落会话切换,
     // 压缩**真的提交**了：状态栏那个「上下文水位」是**上一轮量到的** promptTokens，
     // 而历史刚被重写 ⇒ 那个数已经不对应当前历史了。作废它（下次跑完重新量），

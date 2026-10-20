@@ -1,5 +1,6 @@
 /**
- * `/lessons`（刀75，`spec/tui.md` 第 75 条）：把会话日志里**反复踩的硬坑**摆成只读面板。
+ * `/lessons`（刀75，`spec/tui.md` 第 75 条；刀77 起可采纳）：把会话日志里**反复踩的硬坑**摆成面板，
+ * 回车采纳一条（签名交给装配方去写规范文件）。
  *
  * 这一层判的是**壳**：候选怎么摆、空态怎么说、以及**扫的是哪个目录**——
  * 最后这条是本刀最容易错的地方：日志就在 `<cwd>/.daluo/sessions/` 里，但「扫当前这一份日志」
@@ -71,7 +72,8 @@ describe('lessonsItems：候选怎么摆（三段都要在屏上）', () => {
     expect(项!.describe, '★ 第二段是**动作**，不是「请注意」').toContain('先 `read_file`')
     expect(项!.describe, '★ 证据必须带文件名与 seq（被质疑时人要能一条条翻回去）')
       .toContain('2 次 / 2 会话 · 证据：s-1.jsonl#3 s-2.jsonl#3')
-    expect(项!.value, '★ 别把信息塞进 info 面板画不到的地方').toBe('')
+    // 刀77 起 `value` 放候选签名（采纳时按它重挖）——**不是**摆放信息的槽位：屏上只画 label/describe
+    expect(项!.value).toBe('edit 需先 read_file：<path>')
   })
 
   it('一列看下来能分辨类型（五类记号互不相同）', () => {
@@ -93,7 +95,8 @@ describe('lessonsItems：候选怎么摆（三段都要在屏上）', () => {
 
 describe('lessonsNote：抬头那句「扫了多少 / 只读」', () => {
   it('计数 + 只读声明（这份面板最要紧的一句：不改任何文件）', () => {
-    expect(lessonsNote(报告([候选()]))).toBe('扫 2 份会话 / 2 次硬失败 · 只读，不改任何文件')
+    // 刀77 起不再是「只读」：回车会写进规范文件。旧口径留着就是个假承诺
+    expect(lessonsNote(报告([候选()]))).toBe('扫 2 份会话 / 2 次硬失败 · 回车采纳一条，写进规范文件的生成块（git diff 可回滚）')
   })
 
   it('有读不动的会话就如实说（藏在计数里等于虚报）', () => {
@@ -127,8 +130,10 @@ describe('loadLessons：真读盘（这一层不 mock 文件系统）', () => {
 /**
  * 接线（`panelActions.lessons`）：扫的**必须是会话日志所在目录**，且回填要认领得回去。
  */
-function 造面板(输入: { logFile: string }) {
+function 造面板(输入: { logFile: string; 采纳教训?: (签名: string) => Promise<{ ok: true; 回执: string } | { ok: false; error: string }> }) {
   const 帧: (DialogState | null)[] = []
+  const 回执: string[] = []
+  const 采纳记录: string[] = []
   let 当前: DialogState | null = null
   const setPanel = (x: DialogState | null | ((d: DialogState | null) => DialogState | null)): void => {
     当前 = typeof x === 'function' ? x(当前) : x
@@ -137,8 +142,15 @@ function 造面板(输入: { logFile: string }) {
   const 面板 = panelActions({
     setPanel,
     currentLogFile: () => 输入.logFile,
+    pour: (t: string) => { 回执.push(t) },
+    采纳教训: (签名: string) => {
+      采纳记录.push(签名)
+      return 输入.采纳教训 !== undefined
+        ? 输入.采纳教训(签名)
+        : Promise.resolve({ ok: true as const, 回执: `已采纳 ${签名}` })
+    },
   } as unknown as PanelActionDeps<{ logFile: string; title: string }>)
-  return { 面板, 帧, 现态: () => 当前, 置空: () => setPanel(null), 置: setPanel }
+  return { 面板, 帧, 回执, 采纳记录, 现态: () => 当前, 置空: () => setPanel(null), 置: setPanel }
 }
 
 /** 等到面板被回填（`note` 不再是「正在扫…」）。 */
@@ -194,7 +206,7 @@ describe('/lessons 接线：扫哪个目录、回填怎么认领', () => {
     expect(现态()).toBeNull()
   })
 
-  it('回填只喂给同名的 info 面板（另开了一个面板就不许覆盖它）', async () => {
+  it('回填只喂给 intent=lesson 的面板（另开了一个面板就不许覆盖它）', async () => {
     const 根 = await 临时目录()
     await 造会话(根, 's-1.jsonl', 'edit 需先 read_file：/p/a.ts')
     await 造会话(根, 's-2.jsonl', 'edit 需先 read_file：/p/b.ts')
@@ -210,5 +222,62 @@ describe('/lessons 接线：扫哪个目录、回填怎么认领', () => {
     expect(现态()!.title).toBe('会话状态')
     expect(现态()!.note, '★ note 还是它自己的（教训那份「扫 N 份」没盖上来）').toBe('这份面板自己的注释')
     expect(现态()!.all).toHaveLength(2)
+  })
+})
+
+/**
+ * 采纳动作（刀77）：`/lessons` 从只读面板变成**可采纳的 select 面板**。
+ *
+ * 为什么形态必须换：`info` 面板不画光标（`dialog.ts` 头注：摆一个点不动的高亮行等于假入口）。
+ * 有「回车采纳哪一条」这个动作，就必须有可移动的光标——否则用户不知道 Enter 会落到哪里。
+ */
+describe('采纳（刀77）：面板形态、光标、空态不入口', () => {
+  /** 造一个「已经回填好」的教训面板（模拟 `lessons()` 的第二步）。 */
+  function 回填面板(造: ReturnType<typeof 造面板>, items: { label: string; describe: string; value: string }[], note = '扫 2 份会话') {
+    造.置(openDialog('select', '教训候选', items, note, 'lesson'))
+    return 造.现态()!
+  }
+
+  it('★ `/lessons` 开的是 select + intent=lesson（有采纳动作就必须有光标）', async () => {
+    const 根 = await 临时目录()
+    await 造会话(根, 's-1.jsonl', 'edit 需先 read_file：/p/a.ts')
+    await 造会话(根, 's-2.jsonl', 'edit 需先 read_file：/p/b.ts')
+    const 造 = 造面板({ logFile: join(根, 's-1.jsonl') })
+    造.面板.lessons()
+    const 屏 = await 等回填(造.现态)
+    expect(屏.kind).toBe('select')
+    expect(屏.intent).toBe('lesson')
+    // 候选的 `value` 是签名：采纳时按它重挖，而不是靠序号（序号会因日志新增错位）
+    expect(屏.all[0]!.value).toContain('edit 需先 read_file')
+  })
+
+  it('★ 回车采纳光标那一条：签名交给装配方，回执原样进消息区，面板随即关掉', async () => {
+    const 造 = 造面板({ logFile: '/x/.daluo/sessions/s-1.jsonl' })
+    const 屏 = 回填面板(造, [候选()].map((c) => ({ label: '序', describe: 'd', value: c.signature })))
+    造.面板.acceptLesson(屏)
+    expect(造.现态(), '面板没关：回执会出现在一个看不见的地方').toBeNull()
+    await new Promise((r) => setTimeout(r, 5))
+    expect(造.采纳记录).toEqual(['edit 需先 read_file：<path>'])
+    expect(造.回执).toEqual(['已采纳 edit 需先 read_file：<path>'])
+  })
+
+  it('失败如实说（`没采纳成：` + 原因），不假装成功', async () => {
+    const 造 = 造面板({
+      logFile: '/x/.daluo/sessions/s-1.jsonl',
+      采纳教训: () => Promise.resolve({ ok: false as const, error: '写不进 CLAUDE.md：EROFS——原样没动' }),
+    })
+    const 屏 = 回填面板(造, [{ label: '序', describe: 'd', value: 'sig-1' }])
+    造.面板.acceptLesson(屏)
+    await new Promise((r) => setTimeout(r, 5))
+    expect(造.回执).toEqual(['没采纳成：写不进 CLAUDE.md：EROFS——原样没动'])
+  })
+
+  it('★ 空态项不是入口：`value` 是空串（没挖到 / 扫不动）时按了也不调采纳', async () => {
+    const 造 = 造面板({ logFile: '/x/.daluo/sessions/s-1.jsonl' })
+    const 屏 = 回填面板(造, lessonsItems(报告([], { files: 3, failures: 0, sessionsSkipped: 0 })))
+    造.面板.acceptLesson(屏)
+    await new Promise((r) => setTimeout(r, 5))
+    expect(造.采纳记录, '★ 空态行被当成候选往下走了').toEqual([])
+    expect(造.回执).toEqual([])
   })
 })
