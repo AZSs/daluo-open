@@ -186,6 +186,21 @@ describe('模型提问（刀58）：单选 / 多选 / 自己回答', () => {
     expect(s.text).toBe('用b')
   })
 
+  it('★ computer-use 首次同意走 question：默认第 1 项=本次任务允许，Enter 允许、Esc 拒绝', () => {
+    const p = 问({
+      question: '允许 Computer Use 在本次任务中观察、截图并输入「Calculator」吗？',
+      options: [
+        { label: '本次任务允许', description: 'Enter 确认；仅本次任务，可随时撤销' },
+        { label: '拒绝', description: 'Esc；不观察、不输入' },
+      ],
+    })
+    expect(initialPromptState(p).cursor, '产品决策：默认落在本次任务允许').toBe(0)
+    expect(打(p, [{ key: { return: true } }]).reply).toEqual({
+      kind: 'question', answer: { answer: '本次任务允许', selected: ['本次任务允许'] },
+    })
+    expect(打(p, [{ key: { escape: true } }]).reply).toEqual({ kind: 'question', answer: { answer: '' } })
+  })
+
   it('Esc 取消 = 空回答（工具回 `(无回答)`，不编造一个选项）', () => {
     expect(打(问(), [{ key: { escape: true } }]).reply).toEqual({ kind: 'question', answer: { answer: '' } })
   })
@@ -397,5 +412,85 @@ describe('桥（刀58）：队列 + 可用性', () => {
     退订()
     桥.settle(桥.current()?.id ?? -1, { kind: 'permission', optionId: 'deny' })
     expect(n).toBe(2)
+  })
+})
+
+/**
+ * 「自己回答」那一行**有光标**（刀81）。
+ *
+ * 为什么这条值得单独立一组：这一格是「屏上正等你开口」时唯一要打字的地方，而在此之前它只能
+ * 末尾追加 / 末尾退格（`←→` 什么都不做，`Backspace` 与 `Delete` 同义）。判据要钉三件事：
+ * ① 光标真的能移、插入落在光标处（不是「又追加到末尾」）；② 两个删除键在光标处**不同义**；
+ * ③ 光标缺省在末尾（老构造点 `{ ...state, text: '…' }` 一个字不改也得是旧行为）。
+ */
+describe('「自己回答」的光标编辑（刀81）', () => {
+  /** 进自由行（`Tab` 从选项切过去）再按一串键；`input` 一律当**普通字符**处理。 */
+  const 自由打 = (p: PendingPrompt, 串: { input?: string; key?: Partial<Key> }[]): PromptState =>
+    打(p, [{ key: { tab: true } }, ...串]).state
+
+  it('★ 光标能左移，插入落在**光标处**（不是又追加到末尾）', () => {
+    const s = 自由打(问(), [{ input: 'abcd' }, { key: { leftArrow: true } }, { key: { leftArrow: true } }, { input: 'X' }])
+    expect(s.text, '★ 插到了末尾——那这一刀等于没做').toBe('abXcd')
+    expect(s.caret, '插入之后光标跟着往后走一格').toBe(3)
+  })
+
+  it('★ Backspace 删光标前、Delete 删光标处（此前两键都删末尾）', () => {
+    const 前 = 自由打(问(), [{ input: 'abcd' }, { key: { leftArrow: true } }, { key: { leftArrow: true } }, { key: { backspace: true } }])
+    expect(前.text, 'caret=2 ⇒ Backspace 删的是 b').toBe('acd')
+    expect(前.caret).toBe(1)
+    const 处 = 自由打(问(), [{ input: 'abcd' }, { key: { leftArrow: true } }, { key: { leftArrow: true } }, { key: { delete: true } }])
+    expect(处.text, 'caret=2 ⇒ Delete 删的是 c').toBe('abd')
+    expect(处.caret, 'Delete 之后光标不动').toBe(2)
+  })
+
+  it('行首/行尾与三种删除（Ctrl+A/E/U/K/W）与输入区同义', () => {
+    const 底 = [{ input: 'hello world' }]
+    expect(自由打(问(), [...底, { key: { ctrl: true }, input: 'a' }, { input: 'X' }]).text).toBe('Xhello world')
+    expect(自由打(问(), [...底, { key: { ctrl: true }, input: 'u' }]).text, 'Ctrl+U 删到行首').toBe('')
+    expect(自由打(问(), [...底, { key: { ctrl: true }, input: 'a' }, { key: { ctrl: true }, input: 'k' }]).text,
+      'Ctrl+K 删到行尾').toBe('')
+    const 断词 = 自由打(问(), [...底, { key: { ctrl: true }, input: 'w' }])
+    expect(断词.text, 'Ctrl+W 删前一个词').toBe('hello ')
+    expect(断词.caret).toBe(6)
+  })
+
+  it('边界：行首 Backspace / 行尾 Delete 是空操作（不会把光标挪到界外）', () => {
+    const 首 = 自由打(问(), [{ input: 'ab' }, { key: { ctrl: true }, input: 'a' }, { key: { backspace: true } }])
+    expect([首.text, 首.caret]).toEqual(['ab', 0])
+    const 尾 = 自由打(问(), [{ input: 'ab' }, { key: { delete: true } }])
+    expect([尾.text, 尾.caret]).toEqual(['ab', 2])
+  })
+
+  it('★ 按**码点**移动：中文与 emoji 不会被劈成半个', () => {
+    const s = 自由打(问(), [{ input: '中🙂文' }, { key: { leftArrow: true } }, { key: { leftArrow: true } }, { input: '·' }])
+    expect(s.text, '🙂 是一个字，左移两次落在它前面').toBe('中·🙂文')
+  })
+
+  it('提交时拿到的是**改过之后**的文本（自由行 Enter）', () => {
+    const { reply } = 打(问(), [
+      { key: { tab: true } }, { input: 'ab' }, { key: { leftArrow: true } }, { input: 'X' }, { key: { return: true } },
+    ])
+    expect(reply).toEqual({ kind: 'question', answer: { answer: 'aXb' } })
+  })
+
+  it('★ 光标缺省在末尾：老构造点（`{ ...state, text }` 不带 caret）行为逐字不变', () => {
+    const p = 问()
+    const 旧 = { ...initialPromptState(p), cursor: p.options.length, text: '旧值' }
+    expect(旧.caret, '缺省不写').toBeUndefined()
+    const 后 = promptKey(p, 旧, 'Z', 键()).state
+    expect(后.text, '★ 追加到末尾（不是插到开头）').toBe('旧值Z')
+  })
+
+  it('渲染：`▏` 跟着光标走，且长文本整行仍不超宽', () => {
+    const p = 问()
+    const s: PromptState = { ...initialPromptState(p), cursor: p.options.length, text: 'abcdef', caret: 2 }
+    const 行 = promptRows(p, s, 40, 3).find((r) => r.tone === '自由')!
+    expect(行.text.indexOf('▏'), '光标在 b 之后').toBe(行.text.indexOf('ab') + 2)
+    for (const caret of [0, 3, 6]) {
+      const 长: PromptState = { ...s, text: '很长的自己回答'.repeat(8), caret }
+      for (const r of promptRows(p, 长, 40, 3)) {
+        expect(displayWidth(r.text), `caret=${caret}: ${JSON.stringify(r.text)}`).toBeLessThanOrEqual(40)
+      }
+    }
   })
 })
