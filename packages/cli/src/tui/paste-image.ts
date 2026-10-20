@@ -1,9 +1,13 @@
 /**
  * 粘贴图片（刀72；spec/tui.md 第 72 条）：**把一张图从系统剪贴板/文件路径弄进输入区**。
  *
- * 为什么必须自己读剪贴板：终端的「粘贴」是**文本通道**——`Cmd+V` 在 VS Code/iTerm2 里由终端应用
- * 自己处理，剪贴板是位图时它粘不出任何东西（或干脆什么都不发）。所以位图只能由壳自己去问系统要
- * （上游 `dsh-TUI` 的 `clipboard.ts` 同一条路：`Ctrl+V` → `osascript`/`wl-paste`）。
+ * 为什么必须自己读剪贴板：终端的「粘贴」是**文本通道**——`Cmd+V` 由终端应用自己处理（macOS 上
+ * 更是**编辑器的快捷键**，键根本不到程序），剪贴板是位图时它粘不出任何东西。所以位图只能由壳自己
+ * 去问系统要（上游 `dsh-TUI` 的 `clipboard.ts` 同一条路：`Ctrl+V`/`Alt+V` → `osascript`/`wl-paste`）。
+ *
+ * 于是收图的通道有三条，缺一不可（各自失效的场景见 `贴图能力`）：
+ * ① `Ctrl+V`（raw mode 下键能到程序）；② `Alt+V`（终端把 `Ctrl+V` 也绑成粘贴时的兜底）；
+ * ③ 「粘贴文本是图片绝对路径」与「一次空粘贴 ⇒ 去问剪贴板」——接住终端自己处理掉的那两次。
  *
  * 三条纪律：
  * ① **不猜平台能力**：读不到就如实回 `unavailable`/`error`（带原因），绝不返回空数组冒充「你没贴图」；
@@ -356,9 +360,9 @@ export async function 准备路径图片(cwd: string, text: string): Promise<贴
  * 也不会让人误以为它持有状态。
  */
 export interface 贴图能力面 {
-  /** `Alt+V`：读剪贴板位图。返回 `true` = 这一键归它（无论成没成）。 */
-  按键: (input: string, key: { meta?: boolean }) => boolean
-  /** 粘贴的文本**恰好是图片路径**时插成附件块并返回 `true`；否则 `false`（照常当文本）。 */
+  /** `Ctrl+V` / `Alt+V`：读剪贴板位图。返回 `true` = 这一键归它（无论成没成）。 */
+  按键: (input: string, key: { meta?: boolean; ctrl?: boolean }) => boolean
+  /** 粘贴的文本**恰好是图片路径**（或终端发来一次**空粘贴**）时收下并返回 `true`；否则 `false`。 */
   接粘贴: (text: string) => boolean
 }
 
@@ -366,13 +370,19 @@ export function 贴图能力(deps: {
   cwd: string
   setEditor: (up: (e: EditorState) => EditorState) => void
   提示: (text: string) => void
+  /** 只有测试会传：真剪贴板在 pty 里造不出来，而「哪个键归它、空粘贴会不会去读」必须被打红。 */
+  读?: typeof 读剪贴板图片
 }): 贴图能力面 {
+  const 读 = deps.读 ?? 读剪贴板图片
   const 插入 = (图: { path: string; mediaType: string; bytes: number; width?: number; height?: number; 描述: string }): void => {
     deps.setEditor((e) => insertImage(e, 图).editor)
   }
-  const 按键 = (input: string, key: { meta?: boolean }): boolean => {
-    if (key.meta !== true || input !== 'v') return false
-    void 准备用户图片(deps.cwd).then((r) => {
+  const 按键 = (input: string, key: { meta?: boolean; ctrl?: boolean }): boolean => {
+    // `Ctrl+V` 是主键、`Alt+V` 是别名：macOS 上 **`Cmd+V` 由终端应用自己处理**（VS Code 内置终端里
+    // 那是编辑器的 paste 命令，键根本不到程序），而 `Ctrl+V` 在 raw mode 下能到 —— 但有些终端也把它
+    // 绑成了粘贴，于是留 `Alt+V` 兜底（上游 dsh-TUI 同样是「Ctrl+V/Cmd+V 默认 + Alt+V 别名」）。
+    if (input !== 'v' || (key.ctrl !== true && key.meta !== true)) return false
+    void 准备用户图片(deps.cwd, 读).then((r) => {
       // 剪贴板里不是图就**安静**（用户按的可能是终端自己的粘贴，已经处理过了）
       if (r.kind === 'ok') 插入(r.图)
       else if (r.kind === 'warn') deps.提示(r.说明)
@@ -380,6 +390,17 @@ export function 贴图能力(deps: {
     return true
   }
   const 接粘贴 = (text: string): boolean => {
+    // 位图真正的「Cmd+V」通道（刀72b）：终端自己处理了粘贴 ⇒ 剪贴板是位图时**一个字符都粘不出来**，
+    // 我们收到的是一次**空粘贴**。这时去读剪贴板：有图就收下，没有就什么也不做（空粘贴本来也无字可插）。
+    // 这条能成立的前提是终端愿意发一个空 paste 事件；若它一个字节都不发（VS Code 内置终端就是这样），
+    // 那就只能按 `Ctrl+V` / `Alt+V` —— 屏上读不到键，屏下也就没法补救，如实写进 spec。
+    if (text === '') {
+      void 准备用户图片(deps.cwd, 读).then((r) => {
+        if (r.kind === 'ok') 插入(r.图)
+        else if (r.kind === 'warn') deps.提示(r.说明)
+      })
+      return true
+    }
     // 先做一个**同步**的「这一段看起来像图片路径」判断（usePaste 的调用方要立刻决定走哪条路）；
     // 真正的判定与落盘在异步里。万一异步那边最后否了（读失败/超大/类型不符），把原文**补回去**
     // ——宁可多一段文字，也不能吞掉用户贴进来的东西。

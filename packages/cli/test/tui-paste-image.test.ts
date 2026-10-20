@@ -7,7 +7,9 @@ import { TOOL_IMAGE_MAX_BYTES } from '@daluo/core/internal'
 
 import {
   人读体积, 准备用户图片, 准备路径图片, 图片尺寸, 图片描述, 保存用户图片, 用户图片目录, 认图片类型, 认粘贴的图片路径, 超过单张上限,
+  贴图能力, type 剪贴板结果,
 } from '../src/tui/paste-image.ts'
+import { emptyEditor, type EditorState } from '../src/tui/editor.ts'
 
 /**
  * 粘贴图片（刀72；spec/tui.md 第 72 条）的**准入与落盘**。
@@ -220,5 +222,61 @@ describe('落盘与准备：失败语义必须分得开', () => {
   it('超过上限的判定用 core 的**同一份**常量（壳里不另抄一个数）', () => {
     expect(超过单张上限(TOOL_IMAGE_MAX_BYTES)).toBe(false)
     expect(超过单张上限(TOOL_IMAGE_MAX_BYTES + 1)).toBe(true)
+  })
+})
+
+/**
+ * 三条通道的**分流判据**（刀72b）：真剪贴板在 pty 里造不出来，所以这里注入一个假的「读剪贴板」，
+ * 只管「哪个键/哪种粘贴归它、有没有真去读」。少了这组，「Ctrl+V 也能贴」与「空粘贴兜底」就是
+ * 没有判据的接线——坏了也没人知道。
+ */
+describe('通道一/三：按键归属与空粘贴兜底', () => {
+  function 建(结果: () => Promise<剪贴板结果>): {
+    面: ReturnType<typeof 贴图能力>
+    读了几次: () => number
+    编辑: () => EditorState
+    提示: string[]
+  } {
+    let 次数 = 0
+    let 状态: EditorState = emptyEditor()
+    const 提示: string[] = []
+    const 面 = 贴图能力({
+      cwd: '/tmp/不该写盘',
+      setEditor: (up) => { 状态 = up(状态) },
+      提示: (t) => 提示.push(t),
+      读: async () => { 次数 += 1; return 结果() },
+    })
+    return { 面, 读了几次: () => 次数, 编辑: () => 状态, 提示 }
+  }
+
+  it('★ `Ctrl+V` 归它（raw mode 下键能到程序）——并且真去读了剪贴板', async () => {
+    const t = 建(async () => ({ kind: 'empty' }))
+    expect(t.面.按键('v', { ctrl: true })).toBe(true)
+    await new Promise((r) => setTimeout(r, 10))
+    expect(t.读了几次()).toBe(1)
+  })
+
+  it('★ `Alt+V` 也归它（终端把 Ctrl+V 抢走时的别名）；单独按 `v` 不归它', async () => {
+    const t = 建(async () => ({ kind: 'empty' }))
+    expect(t.面.按键('v', { meta: true })).toBe(true)
+    expect(建(async () => ({ kind: 'empty' })).面.按键('v', {})).toBe(false)
+    expect(建(async () => ({ kind: 'empty' })).面.按键('x', { ctrl: true })).toBe(false)
+    await new Promise((r) => setTimeout(r, 10))
+    expect(t.读了几次()).toBe(1)
+  })
+
+  it('★ **空粘贴**（终端自己啃掉了位图 ⇒ 一个字符都没有）⇒ 去读剪贴板，不留下任何文本', async () => {
+    const t = 建(async () => ({ kind: 'empty' }))
+    expect(t.面.接粘贴(''), '空粘贴归它（否则这段就是「什么都没发生」）').toBe(true)
+    await new Promise((r) => setTimeout(r, 10))
+    expect(t.读了几次()).toBe(1)
+    expect(t.编辑().lines, '剪贴板里没图 ⇒ 一个字都不留').toEqual([''])
+  })
+
+  it('普通文本粘贴**不**归它，也不去读剪贴板（否则每次粘文字都白读一次剪贴板）', async () => {
+    const t = 建(async () => ({ kind: 'empty' }))
+    expect(t.面.接粘贴('就是一段话')).toBe(false)
+    await new Promise((r) => setTimeout(r, 10))
+    expect(t.读了几次()).toBe(0)
   })
 })
