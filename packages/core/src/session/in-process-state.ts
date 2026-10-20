@@ -25,9 +25,9 @@ export interface InProcessStateEntry {
 /**
  * 全仓模块级可变进程内状态（逐条声明豁免）。
  *
- * 基线 **26 条**（2026-10-15 按本表**实际条目数**重算；本行此前写「20 条」是陈旧数字——判据不认这个数，
- * 它是纯散文，所以漂了没人拦）。历史：2026-10-10 实测 19 条；2026-10-12 `G3-13` 的按键串行链入册；
- * 2026-10-15 TUI 刀2/刀6 的 markdown 渲染缓存入册。
+ * 基线 **29 条**（2026-10-20 按本表**实际条目数**重算；判据不认这个数，它是纯散文，所以历史上有过漂
+ * ——2026-10-15 那次实测 27 条时本行还写着「26 条」）。历史：2026-10-10 实测 19 条；2026-10-12 `G3-13` 的
+ * 按键串行链入册；2026-10-15 TUI 刀2/刀6 的 markdown 渲染缓存入册；2026-10-20 TUI 刀70 的两级行缓存入册。
  * 判定口径见 `spec/in-process-state.md` 决策 3：
  * **模块级**（行首零缩进）的 `let`，或被同文件改写的 `Map`/`Set`/数组 —— 不可变常量查表**不算**
  * （它们不是状态）。类 / 实例字段不在本表射程（见 spec「边界」）。
@@ -194,5 +194,23 @@ export const IN_PROCESS_STATE: readonly InProcessStateEntry[] = [
     symbol: 'cache',
     kind: 'cache',
     why: 'TUI `@` 提及的工作区文件索引缓存（spec/tui.md 刀10；按 cwd 一份 promise）：**可从磁盘重建的派生数据** —— 真源是工作区本身（`git ls-files` / 目录遍历），缓存只省一次 IO，删掉只是下次敲 `@` 重新取一遍，与任何会话真相无关。',
+  },
+  {
+    file: 'packages/cli/src/tui/screen.ts',
+    symbol: '条目缓存',
+    kind: 'cache',
+    why: 'TUI 单条消息的行缓存（spec/tui.md 刀70；`WeakMap<TuiEntry, …>`）：**纯展示层派生缓存** —— 删掉整张表只是下一帧重新折行，与任何会话真相无关。键是条目对象引用，条目一被换掉旧行就一起被回收（缓存正确的**前提**是 `entries` 不可变，那一侧由 `test/tui-body-cache.test.ts` 钉住）。',
+  },
+  {
+    file: 'packages/cli/src/tui/screen.ts',
+    symbol: '整块缓存',
+    kind: 'cache',
+    why: 'TUI 整段消息区的行缓存（spec/tui.md 刀70；`WeakMap<readonly TuiEntry[], …>`）：键是 `entries` 数组引用，所以**滚动**（只改 `scrollTop`/`follow`）能一次命中、不再全量重折行——这是「AI 输出时滚一下 353ms」那一刀的修法。同样是纯派生缓存：删掉只是回到每帧重算，不进日志。',
+  },
+  {
+    file: 'packages/cli/src/tui/screen.ts',
+    symbol: '屏幕缓存统计',
+    kind: 'note',
+    why: '两级行缓存的命中计数器（spec/tui.md 刀70）：「缓存到底有没有生效」的唯一观测口，**不是读数面板的素材**（`/status` 不读它）。它只被 `npm test` 读、只增不减、进程死即归零，与任何会话真相无关；删掉它只是判据失去观测口。',
   },
 ]

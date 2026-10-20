@@ -121,28 +121,30 @@ export function emptyTui(header = ''): TuiModel {
   return { header, footer: '', entries: [], streamTail: '', input: '', busy: false, follow: true, scrollTop: 0 }
 }
 
-/** 用户提交：记录 user 条目、清输入、进入 busy，并回吸底。 */
+/**
+ * 用户提交：记录 user 条目、清输入、进入 busy，并回吸底。
+ *
+ * **`entries` 一律换新数组/新对象**（本文件从刀70 起全体遵守）：渲染缓存按**引用**认「内容变没变」，
+ * 原地 `push`/`+= ` 会让引用不变而内容变了——缓存就会把上一帧的行端出来（屏上少内容、且查不出原因）。
+ */
 export function submitUser(model: TuiModel, text: string): TuiModel {
-  const next: TuiModel = { ...model, input: '', busy: true, follow: true, scrollTop: 0 }
-  next.entries.push({ role: 'user', text })
-  return next
+  return { ...model, input: '', busy: true, follow: true, scrollTop: 0, entries: [...model.entries, { role: 'user', text }] }
 }
 
 /** 流式增量：累积 streamTail；收到完整行即固化进当前 assistant 草稿（整行显示，claudecode 同语义）。 */
 export function applyStreamDelta(model: TuiModel, delta: string): TuiModel {
   const tail = model.streamTail + delta
   const nl = tail.lastIndexOf('\n')
-  const next: TuiModel = { ...model }
-  if (nl >= 0) {
-    const complete = tail.slice(0, nl + 1)
-    next.streamTail = tail.slice(nl + 1)
-    const last = next.entries[next.entries.length - 1]
-    if (last && last.role === 'assistant' && last.running) last.text += complete
-    else next.entries.push({ role: 'assistant', text: complete, running: true })
-  } else {
-    next.streamTail = tail
+  if (nl < 0) return { ...model, streamTail: tail }
+  const complete = tail.slice(0, nl + 1)
+  const streamTail = tail.slice(nl + 1)
+  const last = model.entries[model.entries.length - 1]
+  if (last !== undefined && last.role === 'assistant' && last.running) {
+    // 只换尾部那一条：前缀的条目对象保持原引用 ⇒ 条目级渲染缓存只对这一条失效
+    const 换 = { ...last, text: last.text + complete }
+    return { ...model, streamTail, entries: [...model.entries.slice(0, -1), 换] }
   }
-  return next
+  return { ...model, streamTail, entries: [...model.entries, { role: 'assistant', text: complete, running: true }] }
 }
 
 /**
@@ -154,45 +156,48 @@ export function applyStreamDelta(model: TuiModel, delta: string): TuiModel {
  */
 export function applyReasoningDelta(model: TuiModel, delta: string): TuiModel {
   if (delta === '') return model
-  const next: TuiModel = { ...model }
-  const last = next.entries[next.entries.length - 1]
-  if (last && last.role === 'reasoning' && last.running) { last.text += delta; return next }
+  const last = model.entries[model.entries.length - 1]
+  if (last !== undefined && last.role === 'reasoning' && last.running) {
+    return { ...model, entries: [...model.entries.slice(0, -1), { ...last, text: last.text + delta }] }
+  }
   const 新: TuiEntry = { role: 'reasoning', text: delta, running: true }
   // 正落到「刚写完的正文草稿」之后时**插在它前面**：思维链总是先于答案。真流式天然是这个次序
   // （reasoning 增量先来），而一次性响应（非 SSE 的 JSON）是「正文先、reasoning 后」一次到齐——
   // 不插的话屏上就成了「答案在上、思考在下」。有工具卡隔着（跨轮）就照常追加：那是新一轮。
-  if (last && last.role === 'assistant' && last.running) next.entries.splice(next.entries.length - 1, 0, 新)
-  else next.entries.push(新)
-  return next
+  if (last !== undefined && last.role === 'assistant' && last.running) {
+    const 头 = model.entries.slice(0, -1)
+    return { ...model, entries: [...头, 新, last] }
+  }
+  return { ...model, entries: [...model.entries, 新] }
 }
 
 /** assistant 完成：把残留半行并入草稿（若有）、清尾、标完成；reply 兜底。 */
 export function finishAssistant(model: TuiModel, reply: string): TuiModel {
   const tail = model.streamTail
-  const next: TuiModel = { ...model, streamTail: '', busy: false }
   // 这一轮里所有「还在写」的块一起收盘：思维链（刀15）+ **正文**。正文会被工具调用切断成好几段
   // （`固化流式尾` 在工具边界把残尾固化成一条 running 草稿），只收盘最后一条的话，前面那几段会
   // 永远停在「正在流式」上——渲染每帧按未稳定尾部重排，状态也是假的（这一轮的话早说完了）。
-  for (const e of next.entries) if (e.running === true) e.running = false
-  const last = next.entries[next.entries.length - 1]
+  // 原地 `e.running = false` 会让「内容变了、引用没变」⇒ 缓存端出上一帧（刀70）。
+  const 收过 = model.entries.map((e) => (e.running === true ? { ...e, running: false } : e))
+  const last = 收过[收过.length - 1]
+  let entries = 收过
   if (last !== undefined && last.role === 'assistant') {
-    last.text += tail // 残留半行并入（先前 applyStreamDelta 未固化部分）
-    if (!last.text.trim()) last.text = reply
+    // 残留半行并入（先前 applyStreamDelta 未固化部分）
+    const 文本 = last.text + tail
+    entries = [...收过.slice(0, -1), { ...last, text: 文本.trim() ? 文本 : reply }]
   } else {
     // 没有正文草稿可并：**reply 优先、残尾兜底**（reply 是这一轮的权威全文，残尾只是流式累积的
     // 最后一截——宿主既流式又给了 reply 时，取 reply 才不丢中间的内容）。
     // **两者都空就不落条目**——空条目会在消息区多留一行空白（一轮里只有工具调用、模型没说话时就会踩到）。
     const 文本 = reply.trim() !== '' ? reply : tail
-    if (文本.trim() !== '') next.entries.push({ role: 'assistant', text: 文本 })
+    if (文本.trim() !== '') entries = [...收过, { role: 'assistant', text: 文本 }]
   }
-  return next
+  return { ...model, streamTail: '', busy: false, entries }
 }
 
 /** 系统条目（刀9：命令输出/提示）。独立 role ⇒ 不走 markdown，也不会被当成 assistant 草稿。 */
 export function pushSystem(model: TuiModel, text: string): TuiModel {
-  const next: TuiModel = { ...model }
-  next.entries.push({ role: 'system', text })
-  return next
+  return { ...model, entries: [...model.entries, { role: 'system', text }] }
 }
 
 /** 清空消息区（刀9 `/clear`）：**只清屏上条目**，会话日志（事件流）不动——真相在日志里，不在屏上。 */
@@ -209,13 +214,14 @@ export function clearMessages(model: TuiModel): TuiModel {
  * 实帧（2026-10-16，刀18 的截帧）量到的就是这一条：屏上印成
  * `先看一下缓存 key 是怎么算的## 排查结论`，前一轮的话和后一轮的标题粘成一行。
  */
-function 固化流式尾(model: TuiModel): void {
+function 固化流式尾(model: TuiModel): TuiModel {
   const tail = model.streamTail
-  if (tail === '') return
-  model.streamTail = ''
+  if (tail === '') return model
   const last = model.entries[model.entries.length - 1]
-  if (last !== undefined && last.role === 'assistant' && last.running) last.text += tail
-  else model.entries.push({ role: 'assistant', text: tail, running: true })
+  if (last !== undefined && last.role === 'assistant' && last.running) {
+    return { ...model, streamTail: '', entries: [...model.entries.slice(0, -1), { ...last, text: last.text + tail }] }
+  }
+  return { ...model, streamTail: '', entries: [...model.entries, { role: 'assistant', text: tail, running: true }] }
 }
 
 /** 工具调用开始（spec/tui.md 刀3）：追加一条 running 工具行，按 `toolId` 待结果配对。 */
@@ -223,12 +229,13 @@ export function pushToolCall(
   model: TuiModel,
   e: { toolCallId: string; toolName: string; summary: string },
 ): TuiModel {
-  const next: TuiModel = { ...model }
-  固化流式尾(next)
-  next.entries.push({
-    role: 'tool', text: '', toolId: e.toolCallId, toolName: e.toolName, toolSummary: e.summary, toolStatus: 'running',
-  })
-  return next
+  const 固过 = 固化流式尾(model)
+  return {
+    ...固过,
+    entries: [...固过.entries, {
+      role: 'tool', text: '', toolId: e.toolCallId, toolName: e.toolName, toolSummary: e.summary, toolStatus: 'running',
+    }],
+  }
 }
 
 /**
@@ -236,17 +243,14 @@ export function pushToolCall(
  * `preview` 缺省空串 = 只有状态没有正文（不解正文的宿主）；新结果一律**从折叠起**（展开状态是人的当下意图，不跨卡复用）。
  */
 export function resolveTool(model: TuiModel, toolCallId: string, ok: boolean, preview = ''): TuiModel {
-  const next: TuiModel = { ...model }
-  for (let i = next.entries.length - 1; i >= 0; i--) {
-    const e = next.entries[i]
-    if (e && e.role === 'tool' && e.toolId === toolCallId && e.toolStatus === 'running') {
-      e.toolStatus = ok ? 'ok' : 'fail'
-      e.toolPreview = preview
-      e.toolExpanded = false
-      break
+  for (let i = model.entries.length - 1; i >= 0; i--) {
+    const e = model.entries[i]
+    if (e !== undefined && e.role === 'tool' && e.toolId === toolCallId && e.toolStatus === 'running') {
+      const 换 = { ...e, toolStatus: ok ? 'ok' as const : 'fail' as const, toolPreview: preview, toolExpanded: false }
+      return { ...model, entries: [...model.entries.slice(0, i), 换, ...model.entries.slice(i + 1)] }
     }
   }
-  return next
+  return model
 }
 
 /** 该条目有没有可折叠的正文（刀13 的工具卡 / 刀15 的思维链）。 */
@@ -401,6 +405,43 @@ export function 起手提示(宽?: number, 身份?: string): string[] {
 }
 
 /**
+ * **消息区的渲染缓存（刀70）**：两级，都是 `WeakMap`（键是对象引用 ⇒ 条目被换掉时自动回收，
+ * 不必手工算容量；长会话不该把旧行一直攒着——那是 dsh-TUI 记下的坑）。
+ *
+ * ① **条目级**（键 = 单个 `TuiEntry`）：这条内容没变就复用它的行；
+ * ② **整块级**（键 = `entries` 数组引用）：**滚动**只改 `scrollTop`/`follow`，`entries` 不变 ⇒
+ *    整段行一次命中，`bodyLines` 变成 O(1)。改动前的实测（200 条消息、5257 行）：
+ *    滚一格 16.6ms（每格要算两遍全量折行），滚动 20 格 332ms——触控板一次手势连发十几格 ⇒ 卡顿。
+ *
+ * **前提是 `entries` 必须不可变**（本文件刀70 起全体遵守）：缓存按**引用**认「内容变没变」，
+ * 原地 `push`/`text +=` 会让引用不变而内容变了 ⇒ 缓存把上一帧的行端出来（屏上少内容，且查不出原因）。
+ *
+ * 键里必带 `主题.name + 宽`：只按引用会跨主题/跨宽度端出旧 ANSI（刀19/刀31 各踩过一次）。
+ * **返回的数组只读**——它现在是共享的，调用方拿去改会污染缓存（`visibleBodyLines` 只 `slice`）。
+ */
+const 条目缓存 = new WeakMap<TuiEntry, Map<string, string[]>>()
+const 整块缓存 = new WeakMap<readonly TuiEntry[], Map<string, string[]>>()
+/** 观测口（判据用）：两级缓存各命中/未命中多少次。**不是读数面板的素材**，只给测试判「缓存到底有没有生效」。 */
+export const 屏幕缓存统计 = { 命中: 0, 未命中: 0, 条目命中: 0, 条目未命中: 0 }
+
+/** 一条条目的行（带条目级缓存）。零行 = 这个条目不上屏（例如空思维链块）。 */
+function 条目行(e: TuiEntry, 主题: Theme, 宽?: number): string[] {
+  const 键 = `${主题.name}\u0000${宽 ?? ''}`
+  let 表 = 条目缓存.get(e)
+  if (表 === undefined) { 表 = new Map<string, string[]>(); 条目缓存.set(e, 表) }
+  const 有 = 表.get(键)
+  if (有 !== undefined) { 屏幕缓存统计.条目命中 += 1; return 有 }
+  屏幕缓存统计.条目未命中 += 1
+  const 块 = e.role === 'reasoning'
+    ? reasoningLines(e, 主题, 宽)
+    : e.role === 'tool'
+      ? toolLines(e, 主题, 宽)
+      : e.role === 'assistant' ? assistantLines(e, 主题, 宽) : plainLines(e, 宽)
+  表.set(键, 块)
+  return 块
+}
+
+/**
  * 消息区行（header 与底部输入/footer 之外）——滚动的对象。每条 = 标记 + 正文，
  * 条目之间**留一行空隙**（实帧里它们首尾相接、读成一整片）。
  *
@@ -409,30 +450,34 @@ export function 起手提示(宽?: number, 身份?: string): string[] {
  * 都按**行数**算 —— 折行留在渲染层就会出现「状态栏的读数与屏上对不上、滚不到末尾」。
  */
 export function bodyLines(model: TuiModel, 主题: Theme = DARK, 宽?: number): string[] {
-  const lines: string[] = []
   // 空会话（刀27/刀48）：一个条目、一截残尾都没有 ⇒ 摆起手横幅 + 入口提示。它**不进** `entries`
   // （不是会话内容、不落日志），只是这一屏的兜底画法；`/clear` 之后也回到这里（那时同样是一个空会话）。
   if (空会话(model)) return 起手提示(宽, model.身份)
-  /** 追加一个条目（非首个之前留一行空隙）；空条目（零行）不留空隙。 */
-  const 条目 = (块: string[]): void => {
-    if (块.length === 0) return
-    if (lines.length > 0) lines.push('')
-    lines.push(...块)
+  const 键 = `${主题.name}\u0000${宽 ?? ''}`
+  let 表 = 整块缓存.get(model.entries)
+  if (表 === undefined) { 表 = new Map<string, string[]>(); 整块缓存.set(model.entries, 表) }
+  let 主体 = 表.get(键)
+  if (主体 === undefined) {
+    屏幕缓存统计.未命中 += 1
+    主体 = []
+    for (const e of model.entries) {
+      const 块 = 条目行(e, 主题, 宽)
+      // 条目之间留一行空隙；空条目（零行）不留空隙
+      if (块.length === 0) continue
+      if (主体.length > 0) 主体.push('')
+      主体.push(...块)
+    }
+    表.set(键, 主体)
+  } else {
+    屏幕缓存统计.命中 += 1
   }
-  for (const e of model.entries) {
-    if (e.role === 'reasoning') { 条目(reasoningLines(e, 主题, 宽)); continue }
-    if (e.role === 'tool') { 条目(toolLines(e, 主题, 宽)); continue }
-    if (e.role === 'assistant') { 条目(assistantLines(e, 主题, 宽)); continue }
-    条目(plainLines(e, 宽))
-  }
-  if (model.streamTail) {
-    // 残尾属于尾部那条对话草稿（模型还没写到换行）：紧接着它续行，不另起一段。
-    const last = model.entries[model.entries.length - 1]
-    const 挂续行 = last !== undefined && last.role === 'assistant' && last.running
-    if (lines.length > 0 && !挂续行) lines.push('')
-    lines.push(...挂标(mark(GLYPH.assistant), CONTINUATION, model.streamTail + (model.busy ? ' ▊' : ''), 宽))
-  }
-  return lines
+  if (model.streamTail === '') return 主体
+  // 残尾属于尾部那条对话草稿（模型还没写到换行）：紧接着它续行，不另起一段。
+  // **它不进缓存**：这一截每帧都在长，进缓存就等于每帧让整块失效（那正是刀70 之前的样子）。
+  const last = model.entries[model.entries.length - 1]
+  const 挂续行 = last !== undefined && last.role === 'assistant' && last.running
+  const 尾 = 挂标(mark(GLYPH.assistant), CONTINUATION, model.streamTail + (model.busy ? ' ▊' : ''), 宽)
+  return 主体.length > 0 && !挂续行 ? [...主体, '', ...尾] : [...主体, ...尾]
 }
 
 /**
