@@ -296,6 +296,22 @@ const server = createServer((req, res) => {
         finish = 'tool_calls'
       }
     }
+    if (mode === 'tool-slow') {
+      // 刀85：让一个工具**真的跑几秒**——状态栏的「⏱ bash 3.4s」得有东西可数。
+      // `bash` 会走 Guardian 的确认条（与刀58 同一条路），e2e 里要先按 y 它才真跑。
+      let 有工具结果 = false
+      try { 有工具结果 = JSON.parse(body).messages.some((m) => m.role === 'tool') } catch { 有工具结果 = false }
+      if (!有工具结果) {
+        message = {
+          role: 'assistant',
+          content: '跑个慢命令',
+          tool_calls: [{ id: 'slow1', type: 'function', function: { name: 'bash', arguments: JSON.stringify({ command: `sleep ${process.env.MOCK_LLM_SLEEP_S ?? '4'}` }) } }],
+        }
+        finish = 'tool_calls'
+      } else {
+        message = { role: 'assistant', content: '跑完了。' }
+      }
+    }
     if (mode === 'tool-big') {
       let 有工具结果 = false
       try { 有工具结果 = JSON.parse(body).messages.some((m) => m.role === 'tool') } catch { 有工具结果 = false }

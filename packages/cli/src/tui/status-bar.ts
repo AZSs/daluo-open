@@ -44,6 +44,8 @@ export interface StatusInput {
    * 那时屏上会出现「读数说 12–33，画出来的却是另外 22 行」这种最难查的错。
    */
   scroll?: { top: number; height: number; total: number; 新?: number }
+  /** 正在跑的那个工具（刀85）：`bash` + 已跑多久。工具执行期间屏上静止，这一格是「它还活着」的证据。 */
+  running?: { name: string; ms: number }
   /**
    * vim 模式的当前档（`spec/tui.md` 刀24；`undefined` = vim 没开 ⇒ 整段不出现）。
    * 它进**必留**段：普通态下敲字是命令、不进草稿——这一行不说，用户就是「敲了半天没反应」。
@@ -136,6 +138,17 @@ export function scrollSegment(s: { top: number; height: number; total: number; �
 }
 
 /**
+ * 正在跑的工具（刀85）：`⏱ bash 3.4s`。
+ *
+ * 时间用 `formatDuration`（与「上轮 3.4s」同一个印法）：两个时间读数印成两种样子，
+ * 用户会以为是两种量（本仓刀43 的老账）。工具名按 16 列裁——`mcp__very-long-server__tool`
+ * 这种名字会把整行吃掉，而这一段不是必留项。
+ */
+export function runningToolSegment(r: { name: string; ms: number }): string {
+  return `⏱ ${clipToWidth(r.name, 16)} ${formatDuration(r.ms)}`
+}
+
+/**
  * 这几段的**文案口径**（刀43）：`/status` 面板也读这一份。
  *
  * 为什么必须同一份：状态栏是「装不下就从尾部丢」的一行读数（见文件头③），窄终端下分支/耗时/成本
@@ -183,6 +196,9 @@ export function statusLine(input: StatusInput, width?: number): string {
   // 窄屏上把它们挤掉换这一格是划算的（「从这里往下还有多少」直接决定再按几下）。
   const 滚动全档 = input.scroll === undefined ? undefined : scrollSegment(input.scroll)
   if (滚动全档 !== undefined) 可选.push(滚动全档)
+  // 正在跑的工具（刀85）：排在 `↕` 之后、后台之前——「在跑什么、跑了多久」与「我在第几行」
+  // 是同一档的当下事实（都与「现在」有关），后台子代理答的是「这轮结束了但还有东西在烧」。
+  if (input.running !== undefined) 可选.push(runningToolSegment(input.running))
   // 后台子代理**最先**（见 `StatusInput.background` 的理由）：它是「这轮结束了但还有东西在跑」
   if (input.background !== undefined && input.background.length > 0) 可选.push(backgroundSegment(input.background))
   if (input.context !== undefined) 可选.push(`ctx ${contextSegment(input.context)}`)
