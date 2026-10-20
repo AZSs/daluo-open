@@ -92,6 +92,19 @@ export interface ModelDelta {
   readonly text: string
 }
 
+/**
+ * 工具事件的**归属**（刀73）：`kind` 与 `AskOrigin.kind` 同族（同一套「谁在问」的身份概念），
+ * 外加 `verify`（验证者不是 AskOrigin 的一种：它不发起提问，但它的工具同样会跑十几分钟）。
+ *
+ * `id` 是**子会话 id**（子代理 `sub-<uuid>` / `workflowId/nodeId` / 成员名），`label` 是给人看的一小段
+ * （角色名优先，否则派活的那句话）——UI 只印 `label`，`id` 留给排障与日志对照。
+ */
+export interface ToolEventAgent {
+  kind: 'subagent' | 'workflow-node' | 'teammate' | 'verify'
+  id: string
+  label?: string
+}
+
 export interface RunInput {
   prompt: string
   /** 用户随这句附上的图（刀72）：**只记引用**（字节已由调用方落盘）；进 `message/user`，投影侧按视觉能力定发不发。 */
@@ -288,10 +301,14 @@ export interface RunInput {
   /**
    * 工具执行进度回调（spec/agent-complete.md G2）：工具真正执行前/后外发，
    * 供 CLI/TUI 显示「正在做什么」（此前一次 tool 循环屏幕静止数十秒）。
+   *
+   * `agent`（刀73）：这条事件是**谁**跑的。`undefined` = 主代理自己；有值 = 子执行体
+   * （子代理 / 验证者 / 团队成员）。此前子执行体的事件原样混进这条流，屏上看起来
+   * 「主代理莫名其妙调了一堆工具」——归属是**订阅方唯一能分清「谁在动」的信息**，必须随事件走。
    */
-  onToolCall?: (event: { toolCallId: string; toolName: string; summary: string }) => void
+  onToolCall?: (event: { toolCallId: string; toolName: string; summary: string; agent?: ToolEventAgent }) => void
   /** 工具执行结束回调（G2）：含成败——失败也外发（不静默）。`preview` = 结果正文预览（刀13）。 */
-  onToolResult?: (event: { toolCallId: string; toolName: string; ok: boolean; summary: string; preview: string }) => void
+  onToolResult?: (event: { toolCallId: string; toolName: string; ok: boolean; summary: string; preview: string; agent?: ToolEventAgent }) => void
   /**
    * 会话日志恢复时发生 torn tail 截断（G3）：末行写一半被容忍时告知——
    * 不静默丢数据，调用方可提示用户「日志尾部有 X 行被跳过」。
@@ -576,9 +593,17 @@ export class AgentRunner {
     // registry.child()/restrict() 预留批5 异步 subagent 再接线）；annotate 串行落 start/report。
     // 子代理/工作流共享的 runSubagent：跑独立子会话（复用 this.run）。子 run 不 enableSubagent/enableWorkflow → 天然单层防递归。
     // sessionId 可注入（workflow 传规范名 workflowId/nodeId）；缺省 randomUUID 防并行同毫秒撞号。
-    const runSubagent = ({ prompt, logFile, tools, sessionId, signal, messageInbox, roleModel, extraSystem, cwd, origin, onToolCall: 子进度, onToolResult: 子结果 }: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal; messageInbox?: () => InboxMessage | undefined; roleModel?: string; extraSystem?: string; cwd?: string; origin?: Omit<import('../session/event/schema.ts').AskOrigin, 'childSessionId' | 'parentSessionId'>; onToolCall?: (event: { toolCallId: string; toolName: string; summary: string }) => void; onToolResult?: (event: { toolCallId: string; toolName: string; ok: boolean; summary: string; preview: string }) => void }) => {
+    const runSubagent = ({ prompt, logFile, tools, sessionId, signal, messageInbox, roleModel, extraSystem, cwd, origin, 静默, onToolCall: 子进度, onToolResult: 子结果 }: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal; messageInbox?: () => InboxMessage | undefined; roleModel?: string; extraSystem?: string; cwd?: string; origin?: Omit<import('../session/event/schema.ts').AskOrigin, 'childSessionId' | 'parentSessionId'>; 静默?: boolean; onToolCall?: (event: { toolCallId: string; toolName: string; summary: string }) => void; onToolResult?: (event: { toolCallId: string; toolName: string; ok: boolean; summary: string; preview: string }) => void }) => {
       // 子会话 id 只算**一次**：它同时是子 run 的 sessionId 与来源里的 childSessionId（两处必须同值）
       const 子会话 = sessionId ?? `sub-${randomUUID()}`
+      // 归属（刀73）：谁在跑的事件，标签就用来源里那份「谁在问」的事实（角色名优先，其次派活那句话）
+      const 归属: ToolEventAgent = {
+        kind: origin?.kind ?? 'subagent',
+        id: 子会话,
+        ...(origin?.agentType !== undefined
+          ? { label: origin.agentType }
+          : origin?.description !== undefined ? { label: origin.description } : {}),
+      }
       const 子compact = childCompactBudget(input.compact, roleModel, input.compactForModel)
       return this.run({
         prompt,
@@ -598,20 +623,24 @@ export class AgentRunner {
         ...(input.cacheBreakpoints ? { cacheBreakpoints: true } : {}),
         ...(input.invariants ? { invariants: true } : {}), // 请求不变式检查继承（同 toolResultsDir）
         ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 子运行继承项目规范（同 toolResultsDir）
-        // 进度转发（对齐 peer，`G5-15`）**组合**：子代理自己要看进度（看门狗当「有进展」信号），父级显示也不断。
+        // 进度转发（对齐 peer，`G5-15`）**组合**：子代理自己要看进度（看门狗当「有进展」信号），父级显示也**带着归属**。
+        //
+        // `静默` = **后台**子代理（刀73）：它可能在父 run 收尾之后还在跑，那时再往父通道推事件，屏上就会在
+        // 「回合已结束」之后继续冒工具行，而那些 `toolCallId` 在父会话日志里根本不存在（回放即消失）。
+        // 后台的进度该由 `task_list` 查、由后台读数显示，而不是混进主消息流——所以它只喂看门狗，不外发。
         ...(input.onToolCall !== undefined || 子进度 !== undefined
           ? {
             onToolCall: (e: { toolCallId: string; toolName: string; summary: string }) => {
-              input.onToolCall?.(e)
               子进度?.(e)
+              if (静默 !== true) input.onToolCall?.({ ...e, agent: 归属 })
             },
           }
           : {}),
         ...(input.onToolResult !== undefined || 子结果 !== undefined
           ? {
             onToolResult: (e: { toolCallId: string; toolName: string; ok: boolean; summary: string; preview: string }) => {
-              input.onToolResult?.(e)
               子结果?.(e)
+              if (静默 !== true) input.onToolResult?.({ ...e, agent: 归属 })
             },
           }
           : {}),
@@ -707,9 +736,14 @@ export class AgentRunner {
             ...(input.cacheBreakpoints ? { cacheBreakpoints: true } : {}),
             ...(input.invariants ? { invariants: true } : {}), // 请求不变式检查继承（同 toolResultsDir）
             ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 子运行继承项目规范（同 toolResultsDir）
-            // 进度转发：验证者常跑十几分钟（实测 16–37 分钟），不转发等于父级全程黑屏
-            ...(input.onToolCall ? { onToolCall: input.onToolCall } : {}),
-            ...(input.onToolResult ? { onToolResult: input.onToolResult } : {}),
+            // 进度转发：验证者常跑十几分钟（实测 16–37 分钟），不转发等于父级全程黑屏。
+            // 但**必须带归属**（刀73）：不加就是「主代理莫名其妙在跑测试」——验证者是另一个会话。
+            ...(input.onToolCall
+              ? { onToolCall: (e: { toolCallId: string; toolName: string; summary: string }) => input.onToolCall?.({ ...e, agent: { kind: 'verify' as const, id } }) }
+              : {}),
+            ...(input.onToolResult
+              ? { onToolResult: (e: { toolCallId: string; toolName: string; ok: boolean; summary: string; preview: string }) => input.onToolResult?.({ ...e, agent: { kind: 'verify' as const, id } }) }
+              : {}),
           })
           return {
             reply: result.reply,
@@ -814,9 +848,14 @@ export class AgentRunner {
               ...(input.cacheBreakpoints ? { cacheBreakpoints: true } : {}),
               ...(input.invariants ? { invariants: true } : {}), // 请求不变式检查继承（同 toolResultsDir）
               ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 子运行继承项目规范（同 toolResultsDir）
-              // 成员执行对 UI 可见（不静默）；torn tail 也告知（成员会话同样可能崩溃残行）
-              ...(input.onToolCall ? { onToolCall: input.onToolCall } : {}),
-              ...(input.onToolResult ? { onToolResult: input.onToolResult } : {}),
+              // 成员执行对 UI 可见（不静默）——**带归属**（刀73）：成员是与 Lead 并行的另一个会话，
+              // 不加归属时屏上就是「Lead 自己在跑一堆命令」。
+              ...(input.onToolCall
+                ? { onToolCall: (e: { toolCallId: string; toolName: string; summary: string }) => input.onToolCall?.({ ...e, agent: { kind: 'teammate' as const, id: name, label: name } }) }
+                : {}),
+              ...(input.onToolResult
+                ? { onToolResult: (e: { toolCallId: string; toolName: string; ok: boolean; summary: string; preview: string }) => input.onToolResult?.({ ...e, agent: { kind: 'teammate' as const, id: name, label: name } }) }
+                : {}),
               ...(input.onTruncated ? { onTruncated: input.onTruncated } : {}),
               // 「比代码新」的条目被跳过也告知（成员会话同样是真会话，G3-19）
               ...(input.onIgnored ? { onIgnored: input.onIgnored } : {}),

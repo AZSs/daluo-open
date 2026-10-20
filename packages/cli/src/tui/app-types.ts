@@ -27,7 +27,17 @@ import type { PermissionRule, SessionGrants } from '@daluo/core/internal'
 /** 工具事件（结构透传 core 的 onToolCall/onToolResult——spec/tui.md 刀3）。
  *  `preview`（刀13）= 结果正文预览（core 已按 `PREVIEW_CHARS` 裁成「头+省略标记+尾」）；
  *  **必填**：core 一定给（哪怕空串），壳这边缺了就画不出卡片正文——缺了会当场是类型错。 */
-export interface ToolCallEvent { toolCallId: string; toolName: string; summary: string }
+/**
+ * 工具事件的**归属**（刀73）：与 core 的 `ToolEventAgent` 同形。`undefined` = 主代理自己；
+ * 有值 = 某个子执行体（子代理 / 验证者 / 团队成员）——**同一批 `onToolCall` 里混着三种来源**，
+ * 少了它，屏上看起来就是「主代理莫名其妙调了一堆工具」。
+ */
+export interface ToolEventAgent {
+  kind: 'subagent' | 'workflow-node' | 'teammate' | 'verify'
+  id: string
+  label?: string
+}
+export interface ToolCallEvent { toolCallId: string; toolName: string; summary: string; agent?: ToolEventAgent }
 export interface ToolResultEvent extends ToolCallEvent { ok: boolean; preview: string }
 
 /**

@@ -4,12 +4,19 @@
     "packages/server/src/ui/page.js": 7642,
     "packages/server/src/server.ts": 4403,
     "packages/core/src/agent/team/service.ts": 1531,
-    "packages/core/src/agent/runner.ts": 1264,
+    "packages/core/src/agent/runner.ts": 1303,
     "packages/core/src/session/event/schema.ts": 1194,
     "packages/core/src/terminal/session.ts": 819,
     "packages/core/src/session/storage/jsonl.ts": 809
   },
   "notes": [
+    {
+      "date": "2026-10-20",
+      "file": "packages/core/src/agent/runner.ts",
+      "from": 1264,
+      "to": 1303,
+      "reason": "刀73 入账（+39 行）：工具事件的**归属**（ToolEventAgent 类型 + 三处转发各自打标 + 后台子代理的 `静默` 闸）。为什么必须在 runner.ts：`onToolCall`/`onToolResult` 是 RunInput 契约、三处转发（子代理/验证者/团队成员）都在 run() 内，标签只有这一层同时拿得到「谁在跑」与「哪条事件」。为什么 +39 而不是拆文件：类型声明 13 行（无逻辑可拆）+ 三处转发各由一个裸引用变成「带 agent 的回调」并在回调类型上显式写参数（不写就得 `as`，那是把契约说小）+ 两段说明为什么必须带归属的注释；真正能压的是注释，但「为什么后台要静默」这条一旦不写，下一个人就会把它当多余的闸删掉（那正是本刀修的 bug）。下次再动本文件前先把 verify/member 两处转发抽成 `tagForwarder(agent)` 小助手（两处形状完全一样，可省 ~8 行）。"
+    },
     {
       "date": "2026-10-19",
       "file": "packages/core/src/session/event/schema.ts",

@@ -103,7 +103,7 @@ export function resolveSubagentRoles(input: {
 
 export interface SubagentDeps {
   /** 跑子代理（装配方注入 AgentRunner 复用——独立 session/EventLog，工具不 self-spawn 防环）。sessionId 可注入（规范名）。signal = 外部取消。messageInbox = 运行中续写消息邮箱。llm/extraSystem = R9 角色的模型与 persona。origin = 子运行发起的权限请求的来源（「谁在问」这一半，见 `spec/permission-provenance.md`）。 */
-  runSubagent: (input: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal; messageInbox?: () => InboxMessage | undefined; roleModel?: string; extraSystem?: string; cwd?: string; origin?: Omit<AskOrigin, 'childSessionId' | 'parentSessionId'>; onToolCall?: (event: { toolCallId: string; toolName: string; summary: string }) => void; onToolResult?: (event: { toolCallId: string; toolName: string; ok: boolean; summary: string }) => void }) => Promise<RunOutput>
+  runSubagent: (input: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal; messageInbox?: () => InboxMessage | undefined; roleModel?: string; extraSystem?: string; cwd?: string; origin?: Omit<AskOrigin, 'childSessionId' | 'parentSessionId'>; /** **后台**子代理：事件不外发给父（刀73，理由见 runner 的转发处）。 */ 静默?: boolean; onToolCall?: (event: { toolCallId: string; toolName: string; summary: string }) => void; onToolResult?: (event: { toolCallId: string; toolName: string; ok: boolean; summary: string }) => void }) => Promise<RunOutput>
   /** 向主会话落 subagent 事件（装配方注入：补 sessionId/seq/ts + promise chain 串行化，防并行 tool-call 撞 seq）。 */
   annotate: (event: EventBody) => Promise<void>
   /** 子代理可用工具全集（缺省纯文本；装配方传主代理工具集，工具 run 内可按 input.tools 子集过滤）。 */
@@ -374,6 +374,7 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
               tools: 隔离工具,
               sessionId: subagentId,
               signal: 后台.signal,
+              静默: true, // 后台：父通道不接它的事件（父 run 可能早已收尾，见 runner 转发处）
               onToolCall: () => 后台.watchdog.progress(),
               onToolResult: () => 后台.watchdog.progress(),
               ...(隔离路径 !== undefined ? { cwd: 隔离路径 } : {}),
