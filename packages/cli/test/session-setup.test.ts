@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AgentRunner, EventLog, LlmClient, SESSION_COMPACT_BUDGET } from '@daluo/core'
-import { loadSettingsSync, saveSettings, setSetting, SETTING_PERMISSION_RULES, SETTING_PRICING_MODELS } from '@daluo/core/internal'
+import { loadSettingsSync, saveSettings, setSetting, SETTING_PERMISSION_RULES, SETTING_PRICING_MODELS, 解析权限规则, type PermissionRule } from '@daluo/core/internal'
 import { createConfirmChannel, dangerModeFromEnv, pluginLoadDeadlineMsFromEnv, setupSession } from '../src/cli-shared.ts'
 
 /**
@@ -511,6 +511,44 @@ describe('显式加只读根（刀64 /allow-dir）', () => {
   })
 })
 
+/** 假 LLM（两个「规则表」判据共用：刀66 读侧 / 刀67b 写侧）：只发一次指定的工具调用，然后收尾。 */
+function 发一次(toolName: string, args: Record<string, unknown>): LlmClient {
+  let n = 0
+  const fetchMock = (async () => {
+    n += 1
+    const message = n === 1
+      ? {
+          role: 'assistant', content: '动手',
+          tool_calls: [{ id: 'c1', type: 'function', function: { name: toolName, arguments: JSON.stringify(args) } }],
+        }
+      : { role: 'assistant', content: '完了' }
+    return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: n === 1 ? 'tool_calls' : 'stop', message }] }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }) as unknown as typeof fetch
+  return new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+}
+
+/** 跑一轮，返回工具结果与「问过什么」。`ask` 缺省 = 走到确认就当场红（证明没问）。 */
+async function 跑一轮(
+  s: Awaited<ReturnType<typeof setupSession>>,
+  toolName: string,
+  args: Record<string, unknown>,
+  ask?: (q: string) => Promise<boolean>,
+): Promise<{ output: unknown; 问题: string[] }> {
+  const 问题: string[] = []
+  const logFile = join(await tempDir(), 's.jsonl')
+  await new AgentRunner().run({
+    prompt: '动手', sessionId: 's1', logFile, llm: 发一次(toolName, args),
+    decision: s.decision, tools: [...s.tools],
+    ...(ask === undefined ? {} : { askUser: async (q: string) => { 问题.push(q); return ask(q) } }),
+    requireGoalCompletion: false,
+    requireVerifiedCompletion: false,
+  })
+  const log = await EventLog.restore(logFile)
+  const e = log.snapshot().find((ev) => ev.type === 'tool/result')
+  return { output: e?.type === 'tool/result' ? e.output : undefined, 问题 }
+}
+
 /**
  * **用户权限规则表**（刀66，`spec/permission-response.md` 演进）：设置里的 `permission.rules`
  * 一路走到 policy（装配 → 每次 dispatch），手写就有用、不必等某个按钮。
@@ -519,44 +557,6 @@ describe('显式加只读根（刀64 /allow-dir）', () => {
  * （文件真写了 / 真拒了）；③ 坏值丢掉之后**好项照常生效**（手改坏的设置不该让产品变哑）。
  */
 describe('用户权限规则表（刀66 permission.rules）', () => {
-  /** 假 LLM：只发一次指定的工具调用，然后收尾。 */
-  function 发一次(toolName: string, args: Record<string, unknown>): LlmClient {
-    let n = 0
-    const fetchMock = (async () => {
-      n += 1
-      const message = n === 1
-        ? {
-            role: 'assistant', content: '动手',
-            tool_calls: [{ id: 'c1', type: 'function', function: { name: toolName, arguments: JSON.stringify(args) } }],
-          }
-        : { role: 'assistant', content: '完了' }
-      return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: n === 1 ? 'tool_calls' : 'stop', message }] }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } })
-    }) as unknown as typeof fetch
-    return new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
-  }
-
-  /** 跑一轮，返回工具结果与「问过什么」。`ask` 缺省 = 走到确认就当场红（证明没问）。 */
-  async function 跑一轮(
-    s: Awaited<ReturnType<typeof setupSession>>,
-    toolName: string,
-    args: Record<string, unknown>,
-    ask?: (q: string) => Promise<boolean>,
-  ): Promise<{ output: unknown; 问题: string[] }> {
-    const 问题: string[] = []
-    const logFile = join(await tempDir(), 's.jsonl')
-    await new AgentRunner().run({
-      prompt: '动手', sessionId: 's1', logFile, llm: 发一次(toolName, args),
-      decision: s.decision, tools: [...s.tools],
-      ...(ask === undefined ? {} : { askUser: async (q: string) => { 问题.push(q); return ask(q) } }),
-      requireGoalCompletion: false,
-      requireVerifiedCompletion: false,
-    })
-    const log = await EventLog.restore(logFile)
-    const e = log.snapshot().find((ev) => ev.type === 'tool/result')
-    return { output: e?.type === 'tool/result' ? e.output : undefined, 问题 }
-  }
-
   /** 把规则写进 `configHome/settings.json`（与 `--save` 落的是同一个键）。 */
   async function 写规则(home: string, rules: unknown): Promise<void> {
     const f = join(home, 'settings.json')
@@ -627,6 +627,85 @@ describe('用户权限规则表（刀66 permission.rules）', () => {
       const r = await 跑一轮(s, 'read_file', { path: 目标 }, async () => { throw new Error('不该问') })
       expect(r.问题).toEqual([])
       expect(JSON.stringify(r.output)).toContain('STILL')
+    } finally {
+      await s.assembly.close()
+      await s.decision.fiber.dispose()
+    }
+  })
+})
+
+/**
+ * **「总是允许（写进设置）」的落盘口**（刀67b，`spec/permission-response.md` 演进）：
+ * 确认条上那一档点了之后，装配方要**两件事一起做完**——内存那份立刻生效、盘上也真有。
+ *
+ * 这一层判的是装配方的责任，不是 UI：按钮有没有摆上屏、按键映射对不对由 `tui-prompt.test.ts`
+ * 与真 pty e2e 管（`tui-interactive-e2e.test.ts` 的刀67b）。
+ */
+describe('persistPermissionRule（刀67b 写侧）', () => {
+  const 规则 = (外部: string): PermissionRule => ({ action: 'allow', tool: 'read_file', prefix: 外部 })
+
+  it('★ 写一条规则 ⇒ 盘上有它，且**同一个会话的下一轮不再问**（内存那份与 policy 是同一个数组）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const 外部 = await tempDir()
+    const 目标 = join(外部, 'n.txt')
+    await writeFile(目标, 'WIRE\n', 'utf8')
+    const s = await setupSession({ cwd, env: ENV, sessionId: 's1', configHome: home })
+    try {
+      // ① 动手之前：跨根读照问（对照组，证明后面的「不问」是这条规则带来的）
+      const r0 = await 跑一轮(s, 'read_file', { path: 目标 }, async () => false)
+      expect(r0.问题, '没有规则时本来要问').toHaveLength(1)
+
+      // ② 落盘（= 用户点了「总是允许（写进设置）」）
+      const 写 = await s.persistPermissionRule(规则(外部))
+      expect(写.文件, '★ 要交回写到哪个文件（持久化必须可追溯）').toContain('settings.json')
+      expect(写.已在).toBe(false)
+
+      // ③ ★ 同一个会话里，下一次就不再问 —— 不需要重启、不需要重装配
+      const r1 = await 跑一轮(s, 'read_file', { path: 目标 }, async () => { throw new Error('已写进规则，不该问') })
+      expect(r1.问题, '★ 内存那份即时生效').toEqual([])
+      expect(JSON.stringify(r1.output), '★ 真读到了').toContain('WIRE')
+
+      // ④ 盘上也真有（跨会话的那一半）
+      const 盘 = loadSettingsSync(join(home, 'settings.json'))
+      expect(解析权限规则(盘.values[SETTING_PERMISSION_RULES])).toEqual([规则(外部)])
+    } finally {
+      await s.assembly.close()
+      await s.decision.fiber.dispose()
+    }
+  })
+
+  it('★ 同一条规则写两次：第二次 `已在` 为真、盘上不重复（幂等）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const s = await setupSession({ cwd, env: ENV, sessionId: 's1', configHome: home })
+    try {
+      expect((await s.persistPermissionRule(规则('/a/b'))).已在).toBe(false)
+      expect((await s.persistPermissionRule(规则('/a/b'))).已在, '★ 幂等').toBe(true)
+      const 盘 = loadSettingsSync(join(home, 'settings.json'))
+      expect(解析权限规则(盘.values[SETTING_PERMISSION_RULES])).toHaveLength(1)
+    } finally {
+      await s.assembly.close()
+      await s.decision.fiber.dispose()
+    }
+  })
+
+  it('★ 写盘前**重新读**设置：用户手改的那些条目不会被装配时的旧快照覆盖', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    // 装配**之前**盘上就有一条（装配时读进 policy 的那份）
+    const 手写: PermissionRule = { action: 'deny', tool: 'bash', prefix: 'rm' }
+    const f = join(home, 'settings.json')
+    await saveSettings(f, setSetting(loadSettingsSync(f), SETTING_PERMISSION_RULES, [手写]))
+    const s = await setupSession({ cwd, env: ENV, sessionId: 's1', configHome: home })
+    try {
+      // 装配**之后**用户又手改了一次（另一个终端里编辑）
+      const 后加的: PermissionRule = { action: 'allow', tool: 'web_fetch' }
+      await saveSettings(f, setSetting(loadSettingsSync(f), SETTING_PERMISSION_RULES, [手写, 后加的]))
+      await s.persistPermissionRule(规则('/x/y'))
+      const 盘 = loadSettingsSync(f)
+      expect(解析权限规则(盘.values[SETTING_PERMISSION_RULES]), '★ 三条都在（没有把用户后加的那条冲掉）')
+        .toEqual([手写, 后加的, 规则('/x/y')])
     } finally {
       await s.assembly.close()
       await s.decision.fiber.dispose()

@@ -262,11 +262,11 @@ async function resolvePermissionAsk(args: {
         ...(args.permissionOrigin !== undefined ? { origin: args.permissionOrigin } : {}),
       })
       结果 = 答.kind === 'deny'
-        ? { kind: 'deny', reason: `用户拒绝（${轮.question}）` }
+        // `reason` 可由通道给（刀67b）：例如「写不进设置」——那时**不是**用户拒绝，混为一谈会误导。
+        ? { kind: 'deny', reason: 答.reason ?? `用户拒绝（${轮.question}）` }
         : 答.kind === 'modify'
           ? { kind: 'modify', input: 答.input }
-          // `allow` 与 `allow-session` 在这里**只放这一次**：会话授予的效果已经写在通道的账本里
-          // （下一次判定会经 policy 的会话授予读门生效），执行这一侧不该再记一份状态。
+          // 三种 allow 都**只放这一次**：会话账本 / 持久规则的副作用写在**通道**那一侧（下一次判定在 policy 里读到就免问），执行侧再记一份就会漂——通道没接落盘时兜底也不放宽。
           : { kind: 'allow', input: 轮.input ?? args.callInput }
     } else {
       const 放 = await args.askUser!(轮.question)

@@ -54,6 +54,11 @@ export interface Session {
    */
   sessionGrants: SessionGrants
   /**
+   * **「总是允许（写进设置）」的落盘口**（刀67b）：由 `setupSession` 给（它才知道设置文件在哪）。
+   * 壳只把它接到确认条那一档上——写什么规则**由请求方预置在选项里**，壳不推导。
+   */
+  persistPermissionRule: (rule: import('@daluo/core/internal').PermissionRule) => Promise<{ 文件: string; 已在: boolean }>
+  /**
    * 模型提问通道（`spec/ask-user-question.md`）：**有通道才注册 `ask_user_question`**
    * （无通道 = 模型不可见，别让它问一个没人能答的问题）。刀58 起 TUI 有（同一块提问 UI）。
    */
@@ -86,6 +91,32 @@ export interface Session {
   allowReadRoot: (dir: string, opts?: { 保存?: boolean }) => Promise<{ dir: string; 已在列: boolean; 保存: boolean; 文件?: string }>
 }
 
+/**
+ * **「总是允许（写进设置）」这个应答的收尾**（刀67b）——抽成纯逻辑是为了能单独判。
+ *
+ * 规则已经在**选项里**（`答.rule`，请求方算好的），这里只做两件事：落盘、把结果翻成执行侧语义。
+ *
+ * **落盘失败时不给放行**（回 `deny` + 一句人话），而不是「只放这一次」：按钮上写的是「总是允许」，
+ * 做不到就如实说——静默降级成一次性，用户会以为下次不问，然后被再问一遍还不知道为什么。
+ * 这句话经 dispatch 落进**工具结果**（消息区与模型都看得见），所以它是可见的；句子里同时给出
+ * 备选的那两档（允许一次 / 本会话总是允许），用户知道下一步能点什么。
+ *
+ * 成功则按 `allow` 收尾即可：规则已经被推进入 policy 读的那份数组（`setupSession` 里同一个引用），
+ * 下一次判定自己就免问了——执行侧不该再记第二份状态。
+ */
+export async function 落实持久应答(
+  答: PermissionAnswer,
+  persist: (rule: import('@daluo/core/internal').PermissionRule) => Promise<unknown>,
+): Promise<PermissionAnswer> {
+  if (答.kind !== 'allow-persist') return 答
+  try {
+    await persist(答.rule)
+  } catch (e) {
+    return { kind: 'deny', reason: `写不进设置：${e instanceof Error ? e.message : String(e)}（这次没有放行——可改用「允许一次」或「本会话总是允许」）` }
+  }
+  return { kind: 'allow' }
+}
+
 export async function buildSession(cwd: string, resumeLog?: string, 提问?: PromptBridge): Promise<Session> {
   // 会话装配（G4 收口）：policy + guardian + escalation + 工具 + 确认通道一处装配，三入口共用
   //
@@ -113,7 +144,7 @@ export async function buildSession(cwd: string, resumeLog?: string, 提问?: Pro
     ? async (req: PermissionRequest): Promise<PermissionAnswer> => {
         const 答 = await 提问.askPermission(req)
         if (答.kind === 'allow-session') grants.grant(req.toolName, { at: new Date().toISOString() })
-        return 答
+        return 落实持久应答(答, s.persistPermissionRule)
       }
     : undefined
   const memorySession = { injected: new Set<string>(), used: 0 }
@@ -140,6 +171,7 @@ export async function buildSession(cwd: string, resumeLog?: string, 提问?: Pro
     ...(s.confirm ? { confirm: s.confirm } : {}),
     ...(权限应答 !== undefined ? { askPermission: 权限应答 } : {}),
     sessionGrants: s.sessionGrants,
+    persistPermissionRule: s.persistPermissionRule,
     ...(提问?.可用 ? { 问答: 提问.ask } : {}),
     skills: s.skills,
     budget: s.budget,

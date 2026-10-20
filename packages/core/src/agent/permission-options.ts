@@ -10,13 +10,16 @@
  * 且**效果预置在选项里**（`zcodePermissionOptionSchema` 的 `response` 字段）——呈现方回 `optionId` 即可，
  * 不必知道 `allowSession` 是什么意思。本模块对齐这两条。
  *
- * **有意不抄的**：参考有第三档「项目规则」（`allow_project` + `permissionUpdates` 落规则）。
- * daluo 的 `bashRules` 来自装配输入、没有「由一次批准写回规则」的通道（那是 `G6-12`）⇒
- * 本模块只有 `once` / `session` 两档，见 spec 的 Out of Scope。
+ * **第三档「写进设置」**（`allow-persist`，刀67b）：参考的做法是 `allow_project` + `permissionUpdates`
+ * 把这一次批准落成一条规则。daluo 的对应物是**用户设置** `permission.rules`（刀66 的读侧）——
+ * 本模块只把**那条规则预置进选项**（`rule` 字段），落盘在通道那一侧（它才知道设置文件在哪）。
+ * 与参考的差别：`permissionUpdates` 是一组"更新"，本仓只有一条规则（规则表的能力边界，
+ * 见 `agent/permission-rules.ts` 的四个匹配维度）。
  */
+import { 规则描述, type PermissionRule } from './permission-rules.ts'
 
 /** 选项 id（闭集：未知 id **不是**一个选项）。 */
-export type PermissionOptionId = 'allow-once' | 'allow-session' | 'modify' | 'deny'
+export type PermissionOptionId = 'allow-once' | 'allow-session' | 'allow-persist' | 'modify' | 'deny'
 
 /**
  * 风险档（`spec/permission-response.md` 演进 S-03）——闭集**逐字对齐**参考的 wire 枚举
@@ -33,10 +36,16 @@ export type RiskLevel = 'low' | 'medium' | 'high' | 'critical'
  * 三个放行方向**必须分开**，混成一个 `allow` 就再也分不出「这个按钮的语义是什么」：
  * `allow` 放这一次；`allow-session` 要写会话账本（决策 3）；`modify` 要带一个改写后的输入继续
  * （决策 2，**且必须重过 policy**）。
+ *
+ * `allow-persist`（刀67b）是第四个方向：**这一次照放，同时把那条规则写进用户设置**
+ * （`permission.rules`）——于是"批准一次"变成"以后都不问"。规则**预置在选项里**
+ * （`rule` 字段）：写什么由**请求方**（policy，它才知道这次的事实）决定，通道只负责落盘，
+ * 不替它推导规则（同「效果预置在选项里」的纪律）。
  */
 export type PermissionEffect =
   | { kind: 'allow' }
   | { kind: 'allow-session' }
+  | { kind: 'allow-persist'; rule: PermissionRule }
   | { kind: 'modify' }
   | { kind: 'deny' }
 
@@ -72,6 +81,14 @@ export interface PermissionOptionInput {
    * 缺省（没声明档）⇒ **不裁任何档**：不替请求方发明风险档，与「不发明会话语义」同一条纪律。
    */
   风险档?: RiskLevel
+  /**
+   * 这次确认**可以被记住**时要写进设置的那条规则（刀67b）——**请求方声明**，与 `可会话记忆`
+   * 分开：能"本会话记住"不等于能"永久记住"（例如交互式终端在两者上都为假）。
+   *
+   * 只在**规则可表达**的地方才给（`bash` 的命令前缀、跨根读的目录前缀）。给不出一个说得清范围的规则时
+   * **不给这一档**——一个按钮的语义就是「以后都不问」，范围说不清就不该有它（不是"留个缺省"）。
+   */
+  持久规则?: PermissionRule
 }
 
 /**
@@ -88,6 +105,17 @@ export function permissionOptionsFor(input: PermissionOptionInput): PermissionOp
       label: '本会话总是允许',
       description: '本会话内不再询问这个工具（进程结束即失效，随时可在本会话授予里撤销）',
       effect: { kind: 'allow-session' },
+    })
+  }
+  // 「写进设置」那一档（刀67b）：紧挨着「本会话总是允许」（同一个"以后别问"的方向，只是活得更久）。
+  // `critical` 与它无关——档位只裁会话授予（见上），而持久规则**不可能**由 critical 产生，
+  // 因为请求方只在普通档给 `持久规则`（policy 侧的事实，不是这里再判一次）。
+  if (input.持久规则 !== undefined) {
+    选项.push({
+      optionId: 'allow-persist',
+      label: '总是允许（写进设置）',
+      description: `写进设置 permission.rules：${规则描述(input.持久规则)}——用户级、跨项目，删掉那条即可撤销`,
+      effect: { kind: 'allow-persist', rule: input.持久规则 },
     })
   }
   if (input.允许改写) {
@@ -119,8 +147,10 @@ export function effectOfOption(
 export type ResolvedPermission =
   | { kind: 'allow' }
   | { kind: 'allow-session' }
+  /** 这一次照放，**同时**要把 `rule` 写进设置（落盘由通道那一侧做，见 `PermissionEffect`）。 */
+  | { kind: 'allow-persist'; rule: PermissionRule }
   | { kind: 'modify'; input: unknown }
-  | { kind: 'deny' }
+  | { kind: 'deny'; reason?: string }
 
 /**
  * 应答的**唯一解析处**：原始应答 → `ResolvedPermission`。

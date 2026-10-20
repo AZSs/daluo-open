@@ -24,6 +24,7 @@ import { randomBytes } from 'node:crypto'
 
 import { createSessionGrants, type SessionGrants } from '../authorization/session-grants.ts'
 import { resolvePermissionAnswer, type PermissionOption, type ResolvedPermission, type RiskLevel } from '../agent/permission-options.ts'
+import type { PermissionRule } from '../agent/permission-rules.ts'
 import { LifecycleUserError, nextSeq, requireSessionId } from './lifecycle.ts'
 import type { EventLog } from './event-log.ts'
 import type { AskRequest } from './fold.ts'
@@ -87,7 +88,12 @@ export interface AskChannel {
 
 export function createAskChannel(
   log: EventLog,
-  opts: { timeoutMs?: number; grants?: SessionGrants } = {},
+  opts: {
+    timeoutMs?: number
+    grants?: SessionGrants
+    /** 「总是允许（写进设置）」的落盘口（刀67b）：宿主注入；不注入 = 不持久化（见 `settle` 里的注释）。 */
+    persistRule?: (rule: PermissionRule) => void | Promise<void>
+  } = {},
 ): AskChannel {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_ASK_TIMEOUT_MS
   /**
@@ -145,6 +151,21 @@ export function createAskChannel(
      */
     if (reason === 'user' && 解析.kind === 'allow-session' && 待?.toolName !== undefined) {
       grants.grant(待.toolName, { at: new Date().toISOString(), reason: '用户选择「本会话总是允许」' })
+    }
+    /**
+     * **「总是允许（写进设置）」的落盘口**（刀67b）：规则**由选项带进来**（请求方算好的），
+     * 通道只负责交给宿主——设置文件在哪、写不写得进去是**宿主**的事（core 不碰用户配置）。
+     *
+     * 没注入 `persistRule` 时**什么都不做**：那一次照常放行（调用方那边兜底成「只放这一次」），
+     * 而**不会**悄悄变成「以后都不问」——放不宽的方向才是安全的缺省。
+     */
+    if (reason === 'user' && 解析.kind === 'allow-persist') {
+      try {
+        await opts.persistRule?.(解析.rule)
+      } catch {
+        // 落盘失败不该把「用户批了这一次」也吞掉：这一次的执行由调用方继续，缺的是持久化。
+        // （TUI 那条路不是这么处理的——它要**如实告诉用户**，见 `tui/session.ts` 的 `askPermission`。）
+      }
     }
     const wake = waiters.get(id)
     waiters.delete(id)

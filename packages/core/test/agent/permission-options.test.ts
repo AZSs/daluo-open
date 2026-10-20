@@ -111,3 +111,43 @@ describe('riskLevel 进投影（spec/permission-response.md 演进 S-03）：「
     expect(选项.some((o) => o.optionId === 'allow-session')).toBe(true)
   })
 })
+
+/**
+ * 「总是允许（写进设置）」这一档（`spec/permission-response.md` 演进「刀67b」）。
+ *
+ * 它和会话授予的区别就在**范围与寿命**：会话授予按工具记、活到进程结束；这一档按请求方给的那条
+ * **规则**记、写进设置（跨会话）。所以这里要锁死的是「规则是**预置在选项里**的」——呈现方只回 id，
+ * 不许它（或通道）自己推导该写什么。
+ */
+describe('allow-persist（刀67b）：规则预置在选项里', () => {
+  const 规则 = { action: 'allow', tool: 'bash', prefix: 'npm test' } as const
+
+  it('请求方给了持久规则 ⇒ 多一档，且 effect 里带着**同一条**规则（不是让呈现方猜）', () => {
+    const 选项 = permissionOptionsFor({ 可会话记忆: true, 允许改写: false, 持久规则: 规则 })
+    expect(选项.map((o) => o.optionId)).toEqual(['allow-once', 'allow-session', 'allow-persist', 'deny'])
+    const 档 = 选项.find((o) => o.optionId === 'allow-persist')
+    expect(档?.effect).toEqual({ kind: 'allow-persist', rule: 规则 })
+  })
+
+  it('★ 说明里写明**落点**与**撤销方式**（写设置这件事必须可追溯）', () => {
+    const 档 = permissionOptionsFor({ 可会话记忆: true, 允许改写: false, 持久规则: 规则 })
+      .find((o) => o.optionId === 'allow-persist')
+    expect(档?.description).toContain('permission.rules')
+    expect(档?.description, '要说清这条规则的范围').toContain('allow bash ← npm test')
+  })
+
+  it('★ 没有持久规则 ⇒ 不出现这一档（说不清范围就不给这个按钮，不是"留个缺省"）', () => {
+    expect(permissionOptionsFor({ 可会话记忆: true, 允许改写: true }).some((o) => o.optionId === 'allow-persist')).toBe(false)
+  })
+
+  it('deny 恒在末位（多几档都不影响「末位是拒绝」这个契约）', () => {
+    const 选项 = permissionOptionsFor({ 可会话记忆: true, 允许改写: true, 持久规则: 规则 })
+    expect(选项.at(-1)?.optionId).toBe('deny')
+    expect(选项.map((o) => o.optionId)).toEqual(['allow-once', 'allow-session', 'allow-persist', 'modify', 'deny'])
+  })
+
+  it('应答解析：回 allow-persist ⇒ 效果与规则原样带出（不是退化成一个匿名 allow）', () => {
+    const 选项 = permissionOptionsFor({ 可会话记忆: true, 允许改写: false, 持久规则: 规则 })
+    expect(resolvePermissionAnswer(选项, { optionId: 'allow-persist' })).toEqual({ kind: 'allow-persist', rule: 规则 })
+  })
+})

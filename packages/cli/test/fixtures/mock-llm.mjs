@@ -13,6 +13,9 @@
  * - `tool-twice` —— **前两次**各要一条 bash（`echo PERM-1` / `echo PERM-2`），之后回正常文本。
  *   刀67 的「本会话总是允许」判据用：第二次调用到同一个工具时**不该再弹确认条**
  *   （要两次独立调用，`tool-then-text` 只给一次）
+ * - `tool-same-twice` —— **前两次**要**同一条** bash（打印 `PERM-DONE`），之后回正常文本。
+ *   刀67b 的「总是允许（写进设置）」判据用：持久规则的范围是那条**命令**，所以要同一条命令跑两次
+ *   （与 `tool-twice` 构成对照：会话授予按工具记、持久规则按命令前缀记）
  * - `reasoning` —— **真 SSE**：先吐 6 片 `reasoning_content`（`THINK-1\n` … `THINK-6\n`），再吐正文，
  *   最后一帧带 `finish_reason` 与 usage（刀15 思维链判据：6 行 > 折叠阈值 3，末行只在 `Ctrl+O` 后可见）。
  *   **为什么这条必须真 SSE**：思维链增量只存在于流式通道（`client.ts` 的 `reasoning_content` 分片），
@@ -217,6 +220,29 @@ const server = createServer((req, res) => {
           role: 'assistant',
           content: `先跑第 ${工具条数 + 1} 条`,
           tool_calls: [{ id: `p${工具条数 + 1}`, type: 'function', function: { name: 'bash', arguments: JSON.stringify({ command: 命令 }) } }],
+        }
+        finish = 'tool_calls'
+      } else {
+        message = { role: 'assistant', content: '两条都跑完了。' }
+      }
+    }
+    if (mode === 'tool-same-twice') {
+      // 刀67b：「写进设置」那条规则的范围是**那条命令**（不是整个工具），所以判据要的是
+      // **同一条命令**跑两次——第一次问、第二次不问。与上面的 `tool-twice`（两条不同命令）正好是
+      // 一对对照：会话授予按**工具**记（换了命令也免问），持久规则按**命令前缀**记（换了命令照问）。
+      // 输出那串字刻意拼出来（`"PERM-" "DONE"`）⇒ 命令文本里不含 `PERM-DONE`，屏上每出现一次
+      // 就是真跑了一次（工具行的摘要撞不上它）。
+      let 工具条数 = 0
+      try { 工具条数 = JSON.parse(body).messages.filter((m) => m.role === 'tool').length } catch { 工具条数 = 0 }
+      if (工具条数 < 2) {
+        message = {
+          role: 'assistant',
+          content: `先跑第 ${工具条数 + 1} 条`,
+          tool_calls: [{
+            id: `s${工具条数 + 1}`,
+            type: 'function',
+            function: { name: 'bash', arguments: JSON.stringify({ command: `awk 'BEGIN{print "PERM-" "DONE"}'` }) },
+          }],
         }
         finish = 'tool_calls'
       } else {

@@ -337,6 +337,28 @@ describe('桥（刀58）：队列 + 可用性', () => {
     await expect(p).resolves.toEqual({ kind: 'allow' })
   })
 
+  /**
+   * **「总是允许（写进设置）」（刀67b）**：桥把**选项里预置的那条规则**原样带出去——
+   * 壳不推导「该写哪条」（那是 policy 的事实），它只负责把按钮变成一次带 rule 的应答。
+   * 落盘与失败处理在 `tui/session.ts` 那一层（它才知道设置文件在哪），见 `session-setup.test.ts`。
+   */
+  it('★ askPermission：`allow-persist` 摆得出来，且把选项里的 rule **原样**带回去', async () => {
+    const 桥 = createPromptBridge({ 可用: true })
+    const rule = { action: 'allow' as const, tool: 'bash', prefix: 'npm test' }
+    const p = 桥.askPermission({
+      question: '要执行：npm test', toolName: 'bash', input: {},
+      options: [
+        { optionId: 'allow-once', label: '允许一次', effect: { kind: 'allow' } },
+        { optionId: 'allow-persist', label: '总是允许（写进设置）', effect: { kind: 'allow-persist', rule } },
+        { optionId: 'deny', label: '拒绝', effect: { kind: 'deny' } },
+      ],
+    })
+    expect(桥.current()!.options.map((o) => o.id), '这一档**不**被过滤（与 modify 不同）')
+      .toEqual(['allow-once', 'allow-persist', 'deny'])
+    桥.settle(桥.current()!.id, { kind: 'permission', optionId: 'allow-persist' })
+    await expect(p).resolves.toEqual({ kind: 'allow-persist', rule })
+  })
+
   it('★ askPermission：认不出的 id / 只剩 `modify` / 不可用 ⇒ 一律 deny（fail-closed）', async () => {
     const 桥 = createPromptBridge({ 可用: true })
     const p = 桥.askPermission({
