@@ -468,11 +468,15 @@ export function createPromptBridge(opts: { 可用: boolean }): PromptBridge {
       const reply = await 问({ kind: 'permission', title: request.toolName, question: request.question, options, multiSelect: false })
       const 选中 = reply.kind === 'permission' ? request.options.find((o) => o.optionId === reply.optionId) : undefined
       // 语义**只从 `effect` 一处取**（同 `resolvePermissionAnswer` 的纪律：不按 id 字符串猜）
-      switch (选中?.effect.kind) {
+      const 效果 = 选中?.effect
+      switch (效果?.kind) {
         case 'allow':
           return { kind: 'allow' }
         case 'allow-session':
           return { kind: 'allow-session' }
+        case 'allow-persist':
+          // 规则由请求方预置在选项里，**原样**带出去：壳不推导「该写哪条」（刀67b）
+          return { kind: 'allow-persist', rule: 效果.rule }
         case 'modify':
           return { kind: 'deny' } // 上面已过滤：走到这里只可能是请求方塞了无法呈现的档
         default:

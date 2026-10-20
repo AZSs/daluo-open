@@ -26,7 +26,7 @@ import {
   // 会话授权账本（刀67）：`allow-session` 的写门（读门在 dispatch，两处指向同一实例）
   createSessionGrants, type SessionGrants,
   // 用户权限规则表（刀66）：设置里的 `permission.rules` 解析成匹配器，装配时交给 policy
-  解析权限规则,
+  解析权限规则, type PermissionRule,
 } from '@daluo/core/internal'
 import { resolveLlmEnv } from './user-config.ts'
 import { Context } from '@daluo/cordis'
@@ -246,6 +246,18 @@ export interface SessionSetup {
    * 纯内存、绝不落盘（`scope: 'session'` 的全部意义就是进程结束即失效）。
    */
   sessionGrants: SessionGrants
+  /**
+   * **把一条规则写进用户设置**（刀67b）：确认条上「总是允许（写进设置）」的落盘口。
+   *
+   * 两件事一次做完，缺一件那个按钮就是假的：
+   * ① **内存那份立刻生效**——`权限规则` 与交给 policy 的是**同一个数组**（policy 每次 dispatch 现读），
+   *    所以推进去之后**本轮里的下一次调用**就免问了（不用重启、不用重装配）；
+   * ② **落盘**——去重后写进 `permission.rules`，返回**写到哪个文件**（持久化必须可追溯）。
+   *
+   * 抛错 = 写不进去（权限/磁盘/格式）。调用方（`tui/session.ts`）要把它**变成给用户看的一句话**，
+   * 不许静默降级成「只放这一次」（那与按钮上写的字不符）。
+   */
+  persistPermissionRule: (rule: PermissionRule) => Promise<{ 文件: string; 已在: boolean }>
   invariants: boolean
   /**
    * **显式缓存断点**（`spec/llm-transport.md` 演进「显式断点」，`G1-03`）：`DALUO_LLM_CACHE_BREAKPOINTS=1` 开，
@@ -379,7 +391,15 @@ export async function setupSession(input: {
     // 刀64 起这份数组**可变**（`/allow-dir` 往里推），故传的是同一个引用而不是 `.map` 出来的副本——
     // 而且**空数组也要传**：条件展开会让「装配时为空」的那些会话连字段都没有，之后推进去就看不见了
     //（判据当场抓到过这一版：加了目录仍然问）。
-    policy: { profile, getProfile, readOnlyRoots: 可读根, rules: 权限规则 },
+    policy: {
+      profile,
+      getProfile,
+      readOnlyRoots: 可读根,
+      rules: 权限规则,
+      // 刀67b：CLI / TUI 有设置面 ⇒ 确认条上可以出现「总是允许（写进设置）」。
+      // server 那条装配**不声明**它就永远不出现那一档（`/settings` 白名单不含 `permission.rules`）。
+      可持久化规则: true,
+    },
     // 危险模式**启动时关**就不挂 Guardian（`guardianLlm` 缺省即「不挂」，见 `assembleDecisionContext`）；
     // 启动时开着就照常挂，但给一个 `guardianEnabled` 回调（刀62）：`/danger on` 之后它返回 false，
     // 审查被**绕过**而不是「摘掉」——插件汇报与 `/status` 里因此还看得见 guardian，
@@ -492,6 +512,21 @@ export async function setupSession(input: {
       await saveSettings(设置文件, setSetting(loadSettingsSync(设置文件), SETTING_PERMISSION_READ_ROOTS, [...持久根]))
       // 把**写到哪个文件**一并交回去：持久化这件事必须可追溯（同 `/theme`/`/vim` 的回执）
       return { dir: 绝对, 已在列, 保存: true, 文件: 设置文件 }
+    },
+    persistPermissionRule: async (rule: PermissionRule): Promise<{ 文件: string; 已在: boolean }> => {
+      const 同一条 = (r: PermissionRule): boolean =>
+        r.action === rule.action && r.tool === rule.tool && r.prefix === rule.prefix
+      // ① 内存：与 policy 那份是同一个数组（见 `policy.rules` 那处注释），推完下一轮就免问
+      const 已在内存 = 权限规则.some(同一条)
+      if (!已在内存) 权限规则.push(rule)
+      // ② 盘上：**重新读一遍**再写（用户可能刚手改过设置文件；拿装配时的旧快照写回去会覆盖他的改动）
+      const 盘 = loadSettingsSync(设置文件)
+      const 现有 = 解析权限规则(盘.values[SETTING_PERMISSION_RULES])
+      const 已在 = 现有.some(同一条)
+      if (!已在) {
+        await saveSettings(设置文件, setSetting(盘, SETTING_PERMISSION_RULES, [...现有, rule]))
+      }
+      return { 文件: 设置文件, 已在 }
     },
     invariants: env.DALUO_INVARIANTS === '1',
     cacheBreakpoints: env.DALUO_LLM_CACHE_BREAKPOINTS === '1',

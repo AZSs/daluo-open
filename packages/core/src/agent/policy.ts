@@ -4,7 +4,7 @@
  * Profile 语义（对齐 sirius sandbox-policy）：danger-full 仅凭规则放行；workspace/read-only 需 OS 沙箱激活或
  * 只读安全命令才自动放行，否则降级 ask。判别读工具元数据（shell/pathScoped/readOnly），非按名 if。
  */
-import { resolve, isAbsolute, join, sep } from 'node:path'
+import { resolve, isAbsolute, join, sep, dirname } from 'node:path'
 import type { ToolPreExecution, PreExecuteOutcome } from '../hooks/decision-points.ts'
 import { hasActiveSandbox, sandboxAvailability } from './tools/sandbox.ts'
 import { matchBashRules, tokenizeCommand, type BashRule } from './bash-rules.ts'
@@ -66,6 +66,17 @@ export interface PolicyConfig {
    *   的拒都在 `问()` 之前 return 掉了）。这条不是靠各处记得，是结构性保证。
    */
   rules?: readonly PermissionRule[]
+  /**
+   * **能不能把一次批准写成规则**（刀67b）：为真时，可表达的 ask 会多出一个「总是允许（写进设置）」
+   * 选项（`allow-persist`），它的 `rule` 由**这里**算好（只有 policy 知道这次的事实：
+   * bash 的命令前缀、跨根读的目录前缀）。
+   *
+   * **为什么是装配声明而不是默认开**：选项一旦摆上屏就是一句承诺——宿主必须真的能落盘
+   * （设置文件在哪、写不写得进去）。CLI / TUI 有设置面 ⇒ 开；server 的 `/settings` 白名单
+   * 刻意不含 `permission.rules`（安全决定不给网页表单改，见 `spec/settings.md`）⇒ 不开，
+   * 于是那条路上**根本不会出现**这个按钮（不给一个点了没用的档）。
+   */
+  可持久化规则?: boolean
 }
 
 /**
@@ -295,7 +306,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
     const 问 = (
       question: string,
       askInput: unknown,
-      opts: { 可会话记忆: boolean; 风险档: RiskLevel; 受沙箱保护?: boolean },
+      opts: { 可会话记忆: boolean; 风险档: RiskLevel; 受沙箱保护?: boolean; 持久规则?: PermissionRule },
     ): PreExecuteOutcome => {
       /**
        * **用户规则表的放行一侧**（刀66）：命中一条 `allow` 规则 ⇒ 直接放行，一次都不问。
@@ -327,7 +338,16 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         kind: 'ask',
         question,
         input: askInput,
-        options: permissionOptionsFor({ 可会话记忆: opts.可会话记忆, 允许改写, 风险档: 档 }),
+        options: permissionOptionsFor({
+          可会话记忆: opts.可会话记忆,
+          允许改写,
+          风险档: 档,
+          /**
+           * 「写进设置」那一档（刀67b）：**只在宿主声明能落盘、且这次说得出规则范围时**才给。
+           * 规则由各个 ask 点算（它们才知道事实是什么），这里只做开关。
+           */
+          ...(config.可持久化规则 === true && opts.持久规则 !== undefined ? { 持久规则: opts.持久规则 } : {}),
+        }),
         riskLevel: 档,
         ...(允许改写 ? { allowModify: true } : {}),
       }
@@ -449,7 +469,23 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       // 由档位判定处置（低档 ask、危险档照放），与改动前「歧义 → 不自动放行」同义。
       const 只读安全 = 段s.length > 0 && 段s.every((s) => 可自动放行段(s, SAFE_READONLY_PROGRAMS))
       if (!bashAutoApprove(getProfile(), config, 只读安全 ? 段s[0]!.program : undefined)) {
-        return 问(`bash 命令需用户确认（profile=${getProfile()} 非自动放行）：${command}${bareRunCaveat(config)}`, bashInput(input, config, 基点), { 可会话记忆: true, 风险档: 'medium', 受沙箱保护: true })
+        return 问(`bash 命令需用户确认（profile=${getProfile()} 非自动放行）：${command}${bareRunCaveat(config)}`, bashInput(input, config, 基点), {
+          可会话记忆: true,
+          风险档: 'medium',
+          受沙箱保护: true,
+          /**
+           * **「总是允许（写进设置）」那条规则**（刀67b）：`bash` 命令**整条**的 token 前缀——
+           * 于是它批准的就是「这条命令（及其后续参数）以后不再问」。
+           *
+           * 为什么用整条命令而不是首词（program）：`npm test` 与 `npm install` 的首词都是 `npm`，
+           * 按首词写等于**顺手放开了整个包管理器**（能装包、能跑任意脚本）。用户点的那个按钮说的是
+           * 「这条」，规则的范围就得是这条。
+           * 判不准的写法（多段 / 重定向 / 命令替换 / 未闭合引号）**不会走到这里**：它们在更前面就被
+           * 逃逸判定或档位判定分走了，而 `shell前缀命中` 自己也会对 `tokenizeCommand` 判 `ok:false` 的
+           * 命令**不命中**——两个方向都兜着，不会因为持久化把「判不准」变成「放行」。
+           */
+          持久规则: { action: 'allow', tool: 'bash', prefix: command },
+        })
       }
       return { kind: 'allow', input: bashInput(input, config, 基点) }
     }
@@ -533,7 +569,21 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
           return 问(
             `${exec.toolName} 要读工作目录之外的文件：${绝对}${说明}`,
             input,
-            { 可会话记忆: true, 风险档: 'medium' },
+            {
+              可会话记忆: true,
+              风险档: 'medium',
+              /**
+               * **「总是允许（写进设置）」那条规则**（刀67b）：**这个文件所在目录**的路径前缀。
+               *
+               * 为什么不是这个文件的绝对路径：模型读兄弟仓时从来不止一份文件（读 README 之后读
+               * 两个源文件），按文件写等于「每份文件批一次」，按钮名字里的「总是」就是假的。
+               * 为什么不是更上层：范围越大越危险，而用户点的时候只看到这一条路径——
+               * 回执/说明里写的就是规则本身（`permissionOptionsFor` 的 description），
+               * 于是「批了什么」与「写了什么」是同一句话。
+               * 目录取 `dirname`（该目录及其子目录）：与规则表的 `isWithinDir` 语义一致。
+               */
+              持久规则: { action: 'allow', tool: exec.toolName, prefix: dirname(绝对) },
+            },
           )
         }
       }

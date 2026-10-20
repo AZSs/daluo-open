@@ -4,6 +4,10 @@
  */
 import { z } from 'zod'
 
+import { PermissionOptionSchema } from './permission-schema.ts'
+
+export { PermissionOptionSchema, PermissionRuleSchema } from './permission-schema.ts'
+
 /** 公共骨架：扁平内联到每个事件，seq 正整数从 1 起，ts 为 ISO 8601。 */
 const BaseEventSchema = z.object({
   sessionId: z.string(),
@@ -886,23 +890,9 @@ const InboxRequeuedSchema = BaseEventSchema.extend({
 })
 
 /**
- * 权限选项（`spec/permission-response.md` 决策 1）：**效果预置在选项里**——呈现方回 `optionId` 即可，
- * 不必知道 `allow-session` 是什么意思（对齐 `ZCode/.../zcode-protocol/index.ts:589-597`
- * 的 `zcodePermissionOptionSchema`）。
- *
- * `effect` 是三态放行 + 拒的判别联合：混成一个 `allow` 就再也分不出「这个按钮的语义是什么」。
+ * 权限选项的 schema 搬到了 `permission-schema.ts`（本文件的行数天花板只降不升，而那块是自足的契约叶子）。
+ * 这里重新导出，`internal.ts` 的 `export *` 面不变。
  */
-const PermissionOptionSchema = z.object({
-  optionId: z.enum(['allow-once', 'allow-session', 'modify', 'deny']),
-  label: z.string(),
-  description: z.string().optional(),
-  effect: z.discriminatedUnion('kind', [
-    z.object({ kind: z.literal('allow') }),
-    z.object({ kind: z.literal('allow-session') }),
-    z.object({ kind: z.literal('modify') }),
-    z.object({ kind: z.literal('deny') }),
-  ]),
-})
 
 /**
  * 权限请求的**来源**（`spec/permission-provenance.md`）：这次确认是**谁**发起的。

@@ -3200,10 +3200,11 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
        */
       expect(帧, '★ 第二档：本会话总是允许（本刀的存在理由）').toContain('2. 本会话总是允许')
       expect(帧, '★ 第一档：放这一次').toContain('1. 允许一次')
-      expect(帧, '★ 第三档：拒绝').toContain('3. 拒绝')
-      // 「改后批准」没有呈现面（TUI 没地方编辑输入），请求方给了也不该摆上来 ⇒ 三档而不是四档
+      expect(帧, '★ 第三档：总是允许（写进设置，刀67b）').toContain('3. 总是允许（写进设置）')
+      expect(帧, '★ 末档：拒绝（恒在末位）').toContain('4. 拒绝')
+      // 「改后批准」没有呈现面（TUI 没地方编辑输入），请求方给了也不该摆上来
       expect(帧, 'modify 档被过滤掉了').not.toContain('改后批准')
-      expect(帧, '★ 默认焦点在「拒绝」上（弹出瞬间那一下 Enter 只能是拒绝）').toMatch(/❯ 3\. 拒绝/)
+      expect(帧, '★ 默认焦点在「拒绝」上（弹出瞬间那一下 Enter 只能是拒绝）').toMatch(/❯ 4\. 拒绝/)
       expect(帧, '第一条还没跑（确认之前不许有输出）').not.toContain('PERM-1-DONE')
 
       // 按 `2` = 第二档（`allow-session`）。改前这里会按成「拒绝」，于是 PERM-2 永远跑不出来。
@@ -3216,6 +3217,58 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       const 收尾帧 = await tui.整屏()
       expect(收尾帧, '第二刀没再弹确认条（连「本会话总是允许」那一档都不该在屏上）').not.toContain('本会话总是允许')
       expect(收尾帧, '两条输出都在（都在才说明第二刀真跑了）').toContain('PERM-2-DONE')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 180_000)
+
+  /**
+   * **「总是允许（写进设置）」在 TUI 上是真按钮**（刀67b）：会话授予只活到进程结束，而真实的
+   * 「同一件事每天问一遍」要的是**写进设置**（刀66 那张表的读侧早就在，缺的是写侧）。
+   *
+   * 这条判据盯三件事：
+   * ① 确认条上摆出第三档，且**说明里写明落点**（`permission.rules`）——写设置这件事必须可追溯；
+   * ② 按 `3` 之后这一次真跑，**同一条命令**的第二次调用不再问（规则已进 policy 那份活数组）；
+   * ③ **盘上真有那条规则**，且它的范围就是用户看到的那条命令（`prefix` 是整条命令，
+   *    不是首词 `awk`——按首词写等于顺手放开了整个解释器）。
+   *
+   * *为什么这条用 `tool-same-twice`（同一条命令）而刀67 那条用 `tool-twice`（两条不同命令）*：
+   * 会话授予按**工具**记（换了命令也免问），持久规则按**命令前缀**记（换了命令照问）。判据若拿
+   * 「两条不同命令」来测这一档，第二次**本来就该问**——第一版就是这么红的（红得对，是我的前提错了）。
+   */
+  it('★ 刀67b：第三档「总是允许（写进设置）」⇒ 规则落盘 + 同一条命令第二次不再问', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMock('tool-same-twice')
+    const tui = startTui(cwd, home, mock.port, { DALUO_PROFILE: 'read-only' })
+    const 设置 = join(home, '.config', 'daluo', 'settings.json')
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
+
+      tui.write('跑两条命令')
+      await sleep(200)
+      tui.write('\r')
+
+      await tui.waitFor((s) => s.includes('需要你确认') && s.includes('awk'), 40_000, '确认条上屏')
+      const 帧 = tui.screen()
+      expect(帧, '★ 第三档在屏上').toContain('3. 总是允许（写进设置）')
+      expect(帧, '★ 说明里写明落点（写设置这件事必须可追溯）').toContain('permission.rules')
+      expect(帧, '★ 说明里写明怎么撤销').toContain('撤销')
+
+      tui.write('3')
+      await tui.waitFor((s) => s.includes('PERM-DONE'), 30_000, '第一条真跑了')
+      await tui.waitFor((s) => s.includes('两条都跑完了'), 30_000, '本回合收尾')
+      // ★ 「第二次没问」的判据是**跑了两遍**：命令文本里没有 `PERM-DONE`（mock 侧拼出来的），
+      //   所以每出现一次就是真跑了一次。若第二次又弹了确认条，这屏就只有一次、并停在等按键上。
+      const 收尾帧 = await tui.整屏()
+      expect((收尾帧.match(/PERM-DONE/g) ?? []).length, '★ 同一条命令跑了两遍（第二次没问）').toBe(2)
+
+      const 盘 = JSON.parse(await readFile(设置, 'utf8')) as { values?: Record<string, unknown> }
+      expect(盘.values?.['permission.rules'], '★ 盘上真有那条规则').toEqual([
+        { action: 'allow', tool: 'bash', prefix: `awk 'BEGIN{print "PERM-" "DONE"}'` },
+      ])
     } finally {
       tui.kill()
       mock.close()

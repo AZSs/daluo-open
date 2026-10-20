@@ -1019,3 +1019,77 @@ dispatch 落回 `askUser`——那条路**永不做会话授予**（`ask-channel
 - **账本的总览/撤销端点**（`GET /grants`、`POST /grants/revoke`）的 TUI 面：端点早就在，TUI 里没有
   「看本会话批过什么」的面板。会话作用域随手可弃（重启即消失），先记录，不铺。
 - **`modify` 的呈现**：见取舍②。
+
+## 演进（2026-10-20 刀67b）：`allow-persist` —— 把一次批准写成规则
+
+**Problem**：刀67 让 TUI 摆出了选项表，第三档却是**缺口**——`permission.rules`（刀66）早就能读、
+`/allow-dir --save` 早就能往 `permission.readRoots` 里写，但**用户点一下按钮就把这次批准写成规则**这条路没有。
+于是同一件事的两种代价都不合手：会话授予（刀67）重启即失效，下次再问一遍；手写规则要开编辑器、
+还得记住 `{action, tool, prefix}` 的形状和前缀语义。**"这条命令以后别再问我"** 是交互式使用里最高频的
+一次决定，此前只能落在这两端之间。
+
+**Solution**：加第四档 `allow-persist`（屏上文案「总是允许（写进设置）」），规则**由请求方预置在选项的
+`effect` 里**，通道只负责把它交给宿主的落盘口。
+
+| 环节 | 落点 | 关键决定 |
+|---|---|---|
+| 选项闭集 | `PermissionOptionId` 加 `allow-persist`，`PermissionEffect` 加 `{ kind:'allow-persist'; rule }` | 规则**随选项走**，呈现方不推导：屏幕上写「总是允许 ← `bash` `npm test`」的那条，和真被写进去的必须是同一条 |
+| 谁算规则 | `policy` 的 `问()` 多一个 `持久规则?`，投影时转进 `permissionOptionsFor({ 持久规则 })` | **只有 policy 知道这次的事实**（bash 的命令前缀、跨根读的目录）。呈现方拿不到 `exec` 也就无从算 |
+| 算不出来就不给 | `PermissionOptionInput.持久规则?: PermissionRule`（存在性即开关） | 「说不清这条规则的范围」就**不给这一档**——摆个按钮却写出一条宽得离谱的规则，比不给更糟 |
+| 装配声明 | `PolicyConfig.可持久化规则?: boolean` | 选项上屏即承诺 ⇒ 宿主必须真能落盘。CLI/TUI 开；`daluo serve` 的 `/settings` 白名单刻意不含 `permission.rules` ⇒ 不开，那条路上**根本不会出现**这个按钮 |
+| 落盘 | `SessionSetup.persistPermissionRule`（`cli-shared`）+ `ask-channel.persistRule?` 口 | core 不碰用户配置：设置文件在哪、写不写得进去是**宿主**的事 |
+| 即时生效 | 先把规则 push 进 policy 那份**同一个数组**，再写盘 | 与 `/allow-dir --save` 同一条路：写只写盘的话，本会话后续调用还得再问一遍（用户刚点了「以后不问了」） |
+| 收尾 | dispatch 里 `allow` / `allow-session` / `allow-persist` 一律「只放这一次」 | 执行侧不记状态——持久化的效果下一次由 `命中权限规则` 读出来 |
+
+**五条取舍**
+
+① **bash 的规则是「整条命令」而不是首词 program**：`npm test` 与 `npm install left-pad` 的首词都是 `npm`，
+按首词写等于**顺手把整个包管理器放开了**（装包、跑任意脚本）。用户点的按钮说的是「这条」，规则范围就得是这条。
+跨根读用**目录**（`dirname`）而不是单文件：模型读兄弟仓从不止一份文件，按文件记会让用户连点十次。
+
+② **落盘失败 ⇒ deny + 一句人话，不静默降级成「只放这一次」**：按钮上写的是「总是允许」，做不到就如实说。
+静默降级最坏：用户以为下次不问，下次又被问，还不知为什么。这句话经 dispatch 落进**工具结果**
+（消息区 + 模型都看得见），并给出备选两档（「允许一次」/「本会话总是允许」）——用户知道下一步能点什么。
+为了让这个分支可被测，`落实持久应答` 抽成导出函数（不必为测一个 catch 去起真 pty）。
+（`ask-channel` 那条路相反：没注入 `persistRule` 或注入的抛错，都只吞掉持久化、这一次照放——
+server 没有把失败讲给用户的位置，而「这一次是用户批过的」不该被一个 IO 错误连带否决。）
+
+③ **`ask.paths` / `ask.commands` 命中不给这一档**：那两类是**设置里用户自己写的**匹配器，
+把它们变成「点一下就把这条路径/命令写成永久规则」，等于让一次点击绕过用户对匹配器的原意
+（`ask.paths` 常常写成整个 `~/work`，落下来的一条 `prefix` 会把它的语义收窄成单条，反过来也不好解释）。
+用户要持久化就该改设置里那一条——那才是他自己写的东西。
+
+④ **交互式终端（`bash` 的 tty 会话）不给这一档**：参考实现的原话是「持久规则不是『记住这次决定』，
+而是『以后这类代码都放过』」——交互式会话每次进去都是**不同的代码在跑**，没有可写的前缀。
+
+⑤ **文件写在无沙箱档的 ask 也不给**：那一档的写确认问的是「这个路径能不能写」，可用的规则形状
+（`tool + prefix`）对写工具是**目录级**的——一次点击等于放开整个目录树的写。读放开目录影响有限（只读），
+写放开目录是另一量级的授权，需要「先看清单再批」那种面，本轮不做。
+
+**Testing Decisions**
+- 真 pty e2e 一条（`tui-interactive-e2e.test.ts`）：`read-only` 档 + `mock-llm.mjs` 新增的 `tool-same-twice`
+  （**同一条** `awk` 命令连跑两次，第三次起收尾）。判据：确认条上第三档在屏、说明里含 `permission.rules`
+  与「撤销」；按 `3` 之后整屏 `PERM-DONE` 计数 = 2（第一次跑 + 第二次**不问**就跑）；盘上 `permission.rules`
+  **等于** `[{ action:'allow', tool:'bash', prefix:"awk 'BEGIN{print \"PERM-\" \"DONE\"}'" }]`。
+  *为什么另建一个 mode 而不是改 `tool-twice`*：刀67 的会话授予按**工具**记，刀67b 的持久规则按**命令前缀**记。
+  两条不同命令正好把两者分开（第二次本来就该问），同一条命令才是 67b 的判据——这组对照写进了 mock 文件头。
+- 单测：`permission-options.test.ts` +5（预置规则 ⇒ 第三档在、效果携带同一条规则、不给就不在、`critical` 下也不裁它、
+  文案含落点与撤销方式）；`policy-persist-rule.test.ts` 新建 6（bash 整条命令前缀 / `npm test` 与 `npm install`
+  得到**不同**规则 / 跨根读 = `dirname` / 不声明 `可持久化规则` ⇒ 无该档 / plan 只读被拒 ⇒ 无选项 /
+  跨根写 deny ⇒ 无选项）；`tui-prompt.test.ts` +1（桥层把 `effect.rule` 原样带回）；`session-setup.test.ts` +3
+  （即时生效 + 落盘 / 幂等 / **写盘前重读**，不覆盖用户手改）；`tui-permission-answer.test.ts` 新建 4
+  （非该档原样返回 / 成功 ⇒ allow 且规则交给落盘口 / 失败 ⇒ deny + 理由含错误原文与两档备选 / 抛字符串不变 `[object Object]`）。
+
+**变异验证 3/3**（实跑并已还原）：
+① 去掉 `可持久化规则: true` ⇒ 两条 e2e 都红在「第三档不在屏上」；
+② 只写盘、不 push 进内存那份 ⇒ `session-setup` 的「下一轮不再问」红 + e2e 红（等不到第二次不问，31s 超时）；
+③ 落盘失败改成静默 `return { kind:'allow' }` ⇒ `tui-permission-answer` 的两条红
+（`不是「只放这一次」——按钮写的是「总是允许」`、`expected '' to contain '磁盘满了'`）。
+
+**Out of Scope（附理由）**
+- **`/permissions` 面板**（看当前生效的规则、逐条删、撤销刚才那一条）：写侧已经产出可追溯的落点
+  （选项说明里写着「写进设置 `permission.rules`，删掉那条即可撤销」），但**在终端里看/删**要另做面板；
+  `permission.rules` 是用户级设置文件，编辑器改得动，先记录。
+- **`daluo serve` 的持久化**：`/settings` 白名单不含 `permission.rules`（安全决定，见 `spec/settings.md`）
+  ⇒ 不声明 `可持久化规则`，按钮不出现。要开先得回答「网页表单改权限规则算不算提权」，那是另一件事。
+- **`ask.paths` / `ask.commands` 的持久化**、**交互式终端**、**无沙箱文件写**：见取舍③④⑤。
