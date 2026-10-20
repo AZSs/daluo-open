@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AgentRunner, EventLog, LlmClient, SESSION_COMPACT_BUDGET } from '@daluo/core'
-import { loadSettingsSync, saveSettings, setSetting, SETTING_PRICING_MODELS } from '@daluo/core/internal'
+import { loadSettingsSync, saveSettings, setSetting, SETTING_PERMISSION_RULES, SETTING_PRICING_MODELS } from '@daluo/core/internal'
 import { createConfirmChannel, dangerModeFromEnv, pluginLoadDeadlineMsFromEnv, setupSession } from '../src/cli-shared.ts'
 
 /**
@@ -504,6 +504,129 @@ describe('显式加只读根（刀64 /allow-dir）', () => {
     })
     try {
       expect(s.readRoots()).toEqual(expect.arrayContaining([技能, 加的]))
+    } finally {
+      await s.assembly.close()
+      await s.decision.fiber.dispose()
+    }
+  })
+})
+
+/**
+ * **用户权限规则表**（刀66，`spec/permission-response.md` 演进）：设置里的 `permission.rules`
+ * 一路走到 policy（装配 → 每次 dispatch），手写就有用、不必等某个按钮。
+ *
+ * 判据钉**真值三层**：① 设置里的规则真的被读出并接进 policy；② 它真改变了执行结果
+ * （文件真写了 / 真拒了）；③ 坏值丢掉之后**好项照常生效**（手改坏的设置不该让产品变哑）。
+ */
+describe('用户权限规则表（刀66 permission.rules）', () => {
+  /** 假 LLM：只发一次指定的工具调用，然后收尾。 */
+  function 发一次(toolName: string, args: Record<string, unknown>): LlmClient {
+    let n = 0
+    const fetchMock = (async () => {
+      n += 1
+      const message = n === 1
+        ? {
+            role: 'assistant', content: '动手',
+            tool_calls: [{ id: 'c1', type: 'function', function: { name: toolName, arguments: JSON.stringify(args) } }],
+          }
+        : { role: 'assistant', content: '完了' }
+      return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: n === 1 ? 'tool_calls' : 'stop', message }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }) as unknown as typeof fetch
+    return new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+  }
+
+  /** 跑一轮，返回工具结果与「问过什么」。`ask` 缺省 = 走到确认就当场红（证明没问）。 */
+  async function 跑一轮(
+    s: Awaited<ReturnType<typeof setupSession>>,
+    toolName: string,
+    args: Record<string, unknown>,
+    ask?: (q: string) => Promise<boolean>,
+  ): Promise<{ output: unknown; 问题: string[] }> {
+    const 问题: string[] = []
+    const logFile = join(await tempDir(), 's.jsonl')
+    await new AgentRunner().run({
+      prompt: '动手', sessionId: 's1', logFile, llm: 发一次(toolName, args),
+      decision: s.decision, tools: [...s.tools],
+      ...(ask === undefined ? {} : { askUser: async (q: string) => { 问题.push(q); return ask(q) } }),
+      requireGoalCompletion: false,
+      requireVerifiedCompletion: false,
+    })
+    const log = await EventLog.restore(logFile)
+    const e = log.snapshot().find((ev) => ev.type === 'tool/result')
+    return { output: e?.type === 'tool/result' ? e.output : undefined, 问题 }
+  }
+
+  /** 把规则写进 `configHome/settings.json`（与 `--save` 落的是同一个键）。 */
+  async function 写规则(home: string, rules: unknown): Promise<void> {
+    const f = join(home, 'settings.json')
+    await saveSettings(f, setSetting(loadSettingsSync(f), SETTING_PERMISSION_RULES, rules))
+  }
+
+  it('★ 写一条 allow 规则 ⇒ 跨根读**不再问、真读到内容**；同一条路没有规则时照问', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const 外部 = await tempDir()
+    const 目标 = join(外部, 'note.txt')
+    await writeFile(目标, 'OUTSIDE\n', 'utf8')
+    /**
+     * 判据挑**跨根读**而不是「文件写」，是因为后者放行之后还会过 Guardian（一次 LLM 审查）：
+     * 本测试的假 LLM 只喂给 runner，Guardian 会走真网络并 fail-closed —— 那时红的是网络，
+     * 不是规则。读到内容已经把「设置 → 装配 → policy → 真执行」这条链走完了。
+     */
+    // ① 对照组：没写规则 ⇒ 问一句、拒绝后没读到
+    const s0 = await setupSession({ cwd, env: ENV, sessionId: 's0', configHome: home })
+    try {
+      const r = await 跑一轮(s0, 'read_file', { path: 目标 }, async () => false)
+      expect(r.问题, '跨根读本来要问').toHaveLength(1)
+      expect(JSON.stringify(r.output), '拒绝 ⇒ 没读到内容').not.toContain('OUTSIDE')
+    } finally {
+      await s0.assembly.close()
+      await s0.decision.fiber.dispose()
+    }
+    // ② 写规则 ⇒ 同一个动作不再问，且内容真的读到
+    await 写规则(home, [{ action: 'allow', tool: 'read_file', prefix: 外部 }])
+    const s1 = await setupSession({ cwd, env: ENV, sessionId: 's1', configHome: home })
+    try {
+      const r = await 跑一轮(s1, 'read_file', { path: 目标 }, async () => { throw new Error('命中规则就不该问') })
+      expect(r.问题, '★ 规则接了没').toEqual([])
+      expect(JSON.stringify(r.output), '★ 真读到了（不是「回了个 allow」）').toContain('OUTSIDE')
+    } finally {
+      await s1.assembly.close()
+      await s1.decision.fiber.dispose()
+    }
+  })
+
+  it('★ 写一条 deny 规则 ⇒ 真拒（理由说是哪条规则），且**一次都不问**、文件不存在', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const 目标 = join(cwd, 'b.txt')
+    await 写规则(home, [{ action: 'deny', tool: 'write_file' }])
+    const s = await setupSession({ cwd, env: { ...ENV, DALUO_PROFILE: 'danger-full' }, sessionId: 's1', configHome: home })
+    try {
+      // danger-full 平时全自动 ⇒ 这条判据顺带证明 deny 规则比「自动放行」更早
+      const r = await 跑一轮(s, 'write_file', { path: 目标, content: 'x\n' }, async () => { throw new Error('不该问') })
+      expect(r.问题).toEqual([])
+      expect(JSON.stringify(r.output)).toContain('命中你的权限规则')
+      await expect(readFile(目标, 'utf8')).rejects.toThrow()
+    } finally {
+      await s.assembly.close()
+      await s.decision.fiber.dispose()
+    }
+  })
+
+  it('手改坏的设置不炸：坏项丢掉、好项照常生效', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const 外部 = await tempDir()
+    const 目标 = join(外部, 'd.txt')
+    await writeFile(目标, 'STILL\n', 'utf8')
+    await 写规则(home, ['oops', { action: 'permit', tool: 'read_file' }, { action: 'allow', tool: 'read_file', prefix: 外部 }])
+    const s = await setupSession({ cwd, env: ENV, sessionId: 's1', configHome: home })
+    try {
+      const r = await 跑一轮(s, 'read_file', { path: 目标 }, async () => { throw new Error('不该问') })
+      expect(r.问题).toEqual([])
+      expect(JSON.stringify(r.output)).toContain('STILL')
     } finally {
       await s.assembly.close()
       await s.decision.fiber.dispose()

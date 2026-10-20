@@ -106,6 +106,13 @@
             "type": "string"
           }
         },
+        "permission.rules": {
+          "description": "用户权限规则表（`[{action:allow|deny, tool, prefix?}]`；deny 优先、判不准就不命中——spec/permission-response.md 刀66）",
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
         "authorizations": {
           "description": "授权账本（`daluo auth`；spec/authorization.md）",
           "type": "object"

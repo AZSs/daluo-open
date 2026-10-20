@@ -37,6 +37,14 @@ export const SETTING_PICKER_ROOTS = 'workspace.pickerRoots'
  * 本来就在（技能根走的同一条路），这里补的是「用户自己说了算的那一份」。
  */
 export const SETTING_PERMISSION_READ_ROOTS = 'permission.readRoots'
+/**
+ * **用户权限规则表**（刀66，`spec/permission-response.md` 演进）：`[{ action, tool, prefix? }]`。
+ *
+ * 与 `permission.readRoots` 同一类东西（用户说了算的安全决定，落用户级设置、不上网页 `/settings`），
+ * 但它是**匹配器**而不是清单：`deny` 比缺省更严、`allow` 只在「本来要问」的地方生效。
+ * 语义全在 `agent/permission-rules.ts` 的头注；这里只管键名（`SETTING_*` 常量与 schema 逐字一致）。
+ */
+export const SETTING_PERMISSION_RULES = 'permission.rules'
 
 /* --- 界面偏好（spec/settings.md 决策 5）：**网页上真的会改行为**的那几条，才配一个控件 --- */
 

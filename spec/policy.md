@@ -640,3 +640,9 @@ fail-safe 拒（`spec/permission-response.md` 决策 1 那条「无通道 = 拒�
   `permission.readRoots` + TUI 的 `/allow-dir`。三份来源（技能根 / 设置 / 本会话）合成**同一个数组**
   交给 policy——`createPolicy` 每次 dispatch 现读 `config.readOnlyRoots`，所以推进去下一次调用即生效。
   **写侧一个字没变**：写工具的可及根仍只有 `cwd`（那条 `!只读工具` 的分界就是「只加读」的落点）。
+- **`rules`（刀66，`spec/permission-response.md` 演进节）**：用户手写的规则表也在这一层读，但**插在两处**，
+  这个位置本身就是安全语义 —— `deny` 在 `createPolicy` 返回的函数**最前面**（比任何自动放行都严，
+  含 plan 只读与 danger-full），`allow` **只在 `问()` 这个唯一收口上**（于是它撬不动任何
+  `return { kind: 'deny' }`：禁命令 / 逃逸 / 跨根写 / 凭据短名单都在调 `问()` 之前就返回了）。
+  第二个机械保证同源：`问()` 里只有 `可会话记忆: true` 的 ask 才查规则，所以声明「不可记忆」的
+  plan 只读约束与交互式终端天然不受规则影响。

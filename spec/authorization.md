@@ -108,6 +108,8 @@ daluo auth grant|revoke|clear <对象> [--reason]   # 逐项：授权 / 撤销 /
 - **会话内写入方**：`session` 作用域在模型与评估链里成立，写入方 = 运行期 API 与 `profile` 提升
   （见「演进」节）；**chat/server 的「仅本会话放行 ask」选项**属 `S-02`（`options[]` 由请求方给出）。
 - **档位/规则的规则化**（`G6-12` 命令策略语言化）：`bashRules`/`ask.commands` 仍是装配输入，未进账本。
+  *2026-10-19 补记*：用户手写的规则表（`permission.rules`）已落地，但**有意不进账本**——账本记的是
+  「对某个对象的决定」，规则是**模式**（`spec/permission-response.md` 的刀66 演进节取舍④）。
 - **远端/多租户作用域**：只有「持久 / 仅本会话」两档（上游 pi 也只这两档）。
 
 ## 演进

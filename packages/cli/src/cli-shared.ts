@@ -12,7 +12,7 @@ import {
   daluoDirOf, sessionsDirOf, sessionIndexFileOf, resolveSessionIndex, makeNewSessionLogFile,
   projectMemoryFile, globalMemoryFile, restoreMemoryStores, toolResultsDirOf, mcpAssemblyFromEnv,
   assembleTools, sessionBudgetFromEnv, sessionCompactBudget, verifyBudgetFromEnv, parsePlanModeEnv,
-  loadSettingsSync, SETTING_PERMISSION_READ_ROOTS,
+  loadSettingsSync, SETTING_PERMISSION_READ_ROOTS, SETTING_PERMISSION_RULES,
 } from '@daluo/core'
 // 内部实现面：项目规范的读取是**管道件**（不是 SDK 契约），故走 internal（spec/sdk-surface.md）
 import { loadProjectDocs } from '@daluo/core/internal'
@@ -23,6 +23,8 @@ import {
   rememberTool, recallTool, createSessionSearchTool, ProfileEscalation, globalSettingsFile,
   // `/allow-dir`（刀64）要持久化只读根：读写设置是**管道件**，故走 internal（同 `auth.ts` 的 `authorizations`）
   saveSettings, setSetting, stringListSetting,
+  // 用户权限规则表（刀66）：设置里的 `permission.rules` 解析成匹配器，装配时交给 policy
+  解析权限规则,
 } from '@daluo/core/internal'
 import { resolveLlmEnv } from './user-config.ts'
 import { Context } from '@daluo/cordis'
@@ -327,8 +329,16 @@ export async function setupSession(input: {
    * 两个来源分开存：`持久根`是写回设置的那一份（技能根来自 env，不该被写进用户设置）。
    */
   const 设置文件 = globalSettingsFile(input.configHome, { create: true })
-  const 持久根 = stringListSetting(loadSettingsSync(设置文件), SETTING_PERMISSION_READ_ROOTS) ?? []
+  const 设置 = loadSettingsSync(设置文件)
+  const 持久根 = stringListSetting(设置, SETTING_PERMISSION_READ_ROOTS) ?? []
   const 可读根 = [...new Set([...技能根.map((r) => r.dir), ...持久根])]
+  /**
+   * **用户权限规则表**（刀66）：设置里的 `permission.rules` 解析成匹配器交给 policy。
+   *
+   * 与上面那份可读根同一个来路（用户级设置，手写），但**不合并**：规则是匹配器（按工具/前缀），
+   * 可读根是清单（按目录）——合成一个东西会让「拒绝」无处表达。脏项由 `解析权限规则` 丢掉。
+   */
+  const 权限规则 = 解析权限规则(设置.values[SETTING_PERMISSION_RULES])
   /**
    * escalate 工具（G4）：低档 + 有通道才暴露（无通道时模型看不到，免空转）。
    *
@@ -352,7 +362,7 @@ export async function setupSession(input: {
     // 刀64 起这份数组**可变**（`/allow-dir` 往里推），故传的是同一个引用而不是 `.map` 出来的副本——
     // 而且**空数组也要传**：条件展开会让「装配时为空」的那些会话连字段都没有，之后推进去就看不见了
     //（判据当场抓到过这一版：加了目录仍然问）。
-    policy: { profile, getProfile, readOnlyRoots: 可读根 },
+    policy: { profile, getProfile, readOnlyRoots: 可读根, rules: 权限规则 },
     // 危险模式**启动时关**就不挂 Guardian（`guardianLlm` 缺省即「不挂」，见 `assembleDecisionContext`）；
     // 启动时开着就照常挂，但给一个 `guardianEnabled` 回调（刀62）：`/danger on` 之后它返回 false，
     // 审查被**绕过**而不是「摘掉」——插件汇报与 `/status` 里因此还看得见 guardian，

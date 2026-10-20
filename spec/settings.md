@@ -216,3 +216,22 @@ dsh 的设置是一棵树（General / Models / Plugins / Agent presets / Skin Ce
 - **用户级、跨项目**：它不是项目配置（项目里不该能给自己加权限），而是「这台机器上我愿意让它读哪些目录」。
 - **读侧纪律照旧**：坏值（非字符串项、空串）当没设（`stringListSetting`）；未知键原样保留
   （`saveSettings` 那一条）——用户手改这个文件加了别的东西，下一次 `/allow-dir --save` 不会把它抹掉。
+
+## 演进（2026-10-19 刀66）：`permission.rules` —— 用户手写的权限规则表
+
+`object[]`，一行一条规则（语义见 `spec/permission-response.md` 的刀66 演进节）：
+
+```json
+{ "version": 1, "values": { "permission.rules": [
+  { "action": "allow", "tool": "bash", "prefix": "npm test" },
+  { "action": "deny",  "tool": "web_fetch" }
+] } }
+```
+
+- **它是本仓第一个 `object[]` 类型的键**：schema 生成器为此扩了一档（`{type:'array', items:{type:'object'}}`），
+  单一来源仍是 `settings-schema.ts` 的 `设置项们`，`check:config` 照旧逐字节比对生成物。
+- **逐项校验而不是整份作废**：坏项（`action` 不认识、`tool` 空、`prefix` 不是字符串）丢掉，好项照常生效
+  （`解析权限规则`）。理由与 `stringListSetting` 那条一致：手改一份设置不该让产品变哑；
+  但也不能整份失效——那会让「我明明写了 deny」变成一句谎。
+- **仍然不上网页 `/settings`**：放宽/收紧权限是安全决定，白名单仍只有那六个界面偏好。
+- **用户级、跨项目**：与 `permission.readRoots` 同族；项目里写不了自己的越权。

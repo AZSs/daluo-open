@@ -19,7 +19,7 @@
 export interface 设置项 {
   /** `values` 下的键（点分命名；与 `settings.ts` 的 `SETTING_*` 常量逐字一致）。 */
   键: string
-  类型: 'string' | 'string[]' | 'integer' | 'number' | 'object' | 'boolean' | 'enum'
+  类型: 'string' | 'string[]' | 'integer' | 'number' | 'object' | 'object[]' | 'boolean' | 'enum'
   说明: string
   /** `类型: 'enum'` 时的闭集（必须是**运行时真会接受**的那几个值；`ui.scale` 这类混类型也照收）。 */
   枚举?: readonly (string | number)[]
@@ -62,6 +62,12 @@ export const 设置项们: readonly 设置项[] = [
     类型: 'string[]',
     说明: '显式允许读的额外根目录（绝对路径；**写仍拒**，本会话加的不进这里——spec/permission-response.md 刀64）',
   },
+  {
+    键: 'permission.rules',
+    类型: 'object[]',
+    说明:
+      '用户权限规则表（`[{action:allow|deny, tool, prefix?}]`；deny 优先、判不准就不命中——spec/permission-response.md 刀66）',
+  },
   { 键: 'authorizations', 类型: 'object', 说明: '授权账本（`daluo auth`；spec/authorization.md）' },
   { 键: 'memoryGrants', 类型: 'object', 说明: '旧的记忆授权键（只读兼容）', 已被取代: 'authorizations' },
 ]
@@ -92,6 +98,10 @@ export function 设置Schema(): Record<string, unknown> {
         break
       case 'object':
         单.type = 'object'
+        break
+      case 'object[]':
+        单.type = 'array'
+        单.items = { type: 'object' }
         break
       case 'enum':
         单.enum = 项.枚举 ?? []
