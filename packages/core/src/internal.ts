@@ -142,6 +142,8 @@ export * from './net/fetch.ts'
 export * from './net/html.ts'
 export * from './memory/memory.ts'
 export * from './agent/to-llm.ts'
+// 附图上限与计划（刀72：TUI 侧要按**同一份**上限拒绝超大图，不能在壳里再抄一套常量）
+export * from './agent/tool-images.ts'
 export * from './agent/request-invariant.ts'
 export * from './agent/project-docs.ts'
 export * from './agent/request-step.ts'

@@ -293,6 +293,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
     onDelta: (d: ModelDelta) => void,
     onToolCall: (e: ToolCallEvent) => void,
     onToolResult: (e: ToolResultEvent) => void,
+    images?: readonly { path: string; mediaType: string; bytes: number; width?: number; height?: number }[],
   ): Promise<RunResult> => {
     // 压缩还在飞就先等它（见 `压缩中` 的注释：同一份日志不能有两个写者）
     if (压缩中 !== undefined) await 压缩中
@@ -307,6 +308,8 @@ export async function tuiChat(argv: string[]): Promise<void> {
         // `text`，把 core 已经送到的思维链白丢了（「能力在、壳没接」）。
         prompt, sessionId: 当前.sessionId, logFile: 当前.logFile,
         ...runOpts(s, 当前.memorySession), onModelDelta: onDelta, signal,
+        // 用户附的图（刀72）：引用进事件、字节在磁盘（`message/user.images`）
+        ...(images === undefined || images.length === 0 ? {} : { images: [...images] }),
         // 工具进度（G2/刀3）：结构透传，由 screen 的 pushToolCall/resolveTool 落行并配对状态
         onToolCall,
         onToolResult,

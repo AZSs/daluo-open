@@ -317,7 +317,11 @@ async function 等请求(
 ): Promise<{ body: { messages: { role: string; content: unknown }[] } }[]> {
   const t0 = Date.now()
   for (;;) {
-    const 全部 = (await readFile(rec, 'utf8')).trim().split('\n').filter(Boolean).flatMap((l) => {
+    // 记录文件可能**还不存在**（第一个请求还没打到 mock）：那不是失败，是「继续等」——
+    // 这里抛 ENOENT 会把一个正常的时间窗变成红（刀72 的用例第一次就撞上了）。
+    let 文 = ''
+    try { 文 = await readFile(rec, 'utf8') } catch { /* 还没有记录 */ }
+    const 全部 = 文.trim().split('\n').filter(Boolean).flatMap((l) => {
       try { return [JSON.parse(l) as { body: { messages: { role: string; content: unknown }[] } }] } catch { return [] }
     })
     if (全部.some((b) => JSON.stringify(b.body.messages).includes(needle))) return 全部
@@ -3426,6 +3430,63 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       const 再帧 = 消息区(tui.screen())
       expect(再帧, '★ 剩下的那条还在').toContain('1. allow bash ← npm test')
       expect(再帧, '★ 内存那份也删了（否则表里还有第 2 条）').not.toContain('git push')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 180_000)
+})
+
+/**
+ * **粘贴图片（刀72）**：终端里的图有两条路进来，这一条验的是**通道二**（通道一是 `Alt+V` 读系统剪贴板，
+ * 它要真剪贴板内容才验得动，pty 里造不出来——那一条靠 `tui-paste-image.test.ts` 的注入面 + 用户实机）。
+ *
+ * 判据为什么这么切：**「输入区出现了 token」不等于「模型拿到了图」**——中间还有落盘、事件、
+ * 投影三道门（`message/user.images` → `planUserImages` → `[text, image_url…]`）。所以真正的断言在
+ * mock 的**请求记录**上：要看到 `image_url` 分片且是 data URL。只看屏上 token 是典型的假绿。
+ */
+describe('粘贴图片：路径 → 输入区 token → 请求里真有 image_url（刀72）', () => {
+  it('★ 粘一个图片路径：输入区落 `[图片 #1 1×1 PNG …]`，提交后请求带 `image_url`（data URL）', async () => {
+    const cwd = await tempDir()
+    const rec = join(await tempDir(), 'rec.jsonl')
+    // 真 1×1 PNG（不是只造头：落盘、读回、尺寸解析都要过一遍真字节）
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    )
+    const 图 = join(cwd, 'shot.png')
+    await writeFile(图, png)
+    const mock = await startMock('text', rec)
+    const home = await tempDir()
+    // 视觉能力位：不声明的话请求侧按 fail-closed 一张都不发（那正是 core 判据里钉住的行为）
+    const tui = startTui(cwd, home, mock.port, { DALUO_LLM_VISION: '1' })
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
+
+      // bracketed paste 一段**恰好是图片绝对路径**的文本（Finder 复制文件后多数终端粘的就是这个形状）
+      tui.write(`\u001b[200~${图}\u001b[201~`)
+      await tui.waitFor((s) => s.includes('[图片 #1'), 20_000, '输入区出现图片 token')
+      expect(tui.screen(), '★ token 里要带尺寸与体积（终端里没有缩略图，用户靠这一行确认贴的是哪张）').toContain('1×1 PNG')
+
+      tui.write('\r')
+      // 同步点打在本轮**独有**的事实上（token 文本）：这一轮之前记录是空的，所以它必然来自本轮
+      const 记录 = await 等请求(rec, '[图片 #1', 40_000)
+      // 不能在**末笔**记录上断言：这一轮收尾后还有别的请求也打同一个 baseUrl（自动标题 / 记忆提取），
+      // 它们不带图 ⇒ 取末笔会随机红（本用例第一次就是这么红的，属于「判据选错了观察点」）。
+      // 正确的观察量是**所有请求里那条带图的 user 消息**。
+      const 带图 = 记录
+        .flatMap((r) => r.body.messages)
+        .filter((m) => m.role === 'user' && Array.isArray(m.content) && (m.content as { type?: string }[]).some((p) => p.type === 'image_url'))
+      expect(带图.length, '★ 那条 user 消息**就地**变成内容块数组（不是另起一条）').toBeGreaterThan(0)
+      const parts = 带图[0]!.content as { type: string; text?: string; image_url?: { url: string } }[]
+      expect(parts[0]?.type).toBe('text')
+      expect(parts[0]?.text, '用户那句话（这里就是 token 本身）原样在').toContain('[图片 #1')
+      const 图分片 = parts.filter((p) => p.type === 'image_url')
+      expect(图分片.length, '★ 真发出了一张图').toBe(1)
+      expect(图分片[0]?.image_url?.url.startsWith('data:image/png;base64,'), 'data URL 形态（OpenAI 兼容端收这个）').toBe(true)
+      // 字节是**落盘那一份**（复制到 artifact 目录），不是原路径：两条路径都解出来比对 base64
+      expect(图分片[0]?.image_url?.url).toContain(png.toString('base64'))
     } finally {
       tui.kill()
       mock.close()

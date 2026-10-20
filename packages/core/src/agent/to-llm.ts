@@ -71,18 +71,45 @@ function toolResultContent(output: unknown, toolName: string, images?: readonly 
 }
 
 /**
+ * 一条用户消息的投影（刀72）：没有图就**保持纯字符串**（老形态一字不改——前缀缓存与既有判据都按它写），
+ * 有图才做成 `[text, ...image_url]` 多分片。
+ *
+ * 三种情形都要说得清：
+ * ① 附上了：文本 + 图；
+ * ② 一张都没附上（模型没声明视觉 / 全被上限拦住）：**纯文本 + 一句说明**——不说明的话，模型会以为
+ *    用户只是说了句话，而用户以为它看过了图，两边都错；
+ * ③ `dataUrls` 非空但 `skippedNote` 也在（部分附上）：图附上、说明一起带，别把「有 3 张没发」吞掉。
+ */
+function 用户消息投影(text: string, 图?: ToolImageAttachment): ChatMessage {
+  if (图 === undefined) return { role: 'user', content: text }
+  const 说明 = 图.skippedNote === undefined ? '' : `\n\n[用户附的图片未随请求发送] ${图.skippedNote}`
+  if (图.dataUrls.length === 0) return { role: 'user', content: `${text}${说明}` }
+  return {
+    role: 'user',
+    content: [
+      { type: 'text' as const, text: `${text}${说明}` },
+      ...图.dataUrls.map((url) => ({ type: 'image_url' as const, image_url: { url } })),
+    ],
+  }
+}
+
+/**
  * @param toolImages 这次请求**要附的工具结果图**（`planToolImages` 的产物，key = toolCallId）。
  *   图附在**整轮工具消息之后**的一条 user 消息里——不能插在 tool 消息之间：OpenAI 要求每条 tool 结果
  *   紧跟它对应的 tool_calls，而 chat-completions 的 tool role 本身载不了图（spec/mcp-client.md 演进节）。
+ * @param userImages 这次请求**要附的用户消息图**（`planUserImages` 的产物，key = 消息下标，刀72）。
+ *   与工具图不同，它**就地**把那条 user 消息变成多分片（`text` + 若干 `image_url`）——用户说的那句话
+ *   和图本来就是一件事，拆成两条消息会让模型把「这张图」与「这句话」对错位。
  */
 export function foldToLlmMessages(
   state: FoldedSession,
   toolImages?: ReadonlyMap<string, ToolImageAttachment>,
+  userImages?: ReadonlyMap<number, ToolImageAttachment>,
 ): readonly ChatMessage[] {
   const out: ChatMessage[] = []
-  for (const message of state.messages) {
+  for (const [i, message] of state.messages.entries()) {
     if (message.role === 'user') {
-      out.push({ role: 'user', content: message.content })
+      out.push(用户消息投影(message.content, userImages?.get(i)))
       continue
     }
     // assistant

@@ -15,7 +15,7 @@ import type { ContentPart } from '../session/event/schema.ts'
 import { dispatchRequestPoint, dispatchErrorPoint } from '../hooks/decision-points.ts'
 import { foldToLlmMessages } from './to-llm.ts'
 import { assertRequestRebuildable, 请求协议违规 } from './request-invariant.ts'
-import { planToolImages } from './tool-images.ts'
+import { planToolImages, planUserImages } from './tool-images.ts'
 import { MAX_COMPACTIONS, compactOnce, keepForBudget, resetMemoryAfterCompaction } from '../session/compaction-policy.ts'
 import { chatMessageChars, contextAnchorTokens, contextThresholdTokens, estimateTokens, measureContextTokens } from '../session/context-budget.ts'
 import { advanceCommitments, commitmentsFromEvents, describeBroken, DEFAULT_BROKEN_TURNS, type CommitmentOp } from '../session/commitment-ledger.ts'
@@ -199,10 +199,12 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
       }
       // 工具结果的图 → 请求里的图像分片（spec/mcp-client.md 演进节）：每次重建都重算
       // （折态变了、压缩把某些 tool 结果遮蔽了，图也跟着变）。模型没声明视觉 ⇒ 一张都不发，只留说明。
+      // 用户自己贴的图（刀72）走同一套口径，但**独立预算**（理由见 `planUserImages` 头注释）。
       const buildMessages = async (): Promise<ChatMessage[]> => {
         const 工具图片 = await planToolImages(log.state, { vision: llm?.supportsVision === true })
+        const 用户图片 = await planUserImages(log.state, { vision: llm?.supportsVision === true })
         // 逐轮把**整段历史**投影成 provider 形状 —— 会话一大这就是同步热路径，包进慢操作探针（G8-31）
-        return [systemMessage, ...measureSync('foldToLlmMessages', () => foldToLlmMessages(log.state, 工具图片))]
+        return [systemMessage, ...measureSync('foldToLlmMessages', () => foldToLlmMessages(log.state, 工具图片, 用户图片))]
       }
       let chatMessages = await buildMessages()
 

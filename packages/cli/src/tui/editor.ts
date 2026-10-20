@@ -25,6 +25,28 @@ export const EDITOR_MAX_ROWS = 8
 const PLACEHOLDER_RE = /\[粘贴 #\d+ \+\d+ 行\]/
 const PLACEHOLDER_AT_END_RE = /\[粘贴 #\d+ \+\d+ 行\]$/
 
+/**
+ * 图片占位符（刀72，也是原子 token）：`[图片 #1 800×600 PNG 12 KB]`。
+ *
+ * 为什么也做成 `[粘贴]` 那种原子 token 而不是「另外画一个附件区」：输入区只有一条编辑线，
+ * 图是**这句话的一部分**（`看看这张图 [图片 #1 …] 哪里不对`）——另开一块就得处理两处的光标与
+ * 删除次序，而用户心智里它就是一个不可拆的字。与 `dsh-TUI` 的 `[Image #N]` 同一取舍。
+ */
+const IMAGE_RE = /\[图片 #\d+ [^\]]*\]/
+/** 退格/Delete 要整体吞掉的那种 token（粘贴块与图片块都算）。 */
+const ATOM_RE = /\[(?:粘贴 #\d+ \+\d+ 行|图片 #\d+ [^\]]*)\]/
+
+/** 编辑器里认出的一张图（字节已在磁盘上——与 `ToolResultImage` 同一条纪律：输入区只记引用）。 */
+export interface 编辑区图片 {
+  path: string
+  mediaType: string
+  bytes: number
+  width?: number
+  height?: number
+  /** 写进 token 的那句话（`800×600 PNG 12 KB`），只用于显示。 */
+  描述: string
+}
+
 /** 撤销栈里的一帧（只存编辑面；折叠块表不参与撤销）。 */
 interface Snapshot {
   lines: string[]
@@ -43,6 +65,13 @@ export interface EditorState {
   pastes: Map<string, string>
   /** 下一个折叠块编号。 */
   pasteSeq: number
+  /**
+   * 图片块：token → 附件引用（刀72）。**不存字节**（字节在磁盘上，提交时才按路径读）。
+   * 文本里出现 token 但这里没有绑定 = 历史回填 / 手打的：提交时如实警告，不假装有图。
+   */
+  images: Map<string, 编辑区图片>
+  /** 下一个图片编号。 */
+  imageSeq: number
   /** 撤销栈（旧的在前）。 */
   past: Snapshot[]
   /** 重做栈（`undo` 推出的帧）。 */
@@ -50,7 +79,7 @@ export interface EditorState {
 }
 
 export function emptyEditor(): EditorState {
-  return { lines: [''], row: 0, col: 0, pastes: new Map(), pasteSeq: 0, past: [], future: [] }
+  return { lines: [''], row: 0, col: 0, pastes: new Map(), pasteSeq: 0, images: new Map(), imageSeq: 0, past: [], future: [] }
 }
 
 /**
@@ -168,6 +197,49 @@ export function insertPaste(s: EditorState, text: string): EditorState {
   return { ...next, pastes, pasteSeq: seq }
 }
 
+/**
+ * 插入一张图（刀72）：文本里落一个**原子 token**，`images` 表里落绑定。
+ *
+ * 返回 token 是给回执用的（「贴上了 `[图片 #1 …]`」）——回执里带原样的 token，用户才能在屏上
+ * 对上号：终端里显示不出图，`#1` 与「刚才那张」的对应关系只能靠 token 文本。
+ */
+export function insertImage(s: EditorState, 图: Omit<编辑区图片, '描述'> & { 描述: string }): { editor: EditorState; token: string } {
+  const seq = s.imageSeq + 1
+  const token = `[图片 #${seq} ${图.描述}]`
+  const next = insertText(s, token)
+  const images = new Map(next.images)
+  images.set(token, { path: 图.path, mediaType: 图.mediaType, bytes: 图.bytes, ...(图.width === undefined ? {} : { width: 图.width }), ...(图.height === undefined ? {} : { height: 图.height }), 描述: 图.描述 })
+  return { editor: { ...next, images, imageSeq: seq }, token }
+}
+
+export interface 取图结果 {
+  /** 真能发的图（token 在文本里、且表里有绑定）。 */
+  附件: 编辑区图片[]
+  /**
+   * 文本里有 token、表里**没有绑定**的那些（历史回填 / 手打出来的）。
+   * 提交时据此**如实警告**——否则用户以为图跟着发出去了，模型却只看到一行 `[图片 #1 …]`。
+   */
+  遗留: string[]
+}
+
+/** 提交时把这条草稿里的图取出来（按 token 在文本里出现的先后）。 */
+export function 取图片(s: EditorState): 取图结果 {
+  const 文本 = editorText(s)
+  const 附件: 编辑区图片[] = []
+  const 遗留: string[] = []
+  const re = new RegExp(IMAGE_RE.source, 'g')
+  let m: RegExpExecArray | null
+  while ((m = re.exec(文本)) !== null) {
+    const 图 = s.images.get(m[0])
+    if (图 === undefined) {
+      if (!遗留.includes(m[0])) 遗留.push(m[0])
+      continue
+    }
+    if (!附件.some((a) => a.path === 图.path)) 附件.push(图)
+  }
+  return { 附件, 遗留 }
+}
+
 /** 退格：行首则并上一行；紧挨折叠占位符则**整块删**。 */
 export function backspace(s: EditorState): EditorState {
   if (s.col === 0) {
@@ -179,7 +251,7 @@ export function backspace(s: EditorState): EditorState {
     return commit(s, { lines, row: s.row - 1, col: prev.length })
   }
   const cur = currentLine(s)
-  const m = PLACEHOLDER_AT_END_RE.exec(cur.slice(0, s.col))
+  const m = ATOM_RE.exec(cur.slice(0, s.col))
   const del = m ? m[0].length : 1
   const lines = [...s.lines]
   lines[s.row] = cur.slice(0, s.col - del) + cur.slice(s.col)
@@ -196,7 +268,7 @@ export function deleteForward(s: EditorState): EditorState {
     lines.splice(s.row, 2, cur + nextLine)
     return commit(s, { lines, row: s.row, col: cur.length })
   }
-  const m = PLACEHOLDER_RE.exec(cur.slice(s.col))
+  const m = ATOM_RE.exec(cur.slice(s.col))
   const del = m && m.index === 0 ? m[0].length : 1
   const lines = [...s.lines]
   lines[s.row] = cur.slice(0, s.col) + cur.slice(s.col + del)
@@ -289,6 +361,36 @@ export function replaceText(s: EditorState, text: string): EditorState {
   const 归一 = text.replace(/\r\n?/g, '\n')
   const 新 = editorAt(归一, 归一.length)
   return commit(s, { lines: 新.lines, row: 新.row, col: 新.col })
+}
+
+/**
+ * 编辑键映射（刀72 从 `app.ts` 搬来，为的是给图片接线腾出红线下方的空间；顺手把「只改输入区、
+ * 语义固定的键」收成一处）。
+ *
+ * **不收的键**（它们不是纯编辑、留在壳里）：
+ * - `Esc`（还要清历史游标）、`Enter`（还要判断 Shift/Alt 换行 vs 提交）、
+ * - `Ctrl+U`/`Ctrl+D`（空输入时是滚动半页）、`↑↓`（编辑区内走不动才翻历史）、`Ctrl+S`/`Ctrl+G`（草稿工具）。
+ *
+ * 返回 `null` = 这一键不归编辑器。
+ */
+export function 编辑键(input: string, key: { ctrl?: boolean; backspace?: boolean; delete?: boolean; leftArrow?: boolean; rightArrow?: boolean }): ((s: EditorState) => EditorState) | null {
+  if (key.backspace) return backspace
+  if (key.delete) return deleteForward
+  if (key.leftArrow) return moveLeft
+  if (key.rightArrow) return moveRight
+  // Ctrl+J 换行：Node 把 `\n` 命名为 `enter`（而非 `return`）且 `ctrl=false`，
+  // 所以这里只能认序列本身——ink 在非 ctrl 时 `input = keypress.sequence`，即 `'\n'`。
+  if (key.ctrl !== true && input === '\n') return insertNewline
+  if (key.ctrl !== true) return null
+  if (input === 'a') return moveLineStart
+  if (input === 'e') return moveLineEnd
+  if (input === 'k') return deleteToLineEnd
+  if (input === 'w') return deleteWordBefore
+  // Ctrl+- 想当撤销：实测 Node 对它 `name=undefined`、`ctrl=false`（只有 0x1f 序列），
+  // 所以 ink 给出的 `input` 就是 `'\x1f'` 本身，只能按序列认。
+  if (input === 'z' || input === '\x1f') return undo
+  if (input === 'y') return redo
+  return null
 }
 
 /** 整段清空（Esc 双按 / Ctrl+C 空输入）。 */

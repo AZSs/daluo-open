@@ -34,15 +34,34 @@ export type ImageReader = (path: string) => Promise<Uint8Array>
 
 const 默认读: ImageReader = (path) => readFile(path)
 
+/** 附图决策的公共入参（工具图与用户图同一套上限口径）。 */
+export interface ImagePlanOptions {
+  vision: boolean
+  read?: ImageReader
+  maxCount?: number
+  maxBytes?: number
+  maxTotalBytes?: number
+}
+
+/** 一张待附的图引用（`ToolResultImage` / `UserImage` 的最小公共形状）。 */
+interface 图引用 {
+  path: string
+  mediaType: string
+  bytes: number
+}
+
 /**
- * 按 fold 态算出「这次请求要附哪些图」。**纯决策 + 读文件**；不碰日志、不改状态。
- * 返回 Map 的 key 是 `toolCallId`（to-llm 按它对上那条工具结果）。
+ * 「一组 key → 图引用」按**新 → 旧**摊预算，产出 key → 附件计划。
+ *
+ * 抽出来是因为工具图（刀`G2-23`）与用户粘贴的图（刀72）**同一条纪律**：预算先给最近的、
+ * 没声明视觉就一张不读只留说明、超限/读不到如实说而不是静默少一张。两处各写一遍，
+ * 迟早会在某一处漏掉「如实说」——那种漏不会报错，只会让模型以为它看过了。
  */
-export async function planToolImages(
-  state: FoldedSession,
-  opts: { vision: boolean; read?: ImageReader; maxCount?: number; maxBytes?: number; maxTotalBytes?: number },
-): Promise<Map<string, ToolImageAttachment>> {
-  const plan = new Map<string, ToolImageAttachment>()
+async function 摊图<K>(
+  entries: Iterable<readonly [K, readonly 图引用[]]>,
+  opts: ImagePlanOptions & { 无视觉说明: (张数: number) => string },
+): Promise<Map<K, ToolImageAttachment>> {
+  const plan = new Map<K, ToolImageAttachment>()
   const maxCount = opts.maxCount ?? TOOL_IMAGE_MAX_COUNT
   const maxBytes = opts.maxBytes ?? TOOL_IMAGE_MAX_BYTES
   const maxTotalBytes = opts.maxTotalBytes ?? TOOL_IMAGE_MAX_TOTAL_BYTES
@@ -50,14 +69,13 @@ export async function planToolImages(
   let 已附 = 0
   let 已附字节 = 0
 
-  // **反序摊**（新 → 旧）：预算先给最近的工具结果，最旧的图先被挤掉（见文件头④）。
+  // **反序摊**（新 → 旧）：预算先给最近的那一组，最旧的图先被挤掉（见文件头④）。
   // 返回的 Map 只按 key 取用，顺序不影响消费方。
-  for (const [toolCallId, call] of [...state.toolCalls.entries()].reverse()) {
-    const images = call.images ?? []
+  for (const [key, images] of [...entries].reverse()) {
     if (images.length === 0) continue
     // 模型没声明视觉：**一张都不读、都不发**，只留说明（省一次读盘，也让模型知道图在哪、怎么开）
     if (!opts.vision) {
-      plan.set(toolCallId, { dataUrls: [], skippedNote: `${images.length} 张未随请求发送：当前模型未声明视觉输入（配 DALUO_LLM_VISION=1 后重试）` })
+      plan.set(key, { dataUrls: [], skippedNote: opts.无视觉说明(images.length) })
       continue
     }
     const dataUrls: string[] = []
@@ -93,7 +111,45 @@ export async function planToolImages(
     }
     const note =
       skipped === 0 ? undefined : `${skipped} 张没附上（${[...new Set(reasons)].join('；')}），图仍在磁盘上`
-    plan.set(toolCallId, note === undefined ? { dataUrls } : { dataUrls, skippedNote: note })
+    plan.set(key, note === undefined ? { dataUrls } : { dataUrls, skippedNote: note })
   }
   return plan
+}
+
+/**
+ * 按 fold 态算出「这次请求要附哪些工具结果图」。**纯决策 + 读文件**；不碰日志、不改状态。
+ * 返回 Map 的 key 是 `toolCallId`（to-llm 按它对上那条工具结果）。
+ */
+export async function planToolImages(
+  state: FoldedSession,
+  opts: ImagePlanOptions,
+): Promise<Map<string, ToolImageAttachment>> {
+  const 条目 = [...state.toolCalls.entries()].map(([toolCallId, call]) => [toolCallId, call.images ?? []] as const)
+  return 摊图(条目, {
+    ...opts,
+    无视觉说明: (张数) => `${张数} 张未随请求发送：当前模型未声明视觉输入（配 DALUO_LLM_VISION=1 后重试）`,
+  })
+}
+
+/**
+ * 用户消息里**用户自己附的**图（刀72）：返回 Map 的 key 是**消息在 `state.messages` 里的下标**
+ * （to-llm 遍历同一数组，两处口径一致）。
+ *
+ * 为什么用下标而不是「消息 id」：fold 的用户消息没有 id（连续两句相同的话本就是两条），
+ * 而两处遍历的是**同一个数组**、同一次投影调用内不会有人插入——下标在这里是稳定且零成本的。
+ *
+ * 预算**与工具图分开记**（两个独立调用、各自 `TOOL_IMAGE_MAX_*`）：用户主动贴的图不该被
+ * 这一轮工具截的图挤掉，反之亦然。最坏是两账各满（16MiB）；真到那一步该由用户/上下文预算说话，
+ * 不该由「谁先算」决定。
+ */
+export async function planUserImages(
+  state: FoldedSession,
+  opts: ImagePlanOptions,
+): Promise<Map<number, ToolImageAttachment>> {
+  const 条目 = state.messages.map((m, i) => [i, m.role === 'user' ? (m.images ?? []) : []] as const)
+  return 摊图(条目, {
+    ...opts,
+    无视觉说明: (张数) =>
+      `${张数} 张用户附的图未随请求发送：当前模型未声明视觉输入（配 DALUO_LLM_VISION=1 后重试）`,
+  })
 }

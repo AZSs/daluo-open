@@ -25,7 +25,7 @@
  */
 import { EventLog } from '../session/event-log.ts'
 import { foldToLlmMessages } from './to-llm.ts'
-import { planToolImages } from './tool-images.ts'
+import { planToolImages, planUserImages } from './tool-images.ts'
 import type { ChatMessage } from '../llm/client.ts'
 
 /** 重建入参：`vision` 必须与 request step 喂给 `planToolImages` 的**同一个值**（否则图那条会假红）。 */
@@ -38,7 +38,9 @@ export interface RebuildOptions {
  * 从**会话日志文件**独立重建这一轮该发出去的消息（不含静态 system）。
  *
  * 全新 `EventLog.restore` + 纯投影（`foldToLlmMessages`）——**不读活跃内存态**，所以「内存里的
- * 状态被就地改过」在这条路上不存在。工具结果的图按同一判据重算（`planToolImages`，纯决策 + 读文件）。
+ * 状态被就地改过」在这条路上不存在。工具结果的图与用户附的图都按同一判据重算
+ * （`planToolImages` / `planUserImages`，纯决策 + 读文件）——**两处漏一处就会假红**：真发出去的那份带了图、
+ * 重建的这份没带，不变式会报一个根本不存在的漂移。
  */
 export async function rebuildMessagesFromLog(
   file: string,
@@ -46,7 +48,8 @@ export async function rebuildMessagesFromLog(
 ): Promise<readonly ChatMessage[]> {
   const fresh = await EventLog.restore(file)
   const toolImages = await planToolImages(fresh.state, { vision: opts.vision === true })
-  return foldToLlmMessages(fresh.state, toolImages)
+  const userImages = await planUserImages(fresh.state, { vision: opts.vision === true })
+  return foldToLlmMessages(fresh.state, toolImages, userImages)
 }
 
 /**

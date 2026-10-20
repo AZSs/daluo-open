@@ -35,11 +35,12 @@ import {
   type TuiEntry, type TuiModel,
 } from './screen.ts'
 import {
-  backspace, clearEditor, deleteForward, deleteToLineEnd, deleteToLineStart, deleteWordBefore, editorAt,
+  clearEditor, deleteForward, deleteToLineStart, editorAt,
   editorCursorOffset, editorEmpty, editorFromText, editorText, editorWindow, emptyEditor, expandPastes,
-  insertNewline, insertPaste, insertText, moveDown, moveLeft, moveLineEnd, moveLineStart, moveRight, moveUp,
-  redo, undo, type EditorState,
+  insertNewline, insertPaste, insertText, moveDown, moveUp, 取图片, 编辑键,
+  type EditorState, type 编辑区图片,
 } from './editor.ts'
+import { 贴图能力 } from './paste-image.ts'
 import { helpLines, lookupCommand, parseCommand } from './commands.ts'
 import { panelWindow, scrollPanel } from './panel.ts'
 import { matchHistory, searchIndex, searchPreview, type SearchState } from './history-search.ts'
@@ -313,25 +314,24 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   /** 流式节流（刀6；刀60 搬进 `stream.ts`）：两个名字照旧，调用点一处都不用改。 */
   const { flushStream, onDelta } = useStreamThrottle(setModel)
 
+  const 图 = 贴图能力({ cwd: 会话.cwd, setEditor, 提示: (text) => setModel((m) => pushSystem(m, text)) })
+
   // 终端级粘贴（ink 7 的专用通道）：bracketed paste 走这里，与按键分流——
   // 于是粘贴里的 `\r`/`\n` 永不会被当成 Enter（刀8 不变量1）。
   // 不支持 bracketed paste 的终端不触发此通道，那段文本仍会以「一次多字符 input」落到 useInput 兜底。
   usePaste((text) => {
     if (busy || dialog !== null) return // 运行中不收输入（与 handleKey 的插入闸门一致）；模态层挡住输入区时同理
+    // 通道二（刀72）：粘进来的**恰好是一个图片文件路径**（Finder 复制文件后 `Cmd+V` 多数终端粘的就是路径）
+    // ⇒ 当图收下，而不是让模型去读一段它打不开的字符串。判定与落盘在 `paste-image.ts`。
+    if (图.接粘贴(text)) { setSearch(null); return }
     // 搜索态下输入区躺的是**预览**（历史里的一条）：粘贴先落回草稿再插——粘贴是用户的文本，
     // 不能悄悄接在一条历史记录后面（那样「搜到的东西 + 粘的东西」会一起被发出去）。
     setEditor((e) => insertPaste(search === null ? e : search.draft, text))
     setSearch(null)
   })
 
-  /**
-   * 状态栏与 `/status` 面板的**同一份素材**（刀43）：面板要把「状态栏装不下而从尾部丢掉的读数」
-   * 一条不少地补回来，两处各采一份等于给同一个读数留两条口径。
-   *
-   * 装配本身在 `status-facts.ts`（刀64 搬出去：本文件顶在源码预算红线上，而那段是纯装配）；
-   * 这里只负责把壳侧的**当下读数**递过去——`props.isDanger()` 是现读的（它不是 React state，
-   * 靠 `/danger` 的回执触发重渲染）。
-   */
+  /** 状态栏与 `/status` 面板的**同一份素材**（刀43；装配在 `status-facts.ts`，刀64 搬出）。
+   *  这里只递壳侧当下读数：`props.isDanger()` **现读**（不是 React state，靠 `/danger` 的回执重渲染）。 */
   const 状态素材 = (): StatusInput => statusFacts({
     model: 模型, ...(vimOn ? { vim: vim.mode } : {}), danger: props.isDanger(), plan: props.meta.plan,
     busy, interrupted, ...(lastPrompt !== undefined ? { lastPrompt } : {}), window: 预算.contextWindow,
@@ -490,7 +490,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   }
 
   /** **发出一条**（刀60）：用户按回车与「队列里的下一条」都走这里（两条接线纪律见 `queue.ts` 头注）。 */
-  function 发出(text: string): void {
+  function 发出(text: string, 附图: readonly 编辑区图片[] = []): void {
     // 提交完回**插入态**：普通态下草稿被清空后接着敲字会是「命令」，屏上什么都没发生——
     // 那正是最难查的一种「坏了」（同 `vim.ts` 文件头里「交回 `/` 时也切插入态」的理由）。
     if (vimOn) setVim(回到插入)
@@ -514,6 +514,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       // 次序是「先说的话 → 工具卡 → 后说的话」，flush 就是把这个次序钉住。
       (e) => { flushStream(); setModel((m) => pushToolCall(m, e)) }, // 工具开始（刀3）
       (e) => { flushStream(); setModel((m) => resolveTool(m, e.toolCallId, e.ok, e.preview)) }, // 工具结果（刀3 / 正文预览刀13）
+      附图, // 用户附的图（刀72）：事件里只记引用，字节已在 `.daluo/tool-results/user-images/`
     ).then(
       (res) => {
         flushStream() // 收尾前把残余 delta 并入（不丢）
@@ -553,10 +554,20 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
 
   const submit = (): void => {
     const text = expandPastes(editor).trim() // 折叠的粘贴块在此展开回原文
+    const 图 = 取图片(editor)
     if (!text) return
+    // 历史回填/手打的 `[图片 #N]` 没有绑定（`editorFromText` 只还原文本）：**如实警告**，别让两边都以为有图。
+    if (图.遗留.length > 0) {
+      setModel((m) => pushSystem(m, `⚠ ${图.遗留.join(' ')} 没有绑定图片（历史里回填的占位符）：这一句不会带图`))
+    }
     // **回合跑着的时候回车 = 排队**（刀60）。改前这里是 `if (!text || busy) return`：
     // 用户说了一句话、按了回车，屏上什么都没发生——比拒绝更糟，他会以为键没生效。
     if (busy) {
+      // 队列项是**字符串**，带图排队会把图丢掉：不排也不发，草稿留在输入区并说清原因（比少一张图诚实）。
+      if (图.附件.length > 0) {
+        setModel((m) => pushSystem(m, '⏸ 这一轮还在跑：带图的这句先留在输入区（排队只保留文字），等它跑完再回车'))
+        return
+      }
       const r = enqueue(队列Ref.current, text)
       if (r.kind === 'full') {
         setModel((m) => pushSystem(m, `⏸ 队列已满（${MAX_QUEUE} 条）：这一句没排上——等本轮跑完再发，或按 Ctrl+C 中断本轮`))
@@ -569,26 +580,18 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       return
     }
     setEditor(emptyEditor())
-    发出(text)
+    发出(text, 图.附件)
   }
 
-  /**
-   * 搜索态的每次变化都走这里：**同时**落状态与「敷到输入区的预览」。
-   * 预览是直接写进 `editor`（而不是渲染时另算一份）——于是输入区（光标、多行、绕行开窗）
-   * 一行都不用改，而且「看到的就是 Enter 会得到的」。
-   * 无命中 / 查询为空时写回**草稿状态本身**（不是草稿文本——折叠的粘贴块会丢，见 `history-search.ts`）。
-   */
+  /** 搜索态每次变化：**同时**落状态与「敷到输入区的预览」（预览就是 Enter 会得到的那份）。
+   *  无命中写回**草稿状态本身**——只留文本会丢掉折叠块表（见 `history-search.ts`）。 */
   const 落搜索 = (next: SearchState): void => {
     setSearch(next)
     const 命中 = searchPreview(next, historyRef.current)
     setEditor(命中 === undefined ? next.draft : editorFromText(命中))
   }
 
-  /**
-   * 关搜索。`恢复` = 把草稿还回去（取消）；不恢复 = 留住当前预览（采纳，输入区已经就是它了）。
-   * 顺手把线性历史的游标归位（刀5 的 `histIdx`）：采纳之后这个草稿算「新的输入」，
-   * 而线性历史与搜索命中集**不是同一个列表**（后者去重过），游标不能跨着复用。
-   */
+  /** 关搜索：`恢复` = 还草稿（取消），否则留住预览（采纳）。顺手归位线性历史游标（两份列表不同源）。 */
   const 关搜索 = (恢复: boolean): void => {
     if (恢复 && search !== null) setEditor(search.draft)
     setSearch(null)
@@ -699,24 +702,15 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     if (key.ctrl && input === 'o') { setModel(toggleFolds); return }
     if (input === '?' && editorEmpty(editor)) { setHelpTop(0); return }
 
-    // ⑦ 输入区编辑（刀8）。
-    if (key.escape) { setEditor((e) => clearEditor(e)); setHistIdx(-1); return }
+    // ⑦ 输入区编辑（刀8）：**映射表搬在 `editor.ts`**（刀72 搬出——本文件顶着 800 行红线）。
+    if (key.escape) { setEditor(clearEditor); setHistIdx(-1); return }
     if (key.return) {
       if (key.shift || key.meta) { setEditor(insertNewline); return } // Shift/Alt+Enter = 换行
       submit()
       return
     }
-    // Ctrl+J 换行：Node 把 `\n` 命名为 `enter`（而非 `return`）且 `ctrl=false`，
-    // 所以这里只能认序列本身——ink 在非 ctrl 时 `input = keypress.sequence`，即 `'\n'`。
-    if (input === '\n') { setEditor(insertNewline); return }
-    if (key.backspace) { setEditor(backspace); return }
-    if (key.delete) { setEditor(deleteForward); return }
-    if (key.leftArrow) { setEditor(moveLeft); return }
-    if (key.rightArrow) { setEditor(moveRight); return }
-    if (key.ctrl && input === 'a') { setEditor(moveLineStart); return }
-    if (key.ctrl && input === 'e') { setEditor(moveLineEnd); return }
-    if (key.ctrl && input === 'k') { setEditor(deleteToLineEnd); return }
-    if (key.ctrl && input === 'w') { setEditor(deleteWordBefore); return }
+    // Ctrl+J 换行、`←→`/`Backspace`/`Delete`/`Ctrl+A/E/K/W`/`Ctrl+Z`/`Ctrl+Y` 全是纯编辑，
+    // 映射表在 `editor.ts` 的 `编辑键`（刀72 搬出）。下面只剩**双义/带状态**的那几个。
     if (key.ctrl && input === 'u') {
       if (editorEmpty(editor)) return scroll(half)
       setEditor(deleteToLineStart)
@@ -727,12 +721,13 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       setEditor(deleteForward)
       return
     }
-    // Ctrl+- 想当撤销：实测 Node 对它 `name=undefined`、`ctrl=false`（只有 0x1f 序列），
-    // 所以 ink 给出的 `input` 就是 `'\x1f'` 本身，只能按序列认。
-    if (key.ctrl && (input === 'z' || input === '\x1f')) { setEditor(undo); return }
-    if (key.ctrl && input === 'y') { setEditor(redo); return }
-    // ⑧ 草稿的两件工具（刀22 `Ctrl+S` 暂存对调 / `Ctrl+G` 外部编辑器）：整条链在 `draft.ts`，这里只转交按键
-    if (草稿.按键(input, key)) return
+    {
+      const 改 = 编辑键(input, key)
+      if (改 !== null) { setEditor(改); return }
+    }
+    // ⑧ 草稿的两件工具（刀22 `Ctrl+S` 暂存对调 / `Ctrl+G` 外部编辑器）：整条链在 `draft.ts`，这里只转交按键。
+    // `图.按键`（刀72 `Alt+V` 贴图）并进这一行：两者都是「按一下就产出一份输入区内容」的动作。
+    if (草稿.按键(input, key) || 图.按键(input, key)) return
     // ⑨ ↑↓：编辑区内还能上下走就走光标（同类一致的语义）；到头了才翻历史（刀5）。
     if (key.upArrow) {
       const moved = moveUp(editor)
