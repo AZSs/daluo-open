@@ -44,8 +44,11 @@ export interface StatusInput {
    * 那时屏上会出现「读数说 12–33，画出来的却是另外 22 行」这种最难查的错。
    */
   scroll?: { top: number; height: number; total: number; 新?: number }
-  /** 正在跑的那个工具（刀85）：`bash` + 已跑多久。工具执行期间屏上静止，这一格是「它还活着」的证据。 */
-  running?: { name: string; ms: number }
+  /**
+   * 正在跑的工具（刀85）：`bash` + 已跑多久；`count` 是**同时在跑几个**（刀89，`> 1` 时屏上
+   * 先说个数）。工具执行期间屏上静止，这一格是「它还活着」的证据。
+   */
+  running?: { name: string; ms: number; count: number }
   /**
    * 本轮已经跑了多久（刀86）。**它进必留段**（拼在「运行中」后面），不是可选段——
    * 可选段装不下就被从尾部丢，而这一格的全部意义就是「一直都在」（等模型首 token、等下一轮、
@@ -150,8 +153,11 @@ export function scrollSegment(s: { top: number; height: number; total: number; �
  * 用户会以为是两种量（本仓刀43 的老账）。工具名按 16 列裁——`mcp__very-long-server__tool`
  * 这种名字会把整行吃掉，而这一段不是必留项。
  */
-export function runningToolSegment(r: { name: string; ms: number }): string {
-  return `⏱ ${clipToWidth(r.name, 16)} ${formatDuration(r.ms)}`
+export function runningToolSegment(r: { name: string; ms: number; count: number }): string {
+  // 多个并行时先说个数（刀89）：`⏱ 3 个 · bash 12.0s`——耗时是**最久的那个**的（见
+  // `runningToolReadout` 的理由）。单个时保持老文案，不为「1 个」多印两个字。
+  const 头 = r.count > 1 ? `⏱ ${r.count} 个 · ` : '⏱ '
+  return `${头}${clipToWidth(r.name, 16)} ${formatDuration(r.ms)}`
 }
 
 /**

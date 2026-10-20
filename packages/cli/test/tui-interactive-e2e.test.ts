@@ -4218,3 +4218,39 @@ describe('搜得到折叠起来的正文（刀87）', () => {
     }
   }, 180_000)
 })
+
+describe('并行工具报个数（刀89）', () => {
+  it('★ 模型一次回两个 tool_calls ⇒ 状态栏说「⏱ 2 个」（旧行为：只报一个名字，屏上分不出 1 个还是 3 个）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    // `tool-parallel`：一次回两个 tool_calls（`sleep 3` + `sleep 5`）。core 的工具当前**全并行**，
+    // 所以前 3 秒两条都在 running —— 这一段就是判据要抓的窗口。两条都真的慢，是因为
+    // 并行窗口太短的话 `waitFor` 抓不住（刀84 踩过「流式期间抓不住某一瞬」）。
+    const mock = await startMock('tool-parallel')
+    const tui = startTui(cwd, home, mock.port, {}, 34, 120)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
+
+      tui.write('并行跑两条')
+      await sleep(200)
+      tui.write('\r')
+
+      // ① 两条都在跑 ⇒ 状态栏把**个数**说出来（这是这刀唯一的新事实）
+      await tui.waitFor((s) => s.includes('⏱ 2 个'), 40_000, '★ 状态栏报出「2 个」')
+      const 并行中 = await tui.整屏()
+      expect(并行中, '★ 数量与耗时在同一段里').toMatch(/⏱ 2 个 · bash \d+(\.\d+s|ms)/u)
+
+      // ② 先起的那条（sleep 3）结束后只剩一条 ⇒ 个数回到不说「1 个」的老文案。
+      //    这一条同时钉住「计数是现算的」——写死成 2 的话它永远等不到。
+      await tui.waitFor((s) => /⏱ bash \d/u.test(s) && !s.includes('⏱ 2 个'), 40_000, '★ 只剩一条时不再说「2 个」')
+
+      // ③ 两条都跑完 ⇒ 读数整段消失（跑完还挂着耗时，用户会以为它还在跑）
+      await tui.waitFor((s) => s.includes('两条都跑完了'), 60_000, '回合收尾')
+      await tui.waitFor((s) => !s.includes('⏱'), 15_000, '★ 跑完读数消失')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 180_000)
+})

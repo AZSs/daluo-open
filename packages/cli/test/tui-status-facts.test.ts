@@ -14,7 +14,7 @@ import { describe, expect, it } from 'vitest'
 import { 状态素材 } from '../src/tui/status-facts.ts'
 
 const 事实 = (o: {
-  running?: { name: string; ms: number }
+  running?: { name: string; ms: number; count: number }
   scroll?: { top: number; height: number; total: number; 新?: number }
   elapsed?: number
 } = {}) =>
@@ -25,7 +25,8 @@ const 事实 = (o: {
 
 describe('状态素材的透传（装配那一段不许静默丢字段）', () => {
   it('★ running 原样透传；没给 ⇒ 键不出现（不是 `{}`、不是 `undefined` 字段）', () => {
-    expect(事实({ running: { name: 'bash', ms: 3400 } }).running).toEqual({ name: 'bash', ms: 3400 })
+    expect(事实({ running: { name: 'bash', ms: 3400, count: 2 } }).running, '刀89：count 也一并透传')
+      .toEqual({ name: 'bash', ms: 3400, count: 2 })
     expect(事实().running).toBeUndefined()
     expect('running' in 事实(), '没给就是**没有这个键**').toBe(false)
   })

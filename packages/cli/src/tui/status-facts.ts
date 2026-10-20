@@ -51,7 +51,7 @@ export interface 状态事实 {
    * TypeScript 的多余属性检查，`typecheck` 与单测全绿、屏上什么都没有）。所以下面还有一条
    * 单测专门判「透传」，不靠类型。
    */
-  running?: { name: string; ms: number }
+  running?: { name: string; ms: number; count: number }
   /** 本轮已跑多久（刀86）：只在忙时给。**同样必须显式透传**（见上面 `running` 那段）。 */
   elapsed?: number
 }
