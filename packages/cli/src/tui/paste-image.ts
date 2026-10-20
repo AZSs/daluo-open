@@ -3,11 +3,11 @@
  *
  * 为什么必须自己读剪贴板：终端的「粘贴」是**文本通道**——`Cmd+V` 由终端应用自己处理（macOS 上
  * 更是**编辑器的快捷键**，键根本不到程序），剪贴板是位图时它粘不出任何东西。所以位图只能由壳自己
- * 去问系统要（上游 `dsh-TUI` 的 `clipboard.ts` 同一条路：`Ctrl+V`/`Alt+V` → `osascript`/`wl-paste`）。
+ * 去问系统要（上游 `dsh-TUI` 的 `clipboard.ts` 同一条路：`Ctrl+V` → `osascript`/`wl-paste`）。
  *
- * 于是收图的通道有三条，缺一不可（各自失效的场景见 `贴图能力`）：
- * ① `Ctrl+V`（raw mode 下键能到程序）；② `Alt+V`（终端把 `Ctrl+V` 也绑成粘贴时的兜底）；
- * ③ 「粘贴文本是图片绝对路径」与「一次空粘贴 ⇒ 去问剪贴板」——接住终端自己处理掉的那两次。
+ * 于是收图的通道有两条（各自失效的场景见 `贴图能力`）：
+ * ① `Ctrl+V`（raw mode 下键能到程序；**唯一的键**，`Alt+V` 已按用户裁定去掉）；
+ * ② 「粘贴文本是图片绝对路径」与「一次空粘贴 ⇒ 去问剪贴板」——接住终端自己处理掉的那两次。
  *
  * 三条纪律：
  * ① **不猜平台能力**：读不到就如实回 `unavailable`/`error`（带原因），绝不返回空数组冒充「你没贴图」；
@@ -400,8 +400,8 @@ export async function 准备路径图片(cwd: string, text: string): Promise<贴
  * 也不会让人误以为它持有状态。
  */
 export interface 贴图能力面 {
-  /** `Ctrl+V` / `Alt+V`：有图贴图，没图就当普通粘贴。返回 `true` = 这一键归它（无论成没成）。 */
-  按键: (input: string, key: { meta?: boolean; ctrl?: boolean }) => boolean
+  /** `Ctrl+V`：有图贴图，没图就当普通粘贴。返回 `true` = 这一键归它（无论成没成）。 */
+  按键: (input: string, key: { ctrl?: boolean }) => boolean
   /** 粘贴的文本**恰好是图片路径**（或终端发来一次**空粘贴**）时收下并返回 `true`；否则 `false`。 */
   接粘贴: (text: string) => boolean
 }
@@ -420,11 +420,12 @@ export function 贴图能力(deps: {
   const 插入 = (图: { path: string; mediaType: string; bytes: number; width?: number; height?: number; 描述: string }): void => {
     deps.setEditor((e) => insertImage(e, 图).editor)
   }
-  const 按键 = (input: string, key: { meta?: boolean; ctrl?: boolean }): boolean => {
-    // `Ctrl+V` 是主键、`Alt+V` 是别名：macOS 上 **`Cmd+V` 由终端应用自己处理**（VS Code 内置终端里
-    // 那是编辑器的 paste 命令，键根本不到程序），而 `Ctrl+V` 在 raw mode 下能到 —— 但有些终端也把它
-    // 绑成了粘贴，于是留 `Alt+V` 兜底（上游 dsh-TUI 同样是「Ctrl+V/Cmd+V 默认 + Alt+V 别名」）。
-    if (input !== 'v' || (key.ctrl !== true && key.meta !== true)) return false
+  const 按键 = (input: string, key: { ctrl?: boolean }): boolean => {
+    // **只认 `Ctrl+V`**（用户裁定，2026-10-20）：`Cmd+V` 由终端应用自己处理（VS Code 内置终端里那是
+    // 编辑器的 paste 命令，键根本不到程序），而 `Ctrl+V` 在 raw mode 下能到，且它现在**也粘文本**——
+    // 一个键就够。`Alt+V` 别名删掉了：留着它只会让「按了没反应」多出第二种可能（是不是按错键了），
+    // 而它原本兜的场景（终端把 `Ctrl+V` 抢走）在我们这套「`Ctrl+V` 双工」之后已经不值得再多一个键。
+    if (input !== 'v' || key.ctrl !== true) return false
     void (async () => {
       const r = await 准备用户图片(deps.cwd, 读)
       if (r.kind === 'ok') { 插入(r.图); return }
@@ -441,7 +442,7 @@ export function 贴图能力(deps: {
     // 位图真正的「Cmd+V」通道（刀72b）：终端自己处理了粘贴 ⇒ 剪贴板是位图时**一个字符都粘不出来**，
     // 我们收到的是一次**空粘贴**。这时去读剪贴板：有图就收下，没有就什么也不做（空粘贴本来也无字可插）。
     // 这条能成立的前提是终端愿意发一个空 paste 事件；若它一个字节都不发（VS Code 内置终端就是这样），
-    // 那就只能按 `Ctrl+V` / `Alt+V` —— 屏上读不到键，屏下也就没法补救，如实写进 spec。
+    // 那就只能按 `Ctrl+V` —— 屏上读不到键，屏下也就没法补救，如实写进 spec。
     if (text === '') {
       void 准备用户图片(deps.cwd, 读).then((r) => {
         if (r.kind === 'ok') 插入(r.图)

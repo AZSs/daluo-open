@@ -259,13 +259,19 @@ describe('通道一/三：按键归属与空粘贴兜底', () => {
     expect(t.读了几次()).toBe(1)
   })
 
-  it('★ `Alt+V` 也归它（终端把 Ctrl+V 抢走时的别名）；单独按 `v` 不归它', async () => {
+  /**
+   * 只认 `Ctrl+V`（用户裁定，2026-10-20 去掉 `Alt+V`）：这条要能打红「又不小心把 meta 放回来」。
+   * `Alt+V` / 单独 `v` / `Ctrl+别的键` 都不归它，而且**一次剪贴板都不该读**（读盘是有代价的）。
+   */
+  it('★ 只有 `Ctrl+V` 归它：`Alt+V`、裸 `v`、`Ctrl+X` 都不归它，也不去读剪贴板', async () => {
     const t = 建(async () => ({ kind: 'empty' }))
-    expect(t.面.按键('v', { meta: true })).toBe(true)
-    expect(建(async () => ({ kind: 'empty' })).面.按键('v', {})).toBe(false)
-    expect(建(async () => ({ kind: 'empty' })).面.按键('x', { ctrl: true })).toBe(false)
+    // ink 的 key 对象**带** meta（真实输入就长这样）：这里用变量传，才测得到「多发一个 meta 也不认」
+    const altV: { ctrl?: boolean; meta?: boolean } = { meta: true }
+    expect(t.面.按键('v', altV), '`Alt+V` 已删').toBe(false)
+    expect(t.面.按键('v', {}), '裸 `v` 是打字').toBe(false)
+    expect(t.面.按键('x', { ctrl: true })).toBe(false)
     await new Promise((r) => setTimeout(r, 10))
-    expect(t.读了几次()).toBe(1)
+    expect(t.读了几次()).toBe(0)
   })
 
   it('★ **空粘贴**（终端自己啃掉了位图 ⇒ 一个字符都没有）⇒ 去读剪贴板，不留下任何文本', async () => {
