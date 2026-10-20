@@ -31,7 +31,7 @@ import { createElement as h, useEffect, useRef, useState, useSyncExternalStore }
 import { Box, Text, useInput, usePaste, useStdout } from 'ink'
 import {
   applyReasoningDelta, applyStreamDelta, bodyLines, clearMessages, emptyTui, finishAssistant, historyNext, historyPrev,
-  pushSystem, pushToolCall, resolveTool, scrollByLines, submitUser, toggleFolds,
+  pushSystem, pushToolCall, resolveTool, scrollByLines, scrollReadout, submitUser, toggleFolds,
   type TuiEntry, type TuiModel,
 } from './screen.ts'
 import {
@@ -324,6 +324,8 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const helpOpen = helpTop !== null
   const help = panelWindow(helpLines(内容宽), helpTop ?? 0, height)
 
+  const 滚动读数 = scrollReadout(model, height, 主题, 内容宽) // 刀80（实现在 `screen.ts`）
+
   // 第一次敲 `@` 才取索引（刀10，懒加载）；取到前列表显示「正在索引」。
   useEffect(() => {
     if (mention === null || fileIdx !== null) return
@@ -366,6 +368,8 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     // 后台子代理（刀73b）：**轮询**来的读数（见 `background-agents.ts` 文件头：那是进程内运行态，
     // 订阅它等于给运行态加一套生命周期，而这里要的只是半秒一次的一个数字）
     ...(后台.length > 0 ? { background: 后台 } : {}),
+    // 滚动位置（刀80）：只在**不在底部**时给（三条口径见 `screen.ts` 的 `scrollReadout`）
+    ...(滚动读数 !== undefined ? { scroll: 滚动读数 } : {}),
   })
 
   /** `/status` 面板的条目（刀16；刀17b 起读**壳那份会话镜像**——换会话后这几行跟着变）。 */

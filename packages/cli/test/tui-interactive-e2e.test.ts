@@ -3830,3 +3830,80 @@ describe('终端尺寸变了，版式跟着走（刀79）', () => {
     }
   }, 180_000)
 })
+
+/**
+ * **滚过之后，屏上要说清「我在看第几行」**（刀80）。
+ *
+ * 缺口：alt screen 没有 scrollback（刀7 的取舍），所以「我滚到哪儿了、下面还有多少」在屏上
+ * **一个字都没有**——按了两下 `PgUp` 只能凭记住刚才那一屏来找位置。
+ *
+ * 判据不能只判「屏上有 ↕ 这个字形」（那是空话：`↕ 0–0/0` 也满足）。三个数各有**独立来源**：
+ * ① 可见行数 28 = 版式契约（34 行终端 − 表头/表头线/空行/输入区线/状态栏 5 行 − 输入区自己 1 行）；
+ * ② 总行数 44 = 这一屏真有的行（用户 1 + 空 1 + `● 先看结果：` 1 + 空 1 + 40 个列表项）；
+ * ③ 窗口顶跟着**内容**走：到顶那一帧屏上必须有 `LONG-1`、且**没有** `LONG-40`。
+ *
+ * 为什么内容判据要拿 `整屏()` 而不是 `screen()`：ink 每帧只写变了的行，增量帧里「某行不见了」
+ * 根本判不了（它本来就不在帧里）。
+ *
+ * 另一条踩过的坑：`整屏()` 那套「顶出去一格再顶回来」在刀79 之后拿到的帧**未必是整屏**
+ * （表头行内容没变就不重画），所以别拿它的行号去数「消息区有几行」——那会把残留的
+ * 分隔线算成一行（实测多算 2 行，红在这里，而读数本身是对的）。
+ */
+describe('消息区滚动位置读数（刀80）', () => {
+  it('★ 滚过之后状态栏报「第几到第几行 / 共几行」，回底后整段消失', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMock('long')
+    const tui = startTui(cwd, home, mock.port, {}, 34, 110)
+    /**
+     * 一屏消息区能画多少行：**版式契约**（`layout.ts` 的 `CHROME_ROWS` = 表头/表头线/空行/
+     * 输入区线/状态栏 5 行，**不含输入区自己那一行**，它走 `bodyHeight` 的 `extra`）。
+     * 写成算式而不是从帧里数：读数与实画要是都用帧来对，两边一起错的时候这条就绿了。
+     */
+    const 可见 = 34 - 5 - 1
+    /** 状态栏那一行（整屏帧的最后一条非空行）里的滚动读数。 */
+    const 读数 = (s: string): { 首: number; 末: number; 总: number } | null => {
+      const 行 = s.split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l.trim() !== '')
+      const m = /↕ (\d+)–(\d+)\/(\d+)/u.exec(行.at(-1) ?? '')
+      return m === null ? null : { 首: Number(m[1]), 末: Number(m[2]), 总: Number(m[3]) }
+    }
+    /** 整屏帧（判「屏上有没有 X」必须用它，见上面那段坑）。 */
+    const 帧 = async (): Promise<string> => await tui.整屏()
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
+
+      tui.write('给我一屏长内容')
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('LONG-40'), 40_000, '长回答画完')
+
+      // ① 吸底（刚跑完一轮＝在底部）：这一格不该出现，屏上最后一行内容在
+      const 底 = await 帧()
+      expect(底, '★ 在底部时不该有滚动读数（常态不该常驻一个 ↕）').not.toContain('↕')
+      expect(底, '吸底时屏上该有最后一行内容').toContain('LONG-40')
+
+      // ② 按一下 PgUp（整页）：读数出现，三个数各自对得上；窗口顶真的到了第 1 行
+      tui.write('\x1b[5~')
+      await tui.waitFor((s) => s.includes('↕'), 10_000, '滚动读数')
+      const 顶帧 = await 帧()
+      const 滚过 = 读数(顶帧)
+      expect(滚过, '读数没解析出来').not.toBeNull()
+      expect(滚过!.首, '★ 44 行、一屏 28 行 ⇒ 一次 PgUp 就到底顶了，首行必须是 1').toBe(1)
+      expect(滚过!.末, `★ 读数说看到第 ${滚过!.末} 行；一屏只有 ${可见} 行`).toBe(可见)
+      expect(滚过!.总, '★ 总行数不是屏上真行数（用户 1 + 空 1 + ● 1 + 空 1 + 40 项 = 44）').toBe(44)
+      expect(顶帧, '★ 滚到顶了屏上还画着 LONG-40——读数在说假话').not.toMatch(/LONG-40(?!\d)/u)
+      expect(顶帧, '★ 滚到顶了屏上却没有 LONG-1——内容是假的').toMatch(/LONG-1(?!\d)/u)
+
+      // ③ 按一下 PgDn（整页）：回到底 ⇒ 整段消失（`follow` 真回来了，不是留一个冻住的数）
+      tui.write('\x1b[6~')
+      await tui.waitFor((s) => !s.includes('↕'), 10_000, '回底后读数消失')
+      const 回 = await 帧()
+      expect(回, '★ 回到底部了读数还挂着').not.toContain('↕')
+      expect(回, '回底之后最后一行内容该在（吸底语义没坏）').toContain('LONG-40')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 180_000)
+})
