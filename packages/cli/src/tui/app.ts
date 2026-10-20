@@ -336,7 +336,13 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const helpOpen = helpTop !== null
   const help = panelWindow(helpLines(内容宽), helpTop ?? 0, height)
 
-  const 滚动读数 = scrollReadout(model, height, 主题, 内容宽) // 刀80（实现在 `screen.ts`）
+  /**
+   * 搜索期间要画的模型（刀87）：`Ctrl+F` 打开时是全展开的那份副本（折叠的卡正文也得搜得到），
+   * 没在搜就是 `undefined`。**下游一律用它**（`滚动读数` 与 `bodyView` 必须同一个坐标系，
+   * 否则「跳过去了」但屏上是另一行）。
+   */
+  const 显示模型 = 体搜.模型 ?? model
+  const 滚动读数 = scrollReadout(显示模型, height, 主题, 内容宽) // 刀80（实现在 `screen.ts`）
   // 刀85/86（实现在 `live-readout.ts`）：忙或有工具在跑才订阅定时器，空闲时一个都不开
   const 活读数 = useLiveReadout({ model, busy, ...(轮起 !== undefined ? { 起: 轮起 } : {}) })
 
@@ -779,7 +785,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   // 消息区 / 状态栏（刀18 / 刀19）搬在 `chrome.ts`：它们的形状只看**各自的入参**（对话框状态、
   // 帮助窗口、消息模型），不碰组件里那一堆 state。这里只做「谁让位给谁」的接线：
   // 模态层优先（顶掉消息区**连输入区一起**），其次帮助面板，再是候选表 / 搜索行。
-  const body = bodyView({ dialog, helpOpen, help, model: { ...model, 身份: 落款 }, height, 宽: 内容宽, 主题, 关键词: 体搜.关键词 })
+  const body = bodyView({ dialog, helpOpen, help, model: { ...显示模型, 身份: 落款 }, height, 宽: 内容宽, 主题, 关键词: 体搜.关键词 })
   const menu = menuView({ 让位: 面板开 || 提问中, 候选中: 候选表开, items, cur: menuCur, 行上限: 候选上限, 索引中, 搜索行, 宽: 内容宽 }, 主题)
   // 提问块占**输入区的位置**（见 `chrome.ts` 的 `promptView`）：消息区仍在上面，
   // 输入区与候选表让位——它是一条「现在必须由你说话」的通道，背后没有草稿要保护。

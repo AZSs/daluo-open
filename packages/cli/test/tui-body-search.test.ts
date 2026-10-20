@@ -16,7 +16,11 @@ import {
   type BodyHit, type BodySearchState,
 } from '../src/tui/body-search.ts'
 import { highlightMatch } from '../src/tui/highlight-match.ts'
-import { applyStreamDelta, bodyLines, emptyTui, finishAssistant, pushSystem, submitUser, type TuiModel } from '../src/tui/screen.ts'
+import {
+  applyStreamDelta, bodyLines, emptyTui, expandFolds, finishAssistant, pushSystem, pushToolCall, resolveTool, submitUser,
+  type TuiModel,
+} from '../src/tui/screen.ts'
+import { DARK } from '../src/tui/theme.ts'
 import { displayWidth, 去Sgr } from '../src/tui/text-width.ts'
 
 /** 一份「什么都没按」的 key（ink 的 `Key` 字段全是必填）。 */
@@ -176,6 +180,37 @@ describe('消息区搜索：提示行（bodySearchHint）', () => {
  * SGR 序列（零宽），一旦它顺手改了字符，外层的「按宽折行 / 裁剪」就全错了（多折一行 = 又吃掉
  * 一格消息区）。第二条才是「原样式没被搞坏」：`bodyLines` 的行里有词法着色，反色得与它共存。
  */
+/**
+ * 刀87：**折叠起来的正文也搜得到**。这是刀82 自己记下的边界（「要搜它得先 `Ctrl+O` 展开」），
+ * 而「刚才那条命令的报错怎么写的」恰恰最常在那里面。做法：搜索期间用 `expandFolds` 的副本。
+ * 这里判的是**两份模型的对照**——同一句话，折叠态搜不到、展开态搜得到；顺带钉住展开后
+ * 行号坐标变了（所以壳必须用**同一份**模型去画，见 `BodySearchApi.模型`）。
+ */
+describe('搜得到折叠起来的正文（刀87）', () => {
+  const 造 = (): TuiModel => {
+    let m = submitUser(emptyTui(), '跑一条命令')
+    m = pushToolCall(m, { toolCallId: 'c1', toolName: 'bash', summary: '' })
+    // 12 行 > 折叠阈值 5 ⇒ `ONLY-LINE-12` 默认折在卡里，屏上看不见
+    return resolveTool(m, 'c1', true, Array.from({ length: 12 }, (_, i) => `ONLY-LINE-${i + 1}`).join('\n'))
+  }
+
+  it('★ 对照：折叠态搜不到、展开态搜得到（同一句话，两个答案）', () => {
+    const m = 造()
+    expect(matchBody(m, 100, 'ONLY-LINE-12'), '折叠着 ⇒ 渲染行里没有它').toEqual([])
+    const 展 = expandFolds(m)
+    const 中 = matchBody(展, 100, 'ONLY-LINE-12')
+    expect(中.length, '展开之后恰好一条').toBe(1)
+    expect(中[0]!.文本).toContain('ONLY-LINE-12')
+    // 行号是**展开后**坐标系里的：用它去切 `bodyLines(展)` 必须切到同一行
+    expect(去Sgr(bodyLines(展, DARK, 100)[中[0]!.行] ?? '')).toContain('ONLY-LINE-12')
+  })
+
+  it('★ 展开后总行数变大（所以壳那一侧必须换成同一份模型去画）', () => {
+    const m = 造()
+    expect(bodyLines(expandFolds(m), DARK, 100).length).toBeGreaterThan(bodyLines(m, DARK, 100).length)
+  })
+})
+
 describe('命中处高亮（highlightMatch，刀83）', () => {
   const 反 = '\u001b[7m'
   const 收 = '\u001b[27m'

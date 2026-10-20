@@ -21,7 +21,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { Key } from 'ink'
 
-import { bodyLines, type TuiModel } from './screen.ts'
+import { bodyLines, expandFolds, type TuiModel } from './screen.ts'
 import { DARK, type Theme } from './theme.ts'
 import { clipToWidth, displayWidth, 去Sgr } from './text-width.ts'
 
@@ -155,6 +155,14 @@ export interface BodySearchApi {
   提示行: string | null
   /** 当前搜索词（`undefined` = 没在搜或还没输入）——交给 `bodyView` 的 `关键词` 去上反色。 */
   关键词: string | undefined
+  /**
+   * 搜索期间**该拿去渲染**的模型（刀87）：全展开的那份副本；没在搜就是 `undefined`。
+   *
+   * 为什么必须由本 hook 交出去、而不是壳自己 `expandFolds` 一遍：命中行号是在**展开后**的
+   * 坐标系里算的（`matchBody` / `centerOn` / `bodyLines` 三者同一份），壳要是拿未展开的模型去
+   * 画，`scrollTop` 会落在另一个坐标系里 ⇒ 「跳过去了」但屏上不是那一行。
+   */
+  模型: TuiModel | undefined
   打开: () => void
   /** 这一键归不归搜索（`true` = 已吞掉）。**必须排在浮层分派之前**。 */
   分派: (input: string, key: Key) => boolean
@@ -174,11 +182,18 @@ export function useBodySearch(o: {
   落滚动: (next: { scrollTop: number; follow: boolean }) => void
 }): BodySearchApi {
   const [s, setS] = useState<BodySearchState | null>(null)
+  /**
+   * 搜索期间用的模型（刀87）：**全展开**的那份副本。折叠着的卡正文（`Ctrl+O` 才展开）里的字
+   * 在这一份里才算得进 `bodyLines`，于是「刚才那条命令的报错」也搜得到。
+   * 没在搜时是 `undefined`——壳那边就照原样画，折叠状态一个字节都不动。
+   */
+  const 搜模型 = useMemo(() => (s === null ? undefined : expandFolds(o.model)), [o.model, s === null])
+  const 用 = 搜模型 ?? o.model
   // `bodyLines` 自己有两级缓存（刀70），所以这一份与渲染用的是同一个数组、不额外折行。
-  const 行数 = useMemo(() => bodyLines(o.model, o.主题, o.内容宽).length, [o.model, o.主题, o.内容宽])
+  const 行数 = useMemo(() => bodyLines(用, o.主题, o.内容宽).length, [用, o.主题, o.内容宽])
   const hits = useMemo(
-    () => (s === null ? [] : matchBody(o.model, o.内容宽, s.query, o.主题)),
-    [o.model, o.内容宽, o.主题, s?.query],
+    () => (s === null ? [] : matchBody(用, o.内容宽, s.query, o.主题)),
+    [用, o.内容宽, o.主题, s?.query],
   )
 
   const 打开 = useCallback(() => {
@@ -216,5 +231,11 @@ export function useBodySearch(o: {
   const 提示行 = s === null
     ? null
     : bodySearchHint(s, hits.length, o.内容宽)
-  return { 提示行, 关键词: (s?.query ?? '').trim() === '' ? undefined : s!.query, 打开, 分派 }
+  return {
+    提示行,
+    关键词: (s?.query ?? '').trim() === '' ? undefined : s!.query,
+    模型: 搜模型,
+    打开,
+    分派,
+  }
 }

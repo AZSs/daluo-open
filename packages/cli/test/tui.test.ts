@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import chalk from 'chalk'
 
 import {
-  applyReasoningDelta, applyStreamDelta, bodyLines, emptyTui, finishAssistant, historyNext, historyPrev, pushSystem, pushToolCall,
-  renderLines, resolveTool, scrollByLines, scrollReadout, scrollToBottom, submitUser, toggleFolds,
+  applyReasoningDelta, applyStreamDelta, bodyLines, emptyTui, expandFolds, finishAssistant, historyNext, historyPrev, pushSystem,
+  pushToolCall, renderLines, resolveTool, scrollByLines, scrollReadout, scrollToBottom, submitUser, toggleFolds,
   visibleBodyLines, type TuiModel,
 } from '../src/tui/screen.ts'
 import { KeyParser } from '../src/tui/keys.ts'
@@ -139,6 +139,28 @@ describe('TUI 滚动视口（spec/tui.md 刀1）', () => {
     const 回底 = scrollToBottom(走开)
     expect(回底.follow).toBe(true)
     expect(回底.detachedTotal).toBeUndefined()
+  })
+
+  /**
+   * 刀87：**全展开**（搜索期间用的那份副本）。三条：真展开了 / 不改原模型（折叠状态是人的意图）/
+   * 已经全展开时返回**同一引用**（渲染缓存按引用认内容，不该白白重建一次数组）。
+   */
+  it('刀87：expandFolds 展开每张可折的卡，且**不改原模型**', () => {
+    let m = pushToolCall(emptyTui(), { toolCallId: 'c1', toolName: 'bash', summary: '', at: 1 })
+    m = resolveTool(m, 'c1', true, ['L1', 'L2', 'L3', 'L4', 'L5', 'L6'].join('\n'))
+    m = applyReasoningDelta(m, 'THINK-A\nTHINK-B')
+    expect(m.entries.some((e) => e.toolExpanded === true), '前置：一开始是折叠的').toBe(false)
+
+    const 展 = expandFolds(m)
+    const 工具 = 展.entries.find((e) => e.role === 'tool')
+    const 思维 = 展.entries.find((e) => e.role === 'reasoning')
+    expect(工具?.toolExpanded, '工具卡展开').toBe(true)
+    expect(思维?.reasoningExpanded, '思维链也展开（同一把尺子）').toBe(true)
+    expect(m.entries.some((e) => e.toolExpanded === true), '★ 原模型一个字节都不动').toBe(false)
+
+    expect(expandFolds(展), '已经全展开 ⇒ 同一引用（快路径）').toBe(展)
+    const 空 = emptyTui()
+    expect(expandFolds(空), '没有可折的 ⇒ 同一引用').toBe(空)
   })
 
   it('吸底：follow 时新内容自动跟随', () => {
