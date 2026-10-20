@@ -60,6 +60,7 @@ import { useStreamThrottle } from './stream.ts'
 import { MAX_QUEUE, dequeue, emptyQueue, enqueue, queueLine, type QueueState } from './queue.ts'
 import { statusItems, switchNotice } from './sessions.ts'
 import type { StatusInput } from './status-bar.ts'
+import { 状态素材 as statusFacts } from './status-facts.ts'
 import { bodyHeight, contentWidth, divider, GLYPH, headerLine, mark, PAGE_MARGIN, shortenPath } from './layout.ts'
 import { displayWidth } from './text-width.ts'
 import type { FileIndex } from './file-index.ts'
@@ -245,6 +246,12 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const menuCur = Math.max(0, Math.min(menuIdx, items.length - 1))
   const menuOpen = items.length > 0
   /**
+   * 游标**跟着输入归零**（刀65 修的真 bug）：`menuIdx` 是个**下标**，而它指的那张表每敲一个字就重过滤
+   * ——下标不动、表变了，它就落在另一条身上（`/e` 里游标在 `/export`，再打 `he`，Tab 采纳的是同样排第 2
+   * 的 `/theme`，`/help` 从手边滑走）。↑↓/翻页不动文本，所以只按「文本变了」归零。
+   */
+  useEffect(() => { setMenuIdx(0) }, [输入原文])
+  /**
    * 候选表一屏摆几行（刀56）：**按终端高度给**，不拍死 6 行——把列表让出屏幕等于又把
    * 「还有哪些命令」藏回去。算完留出消息区（24 行终端给 9 行候选 ⇒ 消息区还有 7 行）。
    */
@@ -319,31 +326,17 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
 
   /**
    * 状态栏与 `/status` 面板的**同一份素材**（刀43）：面板要把「状态栏装不下而从尾部丢掉的读数」
-   * 一条不少地补回来，两处各采一份等于给同一个读数留两条口径。`.length` 之外什么都不做——纯装配。
+   * 一条不少地补回来，两处各采一份等于给同一个读数留两条口径。
+   *
+   * 装配本身在 `status-facts.ts`（刀64 搬出去：本文件顶在源码预算红线上，而那段是纯装配）；
+   * 这里只负责把壳侧的**当下读数**递过去——`props.isDanger()` 是现读的（它不是 React state，
+   * 靠 `/danger` 的回执触发重渲染）。
    */
-  const 状态素材 = (): StatusInput => {
-    // 水位的分母是**配置声明的窗口**（装配方给），分子是上一轮的 promptTokens（上面那个 state）
-    const 上下文 = lastPrompt !== undefined ? { context: { used: lastPrompt, window: 预算.contextWindow } } : {}
-    // vim 档（刀24）只放**当前模式**：状态栏只要那几个字，两态状态机里其余东西（寄存器、`.` 的记录）
-    // 不是给人看的状态。关着就不给这一段（`status-bar.ts` 那边是「`undefined` ⇒ 整段不出现」）。
-    const 分支 = git !== null && git.isRepo && git.branch !== undefined
-      ? { branch: { name: git.branch, changed: git.changed.length, detached: git.detached === true } }
-      : {}
-    return {
-      model: 模型,
-      ...(vimOn ? { vim: vim.mode } : {}),
-      // 危险模式（刀62）：装配方那份可变状态，**现读**——它不是 React state，靠 `/danger` 的回执触发重渲染。
-      ...(props.isDanger() ? { danger: true } : {}),
-      plan: props.meta.plan,
-      busy,
-      interrupted,
-      ...上下文,
-      tokens,
-      ...(lastMs !== undefined ? { lastMs } : {}),
-      ...分支,
-      ...(cost !== undefined ? { cost } : {}),
-    }
-  }
+  const 状态素材 = (): StatusInput => statusFacts({
+    model: 模型, ...(vimOn ? { vim: vim.mode } : {}), danger: props.isDanger(), plan: props.meta.plan,
+    busy, interrupted, ...(lastPrompt !== undefined ? { lastPrompt } : {}), window: 预算.contextWindow,
+    tokens, ...(lastMs !== undefined ? { lastMs } : {}), git, ...(cost !== undefined ? { cost } : {}),
+  })
 
   /** `/status` 面板的条目（刀16；刀17b 起读**壳那份会话镜像**——换会话后这几行跟着变）。 */
   const 会话状态条目 = (): DialogItem[] => statusItems({ 素材: 状态素材(), 会话 })
@@ -395,6 +388,9 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     确认: props.confirm,
     isDanger: props.isDanger,
     setDanger: props.setDanger,
+    // `/allow-dir`（刀64）：只加读的根目录，IO 与校验都在装配方
+    readRoots: props.readRoots,
+    allowReadRoot: props.allowReadRoot,
     loadUsage: props.loadUsage,
     // `/cost` `/context` 要的壳侧素材（刀25/刀26）：这里是**当下的**读数，故给取值函数而不是常量
     usageContext: () => ({
@@ -462,6 +458,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       case 'rename': 面板.rename(cmd.args); return
       case 'theme': 面板.theme(cmd.args); return
       case 'danger': 面板.danger(cmd.args); return
+      case 'allow-dir': 面板.allowDir(cmd.args); return
       case 'vim': 切键位(cmd.args); return
       // 刀25：两条读数面板（`/context` 要的窗口/保留窗口/上一轮实测由面板那边现取）
       case 'cost':

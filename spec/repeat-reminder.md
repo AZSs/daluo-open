@@ -192,3 +192,50 @@ daluo 没有 shell parser；而「首段里第一个可信 program」对真跑�
 - **档内「频次」（滑动窗口内重复次数）**：Tianshu 另有 `warnFreq`/`blockFreq`；我们靠 class 链即可覆盖
   「同工具交替变参」（class 链不因参数变化而重置），不必再加一维。若将来出现「class 链也断、但窗口内高频」的
   真实形态再加。
+
+---
+
+## 演进（2026-10-19 刀63）：第 3 次就把**用户**也拉进来（对齐 opencode `doom_loop`）
+
+**Problem**（缺口是**中间那一档**，不是"什么都没有"）。本仓已有的两层都只照顾一头：
+①`[3,5,8]` 的**提醒**注入给**模型**（`repeat-reminder` step）——用户屏上什么都看不见，模型若不理会就继续打；
+②**熔断**要到 exact 12 / class 16 才停——那时已经白跑十几趟（且是"停掉整个 run"，不是"问一句"）。
+中间那段"模型在被提醒、用户还不知情、账单在涨"的时间里，**没有任何一扇门会问人**。
+上游两家都有这一档：opencode 有独立的 `doom_loop` 权限项（`packages/opencode/src/session/processor.ts:29` 的
+`DOOM_LOOP_THRESHOLD = 3`，`:352-378` 最近 3 个 tool part 同工具且 `JSON.stringify(input)` 全等 ⇒ `permission.ask`），
+claudecode 把它放在"重复三轮相同工具调用"的启发式里。
+
+**Solution**：`packages/core/src/agent/doom-loop.ts` + 一个 `tools/execute` listener（`doomLoopEntry`）。
+
+| 口径 | 取值 | 理由 |
+|---|---|---|
+| 阈值 | `DOOM_LOOP_THRESHOLD = 3` | 与 opencode 同值。**略严一次**：opencode 是"前 3 次已跑完、第 4 次到达时问"，我们在**第 3 次执行前**就问——少白跑一趟，账单少一格 |
+| 判据 | 同工具 + 入参**稳定序列化**全等，**连续**（中间换一个调用即清零） | 键序不同的 `{a,b}`/`{b,a}` 是同一份东西，不能算两件事 |
+| 允许 | **记住该指纹**，本次连续重复里不再问 | 否则第 4、5、6 次各问一遍——它自己变成新的骚扰源 |
+| 拒绝 | 记住拒绝，后续同指纹**直接回 error**（不再弹同一张条） | 同一件事问第三遍是骚扰；模型收到"换个思路"这句本身就是解药 |
+| 无通道（`run`/`server`/headless） | **fail-closed 回 error** | 同 Guardian `review` 的口径：不问就放行 = 把死循环留给账单 |
+| 挂载位置 | `tools/execute`，**排在 guardian 外层**（先注册） | 循环与风险无关：重复的 `read_file` 走不到 guardian（它只审高风险工具），排里层就永远拦不住 |
+
+**为什么另开一个 listener 而不是复用 `RepeatCallTracker`**：那个 tracker 的观测点在 scheduler 的
+`repeat-reminder` step，且它的语义是"链长 → 提醒/熔断"（一条单向的阈值阶梯），而这里要的是
+**在 dispatch 链上 await 一个人**（`tools/execute` 是 async around）。两者判据不同、出口不同
+（一个往消息里塞提醒，一个回 `ToolOutcome`），合成一个反而要在一个函数里塞两条语义。
+两份计数各数各的，代价是两次 JSON 序列化——可接受。
+
+**危险模式不松它**：`/danger` 绕过的是 Guardian 审查与权限档，而这条拦的是**白跑**（不改文件、只烧钱）。
+批准过一次就记住指纹，因此它不会变成新的骚扰源。
+
+**Testing Decisions**
+- `packages/core/test/agent/doom-loop.test.ts`（10 条）：指纹键序无关 / 工具名与值不同即不同 / 记录器只数尾巴 /
+  入参摘要压平有界 / 前 2 次不问第 3 次问 / 允许后不再问 / 拒绝后不反复问 / 中间打断清零 / headless fail-closed / 换入参即新调用。
+- `packages/core/test/agent/doom-loop-loop.test.ts`（3 条，**真装配 + 真 runner + 真工具 + 真日志**）：
+  连打 5 次只问 1 次且 5 次**都真执行**（"问"不等于"拦"）/ 拒绝 ⇒ 执行次数 = 2 且后 3 次都是 error / headless ⇒ 执行 2 次后 error。
+  刻意**不给 `guardianLlm`**：证明这一层不依赖审查模型。
+
+**变异验证 2/2**（实跑并已还原）：① 去掉阈值判定（`次数 < 1`）⇒ 7 条红（单测 5 + 真闭环 2）；
+② 拆掉 `decisionEntries` 里的 `entries.push(doomLoopEntry(...))` ⇒ 真闭环 3 条全红 + 装配顺序 3 条红。
+
+**Out of Scope**
+- **不做规则表**（"某些工具豁免 doom loop"）：先看真实形态；豁免需求出现时再加（届时按工具名进 policy 配置，不新造字段）。
+- **不做"按参数类"的重复检测**：那是 class 档（16）的活，已经在（决策 9）。
+- **不拦跨工具的交替打转**：无法机检"没有进展"，交预算兜（同本文 Out of Scope 的最后一条）。

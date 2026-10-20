@@ -119,6 +119,12 @@ export interface PanelActionDeps<Info extends SessionFace> {
   /** 真拨开关（装配方接到 `setupSession` 的 `setDanger`）：**不写设置**，退出即恢复 env 那份。 */
   setDanger: (on: boolean) => void
   /**
+   * 可读根（刀64 `/allow-dir`）：`readRoots` 列当下那一份，`allowReadRoot` 加一个。
+   * 里面那一层只管「路径对不对、是不是目录」与持久化，壳不碰文件系统（同其它 IO 的归属）。
+   */
+  readRoots: () => string[]
+  allowReadRoot: (dir: string, opts?: { 保存?: boolean }) => Promise<{ dir: string; 已在列: boolean; 保存: boolean; 文件?: string }>
+  /**
    * 读本会话的账（刀25 `/cost` `/context`）：**IO 在装配方**（`replayFile` 那份日志 + 定价表），
    * 壳只把回来的数摆成行（`usage-panel.ts` 的纯函数）。两个面板共用这一次读——它们看的是同一份日志。
    */
@@ -168,6 +174,8 @@ export interface PanelActions {
   theme: (args: string) => void
   /** `/danger [on|off]`（刀62）：先确认再拨；不带参数就反过来。 */
   danger: (args: string) => void
+  /** `/allow-dir [路径] [--save]`（刀64）：不带参数列出可读根，带了就加一个（只加读）。 */
+  allowDir: (args: string) => void
   /** `/export [路径]`（刀26）：把本会话转写成 Markdown 落盘（缺省落点由装配方定）。 */
   导出: (args: string) => void
   /** 面板里按 Enter 采纳（`intent` 决定落到哪个上）。 */
@@ -312,6 +320,55 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
         deps.setDanger(true)
         deps.pour('⚠ 危险模式已开启（本会话）：Guardian 审查被绕过，权限档固定 danger-full；policy 硬墙与工具校验仍在。再打 /danger 可关回来')
       })
+  }
+
+  /**
+   * `/allow-dir [<绝对路径>] [--save]`（刀64）：显式加一个**只读**根目录。
+   *
+   * 上游两家都有这件事：claudecode 的 `/add-dir`（`additionalDirectories`）、opencode 的
+   * `external_directory` 权限项。要解决的是本仓真实现场那句「仍被拒（路径在允许工作目录之外）」——
+   * 用户想让它读一个兄弟仓/技能目录时，此前除了重启改 env 没有别的出路。
+   *
+   * 三条纪律：
+   * ① **只加读**（policy 的双根只在只读工具上生效）：回执必须把这句话说出来，否则用户会以为
+   *    「加了目录 = 它能改那儿了」，那是一次真实的越权误解；
+   * ② **不问确认**——与 `/danger` 相反：这条命令**本身就是用户的授权动作**（路径是用户自己打的），
+   *    确认条留给「模型请求、用户没主动要」的那些动作。再问一遍只是摩擦；
+   * ③ **`--save` 要如实说写到了哪**（写进设置的 `permission.readRoots` 是**跨项目永久**的，
+   *    与 `/theme`/`/vim` 同一个出口：写立刻生效 + 回执给出落点，用户随时能改回去）。
+   */
+  const allowDir = (args: string): void => {
+    const 词 = args.trim().split(/\s+/).filter((w) => w !== '')
+    const 保存 = 词.includes('--save')
+    const 路径s = 词.filter((w) => w !== '--save')
+    if (路径s.length === 0) {
+      const 根 = deps.readRoots()
+      deps.pour(
+        根.length === 0
+          ? '本会话只认工作目录（没有额外的可读根）。加一个：/allow-dir <绝对路径> [--save]'
+          : ['本会话的可读根（工作目录之外，只加读）：', ...根.map((r, i) => `  ${i + 1}. ${r}`),
+              '加一个：/allow-dir <绝对路径> [--save]'].join('\n'),
+      )
+      return
+    }
+    if (路径s.length > 1) {
+      deps.pour('用法：/allow-dir <绝对路径> [--save]（一次加一个）')
+      return
+    }
+    void deps.allowReadRoot(路径s[0]!, 保存 ? { 保存: true } : {}).then((r) => {
+      if (r.已在列) {
+        deps.pour(`${r.dir} 已经在可读根里了${r.保存 ? '；也已写进设置' : ''}`)
+        return
+      }
+      deps.pour([
+        `已加可读根：${r.dir}`,
+        r.保存
+          ? `已写进设置 \`permission.readRoots\`（${r.文件 ?? 'settings.json'}）——跨项目、跨会话永久生效；要撤回就编辑那个文件删掉这一条`
+          : '只在本会话有效（重启即消失；要长期用就加 --save）',
+        // 工具名不写全称：`read_file` 那种字面量归 `agent/tools/names.ts`（`tool-names` 结构门盯着）
+        '只加读：读文件/搜内容的工具能读它，写与改（write / edit）仍旧只认工作目录',
+      ].join('\n'))
+    }, (e: unknown) => deps.pour(`/allow-dir 没加成：${e instanceof Error ? e.message : String(e)}`))
   }
 
   /** 采纳选择器里光标那项（刀16）：写日志 + 换之后的模型；失败如实进消息区。 */
@@ -489,5 +546,5 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
     切({ kind: 'rewind', toSeq: Number(项.value) }, '回退失败')
   }
 
-  return { openModelPanel, openSessionPanel, openRewindPanel, openThemePanel, openUsagePanel, newSession, fork, rewind, rename, compact, theme, danger, 导出, acceptModel, acceptSession, acceptRewind, acceptTheme }
+  return { openModelPanel, openSessionPanel, openRewindPanel, openThemePanel, openUsagePanel, newSession, fork, rewind, rename, compact, theme, danger, allowDir, 导出, acceptModel, acceptSession, acceptRewind, acceptTheme }
 }

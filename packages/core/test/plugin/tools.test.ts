@@ -125,7 +125,7 @@ describe('装配：服务早于用户插件提供（顺序即语义）', () => {
     const asm = await assembleDecisionContext({ builtinTools: [], cwd: '/ws', env: { DALUO_PLUGINS_FILE: cfg }, home: dir, quiet: true })
     assemblies.push(asm)
     expect(asm.audit.map((r) => `${r.id}:${r.state}`)).toEqual([
-      'plugin-ui:active', 'plugin-tools:active', 'tool-plugin:active', 'policy:active',
+      'plugin-ui:active', 'plugin-tools:active', 'tool-plugin:active', 'policy:active', 'doom-loop:active',
     ])
     expect(asm.tools.map((t) => t.name)).toEqual(['plugin_y'])
   })

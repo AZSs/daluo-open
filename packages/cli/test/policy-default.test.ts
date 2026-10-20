@@ -65,12 +65,14 @@ describe('assembleDecisionContext（三入口共用的默认安全装配）', ()
 
   it('条目面如实：注册表在最先、policy 随后、没给 llm/probe 就不挂 guardian/diag、没有配置文件就没有用户插件', async () => {
     const asm = await assemble()
-    // 顺序是语义：注册表最早（插件 inject 它）、policy 在用户插件之后（waterfall 短路，见 spec/plugin-system.md 决策 8）
-    expect(asm.entries.map((e) => e.id)).toEqual(['plugin-ui', 'plugin-tools', 'policy'])
+    // 顺序是语义：注册表最早（插件 inject 它）、policy 在用户插件之后（waterfall 短路，见 spec/plugin-system.md 决策 8）。
+    // `doom-loop`（刀63）不需要 LLM 也不需要 probe ⇒ 缺省就挂（循环与风险无关，只读工具的重复也要拦）
+    expect(asm.entries.map((e) => e.id)).toEqual(['plugin-ui', 'plugin-tools', 'policy', 'doom-loop'])
     expect(asm.audit).toEqual([
       { id: 'plugin-ui', source: '(inline)', state: 'active' },
       { id: 'plugin-tools', source: '(inline)', state: 'active' },
       { id: 'policy', source: '(inline)', state: 'active' },
+      { id: 'doom-loop', source: '(inline)', state: 'active' },
     ])
     expect(asm.sources).toEqual([]) // HOME 里没有 plugins.ts、/ws 里没有 daluo.plugins.ts
   })

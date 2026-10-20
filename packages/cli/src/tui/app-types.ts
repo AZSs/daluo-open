@@ -168,6 +168,13 @@ export interface TuiAppProps {
   isDanger: () => boolean
   setDanger: (on: boolean) => void
   /**
+   * 可读根（刀64 `/allow-dir`）：两个函数都直接接到 `setupSession` 的同名能力上。
+   * `readRoots` 列当下的那一份（技能根 + 设置里的 `permission.readRoots` + 本会话加的），
+   * `allowReadRoot` 加一个——**只加读**，写工具仍旧只认工作目录。
+   */
+  readRoots: () => string[]
+  allowReadRoot: (dir: string, opts?: { 保存?: boolean }) => Promise<{ dir: string; 已在列: boolean; 保存: boolean; 文件?: string }>
+  /**
    * 读本会话的账（刀25 `/cost` `/context`）：装配方读会话日志派生（`usageForLog`：累计 + 按模型费用 +
    * 当前压力），壳只负责把它摆成行。**一次读、两个面板共用**——它们看的是同一份日志。
    */
