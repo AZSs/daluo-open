@@ -103,12 +103,101 @@ daluo 内置工具集外，需要接入外部工具（编译器/lint/db/内部�
 | 图像分片进模型 | `ChatMessage.content` 只有 string（`llm/client.ts:14`）、`ContentPart` 三型无 image（`session/event/schema.ts:61`）、工具结果一律 `JSON.stringify`（`agent/to-llm.ts:55`） | **模型看不到截图** ⇒ 本片只做到「图落盘 + 说明」，看不到真正的 computer use |
 | 附件存储 | 只有文本溢出目录 `.daluo/tool-results/*.txt` | 图片只能落旁边（本片做法） |
 | 权限门 | MCP 工具**不受** policy 档位约束（`spec/mcp-client.md` 自己写着「有意」——理由当时是「副作用在远端」） | computer use 的副作用**就在本机**，那条旧理由不成立 ⇒ **桌面控制现在是无闸的** |
-| 指引通道 | 插件无法贡献新 capability 指引（`agent/tool.ts:44` 是封闭联合，`system-prompt.ts` 查表） | 上游那段「先取快照/后台投递/拒绝不许前台重试」的指引我们没地方放 |
+| 指引通道 | ~~插件无法贡献新 capability 指引（`agent/tool.ts:44` 是封闭联合，`system-prompt.ts` 查表）~~ **已补（2026-10-19，见下方演进节）** | 已能注入；上游那段「先取快照/后台投递/拒绝不许前台重试」的纪律已进 `COMPUTER_USE_PROMPT` |
 | 唯一提供方 | 现有 `pluginTools`/`pluginUi` 是「多重名报错」，不是「能力位唯一」 | 两个 driver 同时挂会打架（上游正是为此立的接缝） |
 
 **决定本片先做哪一件**：只做**「非文本块不静默」**（决策 6 的改判，已落地 + 判据 + 变异）——
 它不依赖上面任何未决项、是所有路线的共同前置（无论走 MCP 还是原生 SDK、无论模型看不看得到图，
 **丢了不说**都是错的）。其余四件按决策顺序留给用户拍板（见 `TODO.md` 同一片）。
+
+## 演进：computer use 的行为指引接通（2026-10-19）
+
+- `Tool.capability` 联合加 `'computer-use'`（`agent/tool.ts`）；`cuaTools` 产出的每个工具都带它
+  （工具名常量同时收口到 `agent/tools/names.ts` 的 `CUA_TOOL_PREFIX`，不在两处硬编码）。
+- `system-prompt.ts` 新增 `COMPUTER_USE_PROMPT`：**正文逐字照抄**上游
+  `packages/experimental/cua-macos/src/guidance.ts` 的 `GUIDANCE`（0.2.1-rc.2；2026-10-19 用户裁定
+  「提示词可以照抄，代码按本仓结构重写」）。只在开头加一行映射说明：本仓把驱动操作暴露成
+  `cua_driver__<method>`，不是上游 PTC 的 object API；文中 `cua.getState` / `app.getScreenshot` /
+  `run_code` 等写法描述上游呈现方式，以工具目录里的实际名字为准。
+- **映射限制（2026-10-19）**：raw 工具没有 `relative:true` / `hover` / `app.*` 对象 API；
+  坐标用 `get_window_state` 的截图像素（或 `from_zoom`），窗口用 `pid` / `window_id`。
+  指引正文保留上游原文，但映射头明确这些写法**不可直接照用**（`click` 的 schema 会拒绝未知参数）。
+- `request-step.ts` 按 `capability === 'computer-use'` 注入（与 memory/subagent/workflow 同一条判别路径）。
+- **`structuredJson` / `action` / `verification` 不再丢**（`outcomeOfResult`）：raw getState 的
+  `snapshotId`、窗口操作的 `windowId`、动作的 `effect/route/delivery/evidence`、验证状态都带回结果文本
+  （超限交给统一结果预算）。**上游类型里 `structuredJson` 是已序列化的字符串**——字符串原样透传，
+  只有对象形态才序列化（否则二次编码，模型看到的是转义过的 JSON）。**`action` / `verification`
+  含 `bigint`**（`VerifyStateOutput.elapsedMs` / `samples`、`PredicateOutcome.index`）——
+  裸 `JSON.stringify` 会抛 `TypeError: Do not know how to serialize a BigInt`，把整次工具调用
+  变成 error；统一走 `jsonSafe`（bigint → 十进制字符串，不丢精度）。此前整块丢弃，
+  模型拿不到后续动作要用的寻址依据，也分不清「已派发」与「已验证完成」。
+- 工具描述同步当前图像管道：截图落盘 + 交出引用；**声明了视觉的模型会看到图**，
+  不再写「本版本不给模型看」那种会过期的断言。
+- 判据：`packages/core/test/computer-use/computer-use-guidance.test.ts`——工具带 capability；
+  真请求的 system 含指引（含上游的 `STALE_SNAPSHOT` / `SCREENSHOT_REQUIRED` 等标记）；
+  工具面不含时不出现（正反两向）。`cua-driver.test.ts` 另钉 `structuredJson` 字符串/对象两形态、
+  `action`/`verification` 透传，以及**含 bigint 的真实 `VerifyStateOutput` 不炸**（整次 `run()` 仍 success）。
+- 边界：指引正文照抄上游，但**执行面仍是 raw driver 工具**；上游 0.2.1 的共享 CUA 执行层
+  （对象 API / 坐标映射 / 应用同意 / 图片 admission）仍未移植。
+
+## 演进：应用级同意（2026-10-19）
+
+**背景**：上游 0.2.1 用 `ApplicationAccess` + `getApp` 做「原生观测/输入前先获得应用同意」。
+daluo 的工具面是 raw `cua_driver__*`（没有 appHandle 对象），所以用等价的最小接缝：
+
+- 新工具 `cua_get_app`（`packages/core/src/computer-use/cua-driver.ts`）：`{selector, launch?}` 解析
+  `list_apps` 的**正在运行**应用（名称 / bundle id / 绝对路径 / pid，必须唯一），检查允许列表后
+  把它记进本次装配的已授权集合。**真实驱动的 `list_apps` 是 snake_case（`bundle_id` / `launch_path`）
+  且会带 `running:false / pid:0` 的未运行项**——解析时两种拼写都兼容，且只收 `running:true && pid>0`；
+  否则会把「未运行」授权成 pid 0（验证者用真实驱动抓到的反例）。
+  找不到正在运行的应用时，`launch:true` 会先按名称 / bundle id 对允许列表 gate，再调 `launch_app`，
+  然后**有界轮询**（10 次，约 2s）等它出现在 `list_apps` 里；路径与 pid 不能用于启动。
+- 允许列表：`DALUO_COMPUTER_USE_ALLOWED_APPS`（逗号分隔；**缺省空 ⇒ 不授权任何应用**，fail-closed）。
+- pid 门：`get_window_state` / `click` / `type_text` / `press_key` / `set_value` / `drag` / `scroll` /
+  `verify_state` / `kill_app` / `bring_to_front` / `set_window_frame` / `invoke_menu` 等未授权 pid 一律拒；
+  **没有 pid 的 app 操作也拒**（桌面级操作暂不支持）。
+- `launch_app` 按 `bundle_id` / `name` 对允许列表 gate；启动后仍需 `cua_get_app` 选新 pid。
+- 发现类工具（`list_apps` / `list_windows` / `check_permissions` / `health_report` / `get_config` /
+  `get_screen_size` / `get_cursor_position` / `get_desktop_state` / `get_accessibility_tree`）不在此门内
+  （它们不针对单个应用；仍受 policy 的 external 档位约束）。
+- **交互式首次同意（2026-10-19）**：有问答通道的入口（CLI chat、TUI 面板）把通道接给
+  `CuaConsent.setAsk`（`setupSession` 的 `cuaAsk` / TUI 的 `s.assembly.cuaConsent.setAsk(提问.ask)`）；
+  `cua_get_app` 在允许列表外时问「本次任务允许 / 拒绝」。允许 ⇒ 本次装配授权；拒绝 ⇒ 按
+  bundle id / 路径 / 名称记入 denied，同一应用不再追问；通道抛错 ⇒ 如实报不可用（不静默授权）。
+  **默认焦点是产品决策（2026-10-19）**：首次同意走 `question` 语义，默认第 1 项「本次任务允许」
+  （Enter），拒绝 `Esc`。它与 permission 的默认拒绝**不同，是有意的**：这是任务级、可撤销、
+  应用名明确的授权，不是一次不可逆的执行；问题文案写明「本次任务中观察、截图并输入」。
+- **持久化授权账本（2026-10-19）**：`<cwd>/.daluo/cua-apps.json`，
+  `{ apps: [{ name, bundleId?, launchPath?, signature? }] }`。`createComputerUseAssembly` 读它
+  （缺失 ⇒ 空；坏 JSON / **任一条目形状不对** ⇒ **fail loud**）；问答里的「总是允许（写入项目配置）」会经
+  **进程内串行 + 原子写**追加/更新（同 name / bundle id / 路径不重复）。持久化条目的匹配规则：
+  **保存时记录了的字段必须一致**，没记录的不要求（跨重启时 `list_apps` 可能少给 `launchPath`）；
+  写入失败 ⇒ 不授权（fail-closed）。**跨进程并发写不保证**：后写可能覆盖先写（项目配置是显式用户动作，
+  概率低；共享 file-lock 在无法读进程信息的环境会把活锁误判为陈旧，故不采用）。
+- **签名身份 digest（2026-10-19）**：macOS 用只读探针 `codesign -dv --verbose=4 <launchPath>`，
+  取 `Identifier` / `TeamIdentifier` / `CDHash` 做 sha256（`parseCodesignOutput`，5s 超时，不缓存）。
+  **只有拿到非空 digest 的应用才提供「总是允许」**；未签名 / 非 macOS / 探针失败 ⇒ 只允许本次任务。
+  已保存条目带 `signature` 时必须一致——签名变了（二进制被换）会重新询问；同一装配内保存新签名会
+  **替换同身份旧条目**（不留旧签名），会话内已授权的 pid 短路也把签名纳入 `sameApp` 比较。
+  仍**没有**上游那种「可执行文件 + 签名要求」的原生身份，本仓 digest 是 `codesign` 三字段的派生值。
+- 边界：交互式同意只在有通道的入口有（server / run / headless 仍只认允许列表，fail-closed）；
+  持久化是**项目级文件**（`.daluo/cua-apps.json`），不是用户级全局账本；签名身份是 macOS `codesign`
+  三字段的 sha256（非 macOS / 未签名 ⇒ 无 digest，只能本次任务）；
+  未运行的应用只能靠 `launch:true`（名称 / bundle id；路径 / pid 不行）；桌面级/无 pid 操作暂不支持。**pid 复用是已知边界**：`cua_get_app` 的短路按
+  pid + app identity 双校验（身份**逐字段**比较 bundle id / 路径 / 名称，存在性与值都一致；同 bundle id
+  但路径/名称不同也会重新询问），但已经授权的 pid 门本身仍按 pid 键控——原应用退出、pid 被另一应用复用时，
+  在该窗口内其他工具的门可能放行（驱动没有 appHandle；重新 `cua_get_app` 会重新询问）。
+- 判据：`packages/core/test/computer-use/cua-driver.test.ts` 的「应用级同意」组——允许列表内授权后可执行、
+  未先 `get_app` 被拒、列表外拒且不产生授权、无 pid 拒、`launch_app` 按 selector gate、
+  `launch:true` 启动未运行应用并在轮询命中后授权、启动被拒时不调 `launch_app`、允许列表解析、
+  通道允许 ⇒ 本次任务授权、通道拒绝 ⇒ 同应用不再追问、通道抛错 ⇒ 不可用、
+  已授权应用再次 `get_app` 不追问、pid 被另一应用复用 ⇒ 必须重新授权、
+  同 pid / 同 bundle id 但 name/path 不同 ⇒ 仍重新授权（隔离用例，防单键优先级回退）、
+  账本读取（缺失/合法/坏 JSON fail loud/无效条目 fail loud）、账本写入（追加/更新去重、保留其它条目）、
+  进程内 12 并发写入不丢条目、codesign 输出解析（含 TeamIdentifier=not set / 缺 CDHash）、
+  未签名应用不提供「总是允许」、签名变化 ⇒ 已保存条目重新询问、
+  同一装配内保存新签名替换旧条目（旧签名不再被内存放行）、
+  持久化条目直接放行、「总是允许」写入后同一装配不再问、写入失败不授权。
 
 ## 演进：per-server 副作用档 `effects`——桌面控制的那扇门（2026-09-18）
 
@@ -169,6 +258,15 @@ isError/degraded/errorCode 不吞、泛化调用面（`callTool(name, argsJson)`
 / `⚠️ cua-driver 0.28.2 on darwin — degraded`。**如实记边界**：这台机器两个 TCC 权限都没给，
 所以**真正的桌面操作（截图/输入）没被验证**；`cua-driver permissions grant` 会**改变系统权限状态**，
 那一步归用户，我没有执行（模型自己也没执行，并在回答里说清了）。
+
+**真机 smoke（2026-10-19，只读）**：`check_permissions` 仍为 Accessibility / Screen Recording 均未授予；
+`health_report` 自报 degraded，且 **`bundle_identity` 失败**（plain Node 无 `CFBundleIdentifier`），
+驱动原话建议「Run the binary inside CuaDriver.app so TCC grants attribute correctly」。结论：
+- 未授予时 `get_window_state` / 截图 / 输入不可用；
+- 即使授予，TCC 归属也要求**宿主 app**（终端 / daluo 壳 / CuaDriver.app）申请，plain Node 自身拿不到 bundle 身份；
+- 本轮**没有请求权限、没有读 AX、没有截图、没有输入**，只跑了 `check_permissions` / `health_report`。
+- **当前会话还在 seatbelt 沙箱里**（`/bin/ps: Operation not permitted`）：即使宿主 app 授权，
+  AX / 截图也可能被沙箱挡；真机 smoke 必须在**非沙箱宿主**里跑（或把 daluo 放进带 `CFBundleIdentifier` 的 app 内）。
 
 ## 演进：工具结果的图**进请求**（图像分片接通，2026-09-20）
 

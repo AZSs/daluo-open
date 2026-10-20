@@ -1,9 +1,10 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { 带锁运行, 锁占用错误 } from '../../src/workspace/file-lock.ts'
+import { 进程状态 } from '../../src/agent/proc-info.ts'
 
 /**
  * 跨进程文件锁（`G2-56`，spec/tech-stack.md 演进节）。
@@ -86,5 +87,64 @@ describe('文件锁（G2-56）', () => {
       writeFileSync(锁, JSON.stringify({ pid: process.pid, token: '别人', at: new Date().toISOString() }), 'utf8')
     })
     expect(existsSync(锁), 'token 不是我们的 ⇒ 不许删').toBe(true)
+  })
+
+  it('★ 判活 EPERM（进程存在但无权限）⇒ 不接管；宁可等超时，也不误删活锁', async () => {
+    const 锁 = join(tempDir(), 'x.lock')
+    writeFileSync(锁, JSON.stringify({ pid: 4242, token: 'live', at: '2026-01-01T00:00:00.000Z' }), 'utf8')
+    const spy = vi.spyOn(process, 'kill').mockImplementation(() => {
+      const e = new Error('EPERM') as NodeJS.ErrnoException
+      e.code = 'EPERM'
+      throw e
+    })
+    try {
+      const err = await 带锁运行(锁, async () => '不该跑到', { 等多久毫秒: 100 }).catch((e: unknown) => e)
+      expect(err).toBeInstanceOf(锁占用错误)
+      expect(existsSync(锁), '不接管 ⇒ 锁文件还在').toBe(true)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('★ 8 个并发调用真正互斥（maxActive=1）', async () => {
+    const 锁 = join(tempDir(), 'x.lock')
+    let active = 0
+    let max = 0
+    await Promise.all(Array.from({ length: 8 }, () => 带锁运行(锁, async () => {
+      active += 1
+      max = Math.max(max, active)
+      await new Promise((r) => setTimeout(r, 20))
+      active -= 1
+    })))
+    expect(max).toBe(1)
+  })
+})
+
+describe('进程状态（三态）', () => {
+  it('alive / dead / EPERM⇒alive / 其它⇒unknown', () => {
+    expect(进程状态(process.pid)).toBe('alive')
+    expect(进程状态(999_999_999)).toBe('dead')
+
+    const eperm = vi.spyOn(process, 'kill').mockImplementation(() => {
+      const e = new Error('EPERM') as NodeJS.ErrnoException
+      e.code = 'EPERM'
+      throw e
+    })
+    try {
+      expect(进程状态(4242), 'EPERM = 进程存在，绝不能当死').toBe('alive')
+    } finally {
+      eperm.mockRestore()
+    }
+
+    const 未知 = vi.spyOn(process, 'kill').mockImplementation(() => {
+      const e = new Error('EINVAL') as NodeJS.ErrnoException
+      e.code = 'EINVAL'
+      throw e
+    })
+    try {
+      expect(进程状态(4242), '判不了就 unknown，不接管').toBe('unknown')
+    } finally {
+      未知.mockRestore()
+    }
   })
 })

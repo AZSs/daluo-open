@@ -25,7 +25,8 @@ import { mcpAssemblyFromEnv } from '../mcp/assembly.ts'
 import { createSessionSearchTool } from './tools/session-search.ts'
 import { createTerminalTool } from './tools/terminal.ts'
 import { createGitCommitTool } from './tools/git-commit.ts'
-import { createComputerUseAssembly } from '../computer-use/cua-driver.ts'
+import { CUA_APPS_FILE, createComputerUseAssembly, type CuaConsent } from '../computer-use/cua-driver.ts'
+import type { AskQuestion } from './tools/ask-user-question.ts'
 import { createRepoGraphTool } from './tools/repo-graph.ts'
 import { resolveSessionIndex, restoreMemoryStores, sessionsDirOf, toolResultsDirOf } from '../session/project-paths.ts'
 import { installEnvPassthroughFromSettings } from '../authorization/env-passthrough.ts'
@@ -42,6 +43,8 @@ export interface ToolAssembly {
    * 该复用它，而不是各开一个句柄、各同步一遍。
    */
   sessionIndex?: SessionIndex
+  /** computer use 的应用同意状态（装配方在运行前可用 `setAsk` 接上问答通道）。 */
+  cuaConsent?: CuaConsent
   /** 关全部外部资源（LSP server + MCP server + 检索索引；幂等）。 */
   close(): Promise<void>
 }
@@ -59,6 +62,8 @@ export interface AssembleToolsInput {
   enableMcp?: boolean
   /** 是否挂会话检索索引（缺省 true；`DALUO_SEARCH_INDEX=off` 亦关闭）。 */
   enableSessionIndex?: boolean
+  /** computer use 的应用同意问答通道（CLI chat/TUI 有；无交互入口不传 ⇒ 只剩允许列表）。 */
+  cuaAsk?: AskQuestion
 }
 
 export async function assembleTools(input: AssembleToolsInput): Promise<ToolAssembly> {
@@ -97,7 +102,7 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
 
   // computer use（spec/mcp-client.md 演进节 + TODO.md 取源）：**缺省 off**，`DALUO_COMPUTER_USE=cua-driver` 才挂。
   // 工具的声明一律 external ⇒ 受限档 ask、plan deny（policy 那条既有门，不新开一套）；截图与 MCP 同处置。
-  const computerUse = await createComputerUseAssembly({ env, artifactDir: join(toolResultsDirOf(cwd), 'cua-images') })
+  const computerUse = await createComputerUseAssembly({ env, artifactDir: join(toolResultsDirOf(cwd), 'cua-images'), allowedAppsFile: join(cwd, '.daluo', CUA_APPS_FILE), ...(input.cuaAsk === undefined ? {} : { ask: input.cuaAsk }) })
 
   // 会话检索索引（spec/derived-index.md 第一实例）：DALUO_SEARCH_INDEX=off 关闭，缺省开启
   const sessionIndex = (input.enableSessionIndex ?? true) ? resolveSessionIndex(cwd, env) : undefined
@@ -124,6 +129,7 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
     ...(memory ? { memory } : {}),
     ...(lsp ? { probe: lsp.probe } : {}),
     ...(sessionIndex ? { sessionIndex } : {}),
+    ...(computerUse ? { cuaConsent: computerUse.consent } : {}),
     close: async () => {
       await lsp?.close()
       mcp?.close()

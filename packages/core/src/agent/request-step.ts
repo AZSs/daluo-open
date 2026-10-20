@@ -50,7 +50,7 @@ import { 目录还在, 当前工作目录 } from '../session/working-directory.t
 export const AGENT_SYSTEM_PROMPT = assembleSystemPrompt({})
 /** 组装函数（分层：core + 行为模块 + memory + task）。 */
 export { assembleSystemPrompt } from './system-prompt.ts'
-export { MEMORY_PROMPT, TODO_PROMPT, GOAL_PROMPT, WORKING_DIRECTORY_PROMPT, PLAN_PROMPT, SUBAGENT_PROMPT, WORKFLOW_PROMPT, SESSION_SEARCH_PROMPT, SKILL_PROMPT, TEAM_PROMPT, VERIFY_PROMPT, CODE_GRAPH_PROMPT } from './system-prompt.ts'
+export { MEMORY_PROMPT, TODO_PROMPT, GOAL_PROMPT, WORKING_DIRECTORY_PROMPT, PLAN_PROMPT, SUBAGENT_PROMPT, WORKFLOW_PROMPT, COMPUTER_USE_PROMPT, SESSION_SEARCH_PROMPT, SKILL_PROMPT, TEAM_PROMPT, VERIFY_PROMPT, CODE_GRAPH_PROMPT } from './system-prompt.ts'
 
 /**
  * **会话起点根**（`G3-43`）：权限边界、静态 env 节、计划文件目录都按它 —— 就是本次 run 的 `workspace.cwd`。
@@ -132,6 +132,8 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
       const hasSubagent = toolsList.some((t) => t.capability === 'subagent')
       // workflow 行为指引（spec/workflow.md 主动引导）：装配 workflow capability 时追加
       const hasWorkflow = toolsList.some((t) => t.capability === 'workflow')
+      // computer use 行为指引（spec/mcp-client.md 演进节）：装配 cua_driver__* 时追加
+      const hasComputerUse = toolsList.some((t) => t.capability === 'computer-use')
       // session_search 行为指引（spec/session-search.md 主动引导）：装配 session-search capability 时追加
       const hasSessionSearch = toolsList.some((t) => t.capability === 'session-search')
       // skill 行为指引（spec/skill.md 主动引导）：装配 skill capability 时追加
@@ -148,7 +150,7 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
       const systemContent = assembleSystemPrompt({
         memory: hasMemory, todo: hasTodo, goal: hasGoal, workingDirectory: hasWorkingDirectory,
         plan: hasPlan, subagent: hasSubagent,
-        workflow: hasWorkflow, sessionSearch: hasSessionSearch, skill: hasSkill, team: hasTeam, verify: hasVerify,
+        workflow: hasWorkflow, computerUse: hasComputerUse, sessionSearch: hasSessionSearch, skill: hasSkill, team: hasTeam, verify: hasVerify,
         codeGraph: hasCodeGraph,
         hasTool: (name: string) => toolsList.some((t) => t.name === name),
         // 项目规范（AGENTS.md / CLAUDE.md）：装配方读一次传进来（core 不做环境 IO）。

@@ -48,10 +48,11 @@ export const 非旋钮: readonly 非旋钮记载[] = [
   { 模式: 'DALUO_THEME', 理由: '**故意没有这个旋钮**（spec/tui.md 刀19 的取舍）：主题偏好走设置项 `ui.theme`（一个偏好一个落点，与网页端同一份）——源码里只出现在 `tui/theme.ts` 那段「为什么不加它」的注释里，没人读它' },
 ]
 
-/** 41 个真旋钮（按名字排序，便于对读）。 */
+/** 42 个真旋钮（按名字排序，便于对读）。 */
 export const 旋钮们: readonly 旋钮记载[] = [
   { 名: 'DALUO_BASH_ENV_PASSTHROUGH', 用途: 'bash 工具放行哪些父进程环境变量进子进程', 缺省: '只放行白名单那几项', 落点: 'spec/authorization.md' },
-  { 名: 'DALUO_COMPUTER_USE', 用途: '计算机使用（cua）驱动开关', 缺省: '关', 落点: 'spec/tools.md', 默认关的子系统: true },
+  { 名: 'DALUO_COMPUTER_USE', 用途: '计算机使用（cua）驱动开关', 缺省: '关', 落点: 'spec/mcp-client.md', 默认关的子系统: true },
+  { 名: 'DALUO_COMPUTER_USE_ALLOWED_APPS', 用途: 'computer use 允许操作的应用（逗号分隔：名称 / bundle id / 绝对路径 / pid）', 缺省: '空（不授权任何应用）', 落点: 'spec/mcp-client.md' },
   { 名: 'DALUO_GOAL', 用途: '目标模式（goal）缺省档', 缺省: 'off（`spec/a2-plan-goal.md` 的改判）', 落点: 'spec/goal.md', 默认关的子系统: true },
   { 名: 'DALUO_DANGER', 用途: '危险模式：不挂 Guardian 审查 + 权限档固定 danger-full（policy 硬墙仍在）', 缺省: '关', 落点: 'spec/permission-response.md', 默认关的子系统: true },
   { 名: 'DALUO_INVARIANTS', 用途: '每轮请求前后跑「可重建」不变式断言', 缺省: '关（一次检查 = 一次全量 IO）', 落点: 'spec/llm-transport.md', 默认关的子系统: true },

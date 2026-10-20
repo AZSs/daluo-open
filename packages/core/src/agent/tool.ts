@@ -81,7 +81,7 @@ export interface Tool {
    */
   external?: boolean
   /** 系统提示行为模块装配判别（memory/todo/goal/plan/subagent/workflow/session-search/skill/team）。消费：request-step 按此注入对应行为指引 prompt。 */
-  capability?: 'memory' | 'todo' | 'goal' | 'plan' | 'subagent' | 'workflow' | 'session-search' | 'skill' | 'team' | 'verify' | 'code-graph' | 'working-directory'
+  capability?: 'memory' | 'todo' | 'goal' | 'plan' | 'subagent' | 'workflow' | 'session-search' | 'skill' | 'team' | 'verify' | 'code-graph' | 'working-directory' | 'computer-use'
   /** 并发安全谓词（预留：批 5/6 并发分组接线；本基不接线，工具当前全并行）。 */
   isConcurrencySafe?: (input: Record<string, unknown>) => boolean
   /** dispatch 级超时兜底（已接线，见 spec/tool-registry.md 演进节）。 */

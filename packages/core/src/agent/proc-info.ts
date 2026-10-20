@@ -77,3 +77,24 @@ export function 读进程信息(pid: number): 进程信息 | undefined {
   if (process.platform === 'darwin') return 读Darwin(pid)
   return undefined
 }
+
+/**
+ * 进程存活**三态**（`G2-56` 修正）：只有 `dead` 才能当陈旧锁接管。
+ *
+ * `process.kill(pid, 0)` 是探活的最小原语：成功 ⇒ alive；`ESRCH` ⇒ dead；
+ * **`EPERM` ⇒ alive**（进程存在，只是没权限发信号——绝不能当死）；其它错误 / 不支持的平台 ⇒ unknown。
+ * 之前 `file-lock` 把 `读进程信息` 的 `undefined`（`ps` 取不到，可能是 EPERM）当死，
+ * 会把**活锁**误判成陈旧锁接管；这里把「判活失败」与「确定死亡」分开。
+ */
+export function 进程状态(pid: number): 'alive' | 'dead' | 'unknown' {
+  if (!Number.isInteger(pid) || pid <= 0) return 'unknown'
+  try {
+    process.kill(pid, 0)
+    return 'alive'
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ESRCH') return 'dead'
+    if (code === 'EPERM') return 'alive'
+    return 'unknown'
+  }
+}

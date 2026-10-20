@@ -322,6 +322,8 @@ export async function setupSession(input: {
   env?: Record<string, string | undefined>
   sessionId: string
   confirm?: (question: string) => Promise<boolean>
+  /** computer use 的应用同意问答通道（chat/TUI 有；run/server 缺省没有）。 */
+  cuaAsk?: import('@daluo/core').AskQuestion
   /** 用户配置目录（测试注入；缺省按 XDG 规则推）。 */
   configHome?: string
   /**
@@ -373,7 +375,7 @@ export async function setupSession(input: {
   const getProfile = (): PolicyProfile => (dangerOn ? 'danger-full' : (esc?.escalation.profile ?? profile))
 
   const memory = await restoreMemoryStores(cwd)
-  const assembly = await assembleTools({ cwd, env, memory })
+  const assembly = await assembleTools({ cwd, env, memory, ...(input.cuaAsk === undefined ? {} : { cuaAsk: input.cuaAsk }) })
   // 技能根（R15/R16）**先读**：下面两处都要用——决策点的只读白名单（R16）与技能注册表（R15）。
   const 技能根 = skillRootsFromEnv(env)
   /**
