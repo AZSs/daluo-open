@@ -191,6 +191,31 @@ describe('刀14 状态栏（纯函数）', () => {
     })
   })
 
+  /**
+   * **本轮已跑多久**（刀86）：等模型首 token、等下一轮、重试——这三段屏上没有任何别的动静。
+   * 它拼在「运行中」后面、**进必留段**：可选段会被丢，而这一格的全部意义就是「一直都在」。
+   */
+  describe('本轮的实时耗时（刀86）', () => {
+    it('★ 忙时报「运行中 12.0s」（与「上轮 3.4s」同一印法）', () => {
+      expect(statusLine({ ...全素材, busy: true, elapsed: 12_000 })).toBe('m · 运行中 12.0s · ctx 12k/128k (10%) · plan off · ↑12k ↓456 tok · ⎇ main ±2 · 上轮 3.4s · $0.0123')
+    })
+
+    it('没给 elapsed（或不在忙）⇒ 还是原来那个「运行中」/「空闲」，一个字不多', () => {
+      expect(statusLine({ ...全素材, busy: true })).toContain('m · 运行中 ·')
+      expect(statusLine({ ...全素材, busy: false, elapsed: 12_000 }), '闲下来就不该再报它').toContain('m · 空闲 ·')
+    })
+
+    it('★ 中断态优先：要说的是「再按一次退出」，不是「跑了 42 秒」', () => {
+      const 行 = statusLine({ ...全素材, busy: true, interrupted: true, elapsed: 42_000 })
+      expect(行).toContain('已中断（再按 Ctrl+C 退出）')
+      expect(行, '中断时不该还挂着耗时').not.toContain('42.0s')
+    })
+
+    it('★ 必留段：窄到只剩「模型 + 忙闲」时，这个数仍然在（这就是它不进可选段的原因）', () => {
+      expect(statusLine({ ...全素材, busy: true, elapsed: 12_000 }, stringWidth('m · 运行中 12.0s'))).toBe('m · 运行中 12.0s')
+    })
+  })
+
   it('宽度为 0/1：给空串（放不下任何东西时别硬塞一个省略号）', () => {
     expect(statusLine(全素材, 0)).toBe('')
     expect(statusLine(全素材, 1)).toBe('')
