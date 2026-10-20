@@ -329,7 +329,7 @@ export async function chatMain(argv: string[]): Promise<void> {
 
   // 会话装配（G4 收口）：policy + guardian + escalation + 工具 + 确认通道一处装配，三入口共用。
   // chat 的确认通道用 readline（与主输入共用同一 rl，避免抢 stdin）+ 问答通道。
-  const s = await setupSession({ cwd, sessionId, confirm: ask.confirm })
+  const s = await setupSession({ cwd, sessionId, confirm: ask.confirm, cuaAsk: ask.askQuestion })
   const { llm, decision, memory, assembly } = s
   const memorySession = { injected: new Set<string>(), used: 0 } // 自动相关记忆：跨轮去重 + 会话累计预算
   // 压缩阈值 token 估算：跨轮累积实测比值。**初始密度来自配置声明**（`spec/token-meter.md` §Solution 3，
