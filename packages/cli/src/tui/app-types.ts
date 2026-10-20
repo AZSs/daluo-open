@@ -19,6 +19,7 @@ import type { ModelChoice, ModelChoices, ModelTarget } from './models.ts'
 import type { FileIndex } from './file-index.ts'
 import type { ModelSwitchResult, SwitchResult, SwitchTarget, ThemeSwitchResult } from './panels.ts'
 import type { PromptBridge, 确认选项 } from './prompt.ts'
+import type { ReadRootEntry, RemoveReadRootResult } from '../read-roots.ts'
 import type { GitFacts, ModelDelta } from '@daluo/core'
 import type { PermissionRule, SessionGrants } from '@daluo/core/internal'
 
@@ -174,7 +175,11 @@ export interface TuiAppProps {
    * `allowReadRoot` 加一个——**只加读**，写工具仍旧只认工作目录。
    */
   readRoots: () => string[]
+  /** 可读根 + 来源（刀71 `/allow-dir rm`）：顺序与 `readRoots` 一致，1-based 序号两边对得上。 */
+  readRootsWithSource: () => ReadRootEntry[]
   allowReadRoot: (dir: string, opts?: { 保存?: boolean }) => Promise<{ dir: string; 已在列: boolean; 保存: boolean; 文件?: string }>
+  /** 撤掉第 n 个可读根（刀71）：内存立刻生效；来自设置的连盘一起删；env 那份删不掉（回执会说）。 */
+  removeReadRoot: (序号: number) => Promise<RemoveReadRootResult>
   /**
    * 权限规则与会话授予（刀69 `/permissions`）：`permissionRules` 是**当下生效**那份的副本，
    * `removePermissionRule` 按序号删一条（内存与设置文件一起删），`sessionGrants` 是刀67 的账本

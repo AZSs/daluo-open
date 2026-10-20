@@ -29,6 +29,8 @@ import {
   解析权限规则, type PermissionRule,
 } from '@daluo/core/internal'
 import { resolveLlmEnv } from './user-config.ts'
+// 可读根的**来源**（刀71）：装配层只产出数据，文案在 `read-roots.ts`（面板与回执共用一份）
+import type { ReadRootEntry, ReadRootSource, RemoveReadRootResult } from './read-roots.ts'
 import { Context } from '@daluo/cordis'
 import { 收孤儿 } from '@daluo/core/internal'
 import type {
@@ -230,6 +232,11 @@ export interface SessionSetup {
    */
   readRoots: () => string[]
   /**
+   * **可读根 + 来源**（刀71）：面板要标「这条是哪来的」，`rm` 也要按来源分句说后果。
+   * 顺序与 `readRoots()` **完全一致**（同一个数组派生，1-based 序号两边对得上）。
+   */
+  readRootsWithSource: () => ReadRootEntry[]
+  /**
    * 显式加一个**只读**根（刀64，对应 claudecode 的 `/add-dir`、opencode 的 `external_directory`）：
    * 加完 `read_file`/`grep`/`glob` 就能读它，**`write`/`edit` 仍旧拒**（policy 的双根只在只读工具上生效）。
    *
@@ -237,6 +244,14 @@ export interface SessionSetup {
    * 失败（路径不存在/不是目录）**抛错**，由壳如实回执——静默成功是这里最坏的结果。
    */
   allowReadRoot: (dir: string, opts?: { 保存?: boolean }) => Promise<{ dir: string; 已在列: boolean; 保存: boolean; 文件?: string }>
+  /**
+   * 撤掉一个可读根（刀71，`/allow-dir rm <序号>`）：**内存立刻生效**（policy 读的同一数组），
+   * 来自设置的连盘一起删（按内容删，手改过盘也对得上）。
+   *
+   * **删不掉的来源要说出来**：技能根来自 env，内存删了下次启动还会回来——回执必须点明
+   * （见 `read-roots.ts` 的 `可读根删除回执`）。越界/非整数**抛错**，不静默。
+   */
+  removeReadRoot: (序号: number) => Promise<RemoveReadRootResult>
   /**
    * **本会话的授权账本**（刀67）：`allow-session`（「本会话总是允许」）的**写门**。
    *
@@ -368,12 +383,23 @@ export async function setupSession(input: {
    * （`policy.ts` 的可及根那一段），所以 `/allow-dir` 推一个进去就**下一次调用即生效**，
    * 不需要重装配、也不需要"重启会话"。这正是「运行中加目录」能有意义的前提。
    *
-   * 两个来源分开存：`持久根`是写回设置的那一份（技能根来自 env，不该被写进用户设置）。
+   * 技能根来自 env、设置那份来自用户设置，**分开记来源**（写设置时不该把技能根写进去）。
+   *
+   * **来源也要记住**（刀71）：同一份清单里的目录来自 env / 设置 / 本会话，删的时候后果各不相同
+   * （env 那份删了下次启动还回来）。故 `根来源` 与 `可读根` **同序同集**：先按来源记一遍，
+   * 数组本身就是它的键序列——两边分开 push 迟早会漂。
    */
   const 设置文件 = globalSettingsFile(input.configHome, { create: true })
   const 设置 = loadSettingsSync(设置文件)
-  const 持久根 = stringListSetting(设置, SETTING_PERMISSION_READ_ROOTS) ?? []
-  const 可读根 = [...new Set([...技能根.map((r) => r.dir), ...持久根])]
+  const 根来源 = new Map<string, Set<ReadRootSource>>()
+  const 记来源 = (dir: string, 来源: ReadRootSource): void => {
+    const 集 = 根来源.get(dir)
+    if (集 === undefined) 根来源.set(dir, new Set([来源]))
+    else 集.add(来源)
+  }
+  for (const r of 技能根) 记来源(r.dir, 'env')
+  for (const r of stringListSetting(设置, SETTING_PERMISSION_READ_ROOTS) ?? []) 记来源(r, 'setting')
+  const 可读根 = [...根来源.keys()]
   /**
    * **用户权限规则表**（刀66）：设置里的 `permission.rules` 解析成匹配器交给 policy。
    *
@@ -516,6 +542,8 @@ export async function setupSession(input: {
      */
     sessionGrants,
     readRoots: (): string[] => [...可读根],
+    readRootsWithSource: (): ReadRootEntry[] =>
+      可读根.map((dir) => ({ dir, from: [...(根来源.get(dir) ?? [])] })),
     allowReadRoot: async (dir: string, opts?: { 保存?: boolean }): Promise<{ dir: string; 已在列: boolean; 保存: boolean; 文件?: string }> => {
       // 只收绝对路径：相对路径按谁解析这件事本身就该由用户说清（输入区打 `../x` 时，
       // 它相对的是执行基点而不是这条命令所在的目录——不猜，直接要求绝对路径）
@@ -525,12 +553,42 @@ export async function setupSession(input: {
       if (!statSync(绝对).isDirectory()) throw new Error(`不是目录：${绝对}`)
       const 已在列 = 可读根.includes(绝对)
       if (!已在列) 可读根.push(绝对)
+      记来源(绝对, 'session')
       if (opts?.保存 !== true) return { dir: 绝对, 已在列, 保存: false }
-      // 持久化：只写 `permission.readRoots` 这一份（技能根来自 env，不该被写进用户设置）
-      if (!持久根.includes(绝对)) 持久根.push(绝对)
-      await saveSettings(设置文件, setSetting(loadSettingsSync(设置文件), SETTING_PERMISSION_READ_ROOTS, [...持久根]))
+      // 持久化：只写 `permission.readRoots` 这一份（技能根来自 env，不该被写进用户设置）。
+      // **重新读一遍盘再写**（同 `persistPermissionRule` 的教训）：用户可能刚手改过设置文件，
+      // 拿装配时的旧快照写回去会把他的改动抹掉。
+      const 盘 = loadSettingsSync(设置文件)
+      const 现有 = stringListSetting(盘, SETTING_PERMISSION_READ_ROOTS) ?? []
+      if (!现有.includes(绝对)) {
+        await saveSettings(设置文件, setSetting(盘, SETTING_PERMISSION_READ_ROOTS, [...现有, 绝对]))
+      }
+      记来源(绝对, 'setting')
       // 把**写到哪个文件**一并交回去：持久化这件事必须可追溯（同 `/theme`/`/vim` 的回执）
       return { dir: 绝对, 已在列, 保存: true, 文件: 设置文件 }
+    },
+    // 刀71 `/allow-dir rm <序号>`：内存 + 盘一起删，来源如实交回去（env 那份删不掉，得说出来）
+    removeReadRoot: async (序号: number): Promise<RemoveReadRootResult> => {
+      const dir = 可读根[序号]
+      if (dir === undefined) throw new Error(`没有第 ${序号 + 1} 个可读根（现在共 ${可读根.length} 个）`)
+      const from = [...(根来源.get(dir) ?? [])]
+      // ① 内存：同一数组（policy 每次 dispatch 现读）⇒ 删完**下一次调用**就重新走确认
+      可读根.splice(序号, 1)
+      根来源.delete(dir)
+      // ② 盘上：按**内容**删（手改过设置文件时下标对不上）；重复项一并删掉，
+      //    否则「删了还在」会变成一条查不出的怪事（同 `removePermissionRule`）
+      let 设置已删 = false
+      if (from.includes('setting')) {
+        const 盘 = loadSettingsSync(设置文件)
+        const 现有 = stringListSetting(盘, SETTING_PERMISSION_READ_ROOTS) ?? []
+        // 盘上写的是用户手打的原文，与内存里的 `resolve` 后路径可能不同 ⇒ 两边都归一化再比
+        const 剩下 = 现有.filter((d) => resolve(d) !== dir)
+        if (剩下.length !== 现有.length) {
+          await saveSettings(设置文件, setSetting(盘, SETTING_PERMISSION_READ_ROOTS, 剩下))
+          设置已删 = true
+        }
+      }
+      return { dir, from, 设置已删, 文件: 设置文件 }
     },
     persistPermissionRule: async (rule: PermissionRule): Promise<{ 文件: string; 已在: boolean }> => {
       const 同一条 = (r: PermissionRule): boolean =>

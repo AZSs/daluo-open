@@ -16,6 +16,8 @@ import {
 } from '@daluo/core'
 import { interruptedCallsReport, type CloseInterruptedTurnResult } from '@daluo/core/internal'
 import { setupSession, createConfirmChannel, charsPerTokenOf } from '../cli-shared.ts'
+// 可读根的来源（刀71）：类型只在这里过一手，文案与结构在 `read-roots.ts`
+import type { ReadRootEntry, RemoveReadRootResult } from '../read-roots.ts'
 import type { PermissionAnswer, PermissionRequest, SessionGrants } from '@daluo/core/internal'
 import type { PromptBridge } from './prompt.ts'
 
@@ -95,7 +97,11 @@ export interface Session {
    * `allowReadRoot` 加一个——**只加读**（policy 的双根只在只读工具上生效，写仍只认工作目录）。
    */
   readRoots: () => string[]
+  /** 可读根 + 来源（刀71 `/allow-dir rm`）：面板要标「这条是哪来的」，删的时候按来源分句说后果。 */
+  readRootsWithSource: () => ReadRootEntry[]
   allowReadRoot: (dir: string, opts?: { 保存?: boolean }) => Promise<{ dir: string; 已在列: boolean; 保存: boolean; 文件?: string }>
+  /** 撤掉第 n 个可读根（刀71）：内存立刻生效，来自设置的连盘一起删；env 那份删不掉——回执会说出来。 */
+  removeReadRoot: (序号: number) => Promise<RemoveReadRootResult>
 }
 
 /**
@@ -191,7 +197,9 @@ export async function buildSession(cwd: string, resumeLog?: string, 提问?: Pro
     setDanger: s.setDanger,
     isDanger: s.isDanger,
     readRoots: s.readRoots,
+    readRootsWithSource: s.readRootsWithSource,
     allowReadRoot: s.allowReadRoot,
+    removeReadRoot: s.removeReadRoot,
   }
 }
 

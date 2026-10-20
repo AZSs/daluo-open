@@ -23,6 +23,7 @@ import type { 导出结果 } from './export.ts'
 import type { Theme } from './theme.ts'
 import type { 确认选项 } from './prompt.ts'
 import type { TuiEntry } from './screen.ts'
+import { 可读根总览, 可读根删除回执, type ReadRootEntry, type RemoveReadRootResult } from '../read-roots.ts'
 import { 规则描述, type AuthorizationRow, type PermissionRule, type SessionGrants } from '@daluo/core/internal'
 
 /** 一条「写会话日志」类动作的结果：失败带原因（壳把它打进消息区，不静默）。 */
@@ -124,7 +125,11 @@ export interface PanelActionDeps<Info extends SessionFace> {
    * 里面那一层只管「路径对不对、是不是目录」与持久化，壳不碰文件系统（同其它 IO 的归属）。
    */
   readRoots: () => string[]
+  /** 可读根 + 来源（刀71）：列表要标「这条是哪来的」，`rm` 的回执按来源分句说后果。 */
+  readRootsWithSource: () => ReadRootEntry[]
   allowReadRoot: (dir: string, opts?: { 保存?: boolean }) => Promise<{ dir: string; 已在列: boolean; 保存: boolean; 文件?: string }>
+  /** 撤掉第 n 个可读根（刀71）：内存立刻生效，来自设置的连盘一起删；env 那份删不掉——回执会说。 */
+  removeReadRoot: (序号: number) => Promise<RemoveReadRootResult>
   /**
    * 权限规则（刀69 `/permissions`）：`permissionRules` 是**当下生效**那份的副本，`removePermissionRule`
    * 按序号删一条（内存与设置文件一起删）。壳只排版与换算序号——「哪条生效」的真相在装配层。
@@ -185,7 +190,7 @@ export interface PanelActions {
   theme: (args: string) => void
   /** `/danger [on|off]`（刀62）：先确认再拨；不带参数就反过来。 */
   danger: (args: string) => void
-  /** `/allow-dir [路径] [--save]`（刀64）：不带参数列出可读根，带了就加一个（只加读）。 */
+  /** `/allow-dir [路径] [--save] | rm <序号>`（刀64 加 / 刀71 删）：不带参数列出清单（带来源），带了就加；`rm` 撤一个。 */
   allowDir: (args: string) => void
   /** `/export [路径]`（刀26）：把本会话转写成 Markdown 落盘（缺省落点由装配方定）。 */
   导出: (args: string) => void
@@ -375,32 +380,42 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
   }
 
   /**
-   * `/allow-dir [<绝对路径>] [--save]`（刀64）：显式加一个**只读**根目录。
+   * `/allow-dir [<绝对路径> [--save] | rm <序号>]`（刀64 加 / 刀71 删）：显式加/撤一个**只读**根目录。
    *
-   * 上游两家都有这件事：claudecode 的 `/add-dir`（`additionalDirectories`）、opencode 的
-   * `external_directory` 权限项。要解决的是本仓真实现场那句「仍被拒（路径在允许工作目录之外）」——
+   * 上游两家都有「加」这件事：claudecode 的 `/add-dir`（`additionalDirectories`）、opencode 的
+   * `external_directory` 权限项；要解决的是本仓真实现场那句「仍被拒（路径在允许工作目录之外）」——
    * 用户想让它读一个兄弟仓/技能目录时，此前除了重启改 env 没有别的出路。
+   * **但上游两家都没有「删」**（`/add-dir` 只能加，反悔要改设置/重启）——这一半是本仓自己的取舍。
    *
-   * 三条纪律：
+   * 四条纪律：
    * ① **只加读**（policy 的双根只在只读工具上生效）：回执必须把这句话说出来，否则用户会以为
    *    「加了目录 = 它能改那儿了」，那是一次真实的越权误解；
-   * ② **不问确认**——与 `/danger` 相反：这条命令**本身就是用户的授权动作**（路径是用户自己打的），
+   * ② **不问确认**——与 `/danger` 相反：加/删目录**本身就是用户的授权/撤权动作**（序号是用户自己打的），
    *    确认条留给「模型请求、用户没主动要」的那些动作。再问一遍只是摩擦；
    * ③ **`--save` 要如实说写到了哪**（写进设置的 `permission.readRoots` 是**跨项目永久**的，
-   *    与 `/theme`/`/vim` 同一个出口：写立刻生效 + 回执给出落点，用户随时能改回去）。
+   *    与 `/theme`/`/vim` 同一个出口：写立刻生效 + 回执给出落点，用户随时能改回去）；
+   * ④ **列表要标来源、删除要分句说后果**（刀71）：同一份清单里的目录来自 env / 设置 / 本会话，
+   *    「删了」的含义各不相同——技能根那份删了**下次启动还回来**，不说清就等于骗人。
    */
   const allowDir = (args: string): void => {
     const 词 = args.trim().split(/\s+/).filter((w) => w !== '')
+    // `rm <序号>` 与「加目录」共用一条命令（别再发明 `/rm-dir`）：清单本身就是加与删的入口
+    if (词[0] === 'rm') {
+      const 号 = Number(词[1])
+      if (词[1] === undefined || !Number.isInteger(号) || 号 < 1) {
+        deps.pour('用法：/allow-dir rm <序号>（不带参数看清单与序号）')
+        return
+      }
+      void deps.removeReadRoot(号 - 1).then(
+        (r) => deps.pour(可读根删除回执(号, r)),
+        (e: unknown) => deps.pour(`没删成：${e instanceof Error ? e.message : String(e)}（可读根没动；/allow-dir 看清单）`),
+      )
+      return
+    }
     const 保存 = 词.includes('--save')
     const 路径s = 词.filter((w) => w !== '--save')
     if (路径s.length === 0) {
-      const 根 = deps.readRoots()
-      deps.pour(
-        根.length === 0
-          ? '本会话只认工作目录（没有额外的可读根）。加一个：/allow-dir <绝对路径> [--save]'
-          : ['本会话的可读根（工作目录之外，只加读）：', ...根.map((r, i) => `  ${i + 1}. ${r}`),
-              '加一个：/allow-dir <绝对路径> [--save]'].join('\n'),
-      )
+      deps.pour(可读根总览(deps.readRootsWithSource()))
       return
     }
     if (路径s.length > 1) {
@@ -415,7 +430,7 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
       deps.pour([
         `已加可读根：${r.dir}`,
         r.保存
-          ? `已写进设置 \`permission.readRoots\`（${r.文件 ?? 'settings.json'}）——跨项目、跨会话永久生效；要撤回就编辑那个文件删掉这一条`
+          ? `已写进设置 \`permission.readRoots\`（${r.文件 ?? 'settings.json'}）——跨项目、跨会话永久生效；要撤回就用 /allow-dir rm <序号>`
           : '只在本会话有效（重启即消失；要长期用就加 --save）',
         // 工具名不写全称：`read_file` 那种字面量归 `agent/tools/names.ts`（`tool-names` 结构门盯着）
         '只加读：读文件/搜内容的工具能读它，写与改（write / edit）仍旧只认工作目录',

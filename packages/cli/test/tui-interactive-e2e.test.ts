@@ -3119,6 +3119,91 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
     }
   }, 180_000)
 
+  /**
+   * **撤掉一个可读根**（刀71 `/allow-dir rm <序号>`）：刀64 只能加，加错一个目录（或加了整棵 `~`）
+   * 之后只有「重启 + 改设置/改 env」这一条出路。
+   *
+   * 这条判据只管**命令面真接上了**（清单标来源 / `rm` 真删 / 盘上真少 / 再列真的少了）；
+   * 真值层面（删完之后读那里重新问人、技能根删了下次启动还回来）由 `session-setup.test.ts` 钉死。
+   *
+   * **负控的手法同刀69**：`rm` 之后先 `/clear` 再 `/allow-dir`——否则整屏里那条删除回执自己就带着
+   * 「已删掉第 1 个可读根：<路径>」与那句 `permission.readRoots`，断言「屏上没有它了」永远绿。
+   */
+  it('★ 刀71：`/allow-dir` 列表标来源；`rm <序号>` 从内存与设置里一起删掉', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const 设置目录 = await tempDir()
+    const 保留 = await tempDir()
+    const mock = await startMock('text')
+    const tui = startTui(cwd, home, mock.port)
+    const 设置 = join(home, '.config', 'daluo', 'settings.json')
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
+
+      // 两条都写进设置（`--save`），这样「删一条、另一条还在」才量得出来。
+      // 同步点必须带上**这一条路径**：`已写进设置` 在第一条的回执里就已经在了，
+      // 只等这句话会在第二条还没跑完时就通过（累计状态恒真的假绿形态）
+      for (const 路径 of [设置目录, 保留]) {
+        tui.write(`/allow-dir ${路径} --save`)
+        await sleep(200)
+        tui.write('\r')
+        await tui.waitFor((s) => s.includes('已写进设置') && s.includes(`已加可读根：${路径}`), 20_000, `落盘：${路径}`)
+      }
+      const 盘前 = JSON.parse(await readFile(设置, 'utf8')) as { values?: Record<string, unknown> }
+      expect(盘前.values?.['permission.readRoots'], '前提：两条都在盘上').toEqual([设置目录, 保留])
+
+      // ① 清单：逐条编号 + **来源**（这两条都是「设置 + 本会话」）
+      tui.write('/clear')
+      await sleep(200)
+      tui.write('\r')
+      await sleep(200)
+      tui.write('/allow-dir')
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('本会话的可读根'), 20_000, '清单上屏')
+      const 清单帧 = 消息区(tui.screen())
+      expect(清单帧, '★ 序号是删的入口（表上就写用法）').toContain('/allow-dir rm <序号>')
+      expect(清单帧, '★ 来源要标出来（这两条都来自设置）').toContain('设置')
+      expect(清单帧, '本会话加的那一份也标出来').toContain('本会话')
+
+      // ② 删第 1 条：回执说清删了哪个、设置里也删了
+      tui.write('/allow-dir rm 1')
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('已删掉第 1 个可读根'), 20_000, '删除回执')
+      expect(tui.screen(), '★ 回执要点明删的是哪一个').toContain(设置目录)
+      expect(消息区(tui.screen()), '★ 来自设置的要说清盘上也删了').toContain('重启后不再出现')
+
+      // ③ 盘上真的少了它、另一条还在（「删一条」不是「清空」）
+      const 盘后 = JSON.parse(await readFile(设置, 'utf8')) as { values?: Record<string, unknown> }
+      expect(盘后.values?.['permission.readRoots'], '★ 只删了那一条').toEqual([保留])
+
+      // ④ 再列：确实少了（`/clear` 之后才有意义——见上面负控那条注释）
+      tui.write('/clear')
+      await sleep(200)
+      tui.write('\r')
+      await sleep(200)
+      tui.write('/allow-dir')
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('本会话的可读根'), 20_000, '删后清单')
+      const 删后 = 消息区(tui.screen())
+      expect(删后, '★ 删掉的那条不在清单里了').not.toContain(设置目录)
+      expect(删后, '★ 另一条还在（不是清空）').toContain(保留)
+
+      // ⑤ 越界：如实说「没删成」并给出范围，不是静默
+      tui.write('/allow-dir rm 9')
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('没删成'), 20_000, '越界回执')
+      expect(tui.screen(), '★ 越界要说清现在有几条').toContain('现在共')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 180_000)
+
   it('★ 刀58：Guardian `review` ⇒ 屏上弹确认条；按 y 之后命令**真跑了**（此前是回一条 error 让人卡住）', async () => {
     const cwd = await tempDir()
     const home = await tempDir()
