@@ -19,7 +19,8 @@ import { renderMarkdownToAnsi, splitStableBlocks } from './markdown.ts'
 import { contentLines, foldRows, FOLD_MORE_PREFIX, toolCardRows, type ToolCardRow, type ToolLineKind } from './tool-card.ts'
 import { CARD_RULE, CONTINUATION, GLYPH, mark, 折行, 挂标 } from './layout.ts'
 import { welcomeLines } from './welcome.ts'
-import { displayWidth } from './text-width.ts'
+import { clipToWidth, displayWidth } from './text-width.ts'
+import type { ToolEventAgent } from './app-types.ts'
 import { DARK, 染色, type Theme, type ThemeSlots } from './theme.ts'
 
 /**
@@ -85,6 +86,8 @@ export interface TuiEntry {
   toolName?: string
   toolSummary?: string
   toolStatus?: ToolStatus
+  /** 这一行是**谁**跑的（刀73）：缺省 = 主代理；有值 = 子代理/验证者/成员（渲染时缩进并标出来）。 */
+  toolAgent?: ToolEventAgent
   /** 工具结果正文预览（刀13）：core 侧 `previewOf` 已裁过（头+省略标记+尾），壳只折叠与着色。 */
   toolPreview?: string
   /** 该卡片正文是否展开（刀13，`Ctrl+O` 切换）；缺省 = 折叠。 */
@@ -227,13 +230,14 @@ function 固化流式尾(model: TuiModel): TuiModel {
 /** 工具调用开始（spec/tui.md 刀3）：追加一条 running 工具行，按 `toolId` 待结果配对。 */
 export function pushToolCall(
   model: TuiModel,
-  e: { toolCallId: string; toolName: string; summary: string },
+  e: { toolCallId: string; toolName: string; summary: string; agent?: ToolEventAgent },
 ): TuiModel {
   const 固过 = 固化流式尾(model)
   return {
     ...固过,
     entries: [...固过.entries, {
       role: 'tool', text: '', toolId: e.toolCallId, toolName: e.toolName, toolSummary: e.summary, toolStatus: 'running',
+      ...(e.agent !== undefined ? { toolAgent: e.agent } : {}),
     }],
   }
 }
@@ -313,10 +317,27 @@ function reasoningLines(e: TuiEntry, 主题: Theme, 宽?: number): string[] {
   return 行
 }
 
+/**
+ * 子执行体那一行的标签（刀73）：`子代理 log-forensics` / `验证者` / `成员 reviewer`。
+ *
+ * `id` 只当兜底而不是主体：子代理的 id 是 `sub-<uuid>`（对人没有信息量），能读到角色名就用角色名，
+ * 没有就用派活那句话的头一段（`label`，core 从 `AskOrigin` 里带过来的原文）。
+ * 宽度用 `clipToWidth` 收在 20 列：一行里**先说谁、再说做什么**，谁的部分不该把做什么挤掉。
+ */
+function 代理标签(a: ToolEventAgent): string {
+  const 类 = a.kind === 'verify' ? '验证者' : a.kind === 'teammate' ? '成员' : '子代理'
+  const 名 = a.label === undefined ? '' : clipToWidth(a.label.replace(/\s+/g, ' ').trim(), 20)
+  return 名 === '' ? 类 : `${类} ${名}`
+}
+
 /** 工具卡（刀3 的色点 + 刀13 的正文）：`✓ bash <摘要>` 一行 + 卡片正文。 */
 function toolLines(e: TuiEntry, 主题: Theme, 宽?: number): string[] {
   const g = e.toolStatus === 'fail' ? GLYPH.fail : e.toolStatus === 'ok' ? GLYPH.ok : GLYPH.running
-  const 头 = 挂标(mark(g), CONTINUATION, `${e.toolName ?? ''}${e.toolSummary ? ` ${e.toolSummary}` : ''}`, 宽)
+  // 归属（刀73）：子执行体的行换字形并在正文前标「谁在跑」——同一批事件里混着三种来源，
+  // 不标出来，用户没法知道「这行是谁干的」。
+  const 首 = mark(e.toolAgent === undefined ? g : GLYPH.agent)
+  const 谁 = e.toolAgent === undefined ? '' : `${代理标签(e.toolAgent)} · `
+  const 头 = 挂标(首, CONTINUATION, `${谁}${e.toolName ?? ''}${e.toolSummary ? ` ${e.toolSummary}` : ''}`, 宽)
   return [...头, ...toolPreviewLines(toolCardRows(e.toolPreview ?? '', e.toolExpanded === true), 主题, 宽)]
 }
 
