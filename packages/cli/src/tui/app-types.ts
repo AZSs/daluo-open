@@ -15,6 +15,7 @@ import type { CompactResult } from './compact.ts'
 import type { Theme } from './theme.ts'
 import type { UsageFacts } from './usage-panel.ts'
 import type { 导出结果 } from './export.ts'
+import type { 复制请求 } from './copy.ts'
 import type { ModelChoice, ModelChoices, ModelTarget } from './models.ts'
 import type { FileIndex } from './file-index.ts'
 import type { ModelSwitchResult, SwitchResult, SwitchTarget, ThemeSwitchResult } from './panels.ts'
@@ -209,6 +210,14 @@ export interface TuiAppProps {
    * 壳只把回执行/失败原因打进消息区。路径省略 ⇒ 装配方给缺省落点（`.daluo/exports/`）。
    */
   exportSession: (路径?: string) => Promise<导出结果>
+  /**
+   * 把内容写进系统剪贴板（刀76 `/copy`）：**IO 全在装配方**（只读重放日志 + 调平台的剪贴板工具），
+   * 壳只把「复制了什么」或失败原因打进消息区。
+   *
+   * 为什么它不是「复制屏上那坨字」：屏上条目是为终端修剪过的影子（工具卡折 5 行、历史只留 200 条、
+   * 混着 ANSI），复制要原文——来源与 `/export` 同一份（事件日志）。
+   */
+  copyToClipboard: (请求: 复制请求) => Promise<{ ok: true; 回执: string } | { ok: false; error: string }>
   /**
    * 起手那一档 vim 模式（刀24）：**装配方读设置**（`ui.vim`）——壳不需要知道设置文件在哪，
    * 只需要知道「这一刻它是开着还是关着」。

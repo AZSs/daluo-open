@@ -18,6 +18,7 @@ import { dirname } from 'node:path'
 import type { Dispatch, SetStateAction } from 'react'
 import { dialogCurrent, openDialog, type DialogItem, type DialogState } from './dialog.ts'
 import { loadLessons } from './lessons.ts'
+import { 解析复制参数, type 复制请求 } from './copy.ts'
 import { contextItems, costItems, type UsageFacts } from './usage-panel.ts'
 import { 模型值, 解模型值, sameTarget, type ModelChoice, type ModelChoices, type ModelTarget } from './models.ts'
 import type { CompactResult } from './compact.ts'
@@ -155,6 +156,11 @@ export interface PanelActionDeps<Info extends SessionFace> {
    */
   exportSession: (路径?: string) => Promise<导出结果>
   /**
+   * 把会话内容写进系统剪贴板（刀76 `/copy`）：**取文本与写剪贴板都在装配方**（那里有日志与平台），
+   * 壳只决定「复制哪一段」并转述回执。`复制请求` 是纯函数 `解析复制参数()` 的产物。
+   */
+  copyToClipboard: (请求: 复制请求) => Promise<{ ok: true; 回执: string } | { ok: false; error: string }>
+  /**
    * `/context` 要的壳侧素材（刀25）：窗口 / 压缩保留窗口 / 上一轮实测。
    * **取值函数**——它是壳当下的读数（换过会话就是新会话的），闭包常量会过期。
    */
@@ -187,6 +193,13 @@ export interface PanelActions {
    * 因为那几个文件会自动进模型视野：自动改写等于自动改自己的行为规范。
    */
   lessons: () => void
+  /**
+   * `/copy [<倒数第几条>|code|all]`（刀76）：把内容写进系统剪贴板。
+   *
+   * 为什么要有它：TUI 自己开了鼠标上报（`mouse.ts`），拖选默认被当成鼠标事件；而 alt screen 没有
+   * scrollback ⇒ 屏上复制只能覆盖**这一屏**。按内容复制才够用（尤其长回复里的代码块）。
+   */
+  复制: (args: string) => void
   /** 开新会话（刀17b）/ 从本会话分叉（刀17c）/ 回退到某个锚点（刀17d）。 */
   newSession: () => void
   fork: (args: string) => void
@@ -342,6 +355,21 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
     void loadLessons(目录).then((r) => {
       deps.setPanel((d) => (d === null || d.kind !== 'info' || d.title !== 标题 ? d : { ...d, all: r.items, note: r.note }))
     })
+  }
+
+  /**
+   * `/copy`（刀76）：解析范围 → 交给装配方取文本 + 写剪贴板 → 把回执打进消息区。
+   *
+   * 参数不认识就**报用法不猜**（猜错等于复制了别的东西）；失败如实说（没装剪贴板工具、会话里没有
+   * 助手回复、序数越界），绝不回一句「已复制」糊过去。
+   */
+  const 复制 = (args: string): void => {
+    const 请求 = 解析复制参数(args)
+    if ('error' in 请求) {
+      deps.pour(请求.error)
+      return
+    }
+    void deps.copyToClipboard(请求).then((r) => deps.pour(r.ok ? r.回执 : `没复制成：${r.error}`))
   }
 
   /** 采纳主题选择器里光标那项：`value` 就是档（`system`/`dark`/`light`）。 */
@@ -703,5 +731,5 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
     切({ kind: 'rewind', toSeq: Number(项.value) }, '回退失败')
   }
 
-  return { openModelPanel, openSessionPanel, openRewindPanel, openThemePanel, openUsagePanel, lessons, newSession, fork, rewind, rename, compact, theme, danger, allowDir, permissions, 导出, acceptModel, acceptSession, acceptRewind, acceptTheme }
+  return { openModelPanel, openSessionPanel, openRewindPanel, openThemePanel, openUsagePanel, lessons, 复制, newSession, fork, rewind, rename, compact, theme, danger, allowDir, permissions, 导出, acceptModel, acceptSession, acceptRewind, acceptTheme }
 }

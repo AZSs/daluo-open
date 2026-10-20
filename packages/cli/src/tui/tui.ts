@@ -33,7 +33,9 @@ import type { UsageFacts } from './usage-panel.ts'
 import { anchorChoices, rewindExtra, sessionChoices } from './sessions.ts'
 import { compactNow, type CompactResult } from './compact.ts'
 import { readExportSource, readMessageIndex, readSession } from './resume.ts'
-import { 落导出, type 导出结果 } from './export.ts'
+import { 落导出, 转写会话, type 导出素材, type 导出结果 } from './export.ts'
+import { 选复制文本, type 复制请求 } from './copy.ts'
+import { 写剪贴板文本 } from './clipboard.ts'
 import { forkCurrent, rewindCurrent } from './branch.ts'
 import type { ModelSwitchResult, SwitchTarget, ThemeSwitchResult } from './panels.ts'
 import { modelChoices, type DeclaredProvider, type ModelChoice, type ModelChoices, type ModelTarget } from './models.ts'
@@ -234,6 +236,46 @@ export async function tuiChat(argv: string[]): Promise<void> {
   }
 
   /**
+   * 转写要用的会话素材（刀76 从 `导出会话` 里提出来：`/export` 与 `/copy all` 看的是**同一份**事实，
+   * 两份拼法迟早漂成两种说法——同 `/status` 与状态栏共用素材那条理由）。
+   */
+  const 导出素材 = (src: Awaited<ReturnType<typeof readExportSource>>): 导出素材 => ({
+    事件: src.events,
+    // 日志里没有会话 id（空日志）时说清楚，不编一个：转写头部那两行是要给人当线索用的
+    会话: src.sessionId ?? '(这份日志里没有会话 id)',
+    标题: src.title,
+    日志: 当前.logFile,
+    cwd,
+    ...(src.forkedFrom !== undefined ? { 分叉来源: src.forkedFrom } : {}),
+    tornTail: src.tornTail,
+  })
+
+  /**
+   * 复制到系统剪贴板（刀76 `/copy`）：**只读重放**日志（同 `/export` 的读法）→ 选中一段 → 写剪贴板。
+   *
+   * 为什么不是「复制屏上那坨字」：屏上条目是为终端修剪过的影子（工具卡折 5 行、历史只留 200 条、
+   * 混着 ANSI），复制要原文（`copy.ts` 头注）。失败一律带原因回来（没装剪贴板工具、越界、没有回复），
+   * 由壳打进消息区——「按了没反应」是本仓禁止的失败静默。
+   */
+  const 复制会话 = async (请求: 复制请求): Promise<{ ok: true; 回执: string } | { ok: false; error: string }> => {
+    let src: Awaited<ReturnType<typeof readExportSource>>
+    try {
+      src = await readExportSource(当前.logFile)
+    } catch (error) {
+      return {
+        ok: false,
+        error: `日志读不动（${当前.logFile}）：${error instanceof Error ? error.message : String(error)}——复制不出来；先看看 \`daluo log ${当前.logFile} --repairs\``,
+      }
+    }
+    const 素材 = 导出素材(src)
+    const 选中 = 选复制文本(src.events, 请求, () => 转写会话(素材, new Date()))
+    if (!选中.ok) return { ok: false, error: 选中.error }
+    const 写 = await 写剪贴板文本(选中.text)
+    if (!写.ok) return { ok: false, error: 写.error }
+    return { ok: true, 回执: `已复制${选中.说明}到剪贴板（${写.工具}）` }
+  }
+
+  /**
    * 导出本会话（刀26 `/export`）：**只读重放**日志（`readExportSource`，与 `/resume` 的回放同一条读法）
    * → 转写成 Markdown → 落盘（`落导出`；缺省落点 `.daluo/exports/`，已存在就拒绝）。
    *
@@ -252,16 +294,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
         error: `日志读不动（${当前.logFile}）：${error instanceof Error ? error.message : String(error)}——导不出来；先看看 \`daluo log ${当前.logFile} --repairs\``,
       }
     }
-    return 落导出({
-      事件: src.events,
-      // 日志里没有会话 id（空日志）时说清楚，不编一个：转写头部那两行是要给人当线索用的
-      会话: src.sessionId ?? '(这份日志里没有会话 id)',
-      标题: src.title,
-      日志: 当前.logFile,
-      cwd,
-      ...(src.forkedFrom !== undefined ? { 分叉来源: src.forkedFrom } : {}),
-      tornTail: src.tornTail,
-    }, { now: new Date(), ...(路径 !== undefined ? { 路径 } : {}) })
+    return 落导出(导出素材(src), { now: new Date(), ...(路径 !== undefined ? { 路径 } : {}) })
   }
 
   /**
@@ -662,6 +695,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
       theme: 主题判定.theme,
       loadUsage: 读用量, // 刀25 `/cost` `/context`：读日志派生（与 `daluo usage` 同一份）
       exportSession: 导出会话, // 刀26 `/export`：只读重放 + 写 Markdown（缺省落点 `.daluo/exports/`）
+      copyToClipboard: 复制会话, // 刀76 `/copy`：同一份只读重放，选中一段写进系统剪贴板
       loadTheme: 列主题,
       switchTheme: 换主题,
       // `/danger`（刀62）：确认走**同一块提问 UI**（`提问.confirm` 就是权限 ask 那条），

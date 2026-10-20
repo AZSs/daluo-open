@@ -41,7 +41,7 @@ import {
   type EditorState, type 编辑区图片,
 } from './editor.ts'
 import { 贴图能力 } from './paste-image.ts'
-import { helpLines, lookupCommand, parseCommand } from './commands.ts'
+import { helpLines, parseCommand } from './commands.ts'
 import { panelWindow, scrollPanel } from './panel.ts'
 import { matchHistory, searchHint, searchPreview, type SearchState } from './history-search.ts'
 import { applyMention } from './files.ts'
@@ -63,8 +63,8 @@ import { statusItems, switchNotice } from './sessions.ts'
 import type { StatusInput } from './status-bar.ts'
 import { 状态素材 as statusFacts } from './status-facts.ts'
 import { use后台读数 } from './background-agents.ts'
-import { bodyHeight, contentWidth, divider, GLYPH, headerLine, mark, PAGE_MARGIN, shortenPath } from './layout.ts'
-import { displayWidth } from './text-width.ts'
+import { bodyHeight, contentWidth, divider, headerLine, PAGE_MARGIN, shortenPath } from './layout.ts'
+import { dispatchCommand, helpBody } from './dispatch.ts'
 import type { FileIndex } from './file-index.ts'
 import type { GitFacts, ModelDelta } from '@daluo/core'
 // 契约面（props / 结果 / 壳内部小结构）搬在 `app-types.ts`（刀26：本文件贴着 800 行红线）。
@@ -405,6 +405,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       ...(lastPrompt !== undefined ? { 上一轮: lastPrompt } : {}),
     }),
     exportSession: props.exportSession,
+    copyToClipboard: props.copyToClipboard,
     applySwitch: 落会话切换,
     // 压缩**真的提交**了：状态栏那个「上下文水位」是**上一轮量到的** promptTokens，
     // 而历史刚被重写 ⇒ 那个数已经不对应当前历史了。作废它（下次跑完重新量），
@@ -427,58 +428,19 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   )
 
   /**
-   * 执行一条命令（刀9）：**只分派已登记的命令**（`commands.ts` 表里没有的都算未知）。
-   * `claudecode` 同约定：`/` 开头即命令，未知则报错而**不**交给模型——
-   * 否则「打字打错一条命令」会静默变成一次真实的 LLM 回合（既花钱又答非所问）。
+   * 执行一条命令（刀9；刀76 起分派本身在 `dispatch.ts`——`app.ts` 贴着 800 行红线，
+   * 而这一段形状本来就独立：命令名 → 一个动作，不碰任何 state）。
    */
   const runCommand = (cmd: { name: string; args: string }): void => {
-    // 命令名怎么理解（刀51）：精确 > 唯一前缀 > 歧义（点名候选）> 没有这条。
-    // 实机：用户敲 `/r` 想 resume，旧版只回一句「没有 /r 这条命令」——补全列表在回车那一刻已经关了，
-    // 于是「其实有 /resume」这件事在报错里一个字都没有。歧义时**点名候选**，不猜。
-    const 命中 = lookupCommand(cmd.name)
-    if (命中.kind === 'none') {
-      setModel((m) => pushSystem(m, `没有 /${cmd.name} 这条命令——用 /help 看全部`))
-      return
-    }
-    if (命中.kind === 'ambiguous') {
-      setModel((m) => pushSystem(m,
-        `/${cmd.name} 不是一条完整命令——有 ${命中.candidates.map((c) => `/${c}`).join(' · ')}；再打几个字，或按 Tab 从补全列表里选`))
-      return
-    }
-    const 名 = 命中.name
-    switch (名) {
-      // 打印版 `/help`（刀41）：**在来源处折行**——按「内容宽 - 标记宽」折、续行缩进 4 列。
-      // 不带宽地交给消息区，`plainLines` 会按同一宽度再折一次，但续行只挂 2 列缩进（`CONTINUATION`），
-      // 比条目正文（`GUTTER` 2 列）还浅，读起来像凭空多出来几条命令。`?` 面板那条路本来就带。
-      case 'help': setModel((m) => pushSystem(m, helpLines(内容宽 - displayWidth(mark(GLYPH.system))).join('\n'))); return
-      case 'clear': setModel((m) => clearMessages(m)); return
-      // `/status` 与 `/model` 都**开面板**（刀16），不往消息区打字：面板是临时读数（关掉不留痕），
-      // 消息区留给对话——而 `/help` 留在消息区是有意的（那是要往回翻的长文，与 ? 面板分工见上）。
-      case 'status': setDialog(openDialog('info', '会话状态', 会话状态条目())); return
-      case 'model': 面板.openModelPanel(); return
-      case 'resume': 面板.openSessionPanel(); return
-      case 'new': 面板.newSession(); return
-      case 'fork': 面板.fork(cmd.args); return
-      case 'rewind': 面板.rewind(cmd.args); return
-      case 'compact': 面板.compact(); return
-      case 'rename': 面板.rename(cmd.args); return
-      case 'theme': 面板.theme(cmd.args); return
-      case 'danger': 面板.danger(cmd.args); return
-      case 'allow-dir': 面板.allowDir(cmd.args); return
-      case 'permissions': 面板.permissions(cmd.args); return
-      case 'lessons': 面板.lessons(); return
-      case 'vim': 切键位(cmd.args); return
-      // 刀25：两条读数面板（`/context` 要的窗口/保留窗口/上一轮实测由面板那边现取）
-      case 'cost':
-      case 'context': 面板.openUsagePanel(名); return
-      case 'export': 面板.导出(cmd.args); return
-      case 'exit': props.onExit(); return
-      default:
-        // 表里登记了、这里没分派 = 改了命令表忘了改分派。**出声**而不是静默——
-        // 静默在这里会表现成「按了没反应」，最难查。
-        setModel((m) => pushSystem(m, `/${名} 还没接线（命令表与分派不同步）`))
-        return
-    }
+    dispatchCommand(cmd.name, cmd.args, {
+      面板,
+      切键位,
+      退出: props.onExit,
+      回执: (text) => setModel((m) => pushSystem(m, text)),
+      清屏: () => setModel((m) => clearMessages(m)),
+      打开状态面板: () => setDialog(openDialog('info', '会话状态', 会话状态条目())),
+      帮助正文: () => helpBody(内容宽, helpLines),
+    })
   }
 
   /** 采纳补全（Tab）：命令替换整段输入（它只在未进参数时出现）；文件提及只替换光标处那一段。 */
