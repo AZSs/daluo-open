@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import stringWidth from 'string-width'
 
-import { formatDuration, formatPercent, formatTokens, statusLine, type StatusInput } from '../src/tui/status-bar.ts'
+import { formatDuration, formatPercent, formatTokens, scrollSegment, statusLine, type StatusInput } from '../src/tui/status-bar.ts'
 
 /**
  * 状态栏（spec/tui.md 刀14）的**纯函数**判据。
@@ -109,6 +109,37 @@ describe('刀14 状态栏（纯函数）', () => {
     expect(stringWidth(行)).toBeLessThanOrEqual(24)
     // 「运行中」是 6 列（3 个 CJK 字），按 `.length` 算会以为只占 3 列而裁短
     expect(stringWidth(行)).toBeGreaterThan(18)
+  })
+
+  /**
+   * **滚动读数**（刀80）：alt screen 没有 scrollback，滚过之后屏上原本一个字都不说自己在哪。
+   * 这几条判的是「哪几帧该出现」「数字对不对得上」「窄屏先丢谁」——它们都只有纯函数才判得动
+   * （真帧只覆盖「按 PgUp 之后它确实出现」那一步，见 e2e）。
+   */
+  describe('滚动位置读数（刀80）', () => {
+    it('★ 给了就报「第几到第几行 / 共几行」，且**行号从 1 起**（`top` 是 0 基的内部坐标）', () => {
+      expect(scrollSegment({ top: 0, height: 29, total: 128 })).toBe('↕ 1–29/128')
+      expect(scrollSegment({ top: 11, height: 22, total: 128 })).toBe('↕ 12–33/128')
+    })
+
+    it('在底部（调用方不给这一段）⇒ 屏上**一个字都不多**', () => {
+      expect(statusLine(全素材)).not.toContain('↕')
+      // 给了才出现，且排在 ctx 之前（滚过之后「我在哪」比水位更该先说）
+      const 行 = statusLine({ ...全素材, scroll: { top: 11, height: 22, total: 128 } })
+      expect(行).toBe('m · 空闲 · ↕ 12–33/128 · ctx 12k/128k (10%) · plan off · ↑12k ↓456 tok · ⎇ main ±2 · 上轮 3.4s · $0.0123')
+    })
+
+    it('★ 窄屏先丢别的段，滚动读数留住（它只在滚动那一刻存在，丢了就白算）', () => {
+      const 素材: StatusInput = { ...全素材, scroll: { top: 11, height: 22, total: 128 } }
+      const 宽 = stringWidth('m · 空闲 · ↕ 12–33/128')
+      expect(statusLine(素材, 宽), '刚好放得下必留段 + 滚动读数').toBe('m · 空闲 · ↕ 12–33/128')
+      expect(statusLine(素材, 宽), 'ctx/plan/token/分支/耗时/成本全都让位').not.toContain('ctx')
+    })
+
+    it('数字口径：可见行数与总行数如实（不做四舍五入、不折成百分比）', () => {
+      expect(scrollSegment({ top: 0, height: 29, total: 128 })).toContain('/128')
+      expect(scrollSegment({ top: 0, height: 29, total: 128 }), '不许出现百分比').not.toContain('%')
+    })
   })
 
   it('宽度为 0/1：给空串（放不下任何东西时别硬塞一个省略号）', () => {

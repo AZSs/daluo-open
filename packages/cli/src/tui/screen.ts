@@ -557,6 +557,31 @@ export function lineColor(line: string, 主题: Theme = DARK): string | undefine
 }
 
 /**
+ * **消息区滚到哪儿了**（刀80）：`undefined` = 没有「滚到哪」这回事（在底部，或内容不够一屏）。
+ *
+ * 为什么要有：alt screen 没有 scrollback（刀7 的取舍），滚过之后屏上原本**一个字都不说**
+ * 自己现在在哪——按两下 `PgUp` 只能靠记忆找位置。读数由 `status-bar.ts` 的 `scrollSegment` 拼。
+ *
+ * 三条口径：
+ * ① **吸底时整段不出现**（`model.follow`）：在底部是常态，这一格常驻就是噪声；
+ * ② 数的是**渲染行**（与 `visibleBodyLines` 同一个 `bodyLines`、同一个 `宽`），不是消息条数——
+ *    报「条数」的话折叠一块、折一次行就全错了；
+ * ③ 内容还不满一屏（`总 <= height`）⇒ 也没有「滚到哪」这回事，同样不给。
+ *
+ * `top` 这里**不 +1**（0 基，与 `scrollTop` 同一口径）；转成给人看的 1 基是 `scrollSegment` 的事——
+ * 两个地方各加一次就会缺一行，一处都不加就会印出 `↕ 0–27/44`。
+ */
+export function scrollReadout(
+  model: TuiModel, height: number, 主题: Theme = DARK, 宽?: number,
+): { top: number; height: number; total: number } | undefined {
+  if (model.follow || height <= 0) return undefined
+  const 总 = bodyLines(model, 主题, 宽).length
+  if (总 <= height) return undefined
+  // 夹一次：`scrollTop` 是「上一次算出来的」值，内容一删（`/clear`、压缩）它就落在界外了
+  return { top: Math.min(Math.max(0, model.scrollTop), 总 - height), height, total: 总 }
+}
+
+/**
  * 视口窗口：吸底时取最后 height 行；否则从 scrollTop 起的 height 行（绝对锚定）。
  * `宽` 必须与 `bodyLines` 用同一个（刀30）：两边折出来的行数不一致，视口就会多裁或少裁。
  */

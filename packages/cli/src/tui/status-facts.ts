@@ -37,6 +37,11 @@ export interface 状态事实 {
    * 因为「0 个在跑」不该在屏上占一个字（见 `StatusInput.background`）。
    */
   background?: readonly { id: string; label?: string }[]
+  /**
+   * 消息区滚到哪儿了（刀80）。**不给就是在底部**：吸底是常态，那一格不该常驻。
+   * 三个数都是渲染行（口径见 `StatusInput.scroll`）——壳侧现算，别在这里另算一遍。
+   */
+  scroll?: { top: number; height: number; total: number }
 }
 
 export function 状态素材(f: 状态事实): StatusInput {
@@ -60,5 +65,6 @@ export function 状态素材(f: 状态事实): StatusInput {
     ...分支,
     ...(f.cost !== undefined ? { cost: f.cost } : {}),
     ...(f.background !== undefined && f.background.length > 0 ? { background: f.background } : {}),
+    ...(f.scroll !== undefined ? { scroll: f.scroll } : {}),
   }
 }

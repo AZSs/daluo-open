@@ -36,6 +36,15 @@ export interface StatusInput {
   /** 累计成本（**没配定价就不给**，`spec/pricing.md` 口径①：缺账不当 0）。 */
   cost?: { total: number; currency: string }
   /**
+   * **消息区滚到哪儿了**（刀80）。`undefined` = 在底部（吸底是常态，这一行不该多一个字）。
+   *
+   * 三个数都是**渲染行**（`bodyLines` 出来的那一份），不是消息条数：
+   * `top` = 窗口顶那一行（0 基）、`height` = 当前可见行数、`total` = 消息区总行数。
+   * 口径只有一份（`app.ts` 现算、`visibleBodyLines` 用的是同一对数）——两处各算一次迟早对不上，
+   * 那时屏上会出现「读数说 12–33，画出来的却是另外 22 行」这种最难查的错。
+   */
+  scroll?: { top: number; height: number; total: number }
+  /**
    * vim 模式的当前档（`spec/tui.md` 刀24；`undefined` = vim 没开 ⇒ 整段不出现）。
    * 它进**必留**段：普通态下敲字是命令、不进草稿——这一行不说，用户就是「敲了半天没反应」。
    */
@@ -109,6 +118,20 @@ function backgroundSegment(agents: readonly { id: string; label?: string }[]): s
 }
 
 /**
+ * 消息区滚动读数（刀80）：`↕ 12–33/128`——**看得见的是第几到第几行、一共多少行**。
+ *
+ * 为什么需要它：alt screen 没有 scrollback（刀7 的取舍），所以「我滚到哪儿了、下面还有多少」
+ * 在屏上**一个字都没有**——按两下 PgUp 之后，人只能靠记住刚才那一屏来找位置。同类实现的
+ * 解法是让终端自己管滚动条，我们没有那个东西，就只能如实报两个行号。
+ *
+ * 为什么是行号不是百分比：百分比是**估算**（`top/total` 换个说法），而「下面还有 95 行」是
+ * 可以直接换算成「再按几下」的事实。行号取 1 基（`top` 是 0 基内部坐标，屏上没人从 0 数）。
+ */
+export function scrollSegment(s: { top: number; height: number; total: number }): string {
+  return `↕ ${s.top + 1}–${s.top + s.height}/${s.total}`
+}
+
+/**
  * 这几段的**文案口径**（刀43）：`/status` 面板也读这一份。
  *
  * 为什么必须同一份：状态栏是「装不下就从尾部丢」的一行读数（见文件头③），窄终端下分支/耗时/成本
@@ -151,6 +174,10 @@ export function statusLine(input: StatusInput, width?: number): string {
     忙闲,
   ]
   const 可选: string[] = []
+  // 滚动位置**最先**（刀80）：它只在「你刚滚过」时才存在，那一刻这一行最该回答的就是
+  // 「你现在看的是第几行」——而其余读数（水位/plan/token/分支）此时一个字没变，
+  // 窄屏上把它们挤掉换这一格是划算的（「从这里往下还有多少」直接决定再按几下）。
+  if (input.scroll !== undefined) 可选.push(scrollSegment(input.scroll))
   // 后台子代理**最先**（见 `StatusInput.background` 的理由）：它是「这轮结束了但还有东西在跑」
   if (input.background !== undefined && input.background.length > 0) 可选.push(backgroundSegment(input.background))
   if (input.context !== undefined) 可选.push(`ctx ${contextSegment(input.context)}`)

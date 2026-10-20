@@ -3,7 +3,7 @@ import chalk from 'chalk'
 
 import {
   applyReasoningDelta, applyStreamDelta, bodyLines, emptyTui, finishAssistant, historyNext, historyPrev, pushSystem, pushToolCall,
-  renderLines, resolveTool, scrollByLines, scrollToBottom, submitUser, toggleFolds,
+  renderLines, resolveTool, scrollByLines, scrollReadout, scrollToBottom, submitUser, toggleFolds,
   visibleBodyLines, type TuiModel,
 } from '../src/tui/screen.ts'
 import { KeyParser } from '../src/tui/keys.ts'
@@ -73,6 +73,28 @@ describe('TUI 滚动视口（spec/tui.md 刀1）', () => {
     m = scrollByLines(m, -100, bodyLines(m).length, 3) // 超底 → 回吸底
     expect(m.follow).toBe(true)
     expect(visibleBodyLines(m, 3)).toEqual(['◌ 行8', '', '◌ 行9'])
+  })
+
+  /**
+   * 滚动位置读数（刀80）：三个数都是**渲染行**，且「没有这回事」的两种情形要一起判——
+   * 只判「滚过之后报得对」会漏掉「底部也常驻一个 ↕」这种噪声（那才是这条最容易写错的地方）。
+   */
+  it('scrollReadout：吸底 / 不满一屏 ⇒ 不给；滚过之后 top/height/total 都按渲染行', () => {
+    const m = build(10)
+    expect(bodyLines(m).length).toBe(19)
+    expect(scrollReadout(m, 3), '吸底时不报').toBeUndefined()
+    expect(scrollReadout(build(2), 5), '内容不满一屏 ⇒ 没有「滚到哪」这回事').toBeUndefined()
+    expect(scrollReadout(build(2), 0), '高度为 0 时不报（除零/负宽会印出鬼数）').toBeUndefined()
+
+    const 滚 = scrollByLines(m, 3, bodyLines(m).length, 3)
+    expect(scrollReadout(滚, 3), 'top 是 0 基（+1 是 `scrollSegment` 的事）').toEqual({ top: 13, height: 3, total: 19 })
+    expect(scrollReadout(scrollByLines(m, 100, 19, 3), 3), '到顶 ⇒ top 0').toEqual({ top: 0, height: 3, total: 19 })
+  })
+
+  it('scrollReadout：内容变短之后 scrollTop 落在界外（夹回去，别印 300–327/12）', () => {
+    const 滚 = scrollByLines(build(10), 100, 19, 3) // 到顶：scrollTop=0
+    const 越界: TuiModel = { ...滚, follow: false, scrollTop: 300 } // /clear、压缩之后的残值
+    expect(scrollReadout(越界, 3)).toEqual({ top: 19 - 3, height: 3, total: 19 })
   })
 
   it('吸底：follow 时新内容自动跟随', () => {
