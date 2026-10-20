@@ -727,7 +727,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       if (改 !== null) { setEditor(改); return }
     }
     // ⑧ 草稿的两件工具（刀22 `Ctrl+S` 暂存对调 / `Ctrl+G` 外部编辑器）：整条链在 `draft.ts`，这里只转交按键。
-    // `图.按键`（刀72 `Ctrl+V`/`Alt+V` 贴图）并进这一行：两者都是「按一下就产出一份输入区内容」的动作。
+    // `图.按键`（刀72 `Ctrl+V` 贴图/粘贴）并进这一行：两者都是「按一下就产出一份输入区内容」的动作。
     if (草稿.按键(input, key) || 图.按键(input, key)) return
     // ⑨ ↑↓：编辑区内还能上下走就走光标（同类一致的语义）；到头了才翻历史（刀5）。
     if (key.upArrow) {
