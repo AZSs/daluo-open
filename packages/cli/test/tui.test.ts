@@ -361,6 +361,34 @@ describe('TUI markdown 按宽折行（spec/tui.md 刀31）', () => {
   })
 })
 
+describe('TUI 段内软换行不再被当成一行（spec/tui.md 刀88）', () => {
+  /**
+   * 模型输出几乎每段都带软换行，而 `breaks: true` 把单换行变成 `<br>` → `\n`。
+   * 旧行为：`paragraph` 把含 `\n` 的**整段**交给「折一行」的函数 ⇒ 换行既不是行界、
+   * 又留在参与宽度计算的那串字符里，折点就错位（100 列实帧：第二句只用 30 列就断）。
+   */
+  const 段 = '缓存失效的根因在 key 的构造：`hash(cwd + prompt)` 把工作目录拼进去了，\n于是同一句话在不同目录下算出两个 key。'
+
+  it('★ 宽够时：两句话就是两行，第二句整句留着（旧行为在这里被折成两行）', () => {
+    const 行 = renderMarkdownToAnsi(段, undefined, 96).split('\n')
+    expect(行.length, `实际：${JSON.stringify(行)}`).toBe(2)
+    expect(行[0]).toContain('把工作目录拼进去了')
+    expect(行[1], '第二句必须整句在一行里').toContain('于是同一句话在不同目录下算出两个 key。')
+  })
+
+  it('★ 折出来的行里不许凭空多出空行（旧行为在 68 列下会多一行纯空白）', () => {
+    // 68 列下两句话各自都装得下 ⇒ 结果就该是两行、没有空的第三行。
+    const 行 = renderMarkdownToAnsi(段, undefined, 68).split('\n')
+    expect(行.filter((l) => l === ''), `实际：${JSON.stringify(行)}`).toEqual([])
+  })
+
+  it('★ 宽不够时仍然按宽折（这一条防的是「干脆不折」那种修法）', () => {
+    const 行 = renderMarkdownToAnsi(段, undefined, 20).split('\n')
+    expect(行.length, '20 列里这两句话放不下 ⇒ 必须折成多行').toBeGreaterThan(2)
+    for (const l of 行) expect(displayWidth(l), `超宽：${JSON.stringify(l)}`).toBeLessThanOrEqual(20)
+  })
+})
+
 describe('TUI markdown 代码框补右边框（spec/tui.md 刀32）', () => {
   /** 一行剥掉 ANSI 之后的显示宽（对齐判据量的是屏上的列）。 */
   const 宽 = (l: string): number => displayWidth(l)
