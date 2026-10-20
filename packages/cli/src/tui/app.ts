@@ -321,8 +321,9 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   // 不支持 bracketed paste 的终端不触发此通道，那段文本仍会以「一次多字符 input」落到 useInput 兜底。
   usePaste((text) => {
     if (busy || dialog !== null) return // 运行中不收输入（与 handleKey 的插入闸门一致）；模态层挡住输入区时同理
-    // 通道二（刀72）：粘进来的**恰好是一个图片文件路径**（Finder 复制文件后 `Cmd+V` 多数终端粘的就是路径）
-    // ⇒ 当图收下，而不是让模型去读一段它打不开的字符串。判定与落盘在 `paste-image.ts`。
+    // 通道二/三（刀72）：粘进来的**恰好是一个图片文件路径**（Finder 复制文件后 `Cmd+V` 多数终端粘的就是路径）
+    // ⇒ 当图收下；或者这次粘贴是**空的**（终端自己处理了位图 ⇒ 一个字符都粘不出）⇒ 回头去读剪贴板。
+    // 判定与落盘都在 `paste-image.ts`。
     if (图.接粘贴(text)) { setSearch(null); return }
     // 搜索态下输入区躺的是**预览**（历史里的一条）：粘贴先落回草稿再插——粘贴是用户的文本，
     // 不能悄悄接在一条历史记录后面（那样「搜到的东西 + 粘的东西」会一起被发出去）。
@@ -726,7 +727,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       if (改 !== null) { setEditor(改); return }
     }
     // ⑧ 草稿的两件工具（刀22 `Ctrl+S` 暂存对调 / `Ctrl+G` 外部编辑器）：整条链在 `draft.ts`，这里只转交按键。
-    // `图.按键`（刀72 `Alt+V` 贴图）并进这一行：两者都是「按一下就产出一份输入区内容」的动作。
+    // `图.按键`（刀72 `Ctrl+V`/`Alt+V` 贴图）并进这一行：两者都是「按一下就产出一份输入区内容」的动作。
     if (草稿.按键(input, key) || 图.按键(input, key)) return
     // ⑨ ↑↓：编辑区内还能上下走就走光标（同类一致的语义）；到头了才翻历史（刀5）。
     if (key.upArrow) {
