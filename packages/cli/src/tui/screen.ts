@@ -380,12 +380,21 @@ function plainLines(e: TuiEntry, 宽?: number): string[] {
  */
 
 /**
- * 空会话（刀48）：一个条目、一截残尾都没有——`bodyLines` 在这时画的是**起手引导**而不是对话，
+ * 空对话（刀48 立、**刀78 改口径**）：**还没有一句对话**——`bodyLines` 在这时画起手引导（后面跟系统回执），
  * `bodyRows` 在这时把空行补在**下面**（顶部对齐）。`/clear` 之后也回到这一态。
- * 写作独立函数是因为两处要问同一个问题，而「是不是空会话」这件事只有 `TuiModel` 自己知道。
+ *
+ * **为什么不是「一个条目都没有」**（刀78，用户实机：「设置 theme 之后，顶上就没内容了」）：
+ * 旧口径把**任何**一条系统回执都算成「开过口」——`/theme`、`/status`、`/copy` 的回执一进消息区，
+ * 首屏卡片立刻被赶走，于是 37 行终端里只剩那一行回执、其余按对话语义补在**上面**（下沿对齐）：
+ * 顶上 30 多行纯空白。判据错在**把「屏上有东西」当成「说过话」**：系统回执是这一屏的旁白，
+ * 不是对话内容，它不该改变「这一屏是首屏」这件事。
+ *
+ * 口径按**角色**取（`system` = 旁白），不按条数：将来多出别的旁白角色也不必再改这里。
+ * 残尾（`streamTail`）与忙碌态同理算「开过口」——那时屏幕上正有模型在写。
  */
-export function 空会话(model: TuiModel): boolean {
-  return model.entries.length === 0 && !model.streamTail
+export function 空对话(model: TuiModel): boolean {
+  if (model.streamTail !== '') return false
+  return !model.entries.some((e) => e.role !== 'system')
 }
 
 /**
@@ -470,10 +479,31 @@ function 条目行(e: TuiEntry, 主题: Theme, 宽?: number): string[] {
  * 折行必须在**这里**（进窗口之前）：`visibleBodyLines` 的上下裁剪与 `scrollByLines` 的滚动上限
  * 都按**行数**算 —— 折行留在渲染层就会出现「状态栏的读数与屏上对不上、滚不到末尾」。
  */
+/**
+ * 首屏卡片后面的**旁白行**（刀78）：`/theme`、`/status`、`/copy` 这类回执，以及将来任何
+ * `role: 'system'` 的条目。零条 ⇒ 空数组（卡片独自占屏，形状与刀54/刀55 完全一致）。
+ *
+ * 与对话行同一套画法（`条目行`），只是前面多一个空行——**卡片是这一屏的标题，旁白是它下面的话**；
+ * 贴在一起会读成卡片内容的一部分。
+ */
+function 旁白行(model: TuiModel, 主题: Theme, 宽?: number): string[] {
+  const 行: string[] = []
+  for (const e of model.entries) {
+    const 块 = 条目行(e, 主题, 宽)
+    if (块.length === 0) continue
+    if (行.length > 0) 行.push('')
+    行.push(...块)
+  }
+  return 行
+}
+
 export function bodyLines(model: TuiModel, 主题: Theme = DARK, 宽?: number): string[] {
-  // 空会话（刀27/刀48）：一个条目、一截残尾都没有 ⇒ 摆起手横幅 + 入口提示。它**不进** `entries`
-  // （不是会话内容、不落日志），只是这一屏的兜底画法；`/clear` 之后也回到这里（那时同样是一个空会话）。
-  if (空会话(model)) return 起手提示(宽, model.身份)
+  // 空对话（刀27/刀48/刀78）：还没有一句对话 ⇒ 摆起手卡片，**再把旁白接在它后面**。
+  //
+  // 为什么旁白要跟着画（刀78）：卡片只在没有对话时出现，而 `/theme`、`/status` 这类回执恰恰是
+  // 第一屏最常来的东西。旧实现「有旁白就换成对话画法」的结果是——卡片消失、只剩一行字贴底，
+  // 顶上三十多行全空（用户实机截图）。现在的形状是「卡在上、回执接在卡后」，两者都在。
+  if (空对话(model)) return 起手提示(宽, model.身份).concat(旁白行(model, 主题, 宽))
   const 键 = `${主题.name}\u0000${宽 ?? ''}`
   let 表 = 整块缓存.get(model.entries)
   if (表 === undefined) { 表 = new Map<string, string[]>(); 整块缓存.set(model.entries, 表) }

@@ -2,13 +2,15 @@ import { describe, expect, it } from 'vitest'
 import chalk from 'chalk'
 
 import {
-  applyReasoningDelta, applyStreamDelta, bodyLines, emptyTui, finishAssistant, historyNext, historyPrev, pushToolCall,
+  applyReasoningDelta, applyStreamDelta, bodyLines, emptyTui, finishAssistant, historyNext, historyPrev, pushSystem, pushToolCall,
   renderLines, resolveTool, scrollByLines, scrollToBottom, submitUser, toggleFolds,
   visibleBodyLines, type TuiModel,
 } from '../src/tui/screen.ts'
 import { KeyParser } from '../src/tui/keys.ts'
 import { renderMarkdownToAnsi, splitStableBlocks } from '../src/tui/markdown.ts'
 import { displayWidth } from '../src/tui/text-width.ts'
+import { bodyRows } from '../src/tui/chrome.ts'
+import { 起手提示, 空对话 } from '../src/tui/screen.ts'
 
 describe('TUI 屏幕模型（screen）', () => {
   it('submitUser：记 user、清输入、busy；render 含 header/行', () => {
@@ -861,5 +863,48 @@ describe('TUI 思维链块（spec/tui.md 刀15）', () => {
     m = finishAssistant(m, '答案正文')
     // 收尾时不再多出一段重复的正文（草稿原位收尾，不新推一条）
     expect(bodyLines(m).join('\n').match(/答案正文/g)).toHaveLength(1)
+  })
+})
+
+/**
+ * **首屏卡片不该被一条系统回执赶走**（刀78，用户实机：「设置 theme 之后，顶上就没内容了」）。
+ *
+ * 现场：旧口径的「空会话」= `entries.length === 0`。`/theme` 的回执一进消息区，判定就变成「说过话了」
+ * ⇒ `bodyLines` 换成对话画法（只剩那一行回执）、`bodyRows` 换成下沿对齐（补在上面）⇒ 37 行终端里
+ * 顶上三十多行纯空白、一行字贴底。判据错在**把「屏上有东西」当成「说过话」**：系统回执是这一屏的旁白，
+ * 不是对话内容，它不该改变「这一屏还是首屏」这件事。
+ */
+describe('首屏卡片与系统回执（spec/tui.md 刀78）', () => {
+  const 只有回执 = (): TuiModel => pushSystem(emptyTui(), '主题：浅色 ⇒ 现在用浅色')
+
+  it('★ 只来了系统回执 ⇒ 仍算「还没说过话」（旁白不改变这一屏是什么）', () => {
+    expect(空对话(emptyTui())).toBe(true)
+    expect(空对话(只有回执()), '★ 一行回执就把首屏判成「说过话了」').toBe(true)
+    // 真说过话就不算：user / assistant 任一条都算；残尾与忙碌态同理（屏幕上正有模型在写）
+    expect(空对话(submitUser(emptyTui(), '你好'))).toBe(false)
+    expect(空对话({ ...emptyTui(), streamTail: '半' })).toBe(false)
+  })
+
+  it('★ 卡片与回执**都在**：卡片在前、回执接在它后面（不是二选一）', () => {
+    const 行 = bodyLines(只有回执())
+    const 文 = 行.join('\n')
+    expect(文, '★ 首屏卡片没了（用户实机看到的就是这一屏全空）').toContain('◆ 大罗 daluo')
+    expect(文, '★ 回执没了').toContain('主题：浅色 ⇒ 现在用浅色')
+    const 卡 = 行.findIndex((l) => l.includes('◆ 大罗 daluo'))
+    const 回 = 行.findIndex((l) => l.includes('主题：浅色'))
+    expect(卡, '★ 顺序反了：回执跑到卡片前面').toBeLessThan(回)
+  })
+
+  it('零条回执 ⇒ 形状与刀54/刀55 完全一致（不多出一行空行）', () => {
+    expect(bodyLines(emptyTui())).toEqual(起手提示())
+  })
+
+  it('★ 有回执也仍按首屏排版（贴顶、余量补下面）；不是「对话语义」的下沿对齐', () => {
+    // 这一条钉的是 `bodyRows` 的分支：判成对话就会把那一行推到屏幕最底下（实机那一屏的样子）
+    const 高 = 20
+    const 行 = bodyRows({ helpOpen: false, help: { lines: [] }, model: 只有回执(), height: 高 })
+    expect(行.length).toBe(高)
+    const 首 = 行.findIndex((l) => l !== '')
+    expect(首, '★ 顶上留了三十多行空白：走了下沿对齐').toBeLessThanOrEqual(1)
   })
 })

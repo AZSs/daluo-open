@@ -107,12 +107,15 @@ describe('TUI 斜杠命令（commands，spec/tui.md 刀9）', () => {
 
 describe('TUI 命令的落屏（screen 侧，刀9）', () => {
   it('pushSystem：落一条 system 条目（多行也只首行挂标记、续行缩进）', () => {
-    let m = pushSystem(emptyTui(), '第一行\n第二行')
-    const lines = bodyLines(m)
+    // 在一段**已经说过话**的会话上加（刀78）：空对话时屏上先是首屏卡片，回执接在卡片后面——
+    // 那时 `lines[0]` 是卡片而不是条目。这条判的是「条目的标记列与续行缩进」，故给它一个对话态。
+    let m = { ...submitUser(emptyTui(), '先问一句'), busy: false }
+    m = pushSystem(m, '第一行\n第二行')
+    const lines = bodyLines(m).slice(-2)
     expect(lines[0]).toBe('· 第一行') // 刀18 的标记列：`·` 占 1 列 + 空格，正文与所有条目同列
     expect(lines[1]).toBe('  第二行') // 续行缩进到正文列
     m = pushSystem(m, '又一条')
-    expect(m.entries).toHaveLength(2)
+    expect(m.entries).toHaveLength(3)
   })
 
   it('clearMessages：只清屏上条目（`/clear` 不动会话日志——真相在日志里，不在屏上）', () => {
