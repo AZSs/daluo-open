@@ -15,8 +15,9 @@ import {
   bodySearchHint, bodySearchKey, centerOn, currentHit, matchBody, openBodySearch,
   type BodyHit, type BodySearchState,
 } from '../src/tui/body-search.ts'
+import { highlightMatch } from '../src/tui/highlight-match.ts'
 import { applyStreamDelta, bodyLines, emptyTui, finishAssistant, pushSystem, submitUser, type TuiModel } from '../src/tui/screen.ts'
-import { displayWidth } from '../src/tui/text-width.ts'
+import { displayWidth, 去Sgr } from '../src/tui/text-width.ts'
 
 /** 一份「什么都没按」的 key（ink 的 `Key` 字段全是必填）。 */
 function 键(改: Partial<Key> = {}): Key {
@@ -165,5 +166,59 @@ describe('消息区搜索：提示行（bodySearchHint）', () => {
     for (const 宽 of [20, 30, 44, 60, 80, 120]) {
       expect(bodySearchHint(s, 11, 宽), `${宽} 列`).toContain('Esc')
     }
+  })
+})
+
+/**
+ * 命中处**标出来**（刀83）：跳过去之后还得让人一眼看见「哪个词是你要找的」。
+ *
+ * 这一组的第一判据不是「有没有反色」，而是**可见文本一个字都没变**——`highlightMatch` 插的是
+ * SGR 序列（零宽），一旦它顺手改了字符，外层的「按宽折行 / 裁剪」就全错了（多折一行 = 又吃掉
+ * 一格消息区）。第二条才是「原样式没被搞坏」：`bodyLines` 的行里有词法着色，反色得与它共存。
+ */
+describe('命中处高亮（highlightMatch，刀83）', () => {
+  const 反 = '\u001b[7m'
+  const 收 = '\u001b[27m'
+
+  it('★ 可见文本与显示宽**一点都不变**（插的是零宽序列）', () => {
+    for (const line of ['abMARKcd', '\u001b[32m● \u001b[39mMARK x', '中🙂MARK文']) {
+      const 高亮 = highlightMatch(line, 'MARK')
+      expect(去Sgr(高亮), line).toBe(去Sgr(line))
+      expect(displayWidth(高亮), line).toBe(displayWidth(line))
+    }
+  })
+
+  it('命中处包上反色（前后紧贴，不多不少）', () => {
+    expect(highlightMatch('abMARKcd', 'MARK')).toBe(`ab${反}MARK${收}cd`)
+  })
+
+  it('★ 原样式保留：命中前后的着色序列原样不动', () => {
+    const 行 = '\u001b[32m● 工具\u001b[39m 要跑 MARK 这条'
+    const 高亮 = highlightMatch(行, 'MARK')
+    expect(高亮.startsWith('\u001b[32m● 工具\u001b[39m 要跑 ')).toBe(true)
+    expect(高亮).toContain(`${反}MARK${收}`)
+  })
+
+  it('★ 命中区间里遇到 `\\u001b[0m`（全重置）要**补回**反色（否则后半截没标上）', () => {
+    const 行 = `\u001b[31mMAR\u001b[0mK\u001b[39m 结尾`
+    const 高亮 = highlightMatch(行, 'MARK')
+    const 位置 = 高亮.indexOf('\u001b[0m')
+    expect(高亮.slice(位置 + '\u001b[0m'.length), '★ 重置之后反色没补回来').toContain(`${反}K`)
+  })
+
+  it('大小写不敏感；没有命中 / 空词 ⇒ 原样返回（同一个字符串）', () => {
+    expect(highlightMatch('xx mark yy', 'MARK')).toContain(`${反}mark${收}`)
+    const 原 = 'abc'
+    expect(highlightMatch(原, 'MARK'), '没命中').toBe(原)
+    expect(highlightMatch(原, '   '), '空词').toBe(原)
+  })
+
+  it('一行里同一个词只标**第一处**（全标会把那一行刷成一片）', () => {
+    const 高亮 = highlightMatch('MARK-MARK', 'MARK')
+    expect(高亮.split(反)).toHaveLength(2)
+  })
+
+  it('中文与 emoji 按码点推进（不劈代理对）', () => {
+    expect(highlightMatch('中🙂MARK文', 'MARK')).toBe(`中🙂${反}MARK${收}文`)
   })
 })
