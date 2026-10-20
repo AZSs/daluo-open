@@ -88,3 +88,21 @@ export function searchErase(s: SearchState): SearchState {
 export function searchCycle(s: SearchState, total: number, delta: number): SearchState {
   return { ...s, idx: Math.max(0, Math.min(s.idx + delta, Math.max(0, total - 1))) }
 }
+
+/**
+ * 搜索提示行（刀12 起在 `app.ts`，刀73b 搬到这里）：画在补全列表那一行的位置
+ * （输入区上方、离手最近；搜索态下列表本来就关着）。
+ *
+ * 搬的理由同 `status-facts.ts`：这一段是**纯拼字**，而 `app.ts` 贴着 800 行红线——
+ * 加能力前先腾地方，不是把文件顶过红线再登记。
+ *
+ * 计数读**夹过的**游标（`searchIndex`）：状态里的 `idx` 只是意向，命中集可能刚变短。
+ * 空查询与无命中**分开说**：空查询是「还没开始找」，无命中是「找了，没有」——同一句话糊过去，
+ * 用户会以为自己的词被吞了。
+ */
+export function searchHint(s: SearchState, 命中数: number): string {
+  const 计数 = 命中数 === 0
+    ? (s.query.trim() === '' ? '输入关键字' : '无匹配')
+    : `第 ${searchIndex(s, 命中数) + 1}/${命中数} 条`
+  return `“${s.query}” · ${计数} · ↑ 更早 · ↓ 更近 · Enter 采纳 · Esc 取消`
+}

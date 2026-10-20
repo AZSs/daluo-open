@@ -81,6 +81,11 @@ export interface AsyncAgentTask {
   reply?: string
   /** 子代理 session 路径（供 subagent_send 续写）。 */
   logFile: string
+  /**
+   * 给人看的一小段（刀73b）：角色名优先，没有角色就是派活那句话。**只给屏上的常驻读数用**
+   * （状态栏「还有几个在跑」、`/status` 的一条一行）——`agentId` 是排障用的，屏上没人靠它认识任务。
+   */
+  label?: string
 }
 
 /** 执行器：跑一个子代理，返回结果。signal = 外部取消（stop abort）；logFile = 持久 session 路径（resume 续写）。 */
@@ -116,7 +121,7 @@ export class AsyncAgentRegistry {
   }
 
   /** 启动异步子代理（同步返回 agentId，子代理异步跑）。agentId 可注入（subagent 工具传 subagentId 关联事件溯源）。 */
-  spawn(run: AsyncAgentRun, agentId?: string): { agentId: string } {
+  spawn(run: AsyncAgentRun, agentId?: string, label?: string): { agentId: string } {
     // 上限是**不变量**（G5-04）：工具层有更早、更友好的一次预检，但任何调用方都不该绕过它。
     const 超限 = this.capacityError()
     if (超限) throw 超限
@@ -124,7 +129,7 @@ export class AsyncAgentRegistry {
     const id = agentId ?? `agent-${this.seq}`
     mkdirSync(SUBAGENTS_DIR, { recursive: true })
     const logFile = join(SUBAGENTS_DIR, `${id}.jsonl`)
-    const task: AsyncAgentTask = { agentId: id, status: 'running', logFile }
+    const task: AsyncAgentTask = { agentId: id, status: 'running', logFile, ...(label !== undefined ? { label } : {}) }
     this.tasks.set(id, task)
     const controller = new AbortController()
     this.controllers.set(id, controller)
@@ -195,4 +200,28 @@ export function asyncAgentRegistry(): AsyncAgentRegistry {
 /** 重置单例（测试隔离用）。 */
 export function resetAsyncAgentRegistry(): void {
   singleton = undefined
+}
+
+/** 在跑的后台子代理（刀73b 的**窄读面**：只有 id 与 label，给状态栏与 `/status` 当常驻读数）。 */
+export interface RunningSubagentReadout {
+  /** 与 `task_list task=subagent:<id>` 同一个 id（排障/停它时用）。 */
+  id: string
+  /** 屏上印的那一小段（角色名或派活那句话）；发起方没给就没有。 */
+  label?: string
+}
+
+/**
+ * **此刻还在跑的后台子代理**（刀73b）。
+ *
+ * 为什么单独开一个函数、而不是让 UI 直接摸 `asyncAgentRegistry()`：registry 的手上有 `stop` / `send` /
+ * `spawn`——那是模型工具的权，屏上的读数不该拿到它们（一个只想画「2」的地方不该能顺手停掉任务）。
+ * 所以对外只给「谁、叫什么」这一层，且**只读 running**：终态的任务留在 registry 里给 `task_list` 定性，
+ * 但屏上的「还有几个在跑」不该把跑完的也算进去（那是另一句假话：数字不降，用户以为卡住了）。
+ *
+ * 口径是**当下进程内**的运行态（豁免语义，见文件头）：重启后为空，与 `task_list` 的「重启即灭」一致。
+ */
+export function runningBackgroundSubagents(): RunningSubagentReadout[] {
+  return asyncAgentRegistry().list()
+    .filter((t) => t.status === 'running')
+    .map((t) => ({ id: t.agentId, ...(t.label !== undefined ? { label: t.label } : {}) }))
 }

@@ -32,6 +32,11 @@ export interface 状态事实 {
   lastMs?: number
   git: GitFacts | null
   cost?: { total: number; currency: string }
+  /**
+   * 后台还在跑的子代理（刀73b）。**不给就是没有**：空数组与不传同义（状态栏那段不出现），
+   * 因为「0 个在跑」不该在屏上占一个字（见 `StatusInput.background`）。
+   */
+  background?: readonly { id: string; label?: string }[]
 }
 
 export function 状态素材(f: 状态事实): StatusInput {
@@ -54,5 +59,6 @@ export function 状态素材(f: 状态事实): StatusInput {
     ...(f.lastMs !== undefined ? { lastMs: f.lastMs } : {}),
     ...分支,
     ...(f.cost !== undefined ? { cost: f.cost } : {}),
+    ...(f.background !== undefined && f.background.length > 0 ? { background: f.background } : {}),
   }
 }

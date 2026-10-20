@@ -43,7 +43,7 @@ import {
 import { 贴图能力 } from './paste-image.ts'
 import { helpLines, lookupCommand, parseCommand } from './commands.ts'
 import { panelWindow, scrollPanel } from './panel.ts'
-import { matchHistory, searchIndex, searchPreview, type SearchState } from './history-search.ts'
+import { matchHistory, searchHint, searchPreview, type SearchState } from './history-search.ts'
 import { applyMention } from './files.ts'
 import { dialogMove, openDialog, type DialogItem, type DialogState } from './dialog.ts'
 import { panelActions, type SwitchPayload } from './panels.ts'
@@ -62,6 +62,7 @@ import { MAX_QUEUE, dequeue, emptyQueue, enqueue, queueLine, type QueueState } f
 import { statusItems, switchNotice } from './sessions.ts'
 import type { StatusInput } from './status-bar.ts'
 import { 状态素材 as statusFacts } from './status-facts.ts'
+import { use后台读数 } from './background-agents.ts'
 import { bodyHeight, contentWidth, divider, GLYPH, headerLine, mark, PAGE_MARGIN, shortenPath } from './layout.ts'
 import { displayWidth } from './text-width.ts'
 import type { FileIndex } from './file-index.ts'
@@ -97,6 +98,12 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const [lastMs, setLastMs] = useState<number | undefined>(undefined)
   const [cost, setCost] = useState<{ total: number; currency: string } | undefined>(undefined)
   const [git, setGit] = useState<GitFacts | null>(null) // 分支段素材（刀14）；非仓库 ⇒ isRepo:false
+  /**
+   * 后台在跑的子代理（刀73b）：轮询来的（间隔与理由见 `background-agents.ts` 文件头）。
+   * 它**不是**本轮的读数，而是进程内的运行态——`subagent(run_in_background)` 一次返回就撒手，
+   * 于是「这轮跑完了」和「其实还有 3 个在烧钱」可以同时为真，屏上必须有地方说这件事。
+   */
+  const 后台 = use后台读数()
   const [interrupted, setInterrupted] = useState(false) // 本回合被 Ctrl+C 中断过（状态栏可见）
   const historyRef = useRef<string[]>([]) // 已提交输入历史（刀5）
   const [histIdx, setHistIdx] = useState(-1) // -1 = 底部“当前输入”
@@ -258,14 +265,9 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    */
   const 候选上限 = Math.max(4, Math.min(12, Math.floor(termRows / 2) - 3))
 
-  // 搜索提示行（刀12）：画在补全列表那一行的位置（输入区上方、离手最近；搜索态下列表本来就关着）。
-  // 计数读**夹过的**游标：状态里的 `idx` 只是意向，命中集可能刚变短。
+  // 搜索提示行（刀12）：文案在 `history-search.ts` 的 `searchHint`（刀73b 搬出去腾预算）。
   const 搜索匹配 = search === null ? [] : matchHistory(historyRef.current, search.query)
-  const 搜索行 = search === null
-    ? null
-    : `“${search.query}” · ${
-        搜索匹配.length === 0 ? (search.query.trim() === '' ? '输入关键字' : '无匹配') : `第 ${searchIndex(search, 搜索匹配.length) + 1}/${搜索匹配.length} 条`
-      } · ↑ 更早 · ↓ 更近 · Enter 采纳 · Esc 取消`
+  const 搜索行 = search === null ? null : searchHint(search, 搜索匹配.length)
 
   const win = editorWindow(editor)
   // 模态层开着时输入区与补全列表**都不画**（模态就是「别的都不能动」）——于是它们占的行
@@ -337,6 +339,9 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     model: 模型, ...(vimOn ? { vim: vim.mode } : {}), danger: props.isDanger(), plan: props.meta.plan,
     busy, interrupted, ...(lastPrompt !== undefined ? { lastPrompt } : {}), window: 预算.contextWindow,
     tokens, ...(lastMs !== undefined ? { lastMs } : {}), git, ...(cost !== undefined ? { cost } : {}),
+    // 后台子代理（刀73b）：**轮询**来的读数（见 `background-agents.ts` 文件头：那是进程内运行态，
+    // 订阅它等于给运行态加一套生命周期，而这里要的只是半秒一次的一个数字）
+    ...(后台.length > 0 ? { background: 后台 } : {}),
   })
 
   /** `/status` 面板的条目（刀16；刀17b 起读**壳那份会话镜像**——换会话后这几行跟着变）。 */
