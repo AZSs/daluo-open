@@ -509,6 +509,130 @@ describe('显式加只读根（刀64 /allow-dir）', () => {
       await s.decision.fiber.dispose()
     }
   })
+
+  /**
+   * **撤掉一个可读根**（刀71，`/allow-dir rm <序号>`）：刀64 只能加，加错了没有出路。
+   *
+   * 判据钉的是**真值**而不是「函数被调用了」：
+   * ① 删之前真读得到，删之后**同一个读重新问人**（内存那份就是 policy 读的那份，不是壳里一个影子副本）；
+   * ② 来自设置的那条**盘上也少了**，且**新会话**起手不再带它（这才是「真删了」）；
+   * ③ 技能根那份删得掉，但**新会话又回来**——回执里那句「改 env 才彻底」得能验。
+   */
+  it('★ 删掉一个可读根 ⇒ 同一个会话里读那里**重新问人**，设置里也删了、新会话不再带它', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const 外部 = await tempDir()
+    const 目标 = join(外部, 'note.txt')
+    await writeFile(目标, 'OUTSIDE\n', 'utf8')
+    const s = await setupSession({ cwd, env: { ...ENV, DALUO_PROFILE: 'workspace' }, sessionId: 's1', configHome: home })
+    try {
+      await s.allowReadRoot(外部, { 保存: true })
+      const 读得到 = await 跑一轮(s, cwd, 目标, async () => { throw new Error('加进来之后不该问') })
+      expect(JSON.stringify(读得到.output), '★ 前提：删之前真读得到').toContain('OUTSIDE')
+
+      // 序号来自 `readRoots()` 那张表（1-based）⇒ `rm 1` 就是下标 0
+      expect(s.readRoots()[0]).toBe(外部)
+      const r = await s.removeReadRoot(0)
+      expect(r.dir).toBe(外部)
+      expect(r.from).toEqual(expect.arrayContaining(['setting', 'session']))
+      expect(r.设置已删, '★ 来自设置的那条要连盘一起删').toBe(true)
+      expect(s.readRoots(), '★ 内存那份立刻少了它（policy 读的就是这个数组）').not.toContain(外部)
+      const 盘 = loadSettingsSync(join(home, 'settings.json'))
+      expect(盘.values['permission.readRoots'], '★ 盘上也没了').toEqual([])
+
+      const 后 = await 跑一轮(s, cwd, 目标, async () => false)
+      expect(后.问题, '★ 删掉之后读那里重新问人（不是解个缓存，是收回授权）').toHaveLength(1)
+      expect(JSON.stringify(后.output), '没读到内容').not.toContain('OUTSIDE')
+    } finally {
+      await s.assembly.close()
+      await s.decision.fiber.dispose()
+    }
+    // 新会话：设置里已经没有它了
+    const s2 = await setupSession({ cwd, env: ENV, sessionId: 's2', configHome: home })
+    try {
+      expect(s2.readRoots(), '★ 跨会话也不再带它').not.toContain(外部)
+    } finally {
+      await s2.assembly.close()
+      await s2.decision.fiber.dispose()
+    }
+  })
+
+  it('★ 来源分得清（env / 设置 / 本会话）；删技能根那份**新会话又回来**——「改 env 才彻底」得能验', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const 技能 = await tempDir()
+    const 设置里 = await tempDir()
+    await saveSettings(join(home, 'settings.json'), setSetting(loadSettingsSync(join(home, 'settings.json')), 'permission.readRoots', [设置里]))
+    const 本会话 = await tempDir()
+    const s = await setupSession({ cwd, env: { ...ENV, DALUO_SKILL_ROOTS: 技能 }, sessionId: 's1', configHome: home })
+    try {
+      await s.allowReadRoot(本会话)
+      const 明细 = s.readRootsWithSource()
+      expect(明细.map((e) => e.from), '★ 顺序与 `readRoots()` 一致，来源各自标出').toEqual([['env'], ['setting'], ['session']])
+      expect(明细.map((e) => e.dir), '顺序与 readRoots 完全一致').toEqual(s.readRoots())
+
+      const 删设置 = await s.removeReadRoot(1)
+      expect(删设置.设置已删).toBe(true)
+      expect(删设置.from, '这条只来自设置').toEqual(['setting'])
+      // 本会话那条：删了不该动设置文件
+      const 删会话 = await s.removeReadRoot(s.readRoots().indexOf(本会话))
+      expect(删会话.设置已删, '★ 不在设置里的那条，别去写盘').toBe(false)
+      expect(loadSettingsSync(join(home, 'settings.json')).values['permission.readRoots'], '盘上只有原来那条被删').toEqual([])
+      // 技能根：内存删得掉
+      const 删技能 = await s.removeReadRoot(0)
+      expect(删技能.from).toEqual(['env'])
+      expect(删技能.设置已删, '技能根不该被写进用户设置，也就没有「删盘」这回事').toBe(false)
+      expect(s.readRoots(), '★ 本会话里真的空了').toEqual([])
+    } finally {
+      await s.assembly.close()
+      await s.decision.fiber.dispose()
+    }
+    // 但下一次启动：技能根**又回来**了（所以回执必须说「改 DALUO_SKILL_ROOTS 才彻底」）
+    const s2 = await setupSession({ cwd, env: { ...ENV, DALUO_SKILL_ROOTS: 技能 }, sessionId: 's2', configHome: home })
+    try {
+      expect(s2.readRoots(), '★ env 那份删不掉：新会话照旧带着').toContain(技能)
+      expect(s2.readRootsWithSource()[0]?.from).toEqual(['env'])
+    } finally {
+      await s2.assembly.close()
+      await s2.decision.fiber.dispose()
+    }
+  })
+
+  it('删可读根越界 ⇒ 抛错（带现有条数）且**列表一个都不动**', async () => {
+    const cwd = await tempDir()
+    const s = await setupSession({ cwd, env: ENV, sessionId: 's1', configHome: await tempDir() })
+    try {
+      const 前 = s.readRoots()
+      await expect(s.removeReadRoot(0)).rejects.toThrow(/没有第 1 个可读根/)
+      await expect(s.removeReadRoot(-1)).rejects.toThrow(/没有第 0 个可读根/)
+      expect(s.readRoots(), '★ 失败不该删掉任何一条').toEqual(前)
+    } finally {
+      await s.assembly.close()
+      await s.decision.fiber.dispose()
+    }
+  })
+
+  it('★ 手改过设置文件时**按内容删**（盘上的顺序与内存不同也对得上）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const 甲 = await tempDir()
+    const 乙 = await tempDir()
+    const 设置路径 = join(home, 'settings.json')
+    await saveSettings(设置路径, setSetting(loadSettingsSync(设置路径), 'permission.readRoots', [甲, 乙]))
+    const s = await setupSession({ cwd, env: ENV, sessionId: 's1', configHome: home })
+    try {
+      // 用户手改：把顺序倒过来，并另加一条（装配时那份快照已经过期）
+      const 丙 = await tempDir()
+      await saveSettings(设置路径, setSetting(loadSettingsSync(设置路径), 'permission.readRoots', [丙, 乙, 甲]))
+      const 号 = s.readRoots().indexOf(乙)
+      const r = await s.removeReadRoot(号)
+      expect(r.设置已删).toBe(true)
+      expect(loadSettingsSync(设置路径).values['permission.readRoots'], '★ 删的是内容，不是下标：丙与甲都还在').toEqual([丙, 甲])
+    } finally {
+      await s.assembly.close()
+      await s.decision.fiber.dispose()
+    }
+  })
 })
 
 /** 假 LLM（两个「规则表」判据共用：刀66 读侧 / 刀67b 写侧）：只发一次指定的工具调用，然后收尾。 */

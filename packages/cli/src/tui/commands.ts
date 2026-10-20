@@ -29,7 +29,7 @@ export interface SlashCommand {
 
 /** 命令表（按字母序——补全列表稳定，测试与截图都不会因顺序漂移）。 */
 export const SLASH_COMMANDS: readonly SlashCommand[] = [
-  { name: 'allow-dir', args: '[路径] [--save]', describe: '加一个只读根目录（read/grep 能读它，write 仍拒；--save 写进设置）' },
+  { name: 'allow-dir', args: '[路径] [--save] | rm <序号>', describe: '加/撤一个只读根目录（read/grep 能读它，write 仍拒；--save 写进设置；不带参数看清单与来源）' },
   { name: 'clear', describe: '清空消息区（会话日志不受影响）' },
   { name: 'compact', describe: '压缩会话历史（发给模型的那份；屏上对话与日志事件都不动）' },
   { name: 'context', describe: '上下文读数：窗口 / 当前压力 / 上一轮实测 / 压缩保留窗口（只读面板，读会话日志）' },
