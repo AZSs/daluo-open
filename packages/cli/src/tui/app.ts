@@ -466,6 +466,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       case 'danger': 面板.danger(cmd.args); return
       case 'allow-dir': 面板.allowDir(cmd.args); return
       case 'permissions': 面板.permissions(cmd.args); return
+      case 'lessons': 面板.lessons(); return
       case 'vim': 切键位(cmd.args); return
       // 刀25：两条读数面板（`/context` 要的窗口/保留窗口/上一轮实测由面板那边现取）
       case 'cost':

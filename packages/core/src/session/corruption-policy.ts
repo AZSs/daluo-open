@@ -235,6 +235,13 @@ export const TRUTH_READ_PATHS: readonly TruthReadPath[] = [
     why: '会话检索：损坏文件进 `skipped`，调用方（`agent/tools/session-search.ts`）把它印成「跳过 N 个损坏会话」。',
   },
   {
+    file: 'packages/core/src/session/lessons.ts',
+    entry: 'loadEvents',
+    policy: 'skip-and-say',
+    notice: 'skipped-list',
+    why: '教训挖掘（刀75 `/lessons`）：读不动的会话进 `scanned.sessionsSkipped`，面板抬头如实印「N 份读不动（已跳过）」——少扫几份不该让整次挖掘炸掉，但也不许静默变少。',
+  },
+  {
     file: 'packages/core/src/session/storage/jsonl.ts',
     entry: 'loadEventsDetailed',
     policy: 'fail-loud',

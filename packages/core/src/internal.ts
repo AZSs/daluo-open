@@ -73,6 +73,8 @@ export * from './agent/goal-mode.ts'
 export * from './session/context-budget.ts'
 export * from './session/scheduler/scheduler.ts'
 export * from './session/search.ts'
+// 教训挖掘（刀75）：`/lessons` 的只读派生——cli 从内部门取（策展面不摊这个，它不是 SDK 契约）
+export * from './session/lessons.ts'
 export * from './session/project-paths.ts'
 export * from './settings/settings.ts'
 export * from './workspace/workspace.ts'
