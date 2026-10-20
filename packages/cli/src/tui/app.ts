@@ -166,8 +166,32 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const [主题, setTheme] = useState<Theme>(props.theme)
   const busy = model.busy
   const { stdout } = useStdout()
-  const termRows = stdout?.rows ?? 24
-  const termCols = stdout?.columns
+  /**
+   * 终端尺寸（刀79）：**订阅 resize，别每次渲染现读 `stdout.rows`**。
+   *
+   * 现读看着更省事，其实只在「别的事恰好让 React 重渲染」时才生效——而等待确认条的那一刻
+   * **一次重渲染都不会发生**（实测：确认条挂着静置 1.2s，pty 收到 0 字节）。ink 那一侧也不救：
+   * 它的 `calculateLayout` 只 `setWidth`（`ink.js:319`），resize 时把**上一份内容**重画一遍
+   * （实测 33 行终端缩到 32 行后，帧仍是 33 行）；33 行进 32 行终端 ⇒ 终端向上滚一行 ⇒
+   * **表头那一行被挤出屏幕**（用户实机截图：顶上只剩一条分隔线）。
+   *
+   * 口径与 `bodyHeight` 同源：这一层只负责「当前尺寸是几」，版式怎么折在这一个 state 的下游算。
+   */
+  const [终端, set终端] = useState<{ rows: number; cols: number | undefined }>(
+    () => ({ rows: stdout?.rows ?? 24, cols: stdout?.columns }))
+  useEffect(() => {
+    if (stdout === undefined) return
+    const 同步 = (): void => set终端((t) => {
+      const rows = stdout.rows ?? 24
+      const cols = stdout.columns
+      return t.rows === rows && t.cols === cols ? t : { rows, cols }
+    })
+    同步() // 挂载到监听之间可能已经变过（窗口正好在起 TUI 时被拖动）
+    stdout.on('resize', 同步)
+    return () => { stdout.off('resize', 同步) }
+  }, [stdout])
+  const termRows = 终端.rows
+  const termCols = 终端.cols
   /** 内容区宽（终端列数 - 左右页边距，刀18）：状态栏裁剪、表头硬裁、面板开窗共用这一个数。 */
   const 内容宽 = contentWidth(termCols)
   /**
