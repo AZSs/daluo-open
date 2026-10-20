@@ -128,6 +128,8 @@ interface Tui {
    * ⇒ ink 认为整屏要重画（刀29 的临时脚手架量出来的；`resize` 后尺寸回原样，版式不受影响）。
    */
   整屏: () => Promise<string>
+  /** 改终端尺寸（刀79：判「尺寸变了版式跟不跟」——`整屏` 那套顶出再顶回会复位尺寸，判不了这个）。 */
+  resize: (cols: number, rows: number) => void
   exitCode: () => number | null
   waitFor: (pred: (s: string) => boolean, ms: number, label: string) => Promise<void>
   kill: () => void
@@ -197,6 +199,7 @@ function startTui(cwd: string, home: string, port: number, extraEnv: Record<stri
     raw: () => out,
     screen: () => 去色(末帧()),
     整屏,
+    resize: (cols, rows) => { term.resize(cols, rows) },
     exitCode: () => code,
     waitFor,
     kill: () => { try { term.kill() } catch { /* 已死 */ } },
@@ -3738,6 +3741,89 @@ describe('首屏与系统回执：切主题后顶上仍有内容（刀78）', ()
       expect(首, `★ 顶上三十多行空白（第一个非空行在第 ${首} 行）`).toBeLessThan(6)
       // 顺序：卡片在上、回执在下（反了就是「回执顶掉了卡片」的另一种写法）
       expect(帧.indexOf('◆ 大罗 daluo')).toBeLessThan(帧.indexOf('现在用浅色'))
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 180_000)
+})
+
+/**
+ * **终端尺寸变了，版式要跟着变**（刀79，用户实机截图：确认条挂着时「顶部没有东西」，
+ * 顶上只剩一条分隔线——表头那一行不见了）。
+ *
+ * 根因不在版式算式里，而在**尺寸是从哪儿读的**：`app.ts` 每帧现读 `stdout.rows/columns`，
+ * 而 resize 本身**不触发 React 重渲染**（实测：确认条挂着静置 1.2s，pty 收到 0 字节）；
+ * ink 那一侧也不救（`calculateLayout` 只 `setWidth`，resize 时把上一份内容重画一遍）。
+ * 于是「33 行终端缩到 32 行」之后，帧仍是 33 行 ⇒ 33 行进 32 行终端 ⇒ 终端向上滚一行
+ * ⇒ **表头被挤出屏幕**，而屏上其余部分看起来都正常（这正是用户截到的样子）。
+ *
+ * 为什么非得真起 pty：`height`、`内容宽` 都是从 `stdout.rows/columns` 派生的一串数，
+ * 单测里没有那两条流可以拉；「缩矮之后第一行还是不是表头」也只有整帧能量。
+ *
+ * 四条判据（缩矮 / 再缩 / 拉高 / 收窄各一条）：**整帧行数恒等于终端行数、第一行恒是表头**；
+ * 宽度那一格顺带判分隔线宽（`内容宽` 跟着列数走，不是停在旧值）。
+ */
+describe('终端尺寸变了，版式跟着走（刀79）', () => {
+  it('★ 确认条挂着时缩矮/拉高/收窄 ⇒ 表头不被挤出屏幕、整帧行数跟着终端', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMock('guardian-review')
+    const tui = startTui(cwd, home, mock.port, {}, 34, 110)
+    /**
+     * 帧内的可见行（去掉行尾空行）。**只对「整屏写」成立**：resize 之后 ink 写的是整帧
+     * （`str !== previousOutput` 走 `eraseLines` + 全量），而增量写只发变过的行——判行数必须等整帧。
+     */
+    const 行们 = (s: string): string[] => {
+      const 行 = s.split('\n').map((l) => l.replace(/\r$/, ''))
+      while (行.length > 0 && (行[行.length - 1] ?? '').trim() === '') 行.pop()
+      return 行
+    }
+    /** 改尺寸并等**整帧**落定：行数对上才算这一帧到了（半帧/增量帧一律不作数）。 */
+    const 改尺寸 = async (cols: number, rows: number): Promise<string[]> => {
+      tui.resize(cols, rows)
+      let 末: string[] = []
+      const t0 = Date.now()
+      while (Date.now() - t0 < 10_000) {
+        await sleep(100)
+        const 帧 = 行们(tui.screen())
+        if (帧.length === rows && (帧[0] ?? '').includes('daluo TUI ·')) { 末 = 帧; break }
+        末 = 帧
+      }
+      return 末
+    }
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
+
+      tui.write('看看待办')
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('需要你确认'), 40_000, '确认条上屏')
+
+      // ① 缩矮（用户那一屏：34 → 32）。表头被挤掉时这里第一行是分隔线
+      const 矮 = await 改尺寸(110, 32)
+      expect(矮.length, '★ 整帧行数没跟着终端走（帧比终端高一行 ⇒ 顶部被滚掉）').toBe(32)
+      expect(矮[0], '★ 表头被挤出屏幕了——顶上只剩分隔线，正是用户截图那一屏').toContain('daluo TUI ·')
+      expect(矮.at(-1), '状态栏仍在该在的最后一行（缩的是消息区）').toContain('↑↓ 选择')
+      expect(矮.join('\n'), '确认条本身还在（缩矮不该把等你按键的那块弄丢）').toContain('需要你确认')
+
+      // ② 再缩两格：行数继续跟着走（不是「修好了 32 这一格」）
+      const 更矮 = await 改尺寸(110, 30)
+      expect(更矮.length, '★ 再缩两格后整帧行数没跟上').toBe(30)
+      expect(更矮[0], '★ 再缩两格后表头没了').toContain('daluo TUI ·')
+
+      // ③ 拉高：也要长回来（只处理缩、不处理长，等于把下面的行空着）
+      const 高 = await 改尺寸(110, 36)
+      expect(高.length, '★ 拉高后整帧没长到 36 行').toBe(36)
+      expect(高[0], '★ 拉高后表头没了').toContain('daluo TUI ·')
+
+      // ④ 收窄：`内容宽` 也得跟着列数走（停在旧值 ⇒ 超宽行被 ink 折一行 ⇒ 又吃掉表头）
+      const 窄 = await 改尺寸(80, 36)
+      expect(窄.length, '★ 收窄后整帧行数变了（超宽行折出来了）').toBe(36)
+      expect(窄[0], '★ 收窄后表头没了').toContain('daluo TUI ·')
+      const 线宽 = (窄[1] ?? '').trim().length
+      expect(线宽, `★ 分隔线还是旧宽度（${线宽} 列）——内容宽没跟着列数变`).toBe(80 - 2 * 2)
     } finally {
       tui.kill()
       mock.close()
