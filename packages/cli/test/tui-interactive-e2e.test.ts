@@ -4001,6 +4001,8 @@ describe('消息区搜索（刀82）', () => {
       //    屏上该看得见 `LONG-1`、看不见 `LONG-40`）
       tui.write('LONG-5')
       await tui.waitFor((s) => s.includes('命中 1/1 ·'), 10_000, '唯一命中')
+      // 高亮（刀83）不在这里判：ink/chalk 自己就在用 `\u001b[7m`，raw 流的「有/没有」做不成对照
+      //（上一版就是这里假红的）。它改在 `tui-chrome.test.ts` 里对**纯函数 `bodyRows`** 判接线。
       const 跳后 = await 帧()
       expect(跳后, '★ 屏上没滚过去——读数说「找到了」，眼睛却还在原地').toMatch(/LONG-1(?!\d)/u)
       expect(跳后, '★ 滚到顶了屏上还画着 LONG-40').not.toMatch(/LONG-40(?!\d)/u)

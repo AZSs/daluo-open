@@ -762,7 +762,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   // 消息区 / 状态栏（刀18 / 刀19）搬在 `chrome.ts`：它们的形状只看**各自的入参**（对话框状态、
   // 帮助窗口、消息模型），不碰组件里那一堆 state。这里只做「谁让位给谁」的接线：
   // 模态层优先（顶掉消息区**连输入区一起**），其次帮助面板，再是候选表 / 搜索行。
-  const body = bodyView({ dialog, helpOpen, help, model: { ...model, 身份: 落款 }, height, 宽: 内容宽, 主题 })
+  const body = bodyView({ dialog, helpOpen, help, model: { ...model, 身份: 落款 }, height, 宽: 内容宽, 主题, 关键词: 体搜.关键词 })
   const menu = menuView({ 让位: 面板开 || 提问中, 候选中: 候选表开, items, cur: menuCur, 行上限: 候选上限, 索引中, 搜索行, 宽: 内容宽 }, 主题)
   // 提问块占**输入区的位置**（见 `chrome.ts` 的 `promptView`）：消息区仍在上面，
   // 输入区与候选表让位——它是一条「现在必须由你说话」的通道，背后没有草稿要保护。

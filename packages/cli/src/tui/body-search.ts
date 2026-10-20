@@ -23,10 +23,7 @@ import type { Key } from 'ink'
 
 import { bodyLines, type TuiModel } from './screen.ts'
 import { DARK, type Theme } from './theme.ts'
-import { clipToWidth, displayWidth } from './text-width.ts'
-
-/** 只去 SGR（颜色/样式）——`bodyLines` 的输出里没有别的 ANSI 家族。 */
-const 去色 = (s: string): string => s.replace(/\u001b\[[0-9;]*m/gu, '')
+import { clipToWidth, displayWidth, 去Sgr } from './text-width.ts'
 
 /** 一条命中：行号（`bodyLines` 的 **0 基**下标）+ 那一行的可见文本（去色、去两侧空白）。 */
 export interface BodyHit {
@@ -61,7 +58,7 @@ export function matchBody(
   const 行们 = bodyLines(model, 主题, 宽)
   const out: BodyHit[] = []
   for (let i = 行们.length - 1; i >= 0; i--) {
-    const 净 = 去色(行们[i] ?? '').trim()
+    const 净 = 去Sgr(行们[i] ?? '').trim()
     if (净.toLowerCase().includes(q)) out.push({ 行: i, 文本: 净 })
   }
   return out
@@ -156,6 +153,8 @@ export function bodySearchKey(
 export interface BodySearchApi {
   /** 输入区上方那一行（`null` = 没在搜）——直接交给 `menuView` 的 `搜索行`。 */
   提示行: string | null
+  /** 当前搜索词（`undefined` = 没在搜或还没输入）——交给 `bodyView` 的 `关键词` 去上反色。 */
+  关键词: string | undefined
   打开: () => void
   /** 这一键归不归搜索（`true` = 已吞掉）。**必须排在浮层分派之前**。 */
   分派: (input: string, key: Key) => boolean
@@ -217,5 +216,5 @@ export function useBodySearch(o: {
   const 提示行 = s === null
     ? null
     : bodySearchHint(s, hits.length, o.内容宽)
-  return { 提示行, 打开, 分派 }
+  return { 提示行, 关键词: (s?.query ?? '').trim() === '' ? undefined : s!.query, 打开, 分派 }
 }

@@ -14,6 +14,16 @@
  */
 import stringWidth from 'string-width'
 
+/**
+ * 只去 **SGR**（颜色/样式）后的可见文本：`bodyLines` 的输出里没有别的 ANSI 家族。
+ *
+ * 两处（`body-search.ts` 的命中匹配、`highlight-match.ts` 的子串定位）必须**同源**：
+ * 一处改了正则、另一处没改，就会出现「搜到了但标不亮」或者反过来。
+ */
+export function 去Sgr(s: string): string {
+  return s.replace(/\u001b\[[0-9;]*m/gu, '')
+}
+
 /** 这个字符串在终端里占多少**列**（不是多少码元）。 */
 export function displayWidth(text: string): number {
   return stringWidth(text)

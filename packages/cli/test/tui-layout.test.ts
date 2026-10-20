@@ -694,3 +694,35 @@ describe('输入区横向开窗（inputWindow，刀30）', () => {
     expect(w.左 + w.光标 + w.右, '光标被夹到行尾（编辑器自己也夹，这是第二道保险）').toBe('短 ')
   })
 })
+
+describe('消息区行 · 搜索高亮接线（刀83）', () => {
+  // 单测 `highlightMatch` 只钉了「染色本身」；这里钉的是**接线**——`bodyRows` 真的把 `关键词`
+  // 传下去、只染含关键词的行、空行不染、缺省时逐字不变。少了这一层，`app.ts` 哪天忘了传
+  // `关键词`，整刀就是空转：单测全绿，屏上一个色都没有。
+  const m = (): TuiModel =>
+    submitUser(submitUser(emptyTui(), '找一下 MARK 这个词'), '这一行没有那个词')
+  const 画 = (关键词?: string): string[] =>
+    bodyRows({ helpOpen: false, help: { lines: [] }, model: m(), height: 20, 宽: 100, 关键词 })
+
+  it('★ 接线：传了关键词，含关键词的行才带反色', () => {
+    const 行 = 画('MARK')
+    const 含 = 行.filter((l) => l.includes('MARK'))
+    const 无 = 行.filter((l) => !l.includes('MARK') && l.trim() !== '')
+    expect(含.length).toBeGreaterThan(0)
+    for (const l of 含) expect(l, `这一行该有反色：${JSON.stringify(l)}`).toContain('\u001b[7m')
+    for (const l of 无) expect(l, `这一行不该有反色：${JSON.stringify(l)}`).not.toContain('\u001b[7m')
+  })
+
+  it('★ 缺省/空白：不传关键词时逐字不变（高亮不能顺带改动任何一行）', () => {
+    const a = 画()
+    expect(画('   ')).toEqual(a)
+    expect(a.join('\n')).not.toContain('\u001b[7m')
+    expect(a.length).toBe(20) // 版式契约没被高亮改掉
+  })
+
+  it('★ 空白补行不染（否则整屏空行都挂着一段反色转义）', () => {
+    const 行 = 画('MARK')
+    expect(行.filter((l) => l === '').length).toBeGreaterThan(0) // 真有空行，判据不是空的
+    expect(行.length).toBe(20)
+  })
+})

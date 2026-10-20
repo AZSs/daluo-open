@@ -12,6 +12,7 @@
 import { createElement as h } from 'react'
 import { Box, Text } from 'ink'
 import { CONTINUATION, GLYPH, mark } from './layout.ts'
+import { highlightMatch } from './highlight-match.ts'
 import { clipToWidth, displayWidth, sliceColumns } from './text-width.ts'
 import { dialogHint, dialogRows, type DialogState } from './dialog.ts'
 import type { EditorState } from './editor.ts'
@@ -63,6 +64,8 @@ export function bodyView(o: {
   height: number
   宽: number
   主题?: Theme
+  /** 搜索命中的词（刀83）：原样透传给 `bodyRows`（染色在那一层做）。 */
+  关键词?: string
 }): ReturnType<typeof h>[] {
   const 主题 = o.主题 ?? DARK
   if (o.dialog !== null) {
@@ -100,6 +103,28 @@ export function bodyView(o: {
  * 故空会话补在**下面**（顶部对齐），与「文档」同向；一开口就回到对话语义（下沿对齐）。
  */
 export function bodyRows(o: {
+  helpOpen: boolean
+  help: { lines: readonly string[] }
+  model: TuiModel
+  height: number
+  宽?: number
+  主题?: Theme
+  /**
+   * 搜索命中的词（刀83）：**每一行**里第一处出现处上反色。
+   *
+   * 放在这一层（而不是 `bodyView` 的 `h(Text)` 里）：折行与裁剪在 `bodyRows` **之前**就算完了，
+   * 插零宽序列不会改变任何宽度；也正是因为它是纯函数，这条接线才测得到（`bodyView` 返回的是
+   * React 元素，判据碰不到里面的文本）。
+   */
+  关键词?: string
+}): string[] {
+  const 行 = bodyRowsRaw(o)
+  const 词 = o.关键词?.trim() ?? ''
+  return 词 === '' ? 行 : 行.map((l) => (l === '' ? l : highlightMatch(l, 词)))
+}
+
+/** 不染色的版本（刀83 拆出来）：`bodyRows` 负责在它上面加搜索高亮。 */
+function bodyRowsRaw(o: {
   helpOpen: boolean
   help: { lines: readonly string[] }
   model: TuiModel
