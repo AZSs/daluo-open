@@ -312,6 +312,21 @@ const server = createServer((req, res) => {
         message = { role: 'assistant', content: '跑完了。' }
       }
     }
+    if (mode === 'tool-huge') {
+      // 刀87：一次 bash 输出 **60 行**——折叠时只有 4 行，`Ctrl+F` 展开后 60 行**高过一屏**
+      // （34 行终端里消息区 28 行）。判「搜索期间渲染与命中用同一个坐标系」必须有这个高度差：
+      // 内容不满一屏时，视口不管滚到哪儿都把全部行画出来，坐标系错位根本显不出来（第一版就是这么假绿的）。
+      let 有工具结果 = false
+      try { 有工具结果 = JSON.parse(body).messages.some((m) => m.role === 'tool') } catch { 有工具结果 = false }
+      if (!有工具结果) {
+        message = {
+          role: 'assistant',
+          content: '跑一条很长的输出',
+          tool_calls: [{ id: 'huge1', type: 'function', function: { name: 'bash', arguments: JSON.stringify({ command: "printf 'BIG-%s\\n' $(seq 1 60)" }) } }],
+        }
+        finish = 'tool_calls'
+      }
+    }
     if (mode === 'tool-big') {
       let 有工具结果 = false
       try { 有工具结果 = JSON.parse(body).messages.some((m) => m.role === 'tool') } catch { 有工具结果 = false }

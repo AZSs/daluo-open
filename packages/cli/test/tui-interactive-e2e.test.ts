@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { EventLog } from '@daluo/core'
-import { displayWidth } from '../src/tui/text-width.ts'
+import { displayWidth, 去Sgr } from '../src/tui/text-width.ts'
 import { formatTokens } from '../src/tui/status-bar.ts'
 
 /**
@@ -4160,6 +4160,58 @@ describe('忙时的心搏（刀86）', () => {
       const 断后 = await tui.整屏()
       expect(断后).toContain('已中断')
       expect(断后, '中断时不该还挂着「运行中 42.0s」').not.toMatch(/运行中 \d/u)
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 180_000)
+})
+
+describe('搜得到折叠起来的正文（刀87）', () => {
+  it('★ 折叠的工具卡正文里那行：`Ctrl+F` 搜得到、跳过去屏上就看得见；`Esc` 之后折回去又看不见', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    // `tool-huge`：一次 bash 输出 **60 行** `BIG-<n>`；折叠只画前 4 行 ⇒ `BIG-60` 默认**折在卡里**。
+    // 为什么是 60 行而不是 12：展开后必须**高过一屏**（28 行），否则「渲染用的模型与命中用的模型
+    // 不是同一份」这个错误根本显不出来——内容不满一屏时，视口把全部行都画出来，滚到哪儿都一样。
+    const mock = await startMock('tool-huge')
+    const tui = startTui(cwd, home, mock.port, {}, 34, 110)
+    const 见 = (s: string, 词: string): boolean => new RegExp(`${词}(?!\\d)`, 'u').test(s)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
+
+      tui.write('跑一条长输出')
+      await sleep(200)
+      tui.write('\r')
+      // 折叠后画的是**前 4 行**（第 5 行被「… 还有 N 行」那一行顶掉），`BIG-5` 起都看不见
+      await tui.waitFor((s) => s.includes('还有 56 行'), 40_000, '工具卡上屏（折叠提示行）')
+
+      // ① 前置：折叠着 —— 前 5 行在、`LINE-12` 不在（判据不是空跑的）
+      const 折着 = await tui.整屏()
+      expect(去Sgr(折着).includes('│ BIG-4'), '前置：折叠时看得到前几行').toBe(true)
+      // 判据一律带**工具卡正文的前缀** `│ `：裸 `BIG-60` 会在搜索框里也出现（提示行写着关键词），
+      // 第一版就是这么假绿的——「搜到了」判据撞上了「搜索框里那个词自己」。
+      // 判据都要**先去色**：搜索期间命中会被刀83 上反色（`│ \u001b[7mBIG-60`），带着 SGR 判
+      // `│ BIG-60` 连续不成立——上一版就是这么假红的（红得莫名其妙：明明画出来了）。
+      expect(去Sgr(折着).includes('│ BIG-60'), '★ 前置：折叠时 `BIG-60` 确实看不见').toBe(false)
+
+      // ② `Ctrl+F` 搜它 ⇒ 命中 1/1（刀82 那一版这里会是 0 条：搜索只看渲染行）
+      tui.write('\u0006')
+      await tui.waitFor((s) => s.includes('\u2318') || s.includes('按 Esc') || s.includes('关键词'), 10_000, '搜索提示行')
+      tui.write('BIG-60')
+      await tui.waitFor((s) => s.includes('命中 1/1 ·'), 20_000, '★ 折叠正文里的那一行被搜到了')
+
+      // ③ 跳过去之后**屏上真能看见**它（搜索期间是展开着画的）
+      const 搜中 = await tui.整屏()
+      expect(去Sgr(搜中).includes('│ BIG-60'), '★ 「搜到了」还得「看得见」——消息区里要有那一行（展开后高过一屏，坐标系错了就看不见）').toBe(true)
+
+      // ④ `Esc` 取消：回原位，且折叠状态恢复（`LINE-12` 重新看不见）
+      tui.write('\x1b')
+      await tui.waitFor((s) => !s.includes('命中'), 10_000, '取消搜索')
+      const 取消后 = await tui.整屏()
+      expect(去Sgr(取消后).includes('│ BIG-60'), '★ 取消之后折叠状态该原样回来').toBe(false)
+      expect(去Sgr(取消后).includes('│ BIG-4'), '前置内容还在（没把消息区搞乱）').toBe(true)
     } finally {
       tui.kill()
       mock.close()

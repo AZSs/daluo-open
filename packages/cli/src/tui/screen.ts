@@ -299,6 +299,29 @@ export function toggleFolds(model: TuiModel): TuiModel {
   }
 }
 
+/**
+ * **全部展开**（刀87）：把每张有折叠正文的卡都设成展开，返回**新模型**。
+ *
+ * 用途只有一个——`Ctrl+F` 搜索：刀82 的取舍是「搜的是渲染行」，于是默认折叠的工具卡正文
+ * （`Ctrl+O` 才展开）里的字**一个都搜不到**，而「刚才那条命令的报错怎么写的」恰恰最常在
+ * 那里面。搜索期间先把卡全展开再搜，搜完丢掉这份副本，用户的折叠状态原样回来
+ * （**不原地改**：折叠与否是人的当下意图，不该被一次搜索改掉）。
+ *
+ * 代价可控：工具卡正文是 core 裁过的预览（`PREVIEW_CHARS = 2000`），全展开也就几十行。
+ * 已经把该展的都展开着（或本来没有可折的）⇒ **返回同一引用**（渲染缓存那边按引用认内容，
+ * 这条快路径省掉一次全数组重建）。
+ */
+export function expandFolds(model: TuiModel): TuiModel {
+  const 已展 = (e: TuiEntry): boolean => e.toolExpanded === true || e.reasoningExpanded === true
+  if (model.entries.every((e) => !有折叠正文(e) || 已展(e))) return model
+  return {
+    ...model,
+    entries: model.entries.map((e) => (有折叠正文(e) && !已展(e)
+      ? { ...e, ...(e.role === 'reasoning' ? { reasoningExpanded: true } : { toolExpanded: true }) }
+      : e)),
+  }
+}
+
 /** 行类别 → 着色（刀13）：`plain` 不染（**非 diff 一律走这里**，见 `tool-card.ts` 的判据）。 */
 const TOOL_LINE_SLOT: Record<ToolLineKind, keyof ThemeSlots | null> = {
   add: '语法字符串', del: '工具失败', hunk: '语法类型', more: '次要', plain: null,
