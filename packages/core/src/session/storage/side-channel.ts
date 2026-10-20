@@ -156,6 +156,12 @@ export const WRITE_SITES: readonly WriteSite[] = [
     why: '粘贴图片的**落盘件**（`.daluo/tool-results/user-images/`，spec/tui.md 刀72）：与 MCP/截图那批 artifact 同族——它不是会话真相（事件里只记路径），也不是用户自己命名的文件。写不进去必须 fail loud 并由回执说出「没加成」，**不许**经旁路 seam：经了就成了「以为发了张图、其实盘上没有」，而请求侧读到空文件只会退回纯文本，用户永远不知道图没发出去。',
   },
   {
+    file: 'packages/cli/src/tui/tui.ts',
+    role: 'user-file',
+    sites: 1,
+    why: '`/lessons` 采纳一条教训写回工作区规范（`spec/tui.md` 刀77：临时件 + `rename` 写 `CLAUDE.md`/`AGENTS.md` 的生成块）：那是**用户的规范文件**，而且每轮整份注入模型视野 —— 写不进去必须 fail loud 并由回执说出「原样没动」，**不许**经旁路 seam：经了就把「没写成」洗成静默成功，而人以为那条纪律已经进了规范（下次会话仍不会照它做）。同一文件里 `existsSync` 等只读调用不计入本表口径。',
+  },
+  {
     file: 'packages/cli/src/tui/export.ts',
     role: 'user-file',
     sites: 1,

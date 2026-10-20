@@ -5,6 +5,7 @@
  * 流式统一走 AgentRunner stream（onModelDelta）→ screen 模型 applyStreamDelta/finishAssistant。
  */
 import { existsSync } from 'node:fs'
+import { access, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { render } from 'ink'
 import { Context } from '@daluo/cordis'
@@ -14,7 +15,8 @@ import {
 } from '@daluo/core'
 import {
   BASH, ensureSession, globalSettingsFile, interruptedCallsReport, loadSettingsSync, normalizeTheme, normalizeVim, planRevert,
-  planRevertAnchors, renameSession, saveSettings, sessionCompactBudget, setSetting, setSessionModel, stringSetting, toolResultFailed, 当前工作目录,
+  mineLessons, planRevertAnchors, renameSession, saveSettings, sessionCompactBudget, setSetting, setSessionModel, stringSetting,
+  toolResultFailed, 当前工作目录,
   type CloseInterruptedTurnResult, type FileStamp,
 } from '@daluo/core/internal'
 import { setupSession, createConfirmChannel, charsPerTokenOf, makeNewSessionLogFile, sessionIndexFileOf, sessionsDirOf } from '../cli-shared.ts'
@@ -36,6 +38,7 @@ import { readExportSource, readMessageIndex, readSession } from './resume.ts'
 import { 落导出, 转写会话, type 导出素材, type 导出结果 } from './export.ts'
 import { 选复制文本, type 复制请求 } from './copy.ts'
 import { 写剪贴板文本 } from './clipboard.ts'
+import { 采纳教训 as 采纳教训动作, 会话目录Of } from './lessons-accept.ts'
 import { forkCurrent, rewindCurrent } from './branch.ts'
 import type { ModelSwitchResult, SwitchTarget, ThemeSwitchResult } from './panels.ts'
 import { modelChoices, type DeclaredProvider, type ModelChoice, type ModelChoices, type ModelTarget } from './models.ts'
@@ -274,6 +277,41 @@ export async function tuiChat(argv: string[]): Promise<void> {
     if (!写.ok) return { ok: false, error: 写.error }
     return { ok: true, 回执: `已复制${选中.说明}到剪贴板（${写.工具}）` }
   }
+
+  /**
+   * 采纳一条教训（刀77）：按签名重挖一遍（拿当下的计数与证据）→ 写进工作区规范文件的生成块。
+   *
+   * 三条纪律都在 `lessons-accept.ts`：**只写标记块之间**、**任何一步出错都不动文件**、**同一条不重复写**。
+   * 这里只做装配：给它真 IO（`readFile` / 临时文件 + `rename` 的原子写 / `access`）。
+   * 写的是 `CLAUDE.md`（有就用，否则 `AGENTS.md`）——这是 daluo 注入顺序里**最后**那份，
+   * 冲突以它为准；两个都没有就报错，不擅自新建（见 `规范文件候选` 那条注释）。
+   */
+  const 采纳教训 = (签名: string): Promise<{ ok: true; 回执: string } | { ok: false; error: string }> =>
+    采纳教训动作(签名, {
+      mine: (目录) => mineLessons(目录),
+      read: (路径) => readFile(路径, 'utf8'),
+      exists: async (路径) => {
+        try {
+          await access(路径)
+          return true
+        } catch {
+          return false
+        }
+      },
+      // 原子写：这个文件每轮都整份进 system，写一半崩掉会留下半截规范
+      write: async (路径, 内容) => {
+        const 临时 = `${路径}.daluo-tmp`
+        try {
+          await writeFile(临时, 内容, 'utf8')
+          await rename(临时, 路径)
+        } catch (error) {
+          await rm(临时, { force: true })
+          throw error
+        }
+      },
+      cwd,
+      sessionsDir: 会话目录Of(当前.logFile),
+    })
 
   /**
    * 导出本会话（刀26 `/export`）：**只读重放**日志（`readExportSource`，与 `/resume` 的回放同一条读法）
@@ -696,6 +734,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
       loadUsage: 读用量, // 刀25 `/cost` `/context`：读日志派生（与 `daluo usage` 同一份）
       exportSession: 导出会话, // 刀26 `/export`：只读重放 + 写 Markdown（缺省落点 `.daluo/exports/`）
       copyToClipboard: 复制会话, // 刀76 `/copy`：同一份只读重放，选中一段写进系统剪贴板
+      采纳教训, // 刀77 `/lessons` 回车：按签名重挖 + 写进规范文件的生成块
       loadTheme: 列主题,
       switchTheme: 换主题,
       // `/danger`（刀62）：确认走**同一块提问 UI**（`提问.confirm` 就是权限 ask 那条），

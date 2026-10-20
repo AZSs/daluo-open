@@ -43,7 +43,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { name: 'fork', args: '[seq]', describe: '从本会话分叉出新会话并切过去（省略 seq = 整个会话；给了就截至那条）' },
   { name: 'help', describe: '键位与命令一览' },
   // 刀75：挖掘**本工作区**会话日志里反复出现的硬失败。刻意是只读面板——写回 AGENTS.md 是另一件事
-  { name: 'lessons', describe: '从会话日志里挖反复踩的坑并给出对策（只读面板，不改任何文件）' },
+  { name: 'lessons', describe: '从会话日志里挖反复踩的坑；回车采纳一条，写进本仓规范的生成块（可回滚）' },
   { name: 'model', describe: '切换本会话的模型（落进会话日志，下一轮起生效）' },
   { name: 'new', describe: '开一个新会话（当前这个留在日志里，可用 /resume 回来）' },
   { name: 'permissions', args: '[rm <序号>|revoke <工具>]', describe: '看现在什么不被问：设置里的规则 + 本会话授予（删一条 / 撤一个）' },

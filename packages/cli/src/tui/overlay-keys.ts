@@ -142,11 +142,12 @@ export function overlayKeys(input: string, key: Key, d: OverlayKeyDeps): boolean
     if (面板态.kind === 'select' && key.backspace) { 改(dialogBackspace); return true }
     if (key.escape) { d.setDialog(null); return true }
     if (key.return) {
-      // `select` 有两种语义（`intent`）：切模型 / 换会话——面板态自己带着这个标签（见 `DialogState.intent`）
+      // `select` 有好几种语义（`intent`）：切模型 / 换会话 / 换主题 / 采纳教训——面板态自己带着这个标签
       if (面板态.kind === 'select') {
         if (面板态.intent === 'resume') d.面板.acceptSession(面板态)
         else if (面板态.intent === 'rewind') d.面板.acceptRewind(面板态)
         else if (面板态.intent === 'theme') d.面板.acceptTheme(面板态)
+        else if (面板态.intent === 'lesson') d.面板.acceptLesson(面板态)
         else d.面板.acceptModel(面板态)
       } else d.setDialog(null) // 只读面板：Enter 就是关
       return true

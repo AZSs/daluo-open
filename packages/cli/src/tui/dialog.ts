@@ -48,9 +48,10 @@ export interface DialogState {
 /**
  * 面板的「采纳」语义（见 `DialogState.intent`）：
  * `'model'` = 切本会话模型（刀16）、`'resume'` = 换会话（刀17b）、`'rewind'` = 回退到某个锚点（刀17d）、
- * `'theme'` = 换主题（刀19：写进设置，跨端同一份偏好）。
+ * `'theme'` = 换主题（刀19：写进设置，跨端同一份偏好）、`'lesson'` = 采纳一条教训写进规范文件（刀77：
+ * 值里放的是**候选签名**，采纳时按它重挖一遍找回当下那条——见 `lessons-accept.ts` 头注）。
  */
-export type DialogIntent = 'model' | 'resume' | 'rewind' | 'theme'
+export type DialogIntent = 'model' | 'resume' | 'rewind' | 'theme' | 'lesson'
 
 /** 列表可见行数（超出就开窗——面板不该长到把整屏吃掉）。 */
 export const DIALOG_ROWS = 8
@@ -119,13 +120,22 @@ export interface DialogRow {
  *   让它折行会把三列对齐与「一行一项」的窗口一起毁掉；
  * - `info` 是一份**读数**（`/status` 的日志路径就是全部价值所在）：**不裁**，但**在这里按宽折行**
  *   （刀42）、续行缩进到值列。
+ *
+ * **一个例外：`intent === 'lesson'`（刀77）**。它是 `select`，但每条的说明是「该怎么做 + 次数 +
+ * 证据（哪份会话的哪条事件）」——裁掉尾巴正好切掉证据，而那**正是唯一能让人回去核对的信息**
+ * （刀75 的判据：证据必须上屏）。所以这张表按读数折行、续行仍缩进到说明列，与 `info` 同一套折法。
+ * 代价是行数会变多：教训面板的候选本来就少（缺省最多 8 条），且它是模态的——摆不下时人可以用过滤词收窄。
  */
 export function dialogRows(state: DialogState, width?: number): DialogRow[] {
   const 命中 = matchItems(state.all, state.filter)
+  // 「教训候选」虽然是 `select`，但也按读数折（理由见上）；其余 `select` 一律裁
+  const 折行 = state.kind === 'info' || state.intent === 'lesson'
+  // **只读**与**折行**是两件事（刀77 踩到）：教训面板要折、但它可采纳、也有过滤词。
+  // 合用一个变量会让它把过滤行换成「（只读面板）」——那是个假口径（它明明能回车采纳）。
   const 只读 = state.kind === 'info'
   const 有宽 = width !== undefined && width > 0
   /**
-   * 一行文字 → 面板行。只读面板**折**、其余**裁**。
+   * 一行文字 → 面板行。要折的那些（只读面板与教训候选）**折**、其余**裁**。
    *
    * 只读面板此前是「不裁也不折，交给 ink」（刀16 的取舍：裁掉尾巴等于把路径答成半句话）。
    * 但 ink 按**盒宽**折、续行不补正文缩进 ⇒ 实帧里折出来的续行落到框的最左边
@@ -133,7 +143,7 @@ export function dialogRows(state: DialogState, width?: number): DialogRow[] {
    * 看着像框里多了一条无主的路。所以**折在来源处**，续行缩进到**值列**（`2 + 列宽`）。
    */
   const 落 = (t: string, 悬挂 = 0): DialogRow[] =>
-    (只读 && 有宽 ? wrapToWidth(t, width, 悬挂) : [有宽 ? clipToWidth(t, width) : t])
+    (折行 && 有宽 ? wrapToWidth(t, width, 悬挂) : [有宽 ? clipToWidth(t, width) : t])
       .map((text) => ({ text, selected: false }))
   const rows: DialogRow[] = 落(state.title)
   if (state.note !== '') rows.push(...落(state.note))

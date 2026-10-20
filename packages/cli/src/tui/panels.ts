@@ -161,6 +161,12 @@ export interface PanelActionDeps<Info extends SessionFace> {
    */
   copyToClipboard: (请求: 复制请求) => Promise<{ ok: true; 回执: string } | { ok: false; error: string }>
   /**
+   * 采纳一条教训（刀77）：**重挖 + 写规范文件都在装配方**（那里有会话目录与工作区根）。
+   * 入参是候选的**签名**（`失败签名()` 归一化后的失败首行）——它才是这条坑的稳定身份，
+   * 面板里的序号会因日志新增而错位（`lessons-accept.ts` 头注）。
+   */
+  采纳教训: (签名: string) => Promise<{ ok: true; 回执: string } | { ok: false; error: string }>
+  /**
    * `/context` 要的壳侧素材（刀25）：窗口 / 压缩保留窗口 / 上一轮实测。
    * **取值函数**——它是壳当下的读数（换过会话就是新会话的），闭包常量会过期。
    */
@@ -187,12 +193,18 @@ export interface PanelActions {
    */
   openUsagePanel: (kind: 'cost' | 'context') => void
   /**
-   * `/lessons`（刀75）：扫**本工作区**的会话日志，把反复踩的硬失败摆成提案面板。
+   * `/lessons`（刀75 只读 / 刀77 可采纳）：扫**本工作区**的会话日志，把反复踩的硬失败摆成提案面板。
    *
-   * 只读——面板里的候选**不会被自动写进任何文件**（写回 `AGENTS.md` 是下一刀的事），
-   * 因为那几个文件会自动进模型视野：自动改写等于自动改自己的行为规范。
+   * 落点**只有一个生成块**（`<!-- daluo:lessons:start/end -->` 之间），块外一个字节都不动，
+   * 删掉整段即回滚——因为规范文件会自动进模型视野，自动改写等于自动改自己的行为规范，
+   * 所以写入必须是可 diff、可回滚的（`lessons-doc.ts` 头注）。
    */
   lessons: () => void
+  /**
+   * 采纳 `/lessons` 面板里光标那一条（刀77）：把候选**签名**交给装配方（那边重挖 + 写规范文件）。
+   * 空态项（没挖到 / 扫不动）的 `value` 是空串，按了也不该往下走。
+   */
+  acceptLesson: (state: DialogState) => void
   /**
    * `/copy [<倒数第几条>|code|all]`（刀76）：把内容写进系统剪贴板。
    *
@@ -336,25 +348,42 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
   }
 
   /**
-   * `/lessons`（刀75）：扫**本工作区**的会话日志，把反复踩的硬失败列成提案（**只读**）。
+   * `/lessons`（刀75 只读 / 刀77 可采纳）：扫**本工作区**的会话日志，把反复踩的硬失败列成提案，
+   * 回车采纳一条写进规范文件的生成块。
    *
    * 三处口径：
    * ① **扫的是会话目录，不是当前这一份日志**——教训要跨会话才成立（同一处坑在不同会话里各踩一次，
    *    单看一份日志就只有孤例）。日志本身就躺在 `sessionsDirOf(cwd)` 里，目录 = 它的 dirname
    *    （`project-paths.ts` 的 `makeNewSessionLogFile` 保证了这一点），故不必另要一份 cwd。
    * ② **先开面板再扫**（同 `/model` `/resume` `/cost`）：读几十份 JSONL 不能让面板空着等。
-   * ③ **回填按标题认领**（`info` 面板没有 `intent` 可认，同 `/cost` `/context` 那条）：
+   * ③ **回填按 `intent` 认领**（刀77 起它是 `select` 面板了，同 `/model` `/resume` 那条）：
    *    用户若是「Esc 掉再另开一个」，回来的旧候选不塞进新面板。
+   *
+   * 形态从 `info` 换成 `select` 正是这一刀的意思：`info` 面板**不画光标**（`dialog.ts` 头注：
+   * 摆一个点不动的高亮行等于假入口）——有采纳动作就必须有可移动的光标，否则「回车采纳哪一条」
+   * 全靠猜。
    */
   const lessons = (): void => {
-    const 标题 = '教训候选'
     const 日志 = deps.currentLogFile()
     // `--no-log` 之类没有日志路径 ⇒ 没有会话目录可扫（交给纯函数给空态文案，这里不编一个路径出来）
     const 目录 = 日志 === '' ? undefined : dirname(日志)
-    deps.setPanel(openDialog('info', 标题, [], '正在扫会话日志…'))
+    deps.setPanel(openDialog('select', '教训候选', [], '正在扫会话日志…', 'lesson'))
     void loadLessons(目录).then((r) => {
-      deps.setPanel((d) => (d === null || d.kind !== 'info' || d.title !== 标题 ? d : { ...d, all: r.items, note: r.note }))
+      deps.setPanel((d) => (d === null || d.kind !== 'select' || d.intent !== 'lesson' ? d : { ...d, all: r.items, note: r.note }))
     })
+  }
+
+  /**
+   * 采纳光标那一条（刀77）：关面板 → 把签名交给装配方 → 回执打进消息区。
+   *
+   * 为什么先关面板：写盘是异步的，而面板是模态的（挡着消息区）——不关的话回执出现在一个看不见的地方。
+   * 空态项的 `value` 是空串（没挖到 / 扫不动 / 没有会话目录），按了**不**往下走：那不是一条候选。
+   */
+  const acceptLesson = (state: DialogState): void => {
+    const 项 = dialogCurrent(state)
+    deps.setPanel(null)
+    if (项 === undefined || 项.value === '') return
+    void deps.采纳教训(项.value).then((r) => deps.pour(r.ok ? r.回执 : `没采纳成：${r.error}`))
   }
 
   /**
@@ -731,5 +760,5 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
     切({ kind: 'rewind', toSeq: Number(项.value) }, '回退失败')
   }
 
-  return { openModelPanel, openSessionPanel, openRewindPanel, openThemePanel, openUsagePanel, lessons, 复制, newSession, fork, rewind, rename, compact, theme, danger, allowDir, permissions, 导出, acceptModel, acceptSession, acceptRewind, acceptTheme }
+  return { openModelPanel, openSessionPanel, openRewindPanel, openThemePanel, openUsagePanel, lessons, acceptLesson, 复制, newSession, fork, rewind, rename, compact, theme, danger, allowDir, permissions, 导出, acceptModel, acceptSession, acceptRewind, acceptTheme }
 }
