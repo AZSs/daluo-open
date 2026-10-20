@@ -20,31 +20,45 @@ import { useEffect, useState } from 'react'
 
 import type { TuiModel } from './screen.ts'
 
-/** 状态栏要的那一个数：工具名 + 已经跑了多少毫秒。 */
+/** 状态栏要的那几个数：工具名 + 已经跑了多少毫秒 + **同时在跑几个**（刀89）。 */
 export interface RunningToolReadout {
   name: string
   ms: number
+  /** 同时在跑的条数。`> 1` 时状态栏必须说出来（否则「一个跑了 9 秒」与「三个在跑」写法相同）。 */
+  count: number
 }
 
 /**
- * 从消息模型里读出「正在跑的那一个工具」。
+ * 从消息模型里读出「正在跑的工具」（刀85；刀89 改成数全部、报**最久的那个**）。
  *
- * **取最后一条**：并行工具调用（core 会一次派好几个）时用户最关心的是「最近起的那个」，
- * 也是屏上最靠下的那一行——报最老的那个反而会让人以为卡在了早就不动的那一步。
+ * **为什么报最久的**：core 的工具**当前全并行**（`isConcurrencySafe` 那一栏「本基不接线」），
+ * 所以「三个一起跑」是常态而不是边角。旧实现取**最后一条**，代价是每完成一个就换一个人报，
+ * 读数从 `3.0s` 直接跳到 `9.0s`（实测：A 起于 1s、B 3s、C 9s，C 完成那一刻屏上从 `grep 3.0s`
+ * 变成 `read_file 9.0s`）——**数字变大 = 看起来像时间倒流**，而刀85/86 放这个读数的全部意义
+ * 就是「它在单调地走」。报**最早起的那个**，读数就一直单调；换人也只发生在「那个完成了」时，
+ * 且方向是变小（语义清楚：最久的那个结束了，现在最久的是这个）。
+ * 旧注释担心的「让人以为卡在早就不动的那一步」不成立：它还在 running，就没完成。
  *
- * 三种情形都给 `undefined`（口径同「没量到就不显示」）：没有 running 的工具行、
- * 那一行没有 `toolStartedAt`（旧数据/别的宿主）、时间戳在未来（时钟回拨）——`ms` 夹到 0 也行，
- * 但那说明数据本来就不对，不如不报。
+ * **为什么要 `count`**：只报一个名字时，「3 个并行」和「1 个」在屏上是同一句 `⏱ bash 3.4s`——
+ * 用户看不出还有两个在跑（本仓刀43 的老账：读数要能自己说清口径）。
+ *
+ * 给 `undefined` 的情形（口径同「没量到就不显示」）：没有 running 的工具行、
+ * running 行缺 `toolStartedAt`（旧数据/别的宿主，**那条也不计入 `count`**——计数与耗时必须
+ * 覆盖同一批行，否则屏上会报一个数不出来的数）、时间戳在未来（时钟回拨；`ms` 夹到 0 也行，
+ * 但那说明数据本来就不对，不如不报）。
  */
 export function runningToolReadout(model: TuiModel, now: number): RunningToolReadout | undefined {
-  for (let i = model.entries.length - 1; i >= 0; i--) {
-    const e = model.entries[i]
+  let 最久: { name: string; startedAt: number } | undefined
+  let count = 0
+  for (const e of model.entries) {
     if (e === undefined || e.role !== 'tool' || e.toolStatus !== 'running') continue
-    if (e.toolName === undefined || e.toolStartedAt === undefined) return undefined
-    const ms = now - e.toolStartedAt
-    return ms >= 0 ? { name: e.toolName, ms } : undefined
+    if (e.toolName === undefined || e.toolStartedAt === undefined) continue
+    count += 1
+    if (最久 === undefined || e.toolStartedAt < 最久.startedAt) 最久 = { name: e.toolName, startedAt: e.toolStartedAt }
   }
-  return undefined
+  if (最久 === undefined) return undefined
+  const ms = now - 最久.startedAt
+  return ms >= 0 ? { name: 最久.name, ms, count } : undefined
 }
 
 /**

@@ -327,6 +327,27 @@ const server = createServer((req, res) => {
         finish = 'tool_calls'
       }
     }
+    if (mode === 'tool-parallel') {
+      // 刀89：一次回**两个** tool_calls（core 的工具当前全并行），且两条都真的跑几秒——
+      // 状态栏「⏱ 2 个」要有一个够长的窗口才抓得住（第一条 3s、第二条 5s ⇒ 前 3 秒都在跑）。
+      // 判的是「个数」这件事实，与两条各自跑多久无关；之所以还要它们真跑，是因为太快的话
+      // 并行窗口只有几毫秒，`waitFor` 抓不到（刀84 踩过「抓不住某一瞬」）。
+      let 有工具结果 = false
+      try { 有工具结果 = JSON.parse(body).messages.some((m) => m.role === 'tool') } catch { 有工具结果 = false }
+      if (!有工具结果) {
+        message = {
+          role: 'assistant',
+          content: '并行跑两条',
+          tool_calls: [
+            { id: 'par1', type: 'function', function: { name: 'bash', arguments: JSON.stringify({ command: 'sleep 3' }) } },
+            { id: 'par2', type: 'function', function: { name: 'bash', arguments: JSON.stringify({ command: 'sleep 5' }) } },
+          ],
+        }
+        finish = 'tool_calls'
+      } else {
+        message = { role: 'assistant', content: '两条都跑完了。' }
+      }
+    }
     if (mode === 'tool-big') {
       let 有工具结果 = false
       try { 有工具结果 = JSON.parse(body).messages.some((m) => m.role === 'tool') } catch { 有工具结果 = false }

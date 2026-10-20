@@ -171,19 +171,30 @@ describe('刀14 状态栏（纯函数）', () => {
    */
   describe('运行中工具的耗时（刀85）', () => {
     it('★ 文案：工具名 + 已跑多久，时间与「上轮」用同一个印法', () => {
-      expect(runningToolSegment({ name: 'bash', ms: 3400 })).toBe('⏱ bash 3.4s')
-      expect(runningToolSegment({ name: 'bash', ms: 340 })).toBe('⏱ bash 340ms')
-      expect(runningToolSegment({ name: 'bash', ms: 75_000 })).toBe('⏱ bash 1m15s')
+      expect(runningToolSegment({ name: 'bash', ms: 3400, count: 1 })).toBe('⏱ bash 3.4s')
+      expect(runningToolSegment({ name: 'bash', ms: 340, count: 1 })).toBe('⏱ bash 340ms')
+      expect(runningToolSegment({ name: 'bash', ms: 75_000, count: 1 })).toBe('⏱ bash 1m15s')
     })
 
     it('长工具名裁到 16 列（`mcp__x__y` 那种会把整行吃掉，而这段不是必留项）', () => {
-      const 段 = runningToolSegment({ name: 'mcp__a-very-long-server__some_tool', ms: 1000 })
+      const 段 = runningToolSegment({ name: 'mcp__a-very-long-server__some_tool', ms: 1000, count: 1 })
       expect(stringWidth(段)).toBeLessThanOrEqual(stringWidth('⏱ ') + 16 + 1 + stringWidth('1.0s'))
       expect(段.endsWith('… 1.0s')).toBe(true)
     })
 
+    /**
+     * **刀89**：core 的工具当前全并行 ⇒「三个一起跑」是常态。只印一个名字时，
+     * 「1 个跑 9 秒」与「3 个一起跑」在屏上是同一句 `⏱ bash 9.0s`——个数得说出来。
+     */
+    it('★ 多个并行时先说个数（耗时是最久的那个）：`⏱ 3 个 · bash 12.0s`', () => {
+      expect(runningToolSegment({ name: 'bash', ms: 12_000, count: 3 })).toBe('⏱ 3 个 · bash 12.0s')
+      expect(runningToolSegment({ name: 'bash', ms: 900, count: 2 })).toBe('⏱ 2 个 · bash 900ms')
+      // 单个**不加**「1 个」：老文案不为「只有一个」多印两个字（那是最常见的情形）
+      expect(runningToolSegment({ name: 'bash', ms: 3400, count: 1 })).toBe('⏱ bash 3.4s')
+    })
+
     it('★ 位置：排在 `↕` 之后、后台之前（都是「此刻」的事实）；窄屏时比 ctx/plan/token 更晚被丢', () => {
-      const 素材: StatusInput = { ...全素材, scroll: { top: 11, height: 22, total: 128 }, running: { name: 'bash', ms: 3400 } }
+      const 素材: StatusInput = { ...全素材, scroll: { top: 11, height: 22, total: 128 }, running: { name: 'bash', ms: 3400, count: 1 } }
       expect(statusLine(素材)).toBe('m · 空闲 · ↕ 12–33/128 · ⏱ bash 3.4s · ctx 12k/128k (10%) · plan off · ↑12k ↓456 tok · ⎇ main ±2 · 上轮 3.4s · $0.0123')
       // 宽度只够「必留 + ↕」时：running 与 ctx/plan/token 一起被丢，但**不许**把 ↕ 挤掉
       const 窄 = stringWidth('m · 空闲 · ↕ 12–33/128')
