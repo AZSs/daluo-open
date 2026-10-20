@@ -44,6 +44,7 @@ import { 贴图能力 } from './paste-image.ts'
 import { helpLines, parseCommand } from './commands.ts'
 import { panelWindow, scrollPanel } from './panel.ts'
 import { matchHistory, searchHint, searchPreview, type SearchState } from './history-search.ts'
+import { useBodySearch } from './body-search.ts'
 import { applyMention } from './files.ts'
 import { dialogMove, openDialog, type DialogItem, type DialogState } from './dialog.ts'
 import { panelActions, type SwitchPayload } from './panels.ts'
@@ -283,15 +284,9 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    * 的 `/theme`，`/help` 从手边滑走）。↑↓/翻页不动文本，所以只按「文本变了」归零。
    */
   useEffect(() => { setMenuIdx(0) }, [输入原文])
-  /**
-   * 候选表一屏摆几行（刀56）：**按终端高度给**，不拍死 6 行——把列表让出屏幕等于又把
-   * 「还有哪些命令」藏回去。算完留出消息区（24 行终端给 9 行候选 ⇒ 消息区还有 7 行）。
-   */
+  /** 候选表一屏摆几行（刀56）：**按终端高度给**，不拍死 6 行——把列表让出屏幕等于又把更多藏回去。 */
   const 候选上限 = Math.max(4, Math.min(12, Math.floor(termRows / 2) - 3))
 
-  // 搜索提示行（刀12）：文案在 `history-search.ts` 的 `searchHint`（刀73b 搬出去腾预算）。
-  const 搜索匹配 = search === null ? [] : matchHistory(historyRef.current, search.query)
-  const 搜索行 = search === null ? null : searchHint(search, 搜索匹配.length)
 
   const win = editorWindow(editor)
   // 模态层开着时输入区与补全列表**都不画**（模态就是「别的都不能动」）——于是它们占的行
@@ -304,8 +299,17 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   // 候选表的可视窗口：**和 `menuView` 里画的那份同一个算式**（`menuWindow`）——画出来的行数与
   // 算出来的必须一致，否则消息区会被顶出屏幕（刀29 踩过；刀56 开窗后「上面/下面还有 N 条」
   // 那两行也必须算进来）。
+  // 消息区搜索（刀82）：`Ctrl+F` 找一句话。状态机整个在 `body-search.ts`，这里只接线。
+  const 体搜 = useBodySearch({
+    model, 主题, 内容宽, 高: () => height,
+    落滚动: (n) => setModel((m) => ({ ...m, scrollTop: n.scrollTop, follow: n.follow })),
+  })
+  // 同一个位置只有一个提示（刀12/刀82）：历史搜索开着时是它，否则是体搜（两者互斥）。
+  const 搜索行 = search === null ? 体搜.提示行 : searchHint(search, matchHistory(historyRef.current, search.query).length)
   const menuWin = menuWindow(items.length, menuCur, 候选上限)
-  const menuRows = 面板开 || 提问中 ? 0 : menuOpen
+  // 搜索打开时先让给搜索提示行（两处——算行数/画——必须同一个条件，否则消息区被顶掉一行）。
+  const 候选表开 = menuOpen && 体搜.提示行 === null
+  const menuRows = 面板开 || 提问中 ? 0 : 候选表开
     ? menuWin.end - menuWin.start + (menuWin.上 > 0 ? 1 : 0) + (menuWin.下 > 0 ? 1 : 0)
     : (索引中 || 搜索行 !== null ? 1 : 0)
   // 上面这个算式**按一项一行**数（刀29 之前它只是意图，不是事实：80 列下说明折行，6 条候选实占
@@ -640,6 +644,9 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     // `overlay-keys.ts`；返回 `true` = 这一键已被浮层处置，返回 `false` = 与浮层无关，照常往下走。
     // 编号沿用拆分前的那一套（这里是 ⓪′/⓪/①/②/⑤），所以下面从 **③** 接着数、**没有 ⑤**。
     // 这里只交**当下**这一版的读数与写入点（闭包常量会过期，所以历史给的是 getter）。
+    // ⓪⁻ 消息区搜索（刀82）：**排在所有浮层之前**——它是模态，漏下去的键会改草稿。
+    if (体搜.分派(input, key)) return
+
     if (overlayKeys(input, key, {
       height,
       // 帮助面板折行后的**真行数**与渲染同源（`helpLines(内容宽)`）：`↑↓`/`PgUp` 的滚动上限读它
@@ -697,6 +704,8 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     // `?` **只在输入为空时**才吞——用户在打「这个怎么用?」时敲下的 `?` 必须是个问号
     //（同一条「只在真有可操作对象时才吞键」不变量的另一面：没有草稿要保护，才轮得到 `?`）；
     // `Ctrl+O` 改的是消息区、不产生任何输入，故不看输入是否为空（它不动输入区，吞不吞都一样）。
+    // `Ctrl+F` 搜消息区（刀82）：**不看草稿是否为空**——它不动输入区（同 `Ctrl+O`）。
+    if (key.ctrl && input === 'f') { 体搜.打开(); return }
     if (key.ctrl && input === 'o') { setModel(toggleFolds); return }
     if (input === '?' && editorEmpty(editor)) { setHelpTop(0); return }
 
@@ -754,7 +763,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   // 帮助窗口、消息模型），不碰组件里那一堆 state。这里只做「谁让位给谁」的接线：
   // 模态层优先（顶掉消息区**连输入区一起**），其次帮助面板，再是候选表 / 搜索行。
   const body = bodyView({ dialog, helpOpen, help, model: { ...model, 身份: 落款 }, height, 宽: 内容宽, 主题 })
-  const menu = menuView({ 让位: 面板开 || 提问中, 候选中: menuOpen, items, cur: menuCur, 行上限: 候选上限, 索引中, 搜索行, 宽: 内容宽 }, 主题)
+  const menu = menuView({ 让位: 面板开 || 提问中, 候选中: 候选表开, items, cur: menuCur, 行上限: 候选上限, 索引中, 搜索行, 宽: 内容宽 }, 主题)
   // 提问块占**输入区的位置**（见 `chrome.ts` 的 `promptView`）：消息区仍在上面，
   // 输入区与候选表让位——它是一条「现在必须由你说话」的通道，背后没有草稿要保护。
   const prompt = 提问中 && pending !== null && 答 !== null ? promptView(pending, 答, 内容宽, 正文上限, 主题) : []
