@@ -11,6 +11,7 @@ import { matchBashRules, tokenizeCommand, type BashRule } from './bash-rules.ts'
 import { inspectBashEscape, isWithinDir } from './bash-escape.ts'
 import { 扫描命令, 可自动放行段, type 命令段 } from './bash-command-scan.ts'
 import { 命中危险参数 } from './unsafe-flags.ts'
+import { 命中权限规则, 规则描述, type PermissionRule, type 规则事实 } from './permission-rules.ts'
 import { permissionOptionsFor, type RiskLevel } from './permission-options.ts'
 import { EDIT, EXIT_PLAN_MODE, MULTIEDIT, WRITE_FILE } from './tools/names.ts'
 import { 执行基点 } from '../session/working-directory.ts'
@@ -54,6 +55,17 @@ export interface PolicyConfig {
    * 与 `skillRoots` 是同一份事实——装配时自动并入，产品不必写两遍（分两处写必然漂）。
    */
   readOnlyRoots?: readonly string[]
+  /**
+   * **用户权限规则表**（`spec/permission-response.md` 演进「刀66」）。
+   *
+   * 两态语义、deny 优先、判不准就不命中，都在 `agent/permission-rules.ts` 的头注里。
+   * 这里只说**它插在哪**：
+   * - `deny` 一侧在**函数最前面**（比任何自动放行都严，含 plan 模式的只读放行）；
+   * - `allow` 一侧在 `问()` 这个**唯一收口**上 —— 于是它只能把「本来要问的」变成放行，
+   *   **撬不动任何 `return { kind: 'deny' }`**（禁命令 / 逃逸 / 跨根写 / 凭据短名单 / plan 只读
+   *   的拒都在 `问()` 之前 return 掉了）。这条不是靠各处记得，是结构性保证。
+   */
+  rules?: readonly PermissionRule[]
 }
 
 /**
@@ -239,6 +251,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
   const forbidden = config.forbiddenCommands ?? DEFAULT_FORBIDDEN
   const askPaths = config.ask?.paths ?? []
   const askCommands = config.ask?.commands ?? []
+  const 规s = config.rules ?? []
   const getProfile = config.getProfile ?? (() => config.profile ?? 'danger-full')
   return (exec) => {
     const input = (exec.input ?? {}) as Record<string, unknown>
@@ -251,6 +264,23 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
      * **不随切目录变**；越界候选在 `执行基点()` 里 fail-closed 落回边界根。
      */
     const 基点 = 执行基点(exec.工作目录, config.cwd)
+
+    /**
+     * 规则表这次要匹配的事实（**只在这一处构造**：放行侧与拒绝侧看同一份，
+     * 分开构造必然漂——「deny 命中的那条」与「allow 命中的那条」是两份不同的解读时，用户没法推理）。
+     */
+    const 事实: 规则事实 = { toolName: exec.toolName, ...(exec.meta !== undefined ? { meta: exec.meta } : {}), input: exec.input, 基点 }
+    /**
+     * **用户规则表的拒绝一侧**（刀66）：放在最前面 = 比任何自动放行都严。
+     *
+     * 为什么允许用户「比缺省更严」：收紧是安全方向，且它是**用户自己**写的边界
+     * （`{action:'deny', tool:'web_fetch'}` 这种「这个工具我不许你用」没有别的表达处）。
+     * 反向（用 allow 放宽）只在 `问()` 上生效——见那里的三条注释。
+     */
+    const 拒 = 命中权限规则(规s, 事实, 'deny')
+    if (拒 !== undefined) {
+      return { kind: 'deny', reason: `命中你的权限规则（${规则描述(拒)}）` }
+    }
 
     /**
      * ask 的**唯一收口**（`spec/permission-response.md` 决策 1）：所有 ask 生成点都经这里，
@@ -267,6 +297,21 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       askInput: unknown,
       opts: { 可会话记忆: boolean; 风险档: RiskLevel; 受沙箱保护?: boolean },
     ): PreExecuteOutcome => {
+      /**
+       * **用户规则表的放行一侧**（刀66）：命中一条 `allow` 规则 ⇒ 直接放行，一次都不问。
+       *
+       * 两个结构性的「不放大」：
+       * ① 位置在 `问()` 里 —— 所有硬墙（禁命令 / 逃逸 / 跨根写 / 凭据短名单 / plan 只读的拒）
+       *    都在调 `问()` **之前** return 掉了，规则够不着它们；
+       * ② 只对 `可会话记忆` 的 ask 生效 —— 声明「不可记忆」的两处（plan 只读约束、交互式终端）
+       *    于是**机械地**不会被一条规则撬开，不必在这里再列一遍它们的名字。
+       *
+       * 放行用的是 `askInput`（= 批准后本来要执行的那份，bash 的沙箱/cwd 已在里面），
+       * 与「用户点了允许一次」逐字等价。
+       */
+      if (opts.可会话记忆 && 命中权限规则(规s, 事实, 'allow') !== undefined) {
+        return { kind: 'allow', input: askInput }
+      }
       const 允许改写 = exec.meta?.shell === true
       /**
        * 风险档（`spec/permission-response.md` 演进 S-03）——**请求方声明**，随 ask 上 wire。

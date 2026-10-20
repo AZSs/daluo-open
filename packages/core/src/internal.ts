@@ -164,6 +164,7 @@ export * from './authorization/ledger.ts'
 export * from './authorization/env-passthrough.ts'
 export * from './authorization/session-grants.ts'
 export * from './agent/permission-options.ts'
+export * from './agent/permission-rules.ts'
 export * from './session/in-process-state.ts'
 export * from './session/corruption-policy.ts'
 // `daluo doctor`（`spec/doctor.md`，`G8-07`/`G8-08`）要用的两张**真源表**：
