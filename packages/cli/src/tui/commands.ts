@@ -33,6 +33,8 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { name: 'clear', describe: '清空消息区（会话日志不受影响）' },
   { name: 'compact', describe: '压缩会话历史（发给模型的那份；屏上对话与日志事件都不动）' },
   { name: 'context', describe: '上下文读数：窗口 / 当前压力 / 上一轮实测 / 压缩保留窗口（只读面板，读会话日志）' },
+  // 刀76：屏上拖选只够这一屏（alt screen 没 scrollback、鼠标上报还抢拖动），按内容复制才够用
+  { name: 'copy', args: '[<倒数第几条>|code|all]', describe: '复制内容到系统剪贴板：最后一条回复 / 倒数第几条 / 代码块 / 整份转写' },
   // 描述要与旁边那些**一样长**：帮助面板一行一条，长了就折行，把下面的键位表顶出首屏（刀62）
   { name: 'danger', args: '[on|off]', describe: '危险模式：绕过 Guardian 审查、档位钉 danger-full（本会话，要先确认）' },
   { name: 'cost', describe: '本会话花销：按模型拆的费用 / 累计 token / 轮次（只读面板；没配定价就只报 token）' },
@@ -60,7 +62,7 @@ export const KEY_BINDINGS: readonly { keys: string; action: string }[] = [
   { keys: '↑ / ↓', action: '编辑区内走光标；到头则翻输入历史；模态面板（/model、/resume、/rewind、/theme、/status）里移动候选' },
   { keys: '← / →', action: '光标移动（可跨行）' },
   { keys: 'PgUp / PgDn', action: '消息区整页上下；模态面板里翻一屏候选' },
-  { keys: '滚轮 / 触控板', action: '消息区一格 3 行（帮助面板与模态面板里滚它们自己）；开了上报后要**拖选复制**请按住 Shift' },
+  { keys: '滚轮 / 触控板', action: '消息区一格 3 行（帮助面板与模态面板里滚它们自己）；开了上报后要**拖选复制**请按住 Shift（按内容复制用 /copy）' },
   { keys: 'Ctrl+U / Ctrl+D', action: '输入非空：删到行首 / 前向删除；为空：消息区半页' },
   { keys: 'Ctrl+A / Ctrl+E', action: '行首 / 行尾' },
   { keys: 'Ctrl+K / Ctrl+W', action: '删到行尾 / 删前一个词' },

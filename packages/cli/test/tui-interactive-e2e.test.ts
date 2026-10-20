@@ -1,6 +1,6 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -3499,6 +3499,69 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       expect(await readFile(join(会话目录, 's-a.jsonl'), 'utf8'), '★ 只读：被挖的日志一个字节不变').toBe(前A)
       expect(await readFile(join(会话目录, 's-b.jsonl'), 'utf8'), '★ 只读：被挖的日志一个字节不变').toBe(前B)
       expect(existsSync(join(cwd, 'AGENTS.md')), '★ 这一刀不落盘：写回是下一刀的事').toBe(false)
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 180_000)
+})
+
+/**
+ * **复制到剪贴板（刀76）**：`/copy` 真把内容写进「系统剪贴板」。
+ *
+ * pty 里没有真剪贴板，也不该去动用户手上那份（测试冲掉用户剪贴板是副作用）——所以在 `PATH` 前面
+ * 摆一个**假的 `pbcopy`**（`cat > $DALUO_TEST_CLIP`），让程序像在真机上一样调它。
+ * 这样判据落在**那个文件的内容**上：屏上出现「已复制」只说明它在说话，**剪贴板里真有那段话**才算。
+ *
+ * 三条判据：
+ * ① `/copy` 落的是**原文**（带 ``` 围栏——复制的是 markdown 源，不是渲染后的样子）；
+ * ② `/copy code` 只落代码（围栏与正文都不带），且**换了内容**（不是把上一步的结果又写一遍）；
+ * ③ 回执说清「复制了什么 · 几行几字」与用的哪个工具。
+ */
+describe('复制到剪贴板：/copy 真的写进剪贴板（刀76）', () => {
+  it('★ `/copy` 落最后一条回复的原文；`/copy code` 只落代码块', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const 假bin = join(await tempDir(), 'bin')
+    await mkdir(假bin, { recursive: true })
+    const 剪贴板 = join(await tempDir(), 'clip.txt')
+    const 假pbcopy = join(假bin, 'pbcopy')
+    await writeFile(假pbcopy, '#!/bin/sh\ncat > "$DALUO_TEST_CLIP"\n', 'utf8')
+    await chmod(假pbcopy, 0o755)
+
+    const mock = await startMock('md')
+    const tui = startTui(cwd, home, mock.port, {
+      PATH: `${假bin}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+      DALUO_TEST_CLIP: 剪贴板,
+    })
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
+
+      // 先问一句，拿到一条**带代码块**的回复（mock 的 `md` 模式：一段长正文 + ```ts 里的 MARK31）
+      tui.write('给我一段 markdown')
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('M31段落'), 30_000, '回复上屏')
+
+      tui.write('/copy')
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('已复制最后一条回复的正文'), 20_000, '复制回执')
+      const 原文 = await readFile(剪贴板, 'utf8')
+      expect(原文, '★ 剪贴板里是那段正文').toContain('M31段落')
+      expect(原文, '★ 原文含围栏（复制的是 markdown 源，不是渲染结果）').toContain('```ts')
+      expect(原文, '★ 代码那行也在').toContain('const MARK31')
+      expect(tui.screen(), '回执要说清复制了什么、多长').toMatch(/已复制最后一条回复的正文（\d+ 行 · \d+ 字）到剪贴板（pbcopy）/)
+
+      tui.write('/copy code')
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('已复制最后一条回复的代码块'), 20_000, '代码块回执')
+      const 代码 = await readFile(剪贴板, 'utf8')
+      expect(代码, '★ 只落代码').toContain('const MARK31')
+      expect(代码, '★ 正文一个字都不带').not.toContain('M31段落')
+      expect(代码, '★ 围栏也去掉').not.toContain('```')
     } finally {
       tui.kill()
       mock.close()
