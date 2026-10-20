@@ -666,6 +666,9 @@ export async function tuiChat(argv: string[]): Promise<void> {
       confirm: 提问.confirm,
       isDanger: s.isDanger,
       setDanger: s.setDanger,
+      // `/allow-dir`（刀64）：可读根同样是会话装配那份可变状态（推一个进去，下一次 dispatch 即生效）
+      readRoots: s.readRoots,
+      allowReadRoot: s.allowReadRoot,
       initialVim: 起手键位, // vim 按键模式（刀24）
       switchVim: 换键位,
       run,

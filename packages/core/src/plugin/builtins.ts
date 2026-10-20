@@ -16,6 +16,7 @@
  * 所以 server 多给 `ask`、CLI 多给 `getProfile` 这种事变成**配置差异**而不是**代码分叉**）。
  */
 import type { Context } from '@daluo/cordis'
+import { createDoomLoopListener } from '../agent/doom-loop.ts'
 import { createGuardianListener } from '../agent/guardian.ts'
 import { createPolicy, type PolicyConfig } from '../agent/policy.ts'
 import { applyPostExecuteDiag } from '../lsp/diagnostics.ts'
@@ -64,8 +65,25 @@ export function guardianEntry(
   }
 }
 
-/** 后置诊断插件（挂在 `tools/post-execute`），只在 probe 可用（LSP 装配成功）时挂。 */
-export function afterEditDiagEntry(probe: DiagnosticsProbeFn): PluginEntry {
+/**
+ * 重复调用检测插件（挂在 `tools/execute`，刀63）：同一个工具同一份入参连续第 3 次执行前问人一句。
+ *
+ * 和 guardian 的差别：它**不需要 LLM**（机械判等），也**不看风险等级**——重复的只读调用同样该拦，
+ * 因为死循环的代价是账单与时间，不是文件被改。缺 `confirm`（headless）时 fail-closed 回 error。
+ */
+export function doomLoopEntry(confirm?: (question: string) => Promise<boolean>): PluginEntry {
+  return {
+    id: 'doom-loop',
+    plugin: {
+      name: 'doom-loop',
+      apply(ctx: Context) {
+        ctx.on('tools/execute', createDoomLoopListener(confirm === undefined ? {} : { confirm }))
+      },
+    },
+  }
+}
+
+/** 后置诊断插件（挂在 `tools/post-execute`），只在 probe 可用（LSP 装配成功）时挂。 */export function afterEditDiagEntry(probe: DiagnosticsProbeFn): PluginEntry {
   return {
     id: 'after-edit-diag',
     plugin: {
@@ -91,22 +109,34 @@ export interface DecisionEntriesInput {
   guardianConfirm?: (question: string) => Promise<boolean>
   /** 本会话是否还在审查（刀62，缺省一直审查）：危险模式在 TUI 里开关时由壳给这个回调。 */
   guardianEnabled?: () => boolean
+  /**
+   * 重复调用检测的人工确认通道（刀63）：不给 = 无通道入口，第 3 次相同调用直接回 error。
+   * 与 guardian 的两个字段一样是**壳给的**，不是这里猜的。
+   */
+  doomLoopConfirm?: (question: string) => Promise<boolean>
   /** 给了就挂后置诊断（缺省不挂：LSP 未装配时没有 probe）。 */
   afterEditDiag?: DiagnosticsProbeFn
 }
 
 /**
- * 三个内置条目的相对顺序：policy → guardian → after-edit-diag（同事件内才有意义，见下）。
+ * 内置条目的相对顺序：policy → doom-loop → guardian → after-edit-diag（同事件内才有意义，见下）。
  *
  * **注意它排在哪不等于它先跑**（2026-09-16 真跑+实验纠正）：cordis 的 waterfall 是**短路**语义——
  * listener 不调 `next()` 而直接 `return`，链就停在那里（`packages/cordis/src/events.ts:238-246`）。
  * `createPolicy` 正是直接 return 的，所以**任何注册在它之后的 `tools/pre-execute` 监听器都收不到事件**。
  * 因此装配顺序必须把**用户插件放在 policy 之前**（见 `assembly.ts` 的头注记），
- * 这里只保证内置三条之间、以及同事件内的相对次序（guardian 挂 `tools/execute`、diag 挂
- * `tools/post-execute`，与 policy 不同事件，位置无关）。
+ * 这里只保证内置几条之间、以及同事件内的相对次序（doom-loop 与 guardian 都挂 `tools/execute`，
+ * 先注册的是**外层**：`events.ts:239-247` 的 `cbs.shift()` 从队首开始，所以 doom-loop 先跑；
+ * diag 挂 `tools/post-execute`，与它们不同事件，位置无关）。
  */
 export function decisionEntries(input: DecisionEntriesInput): PluginEntry[] {
   const entries: PluginEntry[] = [policyEntry({ enableBashSandbox: true, ...input.policy, cwd: input.cwd })]
+  /**
+   * doom-loop **排在 guardian 前面**（同事件，先注册 = 外层先跑）：循环与风险无关，重复的只读调用
+   * 走不到 guardian，排里层就永远拦不住它；反过来 guardian 先问的话，用户会先挨一次 LLM 审查再被问
+   * "你在重复"。顺序是行为，不是口味。
+   */
+  entries.push(doomLoopEntry(input.doomLoopConfirm))
   if (input.guardianLlm !== undefined) {
     entries.push(guardianEntry(input.guardianLlm, input.guardianConfirm, input.guardianEnabled))
   }

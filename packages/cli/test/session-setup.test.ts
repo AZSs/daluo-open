@@ -1,9 +1,9 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { SESSION_COMPACT_BUDGET } from '@daluo/core'
+import { AgentRunner, EventLog, LlmClient, SESSION_COMPACT_BUDGET } from '@daluo/core'
 import { loadSettingsSync, saveSettings, setSetting, SETTING_PRICING_MODELS } from '@daluo/core/internal'
 import { createConfirmChannel, dangerModeFromEnv, pluginLoadDeadlineMsFromEnv, setupSession } from '../src/cli-shared.ts'
 
@@ -359,6 +359,151 @@ describe('危险模式（DALUO_DANGER，刀57）', () => {
       expect(s.escalation, 'danger-full 无档可升，不需要升级器').toBeUndefined()
       expect(行.join('\n'), '★ 改安全面必须出声').toMatch(/危险模式（DALUO_DANGER=1）/)
       expect(行.join('\n'), '说清还留着什么，别让人以为「什么都不设防」').toMatch(/policy 硬墙/)
+    } finally {
+      await s.assembly.close()
+      await s.decision.fiber.dispose()
+    }
+  })
+})
+
+/**
+ * **显式加只读根**（刀64，`/allow-dir`）：`readRoots()` 列出当下可读的那几份，`allowReadRoot` 加一个。
+ *
+ * 上游两家都有这件事（claudecode 的 `/add-dir`、opencode 的 `external_directory`），而本仓此前
+ * 只有一条出路：重启并改 `DALUO_SKILL_ROOTS`。真实现场是那句「仍被拒（路径在允许工作目录之外）」。
+ *
+ * 判据钉两件**真值**（不是「函数被调用了」）：
+ * ① 加之前跨根读**不静默放行**（policy 问一句；没人可问就拒）；
+ * ② 加之后**同一个读真放行**、而**写仍旧拒**——「只加读」这句话得能验，否则它就是一句文案。
+ */
+describe('显式加只读根（刀64 /allow-dir）', () => {
+  /** 假 LLM：只发一次指定的工具调用，然后收尾。 */
+  function 发一次(toolName: string, args: Record<string, unknown>): LlmClient {
+    let n = 0
+    const fetchMock = (async () => {
+      n += 1
+      const message = n === 1
+        ? {
+            role: 'assistant', content: '动手',
+            tool_calls: [{ id: 'c1', type: 'function', function: { name: toolName, arguments: JSON.stringify(args) } }],
+          }
+        : { role: 'assistant', content: '完了' }
+      return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: n === 1 ? 'tool_calls' : 'stop', message }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }) as unknown as typeof fetch
+    return new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+  }
+
+  /** 跑一轮，返回工具结果的 output（error 或文件内容都在里面）。 */
+  async function 跑一轮(
+    s: Awaited<ReturnType<typeof setupSession>>,
+    cwd: string,
+    path: string,
+    askUser?: (q: string) => Promise<boolean>,
+    toolName = 'read_file',
+  ): Promise<{ output: unknown; 问题: string[] }> {
+    const 问题: string[] = []
+    const logFile = join(await tempDir(), 's.jsonl')
+    const args = toolName === 'read_file' ? { path } : { path, content: 'x\n' }
+    await new AgentRunner().run({
+      prompt: '动手', sessionId: 's1', logFile, llm: 发一次(toolName, args),
+      decision: s.decision, tools: [...s.tools],
+      ...(askUser === undefined ? {} : { askUser: async (q: string) => { 问题.push(q); return askUser(q) } }),
+      requireGoalCompletion: false,
+      requireVerifiedCompletion: false,
+    })
+    const log = await EventLog.restore(logFile)
+    const e = log.snapshot().find((ev) => ev.type === 'tool/result')
+    return { output: e?.type === 'tool/result' ? e.output : undefined, 问题 }
+  }
+
+  it('★ 加之前跨根读要问（问句说明它在工作目录之外）；加之后**真放行**，且写仍旧拒', async () => {
+    const cwd = await tempDir()
+    const 外部 = await tempDir()
+    const 目标 = join(外部, 'note.txt')
+    await writeFile(目标, 'OUTSIDE\n', 'utf8')
+    const s = await setupSession({ cwd, env: { ...ENV, DALUO_PROFILE: 'workspace' }, sessionId: 's1', configHome: await tempDir() })
+    try {
+      // ① 加之前：有人可问 ⇒ 问一句；问句必须点明「工作目录之外」与那条绝对路径
+      const 前 = await 跑一轮(s, cwd, 目标, async () => false)
+      expect(前.问题, '跨根读此前是硬拒，刀60 起改成问一句').toHaveLength(1)
+      expect(前.问题[0]).toContain('工作目录之外')
+      expect(前.问题[0]).toContain(目标)
+      expect(JSON.stringify(前.output), '拒绝 ⇒ 没读到内容').not.toContain('OUTSIDE')
+
+      // ② 加进去（只本会话）：列表里看得见，且**下一个 dispatch 就生效**（不重装配、不重启）
+      const r = await s.allowReadRoot(外部)
+      expect(r.文件, '没要 --save 就不该写设置').toBeUndefined()
+      expect(s.readRoots(), '新加的在列表里').toContain(外部)
+      const 后 = await 跑一轮(s, cwd, 目标, async () => { throw new Error('不该问了') })
+      expect(后.问题, '★ 加进来之后不该再问（它现在在可及根里）').toEqual([])
+      expect(JSON.stringify(后.output), '★ 真读到了内容').toContain('OUTSIDE')
+
+      // ③ 「只加读」得能验：同一个目录**写**仍是硬墙（真跑一次写，不是读 policy 的返回值）
+      const 写目标 = join(外部, 'x.txt')
+      const 写 = await 跑一轮(s, cwd, 写目标, async () => { throw new Error('写跨根不该问，直接拒') }, 'write_file')
+      expect(JSON.stringify(写.output), '★ 写跨出去仍是硬墙：只加了读').toContain('工作目录之外')
+      expect(写.问题, '写跨根是硬墙，不问').toEqual([])
+      await expect(readFile(写目标, 'utf8'), '★ 一个字节都没写').rejects.toThrow()
+    } finally {
+      await s.assembly.close()
+      await s.decision.fiber.dispose()
+    }
+  })
+
+  it('路径校验如实报错（相对路径 / 不存在 / 不是目录），且**列表不动**', async () => {
+    const cwd = await tempDir()
+    const s = await setupSession({ cwd, env: ENV, sessionId: 's1', configHome: await tempDir() })
+    try {
+      const 前 = s.readRoots()
+      await expect(s.allowReadRoot('relative/dir')).rejects.toThrow(/绝对路径/)
+      await expect(s.allowReadRoot(join(cwd, '不存在'))).rejects.toThrow(/不存在/)
+      const 文件 = join(cwd, 'f.txt')
+      await writeFile(文件, 'x', 'utf8')
+      await expect(s.allowReadRoot(文件)).rejects.toThrow(/不是目录/)
+      expect(s.readRoots(), '失败不该留下半个条目').toEqual(前)
+    } finally {
+      await s.assembly.close()
+      await s.decision.fiber.dispose()
+    }
+  })
+
+  it('★ `--save` 写进设置 `permission.readRoots`，且**下一个会话**起手就带着它', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const 外部 = await tempDir()
+    const s = await setupSession({ cwd, env: ENV, sessionId: 's1', configHome: home })
+    try {
+      const r = await s.allowReadRoot(外部, { 保存: true })
+      expect(r.保存).toBe(true)
+      expect(r.文件, '回执要说清写到哪个文件').toBe(join(home, 'settings.json'))
+      const 盘 = loadSettingsSync(join(home, 'settings.json'))
+      expect(盘.values['permission.readRoots'], '设置里只放用户加的那份').toEqual([外部])
+    } finally {
+      await s.assembly.close()
+      await s.decision.fiber.dispose()
+    }
+    // 新会话：起手那份可读根里就有它（这才是「持久」的意思）
+    const s2 = await setupSession({ cwd, env: ENV, sessionId: 's2', configHome: home })
+    try {
+      expect(s2.readRoots(), '★ 跨会话有效').toContain(外部)
+    } finally {
+      await s2.assembly.close()
+      await s2.decision.fiber.dispose()
+    }
+  })
+
+  it('技能根（DALUO_SKILL_ROOTS）与设置里那份合并在同一份列表里（来源不同，可及范围同一条）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const 技能 = await tempDir()
+    const 加的 = await tempDir()
+    await saveSettings(join(home, 'settings.json'), setSetting(loadSettingsSync(join(home, 'settings.json')), 'permission.readRoots', [加的]))
+    const s = await setupSession({
+      cwd, env: { ...ENV, DALUO_SKILL_ROOTS: 技能 }, sessionId: 's1', configHome: home,
+    })
+    try {
+      expect(s.readRoots()).toEqual(expect.arrayContaining([技能, 加的]))
     } finally {
       await s.assembly.close()
       await s.decision.fiber.dispose()

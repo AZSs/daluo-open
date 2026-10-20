@@ -66,6 +66,12 @@ export interface Session {
    */
   setDanger: (on: boolean) => void
   isDanger: () => boolean
+  /**
+   * 可读根（刀64，`/allow-dir`）：`cwd` 之外那几份（技能根 + 设置里的 `permission.readRoots` + 本会话加的）。
+   * `allowReadRoot` 加一个——**只加读**（policy 的双根只在只读工具上生效，写仍只认工作目录）。
+   */
+  readRoots: () => string[]
+  allowReadRoot: (dir: string, opts?: { 保存?: boolean }) => Promise<{ dir: string; 已在列: boolean; 保存: boolean; 文件?: string }>
 }
 
 export async function buildSession(cwd: string, resumeLog?: string, 提问?: PromptBridge): Promise<Session> {
@@ -112,6 +118,8 @@ export async function buildSession(cwd: string, resumeLog?: string, 提问?: Pro
     invariants: s.invariants,
     setDanger: s.setDanger,
     isDanger: s.isDanger,
+    readRoots: s.readRoots,
+    allowReadRoot: s.allowReadRoot,
   }
 }
 

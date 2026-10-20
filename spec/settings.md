@@ -199,3 +199,20 @@ dsh 的设置是一棵树（General / Models / Plugins / Agent presets / Skin Ce
 | `M2-9` Agent 预设（创建时固定、可编辑/复制/删除） | **形态不同**：本仓没有「Agent 预设」这个对象 —— 最接近的是**角色**（`subagentRoles`：name/persona/tools/model，装配方声明）、**权限档**（profile）、**目标/计划模式**；「创建时固定」在本仓对应「**会话初冻结**」（`G1-01`）。**触发条件**：真出现「用户要在界面上管理几套 agent 配置」的实例 ⇒ 那时做成**设置里的具名条目**（复用 roles 的形状），不新造概念 |
 | `M2-10` 消息反馈事件 + goal 分操作 API | **已在**：**消息反馈**有 `spec/message-feedback.md`（反馈是一条**事件**，可回放、可统计）；**goal 分操作**有工具面（建/改/确认/放弃）+ 事件投影 ⇒ 「分操作」不是在 API 上开一堆动词，而是**同一个事件流的不同命令**。判据：`message-feedback` 与 `goal-completion` 的判据族 |
 
+
+---
+
+## 演进（2026-10-19 刀64）：`permission.readRoots` —— 用户说了算的「可读根」
+
+`/allow-dir` 把目录加进设置时写的是这一个键（`string[]`，绝对路径）：
+
+```json
+{ "version": 1, "values": { "permission.readRoots": ["/Users/me/src/sibling-repo"] } }
+```
+
+- **它不在网页 `/settings` 的白名单里**（白名单仍只有那六个界面偏好）：放宽「agent 能读哪里」是**安全决定**，
+  不该由一个网页表单顺手改——同本文件决策 5 的「权限档只读回显」。
+- **只影响读**：`policy` 把它并进 `readOnlyRoots`（与技能根同一份语义），写工具的可及根仍只有 `cwd`。
+- **用户级、跨项目**：它不是项目配置（项目里不该能给自己加权限），而是「这台机器上我愿意让它读哪些目录」。
+- **读侧纪律照旧**：坏值（非字符串项、空串）当没设（`stringListSetting`）；未知键原样保留
+  （`saveSettings` 那一条）——用户手改这个文件加了别的东西，下一次 `/allow-dir --save` 不会把它抹掉。

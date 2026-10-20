@@ -636,3 +636,7 @@ fail-safe 拒（`spec/permission-response.md` 决策 1 那条「无通道 = 拒�
   这条登记为下一步，不假装已经好了。
 - **`readOnlyRoots`（技能目录）不变**：那是一条**显式配置**的额外可及根，与「用户当场点头」是两回事；
   配了它就不问、没配就问。
+- **`readOnlyRoots` 现在有第二个来源**（刀64，`spec/permission-response.md` 演进节）：用户级设置
+  `permission.readRoots` + TUI 的 `/allow-dir`。三份来源（技能根 / 设置 / 本会话）合成**同一个数组**
+  交给 policy——`createPolicy` 每次 dispatch 现读 `config.readOnlyRoots`，所以推进去下一次调用即生效。
+  **写侧一个字没变**：写工具的可及根仍只有 `cwd`（那条 `!只读工具` 的分界就是「只加读」的落点）。

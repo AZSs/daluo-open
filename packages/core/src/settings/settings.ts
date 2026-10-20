@@ -29,6 +29,14 @@ export const SETTING_PRICING_MODELS = 'pricing.models'
 export const SETTING_PRICING_CURRENCY = 'pricing.currency'
 /** 允许浏览/切换的根目录列表（缺省 `[$HOME]`；加宽要有理由，见 spec 决策 2）。 */
 export const SETTING_PICKER_ROOTS = 'workspace.pickerRoots'
+/**
+ * **显式加进来的只读根**（刀64，`spec/permission-response.md` 演进）：绝对路径列表，用户级、跨项目。
+ *
+ * 对应上游两家同一个东西：claudecode 的 `additionalDirectories`（`/add-dir`）与 opencode 的
+ * `external_directory` 权限项。**只加读、不加写**——`policy` 的双根（`cwd` + `readOnlyRoots`）
+ * 本来就在（技能根走的同一条路），这里补的是「用户自己说了算的那一份」。
+ */
+export const SETTING_PERMISSION_READ_ROOTS = 'permission.readRoots'
 
 /* --- 界面偏好（spec/settings.md 决策 5）：**网页上真的会改行为**的那几条，才配一个控件 --- */
 

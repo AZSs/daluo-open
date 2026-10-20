@@ -99,6 +99,13 @@
             2
           ]
         },
+        "permission.readRoots": {
+          "description": "显式允许读的额外根目录（绝对路径；**写仍拒**，本会话加的不进这里——spec/permission-response.md 刀64）",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "authorizations": {
           "description": "授权账本（`daluo auth`；spec/authorization.md）",
           "type": "object"

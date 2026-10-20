@@ -553,9 +553,15 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       await sleep(200)
       tui.write('e')
       await sleep(300)
-      expect(tui.screen(), '前缀命中 exit 排第一').toMatch(/▸ \/exit/)
+      // 刀64 又加了一条命令（`/allow-dir`，字母序第一）⇒ 候选表整体位移，**游标落点**是 UI 的偶然
+      //（此前钉的是「谁带 ▸」，加一条命令就换人）。这条要钉的是刀51 的**排序契约**：
+      // 前缀命中的（`/exit` `/export`）必须排在只是「含 e」的（`/clear` `/context` …）前面。
+      const 前缀帧 = tui.screen()
+      expect(前缀帧, '前缀命中在后，不是前缀的靠后').toMatch(/\/exit[\s\S]*\/clear/)
 
       // Tab 采纳 → Enter 提交 → `/help` 落屏，且**一个请求都没发**
+      // 这一步也是刀65 的判据：`/e` 那张表里游标停在第 2 条（`/export`），退格再打 `he` 之后表变了，
+      // 游标若还按**下标**留在第 2 条，Tab 采纳的就是 `/theme`（本轮实测过）。归零之后才是 `/help`。
       tui.write('\x7f') // 当前是 `/e`，回退一格即 `/`
       await sleep(200)
       tui.write('he')
@@ -3042,6 +3048,76 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       mock.close()
     }
   }, 120_000)
+
+  /**
+   * **显式加只读根**（刀64 `/allow-dir`）：本仓此前只有「重启改 `DALUO_SKILL_ROOTS`」这一条路，
+   * 而真实现场是模型读一个兄弟仓的绝对路径，回一句「仍被拒（路径在允许工作目录之外）」——
+   * 用户明明就在同一个终端里，却没有一条命令能当场把那个目录加进来。
+   *
+   * 这条判据只管**命令面真接上了**（列 / 报错 / 加 / 落盘），真值层面（加完之后读真放行、写仍旧拒、
+   * 跨会话持久）由 `session-setup.test.ts` 钉死。
+   */
+  it('★ 刀64：`/allow-dir` 显式加只读根（列现状 / 报错如实 / 加进去 / `--save` 落盘）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const 外部 = await tempDir()
+    const 另一处 = await tempDir()
+    const mock = await startMock('text')
+    const tui = startTui(cwd, home, mock.port)
+    const 设置 = join(home, '.config', 'daluo', 'settings.json')
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
+
+      // ① 无参：空态要有边界（说清「只认工作目录」）**并给出用法**，不能只印一个空列表
+      tui.write('/allow-dir')
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('本会话只认工作目录'), 20_000, '空态回执')
+      expect(消息区(tui.screen()), '空态也要给出下一步').toContain('/allow-dir <绝对路径>')
+
+      // ② 报错如实：路径不存在 / 是相对路径，两种都要说清是哪一种
+      tui.write(`/allow-dir ${join(外部, '不存在')}`)
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('/allow-dir 没加成'), 20_000, '错误回执')
+      expect(tui.screen(), '错误要说清是哪一种').toContain('目录不存在')
+
+      tui.write('/allow-dir ../兄弟仓')
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('要绝对路径'), 20_000, '相对路径被拒')
+
+      // ③ 真加：回执说清对象 + **只加读**（否则用户会以为「它能改那儿了」）+ 本会话可撤销的方式
+      tui.write(`/allow-dir ${外部}`)
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('已加可读根'), 20_000, '加成功')
+      const 加帧 = 消息区(tui.screen())
+      expect(加帧).toContain(外部)
+      expect(加帧, '★ 只加读这句话必须在回执里').toContain('只加读')
+      expect(加帧, '★ 说清它只管本会话（以及怎么变持久）').toContain('重启即消失')
+
+      // ④ 再列：加进去的看得见（「加了」不该只体现在那一条回执里）
+      tui.write('/allow-dir')
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('本会话的可读根'), 20_000, '列表有内容')
+      expect(tui.screen()).toContain(外部)
+
+      // ⑤ `--save`：写设置 + 回执给出**写到哪个文件**（同 `/theme`/`/vim` 的出口）
+      tui.write(`/allow-dir ${另一处} --save`)
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('已写进设置'), 20_000, '落盘回执')
+      expect(消息区(tui.screen()), '★ 回执要给出落点').toContain('permission.readRoots')
+      const 盘 = JSON.parse(await readFile(设置, 'utf8')) as { values?: Record<string, unknown> }
+      expect(盘.values?.['permission.readRoots'], '★ 盘上真的写进去了').toEqual([另一处])
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 180_000)
 
   it('★ 刀58：Guardian `review` ⇒ 屏上弹确认条；按 y 之后命令**真跑了**（此前是回一条 error 让人卡住）', async () => {
     const cwd = await tempDir()

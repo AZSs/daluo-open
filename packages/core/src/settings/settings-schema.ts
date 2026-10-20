@@ -57,6 +57,11 @@ export const 设置项们: readonly 设置项[] = [
   { 键: 'ui.vim', 类型: 'enum', 枚举: ['on', 'off'], 说明: 'vim 按键模式（TUI 输入区两态，spec/tui.md 刀24）' },
   { 键: 'ui.scale', 类型: 'enum', 枚举: ['auto', 1, 1.25, 1.5, 2], 说明: '界面缩放（`auto` 或倍数）' },
   // ---- 授权 / 记忆 ----
+  {
+    键: 'permission.readRoots',
+    类型: 'string[]',
+    说明: '显式允许读的额外根目录（绝对路径；**写仍拒**，本会话加的不进这里——spec/permission-response.md 刀64）',
+  },
   { 键: 'authorizations', 类型: 'object', 说明: '授权账本（`daluo auth`；spec/authorization.md）' },
   { 键: 'memoryGrants', 类型: 'object', 说明: '旧的记忆授权键（只读兼容）', 已被取代: 'authorizations' },
 ]

@@ -1,7 +1,7 @@
 /** CLI 共享 helper（run/chat 共用）：极简 .env 读取 + session 目录构造 + 默认安全装配。 */
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 
 import {
@@ -12,6 +12,7 @@ import {
   daluoDirOf, sessionsDirOf, sessionIndexFileOf, resolveSessionIndex, makeNewSessionLogFile,
   projectMemoryFile, globalMemoryFile, restoreMemoryStores, toolResultsDirOf, mcpAssemblyFromEnv,
   assembleTools, sessionBudgetFromEnv, sessionCompactBudget, verifyBudgetFromEnv, parsePlanModeEnv,
+  loadSettingsSync, SETTING_PERMISSION_READ_ROOTS,
 } from '@daluo/core'
 // 内部实现面：项目规范的读取是**管道件**（不是 SDK 契约），故走 internal（spec/sdk-surface.md）
 import { loadProjectDocs } from '@daluo/core/internal'
@@ -20,6 +21,8 @@ import type { PricingTable, ProjectDocs } from '@daluo/core/internal'
 import {
   createEscalationTool,
   rememberTool, recallTool, createSessionSearchTool, ProfileEscalation, globalSettingsFile,
+  // `/allow-dir`（刀64）要持久化只读根：读写设置是**管道件**，故走 internal（同 `auth.ts` 的 `authorizations`）
+  saveSettings, setSetting, stringListSetting,
 } from '@daluo/core/internal'
 import { resolveLlmEnv } from './user-config.ts'
 import { Context } from '@daluo/cordis'
@@ -217,6 +220,19 @@ export interface SessionSetup {
   setDanger: (on: boolean) => void
   /** 当下是不是危险模式（`setDanger` 之后**立刻**反映；`danger` 那个字段只是装配时的快照）。 */
   isDanger: () => boolean
+  /**
+   * 当下**可读的根**（刀64）：`cwd` 之外的那几份——技能根（`DALUO_SKILL_ROOTS`）+ 设置里的
+   * `permission.readRoots` + 本会话用 `/allow-dir` 加进来的。`/allow-dir` 无参时列它。
+   */
+  readRoots: () => string[]
+  /**
+   * 显式加一个**只读**根（刀64，对应 claudecode 的 `/add-dir`、opencode 的 `external_directory`）：
+   * 加完 `read_file`/`grep`/`glob` 就能读它，**`write`/`edit` 仍旧拒**（policy 的双根只在只读工具上生效）。
+   *
+   * `保存: true` ⇒ 一并写进设置 `permission.readRoots`（跨项目、跨会话）；否则只在本会话生效。
+   * 失败（路径不存在/不是目录）**抛错**，由壳如实回执——静默成功是这里最坏的结果。
+   */
+  allowReadRoot: (dir: string, opts?: { 保存?: boolean }) => Promise<{ dir: string; 已在列: boolean; 保存: boolean; 文件?: string }>
   invariants: boolean
   /**
    * **显式缓存断点**（`spec/llm-transport.md` 演进「显式断点」，`G1-03`）：`DALUO_LLM_CACHE_BREAKPOINTS=1` 开，
@@ -302,6 +318,18 @@ export async function setupSession(input: {
   // 技能根（R15/R16）**先读**：下面两处都要用——决策点的只读白名单（R16）与技能注册表（R15）。
   const 技能根 = skillRootsFromEnv(env)
   /**
+   * **可读根（`cwd` 之外的那几份）**（刀64）：技能根 + 设置里的 `permission.readRoots` + 本会话加的。
+   *
+   * 一份**可变数组**递给 policy：`createPolicy` 每次 dispatch 都现读 `config.readOnlyRoots`
+   * （`policy.ts` 的可及根那一段），所以 `/allow-dir` 推一个进去就**下一次调用即生效**，
+   * 不需要重装配、也不需要"重启会话"。这正是「运行中加目录」能有意义的前提。
+   *
+   * 两个来源分开存：`持久根`是写回设置的那一份（技能根来自 env，不该被写进用户设置）。
+   */
+  const 设置文件 = globalSettingsFile(input.configHome, { create: true })
+  const 持久根 = stringListSetting(loadSettingsSync(设置文件), SETTING_PERMISSION_READ_ROOTS) ?? []
+  const 可读根 = [...new Set([...技能根.map((r) => r.dir), ...持久根])]
+  /**
    * escalate 工具（G4）：低档 + 有通道才暴露（无通道时模型看不到，免空转）。
    *
    * **必须在合并之前加进来**（R24 顺带修的一处既有缺陷）：它原先 `push` 在
@@ -321,7 +349,10 @@ export async function setupSession(input: {
     builtinTools: assembly.tools,
     // **技能目录自动进只读白名单**（R16，spec/skills-portability.md）：技能根与策略根是同一份事实，
     // 分两处写必然漂 ⇒ 这里并入（`DALUO_SKILL_ROOTS` 配一次就够，脚本跑得到）。
-    policy: { profile, getProfile, ...(技能根.length > 0 ? { readOnlyRoots: 技能根.map((r) => r.dir) } : {}) },
+    // 刀64 起这份数组**可变**（`/allow-dir` 往里推），故传的是同一个引用而不是 `.map` 出来的副本——
+    // 而且**空数组也要传**：条件展开会让「装配时为空」的那些会话连字段都没有，之后推进去就看不见了
+    //（判据当场抓到过这一版：加了目录仍然问）。
+    policy: { profile, getProfile, readOnlyRoots: 可读根 },
     // 危险模式**启动时关**就不挂 Guardian（`guardianLlm` 缺省即「不挂」，见 `assembleDecisionContext`）；
     // 启动时开着就照常挂，但给一个 `guardianEnabled` 回调（刀62）：`/danger on` 之后它返回 false，
     // 审查被**绕过**而不是「摘掉」——插件汇报与 `/status` 里因此还看得见 guardian，
@@ -334,6 +365,14 @@ export async function setupSession(input: {
       guardianEnabled: () => !dangerOn,
     }),
     ...(assembly.probe ? { afterEditDiag: assembly.probe } : {}),
+    /**
+     * 重复调用检测（刀63）：同一个工具同一份入参连续第 3 次执行前问人一句。
+     *
+     * **危险模式不松它**（所以这一行在两处 spread 之外）：它拦的不是安全，是**白跑**——
+     * 死循环不会改坏文件，只会烧钱烧时间。危险模式的意思也不是"别告诉我我在空转"。
+     * 批准过一次就记住指纹，因此它不会变成新的骚扰源。
+     */
+    ...(input.confirm ? { doomLoopConfirm: input.confirm } : {}),
     ...(input.pluginReport ? { report: input.pluginReport } : {}),
     // 插件加载超时（`G9-07`）：缺省 10s、上限 300s、`0` 关闭（照旧无限等）
     pluginLoadDeadlineMs: pluginLoadDeadlineMsFromEnv(env),
@@ -405,6 +444,27 @@ export async function setupSession(input: {
     /** **运行中**开关危险模式（刀62，TUI 的 `/danger`）：返回之后 `getProfile()` 与 Guardian 的 `enabled` 立刻跟着变。 */
     setDanger: (on: boolean): void => { dangerOn = on },
     isDanger: (): boolean => dangerOn,
+    /**
+     * 可读根（刀64）：`/allow-dir` 无参时列的就是它。**返回副本**——调用方拿去排版/回执，
+     * 拿到活引用再被本文件后续 push 改掉，回执就会与它印出去的内容不符。
+     */
+    readRoots: (): string[] => [...可读根],
+    allowReadRoot: async (dir: string, opts?: { 保存?: boolean }): Promise<{ dir: string; 已在列: boolean; 保存: boolean; 文件?: string }> => {
+      // 只收绝对路径：相对路径按谁解析这件事本身就该由用户说清（输入区打 `../x` 时，
+      // 它相对的是执行基点而不是这条命令所在的目录——不猜，直接要求绝对路径）
+      if (!isAbsolute(dir)) throw new Error(`要绝对路径：${dir}（先 pwd 拿到完整路径再粘过来）`)
+      const 绝对 = resolve(dir)
+      if (!existsSync(绝对)) throw new Error(`目录不存在：${绝对}`)
+      if (!statSync(绝对).isDirectory()) throw new Error(`不是目录：${绝对}`)
+      const 已在列 = 可读根.includes(绝对)
+      if (!已在列) 可读根.push(绝对)
+      if (opts?.保存 !== true) return { dir: 绝对, 已在列, 保存: false }
+      // 持久化：只写 `permission.readRoots` 这一份（技能根来自 env，不该被写进用户设置）
+      if (!持久根.includes(绝对)) 持久根.push(绝对)
+      await saveSettings(设置文件, setSetting(loadSettingsSync(设置文件), SETTING_PERMISSION_READ_ROOTS, [...持久根]))
+      // 把**写到哪个文件**一并交回去：持久化这件事必须可追溯（同 `/theme`/`/vim` 的回执）
+      return { dir: 绝对, 已在列, 保存: true, 文件: 设置文件 }
+    },
     invariants: env.DALUO_INVARIANTS === '1',
     cacheBreakpoints: env.DALUO_LLM_CACHE_BREAKPOINTS === '1',
     autoTitle: env.DALUO_SESSION_AUTO_TITLE === '1',
