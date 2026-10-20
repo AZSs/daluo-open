@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import stringWidth from 'string-width'
 
-import { formatDuration, formatPercent, formatTokens, scrollSegment, statusLine, type StatusInput } from '../src/tui/status-bar.ts'
+import { formatDuration, formatPercent, formatTokens, runningToolSegment, scrollSegment, statusLine, type StatusInput } from '../src/tui/status-bar.ts'
 
 /**
  * 状态栏（spec/tui.md 刀14）的**纯函数**判据。
@@ -162,6 +162,32 @@ describe('刀14 状态栏（纯函数）', () => {
       const 宽 = stringWidth('m · 空闲 · ↕ 12–33/128')
       expect(statusLine(素材, 宽), '刚好只放得下三个数').toBe('m · 空闲 · ↕ 12–33/128')
       expect(statusLine(素材, 宽), '不许为了「新 9 行」把行号挤掉').not.toContain('新')
+    })
+  })
+
+  /**
+   * **正在跑的工具**（刀85）：工具执行期间屏上完全静止（正文不流、字形是静态 `◌`），
+   * 一个跑了两分钟的 `npm test` 和卡死的调用看起来一样。这一格是「它还活着」的证据。
+   */
+  describe('运行中工具的耗时（刀85）', () => {
+    it('★ 文案：工具名 + 已跑多久，时间与「上轮」用同一个印法', () => {
+      expect(runningToolSegment({ name: 'bash', ms: 3400 })).toBe('⏱ bash 3.4s')
+      expect(runningToolSegment({ name: 'bash', ms: 340 })).toBe('⏱ bash 340ms')
+      expect(runningToolSegment({ name: 'bash', ms: 75_000 })).toBe('⏱ bash 1m15s')
+    })
+
+    it('长工具名裁到 16 列（`mcp__x__y` 那种会把整行吃掉，而这段不是必留项）', () => {
+      const 段 = runningToolSegment({ name: 'mcp__a-very-long-server__some_tool', ms: 1000 })
+      expect(stringWidth(段)).toBeLessThanOrEqual(stringWidth('⏱ ') + 16 + 1 + stringWidth('1.0s'))
+      expect(段.endsWith('… 1.0s')).toBe(true)
+    })
+
+    it('★ 位置：排在 `↕` 之后、后台之前（都是「此刻」的事实）；窄屏时比 ctx/plan/token 更晚被丢', () => {
+      const 素材: StatusInput = { ...全素材, scroll: { top: 11, height: 22, total: 128 }, running: { name: 'bash', ms: 3400 } }
+      expect(statusLine(素材)).toBe('m · 空闲 · ↕ 12–33/128 · ⏱ bash 3.4s · ctx 12k/128k (10%) · plan off · ↑12k ↓456 tok · ⎇ main ±2 · 上轮 3.4s · $0.0123')
+      // 宽度只够「必留 + ↕」时：running 与 ctx/plan/token 一起被丢，但**不许**把 ↕ 挤掉
+      const 窄 = stringWidth('m · 空闲 · ↕ 12–33/128')
+      expect(statusLine(素材, 窄)).toBe('m · 空闲 · ↕ 12–33/128')
     })
   })
 

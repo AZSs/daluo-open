@@ -4095,3 +4095,38 @@ describe('翻着历史时新内容到了（刀84）', () => {
     }
   }, 180_000)
 })
+
+describe('运行中工具报耗时（刀85）', () => {
+  it('★ 工具执行期间状态栏报 `⏱ bash 2.x s` 且**在跳**（静止的屏上唯一「它还活着」的证据）；跑完消失', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    // `bash sleep 4`：工具**真的跑四秒**，读数才有东西可数。
+    const mock = await startMock('tool-slow', undefined, undefined, { MOCK_LLM_SLEEP_S: '4' })
+    const tui = startTui(cwd, home, mock.port, {}, 34, 110)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
+
+      tui.write('跑个慢命令')
+      await sleep(200)
+      tui.write('\r')
+
+      // 这个 e2e 环境里 `bash` **不弹确认条**（护栏没拦 `sleep`，实测直接跑了），
+      // 所以这里不等「需要你确认」——第一版就是照着刀58 写的，白等了 40 秒。
+      // ① 工具开始跑 ⇒ 状态栏出现耗时读数
+      await tui.waitFor((s) => s.includes('⏱ bash'), 30_000, '★ 耗时可读数上屏')
+      // ② **数字在跳**：等到 2.x 秒。这一条是这刀的核心——冻结的数字等于没报
+      await tui.waitFor((s) => /⏱ bash 2\.\d+s/u.test(s), 30_000, '★ 读数走到 2.x 秒（说明它每秒都在重算）')
+      const 跑着 = await tui.整屏()
+      expect(跑着, '★ 工具在跑，状态栏该有「⏱ bash」，而且数字已经过了两秒').toMatch(/⏱ bash \d+\.\d+s/u)
+      expect(跑着, '工具行本身还是 running（这一格没跑完）').toContain('sleep 4')
+
+      // ③ 跑完 ⇒ 读数整段消失（跑完还挂一个耗时，用户会以为它还在跑），回合继续走到收尾
+      await tui.waitFor((s) => s.includes('工具跑完了') || s.includes('跑完了。'), 40_000, '回合收尾')
+      await tui.waitFor((s) => !s.includes('⏱'), 10_000, '★ 工具跑完读数消失')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 180_000)
+})

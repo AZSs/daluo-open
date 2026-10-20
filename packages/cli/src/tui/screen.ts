@@ -88,6 +88,14 @@ export interface TuiEntry {
   toolStatus?: ToolStatus
   /** 这一行是**谁**跑的（刀73）：缺省 = 主代理；有值 = 子代理/验证者/成员（渲染时缩进并标出来）。 */
   toolAgent?: ToolEventAgent
+  /**
+   * 这次调用**什么时候起的**（刀85，`Date.now()` 毫秒）。
+   *
+   * 只有状态栏的「⏱ bash 3.4s」用它：工具执行期间屏上每个字都不动（正文不流、字形是静态的 `◌`），
+   * 一个跑了两分钟的 `npm test` 和一个卡死的调用看起来一模一样。数字在跳 = 它还活着。
+   * **不进 `bodyLines`**（那会每秒让渲染缓存失效、长会话全量重折行）；缺省 = 不报耗时（旧数据/别的宿主）。
+   */
+  toolStartedAt?: number
   /** 工具结果正文预览（刀13）：core 侧 `previewOf` 已裁过（头+省略标记+尾），壳只折叠与着色。 */
   toolPreview?: string
   /** 该卡片正文是否展开（刀13，`Ctrl+O` 切换）；缺省 = 折叠。 */
@@ -239,7 +247,7 @@ function 固化流式尾(model: TuiModel): TuiModel {
 /** 工具调用开始（spec/tui.md 刀3）：追加一条 running 工具行，按 `toolId` 待结果配对。 */
 export function pushToolCall(
   model: TuiModel,
-  e: { toolCallId: string; toolName: string; summary: string; agent?: ToolEventAgent },
+  e: { toolCallId: string; toolName: string; summary: string; agent?: ToolEventAgent; at?: number },
 ): TuiModel {
   const 固过 = 固化流式尾(model)
   return {
@@ -247,6 +255,7 @@ export function pushToolCall(
     entries: [...固过.entries, {
       role: 'tool', text: '', toolId: e.toolCallId, toolName: e.toolName, toolSummary: e.summary, toolStatus: 'running',
       ...(e.agent !== undefined ? { toolAgent: e.agent } : {}),
+      ...(e.at !== undefined ? { toolStartedAt: e.at } : {}),
     }],
   }
 }

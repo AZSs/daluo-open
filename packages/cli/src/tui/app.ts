@@ -28,7 +28,7 @@
  * **Enter 在模态层里是「采纳这一项」**（刀16）：同一个道理，面板挡着屏时按 Enter 不该是「把面板当输入发出去」。
  */
 import { createElement as h, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Box, Text, useInput, usePaste, useStdout } from 'ink'
+import { useInput, usePaste, useStdout } from 'ink'
 import {
   applyReasoningDelta, applyStreamDelta, bodyLines, clearMessages, emptyTui, finishAssistant, historyNext, historyPrev,
   pushSystem, pushToolCall, resolveTool, scrollByLines, scrollReadout, submitUser, toggleFolds,
@@ -64,7 +64,9 @@ import { statusItems, switchNotice } from './sessions.ts'
 import type { StatusInput } from './status-bar.ts'
 import { 状态素材 as statusFacts } from './status-facts.ts'
 import { use后台读数 } from './background-agents.ts'
-import { bodyHeight, contentWidth, divider, headerLine, PAGE_MARGIN, shortenPath } from './layout.ts'
+import { bodyHeight, contentWidth, headerLine, shortenPath } from './layout.ts'
+import { frameView } from './frame.ts'
+import { useRunningTool } from './running-tool.ts'
 import { dispatchCommand, helpBody } from './dispatch.ts'
 import type { FileIndex } from './file-index.ts'
 import type { GitFacts, ModelDelta } from '@daluo/core'
@@ -329,6 +331,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const help = panelWindow(helpLines(内容宽), helpTop ?? 0, height)
 
   const 滚动读数 = scrollReadout(model, height, 主题, 内容宽) // 刀80（实现在 `screen.ts`）
+  const 在跑的工具 = useRunningTool(model) // 刀85（实现在 `running-tool.ts`）：有没有 running 工具决定订不订阅定时器
 
   // 第一次敲 `@` 才取索引（刀10，懒加载）；取到前列表显示「正在索引」。
   useEffect(() => {
@@ -374,6 +377,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     ...(后台.length > 0 ? { background: 后台 } : {}),
     // 滚动位置（刀80）：只在**不在底部**时给（三条口径见 `screen.ts` 的 `scrollReadout`）
     ...(滚动读数 !== undefined ? { scroll: 滚动读数 } : {}),
+    ...(在跑的工具 !== undefined ? { running: 在跑的工具 } : {}),
   })
 
   /** `/status` 面板的条目（刀16；刀17b 起读**壳那份会话镜像**——换会话后这几行跟着变）。 */
@@ -514,7 +518,8 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       // 它会晚于工具条目进模型 ⇒ 排到工具卡**后面**，并与下一轮的正文并进同一条草稿、
       // 在屏上粘成一行（刀18 实帧量到：`先看一下缓存 key 是怎么算的## 排查结论`）。
       // 次序是「先说的话 → 工具卡 → 后说的话」，flush 就是把这个次序钉住。
-      (e) => { flushStream(); setModel((m) => pushToolCall(m, e)) }, // 工具开始（刀3）
+      // 工具开始（刀3）+ 记下开始时间（刀85）：状态栏要报「这个工具跑了多久」
+      (e) => { flushStream(); const at = Date.now(); setModel((m) => pushToolCall(m, { ...e, at })) },
       (e) => { flushStream(); setModel((m) => resolveTool(m, e.toolCallId, e.ok, e.preview)) }, // 工具结果（刀3 / 正文预览刀13）
       附图, // 用户附的图（刀72）：事件里只记引用，字节已在 `.daluo/tool-results/user-images/`
     ).then(
@@ -770,31 +775,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const inputRows = inputView(win, editor, 面板开 || 提问中, 内容宽, 主题)
   const status = statusView({ dialog, prompt: pending, helpOpen, help, 素材: 状态素材(), 宽: 内容宽 })
 
-  /**
-   * 根布局（刀18 的栅格 + 刀23 的**钉底**）：左右页边距 + 三段分区（表头 / 消息区 / 输入区），
-   * 段间通栏分隔线，输入区与状态栏**恒在屏幕最后两行**。
-   *
-   * 为什么整页 `paddingX` 而不是给每块加前缀空格：ink 的折行按**盒**的内容宽算——盒有边距，
-   * 超宽行的续行就落在版心左沿；靠前缀空格凑出来的边距，折行时续行会顶回第 0 列。
-   *
-   * **钉底落在「消息区恒占 `height` 行」上**（不做在这里、在 `chrome.ts` 的 `bodyRows`）：ink 的
-   * `calculateLayout` 只给根节点 `setWidth(终端列数)`、从不设高度 ⇒ 根盒与 `flexGrow` 都没有可分配
-   * 的空间，三块的落点只能由**内容行数**决定（实帧：空会话时消息区两三行 ⇒ 整块塌在顶部，
-   * 输入区离屏幕底还差二十几行）。所以下面这个盒仍是 `flexGrow`（写法与刀18 一致，别改它——见
-   * `bodyRows` 里那条「给盒写死 height 会被 ink 的裁剪吃掉第一行」的记录）。
-   */
-  return h(
-    Box,
-    { flexDirection: 'column', height: '100%', paddingX: PAGE_MARGIN },
-    h(Text, { bold: true }, 表头),
-    h(Text, { color: 主题.色.次要 }, divider(内容宽)),
-    h(Box, { flexDirection: 'column', flexGrow: 1, overflowY: 'hidden' }, ...body),
-    h(Box, { flexDirection: 'column' }, ...menu),
-    h(Box, { flexDirection: 'column' }, ...prompt),
-    ...(队列行 === null ? [] : [h(Text, { color: 主题.色.次要 }, 队列行)]),
-    h(Text, { color: 主题.色.次要 }, ' '),
-    h(Text, { color: 主题.色.次要 }, divider(内容宽)),
-    h(Box, { flexDirection: 'column' }, ...inputRows),
-    h(Text, { color: busy ? 主题.色.忙碌 : 主题.色.次要 }, status),
-  )
+  // 根布局（刀18 的栅格 + 刀23 的钉底）搬在 `frame.ts`（刀85：本文件顶着 800 行红线）：
+  // 这一块只按次序把五段摞起来，不碰组件里任何 state。它的 doc 注释跟着一起搬了。
+  return frameView({ 表头, body, menu, prompt, inputRows, status, 队列行, busy, 内容宽, 主题 })
 }

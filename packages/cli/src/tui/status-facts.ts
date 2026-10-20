@@ -41,7 +41,17 @@ export interface 状态事实 {
    * 消息区滚到哪儿了（刀80）。**不给就是在底部**：吸底是常态，那一格不该常驻。
    * 三个数都是渲染行（口径见 `StatusInput.scroll`）——壳侧现算，别在这里另算一遍。
    */
-  scroll?: { top: number; height: number; total: number }
+  scroll?: { top: number; height: number; total: number; 新?: number }
+  /**
+   * 正在跑的那个工具（刀85）。**不给就是没有 running 工具**——这一格要的是「在跑什么、多久了」，
+   * 没有就不该占一个字（它答的是「它卡住了吗」，空闲的会话里这个问题不存在）。
+   *
+   * ⚠️ 这个字段是**必须显式透传**的：`状态素材` 的返回是一份逐个挑出来的对象，装配方多传的键
+   * 会被静默丢掉（刀85 第一版就这么丢了——`...(cond ? { running } : {})` 这种 spread 写法还绕过
+   * TypeScript 的多余属性检查，`typecheck` 与单测全绿、屏上什么都没有）。所以下面还有一条
+   * 单测专门判「透传」，不靠类型。
+   */
+  running?: { name: string; ms: number }
 }
 
 export function 状态素材(f: 状态事实): StatusInput {
@@ -66,5 +76,6 @@ export function 状态素材(f: 状态事实): StatusInput {
     ...(f.cost !== undefined ? { cost: f.cost } : {}),
     ...(f.background !== undefined && f.background.length > 0 ? { background: f.background } : {}),
     ...(f.scroll !== undefined ? { scroll: f.scroll } : {}),
+    ...(f.running !== undefined ? { running: f.running } : {}),
   }
 }
