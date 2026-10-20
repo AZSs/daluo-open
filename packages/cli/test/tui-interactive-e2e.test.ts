@@ -3907,3 +3907,59 @@ describe('消息区滚动位置读数（刀80）', () => {
     }
   }, 180_000)
 })
+
+/**
+ * **「自己回答」那一行能改中间的字**（刀81）。
+ *
+ * 为什么要真起 pty：纯状态机的判据已经证明「光标移动 + 插入落在光标处」，但进不到屏上的那一格——
+ * 中间还隔着 ink 的键归一化（`\u001b[D` 得被认成 `leftArrow`）、`promptKey` 的全吞分派、
+ * 以及 `自由行窗口` 的横向开窗。更要紧的是**用户当时看得见什么**：光标在中间而屏上还显示
+ * 后半句，等于你改了哪儿自己都不知道。
+ *
+ * 缺口现场：此前这一格只能末尾追加 / 末尾退格（`←→` 什么都不做），打错中间一个字只能全删重打。
+ */
+describe('提问块「自己回答」的光标（刀81）', () => {
+  it('★ 打错中间一个字：`←` 移过去、插入落在光标处，模型收到的是改过的整句', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMock('ask')
+    const tui = startTui(cwd, home, mock.port)
+    /** 自由行那一行（`❯` 起头、含 `▏`）——增量帧里它每次按键都变，所以一定在。 */
+    const 自由行 = (s: string): string =>
+      s.split('\n').map((l) => l.replace(/\r$/, '')).find((l) => l.includes('▏') && l.includes('❯')) ?? ''
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
+
+      tui.write('帮我选一个包管理器')
+      await sleep(200)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('模型在问你'), 30_000, '提问块上屏')
+
+      // Tab 进「自己回答」，打一句打错的（少了那个 `e`）
+      tui.write('\t')
+      await sleep(120)
+      tui.write('my-own-answr')
+      await tui.waitFor((s) => 自由行(s).includes('answr'), 10_000, '自由行收到整句')
+      expect(自由行(tui.screen()), '打完之后光标在末尾').toMatch(/answr▏/u)
+
+      // `←` 一格：光标退到 `r` 前面（屏上要真的看得出来）
+      tui.write('\u001b[D')
+      await tui.waitFor((s) => /answ▏r/u.test(自由行(s)), 10_000, '光标移到 r 之前')
+      expect(自由行(tui.screen()), '★ 光标没动——那这一刀等于没做').toMatch(/answ▏r/u)
+
+      // 插入 `e`：落在光标处 ⇒ `answe▏r`（光标把 `answer` 劈开，这正是「插在中间」的硬证据）
+      tui.write('e')
+      await tui.waitFor((s) => 自由行(s).includes('answe▏r'), 10_000, '插入落在光标处')
+      expect(自由行(tui.screen()), '★ 插到了末尾（`answre▏`）——那不是光标编辑').toMatch(/answe▏r/u)
+
+      // 提交：模型收到的是**这一整句**
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('my-own-answer') && s.includes('收到'), 30_000, '模型收到改过的整句')
+      expect(tui.screen(), '会话日志与屏上同一份答案').toContain('my-own-answer')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 120_000)
+})

@@ -26,7 +26,7 @@ import type { Key } from 'ink'
 
 import type { UserAnswer, UserQuestion } from '@daluo/core'
 import type { PermissionAnswer, PermissionRequest } from '@daluo/core/internal'
-import { clipToWidth, displayWidth, wrapToWidth } from './text-width.ts'
+import { clipToWidth, displayWidth, sliceColumns, wrapToWidth } from './text-width.ts'
 
 /** 候选的一项（权限那一侧由本文件生成，提问那一侧来自模型）。 */
 export interface PromptOption {
@@ -79,6 +79,13 @@ export interface PromptState {
   checked: readonly number[]
   /** 「自己回答」那一行的文本。 */
   text: string
+  /**
+   * 「自己回答」那一行的**光标位置**（码点索引，0 = 行首）。
+   *
+   * **缺省 = 末尾**（刀81）：`text` 被外部直接改掉的地方（手写 state 的判据、将来的回填）不必
+   * 同步它，语义也与刀81 之前一致——那时这一行只会在末尾追加，光标恒在尾。
+   */
+  caret?: number
 }
 
 /**
@@ -104,6 +111,8 @@ const 拒绝项: PromptOption = { label: '拒绝', description: '不执行，把
  * （上一个动作的惯性），焦点落在「拒绝」上则那一下只是拒绝；落在「允许」上则它成了一次放行。
  * 同类实现也把默认焦点放在拒绝（`dsh-TUI` 的审批面板：`Esc`/`Ctrl+C` 一律拒绝）。
  * 提问没有安全方向，游标从第 1 项起。
+ * 例外（2026-10-19）：computer-use 的首次同意也走 question，但它是**任务级、可撤销**的授权，
+ * 产品决定保留第 1 项=允许（Enter 确认、Esc 拒绝）——见 `spec/mcp-client.md` 的「应用级同意」。
  */
 export function initialPromptState(p: PendingPrompt): PromptState {
   const 选项数 = p.options.length
@@ -226,22 +235,61 @@ export function promptKey(p: PendingPrompt, s: PromptState, input: string, key: 
     }
   }
 
-  // ⑧ 编辑「自己回答」那一行。
+  // ⑧ 编辑「自己回答」那一行（**有光标**，刀81）。
+  //
+  // 此前这一格只能**末尾追加 / 末尾退格**，`←→` 什么都不做（注释还写着「单行文本用不到左右移动」）——
+  // 而它恰恰是「屏上正等你开口」时唯一要打字的地方：模型给的候选不合意，你打一句话，中间打错一个字
+  // 就只能把后面全删掉重打。旧实现连「看得到」都不成立（`裁首` 只留尾巴），长度一过一行就只能盲打。
+  //
+  // 键位与输入区（`editor.ts`）同义：`←→` 移、`Ctrl+A/E` 行首/行尾、`Ctrl+U/K/W` 删到行首/行尾/前一词、
+  // `Backspace` 删光标前、`Delete` 删光标处（此前两键同义都删末尾，那是没有光标时的必然结果）。
   if (在自由行) {
-    if (key.backspace || key.delete) {
-      const 字 = [...s.text]
-      字.pop()
-      return { state: { ...s, text: 字.join('') } }
+    const 字 = [...s.text]
+    const 光 = 光位(s)
+    /** 改完文本：光标落到 `新光`（一次操作只改一处，不让两个数各算各的）。 */
+    const 落 = (next: string[], 新光: number): PromptKeyResult =>
+      ({ state: { ...s, text: next.join(''), caret: 新光 } })
+    if (key.leftArrow) return { state: { ...s, caret: Math.max(0, 光 - 1) } }
+    if (key.rightArrow) return { state: { ...s, caret: Math.min(字.length, 光 + 1) } }
+    if (key.backspace) {
+      if (光 === 0) return { state: s }
+      字.splice(光 - 1, 1)
+      return 落(字, 光 - 1)
     }
-    if (key.ctrl || key.meta || input === '') return { state: s }
+    if (key.delete) {
+      if (光 >= 字.length) return { state: s }
+      字.splice(光, 1)
+      return 落(字, 光)
+    }
+    if (key.ctrl) {
+      const 键 = input.toLowerCase()
+      if (键 === 'a') return { state: { ...s, caret: 0 } }
+      if (键 === 'e') return { state: { ...s, caret: 字.length } }
+      if (键 === 'u') return 落(字.slice(光), 0)
+      if (键 === 'k') return 落(字.slice(0, 光), 光)
+      if (键 === 'w') {
+        // 删光标前一个词：先跳过空白、再跳过非空白（与 `editor.ts` 的 `Ctrl+W` 同口径）。
+        let i = 光
+        while (i > 0 && 字[i - 1] === ' ') i--
+        while (i > 0 && 字[i - 1] !== ' ') i--
+        字.splice(i, 光 - i)
+        return 落(字, i)
+      }
+      return { state: s }
+    }
+    if (key.meta || input === '') return { state: s }
     // 整段收（一个 chunk 可能两三个中文字，见文件头与 `overlay-keys.ts` 同一条注记）。
-    if (input >= ' ') return { state: { ...s, text: s.text + input } }
+    if (input >= ' ') {
+      字.splice(光, 0, ...input)
+      return 落(字, 光 + [...input].length)
+    }
     return { state: s }
   }
 
   // ⑨ 在选项行**直接打字** = 去「自己回答」并把这几个字带上（`dsh-TUI` 的「不必先 Tab」）。
   if (可自由 && !key.ctrl && !key.meta && input >= ' ' && input !== ' ') {
-    return { state: { ...s, cursor: 自由行, text: s.text + input } }
+    const 文本 = s.text + input
+    return { state: { ...s, cursor: 自由行, text: 文本, caret: [...文本].length } }
   }
   return { state: s }
 }
@@ -341,10 +389,48 @@ export function promptRows(p: PendingPrompt, s: PromptState, 宽: number, 正文
     const 提示 = p.multiSelect && s.checked.length > 0 ? `（已勾 ${s.checked.length} 项）` : ''
     const 文本 = s.text === ''
       ? `${在自由行 ? '❯ ' : '  '}自己回答…${在自由行 ? '▏' : ''}${提示}`
-      : `${在自由行 ? '❯ ' : '  '}${裁首(s.text, 有效宽 - 3)}▏${提示}`
+      : `${在自由行 ? '❯ ' : '  '}${在自由行 ? 自由行窗口(s.text, 光位(s), 有效宽 - 3) : `▏${裁首(s.text, 有效宽 - 3)}`}${提示}`
     rows.push({ text: clipToWidth(文本, 有效宽), tone: 在自由行 ? '自由' : '提示', selected: 在自由行 })
   }
   return rows
+}
+
+/**
+ * 「自己回答」的光标落在第几个**码点**（缺省 = 末尾，见 `PromptState.caret`），并夹进 `[0, 长度]`。
+ *
+ * 夹一次是必要的：`text` 与 `caret` 是两个字段，`text` 被外部改短（回填/清空）之后 `caret`
+ * 会落在界外——不夹就是「光标停在字后面很远的地方」，插入与退格都跟着错位。
+ */
+function 光位(s: PromptState): number {
+  const 长 = [...s.text].length
+  return Math.min(Math.max(0, s.caret ?? 长), 长)
+}
+
+/**
+ * 自由行那一格的横向窗口（刀81）：**以光标为锚**，`▏` 在光标处而不是恒在末尾。
+ *
+ * 为什么不是 `裁首`：裁首只留尾巴（因为旧实现光标恒在末尾），一旦光标能移到中间，留尾巴就等于
+ * 「你在字中间打，屏上只显示后半句」——看不到自己改的是哪儿。窗口规则与输入区
+ * （`chrome.ts` 的 `inputWindow`）同一个取舍：**光标靠右**（左侧多给，右侧至少留 1/4 好让
+ * 「后面还有字」看得出来），放得下就整句显示、一个字都不裁。
+ *
+ * 自己写而不复用 `inputWindow`：那个函数按 **UTF-16 下标**取光标处那一个字符（`charAt`），
+ * emoji 会被切掉半个代理对；这里只用码点数组，`文宽` 也只数显示列。
+ */
+function 自由行窗口(text: string, caret: number, 文宽: number): string {
+  const 字 = [...text]
+  const 光 = Math.min(Math.max(0, caret), 字.length)
+  const 前 = 字.slice(0, 光).join('')
+  const 后 = 字.slice(光).join('')
+  const 前宽 = displayWidth(前)
+  const 后宽 = displayWidth(后)
+  const 宽 = Math.max(1, 文宽)
+  if (前宽 + 后宽 <= 宽) return `${前}▏${后}`
+  // 超宽：右侧**最多**留 1/4（光标在后面时右侧自然就没了），省下的全给左侧
+  const 右显 = Math.min(后宽, Math.floor(宽 / 4))
+  const 左显 = Math.min(前宽, Math.max(0, 宽 - 右显))
+  const 右 = Math.min(后宽, Math.max(0, 宽 - 左显))
+  return `${sliceColumns(前, Math.max(0, 前宽 - 左显), 左显)}▏${sliceColumns(后, 0, 右)}`
 }
 
 /** 长输入只留**尾巴**（正在打的字在末尾，头被裁掉看不出来——同输入区的横向开窗取舍）。 */
