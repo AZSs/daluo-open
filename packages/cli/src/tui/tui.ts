@@ -537,13 +537,13 @@ export async function tuiChat(argv: string[]): Promise<void> {
    */
   const 应用选择 = (
     cfg: LlmConfig,
-    环境: Record<string, string | undefined>,
+    compact: ReturnType<typeof sessionCompactBudget>,
     target: ModelTarget,
     名: string,
   ): void => {
     s.llm = s.llm.withLlmConfig(cfg)
     s.llmConfig = cfg
-    s.compact = sessionCompactBudget(cfg.contextWindowTokens, 环境)
+    s.compact = compact
     // 密度是模型/词表属性：换家后旧 EMA 的比值不再代表这家（重开一个，从声明值起算）
     s.tokenEstimator = new TokenEstimator(1 / charsPerTokenOf(cfg))
     会话选择 = { providerId: target.providerId, providerName: 名, model: target.model }
@@ -558,15 +558,21 @@ export async function tuiChat(argv: string[]): Promise<void> {
         : (await 提供方们()).find((p) => p.id === target.providerId)?.name ?? target.providerId
       const env = 跨家 ? await 按提供方解析(target) : undefined
       const cfg = env === undefined ? undefined : loadLlmConfig(env)
+      // 压缩预算也在这里算：`sessionCompactBudget` **会抛**（窗口装不下输出预留 + buffer 时，
+      // 阈值会算成 0 ⇒ 每轮压缩，见 `P1-29`），所以它必须落在「能失败的事先做」这一批 ——
+      // 放进 ③（纯内存那步）就会在日志写完 `setSessionModel` 之后才抛，留下「日志说换了、其实没换」。
+      const compact = cfg !== undefined && env !== undefined
+        ? sessionCompactBudget(cfg.contextWindowTokens, env)
+        : undefined
       // ② 事实落日志（`provider` 只存 id：会话日志会被分享/导入，baseUrl 与密钥不进去）。
       //    **同一家内换模型不写 `provider`**（那是没变的事实）；纯 env 配置（没有提供方 id）同样不写。
       const log = await EventLog.restore(当前.logFile, { onTruncated: () => undefined })
       await ensureSession(log, 当前.sessionId)
       await setSessionModel(log, target.model, 跨家 && target.providerId !== '' ? target.providerId : undefined)
       // ③ 再换运行件（纯内存，不会抛）——顺序是「能失败的事先做」，不留「日志说换了、其实没换」
-      if (cfg !== undefined && env !== undefined) {
+      if (cfg !== undefined && compact !== undefined) {
         // 跨家：连接 + 能力位 + 窗口一起换（`withConfig` 不够，见 应用选择 的注释）
-        应用选择(cfg, env, target, 名)
+        应用选择(cfg, compact, target, 名)
       } else {
         // 同家（含纯 env 配置）：**只换模型**，连接与能力位原样——`withModel` 会带模型级能力位
         s.llm = s.llm.withModel(target.model)
@@ -652,8 +658,9 @@ export async function tuiChat(argv: string[]): Promise<void> {
     try {
       const env = await 按提供方解析({ providerId, model: 历史.model })
       const cfg = loadLlmConfig(env)
+      const compact = sessionCompactBudget(cfg.contextWindowTokens, env)
       const 名 = (await 提供方们()).find((p) => p.id === providerId)?.name ?? 会话选择.providerName
-      应用选择(cfg, env, { providerId, model: 历史.model }, 名)
+      应用选择(cfg, compact, { providerId, model: 历史.model }, 名)
     } catch (error) {
       process.stderr.write(`  ⚠ 这个会话上次用的是 ${历史.model}，但按当前配置解析不出来：${error instanceof Error ? error.message : String(error)}\n`)
     }

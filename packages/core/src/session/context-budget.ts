@@ -70,6 +70,23 @@ export const SESSION_KEEP_MESSAGES_ENV = 'DALUO_SESSION_KEEP_MESSAGES'
 export const SESSION_KEEP_TOKENS_ENV = 'DALUO_SESSION_KEEP_TOKENS'
 
 /**
+ * 阈值公式里那两笔扣减的 env 覆盖（`P1-29` 的「阈值可配」那半，2026-10-21）。
+ *
+ * **缺陷对象**：`contextThresholdTokens` 一直是 `window − reserve(20k) − buffer(13k)`，两笔扣减
+ * **都可配**（`ContextBudget` 接口有两个字段），但 `sessionCompactBudget` 的返回类型里**没有它们**
+ * ——五个产品入口（run / chat / tui / serve / mcp-agent）全走那个函数 ⇒ 产品侧一律写死。
+ * 本文件第 6 行那句「这里 reserveOutputTokens/buffer 可配」当时只对库调用方成立。
+ *
+ * **为什么这不是理论缺口**：两笔扣减是**常数**，窗口却可以是任意值（客户声明，实测声明过 1M）。
+ * 于是 `window ≤ 33k` 的模型（本地小模型、声明 16k/32k 的提供方）算出
+ * `max(max(w−20k,0)−13k, 0)` = **0** ⇒ `account.tokens > 0` 恒真 ⇒ **每轮都尝试压缩**。
+ * 这与 2026-09-15 那次事故（64k 窗口 ⇒ 阈值 31k ⇒ 每轮压）是同一个失败形态，只是更极端：
+ * 那次靠抬窗口默认值绕开，而**小窗口模型没有默认值可抬**——除非这两笔能调。
+ */
+export const SESSION_RESERVE_OUTPUT_ENV = 'DALUO_SESSION_RESERVE_OUTPUT_TOKENS'
+export const SESSION_COMPACT_BUFFER_ENV = 'DALUO_SESSION_COMPACT_BUFFER_TOKENS'
+
+/**
  * 自动压缩的**摘要来源**旋钮（`G1-15` 的**产品入口**，2026-10-16 补）。
  *
  * 缺省 `false` ⇒ **规则摘要**（200 字截断）。这是 `spec/compaction.md` 一直写着的取舍，理由有两条：
@@ -110,8 +127,18 @@ function llmSummaryFromEnv(env: Record<string, string | undefined>): boolean {
  * `keepMessages` 8 → **40**（本次事故一并改）：8 条时模型连任务书都保不住（任务书被重读 21–25 次）。
  * 库入口不设默认（`RunInput.compact` 缺省不压缩）。
  */
-export const SESSION_COMPACT_BUDGET: { contextWindowTokens: number; keepMessages: number; keepTokens: number } = {
+export const SESSION_COMPACT_BUDGET: {
+  contextWindowTokens: number
+  reserveOutputTokens: number
+  bufferTokens: number
+  keepMessages: number
+  keepTokens: number
+} = {
   contextWindowTokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
+  /** 为输出/摘要预留（对齐上游 `min(maxOutput,20k)`）。可配：见 `SESSION_RESERVE_OUTPUT_ENV`。 */
+  reserveOutputTokens: 20_000,
+  /** 压缩 buffer（对齐上游 `AUTOCOMPACT_BUFFER_TOKENS`）。可配：见 `SESSION_COMPACT_BUFFER_ENV`。 */
+  bufferTokens: 13_000,
   keepMessages: 40,
   /**
    * 保留窗口的 token 上限。**与压缩预算里那笔「预留 20k」同量级**（`spec/compaction.md` 的公式），
@@ -134,11 +161,25 @@ function requirePositiveInt(raw: string, name: string): number {
  * 未声明则回落到保守兜底（`SESSION_COMPACT_BUDGET.contextWindowTokens` = 128k）；
  * 保留条数由 `DALUO_SESSION_KEEP_MESSAGES` 覆盖（策略旋钮，非法值 fail loud），
  * 摘要来源由 `DALUO_SESSION_LLM_SUMMARY` 覆盖（同上；缺省规则摘要）。
+ *
+ * **阈值公式的两笔扣减也在这里给出口**（`P1-29`，见 `SESSION_RESERVE_OUTPUT_ENV`）：
+ * 返回 `reserveOutputTokens` / `bufferTokens`，于是 `contextThresholdTokens(该返回值)` 就是
+ * **产品真正用的阈值** —— 此前它只算得出缺省那两笔，客户声明小窗口时阈值算成 0 也无处可调。
+ *
+ * **一个组合检查**（不猜、不静默：`reserve + buffer ≥ window` 时 fail loud）：那种组合的阈值必然是 0，
+ * 会话能开起来但**每轮都尝试压缩** —— 静默跑一个坏会话比开不起来更糟。错误消息直接给出该设什么。
  */
 export function sessionCompactBudget(
   providerContextWindowTokens: number | undefined,
   env: Record<string, string | undefined> = {},
-): { contextWindowTokens: number; keepMessages: number; keepTokens: number; enableLlmSummary: boolean } {
+): {
+  contextWindowTokens: number
+  reserveOutputTokens: number
+  bufferTokens: number
+  keepMessages: number
+  keepTokens: number
+  enableLlmSummary: boolean
+} {
   const keepRaw = env[SESSION_KEEP_MESSAGES_ENV]
   let keepMessages = SESSION_COMPACT_BUDGET.keepMessages
   if (keepRaw !== undefined && keepRaw !== '') {
@@ -148,8 +189,20 @@ export function sessionCompactBudget(
       throw new Error(`${SESSION_KEEP_MESSAGES_ENV} 非法：'${keepRaw}' —— 须为 ≥3 的整数`)
     }
   }
+  const contextWindowTokens = providerContextWindowTokens ?? SESSION_COMPACT_BUDGET.contextWindowTokens
+  const reserveOutputTokens = reserveOutputFromEnv(env)
+  const bufferTokens = bufferFromEnv(env)
+  if (reserveOutputTokens + bufferTokens >= contextWindowTokens) {
+    throw new Error(
+      `压缩预算装不下：窗口 ${contextWindowTokens} ≤ 输出预留 ${reserveOutputTokens} + buffer ${bufferTokens}`
+      + `（阈值会算成 0 ⇒ 每轮都压缩）。调小 ${SESSION_RESERVE_OUTPUT_ENV} / ${SESSION_COMPACT_BUFFER_ENV}，`
+      + `或声明更大的窗口（DALUO_LLM_CONTEXT_WINDOW_TOKENS）。`,
+    )
+  }
   return {
-    contextWindowTokens: providerContextWindowTokens ?? SESSION_COMPACT_BUDGET.contextWindowTokens,
+    contextWindowTokens,
+    reserveOutputTokens,
+    bufferTokens,
     keepMessages,
     keepTokens: keepTokensFromEnv(env),
     enableLlmSummary: llmSummaryFromEnv(env),
@@ -168,6 +221,40 @@ function keepTokensFromEnv(env: Record<string, string | undefined>): number {
   const n = Number(raw)
   if (!Number.isInteger(n) || n < 1_000) {
     throw new Error(`${SESSION_KEEP_TOKENS_ENV} 非法：'${raw}' —— 须为 ≥1000 的整数（token）`)
+  }
+  return n
+}
+
+/**
+ * 输出预留的解析（`P1-29`）。
+ *
+ * 下限 **1_000** 而不是 0：0 等于「不给模型输出留空间」，那一轮请求必然撞提供方的 max_tokens 限制；
+ * 与 `KEEP_TOKENS` 同口径 **fail loud** —— 旋钮写错了不该静默按另一个意思跑。
+ */
+function reserveOutputFromEnv(env: Record<string, string | undefined>): number {
+  const raw = env[SESSION_RESERVE_OUTPUT_ENV]
+  const 缺省 = SESSION_COMPACT_BUDGET.reserveOutputTokens ?? 20_000
+  if (raw === undefined || raw === '') return 缺省
+  const n = Number(raw)
+  if (!Number.isInteger(n) || n < 1_000) {
+    throw new Error(`${SESSION_RESERVE_OUTPUT_ENV} 非法：'${raw}' —— 须为 ≥1000 的整数（token）`)
+  }
+  return n
+}
+
+/**
+ * 压缩 buffer 的解析（`P1-29`）。
+ *
+ * 下限 **0**（与输出预留不同）：buffer 是「提前多少开始压」的余量，置 0 是**合法取舍**
+ * ——压缩贴着窗口边触发，省下 token 但给提供方留的抖动空间变小。用户知道自己在干什么就该允许。
+ */
+function bufferFromEnv(env: Record<string, string | undefined>): number {
+  const raw = env[SESSION_COMPACT_BUFFER_ENV]
+  const 缺省 = SESSION_COMPACT_BUDGET.bufferTokens ?? 13_000
+  if (raw === undefined || raw === '') return 缺省
+  const n = Number(raw)
+  if (!Number.isInteger(n) || n < 0) {
+    throw new Error(`${SESSION_COMPACT_BUFFER_ENV} 非法：'${raw}' —— 须为 ≥0 的整数（token）`)
   }
   return n
 }

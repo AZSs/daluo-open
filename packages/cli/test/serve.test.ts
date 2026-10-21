@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { LlmClient } from '@daluo/core'
+import { LlmClient, contextThresholdTokens } from '@daluo/core'
 import { resolvePublicTrust } from '@daluo/server'
 import {
   DEFAULT_SERVE_PORT,
@@ -216,10 +216,35 @@ describe('serveCompactBudget：客户声明的上下文窗口接线（spec/compa
   }
 
   it('★ 声明窗口 → 预算随窗口缩放；未声明 → 保守兜底 128k', () => {
+    // 期望值写全**返回的每一个字段**：`toEqual` 在这里是「返回面清单」的判据 ——
+    // 少写一个字段，那个字段就等于「产品入口没交出去」（`reserveOutputTokens`/`bufferTokens`
+    // 正是这么漏掉的，见 `P1-29`）。
     expect(serveCompactBudget({ ...CRED, DALUO_LLM_CONTEXT_WINDOW_TOKENS: '1000000' }))
-      .toEqual({ contextWindowTokens: 1_000_000, keepMessages: 40, keepTokens: 20_000, enableLlmSummary: false })
+      .toEqual({
+        contextWindowTokens: 1_000_000, reserveOutputTokens: 20_000, bufferTokens: 13_000,
+        keepMessages: 40, keepTokens: 20_000, enableLlmSummary: false,
+      })
     expect(serveCompactBudget(CRED))
-      .toEqual({ contextWindowTokens: 128_000, keepMessages: 40, keepTokens: 20_000, enableLlmSummary: false })
+      .toEqual({
+        contextWindowTokens: 128_000, reserveOutputTokens: 20_000, bufferTokens: 13_000,
+        keepMessages: 40, keepTokens: 20_000, enableLlmSummary: false,
+      })
+  })
+
+  it('★ 阈值那两笔（P1-29）也走 serve 入口：小窗口能靠调小它们救回来', () => {
+    // 32k 窗口配缺省扣减 ⇒ 装不下（阈值会算成 0 ⇒ 每轮压），serve 入口必须 fail loud
+    expect(() => serveCompactBudget({ ...CRED, DALUO_LLM_CONTEXT_WINDOW_TOKENS: '32000' })).toThrow(/装不下/)
+    // 调小两笔 ⇒ 装得下，且预算里**真的带着调整后的值**（不是只有 core 认、壳不认）
+    const b = serveCompactBudget({
+      ...CRED,
+      DALUO_LLM_CONTEXT_WINDOW_TOKENS: '32000',
+      DALUO_SESSION_RESERVE_OUTPUT_TOKENS: '4000',
+      DALUO_SESSION_COMPACT_BUFFER_TOKENS: '2000',
+    })
+    expect(b.reserveOutputTokens).toBe(4_000)
+    expect(b.bufferTokens).toBe(2_000)
+    // 手算的独立期望：32000 − 4000 − 2000
+    expect(contextThresholdTokens(b)).toBe(26_000)
   })
 
   it('★ serve 入口也认 DALUO_SESSION_LLM_SUMMARY（返回类型与真返回一致，不留「读不到」的字段）', () => {
@@ -229,7 +254,10 @@ describe('serveCompactBudget：客户声明的上下文窗口接线（spec/compa
 
   it('★ DALUO_SESSION_KEEP_MESSAGES 覆盖保留条数（与 run/chat/mcp 同一条 env 约定）', () => {
     expect(serveCompactBudget({ ...CRED, DALUO_LLM_CONTEXT_WINDOW_TOKENS: '1000000', DALUO_SESSION_KEEP_MESSAGES: '12' }))
-      .toEqual({ contextWindowTokens: 1_000_000, keepMessages: 12, keepTokens: 20_000, enableLlmSummary: false })
+      .toEqual({
+        contextWindowTokens: 1_000_000, reserveOutputTokens: 20_000, bufferTokens: 13_000,
+        keepMessages: 12, keepTokens: 20_000, enableLlmSummary: false,
+      })
   })
 })
 

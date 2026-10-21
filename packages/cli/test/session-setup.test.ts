@@ -238,7 +238,12 @@ describe('压缩预算：CLI 三入口经 setupSession 同源装配', () => {
       configHome: await tempDir(),
       env: { ...ENV, DALUO_LLM_CONTEXT_WINDOW_TOKENS: '1000000', DALUO_SESSION_KEEP_MESSAGES: '12' },
     })
-    expect(s.compact).toEqual({ contextWindowTokens: 1_000_000, keepMessages: 12, keepTokens: 20_000, enableLlmSummary: false })
+    // 期望值写全返回面（`P1-29`：`reserveOutputTokens` / `bufferTokens` 曾经没被交出去，
+    // 于是「阈值可配」只对库调用方成立、产品入口一律写死）
+    expect(s.compact).toEqual({
+      contextWindowTokens: 1_000_000, reserveOutputTokens: 20_000, bufferTokens: 13_000,
+      keepMessages: 12, keepTokens: 20_000, enableLlmSummary: false,
+    })
     await s.assembly.close()
   })
 
