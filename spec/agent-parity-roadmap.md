@@ -405,8 +405,8 @@
 | P1-55 确定性 host 校验 | `recheck-gate.ts`、`evidence-gate.ts`、`wave-gate.ts`、`false-green.ts`（零 LLM） | LLM 兜底与重校验闭环 |
 | P1-56 单轮 Arbiter | `council/plan.ts` 的 `aggregateCouncil`/`resolveConflictsWithRebuttals` | 独立「便宜的单轮裁定点」（最短路径仍是 convene council） |
 | P1-60 并发执行器聚合抛错 | `tool-dispatch.ts` 的 `mapWithConcurrency`（有界保序，worker 不提前抛） | 启动错峰、显式 drain（`drain` 零命中） |
-| P1-64 SQLite 事件序列索引 | `derived-index.ts` 的 FTS5 派生索引（可丢弃） | 事件**序列**索引（现在索引的是检索文档，热路径仍全量 fold） |
-| P1-65 增量投影缝与 watermark | `event-log.ts` 的 `foldEvent` + `shared-snapshot.ts`（结构共享 + 单调 revision） | fold 侧的 watermark 持久缓存（冷启动仍全量重放） |
+| P1-64 SQLite 事件序列索引 | `derived-index.ts` 的 FTS5 派生索引（可丢弃） | 事件**序列**索引 —— **实测不需要**，见下节「实测驳回」 |
+| P1-65 增量投影缝与 watermark | `event-log.ts` 的 `foldEvent` + `shared-snapshot.ts`（结构共享 + 单调 revision） | fold 侧 watermark 持久缓存 —— **实测不需要**，见下节「实测驳回」 |
 | P1-68 沙箱失败规则表达力 | 探针真跑生产 profile 并按退出码判可用（修掉「探针过、生产挂」的假可用） | 「Landlock 失败必须是退出码 125」这类声明式表达 |
 | P1-71 企业级集中配置与审计 | `settings/settings-schema.ts` + `ledger.ts` 的可审计决定（来源 + 时刻） | 组织级策略层、审计日志独立出口（散在事件日志里） |
 | P1-72 TUI 产品面 | `tui/mouse.ts`（SGR 1006 + 1000h）、`tui/theme.ts`、`tui/panels.ts` | 滚动回溯本体、分页、插件化 sidebar、可配 keybind |
@@ -428,6 +428,27 @@
 |---|---|
 | P1-69 沙箱策略分层 / 网络独立成策略 | `buildSandboxProfile` 有 `readOnly` 档与 `deny network*`，但 profile 仍是**一次拼成的整块字符串** —— 算不算「分层」、网络算不算「独立策略对象」，要人定 |
 | P1-84/85 之外的「会话级热切」 | `session-grants` + `policy.ts` + `escalation.revoke` 都在，但「切档时重检**在跑中**的调用」这一缝没找到；`terminal.ts` 有会话钉档，判不了是否覆盖原意 |
+
+### 实测驳回（2026-10-21）：两条「恢复慢」的前提不成立
+
+`P1-64`/`P1-65` 的动机都写着「fold 是全量重放，会话多时恢复变慢 / 恢复成本的主要来源」。
+**实测（本仓真实会话，`~/.daluo` 之外的 `.daluo/sessions/`）**：
+
+| 会话文件 | 体积 | 事件数 | `JSON.parse` | `foldSession` |
+|---|---|---|---|---|
+| `s-1792399693122` | 2.97MB | 1587 | 8.2ms | **0.9ms** |
+| `s-1792380188402` | 0.90MB | 258 | 2.3ms | 0.3ms |
+| `s-1792385116632` | 0.56MB | 298 | 2.5ms | 0.2ms |
+
+`foldSession` 是纯内存对象折叠，最大的会话也只 **0.9ms**；瓶颈（如果有）在 `JSON.parse`（8.2ms），
+而那是**读日志本身**的成本，索引和 watermark 都省不掉它。
+
+**结论**：这两条缺的那半**不做**。真需要优化恢复速度时，第一步该量的是「启动路径里除了 parse
+和 fold 还花了什么」（进程启动、插件装载、settings 读取、索引重建），而不是给 fold 加缓存 ——
+给真相层的折叠加缓存，失效判据写错的代价（读到旧状态）远大于 9ms。
+
+（复现：上面那份临时脚本的思路是 `readFileSync` → 逐行 `JSON.parse`（**跳过首行 `{"$daluoFormat":1}` 格式头**）
+→ `foldSession(events)`，各段 `performance.now()` 夹。）
 
 ### 怎么复现这份结论
 
