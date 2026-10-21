@@ -130,6 +130,24 @@ describe('session_search 工具（目录注入）', () => {
 describe('renderHits', () => {
   it('空 → 提示；非空 → 逐行 file#seq', () => {
     expect(renderHits([])).toBe('(无匹配会话)')
-    expect(renderHits([{ file: 'a.jsonl', seq: 2, ts: 'x', role: 'user', snippet: '部署方案', score: 3 }])).toContain('a.jsonl#2')
+    const 行 = renderHits([{ file: 'a.jsonl', seq: 2, ts: 'x', role: 'user', snippet: '部署方案', score: 3 }])
+    expect(行).toContain('a.jsonl#2')
+    // ts 形状不像 ISO（短串）⇒ 原样透出，渲染层不猜
+    expect(行).toContain('@x')
+  })
+
+  it('★ 每行带命中时间且只到分钟（`P1-42`）——「九月的结论」与「昨天的结论」必须能区分', () => {
+    const 行们 = renderHits([
+      { file: 'a.jsonl', seq: 2, ts: '2026-09-14T03:07:41.123Z', role: 'user', snippet: '部署方案', score: 3 },
+      { file: 'a.jsonl', seq: 2, ts: '2026-10-20T11:02:00.000Z', role: 'user', snippet: '部署方案', score: 3 },
+    ]).split('\n')
+    expect(行们).toHaveLength(2)
+    expect(行们[0]).toContain('@2026-09-14 03:07')
+    expect(行们[1]).toContain('@2026-10-20 11:02')
+    // 两条除了时间逐字相同 ⇒ 时间是唯一差异项，真的进了输出（不是装饰）
+    expect(行们[0]?.replace('@2026-09-14 03:07', '')).toBe(行们[1]?.replace('@2026-10-20 11:02', ''))
+    // 只到分钟：秒/毫秒不进渲染，ISO 的 `T` 也换成空格
+    expect(行们[0]).not.toContain('41.123')
+    expect(行们[0]).not.toContain('T03')
   })
 })

@@ -178,8 +178,19 @@ export async function searchSessions(
   return { hits: scoreDocs(docs, query, limit), filesScanned, totalFound, skipped }
 }
 
-/** 渲染命中为可读文本（session_search 工具回显）。 */
+/**
+ * 命中行的时间只到**分钟**（`P1-42`）：`ts` 是 ISO 串，秒/毫秒对「这条结论是新的还是旧的」
+ * 没有信息量却要多占字符；形状不像 ISO（短串）就原样透出——渲染层不猜。
+ */
+function 短时间(ts: string): string {
+  return ts.length >= 16 ? ts.slice(0, 16).replace('T', ' ') : ts
+}
+
+/**
+ * 渲染命中为可读文本（session_search 工具回显）。每行都带 `@时间`：检索回的结论有新旧之别，
+ * 缺了时间「上次说的可用方案」与「三年前的同名方案」在输出上无法区分 ⇒ 模型无法判它是否已过期。
+ */
 export function renderHits(hits: readonly SessionSearchHit[]): string {
   if (hits.length === 0) return '(无匹配会话)'
-  return hits.map((h) => `[${h.role}] ${h.file}#${h.seq} — ${h.snippet}`).join('\n')
+  return hits.map((h) => `[${h.role}] ${h.file}#${h.seq} @${短时间(h.ts)} — ${h.snippet}`).join('\n')
 }
