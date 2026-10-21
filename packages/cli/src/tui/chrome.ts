@@ -280,6 +280,43 @@ export function menuWindow(总: number, cur: number, 上限: number): MenuWindow
 }
 
 /**
+ * 候选表顶上那一行**呼吸**（刀90）。
+ *
+ * 以前候选表的第一条紧贴消息区的最后一行，两处缩进还都是 4 列 ⇒ 补全表读起来像正文的续行
+ * （正文本身也可能以 `/` 开头：贴一段命令行输出就会被看成候选）。真帧（118×37，`/` 刚敲下去）：
+ *
+ *     改完记得跑一次 npm test。
+ *   ▸ /allow-dir [路径] [--save] | rm <序号>  加/撤一个只读根目录（read/grep 能读它…
+ *
+ * 一行空行就够把两层分开；多了会白挤消息区（终端的每一行都是抢来的），所以这个数**只有一个来源**：
+ * 画的地方（`menuView`）与算高度的地方（`app.ts` 的 `menuRows`）都读它——两处不一致就会把消息区
+ * 顶出屏幕（刀29/刀56 踩过同一个坑）。
+ */
+export function menuTopPad(候选中: boolean): number {
+  return 候选中 ? 1 : 0
+}
+
+/**
+ * 这一块**占几行**（刀90 把算式搬到这里）：画的行数由 `menuView` 决定，算高度的那份也必须同源——
+ * 以前 `app.ts` 手抄了一遍算式，刀29 的数错、刀89 后加呼吸行都靠人记着「另一边也要加」。
+ * 现在两边读同一个函数，判据里直接钉 `menuView(...).length === menuBlockRows(...)`。
+ */
+export function menuBlockRows(o: {
+  让位: boolean
+  候选中: boolean
+  窗口: MenuWindow
+  索引中: boolean
+  搜索行: boolean
+}): number {
+  if (o.让位) return 0
+  if (o.候选中) {
+    return menuTopPad(true) + (o.窗口.end - o.窗口.start) + (o.窗口.上 > 0 ? 1 : 0) + (o.窗口.下 > 0 ? 1 : 0)
+  }
+  if (o.索引中) return 1
+  return o.搜索行 ? 1 : 0
+}
+
+/**
  * 输入区上方那一行块（刀9/刀10/刀12）：**补全候选表**、索引中的提示、`Ctrl+R` 的搜索行。
  * 三者**互斥**（候选表的闸门在 `app.ts`：搜索态下它是关的），故用一份入参把优先级写在一处：
  * 面板开着 → 什么都不画（位置让给面板）；候选表 > 索引提示 > 搜索行。
@@ -302,7 +339,10 @@ export function menuView(o: {
   if (o.让位) return []
   if (o.候选中) {
     const w = menuWindow(o.items.length, o.cur, o.行上限)
+    const 呼吸 = menuTopPad(true)
     return [
+      // 空行必须给一个空格（刀18：`''` 那一行会被 ink 裁掉，屏上等于没留）。
+      ...(呼吸 > 0 ? [h(Text, { key: 'm-pad' }, ' '.repeat(呼吸))] : []),
       ...(w.上 > 0
         ? [h(Text, { key: 'm-up', color: 主题.色.次要 }, clipToWidth(`  ↑ 上面还有 ${w.上} 条`, o.宽))]
         : []),

@@ -12,7 +12,8 @@ import {
   bodyHeight, CARD_RULE, CHROME_ROWS, contentWidth, CONTINUATION, divider, GLYPH, GUTTER, headerLine, mark,
   PAGE_MARGIN, shortenPath,
 } from '../src/tui/layout.ts'
-import { bodyRows, dialogPadRows, dialogPanelHeight, helpHint, inputWindow, menuRow, menuWindow } from '../src/tui/chrome.ts'
+import { bodyRows, dialogPadRows, dialogPanelHeight, helpHint, inputWindow, menuBlockRows, menuRow, menuTopPad, menuView, menuWindow } from '../src/tui/chrome.ts'
+import { DARK } from '../src/tui/theme.ts'
 import { openDialog } from '../src/tui/dialog.ts'
 import { displayWidth } from '../src/tui/text-width.ts'
 import {
@@ -332,6 +333,92 @@ describe('候选表的滚动窗口（menuWindow，刀56）', () => {
     const w = menuWindow(5, 99, 2)
     expect(w.end).toBeLessThanOrEqual(5)
     expect(w.上 + w.end - w.start + w.下, '三段加起来恒等于总数').toBe(5)
+  })
+})
+
+/**
+ * ★ 刀90：**候选表顶上留一行呼吸**。
+ *
+ * 缺口来自 118×37 的真帧：消息区最后一行 `改完记得跑一次 npm test。` 与候选项 `▸ /allow-dir …`
+ * **紧贴**，两处缩进还都是 4 列 ⇒ 补全表读起来像正文的续行（正文自己也可能以 `/` 开头）。
+ *
+ * 判据分两层：
+ * ① 那行空白**真的画出来了**（`menuView` 的首行是 `' '`——不是空串，刀18：`''` 会被 ink 裁掉）；
+ * ② **画的行数 == 算的行数**：`app.ts` 把 `menuRows` 交给 `height` 算式，多算一行就把消息区顶出屏幕
+ *    （刀29 踩过），少算一行就把状态栏顶出屏幕。两处现在读同一个 `menuBlockRows`，这里逐组比。
+ */
+describe('候选表顶上的一行呼吸（刀90）', () => {
+  /**
+   * 一个元素里的**文字**（`menuView` 返回 `createElement` 的产物，`props` 在这一层没有具名类型；
+   * 候选行的 children 是「标记 + 名字 + 说明元素」的数组，说明是嵌套元素 ⇒ 只拼字符串那几段）。
+   */
+  const 文本 = (node: unknown): string => {
+    const c = (node as { props?: { children?: unknown } } | undefined)?.props?.children
+    return Array.isArray(c) ? c.filter((x): x is string => typeof x === 'string').join('') : typeof c === 'string' ? c : ''
+  }
+
+  const 画 = (o: { items: number; cur: number; 上限: number; 让位?: boolean; 索引中?: boolean; 搜索行?: string | null }): {
+    items: readonly { label: string }[]
+    cur: number
+    行上限: number
+    让位: boolean
+    候选中: boolean
+    索引中: boolean
+    搜索行: string | null
+    宽: number
+  } => ({
+    items: Array.from({ length: o.items }, (_, i) => ({ label: `/cmd${String(i)}` })),
+    cur: o.cur,
+    行上限: o.上限,
+    让位: o.让位 === true,
+    候选中: o.让位 !== true,
+    索引中: o.索引中 === true,
+    搜索行: o.搜索行 ?? null,
+    宽: 80,
+  })
+
+  it('★ 候选中恒多占一行；不候选时一行都不占', () => {
+    expect(menuTopPad(true)).toBe(1)
+    expect(menuTopPad(false)).toBe(0)
+    expect(menuBlockRows({ 让位: false, 候选中: false, 窗口: menuWindow(3, 0, 9), 索引中: false, 搜索行: false })).toBe(0)
+  })
+
+  it('★ 首行是一行空白（写成空格，不是空串）', () => {
+    const rows = menuView(画({ items: 3, cur: 0, 上限: 12 }), DARK)
+    expect(rows.length, '呼吸 + 3 条候选').toBe(4)
+    expect(文本(rows[0]), '空行要给个空格——空串那行会被 ink 裁掉').toBe(' ')
+    expect(文本(rows[1]), '第二行才是第一条候选').toContain('/cmd0')
+  })
+
+  it('★ 画的行数 == 算的行数（多种条数/游标/上限，含上/下读数）', () => {
+    for (const o of [
+      { items: 0, cur: 0, 上限: 12 },
+      { items: 3, cur: 0, 上限: 12 },
+      { items: 16, cur: 0, 上限: 9 },
+      { items: 16, cur: 3, 上限: 9 },
+      { items: 16, cur: 15, 上限: 9 },
+      { items: 5, cur: 0, 上限: 0 },
+    ]) {
+      const 入参 = 画(o)
+      const w = menuWindow(入参.items.length, 入参.cur, 入参.行上限)
+      expect(menuView(入参, DARK).length, `候选中 ${String(o.items)} 条、上限 ${String(o.上限)}`).toBe(
+        menuBlockRows({ 让位: false, 候选中: true, 窗口: w, 索引中: false, 搜索行: false }),
+      )
+    }
+  })
+
+  it('★ 让位（面板/提问）⇒ 一行不画也不算；索引中/搜索行各占一行、不带呼吸', () => {
+    const 让位 = 画({ items: 3, cur: 0, 上限: 12, 让位: true })
+    expect(menuView(让位, DARK)).toEqual([])
+    expect(menuBlockRows({ 让位: true, 候选中: false, 窗口: menuWindow(3, 0, 12), 索引中: true, 搜索行: true })).toBe(0)
+
+    const 索引 = menuView({ ...画({ items: 0, cur: 0, 上限: 12 }), 候选中: false, 索引中: true }, DARK)
+    expect(索引.length).toBe(1)
+    expect(文本(索引[0]), '索引提示不是空行').toContain('索引')
+
+    const 搜 = menuView({ ...画({ items: 0, cur: 0, 上限: 12 }), 候选中: false, 搜索行: 'foo' }, DARK)
+    expect(搜.length).toBe(1)
+    expect(menuBlockRows({ 让位: false, 候选中: false, 窗口: menuWindow(0, 0, 12), 索引中: false, 搜索行: true })).toBe(1)
   })
 })
 
