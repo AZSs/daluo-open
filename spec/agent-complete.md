@@ -34,7 +34,7 @@
 
 **后果**：长 turn 无法中断。Ctrl-C 直接打死进程——日志虽在、可 `--resume`，但当前 turn 输出与**正在执行的工具**全丢（可能留下半执行的写操作）。
 
-**落地**：核心侧 signal 早已贯通（`runner.ts:89,256` → `scheduler.ts:62` → `request-step.ts:171,190` 的 LLM 调用 + `tool-dispatch.ts:181` 的工具执行），**缺的只是 CLI 接线**。新增 `cli/src/interrupt.ts` `InterruptController`：
+**落地**：核心侧 signal 早已贯通（`runner.ts` → `scheduler.ts` → `request-step.ts` 的 LLM 调用 + `tool-dispatch.ts` 的 `runToolWithDeadline`（现 `agent/tool-deadline.ts`）），**缺的只是 CLI 接线**。新增 `cli/src/interrupt.ts` `InterruptController`：
 
 - **语义**：一次 Ctrl-C 中断当前 turn（abort signal → agent 优雅收尾落 `end` 事件 → 回提示符），连按两次（或空闲态）退出。对齐 claudecode 手感。
 - **关键契约**：`signal` **每 turn 换新**（`beginTurn()`）。AbortSignal 一旦 aborted 永不复位，跨 turn 复用会让第一次中断后所有 turn 一开始就空跑。
