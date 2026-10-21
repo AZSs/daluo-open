@@ -321,7 +321,10 @@
 `已实现` = 条目要的东西在代码里有真实现且被消费；`部分` = 主体在、缺其中一两件；
 `真未实现` = 搜不到对应物；`待判断` = 有代码但判断不了是否等于条目原意（要人看）。
 
-**结论：已实现 51 / 部分 24 / 真未实现 4 / 待人工判断 2**（合计 81 条，其中 `P1-28`/`P1-80` 已各自带落地注记）。
+**结论：已实现 52 / 部分 24 / 真未实现 3 / 待人工判断 2**（合计 81 条，其中 `P1-28`/`P1-80` 已各自带落地注记）。
+
+> 2026-10-21 当天追加：`P1-79` 的「盘点结论」半已落成闸（`scripts/check-real-paths.ts` + `real-path-registry.ts`），
+> 从「真未实现」移到「已实现」——数字随之由 51/4 变成 52/3。
 
 ### 已实现（51 条）
 
@@ -373,6 +376,7 @@
 | P1-75 非交互输出工程化 | `cli/src/stdout-guard.ts`（NDJSON 守卫）+ `cli/src/output.ts` + `cli/src/exit-codes.ts` |
 | P1-76 服务端队列语义 | `server/src/server.ts` 的 `placement: 'steering'\|'queued'` + 409 `busy` + `session/inbox.ts` |
 | P1-78 静态门体系 | `package.json` 的 `check` 链（12 道）+ `check-source-budget.ts`（棘轮）+ `check-blind-spots.ts` |
+| P1-79 关键技术域 ⟺ 真跑测试 | `scripts/real-path-registry.ts`（10 个域必须表态：真跑 / 条件真跑 / 只能mock+触发条件） + `scripts/check-real-paths.ts`（双向穷尽 + 证据文件存在 + 真跑信号命中，七类违规） |
 | P1-80 事故复盘体例 | `spec/postmortem.md` 六段固定 + `postmortem/0001`、`0002`（已随 `G8-20`/`G10-11` 落地） |
 | P1-81 「闸必须自证能失败」 | `scripts/check-gates.ts`（G1 三向穷尽 / G2 逐闸真跑必红 + 正控必绿）+ `gate-registry.ts` |
 | P1-82 「模型可见 ⟺ 已记录」 | `agent/request-invariant.ts`（独立 `restore` + 全量重放重建再比对，fail loud；opt-in `DALUO_INVARIANTS=1`） |
@@ -413,13 +417,12 @@
 | P1-74 IDE/SDK 嵌入形态 | SDK 工厂 + 内存 session + 传输抽象分层 | ACP 与契约层（`ACP` 零命中） |
 | P1-77 就绪探针与状态恢复 | `protocol/src/client.ts` 握手前置 + `/watch` 的 `ready` 帧 + SSE `Last-Event-ID` | startup-ready 一次拉回 queue/current（重连后队列恢复） |
 
-### 真未实现（4 条）
+### 真未实现（3 条）
 
 | 条目 | 现状 |
 |---|---|
 | P1-70 外部命令 hook | `hooks/decision-points.ts` 只是**进程内** cordis waterfall；settings 里的 `hooks:` 零命中 —— **生态面确实缺** |
 | P1-73 桌面端机制面 | `server/src/ui/` 只有三个文件（单页 Web UI）；多会话标签 / Cockpit / SideChat / Rewind / 语音整块不存在 |
-| P1-79 「关键技术域 ⟺ 真跑测试」登记表 | 真跑用例其实很多（`guardian-loop`、`council-e2e`、`sandbox-bwrap-real`、40+ `tui-*`），但**没有一份可核对的域清单**机械证明每个域都不只有 mock |
 | P1-83 CI | `.github/workflows/` 只有 `pages.yml`；唯一自动闸是 `.husky/pre-commit`（CI 撤销是用户决定，非代码问题） |
 
 ### 待人工判断（2 条）
