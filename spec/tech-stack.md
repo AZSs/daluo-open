@@ -163,7 +163,11 @@ cordis/cosmokit，`@daluo/*` 在 devDependencies），所以**发布顺序无关
 |---|---|---|
 | ① 构建 + 真装验证 | `npm run release:verify` | = `build` → `build:sdk` → `verify:install` → `verify:sdk`。四条串起来才算验过：前两条只产出，后两条在仓库外净化环境里真装真跑 |
 | ② 出 tarball | `npm run release:pack` | 在 ① 之上 `npm pack` 到 `release/`。**没登录 npm 也能交付**：客户 `npm i ./daluo-core-<v>.tgz` |
-| ③ 发布 | `npm publish packages/cli --access public`；`npm publish packages/core/dist --access public` | core 从 **dist 发**（tarball 里只有 `.js` + `.d.ts`，`exports` 也只有 `.` 与 `./package.json`） |
+| ③ 发布 | `npm publish ./packages/cli --access public`；`npm publish ./packages/core/dist --access public` | core 从 **dist 发**（tarball 里只有 `.js` + `.d.ts`，`exports` 也只有 `.` 与 `./package.json`）。**`./` 前缀不能省**：`npm publish packages/cli` 会被当成 git spec，去 `ls-remote ssh://git@github.com/packages/cli.git`（实测报 `Permission denied (publickey)`，看着像凭证问题、实际是参数形态问题） |
+
+发布前先 `npm login --registry=https://registry.npmjs.org`，并在命令里显式带同一个 registry——
+本机 `.npmrc` 的默认 registry 是 npmmirror（镜像**只读**）。两条 `npm publish … --dry-run` 已实测能过
+（各 5 / 230 文件），所以真正卡住的只有登录与 scope 权限。
 
 **为什么发布字段要抄进 dist**（2026-10-21 补齐 `repository`/`homepage`/`bugs`/`engines`/`keywords`/
 `publishConfig`）：SDK 的 tarball 里只有 `packages/core/dist/package.json`，**dist 的那份 manifest 是
