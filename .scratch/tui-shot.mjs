@@ -67,7 +67,10 @@ function startMock() {
             message: {
               role: 'assistant',
               content: '先看一下缓存 key 是怎么算的',
-              tool_calls: [{ id: 'c1', type: 'function', function: { name: 'bash', arguments: JSON.stringify({ command: "printf 'LINE-%s\\n' $(seq 1 9)" }) } }],
+              tool_calls: [{ id: 'c1', type: 'function', function: { name: 'bash', arguments: JSON.stringify({ command: 场景 === 'tail'
+                // 刀91 取证：一条**结论在末尾**的输出（头 5 行全是进度噪声，失败摘要压在最后）
+                ? "printf 'RUN v3.2.7\\n'; seq 1 20; printf '\\nFAIL test/a.test.ts > 缓存 key\\nAssertionError: expected 2 to be 1\\n\\nTests 1 failed | 120 passed\\n'"
+                : "printf 'LINE-%s\\n' $(seq 1 9)" }) } }],
             },
             finish_reason: 'tool_calls',
           }],
@@ -116,7 +119,7 @@ async function main() {
       term.write('先看一下缓存 key'); await sleep(200); term.write('\r')
       await waitFor((s) => s.includes('干完了'), 40_000, '答案').catch(() => undefined)
       await sleep(1200); term.write('/'); await sleep(600)
-    } else if (场景 !== 'turn') {
+    } else if (['status', 'model', 'help'].includes(场景)) {
       term.write('看一下缓存 key'); await sleep(300); term.write('\r')
       await waitFor((s) => s.includes('排查结论'), 40_000, '答案')
       await sleep(900)
@@ -124,6 +127,17 @@ async function main() {
       term.write(命令); await sleep(400)
       if (场景 !== 'help') { term.write('\r'); await sleep(1200) } else await sleep(900)
       if (场景 === 'model') { await sleep(300); term.write('s'); await sleep(400) }
+    } else if (场景 === 'draft') {
+      // 多行草稿（刀90b 取证用）：Ctrl+J 换行，看输入区从 1 行长到 3 行时版式怎么走。
+      term.write('看一下缓存 key'); await sleep(300); term.write('\r')
+      await waitFor((s) => s.includes('排查结论'), 40_000, '答案')
+      await sleep(900)
+      term.write('第一行：把这段逻辑重构成小函数，并且补上测试'); await sleep(200)
+      term.write('\n'); await sleep(200)
+      term.write('第二行：顺便看一下 cacheKey 的 cwd 参数是不是多余的'); await sleep(200)
+      term.write('\n'); await sleep(200)
+      term.write('第三行：跑完记得 npm test')
+      await sleep(600)
     } else {
       term.write('看一下缓存 key 是怎么算的，为什么换个目录就失效'); await sleep(400); term.write('\r')
       await waitFor((s) => s.includes('排查结论'), 40_000, '答案')

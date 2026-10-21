@@ -190,19 +190,26 @@ describe('搜得到折叠起来的正文（刀87）', () => {
   const 造 = (): TuiModel => {
     let m = submitUser(emptyTui(), '跑一条命令')
     m = pushToolCall(m, { toolCallId: 'c1', toolName: 'bash', summary: '' })
-    // 12 行 > 折叠阈值 5 ⇒ `ONLY-LINE-12` 默认折在卡里，屏上看不见
+    // 12 行 > 折叠阈值 5 ⇒ **中段**（`ONLY-LINE-6`）默认折在卡里，屏上看不见。
+    // 末行 `ONLY-LINE-12` 例外：刀91 起折叠态也留尾，它本来就是可见的（下面第二条判据钉这一点）。
     return resolveTool(m, 'c1', true, Array.from({ length: 12 }, (_, i) => `ONLY-LINE-${i + 1}`).join('\n'))
   }
 
-  it('★ 对照：折叠态搜不到、展开态搜得到（同一句话，两个答案）', () => {
+  it('★ 对照：折叠态搜不到中段、展开态搜得到（同一句话，两个答案）', () => {
     const m = 造()
-    expect(matchBody(m, 100, 'ONLY-LINE-12'), '折叠着 ⇒ 渲染行里没有它').toEqual([])
+    expect(matchBody(m, 100, 'ONLY-LINE-6'), '折叠着 ⇒ 渲染行里没有它').toEqual([])
     const 展 = expandFolds(m)
-    const 中 = matchBody(展, 100, 'ONLY-LINE-12')
+    const 中 = matchBody(展, 100, 'ONLY-LINE-6')
     expect(中.length, '展开之后恰好一条').toBe(1)
-    expect(中[0]!.文本).toContain('ONLY-LINE-12')
+    expect(中[0]!.文本).toContain('ONLY-LINE-6')
     // 行号是**展开后**坐标系里的：用它去切 `bodyLines(展)` 必须切到同一行
-    expect(去Sgr(bodyLines(展, DARK, 100)[中[0]!.行] ?? '')).toContain('ONLY-LINE-12')
+    expect(去Sgr(bodyLines(展, DARK, 100)[中[0]!.行] ?? '')).toContain('ONLY-LINE-6')
+  })
+
+  it('★ 折叠态**尾行本来就看得见**（刀91 起折叠加了尾巴）⇒ 它也搜得到', () => {
+    // 这条不是刀87 的补充，而是刀91 改了折叠形状之后**必须重判**的一件事：那条「折叠态搜不到」
+    // 的判据换成了中段样本，尾行则反过来可搜——两句话都得钉住，否则「搜不到」会被误当成通用结论。
+    expect(matchBody(造(), 100, 'ONLY-LINE-12').length, '折叠态就画出来了').toBe(1)
   })
 
   it('★ 展开后总行数变大（所以壳那一侧必须换成同一份模型去画）', () => {

@@ -6,7 +6,8 @@ import { contentLines, diffKindOf, foldRows, looksLikeDiff, TOOL_FOLD_LINES, too
  * 工具卡正文的**纯函数**判据（spec/tui.md 刀13）。
  *
  * 这一片盯的是三件事：
- * ① **折叠**：超 5 行只出头、并**如实报出还剩几行**（不是默默截掉）；
+ * ① **折叠**：超 5 行**头尾都留**（刀91）、中间**如实报出还剩几行**（不是默默截掉）——尾巴那几个
+ *    字符是 `FAIL` / `AssertionError` 落脚的地方，只留头等于把结论丢掉；
  * ② **不误染**：只有整段像统一 diff（有 `@@` 块头）才给 `+`/`-` 上色——markdown 列表、表格横线、
  *    `--flag` 参数这些日常输出必须一律 `plain`（否则满屏红绿，比不画还糟）；
  * ③ **空预览零行**：卡片行数是布局的输入，多一行空串会把消息区挤歪。
@@ -14,10 +15,16 @@ import { contentLines, diffKindOf, foldRows, looksLikeDiff, TOOL_FOLD_LINES, too
 describe('刀13 工具卡正文（纯函数）', () => {
   const 长 = Array.from({ length: 12 }, (_, i) => `LINE-${i + 1}`).join('\n')
 
-  it('★ 折叠：只出头 5 行，且末行写明还剩 7 行', () => {
+  it('★ 折叠：头 2 行 + 一行「还剩 7 行」+ **尾 3 行**（结论在末尾，刀91）', () => {
     const rows = toolCardRows(长, false)
-    expect(rows.map((r) => r.text)).toEqual(['LINE-1', 'LINE-2', 'LINE-3', 'LINE-4', 'LINE-5', `… 还有 7 行（Ctrl+O 展开）`])
-    expect(rows[rows.length - 1]!.kind).toBe('more')
+    expect(rows.map((r) => r.text)).toEqual(['LINE-1', 'LINE-2', `… 还有 7 行（Ctrl+O 展开）`, 'LINE-10', 'LINE-11', 'LINE-12'])
+    expect(rows[2]!.kind, '提示行不是正文（`more` 单独一类）').toBe('more')
+    expect(rows.filter((r) => r.kind === 'more'), '只有一行提示，且它在中间').toHaveLength(1)
+  })
+
+  it('★ 折叠态**总行数**仍是 foldLines + 1（消息区的高度算式不为它变）', () => {
+    expect(toolCardRows(长, false)).toHaveLength(TOOL_FOLD_LINES + 1)
+    expect(toolCardRows(长, false).length, '与只留头那版同高').toBe(6)
   })
 
   it('★ 展开：12 行全给，一个折叠提示都不留', () => {
@@ -75,8 +82,9 @@ describe('刀13 工具卡正文（纯函数）', () => {
 
     it('`foldRows` 的阈值是**参数**：同一段文本按 3 折与按 5 折给不同的行数', () => {
       const 行 = ['1', '2', '3', '4', '5', '6']
-      expect(foldRows(行, false, 3)).toEqual(['1', '2', '3', '… 还有 3 行（Ctrl+O 展开）'])
-      expect(foldRows(行, false, 5)).toEqual(['1', '2', '3', '4', '5', '… 还有 1 行（Ctrl+O 展开）'])
+      // 头 ⌊n/2⌋、尾 ⌈n/2⌉（刀91：头少尾多）
+      expect(foldRows(行, false, 3)).toEqual(['1', '… 还有 3 行（Ctrl+O 展开）', '5', '6'])
+      expect(foldRows(行, false, 5)).toEqual(['1', '2', '… 还有 1 行（Ctrl+O 展开）', '4', '5', '6'])
       expect(foldRows(行, true, 3)).toEqual(行)
     })
 
