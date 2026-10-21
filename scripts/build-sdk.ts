@@ -16,7 +16,7 @@
  */
 import { build } from 'esbuild'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -129,10 +129,17 @@ async function main(): Promise<void> {
       // 2026-10-21 真装 tarball 时撞出来的——现有闸只断言 `.`，抓不到。
       exports: { '.': { types: './index.d.ts', import: './index.js' }, './package.json': './package.json' },
       ...(Object.keys(external).length > 0 ? { dependencies: external } : {}),
-      files: ['index.js', 'index.d.ts', '**/*.d.ts', 'package.json'],
+      files: ['index.js', 'index.d.ts', '**/*.d.ts', 'package.json', 'LICENSE'],
     }, null, 2)}\n`,
     'utf8',
   )
+
+  // ③b LICENSE 跟着发布物走：dist 是**独立的发布目录**（`npm publish ./packages/core/dist`），
+  //     npm 只会自动带上**它所在目录**的 LICENSE——源码树里那份根本不在 tarball 的搜索路径上。
+  //     不复制的话，包里写 MIT 却没有许可证正文（法律上等于没给授权条款）。
+  const licenseSrc = join(coreDir, 'LICENSE')
+  if (!existsSync(licenseSrc)) throw new Error('packages/core/LICENSE 不存在：发布物不能只有 manifest 里的 license 字段')
+  copyFileSync(licenseSrc, join(outDir, 'LICENSE'))
 
   const bytes = Object.values(result.metafile.outputs)[0]?.bytes ?? 0
   console.log(`✓ SDK 构建完成：packages/core/dist（index.js ${(bytes / 1024).toFixed(1)} KB + 类型声明）`)
