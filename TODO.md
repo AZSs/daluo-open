@@ -1114,7 +1114,14 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 
 #### P1（85 条）
 
-- [ ] **P1-01 编码探测与 charset 尊重（read / grep / web_fetch）** —— 现在 GBK/UTF-16 一律按 utf8 读，静默 mojibake，模型看到乱码而非报错（D§1.1/§1.5；G#15）
+- [x] **P1-01 编码探测与 charset 尊重（read / grep / web_fetch）** —— **2026-10-21 三处全覆盖，勾掉**
+  - 口令：**只认声明**（BOM / `Content-Type` 的 `charset=` / HTML `<meta charset>`）、**不认识就如实说**、**不猜**。全文 `packages/core/src/net/charset.ts`
+  - `read_file`：`read-file.ts` 按字节读 + `解码文本`，解不干净时把「[编码] …」说明写进**模型可见正文**（不是日志）
+  - `web_fetch`：`web-fetch.ts` 同一套解码，结果带 `decodeNote`
+  - `grep`：两半都补了 —— ①「rg 缺席」的内置兜底（`8192959c`）；②**rg 在场**时零结果补扫非 UTF-8 文件（`69fbc1f2`，实测 `rg '中文'` 在 GBK HTML 上静默 `exit=1`）。补扫不读 `.gitignore`，命中时用 `notice` 明说
+  - ~~原文~~「模型看到乱码而非报错」：落地口径是**如实标注**而非报错（乱码仍解出来，但附一句「可能是乱码」）—— 比 throw 更符合「不打断、不装假」
+  - 判据：`grep-glob.test.ts` 5 条（兜底 GBK / 兜底 UTF-16 BOM / 真二进制仍跳过 / rg 在场补扫 / 补扫不被无条件触发）；变异各 1 条真红
+  - **仍不做**：`rg --encoding` 那条路（要按文件猜编码才用得上，与本条「不猜」冲突）
 - [ ] **P1-02 edit 多级降级寻址 + 相似度兜底 + 结构化补丁工具** —— 39 行精确匹配是当前最容易触发失败重试的点（G#9、G§1.2#1、G§1.3#1：`seek_sequence.rs:29-120`、`opencode/src/tool/edit.ts:217-520`） ⚠️**已复核剔除（见上）**
 - [ ] **P1-03 bash 超时自动转后台 + 三段式输出预算 + 命令语义表** —— 超时现在是失败而非「转后台继续」；exit code 也不是布尔（G#12、G#14、G§3#4；C§1.2）
 - [ ] **P1-04 命令策略语言化（justification 随规则走 + 规则自带 match/not_match 单测 + 预检命令）** —— 现在的 bash DSL 只有前缀/正则，规则无法自证、无法解释（G#18：`execpolicy/README.md`；C§2.3）
