@@ -154,7 +154,27 @@ workspace 里「能 import」不等于「装出去能 import」。
 > 该脚本在落地时**发现并修复了两个真实分发缺陷**（缺 `@daluo/*` 会 404、缺 `zod` 声明会 ERR_MODULE_NOT_FOUND）
 > ——workspace 符号链接会让开发期跑通，掩盖这些问题。这就是"真装真跑"不可省的原因。
 
-**未做的**（当前无发布需求）：npm publish 流程、版本管理、CI 发布流水线。`publishConfig.access` 已就位。
+**发版（2026-10-21：客户要用 SDK，`npm` 可安装）**
+
+两个发布物**互不依赖**（`@daluo/cli` 把 `@daluo/*` 全 inline 进产物；`@daluo/core` 也 inline 了
+cordis/cosmokit，`@daluo/*` 在 devDependencies），所以**发布顺序无关**。
+
+| 步骤 | 命令 | 说明 |
+|---|---|---|
+| ① 构建 + 真装验证 | `npm run release:verify` | = `build` → `build:sdk` → `verify:install` → `verify:sdk`。四条串起来才算验过：前两条只产出，后两条在仓库外净化环境里真装真跑 |
+| ② 出 tarball | `npm run release:pack` | 在 ① 之上 `npm pack` 到 `release/`。**没登录 npm 也能交付**：客户 `npm i ./daluo-core-<v>.tgz` |
+| ③ 发布 | `npm publish packages/cli --access public`；`npm publish packages/core/dist --access public` | core 从 **dist 发**（tarball 里只有 `.js` + `.d.ts`，`exports` 也只有 `.`） |
+
+**为什么发布字段要抄进 dist**（2026-10-21 补齐 `repository`/`homepage`/`bugs`/`engines`/`keywords`/
+`publishConfig`）：SDK 的 tarball 里只有 `packages/core/dist/package.json`，**dist 的那份 manifest 是
+发布物的唯一真相**——`build-sdk.ts` 漏抄一个字段，包就等于没写那条约束。`engines.node >= 22.18.0`
+是硬约束不是装饰：`index.js` 由 esbuild `target: node22` 产出。源码树 manifest 仍保持
+`exports: ./src/*.ts`，那是开发期「Node 原生直跑 TS」（`check:erasable`）的根，两套不能合并。
+
+**没做的**（如实登记）：① 版本号仍人工定（无 changesets / `npm version` 流程）；② 无 CI 发布流水线
+（CI 已于 2026-09-21 撤，见下节）；③ `npm publish` 要 npm 登录 + `@daluo` scope 发布权限，**只能由
+账号持有人做**，且发布前要确认 `npm config get registry` 是 `registry.npmjs.org`——npmmirror 这类
+镜像**只读**，`publish` 会失败。
 
 ## CI（工作流）——2026-09-13 加，**2026-09-21 撤**
 

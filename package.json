@@ -22,6 +22,8 @@
     "verify:install": "node scripts/verify-install.ts",
     "build:sdk": "node scripts/build-sdk.ts",
     "verify:sdk": "node scripts/verify-sdk.ts",
+    "release:verify": "npm run build && npm run build:sdk && npm run verify:install && npm run verify:sdk",
+    "release:pack": "npm run release:verify && mkdir -p release && npm pack ./packages/cli --pack-destination release && npm pack ./packages/core/dist --pack-destination release",
     "api:surface": "node scripts/api-surface.ts --write",
     "tool:usage": "node scripts/tool-usage.ts",
     "check:site": "node scripts/check-docs-site.ts",
