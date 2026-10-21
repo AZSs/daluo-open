@@ -204,6 +204,14 @@ async function nodeGrep(
   headLimit: number,
   /** 每文件上限（`G2-51`）：rg 那条路走 `--max-count`，兜底这条路在这里数。 */
   maxPerFile?: number,
+  /**
+   * 只给「rg 零结果后的补救补扫」用（P1-01 的 grep 那半，2026-10-21）：跳过**合法 UTF-8**文件。
+   *
+   * 理由：那些文件 rg 已经逐字节搜过且没命中，再读一遍纯属白读；真正可能被 rg 漏掉的是
+   * 「有非 utf-8 声明」的（GBK 等，见本节顶部注释）。非法 UTF-8 又没声明的文件解码出来是乱码，
+   * 命中概率极低，但也不排除（不错杀）。
+   */
+  onlyNonUtf8?: boolean,
 ): Promise<{ matches: GrepMatch[]; truncated: boolean }> {
   let re: RegExp
   try {
@@ -238,6 +246,7 @@ async function nodeGrep(
       const 字节 = await readFile(join(root, r))
       const 解码 = 解码文本(字节, 文件字符集声明(r, 字节))
       if (字节.indexOf(0) !== -1 && !解码.编码.startsWith('utf-16')) continue // 二进制：不是文本就跳过
+      if (onlyNonUtf8 === true && 解码.编码 === 'utf-8') continue // 补扫模式：rg 已覆盖这一篇
       text = 解码.text
     } catch {
       continue // 读不了的文件跳过（同 walker 的坏目录哲学）
@@ -342,6 +351,8 @@ export const grepTool: Tool = {
     try {
       let matches: GrepMatch[]
       let truncated = false
+      /** 补扫说明（只在「rg 零结果 → 兜底补扫有命中」时非空，见下面的 P1-01 注释）。 */
+      let 补扫说明: string | undefined
       if (await hasRg()) {
         // --json -n --hidden：NDJSON 结构化输出 + 隐藏文件；include → 额外 -g（仅搜匹配 glob 的文件）
         const includeArgs = include ? ['--glob', include] : []
@@ -376,6 +387,29 @@ export const grepTool: Tool = {
             // 忽略坏行
           }
         }
+        /**
+         * **rg 零结果 + 模式含非 ASCII ⇒ 用内置兜底补扫非 UTF-8 文件**（P1-01 的 grep 那半）。
+         *
+         * 缺口（2026-10-21 实测）：`rg` 只认 UTF-8 族，对 GBK 文件**静默返回 0 条** ——
+         * `rg '中文'` 在 GBK HTML 上 `exit=1`，加 `--encoding gbk` 才命中。模型于是把「搜不到」
+         * 读成「仓库里没有这个词」，再基于空结果往下推理（比乱码更隐蔽）。兜底路径按文件里的声明解码
+         * （见 `nodeGrep`），能搜到，所以这里补一遍。
+         *
+         * 三个收窄口径，都是为了不把常用路径拖慢：
+         * ① 只在**零结果**时补（有命中说明 rg 搜得到，没必要）；
+         * ② 只在**模式含非 ASCII**时补：GBK 兼容 ASCII，纯 ASCII 模式在 GBK 文件里照样命中，
+         *    而「零结果的纯 ASCII 搜索」是探索期最高频的调用，每次补扫都会多几百毫秒；
+         * ③ 只扫**非合法 UTF-8** 的文件（`onlyNonUtf8`）——UTF-8 文件 rg 已逐字节搜过。
+         * 边界：兜底不读 `.gitignore`，所以命中里可能含 rg 本会忽略的文件——命中时在 notice 里说明。
+         */
+        if (matches.length === 0 && /[^\x00-\x7f]/.test(pattern)) {
+          const r = await nodeGrep(path ?? sandbox?.workspace ?? process.cwd(), pattern, include, headLimit, maxPerFile, true)
+          if (r.matches.length > 0) {
+            matches = r.matches
+            truncated = r.truncated
+            补扫说明 = `rg 未命中；已按文件内声明的字符集补扫非 UTF-8 文件（GBK 等），命中 ${r.matches.length} 条。补扫不读 .gitignore。`
+          }
+        }
       } else {
         // rg 缺席 → 内置遍历兜底（spec「rg 缺席兜底」）：搜索根口径与 runRg 同（path ?? 沙箱工作区 ?? cwd）
         const searchPath = path ?? sandbox?.workspace ?? process.cwd()
@@ -384,13 +418,16 @@ export const grepTool: Tool = {
         truncated = r.truncated
       }
       const sorted = await sortByMtimeNewest(matches)
+      // 两条说明可能同时成立（补扫命中且又撞 head_limit）⇒ 拼起来，别互相覆盖
+      const notices = [
+        ...(truncated ? [`结果已截断（head_limit=${headLimit}）。收窄 pattern 或换更精确 path 缩小范围。`] : []),
+        ...(补扫说明 !== undefined ? [补扫说明] : []),
+      ]
       const output = {
         matches: sorted,
         total: sorted.length,
         truncated,
-        ...(truncated
-          ? { notice: `结果已截断（head_limit=${headLimit}）。收窄 pattern 或换更精确 path 缩小范围。` }
-          : {}),
+        ...(notices.length > 0 ? { notice: notices.join(' ') } : {}),
       }
       return { kind: 'success', output }
     } catch (error) {
