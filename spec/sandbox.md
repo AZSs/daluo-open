@@ -741,3 +741,23 @@ allow 一视同仁**，「解析」要么全做、要么不做。
 | `G6-39` hook 本身也在沙箱内执行（沙箱无法建立则 hook 被阻止而非在宿主机跑） | **不适用（本仓没有外部 hook）**：决策点是**进程内 cordis 插件**（`spec/plugin-system.md`），它们不是子进程、也没有「在宿主跑」这个选项；需要隔离的执行（bash/终端/MCP）都**各自过沙箱与 policy**。**触发条件**：真引入「外部可执行 hook」时 ⇒ 那时必须规定「hook 与它触发的动作在同一个沙箱里」，否则就是绕过围栏的后门 |
 | `G6-41` 多种 OS 沙箱实现（Seatbelt / Docker-Podman / Windows 原生 / gVisor-Firecracker） | **已在（三个后端）+ 其余不做**：macOS `sandbox-exec`（seatbelt）+ Linux `bwrap` / `unshare` 三个后端、平台链逐级下探、enforcement 三态如实标注。**Docker/Podman**（要守护进程与镜像）、**Windows 原生**（无实测环境）、**gVisor/Firecracker**（要内核/虚拟化）都不做。**触发条件**：真出现「现有三后端都不可用、而目标平台必须跑」的实例 ⇒ 那时按平台补一个后端，并同样过探针（真跑生产 profile 形状的产物） |
 
+## 演进：沙箱失败规则的表达力（`P1-68`，2026-10-21，只读裁定）
+
+条目问的是上游那套 `RunnerFailureRule{allowedExitCodes, runnerFailureSignatures, informationalLines}` ——
+「用可表达的类型写『哪一行是致命的』」，并点名一个例子：「Landlock 失败必须是退出码 125」。
+核对结果：**这三样在本仓拆在两处，且都不依赖别的工具的退出码约定**。
+
+| 上游那三样 | 本仓的对应物（证据） |
+|---|---|
+| 退出码门控 | **探针自己定义判负码**：`probeUnshare` 的 `UNSHARE_FENCE_FAILED = 4` 表示「栅栏没立起来（写 `/usr` 居然成功）」，与「进程起不来」（spawn 失败 / 非零）分开；各 `probe*` 一律以 `status === 0` 整体门控 |
+| 整行精确排除 + 致命签名 | `isProcMountFailure(stderr)`：**两个正则同时命中**才算（`Can't bind mount oldroot/proc` / `Can't mount proc on /newroot/proc` × `Invalid argument\|Operation not permitted\|…`），且分类**故意收窄** —— 不命中就 **fail-closed**（不许把任何 4xx / 挂载错读成「proc 的锅」然后悄悄降级）。判据带三条**阴性**：workspace bind 失败、缺 errno 措辞、随机错误都必须判 `false`（`sandbox-cloud.test.ts`） |
+| 「Landlock 必须是 125」 | **不适用**：本仓不调外部 landlock 工具（Linux 侧 `bwrap`/`unshare`、macOS `sandbox-exec`），探针是**真跑一次生产 profile 形状的产物**再看退出码 / `test -d /proc/self` —— 没有「别人的退出码约定」要记 |
+
+**沙箱不可用的分类本身仍是结构性的**（`sandbox-unavailable` / spawn 失败 / 命令自身非零），不是「逐行排除 + 签名匹配」：
+那套顺序依赖 runner 的措辞，措辞一变就漏判，而漏判的代价是把**真失败读成通过**（`G6-07` 已裁过这一条；
+这里补上「本仓在哪两处表达这三样」的具体落点）。
+
+**不做**：把上述三样统一成一张可配置的规则表 —— 规则表更难被证伪（「信息行」是主观的），而**真跑探针 + 计数/退出码**
+是可复现的。**重估条件**：出现「某个外部工具的失败只能靠签名判、而我们又必须调它」的实例 ⇒ 那时按**那一个工具**
+加适配层，每条签名配一条反例（同 `G6-06` 的触发条件）。
+
