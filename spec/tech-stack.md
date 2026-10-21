@@ -163,13 +163,21 @@ cordis/cosmokit，`@daluo/*` 在 devDependencies），所以**发布顺序无关
 |---|---|---|
 | ① 构建 + 真装验证 | `npm run release:verify` | = `build` → `build:sdk` → `verify:install` → `verify:sdk`。四条串起来才算验过：前两条只产出，后两条在仓库外净化环境里真装真跑 |
 | ② 出 tarball | `npm run release:pack` | 在 ① 之上 `npm pack` 到 `release/`。**没登录 npm 也能交付**：客户 `npm i ./daluo-core-<v>.tgz` |
-| ③ 发布 | `npm publish packages/cli --access public`；`npm publish packages/core/dist --access public` | core 从 **dist 发**（tarball 里只有 `.js` + `.d.ts`，`exports` 也只有 `.`） |
+| ③ 发布 | `npm publish packages/cli --access public`；`npm publish packages/core/dist --access public` | core 从 **dist 发**（tarball 里只有 `.js` + `.d.ts`，`exports` 也只有 `.` 与 `./package.json`） |
 
 **为什么发布字段要抄进 dist**（2026-10-21 补齐 `repository`/`homepage`/`bugs`/`engines`/`keywords`/
 `publishConfig`）：SDK 的 tarball 里只有 `packages/core/dist/package.json`，**dist 的那份 manifest 是
 发布物的唯一真相**——`build-sdk.ts` 漏抄一个字段，包就等于没写那条约束。`engines.node >= 22.18.0`
 是硬约束不是装饰：`index.js` 由 esbuild `target: node22` 产出。源码树 manifest 仍保持
 `exports: ./src/*.ts`，那是开发期「Node 原生直跑 TS」（`check:erasable`）的根，两套不能合并。
+
+**同一类洞（`exports` 也有）**：`exports` 里的 `./package.json` 也属「源码树有、dist 会漏」——
+漏了消费者 `import '@daluo/core/package.json'`（读版本/engines 的常规做法）拿到
+`ERR_PACKAGE_PATH_NOT_EXPORTED`。**2026-10-21 真装 tarball 时撞出来的**：旧闸 `verify-sdk` 只断言
+`.` 出口，抓不到。现在 `verify-sdk` 有两条独立判据：① tarball manifest 必须有
+`exports['./package.json']` 与 `engines.node`；② 仓库外 consumer 里 `import.meta.resolve('<包名>/package.json')`
+真能解析并读出 `engines`（走真实安装产物，不是读构建目录）。三条变异都验过（去掉出口 / 不抄
+engines / 绕开第一道闸）各自都红。
 
 **没做的**（如实登记）：① 版本号仍人工定（无 changesets / `npm version` 流程）；② 无 CI 发布流水线
 （CI 已于 2026-09-21 撤，见下节）；③ `npm publish` 要 npm 登录 + `@daluo` scope 发布权限，**只能由

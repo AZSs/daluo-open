@@ -124,9 +124,12 @@ async function main(): Promise<void> {
       type: 'module',
       main: './index.js',
       types: './index.d.ts',
-      exports: { '.': { types: './index.d.ts', import: './index.js' } },
+      // `./package.json` 必须显式暴露：源码树的 exports 里有它，dist 这份漏了就等于消费者
+      // `import '@daluo/core/package.json'`（读版本 / engines 的常规做法）拿 ERR_PACKAGE_PATH_NOT_EXPORTED。
+      // 2026-10-21 真装 tarball 时撞出来的——现有闸只断言 `.`，抓不到。
+      exports: { '.': { types: './index.d.ts', import: './index.js' }, './package.json': './package.json' },
       ...(Object.keys(external).length > 0 ? { dependencies: external } : {}),
-      files: ['index.js', 'index.d.ts', '**/*.d.ts'],
+      files: ['index.js', 'index.d.ts', '**/*.d.ts', 'package.json'],
     }, null, 2)}\n`,
     'utf8',
   )
