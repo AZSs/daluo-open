@@ -644,3 +644,51 @@ Web 渲染器显式表态**不画行**（诊断事实，可见面在日志与查
 - 另：**召回是词法匹配的天花板**（P1）也不动 —— 评审的裁定是「先建 20 条 query 的人工基线、量 recall@5，
   再谈 embedding/派生索引」。今天没有基线，改排序权重就是拿感觉换手感。
 
+
+## 演进：提取那次调用的**账**（`P1-39` 步一，2026-10-21）
+
+**取证起点**：`P1-39` 原题是「提取走完美 fork、复用主前缀缓存」。取证时先撞到的是更基础的一层
+——**这笔调用根本没有账**。
+
+- `extractMemories` 发的是 `[{role:'user', content: buildExtractPrompt(...)}]`：把所有历史
+  `messagesToText` 拍平成**一条** prompt。与主请求的「system + 全部工具往返」**前缀完全不同**
+  ⇒ 结构上**必然 0 命中**主前缀缓存（不是「命中率低」，是不可能命中）。
+- 而 `memory/extract` 事件此前只有 `admitted`/`rejected`/`failedClosed`/`error` —— **没有 usage**。
+  `daluo usage` 只消费 `message/assistant.usage` ⇒ 唯一的账单出口**系统性少算**每一次提取。
+  同族的 `verify/verdict` 早就带 `usage`（`schema.ts:481`），这里是漏网的那个。
+- 现场量级：本仓 78 个会话里有 **68 次** `memory/extract`（其中 42 次有采纳、16 次失败闭合）。
+
+**修法（本片只做「可见」，不改请求形态）**：
+
+1. `extractMemories` 返回 `ExtractOutcome { memories, usage?, model? }` —— 把账**与产物绑在同一个
+   返回值**上（调用方无法「忘了记」）。
+2. `memory/extract` 事件加可选 `usage` + `model`（零迁移；provider 未回则**不写**，不伪造 `{0,0}`）。
+3. `sumSideCalls(events)`：**旁路口径**的聚合原语（`session/usage.ts` 末尾追加，来源登记在
+   `旁路事件` 一处）。**绝不并进 `sumUsage`** —— `requests` 是对话轮，是命中率与「平均每轮」的分母，
+   混进旁路调用会让那个口径失真。
+4. `daluo usage` 读侧真的消费它：每会话一行「旁路调用 N 次 …」，合计处单列一行 `旁路：…`。
+   **没有旁路调用就整行不出现**（不显示 0）。
+
+**判据**（core 3 条 + cli 3 条）：
+
+- `sumSideCalls`：有账记数；没账时 `calls` 加而 `withUsage` 不加（「调用发生过」与「拿到账」分开）；
+  同一条序列上 `sumUsage` **一点不变**（分母不混）；缓存没报保持 `undefined`
+- CLI：报表带 `sideCalls` 且渲染出「旁路调用」行（**不被读侧丢掉的死字段**）；阴性对照（没有旁路
+  调用时整行不出现）；没拿到 usage 时仍报次数并如实说「几次没账」
+- `auto-memory.test.ts`：`out.usage`/`out.model` 与记忆同返；provider 不回 usage ⇒ 返回里没有 usage
+- `auto-memory.test.ts` E2E：真跑 `AgentRunner` ⇒ `memory/extract` 事件带 `usage.promptTokens`
+
+**变异 5/5 真红**：① runner 不落 `usage`/`model` ⇒ 事件那条红；② `extractMemories` 不返回 usage
+⇒ 单元 + E2E 两条红；③ provider 未回时伪造 `{0,0}` ⇒ 阴性对照红；④ CLI 读侧不接 `sideCalls`
+⇒ 3 条红；⑤ `sumUsage` 也认 `memory/extract`（混口径）⇒ 对话合计那条红。
+
+**边界（如实记）**：
+
+- **复用暖前缀（原题的本义）没做**：它要求把「主请求的 system + tools + messages 前缀」带到 turn
+  边界，而现在 `chatMessages` 是 `request-step` 的局部量、runner 侧拿不到 ⇒ 要先给 `stepCtx` 暴露
+  `lastRequest`。这一步的收益**依赖先有账**（68 次 × 每次全量历史，值不值要算过），所以顺序是
+  「先可见、再决定」。重估条件：`daluo usage` 的「旁路」行显示提取 token 占比可观（≥10%）。
+- **钱（定价口径）没并**：`costForEvents` 的 `CostUsage.requests` 语义是「对话轮」，把旁路调用归到
+  同一行会让平均每轮成本失真。提取事件已带 `model`，将来加独立成本档是纯读侧的事。
+- **`failedClosed` 的成因分布没查**（68 次里 16 次）：那是「解析失败」的频次问题，与本条（成本可见）
+  无关，留作下一条的取证起点。

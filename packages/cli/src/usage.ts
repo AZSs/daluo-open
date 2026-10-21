@@ -11,7 +11,7 @@ import { join } from 'node:path'
 
 import { replayFile } from '@daluo/core/internal'
 import { 是会话日志名 } from '@daluo/core/internal'
-import { cacheDiagnosticsForEvents, costForEvents, estimateTokens, formatAmount, formatCacheBreaks, formatCacheDiagnostics, formatTokenMeasurement, loadSettingsSync, measureSessionTokens, pricingTableFrom, SETTING_PRICING_CURRENCY, SETTING_PRICING_MODELS, stringSetting, styleDriftForEvents, sumUsage, type CacheDiagnostics, type CostBreakdown, type PricingTable, type TokenMeasurement, type UsageTotals } from '@daluo/core/internal'
+import { cacheDiagnosticsForEvents, costForEvents, estimateTokens, formatAmount, formatCacheBreaks, formatCacheDiagnostics, formatTokenMeasurement, loadSettingsSync, measureSessionTokens, pricingTableFrom, SETTING_PRICING_CURRENCY, SETTING_PRICING_MODELS, stringSetting, styleDriftForEvents, sumSideCalls, sumUsage, type CacheDiagnostics, type CostBreakdown, type PricingTable, type SideCallTotals, type TokenMeasurement, type UsageTotals } from '@daluo/core/internal'
 
 export interface UsageReport extends UsageTotals {
   /** logFile basename。 */
@@ -39,7 +39,7 @@ export async function usageForLog(logFile: string, file = logFile.split('/').pop
   try {
     const { events, state, truncated } = await replayFile(logFile)
     // 只读：报末行残行但**不修文件**——此前用 EventLog.restore ⇒ 列个目录就改会话（spec/session-replay.md 决策 3）。
-    return { file, sessionId: state.sessionId, ...sumUsage(events), cacheDiagnostics: cacheDiagnosticsForEvents(events), styleDrift: styleDriftForEvents(events), tokens: measureSessionTokens(events, estimateTokens), ...(pricing !== undefined ? { cost: costForEvents(events, pricing) } : {}), ...(truncated !== undefined ? { truncated: true } : {}) }
+    return { file, sessionId: state.sessionId, ...sumUsage(events), sideCalls: sumSideCalls(events), cacheDiagnostics: cacheDiagnosticsForEvents(events), styleDrift: styleDriftForEvents(events), tokens: measureSessionTokens(events, estimateTokens), ...(pricing !== undefined ? { cost: costForEvents(events, pricing) } : {}), ...(truncated !== undefined ? { truncated: true } : {}) }
   } catch {
     return {
       file,
@@ -78,6 +78,8 @@ export function renderUsage(reports: readonly UsageReport[]): string {
   let 费用合计 = 0
   let 费用币种: string | undefined
   let anyCache = false
+  // 旁路调用合计（`P1-39` 步一）：与对话账分开累计，单独一行——「一共烧了多少」有两个口径。
+  let 旁路: SideCallTotals = { calls: 0, withUsage: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0 }
   for (const r of reports) {
     const 缺账 = r.withUsage < r.requests ? `  (${r.requests - r.withUsage} 轮无 usage 记录)` : ''
     const note = r.corrupt ? '  [corrupt]' : `${缺账}${r.truncated ? '  [torn-tail]' : ''}`
@@ -109,6 +111,19 @@ export function renderUsage(reports: readonly UsageReport[]): string {
     // **风格漂移**（G4-40）：零 LLM 算出来的形态漂移（代码占比/列表/句长…），超阈值才多一行。
     // 放在**读侧**而不是主循环：给模型塞「你的文风漂了」的噪声收益不明，而这个数给人看才可行动。
     if (r.styleDrift?.note !== undefined) out.push(`  ${r.styleDrift.note}\n`)
+    // **旁路调用的账**（`P1-39` 步一）：记忆提取是 turn 边界的一次独立请求，此前它的 token 账
+    // 根本不存在于任何日志里 ⇒ 这张表系统性少算它。**与对话账分字段**（对话轮是命中率的分母，
+    // 混进来会让口径失真）；只在真有过旁路调用时出现（没量到就不显示）。
+    if (r.sideCalls !== undefined && r.sideCalls.calls > 0) {
+      out.push(`  ${formatSideCalls(r.sideCalls)}\n`)
+      旁路 = {
+        calls: 旁路.calls + r.sideCalls.calls,
+        withUsage: 旁路.withUsage + r.sideCalls.withUsage,
+        promptTokens: 旁路.promptTokens + r.sideCalls.promptTokens,
+        completionTokens: 旁路.completionTokens + r.sideCalls.completionTokens,
+        totalTokens: 旁路.totalTokens + r.sideCalls.totalTokens,
+      }
+    }
     sum = {
       requests: sum.requests + r.requests,
       withUsage: sum.withUsage + r.withUsage,
@@ -130,6 +145,8 @@ export function renderUsage(reports: readonly UsageReport[]): string {
   out.push(
     `\n合计：${sum.withUsage}/${sum.requests} 轮有账  prompt ${sum.promptTokens}${cacheSum}  completion ${sum.completionTokens}  合计 ${sum.totalTokens} tokens${费用币种 === undefined ? '' : `  费用合计 ${formatAmount(费用合计)} ${费用币种}`}\n`,
   )
+  // 旁路合计（`P1-39` 步一）：单独一行、**不并进上面那个「合计」** —— 对话轮数/命中率的分母不能混。
+  if (旁路.calls > 0) out.push(`旁路：${formatSideCalls(旁路)}\n`)
   return out.join('')
 }
 
@@ -181,4 +198,22 @@ export function formatCost(c: CostBreakdown): string {
 export interface UsageReport {
   /** 成本拆分（`spec/pricing.md`）：**只在调用方给了定价表时才有**。 */
   cost?: CostBreakdown
+}
+
+/**
+ * 旁路调用的账（`P1-39` 步一）——**声明合并追加在文件末尾**，不在中部插字段：
+ * 本文件被十几处 spec / 注释按行号引用（`usage.ts:1/37/39/61`），中部插行会让它们静默指错。
+ */
+export interface UsageReport {
+  /**
+   * 旁路 LLM 调用的 token 账（当前来源：`memory/extract`）。与 `UsageTotals` **分字段**——
+   * 对话轮是命中率与「平均每轮」的分母，混进来会让口径失真。缺省 = 这次会话没有旁路调用。
+   */
+  sideCalls?: SideCallTotals
+}
+
+/** 旁路账的一行摘要（`calls` 含没拿到 usage 的那些，如实分开报）。 */
+function formatSideCalls(s: SideCallTotals): string {
+  const 缺账 = s.withUsage < s.calls ? `（其中 ${s.calls - s.withUsage} 次没拿到 usage）` : ''
+  return `旁路调用 ${s.calls} 次${缺账}  prompt ${s.promptTokens}  completion ${s.completionTokens}  合计 ${s.totalTokens} tokens`
 }

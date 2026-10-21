@@ -34,7 +34,7 @@ describe('extractMemories（单次 LLM 提取四类）', () => {
       { key: 'user-bg', content: '用户是数据科学家', memoryType: 'user', confidence: 0.8, action: 'admit' },
     ]))
     const out = await extractMemories({ llm, messages: [{ role: 'user', content: '测试用 npm test' }], existingFacts: [] })
-    expect(out).toEqual([
+    expect(out.memories).toEqual([
       { key: 'test-cmd', content: 'npm test', memoryType: 'project', confidence: 0.9, action: 'admit' },
       { key: 'user-bg', content: '用户是数据科学家', memoryType: 'user', confidence: 0.8, action: 'admit' },
     ])
@@ -43,19 +43,35 @@ describe('extractMemories（单次 LLM 提取四类）', () => {
   it('LLM 输出 [] → 返回空', async () => {
     const llm = mockLlm('[]')
     const out = await extractMemories({ llm, messages: [], existingFacts: [] })
-    expect(out).toEqual([])
+    expect(out.memories).toEqual([])
   })
 
   it('LLM 输出非法 JSON → 返回空（静默不抛）', async () => {
     const llm = mockLlm('not json')
     const out = await extractMemories({ llm, messages: [], existingFacts: [] })
-    expect(out).toEqual([])
+    expect(out.memories).toEqual([])
   })
 
   it('markdown 代码块包裹 → 仍解析；缺 key/content/非法 memoryType → 过滤', async () => {
     const llm = mockLlm('```json\n[{"key":"ok","content":"合法","memoryType":"feedback","confidence":0.5},{"content":"缺 key"},{"key":"bad-type","content":"x","memoryType":"nope"}]\n```')
     const out = await extractMemories({ llm, messages: [], existingFacts: [] })
-    expect(out).toEqual([{ key: 'ok', content: '合法', memoryType: 'feedback', confidence: 0.5, action: 'admit' }])
+    expect(out.memories).toEqual([{ key: 'ok', content: '合法', memoryType: 'feedback', confidence: 0.5, action: 'admit' }])
+  })
+
+  it('★ usage/model 与记忆绑在同一个返回值上（`P1-39` 步一：调用方无法「忘了记」）', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '[]' } }],
+      usage: { prompt_tokens: 777, completion_tokens: 5 },
+    }), { status: 200 })) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'extract-model' }, fetchMock)
+    const out = await extractMemories({ llm, messages: [], existingFacts: [] })
+    expect(out.usage, '这次旁路调用的账').toEqual({ promptTokens: 777, completionTokens: 5 })
+    expect(out.model, '实际用的模型（可与主 run 不同）').toBe('extract-model')
+  })
+
+  it('provider 不回 usage ⇒ 返回里没有 usage（不写 {0,0}）', async () => {
+    const out = await extractMemories({ llm: mockLlm('[]'), messages: [], existingFacts: [] })
+    expect(out.usage).toBeUndefined()
   })
 })
 
@@ -285,6 +301,62 @@ describe('run + autoExtract 集成（提取写入 store，静默不阻断）', (
     const result = await runner.run({ prompt: 'x', sessionId: 's1', logFile, llm, decision, autoExtract: { store } })
     expect(result.reply).toBe('ok')
     expect(store.state.facts.size).toBe(0) // 提取失败无写入
+    await decision.fiber.dispose()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 提取的**成本可观测**（`P1-39` 步一，2026-10-21）：`daluo usage` 只消费
+// `message/assistant.usage`，而提取是旁路调用 —— 它的 token 账此前不存在于任何日志里，
+// 于是唯一账单出口系统性少算它。同族的 `verify/verdict` 早就带 usage，这里是漏网的那个。
+// ---------------------------------------------------------------------------
+
+describe('提取那次 LLM 调用的账落进日志（P1-39 步一）', () => {
+  /** 造一个会回 `usage` 的 LLM：第一次是主循环，之后是提取。 */
+  function 带账的llm(opts: { 带usage: boolean }): { llm: LlmClient; calls: () => number } {
+    let i = 0
+    const fetchMock = vi.fn(async () => {
+      i += 1
+      return new Response(JSON.stringify({
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: i === 1 ? '好' : '[]' } }],
+        usage: opts.带usage
+          ? { prompt_tokens: 4_321, completion_tokens: 21, prompt_tokens_details: { cached_tokens: 0 } }
+          : undefined,
+      }), { status: 200 })
+    }) as unknown as typeof fetch
+    return { llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm1' }, fetchMock), calls: () => i }
+  }
+
+  it('★ 提取事件带 usage + model（此前这条账完全不存在）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-extract-usage-'))
+    dirs.push(dir)
+    const store = await MemoryLog.restore(join(dir, 'memory.jsonl'))
+    const logFile = join(dir, 's.jsonl')
+    const decision = new Context()
+    const { llm } = 带账的llm({ 带usage: true })
+    await new AgentRunner().run({ prompt: '聊点东西', sessionId: 's1', logFile, llm, decision, autoExtract: { store } })
+    const log = await EventLog.restore(logFile)
+    const 提取 = log.snapshot().filter((e) => e.type === 'memory/extract') as { usage?: { promptTokens: number; completionTokens: number; cachedTokens?: number }; model?: string }[]
+    expect(提取, '提取确实发生了一次').toHaveLength(1)
+    expect(提取[0]!.usage, '★ 那次旁路调用的 token 账要落下来').toEqual({
+      promptTokens: 4_321, completionTokens: 21, cachedTokens: 0,
+    })
+    expect(提取[0]!.model, '用的是哪份 llm 也要记（可以用独立的 autoExtract.llm）').toBe('m1')
+    await decision.fiber.dispose()
+  })
+
+  it('★ 阴性对照：provider 不回 usage ⇒ 不写 `{0,0}`（「没拿到」≠「用了 0」）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-extract-nousage-'))
+    dirs.push(dir)
+    const store = await MemoryLog.restore(join(dir, 'memory.jsonl'))
+    const logFile = join(dir, 's.jsonl')
+    const decision = new Context()
+    const { llm } = 带账的llm({ 带usage: false })
+    await new AgentRunner().run({ prompt: '聊点东西', sessionId: 's1', logFile, llm, decision, autoExtract: { store } })
+    const log = await EventLog.restore(logFile)
+    const 提取 = log.snapshot().filter((e) => e.type === 'memory/extract') as { usage?: unknown }[]
+    expect(提取).toHaveLength(1)
+    expect(提取[0]!.usage, '伪造 {0,0} 会让账单看起来"这笔不要钱"').toBeUndefined()
     await decision.fiber.dispose()
   })
 })

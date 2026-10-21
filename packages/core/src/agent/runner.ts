@@ -1136,19 +1136,18 @@ export class AgentRunner {
         // 仍会烧一次调用并把会话内容发出去。撤销时也不落 `memory/extract`（那次提取根本没发生）。
         if (input.autoExtract.authorization?.('projects').allowed === false) return
         try {
-          const extracted = await extractMemories({
+          const 提取结果 = await extractMemories({
             llm: input.autoExtract.llm ?? input.llm,
             messages: log.state.messages,
             existingFacts: [...input.autoExtract.store.state.facts.values()],
             ...(signal ? { signal } : {}),
           })
-          // **知识准入闸**（G4-01）：LLM 的 `admit` 只是**意见**，过闸才写（结构性硬闸：答不出
-          // 「可迁移到哪」的降级为 reject）；`supersede` 走既有 `forget(supersededBy)`——旧条目**封口不删**
-          // （invalidate-don't-delete）。**fail-closed**：解析失败 ⇒ `extractMemories` 返回空 ⇒ 一条都不写，
-          // 绝不回退「把原始产出直接写进去」。
-          const { admitted, rejected } = applyEssenceGate(extracted)
+          // **知识准入闸**（G4-01）：LLM 的 `admit` 只是**意见**，过闸才写（答不出「可迁移到哪」的降级为 reject）；
+          // `supersede` 走 `forget(supersededBy)`——旧条目**封口不删**。**fail-closed**：解析失败 ⇒ 一条都不写，绝不回退原始产出。
+          const { admitted, rejected } = applyEssenceGate(提取结果.memories)
           // **闸的裁决留痕**（G4-01 自审中项）：拒绝理由此前只在内存里，产物里看不出「为什么没记住」。
           // `ignorable: true`（纯诊断，不进 fold）；解析失败 ⇒ 候选为空 ⇒ `failedClosed`（与「都拒了」区分开）。
+          // **usage/model（`P1-39` 步一）**：提取是旁路 LLM 调用，此前它的账不在任何日志里 ⇒ `daluo usage` 系统性少算它。
           await log.append({
             sessionId,
             seq: log.nextSeq(),
@@ -1158,7 +1157,8 @@ export class AgentRunner {
             admitted: admitted.map((m) => m.key),
             rejected: rejected.map((r) => ({ key: r.key, reason: r.reason })),
             ...(admitted.some((m) => m.action === 'supersede') ? { superseded: admitted.filter((m) => m.action === 'supersede').map((m) => m.supersedesKey ?? '') } : {}),
-            ...(extracted.length === 0 ? { failedClosed: true } : {}),
+            ...(提取结果.memories.length === 0 ? { failedClosed: true } : {}),
+            ...(提取结果.usage === undefined ? {} : { usage: 提取结果.usage }), ...(提取结果.model === undefined ? {} : { model: 提取结果.model }),
           })
           // 出处 = **提取那一刻的最后一条事件**（不是 run 开头算一次的数：那样新会话恒为 1、续跑是上轮末条）
           const 来源 = { kind: 'session' as const, sessionId, seq: log.snapshot().at(-1)?.seq ?? 1 }

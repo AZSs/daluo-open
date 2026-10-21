@@ -223,3 +223,59 @@ describe('损坏可见性：末行残行必须让使用者知道（G3-38 / spec/
     expect(renderUsage([r])).toContain('[corrupt]')
   })
 })
+
+// ---------------------------------------------------------------------------
+// 旁路调用的账（`P1-39` 步一，2026-10-21）：`daluo usage` 只消费 `message/assistant.usage`，
+// 而记忆提取是 turn 边界的一次独立请求 —— 它的账不在那张表里，于是**唯一的账单出口少算它**。
+// 修法是分字段（对话轮是命中率的分母，不能混），读侧必须真的把它读出来（否则就是死字段）。
+// ---------------------------------------------------------------------------
+
+describe('旁路调用的账进账单（P1-39 步一）', () => {
+  /** 造一份「两轮对话 + 一次记忆提取」的日志。 */
+  async function seedWithExtract(file: string, 提取带账: boolean): Promise<void> {
+    const log = await EventLog.create(file)
+    await log.append({ sessionId: 's1', seq: 1, ts: '2026-10-21T00:00:00.000Z', type: 'session/created' })
+    await log.append({ sessionId: 's1', seq: 2, ts: '2026-10-21T00:00:01.000Z', type: 'message/user', content: 'hi' })
+    await log.append({
+      sessionId: 's1', seq: 3, ts: '2026-10-21T00:00:02.000Z', type: 'message/assistant',
+      content: [{ type: 'text', text: 'a' }], usage: { promptTokens: 100, completionTokens: 20 },
+    })
+    await log.append({
+      sessionId: 's1', seq: 4, ts: '2026-10-21T00:00:03.000Z', type: 'memory/extract',
+      ignorable: true, admitted: [], rejected: [], model: 'm1',
+      ...(提取带账 ? { usage: { promptTokens: 900, completionTokens: 30 } } : {}),
+    })
+  }
+
+  it('★ 报表带 sideCalls，且渲染出「旁路调用」行（不是死字段）', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 's.jsonl')
+    await seedWithExtract(file, true)
+    const r = await usageForLog(file, 's.jsonl')
+    expect(r.sideCalls, '读侧要给出这个口径').toMatchObject({ calls: 1, withUsage: 1, promptTokens: 900, completionTokens: 30, totalTokens: 930 })
+    const text = renderUsage([r])
+    expect(text).toContain('旁路调用 1 次')
+    expect(text).toContain('合计 930 tokens')
+    // **没并进对话账**：那张表仍是 1/1 轮、120 tokens
+    expect(text).toContain('1/1 轮有账')
+    expect(text, '对话合计只算 assistant（100+20）').toContain('合计 120 tokens')
+  })
+
+  it('★ 阴性对照：没有旁路调用 ⇒ 报表不带 sideCalls、屏幕上也没有这一行', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 's.jsonl')
+    await seedLog(file, { promptTokens: 100, completionTokens: 20 })
+    const r = await usageForLog(file, 's.jsonl')
+    expect(r.sideCalls?.calls, '没有就是不出现（不显示 0）').toBe(0)
+    expect(renderUsage([r])).not.toContain('旁路调用')
+  })
+
+  it('★ 旁路调用没拿到 usage ⇒ 仍报调用次数，并如实说「几次没账」', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 's.jsonl')
+    await seedWithExtract(file, false)
+    const r = await usageForLog(file, 's.jsonl')
+    expect(r.sideCalls).toMatchObject({ calls: 1, withUsage: 0, totalTokens: 0 })
+    expect(renderUsage([r])).toContain('1 次没拿到 usage')
+  })
+})

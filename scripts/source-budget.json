@@ -5,7 +5,7 @@
     "packages/server/src/server.ts": 4403,
     "packages/core/src/agent/team/service.ts": 1531,
     "packages/core/src/agent/runner.ts": 1303,
-    "packages/core/src/session/event/schema.ts": 1194,
+    "packages/core/src/session/event/schema.ts": 1192,
     "packages/core/src/terminal/session.ts": 819,
     "packages/core/src/session/storage/jsonl.ts": 809
   },
@@ -299,6 +299,12 @@
       "from": 1260,
       "to": 1264,
       "reason": "契约演进入账（+4 行，刀72）：`RunInput` 加可选 `images`（用户随这句附的图），写 `message/user` 时一并落事件。为什么在 runner：用户消息的**唯一写入点**就在这里（别处写会绕开 run 边界与 inbox 回执）。+4 已经是「一个字段 + 一条注释 + 一处条件展开」的最省形态。"
+    },
+    {
+      "date": "2026-10-21",
+      "file": "packages/core/src/session/event/schema.ts",
+      "from": 1194,
+      "to": 1192
     }
   ]
 }

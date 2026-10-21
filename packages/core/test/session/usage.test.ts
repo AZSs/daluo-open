@@ -8,7 +8,7 @@ import { AgentRunner } from '../../src/agent/runner.ts'
 import { EventLog } from '../../src/session/event-log.ts'
 import { LlmClient } from '../../src/llm/client.ts'
 import { SessionEvent } from '../../src/session/event/schema.ts'
-import { sumUsage } from '../../src/session/usage.ts'
+import { sumSideCalls, sumUsage } from '../../src/session/usage.ts'
 
 /**
  * usage 持久化（spec/session-event.md「演进加入：message/assistant 的 usage」）。
@@ -154,4 +154,46 @@ describe('usage 扩展：cachedTokens / reasoningTokens（可选，字段名来�
     expect(sumUsage(log.snapshot())).toMatchObject({ cachedTokens: 32, reasoningTokens: 16, promptTokens: 35, completionTokens: 16 })
     await decision.fiber.dispose()
   }, 30_000)
+})
+
+// ---------------------------------------------------------------------------
+// 旁路调用的账（`P1-39` 步一，2026-10-21）：`sumUsage` 只认 `message/assistant`，
+// 而记忆提取是 turn 边界的一次**独立请求** ⇒ 它的账此前不进任何聚合，唯一的账单出口
+// 系统性少算它。这里把「另一个口径」钉住：**与对话账分字段**，绝不并进 requests。
+// ---------------------------------------------------------------------------
+
+describe('sumSideCalls：旁路调用的 token 账（与对话账分口径）', () => {
+  const 事件 = (extra: Record<string, unknown>): SessionEvent => ({
+    sessionId: 's1', seq: 1, ts: '2026-10-21T00:00:00.000Z', ...extra,
+  } as SessionEvent)
+
+  it('★ 有 usage 记数；没有 usage 时**只说这次调用发生过**（calls 加、withUsage 不加）', () => {
+    const s = sumSideCalls([
+      事件({ type: 'memory/extract', ignorable: true, admitted: [], rejected: [], usage: { promptTokens: 900, completionTokens: 30 }, model: 'm' }),
+      事件({ type: 'memory/extract', ignorable: true, admitted: [], rejected: [], error: 'boom' }),
+    ])
+    expect(s.calls, '两次旁路调用都算').toBe(2)
+    expect(s.withUsage, '只有一次拿到账').toBe(1)
+    expect(s.promptTokens).toBe(900)
+    expect(s.completionTokens).toBe(30)
+    expect(s.totalTokens, '合计 = prompt + completion（与 sumUsage 同口径）').toBe(930)
+  })
+
+  it('★ 不并进对话账：`sumUsage` 对同一条事件序列**一点不变**（分母不能混）', () => {
+    const 序列 = [事件({
+      type: 'message/assistant', content: [{ type: 'text', text: 'x' }],
+      usage: { promptTokens: 100, completionTokens: 10 },
+    })]
+    const 对话 = sumUsage(序列)
+    const 旁路账 = sumSideCalls(序列)
+    expect(对话.requests, 'assistant 轮数只数对话').toBe(1)
+    expect(旁路账.calls, '旁路口径里没有对话轮').toBe(0)
+  })
+
+  it('★ 缓存命中没报就保持 undefined（不伪造 0% —— 同 sumUsage 的纪律）', () => {
+    const s = sumSideCalls([
+      事件({ type: 'memory/extract', ignorable: true, admitted: [], rejected: [], usage: { promptTokens: 5, completionTokens: 5 } }),
+    ])
+    expect(s.cachedTokens).toBeUndefined()
+  })
 })
