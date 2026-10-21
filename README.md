@@ -5,12 +5,32 @@
 ## 安装
 
 ```bash
-npm install          # 安装依赖
-npm run build        # 构建 CLI（产出 packages/cli/dist/run.js）
-npm link packages/cli   # 全局可用 `daluo`（或直接 node packages/cli/dist/run.js）
+npm i -g @daluo/cli    # 全局命令 `daluo`
+npx @daluo/cli         # 或者不装，直接用
 ```
 
-> 需要 **Node.js ≥ 22.18**（用到 Node 原生 TypeScript 执行）。
+需要 **Node.js ≥ 22.18**。
+
+> 首次安装可能看到 `npm warn allow-scripts` —— 那是 npm 11 的默认安全策略（不自动跑依赖的安装脚本）。终端的真 PTY 会在首次使用时自己补 `spawn-helper` 执行位；只读安装下会降级成管道档，不会崩。
+
+## 作为 SDK 使用
+
+```bash
+npm i @daluo/core
+```
+
+`@daluo/core` 是同一个内核的库形态 —— 会话工厂 + 工具装配 + 事件订阅，三行起跑：
+
+```js
+import { Context, createAgentSession, LlmClient, loadLlmConfig } from '@daluo/core'
+
+const llm = new LlmClient(loadLlmConfig(process.env))
+const session = createAgentSession({ llm, decision: new Context() })
+const out = await session.run('用一句话介绍你自己')
+console.log(out.reply)
+```
+
+完整用法（带工具、文件会话、事件订阅）见 [`packages/core/README.md`](packages/core/README.md)。
 
 ## 快速开始
 
@@ -83,6 +103,9 @@ daluo config                      配置 LLM 凭证
 ## 开发
 
 ```bash
+npm install            # 安装依赖
+npm run build          # 构建 CLI（产出 packages/cli/dist/run.js）
+npm link packages/cli  # 本地全局可用 `daluo`
 npm run check          # typecheck + 可擦除语法 + 嵌入模板反引号 + 文档站 + 全量测试
 npm test               # 仅测试
 npm run build          # 构建 CLI

@@ -115,6 +115,8 @@ function main(): void {
     // 许可证正文必须真在包里：dist 是独立发布目录，npm 只自动带**包目录**里的 LICENSE，
     // 源码树那份不在搜索路径上（build-sdk 会复制；漏了就只剩 manifest 里一个 "MIT" 字样）。
     if (!files.includes('LICENSE')) throw new Error('tarball 缺 LICENSE（发布物只有 manifest 的 license 字段，没有许可证正文）')
+    // README 同理：npm 包页显示的就是它。客户 `npm i` 之后点进包页看到空白，等于没有上手文档。
+    if (!files.includes('README.md')) throw new Error('tarball 缺 README.md（npm 包页会是空白）')
 
     // ④ `.d.ts` 相对说明符不得残留 .ts（消费者解析不了；构建期的改写必须真落地）
     const specifierRe = /(?:from\s+|import\()\s*['"](\.{1,2}\/[^'"]+)\.ts['"]/g

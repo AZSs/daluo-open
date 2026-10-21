@@ -53,6 +53,8 @@ function main(): void {
     // 许可证正文：npm 只自动带包根目录的 LICENSE（`files` 白名单不影响它），但**前提是那个文件真存在**。
     // 漏了的症状是包能装、能跑，只是没有授权条款——装的时候看不出来，所以在这里钉住。
     if (!files.includes('package/LICENSE')) throw new Error('tarball 缺 LICENSE（包里只有 manifest 的 license 字段，没有许可证正文）')
+    // README 是 npm 包页的第一屏：缺了客户看到的是一片空白（2026-10-21 才知道 core 那份一直是空的）。
+    if (!files.includes('package/README.md')) throw new Error('tarball 缺 README.md（npm 包页会是空白）')
 
     // ④ 页面资源必须在包里（2026-09-21 起 dist 不再自足：serve 的页面与 run.js **同级**读它们
     // ——bundle 会把目录拍平，别写成 dist/ui/）。
