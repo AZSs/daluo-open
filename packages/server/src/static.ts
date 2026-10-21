@@ -219,8 +219,13 @@ export async function resolveStaticTarget(mount: StaticMount, subPath: string): 
 
   const 根 = mount.dir
   const 候选 = 门.segments.length > 0 ? join(根, ...门.segments) : 根
-  // 字符串层面的越界（拿 `join` 之前的分段算；`..` 已在门里拒了，这是第二道）
-  if (!isWithinDir(根, 候选)) return { ok: false, status: 400, 原因: '越界' }
+  // 越界要**分档**（码不同，语义也不同）：`..` 已在门里拒了，所以这里判外只剩**界内软链指向外面**
+  // （`P1-43` 之后 `isWithinDir` 按真身判）——那要当"没有这个文件"（404），不能告诉探测者
+  // 这里有个指向外面的软链。真·形状越界（理论上到不了这里）仍报 400。
+  if (!isWithinDir(根, 候选)) {
+    const 字符串在根内 = 候选 === join(根) || 候选.startsWith(join(根) + sep)
+    return { ok: false, status: 字符串在根内 ? 404 : 400, 原因: '越界' }
+  }
 
   const realRoot = await tryRealpath(根)
   if (realRoot === undefined) return { ok: false, status: 500, 原因: `挂载目录不存在：${根}` }

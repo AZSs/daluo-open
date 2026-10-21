@@ -210,6 +210,26 @@ describe('isWithinDir 符号链接前缀（macOS /var → /private/var 类）', 
     expect(isWithinDir(link, join(real, 'f.txt'))).toBe(true)
   })
 
+  it('★ 边界**内**的软链指向边界**外** → 判外（此前的字符串短路会放行 = 真逃逸，`P1-43`）', async () => {
+    const { mkdtempSync, symlinkSync, writeFileSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const root = mkdtempSync(join(tmpdir(), 'daluo-root-'))
+    const outside = mkdtempSync(join(tmpdir(), 'daluo-outside-'))
+    dirs.push(root, outside)
+    writeFileSync(join(outside, 'secret.txt'), 'x')
+    try {
+      symlinkSync(outside, join(root, 'link'), process.platform === 'win32' ? 'junction' : 'dir')
+    } catch (error) {
+      console.warn(`[bash-escape] 跳过软链逃逸用例：建链失败 —— ${error instanceof Error ? error.message : String(error)}`)
+      return
+    }
+    // 字符串判内（`root/link/secret.txt` 确实以 root 开头），真身在 root 外 ⇒ 必须判外
+    expect(isWithinDir(root, join(root, 'link', 'secret.txt'))).toBe(false)
+    // 对照：同目录下正常路径仍判内（不误伤）
+    expect(isWithinDir(root, join(root, 'x.txt'))).toBe(true)
+  })
+
   it('★ 判定用 `path.relative` 而不是前缀比较（`/a/bc` 不在 `/a/b` 里 —— 经典前缀坑）', () => {
     // 前缀比较（`'/a/bc'.startsWith('/a/b')`）会把这个判成「在内」——那正是 G2-42 点名要避开的写法。
     // 这两条路径都不存在，所以走的是字符串那一级（canonicalize 取不到真身 ⇒ 回退字符串结论），

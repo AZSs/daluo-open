@@ -694,3 +694,52 @@ cli 那条判据的**第一版**是这样写的：配了清单后**不传 `ask` 
 
 改法：**给 ask 回调并数调用次数**（`问过 += 1`），断言 `问过 === 0`。重做 M4 立刻红。
 教训写在这里：判「不问」必须**提供问的通道**，否则「不问」与「问不了」在数据上无法区分。
+
+## 演进：路径判定**按真身**（`P1-43`，2026-10-21）
+
+**缺陷对象（先取证再动手）**：`isWithinDir` 的顺序是「字符串判内 ⇒ 直接 `true`」，realpath 只在字符串判**外**时兜底。
+于是**界内的一个软链指向界外**时（`root/link/secret.txt`，`link → 别处`），字符串判定说「在内」（它确实以
+`root` 开头），而真身已经在外面 —— 那是真逃逸。实测（真 fs 探针：`mkdtemp` + `symlink`）：
+
+| | `isWithinDir(root, join(root, 'link', 'secret.txt'))` |
+|---|---|
+| 修复前 | `true`（**放行**） |
+| 修复后 | `false`（拒） |
+
+这条洞其实**早就被发现过**，但每次都在消费方各打一道补丁：`server/src/events.ts` 的 `resolveSessionFile` 与
+`server/src/files.ts` 的 `resolveWorkspacePath` 都自己又算了一次 realpath。而 core 的**路径门**（policy 的
+read/write 判定）与 **bash 逃逸门**（`inspectBashEscape`）没有 —— `read_file` 读 `root/link/x`、bash `cat link`
+在 workspace 档下不问。三处补丁正是「该下沉到本体」的信号，所以修在 `isWithinDir`：
+
+```ts
+const realBase = canonicalize(base)
+const realAbs = canonicalize(abs)
+if (realBase !== undefined && realAbs !== undefined) return withinByString(realBase, realAbs)
+return withinByString(base, abs) // 真身取不到（不存在/权限）⇒ 退回字符串判定
+```
+
+`canonicalize` 是既有的「对已存在部分取 realpath、再把不存在的尾段接回去」⇒ `write_file` 的**新文件**目标
+（还不存在）照样判。macOS 的 `/var` ↔ `/private/var` 那条历史事故仍判内（两侧真身一致）。
+
+**行为变化（写清，因为它有代价）**：
+
+1. server 的两处补丁现在由本体先拦 ⇒ 拒绝文案从「会话目录之外（符号链接？）」变成「越界」；`static.ts` 的
+   HTTP 码要**显式分档**：`..` 已在 URL 门里拒，剩下判外的就是「界内软链」，那要当 **404「没有这个文件」**
+   （不告诉探测者这里有个指向外面的软链），不是 400。改的是 `resolveStaticTarget` 里那一行。
+2. **代价**：每个路径判定多两次 `realpathSync`（OS 缓存后微秒级）。静态资源每请求各一次，可接受；换来的是
+   三个消费面（core 路径门 / bash 逃逸 / server 两处）**同源**。
+3. **潜在摩擦**：工作区里若有用**指向界外**的软链（monorepo 跨仓链接、链到全局 store 的 `node_modules`），
+   在 workspace / read-only 档下会变成 ask —— 这是安全的默认（danger-full 档不判路径，行为不变）。
+   重估条件：真出现「合法跨链读取被反复问」的现场 ⇒ 把它登记进只读可及根（`allowedRoots`），而不是放宽判定。
+
+**判据**（`core/test/agent/bash-escape.test.ts`，真 fs）：界内软链 → 界外 ⇒ 判外；同目录正常路径仍判内。
+**变异 1/1 真红**：把 `isWithinDir` 改回「字符串判内直接 `true`」⇒ 新判据红。既有 43 条（含 `/var` 逻辑路径、
+`/a/bc` 前缀坑、跨盘符）全绿。
+
+**取证后不做**（条目里的另外两项）：
+
+- **NFKC**：本仓**没有**对路径做 NFKC 归一的地方（NFKC 只用在**内容清洗** `net/sanitize.ts`，防 ASCII smuggling）。
+  这是对的：文件系统按字节匹配，归一后再判会指向**不同文件**（macOS 的 NFD 更糟）。上游那条攻击的前提是
+  「判之前先把路径 NFKC 了」，本仓没有这个前提 ⇒ 无此面。**重估**：有人新增「路径归一化」时。
+- **前缀攻击**：`withinByString` 用 `path.relative`（`rel === '..'` 或 `..${sep}` 前缀才算出去），`/a/bc` 不在
+  `/a/b` 里 —— 判据早在（`bash-escape.test.ts` 的「经典前缀坑」那条）。无需改。

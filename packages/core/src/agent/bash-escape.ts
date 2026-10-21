@@ -65,23 +65,22 @@ function canonicalize(path: string): string | undefined {
  * 单一来源：policy 的路径门与 bash 逃逸判定同用一份——两处各写一份必然漂移。
  * `rel === '..'` 才算出去（用 `..${sep}` 前缀判，避免把名为 `..foo` 的**同级目录**误判成外面）。
  *
- * **符号链接前缀回退（2026-09-13，macOS CI 真跑暴露）**：字符串判外时，再用**规范化路径**判一次。
- * 起因是真事故：macOS 上 `process.cwd()` 返回**物理路径**（`/private/var/...`，getcwd 会解析
- * 符号链接），而用户/测试给的是逻辑路径（`/var/...`）——同一个目录被判成「在外面」，
- * MCP 读临时文件被拒。涉及 `/var`、`/tmp`、`/etc` 在 macOS 上都指向 `/private/*`，是常见写法。
+ * **真身优先**（`P1-43`，2026-10-21）：两侧都取得到 realpath 时**以真身判定为准**，字符串只作兜底。
+ * 为什么必须这样：界**内**的一个软链指向界**外**时，字符串判定会说「在内」（`root/link/x` 确实以
+ * `root` 开头），而真身已经在外面 —— 那是真逃逸。此前只在「字符串判外」时回退真身，恰好放过了这一类
+ * （同一洞在 `server` 的 `resolveSessionFile` / `resolveWorkspacePath` 里各补过一道 realpath，
+ * 正是「该下沉到本体」的信号）。
  *
- * **安全性**：只在字符串判**外**时回退，且要求 realpath 结果确实在内才放行——realpath 解析符号链接，
- * 所以「指向 workspace 外的符号链接」反而会被这条拒得更严；不存在放宽逃逸的口子。
- * （已知残余：位于 cwd **内部**、却指向 cwd 外的符号链接仍按字符串判为内——这是本判定一直以来的边界，
- * 不是本次改动引入；真边界是 OS 沙箱，见 spec/sandbox.md。）
+ * **macOS 的 `/var` → `/private/*`**（2026-09-13 真跑暴露）：`process.cwd()` 给物理路径、用户给逻辑路径时，
+ * 两侧真身一致 ⇒ 仍判内（这条不因上面的收紧而误拒）。
  */
 export function isWithinDir(dir: string, target: string): boolean {
   const base = resolve(dir)
   const abs = isAbsolute(target) ? resolve(target) : resolve(base, target)
-  if (withinByString(base, abs)) return true
   const realBase = canonicalize(base)
   const realAbs = canonicalize(abs)
-  return realBase !== undefined && realAbs !== undefined && withinByString(realBase, realAbs)
+  if (realBase !== undefined && realAbs !== undefined) return withinByString(realBase, realAbs)
+  return withinByString(base, abs) // 真身取不到（不存在/权限）⇒ 退回字符串判定
 }
 
 /**
