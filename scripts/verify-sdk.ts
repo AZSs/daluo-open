@@ -11,6 +11,8 @@
  * ① **载荷**：tarball 里只有 `.js`/`.d.ts`（无 `src/`、无非声明 `.ts`），入口指向 dist，
  *    且 `.d.ts` 里的相对说明符**没有残留 `.ts`**（消费者解析不了）；
  * ② **运行时**：仓库外 consumer 装 tarball 后，**普通 node** 能 import 并拿到具名导出；
+ *    **且 `@daluo/core/package.json` 能解析**（读版本/engines 的常规做法——dist 的 `exports`
+ *    漏掉这一条就 `ERR_PACKAGE_PATH_NOT_EXPORTED`，2026-10-21 真装 tarball 时撞出过）；
  * ③ **类型**：consumer 里 `tsc --noEmit` 能解析公开类型（这才证明声明树是通的）。
  */
 import { execFileSync } from 'node:child_process'
@@ -78,13 +80,25 @@ function main(): void {
       version: string
       main?: string
       types?: string
-      exports?: Record<string, { types?: string; import?: string }>
+      engines?: { node?: string }
+      exports?: Record<string, { types?: string; import?: string } | string>
     }
     if (manifest.main !== './index.js' || manifest.types !== './index.d.ts') {
       throw new Error(`manifest 入口不对：main=${String(manifest.main)} types=${String(manifest.types)}`)
     }
-    if (manifest.exports?.['.']?.import !== './index.js' || manifest.exports?.['.']?.types !== './index.d.ts') {
+    const rootExport = manifest.exports?.['.']
+    if (rootExport === undefined || typeof rootExport === 'string' || rootExport.import !== './index.js' || rootExport.types !== './index.d.ts') {
       throw new Error(`manifest exports 不对：${JSON.stringify(manifest.exports)}`)
+    }
+    // dist 的 manifest 是**发布物的唯一真相**：源码树 `exports` 里的 `./package.json` 必须跟着走。
+    // 漏了它就等于消费者 `import '@daluo/core/package.json'`（读版本 / engines 的常规做法）拿到
+    // ERR_PACKAGE_PATH_NOT_EXPORTED——2026-10-21 真装 tarball 时撞出来的，旧闸只断言 `.` 抓不到。
+    if (manifest.exports?.['./package.json'] !== './package.json') {
+      throw new Error(`manifest exports 缺 './package.json'（消费者读不到包元数据）：${JSON.stringify(Object.keys(manifest.exports ?? {}))}`)
+    }
+    // 同理：engines 是所有发布字段里唯一**有运行时后果**的（Node 版本不够时装/跑都出事），单独断言。
+    if (manifest.engines?.node === undefined) {
+      throw new Error(`manifest 缺 engines.node（Node 版本约束没抄进 dist）：${JSON.stringify(manifest.engines ?? null)}`)
     }
 
     // ③ 解包做载荷断言（比逐个 -xO 更直观）
@@ -120,10 +134,17 @@ function main(): void {
     runNpm(['install', '--no-audit', '--no-fund', '--package-lock=false', '--omit=optional'], consumerDir)
 
     // ⑥ 运行时：普通 node 能 import（这一步就是 ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING 的照妖镜）
+    //    外加一条**解析**断言：`<包名>/package.json` 必须走得通（走 exports，绕过不了）。
+    //    它同时钉住「manifest 里的 engines 真到了消费者手里」——这是发布字段里唯一有运行时后果的。
     const probe = `const m = await import('${manifest.name}');
 const missing = ${JSON.stringify(REQUIRED_EXPORTS)}.filter((n) => typeof m[n] === 'undefined');
 if (missing.length > 0) { console.error('缺导出：' + missing.join(', ')); process.exit(3) }
-console.log('导出数=' + Object.keys(m).length)`
+const { readFileSync } = await import('node:fs');
+const metaUrl = import.meta.resolve('${manifest.name}/package.json');
+const meta = JSON.parse(readFileSync(new URL(metaUrl), 'utf8'));
+if (!meta.engines || !meta.engines.node) { console.error('发布物 manifest 缺 engines.node'); process.exit(4) }
+if (meta.version !== ${JSON.stringify(manifest.version)}) { console.error('版本对不上：' + meta.version); process.exit(5) }
+console.log('导出数=' + Object.keys(m).length + ' engines=' + meta.engines.node)`
     const runtimeOut = execFileSync(process.execPath, ['--input-type=module', '-e', probe], {
       cwd: consumerDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: cleanEnv(),
     })
