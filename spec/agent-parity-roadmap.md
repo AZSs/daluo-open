@@ -311,6 +311,133 @@
 
 ---
 
+## P1 族全族复核（2026-10-21）
+
+**为什么有这一节**：`TODO.md` 的 P1 族 85 条**一律未勾**（本族惯例，见 `P1-28`/`P1-74`/`P1-80` 的注 ——
+计数口径只认 G / S / P0 三族）。后果是：**已落地的条目在 `TODO.md` 里长得和待办一模一样**，
+读的人（包括 2026-10-21 的我自己）会把做完的重新评估一遍。这一节就是给那 85 行补上「实况」。
+
+**口径**：逐条对**代码**取证据（不信条目自己的描述，也不信 `spec/` 的声称）。
+`已实现` = 条目要的东西在代码里有真实现且被消费；`部分` = 主体在、缺其中一两件；
+`真未实现` = 搜不到对应物；`待判断` = 有代码但判断不了是否等于条目原意（要人看）。
+
+**结论：已实现 51 / 部分 24 / 真未实现 4 / 待人工判断 2**（合计 81 条，其中 `P1-28`/`P1-80` 已各自带落地注记）。
+
+### 已实现（51 条）
+
+| 条目 | 证据 |
+|---|---|
+| P1-01 编码探测与 charset | `net/charset.ts`（由 `read-file.ts`、`grep-glob.ts`、`web-fetch.ts` 消费）；grep 的 rg 补扫见 `69fbc1f2` |
+| P1-02 edit 多级降级寻址 | `agent/tools/edit-core.ts` 的 `字符相似度` + `找最像的段`（四级寻址 + 点名「最像的是第 N-M 行」） |
+| P1-03 超时转后台 + 三段式预算 + 命令语义表 | `tools/bash.ts` 的 `已转后台`；`agent/tool-result-budget.ts`；`agent/command-semantics.ts` 的 `interpretNonZeroExit` |
+| P1-05 blocklist 解析真实程序 | `agent/policy.ts` 逐段/逐层 argv 递归（`bash -c`/`xargs`/`find -exec` 内层也扫）+ `agent/bash-command-scan.ts` |
+| P1-06 审批决策缓存 | `authorization/session-grants.ts` + `policy.ts` 的会话授予（只对可会话记忆的 ask 生效） |
+| P1-07 命令前缀推导 | `bash-rules.ts` 的 `tokenizeCommand` + `team/service.ts` 的 program 级匹配 |
+| P1-08 规则遮蔽检测与拒绝熔断 | `agent/denial.ts`（计数 + `denialNudgeText` + `denialLoopActive`，3/20 两档） |
+| P1-09 Guardian 审查质量 | `agent/guardian.ts` 的 `parseStructured` + `GUARDIAN_VERDICT` 闭集 + review 走 `opts.confirm` 真问 |
+| P1-10 escalation 降档 | `agent/escalation.ts` + `authorization/ledger.ts`（撤销即回落，逐次从账本算） |
+| P1-12 LSP 超时如实标注 / 重启 | `lsp/manager.ts` 三态「诊断/超时/失败」+ `lsp/tools.ts` 死过一次重启一次再试 |
+| P1-14 工具两级预算 | `agent/tool-result-budget.ts` 的 `applyBatchAggregate`（A 级 50K / B 级 200K，取 `rawLen` 最大者先落盘） |
+| P1-15 续读坐标 | `tools/read-file.ts` 的 `nextOffset`/`totalLines`/`totalTokens` + 接力 hint |
+| P1-16 持久 PTY 作为工具面 | `agent/tools/terminal.ts`（open/send/signal/read/close/list）+ `terminal/pty.ts` |
+| P1-19 重复调用告警 | `agent/repeat-reminder.ts` 的 `DEFAULT_THRESHOLDS [3,5,8]` + 参数预览限长 |
+| P1-20 工具 schema 目录 + 完整度闸 | `cli/src/tools.ts` 的 `目录自工具们` + `tools-catalog.test.ts`（导出面 ≡ 装配面） |
+| P1-21 溢出多形态识别 | `llm/error-classify.ts`（19 条措辞表 + `EMPTY_BODY_RE` + `OVERFLOW_STATUS`） |
+| P1-22 类型化 API 错误分类 | `llm/error-classify.ts` 的 `LlmErrorCategory` 闭集 + `retryable/retryAfterMs/capacity` |
+| P1-23 provider 接入前探测 | `llm/probe.ts`（列模型 → 最小补全 → 16×16 纯红 PNG 视觉真测 + 15s 截止） |
+| P1-25 生成参数 + include_usage | `llm/client.ts` 的三级取参 + `llm/env.ts` 的 `DALUO_LLM_TEMPERATURE`/`MAX_TOKENS` |
+| P1-28 token 计量 / charsPerToken | `session/token-meter.ts` + `llm/env.ts` 三级声明链（已随 `G7-20` 收口） |
+| P1-31 压缩降级出声 | `session/compaction.ts` 的 `COMPACTION_WARN_MARK` + `ruleSummary` 回落 |
+| P1-32 缓存断点 + 断裂归因 | `llm/cache-breakpoint.ts` + `agent/cache-break.ts` 的 `PromptFingerprint` 逐字段 |
+| P1-33 命中率可观测 | `session/cache-observability.ts` 五类 finding（双 TTL 桶未做，注释已写明等消费方） |
+| P1-34 静态/动态 prompt 分块 | `agent/system-prompt.ts` 会话级指令与环境节分流 + `agent/context-block.ts` |
+| P1-35 工具定义字节稳定（判据） | `agent/cache-break.ts` 的 `perToolHashes`（description/parameters 拆两半判） |
+| P1-37 记忆 n-gram 检索 + 去重 | `search/gram.ts`（bigram + 单字）+ `search/derived-index.ts`（FTS5）+ `memory/essence-gate.ts` |
+| P1-38 记忆注入硬预算 | `agent/tools/memory.ts` 的 `MAX_RECALL_HITS`/`MAX_RECALL_CONTENT_CHARS` + 四类 `memoryType` |
+| P1-40 记忆写入安全区 | `memory/essence-gate.ts` 的 `transferableTo`（LLM 不可用 fail-closed）+ `memory/scrub.ts` |
+| P1-41 记忆负面清单 | `agent/auto-memory.ts` 的 prompt 显式点名「事件性描述 / 这次改了什么 → reject」 |
+| P1-44 派生索引物理形态 | `search/derived-index.ts` 的 `application_id DLS1` + `SCHEMA_VERSION` + 落 `.daluo/index/` |
+| P1-45 召回面如实回显 | `agent/tools/session-search.ts` 的「只扫了最近 N 个 / 共 M 个」+ `session/search.ts` |
+| P1-47 FTS 查询 OR-join | `search/derived-index.ts` 的 `exprs.join(' OR ')`（与 `scoreDocs` 口径一致） |
+| P1-48 workflow 上游注入下游 | `agent/workflow/orchestrator.ts` 的 `ctx.upstream`（按声明依赖顺序） |
+| P1-51 子代理并发可配 + 续跑 | `agent/async-agent.ts` 的 `maxConcurrent` + `SubagentLimitError` + `tools/agent-message.ts` |
+| P1-52 子代理回传契约 | `agent/run-output.ts` 的 `RunOutput` 契约 + `team/service.ts` 的失败归一 + council 三类失败分开列 |
+| P1-57 Team roster / task board / mailbox 持久化 | `team/service.ts` 三件套全经 `log.append` 落事件、从 `log.state.team` 读回投影 |
+| P1-58 council 席位失败补偿 | `council/tools.ts` 三类失败可区分 + 法定人数按有效人次 + 单席重试一次 + `council_reconvene` |
+| P1-59 ask 全生命周期 | `session/ask-channel.ts` 的 `DEFAULT_ASK_TIMEOUT_MS = 5min` + 到点按拒绝收尾留 `reason:'timeout'` |
+| P1-61 fork/branch 产品面 | `session/branch-summary.ts`（确定性渲染 + 省略如实标注）+ `session/tree.ts` + `session/revert.ts` |
+| P1-62 会话树 | `session/tree.ts`（`forkedFrom` 派生、坏日志成环降级为根并标 `cycle`） |
+| P1-63 resume 跨项目/跨 worktree | `cli/src/resume.ts`（本地 → 同仓 worktree 直接续 → 别的项目给 `cd` 指路） |
+| P1-66 文件变更订阅驱动 UI | `workspace/watch.ts`（一根一监听扇出多订阅者、各自 seq 游标+静默窗）+ `server/src/ui/page.js` 的 `/watch` SSE |
+| P1-67 沙箱拒绝归因 | `agent/tools/sandbox.ts` 的 `看着像沙箱拒绝`（EPERM / sandbox-exec / bwrap 三类）+ `bash.ts` 消费 |
+| P1-75 非交互输出工程化 | `cli/src/stdout-guard.ts`（NDJSON 守卫）+ `cli/src/output.ts` + `cli/src/exit-codes.ts` |
+| P1-76 服务端队列语义 | `server/src/server.ts` 的 `placement: 'steering'\|'queued'` + 409 `busy` + `session/inbox.ts` |
+| P1-78 静态门体系 | `package.json` 的 `check` 链（12 道）+ `check-source-budget.ts`（棘轮）+ `check-blind-spots.ts` |
+| P1-80 事故复盘体例 | `spec/postmortem.md` 六段固定 + `postmortem/0001`、`0002`（已随 `G8-20`/`G10-11` 落地） |
+| P1-81 「闸必须自证能失败」 | `scripts/check-gates.ts`（G1 三向穷尽 / G2 逐闸真跑必红 + 正控必绿）+ `gate-registry.ts` |
+| P1-82 「模型可见 ⟺ 已记录」 | `agent/request-invariant.ts`（独立 `restore` + 全量重放重建再比对，fail loud；opt-in `DALUO_INVARIANTS=1`） |
+| P1-84 全自动模式硬边界 | `agent/policy.ts` 的凭据类短名单（私钥族 / 云厂商 / `.env*` / `.netrc` / `.pem`）+ 禁命令清单 |
+| P1-85 授权视图与会话级热切 | `cli/src/auth.ts`（已知对象 ∪ 账本键，含没表过态的）+ `authorization/ledger.ts` 的 `authorizationView` |
+
+### 部分实现（24 条）—— 主体在，缺这一两件
+
+| 条目 | 已做 | 缺 |
+|---|---|---|
+| P1-04 命令策略语言化 | `bash-rules.ts` 的 `{program, args, action}` token 规则 + deny 优先递归 | justification 随规则走、规则自带 match/not_match 单测 |
+| P1-11 只读白名单可配 | `policy.ts` 的 `SAFE_READONLY_PROGRAMS` | 「加一条不用改源码」的配置面（仍是源码里的 `Set`） |
+| P1-13 LSP 跨进程 typecheck 缓存 | `session/writer-lock.ts` + `worktree.ts` 的 realpath 归一 | 缓存本体（`typecheck-cache` 全仓零命中 ⇒ 等于新建） |
+| P1-17 结构化编辑/视图工具 | `agent/code-graph.ts`、`repo-graph.ts`、`bash-command-scan.ts` | notebook 与 str-replace-editor（工具目录无对应文件） |
+| P1-18 工具协作式 deadline | `tool-dispatch.ts` 的 `runToolWithDeadline`（race + abort）+ `timeout-ladder.ts` 次序校验 | `TOOL_TIMEOUT` 环境作用域化（标识符零命中） |
+| P1-24 多协议适配层 | OpenAI 兼容单一协议 + `llm/probe.ts` | 第二协议（Anthropic 只在注释里作为能力位出现） |
+| P1-26 本地模型发现 + keyring | `listModels` / `probe.ts` 端点发现 | 本地运行时发现（ollama 等零命中）、keyring（凭据仍明文） |
+| P1-27 模型路由 + 能力卡 | `llm/env.ts` 能力位声明链（vision/charsPerToken/contextWindow） | 路由层与任务类型反推（无 `model/capability.ts`） |
+| P1-29 压缩可配面 | `session/compaction-policy.ts` 集中常量（有闸钉「只许一处定义」） | 用户可配的阈值/保留轮数/压缩模型（仍是常量 + env） |
+| P1-30 压缩尾部保留与边界 | `compaction.ts` 的 `keepMessages`/`keepTokens` 取小 + `shadowedToolCallIds` 记账 | 尾巴可寻址、`boundary-archive.ts`（无此文件） |
+| P1-36 工具定义字节稳定的机械保证 | `cache-break.ts` 的 per-tool 指纹拆分（能点名哪个工具哪一半变了） | 「description 不含动态量」的闸 |
+| P1-39 记忆提取复用主前缀缓存 | `auto-memory.ts` 复用 run 的 llm + 传「现有记忆防重复」 | 完美 fork（注释自陈「非 forked agent」） |
+| P1-42 检索结果结构化回指 | `session/search.ts` 的 `renderHits`（`[role] file#seq — snippet`） | citation 块（仍是单行文本） |
+| P1-43 逃逸防御的 NFKC 那半 | symlink 与 `..`（`bash-escape.ts` 的 `canonicalize` + `isWithinDir`） | 路径侧 NFKC（现在只对 web_fetch 正文做，不在路径判定上） |
+| P1-46 检索 IDF 与时间衰减 | `search.ts` 的 ts 降序次级排序 + role 加权 | IDF / 衰减打分（`scoreText` 仍按词元计数） |
+| P1-49 workflow 重试/journal/resume | 失败级联 skipped + 中断如实标注 + `workflow/start\|end` 可回放 | per-node 重试、journal 缓存、精确 resume |
+| P1-50 编排预算闸 | `agent/budget.ts`（四维优雅停）+ member/并发/席位上限 | council 级聚合预算（N 席 × 多轮的总上限） |
+| P1-53 阶段间契约 | `llm/structured.ts` + `SeatContributionSchema` + `GUARDIAN_VERDICT`（单一源） | 每角色契约集中登记 + 三层降级解析 |
+| P1-54 工具调用级 guard | schema 入参校验 + 规则链 + deny 优先 | 角色（subagent/seat）白名单这一维 |
+| P1-55 确定性 host 校验 | `recheck-gate.ts`、`evidence-gate.ts`、`wave-gate.ts`、`false-green.ts`（零 LLM） | LLM 兜底与重校验闭环 |
+| P1-56 单轮 Arbiter | `council/plan.ts` 的 `aggregateCouncil`/`resolveConflictsWithRebuttals` | 独立「便宜的单轮裁定点」（最短路径仍是 convene council） |
+| P1-60 并发执行器聚合抛错 | `tool-dispatch.ts` 的 `mapWithConcurrency`（有界保序，worker 不提前抛） | 启动错峰、显式 drain（`drain` 零命中） |
+| P1-64 SQLite 事件序列索引 | `derived-index.ts` 的 FTS5 派生索引（可丢弃） | 事件**序列**索引（现在索引的是检索文档，热路径仍全量 fold） |
+| P1-65 增量投影缝与 watermark | `event-log.ts` 的 `foldEvent` + `shared-snapshot.ts`（结构共享 + 单调 revision） | fold 侧的 watermark 持久缓存（冷启动仍全量重放） |
+| P1-68 沙箱失败规则表达力 | 探针真跑生产 profile 并按退出码判可用（修掉「探针过、生产挂」的假可用） | 「Landlock 失败必须是退出码 125」这类声明式表达 |
+| P1-71 企业级集中配置与审计 | `settings/settings-schema.ts` + `ledger.ts` 的可审计决定（来源 + 时刻） | 组织级策略层、审计日志独立出口（散在事件日志里） |
+| P1-72 TUI 产品面 | `tui/mouse.ts`（SGR 1006 + 1000h）、`tui/theme.ts`、`tui/panels.ts` | 滚动回溯本体、分页、插件化 sidebar、可配 keybind |
+| P1-74 IDE/SDK 嵌入形态 | SDK 工厂 + 内存 session + 传输抽象分层 | ACP 与契约层（`ACP` 零命中） |
+| P1-77 就绪探针与状态恢复 | `protocol/src/client.ts` 握手前置 + `/watch` 的 `ready` 帧 + SSE `Last-Event-ID` | startup-ready 一次拉回 queue/current（重连后队列恢复） |
+
+### 真未实现（4 条）
+
+| 条目 | 现状 |
+|---|---|
+| P1-70 外部命令 hook | `hooks/decision-points.ts` 只是**进程内** cordis waterfall；settings 里的 `hooks:` 零命中 —— **生态面确实缺** |
+| P1-73 桌面端机制面 | `server/src/ui/` 只有三个文件（单页 Web UI）；多会话标签 / Cockpit / SideChat / Rewind / 语音整块不存在 |
+| P1-79 「关键技术域 ⟺ 真跑测试」登记表 | 真跑用例其实很多（`guardian-loop`、`council-e2e`、`sandbox-bwrap-real`、40+ `tui-*`），但**没有一份可核对的域清单**机械证明每个域都不只有 mock |
+| P1-83 CI | `.github/workflows/` 只有 `pages.yml`；唯一自动闸是 `.husky/pre-commit`（CI 撤销是用户决定，非代码问题） |
+
+### 待人工判断（2 条）
+
+| 条目 | 拿不准的点 |
+|---|---|
+| P1-69 沙箱策略分层 / 网络独立成策略 | `buildSandboxProfile` 有 `readOnly` 档与 `deny network*`，但 profile 仍是**一次拼成的整块字符串** —— 算不算「分层」、网络算不算「独立策略对象」，要人定 |
+| P1-84/85 之外的「会话级热切」 | `session-grants` + `policy.ts` + `escalation.revoke` 都在，但「切档时重检**在跑中**的调用」这一缝没找到；`terminal.ts` 有会话钉档，判不了是否覆盖原意 |
+
+### 怎么复现这份结论
+
+复核是「对代码取证据」，不是对 `spec/` 取声称。抽查任一行的办法：
+按证据列里的 `文件:符号` 直接 `rg`，能命中即为「在」。若要重核全族：
+先用 `grep -cE '^\- \[ \] \*\*P1-' TODO.md` 取条目数，再按本表逐行核对 —— 与 `check:ledger`
+的 P1 计数口径互不影响（ledger 只数 G / S / P0 三族的 `[x]`）。
+
+---
+
 ## 为什么这样切
 
 1. **先把“能不能信”做稳**  

@@ -1114,7 +1114,12 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 
 #### P1（85 条）
 
-- [x] **P1-01 编码探测与 charset 尊重（read / grep / web_fetch）** —— **2026-10-21 三处全覆盖，勾掉**
+> **2026-10-21 全族复核**（85 条逐条核过）：**已实现 51 / 部分 24 / 真未实现 4 / 待人工判断 2**。
+> 逐条证据（`文件:行`）挂在 `spec/agent-parity-roadmap.md` 的「P1 族全族复核」节。
+> 本族按惯例**不勾选**（见 `P1-28`/`P1-74`/`P1-80` 的注），实现状态只以那一节与行上「注」为准 ——
+> **读这里的条目之前先看那一节**，否则会把已落地的当待办重新评估一遍（2026-10-21 我自己就撞了一次）。
+
+- [ ] **P1-01 编码探测与 charset 尊重（read / grep / web_fetch）** —— 现在 GBK/UTF-16 一律按 utf8 读，静默 mojibake，模型看到乱码而非报错（D§1.1/§1.5；G#15） —— 注（2026-10-21 全族复核）：**已落地**，三处全覆盖；按 **P1 族惯例保持未勾**，只写注记（同 `P1-28`/`P1-74`/`P1-80`）。全族复核结论见 `spec/agent-parity-roadmap.md` §P1 族全族复核
   - 口令：**只认声明**（BOM / `Content-Type` 的 `charset=` / HTML `<meta charset>`）、**不认识就如实说**、**不猜**。全文 `packages/core/src/net/charset.ts`
   - `read_file`：`read-file.ts` 按字节读 + `解码文本`，解不干净时把「[编码] …」说明写进**模型可见正文**（不是日志）
   - `web_fetch`：`web-fetch.ts` 同一套解码，结果带 `decodeNote`
