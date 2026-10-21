@@ -7,7 +7,7 @@ import { isToolCallPart } from './event/schema.ts'
 import type { PermissionOption, RiskLevel } from '../agent/permission-options.ts'
 import { isNormalizedWriteScope } from './team-write-scope.ts'
 import { renderCompactionAttachments } from './compaction.ts'
-import { BRANCH_SUMMARY_PREFIX, SUMMARY_PREFIX } from './summary-mark.ts'
+import { BRANCH_SUMMARY_PREFIX, foldedNote, SUMMARY_PREFIX } from './summary-mark.ts'
 
 /** 投影出的用户消息（message/user 的投影形态）。 */
 export interface FoldedUserMessage {
@@ -465,11 +465,19 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
     case 'compaction/summary': {
       // 折叠旧历史（spec/compaction.md）：messages = [摘要] + 保留最近 keepMessages 条；清被遮蔽 tool result。
       // 摘要消息是 fold 投影产物（非事件）——真相是 compaction/summary 事件，重放时重新生成。
+      // **折叠条数从投影算**（`P1-30` 的「尾巴可寻址」）：压缩前 messages 长度 − 事件里的保留条数。
+      // 这是纯函数（不落新字段）⇒ 老日志重放同样得到，零迁移；keepMessages ≥ 长度时不追加（没折掉东西）。
+      const 折叠条数 = Math.max(0, state.messages.length - event.keepMessages)
       const summaryMessage: SessionMessage = {
         role: 'assistant',
         // 重注的文件内容**挂在摘要消息里**（不新增 source、不改 messages 形态——见
         // `renderCompactionAttachments` 的注释：不与动态 context 块的「最后一条逐字去重」耦合）。
-        content: [{ type: 'text', text: `${SUMMARY_PREFIX} ${event.summary}${renderCompactionAttachments(event)}` }],
+        content: [{
+          type: 'text',
+          text: `${SUMMARY_PREFIX} ${event.summary}`
+            + (折叠条数 > 0 ? foldedNote(折叠条数) : '')
+            + renderCompactionAttachments(event),
+        }],
       }
       const kept = event.keepMessages === 0 ? [] : state.messages.slice(-event.keepMessages)
       state.messages = [summaryMessage, ...kept]

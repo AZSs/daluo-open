@@ -7,8 +7,33 @@
  * 放常量在这里，两边都单向依赖它，没有环。
  */
 
+// 工具名走单一来源（结构门钉「工具名位置不得出现字面量」）——它与 fold/compaction 无依赖环。
+import { SESSION_SEARCH } from '../agent/tools/names.ts'
+
 /** 压缩摘要消息的文本前缀（`fold.ts` 投影时拼、`compaction.ts` 识别时剥）。 */
 export const SUMMARY_PREFIX = '[前文摘要]'
 
 /** 分支摘要消息的前缀（`session/lifecycle.ts` 的 fork 摘要，同一族标记）。 */
 export const BRANCH_SUMMARY_PREFIX = '[分支摘要]'
+
+/**
+ * **压缩边界标记**（`P1-30` 的「尾巴可寻址」那半，2026-10-21）。
+ *
+ * 为什么需要：压缩后的投影只有 `[前文摘要] <正文>` —— 模型**不知道**折叠掉了多少、原文还在不在、
+ * 该怎么找回。长会话里这会退化成两种坏行为：凭摘要猜（细节失真），或把早期结论当新问题重新探索
+ * （`session_search` 的行为指引此前只说「跨会话」，模型不会想到本会话被折叠的部分也能搜）。
+ *
+ * **两个消费者**（同 `SUMMARY_PREFIX` 的形态）：`fold.ts` 拼进摘要消息（带条数）、
+ * `compaction.ts` 的 `ruleSummary` 在并入旧摘要时**把这个标记及其后整段剥掉** ——
+ * 不剥的话，每压一次摘要就多一句「折叠了 N 条」，噪音逐层累积。
+ *
+ * 为什么信息**从投影算**而不是落进事件（不新增字段）：N 只由「压缩前消息条数 − 事件里的 `keepMessages`」
+ * 决定，是 fold 的纯函数 ⇒ 老日志重放同样能得到，零迁移。
+ */
+export const FOLDED_NOTE_MARK = '〔压缩边界〕'
+
+/** 压缩后模型看到的那一行指路（`fold.ts` 拼；N 是本次折叠掉的消息条数）。 */
+export function foldedNote(折叠条数: number): string {
+  return `\n${FOLDED_NOTE_MARK}本次折叠了 ${折叠条数} 条消息（原文仍在本会话日志里）。`
+    + `需要早期细节就检索回来 —— ${SESSION_SEARCH} 的检索面**包含本会话**，按关键词搜即可。`
+}

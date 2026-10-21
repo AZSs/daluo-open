@@ -424,12 +424,19 @@ describe('WORKFLOW_PROMPT（装配 workflow 工具时追加，静态 system 稳�
 })
 
 describe('SESSION_SEARCH_PROMPT（装配 session_search 工具时追加，静态 system 稳定性）', () => {
-  it('assembleSystemPrompt({sessionSearch:true}) 含跨会话检索模块，缺省不含', () => {
+  it('assembleSystemPrompt({sessionSearch:true}) 含检索模块，缺省不含', () => {
     expect(assembleSystemPrompt({ sessionSearch: true })).toContain('session_search')
-    expect(assembleSystemPrompt({ sessionSearch: true })).toContain('跨会话检索')
+    expect(assembleSystemPrompt({ sessionSearch: true })).toContain('检索面')
     // 缺省（不装配 session_search）不含——静态前缀字节稳定
     expect(assembleSystemPrompt({})).not.toContain('session_search')
     expect(SESSION_SEARCH_PROMPT).toContain('session_search')
+  })
+
+  it('★ 指引点名「本会话被压缩掉的历史也在检索面内」（P1-30：压缩后别凭摘要猜）', () => {
+    // 此前只说「跨会话」⇒ 模型压缩后不会想到搜本会话被折叠的部分（这正是「尾巴不可寻址」的后果）。
+    expect(SESSION_SEARCH_PROMPT).toContain('本会话被压缩掉的旧历史同样在检索面内')
+    expect(SESSION_SEARCH_PROMPT, '还得告诉模型它会在哪看到这个信号').toContain('折叠了')
+    expect(SESSION_SEARCH_PROMPT, '反面也说清：不许凭摘要猜/重问用户').toContain('别凭摘要猜')
   })
 })
 
