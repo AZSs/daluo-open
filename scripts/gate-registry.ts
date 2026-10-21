@@ -19,6 +19,7 @@ import { MIN_测试文件 } from './check-blind-spots.ts'
 import { MIN_字面量 as MIN_前端字面量, MIN_端点 } from './check-web-endpoints.ts'
 import { SCHEMA_PATH, 序列化 as 序列化设置Schema } from './export-settings-schema.ts'
 import { 认领形态, 盲区们 } from './blind-spot-registry.ts'
+import { 域们 } from './real-path-registry.ts'
 
 /** 本仓根（注册表自身位置反推：`scripts/gate-registry.ts` ⇒ 上一级）。 */
 export const 仓根 = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -209,6 +210,21 @@ export const 闸们: readonly 闸记载[] = [
       if (注入违规) {
         // 一个**没登记**的跳过形态：偷偷加的条件跳过门 ⇒ P1 未登记。
         写文件(根, 'packages/core/test/坏.test.ts', "describe.skipIf(!hasDocker())('x', () => {})\n")
+      }
+      return { cwd: 根, 参数: [] }
+    },
+  },
+  {
+    脚本: 'scripts/check-real-paths.ts',
+    npm脚本: 'check:real-paths',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(根, 注入违规) {
+      // 受检面 = 各证据文件（10 个域各一份）。合法侧：每份都写上它登记的真跑信号，
+      // 于是「文件在 + 信号在 + 每个域都表过态」全部成立 ⇒ 绿。
+      // 注入违规：把第一条证据写成**不含信号**的空文件 —— 正是「拿纯 mock 文件冒充真跑」的形状。
+      for (const [i, e] of 域们.entries()) {
+        写文件(根, e.证据, 注入违规 && i === 0 ? '// 纯 mock，没有任何真跑信号\n' : `${e.信号.join('\n')}\n`)
       }
       return { cwd: 根, 参数: [] }
     },

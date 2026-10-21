@@ -27,7 +27,7 @@ import { 闸们, type 闸记载 } from '../../../../scripts/gate-registry.ts'
  */
 
 /** 注册表下限（与 `check-gates.ts` 的 `MIN_注册表` 对齐）。 */
-const 下限 = 11
+const 下限 = 12 // 棘轮：与 MIN_注册表 同步抬（2026-10-21 加 check:real-paths，11 → 12）
 const 脚本 = join(process.cwd(), 'scripts', 'check-gates.ts')
 
 function 跑闸(cwd = process.cwd()): { 码: number; 输出: string } {

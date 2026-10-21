@@ -1204,7 +1204,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **P1-76 服务端队列语义（busy 入队 + queued 回显 + abort 两级 + forceStop 先落盘 + 落盘串行化 + 状态唯一写入口）** —— 纯本地就能吸收，直接加固 daluo 已有的 steps/abort/落盘（I#8/9/10/11/12、I§4#4/5） ⚠️**已复核剔除（见上）**
 - [ ] **P1-77 就绪探针与状态恢复（startup-ready + 一次拉回 queue/current）** —— 「连上」不等于「能用」；重连后队列会丢（I#5、I#6）
 - [ ] **P1-78 静态门体系（verify-*、完整度门、覆盖率/重复度门、文档新鲜度、源码预算棘轮）** —— daluo 有 check:erasable 等，但门数量与覆盖面差异大（F§2I41、F§1.3、E§4.1）
-- [ ] **P1-79 关键域补真闭环（guardian/council/computer-use/skills-fs/auto-memory/TUI/plan-mode）** —— 只有 mock 的域等于没有回归保护（D§20）
+- [ ] **P1-79 关键域补真闭环（guardian/council/computer-use/skills-fs/auto-memory/TUI/plan-mode）** —— 只有 mock 的域等于没有回归保护（D§20） —— 注（2026-10-21）：**「盘点结论」那半已落地**成机械闸（`scripts/check-real-paths.ts` + `real-path-registry.ts`，10 个关键域每个都必须表态：真跑证据 / 条件真跑 / 承认只能 mock 并写触发条件），按 P1 族惯例保持未勾。**逐域补测那半不在本条**：本仓的形态是先有闸（不许有域默默只有 mock），域覆盖靠各条 `G*` 的真跑用例推进
 - [ ] **P1-80 事故复盘体例与决策记录（固定结构 + seq 证据 + 归档冻结）** —— daluo 有 spec 与 TODO，缺可查的失败叙事（F§2I40、F§3#12、F§4.1） —— 注（2026-10-13）：与 `G8-20`/`G10-11` 同源，已随本片落地（`spec/postmortem.md` + `postmortem/0001-*`）；按惯例（`P1-28` 同款）保持未勾、只写注记
 - [ ] **P1-81 「闸必须自证能失败」与「规则必红过」** —— daluo 已有方向（规则必红过），需要变成机械要求（F§4.4#2、F§4.3#3）
 - [ ] **P1-82 「模型可见 ⟺ 已记录」的机械断言** —— 与 daluo 第一原则同源，但缺运行时断言（F§4.4#5）
