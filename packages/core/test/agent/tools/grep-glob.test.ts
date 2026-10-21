@@ -294,6 +294,54 @@ describe('rg 缺席兜底（spec/grep-glob.md「rg 缺席兜底」节——setRg
     }
   })
 
+  it('★ 兜底路径按「文件里的声明」解码：GBK 的 HTML 里搜得到中文（此前是**静默空结果**）', async () => {
+    setRgProbe(() => false)
+    const repo = await tempRepo()
+    // 「中文」的 GBK 字节是 D6 D0 CE C4；`<meta charset=gbk>` 是文件自己说的，不是我们猜的
+    const 头 = Buffer.from('<html><head><meta charset="gbk"></head><body>\n', 'latin1')
+    const 正文 = Buffer.concat([Buffer.from([0xd6, 0xd0, 0xce, 0xc4]), Buffer.from('\n</body></html>\n', 'latin1')])
+    await writeFile(join(repo, 'page.html'), Buffer.concat([头, 正文]))
+    const result = await grepTool.run({ pattern: '中文', path: repo })
+    expect(result.kind).toBe('success')
+    if (result.kind === 'success') {
+      const out = result.output as { matches: { line: string }[]; total: number }
+      // 改造前：整读成 utf8 ⇒ 那行是乱码、`中文` 一个都匹配不上 ⇒ total 0（且不给任何提示）
+      expect(out.total, '按 utf8 硬读的 GBK 文件是乱码，搜中文必然 miss').toBe(1)
+      expect(out.matches[0]?.line).toContain('中文')
+    }
+  })
+
+  it('★ 兜底路径认 BOM：带 BOM 的 UTF-16 文件里搜得到中文（此前被二进制嗅探整篇跳过）', async () => {
+    setRgProbe(() => false)
+    const repo = await tempRepo()
+    await writeFile(
+      join(repo, 'u16.txt'),
+      Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('头一行\n中文目标\n', 'utf16le')]),
+    )
+    const result = await grepTool.run({ pattern: '中文目标', path: repo })
+    expect(result.kind).toBe('success')
+    if (result.kind === 'success') {
+      const out = result.output as { matches: { lineNumber: number; line: string }[]; total: number }
+      // 改造前：utf8 硬读出满篇 NUL ⇒ 二进制嗅探判定「不是文本」直接 continue ⇒ total 0
+      expect(out.total).toBe(1)
+      expect(out.matches[0]?.lineNumber, '解码正确时行号也是对的（第 2 行）').toBe(2)
+    }
+  })
+
+  it('★ 真二进制仍被跳过（放宽解码不等于把二进制当文本）', async () => {
+    setRgProbe(() => false)
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'x.bin'), Buffer.from([0x00, 0x01, 0x02, 0x00, 0x41]))
+    await writeFile(join(repo, 'ok.txt'), 'needle\n', 'utf8')
+    const result = await grepTool.run({ pattern: 'needle', path: repo })
+    expect(result.kind).toBe('success')
+    if (result.kind === 'success') {
+      const out = result.output as { matches: { path: string }[]; total: number }
+      expect(out.total).toBe(1)
+      expect(out.matches[0]?.path, '命中的必须是文本文件，不是 x.bin').toContain('ok.txt')
+    }
+  })
+
   it('★ 兜底下的 exclude / node_modules 忽略与 rg 路径同语义', async () => {
     setRgProbe(() => false)
     const repo = await tempRepo()

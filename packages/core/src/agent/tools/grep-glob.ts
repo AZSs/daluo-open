@@ -10,6 +10,7 @@ import { readdir, readFile, stat } from 'node:fs/promises'
 import type { Tool } from '../tool.ts'
 import { sandboxLaunch } from './sandbox.ts'
 import { GREP, GLOB } from './names.ts'
+import { 解码文本, 文件字符集声明 } from '../../net/charset.ts'
 
 const execFileAsync = promisify(execFile)
 
@@ -224,11 +225,23 @@ async function nodeGrep(
     try {
       const st = await stat(join(root, r))
       if (st.size > FALLBACK_GREP_MAX_FILE_BYTES) continue
-      text = await readFile(join(root, r), 'utf8')
+      /**
+       * **按字节读、再按「文件里的声明」解码**（与 `read_file` 同一口径，见 `net/charset.ts`）。
+       *
+       * 此前这里是 `readFile(..., 'utf8')` —— 对 GBK / UTF-16 文件而言，「搜中文搜不到」比乱码更隐蔽：
+       * 模型会以为「这个仓库里没有这个词」，然后基于空结果去推理。`rg` 那条路自带 BOM 处理、
+       * 但对 GBK 同样无言（它只认 UTF-8 族），所以兜底这条路要先把口径做对。
+       *
+       * 二进制嗅探仍在**字节**上判（解成字符串之后已经看不出原始 NUL），带 BOM 的 UTF-16 例外：
+       * 那种文件整篇是 0x00，而 BOM 是文件自己说的「我是文本」（同 `read_file` 的护栏 3）。
+       */
+      const 字节 = await readFile(join(root, r))
+      const 解码 = 解码文本(字节, 文件字符集声明(r, 字节))
+      if (字节.indexOf(0) !== -1 && !解码.编码.startsWith('utf-16')) continue // 二进制：不是文本就跳过
+      text = 解码.text
     } catch {
       continue // 读不了的文件跳过（同 walker 的坏目录哲学）
     }
-    if (text.slice(0, 8000).includes('\0')) continue // 二进制嗅探：不是文本就跳过
     const lines = text.split('\n')
     let 本文件已收 = 0
     for (let i = 0; i < lines.length; i++) {
