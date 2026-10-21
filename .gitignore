@@ -61,3 +61,6 @@ workspace.json
 .scratch/pf2
 .scratch/pf3
 .scratch/plan-probe
+
+# 发版产物（npm pack 出来的 tarball 与构建物，不入库）
+release/

@@ -62,7 +62,21 @@ export function rewriteDeclarationSpecifiers(dir: string): number {
 
 async function main(): Promise<void> {
   const external = externalDepsOfCore()
-  const pkg = readJson(join(coreDir, 'package.json')) as { name: string; version: string; license?: string }
+  // 发版字段（2026-10-21）：npm 页面与安装期约束（repository/homepage/engines/keywords）只写在
+  // 源码树那份 manifest 里 —— 而 tarball 里只有 dist 那份，所以下面 ③ 必须把它们抄一遍。
+  // **dist 的 manifest 是发布物的唯一真相**：漏抄就等于「包里没写要 Node >= 22.18」。
+  const pkg = readJson(join(coreDir, 'package.json')) as {
+    name: string
+    version: string
+    description?: string
+    license?: string
+    repository?: unknown
+    homepage?: string
+    bugs?: unknown
+    engines?: unknown
+    keywords?: string[]
+    publishConfig?: unknown
+  }
   rmSync(outDir, { recursive: true, force: true })
   mkdirSync(outDir, { recursive: true })
 
@@ -99,7 +113,14 @@ async function main(): Promise<void> {
     `${JSON.stringify({
       name: pkg.name,
       version: pkg.version,
+      ...(pkg.description ? { description: pkg.description } : {}),
       ...(pkg.license ? { license: pkg.license } : {}),
+      ...(pkg.repository ? { repository: pkg.repository } : {}),
+      ...(pkg.homepage ? { homepage: pkg.homepage } : {}),
+      ...(pkg.bugs ? { bugs: pkg.bugs } : {}),
+      ...(pkg.engines ? { engines: pkg.engines } : {}),
+      ...(pkg.keywords ? { keywords: pkg.keywords } : {}),
+      ...(pkg.publishConfig ? { publishConfig: pkg.publishConfig } : {}),
       type: 'module',
       main: './index.js',
       types: './index.d.ts',

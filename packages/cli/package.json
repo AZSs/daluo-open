@@ -11,6 +11,25 @@
     "dist"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AZSs/daluo.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://github.com/AZSs/daluo#readme",
+  "bugs": {
+    "url": "https://github.com/AZSs/daluo/issues"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "keywords": [
+    "agent",
+    "ai",
+    "cli",
+    "tui",
+    "llm"
+  ],
   "publishConfig": {
     "access": "public"
   },

@@ -12,6 +12,28 @@
     "src"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AZSs/daluo.git",
+    "directory": "packages/core"
+  },
+  "homepage": "https://github.com/AZSs/daluo#readme",
+  "bugs": {
+    "url": "https://github.com/AZSs/daluo/issues"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "keywords": [
+    "agent",
+    "ai",
+    "sdk",
+    "event-sourced",
+    "llm"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "dependencies": {
     "@daluo/cordis": "0.1.0",
     "@trycua/cua-driver": "^0.28.2",
