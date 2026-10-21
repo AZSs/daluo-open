@@ -150,6 +150,50 @@ console.log('导出数=' + Object.keys(m).length + ' engines=' + meta.engines.no
     })
     console.log(`  运行时 import 通过（${runtimeOut.trim()}，抽查 ${REQUIRED_EXPORTS.length} 个具名导出）`)
 
+    // ⑥b 真 PTY：客户装完，**终端还能不能起**（2026-10-21 补）。
+    // 背景：node-pty 上游 tarball 里 `spawn-helper` 就是 644，靠它自己的 postinstall 补 +x；
+    // 而 npm 11 的 allow-scripts **默认不跑 install 脚本**（`npm i` 只打印一行 warn）。不自己补执行位，
+    // 首次 `pty.spawn` 就是 `posix_spawnp failed`——「能 import」离「能用」差的就是这一步。
+    // core 在 `loadPty` 里自己做 best-effort chmod；**这条判据就是钉它真生效**。
+    // 判据要求落到 **PTY 档**（不是管道档）：临时 consumer 目录可写，自愈应当成功；只读安装
+    // （全局 npm 等）退化成管道是设计行为，不在本闸覆盖范围。
+    if (process.platform === 'win32') {
+      console.log('  真 PTY 探针：win32 跳过（node-pty 走 conpty，无 spawn-helper 执行位这档事；本仓无 Windows CI 证据）')
+    } else {
+      writeFileSync(
+        join(consumerDir, 'pty-probe.mjs'),
+        `const { TerminalSession } = await import('${manifest.name}')
+const s = await TerminalSession.create({ id: 'probe', shell: '/bin/bash', cols: 80, rows: 24 })
+const pty = s.screenView() !== null
+let hit = false
+try {
+  s.write('echo PROBE-PTY-OK\\n')
+  const t0 = Date.now()
+  while (Date.now() - t0 < 15000) {
+    if (s.read({ count: 50 }).text.includes('PROBE-PTY-OK')) { hit = true; break }
+    await new Promise((r) => setTimeout(r, 200))
+  }
+} finally { await s.dispose() }
+if (!pty) { console.error('落到管道档（PTY 没起来：spawn-helper 执行位没补上）'); process.exit(6) }
+if (!hit) { console.error('PTY 起来了但命令没有输出'); process.exit(7) }
+console.log('真 PTY 起来且命令有输出')`,
+      )
+      try {
+        const ptyOut = execFileSync(process.execPath, [join(consumerDir, 'pty-probe.mjs')], {
+          cwd: consumerDir,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+          // cleanEnv 会摘掉 HOME/PATH：交互式 bash 两样都要（没有 HOME 时它会抱怨且提示符异常）
+          env: { ...cleanEnv(), PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: consumerDir, SHELL: '/bin/bash' },
+          timeout: 120_000,
+        })
+        console.log(`  ${ptyOut.trim()}`)
+      } catch (error) {
+        const e = error as { stderr?: unknown; stdout?: unknown }
+        throw new Error(`真 PTY 探针失败（客户装完终端用不了）：\n${String(e.stderr ?? '')}\n${String(e.stdout ?? '')}`.slice(0, 1500))
+      }
+    }
+
     // ⑦ 类型：consumer 侧 tsc 解析公开类型（声明树必须自洽）
     writeFileSync(
       join(consumerDir, 'use.ts'),
