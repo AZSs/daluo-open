@@ -61,7 +61,9 @@ describe('resolveSessionFile：符号链接（2026-09-15 自审证伪过）', ()
       if ((e as NodeJS.ErrnoException).code === 'EPERM') return ctx.skip()
       throw e
     }
-    expect(() => resolveSessionFile(sessions, 'evil.jsonl')).toThrow(/会话目录之外|符号链接/)
+    // `P1-43` 之后由 `isWithinDir` 本体（真身优先）先拦下 ⇒ 文案是「越界」；下面那道
+    // `realpath` 校验成了纵深。三者**任一**成立都算拒（关键是不能放进来）。
+    expect(() => resolveSessionFile(sessions, 'evil.jsonl')).toThrow(/越界|会话目录之外|符号链接/)
     // 对照：目录内**真实**文件仍可解析
     await writeFile(join(sessions, 'ok.jsonl'), '{}\n', 'utf8')
     expect(resolveSessionFile(sessions, 'ok.jsonl')).toBe(join(sessions, 'ok.jsonl'))

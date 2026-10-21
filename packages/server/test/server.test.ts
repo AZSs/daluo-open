@@ -826,7 +826,8 @@ describe('SSE：自审证伪后修回的三条', () => {
       const res = await af('/events?session=evil.jsonl')
       expect(res.status).toBe(400)
       const body = (await res.json()) as { error: string }
-      expect(body.error).toMatch(/会话目录之外|符号链接/)
+      // `P1-43` 之后由 `isWithinDir` 本体（真身优先）先拦 ⇒ 「越界」；`resolveSessionFile` 里的 realpath 校验成为纵深
+      expect(body.error).toMatch(/越界|会话目录之外|符号链接/)
     })
   })
 
