@@ -56,7 +56,7 @@ import type { Theme } from './theme.ts'
 /** 补全列表的一项的类型搬在 `overlay-keys.ts`（那里还要按它采纳，见 `MenuItem`）。 */
 import { completionView, overlayKeys, type MenuItem } from './overlay-keys.ts'
 import { emptyVim, 回到插入, vimKey, vimToggle, type VimState } from './vim.ts'
-import { bodyView, inputView, menuView, menuWindow, promptView, statusView } from './chrome.ts'
+import { bodyView, inputView, menuBlockRows, menuView, menuWindow, promptView, statusView } from './chrome.ts'
 import { initialPromptState, promptHeight, promptKey, 正文行数上限, type PromptState } from './prompt.ts'
 import { useStreamThrottle } from './stream.ts'
 import { MAX_QUEUE, dequeue, emptyQueue, enqueue, queueLine, type QueueState } from './queue.ts'
@@ -317,10 +317,9 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const menuWin = menuWindow(items.length, menuCur, 候选上限)
   // 搜索打开时先让给搜索提示行（两处——算行数/画——必须同一个条件，否则消息区被顶掉一行）。
   const 候选表开 = menuOpen && 体搜.提示行 === null
-  const menuRows = 面板开 || 提问中 ? 0 : 候选表开
-    ? menuWin.end - menuWin.start + (menuWin.上 > 0 ? 1 : 0) + (menuWin.下 > 0 ? 1 : 0)
-    : (索引中 || 搜索行 !== null ? 1 : 0)
-  // 上面这个算式**按一项一行**数（刀29 之前它只是意图，不是事实：80 列下说明折行，6 条候选实占
+  // 这一块占几行：算式在 `chrome.ts` 的 `menuBlockRows`（刀90 搬出），与 `menuView` 画的那份同源。
+  const menuRows = menuBlockRows({ 让位: 面板开 || 提问中, 候选中: 候选表开, 窗口: menuWin, 索引中, 搜索行: 搜索行 !== null })
+  // 那个算式**按一项一行**数（刀29 之前它只是意图，不是事实：80 列下说明折行，6 条候选实占
   // 13 行，多出来的 7 行没算进 `height` ⇒ 消息区被顶出屏幕）。现在 `menuView` 按宽硬裁、恒一行一条。
   // 消息区行数（刀18 的分区 + 刀23 的钉底）：算式在 `layout.ts`（`CHROME_ROWS` + `bodyHeight`），
   // 这里只把「输入区 + 补全列表」实际占的行数交进去。
