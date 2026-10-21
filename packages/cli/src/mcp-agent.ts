@@ -40,7 +40,7 @@ const MAX_PROMPT_CHARS = 8000
  */
 export function runAgentCompactBudget(
   env: NodeJS.ProcessEnv | Record<string, string | undefined>,
-): { contextWindowTokens: number; keepMessages: number } {
+): ReturnType<typeof sessionCompactBudget> {
   return sessionCompactBudget(loadLlmConfig(env).contextWindowTokens, env)
 }
 

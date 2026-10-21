@@ -616,3 +616,68 @@ seq=223 摘要: "assistant: [前文摘要] assistant: [前文摘要] assistant: 
 **仍不做**：保真核验（压缩前后等价性在此处无从定义）、语义摘要（那是 `options.summarize` 那条
 LLM 路的事）。`P1-30` 的「尾巴可寻址」也没在本片做——它的前提是摘要已经**有内容**，
 先修这个才有意义。
+
+## 演进：阈值公式里那两笔扣减的**产品出口**（2026-10-21，`P1-29` 的「阈值可配」那半）
+
+**缺陷对象**：阈值一直是 `contextThresholdTokens = max(max(窗口 − 预留 20k, 0) − buffer 13k, 0)`。
+`ContextBudget` **一直有** `reserveOutputTokens` / `bufferTokens` 两个字段，`contextThresholdTokens`
+**一直读**它们，但**唯一的产品出口** `sessionCompactBudget` 不返回这两个字段
+⇒ 五个入口（run / chat / tui / serve / mcp-agent）拿到的预算里没有它们 ⇒ **产品侧一律按 20k + 13k 算**。
+`context-budget.ts` 第 6 行那句「这里 reserveOutputTokens/buffer 可配」当时**只对库调用方成立**。
+
+**为什么这不是理论缺口**：两笔扣减是**常数**，窗口却是客户声明的任意值（实测声明过 1M）。
+
+| 声明窗口 | 缺省扣减下的阈值 | 实际效果 |
+|---|---|---|
+| 8k / 16k / 32k / 33k | **0** | `account.tokens > 0` 恒真 ⇒ **每轮都尝试压缩** |
+| 64k | 31k | 2026-09-15 那次事故的形态 |
+| 128k | 95k | 正常 |
+
+小窗口那两个（本地模型、声明 16k/32k 的提供方）**没有任何路**能让阈值离开 0：
+`DALUO_SESSION_KEEP_MESSAGES` 管的是**压完留多少**，不是**何时压**；窗口也没法虚报（那是模型属性）。
+这与 09-15 那次活锁**同一个失败形态**（每轮压缩 ⇒ 上一轮读的下一轮就丢 ⇒ 再读一遍），
+只是更极端：那次靠「抬窗口默认值」绕开了，小窗口模型**没有一个默认值可抬**。
+
+**修法**（三层，缺一不可）：
+
+1. **出口**：`SESSION_COMPACT_BUDGET` 补上 `reserveOutputTokens: 20_000` / `bufferTokens: 13_000`，
+   `sessionCompactBudget` 返回它们 ⇒ `contextThresholdTokens(sessionCompactBudget(...))` 从此
+   **就是产品真正用的阈值**（此前它算的是缺省值，与产品真正用的值恰好相同，所以从没人发现）。
+2. **旋钮**：`DALUO_SESSION_RESERVE_OUTPUT_TOKENS`（下限 1000）/ `DALUO_SESSION_COMPACT_BUFFER_TOKENS`
+   （下限 **0**）。两者下限**故意不同**：输出预留为 0 等于不给模型留输出空间（必然撞 `max_tokens`），
+   而 buffer 为 0 是**合法取舍**（压缩贴着窗口边触发，省 token 但抖动余量变小）。
+   非法值 fail loud，与 `KEEP_MESSAGES` / `KEEP_TOKENS` 同口径。
+3. **装不下就 fail loud**：`预留 + buffer ≥ 窗口` 的组合阈值必然是 0 ⇒ **拒绝启动**，错误消息直接给出
+   该调哪个旋钮。判断依据：**静默跑一个每轮压缩的会话，比开不起来更糟** —— 用户会看到「AI 老是忘事」
+   而永远查不到原因。
+
+**顺带修掉的一处顺序缺陷**（`tui.ts` 的 `/model`）：`switchModel` 的步骤 ③ 注释写着
+「再换运行件（纯内存，**不会抛**）——顺序是「能失败的事先做」，不留「日志说换了、其实没换」」。
+新的组合校验让它**会抛**，而它抛在 `setSessionModel` 写完之后 ⇒ 正好制造那注释禁止的状态。
+修法是把 `sessionCompactBudget` 提到步骤 ①（连同 `loadLlmConfig` 一起，在日志一个字都没写之前算）。
+现在换到一个装不下的模型：**日志不动、TUI 弹错误、旧模型照用**。
+
+**返回类型也一并收口**：`serveCompactBudget` / `runAgentCompactBudget` 原来手抄字段表
+（前者漏了这两个、后者只声明了两个字段）。改成 `ReturnType<typeof sessionCompactBudget>` ——
+手抄会漂，而**壳读类型声明来推断能力**：声明窄了，能力在壳眼里就等于不存在（`serve.ts` 的注释
+早就写过这个坑，只是又发生在 `sessionCompactBudget` 自己身上一次）。
+
+**判据**（`core/test/session/context-budget.test.ts` 3 条 + `cli/test/serve.test.ts` 1 条）：
+
+- 缺省不变：128k 窗口阈值仍是 **95k**（手算 128000 − 20000 − 13000，不从被测函数反推）
+- 小窗口**三层**：纯函数算得出 0（伤害真实）→ 产品入口 `toThrow(/装不下/)`（拒绝）→
+  调小两笔后阈值 **26k**（手算 32000 − 4000 − 2000，救得回来）
+- 非法值 fail loud；buffer 的 `0` **合法**而 reserve 的 `0` 非法
+- 产品层（serve 入口）：声明 32k 抛错，调小两笔后预算里**真的带着** 4000/2000
+
+**变异 3/3 真红**：① 两笔退回写死的 20000/13000（等价于改前）⇒ 2 条红；
+② 去掉「装不下」校验 ⇒ 1 条红；③ buffer 下限从 0 抬到 1000 ⇒ 1 条红。
+
+**边界（如实记）**：
+
+- 本片**只**解决「什么时候压」。P1-29 另外三样（**压缩提示词**、**单独的压缩模型**、**按作用域配置**）
+  没做：提示词不可配是有意的（`SUMMARY_INSTRUCTION` 是一条被判据钉住的契约，不是用户偏好）；
+  单独的压缩模型要动 `llm.complete` 的模型选择面（现在复用主模型，见 `request-step.ts` 的暖前缀论证）；
+  作用域配置要等 `settings.json` 长出压缩段——**旋钮进 settings 而不是 env** 是另一件事。
+- 「装不下就拒绝」是**行为变更**：声明 ≤33k 窗口的现有配置升级后会**开不起来**（此前是静默恒压）。
+  这是有意的：错误消息给出可操作的下一步（调 buffer / 声明更大窗口）。

@@ -211,6 +211,55 @@ describe('压缩预算：窗口由**客户声明的 provider 值**决定（2026-
 })
 
 /**
+ * 阈值公式那两笔扣减的**产品入口**（`P1-29` 的「阈值可配」那半，2026-10-21）。
+ *
+ * 缺陷对象：`ContextBudget` 一直有 `reserveOutputTokens` / `bufferTokens`，`contextThresholdTokens`
+ * 也一直读它们，但 `sessionCompactBudget`（五个产品入口的**唯一**来源）**不返回**这两个字段
+ * ⇒ 产品侧永远只算得出 `window − 20k − 13k`。窗口 ≤ 33k 时那个值被 `max(…, 0)` 夹成 **0**
+ * ⇒ `account.tokens > threshold` 恒真 ⇒ 每轮都尝试压缩。
+ *
+ * 判据分三层：**伤害真实存在**（纯函数算得出 0）→ **产品入口现在拒绝这个组合**（fail loud，
+ * 不静默跑一个每轮压缩的会话）→ **调小两笔就救得回来且阈值 > 0**。第三层才是「可配」的意义：
+ * 改动前 32k 窗口**没有任何路**能让阈值离开 0。
+ */
+describe('压缩阈值的两笔扣减可配（P1-29）', () => {
+  it('★ 缺省不变：128k 窗口的阈值仍是 95k（本次改动不挪缺省）', () => {
+    const b = sessionCompactBudget(undefined)
+    expect(b.reserveOutputTokens).toBe(20_000)
+    expect(b.bufferTokens).toBe(13_000)
+    // 手算的独立期望值：128000 − 20000 − 13000（不从被测函数反推）
+    expect(contextThresholdTokens(b)).toBe(95_000)
+  })
+
+  it('★ 小窗口：伤害真实、组合被拒、调小两笔能救回（三层）', () => {
+    // ① 伤害本身用纯函数算（绕开产品入口的防呆）：缺省扣减下 32k 窗口的阈值就是 0
+    expect(contextThresholdTokens({ contextWindowTokens: 32_000 })).toBe(0)
+    // ② 产品入口现在**拒绝**它 —— 静默跑一个每轮压缩的会话比开不起来更糟
+    expect(() => sessionCompactBudget(32_000)).toThrow(/装不下/)
+    // ③ 调小两笔就装得下，且阈值 > 0（手算：32000 − 4000 − 2000）
+    const 救 = sessionCompactBudget(32_000, {
+      DALUO_SESSION_RESERVE_OUTPUT_TOKENS: '4000',
+      DALUO_SESSION_COMPACT_BUFFER_TOKENS: '2000',
+    })
+    expect(contextThresholdTokens(救)).toBe(26_000)
+  })
+
+  it('★ 非法值 fail loud（不静默取默认）', () => {
+    // 输出预留的下限 1000：0 等于不给模型留输出空间
+    for (const 坏 of ['999', '0', 'abc', '-5000', '1.5']) {
+      expect(() => sessionCompactBudget(undefined, { DALUO_SESSION_RESERVE_OUTPUT_TOKENS: 坏 }))
+        .toThrow(/DALUO_SESSION_RESERVE_OUTPUT_TOKENS/)
+    }
+    // buffer 的下限是 0（贴着窗口边压是合法取舍，见 `bufferFromEnv` 的注释）
+    expect(sessionCompactBudget(undefined, { DALUO_SESSION_COMPACT_BUFFER_TOKENS: '0' }).bufferTokens).toBe(0)
+    for (const 坏 of ['-1', 'abc', '1.5']) {
+      expect(() => sessionCompactBudget(undefined, { DALUO_SESSION_COMPACT_BUFFER_TOKENS: 坏 }))
+        .toThrow(/DALUO_SESSION_COMPACT_BUFFER_TOKENS/)
+    }
+  })
+})
+
+/**
  * 实测锚点的**有效期**（G1-26 / 自审修正）：锚点只认「最后一次压缩之后」的 usage。
  *
  * 为什么要独立判据：原先这条规则内联在 request-step 的压缩循环里、靠手工作废，
