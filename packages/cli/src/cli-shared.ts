@@ -13,6 +13,7 @@ import {
   projectMemoryFile, globalMemoryFile, restoreMemoryStores, toolResultsDirOf, mcpAssemblyFromEnv,
   assembleTools, sessionBudgetFromEnv, sessionCompactBudget, verifyBudgetFromEnv, parsePlanModeEnv,
   loadSettingsSync, SETTING_PERMISSION_READ_ROOTS, SETTING_PERMISSION_RULES,
+  SETTING_PERMISSION_READ_ONLY_PROGRAMS,
 } from '@daluo/core'
 // 内部实现面：项目规范的读取是**管道件**（不是 SDK 契约），故走 internal（spec/sdk-surface.md）
 import { loadProjectDocs } from '@daluo/core/internal'
@@ -443,6 +444,14 @@ export async function setupSession(input: {
       getProfile,
       readOnlyRoots: 可读根,
       rules: 权限规则,
+      /**
+       * **追加的只读安全程序**（`P1-11`）：设置里的 `permission.readOnlyPrograms`。
+       *
+       * 为什么在装配层读而不在 `policy.ts` 里读设置：policy 是 core，不知道设置文件在哪
+       * （与 `readOnlyRoots` / `rules` 同一条理由——那两条也是这里读了递进去的）。
+       * 不设就是空数组 ⇒ `只读白名单` 直接返回内置那九个，与改动前逐字等价。
+       */
+      extraReadOnlyPrograms: stringListSetting(设置, SETTING_PERMISSION_READ_ONLY_PROGRAMS) ?? [],
       // 刀67b：CLI / TUI 有设置面 ⇒ 确认条上可以出现「总是允许（写进设置）」。
       // server 那条装配**不声明**它就永远不出现那一档（`/settings` 白名单不含 `permission.rules`）。
       可持久化规则: true,

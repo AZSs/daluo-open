@@ -1136,7 +1136,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **P1-08 规则遮蔽检测与拒绝熔断** —— 「你这条 allow 永远不会生效」现在无人告诉你（G#20：`shadowedRuleDetection.ts:1-40`、`denialTracking.ts:12-15`）
 - [ ] **P1-09 Guardian 审查的上下文完整性 / 声明驱动高风险集合 / 结论通道 / 指纹复用** —— 现在单轮无上下文、硬编码四元组、review 被降级成 error、每次多一次 LLM 往返（D§5.1-5.4）
 - [ ] **P1-10 escalation 的 TTL / 一次性授权 / 降档 / 审计摘要** —— 「临时提升」实际是整会话永久，且只能升不能降（D§6）
-- [ ] **P1-11 只读白名单与阈值可配** —— 现在要加一条只读命令得改源码（D§3.1、D§1.3）
+- [ ] **P1-11 只读白名单与阈值可配** —— 现在要加一条只读命令得改源码（D§3.1、D§1.3） —— 注（2026-10-21）：**已修**。设置 `permission.readOnlyPrograms`（`string[]`）→ 装配层 → `PolicyConfig.extraReadOnlyPrograms` → `只读白名单(config)` 合并，不设与改动前逐字等价。两条边界是刻意的：**只加不减**（内置九个删不掉——「追加」不该让档位悄悄变严，收紧走 `permission.rules` 的 `deny`）、**放宽名单不放宽判定**（`jq x > /etc/f` 仍 ask）。判据 5 条 + **变异 4/4 真红**（含一次**假绿自我更正**：第一版 cli 判据「不传 ask 看问题数组为空」在接线断掉时照样绿——没有通道时 policy 直接 deny，`问题` 本来就空；改成数「问了几次」才抓得住）。详见 `spec/policy.md` 的「只读安全程序的可配面」演进节。按 P1 族惯例保持未勾
 - [ ] **P1-12 LSP：操作面扩展 / 超时如实标注 / server 自动探测与重启 / 配置字段可达** —— 「改完自动看诊断」在慢 server 上静默失效，且用户永远调不了超时（D§16.1-16.5）
 - [ ] **P1-13 LSP 跨进程共享 typecheck 缓存 + 锁** —— 多 agent 并存时重复跑 tsc（E§1.2、E§3#6：`lsp/typecheck-cache.ts:282`）
 - [ ] **P1-14 工具两级预算（单结果 + 单消息聚合）+ 按最大块优先替换** —— 10 个并行工具各 40K 会把单条消息撑爆（G#11、G§3#23：`constants/toolLimits.ts:33-45`）

@@ -45,6 +45,14 @@ export const SETTING_PERMISSION_READ_ROOTS = 'permission.readRoots'
  * 语义全在 `agent/permission-rules.ts` 的头注；这里只管键名（`SETTING_*` 常量与 schema 逐字一致）。
  */
 export const SETTING_PERMISSION_RULES = 'permission.rules'
+/**
+ * **追加的只读安全程序**（`P1-11`，2026-10-21）：`string[]`，如 `["jq", "fd", "tree"]`。
+ *
+ * 与上面两条同一类（用户说了算的安全决定，落用户级设置）——因为「装了哪些只读工具」是
+ * **用户环境**的事实，不是产品能枚举的。**只加不减**：内置九个删不掉（见 `agent/policy.ts`
+ * 的 `只读白名单`），收紧要走 `permission.rules` 的 `deny`。
+ */
+export const SETTING_PERMISSION_READ_ONLY_PROGRAMS = 'permission.readOnlyPrograms'
 
 /* --- 界面偏好（spec/settings.md 决策 5）：**网页上真的会改行为**的那几条，才配一个控件 --- */
 
