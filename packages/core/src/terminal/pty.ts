@@ -8,9 +8,12 @@
  * 依赖与降级：`node-pty`（原生，自带预编译）。**它是可选依赖**——加载不到（没装/平台没预编译/被脚本
  * 审批拦掉没 chmod）就返回 null，会话退化成管道（能力如实少三项，不假装）。
  *
- * 实测记档（2026-09-18）：npm 的 allow-scripts 门会拦掉 node-pty 的 postinstall，而它正是给
- * `spawn-helper` 补 +x 的那一步；没有执行位时 `pty.spawn` 报 `posix_spawnp failed`。所以这里**自己
- * 补一次执行位**（best-effort；改不动就当作没有 PTY）。
+ * 实测记档（2026-09-18，2026-10-21 补）：npm 的 allow-scripts 门会拦掉 node-pty 的 postinstall，
+ * 而它正是给 `spawn-helper` 补 +x 的那一步；没有执行位时 `pty.spawn` 报 `posix_spawnp failed`。
+ * **npm 11 起这是默认行为**（不是要用户额外开什么开关）：`npm i @daluo/core` 只打印一行
+ * `npm warn allow-scripts`，装完 tarball 里那个文件还是 644（`npm pack node-pty@1.1.0` 实测）。
+ * 所以这里**自己补一次执行位**；补不上（只读安装）就当作没有 PTY ⇒ 调用方降级到管道档，
+ * 而不是留个模块等第一次 spawn 崩在用户面前。
  */
 import { chmodSync, existsSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -49,14 +52,24 @@ export function loadPty(): PtyModule | null {
     const require = createRequire(import.meta.url)
     const entry = require.resolve('node-pty')
     // 预编译包的 `spawn-helper` 少了执行位 ⇒ posix_spawnp failed。
-    // 这是 npm 脚本审批门拦掉 postinstall 的后果，这里自己补一次（改不动就算了，当作没有 PTY）。
-    for (const guess of [join(dirname(entry), '..', 'prebuilds', `${process.platform}-${process.arch}`, 'spawn-helper'), join(dirname(entry), '..', 'build', 'Release', 'spawn-helper')]) {
-      if (!existsSync(guess)) continue
-      try {
-        if ((statSync(guess).mode & 0o111) === 0) chmodSync(guess, 0o755)
-      } catch {
-        /* 只读安装（全局 npm 等）：补不了就靠它自己 */
+    // 这是 npm 脚本审批门拦掉 postinstall 的后果（npm 11 起默认就不跑 install 脚本，
+    // 上游 tarball 里这个文件是 644），这里自己补一次。
+    const helpers = [
+      join(dirname(entry), '..', 'prebuilds', `${process.platform}-${process.arch}`, 'spawn-helper'),
+      join(dirname(entry), '..', 'build', 'Release', 'spawn-helper'),
+    ].filter((p) => existsSync(p))
+    const executable = (): boolean => helpers.some((p) => (statSync(p).mode & 0o111) !== 0)
+    if (helpers.length > 0 && !executable()) {
+      for (const p of helpers) {
+        try {
+          chmodSync(p, 0o755)
+        } catch {
+          /* 只读安装（全局 npm / 只读挂载）：补不了 */
+        }
       }
+      // 补不上就**当作没有 PTY**：让调用方降级到管道档（能力如实少三项），
+      // 而不是留着模块等到第一次 spawn 崩在用户面前（`posix_spawnp failed` 那是内部报错，用户看不懂）。
+      if (!executable()) return null
     }
     const mod = require('node-pty') as PtyModule
     cached = typeof mod?.spawn === 'function' ? mod : null

@@ -179,6 +179,15 @@ cordis/cosmokit，`@daluo/*` 在 devDependencies），所以**发布顺序无关
 真能解析并读出 `engines`（走真实安装产物，不是读构建目录）。三条变异都验过（去掉出口 / 不抄
 engines / 绕开第一道闸）各自都红。
 
+**第三类洞：安装脚本被拦 ⇒ 原生依赖没有执行位**（同一轮真装撞出来的）。node-pty 上游 tarball 里
+`prebuilds/<平台>-<架构>/spawn-helper` 是 **644**（`npm pack node-pty@1.1.0` 实测），靠它自己的
+`postinstall` 补 `+x`；而 **npm 11 起 allow-scripts 默认不跑 install 脚本**（`npm i` 只打一行 warn）。
+于是「装完能 import」离「装完能用」还差这一步——首次 `pty.spawn` 就是 `posix_spawnp failed`。
+core 在 `loadPty` 里 best-effort 补执行位；**补不上（只读安装）就当作没有 PTY**，让会话降到管道档
+（能力如实少三项），而不是把内部报错抛给用户。`verify-sdk` 的真 PTY 探针钉这条：装完
+`TerminalSession.create` 必须落到 **PTY 档**且命令真有输出（变异「去掉 chmod」⇒ 探针报「落到管道档」，
+而不是崩在 `posix_spawnp failed`）。
+
 **没做的**（如实登记）：① 版本号仍人工定（无 changesets / `npm version` 流程）；② 无 CI 发布流水线
 （CI 已于 2026-09-21 撤，见下节）；③ `npm publish` 要 npm 登录 + `@daluo` scope 发布权限，**只能由
 账号持有人做**，且发布前要确认 `npm config get registry` 是 `registry.npmjs.org`——npmmirror 这类
