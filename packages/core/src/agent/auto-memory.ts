@@ -5,7 +5,7 @@
  */
 import { z } from 'zod'
 
-import type { LlmClient } from '../llm/client.ts'
+import type { LlmClient, LlmUsage } from '../llm/client.ts'
 import { parseStructured } from '../llm/structured.ts'
 import type { SessionMessage } from '../session/fold.ts'
 import type { EventLog } from '../session/event-log.ts'
@@ -22,6 +22,20 @@ export interface ExtractedMemory {
   transferableTo?: readonly string[]
   supersedesKey?: string
   reason?: string
+}
+
+/**
+ * 一次提取的完整产出：记忆 + **这次调用自己的账**（`P1-39` 步一）。
+ *
+ * 为什么不是直接返回 `ExtractedMemory[]`：那样调用方拿不到 usage，而它正是本条要修的东西
+ * （旁路调用的成本不可观测）。把账**与产物绑在同一个返回值**上，调用方就无法「忘了记」。
+ */
+export interface ExtractOutcome {
+  memories: ExtractedMemory[]
+  /** provider 未回 ⇒ 不写（「没拿到」与「用了 0」是两回事）。 */
+  usage?: LlmUsage
+  /** 这次提取实际用的模型（可以是独立的 `autoExtract.llm`）。 */
+  model?: string
 }
 
 /** 会话消息 → 文本（user/assistant 逐行）。 */
@@ -133,16 +147,26 @@ function parseExtracted(text: string): ExtractedMemory[] {
  *
  * `signal`：**用户中断必须能停掉这一次调用**（2026-09-16 真跑查实）——它此前不接 signal，
  * 于是「停止」之后还会再跑一次完整的 LLM 调用（既花 token，又把页面/终端吊在"运行中"）。
+ *
+ * **返回 usage/model**（`P1-39` 步一，2026-10-21）：这次提取是一次**旁路 LLM 调用**，
+ * 它的 token 账此前不存在于任何日志里 ⇒ `daluo usage` 系统性少算它。同族的 `verify/verdict`
+ * 早就带 `usage`，这里补齐。**结构上它必然 0 命中主前缀缓存**：请求是
+ * `[{role:'user', content: 拍平的整个会话}]` 一条拼好的 prompt，与主请求的消息序列不同前缀
+ * —— 所以这笔账尤其需要可见（复用暖前缀是下一步，得先有账才知道值不值）。
  */
 export async function extractMemories(input: {
   llm: LlmClient
   messages: readonly SessionMessage[]
   existingFacts: readonly MemoryFact[]
   signal?: AbortSignal
-}): Promise<ExtractedMemory[]> {
+}): Promise<ExtractOutcome> {
   const prompt = buildExtractPrompt(input.messages, input.existingFacts)
   const res = await input.llm.complete([{ role: 'user', content: prompt }], input.signal ? { signal: input.signal } : {})
-  return parseExtracted(res.content)
+  return {
+    memories: parseExtracted(res.content),
+    ...(res.usage === undefined ? {} : { usage: res.usage }),
+    ...(typeof input.llm.model === 'string' && input.llm.model !== '' ? { model: input.llm.model } : {}),
+  }
 }
 
 /**

@@ -340,19 +340,14 @@ export const PromptSystemSchema = BaseEventSchema.extend({
  * prompt/cache-break（演进 2026-09-21，spec/llm-transport.md 演进「断裂归因」，G1-04）：
  * **这次请求为什么没能复用暖前缀**——逐字段归因，落成一条事件。
  *
- * **为什么是事件而不是另写一份 `.diff` 文件**（参考实现 claudecode 写文件是因为它没有会话日志）：
- * 本仓的「落盘」就是 append-only 事件日志（原则①：真相只有一份）。写文件的代价是——
- * 那是日志外的第二份派生物（要清理、要与日志对齐、离线工具才有用），而**复盘要的原文本来就在日志里**
- * （前后两份 `prompt/system` 事件），`prevSystemSeq` 一个指针就够。
+ * **为什么是事件而不是另写一份 `.diff` 文件**：本仓的「落盘」就是 append-only 事件日志（原则①：真相只有一份），
+ * 另写文件是日志外的第二份派生物（要清理、要对齐）；而**复盘要的原文本来就在日志里**，`prevSystemSeq` 一个指针就够。
  *
  * **`ignorable: true`**：本事件不进 fold 投影、不参与任何会话语义，纯遥测——旧版读到它跳过即可。
  */
 export const PromptCacheBreakSchema = BaseEventSchema.extend({
   type: z.literal('prompt/cache-break'),
-  /**
-   * 断裂点（**解释**，不是判据 —— G1-54 之后触发看 `measured`）。**可以是空数组**：
-   * 「我们没有改任何东西，但命中真降了」正是最需要被记下来的那一种（TTL 过期 / 服务端侧变化）。
-   */
+  /** 断裂点（**解释**，不是判据 —— G1-54 之后触发看 `measured`）。**可以是空数组**：「我们没改任何东西，但命中真降了」正是最需要被记下来的那一种（TTL 过期 / 服务端侧变化）。 */
   findings: z.array(
     z.object({
       field: z.enum(['system', 'tools', 'tool-schema', 'model', 'history-rewritten']),
@@ -387,9 +382,8 @@ export const PromptCacheBreakSchema = BaseEventSchema.extend({
  * memory/extract（演进 2026-09-22，spec/a4-memory.md 演进「闸的裁决留痕」，G4-01 自审中项）：
  * **自动提取这一轮的裁决结果**——写了哪些、拒了哪些、为什么。
  *
- * 为什么要有它：闸的拒绝理由此前**只在内存里**（runner 只取 `admitted`）⇒ 产物里根本看不出
- * 「这条为什么没被记住」。而 `essence-gate` 的核心主张正是「答不出『可迁移到哪』的不配入库」——
- * 那就必须留下**判断的痕迹**，否则闸偏宽/偏严都无从发现（后续的闸门反馈闭环也要吃这个数据）。
+ * 为什么要有它：闸的拒绝理由此前**只在内存里**（runner 只取 `admitted`）⇒ 产物里看不出「这条为什么没被记住」。
+ * 而 `essence-gate` 的主张正是「答不出『可迁移到哪』的不配入库」——必须留下**判断的痕迹**，否则闸偏宽/偏严都无从发现。
  *
  * **`ignorable: true`**：不进 fold 投影、不参与会话语义（纯诊断）；旧版跳过 + 如实报告即可。
  */
@@ -405,6 +399,10 @@ export const MemoryExtractSchema = BaseEventSchema.extend({
    *  提取那次 LLM 调用**自己抛错**（网络/HTTP/超时）——「解析不出来」与「没拿到输出」日志里要分得开。 */
   failedClosed: z.boolean().optional(),
   error: z.string().optional(),
+  /** 提取那次 LLM 调用的账（`P1-39` 步一）：旁路调用此前完全没账 ⇒ `daluo usage` 系统性少算它；缺省 = provider 未回（不写 `{0,0}`：「没拿到」≠「用了 0」）。 */
+  usage: LlmUsageSchema.optional(),
+  /** 这次提取实际用的模型（与 `message/assistant.model` 同源命名）——它可以是独立的 `autoExtract.llm`。 */
+  model: z.string().min(1).optional(),
 })
 
 /**
