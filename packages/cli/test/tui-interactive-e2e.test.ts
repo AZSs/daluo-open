@@ -4,7 +4,7 @@ import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it } from 'vitest'
 
 import { EventLog } from '@daluo/core'
 import { displayWidth, 去Sgr } from '../src/tui/text-width.ts'
@@ -78,11 +78,26 @@ const CLI = join(ROOT, 'packages', 'cli', 'src', 'run.ts')
 const sleep = (ms: number): Promise<void> => new Promise((r) => { setTimeout(r, ms) })
 
 const dirs: string[] = []
+/** 建一个临时目录，**全文件收尾时统一清**。
+ *
+ * 为什么不是 `onTestFinished` 逐用例清（那是更漂亮的做法，但在这文件里会炸）：本文件的
+ * `describe` 都是 `concurrent`，而 vitest 的 `onTestFinished` 靠 `getCurrentTest()` 找「当前用例」——
+ * 并发时它给的是**最近启动的那个**，不是真正调用它的那个。实测后果：A 用例的清理挂到 B 上，
+ * B 收尾时把 A 还在用的临时目录删了，A 读自己的记录文件报 `ENOENT`（刀16 真撞到，单跑恒绿）。
+ * 同理 `afterEach` 也不行（谁先结束谁就清全场）。放 `afterAll` 才没有归属问题：一个文件一个数组，
+ * 只在文件跑完时清一次。
+ *
+ * 代价是临时目录在文件执行期间累积（65 个用例 × 2–3 个目录，单个几十 KB），文件结束即删。 */
 async function tempDir(): Promise<string> {
   const d = await mkdtemp(join(tmpdir(), 'daluo-tui-e2e-'))
   dirs.push(d)
   return d
 }
+
+afterAll(async () => {
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 5 })))
+  dirs.length = 0
+})
 
 /** 起 mock LLM（**独立进程**：见 `exit-code-e2e.test.ts` 顶部那段坑）。`record` 非空则逐请求记 body。
  *  `models` 非空则 `GET /models` 回这份清单（刀16 的 `/model` 面板候选；不给就 404 = 探不到）。
@@ -205,11 +220,6 @@ function startTui(cwd: string, home: string, port: number, extraEnv: Record<stri
     kill: () => { try { term.kill() } catch { /* 已死 */ } },
   }
 }
-
-afterEach(async () => {
-  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 5 })))
-  dirs.length = 0
-})
 
 /**
  * 末帧里的**消息区**那一段（版心 + 其下那条通栏分隔线之前的全部内容）。
@@ -360,7 +370,10 @@ async function 等日志静下来(cwd: string, 文件名: string, 静默ms = 400
   }
 }
 
-describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8–刀22）', () => {
+// `skipIf` 必须留在**调用形态**上（不能换成 `{ skip: ... }` 选项）：`scripts/check-blind-spots.ts`
+// 是 AST 抽 `skipIf(...)` 来登记条件跳过点的，选项式它扫不到 ⇒ 这条跳过点变成「闸看不见的黑洞」，
+// 而且登记表里那条认领会立刻报 stale-entry（本次实测被 G10-19 拦下）。
+describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/tui.md 刀8–刀22）', () => {
   /** 每个用例的公共前半段：真装配 + 面板起来。`cols` 见 `startTui`（缺省 110）。 */
   async function 起面板(extraEnv: Record<string, string> = {}, record?: string, rows = 34, cols = 110) {
     const cwd = await tempDir()
@@ -3535,7 +3548,7 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
  * ② `/copy code` 只落代码（围栏与正文都不带），且**换了内容**（不是把上一步的结果又写一遍）；
  * ③ 回执说清「复制了什么 · 几行几字」与用的哪个工具。
  */
-describe('复制到剪贴板：/copy 真的写进剪贴板（刀76）', () => {
+describe.concurrent('复制到剪贴板：/copy 真的写进剪贴板（刀76）', () => {
   it('★ `/copy` 落最后一条回复的原文；`/copy code` 只落代码块', async () => {
     const cwd = await tempDir()
     const home = await tempDir()
@@ -3594,7 +3607,7 @@ describe('复制到剪贴板：/copy 真的写进剪贴板（刀76）', () => {
  * 投影三道门（`message/user.images` → `planUserImages` → `[text, image_url…]`）。所以真正的断言在
  * mock 的**请求记录**上：要看到 `image_url` 分片且是 data URL。只看屏上 token 是典型的假绿。
  */
-describe('粘贴图片：路径 → 输入区 token → 请求里真有 image_url（刀72）', () => {
+describe.concurrent('粘贴图片：路径 → 输入区 token → 请求里真有 image_url（刀72）', () => {
   it('★ 粘一个图片路径：输入区落 `[图片 #1 1×1 PNG …]`，提交后请求带 `image_url`（data URL）', async () => {
     const cwd = await tempDir()
     const rec = join(await tempDir(), 'rec.jsonl')
@@ -3654,7 +3667,7 @@ describe('粘贴图片：路径 → 输入区 token → 请求里真有 image_ur
  * 为什么必须是真 pty：这一段跨了「面板光标 → 回车 → 装配方重挖 → 挑规范文件 → 原子写」五跳，
  * 单测里每一跳都是我注入的，路径对不对它答不了（刀75 那条注释里同一个理由）。
  */
-describe('采纳教训：/lessons 回车写进 CLAUDE.md 的生成块（刀77）', () => {
+describe.concurrent('采纳教训：/lessons 回车写进 CLAUDE.md 的生成块（刀77）', () => {
   it('★ 刀77：`/lessons` 回车 ⇒ 真写进 CLAUDE.md 的生成块；再采纳一次文件原封不动', async () => {
     const cwd = await tempDir()
     const home = await tempDir()
@@ -3728,7 +3741,7 @@ describe('采纳教训：/lessons 回车写进 CLAUDE.md 的生成块（刀77）
  * 三条判据：① 卡片仍在（含品牌行与「试试」）；② 回执也在（不是二选一）；③ **首屏是贴顶的**——
  * 第一个非空行在上部（下沿对齐时它会在三十多行之后，正是用户圈出来的那片空白）。
  */
-describe('首屏与系统回执：切主题后顶上仍有内容（刀78）', () => {
+describe.concurrent('首屏与系统回执：切主题后顶上仍有内容（刀78）', () => {
   it('★ 空会话里 `/theme light` ⇒ 卡片与回执都在，且仍是贴顶的首屏', async () => {
     const cwd = await tempDir()
     const home = await tempDir()
@@ -3777,7 +3790,7 @@ describe('首屏与系统回执：切主题后顶上仍有内容（刀78）', ()
  * 四条判据（缩矮 / 再缩 / 拉高 / 收窄各一条）：**整帧行数恒等于终端行数、第一行恒是表头**；
  * 宽度那一格顺带判分隔线宽（`内容宽` 跟着列数走，不是停在旧值）。
  */
-describe('终端尺寸变了，版式跟着走（刀79）', () => {
+describe.concurrent('终端尺寸变了，版式跟着走（刀79）', () => {
   it('★ 确认条挂着时缩矮/拉高/收窄 ⇒ 表头不被挤出屏幕、整帧行数跟着终端', async () => {
     const cwd = await tempDir()
     const home = await tempDir()
@@ -3862,7 +3875,7 @@ describe('终端尺寸变了，版式跟着走（刀79）', () => {
  * （表头行内容没变就不重画），所以别拿它的行号去数「消息区有几行」——那会把残留的
  * 分隔线算成一行（实测多算 2 行，红在这里，而读数本身是对的）。
  */
-describe('消息区滚动位置读数（刀80）', () => {
+describe.concurrent('消息区滚动位置读数（刀80）', () => {
   it('★ 滚过之后状态栏报「第几到第几行 / 共几行」，回底后整段消失', async () => {
     const cwd = await tempDir()
     const home = await tempDir()
@@ -3932,7 +3945,7 @@ describe('消息区滚动位置读数（刀80）', () => {
  *
  * 缺口现场：此前这一格只能末尾追加 / 末尾退格（`←→` 什么都不做），打错中间一个字只能全删重打。
  */
-describe('提问块「自己回答」的光标（刀81）', () => {
+describe.concurrent('提问块「自己回答」的光标（刀81）', () => {
   it('★ 打错中间一个字：`←` 移过去、插入落在光标处，模型收到的是改过的整句', async () => {
     const cwd = await tempDir()
     const home = await tempDir()
@@ -3989,7 +4002,7 @@ describe('提问块「自己回答」的光标（刀81）', () => {
  * `1/1`——`LONG-5` 在 mock 的 40 项里只有一条；`1/11`——`LONG-2` 命中 11 条
  * （`LONG-2` 自己 + `LONG-20..29`）。
  */
-describe('消息区搜索（刀82）', () => {
+describe.concurrent('消息区搜索（刀82）', () => {
   it('★ `Ctrl+F` 搜到就跳过去、`↑` 翻命中、`Esc` 回原位、`Enter` 把位置留下', async () => {
     const cwd = await tempDir()
     const home = await tempDir()
@@ -4056,7 +4069,7 @@ describe('消息区搜索（刀82）', () => {
   }, 180_000)
 })
 
-describe('翻着历史时新内容到了（刀84）', () => {
+describe.concurrent('翻着历史时新内容到了（刀84）', () => {
   it('★ 上滚之后模型还在输出 ⇒ 读数缀上「新 N 行」；回底整段消失、内容真的到了底', async () => {
     const cwd = await tempDir()
     const home = await tempDir()
@@ -4109,7 +4122,7 @@ describe('翻着历史时新内容到了（刀84）', () => {
   }, 180_000)
 })
 
-describe('运行中工具报耗时（刀85）', () => {
+describe.concurrent('运行中工具报耗时（刀85）', () => {
   it('★ 工具执行期间状态栏报 `⏱ bash 2.x s` 且**在跳**（静止的屏上唯一「它还活着」的证据）；跑完消失', async () => {
     const cwd = await tempDir()
     const home = await tempDir()
@@ -4144,7 +4157,7 @@ describe('运行中工具报耗时（刀85）', () => {
   }, 180_000)
 })
 
-describe('忙时的心搏（刀86）', () => {
+describe.concurrent('忙时的心搏（刀86）', () => {
   it('★ 等模型（首 token 之前屏上没有任何别的动静）时状态栏报「运行中 N s」且**在跳**；中断后不再报', async () => {
     const cwd = await tempDir()
     const home = await tempDir()
@@ -4180,7 +4193,7 @@ describe('忙时的心搏（刀86）', () => {
   }, 180_000)
 })
 
-describe('搜得到折叠起来的正文（刀87）', () => {
+describe.concurrent('搜得到折叠起来的正文（刀87）', () => {
   it('★ 折叠的工具卡正文里那行：`Ctrl+F` 搜得到、跳过去屏上就看得见；`Esc` 之后折回去又看不见', async () => {
     const cwd = await tempDir()
     const home = await tempDir()
@@ -4235,7 +4248,7 @@ describe('搜得到折叠起来的正文（刀87）', () => {
   }, 180_000)
 })
 
-describe('并行工具报个数（刀89）', () => {
+describe.concurrent('并行工具报个数（刀89）', () => {
   it('★ 模型一次回两个 tool_calls ⇒ 状态栏说「⏱ 2 个」（旧行为：只报一个名字，屏上分不出 1 个还是 3 个）', async () => {
     const cwd = await tempDir()
     const home = await tempDir()
