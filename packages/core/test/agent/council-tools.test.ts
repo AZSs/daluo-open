@@ -833,3 +833,32 @@ describe('council_reconvene（决策 14：执行失败复议）', () => {
     void t
   })
 })
+
+describe('预算闸与并发闸（`P1-50`）', () => {
+  /** 席位表 + 预置产出（产出表在拿到实例配额之后才填，用同一个对象引用）。 */
+  const 造席位 = (n: number) => Array.from({ length: n }, (_, i) => ({ authority: `s${i}`, charter: 'x' }))
+
+  it('★ 席位超上限 ⇒ error，且**一个会话都没起**（预算闸在扇出之前）', async () => {
+    const { tool, spawned, service } = await setup({})
+    const 上限 = service.seatCapacity()
+    const r = await tool.run({ objective: '评审', seats: 造席位(上限 + 1) })
+    expect(r.kind).toBe('error')
+    const 文案 = String(r.kind === 'error' ? r.message : '')
+    expect(文案).toContain(`席位过多（${上限 + 1} 席 > 上限 ${上限}）`)
+    // 关键：不是「起了再掐」，是**根本没起** —— 否则预算已经烧掉了
+    expect(spawned).toEqual([])
+  })
+
+  it('★ 恰好上限 ⇒ 每席都真起得来（上限 = team 的真实席位配额，不是另定的一个数）', async () => {
+    const 产出: Record<string, SeatContribution> = {}
+    const { tool, spawned, service } = await setup(产出)
+    const 上限 = service.seatCapacity()
+    const 席位 = 造席位(上限)
+    for (const s of 席位) 产出[s.authority] = seat(s.authority)
+    const r = await tool.run({ objective: '评审', seats: 席位 })
+    expect(String(r.kind === 'error' ? r.message : '')).not.toContain('席位过多')
+    // 上限若比 team 配额大，多出的席位会在 spawn 层被拒 ⇒ 这里就少于上限（红）
+    expect(spawned.length).toBe(上限)
+  })
+
+})

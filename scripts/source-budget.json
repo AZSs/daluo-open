@@ -3,7 +3,7 @@
   "files": {
     "packages/server/src/ui/page.js": 7642,
     "packages/server/src/server.ts": 4403,
-    "packages/core/src/agent/team/service.ts": 1531,
+    "packages/core/src/agent/team/service.ts": 1530,
     "packages/core/src/agent/runner.ts": 1303,
     "packages/core/src/session/event/schema.ts": 1192,
     "packages/core/src/terminal/session.ts": 819,
@@ -305,6 +305,12 @@
       "file": "packages/core/src/session/event/schema.ts",
       "from": 1194,
       "to": 1192
+    },
+    {
+      "date": "2026-10-21",
+      "file": "packages/core/src/agent/team/service.ts",
+      "from": 1531,
+      "to": 1530
     }
   ]
 }

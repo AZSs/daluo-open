@@ -14,6 +14,7 @@ import type { Tool } from '../tool.ts'
 import type { TeamService } from '../team/service.ts'
 import { CONVENE_COUNCIL, COUNCIL_COMPILE_PLAN, COUNCIL_RECONVENE } from './names.ts'
 import { LEAD_NAME, TeamError } from '../team/service.ts'
+import { resolveCouncilSeats } from './limits.ts'
 import { EventLog } from '../../session/event-log.ts'
 import { COUNCIL_KEEP_MESSAGES, compactOnce } from '../../session/compaction-policy.ts'
 import {
@@ -322,7 +323,7 @@ export function createCouncilReconveneTool(deps: CouncilToolDeps): Tool {
 ${failure}` }],
       }
       try {
-        const seats = (Array.isArray(input.seats) ? input.seats : DEFAULT_COUNCIL_SEATS) as CouncilSeatSpec[]
+        const seats = resolveCouncilSeats(input.seats, DEFAULT_COUNCIL_SEATS, service.seatCapacity()) as CouncilSeatSpec[]
         const outcome = await runCouncil(service, { objective, draft, seats, maxRounds, timeoutMs, caller }, compactSeats)
         return { kind: 'success', output: { rendered: outcome.rendered, verdict: outcome.verdict } }
       } catch (error) {
@@ -500,7 +501,7 @@ export function createCouncilTool(deps: CouncilToolDeps): Tool {
     readOnly: false,
     capability: 'team',
     description:
-      '召集议会：让多个**独立席位**评审一个方案，产出结构化裁决（哪些条目被接受/否决、有哪些风险和冲突）。席位=团队成员（会真实消耗 LLM 调用），故只在「方案确实需要多视角对抗」时用，别对小改动召集。默认 5 席（三柱），可传 seats 精简。',
+      '召集议会：让多个**独立席位**评审一个方案，产出结构化裁决（哪些条目被接受/否决、有哪些风险和冲突）。席位=团队成员（会真实消耗 LLM 调用），故只在「方案确实需要多视角对抗」时用，别对小改动召集。默认 3 席（三柱），可传 seats 增减；席位数**有上限**（= team 的议会席位配额，缺省 8），超了直接报错。',
     parameters: {
       type: 'object',
       properties: {
@@ -521,7 +522,7 @@ export function createCouncilTool(deps: CouncilToolDeps): Tool {
         },
         seats: {
           type: 'array',
-          description: '自定义席位（缺省三柱 5 席）',
+          description: `自定义席位（缺省三柱 ${DEFAULT_COUNCIL_SEATS.length} 席；上限见团队席位配额，超了报错）`,
           items: {
             type: 'object',
             properties: {
@@ -551,7 +552,14 @@ export function createCouncilTool(deps: CouncilToolDeps): Tool {
       const objective = typeof input.objective === 'string' ? input.objective.trim() : ''
       if (!objective) return { kind: 'error', message: 'convene_council: 缺少 objective' }
 
-      const seats = (Array.isArray(input.seats) ? input.seats : DEFAULT_COUNCIL_SEATS) as CouncilSeatSpec[]
+      let seats: CouncilSeatSpec[]
+      try {
+        seats = resolveCouncilSeats(input.seats, DEFAULT_COUNCIL_SEATS, service.seatCapacity()) as CouncilSeatSpec[]
+      } catch (error) {
+        // 上限闸抛的是 TeamError：按本工具惯例转成 error 结果（不是 reject 出去）
+        if (error instanceof TeamError) return { kind: 'error', message: error.message }
+        throw error
+      }
       const maxRounds = typeof input.maxRounds === 'number' ? input.maxRounds : 1
       const timeoutMs =
         typeof input.timeoutMs === 'number' && input.timeoutMs >= 100
