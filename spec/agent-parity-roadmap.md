@@ -350,7 +350,7 @@
 | P1-23 provider 接入前探测 | `llm/probe.ts`（列模型 → 最小补全 → 16×16 纯红 PNG 视觉真测 + 15s 截止） |
 | P1-25 生成参数 + include_usage | `llm/client.ts` 的三级取参 + `llm/env.ts` 的 `DALUO_LLM_TEMPERATURE`/`MAX_TOKENS` |
 | P1-28 token 计量 / charsPerToken | `session/token-meter.ts` + `llm/env.ts` 三级声明链（已随 `G7-20` 收口） |
-| P1-31 压缩降级出声 | `session/compaction.ts` 的 `COMPACTION_WARN_MARK` + `ruleSummary` 回落 |
+| P1-31 压缩降级出声 + 规则摘要内容口径 | `session/compaction.ts` 的 `COMPACTION_WARN_MARK` + `ruleSummary` 回落；2026-10-21 另修了摘要**取错内容**（context 块未排除 / 只取头部 / 上次摘要嵌套，真实会话 6/6 次全是噪音）；保真核验仍不做 |
 | P1-32 缓存断点 + 断裂归因 | `llm/cache-breakpoint.ts` + `agent/cache-break.ts` 的 `PromptFingerprint` 逐字段 |
 | P1-33 命中率可观测 | `session/cache-observability.ts` 五类 finding（双 TTL 桶未做，注释已写明等消费方） |
 | P1-34 静态/动态 prompt 分块 | `agent/system-prompt.ts` 会话级指令与环境节分流 + `agent/context-block.ts` |

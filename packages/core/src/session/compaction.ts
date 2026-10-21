@@ -9,6 +9,7 @@ import { foldToLlmMessages } from '../agent/to-llm.ts'
 import { estimateMessagesTokens, estimateTokens } from './context-budget.ts'
 import { estimateReclaim, prefixCacheCold, reclaimCooldown, shouldCommitReclaim, SERVER_CACHE_WINDOW_MS, type ReclaimCommitReason, type ReclaimEstimate, type ReclaimSkipReason } from './reclaim-gate.ts'
 import { sinceLastAssistantMs } from '../agent/cache-break.ts'
+import { SUMMARY_PREFIX } from './summary-mark.ts'
 import type { SessionEvent } from './event/schema.ts'
 import type { WarnSink } from './storage/side-channel.ts'
 
@@ -199,22 +200,54 @@ export interface CompactVerdict {
   estimate: ReclaimEstimate
 }
 
-/** 规则摘要：取 messages 里非摘要的 user/assistant 文本，首尾截断拼接（确定性）。 */
-export function ruleSummary(messages: readonly { role: string; content: unknown }[]): string {
+/** 规则摘要的字符上限。被折叠的可能是几万 token，800 字（≈400 token）已经是「极小」那档。 */
+export const RULE_SUMMARY_MAX_CHARS = 800
+
+/**
+ * 规则摘要：把**真人对话**压成一段确定性的短文本（不依赖 LLM）。
+ *
+ * **2026-10-21 修掉三个叠加缺陷** —— 真实会话里 6/6 次压缩全部产出噪音（`summarySource: 'rule'`），
+ * 实测摘要长这样：`assistant: [前文摘要] assistant: [前文摘要] user: 你好 | user: [context:date] 当前日期…`
+ * —— 一次真对话都没进去：
+ *  ① **排除动态上下文块**（`source: 'context'`）：`[context:date]` / `[context:skill]` 这类块每轮重复、
+ *     体积大，它们**不是用户说的话**。此前不看 `source`，于是首条 context 块把整个预算吃掉。
+ *  ② **首尾各取一半**，不是只取头部：最早那条往往最不相关，而最近说过的话通常最相关
+ *     （原先 `slice(0, 200)` 正好只保留最不相关的部分）。
+ *  ③ **上一条摘要不再嵌套**：`[前文摘要] X` 会被识别、剥掉前缀后并入，否则每压一次多一层
+ *     `assistant: [前文摘要] assistant: [前文摘要] …`（实测到三层）。
+ *
+ * 仍不做（`spec/compaction.md` 边界）：不做「保真核验」（压缩前后等价性检查在此处无从定义），
+ * 不做语义摘要（那是 LLM 那条路，见 `options.summarize`）。
+ */
+export function ruleSummary(
+  messages: readonly { role: string; content: unknown; source?: string }[],
+): string {
+  const 旧摘要: string[] = []
   const parts: string[] = []
   for (const m of messages) {
+    if (m.source === 'context') continue // ①
     if (m.role === 'assistant' && typeof m.content === 'object' && m.content !== null) {
       const text = (m.content as { type: string; text?: string }[])
         .filter((p) => p.type === 'text' && p.text)
         .map((p) => p.text)
         .join(' ')
-      if (text) parts.push(`assistant: ${text}`)
+      if (!text) continue
+      // ③ 上一条摘要（`fold` 拼的 `[前文摘要] …`）：剥前缀并入，不重复嵌套
+      if (text.startsWith(SUMMARY_PREFIX)) {
+        const 正文 = text.slice(SUMMARY_PREFIX.length).trim()
+        if (正文 !== '') 旧摘要.push(正文)
+        continue
+      }
+      parts.push(`assistant: ${text}`)
     } else if (m.role === 'user' && typeof m.content === 'string') {
       parts.push(`user: ${m.content}`)
     }
   }
-  const joined = parts.join(' | ')
-  return joined.length > 200 ? `${joined.slice(0, 200)}…` : joined
+  const 新 = parts.join(' | ')
+  const 全 = [...旧摘要, ...(新 === '' ? [] : [新])].join(' | ')
+  if (全.length <= RULE_SUMMARY_MAX_CHARS) return 全
+  const 半 = Math.floor((RULE_SUMMARY_MAX_CHARS - 1) / 2)
+  return `${全.slice(0, 半)}…${全.slice(-半)}…` // ②
 }
 
 /**

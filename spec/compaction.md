@@ -557,3 +557,54 @@ LLM 成功 ⇒ `llm` 且不出声 / **抛错** ⇒ `rule-degraded` + 出声一�
 **判据**：`test/session/no-hardcoded-loop-branch.test.ts` 的 **R2** 按处数钉住（引擎调用面 1 处、
 四个常量各定义 1 次）；受影响的 `session` + `council` + `scheduler` 面 **877 条判据全绿**（值未变，
 故既有行为判据无需改动）。红线③的机械闸与射程边界见 `spec/scheduler.md` 的演进节。
+
+## 演进：规则摘要**取的是什么内容**（2026-10-21，`P1-31` 的「200 字符硬切」那半）
+
+**怎么发现的**：`TODO.md` 的 `P1-30`（尾巴可寻址）取证时，顺手扫了本仓真实会话里 6 次
+`compaction/summary`，结果 **6/6 全是噪音**：
+
+```
+seq=183 摘要: "assistant: [前文摘要] assistant: [前文摘要] user: 你好 | user: [context:date] 当前日期…"
+seq=223 摘要: "assistant: [前文摘要] assistant: [前文摘要] assistant: [前文摘要] user: 你好 |…"
+```
+
+一次真对话都没进去。**长会话一旦压缩，模型看到的前文就是「当前日期 + 技能列表」的片段**——
+等于失忆，而它自己不知道（摘要看起来是有内容的）。
+
+**三个叠加根因**（都在 `ruleSummary`）：
+
+| # | 缺陷 | 后果 |
+|---|---|---|
+| ① | 不看 `source` 字段，把 `context/injected` 的动态上下文块当成用户说的话 | 真实会话里 35 条消息中 **14 条**是 context 块；首条 `[context:skill]` 就把 200 字预算全吃掉 |
+| ② | 超上限时 `slice(0, 200)` **只取头部** | 头部是「最早、最不相关」的那段；最近说过的话（通常最相关）被最先丢掉 |
+| ③ | 上一条摘要（`[前文摘要] …`）被当普通 assistant 文本再次摘要 | 每压一次多一层 `assistant: [前文摘要] assistant: [前文摘要] …`（实测三层） |
+
+**落法**：
+- 排除 `source === 'context'`（该字段早就在 `fold.ts` 的 `context/injected` 里标了，只是摘要没用它）；
+- 超上限改**首尾各取一半**（`RULE_SUMMARY_MAX_CHARS = 800`，从 200 提到 800：被折叠的是几万 token，
+  400 token 的摘要仍是「极小」那档）；
+- 识别并剥掉 `[前文摘要]` 前缀后并入，不再嵌套。前缀常量提到 `session/summary-mark.ts`
+  （`fold.ts` 与 `compaction.ts` 互相 import 会成环，常量单独一处，两边单向依赖）。
+
+**修前 / 修后（同一份真实会话，压缩前 fold 态）**：
+
+```
+旧: user: 你好 | user: [context:date] 当前日期：2026-10-19 [context:skill] 可用技能（用 skill 工具…
+新: user: 你好 | assistant: 你好！我是 daluo（大罗）… | …**主线 roadmap.md**：eval 不作为独立能力排期…
+```
+
+**判据**（`packages/core/test/session/compaction.test.ts` 新增 5 条）：context 块不进摘要 /
+超上限首尾各半 / 上一条摘要不嵌套 / 确定性 / **端到端**（真 `compactSession` 的摘要里有真对话、
+无 `[context:`）。
+
+**变异 3/3 真红**：① 去掉 `source === 'context'` 排除 ⇒ 2 条红（单测 + 端到端）；
+② 截断改回只取头部 ⇒ 1 条红；③ 去掉 `[前文摘要]` 识别 ⇒ 1 条红。
+
+**取舍（如实记）**：800 字比 200 字长，压缩后投影也更大 ⇒ `estimateReclaim` 的 `afterTokens`
+略微上升，理论上可能让某些「刚好够格」的压缩被拒。判断是**方向正确**：宁可摘要长一点，
+也不要一份零信息的摘要（后者让压缩本身失去意义）。若将来真撞到「因摘要变长而拒压」的现场，
+再按现场数据讨论上限，不预先调参。
+
+**仍不做**：保真核验（压缩前后等价性在此处无从定义）、语义摘要（那是 `options.summarize` 那条
+LLM 路的事）。`P1-30` 的「尾巴可寻址」也没在本片做——它的前提是摘要已经**有内容**，
+先修这个才有意义。

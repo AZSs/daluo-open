@@ -367,3 +367,75 @@ describe('压缩后重注文件附件（P0-2）', () => {
     expect(folded.messages[0]).toEqual({ role: 'assistant', content: [{ type: 'text', text: '[前文摘要] 旧摘要' }] })
   })
 })
+
+// ---------------------------------------------------------------------------
+// 规则摘要的**内容口径**（2026-10-21）：真实会话里 6/6 次压缩全部产出噪音
+// （`summarySource: 'rule'`，摘要 = `assistant: [前文摘要] assistant: [前文摘要] user: 你好 |
+// user: [context:date] 当前日期…`）——一次真对话都没进去。根因是三处叠加，各一条判据。
+// ---------------------------------------------------------------------------
+
+describe('ruleSummary 取的是真对话，不是 context 块（P1-31 的「200 字符硬切」那半）', () => {
+  it('★ 动态 context 块不进摘要（`source: context`）—— 否则首条块把预算全吃掉', () => {
+    const 长块 = `[context:skill]\n${'技能说明'.repeat(200)}`
+    const s = ruleSummary([
+      { role: 'user', content: 长块, source: 'context' },
+      { role: 'user', content: '帮我看下压缩逻辑' },
+      { role: 'assistant', content: [{ type: 'text', text: '已看完' }] },
+    ])
+    expect(s, 'context 块不是用户说的话').not.toContain('[context:')
+    expect(s, '真对话必须活下来').toContain('帮我看下压缩逻辑')
+    expect(s).toContain('assistant: 已看完')
+  })
+
+  it('★ 超上限时首尾各取一半（只取头部会丢掉最近说的话，而那通常最相关）', () => {
+    const s = ruleSummary([
+      { role: 'user', content: `早先:${'A'.repeat(400)}` },
+      { role: 'assistant', content: [{ type: 'text', text: `${'B'.repeat(400)}:最近` }] },
+    ])
+    expect(s, '上限之外只多两个省略号').toContain('…')
+    expect(s.length).toBeLessThanOrEqual(820)
+    expect(s, '头部保留').toContain('user: 早先')
+    expect(s, '尾部保留').toContain(':最近')
+    expect(s, '中间那段才是被省掉的').not.toContain(`${'A'.repeat(300)}${'A'.repeat(50)}B`)
+  })
+
+  it('★ 上一条摘要不再嵌套：剥掉 `[前文摘要]` 并入，摘要里不该再出现该前缀', () => {
+    const s = ruleSummary([
+      { role: 'assistant', content: [{ type: 'text', text: '[前文摘要] 早先聊过 A' }] },
+      { role: 'user', content: '现在聊 B' },
+    ])
+    expect(s, '层层嵌套会让摘要退化成前缀递归').not.toContain('[前文摘要]')
+    expect(s).toContain('早先聊过 A')
+    expect(s).toContain('现在聊 B')
+  })
+
+  it('★ 确定性：同输入两次逐字相同（规则摘要不许有随机/时间）', () => {
+    const 入 = [
+      { role: 'user' as const, content: 'x' },
+      { role: 'assistant' as const, content: [{ type: 'text', text: 'y' }] },
+    ]
+    expect(ruleSummary(入)).toBe(ruleSummary(入))
+  })
+
+  it('★ 端到端：真 compactSession 的摘要里有真对话、没有 context 块', async () => {
+    const log = await EventLog.create(await tempLogFile())
+    let seq = 1
+    const 追加 = async (e: Record<string, unknown>): Promise<void> => {
+      await log.append({ sessionId: 's1', ts: '2026-10-21T00:00:00.000Z', seq, ...e } as SessionEvent)
+      seq += 1
+    }
+    await 追加({ type: 'session/created' })
+    await 追加({
+      type: 'context/injected',
+      content: `[context:date]\n当前日期：2026-10-21\n\n[context:skill]\n${'技能说明'.repeat(300)}`,
+    })
+    await 追加({ type: 'message/user', content: '用户真正说的话' })
+    await 追加({ type: 'message/assistant', content: [{ type: 'text', text: '助手的回答' }] })
+    const 裁决 = await compactSession(log, { keepMessages: 1, force: true })
+    expect(裁决.committed).toBe(true)
+    const 事件 = [...log.snapshot()].reverse().find((e) => e.type === 'compaction/summary')
+    const 摘要 = (事件 as { summary: string }).summary
+    expect(摘要, 'context 块每轮重复，压进摘要等于用噪音换掉历史').not.toContain('[context:')
+    expect(摘要).toContain('用户真正说的话')
+  })
+})
