@@ -145,6 +145,36 @@ describe('mapWithConcurrency（有界并发 + 保序）', () => {
     await expect(mapWithConcurrency([1], 0, async (x) => x)).rejects.toThrow(/limit/)
     await expect(mapWithConcurrency([1], 1.5, async (x) => x)).rejects.toThrow(/limit/)
   })
+
+  /**
+   * `P1-60` 的「显式 drain」—— **实测不需要**（2026-10-21），这条判据钉住那条结论。
+   *
+   * 原本的担心：`mapWithConcurrency` 用 `Promise.all(workers)`，某个 worker 抛错时其余 worker
+   * 仍在飞，它们的拒绝会不会变成 unhandled rejection（Node 默认策略会崩进程）？
+   *
+   * **不会**。`Promise.all` 给**每一个**传入的 promise 都附加了处理器，第一个 reject 之后
+   * 其余 promise 的拒绝仍被它接住（只是不再影响结果）。所以这里没有崩溃风险，
+   * 只有「其余错误被静默丢弃」的信息损失 —— 而 `executeCall` 把工具错误转成 error result
+   * 落日志（不抛），实践中「多个 worker 同时抛」根本走不到。
+   *
+   * 判据写成**阳性对照**：确实发生多个 worker 抛错时，进程级不出现 unhandled rejection。
+   * 将来若有人把 `Promise.all` 换成 `Promise.race` 或手工 `.then`，这条会红。
+   */
+  it('★ 多个 worker 同时抛错时不会产生 unhandled rejection（P1-60 实测不需要 drain）', async () => {
+    const 逃逸: unknown[] = []
+    const 监听 = (e: unknown): void => { 逃逸.push(e) }
+    process.on('unhandledRejection', 监听)
+    try {
+      await expect(mapWithConcurrency([1, 2, 3, 4], 4, async (n) => {
+        await sleep(n === 1 ? 5 : 15)
+        throw new Error(`boom-${n}`)
+      })).rejects.toThrow(/boom-/)
+      await sleep(120) // 给 unhandled 事件一个真正触发的窗口（只等一次 tick 抓不到）
+    } finally {
+      process.off('unhandledRejection', 监听)
+    }
+    expect(逃逸, '多个 worker 抛错不该逃到进程级').toEqual([])
+  })
 })
 
 describe('tool-dispatch 批并发上限（真实 runner 路径）', () => {

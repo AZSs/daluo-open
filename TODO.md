@@ -1161,7 +1161,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **P1-33 缓存命中率的逐条可观测与双 TTL 桶** —— 命中率目前不可观测、不可归因（C§1.1、C§9.1；G#2(opencode cache-policy)）
 - [ ] **P1-34 分项 prompt 预算与定向截断** —— 现在只有全局 compaction，超了就是整体压缩（H#23、H§2.3）
 - [ ] **P1-35 静态/动态 system prompt 分块 + 模式指令走消息通道** —— 零成本、立竿见影的省钱改动（H#20、H#21、H§4:296）
-- [ ] **P1-36 工具定义字节稳定（动态文案只出现在 tool result）** —— 工具定义里嵌动态文案会击穿前缀缓存（E§1.2(`tools/galaxy.ts`)）
+- [ ] **P1-36 工具定义字节稳定（动态文案只出现在 tool result）** —— 工具定义里嵌动态文案会击穿前缀缓存（E§1.2(`tools/galaxy.ts`)） —— 注（2026-10-21）：**取证后不加静态闸**。78 个真实会话 / 1090 条 assistant / 2.6 亿 prompt token 实测：稳态命中率 **99.0%**，`prompt/cache-break` 6 条**全是 `history-rewritten`**（压缩改写历史头，不是缺陷），`tool-schema`/`system`/`tools`/`model` **0 次**；单会话 469 轮仍 99.7%。运行时归因（`fingerprintPrompt` 拆 `descriptionHash:parametersHash`、能点名哪个工具哪一半变了）**已在跑**，静态闸能提供的信息严格弱于它；工具描述里的插值全是常量（`${TASK_LIST}` 这类），唯二按配置切的是 `memory.ts` 的 scope enum（能力位，会话内稳定）。重估条件见 `spec/llm-transport.md` 的「P1-36 取证后不加静态闸」演进节。按 P1 族惯例保持未勾
 - [ ] **P1-37 记忆分层/去重/混合检索（BM25+向量+RRF+定义级分块）** —— n-gram FTS 在中文/代码/语义召回上弱一档（E§2#14、E§1.2(`search/`)；F§2F27）
 - [ ] **P1-38 记忆「索引 + 主题文件」两层结构 + 注入硬预算** —— 单一记忆文件会随时间线性膨胀并被截断（H#1、H§2.2#2）
 - [ ] **P1-39 记忆提取走「完美 fork」复用主前缀缓存** —— 用结构换成本：长会话提取成本可显著下降（H#2、H§2.2#1）
@@ -1185,7 +1185,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **P1-57 Agent Team durable roster / task board / mailbox 事件面** —— roster 与结果现在是进程内状态（F§2E23）
 - [ ] **P1-58 council 席位失败补偿、裁决闭环、席位/权重可配** —— 失败席位只记档；闭环只到「编译成 team task」（D§14.1/14.2/14.3）
 - [ ] **P1-59 ask 全生命周期（超时默认答案、替换旧 pending 先 deny、定时清理）** —— 澄清卡现在会永久挂起或语义冲突（I#44）
-- [ ] **P1-60 并发执行器聚合抛错 + 启动错峰 + 优雅 drain** —— 立即抛会丢掉在途昂贵调用的结果（I#40）
+- [ ] **P1-60 并发执行器聚合抛错 + 启动错峰 + 优雅 drain** —— 立即抛会丢掉在途昂贵调用的结果（I#40） —— 注（2026-10-21）：**取证后不需要 drain**。原本担心「一个 worker 抛错 ⇒ 其余 worker 的拒绝变成 unhandled rejection ⇒ 按 Node 默认策略崩进程」—— 实测**不成立**：`Promise.all` 给**每一个**传入的 promise 都挂了处理器，第一个 reject 之后其余的仍被它接住。剩下的只是「其余错误被静默丢弃」的信息损失，而 `executeCall` 把工具错误转成 error result 落日志（不抛），实践中「多个 worker 同时抛」走不到。「启动错峰」也没做：并发上限 10、每个工具启动是微秒级，没有可观测的启动风暴。判据改成**阳性对照**（`tool-dispatch-limits.test.ts`：确实让 4 个 worker 同时抛，断言进程级零 unhandled），将来谁把 `Promise.all` 换成 `race` 或手工 `.then` 会红。按 P1 族惯例保持未勾
 - [ ] **P1-61 会话 fork/branch 产品面与分支摘要** —— fork 已有，但回退会丢上下文（H#29；C§1.4）
 - [ ] **P1-62 会话树/工作区体系/来源徽标/排序稳定性** —— 会话列表会随活跃时间上下跳（A§6.4）
 - [ ] **P1-63 resume 一致性自检 + 跨项目/跨 worktree resume** —— 链被截断时无法察觉（G#25、G#26）
