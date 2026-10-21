@@ -25,6 +25,7 @@ import { 整份查看的文件, 输出完整 } from './shell-views.ts'
 import { ToolRegistry } from './tool-registry.ts'
 import { 建命令通道 } from './command-stream.ts'
 import type { Tool, ToolMetadata, ToolOutcome } from './tool.ts'
+import { runToolWithDeadline } from './tool-deadline.ts'
 import type { ToolResultImage, AskOrigin } from '../session/event/schema.ts'
 import type { ExitSemantics } from './command-semantics.ts'
 import type { FalseGreenEvidence } from './false-green.ts'
@@ -128,47 +129,6 @@ export async function mapWithConcurrency<T, R>(
   })
   await Promise.all(workers)
   return results
-}
-
-/**
- * 工具 run 的 **dispatch 级截止**（spec/tool-registry.md「演进：timeoutMs 接线」）。
- *
- * **只包 run**，不包 policy 与 `askUser`——用户在权限确认上思考几分钟是正常的，不该被工具超时打断。
- * **用 race 而非只 abort**：Node 的 `fs/promises` 不认 AbortSignal，只 abort 的话那次读永远不会返回
- * （FIFO 探针见 spec/compat-guards.md §3）；race 让 dispatch 先拿到 error result，
- * 同时仍把 abort 传给工具——**响应信号的工具会被真停**，不响应的会留一个悬空 promise
- * （进程内运行态，进程死即灭；诚实标注：杀不掉它，只是不再阻塞 run）。
- * 未声明 `timeoutMs` → 原样调用（零回归）。
- */
-async function runToolWithDeadline(
-  tool: Tool,
-  input: Record<string, unknown>,
-  signal: AbortSignal | undefined,
-): Promise<ToolOutcome> {
-  const timeoutMs = tool.timeoutMs
-  if (timeoutMs === undefined) return tool.run(input, signal)
-  const ctrl = new AbortController()
-  const forward = (): void => ctrl.abort(signal?.reason)
-  if (signal) {
-    if (signal.aborted) ctrl.abort(signal.reason)
-    else signal.addEventListener('abort', forward, { once: true })
-  }
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try {
-    const deadline = new Promise<ToolOutcome>((resolve) => {
-      timer = setTimeout(() => {
-        ctrl.abort(new Error(`工具 ${tool.name} 超时 ${timeoutMs}ms`))
-        resolve({
-          kind: 'error',
-          message: `tool-dispatch: ${tool.name} 执行超时（${timeoutMs}ms）——已停止等待（工具可能仍在后台运行）`,
-        })
-      }, timeoutMs)
-    })
-    return await Promise.race([tool.run(input, ctrl.signal), deadline])
-  } finally {
-    if (timer !== undefined) clearTimeout(timer)
-    signal?.removeEventListener('abort', forward)
-  }
 }
 
 /**

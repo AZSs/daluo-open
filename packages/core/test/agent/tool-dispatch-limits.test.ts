@@ -117,6 +117,83 @@ describe('per-tool 超时（executeCall 的 dispatch 级 deadline）', () => {
   })
 })
 
+describe('外层取消 ≠ 工具超时（`P1-18`）', () => {
+  it('★ 外层先取消（工具不响应 signal）→ 取消那一刻就以「中断」结算，不等满工具自己的超时', async () => {
+    const hanging: Tool = {
+      name: 'hang',
+      readOnly: false,
+      description: 'never resolves, ignores abort',
+      parameters: { type: 'object', properties: {}, required: [] },
+      timeoutMs: 3000,
+      run() { return new Promise(() => {}) }, // 不响应 signal（fs/promises、FIFO 那类）
+    }
+    const ctrl = new AbortController()
+    setTimeout(() => ctrl.abort('用户停止'), 30)
+    const t0 = Date.now()
+    const out = await executeCall(
+      new Context(), registryOf(hanging), { toolCallId: 'c1', toolName: 'hang', input: {} },
+      new Set(), new Map(), undefined, false, ctrl.signal,
+    )
+    const text = JSON.stringify(out.output)
+    expect(Date.now() - t0, '取证：修复前要等满 3000ms 才返回').toBeLessThan(1000)
+    expect(text).toMatch(/被中断/)
+    expect(text, '归因不能说成工具自己超时——模型据此的动作完全不同').not.toMatch(/执行超时/)
+  }, 20_000)
+
+  it('进 dispatch 时 signal 已取消 → 工具一次都不跑（不留白跑）', async () => {
+    let ran = 0
+    const tool: Tool = {
+      name: 't',
+      readOnly: false,
+      description: 'd',
+      parameters: { type: 'object', properties: {}, required: [] },
+      timeoutMs: 1000,
+      async run() { ran += 1; return { kind: 'success', output: 'x' } },
+    }
+    const ctrl = new AbortController()
+    ctrl.abort('已取消')
+    const out = await executeCall(
+      new Context(), registryOf(tool), { toolCallId: 'c1', toolName: 't', input: {} },
+      new Set(), new Map(), undefined, false, ctrl.signal,
+    )
+    expect(ran).toBe(0)
+    expect(JSON.stringify(out.output)).toMatch(/未执行/)
+  })
+
+  it('同一 signal 上连续 15 次调用 → 每次加的 abort 监听都被摘掉（不留悬挂 listener）', async () => {
+    const fast: Tool = {
+      name: 'fast',
+      readOnly: false,
+      description: 'fast',
+      parameters: { type: 'object', properties: {}, required: [] },
+      timeoutMs: 1000,
+      async run() { return { kind: 'success', output: 'ok' } },
+    }
+    const ctrl = new AbortController()
+    // AbortSignal **不**发 MaxListenersExceededWarning（实测），只能自己数 add/remove。
+    const adds: unknown[] = []
+    const removes: unknown[] = []
+    const 原加 = ctrl.signal.addEventListener.bind(ctrl.signal)
+    const 原删 = ctrl.signal.removeEventListener.bind(ctrl.signal)
+    ctrl.signal.addEventListener = ((...args: never[]) => {
+      if (args[0] === 'abort') adds.push(args[1])
+      原加(...(args as unknown as Parameters<typeof 原加>))
+    }) as typeof ctrl.signal.addEventListener
+    ctrl.signal.removeEventListener = ((...args: never[]) => {
+      if (args[0] === 'abort') removes.push(args[1])
+      原删(...(args as unknown as Parameters<typeof 原删>))
+    }) as typeof ctrl.signal.removeEventListener
+    for (let i = 0; i < 15; i++) {
+      await executeCall(
+        new Context(), registryOf(fast), { toolCallId: `c${i}`, toolName: 'fast', input: {} },
+        new Set(), new Map(), undefined, false, ctrl.signal,
+      )
+    }
+    expect(adds.length, '每次调用两个：abort 转发 + 外层取消结算').toBe(30)
+    expect(removes.length, '加的每一个都要在 finally 里摘掉').toBe(adds.length)
+  })
+})
+
 describe('mapWithConcurrency（有界并发 + 保序）', () => {
   it('保序：结果按输入下标回填（乱序完成也不乱序）', async () => {
     const out = await mapWithConcurrency([30, 5, 20, 1], 2, async (ms, i) => { await sleep(ms); return i })

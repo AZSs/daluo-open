@@ -365,7 +365,7 @@ full / taiyi）」**。我们的勘察（`.scratch/agent-gap-research/A-docs.md`
 
 | 上游的意图 | 本仓的现状（证据） |
 |---|---|
-| 超时**具名**、能分清是谁的超时 | 每层各产各的：`runToolWithDeadline` 的 `tool-dispatch: <工具> 执行超时（Nms）——已停止等待（工具可能仍在后台运行）`（`tool-dispatch.ts:154-170`）；`LlmTimeoutError`（`llm/client.ts`）；bash 侧 `killed (timeout)` 与「转后台」（`G2-18`）；子代理侧走 `stall-watchdog` 的判死文案 |
+| 超时**具名**、能分清是谁的超时 | 每层各产各的：`runToolWithDeadline`（`agent/tool-deadline.ts`）的 `tool-dispatch: <工具> 执行超时（Nms）——已停止等待（工具可能仍在后台运行）`；`LlmTimeoutError`（`llm/client.ts`）；bash 侧 `killed (timeout)` 与「转后台」（`G2-18`）；子代理侧走 `stall-watchdog` 的判死文案 |
 | 协作式（不是硬杀） | 工具拿到的是 **AbortSignal**（`ctrl.signal`），**外层 signal 会转发进来**（`forward`）⇒ 外层收工时内层跟着收；bash 超时还能**交接给后台**（不丢那次运行） |
 | `timeoutOf(err)` 那种**结构化**取因 | 形态不同：我们的超时**在产生它的那一层**就具名，不需要往上翻找 —— 没有多层包装，也就没有「以为是外层的错」这个问题 |
 | **绝对 deadline（内层知道外层还剩多少）** | **没有**：`tool.timeoutMs` 是一个**静态时长**（工具自己声明），与外层剩余预算无关。所以「工具声明 600s、外层只剩 10s」时，靠的是外层 abort 转发，而不是内层主动把 600s 缩到 10s |
@@ -373,3 +373,37 @@ full / taiyi）」**。我们的勘察（`.scratch/agent-gap-research/A-docs.md`
 **触发条件**（真要做时）：出现「内层把外层的预算吃光、或上层要按超时**归属**分支（而不只是看文案）」
 的现场时再排。那时第一步是给 `runToolWithDeadline` 传**绝对 deadline**（`now + remaining`），
 而不是把 `Tool.timeoutMs` 改成语义含糊的「相对时长」。
+
+---
+
+# 修订（`P1-18`，2026-10-21）：**上面那句「归因那一半本仓早就在」在「外层取消」这个形态上不成立**
+
+上面的核对只看了「超时**产生时**是否具名」——那部分确实早已具名。漏掉的是另一条**完结路径**：
+外层（用户停止 / 外层预算到点）先取消 ⇒ `runToolWithDeadline` 只把 abort **转发**给工具，而
+**不响应 signal 的工具**（`fs/promises`、FIFO —— 正是「`timeoutMs` 接线」这一节最初要兜的那一类）
+不会因转发而落定，race 只能等到自己的 `deadline`：
+
+| | 返回时刻 | 模型看到的话 |
+|---|---|---|
+| 修复前（工具 `timeoutMs: 3000`，外层第 50ms 取消） | **3007ms** | `执行超时（3000ms）` |
+| 修复后（同条件） | **52ms** | `被中断（外层取消：…不是工具自己超时）` |
+
+后果两条：界面在按下停止后还要吊住一整个工具超时（`read_file`/`edit` 30s、`multiedit`/`session_search` 60s）；
+**归因错**让模型去调超时而不会换策略（`G2-44` 在 bash 那条路早把三态分开了，dispatch 这层当时还混着）。
+
+**修法**（`runToolWithDeadline`）：外层取消**立刻**结算为「被中断」；进入时 signal 已取消 ⇒ 工具一次都不跑
+（`未执行`）；两个 abort 监听（`forward` + `取消结算`）都在 `finally` 摘掉 —— 实测 **`AbortSignal` 不发
+`MaxListenersExceededWarning`**（15 个监听、零警告），所以判据只能自己数 `add`/`remove`，不靠 Node 告警兜底。
+
+**判据 3 条 / 变异 4/4 真红**：去掉 race 里的「外层取消」⇒ 判据回到 3007ms 红；把「被中断」写成「执行超时」⇒ 红；
+去掉已取消短路 ⇒ 红；`finally` 不摘「取消结算」⇒ 红。
+
+**仍然不做**（重估条件可机械检索）：
+
+- **`TOOL_TIMEOUT` 作用域化**：本仓 78 个真实会话里 dispatch 级超时 **0 次**
+  （`grep -ho '执行超时（[0-9]*ms）' .daluo/sessions/*.jsonl`）；真触发过超时的是 bash（`killed (timeout)` 4 次），
+  而它已由模型参数 + 120–600s 上限控制。没有「同一工具在同一作用域反复超时」的信号，加一层配置面换不到收益。
+  **重估**：日志里 `执行超时（` 非零，或用户要求按会话/项目改工具超时。
+- **绝对 deadline（内层知道外层还剩多少）**：要改**所有** `Tool.run` 的签名，而它要解决的问题
+  （工具自设时长与外层剩余不一致）在 0 次现场里没有证据。**重估**：先有 dispatch 级超时的现场，
+  再判断是不是「工具自己声明的值比外层剩余大」这一形态。
