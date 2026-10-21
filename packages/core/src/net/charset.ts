@@ -14,13 +14,14 @@
  *    猜对也说不清依据）——按 UTF-8 解 + 如实标注「未声明且不是合法 UTF-8」。
  */
 
+import { extname } from 'node:path'
+
 /** 解码结果：`如实` 非空 ⇒ 调用方必须把这句话带进模型可见的正文（不许吞）。 */
 export interface 解码结果 {
   text: string
   编码: string
   如实?: string
 }
-
 /** 头部里能嗅多少字节（HTML 的 meta 只可能在很前面；再往后就是正文了）。 */
 const 嗅探字节数 = 2048
 
@@ -97,4 +98,19 @@ export function 解码文本(字节: Buffer, 声明?: string): 解码结果 {
     }
   }
   return { text: new TextDecoder('utf-8').decode(字节), 编码: 'utf-8' }
+}
+
+/**
+ * 从**文件**推断字符集声明：只对 HTML / XML 族按扩展名嗅 `<meta charset>`。
+ *
+ * 为什么按扩展名：`<meta charset>` 出现在纯文本 / JSON 里纯属巧合，认了它等于让正文里的一个字串
+ * 改变解码口径（与 `解析字符集` 对 HTTP 的口径同源：**只认协议里说得清楚的声明**）。
+ *
+ * 2026-10-21 从 `agent/tools/read-file.ts` 上移到这里：`grep` 的兜底路径也要按同一套口径解码，
+ * 两处各写一份就会出现「read 认得、grep 认不得」的分裂。
+ */
+export function 文件字符集声明(path: string, 字节: Buffer): string | undefined {
+  const 后缀 = extname(path).toLowerCase()
+  if (!['.html', '.htm', '.xhtml', '.svg', '.xml', '.xsl', '.rss', '.atom'].includes(后缀)) return undefined
+  return 嗅探HTML字符集(字节.subarray(0, 嗅探字节数))
 }

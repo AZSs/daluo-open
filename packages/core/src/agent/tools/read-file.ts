@@ -11,7 +11,7 @@ import { READ_FILE } from './names.ts'
 import { fileHash } from '../content-hash.ts'
 import { 侧车路径 } from '../tool-result-budget.ts'
 import { TOOL_IMAGE_MAX_BYTES } from '../tool-images.ts'
-import { 解码文本, 嗅探HTML字符集 } from '../../net/charset.ts'
+import { 解码文本, 文件字符集声明 } from '../../net/charset.ts'
 import { extname } from 'node:path'
 
 /** 单次整读最大字节（照上游 maxSizeBytes 256KB）；超 → 引导 offset/limit 分段读。 */
@@ -287,18 +287,6 @@ export const readFileTool: Tool = {
       return { kind: 'error', message: error instanceof Error ? error.message : String(error) }
     }
   },
-}
-
-/**
- * **文件里的字符集声明**（`G2-02`）：文件没有 HTTP 头，能算「声明」的只有两样 ——
- * ①BOM（`解码文本` 自己认，不在这里管）；②**HTML/XML 头部里的 `<meta charset>`**（那确实是文件
- * 自己说的，不是我们猜的）。所以只在「meta 有意义的扩展名」上去嗅，别的文件一律 `undefined`
- * ⇒ 落回「合法 UTF-8 就用，不是就如实标注」。
- */
-function 文件字符集声明(path: string, 字节: Buffer): string | undefined {
-  const 后缀 = extname(path).toLowerCase()
-  if (!['.html', '.htm', '.xhtml', '.svg', '.xml', '.xsl', '.rss', '.atom'].includes(后缀)) return undefined
-  return 嗅探HTML字符集(字节.subarray(0, 2048))
 }
 
 /** 图片扩展名 → MIME（**只认这四种**：它们才是各家 provider 都吃的图像输入）。不认识的返回 undefined。 */
