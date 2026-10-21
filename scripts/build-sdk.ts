@@ -129,7 +129,7 @@ async function main(): Promise<void> {
       // 2026-10-21 真装 tarball 时撞出来的——现有闸只断言 `.`，抓不到。
       exports: { '.': { types: './index.d.ts', import: './index.js' }, './package.json': './package.json' },
       ...(Object.keys(external).length > 0 ? { dependencies: external } : {}),
-      files: ['index.js', 'index.d.ts', '**/*.d.ts', 'package.json', 'LICENSE'],
+      files: ['index.js', 'index.d.ts', '**/*.d.ts', 'package.json', 'LICENSE', 'README.md'],
     }, null, 2)}\n`,
     'utf8',
   )
@@ -140,6 +140,12 @@ async function main(): Promise<void> {
   const licenseSrc = join(coreDir, 'LICENSE')
   if (!existsSync(licenseSrc)) throw new Error('packages/core/LICENSE 不存在：发布物不能只有 manifest 里的 license 字段')
   copyFileSync(licenseSrc, join(outDir, 'LICENSE'))
+
+  // ③c README 同理：npm 页面显示的是**包目录**里的 README，dist 里没有就是一张空白页。
+  //     客户 `npm i @daluo/core` 之后点进来的第一屏就是它，不能空。
+  const readmeSrc = join(coreDir, 'README.md')
+  if (!existsSync(readmeSrc)) throw new Error('packages/core/README.md 不存在：npm 页会是空白')
+  copyFileSync(readmeSrc, join(outDir, 'README.md'))
 
   const bytes = Object.values(result.metafile.outputs)[0]?.bytes ?? 0
   console.log(`✓ SDK 构建完成：packages/core/dist（index.js ${(bytes / 1024).toFixed(1)} KB + 类型声明）`)
