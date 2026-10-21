@@ -50,6 +50,9 @@ function main(): void {
     }
     const srcCount = files.filter((f) => f.endsWith('.ts') && !f.endsWith('.d.ts')).length
     if (srcCount > 0) throw new Error(`tarball 含 ${srcCount} 个 .ts 源文件（分发物应为 .js）`)
+    // 许可证正文：npm 只自动带包根目录的 LICENSE（`files` 白名单不影响它），但**前提是那个文件真存在**。
+    // 漏了的症状是包能装、能跑，只是没有授权条款——装的时候看不出来，所以在这里钉住。
+    if (!files.includes('package/LICENSE')) throw new Error('tarball 缺 LICENSE（包里只有 manifest 的 license 字段，没有许可证正文）')
 
     // ④ 页面资源必须在包里（2026-09-21 起 dist 不再自足：serve 的页面与 run.js **同级**读它们
     // ——bundle 会把目录拍平，别写成 dist/ui/）。

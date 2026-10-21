@@ -192,6 +192,13 @@ core 在 `loadPty` 里 best-effort 补执行位；**补不上（只读安装）�
 `TerminalSession.create` 必须落到 **PTY 档**且命令真有输出（变异「去掉 chmod」⇒ 探针报「落到管道档」，
 而不是崩在 `posix_spawnp failed`）。
 
+**许可证（2026-10-21 用户裁定 MIT）**：根 `LICENSE` + `packages/cli` / `packages/core` 各一份，
+同一份标准 MIT 文本（`Copyright (c) 2026 daluo contributors`——仓里 `git config user.name` 是个邮箱，
+没有真名可用，别编）。**发布物必须自带正文**：`@daluo/core` 从 `packages/core/dist` 发，而 npm 只
+自动带**包目录**（也就是 dist）里的 LICENSE，源码树那份不在它的搜索路径上 ⇒ `build-sdk.ts` 负责
+复制，`verify-sdk` / `verify-install` 各钉一条（变异：不复制进 dist / 移走 cli 那份 ⇒ 两条闸各自红）。
+manifest 里写 `"license": "MIT"` 只是声明，没有正文等于没给授权条款。
+
 **没做的**（如实登记）：① 版本号仍人工定（无 changesets / `npm version` 流程）；② 无 CI 发布流水线
 （CI 已于 2026-09-21 撤，见下节）；③ `npm publish` 要 npm 登录 + `@daluo` scope 发布权限，**只能由
 账号持有人做**，且发布前要确认 `npm config get registry` 是 `registry.npmjs.org`——npmmirror 这类
