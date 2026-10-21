@@ -863,12 +863,14 @@ describe('TUI 工具行结构化（spec/tui.md 刀3）', () => {
 describe('TUI 工具卡正文（spec/tui.md 刀13）', () => {
   const 十二行 = Array.from({ length: 12 }, (_, i) => `LINE-${i + 1}`).join('\n')
 
-  it('★ 结果正文挂到卡上：默认折叠 5 行 + 一行「还剩几行」，Ctrl+O 展开后全给、再按折回', () => {
+  it('★ 结果正文挂到卡上：默认折成「头 2 + 一行还剩几行 + 尾 3」，Ctrl+O 展开后全给、再按折回', () => {
     let m = pushToolCall(emptyTui(), { toolCallId: 'c1', toolName: 'bash', summary: 'seq' })
     m = resolveTool(m, 'c1', true, 十二行)
     const 折 = bodyLines(m)
-    expect(折).toContain('  │ LINE-5')
-    expect(折).not.toContain('  │ LINE-6')
+    // 刀91：尾巴要留着——工具的结论与报错几乎总在输出末尾（core `truncateMiddle` 的同一条理由）
+    expect(折, '头两行').toContain('  │ LINE-2')
+    expect(折, '尾三行').toContain('  │ LINE-12')
+    expect(折, '中段折成一行读数').not.toContain('  │ LINE-6')
     expect(折.join('\n')).toContain('… 还有 7 行（Ctrl+O 展开）')
 
     m = toggleFolds(m)
@@ -902,7 +904,8 @@ describe('TUI 工具卡正文（spec/tui.md 刀13）', () => {
     const 行 = bodyLines(m)
     // 两张卡都在，但 c2 是折着的：屏幕上「还有 7 行」这句只该来自新卡
     expect(行.join('\n')).toContain('… 还有 7 行（Ctrl+O 展开）')
-    expect(行.filter((l) => l === '  │ LINE-12'), '只有第一张卡是展开的').toHaveLength(1)
+    expect(行.filter((l) => l === '  │ LINE-5'), '只有第一张卡是展开的（第二张折着，中段没有）').toHaveLength(1)
+    expect(行.filter((l) => l === '  │ LINE-12'), '尾行两张都有——刀91 之后折叠态也留尾').toHaveLength(2)
   })
 
   it('Ctrl+O 的规则：**全展开才折**，只要还有一张折着就全展开（不做半套的逐卡记忆）', () => {
@@ -925,8 +928,10 @@ describe('TUI 思维链块（spec/tui.md 刀15）', () => {
     m = applyReasoningDelta(m, 六行)
     const 折 = bodyLines(m)
     expect(折).toContain('✻ 思考中…') // 流式中：如实标「还在想」
-    expect(折).toContain('  │ THINK-3')
-    expect(折).not.toContain('  │ THINK-4')
+    // 刀91：头 1 尾 2——思考的结论也在末尾；而尾巴在流式时一直动，等于免费的「它还活着」
+    expect(折).toContain('  │ THINK-1')
+    expect(折).toContain('  │ THINK-6')
+    expect(折, '中段折掉').not.toContain('  │ THINK-3')
     expect(折.join('\n')).toContain('… 还有 3 行（Ctrl+O 展开）')
 
     m = toggleFolds(m)

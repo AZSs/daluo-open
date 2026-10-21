@@ -832,20 +832,23 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       await sleep(250)
       tui.write('\r')
 
-      // 折着：前 5 行在、第 6 行不在。**正文第 1 行是 `[耗时 …]`**（G2-63 的耗时头，与日志同一份文本），
-      // 所以可见的是 LINE-1..LINE-4 —— 判据按「确实看不见 LINE-5」来，不去假定头几行是谁。
-      await tui.waitFor((s) => s.includes('LINE-4'), 60_000, '工具卡正文')
-      expect(tui.screen(), '折着：第 5 行之后不该在屏上').not.toContain('LINE-5')
+      // 折着：**头 2 行 + 尾 3 行**（刀91）。正文第 1 行是 `[耗时 …]`（G2-63 的耗时头，与日志同一份
+      // 文本）⇒ 头 = 耗时行 + LINE-1，尾 = LINE-10..12，中段 LINE-2..9 折成一行读数。
+      // **判据必须落在中段上**：拿末行当「折掉了」的样本，刀91 之后它本来就看得见（那样会假绿）。
+      await tui.waitFor((s) => s.includes('LINE-12'), 60_000, '工具卡尾行（折叠态就画出来）')
+      expect(tui.screen(), '★ 折着也留尾：结论与报错几乎总在输出末尾（刀91）').toContain('LINE-12')
+      expect(tui.screen(), '折着：中段不该在屏上').not.toContain('LINE-5')
       expect(tui.screen(), '折起时要**如实报出**还剩几行（不是默默截掉）').toContain('… 还有 8 行')
       expect(tui.screen(), '在哪展开要写在折叠提示里').toContain('Ctrl+O 展开')
 
       tui.write('\x0f') // Ctrl+O
-      await tui.waitFor((s) => s.includes('LINE-12'), 5_000, '展开后的末行')
+      await tui.waitFor((s) => s.includes('LINE-5'), 5_000, '展开后的中段行')
       expect(tui.screen(), '展开后不再有折叠提示').not.toContain('还有 8 行')
 
       tui.write('\x0f') // 再按一次：折回
-      await tui.waitFor((s) => !s.includes('LINE-12'), 5_000, '折回')
-      expect(tui.screen(), '折回后长行又看不见了').not.toContain('LINE-5')
+      await tui.waitFor((s) => !s.includes('LINE-5'), 5_000, '折回')
+      expect(tui.screen(), '折回后中段又看不见了').not.toContain('LINE-5')
+      expect(tui.screen(), '折回后尾巴仍在').toContain('LINE-12')
       expect(tui.screen()).toContain('… 还有 8 行')
 
       // ★ 回归（刀18 的实帧量到）：模型在**工具调用之前**先说的那半句，必须自成一个助手条目，
@@ -972,19 +975,21 @@ describe.skipIf(pty === null)('TUI 交互真闭环（真 pty，spec/tui.md 刀8�
       await sleep(250)
       tui.write('\r')
 
-      // 折着：头 3 行在、第 4 行不在；且**如实报出还剩 3 行**
-      await tui.waitFor((s) => s.includes('THINK-3'), 40_000, '思维链正文')
-      expect(tui.screen(), '折着：第 4 行不该在屏上').not.toContain('THINK-4')
+      // 折着：**头 1 行 + 尾 2 行**（刀91 的头少尾多），中段 THINK-2..4 折成一行读数；
+      // 且**如实报出还剩 3 行**。判据落在中段上（末行刀91 之后折叠态就看得见）。
+      await tui.waitFor((s) => s.includes('THINK-6'), 40_000, '思维链尾行（折叠态就画出来）')
+      expect(tui.screen(), '★ 折着也留尾（思考的落点也在末尾）').toContain('THINK-6')
+      expect(tui.screen(), '折着：中段不该在屏上').not.toContain('THINK-4')
       expect(tui.screen(), '折起时要如实报出还剩几行').toContain('… 还有 3 行')
       expect(tui.screen(), '思维链有自己的标头（不与正文混在一起）').toContain('✻')
 
       tui.write('\x0f') // Ctrl+O
-      await tui.waitFor((s) => s.includes('THINK-6'), 5_000, '展开后的末行')
+      await tui.waitFor((s) => s.includes('THINK-4'), 5_000, '展开后的中段行')
       expect(tui.screen(), '展开后不再有折叠提示').not.toContain('还有 3 行')
 
       tui.write('\x0f') // 再按一次：折回
-      await tui.waitFor((s) => !s.includes('THINK-6'), 5_000, '折回')
-      expect(tui.screen(), '折回后长行又看不见了').not.toContain('THINK-4')
+      await tui.waitFor((s) => !s.includes('THINK-4'), 5_000, '折回')
+      expect(tui.screen(), '折回后中段又看不见了').not.toContain('THINK-4')
 
       // 收尾后标头不再说「思考中…」（那是句假话）；正文照旧
       await tui.waitFor((s) => s.includes('想完了，答案是 42。'), 30_000, '回合收尾')
@@ -4179,7 +4184,8 @@ describe('搜得到折叠起来的正文（刀87）', () => {
   it('★ 折叠的工具卡正文里那行：`Ctrl+F` 搜得到、跳过去屏上就看得见；`Esc` 之后折回去又看不见', async () => {
     const cwd = await tempDir()
     const home = await tempDir()
-    // `tool-huge`：一次 bash 输出 **60 行** `BIG-<n>`；折叠只画前 4 行 ⇒ `BIG-60` 默认**折在卡里**。
+    // `tool-huge`：一次 bash 输出 **60 行** `BIG-<n>`；折叠只画头 1 行 + 尾 3 行（刀91）⇒ 中段
+    // （`BIG-30`）默认**折在卡里**。
     // 为什么是 60 行而不是 12：展开后必须**高过一屏**（28 行），否则「渲染用的模型与命中用的模型
     // 不是同一份」这个错误根本显不出来——内容不满一屏时，视口把全部行都画出来，滚到哪儿都一样。
     const mock = await startMock('tool-huge')
@@ -4192,34 +4198,36 @@ describe('搜得到折叠起来的正文（刀87）', () => {
       tui.write('跑一条长输出')
       await sleep(200)
       tui.write('\r')
-      // 折叠后画的是**前 4 行**（第 5 行被「… 还有 N 行」那一行顶掉），`BIG-5` 起都看不见
+      // 折叠后画的是**头 1 行 + 尾 3 行**（刀91：头 ⌊n/2⌋ + 读数 + 尾 ⌈n/2⌉），中段都看不见
       await tui.waitFor((s) => s.includes('还有 56 行'), 40_000, '工具卡上屏（折叠提示行）')
 
-      // ① 前置：折叠着 —— 前 5 行在、`LINE-12` 不在（判据不是空跑的）
+      // ① 前置：折叠着 —— 头一行在、**中段** `BIG-30` 不在（判据不是空跑的）。
+      // 目标行必须取中段：刀91 之后尾行折叠态就画出来了，拿 `BIG-60` 当「看不见」的样本会假绿。
       const 折着 = await tui.整屏()
-      expect(去Sgr(折着).includes('│ BIG-4'), '前置：折叠时看得到前几行').toBe(true)
+      expect(见(去Sgr(折着), '│ BIG-1'), '前置：折叠时看得到头一行').toBe(true)
       // 判据一律带**工具卡正文的前缀** `│ `：裸 `BIG-60` 会在搜索框里也出现（提示行写着关键词），
       // 第一版就是这么假绿的——「搜到了」判据撞上了「搜索框里那个词自己」。
       // 判据都要**先去色**：搜索期间命中会被刀83 上反色（`│ \u001b[7mBIG-60`），带着 SGR 判
       // `│ BIG-60` 连续不成立——上一版就是这么假红的（红得莫名其妙：明明画出来了）。
-      expect(去Sgr(折着).includes('│ BIG-60'), '★ 前置：折叠时 `BIG-60` 确实看不见').toBe(false)
+      expect(去Sgr(折着).includes('│ BIG-30'), '★ 前置：折叠时中段 `BIG-30` 确实看不见').toBe(false)
 
       // ② `Ctrl+F` 搜它 ⇒ 命中 1/1（刀82 那一版这里会是 0 条：搜索只看渲染行）
       tui.write('\u0006')
       await tui.waitFor((s) => s.includes('\u2318') || s.includes('按 Esc') || s.includes('关键词'), 10_000, '搜索提示行')
-      tui.write('BIG-60')
+      tui.write('BIG-30')
       await tui.waitFor((s) => s.includes('命中 1/1 ·'), 20_000, '★ 折叠正文里的那一行被搜到了')
 
       // ③ 跳过去之后**屏上真能看见**它（搜索期间是展开着画的）
       const 搜中 = await tui.整屏()
-      expect(去Sgr(搜中).includes('│ BIG-60'), '★ 「搜到了」还得「看得见」——消息区里要有那一行（展开后高过一屏，坐标系错了就看不见）').toBe(true)
+      expect(去Sgr(搜中).includes('│ BIG-30'), '★ 「搜到了」还得「看得见」——消息区里要有那一行（展开后高过一屏，坐标系错了就看不见）').toBe(true)
 
       // ④ `Esc` 取消：回原位，且折叠状态恢复（`LINE-12` 重新看不见）
       tui.write('\x1b')
       await tui.waitFor((s) => !s.includes('命中'), 10_000, '取消搜索')
       const 取消后 = await tui.整屏()
-      expect(去Sgr(取消后).includes('│ BIG-60'), '★ 取消之后折叠状态该原样回来').toBe(false)
-      expect(去Sgr(取消后).includes('│ BIG-4'), '前置内容还在（没把消息区搞乱）').toBe(true)
+      expect(去Sgr(取消后).includes('│ BIG-30'), '★ 取消之后折叠状态该原样回来（中段又折进去了）').toBe(false)
+      expect(见(去Sgr(取消后), '│ BIG-1'), '前置内容还在（没把消息区搞乱）').toBe(true)
+      expect(见(去Sgr(取消后), '│ BIG-60'), '尾行也在——刀91 之后它本来就画得出来').toBe(true)
     } finally {
       tui.kill()
       mock.close()
