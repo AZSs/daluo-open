@@ -383,10 +383,8 @@ export class TeamService {
   private readonly appendEvent: TeamServiceOptions['appendEvent']
   /**
    * 正在运行的成员（进程内运行态——**原则①豁免**：进程死即灭、不需冷恢复）。
-   *
-   * 用途：`send_message` 据此**如实报告**消息是否被投递（而非一律谎报成功）。
-   * 可丢弃性：丢了只会让 delivered 判定偏保守（当作不在运行），不影响协作真相
-   * （消息本身仍落日志，随时可被后续运行读到）。**不参与 fold/snapshot/compaction**。
+   * 用途：`send_message` 据此**如实报告**是否投递（而非一律谎报成功）；丢了只让 delivered
+   * 判定偏保守（当作不在运行），消息本身仍落日志可被后续运行读到。**不参与 fold/snapshot/compaction**。
    */
   private readonly running = new Set<string>()
   /** 后台成员的结果（进程内运行态——原则①豁免；丢了只影响「查结果」，不影响协作真相）。 */
@@ -403,15 +401,13 @@ export class TeamService {
   private readonly memberAborts = new Map<string, AbortController>()
   /**
    * 写操作串行链——**所有变更走它**，使「读当前 → 校验 → append」成为**原子段**。
-   *
-   * 为什么必须：此前每个变更各自 check-then-act（读 fold 态 → 判断 → append），
-   * 而 `tool-dispatch` 用 `Promise.all` **并行**执行同批工具调用——两个并发变更会读到
-   * **同一份旧状态**，于是：建任务撞 id 静默丢数据、CAS 同 revision **双成功**、
-   * maxTasks/maxMembers 被突破、`set_dependencies` 互指**造环后永久死锁**、
-   * 同名并发 spawn 写坏 peer 文件。审计探针 B1–B5 逐条实测复现（`r2-audit.md`）。
-   *
-   * 对齐 dsh `TeamJournal.transact`（每 rootId 单一串行事务）——daluo 此前只串行了
-   * `append`（seq 不撞），但**校验仍在串行段外**，故 CAS 是假的。
+   * 为什么必须：此前每个变更各自 check-then-act（读 fold 态 → 判断 → append），而
+   * `tool-dispatch` 用 `Promise.all` **并行**执行同批工具调用 ⇒ 两个并发变更读到**同一份旧状态**：
+   * 建任务撞 id 静默丢数据、CAS 同 revision **双成功**、maxTasks/maxMembers 被突破、
+   * `set_dependencies` 互指**造环后永久死锁**、同名并发 spawn 写坏 peer 文件
+   * （审计探针 B1–B5 逐条实测复现，`r2-audit.md`）。对齐 dsh `TeamJournal.transact`
+   * （每 rootId 单一串行事务）——daluo 此前只串行了 `append`（seq 不撞），而**校验仍在串行段外**，
+   * 故 CAS 是假的。
    */
   private writeChain: Promise<unknown> = Promise.resolve()
   /**
@@ -554,6 +550,9 @@ export class TeamService {
   listMemberViews(): readonly MemberView[] {
     return this.getRoster().map((m) => this.getMemberView(m.name)!)
   }
+
+  /** 议会席位配额（`P1-50`）：council 的席位数上限**只认这一个来源**（两处各定一个数必然漂——多出的席位会在 spawn 层被拒，诊断变成「法定人数不足」）。 */
+  seatCapacity(): number { return this.config.councilSeats }
 
   /**
    * phase + 运行态 → status。
