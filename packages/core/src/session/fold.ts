@@ -7,6 +7,7 @@ import { isToolCallPart } from './event/schema.ts'
 import type { PermissionOption, RiskLevel } from '../agent/permission-options.ts'
 import { isNormalizedWriteScope } from './team-write-scope.ts'
 import { renderCompactionAttachments } from './compaction.ts'
+import { BRANCH_SUMMARY_PREFIX, SUMMARY_PREFIX } from './summary-mark.ts'
 
 /** 投影出的用户消息（message/user 的投影形态）。 */
 export interface FoldedUserMessage {
@@ -468,7 +469,7 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
         role: 'assistant',
         // 重注的文件内容**挂在摘要消息里**（不新增 source、不改 messages 形态——见
         // `renderCompactionAttachments` 的注释：不与动态 context 块的「最后一条逐字去重」耦合）。
-        content: [{ type: 'text', text: `[前文摘要] ${event.summary}${renderCompactionAttachments(event)}` }],
+        content: [{ type: 'text', text: `${SUMMARY_PREFIX} ${event.summary}${renderCompactionAttachments(event)}` }],
       }
       const kept = event.keepMessages === 0 ? [] : state.messages.slice(-event.keepMessages)
       state.messages = [summaryMessage, ...kept]
@@ -553,7 +554,7 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       // 分支摘要（spec/session-tree.md 决策 2）：折成**模型可见**的 user 侧消息——「回退不是删除」
       // 全靠这一步（新分支据此知道被放弃的那条路走过什么）。`[分支摘要]` 头与 `[前文摘要]` 对称；
       // `source: 'context'` 与真实用户消息区分（既有约定，同 context/injected）。
-      state.messages.push({ role: 'user', content: `[分支摘要] ${event.summary}`, source: 'context' })
+      state.messages.push({ role: 'user', content: `${BRANCH_SUMMARY_PREFIX} ${event.summary}`, source: 'context' })
       return state
     case 'command/run':
     case 'command/done':
