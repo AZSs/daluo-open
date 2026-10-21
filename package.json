@@ -14,7 +14,7 @@
     "test": "vitest run",
     "test:smoke": "vitest run --config vitest.smoke.config.ts",
     "typecheck": "node scripts/typecheck.ts",
-    "check": "npm run typecheck && npm run check:erasable && npm run check:completeness && npm run check:templates && npm run check:site && npm run check:budget && npm run check:architecture && npm run check:config && npm run check:blind-spots && npm run check:real-paths && npm run check:hygiene && npm run check:web-endpoints && npm run check:ledger && npm run check:gates && npm test",
+    "check": "npm run typecheck && npm run check:erasable && npm run check:completeness && npm run check:templates && npm run check:site && npm run check:budget && npm run check:architecture && npm run check:config && npm run check:blind-spots && npm run check:real-paths && npm run check:hygiene && npm run check:web-endpoints && npm run check:ledger && npm run check:entries && npm run check:gates && npm test",
     "prepare": "husky",
     "check:erasable": "node scripts/check-erasable.ts",
     "check:templates": "node scripts/check-embedded-templates.ts",
@@ -39,7 +39,8 @@
     "check:ledger": "node scripts/check-ledger.ts",
     "eval": "node scripts/run-evals.ts --suite eval/suites/core",
     "schema:export": "node scripts/export-settings-schema.ts",
-    "protocol:surface": "node scripts/protocol-surface.ts --write"
+    "protocol:surface": "node scripts/protocol-surface.ts --write",
+    "check:entries": "node scripts/check-entry-commands.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

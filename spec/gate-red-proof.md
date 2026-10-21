@@ -162,8 +162,18 @@ G2 正控（决策 3）与 `selfTest` 第二条缝的注入点。
 
 > 本节的「注册表 N → M 条 / 下限同步 N → M」**不是全量流水**——中间还有若干次同步只在各自批次的
 > `spec/agent-parity-roadmap.md` 里留痕。**当前条数与下限一律以 `scripts/gate-registry.ts` /
-> `check-gates.ts:MIN_注册表` 为准**（2026-10-15 时：注册表 11 条、下限 11）。本节此前有两个同名
+> `check-gates.ts:MIN_注册表` 为准**（2026-10-21 时：注册表 13 条、下限 13）。本节此前有两个同名
 > `## 演进` 标题、且新旧顺序颠倒，已合并为一个倒序节。
+
+- **2026-10-21：注册表 12 → 13 条**（新增 `scripts/check-entry-commands.ts`，`check:entries`，
+  `spec/tech-stack.md` 的 `G2-56` 演进节）。**入口命令闸**：`tsc` 的唯一入口是
+  `npm run typecheck`（→ `scripts/typecheck.ts`：共享 buildinfo + 跨进程锁），而 `CLAUDE.md`
+  这个**第一读物**写的却是 `npx tsc --noEmit`（照着敲就绕过锁，且不带增量 ⇒ 每次全量）。
+  夹具 = 一份合法 `CLAUDE.md`（命令片段撑过下限）+ `package.json` 接线 + 合法入口脚本；
+  注入违规 = 文档里写回 `npx tsc --noEmit`。`check-gates.ts` 的**注册表下限同步 12 → 13**。
+  > 该闸第一版**自己假绿过一次**：`查接线` 用 `脚本源.includes('带锁运行')`，变异「把调用点
+  > 改掉、注释里留着这个词」照样绿。现改为认语法（真 `CallExpression` + 真 `StringLiteral`），
+  > 并把「只出现在注释里」写成永久判据（`entry-commands-gate.test.ts`）。
 
 - **2026-10-14（第三批）：注册表 8 → 9 条**（新增 `scripts/check-module-hygiene.ts`，`spec/module-hygiene.md`）。
   模块卫生闸（`G10-09` 的**自写半边**）按同一规矩入册：夹具 = 6 个假包（每个 `exports` 指过去的
