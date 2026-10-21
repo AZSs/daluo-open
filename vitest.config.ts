@@ -62,6 +62,18 @@ export default defineConfig({
      */
     maxWorkers: readMaxWorkers(),
     /**
+     * **单文件内** concurrent 用例的并发上限（缺省 vitest 给 5）。
+     *
+     * 只影响显式写了 `describe.concurrent` 的文件（当前就 `tui-interactive-e2e.test.ts` 一个），
+     * 普通文件仍是「文件级并行 + 文件内串行」，所以这个旋钮不会改变其余 478 个文件的负载画像。
+     *
+     * 为什么调到 8（2026-10-21 实测）：那个文件 65 个用例各自起「mock 子进程 + 真 PTY」，
+     * 5 并发 40s / 8 并发约 31s / 10 并发 26.8s——取 8 是留内存余量，不是取极值：每并发一路
+     * 要养活一个 TUI 进程 + 一个 mock 进程，10 路时整套 check 的 RSS 峰值上探明显（本机 18G 尚可，
+     * 但本仓的并发缺省本来就是按「共享机器」定的，见上面 maxWorkers 那段）。
+     */
+    maxConcurrency: 8,
+    /**
      * 清掉上游 git 导出的定位变量（`GIT_INDEX_FILE` 等）。**只有挂在 pre-commit 下才看得出**：
      * `git commit <路径>` / `--only` 导出的是**绝对路径**的临时索引（本仓库的 .git 里那个），
      * 测试 spawn 的 git 一继承就会拿它当临时仓库的索引 ⇒ `invalid object …` / `Error building trees`，
