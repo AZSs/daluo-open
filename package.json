@@ -49,6 +49,7 @@
   },
   "allowScripts": {
     "esbuild": true,
-    "node-pty": true
+    "node-pty": true,
+    "fsevents": true
   }
 }

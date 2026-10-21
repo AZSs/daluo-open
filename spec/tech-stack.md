@@ -161,9 +161,29 @@ cordis/cosmokit，`@daluo/*` 在 devDependencies），所以**发布顺序无关
 
 | 步骤 | 命令 | 说明 |
 |---|---|---|
-| ① 构建 + 真装验证 | `npm run release:verify` | = `build` → `build:sdk` → `verify:install` → `verify:sdk`。四条串起来才算验过：前两条只产出，后两条在仓库外净化环境里真装真跑 |
-| ② 出 tarball | `npm run release:pack` | 在 ① 之上 `npm pack` 到 `release/`。**没登录 npm 也能交付**：客户 `npm i ./daluo-core-<v>.tgz` |
-| ③ 发布 | `npm publish ./packages/cli --access public`；`npm publish ./packages/core/dist --access public` | core 从 **dist 发**（tarball 里只有 `.js` + `.d.ts`，`exports` 也只有 `.` 与 `./package.json`）。**`./` 前缀不能省**：`npm publish packages/cli` 会被当成 git spec，去 `ls-remote ssh://git@github.com/packages/cli.git`（实测报 `Permission denied (publickey)`，看着像凭证问题、实际是参数形态问题） |
+| ① 改版本号 | `npm version patch --workspace packages/cli --workspace packages/core --no-git-tag-version` | **必须用 `--workspace`（复数个、点名两个包）**，不能用 `--workspaces` 或 `--include-workspace-root`：前者会把 6 个内部包（cordis/cosmokit/protocol/server…）一起改并去 registry 找 `@daluo/cordis@<旧版本>`（实测 404，因为内部包从不发布），后者连根一起改。改完在 `CHANGELOG.md` 顶部补条目、`git commit`、`git tag v<x.y.z>` 再 push |
+| ② 构建 + 真装验证 | `npm run release:verify` | = `build` → `build:sdk` → `verify:install` → `verify:sdk`。四条串起来才算验过：前两条只产出，后两条在仓库外净化环境里真装真跑 |
+| ③ 出 tarball | `npm run release:pack` | 在 ② 之上 `npm pack` 到 `release/`。**没登录 npm 也能交付**：客户 `npm i ./daluo-core-<v>.tgz` |
+| ④ 发布 | `npm publish ./packages/cli --access public`；`npm publish ./packages/core/dist --access public` | core 从 **dist 发**（tarball 里只有 `.js` + `.d.ts`，`exports` 也只有 `.` 与 `./package.json`）。**`./` 前缀不能省**：`npm publish packages/cli` 会被当成 git spec，去 `ls-remote ssh://git@github.com/packages/cli.git`（实测报 `Permission denied (publickey)`，看着像凭证问题、实际是参数形态问题） |
+
+版本号只由 `packages/cli` 与 `packages/core` 两个 manifest 决定（根是 `private: true`，版本不参与发布）；
+`CHANGELOG.md` 的条目写**对使用者可见的变化**，不写内部重构。
+
+**发出去的副作用：workspace 可能被换成 registry 副本（2026-10-21 实测）**。`@daluo/core@0.1.0` 上架后，
+再跑 `npm install` / `npm update` / `npm version` 时，npm 会在 `packages/cli/node_modules/@daluo/core` 与
+`packages/server/node_modules/@daluo/core` 装一份**已构建的发布副本**（`index.js` + `index.d.ts`），
+而不是链到 `packages/core`。后果不是运行错而是**类型世界出现两个同名类**：
+
+```
+packages/server/src/server.ts(4048,29): error TS2345:
+  Argument of type '.../packages/cli/node_modules/@daluo/core/session/event-log' is not assignable to
+  parameter of type '.../packages/core/src/session/event-log'
+  Types have separate declarations of a private property 'events'.
+```
+
+判别：`ls -d packages/*/node_modules/@daluo/*` 有输出就是踩了（正常应当只有根 `node_modules/@daluo/*` 的软链）。
+修法：删掉那些目录再 `npm install`（实测重建后解析回根软链，`typecheck` 即绿）。**别去改报错那行代码**——
+它是两份同源声明的伪影，不是真类型错。
 
 发布前先 `npm login --registry=https://registry.npmjs.org`，并在命令里显式带同一个 registry——
 本机 `.npmrc` 的默认 registry 是 npmmirror（镜像**只读**）。两条 `npm publish … --dry-run` 已实测能过
