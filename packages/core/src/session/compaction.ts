@@ -9,7 +9,7 @@ import { foldToLlmMessages } from '../agent/to-llm.ts'
 import { estimateMessagesTokens, estimateTokens } from './context-budget.ts'
 import { estimateReclaim, prefixCacheCold, reclaimCooldown, shouldCommitReclaim, SERVER_CACHE_WINDOW_MS, type ReclaimCommitReason, type ReclaimEstimate, type ReclaimSkipReason } from './reclaim-gate.ts'
 import { sinceLastAssistantMs } from '../agent/cache-break.ts'
-import { SUMMARY_PREFIX } from './summary-mark.ts'
+import { FOLDED_NOTE_MARK, SUMMARY_PREFIX } from './summary-mark.ts'
 import type { SessionEvent } from './event/schema.ts'
 import type { WarnSink } from './storage/side-channel.ts'
 
@@ -219,6 +219,18 @@ export const RULE_SUMMARY_MAX_CHARS = 800
  * 仍不做（`spec/compaction.md` 边界）：不做「保真核验」（压缩前后等价性检查在此处无从定义），
  * 不做语义摘要（那是 LLM 那条路，见 `options.summarize`）。
  */
+/**
+ * 剥掉摘要消息尾部的**压缩边界指路**（`P1-30`，标记定义见 `summary-mark.ts`）。
+ *
+ * 那一行是 fold 拼给模型看的路标（「折叠了 N 条、原文在哪」），**不是摘要正文**。
+ * 不剥的话每压一次摘要就多一句「本次折叠了 N 条」，噪音逐层累积（与 ③ 修掉的
+ * `[前文摘要]` 嵌套是同一类失败形态）。
+ */
+function 剥掉折叠边界(正文: string): string {
+  const at = 正文.indexOf(FOLDED_NOTE_MARK)
+  return (at < 0 ? 正文 : 正文.slice(0, at)).trim()
+}
+
 export function ruleSummary(
   messages: readonly { role: string; content: unknown; source?: string }[],
 ): string {
@@ -234,7 +246,7 @@ export function ruleSummary(
       if (!text) continue
       // ③ 上一条摘要（`fold` 拼的 `[前文摘要] …`）：剥前缀并入，不重复嵌套
       if (text.startsWith(SUMMARY_PREFIX)) {
-        const 正文 = text.slice(SUMMARY_PREFIX.length).trim()
+        const 正文 = 剥掉折叠边界(text.slice(SUMMARY_PREFIX.length).trim())
         if (正文 !== '') 旧摘要.push(正文)
         continue
       }

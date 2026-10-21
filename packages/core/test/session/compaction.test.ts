@@ -357,14 +357,85 @@ describe('压缩后重注文件附件（P0-2）', () => {
     expect(JSON.stringify(restored.state.messages)).not.toContain('压缩时重注')
   })
 
-  it('零迁移：没有 attachments 的旧压缩事件照读，摘要形态与从前逐字一致', () => {
+  it('零迁移：没有 attachments 的旧压缩事件照读；摘要前缀不变（折叠坐标是**投影算出来的**，不靠新字段）', () => {
     const folded = foldSession([
       { sessionId: 's1', seq: 1, ts: '2026-09-07T00:00:00.000Z', type: 'session/created' },
       { sessionId: 's1', seq: 2, ts: '2026-09-07T00:00:00.000Z', type: 'message/user', content: '早先的问题' },
       { sessionId: 's1', seq: 3, ts: '2026-09-07T00:00:00.000Z', type: 'message/assistant', content: [{ type: 'text', text: '早先的回答' }] },
       { sessionId: 's1', seq: 4, ts: '2026-09-07T00:00:00.000Z', type: 'compaction/summary', summary: '旧摘要', keepMessages: 0, shadowedToolCallIds: [] },
     ])
-    expect(folded.messages[0]).toEqual({ role: 'assistant', content: [{ type: 'text', text: '[前文摘要] 旧摘要' }] })
+    const 文本 = (folded.messages[0]!.content as { type: string; text?: string }[])[0]!.text!
+    expect(文本.startsWith('[前文摘要] 旧摘要'), '摘要正文仍逐字在首位').toBe(true)
+    // 折叠坐标从投影算（老事件不用改），所以这里会多出那一行——见下一条 describe。
+    expect(文本, '两条消息全折叠掉 ⇒ 说清是 2 条').toContain('本次折叠了 2 条消息')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 「尾巴可寻址」（`P1-30`，2026-10-21）：压缩后模型看到的只有 `[前文摘要] <正文>` ——
+// 不知道折叠掉多少、原文还在不在、该怎么找回。长会话里这会退化成「凭摘要猜」或
+// 「把早期结论当新问题重新探索」。修法只加**一行坐标 + 一条指路**，坐标从投影算（零迁移）。
+// ---------------------------------------------------------------------------
+
+describe('压缩边界给模型坐标（P1-30 的「尾巴可寻址」）', () => {
+  /** 造 n 条纯文本消息（user/assistant 交替），便于精确数折叠条数。 */
+  function 纯文本(n: number): SessionEvent[] {
+    const events: SessionEvent[] = []
+    for (let i = 0; i < n; i += 1) {
+      events.push({
+        sessionId: 's1', seq: i + 2, ts: '2026-10-21T00:00:00.000Z',
+        type: i % 2 === 0 ? 'message/user' : 'message/assistant',
+        ...(i % 2 === 0 ? { content: `问题${i}` } : { content: [{ type: 'text', text: `回答${i}` }] }),
+      } as SessionEvent)
+    }
+    return events
+  }
+
+  const 摘要文本 = (事件: SessionEvent[]): string => {
+    const 态 = foldSession(事件)
+    return (态.messages[0]!.content as { type: string; text?: string }[])[0]!.text!
+  }
+
+  it('★ 5 条消息保留 2 条 ⇒ 「本次折叠了 3 条」+ 指路（原文在日志里、检索面含本会话）', () => {
+    const t = 摘要文本([
+      { sessionId: 's1', seq: 1, ts: '2026-10-21T00:00:00.000Z', type: 'session/created' },
+      ...纯文本(5),
+      { sessionId: 's1', seq: 7, ts: '2026-10-21T00:00:00.000Z', type: 'compaction/summary', summary: '摘要正文', keepMessages: 2, shadowedToolCallIds: [] },
+    ])
+    expect(t, '折叠条数要准确（5 − 2）').toContain('本次折叠了 3 条消息')
+    expect(t, '说清原文没丢、在哪').toContain('原文仍在本会话日志里')
+    expect(t, '给出可执行的找回手段').toContain('session_search')
+    expect(t, '**检索面这一句是关键**：不说，模型会以为只能搜别的会话').toContain('包含本会话')
+  })
+
+  it('★ keepMessages=0（全折叠）⇒ 条数 = 全部消息数；且老/新事件都算得出（无新字段）', () => {
+    const t = 摘要文本([
+      { sessionId: 's1', seq: 1, ts: '2026-10-21T00:00:00.000Z', type: 'session/created' },
+      ...纯文本(4),
+      { sessionId: 's1', seq: 6, ts: '2026-10-21T00:00:00.000Z', type: 'compaction/summary', summary: '摘要正文', keepMessages: 0, shadowedToolCallIds: [] },
+    ])
+    expect(t).toContain('本次折叠了 4 条消息')
+  })
+
+  it('★ 连压两次不累积噪音：旧摘要里的坐标被剥掉，只剩最新那一条', () => {
+    // 第一次压缩：4 条消息 → 保留 2（折叠 2 条）
+    // 第二次压缩：投影 = [摘要] + 2 条 = 3 条 → 保留 1（折叠 2 条）
+    const 第一次 = 摘要文本([
+      { sessionId: 's1', seq: 1, ts: '2026-10-21T00:00:00.000Z', type: 'session/created' },
+      ...纯文本(4),
+      { sessionId: 's1', seq: 6, ts: '2026-10-21T00:00:00.000Z', type: 'compaction/summary', summary: '第一段摘要', keepMessages: 2, shadowedToolCallIds: [] },
+    ])
+    expect(第一次).toContain('本次折叠了 2 条消息')
+
+    // 第二次：把第一次的投影消息原样喂给 `ruleSummary`（下一次压缩正是这么读的）
+    const 第二次 = ruleSummary([
+      { role: 'assistant', content: [{ type: 'text', text: `[前文摘要] 第一段摘要${第一次.slice(第一次.indexOf('〔压缩边界〕') - 1)}` }] },
+      { role: 'user', content: '之后的追问' },
+    ])
+    expect(第二次, '旧坐标是路标不是内容 —— 不许被搬进新摘要').not.toContain('〔压缩边界〕')
+    expect(第二次, '路标后面那句话也不许被搬（否则每压一次多一句）').not.toContain('本次折叠了')
+    expect(第二次, '但摘要正文必须搬过来').toContain('第一段摘要')
+    expect(第二次).toContain('之后的追问')
   })
 })
 
