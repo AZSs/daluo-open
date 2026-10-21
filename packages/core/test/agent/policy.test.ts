@@ -549,3 +549,47 @@ describe('createPolicy 无沙箱裸跑的告知（bareRunCaveat，2026-09-13）'
     expect(条目?.items?.properties?.instruction, 'multiedit 每条 edit 的 instruction').toBeDefined()
   })
 })
+
+/**
+ * 只读安全程序的**可配面**（`P1-11`，2026-10-21）：`permission.readOnlyPrograms` 追加。
+ *
+ * 缺陷对象：白名单是源码里的一个 `Set`，想加 `jq`/`fd`/`tree` 就得改源码重编译 ——
+ * 而「装了哪些只读工具」是**用户环境**的事实，不是产品能枚举的。
+ *
+ * 判据钉三件事，缺一条都会让这个功能变成新风险：
+ * ① 追加的**真的**自动放行（改动前 ask）；② 内置九个**删不掉**（只加不减 ——
+ * 「追加」不该顺手把档位改严）；③ 放宽的是**名单**不是**判定**（`jq x > /etc/f`
+ * 那条命令在写，加了白名单也不许自动放行）。
+ */
+describe('只读安全程序可配（P1-11）', () => {
+  const bash = (command: string): ToolPreExecution => call({ toolName: 'bash', input: { command } })
+
+  it('★ 追加 jq ⇒ read-only 档自动放行；不配就还是 ask（改动前逐字行为）', () => {
+    // 对照（不配 extra）：jq 不在白名单 ⇒ ask
+    expect(createPolicy({ cwd, profile: 'read-only' })(bash('jq . x.json')).kind).toBe('ask')
+    // 配了 ⇒ allow
+    const p = createPolicy({ cwd, profile: 'read-only', extraReadOnlyPrograms: ['jq'] })
+    expect(p(bash('jq . x.json')).kind).toBe('allow')
+    // **只放了配的那一个**（不是「配了一个就整片放行」）
+    expect(p(bash('fd pattern')).kind).toBe('ask')
+  })
+
+  it('★ 只加不减：内置九个删不掉（extra 只含 jq，cat / rg 仍自动放行）', () => {
+    const p = createPolicy({ cwd, profile: 'read-only', extraReadOnlyPrograms: ['jq'] })
+    expect(p(bash('cat a.txt')).kind).toBe('allow')
+    expect(p(bash('rg foo')).kind).toBe('allow')
+  })
+
+  it('★ 放宽的是名单不是判定：jq 带重定向/接危险命令仍然 ask', () => {
+    const p = createPolicy({ cwd, profile: 'read-only', extraReadOnlyPrograms: ['jq'] })
+    // 重定向 = 在写，白名单管不着
+    expect(p(bash('jq . x.json > /etc/passwd')).kind).not.toBe('allow')
+    // 多段命令里只要有一段不安全，整条就不算只读安全
+    expect(p(bash('jq . x.json && mkfs.ext4 /dev/sda')).kind).not.toBe('allow')
+  })
+
+  it('danger-full 档不受影响（本来就是全放）', () => {
+    const p = createPolicy({ cwd, profile: 'danger-full', extraReadOnlyPrograms: [] })
+    expect(p(bash('jq . x')).kind).toBe('allow')
+  })
+})

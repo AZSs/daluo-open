@@ -68,6 +68,12 @@ export const 设置项们: readonly 设置项[] = [
     说明:
       '用户权限规则表（`[{action:allow|deny, tool, prefix?}]`；deny 优先、判不准就不命中——spec/permission-response.md 刀66）',
   },
+  {
+    键: 'permission.readOnlyPrograms',
+    类型: 'string[]',
+    说明:
+      '**追加**只读安全程序（`jq`/`fd`/`tree` 这类；内置九个删不掉，只加不减——spec/policy.md P1-11）',
+  },
   { 键: 'authorizations', 类型: 'object', 说明: '授权账本（`daluo auth`；spec/authorization.md）' },
   { 键: 'memoryGrants', 类型: 'object', 说明: '旧的记忆授权键（只读兼容）', 已被取代: 'authorizations' },
 ]

@@ -113,6 +113,13 @@
             "type": "object"
           }
         },
+        "permission.readOnlyPrograms": {
+          "description": "**追加**只读安全程序（`jq`/`fd`/`tree` 这类；内置九个删不掉，只加不减——spec/policy.md P1-11）",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "authorizations": {
           "description": "授权账本（`daluo auth`；spec/authorization.md）",
           "type": "object"

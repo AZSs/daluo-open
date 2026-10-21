@@ -77,6 +77,13 @@ export interface PolicyConfig {
    * 于是那条路上**根本不会出现**这个按钮（不给一个点了没用的档）。
    */
   可持久化规则?: boolean
+  /**
+   * **用户追加的只读安全程序**（`P1-11`，2026-10-21）：`jq` / `fd` / `tree` 这类。
+   *
+   * 与 `SAFE_READONLY_PROGRAMS` 的关系是**追加**（内置九个删不掉，理由见 `只读白名单` 的头注）。
+   * 装配来自 `settings.json` 的 `permission.readOnlyPrograms`；不设 = 与改动前逐字等价。
+   */
+  extraReadOnlyPrograms?: readonly string[]
 }
 
 /**
@@ -105,6 +112,26 @@ export const DEFAULT_FORBIDDEN = [
 
 /** 只读安全命令（read-only/workspace profile 下自动放行，不打扰用户）。 */
 export const SAFE_READONLY_PROGRAMS = new Set(['cat', 'ls', 'pwd', 'echo', 'head', 'tail', 'wc', 'grep', 'rg'])
+
+/**
+ * 用户追加的只读安全程序（`P1-11`，2026-10-21）。
+ *
+ * **缺陷对象**：白名单原来是源码里的一个 `Set`，加一条（`jq` / `fd` / `tree` / `bat`）要**改源码重编译**。
+ * 而这份名单是**用户环境**的事实（装了哪些只读工具），不是产品的——与 `permission.readRoots`
+ * 同性质，应该由配置表达。
+ *
+ * **只加不减**：内置那九个**删不掉**（`extra` 只并入、不覆盖）。删一条内置会让 `danger-full` 之外
+ * 的档位悄悄变严，而写配置的人以为自己只是在「加一条」——收紧必须是显式动作（那是 `permission.rules`
+ * 的 `deny`），不是一次「追加」的副作用。
+ *
+ * **这不是沙箱**：加进来的程序仍然只在「整条命令都干净」时才算只读安全（见档位 gate 那段注释），
+ * 所以 `jq` 后面跟重定向照样会 ask。它放宽的是**名单**，不是**判定**。
+ */
+function 只读白名单(config: PolicyConfig): ReadonlySet<string> {
+  const extra = config.extraReadOnlyPrograms
+  if (extra === undefined || extra.length === 0) return SAFE_READONLY_PROGRAMS
+  return new Set([...SAFE_READONLY_PROGRAMS, ...extra])
+}
 
 /** 策略监听器：tools/pre-execute 上返回 PreExecuteOutcome。 */
 export type ToolPolicy = (exec: ToolPreExecution) => PreExecuteOutcome
@@ -143,9 +170,14 @@ function isPlanFileWrite(toolName: string, input: Record<string, unknown>, cwd: 
 }
 
 /** bash 命令自动放行 gate：danger-full 全放；只读安全命令放；read-only 其余 ask；workspace 需 OS 沙箱激活。 */
-function bashAutoApprove(profile: PolicyProfile, config: PolicyConfig, program: string | undefined): boolean {
+function bashAutoApprove(
+  profile: PolicyProfile,
+  config: PolicyConfig,
+  program: string | undefined,
+  只读集: ReadonlySet<string>,
+): boolean {
   if (profile === 'danger-full') return true
-  if (program !== undefined && SAFE_READONLY_PROGRAMS.has(program)) return true
+  if (program !== undefined && 只读集.has(program)) return true
   if (profile === 'read-only') return false // 有副作用/非只读 → ask
   // workspace：OS 沙箱**探针通过**才 auto（靠平台猜会假保护：装了 bwrap 但 userns 被禁时命令仍裸跑）
   return config.enableBashSandbox === true && hasActiveSandbox()
@@ -263,6 +295,8 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
   const askPaths = config.ask?.paths ?? []
   const askCommands = config.ask?.commands ?? []
   const 规s = config.rules ?? []
+  /** 只读安全程序（内置 + 用户追加，`P1-11`）：**装配时算一次**，判定路径上只做 `has`。 */
+  const 只读集 = 只读白名单(config)
   const getProfile = config.getProfile ?? (() => config.profile ?? 'danger-full')
   return (exec) => {
     const input = (exec.input ?? {}) as Record<string, unknown>
@@ -410,7 +444,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         // ④ 无后端平台（win32，空链）→ 回退现状严格判据（记档为缺口：无 OS 强制可用）
         const tokens = tokenizeCommand(command)
         const program = tokens.ok ? tokens.tokens[0] : undefined
-        if (program !== undefined && SAFE_READONLY_PROGRAMS.has(program)) {
+        if (program !== undefined && 只读集.has(program)) {
           return { kind: 'allow', input: bashInput(input, config, 基点) }
         }
         return 问(`plan 模式只读：bash 命令「${command}」非只读安全命令，需确认`, bashInput(input, config, 基点), { 可会话记忆: false, 风险档: 'medium', 受沙箱保护: true })
@@ -451,7 +485,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         // 参数级排除（`G2-21`）：规则说「这个程序 allow」也不够 —— 还要**这一串 argv** 只读。
         // 命中危险参数就交回 undefined（= 无可谈的「只读安全命令」），于是落到档位判定（低档 ask）。
         const 参数干净 = 命中.段.层.every((argv) => 命中危险参数(命中.段.program, argv) === undefined)
-        if (命中.rule.action === 'ask' || !bashAutoApprove(getProfile(), config, 参数干净 ? 命中.段.program : undefined)) {
+        if (命中.rule.action === 'ask' || !bashAutoApprove(getProfile(), config, 参数干净 ? 命中.段.program : undefined, 只读集)) {
           // ask 带上注入后的 input（允许后 bash 仍有 cwd/sandbox）
           return 问(`bash 需用户确认（规则 ${命中.rule.program} action=${命中.rule.action}）：${command}${bareRunCaveat(config)}`, bashInput(input, config, 基点), { 可会话记忆: true, 风险档: 'medium', 受沙箱保护: true })
         }
@@ -467,8 +501,8 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       // 只读安全白名单里）才算「只读安全命令」。反向做（任一段安全就放）会出事——`cat x > /etc/f`
       // 的段是 `cat`，它在白名单里，而这条命令**在写**。判不了就把 program 交回 undefined，
       // 由档位判定处置（低档 ask、危险档照放），与改动前「歧义 → 不自动放行」同义。
-      const 只读安全 = 段s.length > 0 && 段s.every((s) => 可自动放行段(s, SAFE_READONLY_PROGRAMS))
-      if (!bashAutoApprove(getProfile(), config, 只读安全 ? 段s[0]!.program : undefined)) {
+      const 只读安全 = 段s.length > 0 && 段s.every((s) => 可自动放行段(s, 只读集))
+      if (!bashAutoApprove(getProfile(), config, 只读安全 ? 段s[0]!.program : undefined, 只读集)) {
         return 问(`bash 命令需用户确认（profile=${getProfile()} 非自动放行）：${command}${bareRunCaveat(config)}`, bashInput(input, config, 基点), {
           可会话记忆: true,
           风险档: 'medium',
@@ -506,7 +540,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       const profile = getProfile()
       // 档位判定复用 bash 的**同一个函数**（program=undefined：没有程序名可谈「只读安全命令」）。
       // 抄一份逻辑必然漂移，所以这里不复制那份条件。
-      if (!bashAutoApprove(profile, config, undefined)) {
+      if (!bashAutoApprove(profile, config, undefined, 只读集)) {
         return 问(
           `终端会话需用户确认（profile=${profile} 非自动放行）：shell 能写文件，而交互式会话没法逐条命令判${bareRunCaveat(config)}`,
           bashInput(input, config, 基点),

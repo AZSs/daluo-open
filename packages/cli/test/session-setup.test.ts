@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AgentRunner, EventLog, LlmClient, SESSION_COMPACT_BUDGET } from '@daluo/core'
-import { loadSettingsSync, saveSettings, setSetting, SETTING_PERMISSION_RULES, SETTING_PRICING_MODELS, 解析权限规则, type PermissionRule } from '@daluo/core/internal'
+import { loadSettingsSync, saveSettings, setSetting, SETTING_PERMISSION_RULES, SETTING_PERMISSION_READ_ONLY_PROGRAMS, SETTING_PRICING_MODELS, 解析权限规则, type PermissionRule } from '@daluo/core/internal'
 import { createConfirmChannel, dangerModeFromEnv, pluginLoadDeadlineMsFromEnv, setupSession } from '../src/cli-shared.ts'
 
 /**
@@ -920,6 +920,56 @@ describe('removePermissionRule（刀69 /permissions rm）', () => {
     } finally {
       await s.assembly.close()
       await s.decision.fiber.dispose()
+    }
+  })
+})
+
+/**
+ * **只读安全程序可配**（`P1-11`，2026-10-21）：设置里的 `permission.readOnlyPrograms`。
+ *
+ * 与 `permission.rules` 同一条链路（设置 → 装配 → policy），判据也照那条的做法：
+ * **真跑一轮 bash**，看「问不问」，而不是只看 `PolicyConfig` 里有没有那个字段
+ * ——「设置写了但没接进 policy」正是这条目原来的形态（白名单在源码里）。
+ */
+describe('只读安全程序可配（P1-11 permission.readOnlyPrograms）', () => {
+  /** 把清单写进 `configHome/settings.json`（**走正规写盘路径**，与 `--save` / 刀66 的 `写规则` 同一手法；
+   *  直接 `writeFile` 一份裸 JSON 会被设置加载器按 schema 过滤掉，判据会假红）。 */
+  async function 写清单(home: string, 值: unknown): Promise<void> {
+    const f = join(home, 'settings.json')
+    await saveSettings(f, setSetting(loadSettingsSync(f), SETTING_PERMISSION_READ_ONLY_PROGRAMS, 值))
+  }
+
+  it('★ read-only 档：不配 ⇒ jq 要问；配了 ⇒ 不问（且内置的 cat 一直不问）', async () => {
+    const cwd = await tempDir()
+
+    // ① 对照（不配）：jq 不在内置白名单 ⇒ 走到确认
+    const 前 = await setupSession({ cwd, env: { ...ENV, DALUO_PROFILE: 'read-only' }, sessionId: 's1', configHome: await tempDir() })
+    try {
+      let 问过 = 0
+      await 跑一轮(前, 'bash', { command: 'jq --version' }, async () => { 问过 += 1; return false })
+      expect(问过, '不配时 jq 不在白名单 ⇒ 要问').toBeGreaterThan(0)
+    } finally {
+      await 前.assembly.close()
+      await 前.decision.fiber.dispose()
+    }
+
+    // ② 配了 ⇒ 一次都不问。
+    //    **必须给 ask 回调并数调用次数**（不是传 undefined 再看「问题数组空」）：
+    //    没有 ask 通道时 policy 会直接 deny，`问题` 本来就是空的 —— 那样量不到「问不问」，
+    //    接线断了也照样绿（本判据第一版就是这么假绿的，变异 M4 当场抓到）。
+    const home = await tempDir()
+    await 写清单(home, ['jq'])
+    const 后 = await setupSession({ cwd, env: { ...ENV, DALUO_PROFILE: 'read-only' }, sessionId: 's1', configHome: home })
+    try {
+      let 问过 = 0
+      await 跑一轮(后, 'bash', { command: 'jq --version' }, async () => { 问过 += 1; return false })
+      expect(问过, '★ 设置里的清单生效：read-only 档下 jq 不再问').toBe(0)
+      // 内置的那些照旧（追加不覆盖）
+      await 跑一轮(后, 'bash', { command: 'cat --version' }, async () => { 问过 += 1; return false })
+      expect(问过, '内置白名单不受影响（两次都不该问）').toBe(0)
+    } finally {
+      await 后.assembly.close()
+      await 后.decision.fiber.dispose()
     }
   })
 })
