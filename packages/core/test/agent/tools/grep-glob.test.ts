@@ -409,6 +409,42 @@ describe('rg 缺席兜底（spec/grep-glob.md「rg 缺席兜底」节——setRg
 
 })
 
+describe('rg 在场时的非 UTF-8 补扫（P1-01 的 grep 那半：rg 只认 UTF-8 族）', () => {
+  it('★ GBK 文件里的中文靠补扫捞回来（rg 对 GBK 静默返回 0 条，实测 exit=1）', async () => {
+    const repo = await tempRepo()
+    const 头 = Buffer.from('<html><head><meta charset="gbk"></head><body>\n', 'latin1')
+    const 正文 = Buffer.concat([Buffer.from([0xd6, 0xd0, 0xce, 0xc4]), Buffer.from('\n</body></html>\n', 'latin1')])
+    await writeFile(join(repo, 'page.html'), Buffer.concat([头, 正文]))
+    const result = await grepTool.run({ pattern: '中文', path: repo })
+    expect(result.kind).toBe('success')
+    if (result.kind === 'success') {
+      const out = result.output as { matches: { line: string }[]; total: number; notice?: string }
+      // 有 rg 的机器：rg 逐字节搜 UTF-8 模式 ⇒ 0 条 ⇒ 触发补扫（只扫非 UTF-8 文件）⇒ 命中。
+      // 没 rg 的机器：走 else 分支的兜底，同样命中。两条路都必须给出这一条。
+      expect(out.total, 'GBK 里的中文不许静默消失').toBe(1)
+      expect(out.matches[0]?.line).toContain('中文')
+    }
+  }, 30_000)
+
+  it('★ 补扫只在 rg 零结果时发生：UTF-8 文件里的命中不会重复追加', async () => {
+    const repo = await tempRepo()
+    // 同时放一个 UTF-8 中文文件和一个 GBK 文件：rg 命中前者（非零结果）⇒ 不补扫 ⇒ 恰好 1 条。
+    // 如果补扫被无条件触发，这里会变成 2 条（GBK 那条被追加）。这就是这条测的分辨力。
+    await writeFile(join(repo, 'utf8.txt'), '第一行\n中文目标\n', 'utf8')
+    const 头 = Buffer.from('<html><head><meta charset="gbk"></head><body>\n', 'latin1')
+    const gbk = Buffer.concat([Buffer.from([0xd6, 0xd0, 0xce, 0xc4]), Buffer.from('\n', 'latin1')])
+    await writeFile(join(repo, 'page.html'), Buffer.concat([头, gbk]))
+    const result = await grepTool.run({ pattern: '中文', path: repo })
+    expect(result.kind).toBe('success')
+    if (result.kind === 'success') {
+      const out = result.output as { matches: { path: string }[]; total: number; notice?: string }
+      expect(out.total, '第 1 条来自 rg；第 2 条会是「补扫没被零结果门挡住」的破绽').toBe(1)
+      expect(out.matches[0]?.path).toContain('utf8.txt')
+      expect(out.notice, '有命中就不该有补扫说明').toBeUndefined()
+    }
+  }, 30_000)
+})
+
 describe('搜索边界参数（G2-51）', () => {
   it('★ `respect_git_ignore: false` ⇒ 连被 .gitignore 的也搜；缺省（true）⇒ git 仓里那文件看不见', async () => {
     const repo = await tempRepo()
