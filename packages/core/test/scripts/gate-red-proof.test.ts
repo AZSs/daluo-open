@@ -10,6 +10,7 @@ import {
   真跑红,
   selfTest,
   默认判定组,
+  MIN_注册表,
   type 现状,
   type 判定组,
 } from '../../../../scripts/check-gates.ts'
@@ -26,8 +27,8 @@ import { 闸们, type 闸记载 } from '../../../../scripts/gate-registry.ts'
  * ★ = 最关键的那几条。
  */
 
-/** 注册表下限（与 `check-gates.ts` 的 `MIN_注册表` 对齐）。 */
-const 下限 = 12 // 棘轮：与 MIN_注册表 同步抬（2026-10-21 加 check:real-paths，11 → 12）
+/** 注册表下限：**从闸本身 import**，不在这里抄一份（抄的那份会忘抬——2026-10-21 抬 13 时就漏了）。 */
+const 下限 = MIN_注册表
 const 脚本 = join(process.cwd(), 'scripts', 'check-gates.ts')
 
 function 跑闸(cwd = process.cwd()): { 码: number; 输出: string } {

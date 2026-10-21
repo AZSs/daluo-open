@@ -329,6 +329,32 @@ Windows 上 `/bin/bash` 硬编码、Linux 沙箱的 userns 限制。**这些现�
 判据 8 条（串行 / 抛错也放锁 / 等不到明确报错 / 陈旧接管 + 坏内容不接管 / 只删自己那把 /
 EPERM 不接管 / 8 并发互斥 / 进程状态三态）。
 
+### 收口：入口不许被**文档**教着绕过去（`P1-13`，2026-10-21）
+
+上面那条「锁是约定」的边界留了一个洞：**规范文档本身在教人走旁路**。`CLAUDE.md` 的「开发规范」
+（agent 与人的第一读物）写的是 `npx tsc --noEmit`，pre-commit 那一行写的是 `npm test && npx tsc --noEmit`
+—— 实际入口是 `npm run check`（14 道闸 + vitest）。照着敲既不进锁、也不带 `--incremental`。
+
+**实测（本仓，2026-10-21）**：同一条 `tsc --noEmit`，冷（无 buildinfo）**4.59s** / 暖（复用同一份，
+另一个进程）**1.27s** ⇒ 3.6×。「每次全量」不是理论损失。
+
+**落法**：新闸 `scripts/check-entry-commands.ts`（`check:entries`，注册表第 13 条）——
+① 规范文档里带 `--` 的 `tsc` 命令必须带 `--tsBuildInfoFile`（`npm run typecheck` 天然通过）；
+② `package.json` 的 `typecheck` 必须指向 `scripts/typecheck.ts`，且该脚本里**真的**调用
+`带锁运行(...)`、**真的**把 `--tsBuildInfoFile` 当字面量传出去（认语法，注释里的词不算）；
+③ 命令片段少于下限 ⇒ 闸门失效（空扫上「零违规」是真命题）。`CLAUDE.md` 三处同步改写。
+
+**边界（如实记）**：只扫**规范性文档**（`CLAUDE.md`）。`TODO.md` / `spec/*.md` 里的
+`tsc --noEmit` 是历史记述（记「当时怎么验的」），判红就是逼人改史料。真有人手敲 `tsc` 仍不受约束
+——本闸管的是**口径**，不是执行。
+
+### 一次假绿的自我更正（新闸的第一版）
+
+`查接线` 最初用 `脚本源.includes('带锁运行')`。变异「把调用点改成另一个函数、注释里留着这个词」
+**照样绿**——字面量匹配把注释也算成了证据。改成认语法（`CallExpression` + `StringLiteral`）后
+M3 立刻真红，并把「只出现在注释里」写成永久判据。同族的教训在 `spec/policy.md` 末尾也记过一次：
+**判据量的必须是它声称在量的东西**。
+
 ## 演进：e2e 单文件并发化（2026-10-21）
 
 **缺口**：全量 `npm test` 的墙钟由**最长的那一个文件**决定。`packages/cli/test/tui-interactive-e2e.test.ts`

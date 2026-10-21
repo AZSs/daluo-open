@@ -40,7 +40,7 @@
 | 运行时 | Node.js ≥ 22 |
 | 语言 | TypeScript（strict + noUncheckedIndexedAccess） |
 | 测试 | vitest |
-| 类型检查 | `tsc --noEmit`（零容忍） |
+| 类型检查 | `npm run typecheck`（零容忍；唯一入口——带跨进程锁 + 共享 buildinfo） |
 | 运行时校验 | zod（`z.infer` 单一来源） |
 | 插件化/DI | **`@daluo/cordis`（fork 自 `@deepseek-ai/cordis@4.0.2`，含 `@daluo/cosmokit`）** |
 | LLM transport | 自研（fetch + eventsource-parser） |
@@ -60,9 +60,9 @@
 
 - **TDD**：测试先行，先写测试后写实现。
 - **spec 先行 + 同 commit 同步**：改架构/选型前先落 `spec/`，改完**同一次 commit** 更新 spec——不许 spec 与代码分叉（sirius-base 教训：spec 行数标注失真，spec 与代码分头提交）。
-- **typecheck 零容忍**：`npx tsc --noEmit` 必须 0 错误。
+- **typecheck 零容忍**：`npm run typecheck` 必须 0 错误。**它是唯一入口**（→ `scripts/typecheck.ts`：跨进程锁 + 共享 `node_modules/.cache/tsbuildinfo`）——手敲 `tsc` 绕过锁，两条并发会把 buildinfo 交错写坏（下一轮增量反而更慢），而没有任何一层会报。`check:entries` 闸盯着这句话别写回去。
 - **test 全绿才提交**：vitest 全绿才允许 commit。
-- **pre-commit 强制**：`npm test && npx tsc --noEmit` 用 git pre-commit hook 强制执行——不许像 sirius-base 靠手动（手动会失守）。
+- **pre-commit 强制**：`npm run check`（typecheck + 全套静态闸 + vitest）用 git pre-commit hook 强制执行——不许像 sirius-base 靠手动（手动会失守）。
 - **一次到位，不留技术债**：不做「简化版 + 后续修补」。补丁式碎片化会把大罗变成「更碎的 sirius」，失去重做意义。
 - **每完成一个阶段单独提交**：一个 commit 只做一件事，但**不把一个完整能力拆成几十个碎片 commit**（sirius-base 教训：A39 一个项 55 个 commit）。
 - **TODO 即更新（硬要求）**：**每做一个需求/能力，都必须在 `TODO.md` 里标记**——不勾等于没做完。

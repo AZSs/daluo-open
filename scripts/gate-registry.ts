@@ -20,6 +20,7 @@ import { MIN_字面量 as MIN_前端字面量, MIN_端点 } from './check-web-en
 import { SCHEMA_PATH, 序列化 as 序列化设置Schema } from './export-settings-schema.ts'
 import { 认领形态, 盲区们 } from './blind-spot-registry.ts'
 import { 域们 } from './real-path-registry.ts'
+import { MIN_命令片段, typecheck脚本 } from './check-entry-commands.ts'
 
 /** 本仓根（注册表自身位置反推：`scripts/gate-registry.ts` ⇒ 上一级）。 */
 export const 仓根 = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -284,6 +285,24 @@ export const 闸们: readonly 闸记载[] = [
       const 调用 = Array.from({ length: MIN_前端字面量 }, (_, i) => `fetch('/e${i}')`)
       // 合法侧：全部对上；注入违规：多一条**端点表里没有**的（端点改名/写错就是这个形状）。
       写文件(根, 'packages/server/src/ui/page.js', `${调用.join('\n')}\n${注入违规 ? "fetch('/gone')\n" : ''}`)
+      return { cwd: 根, 参数: [] }
+    },
+  },
+  {
+    脚本: 'scripts/check-entry-commands.ts',
+    npm脚本: 'check:entries',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(根, 注入违规) {
+      // 受检面 = 规范文档（命令片段撑过下限）+ 接线两侧。
+      // 合法侧：文档只写 npm run typecheck，接线指向带锁带缓存的入口脚本；
+      // 注入违规：文档里写回 `npx tsc --noEmit` —— 正是「规范教人走旁路」的形状。
+      const 合法命令 = Array.from({ length: MIN_命令片段 }, () => '`npm run typecheck`')
+      写文件(根, 'CLAUDE.md',
+        `# 规范\n\n- typecheck：${合法命令.join(' / ')}\n`
+          + (注入违规 ? '- 或者直接 `npx tsc --noEmit`\n' : ''))
+      写文件(根, 'package.json', `${JSON.stringify({ scripts: { typecheck: `node ${typecheck脚本}` } }, null, 2)}\n`)
+      写文件(根, typecheck脚本, "await 带锁运行('/x.lock', () => run(['tsc', '--tsBuildInfoFile', 构建信息]))\n")
       return { cwd: 根, 参数: [] }
     },
   },
