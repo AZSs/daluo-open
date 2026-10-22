@@ -78,7 +78,7 @@ import { isWithinDir, liveWriterPid, probeProvider, readRepairs, writerBusyMessa
 import { 是会话日志名 } from '@daluo/core/internal'
 import type { DiagnosticsProbeFn } from '@daluo/core/internal'
 import { Context } from '@daluo/cordis'
-import { buildTrajectory, createAskChannel, createSessionGrants, estimateTokens, measureSessionTokens, type AskChannel, type SessionGrants } from '@daluo/core/internal'
+import { buildTrajectory, createAskChannel, createSessionGrants, estimateTokens, liveAsks, measureSessionTokens, type AskChannel, type SessionGrants } from '@daluo/core/internal'
 import { UI_JS, uiHtml } from './ui.ts'
 import { themeStyleTag } from './theme.ts'
 import { homedir } from 'node:os'
@@ -699,8 +699,8 @@ async function sessionSummaries(
           lastActiveMs: 最后活动,
           archived: log.state.archived === true,
           ...(Object.keys(labelsOf(log.snapshot())).length > 0 ? { labels: labelsOf(log.snapshot()) } : {}),
-          // 在等你拍板：**从日志判**（requested − answered），任何根都准
-          ...(log.state.asks.pending.length > 0 ? { waiting: true as const } : {}),
+          // 在等你拍板：从日志判（requested − answered），任何根都准；**过期的那些不算**（`P1-59`）——发起它的进程结束后 `ask/answered` 永远没人写，否则侧栏永远亮、答它却回 409
+          ...(liveAsks(log.state.asks.pending).length > 0 ? { waiting: true as const } : {}),
           ...(修复过 ? { repaired: true as const } : {}),
         }
       } catch {

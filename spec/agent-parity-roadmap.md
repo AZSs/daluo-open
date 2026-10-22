@@ -378,7 +378,7 @@
 | P1-52 子代理回传契约 | `agent/run-output.ts` 的 `RunOutput` 契约 + `team/service.ts` 的失败归一 + council 三类失败分开列 |
 | P1-57 Team roster / task board / mailbox 持久化 | `team/service.ts` 三件套全经 `log.append` 落事件、从 `log.state.team` 读回投影 |
 | P1-58 council 席位失败补偿 | `council/tools.ts` 三类失败可区分 + 法定人数按有效人次 + 单席重试一次 + `council_reconvene` |
-| P1-59 ask 全生命周期 | `session/ask-channel.ts` 的 `DEFAULT_ASK_TIMEOUT_MS = 5min` + 到点按拒绝收尾留 `reason:'timeout'` |
+| P1-59 ask 全生命周期 | `session/ask-channel.ts` 的 `DEFAULT_ASK_TIMEOUT_MS = 5min` + 到点按拒绝收尾留 `reason:'timeout'`；**遗留项收尾**：`session/stale-asks.ts` 的 `liveAsks`（读侧，过期不算在等）+ `closeStaleAsks`（写侧，`reason:'abandoned'`，runner 开头幂等闭合） |
 | P1-61 fork/branch 产品面 | `session/branch-summary.ts`（确定性渲染 + 省略如实标注）+ `session/tree.ts` + `session/revert.ts` |
 | P1-62 会话树 | `session/tree.ts`（`forkedFrom` 派生、坏日志成环降级为根并标 `cycle`） |
 | P1-63 resume 跨项目/跨 worktree | `cli/src/resume.ts`（本地 → 同仓 worktree 直接续 → 别的项目给 `cd` 指路） |
