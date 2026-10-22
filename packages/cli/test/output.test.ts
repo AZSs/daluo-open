@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_OUTPUT_FORMAT,
   OUTPUT_FORMATS,
+  buildErrorPayload,
   buildResultPayload,
   isStructuredFormat,
   ndjsonLine,
@@ -85,6 +86,57 @@ describe('buildResultPayload：result 对象（spec §2）', () => {
     const p = buildResultPayload({ ...base, turns: 3, usage: { promptTokens: 5, completionTokens: 5 } })
     expect(p.turns).toBe(3)
     expect(p.usage).toEqual({ promptTokens: 5, completionTokens: 5 })
+  })
+
+  /**
+   * 水位 + 窗口（2026-10-22，GitHub issue #2）：宿主要能算「还剩多少」。
+   *
+   * 判据钉两件事：①**字段名**是 snake_case（与 `session_id`/`stop_reason` 同一套，宿主按一个规矩解析）；
+   * ②`context_tokens` **有才带**——没量到（一次请求都没发成）时不许写 0，那是本仓一以贯之的
+   * 「缺账不当 0」（`run-output.ts:29` 与 `token-meter.ts` 的 `overhead` 同一口径）。
+   */
+  it('★ 上下文水位/窗口：带上就叫 context_tokens / context_window（snake_case，与既有字段同一套）', () => {
+    const p = buildResultPayload({ ...base, contextTokens: 37_400, contextWindow: 128_000 })
+    expect(p.context_tokens).toBe(37_400)
+    expect(p.context_window).toBe(128_000)
+  })
+
+  it('★ 没量到就不带（缺账不当 0）：两个字段各自独立缺省', () => {
+    const 都没有 = buildResultPayload(base)
+    expect('context_tokens' in 都没有).toBe(false)
+    expect('context_window' in 都没有).toBe(false)
+    // 有窗口没水位（请求一次都没成）——窗口照给，水位不编
+    const 只窗口 = buildResultPayload({ ...base, contextWindow: 128_000 })
+    expect('context_tokens' in 只窗口).toBe(false)
+    expect(只窗口.context_window).toBe(128_000)
+  })
+})
+
+/**
+ * 结构化**错误**行（2026-10-22，GitHub issue #3）：宿主（把 daluo 当子进程）要能机器判别
+ * 「该换凭证 / 该重试 / 该报给人」，而不是对 stderr 做正则。
+ *
+ * 判据的独立性：`code` 与 `retryable` **不是本函数算的**（那是 `errors.ts` 的 `classifyCliError` +
+ * `HOST_RETRYABLE` 的事），这里只钉**线的形状**——`type` 必须是 `'error'`（宿主据此与 `result` 分流）、
+ * 三个字段名不许漂、`detail` 逐字是传进来的那句（不在这里改写人话）。
+ */
+describe('buildErrorPayload：错误行（与 result 同一条 stdout 契约，靠 type 分流）', () => {
+  it('★ 形状：type=error + code/retryable/detail 原样带出（code 是闭集里的值，不是散文）', () => {
+    const p = buildErrorPayload({ code: 'auth', retryable: false, detail: '401 Unauthorized' })
+    expect(p).toEqual({ type: 'error', code: 'auth', retryable: false, detail: '401 Unauthorized' })
+  })
+
+  it('★ 与 result 靠 `type` 分得开（宿主的唯一分流依据）', () => {
+    const 错 = buildErrorPayload({ code: 'network', retryable: true, detail: 'fetch failed' })
+    const 果 = buildResultPayload({ sessionId: 's', logFile: '/tmp/s.jsonl', reply: '', durationMs: 1 })
+    expect(错.type).toBe('error')
+    expect(果.type).toBe('result')
+  })
+
+  it('★ 一行一条：detail 里的换行被转义（NDJSON 前提，与 result 同一条通道）', () => {
+    const line = ndjsonLine(buildErrorPayload({ code: 'unknown', retryable: false, detail: '第一行\n第二行' }))
+    expect(line.split('\n').length).toBe(2) // 只有末尾那个换行
+    expect(JSON.parse(line).detail).toBe('第一行\n第二行')
   })
 })
 

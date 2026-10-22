@@ -16,7 +16,7 @@ import type { SessionEvent } from '@daluo/core'
 import { EventLog, globalSettingsFile, interruptedCallsReport, maybeAutoTitle, serializeEvent } from '@daluo/core/internal'
 import { sessionsDirOf, sessionIndexFileOf, toolResultsDirOf, setupSession, createConfirmChannel } from './cli-shared.ts'
 import { parseCliArgs, missingValueError, resolveResumeTarget, VALUE_OPTIONS } from './args.ts'
-import { buildResultPayload, isStructuredFormat, ndjsonLine, parseOutputFormat, type OutputFormat } from './output.ts'
+import { buildErrorPayload, buildResultPayload, isStructuredFormat, ndjsonLine, parseOutputFormat, type OutputFormat } from './output.ts'
 import { installStdoutGuard } from './stdout-guard.ts'
 import { DEBUG_PREFIX, debugLine, enableSlowProbe } from './debug-channel.ts'
 import { maybeAutoGc, 命令流 } from '@daluo/core/internal'
@@ -424,6 +424,11 @@ async function main() {
             ...(result.stopReason !== undefined ? { stopReason: result.stopReason } : {}),
             ...(result.turns !== undefined ? { turns: result.turns } : {}),
             ...(result.usage !== undefined ? { usage: result.usage } : {}),
+            // 水位 + 窗口（GitHub issue #2）：`usage` 是累加、这两个是此刻读数——宿主此前只能自己猜。
+            // 窗口取**本次会话装配的那一份**（`compact.contextWindowTokens`），与压缩判定同源，
+            // 不在这里另算一遍（否则「宿主算的剩余」和「运行时压不压」会是两个数）。
+            ...(result.contextTokens !== undefined ? { contextTokens: result.contextTokens } : {}),
+            contextWindow: s.compact.contextWindowTokens,
           }),
         ),
       )
@@ -469,11 +474,40 @@ async function main() {
   }
 }
 
+/**
+ * 从 argv 里认出 `--output-format`（**顶层 catch 专用**）。
+ *
+ * 为什么要重扫一遍：`main()` 里那份 `parsed` 是局部变量，而错误可能抛在它建好之前
+ * （甚至抛在参数解析本身里）。这里只做一件最小的事——找档位、不解其它参数、**永不抛**：
+ * 认不出/非法值 ⇒ 当作 `text`（那种错误本身由 usage 分支报过，不该在这里再改变输出形态）。
+ * 取值规则与 `main` 一致：`--output-format=X` 或 `--output-format X`，**后者胜**（命令行覆盖语义）。
+ */
+function structuredFromArgv(argv: readonly string[]): boolean {
+  let raw: string | undefined
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i]!
+    if (a === '--output-format') raw = argv[i + 1]
+    else if (a.startsWith('--output-format=')) raw = a.slice('--output-format='.length)
+  }
+  try {
+    return isStructuredFormat(parseOutputFormat(raw))
+  } catch {
+    return false
+  }
+}
+
 main().catch((error) => {
   // 错误分类（spec/b1-cli.md）：可操作 hint + 稳定退出码。
   // message 缺省用 error.message；config 类由分类器给出人话（zod 的原始 JSON 对用户无意义）。
   const classified = classifyCliError(error)
   const detail = classified.message ?? (error instanceof Error ? error.message : String(error))
+  // 结构化档（GitHub issue #3）：**先**给一行机器可判别的错误，再走人话。
+  // 为什么必须在这儿：分类器早就把 8 类算出来了，此前只在 stderr 印成一句话 ⇒ 宿主（把 daluo 当
+  // 子进程）只能对 stderr 做正则，退出码上 auth/rate-limit/timeout/network 又全是 1（分不开）。
+  // 这一行**代替** `result` 出现（run 没跑到底，没有 reply/subtype 可给）。
+  if (structuredFromArgv(process.argv.slice(2))) {
+    process.stdout.write(ndjsonLine(buildErrorPayload({ code: classified.kind, retryable: classified.retryable, detail })))
+  }
   console.error(`daluo: ${detail}`)
   if (classified.hint) console.error(`提示：${classified.hint}`)
   process.exit(classified.exitCode)

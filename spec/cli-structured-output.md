@@ -67,7 +67,9 @@
   "turns": 3,                                 // 只在配了预算时带（不编造）
   "duration_ms": 1234,
   "usage": { "promptTokens": …, "completionTokens": …, "cachedTokens": …, "reasoningTokens": … },
-  "stop_reason": "budget-turns"               // 只在非 success 时带（= subtype）
+  "stop_reason": "budget-turns",              // 只在非 success 时带（= subtype）
+  "context_tokens": 37400,                    // 上下文**水位**（2026-10-22 加）：最后一次请求实测 prompt，且晚于最后一次压缩
+  "context_window": 128000                    // 窗口（**分母**）：与压缩判定同一份（SessionCompactBudget.contextWindowTokens）
 }
 ```
 
@@ -76,6 +78,10 @@
 - `usage` 的键沿用本仓既有命名（`usage` 由 `runUsage` 有且仅有一处收口：`agent/runner.ts:447-453`；
   类型是 `llm/client.ts` 的 `LlmUsage`），**不**改成 `input_tokens` 那套：同一份数据在本仓只有一套名字。
 - `duration_ms` 是**进程内**这一轮的墙钟耗时（`Date.now()` 差），不是 provider 侧延迟（后者本仓没有独立口径）。
+- **水位与累加是两个字段，不许混**（2026-10-22，GitHub issue #2）：`usage` 是**所有请求的累加**
+  （多步工具 = 多次请求，每次重发整份上下文），`context_tokens` 是**此刻上下文有多满**（最后一次请求的实测
+  prompt）。宿主算「还剩多少」只认后者 ÷ `context_window`；拿 `usage` 除窗口会算出 249% 那种数（刀50 的老账）。
+  两个字段**有才带**：一次请求都没发成 ⇒ `context_tokens` 不出现（**不写 0**——「没量到」不是「量到 0」）。
 
 ### 3. `stream-json` 的不变式：**流 ≡ 日志**
 
@@ -112,9 +118,31 @@
 
 ### 5. 失败语义（= `G9-09` 的承诺）
 
-**抛出的致命错误**（分类器那 6 档）时：**stdout 一个字节的 JSON 都不写** —— 错误只进 stderr，
-退出码按 `classifyCliError`（`G9-03` 的 `EXIT`）。⇒ 下游解析器**不必**处理半成品。
-（出处 6 的原文承诺。）
+**抛出的致命错误**（分类器那 9 档）时（**2026-10-22 改判**，见 §6 与演进节）：结构化档 stdout
+**恰好一行** `error` 对象（`type: "error"`），人话仍只进 stderr，退出码按 `classifyCliError`（`G9-03` 的 `EXIT`）。
+⇒ 下游解析器**不必**处理半成品（半成品 = 「像 `result` 却缺字段」；`error` 行是**完整的终态记录**）。
+出处 6 那条「失败不发出任何格式良好的 JSON」的**用意**（别给下游半成品）保留，**形态**改了：什么都没给
+的年代，宿主只能正则 stderr —— 那是一个真实缺口（issue #3）。
+
+### 6. `error` 对象（结构化档失败时 stdout 的**唯一**一行）
+
+```jsonc
+{
+  "type": "error",
+  "code": "config",        // 稳定闭集（CliErrorKind）：config / corrupt / network / timeout / interrupted / usage / rate-limit / auth / unknown
+  "retryable": false,      // **宿主视角**：换个时刻拿同样输入再跑一次有没有机会成功
+  "detail": "配置有误：未配置 DALUO_LLM_BASE_URL / …"   // 与 stderr 上那句 `daluo: …` 同源
+}
+```
+
+- **`code` 是分类器的产物，不是新逻辑**：`classifyCliError` 早就把错误分成 9 档（`cli/src/errors.ts`），
+  此前只印成人话、`kind` 被丢掉 ⇒ 宿主只能对 stderr 做正则（真实踩过：`"responseTime":0.401` 被当 401）。
+- **`retryable` 与 core 的 `retryable` 不是同一个问题**，两者不可互抄：
+  core（`llm/error-classify.ts`）答的是「**进程内立刻**重发有没有用」（超时 ⇒ `false`，fail fast 防卡循环）；
+  这里答的是「**宿主换个时刻**再跑一次有没有机会」（超时 ⇒ `true`，与 CLI 那句「请求超时，可重试」的 hint 一致）。
+  取值只来自 `errors.ts` 的 `HOST_RETRYABLE`（`Record<CliErrorKind, boolean>` 穷尽表：新增一档 tsc 当场报错）。
+- **与「没干完」是两条路**：跑到底但没干完 ⇒ `result`（`is_error: true` + `stop_reason`，§5 下半段）；
+  中途崩掉 ⇒ `error`。两者**互斥**，宿主按 `type` 分流，不必猜。
 
 **注意与「没干完」区分**：`stopReason` 非成功（如撞轮数预算）是**运行到终态**了 ⇒ `json` **照常**输出
 `result` 对象（`is_error: true` + `stop_reason`），进程退出码**仍非 0**（`53` 等）。
@@ -138,6 +166,7 @@
 ## Testing Decisions
 
 **在哪测**：`packages/cli/test/output.test.ts`（纯函数）+ `packages/cli/test/structured-output-e2e.test.ts`
+（失败语义那条路另在 `packages/cli/test/exit-code-e2e.test.ts` 的真子进程上钉：`config` / `network` 两档 + text 档阴性对照）
 （**真子进程**，复用 `exit-code-e2e.test.ts` 的 `runCli` harness 与 `fixtures/mock-llm.mjs`）+
 `packages/core/test/session/event-log.test.ts`（`onAppend` 语义）。
 
@@ -191,3 +220,50 @@
 
 **边界如实记**：见 §边界 7 条（事件不裁剪 / 不做 token 级增量 / 不做 `--json-schema` / 不做 `--input-format` /
 只有 `run` 认 / 不做 `stream-jsonrpc` / `turns` 只在配了预算时带）。
+
+### 2026-10-22：宿主面补齐两件（GitHub issue #2 / #3）
+
+**起因**：外部宿主把 daluo 当子进程管（`spawn` + 读 `stream-json`，单次任务 20 分钟到十几小时），提了两条
+issue。复核后确认**都是真缺口**，而且发现它们其实是同一类事的两个面——**运行时已经把事实算出来了，但没交出去**。
+
+**① `result` 补 `context_tokens` + `context_window`（issue #2）**
+- 缺口的确切形状：**分子有、分母没有**。每次请求的实测用量一直在 `message/assistant.usage` 里（流里就有），
+  而「窗口」与「此刻水位」宿主拿不到 ⇒ 只能拿累加的 `usage` 去猜，而 `usage` 是**累加**、水位是**此刻**。
+- 做法：`RunOutput.contextTokens` **早就有了**（`agent/run-output.ts`，刀50 的口径：最后一次请求实测 prompt
+  且晚于最后一次压缩），只是 `result` 载荷没透它；窗口取 `SessionCompactBudget.contextWindowTokens`
+  ——**与压缩判定同一份**，不在 CLI 另算（否则「宿主算的剩余」和「运行时压不压」会变成两个数）。
+- 为什么只做收尾、不做流中：接口面已备好（`isStructuredFormat` + 载荷构造），流中信号要新增事件类型
+  （schema + fold 透明性 + 满仓闸），那是**另一刀**（见下「未做」）。
+
+**② 新增 `error` 对象（issue #3）**
+- 缺口的确切形状：`classifyCliError` 早把错误分成 9 档，但顶层 catch **只把它印成人话**，`kind` 被丢掉；
+  退出码上 `auth`/`rate-limit`/`timeout`/`network` **全是 1** ⇒ 宿主只能对 stderr 做正则
+  （宿主那边真实误匹配过 `"responseTime":0.401`）。
+- 做法：`output.ts` 加 `buildErrorPayload`（纯函数）；`run.ts` 的 `main().catch` 在结构化档**先**吐一行，
+  再走人话；档位从 argv 重扫（错误可能抛在 `parsed` 建好之前，甚至抛在参数解析本身里）。
+  `retryable` 来自新表 `HOST_RETRYABLE`（`Record<CliErrorKind, boolean>` ⇒ 新档 tsc 当场报错）。
+- **契约改判（原 §5）**：原承诺「失败 ⇒ stdout 一个字节都不写」。用意（别给下游半成品）保留，
+  形态改了——什么都不给的年代宿主只能正则 stderr，而那正是缺口。半成品的定义收窄成
+  「像 `result` 却缺字段」；`error` 行是**完整的终态记录**，靠 `type` 与 `result` 分流。
+  ⇒ 既有判据 `structured-output-e2e.test.ts` 里那条「stdout 一个字节都没有」**当场反转**
+  （改成「恰好一行 error、且不许出现 result」）——这是**有意的契约变更**，不是判据松动。
+
+**判据（4 条）**：①`result` 带两个字段、名字是 snake_case；②没量到就不带（`context_tokens` 不写 0）；
+③`error` 行的 `type`/`code`/`retryable`/`detail` 四格 + 与 `result` 靠 `type` 分得开；④真子进程两档
+（`config` retryable:false / `network` retryable:true）+ text 档阴性对照（老档一个字不动）。
+**期望值独立来源**：`context_tokens` 取 mock LLM 真回的 `usage.prompt_tokens`（=5）；
+`context_window` 取 `SESSION_COMPACT_BUDGET.contextWindowTokens`（压缩预算那张表，不是 `result` 的组装代码）。
+**变异 6/6 真红**：①`HOST_RETRYABLE.timeout` 改 false；②`auth` 在出口硬编码 `true`（表与产物各说一套）；
+③result 不传 `contextTokens`；④窗口写死 `200_000`；⑤catch 不吐错误行；⑥字段名漂成 camelCase。
+
+**如实记三条边界**：
+- **`code` 是「哪种失败」，不是「哪一步失败」**：同一档 `network` 不区分「连不上 provider」与「MCP 子进程死了」。
+  要分辨得把分类器往下扩一层——不在本条（本的判据是「宿主敢不敢自动重试」，那已经够用）。
+- **退出码没动**：`auth`/`rate-limit`/`timeout`/`network` 仍是 1。宿主用 `code` 分流；**刻意不**新增码值
+  （既有脚本/CI 依赖「非 0 = 没干完」，改码值就是无声破坏）。
+- **`detail` 是人话**：宿主若想按它分支就是在做我们刚劝退的那件事（正则）。机器面只有 `code` + `retryable`。
+
+**未做（留给下一刀）**：流中的 `context/report`（每次请求一行，让宿主在 run 结束**之前**就能收窄）、
+压缩前的**模型可见预警**（现在压缩对模型和宿主都是静默的）、以及 issue #1 的「等待语义」
+（口径已定：`重复 = 同指纹 且 未声明在等`；`unchanged` 只认工具**自报**、不做 `readOnly` 兜底推断——
+那会重新引入 2026-09-14 那次事故的形态）。

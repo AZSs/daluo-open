@@ -134,12 +134,30 @@ describe('--output-format json：stdout 恰好一个 result 对象，别无他�
     }
   }, 90_000)
 
-  it('★ 失败不留半成品：缺凭证 ⇒ exit 3 且 stdout 一个字节都没有（上游那句承诺）', async () => {
+  /**
+   * 失败时的 stdout（**2026-10-22 改判**，GitHub issue #3）。
+   *
+   * 原承诺（取自上游那句「失败不发出任何格式良好的 JSON」，出处 6）：失败 ⇒ stdout **一个字节都没有**
+   * ⇒ 下游解析器不必处理半成品。这条**至今有效的是它的用意**，但形态改了：什么都不给，宿主就**只能**
+   * 去正则 stderr，而这正是 issue #3 报的那半个缺口（认证/配置/超时/限流在退出码上全是 1，分不开）。
+   *
+   * 新契约：失败 ⇒ stdout **恰好一行** `{"type":"error","code":…,"retryable":…}`。
+   * 它**不是半成品**——半成品的定义是「看起来像 result 但缺字段」；这是一个**完整的终态记录**，
+   * 用 `type` 与 `result` 分得开，宿主拿到它就结束了（`retryable` 直接告诉他该不该自动重试）。
+   * 判据同时钉住两边：**不许出现 result**（半成品）**且** 不许出现第二行。
+   */
+  it('★ 失败不留半成品：缺凭证 ⇒ exit 3 + stdout **恰好一行 error**（不是 result，也不是空）', async () => {
     const cwd = await tempDir()
     const home = await tempDir() // 隔离 HOME ⇒ 真「没配」
     const r = runCliCapture(cwd, home, ['run', '写一句话', '--trust', '--output-format', 'json'])
     expect(r.status, `缺配置必须 exit 3（实际 ${r.status}）；stderr：${r.stderr.slice(-400)}`).toBe(3)
-    expect(r.stdout, `失败时 stdout 不许有半成品 JSON（实得：${JSON.stringify(r.stdout)}）`).toBe('')
+    const lines = r.stdout.replace(/\n+$/, '').split('\n').filter((l) => l !== '')
+    expect(lines, `stdout 只许一行（实得 ${lines.length}）：${JSON.stringify(r.stdout)}`).toHaveLength(1)
+    const 载荷 = JSON.parse(lines[0]!) as { type?: string; code?: string; retryable?: boolean }
+    expect(载荷.type, '半成品是「像 result 却缺字段」；error 行是完整终态，用 type 分开').toBe('error')
+    expect(载荷.code).toBe('config')
+    expect(载荷.retryable, '配置错 ⇒ 宿主不该自动重试').toBe(false)
+    expect(r.stdout, '失败时**不许**出现 result（那才是半成品）').not.toContain('"type":"result"')
     expect(r.stderr, '错误仍要说人话（走 stderr）').toContain('daluo: ')
   }, 90_000)
 })

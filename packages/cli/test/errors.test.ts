@@ -7,7 +7,9 @@ import { EventLog, loadLlmConfig } from '@daluo/core'
 // 按**源码路径**引那个类（不在 core 策展导出面上，改导出面要动 api-surface 快照——不值得为一个判据动：
 // 跨包按源码路径引在测试里是本仓既有手法，server 侧多条判据也这么引 core）
 import { LlmHttpError, LlmTimeoutError } from '../../core/src/llm/error-classify.ts'
-import { STOP_REASON_EXIT_CODES, classifyCliError, exitCodeForStopReason } from '../src/errors.ts'
+import { HOST_RETRYABLE, STOP_REASON_EXIT_CODES, classifyCliError, exitCodeForStopReason } from '../src/errors.ts'
+// core 的分类表：判据要**对照**它，证明两边语义确实不同（不是抄同一份）
+import { classifyLlmError } from '../../core/src/llm/error-classify.ts'
 
 /** CLI 错误分类（spec/b1-cli.md）：config/corrupt/network/timeout/rate-limit/auth/unknown → kind + 稳定 exit code + hint。 */
 
@@ -126,6 +128,66 @@ describe('classifyCliError', () => {
   it('非 Error（字符串抛）也兜底 unknown 不崩', () => {
     const c = classifyCliError('plain string')
     expect(c.kind).toBe('unknown')
+  })
+})
+
+/**
+ * 宿主视角的 `retryable`（2026-10-22，GitHub issue #3）：把 daluo 当子进程管的编排器据它决定
+ * 「自动重试」还是「报给人」。
+ *
+ * 判据要钉的是**语义分界**，不是「有没有这个字段」：
+ * - 环境类（network / timeout / rate-limit）⇒ `true`（换个时刻重跑大概率能成）；
+ * - 配置/凭据类（config / auth）⇒ `false`（重跑一百次也一样，先改配置）；
+ * - `unknown` ⇒ `false`（不知道就不自动重试——无人值守的自动重试在未知错上会放大故障）。
+ */
+describe('classifyCliError.retryable（宿主视角，不是 core 那个进程内字段）', () => {
+  it('★ auth / config ⇒ 不可重试（换凭证 / 改配置才有用）', () => {
+    expect(classifyCliError(new LlmHttpError(401, undefined, 'LLM request failed: HTTP 401')).retryable).toBe(false)
+    let 配置错: unknown
+    try {
+      loadLlmConfig({})
+    } catch (e) {
+      配置错 = e
+    }
+    expect(classifyCliError(配置错).kind).toBe('config')
+    expect(classifyCliError(配置错).retryable).toBe(false)
+  })
+
+  it('★ network / rate-limit ⇒ 可重试', () => {
+    expect(classifyCliError(new Error('fetch failed')).retryable).toBe(true)
+    expect(classifyCliError(new LlmHttpError(429, 2_000, 'LLM request failed: HTTP 429')).retryable).toBe(true)
+  })
+
+  it('★ timeout ⇒ **可重试**（与 core 的 `retryable:false` 刻意相反：进程内立刻重发 vs 宿主换个时刻再跑）', () => {
+    const 超时 = new LlmTimeoutError('LLM request timeout')
+    expect(classifyCliError(超时).kind).toBe('timeout')
+    // core 那张表答的是「进程内立刻重发有没有用」⇒ 不重试（fail fast，防卡循环）
+    expect(classifyLlmError(超时).retryable, '前提：core 的语义确实是 false').toBe(false)
+    // CLI 这张表答的是「宿主再跑一次有没有机会」⇒ 有，而且 hint 一直就这么写
+    expect(classifyCliError(超时).retryable).toBe(true)
+    expect(classifyCliError(超时).hint).toContain('重试')
+  })
+
+  it('★ unknown / 用户中断 ⇒ 不可重试（保守侧：不知道就别自动重试；用户按的 Ctrl+C 别对抗）', () => {
+    expect(classifyCliError(new Error('something unexpected')).retryable).toBe(false)
+    expect(classifyCliError(new Error('user-interrupt')).retryable).toBe(false)
+  })
+
+  it('★ 收敛面：每个返回值都**恰好**等于表里那一格（防「表有了、某条 return 又写死一个字面量」）', () => {
+    const 样例: Record<string, unknown> = {
+      config: (() => { try { loadLlmConfig({}) } catch (e) { return e } })(),
+      network: new Error('fetch failed'),
+      timeout: new LlmTimeoutError('LLM request timeout'),
+      'rate-limit': new LlmHttpError(429, 2_000, 'LLM request failed: HTTP 429'),
+      auth: new LlmHttpError(401, undefined, 'LLM request failed: HTTP 401'),
+      unknown: new Error('something unexpected'),
+      interrupted: new Error('user-interrupt'),
+    }
+    for (const [kind, err] of Object.entries(样例)) {
+      const c = classifyCliError(err)
+      expect(c.kind, `${kind} 的样例没落在预期档`).toBe(kind)
+      expect(c.retryable, `${kind}: 产物与 HOST_RETRYABLE 不一致`).toBe(HOST_RETRYABLE[c.kind])
+    }
   })
 })
 

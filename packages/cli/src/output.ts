@@ -52,6 +52,10 @@ export interface ResultPayloadInput {
   stopReason?: RunStopReason
   turns?: number
   usage?: RunOutput['usage']
+  /** 收尾时的上下文水位（`RunOutput.contextTokens`：最后一次请求实测的 prompt，且晚于最后一次压缩）。 */
+  contextTokens?: number
+  /** 窗口（**分母**）——收缩时从 `SessionCompactBudget.contextWindowTokens` 取，与 `contextTokens` 成对出现。 */
+  contextWindow?: number
 }
 
 /**
@@ -69,6 +73,13 @@ export interface ResultPayload {
   turns?: number
   usage?: RunOutput['usage']
   stop_reason?: RunStopReason
+  /**
+   * 上下文水位与窗口（2026-10-22 加，GitHub issue #2）：`usage` 是**累加**、这两个是**此刻水位**——
+   * 宿主此前只能拿「最后一次 usage」自己猜，而本仓反复强调这两者不能混（`run-output.ts:22-29`）。
+   * **有才带**：`contextTokens` 要靠真请求的实测锚点（一次都没发成 ⇒ 不写，而不是写 0）。
+   */
+  context_tokens?: number
+  context_window?: number
 }
 
 export function buildResultPayload(input: ResultPayloadInput): ResultPayload {
@@ -84,7 +95,37 @@ export function buildResultPayload(input: ResultPayloadInput): ResultPayload {
     ...(input.turns !== undefined ? { turns: input.turns } : {}),
     ...(input.usage !== undefined ? { usage: input.usage } : {}),
     ...(input.stopReason !== undefined ? { stop_reason: input.stopReason } : {}),
+    ...(input.contextTokens !== undefined ? { context_tokens: input.contextTokens } : {}),
+    ...(input.contextWindow !== undefined ? { context_window: input.contextWindow } : {}),
   }
+}
+
+/**
+ * 结构化**错误**载荷（2026-10-22 加，GitHub issue #3）：`{"type":"error","code":…,"retryable":…}`。
+ *
+ * 为什么需要它：`classifyCliError` 早就把错误分成了 8 类（`errors.ts`），但顶层 catch 只把它印成
+ * **一行人话**（`daluo: …` + `提示：…`）⇒ 把 daluo 当子进程管的宿主只能对 stderr 做正则
+ * （真实踩过：`"responseTime":0.401` 被当成 401）。这里把**已经算出来的分类**外化成一行 NDJSON。
+ *
+ * **与 `result` 同一条 stdout 契约**：`type` 字段区分两者，宿主按 `type` 分支即可；错误行**代替**
+ * `result` 出现（run 没跑到底 ⇒ 没有 reply/subtype 可给），不是"跑完之后再加一句"。
+ *
+ * `retryable` 是**宿主视角**（换个时刻拿同样输入再跑一次有没有机会成功），**不是** core
+ * `classifyLlmError` 那个进程内字段（那个答的是"立刻重发有没有用"，超时在那里是 `false`）——
+ * 语义分界与取值表见 `errors.ts` 的 `HOST_RETRYABLE`。
+ */
+export interface ErrorPayload {
+  type: 'error'
+  /** 稳定闭集（`CliErrorKind`）：config / corrupt / network / timeout / interrupted / usage / rate-limit / auth / unknown。 */
+  code: string
+  /** 宿主**再跑一次**的收益（见上）。 */
+  retryable: boolean
+  /** 人读详情（与 stderr 上那句 `daluo: …` 同一份文本）。 */
+  detail: string
+}
+
+export function buildErrorPayload(input: { code: string; retryable: boolean; detail: string }): ErrorPayload {
+  return { type: 'error', code: input.code, retryable: input.retryable, detail: input.detail }
 }
 
 /**
