@@ -31,7 +31,98 @@ export function stripJsonFence(text: string): string {
     .trim()
 }
 
+/**
+ * **候选档位**（`P1-53`）：拿到「那段合法 JSON 在哪」，按**角色的风险面**选，不是全局放宽。
+ *
+ * - `仅整段`（**缺省**）：只剥围栏标记，整段必须是合法 JSON。安全闸（guardian）用它——
+ *   理由不是保守，而是有具体 fail-open 路径：guardian 的 prompt **自带格式示例**
+ *   （`{"outcome":"approve"|"deny"|"review"}`），模型若把示例复述一遍再给结论，
+ *   任何「从散文里抠第一段 JSON」的策略都会抠到示例里的 `approve` ⇒ 静默放行。
+ *   所以「从散文猜 JSON」不进基座缺省档：它不是能力，是把「模型没说人话」变成静默成功。
+ * - `含围栏`：再加**第一个围栏块的正文**——「```json {…}``` 后面补一句解释」时，
+ *   只删围栏标记会把解释黏在 JSON 尾巴上（整段 `JSON.parse` 就废了）。非安全闸的消费者
+ *   （council 席位产出）显式传它：那边失败成本是「席位贡献作废」，不是放行危险命令。
+ *
+ * **为什么不做「全文最外层 JSON」那一档**（`P1-53` 取证后不做）：它在缺省档下就有上面那条
+ * fail-open 路径，而把它做成 opt-in 又只有「模型把 JSON 埋在句子里」这一个受益形态——
+ * 真实语料里没见到（本仓 guardian/council/auto-memory 三处失败样例全都带围栏）。
+ * 重估条件：出现「围栏都不用、正文里写 JSON」的真实失败样例，且该角色不在安全面上。
+ */
+export type 候选档位 = '仅整段' | '含围栏'
+
+/**
+ * 候选文本列表（去重保序：先贴原意的整段，再按档位退让），`parseStructured` 依次试。
+ *
+ * **纯函数、不抛**：要不要吞掉由调用方定（guardian fail-closed、auto-memory 有意吞）。
+ */
+export function jsonCandidates(text: string, 档位: 候选档位 = '仅整段'): string[] {
+  const 出: string[] = []
+  const 加 = (s: string): void => {
+    const t = s.trim()
+    if (t !== '' && !出.includes(t)) 出.push(t)
+  }
+  加(stripJsonFence(text))
+  if (档位 === '含围栏') {
+    const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text)
+    if (fenced?.[1] !== undefined) 加(fenced[1])
+  }
+  return 出
+}
+
 export type ParseResult<T> = { ok: true; value: T } | { ok: false; 原因: string; 原文: string }
+
+/**
+ * **每角色契约登记**（`P1-53`）：谁在让模型输出结构化东西、契约定义在哪、放宽到哪一档、失败了怎么办。
+ *
+ * 为什么要有这张表：这三处此前是**各写各的**——guardian 与 auto-memory 各抄一遍剥围栏
+ * （后来合并了），council 又自己手抄了一遍「剥围栏 + 试候选」，而两份的鲁棒性**不一样**
+ * （「```json {…}``` + 后置解释」这个输入，council 那份解得出、共用实现解不出）。
+ * 没有登记表时，加一个新角色既不会有人发现「你漏了失败策略」，也没法回答
+ * 「我们到底有几处结构化输出、各自放宽到什么程度」——这恰好是安全面最需要能回答的问题。
+ *
+ * 闸（`test/llm/structured-roles.test.ts`）核对三件事：
+ * ①每一行的 `契约` 符号真在 `文件` 里（登记表自己不许漂）；
+ * ②`文件` 里确实调了 `parseStructured`/`completeStructured`（不许「登记了但没用」）；
+ * ③仓里除本文件外**没有第二份剥围栏实现**（不许第五次手抄）。
+ *
+ * 加一盏新的结构化输出：**先往这里加一行，再写代码**。
+ */
+export const 结构化角色登记: readonly {
+  角色: string
+  文件: string
+  契约: string
+  候选: 候选档位
+  失败策略: string
+}[] = [
+  {
+    角色: 'guardian（工具调用审查）',
+    文件: 'agent/guardian.ts',
+    契约: 'GUARDIAN_VERDICT',
+    候选: '仅整段',
+    失败策略: 'fail-closed → review（交给人看，绝不静默放行）',
+  },
+  {
+    角色: 'auto-memory（记忆提取）',
+    文件: 'agent/auto-memory.ts',
+    契约: 'MEMORY_ITEM',
+    候选: '仅整段',
+    失败策略: '丢掉这次提取（不写假记忆）；单项坏字段 `.catch` 兜底，不整条否掉',
+  },
+  {
+    角色: 'council 席位产出',
+    文件: 'agent/council/tools.ts',
+    契约: 'SeatContributionSchema',
+    候选: '含围栏',
+    失败策略: '单席重试一次；仍失败记「产出不可解析」并列进裁决面',
+  },
+  {
+    角色: 'council r2 复议表态',
+    文件: 'agent/council/tools.ts',
+    契约: 'RebuttalsSchema',
+    候选: '含围栏',
+    失败策略: '按「无表态」处理（该冲突退回 r1 裁定）',
+  },
+]
 
 /** zod 的 issue 折成一行（带字段路径——排障时"哪个字段不对"比"校验失败"有用得多）。 */
 function describeIssues(issues: readonly { path: readonly PropertyKey[]; message: string }[]): string {
@@ -49,18 +140,37 @@ function snippet(text: string): string {
 /**
  * 解析 + 校验。**不抛**（跑在请求路径上的东西抛异常会把"模型没说人话"变成 500）：
  * 失败回 `{ ok: false, 原因, 原文 }`，原因里带字段路径，原文截断到 `SNIPPET_MAX`。
+ *
+ * **候选档位**（`P1-53`）：按 `opts.候选` 生成候选依次试，第一个通过 schema 的胜出。
+ * 缺省 `仅整段` —— 与改动前逐字等价（安全闸不开宽档，理由见 `候选档位` 的注释）。
+ *
+ * **报哪条原因**：不是机械地取第一或最后，而是**取信息量最大的那条**——
+ * 「schema 不符（outcome: …）」说明 JSON 找到了、形状不对（可修），
+ * 「不是合法 JSON」只说明没找到本体（不可修，只能重问）。多候选时两者常同时出现
+ * （整段黏了解释 ⇒ 不是合法 JSON；围栏块 ⇒ schema 不符），报前者才指得出改哪儿。
  */
-export function parseStructured<T>(text: string, schema: z.ZodType<T>): ParseResult<T> {
-  const json = stripJsonFence(text)
-  let raw: unknown
-  try {
-    raw = JSON.parse(json)
-  } catch {
-    return { ok: false, 原因: '不是合法 JSON', 原文: snippet(text) }
+export function parseStructured<T>(
+  text: string,
+  schema: z.ZodType<T>,
+  opts?: { 候选?: 候选档位 },
+): ParseResult<T> {
+  const 候选 = jsonCandidates(text, opts?.候选 ?? '仅整段')
+  if (候选.length === 0) return { ok: false, 原因: '没有可解析的 JSON（正文里找不到 {} 或 []）', 原文: snippet(text) }
+  const 原因们: string[] = []
+  for (const c of 候选) {
+    let raw: unknown
+    try {
+      raw = JSON.parse(c)
+    } catch {
+      原因们.push('不是合法 JSON')
+      continue
+    }
+    const 验 = schema.safeParse(raw)
+    if (验.success) return { ok: true, value: 验.data }
+    原因们.push(`schema 不符（${describeIssues(验.error.issues)}）`)
   }
-  const 验 = schema.safeParse(raw)
-  if (!验.success) return { ok: false, 原因: `schema 不符（${describeIssues(验.error.issues)}）`, 原文: snippet(text) }
-  return { ok: true, value: 验.data }
+  const 主因 = 原因们.find((r) => r.startsWith('schema 不符')) ?? 原因们[0] ?? '不是合法 JSON'
+  return { ok: false, 原因: `${主因}（试了 ${候选.length} 个候选位置）`, 原文: snippet(text) }
 }
 
 /** 结构化输出失败（**不回 undefined**：消费者必须知道这次没拿到合法结果）。 */

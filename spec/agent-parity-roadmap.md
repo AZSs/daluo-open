@@ -414,7 +414,7 @@
 | P1-46 检索 IDF 与时间衰减 | `search.ts` 的 ts 降序次级排序 + role 加权 | IDF **与**时间衰减 —— **两轮取证后均不做**：IDF 的契约障碍（现可解）之外还有真语料反例，衰减属产品判断。见 `spec/session-search.md` 两条演进节的重估条件 |
 | P1-49 workflow 重试/journal/resume | 失败级联 skipped + 中断如实标注 + `workflow/start\|end` 可回放 | per-node 重试、journal 缓存、精确 resume |
 | P1-50 编排预算闸 | `agent/budget.ts`（四维优雅停）+ member/并发/席位上限 | council 级聚合预算（N 席 × 多轮的总上限） |
-| P1-53 阶段间契约 | `llm/structured.ts` + `SeatContributionSchema` + `GUARDIAN_VERDICT`（单一源） | 每角色契约集中登记 + 三层降级解析 |
+| P1-53 阶段间契约 | `llm/structured.ts` + `SeatContributionSchema` + `GUARDIAN_VERDICT`（单一源）+ **候选档位**（`仅整段`/`含围栏`）+ `结构化角色登记` 4 行 + 第 15 道闸 `check:structured` | **口径修正**：原「三层降级解析」描述错位——真缺陷是 council 手抄的第二份解析比共用实现**更宽**，两份答案分叉。现按角色风险面显式分档（安全闸 `仅整段`，council `含围栏`），「全文最外层 JSON」档取证后不做（fail-open） |
 | P1-54 工具调用级 guard | schema 入参校验 + 规则链 + deny 优先 | 角色（subagent/seat）白名单这一维 |
 | P1-55 确定性 host 校验 | `recheck-gate.ts`、`evidence-gate.ts`、`wave-gate.ts`、`false-green.ts`（零 LLM） | LLM 兜底与重校验闭环 |
 | P1-56 单轮 Arbiter | `council/plan.ts` 的 `aggregateCouncil`/`resolveConflictsWithRebuttals` | 独立「便宜的单轮裁定点」（最短路径仍是 convene council） |

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 
 import { LlmClient } from '../../src/llm/client.ts'
-import { LlmStructuredError, completeStructured, parseStructured, stripJsonFence } from '../../src/llm/structured.ts'
+import { LlmStructuredError, completeStructured, jsonCandidates, parseStructured, stripJsonFence } from '../../src/llm/structured.ts'
 
 /**
  * 结构化输出（R12；spec/llm-structured.md）。
@@ -60,6 +60,53 @@ describe('parseStructured（不抛：失败由调用方处置）', () => {
     const r = parseStructured(长, schema)
     expect(r.ok).toBe(false)
     expect(r.ok ? '' : r.原文.length, '原文要截断').toBeLessThanOrEqual(201)
+  })
+})
+
+describe('候选档位（`P1-53`）：放宽到哪一档由**角色风险面**定，不是全局放宽', () => {
+  const schema = z.object({ outcome: z.enum(['approve', 'deny', 'review']), reason: z.string().optional() })
+  /** 真实失败形态：模型先给围栏 JSON，再补一句解释（`JSON.parse` 整段必然炸）。 */
+  const 围栏加解释 = '```json\n{"outcome":"review","reason":"风险不确定"}\n```\n\n这条我判 review，因为要看运行时再定。'
+  const 期望 = { outcome: 'review', reason: '风险不确定' }
+
+  it('★ **缺省档（仅整段）解不出**「围栏 + 后置解释」——这是有意保留的边界，不是缺陷', () => {
+    // 为什么不能默认放宽：guardian 的 prompt **自带格式示例**（`{"outcome":"approve"|…}`）。
+    // 模型把示例复述一遍再给结论时，任何「从正文里取 JSON」的策略都可能取到示例里的 approve
+    // ⇒ 安全闸静默放行。所以缺省档只认「整段就是 JSON」。
+    expect(parseStructured(围栏加解释, schema).ok).toBe(false)
+  })
+
+  it('★ `含围栏` 档解得出（council 席位靠它；此前这段逻辑是手抄的，且比共用实现更宽）', () => {
+    const r = parseStructured(围栏加解释, schema, { 候选: '含围栏' })
+    expect(r.ok).toBe(true)
+    expect(r.ok ? r.value : null).toEqual(期望)
+  })
+
+  it('★ 围栏块内容与整段一致时**不重复试**（去重：`jsonCandidates` 只给一个候选）', () => {
+    expect(jsonCandidates('```json\n{"a":1}\n```', '含围栏')).toEqual(['{"a":1}'])
+    // 有后置解释时才多出第二个候选（整段 / 围栏块）
+    expect(jsonCandidates(围栏加解释, '含围栏')).toHaveLength(2)
+    expect(jsonCandidates(围栏加解释), '缺省档只有整段').toHaveLength(1)
+  })
+
+  it('★ 失败原因取**信息量最大**那条：多候选时 schema 路径优先于「不是合法 JSON」', () => {
+    // 整段黏了「解释」⇒ JSON.parse 炸；围栏块 ⇒ schema 不符（outcome 取值非法）。
+    // 报后者才指得出「改哪儿」；报「不是合法 JSON」等于让调用方去猜。
+    const r = parseStructured('```json\n{"outcome":"DENY"}\n```\n解释', schema, { 候选: '含围栏' })
+    expect(r.ok).toBe(false)
+    expect(r.ok ? '' : r.原因, '字段路径').toContain('outcome')
+    expect(r.ok ? '' : r.原因, '试了几个候选').toContain('试了 2 个候选位置')
+    // 全都不是 JSON 时退回到那句话（没有 schema 路径可报）
+    const 非Json = parseStructured('这不是 JSON', schema)
+    expect(非Json.ok ? '' : 非Json.原因).toContain('不是合法 JSON')
+  })
+
+  it('★ 回归：原本能解的三形态照样能解（两档都试）', () => {
+    for (const 档 of ['仅整段', '含围栏'] as const) {
+      expect(parseStructured('{"outcome":"deny"}', schema, { 候选: 档 }).ok).toBe(true)
+      expect(parseStructured('```json\n{"outcome":"deny"}\n```', schema, { 候选: 档 }).ok).toBe(true)
+      expect(parseStructured('```json\n{"outcome":"deny"}', schema, { 候选: 档 }).ok, '只写开围栏').toBe(true)
+    }
   })
 })
 

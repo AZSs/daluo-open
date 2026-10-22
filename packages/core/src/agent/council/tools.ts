@@ -17,6 +17,7 @@ import { LEAD_NAME, TeamError } from '../team/service.ts'
 import { resolveCouncilSeats } from './limits.ts'
 import { EventLog } from '../../session/event-log.ts'
 import { COUNCIL_KEEP_MESSAGES, compactOnce } from '../../session/compaction-policy.ts'
+import { parseStructured } from '../../llm/structured.ts'
 import {
   aggregateCouncil,
   buildRebuttalPrompt,
@@ -443,22 +444,29 @@ function seatMemberName(authority: string): string {
   return authority
 }
 
-/** 席位产出的解析：容忍模型包 markdown 代码块。 */
+/** 席位产出的解析：候选档位与围栏剥除走 `llm/structured.ts`（`P1-53`）。 */
 function parseContribution(raw: string, authority: string): SeatContribution | undefined {
-  const text = raw.trim()
-  // 剥掉可能的 ```json 包裹
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(text)
-  const candidates = fenced?.[1] !== undefined ? [fenced[1], text] : [text]
-  for (const c of candidates) {
-    try {
-      const parsed = SeatContributionSchema.safeParse(JSON.parse(c))
-      if (parsed.success) return { ...parsed.data, authority } // authority 以席位居（不信模型自带）
-    } catch {
-      // 继续试下一个候选
-    }
-  }
-  return undefined
+  // **不再手抄「剥围栏 + 试两个候选」**：那段此前与共用实现行为**不同**——模型写
+  // 「```json {…}``` 再加一句解释」时这里解得出、`parseStructured` 解不出。同一个问题两份答案，
+  // 分叉时没人知道哪份是对的，且差的那份是共用实现（guardian/auto-memory 都在用它）。
+  //
+  // 显式要 `含围栏`（不是缺省档）：席位 prompt 里**没有**可被复述的格式样例，而失败成本是
+  // 「这一席的钱白花」，不是「放行一条危险命令」——两档的分界就画在这儿（见 `候选档位` 注释）。
+  const 解 = parseStructured(raw, SeatContributionSchema, { 候选: '含围栏' })
+  if (!解.ok) return undefined
+  return { ...解.value, authority } // authority 以席位居（不信模型自带）
 }
+
+/** r2 表态的契约（单轮复议的形状；与席位产出分开登记，见 `spec/llm-structured.md` 的角色表）。 */
+const RebuttalsSchema = z.object({
+  rebuttals: z.array(
+    z.object({
+      conflictKey: z.string(),
+      stance: z.enum(['concede', 'hold', 'revise']),
+      argument: z.string(),
+    }),
+  ),
+})
 
 /**
  * 造 `convene_council` 工具。
@@ -703,22 +711,10 @@ function buildSeatPrompt(seat: CouncilSeatSpec, objective: string, draft: Counci
 
 const SEAT_RETRY_HINT = '你上一次的输出不是合法 JSON。请**只输出 JSON 对象**（不要 markdown 代码块、不要解释文字），字段同前。'
 
-/** 解析 r2 表态（容忍代码块包裹）。 */
+/** 解析 r2 表态（候选档位同上，走共用实现）。 */
 function parseRebuttals(raw: string): SeatRebuttal[] {
-  const text = raw.trim()
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(text)
-  const candidates = fenced?.[1] !== undefined ? [fenced[1], text] : [text]
-  for (const c of candidates) {
-    try {
-      const parsed = z
-        .object({ rebuttals: z.array(z.object({ conflictKey: z.string(), stance: z.enum(['concede', 'hold', 'revise']), argument: z.string() })) })
-        .safeParse(JSON.parse(c))
-      if (parsed.success) return parsed.data.rebuttals
-    } catch {
-      // 试下一个候选
-    }
-  }
-  return []
+  const 解 = parseStructured(raw, RebuttalsSchema, { 候选: '含围栏' })
+  return 解.ok ? 解.value.rebuttals : []
 }
 
 /** 裁决渲染（人类/模型可读）。 */
