@@ -5,11 +5,18 @@
     "packages/server/src/server.ts": 4403,
     "packages/core/src/agent/team/service.ts": 1530,
     "packages/core/src/agent/runner.ts": 1302,
-    "packages/core/src/session/event/schema.ts": 1194,
+    "packages/core/src/session/event/schema.ts": 1195,
     "packages/core/src/terminal/session.ts": 819,
     "packages/core/src/session/storage/jsonl.ts": 809
   },
   "notes": [
+    {
+      "date": "2026-10-22",
+      "file": "packages/core/src/session/event/schema.ts",
+      "from": 1194,
+      "to": 1195,
+      "reason": "契约演进入账（+1 行，GitHub issue #1）：`tool/result` 新增可选 `unchanged: true`（等待自报，spec/repeat-reminder.md 决策 10 + spec/session-event.md 演进节）。为什么必须在本文件：schema.ts 是 SessionEvent 契约的单一来源（红线：改契约先改 spec + schema + 测试）。为什么只 +1：字段是 `z.literal(true).optional()`，完整理由在 spec 与 `ToolOutcome.unchanged` 的注释里，这里只留一行行尾说明（前面 falseGreen 的注释块末尾补了一句指向决策 10，没另起一段）；可选 ⇒ 旧日志零迁移。下一次再动本文件前先做 1183 那条 note 里说的拆分子 schema 模块。"
+    },
     {
       "date": "2026-10-20",
       "file": "packages/core/src/agent/runner.ts",

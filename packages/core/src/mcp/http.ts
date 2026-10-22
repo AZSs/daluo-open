@@ -98,7 +98,12 @@ export class McpHttpClient implements McpRpcClient {
   async callTool(name: string, args: Record<string, unknown>): Promise<McpToolText> {
     if (!this.opened) await this.open()
     const ex = await this.exchange(this.nextId++, 'tools/call', { name, arguments: args })
-    return mcpTextOfResult(ex.result as { content?: McpContentBlock[]; isError?: boolean } | null, name, artifactSpec(this.cfg, name))
+    return mcpTextOfResult(
+      // `structuredContent` 要带上：server 的「我在等」自报走它（spec/repeat-reminder.md 决策 10）
+      ex.result as { content?: McpContentBlock[]; isError?: boolean; structuredContent?: unknown } | null,
+      name,
+      artifactSpec(this.cfg, name),
+    )
   }
 
   /** 关连接（标记 closed；在飞请求靠各自 AbortController 由超时/取消终止）。 */

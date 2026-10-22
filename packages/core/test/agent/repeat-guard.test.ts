@@ -443,3 +443,56 @@ describe('runner E2E：无进展打转优雅收尾（事故场景回归）', () 
     await decision.fiber.dispose()
   }, 120_000)
 })
+
+/**
+ * 等待语义的 E2E（2026-10-22，GitHub issue #1；`spec/repeat-reminder.md` 决策 10）。
+ *
+ * 与上一组的**唯一**差别是 stub 自报 `unchanged: true`：同工具、同参数、永远重复，
+ * 一次都不该熔断。对照组（不自报）就停在阈值上——所以这条判据测的是「自报」这一件事。
+ */
+describe('runner E2E：等待语义不被重复门误杀（issue #1）', () => {
+  const 等待stub: Tool = {
+    ...stubAction,
+    name: 'stub_action',
+    async run() { return { kind: 'success', output: 'still running', unchanged: true as const } },
+  }
+
+  it('★ 同参永远重复但每次都自报在等 → 不被 repeat 拦，由预算兜（对照：不自报则 repeat-loop）', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    const { llm, calls } = sameCallForeverLlm()
+    const result = await new AgentRunner().run({
+      prompt: '等部署完成',
+      sessionId: 's1',
+      logFile,
+      llm,
+      decision,
+      tools: [等待stub],
+      // 20 > exactStop 12：若等待豁免没生效，第 12 次就会被熔断
+      budget: { maxTurns: 20 },
+    })
+    expect(result.stopReason, '等待该由预算收尾，不是被重复门掐').toBe('budget-turns')
+    expect(calls()).toBe(20)
+    await decision.fiber.dispose()
+  }, 60_000)
+
+  it('★ unchanged 要真的落到事件上（不挂在会被结果预算换掉的 output 里）', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    const { llm } = sameCallForeverLlm()
+    await new AgentRunner().run({
+      prompt: '等部署完成',
+      sessionId: 's1',
+      logFile,
+      llm,
+      decision,
+      tools: [等待stub],
+      budget: { maxTurns: 3 },
+    })
+    const log = await EventLog.restore(logFile)
+    const 结果 = log.snapshot().filter((e) => e.type === 'tool/result')
+    expect(结果.length).toBeGreaterThan(0)
+    expect(结果.every((e) => (e as { unchanged?: boolean }).unchanged === true)).toBe(true)
+    await decision.fiber.dispose()
+  }, 60_000)
+})

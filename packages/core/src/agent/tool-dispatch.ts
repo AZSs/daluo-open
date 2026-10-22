@@ -354,6 +354,7 @@ export async function executeCall(
     images?: readonly ToolResultImage[],
     exitSemantics?: ExitSemantics,
     falseGreen?: FalseGreenEvidence,
+    unchanged?: true,
   ): ToolCallResult => {
     const ok = !toolResultFailed(output)
     const preview = 结果展示预览(output, call.toolName, (images?.length ?? 0) > 0)
@@ -368,6 +369,9 @@ export async function executeCall(
       ...(exitSemantics === undefined ? {} : { exitSemantics }),
       // 假绿证据同款（G5-48）：正文会被预算换成 stub，而「这条命令自称零用例」不能被冲掉。
       ...(falseGreen === undefined ? {} : { falseGreen }),
+      // 等待自报（spec/repeat-reminder.md 决策 10）：与上面两位同理——它是**判定事实**（两层重复门
+      // 据此决定「这算不算打转」），不能挂在会被预算换成 stub 的 output 上，也不该让结果预算改写它。
+      ...(unchanged === true ? { unchanged: true as const } : {}),
     }
   }
 
@@ -504,6 +508,9 @@ export async function executeCall(
     outcome.kind === 'success' && post.kind !== 'block' ? outcome.exitSemantics : undefined,
     // 假绿证据同款：拦成 error 就不该再留「零用例」这条判定事实（同自相矛盾组合）。
     outcome.kind === 'success' && post.kind !== 'block' ? outcome.falseGreen : undefined,
+    // 等待自报：被后置钩子拦成 error 时同样丢掉——error 结果不可能「世界没变」，留着会让下一个
+    // 同指纹调用被豁免（把一次真实的失败当成等待，正是本刀要堵的反向假绿）。
+    outcome.kind === 'success' && post.kind !== 'block' ? outcome.unchanged : undefined,
   )
 }
 
@@ -573,6 +580,8 @@ interface ToolCallResult {
   exitSemantics?: ExitSemantics
   /** 假绿证据（命令类工具；见 `ToolOutcome`）。不过结果预算。 */
   falseGreen?: FalseGreenEvidence
+  /** 等待自报（`ToolOutcome.success.unchanged`）：本批执行后回喂重复追踪器。不过结果预算。 */
+  unchanged?: true
 }
 
 export function createToolDispatchStep(config: { next?: string; maxConcurrency?: number } = {}): Step {
@@ -691,7 +700,16 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
         failed: executions.filter((e) => toolResultFailed(e.output)).length,
       })
 
-      // 段1.5：统一结果预算（spec/result-budget.md）——A 级单结果 + B 级每批聚合，append 前落到有界 stub/省略。
+      // **等待自报回喂**（spec/repeat-reminder.md 决策 10）：`observe` 在执行**前**判「算不算重复」，
+      // 而「这次是不是在等」只有跑完才知道 —— 故按 calls 顺序一对一回喂（`mapWithConcurrency` 保序）。
+      // 早退分支（没走 `executeCall` 的那条，如批内重复写）没有 `unchanged` ⇒ 记 false（不豁免）。
+      // 这一行是**本刀的因果链**：删掉它，等待语义就退化成「只认第一次」，`doom-loop` 的豁免
+      // 与 tracker 的 exact 链会各自为政（变异验证点）。
+      if (ctx.repeatTracker) {
+        for (const e of executions) ctx.repeatTracker.记结果(e.unchanged === true)
+      }
+
+
       // 产物根按 sessionId 嵌套（ctx.toolResultsDir/<sessionId>）：防跨会话同名 toolCallId 覆盖溢出文件。
       // 无根 → 内联省略 fallback（每项自限；批聚合需产物根，spec §7 诚实语义）。
       const budgetDir = ctx.toolResultsDir
@@ -725,6 +743,7 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
         const 图像 = executions[i]?.images
         const 语义 = executions[i]?.exitSemantics
         const 假绿 = executions[i]?.falseGreen
+        const 在等 = executions[i]?.unchanged
         const 工具 = tools.get(calls[i]!.toolName)
         const 呈现 = 工具?.present === undefined ? undefined : 工具.present((calls[i]!.input ?? {}) as Record<string, unknown>)
         await log.append({
@@ -738,6 +757,7 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
           ...(图像 === undefined || 图像.length === 0 ? {} : { images: [...图像] }), // 图像引用**不过结果预算**（见 ToolCallResult 注释）
           ...(语义 === undefined ? {} : { exitSemantics: 语义 }), // 同上：退出码语义不过预算
           ...(假绿 === undefined ? {} : { falseGreen: 假绿 }), // 同上：假绿证据不过预算
+          ...(在等 === undefined ? {} : { unchanged: 在等 }), // 同上：等待自报不过预算（重复门读它）
         })
         seq += 1
       }
