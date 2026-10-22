@@ -186,6 +186,9 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
       // 而它恰恰是前缀里最大的一块。写侧本来就要序列化一遍算指纹，长度是白拿的；**不记全文**（日志会胖几 KB）。
       const 工具名 = tools.map((t) => t.function.name)
       const 工具JSON = JSON.stringify(tools)
+      // 工具面**算进开销的字符数**：与下面 `overheadChars` 用**同一个变量**——空工具面时不发 `tools` 字段，
+      // 那 2 个字符（`[]`）两侧都不该算；各写一遍 predicate 迟早有一侧漂（本刀治的就是这种漂）。
+      const 工具面字符数 = tools.length > 0 ? 工具JSON.length : 0
       const 工具指纹 = fileHash(工具JSON)
       const 上一条 = (() => {
         const evs = log.snapshot()
@@ -200,7 +203,7 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
       if (上一条?.content !== systemContent || 上一条?.fingerprint !== 工具指纹) {
         await log.append({
           sessionId, seq: log.nextSeq(), ts: new Date().toISOString(),
-          type: 'prompt/system', content: systemContent, tools: 工具名, toolsFingerprint: 工具指纹, toolsChars: 工具JSON.length,
+          type: 'prompt/system', content: systemContent, tools: 工具名, toolsFingerprint: 工具指纹, toolsChars: 工具面字符数,
         })
       }
       // 工具结果的图 → 请求里的图像分片（spec/mcp-client.md 演进节）：每次重建都重算
@@ -369,7 +372,7 @@ if (log.state.planMode) {
         // 开销字符 = 静态 system + 工具定义 JSON（`promptTokens` 含它们，而阈值只判历史）
         const 首条 = chatMessages[0]
         const systemChars = 首条?.role === 'system' && typeof 首条.content === 'string' ? 首条.content.length : 0
-        const overheadChars = systemChars + (tools.length > 0 ? 工具JSON.length : 0)
+        const overheadChars = systemChars + 工具面字符数
         const 账 = (): ReturnType<typeof measureContextTokens> =>
           measureContextTokens({
             messages: chatMessages,
