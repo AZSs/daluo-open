@@ -22,6 +22,8 @@ import { 认领形态, 盲区们 } from './blind-spot-registry.ts'
 import { 域们 } from './real-path-registry.ts'
 import { MIN_命令片段, typecheck脚本 } from './check-entry-commands.ts'
 import { MIN_描述节点, 扫描目录 as 工具目录 } from './check-tool-definitions.ts'
+import { MIN_调用点, 扫描目录 as 结构化目录 } from './check-structured-contracts.ts'
+import { 结构化角色登记 } from '../packages/core/src/llm/structured.ts'
 
 /** 本仓根（注册表自身位置反推：`scripts/gate-registry.ts` ⇒ 上一级）。 */
 export const 仓根 = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -321,6 +323,26 @@ export const 闸们: readonly 闸记载[] = [
 ${凑数.join('\n')}
 ${注入违规 ? "  { description: `当前目录 ${process.cwd()}` },\n" : ''}]
 `)
+      return { cwd: 根, 参数: [] }
+    },
+  },
+  {
+    脚本: 'scripts/check-structured-contracts.ts',
+    npm脚本: 'check:structured',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(根, 注入违规) {
+      // 受检面 = `packages/core/src` 下**调共用实现**的文件（撑过调用点下限）。
+      // 夹具**按真仓登记表生成**（同源）：登记表改了夹具自动跟——不然夹具会先漂，
+      // 然后这道闸的 G2 就变成「在一个不存在的仓上演示变红」。
+      for (const 文件 of new Set(结构化角色登记.map((r) => r.文件))) {
+        const 调用们 = 结构化角色登记
+          .filter((r) => r.文件 === 文件)
+          .map((r) => `const ${r.契约} = {} as never\nparseStructured(t, ${r.契约}${r.候选 === '含围栏' ? ", { 候选: '含围栏' }" : ''})`)
+        写文件(根, `${结构化目录}/${文件}`, `${调用们.join('\n')}\n`)
+      }
+      // 注入违规：一个**没登记**的调用点 —— 正是「加一盏新角色先写代码、不登记失败策略」的形状。
+      if (注入违规) 写文件(根, `${结构化目录}/agent/未登记的新角色.ts`, 'parseStructured(t, s)\n')
       return { cwd: 根, 参数: [] }
     },
   },
