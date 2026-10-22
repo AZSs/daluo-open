@@ -6,11 +6,18 @@
  * ① `G10-39` 被计入总数却**没落到 `TODO.md`**（口径 493 / 实算 492）；
  * ② 新加的 `G8-30` **撞号**（成本那半边早就用过它）—— 两处都是「只有照法重算才会现形」。
  *
- * **四条判定（全部按行重算，不认声称的数字）**：
+ * **五条判定（全部按行重算，不认声称的数字）**：
  * - **P1 id 唯一**：条目行（`- [ ] **<ID> …` / `- [x] …`）的 id 不许重复；
  * - **P2 基线自洽**：`总条目` = G 行数 + S 行数；`已完成` = 勾选的 G + S + P0 行数；
  * - **P3 工作流表自洽**：①..⑦ 每行的「条目数」= 它列出的各族行数之和；`合计` = 各行之和；
  * - **P4 主题分布表自洽**：每行的条目数 = 该族在 `TODO.md` 里的行数。
+ * - **P5 复核表自洽**（2026-10-22 加）：`spec/agent-parity-roadmap.md` 的「P1 族全族复核」四张定性表——
+ *   ① 每张表**表内行数 = 标题声明的条数**（`### 已实现（N 条）`）；② 四数之和 = `TODO.md` 的 P1 条目数；
+ *   ③ 每个 P1 编号**恰好一次判决**（无缺无重）。`| P1-84/85 之外的…` 那行是横切说明，不算独立条目。
+ *
+ * **P5 抓不到什么（如实记）**：编号与标题的**语义**对应抓不到——表里写 `| P1-34 静态/动态 prompt 分块 |`
+ * 而 `TODO.md` 的 P1-34 是「分项 prompt 预算与定向截断」，编号存在、行数也对，机械判据看不出这是**错位一行**。
+ * 那条只能人看（2026-10-22 就真出过一次：34/35/36 整体错位，P1-34 因此整整一天没有判决）。
  *
  * 退出码：`0` 通过 / `1` 违规 / `2` 闸门自身失效（自检没红，或扫描面低于下限）。
  */
@@ -148,6 +155,103 @@ export function 校验声明(计数: 账本计数, 路线图: string): 违规[] 
   return 违规s
 }
 
+/** 复核表的四类判决（名字必须与 `### <名>（N 条…）` 的开头逐字一致）。 */
+export const 复核四类 = ['已实现', '部分实现', '真未实现', '待人工判断'] as const
+
+export interface 复核小节 {
+  标题: string
+  /** 标题里声明的条数；`实测驳回` 这类非判决小节没有。 */
+  声称?: number
+  ids: string[]
+}
+
+/**
+ * 切出「P1 族全族复核」里的各小节（只认 `## ` 之前的部分）。
+ *
+ * 表格行只认 `| P1-<数字> …`：`| P1-84/85 之外的「会话级热切」|` 是**横切说明**不是条目
+ * （它后面紧跟 `/`，所以 `(?![/\d])` 把它挡掉），否则 P1-84 会被数两次。
+ */
+export function 复核小节们(路线图: string): 复核小节[] {
+  const 起 = 路线图.indexOf('## P1 族全族复核')
+  if (起 < 0) return []
+  const 小节们: 复核小节[] = []
+  for (const 行 of 路线图.slice(起).split('\n').slice(1)) {
+    if (/^## /u.test(行)) break
+    const 头 = /^### (.+)$/u.exec(行)
+    if (头 !== null) {
+      const 原 = 头[1]!.trim()
+      const 名 = (复核四类 as readonly string[]).find((k) => 原.startsWith(k))
+      const 数 = /^### [^（]*（(\d+) 条/u.exec(行)
+      小节们.push({ 标题: 名 ?? 原, ...(数 === null ? {} : { 声称: Number(数[1]) }), ids: [] })
+      continue
+    }
+    const 条目 = /^\| (P1-\d+)(?![/\d]) /u.exec(行)
+    const 末 = 小节们[小节们.length - 1]
+    if (条目 !== null && 末 !== undefined) 末.ids.push(条目[1]!)
+  }
+  return 小节们
+}
+
+/**
+ * 校验「P1 族全族复核」四张定性表自洽（`P5`）。
+ *
+ * 为什么要有：2026-10-21 那次事故是**表头数字与表内行数对不上**（声称 `52 / 24 / 3 / 2`，
+ * 「部分」那张表实际 29 行），当时靠人手重算才发现。**数量自洽 ≠ 每条都判了**——
+ * 「某个编号在四张表里一行都没有」也要当场现形，否则读完这节会以为 85 条都有实况。
+ *
+ * `TODO.md` 里没有 P1 条目时不做判定（复核表本身也就没有核对对象；闸的扫描面跟着条目走）。
+ */
+export function 校验复核表(todo: string, 路线图: string): 违规[] {
+  const p1ids = new Set<string>()
+  for (const line of todo.split('\n')) {
+    const m = 条目行.exec(line)
+    if (m === null) continue
+    const id = (m as unknown as [string, string, string])[2]
+    if (id.startsWith('P1-')) p1ids.add(id)
+  }
+  if (p1ids.size === 0) return []
+
+  const 违规s: 违规[] = []
+  const 小节们 = 复核小节们(路线图)
+  const 判决 = new Map<string, string>()
+  let 声明合计 = 0
+  for (const 类 of 复核四类) {
+    const 表 = 小节们.find((s) => s.标题 === 类)
+    if (表 === undefined) {
+      违规s.push({ kind: 'missing-declaration', detail: `复核节里没找到「### ${类}」这张表` })
+      continue
+    }
+    if (表.声称 === undefined) {
+      违规s.push({ kind: 'missing-declaration', detail: `「### ${类}」的标题没写条数（「（N 条）」）` })
+      continue
+    }
+    声明合计 += 表.声称
+    if (表.声称 !== 表.ids.length) {
+      违规s.push({ kind: 'count-mismatch', detail: `复核「${类}」标题声称 ${表.声称} 条，表内实有 ${表.ids.length} 行` })
+    }
+    for (const id of 表.ids) {
+      const 旧 = 判决.get(id)
+      if (旧 !== undefined) {
+        const 位置 = 旧 === 类 ? `「${类}」表里` : `「${旧}」与「${类}」里`
+        违规s.push({ kind: 'duplicate-id', detail: `复核表里 ${id} 在${位置}判了两次 —— 每个编号只能有一次判决` })
+      } else {
+        判决.set(id, 类)
+      }
+      if (!p1ids.has(id)) {
+        违规s.push({ kind: 'count-mismatch', detail: `复核表里有 ${id}，但 TODO.md 没有这条 —— 编号写错或条目已删` })
+      }
+    }
+  }
+  if (声明合计 !== p1ids.size) {
+    违规s.push({ kind: 'count-mismatch', detail: `复核表四张表的声明数之和 ${声明合计} ≠ TODO.md 的 P1 条目数 ${p1ids.size}` })
+  }
+  const 缺 = [...p1ids].filter((id) => !判决.has(id)).sort()
+  if (缺.length > 0) {
+    违规s.push({ kind: 'missing-declaration', detail: `TODO 的 P1 条目没有复核判决：${缺.join('、')}（数量自洽 ≠ 每条都判了）` })
+  }
+  return 违规s
+}
+
 /** 内建自检：违规样本必须红、合法样本必须不红（任一不过 ⇒ 闸门自身失效）。 */
 function 自检(): string | undefined {
   const 假 = 'const 路线图 = "- 总条目：**2**\\n- 已完成：**1**\\n"\n'
@@ -158,6 +262,19 @@ function 自检(): string | undefined {
   const 样本 = '| ① x | 9 | G1 1 |\n| ② x | 1 | G2 1 |\n| ③ x | 1 | G4 1 |\n| ④ x | 1 | G5 1 |\n| ⑤ x | 1 | G6 1 |\n| ⑥ x | 1 | G7 1 |\n| ⑦ x | 1 | G9 1 |\n| **合计** | **15** | |\n| a | G1 | 1 |\n| b | G2 | 1 |\n| c | G3 | 0 |\n| d | G4 | 1 |\n| e | G5 | 1 |\n| f | G6 | 1 |\n| g | G7 | 1 |\n| h | G8 | 0 |\n| i | G9 | 1 |\n| j | G10 | 0 |\n- 总条目：**1**\n- 已完成：**1**\n'
   const 错 = 校验声明(重算账本('- [x] **G1-01 A**\n- [x] **S-01 B**\n'), 样本)
   if (错.length === 0) return `自检失败：计数不符没被抓到（${假.length}）`
+  // ③ 复核表：声明数对不上 / 有条目没判决 / 同一编号判两次，都必须报
+  const 两条 = '- [ ] **P1-01 a**\n- [ ] **P1-02 b**\n'
+  const 复核图 = (声称一: number, 额外: string): string =>
+    '## P1 族全族复核\n'
+    + `### 已实现（${声称一} 条）\n| P1-01 a | x |\n`
+    + `### 部分实现（0 条）\n### 真未实现（0 条）\n### 待人工判断（0 条）\n${额外}`
+  if (校验复核表(两条, 复核图(2, '')).length === 0) return '自检失败：复核表声明数不符没被抓到'
+  if (!校验复核表(两条, 复核图(1, '')).some((v) => v.detail.includes('没有复核判决'))) {
+    return '自检失败：复核表漏判一条没被抓到'
+  }
+  if (!校验复核表(两条, `${复核图(1, '')}| P1-01 又来一次 | x |\n`).some((v) => v.kind === 'duplicate-id')) {
+    return '自检失败：复核表里同一编号判两次没被抓到'
+  }
   return undefined
 }
 
@@ -177,14 +294,15 @@ function main(): void {
     console.error(`✗ 闸门失效：只重算出 ${条目总数} 条条目 / ${勾选总数} 条勾选（下限 ${MIN_条目} / ${MIN_勾选}）——扫描面塌陷`)
     process.exit(2)
   }
-  const 违规s = 校验声明(计数, 路线图)
+  const 违规s = [...校验声明(计数, 路线图), ...校验复核表(todo, 路线图)]
   if (违规s.length > 0) {
     console.error(`✗ TODO 账本自洽闸失败：${违规s.length} 处\n`)
     for (const v of 违规s) console.error(`  [${v.kind}]  ${v.detail}`)
     console.error('\n处理：改条目就重算数字；挑新 id 前先按行扫已用的；表格与清单必须同口径。')
     process.exit(1)
   }
-  console.log(`✓ TODO 账本自洽：${条目总数} 条 / 勾选 ${勾选总数}（基线、七条工作流、主题分布三处声明都与按行重算一致）`)
+  const p1条数 = 复核小节们(路线图).filter((s) => (复核四类 as readonly string[]).includes(s.标题)).reduce((n, s) => n + s.ids.length, 0)
+  console.log(`✓ TODO 账本自洽：${条目总数} 条 / 勾选 ${勾选总数}（基线、七条工作流、主题分布三处声明都与按行重算一致；P1 复核表 ${p1条数} 行判决逐条对上）`)
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {

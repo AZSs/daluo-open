@@ -321,7 +321,7 @@
 `已实现` = 条目要的东西在代码里有真实现且被消费；`部分` = 主体在、缺其中一两件；
 `真未实现` = 搜不到对应物；`待判断` = 有代码但判断不了是否等于条目原意（要人看）。
 
-**结论：已实现 53 / 部分 28 / 真未实现 3 / 待人工判断 1**（合计 85 条 = `TODO.md` 里 P1 族的条目数；
+**结论：已实现 52 / 部分 28 / 真未实现 4 / 待人工判断 1**（合计 85 条 = `TODO.md` 里 P1 族的条目数；
 `P1-28`/`P1-80` 已各自带落地注记）。
 
 > **一处旧账**（2026-10-21 第二批修正）：本节此前的结论写「52 / 24 / 3 / 2 = 81」——**表头数字与表内行数
@@ -336,7 +336,23 @@
 > 同批复核的 `P1-46`（IDF）**两轮取证后仍不做**：契约障碍已被「df 取候选集」解掉，但真语料有反例
 > （罕见词「断点」= 调试断点被 IDF 抬到第一）⇒ 留在「部分」，缺口性质从「做不完」改成「做完但否掉」。
 
-### 已实现（53 条）
+> **2026-10-22 更正（编号错位）**：`P1-34/35/36` 三行**整体错位了一格**——表里写「`P1-34` 静态/动态 prompt
+> 分块」，而那正是 `TODO.md` 的 **`P1-35`**；表里写「`P1-35` 工具定义字节稳定（判据）」是 **`P1-36`** 的前半；
+> 表里那行「`P1-36` 工具定义字节稳定的机械保证」是 `P1-36` 的后半。后果不是数字不对（`53+28+3+1 = 85` 一直
+> 自洽），而是**`TODO.md` 的 `P1-34`「分项 prompt 预算与定向截断」整整一天没有判决**——读者会以为 85 条都有实况。
+> 现在按 `TODO.md` 的编号归位：`P1-35` = 分块 + 模式指令走消息通道（已实现）、`P1-36` 两半合成一行（已实现）、
+> `P1-34` 落到**真未实现**（缺的就是「按分项配额、超了只砍那一段」这一层，量都还没量），数字改为 **52 / 28 / 4 / 1**。
+> 同日给 `scripts/check-ledger.ts` 加第 5 条判定（`P5 复核表自洽`）：四张表**表内行数 = 标题声明数**、四数之和 =
+> `TODO.md` 的 P1 条目数、**每个编号恰好一次判决**。它抓得住「表头数字漂」与「有条目没判」（这两类都是人手重算
+> 才发现过的），但**抓不住这一次的编号↔标题错位**——编号存在、行数也对，机械判据看不出语义错了一格。
+> 判据 7 条（正控 / 声明数不符 / 漏判 / 判两次 / `P1-84/85 之外` 横切行不算条目 / 复核节整段缺失 / TODO 无 P1 则不判）；
+> 真树上**变异 3/3 真红**：表头 `52→53` ⇒ `count-mismatch` ×2；删掉 `P1-33` 那行 ⇒ 行数 51 + 「`P1-33` 没有复核判决」；
+> 把 `P1-33` 复制一行 ⇒ 行数 53 + `duplicate-id`。如实记两条边界：① `gate-registry` 的那份夹具里没有 P1 条目
+> ⇒ **P5 在夹具里不跑**（必红由闸内建自检 + 单测覆盖，夹具只证 P2 那条）；② 语义错位仍需人眼——想让机器看得见，
+> 得让每行标题**逐字引用** `TODO.md` 的标题，而眼下 85 行里 44 行是意译（有意为之：有的行只主张条目的一半），
+> 换不成机械判据。
+
+### 已实现（52 条）
 
 | 条目 | 证据 |
 |---|---|
@@ -363,9 +379,8 @@
 | P1-31 压缩降级出声 + 规则摘要内容口径 | `session/compaction.ts` 的 `COMPACTION_WARN_MARK` + `ruleSummary` 回落；2026-10-21 另修了摘要**取错内容**（context 块未排除 / 只取头部 / 上次摘要嵌套，真实会话 6/6 次全是噪音）；保真核验仍不做 |
 | P1-32 缓存断点 + 断裂归因 | `llm/cache-breakpoint.ts` + `agent/cache-break.ts` 的 `PromptFingerprint` 逐字段 |
 | P1-33 命中率可观测 | `session/cache-observability.ts` 五类 finding（双 TTL 桶未做，注释已写明等消费方） |
-| P1-34 静态/动态 prompt 分块 | `agent/system-prompt.ts` 会话级指令与环境节分流 + `agent/context-block.ts` |
-| P1-35 工具定义字节稳定（判据） | `agent/cache-break.ts` 的 `perToolHashes`（description/parameters 拆两半判） |
-| P1-36 工具定义字节稳定的机械保证 | `scripts/check-tool-definitions.ts`（`check:tool-defs`，第 14 道闸）：`description`（工具级+参数级）里出现 `process`/`Date`/`os` 等环境量就红；禁「只在字符串/注释里提到」骗过 |
+| P1-35 静态/动态 system prompt 分块 + 模式指令走消息通道 | `agent/system-prompt.ts` 会话级指令与环境节分流（**会话内不变的**才进静态 system：core / 环境节 / 项目规范 / 按在场工具装配的模块，含静态的 `PLAN_PROMPT` 指引）+ 会变的（`date`、task 附注、动态上下文）走 `agent/context-block.ts`；**会变的模式状态不进 system**——`plan/mode` 只是 fold 自有字段（`session/fold.ts`），进模式后的提醒由 `session/scheduler/steps/plan-guard.ts` 的 nudge 文案走消息通道 |
+| P1-36 工具定义字节稳定（动态文案只出现在 tool result） | 运行时归因：`agent/cache-break.ts` 的 `perToolHashes`（description/parameters 拆两半判）+ 静态闸 `scripts/check-tool-definitions.ts`（`check:tool-defs`，第 14 道闸）：`description`（工具级+参数级）里出现 `process`/`Date`/`os` 等环境量就红；禁「只在字符串/注释里提到」骗过 |
 | P1-37 记忆 n-gram 检索 + 去重 | `search/gram.ts`（bigram + 单字）+ `search/derived-index.ts`（FTS5）+ `memory/essence-gate.ts` |
 | P1-38 记忆注入硬预算 | `agent/tools/memory.ts` 的 `MAX_RECALL_HITS`/`MAX_RECALL_CONTENT_CHARS` + 四类 `memoryType` |
 | P1-40 记忆写入安全区 | `memory/essence-gate.ts` 的 `transferableTo`（LLM 不可用 fail-closed）+ `memory/scrub.ts` |
@@ -427,10 +442,11 @@
 | P1-74 IDE/SDK 嵌入形态 | SDK 工厂 + 内存 session + 传输抽象分层 | ACP 与契约层（`ACP` 零命中） |
 | P1-77 就绪探针与状态恢复 | `protocol/src/client.ts` 握手前置 + `/watch` 的 `ready` 帧 + SSE `Last-Event-ID` | startup-ready 一次拉回 queue/current（重连后队列恢复） |
 
-### 真未实现（3 条）
+### 真未实现（4 条）
 
 | 条目 | 现状 |
 |---|---|
+| P1-34 分项 prompt 预算与定向截断 | 本仓有**两层硬上限**（`agent/context-block.ts` 的每块 4000 字符、`result-budget` 的工具结果统一字符预算）与**整体阈值**（`contextThresholdTokens` 超了走压缩），缺的正是「**按分项**（system / 工具 schema / 历史）各自配额、超了**只砍那一段**」这一层——今天超了只有「整体压缩」这一个动作。缺的前提是**量**：`daluo usage` 的 `overheadChars` 只覆盖静态 system 正文，工具 schema 体量读侧扣不掉。触发条件与判据见 `spec/token-meter.md` 的 `G1-36` 节（「在那之前加一张配额表就是没有消费方的旋钮」） |
 | P1-70 外部命令 hook | `hooks/decision-points.ts` 只是**进程内** cordis waterfall；settings 里的 `hooks:` 零命中 —— **生态面确实缺** |
 | P1-73 桌面端机制面 | `server/src/ui/` 只有三个文件（单页 Web UI）；多会话标签 / Cockpit / SideChat / Rewind / 语音整块不存在 |
 | P1-83 CI | `.github/workflows/` 只有 `pages.yml`；唯一自动闸是 `.husky/pre-commit`（CI 撤销是用户决定，非代码问题） |
