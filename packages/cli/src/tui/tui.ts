@@ -41,6 +41,7 @@ import { 写剪贴板文本 } from './clipboard.ts'
 import { 采纳教训 as 采纳教训动作, 会话目录Of } from './lessons-accept.ts'
 import { forkCurrent, rewindCurrent } from './branch.ts'
 import type { ModelSwitchResult, SwitchTarget, ThemeSwitchResult } from './panels.ts'
+import { 遮蔽提示 } from './permission-panel.ts'
 import { modelChoices, type DeclaredProvider, type ModelChoice, type ModelChoices, type ModelTarget } from './models.ts'
 import { fileIndex } from './file-index.ts'
 import { createPromptBridge, type PromptBridge } from './prompt.ts'
@@ -723,9 +724,15 @@ export async function tuiChat(argv: string[]): Promise<void> {
   const { unmount } = render(
     createTuiApp({
       meta: { model: 会话选择, plan: s.planMode, compact: s.compact, version: cliVersion() },
-      // 项目级设置里被忽略的键（`spec/settings.md` 作用域缺口段前置②）：不静默。
-      // `项目级忽略提示` 在空集上回 undefined，故 `filter` 一下就得到「零条 ⇒ 不印」。
-      bootNotices: [项目级忽略提示(s.projectSettings.被忽略)].filter((x): x is string => x !== undefined),
+      // 起手要说出口的话（两条）：
+      // ① 项目级设置里被忽略的键（`spec/settings.md` 作用域缺口段前置②）——不静默；
+      // ② 被别的规则整个覆盖的权限规则（`P1-08`）——「你写的这条 allow 永远不会生效」，
+      //    此前屏上任何地方都不说（用户以为写好了、实际还在被问）。只报**完全遮蔽**那条：
+      //    部分遮蔽是「这个工具没全免问」，进面板看得到就行，不该每次启动都拦一句。
+      bootNotices: [
+        项目级忽略提示(s.projectSettings.被忽略),
+        遮蔽提示(s.permissionShadows()),
+      ].filter((x): x is string => x !== undefined),
       // `/status` 的诚实答案（刀9）：会话 id / 事件日志落点 / 工作区——壳不自己推算，装配方给。
       // `home`（刀18）只为表头把长路径写成 `~/…`（`/status` 里仍是完整路径）。
       info: infoOf(),
@@ -766,6 +773,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
       // `/permissions`（刀69）：权限规则表与刀67 的会话账本（删/撤都在装配方那份状态上，壳只排版）
       permissionRules: s.permissionRules,
       permissionProofs: s.permissionProofs,
+      permissionShadows: s.permissionShadows,
       removePermissionRule: s.removePermissionRule,
       sessionGrants: s.sessionGrants,
       initialVim: 起手键位, // vim 按键模式（刀24）

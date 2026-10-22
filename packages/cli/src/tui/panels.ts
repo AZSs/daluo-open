@@ -28,7 +28,8 @@ import type { 确认选项 } from './prompt.ts'
 import type { TuiEntry } from './screen.ts'
 import type { SessionCompactBudget } from '@daluo/core'
 import { 可读根总览, 可读根删除回执, type ReadRootEntry, type RemoveReadRootResult } from '../read-roots.ts'
-import { 自证概览, 规则描述, type AuthorizationRow, type PermissionRule, type SessionGrants, type 规则自证 } from '@daluo/core/internal'
+import { 规则描述, type AuthorizationRow, type PermissionRule, type SessionGrants, type 规则自证 } from '@daluo/core/internal'
+import { 权限总览 } from './permission-panel.ts'
 
 /** 一条「写会话日志」类动作的结果：失败带原因（壳把它打进消息区，不静默）。 */
 export type WriteResult = { ok: true } | { ok: false; error: string }
@@ -144,6 +145,8 @@ export interface PanelActionDeps<Info extends SessionFace> {
   permissionRules: () => PermissionRule[]
   /** 每条规则的自证结果（`P1-04`）：与 `permissionRules()` 同序，逐条附在总览后面。 */
   permissionProofs: () => 规则自证[]
+  /** 规则遮蔽报告（`P1-08`）：`遮蔽检测` 算好的，面板只负责摆行。 */
+  permissionShadows: () => import('@daluo/core/internal').遮蔽[]
   removePermissionRule: (序号: number) => Promise<{ 移除: PermissionRule; 文件: string }>
   sessionGrants: SessionGrants
   /**
@@ -250,54 +253,6 @@ export interface PanelActions {
    * 带 `rm <序号>` 删设置里第 n 条（内存与盘一起删），带 `revoke <工具名>` 撤本会话的授予。
    */
   permissions: (args: string) => void
-}
-
-/**
- * `/permissions` 不带参数时那张总览（刀69）——抽成纯函数：**摆什么**能单独判，不必起 pty。
- *
- * 分两组，因为两者的**寿命**不同（一处跨会话、一处重启即消失），混成一张表用户就没法判断
- * 「我现在删掉的这条，明天还在不在」。空态也要说清「没有额外放行」——一片空白看起来像没查到。
- *
- * `自证`（`P1-04`）与 `规则` **同序**（下标对得上）：只给**写了 `examples` 的规则**附注
- * ——「总是允许」写出来的那类规则永远没有样例，逐条印「无自证」会把真正有信息的那几行埋掉。
- */
-export function 权限总览(
-  规则: readonly PermissionRule[],
-  授予: readonly AuthorizationRow[],
-  自证: readonly 规则自证[] = [],
-): string {
-  if (规则.length === 0 && 授予.length === 0) {
-    return [
-      '权限：除工作目录与当前档位之外，没有任何额外放行（既没有规则，也没有会话授予）。',
-      '加一条：确认条上选「总是允许（写进设置）」（写进 permission.rules）；撤一条：/permissions rm <序号>。',
-    ].join('\n')
-  }
-  const 段: string[] = [`权限：设置里 ${规则.length} 条规则，本会话 ${授予.length} 项授予（这些就是「不被再问」的东西）`, '']
-  if (规则.length > 0) {
-    段.push('跨会话（设置 `permission.rules`；删一条：/permissions rm <序号>）：')
-    规则.forEach((r, i) => {
-      const 证 = 自证[i]
-      段.push(`  ${i + 1}. ${规则描述(r)}${r.examples === undefined || 证 === undefined ? '' : ` · ${自证概览(证)}`}`)
-    })
-    const 失败 = 自证.filter((p) => p.results.some((x) => x.应当命中 !== x.实际命中))
-    if (失败.length > 0) {
-      段.push('', `⚠ ${失败.length} 条规则自证失败（样例说明的行为与规则实际行为不符：要么规则写宽了，要么样例写错了）`)
-    }
-  } else {
-    段.push('跨会话：没有规则（确认条上选「总是允许（写进设置）」会往这里加）')
-  }
-  段.push('')
-  if (授予.length > 0) {
-    段.push('本会话（重启即消失；撤销：/permissions revoke <工具名>）：')
-    for (const r of 授予) {
-      const 工具 = r.target.kind === 'tool' ? r.target.name : r.description
-      段.push(`  · ${工具}（${r.at === undefined ? '时刻未记' : r.at.slice(11, 19)} 批的）`)
-    }
-  } else {
-    段.push('本会话：没有授予（确认条上选「本会话总是允许」会加到这里）')
-  }
-  段.push('', '可读根另有 /allow-dir 单列（那是「能读哪里」，不是「什么不问」）。')
-  return 段.join('\n')
 }
 
 export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Info>): PanelActions {
@@ -572,7 +527,7 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
     // 账本里的 `known` 行是「没表过态的缺省行」（`listAuthorization` 为凑总数补的），这里只列真授予
     const 授予 = deps.sessionGrants.list().filter((r) => r.from !== 'known' && r.target.kind === 'tool' && r.allowed)
     if (词.length === 0) {
-      deps.pour(权限总览(规则, 授予, deps.permissionProofs()))
+      deps.pour(权限总览(规则, 授予, deps.permissionProofs(), deps.permissionShadows()))
       return
     }
     const [子命令, 参数] = 词

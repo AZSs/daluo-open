@@ -1033,6 +1033,54 @@ describe('permissionProofs（P1-04 规则自证）', () => {
 })
 
 /**
+ * **规则遮蔽报告**（`P1-08` 前半）：设置里同时有 `deny bash ← rm` 与 `allow bash ← rm -rf` 时，
+ * 后者**永远不会生效** —— 此前屏上任何地方都不说（本地判定在 `permission-shadow.test.ts`）。
+ *
+ * 这里钉的是**接线**：设置文件 → 解析 → 装配（工具声明 + 基点）→ `遮蔽检测` → 面板/起手提示拿到的话。
+ */
+describe('permissionShadows（P1-08 遮蔽检测）', () => {
+  it('★ 设置里那条死掉的 allow 被报出来，且序号与 `/permissions rm <序号>` 同一套', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const f = join(home, 'settings.json')
+    await saveSettings(f, setSetting(loadSettingsSync(f), SETTING_PERMISSION_RULES, [
+      { action: 'deny', tool: 'bash', prefix: 'rm' },
+      { action: 'allow', tool: 'bash', prefix: 'rm -rf' },
+    ]))
+    const s = await setupSession({ cwd, env: ENV, sessionId: 's1', configHome: home })
+    try {
+      const 遮蔽 = s.permissionShadows()
+      expect(遮蔽, 'deny 写在前面 ⇒ 后面那条 allow 是死的').toHaveLength(1)
+      expect(遮蔽[0]).toMatchObject({ 序号: 2, by序号: 1, 完全: true })
+      // 序号必须能直接喂给 rm（面板与回执都按 1-based 说）
+      await s.removePermissionRule(遮蔽[0]!.序号 - 1)
+      expect(s.permissionRules(), '删掉的正是那条死的 allow').toEqual([{ action: 'deny', tool: 'bash', prefix: 'rm' }])
+      expect(s.permissionShadows(), '删完立刻不再报（不缓存旧结论）').toEqual([])
+    } finally {
+      await s.assembly.close()
+      await s.decision.fiber.dispose()
+    }
+  })
+
+  it('★ 干净的表 ⇒ 空表（不误报：这是会让人去删一条还在生效的规则的那种错）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const f = join(home, 'settings.json')
+    await saveSettings(f, setSetting(loadSettingsSync(f), SETTING_PERMISSION_RULES, [
+      { action: 'deny', tool: 'bash', prefix: 'rm' },
+      { action: 'allow', tool: 'bash', prefix: 'npm test' },
+    ]))
+    const s = await setupSession({ cwd, env: ENV, sessionId: 's1', configHome: home })
+    try {
+      expect(s.permissionShadows()).toEqual([])
+    } finally {
+      await s.assembly.close()
+      await s.decision.fiber.dispose()
+    }
+  })
+})
+
+/**
  * **只读安全程序可配**（`P1-11`，2026-10-21）：设置里的 `permission.readOnlyPrograms`。
  *
  * 与 `permission.rules` 同一条链路（设置 → 装配 → policy），判据也照那条的做法：

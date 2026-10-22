@@ -265,3 +265,115 @@ export function 自证概览(自证: 规则自证): string {
     .join('；')
   return `自证失败：${详情}`
 }
+
+/** 一条被遮蔽的规则（`P1-08`）。 */
+export interface 遮蔽 {
+  /** 被覆盖的那条。 */
+  rule: PermissionRule
+  /** 它在表里的序号（1 起——与 `/permissions rm <序号>` 同一套编号，用户照着就能删）。 */
+  序号: number
+  /** 覆盖它的那条。 */
+  by: PermissionRule
+  by序号: number
+  /** `true` = **永远不会生效**；`false` = 只在 `by` 覆盖之外生效（被挖掉一块）。 */
+  完全: boolean
+  /** 人读一句（面板与起手提示**共用这一处**，不各拼一遍）。 */
+  说明: string
+}
+
+/**
+ * `S` 的域是否包含 `R` 的域。三种回答，**"判不了"必须能说出口**（与 `校验规则自证` 同一条纪律：
+ * 判不了就说判不了，不假装通过也不假装有遮蔽）。
+ *
+ * 前缀包含为什么用 `单条命中` 判而不再写一份：`prefix` 的匹配语义有两条反直觉纪律（分词歧义不命中、
+ * 多路径只覆盖一半不命中）。**若 `S` 命中「`R.prefix` 这个字符串」，那么任何以 `R.prefix` 开头的调用
+ * 也以 `S.prefix` 开头** ⇒ `R` 的整个域落在 `S` 里。反过来自己写一套「字符串是不是前缀」的比较，
+ * 就会与真正的匹配器分叉（那是第二份解析）。
+ */
+function 域包含(
+  S: PermissionRule,
+  R: PermissionRule,
+  meta: ToolMetadata | undefined,
+  基点: string,
+): '完全' | '判不了' | '否' {
+  if (S.tool !== '*' && S.tool !== R.tool) return '否'
+  if (R.tool === '*' && S.tool !== '*') return '否'
+  // 通配工具 + prefix：没有确定的匹配维度（同一个 prefix 对 shell 工具与路径工具含义不同）⇒ 判不了
+  if (S.tool === '*' && S.prefix !== undefined) return '判不了'
+  if (S.prefix === undefined) return '完全' // 整工具通吃 ⇒ R 的域必在其中
+  if (R.prefix === undefined) return '否' // R 更宽：只可能被"挖掉一块"，由调用方另判
+  if (meta === undefined) return '判不了'
+  if (meta.shell !== true && meta.pathScoped !== true) return '否' // R 本身没有维度（它一条都命中不了）
+  return 单条命中(S, {
+    toolName: R.tool,
+    meta,
+    input: meta.shell === true ? { command: R.prefix } : { path: R.prefix },
+    基点,
+  }) ? '完全' : '否'
+}
+
+/**
+ * **规则遮蔽检测**（`P1-08`）：告诉用户「你写的这条 allow 永远不会生效」。
+ *
+ * 为什么这是**表级**性质、`校验规则自证` 管不了：自证只判「这条规则的样例与它自己的行为是否一致」，
+ * 一句话都没提**别的规则**。而手写规则的现实是——`deny bash ← rm` 写在前面，用户后来又加了一条
+ * `allow bash ← rm -rf`（或反过来），四条规则里有一条是死的，**屏上任何地方都不会说**。
+ *
+ * 两条语义要分开报，因为它们要用户做的事不同：
+ * - **完全遮蔽**（域包含）：这条永远不会生效 ⇒ 要么删掉，要么放宽覆盖它的那条。
+ * - **部分遮蔽**：只在 `by` 之外生效 ⇒ 用户以为「这个工具免问了」，实际还有一段永远走拒绝。
+ *
+ * 三条按「不放大」方向的纪律：
+ * ① **deny 优先与书写顺序无关**：`allow` 被**任何**一条 `deny` 覆盖都算死，哪怕 deny 写在后面；
+ * ② **同态先命中**：`allow` 被更早的 `allow` 覆盖才算死（后来的那条轮不到它）；
+ * ③ **`deny` 不会被 `allow` 遮蔽**——deny 永远赢，所以「deny 被 allow 覆盖」不是遮蔽，
+ *    报出来只会让用户去删一条**还在生效**的规则（那是真的把安全面放宽）。这一条有判据钉着。
+ */
+export function 遮蔽检测(
+  rules: readonly PermissionRule[],
+  metaOf: (toolName: string) => ToolMetadata | undefined,
+  基点: string,
+): 遮蔽[] {
+  const out: 遮蔽[] = []
+  rules.forEach((R, i) => {
+    const meta = R.tool === '*' ? undefined : metaOf(R.tool)
+    // ① 完全遮蔽：R 的整个域被吃掉
+    for (let j = 0; j < rules.length; j += 1) {
+      if (j === i) continue
+      const S = rules[j]!
+      if (S.action === R.action) {
+        if (j > i) continue // 同态：只有更早的那条能吃掉它
+      } else if (!(S.action === 'deny' && R.action === 'allow')) {
+        continue // deny 永远不会被 allow 遮蔽（见纪律③）
+      }
+      if (域包含(S, R, meta, 基点) !== '完全') continue
+      const 因 = S.action === 'deny' && R.action === 'allow'
+        ? 'deny 优先（与书写顺序无关）'
+        : '同态先命中（更早的那条已经吃满了这个域）'
+      out.push({
+        rule: R,
+        序号: i + 1,
+        by: S,
+        by序号: j + 1,
+        完全: true,
+        说明: `被 #${j + 1}（${规则描述(S)}）整个覆盖 —— ${因}，这条永远不会生效`,
+      })
+      return
+    }
+    // ② 部分遮蔽：无前缀的 allow 被同工具的带前缀 deny 挖掉一块
+    if (R.action !== 'allow' || R.prefix !== undefined) return
+    const k = rules.findIndex((S, j) => j !== i && S.action === 'deny' && S.prefix !== undefined &&
+      (S.tool === R.tool || (S.tool === '*' && R.tool === '*')))
+    if (k < 0) return
+    const S = rules[k]!
+    out.push({
+      rule: R,
+      序号: i + 1,
+      by: S,
+      by序号: k + 1,
+      完全: false,
+      说明: `只在 #${k + 1}（${规则描述(S)}）之外生效 —— 那一段永远走拒绝，这个工具并没有全免问`,
+    })
+  })
+  return out
+}

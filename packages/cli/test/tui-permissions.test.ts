@@ -11,8 +11,9 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import type { AuthorizationRow, PermissionRule, SessionGrants, 规则自证 } from '@daluo/core/internal'
-import { panelActions, 权限总览, type PanelActionDeps } from '../src/tui/panels.ts'
+import type { AuthorizationRow, PermissionRule, SessionGrants, 规则自证, 遮蔽 } from '@daluo/core/internal'
+import { panelActions, type PanelActionDeps } from '../src/tui/panels.ts'
+import { 遮蔽提示, 权限总览 } from '../src/tui/permission-panel.ts'
 
 /** 摆几条规则（`permissionRules()` 的返回值形状）。 */
 const 规则 = (): PermissionRule[] => [
@@ -36,6 +37,7 @@ function 授予行(工具: string, at: string): AuthorizationRow {
 function 造面板(输入: {
   规则?: PermissionRule[]
   自证?: 规则自证[]
+  遮蔽?: 遮蔽[]
   授予?: AuthorizationRow[]
   删?: (序号: number) => Promise<{ 移除: PermissionRule; 文件: string }>
   撤?: (工具: string) => boolean
@@ -52,6 +54,7 @@ function 造面板(输入: {
     // 自证（P1-04）：壳只负责把它逐条附在规则后面，判定在 core。缺了这一项 `/permissions` 直接抛
     //（`as unknown as` 那道强转挡不住运行时——所以这里**必须显式给**，不能靠类型兜住）
     permissionProofs: () => 自证表,
+    permissionShadows: () => 输入.遮蔽 ?? [],
     removePermissionRule: 输入.删 ?? (async (序号: number) => {
       删过.push(序号)
       return { 移除: 规则表[序号]!, 文件: '/home/me/.config/daluo/settings.json' }
@@ -77,6 +80,59 @@ describe('/permissions（刀69）：看现在什么不被问', () => {
     expect(屏, '★ 本会话那一组：工具名 + 批的时刻').toContain('read_file（09:31:02 批的）')
     expect(屏, '两组寿命不同，必须分开写').toContain('重启即消失')
     expect(屏, '可读根不是「什么不问」，别混进来').toContain('/allow-dir')
+  })
+
+  it('★ 规则被别的规则覆盖 ⇒ 逐条带序号摆出来（此前「我写了 allow 为什么还问」没人回答）', () => {
+    const { 面板, 文字 } = 造面板({
+      遮蔽: [
+        {
+          rule: { action: 'allow', tool: 'bash', prefix: 'rm -rf' },
+          序号: 3,
+          by: { action: 'deny', tool: 'bash', prefix: 'rm' },
+          by序号: 2,
+          完全: true,
+          说明: '被 #2（deny bash ← rm）整个覆盖 —— deny 优先（与书写顺序无关），这条永远不会生效',
+        },
+        {
+          rule: { action: 'allow', tool: 'write_file' },
+          序号: 4,
+          by: { action: 'deny', tool: 'write_file', prefix: '/etc' },
+          by序号: 1,
+          完全: false,
+          说明: '只在 #1（deny write_file ← /etc）之外生效 —— 那一段永远走拒绝',
+        },
+      ],
+    })
+    面板.permissions('')
+    const 屏 = 文字()
+    expect(屏, '★ 先说清有几条（不是一条一句流水账）').toContain('⚠ 2 条规则被别的规则覆盖')
+    expect(屏, '★ 逐条：序号 + 规则本身 + 被谁覆盖').toContain('#3 allow bash ← rm -rf：被 #2（deny bash ← rm）整个覆盖')
+    expect(屏, '部分遮蔽也要说（「这个工具没全免问」）').toContain('#4 allow write_file：只在 #1')
+    expect(屏, '序号与 `rm <序号>` 同一套编号，照着就能删').toContain('/permissions rm <序号>')
+  })
+
+  it('没有遮蔽 ⇒ 一个字都不多说（不摆一个空的 ⚠ 段）', () => {
+    const { 面板, 文字 } = 造面板()
+    面板.permissions('')
+    expect(文字()).not.toContain('被别的规则覆盖')
+  })
+
+  it('★ 起手提示只报**完全遮蔽**：部分遮蔽进面板看，不该每次启动都拦一句', () => {
+    const 完全: import('@daluo/core/internal').遮蔽 = {
+      rule: { action: 'allow', tool: 'bash', prefix: 'rm -rf' }, 序号: 2,
+      by: { action: 'deny', tool: 'bash', prefix: 'rm' }, by序号: 1, 完全: true,
+      说明: '被 #1（deny bash ← rm）整个覆盖 —— deny 优先（与书写顺序无关），这条永远不会生效',
+    }
+    const 部分 = { ...完全, 序号: 3, 完全: false, 说明: '只在 #1（deny bash ← rm）之外生效 —— 那一段永远走拒绝' }
+    const 句 = 遮蔽提示([完全])
+    expect(句, '★ 说清「永远不会生效」并指路').toContain('1 条永远不会生效')
+    expect(句).toContain('/permissions')
+    expect(遮蔽提示([部分]), '只有部分遮蔽 ⇒ 不起手提示').toBeUndefined()
+    expect(遮蔽提示([])).toBeUndefined()
+    // 多条时只说第一条 + 余量（起手一句话，不是清单）
+    const 句2 = 遮蔽提示([完全, { ...完全, 序号: 4, by序号: 2 }])
+    expect(句2).toContain('2 条永远不会生效')
+    expect(句2).toContain('还有 1 条')
   })
 
   it('空态说清「没有额外放行」并给出加/删两条路（一片空白看起来像没查到）', () => {

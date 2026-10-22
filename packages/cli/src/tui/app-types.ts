@@ -212,6 +212,7 @@ export interface TuiAppProps {
   permissionRules: () => PermissionRule[]
   /** 每条规则的**自证结果**（`P1-04`）：与 `permissionRules()` 同序（下标对得上即可逐条附注）。 */
   permissionProofs: () => 规则自证[]
+  permissionShadows: () => import('@daluo/core/internal').遮蔽[]
   removePermissionRule: (序号: number) => Promise<{ 移除: PermissionRule; 文件: string }>
   sessionGrants: SessionGrants
   /**
