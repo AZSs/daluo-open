@@ -14,6 +14,12 @@
 - **压缩前的模型可见预警**（issue #2 后半）：水位越过阈值的 90%（`CONTEXT_WARN_RATIO`）时，
   经 `context/injected` 给模型一段**静态**提示，让它先把要紧的东西落盘。静态是为了不去重失败
   ——动态数字会让每一轮都判成「没注入过」，于是每轮注入、每轮重算缓存前缀。
+- **`response_format` 开关**（`DALUO_LLM_RESPONSE_FORMAT` / 设置 `llm.responseFormat`）：三档
+  `off`（缺省，不发这个键）/ `structured`（只给显式要 JSON 的旁路：guardian、auto-memory、
+  `completeStructured`）/ `always`（所有请求都发，代价是主循环正文被强制成 JSON）。
+  **缺省关**：真网关实测 24 次（各 12 次）基线零破坏、收益也测不出来 ⇒ 按 opt-in 登记表的口径
+  等「工具参数走样」有量级信号再开。开了但 prompt 里没有 `json` 字样时**一个请求都不发**，
+  直接报 `config` 错并指路（上游会 400，自动补 prompt 会改用户输入还废掉缓存前缀）。
 
 ### Fixed
 

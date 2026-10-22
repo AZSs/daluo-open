@@ -4,7 +4,7 @@
  */
 
 import type { RunStopReason } from '@daluo/core'
-import { classifyLlmError, isLlmError, LlmToolArgsError } from '@daluo/core/internal'
+import { classifyLlmError, isLlmError, LlmResponseFormatError, LlmToolArgsError } from '@daluo/core/internal'
 
 import { EXIT } from './exit-codes.ts'
 
@@ -157,6 +157,16 @@ function classifyKind(error: unknown): Omit<ClassifiedCliError, 'retryable'> {
   // （比如把一个路径写成 `DALUO_LLM_xxx`），按文案匹配会被下一条误认成 config 错。
   if (error instanceof CliUsageError) {
     return { kind: 'usage', exitCode: EXIT.input }
+  }
+  // 结构化输出开关的搭配错（2026-10-22）：开了 `response_format` 但 prompt 里没有 json 字样
+  // ⇒ 上游必 400。**必须排在下面那条文案匹配之前**——它的 message 里带着 `DALUO_LLM_RESPONSE_FORMAT`
+  // 这个名字，落进「缺 DALUO_LLM_* 配置」那支会给出「配 BASE_URL/API_KEY/MODEL 三项」的误导 hint。
+  if (error instanceof LlmResponseFormatError) {
+    return {
+      kind: 'config',
+      exitCode: EXIT.config,
+      hint: '把 DALUO_LLM_RESPONSE_FORMAT（或设置 llm.responseFormat）设回 off，或在 prompt 里说明希望的 JSON 形状。',
+    }
   }
   // config：LLM env schema（loadLlmConfig zod parse）缺/非法 DALUO_LLM_*
   if (text.includes('DALUO_LLM_')) {

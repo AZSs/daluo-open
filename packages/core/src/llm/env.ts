@@ -16,6 +16,14 @@ export interface LlmGenerationParams {
   maxTokens?: number
   temperature?: number
   toolChoice?: 'none' | 'auto' | 'required'
+  /**
+   * **调用级**的结构化输出要求（`spec/llm-transport.md` 演进「`response_format` 开关」）。
+   *
+   * 语义只有半个：这里说「这次调用想要 JSON」，**发不发**由配置面的 `responseFormatMode` 定
+   * （`off` 一律不发、`structured` 只发调用级要求的、`always` 全发）。两处分开是刻意的——
+   * 调用方知道「我要结构化」，「用户愿不愿意为整个 run 承担 content 变 JSON」只有配置知道。
+   */
+  responseFormat?: 'json_object'
 }
 
 /** 环境变量 schema（私有）。LlmConfig 由它 transform 派生，单一来源。 */
@@ -80,6 +88,23 @@ const EnvSchema = z.object({
    */
   DALUO_LLM_MAX_TOKENS: z.coerce.number().int().min(1).optional(),
   DALUO_LLM_TEMPERATURE: z.coerce.number().min(0).max(2).optional(),
+  /**
+   * **结构化输出开关**（`response_format`，`spec/llm-transport.md` 演进「`response_format` 开关」，2026-10-22）。
+   *
+   * 三档，缺省 `off`（一个字节都不发——与改动前逐字等价）：
+   * - `off`：不发。**总开关**：即使调用级显式要求也不发（用户说关就关）。
+   * - `structured`：只给**显式要求结构化**的调用发（`completeStructured`：guardian / auto-memory /
+   *   council 席位）。主循环不受影响 ⇒ 助手正文仍是人话。
+   * - `always`：所有请求都发。**代价如实记**：`content` 会被上游强制成 JSON，于是纯文本轮的回答
+   *   在会话里就是一段 JSON 串（工具轮不受影响：照常返回 `tool_calls`）。
+   *
+   * **为什么做成开关而不是默认开**：①上游（DeepSeek 系）要求 prompt 里必须出现 `json` 字样，
+   * 否则直接 400——这是**调用方的 prompt 责任**，不能由我们在 system 里硬塞一句（那是污染缓存前缀）；
+   * ②实测（2026-10-22，同一网关 24 次带 tools 的请求）不带这个参数时工具参数**零破坏**，
+   * 没有基线失败可修 ⇒ 默认开等于为一个测不出收益的东西改所有会话的请求体；
+   * ③它有已知副作用（空 `content` 概率、正文变 JSON），必须由知道代价的人开。
+   */
+  DALUO_LLM_RESPONSE_FORMAT: z.enum(['off', 'structured', 'always']).optional(),
 }).transform((env) => {
   const out: {
     baseUrl: string
@@ -101,6 +126,12 @@ const EnvSchema = z.object({
      * ——配置面上放它等于铺一个没人设的空壳。
      */
     generation?: Pick<LlmGenerationParams, 'maxTokens' | 'temperature'>
+    /**
+     * 结构化输出档（`DALUO_LLM_RESPONSE_FORMAT`）。**缺省不出现这个键** ⇒ 与改动前逐字等价，
+     * 既有 `toEqual` 三键判据不破。`off` 与「不设」在行为上等价，但**设了 `off` 会写进来**——
+     * 「用户显式关掉」与「从没设过」是两件事，读侧（诊断/设置面板）要分得开。
+     */
+    responseFormatMode?: 'off' | 'structured' | 'always'
   } = {
     baseUrl: env.DALUO_LLM_BASE_URL,
     apiKey: env.DALUO_LLM_API_KEY,
@@ -122,6 +153,8 @@ const EnvSchema = z.object({
   if (env.DALUO_LLM_MAX_TOKENS !== undefined) generation.maxTokens = env.DALUO_LLM_MAX_TOKENS
   if (env.DALUO_LLM_TEMPERATURE !== undefined) generation.temperature = env.DALUO_LLM_TEMPERATURE
   if (Object.keys(generation).length > 0) out.generation = generation
+  // 结构化输出档：设过就写（含显式 `off`——「显式关」与「没设过」要分得开，见类型注释）
+  if (env.DALUO_LLM_RESPONSE_FORMAT !== undefined) out.responseFormatMode = env.DALUO_LLM_RESPONSE_FORMAT
   const fallback = (env.DALUO_LLM_FALLBACK_MODELS ?? '')
     .split(',')
     .map((s) => s.trim())

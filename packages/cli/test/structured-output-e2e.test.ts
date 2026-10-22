@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -32,9 +32,16 @@ afterEach(async () => {
 })
 
 /** 起 mock LLM（独立进程）；就绪由它 stdout 那行确定。 */
-async function startMockLlm(mode: 'text' | 'tool' | 'tool-then-text' | 'bad-tool-args'): Promise<{ port: number; close: () => Promise<void> }> {
+async function startMockLlm(
+  mode: 'text' | 'tool' | 'tool-then-text' | 'bad-tool-args',
+  /** 可选：把每次收到的请求体记到这个文件（`MOCK_LLM_RECORD`，见 fixtures 文件头）。 */
+  record?: string,
+): Promise<{ port: number; close: () => Promise<void> }> {
   const script = resolve(import.meta.dirname, 'fixtures', 'mock-llm.mjs')
-  const child: ChildProcess = spawn(process.execPath, [script, mode], { stdio: ['ignore', 'pipe', 'pipe'] })
+  const child: ChildProcess = spawn(process.execPath, [script, mode], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: record === undefined ? process.env : { ...process.env, MOCK_LLM_RECORD: record },
+  })
   const port = await new Promise<number>((resolvePort, rejectPort) => {
     let buf = ''
     const timer = setTimeout(() => rejectPort(new Error(`mock-llm(${mode}) 没在 10s 内就绪：${buf}`)), 10_000)
@@ -413,4 +420,109 @@ describe('--output-format json：模型吐非法工具参数 ⇒ code=model-outp
       await mock.close()
     }
   }, 90_000)
+})
+
+/**
+ * 结构化输出开关（`DALUO_LLM_RESPONSE_FORMAT` / 设置 `llm.responseFormat`，
+ * `spec/llm-transport.md` 演进「response_format 开关」）。
+ *
+ * 判据看的是 **mock 真收到的请求体**——「配置读进来了」与「线上真发了」是两件事，
+ * 中间还有 `resolveLlmEnv` 的逐键枚举、`mergeGeneration`、`resolveResponseFormat` 三道，
+ * 任何一道断了都只有抓体才看得出来（本仓 `resolveLlmEnv` 的注释原话：漏一个键那个旋钮就是空壳）。
+ */
+describe('结构化输出开关：配置真的改变线上请求体', () => {
+  /** 读 mock 记下的请求体（每行一次请求）。 */
+  async function readBodies(file: string): Promise<Record<string, unknown>[]> {
+    const text = await readFile(file, 'utf8').catch(() => '')
+    return text.split('\n').filter((l) => l !== '').map((l) => (JSON.parse(l) as { body: Record<string, unknown> }).body)
+  }
+
+  it('★ 缺省（不设）⇒ 请求体里没有 response_format（阴性对照：别把它修成「永远都发」）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const rec = join(await tempDir(), 'req.jsonl')
+    const mock = await startMockLlm('text', rec)
+    try {
+      const r = runCliCapture(cwd, home, ['run', '把结果按 json 给我', '--trust'], {
+        DALUO_LLM_BASE_URL: `http://127.0.0.1:${mock.port}/v1`,
+        DALUO_LLM_API_KEY: 'x',
+        DALUO_LLM_MODEL: 'm',
+      })
+      expect(r.status, r.stderr.slice(-300)).toBe(0)
+      const bodies = await readBodies(rec)
+      expect(bodies.length, 'mock 至少要收到一次请求').toBeGreaterThan(0)
+      expect(bodies[0]).not.toHaveProperty('response_format')
+    } finally {
+      await mock.close()
+    }
+  }, 120_000)
+
+  it('★ always ⇒ 主循环的请求体带上 { type: "json_object" }（env 一路透到线上）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const rec = join(await tempDir(), 'req.jsonl')
+    const mock = await startMockLlm('text', rec)
+    try {
+      const r = runCliCapture(cwd, home, ['run', '把结果按 json 给我', '--trust'], {
+        DALUO_LLM_BASE_URL: `http://127.0.0.1:${mock.port}/v1`,
+        DALUO_LLM_API_KEY: 'x',
+        DALUO_LLM_MODEL: 'm',
+        DALUO_LLM_RESPONSE_FORMAT: 'always',
+      })
+      expect(r.status, r.stderr.slice(-300)).toBe(0)
+      const bodies = await readBodies(rec)
+      expect(bodies[0], 'always 档：主循环也要发').toHaveProperty('response_format', { type: 'json_object' })
+    } finally {
+      await mock.close()
+    }
+  }, 120_000)
+
+  it('★ structured ⇒ 主循环**不发**（旁路才发）：助手正文因此仍是人话', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const rec = join(await tempDir(), 'req.jsonl')
+    const mock = await startMockLlm('text', rec)
+    try {
+      const r = runCliCapture(cwd, home, ['run', '把结果按 json 给我', '--trust'], {
+        DALUO_LLM_BASE_URL: `http://127.0.0.1:${mock.port}/v1`,
+        DALUO_LLM_API_KEY: 'x',
+        DALUO_LLM_MODEL: 'm',
+        DALUO_LLM_RESPONSE_FORMAT: 'structured',
+      })
+      expect(r.status, r.stderr.slice(-300)).toBe(0)
+      const bodies = await readBodies(rec)
+      expect(bodies[0], 'structured 档不该动主循环').not.toHaveProperty('response_format')
+    } finally {
+      await mock.close()
+    }
+  }, 120_000)
+
+  it('★ 设置文件也能开（`llm.responseFormat`），且**压过** env（与 compaction.* 同一层级）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const rec = join(await tempDir(), 'req.jsonl')
+    // 用户级设置：off 覆盖 env 的 always ⇒ 体里不该有 response_format。
+    // 路径按 `userConfigDir` 的规则（XDG 未设 ⇒ `$HOME/.config/daluo/settings.json`），
+    // **不是** `$HOME/settings.json`——第一版就写错在那里，判据当场红（这正是「别猜路径」的用处）。
+    await mkdir(join(home, '.config', 'daluo'), { recursive: true })
+    await writeFile(
+      join(home, '.config', 'daluo', 'settings.json'),
+      JSON.stringify({ version: 1, values: { 'llm.responseFormat': 'off' } }),
+      'utf8',
+    )
+    const mock = await startMockLlm('text', rec)
+    try {
+      const r = runCliCapture(cwd, home, ['run', '把结果按 json 给我', '--trust'], {
+        DALUO_LLM_BASE_URL: `http://127.0.0.1:${mock.port}/v1`,
+        DALUO_LLM_API_KEY: 'x',
+        DALUO_LLM_MODEL: 'm',
+        DALUO_LLM_RESPONSE_FORMAT: 'always',
+      })
+      expect(r.status, r.stderr.slice(-300)).toBe(0)
+      const bodies = await readBodies(rec)
+      expect(bodies[0], '设置说 off 就是 off（设置优先于 env）').not.toHaveProperty('response_format')
+    } finally {
+      await mock.close()
+    }
+  }, 120_000)
 })

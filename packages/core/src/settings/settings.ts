@@ -142,6 +142,16 @@ export const SETTING_COMPACTION_BUFFER_TOKENS = 'compaction.bufferTokens'
 /** 摘要来源（替代 `DALUO_SESSION_LLM_SUMMARY`）：`on` = LLM 摘要，缺省规则摘要。 */
 export const SETTING_COMPACTION_LLM_SUMMARY = 'compaction.llmSummary'
 
+/**
+ * **结构化输出档**（`off` / `structured` / `always`，2026-10-22）：`response_format` 的开关。
+ *
+ * 为什么给设置面而不是只给 env：它是个**按人**的口味（同一个仓库，有人要 JSON 便于机器接管，
+ * 有人要人话），不是项目属性。反过来它也**不许进项目级白名单**——仓库带进来的文件不该改
+ * 「请求长什么样」（`settings-schema.ts` 的 `可项目级键` 注释里已经把 `llm.*` 列进禁入清单）。
+ * 语义与 `DALUO_LLM_RESPONSE_FORMAT` 逐字相同（层级：设置 > env > 项目 .env）。
+ */
+export const SETTING_LLM_RESPONSE_FORMAT = 'llm.responseFormat'
+
 /** 保留条数的下限（小于它等于把会话历史清空——连当前任务书都留不住）。 */
 export const COMPACTION_KEEP_MESSAGES_MIN = 3
 /** 保留 token 与输出预留的下限（比这更小装不下「当前这一步」）。 */

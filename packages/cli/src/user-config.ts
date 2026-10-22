@@ -32,7 +32,16 @@ export {
 } from '@daluo/core/internal'
 
 // 本文件的 `resolveLlmEnv` 要用它们（re-export 不把名字带进本作用域）
-import { activeProvider, configFilePath, loadUserConfig, userConfigDir } from '@daluo/core/internal'
+import {
+  activeProvider,
+  configFilePath,
+  globalSettingsFile,
+  loadSettingsSync,
+  loadUserConfig,
+  SETTING_LLM_RESPONSE_FORMAT,
+  stringSetting,
+  userConfigDir,
+} from '@daluo/core/internal'
 
 export interface ResolveLlmEnvInput {
   cwd: string
@@ -72,6 +81,8 @@ export async function resolveLlmEnv(input: ResolveLlmEnvInput): Promise<{
   /** 生成参数（spec/llm-transport.md「请求体生成参数」演进节，`G7-03`）：只从 env/.env 取。 */
   DALUO_LLM_MAX_TOKENS?: string
   DALUO_LLM_TEMPERATURE?: string
+  /** 结构化输出档（off / structured / always）：用户级设置优先，env/.env 兜底。 */
+  DALUO_LLM_RESPONSE_FORMAT?: string
 }> {
   const configHome = input.configHome ?? userConfigDir(input.processEnv)
   const user = await loadUserConfig(configFilePath(configHome))
@@ -97,6 +108,8 @@ export async function resolveLlmEnv(input: ResolveLlmEnvInput): Promise<{
     /** 生成参数（输出侧）：只从 env/.env 取，用户配置不存它们。 */
     DALUO_LLM_MAX_TOKENS?: string
     DALUO_LLM_TEMPERATURE?: string
+    /** 结构化输出档（用户级设置 > env > .env——见下面赋值处的理由）。 */
+    DALUO_LLM_RESPONSE_FORMAT?: string
   } = {}
   // **唯一规则**：用户配置那一层取**当前提供方**（activeProvider 一个函数说了算）；
   // 显式点名了 `providerId` 就是那家（跨家切换的唯一入口，找不到 ⇒ 当没有，走 env/.env 兜底）
@@ -140,5 +153,21 @@ export async function resolveLlmEnv(input: ResolveLlmEnvInput): Promise<{
   const temperature = input.processEnv.DALUO_LLM_TEMPERATURE ?? dotenv.DALUO_LLM_TEMPERATURE
   if (maxTokens !== undefined) out.DALUO_LLM_MAX_TOKENS = maxTokens
   if (temperature !== undefined) out.DALUO_LLM_TEMPERATURE = temperature
+  /**
+   * 结构化输出开关（`spec/llm-transport.md` 演进「response_format 开关」，2026-10-22）。
+   *
+   * **层级：用户级设置 > process.env > 项目 .env**——与 `compaction.*` 那几个旋钮同一口径
+   * （设置 > env > 缺省）：设置文件是「持久 + 可发现 + 可审计」的那一面，env 是临时覆盖的**下位**。
+   *
+   * **只读用户级那份**：`llm.*` 不在 `可项目级键` 白名单里（`settings-schema.ts` 写明了理由——
+   * 项目级设置是仓库带进来的内容，`git pull` 就能改你「请求长什么样」，那是必须默认拒绝的）。
+   * `create: false`：读不到就当没设，绝不因为读配置而在用户家目录外造文件。
+   */
+  const 设置里的档 = stringSetting(
+    loadSettingsSync(globalSettingsFile(configHome, { create: false })),
+    SETTING_LLM_RESPONSE_FORMAT,
+  )
+  const responseFormat = 设置里的档 ?? input.processEnv.DALUO_LLM_RESPONSE_FORMAT ?? dotenv.DALUO_LLM_RESPONSE_FORMAT
+  if (responseFormat !== undefined) out.DALUO_LLM_RESPONSE_FORMAT = responseFormat
   return out
 }
