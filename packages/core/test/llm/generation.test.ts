@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@daluo/cordis'
 import { guardianReview } from '../../src/agent/guardian.ts'
 import { AgentRunner } from '../../src/agent/runner.ts'
-import { LlmClient } from '../../src/llm/client.ts'
+import { LlmClient, LlmResponseFormatError, resolveResponseFormat } from '../../src/llm/client.ts'
 import { loadLlmConfig, type LlmConfig } from '../../src/llm/env.ts'
 import { SUMMARY_INSTRUCTION } from '../../src/session/compact-prompt.ts'
 import { EventLog } from '../../src/session/event-log.ts'
@@ -214,5 +214,91 @@ describe('env 旋钮（DALUO_LLM_MAX_TOKENS / DALUO_LLM_TEMPERATURE）', () => {
     expect(() => loadLlmConfig({ ...validEnv, DALUO_LLM_MAX_TOKENS: '0' })).toThrow()
     expect(() => loadLlmConfig({ ...validEnv, DALUO_LLM_TEMPERATURE: '3' })).toThrow()
     expect(() => loadLlmConfig({ ...validEnv, DALUO_LLM_TEMPERATURE: 'hot' })).toThrow()
+  })
+})
+
+/**
+ * 结构化输出开关（`spec/llm-transport.md` 演进「response_format 开关」，2026-10-22）。
+ *
+ * 三档的边界是**谁有权决定发这个键**：`off` 谁都不发（压过调用级）、`structured` 只发调用级要求的、
+ * `always` 全发。判据一律看**线上体**——「内部算对了但没写上去」和「写了个伪值」只有抓体看得出来。
+ */
+describe('结构化输出开关（response_format）', () => {
+  const withMode = (mode: 'off' | 'structured' | 'always'): LlmConfig => ({ ...base, responseFormatMode: mode })
+
+  it('★ 缺省（config 里没有这个键）⇒ 体里不出现 response_format（与改动前逐字节等价）', async () => {
+    const { llm, bodies } = bodyLlm()
+    await llm.complete([{ role: 'user', content: '说个 json 吧' }])
+    expect(bodies[0]).not.toHaveProperty('response_format')
+  })
+
+  it('★ off 压过调用级要求（用户说关就关，调用方无权越界）', async () => {
+    const { llm, bodies } = bodyLlm(withMode('off'))
+    await llm.complete([{ role: 'user', content: '说个 json 吧' }], { responseFormat: 'json_object' })
+    expect(bodies[0]).not.toHaveProperty('response_format')
+  })
+
+  it('★ structured：调用级要了才发，主循环（没要）一个字节都不多', async () => {
+    const { llm, bodies } = bodyLlm(withMode('structured'))
+    await llm.complete([{ role: 'user', content: '说个 json 吧' }], { responseFormat: 'json_object' })
+    await llm.complete([{ role: 'user', content: '随便聊聊' }])
+    expect(bodies[0], '调用级要了 ⇒ 要发').toHaveProperty('response_format', { type: 'json_object' })
+    expect(bodies[1], '主循环没要 ⇒ 不许发（否则正文会被强制成 JSON）').not.toHaveProperty('response_format')
+  })
+
+  it('★ always：谁都没要也发（主循环的正文因此会变成 JSON 串，这是用户显式选的代价）', async () => {
+    const { llm, bodies } = bodyLlm(withMode('always'))
+    await llm.complete([{ role: 'user', content: '把结果按 json 给我' }])
+    expect(bodies[0]).toHaveProperty('response_format', { type: 'json_object' })
+  })
+
+  it('★ 要发但 prompt 里没有 json 字样 ⇒ fail loud 且**一个请求都不发**（上游必 400，不白跑）', async () => {
+    const { llm, bodies } = bodyLlm(withMode('always'))
+    await expect(llm.complete([{ role: 'user', content: '写一句话' }])).rejects.toBeInstanceOf(LlmResponseFormatError)
+    expect(bodies.length, '拦在本地：不许发出去等上游回 400').toBe(0)
+  })
+
+  it('json 字样出现在任何 role 上都算过（与上游判据一致：整份 prompt 里出现过）', async () => {
+    const { llm, bodies } = bodyLlm(withMode('always'))
+    await llm.complete([
+      { role: 'system', content: '输出 JSON' },
+      { role: 'user', content: '写一句话' },
+    ])
+    expect(bodies.length).toBe(1)
+  })
+
+  it('★ 真消费方：guardian 在 structured 档下带上 response_format（旁路真的接上了）', async () => {
+    const bodies: Record<string, unknown>[] = []
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(init.body as string) as Record<string, unknown>)
+      return new Response(
+        JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '{"outcome":"approve","reason":"安全"}' } }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    }) as unknown as typeof fetch
+    const verdict = await guardianReview(new LlmClient(withMode('structured'), fetchMock), 'bash', { command: 'ls' })
+    expect(verdict.outcome).toBe('approve')
+    expect(bodies[0], 'completeStructured 是「本来就要 JSON」的调用，structured 档该放行').toHaveProperty(
+      'response_format',
+      { type: 'json_object' },
+    )
+  })
+
+  it('★ resolveResponseFormat 的四组合（纯函数，判据不问网络）', () => {
+    expect(resolveResponseFormat(undefined, 'json_object')).toBeUndefined()
+    expect(resolveResponseFormat('off', 'json_object')).toBeUndefined()
+    expect(resolveResponseFormat('structured', undefined)).toBeUndefined()
+    expect(resolveResponseFormat('structured', 'json_object')).toBe('json_object')
+    expect(resolveResponseFormat('always', undefined)).toBe('json_object')
+  })
+
+  it('★ env 旋钮：三档解析进 config，非法值 fail loud，缺省不出现这个键', () => {
+    const validEnv = { DALUO_LLM_BASE_URL: 'https://x/v1', DALUO_LLM_API_KEY: 'k', DALUO_LLM_MODEL: 'm' }
+    expect(loadLlmConfig({ ...validEnv, DALUO_LLM_RESPONSE_FORMAT: 'structured' }).responseFormatMode).toBe('structured')
+    expect(loadLlmConfig({ ...validEnv, DALUO_LLM_RESPONSE_FORMAT: 'always' }).responseFormatMode).toBe('always')
+    // 显式 off 要写进来（「显式关」与「没设过」是两件事，诊断面要分得开）
+    expect(loadLlmConfig({ ...validEnv, DALUO_LLM_RESPONSE_FORMAT: 'off' }).responseFormatMode).toBe('off')
+    expect(loadLlmConfig(validEnv)).not.toHaveProperty('responseFormatMode')
+    expect(() => loadLlmConfig({ ...validEnv, DALUO_LLM_RESPONSE_FORMAT: 'on' })).toThrow()
   })
 })

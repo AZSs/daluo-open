@@ -84,7 +84,14 @@ function reviewPrompt(toolName: string, input: unknown): string {
 
 /** 审查（LLM 失败抛错，由调用方走断路器 fail-closed）；`temperature: 0`——安全门要**可复现**（同一输入两次不该得不同裁决，spec/llm-transport.md「请求体生成参数」演进节）。 */
 export async function guardianReview(llm: LlmClient, toolName: string, input: unknown): Promise<GuardianAssessment> {
-  const res = await llm.complete([{ role: 'user', content: reviewPrompt(toolName, input) }], { temperature: 0 })
+  // `responseFormat` 是**调用级要求**（`spec/llm-transport.md` 演进「response_format 开关」）：
+  // 这次调用的产物本来就只要那段 JSON，所以说「我要结构化」是名副其实的。**发不发仍由配置定**
+  // （`off` 一律不发、`structured` 采用它、`always` 全发）——安全门无权绕开用户的总开关。
+  // prompt 里本来就写着「只输出 JSON」⇒ 上游「必须含 json 字样」的前置天然满足。
+  const res = await llm.complete([{ role: 'user', content: reviewPrompt(toolName, input) }], {
+    temperature: 0,
+    responseFormat: 'json_object',
+  })
   /**
    * **判定走 schema**（R12；spec/llm-structured.md 决策 6）。改前这里是：
    *

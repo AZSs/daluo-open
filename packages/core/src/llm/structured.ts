@@ -228,6 +228,14 @@ export async function completeStructured<T>(
     const response = await llm.complete(本轮, {
       ...(opts.model !== undefined ? { model: opts.model } : {}),
       ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+      /**
+       * **调用级要求**（`spec/llm-transport.md` 演进「response_format 开关」）：上面这段活本来就是
+       * 「给我合法 JSON」，所以这里说「我这次要结构化」是名副其实的。
+       *
+       * 但**发不发由配置定**（`resolveResponseFormat`）：`off` 一律不发（用户说关就关）、
+       * `structured` 才采用这个要求、`always` 全部发。调用方不该也无法绕开用户的总开关。
+       */
+      responseFormat: 'json_object',
     })
     const 解 = parseStructured(response.content, opts.schema)
     if (解.ok) return { value: 解.value, response }

@@ -154,6 +154,17 @@ export const 默认关闭的面: readonly OptIn记载[] = [
     触发条件: '拿到一个 Anthropic 形状（或其网关透传）的端点并实测「开断点后 `cachedTokens > 0`」之后 —— 在那之前缺省关，因为对自动缓存的那几家插它没有收益。',
   },
   {
+    面: 'DALUO_LLM_RESPONSE_FORMAT',
+    开了才有什么:
+      '给请求体加 `response_format: {type:"json_object"}`：`structured` 只作用于「本来就要 JSON」的旁路调用（guardian / auto-memory / council），`always` 连主循环一起发（助手正文会被上游强制成 JSON）',
+    消费方:
+      '想让工具参数更稳的部署（宿主侧解析 `tool_calls` 的场景）。缺省**没有任何部署打开**——实测（2026-10-22，同一网关 24 次带 tools 请求）不开它时工具参数零破坏，收益测不出来，而代价（空 `content` 概率、正文变 JSON、prompt 必须含 json 字样）是确定的',
+    证据: '只有测试证据',
+    落点: 'spec/llm-transport.md',
+    触发条件:
+      '出现「工具参数走样」的真实高频样本（≥ 每百次一次）并量到开启后确实下降之后 —— 在那之前缺省关。开的时候先只开 `structured`（主循环不受影响），确认旁路四个消费者都正常再考虑 `always`。',
+  },
+  {
     面: 'DALUO_SESSION_LLM_SUMMARY',
     开了才有什么: '自动压缩改用 LLM 写摘要（不再 200 字截断）：被折叠的那段历史因此能被真正读懂；缺省规则摘要',
     消费方: '自动压缩的五个产品入口（run / chat / tui / mcp / serve 的预算路径），只是缺省**没有**任何部署打开它 —— 想「压过的历史仍然读得懂」的部署才开（手动 `/compact` 与本旋钮无关，它一律走 LLM）',

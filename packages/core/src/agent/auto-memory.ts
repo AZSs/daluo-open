@@ -161,7 +161,13 @@ export async function extractMemories(input: {
   signal?: AbortSignal
 }): Promise<ExtractOutcome> {
   const prompt = buildExtractPrompt(input.messages, input.existingFacts)
-  const res = await input.llm.complete([{ role: 'user', content: prompt }], input.signal ? { signal: input.signal } : {})
+  // 调用级要结构化（`spec/llm-transport.md` 演进「response_format 开关」）：这次产物本来就只要那个
+  // JSON 数组。发不发由配置的 `responseFormatMode` 定（`off` 压过这里）；prompt 里写着「输出 JSON 数组」
+  // ⇒ 上游「必须含 json 字样」的前置天然满足。
+  const res = await input.llm.complete([{ role: 'user', content: prompt }], {
+    ...(input.signal ? { signal: input.signal } : {}),
+    responseFormat: 'json_object',
+  })
   return {
     memories: parseExtracted(res.content),
     ...(res.usage === undefined ? {} : { usage: res.usage }),

@@ -59,6 +59,25 @@ export class LlmToolArgsError extends Error {
   }
 }
 
+/**
+ * 开了 `response_format` 但这次请求的 prompt 里没有 `json` 字样（2026-10-22，`spec/llm-transport.md`
+ * 演进「response_format 开关」）。
+ *
+ * 为什么必须有自己的类：①上游（DeepSeek 系）对此**直接 400**，而那是个配置搭配问题、重试一万次也一样；
+ * ②普通 `Error` 会被兜底成 `network`（可重试）⇒ 白白多重试几轮（实测 1.7s 全是重试），
+ * CLI 那边还会给出「检查网络」的误导 hint。
+ */
+export class LlmResponseFormatError extends Error {
+  constructor() {
+    super(
+      '开了结构化输出（response_format），但这次请求的 prompt 里没有出现 "json" 字样'
+        + '——上游会直接 400。请在 prompt 里说明希望的 JSON 形状，或把 '
+        + 'DALUO_LLM_RESPONSE_FORMAT / 设置 llm.responseFormat 设回 off。',
+    )
+    this.name = 'LlmResponseFormatError'
+  }
+}
+
 /** 非 2xx 的 HTTP 错误（携带 status + Retry-After）。分类用 instance + status，不依赖 message 文本。 */
 export class LlmHttpError extends Error {
   readonly status: number
@@ -196,6 +215,8 @@ export function classifyLlmError(err: unknown): LlmErrorVerdict {
   // 模型吐了非法工具参数：**可重试**（重新采样同一 step 大概率就好）——但也别进 capacity 换模型链
   // （那不是「这台模型装不下」，换模型解决不了采样抖动）
   if (err instanceof LlmToolArgsError) return { category: 'model-output', retryable: true, capacity: false }
+  // 结构化开关与 prompt 搭配错：**配置问题，重试无用**（`fatal`，不是 network）
+  if (err instanceof LlmResponseFormatError) return { category: 'fatal', retryable: false, capacity: false }
   // 用户/外部打断（含子代理 stop）：不重试
   if (isAbortError(err)) return { category: 'aborted', retryable: false, capacity: false }
   if (err instanceof LlmHttpError) {
@@ -236,6 +257,9 @@ export function isLlmError(err: unknown): boolean {
     // 「LLM 这一层给的坏东西」，与传输层无关。不认它 ⇒ 外部调用方会去信 `network` 兜底，给出
     // 「检查网络」的误导 hint。
     || err instanceof LlmToolArgsError
+    // 结构化开关的搭配错：同属「LLM 这一层」的失败，认它才不会被
+    // `network` 兜底骗成「检查网络」。
+    || err instanceof LlmResponseFormatError
     || isAbortError(err)
 }
 

@@ -194,3 +194,21 @@ G2（`gate-red-proof`）里也真跑了一遍「塞未登记样本 ⇒ exit 1」
 `schema 不符（outcome: …）`（指出改哪儿）。改成**取信息量最大的那条**：有 `schema 不符` 就报它，
 否则退回「不是合法 JSON」，两者都附「试了 N 个候选位置」。
 这条是判据逼出来的——写的时候我以为自己在防「报最后一份掩盖真因」，实际防反了。
+
+## 演进：调用级「要 JSON」与配置面「发不发」是两件事（2026-10-22）
+
+`response_format` 落地时打算「改一处，四个消费者受益」，实际取证推翻了这个假设：
+
+**`completeStructured` 全仓只有测试在调。** 三个真实消费者各自走自己的路 ——
+guardian 与 auto-memory 都是 `llm.complete(...)` + 自己 `parseStructured`，council 根本不调 LLM
+（它解析的是子代理的产出）。所以「一处改动四个消费者受益」是错的，必须**逐个真实调用点**
+显式声明「我这次要 JSON」：
+
+- `llm/structured.ts` 的 `completeStructured`：`responseFormat: 'json_object'`
+- `agent/guardian.ts`：同上（判分要求结构化）
+- `agent/auto-memory.ts`：同上（提取记忆条目）
+
+语义分层的写法是刻意的：调用级只说「**这次要 JSON**」，发不发由配置档
+（`resolveResponseFormat`）定 —— 于是 `off` 能压过所有调用方，而 `structured` 只让旁路发。
+这条分层是判据逼出来的：第一版只给 `completeStructured` 加参数，guardian 那条 e2e 当场红
+（录到的请求体里没有 `response_format`），才发现「真实消费者不走这个函数」。

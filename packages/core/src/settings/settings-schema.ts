@@ -87,6 +87,14 @@ export const 设置项们: readonly 设置项[] = [
     枚举: ['on', 'off'],
     说明: '自动压缩的摘要来源（缺省 `off` = 规则摘要；`on` = 多一次 LLM 调用换可读的摘要）',
   },
+  // ---- LLM（spec/llm-transport.md 演进「response_format 开关」；**不进项目级白名单**）----
+  {
+    键: 'llm.responseFormat',
+    类型: 'enum',
+    枚举: ['off', 'structured', 'always'],
+    说明:
+      '结构化输出开关（缺省 off = 不发 response_format）；structured = 只给「本来就要 JSON」的旁路调用发，always = 所有请求都发（助手正文会变成 JSON 串）',
+  },
   // ---- 授权 / 记忆 ----
   {
     键: 'permission.readRoots',
@@ -120,6 +128,8 @@ export const 设置项们: readonly 设置项[] = [
  * - `permission.*` —— 一条写进仓库的 `permission.rules: allow bash ← rm` 就是自动放行任意命令，
  *   而用户根本不会去看 `.daluo/` 里有什么；`readOnlyPrograms` / `readRoots` 同理（放宽自动放行面）；
  * - `llm.*` / `models.*` —— 换端点或换模型 = 把请求（含代码片段）发到别处，或换掉成本口径；
+ *   （`llm.responseFormat` 是第一个 `llm.*` 键——它不改端点，但改「请求体长什么样」，
+ *   同样是仓库不该替用户决定的事，所以照样只留在用户级）
  * - `pricing.*` —— 改金额读数，等于让「这次花了多少」说谎；
  * - `authorizations` / `memoryGrants` —— 授权账本是**用户裁定**，不能让仓库替用户签名；
  * - `workspace.*` —— 影响会话落点与选择器范围；

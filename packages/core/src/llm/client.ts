@@ -7,8 +7,13 @@
 import type { LlmConfig, LlmGenerationParams } from './env.ts'
 import { withRetry, type WithRetryOptions } from './retry.ts'
 import {
-  classifyLlmError, isRetryableError, LlmHttpError, LlmStreamError, LlmTimeoutError,
+  classifyLlmError, isRetryableError, LlmHttpError, LlmResponseFormatError, LlmStreamError, LlmTimeoutError,
 } from './error-classify.ts'
+
+// 错误类定义在 `error-classify.ts`（分类词汇表与表同址），这里只 re-export 保持既有导入面不变。
+export { LlmResponseFormatError } from './error-classify.ts'
+// re-export 不把名字带进本作用域（与 `user-config.ts` 顶部同一坑）——`fetchOnce` 要直接调它们。
+import { generationBodyKeys, mergeGeneration, messagesMentionJson, resolveResponseFormat } from './generation.ts'
 
 /**
  * 用户消息的内容块（OpenAI 兼容的多模态形态）。**图像只能挂在 `user` 消息上**：
@@ -665,6 +670,13 @@ export class LlmClient {
     const signal = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal
     try {
       const url = `${this.config.baseUrl.replace(/\/+$/, '')}/chat/completions`
+      // 生成参数先合并（下面两处都要它）：结构化输出那一档既可能来自调用级意图，也可能来自配置面
+      // `responseFormatMode`——决策在 `resolveResponseFormat`（纯函数，判据直接喂它）。
+      const 生成 = mergeGeneration(options, this.config.generation)
+      const 生效Format = resolveResponseFormat(this.config.responseFormatMode, 生成?.responseFormat)
+      if (生效Format !== undefined && !messagesMentionJson(messages)) {
+        throw new LlmResponseFormatError()
+      }
       const response = await this.doFetch(url, {
         method: 'POST',
         headers: {
@@ -678,7 +690,9 @@ export class LlmClient {
           ...(options.tools && options.tools.length > 0 ? { tools: [...options.tools] } : {}),
           // 生成参数（G7-03 演进节）：**只写设过的键**——`temperature: 0` 有意义，不能被真值判断吞掉。
           // 「没说要」与「要 0」在线上是两种语义（同 `parseUsage` 的「缺省项不写」纪律）。
-          ...generationBodyKeys(mergeGeneration(options, this.config.generation)),
+          ...generationBodyKeys(生成),
+          // 结构化输出（2026-10-22 演进节）：只在**生效档**要它时才出现这个键 ⇒ 缺省请求体逐字节不变。
+          ...(生效Format !== undefined ? { response_format: { type: 生效Format } } : {}),
           // 流式 usage（G1-26 / D§2.3）：不写 `stream_options.include_usage` ⇒ 流式路径 promptTokens
           // **静默缺失** ⇒ token 账与压缩预算的实测源、`tokenEstimator` 自校准全没了（只剩估算）。
           ...(options.stream && this.config.streamIncludeUsage !== false
@@ -713,39 +727,13 @@ export class LlmClient {
   }
 }
 
-/**
- * 生成参数的**三级取**：调用级 > 配置级 > 不发（spec/llm-transport.md「请求体生成参数」演进节，`G7-03`）。
- *
- * **逐键**合并，不是整体替换：调用级只给 `temperature` 时，配置级的 `maxTokens` 仍要生效
- * （整对象替换会让它静默消失，而「调用点只想改温度」是最常见的用法）。两侧都没给 ⇒ `undefined`。
- *
- * 放在本文件末尾是**刻意的**：本文件有 11 处活 `file:line` 引用，新增一律追加在类闭合之后，
- * 引用（最大行号 564）一行都不位移。`fetchOnce` 里的调用靠**函数声明提升**生效。
- */
-export function mergeGeneration(
-  call: LlmGenerationParams | undefined,
-  fromConfig: Pick<LlmGenerationParams, 'maxTokens' | 'temperature'> | undefined,
-): LlmGenerationParams | undefined {
-  if (call === undefined && fromConfig === undefined) return undefined
-  const maxTokens = call?.maxTokens ?? fromConfig?.maxTokens
-  const temperature = call?.temperature ?? fromConfig?.temperature
-  const out: LlmGenerationParams = {}
-  if (maxTokens !== undefined) out.maxTokens = maxTokens
-  if (temperature !== undefined) out.temperature = temperature
-  if (call?.toolChoice !== undefined) out.toolChoice = call.toolChoice
-  return Object.keys(out).length > 0 ? out : undefined
-}
-
-/**
- * 生成参数 → **线上键**（snake_case，与协议同名）。判「设没设」一律 `!== undefined`，
- * **不用真值判断**：`temperature: 0` 是有意义的值（确定性），被真值判断吞掉就等于这个参数不存在。
- * 一个都没设 ⇒ 空对象：调用方展开后**不新增任何键**，与「没说要」在线上完全等价。
- */
-export function generationBodyKeys(params: LlmGenerationParams | undefined): Record<string, unknown> {
-  if (params === undefined) return {}
-  return {
-    ...(params.maxTokens !== undefined ? { max_tokens: params.maxTokens } : {}),
-    ...(params.temperature !== undefined ? { temperature: params.temperature } : {}),
-    ...(params.toolChoice !== undefined ? { tool_choice: params.toolChoice } : {}),
-  }
-}
+// 生成参数那一族（合并 / 线上键 / 结构化输出档）在 `generation.ts`——纯函数，不碰网络。
+// 这里 re-export 保持既有导入面（`@daluo/core/internal` 的 `export *` 面一个字不变）。
+export {
+  generationBodyKeys,
+  mergeGeneration,
+  messagesMentionJson,
+  resolveResponseFormat,
+  type LlmResponseFormatMode,
+  type 可搜消息,
+} from './generation.ts'

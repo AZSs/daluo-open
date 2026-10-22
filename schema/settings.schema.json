@@ -126,6 +126,14 @@
             "off"
           ]
         },
+        "llm.responseFormat": {
+          "description": "结构化输出开关（缺省 off = 不发 response_format）；structured = 只给「本来就要 JSON」的旁路调用发，always = 所有请求都发（助手正文会变成 JSON 串）",
+          "enum": [
+            "off",
+            "structured",
+            "always"
+          ]
+        },
         "permission.readRoots": {
           "description": "显式允许读的额外根目录（绝对路径；**写仍拒**，本会话加的不进这里——spec/permission-response.md 刀64）",
           "type": "array",

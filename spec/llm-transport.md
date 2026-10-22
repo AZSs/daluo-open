@@ -946,3 +946,63 @@ tool_result）、双 TTL 桶、保活 ping、以及「缓存已冷就别做缓�
 **重估条件**（写清，不是「以后再说」）：真出现**只能用原生协议才够得到**的模型
 （例如某模型只开 `/messages`、或在兼容面上丢掉关键能力位），那时先量「兼容面到底丢了什么」，
 再决定是**加一层协议适配**还是**只补那一个字段的翻译**（后者通常是答案）。
+
+## 演进：`response_format` 做成**手动开关**（2026-10-22）
+
+外部宿主在 issue #5 里补了一条实测：DeepSeek 的 JSON Output（`response_format: {type:'json_object'}`）
+可以**与 `tools` 同用**，`content` 会被强制成 JSON。于是「要不要默认发这个键」成了一个真问题。
+结论是**做成三档配置、缺省关**，而不是默认开。下面是取证与取舍。
+
+### 为什么默认关（不是保守，是量过）
+
+用真凭证（`exampleai` 网关 + `deepseek-flash` + 真工具 schema）跑了 **24 次**请求：
+不带 / 带 `response_format` 各 12 次。结果 **tool_calls 缺失 0 次、参数坏 0 次、`content` 全空**。
+
+也就是说：**baseline 上零破坏，收益也测不出来**。既然量不到改善，默认开就是拿「有已知副作用」
+（见下）去换一个测不出的收益。这条是「先有信号再加旋钮」的直接应用，与 opt-in 注册表里
+`llm.response_format` 那一条写的触发条件同一句话。
+
+另一个必须写清的事实：**工具轮的 `content` 空是正常形态**（24 次全空）。所以「空回复」这道检测
+的判据必须窄到 `content === '' && 没有 tool_calls`，否则会在正常工具轮上误报。
+
+### 三档语义（`DALUO_LLM_RESPONSE_FORMAT` / 设置 `llm.responseFormat`）
+
+判断在 `resolveResponseFormat(mode, callLevel)`（`llm/generation.ts`，纯函数）：
+
+| 档 | 主循环的纯文本轮 | 旁路（`completeStructured` / guardian / auto-memory） |
+|---|---|---|
+| `off`（缺省 / 未设） | 不发 | **不发**（用户说关就关，调用方无权越界） |
+| `structured` | 不发（正文仍是人话） | 发 |
+| `always` | **发**（代价：正文被强制成 JSON） | 发 |
+
+`off` 压过调用级要求是刻意的：调用方只知道「我这次要结构化」，**「用户愿不愿意让整个 run 的正文
+变成 JSON」只有配置知道**。合成一个布尔迟早写反，所以分成两个入参。
+
+### prompt 守卫为什么是 fail loud，不是自动补 prompt
+
+上游有硬前置：prompt 里必须含 `json` 字样，否则整个请求 400（实测原文
+`Prompt must contain the word 'json'`）。本仓的选择是**一个请求都不发**，直接抛
+`LlmResponseFormatError`（`fatal` / `retryable: false`，CLI 归 `config` 档并给出「设回 off
+或说明 JSON 形状」的出路）。
+
+自动往 system 里补一句「请用 JSON 回答」是**改用户的 prompt**，还会动缓存前缀（每次拼法不同 ⇒
+前缀缓存全失效）。宁可让用户看见一条明确的配置错，也不静默篡改输入。
+
+检查面是**所有 role 的文本**（system / user / assistant 正文 / tool 结果里任一处提到就算过）——
+照上游的判据来，不自己发明更严的规则。
+
+### 为什么这个键不放进 `generationBodyKeys`
+
+`generationBodyKeys` 只映射 `max_tokens` / `temperature` / `tool_choice` 三个**调用级**键；
+`response_format` 是**两级合成**（配置档 × 调用级意图），由 `fetchOnce` 单独展开。
+把它塞进那个纯映射函数，就等于让一个「无状态的键名翻译器」开始读配置。
+
+### 判据与变异
+
+`core/test/llm/generation.test.ts` 9 条 + `cli/test/structured-output-e2e.test.ts` 4 条（真子进程 +
+mock LLM，用 `MOCK_LLM_RECORD` 把线上请求体录下来比对）。变异 **6/6 真红**：
+`always` 分支退化（3 条红）、`off` 不再压调用级（2 条）、删 prompt 守卫（1 条）、
+`resolveLlmEnv` 不合成这个键（1 条）、设置与 env 优先级反转（1 条）、guardian 不带调用级要求（1 条）。
+
+阴性对照单列一条：**缺省时请求体里根本没有 `response_format` 这个键**——防止后来者把它修成
+「永远都发」。
