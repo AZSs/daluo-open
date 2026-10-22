@@ -90,14 +90,25 @@ export interface McpToolText {
   content: string
   isError: boolean
   images: SavedBlockImage[]
+  /**
+   * server 用 `structuredContent.unchanged === true` 自报「世界没变，我在等」
+   * （`spec/repeat-reminder.md` 决策 10）。
+   *
+   * 为什么走结构化字段而不是让 server 在文本里写某个词：文本是**给模型读的散文**，靠它判事实
+   * 等于让 server 的措辞决定宿主行为（换个说法就失效）。这与本仓「别猜文案」同一条纪律。
+   */
+  unchanged?: true
 }
 
 /** MCP 工具结果文本化（text 块拼接 + **非文本块点名**，见 blocks.ts；isError 透传）——stdio/http 共用纯函数。 */
 export function mcpTextOfResult(
-  res: { content?: McpContentBlock[]; isError?: boolean } | null,
+  res: { content?: McpContentBlock[]; isError?: boolean; structuredContent?: unknown } | null,
   toolName: string,
   artifacts?: McpBlockArtifacts,
 ): McpToolText {
+  // 等待自报（决策 10）：只在**非错误**结果上认（error 结果不可能「世界没变」）。
+  const unchanged = structuredUnchanged(res)
+  const 等待 = unchanged === true ? { unchanged: true as const } : {}
   const blocks = res?.content ?? []
   const text = blocks
     .filter((c) => c.type === 'text' && c.text !== undefined)
@@ -108,7 +119,20 @@ export function mcpTextOfResult(
   const parts = [text, ...lines].filter((s) => s !== '')
   const isError = res?.isError === true
   if (isError && parts.length === 0) return { content: `MCP 工具 ${toolName} 返回 error（无文本）`, isError: true, images }
-  return { content: parts.join('\n') || '(无输出)', isError, images }
+  return { content: parts.join('\n') || '(无输出)', isError, images, ...等待 }
+}
+
+/**
+ * 从 `structuredContent` 里读 `unchanged`（决策 10 的判据）。
+ *
+ * **严格等于 `true`**：`"true"` / `1` / `{}` 一律不算 —— server 的 schema 写错时宁可当成没自报
+ * （不豁免 ⇒ 退回普通重复判定），也不能因为一个宽松比较就把真实打转放走。
+ */
+function structuredUnchanged(res: { structuredContent?: unknown } | null): boolean | undefined {
+  const sc = res?.structuredContent
+  if (sc === null || typeof sc !== 'object') return undefined
+  const v = (sc as Record<string, unknown>).unchanged
+  return v === true ? true : undefined
 }
 
 interface JsonRpcMessage {
@@ -192,6 +216,7 @@ export class McpStdioClient implements McpRpcClient {
     const res = (await this.request('tools/call', { name, arguments: args })) as {
       content?: McpContentBlock[]
       isError?: boolean
+      structuredContent?: unknown
     } | null
     return mcpTextOfResult(res, name, artifactSpec(this.cfg, name))
   }

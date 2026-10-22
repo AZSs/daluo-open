@@ -4,7 +4,13 @@
  * 超过熔断档仍不换方法 → 判定「无进展」，由 `repeat-guard` step 止停（见 `DEFAULT_REPEAT_STOP_THRESHOLD`）。
  * 低档**只提醒、不否决、不改写调用**——提醒以 user 消息注入（下轮 request 可见），链状态在观察点推进。
  * 关键词义取自 dsh 原始实现（sirius-base 是二次对齐，细节有出入）。
+ *
+ * **等待语义**（2026-10-22，GitHub issue #1；`spec/repeat-reminder.md` 决策 10）：工具用
+ * `ToolOutcome.success.unchanged = true` 自报「世界没变，我在等」时，这次调用**不进重复链**
+ * （否则合法的轮询/等构建会被 exact 12 次熔断掐掉）。判据与 `doom-loop` **共用同一个状态机**
+ * （`重复判定器`）——两层门判的必须是同一件事，各写一遍迟早自相矛盾。
  */
+import { 重复判定器 } from './doom-loop.ts'
 
 /** 触发提醒的连续重复次数（升序；thresholds[0] 为 gentle 档）。 */
 export const DEFAULT_THRESHOLDS: readonly number[] = [3, 5, 8]
@@ -40,6 +46,21 @@ export const DEFAULT_CLASS_WARN = 12
 export const DEFAULT_CLASS_STOP = 16
 /** **活跃目标**下的 class 熔断档（放宽）：长自主任务里「连续同类操作」更正当（形态取自 Tianshu 的 goal 放宽）。 */
 export const GOAL_CLASS_STOP = 24
+
+/**
+ * 等待提醒档位（决策 10）：自报在等的调用等够这么多**次**就出声一次。
+ *
+ * 两档而非一档的理由：等 30 次是「是不是卡了」的合理怀疑点，55 次（= `DEFAULT_WAIT_CAP` 之前
+ * 最后一档）是「要么外部条件一直不动、要么工具在骗门」——但**两档都是提醒，不是熔断**：
+ * 等待的终局由上层的等待上限处理，本档不新开终态（决策 10：「等待不新开终态」）。
+ */
+export const WAIT_NOTICE: readonly [number, number] = [30, 55]
+
+/** 等待提醒文案（点名次数 + 给出**出路**：外部条件不动就该交由人判断，别无声地等）。 */
+function waitReminder(count: number): string {
+  return `⏳ 你已经连续 ${count} 次报告「没有变化」（unchanged）——外部条件可能一直没动。`
+    + '如果确实在等构建/部署/外部服务，可以继续；如果等不到结果，请告诉用户当前在等什么、卡在哪里。'
+}
 
 /**
  * 参数类指纹（spec/repeat-reminder.md 决策 9）：`command` 是字符串时取**命令首个 token** 的 basename
@@ -257,6 +278,8 @@ export class RepeatCallTracker {
   private readonly includePatterns: RegExp[]
   private readonly excludePatterns: RegExp[]
   private readonly argumentsPreviewChars: number
+  /** exact 链的**判据本体**（等待语义在这里；与 `doom-loop` 共用同一台状态机）。 */
+  private readonly 判定器 = new 重复判定器()
   private chain: Chain | undefined
   private classChain: ClassChain | undefined
 
@@ -285,6 +308,7 @@ export class RepeatCallTracker {
 
   /** 用户介入改变上下文——跨它的重复不是循环。 */
   reset(): void {
+    this.判定器.重置()
     this.chain = undefined
     this.classChain = undefined
   }
@@ -302,6 +326,17 @@ export class RepeatCallTracker {
   }
 
   /**
+   * 执行**后**回喂：这次调用的结果有没有自报「在等」（`ToolOutcome.success.unchanged`）。
+   *
+   * 为什么观测在**执行前**而结论在**执行后**：观测点前置是为了让提醒在下一轮 request 里可见
+   * （决策 6）；但「是不是在等」只有跑完才知道。故判据分两步——`observe` 判「算不算重复」，
+   * 本方法把结果记给下一次 `observe` 用。**不传/漏传一律按「没在等」**（默认不豁免）。
+   */
+  记结果(在等: boolean): void {
+    this.判定器.记结果(在等)
+  }
+
+  /**
    * 推进 exact 与 class 两条链各一次；命中阈值时返回要送达的提醒文本，否则 undefined。
    *
    * 两条链**互相独立**：exact 链被「换参数」打断时 class 链继续增长（这正是 class 档的用途）。
@@ -311,8 +346,22 @@ export class RepeatCallTracker {
     if (!this.tracked(toolName)) return undefined
     const canonical = canonicalize(input)
     const key = JSON.stringify([toolName, canonical])
-    const exactCount = this.chain !== undefined && this.chain.key === key ? this.chain.count + 1 : 1
-    this.chain = { key, toolName, count: exactCount }
+    const 判定 = this.判定器.判(key)
+    const exactCount = 判定.次数
+    // 等待中（次数 0）：**不留链**。`lastChain()` 是熔断 step 的输入，留一条 count=0 的链等于
+    // 给下游一个「存在但没到阈值」的假事实；undefined 才是诚实的「这轮没发生重复」。
+    this.chain = exactCount > 0 ? { key, toolName, count: exactCount } : undefined
+
+    // **等待对两条链都透明**（决策 10）：exact 已经由判定器挡住，class 也得挡住——否则
+    // `bash("<poll>")` 连打 20 次照样攒满 class 12 提醒 / 16 熔断，issue #1 的形态就地复发。
+    // 且**不动 class 链**（不 +1 也不接着旧值）：留着旧值等于说「等待那 20 次是同一条连续链的一部分」，
+    // 那是假事实——等待是一段间隔，回来后同类操作从 1 重新数。
+    if (判定.等待) {
+      this.classChain = undefined
+      return 判定.等待次数 === WAIT_NOTICE[0] || 判定.等待次数 === WAIT_NOTICE[1]
+        ? waitReminder(判定.等待次数)
+        : undefined
+    }
 
     // class 档**只对 shell 工具**计数（决策 9.1）：非 shell / 提取不到 program → 对 class 链透明
     // （既不计数也不重置——与 exclude 同语义）。只读探索（read/grep ×N）是进展，不是同类打转。

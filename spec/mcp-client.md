@@ -392,3 +392,26 @@ withModel 真换一次跟变 + 换回还原、坏条目抛；变异 3 条（`.sc
 | `G6-67` MCP 失败五分类（`config`/`auth`/`network`/`protocol`/`tool_error`）+ 策略前置判定 | **半在**：错误是**结构化**的（spawn 失败 / 协议错 `MCP <code>` / 超时 / 工具 `isError`）且**都带原话**回灌模型，但**没有闭集分类**（因而也没有「按分类前置策略」）。**触发条件**：真出现「同类失败要按类处置（例如 auth 失败就别重试、config 失败指路去改配置）」的实测 ⇒ 那时把现有四种错误映射进闭集，**分类只做呈现与重试策略，不改判定** |
 | `G6-68` 项目信任门（未授信剥离能力、不受信项目的 `AGENTS.md` 不注入） | **半在**：**信任账本已在**（`cli/src/trust.ts`：`trustedDirs` 记用户级、含父目录继承；**非 TTY 不弹窗不挂起**、拒绝则不放行），但它管的是「**要不要在这个目录里跑**」，**不**做「未授信 ⇒ 剥离能力 / 不注入项目规范」。**触发条件**：真出现「不可信仓库自带规范/能力把 agent 带偏」的实例（`spec/system-prompt.md` 决策 6 的「信任门候选」同源）⇒ 那时把信任位接到**两处**：项目文档注入、能力装配 |
 
+
+## 演进：等待自报走 `structuredContent`（2026-10-22，GitHub issue #1 的 MCP 半边）
+
+**Problem**：`spec/repeat-reminder.md` 决策 10 让工具用 `unchanged` 自报「世界没变，我在等」，
+好让重复门豁免合法的轮询。但 MCP server 的正文是**它自己写的散文**——宿主若靠「文本里有某个词」
+去判，等于让 server 的措辞决定宿主行为（换个说法就静默失效），与本仓「别猜文案」是同一类错误。
+
+**Decision**：认 MCP 协议的结构化结果 **`structuredContent.unchanged === true`**。
+
+| 项 | 口径 | 理由 |
+|---|---|---|
+| 载体 | `structuredContent`（不是正文） | 协议自带的机检位；正文是给人/模型读的散文 |
+| 严格性 | **严格等于 `true`**（`"true"` / `1` / `{}` 一律不算） | server 的 schema 写错时，宁可不豁免（退回普通重复判定），也不能因一次宽松比较放走真实打转 |
+| 错误结果 | `isError: true` 时**不认** | 失败不可能「世界没变」；认了会让下一个同参调用被错误豁免（把真实失败当等待） |
+| 失败模式 | 没 `structuredContent` / 形状不对 → **静默当没自报** | 不豁免是安全侧；为此报错会惩罚还没升级的 server |
+| 透传路径 | `mcpTextOfResult`（stdio 与 http **共用同一个纯函数**）→ `McpToolText.unchanged` → `mcpTool().run` 的 `ToolOutcome.success.unchanged` | 一处实现，两条传输不可能漂 |
+
+**契约影响**：`McpToolText` 多个可选字段；`ToolOutcome` 的 `unchanged` 与 `spec/repeat-reminder.md` 决策 10 同一字段。
+可选 ⇒ 未升级的 server 零影响。
+
+**Testing 判据**（`test/mcp/mcp.test.ts`，真子进程 server）：
+`structuredContent: { unchanged: true }` ⇒ outcome 带 `unchanged: true` 且正文照旧；
+`{ unchanged: 'true' }` ⇒ **不**带（严格性）；`isError: true` + `unchanged: true` ⇒ 结果仍是 error、**不**带。

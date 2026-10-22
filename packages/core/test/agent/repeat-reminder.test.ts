@@ -7,6 +7,7 @@ import { Context } from '@daluo/cordis'
 import {
   DEFAULT_CLASS_WARN,
   RepeatCallTracker,
+  WAIT_NOTICE,
   canonicalize,
   classOf,
   validateThresholds,
@@ -242,5 +243,78 @@ describe('lastClassChain（类链与 exact 链独立）', () => {
   it('classWarn 非法值 → 构造时 fail loud', () => {
     expect(() => new RepeatCallTracker({ classWarnThreshold: 1 })).toThrow(/classWarn/)
     expect(() => new RepeatCallTracker({ classWarnThreshold: 2.5 })).toThrow(/classWarn/)
+  })
+})
+
+/**
+ * 等待语义（2026-10-22，GitHub issue #1；`spec/repeat-reminder.md` 决策 10）的 tracker 侧。
+ *
+ * 这一层管的是「自报在等的调用不进 exact 链」，也就是**提醒**与**熔断**都别把等待当打转。
+ * 判据按 `记结果` 回喂：`observe` 在执行前判、`记结果` 在执行后说是/不是在等（两拍的边界
+ * 与 `doom-loop` 同一条，见那边的文件头）。
+ */
+describe('等待语义：自报 unchanged 的调用不进重复链', () => {
+  it('★ 回喂「在等」后，同参连打 20 次都不出提醒、也不留重复链', () => {
+    const tracker = new RepeatCallTracker()
+    const 提醒: string[] = []
+    for (let i = 1; i <= 20; i += 1) {
+      const r = tracker.observe('bash', { command: 'poll-deploy' }, { shell: true })
+      if (r !== undefined) 提醒.push(r)
+      tracker.记结果(true)
+    }
+    expect(提醒, '等待不该被当成打转提醒').toEqual([])
+    expect(tracker.lastChain(), '等待中不留链（一个 count=0 的链就是假事实）').toBeUndefined()
+  })
+
+  it('★ 不回喂 / 回喂 false ⇒ 旧判据一字不变（exact 第 3 次提醒）', () => {
+    const tracker = new RepeatCallTracker()
+    const 提醒: string[] = []
+    for (let i = 1; i <= 3; i += 1) {
+      const r = tracker.observe('bash', { command: 'ls' }, { shell: true })
+      if (r !== undefined) 提醒.push(r)
+      tracker.记结果(false)
+    }
+    expect(提醒).toHaveLength(1)
+    expect(提醒[0], 'gentle 档是泛化措辞（既有行为，本刀不动）').toContain('完全相同的参数')
+  })
+
+  it('等待中断（世界动了）⇒ 链从 1 重新数，不接着等待前的账', () => {
+    const tracker = new RepeatCallTracker()
+    for (let i = 1; i <= 6; i += 1) {
+      tracker.observe('bash', { command: 'poll' }, { shell: true })
+      tracker.记结果(true)
+    }
+    // 世界动了一次：这一次仍按上一次的「在等」豁免（两拍边界的真实语义）
+    tracker.observe('bash', { command: 'poll' }, { shell: true })
+    tracker.记结果(false)
+    expect(tracker.lastChain(), '刚动过的那一次不计数').toBeUndefined()
+    expect(tracker.observe('bash', { command: 'poll' }, { shell: true }), '新链第 1 次不出提醒').toBeUndefined()
+    expect(tracker.lastChain()?.count, '新链从 1 起，不接着等 6 次的账').toBe(1)
+  })
+
+  it('等得够久出声一次（WAIT_NOTICE），文案给的是**出路**不是「你在打转」', () => {
+    const tracker = new RepeatCallTracker()
+    const 提醒: { 第几次: number; 次数: number; 文案: string }[] = []
+    for (let i = 1; i <= WAIT_NOTICE[1] + 2; i += 1) {
+      const r = tracker.observe('bash', { command: 'poll' }, { shell: true })
+      // 只收**等待**提醒（不含 class/exact 档的文案）——两者共用同一个 observe，靠文案区分
+      if (r !== undefined && r.includes('unchanged')) 提醒.push({ 第几次: i, 次数: Number(/连续 (\d+) 次/.exec(r)?.[1]), 文案: r })
+      tracker.记结果(true)
+    }
+    expect(提醒.map((x) => x.次数), '只在两档说，别把等待本身变成刷屏源').toEqual([...WAIT_NOTICE])
+    for (const { 文案 } of 提醒) {
+      expect(文案).toContain('unchanged')
+      expect(文案, '要给出路（继续等 / 告诉用户卡在哪）').toContain('告诉用户')
+      expect(文案, '不许说成死循环/无进展').not.toContain('死循环')
+    }
+  })
+
+  it('reset 清掉等待态：新回合的同参调用不再继承上一回合的「在等」', () => {
+    const tracker = new RepeatCallTracker()
+    tracker.observe('bash', { command: 'poll' }, { shell: true })
+    tracker.记结果(true)
+    tracker.reset()
+    expect(tracker.observe('bash', { command: 'poll' }, { shell: true }), 'reset 后从 1 数，不出提醒').toBeUndefined()
+    expect(tracker.lastChain()?.count).toBe(1)
   })
 })

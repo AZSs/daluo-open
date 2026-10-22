@@ -266,9 +266,10 @@ export const ToolResultSchema = BaseEventSchema.extend({
    * 输出明说「No test files found, exiting with code 0」；完成门此前把它记成「验证通过」。
    * 与 `exitSemantics` / `images` 同款分工：`output` 会过结果预算（超限换 stub），
    * 而「这条命令自称零用例」是**判定事实**，挂在正文形状上会被冲掉。**存在即「没验到东西」**。
-   * 可选 ⇒ 既有事件零迁移；不喂 LLM。
+   * 可选 ⇒ 既有事件零迁移；不喂 LLM。`unchanged` 同款分工，见 spec/repeat-reminder.md 决策 10。
    */
   falseGreen: z.object({ declaration: z.string(), sample: z.string() }).optional(),
+  unchanged: z.literal(true).optional(), // 等待自报（2026-10-22）：工具说「世界没变，我在等」⇒ 重复门豁免
 })
 
 /** compaction/summary（演进加入，spec/session-event.md 演进节 + compaction.md）：折叠旧历史。 */

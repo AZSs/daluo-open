@@ -136,5 +136,21 @@ export type ToolOutcome =
        * 存在即「这条命令**没验到东西**」——既不算通过也不算失败（同否定退出码的处置）。
        */
       falseGreen?: FalseGreenEvidence
+      /**
+       * `unchanged`：**工具自报「世界没有变，我在等」**（2026-10-22，GitHub issue #1；spec/repeat-reminder.md 决策 10）。
+       *
+       * 为什么需要它：重复门（doom-loop 第 3 次 / repeat-guard 第 12 次）判的是**调用形状**——
+       * 而「等待」的定义恰好是「同参数、同结果」，于是一个合法的轮询（`stage_status {runId}` ×20）
+       * 会被当成原地打转掐掉。真实宿主为此被迫把等待改成服务端长轮询（让工具自己阻塞 60~180 秒），
+       * 等于让工具实现去适配门的策略。
+       *
+       * **只认自报，不做 `readOnly + 结果相同` 的推断**：那种推断会把「只读工具同参同结果」整类放走，
+       * 而那正是 2026-09-14 那次事故（同参同结果无限重复，三道旧防线全够不着）的形态——
+       * 门的看家本领不能被「可能是等待」豁免掉。谁知道自己在等，谁来说。
+       *
+       * **与 `output` 分开**：这是判定事实，不是模型正文——`output` 会过结果预算被换成 stub，
+       * 挂在正文形状上迟早被冲掉（与 `exitSemantics`/`falseGreen` 同款理由）。
+       */
+      unchanged?: true
     }
   | { kind: 'error'; message: string }

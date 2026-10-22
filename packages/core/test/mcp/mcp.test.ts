@@ -203,7 +203,10 @@ rl.on('line', (line) => {
       { name: 'shot_only', description: '只有截图', inputSchema: { type: 'object', properties: {} } },
       { name: 'other_blocks', description: '音频 + 资源', inputSchema: { type: 'object', properties: {} } },
       { name: 'shot_big', description: '超大图', inputSchema: { type: 'object', properties: {} } },
-      { name: 'silent', description: '真的没内容', inputSchema: { type: 'object', properties: {} } }
+      { name: 'silent', description: '真的没内容', inputSchema: { type: 'object', properties: {} } },
+      { name: 'waiting', description: '结构化自报在等', inputSchema: { type: 'object', properties: {} } },
+      { name: 'waiting_str', description: 'unchanged 写成字符串', inputSchema: { type: 'object', properties: {} } },
+      { name: 'waiting_err', description: '错误结果却自报在等', inputSchema: { type: 'object', properties: {} } }
     ] }); break;
     case 'tools/call': {
       const name = (msg.params || {}).name;
@@ -215,6 +218,9 @@ rl.on('line', (line) => {
       ] });
       else if (name === 'shot_big') reply({ content: [{ type: 'image', data: Buffer.alloc(4096).toString('base64'), mimeType: 'image/png' }] });
       else if (name === 'silent') reply({ content: [] });
+      else if (name === 'waiting') reply({ content: [{ type: 'text', text: 'still running' }], structuredContent: { unchanged: true } });
+      else if (name === 'waiting_str') reply({ content: [{ type: 'text', text: 'still running' }], structuredContent: { unchanged: 'true' } });
+      else if (name === 'waiting_err') reply({ content: [{ type: 'text', text: 'boom' }], isError: true, structuredContent: { unchanged: true } });
       break;
     }
     default: break;
@@ -409,4 +415,55 @@ describe('MCP 工具的副作用档：缺省 fail-closed + 与 external 门同�
     }
   })
 
+})
+
+/**
+ * 等待自报（2026-10-22，GitHub issue #1；`spec/repeat-reminder.md` 决策 10）。
+ *
+ * MCP 的轮询类工具（等构建 / 等部署）**只能**通过 `structuredContent` 自报——它的正文是 server
+ * 自己写的散文，宿主不该靠措辞判事实（换个说法就失效，与本仓「别猜文案」同一条纪律）。
+ */
+describe('MCP 等待自报：structuredContent.unchanged', () => {
+  it('★ 结构化 `unchanged: true` ⇒ 透传成 ToolOutcome.success.unchanged（重复门据此豁免）', async () => {
+    const dir = await tempDir()
+    const server = join(dir, 'blocks-server.cjs')
+    await writeFile(server, BLOCKS_SERVER, 'utf8')
+    const h = await connectMcpServer({ command: process.execPath, args: [server], serverName: 'blocks' })
+    try {
+      const out = await h.tools.find((t) => t.name === 'mcp__blocks__waiting')!.run({})
+      expect(out.kind).toBe('success')
+      expect((out as { unchanged?: boolean }).unchanged, '自报要真的落到 outcome 上').toBe(true)
+      expect(String((out as { output: unknown }).output), '正文照旧给模型').toContain('still running')
+    } finally {
+      h.close()
+    }
+  })
+
+  it('★ 只认严格 `true`：字符串 "true" 不算（宁可不豁免，也别放走真实打转）', async () => {
+    const dir = await tempDir()
+    const server = join(dir, 'blocks-server.cjs')
+    await writeFile(server, BLOCKS_SERVER, 'utf8')
+    const h = await connectMcpServer({ command: process.execPath, args: [server], serverName: 'blocks' })
+    try {
+      const out = await h.tools.find((t) => t.name === 'mcp__blocks__waiting_str')!.run({})
+      expect(out.kind).toBe('success')
+      expect((out as { unchanged?: boolean }).unchanged, '宽松比较等于让 server 的类型错漏过门').toBeUndefined()
+    } finally {
+      h.close()
+    }
+  })
+
+  it('★ error 结果不认 unchanged（失败不可能「世界没变」，否则下一个同参调用会被错误豁免）', async () => {
+    const dir = await tempDir()
+    const server = join(dir, 'blocks-server.cjs')
+    await writeFile(server, BLOCKS_SERVER, 'utf8')
+    const h = await connectMcpServer({ command: process.execPath, args: [server], serverName: 'blocks' })
+    try {
+      const out = await h.tools.find((t) => t.name === 'mcp__blocks__waiting_err')!.run({})
+      expect(out.kind).toBe('error')
+      expect((out as { unchanged?: boolean }).unchanged).toBeUndefined()
+    } finally {
+      h.close()
+    }
+  })
 })
