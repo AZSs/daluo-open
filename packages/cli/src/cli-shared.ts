@@ -28,6 +28,8 @@ import {
   createSessionGrants, type SessionGrants,
   // 用户权限规则表（刀66）：设置里的 `permission.rules` 解析成匹配器，装配时交给 policy
   解析权限规则, type PermissionRule,
+  // 规则自证（P1-04）：样例真跑一遍匹配器 —— 装配层提供「工具名 → 声明」与基点，判定本身在 core
+  校验规则自证, toolMetaOf, type 规则自证,
 } from '@daluo/core/internal'
 import { resolveLlmEnv } from './user-config.ts'
 // 可读根的**来源**（刀71）：装配层只产出数据，文案在 `read-roots.ts`（面板与回执共用一份）
@@ -282,6 +284,14 @@ export interface SessionSetup {
    * 这条命令看的是**真正在生效的那份**（policy 每次 dispatch 现读它），不是设置文件的快照。
    */
   permissionRules: () => PermissionRule[]
+  /**
+   * **每条规则的自证结果**（`P1-04`）：拿规则自带的 `examples` 真跑一遍匹配器。
+   *
+   * 为什么放在装配层：自证需要「工具名 → 声明（shell / 路径类）」与**执行基点**——这两样只有这里
+   * 同时握着；判定本身在 core 的 `校验规则自证`（纯函数，不碰 IO）。算一遍很便宜（一次匹配/样例），
+   * 故不缓存：每次问都按**当下**的规则表算，删完一条就跟着变。
+   */
+  permissionProofs: () => 规则自证[]
   /**
    * **删掉一条权限规则**（刀69 `/permissions rm <n>`）：内存与盘上一起删。
    *
@@ -618,6 +628,14 @@ export async function setupSession(input: {
     },
     // 刀69 `/permissions`：列当下生效的那份（副本）与删一条（内存 + 盘一起）
     permissionRules: (): PermissionRule[] => 权限规则.map((r) => ({ ...r })),
+    permissionProofs: (): 规则自证[] =>
+      校验规则自证(
+        权限规则,
+        // 用**真正交出去的那份**工具表（内置 + 插件 + 升级工具），不是 `assembly.tools`
+        // ——同 `s.tools` 那条教训：判插件工具的规则若拿内置表去查，会误报「不在本次装配里」
+        (名) => toolMetaOf(tools.find((t) => t.name === 名)),
+        cwd,
+      ),
     removePermissionRule: async (序号: number): Promise<{ 移除: PermissionRule; 文件: string }> => {
       const 移除 = 权限规则[序号]
       // 越界/非整数一律抛：面板已校验过一道，这里挡的是「回执说删了、实际没删」那种谎

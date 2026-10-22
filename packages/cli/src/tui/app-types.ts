@@ -23,7 +23,7 @@ import type { PromptBridge, 确认选项 } from './prompt.ts'
 import type { ReadRootEntry, RemoveReadRootResult } from '../read-roots.ts'
 import type { 编辑区图片 } from './editor.ts'
 import type { GitFacts, ModelDelta } from '@daluo/core'
-import type { PermissionRule, SessionGrants } from '@daluo/core/internal'
+import type { PermissionRule, SessionGrants, 规则自证 } from '@daluo/core/internal'
 
 /** 工具事件（结构透传 core 的 onToolCall/onToolResult——spec/tui.md 刀3）。
  *  `preview`（刀13）= 结果正文预览（core 已按 `PREVIEW_CHARS` 裁成「头+省略标记+尾」）；
@@ -198,6 +198,8 @@ export interface TuiAppProps {
    * （撤销走 `revoke`）。三者都直接接到 `setupSession` 的同名能力上——壳只排版与换算序号。
    */
   permissionRules: () => PermissionRule[]
+  /** 每条规则的**自证结果**（`P1-04`）：与 `permissionRules()` 同序（下标对得上即可逐条附注）。 */
+  permissionProofs: () => 规则自证[]
   removePermissionRule: (序号: number) => Promise<{ 移除: PermissionRule; 文件: string }>
   sessionGrants: SessionGrants
   /**

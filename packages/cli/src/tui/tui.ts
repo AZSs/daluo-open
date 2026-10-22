@@ -757,6 +757,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
       removeReadRoot: s.removeReadRoot,
       // `/permissions`（刀69）：权限规则表与刀67 的会话账本（删/撤都在装配方那份状态上，壳只排版）
       permissionRules: s.permissionRules,
+      permissionProofs: s.permissionProofs,
       removePermissionRule: s.removePermissionRule,
       sessionGrants: s.sessionGrants,
       initialVim: 起手键位, // vim 按键模式（刀24）
