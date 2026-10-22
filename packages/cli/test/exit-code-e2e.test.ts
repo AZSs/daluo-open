@@ -5,6 +5,10 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
+// 窗口的期望值来源（独立于 result 的组装代码）：压缩预算的缺省表。跨包按**源码路径**引，
+// 与本仓既有手法一致（CLI 侧多条判据都这么引 core 的内部面）。
+import { SESSION_COMPACT_BUDGET } from '../../core/src/session/context-budget.ts'
+
 /**
  * **致命 LLM 错误的退出码，端到端**（spec/b1-cli.md §2）。
  *
@@ -109,6 +113,24 @@ function runCliArgs(cwd: string, home: string, args: string[]): RunResult {
     timeout: 30_000,
   })
   return { status: r.status, output: `${r.stdout ?? ''}${r.stderr ?? ''}` }
+}
+
+/**
+ * 同 `runCli`，但 **stdout 与 stderr 分开**——结构化档的判据必须分开量：
+ * stdout 只许有 JSON 行（`spec/cli-structured-output.md` 的 stdout 卫生），人话一律在 stderr。
+ */
+function runCliSplit(cwd: string, home: string, extraEnv: Record<string, string>, extraArgs: string[] = []): {
+  status: number | null
+  stdout: string
+  stderr: string
+} {
+  const r = spawnSync(process.execPath, [CLI, 'run', '写一句话', '--trust', ...extraArgs], {
+    cwd,
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, ...extraEnv },
+    timeout: 60_000,
+  })
+  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' }
 }
 
 describe('致命 LLM 错误 ⇒ 非 0 退出（真子进程，spec/b1-cli.md §2）', () => {
@@ -222,4 +244,103 @@ describe('输入错误 ⇒ 42（G9-03：与「一般错误 1」分开，脚本�
     const r = runCliArgs(cwd, home, ['run', '--trust'])
     expect(r.status, `缺 prompt 必须是 42（实际 ${r.status}）；输出：${r.output.slice(-400)}`).toBe(42)
   }, 30_000)
+})
+
+/**
+ * **结构化错误行**（2026-10-22 加，GitHub issue #3）：宿主把 daluo 当子进程管，需要机器判别
+ * 「该换凭证 / 该重试 / 该报给人」，而不是对 stderr 做正则（真实踩过 `"responseTime":0.401` 被当 401）。
+ *
+ * 判据为什么必须在**真子进程**上：这一行产在 `main().catch` 里，而那条路径**不经过** `run` 的
+ * result 组装（错误把整条路抛穿了）——单测只能证明 builder 的形状，证明不了「真跑崩了会不会吐出来」。
+ * 两条用例各钉一侧：`config`（配置错 · 重试无用）与 `network`（环境错 · 可重试）。
+ * 期望值取自 `errors.ts` 的分类器与 `HOST_RETRYABLE` 表（**独立来源**，不是从这一行的实现里读）。
+ */
+describe('run 前/中途失败 ⇒ stdout 吐结构化错误行（spec/cli-structured-output.md 演进节）', () => {
+  it('★ config（缺凭证 · stream-json）⇒ 一行 {type:error, code:config, retryable:false}，exit 3', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir() // 隔离 HOME ⇒ 读不到用户级配置，才是真「没配」
+    const r = runCliSplit(cwd, home, {}, ['--output-format', 'stream-json'])
+    expect(r.status, `缺配置仍须 exit 3（实际 ${r.status}）；stderr：${r.stderr.slice(-300)}`).toBe(3)
+    const 行s = r.stdout.split('\n').filter((l) => l.trim() !== '')
+    expect(行s, `stdout 只许有 JSON 行，实际 ${行s.length} 行：${r.stdout.slice(-300)}`).toHaveLength(1)
+    const 载荷 = JSON.parse(行s[0]!) as { type?: string; code?: string; retryable?: boolean; detail?: string }
+    expect(载荷.type, '靠 type 与 result 分流').toBe('error')
+    expect(载荷.code, '分类器早就分好了 8 类，这里只是外化').toBe('config')
+    expect(载荷.retryable, '配置错重跑一百次也一样').toBe(false)
+    expect(载荷.detail, '人读详情要与 stderr 那句同源').toContain('DALUO_LLM_')
+    // 人话仍在 stderr（人读档不许因为结构化档而丢失：`daluo: …` + 提示）
+    expect(r.stderr).toContain('daluo: ')
+    expect(r.stderr, 'hint 是人话，走 stderr').toContain('DALUO_LLM_BASE_URL')
+  }, 90_000)
+
+  it('★ network（连不上 · stream-json）⇒ code:network 且 retryable:true', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const port = await closedPort()
+    const r = runCliSplit(cwd, home, {
+      DALUO_LLM_BASE_URL: `http://127.0.0.1:${port}/v1`,
+      DALUO_LLM_API_KEY: 'x',
+      DALUO_LLM_MODEL: 'm',
+    }, ['--output-format', 'stream-json'])
+    expect(r.status, `连不上必须非 0（实际 ${r.status}）`).toBe(1)
+    // `stream-json` 档**先**吐出已经发生的事件（date/workspace 上下文等），错误行在最后
+    // ——所以这里钉的是两件事：①每一行都是合法 JSON（stdout 卫生）；②错误行恰好一条且在末尾。
+    const 行s = r.stdout.split('\n').filter((l) => l.trim() !== '')
+    expect(行s.length, `stdout 不该为空：${r.stderr.slice(-300)}`).toBeGreaterThan(0)
+    for (const l of 行s) expect(() => JSON.parse(l), `非 JSON 行混进 stdout：${l.slice(0, 120)}`).not.toThrow()
+    const 错行 = 行s.map((l) => JSON.parse(l) as { type?: string }).filter((p) => p.type === 'error')
+    expect(错行, '错误行应当恰好一条').toHaveLength(1)
+    expect(JSON.parse(行s.at(-1)!), '错误行在最后（它是终止态）').toMatchObject({
+      type: 'error', code: 'network', retryable: true,
+    })
+  }, 90_000)
+
+  it('★ 阴性对照：text 档（缺省）不吐错误行（老档行为一个字不动）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const r = runCliSplit(cwd, home, {})
+    expect(r.status).toBe(3)
+    expect(r.stdout, 'text 档 stdout 不该出现 JSON 错误行').not.toContain('"type":"error"')
+  }, 90_000)
+})
+
+/**
+ * **上下文水位 / 窗口进了 result**（2026-10-22 加，GitHub issue #2）：宿主据此算「还剩多少」。
+ *
+ * 期望值怎么来的（**独立来源**，不从实现里读）：mock LLM 回的 `usage.prompt_tokens` 是 5
+ * （`fixtures/mock-llm.mjs`），而 `contextTokens` 的口径是「最后一次请求的实测 prompt」⇒ 这一跑
+ * 必须恰好是 5；窗口没声明（无 `DALUO_LLM_CONTEXT_WINDOW_TOKENS`）⇒ 走压缩预算的保守兜底，
+ * 与 `sessionCompactBudget` 的缺省同源（`SESSION_COMPACT_BUDGET.contextWindowTokens`）。
+ * **两个数是不同来源**：一个是上游真回的，一个是本机预算的，所以这一条同时钉住了「没混」。
+ */
+describe('result 带上下文水位与窗口（GitHub issue #2）', () => {
+  it('★ 真跑一轮 ⇒ context_tokens = 实测 prompt(5)、context_window = 缺省窗口、usage 仍是累加', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMockLlm('text')
+    try {
+      const r = runCliSplit(cwd, home, {
+        DALUO_LLM_BASE_URL: `http://127.0.0.1:${mock.port}/v1`,
+        DALUO_LLM_API_KEY: 'x',
+        DALUO_LLM_MODEL: 'm',
+      }, ['--output-format', 'json'])
+      expect(r.status, `正常收尾必须 0（实际 ${r.status}）；stderr：${r.stderr.slice(-300)}`).toBe(0)
+      const 行s = r.stdout.split('\n').filter((l) => l.trim() !== '')
+      expect(行s, `json 档 stdout 恰好一行：${r.stdout.slice(-300)}`).toHaveLength(1)
+      const 载荷 = JSON.parse(行s[0]!) as {
+        type?: string; usage?: { promptTokens?: number }; context_tokens?: number; context_window?: number
+      }
+      expect(载荷.type).toBe('result')
+      expect(载荷.usage?.promptTokens, '前提：mock 真回了 usage').toBe(5)
+      expect(载荷.context_tokens, '水位 = 最后一次请求的实测 prompt（独立来源：mock 的 usage）').toBe(5)
+      // 窗口的期望值取**压缩预算那张表**（独立来源：判据不读 `result` 的组装代码）——
+      // 未声明 provider 窗口 ⇒ `sessionCompactBudget` 回落到 `SESSION_COMPACT_BUDGET.contextWindowTokens`。
+      // 写成「> 0」不够：把窗口硬编码成任何数都会绿，那就成了假绿。
+      expect(载荷.context_window, '窗口 = 压缩预算的缺省那份（与压缩判定同源，不是另算的一个数）')
+        .toBe(SESSION_COMPACT_BUDGET.contextWindowTokens)
+      expect(载荷.context_window, '分母必须大于水位，否则这一对没有意义').toBeGreaterThan(载荷.context_tokens!)
+    } finally {
+      await mock.close()
+    }
+  }, 90_000)
 })

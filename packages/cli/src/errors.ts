@@ -28,6 +28,17 @@ export interface ClassifiedCliError {
    * 日志损坏 4 / 用户中断 130 / 一般错误 1）。值只在码表里定义，这里不重复数字。 */
   exitCode: number
   /**
+   * **宿主视角**的可重试性（2026-10-22 加，GitHub issue #3）：把 daluo 当子进程管的编排器据它决定
+   * 「自动重试」还是「报给人」。取值只来自下面 `HOST_RETRYABLE` 那张表，**不在这里按 code 分支猜**。
+   *
+   * ⚠️ **与 core 的 `retryable` 不是同一个问题**（`llm/error-classify.ts:121-129`）：那边答的是
+   * 「进程内**立刻**重发有没有用」——超时在那里是 `false`（fail fast，防卡循环）；这里答的是
+   * 「宿主**换个时刻**拿同样输入再跑一次有没有机会成功」——超时是 `true`（CLI 的 hint 一直就写着
+   * 「请求超时，可重试」）。两个语义都成立，但**不可互抄**：抄 core 会把"可重试"的提示和
+   * 字段值说成相反的话，那正是本仓最忌的「同一件事两处各说一套」。
+   */
+  retryable: boolean
+  /**
    * 用户可读的主信息（**覆盖** error.message）。缺省 undefined = 直接用 error.message。
    *
    * 为什么需要它：zod 的 ZodError.message 是一坨内部 JSON（`"code":"invalid_type"` 十余行），
@@ -35,6 +46,33 @@ export interface ClassifiedCliError {
    */
   message?: string
   hint?: string
+}
+
+/**
+ * **宿主视角**的可重试性表（`ClassifiedCliError.retryable` 的唯一来源）。
+ *
+ * 为什么是 `Record<CliErrorKind, boolean>` 而不是在 8 个返回处各写一个字面量：新增一档时
+ * **typecheck 当场报错**逼你表态——与 `STOP_REASON_EXIT_CODES` 同一个纪律（默认值会把新档
+ * 静默归进某一侧，而"静默归错侧"正是这类表要防的事）。
+ *
+ * 取值理由（判据是「换个时刻重跑同一件事」）：
+ * - `network` / `timeout` / `rate-limit`：**环境/上游的临时状态**，等一下大概率能成 ⇒ `true`；
+ * - `auth` / `config`：**凭据或配置错**，重跑一百次也一样 ⇒ `false`（先改配置）；
+ * - `corrupt`：日志坏了要人来处理，自动重试只会重复撞同一块坏数据 ⇒ `false`；
+ * - `interrupted`：用户自己按的 Ctrl+C，自动重试等于对抗用户意图 ⇒ `false`；
+ * - `usage`：命令行用法错 ⇒ `false`；
+ * - `unknown`：**不知道就不敢自动重试**——无人值守的自动重试在未知错上会放大故障（保守侧）。
+ */
+export const HOST_RETRYABLE: Readonly<Record<CliErrorKind, boolean>> = {
+  config: false,
+  corrupt: false,
+  network: true,
+  timeout: true,
+  interrupted: false,
+  usage: false,
+  unknown: false,
+  'rate-limit': true,
+  auth: false,
 }
 
 /**
@@ -85,7 +123,8 @@ function collectMessages(error: unknown): string[] {
   return out
 }
 
-export function classifyCliError(error: unknown): ClassifiedCliError {
+/** 分类本体：命中哪一档、退出码、人话与 hint（`retryable` 由外层按表补，见 `HOST_RETRYABLE`）。 */
+function classifyKind(error: unknown): Omit<ClassifiedCliError, 'retryable'> {
   const text = collectMessages(error).join('\n')
   const name = error instanceof Error ? error.name : ''
   const msg = error instanceof Error ? error.message : String(error)
@@ -158,6 +197,17 @@ export function classifyCliError(error: unknown): ClassifiedCliError {
   }
   // hint 不重复 message——否则输出「daluo: X」+「提示：X」同一句打两遍（自审 #9）
   return { kind: 'unknown', exitCode: EXIT.error }
+}
+
+/**
+ * 分类的唯一出口：本体的结果 + 表里的 `retryable`。
+ *
+ * **薄壳是有意的**：宿主侧字段（`retryable`）集中在一张表里，分类本体（8 档判据）保持原样——
+ * 两者改动的原因不同（前者随宿主需求变，后者随错误形态变），分开才能各自单测。
+ */
+export function classifyCliError(error: unknown): ClassifiedCliError {
+  const 本体 = classifyKind(error)
+  return { ...本体, retryable: HOST_RETRYABLE[本体.kind] }
 }
 
 /**
