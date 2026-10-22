@@ -45,6 +45,24 @@ export interface PermissionRule {
    * 把「判不了的约束」当没写，等于悄悄放大成「整个工具免问」——宁可多问一句。
    */
   prefix?: string
+  /**
+   * **规则自带的自证样例**（`P1-04`；对齐 `execpolicy` 的 match/not_match 单测）：
+   * `match` 里每条**应当**命中这条规则，`notMatch` 里每条**不应**命中。字符串按这条规则的
+   * 匹配维度解释（shell ⇒ 命令；路径类 ⇒ 路径），由 `校验规则自证` 真跑一遍匹配器。
+   *
+   * 为什么值得写在设置里：`prefix` 的匹配有两条反直觉的纪律（分词歧义不命中、多路径只覆盖一半不命中），
+   * 而写规则的人看不到这些——一条 `npm test` 的 allow 到底会不会顺带放行 `npm test | sh`，
+   * 若不写下反例就永远没人验过。样例是**作者给出的、可机械复核的**意图声明，不是注释。
+   */
+  examples?: PermissionRuleExamples
+}
+
+/** 自证样例（见 `PermissionRule.examples`）。脏值在解析时丢掉，与整张表的容错纪律同源。 */
+export interface PermissionRuleExamples {
+  /** 应当命中的样例。 */
+  match?: string[]
+  /** 不应命中的样例（**这一半才是防线**：只写正例的「单测」挡不住放宽）。 */
+  notMatch?: string[]
 }
 
 /** 一次调用里规则匹配要看的**事实**（都由 policy 提供，规则侧不自己猜）。 */
@@ -69,9 +87,35 @@ export function 解析权限规则(值: unknown): PermissionRule[] {
     if (r.action !== 'allow' && r.action !== 'deny') continue
     if (typeof r.tool !== 'string' || r.tool.trim() === '') continue
     const prefix = typeof r.prefix === 'string' && r.prefix.trim() !== '' ? r.prefix.trim() : undefined
-    out.push({ action: r.action, tool: r.tool.trim(), ...(prefix !== undefined ? { prefix } : {}) })
+    const examples = 解析样例(r.examples)
+    out.push({
+      action: r.action,
+      tool: r.tool.trim(),
+      ...(prefix !== undefined ? { prefix } : {}),
+      ...(examples !== undefined ? { examples } : {}),
+    })
   }
   return out
+}
+
+/**
+ * 解析 `examples`：只收**非空字符串**，脏项逐条丢（与整张表的容错纪律同源）。
+ * 两边都空 ⇒ 视为没写（不留下一个 `examples: {}` 让下游多一个「有没有内容」的分支）。
+ */
+function 解析样例(值: unknown): PermissionRuleExamples | undefined {
+  if (typeof 值 !== 'object' || 值 === null || Array.isArray(值)) return undefined
+  const r = 值 as Record<string, unknown>
+  const 取 = (x: unknown): string[] | undefined => {
+    if (!Array.isArray(x)) return undefined
+    const 好 = x
+      .filter((s): s is string => typeof s === 'string' && s.trim() !== '')
+      .map((s) => s.trim())
+    return 好.length > 0 ? 好 : undefined
+  }
+  const match = 取(r.match)
+  const notMatch = 取(r.notMatch)
+  if (match === undefined && notMatch === undefined) return undefined
+  return { ...(match !== undefined ? { match } : {}), ...(notMatch !== undefined ? { notMatch } : {}) }
 }
 
 /** 从工具 input 提取全部文件路径（与 `policy.ts` 同形：单 path / multiedit 的 edits[].path）。 */
@@ -142,4 +186,82 @@ export function 命中权限规则(
 /** 规则的人读形状（拒绝理由 / 回执 / 审计共用一处，别在两处各拼一遍）。 */
 export function 规则描述(rule: PermissionRule): string {
   return `${rule.action} ${rule.tool}${rule.prefix === undefined ? '' : ` ← ${rule.prefix}`}`
+}
+
+/** 一条样例的自证结果。`应当命中 !== 实际命中` ⇒ 这条样例红。 */
+export interface 样例结果 {
+  sample: string
+  应当命中: boolean
+  实际命中: boolean
+}
+
+/** 一条规则的自证结果（`P1-04`）。 */
+export interface 规则自证 {
+  rule: PermissionRule
+  /** 样例逐个真跑的结果（`match` 在前、`notMatch` 在后，各自保持书写顺序）。 */
+  results: readonly 样例结果[]
+  /** **判不了**的原因（没写样例 / 工具不在本次装配 / 通配工具没维度）；undefined = 真跑过。 */
+  skip?: string
+}
+
+/**
+ * 规则自证：对每条规则的 `examples` **真跑一遍匹配器**，如实报出哪些样例与规则行为不符（`P1-04`）。
+ *
+ * 三条纪律：
+ * ① **复用 `单条命中`**，不抄第二套判定——自证若另写一份「作者以为的匹配」，它就只能是同义反复；
+ * ② **判不了就说判不了**（`skip`），不假装通过：工具不在本次装配里、通配工具 + prefix
+ *    （没有确定的匹配维度）都属此类；
+ * ③ 只判**这条规则本身**（不是整张表）——样例声明的是「这条规则管什么」，
+ *    而规则之间的遮蔽是另一件事（`P1-08`）。
+ *
+ * `metaOf` 由装配层给（工具表在它手里）：本模块不碰 IO、也不认识具体工具。
+ */
+export function 校验规则自证(
+  rules: readonly PermissionRule[],
+  metaOf: (toolName: string) => ToolMetadata | undefined,
+  基点: string,
+): 规则自证[] {
+  return rules.map((rule) => {
+    const 样 = rule.examples
+    if (样 === undefined) return { rule, results: [], skip: '未写 examples' }
+    if (rule.tool === '*' && rule.prefix !== undefined) {
+      // 通配工具没有确定的匹配维度：`prefix` 在这条规则上对任何具体工具都可能失效，样例无从解释
+      return { rule, results: [], skip: '通配工具（`*`）+ prefix：没有确定的匹配维度' }
+    }
+    const meta = rule.tool === '*' ? undefined : metaOf(rule.tool)
+    if (rule.prefix !== undefined && rule.tool !== '*') {
+      if (meta === undefined) return { rule, results: [], skip: `工具「${rule.tool}」不在本次装配里，判不了` }
+      if (meta.shell !== true && meta.pathScoped !== true) {
+        return { rule, results: [], skip: `工具「${rule.tool}」没有前缀维度（这条规则不会命中任何调用）` }
+      }
+    }
+    const 造事实 = (sample: string): 规则事实 => ({
+      toolName: rule.tool,
+      ...(meta !== undefined ? { meta } : {}),
+      // 维度由工具声明决定，不由样例猜：shell ⇒ 命令，路径类 ⇒ 路径
+      input: meta?.shell === true ? { command: sample } : { path: sample },
+      基点,
+    })
+    const results: 样例结果[] = [
+      ...(样.match ?? []).map((s) => ({ sample: s, 应当命中: true, 实际命中: 单条命中(rule, 造事实(s)) })),
+      ...(样.notMatch ?? []).map((s) => ({ sample: s, 应当命中: false, 实际命中: 单条命中(rule, 造事实(s)) })),
+    ]
+    return { rule, results }
+  })
+}
+
+/**
+ * 自证的人读结论（`/permissions` 逐条附在规则后面）。
+ *
+ * 失败时**点名是哪条样例**：只说「自证失败」等于把排查丢回给用户，而样例就是他写的，
+ * 指名道姓才能让他判断是规则写错了还是样例写错了。
+ */
+export function 自证概览(自证: 规则自证): string {
+  if (自证.skip !== undefined) return `无自证（${自证.skip}）`
+  const 坏 = 自证.results.filter((r) => r.应当命中 !== r.实际命中)
+  if (坏.length === 0) return `自证 ${自证.results.length}/${自证.results.length}`
+  const 详情 = 坏
+    .map((r) => (r.应当命中 ? `正例「${r.sample}」没命中` : `反例「${r.sample}」被命中`))
+    .join('；')
+  return `自证失败：${详情}`
 }

@@ -66,6 +66,11 @@ export interface Session {
    * 壳只负责排版与序号换算——「哪条规则生效」的真相在装配层（policy 读的是同一份数组）。
    */
   permissionRules: () => import('@daluo/core/internal').PermissionRule[]
+  /**
+   * 每条规则的**自证结果**（`P1-04`）：规则自带 `examples` 真跑一遍匹配器（判定在 core，
+   * 装配层只提供工具声明与基点）。壳把它逐条附在 `/permissions` 那张表后面。
+   */
+  permissionProofs: () => import('@daluo/core/internal').规则自证[]
   removePermissionRule: (序号: number) => Promise<{ 移除: import('@daluo/core/internal').PermissionRule; 文件: string }>
   /**
    * 模型提问通道（`spec/ask-user-question.md`）：**有通道才注册 `ask_user_question`**
@@ -186,6 +191,7 @@ export async function buildSession(cwd: string, resumeLog?: string, 提问?: Pro
     sessionGrants: s.sessionGrants,
     persistPermissionRule: s.persistPermissionRule,
     permissionRules: s.permissionRules,
+    permissionProofs: s.permissionProofs,
     removePermissionRule: s.removePermissionRule,
     ...(提问?.可用 ? { 问答: 提问.ask } : {}),
     skills: s.skills,

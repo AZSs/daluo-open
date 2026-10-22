@@ -1129,7 +1129,7 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
   - **仍不做**：`rg --encoding` 那条路（要按文件猜编码才用得上，与本条「不猜」冲突）
 - [ ] **P1-02 edit 多级降级寻址 + 相似度兜底 + 结构化补丁工具** —— 39 行精确匹配是当前最容易触发失败重试的点（G#9、G§1.2#1、G§1.3#1：`seek_sequence.rs:29-120`、`opencode/src/tool/edit.ts:217-520`） ⚠️**已复核剔除（见上）**
 - [ ] **P1-03 bash 超时自动转后台 + 三段式输出预算 + 命令语义表** —— 超时现在是失败而非「转后台继续」；exit code 也不是布尔（G#12、G#14、G§3#4；C§1.2）
-- [ ] **P1-04 命令策略语言化（justification 随规则走 + 规则自带 match/not_match 单测 + 预检命令）** —— 现在的 bash DSL 只有前缀/正则，规则无法自证、无法解释（G#18：`execpolicy/README.md`；C§2.3）
+- [ ] **P1-04 命令策略语言化（justification 随规则走 + 规则自带 match/not_match 单测 + 预检命令）** —— 现在的 bash DSL 只有前缀/正则，规则无法自证、无法解释（G#18：`execpolicy/README.md`；C§2.3） —— 注（2026-10-21）：**三件里两件早已在，真缺口是「规则自带 match/not_match 单测」**。取证：①justification 随规则走 = `规则描述` 是拒绝理由/确认条/`/permissions`/预检理由的**共用一处**，`policy.ts` 的 deny 分支把命中的规则原文带进 `reason`；③预检命令 = `daluo policy check '<命令>' [--profile …]`（`cli/src/policy-check.ts`，G6-16 那节），同装配跑判定、三态、报「会不会挂沙箱」。②真缺口：规则写了 `prefix` 之后到底会不会顺带放行 `npm test && curl …`，此前只能靠读源码（`tokenizeCommand` 对控制符一律 `ok:false` ⇒ 不命中）。修法：`PermissionRule.examples = {match?, notMatch?}`（设置里手写，脏项逐条丢、两边都空不留空壳）+ `校验规则自证(rules, metaOf, 基点)` **复用 `单条命中`** 真跑（工具不在装配/通配+prefix ⇒ `skip` 带原因，不假装通过），`/permissions` 逐行附 `自证 2/2` / `自证失败：反例「…」被命中` + 失败汇总行。判据 core 8 + 装配 3 + 壳 3；**变异 7/7 真红**（最要紧那条：把自证换成 `startsWith` ⇒ 「复合命令当反例」那条红 ⇒ 钉住「自证读的是真匹配器」）。**不做**：规则遮蔽检测（表级性质，归 P1-08）、启动期告警（要先回答「该不该打断开场」；重估条件见 spec）。详见 `spec/policy.md` 的「规则自带自证」演进节
 - [ ] **P1-05 blocklist 解析真实程序 + 三层名单语义（allow/deny/block）** —— 现在靠 5 条子串，`bash -c`、绝对路径、引号技巧都能绕过（C§4.3、C§4.10#1；G#19）
 - [ ] **P1-06 审批决策缓存 + retry_reason + 缓存命令规范化** —— 同一条命令会被反复询问；复杂脚本无法稳定命中缓存（G#19、G§1.2#4、G§3#15）
 - [ ] **P1-07 命令前缀推导（命令+子命令）用于规则匹配与缓存** —— 规则与缓存都依赖稳定的命令标识（G#21）

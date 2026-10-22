@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AgentRunner, EventLog, LlmClient, SESSION_COMPACT_BUDGET } from '@daluo/core'
-import { loadSettingsSync, saveSettings, setSetting, SETTING_PERMISSION_RULES, SETTING_PERMISSION_READ_ONLY_PROGRAMS, SETTING_PRICING_MODELS, 解析权限规则, type PermissionRule } from '@daluo/core/internal'
+import { loadSettingsSync, saveSettings, setSetting, SETTING_PERMISSION_RULES, SETTING_PERMISSION_READ_ONLY_PROGRAMS, SETTING_PRICING_MODELS, 解析权限规则, 自证概览, type PermissionRule } from '@daluo/core/internal'
 import { createConfirmChannel, dangerModeFromEnv, pluginLoadDeadlineMsFromEnv, setupSession } from '../src/cli-shared.ts'
 
 /**
@@ -917,6 +917,73 @@ describe('removePermissionRule（刀69 /permissions rm）', () => {
       expect(s.permissionRules()).toEqual([规则('/only')])
       const 盘 = loadSettingsSync(join(home, 'settings.json'))
       expect(解析权限规则(盘.values[SETTING_PERMISSION_RULES])).toEqual([规则('/only')])
+    } finally {
+      await s.assembly.close()
+      await s.decision.fiber.dispose()
+    }
+  })
+})
+
+/**
+ * **规则自证**（`P1-04`，2026-10-21）：设置里的规则可以自带 `examples`，装配层真跑一遍匹配器。
+ *
+ * 判据钉的是**接线**（core 那份判定在 `permission-rules.test.ts` 里已经钉过正负）：
+ * ① `examples` 从设置活到 `permissionProofs()`（解析这一环没吃掉它）；
+ * ② 判定用的**工具声明来自本次装配**——`bash` 认 shell 维度（拿 `{path}` 造事实会让正例红）、
+ *    不在装配里的工具如实 skip（拿一张空表去查会让这一条变成「跳过」）；
+ * ③ 删一条规则 ⇒ 自证表跟着短一条（不缓存旧结论）。
+ */
+describe('permissionProofs（P1-04 规则自证）', () => {
+  it('★ 设置里的 examples 真跑到匹配器上：命中/不命中各按真实维度判', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const f = join(home, 'settings.json')
+    const 规则: PermissionRule = {
+      action: 'allow',
+      tool: 'bash',
+      prefix: 'npm test',
+      examples: { match: ['npm test --watch'], notMatch: ['npm publish'] },
+    }
+    await saveSettings(f, setSetting(loadSettingsSync(f), SETTING_PERMISSION_RULES, [规则]))
+    const s = await setupSession({ cwd, env: ENV, sessionId: 's1', configHome: home })
+    try {
+      const 证 = s.permissionProofs()
+      expect(证, '一条规则一份自证，顺序与 permissionRules() 一致').toHaveLength(1)
+      expect(证[0]!.rule, '★ 解析没把 examples 吃掉').toEqual(规则)
+      expect(自证概览(证[0]!), '★ 真维度：bash 走 shell 维度，正例才可能中').toBe('自证 2/2')
+    } finally {
+      await s.assembly.close()
+      await s.decision.fiber.dispose()
+    }
+  })
+
+  it('★ 不在本次装配里的工具 ⇒ 如实「判不了」，不假装通过', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const f = join(home, 'settings.json')
+    const 幽灵: PermissionRule = {
+      action: 'allow', tool: 'ghost_tool', prefix: 'x', examples: { match: ['x'] },
+    }
+    await saveSettings(f, setSetting(loadSettingsSync(f), SETTING_PERMISSION_RULES, [幽灵]))
+    const s = await setupSession({ cwd, env: ENV, sessionId: 's1', configHome: home })
+    try {
+      expect(自证概览(s.permissionProofs()[0]!)).toContain('不在本次装配里')
+    } finally {
+      await s.assembly.close()
+      await s.decision.fiber.dispose()
+    }
+  })
+
+  it('删一条规则 ⇒ 自证表跟着短一条（算的是当下那份，不是装配时的快照）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const s = await setupSession({ cwd, env: ENV, sessionId: 's1', configHome: home })
+    try {
+      await s.persistPermissionRule({ action: 'allow', tool: 'bash' })
+      await s.persistPermissionRule({ action: 'deny', tool: 'web_fetch' })
+      expect(s.permissionProofs()).toHaveLength(2)
+      await s.removePermissionRule(0)
+      expect(s.permissionProofs(), '★ 删完立刻反映（缓存旧结论就会对不上号）').toHaveLength(1)
     } finally {
       await s.assembly.close()
       await s.decision.fiber.dispose()
