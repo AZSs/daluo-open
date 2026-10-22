@@ -26,6 +26,7 @@
  * 也可能已部分执行」）。**不发明一个我们观测不到的区别**。
  */
 import type { EventLog } from './event-log.ts'
+import { closeStaleAsks } from './stale-asks.ts'
 
 /** 闭合时写进 tool 结果的 code（可 grep、可用于判据）。 */
 export const TOOL_OUTCOME_UNKNOWN = 'tool-outcome-unknown'
@@ -47,6 +48,11 @@ export interface CloseInterruptedTurnResult {
    * 单一来源 = fold 的 `toolCalls`（不从日志文本再抽一遍——那是第二份解析）。
    */
   calls: readonly InterruptedCall[]
+  /**
+   * 被顺带收尾的**过期询问** id（`P1-59`，见 `stale-asks.ts`）——空 = 没有遗留询问。
+   * 它和悬空 tool-call 是**同一类遗留**（上一回合没走完），所以同一处闭合、同一份返回。
+   */
+  closedAskIds: readonly string[]
 }
 
 /** 一条被闭合的调用（`input` **原样**：重跑 / 修改都得靠它；有界摘要只出现在提示文本里）。 */
@@ -100,7 +106,17 @@ export async function closeInterruptedTurn(log: EventLog): Promise<CloseInterrup
   for (const call of log.state.toolCalls.values()) {
     if (!('output' in call)) pending.push({ toolCallId: call.toolCallId, toolName: call.toolName, input: call.input })
   }
-  if (pending.length === 0) return { closedToolCallIds: [], closedToolNames: [], calls: [] }
+  /**
+   * **遗留询问同批收尾**（`P1-59`，`stale-asks.ts`）：上一回合问了、发起它的进程随后结束（Ctrl+C /
+   * 崩溃）⇒ `ask/answered` 永远没写下 ⇒ 侧栏永远「在等你拍板」、点开答它只回 409。
+   * 它与悬空 tool-call 是**同一类遗留**（上一回合没走完），所以收在同一处——**放在早退之前**，
+   * 否则「只有遗留询问、没有悬空调用」的日志永远轮不到它（那正是最常见的一种）。
+   * 幂等（没有过期项 ⇒ 一个事件都不写），且**只动已过期的**（未过期的可能真有活进程在等）。
+   */
+  const 收掉的询问 = (await closeStaleAsks(log)).closedIds
+  if (pending.length === 0) {
+    return { closedToolCallIds: [], closedToolNames: [], calls: [], closedAskIds: 收掉的询问 }
+  }
 
   const sessionId = log.state.sessionId ?? ''
   let seq = log.nextSeq()
@@ -129,6 +145,7 @@ export async function closeInterruptedTurn(log: EventLog): Promise<CloseInterrup
     closedToolCallIds: pending.map((p) => p.toolCallId),
     closedToolNames: [...new Set(pending.map((p) => p.toolName))],
     calls: pending.map((p) => ({ ...p })), // 拷贝一份：返回值不该是 fold 内部对象的别名
+    closedAskIds: 收掉的询问,
   }
 }
 

@@ -1008,8 +1008,8 @@ const AskAnsweredSchema = BaseEventSchema.extend({
   /** kind=question：自由文本答案 + 选中的 label。 */
   answer: z.string().optional(),
   selected: z.array(z.string()).optional(),
-  /** 为什么结束：用户答 / 超时 / 没有通道（fail-safe deny）。 */
-  reason: z.enum(['user', 'timeout']).optional(),
+  /** 为什么结束：用户答 / `timeout`（有人等、等超了）/ `abandoned`（等的人已经没了，见 `session/stale-asks.ts`）/ 无通道。 */
+  reason: z.enum(['user', 'timeout', 'abandoned']).optional(),
 })
 
 /**

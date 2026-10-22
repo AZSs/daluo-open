@@ -76,8 +76,21 @@ async function seedWaiting(cwd: string, name: string): Promise<void> {
   await f.append(log, { type: 'ask/requested', id: 'ask-1', kind: 'permission', question: '要跑 rm 吗？' })
 }
 
-/** 写一个**被崩溃修复过**的会话（`spec/repair-observability.md`，`G8-25`）：
- * 末行残行 → 走真 `EventLog.restore` 触发物理截断并留账 —— 不手写账本（那会绕过本片要验的那条路）。 */
+/** 写一个**问了、但发起它的进程随后就死了**的会话（`P1-59`）：`expiresAt` 已过，`ask/answered` 从未写下。 */
+async function seedExpiredAsk(cwd: string, name: string): Promise<void> {
+  const log = await EventLog.create(join(sessionsDirOf(cwd), name))
+  const f = eventFactory(name)
+  await f.append(log, { type: 'message/user', content: '帮我删点东西' })
+  await f.append(log, {
+    type: 'ask/requested', id: 'ask-ghost', kind: 'permission', question: '要跑 rm 吗？',
+    expiresAt: new Date(Date.now() - 60_000).toISOString(),
+  })
+}
+
+/**
+ * 写一个**被崩溃修复过**的会话（`spec/repair-observability.md`，`G8-25`）：
+ * 末行残行 → 走真 `EventLog.restore` 触发物理截断并留账 —— 不手写账本（那会绕过本片要验的那条路）。
+ */
 async function seedRepaired(cwd: string, name: string): Promise<void> {
   const file = join(sessionsDirOf(cwd), name)
   const header = '{"$daluoFormat":1}\n'
@@ -186,6 +199,25 @@ describe('会话行状态', () => {
       }
       const activeGroup = grouped.groups.find((g) => g.active)!
       expect(activeGroup.sessions.find((x) => x.name === 'waiting.jsonl')!.waiting).toBe(true)
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
+
+  it('★ 已过期的待应答项**不算**「在等你拍板」（发起它的进程死了，答它只会 409）', async () => {
+    const root = await tempDir()
+    await mkdir(sessionsDirOf(root), { recursive: true })
+    await seedWaiting(root, 'waiting.jsonl') // 没过期的那条（老事件没有 expiresAt ⇒ 照旧算在等）
+    // 同一个根里再来一个：问了、发起它的进程随后就没了 ⇒ expiresAt 已过、`ask/answered` 永远没写下
+    await seedExpiredAsk(root, 'ghost.jsonl')
+    const h = await startServer(root)
+    try {
+      const all = await rows(h)
+      expect(all.find((x) => x.name === 'waiting.jsonl')!.waiting, '真在等 ⇒ 照旧亮').toBe(true)
+      expect(
+        all.find((x) => x.name === 'ghost.jsonl')!,
+        '★ 一条死了的询问不许让侧栏永远闪「在等你拍板」',
+      ).not.toHaveProperty('waiting')
     } finally {
       await h.close()
     }
