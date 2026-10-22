@@ -124,6 +124,9 @@
 出处 6 那条「失败不发出任何格式良好的 JSON」的**用意**（别给下游半成品）保留，**形态**改了：什么都没给
 的年代，宿主只能正则 stderr —— 那是一个真实缺口（issue #3）。
 
+**「致命错误」含命令行用法错**（`code: "usage"`）：未知命令、缺 prompt、flag 缺值/非法值
+——它们此前各自 `console.error + process.exit` 绕开分类器，是 0.1.1 真装验收量到的漏（见演进节 2026-10-22 晚）。
+
 ### 6. `error` 对象（结构化档失败时 stdout 的**唯一**一行）
 
 ```jsonc
@@ -267,3 +270,39 @@ issue。复核后确认**都是真缺口**，而且发现它们其实是同一�
 压缩前的**模型可见预警**（现在压缩对模型和宿主都是静默的）、以及 issue #1 的「等待语义」
 （口径已定：`重复 = 同指纹 且 未声明在等`；`unchanged` 只认工具**自报**、不做 `readOnly` 兜底推断——
 那会重新引入 2026-09-14 那次事故的形态）。
+
+### 2026-10-22（晚）：usage 档也走同一条错误行（0.1.1 真装验收暴露）
+
+**触发**：0.1.1 发到 registry 后拿真装产物做验收，`daluo run "hi" --output-format bogus` 量到
+`exit=42` 而 **stdout 一个字节都没有**——即 issue #3 的 `error` 行只覆盖了「运行期失败」，
+**命令行用法错**整类漏在门外。这不是文档缺口，是契约「所有失败都给机读那一行」的实际漏洞。
+
+**缺口的确切形状**：5 处用法出口当时各自 `console.error(...) + process.exit(EXIT.input)`，
+**绕开了顶层 catch 的分类器** ⇒ 分类器从没跑到，`buildErrorPayload` 自然没机会。
+更隐蔽的一处：`structuredFromArgv` 用 `raw === undefined` 同时表示「flag 没出现」与
+「flag 出现但没给值」，而 `parseOutputFormat(undefined)` **回落到缺省 `text`**——于是
+`--output-format` 缺值这条**永远判成非机读**，只印 stderr。
+
+**做法**：
+- `errors.ts` 加 `CliUsageError`，`classifyCliError` 里**排在最前**判它（优先于 `DALUO_LLM_`
+  文案匹配：作者/用户完全可能把某个参数写成 `DALUO_LLM_` 开头，按文案匹配会给出「去配凭证」的误导 hint）。
+  该档**不设 `message` 覆盖**——`detail` 落回 `error.message`（用法错的原文本来就是给人看的，
+  再抄一份就是「同一件事两处各说一套」）。
+- `run.ts` 的 5 处出口一律 `throw new CliUsageError(...)`；顶层 catch 统一出
+  `{"type":"error","code":"usage","retryable":false,"detail":…}` + 退出码 42（`EXIT.input`）。
+- `structuredFromArgv` 拆出 `见过` 标记：flag 出现但没给值 ⇒ 也算「要机读」
+  （他既然敲了这个 flag，缺什么由 usage 那一行说出来）。
+
+**判据（3 层）**：①单测 `classifyCliError(CliUsageError)` ⇒ `kind`/`exitCode`/`retryable` 三件
+且 `message` 为 undefined；②真子进程两条 usage 出口（非法值 / 缺值）各 measure 一行 + exit 42；
+③源码级「出口清单 ↔ `throw new CliUsageError(` 计数一致 + 附近不许 `process.exit`」
+——防止新增用法错时又退回 stderr-only。
+**期望值独立来源**：`code` 取分类器口径（`usage`）、退出码取 `EXIT.input`（不写 42 字面量）、
+`retryable` 取 `HOST_RETRYABLE.usage`。
+**变异 5/5 真红**：①`formatMissing` 出口退回 `process.exit`；②非法值出口退回 `process.exit`；
+③`structuredFromArgv` 非法值 → `false`；④缺值分支撤掉（→ `false`）；⑤删 `classifyKind` 的 usage 分支。
+其中 ①/④ 是**第一版判据的盲区**：原本只有「非法值」一条 e2e，把缺值那条出口改回 `process.exit`
+判据照样绿——补了缺值 e2e + 源码级出口清单才钉住（假绿形态第 6 种「绕过装配跳」的镜像：**只钉了一条路径**）。
+
+**如实记**：`code` 仍是 `usage` 一档，不细分「未知命令 / 缺 prompt / flag 缺值」——细分要靠 `detail`
+（人话），而宿主按 `detail` 分支就是刚劝退的那件事。真要机器可辨，得在载荷里加结构化字段，那是另一刀。

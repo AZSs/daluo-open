@@ -5,6 +5,15 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **命令行用法错也走结构化错误行**（0.1.1 真装验收暴露）：`--output-format bogus`、`--resume` 缺值、
+  未知命令等此前各自 `console.error + process.exit`，绕开了错误分类器 ⇒ `json` / `stream-json` 档
+  下 stdout 一个字节都没有。现在统一抛 `CliUsageError`，与运行期失败同一条
+  `{"type":"error","code":"usage","retryable":false,"detail":"…"}` + 退出码 42。
+- `--output-format` **缺值**时被判成非机读（`raw === undefined` 同时表示「flag 没出现」与
+  「flag 出现但没给值」，而缺省回落 `text`）⇒ 现在算「要机读」。
+
 ## [0.1.1] - 2026-10-22
 
 ### Added

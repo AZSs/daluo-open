@@ -7,7 +7,8 @@ import { EventLog, loadLlmConfig } from '@daluo/core'
 // 按**源码路径**引那个类（不在 core 策展导出面上，改导出面要动 api-surface 快照——不值得为一个判据动：
 // 跨包按源码路径引在测试里是本仓既有手法，server 侧多条判据也这么引 core）
 import { LlmHttpError, LlmTimeoutError } from '../../core/src/llm/error-classify.ts'
-import { HOST_RETRYABLE, STOP_REASON_EXIT_CODES, classifyCliError, exitCodeForStopReason } from '../src/errors.ts'
+import { CliUsageError, HOST_RETRYABLE, STOP_REASON_EXIT_CODES, classifyCliError, exitCodeForStopReason } from '../src/errors.ts'
+import { EXIT } from '../src/exit-codes.ts'
 // core 的分类表：判据要**对照**它，证明两边语义确实不同（不是抄同一份）
 import { classifyLlmError } from '../../core/src/llm/error-classify.ts'
 
@@ -282,5 +283,36 @@ describe('配置缺失的用户可读提示（spec：首次体验，对齐 claud
   it('非 config 类错误的 message 不被改动（回归）', () => {
     const c = classifyCliError(new Error('fetch failed'))
     expect(c.message).toBeUndefined() // 非 config 不设自定义 message，走原 error.message
+  })
+})
+
+/**
+ * usage 档（2026-10-22）：`CliUsageError` ⇒ kind `usage` / 退出码 42 / retryable false。
+ *
+ * 为什么要这个类：usage 错原先各自 `console.error` + `process.exit(42)`，**绕开分类器** ⇒
+ * 结构化档下 stdout 空。抛它之后所有失败共用同一条出口（`{"type":"error","code":"usage"}`）。
+ */
+describe('CliUsageError：用法错走统一出口', () => {
+  it('kind/退出码/hint 三件（退出码取 EXIT.input，不写 42 字面量）', () => {
+    const c = classifyCliError(new CliUsageError('--output-format 只接受 text | json | stream-json'))
+    expect(c.kind).toBe('usage')
+    expect(c.exitCode).toBe(EXIT.input)
+    expect(c.retryable, 'HOST_RETRYABLE.usage = false').toBe(false)
+    // **不覆盖** message：`ClassifiedCliError.message` 的契约是「覆盖 error.message」，
+    // 缺省 undefined 时 run.ts 的 detail 就落回 error.message（`classified.message ?? error.message`）。
+    // 用法错的原文本来就是给用户看的（"--output-format 只接受 …"），再抄一遍到 message 徒增两处各说一套。
+    expect(c.message, 'usage 档不设 message，detail 走 error.message').toBeUndefined()
+    expect(new CliUsageError('--output-format 只接受 text | json | stream-json').message).toContain('output-format')
+  })
+
+  it('★ 优先于文案匹配：message 里写着 DALUO_LLM_ 也不许被误判成 config 错', () => {
+    // 用户完全可能把某个路径/参数写成 DALUO_LLM_ 开头；按文案匹配会给出「配凭证」的误导 hint
+    const c = classifyCliError(new CliUsageError('未知命令 DALUO_LLM_foo'))
+    expect(c.kind).toBe('usage')
+    expect(c.exitCode).toBe(EXIT.input)
+  })
+
+  it('普通 Error 仍是 unknown（阴性对照：别把所有错都当成 usage）', () => {
+    expect(classifyCliError(new Error('随便什么')).kind).toBe('unknown')
   })
 })

@@ -123,12 +123,32 @@ function collectMessages(error: unknown): string[] {
   return out
 }
 
+/**
+ * 命令行**用法错**（缺命令 / 缺 prompt / 带值选项缺值 / 参数值非法）。
+ *
+ * 为什么要一个类，而不是各分支 `console.error` + `process.exit(EXIT.input)`：那些分支**绕过了分类器**，
+ * 于是 `--output-format json` 下拼错档位（`bogus`）时 stdout 一个字节都没有 —— 宿主（把 daluo 当子进程）
+ * 只能去 regex stderr，而 `spec/cli-structured-output.md` §6 的契约本该覆盖所有失败。
+ * 抛它 ⇒ 顶层 `catch` 统一出 `{"type":"error","code":"usage",…}` + 退出码 42。
+ */
+export class CliUsageError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'CliUsageError'
+  }
+}
+
 /** 分类本体：命中哪一档、退出码、人话与 hint（`retryable` 由外层按表补，见 `HOST_RETRYABLE`）。 */
 function classifyKind(error: unknown): Omit<ClassifiedCliError, 'retryable'> {
   const text = collectMessages(error).join('\n')
   const name = error instanceof Error ? error.name : ''
   const msg = error instanceof Error ? error.message : String(error)
 
+  // usage：命令行用法错。**必须排在最前**——它的 message 里可能带用户自己敲的任意字样
+  // （比如把一个路径写成 `DALUO_LLM_xxx`），按文案匹配会被下一条误认成 config 错。
+  if (error instanceof CliUsageError) {
+    return { kind: 'usage', exitCode: EXIT.input }
+  }
   // config：LLM env schema（loadLlmConfig zod parse）缺/非法 DALUO_LLM_*
   if (text.includes('DALUO_LLM_')) {
     const userMessage = zodIssuesToUserMessage(error)

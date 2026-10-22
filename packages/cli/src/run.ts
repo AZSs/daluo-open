@@ -23,7 +23,7 @@ import { maybeAutoGc, 命令流 } from '@daluo/core/internal'
 import { resolveResumeAcrossWorktrees } from './resume.ts'
 import { InterruptController } from './interrupt.ts'
 import { listSessions, printSessions } from './ls.ts'
-import { classifyCliError, exitCodeForStopReason } from './errors.ts'
+import { CliUsageError, classifyCliError, exitCodeForStopReason } from './errors.ts'
 import { EXIT } from './exit-codes.ts'
 
 async function main() {
@@ -227,9 +227,7 @@ async function main() {
     const cwdIdx = args.indexOf('--cwd')
     const workspaceRoot = cwdIdx >= 0 ? args[cwdIdx + 1] : undefined
     if (cwdIdx >= 0 && (workspaceRoot === undefined || workspaceRoot.startsWith('--'))) {
-      console.error('daluo serve: `--cwd` 后面要给一个目录')
-      process.exitCode = EXIT.input
-      return
+      throw new CliUsageError('`daluo serve --cwd` 后面要给一个目录')
     }
     await runServeCommand({ cwd: process.cwd(), ...(workspaceRoot === undefined ? {} : { workspaceRoot }), env: process.env, argPort: args[1] === '--cwd' || args[1] === workspaceRoot ? undefined : args[1] })
     return
@@ -276,23 +274,21 @@ async function main() {
         '\n      DALUO_DANGER=1             危险模式：不挂 Guardian 审查 + 权限档固定 danger-full',
         '\n                                 （policy 硬墙与工具校验仍在；开启时启动行会明说）',
     )
-    process.exit(EXIT.input) // usage 错误稳定退出码（EXIT.input）
+    // 帮助已经打在 stderr；再抛一句**短**说明，让顶层 catch 统一走 usage 档
+    // （`spec/cli-structured-output.md` §6：结构化档下所有失败都要有一行可判别错误）。
+    throw new CliUsageError(command !== 'run' ? `未知命令 ${command}（用法见上方）` : '缺少 prompt（用法见上方）')
   }
 
   // 结构化输出档（G9-02，spec/cli-structured-output.md §1/§4）：先 fail loud —— 缺值与非法值都走
   // **输入错误 42**（与 `--resume` 缺值同档）。不许静默退化成 `text`：脚本会静默拿到人读文本，
   // 那是本仓最忌讳的一类失败（非法值必须报错，不许悄悄退回缺省）。
   const formatMissing = missingValueError(parsed, 'output-format')
-  if (formatMissing !== undefined) {
-    console.error(`daluo run: ${formatMissing}`)
-    process.exit(EXIT.input)
-  }
+  if (formatMissing !== undefined) throw new CliUsageError(formatMissing)
   let outputFormat: OutputFormat
   try {
     outputFormat = parseOutputFormat(parsed.options.get('output-format'))
   } catch (error) {
-    console.error(`daluo run: ${error instanceof Error ? error.message : String(error)}`)
-    process.exit(EXIT.input)
+    throw new CliUsageError(error instanceof Error ? error.message : String(error))
   }
   const structured = isStructuredFormat(outputFormat) // 非 text ⇒ stdout 只承载结构化数据
   // 调试通道（G8-09，spec/b1-cli.md 演进节）：**缺省关**；开了就把事件流里的诊断逐行写 stderr。
@@ -310,10 +306,7 @@ async function main() {
   // `daluo run "问" --resume` 会静默开新会话——丢了 resume 意图（对齐 chat「--resume 文件不存在 → fail loud」的精神）。
   // 必须放在 setupSession 之前：否则会话已装配，「静默开新会话」事实上已发生。
   const resumeMissing = missingValueError(parsed, 'resume')
-  if (resumeMissing !== undefined) {
-    console.error(`daluo run: ${resumeMissing}`)
-    process.exit(EXIT.input)
-  }
+  if (resumeMissing !== undefined) throw new CliUsageError(resumeMissing)
   const resumeRaw = parsed.options.get('resume')
   // 跨 worktree / 跨项目寻址（G3-20）：本地优先，别处找到就**直接续**或给 cd 指路（提示走 stderr）。
   const resolved = resumeRaw ? await resolveResumeAcrossWorktrees(resumeRaw, process.cwd()) : undefined
@@ -479,20 +472,33 @@ async function main() {
  *
  * 为什么要重扫一遍：`main()` 里那份 `parsed` 是局部变量，而错误可能抛在它建好之前
  * （甚至抛在参数解析本身里）。这里只做一件最小的事——找档位、不解其它参数、**永不抛**：
- * 认不出/非法值 ⇒ 当作 `text`（那种错误本身由 usage 分支报过，不该在这里再改变输出形态）。
+ * **非法值也算「要结构化」**：用户写了 `--output-format bogus`，本意显然是要机读输出——
+ * 若在这里当作 `text`，最需要机器可判别的那一类错（脚本把档位名拼错）恰好拿不到错误行。
+ * 未给 ⇒ `text`（缺省档，人读）⇒ 不吐结构化行。
  * 取值规则与 `main` 一致：`--output-format=X` 或 `--output-format X`，**后者胜**（命令行覆盖语义）。
  */
 function structuredFromArgv(argv: readonly string[]): boolean {
   let raw: string | undefined
+  // 「flag 没出现」与「flag 出现但没给值」是两回事——都把 raw 留成 undefined，于是
+  // `parseOutputFormat(undefined)` 回落到缺省 text，缺值那条 usage 错就只印 stderr（实测漏）。
+  let 见过 = false
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i]!
-    if (a === '--output-format') raw = argv[i + 1]
-    else if (a.startsWith('--output-format=')) raw = a.slice('--output-format='.length)
+    if (a === '--output-format') {
+      见过 = true
+      raw = argv[i + 1]
+    } else if (a.startsWith('--output-format=')) {
+      见过 = true
+      raw = a.slice('--output-format='.length)
+    }
   }
+  if (!见过) return false
+  // 缺值：他既然敲了这个 flag，要的就是机读；缺什么由 usage 那一行说出来
+  if (raw === undefined) return true
   try {
     return isStructuredFormat(parseOutputFormat(raw))
   } catch {
-    return false
+    return true // 非法值：意图是机读，档位名本身写错了（由 usage 档的 error 行说出来）
   }
 }
 
