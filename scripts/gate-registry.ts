@@ -21,6 +21,7 @@ import { SCHEMA_PATH, 序列化 as 序列化设置Schema } from './export-settin
 import { 认领形态, 盲区们 } from './blind-spot-registry.ts'
 import { 域们 } from './real-path-registry.ts'
 import { MIN_命令片段, typecheck脚本 } from './check-entry-commands.ts'
+import { MIN_描述节点, 扫描目录 as 工具目录 } from './check-tool-definitions.ts'
 
 /** 本仓根（注册表自身位置反推：`scripts/gate-registry.ts` ⇒ 上一级）。 */
 export const 仓根 = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -303,6 +304,23 @@ export const 闸们: readonly 闸记载[] = [
           + (注入违规 ? '- 或者直接 `npx tsc --noEmit`\n' : ''))
       写文件(根, 'package.json', `${JSON.stringify({ scripts: { typecheck: `node ${typecheck脚本}` } }, null, 2)}\n`)
       写文件(根, typecheck脚本, "await 带锁运行('/x.lock', () => run(['tsc', '--tsBuildInfoFile', 构建信息]))\n")
+      return { cwd: 根, 参数: [] }
+    },
+  },
+  {
+    脚本: 'scripts/check-tool-definitions.ts',
+    npm脚本: 'check:tool-defs',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(根, 注入违规) {
+      // 受检面 = 工具目录里的 `description` 节点（撑过下限）。
+      // 合法侧：描述只插模块常量；注入违规：把一个环境量拼进描述 —— 正是「前缀缓存跨进程全废」的形状。
+      const 凑数 = Array.from({ length: MIN_描述节点 }, (_, i) => `  { description: '工具 ${i}（默认 ${'${BASH_DEFAULT_TIMEOUT_MS / 1000}'}s）' },`)
+      写文件(根, `${工具目录}/fixture-tools.ts`,
+        `const 工具s = [
+${凑数.join('\n')}
+${注入违规 ? "  { description: `当前目录 ${process.cwd()}` },\n" : ''}]
+`)
       return { cwd: 根, 参数: [] }
     },
   },

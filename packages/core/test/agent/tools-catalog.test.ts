@@ -82,3 +82,17 @@ describe('工具目录（G2-26）', () => {
     for (const n of ['bash', 'read_file', 'write_file', 'edit']) expect(正文).toContain(n)
   }, 30_000)
 })
+
+/**
+ * 工具定义的字节稳定（`P1-36`）**不在这一层判**——原因值得记下来。
+ *
+ * 先写过一版「装配两次、逐工具比较 description+parameters」的判据，**它是假绿**：
+ * `daluoTools` 是**模块级单例**（`tools/index.ts`），两次装配拿到的是同一批对象 ⇒ 指纹恒等，
+ * 判据结构上永远绿。实测证据：把 `read_file` 的描述改成 `process.cwd() + '…'`，判据照样过
+ * （同一进程里 `process.cwd()` 不变，而且是同一个对象）。
+ *
+ * 真风险不在「两次装配之间」，而在**模块加载期**读了环境（`process.cwd()` / `Date` / `os.homedir()`）——
+ * 那是**跨进程**的：每个新会话的第一次请求都会带着与前一个会话不同的工具定义，前缀缓存从第一个 token
+ * 就废。这条只能**静态判**，故落在闸里：`scripts/check-tool-definitions.ts`（`check:tool-defs`），
+ * 判据 `test/scripts/tool-definitions-gate.test.ts`。
+ */

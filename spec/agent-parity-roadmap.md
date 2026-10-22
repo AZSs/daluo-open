@@ -321,12 +321,22 @@
 `已实现` = 条目要的东西在代码里有真实现且被消费；`部分` = 主体在、缺其中一两件；
 `真未实现` = 搜不到对应物；`待判断` = 有代码但判断不了是否等于条目原意（要人看）。
 
-**结论：已实现 52 / 部分 24 / 真未实现 3 / 待人工判断 2**（合计 81 条，其中 `P1-28`/`P1-80` 已各自带落地注记）。
+**结论：已实现 53 / 部分 28 / 真未实现 3 / 待人工判断 1**（合计 85 条 = `TODO.md` 里 P1 族的条目数；
+`P1-28`/`P1-80` 已各自带落地注记）。
+
+> **一处旧账**（2026-10-21 第二批修正）：本节此前的结论写「52 / 24 / 3 / 2 = 81」——**表头数字与表内行数
+> 对不上**（「部分」那张表实际有 29 行，不是 24；总数也就不是 81）。现在按**行重算**：
+> 移出 `P1-36`（→ 已实现）后为 53 / 28 / 3 / 1，`53 + 28 + 3 + 1 = 85`，与 `grep -cE '^\- \[ \] \*\*P1-' TODO.md` 的 85 一致。
+> 「待人工判断」那第二行（`P1-84/85` 之外的会话级热切）是**横切说明**，不是独立条目，不计入分母。
 
 > 2026-10-21 当天追加：`P1-79` 的「盘点结论」半已落成闸（`scripts/check-real-paths.ts` + `real-path-registry.ts`），
 > 从「真未实现」移到「已实现」——数字随之由 51/4 变成 52/3。
+> 2026-10-21 当天再追加（第二批）：`P1-36` 的「description 不含动态量的闸」已落成第 14 道闸
+> （`scripts/check-tool-definitions.ts`）⇒ 从「部分」移到「已实现」。
+> 同批复核的 `P1-46`（IDF）**两轮取证后仍不做**：契约障碍已被「df 取候选集」解掉，但真语料有反例
+> （罕见词「断点」= 调试断点被 IDF 抬到第一）⇒ 留在「部分」，缺口性质从「做不完」改成「做完但否掉」。
 
-### 已实现（51 条）
+### 已实现（53 条）
 
 | 条目 | 证据 |
 |---|---|
@@ -355,6 +365,7 @@
 | P1-33 命中率可观测 | `session/cache-observability.ts` 五类 finding（双 TTL 桶未做，注释已写明等消费方） |
 | P1-34 静态/动态 prompt 分块 | `agent/system-prompt.ts` 会话级指令与环境节分流 + `agent/context-block.ts` |
 | P1-35 工具定义字节稳定（判据） | `agent/cache-break.ts` 的 `perToolHashes`（description/parameters 拆两半判） |
+| P1-36 工具定义字节稳定的机械保证 | `scripts/check-tool-definitions.ts`（`check:tool-defs`，第 14 道闸）：`description`（工具级+参数级）里出现 `process`/`Date`/`os` 等环境量就红；禁「只在字符串/注释里提到」骗过 |
 | P1-37 记忆 n-gram 检索 + 去重 | `search/gram.ts`（bigram + 单字）+ `search/derived-index.ts`（FTS5）+ `memory/essence-gate.ts` |
 | P1-38 记忆注入硬预算 | `agent/tools/memory.ts` 的 `MAX_RECALL_HITS`/`MAX_RECALL_CONTENT_CHARS` + 四类 `memoryType` |
 | P1-40 记忆写入安全区 | `memory/essence-gate.ts` 的 `transferableTo`（LLM 不可用 fail-closed）+ `memory/scrub.ts` |
@@ -383,7 +394,7 @@
 | P1-84 全自动模式硬边界 | `agent/policy.ts` 的凭据类短名单（私钥族 / 云厂商 / `.env*` / `.netrc` / `.pem`）+ 禁命令清单 |
 | P1-85 授权视图与会话级热切 | `cli/src/auth.ts`（已知对象 ∪ 账本键，含没表过态的）+ `authorization/ledger.ts` 的 `authorizationView` |
 
-### 部分实现（24 条）—— 主体在，缺这一两件
+### 部分实现（28 条）—— 主体在，缺这一两件
 
 | 条目 | 已做 | 缺 |
 |---|---|---|
@@ -397,11 +408,10 @@
 | P1-27 模型路由 + 能力卡 | `llm/env.ts` 能力位声明链（vision/charsPerToken/contextWindow） | 路由层与任务类型反推（无 `model/capability.ts`） |
 | P1-29 压缩可配面 | `session/compaction-policy.ts` 集中常量（有闸钉「只许一处定义」） | 用户可配的阈值/保留轮数/压缩模型（仍是常量 + env） |
 | P1-30 压缩尾部保留与边界 | `compaction.ts` 的 `keepMessages`/`keepTokens` 取小 + `shadowedToolCallIds` 记账 | 尾巴可寻址、`boundary-archive.ts`（无此文件） |
-| P1-36 工具定义字节稳定的机械保证 | `cache-break.ts` 的 per-tool 指纹拆分（能点名哪个工具哪一半变了） | 「description 不含动态量」的闸 |
 | P1-39 记忆提取复用主前缀缓存 | `auto-memory.ts` 复用 run 的 llm + 传「现有记忆防重复」 | 完美 fork（注释自陈「非 forked agent」） |
 | P1-42 检索结果结构化回指 | `session/search.ts` 的 `renderHits`（`[role] file#seq — snippet`） | citation 块（仍是单行文本） |
 | P1-43 逃逸防御的 NFKC 那半 | symlink 与 `..`（`bash-escape.ts` 的 `canonicalize` + `isWithinDir`） | 路径侧 NFKC（现在只对 web_fetch 正文做，不在路径判定上） |
-| P1-46 检索 IDF 与时间衰减 | `search.ts` 的 ts 降序次级排序 + role 加权 | IDF / 衰减打分（`scoreText` 仍按词元计数） |
+| P1-46 检索 IDF 与时间衰减 | `search.ts` 的 ts 降序次级排序 + role 加权 | IDF **与**时间衰减 —— **两轮取证后均不做**：IDF 的契约障碍（现可解）之外还有真语料反例，衰减属产品判断。见 `spec/session-search.md` 两条演进节的重估条件 |
 | P1-49 workflow 重试/journal/resume | 失败级联 skipped + 中断如实标注 + `workflow/start\|end` 可回放 | per-node 重试、journal 缓存、精确 resume |
 | P1-50 编排预算闸 | `agent/budget.ts`（四维优雅停）+ member/并发/席位上限 | council 级聚合预算（N 席 × 多轮的总上限） |
 | P1-53 阶段间契约 | `llm/structured.ts` + `SeatContributionSchema` + `GUARDIAN_VERDICT`（单一源） | 每角色契约集中登记 + 三层降级解析 |
@@ -425,7 +435,7 @@
 | P1-73 桌面端机制面 | `server/src/ui/` 只有三个文件（单页 Web UI）；多会话标签 / Cockpit / SideChat / Rewind / 语音整块不存在 |
 | P1-83 CI | `.github/workflows/` 只有 `pages.yml`；唯一自动闸是 `.husky/pre-commit`（CI 撤销是用户决定，非代码问题） |
 
-### 待人工判断（2 条）
+### 待人工判断（1 条 + 1 条横切说明）
 
 | 条目 | 拿不准的点 |
 |---|---|

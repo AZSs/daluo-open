@@ -162,8 +162,18 @@ G2 正控（决策 3）与 `selfTest` 第二条缝的注入点。
 
 > 本节的「注册表 N → M 条 / 下限同步 N → M」**不是全量流水**——中间还有若干次同步只在各自批次的
 > `spec/agent-parity-roadmap.md` 里留痕。**当前条数与下限一律以 `scripts/gate-registry.ts` /
-> `check-gates.ts:MIN_注册表` 为准**（2026-10-21 时：注册表 13 条、下限 13）。本节此前有两个同名
+> `check-gates.ts:MIN_注册表` 为准**（2026-10-21 时：注册表 14 条、下限 14）。本节此前有两个同名
 > `## 演进` 标题、且新旧顺序颠倒，已合并为一个倒序节。
+
+- **2026-10-21：注册表 13 → 14 条**（新增 `scripts/check-tool-definitions.ts`，`check:tool-defs`，
+  `spec/tool-registry.md` 的「工具定义的字节稳定」演进节）。**工具定义静态闸**：`description`
+  （工具级与参数级）里一旦掺进 `process.cwd()` / `Date.now()` / `os.homedir()` 之类环境量，
+  每个新会话的第一次请求都会带着不同的工具定义 ⇒ 前缀缓存从第一个 token 起就废。
+  夹具 = 工具目录里 `MIN_描述节点` 个合法 `description`（只插模块常量）；注入违规 = 多一条
+  `` `当前目录 ${process.cwd()}` ``。`check-gates.ts` 的**注册表下限同步 13 → 14**。
+  > 这条闸是从一次**自我否决**里长出来的：起初写成判据（装配两次比对定义），而 `daluoTools` 是
+  > **模块级单例** ⇒ 指纹恒等、判据结构上永远绿（实测：把描述改成 `process.cwd() + …` 照样过）。
+  > 动态量只可能在**加载期**产生，所以只能静态判。
 
 - **2026-10-21：注册表 12 → 13 条**（新增 `scripts/check-entry-commands.ts`，`check:entries`，
   `spec/tech-stack.md` 的 `G2-56` 演进节）。**入口命令闸**：`tsc` 的唯一入口是
