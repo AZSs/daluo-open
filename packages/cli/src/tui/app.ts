@@ -447,7 +447,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     setDanger: props.setDanger,
     // `/allow-dir`（刀64 加 / 刀71 删）：只加读的根目录，IO 与校验都在装配方
     readRoots: props.readRoots, readRootsWithSource: props.readRootsWithSource, allowReadRoot: props.allowReadRoot, removeReadRoot: props.removeReadRoot,
-    permissionRules: props.permissionRules, permissionProofs: props.permissionProofs, removePermissionRule: props.removePermissionRule, sessionGrants: props.sessionGrants, // `/permissions`（刀69；自证 P1-04）
+    permissionRules: props.permissionRules, permissionProofs: props.permissionProofs, permissionShadows: props.permissionShadows, removePermissionRule: props.removePermissionRule, sessionGrants: props.sessionGrants, // `/permissions`（刀69；自证 P1-04）
     loadUsage: props.loadUsage,
     // `/cost` `/context` 要的壳侧素材（刀25/刀26）：这里是**当下的**读数，故给取值函数而不是常量
     usageContext: () => ({

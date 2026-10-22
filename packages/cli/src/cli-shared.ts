@@ -30,7 +30,7 @@ import {
   // 用户权限规则表（刀66）：设置里的 `permission.rules` 解析成匹配器，装配时交给 policy
   解析权限规则, type PermissionRule,
   // 规则自证（P1-04）：样例真跑一遍匹配器 —— 装配层提供「工具名 → 声明」与基点，判定本身在 core
-  校验规则自证, toolMetaOf, type 规则自证,
+  校验规则自证, toolMetaOf, 遮蔽检测, type 规则自证, type 遮蔽,
 } from '@daluo/core/internal'
 import { resolveLlmEnv } from './user-config.ts'
 // 可读根的**来源**（刀71）：装配层只产出数据，文案在 `read-roots.ts`（面板与回执共用一份）
@@ -305,6 +305,13 @@ export interface SessionSetup {
    * 故不缓存：每次问都按**当下**的规则表算，删完一条就跟着变。
    */
   permissionProofs: () => 规则自证[]
+  /**
+   * **规则遮蔽报告**（`P1-08`）：哪几条规则被别的规则整个/部分覆盖 ⇒「你写的这条 allow 永远不会生效」。
+   *
+   * 与自证同源同口径（工具表 + 基点都只有这里握着）；判定是 core 的 `遮蔽检测`（纯函数）。
+   * 同样**不缓存**：删一条规则之后「原来被它遮蔽的那条」立刻不遮蔽了，缓存会让面板说谎。
+   */
+  permissionShadows: () => 遮蔽[]
   /**
    * **删掉一条权限规则**（刀69 `/permissions rm <n>`）：内存与盘上一起删。
    *
@@ -657,6 +664,8 @@ export async function setupSession(input: {
     },
     // 刀69 `/permissions`：列当下生效的那份（副本）与删一条（内存 + 盘一起）
     permissionRules: (): PermissionRule[] => 权限规则.map((r) => ({ ...r })),
+    permissionShadows: (): 遮蔽[] =>
+      遮蔽检测(权限规则, (名) => toolMetaOf(tools.find((t) => t.name === 名)), cwd),
     permissionProofs: (): 规则自证[] =>
       校验规则自证(
         权限规则,

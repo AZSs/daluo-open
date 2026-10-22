@@ -346,7 +346,7 @@
 | P1-05 blocklist 解析真实程序 | `agent/policy.ts` 逐段/逐层 argv 递归（`bash -c`/`xargs`/`find -exec` 内层也扫）+ `agent/bash-command-scan.ts` |
 | P1-06 审批决策缓存 | `authorization/session-grants.ts` + `policy.ts` 的会话授予（只对可会话记忆的 ask 生效） |
 | P1-07 命令前缀推导 | `bash-rules.ts` 的 `tokenizeCommand` + `team/service.ts` 的 program 级匹配 |
-| P1-08 规则遮蔽检测与拒绝熔断 | `agent/denial.ts`（计数 + `denialNudgeText` + `denialLoopActive`，3/20 两档） |
+| P1-08 规则遮蔽检测与拒绝熔断 | `agent/denial.ts`（计数 + `denialNudgeText` + `denialLoopActive`，3/20 两档）+ `agent/permission-rules.ts` 的 `遮蔽检测`（完全/部分遮蔽，`/permissions` 与 TUI 起手两处呈现） |
 | P1-09 Guardian 审查质量 | `agent/guardian.ts` 的 `parseStructured` + `GUARDIAN_VERDICT` 闭集 + review 走 `opts.confirm` 真问 |
 | P1-10 escalation 降档 | `agent/escalation.ts` + `authorization/ledger.ts`（撤销即回落，逐次从账本算） |
 | P1-12 LSP 超时如实标注 / 重启 | `lsp/manager.ts` 三态「诊断/超时/失败」+ `lsp/tools.ts` 死过一次重启一次再试 |

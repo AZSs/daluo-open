@@ -71,6 +71,8 @@ export interface Session {
    * 装配层只提供工具声明与基点）。壳把它逐条附在 `/permissions` 那张表后面。
    */
   permissionProofs: () => import('@daluo/core/internal').规则自证[]
+  /** 规则遮蔽报告（`P1-08`）：面板与起手提示共用——同一条判据不许算两遍。 */
+  permissionShadows: () => import('@daluo/core/internal').遮蔽[]
   removePermissionRule: (序号: number) => Promise<{ 移除: import('@daluo/core/internal').PermissionRule; 文件: string }>
   /**
    * 模型提问通道（`spec/ask-user-question.md`）：**有通道才注册 `ask_user_question`**
@@ -197,6 +199,7 @@ export async function buildSession(cwd: string, resumeLog?: string, 提问?: Pro
     persistPermissionRule: s.persistPermissionRule,
     permissionRules: s.permissionRules,
     permissionProofs: s.permissionProofs,
+    permissionShadows: s.permissionShadows,
     removePermissionRule: s.removePermissionRule,
     ...(提问?.可用 ? { 问答: 提问.ask } : {}),
     skills: s.skills,
