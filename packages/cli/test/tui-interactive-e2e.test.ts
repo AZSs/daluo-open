@@ -889,7 +889,15 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
     await mkdir(join(home, '.config', 'daluo'), { recursive: true })
     await writeFile(
       join(home, '.config', 'daluo', 'settings.json'),
-      JSON.stringify({ values: { 'pricing.models': { m: { promptPerMillion: 1_000_000, completionPerMillion: 1_000_000 } } } }),
+      // 顺带钉 `P1-29` 第二批的设置面（刀92）：`compaction.reserveOutputTokens` 从 20k 抬到 30k，
+      // 阈值就该从 95k 掉到 85k（128k − 30k − 13k，手算）。这一条走的是**真 TUI 全链路**：
+      // 设置文件 → setupSession → meta → 壳的预算镜像 → `/context` 面板。
+      JSON.stringify({
+        values: {
+          'pricing.models': { m: { promptPerMillion: 1_000_000, completionPerMillion: 1_000_000 } },
+          'compaction.reserveOutputTokens': 30_000,
+        },
+      }),
       'utf8',
     )
     const mock = await startMock('text')
@@ -1785,10 +1793,18 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
     const cwd = await tempDir()
     const home = await tempDir()
     // 定价表（同刀14 那条）：金额那一行才会出现；每百万 1e6 ⇒ 「5 prompt + 5 completion」正好 $10
+    // 刀92 又借这份文件当「设置穿到壳里」的证据：`compaction.reserveOutputTokens` 抬到 30k
+    // ⇒ 压缩阈值必须从缺省的 95k 变成 85k（128k − 30k − 13k）。**同一份 settings.json**：定价表若生效
+    // 而阈值不动，那就只能是壳里另算了一份预算（本刀要防的第二种情形）。
     await mkdir(join(home, '.config', 'daluo'), { recursive: true })
     await writeFile(
       join(home, '.config', 'daluo', 'settings.json'),
-      JSON.stringify({ values: { 'pricing.models': { m: { promptPerMillion: 1_000_000, completionPerMillion: 1_000_000 } } } }),
+      JSON.stringify({
+        values: {
+          'pricing.models': { m: { promptPerMillion: 1_000_000, completionPerMillion: 1_000_000 } },
+          'compaction.reserveOutputTokens': 30_000,
+        },
+      }),
       'utf8',
     )
     const mock = await startMock('text')
@@ -1842,6 +1858,11 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       expect(tui.screen()).toContain('窗口')
       expect(tui.screen(), '窗口来自配置声明（缺省 128k）').toContain('128k')
       expect(tui.screen(), '压缩保留窗口与自动压缩同一份数字').toMatch(/最近 \d+ 条 \/ [\d.]+k token/)
+      // 刀92：阈值与摘要来源。阈值**手算**：128k − 30k（设置里抬过的输出预留）− 13k（buffer）= 85k。
+      // 这里若还印 95k，说明设置没穿到壳里（或壳自己另算了一份）——两个都是本刀要防的。
+      expect(tui.screen(), '压缩阈值跟着设置里的 reserveOutputTokens 走（85k = 128k − 30k − 13k）').toContain('85k token（窗口 − 输出预留 − buffer')
+      expect(tui.screen(), '摘要来源如实（没设 = 规则摘要）').toContain('规则摘要')
+      expect(tui.screen(), 'note 要说清去哪儿改这几个数').toContain('compaction.*')
 
       // ★ 硬判据二：「上一轮实测」与状态栏 `ctx N/128k` 里的 N 是同一个读数（都是上一次请求返回的
       //   promptTokens）——两处口径一致，才不会让人以为屏上有两个上下文水位

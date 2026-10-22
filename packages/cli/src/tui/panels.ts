@@ -26,6 +26,7 @@ import type { 导出结果 } from './export.ts'
 import type { Theme } from './theme.ts'
 import type { 确认选项 } from './prompt.ts'
 import type { TuiEntry } from './screen.ts'
+import type { SessionCompactBudget } from '@daluo/core'
 import { 可读根总览, 可读根删除回执, type ReadRootEntry, type RemoveReadRootResult } from '../read-roots.ts'
 import { 自证概览, 规则描述, type AuthorizationRow, type PermissionRule, type SessionGrants, type 规则自证 } from '@daluo/core/internal'
 
@@ -35,7 +36,7 @@ export type WriteResult = { ok: true } | { ok: false; error: string }
 /** 换模型的结果（刀53）：成功时**带回新的窗口与保留预算**——跨家之后分母必须跟着换（否则状态栏按旧家的
  *  窗口算占比：A 家 1M、B 家 128k 时读出来是 `ctx 17k/1.0M`，压缩阈值也跟着错）。 */
 export type ModelSwitchResult =
-  | { ok: true; contextWindow: number; compactKeep: { messages: number; tokens: number } }
+  | { ok: true; compact: SessionCompactBudget }
   | { ok: false; error: string }
 
 /** 换主题的结果（刀19）：`theme` = 换上的那套（壳拿去渲染），`lines` = 回执（判定依据 + 写到哪）。 */
@@ -88,7 +89,7 @@ export interface PanelActionDeps<Info extends SessionFace> {
   loadModels: () => Promise<ModelChoices>
   switchModel: (target: ModelTarget) => Promise<ModelSwitchResult>
   /** 换模型之后把新的窗口/保留预算推回壳（`/status` 与状态栏的同一份素材，刀25 的「一处读数」）。 */
-  setLlmBudget: (budget: { contextWindow: number; compactKeep: { messages: number; tokens: number } }) => void
+  setLlmBudget: (budget: { compact: SessionCompactBudget }) => void
   renameSession: (title: string) => Promise<WriteResult>
   loadSessions: () => Promise<{ items: DialogItem[]; note: string }>
   loadAnchors: () => Promise<{ items: DialogItem[]; note: string }>
@@ -172,7 +173,14 @@ export interface PanelActionDeps<Info extends SessionFace> {
    * `/context` 要的壳侧素材（刀25）：窗口 / 压缩保留窗口 / 上一轮实测。
    * **取值函数**——它是壳当下的读数（换过会话就是新会话的），闭包常量会过期。
    */
-  usageContext: () => { 窗口: number; 保留: { messages: number; tokens: number }; 上一轮?: number }
+  usageContext: () => {
+    窗口: number
+    保留: { messages: number; tokens: number }
+    /** 自动压缩的**触发阈值**（窗口 − 输出预留 − buffer）与摘要来源（`P1-29` 第二批：旋钮可配了，就得说清现在是哪一档） */
+    阈值: number
+    摘要: 'rule' | 'llm'
+    上一轮?: number
+  }
   /**
    * 历史被重写了（压缩**真的提交**了）⇒ 壳里那份「上一轮读数」不再对应当前历史（上下文水位会虚高）。
    * 它不是压缩的结果，而是**一条读数的作废**——作废就是作废（下次跑完再量），不拿估算值冒充读数。
@@ -613,7 +621,7 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
     void deps.switchModel(目标).then((r) => {
       if (r.ok) {
         deps.setCurrentModel({ ...目标, providerName: 名 })
-        deps.setLlmBudget({ contextWindow: r.contextWindow, compactKeep: r.compactKeep })
+        deps.setLlmBudget({ compact: r.compact })
         deps.pour(`已切到 ${名 === '' ? '' : `${名} · `}${目标.model}（本轮之后生效）`)
       } else deps.pour(`切模型失败：${r.error}`)
     })

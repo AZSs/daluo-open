@@ -19,6 +19,7 @@ import type { 复制请求 } from './copy.ts'
 import type { ModelChoice, ModelChoices, ModelTarget } from './models.ts'
 import type { FileIndex } from './file-index.ts'
 import type { ModelSwitchResult, SwitchResult, SwitchTarget, ThemeSwitchResult } from './panels.ts'
+import type { SessionCompactBudget } from '@daluo/core'
 import type { PromptBridge, 确认选项 } from './prompt.ts'
 import type { ReadRootEntry, RemoveReadRootResult } from '../read-roots.ts'
 import type { 编辑区图片 } from './editor.ts'
@@ -43,18 +44,22 @@ export interface ToolResultEvent extends ToolCallEvent { ok: boolean; preview: s
 
 /**
  * 状态栏固定元信息（装配时已知——spec/tui.md 刀4 / 刀14）。
- * `contextWindow` 是配置声明的**上下文窗口**（`compact.contextWindowTokens`）——壳不猜模型能装多少。
+ * 窗口不单独给了：它就是 `compact.contextWindowTokens`（`P1-29` 第二批起整份预算一起交），
+ * 壳不猜模型能装多少，也不另存一份副本。
  */
 export interface TuiMeta {
   /** 本会话在用的那个**（带提供方，刀53）**：状态栏/表头显示成 `exampleai/deepseek-flash`。 */
   model: ModelChoice
   plan: string
-  contextWindow: number
   /**
-   * 压缩保留窗口（刀25 `/context`）：与自动压缩**同一份**数字（`s.compact`，装配方给）——
+   * 压缩预算（刀25 `/context`）：与自动压缩**同一份**数字（`s.compact`，装配方给）——
    * 壳不另写一份常量，否则「屏上说保留 40 条、实际按 20 条压」这种错永远查不出来。
+   *
+   * **`P1-29` 第二批起给的是**整份**预算**（`SessionCompactBudget`），不再是手挑出来的
+   * `{messages, tokens}`：手挑的副本每次加字段都要人跟着改一遍（这正是它漂过两次的地方），
+   * 而 `/context` 现在要显示阈值与摘要来源，那两件都得从这里取。
    */
-  compactKeep: { messages: number; tokens: number }
+  compact: SessionCompactBudget
   /**
    * CLI 版本号（刀55 首屏落款用）：装配方从 `version.ts` 取（与 `daluo mcp` 的 `serverInfo`
    * 同一个来源），壳不自己读 `package.json`。

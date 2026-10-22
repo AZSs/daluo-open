@@ -29,6 +29,7 @@
  */
 import { createElement as h, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useInput, usePaste, useStdout } from 'ink'
+import type { SessionCompactBudget } from '@daluo/core'
 import {
   applyReasoningDelta, applyStreamDelta, bodyLines, clearMessages, emptyTui, finishAssistant, historyNext, historyPrev,
   pushSystem, pushToolCall, resolveTool, scrollByLines, scrollReadout, submitUser, toggleFolds,
@@ -48,6 +49,7 @@ import { useBodySearch } from './body-search.ts'
 import { applyMention } from './files.ts'
 import { dialogMove, openDialog, type DialogItem, type DialogState } from './dialog.ts'
 import { panelActions, type SwitchPayload } from './panels.ts'
+import { useLlmBudget } from './llm-budget.ts'
 import type { ModelChoice } from './models.ts'
 import { 关鼠标, 开鼠标, 是鼠标序列, 滚轮行数 } from './mouse.ts'
 import { 是Shell输入, shellActions } from './shell-mode.ts'
@@ -153,10 +155,8 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const [选择, set选择] = useState<ModelChoice>(props.meta.model)
   // 窗口与保留预算也是**会话当前那家**的属性（刀53）：跨家切换之后必须跟着换，否则状态栏的 `ctx` 分母
   // 与 `/context` 面板仍按旧家算（A 家 1M、B 家 128k 时读出来是 `ctx 17k/1.0M`）。切模型时由 `panels` 推回来。
-  const [预算, set预算] = useState<{ contextWindow: number; compactKeep: { messages: number; tokens: number } }>({
-    contextWindow: props.meta.contextWindow,
-    compactKeep: props.meta.compactKeep,
-  })
+  // 状态与派生都在 `llm-budget.ts`（刀92：`app.ts` 贴着 800 行红线，且那份手挑的副本漂过三次）。
+  const 预算 = useLlmBudget(props.meta.compact)
   /**
    * 屏上显示的那一串：`提供方/模型`（刀53）。**显示与选择分开**——选择要 providerId+model 两个字段
    * （切换靠它），而表头/状态栏只要一行字；把显示串当状态用，切换那一步就得反解字符串（脆弱且没必要）。
@@ -382,7 +382,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    *  这里只递壳侧当下读数：`props.isDanger()` **现读**（不是 React state，靠 `/danger` 的回执重渲染）。 */
   const 状态素材 = (): StatusInput => statusFacts({
     model: 模型, ...(vimOn ? { vim: vim.mode } : {}), danger: props.isDanger(), plan: props.meta.plan,
-    busy, interrupted, ...(lastPrompt !== undefined ? { lastPrompt } : {}), window: 预算.contextWindow,
+    busy, interrupted, ...(lastPrompt !== undefined ? { lastPrompt } : {}), window: 预算.窗口,
     tokens, ...(lastMs !== undefined ? { lastMs } : {}), git, ...(cost !== undefined ? { cost } : {}),
     // 后台子代理（刀73b）：**轮询**来的读数（见 `background-agents.ts` 文件头：那是进程内运行态，
     // 订阅它等于给运行态加一套生命周期，而这里要的只是半秒一次的一个数字）
@@ -428,7 +428,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     currentModel: () => 选择,
     currentLogFile: () => 会话.logFile,
     setCurrentModel: set选择,
-    setLlmBudget: set预算,
+    setLlmBudget: 预算.换预算,
     setSessionTitle: (title) => set会话((c) => ({ ...c, title })),
     loadModels: props.loadModels,
     switchModel: props.switchModel,
@@ -450,8 +450,9 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     loadUsage: props.loadUsage,
     // `/cost` `/context` 要的壳侧素材（刀25/刀26）：这里是**当下的**读数，故给取值函数而不是常量
     usageContext: () => ({
-      窗口: 预算.contextWindow,
-      保留: 预算.compactKeep,
+      窗口: 预算.窗口,
+      // 阈值/保留/摘要由同一个纯函数派生（`压缩读数`）：算式只在 core 一处，判据也量得到它
+      ...预算.读数(),
       ...(lastPrompt !== undefined ? { 上一轮: lastPrompt } : {}),
     }),
     exportSession: props.exportSession,
