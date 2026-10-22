@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 
 import { EventLog } from '@daluo/core'
+import { 设置项们 } from '@daluo/core/internal'
 import { displayWidth, 去Sgr } from '../src/tui/text-width.ts'
 import { formatTokens } from '../src/tui/status-bar.ts'
 
@@ -1862,7 +1863,13 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       // 这里若还印 95k，说明设置没穿到壳里（或壳自己另算了一份）——两个都是本刀要防的。
       expect(tui.screen(), '压缩阈值跟着设置里的 reserveOutputTokens 走（85k = 128k − 30k − 13k）').toContain('85k token（窗口 − 输出预留 − buffer')
       expect(tui.screen(), '摘要来源如实（没设 = 规则摘要）').toContain('规则摘要')
-      expect(tui.screen(), 'note 要说清去哪儿改这几个数').toContain('compaction.*')
+      // 这句话的全部用处就是「让用户去改」，所以它点名的键必须**真存在**、且一个不漏。
+      // 旧版断言的是 `compaction.*`（通配）：它能过，但抄不进 `settings.json`，而且当时那句话写的是
+      // 「上面四项」——实际五个键（阈值那两笔扣减是两个键）。现在拿注册表当尺子。
+      const 压缩键 = 设置项们.map((x) => x.键).filter((k) => k.startsWith('compaction.'))
+      expect(压缩键.length, '注册表里 compaction.* 至少这几条（判据不空转）').toBeGreaterThanOrEqual(5)
+      for (const 键 of 压缩键) expect(tui.screen(), `note 要点名 ${键}`).toContain(键)
+      expect(tui.screen(), '数量与注册表同源（不手写「四项」）').toContain(`那 ${压缩键.length} 个键`)
 
       // ★ 硬判据二：「上一轮实测」与状态栏 `ctx N/128k` 里的 N 是同一个读数（都是上一次请求返回的
       //   promptTokens）——两处口径一致，才不会让人以为屏上有两个上下文水位

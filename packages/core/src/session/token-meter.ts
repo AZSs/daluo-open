@@ -92,13 +92,25 @@ export function measureTokens(input: {
 }
 
 /**
+ * 压力读数的**正文**（不含「当前压力」这个标签）。
+ *
+ * 与带标签那一版拆开，是因为消费方有两种：`daluo usage` 是**裸行**（前面没有 label，得自带标签），
+ * 而 TUI 的 `/cost` `/context` 是**表格行**——左边那一列已经写着「当前压力」。此前两处都调带标签
+ * 那版，实机帧里读出来是 `当前压力   当前压力 2429 tok（表层 481）…`：同一句话说两遍，还占用
+ * 本来就紧张的宽度。前缀只在一处拼（见下），两种消费方就不可能各自漂。
+ */
+export function formatTokenMeasurementBody(m: TokenMeasurement): string {
+  const 差额 = m.surfaceDeltaTokens === 0 ? '' : ` · 与锚点 ${m.surfaceDeltaTokens > 0 ? '+' : ''}${m.surfaceDeltaTokens}`
+  const 来源 = m.baseline.kind === 'usage' ? '实测锚点' : '估算'
+  return `${m.totalTokens} tok（表层 ${m.surfaceTokens}${差额}）· 来源 ${来源} · 读了 ${m.logRevision} 条事件`
+}
+
+/**
  * 一行人话（`cache-observability.ts` 的 `formatCacheDiagnostics` 同款薄壳）——`daluo usage` 直接贴。
  * 估算是**猜**的，所以来源要写在脸上；差额恒为 0 时不印（那是噪声，不是信息）。
  */
 export function formatTokenMeasurement(m: TokenMeasurement): string {
-  const 差额 = m.surfaceDeltaTokens === 0 ? '' : ` · 与锚点 ${m.surfaceDeltaTokens > 0 ? '+' : ''}${m.surfaceDeltaTokens}`
-  const 来源 = m.baseline.kind === 'usage' ? '实测锚点' : '估算'
-  return `当前压力 ${m.totalTokens} tok（表层 ${m.surfaceTokens}${差额}）· 来源 ${来源} · 读了 ${m.logRevision} 条事件`
+  return `当前压力 ${formatTokenMeasurementBody(m)}`
 }
 
 /**
