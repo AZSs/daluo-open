@@ -378,7 +378,8 @@ describe('usage 档 ⇒ 同样一行结构化错误（真子进程）', () => {
     // `console.error + process.exit(42)` 时上面那条用例照样绿（stdout 空它才管），是判据的盲区。
     const cwd = await tempDir()
     const home = await tempDir()
-    const r = runCliSplit(cwd, home, {}, ['run', 'hi', '--output-format'])
+    // 只追加 `--output-format`：runCliSplit 已经拼好 `run 写一句话 --trust`，flag 落在末尾即「缺值」
+    const r = runCliSplit(cwd, home, {}, ['--output-format'])
     expect(r.status).toBe(42)
     const lines = r.stdout.trimEnd().split('\n').filter((l) => l !== '')
     expect(lines, '缺值也必须给机读那一行').toHaveLength(1)
