@@ -4,7 +4,7 @@
  */
 
 import type { RunStopReason } from '@daluo/core'
-import { classifyLlmError, isLlmError } from '@daluo/core/internal'
+import { classifyLlmError, isLlmError, LlmToolArgsError } from '@daluo/core/internal'
 
 import { EXIT } from './exit-codes.ts'
 
@@ -21,6 +21,12 @@ export type CliErrorKind =
   // 那一档）——脚本依赖的**稳定退出码契约不动**。
   | 'rate-limit'
   | 'auth'
+  /**
+   * **模型输出不可用**（2026-10-22，GitHub issue #5）：模型给出的 `tool_calls[].arguments` 不是合法 JSON
+   * （长参数被截断时常见）。此前落 `unknown` ⇒ `retryable: false`，等于告诉宿主「放弃吧」——
+   * 而这类失败**重新采样一次大概率就好**。与 `unknown` 的分界就是这条：知道是哪一类，且知道该怎么办。
+   */
+  | 'model-output'
 
 export interface ClassifiedCliError {
   kind: CliErrorKind
@@ -72,6 +78,9 @@ export const HOST_RETRYABLE: Readonly<Record<CliErrorKind, boolean>> = {
   usage: false,
   unknown: false,
   'rate-limit': true,
+  // 模型吐坏 JSON：重新采样（同一 prompt 再跑一次）大概率正常 ⇒ 与 network/timeout 同侧。
+  // 注意它**不是** `unknown`：unknown 保守取 false（不知道就不敢自动重试），这条是知道该怎么办。
+  'model-output': true,
   auth: false,
 }
 
@@ -189,6 +198,16 @@ function classifyKind(error: unknown): Omit<ClassifiedCliError, 'retryable'> {
       kind: 'timeout',
       exitCode: EXIT.error,
       hint: '请求超时，可重试。若持续超时，检查网络到 DALUO_LLM_BASE_URL 的连通性。',
+    }
+  }
+  // model-output：模型吐了非法工具参数（issue #5）。**必须按类型认，不能按文案**——
+  // 兜底会把普通 Error 归进网络错（`classifyLlmError` 的启发式），那会给「检查网络」的误导 hint。
+  if (error instanceof LlmToolArgsError) {
+    return {
+      kind: 'model-output',
+      exitCode: EXIT.error,
+      message: `模型输出的工具参数不是合法 JSON${error.toolName === undefined ? '' : `（工具 ${error.toolName}）`}`,
+      hint: '模型采样异常（工具参数被截断/不合法）：重跑一次通常就好；长参数工具建议缩短单次参数，或换更稳的模型。',
     }
   }
   // rate-limit：429。此前落 `unknown`（无 hint）——限流是可操作的（等一等 / 查额度），不该没提示。

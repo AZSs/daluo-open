@@ -36,6 +36,9 @@ CLI 顶层统一分类，每类可操作 hint + 稳定退出码（脚本可判�
 | `network` | fetch 失败 / ECONNREFUSED / 连接 | 1 | 检查网络 / base URL |
 | `timeout` | **`LlmTimeoutError`（按类名）** / `TimeoutError` / 超时文案 | 1 | 重试或调大超时 |
 | `interrupted` | `AbortError` / `user-interrupt`（**用户中断，不是超时**） | 130 | 不提示重试（那是误导） |
+| `rate-limit` | 429（消费 `classifyLlmError`，2026-09-28 加） | 1 | 稍后重试；可换模型 |
+| `auth` | 401 / 403 | 1 | 检查 API Key |
+| `model-output` | `LlmToolArgsError`：模型吐的**工具参数**不是合法 JSON（2026-10-22，issue #5） | 1 | 重跑一次（采样抖动，**不是**配置问题） |
 | `unknown` | 其他 | 1 | 错误 message |
 
 - 纯函数 `classifyCliError(error)` 可测；`main` 接线统一打印 `daluo: <分类消息>` + hint，`process.exit(code)`。

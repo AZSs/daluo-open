@@ -306,3 +306,21 @@ issue。复核后确认**都是真缺口**，而且发现它们其实是同一�
 
 **如实记**：`code` 仍是 `usage` 一档，不细分「未知命令 / 缺 prompt / flag 缺值」——细分要靠 `detail`
 （人话），而宿主按 `detail` 分支就是刚劝退的那件事。真要机器可辨，得在载荷里加结构化字段，那是另一刀。
+
+### 2026-10-22（晚）：流中的水位（issue #2 后半的宿主面）
+
+上一节末尾「未做」第一条（流中的 `context/report`）已兑现：新增事件 `context/report`
+（契约见 `spec/session-event.md` 同名演进节），`ignorable: true` ⇒ 自动进 `stream-json`
+（流 ≡ 日志的不变式不需要为它做任何特例），宿主在**每轮请求后**就能拿到此刻水位，
+不必等 run 收尾。
+
+**宿主怎么读**：`type === 'context/report'` 的行就是水位快照，字段 `tokens` / `window?` / `threshold?` /
+`compactions?`；最后一轮的那条与 `result` 的 `context_tokens` / `context_window` **逐字相同**
+（同源判据，见 `structured-output-e2e.test.ts`）。缺 `window`/`threshold` 意味着这次运行没接预算
+（例如某些子运行），读到就别拿它算剩余——**没量到就不显示**，而不是当 0。
+
+**为什么不做成一个 `result` 的「进度行」**：`result` 是终态记录（`type` 是分流键），往里塞中间态会让
+「一行 result = 一次完整 run」这条契约失效；而事件行本来就有 `type` 前缀，加一个类型是这套机制的正常用法。
+
+**边界**：它只报**水位**，不报「还剩几轮」「预计何时压缩」——这些要靠模型行为预测，我们不做估算
+（`spec/token-meter.md` 的「不估算」口径）。

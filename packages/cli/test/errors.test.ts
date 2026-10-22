@@ -9,6 +9,7 @@ import { EventLog, loadLlmConfig } from '@daluo/core'
 import { LlmHttpError, LlmTimeoutError } from '../../core/src/llm/error-classify.ts'
 import { CliUsageError, HOST_RETRYABLE, STOP_REASON_EXIT_CODES, classifyCliError, exitCodeForStopReason } from '../src/errors.ts'
 import { EXIT } from '../src/exit-codes.ts'
+import { LlmToolArgsError } from '@daluo/core/internal'
 // core 的分类表：判据要**对照**它，证明两边语义确实不同（不是抄同一份）
 import { classifyLlmError } from '../../core/src/llm/error-classify.ts'
 
@@ -314,5 +315,22 @@ describe('CliUsageError：用法错走统一出口', () => {
 
   it('普通 Error 仍是 unknown（阴性对照：别把所有错都当成 usage）', () => {
     expect(classifyCliError(new Error('随便什么')).kind).toBe('unknown')
+  })
+})
+
+describe('model-output 档：模型吐非法工具参数（GitHub issue #5）', () => {
+  it('★ 不再落 unknown：kind=model-output、retryable=true、提示指向「重跑一次」', () => {
+    const c = classifyCliError(new LlmToolArgsError('request step: tool_calls arguments 非 JSON（name=ask_answer）', 'ask_answer'))
+    expect(c.kind, 'issue #5 的核心诉求：这是一类已知失败，不是 unknown').toBe('model-output')
+    expect(c.retryable, 'HOST_RETRYABLE.model-output = true：宿主该重跑而不是放弃').toBe(true)
+    expect(c.exitCode, '仍是「非 0 = 没干完」那一档，不新增码值').toBe(EXIT.error)
+    expect(String(c.message)).toContain('ask_answer')
+    expect(String(c.hint), 'hint 要指路，而不是复述 message').toContain('重跑')
+  })
+
+  it('阴性对照：普通 Error 仍是 unknown + retryable:false（别把这条扩成万能兜底）', () => {
+    const c = classifyCliError(new Error('随便什么'))
+    expect(c.kind).toBe('unknown')
+    expect(c.retryable).toBe(false)
   })
 })

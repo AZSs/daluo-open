@@ -32,7 +32,7 @@ afterEach(async () => {
 })
 
 /** 起 mock LLM（独立进程）；就绪由它 stdout 那行确定。 */
-async function startMockLlm(mode: 'text' | 'tool'): Promise<{ port: number; close: () => Promise<void> }> {
+async function startMockLlm(mode: 'text' | 'tool' | 'tool-then-text' | 'bad-tool-args'): Promise<{ port: number; close: () => Promise<void> }> {
   const script = resolve(import.meta.dirname, 'fixtures', 'mock-llm.mjs')
   const child: ChildProcess = spawn(process.execPath, [script, mode], { stdio: ['ignore', 'pipe', 'pipe'] })
   const port = await new Promise<number>((resolvePort, rejectPort) => {
@@ -207,6 +207,45 @@ describe('--output-format stream-json：流 ≡ 日志（同一份真相的实�
   }, 90_000)
 })
 
+/**
+ * **中途水位**（GitHub issue #2 后半，2026-10-22）：`context/report` 每次请求一行。
+ *
+ * 判据的关键不是「有这条事件」（那只是 schema 生效），而是**两个出口同一个数**：
+ * 流中最后一行的 `tokens` 必须等于收尾 `result.context_tokens`，`window` 等于 `result.context_window`。
+ * 两处各算一遍就会漂——而这正是宿主最容易被坑的地方（拿流里的数与 result 的比对不上）。
+ */
+describe('--output-format stream-json：context/report 给的是「此刻水位」，与 result 同源', () => {
+  it('★ 每次请求一行；最后一行与 result 的 context_tokens / context_window 逐字相同', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMockLlm('tool-then-text') // 两次请求 ⇒ 两条 report
+    try {
+      const r = runCliCapture(cwd, home, ['run', '写一句话', '--trust', '--output-format', 'stream-json'], {
+        DALUO_LLM_BASE_URL: `http://127.0.0.1:${mock.port}/v1`,
+        DALUO_LLM_API_KEY: 'x',
+        DALUO_LLM_MODEL: 'm',
+      })
+      expect(r.status, `正常收尾（实际 ${r.status}）；stderr：${r.stderr.slice(-400)}`).toBe(0)
+      const parsed = r.stdout.replace(/\n+$/, '').split('\n').map((l) => JSON.parse(l) as Record<string, unknown>)
+      const reports = parsed.filter((e) => e.type === 'context/report')
+      expect(reports.length, '两次请求 ⇒ 两条水位报告').toBeGreaterThanOrEqual(2)
+      const result = parsed.at(-1)!
+      const 末条 = reports.at(-1)!
+      expect(typeof 末条!.tokens, 'tokens 必须是数字').toBe('number')
+      expect(末条!.tokens, '与 result.context_tokens 同源（不是另算一遍）').toBe(result.context_tokens)
+      expect(末条!.window, '与 result.context_window 同源').toBe(result.context_window)
+      expect(typeof 末条!.threshold, '阈值也报出去：宿主自己算「还剩多久要压」').toBe('number')
+      // 水位是**此刻**不是累加：累加 usage 一定远大于单次 prompt
+      const usage = result.usage as { promptTokens: number } | undefined
+      expect(末条!.tokens as number, '水位 < 累加（这两个字段混了就是本仓最忌讳的那种错）').toBeLessThan(
+        (usage?.promptTokens ?? 0) + 1,
+      )
+    } finally {
+      await mock.close()
+    }
+  }, 90_000)
+})
+
 describe('--output-format 的参数面与老档回归', () => {
   it('★ 缺值 ⇒ exit 42（与 --resume 缺值同档：不许静默当布尔用）', async () => {
     const cwd = await tempDir()
@@ -336,4 +375,42 @@ describe('--resume 时 result.session_id 取历史 id（不是本次新生成的
       await mock.close()
     }
   }, 120_000)
+})
+
+/**
+ * **模型输出坏掉**时的分类（GitHub issue #5，2026-10-22）。
+ *
+ * 真实事故：宿主的长链跑到十几分钟，模型给一个长参数工具（600+ 字中文）吐了**截断的 JSON**，
+ * run 以 `code: unknown / retryable: false` 结束 —— 宿主被迫 `detail.includes('arguments 非 JSON')`
+ * 猜，正是 issue #3 想消灭的文本匹配。而这类失败**重新采样一次大概率就好** ⇒ 宿主该看到 `true`。
+ *
+ * 为什么这条必须是真子进程 + 真 mock：判据的对象是「进程 stdout 上那一行」与「退出码」，
+ * 而 `classifyCliError` 的单测只证明分类函数对；「它真的被抛出来并走到顶层 catch」只有端到端能证。
+ */
+describe('--output-format json：模型吐非法工具参数 ⇒ code=model-output + retryable=true', () => {
+  it('★ 不是 unknown、宿主敢重试；stdout 仍恰好一行 error', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMockLlm('bad-tool-args')
+    try {
+      const r = runCliCapture(cwd, home, ['run', '写一句话', '--trust', '--output-format', 'json'], {
+        DALUO_LLM_BASE_URL: `http://127.0.0.1:${mock.port}/v1`,
+        DALUO_LLM_API_KEY: 'x',
+        DALUO_LLM_MODEL: 'm',
+      })
+      expect(r.status, `一般错误档（实际 ${r.status}）；stderr：${r.stderr.slice(-400)}`).toBe(1)
+      const lines = r.stdout.replace(/\n+$/, '').split('\n').filter((l) => l !== '')
+      expect(lines, `stdout 必须恰好一行 error（实得 ${lines.length} 行）：${r.stdout.slice(0, 300)}`).toHaveLength(1)
+      const 载荷 = JSON.parse(lines[0]!) as Record<string, unknown>
+      expect(载荷.type).toBe('error')
+      expect(载荷.code, 'issue #5 的核心：不再落 unknown').toBe('model-output')
+      expect(载荷.retryable, 'HOST_RETRYABLE.model-output = true').toBe(true)
+      // detail 是人话（不带参数原文——那可能几百字），但要指出是工具参数的问题
+      expect(String(载荷.detail)).toContain('工具参数')
+      // 人话仍在 stderr，且给出「重跑一次」的出路
+      expect(r.stderr).toContain('重跑一次')
+    } finally {
+      await mock.close()
+    }
+  }, 90_000)
 })

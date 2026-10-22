@@ -39,6 +39,26 @@ export class LlmStreamError extends Error {
   }
 }
 
+/**
+ * 模型输出的**工具调用参数不是合法 JSON**（GitHub issue #5）。
+ *
+ * 为什么单独一类而不是普通 `Error`：普通 `Error` 会被 `classifyLlmError` 兜底成 `network`
+ * （可重试），再被 CLI 归成 `unknown`（`retryable: false`）——**两条路都不对**。真实事故
+ * （2026-10-22 宿主侧，0.1.2 真机）：一条跑了十几分钟的长链，模型给 `ask_answer` 吐了 600+ 字的
+ * 中文长参数、JSON 被截断，run 直接以 `code:unknown / retryable:false` 结束，宿主只能
+ * `detail.includes('arguments 非 JSON')` 猜——那正是 issue #3 想消灭的文本匹配。
+ */
+export class LlmToolArgsError extends Error {
+  /** 出问题的工具名（可读提示要用；**不带参数原文**——它可能几百字，别让它进日志/终端）。 */
+  readonly toolName: string | undefined
+
+  constructor(message: string, toolName?: string) {
+    super(message)
+    this.name = 'LlmToolArgsError'
+    this.toolName = toolName
+  }
+}
+
 /** 非 2xx 的 HTTP 错误（携带 status + Retry-After）。分类用 instance + status，不依赖 message 文本。 */
 export class LlmHttpError extends Error {
   readonly status: number
@@ -115,6 +135,13 @@ export type LlmErrorCategory =
   | 'auth'
   | 'stream-error'
   | 'aborted'
+  /**
+   * **模型输出不可用**（2026-10-22，GitHub issue #5）：上游把 `tool_calls[].arguments` 吐成非法 JSON
+   * （长参数被截断时常见）。它不是「未知错误」，也不是传输层问题——**重新采样一次大概率就好**。
+   * 消费方两处：`client.ts` 的重试循环（本类在解析后才产生，故实际由 `request-step` 的同轮重采样消费）、
+   * 以及 CLI 错误面的 `model-output` 档（`HOST_RETRYABLE = true`）。
+   */
+  | 'model-output'
   | 'fatal'
 
 /** 一张表的输出：类别 + 三个消费方各自要的位（重试 / 等待 / 换模型）。 */
@@ -166,6 +193,9 @@ export function classifyLlmError(err: unknown): LlmErrorVerdict {
   if (err instanceof LlmTimeoutError) return { category: 'timeout', retryable: false, capacity: false }
   // 200 里的错误帧：重试无用（模型不支持 / 参数不对），别空转
   if (err instanceof LlmStreamError) return { category: 'stream-error', retryable: false, capacity: false }
+  // 模型吐了非法工具参数：**可重试**（重新采样同一 step 大概率就好）——但也别进 capacity 换模型链
+  // （那不是「这台模型装不下」，换模型解决不了采样抖动）
+  if (err instanceof LlmToolArgsError) return { category: 'model-output', retryable: true, capacity: false }
   // 用户/外部打断（含子代理 stop）：不重试
   if (isAbortError(err)) return { category: 'aborted', retryable: false, capacity: false }
   if (err instanceof LlmHttpError) {
@@ -191,7 +221,7 @@ export function isRetryableError(err: unknown): boolean {
 }
 
 /**
- * 是不是**本模块认得**的 LLM 错误（`LlmHttpError` / `LlmTimeoutError` / `LlmStreamError` / AbortError）。
+ * 是不是**本模块认得**的 LLM 错误（`LlmHttpError` / `LlmTimeoutError` / `LlmStreamError` / `LlmToolArgsError` / AbortError）。
  *
  * 为什么需要它：`classifyLlmError` 的兜底分支把「其余」当**传输层网络错**（可重试）——这条启发式只在
  * 传输层内成立（那里能到这里的确实只有 fetch 的 `TypeError: fetch failed` 之类）。但传输层之外的调用方
@@ -199,7 +229,14 @@ export function isRetryableError(err: unknown): boolean {
  * 就会把「未知错」误判成网络错、提示「检查网络」。所以外部调用方先问这个门，再信类别。
  */
 export function isLlmError(err: unknown): boolean {
-  return err instanceof LlmHttpError || err instanceof LlmTimeoutError || err instanceof LlmStreamError || isAbortError(err)
+  return err instanceof LlmHttpError
+    || err instanceof LlmTimeoutError
+    || err instanceof LlmStreamError
+    // 模型输出坏（issue #5）：**也是「本模块认得的错」**——它产生于解析响应之后，但语义上属于
+    // 「LLM 这一层给的坏东西」，与传输层无关。不认它 ⇒ 外部调用方会去信 `network` 兜底，给出
+    // 「检查网络」的误导 hint。
+    || err instanceof LlmToolArgsError
+    || isAbortError(err)
 }
 
 /** capacity 错（429 限流 / 529 负载）——模型 fallback 切换触发条件（对齐上游 529 fallback）。 */

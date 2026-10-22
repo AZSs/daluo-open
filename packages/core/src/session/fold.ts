@@ -495,6 +495,11 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       // reclaim 闸的裁决留痕（spec/compaction.md 演进；工作流② 自审后续）：**纯诊断**，不进投影
       // （模型看不见它、不改任何会话语义；本事件带 `ignorable: true`）。读侧从**事件**取它。
       return state
+    case 'context/report':
+      // 上下文水位遥测（spec/session-event.md 演进，GitHub issue #2 后半）：**纯遥测，不进投影**——
+      // 模型看不见、不参与任何会话语义；宿主从**事件流**读它（stream-json 一行一条），
+      // `daluo usage` 之类的读侧也照此办。与 `prompt/cache-break` 同款处置。
+      return state
     case 'prompt/cache-break':
       // 缓存断裂归因（spec/llm-transport.md 演进「断裂归因」，G1-04）：**纯遥测，不进投影**——
       // 模型看不见、不参与任何会话语义（本事件带 `ignorable: true`）；读侧（`daluo usage`）

@@ -325,8 +325,19 @@ function bufferFromEnv(env: Record<string, string | undefined>): number {
 }
 
 /** 触发压缩阈值（token）：effective − buffer。 */
+/**
+ * 预算里**实际生效的窗口**（缺省回落 `DEFAULT_CONTEXT_WINDOW_TOKENS`）。
+ *
+ * 为什么要单独一个函数：`contextThresholdTokens` 与「报给宿主的窗口」必须是同一个数——
+ * 两个地方各写一次 `?? 128_000` 就是「同一件事两处各说一套」的种子（日后改缺省值必漏一处，
+ * 于是宿主算出的百分比与运行时的压缩时机对不上）。
+ */
+export function contextWindowOf(budget: ContextBudget): number {
+  return budget.contextWindowTokens ?? DEFAULT_CONTEXT_WINDOW_TOKENS
+}
+
 export function contextThresholdTokens(budget: ContextBudget): number {
-  const window = budget.contextWindowTokens ?? DEFAULT_CONTEXT_WINDOW_TOKENS
+  const window = contextWindowOf(budget)
   const reserve = budget.reserveOutputTokens ?? 20_000
   const buffer = budget.bufferTokens ?? 13_000
   const effective = Math.max(window - reserve, 0)

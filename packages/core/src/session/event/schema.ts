@@ -5,29 +5,13 @@
 import { z } from 'zod'
 
 import { PermissionOptionSchema } from './permission-schema.ts'
+// 2026-10-22 拆分（见账本 note）：骨架与纯遥测事件各成模块，本文件只做联合登记。
+import { BaseEventSchema } from './schema-base.ts'
+import { ContextReportSchema, PromptCacheBreakSchema } from './schema-telemetry.ts'
 
 export { PermissionOptionSchema, PermissionRuleSchema } from './permission-schema.ts'
+export { ContextReportSchema, PromptCacheBreakSchema } from './schema-telemetry.ts'
 
-/** 公共骨架：扁平内联到每个事件，seq 正整数从 1 起，ts 为 ISO 8601。 */
-const BaseEventSchema = z.object({
-  sessionId: z.string(),
-  seq: z.number().int().positive(),
-  ts: z.string().datetime(),
-  /**
-   * **未知本类型的读者可以安全跳过它**（演进，`spec/session-lifecycle.md` 演进：P0-6）。
-   *
-   * 为什么需要它：事件日志是本仓**唯一真相**，而「读到的日志比代码新」此前只有一条粗口径——
-   * 文件级版本头（`{ $daluoFormat: N }`）超版就整份拒读。于是**加一个新事件类型就必须抬版本头**，
-   * 而抬了版本头**旧版连能读的部分也读不了**。
-   * `ignorable` 给出第三条路：写得它的新事件**不必抬版本头**——旧版遇到它会**跳过 + 如实报告**，
-   * 其余部分照读（对齐 dsh 的 `SessionEvent.ignorable` 信封契约，`session-persistence/src/storage-contract.ts:66-78`）。
-   *
-   * **什么时候才该标 true**：该事件的缺失**不会让投影折出错的东西**（如纯遥测/展示用事件）。
-   * 任何参与 fold 语义的事件都**不能**标——「静默跳过一条必需事件会重构出一个错的会话」。
-   * 可选字段 ⇒ 既有事件零迁移（缺省 = false = 必需）。
-   */
-  ignorable: z.boolean().optional(),
-})
 
 /**
  * session 元数据起点（v1 骨架最小集）。
@@ -339,47 +323,7 @@ export const PromptSystemSchema = BaseEventSchema.extend({
   toolsChars: z.number().int().nonnegative().optional(),
 })
 
-/**
- * prompt/cache-break（演进 2026-09-21，spec/llm-transport.md 演进「断裂归因」，G1-04）：
- * **这次请求为什么没能复用暖前缀**——逐字段归因，落成一条事件。
- *
- * **为什么是事件而不是另写一份 `.diff` 文件**：本仓的「落盘」就是 append-only 事件日志（原则①：真相只有一份），
- * 另写文件是日志外的第二份派生物（要清理、要对齐）；而**复盘要的原文本来就在日志里**，`prevSystemSeq` 一个指针就够。
- *
- * **`ignorable: true`**：本事件不进 fold 投影、不参与任何会话语义，纯遥测——旧版读到它跳过即可。
- */
-export const PromptCacheBreakSchema = BaseEventSchema.extend({
-  type: z.literal('prompt/cache-break'),
-  /** 断裂点（**解释**，不是判据 —— G1-54 之后触发看 `measured`）。**可以是空数组**：「我们没改任何东西，但命中真降了」正是最需要被记下来的那一种（TTL 过期 / 服务端侧变化）。 */
-  findings: z.array(
-    z.object({
-      field: z.enum(['system', 'tools', 'tool-schema', 'model', 'history-rewritten']),
-      /** 指纹或名字（正文按 `prevSystemSeq` 取）。 */
-      before: z.string(),
-      after: z.string(),
-      /** 点名对象（工具名 / 增删清单）。 */
-      detail: z.string().optional(),
-    }),
-  ),
-  /** 上一次 `prompt/system` 事件的 seq——复盘据此取回**原文**（前后两份都在日志里）。 */
-  prevSystemSeq: z.number().int().positive().optional(),
-  /**
-   * **实测**的命中下降（G1-54）：两半都来自 provider 真回的 usage。**只有真降才写这条事件**，
-   * 所以它从「可选」变成「正常路径上必有」；缺省只为兼容旧日志与「指纹制」时期写下的那批。
-   */
-  measured: z
-    .object({
-      prevCacheRead: z.number().int().nonnegative(),
-      cacheRead: z.number().int().nonnegative(),
-      drop: z.number().int().positive(),
-    })
-    .optional(),
-  /** 距上一条 assistant 消息的间隔（G1-55 时效维；无从得知则缺省，**不猜**）。 */
-  sinceLastAssistantMs: z.number().int().nonnegative().optional(),
-  /** 这一次下降是**我们自己造的**（G1-56：紧随其后的压缩 / 回收），不是故障。 */
-  expected: z.boolean().optional(),
-  expectedReason: z.string().optional(),
-})
+
 
 /**
  * memory/extract（演进 2026-09-22，spec/a4-memory.md 演进「闸的裁决留痕」，G4-01 自审中项）：
@@ -1098,6 +1042,7 @@ export const SessionEvent = z.discriminatedUnion('type', [
   PolicyProfileSchema,
   PromptSystemSchema,
   PromptCacheBreakSchema,
+  ContextReportSchema,
   MemoryExtractSchema,
   CompactionReclaimSchema,
   SubagentStartSchema,

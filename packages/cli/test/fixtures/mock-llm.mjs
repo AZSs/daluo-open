@@ -221,6 +221,22 @@ const server = createServer((req, res) => {
         message = { role: 'assistant', content: `收到：${答}` }
       }
     }
+    if (mode === 'bad-tool-args') {
+      // GitHub issue #5 的原始形态：模型要调工具，但 `arguments` **不是合法 JSON**
+      // （真实事故里是 600+ 字中文长参数被截断）。要的是「agent 在解析处停下并以
+      // `code: model-output / retryable: true` 结束」，而不是落 unknown。
+      message = {
+        role: 'assistant',
+        content: '我来提交一下',
+        tool_calls: [{
+          id: 'c1',
+          type: 'function',
+          // 截断的 JSON：少了收尾的 `"}`。**不写全**在别处也出现过——这里是故意的坏样本。
+          function: { name: 'bash', arguments: '{"command": "echo BADJSON' },
+        }],
+      }
+      finish = 'tool_calls'
+    }
     if (mode === 'tool') {
       let n = 0
       try { n = JSON.parse(body).messages.length } catch { n = 0 }
