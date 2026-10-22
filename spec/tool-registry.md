@@ -407,3 +407,47 @@ full / taiyi）」**。我们的勘察（`.scratch/agent-gap-research/A-docs.md`
 - **绝对 deadline（内层知道外层还剩多少）**：要改**所有** `Tool.run` 的签名，而它要解决的问题
   （工具自设时长与外层剩余不一致）在 0 次现场里没有证据。**重估**：先有 dispatch 级超时的现场，
   再判断是不是「工具自己声明的值比外层剩余大」这一形态。
+
+# 演进：工具定义的**字节稳定**有了静态闸（`P1-36`，2026-10-21）
+
+**为什么值一条闸**：工具定义（`description` + `parameters`）是**每一次请求的最前缀**。前缀缓存按内容比对，
+定义里掺进一个随环境变化的量（`process.cwd()` / `Date.now()` / `os.homedir()`），**每个新会话的第一次请求**
+就会带着与前一个会话不同的前缀 ⇒ 从第一个 token 起就没有命中。已有的 `agent/cache-break.ts`
+（`perToolHashes`）只能**事后**点名「哪个工具哪一半变了」，这条闸要的是**事前**保证。
+
+## 一次自我否决：动态判据是**假绿**
+
+第一版写的是判据（不是闸）：装配两次，逐工具比较 `JSON.stringify({description, parameters})`。
+它一开始全绿——但**它是结构上恒绿的**：`daluoTools` 是**模块级单例**（`agent/tools/index.ts`），
+两次装配拿到的是**同一批对象**，指纹必然相同。实测证据：把 `read_file` 的描述改成
+`process.cwd() + '…'`，判据照过（同一进程里 cwd 不变，而且是同一个对象的同一个字符串）。
+
+动态量只可能来自**模块加载期读环境**，而那正是静态扫描能看出来的东西。所以改成闸
+（`scripts/check-tool-definitions.ts`，`check:tool-defs`，第 14 道）；`tools-catalog.test.ts` 里留了
+那段注释说明「为什么不判在这里」，免得下一个人再写一遍同样的假绿判据。
+
+## 闸的判定
+
+- **P1**：每个 `description`（工具级与**参数级**都算——两者都发给模型）的初始化表达式里，
+  **不许**出现环境量标识符：`process` / `Date` / `performance` / `Math` / `crypto` / `os` / `globalThis` /
+  `import`，以及裸调用形态的 `homedir` / `tmpdir` / `cwd` / `randomUUID`
+  （有人 `import { tmpdir } from 'node:os'`）。命中报**根因**：`process.cwd()` 只报一条 `process.cwd`
+  ——AST 上 `process` 与 `cwd` 是两个兄弟节点，逐节点报会变成两条同一原因。
+- **P2**：见到的 `description` 节点少于 `MIN_描述节点`（现 40，真实 131）⇒ 闸门自身失效（`exit 2`）。
+  目录改名/工具换写法会让它空扫上「零违规」——那是真命题，不是检查通过。
+- **认语法不认字面量**：只在**字符串与注释**里提到 `process.cwd()` 不算（描述里写「用 `process.cwd()` 判」
+  是讲知识，不是掺量）。反向的假绿样本写进了闸自检。
+
+**边界（如实记）**：只扫内置工具目录；插件贡献的工具在 `assembleDecisionContext` 之后并进来，另有一层；
+只看 `description`，不看参数**默认值**（今天没有动态默认值）。**重估**：出现「只在参数默认值里带动态量」
+或「插件工具的描述掺环境量」⇒ 扩扫描面，并先定义「哪些算动态」。
+
+## 判据与变异
+
+判据 9 条（`packages/core/test/scripts/tool-definitions-gate.test.ts`）：真扫本仓零违规且节点数高于下限 /
+`process.cwd()` 只报一条 / 参数级也认 / 五类环境量矩阵 / 字符串与注释里提到不算 / 模块常量插值合法 /
+目录不存在交给下限 / 两种键写法 / 禁用表不加宽（`TASK_LIST` 这类常量必须留活路）。
+
+**变异 3/3 真红**：① 真仓往 `read_file` 描述里插 `process.cwd()` ⇒ 闸 `exit 1` 并点名
+`read-file.ts:87 process.cwd`；② 只认成员访问、不认裸调用 ⇒ 矩阵那条红；③ 不再下钻子节点
+（模板里的量逃掉）⇒ 3 条红。闸本身的三向穷尽由 `check:gates` 覆盖（第 14 条登记，注册表下限 13 → 14）。
