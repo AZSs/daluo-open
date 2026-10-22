@@ -1,6 +1,6 @@
 {
   "name": "@daluo/cli",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "大罗 CLI — 真实 agent 会话入口",
   "type": "module",
   "bin": {
@@ -48,9 +48,9 @@
     "zod": "^4.0.0"
   },
   "devDependencies": {
-    "@daluo/cordis": "0.1.0",
-    "@daluo/core": "0.1.0",
-    "@daluo/server": "0.1.0",
+    "@daluo/cordis": "*",
+    "@daluo/core": "*",
+    "@daluo/server": "*",
     "@types/react": "^19.3.0"
   }
 }

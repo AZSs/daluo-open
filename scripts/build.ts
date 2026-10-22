@@ -85,8 +85,11 @@ async function syncCliDependencies(deps: Record<string, string>): Promise<void> 
   pkg.dependencies = deps
   // @daluo/* 源码依赖移到 devDependencies（开发期类型解析用；产物已 inline，运行时不装）
   pkg.devDependencies = {
-    '@daluo/core': '0.1.0',
-    '@daluo/cordis': '0.1.0',
+    // `*` 而不是写死版本：这些包**从不单独发布**（产物已 inline），写成版本号只会让每次发版
+    // 都要同步 5 个 manifest，且 `npm version` 一改发布包版本，这里的不匹配会让 npm 去 registry
+    // 抓旧副本（`packages/*/node_modules/@daluo/core` 两份 EventLog 的伪红就是这么来的）。
+    '@daluo/core': '*',
+    '@daluo/cordis': '*',
     ...(pkg.devDependencies ?? {}),
   }
   await writeFile(pkgPath, JSON.stringify(pkg, null, 2) + '\n')

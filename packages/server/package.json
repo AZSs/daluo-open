@@ -12,8 +12,8 @@
   ],
   "license": "MIT",
   "dependencies": {
-    "@daluo/core": "0.1.0",
-    "@daluo/cordis": "0.1.0",
-    "@daluo/protocol": "0.1.0"
+    "@daluo/core": "*",
+    "@daluo/cordis": "*",
+    "@daluo/protocol": "*"
   }
 }

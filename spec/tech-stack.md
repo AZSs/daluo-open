@@ -169,6 +169,16 @@ cordis/cosmokit，`@daluo/*` 在 devDependencies），所以**发布顺序无关
 版本号只由 `packages/cli` 与 `packages/core` 两个 manifest 决定（根是 `private: true`，版本不参与发布）；
 `CHANGELOG.md` 的条目写**对使用者可见的变化**，不写内部重构。
 
+**内部 `@daluo/*` 引用一律写 `*`（2026-10-22 治本）**：这 6 个内部包（cordis/cosmokit/protocol/server…）
+**从不单独发布**（产物已 inline），写死版本号没有表达任何约束，只带来两个坑：
+① 每次 patch 都要同步 5 个 manifest 里的 8 处引用，漏一处就踩下一个坑；
+② `npm version` 只改两个发布包的版本 ⇒ cli/server 里写死的 `@daluo/core@0.1.0` 不再匹配 workspace 的 0.1.1 ⇒
+`npm install` 会去 **registry 抓旧副本**装进 `packages/{cli,server}/node_modules/@daluo/core`，于是类型世界
+出现两份 `EventLog`（伪红，见下节「发出去的副作用」）。`scripts/build.ts` 的 `syncCliDependencies` 同样写 `*`
+——它每次 build 都会把 cli 的 devDependencies 写回，写死版本等于把上面的坑自动化。
+**清副本时要连 `package-lock.json` 里那两条 `packages/*/node_modules/@daluo/core` 一起删**：
+npm 照 lock 恢复，不按 manifest 的 `*` 重新解析（实测：只删目录、`npm install` 会原样装回来）。
+
 **发出去的副作用：workspace 可能被换成 registry 副本（2026-10-21 实测）**。`@daluo/core@0.1.0` 上架后，
 再跑 `npm install` / `npm update` / `npm version` 时，npm 会在 `packages/cli/node_modules/@daluo/core` 与
 `packages/server/node_modules/@daluo/core` 装一份**已构建的发布副本**（`index.js` + `index.d.ts`），
