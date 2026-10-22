@@ -279,6 +279,47 @@ describe('压缩预算：CLI 三入口经 setupSession 同源装配', () => {
     await 开.assembly.close()
   })
 
+  /**
+   * 设置面（`P1-29` 第二批）：五个旋钮此前只有 env，而 env 是**进程级**的——压缩该是项目级的。
+   * 这几条钉的是**装配层真的把设置递进去了**（core 的判据只证明函数认这个参数；
+   * 「读了却没用上」正是这一类改造最常见的假绿）。
+   */
+  it('★ 设置里的 `compaction.*` 穿过装配生效，且**压过** env（设置 > env）', async () => {
+    const configHome = await tempDir()
+    const f = join(configHome, 'settings.json')
+    let 设置 = loadSettingsSync(f)
+    for (const [键, 值] of [
+      ['compaction.keepMessages', 12],
+      ['compaction.keepTokens', 5_000],
+      ['compaction.reserveOutputTokens', 8_000],
+      ['compaction.bufferTokens', 0],
+      ['compaction.llmSummary', 'on'],
+    ] as const) 设置 = setSetting(设置, 键, 值)
+    await saveSettings(f, 设置)
+
+    const s = await setupSession({
+      cwd: await tempDir(),
+      sessionId: 's1',
+      configHome,
+      // env 同时给两个**不同的**值：设置赢，否则「我在设置里设了」不成立
+      env: { ...ENV, DALUO_SESSION_KEEP_MESSAGES: '8', DALUO_SESSION_LLM_SUMMARY: '0' },
+    })
+    expect(s.compact.keepMessages, '设置 12 压过 env 8').toBe(12)
+    expect(s.compact.keepTokens).toBe(5_000)
+    expect(s.compact.reserveOutputTokens).toBe(8_000)
+    expect(s.compact.bufferTokens).toBe(0)
+    expect(s.compact.enableLlmSummary, '设置 on 压过 env 0').toBe(true)
+    await s.assembly.close()
+  })
+
+  it('★ 设置里的坏值在装配期 fail loud 并点名设置键（不静默回缺省）', async () => {
+    const configHome = await tempDir()
+    const f = join(configHome, 'settings.json')
+    await saveSettings(f, setSetting(loadSettingsSync(f), 'compaction.keepMessages', 2))
+    await expect(setupSession({ cwd: await tempDir(), sessionId: 's1', env: ENV, configHome }))
+      .rejects.toThrow(/compaction\.keepMessages/)
+  })
+
   it('对照：未声明窗口 → 按保守兜底（128k），不是替客户猜一个值', async () => {
     const s = await setupSession({ cwd: await tempDir(), sessionId: 's1', env: ENV, configHome: await tempDir() })
     expect(s.compact.contextWindowTokens).toBe(128_000)

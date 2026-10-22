@@ -112,6 +112,44 @@ export const SETTING_UI_SCALE = 'ui.scale'
 /** 用户可选的缩放档（1 = 100%）。自动档只会落到 1 / 1.5 / 2（见页面侧 `resolveUiScale`）。 */
 export const UI_SCALE_STEPS = [1, 1.25, 1.5, 2] as const
 
+// ---- 压缩旋钮（`P1-29` 第二批，spec/compaction.md 演进节）----
+//
+// 这五个旋钮此前**只有 env**（`DALUO_SESSION_*`）。为什么要有设置面：env 是**进程级**的，而压缩
+// 是**项目级**的意图——同一台机器上，这个大仓想留 40 条 / 20k token，那个小脚本想留 8 条。
+// 靠 env 只能整台机器一个值（或每次启动前 export），而「改一次设置」本来就是设置文件存在的理由。
+//
+// **优先级：设置 > env > 产品缺省**。设置文件是用户对**这个项目**的显式意图（手改，或将来由面板写）；
+// env 是进程默认（部署 / CI 的粗调）。两者都给且不同时**以设置为准**——否则「我明明在设置里设了」
+// 会变成最难查的那类现场。这条口径写在 `spec/settings.md`，判据钉在 `context-budget.test.ts`。
+//
+// **非法值一律 fail loud**（与 env 同口径）：同一个旋钮两套容错（env 抛、设置静默取缺省）会让
+// 「设了没生效」变成常态——而压缩设错的后果是「每轮都压」或「压了等于没压」，静默跑坏会话更糟。
+
+/** 压缩后保留的**条数**（替代 `DALUO_SESSION_KEEP_MESSAGES`）。 */
+export const SETTING_COMPACTION_KEEP_MESSAGES = 'compaction.keepMessages'
+
+/** 压缩后保留窗口的 **token 上限**（替代 `DALUO_SESSION_KEEP_TOKENS`）。 */
+export const SETTING_COMPACTION_KEEP_TOKENS = 'compaction.keepTokens'
+
+/** 阈值公式里的**输出预留**（替代 `DALUO_SESSION_RESERVE_OUTPUT_TOKENS`）。 */
+export const SETTING_COMPACTION_RESERVE_OUTPUT_TOKENS = 'compaction.reserveOutputTokens'
+
+/** 阈值公式里的**压缩 buffer**（替代 `DALUO_SESSION_COMPACT_BUFFER_TOKENS`）。 */
+export const SETTING_COMPACTION_BUFFER_TOKENS = 'compaction.bufferTokens'
+
+/** 摘要来源（替代 `DALUO_SESSION_LLM_SUMMARY`）：`on` = LLM 摘要，缺省规则摘要。 */
+export const SETTING_COMPACTION_LLM_SUMMARY = 'compaction.llmSummary'
+
+/** 保留条数的下限（小于它等于把会话历史清空——连当前任务书都留不住）。 */
+export const COMPACTION_KEEP_MESSAGES_MIN = 3
+/** 保留 token 与输出预留的下限（比这更小装不下「当前这一步」）。 */
+export const COMPACTION_TOKENS_MIN = 1_000
+
+/** 归一化：只认字面 `'on'`，其余一律 `'off'`——**缺省规则摘要**（不替用户悄悄多打一次看不见的调用）。 */
+export function normalizeLlmSummary(value: unknown): 'on' | 'off' {
+  return value === 'on' ? 'on' : 'off'
+}
+
 /** 归一化缩放偏好：只认 `'auto'` 与档位内的数字，其余一律 `'auto'`（手改坏一个 99 不该把页面放大 99 倍）。 */
 export function normalizeUiScale(value: unknown): 'auto' | number {
   if (value === 'auto') return 'auto'

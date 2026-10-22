@@ -56,6 +56,37 @@ export const 设置项们: readonly 设置项[] = [
   { 键: 'ui.goalMode', 类型: 'enum', 枚举: ['on', 'off'], 说明: '目标模式开关' },
   { 键: 'ui.vim', 类型: 'enum', 枚举: ['on', 'off'], 说明: 'vim 按键模式（TUI 输入区两态，spec/tui.md 刀24）' },
   { 键: 'ui.scale', 类型: 'enum', 枚举: ['auto', 1, 1.25, 1.5, 2], 说明: '界面缩放（`auto` 或倍数）' },
+  // ---- 压缩（spec/compaction.md 演进节；`P1-29` 第二批：与 `DALUO_SESSION_*` 同义，设置优先）----
+  {
+    键: 'compaction.keepMessages',
+    类型: 'integer',
+    最小: 3,
+    说明: '压缩后保留的条数（缺省 40；小于 3 等于清空历史 ⇒ 会被拒）',
+  },
+  {
+    键: 'compaction.keepTokens',
+    类型: 'integer',
+    最小: 1_000,
+    说明: '压缩后保留窗口的 token 上限（缺省 20000；与「保留条数」两者取小）',
+  },
+  {
+    键: 'compaction.reserveOutputTokens',
+    类型: 'integer',
+    最小: 1_000,
+    说明: '阈值公式里的输出预留（缺省 20000；小窗口模型必须调它，否则阈值算成 0 ⇒ 每轮都压缩）',
+  },
+  {
+    键: 'compaction.bufferTokens',
+    类型: 'integer',
+    最小: 0,
+    说明: '阈值公式里的压缩 buffer（缺省 13000；置 0 是合法取舍：贴着窗口边压）',
+  },
+  {
+    键: 'compaction.llmSummary',
+    类型: 'enum',
+    枚举: ['on', 'off'],
+    说明: '自动压缩的摘要来源（缺省 `off` = 规则摘要；`on` = 多一次 LLM 调用换可读的摘要）',
+  },
   // ---- 授权 / 记忆 ----
   {
     键: 'permission.readRoots',
