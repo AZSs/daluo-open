@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -102,6 +102,74 @@ describe('read-first 门（dispatch 层）', () => {
     const log = await EventLog.restore(logFile)
     const editResult = log.snapshot().find((e) => e.type === 'tool/result' && e.toolCallId === 'call_e')
     expect(editResult?.type === 'tool/result' ? editResult.output : null).not.toMatchObject({ error: expect.anything() })
+    await decision.fiber.dispose()
+  })
+
+  /**
+   * **跨轮**（2026-10-22 改判，证据在真实会话日志里）：同一会话里第一轮 read 过、第二轮 edit 要放行。
+   *
+   * 从前 readSet 每 run 新建 ⇒ 这条会被拒「需先 read_file」。真日志里量到 10 次这类拒绝，其中 8 次
+   * 是同路径**上一轮确实读过**（一份会话里 `read_file` 154 次、`cua-driver.ts` 整份读了 36 次）。
+   * 判据钉的是**跨 run 的存活**：两轮之间没有任何 read，第二轮必须能改。
+   */
+  it('★ 跨 run：上一轮 read 过，这一轮 edit 不再被拒（会话级凭据）', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'code.ts')
+    await writeFile(file, 'const a = 1\n', 'utf8')
+    const decision = new Context()
+    const logFile = join(dir, 's.jsonl')
+    const runner = new AgentRunner()
+
+    // 第一轮：只 read
+    const 一 = sequencedLlm([
+      { toolCalls: [{ id: 'call_r', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: file }) }] },
+      { content: '读到了' },
+    ])
+    await runner.run({ prompt: '读一下', sessionId: 's1', logFile, llm: 一.llm, decision, tools: [editTool, readFileTool] })
+
+    // 第二轮：直接 edit（中间没有任何 read）
+    const 二 = sequencedLlm([
+      { toolCalls: [{ id: 'call_e', type: 'function' as const, name: 'edit', arguments: JSON.stringify({ path: file, old_string: 'const a', new_string: 'let a' }) }] },
+      { content: '改好了' },
+    ])
+    await runner.run({ prompt: '改成 let', sessionId: 's1', logFile, llm: 二.llm, decision, tools: [editTool, readFileTool] })
+
+    const log = await EventLog.restore(logFile)
+    const editResult = log.snapshot().find((e) => e.type === 'tool/result' && e.toolCallId === 'call_e')
+    expect(editResult?.type === 'tool/result' ? editResult.output : null, '★ 上一轮读过仍被拒：凭据没跨 run').not.toMatchObject({ error: expect.anything() })
+    await expect(readFile(file, 'utf8'), '文件真被改了').resolves.toBe('let a = 1\n')
+    await decision.fiber.dispose()
+  })
+
+  /** 凭据**按会话**分：另一个会话（同一个 runner 实例）没读过 ⇒ 照拒，不能串。 */
+  it('★ 凭据不串会话：同一 runner 里另一个 sessionId 仍要 read', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'code.ts')
+    await writeFile(file, 'const a = 1\n', 'utf8')
+    const decision = new Context()
+    const logFile = join(dir, 's.jsonl')
+    const runner = new AgentRunner()
+
+    const 一 = sequencedLlm([
+      { toolCalls: [{ id: 'call_r', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: file }) }] },
+      { content: '读到了' },
+    ])
+    await runner.run({ prompt: '读一下', sessionId: 's1', logFile, llm: 一.llm, decision, tools: [editTool, readFileTool] })
+
+    const 二 = sequencedLlm([
+      { toolCalls: [{ id: 'call_e2', type: 'function' as const, name: 'edit', arguments: JSON.stringify({ path: file, old_string: 'const a', new_string: 'let a' }) }] },
+      { content: '没读' },
+    ])
+    // 另一个会话 = 另一份日志（同一个 logFile 会被 `ensureSession` 认成同一个会话，那正是它该做的）
+    const logFile2 = join(dir, 's2.jsonl')
+    await runner.run({ prompt: '另一个会话改', sessionId: 's2', logFile: logFile2, llm: 二.llm, decision, tools: [editTool, readFileTool] })
+
+    const log = await EventLog.restore(logFile2)
+    const denied = log.snapshot().find((e) => e.type === 'tool/result' && e.toolCallId === 'call_e2')
+    expect(denied?.type === 'tool/result' ? denied.output : null, '★ 凭据串到了另一个会话').toMatchObject({
+      error: expect.stringContaining('需先 read_file'),
+    })
+    await expect(readFile(file, 'utf8'), '文件不该被改').resolves.toBe('const a = 1\n')
     await decision.fiber.dispose()
   })
 

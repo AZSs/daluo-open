@@ -62,7 +62,7 @@ export const editTool: Tool = {
 - dispatch 维护 `readSet: Set<string>`（进程内运行态，豁免进日志）。
 - `read_file` 工具 run 成功 → dispatch 记 path 进 readSet。
 - `edit` 工具 dispatch 前检查：`path ∈ readSet`？否则 error「edit 需先 read_file：<path>」（拦截，不调工具 run）。
-- readSet 放哪：dispatch 是 scheduler step（run 内 ctx）——进程内运行态。跨轮（request→tool→request）需保留？——只读门只在单轮 tool 循环内有效，跨轮 readSet 重置或保留（长会话 edit 需 read 过——保留更合理，见 Further Notes）。
+- readSet 放哪：dispatch 是 scheduler step（run 内 ctx）——进程内运行态。**跨 run 保留**（2026-10-22 定案，见文末演进节「凭据按会话存活」）。
 
 ### 3. daluoTools 注册
 
@@ -84,7 +84,7 @@ edit 进 daluoTools（tools/index.ts）；policy（cwd 内）+ sandbox 兼容—
 ## Further Notes
 
 - **write 覆盖过期**：不跟踪 write（只读门）——write_file 后 edit 若 old_string 还在（未改那处）安全；改了则 not found 提示先 read。natural protection。
-- **readSet 生命周期（实现定案）**：单 AgentRunner.run 内 tool 循环共享（ctx 装配，read-first 门跨 tool-dispatch 轮次）；**跨 run 重新 read**（每轮 agent 改前重新 read_file 确认——防过期，比跨 run 保留更安全）。
+- **readSet 生命周期（2026-10-22 改判）**：**按会话**存活，跨 run 不重置（`file-gate.ts` 的 `会话文件态`）。原裁定「跨 run 重新 read 更安全」不成立——防陈旧本来靠 mtime 比对，而那条比对跟着 `fileState` 一起跨 run 才不会被跳过。证据与判据见文末演进节。
 - edit 是 A1a，grep/glob（A1b）是定位工具——edit 补"改"，read 补"看"，完整闭环在 ticket 04。
 
 ---
@@ -227,3 +227,41 @@ old_string 出现 3 次（ambiguous）——位置：第 1 行、第 3 行、第
 上游那个 codesearch 是**外部服务**形态（把代码片段发出去做语义检索）—— 本仓零依赖取向不引；
 **触发条件**：真出现「`grep`+`repo_graph` 都答不出、且必须是语义检索」的现场时再谈（那时先量一次
 「到底缺的是哪类问题」）。
+
+
+---
+
+# 演进（2026-10-22）：read-first 凭据**按会话**存活（改自「跨 run 重新 read」）
+
+**改判的起因是一条被反复触发的拒绝**。真实会话日志（本仓 `.daluo/sessions` 79 份）里
+`edit 需先 read_file` 出现 10 次，逐条回溯**事件序**后发现：**8 次是同一路径之前确实读过**——
+只不过那次 `read_file` 在**上一轮**（上一个 `run`），而 `readSet` 随 run 重建 ⇒ 拒。
+同一份日志里 `read_file` 调用 154 次，其中 `cua-driver.ts` 被**整份读了 36 次**（去重 stub 也随 run 失效）。
+模型的应对只有一个：再读一遍。代价是白烧 token、白等一个来回，而文案还在说「需先 read_file」——
+它读过了，这句话对它就是假话（本仓一以贯之的那条：**文案必须对得上事实**）。
+
+**原裁定为什么不成立**：`spec` 里写着「跨 run 重新 read——防过期，比跨 run 保留更安全」。但**防陈旧不是靠重建
+readSet**，而是靠 `fileState` 里的 mtime 比对（`cur > stamp.mtimeMs` ⇒ 拒并要求重读）。重建 readSet 的同时
+也把 `fileState` 一起丢了 ⇒ 那条比对根本无从发生——**「更安全」是错觉，实际是把唯一那层保护一起扔了**。
+
+**修法（三件）**：
+1. `file-gate.ts` 新增 `会话文件态`（`readSet` + `fileState`）+ `取会话文件态(会话键)`；表是**进程级**
+   （`IN_PROCESS_STATE` 已登记），因为入口不止一处——`tui`/`chat` 复用一个 runner，而 `mcp-agent` 与 SDK 的
+   `createAgentSession` 是**每轮 new 一个**，状态挂 runner 上那些入口等于没改。
+2. `runner.ts` 的两行 `new Set()`/`new Map()` 换成 `取会话文件态(sessionId)`（净增 0 行——本文件在 1302 行的
+   ceiling 上，动它先算行数）。
+3. 拒绝文案补全**另两种同样要重读的情形**：`edit 需先 read_file：<path>（本会话没读过它，或读过的内容已被压缩出上下文）`。
+
+**判据（4 条）**：①跨 run（真 `AgentRunner`：第一轮 read、第二轮 edit）⇒ 放行且文件真改；②同一 runner 的
+**另一个会话**（另一份日志）⇒ 照拒（凭据不串）；③`取会话文件态` 同键同份 / 异键互不可见；④上限 64 个会话，
+插入序淘汰——刚取过的不淘汰、最久没取的那个淘汰（被淘汰的会话下次改文件时要求重读，保守侧）。
+**变异 3/3 真红**：退回「每 run 新建」⇒ ①红；忽略会话键（全共用一份）⇒ ②红；去掉上限 ⇒ ④红。
+
+**如实记两条边界**：
+- **压缩后凭据仍成立**：压缩把早先的 `read_file` 结果挤出上下文后，`readSet` 里的凭据不会自动撤销 ⇒ 模型可能
+  「读过但现在手里没有」地编辑。这不是本刀引入的（同一 run 内压缩与 readSet 从来就并存），但跨 run 存活让它
+  更容易出现。**重估条件**：出现「压缩后 edit 到它没看过的现状」的现场（日志里能对上：`compaction` 事件之后
+  紧跟一条 `edit`，而那次 `read_file` 在压缩前且被遮蔽）。
+- **路径按模型给的字符串原样记**（`tool-dispatch.ts` 的 `filePaths`，不归一化）：同一个文件 `src/a.ts` 与
+  `/abs/src/a.ts` 是两个键 ⇒ 仍会拒。真日志里这种形态目前只见到 1 次（`cua-driver.ts` 那回），先不动——
+  归一化要连 policy 的越界判定一起想（那是另一层），不在本条里。

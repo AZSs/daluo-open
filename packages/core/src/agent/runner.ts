@@ -11,6 +11,7 @@ import type { IgnoredEventInfo, TornTailInfo } from '../session/storage/jsonl.ts
 import { TokenEstimator } from '../session/token-estimator.ts'
 import { 当前工作目录 } from '../session/working-directory.ts'
 import { applyEssenceGate } from '../memory/essence-gate.ts'
+import { 取会话文件态 } from './file-gate.ts'
 import { measureSync } from '../perf/slow.ts'
 import type { ProjectDocs } from './project-docs.ts'
 import { randomUUID } from 'node:crypto'
@@ -946,10 +947,8 @@ export class AgentRunner {
     // **只在目标模式开时注册**（spec/a2-plan-goal.md 演进）：不注册 ⇒ 模型无从建立目标，
     // 它的行为指引（capability: 'goal'）也随之不注入——与 codex 的 `--disable goals` 同构。
     if (goalMode) registry.register(createGoalTool(async (e) => { await annotator(e) }, () => log.state.goal))
-    // read-first 门 readSet（spec/edit-tool.md）+ 文件状态表 fileState（spec/file-gate.ts）：
-    // 单 run 内 tool 循环共享，跨 run 重置（防过期）。fileState：read 窗口/mtime/dirty → read 去重 + write/edit 防陈旧。
-    const readSet = new Set<string>()
-    const fileState = new Map<string, import('./file-gate.ts').FileStamp>()
+    // read-first 门 readSet + fileState：**按会话**跨 run 存活（2026-10-22 改，证据与防陈旧口径见 `file-gate.ts` 的 `会话文件态`）。
+    const { readSet, fileState } = 取会话文件态(sessionId)
     // date 会话起点锚定（spec/a2-plan-goal.md 演进4）：从 session/created 的 ts 锚定（跨天续跑/跨午夜不漂），
     // 显式 env.date 优先（测试/调用方覆盖）；新会话缺 created（不可能——上方已 append）则回退今天。
     const created = log.snapshot().find((e) => e.type === 'session/created')
