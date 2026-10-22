@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-import { 重算账本, 校验声明 } from '../../../../scripts/check-ledger.ts'
+import { 重算账本, 校验声明, 校验复核表 } from '../../../../scripts/check-ledger.ts'
 
 /**
  * **TODO 账本自洽闸**（`G10-42`）：本仓对每个注册表都有守卫，唯独账本自己没有 —— 而它恰恰最容易漂。
@@ -49,6 +49,58 @@ describe('校验声明：基线 / 七条工作流 / 主题分布三处都要与�
     expect(校验声明(账本, 图(2, 1, 99)).some((v) => v.detail.includes('合计'))).toBe(true)
     const 主题错 = 图(2, 1).replace('| a | G1 | 1 |', '| a | G1 | 7 |')
     expect(校验声明(账本, 主题错).some((v) => v.detail.includes('主题分布 G1'))).toBe(true)
+  })
+})
+
+describe('校验复核表：四张定性表要与 P1 条目逐条对上（`P5`）', () => {
+  const 账本 = '- [ ] **P1-01 a**\n- [ ] **P1-02 b**\n- [ ] **P1-03 c**\n'
+  /** 三张表各判 1 条 + 空的「待人工判断」；额外行插在最后一张表里。声称 0 的那张**不给行**。 */
+  const 图 = (一: number, 二: number, 三: number, 额外 = ''): string =>
+    '## P1 族全族复核\n'
+    + `### 已实现（${一} 条）\n${一 > 0 ? '| P1-01 a | 证据 |\n' : ''}`
+    + `### 部分实现（${二} 条）\n${二 > 0 ? '| P1-02 b | 证据 |\n' : ''}`
+    + `### 真未实现（${三} 条）\n| P1-03 c | 证据 |\n`
+    + `### 待人工判断（0 条 + 1 条横切说明）\n${额外}`
+
+  it('对得上 ⇒ 零违规（正控：不许当「永远红的闸」）', () => {
+    expect(校验复核表(账本, 图(1, 1, 1))).toEqual([])
+  })
+
+  it('★ 声明数与表内行数不符 ⇒ 报（2026-10-21 那次「表头数字漂」的形态）', () => {
+    expect(校验复核表(账本, 图(2, 1, 1)).some((v) => v.detail.includes('「已实现」标题声称 2'))).toBe(true)
+  })
+
+  it('★ 有条目在四张表里一行都没有 ⇒ 报（数量自洽 ≠ 每条都判了）', () => {
+    const 错 = 校验复核表(账本, 图(1, 0, 1))
+    expect(错.some((v) => v.detail.includes('没有复核判决') && v.detail.includes('P1-02'))).toBe(true)
+  })
+
+  it('★ 同一编号判两次 ⇒ 报（每个编号只能有一次判决）', () => {
+    expect(校验复核表(账本, 图(1, 1, 1, '| P1-01 又来一次 | x |\n')).some((v) => v.kind === 'duplicate-id')).toBe(true)
+  })
+
+  it('★ 横切行 `P1-84/85 之外…` 不算独立条目（否则 P1-84 会被数两次）', () => {
+    const 四 = '- [ ] **P1-01 a**\n- [ ] **P1-84 b**\n- [ ] **P1-85 c**\n'
+    const 图四 = '## P1 族全族复核\n### 已实现（2 条）\n| P1-01 a | x |\n| P1-84 b | x |\n| P1-85 c | x |\n'
+      + '### 部分实现（0 条）\n### 真未实现（0 条）\n'
+      + '### 待人工判断（1 条 + 1 条横切说明）\n| P1-69 s | x |\n| P1-84/85 之外的「会话级热切」 | x |\n'
+    const 错 = 校验复核表(四, 图四)
+    // 只有 P1-69 是「多出来的编号」（TODO 里没有）；横切行不该被当成 P1-84
+    expect(错.filter((v) => v.detail.includes('TODO.md 没有这条')).map((v) => v.detail)).toEqual([
+      '复核表里有 P1-69，但 TODO.md 没有这条 —— 编号写错或条目已删',
+    ])
+    expect(错.some((v) => v.kind === 'duplicate-id')).toBe(false)
+  })
+
+  it('★ 复核节整段没了 ⇒ 报（不是「没东西可查 ⇒ 通过」）', () => {
+    const 错 = 校验复核表(账本, '### 已实现（0 条）\n')
+    // 四张表各一条「没找到」，外加「这三个条目一条都没判」——不是静默通过
+    expect(错.filter((v) => v.detail.includes('没找到「###')).length).toBe(4)
+    expect(错.some((v) => v.detail.includes('没有复核判决'))).toBe(true)
+  })
+
+  it('TODO 里没有 P1 条目 ⇒ 不判（闸的扫描面跟着条目走）', () => {
+    expect(校验复核表('- [ ] **G1-01 a**\n', '')).toEqual([])
   })
 })
 
