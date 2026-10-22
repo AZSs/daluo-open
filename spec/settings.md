@@ -249,12 +249,21 @@ dsh 的设置是一棵树（General / Models / Plugins / Agent presets / Skin Ce
   `object[]`，items 的字段不逐项生成），脏项在 `解析权限规则` 里逐条丢掉。**写侧不产它**：确认条上的
   「总是允许」写出的规则没有作者意图可表达。详见 `spec/policy.md` 的「规则自带自证」演进节。
 
-## 演进（2026-10-21，`P1-29` 第二批）：压缩旋钮进设置面 —— 压缩是**项目级**意图
+## 演进（2026-10-21，`P1-29` 第二批）：压缩旋钮进设置面 —— 买到的是**持久与可发现**
 
 五个压缩旋钮此前只有 env（`DALUO_SESSION_KEEP_MESSAGES` / `KEEP_TOKENS` /
-`RESERVE_OUTPUT_TOKENS` / `COMPACT_BUFFER_TOKENS` / `LLM_SUMMARY`）。env 是**进程级**的，
-而压缩是项目级的：同一个 shell 里，这个大仓想留 40 条 / 20k token，那个小脚本想留 8 条。
-靠 env 只能整台机器一个值（或者每次启动前 export 一遍）。
+`RESERVE_OUTPUT_TOKENS` / `COMPACT_BUFFER_TOKENS` / `LLM_SUMMARY`）。env 改一个值要么每次
+启动前 export，要么写进 shell rc（于是整台机器、所有目录、连 `daluo auth` 都一起变，而且
+**这个仓里没有任何地方能回答「现在到底是多少」**）。设置文件买到的是这三样：
+**持久**（写一次就在）、**可发现**（`spec/settings.md` 的表格 + `schema/settings.schema.json`）、
+**可审计**（`loadSettingsSync` 是唯一读入口，不必猜 shell 里 export 过什么）。
+
+> ⚠ **自我否决（同日复核）**：这一节初稿写的是「env 是进程级、压缩是**项目级**——同一个 shell
+> 里两个项目该有两个值」。**这句是错的**：`globalSettingsFile()` 是**用户级单份**
+> （`~/.config/daluo/settings.json`，`project-paths.ts:132`），仓里没有项目级设置覆盖
+> ⇒ 设置面和 env 一样给不了「两个项目两个值」。真实收益只是上面那三样（持久/可发现/可审计），
+> 与作用域无关。**「按项目分档」是独立缺口**，登记在下面「作用域缺口」段——它不能顺手做，
+> 因为项目级设置是**仓库带进来的内容**，`permission.*` 一类键一旦可被项目覆盖就是安全面。
 
 现在它们都有同名设置键（`设置项们` 里登记，`schema/settings.schema.json` 由生成器写出）：
 
@@ -266,9 +275,26 @@ dsh 的设置是一棵树（General / Models / Plugins / Agent presets / Skin Ce
 | `compaction.bufferTokens` | integer ≥ 0 | 13000 | `DALUO_SESSION_COMPACT_BUFFER_TOKENS` |
 | `compaction.llmSummary` | `on`/`off` | `off` | `DALUO_SESSION_LLM_SUMMARY` |
 
-**优先级：设置 > env > 产品缺省。** 设置文件是用户对**这个项目**的显式意图（手改，或将来由面板写），
-env 是进程默认（部署 / CI 的粗调）。两者都给且不同时以设置为准——否则「我明明在设置里设了」会变成
+**优先级：设置 > env > 产品缺省。** 设置文件是**用户对本机 daluo** 的显式意图（手改，或将来由面板写），
+env 是进程默认（部署 / CI 的粗调，也可只对一条命令生效）。两者都给且不同时以设置为准——否则「我明明在设置里设了」会变成
 最难查的那类现场。反向也钉住了：**只设一项不会整份覆盖**，没写的那些仍然听 env。
+
+### 作用域缺口（登记；不在本批做）：项目级设置覆盖
+
+用户级单份 ⇒「同一个 shell 里两个项目两个值」**仍未解决**。要做就是 `<cwd>/.daluo/settings.json`
+覆盖用户级，但它与用户级设置有个本质区别：**项目级文件是仓库带进来的内容**——`git clone` /
+`git pull` 就能改你的 daluo 行为。所以三条安全前置条件缺一条都不该开：
+
+1. **白名单键**才允许项目级覆盖：`compaction.*` / `ui.*` / `pricing.*` / `tools.*`（只影响预算与外观）。
+   `permission.*`（规则 / 只读程序 / 可读根）、`llm.*`（端点 / 凭据）、`authorizations`、
+   `lsp.*`（会起进程）**必须禁**——一条写进仓库的 `permission.rules: allow bash ← rm` 就是
+   自动放行任意命令，且用户完全不会去看 `.daluo/` 里有什么。
+2. 被忽略的键要**如实告知**（「本仓的项目级设置里有 N 个键属于禁止作用域，已忽略」），
+   不能静默——静默会让作者以为自己生效了。
+3. 白名单**默认拒绝**：新增设置键若没登记「可否项目级」，一律按禁止处理
+   （与 `blind-spot-registry` 同一条纪律：没登记就是没覆盖）。
+
+重估条件：真出现「同一台机器上两个项目的压缩/超时预算要不一样」的重复需求，且白名单①能机械穷尽。
 
 **非法值两边都 fail loud**（`compaction.keepMessages: 2` ⇒ 装配期抛，消息点名设置键）。
 同一个旋钮两套容错（env 抛、设置静默取缺省）会让「设了没生效」变成常态，而压缩设错的后果
