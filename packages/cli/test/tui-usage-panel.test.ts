@@ -133,6 +133,55 @@ describe('`/context` 面板（刀25）', () => {
     expect(找行(r.items, '压缩保留窗口')).toBe('最近 40 条 / 20k token')
   })
 
+  it('★ 静态开销分项：token 取账上差值、字符是日志精确值（`P1-34` 的「先量」）', () => {
+    // 压力 20_000、表层 1_000 ⇒ 开销 19_000 tok。**原数不格式化**：它得能跟压力行相减（判据也就成了硬等式）
+    const r = contextItems({
+      窗口: 128_000,
+      保留: { messages: 40, tokens: 20_000 },
+      压力: {
+        logRevision: 9,
+        baseline: { kind: 'estimated', tokens: 19_000 },
+        surfaceDeltaTokens: 0,
+        totalTokens: 20_000,
+        surfaceTokens: 1_000,
+        overhead: { systemChars: 8_200, toolsChars: 41_000 },
+      },
+    })
+    const 行 = 找行(r.items, '静态开销')
+    expect(行, '有分项就得有一行').toBeDefined()
+    expect(行, 'token 数从账上取（压力 − 表层），不是这里再估一遍').toContain('19000 tok')
+    expect(行).toContain('system 8.2k 字符')
+    expect(行).toContain('工具定义 41k 字符')
+  })
+
+  it('★ 老日志没有 toolsChars ⇒ 明写「工具定义未记录」，note 说压力因此偏低（不印 0）', () => {
+    const r = contextItems({
+      窗口: 128_000,
+      保留: { messages: 40, tokens: 20_000 },
+      压力: {
+        logRevision: 9,
+        baseline: { kind: 'estimated', tokens: 500 },
+        surfaceDeltaTokens: 0,
+        totalTokens: 2_000,
+        surfaceTokens: 1_500,
+        overhead: { systemChars: 8_200 },
+      },
+    })
+    const 行 = 找行(r.items, '静态开销')
+    expect(行).toContain('工具定义未记录')
+    expect(行, '老日志那半边扣不掉，印 0 就是说了假话').not.toContain('工具定义 0')
+    expect(r.note).toContain('压力因此偏低')
+  })
+
+  it('整份分项都没有（老日志连 prompt/system 都没记）⇒ 整行不给', () => {
+    const r = contextItems({
+      窗口: 128_000,
+      保留: { messages: 40, tokens: 20_000 },
+      压力: { logRevision: 2, baseline: { kind: 'estimated', tokens: 0 }, surfaceDeltaTokens: 0, totalTokens: 0, surfaceTokens: 0 },
+    })
+    expect(找行(r.items, '静态开销')).toBeUndefined()
+  })
+
   it('★ 还没跑过轮：不出现「上一轮实测」，note 说明「跑一轮才有」而不是拿估算顶上去', () => {
     const r = contextItems({ 窗口: 128_000, 保留: { messages: 40, tokens: 20_000 } })
     expect(找行(r.items, '上一轮实测')).toBeUndefined()

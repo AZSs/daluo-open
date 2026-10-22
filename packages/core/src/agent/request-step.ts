@@ -181,8 +181,12 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
       // ②缓存侧没法归因（schema 在 token 流前部，一变就从那里起全失效——现在日志里有指纹，能把
       // cache-read 的下降与它对照）。**放在 kick 收窄之后**：记的是**最终真发出去**那一套。
       // **与上一条不同才记**（内容或工具面任一变化）：同一次 run 里一般不变，逐轮记会把日志灌成几 KB × N。
+      // `toolsChars`（2026-10-22 加，`P1-34` 的前提「先量」）：工具定义 JSON 的**字符数**。日志里只有工具名与
+      // 指纹，读侧的 token 账因此一直扣不掉工具面那块（`session/token-meter.ts` 头注原来就这么写着）——
+      // 而它恰恰是前缀里最大的一块。写侧本来就要序列化一遍算指纹，长度是白拿的；**不记全文**（日志会胖几 KB）。
       const 工具名 = tools.map((t) => t.function.name)
-      const 工具指纹 = fileHash(JSON.stringify(tools))
+      const 工具JSON = JSON.stringify(tools)
+      const 工具指纹 = fileHash(工具JSON)
       const 上一条 = (() => {
         const evs = log.snapshot()
         for (let i = evs.length - 1; i >= 0; i -= 1) {
@@ -196,7 +200,7 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
       if (上一条?.content !== systemContent || 上一条?.fingerprint !== 工具指纹) {
         await log.append({
           sessionId, seq: log.nextSeq(), ts: new Date().toISOString(),
-          type: 'prompt/system', content: systemContent, tools: 工具名, toolsFingerprint: 工具指纹,
+          type: 'prompt/system', content: systemContent, tools: 工具名, toolsFingerprint: 工具指纹, toolsChars: 工具JSON.length,
         })
       }
       // 工具结果的图 → 请求里的图像分片（spec/mcp-client.md 演进节）：每次重建都重算
@@ -365,7 +369,7 @@ if (log.state.planMode) {
         // 开销字符 = 静态 system + 工具定义 JSON（`promptTokens` 含它们，而阈值只判历史）
         const 首条 = chatMessages[0]
         const systemChars = 首条?.role === 'system' && typeof 首条.content === 'string' ? 首条.content.length : 0
-        const overheadChars = systemChars + (tools.length > 0 ? JSON.stringify(tools).length : 0)
+        const overheadChars = systemChars + (tools.length > 0 ? 工具JSON.length : 0)
         const 账 = (): ReturnType<typeof measureContextTokens> =>
           measureContextTokens({
             messages: chatMessages,

@@ -137,6 +137,27 @@ const 压缩旋钮 = [
 ] as const
 
 /**
+ * 静态开销那一行：`1948 tok（= 压力 − 表层）· system 8.2k 字符 / 工具定义 41k 字符`。
+ *
+ * **两个数各说各的口径**（本仓的老规矩）：token 数是**账上算出来的**（`totalTokens − surfaceTokens`，
+ * 与「当前压力」同一个来源，不是这里再估一遍），所以**不格式化**——压力行印的也是原数，两行要能相减；
+ * 字符数是 `prompt/system` 事件里记的**精确值**（`formatTokens` 只是让它好读）。
+ *
+ * **缺什么说什么**：老日志没有 `toolsChars` ⇒ 明写「工具定义未记录」，不印 0——「量到 0」与「没量到」
+ * 在屏上是两句话（这条口径 `spec/token-meter.md` 里被踩过两次）。整份分项都没有（老日志连
+ * `prompt/system` 都没有）⇒ 整行不给。
+ */
+function 静态开销行(压力: TokenMeasurement | undefined): DialogItem | undefined {
+  if (压力 === undefined) return undefined
+  const 分项 = 压力.overhead
+  if (分项 === undefined || (分项.systemChars === undefined && 分项.toolsChars === undefined)) return undefined
+  const 开销tok = Math.max(0, 压力.totalTokens - 压力.surfaceTokens)
+  const system = 分项.systemChars === undefined ? 'system 未记录' : `system ${formatTokens(分项.systemChars)} 字符`
+  const 工具 = 分项.toolsChars === undefined ? '工具定义未记录' : `工具定义 ${formatTokens(分项.toolsChars)} 字符`
+  return { label: '静态开销', describe: `${开销tok} tok（= 压力 − 表层）· ${system} / ${工具}`, value: '' }
+}
+
+/**
  * `/context` 的条目与 note：窗口相关的三个数摆在一起。
  *
  * `上一轮实测` 是壳那份读数（上一次请求返回的 `promptTokens`）——它与 `当前压力` 会不一样：
@@ -161,6 +182,11 @@ export function contextItems(f: {
   }
   // 正文版（不带「当前压力」前缀，同 `/cost`）：面板左边那列就是标签。
   if (f.压力 !== undefined) items.push({ label: '当前压力', describe: formatTokenMeasurementBody(f.压力), value: '' })
+  // 静态开销的**分项**（`P1-34` 的「先量」那一步，2026-10-22）：压力只答得了「一共多少」，
+  // 答不了「哪一块占的」——而后者才是配额/截断的前提。token 数**从账上取**（`压力 − 表层`，与压力
+  // 同一来源），字符数是日志里记的**精确值**；不在这里按密度再折一遍（那是第二条估算路径，两个数会各自漂）。
+  const 开销行 = 静态开销行(f.压力)
+  if (开销行 !== undefined) items.push(开销行)
   if (f.上一轮 !== undefined) items.push({ label: '上一轮实测', describe: `${formatTokens(f.上一轮)} token（上一次请求返回的 promptTokens）`, value: '' })
   items.push({ label: '压缩保留窗口', describe: `最近 ${f.保留.messages} 条 / ${formatTokens(f.保留.tokens)} token`, value: '' })
   if (f.摘要 !== undefined) {
@@ -177,6 +203,11 @@ export function contextItems(f: {
       : ['两个数会不一样：实测是那一刻的，压力是现在重新锚定过的']),
     '压不压由 core 的回收闸判（省不了多少就不压），`/compact` 是手动那一条',
     ...(f.压力 === undefined ? ['当前压力读不到（日志损坏）'] : []),
+    // 分项的口径（`P1-34` 的「先量」）：**记了 system 却没记工具面**才是老写侧（工具面那半边扣不掉 ⇒ 说得出来）；
+    // 两样都没有是「还没跑过/日志里没有 prompt/system」，那句话在这里会误导（不是格式老，是没量过）。
+    ...(f.压力?.overhead?.systemChars !== undefined && f.压力.overhead.toolsChars === undefined
+      ? ['工具定义那块没记在日志里（老格式）⇒ 静态开销只算得出 system 正文那半，压力因此偏低']
+      : []),
     // 旋钮可配了就得说清去哪儿改（`P1-29` 第二批）：否则这几个数看着像天生的。
     // 键名与数量都从 `压缩旋钮` 算（不手写「四项」——那版把两个扣减键数成一项，少说了一个）。
     `上面这几个数都能改：设置里那 ${压缩旋钮.length} 个键 ${压缩旋钮.join(' / ')}（同名 env 兜底、设置优先；改完下次装配会话起生效）`,
