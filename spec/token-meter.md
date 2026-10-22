@@ -382,6 +382,8 @@ Tianshu `prompt/prefix-budget.ts:1`）。本仓**不是没有**这两件事，�
 1. **写侧量**（`schema.ts` 的 `PromptSystemSchema.toolsChars`）：`request-step.ts` 本来就要 `JSON.stringify(tools)`
    算指纹，长度是白拿的；记进那条本来就在记的 `prompt/system` 事件（**只记字符数不记全文**，全文会让每个会话胖
    几 KB × N）。**可选字段** ⇒ 老日志零迁移；读到 `undefined` 就是「未记录」，不拿 0 冒充量到的 0。
+   **与 `overheadChars` 共用同一个变量**（`工具面字符数`）：空工具面时请求里压根不发 `tools` 字段，那 2 个字符
+   （`[]`）两侧都不该算——各写一遍 predicate，迟早在某一侧漂，而本刀治的就是这种漂。
 2. **读侧一个来源**（`session/token-meter.ts` 的 `sessionOverhead`）：最近一条 `prompt/system` → `{systemChars, toolsChars}`；
    `measureSessionTokens` 的开销字符 = 两半之和，快照里带出 `overhead` 分项。**分项之和恒等于开销**
    （两处都从 `分项Of` 这一个私有函数派生，不是各算一遍）。
@@ -394,10 +396,13 @@ Tianshu `prompt/prefix-budget.ts:1`）。本仓**不是没有**这两件事，�
 但它的前提——「说得清哪一块占了窗口」——现在成立了；`TODO.md` 的 `P1-34` 注里那句「工具 schema 体量读侧扣不掉」
 是这句判据的旧账，已随本刀改掉。
 
-**判据（5 条，期望值全部手算，不从被测函数取）**：
+**判据（6 条，期望值全部手算或取自独立来源，不从被测函数取）**：
 - core：事件带 `toolsChars=800` + system 400 字符 ⇒ 开销 `est(1200)`，且 `totalTokens − surfaceTokens = est(1200)`；
 - core：老日志没有 `toolsChars` ⇒ `overhead` 里**没有这个键**（`'toolsChars' in` 为假，不是 0）；
 - core：多条 `prompt/system` 取**最近一条**（工具面换过 ⇒ 账跟最后那套，不累加）；
+- core（**写侧**，2026-10-22 复核时补）：事件里的 `toolsChars` 与**真发出去的那个 HTTP body** 里工具定义的 JSON
+  字符数逐数相等，且工具面变大时数值跟着变大。期望值取自 `client` 序列化后的 body（`system-prompt-record.test.ts`
+  的 mock 量的），**不是** `request-step` 自己算的那个数——同源就判不出错，而记错了账只会在屏上悄悄偏低；
 - cli：面板那行的 tok = `totalTokens − surfaceTokens`（构造 20_000 / 1_000 / 字符 49_200 —— 三个数**不成 4 倍关系**，
   这样「账上取」与「面板自己按缺省密度估」才分得开）；
 - cli：缺 `toolsChars` ⇒ 明写「工具定义未记录」且不出现「工具定义 0」，note 说压力偏低。
@@ -405,9 +410,10 @@ Tianshu `prompt/prefix-budget.ts:1`）。本仓**不是没有**这两件事，�
 **真 pty 判据**（`tui-interactive-e2e.test.ts` 刀25 那条，真跑两轮）：屏上读出 `静态开销 1948 tok（= 压力 − 表层）·
 system … 字符 / 工具定义 … 字符`，且该 tok 数 == 压力行「总量 − 表层」；工具定义字符数 > 1000。
 
-**变异 4/4 真红**：①写侧不记 `toolsChars` ⇒ e2e 读到「工具定义未记录」；②面板把开销改成自己按 4 字符/token 估
+**变异 5/5 真红**：①写侧不记 `toolsChars` ⇒ e2e 读到「工具定义未记录」；②面板把开销改成自己按 4 字符/token 估
 ⇒ cli 单测 `12300 ≠ 19000`；③面板把缺值印 0 ⇒ cli 单测红；④`measureSessionTokens` 的开销不吃 `toolsChars`
-⇒ core 单测的分项之和红（详见下条「如实记」的第二点，**e2e 抓不到这条**）。
+⇒ core 单测的分项之和红（详见下条「如实记」的第二点，**e2e 抓不到这条**）；⑤写侧把字符数记成
+`工具JSON.length + 1` ⇒ 写侧那条独立来源判据红（`expected 2375 to be 2374`）。
 
 **两条如实记**：①`spec/session-event.md` 的事件表已同步这个字段（事件字段有登记表，漏写就是第二份口径）；
 `schema.ts` 净增 2 行（字段 + 一行注）**超了自己 1192 行的 ceiling**，按棘轮规矩在 `scripts/source-budget.json`

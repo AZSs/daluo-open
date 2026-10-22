@@ -26,18 +26,21 @@ afterEach(async () => {
   dirs.length = 0
 })
 
-/** 记录请求里 system 内容的 mock LLM（顺带证明"事件里的那份 == 真发出去的那份"）。 */
-function recordingLlm(model = 'm'): { llm: LlmClient; systems: string[] } {
+/** 记录请求里 system 内容与工具面字符数的 mock LLM（顺带证明"事件里的那份 == 真发出去的那份"）。 */
+function recordingLlm(model = 'm'): { llm: LlmClient; systems: string[]; 工具字符: number[] } {
   const systems: string[] = []
+  const 工具字符: number[] = []
   const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
     const body = JSON.parse(init.body as string)
     const sys = body.messages.find((m: { role: string }) => m.role === 'system')
     systems.push(sys?.content ?? '')
+    // 真发出去那套工具定义的字符数（**独立来源**：这是 client 序列化出来的 body，不是 request-step 算的那个数）
+    工具字符.push(body.tools === undefined ? 0 : JSON.stringify(body.tools).length)
     return new Response(JSON.stringify({
       choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }],
     }), { status: 200, headers: { 'Content-Type': 'application/json' } })
   }) as unknown as typeof fetch
-  return { llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model }, fetchMock), systems }
+  return { llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model }, fetchMock), systems, 工具字符 }
 }
 
 const promptEvents = (log: EventLog): string[] =>
@@ -96,6 +99,12 @@ describe('prompt/system：这一轮真发出去的 system 落日志', () => {
     expect((一[0] as { tools?: string[] }).tools, '记的是真发出去的名单（含本轮给的工具）').toContain('tool_a')
     expect((一[0] as { tools?: string[] }).tools, '没给的工具不该在名单里').not.toContain('tool_b')
     expect((一[0] as { toolsFingerprint?: string }).toolsFingerprint).toBeTruthy()
+    // `toolsChars`（2026-10-22，`P1-34` 的「先量」）：**期望值取自真发出去的那个 HTTP body**
+    // （`记录.工具字符` 是 client 序列化后量出来的），不是 request-step 自己算的那个数 —— 同源就没法判错。
+    // 读侧的静态开销全靠这个数扣掉工具面那块，记错了账就悄悄偏低，而屏上照样有数。
+    const 一字符 = (一[0] as { toolsChars?: number }).toolsChars
+    expect(一字符, '记了字符数').toBeGreaterThan(1000)
+    expect(一字符, '与真发出去的工具定义 JSON 字符数逐数相等').toBe(记录.工具字符[0])
 
     // 同一份工具面连跑 ⇒ **不重复记**（指纹相同）
     await runner.run({ prompt: '二', sessionId: 's1', logFile, llm: 记录.llm, decision, tools: [工具A as never] })
@@ -105,10 +114,14 @@ describe('prompt/system：这一轮真发出去的 system 落日志', () => {
     await runner.run({ prompt: '三', sessionId: 's1', logFile, llm: 记录.llm, decision, tools: [工具A as never, 工具B as never] })
     const 三 = (await EventLog.restore(logFile)).snapshot().filter((e) => e.type === 'prompt/system')
     expect(三, '工具面变了要再记一条').toHaveLength(2)
-    const 第二条 = 三[1] as { tools?: string[]; toolsFingerprint?: string }
+    const 第二条 = 三[1] as { tools?: string[]; toolsFingerprint?: string; toolsChars?: number }
     expect(第二条.tools).toContain('tool_b')
     expect(第二条.tools).not.toEqual((一[0] as { tools?: string[] }).tools)
     expect(第二条.toolsFingerprint, '指纹跟着换').not.toBe((一[0] as { toolsFingerprint?: string }).toolsFingerprint)
+    // 工具面变大 ⇒ 字符数**跟着变大**，且等于第三次真发出去那份（写侧没记旧值、也没记名单长度糊弄）
+    const 二字符 = 第二条.toolsChars ?? 0
+    expect(二字符, '多一个工具 ⇒ 字符数更大').toBeGreaterThan(一字符 ?? 0)
+    expect(二字符, '与第三次真发出去的工具定义 JSON 字符数逐数相等').toBe(记录.工具字符[2])
     await decision.fiber.dispose()
   })
 })
