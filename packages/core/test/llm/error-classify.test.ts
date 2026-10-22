@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import {
   classifyLlmError, isCapacityError, isContextOverflowError, isLlmError, isRetryableError, isRetryableStatus,
-  LlmHttpError, LlmStreamError, LlmTimeoutError,
+  LlmHttpError, LlmStreamError, LlmTimeoutError, LlmToolArgsError,
 } from '../../src/llm/error-classify.ts'
 import { LlmClient } from '../../src/llm/client.ts'
 import type { LlmConfig } from '../../src/llm/env.ts'
@@ -167,5 +167,22 @@ describe('isLlmError：外部调用方（CLI）的先问门', () => {
     expect(isLlmError(new Error('ENOENT: no such file or directory'))).toBe(false)
     expect(isLlmError('plain string')).toBe(false)
     expect(isLlmError({ kind: 'zod-issue' })).toBe(false)
+  })
+})
+
+describe('LlmToolArgsError：模型吐非法工具参数（GitHub issue #5）', () => {
+  it('★ 归到 model-output + 可重试 + 不触发换模型链', () => {
+    const 判决 = classifyLlmError(new LlmToolArgsError('tool_calls arguments 非 JSON', 'ask_answer'))
+    expect(判决.category, '期望值取自 issue #5 的诉求：这是一类已知失败，不是 unknown').toBe('model-output')
+    expect(判决.retryable, '重新采样一次大概率就好').toBe(true)
+    expect(判决.capacity, '不是「这台模型装不下」，换模型解决不了采样抖动').toBe(false)
+  })
+
+  it('阴性对照：普通 Error 仍走 network 兜底（别把这条类型化扩成万能兜底）', () => {
+    expect(classifyLlmError(new Error('boom')).category).toBe('network')
+  })
+
+  it('isLlmError 认它（外部调用方先问这道门再信 category）', () => {
+    expect(isLlmError(new LlmToolArgsError('x'))).toBe(true)
   })
 })

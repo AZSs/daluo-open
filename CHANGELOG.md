@@ -5,6 +5,23 @@
 
 ## [Unreleased]
 
+### Added
+
+- **流中上下文水位**（GitHub issue #2 后半）：新增事件 `context/report`（`ignorable: true`，不进 fold
+  ⇒ 旧日志零迁移），每次请求落一条 `tokens` / `window` / `threshold`（压缩前还会带 `compactions`）。
+  它在 `--output-format stream-json` 里就是一行事件 ⇒ 宿主在 run 结束**之前**就能拿到此刻水位，
+  不必拿累加的 `usage` 去猜。
+- **压缩前的模型可见预警**（issue #2 后半）：水位越过阈值的 90%（`CONTEXT_WARN_RATIO`）时，
+  经 `context/injected` 给模型一段**静态**提示，让它先把要紧的东西落盘。静态是为了不去重失败
+  ——动态数字会让每一轮都判成「没注入过」，于是每轮注入、每轮重算缓存前缀。
+
+### Fixed
+
+- **模型吐非法工具参数不再被归成 `unknown`**（issue #5）：此前 `tool_calls[].arguments` 不是合法
+  JSON 时抛裸 `Error` ⇒ `unknown` 档 `retryable: false`，宿主看到「一次采样抖动」被当成不可重试。
+  新增 `LlmToolArgsError` + `model-output` 档（`retryable: true`、`capacity: false`——换模型解决不了
+  采样抖动），结构化错误行给出 `code: "model-output"`。
+
 ## [0.1.2] - 2026-10-22
 
 ### Fixed

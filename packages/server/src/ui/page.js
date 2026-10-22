@@ -3282,11 +3282,11 @@
     // 批边界（`G8-30`）：**诊断事实，逐批一条 ⇒ 画进流里只会把对话挤满**（每轮工具调用都有一条）。
     // 它的可见面在别处：`daluo log` 里逐条列（含 toolCallIds / 成败计数 / 开跑时刻）。
     if (ev.type === 'tool/batch') return
-    // 缓存断裂归因（spec/llm-transport.md 演进「断裂归因」，G1-04）：**不画对话行**——
-    // 它是诊断事实（「这次为什么没命中缓存」），不是对话内容、也不是过程步骤；画进流里只会把对话挤满。
-    // 别的可见面已经有了：`daluo usage` 每会话多一行「cache 断裂：…（复盘指引）」，原文在日志里
-    // （该事件的 prevSystemSeq 指向上一次 prompt/system）。
-    if (ev.type === 'prompt/cache-break') return
+    // 缓存断裂归因（spec/llm-transport.md 演进「断裂归因」，G1-04）+ 上下文水位（spec/session-event.md
+    // 演进「context/report」）：**都不画对话行**——两者都是纯遥测/诊断事实，不是对话内容、也不是过程步骤，
+    // 画进流里只会把对话挤满。可见面在别处：断裂归因见 `daluo usage` 的「cache 断裂」一行
+    // （原文在日志，prevSystemSeq 指向上一次 prompt/system）；水位见 `--output-format stream-json` 里那条事件行。
+    if (ev.type === 'prompt/cache-break' || ev.type === 'context/report') return
     // 记忆闸的裁决留痕（spec/a4-memory.md 演进，G4-01 自审中项）：**不画对话行**——
     // 它是诊断事实（「这轮为什么没记住某条」），别的可见面是日志与 `daluo memory ls` 那类查询。
     if (ev.type === 'memory/extract') return

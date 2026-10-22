@@ -17,7 +17,7 @@ import { foldToLlmMessages } from './to-llm.ts'
 import { assertRequestRebuildable, 请求协议违规 } from './request-invariant.ts'
 import { planToolImages, planUserImages } from './tool-images.ts'
 import { MAX_COMPACTIONS, compactOnce, keepForBudget, resetMemoryAfterCompaction } from '../session/compaction-policy.ts'
-import { chatMessageChars, contextAnchorTokens, contextThresholdTokens, estimateTokens, measureContextTokens } from '../session/context-budget.ts'
+import { chatMessageChars, contextAnchorTokens, contextThresholdTokens, contextWindowOf, estimateTokens, measureContextTokens } from '../session/context-budget.ts'
 import { advanceCommitments, commitmentsFromEvents, describeBroken, DEFAULT_BROKEN_TURNS, type CommitmentOp } from '../session/commitment-ledger.ts'
 import { SUMMARY_INSTRUCTION, extractSummary } from '../session/compact-prompt.ts'
 import { fileHash } from './content-hash.ts'
@@ -31,7 +31,7 @@ import {
   rememberPromptFingerprint,
   sinceLastAssistantMs,
 } from './cache-break.ts'
-import { isContextOverflowError } from '../llm/error-classify.ts'
+import { isContextOverflowError, LlmToolArgsError } from '../llm/error-classify.ts'
 import { measureSync } from '../perf/slow.ts'
 import { withCacheBreakpoint, worthCacheBreakpoint } from '../llm/cache-breakpoint.ts'
 import { usageCost } from '../session/pricing.ts'
@@ -45,6 +45,24 @@ import {
 import { autoRecallQuery } from './auto-recall-query.ts'
 import { BASH, EDIT, EXIT_PLAN_MODE, GLOB, GREP, LSP, READ_FILE, VERIFY_WORK, WRITE_FILE } from './tools/names.ts'
 import { 目录还在, 当前工作目录 } from '../session/working-directory.ts'
+
+/**
+ * **压缩前的临界预警线**（GitHub issue #2 后半，2026-10-22）：水位超过「压缩阈值 × 这个比例」时，
+ * 给模型注入一条可见提醒。取 0.9 的理由：阈值 = 窗口 − 输出预留 − buffer，0.9 处距真正压缩还有
+ * 阈值 10% 的余量（128k 窗口下约十几 k），够模型写一轮「把结论落盘」；再早就是狼来了
+ * （每轮都提醒等于没提醒），再晚则来不及。
+ */
+export const CONTEXT_WARN_RATIO = 0.9
+
+/**
+ * 预警块的正文。**必须是静态字符串**（不含数字）：注入去重靠逐字相等（`shouldInjectContext`），
+ * 一旦把「当前 token 数」写进来，每轮都是一个新块 ⇒ 每轮都注入 ⇒ 缓存前缀每轮重算。
+ * 具体数字由 `context/report` 事件报给**宿主**（那是给机器看的），不给模型——模型要的是「该怎么办」。
+ */
+export const CONTEXT_WARN_BLOCK =
+  '[上下文接近上限] 历史很快会被压缩：旧消息将被摘要替换，细节会丢失。'
+  + '请立刻把还要用的东西落到外部——把结论、关键文件路径、未完成的待办写进回复或 todo 工具，'
+  + '不要让重要状态只存在于对话历史里。'
 
 /** 默认系统指引（core + 行为模块，无 memory/task）——兼容导出（prompt.test 等消费）。 */
 export const AGENT_SYSTEM_PROMPT = assembleSystemPrompt({})
@@ -334,6 +352,9 @@ if (log.state.planMode) {
       // 发送前上下文预算（spec/compaction.md 演进）：按 token 估算超阈值 → compact 再重建再发。
       // breaker 上限 3（防连续压缩死循环）；enableLlmSummary 用 llm+9 段模板摘要，否则规则摘要兜底。
       const budget = ctx.compactBudget
+      // 本轮（这次请求之前）压了几次——`context/report` 要如实报出去：压过的水位不能与上一行直接比
+      // （历史刚被重写）。声明在 if 外就是为了让报告那段读得到。
+      let 本轮压缩数 = 0
       if (budget && llm) {
         const threshold = contextThresholdTokens(budget)
         const estTokens = (chars: number): number =>
@@ -381,6 +402,27 @@ if (log.state.planMode) {
             estimateChars: estTokens,
           })
         let account = 账()
+        // **临界预警**（issue #2 后半）：快到阈值时让**模型**知道「历史要被压缩了，快把结论落盘」。
+        // 此前压缩对模型和宿主都是静默的——模型只会看到历史突然变短，然后重复读同样的文件。
+        // 注入走既有 `context/injected` 通道（模型可见 + 落日志，spec/system-prompt.md 决策 7），
+        // 并用 `shouldInjectContext` 去重（静态文案 ⇒ 一次 run 内只注入一次，压缩后历史被重写也仍去重，
+        // 这是**有意**的保守：宁可少提醒一次，也不要把预警变成每轮重写前缀的噪声源）。
+        if (account.tokens > threshold * CONTEXT_WARN_RATIO) {
+          const 历史 = log.state.messages
+            .filter((m) => m.role === 'user' && m.source === 'context')
+            .map((m) => (m as { content: string }).content)
+          if (shouldInjectContext(历史, CONTEXT_WARN_BLOCK)) {
+            await log.append({
+              sessionId: log.state.sessionId ?? '',
+              seq: log.nextSeq(),
+              ts: new Date().toISOString(),
+              type: 'context/injected',
+              content: CONTEXT_WARN_BLOCK,
+            })
+            chatMessages = await buildMessages()
+            account = 账()
+          }
+        }
         while (compacted < MAX_COMPACTIONS && account.tokens > threshold) {
           // reclaim 闸（G1-32）：候选回收不够时**不提交**（历史原样保留、等下个边界）——
           // 省几百 token 却炸掉热前缀是负收益。没提交就**别再压**：同一份历史再压一次只会得到同一结论，
@@ -402,6 +444,7 @@ if (log.state.planMode) {
         }
         // compaction 后重置自动记忆去重/会话预算（对齐 claudecode：压缩清场后可再 surface）
         if (compacted > 0) resetMemoryAfterCompaction(ctx.memorySession)
+        本轮压缩数 = compacted
       }
 
       // 动态上下文块**不在这一步就地注入**（旧写法「纯进程内、前置到当前 user turn」已随决策 7 撤掉）：
@@ -524,6 +567,26 @@ if (log.state.planMode) {
         }
         recordCacheRead(sessionId, response.usage?.cachedTokens)
 
+        // **每次请求报一行水位**（GitHub issue #2 后半，`spec/cli-structured-output.md`）：
+        // 流式/结构化档下这一行就是宿主在 run 中途能拿到的唯一水位读数。三个数各有单一来源
+        // （见 schema 上那段注释），这里**不做任何新计算**——`tokens` 直接用 provider 回的实测值。
+        if (response.usage !== undefined) {
+          const 预算 = ctx.compactBudget
+          await log.append({
+            sessionId,
+            seq: log.nextSeq(),
+            ts: new Date().toISOString(),
+            type: 'context/report',
+            // 纯遥测（不进 fold）⇒ 旧版跳过即可，不必抬日志格式版本头
+            ignorable: true,
+            tokens: response.usage.promptTokens,
+            ...(预算 === undefined
+              ? {}
+              : { window: contextWindowOf(预算), threshold: contextThresholdTokens(预算) }),
+            ...(本轮压缩数 > 0 ? { compactions: 本轮压缩数 } : {}),
+          })
+        }
+
         // token 自校准：实测 usage.promptTokens ÷ 本轮发送字符 → 更新下一轮阈值估算
         if (ctx.tokenEstimator && response.usage?.promptTokens) {
           const chars = request.messages.reduce((s, m) => s + chatMessageChars(m), 0)
@@ -565,7 +628,13 @@ if (log.state.planMode) {
           try {
             input = JSON.parse(tc.arguments)
           } catch {
-            throw new Error(`request step: tool_calls arguments 非 JSON（name=${tc.name}）：${tc.arguments}`)
+            // **类型化的抛法**（GitHub issue #5）：普通 Error 会被 classifyLlmError 兜底成 network（可重试）、
+            // 再被 CLI 归成 unknown（`retryable: false`）—— 两条都不对。宿主据此只能正则 detail 猜。
+            // 参数原文**截断**再进 message：真实事故里它是 600+ 字中文长句，整段塞进错误会淹没终端与日志。
+            const 原文 = tc.arguments.length > 200
+              ? `${tc.arguments.slice(0, 200)}…（共 ${tc.arguments.length} 字符）`
+              : tc.arguments
+            throw new LlmToolArgsError(`request step: tool_calls arguments 非 JSON（name=${tc.name}）：${原文}`, tc.name)
           }
           return { type: 'tool-call' as const, toolCallId: tc.id, toolName: tc.name, input }
         })

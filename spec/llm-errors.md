@@ -204,3 +204,36 @@ OpenAI 兼容单协议客户端，这三类在**响应体的具体 code/文案**
   状态码的副作用，**没有判据钉它**。收口：分类收成一张表（9 类闭集）+ 19 条正则表 + `400/413` 门 +
   空 body 特例 + CLI 错误面改成消费分类（取代类名 + 文案猜）。**类别只收有消费方的**，
   codex 那三类如实写进 Out of Scope。
+
+### 2026-10-22：新增 `model-output` 档——模型吐的**工具参数**不是合法 JSON（GitHub issue #5）
+
+**缺口的确切形状**：`request-step.ts` 里 `JSON.parse(tc.arguments)` 失败时抛的是一个裸 `Error`
+⇒ `classifyLlmError` 落到 `fatal` ⇒ CLI 侧再落到 `unknown`。而 `unknown` 的 `retryable` 是 **false**：
+宿主看到「一次采样抖动」被归成「不可重试」，只能人工介入——可这类失败**重跑一次大概率就好**。
+归类错不是文案问题，是**让宿主的自动重试策略失效**。
+
+**做法**：
+- 新增 `LlmToolArgsError`（带 `toolName`），在 `request-step.ts` 的解析点抛出，消息里带参数原文
+  （超 200 字符截断并注明总长——诊断要的是「它吐了什么形状」，不是整段 JSON）。
+- 分类表新增一行 `model-output`：`retryable: true`、**`capacity: false`**。
+  为什么 `capacity: false`：换模型解决不了「这次采样抖了一下」；把它算成 capacity 会触发**同 provider 换模型重发**，
+  那是为了「模型不行了」准备的通道，用在这里等于每个抖动都换一次模型。
+- `isLlmError` 认它（否则外部看到的是 `network` 兜底——那是**假事实**）。
+- CLI 侧 `CliErrorKind` 加 `model-output`，`HOST_RETRYABLE['model-output'] = true`，
+  hint 说「重跑一次」。
+
+**判据（3 处）**：①`classifyLlmError(new LlmToolArgsError(...))` ⇒ 三格（`category`/`retryable`/`capacity`）
++ `isLlmError` 为真；②CLI 分类器 ⇒ `code: 'model-output'` 且 `retryable: true`；
+③**真子进程** e2e：mock 回 `arguments: '{"command": "echo BADJSON'` ⇒ stdout 恰好一行
+`{"type":"error","code":"model-output","retryable":true,…}`。
+**期望值独立来源**：`retryable` 取 `HOST_RETRYABLE['model-output']`（表），e2e 断言的是载荷里那个布尔
+（不写 `true` 字面量，避免「表与产物各说一套」）。
+**变异 3/3 真红**：①分类表那行改成 `retryable: false`；②`isLlmError` 去掉 `LlmToolArgsError`；
+③`request-step` 退回抛裸 `Error`。
+
+**为什么不做「同轮自动重采样」**（issue #5 提的第 3 点，明确不做）：重发**不是一次纯重试**——
+①流的 delta 可能已外发给用户/宿主，撤回不了，重来会让人看到两遍半截话；
+②`request-step` 一次调用里掺了 usage 记账、缓存断裂归因、自校准等**副作用**，重发必须先把它们回滚，
+否则账目与归因都会记两遍；③若模型**稳定**吐坏参数（同一个 tool 的 schema 太绕），自动重采样只是把
+「一次失败」变成「每次都多花一次钱」。⇒ 那是**重构**（把 request 拆成「可重放的一次纯调用」），
+不是小改；在那之前交给宿主按 `retryable: true` 重跑整个 run，代价与风险都写在明面上。

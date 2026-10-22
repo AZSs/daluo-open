@@ -643,3 +643,49 @@ dispatch 的**结果预算**（超限换 stub / 内联省略），而「这次�
 
 **口径**：可选 ⇒ 既有日志零迁移；`z.literal(true)` ⇒ 写 `false` 是脏形状（拒收），与「存在即事实」一致；
 不喂 LLM（模型读的是 `output` 正文里的人话）。
+
+## 演进：新增 `context/report`（GitHub issue #2 后半，2026-10-22）
+
+```ts
+context/report {
+  type: 'context/report'
+  ignorable: true
+  tokens: number        // 本次请求实测的 prompt token（= usage.promptTokens）
+  window?: number       // 上下文窗口（预算里那个数）
+  threshold?: number    // 压缩阈值（window − 输出预留 − buffer）
+  compactions?: number  // 本次请求**之前**这一轮压了几次（缺省 = 0，不写 0）
+}
+```
+
+**为什么是事件而不是只在 `result` 里给**：`result` 是**收尾**那一行，宿主只有在 run 结束（可能十几小时）
+之后才拿得到水位；而水位的用途恰恰是「快满了，该收窄了」。落成事件 ⇒ 进 `stream-json` 流，
+宿主在**每轮请求**之后就能看到此刻水位。这是 `spec/cli-structured-output.md` 演进节里
+「未做：流中的 `context/report`」那一条的兑现。
+
+**`ignorable: true`（不进 fold）**：它是**纯遥测**——不改变任何会话语义，读侧跳过即可。
+这一条还有一个直接好处：**不抬日志版本头**，旧版本读到它按「可忽略的未知事件」处理，零迁移。
+
+**字段口径的单一来源**（这是本条最要紧的判据）：
+- `tokens` = 本次请求 `usage.promptTokens`，与 `result.context_tokens` **同源**（不是另算一遍字符估算）
+  ⇒ 判据可以直接断言「流里最后一行 `context/report` 的 `tokens` 与 `result` 的 `context_tokens` 逐字相同」。
+- `window` / `threshold` 来自 `session/context-budget.ts` 的两个函数（`contextWindowOf` /
+  `contextThresholdTokens`），**与压缩判定同一份**——CLI 绝不另算，否则「宿主算的剩余」与
+  「运行时压不压」会变成两个数（与 issue #2 前半同一条纪律）。
+- `compactions` 只在 `> 0` 时带：**没压缩就不写 0**，与 `result` 里「没量到就不带」的口径一致
+  （避免读侧把「字段存在」当成「这一轮压过，只是次数为 0」）。
+- 没有预算（`budget === undefined`，如某些子运行）时**不带** `window`/`threshold`，但 `tokens` 照给
+  ——「量到什么说什么」，缺的那格缺着。
+
+**顺带的结构调整（源码预算棘轮逼出来的，已入账）**：`schema.ts` 顶在 ceiling 上，账本里连着两条 note
+都写着「下次再动它之前先拆子 schema 模块」。本事件触到上限，于是拆成
+`schema-base.ts`（公共骨架，只依赖 zod）← `schema-telemetry.ts`（两个纯遥测事件：`prompt/cache-break` /
+`context/report`）← `schema.ts`（联合登记 + re-export）。依赖单向，`schema.ts` 仍是 `SessionEvent` 联合的
+**唯一**登记处，对外导出面一个字不变。**拆分当场暴露过一个真缺陷**：骨架搬走后忘加 `export` ⇒
+telemetry 的两个 schema 退化成 `any` ⇒ 联合收窄全场失效（全仓一片 `implicitly has an 'any' type`）。
+记在这里是因为它是「拆 schema 模块」这条路线上**必然要付的一次教训**：`BaseEventSchema` 是定义 + 导出，
+不是定义 +（别处再导出一次）。
+
+**判据（`packages/core/test/agent/context-report.test.ts` + `structured-output-e2e` 2 条）**：
+一次请求一条 report / 两次请求两条（含真实 tool 往返）/ 无预算时不带 `window`+`threshold` 但带 `tokens` /
+真子进程：流里最后一条 report 与 `result` 的 `context_tokens`、`context_window` 逐字相同。
+**变异**：`tokens` 改成字符估算（与 `result` 不同源）⇒ e2e 红；`compactions` 恒带（含 0）⇒ 单测红。
