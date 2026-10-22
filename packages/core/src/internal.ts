@@ -78,6 +78,8 @@ export * from './session/search.ts'
 export * from './session/lessons.ts'
 export * from './session/project-paths.ts'
 export * from './settings/settings.ts'
+// 设置键**注册表**（`设置项们`）：屏上「去哪儿改」那句话点名的键要拿它当尺子（判据侧从内部门取）
+export * from './settings/settings-schema.ts'
 export * from './workspace/workspace.ts'
 export * from './workspace/watch.ts'
 export * from './session/inbox.ts'

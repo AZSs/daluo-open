@@ -14,10 +14,25 @@
  * 把三个摆在一起并写明各自的口径。
  *
  * **没量到就不显示，不编造**（全仓同一条口径）：没配定价 ⇒ 不出现金额行（在 `note` 里说清为什么）；
- * 一轮都跑过 ⇒ 不出现压力行（不写 0）；日志末行残破 ⇒ 照算但标出来。
+ * **压力行只在真有那份快照时出现**（读不出 ⇒ 整行不给，`/context` 的 note 明说「读不到」）；日志末行
+ * 残破 ⇒ 照算但标出来。
+ *
+ * 「空会话里压力行显示 0」不算说了假话（此前头注写「一轮都没跑过 ⇒ 不出现压力行」，与实现不符，
+ * 2026-10-22 更正）：空会话的压力 = **静态 system + 工具定义的估算开销**，它是真量出来的一个数；
+ * 只是 mock 这类没有工具面的装配里它恰好是 0。两者别混——「量到 0」与「没量到」在屏上是两句话。
  */
 import { contextThresholdTokens, type SessionCompactBudget } from '@daluo/core'
-import { formatTokenMeasurement, type CostBreakdown, type TokenMeasurement, type UsageTotals } from '@daluo/core/internal'
+import {
+  formatTokenMeasurementBody,
+  SETTING_COMPACTION_BUFFER_TOKENS,
+  SETTING_COMPACTION_KEEP_MESSAGES,
+  SETTING_COMPACTION_KEEP_TOKENS,
+  SETTING_COMPACTION_LLM_SUMMARY,
+  SETTING_COMPACTION_RESERVE_OUTPUT_TOKENS,
+  type CostBreakdown,
+  type TokenMeasurement,
+  type UsageTotals,
+} from '@daluo/core/internal'
 
 import { formatCost } from '../usage.ts'
 import { type DialogItem } from './dialog.ts'
@@ -72,7 +87,8 @@ export function costItems(f: UsageFacts): { items: DialogItem[]; note: string } 
       : `${f.累计.requests} 轮（其中 ${f.累计.requests - f.累计.withUsage} 轮没带 usage——那几轮的量不在上面的账里）`,
     value: '',
   })
-  if (f.压力 !== undefined) items.push({ label: '当前压力', describe: formatTokenMeasurement(f.压力), value: '' })
+  // 正文版（不带「当前压力」前缀）：左边那列已经写着这个标签，再拼一次就是屏上同一句话说两遍。
+  if (f.压力 !== undefined) items.push({ label: '当前压力', describe: formatTokenMeasurementBody(f.压力), value: '' })
 
   const 说明: string[] = []
   if (f.费用 === undefined) {
@@ -105,6 +121,22 @@ export function 压缩读数(compact: SessionCompactBudget): {
 }
 
 /**
+ * 能改动 `/context` 那几个读数的设置键（`compaction.*`）——**从 `SETTING_*` 常量取，不抄字符串**。
+ *
+ * 这句话的全部用处就是「告诉用户去哪儿改」，所以它列的键必须**真的存在**：抄成字符串的话，改一次键名
+ * （`P1-29` 已经改过一轮口径）就会静默指向一个读不到的键，而屏上看起来一切正常。
+ * 此前那版写的是「上面四项（…）」，可实际是**五个键**（阈值那两笔扣减是两个键，不是一项）——用户按
+ * 「四项」去设置里找，会以为漏了一个。这里连数量一起从列表算，不再手写。
+ */
+const 压缩旋钮 = [
+  SETTING_COMPACTION_RESERVE_OUTPUT_TOKENS,
+  SETTING_COMPACTION_BUFFER_TOKENS,
+  SETTING_COMPACTION_KEEP_MESSAGES,
+  SETTING_COMPACTION_KEEP_TOKENS,
+  SETTING_COMPACTION_LLM_SUMMARY,
+] as const
+
+/**
  * `/context` 的条目与 note：窗口相关的三个数摆在一起。
  *
  * `上一轮实测` 是壳那份读数（上一次请求返回的 `promptTokens`）——它与 `当前压力` 会不一样：
@@ -127,7 +159,8 @@ export function contextItems(f: {
   if (f.阈值 !== undefined) {
     items.push({ label: '压缩阈值', describe: `${formatTokens(f.阈值)} token（窗口 − 输出预留 − buffer；到这儿才开始压）`, value: '' })
   }
-  if (f.压力 !== undefined) items.push({ label: '当前压力', describe: formatTokenMeasurement(f.压力), value: '' })
+  // 正文版（不带「当前压力」前缀，同 `/cost`）：面板左边那列就是标签。
+  if (f.压力 !== undefined) items.push({ label: '当前压力', describe: formatTokenMeasurementBody(f.压力), value: '' })
   if (f.上一轮 !== undefined) items.push({ label: '上一轮实测', describe: `${formatTokens(f.上一轮)} token（上一次请求返回的 promptTokens）`, value: '' })
   items.push({ label: '压缩保留窗口', describe: `最近 ${f.保留.messages} 条 / ${formatTokens(f.保留.tokens)} token`, value: '' })
   if (f.摘要 !== undefined) {
@@ -144,8 +177,9 @@ export function contextItems(f: {
       : ['两个数会不一样：实测是那一刻的，压力是现在重新锚定过的']),
     '压不压由 core 的回收闸判（省不了多少就不压），`/compact` 是手动那一条',
     ...(f.压力 === undefined ? ['当前压力读不到（日志损坏）'] : []),
-    // 旋钮可配了就得说清去哪儿改（`P1-29` 第二批）：否则这几个数看着像天生的
-    '上面四项（阈值两笔扣减 / 保留条数 / 保留 token / 摘要来源）可在设置 `compaction.*` 里改，同名 env 兜底（设置优先）；改完下次装配会话起生效',
+    // 旋钮可配了就得说清去哪儿改（`P1-29` 第二批）：否则这几个数看着像天生的。
+    // 键名与数量都从 `压缩旋钮` 算（不手写「四项」——那版把两个扣减键数成一项，少说了一个）。
+    `上面这几个数都能改：设置里那 ${压缩旋钮.length} 个键 ${压缩旋钮.join(' / ')}（同名 env 兜底、设置优先；改完下次装配会话起生效）`,
     '口径见 spec/token-meter.md',
   ]
   return { items, note: 说明.join('；') }

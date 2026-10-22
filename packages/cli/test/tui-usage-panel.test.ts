@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import { 设置项们 } from '@daluo/core/internal'
+
 import { contextItems, costItems, 压缩读数, type UsageFacts } from '../src/tui/usage-panel.ts'
 
 /**
@@ -86,6 +88,26 @@ describe('`/cost` 面板（刀25）', () => {
     expect(找行(r.items, '当前压力')).toContain('6200')
   })
 
+  it('★ 那一行在屏上**只说一次**「当前压力」（左列标签已写，正文不许再拼一遍）', () => {
+    // 实机帧（118×37）里读出来是 `当前压力   当前压力 2429 tok（表层 481）· 来源 估算 · 读了 44 条事件`：
+    // 左列是 label、正文又自带前缀，同一句话说两遍，还吃掉本来就紧张的宽度。判据按**屏上那一行**判
+    // （label + 正文拼起来），不是只看正文——只看正文的话，把前缀塞回 label 一侧也照样绿。
+    const 压力 = { logRevision: 7, baseline: { kind: 'usage' as const, tokens: 5000 }, surfaceDeltaTokens: 120, totalTokens: 6200, surfaceTokens: 5200 }
+    const 数出现 = (行: string): number => 行.split('当前压力').length - 1
+    const 组合 = [
+      ...costItems(账({ 压力 })).items,
+      ...contextItems({ 窗口: 128_000, 保留: { messages: 40, tokens: 20_000 }, 压力 }).items,
+    ].filter((i) => i.label === '当前压力')
+    expect(组合.length, '两个面板都得有这一行（否则这条判据在这一侧是空转）').toBe(2)
+    for (const 项 of 组合) expect(数出现(`${项.label}${项.describe}`), `${项.describe}`).toBe(1)
+    // 正文本身该有的东西一个不少（去掉前缀不等于把这行掏空）
+    for (const 项 of 组合) {
+      expect(项.describe).toContain('6200 tok')
+      expect(项.describe).toContain('来源 实测锚点')
+      expect(项.describe).toContain('读了 7 条事件')
+    }
+  })
+
   it('★ 残尾要标：末行是物理残行时 note 里说明「这一份账少那一条」', () => {
     expect(costItems(账({ 残尾: true })).note).toContain('残行')
     expect(costItems(账()).note).not.toContain('残行')
@@ -159,7 +181,7 @@ describe('`/context` 的压缩读数（阈值 / 摘要来源）', () => {
     expect(压缩读数(预算({ enableLlmSummary: true })).摘要).toBe('llm')
   })
 
-  it('★ 面板上真出现这两行，且 note 指向 `compaction.*`（旋钮可配了就得说清去哪儿改）', () => {
+  it('★ 面板上真出现这两行，且 note 点名的设置键与注册表里 `compaction.*` **逐个对得上**', () => {
     const r = contextItems({
       窗口: 1_000_000,
       保留: { messages: 40, tokens: 20_000 },
@@ -169,7 +191,14 @@ describe('`/context` 的压缩读数（阈值 / 摘要来源）', () => {
     expect(找行(r.items, '压缩阈值'), '阈值要写清它是什么算出来的').toContain('992k')
     expect(找行(r.items, '压缩阈值')).toContain('到这儿才开始压')
     expect(找行(r.items, '摘要来源')).toContain('规则摘要')
-    expect(r.note).toContain('compaction.*')
+    // 旧版这句写「上面四项（…）可在设置 `compaction.*` 里改」，两个毛病：①**数错了**（实际五个键，
+    // 阈值那两笔扣减是两个键不是一项）⇒ 用户按「四项」去设置里找会以为漏了一个；②`compaction.*`
+    // 是个通配，抄不进 settings.json。现在键名从 `SETTING_COMPACTION_*` 常量派生，这里拿**注册表**
+    // （`设置项们`）当尺子：多列一个不存在的键 ⇒ 红；少列一个真键 ⇒ 红；数量写错 ⇒ 红。
+    const 点名 = new Set(r.note.match(/compaction\.[A-Za-z]+/g) ?? [])
+    const 注册 = new Set(设置项们.map((x) => x.键).filter((k) => k.startsWith('compaction.')))
+    expect([...点名].sort()).toEqual([...注册].sort())
+    expect(r.note, '数量也要与注册表同源（不手写）').toContain(`那 ${注册.size} 个键`)
   })
 
   it('★ 读不到就不显示（不给阈值/摘要 ⇒ 那两行不出现，不是印个 0）', () => {

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { ChatMessage } from '../../src/llm/client.ts'
 import { SessionEvent } from '../../src/session/event/schema.ts'
 import { estimateTokens } from '../../src/session/context-budget.ts'
-import { formatTokenMeasurement, measureSessionTokens, measureTokens } from '../../src/session/token-meter.ts'
+import { formatTokenMeasurement, formatTokenMeasurementBody, measureSessionTokens, measureTokens } from '../../src/session/token-meter.ts'
 
 /**
  * Token 计量快照（`spec/token-meter.md`，`G7-20` 合并片：含 `G1-50` / `P1-28`）。
@@ -209,6 +209,23 @@ describe('formatTokenMeasurement（人话薄壳）', () => {
       totalTokens: 792,
       surfaceTokens: 780,
     })).toContain('与锚点 -120')
+  })
+
+  it('★ 带标签那版 = 「当前压力 」+ 正文；正文自己**不带**这个标签（面板左列已经写了）', () => {
+    // 拆两半的理由是两种消费方：`daluo usage` 是裸行（要自带标签），TUI 的 `/cost` `/context` 是表格行
+    // （左列就是 `当前压力`）。此前两处都调带标签那版，实机帧读出 `当前压力   当前压力 2429 tok…`。
+    // 判据钉**同源**：前缀只在一处拼——不是「两版各写一遍文案，恰好现在一样」。
+    const m = {
+      logRevision: 12,
+      baseline: { kind: 'usage' as const, tokens: 9_900 },
+      surfaceDeltaTokens: 50,
+      totalTokens: 9_950,
+      surfaceTokens: 9_950,
+    }
+    expect(formatTokenMeasurement(m)).toBe(`当前压力 ${formatTokenMeasurementBody(m)}`)
+    expect(formatTokenMeasurementBody(m).startsWith('当前压力'), '正文不许自带标签').toBe(false)
+    // 正文里该有的四样都在（去标签不等于掏空）
+    expect(formatTokenMeasurementBody(m)).toBe('9950 tok（表层 9950 · 与锚点 +50）· 来源 实测锚点 · 读了 12 条事件')
   })
 })
 
