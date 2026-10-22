@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-10-22
+
 ### Fixed
 
 - **命令行用法错也走结构化错误行**（0.1.1 真装验收暴露）：`--output-format bogus`、`--resume` 缺值、
