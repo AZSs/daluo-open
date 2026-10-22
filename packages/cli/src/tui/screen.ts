@@ -215,6 +215,20 @@ export function finishAssistant(model: TuiModel, reply: string): TuiModel {
   return { ...model, streamTail: '', busy: false, entries }
 }
 
+/**
+ * **起手模型**（`spec/settings.md` 作用域缺口段的前置②）：`emptyTui()` + 一串「必须在第一屏就说出口」的话。
+ *
+ * 为什么值得单独一个函数：`bootNotices` 那条路要满足两个约束，两处都容易做错——
+ * ① 空态判据**不能**被它破坏：`isEmptySession` 只要求「没有非 system 条目」（刀78），
+ *    所以首屏卡片照旧在（系统条目赶走卡片那次事故正是这条判据修的）；
+ * ② 条目顺序：通知在前、卡片在后——用户先读到「你写的配置没生效」，再看入口提示。
+ *
+ * 零条通知 ⇒ 与 `emptyTui()` **逐字等价**（不在屏上留任何空条目）。
+ */
+export function initialModel(notices: readonly string[] = []): TuiModel {
+  return notices.reduce((m, text) => pushSystem(m, text), emptyTui())
+}
+
 /** 系统条目（刀9：命令输出/提示）。独立 role ⇒ 不走 markdown，也不会被当成 assistant 草稿。 */
 export function pushSystem(model: TuiModel, text: string): TuiModel {
   return { ...model, entries: [...model.entries, { role: 'system', text }] }

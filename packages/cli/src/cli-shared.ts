@@ -12,7 +12,7 @@ import {
   daluoDirOf, sessionsDirOf, sessionIndexFileOf, resolveSessionIndex, makeNewSessionLogFile,
   projectMemoryFile, globalMemoryFile, restoreMemoryStores, toolResultsDirOf, mcpAssemblyFromEnv,
   assembleTools, sessionBudgetFromEnv, sessionCompactBudget, verifyBudgetFromEnv, parsePlanModeEnv,
-  loadSettingsSync, SETTING_PERMISSION_READ_ROOTS, SETTING_PERMISSION_RULES,
+  loadSettingsForProject, loadSettingsSync, SETTING_PERMISSION_READ_ROOTS, SETTING_PERMISSION_RULES,
   SETTING_PERMISSION_READ_ONLY_PROGRAMS,
 } from '@daluo/core'
 // 内部实现面：项目规范的读取是**管道件**（不是 SDK 契约），故走 internal（spec/sdk-surface.md）
@@ -215,6 +215,14 @@ export interface SessionSetup {
    */
   compact: SessionCompactBudget
   /**
+   * 项目级设置里**被忽略**的键（`spec/settings.md` 作用域缺口段）。
+   *
+   * `<cwd>/.daluo/settings.json` 是**仓库带进来的内容**，只有 `可项目级键` 白名单里的键生效；
+   * 其余（`permission.*` / `llm.*` / 拼错的键名 …）一律忽略，但**必须如实告知**——
+   * 静默忽略正是这个仓一直在防的那类失败（用户以为设上了，实际读的是缺省）。
+   */
+  projectSettings: { 被忽略: string[] }
+  /**
    * 计划模式档（spec/plan-mode.md 演进节「auto 档」）：由 env `DALUO_PLAN_MODE` 定，
    * 缺省 `auto`（改动意图 + 大工作区 → 启动即进计划模式）。`--plan` / `--no-plan` 可按次覆盖。
    */
@@ -408,7 +416,15 @@ export async function setupSession(input: {
    * 数组本身就是它的键序列——两边分开 push 迟早会漂。
    */
   const 设置文件 = globalSettingsFile(input.configHome, { create: true })
-  const 设置 = loadSettingsSync(设置文件)
+  /**
+   * 设置**读**的是「用户级 + 项目级」合并后的那份（`spec/settings.md` 的作用域缺口段）：
+   * `<cwd>/.daluo/settings.json` 只有 `可项目级键` 白名单里的键生效，其余**被忽略**并记在
+   * `设置.项目级.被忽略` 里——上层要把它**如实告知**（静默忽略会让作者以为自己生效了）。
+   *
+   * **写盘不走这一份**：下面几处落盘仍然是 `loadSettingsSync(设置文件)` → `saveSettings(设置文件)`，
+   * 只写用户级文件；拿合并结果去写会把项目级里那几个被忽略的键顺手写进用户设置。
+   */
+  const 设置 = loadSettingsForProject(设置文件, cwd)
   const 根来源 = new Map<string, Set<ReadRootSource>>()
   const 记来源 = (dir: string, 来源: ReadRootSource): void => {
     const 集 = 根来源.get(dir)
@@ -558,6 +574,12 @@ export async function setupSession(input: {
     // 为什么在装配层读设置而不在 core 里读：core 不知道设置文件在哪（与 `permission.readOnlyPrograms`
     // 同一条理由），而这里手里正好有那份 `设置`。
     compact: sessionCompactBudget(config.contextWindowTokens, env, 设置.values),
+    /**
+     * 项目级设置的审计（`spec/settings.md` 作用域缺口段）：项目级文件里**被忽略**的键。
+     * 为什么要递出来：`<cwd>/.daluo/settings.json` 是仓库带来的内容，用户不会去看它写了什么；
+     * 静默忽略等于让作者以为自己生效了。空数组也照给（上层只在非空时出声）。
+     */
+    projectSettings: { 被忽略: 设置.项目级.被忽略 },
     planMode: parsePlanModeEnv(env),
     // 请求不变式检查（spec/llm-transport.md 演进3）：**缺省关**，`DALUO_INVARIANTS=1` 开
     danger: dangerOn,

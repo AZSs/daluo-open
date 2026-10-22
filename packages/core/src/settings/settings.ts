@@ -11,6 +11,8 @@
 import { existsSync, readFileSync } from 'node:fs'
 
 import { atomicWriteFile } from '../session/storage/atomic-file.ts'
+import { projectSettingsFile } from '../session/project-paths.ts'
+import { 可项目级键 } from './settings-schema.ts'
 
 export const SETTINGS_VERSION = 1
 
@@ -261,4 +263,82 @@ export function stringListSetting(settings: SettingsFile, key: string): string[]
 /** 读设置（异步壳，与 `loadSettingsSync` 同一实现——既有调用方都在 await 它）。 */
 export async function loadSettings(file: string): Promise<SettingsFile> {
   return loadSettingsSync(file)
+}
+
+/**
+ * 项目级覆盖的审计（`spec/settings.md` 的「作用域缺口」段）。
+ *
+ * `生效` 与 `被忽略` 都是**键名列表**（排序稳定，便于判据与屏上读数）：
+ * - `生效`：项目级真的覆盖掉了用户级的那几个键；
+ * - `被忽略`：项目级写了但**不许它生效**的键 —— 含「登记了但作用域只到用户级」与
+ *   「根本没登记过」（写错了键名 / 更新版本写的文件）。两类都算**被忽略**：
+ *   默认拒绝是「没有明确允许就是不许」，而「没登记」恰恰是最需要人看一眼的那类。
+ *
+ * 为什么要把「被忽略」返回而不是自己咽掉：静默忽略会让作者以为自己生效了
+ * ——那正是 `settings-schema.ts` 头注里点名的「键名拼错 ⇒ 读方拿缺省 ⇒ 用户以为设上了」。
+ */
+export interface 项目级合并 {
+  values: Record<string, unknown>
+  生效: string[]
+  被忽略: string[]
+}
+
+/**
+ * 合并用户级与项目级设置（`P1-29` 作用域缺口的落地）。
+ *
+ * **只让 `可项目级键` 白名单里的键覆盖**，其余一律留在用户级；用户级本来就没设的键，
+ * 项目级给了就照收（那也是「项目级在表达偏好」）。**白名单外的键不看值、只看键名**——
+ * 值类型校验留给各自的读取方（`sessionCompactBudget` 那类 fail loud 仍在原位生效）。
+ */
+export function 合并项目级设置(
+  用户值: Record<string, unknown>,
+  项目值: Record<string, unknown>,
+): 项目级合并 {
+  const values = { ...用户值 }
+  const 生效: string[] = []
+  const 被忽略: string[] = []
+  for (const [键, 值] of Object.entries(项目值)) {
+    if (可项目级键.has(键)) {
+      values[键] = 值
+      生效.push(键)
+    } else {
+      被忽略.push(键)
+    }
+  }
+  生效.sort()
+  被忽略.sort()
+  return { values, 生效, 被忽略 }
+}
+
+/** 带项目级审计的设置（业务读值只看 `values`；`项目级` 供装配层做「如实告知」）。 */
+export interface 带项目级的设置 extends SettingsFile {
+  项目级: 项目级合并
+}
+
+/**
+ * 读设置并合并项目级覆盖（装配层入口；`cli-shared` 用它，`run`/`chat`/`tui` 三入口一次到位）。
+ *
+ * **写盘永远只写用户级那份**：调用方要落盘时仍然 `loadSettingsSync(用户文件) → saveSettings(用户文件)`，
+ * 不要拿这里的返回值去写——否则项目级里那几个「被忽略」的键会顺手被写进用户设置。
+ */
+export function loadSettingsForProject(用户文件: string, cwd: string): 带项目级的设置 {
+  const 用户 = loadSettingsSync(用户文件)
+  const 项目 = loadSettingsSync(projectSettingsFile(cwd))
+  const 合并 = 合并项目级设置(用户.values, 项目.values)
+  return { ...用户, values: 合并.values, 项目级: 合并 }
+}
+
+/**
+ * 「项目级设置被忽略」的**一句话如实告知**（没有可忽略的键 ⇒ `undefined`，调用方只在非空时出声）。
+ *
+ * 三条信息缺一不可（`spec/settings.md` 作用域缺口段的前置条件②）：
+ * ①**哪个文件**（`.daluo/settings.json`——用户多半不知道这个文件存在）；
+ * ②**哪几个键**（点名，不写「有 N 个键」——被忽略的那个可能正是作者最在意的）；
+ * ③**为什么**（只有预算与外观类能按项目覆盖）+ **去哪儿看全表**。
+ */
+export function 项目级忽略提示(被忽略: readonly string[]): string | undefined {
+  if (被忽略.length === 0) return undefined
+  const 键 = 被忽略.join(' / ')
+  return `本仓 .daluo/settings.json 里有 ${被忽略.length} 个键不让项目级生效，已忽略：${键}`
+    + '（只有压缩预算与外观类设置能按项目覆盖——项目级文件随仓库分发，放开权限/端点类等于让仓库改你的安全面；全表见 spec/settings.md）'
 }

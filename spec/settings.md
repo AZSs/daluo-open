@@ -279,13 +279,17 @@ dsh 的设置是一棵树（General / Models / Plugins / Agent presets / Skin Ce
 env 是进程默认（部署 / CI 的粗调，也可只对一条命令生效）。两者都给且不同时以设置为准——否则「我明明在设置里设了」会变成
 最难查的那类现场。反向也钉住了：**只设一项不会整份覆盖**，没写的那些仍然听 env。
 
-### 作用域缺口（登记；不在本批做）：项目级设置覆盖
+### 作用域缺口 —— 同日落地：项目级设置覆盖（白名单 + 默认拒绝）
 
-用户级单份 ⇒「同一个 shell 里两个项目两个值」**仍未解决**。要做就是 `<cwd>/.daluo/settings.json`
-覆盖用户级，但它与用户级设置有个本质区别：**项目级文件是仓库带进来的内容**——`git clone` /
-`git pull` 就能改你的 daluo 行为。所以三条安全前置条件缺一条都不该开：
+用户级单份 ⇒「同一个 shell 里两个项目两个值」**没解决**。同日补上 `<cwd>/.daluo/settings.json`
+覆盖层（`loadSettingsForProject(用户文件, cwd)`，装配层一处接入，`run`/`chat`/`tui` 三入口同时生效）。
 
-1. **白名单键**才允许项目级覆盖：`compaction.*` / `ui.*` / `pricing.*` / `tools.*`（只影响预算与外观）。
+它与用户级设置有个本质区别：**项目级文件是仓库带进来的内容**——`git clone` / `git pull`
+就能改你的 daluo 行为。所以三条安全前置条件缺一条都不开：
+
+1. **白名单键**才允许项目级覆盖：只有 `compaction.*`（5 键）与 `ui.*`（7 键）——共 12 键，见下表。
+   初稿这里写的是「`compaction.*` / `ui.*` / `pricing.*` / `tools.*`」，落地时收紧：`pricing.*` 会让
+   「花了多少」读数说谎，`tools.*` 里有超时/上限（改大等于绕过预算）。**宁可少给，缺口另开一条。**
    `permission.*`（规则 / 只读程序 / 可读根）、`llm.*`（端点 / 凭据）、`authorizations`、
    `lsp.*`（会起进程）**必须禁**——一条写进仓库的 `permission.rules: allow bash ← rm` 就是
    自动放行任意命令，且用户完全不会去看 `.daluo/` 里有什么。
@@ -294,7 +298,50 @@ env 是进程默认（部署 / CI 的粗调，也可只对一条命令生效）�
 3. 白名单**默认拒绝**：新增设置键若没登记「可否项目级」，一律按禁止处理
    （与 `blind-spot-registry` 同一条纪律：没登记就是没覆盖）。
 
-重估条件：真出现「同一台机器上两个项目的压缩/超时预算要不一样」的重复需求，且白名单①能机械穷尽。
+**落地形态**（`settings-schema.ts` 的 `可项目级键`，白名单本身就是代码）：
+
+| 可项目级（12 键） | 理由 |
+|---|---|
+| `compaction.keepMessages` / `keepTokens` / `reserveOutputTokens` / `bufferTokens` / `llmSummary` | 压缩预算：压多少、留多少，是项目口味 |
+| `ui.theme` / `fontSize` / `sendWhileBusy` / `processDisplay` / `goalMode` / `vim` / `scale` | 外观：长什么样 |
+
+**不许进白名单的**（写进代码注释，让下一个人别再问一遍）：`permission.*`（一条写进仓库的
+`allow bash ← rm` 就是自动放行任意命令，而用户根本不会去看 `.daluo/`）、`llm.*` / `models.*`
+（换端点或换模型 = 把请求发到别处，或换掉成本口径）、`pricing.*`（改金额读数 = 让「花了多少」说谎）、
+`authorizations` / `memoryGrants`（授权账本是**用户裁定**，不能让仓库替用户签名）、`workspace.*`
+（会话落点）、`ui.sessionOrder`（那是**本机状态**，会被本机写回，不是对项目的偏好）。
+
+**写盘只写用户级**：装配层落盘仍是 `loadSettingsSync(用户文件) → saveSettings(用户文件)`。
+拿合并结果去写会把项目级里那几个「被忽略」的键顺手写进用户设置——那是把仓库的意图
+偷渡成用户的意图。
+
+**告知在前置条件②的位置**：`项目级忽略提示(被忽略)` 生成一句话（哪个文件 / 哪几个键 / 为什么 /
+去哪看全表），TUI 在起手以 `role: 'system'` 条目印出来（`TuiAppProps.bootNotices`）。
+系统条目不会赶走首屏卡片（刀78 的空态判据只要求「没有非 system 条目」）。
+
+这条「起手通知不破坏首屏」**由两条判据钉住**（`tui-layout.test.ts`「起手通知」），因为它已经错过一次：
+① 零条通知 ⇒ `initialModel()` 与 `emptyTui()` **逐字等价**（整个模型 `toEqual`，不是「屏上看起来一样」——
+空条目在屏上就是一行空白，肉眼看不出；`entries.length === 0` 另钉一遍）；
+② 有通知 ⇒ 首屏第一行仍是卡片顶边、卡片整块 `slice(0, 卡片行数)` 与 `起手提示()` 全等（通知不许插进卡片中间）、
+且通知必须**真出现在屏上**（只进模型不渲染 = 假绿）。变异 3/3 真红：通知不落条目 / 零条留空条目 /
+空态判据退回 `entries.length === 0`。
+
+**判据 11 条（core）+ 3 条（装配层），变异 4/4 真红**：
+① 白名单加一条 `permission.rules` ⇒ 2 条红（「安全面永远不在白名单」+ 「安全面键被点名忽略」）；
+② 合并不过滤（全收）⇒ 3 条红；
+③ 装配层不合并项目级 ⇒ 2 条红（穿透 + 被忽略）；
+④ 提示恒不出声 ⇒ 1 条红。
+其中「**安全面键永远不在白名单**」那条判据不靠记性：它按前缀（`permission.` / `llm.` / `models.` /
+`pricing.` / `workspace.` / `authorizations` / `memoryGrants`）扫白名单，谁把安全面键加进去就红。
+
+**边界（如实记）**：
+- 项目级文件**缺省不建**（`projectSettingsFile` 不做 `mkdirSync`）：可选覆盖层，不该让用户仓库
+  的 `git status` 永远脏一条。
+- 只有 CLI/TUI 三入口合并（与 `compact` 的设置面同一条边界）；`serve` / `mcp` 仍只认 env。
+- `mergeProjectSettings` **不看值、只看键名**：值类型校验留在各读取方（`sessionCompactBudget`
+  那类 fail loud 仍在原位生效）。
+- 合并只在**启动时**发生一次；项目级文件在会话中途被改不会热生效（与用户级一致——只有
+  `/model` 那条路会现读）。
 
 **非法值两边都 fail loud**（`compaction.keepMessages: 2` ⇒ 装配期抛，消息点名设置键）。
 同一个旋钮两套容错（env 抛、设置静默取缺省）会让「设了没生效」变成常态，而压缩设错的后果

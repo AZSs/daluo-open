@@ -406,7 +406,7 @@
 | P1-24 多协议适配层 | OpenAI 兼容单一协议 + `llm/probe.ts` | 第二协议（Anthropic 只在注释里作为能力位出现） |
 | P1-26 本地模型发现 + keyring | `listModels` / `probe.ts` 端点发现 | 本地运行时发现（ollama 等零命中）、keyring（凭据仍明文） |
 | P1-27 模型路由 + 能力卡 | `llm/env.ts` 能力位声明链（vision/charsPerToken/contextWindow） | 路由层与任务类型反推（无 `model/capability.ts`） |
-| P1-29 压缩可配面 | `compaction-policy.ts` 集中常量 + `sessionCompactBudget` 收 `设置值`：阈值/保留轮数/保留 token/**摘要来源**五件都有设置键（`compaction.*`，设置 > env > 缺省；CLI/TUI 已接） | 压缩模型（摘要沿用会话模型）；`serve`/`mcp` 两入口仍只认 env；**项目级设置覆盖**（设置是用户级单份 ⇒「两个项目两个值」仍未解决，安全前置见 `spec/settings.md` 作用域缺口段） |
+| P1-29 压缩可配面 | `compaction-policy.ts` 集中常量 + `sessionCompactBudget` 收 `设置值`：阈值/保留轮数/保留 token/**摘要来源**五件都有设置键（`compaction.*`，设置 > env > 缺省；CLI/TUI 已接）；**项目级设置覆盖**（`<cwd>/.daluo/settings.json` + `可项目级键` 白名单 12 键，默认拒绝） | 压缩模型（摘要沿用会话模型）；`serve`/`mcp` 两入口仍只认 env |
 | P1-30 压缩尾部保留与边界 | `compaction.ts` 的 `keepMessages`/`keepTokens` 取小 + `shadowedToolCallIds` 记账 | 尾巴可寻址、`boundary-archive.ts`（无此文件） |
 | P1-39 记忆提取复用主前缀缓存 | `auto-memory.ts` 复用 run 的 llm + 传「现有记忆防重复」 | 完美 fork（注释自陈「非 forked agent」） |
 | P1-42 检索结果结构化回指 | `session/search.ts` 的 `renderHits`（`[role] file#seq — snippet`） | citation 块（仍是单行文本） |

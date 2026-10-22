@@ -87,6 +87,11 @@ export interface Session {
   pricing?: import('@daluo/core/internal').PricingTable
   /** 长会话压缩预算（spec/compaction.md 演进节）：此前 tui 完全没有。 */
   compact: import('@daluo/core').SessionCompactBudget
+  /**
+   * 项目级设置里**被忽略**的键（`spec/settings.md` 作用域缺口段）：壳在起手把它如实说出口。
+   * 这份东西只用于「告知」——业务读值早就合并进上面那些字段了，壳不该拿它再算一遍。
+   */
+  projectSettings: { 被忽略: string[] }
   /** 计划模式档（spec/plan-mode.md 演进节）。 */
   planMode: import('@daluo/core').PlanModeChoice
   /** 请求不变式检查（spec/llm-transport.md 演进3）：缺省关，`DALUO_INVARIANTS=1` 开。 */
@@ -198,6 +203,7 @@ export async function buildSession(cwd: string, resumeLog?: string, 提问?: Pro
     budget: s.budget,
     ...(s.pricing !== undefined ? { pricing: s.pricing } : {}),
     compact: s.compact,
+    projectSettings: s.projectSettings,
     planMode: s.planMode,
     invariants: s.invariants,
     setDanger: s.setDanger,

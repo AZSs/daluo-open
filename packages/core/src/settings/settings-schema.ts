@@ -109,6 +109,41 @@ export const 设置项们: readonly 设置项[] = [
   { 键: 'memoryGrants', 类型: 'object', 说明: '旧的记忆授权键（只读兼容）', 已被取代: 'authorizations' },
 ]
 
+/**
+ * **可被项目级设置覆盖的键**（`spec/settings.md` 的「作用域缺口」段，2026-10-21）。
+ *
+ * 为什么是**白名单 + 默认拒绝**：项目级设置文件（`<cwd>/.daluo/settings.json`）是**仓库带进来的
+ * 内容**——`git clone` / `git pull` 就能改你的 daluo 行为。所以只有「改了既不放宽权限、也不换端点、
+ * 也不改账目」的键能进去：压缩预算（影响压多少）与外观（影响长什么样）。
+ *
+ * **不许进白名单的**（列出来是为了让下一个人别再问一遍）：
+ * - `permission.*` —— 一条写进仓库的 `permission.rules: allow bash ← rm` 就是自动放行任意命令，
+ *   而用户根本不会去看 `.daluo/` 里有什么；`readOnlyPrograms` / `readRoots` 同理（放宽自动放行面）；
+ * - `llm.*` / `models.*` —— 换端点或换模型 = 把请求（含代码片段）发到别处，或换掉成本口径；
+ * - `pricing.*` —— 改金额读数，等于让「这次花了多少」说谎；
+ * - `authorizations` / `memoryGrants` —— 授权账本是**用户裁定**，不能让仓库替用户签名；
+ * - `workspace.*` —— 影响会话落点与选择器范围；
+ * - `ui.sessionOrder` —— 那是**本机状态**（会被本机写回），不是对项目的偏好。
+ *
+ * 白名单本身有闸盯着（`settings-scope.test.ts`）：列出的键必须都登记在 `设置项们` 里。
+ */
+export const 可项目级键: ReadonlySet<string> = new Set([
+  // 压缩预算（spec/compaction.md）
+  'compaction.keepMessages',
+  'compaction.keepTokens',
+  'compaction.reserveOutputTokens',
+  'compaction.bufferTokens',
+  'compaction.llmSummary',
+  // 外观（spec/tui.md）
+  'ui.theme',
+  'ui.fontSize',
+  'ui.sendWhileBusy',
+  'ui.processDisplay',
+  'ui.goalMode',
+  'ui.vim',
+  'ui.scale',
+])
+
 /** 生成 JSON Schema（draft 2020-12）。纯函数 —— 闸拿它与仓里那份文件逐字节比对。 */
 export function 设置Schema(): Record<string, unknown> {
   const properties: Record<string, unknown> = {}

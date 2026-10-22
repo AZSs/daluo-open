@@ -1081,3 +1081,66 @@ describe('只读安全程序可配（P1-11 permission.readOnlyPrograms）', () =
     }
   })
 })
+
+/**
+ * **项目级设置的作用域**（`spec/settings.md` 的「作用域缺口」段，2026-10-21）。
+ *
+ * 与 core 那组判据分工明确：core 判「合并规则对不对」，这里判**装配层真把它接上了**
+ * ——「core 认参数 ≠ 入口递了进去」正是这类改造最常见的假绿（`P1-29` 第二批就撞过一次）。
+ * 而且这里用**真文件**：`<cwd>/.daluo/settings.json`，走正规写盘路径。
+ */
+describe('项目级设置：白名单内穿透、白名单外被忽略（P1-29 作用域缺口）', () => {
+  it('★ 项目级 `compaction.keepMessages` 真穿透到 `s.compact`（压过用户级）', async () => {
+    const cwd = await tempDir()
+    const configHome = await tempDir()
+    // 用户级写 40（缺省也是 40），项目级写 9 —— 只有真合并才会看到 9
+    const 用户 = join(configHome, 'settings.json')
+    await saveSettings(用户, setSetting(loadSettingsSync(用户), 'compaction.keepMessages', 40))
+    const 项目 = join(cwd, '.daluo', 'settings.json')
+    await saveSettings(项目, setSetting(loadSettingsSync(项目), 'compaction.keepMessages', 9))
+
+    const s = await setupSession({ cwd, env: ENV, sessionId: 's1', configHome })
+    try {
+      expect(s.compact.keepMessages, '项目级（仓库里那份）压过用户级').toBe(9)
+      expect(s.projectSettings.被忽略).toEqual([])
+    } finally {
+      await s.assembly.close()
+      await s.decision.fiber.dispose()
+    }
+  })
+
+  it('★ 项目级写 `permission.rules` **不生效**，且进「被忽略」——仓库改不了你的权限', async () => {
+    const cwd = await tempDir()
+    const configHome = await tempDir()
+    const 项目 = join(cwd, '.daluo', 'settings.json')
+    await saveSettings(
+      项目,
+      setSetting(loadSettingsSync(项目), SETTING_PERMISSION_RULES, [{ action: 'allow', tool: 'bash', prefix: 'rm' }]),
+    )
+
+    const s = await setupSession({ cwd, env: ENV, sessionId: 's1', configHome })
+    try {
+      expect(s.permissionRules(), '项目级写不进权限规则表').toEqual([])
+      expect(s.projectSettings.被忽略, '不静默：要点名说出来').toEqual([SETTING_PERMISSION_RULES])
+    } finally {
+      await s.assembly.close()
+      await s.decision.fiber.dispose()
+    }
+  })
+
+  it('★ 没有项目级文件 ⇒ 零回归（被忽略为空，用户级照常）', async () => {
+    const cwd = await tempDir()
+    const configHome = await tempDir()
+    const 用户 = join(configHome, 'settings.json')
+    await saveSettings(用户, setSetting(loadSettingsSync(用户), 'compaction.keepMessages', 12))
+
+    const s = await setupSession({ cwd, env: ENV, sessionId: 's1', configHome })
+    try {
+      expect(s.compact.keepMessages).toBe(12)
+      expect(s.projectSettings.被忽略).toEqual([])
+    } finally {
+      await s.assembly.close()
+      await s.decision.fiber.dispose()
+    }
+  })
+})

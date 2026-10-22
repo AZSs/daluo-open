@@ -136,6 +136,20 @@ export function globalSettingsFile(dir: string = userConfigDir(), opts: PathOpts
 }
 
 /**
+ * **项目级设置文件**路径（`<cwd>/.daluo/settings.json`，`spec/settings.md` 的「作用域缺口」段）。
+ *
+ * **缺省不建**：它是**可选**的覆盖层——绝大多数项目不会有它。`create: false` 让调用方
+ * 「读不到就当空」，而不是每次启动都在用户仓库里凭空造一个 `.daluo/settings.json`
+ * （那会让 `git status` 永远脏一条，且用户会以为是自己写的）。
+ *
+ * 这个文件是**仓库带进来的内容**（`git pull` 就能改）⇒ 只有 `可项目级键` 白名单里的键生效，
+ * 别的一律忽略并如实告知。合并逻辑见 `settings.ts` 的 `loadSettingsForProject`。
+ */
+export function projectSettingsFile(cwd: string): string {
+  return join(cwd, '.daluo', 'settings.json')
+}
+
+/**
  * 工具结果溢出产物根（spec/result-budget.md）：cwd/.daluo/tool-results。
  * 须在 policy cwd 内（read_file 放行 → agent 可续读超限结果的完整内容）；确保目录存在。
  */
