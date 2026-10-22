@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-10-22
+
 ### Added
 
 - **流中上下文水位**（GitHub issue #2 后半）：新增事件 `context/report`（`ignorable: true`，不进 fold
