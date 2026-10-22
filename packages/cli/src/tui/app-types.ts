@@ -109,6 +109,13 @@ export interface TuiAppProps {
   meta: TuiMeta
   info: TuiSessionInfo
   /**
+   * **起手就要说出口的话**（`spec/settings.md` 作用域缺口段的前置条件②：被忽略的键必须如实告知）。
+   *
+   * 走消息区的 `role: 'system'` 条目——不是状态栏，不是弹窗：这条信息不是「此刻的状态」，
+   * 而是「有个你写的配置没生效」，用户看一次就够了（且刀78 之后系统条目不会把首屏卡片赶走）。
+   */
+  bootNotices?: readonly string[]
+  /**
    * **待用户回答的那一层**（刀58）：权限确认与模型提问共用一条通道。
    *
    * 为什么由装配方持有而不是壳自己造：等待发生在 React 之外（工具在 runner 里 await），

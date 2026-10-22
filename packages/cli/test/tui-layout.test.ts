@@ -17,7 +17,7 @@ import { DARK } from '../src/tui/theme.ts'
 import { openDialog } from '../src/tui/dialog.ts'
 import { displayWidth } from '../src/tui/text-width.ts'
 import {
-  applyReasoningDelta, applyStreamDelta, bodyLines, emptyTui, finishAssistant, pushSystem, pushToolCall,
+  applyReasoningDelta, applyStreamDelta, bodyLines, emptyTui, finishAssistant, initialModel, pushSystem, pushToolCall,
   renderLines, resolveTool, submitUser, 起手提示, type TuiModel,
 } from '../src/tui/screen.ts'
 
@@ -221,6 +221,40 @@ describe('消息区栅格（screen，刀18）', () => {
     // 一有内容（哪怕只有残尾）就换成真内容
     expect(bodyLines(全会话()).some((l) => l.startsWith('◆ ')), '横幅只在空会话出现').toBe(false)
     expect(bodyLines(applyStreamDelta(emptyTui(), '正在想')), '有残尾 ⇒ 已经不是空会话').not.toEqual(提示)
+  })
+
+  /**
+   * 起手通知（`bootNotices`，`spec/settings.md` 作用域缺口段的前置②）。
+   *
+   * 这两条钉的是**做错的两个方向**：① 零条通知却改了屏（多一行空条目 ⇒ 首屏多一片空白）；
+   * ② 有通知就把入口卡片顶掉（刀78 之前的事故：系统条目被当成「已经有对话」）。
+   */
+  it('★ 零条起手通知 ⇒ 与 emptyTui() 逐字等价（不在屏上留空条目）', () => {
+    const 空 = emptyTui()
+    const 起手 = initialModel()
+    // 逐字等价：模型整份相等（不只是「屏上看起来一样」——空条目在屏上是一行空白，肉眼容易漏）
+    expect(起手, '无通知 ⇒ 模型与 emptyTui() 相等').toEqual(空)
+    expect(起手.entries.length, '不许多出空条目').toBe(0)
+    expect(bodyLines(initialModel()), '屏上也必须是那张卡片').toEqual(起手提示())
+    expect(bodyLines(initialModel([])), '显式空数组同义').toEqual(起手提示())
+  })
+
+  it('★ 有起手通知 ⇒ 卡片照旧在（系统条目不算「已经说过话」），且通知排在卡片之前', () => {
+    const 通知 = "项目级设置：.daluo/settings.json 里 3 项被忽略（permission.* 只能用户级）"
+    const m = initialModel([通知])
+    // ① 空会话判据没被破坏：bodyLines 仍然是「卡片 + 旁白」，不是只印通知
+    const 屏 = bodyLines(m)
+    expect(屏[0], '首屏第一行仍是卡片顶边，不是通知').toMatch(/^╭─ ◆ 大罗 daluo/)
+    expect(屏.join('\n'), '卡片六段入口还在').toContain('试试')
+    expect(屏.join('\n'), '★ 通知也得真说出来（不能只进模型不渲染）').toContain('被忽略')
+    // ② 顺序：通知在卡片**之后**行里的旁白位置——即卡片整块先出现
+    const 卡片 = 起手提示()
+    expect(屏.slice(0, 卡片.length), '卡片是完整一块，通知不许插进卡片中间').toEqual(卡片)
+    expect(屏.slice(卡片.length).join('\n'), '旁白区里就是那条通知').toContain('permission.*')
+    // ③ 多条的相对顺序保留（先发生的在上）
+    const 多条 = initialModel(['第一件', '第二件']).entries.map((e) => e.text)
+    expect(多条.slice(-2)).toEqual(['第一件', '第二件'])
+    expect(initialModel(['第一件', '第二件']).entries.every((e) => e.role === 'system'), '起手通知是系统条目').toBe(true)
   })
 })
 

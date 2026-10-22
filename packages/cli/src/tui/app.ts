@@ -31,7 +31,7 @@ import { createElement as h, useEffect, useRef, useState, useSyncExternalStore }
 import { useInput, usePaste, useStdout } from 'ink'
 import type { SessionCompactBudget } from '@daluo/core'
 import {
-  applyReasoningDelta, applyStreamDelta, bodyLines, clearMessages, emptyTui, finishAssistant, historyNext, historyPrev,
+  applyReasoningDelta, applyStreamDelta, bodyLines, clearMessages, emptyTui, finishAssistant, historyNext, historyPrev, initialModel,
   pushSystem, pushToolCall, resolveTool, scrollByLines, scrollReadout, submitUser, toggleFolds,
   type TuiEntry, type TuiModel,
 } from './screen.ts'
@@ -83,7 +83,8 @@ export function createTuiApp(props: TuiAppProps): ReturnType<typeof h> {
 const STREAM_FLUSH_MS = 33
 
 function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
-  const [model, setModel] = useState<TuiModel>(() => emptyTui())
+  // 起手条目（`bootNotices`）的语义与空态约束都在 `screen.ts` 的 `initialModel` 里（本文件贴近 800 行红线）。
+  const [model, setModel] = useState<TuiModel>(() => initialModel(props.bootNotices))
   const [editor, setEditor] = useState<EditorState>(emptyEditor)
   const [tokens, setTokens] = useState({ prompt: 0, completion: 0 }) // 状态栏累计 token（刀4）
   /**

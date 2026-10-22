@@ -14,7 +14,7 @@ import {
   type IgnoredEventInfo, type LlmConfig, type MemoryStores, type ModelDelta,
 } from '@daluo/core'
 import {
-  BASH, ensureSession, globalSettingsFile, interruptedCallsReport, loadSettingsSync, normalizeTheme, normalizeVim, planRevert,
+  BASH, ensureSession, globalSettingsFile, interruptedCallsReport, loadSettingsForProject, loadSettingsSync, normalizeTheme, normalizeVim, planRevert, 项目级忽略提示,
   mineLessons, planRevertAnchors, renameSession, saveSettings, sessionCompactBudget, setSetting, setSessionModel, stringSetting,
   toolResultFailed, 当前工作目录,
   type CloseInterruptedTurnResult, type FileStamp,
@@ -164,7 +164,10 @@ export async function tuiChat(argv: string[]): Promise<void> {
    * 压缩旋钮的设置面（`P1-29` 第二批）：**每次现读**——设置文件可能刚被手改过，
    * 而 `/model` 换模型时本来就要重算预算，顺手把新的那一份带上（读一次文件是常数开销）。
    */
-  const 压缩设置 = (): Record<string, unknown> => loadSettingsSync(settingsFile).values
+  const 压缩设置 = (): Record<string, unknown> =>
+    // **与装配层同一份合并读**（`spec/settings.md` 作用域缺口段）：项目级 `compaction.*` 覆盖必须
+    // 在这里也生效，否则 `/model` 重算出来的预算会与启动时那份**不一样**（同源才有「一处读数」）。
+    loadSettingsForProject(settingsFile, cwd).values
   let 主题判定 = resolveTheme(stringSetting(loadSettingsSync(settingsFile), SETTING_UI_THEME))
   /** 列三档（面板候选）：当前是哪一档按**设置里钉的**标（不是按探出来的深浅——那两件事不一样）。 */
   const 列主题 = async (): Promise<{ items: DialogItem[]; note: string }> => {
@@ -720,6 +723,9 @@ export async function tuiChat(argv: string[]): Promise<void> {
   const { unmount } = render(
     createTuiApp({
       meta: { model: 会话选择, plan: s.planMode, compact: s.compact, version: cliVersion() },
+      // 项目级设置里被忽略的键（`spec/settings.md` 作用域缺口段前置②）：不静默。
+      // `项目级忽略提示` 在空集上回 undefined，故 `filter` 一下就得到「零条 ⇒ 不印」。
+      bootNotices: [项目级忽略提示(s.projectSettings.被忽略)].filter((x): x is string => x !== undefined),
       // `/status` 的诚实答案（刀9）：会话 id / 事件日志落点 / 工作区——壳不自己推算，装配方给。
       // `home`（刀18）只为表头把长路径写成 `~/…`（`/status` 里仍是完整路径）。
       info: infoOf(),
