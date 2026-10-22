@@ -583,12 +583,9 @@ export async function tuiChat(argv: string[]): Promise<void> {
         s.llm = s.llm.withModel(target.model)
         会话选择 = { ...会话选择, model: target.model }
       }
-      // 新窗口/保留预算一并交回壳：状态栏的 `ctx` 分母与 `/context` 面板读的都是它（刀25 的「一处读数」）
-      return {
-        ok: true,
-        contextWindow: s.compact.contextWindowTokens,
-        compactKeep: { messages: s.compact.keepMessages, tokens: s.compact.keepTokens },
-      }
+      // **整份**新预算一并交回壳：状态栏的 `ctx` 分母与 `/context` 面板读的都是它（刀25 的「一处读数」）。
+      // 只交窗口+保留条数的副本会漂（`P1-29` 第二批就撞过一次），故直接给 `s.compact`。
+      return { ok: true, compact: s.compact }
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) }
     }
@@ -722,7 +719,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
   外提示(摆标题(false))
   const { unmount } = render(
     createTuiApp({
-      meta: { model: 会话选择, plan: s.planMode, contextWindow: s.compact.contextWindowTokens, compactKeep: { messages: s.compact.keepMessages, tokens: s.compact.keepTokens }, version: cliVersion() },
+      meta: { model: 会话选择, plan: s.planMode, compact: s.compact, version: cliVersion() },
       // `/status` 的诚实答案（刀9）：会话 id / 事件日志落点 / 工作区——壳不自己推算，装配方给。
       // `home`（刀18）只为表头把长路径写成 `~/…`（`/status` 里仍是完整路径）。
       info: infoOf(),

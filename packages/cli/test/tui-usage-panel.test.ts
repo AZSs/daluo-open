@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { contextItems, costItems, type UsageFacts } from '../src/tui/usage-panel.ts'
+import { contextItems, costItems, 压缩读数, type UsageFacts } from '../src/tui/usage-panel.ts'
 
 /**
  * 刀25 的判据：`/cost` 与 `/context` 两个**读数**面板摆几行、缺数据时说什么。
@@ -123,5 +123,58 @@ describe('`/context` 面板（刀25）', () => {
     const r = contextItems({ 窗口: 128_000, 保留: { messages: 40, tokens: 20_000 }, 上一轮: 100 })
     expect(r.note).toContain('不一样')
     expect(r.note).toContain('spec/token-meter.md')
+  })
+})
+
+/**
+ * `/context` 的压缩读数（`P1-29` 第二批）：阈值与摘要来源。
+ *
+ * 为什么要有这两行：旋钮进设置面之后，「我把 `reserveOutputTokens` 调小了，阈值挪到哪了」
+ * 没有别的地方能回答。而阈值**比窗口本身更接近手感**——窗口是模型属性，阈值才是「什么时候开始压」。
+ *
+ * **期望值是手算的**（1_000_000 − 8_000 − 0 = 992_000），不从被测函数那边取——
+ * 拿同一个算式算期望值，是实现改了判据跟着改的那种假绿。
+ */
+describe('`/context` 的压缩读数（阈值 / 摘要来源）', () => {
+  const 预算 = (over: Partial<Parameters<typeof 压缩读数>[0]> = {}) => ({
+    contextWindowTokens: 1_000_000,
+    reserveOutputTokens: 8_000,
+    bufferTokens: 0,
+    keepMessages: 40,
+    keepTokens: 20_000,
+    enableLlmSummary: false,
+    ...over,
+  })
+
+  it('★ 阈值 = 窗口 − 输出预留 − buffer（手算对 992k）', () => {
+    expect(压缩读数(预算()).阈值).toBe(992_000)
+    // 缺省那两笔（20k + 13k）在 128k 窗口下：128k − 33k = 95k
+    expect(压缩读数(预算({ contextWindowTokens: 128_000, reserveOutputTokens: 20_000, bufferTokens: 13_000 })).阈值).toBe(95_000)
+    // 装不下时 core 已经 fail loud（窗口 ≤ 两笔扣减时根本装配不起来），这里只钉「不为负」
+    expect(压缩读数(预算({ contextWindowTokens: 10_000, reserveOutputTokens: 20_000, bufferTokens: 13_000 })).阈值).toBeGreaterThanOrEqual(0)
+  })
+
+  it('★ 摘要来源如实是两档（不是「开了/关了」这种自造口径）', () => {
+    expect(压缩读数(预算()).摘要).toBe('rule')
+    expect(压缩读数(预算({ enableLlmSummary: true })).摘要).toBe('llm')
+  })
+
+  it('★ 面板上真出现这两行，且 note 指向 `compaction.*`（旋钮可配了就得说清去哪儿改）', () => {
+    const r = contextItems({
+      窗口: 1_000_000,
+      保留: { messages: 40, tokens: 20_000 },
+      阈值: 992_000,
+      摘要: 'rule',
+    })
+    expect(找行(r.items, '压缩阈值'), '阈值要写清它是什么算出来的').toContain('992k')
+    expect(找行(r.items, '压缩阈值')).toContain('到这儿才开始压')
+    expect(找行(r.items, '摘要来源')).toContain('规则摘要')
+    expect(r.note).toContain('compaction.*')
+  })
+
+  it('★ 读不到就不显示（不给阈值/摘要 ⇒ 那两行不出现，不是印个 0）', () => {
+    const r = contextItems({ 窗口: 128_000, 保留: { messages: 40, tokens: 20_000 } })
+    expect(找行(r.items, '压缩阈值')).toBeUndefined()
+    expect(找行(r.items, '摘要来源')).toBeUndefined()
   })
 })

@@ -16,6 +16,7 @@
  * **没量到就不显示，不编造**（全仓同一条口径）：没配定价 ⇒ 不出现金额行（在 `note` 里说清为什么）；
  * 一轮都跑过 ⇒ 不出现压力行（不写 0）；日志末行残破 ⇒ 照算但标出来。
  */
+import { contextThresholdTokens, type SessionCompactBudget } from '@daluo/core'
 import { formatTokenMeasurement, type CostBreakdown, type TokenMeasurement, type UsageTotals } from '@daluo/core/internal'
 
 import { formatCost } from '../usage.ts'
@@ -85,6 +86,25 @@ export function costItems(f: UsageFacts): { items: DialogItem[]; note: string } 
 }
 
 /**
+ * 压缩预算 → `/context` 要的三件读数（`P1-29` 第二批）。纯函数，算式**只有 core 一份**
+ * （`contextThresholdTokens`）——壳不许自己再写一遍 `window − reserve − buffer`。
+ *
+ * 为什么阈值要摆到面板上：旋钮可配之后，「我改的 `reserveOutputTokens` 到底把阈值挪到哪了」
+ * 没有别的地方能回答。而这个数是**真正决定什么时候开始压**的那个，比窗口本身更接近手感。
+ */
+export function 压缩读数(compact: SessionCompactBudget): {
+  阈值: number
+  保留: { messages: number; tokens: number }
+  摘要: 'rule' | 'llm'
+} {
+  return {
+    阈值: contextThresholdTokens(compact),
+    保留: { messages: compact.keepMessages, tokens: compact.keepTokens },
+    摘要: compact.enableLlmSummary ? 'llm' : 'rule',
+  }
+}
+
+/**
  * `/context` 的条目与 note：窗口相关的三个数摆在一起。
  *
  * `上一轮实测` 是壳那份读数（上一次请求返回的 `promptTokens`）——它与 `当前压力` 会不一样：
@@ -94,13 +114,29 @@ export function costItems(f: UsageFacts): { items: DialogItem[]; note: string } 
 export function contextItems(f: {
   窗口: number
   保留: { messages: number; tokens: number }
+  /** 自动压缩的触发阈值（`窗口 − 输出预留 − buffer`，`sessionCompactBudget` 那三个数算出来的）。 */
+  阈值?: number
+  /** 摘要来源：`rule` = 规则摘要（零调用），`llm` = 多一次调用换可读的摘要。 */
+  摘要?: 'rule' | 'llm'
   压力?: TokenMeasurement
   上一轮?: number
 }): { items: DialogItem[]; note: string } {
   const items: DialogItem[] = [{ label: '窗口', describe: `${formatTokens(f.窗口)} token（配置声明的，压缩阈值与它同口径）`, value: '' }]
+  // 阈值（`P1-29` 第二批）：这才是**真正决定「什么时候开始压」**的那个数，而它现在是可配的
+  // （`compaction.reserveOutputTokens` / `bufferTokens`）。不给的话，用户改完设置只能靠「感觉比以前少压了」判断。
+  if (f.阈值 !== undefined) {
+    items.push({ label: '压缩阈值', describe: `${formatTokens(f.阈值)} token（窗口 − 输出预留 − buffer；到这儿才开始压）`, value: '' })
+  }
   if (f.压力 !== undefined) items.push({ label: '当前压力', describe: formatTokenMeasurement(f.压力), value: '' })
   if (f.上一轮 !== undefined) items.push({ label: '上一轮实测', describe: `${formatTokens(f.上一轮)} token（上一次请求返回的 promptTokens）`, value: '' })
   items.push({ label: '压缩保留窗口', describe: `最近 ${f.保留.messages} 条 / ${formatTokens(f.保留.tokens)} token`, value: '' })
+  if (f.摘要 !== undefined) {
+    items.push({
+      label: '摘要来源',
+      describe: f.摘要 === 'llm' ? 'LLM 摘要（多一次调用，压掉的旧历史能被真正读懂）' : '规则摘要（零调用、零延迟；压掉的内容只剩截断拼接）',
+      value: '',
+    })
+  }
 
   const 说明 = [
     ...(f.上一轮 === undefined
@@ -108,6 +144,8 @@ export function contextItems(f: {
       : ['两个数会不一样：实测是那一刻的，压力是现在重新锚定过的']),
     '压不压由 core 的回收闸判（省不了多少就不压），`/compact` 是手动那一条',
     ...(f.压力 === undefined ? ['当前压力读不到（日志损坏）'] : []),
+    // 旋钮可配了就得说清去哪儿改（`P1-29` 第二批）：否则这几个数看着像天生的
+    '上面四项（阈值两笔扣减 / 保留条数 / 保留 token / 摘要来源）可在设置 `compaction.*` 里改，同名 env 兜底（设置优先）；改完下次装配会话起生效',
     '口径见 spec/token-meter.md',
   ]
   return { items, note: 说明.join('；') }
