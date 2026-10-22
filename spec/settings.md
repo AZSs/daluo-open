@@ -248,3 +248,41 @@ dsh 的设置是一棵树（General / Models / Plugins / Agent presets / Skin Ce
   解释（shell ⇒ 命令；路径类 ⇒ 路径）。`examples` 不吃 schema 的那套校验（`permission.rules` 是
   `object[]`，items 的字段不逐项生成），脏项在 `解析权限规则` 里逐条丢掉。**写侧不产它**：确认条上的
   「总是允许」写出的规则没有作者意图可表达。详见 `spec/policy.md` 的「规则自带自证」演进节。
+
+## 演进（2026-10-21，`P1-29` 第二批）：压缩旋钮进设置面 —— 压缩是**项目级**意图
+
+五个压缩旋钮此前只有 env（`DALUO_SESSION_KEEP_MESSAGES` / `KEEP_TOKENS` /
+`RESERVE_OUTPUT_TOKENS` / `COMPACT_BUFFER_TOKENS` / `LLM_SUMMARY`）。env 是**进程级**的，
+而压缩是项目级的：同一个 shell 里，这个大仓想留 40 条 / 20k token，那个小脚本想留 8 条。
+靠 env 只能整台机器一个值（或者每次启动前 export 一遍）。
+
+现在它们都有同名设置键（`设置项们` 里登记，`schema/settings.schema.json` 由生成器写出）：
+
+| 键 | 类型 | 缺省 | 同义 env |
+|---|---|---|---|
+| `compaction.keepMessages` | integer ≥ 3 | 40 | `DALUO_SESSION_KEEP_MESSAGES` |
+| `compaction.keepTokens` | integer ≥ 1000 | 20000 | `DALUO_SESSION_KEEP_TOKENS` |
+| `compaction.reserveOutputTokens` | integer ≥ 1000 | 20000 | `DALUO_SESSION_RESERVE_OUTPUT_TOKENS` |
+| `compaction.bufferTokens` | integer ≥ 0 | 13000 | `DALUO_SESSION_COMPACT_BUFFER_TOKENS` |
+| `compaction.llmSummary` | `on`/`off` | `off` | `DALUO_SESSION_LLM_SUMMARY` |
+
+**优先级：设置 > env > 产品缺省。** 设置文件是用户对**这个项目**的显式意图（手改，或将来由面板写），
+env 是进程默认（部署 / CI 的粗调）。两者都给且不同时以设置为准——否则「我明明在设置里设了」会变成
+最难查的那类现场。反向也钉住了：**只设一项不会整份覆盖**，没写的那些仍然听 env。
+
+**非法值两边都 fail loud**（`compaction.keepMessages: 2` ⇒ 装配期抛，消息点名设置键）。
+同一个旋钮两套容错（env 抛、设置静默取缺省）会让「设了没生效」变成常态，而压缩设错的后果
+（每轮都压 / 压了等于没压）只能靠人看出来。
+
+**schema 的数值域是运行时的下限的逐字复制**：`minimum` 与 `COMPACTION_*_MIN` 同源，判据拿它们当尺子
+（差一就变成「编辑器放行、运行时抛」）。`bufferTokens` 的下限是 **0** 而不是 1000——贴着窗口边压是
+一种正当取舍，声明成 1000 会把一种合法配置挡在编辑器外。
+
+**改完什么时候生效**：下一次装配会话起（`/model` 换模型本来就要重算预算，那时会**重读**设置）。
+`/compact` 手动压缩用的是当前会话已有的预算，不重读。
+
+**边界（如实记）**：
+- **`daluo serve` 与 `daluo mcp` 仍只认 env**——它们没有设置文件的句柄，接上要另开一刀
+  （与「`permission.rules` 只对 CLI/TUI 生效」同一条既有边界：server 那条装配不声明 `可持久化规则`）。
+- **不上网页 `/settings` 白名单**：仍是那六个界面偏好。压缩旋钮是「写文件 / 手改」级的东西，
+  给它做一个滑块之前得先有「改坏了怎么回滚」的答案。

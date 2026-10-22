@@ -16,6 +16,7 @@ import {
   SETTING_PERMISSION_READ_ONLY_PROGRAMS,
 } from '@daluo/core'
 // 内部实现面：项目规范的读取是**管道件**（不是 SDK 契约），故走 internal（spec/sdk-surface.md）
+import type { SessionCompactBudget } from '@daluo/core'
 import { loadProjectDocs } from '@daluo/core/internal'
 import type { PricingTable, ProjectDocs } from '@daluo/core/internal'
 // 内部实现面（管道件）——不是 SDK 契约，故走 `@daluo/core/internal`（spec/sdk-surface.md）
@@ -207,8 +208,12 @@ export interface SessionSetup {
    * 此前这个类型只声明了两个 ⇒ 壳侧读不到它（刀17e `/compact` 要与自动压缩用同一个窗口才发现）。
    * `enableLlmSummary`（`DALUO_SESSION_LLM_SUMMARY`，刀28）同理：它是**自动压缩**的摘要来源，
    * 缺省规则摘要；不声明它就又变成「函数返回了、类型看不见、消费者读不到」。
+   *
+   * **手抄表已删**（`P1-29` 第二批）：上面那两句话说完之后**又漂了一次**——`reserveOutputTokens` /
+   * `bufferTokens` 加进返回值时这两个手抄声明没跟上。现在直接用 `SessionCompactBudget`
+   * （= `ReturnType<typeof sessionCompactBudget>`），结构上不可能再漂。
    */
-  compact: { contextWindowTokens: number; keepMessages: number; keepTokens: number; enableLlmSummary: boolean }
+  compact: SessionCompactBudget
   /**
    * 计划模式档（spec/plan-mode.md 演进节「auto 档」）：由 env `DALUO_PLAN_MODE` 定，
    * 缺省 `auto`（改动意图 + 大工作区 → 启动即进计划模式）。`--plan` / `--no-plan` 可按次覆盖。
@@ -548,9 +553,11 @@ export async function setupSession(input: {
     // 验证者预算（spec/a2-plan-goal.md A2b-6）：同源取，env 可放宽
     verifyBudget: verifyBudgetFromEnv(env),
     // 长会话压缩预算（spec/compaction.md 演进节）：三个 CLI 入口（run/chat/tui）同源取它；
-    // 窗口取客户声明的 `DALUO_LLM_CONTEXT_WINDOW_TOKENS`（经 loadLlmConfig 解析，未声明保守兜底 128k），
-    // 保留条数 `DALUO_SESSION_KEEP_MESSAGES` 可覆盖（换任务时调）
-    compact: sessionCompactBudget(config.contextWindowTokens, env),
+    // 窗口取客户声明的 `DALUO_LLM_CONTEXT_WINDOW_TOKENS`（经 loadLlmConfig 解析，未声明保守兜底 128k）。
+    // **五个旋钮有两级来源**（`P1-29` 第二批）：设置里的 `compaction.*` 优先，env（`DALUO_SESSION_*`）兜底。
+    // 为什么在装配层读设置而不在 core 里读：core 不知道设置文件在哪（与 `permission.readOnlyPrograms`
+    // 同一条理由），而这里手里正好有那份 `设置`。
+    compact: sessionCompactBudget(config.contextWindowTokens, env, 设置.values),
     planMode: parsePlanModeEnv(env),
     // 请求不变式检查（spec/llm-transport.md 演进3）：**缺省关**，`DALUO_INVARIANTS=1` 开
     danger: dangerOn,

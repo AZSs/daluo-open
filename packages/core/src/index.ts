@@ -154,7 +154,7 @@ export type { CompletionGuardConfig, VerificationInspection, VerificationTools }
 export { compactSession } from './session/compaction.ts'
 export type { CompactOptions, CompactVerdict } from './session/compaction.ts'
 export { DEFAULT_CONTEXT_WINDOW_TOKENS, SESSION_COMPACT_BUDGET, SESSION_KEEP_MESSAGES_ENV, sessionCompactBudget, compactBudgetForModel, contextThresholdTokens, estimateTokens } from './session/context-budget.ts'
-export type { ContextBudget } from './session/context-budget.ts'
+export type { ContextBudget, SessionCompactBudget } from './session/context-budget.ts'
 export { TokenEstimator } from './session/token-estimator.ts'
 
 // ── 记忆 ──

@@ -99,6 +99,33 @@
             2
           ]
         },
+        "compaction.keepMessages": {
+          "description": "压缩后保留的条数（缺省 40；小于 3 等于清空历史 ⇒ 会被拒）",
+          "type": "integer",
+          "minimum": 3
+        },
+        "compaction.keepTokens": {
+          "description": "压缩后保留窗口的 token 上限（缺省 20000；与「保留条数」两者取小）",
+          "type": "integer",
+          "minimum": 1000
+        },
+        "compaction.reserveOutputTokens": {
+          "description": "阈值公式里的输出预留（缺省 20000；小窗口模型必须调它，否则阈值算成 0 ⇒ 每轮都压缩）",
+          "type": "integer",
+          "minimum": 1000
+        },
+        "compaction.bufferTokens": {
+          "description": "阈值公式里的压缩 buffer（缺省 13000；置 0 是合法取舍：贴着窗口边压）",
+          "type": "integer",
+          "minimum": 0
+        },
+        "compaction.llmSummary": {
+          "description": "自动压缩的摘要来源（缺省 `off` = 规则摘要；`on` = 多一次 LLM 调用换可读的摘要）",
+          "enum": [
+            "on",
+            "off"
+          ]
+        },
         "permission.readRoots": {
           "description": "显式允许读的额外根目录（绝对路径；**写仍拒**，本会话加的不进这里——spec/permission-response.md 刀64）",
           "type": "array",

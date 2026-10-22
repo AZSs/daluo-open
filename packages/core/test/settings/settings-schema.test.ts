@@ -6,8 +6,11 @@ import {
   设置Schema, 设置项们,
 } from '../../src/settings/settings-schema.ts'
 import {
-  clampFontSize, normalizeGoalMode, normalizeProcessDisplay, normalizeSendWhileBusy,
-  normalizeTheme, normalizeUiScale, normalizeVim, UI_FONT_SIZE_MAX, UI_FONT_SIZE_MIN, UI_SCALE_STEPS,
+  clampFontSize, normalizeGoalMode, normalizeLlmSummary, normalizeProcessDisplay, normalizeSendWhileBusy,
+  normalizeTheme, normalizeUiScale, normalizeVim, COMPACTION_KEEP_MESSAGES_MIN, COMPACTION_TOKENS_MIN,
+  SETTING_COMPACTION_BUFFER_TOKENS, SETTING_COMPACTION_KEEP_MESSAGES, SETTING_COMPACTION_KEEP_TOKENS,
+  SETTING_COMPACTION_LLM_SUMMARY, SETTING_COMPACTION_RESERVE_OUTPUT_TOKENS,
+  UI_FONT_SIZE_MAX, UI_FONT_SIZE_MIN, UI_SCALE_STEPS,
 } from '../../src/settings/settings.ts'
 
 /**
@@ -35,6 +38,7 @@ describe('设置 schema 与注册表（单一来源）', () => {
     for (const v of 域('ui.processDisplay')) expect(normalizeProcessDisplay(v), `processDisplay ${String(v)}`).toBe(v)
     for (const v of 域('ui.goalMode')) expect(normalizeGoalMode(v), `goalMode ${String(v)}`).toBe(v)
     for (const v of 域('ui.vim')) expect(normalizeVim(v), `vim ${String(v)}`).toBe(v)
+    for (const v of 域('compaction.llmSummary')) expect(normalizeLlmSummary(v), `llmSummary ${String(v)}`).toBe(v)
     for (const v of 域('ui.scale')) expect(String(normalizeUiScale(v)), `scale ${String(v)}`).toBe(String(v))
     // 域必须**穷尽**：运行时认的值一个不能少（少了 ⇒ 编辑器把合法配置标成非法）
     expect(域('ui.scale')).toEqual(['auto', ...UI_SCALE_STEPS])
@@ -47,6 +51,27 @@ describe('设置 schema 与注册表（单一来源）', () => {
     expect(字号?.maximum).toBe(UI_FONT_SIZE_MAX)
     expect(clampFontSize(UI_FONT_SIZE_MIN)).toBe(UI_FONT_SIZE_MIN)
     expect(clampFontSize(UI_FONT_SIZE_MAX)).toBe(UI_FONT_SIZE_MAX)
+  })
+
+  /**
+   * 压缩旋钮（`P1-29` 第二批）：这类**数值域**的尺子不是归一化函数（那族是「夹到边界」），
+   * 而是 `sessionCompactBudget` 的 fail loud 下限——schema 声明的 `minimum` 必须**逐字等于**
+   * 运行时真正接受的最小值。差一就会变成「编辑器说合法、运行时抛」，那是最难查的一类现场。
+   */
+  it('★ 压缩旋钮的数值域与运行时的下限逐字一致（多了少了都会「编辑器放行、运行时抛」）', () => {
+    const schema = 设置Schema() as { properties: { values: { properties: Record<string, { minimum?: number }> } } }
+    const props = schema.properties.values.properties
+    expect(props[SETTING_COMPACTION_KEEP_MESSAGES]?.minimum).toBe(COMPACTION_KEEP_MESSAGES_MIN)
+    expect(props[SETTING_COMPACTION_KEEP_TOKENS]?.minimum).toBe(COMPACTION_TOKENS_MIN)
+    expect(props[SETTING_COMPACTION_RESERVE_OUTPUT_TOKENS]?.minimum).toBe(COMPACTION_TOKENS_MIN)
+    // buffer 的下限是 0（贴着窗口边压是合法取舍），不是「没设」——声明成 1000 会挡住一种正当配置
+    expect(props[SETTING_COMPACTION_BUFFER_TOKENS]?.minimum).toBe(0)
+    // 五个旋钮都得登记（没登记的键会被 `additionalProperties: false` 当成错别字标红）
+    for (const 键 of [
+      SETTING_COMPACTION_KEEP_MESSAGES, SETTING_COMPACTION_KEEP_TOKENS,
+      SETTING_COMPACTION_RESERVE_OUTPUT_TOKENS, SETTING_COMPACTION_BUFFER_TOKENS,
+      SETTING_COMPACTION_LLM_SUMMARY,
+    ]) expect(键 in props, 键).toBe(true)
   })
 
   it('★ 仓里那份 schema 就是生成物（逐字节）——漂了 check:config 会红', () => {

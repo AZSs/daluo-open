@@ -160,6 +160,11 @@ export async function tuiChat(argv: string[]): Promise<void> {
    * **为什么不加 env 旋钮**：一个偏好一个落点（见 `theme.ts` 文件头）。测试要注入就换 `XDG_CONFIG_HOME`。
    */
   const settingsFile = globalSettingsFile()
+  /**
+   * 压缩旋钮的设置面（`P1-29` 第二批）：**每次现读**——设置文件可能刚被手改过，
+   * 而 `/model` 换模型时本来就要重算预算，顺手把新的那一份带上（读一次文件是常数开销）。
+   */
+  const 压缩设置 = (): Record<string, unknown> => loadSettingsSync(settingsFile).values
   let 主题判定 = resolveTheme(stringSetting(loadSettingsSync(settingsFile), SETTING_UI_THEME))
   /** 列三档（面板候选）：当前是哪一档按**设置里钉的**标（不是按探出来的深浅——那两件事不一样）。 */
   const 列主题 = async (): Promise<{ items: DialogItem[]; note: string }> => {
@@ -562,7 +567,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
       // 阈值会算成 0 ⇒ 每轮压缩，见 `P1-29`），所以它必须落在「能失败的事先做」这一批 ——
       // 放进 ③（纯内存那步）就会在日志写完 `setSessionModel` 之后才抛，留下「日志说换了、其实没换」。
       const compact = cfg !== undefined && env !== undefined
-        ? sessionCompactBudget(cfg.contextWindowTokens, env)
+        ? sessionCompactBudget(cfg.contextWindowTokens, env, 压缩设置())
         : undefined
       // ② 事实落日志（`provider` 只存 id：会话日志会被分享/导入，baseUrl 与密钥不进去）。
       //    **同一家内换模型不写 `provider`**（那是没变的事实）；纯 env 配置（没有提供方 id）同样不写。
@@ -658,7 +663,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
     try {
       const env = await 按提供方解析({ providerId, model: 历史.model })
       const cfg = loadLlmConfig(env)
-      const compact = sessionCompactBudget(cfg.contextWindowTokens, env)
+      const compact = sessionCompactBudget(cfg.contextWindowTokens, env, 压缩设置())
       const 名 = (await 提供方们()).find((p) => p.id === providerId)?.name ?? 会话选择.providerName
       应用选择(cfg, compact, { providerId, model: 历史.model }, 名)
     } catch (error) {

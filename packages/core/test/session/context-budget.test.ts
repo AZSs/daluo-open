@@ -292,3 +292,72 @@ describe('contextAnchorTokens（锚点有效期）', () => {
     expect(contextAnchorTokens(seq)).toBe(9_000)
   })
 })
+
+/**
+ * 压缩旋钮的**设置面**（`P1-29` 第二批，2026-10-21）——此前五个旋钮只有 env。
+ *
+ * 为什么是设置面而不是又一组 env：压缩是**项目级**意图（这个大仓要留 40 条，那个小脚本要留 8 条），
+ * 而 env 是进程级的。优先级定成 **设置 > env > 产品缺省**，理由是「我明明在设置里设了」是
+ * 最难查的那类现场；非法值两边**都** fail loud（一套语义两套容错，等于让人猜）。
+ */
+describe('压缩旋钮的设置面（设置 > env > 缺省）', () => {
+  it('★ 五个旋钮都认设置（含此前只有 env 能给的摘要来源）', () => {
+    const b = sessionCompactBudget(1_000_000, {}, {
+      'compaction.keepMessages': 12,
+      'compaction.keepTokens': 5_000,
+      'compaction.reserveOutputTokens': 8_000,
+      'compaction.bufferTokens': 0,
+      'compaction.llmSummary': 'on',
+    })
+    expect(b.keepMessages).toBe(12)
+    expect(b.keepTokens).toBe(5_000)
+    expect(b.reserveOutputTokens).toBe(8_000)
+    // buffer 置 0 是合法取舍（贴着窗口边压），不是「没设」
+    expect(b.bufferTokens).toBe(0)
+    expect(b.enableLlmSummary).toBe(true)
+    // 阈值跟着生效值走：1M − 8k − 0
+    expect(contextThresholdTokens(b)).toBe(992_000)
+  })
+
+  it('★ 设置与 env 同时给 ⇒ 设置赢（旧 env 不许悄悄盖掉用户写在设置里的值）', () => {
+    const b = sessionCompactBudget(undefined, {
+      DALUO_SESSION_KEEP_MESSAGES: '8',
+      DALUO_SESSION_LLM_SUMMARY: '0',
+    }, {
+      'compaction.keepMessages': 12,
+      'compaction.llmSummary': 'on',
+    })
+    expect(b.keepMessages, 'env 说 8、设置说 12 ⇒ 12').toBe(12)
+    expect(b.enableLlmSummary).toBe(true)
+    // 反向：设置**没写的**那些仍然听 env（不是「设了一项就整份覆盖」）
+    const c = sessionCompactBudget(undefined, { DALUO_SESSION_KEEP_TOKENS: '6000' }, { 'compaction.keepMessages': 12 })
+    expect(c.keepTokens).toBe(6_000)
+    expect(c.keepMessages).toBe(12)
+  })
+
+  it('★ 设置里没这几项 ⇒ 与只给 env 逐字等价（零回归）', () => {
+    const env = { DALUO_SESSION_KEEP_MESSAGES: '9', DALUO_SESSION_KEEP_TOKENS: '6000' }
+    expect(sessionCompactBudget(undefined, env, {})).toEqual(sessionCompactBudget(undefined, env))
+    // 设置里有**别的**键（同一份 values 传进来）同样不影响
+    expect(sessionCompactBudget(undefined, env, { 'ui.theme': 'dark', 'compaction.nope': 1 }))
+      .toEqual(sessionCompactBudget(undefined, env))
+  })
+
+  it('★ 设置里的坏值 fail loud 且点名**设置键**（不静默回缺省）', () => {
+    expect(() => sessionCompactBudget(undefined, {}, { 'compaction.keepMessages': 2 })).toThrow(/compaction\.keepMessages/)
+    // 字符串 `'12'` 也算坏值：JSON 里写引号是手滑，静默转数字会让「改错了却看起来生效」
+    expect(() => sessionCompactBudget(undefined, {}, { 'compaction.keepMessages': '12' })).toThrow(/compaction\.keepMessages/)
+    expect(() => sessionCompactBudget(undefined, {}, { 'compaction.keepTokens': 999 })).toThrow(/compaction\.keepTokens/)
+    expect(() => sessionCompactBudget(undefined, {}, { 'compaction.reserveOutputTokens': 999 })).toThrow(/compaction\.reserveOutputTokens/)
+    expect(() => sessionCompactBudget(undefined, {}, { 'compaction.bufferTokens': -1 })).toThrow(/compaction\.bufferTokens/)
+    expect(() => sessionCompactBudget(undefined, {}, { 'compaction.llmSummary': 'yes' })).toThrow(/compaction\.llmSummary/)
+  })
+
+  it('★ 组合检查走**生效值**：设置把预算撑爆窗口时仍然 fail loud', () => {
+    // 缺省的 20k + 13k 在 40k 窗口下装得下；设置把输出预留抬到 30k 之后就装不下了
+    expect(sessionCompactBudget(40_000).reserveOutputTokens).toBe(20_000)
+    expect(() =>
+      sessionCompactBudget(40_000, {}, { 'compaction.reserveOutputTokens': 30_000 }),
+    ).toThrow(/装不下/)
+  })
+})

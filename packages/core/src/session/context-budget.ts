@@ -6,6 +6,15 @@
  * threshold = effective − buffer(13k)。这里 reserveOutputTokens/buffer 可配。
  */
 import type { ChatContentPart, ChatMessage } from '../llm/client.ts'
+import {
+  COMPACTION_KEEP_MESSAGES_MIN,
+  COMPACTION_TOKENS_MIN,
+  SETTING_COMPACTION_BUFFER_TOKENS,
+  SETTING_COMPACTION_KEEP_MESSAGES,
+  SETTING_COMPACTION_KEEP_TOKENS,
+  SETTING_COMPACTION_LLM_SUMMARY,
+  SETTING_COMPACTION_RESERVE_OUTPUT_TOKENS,
+} from '../settings/settings.ts'
 import type { SessionEvent } from './event/schema.ts'
 
 /**
@@ -166,12 +175,17 @@ function requirePositiveInt(raw: string, name: string): number {
  * 返回 `reserveOutputTokens` / `bufferTokens`，于是 `contextThresholdTokens(该返回值)` 就是
  * **产品真正用的阈值** —— 此前它只算得出缺省那两笔，客户声明小窗口时阈值算成 0 也无处可调。
  *
+ * **设置面（`P1-29` 第二批）**：五个旋钮都有同名设置键（`compaction.*`），`设置值` 传
+ * `settings.values` 即可。优先级 **设置 > env > 产品缺省**（理由见 `settings.ts` 那组常量）；
+ * 非法值一律 fail loud，且错误消息点**是哪一边写的**。
+ *
  * **一个组合检查**（不猜、不静默：`reserve + buffer ≥ window` 时 fail loud）：那种组合的阈值必然是 0，
  * 会话能开起来但**每轮都尝试压缩** —— 静默跑一个坏会话比开不起来更糟。错误消息直接给出该设什么。
  */
 export function sessionCompactBudget(
   providerContextWindowTokens: number | undefined,
   env: Record<string, string | undefined> = {},
+  设置值?: Record<string, unknown>,
 ): {
   contextWindowTokens: number
   reserveOutputTokens: number
@@ -180,23 +194,18 @@ export function sessionCompactBudget(
   keepTokens: number
   enableLlmSummary: boolean
 } {
-  const keepRaw = env[SESSION_KEEP_MESSAGES_ENV]
-  let keepMessages = SESSION_COMPACT_BUDGET.keepMessages
-  if (keepRaw !== undefined && keepRaw !== '') {
-    keepMessages = requirePositiveInt(keepRaw, SESSION_KEEP_MESSAGES_ENV)
-    if (keepMessages < 3) {
-      // 保留 <3 条等于把会话历史清空（连当前任务书都留不住）——判为非法而不是放行
-      throw new Error(`${SESSION_KEEP_MESSAGES_ENV} 非法：'${keepRaw}' —— 须为 ≥3 的整数`)
-    }
-  }
+  const keepMessages = 设置整数(设置值, SETTING_COMPACTION_KEEP_MESSAGES, COMPACTION_KEEP_MESSAGES_MIN, '条')
+    ?? keepMessagesFromEnv(env)
   const contextWindowTokens = providerContextWindowTokens ?? SESSION_COMPACT_BUDGET.contextWindowTokens
-  const reserveOutputTokens = reserveOutputFromEnv(env)
-  const bufferTokens = bufferFromEnv(env)
+  const reserveOutputTokens = 设置整数(设置值, SETTING_COMPACTION_RESERVE_OUTPUT_TOKENS, COMPACTION_TOKENS_MIN, ' token')
+    ?? reserveOutputFromEnv(env)
+  const bufferTokens = 设置整数(设置值, SETTING_COMPACTION_BUFFER_TOKENS, 0, ' token') ?? bufferFromEnv(env)
   if (reserveOutputTokens + bufferTokens >= contextWindowTokens) {
     throw new Error(
       `压缩预算装不下：窗口 ${contextWindowTokens} ≤ 输出预留 ${reserveOutputTokens} + buffer ${bufferTokens}`
-      + `（阈值会算成 0 ⇒ 每轮都压缩）。调小 ${SESSION_RESERVE_OUTPUT_ENV} / ${SESSION_COMPACT_BUFFER_ENV}，`
-      + `或声明更大的窗口（DALUO_LLM_CONTEXT_WINDOW_TOKENS）。`,
+      + `（阈值会算成 0 ⇒ 每轮都压缩）。调小 ${SETTING_COMPACTION_RESERVE_OUTPUT_TOKENS} / `
+      + `${SETTING_COMPACTION_BUFFER_TOKENS}（或它们的环境变量 ${SESSION_RESERVE_OUTPUT_ENV} / `
+      + `${SESSION_COMPACT_BUFFER_ENV}），或声明更大的窗口（DALUO_LLM_CONTEXT_WINDOW_TOKENS）。`,
     )
   }
   return {
@@ -204,9 +213,65 @@ export function sessionCompactBudget(
     reserveOutputTokens,
     bufferTokens,
     keepMessages,
-    keepTokens: keepTokensFromEnv(env),
-    enableLlmSummary: llmSummaryFromEnv(env),
+    keepTokens: 设置整数(设置值, SETTING_COMPACTION_KEEP_TOKENS, COMPACTION_TOKENS_MIN, ' token')
+      ?? keepTokensFromEnv(env),
+    enableLlmSummary: 设置开关(设置值, SETTING_COMPACTION_LLM_SUMMARY) ?? llmSummaryFromEnv(env),
   }
+}
+
+/**
+ * 压缩预算的**返回形状**（`P1-29` 第二批）：壳侧一律用这个类型，**不许再手抄字段表**。
+ *
+ * 为什么单独起个名字：手抄已经发生过**两次**漂移——`keepTokens` 一直返回却没声明（刀17e 才发现）、
+ * `reserveOutputTokens` / `bufferTokens` 上一批加进返回值而 `cli-shared` / `tui/session.ts` 的
+ * 手抄声明没跟上（`P1-29` 第二批写判据时类型检查当场报出来）。`ReturnType` 是**唯一不会漂**的写法。
+ */
+export type SessionCompactBudget = ReturnType<typeof sessionCompactBudget>
+
+/**
+ * 设置里的整数旋钮：**没设 ⇒ `undefined`**（交给下一级），设了但非法 ⇒ **fail loud**。
+ *
+ * 为什么不静默回缺省：同一个旋钮在 env 那边是抛的，设置这边若静默，「我在设置里设了却没用」
+ * 会变成最难查的那类现场；而压缩设错的两个后果（每轮都压 / 压了等于没压）都只能靠人看出来。
+ */
+function 设置整数(
+  值们: Record<string, unknown> | undefined,
+  键: string,
+  最小: number,
+  单位: string,
+): number | undefined {
+  const raw = 值们?.[键]
+  if (raw === undefined) return undefined
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 最小) {
+    throw new Error(`${键} 非法：${JSON.stringify(raw)} —— 须为 ≥${最小} 的整数${单位}（改设置文件或删掉该键）`)
+  }
+  return raw
+}
+
+/** 设置里的开关：只认 `on`/`off`（缺省那个键不写就是 `off`，见 `normalizeLlmSummary`）。 */
+function 设置开关(值们: Record<string, unknown> | undefined, 键: string): boolean | undefined {
+  const raw = 值们?.[键]
+  if (raw === undefined) return undefined
+  if (raw !== 'on' && raw !== 'off') {
+    throw new Error(`${键} 非法：${JSON.stringify(raw)} —— 只认 'on'（LLM 摘要）/'off'（规则摘要）`)
+  }
+  return raw === 'on'
+}
+
+/**
+ * 保留条数的 env 解析（`P1-29` 第二批从 `sessionCompactBudget` 里抽出来的：设置那边要先试一次，
+ * 两边共用同一套校验，否则「env 下限 3、设置下限 2」这种漂迟早发生）。
+ *
+ * 保留 <3 条等于把会话历史清空（连当前任务书都留不住）——判为非法而不是放行。
+ */
+function keepMessagesFromEnv(env: Record<string, string | undefined>): number {
+  const keepRaw = env[SESSION_KEEP_MESSAGES_ENV]
+  if (keepRaw === undefined || keepRaw === '') return SESSION_COMPACT_BUDGET.keepMessages
+  const keepMessages = requirePositiveInt(keepRaw, SESSION_KEEP_MESSAGES_ENV)
+  if (keepMessages < COMPACTION_KEEP_MESSAGES_MIN) {
+    throw new Error(`${SESSION_KEEP_MESSAGES_ENV} 非法：'${keepRaw}' —— 须为 ≥${COMPACTION_KEEP_MESSAGES_MIN} 的整数`)
+  }
+  return keepMessages
 }
 
 /**
