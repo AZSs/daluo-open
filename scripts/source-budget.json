@@ -5,7 +5,7 @@
     "packages/server/src/server.ts": 4403,
     "packages/core/src/agent/team/service.ts": 1530,
     "packages/core/src/agent/runner.ts": 1303,
-    "packages/core/src/session/event/schema.ts": 1192,
+    "packages/core/src/session/event/schema.ts": 1194,
     "packages/core/src/terminal/session.ts": 819,
     "packages/core/src/session/storage/jsonl.ts": 809
   },
@@ -311,6 +311,13 @@
       "file": "packages/core/src/agent/team/service.ts",
       "from": 1531,
       "to": 1530
+    },
+    {
+      "date": "2026-10-22",
+      "file": "packages/core/src/session/event/schema.ts",
+      "from": 1192,
+      "to": 1194,
+      "reason": "`prompt/system` 加 `toolsChars`（工具定义 JSON 的字符数，`P1-34` 的「先量」那一步）：字段本身 + 一行注释 = 净增 2 行。为什么必须在 schema.ts：事件字段的唯一登记处（`spec/session-event.md` 事件表与之对账），字段写在别处就是第二份口径；注释压到一行、背景留在 `spec/token-meter.md` 的演进节。"
     }
   ]
 }

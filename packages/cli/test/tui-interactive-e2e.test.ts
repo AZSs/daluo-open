@@ -1871,6 +1871,23 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       for (const 键 of 压缩键) expect(tui.screen(), `note 要点名 ${键}`).toContain(键)
       expect(tui.screen(), '数量与注册表同源（不手写「四项」）').toContain(`那 ${压缩键.length} 个键`)
 
+      // 静态开销的**分项**（`P1-34` 的「先量」那一步）：这条只有跑过真请求才成立——`toolsChars` 是
+      // 写侧（`request-step.ts`）在真发出去的那套工具面上量的。写侧不记 ⇒ 屏上会读成「工具定义未记录」。
+      expect(tui.screen(), '工具定义那块从真日志读出来了（写侧记了 toolsChars）').not.toContain('工具定义未记录')
+      const 分项行 = /静态开销\s+(\d+) tok（= 压力 − 表层）· system ([\d.]+k?) 字符 \/ 工具定义 ([\d.]+k?) 字符/.exec(tui.screen())
+      expect(分项行, '静态开销行的形状（tok 原数 + 两半字符数）').not.toBeNull()
+      // ★ 硬判据三：分项那行的 tok 数 = 压力行的 (总量 − 表层)。两个数**分别从两行取**——两行是同一份账
+      //   的两个投影，把「开销」改成另算一遍，屏上立刻对不上。
+      //   **e2e 分辨不出「账上取」与「按缺省密度 4 再估一遍」**（缺省密度正好是 4，两条路径数值相同，
+      //   2026-10-22 变异实测：把面板改成自估，这条 e2e 照样绿）。真正分辨那条判据在
+      //   `tui-usage-panel.test.ts`——那里用不成 4 倍关系的数构造，改成自估即红。
+      const 压力数 = /(\d+) tok（表层 (\d+)/.exec(tui.screen())
+      expect(压力数, '压力行要先有').not.toBeNull()
+      expect(Number(分项行![1]), '★ 静态开销 = 当前压力 − 表层').toBe(Number(压力数![1]) - Number(压力数![2]))
+      // 工具面是这套装配里最大的一块静态开销：它的字符数不能是个摆设
+      const 还原 = (s: string): number => (s.endsWith('k') ? Number(s.slice(0, -1)) * 1000 : Number(s))
+      expect(还原(分项行![3]!), '工具定义字符数（真装配下有十几万字符量级）').toBeGreaterThan(1_000)
+
       // ★ 硬判据二：「上一轮实测」与状态栏 `ctx N/128k` 里的 N 是同一个读数（都是上一次请求返回的
       //   promptTokens）——两处口径一致，才不会让人以为屏上有两个上下文水位
       const 实测 = /上一轮实测[^\n]*?(\d+) token/.exec(tui.screen())?.[1]

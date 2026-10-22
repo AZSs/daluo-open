@@ -334,6 +334,8 @@ export const PromptSystemSchema = BaseEventSchema.extend({
   tools: z.array(z.string()).optional(),
   /** 工具 schema 全文的指纹（`fileHash(JSON.stringify(tools))`）——**逐字节**判断"这套 schema 换没换"。 */
   toolsFingerprint: z.string().optional(),
+  /** 工具定义 JSON 的**字符数**（读侧分项账用；只记长度不记全文；老日志无此字段 = 未记录，别当 0。由来见 `spec/token-meter.md` 演进「静态开销有了分项」）。 */
+  toolsChars: z.number().int().nonnegative().optional(),
 })
 
 /**

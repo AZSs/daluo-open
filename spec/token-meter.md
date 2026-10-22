@@ -366,3 +366,55 @@ Tianshu `prompt/prefix-budget.ts:1`）。本仓**不是没有**这两件事，�
 增删 / 重写 / 切模型 / 多字段并报）+ `core/test/llm/cache-breakpoint.test.ts`（锚位只向前）。
 **触发条件**：真出现「命中掉了、两份投影却指不出是哪一块的账」的现场（典型：动态附录体量暴涨却与 system
 同档算进 `context/injected`）⇒ 那时按**实际量出来的那块**加一个归因格子，而不是照搬上游四类。
+
+---
+
+# 演进（2026-10-22）：静态开销有了分项（`P1-34` 的「先量」那一步，不是配额表）
+
+**动因不是新功能，是一处口径不一致**：`measureTokens` 的入参说明写着「静态 system + 工具定义 JSON 的字符数」，
+活路径（`request-step.ts`）也确实是那么算的；但**读侧**（`measureSessionTokens`，`daluo usage` / `/context` /
+`GET /tokens` / eval 的提示规模上界都走它）只能拿到 `prompt/system.content` —— 日志里工具面只有**名字与指纹**，
+没有体量。于是同一个词「静态开销」在两侧不等：活路径含工具面、读侧不含，而 `totalTokens` 在**估算**分支上
+因此系统性偏低（少掉的正是前缀里最大的一块）。
+
+修法分三步，**都不引入新口径**：
+
+1. **写侧量**（`schema.ts` 的 `PromptSystemSchema.toolsChars`）：`request-step.ts` 本来就要 `JSON.stringify(tools)`
+   算指纹，长度是白拿的；记进那条本来就在记的 `prompt/system` 事件（**只记字符数不记全文**，全文会让每个会话胖
+   几 KB × N）。**可选字段** ⇒ 老日志零迁移；读到 `undefined` 就是「未记录」，不拿 0 冒充量到的 0。
+2. **读侧一个来源**（`session/token-meter.ts` 的 `sessionOverhead`）：最近一条 `prompt/system` → `{systemChars, toolsChars}`；
+   `measureSessionTokens` 的开销字符 = 两半之和，快照里带出 `overhead` 分项。**分项之和恒等于开销**
+   （两处都从 `分项Of` 这一个私有函数派生，不是各算一遍）。
+3. **屏上分项**（`tui/usage-panel.ts` 的「静态开销」行）：`1948 tok（= 压力 − 表层）· system 8.2k 字符 / 工具定义 41k 字符`。
+   token 数**从账上取**（`totalTokens − surfaceTokens`），**不格式化**——它得能跟「当前压力」那行相减；
+   字符数是日志里的精确值（`formatTokens` 只是好读）。老日志没有 `toolsChars` ⇒ 印「工具定义未记录」并在 note
+   里说「压力因此偏低」，**不印 0**。
+
+**这条只解决「量」，不碰配额**：`P1-34` 要的「按分项配额、超了只砍那一段」仍然没做（`G1-36` 的触发条件没变），
+但它的前提——「说得清哪一块占了窗口」——现在成立了；`TODO.md` 的 `P1-34` 注里那句「工具 schema 体量读侧扣不掉」
+是这句判据的旧账，已随本刀改掉。
+
+**判据（5 条，期望值全部手算，不从被测函数取）**：
+- core：事件带 `toolsChars=800` + system 400 字符 ⇒ 开销 `est(1200)`，且 `totalTokens − surfaceTokens = est(1200)`；
+- core：老日志没有 `toolsChars` ⇒ `overhead` 里**没有这个键**（`'toolsChars' in` 为假，不是 0）；
+- core：多条 `prompt/system` 取**最近一条**（工具面换过 ⇒ 账跟最后那套，不累加）；
+- cli：面板那行的 tok = `totalTokens − surfaceTokens`（构造 20_000 / 1_000 / 字符 49_200 —— 三个数**不成 4 倍关系**，
+  这样「账上取」与「面板自己按缺省密度估」才分得开）；
+- cli：缺 `toolsChars` ⇒ 明写「工具定义未记录」且不出现「工具定义 0」，note 说压力偏低。
+
+**真 pty 判据**（`tui-interactive-e2e.test.ts` 刀25 那条，真跑两轮）：屏上读出 `静态开销 1948 tok（= 压力 − 表层）·
+system … 字符 / 工具定义 … 字符`，且该 tok 数 == 压力行「总量 − 表层」；工具定义字符数 > 1000。
+
+**变异 4/4 真红**：①写侧不记 `toolsChars` ⇒ e2e 读到「工具定义未记录」；②面板把开销改成自己按 4 字符/token 估
+⇒ cli 单测 `12300 ≠ 19000`；③面板把缺值印 0 ⇒ cli 单测红；④`measureSessionTokens` 的开销不吃 `toolsChars`
+⇒ core 单测的分项之和红（详见下条「如实记」的第二点，**e2e 抓不到这条**）。
+
+**两条如实记**：①`spec/session-event.md` 的事件表已同步这个字段（事件字段有登记表，漏写就是第二份口径）；
+`schema.ts` 净增 2 行（字段 + 一行注）**超了自己 1192 行的 ceiling**，按棘轮规矩在 `scripts/source-budget.json`
+显式入账 1192 → 1194（理由：字段只能写在事件 schema 这一处，写在别处就是第二份口径）。
+**下游一处真实后果（如实记）**：eval 的「提示规模上限」三条基线整体上移（`978 / 1008 / 1194` →
+`1926 / 1811 / 2051`，上界 1500 → 2100/2000/2250）。那条闸量的正是 `totalTokens`，而它现在含工具面——
+**旧口径下「工具面悄悄变胖」根本拦不住**，所以这不是提示变胖，是闸的量程补齐了（`spec/eval-harness.md` 决策 3）。
+
+②**e2e 分辨不出「账上取」与「按缺省密度 4 再估一遍」**——缺省密度正好是 4，两条路径同值；变异实测把面板改成
+自估，e2e 照样绿，真正分辨它的是 cli 单测那份「不成 4 倍关系」的构造。判据写在哪一层，得跟它**真能分辨什么**对齐。

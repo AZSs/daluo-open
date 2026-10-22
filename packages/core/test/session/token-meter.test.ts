@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { ChatMessage } from '../../src/llm/client.ts'
 import { SessionEvent } from '../../src/session/event/schema.ts'
 import { estimateTokens } from '../../src/session/context-budget.ts'
-import { formatTokenMeasurement, formatTokenMeasurementBody, measureSessionTokens, measureTokens } from '../../src/session/token-meter.ts'
+import { formatTokenMeasurement, formatTokenMeasurementBody, measureSessionTokens, measureTokens, sessionOverhead } from '../../src/session/token-meter.ts'
 
 /**
  * Token 计量快照（`spec/token-meter.md`，`G7-20` 合并片：含 `G1-50` / `P1-28`）。
@@ -235,8 +235,8 @@ const user事件 = (seq: number, content: string): SessionEvent =>
   SessionEvent.parse({ ...事件基, seq, type: 'message/user', content })
 const 文本轮事件 = (seq: number, text: string, usage?: { promptTokens: number; completionTokens: number }): SessionEvent =>
   SessionEvent.parse({ ...事件基, seq, type: 'message/assistant', content: [{ type: 'text', text }], ...(usage === undefined ? {} : { usage }) })
-const system事件 = (seq: number, content: string): SessionEvent =>
-  SessionEvent.parse({ ...事件基, seq, type: 'prompt/system', content })
+const system事件 = (seq: number, content: string, toolsChars?: number): SessionEvent =>
+  SessionEvent.parse({ ...事件基, seq, type: 'prompt/system', content, ...(toolsChars === undefined ? {} : { toolsChars }) })
 
 describe('measureSessionTokens（读侧重构：事件 → messages → 快照）', () => {
   it('★ 从真事件重建：system 头取自 prompt/system（overheadChars = 它的字符数）', () => {
@@ -247,6 +247,29 @@ describe('measureSessionTokens（读侧重构：事件 → messages → 快照�
     expect(m.surfaceTokens).toBe(est(1 + 200))
     expect(m.baseline, '无 usage ⇒ 估算').toEqual({ kind: 'estimated', tokens: est(201) + est(400) })
     expect(m.totalTokens).toBe(est(201) + est(400))
+  })
+
+  it('★ 工具定义那块的字符数从日志读，两半之和就是开销（`P1-34` 的「先量」）', () => {
+    // system 400 字符 + 工具定义 800 字符 = 开销 1200 字符 ⇒ 300 tok；表层 est(1 + 200) = est(201)
+    // 期望值是手算的，不从 `sessionOverhead` 那边取——拿被测函数算期望值就是同源假绿。
+    const events = [system事件(1, 'S'.repeat(400), 800), user事件(2, 'x'), 文本轮事件(3, 'y'.repeat(200))]
+    const m = measureSessionTokens(events, est)
+    expect(m.overhead, '分项要能分开摆').toEqual({ systemChars: 400, toolsChars: 800 })
+    expect(m.totalTokens, '估算态：表层 + 两半开销').toBe(est(201) + est(400 + 800))
+    expect(m.totalTokens - m.surfaceTokens, '分项之和 = 压力 − 表层').toBe(est(1200))
+  })
+
+  it('★ 老日志没有 toolsChars ⇒ 只给 systemChars，不拿 0 冒充量到的 0', () => {
+    const m = measureSessionTokens([system事件(1, 'S'.repeat(400)), user事件(2, 'x')], est)
+    expect(m.overhead).toEqual({ systemChars: 400 })
+    expect('toolsChars' in (m.overhead ?? {}), '没记到就别给这个键（0 会被读成「工具面真这么小」）').toBe(false)
+  })
+
+  it('★ 分项取**最近一条** prompt/system（工具面中途换过 ⇒ 账跟最后那一套）', () => {
+    // 第一条 tools=800，第二条换了一套 tools=2000：开销跟 2000 那套走，不是累加
+    const events = [system事件(1, 'S'.repeat(100), 800), system事件(2, 'S'.repeat(100), 2_000)]
+    expect(sessionOverhead(events)).toEqual({ systemChars: 100, toolsChars: 2_000 })
+    expect(measureSessionTokens(events, est).totalTokens).toBe(est(100 + 2_000))
   })
 
   it('★ 有实测锚点 ⇒ kind usage（读侧走的是真 measureContextTokens）', () => {
@@ -273,13 +296,14 @@ describe('measureSessionTokens（读侧重构：事件 → messages → 快照�
     expect(m.totalTokens).toBe(est(200))
   })
 
-  it('空会话（无事件）⇒ 全 0（空首条 system 不产生开销）', () => {
+  it('空会话（无事件）⇒ 全 0（空首条 system 不产生开销），分项是空对象不是 0', () => {
     expect(measureSessionTokens([], est)).toEqual({
       logRevision: 0,
       baseline: { kind: 'estimated', tokens: 0 },
       surfaceDeltaTokens: 0,
       totalTokens: 0,
       surfaceTokens: 0,
+      overhead: {},
     })
   })
 })

@@ -38,6 +38,14 @@ export interface TokenMeasurement {
   totalTokens: number
   /** 当前表层估算（逐条消息之和，**不含**静态开销）——与压缩阈值同口径。 */
   surfaceTokens: number
+  /**
+   * 静态开销的**分项字符数**（读侧从最近一条 `prompt/system` 事件取）。
+   *
+   * 为什么带出来：`totalTokens − surfaceTokens` 只答得了「开销一共多少」，答不了「哪一块占的」——
+   * 而这一族要问的正是后者（`P1-34` 的「先量」那一步，见 `spec/token-meter.md` 的 `G1-36`/`G1-37`）。
+   * **缺什么就不给什么**：老日志没有 `prompt/system` ⇒ 两项都 `undefined`（那是「未记录」，不是量到的 0）。
+   */
+  overhead?: SessionOverhead
 }
 
 /**
@@ -113,6 +121,42 @@ export function formatTokenMeasurement(m: TokenMeasurement): string {
   return `当前压力 ${formatTokenMeasurementBody(m)}`
 }
 
+/** 静态开销的分项字符数（`undefined` = 日志没记到这一块，不是量到的 0）。 */
+export interface SessionOverhead {
+  systemChars?: number
+  toolsChars?: number
+}
+
+/** 最近一条 `prompt/system`（只在内容/工具面变化时记 ⇒ 尾部那条就是当前在用的那份）。 */
+function 最近System(events: readonly SessionEvent[]): { content: string; toolsChars?: number } | undefined {
+  let 最近: { content: string; toolsChars?: number } | undefined
+  for (const e of events) {
+    if (e.type === 'prompt/system') 最近 = { content: e.content, ...(e.toolsChars === undefined ? {} : { toolsChars: e.toolsChars }) }
+  }
+  return 最近
+}
+
+/** 一条 `prompt/system` 事件 → 分项。**只此一处**：计量与面板都走它，分项之和才恒等于开销。 */
+function 分项Of(最近: { content: string; toolsChars?: number } | undefined): SessionOverhead {
+  if (最近 === undefined) return {}
+  return { systemChars: 最近.content.length, ...(最近.toolsChars === undefined ? {} : { toolsChars: 最近.toolsChars }) }
+}
+
+/**
+ * 静态开销的**分项字符数**：最近一条 `prompt/system` 的 system 正文与工具定义 JSON。
+ *
+ * `request-step.ts` 装配时算的 `overheadChars` 就是这两项之和；读侧从前只能拿到前一项
+ * （日志不带工具定义全文），于是**同一份口径在两侧不等**。现在写侧把工具面的字符数也记进那条事件
+ * （`toolsChars`），读侧就能把两半分别摆出来——**分项之和 = 开销**，一个来源、两处消费
+ * （计量用它算 `totalTokens`，`/context` 用它说「哪一块占的」）。
+ *
+ * **缺什么不给什么**：老日志没有 `prompt/system` ⇒ `{}`；有 system 但没有 `toolsChars`（老的写侧）⇒ 只有
+ * `systemChars`。消费方据此说「未记录」，不拿 0 冒充量到的 0。
+ */
+export function sessionOverhead(events: readonly SessionEvent[]): SessionOverhead {
+  return 分项Of(最近System(events))
+}
+
 /**
  * 读侧重构 + 计量：从会话事件折出「这一轮真发出去的」messages（含 system 头），再算快照。
  *
@@ -122,22 +166,23 @@ export function formatTokenMeasurement(m: TokenMeasurement): string {
  * **system 从 `prompt/system` 事件取**（`schema.ts` 的 `PromptSystemSchema`）：那是「这一轮真发出去的那一份」
  * 的原文，不重算（服务端按同样输入再算一遍是第二真相）。
  *
- * **`overheadChars` 只含 system 正文**：日志不带工具定义全文（只带工具名清单与指纹）⇒ 读侧扣不掉工具定义那块。
- * 影响面可忽略：`totalTokens` 里开销进出相消（见 `measureTokens` 的推导），只有 `baseline` / `surfaceDeltaTokens`
- * 受一点影响——而那两个字段本就带「估算」标签。
+ * **开销含工具定义那一块**（2026-10-22 起）：分项两半之和就是装配侧那份 `overheadChars`。此前读侧只含
+ * system 正文，`totalTokens` 在**估算**分支上系统性偏低（少了工具面那一大块），而这一族要问的正是
+ * 「哪一块占的」。老日志没有 `toolsChars` ⇒ 那半边照旧扣不掉，此时 `overhead.toolsChars` 为
+ * `undefined`（消费方要说「未记录」，别印 0）。
  */
 export function measureSessionTokens(
   events: readonly SessionEvent[],
   estimateChars: (chars: number) => number,
 ): TokenMeasurement {
   const history = foldToLlmMessages(foldSession(events))
-  // 最近一条 `prompt/system`（只在内容变化时记 ⇒ 日志尾部那条就是当前在用的那份）
-  let system: string | undefined
-  for (const e of events) if (e.type === 'prompt/system') system = e.content
-  const overheadChars = system === undefined ? 0 : system.length
+  // system 正文与分项取自**同一条**事件（同一份来源，不可能各说各话）
+  const 最近 = 最近System(events)
+  const overhead = 分项Of(最近)
+  const overheadChars = (overhead.systemChars ?? 0) + (overhead.toolsChars ?? 0)
   // **首条恒为 system**：`measureTokens` 的表层口径是 `slice(1)`（排掉静态 system）——老日志没有
   // `prompt/system` 事件时也要守住这个位置约定，否则 `slice(1)` 会误排掉首条真实历史。
   // 内容留空 = 「日志没记到 system 正文」的如实表达（不编造；`overheadChars` 相应为 0）。
-  const messages: ChatMessage[] = [{ role: 'system', content: system ?? '' }, ...history]
-  return measureTokens({ events, messages, overheadChars, estimateChars })
+  const messages: ChatMessage[] = [{ role: 'system', content: 最近?.content ?? '' }, ...history]
+  return { ...measureTokens({ events, messages, overheadChars, estimateChars }), overhead }
 }
