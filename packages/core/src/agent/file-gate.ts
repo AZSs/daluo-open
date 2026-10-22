@@ -1,6 +1,6 @@
 /**
  * 文件状态门（对齐上游 claudecode file_unchanged/读后 mtime 防陈旧）：dispatch 层统一文件门——
- * read 去重 stub、write/edit 的 read-first + 防陈旧（读后被外部/自身改 → 拒重读）。进程内 run 态（可丢弃）。
+ * read 去重 stub、write/edit 的 read-first + 防陈旧（读后被外部/自身改 → 拒重读）。进程内**按会话**（可丢弃）。
  * 对齐上游 claudecode：Read file_unchanged 去重、Write/Edit 读后 mtime 变拒（code3/7）。
  * 纯逻辑 + fs.stat（mtime），可单测。真「语义层」在工具内（去重 stub 内容、错误文案），门决定放行/拒/去重。
  */
@@ -29,6 +29,64 @@ export interface FileStamp {
 
 /** run 态文件状态表（ctx 装配，单 run 跨 tool 轮共享；跨 run 重置）。 */
 export type FileState = Map<string, FileStamp>
+
+/**
+ * 一个**会话**的文件门状态（2026-10-22 改：跨 run 存活，不再按 run 新建）。
+ *
+ * **改判的依据在真实会话日志里**（79 份本仓会话，`daluo/.daluo/sessions`）：`edit 需先 read_file`
+ * 一共出现 10 次，其中 **8 次是同路径之前确实读过**——只是那次 read 在**上一轮**（上一个 run），
+ * 而 readSet 随 run 重建 ⇒ 拒。同一份日志里 `read_file` 调用 154 次，`cua-driver.ts` 被整份读了 36 次。
+ * 模型的应对就是再读一遍：白烧 token、白等多一个来回，而文案还写着「需先 read_file」（它读过了）。
+ *
+ * **原裁定「跨 run 重新 read 更安全」（`spec/edit-tool.md:87`）不成立**：防陈旧靠的是下面这条
+ * mtime 比对（`cur > stamp.mtimeMs` ⇒ 拒并要求重读），它**跟着 `fileState` 一起跨 run**，
+ * 所以保留 readSet 并不削弱防陈旧——反而那条比对才不会因为「换了 run」被静默跳过。
+ *
+ * **仍然进程内、可丢弃**（`CLAUDE.md:34`）：进程死即灭，重启后模型手里也没有旧内容，重读是对的。
+ */
+export interface 会话文件态 {
+  /** 读过、且内容仍在上下文里的路径 —— `write_file` 覆盖 / `edit` 的前置。 */
+  readSet: Set<string>
+  /** read 窗口 / mtime / dirty —— read 去重 + **防陈旧**（跨 run 仍逐次比对）。 */
+  fileState: FileState
+}
+
+/** 空态（新会话 / 已被淘汰后重建）。 */
+export function 新建会话文件态(): 会话文件态 {
+  return { readSet: new Set(), fileState: new Map() }
+}
+
+/** 同时挂着状态表的上限：一个长跑进程（`serve`）会见到很多会话，不设界就是只增不减。 */
+const 最多会话 = 64
+
+/**
+ * 全部会话的文件门状态（**进程级**，`IN_PROCESS_STATE` 已登记）。
+ *
+ * 为什么在模块级而不是 `AgentRunner` 实例上：入口不止一处（`tui`/`chat` 复用一个 runner，但
+ * `mcp-agent` / SDK 的 `createAgentSession` 是**每轮 new 一个**）——状态挂在 runner 上，那些入口
+ * 就等于没改。会话级的事按会话键存，与「谁在跑这一轮」无关。
+ */
+const 会话文件态表 = new Map<string, 会话文件态>()
+
+/**
+ * 取（必要时建）某个会话的文件门状态。**Map 的插入序即淘汰序**：取一次把它挪到队尾，
+ * 超过 `最多会话` 时淘汰最久没被取的那一个（被淘汰的会话下次真改文件时会要求重读——保守侧）。
+ */
+export function 取会话文件态(会话键: string): 会话文件态 {
+  const 已有 = 会话文件态表.get(会话键)
+  if (已有 !== undefined) {
+    会话文件态表.delete(会话键)
+    会话文件态表.set(会话键, 已有)
+    return 已有
+  }
+  const 新 = 新建会话文件态()
+  会话文件态表.set(会话键, 新)
+  if (会话文件态表.size > 最多会话) {
+    const 最旧 = 会话文件态表.keys().next().value
+    if (最旧 !== undefined) 会话文件态表.delete(最旧)
+  }
+  return 新
+}
 
 /** read 去重 stub（对齐上游 FILE_UNCHANGED_STUB 语义：同窗口 + 文件未变 → 引用上文，不重读）。 */
 export const FILE_UNCHANGED_STUB =
@@ -108,7 +166,9 @@ export async function gateFileAccess(opts: FileGateOpts): Promise<FileGateDecisi
   if (opts.op === 'write' && cur === null) return { action: 'run' } // 新文件，无需先 read
   if (!opts.readSet.has(opts.path)) {
     const label = opts.op === 'edit' ? 'edit' : '覆盖已存在文件'
-    return { action: 'deny', message: `${label} 需先 ${READ_FILE}：${opts.path}` }
+    // 后半句是 2026-10-22 加的：真实日志里这条拒绝有 8/10 是「明明上一轮读过」（见 `会话文件态`），
+    // 只写「需先 read_file」会让人以为模型没读——把「另两种同样要重读的情形」一并说清，它才知道重读不是白费。
+    return { action: 'deny', message: `${label} 需先 ${READ_FILE}：${opts.path}（本会话没读过它，或读过的内容已被压缩出上下文）` }
   }
   const stamp = opts.state.get(opts.path)
   // 读后被改（外部或我方另一路径写）：mtime 新于记录 → 拒重读（防基于陈旧内容覆盖/替换）

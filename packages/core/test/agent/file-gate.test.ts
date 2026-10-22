@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import {
-  FILE_UNCHANGED_STUB, gateFileAccess, recordFileState, type FileState,
+  FILE_UNCHANGED_STUB, gateFileAccess, recordFileState, 取会话文件态, type FileState,
 } from '../../src/agent/file-gate.ts'
 
 /** 文件状态门（对齐 claudecode file_unchanged/读后 mtime 防陈旧）。 */
@@ -179,6 +179,23 @@ describe.skipIf(process.platform === 'win32')('特殊文件（FIFO / 目录）�
     const { state, readSet } = fresh()
     const g = await gateFileAccess({ op: 'write', path: join(dir, 'brand-new.txt'), state, readSet })
     expect(g.action).toBe('run')
+  })
+
+  it('★ 会话文件态：同一个会话键给同一份（凭据能跨 run 累积），不同键互不可见', () => {
+    const a = 取会话文件态('会话-A')
+    a.readSet.add('/p/a.ts')
+    expect(取会话文件态('会话-A').readSet.has('/p/a.ts'), '同一会话取到的是同一份').toBe(true)
+    expect(取会话文件态('会话-B').readSet.has('/p/a.ts'), '凭据串了会话').toBe(false)
+  })
+
+  it('★ 会话文件态有上限：第 65 个会话进来时最久没被取的那个被淘汰（保守侧 = 要求重读）', () => {
+    // 先建满 64 个，再把第 1 个「取」一次 ⇒ 它变成最新，被淘汰的应是第 2 个
+    for (let i = 1; i <= 64; i++) 取会话文件态(`会话-${i}`).readSet.add(`/p/${i}.ts`)
+    取会话文件态('会话-1')
+    取会话文件态('会话-65')
+    expect(取会话文件态('会话-2').readSet.size, '最久没被取的那个该被淘汰').toBe(0)
+    expect(取会话文件态('会话-1').readSet.size, '刚被取过的那个不该被淘汰').toBe(1)
+    expect(取会话文件态('会话-64').readSet.size, '最新的那个更不该被淘汰').toBe(1)
   })
 
   it('普通文件读写不受影响 → run（零回归）', async () => {
