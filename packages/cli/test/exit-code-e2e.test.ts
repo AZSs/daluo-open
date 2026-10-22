@@ -344,3 +344,56 @@ describe('result 带上下文水位与窗口（GitHub issue #2）', () => {
     }
   }, 90_000)
 })
+
+/**
+ * usage 档也走同一条错误行（2026-10-22，发 0.1.1 后的真装验收发现）。
+ *
+ * 缺口：`--output-format bogus` 时 `parseOutputFormat` 抛错，而那条分支当时是
+ * `console.error` + `process.exit(42)` —— **绕开了分类器**，于是结构化档下 stdout 一个字节都没有。
+ * 「脚本把档位名拼错」恰好是最需要机器可判的一类错（宿主只能去 regex stderr）。
+ *
+ * 修法：usage 错统一抛 `CliUsageError`，由顶层 catch 出 `{"type":"error","code":"usage"}`；
+ * `structuredFromArgv` 对**非法值**也返回 true（用户写了 `--output-format` 就是要机读输出）。
+ */
+describe('usage 档 ⇒ 同样一行结构化错误（真子进程）', () => {
+  it('★ 非法 --output-format ⇒ stdout 恰好一行 code:usage / retryable:false，exit 42', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const r = runCliSplit(cwd, home, {}, ['--output-format', 'bogus'])
+    expect(r.status, '输入错误稳定退出码 42（EXIT.input）').toBe(42)
+    const lines = r.stdout.trimEnd().split('\n').filter((l) => l !== '')
+    expect(lines, 'stdout 只许有那一行（这是 stdout 卫生的一半）').toHaveLength(1)
+    const 载荷 = JSON.parse(lines[0]!) as { type?: string; code?: string; retryable?: boolean; detail?: string }
+    expect(载荷.type).toBe('error')
+    expect(载荷.code, '期望值取自分类器口径（usage），不是从这一行的实现里读').toBe('usage')
+    expect(载荷.retryable, 'HOST_RETRYABLE.usage = false：拼错档位重试没用').toBe(false)
+    expect(String(载荷.detail)).toContain('output-format')
+    // 人话仍在 stderr（stdout 让给机读）
+    expect(r.stderr).toContain('output-format')
+  }, 60_000)
+
+  it('★ --output-format 缺值（另一条 usage 出口）⇒ 同样一行，不留「只有 stderr」的缝', async () => {
+    // 为什么单列这条：`--output-format bogus` 走的是 parseOutputFormat 的 catch，而「flag 后面没给值」
+    // 走的是 missingValueError 那条**独立分支**——变异验证里把那条分支退回
+    // `console.error + process.exit(42)` 时上面那条用例照样绿（stdout 空它才管），是判据的盲区。
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const r = runCliSplit(cwd, home, {}, ['run', 'hi', '--output-format'])
+    expect(r.status).toBe(42)
+    const lines = r.stdout.trimEnd().split('\n').filter((l) => l !== '')
+    expect(lines, '缺值也必须给机读那一行').toHaveLength(1)
+    const 载荷 = JSON.parse(lines[0]!) as { type?: string; code?: string; retryable?: boolean; detail?: string }
+    expect(载荷.type).toBe('error')
+    expect(载荷.code).toBe('usage')
+    expect(载荷.retryable).toBe(false)
+    expect(String(载荷.detail)).toContain('output-format')
+  }, 60_000)
+
+  it('阴性对照：缺 prompt（非结构化档）⇒ stdout 保持空，帮助走 stderr', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const r = runCliArgs(cwd, home, ['run'])
+    expect(r.status).toBe(42)
+    expect(r.output, '缺省 text 档：帮助照旧打出来（这里合并了 stdout+stderr）').toContain('用法: daluo')
+  }, 60_000)
+})
