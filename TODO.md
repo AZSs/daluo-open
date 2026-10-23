@@ -2096,10 +2096,15 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
   ⇒ 手写/损坏事件会渲染成「#N （复盘…）」的空断裂~~ —— **前提已废（2026-10-23 核）**：`G1-54` 改成
   「先量后解释」之后，`findings: []` 是**合法且最该被看见**的形态（没有客户端改动却真降 = 服务端侧/TTL），
   schema 注释早已写明「可以是空数组」。加 `.min(1)` 会把那条诊断判成非法事件 —— 不做，如实登记前提失效。
-- [ ] **fallback 链上的模型无价 ⇒ 装配期不报，运行时静默不计成本**（2026-10-23 修 M1 时暴露）：
-  装配期只校验 `pricing.models[llm.model]`（`runner.ts:1075`），而 capacity 错后 `withModelFallback`
-  会用 `fallbackModels` 里的模型 —— 它没有定价时 `models[实际模型]` 为 `undefined`，那几轮**记 0 元**，
-  账面看不出（成本是个总数）。治法：装配期同时校验 fallback 链（缺价 fail loud，或至少启动时点名）。
+- [x] **fallback 链上的模型无价 ⇒ 装配期只查主模型**（2026-10-23 修 M1 时暴露）—— **已落（2026-10-23）**，
+  **一处事实更正**：原文「运行时**静默**记 0 元，账面看不出」**不准确** —— `pricing.ts` 的 `costForEvents` 会把无价模型
+  收进 `unpriced`，`daluo usage` 印「未定价 N 轮（模型名）」；真正静默的是**`maxCost` 那一侧**
+  （`budgetState.cost` 不计 ⇒ `budget-cost` 永不命中 = G7-31 要防的悬案）。**落法**：`LlmClient.modelChain`
+  （`modelChainOf` 唯一构造点，`withModelFallback` 复用它）+ 装配期遍历整条链、缺价的**全部点名**；
+  **只在设了 `maxCost` 时**要求全链有价（不设上限不拒跑——账上 `unpriced` 看得见）。校验逻辑抽成 `assertCostBudgetPriced`
+  放进 `budget.ts`（调用点仍在 `runner.ts:1075`）。判据 +6（端到端 3 + 纯函数 3，含
+  「不设 maxCost 照样放行」正控），**变异 3/3 真红**。仍开着的一半：会话内 `/model` 切到无价模型装配期覆盖不到
+  （非静默，见上述 `unpriced`）。详见 `spec/budget.md` 演进 2026-10-23。
 - [ ] **静态 system 的 `env.model` 用构造模型**（`request-step.ts:182`）：决策点改 model / transport
   fallback 之后，system 里那句模型名与实际发出去的不一致（读数层面的小谎）。改它会让前缀随 fallback 漂
   （一次 fallback ⇒ 下一次请求 system 变了 ⇒ 又一次断裂），所以**不能直接跟着 `servedModel` 变**；

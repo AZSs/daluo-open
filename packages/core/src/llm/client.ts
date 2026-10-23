@@ -241,6 +241,17 @@ function isCapacityError(err: unknown): boolean {
   return classifyLlmError(err).capacity
 }
 
+/**
+ * 主模型 chain 的**唯一构造点**（`primary` + `fallbackModels` 去重，顺序即切换顺序）。
+ *
+ * 两处用同一份：① `withModelFallback` 真的按它逐模型重发；② `LlmClient.modelChain` 让装配期
+ * 知道「这份 client 可能用哪些模型」。各写一份就会漂 —— 装配期校验链、运行期却走另一条链时，
+ * 校验看着绿、账照样错。
+ */
+function modelChainOf(primary: string, fallbackModels: readonly string[]): readonly string[] {
+  return [primary, ...fallbackModels].filter((m, i, arr) => arr.indexOf(m) === i)
+}
+
 export class LlmClient {
   private readonly config: LlmConfig
   private readonly doFetch: typeof fetch
@@ -263,6 +274,17 @@ export class LlmClient {
 
   get model(): string {
     return this.config.model
+  }
+
+  /**
+   * 本次生效的主模型 chain（`model` + `fallbackModels` 去重，顺序即切换顺序）。
+   *
+   * **装配期要用它**：capacity 错（429/529）时 transport 会换到链上后面的模型
+   * （`withModelFallback`），所以「这一份 client 可能用哪些模型」是一个**集合**，不是一个名字。
+   * 定价/能力位这类「按模型」的装配期校验只看 `model` 会漏掉链上其余模型（`G7-31` 的悬案就出在这）。
+   */
+  get modelChain(): readonly string[] {
+    return modelChainOf(this.model, this.fallbackModels)
   }
 
   /**
@@ -636,7 +658,7 @@ export class LlmClient {
    * primary = 本次请求生效的 model（决策点 override 或构造默认）；fallback 从其后追加。
    */
   private async withModelFallback(primary: string, fn: (model: string) => Promise<LlmResponse>): Promise<LlmResponse> {
-    const chain = [primary, ...this.fallbackModels].filter((m, i, arr) => arr.indexOf(m) === i)
+    const chain = modelChainOf(primary, this.fallbackModels)
     let lastErr: unknown
     for (const model of chain) {
       try {

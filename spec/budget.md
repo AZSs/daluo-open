@@ -189,3 +189,25 @@ mock LLM 永远回同一个 tool_call（同工具同参数）+ 只有 1 个非�
   - **判据**：`packages/core/test/agent/budget-cost.test.ts`（5 条：超限判 `budget-cost` / 顺序确定性 /
     真跑优雅停且**不再发下一轮** / 无定价表 ⇒ 装配期抛 / 模型无价 ⇒ 装配期抛）+
     `packages/cli/test/session-setup.test.ts` 的装配面 1 条（`configHome` 的定价表真的带进 `s.pricing`）。
+
+- **2026-10-23：硬前置改按**整条模型 chain** 校验（上面那段「边界」收窄一半）。**
+  - **漏洞**：装配期只校验 `input.llm.model` 一个名字。而 capacity 错（429/529）时 transport 会换到
+    `fallbackModels` 里的模型（`client.ts` 的 `withModelFallback`）⇒ 主模型有价、备用无价时，那些轮
+    `budgetState.cost` 不计（`request-step.ts` 的 `price === undefined` 分支）⇒ `budget-cost` **永不命中**。
+    这与上面「硬前置」要防的是**同一个悬案**，只是名单漏了链上其余模型。
+  - **修法**：`LlmClient` 新增 `modelChain`（= `modelChainOf(model, fallbackModels)`，去重、顺序即切换顺序），
+    该校验改为遍历它、**缺价的全部点名**。`withModelFallback` 复用同一个 `modelChainOf`——链的构造只有一处，
+    否则「装配期校验一条链、运行期走另一条」时校验看着绿、账照样错。
+  - **边界（如实记，仍开着的一半）**：`request-step` 的成本累计**行为不变**（无价就不计）。
+    装配期只能校验**装配期可知**的模型——会话内 `/model` 切换到无价模型仍覆盖不到。
+    但那**不是静默**：`pricing.ts` 的 `costForEvents` 把无价模型收进 `unpriced`，
+    `daluo usage` 印「未定价 N 轮（模型名）」。所以「不设 `maxCost` ⇒ 不拒跑」是有意的：
+    账上看得见，就不必拦一次能算清 90% 的跑。
+  - **判据**（`budget-cost.test.ts` **+6，共 12 条**；该文件基线 6 条）。端到端 3 条：★ `maxCost` + fallback
+    无价 ⇒ 装配期抛且**点名 `备`**、一次请求都不发（`fetchMock` 零调用）；★ 同一条链不设 `maxCost` ⇒ 放行
+    且账照算（正控，防「无脑拒绝」）；★ 链全有价 ⇒ 放行 + `modelChain` 去重（主模型重复出现在 fallback 里
+    只算一次）。纯函数 3 条（`assertCostBudgetPriced`，端到端只撞到**一个**缺价模型，测不到「全部点名」）：
+    ★ 链上缺多个 ⇒ 消息里**两个都在**、有价的**不点名**；★ 整张表没给 ⇒ 链上全部点名；★ 全有价 ⇒ 不抛。
+  - **变异（3/3 真红）**：① 校验退回只看 `input.llm.model`（`[input.llm.model].filter(...)`）⇒ 端到端
+    「fallback 无价」1 红；② `assertCostBudgetPriced` 里 `chain.filter` → `chain.slice(0, 1).filter`
+    ⇒ **3 红**（端到端 + 两条纯函数）；③ `modelChainOf` 去掉去重 ⇒ `modelChain` 断言 1 红。

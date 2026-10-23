@@ -19,7 +19,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { childCompactBudget, contextAnchorTokens, type ContextBudget } from '../session/context-budget.ts'
 import { isTextPart, type SessionEvent, type UserImage } from '../session/event/schema.ts'
-import { BUDGET_GUARD_STEP_ID, DEFAULT_SESSION_BUDGET, createBudgetGuardStep, DEFAULT_SUBAGENT_BUDGET, DEFAULT_VERIFY_BUDGET, describeBudgetStop, describeVerifyStop, type BudgetState, type RunBudget } from './budget.ts'
+import { BUDGET_GUARD_STEP_ID, DEFAULT_SESSION_BUDGET, createBudgetGuardStep, DEFAULT_SUBAGENT_BUDGET, DEFAULT_VERIFY_BUDGET, assertCostBudgetPriced, describeBudgetStop, describeVerifyStop, type BudgetState, type RunBudget } from './budget.ts'
 import type { RunOutput, RunStopReason } from './run-output.ts'
 import { DENIAL_GUARD_STEP_ID, createDenialGuardStep } from '../session/scheduler/steps/denial-guard.ts'
 import { REPEAT_GUARD_STEP_ID, createRepeatGuardStep } from '../session/scheduler/steps/repeat-guard.ts'
@@ -1070,13 +1070,9 @@ export class AgentRunner {
     const budgetState: BudgetState | undefined = 预算上限
       ? { limits: 预算上限, turns: 0, tokens: 0, startedAt: Date.now() }
       : undefined
-    // 成本预算的**硬前置**（G7-31）：没定价时成本恒为 0、`budgetExceeded` 永不命中 ⇒ 「我明明设了上限」
-    // 会变成查不出的悬案。故这里出声（两种情况——整张表没配 / 表里没这个模型——同一条文案即可说清）。
-    if (预算上限?.maxCost !== undefined && input.pricing?.models[input.llm.model] === undefined) {
-      throw new Error(
-        `budget.maxCost=${预算上限.maxCost} 已设，但没有当前模型「${input.llm.model}」的定价：成本恒为 0、上限永不触发。请配 pricing.models（spec/pricing.md）。`,
-      )
-    }
+    // 成本预算的**硬前置**（G7-31）：设了 `maxCost` ⇒ **整条 chain** 都要有价（capacity 错会换到
+    // `fallbackModels`，链上无价那一轮同样不计成本 = 同一个悬案）。理由/边界见 `assertCostBudgetPriced`。
+    if (预算上限?.maxCost !== undefined) assertCostBudgetPriced(input.llm.modelChain, input.pricing, 预算上限.maxCost)
     // 步骤运行 ctx 提到变量：熔断守卫经它回写 `repeatStop`（run 后读来生成终止说明）。
     const stepCtx: StepContext = {
       ...(budgetState ? { budgetState } : {}),

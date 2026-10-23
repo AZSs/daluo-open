@@ -4,7 +4,7 @@
     "packages/server/src/ui/page.js": 7642,
     "packages/server/src/server.ts": 4403,
     "packages/core/src/agent/team/service.ts": 1530,
-    "packages/core/src/agent/runner.ts": 1302,
+    "packages/core/src/agent/runner.ts": 1298,
     "packages/core/src/session/event/schema.ts": 1086,
     "packages/core/src/terminal/session.ts": 819,
     "packages/core/src/session/storage/jsonl.ts": 809
@@ -345,6 +345,12 @@
       "file": "packages/core/src/agent/runner.ts",
       "from": 1303,
       "to": 1302
+    },
+    {
+      "date": "2026-10-23",
+      "file": "packages/core/src/agent/runner.ts",
+      "from": 1302,
+      "to": 1298
     }
   ]
 }

@@ -20,7 +20,7 @@
  * 无限额时该 step 直通（无条件装配，保持步骤链静态）。
  */
 import type { Step, StepContext } from '../session/scheduler/scheduler.ts'
-import { formatAmount } from '../session/pricing.ts'
+import { formatAmount, type PricingTable } from '../session/pricing.ts'
 
 /** 运行预算限额（都可选；全不设 = 无限制，行为与加预算前一致）。 */
 export interface RunBudget {
@@ -135,6 +135,26 @@ export function budgetExceeded(state: BudgetState, now: number = Date.now()): Bu
   if (maxCost !== undefined && (state.cost ?? 0) >= maxCost) return 'budget-cost'
   if (maxDurationMs !== undefined && now - state.startedAt >= maxDurationMs) return 'budget-time'
   return undefined
+}
+
+/**
+ * 装配期硬前置（`G7-31` + 2026-10-23 扩展）：设了 `maxCost` ⇒ **整条模型 chain** 都要有价。
+ *
+ * 为什么是链而不是一个名字：capacity 错（429/529）时 transport 会换到 `fallbackModels` 里的模型
+ * （`LlmClient.modelChain`）；链上任何一个没价，那一轮 `budgetState.cost` 就不计 ⇒ `budget-cost`
+ * 永不命中 —— 与「整张表没配」是同一个悬案。缺价的**全部点名**（只报一个会让人配完再撞一次）。
+ *
+ * 边界：**只在设了 `maxCost` 时**调用。不设成本上限就不拒跑 —— 无价的轮次由 `pricing.ts` 的
+ * `unpriced` 如实标注（`daluo usage` 印「未定价 N 轮」），拒跑一份能算清 90% 的账没有意义。
+ */
+export function assertCostBudgetPriced(chain: readonly string[], table: PricingTable | undefined, maxCost: number): void {
+  const 没价 = chain.filter((m) => table?.models[m] === undefined)
+  if (没价.length === 0) return
+  const 链 = chain.length > 1 ? '（capacity 错时 transport 会换到链上其余模型，链上每个都要有价）' : ''
+  throw new Error(
+    `budget.maxCost=${maxCost} 已设，但没有 ${没价.map((m) => `「${m}」`).join(' / ')} 的定价：` +
+      `成本恒为 0、上限永不触发${链}。请配 pricing.models（spec/pricing.md）。`,
+  )
 }
 
 /** 人类可读的终止说明（写进返回文本，供 Lead/用户看见——对齐 claudecode 的 max turns 提示）。 */

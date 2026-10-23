@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { Context } from '@daluo/cordis'
 
-import { budgetExceeded, type BudgetState } from '../../src/agent/budget.ts'
+import { assertCostBudgetPriced, budgetExceeded, type BudgetState } from '../../src/agent/budget.ts'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { readFileTool } from '../../src/agent/tools/index.ts'
 import { LlmClient } from '../../src/llm/client.ts'
@@ -153,5 +153,122 @@ describe('AgentRunner：成本预算', () => {
     expect(fetchMock, '自检：确实重发过一次（否则这条测的不是 fallback）').toHaveBeenCalledTimes(2)
     // 正确 = 20_000/1e6 × 100 = 2；按「贵」记会得到 0.01（差 200 倍）
     expect(result.cost?.total, '按实际模型的单价').toBeCloseTo(2, 6)
+  })
+
+  /**
+   * `maxCost` 的硬前置此前只校验**声明的主模型**，而 capacity 错时 transport 会换到 `fallbackModels`
+   * 里的模型（`client.ts` 的 chain）。主模型有价、备用无价 ⇒ 那几轮不计成本 ⇒ `budget-cost` 永不命中 ——
+   * 正是 `G7-31` 要防的「我明明设了上限」悬案，只是漏了链上其余模型。
+   *
+   * **边界（取证后收窄）**：不设 `maxCost` 时**不拒跑** —— 账上由 `pricing.ts` 的 `unpriced` 如实标注
+   * （`daluo usage` 印「未定价 N 轮（模型名）」），拒跑一份能算清 90% 的账没有意义。
+   */
+  it('★ 设了 `maxCost` 而 fallback 链上有模型没价 ⇒ 装配期 fail loud（点名缺价的，一次请求都不发）', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    const fetchMock = vi.fn()
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: '主' }, fetchMock as unknown as typeof fetch, undefined, {
+      maxRetries: 0,
+      fallbackModels: ['备'],
+    })
+
+    const err = await new AgentRunner().run({
+      prompt: 'x', sessionId: 's1', logFile, llm, decision: new Context(),
+      budget: { maxCost: 1 },
+      pricing: { currency: 'USD', models: { 主: { promptPerMillion: 1, completionPerMillion: 1 } } },
+    }).then(() => undefined, (e: unknown) => e as Error)
+
+    expect(err?.message, '点名缺价的那个模型（不是笼统「定价缺失」）').toMatch(/备/)
+    expect(err?.message).toMatch(/maxCost|定价/)
+    expect(fetchMock, '装配期就拦下，一次请求都不许发').not.toHaveBeenCalled()
+  })
+
+  it('★ 同一条链、不设成本上限 ⇒ 放行（账上由 unpriced 标注，不靠拒跑）', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    const fetchMock = vi.fn(async () => new Response(
+      JSON.stringify({
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }],
+        usage: { prompt_tokens: 1_000, completion_tokens: 0 },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    ))
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: '主' }, fetchMock as unknown as typeof fetch, undefined, {
+      maxRetries: 0,
+      fallbackModels: ['备'],
+    })
+
+    const result = await new AgentRunner().run({
+      prompt: 'x', sessionId: 's1', logFile, llm, decision: new Context(), tools: [],
+      budget: { maxTurns: 5 },
+      pricing: { currency: 'USD', models: { 主: { promptPerMillion: 1, completionPerMillion: 1 } } },
+    })
+    expect(result.reply, '真跑起来了（不是装配期拒绝）').toContain('好')
+    // 这一轮走的是「主」（有价）⇒ 账算得出来；「备」没被触发，所以 unpriced 为空
+    expect(result.cost?.total).toBeCloseTo(0.001, 6)
+  })
+
+  it('★ 正控：链上每个模型都有价 ⇒ 装配期放行；chain 去重（主模型重复出现在 fallback 里只算一次）', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    const fetchMock = vi.fn(async () => new Response(
+      JSON.stringify({
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }],
+        usage: { prompt_tokens: 1_000, completion_tokens: 0 },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    ))
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: '主' }, fetchMock as unknown as typeof fetch, undefined, {
+      maxRetries: 0,
+      fallbackModels: ['主', '备'], // 「主」重复声明：chain 上只能出现一次
+    })
+    expect(llm.modelChain, 'primary + fallback 去重，顺序即切换顺序').toEqual(['主', '备'])
+
+    const result = await new AgentRunner().run({
+      prompt: 'x', sessionId: 's1', logFile, llm, decision: new Context(), tools: [],
+      budget: { maxCost: 100 },
+      pricing: {
+        currency: 'USD',
+        models: {
+          主: { promptPerMillion: 1, completionPerMillion: 1 },
+          备: { promptPerMillion: 1, completionPerMillion: 1 },
+        },
+      },
+    })
+    expect(result.reply).toContain('好')
+  })
+})
+
+describe('装配期定价前置（`assertCostBudgetPriced`）', () => {
+  /**
+   * 纯函数面（`assertCostBudgetPriced`）：端到端那条只撞了**一个**缺价模型，测不到「全部点名」。
+   * 只报第一个会让人配完再撞一次 —— 「一次把所有缺的说清」是这个函数存在的理由之一。
+   */
+  it('★ 链上缺多个 ⇒ **全部点名**（不是只报第一个）', () => {
+    const err = (() => {
+      try {
+        assertCostBudgetPriced(['主', '备', '兜'], { currency: 'USD', models: { 主: { promptPerMillion: 1, completionPerMillion: 1 } } }, 1)
+        return undefined
+      } catch (e) { return e as Error }
+    })()
+    expect(err?.message).toContain('备')
+    expect(err?.message).toContain('兜')
+    expect(err?.message, '有价的别点名（噪声）').not.toContain('「主」')
+  })
+
+  it('★ 整张表都没给 ⇒ 链上全部点名（不是笼统「定价缺失」）', () => {
+    const err = (() => {
+      try {
+        assertCostBudgetPriced(['主', '备'], undefined, 1)
+        return undefined
+      } catch (e) { return e as Error }
+    })()
+    expect(err?.message).toContain('主')
+    expect(err?.message).toContain('备')
+  })
+
+  it('★ 正控：链上全有价 ⇒ 不抛', () => {
+    const 表 = { currency: 'USD', models: { 主: { promptPerMillion: 1, completionPerMillion: 1 } } }
+    expect(() => assertCostBudgetPriced(['主'], 表, 1)).not.toThrow()
   })
 })
