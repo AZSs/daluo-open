@@ -10,11 +10,11 @@ import { EventLog } from '../../src/session/event-log.ts'
 import type { Tool } from '../../src/agent/tool.ts'
 import {
   cacheBreakStateFor,
+  commitPromptFingerprint,
   diffPromptFingerprints,
   expectedDropReason,
   fingerprintPrompt,
   measuredCacheBreak,
-  rememberPromptFingerprint,
   resetCacheBreakBaselines,
   MAX_TRACKED_SESSIONS,
 } from '../../src/agent/cache-break.ts'
@@ -108,10 +108,10 @@ describe('fingerprintPrompt（逐字段指纹）', () => {
 })
 
 describe('diffPromptFingerprints（断裂归因）', () => {
-  it('什么都没变 + 历史只追加 ⇒ 无断裂（appendOnly）', () => {
+  it('什么都没变 + 历史只追加 ⇒ 无断裂（暖前缀仍可复用）', () => {
     const prev = fpOf({ messages: 投影(2) })
     const next = fpOf({ messages: 投影(2, ['新', '新的']) })
-    expect(diffPromptFingerprints(prev, next)).toEqual({ findings: [], appendOnly: true })
+    expect(diffPromptFingerprints(prev, next)).toEqual({ findings: [] })
   })
 
   /**
@@ -136,7 +136,6 @@ describe('diffPromptFingerprints（断裂归因）', () => {
     expect(report.findings).toHaveLength(1)
     expect(report.findings[0]).toMatchObject({ field: 'system' })
     expect(report.findings[0]!.before).not.toBe(report.findings[0]!.after)
-    expect(report.appendOnly).toBe(false)
   })
 
   it('★ 工具面变了但工具名没变 ⇒ 点名字段是 `tool-schema` **且点名是哪个工具**', () => {
@@ -217,16 +216,39 @@ describe('diffPromptFingerprints（断裂归因）', () => {
 describe('基线表（进程内运行态，原则①豁免）', () => {
   afterEach(() => resetCacheBreakBaselines())
 
-  it('记住 + 取回；没记过 ⇒ undefined（重启后第一次只建基线、不归因）', () => {
+  it('提交 + 取回；没提交过 ⇒ undefined（重启后第一次只建基线、不归因）', () => {
     expect(cacheBreakStateFor('s1')).toBeUndefined()
-    rememberPromptFingerprint('s1', fpOf({}))
-    expect(cacheBreakStateFor('s1')?.fingerprint).toEqual(fpOf({}))
+    commitPromptFingerprint('s1', fpOf({}), 10_000)
+    expect(cacheBreakStateFor('s1')).toEqual({ fingerprint: fpOf({}), prevCacheRead: 10_000 })
   })
 
   it('★ 表有上限（子代理撒开时不许无界增长）：最老的被淘汰', () => {
-    for (let i = 0; i < MAX_TRACKED_SESSIONS + 3; i += 1) rememberPromptFingerprint(`s${i}`, fpOf({ system: `S${i}` }))
+    for (let i = 0; i < MAX_TRACKED_SESSIONS + 3; i += 1) commitPromptFingerprint(`s${i}`, fpOf({ system: `S${i}` }), 1000)
     expect(cacheBreakStateFor('s0'), '最老的被淘汰').toBeUndefined()
     expect(cacheBreakStateFor(`s${MAX_TRACKED_SESSIONS + 2}`), '最新的在').toBeDefined()
+  })
+
+  /**
+   * ★ 两个维度由**一次提交**同时落地（`G1-04` 自审 M4）。
+   *
+   * 此前是「请求前记住指纹」+「收到 usage 后记命中」两个入口：分成两次写，就有两种错法，且都不响 ——
+   * ① 先记命中 ⇒ 基线还不存在时 `if (!cur) return` 把首轮的数**静默丢掉**，第二轮永远测不出真降；
+   * ② 先记指纹（旧顺序）⇒ **没拿到响应的那轮**也写进基线，下一轮跟一个没发出去的请求比。
+   */
+  it('★ 首轮提交就带命中：第二轮才比得出「真降」（不再是「首轮的数被静默丢掉」）', () => {
+    expect(measuredCacheBreak(cacheBreakStateFor('s1')?.prevCacheRead, 10_000), '首轮之前无从比较').toBeUndefined()
+    commitPromptFingerprint('s1', fpOf({ messages: 投影(2) }), 10_000)
+    expect(measuredCacheBreak(cacheBreakStateFor('s1')?.prevCacheRead, 3_000), '第二轮的实测能比').toEqual({
+      prevCacheRead: 10_000,
+      cacheRead: 3_000,
+      drop: 7_000,
+    })
+  })
+
+  it('provider 没回 cachedTokens ⇒ 不写 prevCacheRead（不猜，也不留上一轮的数冒充本轮）', () => {
+    commitPromptFingerprint('s1', fpOf({}), 10_000)
+    commitPromptFingerprint('s1', fpOf({ messages: 投影(3) }), undefined)
+    expect(cacheBreakStateFor('s1')).toEqual({ fingerprint: fpOf({ messages: 投影(3) }) })
   })
 })
 
@@ -368,5 +390,123 @@ describe('G1-54/55/56：触发看实测、解释看指纹、自造的下降不�
     expect(expectedDropReason([{ type: 'message/assistant' }, { type: 'compaction/reclaim' }])).toContain('回收')
     expect(expectedDropReason([{ type: 'message/assistant' }, { type: 'compaction/summary' }])).toContain('压缩')
     expect(expectedDropReason([]), '没有日志 ⇒ 不猜').toBeUndefined()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 归因读的必须是**真发出去的那一份**（2026-10-23，`G1-04` 自审 M1/M4）。
+// 旧行为下这三条都静默：指纹在决策点**之前**算、基线在请求**发出前**写、模型按「声明的」记。
+// ---------------------------------------------------------------------------
+
+describe('★ 归因读的是「真发出去的那一份」', () => {
+  it('插件在 before/request 改 messages ⇒ 归因按**改后那份**比对（旧行为：指纹相同 ⇒ 空解释）', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    let 轮 = 0
+    // 第二轮才改：把**历史头**（第 0 条）换掉 —— 前置字节变了、条数照常增加（旧判据只判「条数减少」与
+    // 「条数相同」，这里靠 `headHash` 才抓得住）。选历史头而不是末条：末条是本轮新追加的，
+    // 「追加」本来就不算断裂（前缀没变），拿它做判据测不出任何东西。
+    decision.on('before/request', (req) => {
+      if (轮 < 1) return req
+      return {
+        ...req,
+        messages: req.messages.map((m, i) => (i === 0 ? { ...m, content: '插件改过的历史头' } : m)),
+      }
+    })
+    const bodies: { messages: { role: string; content?: unknown }[] }[] = []
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)) as { messages: { role: string; content?: unknown }[] })
+      轮 += 1
+      return chatResponse(轮 === 1 ? 10_000 : 3_000)
+    }) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+    const runner = new AgentRunner()
+
+    await runner.run({ prompt: '第一问', sessionId: 's1', logFile, llm, decision, tools: [tool('bash', '跑命令')] })
+    await runner.run({ prompt: '第二问', sessionId: 's1', logFile, llm, decision, tools: [tool('bash', '跑命令')] })
+
+    // 先钉住「插件改的确实发出去了」（否则下面那条判据测的可能是别的东西）
+    expect(bodies[1]!.messages[0]?.content, '改后那份真的发出去了').toBe('插件改过的历史头')
+
+    const log = await EventLog.restore(logFile)
+    const breaks = log.snapshot().filter((e) => e.type === 'prompt/cache-break')
+    expect(breaks, '真降了 ⇒ 要报').toHaveLength(1)
+    const ev = breaks[0]!
+    if (ev.type !== 'prompt/cache-break') throw new Error('unreachable')
+    expect(
+      ev.findings.map((f) => f.field),
+      '真发出去的历史头变了 ⇒ 必须点名 history-rewritten（旧行为：指纹取的是没改那份 ⇒ 空解释）',
+    ).toContain('history-rewritten')
+    await decision.fiber.dispose()
+  })
+
+  it('★ capacity 错换模型重发 ⇒ 归因点名 model 维，且 after 是**真发出去的那个**', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    let 轮 = 0
+    const 请求过的模型: string[] = []
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      轮 += 1
+      const body = JSON.parse(String(init.body)) as { model: string }
+      请求过的模型.push(body.model)
+      // 第二轮：主模型 529（capacity），fallback 链上的模型才成功
+      if (轮 === 2) return new Response('', { status: 529 })
+      return chatResponse(轮 === 1 ? 10_000 : 3_000)
+    }) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock, undefined, {
+      maxRetries: 0,
+      fallbackModels: ['m2'],
+    })
+    const runner = new AgentRunner()
+
+    await runner.run({ prompt: '第一问', sessionId: 's1', logFile, llm, decision, tools: [tool('bash', '跑命令')] })
+    await runner.run({ prompt: '第二问', sessionId: 's1', logFile, llm, decision, tools: [tool('bash', '跑命令')] })
+
+    expect(请求过的模型, '自检：第二轮确实先用主模型、再换 fallback').toEqual(['m', 'm', 'm2'])
+
+    const log = await EventLog.restore(logFile)
+    const 模型维 = log
+      .snapshot()
+      .filter((e) => e.type === 'prompt/cache-break')
+      .flatMap((e) => (e.type === 'prompt/cache-break' ? e.findings : []))
+      .filter((f) => f.field === 'model')
+    expect(模型维, '换模型也是一次「暖前缀不复用」，且声明的 model 看不出来').toHaveLength(1)
+    expect(模型维[0]).toMatchObject({ before: 'm', after: 'm2' })
+    // 同一条链上：日志里的模型身份与成本计价也必须是 m2（三处同源，见 `实际模型`）
+    expect(log.snapshot().filter((e) => e.type === 'message/assistant').map((e) => (e as { model?: string }).model)).toEqual(['m', 'm2'])
+    await decision.fiber.dispose()
+  })
+
+  it('★ 没拿到响应的一轮**不写基线**：下一轮仍跟「上一次真拿到响应的请求」比', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    let 轮 = 0
+    const fetchMock = vi.fn(async () => {
+      轮 += 1
+      if (轮 === 2) throw new Error('网络断了') // 请求失败（runner 会抛）
+      return chatResponse(轮 === 1 ? 10_000 : 3_000)
+    }) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock, undefined, { maxRetries: 0 })
+    const runner = new AgentRunner()
+    const 描述 = ['读文件', '读文件（描述改了）', '读文件（描述改了）']
+
+    await runner.run({ prompt: '第一问', sessionId: 's1', logFile, llm, decision, tools: [tool('read_file', 描述[0]!)] })
+    // 第二轮：工具描述变了、但请求失败 ⇒ 这一轮**没有**成为基线
+    await expect(
+      runner.run({ prompt: '第二问', sessionId: 's1', logFile, llm, decision, tools: [tool('read_file', 描述[1]!)] }),
+    ).rejects.toThrow(/网络断了/)
+    // 第三轮：工具面与第二轮相同 ⇒ 与**第一轮**（上次真拿到响应的那次）比，工具 schema 变了
+    await runner.run({ prompt: '第三问', sessionId: 's1', logFile, llm, decision, tools: [tool('read_file', 描述[2]!)] })
+
+    const log = await EventLog.restore(logFile)
+    const 断裂 = log.snapshot().filter((e) => e.type === 'prompt/cache-break')
+    expect(断裂, '第三轮真降了 ⇒ 要报').toHaveLength(1)
+    const ev = 断裂[0]!
+    if (ev.type !== 'prompt/cache-break') throw new Error('unreachable')
+    expect(
+      ev.findings.map((f) => f.field),
+      '换成失败那轮当基线就会看不见 tool-schema 这一维（旧行为正是如此）',
+    ).toContain('tool-schema')
+    await decision.fiber.dispose()
   })
 })

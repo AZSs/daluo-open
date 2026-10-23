@@ -23,12 +23,11 @@ import { SUMMARY_INSTRUCTION, extractSummary } from '../session/compact-prompt.t
 import { fileHash } from './content-hash.ts'
 import {
   cacheBreakStateFor,
+  commitPromptFingerprint,
   diffPromptFingerprints,
   expectedDropReason,
   fingerprintPrompt,
   measuredCacheBreak,
-  recordCacheRead,
-  rememberPromptFingerprint,
   sinceLastAssistantMs,
 } from './cache-break.ts'
 import { isContextOverflowError, LlmToolArgsError } from '../llm/error-classify.ts'
@@ -450,27 +449,29 @@ if (log.state.planMode) {
       // 动态上下文块**不在这一步就地注入**（旧写法「纯进程内、前置到当前 user turn」已随决策 7 撤掉）：
       // 它是日志里的 `context/injected` 事件（spec/system-prompt.md 决策 7），位置固定、随 fold 出现在
       // chatMessages 里 —— 这也正是下面那条严格比对能成立的前提。
-      // **缓存断裂归因**（spec/llm-transport.md 演进「断裂归因」，G1-04）：位置在这里是有讲究的——
-      // 标记在这**之后**追加（`prompt/cache-break` 事件），只读这份「就要发出去的东西」的指纹，
-      // 一个字都不改 `chatMessages`/`tools`/`systemContent`（判据：请求体与声明逐字相同）。
-      // 且必须在**压缩之后**算：压缩本身就是一次「历史被重写」，那正是要归因的事之一。
-      // 指纹要把**整段历史** stringify 一遍（逐轮同步跑）——同属慢操作探针的观测面（G8-31）
-      const fingerprint = measureSync('fingerprintPrompt', () =>
-        fingerprintPrompt({ system: systemContent, tools, model: llm.model, messages: chatMessages }),
-      )
-      // **先量后解释**（G1-54）：这里只算「相对上一轮指纹差在哪」并**攒着**，不落事件 ——
-      // 指纹变了不等于缓存断了（改的部分可能落在新分块里、服务端照样全命中）。等 usage 回来，
-      // 真降了才写断裂事件，把这份差异当**解释**带上。
-      const 缓存态 = cacheBreakStateFor(sessionId)
-      const 待解释 = 缓存态 === undefined ? [] : diffPromptFingerprints(缓存态.fingerprint, fingerprint).findings
-      const 距上条assistantMs = sinceLastAssistantMs(log.snapshot(), Date.now())
-      rememberPromptFingerprint(sessionId, fingerprint, {
-        findings: 待解释,
-        ...(距上条assistantMs === undefined ? {} : { sinceLastAssistantMs: 距上条assistantMs }),
-      })
+      // **请求内容从这里起只认 `request`**（决策点派发后的那一份）：`chatMessages` 是派发**前**的投影，
+      // 派发之后还用它就是「插件改的东西静默丢弃」——改 `model` 生效、改 `messages` 不生效，
+      // 而两处代码长得一模一样，这种半生效最难发现（`G1-04` 自审 M1 的真因，判据见
+      // `test/session/extension-surface.test.ts`）。
       const pending = { messages: chatMessages, model: llm.model }
       const dispatched = dispatchRequestPoint(decision, pending)
       const request = dispatched
+      // **缓存断裂归因**（spec/llm-transport.md 演进「断裂归因」，G1-04）：位置在这里是有讲究的——
+      // ① 必须在**决策点派发之后**、且读**派发后的那一份**（`request.messages` / `request.model`）：
+      //    插件可以改 messages/model，而 transport 还会因 capacity 错逐模型 fallback 重发
+      //    ⇒ 「声明的」不等于「真发出去的」，指纹取错一份就归错了因（`G1-04` 自审 M1）；
+      // ② 必须在**压缩之后**算：压缩本身就是一次「历史被重写」，那正是要归因的事之一；
+      // ③ 一个字都不改 `request.messages`/`tools`/`systemContent`（判据：请求体与声明逐字相同）。
+      // 指纹要把**整段历史** stringify 一遍（逐轮同步跑）——同属慢操作探针的观测面（G8-31）
+      const fingerprint = measureSync('fingerprintPrompt', () =>
+        fingerprintPrompt({ system: systemContent, tools, model: request.model, messages: request.messages }),
+      )
+      // **先量后解释**（G1-54）：这里只算「相对上一轮指纹差在哪」并**攒着**，不落事件、**也不写基线** ——
+      // 指纹变了不等于缓存断了（改的部分可能落在新分块里、服务端照样全命中）；而「攒着的差异」
+      // 只有在真拿到响应之后（`measuredCacheBreak` 有数可用）才成为解释，见下面 usage 那一段。
+      const 缓存态 = cacheBreakStateFor(sessionId)
+      const 待解释 = 缓存态 === undefined ? [] : diffPromptFingerprints(缓存态.fingerprint, fingerprint).findings
+      const 距上条assistantMs = sinceLastAssistantMs(log.snapshot(), Date.now())
 
       // 请求不变式检查（spec/llm-transport.md 演进3；对齐 dsh `agent-loop/src/invariant.ts`）。
       // 拿一份**全新 restore 的日志**独立重建，与**真发出去的那一份**逐条比 —— 让活跃内存态
@@ -496,17 +497,20 @@ if (log.state.planMode) {
       const 带断点 =
         ctx.cacheBreakpoints === true &&
         worthCacheBreakpoint(
-          estimateTokens(chatMessages.reduce((n, m) => n + chatMessageChars(m), 0) + (tools.length > 0 ? JSON.stringify(tools).length : 0)),
+          estimateTokens(request.messages.reduce((n, m) => n + chatMessageChars(m), 0) + (tools.length > 0 ? JSON.stringify(tools).length : 0)),
         )
       /**
        * **协议自证**（`G2-64`）：每条 `tool_call` 都要有 tool 结果（投影层会给断头调用补一条如实说明）、
        * 不能有孤儿 tool 消息、首条必须是 system。**与上面那条不同：这条不做任何 IO**（纯 O(n) 扫描）
        * ⇒ **每请求都跑**。违反它的代价是 **provider 直接 400**（那一段对话再也发不出去，
        * 用户只看到一句莫名其妙的协议错误），而检查的代价可以忽略。
+       *
+       * 查的是**派发后**那一份：插件改了 messages 之后，要按**改后的形状**自证——
+       * 按原件自证等于既没拦住插件的破坏、又对原件做了无用检查。
        */
-      const 协议违规 = 请求协议违规(chatMessages)
+      const 协议违规 = 请求协议违规(request.messages)
       if (协议违规 !== undefined) throw new Error(`请求协议自证失败（形状违反 provider 协议）：${协议违规}`)
-      const 发送消息 = 带断点 ? withCacheBreakpoint(chatMessages) : chatMessages
+      const 发送消息 = 带断点 ? withCacheBreakpoint(request.messages) : request.messages
       /**
        * 本轮请求的**墙钟起点**（GitHub issue #9）：从这里到「拿到完整响应」的毫秒数落进
        * `message/assistant.durationMs`。口径：**含**进程内重试与流式聚合，**不含**工具执行、
@@ -515,6 +519,14 @@ if (log.state.planMode) {
       const 请求起 = Date.now()
       /** 拿到响应的那一刻扣一次（`try` 内赋值、`try` 外的 emit 读它 ⇒ 声明在这里）。 */
       let 请求耗时Ms = 0
+      /**
+       * **当轮真发出去的那个模型**（唯一真源 = transport 回的 `servedModel`）：请求方声明的
+       * `request.model` 只是「要发哪个」，capacity 错后 `withModelFallback` 会换成链上的另一个。
+       * 日志模型身份 / 成本计价 / 断裂归因**三处共用这一个变量**——三处各写一份就会各自漂
+       * （2026-10-23 之前它们都按声明值记，fallback 一发生就全都记错）。
+       * 声明在 `try` 之外：成功路径（`try` 之后的 emit）也要用它。
+       */
+      let 实际模型 = request.model
       let response
       try {
         // 流式渲染路径（B2）：ctx.useStream → completeStream 逐块聚合 + onDelta 实时外发 assistant 文本；
@@ -537,6 +549,7 @@ if (log.state.planMode) {
         }
         // 耗时结算紧跟「拿到响应」之后：中间那些 append/累计也算进来就不是「模型有多慢」了
         请求耗时Ms = Date.now() - 请求起
+        实际模型 = response.servedModel ?? request.model
         // 预算：真实 usage 累计（spec/budget.md；与下面的估算器校准同源于 response.usage）
         if (ctx.budgetState && response.usage) {
           ctx.budgetState.tokens += response.usage.promptTokens + response.usage.completionTokens
@@ -549,7 +562,9 @@ if (log.state.planMode) {
           // 成本累计（spec/budget.md 演进 / G7-31）：与上面的 token 累计**同一处、同一份真 usage**。
           // 只有配了定价表且**这个模型有价**才算；模型无价时装配期已 fail loud（见 runner），
           // 中途切到无价模型则如实不计（边界见 spec）。
-          const price = ctx.pricing?.models[request.model]
+          // **按实际模型定价**（不是声明的那个）：A 无价、fallback 到有价的 B 时，按 A 查会把这一轮
+          // 记成「不计成本」；反过来 A 有价、B 无价则会把 B 的账按 A 的单价算 —— 两种都是错账。
+          const price = ctx.pricing?.models[实际模型]
           if (price !== undefined) {
             ctx.budgetState.cost = (ctx.budgetState.cost ?? 0) + usageCost(price, response.usage)
             ctx.budgetState.costCurrency = ctx.pricing?.currency
@@ -557,10 +572,16 @@ if (log.state.planMode) {
         }
         // 缓存断裂归因（G1-54/55/56）：**实测**命中真降才算断裂，指纹只当解释；紧随其后的
         // 压缩/回收是「我们自己造的下降」，如实标 `expected`（不是故障，但不能不说）。
-        const 缓存现在 = cacheBreakStateFor(sessionId)
-        const 实测 = measuredCacheBreak(缓存现在?.prevCacheRead, response.usage?.cachedTokens)
+        const 实测 = measuredCacheBreak(缓存态?.prevCacheRead, response.usage?.cachedTokens)
         if (实测 !== undefined) {
           const 预期 = expectedDropReason(log.snapshot())
+          // **transport 可能换过模型**（capacity 429/529 ⇒ 逐模型 fallback 重发）：那也是一次
+          // 「暖前缀不复用」，而且是最容易漏的一维——请求方声明的 model 与真发出去的 model 不同，
+          // 光看上面那份指纹永远看不出来（`servedModel` 是 transport 自己报的唯一真源）。
+          const 换过模型 =
+            实际模型 !== request.model
+              ? [{ field: 'model' as const, before: request.model, after: 实际模型, detail: 'capacity 错后 transport 逐模型重发，真发出去的是这个' }]
+              : []
           await log.append({
             sessionId,
             seq: log.nextSeq(),
@@ -568,14 +589,17 @@ if (log.state.planMode) {
             type: 'prompt/cache-break',
             // 事件里带 `ignorable: true`（纯遥测，不进 fold）：旧版读到它跳过即可（spec/session-lifecycle.md）
             ignorable: true,
-            findings: [...(缓存现在?.pendingFindings ?? [])],
+            findings: [...待解释, ...换过模型],
             measured: 实测,
-            ...(缓存现在?.sinceLastAssistantMs === undefined ? {} : { sinceLastAssistantMs: 缓存现在.sinceLastAssistantMs }),
+            ...(距上条assistantMs === undefined ? {} : { sinceLastAssistantMs: 距上条assistantMs }),
             ...(预期 === undefined ? {} : { expected: true, expectedReason: 预期 }),
             ...(上一条?.seq === undefined ? {} : { prevSystemSeq: 上一条.seq }),
           })
         }
-        recordCacheRead(sessionId, response.usage?.cachedTokens)
+        // **基线只在这里提交**（`G1-04` 自审 M4）：请求没发出去（插件抛错）、被 abort、或没拿到响应
+        // 的那一轮**不写基线** —— 否则下一轮是跟「一个没发出去的请求」比，归因对象错位。
+        // 指纹与命中由同一次提交更新 ⇒ 两个维度同源（都来自「上一次拿到实测的请求」）。
+        commitPromptFingerprint(sessionId, fingerprint, response.usage?.cachedTokens)
 
         // **每次请求报一行水位**（GitHub issue #2 后半，`spec/cli-structured-output.md`）：
         // 流式/结构化档下这一行就是宿主在 run 中途能拿到的唯一水位读数。三个数各有单一来源
@@ -673,8 +697,9 @@ if (log.state.planMode) {
           ts,
           type: 'message/assistant',
           content,
-          // 模型身份进日志（G8-30 第 1 段）：记**当轮实际发的 model**（含 before/request 改写）。
-          model: request.model,
+          // 模型身份进日志（G8-30 第 1 段）：记**当轮实际发的 model** —— 含 before/request 改写，
+          // 也含 transport 因 capacity 错做的 fallback（两者都走 `实际模型` 这一个来源）。
+          model: 实际模型,
           // 真实 usage 落日志（spec/session-event.md 演进节）：provider 未回则缺省不写
           ...(response.usage ? { usage: { ...response.usage } } : {}),
           // 耗时与上游 finish_reason（issue #9）：空串 = provider 没回，**不写**（不编 'stop'）
@@ -699,8 +724,8 @@ if (log.state.planMode) {
             : []),
           { type: 'text', text: response.content },
         ],
-        // 模型身份进日志（G8-30 第 1 段）：同工具轮，记当轮实际用的 model。
-        model: request.model,
+        // 模型身份进日志（G8-30 第 1 段）：同工具轮，记当轮实际用的 model（同上：实测模型优先）。
+        model: 实际模型,
         ...(response.usage ? { usage: { ...response.usage } } : {}),
         // 耗时与 finish_reason（issue #9）：与工具轮同口径。`length` 在这里意味着**正文被截断**
         // （此前这条是静默成功：宿主只看到「答完了」，看不出答案是半截）。

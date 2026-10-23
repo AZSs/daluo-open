@@ -189,6 +189,28 @@ describe('对照：执行面（决策点）确实可改 —— 二分不是「�
     expect(bodies.length).toBeGreaterThan(0)
     expect(bodies[0]!.model).toBe('改过的模型')
   })
+
+  it('★ before/request listener 改 messages ⇒ 真发出去的请求体里是改后的（不是被静默丢弃的原件）', async () => {
+    // 2026-10-23 修（`G1-04` 自审 M1 的真因）：此前 `request-step` 派发完决策点后仍用**派发前**的
+    // `chatMessages` 拼请求体 ⇒ 改 `model` 生效、改 `messages` **静默丢弃**。这个二分最误导的地方是
+    // 「请求不变式」那条判据恰好也在测 `request.messages`（它看得见分叉），于是分叉被拦下、却没人发现
+    // 「就算不拦，改的东西也发不出去」。
+    const ctx = newDecision()
+    ctx.on('before/request', (req) => ({
+      ...req,
+      messages: req.messages.map((m) => (m.role === 'user' ? { ...m, content: '插件改过的问法' } : m)),
+    }))
+    const bodies: Record<string, unknown>[] = []
+
+    const session = createAgentSession({ sessionId: 's1', llm: llmCapturing(bodies), decision: ctx })
+    const out = await session.run('问')
+
+    expect(out.reply).toBe('答')
+    const 发出去的 = bodies[0]!.messages as { role: string; content?: unknown }[]
+    const 用户话 = 发出去的.filter((m) => m.role === 'user').map((m) => String(m.content))
+    expect(用户话, '改后那份必须真的发出去').toContain('插件改过的问法')
+    expect(用户话, '原件不许再出现（否则是「两份都发了」）').not.toContain('问')
+  })
 })
 
 describe('结构闸：日志面只有「追加 + 读」', () => {

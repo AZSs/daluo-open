@@ -56,8 +56,6 @@ export interface CacheBreakFinding {
 
 export interface CacheBreakReport {
   findings: readonly CacheBreakFinding[]
-  /** 本次只是**追加**（历史变长、其余字段都没动）——不算断裂，暖前缀仍可复用。 */
-  appendOnly: boolean
 }
 
 /**
@@ -234,7 +232,7 @@ export function diffPromptFingerprints(prev: PromptFingerprint, next: PromptFing
   ) {
     findings.push({ field: 'history-rewritten', before: String(prev.messageCount), after: String(next.messageCount) })
   }
-  return { findings, appendOnly: findings.length === 0 && next.messageCount > prev.messageCount }
+  return { findings }
 }
 
 /** 逐工具指纹三段（`name:description:parameters` 各自的 hash）⇒ 说得出是哪一半变了。 */
@@ -289,15 +287,17 @@ function 描述一条(f: CacheBreakFinding): string {
  * 为什么不用日志推导：日志里有 system 正文与工具面的**整体**指纹（`prompt/system` 事件），
  * 但**没有每个工具的 schema**⇒ 跨进程只能说出「工具面变了」，说不出是哪个工具。
  * 进程内留一份才能点名。**代价如实说**：重启进程后第一次请求只建基线、不归因。
+ *
+ * **提交时机 = 拿到响应之后**（2026-10-23，`G1-04` 自审 M4）：此前在请求**发出前**就写基线，
+ * 于是「插件抛错 / abort / overflow 重试」那一轮也把指纹写进了基线 —— 它根本没发出（或没回来），
+ * 下一轮却是跟**它**比，归因对象错位；而 `prevCacheRead` 只在拿到响应时更新，
+ * 两个维度于是不同源（一个来自失败的轮次、一个来自上次有账的轮次）。现在两维同源：
+ * **都只来自「上一次拿到实测 usage 的请求」**。
  */
 export interface CacheBreakState {
   fingerprint: PromptFingerprint
   /** 上一轮 provider 真回的 `cachedTokens`（缺省 = 没回/首轮 ⇒ 无从比较，不报）。 */
   prevCacheRead?: number
-  /** 相对**再前一轮**指纹的差异 —— 收到 usage 后拿它当**解释**（G1-54：先量后解释）。 */
-  pendingFindings?: readonly CacheBreakFinding[]
-  /** 距上一条 assistant 消息的间隔（G1-55 时效维；预发送时算一次，收到 usage 时随事件落盘）。 */
-  sinceLastAssistantMs?: number
 }
 
 const baselines = new Map<string, CacheBreakState>()
@@ -309,18 +309,24 @@ export function cacheBreakStateFor(sessionId: string): CacheBreakState | undefin
   return baselines.get(sessionId)
 }
 
-export function rememberPromptFingerprint(
+/**
+ * **一次「拿到响应」之后**提交基线 —— 这是本表**唯一的写入口**。
+ *
+ * 为什么必须合成一个函数（2026-10-23，`G1-04` 自审 M4）：指纹与命中是**同一次响应**的两个维度。
+ * 拆成「记住指纹」「记命中」两个入口就有顺序依赖 —— 先记命中会因基线还不存在而静默丢掉首轮的数
+ * （`if (!cur) return`），于是第二轮永远测不出「真降」；先记指纹则会把**没拿到响应**的那一轮写进基线。
+ * 两个维度由一次提交同时更新 ⇒ 同源，且不存在「按错的顺序调」这种可能。
+ *
+ * `cachedTokens === undefined`（provider 没回该字段）⇒ 不写 `prevCacheRead`，**不猜**。
+ */
+export function commitPromptFingerprint(
   sessionId: string,
   fingerprint: PromptFingerprint,
-  opts?: { findings?: readonly CacheBreakFinding[]; sinceLastAssistantMs?: number },
+  cachedTokens: number | undefined,
 ): void {
-  const prev = baselines.get(sessionId)
   const next: CacheBreakState = {
     fingerprint,
-    // **上一轮的实测命中要跨轮保留**（否则每轮都从零开始比较，「真降」永远测不出来）
-    ...(prev?.prevCacheRead === undefined ? {} : { prevCacheRead: prev.prevCacheRead }),
-    ...(opts?.findings === undefined || opts.findings.length === 0 ? {} : { pendingFindings: opts.findings }),
-    ...(opts?.sinceLastAssistantMs === undefined ? {} : { sinceLastAssistantMs: opts.sinceLastAssistantMs }),
+    ...(cachedTokens === undefined ? {} : { prevCacheRead: cachedTokens }),
   }
   // 先删再插：让 Map 的插入序 = 最近使用序，淘汰时丢「最久没动过」的那个
   baselines.delete(sessionId)
@@ -330,14 +336,6 @@ export function rememberPromptFingerprint(
     if (oldest === undefined) break
     baselines.delete(oldest)
   }
-}
-
-/** 收到 usage 后记下这一轮的实测命中（供下一轮比较）。`undefined` = provider 没回 ⇒ 清掉（不猜）。 */
-export function recordCacheRead(sessionId: string, cachedTokens: number | undefined): void {
-  const cur = baselines.get(sessionId)
-  if (!cur) return
-  if (cachedTokens === undefined) delete cur.prevCacheRead
-  else cur.prevCacheRead = cachedTokens
 }
 
 /** 测试隔离用（模块级单例，同 background/sandbox 的既有做法）。 */
