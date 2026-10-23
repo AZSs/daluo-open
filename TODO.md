@@ -2079,10 +2079,17 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
   `baseline: 'created'`），或把主会话 pin 住，至少在 usage 上能说「哪些轮次未归因」。
   （2026-10-23 复核：「请求没发出去也写基线」那一半已随 M4 修掉，本条剩下的正是「**无**基线的轮次」；
   它要的是**读侧出口**，仍开着。）
-- [ ] **`ignorable` 事件的跳过回调全仓零接线**（G1-04 自审 L5）：`prompt/cache-break` 是第一个 ignorable
-  生产者，而各 restore 点（usage / server / ls）都只传 `onTruncated` ⇒ 降级读日志时「断裂归因整条消失且
-  无声」，与 `jsonl.ts` 的「不给回调就等于静默丢，本仓不允许」冲突。治法：接上回调并把
-  「跳过了 N 条本版本不认识的事件」如实报出来（顺带修 `server.ts` 那条「下标即 seq-1」的密度假设）。
+- [x] **`ignorable` 事件的跳过事实没有汇总视图出口**（G1-04 自审 L5）—— **已落（2026-10-23）**，
+  但**前提先被更正**：原文「全仓零接线」**不成立** —— 2026-10-13 第 9 批已把 `RunInput.onIgnored`
+  接到六个有用户当场看着的入口（`run.ts:393` / `chat.ts:192` / `tui/session.ts:259` /
+  `mcp-agent.ts:175` / `server.ts:1333` / `log.ts:210`）。实测覆盖 **6 / 47** 处 `EventLog.restore`；
+  真实缺口是「**汇总视图**那一侧没有出口」（`daluo ls` / `daluo usage` 没有"用户看着一行"的通道，
+  回调无处接）⇒ 跳过在汇总视图上无声。**落法**：跳过的事实**默认收集进返回值**
+  （`EventLog.ignored` + `ReplayResult.ignored`，必填、干净日志为空数组），回调降级为附加通道
+  （41 处不必逐个补）；两个只读命令印 `[ignored N: 类型]`（`formatIgnored` 单点定义，`ls.ts` 复用，
+  不写第二份表达式）。判据 core 2 + cli 2（各带干净日志正控），**变异 6/6 真红**（含「字段有、读侧不印」
+  那一层）。原文要求顺带修的 `server.ts`「下标即 seq-1」**前提已废** —— 它现在走 `log.nextSeq()`
+  （`server.ts:1983/2314`），P0-6 那轮就修了。详见 `spec/session-replay.md` 演进 2026-10-23。
 - [x] **`appendOnly` 是死字段**（G1-04 自审 L2）—— **已落（2026-10-23）：删掉**。`findings.length === 0`
   已表达同一信息（「什么都没变」），两份等价表达里留一份。
 - [x] ~~**`findings` 未约束非空**（G1-04 自审 L4）：schema 注释写「空数组不该出现」但没有 `.min(1)`

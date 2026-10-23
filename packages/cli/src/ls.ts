@@ -9,6 +9,8 @@ import { join } from 'node:path'
 import { isTextPart, replayFile, sessionTitleOf } from '@daluo/core/internal'
 import { 是会话日志名 } from '@daluo/core/internal'
 import { DerivedIndex } from '@daluo/core/internal'
+import type { IgnoredEventInfo } from '@daluo/core/internal'
+import { formatIgnored } from './usage.ts'
 import type { SessionMessage } from '@daluo/core'
 
 export interface SessionMeta {
@@ -94,7 +96,7 @@ export async function listSessions(
     }
     try {
       // 只读：走 replayFile——末行残行只**报**不**修**（此前 EventLog.restore 会截断 + 写修复账；spec/session-replay.md 决策 3）。
-      const { events, state, truncated } = await replayFile(path)
+      const { events, state, truncated, ignored } = await replayFile(path)
       const last = state.messages[state.messages.length - 1]
       const meta: SessionMeta = {
         file: name,
@@ -104,7 +106,7 @@ export async function listSessions(
         lastMessage: summarize(last),
         title: sessionTitleOf(state, events), // 同服务端口径：用户名字优先，否则首条用户消息派生
         archived: state.archived,
-        ...(state.forkedFrom !== undefined ? { forkedFrom: state.forkedFrom } : {}), ...(truncated !== undefined ? { truncated: true } : {}),
+        ...(state.forkedFrom !== undefined ? { forkedFrom: state.forkedFrom } : {}), ...(truncated !== undefined ? { truncated: true } : {}), ...(ignored.length > 0 ? { ignored } : {}),
       }
       待写回.push({ file: name, size, mtimeMs: lastActiveMs, payload: JSON.stringify(meta) })
       return meta
@@ -142,7 +144,10 @@ export async function printSessions(promise: Promise<SessionMeta[]>): Promise<vo
     const summary = m.lastMessage ? `  「${truncate(m.lastMessage, 60)}」` : ''
     const corrupt = m.corrupt ? '  [corrupt]' : ''
     const torn = m.truncated ? '  [torn-tail]' : ''
-    process.stdout.write(`${m.file}  ${title}${id}  ${m.events} 事件  ${when}${summary}${corrupt}${torn}\n`)
+    // 被跳过的「本版本不认识的」事件（`G1-04` 自审 L5）：跳过是对的，但列表必须让使用者看见「这份日志比代码新」。
+    // 标记文案由 `formatIgnored` 单点定义（`daluo usage` 与这里**同一份**表达式）。
+    const ignored = m.ignored !== undefined ? formatIgnored(m.ignored) : ''
+    process.stdout.write(`${m.file}  ${title}${id}  ${m.events} 事件  ${when}${summary}${corrupt}${torn}${ignored}\n`)
   }
   // 续跑指引（G5）：直接给出可复制的命令——`--resume` 可直接吃 basename（resolveResumeTarget 补前缀）
   const latest = metas.find((m) => !m.corrupt)
@@ -164,4 +169,10 @@ export async function printSessions(promise: Promise<SessionMeta[]>): Promise<vo
  */
 export interface SessionMeta {
   truncated?: boolean
+  /**
+   * 被跳过的「本版本不认识、但自己声明了 `ignorable: true`」的事件（`G1-04` 自审 L5）。
+   * 跳过是**正确**行为（不 fail loud），但「这份日志比代码新」必须在列表上看得见——否则
+   * 事件数与摘要会静默少算，而使用者会以为那就是全部。
+   */
+  ignored?: readonly IgnoredEventInfo[]
 }

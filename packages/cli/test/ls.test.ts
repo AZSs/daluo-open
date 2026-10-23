@@ -319,6 +319,37 @@ describe('损坏可见性：末行残行必须让使用者知道（G3-38 / spec/
     expect(lines.join('')).toContain('[torn-tail]')
   })
 
+  /**
+   * `G1-04` 自审 L5：`ignorable` 未知事件被跳过是**正确**的，但列表此前只报 `[torn-tail]`/`[corrupt]`，
+   * 「日志比代码新」在 `daluo ls` 上完全不可见（事件数静默少算）。
+   */
+  it('★ 跳过的 ignorable 未知事件 ⇒ 列表标 [ignored N: 类型]', async () => {
+    const dir = await tempDir()
+    const file = await seedSession(dir, 's-newer.jsonl', 's-newer', [{ user: 'hi' }], Date.now())
+    await appendFile(file, '{"sessionId":"s-newer","seq":99,"ts":"2026-10-10T00:00:00.000Z","type":"telemetry/heartbeat","beat":7,"ignorable":true}\n')
+
+    const [meta] = await listSessions(dir)
+    expect(meta?.corrupt).toBeUndefined() // 跳过 ≠ 损坏
+    expect(meta?.ignored).toHaveLength(1)
+    expect(meta?.ignored?.[0]).toMatchObject({ type: 'telemetry/heartbeat', seq: 99 })
+
+    const lines: string[] = []
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => { lines.push(String(chunk)); return true })
+    try {
+      await printSessions(listSessions(dir))
+    } finally {
+      vi.restoreAllMocks()
+    }
+    expect(lines.join('')).toContain('[ignored 1: telemetry/heartbeat]')
+  })
+
+  it('干净会话 ⇒ 列表不带 [ignored（标记不许常驻）', async () => {
+    const dir = await tempDir()
+    await seedSession(dir, 's-clean.jsonl', 's-clean', [{ user: 'hi' }], Date.now())
+    const [meta] = await listSessions(dir)
+    expect(meta?.ignored).toBeUndefined()
+  })
+
   it('干净会话 ⇒ 不带 truncated（不误报）', async () => {
     const dir = await tempDir()
     await seedSession(dir, 's-ok.jsonl', 's-ok', [{ user: 'hi' }], Date.now())

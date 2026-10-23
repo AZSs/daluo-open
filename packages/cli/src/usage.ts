@@ -11,7 +11,7 @@ import { join } from 'node:path'
 
 import { replayFile } from '@daluo/core/internal'
 import { 是会话日志名 } from '@daluo/core/internal'
-import { cacheDiagnosticsForEvents, costForEvents, estimateTokens, formatAmount, formatCacheBreaks, formatCacheDiagnostics, formatTokenMeasurement, loadSettingsSync, measureSessionTokens, pricingTableFrom, SETTING_PRICING_CURRENCY, SETTING_PRICING_MODELS, stringSetting, styleDriftForEvents, sumSideCalls, sumUsage, type CacheDiagnostics, type CostBreakdown, type PricingTable, type SideCallTotals, type TokenMeasurement, type UsageTotals } from '@daluo/core/internal'
+import { cacheDiagnosticsForEvents, costForEvents, estimateTokens, formatAmount, formatCacheBreaks, formatCacheDiagnostics, formatTokenMeasurement, loadSettingsSync, measureSessionTokens, pricingTableFrom, SETTING_PRICING_CURRENCY, SETTING_PRICING_MODELS, stringSetting, styleDriftForEvents, sumSideCalls, sumUsage, type CacheDiagnostics, type CostBreakdown, type IgnoredEventInfo, type PricingTable, type SideCallTotals, type TokenMeasurement, type UsageTotals } from '@daluo/core/internal'
 
 export interface UsageReport extends UsageTotals {
   /** logFile basename。 */
@@ -37,9 +37,9 @@ export interface UsageReport extends UsageTotals {
 /** 单文件用量（损坏 → corrupt 标注，全 0）。 */
 export async function usageForLog(logFile: string, file = logFile.split('/').pop() ?? logFile, pricing?: PricingTable): Promise<UsageReport> {
   try {
-    const { events, state, truncated } = await replayFile(logFile)
+    const { events, state, truncated, ignored } = await replayFile(logFile)
     // 只读：报末行残行但**不修文件**——此前用 EventLog.restore ⇒ 列个目录就改会话（spec/session-replay.md 决策 3）。
-    return { file, sessionId: state.sessionId, ...sumUsage(events), sideCalls: sumSideCalls(events), cacheDiagnostics: cacheDiagnosticsForEvents(events), styleDrift: styleDriftForEvents(events), tokens: measureSessionTokens(events, estimateTokens), ...(pricing !== undefined ? { cost: costForEvents(events, pricing) } : {}), ...(truncated !== undefined ? { truncated: true } : {}) }
+    return { file, sessionId: state.sessionId, ...sumUsage(events), sideCalls: sumSideCalls(events), cacheDiagnostics: cacheDiagnosticsForEvents(events), styleDrift: styleDriftForEvents(events), tokens: measureSessionTokens(events, estimateTokens), ...(pricing !== undefined ? { cost: costForEvents(events, pricing) } : {}), ...(truncated !== undefined ? { truncated: true } : {}), ...(ignored.length > 0 ? { ignored } : {}) }
   } catch {
     return {
       file,
@@ -82,7 +82,7 @@ export function renderUsage(reports: readonly UsageReport[]): string {
   let 旁路: SideCallTotals = { calls: 0, withUsage: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0 }
   for (const r of reports) {
     const 缺账 = r.withUsage < r.requests ? `  (${r.requests - r.withUsage} 轮无 usage 记录)` : ''
-    const note = r.corrupt ? '  [corrupt]' : `${缺账}${r.truncated ? '  [torn-tail]' : ''}`
+    const note = r.corrupt ? '  [corrupt]' : `${缺账}${r.truncated ? '  [torn-tail]' : ''}${r.ignored !== undefined ? formatIgnored(r.ignored) : ''}`
     // 缓存命中率（有账才显示）：prompt cache 是否生效的唯一观测面——agent 长会话里它直接决定成本
     const cache = r.cachedTokens !== undefined && r.promptTokens > 0
       ? `  cache ${r.cachedTokens} (${Math.round((r.cachedTokens / r.promptTokens) * 100)}%)`
@@ -173,9 +173,14 @@ export function pricingFromSettings(settingsFile: string): PricingTable | undefi
  * （本文件被 `usage.ts:1/37/39/61` 按行号引用 ⇒ 中部插行会让引用静默指错）。
  *
  * `truncated`：末行物理残行被忽略（`replayFile` 的 `truncated`）——用量照算但必须让使用者知道（标 `[torn-tail]`）。
+ *
+ * `ignored`（`G1-04` 自审 L5）：跳过的「本版本不认识、但自己声明了 `ignorable: true`」的事件。跳过是**正确**
+ * 行为（不 fail loud），但「这份日志里有本版本算不进去的账」直接决定用量/成本的**可信度**——不报出来，
+ * 使用者会把「算漏了」当成「没发生过」（标 `[ignored N: 类型]`）。与 `truncated` 同族，故并在这个分片里。
  */
 export interface UsageReport {
   truncated?: boolean
+  ignored?: readonly IgnoredEventInfo[]
 }
 
 /**
@@ -216,4 +221,10 @@ export interface UsageReport {
 function formatSideCalls(s: SideCallTotals): string {
   const 缺账 = s.withUsage < s.calls ? `（其中 ${s.calls - s.withUsage} 次没拿到 usage）` : ''
   return `旁路调用 ${s.calls} 次${缺账}  prompt ${s.promptTokens}  completion ${s.completionTokens}  合计 ${s.totalTokens} tokens`
+}
+
+/** `[ignored 2: telemetry/heartbeat]` —— 类型去重列出（同名多条只报一次），条数给真实的。 */
+export function formatIgnored(ignored: readonly IgnoredEventInfo[]): string {
+  const 类型 = [...new Set(ignored.map((i) => i.type))]
+  return `  [ignored ${ignored.length}: ${类型.join(' / ')}]`
 }
