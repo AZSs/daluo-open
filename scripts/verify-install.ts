@@ -12,7 +12,7 @@
  */
 import { execFileSync } from 'node:child_process'
 import { cleanEnv, runNpm } from './npm-run.ts'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -72,12 +72,49 @@ function main(): void {
     console.log('  安装（仓库外 consumer，依赖走 registry）…')
     runNpm(['install', '--no-audit', '--no-fund', '--package-lock=false', '--omit=optional'], consumerDir)
 
+    /**
+     * ⑤b 瘦装必须**真瘦**（GitHub issue #11）：`--omit=optional` 会被 npm 悄悄忽略（全局模式就是），
+     * 而那种失败**装得下来、跑得起来**——只是多 100M、且 linux 上照样要编译链。
+     * 不看文件在不在，「装包验证通过」会一直绿着骗人。
+     */
+    const 原生可选依赖 = ['node-pty', '@trycua/cua-driver'] as const
+    const 漏进来的 = 原生可选依赖.filter((名) =>
+      [join(consumerDir, 'node_modules', 名), join(consumerDir, 'node_modules', '@daluo', 'cli', 'node_modules', 名)].some((处) => existsSync(处)),
+    )
+    if (漏进来的.length > 0) {
+      throw new Error(`--omit=optional 没生效（${漏进来的.join('、')} 被装进来了）：瘦装的前提不成立`)
+    }
+
     // ⑥ 真跑 bin：证明装出来的命令能启动（ls 在空目录下输出提示文案）
     const installedBin = join(consumerDir, 'node_modules', ...manifest.name.split('/'), binPath)
     const lsOut = run(process.execPath, [installedBin, 'ls'], consumerDir)
     if (!lsOut.includes('无历史会话') && !lsOut.includes('.jsonl')) {
       throw new Error(`bin 启动异常，输出：${lsOut.slice(0, 200)}`)
     }
+    /**
+     * ⑥c **README 给的容器命令必须真成立**（issue #11）：`-g` 会忽略 `--omit=optional`，
+     * 所以文档改成了 `npm install --prefix <dir> … --omit=optional` + 用 `.bin/` 里的命令。
+     * 这条判据钉的就是那两条承诺：装出来**真瘦**、`.bin` 里的命令**真能跑**。
+     * （不在每次 CI 里再验一遍 `-g`：那要额外下载 130M，而「npm 全局忽略 omit」是外部事实，
+     *  记在 `spec/tech-stack.md` 的演进节里，npm 改行为时按那条注释回来复核。）
+     */
+    const 前缀目录 = mkdtempSync(join(tmpdir(), 'daluo-prefix-'))
+    try {
+      // 直接给 tarball（那个目录里没有 package.json，`npm install --prefix <空目录>` 会报 ENOENT）
+      runNpm(['install', '--prefix', 前缀目录, '--no-audit', '--no-fund', '--package-lock=false', '--omit=optional', tarballPath], 前缀目录)
+      const 前缀漏 = 原生可选依赖.filter((名) => existsSync(join(前缀目录, 'node_modules', 名)))
+      if (前缀漏.length > 0) throw new Error(`--prefix 瘦装没生效（${前缀漏.join('、')} 被装进来了）`)
+      const 命令 = join(前缀目录, 'node_modules', '.bin', process.platform === 'win32' ? 'daluo.cmd' : 'daluo')
+      if (!existsSync(命令)) throw new Error('--prefix 装完没有 .bin/daluo（README 的软链方案就落空了）')
+      const 前缀输出 = execFileSync(命令, ['ls'], { cwd: 前缀目录, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: cleanEnv() })
+      if (!前缀输出.includes('无历史会话') && !前缀输出.includes('.jsonl')) {
+        throw new Error(`--prefix + .bin 启动异常，输出：${前缀输出.slice(0, 200)}`)
+      }
+      console.log('  容器形态（--prefix + omit）：真瘦 + .bin/daluo 真跑')
+    } finally {
+      rmSync(前缀目录, { recursive: true, force: true })
+    }
+
     console.log(`✓ 装包验证通过：${manifest.name}@${manifest.version} 真装真跑（bin: ${binPath}）`)
   } finally {
     rmSync(packedDir, { recursive: true, force: true })

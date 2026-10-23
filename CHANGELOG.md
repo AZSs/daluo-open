@@ -5,6 +5,14 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **容器瘦装的文档纠错：`-g` 会忽略 `--omit=optional`**（GitHub issue #11）：`npm i -g @daluo/cli
+  --omit=optional` 在 npm 11 的全局模式下**不生效**——`node-pty` 照装（实测 cli 167M vs 本地瘦装 51M），
+  linux 上照样要编译链；本地模式（`--prefix`）才生效。README 与 `spec/tech-stack.md` 一律改成
+  `npm install --prefix <dir> @daluo/cli --omit=optional` + 软链，`verify:install` 补两条硬判据：
+  「瘦装必须真瘦」（`node-pty` / `@trycua` 不许出现在安装结果里）与「README 那条容器命令真成立」。
+
 ## [0.1.4] - 2026-10-23
 
 ### Added
@@ -36,7 +44,8 @@
   此前写进 `dependencies` ⇒ 每台机器装 `@daluo/cli` 都会连带装它们，而 `node-pty` 的预编译包只有
   darwin 与 win32，**linux 上必然走 node-gyp**（python + 编译链）——headless 容器就卡在这儿。
   现在：`npm i -g @daluo/cli` 行为不变（npm 默认仍装 optional）；只要不需要真 PTY 与 computer-use，
-  可以用 **`npm i -g @daluo/cli --omit=optional`** 完全绕开编译链。缺了它们产品照旧能跑
+  可以瘦装绕开编译链——**但 `-g` 会忽略 `--omit=optional`**（见下方 Unreleased 的修正），
+  容器里请用 `npm install --prefix <dir> @daluo/cli --omit=optional`（README 有整段）。缺了它们产品照旧能跑
   （终端面板降级成管道档、computer-use 报错指路），`daluo doctor` 新增第 ⑧ 项 `optional-deps`
   如实报告在不在（缺失是 `⚠`，不影响退出码）。
 

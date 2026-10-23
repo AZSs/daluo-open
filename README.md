@@ -16,12 +16,16 @@ npx @daluo/cli         # 或者不装，直接用
 **容器 / CI 里跑（不装原生依赖）**：
 
 ```bash
-npm i -g @daluo/cli --omit=optional
+# 不要写 `npm i -g @daluo/cli --omit=optional`：npm 11 的**全局模式会忽略 --omit**
+#（实测 11.17.0：node-pty 照样装进来，仍要编译链）。用 --prefix 走本地安装 + 软链：
+npm install --prefix /opt/daluo @daluo/cli --omit=optional --no-fund --no-audit
+ln -s /opt/daluo/node_modules/.bin/daluo /usr/local/bin/daluo
 ```
 
 `node-pty`（真 PTY）与 `@trycua/cua-driver`（computer-use）是**可选依赖**：前者在 linux 上没有预编译包，
-装它必然要走 node-gyp（python + 编译链）。`--omit=optional` 之后这两项缺席，代价是终端面板降级成
-管道档、computer-use 不可用，其余功能照常。注意 **npm 默认会装 optionalDependencies**，所以要显式带这个开关；
+装它必然要走 node-gyp（python + 编译链）。上面这条装出来约 51M（全局不带 omit 是 167M），这两项缺席的代价
+只是终端面板降级成管道档、computer-use 不可用，其余功能照常。两条要一起记住：**npm 默认会装
+optionalDependencies**，而 **`-g` 会忽略 `--omit=optional`** —— 想瘦就必须用 `--prefix`；
 `daluo doctor` 的第 ⑧ 项会如实报告它们在不在（缺失是 `⚠` 不是故障）。
 
 ## 作为 SDK 使用
