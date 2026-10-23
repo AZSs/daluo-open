@@ -43,6 +43,16 @@ export class EventLog {
    */
   private readonly onAppend?: (event: SessionEventType) => void
 
+  /**
+   * 恢复时**被跳过的**「本版本不认识、但自己声明了 `ignorable: true`」的事件（`G1-04` 自审 L5）。
+   *
+   * 为什么收在实例上而不是只走 `onIgnored` 回调：旧契约把「不静默丢」押在**调用方记得传回调**上，
+   * 实测 47 处 `EventLog.restore` 只有 6 处接了（有用户当场看着的入口接得齐，汇总视图那一侧没有）——
+   * 于是「日志比代码新」在 `daluo ls` / `daluo usage` / `lifecycle.ts` 这些读侧不可见。
+   * 现在**默认收集**，回调只是「想立刻处理」的附加通道。
+   */
+  readonly ignored: readonly IgnoredEventInfo[]
+
   private constructor(
     file: string,
     events: SessionEventType[],
@@ -50,6 +60,7 @@ export class EventLog {
     lastSeq: number,
     identity?: FileIdentity,
     onAppend?: (event: SessionEventType) => void,
+    ignored: readonly IgnoredEventInfo[] = [],
   ) {
     this.file = file
     this.events = events
@@ -57,6 +68,7 @@ export class EventLog {
     this.lastSeq = lastSeq
     this.identity = identity
     this.onAppend = onAppend
+    this.ignored = ignored
   }
 
   /** 空会话（events=[], current=emptySession()）；首个 append 须 seq 1。 */
@@ -80,7 +92,7 @@ export class EventLog {
     file: string,
     opts: {
       onTruncated?: (info: TornTailInfo) => void
-      /** 未知但标了 `ignorable` 的事件被跳过时的回调（P0-6）——不给就等于静默丢，本仓不允许。 */
+      /** 未知但标了 `ignorable` 的事件被跳过时的回调（P0-6）——**附加通道**：跳过的事实同时进 `log.ignored`。 */
       onIgnored?: (info: IgnoredEventInfo) => void
       /** 本次进程**新写入**的事件回调（见字段注释）；重放历史不触发。 */
       onAppend?: (event: SessionEventType) => void
@@ -91,17 +103,27 @@ export class EventLog {
     // 未登记则现造一份（不登记：各造各的，无共享即无串扰）。
     if (isMemoryLogRef(file)) return EventLog.inMemoryLogs.get(file) ?? EventLog.createInMemory(file, opts)
     let truncated: TornTailInfo | undefined
-    const { events, lastSeenSeq } = await loadEventsDetailed(file, {
+    // 跳过的事实由 `loadEventsDetailed` **默认收集**并随返回值给出（见字段注释）：这里只透传 + 冻结，
+    // 回调降级为附加通道（调用方想当场提示才传）。
+    const { events, lastSeenSeq, ignored } = await loadEventsDetailed(file, {
       onTruncated: (info) => {
         truncated = info
       },
-      ...(opts.onIgnored ? { onIgnored: opts.onIgnored } : {}),
+      ...(opts.onIgnored !== undefined ? { onIgnored: opts.onIgnored } : {}),
     })
     if (truncated) {
       await repairTornTailRecorded(file, truncated) // 截掉残行 + 留账（G8-25）；不静默
       opts.onTruncated?.(truncated)
     }
-    return new EventLog(file, events.map(deepFreeze), foldSession(events), lastSeenSeq, await fileIdentity(file), opts.onAppend)
+    return new EventLog(
+      file,
+      events.map(deepFreeze),
+      foldSession(events),
+      lastSeenSeq,
+      await fileIdentity(file),
+      opts.onAppend,
+      Object.freeze(ignored),
+    )
   }
 
   /** 当前 fold 态（进程内运行态，可丢弃；与全量重放等价的证明见测试）。 */

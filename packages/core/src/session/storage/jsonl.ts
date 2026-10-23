@@ -239,8 +239,8 @@ export interface LoadOptions {
   /** 截断发生时的回调（供上层提示/记录）。 */
   onTruncated?: (info: TornTailInfo) => void
   /**
-   * 未知但**标了 `ignorable: true`** 的事件被跳过时的回调（P0-6）。
-   * **必须给**（不给就等于静默丢事件——本仓禁止）——上层据此提示/记录。
+   * 未知但**标了 `ignorable: true`** 的事件被跳过时的回调（P0-6）——**附加通道**，不是唯一出路：
+   * 跳过的事实同时进 `loadEventsDetailed` 的返回值（`ignored`），所以「调用方忘了传回调」不再等于静默丢。
    */
   onIgnored?: (info: IgnoredEventInfo) => void
 }
@@ -311,14 +311,17 @@ export async function repairTornTail(file: string): Promise<void> {
 export async function loadEventsDetailed(
   file: string,
   opts: LoadOptions = {},
-): Promise<{ events: SessionEventType[]; lastSeenSeq: number; records: Record<string, unknown>[] }> {
+): Promise<{ events: SessionEventType[]; lastSeenSeq: number; records: Record<string, unknown>[]; ignored: IgnoredEventInfo[] }> {
   const tolerate = opts.tolerateTornTail ?? true
+  // 跳过的事实**默认收进返回值**（不只走 `onIgnored` 回调）：上层两个主干读入口直接透传它，
+  // 于是「调用方忘了传回调」不再等于静默丢（`G1-04` 自审 L5）。
+  const ignored: IgnoredEventInfo[] = []
   let text: string
   try {
     // 压缩件按后缀解压（`G3-42`）：编码与格式正交 —— 下面这套「格式」解析一个字不用改。
     text = await 读会话文本(file)
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { events: [], lastSeenSeq: 0, records: [] }
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { events: [], lastSeenSeq: 0, records: [], ignored: [] }
     throw error
   }
 
@@ -389,12 +392,9 @@ export async function loadEventsDetailed(
       const rawSeq = raw['seq']
       const seq = typeof rawSeq === 'number' && Number.isInteger(rawSeq) ? rawSeq : undefined
       if (raw['ignorable'] === true) {
-        opts.onIgnored?.({
-          file,
-          line: i + 1,
-          type: rawType,
-          ...(seq !== undefined ? { seq } : {}),
-        })
+        const 项 = { file, line: i + 1, type: rawType, ...(seq !== undefined ? { seq } : {}) }
+        ignored.push(项)
+        opts.onIgnored?.(项)
         if (seq !== undefined && seq > lastSeenSeq) lastSeenSeq = seq
         continue
       }
@@ -427,7 +427,7 @@ export async function loadEventsDetailed(
     events.push(parsed)
     records.push(raw)
   }
-  return { events, lastSeenSeq, records }
+  return { events, lastSeenSeq, records, ignored }
 }
 
 /** 读**原始记录**（与 `loadEventsDetailed` 同一套校验）：**复制语义**用（fork 前缀保字节）。
@@ -448,7 +448,7 @@ export async function loadEvents(file: string, opts: LoadOptions = {}): Promise<
 export interface TailReadOptions {
   /** 末行物理写一半（torn tail）被丢弃时的告知——与 `LoadOptions.onTruncated` 同形。 */
   onTruncated?: (info: TornTailInfo) => void
-  /** 未知但标了 `ignorable` 的事件被跳过时的告知（不给就等于静默丢，本仓不允许）。 */
+  /** 未知但标了 `ignorable` 的事件被跳过时的告知——**只经回调**（返回纯事件数组）；主干读入口不靠它（`EventLog.ignored` / `ReplayResult.ignored` 恒有）。当前生产零调用点（只有测试），将来有时先做成返回 `ignored`。 */
   onIgnored?: (info: IgnoredEventInfo) => void
 }
 

@@ -291,4 +291,26 @@ describe('如实报告：未知但标了 ignorable 的事件', () => {
     expect(seen).toEqual([{ file: logFile, line: 3, type: 'future/thing', seq: 2 }])
     expect(events.map((e) => e.seq)).toEqual([1])
   })
+
+  /**
+   * ★ 返回值里**默认**带上「跳过了几条」（`G1-04` 自审 L5）：只读诊断入口（`daluo usage` / `ls`）
+   * 此前一个回调都没传 ⇒ 「日志比代码新」在任何读侧都看不见，归因整条消失而看起来只是「没断过」。
+   */
+  it('★ 不传回调 ⇒ 返回值 `ignored` 里仍有那一条（读侧不必记得传回调）', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    const log = await EventLog.create(logFile)
+    await log.append(created(1))
+    await appendFile(
+      logFile,
+      '{"sessionId":"s1","seq":2,"ts":"2026-10-10T00:00:01.000Z","type":"future/thing","ignorable":true}\n',
+    )
+    const { events, ignored } = await replayFile(logFile)
+    expect(events.map((e) => e.seq)).toEqual([1])
+    expect(ignored).toEqual([{ file: logFile, line: 3, type: 'future/thing', seq: 2 }])
+    // 正控：干净日志 ⇒ 空（不是恒真判据）
+    const cleanFile = join(dir, 'clean.jsonl')
+    await (await EventLog.create(cleanFile)).append(created(1))
+    expect((await replayFile(cleanFile)).ignored).toEqual([])
+  })
 })

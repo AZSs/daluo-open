@@ -14,12 +14,24 @@ import type { SessionEvent } from './event/schema.ts'
 import type { FoldedSession } from './fold.ts'
 
 export interface ReplayResult {
-  /** 重放读出的事件（被跳过的 `ignorable` 事件不在内——如实报告走 `onIgnored`）。 */
+  /** 重放读出的事件（被跳过的 `ignorable` 事件不在内——如实报告见 `ignored`）。 */
   events: SessionEvent[]
   /** 全量投影 = `foldSession(events)`。 */
   state: FoldedSession
   /** 末行 torn tail 的如实报告。**只报不修**——这是与 `EventLog.restore` 的关键分野。 */
   truncated?: TornTailInfo
+  /**
+   * 被跳过的「本版本不认识、但自己声明了 `ignorable: true`」的事件——**恒有**（干净日志 = 空数组）。
+   *
+   * 为什么不是「调用方传 `onIgnored` 才收」：那是靠注释要求调用方记得传。实测（`G1-04` 自审 L5，
+   * 2026-10-23）47 处 `EventLog.restore` 里只有 6 处接了回调 —— 接上的是**有用户当场看着**的入口
+   * （`run` / `chat` / `tui` / `mcp-agent` / `server` / `log` 尾读），剩下 41 处（含 `daluo ls` /
+   * `daluo usage` 两个只读命令、`lifecycle.ts` 4 处、`server.ts` 的另外 16 处）跳过即无声。
+   * 后果不是少一条提示，而是「日志比代码新」在**汇总视图**上不可见 —— 例如断裂归因事件整条消失，
+   * `daluo usage` 上只表现为「这条会话没断过」。
+   * 现在跳过的事实**默认跟着返回值走**，回调只是「想立刻处理」的附加通道。
+   */
+  ignored: readonly IgnoredEventInfo[]
 }
 
 /**
@@ -38,7 +50,8 @@ export async function replayFile(
   opts: { onIgnored?: (info: IgnoredEventInfo) => void } = {},
 ): Promise<ReplayResult> {
   let truncated: TornTailInfo | undefined
-  const { events } = await loadEventsDetailed(file, {
+  // `ignored` 由 `loadEventsDetailed` **默认收集**（不只经 `onIgnored`）：这里只透传，回调是附加通道。
+  const { events, ignored } = await loadEventsDetailed(file, {
     onTruncated: (info) => {
       truncated = info
     },
@@ -48,6 +61,7 @@ export async function replayFile(
     events,
     state: foldSession(events),
     ...(truncated !== undefined ? { truncated } : {}),
+    ignored,
   }
 }
 

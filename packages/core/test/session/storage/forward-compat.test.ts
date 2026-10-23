@@ -72,6 +72,28 @@ describe('「日志比代码新」的方向感知（P0-6）', () => {
     expect(ignored[0]).toMatchObject({ type: 'telemetry/heartbeat', line: 3, seq: 2 })
   })
 
+  /**
+   * ★ **不给回调也不许静默丢**（`G1-04` 自审 L5）。
+   *
+   * 旧契约是「`onIgnored` 不给就等于静默丢，本仓不允许」—— 靠**注释**要求调用方记得传，
+   * 而全仓 20+ 个 `EventLog.restore` 调用点**一个都没传**（`usage` / `server` / `ls` 都只传 `onTruncated`）。
+   * 于是「日志比代码新」这件事在任何读侧都不可见：断裂归因整条消失，而 usage 上看起来只是「没断过」。
+   * 现在跳过的事实**默认收在实例上**（`log.ignored`），回调只是「想立刻处理」的附加通道。
+   */
+  it('★ 不传 `onIgnored` ⇒ 跳过的事实仍在 `log.ignored` 上（不许依赖调用方记得传）', async () => {
+    const file = join(await tempDir(), 'newer-no-callback.jsonl')
+    await writeFile(file, HEADER + created() + future(2, true) + user(3, '继续干活'), 'utf8')
+
+    const log = await EventLog.restore(file) // 注意：一个回调都不给
+
+    expect(log.ignored).toHaveLength(1)
+    expect(log.ignored[0]).toMatchObject({ type: 'telemetry/heartbeat', line: 3, seq: 2 })
+    // 正控：干净日志上它是空数组（不是「永远有一条」的恒真判据）
+    const clean = join(await tempDir(), 'clean.jsonl')
+    await writeFile(clean, HEADER + created() + user(2), 'utf8')
+    expect((await EventLog.restore(clean)).ignored).toEqual([])
+  })
+
   it('★ seq 空档不撞号：跳过 ignorable 后 nextSeq 用「见过的最大 seq」，后续 append 与再读都正常', async () => {
     const file = join(await tempDir(), 'gap.jsonl')
     await writeFile(file, HEADER + created() + future(2, true) + user(3, '问'), 'utf8')

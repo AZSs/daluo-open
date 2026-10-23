@@ -213,6 +213,33 @@ describe('损坏可见性：末行残行必须让使用者知道（G3-38 / spec/
     expect((await usageForLog(file, 'clean.jsonl')).truncated).toBeUndefined()
   })
 
+  /**
+   * `G1-04` 自审 L5：跳过 `ignorable` 未知事件是**正确**行为，但读侧此前**零出口**——
+   * 用量会静默少算，而使用者以为那就是全部。这条钉两件事：① 报告里有明细；② 渲染出标记。
+   */
+  it('★ 日志里有 ignorable 的未知事件 ⇒ 打印 [ignored N: 类型]（跳过是对的，但必须让人看见）', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'newer.jsonl')
+    await seedLog(file, { promptTokens: 100, completionTokens: 20 })
+    await appendFile(file, '{"sessionId":"s1","seq":5,"ts":"2026-09-14T00:00:04.000Z","type":"telemetry/heartbeat","beat":7,"ignorable":true}\n')
+
+    const r = await usageForLog(file, 'newer.jsonl')
+    expect(r.corrupt).toBeUndefined() // 跳过 ≠ 损坏：用量照算
+    expect(r.ignored).toEqual([{ file, line: 6, type: 'telemetry/heartbeat', seq: 5 }])
+    const out = renderUsage([r])
+    expect(out).toContain('[ignored 1: telemetry/heartbeat]')
+    expect(out).toContain('prompt 100') // 正控：账照算，标记不是「整份作废」
+  })
+
+  it('干净会话 ⇒ 不带 ignored（标记不许常驻）', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'clean2.jsonl')
+    await seedLog(file, { promptTokens: 100, completionTokens: 20 })
+    const r = await usageForLog(file, 'clean2.jsonl')
+    expect(r.ignored).toBeUndefined()
+    expect(renderUsage([r])).not.toContain('[ignored')
+  })
+
   it('★ 既有语义不回退：throw 类损坏仍印 [corrupt]（新增的 torn-tail 出口不许顶掉它）', async () => {
     const dir = await tempDir()
     const file = join(dir, 'broken.jsonl')
