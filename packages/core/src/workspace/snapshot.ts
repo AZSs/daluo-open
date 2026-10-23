@@ -22,7 +22,7 @@ import { execFile } from 'node:child_process'
 import { mkdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { shadowGitDirOf } from '../session/project-paths.ts'
+import { resolveSnapshotDir, shadowGitDirOf } from '../session/project-paths.ts'
 import { byKey } from './keyed-serial.ts'
 import { directoryBytes } from './dir-size.ts'
 
@@ -50,6 +50,14 @@ export interface CheckpointInfo {
   ts: string
   label: string
   /**
+   * 这个快照相对**上一个快照**改动的文件数（GitHub issue #8 的第 3 项：宿主需要一个机器可读的
+   * 「这次打了什么」）。只在 `listCheckpoints({ withFiles: true })` 时给——算它要额外的 git 输出解析，
+   * 而人读的 `rewind ls` 不需要（`files` 少给 ≠ 猜 `0`：字段缺着就是没量）。
+   *
+   * 口径：`git log --numstat` 的行数（二进制文件也算一行）；根快照按 `--root` 语义是全部入树文件。
+   */
+  files?: number
+  /**
    * 这个快照**对应会话的哪一刻**（`G3-14`：消息级 revert 的前置）——由 label 的 `#seq=<n>` 后缀解析。
    *
    * 旧快照（本片之前打的）**没有这个后缀** ⇒ `undefined`，**零迁移**（照读、照列，只是说不出位置）。
@@ -72,6 +80,19 @@ export function checkpointLabelWithSeq(label: string, seq: number): string {
 export function checkpointSeqOf(label: string): number | undefined {
   const m = /(?:^|\s)#seq=(\d+)\s*$/.exec(label)
   return m === null ? undefined : Number(m[1])
+}
+
+/**
+ * label 的**展示形态**：去掉会话位置后缀（`seq` 已经是独立字段，展示时别把同一件事打两遍）。
+ *
+ * 剥的规则与 `checkpointSeqOf` 是**同一个锚**（都认 `#seq=<n>` 结尾）：判据里有一条把两者对齐
+ * （`checkpointLabelOf('x  #seq=3') === 'x'` 且 `checkpointSeqOf` 仍解出 3），否则一处改了另一处不跟，
+ * 就会出现「解得出位置、但列表里那串后缀抹不掉」的半修状态。
+ */
+export function checkpointLabelOf(label: string): string {
+  // 后缀前**至少一个空白**（与 `checkpointSeqOf` 同锚）：不带空白时 `\s*` 会少剥一个空格，
+  // 留下 `'cp1 '` 这种尾随空白的标签——判据里那条 `toEqual(['cp2','cp1'])` 当场抓过。
+  return label.replace(/\s+#seq=\d+\s*$/, '')
 }
 
 export interface RestoreResult {
@@ -115,10 +136,21 @@ async function runGit(args: readonly string[], opts: { cwd: string; env?: NodeJS
   })
 }
 
+/**
+ * 影子仓库目录（`DALUO_SNAPSHOT_DIR` 可把它挪到 workspace 之外，GitHub issue #8）。
+ *
+ * `env` 缺省走**进程环境**：与下面那些 git 调用「不给 `env` 就继承进程环境」是同一个口径——
+ * 不能出现「git 用进程 env、目录却不看它」这种半截行为。**不读项目 `.env`**（理由见
+ * `project-paths.ts` 的 `resolveSnapshotDir`）。
+ */
+function 影子目录(cwd: string, env?: NodeJS.ProcessEnv): string {
+  return shadowGitDirOf(cwd, resolveSnapshotDir(env ?? process.env))
+}
+
 /** 影子仓库的公共前缀（所有 git 调用都走它，防某处漏加而落到用户 `.git`）。 */
-function shadowArgs(cwd: string, rest: readonly string[]): string[] {
+function shadowArgs(cwd: string, env: NodeJS.ProcessEnv | undefined, rest: readonly string[]): string[] {
   return [
-    `--git-dir=${shadowGitDirOf(cwd)}`,
+    `--git-dir=${影子目录(cwd, env)}`,
     `--work-tree=${cwd}`,
     // 身份与环境隔离：不读用户 git config 的 hook/签名，也不因缺 user.name 而失败
     '-c', 'user.name=daluo',
@@ -132,11 +164,11 @@ function shadowArgs(cwd: string, rest: readonly string[]): string[] {
 /** 懒建影子仓库。`git init` **幂等**（已存在时只打印 Reinitialized），故不必先探——少一次 git 往返。 */
 async function ensureShadowRepo(cwd: string, env?: NodeJS.ProcessEnv): Promise<string | undefined> {
   try {
-    await mkdir(shadowGitDirOf(cwd), { recursive: true })
+    await mkdir(影子目录(cwd, env), { recursive: true })
   } catch (error) {
     return `无法创建影子仓库目录：${error instanceof Error ? error.message : String(error)}`
   }
-  const init = await runGit([`--git-dir=${shadowGitDirOf(cwd)}`, 'init', '--quiet'], { cwd, ...(env ? { env } : {}) })
+  const init = await runGit([`--git-dir=${影子目录(cwd, env)}`, 'init', '--quiet'], { cwd, ...(env ? { env } : {}) })
   return init.ok ? undefined : `git init 失败：${init.stderr.trim()}`
 }
 
@@ -176,7 +208,7 @@ async function createCheckpointLocked(input: {
   // 先看这一批候选文件的大小（`ls-files -o -m` 拿未跟踪 + 已改；`--exclude-standard` 尊重用户 .gitignore）
   const scope = input.paths === undefined || input.paths.length === 0 ? ['.'] : [...input.paths]
   const listed = await runGit(
-    shadowArgs(cwd, ['ls-files', '-o', '-m', '-z', '--exclude-standard', '--', ...scope, ':(exclude).daluo']),
+    shadowArgs(cwd, env, ['ls-files', '-o', '-m', '-z', '--exclude-standard', '--', ...scope, ':(exclude).daluo']),
     { cwd, ...(env ? { env } : {}) },
   )
   if (!listed.ok) return { ok: false, reason: `遍历文件失败：${listed.stderr.trim()}` }
@@ -193,19 +225,19 @@ async function createCheckpointLocked(input: {
 
   // 排除项写进 pathspec（大文件 + `.daluo/` 自身——否则影子仓库会把自己也纳进去，无限膨胀）
   const excludes = [...oversize.map((p) => `:(exclude)${p}`), ':(exclude).daluo']
-  const add = await runGit(shadowArgs(cwd, ['add', '-A', '--', ...scope, ...excludes]), { cwd, ...(env ? { env } : {}) })
+  const add = await runGit(shadowArgs(cwd, env, ['add', '-A', '--', ...scope, ...excludes]), { cwd, ...(env ? { env } : {}) })
   if (!add.ok) return { ok: false, reason: `git add 失败：${add.stderr.trim()}`, ...(skipped.length ? { skipped } : {}) }
 
-  const staged = await runGit(shadowArgs(cwd, ['diff', '--cached', '--name-only', '-z']), { cwd, ...(env ? { env } : {}) })
+  const staged = await runGit(shadowArgs(cwd, env, ['diff', '--cached', '--name-only', '-z']), { cwd, ...(env ? { env } : {}) })
   if (!staged.ok) return { ok: false, reason: `git diff 失败：${staged.stderr.trim()}`, ...(skipped.length ? { skipped } : {}) }
   const stagedFiles = staged.stdout.split('\0').filter((p) => p !== '')
   if (stagedFiles.length === 0) {
     return { ok: true, unchanged: true, files: 0, ...(skipped.length ? { skipped } : {}) }
   }
 
-  const commit = await runGit(shadowArgs(cwd, ['commit', '--quiet', '-m', label]), { cwd, ...(env ? { env } : {}) })
+  const commit = await runGit(shadowArgs(cwd, env, ['commit', '--quiet', '-m', label]), { cwd, ...(env ? { env } : {}) })
   if (!commit.ok) return { ok: false, reason: `git commit 失败：${commit.stderr.trim()}`, ...(skipped.length ? { skipped } : {}) }
-  const hash = await runGit(shadowArgs(cwd, ['rev-parse', 'HEAD']), { cwd, ...(env ? { env } : {}) })
+  const hash = await runGit(shadowArgs(cwd, env, ['rev-parse', 'HEAD']), { cwd, ...(env ? { env } : {}) })
   return {
     ok: true,
     ...(hash.ok ? { checkpoint: hash.stdout.trim() } : {}),
@@ -236,7 +268,7 @@ export interface SnapshotCost {
 export async function snapshotCost(input: { cwd: string; env?: NodeJS.ProcessEnv }): Promise<SnapshotCost> {
   const { cwd } = input
   const env = input.env
-  const shadow = shadowGitDirOf(cwd)
+  const shadow = 影子目录(cwd, env)
   const count = await runGit(
     [`--git-dir=${shadow}`, 'rev-list', '--count', 'HEAD'],
     { cwd, ...(env ? { env } : {}) },
@@ -259,29 +291,53 @@ async function fileSizeBytes(path: string): Promise<number | undefined> {
   }
 }
 
-/** 列快照（新 → 旧）。仓库不存在/不可用 → `ok:false`（**不抛**）。 */
+/**
+ * 列快照（新 → 旧）。仓库不存在/不可用 → `ok:false`（**不抛**）。
+ *
+ * `dir` 总是回影子仓库的绝对路径：配了 `DALUO_SNAPSHOT_DIR` 之后它**不再**是
+ * `<cwd>/.daluo/snapshots/shadow.git`，宿主得知道该去哪个卷上取（issue #8）。
+ */
 export async function listCheckpoints(input: {
   cwd: string
   limit?: number
   env?: NodeJS.ProcessEnv
-}): Promise<{ ok: boolean; checkpoints: CheckpointInfo[]; reason?: string }> {
+  /** 额外算每个快照的改动文件数（宿主面用；人读的 `rewind ls` 不开）。 */
+  withFiles?: boolean
+}): Promise<{ ok: boolean; checkpoints: CheckpointInfo[]; dir: string; reason?: string }> {
   const { cwd, env } = input
+  const dir = 影子目录(cwd, env)
   const limit = input.limit ?? 50
+  const withFiles = input.withFiles === true
+  /**
+   * 一次 git 往返拿全部（「每个快照再跑一次 diff-tree」在 50 条时就是 50 次进程，宿主轮询会疼）。
+   * `--numstat` 的输出与 `--format` 交错：每条快照前一行是 `\x01` 开头的头，其余非空行是文件行。
+   */
+  // `\x01` 前缀**两种档都加**：解析是一个循环，头行与文件行只靠它区分——第一版只给
+  // withFiles 档加前缀，于是普通档的每一行都被当成「文件行」丢掉，列表恒空（判据当场抓住）。
   const log = await runGit(
-    shadowArgs(cwd, ['log', `-n${limit}`, '--format=%H%x09%cI%x09%s']),
+    shadowArgs(cwd, env, [
+      'log', `-n${limit}`,
+      ...(withFiles ? ['--numstat'] : []),
+      '--format=%x01%H%x09%cI%x09%s',
+    ]),
     { cwd, ...(env ? { env } : {}) },
   )
-  if (!log.ok) return { ok: false, checkpoints: [], reason: log.stderr.trim() || '无快照或 git 不可用' }
-  const checkpoints = log.stdout
-    .split('\n')
-    .filter((l) => l.trim() !== '')
-    .map((line) => {
-      const [hash = '', ts = '', ...rest] = line.split('\t')
+  if (!log.ok) return { ok: false, checkpoints: [], dir, reason: log.stderr.trim() || '无快照或 git 不可用' }
+  const checkpoints: CheckpointInfo[] = []
+  for (const line of log.stdout.split('\n')) {
+    if (line.trim() === '') continue
+    if (line.startsWith('\x01')) {
+      const [hash = '', ts = '', ...rest] = line.slice(1).split('\t')
       const label = rest.join('\t')
       const seq = checkpointSeqOf(label)
-      return { hash, ts, label, ...(seq !== undefined ? { seq } : {}) }
-    })
-  return { ok: true, checkpoints }
+      checkpoints.push({ hash, ts, label, ...(seq !== undefined ? { seq } : {}), ...(withFiles ? { files: 0 } : {}) })
+      continue
+    }
+    // 文件行（`12\t0\tpath` 或 `-\t-\t附件`）：只数行数，**不改**已 push 的条目引用
+    const 当前 = checkpoints[checkpoints.length - 1]
+    if (withFiles && 当前 !== undefined) 当前.files = (当前.files ?? 0) + 1
+  }
+  return { ok: true, checkpoints, dir }
 }
 
 /**
@@ -299,7 +355,7 @@ async function restoreCheckpointLocked(input: {
   const { cwd, checkpoint, env } = input
   const target = input.path === undefined || input.path === '' ? '.' : input.path
   const out = await runGit(
-    shadowArgs(cwd, ['checkout', checkpoint, '--', target]),
+    shadowArgs(cwd, env, ['checkout', checkpoint, '--', target]),
     { cwd, ...(env ? { env } : {}) },
   )
   return out.ok
@@ -314,7 +370,7 @@ async function restoreCheckpointLocked(input: {
  * 取舍（排队 vs 拒绝、键为什么是影子仓库路径、进程内边界）见 `keyed-serial.ts` 的说明。
  */
 export function createCheckpoint(input: Parameters<typeof createCheckpointLocked>[0]): Promise<CheckpointResult> {
-  return byKey(shadowGitDirOf(input.cwd), () => createCheckpointLocked(input))
+  return byKey(影子目录(input.cwd, input.env), () => createCheckpointLocked(input))
 }
 
 /**
@@ -325,5 +381,5 @@ export function createCheckpoint(input: Parameters<typeof createCheckpointLocked
  * 或一次 `ok:false`（如实报出，不出声也不算丢东西）。
  */
 export function restoreCheckpoint(input: Parameters<typeof restoreCheckpointLocked>[0]): Promise<RestoreResult> {
-  return byKey(shadowGitDirOf(input.cwd), () => restoreCheckpointLocked(input))
+  return byKey(影子目录(input.cwd, input.env), () => restoreCheckpointLocked(input))
 }

@@ -11,6 +11,17 @@
   墙钟耗时（含重试，不含工具执行），宿主据此能回答「哪一轮慢」，不必再拿相邻事件的 `ts` 相减；
   后者是上游 `finish_reason` 原样（`stop` / `tool_calls` / `length` / …），`length` 是「输出被截断」
   的唯一直接信号。两者都是可选字段，旧日志缺了照读；`--debug` 的调试行也带上它们。
+- **`daluo rewind ls --json`**（GitHub issue #8）：单行 JSON，
+  `{ok, dir, total:{checkpoints,bytes}, snapshots:[{hash,at,label,seq?,files?}]}`——面板/脚本不必再
+  解析人话。`files` 是「这个快照相对上一个改了几个文件」，`label` 已剥掉内部的 `#seq=` 后缀
+  （会话位置单独在 `seq` 里）。
+- **`daluo rewind --snapshot-dir <dir>`**（issue #8）：把影子仓库挪到别处（大仓 / 小盘）。
+  **只认命令行与进程环境变量**（`DALUO_SNAPSHOT_DIR`），**不读项目 `.env`**——否则克隆一个
+  不信任的仓库就能让快照写到你指定的任何目录；外部落点按 `<workspace 名>-<路径 hash 前 8>` 分子目录，
+  两个项目共用一个根也不会互相覆盖。相对路径按当前目录解析。
+- **`@daluo/core` 策展面新增 `listCheckpoints` / `snapshotCost`**（issue #8）：宿主能读「能回到哪、
+  占了多少」。**只给读**：打点与回退仍在 `@daluo/core/internal`——写路径摆上契约会诱使嵌入方自己打点，
+  与「改文件之前自动打点」的单点真相打架。
 
 ### Changed
 

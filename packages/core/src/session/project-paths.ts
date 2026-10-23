@@ -7,8 +7,9 @@
  * 于是 HTTP 下的 recall 少一半；索引也没认 `DALUO_SEARCH_INDEX` 开关）。
  * 本模块由 `packages/cli/src/cli-shared.ts` 转出以兼容既有调用方。
  */
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, isAbsolute, join } from 'node:path'
 
 import { userConfigDir } from './user-config.ts'
 
@@ -160,12 +161,46 @@ export function toolResultsDirOf(cwd: string, opts: PathOpts = {}): string {
 }
 
 /**
+ * 影子仓库的**外部落点**（`DALUO_SNAPSHOT_DIR`，GitHub issue #8）：给宿主把快照放到 workspace 之外
+ * （挂一个卷进去，沙箱销毁不影响快照）。空串 / 未设 ⇒ `undefined`（落回 `.daluo/snapshots/`，现状不变）。
+ *
+ * **只读进程环境，不读项目 `.env`**（与 `DALUO_LLM_*` 那套不同，这是刻意的）：这个变量决定
+ * **往哪儿写盘**，若能被仓库内容（`.env` 是仓库文件）指定，克隆一个不信任的仓库跑一次 agent 就能让
+ * 快照落进 `~/.ssh` 或别处的 `.git/hooks`。落点属于「环境事实」，只能由跑它的人给。
+ */
+export const SNAPSHOT_DIR_ENV = 'DALUO_SNAPSHOT_DIR'
+
+export function resolveSnapshotDir(env: NodeJS.ProcessEnv | Record<string, string | undefined>): string | undefined {
+  const raw = (env[SNAPSHOT_DIR_ENV] ?? '').trim()
+  return raw === '' ? undefined : raw
+}
+
+/**
+ * workspace 的稳定短名（外部落点下按它分子目录）：`<目录名>-<路径 sha1 前 8>`。
+ *
+ * 为什么必须分子目录（而不是所有 workspace 共用一个 `shadow.git`）：影子仓库是**一个** git 仓库
+ * （index + HEAD 是共享状态），两个 workspace 共用就等于互相覆盖对方的快照。
+ * 名字里带 basename 是为了人能看懂（`daluo-repo-1a2b3c4d/shadow.git` 大致知道是谁）。
+ */
+export function workspaceKeyOf(cwd: string): string {
+  const 绝对 = isAbsolute(cwd) ? cwd : join(process.cwd(), cwd)
+  const 名 = basename(绝对).replace(/[^\w.-]+/g, '-') || 'workspace'
+  return `${名}-${createHash('sha1').update(绝对).digest('hex').slice(0, 8)}`
+}
+
+/**
  * 文件态快照的**影子仓库**（`spec/workspace-rewind.md`；P0-8）：独立 `--git-dir`，
  * 与 sessions/tool-results 同族落在 `.daluo/` 下——**绝不碰用户的 `.git`**。
  * 不 mkdir：仓库由 `ensureShadowRepo` 懒建（读侧调用（list）不该因为「看一眼」就把目录建出来）。
+ *
+ * `snapshotDir` 给了（`DALUO_SNAPSHOT_DIR`）⇒ 落到 `<snapshotDir>/<workspaceKeyOf(cwd)>/shadow.git`；
+ * **相对路径按 cwd 解析**（不按进程 cwd：宿主给个 `../snapshots` 时，它想指的是「这个 workspace 的上级」，
+ * 而进程 cwd 与 workspace 根在多 workspace 的服务里不是一回事）。
  */
-export function shadowGitDirOf(cwd: string): string {
-  return join(cwd, '.daluo', 'snapshots', 'shadow.git')
+export function shadowGitDirOf(cwd: string, snapshotDir?: string): string {
+  if (snapshotDir === undefined || snapshotDir === '') return join(cwd, '.daluo', 'snapshots', 'shadow.git')
+  const 根 = isAbsolute(snapshotDir) ? snapshotDir : join(cwd, snapshotDir)
+  return join(根, workspaceKeyOf(cwd), 'shadow.git')
 }
 
 /**

@@ -67,6 +67,13 @@ export type { IgnoredEventInfo, LoadOptions, RepairNote, TornTailInfo } from './
 // 用户可见的数据落点，属契约（消费者要知道去哪读会话/记忆/产物）。
 export { daluoDirOf, globalMemoryFile, makeNewSessionLogFile, projectMemoryFile, resolveSessionIndex, restoreMemoryStores, sessionIndexFileOf, sessionsDirOf, toolResultsDirOf } from './session/project-paths.ts'
 
+// ── 文件时间线 / 快照（spec/workspace-rewind.md） ──
+// 宿主面只给**读**（GitHub issue #8）：列快照 + 报磁盘代价，供面板/状态栏显示「能回到哪、占了多少」。
+// **打点与回退不给**：打点由 dispatch 在每次改文件前自动做（单点真相），回退是 `daluo rewind to`
+// 的用户动作——摆上契约会诱使嵌入方自己打点，与那条自动路打架。
+export { listCheckpoints, snapshotCost } from './workspace/snapshot.ts'
+export type { CheckpointInfo, SnapshotCost } from './workspace/snapshot.ts'
+
 // ── 运行一次会话 ──
 // 嵌入 daluo 的最小面：runner + LLM 客户端与配置 + 结束原因。
 // `assembleSystemPrompt` 在列：自建循环（用下面的 Scheduler/createRequestStep）必须能拿到同一份系统提示词，
