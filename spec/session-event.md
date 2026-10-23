@@ -689,3 +689,41 @@ telemetry 的两个 schema 退化成 `any` ⇒ 联合收窄全场失效（全仓
 一次请求一条 report / 两次请求两条（含真实 tool 往返）/ 无预算时不带 `window`+`threshold` 但带 `tokens` /
 真子进程：流里最后一条 report 与 `result` 的 `context_tokens`、`context_window` 逐字相同。
 **变异**：`tokens` 改成字符估算（与 `result` 不同源）⇒ e2e 红；`compactions` 恒带（含 0）⇒ 单测红。
+
+### 2026-10-23：`message/assistant` 加 `durationMs` 与 `finishReason`（GitHub issue #9）
+
+**缺口**：宿主要答两件事，都缺数据——①「这轮为什么慢」（此前只能拿相邻事件的 `ts` 相减，跨一次工具
+往返就把工具耗时算进模型账上，误差很大）；②「输出是不是被截断」（`finish_reason=length` 是**唯一直接
+信号**，而我们此前没落它，于是「坏 JSON」分不清是采样抖动还是被切断，见 `spec/llm-errors.md` 的
+`truncated` 档）。
+
+**两个字段的口径（这是本条最要紧的部分，读侧会直接拿它做报表）**：
+- `durationMs`：从「开始发请求」到「拿到完整响应」的墙钟毫秒。**含**进程内重试与流式聚合，
+  **不含**工具执行，也不含压缩 / 指纹 / 契约检查那些本地步骤（那些在计时起点之前）。
+  为什么含重试：宿主问的是「这一轮模型有多慢」，重试也是这一轮的耗时。
+  它**恒写**（我们总能量到），与 `usage` 的「provider 没回就不写」不同源。
+- `finishReason`：上游 `choices[0].finish_reason` **原样**（不归一成枚举：各家有 `end_turn` /
+  `stop_sequence` 这些不同取值，本仓不猜）。provider 没回（空串）⇒ **不写这个键**，
+  不编 `stop`（「没拿到」与「拿到了 stop」是两回事，同 `usage` 的口径）。
+
+**纯描述**：不参与 fold、不进回传（与 `model` 同款），旧日志缺它们照读 ⇒ 不抬日志格式版本头。
+
+**判据（4 处）**：
+①`packages/core/test/agent/assistant-timing.test.ts`：真跑两轮，**每条**都有 `durationMs`，
+且**下界来自测试自己注入的 120ms 延迟**（「恒 0 也过」的判据等于没判）；`finishReason` 的取值
+来自喂给 mock 的响应体 ⇒ `tool_calls` 与 `stop` 两种都要出现（否则常量也能过）。
+②阴性对照：provider 不回 `finish_reason` ⇒ 事件里**没有这个键**，`durationMs` 仍在。
+③`--debug` 的调试行带 `duration …ms` 与 `finish …`（issue 明确要求）。
+④**真子进程** e2e（`structured-output-e2e` 的 stream-json 面）：事件行里 `durationMs > 0`、
+两种 `finishReason` 都出现过——判的是**对外可观测面**，不是内部对象。
+
+**变异 3/3 真红**：①耗时恒 0（`请求耗时Ms = 0`）⇒ ①红；②`finishReason` 空串时编成 `stop` ⇒ ②红；
+③`debugLine` 删掉两个新字段 ⇒ ③红。
+
+**顺带的结构调整（账本 note 兑现）**：`schema.ts` 又顶在 ceiling 上，而这次的字段必须加在
+`message/assistant` 里 ⇒ 按前两条 note 的指示**拆子模块**：新增 `session/event/schema-assistant.ts`
+（`ContentPartSchema` 那一族 + `LlmUsageSchema` + `MessageAssistantSchema`，98 行）。
+边界按**依赖方向**选——这三块只依赖 `z` 与 `BaseEventSchema`，不依赖 `schema.ts` ⇒ 单向、无循环；
+`schema.ts` 仍是 `SessionEvent` 联合的**唯一登记处**，对外导出面一个字不变（`import` 与
+`export … from` 两条都写了：少了 import，文件内部的 `usage: LlmUsageSchema` 会退化成 `any`，
+联合收窄静默失效——上一次拆 telemetry 就是这么翻车的）。ceiling 1140 → **1086**（只降不升，已入账）。

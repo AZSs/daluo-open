@@ -5,6 +5,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`message/assistant` 带上 `durationMs` 与 `finishReason`**（GitHub issue #9）：前者是这一轮请求的
+  墙钟耗时（含重试，不含工具执行），宿主据此能回答「哪一轮慢」，不必再拿相邻事件的 `ts` 相减；
+  后者是上游 `finish_reason` 原样（`stop` / `tool_calls` / `length` / …），`length` 是「输出被截断」
+  的唯一直接信号。两者都是可选字段，旧日志缺了照读；`--debug` 的调试行也带上它们。
+
 ### Changed
 
 - **`node-pty` / `@trycua/cua-driver` 改成可选依赖**（GitHub issue #10）：两者都是原生 / 平台二进制，
@@ -17,6 +24,11 @@
 
 ### Fixed
 
+- **被 `max_tokens` 截断的坏工具参数不再被当成「重跑一次就好」**（issue #9）：`finish_reason=length`
+  时模型输出是被切断的，同配置重跑还会在同一个位置断——此前它和「采样抖动」一起被归成
+  `model-output`（`retryable: true`），宿主会自动重试并重复计费。现在单独一档：
+  `code: "truncated"` + `retryable: false`，hint 指向调大输出上限（`llm.maxTokens` /
+  `DALUO_LLM_MAX_TOKENS`）。
 - **设置写错层级会被认出来并出声**（GitHub issue #6 的旁注）：`{"permission.rules": …}` 直接写在
   `settings.json` **顶层**时，文件能读、能存，但规则一条都不生效（顶层只认 `version` 与 `values`）。
   症状是「配了却被 `policy-denied`」，病灶却在「少写了一层」。现在 `run` / `chat` 在 stderr、

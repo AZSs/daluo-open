@@ -5,11 +5,18 @@
     "packages/server/src/server.ts": 4403,
     "packages/core/src/agent/team/service.ts": 1530,
     "packages/core/src/agent/runner.ts": 1302,
-    "packages/core/src/session/event/schema.ts": 1140,
+    "packages/core/src/session/event/schema.ts": 1086,
     "packages/core/src/terminal/session.ts": 819,
     "packages/core/src/session/storage/jsonl.ts": 809
   },
   "notes": [
+    {
+      "date": "2026-10-23",
+      "file": "packages/core/src/session/event/schema.ts",
+      "from": 1140,
+      "to": 1086,
+      "reason": "拆分子 schema 模块（−54 行，兑现 1183/1195 两条 note 里「下次再动本文件前先拆」）：GitHub issue #9 要给 `message/assistant` 加 `durationMs` / `finishReason`，而本文件顶在 ceiling 上——契约演进不该被「文件太长」挡住，也不该靠「先加行再调 ceiling」蒙过去。拆出 `schema-assistant.ts`（content 块 / LlmUsageSchema / MessageAssistantSchema，98 行），边界按依赖方向选：那三块只依赖 `z` 与 `BaseEventSchema`，不依赖 `schema.ts` ⇒ 单向无循环；`schema.ts` 仍是 SessionEvent 联合的唯一登记处，对外导出面一个字不变（import + `export … from` 两条都写了——少了 import 内部使用会退化成 any，上次拆 telemetry 踩过）。"
+    },
     {
       "date": "2026-10-22",
       "file": "packages/core/src/session/event/schema.ts",

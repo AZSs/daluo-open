@@ -507,6 +507,14 @@ if (log.state.planMode) {
       const 协议违规 = 请求协议违规(chatMessages)
       if (协议违规 !== undefined) throw new Error(`请求协议自证失败（形状违反 provider 协议）：${协议违规}`)
       const 发送消息 = 带断点 ? withCacheBreakpoint(chatMessages) : chatMessages
+      /**
+       * 本轮请求的**墙钟起点**（GitHub issue #9）：从这里到「拿到完整响应」的毫秒数落进
+       * `message/assistant.durationMs`。口径：**含**进程内重试与流式聚合，**不含**工具执行、
+       * 也不含上面那些本地步骤（压缩/指纹/契约检查）——宿主问的是「慢在模型还是慢在工具」。
+       */
+      const 请求起 = Date.now()
+      /** 拿到响应的那一刻扣一次（`try` 内赋值、`try` 外的 emit 读它 ⇒ 声明在这里）。 */
+      let 请求耗时Ms = 0
       let response
       try {
         // 流式渲染路径（B2）：ctx.useStream → completeStream 逐块聚合 + onDelta 实时外发 assistant 文本；
@@ -527,6 +535,8 @@ if (log.state.planMode) {
             ...(ctx.signal ? { signal: ctx.signal } : {}),
           })
         }
+        // 耗时结算紧跟「拿到响应」之后：中间那些 append/累计也算进来就不是「模型有多慢」了
+        请求耗时Ms = Date.now() - 请求起
         // 预算：真实 usage 累计（spec/budget.md；与下面的估算器校准同源于 response.usage）
         if (ctx.budgetState && response.usage) {
           ctx.budgetState.tokens += response.usage.promptTokens + response.usage.completionTokens
@@ -634,7 +644,13 @@ if (log.state.planMode) {
             const 原文 = tc.arguments.length > 200
               ? `${tc.arguments.slice(0, 200)}…（共 ${tc.arguments.length} 字符）`
               : tc.arguments
-            throw new LlmToolArgsError(`request step: tool_calls arguments 非 JSON（name=${tc.name}）：${原文}`, tc.name)
+            // `finish_reason` 一并带上（issue #9）：`length` 说明这次输出**是被 max_tokens 截断的**，
+            // 那是「重采样还会截断」，与 model-output 的「重采样大概率就好」是两种处置（见 error-classify）。
+            throw new LlmToolArgsError(
+              `request step: tool_calls arguments 非 JSON（name=${tc.name}）：${原文}`,
+              tc.name,
+              response.finishReason === '' ? undefined : response.finishReason,
+            )
           }
           return { type: 'tool-call' as const, toolCallId: tc.id, toolName: tc.name, input }
         })
@@ -661,6 +677,9 @@ if (log.state.planMode) {
           model: request.model,
           // 真实 usage 落日志（spec/session-event.md 演进节）：provider 未回则缺省不写
           ...(response.usage ? { usage: { ...response.usage } } : {}),
+          // 耗时与上游 finish_reason（issue #9）：空串 = provider 没回，**不写**（不编 'stop'）
+          durationMs: 请求耗时Ms,
+          ...(response.finishReason !== '' ? { finishReason: response.finishReason } : {}),
         })
         return { next: 'tool-dispatch' }
       }
@@ -683,6 +702,10 @@ if (log.state.planMode) {
         // 模型身份进日志（G8-30 第 1 段）：同工具轮，记当轮实际用的 model。
         model: request.model,
         ...(response.usage ? { usage: { ...response.usage } } : {}),
+        // 耗时与 finish_reason（issue #9）：与工具轮同口径。`length` 在这里意味着**正文被截断**
+        // （此前这条是静默成功：宿主只看到「答完了」，看不出答案是半截）。
+        durationMs: 请求耗时Ms,
+        ...(response.finishReason !== '' ? { finishReason: response.finishReason } : {}),
       })
       return { next: textNext }
     },

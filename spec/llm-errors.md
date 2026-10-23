@@ -108,6 +108,7 @@ export function classifyLlmError(err: unknown): LlmErrorVerdict
 | `timeout` | `LlmTimeoutError`（整体超时 / 流式 idle watchdog） | false | false | fail fast |
 | `stream-error` | `LlmStreamError`（200 里塞 error 帧） | false | false | fail loud，不空转 |
 | `aborted` | AbortError（用户/外部打断，含 `user-interrupt`） | false | false | 静默结束 |
+| `truncated` | `LlmToolArgsError` 且 `finishReason === 'length'`（2026-10-23，issue #9） | **false** | false | 上抛；CLI 报「调大输出上限」 |
 | `fatal` | 其余（4xx 硬错、auth、解析错、未知） | false | false | 上抛（`dispatchErrorPoint`） |
 
 **为什么没有 `QuotaExceeded` / `CyberPolicy` / `Misalignment`**（codex 有、天枢也有）：本仓是
@@ -237,3 +238,32 @@ OpenAI 兼容单协议客户端，这三类在**响应体的具体 code/文案**
 否则账目与归因都会记两遍；③若模型**稳定**吐坏参数（同一个 tool 的 schema 太绕），自动重采样只是把
 「一次失败」变成「每次都多花一次钱」。⇒ 那是**重构**（把 request 拆成「可重放的一次纯调用」），
 不是小改；在那之前交给宿主按 `retryable: true` 重跑整个 run，代价与风险都写在明面上。
+
+### 2026-10-23：新增 `truncated` 档——坏 tool 参数**是被 max_tokens 截断的**（GitHub issue #9）
+
+**缺口的确切形状**：`model-output`（上一节）把「参数是坏 JSON」一律当成「采样抖动 ⇒ 重采样大概率就好」。
+可真实事故里还有另一种成因：**输出撞到 `max_tokens` 上限被切断**（`finish_reason=length`）。
+两者的症状**一模一样**（JSON 不完整），处置却相反——截断同配置重跑会在同一个位置再断一次，
+让宿主按 `retryable: true` 自动重试就是**纯空转 + 重复计费**。当时唯一的区分线索是 `finish_reason`，
+而我们**没落这个字段**（顺带也就无法回答「这轮答案是不是半截」）。
+
+**做法**：
+- `LlmToolArgsError` 增加 `finishReason`（解析点 `request-step.ts` 从响应里带过去）。
+- 分类表新增一行 `truncated`：`retryable: false`、**`capacity: false`**。
+  为什么不算 capacity：那条通道是「同 provider 换模型重发」，而这里要改的是**输出上限**（请求参数），
+  换模型可能各有各的上限、同样截断。处置权交给宿主，CLI 的 hint 指向 `maxTokens`。
+- CLI 侧 `CliErrorKind` 加 `truncated`，`HOST_RETRYABLE['truncated'] = false`（与 `model-output` **相反**）。
+- **同时**把 `durationMs` / `finishReason` 落进 `message/assistant`（`spec/session-event.md` 演进）：
+  宿主能自己看到 `length`，不必等我们报错。
+
+**判据（5 处，含两条对照）**：①分类：`finishReason='length'` ⇒ `truncated/false/false`；
+②**阴性对照**：`tool_calls` / `stop` / 缺省 ⇒ 仍 `model-output/true`（只差这一个字段，结论必须分叉）；
+③CLI：`code='truncated'` + `retryable=false` + hint 含 `maxTokens`；④同①的 CLI 侧阴性对照；
+⑤**真子进程** e2e：mock 新档 `truncated-tool-args`（与 `bad-tool-args` **只差** `finish_reason`）
+⇒ stdout 恰好一行 `{"type":"error","code":"truncated","retryable":false,…}`。
+**变异 3/3 真红**：①分类里去掉 `length` 分叉；②`HOST_RETRYABLE.truncated` 改 `true`；
+③mock 的 `finish` 改回 `tool_calls`（e2e 与既有 model-output 判据一起红）。
+
+**边界（如实登记）**：这条只覆盖「坏参数 + `length`」。**纯文本被截断**（`finishReason=length` 但
+`content` 是可解析文本）现在**仍是静默成功**——我们不去猜「半句话是不是被截断」（那要靠语义判断，
+猜错会天天误报）。宿主有 `finishReason` 就能自己决定要不要提示；要不要在本仓侧出声，等有真实反馈再说。

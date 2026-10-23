@@ -27,6 +27,13 @@ export type CliErrorKind =
    * 而这类失败**重新采样一次大概率就好**。与 `unknown` 的分界就是这条：知道是哪一类，且知道该怎么办。
    */
   | 'model-output'
+  /**
+   * **输出被 max_tokens 截断**（GitHub issue #9，`finish_reason=length`）。与 `model-output` 同一症状
+   * （tool 参数是坏 JSON）但处置相反：那是「重采样大概率就好」（`retryable: true`），
+   * 这是「同配置重跑还会在同一个位置断掉」（`retryable: false`，要调输出上限或分段）。
+   * 合成一档就会让宿主对截断做无用自动重试——正是 issue 指出的「分不清」。
+   */
+  | 'truncated'
 
 export interface ClassifiedCliError {
   kind: CliErrorKind
@@ -81,6 +88,9 @@ export const HOST_RETRYABLE: Readonly<Record<CliErrorKind, boolean>> = {
   // 模型吐坏 JSON：重新采样（同一 prompt 再跑一次）大概率正常 ⇒ 与 network/timeout 同侧。
   // 注意它**不是** `unknown`：unknown 保守取 false（不知道就不敢自动重试），这条是知道该怎么办。
   'model-output': true,
+  // 输出被截断（finish_reason=length）：换个时刻重跑**同样配置**会在同一个位置再断一次
+  // —— 要改的是输出上限（maxTokens）或让它分段，不是重试。所以与 model-output 相反。
+  truncated: false,
   auth: false,
 }
 
@@ -208,6 +218,18 @@ function classifyKind(error: unknown): Omit<ClassifiedCliError, 'retryable'> {
       kind: 'timeout',
       exitCode: EXIT.error,
       hint: '请求超时，可重试。若持续超时，检查网络到 DALUO_LLM_BASE_URL 的连通性。',
+    }
+  }
+  // truncated：`finish_reason=length` 下的坏 tool 参数（issue #9）。判定源仍是 core 那张表
+  // （`LlmToolArgsError.finishReason`），这里只负责成「宿主看得懂的档 + 可操作 hint」。
+  if (判决?.category === 'truncated') {
+    const 工具 = error instanceof LlmToolArgsError && error.toolName !== undefined ? `（工具 ${error.toolName} 的参数不完整）` : ''
+    return {
+      kind: 'truncated',
+      exitCode: EXIT.error,
+      message: `模型输出被 max_tokens 截断${工具}`,
+      hint: '输出到上限就断了：调大输出上限（设置 llm.maxTokens 或 DALUO_LLM_MAX_TOKENS），或让它分段输出；'
+        + '同配置重跑大概率还会在同一个位置截断。',
     }
   }
   // model-output：模型吐了非法工具参数（issue #5）。**必须按类型认，不能按文案**——

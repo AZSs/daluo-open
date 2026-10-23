@@ -38,8 +38,11 @@ export function enableSlowProbe(env: NodeJS.ProcessEnv = process.env): void {
 export function debugLine(event: SessionEvent): string | undefined {
   switch (event.type) {
     case 'message/assistant': {
-      const { usage, model } = event
-      if (usage === undefined && model === undefined) return undefined
+      const { usage, model, durationMs, finishReason } = event
+      // 四个字段都可能缺（旧日志 / provider 没回）；**一个都没有就不打**（与从前一样不刷空行）
+      if (usage === undefined && model === undefined && durationMs === undefined && finishReason === undefined) {
+        return undefined
+      }
       const bits = [`#${event.seq}`]
       if (model !== undefined) bits.push(`model ${model}`)
       if (usage !== undefined) {
@@ -47,6 +50,9 @@ export function debugLine(event: SessionEvent): string | undefined {
         bits.push(`prompt ${usage.promptTokens}${缓存}`, `completion ${usage.completionTokens}`)
         if (usage.reasoningTokens !== undefined) bits.push(`reasoning ${usage.reasoningTokens}`)
       }
+      // 耗时与上游 finish_reason（issue #9）：宿主问「哪一轮慢」时要的就是这两个数
+      if (durationMs !== undefined) bits.push(`duration ${durationMs}ms`)
+      if (finishReason !== undefined) bits.push(`finish ${finishReason}`)
       return bits.join(' · ')
     }
     case 'session/model-changed':

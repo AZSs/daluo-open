@@ -39,6 +39,7 @@ CLI 顶层统一分类，每类可操作 hint + 稳定退出码（脚本可判�
 | `rate-limit` | 429（消费 `classifyLlmError`，2026-09-28 加） | 1 | 稍后重试；可换模型 |
 | `auth` | 401 / 403 | 1 | 检查 API Key |
 | `model-output` | `LlmToolArgsError`：模型吐的**工具参数**不是合法 JSON（2026-10-22，issue #5） | 1 | 重跑一次（采样抖动，**不是**配置问题） |
+| `truncated` | `LlmToolArgsError` 且 `finish_reason=length`：输出**被 max_tokens 截断**（2026-10-23，issue #9） | 1 | 调大输出上限（**不要**自动重试：同配置还会断） |
 | `unknown` | 其他 | 1 | 错误 message |
 
 - 纯函数 `classifyCliError(error)` 可测；`main` 接线统一打印 `daluo: <分类消息>` + hint，`process.exit(code)`。
