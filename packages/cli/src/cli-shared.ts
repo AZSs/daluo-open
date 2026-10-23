@@ -24,7 +24,7 @@ import {
   createEscalationTool,
   rememberTool, recallTool, createSessionSearchTool, ProfileEscalation, globalSettingsFile,
   // `/allow-dir`（刀64）要持久化只读根：读写设置是**管道件**，故走 internal（同 `auth.ts` 的 `authorizations`）
-  saveSettings, setSetting, stringListSetting,
+  saveSettings, setSetting, stringListSetting, 顶层错位提示,
   // 会话授权账本（刀67）：`allow-session` 的写门（读门在 dispatch，两处指向同一实例）
   createSessionGrants, type SessionGrants,
   // 用户权限规则表（刀66）：设置里的 `permission.rules` 解析成匹配器，装配时交给 policy
@@ -714,3 +714,20 @@ export type { McpAssemblyHandle } from '@daluo/core'
 // token 密度查找（`spec/token-meter.md` §Solution 3）从 core **转出**：chat/tui 两入口共用一份，
 // 免得各自再从 `@daluo/core/internal` 引一次（那会让 tui 多一行 import、位移它的行号引用）。
 export { charsPerTokenOf } from '@daluo/core/internal'
+
+/**
+ * 设置**写错层级**的一句话出声（`spec/settings.md` 演进「顶层错位」2026-10-23）。
+ *
+ * 为什么必须有这个通道：`settings.json` 顶层只认 `version` 与 `values`，把 `permission.rules`
+ * 直接写在顶层的文件**能读、能存、但不生效** —— 症状（配了却被 `policy-denied`）离原因（少一层
+ * `values`）隔着一整条策略链，外部宿主实撞过（GitHub issue #6 的旁注）。
+ *
+ * **入口分工**：`run` / `chat` 走这里（stderr 一行，headless 宿主抓得到）；TUI 走 `bootNotices`
+ * 首屏（进 alt screen 后 stderr 会被清屏盖掉，等于没说）。不抛：坏设置不让产品不可用的既有纪律。
+ */
+export function 设置错位出声(err: (line: string) => void, configHome?: string): void {
+  // `configHome` 只为判据可注入（与 `setupSession` 的同一约定）：缺省走 XDG 规则。
+  const 文件 = globalSettingsFile(configHome, { create: false })
+  const 提示 = 顶层错位提示(loadSettingsSync(文件))
+  if (提示 !== undefined) err(`daluo: ${提示}`)
+}

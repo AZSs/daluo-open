@@ -10,6 +10,8 @@ import {
   setSetting,
   stringListSetting,
   stringSetting,
+  顶层错位键,
+  顶层错位提示,
 } from '@daluo/core/internal'
 
 /**
@@ -81,5 +83,57 @@ describe('设置文件（spec/settings.md 决策 1）', () => {
     expect(stringSetting(await loadSettings(file), 'k')).toBe('v')
     await saveSettings(file, setSetting(await loadSettings(file), 'k', undefined))
     expect(stringSetting(await loadSettings(file), 'k')).toBeUndefined()
+  })
+})
+
+/**
+ * 顶层写错层级（`spec/settings.md` 演进「顶层错位」2026-10-23）。
+ *
+ * 缺陷对象：`{"permission.rules": [...]}` 写在**顶层**的文件能读能存，但一个键都不生效
+ * （顶层只认 `version` 与 `values`，其余进 `extra` 留着）⇒ 症状是「配了却被拒」，
+ * 而那个症状离原因隔着一整条策略链。判据要钉住**认得出**与**不误报**两个方向。
+ */
+describe('顶层错位：设置写在顶层而不是 values 下', () => {
+  it('★ 认得出：顶层出现已登记键 ⇒ 点名 + 给出正确形状', () => {
+    const 设置 = { version: 1, values: {}, extra: { 'permission.rules': [{ action: 'allow', tool: 'x' }] } }
+    expect(顶层错位键(设置)).toEqual(['permission.rules'])
+    const 提示 = 顶层错位提示(设置)
+    expect(提示, '必须有话可说').toBeDefined()
+    // ① 点名那个键（不写「有 1 个键」，作者要知道是哪个）
+    expect(提示).toContain('permission.rules')
+    // ② 给出能照着改的形状（少一层 values 是这个错位的全部内容）
+    expect(提示).toContain('"values"')
+  })
+
+  it('★ 阴性对照：写在 values 下**不算**错位（否则每个正常文件都会被念一句）', () => {
+    const 设置 = { version: 1, values: { 'permission.rules': [] }, extra: {} }
+    expect(顶层错位键(设置)).toEqual([])
+    expect(顶层错位提示(设置)).toBeUndefined()
+  })
+
+  it('★ 不误报：顶层别的键（更晚版本 / 别的工具写的）不算错位', () => {
+    // 这条守的是 `extra` 的**存在理由**：保留未知键。把它们判成错位等于把容错变成噪音。
+    const 设置 = { version: 1, values: {}, extra: { 'future.thing': 1, editorHint: 'x' } }
+    expect(顶层错位键(设置)).toEqual([])
+    expect(顶层错位提示(设置)).toBeUndefined()
+  })
+
+  it('多个错位键：全部点名，且输出稳定（排序，便于判据与屏上读数）', () => {
+    const 设置 = {
+      version: 1,
+      values: {},
+      extra: { 'ui.theme': 'dark', 'permission.rules': [], 'compaction.keepMessages': 40 },
+    }
+    expect(顶层错位键(设置)).toEqual(['compaction.keepMessages', 'permission.rules', 'ui.theme'])
+    const 提示 = 顶层错位提示(设置) ?? ''
+    for (const 键 of ['compaction.keepMessages', 'permission.rules', 'ui.theme']) expect(提示).toContain(键)
+  })
+
+  it('真文件路径：扁平写法经 loadSettings 读出来之后仍能被认出（认的是 extra，不是"猜测"）', async () => {
+    const file = join(await tempDir(), 'settings.json')
+    await writeFile(file, JSON.stringify({ version: 1, 'permission.rules': [{ action: 'allow', tool: 'x' }] }))
+    const loaded = await loadSettings(file)
+    expect(loaded.values, '扁平键不会被当成 values').toEqual({})
+    expect(顶层错位键(loaded)).toEqual(['permission.rules'])
   })
 })

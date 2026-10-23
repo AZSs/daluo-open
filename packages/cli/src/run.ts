@@ -14,7 +14,7 @@ import type { SessionEvent } from '@daluo/core'
 // 事件行的编码器（`stream-json`）：`serializeEvent` 就是会话日志落盘那一个 ⇒ 流与日志逐字相同。
 // 走 `internal` 而不是策展面：它不是 SDK 契约（与 `errors.ts` 引 `@daluo/core/internal` 同例）。
 import { EventLog, globalSettingsFile, interruptedCallsReport, maybeAutoTitle, serializeEvent } from '@daluo/core/internal'
-import { sessionsDirOf, sessionIndexFileOf, toolResultsDirOf, setupSession, createConfirmChannel } from './cli-shared.ts'
+import { sessionsDirOf, sessionIndexFileOf, toolResultsDirOf, setupSession, createConfirmChannel, 设置错位出声 } from './cli-shared.ts'
 import { parseCliArgs, missingValueError, resolveResumeTarget, VALUE_OPTIONS } from './args.ts'
 import { buildErrorPayload, buildResultPayload, isStructuredFormat, ndjsonLine, parseOutputFormat, type OutputFormat } from './output.ts'
 import { installStdoutGuard } from './stdout-guard.ts'
@@ -316,6 +316,9 @@ async function main() {
     throw new Error(`daluo run: --resume 文件不存在：${resumeLog}`)
   }
 
+  // 设置写错层级（顶层 vs `values`）先说一句：headless 宿主抓 stderr，别让「配了却被拒」无从排查
+  // （`spec/settings.md` 演进「顶层错位」2026-10-23）。
+  设置错位出声((line) => process.stderr.write(`${line}\n`))
   // 会话装配（G4 收口）：policy + guardian + escalation + 工具 + 确认通道一处装配，三入口共用
   const s = await setupSession({
     cwd: process.cwd(),

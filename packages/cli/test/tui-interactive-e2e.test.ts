@@ -4327,4 +4327,35 @@ describe.concurrent('并行工具报个数（刀89）', () => {
       mock.close()
     }
   }, 180_000)
+
+  /**
+   * 设置**写错层级**要上首屏（`spec/settings.md` 演进「顶层错位」2026-10-23）。
+   *
+   * 为什么这条必须是真 pty 而不是喂 `initialModel()`：缺的那一段正是**接线**——
+   * 纯函数判据（`core/test/settings/settings.test.ts`）只证明「认得出」，
+   * 而「TUI 到底有没有把它放进 `bootNotices`」只有在真进程里才看得见。
+   * 同一族教训：刀74 之前手造 meta 喂 policy 全绿，而 `interactiveShell` 根本没进 meta 清单。
+   */
+  it('★ 设置写在顶层（少一层 values）⇒ 首屏一句话说出口，且点名那个键', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    // 真实路径是 `$XDG_CONFIG_HOME/daluo/settings.json`（`userConfigDir` 规则）——不是 `$HOME/settings.json`
+    await mkdir(join(home, '.config', 'daluo'), { recursive: true })
+    await writeFile(join(home, '.config', 'daluo', 'settings.json'), JSON.stringify({
+      version: 1,
+      'permission.rules': [{ action: 'allow', tool: 'mcp__auriga__spec_tree' }],
+    }))
+    const mock = await startMock('text')
+    const tui = startTui(cwd, home, mock.port, {}, 34, 110)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      // 首屏就要有：既点名那个键（作者要知道是哪一条没生效），也给出「要放进 values 下」
+      await tui.waitFor((s) => s.includes('permission.rules') && s.includes('顶层'), 15_000, '首屏提示')
+      const 屏 = await tui.整屏()
+      expect(屏, '提示里要给出能照着改的形状').toContain('values')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 120_000)
 })

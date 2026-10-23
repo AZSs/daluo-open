@@ -1233,3 +1233,47 @@ server 没有把失败讲给用户的位置，而「这一次是用户批过的�
   收益不抵复杂度。
 - **`daluo serve` 侧的 `/allow-dir` 端点**：把「运行中扩权」开放成 HTTP 端点要先回答「网页表单能不能
   提权」——与刀67b/刀69 同一条尚未回答的问题。
+
+## 演进（2026-10-23）：headless 下的预授权 —— 三层各管一摊，别互相替代
+
+来源：GitHub issue #6（外部宿主在沙箱里以 `DALUO_PROFILE=workspace` 跑，远程 MCP 工具全被
+`policy-denied`）。**issue 作者自己撤回了这条**，撤得干净：声明 `effects: world` 的远程工具被
+`external` 门拦下是**设计意图**，不是缺陷。但第一版论证的起点值得留档——那个混淆几乎每个新宿主都会踩。
+
+### 三层，各管一摊（最容易混成一层）
+
+| 层 | 那一层管什么 | 落点 |
+|---|---|---|
+| **目录信任**（`--trust` / trust dialog） | 这个**目录里带来的东西**能不能进模型视野（`.daluo/skills`、`.daluo/memory.jsonl`、项目 `.env`） | `packages/cli/src/trust.ts` |
+| **档位**（`DALUO_PROFILE`：read-only / workspace / danger-full） | 一个工具**动作要不要先问人** | `policy.ts` 的 gate |
+| **沙箱**（seatbelt / bwrap） | bash 与终端命令**物理上能不能**写到根外 | `buildSandboxProfile`，**per-command** |
+
+issue 第一版的错话是「沙箱拦远程 MCP 工具没有安全收益，所以确认门也不该拦」——
+**前半句对，后半句是跨越**：判据不是「沙箱能不能拦住」，而是「这个动作要不要用户点头」。
+远程工具改的是远端状态（`effects: world`），当然该点头；被 prompt injection 驱动时，
+这道门正是让它**停在问一句**的那一格。何况「执行体在不在沙箱外」本仓无法可靠判定
+（`transport: http` 也可能是 localhost 上的本机 server）——把不可靠的推断写进安全门比不写更糟。
+**所以不采纳 `remote: true` 维度**。
+
+### headless 怎么预授权（这才是真答案）
+
+`permission.rules` 的 `allow`（刀66）就是预授权面：它在 `问()` 里生效，而 `deny` 在**一切自动放行之前**
+（`policy.ts` 函数最前面）。所以 headless 宿主的职责划分是清楚的：
+**宿主决定给不给能力（令牌 scope / 工具清单 / 审计），daluo 只决定要不要再确认一次**。
+
+写进用户级设置文件（`$XDG_CONFIG_HOME/daluo/settings.json`）：
+
+```jsonc
+{
+  "version": 1,
+  "values": {
+    "permission.rules": [
+      { "action": "allow", "tool": "mcp__auriga__spec_tree" },
+      { "action": "deny",  "tool": "mcp__auriga__apply" }   // deny 优先，且比任何放行都早
+    ]
+  }
+}
+```
+
+**顶层少一层 `values` 是最常见的一脚**：文件在、能读、能存，规则一条都不生效。
+本仓已把它识别出来并出声（`run` / `chat` 走 stderr、TUI 走首屏），见 `spec/settings.md` 演进「顶层错位」。
