@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -155,5 +156,105 @@ describe('daluo rewind（CLI 面）', () => {
     expect(await runRewindCommand(['to', 'deadbeefdeadbeef'], c.io)).toBe(1)
     expect(c.err()).toContain('回退失败')
     expect(c.err()).toContain('daluo rewind') // 给出下一步怎么做
+  })
+})
+
+/**
+ * `--json` / `--snapshot-dir`（GitHub issue #8）：宿主面要机器可读，且落点要能换。
+ * 两件的口径都在这里钉死：**JSON 是单行、可 parse、字段缺就是没量到**；
+ * `--snapshot-dir` 只经**环境变量**这条唯一通道进 core（不新增平行的参数面）。
+ */
+describe('daluo rewind --json / --snapshot-dir', () => {
+  it('★ ls --json ⇒ 单行 JSON，字段齐（hash/at/label/seq/files）且与文本档同一份真相', async () => {
+    const cwd = await tempDir()
+    await writeFile(join(cwd, 'a.txt'), 'v1', 'utf8')
+    const cp = await createCheckpoint({ cwd, label: 'cp1', seq: 3 })
+    await writeFile(join(cwd, 'a.txt'), 'v2', 'utf8')
+    await writeFile(join(cwd, 'b.txt'), 'v1', 'utf8')
+    await createCheckpoint({ cwd, label: 'cp2' })
+
+    const c = collector(cwd)
+    expect(await runRewindCommand(['ls', '--json'], c.io)).toBe(0)
+    const 行 = c.out().split('\n')
+    expect(行).toHaveLength(1) // ★ 单行（消费方 readline 一次就能 parse）
+    const 载荷 = JSON.parse(行[0]!) as {
+      ok: boolean
+      dir: string
+      total: { checkpoints: number; bytes: number }
+      snapshots: { hash: string; at: string; label: string; seq?: number; files?: number }[]
+    }
+    expect(载荷.ok).toBe(true)
+    expect(载荷.dir).toContain('.daluo') // 落点如实回出（宿主据此去取）
+    expect(载荷.total.checkpoints).toBe(2) // 全量条数（不是这一页的条数）
+    expect(载荷.total.bytes).toBeGreaterThan(0)
+    expect(载荷.snapshots.map((s) => s.label)).toEqual(['cp2', 'cp1']) // 新 → 旧
+    expect(载荷.snapshots[1]!.hash).toBe(cp.checkpoint) // 全 hash（不是 12 位短档）
+    expect(载荷.snapshots[1]!.seq).toBe(3)
+    expect(载荷.snapshots[1]!.at).toMatch(/^\d{4}-/) // 时间戳原样出来
+    // 改动文件数：cp2 改了 2 个（a.txt 改写 + b.txt 新增），cp1 是根提交（1 个）
+    expect(载荷.snapshots[0]!.files).toBe(2)
+    expect(载荷.snapshots[1]!.files).toBe(1)
+    expect(载荷.snapshots[0]!.seq).toBeUndefined() // ★ 没有位置就不编（键根本不出现）
+    // ★ 阴性对照：文本档不显示 files（人读的列表不需要它，也不该冒出个数字）
+    const 文本 = collector(cwd)
+    expect(await runRewindCommand(['ls'], 文本.io)).toBe(0)
+    expect(文本.out()).not.toContain('files')
+  })
+
+  it('★ ls --json 无快照 ⇒ 单行 JSON {ok:false, reason, dir, snapshots:[]} + exit 42（码与文本档一致）', async () => {
+    const cwd = await tempDir()
+    const c = collector(cwd)
+    expect(await runRewindCommand(['ls', '--json'], c.io)).toBe(42)
+    const 载荷 = JSON.parse(c.out()) as { ok: boolean; reason: string; dir: string; snapshots: unknown[] }
+    expect(载荷.ok).toBe(false)
+    expect(载荷.reason).toBeTruthy()
+    expect(载荷.snapshots).toEqual([])
+    expect(载荷.dir).toContain('shadow.git')
+    expect(c.err()).toBe('') // ★ JSON 档不往 stderr 混人话（否则消费方要拼两路）
+  })
+
+  it('★ --json 只用于 ls（`to --json` 是用法错误，不静默忽略）', async () => {
+    const cwd = await tempDir()
+    const c = collector(cwd)
+    expect(await runRewindCommand(['to', 'deadbeef', '--json'], c.io)).toBe(42)
+    expect(c.err()).toContain('--json 只用于列表')
+  })
+
+  it('★ --snapshot-dir ⇒ 打点与列表都落在那个目录（项目里不建 `.daluo`）', async () => {
+    const cwd = await tempDir()
+    const root = await tempDir()
+    await writeFile(join(cwd, 'a.txt'), 'v1', 'utf8')
+    const env = { ...process.env, DALUO_SNAPSHOT_DIR: root }
+    const cp = await createCheckpoint({ cwd, label: '外部落点', env })
+    expect(cp.ok).toBe(true)
+
+    // 不带 --snapshot-dir ⇒ 看不到（两个落点不串）
+    const 默认 = collector(cwd)
+    expect(await runRewindCommand(['ls'], 默认.io)).toBe(42)
+
+    const 外部 = collector(cwd)
+    expect(await runRewindCommand(['ls', '--snapshot-dir', root], 外部.io)).toBe(0)
+    expect(外部.out()).toContain('外部落点')
+    expect(外部.out()).toContain(root) // ★ 影子仓库路径显示成外部绝对路径（不然用户找不着）
+    expect(existsSync(join(cwd, '.daluo'))).toBe(false) // ★ 项目里什么都没多出来
+
+    // ★ 回退也认同一个落点（否则「能看不能回」）
+    await writeFile(join(cwd, 'a.txt'), 'v2-改坏了', 'utf8')
+    const back = collector(cwd)
+    expect(await runRewindCommand(['to', cp.checkpoint!, '--snapshot-dir', root], back.io)).toBe(0)
+    expect(await readFile(join(cwd, 'a.txt'), 'utf8')).toBe('v1')
+  })
+
+  it('★ --snapshot-dir 缺值 ⇒ exit 42（不静默当布尔用）', async () => {
+    const cwd = await tempDir()
+    const c = collector(cwd)
+    expect(await runRewindCommand(['ls', '--snapshot-dir'], c.io)).toBe(42)
+    expect(c.err()).toContain('--snapshot-dir 后面缺少值')
+  })
+
+  it('usage 写明两个新选项（`--json` / `--snapshot-dir`）', () => {
+    const usage = rewindUsage()
+    expect(usage).toContain('--json')
+    expect(usage).toContain('--snapshot-dir')
   })
 })

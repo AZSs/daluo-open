@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -29,6 +30,14 @@ afterEach(async () => {
   await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })))
   dirs.length = 0
 })
+
+/** 两个 workspace 各写一个文件（外部落点那条判据用：同名不同父目录）。 */
+async function promiseAllWrite(...dirs: string[]): Promise<void> {
+  for (const d of dirs) {
+    await mkdir(d, { recursive: true })
+    await writeFile(join(d, 'a.txt'), `in ${d}`, 'utf8')
+  }
+}
 
 /** 用户仓库的 git 输出（判据用：快照不许改它）。 */
 async function userGit(cwd: string, args: string[]): Promise<string> {
@@ -304,5 +313,105 @@ describe('并发打点（硬约束④；G3-13 第四条）', () => {
     expect((await 打点).ok).toBe(true)
     expect((await 回退).ok).toBe(true)
     expect(await readFile(join(cwd, 'a.txt'), 'utf8')).toBe('v1')
+  })
+})
+
+/**
+ * **外部落点**（GitHub issue #8 第 2 项）：`DALUO_SNAPSHOT_DIR` 把影子仓库挪出项目目录。
+ *
+ * 隔离规则两半，都在这里落判据：
+ * ①**按 workspace 分子目录**——一个 `shadow.git` 有共享的 index/HEAD，两个 workspace 共用一个目录
+ *   会互相覆盖（`git add` 一边、`commit` 另一边，串味是必然的）；
+ * ②**只读进程环境、不读项目 `.env`**——落点是**写盘位置**，不该由「克隆下来的仓库内容」决定。
+ */
+describe('外部落点 DALUO_SNAPSHOT_DIR（GitHub issue #8）', () => {
+  const 外部env = (root: string): NodeJS.ProcessEnv => ({ ...process.env, DALUO_SNAPSHOT_DIR: root })
+
+  it('★ 设了外部落点 ⇒ 快照落在 <root>/<workspace>/shadow.git，项目里一个 `.daluo` 都不建', async () => {
+    const cwd = await tempRepo()
+    const root = await tempRepo()
+    await writeFile(join(cwd, 'a.txt'), 'v1', 'utf8')
+
+    const cp = await createCheckpoint({ cwd, label: 'cp', env: 外部env(root) })
+    expect(cp.ok).toBe(true)
+
+    const dir = shadowGitDirOf(cwd, root)
+    expect(dir.startsWith(root + '/')).toBe(true) // ★ 真在外部根下
+    expect(await readFile(join(dir, 'HEAD'), 'utf8')).toBeTruthy() // ★ 那里真的是个 git 目录
+    // ★ 项目目录里**没有** `.daluo`（没写一半、没留空目录）
+    expect(existsSync(join(cwd, '.daluo'))).toBe(false)
+  })
+
+  it('★ 两个 workspace 共用一个外部根 ⇒ 互不串味（同名项目靠路径 hash 区分）', async () => {
+    const 甲 = join(await tempRepo(), 'proj') // 故意同 basename：撞名正是要防的那种
+    const 乙 = join(await tempRepo(), 'proj')
+    const root = await tempRepo()
+    await promiseAllWrite(甲, 乙)
+
+    expect((await createCheckpoint({ cwd: 甲, label: '甲的快照', env: 外部env(root) })).ok).toBe(true)
+    expect((await createCheckpoint({ cwd: 乙, label: '乙的快照', env: 外部env(root) })).ok).toBe(true)
+
+    const 甲列 = await listCheckpoints({ cwd: 甲, env: 外部env(root) })
+    const 乙列 = await listCheckpoints({ cwd: 乙, env: 外部env(root) })
+    expect(甲列.checkpoints.map((c) => c.label)).toEqual(['甲的快照']) // ★ 只看得到自己那条
+    expect(乙列.checkpoints.map((c) => c.label)).toEqual(['乙的快照'])
+    expect(甲列.dir).not.toBe(乙列.dir) // ★ 落点不同（同名项目没被并成一个仓库）
+  })
+
+  it('★ 相对路径按 **cwd** 解析（不是按进程的 cwd）', async () => {
+    const cwd = await tempRepo()
+    await writeFile(join(cwd, 'a.txt'), 'v1', 'utf8')
+    const cp = await createCheckpoint({ cwd, label: 'cp', env: 外部env('snap-root') })
+    expect(cp.ok).toBe(true)
+    const dir = shadowGitDirOf(cwd, 'snap-root')
+    expect(dir.startsWith(join(cwd, 'snap-root') + '/')).toBe(true) // ★ 相对路径拼在 cwd 下
+    expect(existsSync(join(dir, 'HEAD'))).toBe(true) // ★ 真的建起来了
+  })
+
+  it('★ 阴性对照：不设环境变量 ⇒ 落点逐字还是 `<cwd>/.daluo/snapshots/shadow.git`', async () => {
+    const cwd = await tempRepo()
+    await writeFile(join(cwd, 'a.txt'), 'v1', 'utf8')
+    const env = { ...process.env }
+    delete env.DALUO_SNAPSHOT_DIR
+    expect((await createCheckpoint({ cwd, label: 'cp', env })).ok).toBe(true)
+    expect(existsSync(join(cwd, '.daluo', 'snapshots', 'shadow.git', 'HEAD'))).toBe(true)
+    const 列 = await listCheckpoints({ cwd, env })
+    expect(列.dir).toBe(shadowGitDirOf(cwd))
+  })
+
+  it('★ 项目 `.env` 里的 DALUO_SNAPSHOT_DIR **不生效**（仓库内容不许决定写盘落点）', async () => {
+    // 本机真的设了这个变量时这条没有信息量（env 优先），跳过比假绿好
+    if (process.env.DALUO_SNAPSHOT_DIR !== undefined) return
+    const cwd = await tempRepo()
+    const 陷阱 = await tempRepo()
+    await writeFile(join(cwd, 'a.txt'), 'v1', 'utf8')
+    // 一个不信任的仓库可以把 `.env` 写成任何值——落点若认它，等于「克隆即写盘」
+    await writeFile(join(cwd, '.env'), `DALUO_SNAPSHOT_DIR=${陷阱}\n`, 'utf8')
+
+    expect((await createCheckpoint({ cwd, label: 'cp' })).ok).toBe(true) // 不传 env ⇒ 进程环境
+    expect(existsSync(join(cwd, '.daluo', 'snapshots', 'shadow.git', 'HEAD'))).toBe(true) // ★ 仍落默认
+    expect(existsSync(join(陷阱, shadowGitDirOf(cwd, 陷阱).split(陷阱 + '/')[1]!))).toBe(false) // ★ 陷阱里空着
+  })
+
+  it('★ listCheckpoints 回的 `dir` 是**当前生效**的落点（宿主据此去取）+ withFiles 数改动文件数', async () => {
+    const cwd = await tempRepo()
+    const root = await tempRepo()
+    await writeFile(join(cwd, 'a.txt'), 'v1', 'utf8')
+    await createCheckpoint({ cwd, label: 'cp1', env: 外部env(root) })
+    await writeFile(join(cwd, 'a.txt'), 'v2', 'utf8')
+    await writeFile(join(cwd, 'b.txt'), 'new', 'utf8')
+    await createCheckpoint({ cwd, label: 'cp2', env: 外部env(root) })
+
+    const 列 = await listCheckpoints({ cwd, env: 外部env(root), withFiles: true })
+    expect(列.ok).toBe(true)
+    expect(列.dir).toBe(shadowGitDirOf(cwd, root)) // ★ 外部落点如实回出
+    // 新 → 旧：cp2 改了 2 个文件（a.txt 改写 + b.txt 新增），cp1 是根提交（1 个文件）
+    expect(列.checkpoints[0]!.label).toBe('cp2')
+    expect(列.checkpoints[0]!.files).toBe(2)
+    expect(列.checkpoints[1]!.files).toBe(1)
+
+    // ★ 阴性对照：不开 withFiles 就**不写** files（少给 ≠ 猜 0——「没量到」和「改了 0 个」不是一回事）
+    const 不给 = await listCheckpoints({ cwd, env: 外部env(root) })
+    expect(不给.checkpoints.every((c) => c.files === undefined)).toBe(true)
   })
 })

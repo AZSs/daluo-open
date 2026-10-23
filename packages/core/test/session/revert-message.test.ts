@@ -13,7 +13,7 @@ import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
 import { LifecycleUserError } from '../../src/session/lifecycle.ts'
 import { revertToMessage, type RevertToMessageResult } from '../../src/session/revert.ts'
-import { checkpointSeqOf, listCheckpoints } from '../../src/workspace/snapshot.ts'
+import { checkpointLabelOf, checkpointLabelWithSeq, checkpointSeqOf, listCheckpoints } from '../../src/workspace/snapshot.ts'
 
 /**
  * **消息级 revert**（`TODO.md` 的 `G3-14`；上游 `F§2H35`/`F§3#6`：sirius `session/revert.ts` 的
@@ -124,6 +124,19 @@ describe('快照记住它对应的会话位置（G3-14 的前置）', () => {
     expect(checkpointSeqOf('before: edit a.txt')).toBeUndefined()
     expect(checkpointSeqOf('手动打点')).toBeUndefined()
     expect(checkpointSeqOf('before: edit a.txt  #seq=42')).toBe(42)
+  })
+
+  it('★ 展示用的 label 与 `checkpointSeqOf` 是**同一个锚**（否则会出现「解得出位置、后缀却抹不掉」）', () => {
+    // 拼 → 解 → 剥：三者往返闭合（`checkpointLabelWithSeq` 是唯一写法）
+    const 拼 = checkpointLabelWithSeq('before: edit a.txt', 42)
+    expect(checkpointSeqOf(拼)).toBe(42)
+    expect(checkpointLabelOf(拼)).toBe('before: edit a.txt') // ★ 连带两个空格一起剥干净
+    // 不带后缀的原样返回（不误伤用户自己写的 `#`）
+    expect(checkpointLabelOf('手动打点')).toBe('手动打点')
+    expect(checkpointLabelOf('fix #42 的回归')).toBe('fix #42 的回归') // ★ `#42` 不是 `#seq=`
+    // 空白缺失的形态不算后缀（与 `checkpointSeqOf` 的 `^|\s` 同一条边界）
+    expect(checkpointLabelOf('x#seq=3')).toBe('x#seq=3')
+    expect(checkpointSeqOf('x#seq=3')).toBeUndefined()
   })
 })
 

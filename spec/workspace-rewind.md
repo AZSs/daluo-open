@@ -42,6 +42,7 @@ daluo 有「对话时间线」（事件日志可重放、可续跑），**没有
 - **尊重用户 `.gitignore`**：`ls-files --exclude-standard`——被 git 忽略的文件不进快照（与用户直觉一致）。
 - **不落事件日志**：影子仓库是**工作区产物**，不是会话领域态（它记录的是磁盘当时的样子，**不能从事件日志推出**）。
   故不新增 `SessionEvent`、不进 fold；引擎经**内部出口**（`@daluo/core/internal`）暴露，不进策展 SDK 契约。
+  （**2026-10-23 起这条的边界改为「写不进、读可进」**，见文末演进「外部落点 + 机器可读列表」。）
 
 ## 本片范围（已落 / 未落）
 
@@ -291,3 +292,80 @@ M1 当场存活）；**M2** 打点不写会话位置 ⇒ **5 红**；**M3** 跳�
 **触发条件**：真出现「只需要知道某步有没有产出」的轻量场景 ⇒ 那时加一个**只读的存在性报告**（如实告知），
 而不是把快照机制换掉。
 
+---
+
+## 演进：外部落点 + 机器可读列表（2026-10-23，GitHub issue #8）
+
+**issue 原文三处缺口**：①宿主拿不到「能回到哪」的机器可读数据；②影子仓库只落
+`<workspace>/.daluo/`，大仓/小盘的机器没法挪；③快照不说「这次改了哪些文件」。
+
+| 项 | 处置 | 口径 |
+|---|---|---|
+| `rewind ls --json` | **采纳** | 单行 JSON；`ok` / `dir` / `total` / `snapshots[]` |
+| 策展面导出 `listCheckpoints` / `snapshotCost` | **部分采纳：只给读** | 写路径（`createCheckpoint` / `restoreCheckpoint`）**仍只在 internal** |
+| `--snapshot-dir` | **带两条隔离规则才采纳** | 按 workspace 分子目录 + **只读进程 env、不读项目 `.env`** |
+| 落 `snapshot/taken` 事件 | **缓** | 见文末「不做的理由」 |
+
+### 决策 1：`--snapshot-dir` 必须按 workspace 分子目录
+
+一个 `shadow.git` 有**共享的** index / HEAD / refs。两个 workspace 共用一个目录时，`git add` 在一处、
+`commit` 在另一处 ⇒ 串味是必然的（不是并发才有的概率问题）。故外部落点的形状是
+`<root>/<workspace 名>-<绝对路径 sha1 前 8>/shadow.git`：
+- 项目**名**让人看得懂（`basename`，非 `\w.-` 字符折成 `-`）；
+- **路径 hash** 防同名撞车（`~/a/proj` 与 `~/b/proj` 是两个仓库）；
+- 相对路径按 **cwd** 解析（用户给 `--snapshot-dir snap` 时想的是「这个项目下面」，不是「进程目录下面」）。
+
+### 决策 2：只读**进程环境**，不读项目 `.env`
+
+落点是**写盘位置**。项目 `.env` 是**仓库内容**——克隆一个不信任的仓库就能让快照写进 `~/.ssh` 之类的地方，
+这是把「读一个仓库」变成「写你的家目录」。故 `resolveSnapshotDir` 只吃传入的 env（缺省 `process.env`），
+**不加载**项目 `.env`；CLI 的 `--snapshot-dir` 也只是把值塞进这一次调用的 env（**唯一通道**，不新增平行的参数面——
+两条路会漂移：`rewind ls` 看一个目录、自动打点写另一个）。
+既有约定「项目 `.env` 可设 `DALUO_PROFILE` 等配置」不受影响：那些是**读行为**开关，不是写盘落点。
+
+### 决策 3：策展面「读进、写不进」
+
+原决策写着「不进策展 SDK 契约」，指的是**整族**。issue 的需求（宿主面板列快照）只要读，于是那条边界细化：
+- **读**（`listCheckpoints` / `snapshotCost` + `CheckpointInfo` / `SnapshotCost` 类型）进 `index.ts`——
+  宿主做「回到哪个快照」必须能读，否则只能 import internal（无兼容承诺）或自己跑 git；
+- **写**（`createCheckpoint` / `restoreCheckpoint`）留在 internal：摆上契约会诱使嵌入方自己打点，
+  与「改文件之前自动打点」的**单点真相**打架（同一件事两份实现，迟早不一致）。
+
+### JSON 的形状与口径（`rewind ls --json`）
+
+```
+{"ok":true,"dir":"/…/shadow.git","total":{"checkpoints":12,"bytes":20480},
+ "snapshots":[{"hash":"<40 位>","at":"2026-10-23T…","label":"before: edit a.txt","seq":7,"files":2}]}
+```
+
+- **单行**：消费方 `readline` 一次就 parse；`ok:false`（无快照）时也是单行
+  `{ok:false, reason, dir, snapshots: []}`，**不往 stderr 混人话**（两路输出会让消费方必须拼）。
+- **退出码与文本档一致**：有快照 `0`；无快照 `42`（`EXIT.input`）；回退失败 `1`。
+- **`total` 与 `snapshots` 是两口径**：`total.checkpoints` 是影子仓库里的**全部**提交数，
+  `snapshots` 是这一页（≤50 条，新 → 旧）。**不合并**成一个数——页大小与总量混在一起就没人能用。
+- **`label` 是剥掉 `#seq=` 后缀的干净标签**（`checkpointLabelOf`），位置单独在 `seq`；
+  剥与解是**同一个锚**（`checkpointLabelOf` / `checkpointSeqOf` 都认「至少一个空白 + `#seq=<n>` 结尾」）
+  ——不共用锚会出现「解得出位置、后缀却抹不掉」的半修状态（第二片那个 `'cp1 '` 尾随空格就是这么冒出来的）。
+- **`files` = 相对上一个快照的改动文件数**（`git log --numstat` 的行数；二进制也算一行；根快照是全部入树文件）。
+  只在 `--json` 这档算——人读的列表不需要它；**不开就不写这个键**（少给 ≠ 猜 `0`）。
+
+### 判据与变异
+
+core 6 条（外部落点真打点且项目里不建 `.daluo` / 同名两 workspace 互不串味 / 相对路径按 cwd /
+阴性对照：不设变量仍落 `.daluo/snapshots/shadow.git` / 项目 `.env` 里的 `DALUO_SNAPSHOT_DIR` **不生效** /
+`dir` 回当前生效落点 + `withFiles` 数改动文件数、不开就不写键）+ CLI 6 条（JSON 形状与两字段 /
+无快照单行 + 42 + stderr 干净 / `to --json` 是用法错 / `--snapshot-dir` 看与回同一落点 / 缺值 42 /
+usage 列出两选项）+ 1 条 label 同锚。
+
+**变异 6/6 真红**（脚本 `assert 旧串 in 源码` 防假变异，每次跑完恢复并复跑全绿）：
+①`影子目录` 忽略外部落点 ⇒ core 与 CLI 各 1 红；②workspace 键丢掉路径 hash ⇒ 串味那 1 红；
+③相对路径改按 `process.cwd()` ⇒ 那 1 红（并在仓库根漏下 `snap-root/`，反向证明变异真生效）；
+④`files` 恒 0 ⇒ JSON 的 2 与 1 断言红；⑤`checkpointLabelOf` 用半开锚 ⇒ label 同锚 + JSON 各 1 红；
+⑥JSON 档也往 stderr 写一句 ⇒「stderr 干净」那 1 红。
+
+### 不做的理由
+
+- **`snapshot/taken` 事件**（issue 第 4 点）：缓。理由：事件日志是**会话**真相，快照是**工作区**产物
+  （本节开头的决策），打点频率 = 每次文件类工具调用前，落事件会让日志体积翻倍；而「这次打点了没」
+  现在由 `rewind ls` 与 JSON 面回答得更好。真出现「实时订阅打点」的消费方（面板要边跑边画）再说，
+  那时也要先想清楚**节流**（不然一千次编辑就是一千条事件）。
