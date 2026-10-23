@@ -243,7 +243,8 @@ export async function collectChecks(ctx: DoctorContext): Promise<DoctorCheck[]> 
 
   /**
    * ⑧ optional-deps（GitHub issue #10，2026-10-23）：`node-pty` 与 `@trycua/cua-driver` 是
-   * **optionalDependencies** —— headless 容器可以用 `npm i -g @daluo/cli --omit=optional` 装，
+   * **optionalDependencies** —— headless 容器可以用 `npm install --prefix <dir> @daluo/cli --omit=optional` 装
+   * （**不要 `-g`**：npm 11 的全局模式忽略 `--omit`，见 GitHub issue #11），
    * 完全不碰编译链（linux 上 `node-pty` 没有预编译，装了必然走 node-gyp；那正是宿主容器卡住的地方）。
    *
    * 这一项回答的是「这台机器上它们在不在」，好把两种情况分开：
@@ -304,7 +305,8 @@ export function 检查可选依赖(
     id: 'optional-deps',
     status: 'warn',
     detail: `未安装：${缺.join('、')}（headless 用 --omit=optional 装就是这样：PTY 退化成管道档、`
-      + 'computer-use 不可用；要这两项就重装不带 --omit=optional）',
+      + 'computer-use 不可用；要这两项就重装不带 --omit=optional。注意 `-g` 会忽略这个开关，'
+      + '瘦装请用 `--prefix`（README「容器 / CI」那段））',
   }
 }
 

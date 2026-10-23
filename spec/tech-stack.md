@@ -238,7 +238,8 @@ core 在 `loadPty` 里 best-effort 补执行位；**补不上（只读安装）�
 | 情形 | 安装面 | 产品行为 |
 |---|---|---|
 | 常规 `npm i -g @daluo/cli` | **仍然会装**（npm 默认安装 optionalDependencies） | 不变 |
-| `npm i -g @daluo/cli --omit=optional` | 不装、不碰编译链 | 终端面板降级成**管道档**（`pty.ts` 的 `loadPty()` 返回 `null`，能力如实少三项）；`terminal` 工具报错并指向 `bash`；`DALUO_COMPUTER_USE=cua-driver` 时报错指路 |
+| `npm install --prefix <dir> @daluo/cli --omit=optional`（**容器就用这条**） | 不装、不碰编译链（实测 51M vs 167M） | 终端面板降级成**管道档**（`pty.ts` 的 `loadPty()` 返回 `null`，能力如实少三项）；`terminal` 工具报错并指向 `bash`；`DALUO_COMPUTER_USE=cua-driver` 时报错指路 |
+| `npm i -g @daluo/cli --omit=optional` | **仍然会装**（npm 11 全局模式忽略 `--omit`，见下方演进） | 与「常规安装」完全相同——**这条不要写进任何文档** |
 | linux 上想要真 PTY | 不带 `--omit=optional`，并装好 python + 编译链 | 与 mac 一致 |
 
 **两条闸**（缺一条这个决策就会被无声改回去）：
@@ -272,6 +273,25 @@ core 在 `loadPty` 里 best-effort 补执行位；**补不上（只读安装）�
 
 快判据 `packages/core/test/scripts/build-sdk-manifest.test.ts`（4 条，期望值从源 manifest 现读）；
 端到端仍是 `verify:sdk`（dist manifest 逐字比对源 + 两档安装面各一条真探针）。
+
+**`-g` 会忽略 `--omit=optional`（2026-10-23，GitHub issue #11，外部宿主实测 + 本机复现）**
+
+同一个包、同一条命令，**本地模式生效、全局模式不生效**（npm 11.17.0 / macOS arm64）：
+
+```bash
+npm i -g --prefix /tmp/g @daluo/core@0.1.4 --omit=optional   # → node-pty 照装，130M
+npm install --prefix /tmp/l @daluo/core@0.1.4 --omit=optional # → 没有 node-pty，13M
+```
+
+发布清单本身是对的（两份 manifest 的 `optionalDependencies` 都在）——这是 **npm 全局安装忽略 omit** 的
+行为，不是包元数据问题。后果很具体：容器里 `npm i -g … --omit=optional` **装得下来也跑得起来**，
+只是多 100M、且 linux 上照样要编译链——所以「装包验证通过」会一直绿着骗人。
+
+处置：文档（`README` 的容器段、CHANGELOG）一律改成 `npm install --prefix <dir> --omit=optional` + 软链；
+`verify-install.ts` 补两条硬判据——⑤b「瘦装必须真瘦」（`node-pty` / `@trycua` 不许出现在 consumer 里）、
+⑥c「README 那条容器命令真成立」（`--prefix` 装出来真瘦 + `.bin/daluo` 真跑）。变异 2/2 真红（去掉任一处
+的 `--omit=optional` ⇒ 对应判据红）。**每次 CI 不再复验 `-g`**：那要额外下载 130M，而这条是外部事实——
+npm 改行为时按本节回来复核文档。
 
 **没做的**（如实登记）：没做「按平台决定要不要装」（npm 不支持条件 optional）；linux 上仍要编译链
 才能有真 PTY——这是 `node-pty` 上游没有 linux prebuild 的事实，不是本仓能绕的。
