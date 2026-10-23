@@ -334,3 +334,25 @@ describe('model-output 档：模型吐非法工具参数（GitHub issue #5）', 
     expect(c.retryable).toBe(false)
   })
 })
+
+/**
+ * **truncated 档**（GitHub issue #9）：`finish_reason=length` 下的坏 tool 参数。
+ * 与 `model-output` 症状一样、处置相反 —— 判据的价值全在「这两档分得开」。
+ */
+describe('truncated 档：输出被 max_tokens 截断（issue #9）', () => {
+  it('★ kind=truncated、retryable=false、hint 指向输出上限（不是「重跑一次」）', () => {
+    const c = classifyCliError(new LlmToolArgsError('request step: tool_calls arguments 非 JSON（name=bash）', 'bash', 'length'))
+    expect(c.kind, 'issue #9：截断不能混进 model-output').toBe('truncated')
+    expect(c.retryable, 'HOST_RETRYABLE.truncated = false：同配置重跑还会断').toBe(false)
+    expect(c.exitCode, '仍是「非 0 = 没干完」那一档，不新增码值').toBe(EXIT.error)
+    expect(String(c.message)).toContain('截断')
+    expect(String(c.message)).toContain('bash')
+    expect(String(c.hint), 'hint 要指到 maxTokens（可操作），而不是复述 message').toContain('maxTokens')
+  })
+
+  it('★ 阴性对照：同一条错误但不带 length ⇒ 仍是 model-output + retryable=true', () => {
+    const c = classifyCliError(new LlmToolArgsError('request step: tool_calls arguments 非 JSON（name=bash）', 'bash'))
+    expect(c.kind).toBe('model-output')
+    expect(c.retryable).toBe(true)
+  })
+})

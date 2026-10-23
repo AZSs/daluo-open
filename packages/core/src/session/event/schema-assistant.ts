@@ -1,0 +1,98 @@
+/**
+ * `content` 块 / usage / assistant 事件三块**自包含**的 schema（2026-10-23 拆出）。
+ *
+ * 为什么拆：`schema.ts` 顶在自己的 ceiling 上（账本连着两条 note 都写着「下次再动它之前先拆子
+ * schema 模块」），而 GitHub issue #9 要给 `message/assistant` 加 `durationMs` / `finishReason`
+ * 两个字段 —— 契约演进不能因为「文件太长了」被挡，也不能靠「先加行再调 ceiling」蒙过去。
+ *
+ * 拆的边界按**依赖方向**选：这三块只依赖 `z` 与 `BaseEventSchema`（`schema-base.ts`），
+ * **不依赖 `schema.ts`** ⇒ 单向、无循环。`schema.ts` 仍是 `SessionEvent` 联合的**唯一登记处**，
+ * 对外导出面一个字不变（它把本文件的三个名字 re-export 出去）。
+ *
+ * ⚠️ 本文件顶部那条纪律同样适用（上一条拆分的教训）：`schema.ts` 若用 `export … from` 再导出，
+ * 那是**不会**把名字带进自己作用域的 —— 内部还要用（例如 `usage: LlmUsageSchema`）就必须另加
+ * 一行 `import`。忘了加时 zod 的链会退化成 `any`，联合收窄静默失效（上一次拆 telemetry 踩过）。
+ */
+import { z } from 'zod'
+
+import { BaseEventSchema } from './schema-base.ts'
+
+const TextPartSchema = z.object({
+  type: z.literal('text'),
+  text: z.string(),
+})
+const ToolCallPartSchema = z.object({
+  type: z.literal('tool-call'),
+  toolCallId: z.string(),
+  toolName: z.string(),
+  input: z.unknown(),
+})
+/**
+ * 思维链分片（spec/llm-transport.md 演进3，2026-09-16 **决策改判**）。
+ *
+ * 原决策（Q1）是「reasoning 不进日志」；改判的理由只有一个：**provider 在思考模式下要求把
+ * `reasoning_content` 回传**，而跨进程续跑（`--resume`/重启后继续）时，日志是**唯一**能把它带回来的地方——
+ * 只放在内存里的方案在续跑那条路上必然失效。
+ *
+ * 代价如实记：日志会变大（一次推理几百到几千字符）。它**不是**模型的会话历史（`to-llm` 只把它映射成
+ * **带工具调用的助手轮**的 `reasoning_content`，绝不混进正文），也**不参与检索**（`search` 只认 `text` 块）。
+ */
+const ReasoningPartSchema = z.object({
+  type: z.literal('reasoning'),
+  text: z.string(),
+})
+
+export const ContentPartSchema = z.discriminatedUnion('type', [
+  TextPartSchema,
+  ToolCallPartSchema,
+  ReasoningPartSchema,
+])
+
+/**
+ * 本次请求的真实 token 用量（spec/session-event.md 演进节）。
+ * 字段名与 LLM 客户端 `LlmResponse.usage` **同源**（`llm/client.ts`）——不引第二套命名。
+ * **缺省 = provider 未回**（如部分流式实现）：不写 `{0,0}`——「没拿到」与「用了 0」是两回事。
+ */
+export const LlmUsageSchema = z.object({
+  promptTokens: z.number().int().nonnegative(),
+  completionTokens: z.number().int().nonnegative(),
+  /** 缓存命中 token（`prompt_tokens_details.cached_tokens`）：provider 未回则不写。 */
+  cachedTokens: z.number().int().nonnegative().optional(),
+  /** 思维链占用的输出 token（`completion_tokens_details.reasoning_tokens`）：含在 completionTokens 内。 */
+  reasoningTokens: z.number().int().nonnegative().optional(),
+})
+
+/**
+ * assistant 完整产物（content 为 text/tool-call 块序列 + 可选真实 usage）。
+ *
+ * `model`（演进，`spec/session-model.md` 演进节 / `G8-30`）：**这一轮 request 实际用的模型**。与
+ * `session/model-changed` 是两个不同的事实：后者是**会话设置**（可被后续轮沿用），前者是**观测到的产出者**
+ * （含 `before/request` 决策点的改写 ⇒ 两者可合法不一致）。纯描述：不参与 fold、不进回传；旧日志缺它照读。
+ */
+export const MessageAssistantSchema = BaseEventSchema.extend({
+  type: z.literal('message/assistant'),
+  content: z.array(ContentPartSchema),
+  usage: LlmUsageSchema.optional(),
+  model: z.string().min(1).optional(),
+  /**
+   * **这一轮请求的墙钟耗时**（GitHub issue #9）：从「开始发请求」到「拿到完整响应」的毫秒数，
+   * **含**进程内重试与流式聚合，**不含**工具执行与压缩/指纹那些本地步骤。
+   *
+   * 宿主此前只能拿相邻事件的 `ts` 相减猜「慢在模型还是慢在工具」——跨一次工具往返就误差很大
+   * （工具的耗时不在模型账上，但会被算进去）。这个字段让「哪一轮慢」可测。
+   *
+   * 可选：旧日志没有它照读（与 `model` 同款演进方式）；纯描述，不参与 fold、不进回传。
+   */
+  durationMs: z.number().int().nonnegative().optional(),
+  /**
+   * 上游的 `choices[0].finish_reason` **原样**（`stop` / `tool_calls` / `length` / `content_filter` …）。
+   *
+   * 为什么值得落日志：`length` 是「输出被截断」的**唯一直接信号**。真机踩过（issue #5 那次）
+   * 模型吐的 tool-call 参数是坏 JSON，当时分不清「采样手抖」还是「被 max_tokens 截断」——
+   * 前者重采样大概率就好，后者重采样还会截断，处置完全不同。
+   *
+   * 原样存而不是归一成枚举：各家取值不统一（`stop`/`end_turn`/`stop_sequence`…），本仓不猜。
+   */
+  finishReason: z.string().min(1).optional(),
+})
+

@@ -24,6 +24,9 @@
  *   回一句带那段结果的话。刀58 的提问层判据用：屏上要出现问题与选项，按键之后模型要**收到**回答
  * - `guardian-review` —— 审查请求恒回 `review`；会话请求先要一条 `echo GUARD-OK`。刀58 的
  *   「Guardian 拿不准 → 当场问人」判据用：屏上要出现确认条，按 y 之后命令输出才出现
+ * - `truncated-tool-args` —— 同 `bad-tool-args`，但 `finish_reason` 是 **`length`**
+ *   （GitHub issue #9：输出被 max_tokens 截断）。判据靠这一档把「截断」与「采样手抖」分开：
+ *   前者宿主**不该**自动重试，后者该重试。
  * - `hang`    —— 接了连接但**永不应答**（确定性触发首字节超时）
  * - `slow`    —— 拖 `MOCK_LLM_DELAY_MS` 毫秒再回正常文本（刀20 的**完成通知**判据要用：
  *   通知的闸门是「这一轮够久」，只有真拖过阈值才测得出「够久才响」这件事）
@@ -236,6 +239,21 @@ const server = createServer((req, res) => {
         }],
       }
       finish = 'tool_calls'
+    }
+    if (mode === 'truncated-tool-args') {
+      // GitHub issue #9 的形态：参数坏**是因为输出到上限被切断**，不是采样手抖。
+      // 与 `bad-tool-args` 的唯一差别就是 `finish_reason` 从 `tool_calls` 变 `length`
+      // ——判据要证明的正是「这一个字段能把两种处置分开」。
+      message = {
+        role: 'assistant',
+        content: '我来提交一下（说到一半）',
+        tool_calls: [{
+          id: 't1',
+          type: 'function',
+          function: { name: 'bash', arguments: '{"command": "echo TRUNCATED' },
+        }],
+      }
+      finish = 'length'
     }
     if (mode === 'tool') {
       let n = 0

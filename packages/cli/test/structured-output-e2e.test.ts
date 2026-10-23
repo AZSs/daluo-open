@@ -33,7 +33,7 @@ afterEach(async () => {
 
 /** 起 mock LLM（独立进程）；就绪由它 stdout 那行确定。 */
 async function startMockLlm(
-  mode: 'text' | 'tool' | 'tool-then-text' | 'bad-tool-args',
+  mode: 'text' | 'tool' | 'tool-then-text' | 'bad-tool-args' | 'truncated-tool-args',
   /** 可选：把每次收到的请求体记到这个文件（`MOCK_LLM_RECORD`，见 fixtures 文件头）。 */
   record?: string,
 ): Promise<{ port: number; close: () => Promise<void> }> {
@@ -525,4 +525,72 @@ describe('结构化输出开关：配置真的改变线上请求体', () => {
       await mock.close()
     }
   }, 120_000)
+})
+
+/**
+ * **每轮耗时与上游 `finish_reason`**（GitHub issue #9）。
+ *
+ * 判据的落点是**对外可观测面**（`--output-format stream-json` 的事件行），不是内部对象：
+ * 宿主消费的就是这几行。两条各自钉一件事实：
+ * ①`durationMs` 是**真量出来的**（> 0，且每次请求各有一次）——「恒 0 也能过」的判据等于没判；
+ * ②`finishReason` 原样来自上游，`tool_calls` 与 `stop` 分别在两轮上出现 ⇒ 不是常量。
+ */
+describe('--output-format stream-json：message/assistant 带 durationMs 与 finishReason（issue #9）', () => {
+  it('★ 每轮都有耗时（> 0，真量的）与上游 finish_reason（两种取值都出现过）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMockLlm('tool-then-text') // 两轮：工具轮 tool_calls + 收尾轮 stop
+    try {
+      const r = runCliCapture(cwd, home, ['run', '写一句话', '--trust', '--output-format', 'stream-json'], {
+        DALUO_LLM_BASE_URL: `http://127.0.0.1:${mock.port}/v1`,
+        DALUO_LLM_API_KEY: 'x',
+        DALUO_LLM_MODEL: 'm',
+      })
+      expect(r.status, `正常收尾（实际 ${r.status}）；stderr：${r.stderr.slice(-400)}`).toBe(0)
+      const parsed = r.stdout.replace(/\n+$/, '').split('\n').map((l) => JSON.parse(l) as Record<string, unknown>)
+      const 助手 = parsed.filter((e) => e.type === 'message/assistant')
+      expect(助手.length, '两轮 ⇒ 至少两条 assistant 事件').toBeGreaterThanOrEqual(2)
+      for (const e of 助手) {
+        expect(typeof e.durationMs, `durationMs 必须是数字：${JSON.stringify(e).slice(0, 200)}`).toBe('number')
+        expect(e.durationMs as number, '必须是真量出来的（> 0）；恒 0 的判据抓不到「没量」').toBeGreaterThan(0)
+        expect(typeof e.finishReason, '上游的 finish_reason 要原样落下来').toBe('string')
+      }
+      const finish = 助手.map((e) => e.finishReason)
+      expect(finish, '两种取值都要出现过 ⇒ 不是常量/mock 写死的').toEqual(expect.arrayContaining(['tool_calls', 'stop']))
+    } finally {
+      await mock.close()
+    }
+  }, 90_000)
+})
+
+/**
+ * **截断 vs 采样手抖**（issue #9 指出的真缺陷）：两者的症状一样（tool 参数是坏 JSON），
+ * 处置相反 —— 截断重跑还会断（`retryable: false`，要调 maxTokens），手抖重采样大概率就好（`true`）。
+ * 判据把两条并排放在一起：`bad-tool-args`（`finish_reason=tool_calls`）与
+ * `truncated-tool-args`（`finish_reason=length`）**只差这一个字段**，结论必须分叉。
+ */
+describe('--output-format json：finish_reason=length ⇒ code=truncated + retryable=false', () => {
+  it('★ 截断不是「重跑一次就好」：code=truncated、宿主不该自动重试、hint 指向 maxTokens', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMockLlm('truncated-tool-args')
+    try {
+      const r = runCliCapture(cwd, home, ['run', '写一句话', '--trust', '--output-format', 'json'], {
+        DALUO_LLM_BASE_URL: `http://127.0.0.1:${mock.port}/v1`,
+        DALUO_LLM_API_KEY: 'x',
+        DALUO_LLM_MODEL: 'm',
+      })
+      expect(r.status, `一般错误档（实际 ${r.status}）；stderr：${r.stderr.slice(-400)}`).toBe(1)
+      const lines = r.stdout.replace(/\n+$/, '').split('\n').filter((l) => l !== '')
+      expect(lines, `stdout 必须恰好一行 error（实得 ${lines.length} 行）`).toHaveLength(1)
+      const 载荷 = JSON.parse(lines[0]!) as Record<string, unknown>
+      expect(载荷.type).toBe('error')
+      expect(载荷.code, 'issue #9：截断要独立成档，不能混进 model-output').toBe('truncated')
+      expect(载荷.retryable, '同配置重跑还会在同一个位置截断 ⇒ 宿主不该自动重试').toBe(false)
+      expect(String(载荷.detail), 'detail 要说清是被截断').toContain('截断')
+      expect(r.stderr, '人话要给出路：调大输出上限').toContain('maxTokens')
+    } finally {
+      await mock.close()
+    }
+  }, 90_000)
 })

@@ -82,6 +82,21 @@ describe('debugLine（纯函数）', () => {
     expect(line).not.toContain('SECRET_TEXT_MARKER')
   })
 
+  /**
+   * **耗时与 finish_reason**（GitHub issue #9）：issue 明确要求 `--debug` 顺手带上这两个数。
+   * 判据分两句：①两个数各自出现在行里；②**只有**这两个字段时也出一行（不因为「没 usage、没 model」就吞掉）。
+   */
+  it('★ assistant：带上本轮耗时与上游 finish_reason（只给这两个字段也出）', () => {
+    const line = debugLine({
+      ...基, seq: 7, type: 'message/assistant',
+      content: [{ type: 'text', text: 'x' }],
+      durationMs: 2907,
+      finishReason: 'length',
+    } as SessionEvent)
+    expect(line).toContain('2907ms')
+    expect(line).toContain('length')
+  })
+
   it('没账也没模型 ⇒ undefined（不编造）', () => {
     expect(debugLine({ ...基, seq: 2, type: 'message/assistant', content: [{ type: 'text', text: 'x' }] } as SessionEvent)).toBeUndefined()
   })

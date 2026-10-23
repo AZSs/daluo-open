@@ -9,8 +9,13 @@ import { PermissionOptionSchema } from './permission-schema.ts'
 import { BaseEventSchema } from './schema-base.ts'
 import { ContextReportSchema, PromptCacheBreakSchema } from './schema-telemetry.ts'
 
+// 2026-10-23 拆出（见 schema-assistant.ts 头注释）：content 块 / usage / assistant 三块自包含。
+// `import` 与 `export … from` **两条都要**：后者不进本文件作用域，而下面还有 `usage: LlmUsageSchema` 等内部使用。
+import { ContentPartSchema, LlmUsageSchema, MessageAssistantSchema } from './schema-assistant.ts'
+
 export { PermissionOptionSchema, PermissionRuleSchema } from './permission-schema.ts'
 export { ContextReportSchema, PromptCacheBreakSchema } from './schema-telemetry.ts'
+export { ContentPartSchema, LlmUsageSchema, MessageAssistantSchema } from './schema-assistant.ts'
 
 
 /**
@@ -57,37 +62,6 @@ export const SessionImportedSchema = BaseEventSchema.extend({
 })
 
 /** 内容块（两成员：text | tool-call；tool-result 不是成员，结果独立成事件）。 */
-const TextPartSchema = z.object({
-  type: z.literal('text'),
-  text: z.string(),
-})
-const ToolCallPartSchema = z.object({
-  type: z.literal('tool-call'),
-  toolCallId: z.string(),
-  toolName: z.string(),
-  input: z.unknown(),
-})
-/**
- * 思维链分片（spec/llm-transport.md 演进3，2026-09-16 **决策改判**）。
- *
- * 原决策（Q1）是「reasoning 不进日志」；改判的理由只有一个：**provider 在思考模式下要求把
- * `reasoning_content` 回传**，而跨进程续跑（`--resume`/重启后继续）时，日志是**唯一**能把它带回来的地方——
- * 只放在内存里的方案在续跑那条路上必然失效。
- *
- * 代价如实记：日志会变大（一次推理几百到几千字符）。它**不是**模型的会话历史（`to-llm` 只把它映射成
- * **带工具调用的助手轮**的 `reasoning_content`，绝不混进正文），也**不参与检索**（`search` 只认 `text` 块）。
- */
-const ReasoningPartSchema = z.object({
-  type: z.literal('reasoning'),
-  text: z.string(),
-})
-
-export const ContentPartSchema = z.discriminatedUnion('type', [
-  TextPartSchema,
-  ToolCallPartSchema,
-  ReasoningPartSchema,
-])
-
 /**
  * 用户消息里**用户自己附上的**图（刀72；spec/tui.md 第 72 条）。与 `ToolResultImage` 同一条纪律
  * （**只记「图在哪」**，字节落盘不进日志），但来源不同（用户给的 vs 工具带回来的），且多 `width`/`height`
@@ -131,34 +105,6 @@ export const ContextInjectedSchema = BaseEventSchema.extend({
   type: z.literal('context/injected'),
   /** 渲染后的块文本（含 `[context:<kind>]` 头）——**就是模型看到的那一段**，逐字存。 */
   content: z.string(),
-})
-
-/**
- * 本次请求的真实 token 用量（spec/session-event.md 演进节）。
- * 字段名与 LLM 客户端 `LlmResponse.usage` **同源**（`llm/client.ts`）——不引第二套命名。
- * **缺省 = provider 未回**（如部分流式实现）：不写 `{0,0}`——「没拿到」与「用了 0」是两回事。
- */
-export const LlmUsageSchema = z.object({
-  promptTokens: z.number().int().nonnegative(),
-  completionTokens: z.number().int().nonnegative(),
-  /** 缓存命中 token（`prompt_tokens_details.cached_tokens`）：provider 未回则不写。 */
-  cachedTokens: z.number().int().nonnegative().optional(),
-  /** 思维链占用的输出 token（`completion_tokens_details.reasoning_tokens`）：含在 completionTokens 内。 */
-  reasoningTokens: z.number().int().nonnegative().optional(),
-})
-
-/**
- * assistant 完整产物（content 为 text/tool-call 块序列 + 可选真实 usage）。
- *
- * `model`（演进，`spec/session-model.md` 演进节 / `G8-30`）：**这一轮 request 实际用的模型**。与
- * `session/model-changed` 是两个不同的事实：后者是**会话设置**（可被后续轮沿用），前者是**观测到的产出者**
- * （含 `before/request` 决策点的改写 ⇒ 两者可合法不一致）。纯描述：不参与 fold、不进回传；旧日志缺它照读。
- */
-export const MessageAssistantSchema = BaseEventSchema.extend({
-  type: z.literal('message/assistant'),
-  content: z.array(ContentPartSchema),
-  usage: LlmUsageSchema.optional(),
-  model: z.string().min(1).optional(),
 })
 
 /** 增量事件载荷：与 ContentPart 呼应但允许不完整（tool-call delta 的 name/arguments 渐次到达）。 */

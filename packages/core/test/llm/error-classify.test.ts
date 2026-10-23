@@ -185,4 +185,24 @@ describe('LlmToolArgsError：模型吐非法工具参数（GitHub issue #5）', 
   it('isLlmError 认它（外部调用方先问这道门再信 category）', () => {
     expect(isLlmError(new LlmToolArgsError('x'))).toBe(true)
   })
+
+  /**
+   * **`finish_reason=length` 分叉**（GitHub issue #9）：同样的症状（坏 tool 参数），
+   * 处置相反 —— 截断是「这轮输出上限不够」，同配置重采样还会在同一个位置断掉。
+   * 两条并排写是刻意的：判据要证明**只差这一个字段**，结论就分叉。
+   */
+  it('★ finish_reason=length ⇒ truncated / 不可重试 / 不换模型（重采样还会断）', () => {
+    const 判决 = classifyLlmError(new LlmToolArgsError('tool_calls arguments 非 JSON', 'bash', 'length'))
+    expect(判决.category, 'issue #9：截断要独立成档，不能混进 model-output').toBe('truncated')
+    expect(判决.retryable, '同配置重跑还会在同一位置截断 ⇒ 重试是空转').toBe(false)
+    expect(判决.capacity, '要改的是输出上限（maxTokens），不是换模型').toBe(false)
+  })
+
+  it('★ 阴性对照：finish_reason 是 tool_calls / stop / 缺省 ⇒ 仍走 model-output + 可重试', () => {
+    for (const finish of ['tool_calls', 'stop', undefined]) {
+      const 判决 = classifyLlmError(new LlmToolArgsError('x', 'bash', finish))
+      expect(判决.category, `finish=${String(finish)} 不该被当成截断`).toBe('model-output')
+      expect(判决.retryable).toBe(true)
+    }
+  })
 })

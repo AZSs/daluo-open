@@ -51,11 +51,18 @@ export class LlmStreamError extends Error {
 export class LlmToolArgsError extends Error {
   /** 出问题的工具名（可读提示要用；**不带参数原文**——它可能几百字，别让它进日志/终端）。 */
   readonly toolName: string | undefined
+  /**
+   * 上游给的 `finish_reason`（GitHub issue #9）。**`length` 是分水岭**：它说明这次输出是被
+   * `max_tokens` 截断的 —— 同样的配置重采样还会再截断，而 `stop`/`tool_calls` 下的坏 JSON
+   * 才是「采样手抖、重采样大概率就好」。不带它就只能把两种混成同一档。
+   */
+  readonly finishReason: string | undefined
 
-  constructor(message: string, toolName?: string) {
+  constructor(message: string, toolName?: string, finishReason?: string) {
     super(message)
     this.name = 'LlmToolArgsError'
     this.toolName = toolName
+    this.finishReason = finishReason
   }
 }
 
@@ -161,6 +168,14 @@ export type LlmErrorCategory =
    * 以及 CLI 错误面的 `model-output` 档（`HOST_RETRYABLE = true`）。
    */
   | 'model-output'
+  /**
+   * **输出被 max_tokens 截断**（GitHub issue #9，`finish_reason=length` 的那些坏 tool 参数）。
+   *
+   * 与 `model-output` 的分界就是处置：`model-output` 是「采样手抖 ⇒ 重采样大概率就好」，
+   * `truncated` 是「这轮的输出上限不够 ⇒ 重采样还会在同一个位置断掉」，重试纯属空转。
+   * 消费方是 CLI 错误面的 `truncated` 档（`HOST_RETRYABLE = false`，hint 指向 maxTokens）。
+   */
+  | 'truncated'
   | 'fatal'
 
 /** 一张表的输出：类别 + 三个消费方各自要的位（重试 / 等待 / 换模型）。 */
@@ -214,7 +229,13 @@ export function classifyLlmError(err: unknown): LlmErrorVerdict {
   if (err instanceof LlmStreamError) return { category: 'stream-error', retryable: false, capacity: false }
   // 模型吐了非法工具参数：**可重试**（重新采样同一 step 大概率就好）——但也别进 capacity 换模型链
   // （那不是「这台模型装不下」，换模型解决不了采样抖动）
-  if (err instanceof LlmToolArgsError) return { category: 'model-output', retryable: true, capacity: false }
+  if (err instanceof LlmToolArgsError) {
+    // `finish_reason=length`：输出被 max_tokens 截断 ⇒ 重采样无用（issue #9）。
+    // 不算 capacity：capacity 走的是「同 provider 换模型重发」，而这里要改的是**输出上限**，
+    // 换模型可能同样截断（也各有各的上限）——把处置权交给宿主（CLI 的 hint 指 maxTokens）。
+    if (err.finishReason === 'length') return { category: 'truncated', retryable: false, capacity: false }
+    return { category: 'model-output', retryable: true, capacity: false }
+  }
   // 结构化开关与 prompt 搭配错：**配置问题，重试无用**（`fatal`，不是 network）
   if (err instanceof LlmResponseFormatError) return { category: 'fatal', retryable: false, capacity: false }
   // 用户/外部打断（含子代理 stop）：不重试
