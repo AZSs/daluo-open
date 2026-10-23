@@ -2073,12 +2073,16 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
   也成了「上一次」。现在基线只在**拿到响应之后**提交，且指纹与实测命中由 `commitPromptFingerprint`
   **一次提交**同步更新（拆成两个入口就有顺序依赖：先记命中会因基线不存在而静默丢掉首轮的数）。
   判据「★ 没拿到响应的一轮不写基线」（变异：请求前也写 ⇒ 1 红）。
-- [ ] **无基线的轮次不留痕**（G1-04 自审 M5）：重启进程 / 基线被淘汰 / 本进程首次请求某会话——一律不写东西
-  ⇒ `daluo usage` 上「这条会话没断过」与「这条会话根本没归因」长得一样；且 `MAX_TRACKED_SESSIONS = 10`
-  会被子代理/验证者/席位各占一格，主会话在 fan-out 后很可能被挤掉。治法：给「建基线」留痕（如
-  `baseline: 'created'`），或把主会话 pin 住，至少在 usage 上能说「哪些轮次未归因」。
-  （2026-10-23 复核：「请求没发出去也写基线」那一半已随 M4 修掉，本条剩下的正是「**无**基线的轮次」；
-  它要的是**读侧出口**，仍开着。）
+- [x] **无基线的轮次不留痕**（G1-04 自审 M5）—— **已落（2026-10-23）**。前提复核**成立**：三种情形
+  （进程首轮 / 基线被淘汰 / 上轮没回 `cachedTokens`）此前**真的一个字不写**；「主会话会被挤掉」也不是
+  理论情形（LRU 按「最久没请求」淘汰，fan-out 期间主会话正是不请求的那个）。
+  **落法取条目里的第一选项、不 pin**：`message/assistant` 加 `cacheUnattributed: z.literal(true).optional()`
+  —— 只在**不能归因**时写 `true`（不写 `false`：每轮一份无信息字节，且「没写」必须与旧日志同义），
+  写入口一处（`request-step.ts` 的 `未归因` spread，工具轮 / 文本轮共用）；读侧 `CacheDiagnostics` 加
+  `unattributedRequests`，`daluo usage` 印「；N 轮无从归因」（**与「缺缓存账」分开数**，混在一起会把
+  用户指向 provider）。不 pin 的理由：谁是「主会话」是调用方的语义，库不替用户判优先级。
+  判据 3（core 归因面）+ 2（读侧），**变异 6/6 真红**；见 `spec/session-event.md` 与
+  `spec/cache-observability.md` 同日两条。
 - [x] **`ignorable` 事件的跳过事实没有汇总视图出口**（G1-04 自审 L5）—— **已落（2026-10-23）**，
   但**前提先被更正**：原文「全仓零接线」**不成立** —— 2026-10-13 第 9 批已把 `RunInput.onIgnored`
   接到六个有用户当场看着的入口（`run.ts:393` / `chat.ts:192` / `tui/session.ts:259` /

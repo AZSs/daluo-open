@@ -8,7 +8,9 @@ import type { SessionEvent } from '../../src/session/event/schema.ts'
 
 const base = { sessionId: 's1', ts: '2026-09-21T00:00:00.000Z' }
 
-function assistant(seq: number, usage?: { promptTokens: number; completionTokens: number; cachedTokens?: number }): SessionEvent {
+// 返回**具体分支**（不是 `SessionEvent` 联合）：否则本文件里给事件加字段会被联合上下文挡下，
+// 只能靠 `as SessionEvent` 蒙过去 —— 那正好把「字段名写错」也一起蒙了。
+function assistant(seq: number, usage?: { promptTokens: number; completionTokens: number; cachedTokens?: number }): Extract<SessionEvent, { type: 'message/assistant' }> {
   return {
     ...base,
     seq,
@@ -160,6 +162,34 @@ describe('缓存断裂归因的读侧（G1-04）', () => {
     const many = cacheDiagnosticsForEvents([断裂(3), 断裂(4, { prevSystemSeq: undefined }), 断裂(5), 断裂(6), 断裂(7)])
     expect(many.breaks.map((b) => b.seq)).toEqual([5, 6, 7])
     expect(formatCacheBreaks(many.breaks)).not.toContain('undefined')
+  })
+})
+
+/**
+ * `G1-04` 自审 M5 的读侧：日志里标了「这一轮无从归因」，usage 上要说得出来。
+ *
+ * 与 `missingCacheObservations`（provider 没回缓存账）**不是同一件事**：这里是「账给了、但没基线可比」。
+ * 混成一个数，用户会去查 provider —— 该查的是「这轮为什么没基线」（首轮 / 基线被挤掉 / 上轮没账）。
+ */
+describe('无归因轮次的读侧（G1-04 自审 M5）', () => {
+  const 无归因 = (seq: number): SessionEvent => ({
+    ...assistant(seq, { promptTokens: 5000, completionTokens: 10, cachedTokens: 4000 }),
+    cacheUnattributed: true,
+  })
+
+  it('★ 数出来并说清楚是「无从归因」，不与「缺缓存账」混为一谈', () => {
+    const d = cacheDiagnosticsForEvents([无归因(2), assistant(3, { promptTokens: 5000, completionTokens: 10, cachedTokens: 5000 })])
+    expect(d.unattributedRequests).toBe(1)
+    expect(d.missingCacheObservations, '两轮的缓存账都在 ⇒ 不是 provider 没给').toBe(0)
+    const line = formatCacheDiagnostics(d)
+    expect(line).toContain('1 轮无从归因')
+    expect(line).not.toContain('缺缓存账')
+  })
+
+  it('没标 ⇒ 0 且一个字都不印（旧日志同义：不虚报也不降级）', () => {
+    const d = cacheDiagnosticsForEvents(events({ promptTokens: 5000, completionTokens: 10, cachedTokens: 5000 }))
+    expect(d.unattributedRequests).toBe(0)
+    expect(formatCacheDiagnostics(d)).not.toContain('无从归因')
   })
 })
 

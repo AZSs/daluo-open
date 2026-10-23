@@ -471,6 +471,9 @@ if (log.state.planMode) {
       // 只有在真拿到响应之后（`measuredCacheBreak` 有数可用）才成为解释，见下面 usage 那一段。
       const 缓存态 = cacheBreakStateFor(sessionId)
       const 待解释 = 缓存态 === undefined ? [] : diffPromptFingerprints(缓存态.fingerprint, fingerprint).findings
+      // 无基线 ⇒ 这一轮**归因不了**（进程首轮 / 被 fan-out 挤掉 / 上一轮没回 cachedTokens）。落一位标记：
+      // 缺了它，「归因过、结论是没断」与「根本没归因」在日志里逐字相同（`G1-04` 自审 M5）。
+      const 未归因 = 缓存态?.prevCacheRead === undefined ? { cacheUnattributed: true as const } : {}
       const 距上条assistantMs = sinceLastAssistantMs(log.snapshot(), Date.now())
 
       // 请求不变式检查（spec/llm-transport.md 演进3；对齐 dsh `agent-loop/src/invariant.ts`）。
@@ -703,6 +706,7 @@ if (log.state.planMode) {
           model: 实际模型,
           // 真实 usage 落日志（spec/session-event.md 演进节）：provider 未回则缺省不写
           ...(response.usage ? { usage: { ...response.usage } } : {}),
+          ...未归因,
           // 耗时与上游 finish_reason（issue #9）：空串 = provider 没回，**不写**（不编 'stop'）
           durationMs: 请求耗时Ms,
           ...(response.finishReason !== '' ? { finishReason: response.finishReason } : {}),
@@ -728,6 +732,7 @@ if (log.state.planMode) {
         // 模型身份进日志（G8-30 第 1 段）：同工具轮，记当轮实际用的 model（同上：实测模型优先）。
         model: 实际模型,
         ...(response.usage ? { usage: { ...response.usage } } : {}),
+        ...未归因,
         // 耗时与 finish_reason（issue #9）：与工具轮同口径。`length` 在这里意味着**正文被截断**
         // （此前这条是静默成功：宿主只看到「答完了」，看不出答案是半截）。
         durationMs: 请求耗时Ms,

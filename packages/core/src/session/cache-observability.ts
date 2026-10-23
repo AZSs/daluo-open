@@ -25,6 +25,12 @@ export interface CacheDiagnostics {
   cacheObservations: 0 | number
   /** 有 usage 但没回 `cachedTokens` 的轮数。 */
   missingCacheObservations: number
+  /**
+   * 有 usage 但**无从归因**的轮数（`G1-04` 自审 M5，来自 `message/assistant.cacheUnattributed`）。
+   * 与 `missingCacheObservations` 不是一回事：那个是「provider 这一轮没给缓存账」，这个是
+   * 「账给了、但没有可比基线 ⇒ 断没断不知道」（进程首轮 / 基线被 fan-out 挤掉）。
+   */
+  unattributedRequests: number
   /** 首个缓存账为 0 时视为冷启动，从稳态统计中排除。 */
   coldExcluded: 0 | 1
   /** 稳态统计的请求数（排除首冷）。 */
@@ -87,6 +93,7 @@ export function cacheDiagnosticsForEvents(events: readonly SessionEvent[]): Cach
     usageRequests: usages.length,
     cacheObservations: observations.length,
     missingCacheObservations: usages.length - observations.length,
+    unattributedRequests: events.filter((e) => e.type === 'message/assistant' && e.cacheUnattributed === true).length,
     coldExcluded: firstIsCold ? 1 : 0,
     steadyObservations: steady.length,
     steadyPromptTokens,
@@ -147,9 +154,12 @@ export function formatCacheDiagnostics(d: CacheDiagnostics): string {
     return `cache 诊断：只有首冷请求有缓存账（1/${d.usageRequests} 轮）——不足以判稳态`
   }
   const missing = d.missingCacheObservations > 0 ? `；${d.missingCacheObservations} 轮缺缓存账` : ''
+  // 上面两个早退分支（0 轮有账 / 只有首冷）本身就说清了归因面 ⇒ 这里只在「有稳态账」时补这一位，
+  // 免得同一行把「有几轮没数据」说两遍。
+  const unattributed = d.unattributedRequests > 0 ? `；${d.unattributedRequests} 轮无从归因` : ''
   const cold = d.coldExcluded > 0 ? `排除首冷 ${d.coldExcluded}；` : ''
   const average = `平均 prompt ${formatTokens(Math.round(d.averageSteadyPromptTokens ?? 0))} tok）`
-  const head = `cache 诊断：${d.cacheObservations}/${d.usageRequests} 轮有缓存账${missing}；稳态命中 ${d.hitRatePercent}%（${cold}${average}`
+  const head = `cache 诊断：${d.cacheObservations}/${d.usageRequests} 轮有缓存账${missing}${unattributed}；稳态命中 ${d.hitRatePercent}%（${cold}${average}`
   if (d.findings.includes('short-prefix')) {
     return `${head}——低于 512 token 块对齐，命中率不可判`
   }

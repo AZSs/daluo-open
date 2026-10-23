@@ -42,6 +42,7 @@ formatCacheDiagnostics(d): string
 | `usageRequests` | 有 usage 的 assistant 轮数 |
 | `cacheObservations` | 其中 provider 明确回了 `cachedTokens` 的轮数 |
 | `missingCacheObservations` | 有 usage 但没回 `cachedTokens` 的轮数 |
+| `unattributedRequests` | 有 usage 但**无从归因**的轮数（`message/assistant.cacheUnattributed`，2026-10-23 增） |
 | `coldExcluded` | 首个缓存账为 0 时视为冷启动，从稳态统计中排除 |
 | `steadyObservations` | 稳态统计请求数（排除首冷） |
 | `steadyPromptTokens` | 稳态请求的输入 token 合计 |
@@ -54,6 +55,10 @@ formatCacheDiagnostics(d): string
 - 分母只用**有缓存账的稳态请求**，不把缺账摊成 0；
 - 首请求 `cachedTokens === 0` 视为冷启动，排除出稳态；
 - 没有任何缓存账时 `hitRatePercent === undefined`，不显示 0%。
+- **「无从归因」与「缺缓存账」是两个数**（2026-10-23，`G1-04` 自审 M5）：`unattributedRequests` 数的是
+  「账给了、但没有可比基线」（进程首轮 / 基线被 fan-out 挤掉 / 上一轮没回 `cachedTokens`）——
+  它来自事件上的 `cacheUnattributed: true`，不是从 usage 推的。混进 `missingCacheObservations`
+  会把用户指向 provider，而该查的是「这轮为什么没基线」（`spec/session-event.md` 同日演进节）。
 
 ### 异常判定
 
@@ -83,7 +88,7 @@ formatCacheDiagnostics(d): string
 `daluo usage` 在每个会话行下输出一行：
 
 ```
-cache 诊断：3/4 轮有缓存账；1 轮缺缓存账；稳态命中 98%（排除首冷 1；平均 prompt 2.1K tok）
+cache 诊断：3/4 轮有缓存账；1 轮缺缓存账；1 轮无从归因；稳态命中 98%（排除首冷 1；平均 prompt 2.1K tok）
 ```
 
 无缓存账时：
@@ -137,6 +142,8 @@ cache 断裂：#12 工具 schema（read_file）变了；#18 静态 system 变了
 4. 平均 prompt < 512 → `short-prefix`，命中率不可判；
 5. 长前缀 + 稳态命中 < 50% → `low-hit-rate`，输出三项排查清单；
 6. 只有首冷一 Request 有缓存账 → `cold-only`。
+7. ★ 有 `cacheUnattributed` 标记的轮 → `unattributedRequests` 数出来、渲染出「无从归因」，
+   **且不同时出现**「缺缓存账」（同轮两账都在 ⇒ 不是 provider 没给）；没标记 ⇒ 0 且一个字都不印。
 
 CLI 接线（`packages/cli/test/usage.test.ts`）：
 
@@ -147,4 +154,6 @@ CLI 接线（`packages/cli/test/usage.test.ts`）：
 
 - **M-A** 不排除首冷 ⇒ 稳态命中率测试红；
 - **M-B** 无缓存账时把命中率算 0 ⇒ no-cache-data 测试红；
-- **M-C** 去掉短前缀判定 ⇒ short-prefix 测试红。
+- **M-C** 去掉短前缀判定 ⇒ short-prefix 测试红；
+- **M-D**（2026-10-23）`unattributedRequests` 计数条件失效 ⇒ 判据 7 红；
+- **M-E** 文案不印（`unattributed` 恒空串）⇒ 判据 7 红。

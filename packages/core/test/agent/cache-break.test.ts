@@ -510,3 +510,80 @@ describe('★ 归因读的是「真发出去的那一份」', () => {
     await decision.fiber.dispose()
   })
 })
+
+/**
+ * `G1-04` 自审 M5：**无基线的轮次不留痕**。
+ *
+ * 基线是进程内状态（`cache-break.ts` 的 `baselines`，LRU、上限 `MAX_TRACKED_SESSIONS`），于是三种情形
+ * 那一轮「无从归因」：进程首轮 / 基线被 fan-out 挤掉 / 上一轮 provider 没回 `cachedTokens`。
+ * 此前这三种与「归因过、结论是没断」在日志里**长得一样**（都不写事件）⇒ `daluo usage` 上分不清
+ * 「这条会话没断过」和「这条会话根本没归因」。
+ *
+ * 留痕原则：**只在「不能归因」时写 `cacheUnattributed: true`**。不缺省写 `false` —— 那是每轮一份
+ * 无信息的日志体积，且「没写」必须与旧日志同义（不虚报）。
+ */
+describe('★ 无基线的轮次留痕（G1-04 自审 M5）', () => {
+  const 跑一轮 = (文件: string, 问: string, llm: LlmClient, decision: Context, sessionId = 's1'): Promise<unknown> =>
+    new AgentRunner().run({ prompt: 问, sessionId, logFile: 文件, llm, decision, tools: [tool('bash', '跑命令')] })
+
+  const 有账 = async (文件: string) => {
+    const log = await EventLog.restore(文件)
+    return log.snapshot().filter((e) => e.type === 'message/assistant' && e.usage !== undefined)
+  }
+
+  it('★ 首轮无基线 ⇒ 标 `cacheUnattributed: true`；第二轮有基线 ⇒ 不标（正控）', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, vi.fn(async () => chatResponse(10_000)) as unknown as typeof fetch)
+
+    await 跑一轮(logFile, '第一问', llm, decision)
+    await 跑一轮(logFile, '第二问', llm, decision)
+
+    const 轮 = await 有账(logFile)
+    expect(轮.length, '自检：两轮都有 usage（否则测的不是归因）').toBe(2)
+    expect(轮[0]).toMatchObject({ cacheUnattributed: true })
+    // 「不虚报」这一半单列：有基线的轮次里这个键**根本不存在**（不是 `false`——那是每轮一份无信息字节）
+    expect(Object.hasOwn(轮[1] as object, 'cacheUnattributed'), '有基线 ⇒ 不写').toBe(false)
+    await decision.fiber.dispose()
+  })
+
+  /**
+   * 条目里那句「主会话在 fan-out 后很可能被挤掉」是**真的**：LRU 把「最久没请求」的排在最前，
+   * 而 fan-out 期间主会话恰恰就是不请求的那个。这条判据把这个说法钉成事实（不是猜）。
+   */
+  it('★ 基线被 fan-out 挤掉 ⇒ 同一会话下一轮重新标 true（不是「只有首轮才这样」）', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, vi.fn(async () => chatResponse(10_000)) as unknown as typeof fetch)
+
+    await 跑一轮(logFile, '第一问', llm, decision)
+    expect(cacheBreakStateFor('s1'), '自检：基线建起来了').toBeDefined()
+
+    // 模拟 fan-out：另外 MAX_TRACKED_SESSIONS 个子会话各提交一次基线（主会话成了最老的那个）
+    for (let i = 0; i < MAX_TRACKED_SESSIONS; i += 1) commitPromptFingerprint(`sub-${String(i)}`, fpOf({}), 1)
+    expect(cacheBreakStateFor('s1'), '自检：真的被挤掉了（否则测的不是淘汰）').toBeUndefined()
+
+    await 跑一轮(logFile, '第三问', llm, decision)
+    const 轮 = await 有账(logFile)
+    expect(轮.at(-1), '基线没了 ⇒ 这一轮无归因可言，必须留痕').toMatchObject({ cacheUnattributed: true })
+    await decision.fiber.dispose()
+  })
+
+  it('★ 上一轮 provider 没回 cachedTokens ⇒ 下一轮标 true（有指纹也归因不了命中）', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    let 轮次 = 0
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, vi.fn(async () => {
+      轮次 += 1
+      return chatResponse(轮次 === 1 ? undefined : 10_000) // 首轮 provider 没回缓存账
+    }) as unknown as typeof fetch)
+
+    await 跑一轮(logFile, '第一问', llm, decision)
+    await 跑一轮(logFile, '第二问', llm, decision)
+
+    const 轮 = await 有账(logFile)
+    expect(轮[0], '首轮：既没基线、也没比的对象').toMatchObject({ cacheUnattributed: true })
+    expect(轮[1], '上一轮没回 cachedTokens ⇒ 这一轮同样归因不了').toMatchObject({ cacheUnattributed: true })
+    await decision.fiber.dispose()
+  })
+})

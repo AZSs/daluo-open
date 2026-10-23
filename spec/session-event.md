@@ -727,3 +727,48 @@ telemetry 的两个 schema 退化成 `any` ⇒ 联合收窄全场失效（全仓
 `schema.ts` 仍是 `SessionEvent` 联合的**唯一登记处**，对外导出面一个字不变（`import` 与
 `export … from` 两条都写了：少了 import，文件内部的 `usage: LlmUsageSchema` 会退化成 `any`，
 联合收窄静默失效——上一次拆 telemetry 就是这么翻车的）。ceiling 1140 → **1086**（只降不升，已入账）。
+
+### 2026-10-23：`message/assistant` 加 `cacheUnattributed`（`G1-04` 自审 M5）
+
+**缺口**：断裂归因的**基线是进程内状态**（`agent/cache-break.ts` 的 `baselines`，LRU、上限
+`MAX_TRACKED_SESSIONS = 10`）。于是有三种情形那一轮**根本无从归因**，此前它们与「归因过、结论是没断」
+在日志里**逐字相同**（都只有 `usage`，不写 `prompt/cache-break`）⇒ `daluo usage` 上「这条会话从没断过」
+与「这条会话根本没归因」分不开：
+
+1. 进程内首轮（重启后第一次请求某会话）；
+2. 基线被挤掉 —— 且这不是理论情形：LRU 按「最久没请求」淘汰，而 fan-out 期间**主会话恰恰就是不请求
+   的那个**，子代理 / 验证者 / 席位各占一格就能把它挤出去；
+3. 上一轮 provider 没回 `cachedTokens`（`prevCacheRead` 缺）——有指纹也没用，**归因的锚是实测命中**，
+   不是「历史有没有变」（`G1-54` 先量后解释）。
+
+**字段**：`cacheUnattributed: z.literal(true).optional()`。**只在不能归因时写 `true`**；
+有基线却选择不写 —— 三条理由：①`false` 是每轮一份无信息的字节（长会话按千轮计）；②**「没写」必须与
+旧日志同义**，否则所有历史日志的含义会随这次改动一起变；③布尔双值会让读侧从「有没有这个键」退化成
+「看键的值」，而前者正是旧日志能给的那一位。纯描述：不参与 fold、不进回传，不抬格式版本头。
+
+写入口**一处**：`agent/request-step.ts` 在取 `cacheBreakStateFor(sessionId)` 之后算
+`const 未归因 = 缓存态?.prevCacheRead === undefined ? { cacheUnattributed: true as const } : {}`，
+工具轮与最终文本轮两处 `message/assistant` **共用同一个 spread**（两份判据分别钉住两条分支）。
+
+**读侧出口**（否则留了痕也没人看）：`session/cache-observability.ts` 的 `CacheDiagnostics` 加
+`unattributedRequests`，`daluo usage` 的稳态行在有它时补「；N 轮无从归因」。**与
+`missingCacheObservations` 分开数**：那个是「provider 这一轮没给缓存账」，这个是「账给了、但没有可比
+基线」——混成一个数，用户会去查 provider，而该查的是「这轮为什么没基线」。（0 轮有账 / 只有首冷两个
+早退分支不补这一位：那两种情形本身已经把归因面说清了，同一行说两遍是噪音。）
+
+**不选「pin 主会话」**（条目并列的另一种治法）：谁是「主会话」是调用方的语义，库不该替用户判断
+（`--trust` 之外的优先级判断都没有第二条依据）；而留痕是如实报告，成本一个可选字段。
+
+**判据（`cache-break.test.ts` 3 条 + `cache-observability.test.ts` 2 条）**：
+①首轮标 `true`、**第二轮不标**（正控：有基线不许虚报；并断言字段**整个不存在**，不是 `false`）；
+②基线被 fan-out 挤掉 ⇒ 同一会话下一轮重新标 `true`（先断言 `cacheBreakStateFor('s1')` 被淘汰 ——
+否则测的不是淘汰而是首轮）；
+③上一轮没回 `cachedTokens` ⇒ 下一轮标 `true`；
+④读侧：有标记时数出来并印「无从归因」，且**不出现**「缺缓存账」（同轮两账都在）；
+⑤没有标记 ⇒ 0 且一个字都不印（旧日志同义）。
+
+**变异 6/6 真红**：①删掉两处 `...未归因` ⇒ ①②③红；②判据从 `缓存态?.prevCacheRead` 收窄成
+`缓存态 === undefined` ⇒ **只有**③红（说明「有指纹、没实测锚」是独立一支，不是被缺省值兜住）；
+③无条件写 `{ cacheUnattributed: true }`（虚报）⇒ ①红；④schema 删掉该字段 ⇒ ①②③红（`BaseEventSchema`
+是 strict 的，未知键在 `append` 入口就拒收 ⇒ 字段真的过校验，不是白挂）；⑤读侧计数条件失效 ⇒ ④红；
+⑥文案不印（`unattributed` 恒空）⇒ ④红。
