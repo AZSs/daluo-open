@@ -560,8 +560,9 @@ if (log.state.planMode) {
             ctx.budgetState.cachedTokens = (ctx.budgetState.cachedTokens ?? 0) + response.usage.cachedTokens
           }
           // 成本累计（spec/budget.md 演进 / G7-31）：与上面的 token 累计**同一处、同一份真 usage**。
-          // 只有配了定价表且**这个模型有价**才算；模型无价时装配期已 fail loud（见 runner），
-          // 中途切到无价模型则如实不计（边界见 spec）。
+          // 只有配了定价表且**这个模型有价**才算；**设了 `maxCost` 时**装配期已按整条 chain（含 fallback）
+          // 校验过定价（见 runner）——所以「有上限却恒 0」不会发生；没设上限时中途撞上无价模型则如实不计
+          // （账上由 `pricing.ts` 的 `unpriced` 标注，`daluo usage` 印「未定价 N 轮」，边界见 spec）。
           // **按实际模型定价**（不是声明的那个）：A 无价、fallback 到有价的 B 时，按 A 查会把这一轮
           // 记成「不计成本」；反过来 A 有价、B 无价则会把 B 的账按 A 的单价算 —— 两种都是错账。
           const price = ctx.pricing?.models[实际模型]
