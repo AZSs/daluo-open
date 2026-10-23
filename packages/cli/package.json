@@ -35,22 +35,24 @@
   },
   "dependencies": {
     "@standard-schema/spec": "^1.1.0",
-    "@trycua/cua-driver": "^0.28.2",
     "@xterm/headless": "^6.0.0",
     "chalk": "^5.6.2",
     "highlight.js": "^11.12.0",
     "ink": "^7.1.1",
     "marked": "^18.1.1",
     "node-html-parser": "^9.0.4",
-    "node-pty": "^1.1.0",
     "react": "^19.3.0",
     "string-width": "^8.3.0",
     "zod": "^4.0.0"
   },
   "devDependencies": {
-    "@daluo/cordis": "*",
     "@daluo/core": "*",
+    "@daluo/cordis": "*",
     "@daluo/server": "*",
     "@types/react": "^19.3.0"
+  },
+  "optionalDependencies": {
+    "@trycua/cua-driver": "^0.28.2",
+    "node-pty": "^1.1.0"
   }
 }

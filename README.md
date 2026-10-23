@@ -11,7 +11,18 @@ npx @daluo/cli         # 或者不装，直接用
 
 需要 **Node.js ≥ 22.18**。
 
-> 首次安装可能看到 `npm warn allow-scripts` —— 那是 npm 11 的默认安全策略（不自动跑依赖的安装脚本）。终端的真 PTY 会在首次使用时自己补 `spawn-helper` 执行位；只读安装下会降级成管道档，不会崩。
+"> 首次安装可能看到 `npm warn allow-scripts` —— 那是 npm 11 的默认安全策略（不自动跑依赖的安装脚本）。终端的真 PTY 会在首次使用时自己补 `spawn-helper` 执行位；只读安装下会降级成管道档，不会崩。
+
+**容器 / CI 里跑（不装原生依赖）**：
+
+```bash
+npm i -g @daluo/cli --omit=optional
+```
+
+`node-pty`（真 PTY）与 `@trycua/cua-driver`（computer-use）是**可选依赖**：前者在 linux 上没有预编译包，
+装它必然要走 node-gyp（python + 编译链）。`--omit=optional` 之后这两项缺席，代价是终端面板降级成
+管道档、computer-use 不可用，其余功能照常。注意 **npm 默认会装 optionalDependencies**，所以要显式带这个开关；
+`daluo doctor` 的第 ⑧ 项会如实报告它们在不在（缺失是 `⚠` 不是故障）。
 
 ## 作为 SDK 使用
 

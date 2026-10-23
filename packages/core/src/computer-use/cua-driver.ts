@@ -652,7 +652,10 @@ export async function createComputerUseAssembly(input: {
   const handle = await loadCuaDriver()
   if (handle === null) {
     // 开了开关却拿不到原生依赖：**说清为什么**，而不是默默没有工具（否则是「配了没生效」的悬案）
-    throw new Error(`${COMPUTER_USE_ENV}=cua-driver 但原生依赖 @trycua/cua-driver 加载失败（没装？平台二进制缺？）`)
+    throw new Error(
+      `${COMPUTER_USE_ENV}=cua-driver 但原生依赖 @trycua/cua-driver 加载失败（没装？平台二进制缺？）`
+      + '——若安装时用了 --omit=optional（瘦安装）就会这样：重装时不带它即可（npm i -g @daluo/cli）。',
+    )
   }
   const decls = await listCuaTools(handle.driver)
   const allowedAppsFile = input.allowedAppsFile
