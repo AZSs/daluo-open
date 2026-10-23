@@ -82,6 +82,7 @@ function main(): void {
       types?: string
       engines?: { node?: string }
       exports?: Record<string, { types?: string; import?: string } | string>
+      optionalDependencies?: Record<string, string>
     }
     if (manifest.main !== './index.js' || manifest.types !== './index.d.ts') {
       throw new Error(`manifest 入口不对：main=${String(manifest.main)} types=${String(manifest.types)}`)
@@ -96,6 +97,22 @@ function main(): void {
     if (manifest.exports?.['./package.json'] !== './package.json') {
       throw new Error(`manifest exports 缺 './package.json'（消费者读不到包元数据）：${JSON.stringify(Object.keys(manifest.exports ?? {}))}`)
     }
+    /**
+     * **可选依赖必须跟着走**（2026-10-23，issue #10 的回归）：dist manifest 是发布物的唯一真相，
+     * 漏抄 `optionalDependencies` 就等于消费者装不到 `node-pty` / `@trycua/cua-driver`——
+     * 终端**静默**降级、computer-use 不可用，而「能 import」的闸全绿。
+     * 按**源 manifest 逐字**比：写死一份清单会在下次改版本号时假红。
+     */
+    const 源可选 = (JSON.parse(readFileSync(join(distDir, '..', 'package.json'), 'utf8')) as {
+      optionalDependencies?: Record<string, string>
+    }).optionalDependencies ?? {}
+    if (JSON.stringify(manifest.optionalDependencies ?? {}) !== JSON.stringify(源可选)) {
+      throw new Error(
+        `发布物 manifest 的 optionalDependencies 与源不一致（消费者会装不到它们）：\n` +
+        `  源：${JSON.stringify(源可选)}\n  发布物：${JSON.stringify(manifest.optionalDependencies ?? {})}`,
+      )
+    }
+
     // 同理：engines 是所有发布字段里唯一**有运行时后果**的（Node 版本不够时装/跑都出事），单独断言。
     if (manifest.engines?.node === undefined) {
       throw new Error(`manifest 缺 engines.node（Node 版本约束没抄进 dist）：${JSON.stringify(manifest.engines ?? null)}`)
@@ -136,7 +153,11 @@ function main(): void {
       JSON.stringify({ name: 'daluo-sdk-consumer', private: true, type: 'module', dependencies: { [manifest.name]: `file:${tarballPath}` } }, null, 2),
     )
     console.log('  安装（仓库外 consumer，依赖走 registry）…')
-    runNpm(['install', '--no-audit', '--no-fund', '--package-lock=false', '--omit=optional'], consumerDir)
+    // **不 omit optional**（2026-10-23 改）：这里验的是「普通客户 `npm i @daluo/core` 之后能不能跑」，
+    // 而普通客户**会**装上 optional。原来带 `--omit=optional` 是为了省时间，代价是下面那条真 PTY 探针
+    // 永远量不到「客户装完终端可用」——issue #10 把 node-pty 挪进 optionalDependencies 之后，
+    // 这条闸立刻变成了自相矛盾（瘦装必无 PTY，却断言 PTY 起来）。瘦装形态单列一档（⑥c）。
+    runNpm(['install', '--no-audit', '--no-fund', '--package-lock=false'], consumerDir)
 
     // ⑥ 运行时：普通 node 能 import（这一步就是 ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING 的照妖镜）
     //    外加一条**解析**断言：`<包名>/package.json` 必须走得通（走 exports，绕过不了）。
@@ -167,7 +188,8 @@ console.log('导出数=' + Object.keys(m).length + ' engines=' + meta.engines.no
     } else {
       writeFileSync(
         join(consumerDir, 'pty-probe.mjs'),
-        `const { TerminalSession } = await import('${manifest.name}')
+        `const { createRequire } = await import('node:module')
+const { TerminalSession } = await import('${manifest.name}')
 const s = await TerminalSession.create({ id: 'probe', shell: '/bin/bash', cols: 80, rows: 24 })
 const pty = s.screenView() !== null
 let hit = false
@@ -179,7 +201,17 @@ try {
     await new Promise((r) => setTimeout(r, 200))
   }
 } finally { await s.dispose() }
-if (!pty) { console.error('落到管道档（PTY 没起来：spawn-helper 执行位没补上）'); process.exit(6) }
+if (!pty) {
+  // 两种原因分开报（2026-10-23）：'执行位没补上' 与 '模块根本没装' 的下一步动作完全不同
+  // （前者重装/自查 chmod，后者是**发布物 manifest 少声明**——issue #10 那次就是把 node-pty
+  // 挪进 optionalDependencies 而 dist manifest 没抄，探针只说'执行位'，把排查带偏了一轮）。
+  let 装了 = true
+  try { createRequire(import.meta.url).resolve('node-pty') } catch { 装了 = false }
+  console.error(装了
+    ? '落到管道档（PTY 没起来：spawn-helper 执行位没补上）'
+    : '落到管道档（node-pty 不在：发布 manifest 的 optionalDependencies 漏抄了？见 build-sdk 的 发布manifestOf）')
+  process.exit(6)
+}
 if (!hit) { console.error('PTY 起来了但命令没有输出'); process.exit(7) }
 console.log('真 PTY 起来且命令有输出')`,
       )
@@ -198,6 +230,32 @@ console.log('真 PTY 起来且命令有输出')`,
         throw new Error(`真 PTY 探针失败（客户装完终端用不了）：\n${String(e.stderr ?? '')}\n${String(e.stdout ?? '')}`.slice(0, 1500))
       }
     }
+
+    /**
+     * ⑥c **瘦安装**（`--omit=optional`）：issue #10 的立身之本——没有原生依赖也**能装能跑**，
+     * 降的只是能力（终端退成管道档），不是「装不上」或「一用就崩」。
+     * 与 ⑥b 是一对：那边钉「普通客户终端起来」，这边钉「瘦装客户不会崩」。
+     */
+    const 瘦consumer = mkdtempSync(join(tmpdir(), 'daluo-sdk-slim-'))
+    mkdirSync(join(瘦consumer, 'node_modules'), { recursive: true })
+    writeFileSync(
+      join(瘦consumer, 'package.json'),
+      JSON.stringify({ name: 'daluo-sdk-slim', private: true, type: 'module', dependencies: { [manifest.name]: `file:${tarballPath}` } }, null, 2),
+    )
+    runNpm(['install', '--no-audit', '--no-fund', '--package-lock=false', '--omit=optional'], 瘦consumer)
+    writeFileSync(
+      join(瘦consumer, 'slim-probe.mjs'),
+      `const { TerminalSession } = await import('${manifest.name}')
+const s = await TerminalSession.create({ id: 'slim', shell: '/bin/bash', cols: 80, rows: 24 })
+const pty = s.screenView() !== null
+await s.dispose()
+if (pty) { console.error('瘦安装竟然起了 PTY：--omit=optional 没生效？'); process.exit(8) }
+console.log('瘦安装：能 import 且终端如实降级到管道档（不抛）')`,
+    )
+    console.log(`  ${execFileSync(process.execPath, [join(瘦consumer, 'slim-probe.mjs')], {
+      cwd: 瘦consumer, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...cleanEnv(), PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: 瘦consumer },
+    }).trim()}`)
 
     // ⑦ 类型：consumer 侧 tsc 解析公开类型（声明树必须自洽）
     writeFileSync(

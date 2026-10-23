@@ -1,0 +1,50 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { describe, expect, it } from 'vitest'
+
+import { externalDepsOfCore, optionalDepsOfCore, 发布manifestOf } from '../../../../scripts/build-sdk.ts'
+
+/**
+ * `scripts/build-sdk.ts` 的**发布 manifest**（`spec/tech-stack.md`「可选依赖」节，GitHub issue #10 的回归）。
+ *
+ * **这条闸是补出来的**：把 `node-pty` / `@trycua/cua-driver` 挪进 `optionalDependencies` 时，
+ * `build-sdk` 只抄 `dependencies`——于是 `@daluo/core` 的发布物**根本不声明** node-pty，
+ * 消费者装完终端静默降级（`loadPty()` 返回 null，产品照跑不报错）。
+ * 当时是 `verify:sdk` 的真 PTY 探针抓到的（端到端、慢）；本文件是**快判据**，让下一次改这两行时
+ * 几毫秒内就红，而不是等一次完整发布验证。
+ *
+ * **期望值不抄实现**：清单从 `packages/core/package.json` 现读（那才是声明的地方），
+ * 产物从 `发布manifestOf` 拿——两边独立，哪边单方面改都会红。
+ */
+const 仓根 = new URL('../../../../', import.meta.url).pathname
+const 读manifest = (相对: string): Record<string, unknown> =>
+  JSON.parse(readFileSync(join(仓根, 相对), 'utf8')) as Record<string, unknown>
+
+const 源 = 读manifest('packages/core/package.json')
+const 源可选 = (源.optionalDependencies ?? {}) as Record<string, string>
+
+describe('SDK 发布 manifest（dist/package.json 的唯一真相）', () => {
+  it('★ 可选依赖逐字抄进发布物（漏了 ⇒ 消费者装不到 node-pty，终端静默降级）', () => {
+    const 出 = 发布manifestOf({ pkg: 源, dependencies: externalDepsOfCore(), optionalDependencies: optionalDepsOfCore() })
+    expect(源可选['node-pty']).toBeDefined() // 前置：源里真的有（否则下面的断言没有信息量）
+    expect(出.optionalDependencies).toEqual(源可选) // ★ 同一份清单，不是手抄的第二份
+  })
+
+  it('★ 阴性对照：源里没有可选依赖 ⇒ 发布物不写这个字段（不留空对象）', () => {
+    const 出 = 发布manifestOf({ pkg: { name: '@daluo/x', version: '1.0.0' }, dependencies: { zod: '^4.0.0' } })
+    expect('optionalDependencies' in 出).toBe(false)
+    expect(出.dependencies).toEqual({ zod: '^4.0.0' })
+  })
+
+  it('★ `optionalDepsOfCore()` 从真 manifest 取，且剔掉 workspace 包（`@daluo/*` 由 esbuild 内联）', () => {
+    expect(Object.keys(optionalDepsOfCore()).sort()).toEqual(Object.keys(源可选).filter((n) => !n.startsWith('@daluo/')).sort())
+  })
+
+  it('★ 发布字段一个不少（engines 是唯一有运行时后果的那个）', () => {
+    const 出 = 发布manifestOf({ pkg: 源, dependencies: externalDepsOfCore(), optionalDependencies: optionalDepsOfCore() })
+    expect(出.engines).toEqual(源.engines)
+    expect(出.main).toBe('./index.js')
+    expect((出.exports as Record<string, unknown>)['./package.json']).toBe('./package.json')
+  })
+})
