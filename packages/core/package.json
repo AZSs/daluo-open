@@ -1,6 +1,6 @@
 {
   "name": "@daluo/core",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "大罗核心 — event-sourced + 决策点 + 声明式编排",
   "type": "module",
   "exports": {

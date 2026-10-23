@@ -36,6 +36,21 @@ export function externalDepsOfCore(): Record<string, string> {
 }
 
 /**
+ * core 声明的**可选**依赖（`optionalDependencies`，`@daluo/*` 照旧剔掉）。
+ *
+ * 2026-10-23 加（GitHub issue #10 的回归，`verify:sdk` 的真 PTY 探针抓的）：`node-pty` /
+ * `@trycua/cua-driver` 从 `dependencies` 挪进 `optionalDependencies` 之后，只读 `dependencies`
+ * 的两个地方同时瞎了——esbuild 不知道该外置它们，发布 manifest 也不声明它们 ⇒ 消费者
+ * `npm i @daluo/core` 装不到 node-pty ⇒ 终端**静默**降到管道档（`loadPty()` 返回 null，产品照跑）。
+ * 这种「少了能力但不报错」的发布缺陷最难发现，所以两个面都要用同一份清单。
+ */
+export function optionalDepsOfCore(): Record<string, string> {
+  const pkg = readJson(join(coreDir, 'package.json'))
+  const deps = (pkg.optionalDependencies ?? {}) as Record<string, string>
+  return Object.fromEntries(Object.entries(deps).filter(([name]) => !name.startsWith('@daluo/')))
+}
+
+/**
  * 把 dist 下 `.d.ts` 里的相对说明符 `./x.ts` / `../y.ts` 改写成 `.js`。
  * 只碰**相对**且以 `.ts` 结尾的（不含 `.d.ts`）——bare specifier 与已正确的 `.js` 不动。
  * @returns 改写的说明符数量（0 表示无需改写）
@@ -60,8 +75,47 @@ export function rewriteDeclarationSpecifiers(dir: string): number {
 }
 
 
+/** ③ 的产物 manifest（抽成纯函数：判据直接喂它，不跑构建）。 */
+export interface 发布manifest入参 {
+  pkg: Record<string, unknown>
+  dependencies: Record<string, string>
+  optionalDependencies?: Record<string, string>
+}
+
+/**
+ * 组装 `dist/package.json`。**可选依赖必须抄**：漏了就等于发布物没声明它（见 `optionalDepsOfCore`）。
+ * 空组**整字段不写**——留个空对象会让 `--omit=optional` 的语义凭空多一层，也让读的人以为有东西。
+ */
+export function 发布manifestOf(input: 发布manifest入参): Record<string, unknown> {
+  const pkg = input.pkg
+  const optional = input.optionalDependencies ?? {}
+  return {
+    name: pkg.name,
+    version: pkg.version,
+    ...(pkg.description ? { description: pkg.description } : {}),
+    ...(pkg.license ? { license: pkg.license } : {}),
+    ...(pkg.repository ? { repository: pkg.repository } : {}),
+    ...(pkg.homepage ? { homepage: pkg.homepage } : {}),
+    ...(pkg.bugs ? { bugs: pkg.bugs } : {}),
+    ...(pkg.engines ? { engines: pkg.engines } : {}),
+    ...(pkg.keywords ? { keywords: pkg.keywords } : {}),
+    ...(pkg.publishConfig ? { publishConfig: pkg.publishConfig } : {}),
+    type: 'module',
+    main: './index.js',
+    types: './index.d.ts',
+    // `./package.json` 必须显式暴露：源码树的 exports 里有它，dist 这份漏了就等于消费者
+    // `import '@daluo/core/package.json'`（读版本 / engines 的常规做法）拿 ERR_PACKAGE_PATH_NOT_EXPORTED。
+    // 2026-10-21 真装 tarball 时撞出来的——现有闸只断言 `.`，抓不到。
+    exports: { '.': { types: './index.d.ts', import: './index.js' }, './package.json': './package.json' },
+    ...(Object.keys(input.dependencies).length > 0 ? { dependencies: input.dependencies } : {}),
+    ...(Object.keys(optional).length > 0 ? { optionalDependencies: optional } : {}),
+    files: ['index.js', 'index.d.ts', '**/*.d.ts', 'package.json', 'LICENSE', 'README.md'],
+  }
+}
+
 async function main(): Promise<void> {
   const external = externalDepsOfCore()
+  const optional = optionalDepsOfCore()
   // 发版字段（2026-10-21）：npm 页面与安装期约束（repository/homepage/engines/keywords）只写在
   // 源码树那份 manifest 里 —— 而 tarball 里只有 dist 那份，所以下面 ③ 必须把它们抄一遍。
   // **dist 的 manifest 是发布物的唯一真相**：漏抄就等于「包里没写要 Node >= 22.18」。
@@ -88,7 +142,9 @@ async function main(): Promise<void> {
     platform: 'node',
     format: 'esm',
     target: 'node22',
-    external: ['node:*', ...Object.keys(external)],
+    // 可选依赖同样必须外置：原生/平台二进制 inline 不进产物（esbuild 现在没报错只是因为
+    // `loadPty` 走 `createRequire` 动态解析、静态分析看不到它；这份清单是让「看不到」也有兜底）。
+    external: ['node:*', ...Object.keys(external), ...Object.keys(optional)],
     logLevel: 'warning',
     metafile: true,
   })
@@ -110,27 +166,7 @@ async function main(): Promise<void> {
   // ③ 发布 manifest（只含入口；消费者拿到的就是 .js + .d.ts）
   writeFileSync(
     join(outDir, 'package.json'),
-    `${JSON.stringify({
-      name: pkg.name,
-      version: pkg.version,
-      ...(pkg.description ? { description: pkg.description } : {}),
-      ...(pkg.license ? { license: pkg.license } : {}),
-      ...(pkg.repository ? { repository: pkg.repository } : {}),
-      ...(pkg.homepage ? { homepage: pkg.homepage } : {}),
-      ...(pkg.bugs ? { bugs: pkg.bugs } : {}),
-      ...(pkg.engines ? { engines: pkg.engines } : {}),
-      ...(pkg.keywords ? { keywords: pkg.keywords } : {}),
-      ...(pkg.publishConfig ? { publishConfig: pkg.publishConfig } : {}),
-      type: 'module',
-      main: './index.js',
-      types: './index.d.ts',
-      // `./package.json` 必须显式暴露：源码树的 exports 里有它，dist 这份漏了就等于消费者
-      // `import '@daluo/core/package.json'`（读版本 / engines 的常规做法）拿 ERR_PACKAGE_PATH_NOT_EXPORTED。
-      // 2026-10-21 真装 tarball 时撞出来的——现有闸只断言 `.`，抓不到。
-      exports: { '.': { types: './index.d.ts', import: './index.js' }, './package.json': './package.json' },
-      ...(Object.keys(external).length > 0 ? { dependencies: external } : {}),
-      files: ['index.js', 'index.d.ts', '**/*.d.ts', 'package.json', 'LICENSE', 'README.md'],
-    }, null, 2)}\n`,
+    `${JSON.stringify(发布manifestOf({ pkg, dependencies: external, optionalDependencies: optional }), null, 2)}\n`,
     'utf8',
   )
 

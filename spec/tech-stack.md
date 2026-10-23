@@ -254,6 +254,25 @@ core 在 `loadPty` 里 best-effort 补执行位；**补不上（只读安装）�
 `scripts/build.ts` 的 `externalDeps()` 现在返回 `{dependencies, optionalDependencies}` 两组，
 `syncCliDependencies` 分别写回 cli 的 manifest，两组都进 esbuild 的 `external`（不进 bundle）。
 
+**发布物的第二、第三个抄写点（2026-10-23，回归后补）**：`@daluo/core` 不是从源码树发的，而是从
+`packages/core/dist` 发，那份 manifest 由 `build-sdk.ts` 的 `发布manifestOf` 现生成——**它原本只抄
+`dependencies`**。于是把两个原生包挪进 optional 之后，发布物压根没声明它们：消费者
+`npm i @daluo/core` 装不到 node-pty，终端**静默**降级（`loadPty()` 返回 null，产品照跑），
+所有「能 import」的闸全绿。踩坑记两条，都是根因而不是补救：
+
+- **清单必须同源**：`externalDepsOfCore()`（esbuild 的 `external`）与 `optionalDepsOfCore()`
+  （发布 manifest）读同一份 `packages/core/package.json`；`external` 漏了它，esbuild 会把
+  `@trycua` 这类能静态解析的平台包 **inline 进 1161KB → 1823KB 的产物**（实测差 660KB，且在宿主
+  装了两份）。
+- **验证要分两档安装面**：`verify:sdk` 的 consumer 原来带 `--omit=optional`（为省一次下载），
+  于是「客户装完终端能不能起」这条 PTY 探针在新语义下**自相矛盾**（瘦装必无 PTY，却断言 PTY 起来）。
+  现在：普通安装（不 omit）验「终端真起来」，**另加瘦安装一档**验「能 import 且如实降级到管道档」。
+  探针的失败文案也分开了——「执行位没补上」与「模块根本没装」的下一步动作完全不同，混在一句里
+  把排查带偏过一轮。
+
+快判据 `packages/core/test/scripts/build-sdk-manifest.test.ts`（4 条，期望值从源 manifest 现读）；
+端到端仍是 `verify:sdk`（dist manifest 逐字比对源 + 两档安装面各一条真探针）。
+
 **没做的**（如实登记）：没做「按平台决定要不要装」（npm 不支持条件 optional）；linux 上仍要编译链
 才能有真 PTY——这是 `node-pty` 上游没有 linux prebuild 的事实，不是本仓能绕的。
 

@@ -5,12 +5,19 @@
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-10-23
+
 ### Added
 
 - **`message/assistant` 带上 `durationMs` 与 `finishReason`**（GitHub issue #9）：前者是这一轮请求的
   墙钟耗时（含重试，不含工具执行），宿主据此能回答「哪一轮慢」，不必再拿相邻事件的 `ts` 相减；
   后者是上游 `finish_reason` 原样（`stop` / `tool_calls` / `length` / …），`length` 是「输出被截断」
   的唯一直接信号。两者都是可选字段，旧日志缺了照读；`--debug` 的调试行也带上它们。
+- **`@daluo/core` 的发布物现在声明可选依赖**（发版前 `verify:sdk` 抓到的回归）：`node-pty` /
+  `@trycua/cua-driver` 挪进 `optionalDependencies` 时，`build-sdk.ts` 只抄了 `dependencies`，
+  于是消费者装 `@daluo/core` 拿不到它们——终端**静默**降级到管道档。现在发布 manifest 与 esbuild
+  的 `external` 读同一份清单（顺带把 `@trycua` 从 core 产物里剔出去，1.8MB → 1.1MB）。
+  `verify:sdk` 同时补了「瘦安装（`--omit=optional`）能 import 且如实降级」一档。
 - **`daluo rewind ls --json`**（GitHub issue #8）：单行 JSON，
   `{ok, dir, total:{checkpoints,bytes}, snapshots:[{hash,at,label,seq?,files?}]}`——面板/脚本不必再
   解析人话。`files` 是「这个快照相对上一个改了几个文件」，`label` 已剥掉内部的 `#seq=` 后缀
