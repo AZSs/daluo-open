@@ -36,9 +36,11 @@
   },
   "dependencies": {
     "@daluo/cordis": "*",
-    "@trycua/cua-driver": "^0.28.2",
     "@xterm/headless": "^6.0.0",
-    "node-pty": "^1.1.0",
     "zod": "^4.0.0"
+  },
+  "optionalDependencies": {
+    "@trycua/cua-driver": "^0.28.2",
+    "node-pty": "^1.1.0"
   }
 }

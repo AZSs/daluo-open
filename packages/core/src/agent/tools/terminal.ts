@@ -129,7 +129,14 @@ export function createTerminalTool(config: TerminalToolConfig): Tool {
         // 没有真 PTY 就不开：管道档是页面渲染用的行式契约，与「模型可用的终端」不是同一个东西
         // （行编辑/信号/TUI 都不同）——静默换档等于悄悄换语义。
         if (loadPty() === null) {
-          return { kind: 'error', message: '本机拿不到 node-pty（原生依赖没装或安装脚本被拦）⇒ 终端工具不可用；有界命令请用 bash' }
+          return {
+            kind: 'error',
+            // 「没装」最常见的原因是**瘦安装**（`--omit=optional`）：那是有意为之、不是故障，
+            // 所以把话说到「怎么拿回来」，而不是让用户去猜原生依赖为什么缺。
+            message:
+              '本机拿不到 node-pty（原生依赖没装或安装脚本被拦）⇒ 终端工具不可用；有界命令请用 bash。'
+              + '若安装时用了 --omit=optional（瘦安装），重装时不带它即可（npm i -g @daluo/cli）。',
+          }
         }
         if (owned.size >= 8) return { kind: 'error', message: `已经开着 ${owned.size} 个会话（上限 8）：先 close 掉不用的` }
         const sandboxWs = typeof injected.sandbox?.workspace === 'string' ? injected.sandbox.workspace : injected.cwd ?? config.cwd

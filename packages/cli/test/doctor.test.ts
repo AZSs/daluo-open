@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { JSONL_LOGS, type SandboxAvailability } from '@daluo/core/internal'
 
-import { MIN_NODE_VERSION, collectLogLocations, resolveDoctorContext, runDoctorCommand } from '../src/doctor.ts'
+import { MIN_NODE_VERSION, collectLogLocations, resolveDoctorContext, runDoctorCommand, 检查可选依赖 } from '../src/doctor.ts'
 
 /**
  * `daluo doctor`（`spec/doctor.md`，`G8-07` + `G8-08` 的「落点」半）：环境健康检查 + 日志落点。
@@ -322,5 +322,61 @@ describe('Node 下限口径', () => {
     const 下限 = /(\d+\.\d+\.\d+)/.exec(声明 ?? '')?.[1]
     expect(下限, `engines.node="${声明}" 里取不到 x.y.z 下限`).toBeTruthy()
     expect(MIN_NODE_VERSION).toBe(下限)
+  })
+})
+
+/**
+ * 第 ⑧ 项 `optional-deps`（GitHub issue #10）：`node-pty` / `@trycua/cua-driver` 是
+ * **optionalDependencies** —— headless 容器用 `--omit=optional` 装就是**有意让它们缺席**。
+ *
+ * 这条检查的价值全在「认得出两种形态」：缺 ⇒ warn 且说清「这是瘦安装的正常结果 + 怎么拿回来」；
+ * 在 ⇒ ok。判据注入 `探`，不依赖本机真装了什么（否则 CI 与本机会给出两种答案）。
+ */
+describe('doctor 的 optional-deps 一项', () => {
+  const 名 = ['node-pty', '@trycua/cua-driver'] as const
+
+  it('★ 两个都缺 ⇒ warn、逐个点名、并给出 --omit=optional 这条来路（不是故障，是知情）', () => {
+    const c = 检查可选依赖({ 名, 探: () => false })
+    expect(c.id).toBe('optional-deps')
+    expect(c.status).toBe('warn')
+    expect(c.detail).toContain('node-pty')
+    expect(c.detail).toContain('@trycua/cua-driver')
+    // 「知情」= 名字 + 后果 + 来路，三样都要到：只报名字等于没说它是不是故障
+    expect(c.detail).toContain('--omit=optional')
+    expect(c.detail).toContain('PTY')
+    expect(c.detail).toContain('computer-use')
+  })
+
+  it('★ 阴性对照：都在 ⇒ ok，且**不出现**「未安装」（别在正常环境上吓人）', () => {
+    const c = 检查可选依赖({ 名, 探: () => true })
+    expect(c.status).toBe('ok')
+    expect(c.detail).not.toContain('未安装')
+  })
+
+  it('★ 只缺一个 ⇒ 只点名缺的那个（好的不许被带上）', () => {
+    const c = 检查可选依赖({ 名, 探: (n) => n === 'node-pty' })
+    expect(c.status).toBe('warn')
+    expect(c.detail).toContain('@trycua/cua-driver')
+    expect(c.detail).not.toContain('未安装：node-pty')
+  })
+
+  it('★ 读不到包清单 ⇒ 不许说「都在」（空集上的零缺失不是检查通过）', () => {
+    const c = 检查可选依赖({ 名: null })
+    expect(c.status).toBe('warn')
+    expect(c.detail).toContain('读不到包清单')
+    expect(c.detail).not.toContain('都在')
+  })
+
+  it('★ 清单为空 ⇒ 如实说「没有可选依赖」，也不冒充「都在」', () => {
+    const c = 检查可选依赖({ 名: [], 探: () => false })
+    expect(c.status).toBe('ok')
+    expect(c.detail).toContain('没有可选依赖')
+    expect(c.detail).not.toContain('都在')
+  })
+
+  it('★ 缺省（读真清单 + 真探测）：本仓包里那两项的名字都被认出来', () => {
+    const c = 检查可选依赖({ 探: () => true }) // 真清单 + 假探测：只验清单来源接对了
+    expect(c.detail).toContain('node-pty')
+    expect(c.detail).toContain('@trycua/cua-driver')
   })
 })

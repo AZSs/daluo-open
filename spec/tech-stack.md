@@ -222,6 +222,41 @@ core 在 `loadPty` 里 best-effort 补执行位；**补不上（只读安装）�
 `TerminalSession.create` 必须落到 **PTY 档**且命令真有输出（变异「去掉 chmod」⇒ 探针报「落到管道档」，
 而不是崩在 `posix_spawnp failed`）。
 
+**可选依赖：原生依赖不进必需安装面（2026-10-23，GitHub issue #10）**
+
+`node-pty` 与 `@trycua/cua-driver` 从 `dependencies` 移到 **`optionalDependencies`**（两个 manifest 都改）。
+判据是两条**实测事实**：
+
+- `node-pty@1.1.0` 的 `prebuilds/` 只有 `darwin-*` 与 `win32-*`（win32-arm64 28M + win32-x64 30M），
+  **linux 一个都没有** ⇒ linux 上装它必然落到 `node-gyp`（要 python + 编译链）。宿主在容器里
+  `npm i -g @daluo/cli` 卡住的就是这一步，而那个容器**根本用不到 PTY**。
+- `@trycua/cua-driver` 是平台分包（`exports` 只给 ESM 条件），缺省 `DALUO_COMPUTER_USE=off` ⇒
+  不开就是零使用。
+
+**语义边界（别读成「装不上就算了」）**：
+
+| 情形 | 安装面 | 产品行为 |
+|---|---|---|
+| 常规 `npm i -g @daluo/cli` | **仍然会装**（npm 默认安装 optionalDependencies） | 不变 |
+| `npm i -g @daluo/cli --omit=optional` | 不装、不碰编译链 | 终端面板降级成**管道档**（`pty.ts` 的 `loadPty()` 返回 `null`，能力如实少三项）；`terminal` 工具报错并指向 `bash`；`DALUO_COMPUTER_USE=cua-driver` 时报错指路 |
+| linux 上想要真 PTY | 不带 `--omit=optional`，并装好 python + 编译链 | 与 mac 一致 |
+
+**两条闸**（缺一条这个决策就会被无声改回去）：
+
+- `scripts/check-module-hygiene.ts` 的 **P5**：`原生可选依赖` 清单里的包写在 `dependencies` ⇒ 红；
+  同时 P1「未声明依赖」把 `optionalDependencies` 也算**声明**（否则把包挪过去就会误报幽灵依赖，
+  而误报的后果正是「逼人挪回 dependencies」）。自检里三条都在（红 / 阴性对照 / 幽灵误报）。
+- `packages/cli/src/doctor.ts` 的第 ⑧ 项 `optional-deps`：名字**从 manifest 的
+  `optionalDependencies` 读**（不另立一份清单），只看能不能 resolve（`require.resolve` + `import.meta.resolve`
+  双通道——`@trycua/cua-driver` 没有 `require` 条件，只走第一条会假红）；缺 ⇒ `warn` 且说清
+  「这是 `--omit=optional` 的正常结果 + 怎么拿回来」，**不进退出码**（doctor 是报告不是门）。
+
+`scripts/build.ts` 的 `externalDeps()` 现在返回 `{dependencies, optionalDependencies}` 两组，
+`syncCliDependencies` 分别写回 cli 的 manifest，两组都进 esbuild 的 `external`（不进 bundle）。
+
+**没做的**（如实登记）：没做「按平台决定要不要装」（npm 不支持条件 optional）；linux 上仍要编译链
+才能有真 PTY——这是 `node-pty` 上游没有 linux prebuild 的事实，不是本仓能绕的。
+
 **许可证（2026-10-21 用户裁定 MIT）**：根 `LICENSE` + `packages/cli` / `packages/core` 各一份，
 同一份标准 MIT 文本（`Copyright (c) 2026 daluo contributors`——仓里 `git config user.name` 是个邮箱，
 没有真名可用，别编）。**发布物必须自带正文**：`@daluo/core` 从 `packages/core/dist` 发，而 npm 只

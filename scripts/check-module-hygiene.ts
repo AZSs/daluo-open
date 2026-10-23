@@ -7,11 +7,18 @@
  * TS 编译器 API）。这条闸要的两件事用**已有**的编译器级抽取器就够（`scripts/code-graph.ts` 的
  * `extractFile` —— 架构闸 `check-architecture.ts:102` 已经在复用它）。
  *
- * 四条判定：
+ * 五条判定：
  *   · **P1 未声明依赖**（幽灵依赖）：`packages/<包>/src` 里 import 了一个**没写进该包 package.json** 的包；
  *   · **P2 僵尸依赖**（**分两级**，见下）；
  *   · **P3 孤儿模块**：`src` 下的文件既**不是入口**、也**没被任何文件 import**（没人读的代码）；
- *   · **P4 入口不存在**：`package.json` 的 `exports` 指向的文件不在磁盘上（指针指向虚空）。
+ *   · **P4 入口不存在**：`package.json` 的 `exports` 指向的文件不在磁盘上（指针指向虚空）；
+ *   · **P5 原生依赖必须可选**：`原生可选依赖` 那几个**原生/平台二进制**包不许写进 `dependencies`。
+ *
+ * **P5 为什么要有**（issue #10 的那个实测）：它们写进 `dependencies` 时 npm 会在**每一台**机器上装，
+ * 跟着 node-gyp 一起（node-pty 的 prebuilds 只有 darwin/win32，linux 必然现编 ⇒ 要 python + 编译链）。
+ * 而产品本来就按「缺失可容忍」写的（`pty.ts` 返回 null 降级、`cua-driver.ts` 报错指路），
+ * 所以「想省掉原生依赖的人」只该付 `--omit=optional` 的代价。这条闸同时管住另一半：
+ * 谁哪天为了省事把它们挪回 `dependencies`，闸会红（否则「安装面」这个决策会被无声改掉）。
  *
  * **P2 为什么分两级**：`packages/cli` 的 `dependencies` 不是手写的 —— `scripts/build.ts` 的
  * `externalDeps()` 算出「bundle 后产物真正会 import 的外部包」并**自动写回**（`syncCliDependencies`）。
@@ -31,8 +38,22 @@ import { extractFile } from './code-graph.ts'
 export const MIN_包数 = 6
 export const MIN_文件数 = 200
 
+/**
+ * **P5 的清单**：原生 / 平台二进制依赖，只能是 optional（见文件头 P5）。
+ *
+ * 加新条目要同时改两个包的 `package.json` 与 `spec/tech-stack.md` 的发版节——
+ * 这条判据只认「名字在清单里却写在 dependencies」，不替你判断「它算不算原生」。
+ */
+export const 原生可选依赖: readonly string[] = ['node-pty', '@trycua/cua-driver']
+
 export interface 违规 {
-  kind: 'unregistered-dep' | 'stale-dep' | 'orphan-module' | 'missing-entry' | 'collapsed'
+  kind:
+    | 'unregistered-dep'
+    | 'stale-dep'
+    | 'orphan-module'
+    | 'missing-entry'
+    | 'required-native-dep'
+    | 'collapsed'
   detail: string
 }
 
@@ -42,10 +63,12 @@ export interface 包材料 {
   名: string
   /** 包目录（仓根相对）。 */
   目录: string
-  /** `dependencies` ∪ `devDependencies` ∪ `peerDependencies`（P1 认这个全集）。 */
+  /** `dependencies` ∪ `devDependencies` ∪ `peerDependencies` ∪ `optionalDependencies`（P1 认这个全集）。 */
   声明: string[]
-  /** 只算 `dependencies`（P2：devDeps 是工具链，可以是「构建期用」）。 */
+  /** `dependencies` ∪ `optionalDependencies`（P2：devDeps 是工具链，可以是「构建期用」）。 */
   运行时: string[]
+  /** 只算 `optionalDependencies`（P5：必须可选的那几个原生包就住这儿）。 */
+  可选: string[]
   /** `exports` 里声明过的**源码文件**入口（仓根相对）。 */
   入口: string[]
   /** `src` 下的 `.ts`。 */
@@ -107,12 +130,18 @@ export function 判定(包们: readonly 包材料[], 存在: (相对: string) =>
     }
     for (const n of p.运行时) {
       if (!n.startsWith('@daluo/')) continue // 外部包走 P2b（构建期生成的 externals）
-      if (!本包用过.has(n)) 出.push({ kind: 'stale-dep', detail: `${p.名}：dependencies 里的 \`${n}\` 在该包（src + test）里一处都没 import —— 僵尸依赖（删掉它）` })
+      if (!本包用过.has(n)) 出.push({ kind: 'stale-dep', detail: `${p.名}：依赖声明里的 \`${n}\` 在该包（src + test）里一处都没 import —— 僵尸依赖（删掉它）` })
     }
     // P2b 僵尸依赖（外部 npm 包：按全仓查——cli 的 deps 是构建期从「bundle externals」生成的）
     for (const n of p.运行时) {
       if (n.startsWith('@daluo/')) continue
-      if (!全仓用过.has(n)) 出.push({ kind: 'stale-dep', detail: `${p.名}：dependencies 里的 \`${n}\` 在**全仓**（所有包的 src + test）里都没人 import —— 僵尸依赖（删掉它）` })
+      if (!全仓用过.has(n)) 出.push({ kind: 'stale-dep', detail: `${p.名}：依赖声明里的 \`${n}\` 在**全仓**（所有包的 src + test）里都没人 import —— 僵尸依赖（删掉它）` })
+    }
+    // P5 原生依赖必须可选（写在 optionalDependencies 里就算合规：npm 的语义是 optional 优先）
+    for (const n of 原生可选依赖) {
+      if (p.运行时.includes(n) && !p.可选.includes(n)) {
+        出.push({ kind: 'required-native-dep', detail: `${p.名}：\`${n}\` 写在 dependencies 里 —— 原生/平台二进制依赖必须是 optionalDependencies（否则每台机器装它都要 node-gyp；见 spec/tech-stack.md 发版节）` })
+      }
     }
     // P3 孤儿模块
     const 根 = new Set([...p.入口, ...p.源码.filter((f) => f.endsWith('/index.ts') || f.endsWith('/internal.ts'))])
@@ -155,10 +184,17 @@ export function 收包(仓根: string, 包目录: string): 包材料 {
     dependencies?: Record<string, string>
     devDependencies?: Record<string, string>
     peerDependencies?: Record<string, string>
+    optionalDependencies?: Record<string, string>
     exports?: Record<string, string>
   }
-  const 声明 = [...Object.keys(pkgJson.dependencies ?? {}), ...Object.keys(pkgJson.devDependencies ?? {}), ...Object.keys(pkgJson.peerDependencies ?? {})]
-  const 运行时 = Object.keys(pkgJson.dependencies ?? {})
+  /**
+   * `optionalDependencies` 也算**声明**（P1）：`import` 一个 optional 包是正当写法——
+   * 加载失败由调用方降级（`pty.ts:48` 的 `loadPty` 就靠这条）。不算进来会把它误报成幽灵依赖，
+   * 而误报的代价是「逼人把它写回 dependencies」——正好是 P5 要防的那件事。
+   */
+  const 可选 = Object.keys(pkgJson.optionalDependencies ?? {})
+  const 声明 = [...Object.keys(pkgJson.dependencies ?? {}), ...Object.keys(pkgJson.devDependencies ?? {}), ...Object.keys(pkgJson.peerDependencies ?? {}), ...可选]
+  const 运行时 = [...Object.keys(pkgJson.dependencies ?? {}), ...可选]
   /**
    * 入口 = `exports` 里指向源码的目标 + `bin`/`main`（后者写的是**产物**路径 `./dist/run.js`，
    * 按 `dist/x.js → src/x.ts` 映射回源码 —— 否则 CLI 的真入口 `run.ts` 会被误判成孤儿）。
@@ -187,6 +223,7 @@ export function 收包(仓根: string, 包目录: string): 包材料 {
     目录: 包目录,
     声明,
     运行时,
+    可选,
     入口,
     源码: srcAbs.map((f) => relative(仓根, f).replace(/\\/g, '/')).sort(),
     全部: 全部Files(仓根, 全部Abs),
@@ -213,7 +250,7 @@ export function 收全仓(仓根: string): 包材料[] {
 /** 内建自检：坏样本必须红、好样本必须不红（任一不过 ⇒ 闸门自身失效）。 */
 export function selfTest(): string | undefined {
   const 好: 包材料 = {
-    名: '@x/a', 目录: 'packages/a', 声明: ['zod'], 运行时: ['zod'],
+    名: '@x/a', 目录: 'packages/a', 声明: ['zod'], 运行时: ['zod'], 可选: [],
     入口: ['packages/a/src/index.ts'],
     源码: ['packages/a/src/index.ts', 'packages/a/src/util.ts'],
     全部: ['packages/a/src/index.ts', 'packages/a/src/util.ts'],
@@ -235,7 +272,7 @@ export function selfTest(): string | undefined {
    * —— 这正是本片实测到的洞（M2：去掉 P2a，闸自跑竟然 exit 0）。
    */
   const 别包用兄弟 = {
-    名: '@x/b', 目录: 'packages/b', 声明: ['@daluo/cosmokit'], 运行时: ['@daluo/cosmokit'],
+    名: '@x/b', 目录: 'packages/b', 声明: ['@daluo/cosmokit'], 运行时: ['@daluo/cosmokit'], 可选: [],
     入口: ['packages/b/src/index.ts'], 源码: ['packages/b/src/index.ts'], 全部: ['packages/b/src/index.ts'],
     导入: { 'packages/b/src/index.ts': ['@daluo/cosmokit'] },
   }
@@ -243,6 +280,27 @@ export function selfTest(): string | undefined {
   if (!判定([本包声明未用, 别包用兄弟], () => true).some((v) => v.kind === 'stale-dep')) {
     return '自检失败：workspace 兄弟包的僵尸依赖没被判违规（P2a 已失效）—— 闸门已失效'
   }
+  /**
+   * **optional 与 P5 的两条自检**（issue #10）：
+   * ①optional 里声明的包被 import ⇒ **绝不是幽灵**（原来 `声明` 不含 optional，一挪过去闸就误红，
+   *   而误报的后果是「逼人挪回 dependencies」——正好是 P5 要防的）；
+   * ②原生依赖写进 `dependencies` ⇒ **必须红**（否则「安装面」这个决策会被无声改回去）；
+   * ③阴性对照：同一批名字写在 optionalDependencies 里 ⇒ 一个字都不说（判据得认得出「合规形态」）。
+   */
+  const 幽灵误报 = 判定([{
+    ...好,
+    声明: ['zod', 'node-pty'],
+    运行时: ['zod', 'node-pty'],
+    可选: ['node-pty'],
+    导入: { 'packages/a/src/index.ts': ['./util.ts', 'zod', 'node-pty'], 'packages/a/src/util.ts': [] },
+  }], () => true)
+  if (幽灵误报.some((v) => v.kind === 'unregistered-dep')) {
+    return '自检失败：optionalDependencies 里的包被当成幽灵依赖 —— 会把可选依赖逼回 dependencies'
+  }
+  if (!判定([{ ...好, 运行时: ['zod', 'node-pty'] }], () => true).some((v) => v.kind === 'required-native-dep')) {
+    return '自检失败：原生依赖写进 dependencies 没被判违规（P5 已失效）—— 闸门已失效'
+  }
+
   // 没人 import 的 util.ts ⇒ 孤儿（入口 index.ts 不再指向它）
   if (!判定([{ ...好, 导入: { 'packages/a/src/index.ts': [], 'packages/a/src/util.ts': [] } }], () => true).some((v) => v.kind === 'orphan-module')) {
     return '自检失败：孤儿模块没被判违规 —— 闸门已失效'

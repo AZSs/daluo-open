@@ -5,8 +5,10 @@
  * （`git status --short` 在活体里就是不带色）；②**行编辑**（方向键/历史/Tab 补全/Ctrl-A 那些由 shell 的
  * readline 做，它要先认为自己连着终端）；③**TUI**（vim/htop 要光标寻址、备用屏、终端尺寸）。
  *
- * 依赖与降级：`node-pty`（原生，自带预编译）。**它是可选依赖**——加载不到（没装/平台没预编译/被脚本
- * 审批拦掉没 chmod）就返回 null，会话退化成管道（能力如实少三项，不假装）。
+ * 依赖与降级：`node-pty`（原生，自带预编译）。**它是可选依赖**——加载不到（瘦安装 `--omit=optional` /
+ * 平台没预编译 / 被脚本审批拦掉没 chmod）就返回 null，会话退化成管道（能力如实少三项，不假装）。
+ * 放 optional 的理由是**安装面**：prebuilds 只有 darwin 与 win32，linux 上装它必然走 node-gyp
+ * （要 python + 编译链）——那是「想要 PTY 的人」该付的代价，不该拖住只想跑 headless 的容器。
  *
  * 实测记档（2026-09-18，2026-10-21 补）：npm 的 allow-scripts 门会拦掉 node-pty 的 postinstall，
  * 而它正是给 `spawn-helper` 补 +x 的那一步；没有执行位时 `pty.spawn` 报 `posix_spawnp failed`。

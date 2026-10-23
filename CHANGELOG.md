@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **`node-pty` / `@trycua/cua-driver` 改成可选依赖**（GitHub issue #10）：两者都是原生 / 平台二进制，
+  此前写进 `dependencies` ⇒ 每台机器装 `@daluo/cli` 都会连带装它们，而 `node-pty` 的预编译包只有
+  darwin 与 win32，**linux 上必然走 node-gyp**（python + 编译链）——headless 容器就卡在这儿。
+  现在：`npm i -g @daluo/cli` 行为不变（npm 默认仍装 optional）；只要不需要真 PTY 与 computer-use，
+  可以用 **`npm i -g @daluo/cli --omit=optional`** 完全绕开编译链。缺了它们产品照旧能跑
+  （终端面板降级成管道档、computer-use 报错指路），`daluo doctor` 新增第 ⑧ 项 `optional-deps`
+  如实报告在不在（缺失是 `⚠`，不影响退出码）。
+
 ### Fixed
 
 - **设置写错层级会被认出来并出声**（GitHub issue #6 的旁注）：`{"permission.rules": …}` 直接写在

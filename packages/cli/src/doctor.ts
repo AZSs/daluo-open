@@ -15,6 +15,8 @@
  * （同 `log.test.ts` 范式），不碰真 stdout。
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
 
 import {
   globalMemoryFile, globalSettingsFile, globalWorkspaceRegistryFile,
@@ -152,7 +154,7 @@ function 检查设置(ctx: DoctorContext): DoctorCheck {
 }
 
 /**
- * 环境检查（固定枚举、七项）。**只有 `fail` 影响退出码**——`warn` 是「告知」不是「故障」：
+ * 环境检查（固定枚举、**八项**）。**只有 `fail` 影响退出码**——`warn` 是「告知」不是「故障」：
  * doctor 是**报告**不是**门**，一台还没配凭证 / 没沙箱的机器上它不该红。
  */
 export async function collectChecks(ctx: DoctorContext): Promise<DoctorCheck[]> {
@@ -239,7 +241,92 @@ export async function collectChecks(ctx: DoctorContext): Promise<DoctorCheck[]> 
           + 全部.map((c) => `${c.command}${命令在路径(c.command, ctx.processEnv) === undefined ? '（**不在 PATH 上**）' : ''}`).join('、'),
   })
 
+  /**
+   * ⑧ optional-deps（GitHub issue #10，2026-10-23）：`node-pty` 与 `@trycua/cua-driver` 是
+   * **optionalDependencies** —— headless 容器可以用 `npm i -g @daluo/cli --omit=optional` 装，
+   * 完全不碰编译链（linux 上 `node-pty` 没有预编译，装了必然走 node-gyp；那正是宿主容器卡住的地方）。
+   *
+   * 这一项回答的是「这台机器上它们在不在」，好把两种情况分开：
+   * ①**没装**——`--omit=optional` 装的就是这样，正常；TUI 的 PTY 面板退化成管道档、
+   *   computer-use 用不了（`DALUO_COMPUTER_USE` 缺省就 off，所以多半无感）；
+   * ②**装了但加载不了**——那才要查（平台二进制缺 / 脚本审批门拦了 postinstall）。
+   * 缺 ⇒ **warn 不是 fail**：headless 下缺它们本来就是目标状态，doctor 是报告不是门。
+   */
+  checks.push(检查可选依赖())
+
   return checks
+}
+
+/**
+ * 可选依赖的名字**从包清单来**，不在这里另立一份：清单的真源是 `package.json` 的
+ * `optionalDependencies`（`scripts/check-module-hygiene.ts` 的 P5 管的是「这批名字必须在
+ * optionalDependencies」；这一项问的是「这台机器上装没装」）。两处各写一份迟早漂移。
+ *
+ * `undefined` = **读不到清单**（分发形态不对）。这时**不许**说「都在」——空集上的
+ * 「零缺失」是真命题不是检查通过（本仓的老毛病，见 spec/doctor.md）。
+ */
+function 可选依赖名(): string[] | undefined {
+  try {
+    const 文件 = fileURLToPath(new URL('../package.json', import.meta.url))
+    const j = JSON.parse(readFileSync(文件, 'utf8')) as { optionalDependencies?: Record<string, string> }
+    return Object.keys(j.optionalDependencies ?? {})
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * 可选依赖（原生、装不上也能跑）的可用性：**只看能不能 resolve**，不加载、不 spawn
+ * （doctor 无副作用；加载 `@trycua` 会拖起原生运行时）。
+ *
+ * `名` / `探` 只为**判据可注入**（同 `setupSession` 的 `configHome` 约定）：缺省读真清单、
+ * 走真探测。不注入就没法造「缺一个」的样本——而「缺一个」正是这条判据要证明自己认得出的形态。
+ */
+export function 检查可选依赖(
+  /** `名: null` = 强制演「读不到清单」那条路（判据要证明它不会假绿地宣称「都在」）。 */
+  input: { 名?: readonly string[] | null; 探?: (名: string) => boolean } = {},
+): DoctorCheck {
+  const 名们 = input.名 === null ? undefined : input.名 ?? 可选依赖名()
+  if (名们 === undefined) {
+    return { id: 'optional-deps', status: 'warn', detail: '读不到包清单（package.json 不在预期位置）⇒ 无从判断可选依赖装没装' }
+  }
+  if (名们.length === 0) return { id: 'optional-deps', status: 'ok', detail: '这个包没有可选依赖' }
+  const 探 = input.探 ?? 能解析
+  const require = createRequire(import.meta.url)
+  /**
+   * **两条通道**：`require.resolve` 管 CJS 形态；`import.meta.resolve` 管「只给 ESM 条件」的包。
+   * 少一条就会误报「未安装」——`@trycua/cua-driver` 的 `exports` 没有 `require` 条件
+   * （`cua-driver.ts` 那边也是用 `await import()` 加载的），第一次跑这条判据时它就是这么假红的。
+   */
+  const 缺 = 名们.filter((名) => !探(名))
+  if (缺.length === 0) return { id: 'optional-deps', status: 'ok', detail: `${名们.join(' / ')} 都在` }
+  return {
+    id: 'optional-deps',
+    status: 'warn',
+    detail: `未安装：${缺.join('、')}（headless 用 --omit=optional 装就是这样：PTY 退化成管道档、`
+      + 'computer-use 不可用；要这两项就重装不带 --omit=optional）',
+  }
+}
+
+/**
+ * **两条通道**：`require.resolve` 管 CJS 形态；`import.meta.resolve` 管「只给 ESM 条件」的包。
+ * 少一条就会误报「未安装」——`@trycua/cua-driver` 的 `exports` 没有 `require` 条件
+ * （`cua-driver.ts` 那边也是用 `await import()` 加载的），第一次跑这条判据时它就是这么假红的。
+ */
+function 能解析(名: string): boolean {
+  const require = createRequire(import.meta.url)
+  try {
+    require.resolve(名)
+    return true
+  } catch {
+    /* 只给 ESM 的包走下面那条 */
+  }
+  try {
+    import.meta.resolve(名)
+    return true
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -262,7 +349,7 @@ export function doctorUsage(): string {
   return (
     '用法: daluo doctor\n' +
     '      环境健康检查 + 日志落点（**只读**：不建目录、不写文件；**无参数**）。\n' +
-    '      检查 node / config-dir / sessions-dir / settings / llm-credentials / sandbox / lsp 七项，并列全部日志落点。\n' +
+    '      检查 node / config-dir / sessions-dir / settings / llm-credentials / sandbox / lsp / optional-deps 八项，并列全部日志落点。\n' +
     '      任一 `fail` ⇒ 退出码 1；`warn`（未配凭证 / 无沙箱后端）不影响退出码。\n'
   )
 }

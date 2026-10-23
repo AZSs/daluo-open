@@ -17,7 +17,7 @@ import { build } from 'esbuild'
 import { execSync } from 'node:child_process'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const cliDir = join(root, 'packages', 'cli')
@@ -34,17 +34,30 @@ const outFile = join(cliDir, 'dist', 'run.js')
  * 同时这些名字也是 esbuild 的 external 列表：它们由 npm 安装，不打进产物
  * （inline 会让体积翻 3 倍，且同一依赖可能在宿主出现两份实例）。
  */
-async function externalDeps(): Promise<Record<string, string>> {
+export async function externalDeps(): Promise<{
+  dependencies: Record<string, string>
+  optionalDependencies: Record<string, string>
+}> {
   const versions = new Map<string, string>()
+  const optional = new Map<string, string>()
   for (const pkgName of ['cli', 'core', 'cordis', 'cosmokit', 'server']) {
     const pkg = JSON.parse(await readFile(join(root, 'packages', pkgName, 'package.json'), 'utf8')) as {
       dependencies?: Record<string, string>
+      optionalDependencies?: Record<string, string>
     }
     for (const [dep, range] of Object.entries(pkg.dependencies ?? {})) {
       if (!dep.startsWith('@daluo/') && !versions.has(dep)) versions.set(dep, range)
     }
+    for (const [dep, range] of Object.entries(pkg.optionalDependencies ?? {})) {
+      if (!dep.startsWith('@daluo/') && !optional.has(dep)) optional.set(dep, range)
+    }
   }
-  return Object.fromEntries([...versions].sort(([a], [b]) => a.localeCompare(b)))
+  // 同时在两处的按**必需**算（声明的更强者赢）；`optionalDependencies` 不是「也许要用」，
+  // 而是「装不上也能跑」——见 `node-pty` / `@trycua/cua-driver` 的那两条注释。
+  for (const dep of [...optional.keys()]) if (versions.has(dep)) optional.delete(dep)
+  const sort = (m: Map<string, string>): Record<string, string> =>
+    Object.fromEntries([...m].sort(([a], [b]) => a.localeCompare(b)))
+  return { dependencies: sort(versions), optionalDependencies: sort(optional) }
 }
 
 /**
@@ -72,17 +85,33 @@ async function copyPageAssets(distDir: string): Promise<void> {
   console.log(`  页面资源：dist/（${names.join(' / ')}，与 run.js 同级）`)
 }
 
-/** 把外部依赖写回 cli 包的 dependencies（产物 import 什么，包就声明什么——防漂移）。 */
-async function syncCliDependencies(deps: Record<string, string>): Promise<void> {
+/**
+ * 把外部依赖写回 cli 包的 dependencies（产物 import 什么，包就声明什么——防漂移）。
+ *
+ * **两组分开写**（2026-10-23）：`optionalDependencies` 那组是「装不上也能跑」的原生依赖
+ * （`node-pty` / `@trycua/cua-driver`）。写进 `dependencies` 会让 `--omit=optional` 失效，
+ * 于是 headless 容器又得为它装编译链（GitHub issue #10）；只写在 optional 里则
+ * `npm i -g @daluo/cli` 仍会尝试装（npm 的缺省行为），要瘦就得显式 `--omit=optional`。
+ */
+async function syncCliDependencies(
+  deps: Record<string, string>,
+  optionalDeps: Record<string, string>,
+): Promise<void> {
   const pkgPath = join(cliDir, 'package.json')
   const pkg = JSON.parse(await readFile(pkgPath, 'utf8')) as {
     dependencies?: Record<string, string>
+    optionalDependencies?: Record<string, string>
     devDependencies?: Record<string, string>
   }
   const current = JSON.stringify(pkg.dependencies ?? {})
   const next = JSON.stringify(deps)
-  if (current === next) return
+  const currentOptional = JSON.stringify(pkg.optionalDependencies ?? {})
+  const nextOptional = JSON.stringify(optionalDeps)
+  if (current === next && currentOptional === nextOptional) return
   pkg.dependencies = deps
+  // 组里空了就**删掉字段**（留一个空对象会让 `npm i --omit=optional` 的语义凭空多一层；读回自检也会报）
+  if (Object.keys(optionalDeps).length > 0) pkg.optionalDependencies = optionalDeps
+  else delete pkg.optionalDependencies
   // @daluo/* 源码依赖移到 devDependencies（开发期类型解析用；产物已 inline，运行时不装）
   pkg.devDependencies = {
     // `*` 而不是写死版本：这些包**从不单独发布**（产物已 inline），写成版本号只会让每次发版
@@ -93,11 +122,29 @@ async function syncCliDependencies(deps: Record<string, string>): Promise<void> 
     ...(pkg.devDependencies ?? {}),
   }
   await writeFile(pkgPath, JSON.stringify(pkg, null, 2) + '\n')
+  /**
+   * **写回后读回自检**（2026-10-23）：`optionalDependencies` 这一组是 issue #10 的立身之本
+   * ——写丢它，`--omit=optional` 就白省了（用户以为瘦安装了，实际 manifest 还要求它）。
+   * 读回比对而不是信任 `writeFile`：并发写（另一个会话正跑 build）与手改 manifest 都会在这一步露出来。
+   */
+  const 回读 = JSON.parse(await readFile(pkgPath, 'utf8')) as {
+    dependencies?: Record<string, string>
+    optionalDependencies?: Record<string, string>
+  }
+  const 期望Optional = Object.keys(optionalDeps).length > 0 ? optionalDeps : undefined
+  if (JSON.stringify(回读.dependencies ?? {}) !== next) throw new Error('写回 cli dependencies 后读回不一致（build 与 manifest 不同步）')
+  if (JSON.stringify(回读.optionalDependencies) !== JSON.stringify(期望Optional)) {
+    throw new Error('写回 cli optionalDependencies 后读回不一致 —— --omit=optional 会失效')
+  }
   console.log(`  同步 dependencies：${Object.keys(deps).join(', ')}`)
+  if (Object.keys(optionalDeps).length > 0) {
+    console.log(`  同步 optionalDependencies：${Object.keys(optionalDeps).join(', ')}（装不上也能跑；要瘦安装用 --omit=optional）`)
+  }
 }
 
 async function main(): Promise<void> {
-  const external = await externalDeps()
+  const externalGroups = await externalDeps()
+  const external = externalGroups.dependencies
   await rm(join(cliDir, 'dist'), { recursive: true, force: true })
 
   const result = await build({
@@ -108,13 +155,15 @@ async function main(): Promise<void> {
     format: 'esm',
     target: 'node22',
     outExtension: { '.js': '.js' },
-    external: ['node:*', ...Object.keys(external)],
+    // external 必须**同时**含 optional 那组：原生模块（node-pty）不能 inline，且装不上时
+    // 要在运行期走到「降级」而不是在构建期被吞进产物。
+    external: ['node:*', ...Object.keys(external), ...Object.keys(externalGroups.optionalDependencies)],
     logLevel: 'warning',
     metafile: true,
   })
 
   // 产物 import 什么，包就声明什么——自动写回，防手写漂移
-  await syncCliDependencies(external)
+  await syncCliDependencies(external, externalGroups.optionalDependencies)
 
   // 页面资源跟着产物走（运行时读盘 ⇒ dist 不再自足；拷完逐字节断言）
   await copyPageAssets(join(cliDir, 'dist'))
@@ -135,7 +184,13 @@ async function main(): Promise<void> {
   await writeFile(join(cliDir, 'dist', 'BUILD-STAMP'), `${head}\n`, 'utf8')
 }
 
-main().catch((error: unknown) => {
-  console.error(`构建失败：${error instanceof Error ? error.message : String(error)}`)
-  process.exit(1)
-})
+/**
+ * **只在被直接执行时**跑构建（判据要 import `externalDeps` 验分组 —— 同 `check-module-hygiene.ts`
+ * 的守卫）。少了它，`import '../../../../scripts/build.ts'` 的那一行会当场开始构建并清 `dist/`。
+ */
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error: unknown) => {
+    console.error(`构建失败：${error instanceof Error ? error.message : String(error)}`)
+    process.exit(1)
+  })
+}
