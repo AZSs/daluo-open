@@ -69,6 +69,16 @@ export interface LlmResponse {
   tool_calls?: LlmToolCall[]
   finishReason: string
   usage?: LlmUsage
+  /**
+   * **真发出去的那个模型**（由 transport 填，缺省只在伪 transport / 旧实现里没有）。
+   *
+   * 为什么调用方不能自己推：`options.model` 只是「请求方声明的」，主模型 capacity（429/529）
+   * 持续超限时 `withModelFallback` 会**逐模型重发**，成功那一轮用的可能是 fallback 链里的另一个。
+   * 此前 `message/assistant.model`、成本计价、缓存断裂归因三处都按「声明的模型」记账
+   * ⇒ fallback 一旦发生，日志里的模型身份、按模型算的钱、归因点名的模型**全是错的**
+   * （2026-10-23，`G1-04` 自审 M1 的第三半）。同理决策点（`before/request`）改过的 model 也经它体现。
+   */
+  servedModel?: string
 }
 
 /**
@@ -630,7 +640,9 @@ export class LlmClient {
     let lastErr: unknown
     for (const model of chain) {
       try {
-        return await fn(model)
+        // 成功那一轮**回填真发出去的模型**（`servedModel`）：上层据此记日志/算钱/归因。
+        // 不改 `fn` 的返回形状，只在这一处加字段 ⇒ complete 与 completeStream 两条路同时兑现。
+        return { ...(await fn(model)), servedModel: model }
       } catch (err) {
         lastErr = err
         if (!isCapacityError(err) || model === chain[chain.length - 1]) throw err // 非 capacity 或链耗尽 → 抛

@@ -2061,21 +2061,39 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
   （拒绝那支尤其要紧：什么都没发生，但摘要那次调用已经付过钱）。判据 +5、变异 4 条；见 `spec/compaction.md`
   演进「闸的裁决留痕」与 `spec/session-event.md`。原治法里的另一半（`describeCompactionStop` 区分「压过 N 次」
   与「N 次都压不动」）此前已做。
-- [ ] **断裂归因的位置：算在 `before/request` 之前 ⇒ 可能记的不是真发出去的那一份**（G1-04 自审 M1）：
-  该决策点是 waterfall，插件可改 `messages`/`model`（本仓测试就演示过），而 `model` 还会在 transport 层
-  因 429/529 逐模型 fallback 重发 ⇒ 真发出去的模型与 `llm.model` 不同（「模型断裂」漏报）。
-  治法：拿到 `dispatched` 之后再算指纹（入参换 `request.messages`/`request.model`——仍是只读、不影响成本）。
-- [ ] **断裂事件先于 LLM 调用落盘**（G1-04 自审 M4）：插件在 `before/request` 抛、或这一轮转 overflow 重试、
-  或中途 abort 时，请求根本没发出，日志里却已有一条断裂（且这轮指纹还被写进基线）。治法：append 挪到
-  LLM 调用返回之后（指纹仍在调用前算），或事件上标一个「未发出」。
+- [x] **断裂归因的位置：算在 `before/request` 之前 ⇒ 可能记的不是真发出去的那一份**（G1-04 自审 M1）——
+  **已落（2026-10-23）**：指纹改在**派发之后**算、读 `request.messages` / `request.model`；`model` 那半的
+  真源换成 `LlmResponse.servedModel`（transport 在 fallback 成功那一轮回填），日志模型身份 / 成本计价 /
+  归因三处共用 `实际模型` 一个变量。**顺带挖出一个更硬的缺陷**：请求体拼的还是派发**前**的 `chatMessages`
+  ⇒ 插件改 `model` 生效、改 `messages` **静默丢弃**（两处代码长得一样）；现在请求体、协议自证、断点估算
+  统一用 `request.messages`。判据 +5（`cache-break.test.ts` 三条 + `extension-surface.test.ts` 一条
+  + `budget-cost.test.ts` 一条），**变异 5/5 真红**；见 `spec/llm-transport.md` 演进节 2026-10-23 那一段。
+- [x] **断裂事件先于 LLM 调用落盘**（G1-04 自审 M4）—— **已落（2026-10-23）**：事件本来就在响应之后 append
+  （`G1-54` 先量后解释时改过一次），残留的是**基线**还在请求前写 —— 插件抛错 / abort / overflow 重试那一轮
+  也成了「上一次」。现在基线只在**拿到响应之后**提交，且指纹与实测命中由 `commitPromptFingerprint`
+  **一次提交**同步更新（拆成两个入口就有顺序依赖：先记命中会因基线不存在而静默丢掉首轮的数）。
+  判据「★ 没拿到响应的一轮不写基线」（变异：请求前也写 ⇒ 1 红）。
 - [ ] **无基线的轮次不留痕**（G1-04 自审 M5）：重启进程 / 基线被淘汰 / 本进程首次请求某会话——一律不写东西
   ⇒ `daluo usage` 上「这条会话没断过」与「这条会话根本没归因」长得一样；且 `MAX_TRACKED_SESSIONS = 10`
   会被子代理/验证者/席位各占一格，主会话在 fan-out 后很可能被挤掉。治法：给「建基线」留痕（如
   `baseline: 'created'`），或把主会话 pin 住，至少在 usage 上能说「哪些轮次未归因」。
+  （2026-10-23 复核：「请求没发出去也写基线」那一半已随 M4 修掉，本条剩下的正是「**无**基线的轮次」；
+  它要的是**读侧出口**，仍开着。）
 - [ ] **`ignorable` 事件的跳过回调全仓零接线**（G1-04 自审 L5）：`prompt/cache-break` 是第一个 ignorable
   生产者，而各 restore 点（usage / server / ls）都只传 `onTruncated` ⇒ 降级读日志时「断裂归因整条消失且
   无声」，与 `jsonl.ts` 的「不给回调就等于静默丢，本仓不允许」冲突。治法：接上回调并把
   「跳过了 N 条本版本不认识的事件」如实报出来（顺带修 `server.ts` 那条「下标即 seq-1」的密度假设）。
-- [ ] **`appendOnly` 是死字段**（G1-04 自审 L2）：生产代码零消费，只有测试断言它——用起来或删掉。
-- [ ] **`findings` 未约束非空**（G1-04 自审 L4）：schema 注释写「空数组不该出现」但没有 `.min(1)`
-  ⇒ 手写/损坏事件会渲染成「#N （复盘…）」的空断裂。
+- [x] **`appendOnly` 是死字段**（G1-04 自审 L2）—— **已落（2026-10-23）：删掉**。`findings.length === 0`
+  已表达同一信息（「什么都没变」），两份等价表达里留一份。
+- [x] ~~**`findings` 未约束非空**（G1-04 自审 L4）：schema 注释写「空数组不该出现」但没有 `.min(1)`
+  ⇒ 手写/损坏事件会渲染成「#N （复盘…）」的空断裂~~ —— **前提已废（2026-10-23 核）**：`G1-54` 改成
+  「先量后解释」之后，`findings: []` 是**合法且最该被看见**的形态（没有客户端改动却真降 = 服务端侧/TTL），
+  schema 注释早已写明「可以是空数组」。加 `.min(1)` 会把那条诊断判成非法事件 —— 不做，如实登记前提失效。
+- [ ] **fallback 链上的模型无价 ⇒ 装配期不报，运行时静默不计成本**（2026-10-23 修 M1 时暴露）：
+  装配期只校验 `pricing.models[llm.model]`（`runner.ts:1075`），而 capacity 错后 `withModelFallback`
+  会用 `fallbackModels` 里的模型 —— 它没有定价时 `models[实际模型]` 为 `undefined`，那几轮**记 0 元**，
+  账面看不出（成本是个总数）。治法：装配期同时校验 fallback 链（缺价 fail loud，或至少启动时点名）。
+- [ ] **静态 system 的 `env.model` 用构造模型**（`request-step.ts:182`）：决策点改 model / transport
+  fallback 之后，system 里那句模型名与实际发出去的不一致（读数层面的小谎）。改它会让前缀随 fallback 漂
+  （一次 fallback ⇒ 下一次请求 system 变了 ⇒ 又一次断裂），所以**不能直接跟着 `servedModel` 变**；
+  要改就得先定「system 里的模型名算不算前缀」。触发条件 = 真出现「模型名对不上导致误判」的复盘。

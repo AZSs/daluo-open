@@ -111,4 +111,47 @@ describe('AgentRunner：成本预算', () => {
       }),
     ).rejects.toThrow(/m-1|定价/)
   })
+
+  /**
+   * ★ 按**实际发出去的模型**计价（2026-10-23，`G1-04` 自审 M1 的第三半）：
+   * capacity 错（429/529）会让 transport 逐模型 fallback 重发，成功那一轮可能换成了链上的另一个。
+   * 此前按「声明的模型」查价 ⇒ 换成更贵的模型时**少记**、换成更便宜时**多记**，两种都是错账，
+   * 而且账面上看不出来（成本是个总数，没人会去反推每轮用的是哪个模型）。
+   */
+  it('★ capacity 错 fallback 到另一个模型 ⇒ 按**实际模型**的价算（不是声明那个）', async () => {
+    const dir = await tempDir()
+    const logFile = join(dir, 's.jsonl')
+    let 轮 = 0
+    const fetchMock = vi.fn(async () => {
+      轮 += 1
+      if (轮 === 1) return new Response('', { status: 529 }) // 主模型 capacity 超限
+      return new Response(
+        JSON.stringify({
+          choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }],
+          usage: { prompt_tokens: 20_000, completion_tokens: 0 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    })
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: '贵' }, fetchMock as unknown as typeof fetch, undefined, {
+      maxRetries: 0,
+      fallbackModels: ['便宜'],
+    })
+
+    const result = await new AgentRunner().run({
+      prompt: 'x', sessionId: 's1', logFile, llm, decision: new Context(), tools: [],
+      budget: { maxCost: 100 },
+      pricing: {
+        currency: 'USD',
+        models: {
+          贵: { promptPerMillion: 0.5, completionPerMillion: 0 },
+          便宜: { promptPerMillion: 100, completionPerMillion: 0 },
+        },
+      },
+    })
+
+    expect(fetchMock, '自检：确实重发过一次（否则这条测的不是 fallback）').toHaveBeenCalledTimes(2)
+    // 正确 = 20_000/1e6 × 100 = 2；按「贵」记会得到 0.01（差 200 倍）
+    expect(result.cost?.total, '按实际模型的单价').toBeCloseTo(2, 6)
+  })
 })
