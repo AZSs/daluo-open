@@ -5,6 +5,14 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **设置写错层级会被认出来并出声**（GitHub issue #6 的旁注）：`{"permission.rules": …}` 直接写在
+  `settings.json` **顶层**时，文件能读、能存，但规则一条都不生效（顶层只认 `version` 与 `values`）。
+  症状是「配了却被 `policy-denied`」，病灶却在「少写了一层」。现在 `run` / `chat` 在 stderr、
+  TUI 在首屏**点名那个键**并给出能照着改的形状；判据只认「键名等于已登记的设置键」，
+  顶层别的键（别的版本 / 别的工具写的）不会误报。
+
 ## [0.1.3] - 2026-10-22
 
 ### Added

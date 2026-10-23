@@ -15,7 +15,7 @@ import {
 } from '@daluo/core'
 import type { Tool } from '@daluo/core'
 import { interruptedCallsReport, maybeAutoTitle, renameSession, setArchived } from '@daluo/core/internal'
-import { makeNewSessionLogFile, toolResultsDirOf, setupSession, charsPerTokenOf } from './cli-shared.ts'
+import { makeNewSessionLogFile, toolResultsDirOf, setupSession, charsPerTokenOf, 设置错位出声 } from './cli-shared.ts'
 import { parseCliArgs, resolveResumeTarget } from './args.ts'
 import { InterruptController } from './interrupt.ts'
 import { DEBUG_PREFIX, debugLine, enableSlowProbe } from './debug-channel.ts'
@@ -329,6 +329,8 @@ export async function chatMain(argv: string[]): Promise<void> {
 
   // 会话装配（G4 收口）：policy + guardian + escalation + 工具 + 确认通道一处装配，三入口共用。
   // chat 的确认通道用 readline（与主输入共用同一 rl，避免抢 stdin）+ 问答通道。
+  // 设置写错层级（顶层 vs `values`）先说一句（`spec/settings.md` 演进「顶层错位」2026-10-23）
+  设置错位出声((line) => process.stderr.write(`${line}\n`))
   const s = await setupSession({ cwd, sessionId, confirm: ask.confirm, cuaAsk: ask.askQuestion })
   const { llm, decision, memory, assembly } = s
   const memorySession = { injected: new Set<string>(), used: 0 } // 自动相关记忆：跨轮去重 + 会话累计预算

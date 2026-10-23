@@ -12,7 +12,7 @@ import { existsSync, readFileSync } from 'node:fs'
 
 import { atomicWriteFile } from '../session/storage/atomic-file.ts'
 import { projectSettingsFile } from '../session/project-paths.ts'
-import { 可项目级键 } from './settings-schema.ts'
+import { 可项目级键, 设置项们 } from './settings-schema.ts'
 
 export const SETTINGS_VERSION = 1
 
@@ -351,4 +351,45 @@ export function 项目级忽略提示(被忽略: readonly string[]): string | un
   const 键 = 被忽略.join(' / ')
   return `本仓 .daluo/settings.json 里有 ${被忽略.length} 个键不让项目级生效，已忽略：${键}`
     + '（只有压缩预算与外观类设置能按项目覆盖——项目级文件随仓库分发，放开权限/端点类等于让仓库改你的安全面；全表见 spec/settings.md）'
+}
+
+/** `设置项们` 的键集（模块级算一次：判定路径上只做 `has`）。 */
+const 设置登记键集: ReadonlySet<string> = new Set(设置项们.map((项) => 项.键))
+
+/**
+ * **顶层写错层级**的设置键（`spec/settings.md` 演进「顶层错位」2026-10-23）。
+ *
+ * 症状（外部宿主 2026-10-23 实撞）：把 `{"permission.rules": [...]}` 直接写在 `settings.json` 顶层——
+ * 文件在、能读、能保存，**但一个键都不生效**。因为顶层只认 `version` 与 `values`，其余原样进
+ * `SettingsFile.extra`（那是「别的版本/别的工具写的键」的容错皿，见文件头纪律①）。
+ *
+ * 危害不在「少了一层 values」这件事本身，而在**症状离原因很远**：配了 `permission.rules` 却仍被
+ * `policy-denied`，人只会去查策略、查工具名、查档位，不会想到「我少写了一层」。所以这里把它**认出来**。
+ *
+ * **判据收得极窄**：只看顶层键名**是否等于已登记的设置键**（`设置项们`）。
+ * 顶层出现别的键一律不算——那条容错是有意的（更晚版本 / 别的工具写的），误报会把正常文件判成错。
+ */
+export function 顶层错位键(settings: SettingsFile): string[] {
+  return Object.keys(settings.extra)
+    .filter((键) => 设置登记键集.has(键))
+    .sort()
+}
+
+/**
+ * 「顶层写错层级」的**一句话如实告知**（没有错位 ⇒ `undefined`，调用方只在非空时出声）。
+ *
+ * 三条信息缺一不可（同 `项目级忽略提示`）：
+ * ①**哪几个键**（点名——错的那个往往正是作者最在意的那个）；
+ * ②**正确形状**（能照着改，不必再去翻文档）；
+ * ③**去哪儿看全表**。
+ *
+ * 为什么不抛：`loadSettingsSync` 的纪律是「坏设置不当空、也不让产品不可用」（文件头纪律②）。
+ * 写错一层的后果是「某项配置没生效」，不是「产品坏了」——出声 + 指路即可，不必把 CLI 拦下来。
+ */
+export function 顶层错位提示(settings: SettingsFile): string | undefined {
+  const 键s = 顶层错位键(settings)
+  if (键s.length === 0) return undefined
+  return `settings.json 里有 ${键s.length} 个键写在了顶层、不会生效：${键s.join(' / ')}`
+    + '（顶层只认 version 与 values，设置要写进 values 下：'
+    + '{"version": 1, "values": {"permission.rules": [...]}}——全表见 spec/settings.md）'
 }

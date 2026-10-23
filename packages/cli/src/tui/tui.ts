@@ -14,7 +14,7 @@ import {
   type IgnoredEventInfo, type LlmConfig, type MemoryStores, type ModelDelta,
 } from '@daluo/core'
 import {
-  BASH, ensureSession, globalSettingsFile, interruptedCallsReport, loadSettingsForProject, loadSettingsSync, normalizeTheme, normalizeVim, planRevert, 项目级忽略提示,
+  BASH, ensureSession, globalSettingsFile, interruptedCallsReport, loadSettingsForProject, loadSettingsSync, normalizeTheme, normalizeVim, planRevert, 项目级忽略提示, 顶层错位提示,
   mineLessons, planRevertAnchors, renameSession, saveSettings, sessionCompactBudget, setSetting, setSessionModel, stringSetting,
   toolResultFailed, 当前工作目录,
   type CloseInterruptedTurnResult, type FileStamp,
@@ -724,12 +724,15 @@ export async function tuiChat(argv: string[]): Promise<void> {
   const { unmount } = render(
     createTuiApp({
       meta: { model: 会话选择, plan: s.planMode, compact: s.compact, version: cliVersion() },
-      // 起手要说出口的话（两条）：
-      // ① 项目级设置里被忽略的键（`spec/settings.md` 作用域缺口段前置②）——不静默；
-      // ② 被别的规则整个覆盖的权限规则（`P1-08`）——「你写的这条 allow 永远不会生效」，
+      // 起手要说出口的话（三条，判据都是「**你写的东西没生效**」）：
+      // ① 设置**写错层级**（`spec/settings.md` 演进「顶层错位」）：写在顶层的 permission.rules
+      //    文件在、规则一条不生效，症状（配了却被拒）离原因隔着整条策略链——比②更彻底，故排第一；
+      // ② 项目级设置里被忽略的键（`spec/settings.md` 作用域缺口段前置②）——不静默；
+      // ③ 被别的规则整个覆盖的权限规则（`P1-08`）——「你写的这条 allow 永远不会生效」，
       //    此前屏上任何地方都不说（用户以为写好了、实际还在被问）。只报**完全遮蔽**那条：
       //    部分遮蔽是「这个工具没全免问」，进面板看得到就行，不该每次启动都拦一句。
       bootNotices: [
+        顶层错位提示(loadSettingsSync(settingsFile)),
         项目级忽略提示(s.projectSettings.被忽略),
         遮蔽提示(s.permissionShadows()),
       ].filter((x): x is string => x !== undefined),
