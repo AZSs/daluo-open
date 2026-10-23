@@ -94,5 +94,15 @@ export const MessageAssistantSchema = BaseEventSchema.extend({
    * 原样存而不是归一成枚举：各家取值不统一（`stop`/`end_turn`/`stop_sequence`…），本仓不猜。
    */
   finishReason: z.string().min(1).optional(),
+  /**
+   * **这一轮无从做缓存断裂归因**（`G1-04` 自审 M5）：写 `true` 表示「不是没断，是归因不了」。
+   *
+   * 三种情形都落在这里（都不写 `prompt/cache-break`，缺了这一位就与「归因过、没断」长得一样）：
+   * 进程内首轮；基线被 fan-out 挤掉（`MAX_TRACKED_SESSIONS` 的 LRU）；上一轮 provider 没回 `cachedTokens`。
+   *
+   * 只写 `true`、不写 `false`：`false` 是每轮一份无信息的字节，且**没写必须与旧日志同义**（不虚报）。
+   * 纯描述，不参与 fold、不进回传。
+   */
+  cacheUnattributed: z.literal(true).optional(),
 })
 

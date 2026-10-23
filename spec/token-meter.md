@@ -172,7 +172,7 @@ var ctxSnap = null   // GET /tokens 的快照（含估算兜底与 baseline.kind
 
 ### 4. 人话格式化：`formatTokenMeasurement`
 
-`cache-observability.ts` 的 `formatCacheDiagnostics`（`:127`）同款薄壳——`daluo usage` 直接贴一行。
+`cache-observability.ts` 的 `formatCacheDiagnostics` 同款薄壳——`daluo usage` 直接贴一行。
 **读侧原语是纯函数，格式化是薄壳**（CLI 判据不依赖被 runner 接管的 stdout）。
 
 `daluo usage`（`packages/cli/src/usage.ts`）每份报告多一行「当前压力」：
