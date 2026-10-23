@@ -1417,7 +1417,9 @@ dsh 的对话顶部有一枚 `System prompt`。照做，但**内容从哪来**�
   （判据直接比对 mock LLM 收到的 system 与事件里的 content）。dsh 也是这么做的（它的轨迹每轮一条
   `SYSTEM Initial System Prompt`）。
 - **只在变化时记**：同一次 run 里工具集/模型一般不变，逐轮记会把日志灌成 `几 KB × N 轮`。
-  实现 = 与日志里最后一条 `prompt/system` 比内容（同进程跨 run 也生效；换模型 ⇒ env.model 变了 ⇒ 再记一条）。
+  实现 = 与日志里最后一条 `prompt/system` 比内容（同进程跨 run 也生效）。
+  **换模型不再多记一条**（2026-10-23：模型名已移出静态 system，见 `spec/system-prompt.md`）——模型身份
+  本来就记在 `message/assistant.model` 上，而让它进 system 会让跨家 fallback 把静态前缀整段作废。
 - **不进 messages**（fold no-op）：它不是对话内容，页面从事件里取来显示。
 - 页面：对话**顶部**一行（dsh 的位置）——折叠态一行字 + 元信息（`这一轮真的发出去的那一份 · N 字符`），
   点开是等宽全文（可滚 420px 上限）；**不画对话行**（同反馈那一课）；换会话复位（内容由重放填回）。

@@ -27,11 +27,14 @@ afterEach(async () => {
 })
 
 /** 记录请求里 system 内容与工具面字符数的 mock LLM（顺带证明"事件里的那份 == 真发出去的那份"）。 */
-function recordingLlm(model = 'm'): { llm: LlmClient; systems: string[]; 工具字符: number[] } {
+function recordingLlm(model = 'm'): { llm: LlmClient; systems: string[]; 工具字符: number[]; models: string[] } {
   const systems: string[] = []
   const 工具字符: number[] = []
+  // 真发出去的 `model` 字段：新判据要自检「模型确实换了」（否则测的是个没换模型的场景）
+  const models: string[] = []
   const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
     const body = JSON.parse(init.body as string)
+    models.push(body.model as string)
     const sys = body.messages.find((m: { role: string }) => m.role === 'system')
     systems.push(sys?.content ?? '')
     // 真发出去那套工具定义的字符数（**独立来源**：这是 client 序列化出来的 body，不是 request-step 算的那个数）
@@ -40,7 +43,7 @@ function recordingLlm(model = 'm'): { llm: LlmClient; systems: string[]; 工具�
       choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }],
     }), { status: 200, headers: { 'Content-Type': 'application/json' } })
   }) as unknown as typeof fetch
-  return { llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model }, fetchMock), systems, 工具字符 }
+  return { llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model }, fetchMock), systems, 工具字符, models }
 }
 
 const promptEvents = (log: EventLog): string[] =>
@@ -62,23 +65,45 @@ describe('prompt/system：这一轮真发出去的 system 落日志', () => {
     await decision.fiber.dispose()
   })
 
-  it('★ 只在**变化时**记：同配置连跑两轮仍只有一条；换模型后多一条', async () => {
+  it('★ 只在**变化时**记：同配置连跑两轮仍只有一条', async () => {
     const logFile = await tempLogFile()
     const decision = new Context()
     const a = recordingLlm('m-a')
     const runner = new AgentRunner()
     await runner.run({ prompt: '第一问', sessionId: 's1', logFile, llm: a.llm, decision })
     await runner.run({ prompt: '第二问', sessionId: 's1', logFile, llm: a.llm, decision })
-    let log = await EventLog.restore(logFile)
+    const log = await EventLog.restore(logFile)
     expect(promptEvents(log), '同配置两轮只记一条（否则日志被几 KB × N 灌满）').toHaveLength(1)
-    // 换模型 ⇒ system 里的 env.model 变了 ⇒ **是另一份，要再记一条**
+    await decision.fiber.dispose()
+  })
+
+  /**
+   * **模型名不进静态 system**（2026-10-23）。这条判据把两件事一起钉住：
+   *
+   * ① 观测面不撒谎：`prompt/system` 里不该出现「模型：X」——那是**配置事实**，而真答这一轮的是
+   *    `message/assistant.model`（= `servedModel`，含 fallback）。两处各存一份，跨家降级时必然相互打脸。
+   * ② 前缀不被模型牵动：换模型（含 transport 逐模型 fallback）**不许**改 system 一个字节 ——
+   *    否则同家备模型本来能复用的前缀整段作废，把一次 429 的代价放大成「重算整段前缀」。
+   *    若将来有人为了「让模型知道自己被降级」把实际模型塞进来，这条会红。
+   */
+  it('★ 换模型 ⇒ system **逐字不变**、不新增 `prompt/system`（模型名不进静态前缀）', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    const a = recordingLlm('m-a')
+    const runner = new AgentRunner()
+    await runner.run({ prompt: '第一问', sessionId: 's1', logFile, llm: a.llm, decision })
     const b = recordingLlm('m-b')
-    await runner.run({ prompt: '第三问', sessionId: 's1', logFile, llm: b.llm, decision })
-    log = await EventLog.restore(logFile)
-    const after = promptEvents(log)
-    expect(after, '换模型后应记第二条').toHaveLength(2)
-    expect(after[0]).not.toBe(after[1])
-    expect(after[1], '第二条与第二臂真发出去的那份相等').toBe(b.systems[0])
+    await runner.run({ prompt: '第二问', sessionId: 's1', logFile, llm: b.llm, decision })
+    const log = await EventLog.restore(logFile)
+
+    // 自检：**模型真的换了**（两条请求的 model 字段不同、system 也不是同一串变量算的）
+    expect(a.models, '第一轮真发出去的是 m-a').toEqual(['m-a'])
+    expect(b.models, '第二轮真发出去的是 m-b').toEqual(['m-b'])
+    expect(a.systems[0], '自检：两臂的 system 都是非空真系统提示').toBeTruthy()
+
+    expect(b.systems[0], '换模型后的 system 与换之前**逐字相等**').toBe(a.systems[0])
+    expect(b.systems[0], 'system 里不该有模型名（那是 assistant 事件的字段）').not.toContain('m-b')
+    expect(promptEvents(log), 'system 没变 ⇒ 不新增事件（新记一条就是「模型名进了前缀」）').toHaveLength(1)
     await decision.fiber.dispose()
   })
 

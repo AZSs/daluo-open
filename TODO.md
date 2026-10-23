@@ -2109,7 +2109,12 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
   放进 `budget.ts`（调用点仍在 `runner.ts:1075`）。判据 +6（端到端 3 + 纯函数 3，含
   「不设 maxCost 照样放行」正控），**变异 3/3 真红**。仍开着的一半：会话内 `/model` 切到无价模型装配期覆盖不到
   （非静默，见上述 `unpriced`）。详见 `spec/budget.md` 演进 2026-10-23。
-- [ ] **静态 system 的 `env.model` 用构造模型**（`request-step.ts:182`）：决策点改 model / transport
-  fallback 之后，system 里那句模型名与实际发出去的不一致（读数层面的小谎）。改它会让前缀随 fallback 漂
-  （一次 fallback ⇒ 下一次请求 system 变了 ⇒ 又一次断裂），所以**不能直接跟着 `servedModel` 变**；
-  要改就得先定「system 里的模型名算不算前缀」。触发条件 = 真出现「模型名对不上导致误判」的复盘。
+- [x] **静态 system 的 `env.model` 用构造模型**（`request-step.ts:182`）—— **已落（2026-10-23），
+  取第三种落法：删掉**。条目把问题定成「用构造模型还是用实际模型」，第三条路更好：**模型名不进静态
+  system**。理由：①它是配置事实，模型身份已由 `message/assistant.model`（= `servedModel`）一个来源承载，
+  两处各存一份必然打脸；②跟着 `实际模型` 走会踩条目自己写下的那个坑（fallback ⇒ system 变 ⇒ 前缀整段
+  作废，同家备模型本可复用），而且会让归因多一条假的「静态 system 变了」；③那行对模型行为几乎无信息量。
+  落法：删 `renderEnvSection` 的推送行 + `SystemPromptOpts['env'].model` 字段 + `request-step.ts` 的传参
+  （无读侧的字段不留）。代价如实记：所有现存会话静态前缀变一次（发版级一次性）。判据：「换模型 ⇒ 真发出去
+  的 system 逐字相等、`prompt/system` 不新增」，**变异 1/1 真红**（加回那行即红；第一次打错锚点、加载期崩
+  `no tests`，不算阴性）；详见 `spec/system-prompt.md` 演进 2026-10-23。

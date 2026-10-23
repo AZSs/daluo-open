@@ -236,8 +236,10 @@ export interface SystemPromptOpts {
     isGit?: boolean
     /** 平台（如 darwin / linux / win32）。 */
     platform?: string
-    /** 模型名（让模型知道自己在用什么）。 */
-    model?: string
+    // 模型名**刻意不在这一节**（2026-10-23 移除）：它是配置事实，而真答这一轮的是
+    // `message/assistant.model`（= `servedModel`，含 fallback）。两处各存一份，跨家降级时必然
+    // 相互打脸；跟着实际模型走又会让 fallback 改掉静态前缀的第一个字节 ⇒ 整段前缀作废。判据
+    // 见 `system-prompt-record.test.ts`「换模型 ⇒ system 逐字不变」。
   }
   /**
    * 工作区自带的规范文件（`AGENTS.md` / `CLAUDE.md` / 用户级 `~/.claude/CLAUDE.md`，见
@@ -281,12 +283,11 @@ export interface SystemPromptOpts {
  * 渲染环境信息节（对齐 claudecode `# Environment` / opencode `<env>`）。
  *
  * 为什么放**静态 system** 而非动态 context 块：这几项在**单次会话内不变**
- * （cwd/platform/model/是否 git）——放进 system 不破坏前缀字节稳定（date 会变，仍走动态块）。
+ * （cwd/platform/是否 git）——放进 system 不破坏前缀字节稳定（date 会变，仍走动态块）。
  * 上游三家（claudecode/opencode/wave）都这么做；dsh 刻意不做是它的取舍。
  */
 export function renderEnvSection(env: NonNullable<SystemPromptOpts['env']>): string {
   const lines: string[] = []
-  if (env.model) lines.push(`模型：${env.model}`)
   if (env.cwd) lines.push(`工作目录：${env.cwd}`)
   if (env.isGit !== undefined) lines.push(`是否 git 仓库：${env.isGit ? '是' : '否'}`)
   if (env.platform) lines.push(`平台：${env.platform}`)
