@@ -179,7 +179,6 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
           ...(起点根(ctx) !== undefined ? { cwd: 起点根(ctx) } : {}),
           ...(ctx.workspace?.gitStatus !== undefined ? { isGit: true } : {}),
           platform: process.platform,
-          model: llm.model,
         },
       })
       const systemMessage: ChatMessage = { role: 'system', content: systemContent }

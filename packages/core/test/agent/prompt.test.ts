@@ -49,12 +49,13 @@ describe('AGENT_SYSTEM_PROMPT（工具偏好 + 新机制行为引导）', () => 
     // 缺省（AGENT_SYSTEM_PROMPT）不带 env
     expect(AGENT_SYSTEM_PROMPT).not.toContain('运行环境：')
     const withEnv = assembleSystemPrompt({
-      env: { cwd: '/x/y', isGit: true, platform: 'darwin', model: 'm1' },
+      // 不含 `model`（2026-10-23 移除）：模型名是**配置事实**、且会随 fallback 与实际不一致
+      // ⇒ 不进静态前缀。判据见 `system-prompt-record.test.ts` 的「换模型 ⇒ system 逐字不变」。
+      env: { cwd: '/x/y', isGit: true, platform: 'darwin' },
     })
     expect(withEnv).toContain('运行环境：')
     expect(withEnv).toContain('/x/y')
     expect(withEnv).toContain('darwin')
-    expect(withEnv).toContain('m1')
   })
 
   it('工具偏好按**在场工具**渲染：不在场的不提', () => {
