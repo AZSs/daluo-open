@@ -377,6 +377,18 @@ async function 等日志静下来(cwd: string, 文件名: string, 静默ms = 400
   }
 }
 
+/**
+ * 日志全文去掉**后台派生事件**（`ignorable: true`：`context/report` / `memory/extract` 这类）。
+ *
+ * 为什么比「整份全字相等」更对：这些事件的落盘是**异步尾巴**（实测比助手那条晚 10ms 级，pre-commit
+ * 负载下更晚——2026-10-23 五次提交尝试里四次各红在不同用例，第五次抓到的真证据就是它），断言那一刻
+ * 它在不在是**时序**，不是「命令改了源会话」。而 `ignorable` 的语义本来就是「读方可以跳过」⇒ 按这一位
+ * 过滤；真正的事实仍然钉着——多一条 `message/*` / `tool/*`、seq 变了、内容改了都照样红（只认这一个布尔位）。
+ */
+function 去掉派生(文: string): string {
+  return 文.split('\n').filter((l) => l !== '' && !l.includes('"ignorable":true')).join('\n')
+}
+
 // `skipIf` 必须留在**调用形态**上（不能换成 `{ skip: ... }` 选项）：`scripts/check-blind-spots.ts`
 // 是 AST 抽 `skipIf(...)` 来登记条件跳过点的，选项式它扫不到 ⇒ 这条跳过点变成「闸看不见的黑洞」，
 // 而且登记表里那条认领会立刻报 stale-entry（本次实测被 G10-19 拦下）。
@@ -1424,7 +1436,8 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       const 源 = await 读会话目录(cwd)
       expect(源.size, '开局只有一份日志').toBe(1)
       const 源名 = [...源.keys()][0]!
-      const 源原文 = 源.get(源名)!
+      // 等静下来再取：回合收尾后的尾巴事件（`memory/extract` 那类）比助手那条晚落，拿早了下面必然红
+      const 源原文 = await 等日志静下来(cwd, 源名)
 
       // ── `/fork`：新日志 + 切过去 + 把前缀铺回屏上 ─────────────────────
       tui.write('/fork')
@@ -1437,7 +1450,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
 
       const 两份 = await 读会话目录(cwd)
       expect(两份.size, '★ `/fork` 造出新的一份日志').toBe(2)
-      expect(两份.get(源名), '★ 分叉是只读源：源会话一个字不改').toBe(源原文)
+      expect(去掉派生(两份.get(源名) ?? ''), '★ 分叉是只读源：源会话一个字不改（后台派生事件除外）').toBe(去掉派生(源原文))
 
       // 在分叉出来的会话里说话：**落进新那份**（这是「真换了身份」而不是「重放了屏」的硬判据）
       tui.write('第二句：分叉后')
@@ -1511,7 +1524,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
 
       const 两份 = await 读会话目录(cwd)
       expect(两份.size, '★ 回退造出一份新日志（不是原地截断源会话）').toBe(2)
-      expect(两份.get(源名), '★ 回退是只读源：源会话一个字不改').toBe(源原文)
+      expect(去掉派生(两份.get(源名) ?? ''), '★ 回退是只读源：源会话一个字不改（后台派生事件除外）').toBe(去掉派生(源原文))
       const 新名 = [...两份.keys()].find((f) => f !== 源名)!
       const 新文 = 两份.get(新名)!
       expect(新文, '新日志带着被保留的前缀').toContain('第一句：回退源')
@@ -1789,7 +1802,9 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
     const 二号 = startTui(cwd, home, mock.port)
     try {
       await 二号.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '第二面板起来')
-      expect(输入区(二号.screen()), '★ 重启后 vim 仍开着（偏好来自设置）').toContain('-- 插入 --')
+      // 「标题出现」只说明壳起来了；输入区那一层可能还在下一帧（并发负载下差十几毫秒，2026-10-23
+      // pre-commit 里红在这条）。要判的是「偏好生效」而不是「它在第几帧生效」⇒ 轮询，不打单帧快照。
+      await 二号.waitFor((s) => 输入区(s).includes('-- 插入 --'), 20_000, '重启后输入区进入 vim 插入态（偏好来自设置）')
     } finally {
       二号.kill()
       mock.close()
