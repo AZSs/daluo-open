@@ -270,6 +270,73 @@ describe('损坏可见性：末行残行必须让使用者知道（G3-38 / spec/
 })
 
 // ---------------------------------------------------------------------------
+// 「不知道」不许印成 0（2026-10-23）：与 `formatCost` 的「无法折算」是同一条纪律。
+// 真日志现场：85 份 `.daluo/sessions` 里 5 份有轮次却**一轮都没 usage**（最长 35 轮），
+// 旧行印 `0/35 轮有账  prompt 0  completion 0  合计 0` —— 空集合求和冒充「花了 0」；
+// 损坏日志更糟：印 `0/0 轮有账 …` + 「cache 诊断：provider 未回缓存指标」，把「读不出」说成 provider 的问题。
+// ---------------------------------------------------------------------------
+
+describe('缺账不当 0：行级 / 合计（0 是花了 0，这里是不知道）', () => {
+  it('★ 有轮次但一轮都没 usage ⇒ 不印 `prompt 0 … 合计 0`，改说「无 token 账」', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 's.jsonl')
+    await seedLog(file) // 两轮 assistant，都没有 usage
+    const r = await usageForLog(file, 's.jsonl')
+    expect(r).toMatchObject({ requests: 2, withUsage: 0, totalTokens: 0 })
+    const text = renderUsage([r])
+    expect(text, '轮数照报（这是真事实）').toContain('0/2 轮有账')
+    expect(text).toContain('无 token 账')
+    expect(text, '★ 不许把「没账」印成 0').not.toMatch(/prompt 0/)
+    expect(text).not.toMatch(/合计 0(?!\d)/)
+  })
+
+  it('★ 阳性对照：真 0（一轮对话都没有）照旧印 0——那时「没发生」是事实', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'empty.jsonl')
+    const log = await EventLog.create(file)
+    await log.append({ sessionId: 's1', seq: 1, ts: '2026-09-14T00:00:00.000Z', type: 'session/created' })
+    const text = renderUsage([await usageForLog(file, 'empty.jsonl')])
+    expect(text).toContain('0/0 轮有账')
+    expect(text, '这个 0 是真的').toContain('合计 0')
+    expect(text).not.toContain('无 token 账')
+  })
+
+  it('★ 损坏日志 ⇒ 不印 0，也不替 provider 认错（改说「用量未知」）', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'broken.jsonl')
+    await (await import('node:fs/promises')).writeFile(file, '{ not json\n', 'utf8')
+    const text = renderUsage([await usageForLog(file, 'broken.jsonl')])
+    expect(text).toContain('[corrupt]')
+    expect(text).toContain('用量未知')
+    expect(text, '读不出来不是 provider 没给').not.toContain('provider 未回缓存指标')
+    expect(text).not.toMatch(/0\/0 轮有账/)
+  })
+
+  it('★ 合计要说出被漏掉的轮次（`1121/1163` 里的 42 轮量不在 token 合计里）', async () => {
+    const dir = await tempDir()
+    await seedLog(join(dir, 'a.jsonl'), { promptTokens: 100, completionTokens: 20 }) // 2 轮，1 轮有账
+    await seedLog(join(dir, 'b.jsonl'), { promptTokens: 100, completionTokens: 20 })
+    const text = renderUsage(await usageForDir(dir))
+    expect(text, '有账的照旧合计').toMatch(/合计：[^\n]*prompt 200/)
+    expect(text, '★ 必须自己说出漏了几轮').toMatch(/另有 2 轮无账未计入/)
+  })
+
+  it('阴性对照：全都 有账 ⇒ 不说「另有 N 轮无账」（不许常驻）', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 's.jsonl')
+    const log = await EventLog.create(file)
+    await log.append({ sessionId: 's1', seq: 1, ts: '2026-09-14T00:00:00.000Z', type: 'session/created' })
+    await log.append({
+      sessionId: 's1', seq: 2, ts: '2026-09-14T00:00:01.000Z', type: 'message/assistant',
+      content: [{ type: 'text', text: 'a' }], usage: { promptTokens: 10, completionTokens: 1 },
+    })
+    const text = renderUsage([await usageForLog(file, 's.jsonl')])
+    expect(text).toContain('1/1 轮有账')
+    expect(text).not.toContain('未计入')
+  })
+})
+
+// ---------------------------------------------------------------------------
 // 旁路调用的账（`P1-39` 步一，2026-10-21）：`daluo usage` 只消费 `message/assistant.usage`，
 // 而记忆提取是 turn 边界的一次独立请求 —— 它的账不在那张表里，于是**唯一的账单出口少算它**。
 // 修法是分字段（对话轮是命中率的分母，不能混），读侧必须真的把它读出来（否则就是死字段）。
@@ -277,7 +344,7 @@ describe('损坏可见性：末行残行必须让使用者知道（G3-38 / spec/
 
 describe('旁路调用的账进账单（P1-39 步一）', () => {
   /** 造一份「两轮对话 + 一次记忆提取」的日志。 */
-  async function seedWithExtract(file: string, 提取带账: boolean): Promise<void> {
+  async function seedWithExtract(file: string, 形态: '有账' | '无账' | '抛错'): Promise<void> {
     const log = await EventLog.create(file)
     await log.append({ sessionId: 's1', seq: 1, ts: '2026-10-21T00:00:00.000Z', type: 'session/created' })
     await log.append({ sessionId: 's1', seq: 2, ts: '2026-10-21T00:00:01.000Z', type: 'message/user', content: 'hi' })
@@ -288,14 +355,15 @@ describe('旁路调用的账进账单（P1-39 步一）', () => {
     await log.append({
       sessionId: 's1', seq: 4, ts: '2026-10-21T00:00:03.000Z', type: 'memory/extract',
       ignorable: true, admitted: [], rejected: [], model: 'm1',
-      ...(提取带账 ? { usage: { promptTokens: 900, completionTokens: 30 } } : {}),
+      ...(形态 === '有账' ? { usage: { promptTokens: 900, completionTokens: 30 } } : {}),
+      ...(形态 === '抛错' ? { error: 'HTTP 502' } : {}),
     })
   }
 
   it('★ 报表带 sideCalls，且渲染出「旁路调用」行（不是死字段）', async () => {
     const dir = await tempDir()
     const file = join(dir, 's.jsonl')
-    await seedWithExtract(file, true)
+    await seedWithExtract(file, '有账')
     const r = await usageForLog(file, 's.jsonl')
     expect(r.sideCalls, '读侧要给出这个口径').toMatchObject({ calls: 1, withUsage: 1, promptTokens: 900, completionTokens: 30, totalTokens: 930 })
     const text = renderUsage([r])
@@ -315,12 +383,36 @@ describe('旁路调用的账进账单（P1-39 步一）', () => {
     expect(renderUsage([r])).not.toContain('旁路调用')
   })
 
-  it('★ 旁路调用没拿到 usage ⇒ 仍报调用次数，并如实说「几次没账」', async () => {
+  /**
+   * 2026-10-23：**「没有用量账」与「调用抛错」不许说成一句**。
+   *
+   * 真日志（85 份 / 74 次提取）：`withUsage` 只有 6，68 次没账里 **65 次是早于用量字段的老日志**、
+   * 3 次是 `error`。旧文案一律印「其中 68 次没拿到 usage」——读的人会去查 provider 是不是在偷懒，
+   * 而 92% 的那个数该查的是「那条日志写的时候这个字段还不存在」。同 `spec/session-event.md` 归因节
+   * 的纪律：混成一个数，用户就去查错的地方了。
+   */
+  it('★ 旁路调用没有用量账 ⇒ 仍报次数 + 说「没有用量账」（不赖 provider）', async () => {
     const dir = await tempDir()
     const file = join(dir, 's.jsonl')
-    await seedWithExtract(file, false)
+    await seedWithExtract(file, '无账')
     const r = await usageForLog(file, 's.jsonl')
-    expect(r.sideCalls).toMatchObject({ calls: 1, withUsage: 0, totalTokens: 0 })
-    expect(renderUsage([r])).toContain('1 次没拿到 usage')
+    expect(r.sideCalls).toMatchObject({ calls: 1, withUsage: 0, errored: 0, totalTokens: 0 })
+    const text = renderUsage([r])
+    expect(text, '说事实：这条日志没有用量账').toContain('1 次没有用量账')
+    expect(text, '没抛错就不许提抛错').not.toContain('抛错')
+    expect(text, '旧文案说的「没拿到 usage」把原因归给了 provider').not.toContain('没拿到 usage')
+    expect(text, '★ 一次账都没有 ⇒ 不印 `合计 0 tokens`（空集合求和）').toMatch(/旁路调用 1 次[^\n]*无 token 账/)
+    expect(text).not.toMatch(/旁路调用 1 次[^\n]*合计 0 tokens/)
+  })
+
+  it('★ 调用真抛错 ⇒ 单独数出来（这一条才该去看为什么失败）', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 's.jsonl')
+    await seedWithExtract(file, '抛错')
+    const r = await usageForLog(file, 's.jsonl')
+    expect(r.sideCalls).toMatchObject({ calls: 1, withUsage: 0, errored: 1 })
+    const text = renderUsage([r])
+    expect(text).toContain('1 次没有用量账')
+    expect(text, '★ 抛错要单独现身（两个数不能互相顶替）').toContain('含 1 次调用抛错')
   })
 })

@@ -77,20 +77,39 @@ export function renderUsage(reports: readonly UsageReport[]): string {
   // 成本合计（`spec/pricing.md`）：只在**有报告带成本**时累计——没配定价就整块不出现。
   let 费用合计 = 0
   let 费用币种: string | undefined
+  // 未定价轮次合计（2026-10-23）：「合计」是大家唯一会引用的数，**必须说出它漏算了多少轮**，
+  // 否则读成「总花费就这么多」。老日志没有 `model` 字段 ⇒ 整份会话都可能是未定价。
+  let 未定价轮 = 0
   let anyCache = false
+  // 损坏日志份数（2026-10-23）：它们的账**一个数都没读到** ⇒ 合计行要能说「无可算账目」，
+  // 而不是拿两个空会话掩盖成 `0/0 轮有账`。
+  let 损坏数 = 0
   // 旁路调用合计（`P1-39` 步一）：与对话账分开累计，单独一行——「一共烧了多少」有两个口径。
-  let 旁路: SideCallTotals = { calls: 0, withUsage: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0 }
+  let 旁路: SideCallTotals = { calls: 0, withUsage: 0, errored: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0 }
   for (const r of reports) {
-    const 缺账 = r.withUsage < r.requests ? `  (${r.requests - r.withUsage} 轮无 usage 记录)` : ''
-    const note = r.corrupt ? '  [corrupt]' : `${缺账}${r.truncated ? '  [torn-tail]' : ''}${r.ignored !== undefined ? formatIgnored(r.ignored) : ''}`
+    // **「不知道」不许印成 0**（2026-10-23；与 `formatCost` 的「无法折算」是同一条纪律的另两个落点）：
+    //  ① 日志损坏 ⇒ 一个数都没读到（`replayFile` 抛了），可这一行原来印 `0/0 轮有账 … 合计 0` +
+    //     「cache 诊断：provider 未回缓存指标」——那不是 provider 的问题，是把「读不出」说成了「花了 0 / provider 没给」；
+    //  ② 有轮次、但**一轮都没 usage**（85 份真日志里 5 份，最长 35 轮）⇒ 那几个 0 是**空集合求和**，
+    //     不是「这个会话没花 token」。真 0（0/0 轮）照旧印 0：那时「没发生」是事实。
+    if (r.corrupt) {
+      out.push(`${r.file}  [corrupt] 用量未知（日志解析失败——不代表花了 0）\n`)
+      损坏数 += 1
+      continue
+    }
+    const 部分缺账 = r.withUsage > 0 && r.withUsage < r.requests
+    const 全无账 = r.withUsage === 0 && r.requests > 0
+    const 缺账 = 部分缺账 ? `  (${r.requests - r.withUsage} 轮无 usage 记录)` : ''
+    const note = `${缺账}${r.truncated ? '  [torn-tail]' : ''}${r.ignored !== undefined ? formatIgnored(r.ignored) : ''}`
     // 缓存命中率（有账才显示）：prompt cache 是否生效的唯一观测面——agent 长会话里它直接决定成本
     const cache = r.cachedTokens !== undefined && r.promptTokens > 0
       ? `  cache ${r.cachedTokens} (${Math.round((r.cachedTokens / r.promptTokens) * 100)}%)`
       : ''
     const reasoning = r.reasoningTokens !== undefined ? `  reasoning ${r.reasoningTokens}` : ''
-    out.push(
-      `${r.file}  ${r.withUsage}/${r.requests} 轮有账  prompt ${r.promptTokens}${cache}  completion ${r.completionTokens}${reasoning}  合计 ${r.totalTokens}${note}\n`,
-    )
+    const 数字段 = 全无账
+      ? '无 token 账'
+      : `prompt ${r.promptTokens}${cache}  completion ${r.completionTokens}${reasoning}  合计 ${r.totalTokens}`
+    out.push(`${r.file}  ${r.withUsage}/${r.requests} 轮有账  ${数字段}${note}\n`)
     out.push(`  ${formatCacheDiagnostics(r.cacheDiagnostics)}\n`)
     // **当前压力**（spec/token-meter.md）：与上面的累计账是两个口径——这里回答「窗口现在占了多少」
     if (r.tokens !== undefined) out.push(`  ${formatTokenMeasurement(r.tokens)}\n`)
@@ -99,6 +118,7 @@ export function renderUsage(reports: readonly UsageReport[]): string {
       out.push(`  ${formatCost(r.cost)}\n`)
       费用合计 += r.cost.total
       费用币种 = r.cost.currency
+      未定价轮 += r.cost.unpriced.reduce((s, u) => s + u.requests, 0)
     }
     // 断裂归因（G1-04）：只在**真断过**时多一行——「这次为什么没命中」的答案在这里
     const 断裂 = formatCacheBreaks(r.cacheDiagnostics.breaks, r.cacheDiagnostics.breaksTotal)
@@ -119,6 +139,7 @@ export function renderUsage(reports: readonly UsageReport[]): string {
       旁路 = {
         calls: 旁路.calls + r.sideCalls.calls,
         withUsage: 旁路.withUsage + r.sideCalls.withUsage,
+        errored: 旁路.errored + r.sideCalls.errored,
         promptTokens: 旁路.promptTokens + r.sideCalls.promptTokens,
         completionTokens: 旁路.completionTokens + r.sideCalls.completionTokens,
         totalTokens: 旁路.totalTokens + r.sideCalls.totalTokens,
@@ -142,9 +163,25 @@ export function renderUsage(reports: readonly UsageReport[]): string {
   const cacheSum = anyCache && sum.promptTokens > 0
     ? `  cache ${sum.cachedTokens ?? 0} (${Math.round(((sum.cachedTokens ?? 0) / sum.promptTokens) * 100)}%)`
     : ''
-  out.push(
-    `\n合计：${sum.withUsage}/${sum.requests} 轮有账  prompt ${sum.promptTokens}${cacheSum}  completion ${sum.completionTokens}  合计 ${sum.totalTokens} tokens${费用币种 === undefined ? '' : `  费用合计 ${formatAmount(费用合计)} ${费用币种}`}\n`,
-  )
+  // 费用合计（2026-10-23）：**一行价都折不出来时不给 `0`**（0 是「花了 0」，这里是「不知道」），
+  // 有价但有轮没定时**必须说出漏了多少轮** —— 这行是读者唯一会引用的数。
+  const 费用段 = 费用币种 === undefined
+    ? ''
+    : 费用合计 > 0 || 未定价轮 === 0
+      ? `  费用合计 ${formatAmount(费用合计)} ${费用币种}${未定价轮 > 0 ? `（另有 ${未定价轮} 轮未定价未计入）` : ''}`
+      : `  费用合计 无法折算（${未定价轮} 轮全部未定价）`
+  // 无账轮次（2026-10-23）：token 合计是**有账那些轮**的和——`1121/1163` 里的 42 轮量不在里面。
+  // 与费用段同一条纪律：这行是读者唯一会引用的数，**漏算了多少轮必须自己说出来**
+  // （TUI 用量面板早就这么说了：「那几轮的量不在上面的账里」，两处口径要一致）。
+  // 三档：①有部分账 ⇒ 报合计 + 漏了几轮；②轮次全无账 ⇒ **不算** token 合计（那几个 0 是空集合求和）；
+  // ③只剩损坏日志 ⇒ 连轮数都没有，别印 `0/0`（那是「什么都不完整」冒充「什么都没发生」）。
+  const 无账轮 = sum.requests - sum.withUsage
+  const 账目段 = 损坏数 > 0 && sum.requests === 0
+    ? `无可算账目（${损坏数} 份日志损坏）`
+    : sum.withUsage === 0 && sum.requests > 0
+      ? `0/${sum.requests} 轮有账  全部无账（${sum.requests} 轮都没 usage）——token 合计算不出来`
+      : `${sum.withUsage}/${sum.requests} 轮有账${无账轮 > 0 ? `（另有 ${无账轮} 轮无账未计入）` : ''}  prompt ${sum.promptTokens}${cacheSum}  completion ${sum.completionTokens}  合计 ${sum.totalTokens} tokens`
+  out.push(`\n合计：${账目段}${费用段}\n`)
   // 旁路合计（`P1-39` 步一）：单独一行、**不并进上面那个「合计」** —— 对话轮数/命中率的分母不能混。
   if (旁路.calls > 0) out.push(`旁路：${formatSideCalls(旁路)}\n`)
   return out.join('')
@@ -187,13 +224,17 @@ export interface UsageReport {
  * 成本行（纯函数，可单测）：`费用 1.64 USD（m-1 1.64） · 未定价 1 轮（贵模型）`。
  *
  * **无定价的档必须出现**（`未定价`）——否则合计少算了什么，使用者看不出来（缺账不当 0 的可视面）。
+ *
+ * 一行都折不出来时**说「无法折算」而不是 `费用 0`**（2026-10-23）：老日志没有 `model` 字段，
+ * 配了定价也全是未定价轮 ⇒ 旧输出把「不知道」印成 `费用 0 USD`，与「这一场真的一分没花」同形。
  */
 export function formatCost(c: CostBreakdown): string {
-  const 明细 = c.byModel.map((l) => `${l.model ?? '未知模型'} ${formatAmount(l.cost)}`).join(' · ')
-  const 未定价 = c.unpriced.length === 0
-    ? ''
-    : ` · 未定价 ${c.unpriced.reduce((s, u) => s + u.requests, 0)} 轮（${c.unpriced.map((u) => u.model ?? '未知模型').join(' / ')}）`
-  return `费用 ${formatAmount(c.total)} ${c.currency}${明细 === '' ? '' : `（${明细}）`}${未定价}`
+  const 未定轮 = c.unpriced.reduce((s, u) => s + u.requests, 0)
+  const 名单 = c.unpriced.map((u) => u.model ?? '模型未记录').join(' / ')
+  if (c.byModel.length === 0) return `费用 无法折算（${未定轮} 轮全部未定价：${名单}）`
+  const 明细 = c.byModel.map((l) => `${l.model ?? '模型未记录'} ${formatAmount(l.cost)}`).join(' · ')
+  const 未定价 = c.unpriced.length === 0 ? '' : ` · 未定价 ${未定轮} 轮（${名单}）`
+  return `费用 ${formatAmount(c.total)} ${c.currency}（${明细}）${未定价}`
 }
 
 /**
@@ -217,10 +258,26 @@ export interface UsageReport {
   sideCalls?: SideCallTotals
 }
 
-/** 旁路账的一行摘要（`calls` 含没拿到 usage 的那些，如实分开报）。 */
+/**
+ * 旁路账的一行摘要（`calls` 含没拿到 usage 的那些，如实分开报）。
+ *
+ * **两种「没账」不许说成一句**（2026-10-23）：`spec/session-event.md` 归因那一节的纪律是
+ * 「混成一个数，用户会去查 provider，而该查的是别的」。真日志（85 份，74 次提取）里 68 次没有用量账，
+ * 其中 65 次是**早于用量字段的老日志**、3 次是**调用直接抛错**——原来一律写「没拿到 usage」，
+ * 等于把「那条日志写这行字的时候还没有这个字段」说成了「provider 这次没返回用量」。
+ * 现在：`error` 标记的单独数（`errored`，可行动：去看那次为什么抛），其余只说事实「没有用量账」。
+ */
 function formatSideCalls(s: SideCallTotals): string {
-  const 缺账 = s.withUsage < s.calls ? `（其中 ${s.calls - s.withUsage} 次没拿到 usage）` : ''
-  return `旁路调用 ${s.calls} 次${缺账}  prompt ${s.promptTokens}  completion ${s.completionTokens}  合计 ${s.totalTokens} tokens`
+  const 无账 = s.calls - s.withUsage
+  const 缺账 = 无账 === 0
+    ? ''
+    : `（其中 ${无账} 次没有用量账${s.errored > 0 ? `，含 ${s.errored} 次调用抛错` : ''}）`
+  // 一次账都没有 ⇒ **不印那三个 0**（同 `renderUsage` 行级的纪律）：真日志里 `旁路调用 33 次 … 合计 0 tokens`
+  // 就是这么出来的——33 次提取全在老日志里，这个 0 是空集合求和。
+  const 数字段 = s.withUsage === 0
+    ? '无 token 账'
+    : `prompt ${s.promptTokens}  completion ${s.completionTokens}  合计 ${s.totalTokens} tokens`
+  return `旁路调用 ${s.calls} 次${缺账}  ${数字段}`
 }
 
 /** `[ignored 2: telemetry/heartbeat]` —— 类型去重列出（同名多条只报一次），条数给真实的。 */
