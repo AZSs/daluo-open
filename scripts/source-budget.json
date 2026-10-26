@@ -2,7 +2,7 @@
   "redline": 800,
   "files": {
     "packages/server/src/ui/page.js": 7642,
-    "packages/server/src/server.ts": 4403,
+    "packages/server/src/server.ts": 4404,
     "packages/core/src/agent/team/service.ts": 1530,
     "packages/core/src/agent/runner.ts": 1298,
     "packages/core/src/session/event/schema.ts": 1086,
@@ -10,6 +10,13 @@
     "packages/core/src/session/storage/jsonl.ts": 809
   },
   "notes": [
+    {
+      "date": "2026-10-23",
+      "file": "packages/server/src/server.ts",
+      "from": 4403,
+      "to": 4404,
+      "reason": "外部命令 hook（P1-70，spec/external-hooks.md）的装配入口：+1 行（`externalHooks: 外部Hook配置(...)`）。落点只能是 `decisionFor` 这一处按根缓存的装配函数——core 的 `assembleDecisionContext` 不知道设置文件在哪（与 policy.rules / readOnlyRoots 同一条理由），所以「读设置」必须发生在载体里。已先压掉 2 行（import 折进既有那行、注释并到行尾）后仍差 1 行，且这 1 行与相邻的 `env:` 是两个不同的输入（合并会丢掉 DALUO_PLUGINS 那条说明）。重估：下次拆 server.ts 时跟着搬走（与 G1-36 那批拆文件同批）。"
+    },
     {
       "date": "2026-10-23",
       "file": "packages/core/src/session/event/schema.ts",

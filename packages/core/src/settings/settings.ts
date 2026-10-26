@@ -14,6 +14,8 @@ import { atomicWriteFile } from '../session/storage/atomic-file.ts'
 import { projectSettingsFile } from '../session/project-paths.ts'
 import { 可项目级键, 设置项们 } from './settings-schema.ts'
 
+import { normalizeHookConfigs, type ExternalHookConfig } from '../hooks/external.ts'
+
 export const SETTINGS_VERSION = 1
 
 /** 当前活动工作区根（用户「选了哪个项目」的持久化）。 */
@@ -55,6 +57,26 @@ export const SETTING_PERMISSION_RULES = 'permission.rules'
  * 的 `只读白名单`），收紧要走 `permission.rules` 的 `deny`。
  */
 export const SETTING_PERMISSION_READ_ONLY_PROGRAMS = 'permission.readOnlyPrograms'
+
+/**
+ * **外部命令 hook**（`P1-70`，`spec/external-hooks.md`）：`object[]`，一条 = 一个事件 + 一条命令。
+ *
+ * **只留用户级，永不进项目级白名单**：`.daluo/settings.json` 是仓库带进来的内容，而 hook 是
+ * **执行任意命令**——那样「拉一个仓库」就等于「执行它写好的命令」，比 `permission.rules` 里
+ * 一条 `allow bash ← rm` 更硬。理由与 `permission.*` 同源（见 `settings-schema.ts` 的
+ * `可项目级键` 注释）。
+ */
+export const SETTING_HOOKS_COMMANDS = 'hooks.commands'
+
+/**
+ * 从设置值里读出外部 hook 配置（**三载体同源的一处**）：脏项逐条丢、缺省补齐都在
+ * `normalizeHookConfigs` 里，载体拿到的是「已经能用」的数组，不再各自判一遍形状。
+ *
+ * 丢了几条这件事在这里不吞：返回 `dropped` 交给调用方决定怎么告知（TUI 走 `bootNotices`）。
+ */
+export function 外部Hook配置(values: Record<string, unknown> | undefined): { configs: ExternalHookConfig[]; dropped: number } {
+  return normalizeHookConfigs(values?.[SETTING_HOOKS_COMMANDS])
+}
 
 /* --- 界面偏好（spec/settings.md 决策 5）：**网页上真的会改行为**的那几条，才配一个控件 --- */
 

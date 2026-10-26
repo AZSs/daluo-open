@@ -25,7 +25,7 @@ import {
   assembleTools, toolResultsDirOf, DEFAULT_SESSION_BUDGET, SESSION_COMPACT_BUDGET, compactBudgetForModel,
   EventLog,
   clampFontSize,
-  loadSettingsSync,
+  loadSettingsSync, 外部Hook配置,
   normalizeGoalMode,
   normalizeProcessDisplay,
   normalizeSessionOrder,
@@ -1010,6 +1010,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       // 与"按根缓存"不冲突：内置工具是装配级常量，换根时这份缓存一起换。
       builtinTools,
       env: process.env, // 与工具面同约定（DALUO_PLUGINS / DALUO_PLUGINS_FILE 走进程环境）
+      externalHooks: 外部Hook配置(loadSettingsSync(globalSettingsFile(configDir())).values).configs, // P1-70：用户级 hooks.commands（脏项逐条丢）
       policy: {
         ...(opts.policyAsk ? { ask: opts.policyAsk } : {}),
         // 档位：低档（workspace/read-only）下副作用动作会走 ask ⇒ 审批通道真的有触发源

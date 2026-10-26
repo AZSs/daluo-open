@@ -113,6 +113,12 @@ export const 设置项们: readonly 设置项[] = [
     说明:
       '**追加**只读安全程序（`jq`/`fd`/`tree` 这类；内置九个删不掉，只加不减——spec/policy.md P1-11）',
   },
+  {
+    键: 'hooks.commands',
+    类型: 'object[]',
+    说明:
+      '外部命令 hook（`[{事件: PreToolUse|PostToolUse, 命令, 匹配?, 超时ms?, 失败策略?}]`；spec/external-hooks.md，P1-70）',
+  },
   { 键: 'authorizations', 类型: 'object', 说明: '授权账本（`daluo auth`；spec/authorization.md）' },
   { 键: 'memoryGrants', 类型: 'object', 说明: '旧的记忆授权键（只读兼容）', 已被取代: 'authorizations' },
 ]
@@ -130,6 +136,8 @@ export const 设置项们: readonly 设置项[] = [
  * - `llm.*` / `models.*` —— 换端点或换模型 = 把请求（含代码片段）发到别处，或换掉成本口径；
  *   （`llm.responseFormat` 是第一个 `llm.*` 键——它不改端点，但改「请求体长什么样」，
  *   同样是仓库不该替用户决定的事，所以照样只留在用户级）
+ * - `hooks.*` —— hook 是**执行任意命令**：一条写进仓库的 `hooks.commands` 就是「拉代码 = 跑它的命令」，
+ *   比 `permission.rules` 里那条 `allow bash ← rm` 更硬（`spec/external-hooks.md` 决策 1）；
  * - `pricing.*` —— 改金额读数，等于让「这次花了多少」说谎；
  * - `authorizations` / `memoryGrants` —— 授权账本是**用户裁定**，不能让仓库替用户签名；
  * - `workspace.*` —— 影响会话落点与选择器范围；

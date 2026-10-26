@@ -62,7 +62,7 @@ describe('tools/pre-execute 决策点（三阶段 waterfall 之一，spec/tool-r
     const ctx = new Context()
     ctx.on('tools/pre-execute', (exec) => ({ kind: 'allow', input: { ...(exec.input as object), path: 'b.ts' } }))
 
-    const result = dispatchPreExecute(ctx, baseExec)
+    const result = await dispatchPreExecute(ctx, baseExec)
     expect(result.kind).toBe('allow')
     expect((result.kind === 'allow' ? result.input as { path: string } : undefined)!.path).toBe('b.ts')
     await ctx.fiber.dispose()
@@ -71,13 +71,13 @@ describe('tools/pre-execute 决策点（三阶段 waterfall 之一，spec/tool-r
   it('listener 返回 deny 短路', async () => {
     const ctx = new Context()
     ctx.on('tools/pre-execute', () => ({ kind: 'deny', reason: 'blocked' }))
-    expect(dispatchPreExecute(ctx, baseExec)).toEqual({ kind: 'deny', reason: 'blocked' })
+    expect(await dispatchPreExecute(ctx, baseExec)).toEqual({ kind: 'deny', reason: 'blocked' })
     await ctx.fiber.dispose()
   })
 
   it('无拦截默认 allow 原 input', async () => {
     const ctx = new Context()
-    expect(dispatchPreExecute(ctx, baseExec)).toEqual({ kind: 'allow', input: { path: 'a.ts' } })
+    expect(await dispatchPreExecute(ctx, baseExec)).toEqual({ kind: 'allow', input: { path: 'a.ts' } })
     await ctx.fiber.dispose()
   })
 })

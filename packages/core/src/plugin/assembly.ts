@@ -29,6 +29,7 @@ import type { LlmClient } from '../llm/client.ts'
 import type { PolicyConfig } from '../agent/policy.ts'
 import { resolvePluginConfig, type ResolvePluginConfigInput } from './config.ts'
 import { decisionEntries } from './builtins.ts'
+import { EXTERNAL_HOOKS_SERVICE, type ExternalHookConfig } from '../hooks/external.ts'
 import { pluginUiProvider, type PluginUiRegistry } from './ui.ts'
 import { mergeTools, pluginToolsProvider } from './tools.ts'
 import type { Tool } from '../agent/tool.ts'
@@ -57,6 +58,13 @@ export interface DecisionAssemblyInput {
   guardianEnabled?: () => boolean
   /** 重复调用检测的确认通道（刀63；不给 = 第 3 次相同调用直接回 error）。 */
   doomLoopConfirm?: (question: string) => Promise<boolean>
+  /**
+   * 外部命令 hook（`spec/external-hooks.md`，`P1-70`）：载体从设置 `hooks.commands` 读、归一化后交进来。
+   *
+   * **由载体读而不在 core 读**：core 不知道设置文件在哪（与 `policy.rules` / `readOnlyRoots` 同一条理由）。
+   * 不传就是「没有这个 service」⇒ `dispatchPreExecute` 一次 spawn 都不发生，行为与加这个功能之前逐字相同。
+   */
+  externalHooks?: readonly ExternalHookConfig[]
   /** 给了就挂后置诊断（LSP 装配成功时给）。 */
   afterEditDiag?: DiagnosticsProbeFn
   /** 覆盖 HOME（测试隔离用）。 */
@@ -122,6 +130,10 @@ export async function assembleDecisionContext(input: DecisionAssemblyInput): Pro
     ...(input.quiet === true ? { quiet: true } : {}),
     ...(input.report ? { report: input.report } : {}),
     ...(input.pluginLoadDeadlineMs !== undefined ? { deadlineMs: input.pluginLoadDeadlineMs } : {}),
+  }
+  // 外部 hook 先 provide：`dispatchPreExecute` 用它，与插件装载无关（没配就不 provide，行为零变化）
+  if (input.externalHooks !== undefined && input.externalHooks.length > 0) {
+    ctx.provide(EXTERNAL_HOOKS_SERVICE, input.externalHooks)
   }
   const audit = await loadPlugins(ctx, entries, options)
   // 注册表由 `plugin-ui` 那条 entry 在装载时提供（装完必在；不在就是装配坏了，让它炸而不是给个空表）
