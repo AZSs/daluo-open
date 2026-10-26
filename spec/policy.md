@@ -854,3 +854,52 @@ return withinByString(base, abs) // 真身取不到（不存在/权限）⇒ 退
 
 **变异 5/5 真红**：① deny 优先退化成「只认顺序」⇒ 2 条红；② 域包含退化成「只看工具名」⇒ 4 条红；
 ③ 面板不印遮蔽块 ⇒ 1 条红；④ 起手把部分遮蔽也报 ⇒ 1 条红；⑤ 装配层不接线（恒空表）⇒ 1 条红。
+
+---
+
+## 演进：企业级两条的 2026-10-23 复核 —— **审计**半边今天到底缺什么
+
+**起因**：`spec/agent-parity-roadmap.md` 的 `P1-71` 行还写着「部分实现 / 缺口 = 组织策略层、审计日志独立出口
+（散在事件日志里）」，而上面 `G6-75`/`G6-36` 早就判过「不做（无组织层）」。本次不是重复那次裁定，
+而是把**审计那半边**逐件取证：事实到底在不在、缺的到底是哪一层、有没有人在用。
+
+### 一、审计面今天**已经有的**（逐件带落点）
+
+| 事实 | 落点 |
+|---|---|
+| 谁被问了什么、风险档、发起来源、给了哪些选项 | `ask/requested` 事件（`session/event/schema.ts` 的 `permissionOptions` + 风险档 + 来源） |
+| **谁批的**（选了哪个按钮、是否放行） | `ask/answered`（`optionId` + 放行位） |
+| **被拒**的结构化标记（不靠文案前缀） | `POLICY_DENY_CODE` + `agent/denial.ts` 的 `isDeniedToolResult`（有结构以结构为准，老日志才回落前缀） |
+| 授权变更（谁、什么时候、为什么） | `authorization/ledger.ts` 的条目 = `decision` + `scope` + `at` + `source` + `history[]`；`daluo auth ls` 渲染「时刻 + 来源」 |
+| 逐条工具执行 | `tool/batch` + `tool/result` |
+| **字节级导出**（可当篡改证据） | `daluo log --export`（含首行格式头与行级校验和；与 HTTP `/sessions/export` 同语义） |
+
+### 二、真缺的只有「跨会话 + 按安全相关性**过滤**」这一层
+
+`daluo log` 只看**单个**会话的**尾部** N 条（`--lines` 缺省 20），没有类型过滤；账本条目里的 `history`
+（多次变更）只渲染最后一条。也就是说：**事实一条不缺，缺的是「一眼列出」**。
+
+### 三、量了真实使用面 ⇒ 审计出口**不做**
+
+- 本仓 `.daluo/sessions` **86 份**会话日志 / **4137** 条事件里，`ask/requested` 只有 **3** 条；
+- `~/.config/daluo/settings.json` 里**一条授权账本条目都没有**（全文件只有 `workspace.activeRoot` 与 `ui.theme`）
+  ⇒ 今天既没有人回看安全决定，也没有可回看的授权变更。
+
+按本仓既有口径（`P0-21`：可观测性已在事件日志里，再加一路等于第二个真相源；以及「没有消费方不铺空壳」），
+**审计出口不做**。重估条件（两条，任一即做）：**(a)** 真出现「要跨会话按安全面回看」的现场（出事故要复盘
+哪次被批准 / 给客户出合规报告）；**(b)** 授权账本开始有真实条目。那时第一步是**给 `daluo log` 加过滤**
+（读现有事件，拒绝判定用 `isDeniedToolResult`/`POLICY_DENY_CODE`，不新开一份审计存储），账本 `history`
+的渲染同批做。
+
+### 四、组织层那半边：维持不做，但把**成本**写实
+
+上游的形态不是「多读一个设置文件」，而是一条**分发渠道**（`claudecode` 亲读）：macOS 认
+`com.anthropic.claudecode` 的 managed preferences（**只** `/Library/Managed Preferences/`，用户可写的
+`~/Library/Preferences/` 不算）、Windows 认 `HKLM\SOFTWARE\Policies\ClaudeCode`（`HKCU` 最低优先级）、
+Linux 走 `/etc/.../managed-settings.json`，外加远端来源与 drop-in 目录，**first-source-wins** 优先级
+（`src/utils/settings/mdm/settings.ts` 316 行 + `managedPath.ts` + 常量/解析，另有 `pluginOnlyPolicy.ts`
+把四个可定制面锁成「只认插件源」）。真做的话**代码只是小头**，大头是产品决策：谁签、怎么验、与用户级冲突
+以谁为准、怎么让用户看见「你的设置被压了」（本仓已有 `bootNotices` 这条通道可挂 —— 「你写的东西没生效」
+正是它现役的两类之一）。
+
+`G6-36`（组织级 deny 不可被用户 `Allow always` 覆盖）与 `G6-75` 同源，本次复核**不改变**它的裁定。

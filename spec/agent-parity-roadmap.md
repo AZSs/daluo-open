@@ -450,7 +450,7 @@
 | P1-64 SQLite 事件序列索引 | `derived-index.ts` 的 FTS5 派生索引（可丢弃） | 事件**序列**索引 —— **实测不需要**，见下节「实测驳回」 |
 | P1-65 增量投影缝与 watermark | `event-log.ts` 的 `foldEvent` + `shared-snapshot.ts`（结构共享 + 单调 revision） | fold 侧 watermark 持久缓存 —— **实测不需要**，见下节「实测驳回」 |
 | P1-68 沙箱失败规则表达力 | 探针真跑生产 profile 并按退出码判可用（修掉「探针过、生产挂」的假可用） | 「Landlock 失败必须是退出码 125」这类声明式表达 |
-| P1-71 企业级集中配置与审计 | `settings/settings-schema.ts` + `ledger.ts` 的可审计决定（来源 + 时刻） | 组织级策略层、审计日志独立出口（散在事件日志里） |
+| P1-71 企业级集中配置与审计 | `settings/settings-schema.ts` + `ledger.ts` 的可审计决定（来源 + 时刻）；审计事实链已全在事件日志/账本里（`ask/requested`+`ask/answered`、`POLICY_DENY_CODE`、账本 `at`+`source`+`history`、`daluo auth ls`、`daluo log --export` 字节级导出、行级校验和） | 组织级策略层与审计**独立出口**均**判不做**（`spec/policy.md` 的 `G6-75`/`G6-36` + 2026-10-23 复核节）：缺的只是「跨会话按安全相关性过滤」这一层，而真实使用面是 86 份日志 / 4137 事件里 `ask` 仅 **3** 次、账本 **0** 条；两档各带重估条件 |
 | P1-72 TUI 产品面 | `tui/mouse.ts`（SGR 1006 + 1000h）、`tui/theme.ts`、`tui/panels.ts` | 滚动回溯本体、分页、插件化 sidebar、可配 keybind |
 | P1-74 IDE/SDK 嵌入形态 | SDK 工厂 + 内存 session + 传输抽象分层 | ACP 与契约层（`ACP` 零命中） |
 | P1-77 就绪探针与状态恢复 | `protocol/src/client.ts` 握手前置 + `/watch` 的 `ready` 帧 + SSE `Last-Event-ID` | startup-ready 一次拉回 queue/current（重连后队列恢复） |
