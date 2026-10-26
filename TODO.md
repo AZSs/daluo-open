@@ -53,10 +53,11 @@
   - *（下面三条是**改判前**的评估记录）* ~~现状~~：`session/scheduler/steps/overflow.ts` 经 `maxCompactions=2` 次压缩仍超限即 **throw**——调用方拿不到 stopReason（与 `f028d16` 修的那类「抛异常而非优雅停」同型，只是触发在溢出恢复路径）
   - 三家共识做法：claudecode 连续失败 3 次**停止重试并继续**（`services/compact/autoCompact.ts:70`，源码注释带真实数据：1,279 会话曾连续失败 50+ 次、烧 ~25 万次 API 调用/天）；codex 报错后 `Ok(None)` 优雅停（`session/turn.rs:536-543`）；sirius `MAX_COMPACTION_FAILURES=3`（`session/compaction-breaker.ts:14`）
   - ~~要做~~（**已做**）：熔断 → `end` + `stopReason: 'compaction-failed'` + 说明写进返回文本；E2E 判据已兑现（阈值 3 ⇒ 连造 4 次 400 → 不抛异常、`stopReason` 可读）
-- [ ] **收益递减早停（软性无进展判据）**
+- [ ] **收益递减早停（软性无进展判据）** — *已决定不做（2026-10-23 取证，判据形态不对；理由与重估条件见下）*
   - claudecode `query/tokenBudget.ts:3-4`（`COMPLETION_THRESHOLD=0.9` / `DIMINISHING_THRESHOLD=500`）与 sirius `agent/token-budget.ts:17-19`（`USAGE_THRESHOLD=0.9` / `DIMINISHING_CONTINUATIONS=3` / `DIMINISHING_INCREMENT=500`）同源：**连续 3 次续跑且相邻增量 < 500 token → 判原地打转**
   - 为何仍值得做：这是唯一能抓「换工具、换参数、但都在磨洋工」的**软**信号，补上 `spec/repeat-reminder.md` Out of Scope 里承认的那块（class 档只覆盖同工具同类）
   - 前置：需要「续跑/增量」的记账口径（daluo 的 `RunBudget.maxTokens` 已记 usage，但无「相邻增量」概念）——先落 spec 再实现
+  - **2026-10-23 取证后不做**：①「连续 ≥3 轮 `completionTokens < 500`」在 85 份真会话里命中 **37 份（43.5%）**、最长 39 轮，而**每轮都在调工具推进**（本仓是工具密集循环，长内容在 `tool/result`）⇒ 这条判据会把近一半正常会话判停；② 它依赖的「预算快用完 → 收尾 → 还在续跑」前置在本仓不跑：CLI/TUI **没有一处设 `maxTokens`**，`budget-tokens` 停因 85 份里只 1 次。候补信号（连续只读 + 重复 input）11 段里混着 `terminal`/`task_list` 的**正常等待轮询**。重估条件：出现「工作区零变化、工具结果各不相同但都没信息」的具体会话（先给「进展」可机检定义），或产品真开始卖 `maxTokens` 预算。详见 `spec/repeat-reminder.md` 的「收益递减早停」演进节
 
 - [ ] **Web / 桌面端与 dsh 桌面版的功能对齐**（2026-09-15 用户目标：「dsh 桌面版有的功能，我们都有」）
   - 对齐清单已落 `spec/web-desktop.md`（**proposed，待拍板**）：逐条给 dsh 侧证据指针 + daluo 现状 + 归属（`呈现` / `宿主补能力` / `不做`）+ 完成判据；57 条带行号指针已机械复核（文件存在 + 行号不越界）
