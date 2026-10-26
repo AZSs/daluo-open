@@ -445,7 +445,7 @@
 | P1-53 阶段间契约 | `llm/structured.ts` + `SeatContributionSchema` + `GUARDIAN_VERDICT`（单一源）+ **候选档位**（`仅整段`/`含围栏`）+ `结构化角色登记` 4 行 + 第 15 道闸 `check:structured` | **口径修正**：原「三层降级解析」描述错位——真缺陷是 council 手抄的第二份解析比共用实现**更宽**，两份答案分叉。现按角色风险面显式分档（安全闸 `仅整段`，council `含围栏`），「全文最外层 JSON」档取证后不做（fail-open） |
 | P1-54 工具调用级 guard | schema 入参校验 + 规则链 + deny 优先 | 角色（subagent/seat）白名单这一维 |
 | P1-55 确定性 host 校验 | `recheck-gate.ts`、`evidence-gate.ts`、`wave-gate.ts`、`false-green.ts`（零 LLM） | LLM 兜底与重校验闭环 |
-| P1-56 单轮 Arbiter | `council/plan.ts` 的 `aggregateCouncil`/`resolveConflictsWithRebuttals` | 独立「便宜的单轮裁定点」（最短路径仍是 convene council） |
+| P1-56 单轮 Arbiter | `council/plan.ts` 的 `aggregateCouncil`/`resolveConflictsWithRebuttals`；单轮档已是现成旋钮（`maxRounds: 1`，`council_compile_plan` 缺省就是 1） | 独立「便宜的单轮裁定点」**判不做**（`spec/council.md` 的 `G5-28` + 2026-10-23 复核节）：实测 86 份日志 / 1377 次工具调用里，**团队模式开着**的 44 份会话共 1118 次调用，议会 **0** 次、`subagent` 1 次 ⇒ 「议会太贵」这个前提没有现场；重估两档（议会真被用起来且嫌贵 ⇒ 走单轮档；需要「没有 team 的第二意见」⇒ 先看 `subagent`） |
 | P1-60 并发执行器聚合抛错 | `tool-dispatch.ts` 的 `mapWithConcurrency`（有界保序，worker 不提前抛） | 启动错峰、显式 drain（`drain` 零命中） |
 | P1-64 SQLite 事件序列索引 | `derived-index.ts` 的 FTS5 派生索引（可丢弃） | 事件**序列**索引 —— **实测不需要**，见下节「实测驳回」 |
 | P1-65 增量投影缝与 watermark | `event-log.ts` 的 `foldEvent` + `shared-snapshot.ts`（结构共享 + 单调 revision） | fold 侧 watermark 持久缓存 —— **实测不需要**，见下节「实测驳回」 |
