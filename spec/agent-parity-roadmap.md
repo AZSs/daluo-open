@@ -397,8 +397,28 @@
 > **这类漂移机器抓不住**（缺口列是散文，`P5` 只数行数与编号），办法只能是定期回代码复核：
 > 下次做的时候，把缺口列里的**每个名词各 grep 一遍**（`readOnlyPrograms`/`examples`/`scrollTop` 都是这样现形的），
 > 比通读 28 行快，也只依赖「行里写了什么名字」这一个事实。
+> **但这只在名词是代码里的名字时成立**：缺口列里的名字常常是**条目作者起的**或**上游的路径**
+> （`typecheck-cache` 就是上游的 `lsp/typecheck-cache.ts`）⇒ 按名字 grep 零命中**不等于不存在**，
+> 还得按**概念**再找一遍（`typecheck` ⇒ `scripts/typecheck.ts`）。`P1-13` 正是这么现形的。
 
-### 已实现（57 条）
+> **2026-10-23 第七判**：`P1-13`（LSP 跨进程共享 typecheck 缓存 + 锁）—— 缺口列写「缓存本体
+> （`typecheck-cache` 全仓零命中 ⇒ 等于新建）」，**零命中的是上游的路径名，不是这件事**：
+>
+> - 缓存本体**在本仓**，落点是 `scripts/typecheck.ts`（`tsc --noEmit --incremental --tsBuildInfoFile
+>   node_modules/.cache/tsbuildinfo` + `带锁运行`，`G2-56`；`package.json` 的 `typecheck` 早走它，
+>   第 13 道闸 `check:entries` 盯着「文档里不许教人绕过」）。实测（本机 2026-10-23）：不带 `--incremental`
+>   的**全量** 6.27s / 走共享 buildinfo 的**热**一轮 1.85s —— 跨进程重复付的那笔钱已经被抹掉，
+>   再叠一层自研缓存只是第二份真相（失效判定要重写 tsc 的依赖图）。
+> - 「在 LSP/dispatch 里跑 typecheck 再缓存」这条路 `spec/c3-lsp.md` 的 `G2-61` 早已裁定不做
+>   （宿主是语言服务器；全项目重编的产物还会把工具结果灌满）。
+> - 「跨进程共享 **LSP server 进程**」也不做（`TODO.md` 的 `P1-13` 注已带重估条件）：上游 likewise
+>   （`claudecode/src/tools/LSPTool/LSPTool.ts` 860 行里 `cache` 零命中）；而且**本机
+>   `typescript-language-server` 根本没装**（`which` 空、不在依赖里）⇒ 这条链在日常开发里是空转的，
+>   优化一个不出结果的东西没有消费方。
+>
+> ⇒ 移到「已实现」（码里都有），数字 **58 / 25 / 2 / 0 = 85**（`P5` 闸自洽）。
+
+### 已实现（58 条）
 
 | 条目 | 证据 |
 |---|---|
@@ -414,6 +434,7 @@
 | P1-10 escalation 降档 | `agent/escalation.ts` + `authorization/ledger.ts`（撤销即回落，逐次从账本算） |
 | P1-11 只读白名单可配 | `policy.ts:114-133` 的 `SAFE_READONLY_PROGRAMS` + `只读白名单()`（**只加不减**：内置九个删不掉）；配置面全链路 `permission.readOnlyPrograms` —— 键 `settings.ts:59`、schema `settings-schema.ts:111`、装配 `cli-shared.ts:488`；用例 `policy.test.ts:554`、`session-setup.test.ts:1090` |
 | P1-12 LSP 超时如实标注 / 重启 | `lsp/manager.ts` 三态「诊断/超时/失败」+ `lsp/tools.ts` 死过一次重启一次再试 |
+| P1-13 LSP 跨进程 typecheck 缓存 + 锁 | 缓存本体在 `scripts/typecheck.ts`：`tsc --incremental --tsBuildInfoFile node_modules/.cache/tsbuildinfo`（**跨进程共享**）+ `带锁运行` 防交错写坏（`G2-56`），`check:entries` 钉住「文档不许教人绕过」；实测全量 6.27s / 热 1.85s。「在 LSP/dispatch 里跑 typecheck」`spec/c3-lsp.md` 的 `G2-61` 判不做；「共享 LSP server 进程」判不做（上游也没有，本机 server 未装） |
 | P1-14 工具两级预算 | `agent/tool-result-budget.ts` 的 `applyBatchAggregate`（A 级 50K / B 级 200K，取 `rawLen` 最大者先落盘） |
 | P1-15 续读坐标 | `tools/read-file.ts` 的 `nextOffset`/`totalLines`/`totalTokens` + 接力 hint |
 | P1-16 持久 PTY 作为工具面 | `agent/tools/terminal.ts`（open/send/signal/read/close/list）+ `terminal/pty.ts` |
@@ -460,11 +481,10 @@
 | P1-84 全自动模式硬边界 | `agent/policy.ts` 的凭据类短名单（私钥族 / 云厂商 / `.env*` / `.netrc` / `.pem`）+ 禁命令清单 |
 | P1-85 授权视图与会话级热切 | `cli/src/auth.ts`（已知对象 ∪ 账本键，含没表过态的）+ `authorization/ledger.ts` 的 `authorizationView` |
 
-### 部分实现（26 条）—— 主体在，缺这一两件
+### 部分实现（25 条）—— 主体在，缺这一两件
 
 | 条目 | 已做 | 缺 |
 |---|---|---|
-| P1-13 LSP 跨进程 typecheck 缓存 | `session/writer-lock.ts` + `worktree.ts` 的 realpath 归一 | 缓存本体（`typecheck-cache` 全仓零命中 ⇒ 等于新建） |
 | P1-18 工具协作式 deadline | `tool-dispatch.ts` 的 `runToolWithDeadline`（race + abort）+ `timeout-ladder.ts` 次序校验 | `TOOL_TIMEOUT` 环境作用域化（标识符零命中） |
 | P1-24 多协议适配层 | OpenAI 兼容单一协议 + `llm/probe.ts` | 第二协议（Anthropic 只在注释里作为能力位出现） |
 | P1-26 本地模型发现 + keyring | `listModels` / `probe.ts` 端点发现 | 本地运行时发现（ollama 等零命中）、keyring（凭据仍明文） |
