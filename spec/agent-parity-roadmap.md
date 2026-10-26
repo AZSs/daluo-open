@@ -321,7 +321,7 @@
 `已实现` = 条目要的东西在代码里有真实现且被消费；`部分` = 主体在、缺其中一两件；
 `真未实现` = 搜不到对应物；`待判断` = 有代码但判断不了是否等于条目原意（要人看）。
 
-**结论：已实现 52 / 部分 28 / 真未实现 4 / 待人工判断 1**（合计 85 条 = `TODO.md` 里 P1 族的条目数；
+**结论：已实现 52 / 部分 29 / 真未实现 3 / 待人工判断 1**（合计 85 条 = `TODO.md` 里 P1 族的条目数；
 `P1-28`/`P1-80` 已各自带落地注记）。
 
 > **一处旧账**（2026-10-21 第二批修正）：本节此前的结论写「52 / 24 / 3 / 2 = 81」——**表头数字与表内行数
@@ -351,6 +351,10 @@
 > ⇒ **P5 在夹具里不跑**（必红由闸内建自检 + 单测覆盖，夹具只证 P2 那条）；② 语义错位仍需人眼——想让机器看得见，
 > 得让每行标题**逐字引用** `TODO.md` 的标题，而眼下 85 行里 44 行是意译（有意为之：有的行只主张条目的一半），
 > 换不成机械判据。
+> 
+> **2026-10-23 再判**：`P1-34` 的「量」补上后，实测把它的触发条件**否了**（静态开销占峰值 prompt 2.8%，且它不可裁）
+> ⇒ 从「真未实现」移到「部分实现」，数字 **52 / 29 / 3 / 1 = 85**（`P5` 闸自洽）。缺口性质从「做不完」改成「形态不对」，
+> 与 `P1-46`/`P1-64`/`P1-65` 同款。
 
 ### 已实现（52 条）
 
@@ -409,7 +413,7 @@
 | P1-84 全自动模式硬边界 | `agent/policy.ts` 的凭据类短名单（私钥族 / 云厂商 / `.env*` / `.netrc` / `.pem`）+ 禁命令清单 |
 | P1-85 授权视图与会话级热切 | `cli/src/auth.ts`（已知对象 ∪ 账本键，含没表过态的）+ `authorization/ledger.ts` 的 `authorizationView` |
 
-### 部分实现（28 条）—— 主体在，缺这一两件
+### 部分实现（29 条）—— 主体在，缺这一两件
 
 | 条目 | 已做 | 缺 |
 |---|---|---|
@@ -422,6 +426,7 @@
 | P1-26 本地模型发现 + keyring | `listModels` / `probe.ts` 端点发现 | 本地运行时发现（ollama 等零命中）、keyring（凭据仍明文） |
 | P1-27 模型路由 + 能力卡 | `llm/env.ts` 能力位声明链（vision/charsPerToken/contextWindow） | 路由层与任务类型反推（无 `model/capability.ts`） |
 | P1-29 压缩可配面 | `compaction-policy.ts` 集中常量 + `sessionCompactBudget` 收 `设置值`：阈值/保留轮数/保留 token/**摘要来源**五件都有设置键（`compaction.*`，设置 > env > 缺省；CLI/TUI 已接）；**项目级设置覆盖**（`<cwd>/.daluo/settings.json` + `可项目级键` 白名单 12 键，默认拒绝） | 压缩模型（摘要沿用会话模型）；`serve`/`mcp` 两入口仍只认 env |
+| P1-34 分项 prompt 预算与定向截断 | 两层硬上限（`context-block.ts` 每块 4000 字符、`result-budget` 的工具结果统一预算）+ 整体阈值压缩；**「量」那一格 2026-10-22 已补**（`prompt/system.toolsChars` + `measureSessionTokens` 的分项 `overhead`，屏上同时印两半） | 分项配额表 + 定向截断 —— **2026-10-23 实测驳回（形态不对）**：静态开销上界 48.9k 字符 ≈ 24k tok，占峰值 prompt **2.8%**、占百 k 级会话 21.5%（上界），而它**不可裁**（砍工具定义 = 砍能力）；可裁的只有历史，历史已有整体压缩 ⇒ 正确形态是「按需装配」（capability 机制已在），不是运行时配额。数据与重估条件见 `spec/token-meter.md` 的 `G1-36` 实测结论 |
 | P1-30 压缩尾部保留与边界 | `compaction.ts` 的 `keepMessages`/`keepTokens` 取小 + `shadowedToolCallIds` 记账 | 尾巴可寻址、`boundary-archive.ts`（无此文件） |
 | P1-39 记忆提取复用主前缀缓存 | `auto-memory.ts` 复用 run 的 llm + 传「现有记忆防重复」 | 完美 fork（注释自陈「非 forked agent」） |
 | P1-42 检索结果结构化回指 | `session/search.ts` 的 `renderHits`（`[role] file#seq — snippet`） | citation 块（仍是单行文本） |
@@ -442,11 +447,10 @@
 | P1-74 IDE/SDK 嵌入形态 | SDK 工厂 + 内存 session + 传输抽象分层 | ACP 与契约层（`ACP` 零命中） |
 | P1-77 就绪探针与状态恢复 | `protocol/src/client.ts` 握手前置 + `/watch` 的 `ready` 帧 + SSE `Last-Event-ID` | startup-ready 一次拉回 queue/current（重连后队列恢复） |
 
-### 真未实现（4 条）
+### 真未实现（3 条）
 
 | 条目 | 现状 |
 |---|---|
-| P1-34 分项 prompt 预算与定向截断 | 本仓有**两层硬上限**（`agent/context-block.ts` 的每块 4000 字符、`result-budget` 的工具结果统一字符预算）与**整体阈值**（`contextThresholdTokens` 超了走压缩），缺的正是「**按分项**（system / 工具 schema / 历史）各自配额、超了**只砍那一段**」这一层——今天超了只有「整体压缩」这一个动作。缺的前提是**量**：`daluo usage` 的 `overheadChars` 只覆盖静态 system 正文，工具 schema 体量读侧扣不掉。触发条件与判据见 `spec/token-meter.md` 的 `G1-36` 节（「在那之前加一张配额表就是没有消费方的旋钮」） |
 | P1-70 外部命令 hook | `hooks/decision-points.ts` 只是**进程内** cordis waterfall；settings 里的 `hooks:` 零命中 —— **生态面确实缺** |
 | P1-73 桌面端机制面 | `server/src/ui/` 只有三个文件（单页 Web UI）；多会话标签 / Cockpit / SideChat / Rewind / 语音整块不存在 |
 | P1-83 CI | `.github/workflows/` 只有 `pages.yml`；唯一自动闸是 `.husky/pre-commit`（CI 撤销是用户决定，非代码问题） |
