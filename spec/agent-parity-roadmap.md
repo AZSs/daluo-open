@@ -439,6 +439,29 @@
 > 手法补一条：**「恢复」类条目要分两侧核**——服务端读得出真相 ≠ 页面会回去问；缺口列写「重连后 X 会丢」时，
 > 先找**客户端的拉取点**（`onopen`/重试/聚焦），再判丢不丢。
 
+> **2026-10-23 第十判**：「部分实现」24 条的**缺口列**做一次**过期清理**（不新增条目判决，只补裁定与指针）。
+> 起因是第六/七/九判各撞到一次同一现象：缺口列里一句「零命中」「不做」看着像**待办**，其实早已取过证、
+> 或早已落地却没回写 —— 读表的人（含我自己）会照着它重做一遍已驳回的方案。逐条核完 **13 行**要改：
+>
+> - **早已落地却没回写**（缺口列过期，改「已修」+ 指针）：`P1-26` 的「无法接本地运行时」、`P1-30` 的「尾巴可寻址」、
+>   `P1-42` 的回指那一半 —— 三处的取证节分别落在 `spec/provider-probe.md`、`spec/compaction.md`、
+>   `spec/session-search.md` 的 2026-10-21 演进。
+> - **取证裁过「不做」但缺口列没带裁定**（补「判不做」+ 机械重估条件）：`P1-18` `TOOL_TIMEOUT`、
+>   `P1-24` 第二协议、`P1-27` 自动路由、`P1-39` 完美 fork、`P1-49` 三件、`P1-55` LLM 兜底、
+>   `P1-60` 错峰/drain、`P1-68` 规则表 —— 每行的触发/重估条件都写成**可复算的一条**（日志计数、事件载荷、
+>   出现 ≥N 次某调用），而不是「将来需要时再说」。
+> - **本次新裁一条**：`P1-50` 的「council 级聚合预算」**判不做**（`spec/budget.md` 的 2026-10-23 节）。
+>   它此前只有结论没证据 —— 这次量了唯一消费方：85 份真日志里 `convene_council` 的**真调用 0 次**，
+>   而字面命中 44 份**全部落在 `prompt/system`**（工具定义文本）里。**这条差点被骗**：不按事件 `type`
+>   归类就会把「提示里有这个工具名」读成「用过这个工具」。
+> - `P1-74` 的缺口列把「排低」写成了「零命中」（像是不做/没做）：实为 `spec/compat-sirius.md` 三态里的
+>   **②排低（不是不做）**，触发条件在 `G9-12`。
+>
+> 数字**不变**：**59 / 24 / 2 / 0 = 85**（这 13 条的缺口件确实都还不存在，「判不做」≠「有了」）。
+> 手法补两条：①**缺口列也是文档，会过期** —— 它比结论列更容易腐化，因为「尚未」这个语气会自动把裁定藏起来；
+> 判过不做的，必须把「判不做 + 重估条件 + spec 指针」写在缺口列里，否则下一个人会重做。②**「零命中」这种
+> 证据要标注它扫的是什么**：`convene_council` 的教训是命中位置本身有信息（`prompt/system` = 定义，不是调用）。
+
 ### 已实现（59 条）
 
 | 条目 | 证据 |
@@ -507,30 +530,30 @@
 
 | 条目 | 已做 | 缺 |
 |---|---|---|
-| P1-18 工具协作式 deadline | `tool-dispatch.ts` 的 `runToolWithDeadline`（race + abort）+ `timeout-ladder.ts` 次序校验 | `TOOL_TIMEOUT` 环境作用域化（标识符零命中） |
-| P1-24 多协议适配层 | OpenAI 兼容单一协议 + `llm/probe.ts` | 第二协议（Anthropic 只在注释里作为能力位出现） |
-| P1-26 本地模型发现 + keyring | `listModels` / `probe.ts` 端点发现 | 本地运行时发现（ollama 等零命中）、keyring（凭据仍明文） |
-| P1-27 模型路由 + 能力卡 | `llm/env.ts` 能力位声明链（vision/charsPerToken/contextWindow） | 路由层与任务类型反推（无 `model/capability.ts`） |
+| P1-18 工具协作式 deadline | `tool-dispatch.ts` 的 `runToolWithDeadline`（race + abort）+ `timeout-ladder.ts` 次序校验 | `TOOL_TIMEOUT` 环境作用域化 —— **判不做**（`spec/tool-registry.md` 的 2026-10-21 节）：78 份日志里 dispatch 级超时 **0** 次（`grep -ho '执行超时（[0-9]*ms）'` 零命中），真触发过超时的是 bash（`killed (timeout)` 4 次）⇒ 没有「按会话/项目改工具超时」的现场。**重估**：日志里 `执行超时（` 非零，或用户要求按会话/项目改工具超时 |
+| P1-24 多协议适配层 | OpenAI 兼容单一协议 + `llm/probe.ts` | 第二协议 —— **单协议是选择，不是缺口**（`spec/llm-transport.md` 的「多协议适配层」节 + `G7-01`）：OpenAI 兼容面是生态最大公约数（云厂商/网关/本地运行时都给），成本不在「多一条 HTTP 路径」而在**每层双份**。**触发**：真接一个**只提供原生协议**的 provider（Anthropic Messages / Bedrock Converse）⇒ 那时加**一层**适配，先把协议分支从 client 里拆出去 |
+| P1-26 本地模型发现 + keyring | `listModels` / `probe.ts` 端点发现 | 本地运行时**已能接**（`baseUrl` 可自由填 + `probe.ts` 端点发现；`spec/provider-probe.md` 的 2026-10-21 节已纠正「接不上」这个前提）；keyring **判不做**（凭据 0600 已挡跨用户读，收益依赖「同用户进程互不设防」）。**重估**：凭据进 dotfiles 同步，或出现多用户共享主机的部署形态 |
+| P1-27 模型路由 + 能力卡 | `llm/env.ts` 能力位声明链（vision/charsPerToken/contextWindow） | 自动路由与「从工具调用序列反推任务类型」**判不做**（`spec/session-model.md` 的 2026-10-21 节 + `G7-17`/`G7-19`）：模型**按声明选**（会话/角色/席位各带 `model`），自动路由要先定义「什么算同一类任务」，错了还难查；能力卡的**有用那半已在**（能力位链 + 探测报告）。**触发**：真出现「同一批派活里不同任务类型该用不同模型」的实测，且路由规则**可审计**（谁按什么规则选的） |
 | P1-29 压缩可配面 | `compaction-policy.ts` 集中常量 + `sessionCompactBudget` 收 `设置值`：阈值/保留轮数/保留 token/**摘要来源**五件都有设置键（`compaction.*`，设置 > env > 缺省；CLI/TUI 已接）；**项目级设置覆盖**（`<cwd>/.daluo/settings.json` + `可项目级键` 白名单 12 键，默认拒绝） | 压缩模型（摘要沿用会话模型）；~~`serve`/`mcp` 两入口仍只认 env~~ —— **2026-10-23 已收口**：`cli/src/compact-settings.ts` 一处读法，三入口同源（含项目级 `compaction.*`），判据 7 条 / 变异 3/3，见 `spec/compaction.md` 的同源节 |
 | P1-34 分项 prompt 预算与定向截断 | 两层硬上限（`context-block.ts` 每块 4000 字符、`result-budget` 的工具结果统一预算）+ 整体阈值压缩；**「量」那一格 2026-10-22 已补**（`prompt/system.toolsChars` + `measureSessionTokens` 的分项 `overhead`，屏上同时印两半） | 分项配额表 + 定向截断 —— **2026-10-23 实测驳回（形态不对）**：静态开销上界 48.9k 字符 ≈ 24k tok，占峰值 prompt **2.8%**、占百 k 级会话 21.5%（上界），而它**不可裁**（砍工具定义 = 砍能力）；可裁的只有历史，历史已有整体压缩 ⇒ 正确形态是「按需装配」（capability 机制已在），不是运行时配额。数据与重估条件见 `spec/token-meter.md` 的 `G1-36` 实测结论 |
-| P1-30 压缩尾部保留与边界 | `compaction.ts` 的 `keepMessages`/`keepTokens` 取小 + `shadowedToolCallIds` 记账 | 尾巴可寻址、`boundary-archive.ts`（无此文件） |
-| P1-39 记忆提取复用主前缀缓存 | `auto-memory.ts` 复用 run 的 llm + 传「现有记忆防重复」 | 完美 fork（注释自陈「非 forked agent」） |
-| P1-42 检索结果结构化回指 | `session/search.ts` 的 `renderHits`（`[role] file#seq — snippet`） | citation 块（仍是单行文本） |
+| P1-30 压缩尾部保留与边界 | `compaction.ts` 的 `keepMessages`/`keepTokens` 取小 + `shadowedToolCallIds` 记账 | 尾巴可寻址 **2026-10-21 已修**（`spec/compaction.md` 的「压缩边界给模型**一个坐标**」节：摘要里给可寻址坐标，模型能自己回看原文）；`boundary-archive.ts` **判不做**（把被折叠段落另存一份 = 同一份事实的第二份真相，压错不可回，见 `G1-34` 的触发条件） |
+| P1-39 记忆提取复用主前缀缓存 | `auto-memory.ts` 复用 run 的 llm + 传「现有记忆防重复」 | 完美 fork **判不做**（`spec/a4-memory.md` 的 `G4-16` + 2026-10-21 演进节）：本仓提取是**小的专用调用**、根本不发主前缀，而「完美 fork」的前提正是「要发同一段前缀」（那是 0.1× **一个大数**）；原题的**账**已先落地（提取那次调用单列可见）。**重估**：提取成本在 `daluo usage` 里占大头 ⇒ 那时比「大前缀×0.1 vs 小提示×1」的总账 |
+| P1-42 检索结果结构化回指 | `session/search.ts` 的 `renderHits`（`[role] file#seq — snippet`） | citation 块 **判不做**（`spec/session-search.md` 的 2026-10-21 节）：这个输出的消费方是**模型的文本**，`file#seq` 已能回指到 `--resume`，改结构化 JSON 只会让模型多读约一倍 token 去解析；**触发**：出现**程序化**消费方（TUI/server 把命中当结构化 citation 回前端） |
 | P1-43 逃逸防御的 NFKC 那半 | symlink 与 `..`（`bash-escape.ts` 的 `canonicalize` + `isWithinDir`） | 路径侧 NFKC —— **判不做，且做了有害**（内核不做兼容归一、`canonicalize` 已取内核真答案；判定前归一反而造出「查的名字 ≠ 真实文件」的缝。**理由早已写在 `spec/policy.md` 的「路径判定按真身」节末（2026-10-21）**，本次是独立复推同一个结论；重估条件也挂在那节「有人新增路径归一化时」） |
 | P1-46 检索 IDF 与时间衰减 | `search.ts` 的 ts 降序次级排序 + role 加权 | IDF **与**时间衰减 —— **两轮取证后均不做**：IDF 的契约障碍（现可解）之外还有真语料反例，衰减属产品判断。见 `spec/session-search.md` 两条演进节的重估条件 |
-| P1-49 workflow 重试/journal/resume | 失败级联 skipped + 中断如实标注 + `workflow/start\|end` 可回放 | per-node 重试、journal 缓存、精确 resume |
-| P1-50 编排预算闸 | `agent/budget.ts`（四维优雅停）+ member/并发/席位上限 | council 级聚合预算（N 席 × 多轮的总上限） |
+| P1-49 workflow 重试/journal/resume | 失败级联 skipped + 中断如实标注 + `workflow/start\|end` 可回放 | per-node 重试 / journal 缓存 / 精确 resume **均判不做**（`spec/workflow.md` 的「编排的**真实使用面**」节）：日志里 `workflow` 调用 **0** 次；且有方向性风险（同 DAG 自动复用 = 静默拿陈旧结果，显式 opt-in 又没人走）。**重估**：≥5 次 `workflow` 调用且 ≥1 次有 `workflow/start` 无 `workflow/end` ⇒ 那时给工具加**显式** `resumeFrom` |
+| P1-50 编排预算闸 | `agent/budget.ts`（四维优雅停）+ member/并发/席位上限 | council 级聚合预算 **判不做**（`spec/budget.md` 的 2026-10-23 节）：席位上限 + 每席 `memberBudget` 两档已在，最坏花费 = N × 单席上限（装配期算得出）；议会**真调用 0 次** —— 85 份日志里 `convene_council` 只出现在 `prompt/system`（工具定义文本）里。**重估**：出现真议会调用（`prompt/system` **之外**的事件）且被嫌贵/慢 ⇒ 先看 `maxRounds: 1` 够不够 |
 | P1-53 阶段间契约 | `llm/structured.ts` + `SeatContributionSchema` + `GUARDIAN_VERDICT`（单一源）+ **候选档位**（`仅整段`/`含围栏`）+ `结构化角色登记` 4 行 + 第 15 道闸 `check:structured` | **口径修正**：原「三层降级解析」描述错位——真缺陷是 council 手抄的第二份解析比共用实现**更宽**，两份答案分叉。现按角色风险面显式分档（安全闸 `仅整段`，council `含围栏`），「全文最外层 JSON」档取证后不做（fail-open） |
 | P1-54 工具调用级 guard | schema 入参校验 + 规则链 + deny 优先 | 角色白名单**已在**（`tools/subagent.ts:48-88` 收窄成真工具集 + `runner.ts:669` 的 `restrict()`，`spec/subagent-roles.md` R9）；只剩 seat 一维，**判不做**（席位没有独立白名单的消费方，议会实测 0 次） |
-| P1-55 确定性 host 校验 | `recheck-gate.ts`、`evidence-gate.ts`、`wave-gate.ts`、`false-green.ts`（零 LLM） | LLM 兜底与重校验闭环 |
+| P1-55 确定性 host 校验 | `recheck-gate.ts`、`evidence-gate.ts`、`wave-gate.ts`、`false-green.ts`（零 LLM） | LLM 兜底**判不做**（`spec/workflow.md` 同节）：机械门误红样本为 **0**（`__evidence_missing__`/`__verify_not_reproduced__` 作事件载荷零命中），而「请 LLM 再审」这条职责已由独立验证子代理 `verify_work` 承担（真用过 32 次）；把确定性判定换成**可被说服的**判定，在误红为零时是纯代价。**重估**：出现 ≥1 次机械门误红 |
 | P1-56 单轮 Arbiter | `council/plan.ts` 的 `aggregateCouncil`/`resolveConflictsWithRebuttals`；单轮档已是现成旋钮（`maxRounds: 1`，`council_compile_plan` 缺省就是 1） | 独立「便宜的单轮裁定点」**判不做**（`spec/council.md` 的 `G5-28` + 2026-10-23 复核节）：实测 86 份日志 / 1377 次工具调用里，**团队模式开着**的 44 份会话共 1118 次调用，议会 **0** 次、`subagent` 1 次 ⇒ 「议会太贵」这个前提没有现场；重估两档（议会真被用起来且嫌贵 ⇒ 走单轮档；需要「没有 team 的第二意见」⇒ 先看 `subagent`） |
-| P1-60 并发执行器聚合抛错 | `tool-dispatch.ts` 的 `mapWithConcurrency`（有界保序，worker 不提前抛） | 启动错峰、显式 drain（`drain` 零命中） |
+| P1-60 并发执行器聚合抛错 | `tool-dispatch.ts` 的 `mapWithConcurrency`（有界保序，worker 不提前抛） | 启动错峰与显式 drain **判不做**（`spec/workflow.md` 的「缺的两半」+ `TODO.md` 的 `P1-60` 注）：`Promise.all` 给**每个** promise 都挂了处理器 ⇒「其余 worker 的拒绝变 unhandled」实测不成立；并发上限 10、启动是微秒级 ⇒ 没有启动风暴。判据改成**阳性对照**（`tool-dispatch-limits.test.ts` 让 4 个 worker 同时抛、断言进程级零 unhandled）。**重估**：出现「一次致命错把同批其它 node 产出也丢了」或「瞬时起满并发打爆上游限流」的实测 |
 | P1-64 SQLite 事件序列索引 | `derived-index.ts` 的 FTS5 派生索引（可丢弃） | 事件**序列**索引 —— **实测不需要**，见下节「实测驳回」 |
 | P1-65 增量投影缝与 watermark | `event-log.ts` 的 `foldEvent` + `shared-snapshot.ts`（结构共享 + 单调 revision） | fold 侧 watermark 持久缓存 —— **实测不需要**，见下节「实测驳回」 |
-| P1-68 沙箱失败规则表达力 | 探针真跑生产 profile 并按退出码判可用（修掉「探针过、生产挂」的假可用） | 「Landlock 失败必须是退出码 125」这类声明式表达 |
+| P1-68 沙箱失败规则表达力 | 探针真跑生产 profile 并按退出码判可用（修掉「探针过、生产挂」的假可用） | 上游那张 `RunnerFailureRule` 规则表 **判不做**（`spec/sandbox.md` 的「沙箱失败规则的表达力」节）：三样已拆在两处表达（探针自定判负码 `UNSHARE_FENCE_FAILED`、`isProcMountFailure` 双正则同时命中且不命中就 fail-closed、真跑生产 profile 形状的产物），而规则表更难被证伪（「信息行」是主观的）。**触发**：真出现「某个 runner 的输出计数解析不出来、只能靠签名判」的实例 |
 | P1-71 企业级集中配置与审计 | `settings/settings-schema.ts` + `ledger.ts` 的可审计决定（来源 + 时刻）；审计事实链已全在事件日志/账本里（`ask/requested`+`ask/answered`、`POLICY_DENY_CODE`、账本 `at`+`source`+`history`、`daluo auth ls`、`daluo log --export` 字节级导出、行级校验和） | 组织级策略层与审计**独立出口**均**判不做**（`spec/policy.md` 的 `G6-75`/`G6-36` + 2026-10-23 复核节）：缺的只是「跨会话按安全相关性过滤」这一层，而真实使用面是 86 份日志 / 4137 事件里 `ask` 仅 **3** 次、账本 **0** 条；两档各带重估条件 |
 | P1-72 TUI 产品面 | `tui/mouse.ts`（SGR 1006 + 1000h）、`tui/theme.ts`、`tui/panels.ts`、**滚动回溯本体已在**（`screen.ts:120/657-671` 的 `scrollTop`/`follow`/`detachedTotal` + `app.ts:633-641` 滚轮与 `PgUp` 同源 + `panel.ts` 开窗 + `body-search.ts` 消息区搜索） | 分页 / 插件化 sidebar / 可配 keybind —— **判不做**（产品层暂停；sidebar 落点登记在 `spec/plugin-ui.md:114`，keybind 的上游形状是 `src/keybindings/` 13 个文件 + `/keybindings` 命令，属新功能不是修缺口） |
-| P1-74 IDE/SDK 嵌入形态 | SDK 工厂 + 内存 session + 传输抽象分层 | ACP 与契约层（`ACP` 零命中） |
+| P1-74 IDE/SDK 嵌入形态 | SDK 工厂 + 内存 session + 传输抽象分层 | ACP 与契约层 —— **排低（不是不做）**（`spec/compat-sirius.md` 的三态登记 + `G9-12`）：本仓集成面是 **CLI + HTTP/SSE + MCP**，接 IDE 用 MCP 就够，不必再造一套协议 + 生成式客户端。**触发**：真出现「IDE 需要 MCP 表达不了的能力（细粒度 diff 应用、光标上下文）」的实例 ⇒ 先看 MCP 的扩展点 |
 
 ### 真未实现（2 条）
 
