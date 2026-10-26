@@ -1001,9 +1001,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
     const tui = startTui(cwd, home, mock.port)
     try {
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
-      tui.write('先跑一条再答')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('先跑一条再答')
       await tui.waitFor((s) => s.includes('干完了。'), 60_000, '回合收尾')
 
       // 从 mock 侧拿事实（不信屏幕上重绘出来的字）：两条以上请求 ⇒ 这个场景真有「多步」。
@@ -1371,9 +1369,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
     const tui = startTui(cwd, home, mock.port, {}, 24, 46)
     try {
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
-      tui.write('你好')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('你好')
       // 等这一轮真落地（助手那条上屏）——状态栏的上轮耗时是收尾时写的
       await tui.waitFor((s) => 消息区(s).includes('你好') && s.includes('空闲'), 30_000, '这一轮落屏')
       await sleep(1200)
@@ -1383,9 +1379,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       expect(状态行, '46 列下水位还在（它是高优先级那几段）').toContain('ctx')
       expect(状态行, '46 列下「上轮」被丢了——这正是要补回来的那一段').not.toContain('上轮')
 
-      tui.write('/status')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('/status')
       await tui.waitFor((s) => s.includes('会话状态'), 5_000, '/status 面板')
       const 面板 = 剥(await tui.整屏())
       expect(面板, '面板把状态栏丢掉的那一段补回来').toContain('上轮耗时')
@@ -2202,14 +2196,15 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       const 行 = (await readFile(rec, 'utf8')).trim().split('\n').filter(Boolean)
       return 行
         .map((l) => JSON.stringify((JSON.parse(l) as { body: unknown }).body))
-        .filter((b) => !b.includes('你是安全审查器'))
+        // 两类**不是对话回合**的单发请求要挑出去：① guardian 的安全审查（`!` 走同一道门，必然过一次）；
+        // ② 后台**记忆提取**（`memory/extract` 是异步尾巴，会在「一轮结束后」随时落进来——
+        //    2026-10-23 全量时这条判据就是被它顶红的：snapshot 之后尾巴才到，`toBe` 当场不等）。
+        .filter((b) => !b.includes('你是安全审查器') && !b.includes('你是记忆提取器'))
         .join('\n')
     }
     const 请求数 = async (): Promise<number> => (await readFile(rec, 'utf8')).trim().split('\n').filter(Boolean).length
     try {
-      tui.write('!echo SHELLOK777')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('!echo SHELLOK777')
       // 同步点：回执（`finishAssistant` 之后才落）——它出现即「这条命令跑完了」
       await tui.waitFor((s) => 消息区(s).includes('本机命令跑完了'), 20_000, '`!` 的回执')
       const 帧 = tui.screen()
@@ -2222,9 +2217,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
 
       // ★ 硬判据：再真跑一轮，看**发给模型的上下文**里有没有上一轮 `!` 的输入与输出。
       // （屏上有、模型看不到，正是这一刀最容易搞错的地方——所以判据直接盯请求体，不盯屏。）
-      tui.write('干活')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('干活')
       await tui.waitFor((s) => s.includes('干完了。'), 25_000, '一轮回复')
       const 对话 = await 对话请求()
       expect(对话.length, '这一轮才该有对话请求').toBeGreaterThan(0)
@@ -2234,10 +2227,13 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
 
       // 只敲 `!`：只回用法，**什么都不跑**（空命令交给 shell 只会再吐一次提示符）
       const 一轮之后 = await 对话请求()
-      tui.write('!')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('!')
       await tui.waitFor((s) => 消息区(s).includes('用法：`!<命令>`'), 10_000, '空命令的用法提示')
+      // 判据前先证「这条过滤是**有效**的」：本场景里记忆提取（异步尾巴）确实发过，
+      // 而 `对话请求()` 里不许有它 —— 否则下面那条 `toBe` 会看运气的脸色
+      // （2026-10-23 全量时就是这么飘的：尾巴落在快照前还是后，决定它红不红）。
+      expect(await 请求数(), '本场景至少有三发：guardian 审查 + 一轮对话 + 记忆提取').toBeGreaterThanOrEqual(3)
+      expect(await 对话请求(), '派生请求（记忆提取）不许混进「对话上下文」这条判据').not.toContain('你是记忆提取器')
       expect(await 对话请求(), '空命令同样不进对话（对话请求一动不动）').toBe(一轮之后)
     } finally {
       tui.kill()
