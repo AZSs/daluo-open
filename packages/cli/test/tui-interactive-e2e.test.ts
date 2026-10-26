@@ -732,10 +732,9 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
     // 不显式给 rows 的话，这块得跟着宿主的终端大小飘——同一份用例在不同人机器上结论不同。
     const { mock, tui } = await 起面板({}, undefined, 16)
     try {
-      // 先放一条消息当「消息区本来有什么」的对照
-      tui.write('占位消息')
-      await sleep(150)
-      tui.write('\r')
+      // 先放一条消息当「消息区本来有什么」的对照。走 `发命令`：等输入区真出现这串字再回车——
+      // 「写文本 + 固定 sleep + 回车」在 CPU 打满时回车会丢（全量并发下真红过，见 spec/tui.md）。
+      await tui.发命令('占位消息')
       await tui.waitFor((s) => 消息区(s).includes('❯ 占位消息'), 15_000, '提交占位消息')
       await tui.waitFor((s) => s.includes('干完了。'), 25_000, '回合收尾')
 

@@ -220,9 +220,9 @@ describe('插件工具不是后门（继承既有决策面）', () => {
     const call = { toolCallId: 'c', toolName: echo.name, input: { text: 'hi' }, meta }
 
     // 正常模式：非路径工具放行（与内置同类，见 spec/plugin-tools.md 决策 5 那条现存缺口）
-    expect(dispatchPreExecute(asm.ctx, call).kind).toBe('allow')
+    expect((await dispatchPreExecute(asm.ctx, call)).kind).toBe('allow')
     // plan 模式：readOnly:false ⇒ 被只读护栏拒（**这就是"不是后门"的证据**）
-    const inPlan = dispatchPreExecute(asm.ctx, { ...call, mode: 'plan' })
+    const inPlan = await dispatchPreExecute(asm.ctx, { ...call, mode: 'plan' })
     expect(inPlan.kind).toBe('deny')
     expect(String((inPlan as { reason: string }).reason)).toContain('plugin_echo')
   })

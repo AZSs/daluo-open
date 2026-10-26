@@ -11,6 +11,12 @@ import type { Context } from '@daluo/cordis'
 import type { ChatMessage } from '../llm/client.ts'
 import type { Tool, ToolMetadata, ToolOutcome } from '../agent/tool.ts'
 import type { PermissionOption, RiskLevel } from '../agent/permission-options.ts'
+import {
+  EXTERNAL_HOOKS_SERVICE,
+  runPostToolUseHooks,
+  runPreToolUseHooks,
+  type ExternalHookConfig,
+} from './external.ts'
 
 /** 请求前待定/可改的 LLM 请求承载（messages 复用 transport ChatMessage 单一类型源）。 */
 export interface PendingRequest {
@@ -94,9 +100,24 @@ export function dispatchRequestPoint(ctx: Context, request: PendingRequest): Pen
   return ctx.waterfall('before/request', request, () => request)
 }
 
-/** 派发 tools/pre-execute（默认 allow 放行原 input）。 */
-export function dispatchPreExecute(ctx: Context, exec: ToolPreExecution): PreExecuteOutcome {
-  return ctx.waterfall('tools/pre-execute', exec, () => ({ kind: 'allow', input: exec.input }))
+/**
+ * 派发 tools/pre-execute（默认 allow 放行原 input）。
+ *
+ * **异步**：外部命令 hook（`hooks/external.ts`，`spec/external-hooks.md`）要 await 一个子进程。
+ * 它排在水位线最前（不是 cordis listener——cordis 的 waterfall 是同步组合，await 会把它变成
+ * 「listener 返回 Promise 当值」，见该文件头），于是：**外部 hook 先表态 → 改写后的 input 再进
+ * waterfall**。这顺序是「hook 不是绕过权限的后门」的实现方式——政策读到的就是改写后的入参。
+ */
+export async function dispatchPreExecute(ctx: Context, exec: ToolPreExecution): Promise<PreExecuteOutcome> {
+  const 配置们 = ctx.get(EXTERNAL_HOOKS_SERVICE) as readonly ExternalHookConfig[] | undefined
+  const 外部 = await runPreToolUseHooks(配置们, {
+    cwd: exec.工作目录 ?? process.cwd(),
+    toolName: exec.toolName,
+    input: exec.input,
+  })
+  if (外部?.kind === 'deny') return { kind: 'deny', reason: 外部.reason }
+  const 入 = 外部?.kind === 'allow' ? 外部.input : exec.input
+  return ctx.waterfall('tools/pre-execute', { ...exec, input: 入 }, () => ({ kind: 'allow', input: 入 }))
 }
 
 /** 派发 tools/execute（innermost = schema 校验 + tool.run）。 */
@@ -104,9 +125,26 @@ export function dispatchExecute(ctx: Context, exec: ToolExecution, next: () => P
   return ctx.waterfall('tools/execute', exec, next)
 }
 
-/** 派发 tools/post-execute（默认 accept 原 output；可 async——后置诊断 await probe）。 */
-export function dispatchPostExecute(ctx: Context, result: ToolPostResult): Promise<PostExecuteOutcome> {
-  return ctx.waterfall('tools/post-execute', result, () => Promise.resolve({ kind: 'accept', output: result.output }))
+/**
+ * 派发 tools/post-execute（默认 accept 原 output；可 async——后置诊断 await probe）。
+ *
+ * 外部命令 hooks 的 `additional_context` 在这里并入结果末尾（与后置诊断同款：只在 output 是
+ * 字符串时追加，别的形状不动——`lsp/diagnostics.ts` 的先例）。**不让 hook 改判成功/失败**：
+ * 那是 `block` 的语义，属后置诊断，两套判据互相覆盖会比谁都没写好（`spec/external-hooks.md` 决策 4）。
+ */
+export async function dispatchPostExecute(ctx: Context, result: ToolPostResult): Promise<PostExecuteOutcome> {
+  const 配置们 = ctx.get(EXTERNAL_HOOKS_SERVICE) as readonly ExternalHookConfig[] | undefined
+  const 追加 = await runPostToolUseHooks(配置们, {
+    cwd: process.cwd(),
+    toolName: result.toolName,
+    input: result.input,
+    output: result.output,
+  })
+  const out = await ctx.waterfall('tools/post-execute', result, () => Promise.resolve({ kind: 'accept', output: result.output }))
+  if (追加 === undefined) return out
+  if (out.kind === 'block') return { kind: 'block', feedback: `${out.feedback}\n${追加}` }
+  if (typeof out.output !== 'string') return out
+  return { kind: 'accept', output: `${out.output}\n\n${追加}` }
 }
 
 /** 派发 on/error 决策点（默认 propagate 原错误）。 */

@@ -355,8 +355,11 @@
 > **2026-10-23 再判**：`P1-34` 的「量」补上后，实测把它的触发条件**否了**（静态开销占峰值 prompt 2.8%，且它不可裁）
 > ⇒ 从「真未实现」移到「部分实现」，数字 **52 / 29 / 3 / 1 = 85**（`P5` 闸自洽）。缺口性质从「做不完」改成「形态不对」，
 > 与 `P1-46`/`P1-64`/`P1-65` 同款。
+>
+> **2026-10-23 第三判**：`P1-70` 落地（外部命令 hook，`spec/external-hooks.md`）⇒ 从「真未实现」移到
+> 「已实现」，数字 **53 / 29 / 2 / 1 = 85**（`P5` 闸自洽）。
 
-### 已实现（52 条）
+### 已实现（53 条）
 
 | 条目 | 证据 |
 |---|---|
@@ -403,6 +406,7 @@
 | P1-63 resume 跨项目/跨 worktree | `cli/src/resume.ts`（本地 → 同仓 worktree 直接续 → 别的项目给 `cd` 指路） |
 | P1-66 文件变更订阅驱动 UI | `workspace/watch.ts`（一根一监听扇出多订阅者、各自 seq 游标+静默窗）+ `server/src/ui/page.js` 的 `/watch` SSE |
 | P1-67 沙箱拒绝归因 | `agent/tools/sandbox.ts` 的 `看着像沙箱拒绝`（EPERM / sandbox-exec / bwrap 三类）+ `bash.ts` 消费 |
+| P1-70 外部命令 hook（PreToolUse / PostToolUse） | `hooks/external.ts`（`normalizeHookConfigs` / `runPreToolUseHooks` / `runPostToolUseHooks`，真 spawn `/bin/sh -c`、stdin JSON、exit 2 = block、超时 SIGKILL、stdout 上限）+ `decision-points.ts` 的水位线（`dispatchPreExecute` 改 async：外部 hook → waterfall，`updated_input` 仍过 policy）+ `hooks.commands` 只留用户级（不进项目白名单）+ 三处接线（CLI / server 读设置，MCP 不接并写明理由）；**其余五个事件（SessionStart / UserPromptSubmit / Stop / SubagentStop / PreCompact）不做**，重估条件见 `spec/external-hooks.md` |
 | P1-75 非交互输出工程化 | `cli/src/stdout-guard.ts`（NDJSON 守卫）+ `cli/src/output.ts` + `cli/src/exit-codes.ts` |
 | P1-76 服务端队列语义 | `server/src/server.ts` 的 `placement: 'steering'\|'queued'` + 409 `busy` + `session/inbox.ts` |
 | P1-78 静态门体系 | `package.json` 的 `check` 链（12 道）+ `check-source-budget.ts`（棘轮）+ `check-blind-spots.ts` |
@@ -447,11 +451,10 @@
 | P1-74 IDE/SDK 嵌入形态 | SDK 工厂 + 内存 session + 传输抽象分层 | ACP 与契约层（`ACP` 零命中） |
 | P1-77 就绪探针与状态恢复 | `protocol/src/client.ts` 握手前置 + `/watch` 的 `ready` 帧 + SSE `Last-Event-ID` | startup-ready 一次拉回 queue/current（重连后队列恢复） |
 
-### 真未实现（3 条）
+### 真未实现（2 条）
 
 | 条目 | 现状 |
 |---|---|
-| P1-70 外部命令 hook | `hooks/decision-points.ts` 只是**进程内** cordis waterfall；settings 里的 `hooks:` 零命中 —— **生态面确实缺** |
 | P1-73 桌面端机制面 | `server/src/ui/` 只有三个文件（单页 Web UI）；多会话标签 / Cockpit / SideChat / Rewind / 语音整块不存在 |
 | P1-83 CI | `.github/workflows/` 只有 `pages.yml`；唯一自动闸是 `.husky/pre-commit`（CI 撤销是用户决定，非代码问题） |
 

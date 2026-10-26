@@ -106,6 +106,9 @@ export * from './lsp/detect.ts'
 export * from './llm/structured.ts'
 export * from './llm/probe.ts'
 export * from './hooks/decision-points.ts'
+// 外部命令 hook（P1-70）：策展面只挑「服务键 + 配置类型」，跑的过程件（归一化/匹配/解析/超时上限）
+// 留在内部门——`sdk-surface` 那道闸钉着「策展面 ⊆ 内部面」。
+export * from './hooks/external.ts'
 export * from './agent/runner.ts'
 export * from './agent/run-registry.ts'
 // 后台子代理的运行态（刀73b）：`runningBackgroundSubagents()` 是从**策展面**提到 index.ts 的唯一一件，

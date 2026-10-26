@@ -39,17 +39,17 @@ async function assemble(): Promise<DecisionAssembly> {
 describe('assembleDecisionContext（三入口共用的默认安全装配）', () => {
   it('挂上后 bash 危险命令（rm -rf /）→ deny 拒绝', async () => {
     const { ctx } = await assemble()
-    const out = dispatchPreExecute(ctx, { toolCallId: 'c', toolName: 'bash', input: { command: 'rm -rf /' }, meta: metaOf('bash') })
+    const out = await dispatchPreExecute(ctx, { toolCallId: 'c', toolName: 'bash', input: { command: 'rm -rf /' }, meta: metaOf('bash') })
     expect(out.kind).toBe('deny')
   })
 
   it('bash 逃逸 cwd（cd /）→ 拒绝；正常命令 → 注入 cwd + sandbox.workspace（OS 沙箱）', async () => {
     const { ctx } = await assemble()
 
-    const escape = dispatchPreExecute(ctx, { toolCallId: 'e', toolName: 'bash', input: { command: 'cd / && ls' }, meta: metaOf('bash') })
+    const escape = await dispatchPreExecute(ctx, { toolCallId: 'e', toolName: 'bash', input: { command: 'cd / && ls' }, meta: metaOf('bash') })
     expect(escape.kind).toBe('deny')
 
-    const ok = dispatchPreExecute(ctx, { toolCallId: 'o', toolName: 'bash', input: { command: 'echo hi' }, meta: metaOf('bash') })
+    const ok = await dispatchPreExecute(ctx, { toolCallId: 'o', toolName: 'bash', input: { command: 'echo hi' }, meta: metaOf('bash') })
     const input = (ok.kind === 'allow' ? ok.input : {}) as { cwd?: string; sandbox?: { workspace?: string } }
     expect(input.cwd).toBe('/ws')
     expect(input.sandbox).toEqual({ workspace: '/ws' }) // darwin sandbox-exec 激活键
@@ -57,7 +57,7 @@ describe('assembleDecisionContext（三入口共用的默认安全装配）', ()
 
   it('read_file 逃逸 cwd 外 → 问（刀60：读跨根改成问一句；无通道的入口仍 fail-safe 拒）', async () => {
     const { ctx } = await assemble()
-    const out = dispatchPreExecute(ctx, { toolCallId: 'r', toolName: 'read_file', input: { path: '/etc/passwd' }, meta: metaOf('read_file') })
+    const out = await dispatchPreExecute(ctx, { toolCallId: 'r', toolName: 'read_file', input: { path: '/etc/passwd' }, meta: metaOf('read_file') })
     // 这条守的是「决策点认路径、不一声不响偷读」——`/etc/passwd` 不是凭据类，故从硬拒降成问；
     // 若这条路自己没接确认通道，`resolvePermissionAsk` 的 fail-safe 会把 ask 落成拒（那条判据在 core）。
     expect(out.kind).toBe('ask')

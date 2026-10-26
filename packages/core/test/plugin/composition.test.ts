@@ -63,20 +63,20 @@ describe('装配顺序 = 语义（waterfall 短路）', () => {
   it('★ 用户插件在 policy 之前：它的 deny 生效（真跑翻车的那条）', async () => {
     const asm = await assembleWithGuard('bash')
     expect(asm.entries.map((e) => e.id)).toEqual(['plugin-ui', 'plugin-tools', 'guard', 'policy', 'doom-loop']) // 顺序本身也钉住（两个注册表最先）
-    const out = dispatchPreExecute(asm.ctx, { toolCallId: 'c', toolName: 'bash', input: { command: 'echo x' }, meta: META_BASH })
+    const out = await dispatchPreExecute(asm.ctx, { toolCallId: 'c', toolName: 'bash', input: { command: 'echo x' }, meta: META_BASH })
     expect(out).toMatchObject({ kind: 'deny' })
   })
 
   it('★ 用户插件放行（next()）时 policy 照样收紧：逃逸仍被拒、正常命令拿到 cwd 注入', async () => {
     const asm = await assembleWithGuard('write_file') // 不拦 bash
-    const escape = dispatchPreExecute(asm.ctx, { toolCallId: 'e', toolName: 'bash', input: { command: 'cd / && ls' }, meta: META_BASH })
+    const escape = await dispatchPreExecute(asm.ctx, { toolCallId: 'e', toolName: 'bash', input: { command: 'cd / && ls' }, meta: META_BASH })
     expect(escape.kind).toBe('deny') // policy 仍在链上（next() 把链交给了它）
-    const ok = dispatchPreExecute(asm.ctx, { toolCallId: 'o', toolName: 'bash', input: { command: 'echo hi' }, meta: META_BASH })
+    const ok = await dispatchPreExecute(asm.ctx, { toolCallId: 'o', toolName: 'bash', input: { command: 'echo hi' }, meta: META_BASH })
     expect(ok).toMatchObject({ kind: 'allow' })
     expect((ok as { input: { cwd?: string } }).input.cwd).toBe('/ws')
   })
 
-  it('已知语义（钉子）：注册在「直接 return」的 listener **之后**的监听器收不到事件', () => {
+  it('已知语义（钉子）：注册在「直接 return」的 listener **之后**的监听器收不到事件', async () => {
     const ctx = new Context()
     const seen: string[] = []
     ctx.on('tools/pre-execute', () => {
@@ -87,7 +87,7 @@ describe('装配顺序 = 语义（waterfall 短路）', () => {
       seen.push('after')
       return { kind: 'deny', reason: '不该被调用' }
     })
-    dispatchPreExecute(ctx, { toolCallId: 'x', toolName: 'bash', input: {} })
+    await dispatchPreExecute(ctx, { toolCallId: 'x', toolName: 'bash', input: {} })
     expect(seen).toEqual(['decider'])
   })
 })

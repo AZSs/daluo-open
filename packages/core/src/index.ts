@@ -24,7 +24,7 @@ export { Context, Service } from '@daluo/cordis'
 // 联合校验即可）。
 export { AssistantDeltaSchema, ContentPartSchema, MessageAssistantSchema, MessageUserSchema, SessionCreatedSchema, SessionEvent, ToolResultSchema, isTextPart, isToolCallPart } from './session/event/schema.ts'
 export { cleanTitleText, fallbackSessionTitle, sessionTitleOf, truncateTitleUtf8, TITLE_MAX_BYTES, TITLE_MAX_CHARS } from './session/title.ts'
-export { clampFontSize, loadSettingsForProject, loadSettingsSync, 合并项目级设置, 项目级忽略提示, normalizeGoalMode, normalizeProcessDisplay, normalizeSendWhileBusy, normalizeSessionOrder, normalizeTheme, normalizeUiScale, normalizeVim, SETTING_PERMISSION_READ_ROOTS, SETTING_PERMISSION_RULES, SETTING_PERMISSION_READ_ONLY_PROGRAMS, SETTING_UI_FONT_SIZE, SETTING_UI_GOAL_MODE, SETTING_UI_PROCESS_DISPLAY, SETTING_UI_SCALE, SETTING_UI_SEND_WHILE_BUSY, SETTING_UI_SESSION_ORDER, SETTING_UI_THEME, SETTING_UI_VIM, UI_FONT_SIZE_DEFAULT, UI_FONT_SIZE_MAX, UI_FONT_SIZE_MIN, UI_SCALE_STEPS } from './settings/settings.ts'
+export { clampFontSize, loadSettingsForProject, loadSettingsSync, 合并项目级设置, 项目级忽略提示, normalizeGoalMode, normalizeProcessDisplay, normalizeSendWhileBusy, normalizeSessionOrder, normalizeTheme, normalizeUiScale, normalizeVim, SETTING_PERMISSION_READ_ROOTS, SETTING_PERMISSION_RULES, SETTING_PERMISSION_READ_ONLY_PROGRAMS, SETTING_HOOKS_COMMANDS, 外部Hook配置, SETTING_UI_FONT_SIZE, SETTING_UI_GOAL_MODE, SETTING_UI_PROCESS_DISPLAY, SETTING_UI_SCALE, SETTING_UI_SEND_WHILE_BUSY, SETTING_UI_SESSION_ORDER, SETTING_UI_THEME, SETTING_UI_VIM, UI_FONT_SIZE_DEFAULT, UI_FONT_SIZE_MAX, UI_FONT_SIZE_MIN, UI_SCALE_STEPS } from './settings/settings.ts'
 export type { AssistantDelta, CompactionSummary, ContentPart, Goal, GoalSet, MessageAssistant, MessageUser, PlanMode, SessionCreated, SubagentReport, SubagentStart, TaskEvidence, TeamMemberCreate, TeamMessage, TeamMessageDelivered, TeamMessageQueued, TeamTask, TeamTaskResult, TeamTaskUpdate, Todo, TodoUpdate, ToolResult, WorkflowEnd, WorkflowNode, WorkflowStart } from './session/event/schema.ts'
 
 // ── 工作区 git 事实（spec/web-git.md） ──
@@ -144,6 +144,10 @@ export { DEFAULT_FORBIDDEN, DEFAULT_FORBIDDEN_RULES, SAFE_READONLY_PROGRAMS, cre
 export type { PolicyConfig, PolicyProfile, ToolPolicy } from './agent/policy.ts'
 export type { AskQuestion, UserAnswer, UserQuestion } from './agent/tools/ask-user-question.ts'
 export { dispatchErrorPoint, dispatchExecute, dispatchPostExecute, dispatchPreExecute, dispatchRequestPoint } from './hooks/decision-points.ts'
+// 外部命令 hook（P1-70，spec/external-hooks.md）：对外只给「服务键 + 配置类型」——
+// 宿主/插件往 ctx 里放配置用它，跑不跑、怎么跑是 core 内部实现（其余符号在内部门）。
+export { EXTERNAL_HOOKS_SERVICE } from './hooks/external.ts'
+export type { ExternalHookConfig, ExternalHookEvent } from './hooks/external.ts'
 export type { ErrorDisposition, PendingRequest, PostExecuteOutcome, PreExecuteOutcome, ToolExecution, ToolPostResult, ToolPreExecution } from './hooks/decision-points.ts'
 
 // ── 声明式编排（scheduler + 内建 step） ──

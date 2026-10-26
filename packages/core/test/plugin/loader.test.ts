@@ -78,8 +78,8 @@ describe('装载与落定审计', () => {
     // 插件 1：请求前把模型钉住（决策点真被改写）
     expect(dispatchRequestPoint(ctx, { messages: [], model: '原模型' }).model).toBe('plugin-pinned-model')
     // 插件 2：config.deny 到了插件里，且**只拒那一个**（阳性对照：别的工具照常放行）
-    expect(dispatchPreExecute(ctx, { toolCallId: '1', toolName: 'bash', input: {} })).toMatchObject({ kind: 'deny' })
-    expect(dispatchPreExecute(ctx, { toolCallId: '2', toolName: 'read_file', input: {} })).toMatchObject({
+    expect(await dispatchPreExecute(ctx, { toolCallId: '1', toolName: 'bash', input: {} })).toMatchObject({ kind: 'deny' })
+    expect(await dispatchPreExecute(ctx, { toolCallId: '2', toolName: 'read_file', input: {} })).toMatchObject({
       kind: 'allow',
     })
   })

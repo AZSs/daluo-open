@@ -2,7 +2,7 @@
   "schema": 1,
   "package": "@daluo/core",
   "note": "契约快照（2026-09-13 起公开面已策展）：覆盖**策展入口** index.ts——显式列举、不许 export *；内部实现走 @daluo/core/internal（无兼容承诺）。任何变化都必须更新本文件，让 diff 可评审。npm run api:surface 重新生成。",
-  "count": 390,
+  "count": 395,
   "exports": [
     {
       "name": "AgentRunner",
@@ -189,6 +189,10 @@
       "kind": "value"
     },
     {
+      "name": "EXTERNAL_HOOKS_SERVICE",
+      "kind": "value"
+    },
+    {
       "name": "ErrorDisposition",
       "kind": "type"
     },
@@ -199,6 +203,14 @@
     {
       "name": "EventTooLargeError",
       "kind": "both"
+    },
+    {
+      "name": "ExternalHookConfig",
+      "kind": "type"
+    },
+    {
+      "name": "ExternalHookEvent",
+      "kind": "type"
     },
     {
       "name": "FetchTextOptions",
@@ -646,6 +658,10 @@
     },
     {
       "name": "SESSION_MAX_TURNS_ENV",
+      "kind": "value"
+    },
+    {
+      "name": "SETTING_HOOKS_COMMANDS",
       "kind": "value"
     },
     {
@@ -1558,6 +1574,10 @@
     },
     {
       "name": "合并项目级设置",
+      "kind": "value"
+    },
+    {
+      "name": "外部Hook配置",
       "kind": "value"
     },
     {

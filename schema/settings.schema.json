@@ -155,6 +155,13 @@
             "type": "string"
           }
         },
+        "hooks.commands": {
+          "description": "外部命令 hook（`[{事件: PreToolUse|PostToolUse, 命令, 匹配?, 超时ms?, 失败策略?}]`；spec/external-hooks.md，P1-70）",
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
         "authorizations": {
           "description": "授权账本（`daluo auth`；spec/authorization.md）",
           "type": "object"

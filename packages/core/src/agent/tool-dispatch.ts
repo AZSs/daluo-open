@@ -242,7 +242,7 @@ async function resolvePermissionAsk(args: {
     if (不合规 !== undefined) {
       return { kind: 'deny', error: `${POLICY_DENY_PREFIX}改后批准的输入不合法（${不合规}）——已拒绝` }
     }
-    const 重 = dispatchPreExecute(args.decision, { ...args.preExec, input: 结果.input })
+    const 重 = await dispatchPreExecute(args.decision, { ...args.preExec, input: 结果.input })
     if (重.kind === 'deny') {
       return { kind: 'deny', error: `${POLICY_DENY_PREFIX}改后的输入命中策略拒绝（${重.reason}）` }
     }
@@ -401,7 +401,7 @@ export async function executeCall(
     // 缺席（无工作区）就不带这个字段 ⇒ policy 落回边界根（行为与加它之前逐字相同）。
     ...(工作目录 !== undefined ? { 工作目录 } : {}),
   }
-  const pre = dispatchPreExecute(decision, preExec)
+  const pre = await dispatchPreExecute(decision, preExec)
   let input: unknown = 带调用号
   if (pre.kind === 'deny') {
     // 前缀用共享常量（denial.ts）：拒绝计数靠它识别，两处各写字面量必然漂移

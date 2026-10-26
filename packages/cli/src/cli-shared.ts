@@ -13,7 +13,7 @@ import {
   projectMemoryFile, globalMemoryFile, restoreMemoryStores, toolResultsDirOf, mcpAssemblyFromEnv,
   assembleTools, sessionBudgetFromEnv, sessionCompactBudget, verifyBudgetFromEnv, parsePlanModeEnv,
   loadSettingsForProject, loadSettingsSync, SETTING_PERMISSION_READ_ROOTS, SETTING_PERMISSION_RULES,
-  SETTING_PERMISSION_READ_ONLY_PROGRAMS,
+  SETTING_PERMISSION_READ_ONLY_PROGRAMS, 外部Hook配置,
 } from '@daluo/core'
 // 内部实现面：项目规范的读取是**管道件**（不是 SDK 契约），故走 internal（spec/sdk-surface.md）
 import type { SessionCompactBudget } from '@daluo/core'
@@ -470,6 +470,8 @@ export async function setupSession(input: {
   // （policy → guardian → after-edit-diag，顺序即安全语义）+ 用户插件（`daluo.plugins.ts`）。
   // 触发顺序仍是「先建工具装配再建决策点」：后置诊断要等 buildTools 给出 probe。
   const plugins = await assembleDecisionContext({    cwd, env,
+    // 外部命令 hook（P1-70，spec/external-hooks.md）：用户级设置里的 `hooks.commands`，脏项逐条丢
+    externalHooks: 外部Hook配置(设置.values).configs,
     // R24：内置工具表交进来，**合并（内置 + 插件）在 core 里做一次**——载体不再自己 mergeTools
     builtinTools: assembly.tools,
     // **技能目录自动进只读白名单**（R16，spec/skills-portability.md）：技能根与策略根是同一份事实，
