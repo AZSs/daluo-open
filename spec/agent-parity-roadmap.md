@@ -423,7 +423,23 @@
 > 同一份合并读（含项目级 `compaction.*`），TUI 同步换成它；判据 7 条、**变异 3/3 真红**。
 > 条目仍留「部分实现」—— 最后一件（**压缩模型可配**）没动，数字不变 **58 / 25 / 2 / 0 = 85**。
 
-### 已实现（58 条）
+> **2026-10-23 第九判**：`P1-77`（就绪探针与状态恢复）—— 缺口列写「startup-ready 一次拉回 queue/current
+> （重连后队列恢复）」。`TODO.md` 的 2026-10-21 注把「恢复那一半」核成**服务端有没有读得出的真相**，
+> 这次重核**页面这一侧**，逮到两处「把队列当成只有自己会改」的写法（`spec/b3-server.md` 的同名节）：
+>
+> - 队列面板只在**投递**（`message/user` 带 `inboxId`）时重取，而改/删/切档各是一条 `inbox/*`
+>   ⇒ 别的标签页/设备撤掉的项一直挂着；
+> - `/events` 的 `EventSource` 重连会补**事件**，但「此刻的队列 / 运行态」有独立入口（`/queue`、
+>   `/running`），页面没有 `onopen` ⇒ 重连后一次都没回去问，跑着的回合也不接回 `/live`。
+>
+> 落法：`queue-sync` 纯函数 `队列可能变了`（投递 + 四个 `inbox/*` 逐个列，不做前缀匹配）+ `render()` 入口**一处**重取；
+> `es.onopen` 是**唯一**的「连上就拉回」入口（首连与重连同一条路，不给它加首连守卫）+ `探运行态(name)` 收成一份实现；判据 7 条（含「词表与 `SessionEvent` 联合同源」）、**变异 5/5 真红**（源码预算先省两轮 +19 行后入账，理由在 `scripts/source-budget.json`）。
+> 「startup-ready」那半仍是**判不做**（`/health` 的 `ready` 没有读侧：本仓无部署工件，重估条件写在 spec 节里）。
+> ⇒ 移到「已实现」（条目要的三件：握手前置 / `ready` 帧 / 一次拉回，码里都有），数字 **59 / 24 / 2 / 0 = 85**。
+> 手法补一条：**「恢复」类条目要分两侧核**——服务端读得出真相 ≠ 页面会回去问；缺口列写「重连后 X 会丢」时，
+> 先找**客户端的拉取点**（`onopen`/重试/聚焦），再判丢不丢。
+
+### 已实现（59 条）
 
 | 条目 | 证据 |
 |---|---|
@@ -485,8 +501,9 @@
 | P1-82 「模型可见 ⟺ 已记录」 | `agent/request-invariant.ts`（独立 `restore` + 全量重放重建再比对，fail loud；opt-in `DALUO_INVARIANTS=1`） |
 | P1-84 全自动模式硬边界 | `agent/policy.ts` 的凭据类短名单（私钥族 / 云厂商 / `.env*` / `.netrc` / `.pem`）+ 禁命令清单 |
 | P1-85 授权视图与会话级热切 | `cli/src/auth.ts`（已知对象 ∪ 账本键，含没表过态的）+ `authorization/ledger.ts` 的 `authorizationView` |
+| P1-77 就绪探针与状态恢复 | `protocol/src/client.ts` 握手前置 + `/watch` 的 `ready` 帧 + SSE `Last-Event-ID` 续取（够不着报 `gap`）+ **页面的「一次拉回」**：`page.js` 的 `队列可能变了`（投递 + `inbox/queued\|edited\|removed\|requeued` 单点重取）+ `es.onopen` 是唯一的「连上就拉回」入口（首连与重连同一条路：`loadQueue()` + `探运行态(name)`）（判据 7 条 / 变异 5/5）；**startup-ready 判不做**（`/health` 的 `ready` 无读侧，重估条件见 `spec/b3-server.md`） |
 
-### 部分实现（25 条）—— 主体在，缺这一两件
+### 部分实现（24 条）—— 主体在，缺这一两件
 
 | 条目 | 已做 | 缺 |
 |---|---|---|
@@ -514,7 +531,6 @@
 | P1-71 企业级集中配置与审计 | `settings/settings-schema.ts` + `ledger.ts` 的可审计决定（来源 + 时刻）；审计事实链已全在事件日志/账本里（`ask/requested`+`ask/answered`、`POLICY_DENY_CODE`、账本 `at`+`source`+`history`、`daluo auth ls`、`daluo log --export` 字节级导出、行级校验和） | 组织级策略层与审计**独立出口**均**判不做**（`spec/policy.md` 的 `G6-75`/`G6-36` + 2026-10-23 复核节）：缺的只是「跨会话按安全相关性过滤」这一层，而真实使用面是 86 份日志 / 4137 事件里 `ask` 仅 **3** 次、账本 **0** 条；两档各带重估条件 |
 | P1-72 TUI 产品面 | `tui/mouse.ts`（SGR 1006 + 1000h）、`tui/theme.ts`、`tui/panels.ts`、**滚动回溯本体已在**（`screen.ts:120/657-671` 的 `scrollTop`/`follow`/`detachedTotal` + `app.ts:633-641` 滚轮与 `PgUp` 同源 + `panel.ts` 开窗 + `body-search.ts` 消息区搜索） | 分页 / 插件化 sidebar / 可配 keybind —— **判不做**（产品层暂停；sidebar 落点登记在 `spec/plugin-ui.md:114`，keybind 的上游形状是 `src/keybindings/` 13 个文件 + `/keybindings` 命令，属新功能不是修缺口） |
 | P1-74 IDE/SDK 嵌入形态 | SDK 工厂 + 内存 session + 传输抽象分层 | ACP 与契约层（`ACP` 零命中） |
-| P1-77 就绪探针与状态恢复 | `protocol/src/client.ts` 握手前置 + `/watch` 的 `ready` 帧 + SSE `Last-Event-ID` | startup-ready 一次拉回 queue/current（重连后队列恢复） |
 
 ### 真未实现（2 条）
 

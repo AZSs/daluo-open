@@ -643,7 +643,8 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     // 接线：结账时机是「下一条 user 消息」（=只折已经过去的回合）、卡片进账、跳转要记 seq
     expect(UI_JS).toContain('function sealTurn()')
     expect(UI_JS).toContain("if (ev.type === 'message/user') {")
-    expect(UI_JS).toContain('sealTurn(); if (ev.inboxId !== undefined) loadQueue()')
+    expect(UI_JS).toMatch(/if \(ev\.type === 'message\/user'\) \{\s*sealTurn\(\)/) // 折上已过去的回合
+    expect(UI_JS).toContain('if (队列可能变了(ev)) loadQueue()') // 队列单点：投递与 inbox/* 都走这一处
     expect(UI_JS).toContain('turnCards.push({ node: c.card, bubble: block })')
     expect(UI_JS).toContain('turnMsgs.push(block)') // 摘要的「N 条消息」靠它
     expect(UI_JS).toContain('turnEnd = Date.parse(ev.ts)') // 用时靠它（每个事件都更新）
@@ -726,7 +727,7 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
         "$('send-label').textContent = isRunning ? queueLabel(acts.main) : ''",
       )
       expect(js, 'done 帧回落运行态').toContain('setRunning(false)')
-      expect(js, '投递时刷新待发列表').toContain('if (ev.inboxId !== undefined) loadQueue()')
+      expect(js, '投递/队列变更（含别的标签做的）都刷新待发列表').toContain('if (队列可能变了(ev)) loadQueue()')
     } finally {
       await h.close()
     }

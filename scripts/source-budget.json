@@ -1,7 +1,7 @@
 {
   "redline": 800,
   "files": {
-    "packages/server/src/ui/page.js": 7642,
+    "packages/server/src/ui/page.js": 7661,
     "packages/server/src/server.ts": 4404,
     "packages/core/src/agent/team/service.ts": 1530,
     "packages/core/src/agent/runner.ts": 1298,
@@ -10,6 +10,13 @@
     "packages/core/src/session/storage/jsonl.ts": 809
   },
   "notes": [
+    {
+      "date": "2026-10-23",
+      "file": "packages/server/src/ui/page.js",
+      "from": 7642,
+      "to": 7661,
+      "reason": "`P1-77` 页面侧收口（spec/b3-server.md 的同名节）：+19 行 = `queue-sync` 纯函数区段（`队列可能变了` 5 行代码 + 区段标记与一段 jsdoc）+ `es.onopen` 的「一次拉回」4 行 + `探运行态(name)` 收成一份实现（相对于原来内联在 subscribe 里的那份，净 +3）。**先省过两轮**：初稿 +32（7679），压注释与去掉 `首连` 守卫（改成「首次与重连走同一处」）后到 +19，剩下的都是行为代码。**为什么必须在 page.js**：`/ui.js` 是服务端原样吐出的**单个浏览器资源**，判据切的就是这份字节（`new Function` 求值 `queue-sync` 区段）——拆成第二个资源要同时改 build 与两条装配路径，且「判据求值的不是发出去的那份」这条假绿风险立刻回来。**治本路径与触发条件**：下次真动 `ui/` 的资源装载（多文件/打包）时，把纯函数区段搬出 `page.js` 并把这个 ceiling 调回实测值。"
+    },
     {
       "date": "2026-10-23",
       "file": "packages/server/src/server.ts",
