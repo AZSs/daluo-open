@@ -362,8 +362,12 @@
 > **2026-10-23 第四判**：`P1-17` 的三件在一次对账里逐条落地/裁定（`str-replace-editor` 与
 > `codesearch` **已在**、`notebook-edit` **不做**）⇒ 从「部分实现」移到「已实现」，数字 **54 / 28 / 2 / 1 = 85**
 > （`P5` 闸自洽）。见 `spec/edit-tool.md` 的 2026-10-23 节（含真引擎实测与取样范围）。
+>
+> **2026-10-23 第五判**：`P1-69` 的两问（`spec/sandbox.md` 的 2026-10-23 节）—— 「分层」本仓**已是**
+> 「结构化策略 + 编译产物」形态、与上游同形；「网络独立成策略对象」上游也**没有**（`network_access` 只是 policy
+> 里的字段）⇒ 从「待人工判断」移到「已实现」，数字 **55 / 28 / 2 / 0 = 85**（`P5` 闸自洽）。
 
-### 已实现（54 条）
+### 已实现（55 条）
 
 | 条目 | 证据 |
 |---|---|
@@ -411,6 +415,7 @@
 | P1-63 resume 跨项目/跨 worktree | `cli/src/resume.ts`（本地 → 同仓 worktree 直接续 → 别的项目给 `cd` 指路） |
 | P1-66 文件变更订阅驱动 UI | `workspace/watch.ts`（一根一监听扇出多订阅者、各自 seq 游标+静默窗）+ `server/src/ui/page.js` 的 `/watch` SSE |
 | P1-67 沙箱拒绝归因 | `agent/tools/sandbox.ts` 的 `看着像沙箱拒绝`（EPERM / sandbox-exec / bwrap 三类）+ `bash.ts` 消费 |
+| P1-69 沙箱策略分层 / 网络独立成策略 | **形态已在 + 网络不做**（`spec/sandbox.md` 的 2026-10-23 节）：策略是结构化对象（`SandboxOptions { readOnly, readOnlyRoots, inner, proc }`）、profile 是**编译产物**（SBPL / bwrap args）—— 与上游 `SandboxPolicy` 枚举 → `seatbelt.rs`/`bwrap.rs` 同形；「网络独立成策略对象」上游也**没有**（`network_access` 只是 policy 里的一个字段），本仓差的那一个字段随 `G6-13` 的触发条件一起做 |
 | P1-70 外部命令 hook（PreToolUse / PostToolUse） | `hooks/external.ts`（`normalizeHookConfigs` / `runPreToolUseHooks` / `runPostToolUseHooks`，真 spawn `/bin/sh -c`、stdin JSON、exit 2 = block、超时 SIGKILL、stdout 上限）+ `decision-points.ts` 的水位线（`dispatchPreExecute` 改 async：外部 hook → waterfall，`updated_input` 仍过 policy）+ `hooks.commands` 只留用户级（不进项目白名单）+ 三处接线（CLI / server 读设置，MCP 不接并写明理由）；**其余五个事件（SessionStart / UserPromptSubmit / Stop / SubagentStop / PreCompact）不做**，重估条件见 `spec/external-hooks.md` |
 | P1-75 非交互输出工程化 | `cli/src/stdout-guard.ts`（NDJSON 守卫）+ `cli/src/output.ts` + `cli/src/exit-codes.ts` |
 | P1-76 服务端队列语义 | `server/src/server.ts` 的 `placement: 'steering'\|'queued'` + 409 `busy` + `session/inbox.ts` |
@@ -462,11 +467,10 @@
 | P1-73 桌面端机制面 | `server/src/ui/` 只有三个文件（单页 Web UI）；多会话标签 / Cockpit / SideChat / Rewind / 语音整块不存在 |
 | P1-83 CI | `.github/workflows/` 只有 `pages.yml`；唯一自动闸是 `.husky/pre-commit`（CI 撤销是用户决定，非代码问题） |
 
-### 待人工判断（1 条 + 1 条横切说明）
+### 待人工判断（0 条 + 1 条横切说明）
 
 | 条目 | 拿不准的点 |
 |---|---|
-| P1-69 沙箱策略分层 / 网络独立成策略 | `buildSandboxProfile` 有 `readOnly` 档与 `deny network*`，但 profile 仍是**一次拼成的整块字符串** —— 算不算「分层」、网络算不算「独立策略对象」，要人定 |
 | P1-84/85 之外的「会话级热切」 | `session-grants` + `policy.ts` + `escalation.revoke` 都在，但「切档时重检**在跑中**的调用」这一缝没找到；`terminal.ts` 有会话钉档，判不了是否覆盖原意 |
 
 ### 实测驳回（2026-10-21）：两条「恢复慢」的前提不成立
