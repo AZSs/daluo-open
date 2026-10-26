@@ -60,6 +60,10 @@ function 命中率(累计: UsageTotals): string | undefined {
 
 /** 累计 token 那一行：`↑12k ↓3.4k = 15k`（有缓存/思维链账就再补一段）。 */
 function 累计行(累计: UsageTotals): string {
+  // **「不知道」不许印成 0**（2026-10-23，与 `daluo usage` 行级同一纪律）：一轮都没带回 usage 时
+  // `↑0 ↓0 = 0` 是空集合求和。紧下一行的「轮次」已经说清是哪几轮没账了，这里只报事实，不再解释一遍
+  // （同一屏把同一件事说两遍是噪音）。真 0（一轮都没跑）照旧印 0——那是事实。
+  if (累计.withUsage === 0 && 累计.requests > 0) return '无 token 账'
   const 命中 = 命中率(累计)
   const 思维链 = 累计.reasoningTokens === undefined ? '' : ` · 思维链 ${formatTokens(累计.reasoningTokens)}`
   return `↑${formatTokens(累计.promptTokens)} ↓${formatTokens(累计.completionTokens)} = ${formatTokens(累计.totalTokens)}`

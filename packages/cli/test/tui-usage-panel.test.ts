@@ -80,6 +80,19 @@ describe('`/cost` 面板（刀25）', () => {
     expect(找行(全有.items, '轮次')).toBe('2 轮（都有账）')
   })
 
+  /**
+   * 2026-10-23：条款③④ 在**累计行**上的落点。此前一轮都没带 usage 时累计行印 `↑0 ↓0 = 0`——
+   * 空集合求和冒充「没花 token」，而下一行的「轮次」正说着「有轮次没账」，一屏之内自相矛盾。
+   */
+  it('★ 一轮都没带 usage ⇒ 累计行**不印 `↑0 ↓0 = 0`**（这是「不知道」，不是「花了 0」）', () => {
+    const r = costItems(账({ 累计: { requests: 3, withUsage: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0 } }))
+    expect(找行(r.items, '累计 token')).toBe('无 token 账')
+    expect(找行(r.items, '轮次'), '哪几轮没账由下一行说').toContain('3 轮（其中 3 轮没带 usage')
+    // 阳性对照：真 0（一轮都没跑）照旧印 0——那时「没发生」是事实
+    const 空 = costItems(账({ 累计: { requests: 0, withUsage: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0 } }))
+    expect(找行(空.items, '累计 token')).toBe('↑0 ↓0 = 0')
+  })
+
   it('★ 当前压力：没有就不给那一行（不写 0）；有就给 core 的那一整行读数', () => {
     expect(找行(costItems(账()).items, '当前压力')).toBeUndefined()
     const r = costItems(账({
