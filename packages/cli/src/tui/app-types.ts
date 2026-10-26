@@ -158,6 +158,8 @@ export interface TuiAppProps {
    * `daluo ls` / `/resume` 的候选里就按这个名字显示。**失败如实回报**（进消息区，不静默）。
    */
   renameSession: (title: string) => Promise<{ ok: true } | { ok: false; error: string }>
+  /** 会话身份（`/feedback` 写事件用；与 `currentLogFile` 一起构成「写哪份、写给谁」）。 */
+  currentSessionId: () => string
   /**
    * 列历史会话（刀17b `/resume` 面板的候选）：**IO 在装配方**（列目录 + fold 摘要），壳只画那张表。
    * 同 `/model`：面板先开（带一句「正在列会话…」），候选回来再填。

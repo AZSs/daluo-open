@@ -427,7 +427,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     setPanel: setDialog,
     pour: (text) => setModel((m) => pushSystem(m, text)),
     currentModel: () => 选择,
-    currentLogFile: () => 会话.logFile,
+    currentLogFile: () => 会话.logFile, currentSessionId: () => 会话.sessionId,
     setCurrentModel: set选择,
     setLlmBudget: 预算.换预算,
     setSessionTitle: (title) => set会话((c) => ({ ...c, title })),

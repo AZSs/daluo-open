@@ -750,7 +750,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
       git: () => readGitFacts(cwd),
       loadModels,
       switchModel,
-      renameSession: 改会话名,
+      renameSession: 改会话名, currentSessionId: () => 当前.sessionId,
       loadSessions,
       loadAnchors,
       switchSession: 换会话,

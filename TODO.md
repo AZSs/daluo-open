@@ -35,9 +35,17 @@
   - ~~要做~~（**已做，且与原文一处不同**）：落在 `message/assistant.usage`（**可选字段**，非新 `usage/*` 事件），spec 已同步（`spec/session-event.md` 演进节）。原文拟 `{inputTokens,outputTokens,cacheReadTokens?}`，实现取 `promptTokens`/`completionTokens`/`cachedTokens`（+ 后补 `reasoningTokens`）——**与 LLM 客户端 `LlmResponse.usage` 同源**，避免全链第二套命名
   - ~~判据~~（**已兑现**）：真跑 12 轮 → 12/12 轮带 usage 落盘，`daluo usage` 可算出该 run 的 token 总量（`packages/cli/src/usage.ts`）；可选字段 ⇒ 既有日志无需迁移、fixture 仍绿
   - **仍不做**：跨 run 聚合 / 成本看板——2026-09-14 已定论「连 dsh 都没做，有真实诉求再说」，非本条遗漏（见上文 dsh 对照条目）
-- [ ] **结构化人工反馈事件**（批阅产物落进会话真相；dsh `packages/feedback` 形态）
+- [x] **结构化人工反馈事件**（批阅产物落进会话真相；dsh `packages/feedback` 形态）
   - 现状：批阅只存在于对话/我的报告里，没有可累积、可检索的载体
   - 要做：新事件类型（评级 + 分类 + 备注，log-only、不进模型历史）+ 一个 CLI 入口；判据：批阅一次后能从日志读回该条反馈
+  - **2026-10-23 复核前提并补齐最后一块**：条目说的三件里两件**早已在**——① 事件与 fold（`feedback/recorded` /
+    `feedback/retracted`、`session/feedback.ts`、`spec/message-feedback.md`）；② HTTP 端点与 Web UI 的按钮
+    （`server.ts` 的 `/feedback`、页面动作行，2026-09-17 用户实测还修过一次「点一下多一行」）。
+    **真缺口是「一个 CLI 入口」**：本仓主界面是终端，而终端里此前没法批。已补 TUI `/feedback`（刀93）：
+    `+`/`-` 给最后一条助手回复评级、其余话当会话级备注，回执点名 `seq N`；纯函数出口 + 9 条单测 +
+    1 条真 pty e2e，**变异 3/3 真红**。判据「批阅一次后能从日志读回该条反馈」＝ 单测与 e2e 都在盘上
+    fold 态里读回。**仍不做**：终端里撤回（Web UI 已有）、命令面记 `category`、`--at <seq>` 指名某条
+    ——重估条件在 `spec/message-feedback.md` 的演进节。
 - [x] **plan 提示词收敛引导**（探针 3 证据：两次 `[system 纠正]` 提醒都被忽略，模型始终不拿计划收尾）
   —— **已落（2026-10-23 复测确认，前提先更正）**。旧描述两处过时：①`PLAN_PROMPT` 早已不是「只引导大改动
   先 enter_plan_mode」——现在有三段走（理解 / 设计 / 提交）、明写「够写出计划就进第 2 段，不要为完备无限
