@@ -65,10 +65,11 @@ export interface TruthReadPath {
 }
 
 /**
- * 第一方包读真相的全部路径（**24 条 / 24 文件**，2026-10-14 第 64 批 +`G8-16`；2026-10-13 实测，探针见
+ * 第一方包读真相的全部路径（**27 条 / 27 文件**，2026-10-14 第 64 批 +`G8-16`；2026-10-13 实测，探针见
  * `.scratch/g3-38-2026-10-10/probe-truth-readers.mjs`；2026-10-16 TUI 刀16 +`cli/src/tui/tui.ts`，
  * 刀17b +`cli/src/tui/resume.ts`，刀17e +`cli/src/tui/compact.ts`，刀59 +`cli/src/tui/session.ts`
- * ——会话装配从 `tui.ts` 拆出去，那里的标题回读是一个新的读点，**拆文件不等于拆掉登记**）。
+ * ——会话装配从 `tui.ts` 拆出去，那里的标题回读是一个新的读点，**拆文件不等于拆掉登记**；
+ * 2026-10-23 TUI 刀93 +`cli/src/tui/feedback.ts`——`/feedback` 重开日志拿最新 seq 写一条元数据事件）。
  *
  * 排序：按 `file` 字典序（与检测器输出同序，便于目视对账）。
  */
@@ -128,6 +129,13 @@ export const TRUTH_READ_PATHS: readonly TruthReadPath[] = [
     policy: 'tolerate-last-line',
     notice: 'repairs-ledger',
     why: 'TUI 的 `/compact`（刀17e）重开一次会话日志写下 `compaction/summary` + 裁决留痕：末行残行容忍 + 落修复账；**不回告调用方**（同 `/model` 那条）⇒ 如实记 `repairs-ledger` 而非声称「无」。',
+  },
+  {
+    file: 'packages/cli/src/tui/feedback.ts',
+    entry: 'EventLog.restore',
+    policy: 'tolerate-last-line',
+    notice: 'repairs-ledger',
+    why: 'TUI 的 `/feedback`（刀93）写一条 log-only 元数据事件：先重开日志拿最新 seq。末行残行容忍 + 落修复账、不回告用户（同 `/compact` `/model` 那条）——这条命令的语义是「批一条」，残行不是它能修的事；写盘失败才该说出来（错误照原样进消息区）。',
   },
   {
     file: 'packages/cli/src/tui/resume.ts',

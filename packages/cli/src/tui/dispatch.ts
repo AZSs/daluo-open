@@ -63,6 +63,8 @@ export function dispatchCommand(name: string, args: string, d: DispatchDeps): vo
     case 'rewind': d.面板.rewind(args); return
     case 'compact': d.面板.compact(); return
     case 'rename': d.面板.rename(args); return
+    // `/feedback`：只落一条元数据事件，不进模型历史（`spec/message-feedback.md`）
+    case 'feedback': d.面板.feedback(args); return
     case 'theme': d.面板.theme(args); return
     case 'danger': d.面板.danger(args); return
     case 'allow-dir': d.面板.allowDir(args); return

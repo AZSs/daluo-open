@@ -1276,6 +1276,61 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
   }, 120_000)
 
   /**
+   * `/feedback`（`spec/message-feedback.md` 的命令面）：批阅产物落进会话真相，**不进模型历史**。
+   *
+   * 判据走盘（屏上回执只是顺带）：一条 `feedback/recorded` 事件、`messageSeq` 指向**最后**那条助手回复、
+   * 评级与备注原样；空参数说用法且**一个字节不落**。这是装配层唯一能证明「整条链真接上了」的地方
+   * （`tui/feedback.ts` 的纯函数判据在 `tui-feedback.test.ts`，那边测不到 deps→panels→dispatch）。
+   */
+  it('★ `/feedback`：给最后一条回复记差评 → 事件落日志（评级 + seq + 备注），空参数不落盘', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMock('text')
+    const tui = startTui(cwd, home, mock.port)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      tui.write('随便说一句')
+      await sleep(250)
+      tui.write('\r')
+      await 等回合落盘(cwd, '随便说一句', 40_000, tui)
+
+      const 源 = await 读会话目录(cwd)
+      const 文 = [...源.values()][0]!
+      const 助手seq们 = 解析事件(文).filter((e) => e.type === 'message/assistant').map((e) => e.seq!)
+      expect(助手seq们.length).toBeGreaterThan(0)
+      const 末条 = 助手seq们.at(-1)!
+
+      tui.write('/feedback - 答得不准')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('已记下差评'), 10_000, '反馈回执')
+      // 回执必须点名批的是哪一条：目标是壳替用户挑的，不写 seq 就无法确认
+      expect(tui.screen(), '回执点名 seq').toContain(`seq ${末条}`)
+
+      const 两份 = await 读会话目录(cwd)
+      const 全 = [...两份.values()].join('\n')
+      const 反馈 = 解析事件(全).filter((e) => e.type === 'feedback/recorded')
+      expect(反馈).toHaveLength(1)
+      expect(反馈[0]).toMatchObject({ rating: 'negative', messageSeq: 末条, note: '答得不准' })
+      // ★ 元数据语义：它不进模型历史（`buildMessages` 看不见）——除那条 feedback 事件外，
+      //   没有任何 `message/*` 事件带上这句备注（备注原样只活在反馈事件里）
+      expect(解析事件(全).filter((e) => (e.type === 'message/user' || e.type === 'message/assistant')
+        && JSON.stringify(e.content ?? '').includes('答得不准'))).toHaveLength(0)
+
+      // 空参数 ⇒ 用法，且不落事件
+      const 之前 = 解析事件([...(await 读会话目录(cwd)).values()].join('\n')).length
+      tui.write('/feedback')
+      await sleep(250)
+      tui.write('\r')
+      await tui.waitFor((s) => s.includes('用法：/feedback'), 5_000, '用法提示')
+      expect(解析事件([...(await 读会话目录(cwd)).values()].join('\n')).length, '空参数不写事件').toBe(之前)
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 120_000)
+
+  /**
    * 刀43：状态栏是「装不下就从尾部丢」的一行读数（`status-bar.ts` 文件头③）。46 列下
    * **上轮耗时/分支/成本** 会静默消失——如果 `/status` 里也没有，那几项等于这条命令不存在。
    * 判据落在两处：状态栏真的丢了（不是没量到），面板真的补回来了（且是同一个数）。

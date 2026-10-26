@@ -40,6 +40,8 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { name: 'cost', describe: '本会话花销：按模型拆的费用 / 累计 token / 轮次（只读面板；没配定价就只报 token）' },
   { name: 'exit', describe: '收尾退出（与空闲时按 Ctrl+C 同路）' },
   { name: 'export', args: '[路径]', describe: '把本会话转写成 Markdown 落盘（省略路径 = .daluo/exports/；不覆盖既有文件）' },
+  // 命令面（`spec/message-feedback.md`）：批阅产物落进会话真相，但**不进模型历史**、不改任何执行路径
+  { name: 'feedback', args: '<+|-|备注…>', describe: '给最后一条回复记好评/差评（+ / -），或把一句备注记在本会话上' },
   { name: 'fork', args: '[seq]', describe: '从本会话分叉出新会话并切过去（省略 seq = 整个会话；给了就截至那条）' },
   { name: 'help', describe: '键位与命令一览' },
   // 刀75：挖掘**本工作区**会话日志里反复出现的硬失败。刻意是只读面板——写回 AGENTS.md 是另一件事

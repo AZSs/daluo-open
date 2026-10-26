@@ -22,6 +22,7 @@ import { 解析复制参数, type 复制请求 } from './copy.ts'
 import { contextItems, costItems, type UsageFacts } from './usage-panel.ts'
 import { 模型值, 解模型值, sameTarget, type ModelChoice, type ModelChoices, type ModelTarget } from './models.ts'
 import type { CompactResult } from './compact.ts'
+import { recordFeedbackIn } from './feedback.ts'
 import type { 导出结果 } from './export.ts'
 import type { Theme } from './theme.ts'
 import type { 确认选项 } from './prompt.ts'
@@ -80,9 +81,11 @@ export interface PanelActionDeps<Info extends SessionFace> {
   setPanel: Dispatch<SetStateAction<DialogState | null>>
   /** 往消息区打一句（回执与错误都走它）。 */
   pour: (text: string) => void
-  /** 当前模型 / 当前会话的日志路径：**取值函数**——闭包里的常量在切过之后就是过期的。 */
+  /** 当前模型 / 当前会话的日志路径与会话身份：**取值函数**——闭包里的常量在切过之后就是过期的。 */
   currentModel: () => ModelTarget
   currentLogFile: () => string
+  /** 会话身份（`/feedback` 补 `session/created` 用；与日志路径一起构成「写哪份、写给谁」）。 */
+  currentSessionId: () => string
   /** 采纳成功之后更新壳那份镜像（模型 / 会话标题）；真相在会话日志里，这里只管显示。 */
   setCurrentModel: (choice: ModelChoice) => void
   setSessionTitle: (title: string) => void
@@ -231,6 +234,8 @@ export interface PanelActions {
   rewind: (args: string) => void
   /** `/rename <新名字>`（刀17）。 */
   rename: (args: string) => void
+  /** `/feedback <+|-|备注…>`：给最后一条回复评级，或把一句备注记在本会话上（log-only，不改执行）。 */
+  feedback: (args: string) => void
   /** `/compact`（刀17e）：压一次会话历史（能不能压由 core 的 reclaim 闸判，回执原样转述）。 */
   compact: () => void
   /** `/theme [system|dark|light]`（刀19）：不带参数开选择器，带了就直切。 */
@@ -604,6 +609,18 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
   }
 
   /**
+   * 记一条人工反馈（`/feedback <+|-|备注…>`，`spec/message-feedback.md` 的命令面）。
+   *
+   * 这一层只递「当前是哪份会话」+ 转述回执：参数解析、挑目标（最后一条助手回复）、回执文案都在
+   * `tui/feedback.ts`（纯函数 + `recordFeedbackIn`，判据在 `test/tui-feedback.test.ts`）——
+   * 壳这边再写一句「记到哪了」就是同一语义的第二份表达式。空参数也不在这儿拦（`planFeedback` 已判）。
+   */
+  const feedback = (args: string): void => {
+    void recordFeedbackIn({ logFile: deps.currentLogFile(), sessionId: deps.currentSessionId(), args })
+      .then((r) => { deps.pour(r.ok ? r.回执 : r.error) })
+  }
+
+  /**
    * `/compact`（刀17e）：把本会话历史压一次。
    *
    * **先打一行「正在压」再干活**：这一条要发一次 LLM 摘要请求（几秒级），没有这句话的话
@@ -739,5 +756,5 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
     切({ kind: 'rewind', toSeq: Number(项.value) }, '回退失败')
   }
 
-  return { openModelPanel, openSessionPanel, openRewindPanel, openThemePanel, openUsagePanel, lessons, acceptLesson, 复制, newSession, fork, rewind, rename, compact, theme, danger, allowDir, permissions, 导出, acceptModel, acceptSession, acceptRewind, acceptTheme }
+  return { openModelPanel, openSessionPanel, openRewindPanel, openThemePanel, openUsagePanel, lessons, acceptLesson, 复制, newSession, fork, rewind, rename, feedback, compact, theme, danger, allowDir, permissions, 导出, acceptModel, acceptSession, acceptRewind, acceptTheme }
 }
