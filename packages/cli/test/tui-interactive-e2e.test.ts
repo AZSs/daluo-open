@@ -158,6 +158,16 @@ interface Tui {
    * 与消息区已提交条目的 `❯ `（U+276F）不同字，不会被「上一轮已经有这行」假绿。
    */
   发命令: (text: string) => Promise<void>
+  /**
+   * 按住同一个键**直到**屏上出现目标：每次发键之后都等**真帧**确认它生效，再发下一次。
+   *
+   * 为什么不能用「写 N 次 + 每步固定 sleep」：ink 对**每个 stdin chunk 只解一次按键**
+   * （`use-input.js`），CPU 满载时多次写会被 pty 缓冲合并成一个 chunk ⇒ 键被吞；帧也会滞后，
+   * 于是「固定次数 + 固定等待」两头都不准 —— 2026-10-23 全量 5906 条时刀9 真红：30 次下键
+   * 只走到 `/export`（光标离 `/vim` 还差十行），单跑恒绿。这里改成「上一次真的生效了才发下一次」，
+   * 被吞掉的键由下一轮补上，且**一到目标就停**（候选列表滚到底会绕回开头，多按一下就越过 `/vim`）。
+   */
+  按键到: (key: string, 到达: (s: string) => boolean, label: string, 上限?: number) => Promise<void>
   kill: () => void
 }
 
@@ -231,9 +241,25 @@ function startTui(cwd: string, home: string, port: number, extraEnv: Record<stri
     await waitFor((s) => 输入区(s).includes('› ' + text), 5_000, `输入区里出现「${text}」`)
     term.write('\r')
   }
+  /**
+   * 见 `Tui.按键到` 的注释。每次一条：发键 → 等真帧确认「屏上确实变了」→ 下一轮再看目标。
+   * 那一下没生效（被合并掉）时**不抛**：下一轮会把丢掉的那个键补上。
+   */
+  const 按键到 = async (key: string, 到达: (s: string) => boolean, label: string, 上限 = 60): Promise<void> => {
+    for (let i = 0; i < 上限; i++) {
+      const 前 = 去色(末帧())
+      if (到达(前)) return
+      term.write(key)
+      try {
+        await waitFor((s) => s !== 前, 800, '按键生效')
+      } catch { /* 这一下被吞了：下一轮补 */ }
+    }
+    await waitFor(到达, 2_000, label) // 走完上限还没到：给一条带末帧的错误
+  }
   return {
     write: (d) => { term.write(d) },
     发命令,
+    按键到,
     raw: () => out,
     screen: () => 去色(末帧()),
     整屏,
@@ -590,14 +616,12 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
 
       // ★ 刀56 的另一半：**滚到底能选到最后一条**。以前这条路是不存在的（被 slice 掉的候选
       // 连游标都走不到），所以这一条判的是「以前做不到的事现在做到了」。
-      // 一写一键、且**之间要留缝**：一口气写完一串 `\x1b[B` 会被 ink 当成一个畸形键（同刀1 那条注释）。
-      // **不按固定次数**：列表在末尾绕回开头（浮层那份 `↑↓` 是循环的），按 16 次会正好回到第 1 条。
-      for (let i = 0; i < 30 && !/▸ \/vim/.test(tui.screen()); i++) { tui.write('\x1b[B'); await sleep(60) }
-      await sleep(400)
+      // 走 `按键到`：每一下都等真帧确认再生效，**一到 `/vim` 就停**——列表在末尾绕回开头，
+      // 按固定次数会正好越过它（这正是 2026-10-23 全量下刀9 红的形态）。
+      await tui.按键到('\x1b[B', (s) => /▸ \/vim/.test(s), '滚到底：字母序最后一条 `/vim` 选得到')
       expect(tui.screen(), '★ 滚到底：字母序最后一条 `/vim` 现在选得到').toMatch(/▸ \/vim/)
       expect(tui.screen(), '★ 滚起来之后上面也有读数').toMatch(/↑ 上面还有 \d+ 条/)
-      for (let i = 0; i < 30 && !/▸ \/clear/.test(tui.screen()); i++) { tui.write('\x1b[A'); await sleep(60) }
-      await sleep(400)
+      await tui.按键到('\x1b[A', (s) => /▸ \/clear/.test(s), '回到顶：第一屏那几条又回来了')
       expect(tui.screen(), '回到顶：第一屏那几条又回来了').toMatch(/▸ \/clear/)
 
       // 过滤 + 前缀命中优先（`/e` 想要 exit 而不是只是「含 e」的 clear）
@@ -753,10 +777,9 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       expect(tui.screen(), '确实翻走了').not.toContain('命令：')
 
       // ↑ 逐行回顶：提示消失、第一条回来。
-      // **一写一键、之间留 sleep**：ink 对每个 stdin data chunk 只解一次按键（`use-input.js`），
-      // 一口气写 40 个 `\x1b[A` 会被当成一个畸形键——那样测的是 ink 的解析而不是我们的滚动。
-      for (let i = 0; i < 12; i++) { tui.write('\x1b[A'); await sleep(50) }
-      await sleep(300)
+      // 走 `按键到`（每下等真帧确认再生效、到顶就停）：固定 12 次 + 固定 sleep 在满载下会被 ink
+      // 的「一个 chunk 只解一次按键」吞掉几十个百分点（见 `Tui.按键到`）。
+      await tui.按键到('\x1b[A', (s) => !s.includes('上面还有') && s.includes('命令：'), '回到顶端：上面没了')
       expect(tui.screen(), '回到顶端：上面没了').not.toContain('上面还有')
       expect(tui.screen()).toContain('命令：')
 
