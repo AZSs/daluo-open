@@ -23,7 +23,9 @@ export interface UsageReport extends UsageTotals {
   cacheDiagnostics: CacheDiagnostics
   /**
    * **风格漂移**（G4-40）：零 LLM 算出来的「回复形态」漂移（代码占比/列表/句长…）。
-   * 前半段回复当基线、后半段当现状；样本不足或没漂到阈值 ⇒ `undefined` / 无 note。
+   * **固定首 N 条回复当基线、最后 N 条当现状**（N = `BASELINE_REPLIES`，2026-09-22 自审从「前后各半」改的：
+   * 那样基线会随会话变长而移动）；样本 < 2N 或没漂到阈值 ⇒ `undefined` / 无 note。
+   * 真日志里 85 份只有 1 份够 10 条**文本**回复（其余多是纯工具调用轮）——沉默是有意的。
    */
   styleDrift?: { drift: number; note?: string; baselineReplies: number; currentReplies: number }
   /**

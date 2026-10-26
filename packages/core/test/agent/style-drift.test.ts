@@ -167,6 +167,29 @@ describe('styleDriftForEvents（从会话日志读：给人看的出口）', () 
     expect(r.note).toBeUndefined()
   })
 
+  /**
+   * 2026-10-23：**把「固定首 N」这条钉住**（此前是 0 红变异）。
+   *
+   * `spec/agent-runner.md` 自审修正之二把基线从「前后各半」改成「固定首 N」，但**没有一个判据能区分它们**：
+   * 上面三条读侧判据的会话都只有 2N 条回复，这时「前后各半」与「首 N/末 N」是同一份切片 ⇒
+   * M-BE（退回前后各半）跑下来 0 红，spec 里如实记了这件事。会话一长两者就分开了：
+   * 20 条回复时，「首 5 条」是**纯粹**的基线，而「前 10 条」已经被后来的风格稀释了一半。
+   * 判据不比阈值比**数值**（与纯函数算出的同一对数比），所以稀释会精确地把它顶红。
+   */
+  it('★ 基线是**纯粹的前 N 条**，会话再长也不被稀释（钉住「固定首 N」而不是「前后各半」）', () => {
+    const 散文N条 = Array.from({ length: BASELINE_REPLIES }, () => 中文)
+    const 代码N条 = Array.from({ length: BASELINE_REPLIES }, () => 带代码)
+    const events = [
+      ...散文N条.map((t, i) => 回复(i + 1, t)),
+      ...Array.from({ length: BASELINE_REPLIES * 3 }, (_, i) => 回复(BASELINE_REPLIES + i + 1, 带代码)),
+    ]
+    const r = styleDriftForEvents(events)!
+    const 该是 = styleDrift(styleFingerprint(散文N条), styleFingerprint(代码N条))
+    expect(该是, '前提：纯散文 vs 纯代码确实漂（否则这条判据没有分辨力）').toBeGreaterThan(STYLE_DRIFT_THRESHOLD)
+    expect(r.drift, '基线被稀释 ⇒ 这个数会变小').toBeCloseTo(该是, 6)
+    expect(r.baselineReplies).toBe(BASELINE_REPLIES)
+  })
+
   it('★ 语言切换：形态没变也要**单独说清**（不是风格漂移，别让读者去查代码）', () => {
     const 英文 = 'This is an English sentence with exactly the same shape as before.'
     const events = [
