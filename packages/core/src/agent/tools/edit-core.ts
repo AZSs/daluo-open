@@ -76,9 +76,30 @@ function 按级找行段(text: string, old_string: string): { 级: 匹配级别;
   return undefined
 }
 
+/**
+ * 「未命中」**不是**「文件变了」的情形：文件是一份 JSON（内容被转义进字符串里），而 `old_string` 是多行
+ * 自然文本。来由见 `spec/edit-tool.md` 演进（2026-10-23）：`.ipynb` 的一格代码在盘上是 `"print(x + y)\n",`
+ * ——按屏上那样写多行 `old_string` **必然**找不到，而旧文案说「文件可能已变」，那是**假话**（一个字节没变），
+ * 模型会去重读、重试同一个形状。判定只在**失败路径**上做，且给体积上限（别为一个报错去 parse 100MB）。
+ */
+function 是JSON文件(text: string): boolean {
+  if (text.length > 2 * 1024 * 1024) return false
+  const 首 = text.trimStart().charAt(0)
+  if (首 !== '{' && 首 !== '[') return false
+  try {
+    JSON.parse(text)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** 全失败时的错误文案（`G2-08` 的指路那一半）：点名最像的那一段，并把**第一处差异**摆出来。 */
 function 找不到的话(text: string, old_string: string): string {
-  const 头 = `old_string not found（文件可能已变，先 ${READ_FILE}）`
+  const 头 =
+    old_string.includes('\n') && 是JSON文件(text)
+      ? `old_string not found（**先别怀疑文件变了** —— 这个文件是 JSON：内容里的换行被转义成 \`\\n\`、多行文本按行拆成一项一项，形如 \`"print(x + y)\\n"\`，所以按屏上那样写的多行 old_string 在盘上找不到）。改法：① 先 ${READ_FILE}，**照抄盘上的形态**（引号、逗号、\`\\n\` 转义都要带上）再改；② 或只改**单行片段** —— 单行文本在 JSON 里逐字存在，能直接命中`
+      : `old_string not found（文件可能已变，先 ${READ_FILE}）`
   const 最像 = 找最像的段(text, old_string)
   if (最像 === undefined) return 头
   const 文件行 = (text.endsWith('\n') ? text.slice(0, -1) : text).split('\n')
