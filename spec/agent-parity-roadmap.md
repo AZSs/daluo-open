@@ -366,20 +366,53 @@
 > **2026-10-23 第五判**：`P1-69` 的两问（`spec/sandbox.md` 的 2026-10-23 节）—— 「分层」本仓**已是**
 > 「结构化策略 + 编译产物」形态、与上游同形；「网络独立成策略对象」上游也**没有**（`network_access` 只是 policy
 > 里的字段）⇒ 从「待人工判断」移到「已实现」，数字 **55 / 28 / 2 / 0 = 85**（`P5` 闸自洽）。
+> **2026-10-23 第六判**：「部分实现」那 28 条做一次**事实漂移**复核（方法同第五判：上游当尺子 + 逐条回到代码）。
+> 根因是同一个：**落地时只改 spec 的演进节、没回头改这张表的缺口列**，于是行里还写着早已做完的事。
+> 五条对得上号，其中 **2 条码上真做完了**（挪表）、**3 条缺口早在 spec 里裁清**（留表只改描述）：
+>
+> - `P1-04` 命令策略语言化 —— **三件全在**：① 理由随规则走 = `规则描述(rule)` 那一处共用；③ 预检 =
+>   `daluo policy check`；② 「规则自带自证」2026-10-21 已落（`PermissionRule.examples` + `permission-rules.ts`
+>   的 `校验规则自证` + `/permissions` 行上附注，判据 14 条 / **变异 7/7 真红**）。见 `spec/policy.md` 的
+>   「规则自带自证」节。⇒ 移到「已实现」。
+> - `P1-11` 只读白名单可配 —— **已落地**：`settings.ts:59` 键 / `settings-schema.ts:111` schema /
+>   `cli-shared.ts:488` 装配 / `policy.ts:114-133` 的「只加不减」/ 用例 `policy.test.ts:554`、
+>   `session-setup.test.ts:1090`。⇒ 移到「已实现」，数字 **57 / 26 / 2 / 0 = 85**（`P5` 闸自洽）。
+> - `P1-43` 路径侧 NFKC —— **早判「不做」且理由写在 `spec/policy.md` 的 2026-10-21 节**（「文件系统按字节匹配，
+>   归一后再判会指向**不同文件**）。本次独立又推到同一条：内核不做兼容归一（`／` U+FF0F 不是分隔符），
+>   `isWithinDir` 走 `canonicalize` 取的就是内核真答案；在判定**之前** NFKC 等于造出「查的名字 ≠ 真实文件」的缝。
+>   ⇒ 留表，缺口列改成「判不做（做了有害）」+ 那条重估条件。
+> - `P1-54` 工具调用级 guard —— 角色的那半**已在**：`tools/subagent.ts:48-88` 把角色白名单收窄成**真的工具集**、
+>   `runner.ts:669` 的 `registry.child()` + `restrict()`（`spec/subagent-roles.md` 的 R9）。只剩「议会席位一维」，
+>   判不做（席位没有独立白名单的消费方；议会实测 0 次，与 `P1-56` 同一组数字）。
+> - `P1-72` TUI 产品面 —— `spec/tui.md` 的 2026-10-21「产品面清单的现状核对」节逐项核过：**回溯 / 整页半页 /
+>   鼠标 / theme 都已有**（`screen.ts:120/657-671`、`app.ts:633-641` 滚轮与 `PgUp` 同源、`mouse.ts`、`/theme`），
+>   只有「插件化 sidebar」与「可配 keybind」判不做并带重估（sidebar 的落点登记在 `spec/plugin-ui.md:114`）。
+>
+> **口径写清（免得下次再搬一遍）**：`已实现` = 条目要的东西**码里都有**（缺的那件已裁清不做也不在此列）；
+> `部分实现` = **码里确实还缺一件**，哪怕那件已经判不做（缺口列写明判据与重估条件）。按这个口径，
+> `P1-43`/`P1-54`/`P1-72` 留在原表 —— 「判不做」不等于「有了」。
+> 顺带记一笔旧账：`P1-17`/`P1-69` 当初是按「缺件已裁清即已实现」挪的，比这个口径松；不回退（避免反复搬表），
+> 但说明「已实现」里含两种松紧。
+>
+> **这类漂移机器抓不住**（缺口列是散文，`P5` 只数行数与编号），办法只能是定期回代码复核：
+> 下次做的时候，把缺口列里的**每个名词各 grep 一遍**（`readOnlyPrograms`/`examples`/`scrollTop` 都是这样现形的），
+> 比通读 28 行快，也只依赖「行里写了什么名字」这一个事实。
 
-### 已实现（55 条）
+### 已实现（57 条）
 
 | 条目 | 证据 |
 |---|---|
 | P1-01 编码探测与 charset | `net/charset.ts`（由 `read-file.ts`、`grep-glob.ts`、`web-fetch.ts` 消费）；grep 的 rg 补扫见 `69fbc1f2` |
 | P1-02 edit 多级降级寻址 | `agent/tools/edit-core.ts` 的 `字符相似度` + `找最像的段`（四级寻址 + 点名「最像的是第 N-M 行」） |
 | P1-03 超时转后台 + 三段式预算 + 命令语义表 | `tools/bash.ts` 的 `已转后台`；`agent/tool-result-budget.ts`；`agent/command-semantics.ts` 的 `interpretNonZeroExit` |
+| P1-04 命令策略语言化 | `bash-rules.ts` 的 `{program, args, action}` token 规则 + deny 优先递归；理由随规则走 `规则描述(rule)`；预检 `daluo policy check`；**规则自带自证** `PermissionRule.examples` + `permission-rules.ts` 的 `校验规则自证` + `/permissions` 行上附注（`spec/policy.md` 的「规则自带自证」节，判据 14 条 / 变异 7/7） |
 | P1-05 blocklist 解析真实程序 | `agent/policy.ts` 逐段/逐层 argv 递归（`bash -c`/`xargs`/`find -exec` 内层也扫）+ `agent/bash-command-scan.ts` |
 | P1-06 审批决策缓存 | `authorization/session-grants.ts` + `policy.ts` 的会话授予（只对可会话记忆的 ask 生效） |
 | P1-07 命令前缀推导 | `bash-rules.ts` 的 `tokenizeCommand` + `team/service.ts` 的 program 级匹配 |
 | P1-08 规则遮蔽检测与拒绝熔断 | `agent/denial.ts`（计数 + `denialNudgeText` + `denialLoopActive`，3/20 两档）+ `agent/permission-rules.ts` 的 `遮蔽检测`（完全/部分遮蔽，`/permissions` 与 TUI 起手两处呈现） |
 | P1-09 Guardian 审查质量 | `agent/guardian.ts` 的 `parseStructured` + `GUARDIAN_VERDICT` 闭集 + review 走 `opts.confirm` 真问 |
 | P1-10 escalation 降档 | `agent/escalation.ts` + `authorization/ledger.ts`（撤销即回落，逐次从账本算） |
+| P1-11 只读白名单可配 | `policy.ts:114-133` 的 `SAFE_READONLY_PROGRAMS` + `只读白名单()`（**只加不减**：内置九个删不掉）；配置面全链路 `permission.readOnlyPrograms` —— 键 `settings.ts:59`、schema `settings-schema.ts:111`、装配 `cli-shared.ts:488`；用例 `policy.test.ts:554`、`session-setup.test.ts:1090` |
 | P1-12 LSP 超时如实标注 / 重启 | `lsp/manager.ts` 三态「诊断/超时/失败」+ `lsp/tools.ts` 死过一次重启一次再试 |
 | P1-14 工具两级预算 | `agent/tool-result-budget.ts` 的 `applyBatchAggregate`（A 级 50K / B 级 200K，取 `rawLen` 最大者先落盘） |
 | P1-15 续读坐标 | `tools/read-file.ts` 的 `nextOffset`/`totalLines`/`totalTokens` + 接力 hint |
@@ -427,12 +460,10 @@
 | P1-84 全自动模式硬边界 | `agent/policy.ts` 的凭据类短名单（私钥族 / 云厂商 / `.env*` / `.netrc` / `.pem`）+ 禁命令清单 |
 | P1-85 授权视图与会话级热切 | `cli/src/auth.ts`（已知对象 ∪ 账本键，含没表过态的）+ `authorization/ledger.ts` 的 `authorizationView` |
 
-### 部分实现（28 条）—— 主体在，缺这一两件
+### 部分实现（26 条）—— 主体在，缺这一两件
 
 | 条目 | 已做 | 缺 |
 |---|---|---|
-| P1-04 命令策略语言化 | `bash-rules.ts` 的 `{program, args, action}` token 规则 + deny 优先递归 | justification 随规则走、规则自带 match/not_match 单测 |
-| P1-11 只读白名单可配 | `policy.ts` 的 `SAFE_READONLY_PROGRAMS` | 「加一条不用改源码」的配置面（仍是源码里的 `Set`） |
 | P1-13 LSP 跨进程 typecheck 缓存 | `session/writer-lock.ts` + `worktree.ts` 的 realpath 归一 | 缓存本体（`typecheck-cache` 全仓零命中 ⇒ 等于新建） |
 | P1-18 工具协作式 deadline | `tool-dispatch.ts` 的 `runToolWithDeadline`（race + abort）+ `timeout-ladder.ts` 次序校验 | `TOOL_TIMEOUT` 环境作用域化（标识符零命中） |
 | P1-24 多协议适配层 | OpenAI 兼容单一协议 + `llm/probe.ts` | 第二协议（Anthropic 只在注释里作为能力位出现） |
@@ -443,12 +474,12 @@
 | P1-30 压缩尾部保留与边界 | `compaction.ts` 的 `keepMessages`/`keepTokens` 取小 + `shadowedToolCallIds` 记账 | 尾巴可寻址、`boundary-archive.ts`（无此文件） |
 | P1-39 记忆提取复用主前缀缓存 | `auto-memory.ts` 复用 run 的 llm + 传「现有记忆防重复」 | 完美 fork（注释自陈「非 forked agent」） |
 | P1-42 检索结果结构化回指 | `session/search.ts` 的 `renderHits`（`[role] file#seq — snippet`） | citation 块（仍是单行文本） |
-| P1-43 逃逸防御的 NFKC 那半 | symlink 与 `..`（`bash-escape.ts` 的 `canonicalize` + `isWithinDir`） | 路径侧 NFKC（现在只对 web_fetch 正文做，不在路径判定上） |
+| P1-43 逃逸防御的 NFKC 那半 | symlink 与 `..`（`bash-escape.ts` 的 `canonicalize` + `isWithinDir`） | 路径侧 NFKC —— **判不做，且做了有害**（内核不做兼容归一、`canonicalize` 已取内核真答案；判定前归一反而造出「查的名字 ≠ 真实文件」的缝。**理由早已写在 `spec/policy.md` 的「路径判定按真身」节末（2026-10-21）**，本次是独立复推同一个结论；重估条件也挂在那节「有人新增路径归一化时」） |
 | P1-46 检索 IDF 与时间衰减 | `search.ts` 的 ts 降序次级排序 + role 加权 | IDF **与**时间衰减 —— **两轮取证后均不做**：IDF 的契约障碍（现可解）之外还有真语料反例，衰减属产品判断。见 `spec/session-search.md` 两条演进节的重估条件 |
 | P1-49 workflow 重试/journal/resume | 失败级联 skipped + 中断如实标注 + `workflow/start\|end` 可回放 | per-node 重试、journal 缓存、精确 resume |
 | P1-50 编排预算闸 | `agent/budget.ts`（四维优雅停）+ member/并发/席位上限 | council 级聚合预算（N 席 × 多轮的总上限） |
 | P1-53 阶段间契约 | `llm/structured.ts` + `SeatContributionSchema` + `GUARDIAN_VERDICT`（单一源）+ **候选档位**（`仅整段`/`含围栏`）+ `结构化角色登记` 4 行 + 第 15 道闸 `check:structured` | **口径修正**：原「三层降级解析」描述错位——真缺陷是 council 手抄的第二份解析比共用实现**更宽**，两份答案分叉。现按角色风险面显式分档（安全闸 `仅整段`，council `含围栏`），「全文最外层 JSON」档取证后不做（fail-open） |
-| P1-54 工具调用级 guard | schema 入参校验 + 规则链 + deny 优先 | 角色（subagent/seat）白名单这一维 |
+| P1-54 工具调用级 guard | schema 入参校验 + 规则链 + deny 优先 | 角色白名单**已在**（`tools/subagent.ts:48-88` 收窄成真工具集 + `runner.ts:669` 的 `restrict()`，`spec/subagent-roles.md` R9）；只剩 seat 一维，**判不做**（席位没有独立白名单的消费方，议会实测 0 次） |
 | P1-55 确定性 host 校验 | `recheck-gate.ts`、`evidence-gate.ts`、`wave-gate.ts`、`false-green.ts`（零 LLM） | LLM 兜底与重校验闭环 |
 | P1-56 单轮 Arbiter | `council/plan.ts` 的 `aggregateCouncil`/`resolveConflictsWithRebuttals`；单轮档已是现成旋钮（`maxRounds: 1`，`council_compile_plan` 缺省就是 1） | 独立「便宜的单轮裁定点」**判不做**（`spec/council.md` 的 `G5-28` + 2026-10-23 复核节）：实测 86 份日志 / 1377 次工具调用里，**团队模式开着**的 44 份会话共 1118 次调用，议会 **0** 次、`subagent` 1 次 ⇒ 「议会太贵」这个前提没有现场；重估两档（议会真被用起来且嫌贵 ⇒ 走单轮档；需要「没有 team 的第二意见」⇒ 先看 `subagent`） |
 | P1-60 并发执行器聚合抛错 | `tool-dispatch.ts` 的 `mapWithConcurrency`（有界保序，worker 不提前抛） | 启动错峰、显式 drain（`drain` 零命中） |
@@ -456,7 +487,7 @@
 | P1-65 增量投影缝与 watermark | `event-log.ts` 的 `foldEvent` + `shared-snapshot.ts`（结构共享 + 单调 revision） | fold 侧 watermark 持久缓存 —— **实测不需要**，见下节「实测驳回」 |
 | P1-68 沙箱失败规则表达力 | 探针真跑生产 profile 并按退出码判可用（修掉「探针过、生产挂」的假可用） | 「Landlock 失败必须是退出码 125」这类声明式表达 |
 | P1-71 企业级集中配置与审计 | `settings/settings-schema.ts` + `ledger.ts` 的可审计决定（来源 + 时刻）；审计事实链已全在事件日志/账本里（`ask/requested`+`ask/answered`、`POLICY_DENY_CODE`、账本 `at`+`source`+`history`、`daluo auth ls`、`daluo log --export` 字节级导出、行级校验和） | 组织级策略层与审计**独立出口**均**判不做**（`spec/policy.md` 的 `G6-75`/`G6-36` + 2026-10-23 复核节）：缺的只是「跨会话按安全相关性过滤」这一层，而真实使用面是 86 份日志 / 4137 事件里 `ask` 仅 **3** 次、账本 **0** 条；两档各带重估条件 |
-| P1-72 TUI 产品面 | `tui/mouse.ts`（SGR 1006 + 1000h）、`tui/theme.ts`、`tui/panels.ts` | 滚动回溯本体、分页、插件化 sidebar、可配 keybind |
+| P1-72 TUI 产品面 | `tui/mouse.ts`（SGR 1006 + 1000h）、`tui/theme.ts`、`tui/panels.ts`、**滚动回溯本体已在**（`screen.ts:120/657-671` 的 `scrollTop`/`follow`/`detachedTotal` + `app.ts:633-641` 滚轮与 `PgUp` 同源 + `panel.ts` 开窗 + `body-search.ts` 消息区搜索） | 分页 / 插件化 sidebar / 可配 keybind —— **判不做**（产品层暂停；sidebar 落点登记在 `spec/plugin-ui.md:114`，keybind 的上游形状是 `src/keybindings/` 13 个文件 + `/keybindings` 命令，属新功能不是修缺口） |
 | P1-74 IDE/SDK 嵌入形态 | SDK 工厂 + 内存 session + 传输抽象分层 | ACP 与契约层（`ACP` 零命中） |
 | P1-77 就绪探针与状态恢复 | `protocol/src/client.ts` 握手前置 + `/watch` 的 `ready` 帧 + SSE `Last-Event-ID` | startup-ready 一次拉回 queue/current（重连后队列恢复） |
 
