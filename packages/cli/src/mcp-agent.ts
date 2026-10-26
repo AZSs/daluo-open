@@ -23,6 +23,7 @@ import {
 import type { IgnoredEventInfo, McpCallContext, MemoryStores, Tool } from '@daluo/core'
 // 项目规范的读取是管道件 ⇒ 走内部面（spec/sdk-surface.md）
 import { globalSettingsFile, interruptedCallsReport, loadProjectDocs } from '@daluo/core/internal'
+import { 压缩设置读数, type 压缩设置来源 } from './compact-settings.ts'
 import { pricingFromSettings } from './usage.ts'
 
 /** 工具名（只在 CLI 与测试引用——它不是 agent 面工具，故不进 core 的 names.ts）。 */
@@ -40,8 +41,11 @@ const MAX_PROMPT_CHARS = 8000
  */
 export function runAgentCompactBudget(
   env: NodeJS.ProcessEnv | Record<string, string | undefined>,
+  来源?: 压缩设置来源,
 ): ReturnType<typeof sessionCompactBudget> {
-  return sessionCompactBudget(loadLlmConfig(env).contextWindowTokens, env)
+  // **设置也要认**（`P1-29` 收官）：此前只吃 env ⇒ 用户在 `settings.json` 里设的 `compaction.*`
+  // 在这个入口静默无效（`serve` 同款缺陷，见 `compact-settings.ts` 的头注）。
+  return sessionCompactBudget(loadLlmConfig(env).contextWindowTokens, env, 压缩设置读数(来源).values)
 }
 
 export interface RunAgentDeps {
@@ -142,7 +146,8 @@ export function createRunAgentTool(deps: RunAgentDeps): Tool {
           }
         })(),
         verifyBudget: verifyBudgetFromEnv(deps.env), // 验证者预算（A2b-6）：缺省 60 轮/10 分（DALUO_VERIFY_MAX_* 可放宽）
-        compact: runAgentCompactBudget(deps.env), // 长会话压缩预算（spec/compaction.md）：窗口随客户声明缩放，不直用兜底常量
+        // 长会话压缩预算（spec/compaction.md）：窗口随客户声明缩放；**设置（含项目级 `compaction.*`）与 TUI/serve 同源**
+        compact: runAgentCompactBudget(deps.env, { cwd: deps.cwd }),
         planMode: parsePlanModeEnv(deps.env), // 计划模式档（spec/plan-mode.md 演进节）
         ...(abortSignal ? { signal: abortSignal } : {}),
         enableSubagent: true,
