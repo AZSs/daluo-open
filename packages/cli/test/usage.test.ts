@@ -89,21 +89,39 @@ describe('读侧展示：缓存命中率（prompt cache 是否生效的唯一观
       sessionId: 's1', seq: 3, ts: '2026-09-14T00:00:02.000Z', type: 'message/assistant',
       content: [{ type: 'text', text: 'b' }], usage: { promptTokens: 2000, completionTokens: 10, cachedTokens: 1960 },
     })
+    // 第三轮：稳态要 **≥2 轮**才算得出率（单样本口径见下一节，2026-10-23）
+    await log.append({
+      sessionId: 's1', seq: 4, ts: '2026-09-14T00:00:03.000Z', type: 'message/assistant',
+      content: [{ type: 'text', text: 'c' }], usage: { promptTokens: 2100, completionTokens: 10, cachedTokens: 2058 },
+    })
 
     const report = await usageForLog(file, 'diag.jsonl')
     expect(report.cacheDiagnostics).toMatchObject({
-      usageRequests: 2,
-      cacheObservations: 2,
+      usageRequests: 3,
+      cacheObservations: 3,
       coldExcluded: 1,
-      steadyObservations: 1,
+      steadyObservations: 2,
       hitRatePercent: 98,
       findings: [],
     })
 
     const text = renderUsage([report])
-    expect(text).toContain('cache 诊断：2/2 轮有缓存账')
+    expect(text).toContain('cache 诊断：3/3 轮有缓存账')
     expect(text).toContain('稳态命中 98%')
     expect(text).toContain('排除首冷 1')
+  })
+
+  it('★ 只有一轮缓存账 ⇒ 端到端不印「异常」，改印「算不出稳态命中率」（单轮不是率）', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'single.jsonl')
+    await seedLog(file, { promptTokens: 21273, completionTokens: 100, cachedTokens: 768 })
+    const report = await usageForLog(file, 'single.jsonl')
+    expect(report.cacheDiagnostics.hitRatePercent).toBeUndefined()
+    expect(report.cacheDiagnostics.onlySampleRatePercent).toBe(4)
+    const text = renderUsage([report])
+    expect(text).toContain('这一轮命中 4%')
+    expect(text).toContain('算不出稳态命中率')
+    expect(text, '旧口径会把这一行印成「异常：上下文是否频繁变化」').not.toContain('上下文是否频繁变化')
   })
 
   it('★ G1-54/55/56：断裂行带上**实测降幅**；自造的下降单列且不计进断裂总数', async () => {

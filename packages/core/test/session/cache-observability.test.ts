@@ -111,6 +111,53 @@ describe('cacheDiagnosticsForEvents', () => {
   })
 })
 
+/**
+ * 单样本不是率（2026-10-23）：`hitRatePercent` 的定义是「**稳态**命中率」，
+ * 而一轮的比值不是率 —— 首轮的低命中常常只是「前缀刚建立」（缓存按块对齐，命中几百 token）。
+ * 真日志里 85 份中有 19 份只有一轮缓存账，其中 3 份被旧口径判成「异常」并让用户去查
+ * 「上下文是否频繁变化 / 提示结构是否稳定」，那是**假警报**。
+ */
+describe('稳态命中率的最小样本量（单轮不算率）', () => {
+  it('★ 只有一轮有账 + 低命中 → 不报 low-hit-rate，单列这一轮的命中率', () => {
+    // 真日志里的形状：21273 prompt / 768 cached ⇒ 4%，旧口径直接判「异常」
+    const d = cacheDiagnosticsForEvents(events({ promptTokens: 21273, completionTokens: 100, cachedTokens: 768 }))
+    expect(d.steadyObservations).toBe(1)
+    expect(d.hitRatePercent, '一轮的比值不是「稳态」命中率').toBeUndefined()
+    expect(d.onlySampleRatePercent, '这一轮的数照样说，只是换个名字').toBe(4)
+    expect(d.findings).toContain('insufficient-steady')
+    expect(d.findings, '单轮不许判异常').not.toContain('low-hit-rate')
+    const line = formatCacheDiagnostics(d)
+    expect(line).toContain('这一轮命中 4%')
+    expect(line).toContain('算不出稳态命中率')
+    expect(line, '别让用户去查不存在的故障').not.toContain('上下文是否频繁变化')
+  })
+
+  it('★ 首冷 + 只跟了一轮 ⇒ 同样不判率（口径不许只对「只有一轮」这一种形状生效）', () => {
+    const d = cacheDiagnosticsForEvents(events(
+      { promptTokens: 1000, completionTokens: 1, cachedTokens: 0 },
+      { promptTokens: 3000, completionTokens: 1, cachedTokens: 2940 },
+    ))
+    expect(d.coldExcluded).toBe(1)
+    expect(d.steadyObservations).toBe(1)
+    expect(d.hitRatePercent).toBeUndefined()
+    expect(d.onlySampleRatePercent).toBe(98)
+    expect(d.findings).toContain('insufficient-steady')
+    expect(formatCacheDiagnostics(d)).toContain('算不出稳态命中率')
+  })
+
+  it('★ 正控：两轮稳态 ⇒ 照旧报稳态命中率、不出现「样本不足」（默认两侧都钉住）', () => {
+    const d = cacheDiagnosticsForEvents(events(
+      { promptTokens: 2000, completionTokens: 1, cachedTokens: 1900 },
+      { promptTokens: 2000, completionTokens: 1, cachedTokens: 1900 },
+    ))
+    expect(d.steadyObservations).toBe(2)
+    expect(d.hitRatePercent).toBe(95)
+    expect(d.onlySampleRatePercent, '两轮以上时单轮那一格该空着').toBeUndefined()
+    expect(d.findings).not.toContain('insufficient-steady')
+    expect(formatCacheDiagnostics(d)).toContain('稳态命中 95%')
+  })
+})
+
 describe('缓存断裂归因的读侧（G1-04）', () => {
   const 断裂 = (seq: number, extra: Record<string, unknown> = {}): SessionEvent => ({
     ...base,

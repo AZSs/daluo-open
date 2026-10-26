@@ -15,8 +15,16 @@ import { describeCacheBreak, describeCacheGap } from '../agent/cache-break.ts'
 export const CACHE_BLOCK_ALIGNMENT_TOKENS = 512
 /** 长前缀下稳态命中率低于此值才算异常。 */
 export const LOW_CACHE_HIT_RATE_PERCENT = 50
+/**
+ * 「稳态」至少要有这么多轮缓存账——**一轮的比值不是率**（2026-10-23）。
+ *
+ * 一轮的低命中常常只是「前缀刚建立」：缓存按块对齐，首轮往往只命中几百 token 的公共前缀。
+ * 旧口径用「首轮 `cachedTokens === 0` 才算冷」把它排除，可首轮真回了 768 token 时就不排了
+ * ⇒ 单样本直接判「命中率异常」，让用户去查一个不存在的故障（真日志 85 份里 3 份被这样误判）。
+ */
+export const MIN_STEADY_OBSERVATIONS = 2
 
-export type CacheDiagnosticFinding = 'no-cache-data' | 'missing-cache-data' | 'cold-only' | 'short-prefix' | 'low-hit-rate'
+export type CacheDiagnosticFinding = 'no-cache-data' | 'missing-cache-data' | 'cold-only' | 'insufficient-steady' | 'short-prefix' | 'low-hit-rate'
 
 export interface CacheDiagnostics {
   /** 有 usage 的 assistant 轮数。 */
@@ -38,8 +46,13 @@ export interface CacheDiagnostics {
   steadyPromptTokens: number
   steadyCachedTokens: number
   averageSteadyPromptTokens?: number
-  /** 稳态命中率（0–100，四舍五入）；无稳态账则 undefined（不伪装 0%）。 */
+  /** 稳态命中率（0–100，四舍五入）；稳态不足 `MIN_STEADY_OBSERVATIONS` 轮则 undefined（不伪装 0%，也不拿单轮当率）。 */
   hitRatePercent?: number
+  /**
+   * **只有一轮**缓存账时那一轮的实测命中率（0–100）。它**不是**稳态命中率——一轮的比值不是率，
+   * 而首轮的低命中通常只是「前缀刚建立」。单列这一格是为了既不丢信息、也不把一次读数说成率。
+   */
+  onlySampleRatePercent?: number
   findings: readonly CacheDiagnosticFinding[]
   checklist: readonly string[]
   /**
@@ -73,7 +86,11 @@ export function cacheDiagnosticsForEvents(events: readonly SessionEvent[]): Cach
   const steadyPromptTokens = steady.reduce((sum, u) => sum + u.promptTokens, 0)
   const steadyCachedTokens = steady.reduce((sum, u) => sum + (u.cachedTokens ?? 0), 0)
   const averageSteadyPromptTokens = steady.length > 0 ? steadyPromptTokens / steady.length : undefined
-  const hitRatePercent = steady.length > 0 && steadyPromptTokens > 0
+  // 「率」要 ≥ MIN_STEADY_OBSERVATIONS 轮才成立；只有一轮时把那一轮的数单列（口径不同 ⇒ 字段不同）。
+  const hitRatePercent = steady.length >= MIN_STEADY_OBSERVATIONS && steadyPromptTokens > 0
+    ? Math.round((steadyCachedTokens / steadyPromptTokens) * 100)
+    : undefined
+  const onlySampleRatePercent = steady.length === 1 && steadyPromptTokens > 0
     ? Math.round((steadyCachedTokens / steadyPromptTokens) * 100)
     : undefined
 
@@ -81,6 +98,7 @@ export function cacheDiagnosticsForEvents(events: readonly SessionEvent[]): Cach
   if (observations.length === 0) findings.push('no-cache-data')
   if (usages.length > observations.length) findings.push('missing-cache-data')
   if (observations.length > 0 && steady.length === 0) findings.push('cold-only')
+  if (steady.length === 1) findings.push('insufficient-steady')
   if (averageSteadyPromptTokens !== undefined && averageSteadyPromptTokens < CACHE_BLOCK_ALIGNMENT_TOKENS) findings.push('short-prefix')
   if (
     hitRatePercent !== undefined
@@ -100,6 +118,7 @@ export function cacheDiagnosticsForEvents(events: readonly SessionEvent[]): Cach
     steadyCachedTokens,
     ...(averageSteadyPromptTokens !== undefined ? { averageSteadyPromptTokens } : {}),
     ...(hitRatePercent !== undefined ? { hitRatePercent } : {}),
+    ...(onlySampleRatePercent !== undefined ? { onlySampleRatePercent } : {}),
     findings,
     checklist: CHECKLIST,
     breaks: cacheBreaksForEvents(events),
@@ -159,7 +178,15 @@ export function formatCacheDiagnostics(d: CacheDiagnostics): string {
   const unattributed = d.unattributedRequests > 0 ? `；${d.unattributedRequests} 轮无从归因` : ''
   const cold = d.coldExcluded > 0 ? `排除首冷 ${d.coldExcluded}；` : ''
   const average = `平均 prompt ${formatTokens(Math.round(d.averageSteadyPromptTokens ?? 0))} tok）`
-  const head = `cache 诊断：${d.cacheObservations}/${d.usageRequests} 轮有缓存账${missing}${unattributed}；稳态命中 ${d.hitRatePercent}%（${cold}${average}`
+  // **率与单次读数分开说**：`稳态命中 X%` 只在 ≥2 轮时出现；只有一轮时说「这一轮命中 X%」，
+  // 否则读者会把一次读数当成率，进而去查「上下文是否频繁变化」这个并不存在的问题。
+  const 命中 = d.hitRatePercent !== undefined
+    ? `稳态命中 ${d.hitRatePercent}%（${cold}${average}`
+    : d.onlySampleRatePercent !== undefined
+      ? `这一轮命中 ${d.onlySampleRatePercent}%（${cold}${average}`
+      : undefined
+  const 单样本 = d.findings.includes('insufficient-steady') ? `；只有 ${d.steadyObservations} 轮缓存账，算不出稳态命中率` : ''
+  const head = `cache 诊断：${d.cacheObservations}/${d.usageRequests} 轮有缓存账${missing}${unattributed}${命中 === undefined ? '' : `；${命中}`}${单样本}`
   if (d.findings.includes('short-prefix')) {
     return `${head}——低于 512 token 块对齐，命中率不可判`
   }

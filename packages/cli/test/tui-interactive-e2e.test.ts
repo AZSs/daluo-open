@@ -1717,23 +1717,17 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       await 二号.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '第二面板起来')
       expect(二号.raw(), '★ 重启后仍是浅色（偏好来自设置，不是进程内状态）').not.toMatch(用户绿)
       expect(二号.raw()).toMatch(降级色)
-      二号.write('/theme')
-      await sleep(250)
-      二号.write('\r')
+      await 二号.发命令('/theme')
       await 二号.waitFor((s) => s.includes('当前：浅色'), 15_000, '/theme 面板标出当前档')
       expect(二号.screen()).toContain('设置里钉的是浅色')
 
       // ── 带参数的两条路（同 `/rewind`/`/fork`：带了就不开面板）──────────────────
       二号.write('\u001b') // Esc 关面板
       await sleep(250)
-      二号.write('/theme purple')
-      await sleep(250)
-      二号.write('\r')
+      await 二号.发命令('/theme purple')
       await 二号.waitFor((s) => s.includes('用法：/theme'), 15_000, '不认识的档要说用法')
       expect(消息区(二号.screen()), '不静默落到缺省（那会把用户要的档悄悄换掉）').toContain('收到 "purple"')
-      二号.write('/theme dark')
-      await sleep(250)
-      二号.write('\r')
+      await 二号.发命令('/theme dark')
       await 二号.waitFor((s) => s.includes('主题：深色 ⇒'), 20_000, '/theme dark 直切')
       expect(消息区(二号.screen()), '带参数时**不开面板**（我就要这个，别让人再按一次 Enter）').not.toContain('过滤：')
       const 改后 = JSON.parse(await readFile(设置, 'utf8')) as { values?: Record<string, unknown> }
@@ -1849,11 +1843,11 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
         await sleep(400) // 等那一轮的外提示与读数都落下来（状态栏的金额段是最后写上的）
       }
 
-      // 面板打开时状态栏让给面板提示（`status-bar.ts` 的三段互斥）⇒ 两处要比的数得**先**取下来
-      const 状态栏金额 = /\$([\d.]+)/.exec(输入区(tui.screen()))?.[1]
+      // 面板打开时状态栏让给面板提示（`status-bar.ts` 的三段互斥）⇒ 水位得**先**取下来（后面 /context 要跟它比）。
+      // 金额不在这里定案：它是「问日志要」的读数，可能还停在前一轮的数上 ⇒ 见下面那条**收敛式**判据。
       const 状态栏水位 = /ctx (\d+)\//.exec(输入区(tui.screen()))?.[1]
-      expect(状态栏金额, '两轮跑完，状态栏要有金额段').toBeDefined()
       expect(状态栏水位, '两轮跑完，状态栏要有上下文水位段').toBeDefined()
+      expect(/\$([\d.]+)/.exec(输入区(tui.screen()))?.[1], '两轮跑完，状态栏要有金额段').toBeDefined()
 
       // ── `/cost`：费用（按模型拆）+ 累计 token + 轮次 ──────────────────────────
       await tui.发命令('/cost')
@@ -1869,11 +1863,18 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       //   此前它是 core 每轮的 `BudgetState.cost` ⇒ 两轮之后两个数会不一样，是「同一个词两个值」）
       const 面板金额 = /费用 ([\d.]+) USD/.exec(tui.screen())?.[1]
       expect(面板金额, '面板要有金额').toBeDefined()
-      expect(状态栏金额, '★ 状态栏的金额与面板合计一致（一处读数、两处显示）').toBe(面板金额)
 
       tui.write('\x1b') // Esc 关掉（只读面板）
       await sleep(300)
       expect(消息区(tui.screen()), '只读面板**不留痕**：关掉之后消息区里没有它').not.toContain('本会话费用')
+
+      // ★ 判据**收敛式**（2026-10-23 改写）：状态栏那笔是问日志要的，第二轮收尾之后它可能还停在前一轮的数上
+      //   ——全量 check 满载时真红过（面板 20 / 状态栏 10，单跑恒绿）。单帧断言在这里比的是「谁先算完」，
+      //   而「一处读数、两处显示」要的是**最终一致**：等状态栏收敛到面板合计。
+      //   旧实现（状态栏只拿每轮的 `BudgetState.cost`）收敛不到 ⇒ 这条照样超时必红（变异已验证）。
+      const 金额取 = (s: string): string | undefined => /\$([\d.]+)/.exec(输入区(s))?.[1]
+      await tui.waitFor((s) => 金额取(s) === 面板金额, 15_000, '★ 状态栏金额收敛到面板合计（一处读数、两处显示）')
+      expect(金额取(tui.screen()), '★ 状态栏的金额与面板合计一致').toBe(面板金额)
 
       // ── `/context`：窗口 / 上一轮实测 / 压缩保留窗口 ──────────────────────────
       await tui.发命令('/context')
