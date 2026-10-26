@@ -57,6 +57,15 @@ export interface SideCallTotals {
   calls: number
   /** 其中**带回 usage** 的次数——`calls !== withUsage` 说明有调用没账。 */
   withUsage: number
+  /**
+   * 其中**抛错**的次数（事件带 `error`）。
+   *
+   * **为什么与「没账」分开数**（2026-10-23）：`memory/extract` 的字段是**可选**的，于是「这次没账」
+   * 有三种完全不同的原因——①日志写这行字的时候**这个字段还不存在**（早于 `P1-39` 步一）；②provider
+   * 回了内容但没回 usage；③调用自己抛错（`error`）。只有③在日志里可判、也只有③可行动。
+   * 85 份真日志里 68 次没账：65 次是①、3 次是③——一律报成「没拿到 usage」，读的人会去查 provider。
+   */
+  errored: number
   promptTokens: number
   completionTokens: number
   totalTokens: number
@@ -68,11 +77,12 @@ export interface SideCallTotals {
 const 旁路事件 = ['memory/extract'] as const
 
 export function sumSideCalls(events: readonly SessionEvent[]): SideCallTotals {
-  const totals: SideCallTotals = { calls: 0, withUsage: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0 }
+  const totals: SideCallTotals = { calls: 0, withUsage: 0, errored: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0 }
   for (const e of events) {
     if (!(旁路事件 as readonly string[]).includes(e.type)) continue
     const usage = 'usage' in e ? e.usage : undefined
     totals.calls += 1
+    if ('error' in e && e.error !== undefined) totals.errored += 1
     if (usage === undefined) continue
     totals.withUsage += 1
     totals.promptTokens += usage.promptTokens

@@ -174,6 +174,7 @@ describe('sumSideCalls：旁路调用的 token 账（与对话账分口径）', 
     ])
     expect(s.calls, '两次旁路调用都算').toBe(2)
     expect(s.withUsage, '只有一次拿到账').toBe(1)
+    expect(s.errored, '抛错的那次单独数（与「没账」不是一件事）').toBe(1)
     expect(s.promptTokens).toBe(900)
     expect(s.completionTokens).toBe(30)
     expect(s.totalTokens, '合计 = prompt + completion（与 sumUsage 同口径）').toBe(930)
@@ -195,5 +196,19 @@ describe('sumSideCalls：旁路调用的 token 账（与对话账分口径）', 
       事件({ type: 'memory/extract', ignorable: true, admitted: [], rejected: [], usage: { promptTokens: 5, completionTokens: 5 } }),
     ])
     expect(s.cachedTokens).toBeUndefined()
+  })
+
+  /**
+   * 2026-10-23：**「没账」与「抛错」分开数**。真日志现场：85 份日志 74 次提取，`withUsage` 只有 6——
+   * 68 次没账里 65 次是**早于用量字段的老日志**（字段压根不存在）、3 次是 `error`。
+   * 原来一律报「没拿到 usage」⇒ 读的人会去查 provider，而 65 次该查的是「那条日志写的时候还没这字段」。
+   */
+  it('★ 没有 usage 且没有 error（老日志）⇒ 只进 calls、不进 errored', () => {
+    const s = sumSideCalls([
+      事件({ type: 'memory/extract', ignorable: true, admitted: ['k'], rejected: [] }),
+    ])
+    expect(s.calls).toBe(1)
+    expect(s.withUsage).toBe(0)
+    expect(s.errored, '没抛错就不许算成抛错（65/68 都是这种）').toBe(0)
   })
 })
