@@ -211,3 +211,17 @@ mock LLM 永远回同一个 tool_call（同工具同参数）+ 只有 1 个非�
   - **变异（3/3 真红）**：① 校验退回只看 `input.llm.model`（`[input.llm.model].filter(...)`）⇒ 端到端
     「fallback 无价」1 红；② `assertCostBudgetPriced` 里 `chain.filter` → `chain.slice(0, 1).filter`
     ⇒ **3 红**（端到端 + 两条纯函数）；③ `modelChainOf` 去掉去重 ⇒ `modelChain` 断言 1 红。
+- **2026-10-23（`P1-50` 的「council 聚合预算」那半）：取证后不做。**
+  - **条目要的第三层**：`P1-50` 原话是「council 一次 = N 席 × 多轮 LLM，无预算上限」。已落的是**两档**：
+    ①**席位上限**（`TeamService.seatCapacity()` 作单一来源 + `council/limits.ts` 的 `resolveCouncilSeats`
+    在**扇出之前** fail loud，见 `spec/council.md` 的席位数上限演进节）；②**每席自己的四维预算**
+    （决策 5 的成员一档：`TeamConfig.memberBudget` 注入 peer run）。缺的是把两者**再乘一次**的总上限。
+  - **量了它唯一的消费方**：85 份真会话日志（`.daluo/sessions/*.jsonl`）里 `convene_council` 的**真调用 0 次**。
+    注意别被字面命中骗了 —— `convene_council` 出现在 **44 份**日志里，但那 44 处**全部落在 `prompt/system` 事件**
+    （工具定义文本），按事件 `type` 归类即可复算；议会没被真用过 ⇒ 它的总预算没有现场。
+  - **方向性：聚合上限的信息量低于它的形状**。每席已在 `memberBudget` 之下（`maxTurns`/`maxTokens`/`maxCost`/
+    `maxDurationMs`），N 席最坏花费 = **N × 单席上限**，是装配期就能算出的数；再压一层只是把「谁被截」
+    从「某一席超预算」改写成「议会中途停」，而后者更难解释（裁决要**法定人数**，中途停等于白烧前面几席）。
+    真嫌贵时更靠得住的旋钮是 `maxRounds: 1`（`G5-28` 的单轮档，`council_compile_plan` 缺省就是 1）。
+  - **重估条件（机械）**：日志里出现**真**议会调用（判据：`convene_council` 出现在 `prompt/system` **之外**的事件里），
+    且其中至少一次被嫌贵/慢 ⇒ 那时先看单轮档够不够，再谈聚合上限。
