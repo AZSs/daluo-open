@@ -761,3 +761,44 @@ allow 一视同仁**，「解析」要么全做、要么不做。
 是可复现的。**重估条件**：出现「某个外部工具的失败只能靠签名判、而我们又必须调它」的实例 ⇒ 那时按**那一个工具**
 加适配层，每条签名配一条反例（同 `G6-06` 的触发条件）。
 
+
+---
+
+# 演进（2026-10-23）：P1-69 的两问 —— 「算不算分层」「网络算不算独立策略对象」
+
+`roadmap` 把 `P1-69` 放在「**待人工判断**」里，理由是「`buildSandboxProfile` 有 `readOnly` 档与
+`deny network*`，但 profile 是一次拼成的整块字符串 —— 算不算分层、网络算不算独立策略对象，要人定」。
+这次把两问都落到**可比对的形态**上，用上游的同一处代码当尺子（`codex-rs/protocol/src/protocol.rs`）。
+
+## 一、「分层」= 策略是**结构化对象**、profile 是**编译产物**（本仓已是这个形态）
+
+| 层 | codex | 本仓 |
+|---|---|---|
+| 策略对象 | `enum SandboxPolicy`：`ReadOnly { network_access }` / `WorkspaceWrite { writable_roots, network_access, exclude_tmpdir_env_var, exclude_slash_tmp }` / `ExternalSandbox { network_access }` / `DangerFullAccess`；另有 `WritableRoot { root, read_only_subpaths, protected_metadata_names }` 做**逐根 carve-out** | `interface SandboxOptions { readOnly, readOnlyRoots, inner, proc }`（`agent/tools/sandbox.ts`）+ `policy.ts` 的 `bashInput` 只决定**问不问** |
+| 编译产物 | `seatbelt.rs` / `bwrap.rs` / `windows_sandbox.rs` 各自把策略编译成平台原语 | `buildSandboxProfile`（SBPL 文本）/ bwrap 参数计划（`planBwrapSystemRoots` 按存在性过滤）/ 其余后端各自的 args |
+
+所以「分层」在本仓**已经成立**，只是层的名字不同：层 = 结构化策略 + 每根的只读/可写关系
+（`readOnlyRoots` 与 `WritableRoot.read_only_subpaths` 是同一件事的两种写法），编译产物 = 那段 SBPL。
+
+**为什么不把它拆成「多个可组合的策略层」**：SBPL 是**后写覆盖**的（同族规则后出现者胜，`buildSandboxProfile`
+里那条实测教训：allow workspace 必须写在 deny 之后，否则 /Users 下的工作区写全被拒）。把一条**有顺序**的
+规则表拆成若干「层」再拼回来，等于把顺序语义藏进拼装顺序里 —— 那是**更难被证伪**的形态，而今天没有任何
+消费方要「只覆盖某一层」（没有任何配置面按层暴露）。
+
+## 二、「网络算不算独立策略对象」→ **上游也不是**
+
+`codex` 的网络是 policy **里的一个字段**：`network_access: bool`（`ReadOnly`/`WorkspaceWrite`）与
+`NetworkAccess { Restricted, Enabled }`（`ExternalSandbox`）。它不是可组合的策略对象，也**没有**独立的
+「网络策略表」。真正独立成篇的是**域名白名单/代理**那一类（`G6-10`/`G6-11`/`G6-13`），本仓已判不做并带触发条件。
+
+本仓唯一真差的一块很具体：**没有 `network_access` 这个字段**（两个档都硬写 `(deny network*)` /
+`--unshare-net`）。它要不要开，不是一个形态问题，而是「要不要给出网」的产品决定 —— 那正是 `G6-13` 的触发
+条件（真出现「要按域名给出网」的现场）。**在有那个现场之前加一个恒为 false 的字段**，就是给没人用的旋钮
+铺壳（本仓明文禁止）。
+
+## 三、裁定
+
+- **分层**：形态**已在**（策略结构化 + 编译产物；顺序敏感是刻意的、有实测支撑的）。
+- **网络独立成策略对象**：**不做**（上游也不是独立对象；域名的部分随 `G6-13` 的触发条件一起做）。
+- 因此 `P1-69` 从「待人工判断」落到「已实现（口径见本节）」，`roadmap` 的待人工判断表随之清零
+  （剩一条横切说明）。
