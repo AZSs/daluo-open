@@ -156,6 +156,53 @@ describe('相似度指路（G2-08）：只指路，不替模型改', () => {
   })
 })
 
+describe('未命中的**假故障**（2026-10-23）：JSON 文件里「换行被转义」不是「文件变了」', () => {
+  /** Jupyter 自己写出来的形状：1 空格缩进、`source` 是「一行一项」。 */
+  const 笔记本 = JSON.stringify(
+    { cells: [{ cell_type: 'code', execution_count: null, metadata: {}, outputs: [], source: ['x = 1\n', 'print(x + y)\n'] }], nbformat: 4 },
+    null,
+    1,
+  ) + '\n'
+
+  it('★ `.ipynb` 形态：按屏上写的多行 old_string ⇒ 不许说「文件可能已变」，要说清转义与两条改法', () => {
+    const r = 一(笔记本, 'x = 1\nprint(x + y)', 'x = 1\nprint(x + y + 1)')
+    expect(r.ok).toBe(false)
+    const 话 = r.ok ? '' : r.message
+    // 病根：旧文案断言「文件可能已变」，而一个字节都没变 —— 模型会去重读、再用同一个形状重试
+    expect(话, '不许把形状问题说成并发/竞态').not.toContain('文件可能已变')
+    expect(话).toContain('JSON')
+    expect(话, '点名「换行被转义成 \\n」').toContain('\\n')
+    expect(话, '给出能走通的那条路：单行片段逐字存在').toContain('单行')
+  })
+
+  it('阴性：普通文本文件同样的多行未命中 ⇒ 仍是原来那句（没被泛化掉）', () => {
+    const r = 一('a\nb\nc\n', 'a\nx\nc', '...')
+    expect(r.ok).toBe(false)
+    expect(r.ok === false && r.message).toContain('文件可能已变')
+    expect(r.ok === false && r.message).not.toContain('这个文件是 JSON')
+  })
+
+  it('阴性：JSON 文件但 old_string 是单行 ⇒ 不给这段（单行本来就逐字存在，不是形状问题）', () => {
+    const r = 一(笔记本, 'print(x - y)', 'print(x + y)')
+    expect(r.ok).toBe(false)
+    expect(r.ok === false && r.message).not.toContain('这个文件是 JSON')
+  })
+
+  it('★ 真文件往返：照抄盘上 JSON 形态 ⇒ 改成功，产物仍是合法 JSON（`.ipynb` 今天就能改）', async () => {
+    const dir = tempDir()
+    const 文件 = join(dir, 'a.ipynb')
+    writeFileSync(文件, 笔记本, 'utf8')
+    const 果 = await editTool.run({
+      path: 文件,
+      old_string: '    "print(x + y)\\n"\n   ]',
+      new_string: '    "print(x + y)\\n",\n    "print(1 + 1)\\n"\n   ]',
+    })
+    expect(果.kind).toBe('success')
+    const nb = JSON.parse(readFileSync(文件, 'utf8')) as { cells: { source: string[] }[] }
+    expect(nb.cells[0]?.source).toEqual(['x = 1\n', 'print(x + y)\n', 'print(1 + 1)\n'])
+  }, 30_000)
+})
+
 describe('经由 edit 工具：降级要说给模型听', () => {
   it('★ 模型的 old_string 与文件差在行尾空白 ⇒ 改成功，且正文里**明说用了降级匹配**', async () => {
     const dir = tempDir()
