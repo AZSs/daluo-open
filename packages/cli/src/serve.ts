@@ -10,8 +10,9 @@
  */
 import type { Server } from 'node:http'
 
-import { LlmClient, loadLlmConfig, parsePlanModeEnv, sessionCompactBudget } from '@daluo/core'
+import { LlmClient, loadLlmConfig, parsePlanModeEnv, sessionCompactBudget, 项目级忽略提示 } from '@daluo/core'
 import { createDaluoServer, resolvePublicTrust, resolveServeHost, type PublicTrustPolicy } from '@daluo/server'
+import { 压缩设置读数, type 压缩设置来源 } from './compact-settings.ts'
 import { loadDotEnv, parseProfileEnv } from './cli-shared.ts'
 import { resolveLlmEnv } from './user-config.ts'
 
@@ -115,8 +116,12 @@ export interface StartServeInput {
  */
 export function serveCompactBudget(
   env: Record<string, string | undefined>,
+  来源?: 压缩设置来源,
 ): ReturnType<typeof sessionCompactBudget> {
-  return sessionCompactBudget(loadLlmConfig(env).contextWindowTokens, env)
+  // **设置也要认**（`P1-29` 收官）：此前只吃 env ⇒ 用户在 `settings.json` 里设的 `compaction.*`
+  // 在这个入口**静默无效**（TUI 早吃、serve 不吃 ⇒ 同一个旋钮两个入口表现不同，见 `compact-settings.ts`）。
+  // 给了 `cwd` 才合并项目级（白名单里的那五个 `compaction.*`），没给 = 只认用户级。
+  return sessionCompactBudget(loadLlmConfig(env).contextWindowTokens, env, 压缩设置读数(来源).values)
 }
 
 /** 起服务（测试直接用它注入 mock llm，不碰凭据链）。 */
@@ -215,8 +220,13 @@ export async function runServeCommand(input: ServeCommandInput): Promise<void> {
   const host = resolveServeHost(merged.DALUO_SERVE_HOST, trust)
   const launchToken = resolveServeToken(merged.DALUO_SERVE_TOKEN)
   const llm = new LlmClient(loadLlmConfig(merged))
-  // 压缩预算随客户声明的窗口缩放（spec/compaction.md）：所有入口（run/chat/mcp/serve）一律经 sessionCompactBudget 接线
-  const compact = serveCompactBudget(merged)
+  // 压缩预算随客户声明的窗口缩放（spec/compaction.md）：所有入口（run/chat/mcp/serve）一律经 sessionCompactBudget 接线；
+  // **设置也在这里进来**（用户级 + 项目级 `compaction.*`），与 TUI 同一份合并读（`compact-settings.ts`）。
+  const 压缩设置 = 压缩设置读数({ cwd: input.workspaceRoot })
+  // 项目级写了但不许生效的键要**说出来**（不给一句「你以为设上了、其实没生效」）——与 TUI 起手告警同一条纪律
+  const 压缩忽略 = 项目级忽略提示(压缩设置.被忽略)
+  if (压缩忽略 !== undefined) process.stderr.write(`daluo serve: ${压缩忽略}\n`)
+  const compact = serveCompactBudget(merged, { cwd: input.workspaceRoot })
 
   // `env: merged` —— 档位（DALUO_PROFILE）与凭证同一条取值链（.env < process.env < 用户配置 < 显式），
   // 与 chat/run 一致；少传它就到不了 policy，审批通道没有触发源（见 server 的 profile 选项注释）

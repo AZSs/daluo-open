@@ -14,7 +14,7 @@ import {
   type IgnoredEventInfo, type LlmConfig, type MemoryStores, type ModelDelta,
 } from '@daluo/core'
 import {
-  BASH, ensureSession, globalSettingsFile, interruptedCallsReport, loadSettingsForProject, loadSettingsSync, normalizeTheme, normalizeVim, planRevert, 项目级忽略提示, 顶层错位提示,
+  BASH, ensureSession, globalSettingsFile, interruptedCallsReport, loadSettingsSync, normalizeTheme, normalizeVim, planRevert, 项目级忽略提示, 顶层错位提示,
   mineLessons, planRevertAnchors, renameSession, saveSettings, sessionCompactBudget, setSetting, setSessionModel, stringSetting,
   toolResultFailed, 当前工作目录,
   type CloseInterruptedTurnResult, type FileStamp,
@@ -48,6 +48,7 @@ import { createPromptBridge, type PromptBridge } from './prompt.ts'
 import { buildSession, runOpts, type Session } from './session.ts'
 import { resolveTheme, THEME_CHOICES, 主题名 } from './theme.ts'
 import { 标题序列, 标题文案, 清标题序列, 完成提示序列, 进度序列 } from './terminal-osc.ts'
+import { 压缩设置读数 } from '../compact-settings.ts'
 import { cliVersion } from '../version.ts'
 
 
@@ -161,14 +162,9 @@ export async function tuiChat(argv: string[]): Promise<void> {
    * **为什么不加 env 旋钮**：一个偏好一个落点（见 `theme.ts` 文件头）。测试要注入就换 `XDG_CONFIG_HOME`。
    */
   const settingsFile = globalSettingsFile()
-  /**
-   * 压缩旋钮的设置面（`P1-29` 第二批）：**每次现读**——设置文件可能刚被手改过，
-   * 而 `/model` 换模型时本来就要重算预算，顺手把新的那一份带上（读一次文件是常数开销）。
-   */
-  const 压缩设置 = (): Record<string, unknown> =>
-    // **与装配层同一份合并读**（`spec/settings.md` 作用域缺口段）：项目级 `compaction.*` 覆盖必须
-    // 在这里也生效，否则 `/model` 重算出来的预算会与启动时那份**不一样**（同源才有「一处读数」）。
-    loadSettingsForProject(settingsFile, cwd).values
+  /** 压缩旋钮的设置面（`P1-29`）：**每次现读**（文件可能刚被手改），走 `compact-settings.ts` 那一处读法
+   *  ——`serve`/`mcp` 也吃同一份，同源才有「一处读数」。 */
+  const 压缩设置 = (): Record<string, unknown> => 压缩设置读数({ settingsFile, cwd }).values
   let 主题判定 = resolveTheme(stringSetting(loadSettingsSync(settingsFile), SETTING_UI_THEME))
   /** 列三档（面板候选）：当前是哪一档按**设置里钉的**标（不是按探出来的深浅——那两件事不一样）。 */
   const 列主题 = async (): Promise<{ items: DialogItem[]; note: string }> => {

@@ -418,6 +418,11 @@
 >
 > ⇒ 移到「已实现」（码里都有），数字 **58 / 25 / 2 / 0 = 85**（`P5` 闸自洽）。
 
+> **2026-10-23 第八判**：`P1-29` 的「`serve`/`mcp` 两入口仍只认 env」半边**落地了**（`spec/compaction.md`
+> 的「设置面三个入口同源」节）：新增 `cli/src/compact-settings.ts` 的一处读法，`serve` 与 `mcp` 也吃
+> 同一份合并读（含项目级 `compaction.*`），TUI 同步换成它；判据 7 条、**变异 3/3 真红**。
+> 条目仍留「部分实现」—— 最后一件（**压缩模型可配**）没动，数字不变 **58 / 25 / 2 / 0 = 85**。
+
 ### 已实现（58 条）
 
 | 条目 | 证据 |
@@ -489,7 +494,7 @@
 | P1-24 多协议适配层 | OpenAI 兼容单一协议 + `llm/probe.ts` | 第二协议（Anthropic 只在注释里作为能力位出现） |
 | P1-26 本地模型发现 + keyring | `listModels` / `probe.ts` 端点发现 | 本地运行时发现（ollama 等零命中）、keyring（凭据仍明文） |
 | P1-27 模型路由 + 能力卡 | `llm/env.ts` 能力位声明链（vision/charsPerToken/contextWindow） | 路由层与任务类型反推（无 `model/capability.ts`） |
-| P1-29 压缩可配面 | `compaction-policy.ts` 集中常量 + `sessionCompactBudget` 收 `设置值`：阈值/保留轮数/保留 token/**摘要来源**五件都有设置键（`compaction.*`，设置 > env > 缺省；CLI/TUI 已接）；**项目级设置覆盖**（`<cwd>/.daluo/settings.json` + `可项目级键` 白名单 12 键，默认拒绝） | 压缩模型（摘要沿用会话模型）；`serve`/`mcp` 两入口仍只认 env |
+| P1-29 压缩可配面 | `compaction-policy.ts` 集中常量 + `sessionCompactBudget` 收 `设置值`：阈值/保留轮数/保留 token/**摘要来源**五件都有设置键（`compaction.*`，设置 > env > 缺省；CLI/TUI 已接）；**项目级设置覆盖**（`<cwd>/.daluo/settings.json` + `可项目级键` 白名单 12 键，默认拒绝） | 压缩模型（摘要沿用会话模型）；~~`serve`/`mcp` 两入口仍只认 env~~ —— **2026-10-23 已收口**：`cli/src/compact-settings.ts` 一处读法，三入口同源（含项目级 `compaction.*`），判据 7 条 / 变异 3/3，见 `spec/compaction.md` 的同源节 |
 | P1-34 分项 prompt 预算与定向截断 | 两层硬上限（`context-block.ts` 每块 4000 字符、`result-budget` 的工具结果统一预算）+ 整体阈值压缩；**「量」那一格 2026-10-22 已补**（`prompt/system.toolsChars` + `measureSessionTokens` 的分项 `overhead`，屏上同时印两半） | 分项配额表 + 定向截断 —— **2026-10-23 实测驳回（形态不对）**：静态开销上界 48.9k 字符 ≈ 24k tok，占峰值 prompt **2.8%**、占百 k 级会话 21.5%（上界），而它**不可裁**（砍工具定义 = 砍能力）；可裁的只有历史，历史已有整体压缩 ⇒ 正确形态是「按需装配」（capability 机制已在），不是运行时配额。数据与重估条件见 `spec/token-meter.md` 的 `G1-36` 实测结论 |
 | P1-30 压缩尾部保留与边界 | `compaction.ts` 的 `keepMessages`/`keepTokens` 取小 + `shadowedToolCallIds` 记账 | 尾巴可寻址、`boundary-archive.ts`（无此文件） |
 | P1-39 记忆提取复用主前缀缓存 | `auto-memory.ts` 复用 run 的 llm + 传「现有记忆防重复」 | 完美 fork（注释自陈「非 forked agent」） |

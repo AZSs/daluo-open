@@ -773,9 +773,8 @@ LLM 路的事）。`P1-30` 的「尾巴可寻址」也没在本片做——它�
 ——那份副本加了字段没人跟着改，已经漂过三次。
 
 **边界（如实记）**：
-- **`daluo serve` / `daluo mcp` 只认 env**：这两个入口没有设置文件句柄（与 `permission.rules`
-  只对 CLI/TUI 生效同一条边界）。接上要另开一刀，先把 `configHome` 递进 `serveCompactBudget` /
-  `runAgentCompactBudget`。
+- ~~**`daluo serve` / `daluo mcp` 只认 env**~~：**已收口（2026-10-23，见下节）**——两个入口现在与 TUI
+  同一份合并读（`packages/cli/src/compact-settings.ts`）。
 - **压缩模型（用哪个模型写摘要）仍不可配**：摘要沿用会话模型。可配它要先回答「摘要模型的窗口
   跟谁走」「它的用量算不算进成本账」——`P1-29` 的「压缩模型」那半留在这里。
 - 设置改了**不从当前会话热生效**：下一次装配起（`/compact` 手动压缩用当前预算，不重读）。
@@ -811,3 +810,43 @@ LLM 路的事）。`P1-30` 的「尾巴可寻址」也没在本片做——它�
 
 **边界**：预警是**一发**，不是持续提醒——跨过 0.9 之后如果模型没动作，下一轮不会再说一遍
 （重复注入的代价是缓存，而「说了一遍没人听」的正确补法是压缩本身，不是复读）。
+
+## 演进：设置面 **三个入口同源**（`P1-29` 收官，2026-10-23）
+
+上一节「边界」的第一条自己写明了要开的一刀：*「`daluo serve` / `daluo mcp` 只认 env……接上要另开一刀，
+先把 `configHome` 递进 `serveCompactBudget` / `runAgentCompactBudget`」*。这一刀就是它。
+
+**缺陷对象（先取证再动手）**：同一个 `compaction.keepMessages`，TUI 认、`daluo serve` 不认
+（`serve.ts` 的 `serveCompactBudget` 装配体是 `sessionCompactBudget(window, env)`，两参），
+`mcp-agent.ts` 的 `runAgentCompactBudget` 同款。后果不是「少一个功能」，而是**最难查的那类现场**：
+用户在 `settings.json` 里设了值、在 TUI 里看见阈值变了、换个入口跑就变回去，**且没有任何一处说出来**
+——正是 `settings-schema.ts` 头注点名的「键设了但读方没读 ⇒ 用户以为设上了」。
+
+**落法（一处决定，三个入口共用）**：新增 `packages/cli/src/compact-settings.ts` 的
+`压缩设置读数({ settingsFile?, cwd? })` → `{ values, 被忽略 }`。
+
+- **递的是「文件句柄 + cwd」，不是 `configHome`**（上一节那句话的写法在这里被推翻，如实记）：
+  `serve` / `mcp` 都跑在 CLI 进程里，`globalSettingsFile()` 直接可用；真正需要注入的是**测试**
+  （否则判据会读开发机的真设置，`P1-11` 那次假绿就是同类）。于是 `settingsFile` 是可注入的缺省值。
+- **给了 `cwd` 才合并项目级**（`serve` 用 `--workspace-root`、`mcp` 用 `deps.cwd`）；没给 = 只认用户级。
+  这不是降级：项目级文件不存在时结果一样，而 `--cwd` 缺省时工作区根由服务端按设置决定（那时确实算不出）。
+- **`serve` 启动时把「项目级被忽略的键」打到 stderr**（复用 core 的 `项目级忽略提示`，与 TUI 起手
+  `bootNotices` 同一条纪律）：安全面键被项目级写、又不许生效，不说是最坑的。
+- **TUI 也换成它**：`tui.ts` 原来内联 `loadSettingsForProject(settingsFile, cwd).values`，现在改成
+  同一个函数 —— 「同源」的判据才立得住（否则三处各抄一次，漂是时间问题）。
+
+**判据（`packages/cli/test/compact-settings.test.ts`，7 条）**：用户级读得到 / 文件不存在给空（不抛）/
+项目级白名单键生效且安全面键进「被忽略」/ ★ `serve` 认设置且**设置压过 env** / 项目级在 `serve` 生效、
+不给 `cwd` 够不着 / 阴性：无设置时返回面**全字段**与只吃 env 逐字一致 / `mcp` 入口同款 + 非法值 fail loud
+（错误消息点设置键）。
+
+**变异 3/3 真红**：① `serveCompactBudget` 回到只吃 env ⇒ 2 条红；② `压缩设置读数` 忽略 `cwd`
+（只认用户级）⇒ 3 条红；③ 顺序反了（env 压过设置）⇒ ★ 那条红。
+
+**边界（如实记）**：
+
+- **调用点「有没有把 cwd 递进去」没有机械判据**（要起真 serve / 真 MCP 会话）。缓解是两件事：
+  缺省行为（只读用户级）**不会错到有害**，只是项目级覆盖够不着；`serveCompactBudget` /
+  `runAgentCompactBudget` 本身是被判据直接调的纯函数，函数内的三件事（读、合并、优先级）都钉住了。
+- **压缩模型（用哪个模型写摘要）仍不可配**：`P1-29` 的最后一件，不变。
+- 设置改了**仍不从当前会话热生效**（下一次装配起），不变。
