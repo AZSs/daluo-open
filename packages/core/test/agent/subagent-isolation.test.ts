@@ -247,8 +247,8 @@ describe('★ 后台子代理的 worktree 隔离（G5-07 异步那半）', () =>
     const r = await tool.run({ task: '后台写文件', isolation: 'worktree', run_in_background: true })
     const 路径 = String(r.kind === 'success' ? r.output : '').match(/\[隔离工作树[:：]([^\]]+)\]/)?.[1]
     expect(路径).toBeDefined()
-    // 等它跑完
-    await new Promise((res) => setTimeout(res, 200))
+    // 等它跑完：**轮询**而不是固定 sleep —— 全量满载时 200ms 不够，这条假红过一次（判据本身没变）
+    for (let i = 0; i < 250 && !(await exists(join(路径!, 'bg.txt'))); i += 1) await new Promise((res) => setTimeout(res, 20))
     expect(await exists(join(路径!, 'bg.txt')), '后台产出还在').toBe(true)
     expect(await readFile(join(路径!, 'bg.txt'), 'utf8')).toContain('bg')
   })

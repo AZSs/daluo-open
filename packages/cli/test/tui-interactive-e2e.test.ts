@@ -670,18 +670,14 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       expect(消息区(tui.screen()), '斜杠文本没被当成 prompt').not.toContain('❯ /help')
 
       // 未知命令：出声，且仍不发请求
-      tui.write('/nope')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('/nope')
       await tui.waitFor((s) => s.includes('没有 /nope 这条命令'), 5_000, '未知命令报错')
       expect(await 请求数()).toBe(0)
 
       // `/status` 在刀16 起是**只读面板**（临时读数，关掉不留痕）：会话与事件日志落点都在里面。
       // 等的是**面板标题**（`会话状态`）而不是 `（只读面板）`：后者也出现在补全面板那一行里
       // ——拿它当条件会在按 Enter **之前**就满足（本轮实测踩到）。
-      tui.write('/status')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('/status')
       await tui.waitFor((s) => s.includes('会话状态') && s.includes('日志'), 5_000, '/status 面板')
       // 面板现在画在**框**里（刀18），框宽受限 ⇒ 长日志路径会在框内折行，续行前面顶着上一行右边框、
       // 本行左边框与补位空格（实测折出来是 `.daluo/se││ssions/s-…`）。所以判据要把**换行、所有空白、
@@ -695,9 +691,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       expect(tui.screen(), '关掉后面板不在屏上').not.toContain('会话状态')
 
       // `/clear` 只清屏上条目——会话日志（真相）仍在盘上
-      tui.write('/clear')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('/clear')
       await sleep(600)
       expect(tui.screen(), '清屏后旧条目不在屏上').not.toContain('命令：')
       expect(await 请求数()).toBe(0)
@@ -826,9 +820,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       // 后面「Enter 是采纳还是提交」才有一个不被自家历史污染的判据——若按**请求数**判，
       // 会混进每轮之后那次**异步**的记忆提取调用（它在回合收尾后才落地，本用例第一次就是这么飘的：
       // 同一份代码快照拿到 3、收尾变 4）。看屏比看请求数稳，也不需要再读 mock 的记录。
-      tui.write('/clear')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('/clear')
       await sleep(800)
       // 判「屏上一条 user 条目都没有」，不能拿输入区那个标记当条件——它**恒在**
       // （刀48 起输入区首行是 `› `，历史行是 `❯ `），那样判永远为真。按**那两句的文本**判才有区分度。
@@ -898,9 +890,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
     const tui = startTui(cwd, home, mock.port)
     try {
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
-      tui.write('跑一条长输出')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('跑一条长输出')
 
       // 折着：**头 2 行 + 尾 3 行**（刀91）。正文第 1 行是 `[耗时 …]`（G2-63 的耗时头，与日志同一份
       // 文本）⇒ 头 = 耗时行 + LINE-1，尾 = LINE-10..12，中段 LINE-2..9 折成一行读数。
@@ -967,9 +957,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       expect(tui.screen(), '还没跑过一轮：上轮耗时不出现').not.toContain('上轮')
       expect(tui.screen(), '没跑过就没花钱，成本段也不该凭空是 $0').not.toMatch(/\$\d/)
 
-      tui.write('你好')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('你好')
       await tui.waitFor((s) => s.includes('干完了。'), 30_000, '回合收尾')
       // 水位 = **最后一次请求**实测的 prompt（mock 固定 5；这一轮只有一次请求 ⇒ 两种口径同值）/
       // 声明的窗口（缺省 128k）。**「累加」与「水位」是不是一个数，靠下面刀50 那条分**——这条只钉
@@ -1047,9 +1035,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
     const tui = startTui(cwd, home, mock.port)
     try {
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
-      tui.write('想一下')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('想一下')
 
       // 折着：**头 1 行 + 尾 2 行**（刀91 的头少尾多），中段 THINK-2..4 折成一行读数；
       // 且**如实报出还剩 3 行**。判据落在中段上（末行刀91 之后折叠态就看得见）。
@@ -1139,9 +1125,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       await tui.waitFor((s) => s.includes('strong-9') && s.includes('空闲'), 5_000, '状态栏换模型')
 
       // ★ 硬判据一：下一轮请求**真的**打到新模型（看真发出去的 body，不看返回值、不看屏）
-      tui.write('再问一句')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('再问一句')
       await tui.waitFor((s) => (s.match(/干完了。/g) ?? []).length >= 2, 30_000, '第二轮收尾')
       await sleep(800)
       const 请求 = await 请求们()
@@ -1193,15 +1177,17 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       await tui.waitFor((s) => s.includes('甲家/m'), 8_000, '★ 状态栏写明「哪家/哪个模型」')
       await tui.发命令('先来一轮')
       await tui.waitFor((s) => s.includes('干完了。'), 30_000, '首轮收尾')
-      // 首轮本身是**两条**请求（主循环那条带 tools，收尾时 autoExtract 那条不带）——
-      // 所以这里量的是「切家之后有没有新请求漏打到旧家」，不是「旧家总共只许有一条」。
-      const 切家前 = (await 收到(rec1)).length
-      expect(切家前, '首轮主循环 + 收尾各一条').toBeGreaterThan(0)
-      expect((await 收到(rec1)).at(-1)?.model, '首轮打的是甲家').toBe('m')
       // **不能拿 `干完了。` 当状态栏的同步点**：那是正文流出来的那一刻，回合还没收尾，`ctx` 要等收尾才落到状态栏。
       // 第一版是直接 `tui.screen()` 快照断言，单跑永远绿、全量跑的负载下红过（读到 `运行中`、`↑0 ↓0 tok`）。
       await tui.waitFor((s) => /ctx [\d.]+k?\/1\.0M/.test(s), 10_000, '★ 状态栏分母是甲家声明的 1M')
       expect(await 收到(rec2), '别家一条都还没收到').toHaveLength(0)
+      // 首轮本身是**两条**请求（主循环那条带 tools，收尾时 autoExtract 那条不带）——
+      // 所以这里量的是「切家之后有没有新请求漏打到旧家」，不是「旧家总共只许有一条」。
+      // **基线必须在「首轮真收尾」之后取**（= 上面 ctx 那条同步点）：派生请求是收尾之后才发的，
+      // 在 `干完了。` 那一刻取基线，它稍后落到甲家就会被判成「切走后又漏了一条」（满载下真红过一次）。
+      const 切家前 = (await 收到(rec1)).length
+      expect(切家前, '首轮主循环 + 收尾的派生请求，至少一条').toBeGreaterThan(0)
+      expect((await 收到(rec1)).at(-1)?.model, '首轮打的是甲家').toBe('m')
 
       // 开面板：两条候选各自**带着供应商名**（同名不同家靠它分辨）
       await tui.发命令('/model')
@@ -1217,9 +1203,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       await tui.waitFor((s) => s.includes('乙家/strong-9'), 5_000, '★ 状态栏换成另一家')
 
       // ★ 硬判据：下一轮请求**真的**发到乙家的端点（看两家各自收到的 body，不看返回值、不看屏）
-      tui.write('再问一句')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('再问一句')
       await tui.waitFor((s) => (s.match(/干完了。/g) ?? []).length >= 2, 30_000, '第二轮收尾')
       await sleep(800)
       expect((await 收到(rec2)).at(-1)?.model, '第二轮打到乙家、用的是乙家的模型').toBe('strong-9')
@@ -1256,18 +1240,14 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
 
       // 先证明「没名字就不占一行」：这一拍日志还不存在，面板里不该有「标题」
-      tui.write('/status')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('/status')
       await tui.waitFor((s) => s.includes('会话状态'), 5_000, '/status 面板')
       expect(tui.screen(), '还没起名 ⇒ 不画「标题」这一行（也不写「未命名」）').not.toContain('标题')
       tui.write('\x1b') // 关面板
       await sleep(400)
 
       // 空日志直接改名：**这是最容易假故障的一条路**（没有会话身份就写不下事件）
-      tui.write('/rename 修好了缓存失效')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('/rename 修好了缓存失效')
       await tui.waitFor((s) => s.includes('已把本会话命名为'), 10_000, '改名回执')
       expect(tui.screen(), '回执里带新名字').toContain('修好了缓存失效')
 
@@ -1280,9 +1260,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
         .toMatchObject({ sessionId: created.sessionId })
 
       // 改完之后 `/status` 多一行「标题」，值就是刚起的那个
-      tui.write('/status')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('/status')
       await tui.waitFor((s) => s.includes('标题'), 5_000, '标题行')
       expect(tui.screen()).toContain('修好了缓存失效')
       tui.write('\x1b')
@@ -1290,9 +1268,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
 
       // 不带参数 ⇒ 说用法（不静默、也不写事件）
       const 之前 = await 读日志()
-      tui.write('/rename')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('/rename')
       await tui.waitFor((s) => s.includes('用法：/rename'), 5_000, '用法提示')
       expect(await 读日志(), '没带名字就不该写事件').toBe(之前)
     } finally {
@@ -1315,9 +1291,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
     const tui = startTui(cwd, home, mock.port)
     try {
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
-      tui.write('随便说一句')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('随便说一句')
       await 等回合落盘(cwd, '随便说一句', 40_000, tui)
 
       const 源 = await 读会话目录(cwd)
@@ -1326,9 +1300,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       expect(助手seq们.length).toBeGreaterThan(0)
       const 末条 = 助手seq们.at(-1)!
 
-      tui.write('/feedback - 答得不准')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('/feedback - 答得不准')
       await tui.waitFor((s) => s.includes('已记下差评'), 10_000, '反馈回执')
       // 回执必须点名批的是哪一条：目标是壳替用户挑的，不写 seq 就无法确认
       expect(tui.screen(), '回执点名 seq').toContain(`seq ${末条}`)
@@ -1345,9 +1317,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
 
       // 空参数 ⇒ 用法，且不落事件
       const 之前 = 解析事件([...(await 读会话目录(cwd)).values()].join('\n')).length
-      tui.write('/feedback')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('/feedback')
       await tui.waitFor((s) => s.includes('用法：/feedback'), 5_000, '用法提示')
       expect(解析事件([...(await 读会话目录(cwd)).values()].join('\n')).length, '空参数不写事件').toBe(之前)
     } finally {
@@ -1402,24 +1372,18 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
 
       // ── 第一段会话（甲）────────────────────────────────────────────────
-      tui.write('第一句：会话甲')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('第一句：会话甲')
       await tui.waitFor((s) => s.includes('干完了。'), 25_000, '甲的回答')
       expect((await 读会话目录(cwd)).size, '开局只有一份日志').toBe(1)
 
       // ── `/new`：身份换掉、屏上那些条目属于另一个会话 ⇒ 整块换掉 ────────
-      tui.write('/new')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('/new')
       await tui.waitFor((s) => s.includes('已开新会话'), 10_000, '/new 回执')
       expect(消息区(tui.screen()), '★ 换会话要把上一个会话的条目从屏上拿掉（混在一起就分不清哪句是哪个会话里说的）')
         .not.toContain('第一句：会话甲')
 
       // 新会话说一句：**日志要另起一份**（这是「真的换了会话」而不是「清了屏」的硬判据）
-      tui.write('第二句：会话乙')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('第二句：会话乙')
       await tui.waitFor((s) => s.includes('干完了。'), 25_000, '乙的回答')
       const 两份 = await 读会话目录(cwd)
       expect(两份.size, '★ `/new` 之后是新的一份日志').toBe(2)
@@ -1427,9 +1391,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       expect(乙, '第二句落在新那份日志里').toBeDefined()
 
       // ── `/resume`：候选表里**当前会话标着「当前」**，往下走一项才到甲 ────
-      tui.write('/resume')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('/resume')
       // 候选是**异步**列出来的（要 fold 每个日志）⇒ 必须等**列表填好**再判内容：只等面板标题会在
       // 「正在列会话…」那一帧上就过（本轮第一版就是这么写错的，帧里只有一句「（无匹配）」）。
       // 排序是 lastActive desc ⇒ 第一项就是刚在用的乙（标着「当前」），第二项才是甲。
@@ -1443,9 +1405,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       expect(消息区(tui.screen()), '别的会话说的话不在这份历史里').not.toContain('第二句：会话乙')
 
       // ── 切回去之后，输入**写进甲那份日志**（「切会话」生效与否的硬判据）────
-      tui.write('第三句：还在会话甲')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('第三句：还在会话甲')
       const 收尾 = await 等落盘(cwd, '第三句：还在会话甲', 25_000)
       expect(收尾.size, '切回去不该新开第三份日志').toBe(2)
       const 甲 = [...收尾.entries()].find(([, 文]) => 文.includes('第一句：会话甲'))
@@ -1468,9 +1428,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
 
       // 实机原样：用户想 resume，敲了 `/r` 就回车（输入时的补全列表在回车那一刻已经关了，
       // 所以「其实有三条以 r 开头的命令」这件事只能由**回车之后**的那句话说出来）。
-      tui.write('/r')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('/r')
       // 等**提交之后**那句话，别等 `/rename`：补全列表里本来就有 `/rename`，
       // 在列表还开着的那一帧上断言等于什么都没判（本刀第一版就这么假绿过）。
       await tui.waitFor((s) => s.includes('不是一条完整命令'), 10_000, '歧义提示')
@@ -1484,9 +1442,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       expect(屏, '要告诉人怎么往下走（再打几个字 / Tab）').toMatch(/再打几个字|Tab/)
 
       // 唯一前缀：`/res` 只可能指向 `/resume` ⇒ 直接当它就是 resume（不是再报一次错）
-      tui.write('/res')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('/res')
       await tui.waitFor((s) => s.includes('切换会话'), 15_000, '前缀解析到 /resume 面板')
       // 临时目录里没有历史会话 ⇒ 面板必须解释「为什么空」（空面板等于「按了没反应」）
       await tui.waitFor((s) => s.includes('还没有历史会话'), 15_000, '空面板的说明')
@@ -1506,9 +1462,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
 
       // 源会话（甲）：说一句，留下历史
-      tui.write('第一句：分叉源')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('第一句：分叉源')
       await tui.waitFor((s) => s.includes('干完了。'), 25_000, '甲的回答')
       const 源 = await 读会话目录(cwd)
       expect(源.size, '开局只有一份日志').toBe(1)
@@ -1517,9 +1471,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       const 源原文 = await 等日志静下来(cwd, 源名)
 
       // ── `/fork`：新日志 + 切过去 + 把前缀铺回屏上 ─────────────────────
-      tui.write('/fork')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('/fork')
       await tui.waitFor((s) => s.includes('已从上一个会话分叉出'), 15_000, '/fork 回执')
       expect(消息区(tui.screen()), '★ 分叉出来的会话要把源的历史铺回屏上（它本来就是那份前缀）')
         .toContain('❯ 第一句：分叉源')
@@ -1530,9 +1482,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       expect(去掉派生(两份.get(源名) ?? ''), '★ 分叉是只读源：源会话一个字不改（后台派生事件除外）').toBe(去掉派生(源原文))
 
       // 在分叉出来的会话里说话：**落进新那份**（这是「真换了身份」而不是「重放了屏」的硬判据）
-      tui.write('第二句：分叉后')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('第二句：分叉后')
       const 收尾 = await 等落盘(cwd, '第二句：分叉后', 25_000)
       expect(收尾.size, '分叉不会每轮再造一份').toBe(2)
       const 新 = [...收尾.entries()].find(([f]) => f !== 源名)
@@ -1541,9 +1491,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       expect(收尾.get(源名), '★ 源会话仍然一个字不改（连新那句都不该进去）').toBe(源原文)
 
       // 参数不是整数 ⇒ 说用法、不静默当「整个会话」（否则悄悄把用户要的语义换掉）
-      tui.write('/fork abc')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('/fork abc')
       await tui.waitFor((s) => s.includes('用法：/fork'), 5_000, '/fork 参数提示')
       expect((await 读会话目录(cwd)).size, '说用法时不该落任何新日志').toBe(2)
     } finally {
@@ -1562,13 +1510,9 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
 
       // 源会话：说两句话。每轮都等**盘上**落定再往下走——回合中 `submit` 直接返回，写命令等于没写
       // （判据为什么不能走屏，见 `等回合落盘` 的注释：本轮在「运行中那一帧采样不到」上踩了两次）。
-      tui.write('第一句：回退源')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('第一句：回退源')
       await 等回合落盘(cwd, '第一句：回退源', 25_000, tui)
-      tui.write('第二句：回退源')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('第二句：回退源')
       const 源 = await 等回合落盘(cwd, '第二句：回退源', 25_000, tui)
       expect(源.size, '开局只有一份日志').toBe(1)
       const 源名 = [...源.keys()][0]!
@@ -1579,9 +1523,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       const 目标 = 一句!.seq!
 
       // ── 不带参数：开锚点选择器（「回哪一刻」用数字问不出来，得把「那一刻说了什么」摆出来）──
-      tui.write('/rewind')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('/rewind')
       await tui.waitFor((s) => s.includes('回退到哪一刻') && s.includes('你说：第一句：回退源'), 20_000, '/rewind 锚点列表')
       expect(tui.screen(), '说明列答「真回退时文件侧会怎样」——这是选锚点时唯一要权衡的').toContain('文件不动')
       tui.write('\x1b') // Esc：关面板，什么都不落
@@ -1611,16 +1553,12 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       expect(出生?.sessionId, '新会话的身份 = 新文件名（不撞源）').toBe(新名.replace(/\.jsonl$/, ''))
 
       // 参数不是整数 ⇒ 说用法、不静默当「回退到某处」（猜一个 seq 会退到用户没要的地方）
-      tui.write('/rewind abc')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('/rewind abc')
       await tui.waitFor((s) => s.includes('用法：/rewind'), 8_000, '/rewind 参数提示')
       expect((await 读会话目录(cwd)).size, '说用法时不该落任何新日志').toBe(2)
 
       // 回退之后这句写进**新那份**日志（这是「真换了会话」而不是「重放了屏」的硬判据）
-      tui.write('第三句：回退后')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('第三句：回退后')
       const 收尾 = await 等回合落盘(cwd, '第三句：回退后', 25_000, tui)
       expect(收尾.size, '回退不会每轮再造一份').toBe(2)
       expect(收尾.get(新名), '★ 回退之后的话写进新那份日志').toContain('第三句：回退后')
@@ -1662,9 +1600,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       tui.write('\r')
       await 等回合落盘(cwd, '第一轮', 90_000, tui)
       // 第二轮：紧接着的一句话（让「保留最近 3 条」之外真的存在一条可折的巨长消息）
-      tui.write('第二轮：小问题')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('第二轮：小问题')
       const 一份 = await 等回合落盘(cwd, '第二轮：小问题', 90_000, tui)
       expect(一份.size, '开局只有一份日志').toBe(1)
       const 名 = [...一份.keys()][0]!
@@ -1672,9 +1608,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       await 等日志静下来(cwd, 名)
 
       // ── `/compact` ────────────────────────────────────────────────────
-      tui.write('/compact')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('/compact')
       await tui.waitFor((s) => s.includes('正在压缩会话历史'), 10_000, '/compact 起手（要发一次摘要请求）')
       await tui.waitFor((s) => s.includes('已压缩'), 30_000, '/compact 回执')
       expect(tui.screen(), '★ 必须说清压的是「发给模型的历史」，不是你说过的话').toContain('屏上的对话与原始事件都没动')
@@ -1704,9 +1638,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
 
       // ── ★ 硬判据：下一轮真发出去的请求里，那 12k 字符**没了** ────────────
       // 三处各有各的事实：屏上（对话不动）、日志里（事件不动）、**请求体里**（真变了）。
-      tui.write('第三轮：压完了')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('第三轮：压完了')
       await 等回合落盘(cwd, '第三轮：压完了', 90_000, tui)
       // 「这一轮落了盘」≠「这一轮的请求已到 mock」：要判请求体就得等请求体真到（见 `等请求` 的注释）。
       const 请求体 = await 等请求(rec, '第三轮：压完了', 20_000)
@@ -1745,9 +1677,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       expect(tui.raw()).toMatch(分隔灰)
 
       // ── 面板三档 + 判定依据（依据要能让人自己复核，不是一句「按终端」）──────────
-      tui.write('/theme')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('/theme')
       await tui.waitFor((s) => s.includes('当前：跟随终端'), 15_000, '/theme 面板')
       for (const 名 of ['跟随终端', '深色', '浅色']) expect(tui.screen()).toContain(名)
       expect(tui.screen(), '探不到就要说出来（不假装那是「跟随终端」的结果）').toContain('没读到 COLORFGBG')
@@ -1825,9 +1755,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       expect(输入区(tui.screen()), '起手没开 vim ⇒ 状态栏不该有模式字样').not.toContain('-- 插入 --')
 
       // ── 开：先写设置再换屏（两条都要验：屏上是「现在」，盘上是「下次启动」）─────────
-      tui.write('/vim on')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('/vim on')
       await tui.waitFor((s) => s.includes('vim 模式：开'), 15_000, '/vim 回执')
       expect(消息区(tui.screen()), '回执要说清写去了哪个文件').toContain('.config/daluo/settings.json')
       expect(输入区(tui.screen()), '★ 开了就在状态栏看得见当前档').toContain('-- 插入 --')
@@ -1928,9 +1856,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       expect(状态栏水位, '两轮跑完，状态栏要有上下文水位段').toBeDefined()
 
       // ── `/cost`：费用（按模型拆）+ 累计 token + 轮次 ──────────────────────────
-      tui.write('/cost')
-      await sleep(300)
-      tui.write('\r')
+      await tui.发命令('/cost')
       // 同步点必须取**面板那一行本身**：补全列表里那行 describe（「本会话花销：…」）也含这些字，
       // 光等一个词会在「菜单刚弹出、命令还没跑」的那一帧就满足（刀25 第一版就是这么假绿的）。
       await tui.waitFor((s) => /↑\d+ ↓\d+ = \d+/.test(s), 15_000, '/cost 面板填上账')
@@ -1950,9 +1876,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       expect(消息区(tui.screen()), '只读面板**不留痕**：关掉之后消息区里没有它').not.toContain('本会话费用')
 
       // ── `/context`：窗口 / 上一轮实测 / 压缩保留窗口 ──────────────────────────
-      tui.write('/context')
-      await sleep(300)
-      tui.write('\r')
+      await tui.发命令('/context')
       await tui.waitFor((s) => /最近 \d+ 条 \/ [\d.]+k token/.test(s), 15_000, '/context 面板填上读数')
       expect(tui.screen()).toContain('窗口')
       expect(tui.screen(), '窗口来自配置声明（缺省 128k）').toContain('128k')
@@ -2004,18 +1928,14 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
     const tui = startTui(cwd, home, mock.port)
     try {
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
-      tui.write('导出用的一句话')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('导出用的一句话')
       await tui.waitFor((s) => s.includes('干完了。'), 30_000, '回合收尾')
       // 收尾之后还有 `memory/extract` 那类尾巴事件会往日志里再补几条 ⇒ 等它静下来再导出，
       // 否则「文件内容 == 那一刻的日志」这条断言会随机器快慢飘（同刀17e 的教训）
       await sleep(800)
 
       // 相对路径按 cwd 解析（用户给路径时的直觉）；文件名由测试给，避免跟时间戳较劲
-      tui.write('/export 导出.md')
-      await sleep(300)
-      tui.write('\r')
+      await tui.发命令('/export 导出.md')
       await tui.waitFor((s) => s.includes('已导出本会话'), 15_000, '/export 回执')
       const 路径 = join(cwd, '导出.md')
       expect(tui.screen(), '回执里要给**绝对路径**（不然用户不知道去哪找）').toContain(路径)
@@ -2030,16 +1950,12 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       expect(首次, '头部有会话事实（日志落点）').toContain('- 日志：`')
 
       // ★ 硬判据：同一条命令再来一次 ⇒ **拒绝 + 那个文件一字不改**（覆盖别人的文件不可逆）
-      tui.write('/export 导出.md')
-      await sleep(300)
-      tui.write('\r')
+      await tui.发命令('/export 导出.md')
       await tui.waitFor((s) => s.includes('已经存在'), 15_000, '重复导出被拒')
       expect(await readFile(路径, 'utf8'), '★ 没覆盖').toBe(首次)
 
       // 省略路径 ⇒ 缺省落点 `.daluo/exports/`（不往用户的仓库根目录扔文件）
-      tui.write('/export')
-      await sleep(300)
-      tui.write('\r')
+      await tui.发命令('/export')
       // 同步点**不能**等 `.daluo/exports/` 这几个字：命令表那一行的 describe 里就有它，
       // 补全列表一弹出来就满足（刀25 在那儿踩过一次假绿）。等**第二条回执**（第一条在上一轮里）。
       await tui.waitFor((s) => (s.match(/已导出本会话/g) ?? []).length >= 2, 15_000, '缺省落点那条回执')
@@ -2058,9 +1974,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       expect(日志们.length, '这一场就一份会话日志').toBe(1)
       const 坏日志 = join(cwd, '.daluo', 'sessions', 日志们[0]!)
       await writeFile(坏日志, `${await readFile(坏日志, 'utf8')}这一行不是 JSON\n{"seq":99999,"type":"session/created"}\n`, 'utf8')
-      tui.write('/export 坏.md')
-      await sleep(300)
-      tui.write('\r')
+      await tui.发命令('/export 坏.md')
       await tui.waitFor((s) => s.includes('日志读不动'), 15_000, '损坏日志要出声')
       expect(existsSync(join(cwd, '坏.md')), '★ 读不动就不许落半份文件').toBe(false)
     } finally {
@@ -2077,9 +1991,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
     const tui = startTui(cwd, home, mock.port, { DALUO_LLM_TIMEOUT_MS: '600000' })
     try {
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
-      tui.write('慢慢想')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('慢慢想')
       await tui.waitFor((s) => s.includes('运行中'), 10_000, '进入运行中')
 
       tui.write('\x03')
@@ -2113,9 +2025,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
     try {
       expect(tui.raw(), '起手就把标题摆上（tab 上看得见开的是 daluo）').toContain(设标题('daluo'))
 
-      tui.write('干活')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('干活')
       await tui.waitFor((s) => s.includes('干完了。'), 25_000, '回合收尾')
       // 收尾的外提示是在 `run` 的 finally 里写的，而正文**先**上屏 ⇒ 再等一拍「状态栏回空闲」，
       // 否则拿正文当同步点就是在跟收尾赛跑（同下面慢回合那条判据的坑）
@@ -2127,16 +2037,12 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       expect(tui.raw(), '★ 短回合（<10s）不响：用户根本没走开').not.toContain('\x1b]9;\n\n')
 
       // 起名之后标题跟着名字走（不然 tab 上一直挂着旧名字）
-      tui.write('/rename 修登录')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('/rename 修登录')
       await tui.waitFor((s) => s.includes('已把本会话命名为'), 15_000, '改名回执')
       expect(tui.raw()).toContain(设标题('daluo · 修登录'))
 
       // 退出要把外提示**交还**（清标题 + 清进度）——不该把 `daluo` 留在别人的标签页上
-      tui.write('/exit')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('/exit')
       await tui.waitFor(() => tui.exitCode() !== null, 15_000, '退出')
       expect(tui.raw(), '退出清标题').toContain('\x1b]0;\x07')
       expect(tui.raw(), '退出清进度').toContain(进度清)
@@ -2159,9 +2065,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
     })
     try {
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
-      tui.write('慢慢想')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('慢慢想')
       await tui.waitFor((s) => s.includes('干完了。'), 60_000, '慢回合的正文到了')
       // ★ 同步点必须是「这一轮**收尾**」而不是「正文到了」：正文先上屏，收尾的外提示在 `run` 的
       // finally 里才写——拿正文当同步点就是在跟收尾赛跑（本刀头一次跑就是这么读早了，判成「没响」）。
@@ -2413,9 +2317,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       expect(引导, '键位也在').toContain('Ctrl+J')
 
       // ── ② 说过一句之后：提示让位、新内容仍在下沿 ────────────────────────────
-      tui.write('第一句')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('第一句')
       await tui.waitFor((s) => s.includes('干完了。'), 30_000, '回合收尾')
       await sleep(400)
       const 一轮 = 帧()
@@ -2438,9 +2340,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       await sleep(300)
 
       // ── ④ `/clear` 之后回到空会话：横幅与提示**回来**（不是首屏一次性画上去的） ──────
-      tui.write('/clear')
-      await sleep(300)
-      tui.write('\r')
+      await tui.发命令('/clear')
       await tui.waitFor((s) => 消息区(s).includes('╭─ ◆ 大罗'), 15_000, '清屏后卡片回来')
       const 清后 = 帧()
       const 清区 = 清后.slice(清后.findIndex(分隔线) + 1, 末行下标(清后) + 1)
@@ -2645,9 +2545,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
 
       // ── ④ `/model` 面板里的失败说明不许叠前缀（旧实况：「列模型失败：列模型失败：HTTP 404」） ──
       // mock 没给 `MOCK_LLM_MODELS` ⇒ `GET /models` 404 ⇒ 候选探不到，面板要把原因写出来
-      tui.write('/model')
-      await sleep(300)
-      tui.write('\r')
+      await tui.发命令('/model')
       await tui.waitFor((s) => s.includes('选择模型') && s.includes('列模型失败'), 8_000, '模型面板（探不到清单）')
       const 平 = tui.screen().replace(/\s+/g, '')
       expect(平).toContain('列模型失败')
@@ -2675,9 +2573,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
     const { mock, tui } = await 起面板({}, undefined, 30, 76)
     try {
       await sleep(400)
-      tui.write('/help')
-      await sleep(300)
-      tui.write('\r')
+      await tui.发命令('/help')
       await tui.waitFor((s) => s.includes('vim 模式'), 8_000, '打印版 /help 落屏')
       const 剥 = (s: string): string => s
         .replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '')
@@ -2814,9 +2710,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
     try {
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
       await sleep(400)
-      tui.write('来一段 markdown')
-      await sleep(300)
-      tui.write('\r')
+      await tui.发命令('来一段 markdown')
       await tui.waitFor((s) => s.includes('MARK31'), 30_000, 'markdown 正文落地')
       await sleep(400)
 
@@ -2882,9 +2776,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
     try {
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
       await sleep(400)
-      tui.write('来一张表')
-      await sleep(300)
-      tui.write('\r')
+      await tui.发命令('来一张表')
       await tui.waitFor((s) => s.includes('MARK33'), 30_000, '表格落地')
       await sleep(400)
 
@@ -2978,9 +2870,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       expect(tui.raw(), '★ ① 真开了鼠标上报（SGR：没有 1006 就是老式 X10，ink 会把三个裸字节当粘贴文本）').toContain('\u001b[?1000h')
       expect(tui.raw(), '★ ① 同上：SGR 编码').toContain('\u001b[?1006h')
 
-      tui.write('!seq 1 200')
-      await sleep(300)
-      tui.write('\r')
+      await tui.发命令('!seq 1 200')
       await tui.waitFor((s) => s.includes('本机命令跑完了'), 20_000, '本机命令跑完')
       await sleep(500)
       const 折叠 = await 行们()
@@ -3098,9 +2988,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
       await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
 
-      tui.write('帮我选一个包管理器')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('帮我选一个包管理器')
 
       // 提问块：标题、问题正文、两个候选、以及「自己回答」那一行
       await tui.waitFor((s) => s.includes('模型在问你') && s.includes('用哪个包管理器？'), 30_000, '提问块上屏')
@@ -3142,18 +3030,14 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
       await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
 
-      tui.write('第一句')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('第一句')
       await tui.waitFor((s) => s.includes('运行中'), 20_000, '第一轮真的在跑')
 
       /**
        * ★ 这一下就是本刀要修的现场：改前 `submit` 第一句是 `if (!text || busy) return`，
        * 跑到一半再打一句、回车，**屏上什么都没发生**（连"被拒"都没有）。
        */
-      tui.write('第二句也一起看')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('第二句也一起看')
       await tui.waitFor((s) => s.includes('排队 1 条'), 20_000, '队列条上屏')
       const 帧 = tui.screen()
       expect(帧, '说清"会不会真发"——那是用户按下回车后唯一想知道的').toContain('本轮跑完依次发出')
@@ -3196,9 +3080,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
       await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
 
-      tui.write('/danger')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('/danger')
       await tui.waitFor((s) => s.includes('开启危险模式'), 20_000, '确认条上屏')
       const 帧 = tui.screen()
       expect(帧, '说清要放开的是哪道门').toContain('Guardian 审查被绕过')
@@ -3215,9 +3097,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       await tui.waitFor((s) => /⚠ 危险 · /.test(s), 20_000, '状态栏上出现危险记号')
 
       // 关回来：**不弹确认条**，直接出声
-      tui.write('/danger')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('/danger')
       await tui.waitFor((s) => s.includes('危险模式已关闭'), 20_000, '回执：真的关了')
       expect(tui.screen(), '关回去要说清回到哪份档位').toContain('DALUO_PROFILE')
       // 记号跟着消失（「关掉了」不该只体现在回执里）
@@ -3249,9 +3129,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
 
       // ① 无参：空态要有边界（说清「只认工作目录」）**并给出用法**，不能只印一个空列表
-      tui.write('/allow-dir')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('/allow-dir')
       await tui.waitFor((s) => s.includes('本会话只认工作目录'), 20_000, '空态回执')
       expect(消息区(tui.screen()), '空态也要给出下一步').toContain('/allow-dir <绝对路径>')
 
@@ -3262,9 +3140,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       await tui.waitFor((s) => s.includes('/allow-dir 没加成'), 20_000, '错误回执')
       expect(tui.screen(), '错误要说清是哪一种').toContain('目录不存在')
 
-      tui.write('/allow-dir ../兄弟仓')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('/allow-dir ../兄弟仓')
       await tui.waitFor((s) => s.includes('要绝对路径'), 20_000, '相对路径被拒')
 
       // ③ 真加：回执说清对象 + **只加读**（否则用户会以为「它能改那儿了」）+ 本会话可撤销的方式
@@ -3278,9 +3154,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       expect(加帧, '★ 说清它只管本会话（以及怎么变持久）').toContain('重启即消失')
 
       // ④ 再列：加进去的看得见（「加了」不该只体现在那一条回执里）
-      tui.write('/allow-dir')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('/allow-dir')
       await tui.waitFor((s) => s.includes('本会话的可读根'), 20_000, '列表有内容')
       expect(tui.screen()).toContain(外部)
 
@@ -3333,13 +3207,9 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       expect(盘前.values?.['permission.readRoots'], '前提：两条都在盘上').toEqual([设置目录, 保留])
 
       // ① 清单：逐条编号 + **来源**（这两条都是「设置 + 本会话」）
-      tui.write('/clear')
+      await tui.发命令('/clear')
       await sleep(200)
-      tui.write('\r')
-      await sleep(200)
-      tui.write('/allow-dir')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('/allow-dir')
       await tui.waitFor((s) => s.includes('本会话的可读根'), 20_000, '清单上屏')
       const 清单帧 = 消息区(tui.screen())
       expect(清单帧, '★ 序号是删的入口（表上就写用法）').toContain('/allow-dir rm <序号>')
@@ -3347,9 +3217,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       expect(清单帧, '本会话加的那一份也标出来').toContain('本会话')
 
       // ② 删第 1 条：回执说清删了哪个、设置里也删了
-      tui.write('/allow-dir rm 1')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('/allow-dir rm 1')
       await tui.waitFor((s) => s.includes('已删掉第 1 个可读根'), 20_000, '删除回执')
       expect(tui.screen(), '★ 回执要点明删的是哪一个').toContain(设置目录)
       expect(消息区(tui.screen()), '★ 来自设置的要说清盘上也删了').toContain('重启后不再出现')
@@ -3359,22 +3227,16 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       expect(盘后.values?.['permission.readRoots'], '★ 只删了那一条').toEqual([保留])
 
       // ④ 再列：确实少了（`/clear` 之后才有意义——见上面负控那条注释）
-      tui.write('/clear')
+      await tui.发命令('/clear')
       await sleep(200)
-      tui.write('\r')
-      await sleep(200)
-      tui.write('/allow-dir')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('/allow-dir')
       await tui.waitFor((s) => s.includes('本会话的可读根'), 20_000, '删后清单')
       const 删后 = 消息区(tui.screen())
       expect(删后, '★ 删掉的那条不在清单里了').not.toContain(设置目录)
       expect(删后, '★ 另一条还在（不是清空）').toContain(保留)
 
       // ⑤ 越界：如实说「没删成」并给出范围，不是静默
-      tui.write('/allow-dir rm 9')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('/allow-dir rm 9')
       await tui.waitFor((s) => s.includes('没删成'), 20_000, '越界回执')
       expect(tui.screen(), '★ 越界要说清现在有几条').toContain('现在共')
     } finally {
@@ -3392,9 +3254,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
       await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
 
-      tui.write('看看待办')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('看看待办')
 
       await tui.waitFor((s) => s.includes('需要你确认') && s.includes('会读 .env 的元数据'), 40_000, '确认条上屏')
       const 帧 = tui.screen()
@@ -3452,9 +3312,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
       await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
 
-      tui.write('跑两条命令')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('跑两条命令')
 
       await tui.waitFor((s) => s.includes('需要你确认') && s.includes('awk'), 40_000, '确认条上屏')
       const 帧 = tui.screen()
@@ -3511,9 +3369,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
       await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
 
-      tui.write('跑两条命令')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('跑两条命令')
 
       await tui.waitFor((s) => s.includes('需要你确认') && s.includes('awk'), 40_000, '确认条上屏')
       const 帧 = tui.screen()
@@ -3572,9 +3428,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
       await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
 
-      tui.write('/permissions')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('/permissions')
       await tui.waitFor((s) => s.includes('1. allow bash'), 20_000, '规则表上屏')
       const 首帧 = 消息区(tui.screen())
       expect(首帧, '★ 两条都在（编号 + 规则描述的形状）').toContain('2. deny bash ← git push')
@@ -3582,9 +3436,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       expect(首帧, '★ 空的那一组要说清（一片空白看起来像没查到）').toContain('本会话：没有授予')
       expect(首帧, '标题里的计数与条目数一致').toContain('设置里 2 条规则')
 
-      tui.write('/permissions rm 2')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('/permissions rm 2')
       await tui.waitFor((s) => s.includes('已删掉第 2 条'), 20_000, '删除回执')
       expect(消息区(tui.screen()), '★ 删掉一条 deny = 放宽，回执必须这么说').toContain('放宽')
       const 盘 = JSON.parse(await readFile(设置, 'utf8')) as { values?: Record<string, unknown> }
@@ -3594,13 +3446,9 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       // 再列：**生效的那份**里也少了（只改文件不改内存 ⇒ 本会话还在按旧规则免问）。
       // 先 `/clear`：上面那条删除回执自己就带着 `git push`（「已删掉第 2 条：deny bash ← git push」），
       // 不清屏的话**负控量到的是那条回执**，删得对不对它都会红/绿（假绿的一种）。
-      tui.write('/clear')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('/clear')
       await sleep(400)
-      tui.write('/permissions')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('/permissions')
       await tui.waitFor((s) => s.includes('设置里 1 条规则'), 20_000, '删后再列')
       const 再帧 = 消息区(tui.screen())
       expect(再帧, '★ 剩下的那条还在').toContain('1. allow bash ← npm test')
@@ -3655,9 +3503,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
       await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
 
-      tui.write('/lessons')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('/lessons')
       await tui.waitFor((s) => s.includes('教训候选'), 20_000, '面板打开')
       await tui.waitFor((s) => s.includes('没读过的文件'), 20_000, '候选上屏')
       const 帧 = tui.screen()
@@ -3714,14 +3560,10 @@ describe.concurrent('复制到剪贴板：/copy 真的写进剪贴板（刀76）
       await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
 
       // 先问一句，拿到一条**带代码块**的回复（mock 的 `md` 模式：一段长正文 + ```ts 里的 MARK31）
-      tui.write('给我一段 markdown')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('给我一段 markdown')
       await tui.waitFor((s) => s.includes('M31段落'), 30_000, '回复上屏')
 
-      tui.write('/copy')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('/copy')
       await tui.waitFor((s) => s.includes('已复制最后一条回复的正文'), 20_000, '复制回执')
       const 原文 = await readFile(剪贴板, 'utf8')
       expect(原文, '★ 剪贴板里是那段正文').toContain('M31段落')
@@ -3729,9 +3571,7 @@ describe.concurrent('复制到剪贴板：/copy 真的写进剪贴板（刀76）
       expect(原文, '★ 代码那行也在').toContain('const MARK31')
       expect(tui.screen(), '回执要说清复制了什么、多长').toMatch(/已复制最后一条回复的正文（\d+ 行 · \d+ 字）到剪贴板（pbcopy）/)
 
-      tui.write('/copy code')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('/copy code')
       await tui.waitFor((s) => s.includes('已复制最后一条回复的代码块'), 20_000, '代码块回执')
       const 代码 = await readFile(剪贴板, 'utf8')
       expect(代码, '★ 只落代码').toContain('const MARK31')
@@ -3844,9 +3684,7 @@ describe.concurrent('采纳教训：/lessons 回车写进 CLAUDE.md 的生成块
       await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
 
       // 第一次采纳：光标默认在第 0 条上，直接回车
-      tui.write('/lessons')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('/lessons')
       await tui.waitFor((s) => s.includes('没读过的文件'), 20_000, '候选上屏')
       tui.write('\r')
       await tui.waitFor((s) => s.includes('已采纳进 CLAUDE.md'), 20_000, '采纳回执')
@@ -3860,9 +3698,7 @@ describe.concurrent('采纳教训：/lessons 回车写进 CLAUDE.md 的生成块
       expect(写完.startsWith(原文), '★ 块外原有规范被改动了').toBe(true)
 
       // 第二次采纳同一条：文件必须**原封不动**（幂等），回执要说明「没重复写」
-      tui.write('/lessons')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('/lessons')
       await tui.waitFor((s) => s.includes('没读过的文件'), 20_000, '候选再上屏')
       tui.write('\r')
       await tui.waitFor((s) => s.includes('没重复写'), 20_000, '幂等回执')
@@ -3897,9 +3733,7 @@ describe.concurrent('首屏与系统回执：切主题后顶上仍有内容（�
       await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
       await tui.waitFor((s) => s.includes('◆ 大罗 daluo'), 20_000, '首屏卡片')
 
-      tui.write('/theme light')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('/theme light')
       await tui.waitFor((s) => s.includes('现在用浅色'), 20_000, '切主题回执')
 
       const 帧 = tui.screen()
@@ -3967,9 +3801,7 @@ describe.concurrent('终端尺寸变了，版式跟着走（刀79）', () => {
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
       await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
 
-      tui.write('看看待办')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('看看待办')
       await tui.waitFor((s) => s.includes('需要你确认'), 40_000, '确认条上屏')
 
       // ① 缩矮（用户那一屏：34 → 32）。表头被挤掉时这里第一行是分隔线
@@ -4044,9 +3876,7 @@ describe.concurrent('消息区滚动位置读数（刀80）', () => {
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
       await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
 
-      tui.write('给我一屏长内容')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('给我一屏长内容')
       await tui.waitFor((s) => s.includes('LONG-40'), 40_000, '长回答画完')
 
       // ① 吸底（刚跑完一轮＝在底部）：这一格不该出现，屏上最后一行内容在
@@ -4103,9 +3933,7 @@ describe.concurrent('提问块「自己回答」的光标（刀81）', () => {
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
       await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
 
-      tui.write('帮我选一个包管理器')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('帮我选一个包管理器')
       await tui.waitFor((s) => s.includes('模型在问你'), 30_000, '提问块上屏')
 
       // Tab 进「自己回答」，打一句打错的（少了那个 `e`）
@@ -4158,9 +3986,7 @@ describe.concurrent('消息区搜索（刀82）', () => {
     try {
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
       await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
-      tui.write('给我一屏长内容')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('给我一屏长内容')
       await tui.waitFor((s) => s.includes('LONG-40'), 40_000, '长回答画完')
 
       // ① `Ctrl+F` 打开：输入区上方多出那一行，且明说「还没输入」
@@ -4232,9 +4058,7 @@ describe.concurrent('翻着历史时新内容到了（刀84）', () => {
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
       await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
 
-      tui.write('慢慢说')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('慢慢说')
       // 先等流真跑起来、且内容已经**多到能滚**（34 行终端里消息区 28 行 ⇒ 要过 28 行才有得滚）
       await tui.waitFor((s) => s.includes('LONG-30'), 40_000, '流到 LONG-30（已高过一屏）')
 
@@ -4278,9 +4102,7 @@ describe.concurrent('运行中工具报耗时（刀85）', () => {
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
       await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
 
-      tui.write('跑个慢命令')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('跑个慢命令')
 
       // 这个 e2e 环境里 `bash` **不弹确认条**（护栏没拦 `sleep`，实测直接跑了），
       // 所以这里不等「需要你确认」——第一版就是照着刀58 写的，白等了 40 秒。
@@ -4313,9 +4135,7 @@ describe.concurrent('忙时的心搏（刀86）', () => {
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
       await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
 
-      tui.write('问点东西')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('问点东西')
 
       // ① 忙起来 ⇒ 状态栏从静态的「运行中」变成「运行中 N s」
       await tui.waitFor((s) => /运行中 \d+\.\d+s/u.test(s), 20_000, '★ 忙时读数上屏')
@@ -4353,9 +4173,7 @@ describe.concurrent('搜得到折叠起来的正文（刀87）', () => {
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
       await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
 
-      tui.write('跑一条长输出')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('跑一条长输出')
       // 折叠后画的是**头 1 行 + 尾 3 行**（刀91：头 ⌊n/2⌋ + 读数 + 尾 ⌈n/2⌉），中段都看不见
       await tui.waitFor((s) => s.includes('还有 56 行'), 40_000, '工具卡上屏（折叠提示行）')
 
@@ -4406,9 +4224,7 @@ describe.concurrent('并行工具报个数（刀89）', () => {
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
       await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
 
-      tui.write('并行跑两条')
-      await sleep(200)
-      tui.write('\r')
+      await tui.发命令('并行跑两条')
 
       // ① 两条都在跑 ⇒ 状态栏把**个数**说出来（这是这刀唯一的新事实）
       await tui.waitFor((s) => s.includes('⏱ 2 个'), 40_000, '★ 状态栏报出「2 个」')

@@ -1811,6 +1811,12 @@
     loadModels() // 换会话 ⇒ 当前模型可能不同（每个会话各记各的）
     loadContextWindow() // 窗口随提供方走：换会话重取（取不到就不画那枚芯片）
     es = new EventSource('/events?session=' + encodeURIComponent(name))  // 断线自动带 Last-Event-ID 重连
+    // **连上就一次拉回**（首连与重连同一条路）：`Last-Event-ID` 只补事件，「此刻的队列/运行态」另有入口，见 spec/b3-server.md。
+    es.onopen = function () {
+      if (current !== name) return
+      loadQueue()
+      探运行态(name)
+    }
     es.onmessage = function (m) {
       var ev
       try { ev = JSON.parse(m.data) } catch (e) { return }
@@ -1829,16 +1835,19 @@
     es.addEventListener('note', function (m) { note(m.data) })
     // 工作区变更订阅跟着会话走（隔离键就是会话名）：换会话 ⇒ 换一条订阅（旧的在 openWatch 里关掉）
     openWatch(name)
-    // 进行中的流式：只有**真在跑**才订阅（空闲会话不必挂一条通道）
+    // 队列与运行态的拉取点只有上面 `es.onopen` 一处（首连/重连同一个入口，别在两条路上各写一份）
+    loadGrants() // 会话授予是**每会话一份**：换会话就换一份账（没在跑时服务端回空表，整块自动收起）
+  }
+
+  /**
+   * 探这个会话**此刻在不在跑**（探到在跑才订 /live）。**只负责「发现有在跑」**：它可能比「即将开跑」
+   * 那一拍更早发、更晚回，拿它的 false 去否决刚立起来的运行态会把发送键打回「发送」（连抓两次的坑）。
+   */
+  function 探运行态(name) {
     fetch('/running?session=' + encodeURIComponent(name)).then(function (r) { return r.json() }).then(function (j) {
       if (current !== name) return
-      // **探测只负责「发现有在跑」**：它可能比「即将开跑」那一拍更早发、更晚回，
-      // 拿它的 false 去否定刚立起来的运行态会把发送键打回「发送」（活体验收连抓两次的坑）。
-      // 运行态的**回落**只由「跑完了」这个事实负责：/live 的 done 帧、或 /chat 返回。
       if (j.running === true) { setRunning(true); openLive(name) }
     }).catch(function () { /* 问不到就不订 */ })
-    loadQueue()
-    loadGrants() // 会话授予是**每会话一份**：换会话就换一份账（没在跑时服务端回空表，整块自动收起）
   }
 
   /**
@@ -3081,10 +3090,20 @@
   stream().addEventListener('scroll', updateRail)
   $('tobottom').onclick = function () { scroll(); updateRail() }
 
+  /* queue-sync:start —— 纯函数区段（判据切这段源码、用 `new Function` 求值后喂真形状的事件）。 */
+  /** 这条事件是否**可能改变待发队列**（面板据此向 `/queue` 重取）：投递 + 四个 `inbox/*` 动作（理由见 spec/b3-server.md）。 */
+  function 队列可能变了(ev) {
+    if (ev.type === 'message/user') return ev.inboxId !== undefined // 投递：一条待发项变成了用户消息
+    return ev.type === 'inbox/queued' || ev.type === 'inbox/edited' ||
+      ev.type === 'inbox/removed' || ev.type === 'inbox/requeued'
+  }
+  /* queue-sync:end */
+
   function render(ev) {
     if (ev.ts) turnEnd = Date.parse(ev.ts) // 每个事件都更新（用时 = 首事件 → 末事件）；解析不了就不动
+    if (队列可能变了(ev)) loadQueue() // 队列面板不接受影子状态：可能改动队列的事件都向服务端重取（含别人做的）
     if (ev.type === 'message/user') {
-      sealTurn(); if (ev.inboxId !== undefined) loadQueue()
+      sealTurn()
       // 系统注入的（完成门纠正等）**不是人说的**：独立一行，不占用户气泡的位置、也不参与「用户消息」的视觉节奏
       if (isSystemInjected(ev.content)) {
         var sys = el('div', 'sysline')
