@@ -198,7 +198,13 @@ function startTui(cwd: string, home: string, port: number, extraEnv: Record<stri
       if (pred(去色(末帧()))) return
       await sleep(50)
     }
-    throw new Error(`等不到「${label}」；末帧：\n${JSON.stringify(去色(out.slice(-800)))}`)
+    throw new Error(
+      // 失败诊断只给**末帧**（尾部 2000 字符）+ `h`/`l` 计数。原来的 `out.slice(-800)` 是 pty **字节流**的
+      // 尾巴：一帧常被拆成几批交过来，那个切片会把两帧的碎片拼成一个**从未在屏上成立过**的画面
+      // （2026-10-23 照它把「状态栏空闲 + 草稿还在」误读成「回车丢了」，白查一轮）。计数还直接看出
+      // 末帧收没收尾：`h > l` ⇒ 最后一批还没到。
+      `等不到「${label}」；末帧（h${(out.match(/\u001b\[\?2026h/g) ?? []).length}/l${(out.match(/\u001b\[\?2026l/g) ?? []).length}，共 ${out.length} 字节）：\n${JSON.stringify(去色(末帧()).slice(-2000))}`,
+    )
   }
   /** 顶出去一格再顶回来 ⇒ ink 整屏重画（见 `Tui.整屏` 的注释）。回来的那一帧连同尺寸一起复位。 */
   const 整屏 = async (): Promise<string> => {
