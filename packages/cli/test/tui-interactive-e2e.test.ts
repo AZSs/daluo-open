@@ -148,6 +148,16 @@ interface Tui {
   resize: (cols: number, rows: number) => void
   exitCode: () => number | null
   waitFor: (pred: (s: string) => boolean, ms: number, label: string) => Promise<void>
+  /**
+   * 发一句话 / 一条命令：等**真帧**上输入区真出现这串字，再按回车。
+   *
+   * 为什么不用 `write(text)` + `sleep(250)` + `write('\r')`：全量 `npm run check` 会把 CPU 打满，
+   * React 的 state 提交可能晚于那个固定等待 ⇒ 回车到达 handler 时读到**上一帧**的输入值，命令就不提交、
+   * 屏上永远停在 `› /model`（2026-10-23 全量 check 连红两次：一次刀53、一次刀16，都是这一帧；单跑恒绿）。
+   * 帧上有字 = 那次 setState 已经可见 ⇒ 回车不会再丢。判据落在输入区的字形 `› `（U+203A）上，
+   * 与消息区已提交条目的 `❯ `（U+276F）不同字，不会被「上一轮已经有这行」假绿。
+   */
+  发命令: (text: string) => Promise<void>
   kill: () => void
 }
 
@@ -216,8 +226,14 @@ function startTui(cwd: string, home: string, port: number, extraEnv: Record<stri
     await sleep(250)
     return 末帧()
   }
+  const 发命令 = async (text: string): Promise<void> => {
+    term.write(text)
+    await waitFor((s) => 输入区(s).includes('› ' + text), 5_000, `输入区里出现「${text}」`)
+    term.write('\r')
+  }
   return {
     write: (d) => { term.write(d) },
+    发命令,
     raw: () => out,
     screen: () => 去色(末帧()),
     整屏,
@@ -1071,16 +1087,12 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
     try {
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
       // 先跑一轮：① 会话身份落地 ② 拿到「切换**之前**请求打的是配置里那个模型」这条对照
-      tui.write('先来一轮')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('先来一轮')
       await tui.waitFor((s) => s.includes('干完了。'), 30_000, '首轮收尾')
       expect((await 请求们()).at(-1)?.model, '缺省用配置里的模型').toBe('m')
 
       // `/model` → 面板开：候选 = 当前 + 探到的；状态栏让给面板
-      tui.write('/model')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('/model')
       await tui.waitFor((s) => s.includes('选择模型') && s.includes('strong-9'), 8_000, '模型面板')
       expect(tui.screen(), '候选里一定有当前那个，且标着「当前」').toMatch(/❯ m\s+当前/)
       expect(tui.screen(), '状态栏让给面板（不是继续显示「空闲」）').toContain('Enter 采纳')
@@ -1095,9 +1107,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       expect(await 读日志(), 'Esc 取消不该落事件').not.toContain('"type":"session/model-changed"')
 
       // 再开：打字过滤（只剩强模型那条）→ Enter 采纳
-      tui.write('/model')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('/model')
       await tui.waitFor((s) => s.includes('选择模型'), 8_000, '再开面板')
       tui.write('strong')
       await tui.waitFor((s) => s.includes('过滤：strong▏'), 5_000, '过滤行')
@@ -1161,9 +1171,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
     try {
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
       await tui.waitFor((s) => s.includes('甲家/m'), 8_000, '★ 状态栏写明「哪家/哪个模型」')
-      tui.write('先来一轮')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('先来一轮')
       await tui.waitFor((s) => s.includes('干完了。'), 30_000, '首轮收尾')
       // 首轮本身是**两条**请求（主循环那条带 tools，收尾时 autoExtract 那条不带）——
       // 所以这里量的是「切家之后有没有新请求漏打到旧家」，不是「旧家总共只许有一条」。
@@ -1176,9 +1184,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       expect(await 收到(rec2), '别家一条都还没收到').toHaveLength(0)
 
       // 开面板：两条候选各自**带着供应商名**（同名不同家靠它分辨）
-      tui.write('/model')
-      await sleep(250)
-      tui.write('\r')
+      await tui.发命令('/model')
       await tui.waitFor((s) => s.includes('选择模型') && s.includes('strong-9'), 8_000, '模型面板')
       expect(tui.screen(), '当前的标着自家名与「当前」').toMatch(/❯ m\s+甲家 · 当前/)
       expect(tui.screen(), '★ 别家的模型也列出来了，且标着乙家').toMatch(/strong-9\s+乙家/)
