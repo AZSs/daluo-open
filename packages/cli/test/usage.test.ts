@@ -337,6 +337,58 @@ describe('缺账不当 0：行级 / 合计（0 是花了 0，这里是不知道�
 })
 
 // ---------------------------------------------------------------------------
+// 风格漂移的出场交代（2026-10-23 取证）：这个读数要「文本回复 ≥ 10 条」才算得出来，
+// 而真日志 85 份里只有 1 份够（多数轮是纯工具调用）⇒ 逐行印「没漂」是噪音，一句不说又像没这功能。
+// 折中：末尾一行交代覆盖 + 最高值，并把门槛说出来（不是没算，是算不出来）。
+// ---------------------------------------------------------------------------
+
+describe('风格漂移：交代覆盖，不只报结果', () => {
+  // 与 `core/test/agent/style-drift.test.ts` 同一对样本：那对确实越过阈值（否则第 3 条测的不是「真漂」）
+  const 散文 = '这是一段普通的说明文字。它由若干句子组成，长度中等，没有代码块也没有列表。'.repeat(3)
+  const 代码 = ['先看结论：改 `to-llm.ts` 的那一处。', '', '```ts', 'const x = 1', 'function f() { return x }', '```', '', '- 要点一', '- 要点二'].join('\n')
+
+  async function seedReplies(file: string, texts: readonly string[]): Promise<void> {
+    const log = await EventLog.create(file)
+    await log.append({ sessionId: 's1', seq: 1, ts: '2026-09-14T00:00:00.000Z', type: 'session/created' })
+    for (const [i, t] of texts.entries()) {
+      await log.append({
+        sessionId: 's1', seq: i + 2, ts: `2026-09-14T00:00:0${i}.000Z`, type: 'message/assistant',
+        content: [{ type: 'text', text: t }], usage: { promptTokens: 10, completionTokens: 1 },
+      })
+    }
+  }
+
+  it('★ 样本不足 ⇒ 说出来（含门槛与原因），而不是沉默', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 's.jsonl')
+    await seedReplies(file, [散文, 散文])
+    const text = renderUsage([await usageForLog(file, 's.jsonl')])
+    expect(text).toContain('形态漂移：0/1 份够样本')
+    expect(text, '门槛要说出来').toContain('≥10 条文本回复')
+    expect(text, '★ 原因也要说（读者才知道不是功能缺失）').toContain('纯工具调用')
+  })
+
+  it('★ 够样本且没漂 ⇒ 报「几份够 / 最高多少 / 0 份超阈值」（不印「没漂」这种结论，给数）', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 's.jsonl')
+    await seedReplies(file, Array.from({ length: 10 }, () => 散文))
+    const text = renderUsage([await usageForLog(file, 's.jsonl')])
+    expect(text).toMatch(/形态漂移：1\/1 份够样本/)
+    expect(text).toMatch(/其中 0 份超阈值 0\.25（最高 0\.000）/)
+    expect(text, '没超阈值不产 note（原语义不变）').not.toContain('[critical][style]')
+  })
+
+  it('★ 够样本且真漂 ⇒ 汇总行如实计数，逐行 note 也照旧出现', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 's.jsonl')
+    await seedReplies(file, [...Array.from({ length: 5 }, () => 散文), ...Array.from({ length: 5 }, () => 代码)])
+    const text = renderUsage([await usageForLog(file, 's.jsonl')])
+    expect(text).toMatch(/形态漂移：1\/1 份够样本（≥10 条文本回复）；其中 1 份超阈值 0\.25/)
+    expect(text, '逐行的 critical 提示仍在').toContain('[critical][style]')
+  })
+})
+
+// ---------------------------------------------------------------------------
 // 旁路调用的账（`P1-39` 步一，2026-10-21）：`daluo usage` 只消费 `message/assistant.usage`，
 // 而记忆提取是 turn 边界的一次独立请求 —— 它的账不在那张表里，于是**唯一的账单出口少算它**。
 // 修法是分字段（对话轮是命中率的分母，不能混），读侧必须真的把它读出来（否则就是死字段）。

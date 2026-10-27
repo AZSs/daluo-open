@@ -11,7 +11,7 @@ import { join } from 'node:path'
 
 import { replayFile } from '@daluo/core/internal'
 import { 是会话日志名 } from '@daluo/core/internal'
-import { cacheDiagnosticsForEvents, costForEvents, estimateTokens, formatAmount, formatCacheBreaks, formatCacheDiagnostics, formatTokenMeasurement, loadSettingsSync, measureSessionTokens, pricingTableFrom, SETTING_PRICING_CURRENCY, SETTING_PRICING_MODELS, stringSetting, styleDriftForEvents, sumSideCalls, sumUsage, type CacheDiagnostics, type CostBreakdown, type IgnoredEventInfo, type PricingTable, type SideCallTotals, type TokenMeasurement, type UsageTotals } from '@daluo/core/internal'
+import { cacheDiagnosticsForEvents, costForEvents, estimateTokens, formatAmount, formatCacheBreaks, formatCacheDiagnostics, formatTokenMeasurement, loadSettingsSync, measureSessionTokens, pricingTableFrom, SETTING_PRICING_CURRENCY, SETTING_PRICING_MODELS, stringSetting, STYLE_DRIFT_THRESHOLD, styleDriftForEvents, sumSideCalls, sumUsage, type CacheDiagnostics, type CostBreakdown, type IgnoredEventInfo, type PricingTable, type SideCallTotals, type TokenMeasurement, type UsageTotals } from '@daluo/core/internal'
 
 export interface UsageReport extends UsageTotals {
   /** logFile basename。 */
@@ -186,7 +186,30 @@ export function renderUsage(reports: readonly UsageReport[]): string {
   out.push(`\n合计：${账目段}${费用段}\n`)
   // 旁路合计（`P1-39` 步一）：单独一行、**不并进上面那个「合计」** —— 对话轮数/命中率的分母不能混。
   if (旁路.calls > 0) out.push(`旁路：${formatSideCalls(旁路)}\n`)
+  // **风格漂移的出场交代**（2026-10-23 取证）：单会话要 ≥ `2 × BASELINE_REPLIES`（10 条**文本**回复）
+  // 才判，而真日志 85 份里只有 1 份够（多数轮是纯工具调用，`content` 里没有 text 分片）⇒
+  // 逐行印「没漂」全是噪音，**一句不说**又会让读者以为没这个功能（「缺省 = 沉默」的老问题）。
+  // 折中：末尾一行交代覆盖与结果。实测够样本的那份 drift = 0.038（远低于 0.25）——这行至今没报过漂移，
+  // 是事实不是缺陷；跨会话合并口径也试过（全目录 214 条按时间排，drift 0.021）同样是哑的。
+  out.push(格式漂移汇总(reports))
   return out.join('')
+}
+
+/**
+ * 风格漂移的汇总行（纯函数）：**交代覆盖**，不只报结果。
+ *
+ * 为什么要单独一行：这个读数只在「文本回复 ≥ 10 条」的会话上算得出来，而真日志里 85 份只有 1 份够。
+ * 逐行报「没漂」是噪音；什么都不说，读者会以为这功能不存在（「缺省 = 沉默」）。
+ * 所以：够样本的就说清几份、最高多少、几份超阈值；一份都不够就把**门槛与原因**说出来（不是没算，是算不出来）。
+ */
+function 格式漂移汇总(reports: readonly UsageReport[]): string {
+  if (reports.length === 0) return ''
+  const 漂移 = reports.flatMap((r) => (r.styleDrift === undefined ? [] : [r.styleDrift.drift]))
+  if (漂移.length === 0) {
+    return `形态漂移：0/${reports.length} 份够样本（每个会话要 ≥10 条文本回复才判——多数轮是纯工具调用，没有 text 分片）\n`
+  }
+  const 超 = 漂移.filter((d) => d > STYLE_DRIFT_THRESHOLD).length
+  return `形态漂移：${漂移.length}/${reports.length} 份够样本（≥10 条文本回复）；其中 ${超} 份超阈值 ${STYLE_DRIFT_THRESHOLD}（最高 ${Math.max(...漂移).toFixed(3)}）\n`
 }
 
 /** 打印用量表（薄壳；纯逻辑在 renderUsage）。 */
