@@ -810,3 +810,28 @@ telemetry 的两个 schema 退化成 `any` ⇒ 联合收窄全场失效（全仓
 
 **边界**：不动 `sumUsage`/`sumSideCalls` 的**计数**语义（`requests` 仍是 assistant 轮数、
 `withUsage` 仍是带回 usage 的轮数）——这次只改「屏幕怎么说」，不改「算什么」。
+
+## 演进：`memory/extract` 加 `emptyResult`、`failedClosed` 收紧语义（2026-10-23）
+
+```ts
+memory/extract {
+  admitted: string[]; rejected: { key: string; reason: string }[]
+  superseded?: string[]
+  failedClosed?: boolean     // 语义收紧：**输出真·不可用**（解析不出来 / 非空数组但每项都不合 schema）
+  emptyResult?: true         // 新增：模型**合法地**答了 `[]` —— 结论，不是故障；只为 true 时写
+  error?: string
+  ignorable: true
+}
+```
+
+- **为什么要**：`failedClosed` 由「候选为空」推出来，于是把「模型说没什么好记」也记成了「解析失败」。
+  真日志 85 份 / 74 次提取里 **17 次（23%）**背着这个罪名，而拿真端点探 14 次 **0 次解析失败**
+  （8 次合法空数组 / 6 次有产出）。取证与根因见 `spec/a4-memory.md` 演进「三种空结果」。
+- **只增不改**：`emptyResult` 是可选字段、只为 true 时写 ⇒ 既有日志零迁移（那 17 条历史
+  `failedClosed` **不追改**：改了才是伪造）。`ignorable: true` 不变（纯诊断、不进 fold）。
+- **读侧**（同批，不然就是又一个死字段）：`sumExtractResults`（`session/usage.ts`）把五档数清
+  ——有产出 / 判完都拒了 / 模型判无内容 / 输出不可用 / 抛错（+ `unlabeled` 兜底），
+  `daluo usage` 末尾出**一行合计**；判据里钉了「五档之和 + 未标注 = 旁路调用次数」这条划分不变量。
+- 判据：core 4 条（三形状 + 每项都不合 schema）+ 2 条 E2E 事件字段 + `sumExtractResults` 3 条；
+  CLI 6 条（五档并列、只带 `emptyResult` 时不可用档为 0、老日志免责、阴性对照、只印一次、未标注）。
+  变异 5/5 真红。
