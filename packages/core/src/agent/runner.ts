@@ -61,7 +61,7 @@ import { MAX_AUTO_MEMORY_TURN_FACTS } from './context-block.ts'
 import type { LlmClient } from '../llm/client.ts'
 import type { Context } from '@daluo/cordis'
 import type { Tool } from './tool.ts'
-import { extractMemories, recordExtractFailure } from './auto-memory.ts'
+import { extractFlags, extractMemories, recordExtractFailure } from './auto-memory.ts'
 import { SUBAGENT_CHILD_PROMPT } from './system-prompt.ts'
 import { createTurnHeartbeat, type TurnHeartbeatConfig } from './turn-heartbeat.ts'
 import { RepeatCallTracker, describeRepeatStop, type RepeatStop } from './repeat-reminder.ts'
@@ -1141,7 +1141,7 @@ export class AgentRunner {
           // `supersede` 走 `forget(supersededBy)`——旧条目**封口不删**。**fail-closed**：解析失败 ⇒ 一条都不写，绝不回退原始产出。
           const { admitted, rejected } = applyEssenceGate(提取结果.memories)
           // **闸的裁决留痕**（G4-01 自审中项）：拒绝理由此前只在内存里，产物里看不出「为什么没记住」。
-          // `ignorable: true`（纯诊断，不进 fold）；解析失败 ⇒ 候选为空 ⇒ `failedClosed`（与「都拒了」区分开）。
+          // `ignorable: true`（纯诊断，不进 fold）；**空的三种成因各记各的**（2026-10-23，`extractFlags` 是唯一映射）。
           // **usage/model（`P1-39` 步一）**：提取是旁路 LLM 调用，此前它的账不在任何日志里 ⇒ `daluo usage` 系统性少算它。
           await log.append({
             sessionId,
@@ -1152,7 +1152,7 @@ export class AgentRunner {
             admitted: admitted.map((m) => m.key),
             rejected: rejected.map((r) => ({ key: r.key, reason: r.reason })),
             ...(admitted.some((m) => m.action === 'supersede') ? { superseded: admitted.filter((m) => m.action === 'supersede').map((m) => m.supersedesKey ?? '') } : {}),
-            ...(提取结果.memories.length === 0 ? { failedClosed: true } : {}),
+            ...extractFlags(提取结果.形状),
             ...(提取结果.usage === undefined ? {} : { usage: 提取结果.usage }), ...(提取结果.model === undefined ? {} : { model: 提取结果.model }),
           })
           // 出处 = **提取那一刻的最后一条事件**（不是 run 开头算一次的数：那样新会话恒为 1、续跑是上轮末条）

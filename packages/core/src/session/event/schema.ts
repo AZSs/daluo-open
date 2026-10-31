@@ -269,8 +269,6 @@ export const PromptSystemSchema = BaseEventSchema.extend({
   toolsChars: z.number().int().nonnegative().optional(),
 })
 
-
-
 /**
  * memory/extract（演进 2026-09-22，spec/a4-memory.md 演进「闸的裁决留痕」，G4-01 自审中项）：
  * **自动提取这一轮的裁决结果**——写了哪些、拒了哪些、为什么。
@@ -288,9 +286,10 @@ export const MemoryExtractSchema = BaseEventSchema.extend({
   rejected: z.array(z.object({ key: z.string(), reason: z.string() })),
   /** 走取代链的 key（可选）。 */
   superseded: z.array(z.string()).optional(),
-  /** true = LLM 输出不可解析 ⇒ **fail-closed 一条没写**（与「判完都拒了」区分开）；`error` 是另一种失败：
-   *  提取那次 LLM 调用**自己抛错**（网络/HTTP/超时）——「解析不出来」与「没拿到输出」日志里要分得开。 */
+  /** true = LLM 输出**真·不可用**（解析不出来，或每项都不合 schema）⇒ fail-closed 一条没写；`error` = 调用自己抛错。
+   *  **空数组不是它**（那是 `emptyResult`）：2026-10-23 前由「候选为空」推出 ⇒ 真日志 17/74 假警报。 */
   failedClosed: z.boolean().optional(),
+  emptyResult: z.literal(true).optional(), // true = 模型**合法地**答了 `[]`（prompt 明写允许）——结论，不是故障；只为 true 时写
   error: z.string().optional(),
   /** 提取那次 LLM 调用的账（`P1-39` 步一）：旁路调用此前完全没账 ⇒ `daluo usage` 系统性少算它；缺省 = provider 未回（不写 `{0,0}`：「没拿到」≠「用了 0」）。 */
   usage: LlmUsageSchema.optional(),

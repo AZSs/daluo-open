@@ -40,22 +40,37 @@ describe('extractMemories（单次 LLM 提取四类）', () => {
     ])
   })
 
-  it('LLM 输出 [] → 返回空', async () => {
+  /**
+   * 2026-10-23：**`[]` 是三种不同事实的同一个值**（`spec/a4-memory.md` 演进「三种空结果」）——
+   * 下面三条把「形状」逐条钉死。此前它们只断言 `memories` 为空，于是「模型说没什么好记」与
+   * 「输出废了」在调用方眼里一模一样，写侧只能把两者都记成 `failedClosed`（真日志 17/74 的假警报）。
+   */
+  it('LLM 输出 [] → 返回空，形状是 `empty`（**模型的结论，不是故障**）', async () => {
     const llm = mockLlm('[]')
     const out = await extractMemories({ llm, messages: [], existingFacts: [] })
     expect(out.memories).toEqual([])
+    expect(out.形状, '合法空数组 = 模型判无内容').toBe('empty')
   })
 
-  it('LLM 输出非法 JSON → 返回空（静默不抛）', async () => {
+  it('LLM 输出非法 JSON → 返回空（静默不抛），形状是 `unusable`', async () => {
     const llm = mockLlm('not json')
     const out = await extractMemories({ llm, messages: [], existingFacts: [] })
     expect(out.memories).toEqual([])
+    expect(out.形状, '解析不出来才是「输出用不了」').toBe('unusable')
+  })
+
+  it('★ 数组非空但**每一项都不合 schema** ⇒ 形状也是 `unusable`（不是「模型判无内容」）', async () => {
+    const llm = mockLlm('[{"content":"缺 key"},{"key":"x"}]')
+    const out = await extractMemories({ llm, messages: [], existingFacts: [] })
+    expect(out.memories, '好项照收，这里一个都没有').toEqual([])
+    expect(out.形状, '给了 N 项全废 ⇒ 输出用不了；`[]` 才是「没什么好记」').toBe('unusable')
   })
 
   it('markdown 代码块包裹 → 仍解析；缺 key/content/非法 memoryType → 过滤', async () => {
     const llm = mockLlm('```json\n[{"key":"ok","content":"合法","memoryType":"feedback","confidence":0.5},{"content":"缺 key"},{"key":"bad-type","content":"x","memoryType":"nope"}]\n```')
     const out = await extractMemories({ llm, messages: [], existingFacts: [] })
     expect(out.memories).toEqual([{ key: 'ok', content: '合法', memoryType: 'feedback', confidence: 0.5, action: 'admit' }])
+    expect(out.形状, '有 1 条能用就是 parsed，坏项不影响形态').toBe('parsed')
   })
 
   it('★ usage/model 与记忆绑在同一个返回值上（`P1-39` 步一：调用方无法「忘了记」）', async () => {
@@ -204,8 +219,44 @@ describe('run + autoExtract 集成（提取写入 store，静默不阻断）', (
     expect(store.state.facts.size).toBe(0)
     expect(store.snapshot()).toHaveLength(0)
     expect(result.reply, '主流程不受影响').toContain('主循环回复')
+    const ev = (await EventLog.restore(logFile)).snapshot().find((e) => e.type === 'memory/extract')
+    expect(ev?.type === 'memory/extract' ? ev.failedClosed : undefined, '输出真用不了 ⇒ failedClosed').toBe(true)
+    expect(ev?.type === 'memory/extract' ? ev.emptyResult : undefined, '它不是「模型判无内容」').toBeUndefined()
     await decision.fiber.dispose()
   })
+
+  /**
+   * 2026-10-23 真日志取证：74 次提取里 17 次（23%）背着 `failedClosed`，而拿真端点探 14 次
+   * **0 次解析失败**——那 17 次是**模型合法地答了 `[]`**，被「候选为空」一把推成了「解析失败」。
+   * 这条判据就是把那种假警报钉死：空数组 ⇒ `emptyResult`，**绝不**写 `failedClosed`。
+   */
+  it('★ 模型合法答 `[]` ⇒ 落 `emptyResult`，**不是** `failedClosed`（空结果 ≠ 故障）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-auto-empty-'))
+    dirs.push(dir)
+    const store = await MemoryLog.restore(join(dir, 'memory.jsonl'))
+    const logFile = join(dir, 's.jsonl')
+    const decision = new Context()
+    let callCount = 0
+    const fetchMock = vi.fn(async () => {
+      const content = callCount === 0 ? '主循环回复' : '[]'
+      callCount += 1
+      return new Response(JSON.stringify({
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }],
+      }), { status: 200 })
+    }) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+
+    await new AgentRunner().run({ prompt: '闲聊两句', sessionId: 's1', logFile, llm, decision, autoExtract: { store } })
+
+    const ev = (await EventLog.restore(logFile)).snapshot().find((e) => e.type === 'memory/extract')
+    expect(ev, '要有留痕').toBeDefined()
+    if (ev?.type !== 'memory/extract') return
+    expect(ev.emptyResult, '模型判无内容').toBe(true)
+    expect(ev.failedClosed, '★ 不许把「没什么好记」记成「解析失败」').toBeUndefined()
+    expect(ev.admitted).toEqual([])
+    expect(store.snapshot(), '一条都不写').toHaveLength(0)
+    await decision.fiber.dispose()
+  }, 20_000)
 
   it('★ 用户中断 ⇒ 收尾的提取**跳过**（不再花一次 LLM 调用、也不把界面吊在"运行中"）', async () => {
     // 真跑查实过的缺陷：extractMemories 此前不接 signal ⇒ 按了「停止」之后仍会跑一次完整提取调用

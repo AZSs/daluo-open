@@ -30,8 +30,34 @@ export interface ExtractedMemory {
  * 为什么不是直接返回 `ExtractedMemory[]`：那样调用方拿不到 usage，而它正是本条要修的东西
  * （旁路调用的成本不可观测）。把账**与产物绑在同一个返回值**上，调用方就无法「忘了记」。
  */
+/**
+ * 一次提取的**输出形态**——决定 `memory/extract` 里写 `emptyResult` 还是 `failedClosed`。
+ *
+ * **为什么要分**（2026-10-23 真日志取证）：`[]` 是**三种不同事实的同一个值**——
+ * ①模型合法地答了空数组（prompt 明写「没有值得记住的就输出 []」）；②解析不出来；
+ * ③数组非空但每一项都不合 schema。写侧此前把任何 `[]` 都记成 `failedClosed`，
+ * 于是 85 份真日志的 74 次提取里 17 次（23%）背着「fail-closed」——而拿真端点探了 14 次，
+ * **0 次解析失败**（8 次空数组 / 6 次有产出）。诊断字段报了个不存在的问题，比没有还坏。
+ */
+export type ExtractShape = 'parsed' | 'empty' | 'unusable'
+
+/**
+ * 形状 → `memory/extract` 上的标志位（**写侧唯一映射**，`runner` 只负责把结果摊进事件）。
+ *
+ * 只有 `unusable` / `empty` 写标志位；`parsed`（有产出）与「判完都拒了」都不写——后者的证据是
+ * `rejected` 非空，不需要再加一个标志。**同一件事不许有两种写法**：旧代码用「候选为空」这个值
+ * 同时表达「模型说没什么好记」与「输出废了」，才让 17 次空数组背上了 fail-closed 的罪名。
+ */
+export function extractFlags(形状: ExtractShape): { failedClosed?: true; emptyResult?: true } {
+  if (形状 === 'unusable') return { failedClosed: true }
+  if (形状 === 'empty') return { emptyResult: true }
+  return {}
+}
+
 export interface ExtractOutcome {
   memories: ExtractedMemory[]
+  /** 这次输出是什么形态（`parsed` = 至少解析出 1 条可用候选；过没过闸是下一步的事）。 */
+  形状: ExtractShape
   /** provider 未回 ⇒ 不写（「没拿到」与「用了 0」是两回事）。 */
   usage?: LlmUsage
   /** 这次提取实际用的模型（可以是独立的 `autoExtract.llm`）。 */
@@ -117,13 +143,13 @@ const MEMORY_ITEM = z.object({
 })
 
 /**
- * 解析 LLM 输出为记忆列表（失败/非法 → []，**静默**——要不要吞掉是调用方的事，
+ * 解析 LLM 输出为记忆列表 + **输出形态**（解析不出来不抛，返回 `unusable`——要不要吞掉是调用方的事，
  * 所以这里用不抛的 `parseStructured` 而不是 `completeStructured`）。
  * 围栏剥离走 `stripJsonFence`：**全仓唯一实现**（此前这里与 guardian 各写了一遍一字不差的两行）。
  */
-function parseExtracted(text: string): ExtractedMemory[] {
+function parseExtracted(text: string): { memories: ExtractedMemory[]; 形状: ExtractShape } {
   const 数组 = parseStructured(text, z.array(z.unknown()))
-  if (!数组.ok) return []
+  if (!数组.ok) return { memories: [], 形状: 'unusable' }
   const out: ExtractedMemory[] = []
   for (const item of 数组.value) {
     const 项 = MEMORY_ITEM.safeParse(item)
@@ -139,7 +165,10 @@ function parseExtracted(text: string): ExtractedMemory[] {
       ...(项.data.reason !== undefined ? { reason: 项.data.reason } : {}),
     })
   }
-  return out.slice(0, 4)
+  // **空数组要分两种**（见 `ExtractShape`）：`[]` 是模型给的结论，`[{坏项}…]` 是输出废了。
+  // 只看 `out.length === 0` 会把这两件事塌成一件——真日志里 17 次假警报就是这么来的。
+  const 形状: ExtractShape = out.length > 0 ? 'parsed' : 数组.value.length === 0 ? 'empty' : 'unusable'
+  return { memories: out.slice(0, 4), 形状 }
 }
 
 /**
@@ -168,8 +197,10 @@ export async function extractMemories(input: {
     ...(input.signal ? { signal: input.signal } : {}),
     responseFormat: 'json_object',
   })
+  const 解析 = parseExtracted(res.content)
   return {
-    memories: parseExtracted(res.content),
+    memories: 解析.memories,
+    形状: 解析.形状,
     ...(res.usage === undefined ? {} : { usage: res.usage }),
     ...(typeof input.llm.model === 'string' && input.llm.model !== '' ? { model: input.llm.model } : {}),
   }
