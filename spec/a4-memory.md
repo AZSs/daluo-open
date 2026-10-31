@@ -691,7 +691,7 @@ Web 渲染器显式表态**不画行**（诊断事实，可见面在日志与查
 - **钱（定价口径）没并**：`costForEvents` 的 `CostUsage.requests` 语义是「对话轮」，把旁路调用归到
   同一行会让平均每轮成本失真。提取事件已带 `model`，将来加独立成本档是纯读侧的事。
 - **`failedClosed` 的成因分布没查**（68 次里 16 次）：那是「解析失败」的频次问题，与本条（成本可见）
-  无关，留作下一条的取证起点。
+  无关。→ **已查（2026-10-23），结论是它几乎全是假警报**：见本节末尾「三种空结果」。
 
 **2026-10-23 追加：旁路那行的「没账」不许一锅端**。按新量（85 份会话 / 74 次 `memory/extract`）
 重核了这段的读数：`withUsage` 只有 6，其余 **68 次没有用量账**——旧文案一律印
@@ -705,15 +705,92 @@ Web 渲染器显式表态**不画行**（诊断事实，可见面在日志与查
   `recordExtractFailure`），**没有「纯规则提取」这条路**——所以每一个 `memory/extract` 都对应一次
   真的 LLM 调用尝试，「68 次没账」里没有一次是「压根没调用」。反过来也不能推断 provider 在偷懒。
 
-修法：`SideCallTotals` 加 `errored`（`error` 字段存在即计数），文案改成
+修法（原案）：`SideCallTotals` 加 `errored`（`error` 字段存在即计数），文案改成
 `旁路调用 N 次（其中 M 次没有用量账，含 K 次调用抛错）`。**只报「没有用量账」这个事实，不给原因**——
 三种原因里只有抛错在日志里可判，另外两种（字段尚未存在 / provider 静默）读侧分不开，
 硬归因就是让人去查错的地方（同 `spec/session-event.md` 归因节那句：混成一个数，用户会去查 provider）。
 
-- 判据：core 加「没有 usage 且没有 error（老日志）⇒ 只进 `calls`、不进 `errored`」；
+> **二次修正（同日，见下节「三种空结果」）**：这个 `errored` 已经从 `SideCallTotals`（账的口径）
+> 挪进 `ExtractResultTotals`（结果的口径）——账行只说账，抛错在「提取结果」行里单独现身，
+> 同一个数不在一屏出现两次。
+
+- 判据：core 加「没有 usage 且没有 error（老日志）⇒ 只进 `calls`、不进 `withUsage`」；
   CLI 拆成两条——无账形态（含「没有用量账」、**不含**「抛错」与旧文案「没拿到 usage」）、
-  抛错形态（含「含 1 次调用抛错」）。
+  调用真抛错形态（账行不提它；结果行 `抛错 1`，且**全屏「抛错」只出现一次**）。
 - 变异：`errored` 不计数 ⇒ 2 红；文案退回「没拿到 usage」⇒ 2 红。
 - 顺带（同一条「缺账不当 0」）：**一次账都没有时不印那三个 0**。真日志里那份 33 次提取的会话原来印
   `旁路调用 33 次（…）  prompt 0  completion 0  合计 0 tokens`——空集合求和冒充「花了 0」，
   现在印 `无 token 账`（判据：`/旁路调用 1 次[^\n]*无 token 账/` 且**不匹配** `合计 0 tokens`；变异 ⇒ 1 红）。
+
+## 演进：`failedClosed` 是一条假警报 —— 三种空结果（2026-10-23）
+
+**上节留的取证起点**（「`failedClosed` 的成因分布没查」）查完了，结论比预期严重：
+**它不是「偶发解析失败」，它几乎不成立**。真日志（85 份会话）里 74 次 `memory/extract`：
+
+| 形态（按事件字段判） | 次数 |
+|---|---|
+| 有产出（`admitted` 非空，其中 10 次带 `superseded`） | 44 |
+| 判完都拒了（`admitted` 空、`rejected` 非空） | 10 |
+| **`failedClosed: true`**（号称「解析失败」） | **17（23%）** |
+| `error`（那次 LLM 调用自己抛错） | 3 |
+
+**取证**（`.scratch/extract-failedclosed/probe.ts`，真端点 exampleai / deepseek-flash，跑两轮共 14 次
+真调用、复用含 `failedClosed` 的真会话当输入）：**0 次解析失败**——8 次 `[]`（合法空数组）、
+5 次 1 条、1 次 2 条；同一会话两轮还会在「空 ↔ 1 条」之间翻转。也就是说那 17 次里**没有一次是解析失败**。
+
+**根因不是「模型乱输出」，是写侧把一个值当了三种事实**。`parseExtracted` 无论哪种失败都返回 `[]`：
+
+1. **模型合法地答了 `[]`** —— prompt 里明写「没有值得记住的就输出 []」，这是**结论**不是故障；
+2. **输出解析不出来**（`parseStructured` 不 ok）；
+3. **数组非空但每一项都不合 `MEMORY_ITEM`**（给了 N 项全废，输出真用不了）。
+
+而 `runner` 用 `提取结果.memories.length === 0` 反推 `failedClosed` ⇒ ①②③ 全塌成「fail-closed」。
+`failedClosed` 还**没有任何读侧消费方**（只有两条测试引用它）：一个报着不存在故障的诊断字段，
+比没有它更坏——读的人会去查一个没有的问题（同 `spec/session-event.md` 归因节：混成一个数，用户会去查错的地方）。
+
+### 修法
+
+- **写侧**：`parseExtracted` 返回 `{ memories, 形状 }`，`ExtractShape = 'parsed' | 'empty' | 'unusable'`；
+  形状 → 标志位的**唯一映射**是 `extractFlags(形状)`（`auto-memory.ts`，与类型放一起）：
+  `unusable ⇒ failedClosed`、`empty ⇒ emptyResult`、`parsed ⇒ 都不写`。「判完都拒了」也不写标志
+  ——它的证据是 `rejected` 非空，同一件事不许有两种写法。
+- **事件**：`MemoryExtractSchema` 加 `emptyResult: z.literal(true).optional()`（只为 true 时写，
+  与 `failedClosed`/`cacheUnattributed` 同风格）；`failedClosed` 的语义收紧成「**真·输出不可用**」。
+  零迁移：老日志里那 17 条照旧是 `failedClosed`，不追改（那是历史事实，改了才是伪造）。
+- **读侧**：`sumExtractResults(events)`（`session/usage.ts`）把五档一次数清（互斥，**之和 + `unlabeled`
+  = `calls`**，判据里钉了这个不变量）；`daluo usage` 末尾多一行**只出合计**的
+  `提取结果：74 次——有产出 44 · 判完都拒了 10 · 模型判无内容 0 · 输出不可用 17 · 抛错 3`。
+  - **逐会话不印**：账是「这个会话花了多少」（逐会话有意义），结果分布是总体统计，85 行会把它淹掉。
+  - **「输出不可用」非 0 要带免责**：老日志那一档混着历史空数组（当时没有 `emptyResult` 字段，分不开）。
+    不交代，读者会把 17 读成 17 次解析失败——而探针 14 次 0 次失败。
+  - **抛错挪口径**：它原来挤在账行（`其中 68 次没有用量账，含 3 次调用抛错`），一个数在两种口径里各出现
+    一次。现在账行只说账，抛错在结果行单独现身。
+- **`unlabeled`**：既没产出也没任何标志位的（老日志/字段不一致）**单列，不并进任何一档**——
+  实测 85 份里 0 条，但「0 条」只有在它真被数时才可信。
+
+### 判据（core 7 条 + cli 6 条）
+
+- core `extractMemories`：`[]` ⇒ `empty`；非法 JSON ⇒ `unusable`；**非空数组但每项都不合 schema ⇒ `unusable`**
+  （这条是新语义的分水岭：给了 N 项全废，不是「没什么好记」）；有 1 条能用 ⇒ `parsed`。
+- core E2E：模型答 `[]` ⇒ 事件 `emptyResult: true` 且 **`failedClosed` 未定义**；输出不可解析 ⇒
+  `failedClosed: true` 且 `emptyResult` 未定义。
+- core `sumExtractResults`：五档各进各的；**五档 + 未标注之和 = `sumSideCalls().calls`**（划分不重不漏）；
+  既带 `error` 又带 `failedClosed` 时只算抛错（同一件事不数两次）。
+- cli：五档并列出现在**同一行**且数字对得上；只带 `emptyResult` ⇒ 输出不可用那档是 **0** 且**不带**免责；
+  `unusable > 0` ⇒ 免责里点名字段与日期；一次提取都没有 ⇒ 整行不出现；多份会话**只印一次**；
+  `未标注` 单列。
+
+**变异 5/5 真红**：① 空结果不再区分「全项被丢」⇒ 「每项都不合 schema」那条红；
+② `extractFlags` 把 `empty` 也写回 `failedClosed` ⇒ E2E「合法 `[]`」那条红；
+③ 把 `emptyResult` 并进 `unusable` 档 ⇒ core + cli 共 4 条红；
+④ 去掉老日志免责 ⇒ cli 免责那条红；⑤ 改成逐会话印 ⇒ 3 条红（含「只印一次」与阴性对照）。
+
+### 边界（如实记）
+
+- **老日志那 17 条仍然是黑的**：`failedClosed` 已经在盘上了，读侧无法反推它们当时是空数组还是真失败。
+  重估条件：新日志（带 `emptyResult`）攒够样本后，若 `输出不可用` 仍然 > 0，那就是**真**解析失败，
+  再去查 prompt / `responseFormat: json_object` 的兼容面（`spec/llm-transport.md` 演进「response_format 开关」）。
+- **`error` 与 `failedClosed` 的优先级**：抛错时事件里不会有形状标志（那轮压根没拿到输出），
+  读侧仍按 `error` 优先判档，只是防「两个字段都被写上」的不一致。
+- **不追改历史日志**：`memory/extract` 的 `ignorable: true` 语义不变（纯诊断、不进 fold），
+  所以这次修法**不影响任何 fold 投影与会话语义**，只影响 `daluo usage` 的最后两行。
