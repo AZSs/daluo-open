@@ -16,8 +16,12 @@
  * `文件:行号` 引用，加注释会作废那些指路 ⇒ **只加 `export` 关键字**（行数不变），理由写在这里
  * （照 `completion-guard.ts` 的 `isGenuinePass` 先例）。
  *
- * **这不是安全边界，也不冒充**：不做子 shell / 函数 / heredoc 语法分析，残余（`eval` 只剥一层、
- * `$(…)` 内部、python/perl 的 `-c`）如实记在 spec 的边界节，真边界仍是 OS 沙箱。
+ * **这不是安全边界，也不冒充**：不做函数 / heredoc 语法分析，残余（`eval` 只剥一层、
+ * 函数体与 heredoc 体里的命令、python/perl 的 `-c`）如实记在 spec 的边界节，真边界仍是 OS 沙箱。
+ *
+ * **命令替换（`$(…)` / 反引号）2026-10-31 起摊开**（上游复盘 Tianshu `1005338f`）：摊出的段带
+ * `子shell: true`，判定侧只许它命中 deny（见 `命令段.子shell` 字段注释）；抽取深度上限 2、
+ * 不闭合的命令串不再往后抠——这两条残余同样写进 spec 边界节。
  */
 import { splitSegments, tokenizeSegment } from './bash-escape.ts'
 import { 命中危险参数 } from './unsafe-flags.ts'
@@ -82,6 +86,9 @@ const 参数即命令 = new Set([...Object.keys(脚本开关), 'xargs', 'find', 
 /** 内层命令的递归上限（对齐参考的 `wrapperDepth > 2 → undefined`）。 */
 const 内层最大深度 = 2
 
+/** 命令替换（`$(…)`/反引号）的抽取深度上限——与内层命令同一条「递归有界」纪律。 */
+const 子shell最大深度 = 2
+
 /** 包装链的剥离上限（`sudo env sudo …` 不许无限剥）。 */
 const 包装最大层数 = 2
 
@@ -105,6 +112,15 @@ export interface 命令段 {
   动态: boolean
   /** 「参数是命令」的子命令（`bash -c` / `xargs` / `find -exec` / `eval`）——危险判定要递归进去。 */
   内层: 命令段[]
+  /**
+   * 这段来自**命令替换**（`$(…)` / 反引号体）——只用于 deny 判定（2026-10-31）。
+   *
+   * 为什么单标一档：命令替换里的程序名**不是**「这条命令要跑的程序」，拿它匹配 allow 等于放宽
+   * （`echo $(cat /etc/hosts)` 会因内层 `cat` 命中 `{program:'cat', allow}` 而整条放行）；
+   * 而 deny 必须看进去（`echo $(rm -rf /)` 不许绕过 `{program:'rm', deny}`）。两个方向都判错
+   * 才是真错 —— 所以标记带下去，判定侧只许它命中 deny。
+   */
+  子shell?: boolean
 }
 
 /**
@@ -236,6 +252,124 @@ function 取内层脚本(program: string, tokens: readonly string[]): string | u
 }
 
 /**
+ * 从一段原文里抠出**命令替换**的脚本体：`$( … )`（含嵌套）与反引号 `` ` … ` ``。
+ *
+ * 为什么需要（2026-10-31，上游复盘 Tianshu `1005338f`）：`splitSegments` 只按控制符切段，
+ * `echo $(rm -rf /)` 在它眼里只有 `echo …` 一段 ⇒ `{program:'rm', deny}` 不命中。上游修法与
+ * 本模块同构（只改「怎么摊开」，判定仍留 policy），所以这里只负责**摊**。
+ *
+ * 语义边界（如实记，残余进 `spec/policy.md` 边界节）：
+ * - 只按**引号状态**判「会不会被执行」：单引号里是字面量，不抠；双引号里命令替换**照常执行**，要抠。
+ * - `$(( … ))` 是算术展开、不是命令，整体跳过（否则会造出 `1+2` 这种假段）。
+ * - 不做 heredoc / 函数体 / 参数展开的完整语法分析——与 `bash-escape.ts` 头注同一条「看得懂的判准、
+ *   判不出的如实说」纪律。
+ */
+function 取命令替换(raw: string): string[] {
+  const out: string[] = []
+  const n = raw.length
+  let i = 0
+  let single = false
+  while (i < n) {
+    const c = raw[i]!
+    if (c === '\\') {
+      i += 2
+      continue
+    }
+    if (single) {
+      if (c === "'") single = false
+      i += 1
+      continue
+    }
+    if (c === "'") {
+      single = true
+      i += 1
+      continue
+    }
+    if (c === '`') {
+      let j = i + 1
+      let body = ''
+      while (j < n) {
+        if (raw[j] === '\\' && j + 1 < n) {
+          body += raw[j + 1]
+          j += 2
+          continue
+        }
+        if (raw[j] === '`') break
+        body += raw[j]
+        j += 1
+      }
+      if (body.trim() !== '') out.push(body)
+      i = j + 1
+      continue
+    }
+    if (c === '$' && raw[i + 1] === '(') {
+      if (raw[i + 2] === '(') {
+        // 算术展开 `$(( … ))`：跳过整段，不产出假命令
+        let depth = 0
+        let j = i + 2
+        while (j < n) {
+          if (raw[j] === '(') depth += 1
+          else if (raw[j] === ')') {
+            depth -= 1
+            if (depth === 0) {
+              j += 1
+              break
+            }
+          }
+          j += 1
+        }
+        i = j
+        continue
+      }
+      let depth = 1
+      let j = i + 2
+      let body = ''
+      let quote: string | undefined
+      while (j < n && depth > 0) {
+        const d = raw[j]!
+        if (d === '\\') {
+          if (j + 1 < n) body += raw[j + 1]
+          j += 2
+          continue
+        }
+        if (quote !== undefined) {
+          body += d
+          if (d === quote) quote = undefined
+          j += 1
+          continue
+        }
+        if (d === "'" || d === '"') {
+          quote = d
+          body += d
+          j += 1
+          continue
+        }
+        if (d === '(') {
+          depth += 1
+          body += d
+          j += 1
+          continue
+        }
+        if (d === ')') {
+          depth -= 1
+          if (depth === 0) break
+          body += d
+          j += 1
+          continue
+        }
+        body += d
+        j += 1
+      }
+      if (body.trim() !== '') out.push(body)
+      i = depth === 0 ? j + 1 : n // 不闭合（被截断的命令串）：不再往后抠
+      continue
+    }
+    i += 1
+  }
+  return out
+}
+
+/**
  * 把一条命令摊成命令段（含「参数是命令」的**内层段**，深度有界）。
  * 空命令 / 只剩空白的段 → 不产出段。
  */
@@ -253,7 +387,12 @@ export function 扫描命令(command: string, 深度 = 0): 命令段[] {
       program !== undefined && 参数即命令.has(program) && 深度 < 内层最大深度
         ? 扫描命令(取内层脚本(program, 末层) ?? '', 深度 + 1)
         : []
-    out.push({ raw, 层, program, 提权, 动态: 有动态词(tokens), 内层 })
+    // 命令替换（`$(…)`/反引号）里的命令：标 `子shell` ⇒ 判定侧只许它命中 deny（见字段注释）
+    const 子shell内层 =
+      深度 < 子shell最大深度
+        ? 取命令替换(raw).flatMap((脚本) => 扫描命令(脚本, 深度 + 1).map((s) => ({ ...s, 子shell: true })))
+        : []
+    out.push({ raw, 层, program, 提权, 动态: 有动态词(tokens), 内层: [...内层, ...子shell内层] })
   }
   return out
 }

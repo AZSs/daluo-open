@@ -15,7 +15,9 @@
 - 发 stream:true 请求。
 - 手写 SSE 解析：fetch body 的 reader 逐块读，按行切，处理 `data:` 行（JSON chunk），忽略 keep-alive/注释。
 - 每个 delta（content 增量 / reasoning_content 增量）→ onDelta 回调；同时聚合进最终 content/reasoning。
-- 流结束（`data: [DONE]`）→ 返回聚合的完整 LlmResponse。
+- 流结束（`data: [DONE]` 或末块 `finish_reason`）→ 返回聚合的完整 LlmResponse。
+- **完成标记缺失 ⇒ fail loud**（2026-10-31）：有产出但流干净 EOF、既无 `finish_reason` 也无 `[DONE]` ⇒
+  `LlmStreamError`（`stream-error` 族；`spec/llm-transport.md` 的 `G7-33`）。不自动重发、不落 assistant 事件。
 
 ### 领域语言
 

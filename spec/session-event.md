@@ -831,7 +831,36 @@ memory/extract {
   `failedClosed` **不追改**：改了才是伪造）。`ignorable: true` 不变（纯诊断、不进 fold）。
 - **读侧**（同批，不然就是又一个死字段）：`sumExtractResults`（`session/usage.ts`）把五档数清
   ——有产出 / 判完都拒了 / 模型判无内容 / 输出不可用 / 抛错（+ `unlabeled` 兜底），
-  `daluo usage` 末尾出**一行合计**；判据里钉了「五档之和 + 未标注 = 旁路调用次数」这条划分不变量。
+  `daluo usage` 末尾出**一行合计**；判据里钉了「五档之和 + 未标注 = 事件集里 `memory/extract` 的次数」
+  这条划分不变量。
 - 判据：core 4 条（三形状 + 每项都不合 schema）+ 2 条 E2E 事件字段 + `sumExtractResults` 3 条；
   CLI 6 条（五档并列、只带 `emptyResult` 时不可用档为 0、老日志免责、阴性对照、只印一次、未标注）。
   变异 5/5 真红。
+- **两个口径的分母不同（2026-10-31 合并时对齐）**：下面那节把 `compaction/summary` 也登记进了
+  `旁路事件`，于是 `sumSideCalls().calls` 比「提取次数」大——**结果分档只数 `memory/extract`**，
+  不变量必须写成「= `memory/extract` 次数」。判据里补了一条含 `compaction/summary` 的事件集：
+  分档总数不变、`sumSideCalls().calls` 恰好大 1（免得后人把两个分母当成一个）。
+- **`errored` 从账口径撤掉没有丢信息（合并时核过）**：`compaction/summary` 的旁路账只有
+  `SideCallAccounting`（`usage` + `model`，**没有 `error` 字段**）——它从来不会被那个计数器数到；
+  而 `memory/extract` 的抛错在结果口径里保住了（`ExtractResultTotals.errored`）。
+  摘要那侧的降级另有自己的信号：`summarySource: 'rule-degraded'`（见 `spec/compaction.md`）。
+
+## 演进（2026-10-31）：`compaction/summary` 带旁路调用账（`usage` + `model`）
+
+**问题**（`spec/compaction.md` 的 `G1-15` 自己记的已知缺口）：压缩摘要那次 LLM 调用**没有任何账**——
+`sumUsage` 只认 `message/assistant.usage`，而摘要是 turn 内的一次独立请求 ⇒ `daluo usage` 系统性少算它
+（上游 opencode `65152b7936` 把这类调用记成带 `source` 的 usage 事件，同一动机）。
+
+**落法**（与 `memory/extract` 的 `P1-39` 步一**同构**，不发明第二套口径）：
+`compaction/summary` 增两个**可选**字段——
+- `usage: LlmUsage`：provider 回什么记什么；缺省 = provider 未回（**不写 `{0,0}`**：「没拿到」≠「用了 0」）。
+- `model: string`：这次摘要**实际用的模型**（`LlmResponse.servedModel`，可被 fallback 换掉）——
+  没有它，这笔账无法归因到任何音价档（字段名与 `message/assistant.model` / `memory/extract.model` 同源）。
+
+可选 ⇒ **既有日志零迁移**；`summarySource:'explicit'`（调用方直接给摘要）或规则兜底时**不带**这两个字段
+——那两种路径根本没有 LLM 调用，编造一份账比少算更糟。`sumSideCalls` 的 `旁路事件` 登记里加上
+`compaction/summary`（一处登记，读侧自动聚合）。
+
+**边界**：这次只把**用量**记账，不改**货币成本**的归因——`costForEvents` 仍只算
+`message/assistant.usage`（旁路调用共用的已知边界：`memory/extract` 也一样；触发条件 = 真出现
+「旁路成本要进账单」的需求，那时两族一起做，别只做一族）。

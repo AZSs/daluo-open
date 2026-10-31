@@ -205,3 +205,20 @@ Preview (head+tail of 2.0 KB chars; the middle is omitted):
 
 **这不是安全机制**（如实记）：指纹与文件都在本地，不做防篡改承诺 —— 它挡的是**意外损坏**，
 不是「有人故意改了再改回指纹」（那需要签名与密钥，本仓没有也不打算有）。
+
+## 演进（2026-10-31）：中段截断按 **Unicode 码点**边界（P2 小加固，上游 kimi `eb1205c40`）
+
+**缺陷**：`truncateMiddle` / `truncateMiddleParts` 用 UTF-16 下标切 head/tail，一个代理对
+（`😀` 占 2 个 UTF-16 单元）会被劈成两个**孤立 surrogate**——落进日志/终端就是乱码；
+`inlineElide` 的「原文规模」按 UTF-16 数、省略量却按保留部分算，两侧口径还不一致。
+
+**落法**：切分改在**码点数组**上（`Array.from`），省略量与 `inlineElide` 的「原文共 N 字符」
+同为码点口径（保证尾注里「保留 + 省略 = 原文」算得平）；`text.length <= limit` 的**快路径保留**
+（UTF-16 都不超限 ⇒ 码点更不超），但**码点 ≤ limit 而 UTF-16 超限**时原样返回——不假截断。
+本仓 `session/title.ts`（按码点累加）、`terminal/session.ts`（按字节边界）早已是这条纪律，
+本次把最后一块（工具结果/预览）补齐。
+
+**判据**（`core/test/agent/tool-result-budget.test.ts`，新增「中段截断按码点边界（2026-10-31）」3 条）：
+① 400 个 `😀` + limit 100 ⇒ 头 50 + 尾 50 码点、无孤立 surrogate、省略量 300；
+② 6 个 `😀`（12 UTF-16）limit 10 ⇒ 原样返回；③ `inlineElide` 的规模/省略量同为码点，ASCII 行为逐字不变。
+改动前该 3 条**全红**；变异（把切分改回 UTF-16 下标）⇒ 3 条全红后还原。

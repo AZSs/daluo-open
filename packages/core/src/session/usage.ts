@@ -50,10 +50,13 @@ export function sumUsage(events: readonly SessionEvent[]): UsageTotals {
  * **自己的一次请求**（`[{role:'user', content: 拍平的整个会话}]`），它的账落在 `memory/extract.usage`
  * 上 —— 于是唯一的账单出口系统性少算这笔。同族的 `verify/verdict` 早就带 usage。
  *
- * 当前来源只有一处（`memory/extract`）；新增旁路调用时**在 `旁路事件` 里登记**，别另起聚合。
+ * 当前来源两处（`memory/extract`、`compaction/summary`）；新增旁路调用时**在 `旁路事件` 里登记**，别另起聚合。
+ * 注意登记面只解决**用量**：`compaction/summary` 的 `usage` 只在 LLM 摘要成功时才有（规则兜底 / 显式摘要不带）。
  *
  * **这里只放「账」**：这次调用花了多少 token、有没有拿到账。**结果好没好**是另一个口径
  * （`ExtractResultTotals`）——混进同一个结构，读者分不清「4 次调用」与「4 次里有产出的次数」。
+ * 两个口径的**分母也不同**（`calls` 含 `compaction/summary`，结果分档只数 `memory/extract`），
+ * 所以「五档之和 = `calls`」只在纯提取的事件集上成立——判据里钉的是「= `memory/extract` 次数」。
  */
 export interface SideCallTotals {
   /** 旁路调用次数（含没拿到 usage 的那些）。 */
@@ -68,7 +71,7 @@ export interface SideCallTotals {
 }
 
 /** 落在事件上的**旁路调用账**来源（一处登记；扩展时只加这里）。 */
-const 旁路事件 = ['memory/extract'] as const
+const 旁路事件 = ['memory/extract', 'compaction/summary'] as const
 
 export function sumSideCalls(events: readonly SessionEvent[]): SideCallTotals {
   const totals: SideCallTotals = { calls: 0, withUsage: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0 }
@@ -96,7 +99,9 @@ export function sumSideCalls(events: readonly SessionEvent[]): SideCallTotals {
  * 拿真端点探 14 次 **0 次**解析失败。一个报着不存在故障的诊断字段，比没有它更坏：
  * 读的人会去查一个没有的问题。
  *
- * 五档互斥（判定顺序见 `sumExtractResults`），**之和 + `unlabeled` = `calls`**。
+ * 五档互斥（判定顺序见 `sumExtractResults`），**之和 + `unlabeled` = 事件集里 `memory/extract` 的次数**。
+ * 不是 `sumSideCalls().calls`——那个分母还含 `compaction/summary`（2026-10-31 起登记为旁路），
+ * 两个口径的分母不同，判据里各钉一条。
  */
 export interface ExtractResultTotals {
   /** 过闸后真有产出（`admitted` 非空）。 */

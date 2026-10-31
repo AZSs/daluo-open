@@ -17,9 +17,10 @@ import { foldToLlmMessages } from './to-llm.ts'
 import { assertRequestRebuildable, 请求协议违规 } from './request-invariant.ts'
 import { planToolImages, planUserImages } from './tool-images.ts'
 import { MAX_COMPACTIONS, compactOnce, keepForBudget, resetMemoryAfterCompaction } from '../session/compaction-policy.ts'
+import type { SummarizeResult } from '../session/compaction.ts'
 import { chatMessageChars, contextAnchorTokens, contextThresholdTokens, contextWindowOf, estimateTokens, measureContextTokens } from '../session/context-budget.ts'
 import { advanceCommitments, commitmentsFromEvents, describeBroken, DEFAULT_BROKEN_TURNS, type CommitmentOp } from '../session/commitment-ledger.ts'
-import { SUMMARY_INSTRUCTION, extractSummary } from '../session/compact-prompt.ts'
+import { SUMMARY_INSTRUCTION, SUMMARY_WINDOW_SAFETY_TOKENS, extractSummary, 摘要maxTokens } from '../session/compact-prompt.ts'
 import { fileHash } from './content-hash.ts'
 import {
   cacheBreakStateFor,
@@ -358,7 +359,7 @@ if (log.state.planMode) {
         const estTokens = (chars: number): number =>
           ctx.tokenEstimator ? ctx.tokenEstimator.estimateChars(chars) : estimateTokens(chars)
         let compacted = 0
-        let summarize: (() => Promise<string>) | undefined
+        let summarize: (() => Promise<string | SummarizeResult>) | undefined
         if (budget.enableLlmSummary) {
           summarize = async () => {
             // **复用暖前缀**（spec/llm-transport.md 缓存节 + spec/compaction.md 演进）：把与主请求
@@ -370,16 +371,37 @@ if (log.state.planMode) {
             // ruleSummary（compactSession 既有兜底），**降级路径被当成正常路径**（spec/llm-transport.md
             // 「请求体生成参数」演进节，G7-03）。摘要**不**设 max_tokens：截断同样会把它逼回 ruleSummary。
             // 压缩摘要也要能被中断打断（同 auto-memory：中途调用不该"停不下来"）
+            // **max_tokens 按剩余窗口夹紧**（2026-10-31，上游 kimi `68a283894`）：此前一律不传
+            // （旧决策：怕截断把关键路径逼回 ruleSummary）。但它漏了另一头：接近窗口上限时 provider
+            // 默认上限可能**超过剩余上下文** ⇒ 400 ⇒ 静默回落规则摘要（恰在最需要智能摘要时降级，
+            // 还白付一次请求）。两段式：剩余充裕 ⇒ 仍不设上限（旧决策逐字保留）；窄于 8K ⇒ 夹到剩余；
+            // 连一次像样的摘要都放不下 ⇒ **别发**（直接走 compactSession 的规则兜底 + 降级出声）。
+            const 窗口 = budget.contextWindowTokens
+            const 剩余窗口 = 窗口 === undefined
+              ? undefined
+              : 窗口 - estTokens(chatMessages.reduce((n, m) => n + chatMessageChars(m), 0) + SUMMARY_INSTRUCTION.length + 工具面字符数) - SUMMARY_WINDOW_SAFETY_TOKENS
+            const maxTokens = 剩余窗口 === undefined ? undefined : 摘要maxTokens(剩余窗口)
+            if (maxTokens === 0) {
+              throw new Error(`剩余上下文不足以生成语义摘要（剩余约 ${剩余窗口} token）——改走规则摘要`)
+            }
             const res = await llm.complete(
               [...chatMessages, { role: 'user', content: SUMMARY_INSTRUCTION }],
               {
                 model: llm.model,
                 toolChoice: 'none',
                 ...(tools.length > 0 ? { tools } : {}),
+                // 只在窄窗口带（`undefined` = 正常路径，与改动前逐字相同）
+                ...(maxTokens !== undefined ? { maxTokens } : {}),
                 ...(ctx.signal ? { signal: ctx.signal } : {}),
               },
             )
-            return extractSummary(res.content)
+            // 摘要那次调用的**账**（2026-10-31，spec/session-event.md 演进节）：带上 usage + 实际模型，
+            // 由 `compactSession` 落进 `compaction/summary`（缺省 = provider 没回，不补零）
+            return {
+              summary: extractSummary(res.content),
+              ...(res.usage !== undefined ? { usage: res.usage } : {}),
+              ...(res.servedModel !== undefined ? { model: res.servedModel } : {}),
+            }
           }
         }
         // 上下文账**来源分级**（G1-26）：provider 实测 usage 当锚点 > 字符估算。

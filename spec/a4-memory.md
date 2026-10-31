@@ -206,6 +206,7 @@ fold 投影、`isCurrentFact`、`recall`/`recallRanked` 默认只返回 current 
 
 - **提取判据 + body 结构**：MEMORY_PROMPT 引导补「不存可从代码/git/CLAUDE.md 派生的 + feedback/project 正文带 Why/How-to-apply」（对齐 claudecode WHAT_NOT_TO_SAVE，Phase 1 已随 type 四类落地）。
 - **secret 脱敏**：`memory/scrub.ts` 正则 scrub（API key/Bearer/JWT/私钥/环境变量赋值）+ `MemoryLog.remember` 写入前 scrub，纯敏感 fail-closed 拒写（对齐 Tianshu memory-scrub）。
+  - **2026-10-31 补强（上游复盘 Tianshu `1b6d7967`/`fe1bab5b`）**：旧私钥正则 `BEGIN (RSA|EC|OPENSSH|PGP|DSA|PRIVATE) KEY` 对真实 PEM 头**全部不命中**（`BEGIN RSA PRIVATE KEY` 需要 `RSA` 后立刻接 ` KEY`，而实际是 `RSA PRIVATE KEY`），且即便命中裸 PKCS#8 也只替头行、base64 主体原样落进 `memory.jsonl`。现在①私钥**整块**替换（头行 → 同型 END 尾；无 END 尾退化为只替头行、不吞后文）②补 GitHub/GitLab/HuggingFace/Slack/Stripe/Telegram/npm/PyPI 8 类 token 前缀（这些形状不带 `=`/`:`，原「显式赋值」正则看不见）。判据：`core/test/memory/scrub.test.ts`（6 种真实头 × 头+主体都替、无 END 尾退化、8 类 token、纯敏感 fail-closed 不回退）；实现改动前该文件 **16/18 红**（旧正则只过 2 条）。
 - **RetainPolicy max_age**：已被有效性窗口覆盖（`validTo` + `isCurrentFact`，封口不删、召回过滤）——`max_per_type` 截断低价值，不做。
 - **自动提取（turn-end 提取四类）**：`agent/auto-memory.ts` 单次 LLM 提取器（复用 run 的 llm，非 forked agent）——run 结束后按 `RunInput.autoExtract` 触发，输入「会话文本 + 提取判据 + 现有记忆（防重复）」，输出结构化记忆 JSON 逐个 `store.remember`；LLM 失败/解析失败静默（不阻断主循环）。对齐 claudecode extractMemories + sirius auto_memory。
 
@@ -758,7 +759,9 @@ Web 渲染器显式表态**不画行**（诊断事实，可见面在日志与查
   与 `failedClosed`/`cacheUnattributed` 同风格）；`failedClosed` 的语义收紧成「**真·输出不可用**」。
   零迁移：老日志里那 17 条照旧是 `failedClosed`，不追改（那是历史事实，改了才是伪造）。
 - **读侧**：`sumExtractResults(events)`（`session/usage.ts`）把五档一次数清（互斥，**之和 + `unlabeled`
-  = `calls`**，判据里钉了这个不变量）；`daluo usage` 末尾多一行**只出合计**的
+  = 事件集里 `memory/extract` 的次数**——不是 `sumSideCalls().calls`，那个分母还含
+  `compaction/summary`，见 `spec/session-event.md` 2026-10-31 那节；判据里钉了这个不变量）；
+  `daluo usage` 末尾多一行**只出合计**的
   `提取结果：74 次——有产出 44 · 判完都拒了 10 · 模型判无内容 0 · 输出不可用 17 · 抛错 3`。
   - **逐会话不印**：账是「这个会话花了多少」（逐会话有意义），结果分布是总体统计，85 行会把它淹掉。
   - **「输出不可用」非 0 要带免责**：老日志那一档混着历史空数组（当时没有 `emptyResult` 字段，分不开）。
@@ -774,8 +777,10 @@ Web 渲染器显式表态**不画行**（诊断事实，可见面在日志与查
   （这条是新语义的分水岭：给了 N 项全废，不是「没什么好记」）；有 1 条能用 ⇒ `parsed`。
 - core E2E：模型答 `[]` ⇒ 事件 `emptyResult: true` 且 **`failedClosed` 未定义**；输出不可解析 ⇒
   `failedClosed: true` 且 `emptyResult` 未定义。
-- core `sumExtractResults`：五档各进各的；**五档 + 未标注之和 = `sumSideCalls().calls`**（划分不重不漏）；
-  既带 `error` 又带 `failedClosed` 时只算抛错（同一件事不数两次）。
+- core `sumExtractResults`：五档各进各的；**五档 + 未标注之和 = 事件集里 `memory/extract` 的次数**
+  （划分不重不漏）；
+  既带 `error` 又带 `failedClosed` 时只算抛错（同一件事不数两次）；事件集里掺一条 `compaction/summary`
+  ⇒ 分档总数不变、`sumSideCalls().calls` 恰好大 1（两个分母不同，2026-10-31 合并时补的判据）。
 - cli：五档并列出现在**同一行**且数字对得上；只带 `emptyResult` ⇒ 输出不可用那档是 **0** 且**不带**免责；
   `unusable > 0` ⇒ 免责里点名字段与日期；一次提取都没有 ⇒ 整行不出现；多份会话**只印一次**；
   `未标注` 单列。

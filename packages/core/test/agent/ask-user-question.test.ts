@@ -45,6 +45,46 @@ describe('ask_user_question 工具', () => {
   })
 })
 
+// ---------------------------------------------------------------------------
+// 参数校验（2026-10-31，P2 小加固，上游 wave `454a92b17`）：空 label 此前能过（只判 typeof string），
+// 形状不对的 option 被 `filter` **静默丢弃**——用户能选的项悄悄变少，模型却以为选项都在。
+// 现在：一次报全所有违规项（模型一轮就能改对），不静默丢任何一项。
+// ---------------------------------------------------------------------------
+
+describe('ask_user_question 参数校验（2026-10-31）', () => {
+  const 哨兵 = (): { 调用: number } => ({ 调用: 0 })
+  it('★ 空 label（含只有空白）⇒ error，且**不**发起询问', async () => {
+    const 记 = 哨兵()
+    const tool = createAskUserQuestionTool(async () => { 记.调用 += 1; return { answer: 'x' } })
+    const out = await tool.run({ question: '选哪个？', options: [{ label: '' }, { label: '方案 A' }] })
+    expect(out).toMatchObject({ kind: 'error' })
+    expect((out as { message: string }).message).toContain('label')
+    expect(记.调用, '参数都不合法就不该去打扰用户').toBe(0)
+  })
+
+  it('★ 形状不对的 option 不许静默丢弃：一次报全所有违规项', async () => {
+    const tool = createAskUserQuestionTool(async () => ({ answer: 'x' }))
+    const out = await tool.run({
+      question: '选哪个？',
+      options: [{ label: '方案 A' }, { label: 42 }, { description: '没有 label' }, '不是对象'],
+    })
+    const message = (out as { message: string }).message
+    expect(out).toMatchObject({ kind: 'error' })
+    expect(message, '逐项点名（下标在）').toMatch(/options\[1\]/)
+    expect(message).toMatch(/options\[2\]/)
+    expect(message).toMatch(/options\[3\]/)
+    expect(message, '一轮报全（不挤牙膏）').toMatch(/label/)
+  })
+
+  it('合法选项原样进通道（description 可选、空白 label 拒绝）', async () => {
+    let seen: unknown
+    const tool = createAskUserQuestionTool(async (q) => { seen = q; return { answer: 'A', selected: ['方案 A'] } })
+    const out = await tool.run({ question: '选哪个？', options: [{ label: '方案 A', description: '快的那个' }] })
+    expect(out).toMatchObject({ kind: 'success' })
+    expect(seen).toEqual({ question: '选哪个？', options: [{ label: '方案 A', description: '快的那个' }] })
+  })
+})
+
 describe('ask_user_question 装配（真 AgentRunner + mock LLM）', () => {
   function llmWith(responses: { toolCalls?: LlmToolCall[]; content?: string }[]): LlmClient {
     let i = 0

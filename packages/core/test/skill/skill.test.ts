@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { SkillRegistry } from '../../src/skill/registry.ts'
 import { FileSystemSkillProvider, parseSkillMd } from '../../src/skill/fs-provider.ts'
-import type { SkillCandidate, SkillLookupOptions, SkillProvider } from '../../src/skill/provider.ts'
+import type { SkillCandidate, SkillLookupOptions, SkillProvider, SkillProviderObservation } from '../../src/skill/provider.ts'
 
 /**
  * Skill 三层（spec/skill.md）：Provider 契约 / Registry（merge+懒加载）/ 文件系统 provider。
@@ -28,6 +28,12 @@ afterEach(async () => {
 async function writeSkill(root: string, name: string, content: string): Promise<void> {
   await mkdir(join(root, name), { recursive: true })
   await writeFile(join(root, name, 'SKILL.md'), content, 'utf8')
+}
+
+/** provider 的发现结果统一取候选数组（完整发现=数组简写，不完整=observation）。 */
+const 候选 = async (p: FileSystemSkillProvider, cwd: string): Promise<readonly SkillCandidate[]> => {
+  const r = await p.list({ cwd })
+  return 'candidates' in r ? r.candidates : r
 }
 
 /** 内存 provider（测试用：验证契约可插拔性——这正是分层的目的）。 */
@@ -77,7 +83,7 @@ describe('FileSystemSkillProvider', () => {
     await writeSkill(join(cwd, '.daluo', 'skills'), 'demo', '---\nname: demo\ndescription: 示例\n---\n正文内容')
     const p = new FileSystemSkillProvider({ cwd, configHome: join(cwd, 'nope'), home: join(cwd, 'nohome') })
 
-    const candidates = await p.list({ cwd })
+    const candidates = await 候选(p, cwd)
     expect(candidates).toHaveLength(1)
     expect(candidates[0]).toMatchObject({ name: 'demo', description: '示例', provider: 'filesystem', source: 'project' })
     expect(candidates[0]!.resourceBase).toContain('demo')
@@ -88,7 +94,7 @@ describe('FileSystemSkillProvider', () => {
     const cwd = await tempDir()
     await writeSkill(join(cwd, '.daluo', 'skills'), 'demo', '---\nname: demo\ndescription: 示例\n---\n正文内容')
     const p = new FileSystemSkillProvider({ cwd, configHome: join(cwd, 'nope'), home: join(cwd, 'nohome') })
-    const [c] = await p.list({ cwd })
+    const [c] = await 候选(p, cwd)
     const def = await p.get(c!)
     expect(def?.content).toBe('正文内容')
   })
@@ -99,7 +105,7 @@ describe('FileSystemSkillProvider', () => {
     await writeSkill(join(cwd, '.claude', 'skills'), 'dup', '---\nname: dup\ndescription: claude 的\n---\nB')
     const p = new FileSystemSkillProvider({ cwd, configHome: join(cwd, 'nope'), home: join(cwd, 'nohome') })
 
-    const c = await p.list({ cwd })
+    const c = await 候选(p, cwd)
     expect(c).toHaveLength(1)
     expect(c[0]!.description).toBe('自有的')
     expect(c[0]!.source).toBe('project')
@@ -111,16 +117,64 @@ describe('FileSystemSkillProvider', () => {
     await mkdir(join(root, 'empty-dir'), { recursive: true })
     await writeFile(join(root, 'loose.md'), '---\nname: loose\n---\n正文', 'utf8')
     const p = new FileSystemSkillProvider({ cwd, configHome: join(cwd, 'nope'), home: join(cwd, 'nohome') })
-    expect(await p.list({ cwd })).toEqual([])
+    expect(await 候选(p, cwd)).toEqual([])
   })
 
   it('文件被删后 get → undefined（不炸）', async () => {
     const cwd = await tempDir()
     await writeSkill(join(cwd, '.daluo', 'skills'), 'gone', '---\nname: gone\ndescription: x\n---\n正文')
     const p = new FileSystemSkillProvider({ cwd, configHome: join(cwd, 'nope'), home: join(cwd, 'nohome') })
-    const [c] = await p.list({ cwd })
+    const [c] = await 候选(p, cwd)
     await rm(join(cwd, '.daluo', 'skills', 'gone'), { recursive: true })
     expect(await p.get(c!)).toBeUndefined()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 技能根**逐个隔离**（2026-10-31，P2 小加固，上游 dsh）：此前每个根的 readdir 失败被 catch 成
+// `return []` —— 一个根读不了会让整份目录**静默变短**（用户以为没技能，其实只是那个根坏了）。
+// 现在：跳过失败根、其余照常列出，并把这次发现标成 `complete:false`（注册表据此出声）。
+// ---------------------------------------------------------------------------
+
+describe('技能根逐个隔离 + 不完整披露（2026-10-31）', () => {
+  it('★ 一个根不可读 ⇒ 其余根的技能照常列出 + 标 incomplete（不静默变短）', async () => {
+    const cwd = await tempDir()
+    await writeSkill(join(cwd, '.daluo', 'skills'), 'ok-skill', '---\nname: ok-skill\ndescription: 好的\n---\n正文')
+    // 坏根：把根路径做成**普通文件**（ENOTDIR）——模拟权限/挂载/配置错误那类「读不了」
+    const 坏根 = join(cwd, 'bad-root')
+    await writeFile(坏根, 'not a dir', 'utf8')
+    const p = new FileSystemSkillProvider({ cwd, configHome: join(cwd, 'nope'), home: join(cwd, 'nohome'), extraRoots: [{ dir: 坏根, source: 'extra' }] })
+
+    const 结果 = await p.list({ cwd })
+    expect(Array.isArray(结果), '不完整时必须给 observation，不许假装是完整数组').toBe(false)
+    const obs = 结果 as SkillProviderObservation
+    expect(obs.complete).toBe(false)
+    expect(obs.candidates.map((c) => c.name), '坏根不许带走别的根的技能').toEqual(['ok-skill'])
+  })
+
+  it('根不存在（ENOENT）是常态 ⇒ 仍返回完整数组（不误报不完整）', async () => {
+    const cwd = await tempDir()
+    await writeSkill(join(cwd, '.daluo', 'skills'), 'only', '---\nname: only\ndescription: x\n---\n正文')
+    const p = new FileSystemSkillProvider({ cwd, configHome: join(cwd, 'nope'), home: join(cwd, 'nohome') })
+    const 结果 = await p.list({ cwd })
+    expect(Array.isArray(结果), '没有任何根失败 ⇒ 完整发现的简写形态').toBe(true)
+  })
+
+  it('★ 注册表收到 incomplete ⇒ 出声（warn 点名 provider），候选仍可用', async () => {
+    const warn = vi.fn()
+    const reg = new SkillRegistry({ warn })
+    reg.registerProvider({
+      name: 'partial',
+      async list() {
+        return { candidates: [{ name: 's1', description: 'd', provider: 'partial', source: 'partial' }], complete: false }
+      },
+      async get(c: SkillCandidate) { return { ...c, content: 'b' } },
+    })
+    const list = await reg.list({ cwd: '/x' })
+    expect(list.map((c) => c.name)).toEqual(['s1'])
+    expect(warn, '发现不完整必须出声（静默变短是这次要修的缺陷）').toHaveBeenCalled()
+    expect(String(warn.mock.calls[0]?.[0])).toContain('partial')
+    expect(String(warn.mock.calls[0]?.[0])).toContain('不完整')
   })
 })
 

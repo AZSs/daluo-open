@@ -273,16 +273,23 @@ const 凭据类路径 =
  */
 function 匹配规则段(rules: readonly BashRule[], 段s: readonly 命令段[]): { rule: BashRule; 段: 命令段 } | undefined {
   let 首个: { rule: BashRule; 段: 命令段 } | undefined
-  /** 返回本子树里命中的第一条 **deny**（没有则 `undefined`），顺带记下第一条非 deny。 */
-  const 走 = (列表: readonly 命令段[]): { rule: BashRule; 段: 命令段 } | undefined => {
+  /**
+   * 返回本子树里命中的第一条 **deny**（没有则 `undefined`），顺带记下第一条非 deny。
+   *
+   * `仅deny`：这段（及其下）来自**命令替换**（`$(…)`/反引号，2026-10-31）。只许它命中 deny——
+   * 拿它匹配 allow 等于放宽权限（`echo $(cat /etc/hosts)` 会因内层 `cat` 命中 allow 而整条放行）；
+   * 而 deny 必须看进去（`echo $(rm -rf /)` 不许绕过 `{program:'rm', deny}`）。
+   */
+  const 走 = (列表: readonly 命令段[], 仅deny = false): { rule: BashRule; 段: 命令段 } | undefined => {
     for (const s of 列表) {
+      const 本段仅deny = 仅deny || s.子shell === true
       for (const tokens of s.层) {
         const rule = matchBashRules(rules, { ok: true, tokens })
         if (rule === undefined) continue
         if (rule.action === 'deny') return { rule, 段: s }
-        if (首个 === undefined) 首个 = { rule, 段: s }
+        if (!本段仅deny && 首个 === undefined) 首个 = { rule, 段: s }
       }
-      const 内 = 走(s.内层)
+      const 内 = 走(s.内层, 本段仅deny)
       if (内 !== undefined) return 内
     }
     return undefined

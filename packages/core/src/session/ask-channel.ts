@@ -34,6 +34,9 @@ import type { UserAnswer, UserQuestion } from '../agent/tools/ask-user-question.
 /** 等应答的默认上限（spec 决策 2）：到点即按拒绝收尾（宁拒不放行）。 */
 export const DEFAULT_ASK_TIMEOUT_MS = 5 * 60_000
 
+/** 是否已中止（包一层：TS 会把 `signal?.aborted === false` 的窄化带到后面，而 await 之后它可能已经变）。 */
+const 已中止 = (signal: AbortSignal | undefined): boolean => signal?.aborted === true
+
 /** 应答内容：permission 看 `allow`/`optionId`，question 看 `answer`/`selected`。 */
 export interface AskDecision {
   allow?: boolean
@@ -68,6 +71,13 @@ export interface PermissionRequest {
    * 请求带它（主代理自己的询问不带）。**请求方声明**——通道只负责如实落盘，不替请求方发明来源。
    */
   origin?: AskOrigin
+  /**
+   * 本次 run 的中止信号（2026-10-31，`spec/ask-channel.md` 演进节）：等待者愿意被 run 的中止提前收口。
+   * **已 aborted 时通道直接拒绝且不写 `ask/requested`**（询问没发生，不落幽灵）；等待中 abort ⇒
+   * 按 `reason:'abandoned'` 收尾（与 stale 收尾器同一个语义：「等的人已经没了」）。
+   * 不传 ⇒ 行为与改动前逐字相同（只靠应答 / 5 分钟超时）。
+   */
+  signal?: AbortSignal
 }
 
 /** 结构化应答 → 执行侧语义（`ResolvedPermission` 的别名，让调用方不必 import 两个模块）。 */
@@ -119,7 +129,7 @@ export function createAskChannel(
   })
 
   /** 落一条应答（真相）+ 唤醒等待者（若有）。**未知/已应答的 id 直接抛**——防同一条决定被重复沿用。 */
-  async function settle(id: string, decision: AskDecision, reason: 'user' | 'timeout'): Promise<void> {
+  async function settle(id: string, decision: AskDecision, reason: 'user' | 'timeout' | 'abandoned'): Promise<void> {
     // **已知窗口（2026-09-15 定位）**：`EventLog.append` 是**先落盘、后折叠**，而 `/events`（以及任何
     // 读磁盘的观察者）在落盘那一刻就能看到 `ask/requested` ⇒ **比内存 fold 见到它更早**。
     // UI 看到帧后「立刻」应答就会落进这个窗口。这里的**有界重试**让折叠跑完；
@@ -177,7 +187,11 @@ export function createAskChannel(
     kind: 'permission' | 'question',
     question: UserQuestion,
     extra: { toolName?: string; input?: unknown; permissionOptions?: PermissionOption[]; allowModify?: boolean; riskLevel?: RiskLevel; origin?: AskOrigin } = {},
+    /** run 的中止信号（2026-10-31）：等待者允许被它提前收口，见 `PermissionRequest.signal`。 */
+    signal?: AbortSignal,
   ): Promise<AskDecision> {
+    // 已经中止 ⇒ 询问**不发生**：不写 `ask/requested`（否则留下一条永远没人答的幽灵），直接拒绝
+    if (已中止(signal)) return { allow: false, answer: '' }
     const id = `ask-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`
     const expiresAt = new Date(Date.now() + timeoutMs).toISOString()
     await log.append({
@@ -201,6 +215,12 @@ export function createAskChannel(
       ...(extra.origin !== undefined ? { origin: extra.origin } : {}),
       expiresAt,
     })
+    // 中止恰好落在 append 之后、注册等待者之前（同一个窗口问题，见 settled 的注释）：
+    // 补一条 `abandoned` 收口，别让这次询问悬在 pending 里等 5 分钟。
+    if (已中止(signal)) {
+      await settle(id, { allow: false, answer: '' }, 'abandoned').catch(() => undefined)
+      return { allow: false, answer: '' }
+    }
     // 应答可能已在本函数 append 之后、注册等待者之前到达（见 settled 的注释）——先查一次
     const early = settled.get(id)
     if (early !== undefined) {
@@ -208,18 +228,39 @@ export function createAskChannel(
       return early
     }
     return await new Promise<AskDecision>((resolve) => {
+      /**
+       * 收口（四个出口共用：应答 / 超时 / 中止 / 重复触发）：**幂等**——第二次调用直接返回，
+       * 否则 abort 与 timeout 同时到会写两条 `ask/answered`（fold 会把第二条记成违规）。
+       */
+      let 收过 = false
+      const 收 = (decision: AskDecision): void => {
+        if (收过) return
+        收过 = true
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', 中止)
+        resolve(decision)
+      }
+      const 中止 = (): void => {
+        if (收过) return
+        waiters.delete(id)
+        void settle(id, { allow: false, answer: '' }, 'abandoned').then(
+          () => { settled.delete(id); 收({ allow: false, answer: '' }) },
+          () => { settled.delete(id); 收({ allow: false, answer: '' }) },
+        )
+      }
       const timer = setTimeout(() => {
         // 超时即按拒绝收尾（fail-safe）：**留下记录**，别让「没人答」变成无声的挂起
+        if (收过) return
         waiters.delete(id)
         void settle(id, { allow: false, answer: '' }, 'timeout').then(
-          () => { settled.delete(id); resolve({ allow: false, answer: '' }) },
-          () => { settled.delete(id); resolve({ allow: false, answer: '' }) },
+          () => { settled.delete(id); 收({ allow: false, answer: '' }) },
+          () => { settled.delete(id); 收({ allow: false, answer: '' }) },
         )
       }, timeoutMs)
-      waiters.set(id, (decision) => {
-        clearTimeout(timer)
-        resolve(decision)
-      })
+      waiters.set(id, 收)
+      // 注册后再查一次：abort 若发生在上面的窗口里，事件监听不会再触发
+      signal?.addEventListener('abort', 中止, { once: true })
+      if (已中止(signal)) 中止()
     })
   }
 
@@ -236,8 +277,8 @@ export function createAskChannel(
         ...(request_.allowModify !== undefined ? { allowModify: request_.allowModify } : {}),
         ...(request_.riskLevel !== undefined ? { riskLevel: request_.riskLevel } : {}),
         ...(request_.origin !== undefined ? { origin: request_.origin } : {}),
-      })
-      // 超时 ⇒ request 返回 `{allow:false}` ⇒ 解析成 deny（fail-safe）；无效应答在 settle 里就抛了
+      }, request_.signal)
+      // 超时 / 中止 ⇒ request 返回 `{allow:false}` ⇒ 解析成 deny（fail-safe）；无效应答在 settle 里就抛了
       return resolvePermissionAnswer(request_.options, decision) ?? { kind: 'deny' }
     },
     async askQuestion(question: UserQuestion): Promise<UserAnswer> {

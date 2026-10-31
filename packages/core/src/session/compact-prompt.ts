@@ -61,6 +61,27 @@ export function summaryRequestMessages(log: EventLog): ChatMessage[] {
   ]
 }
 
+/** 摘要请求的剩余窗口**安全余量**（token）：max_tokens 之外的协议/账号开销。 */
+export const SUMMARY_WINDOW_SAFETY_TOKENS = 1_024
+
+/** 剩余窗口**窄于**它才夹紧 `max_tokens`（正常路径保持旧决策：不硬编码上限）。 */
+export const SUMMARY_MAX_TOKENS_CLAMP_BELOW = 8_192
+
+/**
+ * 摘要请求该传多少 `max_tokens`（2026-10-31，上游 kimi `68a283894`）。
+ *
+ * 返回三态（口径见 `spec/compaction.md` 2026-10-31 演进节）：
+ * - `undefined`：剩余充裕 ⇒ **不设上限**（旧决策：截断会把关键路径逼回 ruleSummary，正常路径不碰）；
+ * - `number`：剩余窄于 8K ⇒ 夹紧到剩余（不夹紧 ⇒ provider 默认上限可能超剩余 ⇒ 400 ⇒ 静默降级）；
+ * - `0`：剩余连一次像样的摘要（< 256 token）都放不下 ⇒ **别发**这次请求，直接走规则兜底。
+ */
+export function 摘要maxTokens(剩余窗口Tokens: number): number | undefined {
+  if (!Number.isFinite(剩余窗口Tokens)) return undefined
+  if (剩余窗口Tokens < 256) return 0
+  if (剩余窗口Tokens < SUMMARY_MAX_TOKENS_CLAMP_BELOW) return Math.floor(剩余窗口Tokens)
+  return undefined
+}
+
 /** 最近一条 `prompt/system` 的正文（只在内容变化时记 ⇒ 尾部那条就是当前在用的那份）。 */
 function 最近系统提示(log: EventLog): string | undefined {
   const events = log.snapshot()

@@ -75,6 +75,13 @@ export interface TruthReadPath {
  */
 export const TRUTH_READ_PATHS: readonly TruthReadPath[] = [
   {
+    file: 'packages/core/src/agent/partial-output.ts',
+    entry: 'EventLog.restore',
+    policy: 'tolerate-last-line',
+    notice: 'repairs-ledger',
+    why: '停止异步子代理时读**子会话**日志，只为「尽力交回部分产出」：末行残行由 restore 截断并落修复账（`daluo log --repairs` 可查）；中间行损坏/解析失败 ⇒ 这次读取返回失败，停止回执里点名「部分产出不可用」+原因（`agent/tools/agent-query.ts`），绝不让停止本身失败、也绝不静默。',
+  },
+  {
     file: 'packages/core/src/eval/harness.ts',
     entry: 'EventLog.restore',
     policy: 'tolerate-last-line',

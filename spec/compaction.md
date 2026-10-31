@@ -502,7 +502,7 @@ LLM 成功 ⇒ `llm` 且不出声 / **抛错** ⇒ `rule-degraded` + 出声一�
 |---|---|
 | `G1-13` 阈值是**比例**（缺省 50%）而非绝对 token | **形态不同且更贴风险**：本仓 `threshold = effective − buffer(13k 绝对)`（`context-budget.ts`），与上游 claude-code 的 `AUTOCOMPACT_BUFFER_TOKENS` **同一个口径**。比例口径在**大窗口上白扔上下文**（200k 窗口按 50% 只用 100k）；而真正的风险是「下一轮会长出多少」——那是**绝对余量**能答的问题。**触发条件**：真出现「某 provider 的窗口语义与我们假定不同（例如 input+output 共享）⇒ 比例式更稳」的实测证据 |
 | `G1-14` 阈值作用域可切 total / body_after_prefix | **固定的**：阈值只判**会话历史**（`chatMessages.slice(1)` 口径），并把静态 system + 工具定义作为 `overheadChars` **扣掉**（`request-step.ts` 的注释与实现）—— 因为静态那两块**压不动**，把它们算进阈值只会让触发点提前而**无助于**解决问题。**触发条件**：真出现「静态部分巨大到单独就顶窗口」的现场 |
-| `G1-15` 压缩提示词可换（内联或文件加载） | **可换，走注入**：`compactSession({ summary?, summarize? })`（显式摘要优先，其次注入的 LLM 摘要回调，再次规则兜底）；提示词本体在 `session/compact-prompt.ts`（`SUMMARY_INSTRUCTION`），并且**能用 `budget.enableLlmSummary` 整条关掉**（关了就全走规则摘要）。**没有**「放个文件就换」那条路 —— **触发条件**：真出现「不同产品/租户要各自的压缩提示词」的现场（那时先定「谁读那个文件、怎么定位」）。**已知缺口已落地（2026-10-16 记，spec/tui.md 刀17e；同日晚**刀28**补上入口）**：`enableLlmSummary` 此前**没有任何产品入口设置它**（`setupSession` 的 compact 预算里就没这一项）⇒ 五个入口的**自动**压缩全走规则摘要；手动 `/compact` 从不走它（用户显式敲的那一下，摘要一律走 LLM）。**刀28 的落法**：`sessionCompactBudget` 多读一个 env 旋钮 **`DALUO_SESSION_LLM_SUMMARY`**（只认 `'1'`/`'0'`，非法 fail loud，同 `KEEP_*` 口径）并把它随那个四字段预算一起返回，五个入口照旧各自传递（类型面同步到 `cli-shared` / `tui` / `serve`）。**缺省仍是规则摘要**（不是把默认打开）：自动压缩可能**每轮**都触发，而摘要那次 LLM 调用**不进成本账**（用量只认 `message/assistant.usage`）——缺省不该悄悄多打一次用户看不见的调用；想要「压过之后模型仍读得懂」的部署显式 `=1`。另修一处同族缺陷：`compactBudgetForModel` 原先在「客户声明了窗口」这条**正常路径**上新造一个两字段对象，把装配时那份里的 `keepTokens` / `enableLlmSummary` 一并洗掉（`serve` 入口的旋钮等于没接）——改成只覆盖窗口与条数、其余随 fallback 带过去（与本文件的 `childCompactBudget` 同一条「只做合并」语义）。**判据**：`core/test/session/context-budget.test.ts`（缺省 false / `1` 开 / `0` 关 / 四个非法值 fail loud）+ `cli/test/session-setup.test.ts`（真装配：缺省关、`=1` 开、非法值 reject）+ `cli/test/serve.test.ts` + `cli/test/mcp-agent.test.ts`（各入口的预算对象逐字钉住含新字段）+ `server/test/provider-models.test.ts`（按模型重算不洗掉旋钮）。**变异验证 2/2**：① 让 `llmSummaryFromEnv` 恒返回 `false`（旋钮读了但没用）⇒ 单测「`=1` 开」与 `setupSession` 那条红；② 把 `compactBudgetForModel` 改回新造两字段对象 ⇒ `provider-models` 那条红。都已还原。 |
+| `G1-15` 压缩提示词可换（内联或文件加载） | **可换，走注入**：`compactSession({ summary?, summarize? })`（显式摘要优先，其次注入的 LLM 摘要回调，再次规则兜底）；提示词本体在 `session/compact-prompt.ts`（`SUMMARY_INSTRUCTION`），并且**能用 `budget.enableLlmSummary` 整条关掉**（关了就全走规则摘要）。**没有**「放个文件就换」那条路 —— **触发条件**：真出现「不同产品/租户要各自的压缩提示词」的现场（那时先定「谁读那个文件、怎么定位」）。**已知缺口已落地（2026-10-16 记，spec/tui.md 刀17e；同日晚**刀28**补上入口）**：`enableLlmSummary` 此前**没有任何产品入口设置它**（`setupSession` 的 compact 预算里就没这一项）⇒ 五个入口的**自动**压缩全走规则摘要；手动 `/compact` 从不走它（用户显式敲的那一下，摘要一律走 LLM）。**刀28 的落法**：`sessionCompactBudget` 多读一个 env 旋钮 **`DALUO_SESSION_LLM_SUMMARY`**（只认 `'1'`/`'0'`，非法 fail loud，同 `KEEP_*` 口径）并把它随那个四字段预算一起返回，五个入口照旧各自传递（类型面同步到 `cli-shared` / `tui` / `serve`）。**缺省仍是规则摘要**（不是把默认打开）：自动压缩可能**每轮**都触发——缺省不该悄悄多打一次用户看不见的调用（**2026-10-31 更新**：那次调用的 **usage 现在已经记账**——`compaction/summary` 带可选 `usage`/`model`，读侧经 `sumSideCalls` 进 `daluo usage` 的旁路口径；缺省仍关的**理由不变**，因为缺省的价值不只是钱，还有「用户看不见的调用」与延迟。见 `spec/session-event.md` 2026-10-31 演进节）想要「压过之后模型仍读得懂」的部署显式 `=1`。另修一处同族缺陷：`compactBudgetForModel` 原先在「客户声明了窗口」这条**正常路径**上新造一个两字段对象，把装配时那份里的 `keepTokens` / `enableLlmSummary` 一并洗掉（`serve` 入口的旋钮等于没接）——改成只覆盖窗口与条数、其余随 fallback 带过去（与本文件的 `childCompactBudget` 同一条「只做合并」语义）。**判据**：`core/test/session/context-budget.test.ts`（缺省 false / `1` 开 / `0` 关 / 四个非法值 fail loud）+ `cli/test/session-setup.test.ts`（真装配：缺省关、`=1` 开、非法值 reject）+ `cli/test/serve.test.ts` + `cli/test/mcp-agent.test.ts`（各入口的预算对象逐字钉住含新字段）+ `server/test/provider-models.test.ts`（按模型重算不洗掉旋钮）。**变异验证 2/2**：① 让 `llmSummaryFromEnv` 恒返回 `false`（旋钮读了但没用）⇒ 单测「`=1` 开」与 `setupSession` 那条红；② 把 `compactBudgetForModel` 改回新造两字段对象 ⇒ `provider-models` 那条红。都已还原。 |
 | `G1-16` 压缩前后 hook 可观测（含 manual/auto 区分） | **前后都留痕**：前 = `compaction/reclaim`（`committed` + **7 值 reason 闭集** + estimate 四数）；后 = `compaction/summary`（`summarySource` 四态 + `keepMessages` + **重注清单** + `attachmentsSkipped`）。**auto 侧已分因**（阈值驱动 vs 溢出强压 `force: true` ⇒ `reason: 'forced'`）；**manual 侧的生产者 2026-10-16 落地**（TUI `/compact`）——它写的是**同一对事件**、走**同一个引擎入口**（`compactSession` 的调用面仍然只有一处，R2 闸钉着），差别只有「谁触发」与「不 force」；因此**仍然不加 `trigger` 字段**：加了也只有一处消费者（TUI 回执自己知道是谁按的），而 auto 侧那两种原因已由 `reason` 分开了。**触发条件**：真出现「同一事件流的读者需要区分手动与自动」的现场。**插件钩子**（上游 Pre/PostCompact）今天也不做：观测面是**事件**（append-only、可回放、`daluo log`/UI 都看得到）—— 先有观测再谈钩子 |
 | `G1-17` 压缩执行者被建模成**具名 agent** | **不做**：我们的压缩是一次**纯补全**（不是子代理/会话），它的账记在事件里（`summarySource` + reclaim 裁决）。「具名 agent」的价值是「谁干的、可寻址、可单独设权限/预算」—— 单调用形态下没有这个对象。**触发条件**：真需要「压缩由某个具体 agent 干并对它单独设权限/预算」时 |
 | `G1-18` 压缩模型可指定（same 或具体 ID） | **今天的形态 = 同一条 `llm`**（同 provider/model），且**这是有理由的**：①那次调用与主请求**逐字节同提示**（`spec/llm-transport.md` 决策 7 换来的性质）⇒ 它**命中暖前缀缓存**，换个模型会让这次调用不再命中任何缓存；②换模型=另一份定价与另一套提示适配。**触发条件**：真出现「摘要贵得心疼或质量明显不够」的现场（先看成本占比与质量证据） |
@@ -850,3 +850,29 @@ LLM 路的事）。`P1-30` 的「尾巴可寻址」也没在本片做——它�
   `runAgentCompactBudget` 本身是被判据直接调的纯函数，函数内的三件事（读、合并、优先级）都钉住了。
 - **压缩模型（用哪个模型写摘要）仍不可配**：`P1-29` 的最后一件，不变。
 - 设置改了**仍不从当前会话热生效**（下一次装配起），不变。
+
+# 演进（2026-10-31）：摘要请求的 `max_tokens` **按剩余窗口夹紧**（P2 小加固，上游 kimi `68a283894`）
+
+**旧决策**（保留其一半）：摘要请求**不传** `max_tokens`——怕被截断后把压缩关键路径逼回规则摘要
+（正常路径确实不需要上限）。**它漏的那一头**：接近窗口上限时 provider 按默认上限生成，可能
+**超过剩余上下文** ⇒ 400 ⇒ 同样回落规则摘要，但这一路是**静默降级**且白付一次请求——
+恰在最需要智能摘要（历史很长）时发生。
+
+**落法**（两段式，正常路径逐字不变；实现 `session/compact-prompt.ts` 的 `摘要maxTokens`）：
+
+- 剩余窗口 = `contextWindowTokens - estTokens(当前 prompt 字符) - SUMMARY_WINDOW_SAFETY_TOKENS(1024)`；
+- 剩余 ≥ `SUMMARY_MAX_TOKENS_CLAMP_BELOW`(8192) ⇒ **不设上限**（旧决策保留，正常路径与改动前等价）；
+- 剩余 ∈ [256, 8192) ⇒ 传 `max_tokens = floor(剩余)`（夹紧到剩余，不是固定上限）；
+- 剩余 < 256 ⇒ **不发这次请求**（`摘要maxTokens` 返回 `0`，summarize 抛错走 `compactSession` 的
+  规则兜底 + 既有降级出声）——一次必 400 的调用不该发。
+
+**一个如实记的边角**：若部署把 `reserveOutputTokens`/`bufferTokens` 都显式设 0（threshold = 整个窗口），
+压缩只会在「历史已超窗口」时触发——那时摘要 prompt 必然放不下，语义摘要一律走规则兜底。这与改动前
+的**结果**相同（旧行为是 provider 400 后回落规则摘要），只是不再白付那次必 400 的请求；要语义摘要
+就留出输出预留与缓冲（缺省 20k/13k 正是为此）。
+
+**判据**：`core/test/session/compact-prompt.test.ts`（4 条纯函数口径）+ `core/test/llm/generation.test.ts`
+两条真 E2E：①窄窗口（12k）下摘要体里出现 `max_tokens` 且为正、< 剩余窗口；②窗口小到摘要放不下（1500）
+⇒ **一个摘要请求都不发**、`compaction/summary.summarySource === 'rule-degraded'`、warn 含「摘要降级」。
+改动前：纯函数 4 红 + 夹紧 E2E 红。变异验证 2/2：①`摘要maxTokens` 恒返回 `undefined`（等于回退旧行为）
+⇒ 4 红；②去掉 < 256 的 `0` 档（照发）⇒ 2 红（skip 两条）。均已还原。

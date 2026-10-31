@@ -130,3 +130,18 @@ dsh 同款（`SkillCandidate` vs `SkillDefinition`）。**收益不在省 IO**�
 3. **触发条件**：真出现「用户装了这个产品之后问『你这东西怎么配沙箱 / 记忆怎么开』，而模型答不上来
    （因为提示里没有、技能里也没有）」的现场时 → 第一步是**把那份内容做成一个内置技能**（走既有分发与
    披露路径），而不是新做一个读 `spec/` 的工具。
+
+# 演进（2026-10-31）：技能根**逐个隔离** + 发现不完整如实披露（P2 小加固，上游 dsh）
+
+**缺陷**：`scanDirNames` 把每个根的 `readdir` 失败 catch 成 `return []`——一个根读不了（权限/挂载/把根
+误配成普通文件）会让整份技能目录**静默变短**：用户以为没技能，其实只是那个根坏了；调用方也分不出
+「没有技能」与「有技能但有个根坏了」。
+
+**落法**：每个根单独 try/catch——失败根**跳过**（其余根的技能照常列出），并返回 `SkillProviderObservation
+{ candidates, complete: false }`；`ENOENT`（根不存在）是常态，**不算**失败（四个默认根大多不存在）。
+注册表收到 `complete:false` ⇒ **warn 出声**（点名 provider、说明「列出的技能可能不全」），候选仍照常
+合并可用；完整发现仍返回数组简写（API 不变）。
+
+**判据**（`core/test/skill/skill.test.ts` 新增 3 条）：①坏根（ENOTDIR）+ 好根 ⇒ 结果为 observation、
+`complete:false`、好根技能仍在；②只有 ENOENT ⇒ 仍是数组（不误报）；③注册表对 incomplete 出声
+（warn 点名 provider 且含「不完整」）。改动前 2 红；变异（回退静默 `continue` + 删 warn）⇒ 2 红后还原。

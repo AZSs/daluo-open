@@ -49,6 +49,8 @@ export class SkillRegistry {
   async list(options: SkillLookupOptions): Promise<SkillCandidate[]> {
     this.lastOptions = options
     const merged = new Map<string, SkillCandidate>()
+    /** 发现不完整的 provider（`complete:false`）：候选照用，但**必须出声**（静默变短是缺陷）。 */
+    const 不完整: string[] = []
     for (const provider of this.providers) {
       let result: readonly SkillCandidate[] | SkillProviderObservation
       try {
@@ -58,6 +60,7 @@ export class SkillRegistry {
         continue
       }
       const candidates = isObservation(result) ? result.candidates : result
+      if (isObservation(result) && !result.complete) 不完整.push(provider.name)
       for (const c of candidates) {
         if (c.provider !== provider.name) {
           this.warn(`skill "${c.name}" 的 provider 字段 "${c.provider}" 与来源 "${provider.name}" 不符，已跳过`)
@@ -69,6 +72,12 @@ export class SkillRegistry {
         }
         merged.set(c.name, c)
       }
+    }
+    if (不完整.length > 0) {
+      this.warn(
+        `技能发现不完整（provider: ${不完整.join(', ')}）——部分发现源/根不可读，已跳过失败项、其余照常列出；` +
+          `这次列出的技能可能不全`,
+      )
     }
     this.candidates.clear()
     this.byName.clear()

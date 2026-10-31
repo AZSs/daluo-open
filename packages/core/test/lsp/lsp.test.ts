@@ -50,6 +50,28 @@ afterEach(async () => {
   dirs.length = 0
 })
 
+/**
+ * 单帧上限（2026-10-31，P2 小加固，上游 Tianshu `1b6d4760`）：`Content-Length` 是**服务端声明**的
+ * 数字，此前客户端照单全等——声明 `999999999` 就无限攒 Buffer（一个坏服务端/被污染的协议流
+ * 能把进程内存吃光）。现在超过 16MiB 判**坏帧**、断开连接（走既有坏帧通道，不静默）。
+ */
+const 超限服务 = String.raw`
+function sendRaw(frame){ process.stdout.write(Buffer.from(frame, 'utf8')) }
+function send(msg){ const body = JSON.stringify(msg); sendRaw('Content-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body) }
+let inbox = ''
+process.stdin.on('data', (c) => { inbox += c.toString('utf8')
+  for (;;) { const m = /\r?\n\r?\n/.exec(inbox); if (!m) return
+    const lm = /content-length\s*:\s*(\d+)/i.exec(inbox.slice(0, m.index)); if (!lm) return
+    const len = Number(lm[1]); const start = m.index + m[0].length
+    if (inbox.length < start + len) return
+    const body = inbox.slice(start, start + len); inbox = inbox.slice(start + len)
+    let msg; try { msg = JSON.parse(body) } catch { continue }
+    if (msg.id !== undefined && msg.method === 'initialize') { send({ jsonrpc: '2.0', id: msg.id, result: { capabilities: {} } }); continue }
+    // 声明一个超大帧（正文永远不来）⇒ 客户端必须在上限处判坏帧并断开，而不是无限等/攒
+    sendRaw('Content-Length: 999999999\r\n\r\n')
+  } })
+setInterval(() => {}, 1000)`
+
 describe('LSP stdio client（真进程 / Content-Length 分帧）', () => {
   /**
    * **分帧按字节**（`G2-57` 顺手修的真 bug）：`Content-Length` 是字节数，而客户端此前把缓冲
@@ -151,5 +173,24 @@ describe('lsp 工具四操作（真 demo server）', () => {
     const out = await tool.run({ operation: 'hover', path: '/tmp/x.go' })
     expect(out.kind).toBe('error')
     expect(String(out.kind === 'error' ? out.message : '')).toContain('未配置')
+  })
+})
+
+describe('LSP 单帧上限（2026-10-31）', () => {
+  it('★ 声明长度超上限 ⇒ 判坏帧、断开连接（健康变「死了」，不无限攒 Buffer）', async () => {
+    const dir = await tempDir()
+    const logs: string[] = []
+    const client = new LspStdioClient({
+      command: process.execPath,
+      args: ['-e', 超限服务],
+      cwd: dir,
+      log: (line) => logs.push(line),
+      timeoutMs: 3_000,
+    })
+    await client.open()
+    await expect(client.request('textDocument/hover', { textDocument: { uri: 'file:///x/a.ts' }, position: { line: 0, character: 0 } }))
+      .rejects.toThrow(/LSP/)
+    expect(client.健康.kind, '协议违规后连接必须死（上层才敢重启）').toBe('死了')
+    expect(logs.join('\n'), '走既有坏帧通道，不静默').toMatch(/坏帧.*上限/)
   })
 })

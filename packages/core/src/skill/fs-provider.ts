@@ -21,6 +21,7 @@ import type {
   SkillDefinition,
   SkillLookupOptions,
   SkillProvider,
+  SkillProviderObservation,
 } from './provider.ts'
 
 /** frontmatter 包裹：`---\n...\n---\n`。 */
@@ -231,13 +232,30 @@ export class FileSystemSkillProvider implements SkillProvider {
     ]
   }
 
-  /** 扫描全部根，first-wins 去重（自有优先）。只读 frontmatter 头部，不读全文正文。 */
-  async list(options: SkillLookupOptions): Promise<readonly SkillCandidate[]> {
+  /**
+   * 扫描全部根，first-wins 去重（自有优先）。只读 frontmatter 头部，不读全文正文。
+   *
+   * **根逐个隔离**（2026-10-31，上游 dsh）：此前每个根 readdir 失败被 catch 成 `[]`，一个根读不了
+   * 会让整份目录**静默变短**。现在跳过失败根、其余照常列出，并把这次发现显式标成
+   * `complete:false`（注册表据此出声）——「没有技能」与「有技能但有个根坏了」必须分得开。
+   * 根**不存在**（ENOENT）是常态，不算失败（四个默认根大多不存在）。
+   */
+  async list(options: SkillLookupOptions): Promise<readonly SkillCandidate[] | SkillProviderObservation> {
     this.paths.clear()
     const seen = new Set<string>()
     const out: SkillCandidate[] = []
+    const 失败根: { dir: string; reason: string }[] = []
     for (const root of this.roots) {
-      for (const name of await this.scanDirNames(root.dir)) {
+      let names: string[]
+      try {
+        names = await readdir(root.dir)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          失败根.push({ dir: root.dir, reason: error instanceof Error ? error.message : String(error) })
+        }
+        continue
+      }
+      for (const name of names) {
         if (options.signal?.aborted) return out
         const dir = join(root.dir, name)
         const mdPath = join(dir, 'SKILL.md')
@@ -262,7 +280,7 @@ export class FileSystemSkillProvider implements SkillProvider {
         })
       }
     }
-    return out
+    return 失败根.length === 0 ? out : { candidates: out, complete: false }
   }
 
   /** 按候选加载正文（阶段二）。 */
@@ -280,11 +298,4 @@ export class FileSystemSkillProvider implements SkillProvider {
     return { ...candidate, content: parsed.body }
   }
 
-  private async scanDirNames(dir: string): Promise<string[]> {
-    try {
-      return await readdir(dir)
-    } catch {
-      return [] // 根不存在 → 无技能
-    }
-  }
 }

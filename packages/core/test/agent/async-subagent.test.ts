@@ -13,6 +13,7 @@ import { resetAsyncAgentRegistry } from '../../src/agent/async-agent.ts'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient } from '../../src/llm/client.ts'
 import { readFileTool } from '../../src/agent/tools/index.ts'
+import { EventLog } from '../../src/session/event-log.ts'
 import type { EventBody } from '../../src/agent/tools/subagent.ts'
 
 /** subagent run_in_background + 查询/停止（spec/async-subagent.md）：异步 spawn + 查询 + 停止。
@@ -273,5 +274,97 @@ describe('★ 后台子代理并发上限（G5-04）', () => {
       expect(asyncAgentRegistry().runningCount(), '前台既不占槽也不被限').toBe(1)
       expect(events.filter((e) => e.type === 'subagent/start').length).toBe(2) // 前后台各一条
     })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// subagent_stop 交出**部分产出**（2026-10-31，spec/async-subagent.md 演进节）。
+// 停止不能只是一句「已停止」——被打断前最后一轮回复是子代理已经付过费的产出，
+// 只留在子会话 JSONL 里等于白跑；但它是**未完成、未经验证**的，标注是契约的一部分。
+// ---------------------------------------------------------------------------
+
+describe('subagent_stop 交出部分产出（2026-10-31）', () => {
+  /** 起一个永不完成的后台子代理，返回它的 agentId 与子会话日志路径。 */
+  const 起长任务 = async (): Promise<{ agentId: string; logFile: string }> => {
+    const tool = createSubagentTool({
+      annotate: async () => {},
+      runSubagent: async () => {
+        await new Promise(() => {}) // 永不 resolve：模拟还在跑的长任务
+        return { reply: 'x', logFile: 'x', sessionId: 'x' }
+      },
+    })
+    const out = await tool.run({ task: '长任务', run_in_background: true })
+    const agentId = subagentIdOf(String(out.kind === 'success' ? out.output : ''))
+    const logFile = asyncAgentRegistry().get(agentId)!.logFile
+    return { agentId, logFile }
+  }
+
+  /** 往子会话日志里写一条 assistant 回复（模拟它被打断前已经产出的内容）。 */
+  const 写子会话 = async (logFile: string, 文本: string): Promise<void> => {
+    const log = await EventLog.create(logFile)
+    await log.append({ sessionId: 'sub', seq: log.nextSeq(), ts: '2026-10-31T00:00:00.000Z', type: 'session/created' })
+    await log.append({
+      sessionId: 'sub', seq: log.nextSeq(), ts: '2026-10-31T00:00:01.000Z',
+      type: 'message/assistant', content: [{ type: 'text', text: 文本 }],
+    })
+  }
+
+  it('★ 停止后回执带部分产出 + 「未完成、未经验证」标注 + 日志路径与 resume 提示', async () => {
+    const { agentId, logFile } = await 起长任务()
+    await 写子会话(logFile, '已调研三个候选库，结论是……')
+    const stop = await subagentStopTool.run({ agent_id: agentId })
+    const text = String(stop.kind === 'success' ? stop.output : '')
+    expect(text).toContain(`已停止子代理 ${agentId}`)
+    expect(text, '产出正文必须回主（不是只回一句已停止）').toContain('已调研三个候选库，结论是……')
+    expect(text, '标注是契约：未完成、未经验证').toContain('未完成、未经验证')
+    expect(text, '带子会话日志路径').toContain(logFile)
+    expect(text, '带续跑提示').toContain(`--resume`)
+  })
+
+  it('★ 子会话没有 assistant 文本 / 日志读不到 ⇒ 只回「已停止」，不编造', async () => {
+    const 空 = await 起长任务()
+    const 空stop = await subagentStopTool.run({ agent_id: 空.agentId })
+    expect(String(空stop.kind === 'success' ? 空stop.output : ''), '没有产出就不许出现标注').toBe(`已停止子代理 ${空.agentId}`)
+
+    const 缺 = await 起长任务() // 日志文件压根不存在（读失败 fail-safe）
+    const 缺stop = await subagentStopTool.run({ agent_id: 缺.agentId })
+    const 缺text = String(缺stop.kind === 'success' ? 缺stop.output : '')
+    expect(缺text).toContain('已停止')
+    expect(缺text).not.toContain('未完成、未经验证')
+  })
+
+  it('★ 超长产出只保留最近 32_000 码点，且不劈开代理对', async () => {
+    const { agentId, logFile } = await 起长任务()
+    await 写子会话(logFile, '头' + '😀'.repeat(33_000)) // 33001 码点 / 66001 UTF-16 单元
+    const stop = await subagentStopTool.run({ agent_id: agentId })
+    const text = String(stop.kind === 'success' ? stop.output : '')
+    expect(text, '截断必须如实说').toContain('更早内容已省略')
+    expect(text, '不许劈开代理对（无孤立 surrogate）').not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/)
+    expect((text.match(/😀/gu) ?? []).length, '正文段 = 最近 32_000 码点').toBe(32_000)
+  })
+
+  it('恰好 32_000 码点 ⇒ 不截断、不提示', async () => {
+    const { agentId, logFile } = await 起长任务()
+    const 恰好 = 'x'.repeat(32_000)
+    await 写子会话(logFile, 恰好)
+    const stop = await subagentStopTool.run({ agent_id: agentId })
+    const text = String(stop.kind === 'success' ? stop.output : '')
+    expect(text).toContain(恰好)
+    expect(text).not.toContain('更早内容已省略')
+  })
+
+  it('★ 子会话日志损坏 ⇒ 只回「已停止」（读失败不许拖垮停止动作）', async () => {
+    const { agentId, logFile } = await 起长任务()
+    await writeFile(logFile, '这不是 JSON 的残行\n')
+    const stop = await subagentStopTool.run({ agent_id: agentId })
+    const text = String(stop.kind === 'success' ? stop.output : '')
+    expect(text).toContain(`已停止子代理 ${agentId}`)
+    expect(text, '读失败不许静默：回执点名「部分产出不可用」').toContain('部分产出不可用')
+    expect(text, '不编造产出内容').not.toContain('未完成、未经验证')
+  })
+
+  it('非运行中 / 不存在 ⇒ 原位文案逐字不变（可选信息不改既有判据）', async () => {
+    const stop = await subagentStopTool.run({ agent_id: 'agent-不存在' })
+    expect(String(stop.kind === 'success' ? stop.output : '')).toBe('(子代理 agent-不存在 不存在或已非运行中)')
   })
 })

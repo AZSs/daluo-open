@@ -63,6 +63,20 @@ export const LlmUsageSchema = z.object({
 })
 
 /**
+ * 一次**旁路 LLM 调用**的账（`P1-39` 步一，2026-10-31 扩到压缩摘要）：`usage` + 实际模型。
+ *
+ * 为什么提到这里共用一份形状：`memory/extract` 与 `compaction/summary` 都要记同两件事——
+ * 各写一遍必然漂（改字段名/收紧类型时漏一处，读侧聚合就静默少算一族）。`model` 是
+ * `LlmResponse.servedModel`（fallback 可能换掉），没有它这笔账无法归因到音价档。
+ */
+export const SideCallAccounting = {
+  /** provider 回的账；未回则不写（「没拿到」≠「用了 0」）。 */
+  usage: LlmUsageSchema.optional(),
+  /** 这次调用**实际用的模型**（与 `message/assistant.model` 同源命名）。 */
+  model: z.string().min(1).optional(),
+} as const
+
+/**
  * assistant 完整产物（content 为 text/tool-call 块序列 + 可选真实 usage）。
  *
  * `model`（演进，`spec/session-model.md` 演进节 / `G8-30`）：**这一轮 request 实际用的模型**。与
