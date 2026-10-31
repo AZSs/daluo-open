@@ -8,7 +8,7 @@ import { AgentRunner } from '../../src/agent/runner.ts'
 import { EventLog } from '../../src/session/event-log.ts'
 import { LlmClient } from '../../src/llm/client.ts'
 import { SessionEvent } from '../../src/session/event/schema.ts'
-import { sumSideCalls, sumUsage } from '../../src/session/usage.ts'
+import { sumExtractResults, sumSideCalls, sumUsage } from '../../src/session/usage.ts'
 
 /**
  * usage 持久化（spec/session-event.md「演进加入：message/assistant 的 usage」）。
@@ -174,7 +174,6 @@ describe('sumSideCalls：旁路调用的 token 账（与对话账分口径）', 
     ])
     expect(s.calls, '两次旁路调用都算').toBe(2)
     expect(s.withUsage, '只有一次拿到账').toBe(1)
-    expect(s.errored, '抛错的那次单独数（与「没账」不是一件事）').toBe(1)
     expect(s.promptTokens).toBe(900)
     expect(s.completionTokens).toBe(30)
     expect(s.totalTokens, '合计 = prompt + completion（与 sumUsage 同口径）').toBe(930)
@@ -202,13 +201,62 @@ describe('sumSideCalls：旁路调用的 token 账（与对话账分口径）', 
    * 2026-10-23：**「没账」与「抛错」分开数**。真日志现场：85 份日志 74 次提取，`withUsage` 只有 6——
    * 68 次没账里 65 次是**早于用量字段的老日志**（字段压根不存在）、3 次是 `error`。
    * 原来一律报「没拿到 usage」⇒ 读的人会去查 provider，而 65 次该查的是「那条日志写的时候还没这字段」。
+   *
+   * 抛错那档现在挂在**结果**口径（`sumExtractResults.errored`）上——同一个数不该在一屏出现两次。
    */
-  it('★ 没有 usage 且没有 error（老日志）⇒ 只进 calls、不进 errored', () => {
+  it('★ 没有 usage 且没有 error（老日志）⇒ 只进 calls、不进 withUsage', () => {
     const s = sumSideCalls([
       事件({ type: 'memory/extract', ignorable: true, admitted: ['k'], rejected: [] }),
     ])
     expect(s.calls).toBe(1)
-    expect(s.withUsage).toBe(0)
-    expect(s.errored, '没抛错就不许算成抛错（65/68 都是这种）').toBe(0)
+    expect(s.withUsage, '「没拿到账」与「用了 0」是两回事').toBe(0)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 提取**结果**的分档（2026-10-23，`spec/a4-memory.md` 演进「三种空结果」）：
+// 「候选为空」曾是**一个值**，背后却是四件不同的事。写侧把它一把推成 `failedClosed`，
+// 于是 85 份真日志 74 次提取里 17 次（23%）背着「解析失败」的罪名——真端点探针 14 次 0 次失败。
+// ---------------------------------------------------------------------------
+
+describe('sumExtractResults：提取结果的五档（互斥，之和 = 调用次数）', () => {
+  const 事件 = (extra: Record<string, unknown>): SessionEvent => ({
+    sessionId: 's1', seq: 1, ts: '2026-10-23T00:00:00.000Z', ...extra,
+  } as SessionEvent)
+  const 拒 = [{ key: 'k', reason: '与项目无关' }]
+
+  it('★ 五种形态各进各的档——尤其「模型判无内容」不许算成「输出不可用」', () => {
+    const r = sumExtractResults([
+      事件({ type: 'memory/extract', ignorable: true, admitted: ['a'], rejected: [] }),
+      事件({ type: 'memory/extract', ignorable: true, admitted: [], rejected: 拒 }),
+      事件({ type: 'memory/extract', ignorable: true, admitted: [], rejected: [], emptyResult: true }),
+      事件({ type: 'memory/extract', ignorable: true, admitted: [], rejected: [], failedClosed: true }),
+      事件({ type: 'memory/extract', ignorable: true, admitted: [], rejected: [], error: 'boom' }),
+      事件({ type: 'memory/extract', ignorable: true, admitted: [], rejected: [] }),
+    ])
+    expect(r).toEqual({ admitted: 1, allRejected: 1, empty: 1, unusable: 1, errored: 1, unlabeled: 1 })
+  })
+
+  it('★ 判据自检：五档 + 未标注才是全部（任一档漏数都会在这里露出来）', () => {
+    const 事件们 = [
+      事件({ type: 'memory/extract', ignorable: true, admitted: ['a'], rejected: [] }),
+      事件({ type: 'memory/extract', ignorable: true, admitted: [], rejected: 拒 }),
+      事件({ type: 'memory/extract', ignorable: true, admitted: [], rejected: [], emptyResult: true }),
+      事件({ type: 'memory/extract', ignorable: true, admitted: [], rejected: [], failedClosed: true }),
+      事件({ type: 'memory/extract', ignorable: true, admitted: [], rejected: [], error: 'boom' }),
+      // 非旁路事件一个都不该被数进来
+      事件({ type: 'message/assistant', content: [{ type: 'text', text: 'x' }] }),
+    ]
+    const r = sumExtractResults(事件们)
+    const 总 = r.admitted + r.allRejected + r.empty + r.unusable + r.errored + r.unlabeled
+    expect(总, '分档必须是划分（不重不漏）').toBe(sumSideCalls(事件们).calls)
+  })
+
+  it('★ 抛错优先：既带 error 又带 failedClosed（不该出现，出现也只有一个档）', () => {
+    const r = sumExtractResults([
+      事件({ type: 'memory/extract', ignorable: true, admitted: [], rejected: [], error: 'boom', failedClosed: true }),
+    ])
+    expect(r.errored).toBe(1)
+    expect(r.unusable, '同一件事不数两次').toBe(0)
   })
 })

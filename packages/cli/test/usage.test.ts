@@ -395,7 +395,7 @@ describe('风格漂移：交代覆盖，不只报结果', () => {
 // ---------------------------------------------------------------------------
 
 describe('旁路调用的账进账单（P1-39 步一）', () => {
-  /** 造一份「两轮对话 + 一次记忆提取」的日志。 */
+  /** 造一份「两轮对话 + 一次记忆提取」的日志（提取这一轮**有产出**，结果分档另测）。 */
   async function seedWithExtract(file: string, 形态: '有账' | '无账' | '抛错'): Promise<void> {
     const log = await EventLog.create(file)
     await log.append({ sessionId: 's1', seq: 1, ts: '2026-10-21T00:00:00.000Z', type: 'session/created' })
@@ -406,7 +406,7 @@ describe('旁路调用的账进账单（P1-39 步一）', () => {
     })
     await log.append({
       sessionId: 's1', seq: 4, ts: '2026-10-21T00:00:03.000Z', type: 'memory/extract',
-      ignorable: true, admitted: [], rejected: [], model: 'm1',
+      ignorable: true, admitted: 形态 === '抛错' ? [] : ['k'], rejected: [], model: 'm1',
       ...(形态 === '有账' ? { usage: { promptTokens: 900, completionTokens: 30 } } : {}),
       ...(形态 === '抛错' ? { error: 'HTTP 502' } : {}),
     })
@@ -448,23 +448,109 @@ describe('旁路调用的账进账单（P1-39 步一）', () => {
     const file = join(dir, 's.jsonl')
     await seedWithExtract(file, '无账')
     const r = await usageForLog(file, 's.jsonl')
-    expect(r.sideCalls).toMatchObject({ calls: 1, withUsage: 0, errored: 0, totalTokens: 0 })
+    expect(r.sideCalls).toMatchObject({ calls: 1, withUsage: 0, totalTokens: 0 })
     const text = renderUsage([r])
     expect(text, '说事实：这条日志没有用量账').toContain('1 次没有用量账')
-    expect(text, '没抛错就不许提抛错').not.toContain('抛错')
     expect(text, '旧文案说的「没拿到 usage」把原因归给了 provider').not.toContain('没拿到 usage')
+    // 「抛错」现在只在**结果**行出现（且 0 也照印，那是真 0）；账行不许再提它。
+    expect(text, '★ 账行只在真抛错时才该有话说').not.toMatch(/旁路调用[^\n]*抛错/)
     expect(text, '★ 一次账都没有 ⇒ 不印 `合计 0 tokens`（空集合求和）').toMatch(/旁路调用 1 次[^\n]*无 token 账/)
     expect(text).not.toMatch(/旁路调用 1 次[^\n]*合计 0 tokens/)
   })
 
-  it('★ 调用真抛错 ⇒ 单独数出来（这一条才该去看为什么失败）', async () => {
+  /**
+   * 2026-10-23：**抛错从「账」挪到「结果」口径**。它原来和「没有用量账」挤在同一行
+   * （`其中 68 次没有用量账，含 3 次调用抛错`）——一个数在两种口径里各出现一次，
+   * 而它们问的不是同一件事：这行问「花了多少」，抛错问的是「结果为什么没拿到」。
+   * 现在账行只说账（`1 次没有用量账`），抛错去 `提取结果` 行里单独现身（下一条 describe）。
+   */
+  it('★ 调用真抛错 ⇒ 账行不重复提它，结果行单独数（两个口径分开说）', async () => {
     const dir = await tempDir()
     const file = join(dir, 's.jsonl')
     await seedWithExtract(file, '抛错')
     const r = await usageForLog(file, 's.jsonl')
-    expect(r.sideCalls).toMatchObject({ calls: 1, withUsage: 0, errored: 1 })
+    expect(r.sideCalls).toMatchObject({ calls: 1, withUsage: 0 })
+    expect(r.extractResults, '结果口径里它有自己的一档').toMatchObject({ errored: 1 })
     const text = renderUsage([r])
     expect(text).toContain('1 次没有用量账')
-    expect(text, '★ 抛错要单独现身（两个数不能互相顶替）').toContain('含 1 次调用抛错')
+    expect(text, '★ 抛错要在结果行现身（不能谁都不提）').toContain('抛错 1')
+    expect(text.match(/抛错/g), '同一个事实不在一屏说两遍').toHaveLength(1)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 提取**结果**的分档（2026-10-23，`spec/a4-memory.md` 演进「三种空结果」）：
+// `memory/extract` 的「候选为空」曾是一个值，背后是四件不同的事。写侧由「候选为空」推出
+// `failedClosed`，于是 85 份真日志 74 次提取里 17 次（23%）背着「解析失败」——真端点探针 14 次 0 次失败。
+// ---------------------------------------------------------------------------
+
+describe('提取结果分档：模型判无内容 ≠ 输出不可用（2026-10-23）', () => {
+  /** 一份日志里塞若干次提取，每次一个形态（顺序 = 事件 seq）。 */
+  async function seedExtracts(file: string, 形态们: readonly ('有产出' | '判完都拒了' | '模型判无内容' | '输出不可用' | '抛错' | '未标注')[]): Promise<void> {
+    const log = await EventLog.create(file)
+    await log.append({ sessionId: 's1', seq: 1, ts: '2026-10-23T00:00:00.000Z', type: 'session/created' })
+    for (const [i, 形态] of 形态们.entries()) {
+      await log.append({
+        sessionId: 's1', seq: i + 2, ts: `2026-10-23T00:00:0${i + 1}.000Z`, type: 'memory/extract',
+        ignorable: true,
+        admitted: 形态 === '有产出' ? ['k'] : [],
+        rejected: 形态 === '判完都拒了' ? [{ key: 'k', reason: '与项目无关' }] : [],
+        ...(形态 === '模型判无内容' ? { emptyResult: true as const } : {}),
+        ...(形态 === '输出不可用' ? { failedClosed: true } : {}),
+        ...(形态 === '抛错' ? { error: 'HTTP 502' } : {}),
+      })
+    }
+  }
+
+  it('★ 五档并列报出：`[]` 与「解析失败」不许合成一个数', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 's.jsonl')
+    await seedExtracts(file, ['有产出', '判完都拒了', '模型判无内容', '输出不可用', '抛错'])
+    const text = renderUsage([await usageForLog(file, 's.jsonl')])
+    expect(text).toMatch(/提取结果：5 次——有产出 1 · 判完都拒了 1 · 模型判无内容 1 · 输出不可用 1 · 抛错 1/)
+  })
+
+  it('★ 报的是**事件里的字段**，不是猜的：只有 `emptyResult` ⇒ 输出不可用那档是 0', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 's.jsonl')
+    await seedExtracts(file, ['模型判无内容', '模型判无内容'])
+    const text = renderUsage([await usageForLog(file, 's.jsonl')])
+    expect(text).toContain('模型判无内容 2')
+    expect(text).toContain('输出不可用 0')
+    expect(text, '这一档是 0 就不带老日志免责').not.toContain('emptyResult')
+  })
+
+  it('★ 「输出不可用」非 0 时要交代老日志混档（17 次里混着历史空数组，不许读成 17 次故障）', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 's.jsonl')
+    await seedExtracts(file, ['输出不可用'])
+    const text = renderUsage([await usageForLog(file, 's.jsonl')])
+    expect(text).toContain('输出不可用 1')
+    expect(text, '★ 免责要指名字段与日期（否则读者会去查一个不存在的解析故障）').toContain('emptyResult')
+    expect(text).toContain('2026-10-23')
+  })
+
+  it('阴性对照：一次提取都没有 ⇒ 整行不出现（不是「0 次有产出」）', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 's.jsonl')
+    await seedLog(file, { promptTokens: 100, completionTokens: 20 })
+    expect(renderUsage([await usageForLog(file, 's.jsonl')])).not.toContain('提取结果')
+  })
+
+  it('★ 只出合计：多份会话也只印一次（逐会话印会把分布淹掉）', async () => {
+    const dir = await tempDir()
+    await seedExtracts(join(dir, 'a.jsonl'), ['有产出'])
+    await seedExtracts(join(dir, 'b.jsonl'), ['模型判无内容'])
+    const text = renderUsage(await usageForDir(dir))
+    expect(text.match(/提取结果/g), '两份会话、一行合计').toHaveLength(1)
+    expect(text).toMatch(/提取结果：2 次——有产出 1 · 判完都拒了 0 · 模型判无内容 1/)
+  })
+
+  it('★ 既没产出也没标志位 ⇒ 单列「未标注」，不并进任何一档（不吞不一致）', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 's.jsonl')
+    await seedExtracts(file, ['未标注'])
+    const text = renderUsage([await usageForLog(file, 's.jsonl')])
+    expect(text).toContain('未标注 1')
   })
 })
