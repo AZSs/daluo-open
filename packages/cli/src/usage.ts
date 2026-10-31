@@ -11,7 +11,7 @@ import { join } from 'node:path'
 
 import { replayFile } from '@daluo/core/internal'
 import { 是会话日志名 } from '@daluo/core/internal'
-import { cacheDiagnosticsForEvents, costForEvents, estimateTokens, formatAmount, formatCacheBreaks, formatCacheDiagnostics, formatTokenMeasurement, loadSettingsSync, measureSessionTokens, pricingTableFrom, SETTING_PRICING_CURRENCY, SETTING_PRICING_MODELS, stringSetting, STYLE_DRIFT_THRESHOLD, styleDriftForEvents, sumSideCalls, sumUsage, type CacheDiagnostics, type CostBreakdown, type IgnoredEventInfo, type PricingTable, type SideCallTotals, type TokenMeasurement, type UsageTotals } from '@daluo/core/internal'
+import { cacheDiagnosticsForEvents, costForEvents, estimateTokens, formatAmount, formatCacheBreaks, formatCacheDiagnostics, formatTokenMeasurement, loadSettingsSync, measureSessionTokens, pricingTableFrom, SETTING_PRICING_CURRENCY, SETTING_PRICING_MODELS, stringSetting, STYLE_DRIFT_THRESHOLD, styleDriftForEvents, sumExtractResults, sumSideCalls, sumUsage, type CacheDiagnostics, type CostBreakdown, type ExtractResultTotals, type IgnoredEventInfo, type PricingTable, type SideCallTotals, type TokenMeasurement, type UsageTotals } from '@daluo/core/internal'
 
 export interface UsageReport extends UsageTotals {
   /** logFile basename。 */
@@ -41,7 +41,7 @@ export async function usageForLog(logFile: string, file = logFile.split('/').pop
   try {
     const { events, state, truncated, ignored } = await replayFile(logFile)
     // 只读：报末行残行但**不修文件**——此前用 EventLog.restore ⇒ 列个目录就改会话（spec/session-replay.md 决策 3）。
-    return { file, sessionId: state.sessionId, ...sumUsage(events), sideCalls: sumSideCalls(events), cacheDiagnostics: cacheDiagnosticsForEvents(events), styleDrift: styleDriftForEvents(events), tokens: measureSessionTokens(events, estimateTokens), ...(pricing !== undefined ? { cost: costForEvents(events, pricing) } : {}), ...(truncated !== undefined ? { truncated: true } : {}), ...(ignored.length > 0 ? { ignored } : {}) }
+    return { file, sessionId: state.sessionId, ...sumUsage(events), sideCalls: sumSideCalls(events), extractResults: sumExtractResults(events), cacheDiagnostics: cacheDiagnosticsForEvents(events), styleDrift: styleDriftForEvents(events), tokens: measureSessionTokens(events, estimateTokens), ...(pricing !== undefined ? { cost: costForEvents(events, pricing) } : {}), ...(truncated !== undefined ? { truncated: true } : {}), ...(ignored.length > 0 ? { ignored } : {}) }
   } catch {
     return {
       file,
@@ -87,7 +87,9 @@ export function renderUsage(reports: readonly UsageReport[]): string {
   // 而不是拿两个空会话掩盖成 `0/0 轮有账`。
   let 损坏数 = 0
   // 旁路调用合计（`P1-39` 步一）：与对话账分开累计，单独一行——「一共烧了多少」有两个口径。
-  let 旁路: SideCallTotals = { calls: 0, withUsage: 0, errored: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0 }
+  let 旁路: SideCallTotals = { calls: 0, withUsage: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0 }
+  // 旁路调用**结果**合计（2026-10-23）：账的口径之外再看「结果好不好」——只出合计，见 `formatExtractResults`。
+  let 提取: ExtractResultTotals = { admitted: 0, allRejected: 0, empty: 0, unusable: 0, errored: 0, unlabeled: 0 }
   for (const r of reports) {
     // **「不知道」不许印成 0**（2026-10-23；与 `formatCost` 的「无法折算」是同一条纪律的另两个落点）：
     //  ① 日志损坏 ⇒ 一个数都没读到（`replayFile` 抛了），可这一行原来印 `0/0 轮有账 … 合计 0` +
@@ -141,10 +143,20 @@ export function renderUsage(reports: readonly UsageReport[]): string {
       旁路 = {
         calls: 旁路.calls + r.sideCalls.calls,
         withUsage: 旁路.withUsage + r.sideCalls.withUsage,
-        errored: 旁路.errored + r.sideCalls.errored,
         promptTokens: 旁路.promptTokens + r.sideCalls.promptTokens,
         completionTokens: 旁路.completionTokens + r.sideCalls.completionTokens,
         totalTokens: 旁路.totalTokens + r.sideCalls.totalTokens,
+      }
+    }
+    if (r.extractResults !== undefined) {
+      const e = r.extractResults
+      提取 = {
+        admitted: 提取.admitted + e.admitted,
+        allRejected: 提取.allRejected + e.allRejected,
+        empty: 提取.empty + e.empty,
+        unusable: 提取.unusable + e.unusable,
+        errored: 提取.errored + e.errored,
+        unlabeled: 提取.unlabeled + e.unlabeled,
       }
     }
     sum = {
@@ -186,6 +198,10 @@ export function renderUsage(reports: readonly UsageReport[]): string {
   out.push(`\n合计：${账目段}${费用段}\n`)
   // 旁路合计（`P1-39` 步一）：单独一行、**不并进上面那个「合计」** —— 对话轮数/命中率的分母不能混。
   if (旁路.calls > 0) out.push(`旁路：${formatSideCalls(旁路)}\n`)
+  // 提取**结果**合计（2026-10-23）：与上面那行「账」并列、不合并——「花了多少」与「结果好不好」
+  // 是两个问题，一屏里各自一行；一次提取都没有 ⇒ 整行不出现（不是「0 次有产出」）。
+  const 提取总数 = 提取.admitted + 提取.allRejected + 提取.empty + 提取.unusable + 提取.errored + 提取.unlabeled
+  if (提取总数 > 0) out.push(`${formatExtractResults(提取)}\n`)
   // **风格漂移的出场交代**（2026-10-23 取证）：单会话要 ≥ `2 × BASELINE_REPLIES`（10 条**文本**回复）
   // 才判，而真日志 85 份里只有 1 份够（多数轮是纯工具调用，`content` 里没有 text 分片）⇒
   // 逐行印「没漂」全是噪音，**一句不说**又会让读者以为没这个功能（「缺省 = 沉默」的老问题）。
@@ -281,6 +297,11 @@ export interface UsageReport {
    * 对话轮是命中率与「平均每轮」的分母，混进来会让口径失真。缺省 = 这次会话没有旁路调用。
    */
   sideCalls?: SideCallTotals
+  /**
+   * 旁路调用**结果**的分档（`ExtractResultTotals`）。**只用于末尾合计，逐行不印**——
+   * 账是「这个会话花了多少」（逐会话有意义），结果分布是总体统计。
+   */
+  extractResults?: ExtractResultTotals
 }
 
 /**
@@ -290,19 +311,44 @@ export interface UsageReport {
  * 「混成一个数，用户会去查 provider，而该查的是别的」。真日志（85 份，74 次提取）里 68 次没有用量账，
  * 其中 65 次是**早于用量字段的老日志**、3 次是**调用直接抛错**——原来一律写「没拿到 usage」，
  * 等于把「那条日志写这行字的时候还没有这个字段」说成了「provider 这次没返回用量」。
- * 现在：`error` 标记的单独数（`errored`，可行动：去看那次为什么抛），其余只说事实「没有用量账」。
+ * 现在：这行只说**账**的事实（`N 次没有用量账`），抛错那档挪到 `formatExtractResults` 的**结果**口径里
+ * ——同一个「3」不在一屏出现两次，且各自挂在对的口径下。
  */
 function formatSideCalls(s: SideCallTotals): string {
   const 无账 = s.calls - s.withUsage
-  const 缺账 = 无账 === 0
-    ? ''
-    : `（其中 ${无账} 次没有用量账${s.errored > 0 ? `，含 ${s.errored} 次调用抛错` : ''}）`
+  const 缺账 = 无账 === 0 ? '' : `（其中 ${无账} 次没有用量账）`
   // 一次账都没有 ⇒ **不印那三个 0**（同 `renderUsage` 行级的纪律）：真日志里 `旁路调用 33 次 … 合计 0 tokens`
   // 就是这么出来的——33 次提取全在老日志里，这个 0 是空集合求和。
   const 数字段 = s.withUsage === 0
     ? '无 token 账'
     : `prompt ${s.promptTokens}  completion ${s.completionTokens}  合计 ${s.totalTokens} tokens`
   return `旁路调用 ${s.calls} 次${缺账}  ${数字段}`
+}
+
+/**
+ * 提取**结果**的一行摘要（`spec/a4-memory.md` 演进「三种空结果」）。
+ *
+ * 逐行不印，只出合计：账是「这个会话花了多少」（逐会话有意义），结果分布是**总体统计**
+ * （「模型 23% 的时候觉得没什么好记」），85 行逐会话会把它淹掉。
+ *
+ * **「输出不可用」要带免责**：老日志里这一档混着「模型判无内容」——那时写侧由「候选为空」一把推出
+ * `failedClosed`（`emptyResult` 字段 2026-10-23 起才写）。不交代，读者会把 17 当成 17 次解析失败，
+ * 而真端点探针 14 次 0 次失败。这是「缺账不当 0」的同族：**一个数说不清自己在数什么，就等于没说**。
+ */
+function formatExtractResults(t: ExtractResultTotals): string {
+  const 总数 = t.admitted + t.allRejected + t.empty + t.unusable + t.errored + t.unlabeled
+  const 档 = [
+    `有产出 ${t.admitted}`,
+    `判完都拒了 ${t.allRejected}`,
+    `模型判无内容 ${t.empty}`,
+    `输出不可用 ${t.unusable}`,
+    `抛错 ${t.errored}`,
+    ...(t.unlabeled > 0 ? [`未标注 ${t.unlabeled}`] : []),
+  ]
+  const 免责 = t.unusable > 0
+    ? `（「输出不可用」里含老日志：\`emptyResult\` 字段 2026-10-23 起才写，早先「模型判无内容」也记在这一档）`
+    : ''
+  return `提取结果：${总数} 次——${档.join(' · ')}${免责}`
 }
 
 /** `[ignored 2: telemetry/heartbeat]` —— 类型去重列出（同名多条只报一次），条数给真实的。 */
