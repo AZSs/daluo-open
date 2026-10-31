@@ -1,6 +1,6 @@
 import { existsSync, realpathSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -8,6 +8,21 @@ import { describe, expect, it } from 'vitest'
 import { buildBwrapProfileArgs, buildSandboxProfile, isDarwin, platformSandboxKind, sandboxLaunch } from '../../../src/agent/tools/sandbox.ts'
 import { defaultShell } from '../../../src/agent/tools/shell.ts'
 import { bashTool } from '../../../src/agent/tools/index.ts'
+
+/**
+ * 测试临时物统一收口。**清理必须写在 finally 里**：裸 `await rm(...)` 只在绿时执行，而红是常态。
+ * 代价是**落在用户的真实目录**而不是测试目录——2026-09-14～10-12 的失败运行在 `$HOME` 攒了
+ * 109 个 `.daluo-sandbox-order-*` / `.daluo-bash-write-*`，`/tmp` 还留了一批 spawn 后没人删的
+ * sandbox-exec profile（`.sb`）。失败留下的东西比断言本身更难发现。
+ */
+async function cleanupDir(dir: string | undefined): Promise<void> {
+  if (dir) await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+}
+
+/** 同 `cleanupDir`，用于 sandbox-exec 的 profile 文件（`sandboxLaunch` 返回的 `profilePath`）。 */
+async function cleanupFile(file: string | undefined): Promise<void> {
+  if (file) await unlink(file).catch(() => undefined)
+}
 
 /**
  * Sandbox v1（spec/sandbox.md）：seatbelt 黑名单 profile 生成 + bash sandbox 集成（macOS）。
@@ -18,20 +33,28 @@ import { bashTool } from '../../../src/agent/tools/index.ts'
 describe('sandboxLaunch 回落分支（无 OS 沙箱平台，含 Windows）', () => {
   it('kind=none 用平台默认 shell——不硬编码 /bin/bash', async () => {
     const launch = await sandboxLaunch('/tmp/ws')
-    expect(launch.kind).toBe(platformSandboxKind())
-    if (platformSandboxKind() === 'none') {
-      expect(launch.command).toBe(defaultShell())
-      expect(launch.args).toEqual([])
+    try {
+      expect(launch.kind).toBe(platformSandboxKind())
+      if (platformSandboxKind() === 'none') {
+        expect(launch.command).toBe(defaultShell())
+        expect(launch.args).toEqual([])
+      }
+    } finally {
+      await cleanupFile(launch.profilePath) // darwin 上这条也真生成 `.sb`（不 spawn 而已），不删就落在 /tmp
     }
   })
 
   it('回落的 shell 真能 spawn（真跑 `-c echo`，不是查字符串）', async () => {
     const launch = await sandboxLaunch('/tmp/ws')
-    if (launch.kind !== 'none') return // 有 OS 沙箱的平台由下面 darwin 集成用例覆盖
-    const probe = spawnSync(launch.command, [...launch.args, '-c', 'echo daluo-sandbox-probe'], { encoding: 'utf8', timeout: 20_000 })
-    expect(probe.error).toBeUndefined() // 硬编码 /bin/bash 时这里正是 ENOENT
-    expect(probe.status).toBe(0)
-    expect(probe.stdout).toContain('daluo-sandbox-probe')
+    try {
+      if (launch.kind !== 'none') return // 有 OS 沙箱的平台由下面 darwin 集成用例覆盖
+      const probe = spawnSync(launch.command, [...launch.args, '-c', 'echo daluo-sandbox-probe'], { encoding: 'utf8', timeout: 20_000 })
+      expect(probe.error).toBeUndefined() // 硬编码 /bin/bash 时这里正是 ENOENT
+      expect(probe.status).toBe(0)
+      expect(probe.stdout).toContain('daluo-sandbox-probe')
+    } finally {
+      await cleanupFile(launch.profilePath)
+    }
   })
 })
 
@@ -75,23 +98,26 @@ describe('buildSandboxProfile', () => {
     // 于是这条用例在**去掉校验**的变异下也照样绿 = 空断言。首版就踩了这个坑，变异测试抓出来了）。
     // 配对形态：闭合模板的子句后另起两条完整规则，末条把开引号补回来给模板尾部的 `"))`。
     const dir = await mkdtemp(join(tmpdir(), 'daluo-inj-'))
-    const canary = join(dir, 'canary.txt')
-    const okCanary = join(dir, 'ok.txt')
-    // `"))` 补掉模板尾部的两层括号（`(subpath` 与 `(allow`）——少了这层 profile 语法错、命令「没跑」，
-    // 用例就在变异下恒绿。此载荷已独立实测：sandbox-exec exit 0，注入的 allow 真生效（canary 被创建）。
-    const evil = `${dir}/ws"))\n(allow file-write* (subpath "${dir}"))\n(allow file-write* (subpath "x`
+    try {
+      const canary = join(dir, 'canary.txt')
+      const okCanary = join(dir, 'ok.txt')
+      // `"))` 补掉模板尾部的两层括号（`(subpath` 与 `(allow`）——少了这层 profile 语法错、命令「没跑」，
+      // 用例就在变异下恒绿。此载荷已独立实测：sandbox-exec exit 0，注入的 allow 真生效（canary 被创建）。
+      const evil = `${dir}/ws"))\n(allow file-write* (subpath "${dir}"))\n(allow file-write* (subpath "x`
 
-    // **阳性对照**（先跑，且断言放前面）：同一命令 + 合法 workspace → 成功且文件真出现。
-    // 没有它，下面那条「没创建」可能是命令本身写不进去（空断言）；有了它，差异只能来自路径校验。
-    const ok = await bashTool.run({ command: `touch ${okCanary}`, cwd: dir, sandbox: { workspace: dir } })
-    expect(ok.kind).toBe('success')
-    expect(existsSync(okCanary)).toBe(true)
+      // **阳性对照**（先跑，且断言放前面）：同一命令 + 合法 workspace → 成功且文件真出现。
+      // 没有它，下面那条「没创建」可能是命令本身写不进去（空断言）；有了它，差异只能来自路径校验。
+      const ok = await bashTool.run({ command: `touch ${okCanary}`, cwd: dir, sandbox: { workspace: dir } })
+      expect(ok.kind).toBe('success')
+      expect(existsSync(okCanary)).toBe(true)
 
-    const res = await bashTool.run({ command: `touch ${canary}`, cwd: dir, sandbox: { workspace: evil } })
-    expect(res.kind).toBe('error') // 可见地失败（错误信息含「工作区路径」）
-    expect(res.kind === 'error' && res.message).toMatch(/工作区路径/)
-    expect(existsSync(canary)).toBe(false) // 且没跑（闭）
-    await rm(dir, { recursive: true, force: true })
+      const res = await bashTool.run({ command: `touch ${canary}`, cwd: dir, sandbox: { workspace: evil } })
+      expect(res.kind).toBe('error') // 可见地失败（错误信息含「工作区路径」）
+      expect(res.kind === 'error' && res.message).toMatch(/工作区路径/)
+      expect(existsSync(canary)).toBe(false) // 且没跑（闭）
+    } finally {
+      await cleanupDir(dir)
+    }
   })
 
   it('对照：正常路径（空格 / 中文 / 点）照常生成，不误伤', () => {
@@ -134,37 +160,43 @@ describe.skipIf(!isDarwin())('bash sandbox 集成（macOS sandbox-exec）', () =
 
   it('sandbox 下写 /etc 被拒、workspace 内写成功、禁网', async () => {
     const ws = '/tmp' // 测试 workspace
+    const wsOk = '/tmp/daluo_sb_ws_ok.txt'
+    const tmpOkPath = join(tmpdir(), 'daluo_sb_tmp_ok')
+    try {
+      // workspace 内写成功
+      const ok = await bashTool.run({ command: `touch ${wsOk} && echo CREATED`, cwd: ws, sandbox: { workspace: ws } })
+      expect(ok.kind).toBe('success')
+      if (ok.kind === 'success') expect(ok.output).toContain('CREATED')
 
-    // workspace 内写成功
-    const ok = await bashTool.run({ command: 'touch /tmp/daluo_sb_ws_ok.txt && echo CREATED', cwd: ws, sandbox: { workspace: ws } })
-    expect(ok.kind).toBe('success')
-    if (ok.kind === 'success') expect(ok.output).toContain('CREATED')
+      // 写系统区被拒（黑名单禁写 /etc；touch 失败 → bash 非零 exit → error result）
+      const sys = await bashTool.run({ command: 'touch /etc/daluo_sb_x', cwd: ws, sandbox: { workspace: ws } })
+      const sysText = sys.kind === 'success' ? (sys.output as string) : sys.message
+      expect(sysText).toMatch(/denied|not permitted|operation not permitted/i)
 
-    // 写系统区被拒（黑名单禁写 /etc；touch 失败 → bash 非零 exit → error result）
-    const sys = await bashTool.run({ command: 'touch /etc/daluo_sb_x', cwd: ws, sandbox: { workspace: ws } })
-    const sysText = sys.kind === 'success' ? (sys.output as string) : sys.message
-    expect(sysText).toMatch(/denied|not permitted|operation not permitted/i)
+      /**
+       * **补一条只有沙箱才挡得住的**（上面那条 /etc 其实是普通 Unix 权限挡的 —— 非 root 写 /etc 本来就 EPERM，
+       * 所以它**证明不了沙箱生效**；这正是 2026-10-14 那次真跑探针的教训）。`/var/tmp` 是**世界可写**的，
+       * 普通权限拦不住它 ⇒ 只有黑名单真生效才会被拒。
+       */
+      const sysWritable = await bashTool.run({ command: 'touch /var/tmp/daluo_sb_probe_$$', cwd: ws, sandbox: { workspace: ws } })
+      const sysWritableText = sysWritable.kind === 'success' ? (sysWritable.output as string) : sysWritable.message
+      expect(sysWritableText, '世界可写的 /var/tmp 也被拒，才说明写黑名单真的生效').toMatch(/denied|not permitted|operation not permitted/i)
 
-    /**
-     * **补一条只有沙箱才挡得住的**（上面那条 /etc 其实是普通 Unix 权限挡的 —— 非 root 写 /etc 本来就 EPERM，
-     * 所以它**证明不了沙箱生效**；这正是 2026-10-14 那次真跑探针的教训）。`/var/tmp` 是**世界可写**的，
-     * 普通权限拦不住它 ⇒ 只有黑名单真生效才会被拒。
-     */
-    const sysWritable = await bashTool.run({ command: 'touch /var/tmp/daluo_sb_probe_$$', cwd: ws, sandbox: { workspace: ws } })
-    const sysWritableText = sysWritable.kind === 'success' ? (sysWritable.output as string) : sysWritable.message
-    expect(sysWritableText, '世界可写的 /var/tmp 也被拒，才说明写黑名单真的生效').toMatch(/denied|not permitted|operation not permitted/i)
+      // **对照：用户自己的 $TMPDIR 仍可写**（豁免没把该开的也关掉 —— 否则 git/测试会在真机上报 EPERM）
+      const tmpOk = await bashTool.run({ command: `touch ${tmpOkPath}`, cwd: ws, sandbox: { workspace: ws } })
+      expect(tmpOk.kind, `$TMPDIR 写应放行，实际：${tmpOk.kind === 'error' ? tmpOk.message : ''}`).toBe('success')
 
-    // **对照：用户自己的 $TMPDIR 仍可写**（豁免没把该开的也关掉 —— 否则 git/测试会在真机上报 EPERM）
-    const tmpOk = await bashTool.run({ command: `touch ${join(tmpdir(), 'daluo_sb_tmp_ok')}`, cwd: ws, sandbox: { workspace: ws } })
-    expect(tmpOk.kind, `$TMPDIR 写应放行，实际：${tmpOk.kind === 'error' ? tmpOk.message : ''}`).toBe('success')
+      // 禁网：curl 无法解析
+      const net = await bashTool.run({ command: 'curl -sS -m 3 https://example.com 2>&1 | head -1', cwd: ws, sandbox: { workspace: ws } })
+      expect(net.kind === 'success' ? (net.output as string) : '').toMatch(/Could not resolve|not permitted/i)
 
-    // 禁网：curl 无法解析
-    const net = await bashTool.run({ command: 'curl -sS -m 3 https://example.com 2>&1 | head -1', cwd: ws, sandbox: { workspace: ws } })
-    expect(net.kind === 'success' ? (net.output as string) : '').toMatch(/Could not resolve|not permitted/i)
-
-    // 对照：无 sandbox curl 正常
-    const nosb = await bashTool.run({ command: 'curl -sS -m 3 -o /dev/null -w "%{http_code}" https://example.com 2>&1', cwd: ws })
-    expect(nosb.kind === 'success' ? (nosb.output as string) : '').toContain('200')
+      // 对照：无 sandbox curl 正常
+      const nosb = await bashTool.run({ command: 'curl -sS -m 3 -o /dev/null -w "%{http_code}" https://example.com 2>&1', cwd: ws })
+      expect(nosb.kind === 'success' ? (nosb.output as string) : '').toContain('200')
+    } finally {
+      await cleanupFile(wsOk) // 本用例自己写的两个落点：不留在 /tmp 与 $TMPDIR
+      await cleanupFile(tmpOkPath)
+    }
   })
 })
 
@@ -197,26 +229,35 @@ describe.skipIf(!isDarwin())('只读档集成（真跑 sandbox-exec）', () => {
   it('★ 只读档三断言：工作区写被拒、读照常、写 /dev/null 放行（git 类命令可用）', async () => {
     const ws = '/tmp'
     const target = `/tmp/daluo-ro-probe-${Date.now()}.txt`
-    const readOnly = await sandboxLaunch(ws, { readOnly: true })
-    const run = (cmd: string) =>
-      spawnSync(readOnly.command, [...readOnly.args, '-c', cmd], { encoding: 'utf8', timeout: 20_000 })
+    let readOnly: Awaited<ReturnType<typeof sandboxLaunch>> | undefined
+    let writable: Awaited<ReturnType<typeof sandboxLaunch>> | undefined
+    try {
+      const ro = await sandboxLaunch(ws, { readOnly: true })
+      readOnly = ro
+      const run = (cmd: string) =>
+        spawnSync(ro.command, [...ro.args, '-c', cmd], { encoding: 'utf8', timeout: 20_000 })
 
-    const writeTry = run(`echo x > ${target}`)
-    expect(writeTry.status).not.toBe(0) // ① 文件系统写被拒
-    expect(writeTry.stderr).toContain('Operation not permitted')
+      const writeTry = run(`echo x > ${target}`)
+      expect(writeTry.status).not.toBe(0) // ① 文件系统写被拒
+      expect(writeTry.stderr).toContain('Operation not permitted')
 
-    const readTry = run(`ls ${ws} | head -1`)
-    expect(readTry.status).toBe(0) // ② 读照常
-    expect(readTry.stdout.trim().length).toBeGreaterThan(0)
+      const readTry = run(`ls ${ws} | head -1`)
+      expect(readTry.status).toBe(0) // ② 读照常
+      expect(readTry.stdout.trim().length).toBeGreaterThan(0)
 
-    const devNull = run('echo discarded > /dev/null && echo ok')
-    expect(devNull.status).toBe(0) // ③ 写 /dev/null 放行（否则 git log/status 会整条失败）
-    expect(devNull.stdout).toContain('ok')
+      const devNull = run('echo discarded > /dev/null && echo ok')
+      expect(devNull.status).toBe(0) // ③ 写 /dev/null 放行（否则 git log/status 会整条失败）
+      expect(devNull.stdout).toContain('ok')
 
-    // 对照：同命令在可写档下写成功（证明上面的拒绝来自只读档，不是路径本身不可写）
-    const writable = await sandboxLaunch(ws)
-    const w2 = spawnSync(writable.command, [...writable.args, '-c', `echo x > ${target}`], { encoding: 'utf8', timeout: 20_000 })
-    expect(w2.status).toBe(0)
+      // 对照：同命令在可写档下写成功（证明上面的拒绝来自只读档，不是路径本身不可写）
+      writable = await sandboxLaunch(ws)
+      const w2 = spawnSync(writable.command, [...writable.args, '-c', `echo x > ${target}`], { encoding: 'utf8', timeout: 20_000 })
+      expect(w2.status).toBe(0)
+    } finally {
+      await cleanupFile(target) // 可写档对照那一步真把 x 写进去了（只读档拒的是同一条命令）
+      await cleanupFile(readOnly?.profilePath)
+      await cleanupFile(writable?.profilePath)
+    }
   })
 
   it('★ 工具级端到端：工作区在 $HOME 下时 bashTool 真能写（本 bug 的**用户可见症状**）', async () => {
@@ -224,54 +265,71 @@ describe.skipIf(!isDarwin())('只读档集成（真跑 sandbox-exec）', () => {
     // /tmp 不在任何 deny 前缀下，顺序写反也照样通过。真实仓库都在 $HOME 内，故补这条工具级用例
     // （经 policy 之外的最小路径：直接给 bashTool 传 sandbox，复现模型 `touch` 被判 Operation not permitted 的现场）。
     const dir = await mkdtemp(join(homedir(), '.daluo-bash-write-'))
-    const ok = await bashTool.run({ command: 'echo hi > ok.txt && cat ok.txt', cwd: dir, sandbox: { workspace: dir } })
-    const text = ok.kind === 'success' ? String(ok.output) : ok.message
-    expect(ok.kind).toBe('success')
-    expect(text).toContain('hi')
-    expect(text).not.toMatch(/not permitted/i)
-    await rm(dir, { recursive: true, force: true })
+    try {
+      const ok = await bashTool.run({ command: 'echo hi > ok.txt && cat ok.txt', cwd: dir, sandbox: { workspace: dir } })
+      const text = ok.kind === 'success' ? String(ok.output) : ok.message
+      expect(ok.kind).toBe('success')
+      expect(text).toContain('hi')
+      expect(text).not.toMatch(/not permitted/i)
+    } finally {
+      await cleanupDir(dir)
+    }
   })
 
   it('★ 可写档：工作区在 /Users 下（$HOME 内）——区内可写、区外仍拒（旧顺序下这里整条失败）', async () => {
     // 旧集成测试用 workspace=/tmp（不在任何 deny 前缀下）⇒ 抓不到「deny /Users 覆盖 allow workspace」。
     // 真实仓库都在 $HOME 内，故必须在这个位置真跑一次：这是本次实测暴露的既有 bug 的回归钉。
     const base = await mkdtemp(join(homedir(), '.daluo-sandbox-order-'))
-    const ws = join(base, 'repo')
-    await mkdir(ws, { recursive: true })
-    const launch = await sandboxLaunch(ws)
-    const run = (cmd: string) =>
-      spawnSync(launch.command, [...launch.args, '-c', cmd], { encoding: 'utf8', timeout: 20_000 })
+    try {
+      const ws = join(base, 'repo')
+      await mkdir(ws, { recursive: true })
+      const launch = await sandboxLaunch(ws)
+      try {
+        const run = (cmd: string) =>
+          spawnSync(launch.command, [...launch.args, '-c', cmd], { encoding: 'utf8', timeout: 20_000 })
 
-    const inside = run(`echo x > ${join(ws, 'ok.txt')}`) // 区内写：必须成功
-    expect(inside.status).toBe(0)
-    const outside = run(`echo x > ${join(base, 'nope.txt')}`) // 区外（仍在 /Users 下）：必须被拒
-    expect(outside.status).not.toBe(0)
-    expect(outside.stderr).toContain('Operation not permitted')
-    await rm(base, { recursive: true, force: true })
+        const inside = run(`echo x > ${join(ws, 'ok.txt')}`) // 区内写：必须成功
+        expect(inside.status).toBe(0)
+        const outside = run(`echo x > ${join(base, 'nope.txt')}`) // 区外（仍在 /Users 下）：必须被拒
+        expect(outside.status).not.toBe(0)
+        expect(outside.stderr).toContain('Operation not permitted')
+      } finally {
+        await cleanupFile(launch.profilePath) // spawn 用的临时 profile 不删就在 /tmp 攒 `.sb`
+      }
+    } finally {
+      await cleanupDir(base)
+    }
   })
 
   it('★ 只读档下 git 只读命令可用（真跑事现场：git log/status 曾整条 Operation not permitted）', async () => {
     const repo = await mkdtemp(join(tmpdir(), 'daluo-ro-git-'))
-    const git = (args: string[]) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', timeout: 20_000 })
-    git(['init', '-q', '.'])
-    git(['config', 'user.email', 't@t'])
-    git(['config', 'user.name', 't'])
-    await writeFile(join(repo, 'a.txt'), 'a\n', 'utf8')
-    git(['add', '-A'])
-    git(['commit', '-qm', 'init'])
+    let launch: Awaited<ReturnType<typeof sandboxLaunch>> | undefined
+    try {
+      const git = (args: string[]) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', timeout: 20_000 })
+      git(['init', '-q', '.'])
+      git(['config', 'user.email', 't@t'])
+      git(['config', 'user.name', 't'])
+      await writeFile(join(repo, 'a.txt'), 'a\n', 'utf8')
+      git(['add', '-A'])
+      git(['commit', '-qm', 'init'])
 
-    const readOnly = await sandboxLaunch(repo, { readOnly: true })
-    const run = (cmd: string) =>
-      spawnSync(readOnly.command, [...readOnly.args, '-c', cmd], { encoding: 'utf8', timeout: 20_000 })
-    // git status / git log 会写 /dev/null（stdout 关闭路径），无字符设备豁免时整条失败
-    const status = run(`cd ${repo} && git status --porcelain`)
-    expect(status.status).toBe(0)
-    expect(status.stderr).not.toContain('Operation not permitted')
-    const log = run(`cd ${repo} && git log --oneline -1 | head -1`)
-    expect(log.status).toBe(0)
-    expect(log.stdout).toContain('init')
-    // 同档下真写仍被拒（只读语义未被豁免破坏）
-    const write = run(`cd ${repo} && echo z >> a.txt`)
-    expect(write.status).not.toBe(0)
+      const readOnly = await sandboxLaunch(repo, { readOnly: true })
+      launch = readOnly
+      const run = (cmd: string) =>
+        spawnSync(readOnly.command, [...readOnly.args, '-c', cmd], { encoding: 'utf8', timeout: 20_000 })
+      // git status / git log 会写 /dev/null（stdout 关闭路径），无字符设备豁免时整条失败
+      const status = run(`cd ${repo} && git status --porcelain`)
+      expect(status.status).toBe(0)
+      expect(status.stderr).not.toContain('Operation not permitted')
+      const log = run(`cd ${repo} && git log --oneline -1 | head -1`)
+      expect(log.status).toBe(0)
+      expect(log.stdout).toContain('init')
+      // 同档下真写仍被拒（只读语义未被豁免破坏）
+      const write = run(`cd ${repo} && echo z >> a.txt`)
+      expect(write.status).not.toBe(0)
+    } finally {
+      await cleanupFile(launch?.profilePath)
+      await cleanupDir(repo)
+    }
   })
 })
