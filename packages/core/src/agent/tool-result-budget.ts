@@ -121,13 +121,28 @@ export function truncateMiddle(text: string, limit: number): string {
   return truncateMiddleParts(text, limit).body
 }
 
-/** `truncateMiddle` 的可复用形态：正文与**实际**省略量（内联省略的自证尾注要用这个数）。 */
+/** 字符计数口径 = **Unicode 码点**（不是 UTF-16 单元）：`😀` 是 1 个码点、2 个 UTF-16 单元。 */
+function 码点数(text: string): number {
+  let n = 0
+  for (const _ of text) n += 1
+  return n
+}
+
+/**
+ * `truncateMiddle` 的可复用形态：正文与**实际**省略量（内联省略的自证尾注要用这个数）。
+ *
+ * **按码点切**（2026-10-31，P2 小加固）：此前用 UTF-16 下标切 head/tail，代理对会被劈成两个
+ * 孤立 surrogate——落进日志/终端就是乱码。口径与 `session/title.ts`（按码点累加）同一条。
+ * `omitted` 也是码点数（保证「保留 + 省略 = 原文」在尾注里算得平）。
+ */
 function truncateMiddleParts(text: string, limit: number): { body: string; omitted: number } {
-  if (text.length <= limit) return { body: text, omitted: 0 }
+  if (text.length <= limit) return { body: text, omitted: 0 } // 快路径：UTF-16 都不超限 ⇒ 码点更不超
+  const 码点 = Array.from(text)
+  if (码点.length <= limit) return { body: text, omitted: 0 } // 只是 UTF-16 超限（代理对）⇒ 不假截断
   const headBudget = Math.floor(limit / 2)
-  const head = cutHeadAtNewline(text.slice(0, headBudget))
-  const tail = cutTailAtNewline(text.slice(text.length - (limit - headBudget)))
-  const omitted = text.length - head.length - tail.length
+  const head = cutHeadAtNewline(码点.slice(0, headBudget).join(''))
+  const tail = cutTailAtNewline(码点.slice(码点.length - (limit - headBudget)).join(''))
+  const omitted = 码点.length - 码点数(head) - 码点数(tail)
   return { body: `${head}${middleOmitted(omitted)}${tail}`, omitted }
 }
 
@@ -193,12 +208,14 @@ export function buildPersistedStub(full: string, path: string): string {
  */
 export function inlineElide(text: string, limit: number): string {
   // 没超限就**别贴「输出过大」的尾注**（调用方按预算判定调用，这里兜一个总函数形态：
-  // 贴着假尾注会让模型以为有东西被丢了）。
-  if (text.length <= limit) return text
+  // 贴着假尾注会让模型以为有东西被丢了）。口径同 `truncateMiddle`：**码点**（否则尾注里
+  // 「原文规模」与「省略量」一个按 UTF-16 一个按码点，算不平）。
+  const 原文规模 = 码点数(text)
+  if (原文规模 <= limit) return text
   const { body, omitted } = truncateMiddleParts(text, limit)
   return (
     `${body}\n` +
-    `…[输出过大：原文共 ${text.length} 字符 / ${lineCountOf(text)} 行，中段省略 ${omitted} 字符（首尾已保留）。` +
+    `…[输出过大：原文共 ${原文规模} 字符 / ${lineCountOf(text)} 行，中段省略 ${omitted} 字符（首尾已保留）。` +
     `完整输出未落盘——请改用更窄命令 / offset+limit 分段获取；不要从这段部分输出推断整体结论。]`
   )
 }

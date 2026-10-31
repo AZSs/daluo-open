@@ -160,3 +160,50 @@ describe('createGuardianListener（tools/execute listener）', () => {
     if (result.kind === 'error') expect(result.message).toContain('fail-closed')
   })
 })
+
+/**
+ * 审查载荷上限（2026-10-31，上游复盘 codex `2f452e74b2` 的边界纪律）。
+ *
+ * 为什么必须钉住：bash 的 heredoc / 大 patch 入参可达几百 KB，整段塞进审查 prompt ⇒ 请求超限或
+ * 超时 ⇒ 审查调用失败 ⇒ 断路器 **fail-closed 误拒**（安全动作被拒，用户只看到「审查失败」）。
+ * 截断后仍可审前 32k，但必须**如实披露**「你看到的不是全部」，否则审查模型可能凭前半段 approve。
+ */
+describe('guardianReview 载荷上限（有界 + 如实披露）', () => {
+  function captureLlm(): { llm: LlmClient; prompt: () => string } {
+    let captured = ''
+    const fetchMock = (async (_url: unknown, init?: RequestInit) => {
+      captured = (JSON.parse(String(init?.body)) as { messages: { content: string }[] }).messages[0]!.content
+      return new Response(JSON.stringify({
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '{"outcome":"review","reason":"需人工"}' } }],
+      }), { status: 200 })
+    }) as unknown as typeof fetch
+    return { llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock), prompt: () => captured }
+  }
+
+  it('小入参：prompt 与改前同形（不带截断披露——不让常规审查多出无谓文字）', async () => {
+    const { llm, prompt } = captureLlm()
+    await guardianReview(llm, 'bash', { command: 'echo hi' })
+    expect(prompt()).toContain('"command":"echo hi"')
+    expect(prompt()).not.toContain('入参已截断')
+  })
+
+  it('★ 大入参（40k 字符）：只发前 32k + 披露原文长度；整段 40k 不许原样进 prompt', async () => {
+    const { llm, prompt } = captureLlm()
+    const 大 = 'x'.repeat(40_000)
+    const input = { command: 大 }
+    const 原长 = JSON.stringify(input).length
+
+    const 结果 = await guardianReview(llm, 'bash', input)
+
+    const p = prompt()
+    expect(p).toContain('入参已截断')
+    expect(p, '原文长度如实给出').toContain(String(原长))
+    expect(p, '只审前 32000').toContain('32000')
+    expect(p.length, '40k 不许整段进 prompt（32k 上限 + 少量说明）').toBeLessThan(36_000)
+    // 载荷上限是硬截断：payload 里的 x 最多 32000 个（旧实现会带 40000 个）
+    expect((p.match(/x/g) ?? []).length).toBeLessThanOrEqual(32_000)
+    // 截断不影响裁决解析路径
+    expect(结果.outcome).toBe('review')
+  })
+})
+

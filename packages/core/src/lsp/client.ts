@@ -54,6 +54,13 @@ function 头尾分隔(buf: Buffer): { index: number; 长: number } | undefined {
   return 双 < 单 ? { index: 双, 长: 4 } : { index: 单, 长: 2 }
 }
 
+/**
+ * 单帧正文上限（2026-10-31，上游 Tianshu `1b6d4760`）：`Content-Length` 是**服务端声明**的数字，
+ * 客户端此前照单全等——声明 `999999999` 就无限攒 Buffer（坏服务端/被污染的协议流能把内存吃光）。
+ * 16MiB 对齐上游；超过即判**协议违规**（不是「等一等」）。
+ */
+export const MAX_FRAME_BYTES = 16 * 1024 * 1024
+
 interface Pending {
   resolve: (value: unknown) => void
   reject: (err: Error) => void
@@ -325,6 +332,16 @@ export class LspStdioClient {
         continue
       }
       const len = Number(lenMatch[1])
+      // 声明长度超上限 ⇒ 坏帧：**断开连接**而不是无限攒 Buffer。为什么断开而不是「跳过这一帧」：
+      // 长度本身是脏的，所谓「正文」的边界已经不可信；继续解析只会把后续帧越啃越偏。
+      // 走既有坏帧通道（log）+ 让健康变「死了」（上层据此重启），在飞请求随子进程退出一起失败。
+      if (!Number.isSafeInteger(len) || len < 0 || len > MAX_FRAME_BYTES) {
+        this.log(`[坏帧] Content-Length 超上限（${len} > ${MAX_FRAME_BYTES} 字节）——协议违规，断开连接`)
+        this.退出原因 = `坏帧：Content-Length ${len} 超上限`
+        this.buf = Buffer.alloc(0)
+        this.child?.kill()
+        return
+      }
       const start = 分隔.index + 分隔.长
       if (this.buf.length < start + len) return // 等完整正文（按**字节**判）
       const body = this.buf.subarray(start, start + len).toString('utf8')

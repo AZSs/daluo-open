@@ -219,7 +219,7 @@ describe('sumSideCalls：旁路调用的 token 账（与对话账分口径）', 
 // 于是 85 份真日志 74 次提取里 17 次（23%）背着「解析失败」的罪名——真端点探针 14 次 0 次失败。
 // ---------------------------------------------------------------------------
 
-describe('sumExtractResults：提取结果的五档（互斥，之和 = 调用次数）', () => {
+describe('sumExtractResults：提取结果的五档（互斥，之和 = 提取次数）', () => {
   const 事件 = (extra: Record<string, unknown>): SessionEvent => ({
     sessionId: 's1', seq: 1, ts: '2026-10-23T00:00:00.000Z', ...extra,
   } as SessionEvent)
@@ -249,7 +249,24 @@ describe('sumExtractResults：提取结果的五档（互斥，之和 = 调用�
     ]
     const r = sumExtractResults(事件们)
     const 总 = r.admitted + r.allRejected + r.empty + r.unusable + r.errored + r.unlabeled
-    expect(总, '分档必须是划分（不重不漏）').toBe(sumSideCalls(事件们).calls)
+    expect(总, '分档必须是划分（不重不漏）').toBe(事件们.filter((e) => e.type === 'memory/extract').length)
+  })
+
+  /**
+   * 2026-10-31 合并时补：`compaction/summary` 也登记进了 `旁路事件` ⇒ `sumSideCalls().calls`
+   * **比提取次数大**。两个口径的分母不同不是 bug，但必须钉住——否则后人会拿
+   * 「五档之和 ≠ 旁路调用次数」当成分档漏数去修一个不存在的洞。
+   */
+  it('★ 事件集掺一条 `compaction/summary` ⇒ 分档总数不变，`sumSideCalls().calls` 恰好大 1', () => {
+    const 事件们 = [
+      事件({ type: 'memory/extract', ignorable: true, admitted: ['a'], rejected: [] }),
+      事件({ type: 'memory/extract', ignorable: true, admitted: [], rejected: [], emptyResult: true }),
+      事件({ type: 'compaction/summary', summarySource: 'llm', summary: '摘要', usage: { promptTokens: 10, completionTokens: 2, totalTokens: 12 } }),
+    ]
+    const r = sumExtractResults(事件们)
+    const 总 = r.admitted + r.allRejected + r.empty + r.unusable + r.errored + r.unlabeled
+    expect(总, '摘要不是提取，不进任何一档').toBe(2)
+    expect(sumSideCalls(事件们).calls, '账的口径含摘要，结果口径不含').toBe(3)
   })
 
   it('★ 抛错优先：既带 error 又带 failedClosed（不该出现，出现也只有一个档）', () => {
@@ -258,5 +275,48 @@ describe('sumExtractResults：提取结果的五档（互斥，之和 = 调用�
     ])
     expect(r.errored).toBe(1)
     expect(r.unusable, '同一件事不数两次').toBe(0)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 2026-10-31：压缩摘要那次 LLM 调用也进旁路口径（spec/session-event.md 演进节）。
+// 与 memory/extract **同构**：它是 turn 内的一次独立请求，此前完全没账 ⇒ `daluo usage` 系统性少算。
+// ---------------------------------------------------------------------------
+
+describe('sumSideCalls：压缩摘要的账（2026-10-31）', () => {
+  const 事件 = (extra: Record<string, unknown>): SessionEvent => ({
+    sessionId: 's1', seq: 1, ts: '2026-10-31T00:00:00.000Z', ...extra,
+  } as SessionEvent)
+  const 压缩 = (usage?: { promptTokens: number; completionTokens: number }): SessionEvent =>
+    事件({ type: 'compaction/summary', summary: '摘要', summarySource: 'llm', keepMessages: 1, shadowedToolCallIds: [], ...(usage !== undefined ? { usage, model: 'm-1' } : {}) })
+
+  it('★ 带 usage 的压缩事件进旁路账（不并进对话账）', () => {
+    const 序列 = [压缩({ promptTokens: 400, completionTokens: 60 })]
+    const s = sumSideCalls(序列)
+    expect(s.calls).toBe(1)
+    expect(s.withUsage).toBe(1)
+    expect(s.promptTokens).toBe(400)
+    expect(s.completionTokens).toBe(60)
+    expect(s.totalTokens).toBe(460)
+    expect(sumUsage(序列).requests, '对话轮数不受影响').toBe(0)
+  })
+
+  it('没 usage 的压缩（规则摘要 / 老日志）⇒ 只算一次调用、不算有账', () => {
+    const s = sumSideCalls([压缩()])
+    expect(s.calls).toBe(1)
+    expect(s.withUsage).toBe(0)
+    // 2026-10-31 合并：`errored` 已从**账**口径挪到**结果**口径（`ExtractResultTotals`）——
+    // 账行只说账，抛错在 `daluo usage` 的「提取结果」行单独现身。这条钉住「别再长回来」。
+    expect('errored' in s, '账口径不再有 errored（挪去结果口径了）').toBe(false)
+  })
+
+  it('两族旁路调用合并在同一口径里（记忆提取 + 压缩摘要）', () => {
+    const s = sumSideCalls([
+      事件({ type: 'memory/extract', ignorable: true, admitted: [], rejected: [], usage: { promptTokens: 100, completionTokens: 10 } }),
+      压缩({ promptTokens: 200, completionTokens: 20 }),
+    ])
+    expect(s.calls).toBe(2)
+    expect(s.withUsage).toBe(2)
+    expect(s.totalTokens).toBe(330)
   })
 })

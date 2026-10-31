@@ -11,11 +11,11 @@ import { ContextReportSchema, PromptCacheBreakSchema } from './schema-telemetry.
 
 // 2026-10-23 拆出（见 schema-assistant.ts 头注释）：content 块 / usage / assistant 三块自包含。
 // `import` 与 `export … from` **两条都要**：后者不进本文件作用域，而下面还有 `usage: LlmUsageSchema` 等内部使用。
-import { ContentPartSchema, LlmUsageSchema, MessageAssistantSchema } from './schema-assistant.ts'
+import { ContentPartSchema, LlmUsageSchema, MessageAssistantSchema, SideCallAccounting } from './schema-assistant.ts'
 
 export { PermissionOptionSchema, PermissionRuleSchema } from './permission-schema.ts'
 export { ContextReportSchema, PromptCacheBreakSchema } from './schema-telemetry.ts'
-export { ContentPartSchema, LlmUsageSchema, MessageAssistantSchema } from './schema-assistant.ts'
+export { ContentPartSchema, LlmUsageSchema, MessageAssistantSchema, SideCallAccounting } from './schema-assistant.ts'
 
 
 /**
@@ -218,6 +218,8 @@ export const CompactionSummarySchema = BaseEventSchema.extend({
   summarySource: z.enum(['explicit', 'llm', 'rule', 'rule-degraded']).optional(),
   keepMessages: z.number().int().nonnegative(),
   shadowedToolCallIds: z.array(z.string()),
+  /** 摘要那次 LLM 调用的**旁路账**（2026-10-31，`spec/session-event.md` 演进节）：与 `memory/extract` 同一份形状。 */
+  ...SideCallAccounting,
   /**
    * 压缩后**重注的文件**（演进，`spec/compaction.md` 演进：P0-2「谁重新注入」的显式清单）。
    *
@@ -291,10 +293,8 @@ export const MemoryExtractSchema = BaseEventSchema.extend({
   failedClosed: z.boolean().optional(),
   emptyResult: z.literal(true).optional(), // true = 模型**合法地**答了 `[]`（prompt 明写允许）——结论，不是故障；只为 true 时写
   error: z.string().optional(),
-  /** 提取那次 LLM 调用的账（`P1-39` 步一）：旁路调用此前完全没账 ⇒ `daluo usage` 系统性少算它；缺省 = provider 未回（不写 `{0,0}`：「没拿到」≠「用了 0」）。 */
-  usage: LlmUsageSchema.optional(),
-  /** 这次提取实际用的模型（与 `message/assistant.model` 同源命名）——它可以是独立的 `autoExtract.llm`。 */
-  model: z.string().min(1).optional(),
+  /** 提取那次 LLM 调用的**旁路账**（`P1-39` 步一）：缺省 = provider 未回（「没拿到」≠「用了 0」）。 */
+  ...SideCallAccounting,
 })
 
 /**

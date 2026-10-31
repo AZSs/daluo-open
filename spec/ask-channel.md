@@ -141,6 +141,36 @@ fold 的待应答项数： 1              ← expiresAt 已过 60 秒
 同一时刻多条询问会**依次**摆出、不会打架；但它**永不超时**（没有定时器）。不做，理由是人在跟前——
 把「我正在想」超时成拒绝，比多等一会儿更糟。重估条件：出现「卡片挂着、用户以为程序卡死」的现场。
 
+## 演进（2026-10-31）：ask 等待绑定 **run 生命周期**（中止即收口，不靠 5 分钟超时兜底）
+
+**问题**：`createAskChannel` 的等待只有两个出口——有人应答、或 `DEFAULT_ASK_TIMEOUT_MS`（5 分钟）到点。
+构造它时**没有 run 的 `AbortSignal`**，dispatch 的 ask 收口（`tool-dispatch.ts` 的 `resolvePermissionAsk`）
+也没把 `executeCall` 已有的 `signal` 传下去。于是**程序化中止**（用户点停止、上层取消、workflow 节点超时）
+之后，这次 ask 仍挂在通道里等满 5 分钟：UI 上「在等你拍板」的卡片不肯消失，run 也拿不到收口结果
+（上游 codex `a4b4082b5f` 的形态相反：请求结束即收口）。
+
+**落法**（不动事件契约——复用既有的 `reason:'abandoned'`，语义正好是「等的人已经没了」）：
+
+1. **通道侧**（真相写入方）：`AskChannel.request` 接受可选 `signal`。已 aborted 就直接返回拒绝、
+   **不写 `ask/requested`**（询问没发生，不落一条幽灵）；等待中 abort ⇒ 先 `settle(…, 'abandoned')`
+   （幂等：已应答的不会二次写）、唤醒等待者返回拒绝。`askPermission` 把 `PermissionRequest.signal`
+   转发进来；监听器在收口时摘除（不积压）。
+2. **dispatch 侧**（执行语义方）：`resolvePermissionAsk` 收 `signal`，两件事都做——①原样塞进每一轮
+   `askPermission` 请求（宿主可据此提前收口）；②**自己**与 abort 赛跑，abort 胜出即 fail-safe deny
+   （错误文案点名「运行已中止」）。第二件是**兜底**：宿主通道不认这个字段时（第三方实现 / TUI 自绘
+   面板），run 的生命周期也不能被它拖住。aborted-before-ask ⇒ 直接 deny，**不发起询问**。
+3. `askUser`（布尔旧路）同样与 abort 赛跑，但没有请求对象可带 signal——它只享受 dispatch 兜底。
+
+**边界（如实记）**：abort 落的是 `reason:'abandoned'`，与 stale 收尾器同一个值、同一个语义
+（`timeout` = 有人等、等超了；`abandoned` = 等的人已经没了）。审计上两者**不需要**再分：
+「谁等没了」不是事件该回答的问题，日志能回答的是「这次询问没有用户决定」。
+
+**判据**：`ask-channel.test.ts` 四条（已 abort 不写 requested；等待中 abort ⇒ deny + `abandoned` + 只写一次；
+abort 后应答不产生第二条事件；监听器摘除可用 spy 或「abort 两次不炸」）+ `tool-dispatch` 三条
+（signal 透传；等待中 abort ⇒ policy-deny「已中止」；已 abort ⇒ 不调用 askPermission）。
+**变异**：通道不接 signal ⇒ 通道两条红；dispatch 不赛跑 ⇒ dispatch 两条红。
+
+
 ## Testing Decisions
 
 1. **事件/fold**：两个事件合法 parse；坏样本（缺 `id`/`kind` 非枚举）fail loud；

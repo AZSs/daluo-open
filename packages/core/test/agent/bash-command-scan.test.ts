@@ -256,3 +256,52 @@ describe('★ policy：未受影响的路径逐字不变', () => {
     expect(out.kind).toBe('deny')
   })
 })
+
+/**
+ * 命令替换（`$(…)` / 反引号）—— 2026-10-31，上游复盘 Tianshu `1005338f`。
+ *
+ * 改前 `splitSegments` 只按 `&& || ; | 换行` 切段 ⇒ `echo $(rm -rf /)` 只摊出一段 `echo …`，
+ * `{program:'rm', deny}` 不命中、落 profile gate（缺省档放行）。反过来也危险：若把命令替换里的
+ * 程序原样喂给 allow 匹配，`echo $(cat /etc/hosts)` 会因内层 `cat` 命中 allow 而整条放行 ——
+ * 那是**放宽**。所以这一族只允许 deny 侧看进去。
+ */
+describe('★ 命令替换：deny 看进去，allow 不许借道（2026-10-31）', () => {
+  it('`$(…)` 与反引号体摊成「仅 deny 的子段」', () => {
+    const [段] = 扫描命令('echo $(rm -rf /)')
+    expect(段!.program).toBe('echo')
+    expect(段!.内层.map((s) => s.program)).toContain('rm')
+    expect(段!.内层[0]!.子shell).toBe(true)
+    const [反] = 扫描命令('echo `rm -rf /`')
+    expect(反!.内层.map((s) => s.program)).toContain('rm')
+  })
+
+  it('引号语义：单引号里是字面量（不摊），双引号里照常执行（摊）', () => {
+    expect(扫描命令("echo '$(rm -rf /)'")[0]!.内层).toEqual([])
+    expect(扫描命令('echo "$(rm -rf /)"')[0]!.内层.map((s) => s.program)).toContain('rm')
+  })
+
+  it('嵌套命令替换有界（两层能找到；不无限递归）', () => {
+    const 段 = 扫描命令('echo $(echo $(rm -rf /))')[0]!
+    const 程序 = (s: typeof 段): string[] => [
+      ...(s.program === undefined ? [] : [s.program]),
+      ...s.内层.flatMap((x) => 程序(x)),
+    ]
+    expect(程序(段)).toContain('rm')
+  })
+
+  it('算术展开 `$((1+2))` 不是命令（不误伤、也不产生假段）', () => {
+    expect(扫描命令('echo $((1+2))')[0]!.内层).toEqual([])
+  })
+
+  it('★ deny 规则穿透命令替换（改前是 allow）', () => {
+    const rules = [{ program: 'rm', action: 'deny' as const }]
+    expect(判('echo $(rm -rf /)', { bashRules: rules }).kind).toBe('deny')
+    expect(判('echo `rm -rf /`', { bashRules: rules }).kind).toBe('deny')
+  })
+
+  it('★ 命令替换里的段**不能**触发 allow（`echo $(cat …)` 不许整条放行）', () => {
+    const out = 判('echo $(cat /etc/hosts)', { profile: 'workspace', bashRules: [{ program: 'cat', action: 'allow' }] })
+    expect(out.kind, 'workspace 档下这条要么 ask 要么 deny，绝不能因为内层 cat 而 allow').not.toBe('allow')
+  })
+})
+

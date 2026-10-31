@@ -90,3 +90,41 @@ key 空间与 `SUBAGENTS_DIR` 绑定的原因见其注释），**没有**同款�
 - **M3** env 非法值静默回落默认 ⇒ **1 红**；
 - **M4** 工具层去掉预检（只剩 registry 抛）⇒ **1 红**（错从 `tool.run` 里逸出——即工具错误没变成结果）；
 - **M5** 预检挪到 `annotate` **之后** ⇒ **1 红**（半截状态被抓）。
+
+## 演进（2026-10-31）：`subagent_stop` 交出**部分产出**（P1-6，kimi-code `93137cad2`）
+
+**缺陷对象**（本笔亲读）：`AsyncAgentRegistry.stop()` 只置 `stopped` + `abort()`，
+`subagent_stop` 只回一句「已停止子代理 X」——子代理被打断前**已经产出的最后一轮回复**
+（可能正是它花了十分钟调研出的结论）只留在子会话 JSONL 里，主代理看不到、用户以为白跑了。
+上游 kimi-code 从子事件收集部分文本（按**码点**保留最近 32K），settle 前写入 output 并标
+`[partial output] … incomplete and unverified`；stop 回执还带 output 路径与 resume 提示。
+
+**落法**（比上游省事：daluo 的子会话本来就是持久 JSONL，不需要挂事件总线）：
+
+1. **读子会话日志**（`agent/partial-output.ts`，`readPartialOutput(logFile, limit?)`）：
+   `EventLog.restore` 后**逆序**找最后一条 `message/assistant`，拼接它的 text 块；
+   按**码点**截取最近 `PARTIAL_OUTPUT_LIMIT`（32_000，对齐上游）——UTF-16 下标会劈开代理对，
+   与 `tool-result-budget` 的同款纪律。**fail-safe + 不静默**：读不到 / 解析失败 ⇒ 停止动作本身照常成功（与 `compactSession` 的
+   「摘要不成为新故障点」同一条），但**回执必须点名「部分产出不可用」+ 原因**——
+   静默丢弃产出违反 `spec/corruption-policy.md` 的 Corrupt-Truth Loud；该读点在 `TRUTH_READ_PATHS` 有登记
+   （末行残行由 `EventLog.restore` 截断并落修复账）。
+2. **回执带来源与续跑路径**：停止成功且有部分产出时——正文 + 明确标注
+   **「未完成、未经验证」** + 子会话日志路径 + `daluo chat --resume <logFile>` 提示。
+   没有产出 / 非运行中 / 不存在 ⇒ **原有文案逐字不变**（可选信息不改变既有判据）。
+3. **不新增父会话事件类型**：它经 `subagent_stop` 的 tool/result 落日志（可回放）——
+   与「异步结果经查询回主」同一个选择（决策 2），不为它发明 `subagent/partial`。
+
+**为什么必须带「未完成、未经验证」**：部分产出是**被打断时**的最后一次模型自述，没有经过子代理的
+收尾自检、也没有 `subagent/report` 的语义——把它当最终答复复用会直接踩产品自己的
+「完成判据」红线。标注是**契约的一部分**，不是文案润色。
+
+**判据**（`core/test/agent/async-subagent.test.ts` +6）：
+- ★ 停止后回执含部分产出正文 + 「未完成、未经验证」标注 + 子会话日志路径与 resume 提示；
+- ★ 子会话没有 assistant 文本 / 日志读不到 ⇒ 只回「已停止」，**不编造**标注（不出现假的部分产出）；
+- ★ 超长（> 32_000 码点）⇒ 只保留**最近** 32_000 码点，且**不劈开代理对**（无孤立 surrogate）+ 截断提示；
+- 恰好 32_000 码点 ⇒ 不截断、不提示；
+- ★ 子会话日志**损坏**（残行）⇒ 停止照常成功、只回「已停止」（fail-safe，不编造产出）；
+- 非运行中 / 不存在 ⇒ 原位文案逐字不变。
+
+**变异**（写进实现 commit）：①不读部分产出（回执只有「已停止」）⇒ 2 红；②按 UTF-16 截断 ⇒
+代理对那条红；③读日志失败不兜底（异常逸出工具）⇒ 那条红。

@@ -281,7 +281,12 @@ describe('AgentRunner 上下文预算压缩（token 驱动，长会话自愈）'
     const logFile = await tempLogFile()
     const decision = new Context()
     const runner = new AgentRunner()
-    const budget = { contextWindowTokens: 8, reserveOutputTokens: 0, bufferTokens: 0, keepMessages: 1 }
+    // **窗口不能太小**（2026-10-31 起）：摘要请求现在按剩余窗口夹紧、放不下一份摘要就**不发**
+    // （`spec/compaction.md` 演进节）——窗口 8 那种极端预算下这次调用会被合法跳过，判据就卡到
+    // 主请求上了（假绿）。这里给一个「压缩必触发、剩余又放得下一次摘要」的真窗口：
+    // **不显式覆盖 reserve/buffer**（用缺省 20k/13k ⇒ 小窗口下 threshold 归 0，压缩必触发）；
+    // 若显式写 0，threshold = 整个窗口，压缩只在历史已超窗口时发生——那时摘要必定放不下。
+    const budget = { contextWindowTokens: 8_000, keepMessages: 1 }
     // 先**不压缩**地种出长历史（每轮正文写长一点）：这样下一轮才会真的超阈值触发压缩。
     // （第一版用"每轮都压缩"当种子，结果历史被压得很短、第 4 轮根本不触发压缩——
     //   判据于是卡在主请求上，绿得毫无意义。这条注释就是那次教训。）

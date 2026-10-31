@@ -520,8 +520,10 @@ export class LlmClient {
     const reader = 预读 === '' ? response.body.getReader() : null
     const decoder = new TextDecoder()
     let buffer = ''
+    /** 是否见到过**完成标记**：`finish_reason` 或真正的 `[DONE]`（2026-10-31，见 finishStream）。 */
+    let 见到完成标记 = false
     /** 收尾（[DONE] 与「流读完」两条路共用）。 */
-    const 收尾 = (): LlmResponse => this.finishStream({ content, reasoning, finishReason, toolCallsAcc, usage })
+    const 收尾 = (): LlmResponse => this.finishStream({ content, reasoning, finishReason, toolCallsAcc, usage, 完成标记: 见到完成标记 })
     /**
      * **吃一段 SSE 文本**（真流式的每个 chunk、以及「头没说 SSE 但体是 SSE」时的整段体，
      * 都走这一个函数）——抽出来是因为「再写第二份」必然与第一份漂移，而这里每一条分支
@@ -535,7 +537,10 @@ export class LlmClient {
         buffer = buffer.slice(idx + 1)
         if (!line.startsWith('data:')) continue
         const data = line.slice('data:'.length).trim()
-        if (data === '[DONE]') return true
+        if (data === '[DONE]') {
+          见到完成标记 = true
+          return true
+        }
         let chunk: RawStreamChunk | null
         try {
           chunk = JSON.parse(data) as RawStreamChunk | null
@@ -567,7 +572,10 @@ export class LlmClient {
           if (tc.function?.arguments) acc.arguments += tc.function.arguments
           toolCallsAcc.set(i, acc)
         }
-        if (choice?.finish_reason) finishReason = choice.finish_reason
+        if (choice?.finish_reason) {
+          finishReason = choice.finish_reason
+          见到完成标记 = true
+        }
         // usage 流式累计（OpenAI 兼容常在末块带 usage）；解析与**非流式同一来源** parseUsage
         const parsed = parseUsage(chunk?.usage)
         if (parsed) usage = parsed
@@ -623,6 +631,8 @@ export class LlmClient {
     finishReason: string
     toolCallsAcc: Map<number, { id: string; type: string; name: string; arguments: string }>
     usage?: LlmUsage
+    /** 流里见到过完成标记（`finish_reason` 或 `[DONE]`）——见下面的截断判据。 */
+    完成标记: boolean
   }): LlmResponse {
     const toolCalls: LlmToolCall[] = [...r.toolCallsAcc.values()]
       .filter((tc) => tc.id && tc.name)
@@ -642,6 +652,23 @@ export class LlmClient {
     if (r.content === '' && r.reasoning === '' && toolCalls.length === 0
       && r.finishReason === '' && r.usage === undefined) {
       throw new LlmStreamError('LLM streaming: 流已结束但一个有效帧都没收到（上游返回了无法识别的形状？）')
+    }
+    /**
+     * **有产出、但没有完成标记就干净关流 ⇒ 判截断**（2026-10-31，上游复盘 wave-agent `2a60e49fd`）。
+     *
+     * 真实形态：网关在 SSE 已开流后发生 transport error，只能干净关流 ⇒ 客户端读到 EOF，既无错误帧、
+     * 也无 `finish_reason`/`[DONE]` ⇒ 半截回答被当**正常完成**落进会话、loop 静默停止（静默假成功，
+     * 比报错更坏）。idle watchdog 管不到这一路（它只在**无数据**时触发，干净 EOF 不触发）。
+     *
+     * 判据只认**协议标记**、不认内容像不像半截：`finish_reason` 与 `[DONE]` 任一到场即合格（有的
+     * 合规上游只发 `[DONE]`、有的末块只带 `finish_reason`）。用户中止走 abort 路径（抛 AbortError），
+     * 不会落到这里，故不需要额外的 aborted 判断。
+     *
+     * **只检测、不自动重发**：`spec/llm-transport.md` 的 `G7-33` 拒绝「流中断 ⇒ 改非流式重发」的
+     * 两条理由（同一次请求的计费与副作用说不清）仍然成立；要谈重发先按那条触发条件量中断率与代价。
+     */
+    if (!r.完成标记 && r.finishReason === '' && (r.content !== '' || r.reasoning !== '' || toolCalls.length > 0)) {
+      throw new LlmStreamError('LLM streaming: 流在收到完成标记（finish_reason 或 [DONE]）之前就结束了——内容可能被截断')
     }
     return {
       content: r.content,

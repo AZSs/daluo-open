@@ -274,3 +274,87 @@ describe('fold：ask 违规拒应用（防绕过通道的写入）', () => {
     expect(s.asks.failures).toEqual([])
   })
 })
+
+/**
+ * ask 等待绑定 **run 生命周期**（2026-10-31，上游复盘 codex `a4b4082b5f` 的形态）。
+ *
+ * 改前只有两个出口：有人答 / 5 分钟到点。程序化中止后卡片挂满 5 分钟、run 拿不到收口结果。
+ * 这里钉四件事：①已 aborted ⇒ 不写 `ask/requested`（询问没发生，不落幽灵）且立即拒绝；
+ * ②等待中 abort ⇒ 立即拒绝 + 真相里 `reason:'abandoned'`（复用 stale 收尾器同一语义）；
+ * ③abort 后有人再应答 ⇒ **不写第二条事件**（一条决定只用一次）；④监听器收口时摘除（abort 两次不炸）。
+ */
+describe('★ askChannel：中止（AbortSignal）即收口 —— 不靠 5 分钟超时兜底', () => {
+  const 请求 = (signal?: AbortSignal) => ({
+    question: '要写 .env，放行吗？',
+    toolName: 'write_file',
+    input: { path: '.env', content: 'X=1' },
+    options: permissionOptionsFor({ 可会话记忆: false, 允许改写: false }),
+    ...(signal !== undefined ? { signal } : {}),
+  })
+
+  it('★ 已 aborted ⇒ 立即 deny，且**不写** ask/requested（询问没发生）', async () => {
+    const dir = await tempDir()
+    const log = await seedLog(dir)
+    const channel = createAskChannel(log)
+    const ac = new AbortController()
+    ac.abort()
+
+    const 答 = await channel.askPermission(请求(ac.signal))
+
+    expect(答.kind).toBe('deny')
+    const again = await EventLog.restore(log.file)
+    expect(again.snapshot().filter((e) => e.type === 'ask/requested'), '不落幽灵').toHaveLength(0)
+  })
+
+  it('★ 等待中 abort ⇒ 立即 deny（远早于 5 分钟）+ 真相里 reason=abandoned + 只写一条', async () => {
+    const dir = await tempDir()
+    const log = await seedLog(dir)
+    const channel = createAskChannel(log)
+    const ac = new AbortController()
+
+    const 等 = channel.askPermission(请求(ac.signal))
+    const pending = await waitForPending(channel)
+    const 起 = Date.now()
+    ac.abort()
+    const 答 = await 等
+    expect(答.kind, 'fail-safe：中止 = 拒绝').toBe('deny')
+    expect(Date.now() - 起, '不许等满 5 分钟').toBeLessThan(1_000)
+
+    const again = await EventLog.restore(log.file)
+    const answered = again.snapshot().filter((e) => e.type === 'ask/answered')
+    expect(answered).toHaveLength(1)
+    expect((answered[0] as { reason?: string }).reason).toBe('abandoned')
+    expect((answered[0] as { id?: string }).id).toBe(pending[0]!.id)
+    expect(again.state.asks.pending).toEqual([])
+    expect(again.state.asks.failures, '合法的收口不是日志违规').toEqual([])
+  })
+
+  it('abort 收口后再「应答」那条 id ⇒ 抛（一条决定只用一次，不写第二条事件）', async () => {
+    const dir = await tempDir()
+    const log = await seedLog(dir)
+    const channel = createAskChannel(log)
+    const ac = new AbortController()
+    const 等 = channel.askPermission(请求(ac.signal))
+    const pending = await waitForPending(channel)
+    ac.abort()
+    await 等
+
+    await expect(channel.answer(pending[0]!.id, { allow: true })).rejects.toThrow(/已应答|未知/)
+    const again = await EventLog.restore(log.file)
+    expect(again.snapshot().filter((e) => e.type === 'ask/answered')).toHaveLength(1)
+  })
+
+  it('同一 signal abort 两次不炸（监听器在收口时摘除）', async () => {
+    const dir = await tempDir()
+    const log = await seedLog(dir)
+    const channel = createAskChannel(log)
+    const ac = new AbortController()
+    const 等 = channel.askPermission(请求(ac.signal))
+    await waitForPending(channel)
+    ac.abort()
+    await 等
+    expect(() => ac.abort()).not.toThrow()
+    expect(channel.pending()).toEqual([])
+  })
+})
+

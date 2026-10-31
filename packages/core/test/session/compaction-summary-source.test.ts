@@ -113,3 +113,65 @@ describe('压缩降级路径主动披露（G1-43）', () => {
     expect(JSON.stringify(log.state.messages[0]?.content)).toContain('老摘要')
   })
 })
+
+// ---------------------------------------------------------------------------
+// 摘要那次 LLM 调用的**账**（2026-10-31，spec/session-event.md 演进节）。
+// 此前 usage 被丢弃 ⇒ `daluo usage` 系统性少算它（G1-15 自己记的已知缺口）。
+// 落法与 memory/extract 同构：可选 `usage` + `model`；没有 LLM 调用的路径**不许编造**。
+// ---------------------------------------------------------------------------
+
+/** 最后一次压缩事件（带 usage/model 的读侧形状）。 */
+type 带账的摘要事件 = {
+  summarySource?: string
+  summary: string
+  usage?: { promptTokens: number; completionTokens: number; cachedTokens?: number }
+  model?: string
+}
+const 带账摘要 = (log: EventLog): 带账的摘要事件 | undefined =>
+  log.snapshot().filter((e) => e.type === 'compaction/summary').at(-1) as 带账的摘要事件 | undefined
+
+describe('压缩摘要的 usage 记账（2026-10-31）', () => {
+  it('★ LLM 摘要带回 usage/model ⇒ 原样落进 compaction/summary', async () => {
+    const log = await tempLog()
+    await seed(log)
+    const verdict = await compactSession(log, {
+      keepMessages: 1,
+      summarize: async () => ({
+        summary: '语义摘要',
+        usage: { promptTokens: 120, completionTokens: 30, cachedTokens: 80 },
+        model: 'm-1',
+      }),
+    })
+    expect(verdict.committed).toBe(true)
+    const e = 带账摘要(log)
+    expect(e?.summarySource, 'LLM 产出的摘要').toBe('llm')
+    expect(e?.summary).toBe('语义摘要')
+    expect(e?.usage).toEqual({ promptTokens: 120, completionTokens: 30, cachedTokens: 80 })
+    expect(e?.model).toBe('m-1')
+  })
+
+  it('兼容旧回调（只返回字符串）⇒ 不编造 usage/model（缺账就是缺账）', async () => {
+    const log = await tempLog()
+    await seed(log)
+    await compactSession(log, { keepMessages: 1, summarize: async () => '老式字符串摘要' })
+    const e = 带账摘要(log)
+    expect(e?.summarySource).toBe('llm')
+    expect(e?.summary).toBe('老式字符串摘要')
+    expect(e?.usage).toBeUndefined()
+    expect(e?.model).toBeUndefined()
+  })
+
+  it('规则兜底 / 显式摘要 ⇒ 同样不带账（那两条路根本没有 LLM 调用）', async () => {
+    const 显式 = await tempLog()
+    await seed(显式)
+    await compactSession(显式, { keepMessages: 1, summary: '调用方给的' })
+    expect(带账摘要(显式)?.usage).toBeUndefined()
+    expect(带账摘要(显式)?.model).toBeUndefined()
+
+    const 兜底 = await tempLog()
+    await seed(兜底)
+    await compactSession(兜底, { keepMessages: 1, summarize: async () => '' })
+    expect(带账摘要(兜底)?.summarySource).toBe('rule-degraded')
+    expect(带账摘要(兜底)?.usage, '降级回调可能已经烧了钱——但今天拿不到账，不编造').toBeUndefined()
+  })
+})

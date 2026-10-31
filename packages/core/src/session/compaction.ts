@@ -164,8 +164,11 @@ export interface CompactOptions {
   /**
    * LLM 摘要回调（spec/compaction.md 演进）：调用方注入（request step 用 llm + compact-prompt 模板）。
    * 失败/异常 → 自动回落 ruleSummary（摘要绝不能成为会话新故障点）。summary 显式时优先于 summarize。
+   *
+   * 返回**字符串**（旧形态）或 `{ summary, usage?, model? }`（2026-10-31）：后者把那次旁路调用的账
+   * 带进 `compaction/summary` 事件（`spec/session-event.md` 演进节）。字符串形态**不编造账**。
    */
-  summarize?: () => Promise<string>
+  summarize?: () => Promise<string | SummarizeResult>
   /**
    * **紧急通道**（spec/compaction.md 演进「回收必须大于重建成本」，G1-32）：撞窗口 400 恢复 / 溢出重试时，
    * 回收地板**放行**——替代方案是 API 直接失败，那时谈「值不值」没意义。用户显式要求的压缩也算。
@@ -182,6 +185,15 @@ export interface CompactOptions {
    * 缺省 `console.warn`；判据注入以做确定性断言。**正常路径（没给 `summarize`）不出声**——否则噪音淹没真信号。
    */
   warn?: WarnSink
+}
+
+/** LLM 摘要回调的**带账**形态（2026-10-31）：`usage`/`model` 原样落进 `compaction/summary`。 */
+export interface SummarizeResult {
+  summary: string
+  /** provider 回的账；未回则不写（「没拿到」≠「用了 0」）。 */
+  usage?: import('../llm/client.ts').LlmUsage
+  /** 实际用的模型（`servedModel`，fallback 可能换掉它）——成本归因要用。 */
+  model?: string
 }
 
 /** 摘要降级出声的标记（唯一；判据按它认）。 */
@@ -379,10 +391,16 @@ export async function compactSession(log: EventLog, options: CompactOptions): Pr
    * 口径与下面的控制流**逐字对齐**：显式**非空**才算 explicit；显式空串仍按原来的路走规则兜底（落 `rule`）。
    */
   let summarySource: 'explicit' | 'llm' | 'rule' | 'rule-degraded' = summary !== undefined && summary !== '' ? 'explicit' : 'rule'
+  /** 摘要那次旁路调用的账（2026-10-31）：只有 LLM 摘要成功且调用方带回来时才有——不编造。 */
+  let 摘要账: SummarizeResult['usage']
+  let 摘要模型: string | undefined
   if (summary === undefined) {
     if (options.summarize) {
       try {
-        const 产出 = await options.summarize()
+        const 原始 = await options.summarize()
+        const 产出 = typeof 原始 === 'string' ? 原始 : 原始?.summary
+        摘要账 = typeof 原始 === 'string' ? undefined : 原始?.usage
+        摘要模型 = typeof 原始 === 'string' ? undefined : 原始?.model
         if (产出 === undefined || 产出 === '') {
           // 「返回空」不是可用摘要：一样回落规则兜底，且**一样要出声**（否则与「成功但摘要很短」分不开）
           summarySource = 'rule-degraded'
@@ -416,6 +434,9 @@ export async function compactSession(log: EventLog, options: CompactOptions): Pr
     // 于是「压缩后投影长什么样」仍是**事件的纯函数**（fold 不自己重算预算，重放确定性不受估计器变更影响）。
     keepMessages: 保留数,
     shadowedToolCallIds: shadowedToolIds(log, 保留数),
+    // 摘要那次 LLM 调用的账（2026-10-31）：规则兜底 / 显式摘要没有这笔，绝不补零
+    ...(摘要账 !== undefined ? { usage: 摘要账 } : {}),
+    ...(摘要模型 !== undefined ? { model: 摘要模型 } : {}),
     ...(attachments.length > 0 ? { attachments } : {}),
     ...(skipped.length > 0 ? { attachmentsSkipped: skipped } : {}),
   }

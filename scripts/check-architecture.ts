@@ -282,10 +282,24 @@ export function selfTest(判定: 判定函数 = 判定全部): { ok: boolean; re
   return { ok: true }
 }
 
-/** 读 `HEAD` 那一版的策略；取不到（首次引入 / 副本里没有 .git）⇒ `undefined`，跳过 P5。 */
-function 读HEAD策略(): ArchitecturePolicy | undefined {
+/**
+ * 读**受检根** `HEAD` 那一版的策略；取不到（首次引入 / 副本里没有 .git）⇒ `undefined`，跳过 P5。
+ *
+ * 为什么必须 `-C <受检根>` **且**剥掉外来的 `GIT_DIR`/`GIT_WORK_TREE`/`GIT_INDEX_FILE`（2026-10-31）：
+ * pre-commit 钩子里 git 会向环境导出 `GIT_DIR`（linked worktree 尤其必然导出），子进程里那句裸
+ * `git show` 就会绕过 `cwd` 指向**钩子所在仓**。`check:gates` 的真跑夹具是临时目录（没有 .git），
+ * 于是它读到真实仓的 HEAD 策略、与夹具的空 `forbiddenDeps` 一比 ⇒ 被 P5 判成「策略被无声松动」
+ * ⇒ 假红（`false-positive`）挡住合法提交。P5 要对照的是**受检根**自己的历史，不是环境变量里的历史。
+ */
+function 读HEAD策略(受检根: string): ArchitecturePolicy | undefined {
   try {
-    const text = execFileSync('git', ['show', `HEAD:${策略路径}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+    const 环境 = { ...process.env }
+    for (const 键 of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) delete 环境[键]
+    const text = execFileSync('git', ['-C', 受检根, 'show', `HEAD:${策略路径}`], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: 环境,
+    })
     return JSON.parse(text) as ArchitecturePolicy
   } catch {
     return undefined
@@ -320,7 +334,7 @@ async function main(): Promise<void> {
     process.exit(2)
   }
 
-  const 上一版 = 读HEAD策略()
+  const 上一版 = 读HEAD策略(根)
   const 全部 = [...判定全部(边s, policy, 表), ...判定棘轮(policy, 上一版)]
 
   if (全部.length > 0) {

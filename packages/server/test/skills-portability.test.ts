@@ -72,7 +72,8 @@ describe('R17：frontmatter 块标量与列表', () => {
       configHome: join(根, 'cfg'),
       extraRoots: [{ dir: 根, source: 'test' }],
     })
-    const [候选] = await provider.list({ cwd: 根 })
+    const 发现1 = await provider.list({ cwd: 根 })
+    const [候选] = 'candidates' in 发现1 ? 发现1.candidates : 发现1
     expect(候选, '技能被发现').toBeDefined()
     expect(候选!.metadata?.tags, '块式列表').toEqual(['alpha', 'beta'])
     expect(候选!.metadata?.tools, '内联列表').toEqual(['read', 'write'])
@@ -108,7 +109,9 @@ describe('R15：技能目录可配（含 HTTP 那条路）', () => {
       configHome: join(工作区, 'cfg'),
       extraRoots: [{ dir: 产品仓, source: 'product' }],
     })
-    const shared = (await provider.list({ cwd: 工作区 })).find((s) => s.name === 'shared')!
+    const 发现2 = await provider.list({ cwd: 工作区 })
+    const 候选表 = 'candidates' in 发现2 ? 发现2.candidates : 发现2
+    const shared = 候选表.find((s) => s.name === 'shared')!
     expect(shared.description, '附加根优先（first-wins 的顺序是定死的）').toBe('产品仓那份')
     expect(shared.source).toBe('product')
   })

@@ -159,10 +159,132 @@ describe('真消费方（不是「设了参数」自证，而是真调用点带�
       expect(summaryBody!.tool_choice, '摘要调用的工具约束必须结构化，不能只靠指令').toBe('none')
       // 摘要**不**硬编码上限：截断会把压缩关键路径退化成 ruleSummary（正文拿不到），而「摘要别太长」
       // 由模板与命中率保证——真要封顶，用户用 DALUO_LLM_MAX_TOKENS 封全局面。这条钉住「别顺手加」。
+      // **2026-10-31 口径细化**：只在剩余窗口窄于 8K 时才夹紧（正常窗口仍是这条判据的现场，
+      // 见下方两条窄窗口 E2E）；不是「任何情况都带」。
       expect(summaryBody, '关键路径不硬编码上限').not.toHaveProperty('max_tokens')
       // 既有行为不许被这条改动碰掉：tools 照传（前缀缓存依赖它，schema 在 token 流前部）
       expect(Array.isArray(summaryBody!.tools) && (summaryBody!.tools as unknown[]).length > 0).toBe(true)
 
+      await decision.fiber.dispose()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('★ 摘要那次调用的 usage/model 落进 compaction/summary（2026-10-31 旁路记账）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-gen-'))
+    try {
+      const logFile = join(dir, 's.jsonl')
+      const decision = new Context()
+      const runner = new AgentRunner()
+      const SUMMARY_MARK = SUMMARY_INSTRUCTION.split('\n')[0]!
+      const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+        const body = JSON.parse(init.body as string) as { messages: { content?: string | null }[] }
+        const isSummary = (body.messages.at(-1)?.content ?? '').includes(SUMMARY_MARK)
+        return new Response(
+          JSON.stringify({
+            choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: isSummary ? '摘要' : '好' } }],
+            // 摘要那次**回** usage（2026-10-31 起它要进旁路口径）；正常那次报 120k 把压缩逼出来
+            usage: isSummary
+              ? { prompt_tokens: 900, completion_tokens: 40, prompt_tokens_details: { cached_tokens: 500 } }
+              : { prompt_tokens: 120_000, completion_tokens: 3 },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }) as unknown as typeof fetch
+      const llm = new LlmClient(base, fetchMock)
+      const compact = { contextWindowTokens: 128_000, keepMessages: 1, enableLlmSummary: true }
+
+      await runner.run({ prompt: `第一问：${'x'.repeat(20_000)}`, sessionId: 's1', logFile, llm, decision, compact })
+      await runner.run({ prompt: `第二问：${'x'.repeat(20_000)}`, sessionId: 's1', logFile, llm, decision, compact })
+
+      const log = await EventLog.restore(logFile)
+      const 摘要 = log.snapshot().filter((e) => e.type === 'compaction/summary').at(-1) as
+        | { summarySource?: string; usage?: { promptTokens: number; completionTokens: number; cachedTokens?: number }; model?: string }
+        | undefined
+      expect(摘要, '压缩没触发 ⇒ 找不到摘要调用').toBeDefined()
+      expect(摘要!.summarySource, 'LLM 摘要路径').toBe('llm')
+      expect(摘要!.usage, '摘要调用自己的账（此前被丢弃）').toEqual({ promptTokens: 900, completionTokens: 40, cachedTokens: 500 })
+      expect(摘要!.model, '真发出去的模型（servedModel）').toBe('m')
+      await decision.fiber.dispose()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('★ 剩余窗口窄 ⇒ 摘要请求的 max_tokens 夹紧到剩余（2026-10-31，上游 kimi 68a283894）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-gen-'))
+    try {
+      const logFile = join(dir, 's.jsonl')
+      const decision = new Context()
+      const bodies: Record<string, unknown>[] = []
+      const SUMMARY_MARK = SUMMARY_INSTRUCTION.split('\n')[0]!
+      const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+        const body = JSON.parse(init.body as string) as { messages: { content?: string | null }[] }
+        bodies.push(body as unknown as Record<string, unknown>)
+        const isSummary = (body.messages.at(-1)?.content ?? '').includes(SUMMARY_MARK)
+        return new Response(
+          JSON.stringify({
+            choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: isSummary ? '摘要' : '好' } }],
+            // 窗口小（12k）+ 历史按 10k 记账 ⇒ 压缩触发；摘要那次的剩余窗口已窄于 8K ⇒ 必须夹紧
+            usage: isSummary ? { prompt_tokens: 300, completion_tokens: 20 } : { prompt_tokens: 10_000, completion_tokens: 3 },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }) as unknown as typeof fetch
+      const llm = new LlmClient(base, fetchMock)
+      const compact = { contextWindowTokens: 12_000, keepMessages: 1, enableLlmSummary: true }
+
+      await new AgentRunner().run({ prompt: `第一问：${'x'.repeat(20_000)}`, sessionId: 's1', logFile, llm, decision, compact })
+      await new AgentRunner().run({ prompt: `第二问：${'x'.repeat(20_000)}`, sessionId: 's1', logFile, llm, decision, compact })
+
+      const summaryBody = bodies.find((b) => {
+        const msgs = b.messages as { content?: string | null }[]
+        return (msgs.at(-1)?.content ?? '').includes(SUMMARY_MARK)
+      })
+      expect(summaryBody, '这个窗口下压缩摘要调用应当发生').toBeDefined()
+      const mt = summaryBody!.max_tokens
+      expect(typeof mt, '窄窗口必须显式夹紧（此前不传 ⇒ 可能超剩余 ⇒ 400 ⇒ 静默降级）').toBe('number')
+      expect(mt as number, '夹紧值必须为正').toBeGreaterThan(0)
+      expect(mt as number, '夹紧值不得超过剩余窗口（12k）').toBeLessThan(12_000)
+      await decision.fiber.dispose()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('★ 剩余窗口连摘要都放不下 ⇒ 不发这次 LLM 请求，直接规则兜底（不白付白降级）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-gen-'))
+    try {
+      const logFile = join(dir, 's.jsonl')
+      const decision = new Context()
+      const bodies: Record<string, unknown>[] = []
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      const SUMMARY_MARK = SUMMARY_INSTRUCTION.split('\n')[0]!
+      const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+        const body = JSON.parse(init.body as string) as { messages: { content?: string | null }[] }
+        bodies.push(body as unknown as Record<string, unknown>)
+        return new Response(
+          JSON.stringify({
+            choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }],
+            usage: { prompt_tokens: 3_500, completion_tokens: 3 }, // 远超窗口 ⇒ 压缩必然触发
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }) as unknown as typeof fetch
+      const llm = new LlmClient(base, fetchMock)
+      // 窗口 1500：即便压过一次，system+工具面+保留窗口也已吃掉大半 ⇒ 剩余的「摘要预算」连 256 都不到
+      const compact = { contextWindowTokens: 1_500, keepMessages: 1, enableLlmSummary: true }
+
+      await new AgentRunner().run({ prompt: `第一问：${'x'.repeat(20_000)}`, sessionId: 's1', logFile, llm, decision, compact })
+      await new AgentRunner().run({ prompt: `第二问：${'x'.repeat(20_000)}`, sessionId: 's1', logFile, llm, decision, compact })
+
+      expect(bodies.some((b) => ((b.messages as { content?: string | null }[]).at(-1)?.content ?? '').includes(SUMMARY_MARK)), '放不下就别发（必 400 的请求）').toBe(false)
+      const log = await EventLog.restore(logFile)
+      const 摘要 = log.snapshot().filter((e) => e.type === 'compaction/summary').at(-1) as { summarySource?: string } | undefined
+      expect(摘要?.summarySource, '降级要如实标（不假装智能摘要）').toBe('rule-degraded')
+      expect(String(warn.mock.calls.at(-1)?.[0] ?? '')).toContain('摘要降级')
+      warn.mockRestore()
       await decision.fiber.dispose()
     } finally {
       await rm(dir, { recursive: true, force: true })

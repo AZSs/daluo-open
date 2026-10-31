@@ -71,3 +71,17 @@ export type AskQuestion = (q: UserQuestion) => Promise<UserAnswer>
 
 > 原「TUI 的问答通道（pending-question 态 + 选项渲染）」**已落地**，见决策 2'。
 
+
+## 演进（2026-10-31）：`options` 参数校验——**一次报全**违规项，不静默丢（P2 小加固，上游 wave `454a92b17`）
+
+**缺陷**：`run()` 只判 `typeof label === 'string'`——空 `label` 能过；形状不对的 option 被 `filter`
+**静默丢弃**。后果不对称：模型以为选项都在，用户能选的项却悄悄变少（沉默比报错危险，且模型没有
+纠正线索）。
+
+**落法**：逐项校验 `label`（字符串且非空白）、`description`（可选，但给了必须是字符串）、option
+必须是对象；**收集全部违规项后一次返回 error**（模型一轮就能改对），参数不合法时**不**发起询问
+（不打扰用户）。合法 option 原样进通道（`description` 可选不补空串）。
+
+**判据**（`core/test/agent/ask-user-question.test.ts` +3）：①空/纯空白 label ⇒ error 且通道调用数为 0；
+②多项违规（下标 1/2/3）⇒ 一条 message 全部点名；③合法选项原样进通道。改动前 2 红（③本来就过）；
+变异（回退成旧 `filter` 实现）⇒ 2 红后还原。

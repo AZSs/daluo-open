@@ -83,3 +83,6 @@ _Avoid_: ask 结果进事件日志（哨兵内存态，同 __policyDenied）；�
 - 对齐 sirius：Action 三态语义 + question 原语拆开——C1 只做权限 ask；question 工具（agent 主动问）已独立交付（spec/ask-user-question.md）。
 - fail-safe deny 保证 run/server（无交互）下 ask 规则不会静默放行——安全默认，宁可拒。
 - 演进：session allow 记忆/HTTP 通道是按触发场景的后续，C1 不铺。
+- **演进（2026-10-31）**：ask 等待**绑定 run 生命周期**——`executeCall` 的 `signal` 进入 ask 收口，
+  中止即 fail-safe deny（通道侧写 `reason:'abandoned'`，复用既有值、无事件契约变更）；
+  「无通道 → deny 且不写事件」不变。详见 `spec/ask-channel.md` 的 2026-10-31 演进节。

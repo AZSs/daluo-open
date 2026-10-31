@@ -132,6 +132,40 @@ describe('中段截断（head+tail）+ 截断自证', () => {
   })
 })
 
+// ---------------------------------------------------------------------------
+// 截断按 **Unicode 码点**边界（2026-10-31，P2 小加固，上游 kimi `eb1205c40`）。
+// 此前用 UTF-16 下标切 head/tail：一个代理对（😀 占 2 个 UTF-16 单元）会被劈成两个孤立 surrogate，
+// 落进日志/终端就是乱码；本仓 `session/title.ts`、`terminal/session.ts` 早已按码点/字节边界做，
+// 这里是同一份纪律补到最后一块拼图上。
+// ---------------------------------------------------------------------------
+
+const 孤立surrogate = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+
+describe('中段截断按码点边界（2026-10-31）', () => {
+  it('★ 代理对不许被劈开：头/尾都切在码点边界，省略量按码点算', () => {
+    const 文本 = '😀'.repeat(400) // 400 码点 / 800 UTF-16 单元
+    const out = truncateMiddle(文本, 100)
+    expect(out, '孤立 surrogate = 劈开了代理对').not.toMatch(孤立surrogate)
+    expect((out.match(/😀/gu) ?? []).length, '头 50 + 尾 50 码点').toBe(100)
+    expect(out, '省略量按码点（400 - 100）').toMatch(/省略 300 字符/)
+  })
+
+  it('★ 码点数不超限、只是 UTF-16 长度超限 ⇒ 原样返回（不假截断）', () => {
+    const 文本 = '😀'.repeat(6) // 6 码点 / 12 UTF-16
+    expect(truncateMiddle(文本, 10)).toBe(文本)
+  })
+
+  it('★ inlineElide 的规模/省略量同口径（码点），ASCII 行为逐字不变', () => {
+    const 文本 = '😀'.repeat(300) // 300 码点
+    const out = inlineElide(文本, 100)
+    expect(out).not.toMatch(孤立surrogate)
+    expect(out).toContain('原文共 300 字符')
+    expect(out).toMatch(/中段省略 200 字符/)
+    const ascii = 'a'.repeat(500)
+    expect(inlineElide(ascii, 100)).toContain('原文共 500 字符')
+  })
+})
+
 describe('A 级单结果预算', () => {
   it('> 限额 → 落盘文件存在 + output 变 stub（含路径）', async () => {
     const dir = await tempDir()

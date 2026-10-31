@@ -52,9 +52,33 @@ export function createAskUserQuestionTool(askQuestion: AskQuestion): Tool {
     async run(input) {
       const question = typeof input.question === 'string' ? input.question.trim() : ''
       if (!question) return { kind: 'error', message: `${ASK_USER_QUESTION}: 缺 question` }
-      const options = Array.isArray(input.options)
-        ? (input.options.filter((o) => o && typeof o === 'object' && typeof (o as { label?: unknown }).label === 'string') as { label: string; description?: string }[])
-        : []
+      // 参数校验（2026-10-31，上游 wave `454a92b17`）：此前空 label 能过、形状不对的 option 被
+      // `filter` **静默丢弃**——用户能选的项悄悄变少，模型却以为选项都在（沉默比报错危险）。
+      // 现在**一次报全所有违规项**（模型一轮改对），且**不**在参数不合法时去打扰用户。
+      const 违规: string[] = []
+      const options: { label: string; description?: string }[] = []
+      if (input.options !== undefined && !Array.isArray(input.options)) {
+        违规.push('options 必须是数组')
+      } else if (Array.isArray(input.options)) {
+        input.options.forEach((raw, i) => {
+          if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+            违规.push(`options[${i}] 必须是对象`)
+            return
+          }
+          const { label, description } = raw as { label?: unknown; description?: unknown }
+          if (typeof label !== 'string') 违规.push(`options[${i}].label 必须是字符串`)
+          else if (label.trim() === '') 违规.push(`options[${i}].label 不能为空`)
+          if (description !== undefined && typeof description !== 'string') {
+            违规.push(`options[${i}].description 必须是字符串`)
+          }
+          if (typeof label === 'string' && label.trim() !== '' && (description === undefined || typeof description === 'string')) {
+            options.push({ label, ...(description !== undefined ? { description } : {}) })
+          }
+        })
+      }
+      if (违规.length > 0) {
+        return { kind: 'error', message: `${ASK_USER_QUESTION}: 参数不合法——${违规.join('；')}` }
+      }
       try {
         const ans = await askQuestion({ question, ...(options.length ? { options } : {}), ...(input.multiSelect === true ? { multiSelect: true } : {}) })
         if (ans.selected && ans.selected.length > 0) {

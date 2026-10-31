@@ -267,3 +267,45 @@ describe('LlmClient.completeStream：上游忽略 stream 时退回非流式解�
       .rejects.toThrow(/非 SSE/)
   })
 })
+
+/**
+ * 流式响应的**完成标记**（2026-10-31，上游复盘 wave-agent `2a60e49fd`）。
+ *
+ * 改前只在「content/reasoning/toolCalls/finishReason/usage 五样全空」时抛错：网关在 SSE 已开流后
+ * 干净关流（无错误帧、无 `[DONE]`、无 `finish_reason`）时，半截正文会被当成**正常完成**落进会话——
+ * 静默假成功，比报错更坏。这里钉三件事：缺完成标记且已有产出 ⇒ 抛错；`[DONE]` 或 `finish_reason`
+ * 任一到场 ⇒ 照常收尾（不误伤合规的上游）；**不**自动重发（G7-33 的计费/副作用顾虑不变）。
+ */
+describe('LlmClient.completeStream：完成标记缺失 ⇒ 判截断（不静默假成功）', () => {
+  /** 只发 data 帧、**不带** `[DONE]` 的 SSE 体。 */
+  function sseWithoutDone(chunks: unknown[]): Response {
+    return new Response(chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join(''), {
+      status: 200, headers: { 'Content-Type': 'text/event-stream' },
+    })
+  }
+
+  it('★ 有正文但流干净结束、既无 finish_reason 也无 [DONE] ⇒ 抛错（改前按正常完成落库）', async () => {
+    const fetchMock = vi.fn(async () => sseWithoutDone([
+      contentChunk('半截'),
+      contentChunk('回答'),
+    ])) as unknown as typeof fetch
+    await expect(new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock, 120_000, { maxRetries: 0 })
+      .completeStream([{ role: 'user', content: 'hi' }]))
+      .rejects.toThrow(/完成标记/)
+  })
+
+  it('有 [DONE] 但没有 finish_reason ⇒ 照常收尾（合规上游不许被误伤）', async () => {
+    const fetchMock = vi.fn(async () => sseResponse([contentChunk('完整'), contentChunk('回答')])) as unknown as typeof fetch
+    const r = await new LlmClient(config, fetchMock).completeStream([{ role: 'user', content: 'hi' }])
+    expect(r.content).toBe('完整回答')
+    expect(r.finishReason).toBe('')
+  })
+
+  it('有 finish_reason 但没有 [DONE] ⇒ 照常收尾（完成标记任一到场即可）', async () => {
+    const fetchMock = vi.fn(async () => sseWithoutDone([contentChunk('完整', 'stop')])) as unknown as typeof fetch
+    const r = await new LlmClient(config, fetchMock).completeStream([{ role: 'user', content: 'hi' }])
+    expect(r.content).toBe('完整')
+    expect(r.finishReason).toBe('stop')
+  })
+})
+
