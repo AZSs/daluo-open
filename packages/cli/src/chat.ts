@@ -8,7 +8,7 @@
  */
 import { createInterface } from 'node:readline/promises'
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { Context } from '@daluo/cordis'
 import {
   AgentRunner, CommandRegistry, createBuiltinCommandRegistry, EventLog, LlmClient, TokenEstimator, sessionBudgetFromEnv,
@@ -84,6 +84,11 @@ export interface ChatLoopOptions {
    * 给整份身份文本 ⇒ system 首段替换缺省「你是编程 agent」；缺省不传 ⇒ 既有身份逐字不变。
    */
   coreSystem?: string
+  /**
+   * **人格标识**（人格记忆隔离，`spec/a4-memory.md`）：`--persona` 文件的 basename 去 `.md`。
+   * 传给 runner ⇒ 记忆写入带该签名、自动召回只读公共 + 本人物格；缺省不传 ⇒ 缺省编程 agent 只读写公共记忆。
+   */
+  personaId?: string
   /** 自动相关记忆注入（动态 context kind=memory）：装配方传项目记忆 store + 会话共享去重状态。 */
   autoRecall?: {
     store: { recallRanked(query: string): readonly { key: string; content: string }[] }
@@ -203,6 +208,7 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
           ...(opts.askQuestion ? { askQuestion: opts.askQuestion } : {}), // LLM 主动问用户通道
           ...(opts.extraSystem ? { extraSystem: opts.extraSystem } : {}),
           ...(opts.coreSystem ? { coreSystem: opts.coreSystem } : {}), // 人格核心（整份身份替换缺省编程 agent）
+          ...(opts.personaId !== undefined ? { personaId: opts.personaId } : {}), // 记忆归属（人格记忆隔离）
           ...(opts.autoRecall ? { autoRecall: opts.autoRecall } : {}),
           ...(opts.autoExtract ? { autoExtract: opts.autoExtract } : {}),
           ...(opts.env ? { env: opts.env } : {}),
@@ -330,6 +336,8 @@ export async function chatMain(argv: string[]): Promise<void> {
   if (personaMissing !== undefined) throw new Error(`daluo chat: ${personaMissing}`)
   const personaFile = parsedChat.options.get('persona')
   const coreSystem = personaFile === undefined ? undefined : readPersona(personaFile, cwd)
+  // 人格标识（记忆归属，spec/a4-memory.md 人格记忆隔离）：与 --persona 文件同源——basename 去扩展名。
+  const personaId = personaFile === undefined ? undefined : basename(personaFile).replace(/\.md$/i, '')
   const ask = readlineChat({})
 
   // --resume 路径不存在 → fail loud（不静默改道新文件，丢失 resume 意图）
@@ -345,7 +353,7 @@ export async function chatMain(argv: string[]): Promise<void> {
   // chat 的确认通道用 readline（与主输入共用同一 rl，避免抢 stdin）+ 问答通道。
   // 设置写错层级（顶层 vs `values`）先说一句（`spec/settings.md` 演进「顶层错位」2026-10-23）
   设置错位出声((line) => process.stderr.write(`${line}\n`))
-  const s = await setupSession({ cwd, sessionId, confirm: ask.confirm, cuaAsk: ask.askQuestion })
+  const s = await setupSession({ cwd, sessionId, confirm: ask.confirm, cuaAsk: ask.askQuestion, ...(personaId !== undefined ? { personaId } : {}) })
   const { llm, decision, memory, assembly } = s
   const memorySession = { injected: new Set<string>(), used: 0 } // 自动相关记忆：跨轮去重 + 会话累计预算
   // 压缩阈值 token 估算：跨轮累积实测比值。**初始密度来自配置声明**（`spec/token-meter.md` §Solution 3，
@@ -396,6 +404,7 @@ export async function chatMain(argv: string[]): Promise<void> {
       invariants: s.invariants, // 请求不变式检查（缺省关，DALUO_INVARIANTS=1 开）
       ...(s.projectDocs ? { projectDocs: s.projectDocs } : {}), // 项目规范（AGENTS.md/CLAUDE.md）进静态 system
       ...(coreSystem !== undefined ? { coreSystem } : {}), // 人格核心（--persona）：替换缺省编程 agent 身份
+      ...(personaId !== undefined ? { personaId } : {}), // 记忆归属（人格记忆隔离）：同一个 --persona 文件
       autoRecall: { store: memory.projects, limit: 5, session: memorySession, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, // 自动相关记忆注入（动态 context，项目 scope）
       autoExtract: { store: memory.projects, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, // 自动记忆提取（run 结束后 LLM 提取四类，spec/a4-memory.md Phase 4/5）
       tokenEstimator, // 压缩阈值自校准

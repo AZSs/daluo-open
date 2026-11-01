@@ -9,6 +9,7 @@
  * 用法：daluo run "<prompt>"  /  daluo chat [--resume <log>]  /  daluo ls  /  daluo mcp
  */
 import { existsSync } from 'node:fs'
+import { basename } from 'node:path'
 import { AgentRunner } from '@daluo/core'
 import type { SessionEvent } from '@daluo/core'
 // 事件行的编码器（`stream-json`）：`serializeEvent` 就是会话日志落盘那一个 ⇒ 流与日志逐字相同。
@@ -314,6 +315,8 @@ async function main() {
   if (personaMissing !== undefined) throw new CliUsageError(personaMissing)
   const personaFile = parsed.options.get('persona')
   const coreSystem = personaFile === undefined ? undefined : readPersona(personaFile, process.cwd())
+  // 人格标识（记忆归属，spec/a4-memory.md 人格记忆隔离）：与 --persona 文件同源——basename 去扩展名。
+  const personaId = personaFile === undefined ? undefined : basename(personaFile).replace(/\.md$/i, '')
   const resumeRaw = parsed.options.get('resume')
   // 跨 worktree / 跨项目寻址（G3-20）：本地优先，别处找到就**直接续**或给 cd 指路（提示走 stderr）。
   const resolved = resumeRaw ? await resolveResumeAcrossWorktrees(resumeRaw, process.cwd()) : undefined
@@ -332,6 +335,7 @@ async function main() {
     sessionId: `s-${Date.now()}`,
     // 确认通道：有 tty 才可用（CI/管道 → undefined，保持 fail-safe deny 语义）
     confirm: createConfirmChannel({ isTTY: Boolean(process.stdin.isTTY) }),
+    ...(personaId !== undefined ? { personaId } : {}),
   })
   const { llm, decision, assembly, memory, sessionId } = s
   // 续跑：用既有日志（runner restore 后自动沿用历史 sessionId）；新会话用装配时生成的路径
@@ -409,6 +413,7 @@ async function main() {
       // 项目规范（AGENTS.md / CLAUDE.md）：会话建立时已读好，进静态 system（spec/system-prompt.md 决策 6）
       ...(s.projectDocs ? { projectDocs: s.projectDocs } : {}),
       ...(coreSystem !== undefined ? { coreSystem } : {}), // 人格核心（--persona）：替换缺省编程 agent 身份
+      ...(personaId !== undefined ? { personaId } : {}), // 记忆归属（人格记忆隔离）：同一个 --persona 文件
       autoRecall: { store: memory.projects, limit: 5, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, // 自动相关记忆注入（动态 context，项目 scope）
       autoExtract: { store: memory.projects, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, // 自动记忆提取（run 结束后 LLM 提取四类，spec/a4-memory.md Phase 4/5）
       env: { cwd: process.cwd() }, // date 由 runner 自动锚定会话起点

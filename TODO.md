@@ -27,7 +27,11 @@
   - 判据：`persona-core-system.test.ts` 5 例（组装函数 + 假 fetch 捕获真实请求体 `messages[system]`）+ `persona-e2e.test.ts` 4 例（真子进程 → `mock-llm.mjs` 记录请求体，断言 system 首段 = 人格文本、缺省「编程 agent」身份被替换；缺值/不存在/空文件 exit 42）+ `prompt.test.ts` 37 例回归 + subagent/team-peer/workflow/system-prompt-record/request-invariant 61 例全绿。
   - **边界**：`coreSystem` 是装配期参数（与 `projectDocs` 同款），**不新增会话事件**——`--resume` 恢复会话时需重传 `--persona`，否则静态 system 首段退回 `CORE_SYSTEM`（已发出去的 `prompt/system` 事件仍在日志里可查，但不会自动回灌）。重估条件：出现「恢复会话人格漂移」真实诉求时，再把 `coreSystem` 落进装配状态或 `prompt/system` 事件的独立字段（改事件契约须先改 spec + 测试）。
 
-- [ ] **人格记忆隔离** —— 2026-11-01 真实冒烟发现：人格会话的 autoExtract 会把「助手以『小罗』persona 运行」写成 user 记忆（`.daluo/memory.jsonl`），后续会话 autoRecall 注入 ⇒ **不带** `--persona` 的会话也演「小罗」（日志 `context/injected` 可复现）。修法：记忆条目带人格签名、召回按当前人格过滤；或人格会话不提取 user 记忆。判据：带人格会话结束后，缺省会话的 `context/injected` 不含人格条目。
+- [x] **人格记忆隔离** —— 2026-11-01 落地（与 `--persona` 同一支，`feat/persona-core`）
+  - 动机（动手前）：2026-11-01 真实冒烟发现人格会话的 autoExtract 把「助手以『小罗』persona 运行」写成 user 记忆（`.daluo/memory.jsonl` 的 `assistant-persona-xiaoluo`），后续 autoRecall 注入 ⇒ **不带** `--persona` 的会话也演「小罗」（日志 `context/injected` 可复现）。
+  - 做了什么：`MemoryFact` / `MemoryWriteSchema` 加可选 `persona`（旧日志零迁移＝公共记忆）；`MemoryLog.remember` / `forget` 带 `persona` 且**跨人格覆盖、失效 fail loud**；`recall` / `recallRanked` 加 `PersonaFilter`（缺省 `{}` 只读公共记忆；人格会话读公共 + 自己；别的人格不可见）；工具层 `MemoryStores.persona`；runner `RunInput.personaId`（三处子运行按 `coreSystem` 同款继承）→ autoRecall 过滤、autoExtract 的 existingFacts 过滤与写入签名；CLI `--persona` 派生 `personaId = basename(file) 去 .md` 经 `setupSession` 进 `MemoryStores`；spec `a4-memory.md` 新增「演进：人格记忆隔离」节。
+  - 判据：`persona-memory-isolation.test.ts` 11 例（`personaVisible` 三态；同 store 三口径召回；跨人格覆盖 / forget 拒；runner 集成：人格 run 写入带签名、缺省 run 不注入别人格记忆、人格 run 能看到自己记忆）+ memory / auto-memory / memory-tools / auto-recall-* / persona-e2e 共 159 例全绿；手动 `tsc --noEmit` 0 错误。
+  - **边界**：人格 id 由 `--persona` 的**文件名**派生——同一人格改名 = 新人格（旧记忆不召回），而人格文本迭代（同文件名改内容）不丢记忆（这是选择，不是 bug）；公共记忆仍跨人格可见（项目约定人人可用），要私密就写带人格签名的条目；`--resume` 与 `coreSystem` 同款，不自动回灌 `personaId`，续跑要重传 `--persona`。重估条件：真出现「同一人格文件改名后要继承旧记忆」诉求 ⇒ 改为按内容 hash 或显式 `personaId` 参数，而不是 basename。
 
 - [x] **溢出压缩熔断改优雅停** —— **2026-09-14 用户拍板后落地**（阈值 2 → 3 + 优雅停）。详见上文「溢出压缩熔断改优雅停（阈值 2 → 3）」
   - *（下面三条是**改判前**的评估记录，保留为决策经过；「现状」已不再是现状）*
