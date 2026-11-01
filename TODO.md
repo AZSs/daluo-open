@@ -21,6 +21,44 @@
 
 ### 核心补全
 
+- [x] **人格核心可替换（人格 Agent）** —— 2026-11-01 落地（`feat/persona-core`，worktree `daluo-persona`）
+  - 动机（动手前）：`assembleSystemPrompt` 恒以 `CORE_SYSTEM`（「你是 daluo（大罗）编程 agent…」）开头，装配方只能塞 `extraSystem`——它走 user turn 前的动态块，**不是身份**（`spec/system-prompt.md` 决策 7 的判据：静态 system 才管身份）⇒ 同一个运行时做不了「助手 / 角色 / 陪伴」人格。
+  - 做了什么：`SystemPromptOpts.coreSystem`（整份替换首段，环境节与行为模块照旧追加）→ `StepContext.coreSystem` → `request-step` 组装；`AgentRunner.run({ coreSystem })` 与三处子运行（subagent / verifier / team peer）按 `projectDocs` 同款继承；CLI `chat` / `run` 的 `--persona <file>`（`packages/cli/src/persona.ts` 的 `readPersona`：缺值 / 文件不存在 / 空文件三种都 fail loud，exit 42）；spec `system-prompt.md` 决策 9。
+  - 判据：`persona-core-system.test.ts` 5 例（组装函数 + 假 fetch 捕获真实请求体 `messages[system]`）+ `persona-e2e.test.ts` 4 例（真子进程 → `mock-llm.mjs` 记录请求体，断言 system 首段 = 人格文本、缺省「编程 agent」身份被替换；缺值/不存在/空文件 exit 42）+ `prompt.test.ts` 37 例回归 + subagent/team-peer/workflow/system-prompt-record/request-invariant 61 例全绿。
+  - **边界**：`coreSystem` 是装配期参数（与 `projectDocs` 同款），**不新增会话事件**——`--resume` 恢复会话时需重传 `--persona`，否则静态 system 首段退回 `CORE_SYSTEM`（已发出去的 `prompt/system` 事件仍在日志里可查，但不会自动回灌）。重估条件：出现「恢复会话人格漂移」真实诉求时，再把 `coreSystem` 落进装配状态或 `prompt/system` 事件的独立字段（改事件契约须先改 spec + 测试）。
+
+- [x] **人格记忆隔离** —— 2026-11-01 落地（与 `--persona` 同一支，`feat/persona-core`）
+  - 动机（动手前）：2026-11-01 真实冒烟发现人格会话的 autoExtract 把「助手以『小罗』persona 运行」写成 user 记忆（`.daluo/memory.jsonl` 的 `assistant-persona-xiaoluo`），后续 autoRecall 注入 ⇒ **不带** `--persona` 的会话也演「小罗」（日志 `context/injected` 可复现）。
+  - 做了什么：`MemoryFact` / `MemoryWriteSchema` 加可选 `persona`（旧日志零迁移＝公共记忆）；`MemoryLog.remember` / `forget` 带 `persona` 且**跨人格覆盖、失效 fail loud**；`recall` / `recallRanked` 加 `PersonaFilter`（缺省 `{}` 只读公共记忆；人格会话读公共 + 自己；别的人格不可见）；工具层 `MemoryStores.persona`；runner `RunInput.personaId`（三处子运行按 `coreSystem` 同款继承）→ autoRecall 过滤、autoExtract 的 existingFacts 过滤与写入签名；CLI `--persona` 派生 `personaId = basename(file) 去 .md` 经 `setupSession` 进 `MemoryStores`；spec `a4-memory.md` 新增「演进：人格记忆隔离」节。
+  - 判据：`persona-memory-isolation.test.ts` 11 例（`personaVisible` 三态；同 store 三口径召回；跨人格覆盖 / forget 拒；runner 集成：人格 run 写入带签名、缺省 run 不注入别人格记忆、人格 run 能看到自己记忆）+ memory / auto-memory / memory-tools / auto-recall-* / persona-e2e 共 159 例全绿；手动 `tsc --noEmit` 0 错误。
+  - **边界**：人格 id 由 `--persona` 的**文件名**派生——同一人格改名 = 新人格（旧记忆不召回），而人格文本迭代（同文件名改内容）不丢记忆（这是选择，不是 bug）；公共记忆仍跨人格可见（项目约定人人可用），要私密就写带人格签名的条目；`--resume` 与 `coreSystem` 同款，不自动回灌 `personaId`，续跑要重传 `--persona`。重估条件：真出现「同一人格文件改名后要继承旧记忆」诉求 ⇒ 改为按内容 hash 或显式 `personaId` 参数，而不是 basename。
+
+- [x] **默认人格文件（`agent.personaFile`）** —— 2026-11-01 落地（`feat/persona-core`，与 `--persona` 同一支）
+  - 动机（动手前）：`--persona` 要求每个会话重敲路径；要让「一直是某个人格」可用，必须有常驻入口。
+  - 做了什么：用户级设置键 `agent.personaFile`（string；`SETTING_AGENT_PERSONA_FILE`）；CLI 装配层 `setupSession` 统一解析（`resolvePersona`，`--persona` > 设置 > 无），返回 `persona?: { id, text }`，run / chat / tui 三入口从同一处取 `coreSystem` + `personaId`（身份与记忆归属同源）；**刻意不进项目级白名单**（`git clone` 不该能改 agent 身份）；`userConfigDir` 在 Windows 读 `USERPROFILE`（e2e 隔离 HOME 的坑）。
+  - 判据：`persona-e2e.test.ts` 3 例（真子进程 + mock LLM：设置生效 / `--persona` 覆盖 / 设置里的文件不存在 exit 42）；`persona-command.test.ts` 的 `use` / `clear`；`schema-install-consistency` + `schema-export` 回归；真实冒烟：`daluo persona use explainer` 后 `daluo run`（**不传** `--persona`），日志 `prompt/system` 首段 = explainer 人格全文。
+  - **边界**：设置在会话装配期读一次；`--resume` 按当前设置重算静态 system（不重传 `--persona` 也用默认人格，不退回 `CORE_SYSTEM`）；要「恢复后零漂移」仍需把人格落进装配状态（同 `spec/system-prompt.md` 决策 9 的边界）。
+
+- [x] **人格预设管理（`daluo persona`）** —— 2026-11-01 落地（`feat/persona-core`）
+  - 动机（动手前）：`--persona` 要记路径、设置 `agent.personaFile` 只有一个值——没有任何入口让用户**看见装了哪些人格、切到哪个**。人格只有「一个文件路径」这一种形态，不构成可管理的预设。
+  - 做了什么：目录约定 用户级 `<configHome>/personas/*.md` + 项目级 `<cwd>/.daluo/personas/*.md`（同名用户级胜出）；子命令 `list`（列预设 + 描述 + 当前默认）/ `install <文件|URL> [--project] [--force]`（空文件、重名不同内容 fail loud）/ `update <id>`（按来源重装）/ `remove <id> [--project]`（删默认指向的人格时提醒先 `clear`）/ `use <id>`（写设置 `agent.personaFile`，写前校验可读）/ `clear`（删键）/ `show <id>`；CLI 分支放在凭证引导之前（无需 LLM）。
+  - 判据：`persona-command.test.ts` 14 例（真 tmp 目录 + 真设置文件：空目录提示 / 用户级安装与简述 / 空文件 42 / `--project` / 重名与 `--force` / `use` 写键 + `clear` 删键 / `remove` 提醒 / `show` 与未知动作 42 / 同名去重 / 远程分发 5 例）；真实冒烟：`install → list → use → list（当前默认）→ show → clear` 全链 + `use` 后真 LLM run 的 system 首段 = 人格文件。
+  - **边界**：远程分发见下一条（URL 安装已做，市场未做）；项目级人格随仓库走，团队共享靠 git；`show` 原样打印文件，不解析 Markdown。
+
+- [x] **人格远程分发 + Web 人格页** —— 2026-11-01 落地（`feat/persona-core`）
+  - 动机（动手前）：人格预设只能从本地文件装，分享要传文件；网页端没有任何人格入口（只能命令行改设置）。
+  - 做了什么：①远程分发 `install <https://…>`（`fetch` + 15s 超时 + 256KB 上限 + 只认 http(s)；来源记录 `<人格目录>/<id>.source.json`（url/sha256/installedAt）；`list` 对带来源的条目标「远程」；`update <id>` 按来源重拉，内容未变如实说「内容未变」）；②人格读取层从 `packages/cli/src/persona.ts` 抽到 `packages/core/src/session/personas.ts`（`PersonaError` / `listPersonaFiles` / `readPersonaText` / `resolvePersona`，经 `@daluo/core/internal` 暴露），CLI 与 server 共用；③Web 设置面板新增「人格」页（`#setpage-persona`）：`GET /settings` 回 `values.personaFile` 与 `personas`（id/file/scope/current，`current` 按真实路径比对），「设为默认」走 `POST /settings { personaFile }`（坏路径 400 且不落盘）、「恢复缺省」写 `null`；页面文案如实写「新会话生效」。
+  - 判据：`persona-command.test.ts` 14 例（远程 5 例：真 http server URL 安装 + 来源 sha256 + `list` 标远程 / 404 不落文件 / `update` 重拉与「内容未变」/ 本地无来源 42 / `ftp` 与 300KB 超限拒）；`server.test.ts` 新增「/settings 人格」1 例（GET 列用户级+项目级、设默认落 `agent.personaFile`、坏路径 400 不覆盖、`null` 清空）；`ui.test.ts` + `page.test.ts` + `check-templates.test.ts` 76 例绿；`persona-e2e.test.ts` 7 例（断言随人格文件层通用化改为「人格文件不存在/为空」）；手动 `tsc --noEmit` 0 错误。
+  - **边界**：未做人格市场 / 中心化目录（索引、评分、签名校验）——先定信任模型；远程装的是**本地副本**，运行期零网络依赖；`update` 只对带来源记录的人格有效（手工放进目录的文件没有来源）；Web 页只做「选择 + 清空」，不做编辑器。
+
+- [x] **人格页新建 / 模板 /「让 Agent 帮我创建」+ 页脚版本** —— 2026-11-01 落地（`feat/persona-core`）
+  - 动机（动手前）：人格页只能选/清空已有；用户看 dsh 的「Agent 预设」页后问「为啥不支持新建人格，类似」——网页里造不出一份新人格，只能命令行 `install`。另一处：页面底部没有版本描述（对照 dsh）。
+  - 做了什么：①`POST /personas`（id `^[a-z0-9][a-z0-9._-]{0,40}$` / 正文非空 / ≤256KB / **已存在不覆盖**——覆盖走 CLI `install --force` / `update` 两条明确入口；写用户级或项目级同一目录约定；`setDefault:true` 顺手写设置）；②人格页「＋ 新建人格」表单（id / 模板 / 范围 / 全文 / 立即设为默认）；③`PERSONA_TEMPLATES`（空白九节骨架 / 桌面助手 / 苏格拉底 / 解释者）只在页面里；④「让 Agent 帮我创建」不写文件，只把一句话放进新会话输入框（原则：让 agent 学会用 daluo 自己，不在模板里开第二份 API 文档）；⑤侧栏页脚 `#appver` 显示 `daluo v<cliVersion()>`（serve 注入，缺省空着）。
+  - 判据：`server.test.ts` 35 例绿（新增「★ /personas 新建人格」：用户级/项目级写入 + `GET /settings` 可见 + 非法 id / 空正文 / 已存在拒 + `setDefault`；新增「★ 页脚版本」：注入显示 / 不注入不显示）；`ui.test.ts` + `server.test.ts` 共 100 例绿（新增 `#persona-form` / `#persona-new` / `#persona-create` 与 `UI_JS` 的 `personaCreate` / `personaAgentCreate` 断言）；`page.test.ts` / `check-templates` 回归；`npm run typecheck` 0 错误；**浏览器点验（Orca 内置浏览器，真服务 18791）**：页脚显示 `daluo v0.1.4`；点「＋ 新建人格」填 `nightowl` + 正文 → 创建后列表出现「nightowl / 用户级 · …nightowl.md」；点「设为默认」→ `settings.json` 写入 `agent.personaFile` 绝对路径、行标记「当前默认」。
+- 版式对齐（同日，2026-11-01）：设置面板与人格页按 dsh「Agent 预设」页面复刻——左导航（标题「设置」/ 分组「配置」/ 四项图标行）、内容区 header（页标题随导航切换 + 「打开配置文件」+ 关闭）、人格卡片两列网格（圆角 12 / 模块底 / 名字 + 用户级·项目级 tag + 「当前默认」tag + 路径 + 「当前生效」文字链）、自定义区两张虚线新卡；「打开配置文件」如实提示设置文件路径与改法（不伪造能力）。判据：`ui.test.ts` 新增「★ 设置面板逐字对 dsh」「★ 人格页是卡片网格」；`server.test.ts` + `ui.test.ts` 102 例绿；浏览器点验（真服务 18792，Orca 内置浏览器）：左导航图标 + 高亮、人格卡片网格、虚线新建卡、「打开配置文件」提示路径均正常。
+  - **边界**：人格仍是装配期读一次的文本（新建改文件，不热改已发出的 system）；「让 Agent 帮我创建」依赖 agent 自己会读文档，不保证成功；**编辑已有预设**（行内改一份已装人格）本期没做——`overwrite` 是端点预留，页面入口等真实诉求再补。
+
+
 - [x] **溢出压缩熔断改优雅停** —— **2026-09-14 用户拍板后落地**（阈值 2 → 3 + 优雅停）。详见上文「溢出压缩熔断改优雅停（阈值 2 → 3）」
   - *（下面三条是**改判前**的评估记录，保留为决策经过；「现状」已不再是现状）*
   - ~~现状~~（改判前）：`session/scheduler/steps/overflow.ts` 经 `maxCompactions=2` 次压缩仍超限 → **throw**，注释写明是有意的：*end 会让 run 无回复静默成功，CLI 拿不到真相*

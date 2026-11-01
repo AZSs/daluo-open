@@ -10,7 +10,7 @@ import { escapeHtml } from '../copy.ts'
 import { UI_CSS } from './assets.ts'
 
 /** 页面骨架（样式与对 /ui.js 的引用；不放内联脚本，好让 CSP 收紧到 script-src 'self'）。 */
-export function uiHtml(cwd: string, themeCss = ''): string {
+export function uiHtml(cwd: string, themeCss = '', version = ''): string {
   return `<!doctype html>
 <html lang="zh-CN" data-theme="light"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -44,7 +44,7 @@ export function uiHtml(cwd: string, themeCss = ''): string {
     <!-- 底部任务段（对齐参考图的「任务」段）：数据是**已有**的 GET /tasks（此前只在会话头那颗钮的菜单里），
          侧栏常驻一段。空态如实写「还没有任务」，不画空框。 -->
     <div class="taskArea" id="taskarea"><div class="taskHead"><span class="taskTitle">任务</span><span class="taskCount" id="task-head-count"></span></div><div id="tasklist"></div></div>
-    <div class="footArea"><button class="panelRow" id="settings" title="设置（外观 / 对话 / 模型 / 配置文件）" aria-haspopup="dialog"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="2.4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.6v2M8 12.4v2M1.6 8h2M12.4 8h2M3.5 3.5l1.4 1.4M11.1 11.1l1.4 1.4M12.5 3.5l-1.4 1.4M4.9 11.1l-1.4 1.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span>设置</span></button></div>
+    <div class="footArea"><button class="panelRow" id="settings" title="设置（外观 / 对话 / 模型 / 配置文件）" aria-haspopup="dialog"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="2.4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.6v2M8 12.4v2M1.6 8h2M12.4 8h2M3.5 3.5l1.4 1.4M11.1 11.1l1.4 1.4M12.5 3.5l-1.4 1.4M4.9 11.1l-1.4 1.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span>设置</span></button><span class="fnote appver" id="appver" title="daluo 版本（= daluo 命令的版本，serve 启动时注入）">${version === '' ? '' : `daluo v${escapeHtml(version)}`}</span></div>
   </aside>
   <section id="conv">
     <!-- 会话头（spec/web-ui.md 决策 16 + dsh ConversationRoot 76px 双行形态，2026-09-17）：
@@ -156,14 +156,16 @@ export function uiHtml(cwd: string, themeCss = ''): string {
   <div class="setpanel">
     <div class="setnav">
       <div class="setnavtitle">设置</div>
+      <div class="setgrouphead">配置</div>
       <div class="setnavlist" role="tablist" aria-label="设置分栏">
-        <button class="navcell" id="setnav-general" role="tab" data-page="general" aria-selected="true" aria-controls="setpage-general"><span>通用设置</span></button>
-        <button class="navcell" id="setnav-models" role="tab" data-page="models" aria-selected="false" aria-controls="setpage-models"><span>模型</span></button>
-        <button class="navcell" id="setnav-plugins" role="tab" data-page="plugins" aria-selected="false" aria-controls="setpage-plugins"><span>插件</span></button>
+        <button class="navcell" id="setnav-general" role="tab" data-page="general" aria-selected="true" aria-controls="setpage-general"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><circle cx="8" cy="8" r="2.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.8v2.2M8 12v2.2M1.8 8h2.2M12 8h2.2M3.6 3.6l1.6 1.6M10.8 10.8l1.6 1.6M12.4 3.6l-1.6 1.6M5.2 10.8l-1.6 1.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span>通用设置</span></button>
+        <button class="navcell" id="setnav-models" role="tab" data-page="models" aria-selected="false" aria-controls="setpage-models"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><rect x="2" y="3.5" width="12" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M4.6 6.6h6.8M4.6 9.4h4.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span>模型</span></button>
+        <button class="navcell" id="setnav-plugins" role="tab" data-page="plugins" aria-selected="false" aria-controls="setpage-plugins"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3 3h4v4H3zM9 3h4v4H9zM3 9h4v4H3zM9 9h4v4H9z" fill="none" stroke="currentColor" stroke-width="1.4"/></svg><span>插件</span></button>
+        <button class="navcell" id="setnav-persona" role="tab" data-page="persona" aria-selected="false" aria-controls="setpage-persona"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><circle cx="8" cy="5.6" r="2.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3.2 13.2c.6-2.6 2.5-3.8 4.8-3.8s4.2 1.2 4.8 3.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span>人格</span></button>
       </div>
     </div>
     <div class="setcontent">
-      <div class="setheader"><button class="iconButton" id="settings-close" title="关闭" aria-label="关闭设置">×</button></div>
+      <div class="setheader"><span class="setpagetitle" id="set-title">通用设置</span><span class="setheaderacts"><button class="btn" id="settings-open-config" title="配置文件在哪（路径由服务端启动时的配置目录决定）">打开配置文件</button><button class="iconButton" id="settings-close" title="关闭" aria-label="关闭设置">×</button></span></div>
       <!-- 面板内的回执（决策 64 顺手修的真 bug）：在设置里点保存，回执要落在**面板里**。
            改前 note() 无条件写进会话流 —— 于是「提供方已保存」出现在**面板背后的对话里**，
            关掉面板它还挂在 hero 上方（用户实测截图）。谁在前台，回执就报给谁。 -->
@@ -196,7 +198,7 @@ export function uiHtml(cwd: string, themeCss = ''): string {
         <span class="setctl" id="set-goal"
           ><span class="segbox"><button class="seg" data-v="off">关</button><button class="seg" data-v="on">开</button></span></span>
       </div>
-      <div class="setrow"><div class="settext"><span class="setlabel">权限档</span><span class="setdesc">这是<strong>启动缺省</strong>那一档（<code>DALUO_PROFILE</code>）。会话内可以在 composer 的芯片上切——<strong>用户可双向切</strong>（收紧与放宽都是你的显式决定，下一次请求生效），而模型自己只能申请往高切、要你批准</span></div>
+      <div class="setrow"><div class="settext"><span class="setlabel">权限档</span><span class="setdesc">这是<strong>新会话的启动档位</strong>。会话中可以在输入框上方的芯片里切：收紧或放宽都由你决定，下一次请求生效；模型只能申请提高权限，需要你批准。</span></div>
         <span class="setctl"><b id="set-profile"></b></span>
       </div>
       </div>
@@ -213,7 +215,7 @@ export function uiHtml(cwd: string, themeCss = ''): string {
               <button class="btn" id="pv-add" title="新增一个提供方">＋ 添加供应商</button>
             </div>
           </div>
-          <div class="setsub">当前进程在用：<b id="pv-running">读取中…</b></div>
+          <div class="setsub">当前实际在用：<b id="pv-running">读取中…</b></div>
           <div class="pvside-note fnote" id="pv-note"></div>
           <div class="pvsplits">
             <div class="pvside">
@@ -233,14 +235,41 @@ export function uiHtml(cwd: string, themeCss = ''): string {
           <div class="setrow"><span class="setlabel">可用清单</span><span class="setctl"><span id="set-model-catalog" class="fnote"></span></span></div>
           <div class="setrow"><span class="setlabel">配置文件</span>
             <span class="setctl"><code id="set-file"></code><button class="btn" id="set-copy">复制路径</button>
-            <span class="fnote">提供方与密钥存这里（<code>mode 0600</code>）</span></span>
+            <span class="fnote">提供方与密钥存这里（只有你能读）</span></span>
           </div>
         </div>
         <!-- 插件：行由 /plugin-ui 给（spec/plugin-ui.md），没有插件行时如实说 -->
         <div class="setpage" id="setpage-plugins" role="tabpanel" aria-labelledby="setnav-plugins" hidden>
-          <div class="setpagetitle">插件</div>
           <div id="plugin-rows" hidden></div>
-          <div class="fnote" id="plugin-empty" hidden>这个装配里没有插件贡献设置行。</div>
+          <div class="fnote" id="plugin-empty" hidden>当前没有插件提供设置项。</div>
+        </div>
+        <!-- 人格（spec/system-prompt.md 决策 9）：列已安装预设 + 设默认。
+             只摆「真的会改行为」的那条：写下新会话的默认人格；--persona 仍按次覆盖。
+             版式逐字对 dsh「Agent 预设」：圆角卡片网格（名字 + 范围徽标 + 路径 + 操作），
+             「自定义」是虚线卡片按钮（新建 / 让 Agent 帮我创建），不再是行式开关。 -->
+        <div class="setpage" id="setpage-persona" role="tabpanel" aria-labelledby="setnav-persona" hidden>
+          <div class="setsub">人格对<strong>新会话</strong>生效；已经开始的会话不变。</div>
+          <div class="persona-section">已安装</div>
+          <div id="persona-list" class="persona-grid"></div>
+          <div class="fnote" id="persona-empty" hidden>还没有人格预设。点「新建人格」，或用「让 Agent 帮我创建」。</div>
+          <!-- 新建人格（spec/system-prompt.md 决策 9）：页面内直接造一份，落盘与 CLI 同一目录；
+               「让 Agent 帮我创建」不写文件，只是把一句话放进新会话——写文件仍是 Agent 的工具动作。 -->
+          <div class="persona-section">自定义</div>
+          <div class="persona-actions">
+            <button class="persona-newcard" id="persona-new">＋ 新建人格</button>
+            <button class="persona-newcard" id="persona-agent" title="打开新会话，让 Agent 写好人格文件并 install 到用户级">让 Agent 帮我创建</button>
+          </div>
+          <div id="persona-form" hidden>
+            <div class="setrow"><span class="setlabel">名称</span><span class="setctl"><input id="persona-id" class="pvinput" placeholder="例如 night-owl（小写，就是文件名）" autocomplete="off" spellcheck="false"></span></div>
+            <div class="setrow"><span class="setlabel">模板</span><span class="setctl"><select id="persona-template" class="pvinput"><option value="blank">空白（九节骨架）</option><option value="desktop">桌面助手</option><option value="socrates">苏格拉底式提问</option><option value="explainer">解释者</option></select></span></div>
+            <div class="setrow"><span class="setlabel">范围</span><span class="setctl"><select id="persona-scope" class="pvinput"><option value="user">用户级（跨项目可用）</option><option value="project">项目级（写当前项目 .daluo/personas/）</option></select></span></div>
+            <textarea id="persona-content" class="pvinput" rows="16" spellcheck="false" placeholder="人格全文：身份 / 性格 / 说话方式 / 记忆与连续性 / 工具 / 边界 / 开场 / 示例对话"></textarea>
+            <div class="setrow"><span class="setlabel">立即设为默认</span><span class="setctl"><input type="checkbox" id="persona-default"></span></div>
+            <div class="setrow"><span class="setlabel"></span><span class="setctl"><button class="btn" id="persona-create">创建</button><button class="btn" id="persona-cancel">取消</button></span></div>
+          </div>
+          <div class="setrow"><span class="setlabel">当前默认</span><span class="setctl"><b id="persona-current"></b></span></div>
+          <div class="setrow"><span class="setlabel">恢复缺省</span><span class="setctl"><button class="btn" id="persona-clear">清除默认人格（回到编程 agent）</button></span></div>
+          <div class="fnote" id="persona-note" role="status"></div>
         </div>
       </div>
     </div>

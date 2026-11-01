@@ -188,8 +188,8 @@ describe('模型目录：`{provider, model}` 是一体选择（改前没有提�
 describe('模型目录：页面侧（换模型在会话里看得见 + `found` 三态如实回报）', () => {
   it('★ `found` 三态如实回报，但**不据此拒绝**（advisory）', async () => {
     const { UI_JS } = await import('../src/ui.ts')
-    expect(UI_JS, 'false：目录里没有它，仍已切').toContain('目录里没有它：仍已切好')
-    expect(UI_JS, 'null：目录取不到，不猜').toContain('目录取不到，**没验过**')
+    expect(UI_JS, 'false：清单里没有它，仍已切').toContain('清单里没有它：已切好')
+    expect(UI_JS, 'null：清单取不到，不猜').toContain('清单取不到，无法确认')
   })
 
   it('★ 换模型**在会话里看得见**：元数据事件有了过程行标签（改前露的是原始 type）', async () => {
@@ -230,7 +230,7 @@ describe('模型座位：自绘菜单（不是原生 select）', () => {
     expect(UI_JS, '模型 pane 有搜索框（210 个模型没有搜索没法用——这条差异是有意的）').toContain("搜.placeholder = '过滤模型名…'")
     expect(UI_JS, '分组标题').toContain("el('span', 'mmpv', g.name + (g.active ? '（当前）' : ''))")
     expect(UI_JS, '当前那条打勾').toContain("leading: g.active && m.name === currentModelName ? '✓' : ''")
-    expect(UI_JS, '逐条提供方失败如实摆一行').toContain("w.appendChild(el('span', '', g.name + ' 目录取不到：' + g.failure))")
+    expect(UI_JS, '逐条提供方失败如实摆一行').toContain("w.appendChild(el('span', '', g.name + ' 清单取不到：' + g.failure))")
     expect(UI_JS, '点一行 = 一次把 {提供方, 模型} 两半交上去').toContain('onclick: function () { closeModelMenu(); switchModel(g.id, g.name, m.name) }')
   })
 

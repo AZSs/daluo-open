@@ -12,7 +12,7 @@ import {
   daluoDirOf, sessionsDirOf, sessionIndexFileOf, resolveSessionIndex, makeNewSessionLogFile,
   projectMemoryFile, globalMemoryFile, restoreMemoryStores, toolResultsDirOf, mcpAssemblyFromEnv,
   assembleTools, sessionBudgetFromEnv, sessionCompactBudget, verifyBudgetFromEnv, parsePlanModeEnv,
-  loadSettingsForProject, loadSettingsSync, SETTING_PERMISSION_READ_ROOTS, SETTING_PERMISSION_RULES,
+  loadSettingsForProject, loadSettingsSync, SETTING_AGENT_PERSONA_FILE, SETTING_PERMISSION_READ_ROOTS, SETTING_PERMISSION_RULES,
   SETTING_PERMISSION_READ_ONLY_PROGRAMS, 外部Hook配置,
 } from '@daluo/core'
 // 内部实现面：项目规范的读取是**管道件**（不是 SDK 契约），故走 internal（spec/sdk-surface.md）
@@ -33,6 +33,7 @@ import {
   校验规则自证, toolMetaOf, 遮蔽检测, type 规则自证, type 遮蔽,
 } from '@daluo/core/internal'
 import { resolveLlmEnv } from './user-config.ts'
+import { resolvePersona } from './persona.ts'
 // 可读根的**来源**（刀71）：装配层只产出数据，文案在 `read-roots.ts`（面板与回执共用一份）
 import type { ReadRootEntry, ReadRootSource, RemoveReadRootResult } from './read-roots.ts'
 import { Context } from '@daluo/cordis'
@@ -169,6 +170,11 @@ export interface SessionSetup {
   /** policy 消费的可变 profile 读取器（escalation 提升后反映新档）。 */
   getProfile: () => PolicyProfile
   memory: MemoryStores
+  /**
+   * 本次会话的人格（`spec/system-prompt.md` 决策 9）：`--persona` 或设置 `agent.personaFile`
+   * 解析出的身份文本 + 记忆归属 id。缺省 undefined = 缺省编程 agent（入口不再各自读人格文件）。
+   */
+  persona?: { id: string; text: string }
   assembly: ToolAssembly
   logFile: string
   sessionId: string
@@ -355,6 +361,12 @@ export async function setupSession(input: {
   confirm?: (question: string) => Promise<boolean>
   /** computer use 的应用同意问答通道（chat/TUI 有；run/server 缺省没有）。 */
   cuaAsk?: import('@daluo/core').AskQuestion
+  /**
+   * **人格文件**（`--persona <file>`；`spec/system-prompt.md` 决策 9）：这里只收**显式指定的文件**，
+   * 缺省读设置 `agent.personaFile`（用户级）。解析出的 id（basename 去 `.md`）同时进
+   * `MemoryStores.persona`（`spec/a4-memory.md` 人格记忆隔离）。缺省且设置里也没有 ⇒ 缺省编程 agent。
+   */
+  personaFile?: string
   /** 用户配置目录（测试注入；缺省按 XDG 规则推）。 */
   configHome?: string
   /**
@@ -364,6 +376,16 @@ export async function setupSession(input: {
   pluginReport?: (line: string) => void
 }): Promise<SessionSetup> {
   const cwd = input.cwd
+  // **人格入口**（`spec/system-prompt.md` 决策 9）：`--persona` 覆盖设置里的默认人格文件；
+  // 两者都没有 ⇒ undefined（缺省编程 agent）。在装配最早处解析——文件读不到要在建会话前
+  // fail loud（CliUsageError → 入口 exit 42），且下面 `memory` 的人格签名要用同一个 id。
+  const 默认人格 = loadSettingsForProject(globalSettingsFile(input.configHome, { create: true }), cwd).values[
+    SETTING_AGENT_PERSONA_FILE
+  ]
+  const persona = resolvePersona(
+    input.personaFile ?? (typeof 默认人格 === 'string' && 默认人格.trim() !== '' ? 默认人格 : undefined),
+    cwd,
+  )
   // **下次启动先收尸**（`G2-47`，spec/orphan-reaper.md）：daluo 自己被 SIGKILL / 强退 / 断电之后，
   // 它起的后台任务会变成 PPID=1 的孤儿继续占端口与 CPU —— 能在当场做的只有 `G2-46` 那一类
   // （超时/中断），父进程被 KILL 这一类的遗留只能**下次启动时**收。
@@ -405,7 +427,10 @@ export async function setupSession(input: {
   // （`esc.escalation.profile` 是会话内提升后的档，提升过就按提升后的算）。
   const getProfile = (): PolicyProfile => (dangerOn ? 'danger-full' : (esc?.escalation.profile ?? profile))
 
-  const memory = await restoreMemoryStores(cwd)
+  // **人格记忆隔离**：人格会话的 memory store 带 `persona` 签名——工具（remember/recall/forget）
+  // 与装配方拿到的 `memory` 是同一份，口径必须一致，所以在这里一次给全。
+  const restoredMemory = await restoreMemoryStores(cwd)
+  const memory = persona === undefined ? restoredMemory : { ...restoredMemory, persona: persona.id }
   const assembly = await assembleTools({ cwd, env, memory, ...(input.cuaAsk === undefined ? {} : { cuaAsk: input.cuaAsk }) })
   // 技能根（R15/R16）**先读**：下面两处都要用——决策点的只读白名单（R16）与技能注册表（R15）。
   const 技能根 = skillRootsFromEnv(env)
@@ -560,6 +585,7 @@ export async function setupSession(input: {
     ...(esc ? { escalation: esc.escalation } : {}),
     getProfile,
     memory,
+    ...(persona !== undefined ? { persona: { id: persona.id, text: persona.text } } : {}),
     assembly,
     logFile: makeNewSessionLogFile(cwd, ts),
     sessionId: input.sessionId,

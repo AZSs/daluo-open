@@ -799,3 +799,39 @@ Web 渲染器显式表态**不画行**（诊断事实，可见面在日志与查
   读侧仍按 `error` 优先判档，只是防「两个字段都被写上」的不一致。
 - **不追改历史日志**：`memory/extract` 的 `ignorable: true` 语义不变（纯诊断、不进 fold），
   所以这次修法**不影响任何 fold 投影与会话语义**，只影响 `daluo usage` 的最后两行。
+
+## 演进：人格记忆隔离（2026-11-01）
+
+### Problem Statement
+
+`--persona` 会话的 autoExtract 把「助手以『小罗』persona 运行」写成 user 记忆
+（`.daluo/memory.jsonl` 的 `assistant-persona-xiaoluo`）；缺省编程会话的 autoRecall 注入它 ⇒
+回缺省人格时模型仍演「小罗」。2026-11-01 真实冒烟在 `s-1793534188378.jsonl` 复现（`context/injected` 带该条）。
+
+### 决策
+
+1. **记忆条目带归属**：`MemoryFact` / `MemoryWriteSchema` 加可选 `persona`（人格 id）。旧日志没有该字段 ⇒
+   fold 后全部落进「公共记忆」，**零迁移**。
+2. **一条可见性判据**（`personaVisible(fact, filter)`）：
+   - 缺省人格（`{}`）：只看到**无签名**的公共记忆；
+   - 人格会话（`{ persona: id }`）：公共 + 自己的；别的人格记忆不可见；
+   - 不传 filter：不过滤（管理视图 / 测试 / 旧调用零回归）。
+3. **写入与失效同样划界**：`remember` 覆盖 / `forget` 失效同 key 时，若归属不同 ⇒ fail loud
+   （`MemoryLog: key 'x' 属于…，…不得覆盖（人格记忆隔离）`）。否则 key 是语义键，人格 A 会静默改掉 B 的记忆。
+4. **三处同一口径**：`MemoryLog`（store 层）、工具层（`MemoryStores.persona`）、runner（`RunInput.personaId`
+   → autoRecall 过滤 + autoExtract 的 existingFacts 过滤与写入签名）。子运行（subagent / verifier / team peer）
+   按 `coreSystem` 同款继承 `personaId`——人格 agent 派出去的活仍是这个人格的记忆口径。
+5. **人格 id 的来源**：CLI `--persona <file>` 的 basename 去 `.md`（`xiaoluo`）。装配期参数，不新增会话事件。
+
+### 判据
+
+`packages/core/test/agent/persona-memory-isolation.test.ts` 11 例：`personaVisible` 三态；同一 store 下
+三种口径的召回；跨人格覆盖 / forget 拒绝；runner 集成（人格 run 写入带签名、缺省 run 不注入别人格记忆、
+人格 run 能看到自己的记忆）。回归：memory 套件 + auto-memory / memory-tools / auto-recall-* / persona-e2e 共 159 例。
+
+### 边界（如实记）
+
+- **人格 id 由文件名派生**：同一人格文件改名 = 新人格（旧记忆不召回）；人格文本迭代（同文件名改内容）不丢记忆——
+  这是选择，不是 bug。
+- **公共记忆仍跨人格可见**（设计如此）：项目约定人人可用；要私密就写带人格签名的条目。
+- **`--resume` 不自动回灌 `personaId`**：与 `coreSystem` 同款装配期参数，续跑要重传 `--persona`。

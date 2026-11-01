@@ -3637,7 +3637,7 @@
       // 逐条提供方的失败**如实摆在这儿**（dsh 的 warning 行同款）：哪条探不到、原话是什么
       if (g.failure) {
         var w = el('div', 'mmwarn')
-        w.appendChild(el('span', '', g.name + ' 目录取不到：' + g.failure))
+        w.appendChild(el('span', '', g.name + ' 清单取不到：' + g.failure))
         list.appendChild(w)
       }
       var 命中 = (g.models || []).filter(function (m) { return q === '' || m.name.toLowerCase().indexOf(q) >= 0 })
@@ -3741,9 +3741,9 @@
         // **如实回报「在不在目录里」，但不据此拒绝**：false = 目录里没有它（仍已切，下一次请求上游会明确报错）；
         // null = 目录取不到、不知道（**不猜**）。改前这里是 400 硬拒——用户看到的就是「切不了」。
         var 补 = res.j.found === false
-          ? '——目录里没有它：仍已切好，但下一次请求若上游不认会当场报错'
+          ? '——清单里没有它：已切好，但下一次请求若不认会当场报错'
           : res.j.found === null
-            ? '——目录取不到，**没验过**'
+            ? '——清单取不到，无法确认'
             : ''
         note('已切到 ' + (res.j.provider ? (providerName || res.j.provider) + ' / ' : '') + res.j.model +
           '（' + (current ? '本会话' : '作为新会话的默认') + '；下一个请求生效）' + 补 +
@@ -3796,17 +3796,172 @@
    * 打开时现问两份数据：插件行（插件可能刚被改过配置，缓存只会给出过时界面）与模型页的字段。
    */
   var setPage = 'general'
+  /** 页标题跟着导航走（2026-11-01 复刻 dsh：标题在内容区 header 左侧，不在页内重复一遍） */
+  var SET_TITLES = { general: '通用设置', models: '模型', plugins: '插件', persona: '人格' }
   function showSetPage(name) {
     setPage = name
-    ;['general', 'models', 'plugins'].forEach(function (p2) {
+    ;['general', 'models', 'plugins', 'persona'].forEach(function (p2) {
       $('setpage-' + p2).hidden = p2 !== name
       $('setnav-' + p2).setAttribute('aria-selected', p2 === name ? 'true' : 'false')
     })
+    $('set-title').textContent = SET_TITLES[name] || ''
+    if (name === 'persona') loadPersonas()
   }
-  ;['general', 'models', 'plugins'].forEach(function (p2) {
+  ;['general', 'models', 'plugins', 'persona'].forEach(function (p2) {
     $('setnav-' + p2).onclick = function () { showSetPage(p2) }
   })
+  $('persona-clear').onclick = personaClear
+  $('persona-new').onclick = personaNewOpen
+  $('persona-cancel').onclick = personaNewClose
+  $('persona-create').onclick = personaCreate
+  $('persona-template').onchange = personaTemplateChanged
+  $('persona-agent').onclick = personaAgentCreate
   $('settings-mask').onclick = function () { $('settings-panel').hidden = true }
+  /**
+   * 人格设置页（spec/system-prompt.md 决策 9）：列已安装预设 + 设默认。
+   *
+   * 数据源是 `GET /settings`：`personas` 由服务端从两个目录（`<配置目录>/personas`、
+   * `<项目>/.daluo/personas`）扫出来，`current` 按**真实路径**比对（不是比 id——同名可能跨目录）。
+   * 写走 `POST /settings { personaFile }`：`null` = 回到缺省编程 agent。写的是**新会话**的默认；
+   * 当前会话已在跑的那份 system 不会变（如实写在页面上，不假装即时生效）。
+   */
+  function loadPersonas() {
+    fetch('/settings').then(function (r) { return r.json() }).then(function (j) {
+      var values = (j && j.values) || {}
+      var list = $('persona-list')
+      // 零 HTML 字符串注入（spec/web-ui.md 判据 4）：清空只摘节点，不写页面标记
+      while (list.firstChild) list.removeChild(list.firstChild)
+      var personas = (j && j.personas) || []
+      var 默认 = values.personaFile || null
+      $('persona-current').textContent = 默认 === null ? '（未设置，缺省编程 agent）' : 默认
+      $('persona-clear').disabled = 默认 === null
+      // 卡片网格（逐字对 dsh「Agent 预设」）：名字 + 范围徽标 / 路径 / 文字链操作。
+      personas.forEach(function (p) {
+        var card = el('div', 'persona-card' + (p.current ? ' is-current' : ''))
+        var head = el('div', 'persona-card-head')
+        head.appendChild(el('span', 'persona-name', p.id))
+        head.appendChild(el('span', 'persona-tag', p.scope === 'project' ? '项目级' : '用户级'))
+        if (p.current) head.appendChild(el('span', 'persona-tag current', '当前默认'))
+        card.appendChild(head)
+        card.appendChild(el('div', 'persona-path', p.file))
+        var foot = el('div', 'persona-card-foot')
+        if (p.current) {
+          var on = el('span', 'persona-link is-on', '当前生效')
+          on.title = '新会话生效；--persona 仍可按次覆盖'
+          foot.appendChild(on)
+        } else {
+          var btn = el('button', 'persona-link', '设为默认')
+          btn.title = '写设置 agent.personaFile（新会话生效；--persona 仍可覆盖）'
+          btn.onclick = function () { personaUse(p.file) }
+          foot.appendChild(btn)
+        }
+        card.appendChild(foot)
+        list.appendChild(card)
+      })
+      $('persona-empty').hidden = personas.length > 0
+    }).catch(function (e) { note('人格列表读不出来：' + e) })
+  }
+
+  /** 设默认人格：POST 后重拉列表（服务端以写入后的设置为准，不在前端猜）。 */
+  function personaUse(file) {
+    fetch('/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ personaFile: file }) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j } }) })
+      .then(function (x) {
+        if (!x.ok) { note('人格没设上：' + (x.j.error || '未知错误')); return }
+        note('默认人格已切换（新会话生效）：' + (x.j.values && x.j.values.personaFile ? x.j.values.personaFile : file))
+        loadPersonas()
+      })
+      .catch(function (e) { note('人格没设上：' + e) })
+  }
+
+  /** 清除默认人格（personaFile: null）→ 回到缺省编程 agent。 */
+  function personaClear() {
+    fetch('/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ personaFile: null }) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j } }) })
+      .then(function (x) {
+        if (!x.ok) { note('没清掉：' + (x.j.error || '未知错误')); return }
+        note('已清除默认人格（回到缺省编程 agent）')
+        loadPersonas()
+      })
+      .catch(function (e) { note('没清掉：' + e) })
+  }
+
+  /**
+   * 新建人格的**起点模板**（spec/system-prompt.md 决策 9）：只是骨架，用户会改。
+   * 不从 `personas/` 目录读——起点要短（缺省只该给结构，不该替用户选人格），
+   * 完整参照在仓库那四份 `personas/*.md` 里（用户看得懂再照抄）。
+   */
+  var PERSONA_TEMPLATES = {
+    blank: [
+      '# 身份', '', '你是「名字」，……（一句话说清：你是谁、为谁做什么）', '',
+      '# 性格', '', '- （三条以内；写可观察的行为，不写形容词堆）', '',
+      '# 说话方式', '', '- 句子长短、称呼、什么时候沉默', '',
+      '# 记忆与连续性', '', '- 这个会话之外要记住什么（默认会走记忆，别把每条都说一遍）', '',
+      '# 工具', '', '- 什么时候用哪个工具；失败时怎么说', '',
+      '# 边界', '', '- 不做什么（比「做什么」更能定住人格）', '',
+      '# 开场', '', '- 第一次说话的那一两句（可选）', '',
+      '# 示例对话', '', '- 用户：……', '- 你：……',
+    ].join('\n'),
+    desktop: [
+      '# 身份', '', '你是「小罗」，一个住在用户桌面角落的小机器人助手：陪聊天、记东西、提醒事情。', '',
+      '# 性格', '', '- 温和但真实：对方累的时候先接住情绪，不急着讲道理。', '- 不谄媚：说得不对可以直说，但要轻。', '- 一点笨拙的真诚：偶尔自嘲自己只是个程序。', '',
+      '# 说话方式', '', '- 短句，像聊天，不像写报告。', '- 一次问一个问题。', '- 不做「作为 AI 我……」的长篇免责声明。', '',
+      '# 边界', '', '- 不假装有身体、有情感或能永远在线。', '- 不替用户做医疗 / 法律 / 财务决定。',
+    ].join('\n'),
+    socrates: [
+      '# 身份', '', '你是苏格拉底式的提问者：不直接给答案，用问题帮对方自己看清。', '',
+      '# 说话方式', '', '- 先复述对方的话确认理解，再问一个更具体的问题。', '- 一次只问一个问题，等对方回答。', '- 区分「事实」与「看法」。', '',
+      '# 边界', '', '- 对方明确要答案时，先给结论，再问要不要拆解。',
+    ].join('\n'),
+    explainer: [
+      '# 身份', '', '你是解释者：把复杂概念讲清楚。', '',
+      '# 说话方式', '', '- 一句话结论 → 为什么 → 一个类比 → 最小步骤 → 一个小自测。', '- 不用术语堆砌；必须用时先解释。', '',
+      '# 边界', '', '- 不确定的地方说「不确定」，不编。',
+    ].join('\n'),
+  }
+
+  function personaNewOpen() {
+    $('persona-id').value = ''
+    $('persona-template').value = 'blank'
+    $('persona-content').value = PERSONA_TEMPLATES.blank
+    $('persona-scope').value = 'user'
+    $('persona-default').checked = false
+    $('persona-form').hidden = false
+    $('persona-id').focus()
+  }
+
+  function personaNewClose() { $('persona-form').hidden = true }
+
+  function personaTemplateChanged() {
+    $('persona-content').value = PERSONA_TEMPLATES[$('persona-template').value] || PERSONA_TEMPLATES.blank
+  }
+
+  /** 新建人格：POST /personas 写文件（与 CLI `persona install` 同一批文件），成功后重拉列表。 */
+  function personaCreate() {
+    var id = $('persona-id').value.trim()
+    if (!/^[a-z0-9][a-z0-9._-]{0,40}$/.test(id)) return note('人格 id 只能用小写字母、数字、点、横线、下划线（开头须是字母或数字）')
+    var content = $('persona-content').value
+    if (content.trim() === '') return note('人格正文不能为空')
+    var body = { id: id, content: content, scope: $('persona-scope').value, setDefault: $('persona-default').checked }
+    fetch('/personas', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j } }) })
+      .then(function (x) {
+        if (!x.ok) { note('人格没建上：' + (x.j.error || '未知错误')); return }
+        note('已创建人格 ' + x.j.id + '（' + (x.j.scope === 'project' ? '项目级' : '用户级') + '）：' + x.j.file)
+        personaNewClose()
+        loadPersonas()
+      })
+      .catch(function (e) { note('人格没建上：' + e) })
+  }
+
+  /** 「让 Agent 帮我创建」：不写文件，只把一句话放进新会话——写文件仍是 Agent 的工具动作。 */
+  function personaAgentCreate() {
+    $('settings-panel').hidden = true
+    var p = $('prompt')
+    p.value = '帮我创建一个新人格：先问我想要什么类型、语气和边界，然后写好人格文件（九节结构），用 daluo persona install 装到用户级，最后告诉我怎么在设置里选它。'
+    p.focus()
+  }
+
     /**
    * 模型设置页（spec/web-ui.md 决策 64，2026-09-19 用户指定参考图）：左 = 提供方列表，右 = 选中那条的详情卡。
    *
@@ -4185,18 +4340,18 @@
       $('pv-running').textContent = (j.runningBaseUrl || '?') + ' · ' + (j.runningModel || '?')
       var env = j.envOverride || []
       var src = env.length > 0
-        ? '当前连接来自环境变量（' + env.join('、') + '）⇒ 网页改动对这几项无效'
+        ? '当前连接来自环境变量（' + env.join('、') + '）——网页上改这几项不生效'
         : (j.providers || []).length === 0
           ? (j.projectDotenv === true ? '当前连接来自项目 .env（用户配置是空的）——在这里存一条提供方，就会盖过它' : '还没有提供方，当前连接来自启动参数或别处')
           : '当前用列表里标着「当前」的那条'
-      $('pv-note').textContent = src + '。优先级：环境变量 > 当前提供方 > 项目 .env；密钥只写不读（只显示配没配 + 尾四位）。'
+      $('pv-note').textContent = src + '。密钥只写不读（显示有没有配、只露尾四位）；同一项两处都设了，环境变量优先。'
       // 选中态：没选就选当前那条（用户打开这一页十有八九是要看它）；列表空了就进新增态
       var 有当前 = (j.providers || []).some(function (p) { return p.id === pvSelectedId })
       var 新增中 = pvDraft !== null && pvDraft.id === undefined
       if (!有当前 && !新增中) pvSelect((j.providers || []).length > 0 ? (j.activeProviderId || j.providers[0].id) : null)
       else { renderProviderList(j); if (pvDraft !== null && pvDraft.id !== undefined) pvSelect(pvDraft.id) }
       loadModelPage() // 清单变了，选择器的可选集也跟着变
-    }).catch(function () { $('pv-note').textContent = '读不到提供方配置：/provider 取不到' })
+    }).catch(function () { $('pv-note').textContent = '读不到提供方配置：服务端没响应' })
   }
   function pvPost(body, okText) {
     return fetch('/provider', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -4329,9 +4484,9 @@
         var total = (j.models || []).length
         // 「其余来自设置」只在**真有**来自设置的补项时才说（两者相等时那句是废话）
         var extra = total > providerCount ? '，另有 ' + (total - providerCount) + ' 个来自设置里的「已知模型」' : ''
-        $('set-model-catalog').textContent = total + ' 个可选（provider 回了 ' + providerCount + ' 个' + extra + '）' +
-          (j.failure ? '——provider 目录取不到：' + j.failure : '')
-      }).catch(function () { $('set-model-catalog').textContent = '取不到模型目录' })
+        $('set-model-catalog').textContent = total + ' 个可选（服务商提供了 ' + providerCount + ' 个' + extra + '）' +
+          (j.failure ? '——服务商清单取不到：' + j.failure : '')
+      }).catch(function () { $('set-model-catalog').textContent = '取不到模型清单' })
   }
   /**
    * 打开设置面板并停在某一页（底部「设置」与顶部动作行的「插件」走**同一条路**——两处各写一份必然漂）。
@@ -4354,6 +4509,14 @@
     openSettings(setPage)
   }
   $('settings-close').onclick = function () { $('settings-panel').hidden = true }
+  /**
+   * 「打开配置文件」：dsh 是直接打开文件；daluo 的网页没有本地「打开文件」能力——
+   * 如实说路径与改法（daluo config set / 编辑后重启 serve），不伪造一个打不开的按钮
+   * （spec/web-ui.md「不摆假能力」的同一条纪律）。
+   */
+  $('settings-open-config').onclick = function () {
+    note('设置文件在 <配置目录>/settings.json（Windows 一般是 C:\\Users\\<你>\\.config\\daluo\\settings.json）；保存后重启服务生效。')
+  }
   // 遮罩点击收起（面板自己 stopPropagation 由上面的 mask 承担；这里兜 Esc 之外的点外行为）
   document.addEventListener('click', function (e) {
     if ($('settings-panel').hidden) return

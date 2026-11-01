@@ -60,6 +60,12 @@ export interface StepContext {
   permissionOrigin?: import('../event/schema.ts').AskOrigin
   /** 本次会话附加系统指令（per-run，如角色/约束；system-prompt 组装 task 段）。 */
   extraSystem?: string
+  /**
+   * **人格核心**（人格 Agent，spec/system-prompt.md 人格节）：装配方给整份身份文本时，
+   * request step 用它替换缺省的 `CORE_SYSTEM`（「你是编程 agent」）；缺省不传 ⇒ 既有身份逐字不变。
+   * 与 `extraSystem` 分工：这个进**静态 system 首段**（身份），后者进 user turn 前（会话级约束）。
+   */
+  coreSystem?: string
   /** 当前日期快照（会话锚定；经动态 context 块 kind=date 注入，跨轮字节稳定在 system 外）。 */
   date?: string
   /**

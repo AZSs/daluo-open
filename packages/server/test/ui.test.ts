@@ -23,10 +23,12 @@ import { configFilePath, saveUserConfig } from '@daluo/core/internal'
  * 有几条判据扫的是**未求值的源码**（转义纪律、结构门），不是求值后的字符串——它们必须读文件，
  * 且**必须读到那一段**：读错文件对**否定式**断言（`not.toContain`）当场变成永真的空判据。
  */
+/** 读文件并归一化行尾：`core.autocrlf=true` 的 Windows 检出是 CRLF，而判据里的片段是按 LF 写的。 */
+const uiText = (url: URL): string => readFileSync(url, 'utf8').replace(/\r\n/g, '\n')
 const UI_RAW = {
-  html: readFileSync(new URL('../src/ui/html.ts', import.meta.url), 'utf8'),
-  css: readFileSync(new URL('../src/ui/page.css', import.meta.url), 'utf8'),
-  js: readFileSync(new URL('../src/ui/page.js', import.meta.url), 'utf8'),
+  html: uiText(new URL('../src/ui/html.ts', import.meta.url)),
+  css: uiText(new URL('../src/ui/page.css', import.meta.url)),
+  js: uiText(new URL('../src/ui/page.js', import.meta.url)),
 }
 
 const dirs: string[] = []
@@ -2330,7 +2332,54 @@ describe('权限档芯片（对齐清单第 2 项，2026-09-18）', () => {
     // 设置页那行文案**翻面**：原来写「网页里不给改」——现在会话内可以切
     expect(html, '设置页不再说"不给改"').not.toContain('网页里不给改')
     // 标签仍是两字「权限档」（设置面板行标签的判据钉的是这个），限定词进说明里
-    expect(html, '说明里点出这是启动缺省那一档').toContain('<strong>启动缺省</strong>那一档')
-    expect(html, '并指向 composer 的芯片').toContain('会话内可以在 composer 的芯片上切')
+    expect(html, '说明里点出这是新会话的启动档位').toContain('<strong>新会话的启动档位</strong>')
+    expect(html, '并指向输入框上方的芯片').toContain('会话中可以在输入框上方的芯片里切')
+  })
+
+  it('★ 页脚版本描述：`daluo v<版本>`（宿主注入；缺省不显示——server 包版本不是用户跑的版本）', () => {
+    expect(uiHtml('', ''), '缺省不显示（宁可空着，也不报一个错的数）').toContain('id="appver"')
+    expect(uiHtml('', '')).not.toContain('daluo v')
+    const html = uiHtml('', '', '9.9.9')
+    expect(html).toContain('daluo v9.9.9')
+    // 版本是注入值：注入什么显示什么（走转义，不拼 HTML）
+    expect(uiHtml('', '', '<b>')).toContain('daluo v&lt;b&gt;')
+  })
+
+  it('★ 人格页是卡片网格（逐字对 dsh「Agent 预设」）：圆角卡片 / 虚线新建卡 / 文字链操作', () => {
+    const html = uiHtml('', '')
+    // 网格容器 + 分组标题（已安装 / 自定义）
+    expect(html).toContain('id="persona-list" class="persona-grid"')
+    expect(html, '分组标题').toContain('class="persona-section">已安装')
+    expect(html, '自定义分组').toContain('class="persona-section">自定义')
+    // 「自定义」两张虚线卡片（不再是行式按钮）
+    expect(html).toContain('class="persona-newcard" id="persona-new"')
+    expect(html).toContain('class="persona-newcard" id="persona-agent"')
+    expect(html, '卡片动作容器').toContain('class="persona-actions"')
+    // 渲染是建卡片节点（零字符串注入路径）：名字/徽标/路径/文字链
+    expect(UI_JS).toContain("el('div', 'persona-card' + (p.current ? ' is-current' : ''))")
+    expect(UI_JS).toContain("el('span', 'persona-tag current', '当前默认')")
+    expect(UI_JS).toContain("el('div', 'persona-path', p.file)")
+    expect(UI_JS).toContain("el('button', 'persona-link', '设为默认')")
+    expect(UI_JS).toContain("el('span', 'persona-link is-on', '当前生效')")
+    // 页面文案是给用户看的：只留「新会话生效」，不暴露设置键名 / CLI 命令（内部机制归文档）
+    expect(html, '不写设置键名').not.toContain('agent.personaFile')
+    expect(html, '不写 CLI 命令').not.toContain('daluo persona install')
+  })
+
+  it('★ 设置面板逐字对 dsh「设置」模态框：左导航（标题 + 分组 + 图标行）+ 内容区 header 标题', () => {
+    const html = uiHtml('', '')
+    // 左导航：标题 / 分组小标题 / 四项各带图标（SVG，不是纯文字行）
+    expect(html).toContain('class="setnavtitle">设置')
+    expect(html).toContain('class="setgrouphead">配置')
+    for (const id of ['general', 'models', 'plugins', 'persona']) {
+      expect(html).toContain(`id="setnav-${id}"`)
+    }
+    const icons = html.match(/<svg viewBox="0 0 16 16"/g) ?? []
+    expect(icons.length, '导航四项至少四个图标').toBeGreaterThanOrEqual(4)
+    // 内容区 header：页标题在左、动作在右（标题不再在页内重复）
+    expect(html).toContain('id="set-title"')
+    expect(html).toContain('id="settings-open-config"')
+    expect(UI_JS, '页标题跟着导航走').toContain("$('set-title').textContent = SET_TITLES[name]")
+    expect(UI_JS, '打开配置文件如实说路径（不伪造能力）').toContain("$('settings-open-config').onclick")
   })
 })

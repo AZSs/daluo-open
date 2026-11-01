@@ -1574,7 +1574,7 @@ describe('设置页能改模型与提供方（spec/web-ui.md 决策 42/44，2026
     expect(UI_JS, 'env 命中时点名是环境变量').toContain("'当前连接来自环境变量（' + env.join('、')")
     expect(UI_JS, '一条都没有但项目有 .env 时如实说').toContain("'当前连接来自项目 .env（用户配置是空的）")
     expect(UI_JS, '把当前进程真在用的连接摆出来').toContain("$('pv-running').textContent = (j.runningBaseUrl || '?')")
-    expect(UI_JS, '优先级链与「密钥只写不读」写在提示里').toContain('优先级：环境变量 > 当前提供方 > 项目 .env；密钥只写不读')
+    expect(UI_JS, '覆盖规则与「密钥只写不读」写在提示里').toContain('密钥只写不读（显示有没有配、只露尾四位）；同一项两处都设了，环境变量优先')
     expect(html, '页面里不许再出现"下次启动生效"这种旧口径').not.toContain('下次启动 serve')
   })
 
@@ -1634,14 +1634,14 @@ describe('设置面板外壳与侧栏段头（对齐 dsh 设置模态框 / Sideb
     expect(UI_JS, '模型页字段全部来自 /models 的如实回显').toContain('function loadModelPage()')
     // 目录数**如实说清来源**：合并数 ≠ provider 给的数（我第一版写成「N 个可选 + 没验过」，
     // 与「125 个可选」并列时自相矛盾；/models 本来就有 providerCount 这个字段）
-    expect(UI_JS).toContain("' 个可选（provider 回了 ' + providerCount + ' 个' + extra + '）'")
+    expect(UI_JS).toContain("' 个可选（服务商提供了 ' + providerCount + ' 个' + extra + '）'")
     expect(UI_JS, '「其余来自设置」只在真有补项时才说').toContain("total > providerCount ? '，另有 '")
     expect(UI_JS, '不拿 checked 当目录完整性的判据（那是 /session-model 的字段）').not.toContain("j.checked === true ? '（已验过）'")
     expect(UI_JS, '打开时现问（不缓存过时界面）').toContain('loadPluginRows() // spec/plugin-ui.md：打开时现问')
-    // **边界**：原型还有「智能体预设」一页——我们没有这个能力，所以**不摆那一页**（空壳红线）。
-    // 判据钉住页数：不多不少三页（多出来一页就是空壳，少一页就是漏搬）。
+    // **边界**：原型还有「智能体预设」一页——daluo 对应的能力是**人格页**（身份文本，工具面不变），
+    // 2026-11-01 起有多页；判据钉住页数：四页（多一页是空壳，少一页是漏搬）。
     const pages = [...html.matchAll(/id="setnav-([a-z]+)"/g)].map((m) => m[1])
-    expect(pages).toEqual(['general', 'models', 'plugins'])
+    expect(pages).toEqual(['general', 'models', 'plugins', 'persona'])
   })
 
   it('★ 侧栏段头：36px 一行、gap 4px、padding-left 4px + 两个真动作（归档开关 / ＋）', () => {
