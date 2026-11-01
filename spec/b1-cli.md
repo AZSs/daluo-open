@@ -109,6 +109,9 @@ CLI 顶层统一分类，每类可操作 hint + 稳定退出码（脚本可判�
   `packages/cli/src/version.ts`）后 exit 0，**不触发凭证引导**——与 `ls`/`usage`/`doctor` 同属
   「只读、无参数、不碰配置」的命令。此前只认子命令，`daluo --version` 落「未知命令 · --version」
   exit 42（0.1.4 真实安装实测），装完无法核对版本。
+- **`--help` / `-h`（2026-11-01 补）**：把用法打到 **stdout** 后 exit 0——**显式求助不是错误**；
+  此前落「未知命令 --help」exit 42，`daluo --help | less` 会直接断。无参数 / 未知命令仍是
+  stderr + exit 42（用法文本只此一份，`用法()` 由两条路共用）。
 
 ### 配置管理的最小落点
 
@@ -244,14 +247,18 @@ roadmap B1 列「配置管理」——v1 落成**错误分类的 config 分支**
 
 ---
 
-## 演进：`--version` / `-V`（2026-11-01）
+## 演进：`--version` / `--help`（2026-11-01）
 
 - **为什么**：0.1.4 装好后 `daluo --version` 落「未知命令 · --version」exit 42（真实安装探针实测）——
-  用户没法核对装的是哪个版本，提 issue / 对照 CHANGELOG 都缺一个最基础的锚点。
-- **裁定**：与 `ls`/`usage`/`doctor` 同族，放在**凭证引导之前**（不碰配置、不需要 key）；
-  输出 `daluo <version>` 后 exit 0。版本号的单一来源仍是 `packages/cli/src/version.ts`
-  （`mcp` 的 `serverInfo.version` 与 TUI 落款共用），不在这里另读一次 `package.json`。
-- **边界**：只认「整条命令就是 `--version` / `-V`」；`daluo --version foo` 仍走未知命令（exit 42）——
-  多余参数静默忽略会把脚本错误藏起来。
-- **判据**：`packages/cli/test/version-flag.test.ts`（真起子进程：输出、退出码、不触发凭证引导）。
+  用户没法核对装的是哪个版本，提 issue / 对照 CHANGELOG 都缺一个最基础的锚点；
+  同一次探针还量到 `daluo --help` 也是「未知命令 · --help」exit 42（显式求助被当成出错）。
+- **裁定**：两者都与 `ls`/`usage`/`doctor` 同族，放在**凭证引导之前**（不碰配置、不需要 key）。
+  `--version` 输出 `daluo <version>`；`--help` 把**同一份**用法文本（`用法()`）打到 **stdout**，
+  两者都 exit 0。版本号的单一来源仍是 `packages/cli/src/version.ts`（`mcp` 的 `serverInfo.version`
+  与 TUI 落款共用），不在这里另读一次 `package.json`。
+- **边界**：只认「整条命令就是 `--version` / `-V` / `--help` / `-h`」；`daluo --version foo` 仍走
+  未知命令（exit 42）——多余参数静默忽略会把脚本错误藏起来。无参数 / 未知命令保持「stderr + 42」，
+  与「显式求助 = stdout + 0」分开。
+- **判据**：`packages/cli/test/version-flag.test.ts`（真起子进程：版本输出、help 走 stdout、
+  无参数仍 42、多余参数仍 42、不触发凭证引导）。
 

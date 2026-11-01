@@ -48,3 +48,27 @@ describe('CLI --version', () => {
     expect(status).toBe(42)
   })
 })
+
+describe('CLI --help', () => {
+  it('★ `--help` 打到 **stdout** 且 exit 0（显式求助不是错误）', () => {
+    const { status, stdout, stderr } = 跑('--help')
+    expect(status).toBe(0)
+    // 用法里必须有版本与帮助自身——否则「能看帮助但看不到怎么查版本」会绕回今天修的那个坑。
+    expect(stdout).toContain('用法: daluo <命令>')
+    expect(stdout).toContain('daluo --version')
+    expect(stderr).toBe('')
+  })
+
+  it('★ `-h` 是别名，输出与退出码一致', () => {
+    const { status, stdout } = 跑('-h')
+    expect(status).toBe(0)
+    expect(stdout).toContain('用法: daluo <命令>')
+  })
+
+  it('对照：无参数仍按缺 prompt 走 usage（exit 42，打 stderr）', () => {
+    const { status, stdout, stderr } = 跑()
+    expect(status).toBe(42)
+    expect(stdout).toBe('')
+    expect(stderr).toContain('用法: daluo <命令>')
+  })
+})
