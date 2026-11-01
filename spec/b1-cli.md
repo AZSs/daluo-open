@@ -105,6 +105,10 @@ CLI 顶层统一分类，每类可操作 hint + 稳定退出码（脚本可判�
   （否则 `daluo run "问" --resume` 会静默开新会话，丢了 resume 意图——对齐 chat 的
   `--resume 文件不存在 → fail loud` 精神）。`parseCliArgs` 接受按命令注入的 `valueOptions`
   （如 workspace 的 `--title`/`--before`），子命令不另起第二套解析器。
+- **`--version` / `-V`（2026-11-01 补）**：只报版本号（`daluo <version>`，版本号单一来源是
+  `packages/cli/src/version.ts`）后 exit 0，**不触发凭证引导**——与 `ls`/`usage`/`doctor` 同属
+  「只读、无参数、不碰配置」的命令。此前只认子命令，`daluo --version` 落「未知命令 · --version」
+  exit 42（0.1.4 真实安装实测），装完无法核对版本。
 
 ### 配置管理的最小落点
 
@@ -237,4 +241,17 @@ roadmap B1 列「配置管理」——v1 落成**错误分类的 config 分支**
 | `G9-48` 状态唯一写入口（改状态自动触发广播，二者不可分叉） | **已在（构造性）**：状态的唯一真相是**事件日志**，投影（fold）是纯函数派生 ⇒ 「改状态」与「广播」不是两件事（`GET /events` 订阅的是**日志**；`request-invariant` 每请求真跑「模型可见 ⟺ 已记录」）。判据：`fold.test.ts` + `request-invariant` + SSE 族 |
 | `G9-52` 全局配置 / 密钥 / 日志布局分离（配置深度合并、密钥单文件、日志目录） | **已在（形态不同）**：**一个用户级目录**（`userConfigDir`：`XDG_CONFIG_HOME` 或 `~/.config` + `daluo`，**只有一条规则**）；`settings.json`（界面偏好/定价/授权，**未知键与别人的键原样保留**）、`config.json`（提供方与凭据）、`sessions/`（会话日志）、`index/`（派生索引，可丢弃）分文件分目录；「深度合并」不做（合并规则越多越容易出「我的配置被谁改了」的悬案） |
 | `G9-55` 编辑器级报错回流（LSP 诊断注入 agent 上下文） | **已在**：编辑/写入后 LSP 诊断**后置注入**（`spec/c3-lsp.md` + `lsp` 工具的 `diagnostics` 操作，`G2-62`）；诊断超时/失败**如实标注**（`G2-58`：不许把「没答」当「没问题」） |
+
+---
+
+## 演进：`--version` / `-V`（2026-11-01）
+
+- **为什么**：0.1.4 装好后 `daluo --version` 落「未知命令 · --version」exit 42（真实安装探针实测）——
+  用户没法核对装的是哪个版本，提 issue / 对照 CHANGELOG 都缺一个最基础的锚点。
+- **裁定**：与 `ls`/`usage`/`doctor` 同族，放在**凭证引导之前**（不碰配置、不需要 key）；
+  输出 `daluo <version>` 后 exit 0。版本号的单一来源仍是 `packages/cli/src/version.ts`
+  （`mcp` 的 `serverInfo.version` 与 TUI 落款共用），不在这里另读一次 `package.json`。
+- **边界**：只认「整条命令就是 `--version` / `-V`」；`daluo --version foo` 仍走未知命令（exit 42）——
+  多余参数静默忽略会把脚本错误藏起来。
+- **判据**：`packages/cli/test/version-flag.test.ts`（真起子进程：输出、退出码、不触发凭证引导）。
 
