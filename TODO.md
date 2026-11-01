@@ -51,6 +51,14 @@
   - 判据：`persona-command.test.ts` 14 例（远程 5 例：真 http server URL 安装 + 来源 sha256 + `list` 标远程 / 404 不落文件 / `update` 重拉与「内容未变」/ 本地无来源 42 / `ftp` 与 300KB 超限拒）；`server.test.ts` 新增「/settings 人格」1 例（GET 列用户级+项目级、设默认落 `agent.personaFile`、坏路径 400 不覆盖、`null` 清空）；`ui.test.ts` + `page.test.ts` + `check-templates.test.ts` 76 例绿；`persona-e2e.test.ts` 7 例（断言随人格文件层通用化改为「人格文件不存在/为空」）；手动 `tsc --noEmit` 0 错误。
   - **边界**：未做人格市场 / 中心化目录（索引、评分、签名校验）——先定信任模型；远程装的是**本地副本**，运行期零网络依赖；`update` 只对带来源记录的人格有效（手工放进目录的文件没有来源）；Web 页只做「选择 + 清空」，不做编辑器。
 
+- [x] **人格页新建 / 模板 /「让 Agent 帮我创建」+ 页脚版本** —— 2026-11-01 落地（`feat/persona-core`）
+  - 动机（动手前）：人格页只能选/清空已有；用户看 dsh 的「Agent 预设」页后问「为啥不支持新建人格，类似」——网页里造不出一份新人格，只能命令行 `install`。另一处：页面底部没有版本描述（对照 dsh）。
+  - 做了什么：①`POST /personas`（id `^[a-z0-9][a-z0-9._-]{0,40}$` / 正文非空 / ≤256KB / **已存在不覆盖**——覆盖走 CLI `install --force` / `update` 两条明确入口；写用户级或项目级同一目录约定；`setDefault:true` 顺手写设置）；②人格页「＋ 新建人格」表单（id / 模板 / 范围 / 全文 / 立即设为默认）；③`PERSONA_TEMPLATES`（空白九节骨架 / 桌面助手 / 苏格拉底 / 解释者）只在页面里；④「让 Agent 帮我创建」不写文件，只把一句话放进新会话输入框（原则：让 agent 学会用 daluo 自己，不在模板里开第二份 API 文档）；⑤侧栏页脚 `#appver` 显示 `daluo v<cliVersion()>`（serve 注入，缺省空着）。
+  - 判据：`server.test.ts` 35 例绿（新增「★ /personas 新建人格」：用户级/项目级写入 + `GET /settings` 可见 + 非法 id / 空正文 / 已存在拒 + `setDefault`；新增「★ 页脚版本」：注入显示 / 不注入不显示）；`ui.test.ts` + `server.test.ts` 共 100 例绿（新增 `#persona-form` / `#persona-new` / `#persona-create` 与 `UI_JS` 的 `personaCreate` / `personaAgentCreate` 断言）；`page.test.ts` / `check-templates` 回归；`npm run typecheck` 0 错误；**浏览器点验（Orca 内置浏览器，真服务 18791）**：页脚显示 `daluo v0.1.4`；点「＋ 新建人格」填 `nightowl` + 正文 → 创建后列表出现「nightowl / 用户级 · …nightowl.md」；点「设为默认」→ `settings.json` 写入 `agent.personaFile` 绝对路径、行标记「当前默认」。
+- 版式对齐（同日，2026-11-01）：设置面板与人格页按 dsh「Agent 预设」页面复刻——左导航（标题「设置」/ 分组「配置」/ 四项图标行）、内容区 header（页标题随导航切换 + 「打开配置文件」+ 关闭）、人格卡片两列网格（圆角 12 / 模块底 / 名字 + 用户级·项目级 tag + 「当前默认」tag + 路径 + 「当前生效」文字链）、自定义区两张虚线新卡；「打开配置文件」如实提示设置文件路径与改法（不伪造能力）。判据：`ui.test.ts` 新增「★ 设置面板逐字对 dsh」「★ 人格页是卡片网格」；`server.test.ts` + `ui.test.ts` 102 例绿；浏览器点验（真服务 18792，Orca 内置浏览器）：左导航图标 + 高亮、人格卡片网格、虚线新建卡、「打开配置文件」提示路径均正常。
+  - **边界**：人格仍是装配期读一次的文本（新建改文件，不热改已发出的 system）；「让 Agent 帮我创建」依赖 agent 自己会读文档，不保证成功；**编辑已有预设**（行内改一份已装人格）本期没做——`overwrite` 是端点预留，页面入口等真实诉求再补。
+
+
 - [x] **溢出压缩熔断改优雅停** —— **2026-09-14 用户拍板后落地**（阈值 2 → 3 + 优雅停）。详见上文「溢出压缩熔断改优雅停（阈值 2 → 3）」
   - *（下面三条是**改判前**的评估记录，保留为决策经过；「现状」已不再是现状）*
   - ~~现状~~（改判前）：`session/scheduler/steps/overflow.ts` 经 `maxCompactions=2` 次压缩仍超限 → **throw**，注释写明是有意的：*end 会让 run 无回复静默成功，CLI 拿不到真相*

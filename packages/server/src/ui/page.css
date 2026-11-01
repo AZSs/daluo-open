@@ -702,25 +702,28 @@ select.chip:hover{color:var(--daluo-alias-label-primary)}
    **不是全屏模态**：全屏遮罩会把正文和输入框全挡住，用户点什么都穿不过去
    （实测：连点输入框都会被判「被遮挡」）。改成贴住头部的浮层 + 点外面收起。
    收起靠 hidden 属性（见顶部那条 [hidden] 守卫——这里**不许**再写 display）。 */
-/* ── 设置面板（逐条对 dsh 设置模态框，2026-09-17）：**800×800 居中 + 左侧 188px 导航**。
-   遮罩带 backdrop 模糊；面板 radius 32px、bg-layer-2、elevation-prominent（描边起头的柔光）；
-   导航 22px 12px 0 内边距、条目 40px 高/12px 圆角（悬停/选中走 specific-sidebar-nav-item-*）；
-   右侧内容区的头 54px、关闭钮贴右。**只做我们真有内容的页**（通用设置/模型/插件）——
-   原型还有「智能体预设」，我们没有这个能力，不摆一页空壳。 */
+/* ── 设置面板（逐条对 dsh 设置模态框，2026-09-17；2026-11-01 按 dsh「Agent 预设」页复刻卡片版式）：
+    **800×800 居中 + 左侧 188px 导航**（标题 + 分组小标题 + 图标行）。遮罩带 backdrop 模糊；
+    面板 radius 32px、bg-layer-2、elevation-prominent；右侧 header 一行（页标题 + 打开配置文件 + 关闭），
+    内容区滚。**只做我们真有内容的页**（通用设置/模型/插件/人格）。 */
 .setoverlay{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center}
 .setmask{position:absolute;inset:0;background:var(--daluo-alias-bg-mask-1);backdrop-filter:var(--daluo-mask-blur);-webkit-backdrop-filter:var(--daluo-mask-blur)}
 .setpanel{position:relative;z-index:1;display:flex;width:800px;height:min(800px,calc(var(--ui-vh) - 48px));max-width:calc(var(--ui-vw) - 48px);border-radius:32px;overflow:hidden;background:var(--daluo-alias-bg-layer-2);box-shadow:var(--daluo-elevation-prominent);--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}
 .setnav{flex:none;display:flex;flex-direction:column;gap:18px;width:188px;padding:22px 12px 0;box-sizing:border-box}
 .setnavtitle{padding:0 12px;font-size:16px;line-height:24px;font-weight:500;color:var(--daluo-alias-label-primary)}
+/* 导航分组小标题（逐条对 dsh「设置」左栏：标题下一行淡灰分组名）——与 .setnavtitle 拉开一档字号，不抢标题 */
+.setgrouphead{padding:6px 12px 0;font-size:12px;line-height:18px;color:var(--daluo-alias-label-tertiary)}
 .setnavlist{display:flex;flex-direction:column;gap:4px}
 .navcell{display:flex;align-items:center;gap:8px;height:40px;padding:9px 16px 9px 12px;box-sizing:border-box;border:none;border-radius:12px;background:transparent;cursor:pointer;font-family:inherit;font-size:14px;line-height:22px;color:var(--daluo-alias-label-primary);text-align:left}
 .navcell:hover{background:var(--daluo-specific-sidebar-nav-item-hover)}
 .navcell[aria-selected="true"]{background:var(--daluo-specific-sidebar-nav-item-active)}
+/* 图标走 currentColor（选中/悬停自动跟着文字色走，不在 CSS 里另起一套颜色） */
+.navcell svg{flex:none;display:block;color:var(--daluo-alias-label-secondary)}
 .navcell span{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .setcontent{flex:1;min-width:0;display:flex;flex-direction:column}
-/* 头部 54px、左 10 右 14、上 20 下 8（dsh SettingsRoot.module.css:185-193 的 '.header'，
-   审计 P2#9）。改前上内边距 14px——关闭钮那一行比参考高 6px。 */
-.setheader{flex:none;display:flex;align-items:center;justify-content:flex-end;gap:8px;height:54px;padding:20px 14px 8px 10px;box-sizing:border-box}
+/* 头部：标题在左、按钮在右（逐条对 dsh 设置模态框：header 一行，左侧页标题、右侧「打开配置文件」+ 关闭） */
+.setheader{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:20px 20px 10px 24px;box-sizing:border-box}
+.setheaderacts{display:flex;align-items:center;gap:8px}
 /* 设置页里的输入控件（与文件面板过滤框同一套语言：0.5px l1、6px 圆角、layer-1 底） */
 /* 提供方列表容器（行样式见下面的 .pvsideitem——决策 64 把「一行带按钮」换成了「左栏可选行」） */
 .pvlist{display:flex;flex-direction:column;gap:4px;margin:4px 0 8px}
@@ -788,7 +791,7 @@ select.chip:hover{color:var(--daluo-alias-label-primary)}
 .setnote[hidden]{display:none}
 .setpage{display:flex;flex-direction:column}
 .setpage[hidden]{display:none}
-.setpagetitle{font-size:14px;line-height:22px;font-weight:500;color:var(--daluo-alias-label-primary);margin:0 0 8px}
+.setpagetitle{font-size:20px;line-height:30px;font-weight:600;color:var(--daluo-alias-label-primary);margin:0}
 .setpage .fnote{font-size:12px;line-height:18px;color:var(--daluo-alias-label-tertiary)}
 .modal{position:fixed;top:3rem;left:1rem;z-index:20;background:none}
 /* 目录选择器 = dsh 的 Modal 原语 + DirectoryBrowser（2026-09-20 决策 68 逐值对齐）。
@@ -1826,3 +1829,24 @@ button.seg[aria-pressed="true"]{background:var(--daluo-alias-button-elevated-fil
 /* 暗色**不再需要单独的短名覆盖**：上面那套 token 自己带 :root[data-theme="dark"] 块，
    短名只是别名 ⇒ 主题一翻，别名跟着翻（这就是有 token 层与没有的区别）。 */
 body{background:var(--daluo-alias-bg-base)}
+
+/* ── 人格预设卡片（逐字对 dsh「Agent 预设」的卡片网格，2026-11-01 用户对照要求）：
+   圆角 12 / bg-module-platform 底 + border-l2 边 / 内 14×16 / 头顶（名字 + 范围徽标）/
+   路径两行截断 / 底部操作是**文字链**而不是描边按钮——dsh 那边也是「模式说明 / 如何使用」的文字链。
+   「自定义」是虚线卡片（同 dsh「+ 让 Agent 帮我创建预设模式」）。 */
+.persona-section{font-size:12px;line-height:18px;color:var(--daluo-alias-label-tertiary);margin:20px 0 8px}
+.persona-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.persona-card{display:flex;flex-direction:column;gap:6px;min-height:96px;padding:14px 16px 10px;border-radius:12px;background:var(--daluo-alias-bg-module-platform);border:0.5px solid var(--daluo-alias-border-l2)}
+.persona-card.is-current{border-color:var(--daluo-alias-label-secondary)}
+.persona-card-head{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.persona-name{font-size:14px;line-height:22px;font-weight:500;color:var(--daluo-alias-label-primary);overflow-wrap:anywhere}
+.persona-tag{font-size:11px;line-height:16px;padding:0 6px;border-radius:6px;color:var(--daluo-alias-label-secondary);background:var(--daluo-alias-interactive-bg-hover)}
+.persona-tag.current{color:var(--daluo-alias-label-primary);font-weight:500;background:var(--daluo-alias-button-elevated-fill);box-shadow:var(--daluo-shadow-lv1)}
+.persona-path{font:11px/16px var(--daluo-font-family-code);color:var(--daluo-alias-label-tertiary);word-break:break-all;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.persona-card-foot{margin-top:auto;display:flex;align-items:center;justify-content:flex-end;gap:12px;padding-top:6px}
+.persona-link{border:0;background:transparent;padding:0;font:inherit;font-size:12px;line-height:18px;color:var(--daluo-alias-label-primary);cursor:pointer}
+.persona-link:hover{text-decoration:underline}
+.persona-link.is-on{color:var(--daluo-alias-label-tertiary);cursor:default;text-decoration:none}
+.persona-actions{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+.persona-newcard{display:flex;align-items:center;justify-content:center;min-height:56px;padding:0 16px;border:0.5px dashed var(--daluo-alias-border-l2);border-radius:12px;background:transparent;color:var(--daluo-alias-label-secondary);font:inherit;font-size:13px;line-height:22px;cursor:pointer}
+.persona-newcard:hover{border-color:var(--daluo-alias-label-tertiary);color:var(--daluo-alias-label-primary);background:var(--daluo-alias-interactive-bg-hover)}

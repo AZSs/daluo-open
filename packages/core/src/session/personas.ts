@@ -22,6 +22,12 @@ export class PersonaError extends Error {
   }
 }
 
+/**
+ * 人格文件字节上限（256KB，与 CLI 远程安装同源）：人格文本**整份进 system 首段**，
+ * 不设上限等于把任意大文件塞进每个请求。Web 新建（`POST /personas`）与 CLI 下载共用这一个数。
+ */
+export const MAX_PERSONA_BYTES = 256 * 1024
+
 /** 用户级人格目录（跨项目可用）：`<configHome>/personas`。 */
 export function userPersonaDir(configHome?: string): string {
   return join(configHome ?? userConfigDir(), 'personas')
