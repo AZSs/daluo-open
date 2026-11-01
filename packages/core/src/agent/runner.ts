@@ -883,6 +883,8 @@ export class AgentRunner {
               ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 子运行继承项目规范（同 toolResultsDir）
               // 人格核心继承（同 projectDocs）：成员与 Lead 是同一个人格（能力面一致，spec 决策 15）。
               ...(input.coreSystem ? { coreSystem: input.coreSystem } : {}),
+              // 人格记忆归属继承：成员写的记忆带同一个人格签名，否则成员与 Lead 的记忆互相不可见。
+              ...(input.personaId !== undefined ? { personaId: input.personaId } : {}),
               // 成员执行对 UI 可见（不静默）——**带归属**（刀73）：成员是与 Lead 并行的另一个会话，
               // 不加归属时屏上就是「Lead 自己在跑一堆命令」。
               ...(input.onToolCall
