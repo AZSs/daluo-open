@@ -244,14 +244,14 @@ export function uiHtml(cwd: string, themeCss = '', version = ''): string {
           <div class="fnote" id="plugin-empty" hidden>这个装配里没有插件贡献设置行。</div>
         </div>
         <!-- 人格（spec/system-prompt.md 决策 9）：列已安装预设 + 设默认。
-             只摆「真的会改行为」的那条：写设置 agent.personaFile，下个新会话生效；--persona 仍按次覆盖。
+             只摆「真的会改行为」的那条：写下新会话的默认人格；--persona 仍按次覆盖。
              版式逐字对 dsh「Agent 预设」：圆角卡片网格（名字 + 范围徽标 + 路径 + 操作），
              「自定义」是虚线卡片按钮（新建 / 让 Agent 帮我创建），不再是行式开关。 -->
         <div class="setpage" id="setpage-persona" role="tabpanel" aria-labelledby="setnav-persona" hidden>
-          <div class="setsub">默认人格随<strong>新会话</strong>生效（写设置 <code>agent.personaFile</code>）；<code>--persona &lt;文件&gt;</code> 仍可按次覆盖。人格文件在 <code>&lt;配置目录&gt;/personas/</code> 与 <code>&lt;项目&gt;/.daluo/personas/</code>，用 <code>daluo persona install</code> 安装（支持本地文件与 https URL）。</div>
+          <div class="setsub">人格对<strong>新会话</strong>生效；已经开始的会话不变。</div>
           <div class="persona-section">已安装</div>
           <div id="persona-list" class="persona-grid"></div>
-          <div class="fnote" id="persona-empty" hidden>还没有人格预设。用 <code>daluo persona install &lt;文件|URL&gt;</code> 安装一份，或点下面的「新建人格」。</div>
+          <div class="fnote" id="persona-empty" hidden>还没有人格预设。点「新建人格」，或用「让 Agent 帮我创建」。</div>
           <!-- 新建人格（spec/system-prompt.md 决策 9）：页面内直接造一份，落盘与 CLI 同一目录；
                「让 Agent 帮我创建」不写文件，只是把一句话放进新会话——写文件仍是 Agent 的工具动作。 -->
           <div class="persona-section">自定义</div>
