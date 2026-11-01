@@ -198,7 +198,7 @@ export function uiHtml(cwd: string, themeCss = '', version = ''): string {
         <span class="setctl" id="set-goal"
           ><span class="segbox"><button class="seg" data-v="off">关</button><button class="seg" data-v="on">开</button></span></span>
       </div>
-      <div class="setrow"><div class="settext"><span class="setlabel">权限档</span><span class="setdesc">这是<strong>启动缺省</strong>那一档（<code>DALUO_PROFILE</code>）。会话内可以在 composer 的芯片上切——<strong>用户可双向切</strong>（收紧与放宽都是你的显式决定，下一次请求生效），而模型自己只能申请往高切、要你批准</span></div>
+      <div class="setrow"><div class="settext"><span class="setlabel">权限档</span><span class="setdesc">这是<strong>新会话的启动档位</strong>。会话中可以在输入框上方的芯片里切：收紧或放宽都由你决定，下一次请求生效；模型只能申请提高权限，需要你批准。</span></div>
         <span class="setctl"><b id="set-profile"></b></span>
       </div>
       </div>
@@ -215,7 +215,7 @@ export function uiHtml(cwd: string, themeCss = '', version = ''): string {
               <button class="btn" id="pv-add" title="新增一个提供方">＋ 添加供应商</button>
             </div>
           </div>
-          <div class="setsub">当前进程在用：<b id="pv-running">读取中…</b></div>
+          <div class="setsub">当前实际在用：<b id="pv-running">读取中…</b></div>
           <div class="pvside-note fnote" id="pv-note"></div>
           <div class="pvsplits">
             <div class="pvside">
@@ -235,13 +235,13 @@ export function uiHtml(cwd: string, themeCss = '', version = ''): string {
           <div class="setrow"><span class="setlabel">可用清单</span><span class="setctl"><span id="set-model-catalog" class="fnote"></span></span></div>
           <div class="setrow"><span class="setlabel">配置文件</span>
             <span class="setctl"><code id="set-file"></code><button class="btn" id="set-copy">复制路径</button>
-            <span class="fnote">提供方与密钥存这里（<code>mode 0600</code>）</span></span>
+            <span class="fnote">提供方与密钥存这里（只有你能读）</span></span>
           </div>
         </div>
         <!-- 插件：行由 /plugin-ui 给（spec/plugin-ui.md），没有插件行时如实说 -->
         <div class="setpage" id="setpage-plugins" role="tabpanel" aria-labelledby="setnav-plugins" hidden>
           <div id="plugin-rows" hidden></div>
-          <div class="fnote" id="plugin-empty" hidden>这个装配里没有插件贡献设置行。</div>
+          <div class="fnote" id="plugin-empty" hidden>当前没有插件提供设置项。</div>
         </div>
         <!-- 人格（spec/system-prompt.md 决策 9）：列已安装预设 + 设默认。
              只摆「真的会改行为」的那条：写下新会话的默认人格；--persona 仍按次覆盖。

@@ -2332,8 +2332,8 @@ describe('权限档芯片（对齐清单第 2 项，2026-09-18）', () => {
     // 设置页那行文案**翻面**：原来写「网页里不给改」——现在会话内可以切
     expect(html, '设置页不再说"不给改"').not.toContain('网页里不给改')
     // 标签仍是两字「权限档」（设置面板行标签的判据钉的是这个），限定词进说明里
-    expect(html, '说明里点出这是启动缺省那一档').toContain('<strong>启动缺省</strong>那一档')
-    expect(html, '并指向 composer 的芯片').toContain('会话内可以在 composer 的芯片上切')
+    expect(html, '说明里点出这是新会话的启动档位').toContain('<strong>新会话的启动档位</strong>')
+    expect(html, '并指向输入框上方的芯片').toContain('会话中可以在输入框上方的芯片里切')
   })
 
   it('★ 页脚版本描述：`daluo v<版本>`（宿主注入；缺省不显示——server 包版本不是用户跑的版本）', () => {

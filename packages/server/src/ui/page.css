@@ -722,7 +722,7 @@ select.chip:hover{color:var(--daluo-alias-label-primary)}
 .navcell span{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .setcontent{flex:1;min-width:0;display:flex;flex-direction:column}
 /* 头部：标题在左、按钮在右（逐条对 dsh 设置模态框：header 一行，左侧页标题、右侧「打开配置文件」+ 关闭） */
-.setheader{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:20px 20px 10px 24px;box-sizing:border-box}
+.setheader{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;height:54px;padding:20px 14px 8px 10px;box-sizing:border-box}
 .setheaderacts{display:flex;align-items:center;gap:8px}
 /* 设置页里的输入控件（与文件面板过滤框同一套语言：0.5px l1、6px 圆角、layer-1 底） */
 /* 提供方列表容器（行样式见下面的 .pvsideitem——决策 64 把「一行带按钮」换成了「左栏可选行」） */
