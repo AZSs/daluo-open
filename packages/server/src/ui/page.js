@@ -3637,7 +3637,7 @@
       // 逐条提供方的失败**如实摆在这儿**（dsh 的 warning 行同款）：哪条探不到、原话是什么
       if (g.failure) {
         var w = el('div', 'mmwarn')
-        w.appendChild(el('span', '', g.name + ' 目录取不到：' + g.failure))
+        w.appendChild(el('span', '', g.name + ' 清单取不到：' + g.failure))
         list.appendChild(w)
       }
       var 命中 = (g.models || []).filter(function (m) { return q === '' || m.name.toLowerCase().indexOf(q) >= 0 })
@@ -3741,9 +3741,9 @@
         // **如实回报「在不在目录里」，但不据此拒绝**：false = 目录里没有它（仍已切，下一次请求上游会明确报错）；
         // null = 目录取不到、不知道（**不猜**）。改前这里是 400 硬拒——用户看到的就是「切不了」。
         var 补 = res.j.found === false
-          ? '——目录里没有它：仍已切好，但下一次请求若上游不认会当场报错'
+          ? '——清单里没有它：已切好，但下一次请求若不认会当场报错'
           : res.j.found === null
-            ? '——目录取不到，**没验过**'
+            ? '——清单取不到，无法确认'
             : ''
         note('已切到 ' + (res.j.provider ? (providerName || res.j.provider) + ' / ' : '') + res.j.model +
           '（' + (current ? '本会话' : '作为新会话的默认') + '；下一个请求生效）' + 补 +
@@ -4340,18 +4340,18 @@
       $('pv-running').textContent = (j.runningBaseUrl || '?') + ' · ' + (j.runningModel || '?')
       var env = j.envOverride || []
       var src = env.length > 0
-        ? '当前连接来自环境变量（' + env.join('、') + '）⇒ 网页改动对这几项无效'
+        ? '当前连接来自环境变量（' + env.join('、') + '）——网页上改这几项不生效'
         : (j.providers || []).length === 0
           ? (j.projectDotenv === true ? '当前连接来自项目 .env（用户配置是空的）——在这里存一条提供方，就会盖过它' : '还没有提供方，当前连接来自启动参数或别处')
           : '当前用列表里标着「当前」的那条'
-      $('pv-note').textContent = src + '。优先级：环境变量 > 当前提供方 > 项目 .env；密钥只写不读（只显示配没配 + 尾四位）。'
+      $('pv-note').textContent = src + '。密钥只写不读（显示有没有配、只露尾四位）；同一项两处都设了，环境变量优先。'
       // 选中态：没选就选当前那条（用户打开这一页十有八九是要看它）；列表空了就进新增态
       var 有当前 = (j.providers || []).some(function (p) { return p.id === pvSelectedId })
       var 新增中 = pvDraft !== null && pvDraft.id === undefined
       if (!有当前 && !新增中) pvSelect((j.providers || []).length > 0 ? (j.activeProviderId || j.providers[0].id) : null)
       else { renderProviderList(j); if (pvDraft !== null && pvDraft.id !== undefined) pvSelect(pvDraft.id) }
       loadModelPage() // 清单变了，选择器的可选集也跟着变
-    }).catch(function () { $('pv-note').textContent = '读不到提供方配置：/provider 取不到' })
+    }).catch(function () { $('pv-note').textContent = '读不到提供方配置：服务端没响应' })
   }
   function pvPost(body, okText) {
     return fetch('/provider', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -4484,9 +4484,9 @@
         var total = (j.models || []).length
         // 「其余来自设置」只在**真有**来自设置的补项时才说（两者相等时那句是废话）
         var extra = total > providerCount ? '，另有 ' + (total - providerCount) + ' 个来自设置里的「已知模型」' : ''
-        $('set-model-catalog').textContent = total + ' 个可选（provider 回了 ' + providerCount + ' 个' + extra + '）' +
-          (j.failure ? '——provider 目录取不到：' + j.failure : '')
-      }).catch(function () { $('set-model-catalog').textContent = '取不到模型目录' })
+        $('set-model-catalog').textContent = total + ' 个可选（服务商提供了 ' + providerCount + ' 个' + extra + '）' +
+          (j.failure ? '——服务商清单取不到：' + j.failure : '')
+      }).catch(function () { $('set-model-catalog').textContent = '取不到模型清单' })
   }
   /**
    * 打开设置面板并停在某一页（底部「设置」与顶部动作行的「插件」走**同一条路**——两处各写一份必然漂）。
@@ -4515,7 +4515,7 @@
    * （spec/web-ui.md「不摆假能力」的同一条纪律）。
    */
   $('settings-open-config').onclick = function () {
-    note('设置文件是 <配置目录>/settings.json（Windows 一般是 C:\\Users\\<你>\\.config\\daluo\\settings.json）；用 daluo config set 修改，或编辑后重启 daluo serve。')
+    note('设置文件在 <配置目录>/settings.json（Windows 一般是 C:\\Users\\<你>\\.config\\daluo\\settings.json）；保存后重启服务生效。')
   }
   // 遮罩点击收起（面板自己 stopPropagation 由上面的 mask 承担；这里兜 Esc 之外的点外行为）
   document.addEventListener('click', function (e) {
