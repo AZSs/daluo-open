@@ -321,6 +321,23 @@ tool 循环里末条是 `tool` role，末尾 push 一个 `user` 消息**会被�
   daluo 的块走 **user 侧 + 日志权威 + append-only**（决策 7），**不需要折回**。这条差异单独写进
   下面的「与上游的取舍」表，防后人照抄。
 
+### 9. 人格核心可替换（`coreSystem` / `--persona <file>`，2026-11-01）
+
+前面 1–8 节都在调这份**编程 agent** 的 system；但「人格 Agent」（同一个运行时换一个身份：助手 / 角色 / 陪伴）此前做不了——`assembleSystemPrompt` 恒以 `CORE_SYSTEM`（`你是 daluo（大罗）编程 agent…`）开头，装配方只能往 `extraSystem` 塞会话级指令，它走 user turn 前的动态块、**不是身份**（决策 7 的判据：静态 system 才管身份）。
+
+**决策**：给 system 组装链加一个**整份替换**的 `coreSystem`：
+
+- `assembleSystemPrompt({ coreSystem })` ⇒ `parts[0] = coreSystem ?? CORE_SYSTEM`；环境节与行为模块（todo/subagent/skill…）**照旧追加**——人格管「我是谁」，模块管「这环境里有什么工具」。
+- 透传链：`AgentRunner.run({ coreSystem })` → `StepContext.coreSystem` → `request-step` 组装静态 system。
+- **子运行按同一份继承**（与 `projectDocs` 同款）：`runSubagent` / 验证者 / 团队成员三处子 run 都带父的 `coreSystem`——人格 agent 派的子代理与成员仍是同一个人格，不是退回编程 agent。
+- 入口：`daluo chat --persona <file>` / `daluo run "<prompt>" --persona <file>`。读一次整份文件作为身份；**缺值 / 文件不存在 / 空文件都 fail loud**（`packages/cli/src/persona.ts`）——空人格会让模型收到没有身份的 system 首段，悄悄退回编程 agent 人格比报错更难查。
+
+**为什么替换而非拼接**：拼在 `CORE_SYSTEM` 后面会让模型收到两份身份（"你是编程 agent" + "你是人格助手"），冲突时按位置赌输赢；整份替换才让装配方对身份有单一来源。缺省不传 ⇒ 逐字沿用 `CORE_SYSTEM`（既有行为不变，`prompt.test.ts` 回归）。
+
+**与子代理 `persona` 分工**（`spec/subagent-roles.md`）：那个是**子代理的职责描述**（进 `extraSystem`，与父的 `SUBAGENT_CHILD_PROMPT` 拼接）；本节的 `coreSystem` 是**整个会话的身份**（替换静态 system 首段）。两者可叠加：人格 agent 仍可给子代理派角色。
+
+**边界（如实记）**：`coreSystem` 是**装配期参数**（与 `projectDocs` 同款），不新增会话事件。真发出去的 system 每轮由 `prompt/system` 事件留档（变化时记），但 `--resume` 恢复会话时静态 system 会按**当前装配参数**重算——不重传 `--persona` 就退回 `CORE_SYSTEM`。要让「恢复后零漂移」需把 `coreSystem` 落进装配状态或 `prompt/system` 的独立字段（改事件契约须先改 spec + 测试）；触发条件是出现真实的人格漂移诉求，而不是提前造。
+
 ## 与上游的取舍（最低优先级）
 
 | 上游做法 | daluo | 理由 |

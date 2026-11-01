@@ -21,6 +21,14 @@
 
 ### 核心补全
 
+- [x] **人格核心可替换（人格 Agent）** —— 2026-11-01 落地（`feat/persona-core`，worktree `daluo-persona`）
+  - 动机（动手前）：`assembleSystemPrompt` 恒以 `CORE_SYSTEM`（「你是 daluo（大罗）编程 agent…」）开头，装配方只能塞 `extraSystem`——它走 user turn 前的动态块，**不是身份**（`spec/system-prompt.md` 决策 7 的判据：静态 system 才管身份）⇒ 同一个运行时做不了「助手 / 角色 / 陪伴」人格。
+  - 做了什么：`SystemPromptOpts.coreSystem`（整份替换首段，环境节与行为模块照旧追加）→ `StepContext.coreSystem` → `request-step` 组装；`AgentRunner.run({ coreSystem })` 与三处子运行（subagent / verifier / team peer）按 `projectDocs` 同款继承；CLI `chat` / `run` 的 `--persona <file>`（`packages/cli/src/persona.ts` 的 `readPersona`：缺值 / 文件不存在 / 空文件三种都 fail loud，exit 42）；spec `system-prompt.md` 决策 9。
+  - 判据：`persona-core-system.test.ts` 5 例（组装函数 + 假 fetch 捕获真实请求体 `messages[system]`）+ `persona-e2e.test.ts` 4 例（真子进程 → `mock-llm.mjs` 记录请求体，断言 system 首段 = 人格文本、缺省「编程 agent」身份被替换；缺值/不存在/空文件 exit 42）+ `prompt.test.ts` 37 例回归 + subagent/team-peer/workflow/system-prompt-record/request-invariant 61 例全绿。
+  - **边界**：`coreSystem` 是装配期参数（与 `projectDocs` 同款），**不新增会话事件**——`--resume` 恢复会话时需重传 `--persona`，否则静态 system 首段退回 `CORE_SYSTEM`（已发出去的 `prompt/system` 事件仍在日志里可查，但不会自动回灌）。重估条件：出现「恢复会话人格漂移」真实诉求时，再把 `coreSystem` 落进装配状态或 `prompt/system` 事件的独立字段（改事件契约须先改 spec + 测试）。
+
+- [ ] **人格记忆隔离** —— 2026-11-01 真实冒烟发现：人格会话的 autoExtract 会把「助手以『小罗』persona 运行」写成 user 记忆（`.daluo/memory.jsonl`），后续会话 autoRecall 注入 ⇒ **不带** `--persona` 的会话也演「小罗」（日志 `context/injected` 可复现）。修法：记忆条目带人格签名、召回按当前人格过滤；或人格会话不提取 user 记忆。判据：带人格会话结束后，缺省会话的 `context/injected` 不含人格条目。
+
 - [x] **溢出压缩熔断改优雅停** —— **2026-09-14 用户拍板后落地**（阈值 2 → 3 + 优雅停）。详见上文「溢出压缩熔断改优雅停（阈值 2 → 3）」
   - *（下面三条是**改判前**的评估记录，保留为决策经过；「现状」已不再是现状）*
   - ~~现状~~（改判前）：`session/scheduler/steps/overflow.ts` 经 `maxCompactions=2` 次压缩仍超限 → **throw**，注释写明是有意的：*end 会让 run 无回复静默成功，CLI 拿不到真相*
