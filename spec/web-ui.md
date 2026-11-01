@@ -2529,5 +2529,7 @@ codegen（Hono + OpenAPI + 生成客户端）解决；本仓取**便宜形态**�
 - 左导航：`.setnavtitle`「设置」+ `.setgrouphead`「配置」+ 四项各带内联 SVG 图标（齿轮/卡片/四宫格/人像），当前项浅灰底圆角高亮。
 - 内容区 header：页标题 `#set-title` 在左（随导航切换「通用设置/模型/插件/人格」），「打开配置文件」与关闭按钮在右；页内不再重复标题。
 - 人格页：`.persona-grid` 两列网格；`.persona-card` 圆角 12、模块底色、名字 14/500 + 用户级/项目级 tag + 「当前默认」tag；路径 mono 两行截断；底部「当前生效」文字链。自定义区两张虚线卡（`persona-newcard`）：＋ 新建人格 / 让 Agent 帮我创建。
-- 「打开配置文件」：daluo 网页没有本地「打开文件」能力——如实 note 设置文件路径与改法（`daluo config set` / 编辑后重启 serve），不伪造一个打不开的按钮（与本 spec「不摆假能力」同一条纪律）。
+- 「打开配置文件」：daluo 网页没有本地「打开文件」能力——如实 note 设置文件路径与生效方式（保存后重启服务生效），不伪造一个打不开的按钮（与本 spec「不摆假能力」同一条纪律）。
 - 判据（`packages/server/test/ui.test.ts`）：「★ 设置面板逐字对 dsh」（setnavtitle/setgrouphead/四个 navcell/SVG ≥4/set-title/settings-open-config/`SET_TITLES`）与「★ 人格页是卡片网格」（persona-grid/persona-section/persona-newcard/persona-actions/卡片渲染字符串）。
+
+**文案口径（2026-11-01，同日，`348e6100`）**：页面文案不写**设置键名**（`agent.personaFile`）、**CLI 命令**（`daluo persona install` / `daluo config set`）、**环境变量名**（`DALUO_PROFILE`）、**目录结构**与 mode 值（`mode 0600`）——那些是给维护者看的实现细节，写进界面等于把内部结构外露。用户该看到的只有「做什么、怎么生效、边界在哪」（例：人格页写「人格对**新会话**生效；已经开始的会话不变」，不写键名）。判据：`ui.test.ts` 断言 HTML 不含 `agent.personaFile` / `daluo persona install`；`ui-dsh-metrics.test.ts` / `model-catalog.test.ts` / `session-model.test.ts` 同步断言新话术。
