@@ -404,3 +404,25 @@ headless 通道不说（cli 1 红）。
 **判据自己踩的假绿（记下来）**：第一版 CLI 判据把 `home` 当配置目录传（真实参数是
 `~/.config/daluo` 这一层），于是阳性那条红、**两条阴性对照假绿**——它们写到了 helper 不读的路径上。
 阴性对照假绿比阳性对照红更危险：它什么都不验却很安静。
+
+## 演进（2026-11-01）：`agent.personaFile` —— 默认人格文件（用户级、`--persona` 按次覆盖）
+
+**问题**：`--persona <file>` 要求每个会话重敲路径；没人会为了「一直是小罗」每次都打一遍。
+
+**选择**：用户级设置键 `agent.personaFile`（string），指向一份人格文件；`--persona` 按次覆盖它。
+生效链：`--persona` > 设置 > 无（无 ⇒ 缺省编程 agent 的 `CORE_SYSTEM`）。解析统一收在 CLI 装配层
+`setupSession`（`packages/cli/src/persona.ts` 的 `resolvePersona`），run / chat / tui 三入口同一处读。
+
+**为什么是用户级、且刻意不进 `可项目级键` 白名单**：人格文本整份进 system 首段（`spec/system-prompt.md`
+决策 9），`git clone` 一个仓库不该能改你的 agent 身份。项目级只放压缩预算与外观（既有边界）；
+`agent.personaFile` 写在项目级会被记入「被忽略」并如实告知。
+
+**判据**：`packages/cli/test/persona-e2e.test.ts` 3 例（设置生效 / `--persona` 覆盖 / 设置里的文件不存在
+exit 42，真子进程 + mock LLM 记录请求体）；`persona-command.test.ts` 的 `use`/`clear` 覆盖「写设置 / 删键」
+（真 tmp 目录）；settings 注册表一致性（`schema-install-consistency`）与导出（`schema-export`）回归。
+`userConfigDir` 在 Windows 读 `USERPROFILE` 而非 `HOME`（`packages/core/src/session/user-config.ts`）——
+e2e 隔离 HOME 时必须同时设 `USERPROFILE`，第一版两例因此假绿/假红。
+
+**边界**：设置在**会话装配期**读一次；`--resume` 恢复会话时按当前设置重算静态 system（不重传 `--persona`
+也会用默认人格，而不是退回 `CORE_SYSTEM`）；要「恢复后零漂移」仍需把人格落进装配状态（同 `spec/system-prompt.md`
+决策 9 的边界，改事件契约须先改 spec + 测试）。

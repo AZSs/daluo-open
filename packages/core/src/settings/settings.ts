@@ -18,6 +18,16 @@ import { normalizeHookConfigs, type ExternalHookConfig } from '../hooks/external
 
 export const SETTINGS_VERSION = 1
 
+/**
+ * **默认人格文件**（`--persona` 的常驻默认；`spec/system-prompt.md` 决策 9 + `spec/a4-memory.md` 人格记忆隔离）。
+ *
+ * `--persona <file>` 按次覆盖它；没传 flag 时启动就用这里的文件。**只留用户级、不进项目级白名单**：
+ * 人格文本会整份进 system（`coreSystem`），拉一个仓库不该能改掉你的 agent 身份
+ * （与 `permission.*` / `hooks.*` 同一条「仓库带进来的内容不许替用户做决定」）。
+ * 相对路径按**会话 cwd** 解析——与 `--persona` 同一口径（用户在项目里 `cd` 时相对路径的意义就是那个项目）。
+ */
+export const SETTING_AGENT_PERSONA_FILE = 'agent.personaFile'
+
 /** 当前活动工作区根（用户「选了哪个项目」的持久化）。 */
 export const SETTING_ACTIVE_WORKSPACE_ROOT = 'workspace.activeRoot'
 /** 新会话的起点模型（spec/session-model.md 决策 5；显式切换时一并更新）。 */

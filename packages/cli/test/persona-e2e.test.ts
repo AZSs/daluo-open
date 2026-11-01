@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -62,12 +62,15 @@ interface Captured {
   stderr: string
 }
 
-/** 真起一次 `daluo <args…>`。env 白名单（别把本机的 DALUO_* 掺进来）+ 隔离 HOME。 */
+/** 真起一次 `daluo <args…>`。env 白名单（别把本机的 DALUO_* 掺进来）+ 隔离 HOME。
+ *
+ * Windows 上 `os.homedir()` 读 `USERPROFILE` 而不是 `HOME`——两个都指到隔离目录，
+ * 否则「用户级设置」会读**真实**的 `~/.config/daluo/settings.json`（默认人格测试会因此静默失效）。 */
 function runCliCapture(cwd: string, home: string, args: string[], extraEnv: Record<string, string> = {}): Captured {
   const r = spawnSync(process.execPath, [CLI, ...args], {
     cwd,
     encoding: 'utf8',
-    env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, ...extraEnv },
+    env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, USERPROFILE: home, ...extraEnv },
     timeout: 60_000,
   })
   return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' }
@@ -137,5 +140,87 @@ describe('--persona <file>：真子进程把文件读成 system 首段', () => {
     })
     expect(r.status).toBe(42)
     expect(r.stderr).toContain('--persona 文件为空')
+  })
+})
+
+/**
+ * **默认人格文件**（`spec/settings.md` 演进「默认人格文件」+ `spec/system-prompt.md` 决策 9）：
+ * 装法是「设置里配 `agent.personaFile`，`--persona` 按次覆盖」。这里钉住三件 users 能感知的事：
+ * ①不传 flag 也生效；②flag 覆盖设置；③设置的路径坏了同样 fail loud（不静默退回缺省身份）。
+ */
+describe('默认人格文件（settings `agent.personaFile`）：不传 --persona 也生效，--persona 覆盖', () => {
+  async function writeSettings(home: string, values: Record<string, unknown>): Promise<void> {
+    const dir = join(home, '.config', 'daluo')
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'settings.json'), JSON.stringify({ version: 1, values }), 'utf8')
+  }
+
+  function firstRequest(recordFile: string): Promise<{ body: { messages: Array<{ role: string; content: string }> } }> {
+    return readFile(recordFile, 'utf8').then((text) => JSON.parse(text.trim().split('\n')[0]!) as {
+      body: { messages: Array<{ role: string; content: string }> }
+    })
+  }
+
+  it('★ 设置里配 agent.personaFile：run 不带 --persona，system 首段 = 该人格文件', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const personaFile = join(cwd, 'robot.md')
+    await writeFile(personaFile, `${PERSONA}\n`, 'utf8')
+    await writeSettings(home, { 'agent.personaFile': personaFile })
+    const recordFile = join(cwd, 'requests.jsonl')
+    const mock = await startMockLlm(recordFile)
+    try {
+      const r = runCliCapture(cwd, home, ['run', '你好', '--trust'], {
+        DALUO_LLM_BASE_URL: `http://127.0.0.1:${mock.port}/v1`,
+        DALUO_LLM_API_KEY: 'x',
+        DALUO_LLM_MODEL: 'm',
+      })
+      expect(r.status, `run 应 exit 0；stderr=${r.stderr}`).toBe(0)
+      const first = await firstRequest(recordFile)
+      const system = first.body.messages.find((m) => m.role === 'system')
+      expect(system?.content.startsWith(PERSONA), `system 首段应是设置里的人格，实得开头：${system?.content.slice(0, 120)}`).toBe(true)
+      expect(system?.content).not.toContain('你是 daluo（大罗）编程 agent')
+    } finally {
+      await mock.close()
+    }
+  })
+
+  it('★ --persona 覆盖设置里的默认人格', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const 默认 = join(cwd, 'default.md')
+    await writeFile(默认, '你是默认人格，回答要长。\n', 'utf8')
+    const 覆盖 = join(cwd, 'override.md')
+    await writeFile(覆盖, '你是覆盖人格，回答极短。\n', 'utf8')
+    await writeSettings(home, { 'agent.personaFile': 默认 })
+    const recordFile = join(cwd, 'requests.jsonl')
+    const mock = await startMockLlm(recordFile)
+    try {
+      const r = runCliCapture(cwd, home, ['run', '你好', '--trust', '--persona', 覆盖], {
+        DALUO_LLM_BASE_URL: `http://127.0.0.1:${mock.port}/v1`,
+        DALUO_LLM_API_KEY: 'x',
+        DALUO_LLM_MODEL: 'm',
+      })
+      expect(r.status, `run 应 exit 0；stderr=${r.stderr}`).toBe(0)
+      const first = await firstRequest(recordFile)
+      const system = first.body.messages.find((m) => m.role === 'system')
+      expect(system?.content.startsWith('你是覆盖人格')).toBe(true)
+      expect(system?.content).not.toContain('你是默认人格')
+    } finally {
+      await mock.close()
+    }
+  })
+
+  it('设置里的默认人格文件不存在 ⇒ 输入错误 42（不静默退回编程 agent）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    await writeSettings(home, { 'agent.personaFile': join(cwd, 'no-such.md') })
+    const r = runCliCapture(cwd, home, ['run', '你好', '--trust'], {
+      DALUO_LLM_BASE_URL: 'http://127.0.0.1:1/v1',
+      DALUO_LLM_API_KEY: 'x',
+      DALUO_LLM_MODEL: 'm',
+    })
+    expect(r.status).toBe(42)
+    expect(r.stderr).toContain('--persona 文件不存在')
   })
 })

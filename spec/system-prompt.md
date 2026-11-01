@@ -332,6 +332,14 @@ tool 循环里末条是 `tool` role，末尾 push 一个 `user` 消息**会被�
 - **子运行按同一份继承**（与 `projectDocs` 同款）：`runSubagent` / 验证者 / 团队成员三处子 run 都带父的 `coreSystem`——人格 agent 派的子代理与成员仍是同一个人格，不是退回编程 agent。
 - 入口：`daluo chat --persona <file>` / `daluo run "<prompt>" --persona <file>`。读一次整份文件作为身份；**缺值 / 文件不存在 / 空文件都 fail loud**（`packages/cli/src/persona.ts`）——空人格会让模型收到没有身份的 system 首段，悄悄退回编程 agent 人格比报错更难查。
 
+**入口的常驻缺省：设置 `agent.personaFile`（2026-11-01）**。`--persona` 要求每次重敲路径；常驻方案是设置里一个用户级键：`agent.personaFile` 指向一份人格文件，`--persona <file>` 按次覆盖它。优先级：`--persona` > 设置 > 无（无 ⇒ `CORE_SYSTEM`）。解析统一收在 CLI 装配层 `setupSession`（`packages/cli/src/cli-shared.ts` 的 `resolvePersona`），run / chat / tui 三入口**同一处**读——不各读一遍、也不各算一个 `personaId`（身份文本与记忆归属必须同源，见 `spec/a4-memory.md` 人格记忆隔离）。**刻意不进项目级白名单**（`spec/settings.md`：项目级只放压缩预算与外观）：人格文本整份进 system，`git clone` 一个仓库不该能改你的 agent 身份。
+
+**人格预设管理（`daluo persona`，2026-11-01）**：人格从「一个路径」变成可枚举、可安装、可切换的对象。目录约定：
+- 用户级 `<configHome>/personas/*.md`（跨项目可用；`install` 缺省装这里）
+- 项目级 `<cwd>/.daluo/personas/*.md`（跟仓库走、团队共享；`install --project` 装这里）
+- 同名时用户级胜出（与设置「用户级覆盖项目级」的既有优先级一致）
+子命令：`list`（列预设 + 当前默认）/ `install <文件> [--project] [--force]`（空文件、重名不同内容 fail loud）/ `remove <id> [--project]`（删默认指向的人格时提醒先 `clear`）/ `use <id>`（写设置 `agent.personaFile`，写前校验文件可读）/ `clear`（删键，回到缺省编程 agent）/ `show <id>`。**不联网**：远程人格分发（URL / 市场）未做——需先定来源信任、校验与未安装时的降级，触发条件 = 真实分发诉求，不提前铺空壳。
+
 **为什么替换而非拼接**：拼在 `CORE_SYSTEM` 后面会让模型收到两份身份（"你是编程 agent" + "你是人格助手"），冲突时按位置赌输赢；整份替换才让装配方对身份有单一来源。缺省不传 ⇒ 逐字沿用 `CORE_SYSTEM`（既有行为不变，`prompt.test.ts` 回归）。
 
 **与子代理 `persona` 分工**（`spec/subagent-roles.md`）：那个是**子代理的职责描述**（进 `extraSystem`，与父的 `SUBAGENT_CHILD_PROMPT` 拼接）；本节的 `coreSystem` 是**整个会话的身份**（替换静态 system 首段）。两者可叠加：人格 agent 仍可给子代理派角色。

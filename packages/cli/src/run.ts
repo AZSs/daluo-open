@@ -9,7 +9,6 @@
  * 用法：daluo run "<prompt>"  /  daluo chat [--resume <log>]  /  daluo ls  /  daluo mcp
  */
 import { existsSync } from 'node:fs'
-import { basename } from 'node:path'
 import { AgentRunner } from '@daluo/core'
 import type { SessionEvent } from '@daluo/core'
 // 事件行的编码器（`stream-json`）：`serializeEvent` 就是会话日志落盘那一个 ⇒ 流与日志逐字相同。
@@ -17,7 +16,6 @@ import type { SessionEvent } from '@daluo/core'
 import { EventLog, globalSettingsFile, interruptedCallsReport, maybeAutoTitle, serializeEvent } from '@daluo/core/internal'
 import { sessionsDirOf, sessionIndexFileOf, toolResultsDirOf, setupSession, createConfirmChannel, 设置错位出声 } from './cli-shared.ts'
 import { parseCliArgs, missingValueError, resolveResumeTarget, VALUE_OPTIONS } from './args.ts'
-import { readPersona } from './persona.ts'
 import { buildErrorPayload, buildResultPayload, isStructuredFormat, ndjsonLine, parseOutputFormat, type OutputFormat } from './output.ts'
 import { installStdoutGuard } from './stdout-guard.ts'
 import { DEBUG_PREFIX, debugLine, enableSlowProbe } from './debug-channel.ts'
@@ -177,6 +175,20 @@ async function main() {
     return
   }
 
+  // `daluo persona`：人格预设管理（list / install / remove / use / clear / show）——
+  // spec/system-prompt.md 人格节 + spec/settings.md `agent.personaFile`。**本地状态管理、
+  // 不需要 LLM 凭证**，与 session/gc 同档，故在凭证引导之前。
+  if (command === 'persona') {
+    const { runPersonaCommand } = await import('./persona.ts')
+    const code = await runPersonaCommand(args.slice(1), {
+      cwd: process.cwd(),
+      out: (line) => process.stdout.write(`${line}\n`),
+      err: (line) => process.stderr.write(`${line}\n`),
+    })
+    if (code !== 0) process.exit(code)
+    return
+  }
+
   // `daluo mcp`：把工具面作为 MCP server 暴露（能力差距审计 B2）。**不需要 LLM 凭证**
   // （工具服务，不是 agent 会话）——故同样放在 LLM 引导之前。
   if (command === 'mcp') {
@@ -270,6 +282,7 @@ async function main() {
         '      daluo serve [port]          起本机 HTTP 服务（只绑 loopback；启动行给浏览器链接）\n' +
         '      daluo auth [ls|grant|revoke|clear] [--global|--project <路径>|--env <名字>]   授权总览与逐项撤销（S-01；无需凭证）\n' +
         '      daluo memory [ls|revoke|grant] [--global|--project <路径>]   记忆授权（`daluo auth` 的兼容入口；无需凭证）\n' +
+        '      daluo persona [list|install <文件>|remove <id>|use <id>|clear|show <id>]   人格预设管理（无需凭证）\n' +
         '      daluo config                配置 LLM 凭证（写入用户级配置）\n' +
         '\n选项: --trust                    信任当前目录（跳过确认，CI 用）',
         '\n环境: DALUO_PROFILE=read-only|workspace|danger-full   权限档（缺省 danger-full）',
@@ -309,14 +322,12 @@ async function main() {
   // 必须放在 setupSession 之前：否则会话已装配，「静默开新会话」事实上已发生。
   const resumeMissing = missingValueError(parsed, 'resume')
   if (resumeMissing !== undefined) throw new CliUsageError(resumeMissing)
-  // 人格入口（`--persona <file>`，spec/system-prompt.md 人格节）：整份身份替换缺省「你是编程 agent」。
-  // 放在 setupSession 之前：装配前就把文件读好，文件问题不许等到「会话已建好」才报。
+  // 人格入口（`--persona <file>`，spec/system-prompt.md 决策 9）：缺值 fail loud；
+  // 文件读取与「设置里的默认人格」在 setupSession 里解析（那里同时管记忆归属签名，入口不各读一遍）。
+  // 放在 setupSession 之前：缺值不许等到「会话已建好」才报。
   const personaMissing = missingValueError(parsed, 'persona')
   if (personaMissing !== undefined) throw new CliUsageError(personaMissing)
   const personaFile = parsed.options.get('persona')
-  const coreSystem = personaFile === undefined ? undefined : readPersona(personaFile, process.cwd())
-  // 人格标识（记忆归属，spec/a4-memory.md 人格记忆隔离）：与 --persona 文件同源——basename 去扩展名。
-  const personaId = personaFile === undefined ? undefined : basename(personaFile).replace(/\.md$/i, '')
   const resumeRaw = parsed.options.get('resume')
   // 跨 worktree / 跨项目寻址（G3-20）：本地优先，别处找到就**直接续**或给 cd 指路（提示走 stderr）。
   const resolved = resumeRaw ? await resolveResumeAcrossWorktrees(resumeRaw, process.cwd()) : undefined
@@ -335,7 +346,7 @@ async function main() {
     sessionId: `s-${Date.now()}`,
     // 确认通道：有 tty 才可用（CI/管道 → undefined，保持 fail-safe deny 语义）
     confirm: createConfirmChannel({ isTTY: Boolean(process.stdin.isTTY) }),
-    ...(personaId !== undefined ? { personaId } : {}),
+    ...(personaFile !== undefined ? { personaFile } : {}),
   })
   const { llm, decision, assembly, memory, sessionId } = s
   // 续跑：用既有日志（runner restore 后自动沿用历史 sessionId）；新会话用装配时生成的路径
@@ -412,8 +423,7 @@ async function main() {
       cacheBreakpoints: s.cacheBreakpoints, // 显式缓存断点（缺省关，DALUO_LLM_CACHE_BREAKPOINTS=1 开）
       // 项目规范（AGENTS.md / CLAUDE.md）：会话建立时已读好，进静态 system（spec/system-prompt.md 决策 6）
       ...(s.projectDocs ? { projectDocs: s.projectDocs } : {}),
-      ...(coreSystem !== undefined ? { coreSystem } : {}), // 人格核心（--persona）：替换缺省编程 agent 身份
-      ...(personaId !== undefined ? { personaId } : {}), // 记忆归属（人格记忆隔离）：同一个 --persona 文件
+      ...(s.persona !== undefined ? { coreSystem: s.persona.text, personaId: s.persona.id } : {}), // 人格核心 + 记忆归属（--persona 或设置默认人格）
       autoRecall: { store: memory.projects, limit: 5, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, // 自动相关记忆注入（动态 context，项目 scope）
       autoExtract: { store: memory.projects, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, // 自动记忆提取（run 结束后 LLM 提取四类，spec/a4-memory.md Phase 4/5）
       env: { cwd: process.cwd() }, // date 由 runner 自动锚定会话起点
