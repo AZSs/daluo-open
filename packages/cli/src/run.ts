@@ -27,6 +27,46 @@ import { CliUsageError, classifyCliError, exitCodeForStopReason } from './errors
 import { EXIT } from './exit-codes.ts'
 import { cliVersion } from './version.ts'
 
+/**
+ * 用法文本（`daluo --help` / 无参数 / 未知命令共用）。
+ *
+ * 为什么抽成函数：以前只有「报错时打一遍」这一条路，于是 `daluo --help` 落成未知命令 exit 42——
+ * 显式求助被当成出错（`daluo --help | less` 直接断在 42）。同一份文本两处引用，不抄第二份。
+ */
+function 用法(): string {
+  return (
+    '用法: daluo <命令>\n' +
+    '      daluo run "<prompt>" [--resume <会话文件>] [--stream] [--plan|--no-plan]\n' +
+    '                                 [--debug]  把模型 / token / 缓存断裂等诊断逐行写 stderr（缺省关）\n' +
+    '                                 [--output-format text|json|stream-json]  stdout 编码（缺省 text）\n' +
+    '                                 --plan: 只要计划（只读探索→提交计划即收尾，不改码）\n' +
+    '                                 --no-plan: 本次不自动进计划模式（缺省 auto：改动型+大工作区才进）\n' +
+    '      daluo chat [--resume <会话文件>] [--no-stream] [--debug]\n' +
+    '      daluo tui ["<prompt>"]\n' +
+    '      daluo ls [--archived]        列历史会话（--archived 连归档的一起列）\n' +
+    '      daluo usage [<会话文件>]      会话 token 用量（缺省列当前目录全部会话）\n' +
+    '      daluo log [<会话文件>] [--lines <N>|--export|--repairs]   会话日志尾部检视 / 原样导出字节 / 修复账（无需凭证）\n      daluo doctor                 环境健康检查 + 日志落点（只读、无参数；无需凭证）\n' +
+    '      daluo ports [--json|--set-baseline]   本机监听端口 + 哪些属于本工作区（只读；无需凭证）\n' +
+    '      daluo tools [--json]         工具目录（真实装配面导出；只读；无需凭证）\n' +
+    '      daluo session <rename|fork|summarize|revert|import|archive|unarchive>  会话生命周期（无需凭证）\n' +
+    '      daluo rewind [ls|to <hash>]                     文件快照列表 / 回退（无需凭证）\n' +
+    '      daluo worktree [ls|create|reset|remove <name>]  并行隔离的工作树（无需凭证；建在 .daluo/worktrees/）\n' +
+    '      daluo gc [--apply]                              回收 .daluo/ 里的派生物（**缺省只看不动**）\n' +
+    '      daluo workspace <add|ls|rename|move|remove>   工作区注册表（无需凭证）\n' +
+    '      daluo queue <add|ls|rm|steer>                 输入队列（无需凭证）\n' +
+    '      daluo mcp [--all-tools]     作为 MCP server 暴露工具面（stdio；缺省只读收窄）\n' +
+    '      daluo serve [port]          起本机 HTTP 服务（只绑 loopback；启动行给浏览器链接）\n' +
+    '      daluo auth [ls|grant|revoke|clear] [--global|--project <路径>|--env <名字>]   授权总览与逐项撤销（S-01；无需凭证）\n' +
+    '      daluo memory [ls|revoke|grant] [--global|--project <路径>]   记忆授权（`daluo auth` 的兼容入口；无需凭证）\n' +
+    '      daluo config                配置 LLM 凭证（写入用户级配置）\n' +
+    '      daluo --version             打印版本号（--version / -V；无需凭证）\n' +
+    '\n选项: --trust                    信任当前目录（跳过确认，CI 用） ' +
+    '\n环境: DALUO_PROFILE=read-only|workspace|danger-full   权限档（缺省 danger-full） ' +
+    '\n      DALUO_DANGER=1             危险模式：不挂 Guardian 审查 + 权限档固定 danger-full ' +
+    '\n                                 （policy 硬墙与工具校验仍在；开启时启动行会明说）'
+  )
+}
+
 async function main() {
   const args = process.argv.slice(2)
   const command = args[0]
@@ -37,6 +77,13 @@ async function main() {
   // 版本号的单一来源是 `version.ts`（mcp serverInfo / TUI 落款共用），这里不另读 package.json。
   if ((command === '--version' || command === '-V') && args.length === 1) {
     console.log(`daluo ${cliVersion()}`)
+    return
+  }
+
+  // `--help` / `-h`：**显式求助**不是错误——打到 stdout、exit 0（与「未知命令打 stderr + 42」分开）。
+  // 不做这件事时 `daluo --help` 是「未知命令 --help」exit 42，`daluo --help | less` 会直接断。
+  if ((command === '--help' || command === '-h') && args.length === 1) {
+    console.log(用法())
     return
   }
 
@@ -254,37 +301,7 @@ async function main() {
   const parsed = parseCliArgs(args, { valueOptions: [...VALUE_OPTIONS, 'output-format'] })
   const prompt = parsed.positional[0]
   if (command !== 'run' || !prompt) {
-    console.error(
-      '用法: daluo <命令>\n' +
-        '      daluo run "<prompt>" [--resume <会话文件>] [--stream] [--plan|--no-plan]\n' +
-        '                                 [--debug]  把模型 / token / 缓存断裂等诊断逐行写 stderr（缺省关）\n' +
-        '                                 [--output-format text|json|stream-json]  stdout 编码（缺省 text）\n' +
-        '                                 --plan: 只要计划（只读探索→提交计划即收尾，不改码）\n' +
-        '                                 --no-plan: 本次不自动进计划模式（缺省 auto：改动型+大工作区才进）\n' +
-        '      daluo chat [--resume <会话文件>] [--no-stream] [--debug]\n' +
-        '      daluo tui ["<prompt>"]\n' +
-        '      daluo ls [--archived]        列历史会话（--archived 连归档的一起列）\n' +
-        '      daluo usage [<会话文件>]      会话 token 用量（缺省列当前目录全部会话）\n' +
-        '      daluo log [<会话文件>] [--lines <N>|--export|--repairs]   会话日志尾部检视 / 原样导出字节 / 修复账（无需凭证）\n      daluo doctor                 环境健康检查 + 日志落点（只读、无参数；无需凭证）\n' +
-        '      daluo ports [--json|--set-baseline]   本机监听端口 + 哪些属于本工作区（只读；无需凭证）\n' +
-        '      daluo tools [--json]         工具目录（真实装配面导出；只读；无需凭证）\n' +
-        '      daluo session <rename|fork|summarize|revert|import|archive|unarchive>  会话生命周期（无需凭证）\n' +
-        '      daluo rewind [ls|to <hash>]                     文件快照列表 / 回退（无需凭证）\n' +
-        '      daluo worktree [ls|create|reset|remove <name>]  并行隔离的工作树（无需凭证；建在 .daluo/worktrees/）\n' +
-        '      daluo gc [--apply]                              回收 .daluo/ 里的派生物（**缺省只看不动**）\n' +
-        '      daluo workspace <add|ls|rename|move|remove>   工作区注册表（无需凭证）\n' +
-        '      daluo queue <add|ls|rm|steer>                 输入队列（无需凭证）\n' +
-        '      daluo mcp [--all-tools]     作为 MCP server 暴露工具面（stdio；缺省只读收窄）\n' +
-        '      daluo serve [port]          起本机 HTTP 服务（只绑 loopback；启动行给浏览器链接）\n' +
-        '      daluo auth [ls|grant|revoke|clear] [--global|--project <路径>|--env <名字>]   授权总览与逐项撤销（S-01；无需凭证）\n' +
-        '      daluo memory [ls|revoke|grant] [--global|--project <路径>]   记忆授权（`daluo auth` 的兼容入口；无需凭证）\n' +
-        '      daluo config                配置 LLM 凭证（写入用户级配置）\n' +
-        '      daluo --version             打印版本号（--version / -V；无需凭证）\n' +
-        '\n选项: --trust                    信任当前目录（跳过确认，CI 用）',
-        '\n环境: DALUO_PROFILE=read-only|workspace|danger-full   权限档（缺省 danger-full）',
-        '\n      DALUO_DANGER=1             危险模式：不挂 Guardian 审查 + 权限档固定 danger-full',
-        '\n                                 （policy 硬墙与工具校验仍在；开启时启动行会明说）',
-    )
+    console.error(用法())
     // 帮助已经打在 stderr；再抛一句**短**说明，让顶层 catch 统一走 usage 档
     // （`spec/cli-structured-output.md` §6：结构化档下所有失败都要有一行可判别错误）。
     throw new CliUsageError(command !== 'run' ? `未知命令 ${command}（用法见上方）` : '缺少 prompt（用法见上方）')
