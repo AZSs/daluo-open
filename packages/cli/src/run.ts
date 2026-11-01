@@ -25,10 +25,20 @@ import { InterruptController } from './interrupt.ts'
 import { listSessions, printSessions } from './ls.ts'
 import { CliUsageError, classifyCliError, exitCodeForStopReason } from './errors.ts'
 import { EXIT } from './exit-codes.ts'
+import { cliVersion } from './version.ts'
 
 async function main() {
   const args = process.argv.slice(2)
   const command = args[0]
+
+  // `--version` / `-V`（spec/b1-cli.md §3 演进）：报版本号后退出。
+  // 放在凭证引导之前——与 ls/usage/doctor 同族：**只读、无参数、不碰配置**，
+  // 装完就能验「装的是哪个版本」（此前只认子命令，`daluo --version` 报未知命令 exit 42）。
+  // 版本号的单一来源是 `version.ts`（mcp serverInfo / TUI 落款共用），这里不另读 package.json。
+  if ((command === '--version' || command === '-V') && args.length === 1) {
+    console.log(`daluo ${cliVersion()}`)
+    return
+  }
 
   // 不需要 LLM 凭证的命令——先放行，不触发首次引导
   if (command === 'ls') {
@@ -269,6 +279,7 @@ async function main() {
         '      daluo auth [ls|grant|revoke|clear] [--global|--project <路径>|--env <名字>]   授权总览与逐项撤销（S-01；无需凭证）\n' +
         '      daluo memory [ls|revoke|grant] [--global|--project <路径>]   记忆授权（`daluo auth` 的兼容入口；无需凭证）\n' +
         '      daluo config                配置 LLM 凭证（写入用户级配置）\n' +
+        '      daluo --version             打印版本号（--version / -V；无需凭证）\n' +
         '\n选项: --trust                    信任当前目录（跳过确认，CI 用）',
         '\n环境: DALUO_PROFILE=read-only|workspace|danger-full   权限档（缺省 danger-full）',
         '\n      DALUO_DANGER=1             危险模式：不挂 Guardian 审查 + 权限档固定 danger-full',
