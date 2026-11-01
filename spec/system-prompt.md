@@ -342,7 +342,7 @@ tool 循环里末条是 `tool` role，末尾 push 一个 `user` 消息**会被�
 
 **远程分发（`install <https://…>` / `update <id>`，2026-11-01）**：装的是**下载到本地的人格文件副本**，不是「运行时按 URL 现拉」——运行期零网络依赖（拉取失败不会让某个会话静默少一块身份）。规则：只认 `http(s)`（`ftp://`/`file://` 明确拒，报「只接受 http(s)」）；单文件 ≤ 256KB；15s 超时；非 2xx / 空正文 / 超限 fail loud；id 取 URL 末段（去 `.md`，空则 `persona`）。来源记录 `<人格目录>/<id>.source.json`（`{ url, sha256, installedAt }`）：`update <id>` 按来源重拉并覆盖（内容未变则原样保留并如实说「内容未变」）；`list` 对带来源的条目标「远程」。**未做**：人格市场 / 中心化目录（索引、评分、签名校验）——那要先定信任模型，触发条件 = 真实市场诉求。
 
-**Web 设置里的人格页（2026-11-01）**：`GET /settings` 随 `values` 回 `personaFile`（当前默认）与 `personas`（`{ id, file, scope, current }`，`current` 按**真实路径**比对——同一个 id 可能用户级/项目级都有）；`POST /settings { personaFile }` 设默认（字符串先按真实路径校验可读，坏路径 400；`null` 清空）。页面上如实写「新会话生效」：写的是设置，不假装改当前会话已发出的 system。
+**Web 设置里的人格页（2026-11-01）**：`GET /settings` 随 `values` 回 `personaFile`（当前默认）与 `personas`（`{ id, file, scope, current }`，`current` 按**真实路径**比对——同一个 id 可能用户级/项目级都有）；`POST /settings { personaFile }` 设默认（字符串先按真实路径校验可读，坏路径 400；`null` 清空）。页面上如实写「新会话生效」：写的是设置，不假装改当前会话已发出的 system。同页可**新建**人格（`POST /personas`，校验与 CLI 同源、写同一目录约定；模板只在页面里），另有一个「让 Agent 帮我创建」入口——它不写文件，只把一句话放进新会话，由 agent 自己用 `daluo persona` 收尾（原则：让 agent 学会用 daluo 自己，不在模板里开第二份 API 文档）。行内编辑已有预设本期没做。
 
 **为什么替换而非拼接**：拼在 `CORE_SYSTEM` 后面会让模型收到两份身份（"你是编程 agent" + "你是人格助手"），冲突时按位置赌输赢；整份替换才让装配方对身份有单一来源。缺省不传 ⇒ 逐字沿用 `CORE_SYSTEM`（既有行为不变，`prompt.test.ts` 回归）。
 

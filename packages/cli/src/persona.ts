@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import {
+  MAX_PERSONA_BYTES,
   PersonaError,
   globalSettingsFile,
   listPersonaFiles,
@@ -77,9 +78,6 @@ export function resolvePersona(file: string | undefined, cwd: string): ResolvedP
 // 边界是「来源信任、大小上限、来源记录可审计」：装一份人格 = 让外部文本进 system 首段，
 // 所以必须能回答「这份人格从哪来」（`<id>.source.json`），并且可被 `persona update` 重装。
 // ---------------------------------------------------------------------------
-
-/** 远程人格大小上限：256KB。人格文本会整份进 system 首段，不该有「几兆的人格」。 */
-const MAX_PERSONA_BYTES = 256 * 1024
 
 /** 远程安装的来源记录（`<dir>/<id>.source.json`）：可审计、可 `update`。 */
 export interface PersonaSource {

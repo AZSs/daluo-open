@@ -60,7 +60,7 @@ async function withServer(
   llm: LlmClient,
   cwd: string,
   fn: (af: (path: string, init?: RequestInit) => Promise<Response>, base: string) => Promise<void>,
-  extra: { tools?: readonly Tool[]; maxTurns?: number } = {},
+  extra: { tools?: readonly Tool[]; maxTurns?: number; version?: string } = {},
 ): Promise<void> {
   const server = createDaluoServer({ llm, cwd, ...extra })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
@@ -122,6 +122,21 @@ describe('newLogFile：同毫秒不许撞名', () => {
 })
 
 describe('server HTTP 壳', () => {
+  it('★ 页脚版本：宿主注入的版本进页面；不注入不显示（server 包版本不是用户跑的版本）', async () => {
+    const { llm } = mockLlm(['x'])
+    await withServer(llm, await tempDir(), async (af) => {
+      expect(await (await af('/')).text(), '不注入 ⇒ 空着，不报一个错的数').not.toContain('daluo v')
+    })
+    await withServer(
+      llm,
+      await tempDir(),
+      async (af) => {
+        expect(await (await af('/')).text()).toContain('daluo v9.9.9')
+      },
+      { version: '9.9.9' },
+    )
+  })
+
   it('GET /health → 200 ok', async () => {
     const { llm } = mockLlm(['x'])
     await withServer(llm, await tempDir(), async (af) => {
@@ -435,6 +450,57 @@ describe('server HTTP 壳', () => {
       await post({ personaFile: null })
       expect((await get()).values.personaFile).toBe(null)
       expect((await get()).personas.some((p) => p.current)).toBe(false)
+    })
+    } finally {
+      process.env.HOME = realHome
+      process.env.USERPROFILE = realUserProfile
+    }
+  }, 60_000)
+
+  it('★ /personas 新建人格：页面内造一份（与 CLI 同目录），非法 id / 空正文 / 已存在都拒绝', async () => {
+    // spec/system-prompt.md 决策 9：Web 设置「新建人格」= 写文件，与 CLI `daluo persona install`
+    // 落同一个目录。判据：①用户级写 `<configHome>/personas/<id>.md`，GET /settings 立刻能列出来；
+    // ②项目级写 `<cwd>/.daluo/personas/`；③非法 id（..、大写、空、带空格）、空正文、同名已存在都 400
+    // 且**不落文件 / 不覆盖**；④setDefault 顺带写 `agent.personaFile`（新会话生效）。
+    const dir = await tempDir()
+    const { llm } = mockLlm(['ok'])
+    const realHome = process.env.HOME
+    const realUserProfile = process.env.USERPROFILE
+    const fakeHome = join(dir, 'home')
+    process.env.HOME = fakeHome
+    process.env.USERPROFILE = fakeHome
+    await assertIsolatedHome(fakeHome)
+    try {
+    await withServer(llm, dir, async (af) => {
+      const post = (body: Record<string, unknown>): Promise<Response> =>
+        af('/personas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      const 列 = async (): Promise<{ id: string; file: string; scope: string }[]> =>
+        ((await (await af('/settings')).json()) as { personas: { id: string; file: string; scope: string }[] }).personas
+      // ① 用户级新建
+      const 用户级文件 = join(fakeHome, '.config', 'daluo', 'personas', 'night-owl.md')
+      const 建 = await post({ id: 'night-owl', content: '# 身份\n\n你是夜猫子。\n', scope: 'user' })
+      expect(建.status).toBe(200)
+      const 回 = (await 建.json()) as { id: string; file: string; scope: string }
+      expect(回.file).toBe(用户级文件)
+      expect(await readFile(用户级文件, 'utf8')).toContain('夜猫子')
+      expect((await 列()).map((p) => [p.id, p.scope])).toContainEqual(['night-owl', 'user'])
+      // ② 项目级新建
+      const 项目级文件 = join(dir, '.daluo', 'personas', 'socratic.md')
+      expect((await post({ id: 'socratic', content: '# 身份\n\n你是提问者。\n', scope: 'project' })).status).toBe(200)
+      expect(await readFile(项目级文件, 'utf8')).toContain('提问者')
+      // ③ 拒绝：非法 id / 空正文 / 已存在（新建不覆盖）
+      for (const id of ['../evil', 'A', '', 'has space']) {
+        expect((await post({ id, content: '# 身份\n\nx\n' })).status, `id=${JSON.stringify(id)} 应拒绝`).toBe(400)
+      }
+      expect((await post({ id: 'empty', content: '  \n ' })).status, '空正文').toBe(400)
+      expect((await post({ id: 'night-owl', content: '# 身份\n\n换一份。\n' })).status, '同名已存在 → 400').toBe(400)
+      expect(await readFile(用户级文件, 'utf8'), '原文件不被覆盖').toContain('夜猫子')
+      // ④ setDefault 顺带写默认
+      const 建2 = await post({ id: 'owl2', content: '# 身份\n\n你是猫头鹰。\n', setDefault: true })
+      expect(建2.status).toBe(200)
+      const 设 = (await (await af('/settings')).json()) as { values: { personaFile: string | null }; personas: { id: string; current: boolean }[] }
+      expect(设.values.personaFile).toBe(join(fakeHome, '.config', 'daluo', 'personas', 'owl2.md'))
+      expect(设.personas.find((p) => p.current)?.id).toBe('owl2')
     })
     } finally {
       process.env.HOME = realHome
