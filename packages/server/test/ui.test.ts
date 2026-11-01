@@ -2361,6 +2361,9 @@ describe('权限档芯片（对齐清单第 2 项，2026-09-18）', () => {
     expect(UI_JS).toContain("el('div', 'persona-path', p.file)")
     expect(UI_JS).toContain("el('button', 'persona-link', '设为默认')")
     expect(UI_JS).toContain("el('span', 'persona-link is-on', '当前生效')")
+    // 页面文案是给用户看的：只留「新会话生效」，不暴露设置键名 / CLI 命令（内部机制归文档）
+    expect(html, '不写设置键名').not.toContain('agent.personaFile')
+    expect(html, '不写 CLI 命令').not.toContain('daluo persona install')
   })
 
   it('★ 设置面板逐字对 dsh「设置」模态框：左导航（标题 + 分组 + 图标行）+ 内容区 header 标题', () => {
