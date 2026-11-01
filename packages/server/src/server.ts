@@ -11,10 +11,10 @@
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
-import { createReadStream, existsSync, mkdirSync, readdirSync } from 'node:fs'
+import { createReadStream, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { readFile, stat, writeFile } from 'node:fs/promises'
-import { join, basename, sep } from 'node:path'
+import { join, basename, sep, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 
 import { applicationRoots, launchDetached, launchSpecFor, listApplications } from './open-external.ts'
@@ -109,12 +109,19 @@ import {
   globalSettingsFile,
   goalModeFromEnv,
   globalWorkspaceRegistryFile,
+  listPersonaFiles,
+  MAX_PERSONA_BYTES,
   loadSettings,
+  PersonaError,
+  projectPersonaDir,
+  readPersonaText,
   saveSettings,
   setSetting,
   stringListSetting,
   stringSetting,
+  userPersonaDir,
   SETTING_ACTIVE_WORKSPACE_ROOT,
+  SETTING_AGENT_PERSONA_FILE,
   SETTING_PICKER_ROOTS,
   SETTING_MODEL_DEFAULT,
   SETTING_MODELS_KNOWN,
@@ -190,6 +197,12 @@ export interface DaluoServerOptions {
   llm: LlmClient
   /** 会话落盘目录基准（缺省 process.cwd()——同 CLI 的 .daluo/sessions 约定）。 */
   cwd?: string
+  /**
+   * 页面页脚展示的版本（缺省空串 ⇒ 页脚不显示）。由宿主注入 `cliVersion()`——server 包自己
+   * 的 package.json 版本与用户装的 `daluo` 命令版本不是同一个数（monorepo 里两包各自升），
+   * 页脚要报的是**用户真正在跑的那个**。
+   */
+  version?: string
   /**
    * 用户级配置目录（`<configHome>/config.json` 放着凭证；缺省按 XDG 规则推）。
    * **测试必须注入这个**：不注入时会落到 `$HOME/.config/daluo` = **用户真实的凭证文件**
@@ -1470,7 +1483,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         // 不给 `'self'`/`https:`，所以「从网络取图」这条路依然是堵死的。
         // 主题接缝（spec/web-ui.md 决策 4）：用户 token 覆盖注入在页面自带样式**之后** ⇒ 用户优先
         const theme = themeStyleTag(homedir())
-        return new Response(uiHtml(activeRoot, theme.css), {
+        return new Response(uiHtml(activeRoot, theme.css, opts.version ?? ''), {
           status: 200,
           headers: {
             'content-type': 'text/html; charset=utf-8',
@@ -3585,6 +3598,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         const { url, method } = ctx
         const file = globalSettingsFile(configDir())
         const settings = await loadSettings(file)
+        const personaFile = stringSetting(settings, SETTING_AGENT_PERSONA_FILE) ?? null
         return json(200, {
           file,
           // 启动环境那一档（**缺省档**：会话没有 policy/profile 事件时用它）。
@@ -3598,7 +3612,17 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             processDisplay: normalizeProcessDisplay(settings.values[SETTING_UI_PROCESS_DISPLAY]),
             goalMode: normalizeGoalMode(settings.values[SETTING_UI_GOAL_MODE]),
             modelDefault: stringSetting(settings, SETTING_MODEL_DEFAULT) ?? null,
+            // 人格（spec/system-prompt.md 决策 9）：默认人格文件；null = 缺省编程 agent
+            personaFile,
           },
+          // 已安装的人格预设（用户级 + 项目级；同名用户级胜出）。`current` 按真实路径比对，
+          // 不是按 id——同一个人格可能同时存在于两个目录，路径才是「哪一份」。
+          personas: listPersonaFiles(activeRoot, configDir()).map((e) => ({
+            id: e.id,
+            file: e.file,
+            scope: e.scope,
+            current: personaFile !== null && resolve(activeRoot, personaFile) === resolve(e.file),
+          })),
         }, NOSNIFF)
       },
     },
@@ -3625,7 +3649,26 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         if ('sendWhileBusy' in patch) settings = setSetting(settings, SETTING_UI_SEND_WHILE_BUSY, normalizeSendWhileBusy(patch.sendWhileBusy))
         if ('processDisplay' in patch) settings = setSetting(settings, SETTING_UI_PROCESS_DISPLAY, normalizeProcessDisplay(patch.processDisplay))
         if ('goalMode' in patch) settings = setSetting(settings, SETTING_UI_GOAL_MODE, normalizeGoalMode(patch.goalMode))
+        // 人格（spec/system-prompt.md 决策 9）：null/'' = 回到缺省编程 agent；字符串 = 设默认（先按
+        // 真实可读校验——存一个坏路径会让**下一次启动**失败，且失败点离用户操作很远）。只写**新会话**默认。
+        if ('personaFile' in patch) {
+          const 值 = patch.personaFile
+          if (值 === null || 值 === '') {
+            settings = setSetting(settings, SETTING_AGENT_PERSONA_FILE, undefined)
+          } else if (typeof 值 === 'string') {
+            try {
+              readPersonaText(值, activeRoot)
+            } catch (error) {
+              if (error instanceof PersonaError) return json(400, { error: error.message, code: 'bad-request' })
+              throw error
+            }
+            settings = setSetting(settings, SETTING_AGENT_PERSONA_FILE, 值)
+          } else {
+            return json(400, { error: 'personaFile 必须是人格文件路径或 null', code: 'bad-request' })
+          }
+        }
         await saveSettings(file, settings)
+        const personaFile = stringSetting(settings, SETTING_AGENT_PERSONA_FILE) ?? null
         return json(200, {
           file,
           values: {
@@ -3636,8 +3679,59 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             processDisplay: normalizeProcessDisplay(settings.values[SETTING_UI_PROCESS_DISPLAY]),
             goalMode: normalizeGoalMode(settings.values[SETTING_UI_GOAL_MODE]),
             modelDefault: stringSetting(settings, SETTING_MODEL_DEFAULT) ?? null,
+            personaFile,
           },
+          personas: listPersonaFiles(activeRoot, configDir()).map((e) => ({
+            id: e.id,
+            file: e.file,
+            scope: e.scope,
+            current: personaFile !== null && resolve(activeRoot, personaFile) === resolve(e.file),
+          })),
         }, NOSNIFF)
+      },
+    },
+    {
+      method: 'POST',
+      path: '/personas',
+      // 新建人格预设（spec/system-prompt.md 决策 9，Web 设置「新建人格」）：**写文件**，不是改设置。
+      // 落点是 `<配置目录>/personas/<id>.md` 或 `<项目>/.daluo/personas/<id>.md`——与 CLI
+      // `daluo persona install` 是同一批文件，两条入口不许各存一份。设默认仍走 `POST /settings { personaFile }`。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const raw = await request.text()
+        if (Buffer.byteLength(raw, 'utf8') > ctx.maxBodyBytes) return json(413, { error: `请求体超过 ${ctx.maxBodyBytes} 字节上限（R4：这条路由的上限）` })
+        let body: unknown
+        try { body = JSON.parse(raw) } catch { return json(400, { error: 'body 非 JSON', code: 'bad-request' }) }
+        const patch = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>
+        // **id 就是文件名**：只允许小写字母/数字/点/横线/下划线，且必须以字母或数字开头——
+        // 挡掉 `..` 与路径分隔符；限定小写还顺带挡住 Windows 上 `Xiaoluo.md` / `xiaoluo.md` 的双份。
+        const id = typeof patch.id === 'string' ? patch.id.trim() : ''
+        if (!/^[a-z0-9][a-z0-9._-]{0,40}$/.test(id)) {
+          return json(400, { error: '人格 id 只能用小写字母、数字、点、横线、下划线（开头须是字母或数字，≤41 字符）', code: 'bad-request' })
+        }
+        const content = typeof patch.content === 'string' ? patch.content : ''
+        if (content.trim() === '') return json(400, { error: '人格正文不能为空（空人格会让模型失去身份）', code: 'bad-request' })
+        if (Buffer.byteLength(content, 'utf8') > MAX_PERSONA_BYTES) return json(400, { error: '人格正文超过 256KB 上限（人格文本会整份进 system 首段）', code: 'bad-request' })
+        const scope = patch.scope === 'project' ? 'project' : 'user'
+        const dir = scope === 'project' ? projectPersonaDir(activeRoot) : userPersonaDir(configDir())
+        const file = join(dir, `${id}.md`)
+        // **已存在不覆盖**：页面「新建」是造一个新的。覆盖有另一条明确入口（`persona install --force` /
+        // `update`）——静默覆盖会把用户没备份的旧人格冲掉。
+        if (existsSync(file)) return json(400, { error: `人格 ${id} 已存在：${file}（换个名字，或先删掉它再建）`, code: 'bad-request' })
+        try {
+          mkdirSync(dir, { recursive: true })
+          writeFileSync(file, content, 'utf8')
+        } catch (error) {
+          return json(500, { error: `写人格文件失败：${error instanceof Error ? error.message : String(error)}` })
+        }
+        // 「立即设为默认」是**同一个操作的后半段**：写好文件再写设置；设置写失败时文件已经在了，
+        // 如实报错（不回滚——文件本身是有效的，用户可以在列表里手动设默认）。
+        if (patch.setDefault === true) {
+          const 设置文件 = globalSettingsFile(configDir())
+          const 设置 = await loadSettings(设置文件)
+          await saveSettings(设置文件, setSetting(设置, SETTING_AGENT_PERSONA_FILE, file))
+        }
+        return json(200, { id, file, scope })
       },
     },
     {

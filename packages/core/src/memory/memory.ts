@@ -115,6 +115,12 @@ const MemoryWriteSchema = z.object({
   invalidatedReason: z.enum(['resolved', 'forgotten']).optional(),
   /** 来源（G4-19）：可选 ⇒ 既有事件零迁移；**写入 API 必填**（闸在 `remember` 里）。 */
   origin: MemoryOriginSchema.optional(),
+  /**
+   * **人格归属**（可选，人格记忆隔离）：写这条记忆时是哪个「人格」（`--persona` 的 id）。
+   * 缺省 = 公共记忆（缺省编程 agent 与所有人格都能召回）；有值 ⇒ 只有该人格（以及缺省视图）会召回。
+   * 为什么用可选字段：旧日志零迁移——缺字段即「公共记忆」。
+   */
+  persona: z.string().min(1).optional(),
 })
 
 /**
@@ -158,6 +164,11 @@ export interface MemoryFact {
   /** 这条事实当前是**依据什么**留下的（G4-19；旧日志无此字段 ⇒ undefined，不编一个出来）。 */
   origin?: MemoryOrigin
   /**
+   * **人格归属**（人格记忆隔离）：写入时的人格 id；缺省 = 公共记忆。
+   * 召回侧的判据在 `personaVisible`——人格会话只能看到「公共 + 自己」，缺省会话只看公共。
+   */
+  persona?: string
+  /**
    * 同 key 上**被本来源取代/并存**的其它来源（人话列表）。
    * 为什么记：`invalidate-don't-delete` 只解决了「删没删」，没解决「同一 key 被两个来源各写了一遍」——
    * 静默覆盖会让「谁说的」消失，而冲突本身是**该被看见**的信号（召回时提示）。
@@ -170,6 +181,29 @@ export interface MemoryFact {
    * 日志里当然查得到（invalidate + write 两条事件都在），但投影侧不该比日志更少见——这是**审计面**的补口。
    */
   revivedFrom?: { invalidatedAt?: number; invalidatedReason?: MemoryInvalidationReason; writeSeq: number }
+}
+
+/**
+ * **人格记忆隔离**的可见性口径（唯一判据；recall / recallRanked / autoRecall / 记忆工具共用）：
+ *
+ * - `filter === undefined`：不过滤（管理视图 / 等价测试——**缺省行为零回归**）。
+ * - `filter === {}`（persona undefined）：当前是**缺省会话**（无 `--persona`）——只可见**公共记忆**，
+ *   看不到任何人格记忆（否则「小罗」的记忆会串进缺省编程 agent）。
+ * - `filter === { persona: 'x' }`：当前是人格会话——可见**公共记忆 + 人格 'x' 自己的记忆**；
+ *   其他人格的记忆**不可见**。
+ */
+export interface PersonaFilter {
+  /** 当前人格 id；undefined = 缺省（非人格）会话。 */
+  persona?: string
+}
+
+/** 一条记忆对当前人格视图是否可见（口径见 `PersonaFilter`）。 */
+export function personaVisible(
+  fact: Pick<MemoryFact, 'persona'>,
+  filter: PersonaFilter | undefined,
+): boolean {
+  if (filter === undefined) return true
+  return fact.persona === undefined || fact.persona === filter.persona
 }
 
 /** 该写入的「语义时间」：显式 `validFrom` 优先（回填场景），否则用落盘时刻。 */
@@ -248,6 +282,7 @@ export function foldMemoryEvent(state: MemoryState, event: MemoryEventType): Mem
           invalidatedAt: event.invalidatedAt,
           invalidatedReason: event.invalidatedReason,
           origin: event.origin,
+          persona: event.persona,
         }
         const 现有 = state.facts.get(event.key)
         if (现有 === undefined) {
@@ -474,6 +509,11 @@ export class MemoryLog {
     origin: MemoryOrigin
     /** 语义生效时间（回填历史证据用；缺省用落盘时刻）——冲突裁决按它比新旧。 */
     validFrom?: number
+    /**
+     * **人格归属**（人格记忆隔离）：写入者的人格 id；缺省 = 公共记忆。
+     * 同 key 若已属于另一个人格 ⇒ 拒写（否则人格 A 的记忆会被人格 B 静默覆盖）。
+     */
+    persona?: string
   }): Promise<void> {
     // 串行 append：chain 吞错存底（防前次失败卡死后续），原始错误仍抛给本次调用者
     const run = this.chain.then(async () => {
@@ -500,6 +540,15 @@ export class MemoryLog {
       // **跨进程互斥**从这里开始：seq 必须按「落盘前的磁盘末条」算，所以抢到锁后先追平磁盘。
       await 带记忆锁(this.file, async () => {
         await this.追平盘上()
+        // **人格记忆隔离**：同 key 已被另一个人格（或公共侧）写过 ⇒ 拒写。
+        // 否则人格 A 的记忆会被人格 B（或公共会话）静默覆盖，而 key 是语义键、不是命名空间。
+        const 现有 = this.current.facts.get(input.key)
+        if (现有 !== undefined && 现有.persona !== input.persona) {
+          const 归属 = (p: string | undefined): string => (p === undefined ? '公共记忆' : `人格 '${p}'`)
+          throw new Error(
+            `MemoryLog: key '${input.key}' 属于${归属(现有.persona)}，${归属(input.persona)}不得覆盖（人格记忆隔离）`,
+          )
+        }
         // 取**末条 seq + 1**而不是 length + 1：日志若被外部写坏留了跳号（1,2,4），后者会造出重复 seq
         const seq = (this.events[this.events.length - 1]?.seq ?? 0) + 1
         const ts = new Date().toISOString()
@@ -515,6 +564,7 @@ export class MemoryLog {
           ...(input.validFrom !== undefined ? { validFrom: input.validFrom } : {}),
           // origin 逐字进事件（可审计）：形状由 schema 再校一遍
           origin: input.origin,
+          ...(input.persona !== undefined ? { persona: input.persona } : {}),
         }
         const parsed = MemoryEvent.safeParse(event)
         if (!parsed.success) {
@@ -541,7 +591,7 @@ export class MemoryLog {
    * `supersededBy` 给出取代链（新 key）：`isCurrentFact` 据此把旧叶子判非 current——**不发新正文**，
    * 故被取代的旧内容仍可审计。
    */
-  forget(input: { key: string; reason: MemoryInvalidationReason; supersededBy?: string }): Promise<void> {
+  forget(input: { key: string; reason: MemoryInvalidationReason; supersededBy?: string; persona?: string }): Promise<void> {
     const run = this.chain.then(async () => {
       // 校验前先追平磁盘：`找不到这条记忆` / `取代目标不存在` 都得按**磁盘最新**判 ——
       // 别的进程刚写的条目，在本进程的旧投影里等于不存在（`G4-37` 的完整性门会误拒）。
@@ -550,6 +600,11 @@ export class MemoryLog {
       // 报错文案**不写工具名**（`remember`/`forget` 都是工具名单一来源里的无歧义名，写进字面量会被
       // `tool-names.test.ts` 的结构门判违规）——这里说清「该做什么」而不是「用哪个工具做」。
       if (!existing) throw new Error(`MemoryLog: 找不到记忆 '${input.key}'（该 key 从未写入过：先写入，再失效）`)
+      // **人格记忆隔离**：不得让另一个人格（或公共侧）的记忆失效——一条遗忘就能抹掉别人的知识。
+      if (existing.persona !== input.persona) {
+        const 归属 = (p: string | undefined): string => (p === undefined ? '公共记忆' : `人格 '${p}'`)
+        throw new Error(`MemoryLog: 记忆 '${input.key}' 属于${归属(existing.persona)}，${归属(input.persona)}不得使其失效（人格记忆隔离）`)
+      }
       if (!isCurrentFact(existing)) {
         throw new Error(`MemoryLog: 记忆 '${input.key}' 已失效（${existing.invalidatedReason ?? 'superseded'}），无需重复失效`)
       }
@@ -600,21 +655,21 @@ export class MemoryLog {
     return run
   }
 
-  /** recall 检索：key 或 content 含 query（大小写不敏感），可选 memoryType 过滤（不传 = 全类型）+ 默认只返回 current 叶子（includeHistory 含历史）→ 按 seq 稳定序。 */
-  recall(query: string, memoryType?: MemoryType, includeHistory = false): MemoryFact[] {
+  /** recall 检索：key 或 content 含 query（大小写不敏感），可选 memoryType 过滤（不传 = 全类型）+ 默认只返回 current 叶子（includeHistory 含历史）→ 按 seq 稳定序；personaFilter 见 `PersonaFilter`。 */
+  recall(query: string, memoryType?: MemoryType, includeHistory = false, personaFilter?: PersonaFilter): MemoryFact[] {
     const q = query.trim().toLowerCase()
     if (!q) return []
     return [...this.current.facts.values()]
-      .filter((f) => (memoryType === undefined || f.memoryType === memoryType) && (includeHistory || isCurrentFact(f)) && (f.key.toLowerCase().includes(q) || f.content.toLowerCase().includes(q)))
+      .filter((f) => (memoryType === undefined || f.memoryType === memoryType) && (includeHistory || isCurrentFact(f)) && personaVisible(f, personaFilter) && (f.key.toLowerCase().includes(q) || f.content.toLowerCase().includes(q)))
       .sort((a, b) => a.seq - b.seq)
   }
 
   /**
    * recall 相关性排序（演进）：key 精确 > 前缀 > 子串 > content 命中；再叠加**词元/中文 bigram 重叠**分——
    * 真实提问常含多余词，整句子串难命中正文；拆成 latin 词元 + CJK bigram 后按「出现词元数」加分，重叠≥1 即候选。
-   * 返回按分降序 + seq 稳定序的全部命中（上限/截断由调用方做）。
+   * 返回按分降序 + seq 稳定序的全部命中（上限/截断由调用方做）；personaFilter 见 `PersonaFilter`。
    */
-  recallRanked(query: string, memoryType?: MemoryType, includeHistory = false): MemoryFact[] {
+  recallRanked(query: string, memoryType?: MemoryType, includeHistory = false, personaFilter?: PersonaFilter): MemoryFact[] {
     const q = query.trim().toLowerCase()
     if (!q) return []
     const terms = splitQueryTerms(q)
@@ -622,6 +677,7 @@ export class MemoryLog {
     for (const f of this.current.facts.values()) {
       if (memoryType !== undefined && f.memoryType !== memoryType) continue // 类型过滤
       if (!includeHistory && !isCurrentFact(f)) continue // 默认只返回 current 叶子
+      if (!personaVisible(f, personaFilter)) continue // 人格记忆隔离
       const k = f.key.toLowerCase()
       const c = f.content.toLowerCase()
       let score = 0

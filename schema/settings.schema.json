@@ -13,6 +13,10 @@
       "type": "object",
       "description": "设置值；**键名写错会在这里被编辑器 / CI 标出来**",
       "properties": {
+        "agent.personaFile": {
+          "description": "默认人格文件（`--persona` 的常驻默认；`--persona <file>` 按次覆盖。人格文本整份进 system，故**不进项目级白名单**；相对路径按 cwd 解析——spec/system-prompt.md 决策 9）",
+          "type": "string"
+        },
         "workspace.activeRoot": {
           "description": "上次的活动工作区根（启动时的起点）",
           "type": "string"

@@ -278,8 +278,8 @@ describe('模型切换的呈现侧（发出去的页面与 /ui.js）', () => {
       expect(js).toContain('function switchModel')
       // 换会话要重取（每个会话各记各的模型）
       expect(js).toContain('loadModels() // 换会话 ⇒ 当前模型可能不同')
-      // **如实回显**：没验过 / 默认没存上都要说出来
-      expect(js).toContain('没验过')
+      // **如实回显**：清单取不到没法确认 / 默认没存上都要说出来
+      expect(js).toContain('无法确认')
       expect(js).toContain('默认没存上')
       // 「下一个请求生效」这句必须出现——否则用户会以为切了正在跑的那轮也变
       expect(js).toContain('下一个请求生效')

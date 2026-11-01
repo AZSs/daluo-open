@@ -224,6 +224,16 @@ export const TEAM_PROMPT = `团队协作：环境提供 Team 工具（spawn_team
 
 export interface SystemPromptOpts {
   /**
+   * **整份人格核心**（人格 Agent / 自定义身份）：给了它，system 的第一段就是它，
+   * 而不是缺省的 `CORE_SYSTEM`（「你是编程 agent」）。环境节与行为模块**照旧追加**——
+   * 人格管「我是谁、怎么说话」，模块管「这环境里有哪些工具、怎么用」。
+   *
+   * 为什么替换而不是拼接：拼在 `CORE_SYSTEM` 后面会让模型收到**两份身份**（"你是编程 agent" +
+   * "你是人格助手"），冲突时按位置赌输赢；整份替换才让装配方对身份有单一来源。
+   * 缺省（不传）⇒ 逐字沿用 `CORE_SYSTEM`（既有行为不变）。
+   */
+  coreSystem?: string
+  /**
    * 在场工具名判定（如 `(n) => toolsList.some(t => t.name === n)`）。
    * 给了就把「工具选择偏好」按**实际在场的工具**渲染（缺省全列——测试/无 registry 场景）。
    */
@@ -325,7 +335,8 @@ export function renderProjectDocsSection(docs: ProjectDocs): string {
  * （date 随天变，也走动态块；env 里只放会话内不变的项。）
  */
 export function assembleSystemPrompt(opts: SystemPromptOpts = {}): string {
-  const parts: string[] = [CORE_SYSTEM]
+  // 人格核心：装配方给了整份人格就用它，否则缺省编程 agent 身份（既有行为逐字不变）。
+  const parts: string[] = [opts.coreSystem ?? CORE_SYSTEM]
   if (opts.env) {
     const envSection = renderEnvSection(opts.env)
     if (envSection) parts.push(envSection)
