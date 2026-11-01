@@ -18,7 +18,7 @@
  */
 import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import { promisify } from 'node:util'
 
 import { worktreesDirOf } from '../session/project-paths.ts'
@@ -233,7 +233,12 @@ export async function listWorktrees(input: {
   const flush = (): void => {
     if (path === undefined) return
     const here = canonical(path)
-    if (here === root || here.startsWith(root + '/')) {
+    // 用 `relative` 判「在不在 `.daluo/worktrees/` 下」：`git worktree list` 报的是**正斜杠**
+    //（Windows 上也是 `C:/…`），而 `canonical` 给的是平台分隔符（`C:\…`）。拼 `root + '/'` 比前缀
+    // 在 Windows 上恒不命中（本机实测：建了却说「还没有 worktree」）。
+    const rel = relative(root, here)
+    const 在根下 = rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
+    if (在根下) {
       // 路径口径与 `create` 一致：都按**调用方的 cwd** 拼（不是 git 报的 realpath）——
       // 否则同一份路径在 create 与 list 里长得不一样，调用方还得自己辨认同一个目录。
       worktrees.push({ name: basename(here), path: join(worktreesDirOf(input.cwd), basename(here)), head })

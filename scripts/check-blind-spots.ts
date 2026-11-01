@@ -26,7 +26,7 @@
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript'
 
 import { 归一形态, 盲区类闭集, 盲区们, 认领形态, type 盲区记载, type 盲区类 } from './blind-spot-registry.ts'
@@ -155,7 +155,7 @@ export function 判定(
  * **两条都跑在内存里**（不写临时文件）——这条闸的判定本来就是纯函数。
  */
 export function selfTest(): string | undefined {
-  const 仓根 = new URL('..', import.meta.url).pathname
+  const 仓根 = fileURLToPath(new URL('..', import.meta.url))
   /** 自检只验**判定逻辑**，所以落点存在性一律注入为真（否则自检会绑在 spec 文件上）。 */
   const 都在 = (): boolean => true
   const 表: 盲区记载[] = [{

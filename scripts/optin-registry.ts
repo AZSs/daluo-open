@@ -17,6 +17,7 @@
  */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { 旋钮们, type 旋钮记载 } from './config-registry.ts'
 
@@ -223,7 +224,9 @@ export function evaluateOptInRegistry(input: {
 
 /** 内建自证：坏样本必须命中、好样本必须不命中（同本仓其余闸的 `selfTest`）。 */
 export function selfTest(): { ok: boolean; reason?: string } {
-  const 仓根 = new URL('..', import.meta.url).pathname
+  // 自证跑在真仓上：`pathname` 在 Windows 得到 `/D:/...`（盘符前多一个 `/`），
+  // `existsSync(join(仓根, 落点))` 会拼成 `D:\D:\...` ⇒ 好样本恒被误报「落点不存在」。
+  const 仓根 = fileURLToPath(new URL('..', import.meta.url))
   const 好表: OptIn记载[] = [{
     面: 'DALUO_X', 开了才有什么: 'x', 消费方: 'y', 证据: '只有测试证据', 落点: 'spec/tools.md', 触发条件: 'z',
   }]

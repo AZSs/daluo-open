@@ -13,6 +13,7 @@
  * **边界（如实记）**：锁是**约定** —— 绕过这个脚本直接跑 `tsc` 的进程不受约束。改 `package.json` 的
  * `typecheck` 脚本就是为了让**本仓自己**走这条路；别人手敲 `tsc` 不拦（也不该拦）。
  */
+import { existsSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 
@@ -21,17 +22,24 @@ import { 锁占用错误, 带锁运行 } from '../packages/core/src/workspace/fi
 const 仓根 = process.cwd()
 const 构建信息 = join(仓根, 'node_modules', '.cache', 'tsbuildinfo')
 const 锁文件 = `${构建信息}.lock`
+// 直接跑本仓的 tsc 入口：`npx` 在 Windows 上只有 `npx.cmd`，Node 20+ 无 shell 拒绝执行 .cmd
+// （`spawn('npx')` → ENOENT）。用 `process.execPath` + 绝对路径同时绕开 PATH 与 .cmd 两个坑。
+const tsc入口 = join(仓根, 'node_modules', 'typescript', 'bin', 'tsc')
 
 const 等多久 = Number(process.env.DALUO_TYPECHECK_LOCK_WAIT_MS ?? '')
 const 上限 = Number.isFinite(等多久) && 等多久 > 0 ? 等多久 : undefined
 
 let 退出码 = 0
+if (!existsSync(tsc入口)) {
+  process.stderr.write(`daluo typecheck: 找不到 tsc —— ${tsc入口}（先 npm install）\n`)
+  process.exit(1)
+}
 try {
   await 带锁运行(
     锁文件,
     () =>
       new Promise<void>((resolve) => {
-        const 子 = spawn('npx', ['tsc', '--noEmit', '--incremental', '--tsBuildInfoFile', 构建信息, ...process.argv.slice(2)], {
+        const 子 = spawn(process.execPath, [tsc入口, '--noEmit', '--incremental', '--tsBuildInfoFile', 构建信息, ...process.argv.slice(2)], {
           stdio: 'inherit', cwd: 仓根,
         })
         子.on('close', (code) => {

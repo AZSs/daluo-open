@@ -22,6 +22,7 @@ import { EventLog } from '../../src/session/event-log.ts'
 import { LlmClient } from '../../src/llm/client.ts'
 import { daluoTools } from '../../src/agent/tools/index.ts'
 import { createPolicy } from '../../src/agent/policy.ts'
+import { 能跑真verify命令 } from '../helpers/real-verify-env.ts'
 
 interface NodeSpec {
   id: string
@@ -162,7 +163,7 @@ describe('workflow 门命令绕过 policy（缺陷登记）', () => {
     }
   })
 
-  it('实验组：同一条命令作为 node.verify 由波间门执行 ⇒ 绕过 policy，marker 真的产生', async () => {
+  it.skipIf(!能跑真verify命令())('实验组：同一条命令作为 node.verify 由波间门执行 ⇒ 绕过 policy，marker 真的产生', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'daluo-wf-policy-gate-'))
     try {
       const { cmd, marker } = await writeVerifyFixture(dir, 'executed')

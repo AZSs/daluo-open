@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import { 有可用POSIX壳 } from '../helpers/posix-shell.ts'
+
 import { bashTool } from '../../src/agent/tools/bash.ts'
 import { scrubbedParentEnv, SENSITIVE_ENV_PATTERNS } from '../../src/agent/env-scrub.ts'
 import { backgroundRegistry, resetBackgroundRegistry } from '../../src/agent/background.ts'
@@ -47,7 +49,7 @@ describe('scrubbedParentEnv（纯函数）', () => {
   })
 })
 
-describe('★ 真跑：子进程看不到密钥（这才是判据要的性质）', () => {
+describe.skipIf(!有可用POSIX壳()) ('★ 真跑：子进程看不到密钥（这才是判据要的性质）', () => {
   it('bash 工具里 printenv 读取不到父进程的 API key，但 PATH 照旧可用', async () => {
     const 旧 = process.env.DALUO_TEST_FAKE_API_KEY
     process.env.DALUO_TEST_FAKE_API_KEY = 'sk-should-not-leak'

@@ -22,7 +22,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
-import { join, relative } from 'node:path'
+import { join, relative, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 export interface BudgetEntry {
@@ -295,7 +295,7 @@ async function main(): Promise<void> {
   }
 
   const entries: BudgetEntry[] = []
-  for (const file of files) entries.push({ file: relative(repoRoot, file), lines: countLines(await readFile(file, 'utf8')) })
+  for (const file of files) entries.push({ file: relative(repoRoot, file).split(sep).join('/'), lines: countLines(await readFile(file, 'utf8')) })
 
   if (tighten) {
     const 收敛 = tightenLedger(ledger, entries)

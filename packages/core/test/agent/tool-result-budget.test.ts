@@ -13,6 +13,7 @@ import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
 import { bashTool } from '../../src/agent/tools/bash.ts'
+import { 有可用POSIX壳 } from '../helpers/posix-shell.ts'
 import type { Tool } from '../../src/agent/tool.ts'
 
 /** 工具结果统一预算（spec/result-budget.md）：A 级单结果 + B 级每批聚合 + 落盘 stub + 内联 fallback。 */
@@ -280,7 +281,7 @@ describe('B 级每批聚合预算', () => {
   })
 })
 
-describe('dispatch 集成（bash 超限 → 事件存 stub + 文件可续读）', () => {
+describe.skipIf(!有可用POSIX壳())('dispatch 集成（bash 超限 → 事件存 stub + 文件可续读）', () => {
   it('bash 真实超限输出 → tool/result output 是 stub + 溢出文件存在且 read_file 可读回全文', async () => {
     const dir = await tempDir()
     const resultsRoot = join(dir, 'tool-results')

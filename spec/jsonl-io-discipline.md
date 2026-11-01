@@ -157,6 +157,14 @@
 
 ## 演进
 
+- **2026-11-01（Windows：回滚从「静默失败」变「必定落地」）**：`handle.truncate` 在 win32 上对**以追加模式
+  （`'a'` / `'a+'`）打开的句柄**报 `EPERM`（探针实测：`a handle → EPERM`、`a+ handle → EPERM`、
+  `a path → equal true`），而决策 5 的「回滚失败不吞原始写错误」让这个失败**被吞掉** ⇒ 写失败后残留半行，
+  下次读日志会被当 torn tail 隔离。修法：回滚抽成 `session/storage/rollback.ts` 的
+  `truncateForRollback(file, size, handle)` —— 先试句柄 `truncate`，失败退回**按路径** `truncate`
+  （Windows 上实测可成，POSIX 行为不变），两条都失败才放弃；`jsonl.ts` 与 `log-io.ts` 同走这一处。
+  **边界**：`repairTornTail`（`'r+'`）在 win32 上句柄 truncate 可用，未改。
+
 - **2026-10-14（新建文件的权限位：同一种数据两条口径）**：`openForAppend` 用 `open(file,'a+')` ⇒ 新建时按
   `0o666 & ~umask`（通常 **0644**）落盘，而**同一个仓**里 `storage/atomic-file.ts:73` 与
   `session/writer-lock.ts:32` 早就是 `0o600` —— 于是**会话日志（真相）与旁路账本 `.repairs` 可被同机其它用户读**，

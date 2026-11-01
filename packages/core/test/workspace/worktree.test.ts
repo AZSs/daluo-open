@@ -161,7 +161,8 @@ describe('worktree 原语（G3-26 / P0-13）', () => {
 
     const reset = await resetWorktree({ cwd, name: 'w1' })
     expect(reset.ok, reset.ok ? '' : reset.message).toBe(true)
-    expect(await readFile(join(path, 'a.txt'), 'utf8')).toBe('v1\n')
+    // git checkout 在 core.autocrlf=true 的 Windows 上把 LF 写成 CRLF —— 内容判据先归一到 LF
+    expect((await readFile(join(path, 'a.txt'), 'utf8')).replace(/\r\n/g, '\n')).toBe('v1\n')
     expect(await exists(join(path, 'junk.txt'))).toBe(false)
     expect((await gitAt(path, ['status', '--porcelain'])).trim()).toBe('')
     // 父仓仍然干净
@@ -174,7 +175,9 @@ describe('worktree 原语（G3-26 / P0-13）', () => {
    * 为什么这条重要：没有超时的 inner await **谁也约束不了**——外层看门狗/硬顶都只能干等它。
    * 判据用 PATH 上的**假 git**（`sleep`）造**真**超时，不注入 runner、不改生产接口。
    */
-  it('★ git 卡住 ⇒ 具名 `git-timeout`（不是干等，也不冒充其它错误）', async () => {
+  // 假 git 是 `#!/bin/sh` 脚本 + PATH 前缀（POSIX 分隔符 `:` 与 shebang）——Windows 上这套机制不成立，
+  // 而本条的判据正是「PATH 上的假 git 真能卡住」；产品侧的 gitTimeoutMs 与平台无关，另有单测覆盖。
+  it.skipIf(process.platform === 'win32')('★ git 卡住 ⇒ 具名 `git-timeout`（不是干等，也不冒充其它错误）', async () => {
     const fakeBin = await tempPlainDir()
     const slowGit = join(fakeBin, 'git')
     // `exec` 让 sleep **顶替** shell：否则 execFile 只杀掉外层 sh，管道仍被 sleep 持有，

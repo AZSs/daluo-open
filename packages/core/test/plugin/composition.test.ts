@@ -1,6 +1,6 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { Context } from '@daluo/cordis'
@@ -50,7 +50,7 @@ async function assembleWithGuard(deny: string): Promise<DecisionAssembly> {
 
   const asm = await assembleDecisionContext({
     builtinTools: [],
-    cwd: '/ws',
+    cwd: resolve('/ws'),
     env: { DALUO_PLUGINS_FILE: configFile },
     home: dir,
     quiet: true,
@@ -73,7 +73,7 @@ describe('装配顺序 = 语义（waterfall 短路）', () => {
     expect(escape.kind).toBe('deny') // policy 仍在链上（next() 把链交给了它）
     const ok = await dispatchPreExecute(asm.ctx, { toolCallId: 'o', toolName: 'bash', input: { command: 'echo hi' }, meta: META_BASH })
     expect(ok).toMatchObject({ kind: 'allow' })
-    expect((ok as { input: { cwd?: string } }).input.cwd).toBe('/ws')
+    expect((ok as { input: { cwd?: string } }).input.cwd).toBe(resolve('/ws'))
   })
 
   it('已知语义（钉子）：注册在「直接 return」的 listener **之后**的监听器收不到事件', async () => {

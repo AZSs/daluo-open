@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest'
 
 import { bashTool } from '../../../src/agent/tools/bash.ts'
+import { 有可用POSIX壳 } from '../../helpers/posix-shell.ts'
 
 /**
  * bash 无工具层 cap（spec/result-budget.md）：截断从工具 run 移除，超长输出真实透传到工具结果，
  * 由 dispatch 统一预算管线（tool-result-budget）落盘/stub。本测试证明工具层不再自封顶。
  */
 
-describe('bash 结果预算移交（工具层无 cap）', () => {
+// 真跑 bash 看输出：Windows 缺 POSIX 壳（WSL 的 bash.exe 收不到 stdout）时跳过，POSIX 恒不触发
+describe.skipIf(!有可用POSIX壳())('bash 结果预算移交（工具层无 cap）', () => {
   it('正常输出不截断', async () => {
     const out = await bashTool.run({ command: 'echo hi' })
     expect(out).toEqual({ kind: 'success', output: 'hi' })
@@ -33,7 +35,9 @@ describe('bash 结果预算移交（工具层无 cap）', () => {
 })
 
 describe('bash signal abort（stop 真 abort 贯穿工具层，spec/async-subagent.md）', () => {
-  it('signal abort → 打断长命令（不等跑满 sleep）', async () => {
+  // Windows 上 bash.exe 是 WSL：冷启动 ~3.3s、负载下更慢。这条测的是「abort 能打断的时序」，
+  // 不是 WSL 冷启动 —— Windows 上跳过（macOS/Linux 恒跑；条件形态已登记在 blind-spot registry）。
+  it.skipIf(process.platform === 'win32')('signal abort → 打断长命令（不等跑满 sleep）', async () => {
     const controller = new AbortController()
     const start = Date.now()
     const promise = bashTool.run({ command: 'sleep 10' }, controller.signal)

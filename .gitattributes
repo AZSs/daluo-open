@@ -1,0 +1,21 @@
+# 全仓文本一律 LF：Windows 上 core.autocrlf=true 会把检出改成 CRLF，
+# 而测试与结构闸里大量断言按 LF 写（page.js 的 \n 字面量、多行匹配等），
+# 同一份代码在 Windows 检出后 145 条用例变红（与 Git 的检出行为有关，不是代码问题）。
+# 加这条后：新克隆/重新检出在工作区就是 LF，macOS/Linux 本来就用 LF，行为不变。
+* text=auto eol=lf
+
+# 二进制文件不参与换行转换
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.pdf binary
+*.zip binary
+*.gz binary
+*.docx binary
+*.xlsx binary
+*.pptx binary

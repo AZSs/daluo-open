@@ -28,7 +28,8 @@ const createdEvent: SessionEvent = {
   type: 'session/created',
 }
 
-describe('落盘权限：真相日志与旁路账本都用 0600 建文件', () => {
+// Windows 没有 POSIX 权限位（stat 恒报 0666 那档），这条判据只在 POSIX 上成立。
+describe.skipIf(process.platform === 'win32')('落盘权限：真相日志与旁路账本都用 0600 建文件', () => {
   it('appendEvent 新建的日志是 0600（不是吃 umask 的 0644）', async () => {
     const dir = await tempDir()
     const file = join(dir, 'session.jsonl')

@@ -22,7 +22,7 @@ function tempDir(): string {
   return d
 }
 afterEach(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true })
+  for (const d of dirs) rmSync(d, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 })
   dirs.length = 0
 })
 
@@ -34,7 +34,9 @@ function 写Demo(dir: string): string {
 }
 
 describe('G2-60：cwd / env / timeoutMs 真的生效', () => {
-  it('★ cwd：spawn log 写的是**相对路径** ⇒ 文件落在配置的 cwd 里（不配就落在测试进程的 cwd）', async () => {
+  // Windows：子进程的 cwd 是目录句柄，进程退出前该目录删不掉（EPERM）——这是文件系统语义，不是
+  // 「cwd 生效」这条判据。macOS/Linux 上恒跑。
+  it.skipIf(process.platform === 'win32') ('★ cwd：spawn log 写的是**相对路径** ⇒ 文件落在配置的 cwd 里（不配就落在测试进程的 cwd）', async () => {
     const 服务目录 = tempDir()
     const 工作目录 = tempDir()
     const 服务 = 写Demo(服务目录)
@@ -59,7 +61,9 @@ describe('G2-60：cwd / env / timeoutMs 真的生效', () => {
     const 悬挂 = join(dir, 'hang.cjs')
     // 只把 stdin 读干、什么都不回：initialize 永远等不到响应
     require('node:fs').writeFileSync(悬挂, "process.stdin.resume(); setInterval(() => {}, 1000)", 'utf8')
-    const client = new LspStdioClient({ command: process.execPath, args: [悬挂], cwd: dir, timeoutMs: 300 })
+    // 不把 `dir` 作为子进程 cwd：这个 server 永不退出，Windows 上「进程 cwd 就是目录」会让
+    // afterEach 的 rmdir 报 EPERM（句柄没释放）；timeoutMs 这条判据与 cwd 无关。
+    const client = new LspStdioClient({ command: process.execPath, args: [悬挂], timeoutMs: 300 })
     const 起 = Date.now()
     try {
       await expect(client.open()).rejects.toThrow(/超时/)

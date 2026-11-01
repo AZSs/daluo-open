@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { FALSE_GREEN_DECLARATIONS, detectFalseGreen } from '../../src/agent/false-green.ts'
 import { bashTool } from '../../src/agent/tools/bash.ts'
 import { EventLog } from '../../src/session/event-log.ts'
+import { 有可用POSIX壳 } from '../helpers/posix-shell.ts'
 import {
   describeUnconfirmed,
   inspectCompletion,
@@ -132,7 +133,8 @@ describe('FALSE_GREEN_DECLARATIONS（表自证与纯函数）', () => {
   })
 })
 
-describe('★ 真跑：假绿证据来自真命令，完成门不认它', () => {
+// 「真跑」走 bash 工具：Windows 缺 POSIX 壳（WSL 里没有 npx/node）时跳过，POSIX 恒不触发
+describe.skipIf(!有可用POSIX壳())('★ 真跑：假绿证据来自真命令，完成门不认它', () => {
   it('真跑 vitest 无测试文件（exit 0）→ 带 falseGreen；完成门仍判「未验证」并点名假绿', async () => {
     const empty = await tempDir()
     const log = await EventLog.create(join(await tempDir(), 's.jsonl'))

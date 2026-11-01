@@ -20,6 +20,7 @@ import {
   setSandboxProbe,
 } from '../../../src/agent/tools/sandbox.ts'
 import { createTerminalTool } from '../../../src/agent/tools/terminal.ts'
+import { 有可用POSIX壳 } from '../../helpers/posix-shell.ts'
 
 /**
  * 云端容器的 bwrap 失败（spec/sandbox.md 演进节，2026-09-20）：四轮公网诊断确证
@@ -50,6 +51,13 @@ function scripted(runs: { status: number | null; stderr?: string }[]) {
   return { seen }
 }
 
+/**
+ * bwrap / seatbelt 都是 POSIX 后端；Windows 没有 OS 沙箱（`sandbox.ts` 对 `win32` 空链直接判 none），
+ * 下面依赖「构造器产物 / 形状探针 / 平台链」的判据在 Windows 上无从成立 —— 按平台门如实跳过，
+ * macOS/Linux 照跑（`DALUO_REQUIRE_SANDBOX` 里不依赖真 spawn 壳的用例不受影响，仍在 Windows 上跑）。
+ */
+const 有OS沙箱后端 = process.platform !== 'win32'
+
 afterEach(() => {
   setBwrapRun(undefined)
   setSandboxProbe(undefined)
@@ -57,7 +65,7 @@ afterEach(() => {
   delete process.env.DALUO_REQUIRE_SANDBOX
 })
 
-describe('构造器：系统根按存在性挂 + proc 降级档', () => {
+describe.skipIf(!有OS沙箱后端)('构造器：系统根按存在性挂 + proc 降级档', () => {
   it('★ /lib64（或 /lib）不存在 ⇒ 不出现在参数里，且被如实列入 skipped（不是静默跳过）', () => {
     const { roots, skipped } = planBwrapSystemRoots((p) => p !== '/lib64')
     expect(roots).toEqual(['/usr', '/bin', '/lib'])
@@ -135,7 +143,7 @@ describe('proc 失败分类器：窄（对齐 codex is_proc_mount_failure）', (
   })
 })
 
-describe('能力探针（hasActiveSandbox 那扇门）与 launch 同源', () => {
+describe.skipIf(!有OS沙箱后端)('能力探针（hasActiveSandbox 那扇门）与 launch 同源', () => {
   it('★ 云端形态（可写 bind 恒挂）⇒ 能力探针 false ⇒ backend none——policy 自动放行门不再被骗', () => {
     // 旧 3 参探针在云端容器上是**通过**的（证据 A0 基线）；真参数（含 --bind）才是挂的。
     // 这条判据防的正是「能力=true 而可写沙箱根本起不来 ⇒ 假保护」。
@@ -204,7 +212,7 @@ describe('DALUO_REQUIRE_SANDBOX：fail-closed 门（缺省关）', () => {
     expect(String(out.message)).toContain('已拒绝执行')
   })
 
-  it('★ bash：门关着（缺省）⇒ 照跑，但「policy 要了沙箱而本次没有」必须写进结果', async () => {
+  it.skipIf(!有可用POSIX壳())('★ bash：门关着（缺省）⇒ 照跑，但「policy 要了沙箱而本次没有」必须写进结果', async () => {
     forceNoBackend()
     const out = (await bashTool.run({ command: 'echo hi', sandbox: { workspace: '/tmp' } })) as { kind: string; output?: string }
     expect(out.kind, `应照常执行：${JSON.stringify(out)}`).toBe('success')
@@ -254,7 +262,7 @@ describe('DALUO_REQUIRE_SANDBOX：fail-closed 门（缺省关）', () => {
   })
 })
 
-describe('分派层统一：链序裁决 + 能力与形状分离（2026-09-20 演进）', () => {
+describe.skipIf(!有OS沙箱后端)('分派层统一：链序裁决 + 能力与形状分离（2026-09-20 演进）', () => {
   it('★ 只读回落走**链序**而不是平台后门：能力探针失败（链判 none）、只读形状过 ⇒ 只读 bash 仍带围栏', async () => {
     setSandboxChains({ darwin: ['bwrap'] })
     setSandboxProbe(() => false) // 能力（可写）探针失败——链的裁决是 none
@@ -292,7 +300,7 @@ describe('分派层统一：链序裁决 + 能力与形状分离（2026-09-20 �
 })
 
 
-describe('seatbelt 探针=生产 profile（flaky 归因翻出的分叉，2026-09-20）', () => {
+describe.skipIf(!有OS沙箱后端)('seatbelt 探针=生产 profile（flaky 归因翻出的分叉，2026-09-20）', () => {
   it('★ 探针跑的是构造器产物（带 deny 破坏面/allow workspace 的生产形状），不是 (allow default) 最小 profile', () => {
     let profile = ''
     const ok = probeSeatbeltCore((argv) => {

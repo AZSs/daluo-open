@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { 有POSIX权限位, 有软链权限 } from '../helpers/posix-shell.ts'
+
 import { editTool } from '../../src/agent/tools/edit.ts'
 import { 串行写, 原子写文件, 残留tmp最老毫秒, 规范性路径 } from '../../src/agent/tools/atomic-write.ts'
 import { writeFileTool } from '../../src/agent/tools/write-file.ts'
@@ -39,7 +41,7 @@ describe('原子写（G2-38）', () => {
     expect(tmp们(dir)).toEqual([])
   })
 
-  it('★ 目标不存在 ⇒ 建父目录并新建；**权限位沿用目标原有的**（不把用户的位改掉）', async () => {
+  it.skipIf(!有POSIX权限位) ('★ 目标不存在 ⇒ 建父目录并新建；**权限位沿用目标原有的**（不把用户的位改掉）', async () => {
     const dir = tempDir()
     const 新 = join(dir, 'sub', 'deep', 'b.txt')
     await 原子写文件(新, 'x\n')
@@ -52,7 +54,7 @@ describe('原子写（G2-38）', () => {
     expect(tmp们(dir)).toEqual([])
   })
 
-  it('★ 真原子：**已经打开的读句柄**看的是旧内容（rename 换的是 inode，不是就地截断）', async () => {
+  it.skipIf(process.platform === 'win32') ('★ 真原子：**已经打开的读句柄**看的是旧内容（rename 换的是 inode，不是就地截断）', async () => {
     const dir = tempDir()
     const 文件 = join(dir, 'a.txt')
     writeFileSync(文件, 'v1\n', 'utf8')
@@ -116,7 +118,7 @@ describe('同路径串行（G2-39）', () => {
     expect(tmp们(dir)).toEqual([])
   })
 
-  it('★ 软链别名与真身**排同一条队**（规范性键按 realpath 算）', async () => {
+  it.skipIf(!有软链权限()) ('★ 软链别名与真身**排同一条队**（规范性键按 realpath 算）', async () => {
     const dir = tempDir()
     const 真身 = join(dir, 'real.txt')
     writeFileSync(真身, 'x\n', 'utf8')
