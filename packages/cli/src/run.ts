@@ -16,6 +16,7 @@ import type { SessionEvent } from '@daluo/core'
 import { EventLog, globalSettingsFile, interruptedCallsReport, maybeAutoTitle, serializeEvent } from '@daluo/core/internal'
 import { sessionsDirOf, sessionIndexFileOf, toolResultsDirOf, setupSession, createConfirmChannel, 设置错位出声 } from './cli-shared.ts'
 import { parseCliArgs, missingValueError, resolveResumeTarget, VALUE_OPTIONS } from './args.ts'
+import { readPersona } from './persona.ts'
 import { buildErrorPayload, buildResultPayload, isStructuredFormat, ndjsonLine, parseOutputFormat, type OutputFormat } from './output.ts'
 import { installStdoutGuard } from './stdout-guard.ts'
 import { DEBUG_PREFIX, debugLine, enableSlowProbe } from './debug-channel.ts'
@@ -246,12 +247,12 @@ async function main() {
   if (command !== 'run' || !prompt) {
     console.error(
       '用法: daluo <命令>\n' +
-        '      daluo run "<prompt>" [--resume <会话文件>] [--stream] [--plan|--no-plan]\n' +
+        '      daluo run "<prompt>" [--resume <会话文件>] [--stream] [--plan|--no-plan] [--persona <人格文件>]\n' +
         '                                 [--debug]  把模型 / token / 缓存断裂等诊断逐行写 stderr（缺省关）\n' +
         '                                 [--output-format text|json|stream-json]  stdout 编码（缺省 text）\n' +
         '                                 --plan: 只要计划（只读探索→提交计划即收尾，不改码）\n' +
         '                                 --no-plan: 本次不自动进计划模式（缺省 auto：改动型+大工作区才进）\n' +
-        '      daluo chat [--resume <会话文件>] [--no-stream] [--debug]\n' +
+        '      daluo chat [--resume <会话文件>] [--no-stream] [--debug] [--persona <人格文件>]\n' +
         '      daluo tui ["<prompt>"]\n' +
         '      daluo ls [--archived]        列历史会话（--archived 连归档的一起列）\n' +
         '      daluo usage [<会话文件>]      会话 token 用量（缺省列当前目录全部会话）\n' +
@@ -307,6 +308,12 @@ async function main() {
   // 必须放在 setupSession 之前：否则会话已装配，「静默开新会话」事实上已发生。
   const resumeMissing = missingValueError(parsed, 'resume')
   if (resumeMissing !== undefined) throw new CliUsageError(resumeMissing)
+  // 人格入口（`--persona <file>`，spec/system-prompt.md 人格节）：整份身份替换缺省「你是编程 agent」。
+  // 放在 setupSession 之前：装配前就把文件读好，文件问题不许等到「会话已建好」才报。
+  const personaMissing = missingValueError(parsed, 'persona')
+  if (personaMissing !== undefined) throw new CliUsageError(personaMissing)
+  const personaFile = parsed.options.get('persona')
+  const coreSystem = personaFile === undefined ? undefined : readPersona(personaFile, process.cwd())
   const resumeRaw = parsed.options.get('resume')
   // 跨 worktree / 跨项目寻址（G3-20）：本地优先，别处找到就**直接续**或给 cd 指路（提示走 stderr）。
   const resolved = resumeRaw ? await resolveResumeAcrossWorktrees(resumeRaw, process.cwd()) : undefined
@@ -401,6 +408,7 @@ async function main() {
       cacheBreakpoints: s.cacheBreakpoints, // 显式缓存断点（缺省关，DALUO_LLM_CACHE_BREAKPOINTS=1 开）
       // 项目规范（AGENTS.md / CLAUDE.md）：会话建立时已读好，进静态 system（spec/system-prompt.md 决策 6）
       ...(s.projectDocs ? { projectDocs: s.projectDocs } : {}),
+      ...(coreSystem !== undefined ? { coreSystem } : {}), // 人格核心（--persona）：替换缺省编程 agent 身份
       autoRecall: { store: memory.projects, limit: 5, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, // 自动相关记忆注入（动态 context，项目 scope）
       autoExtract: { store: memory.projects, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, // 自动记忆提取（run 结束后 LLM 提取四类，spec/a4-memory.md Phase 4/5）
       env: { cwd: process.cwd() }, // date 由 runner 自动锚定会话起点

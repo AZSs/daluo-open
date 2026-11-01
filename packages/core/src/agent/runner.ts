@@ -242,6 +242,14 @@ export interface RunInput {
   /** 本次会话附加系统指令（per-run，如角色/约束；经 system-prompt 组装 task 段）。 */
   extraSystem?: string
   /**
+   * **人格核心**（人格 Agent，spec/system-prompt.md 人格节）：给一份完整身份文本 ⇒ system 首段
+   * 用它替换缺省的 `CORE_SYSTEM`（「你是编程 agent」）；缺省不传 ⇒ 既有身份逐字不变。
+   * 与 `extraSystem` 分工：这个进**静态 system**（身份），后者进 user turn 前（会话级约束，
+   * 不进 system——静态前缀须字节稳定，见 `assembleSystemPrompt` 注）。
+   * **子运行按同一份继承**（与 projectDocs 同款）：人格 agent 派的子代理/成员仍是同一个人格。
+   */
+  coreSystem?: string
+  /**
    * 显式完成契约（spec/a2-plan-goal.md A2b）：会话有**活跃目标**（`state.goal.status === 'active'`）
    * 时，「LLM 不再调工具」不再等于完成——request 文本出口改走 `completion-guard`，由它回归
    * request 要求模型显式 `goal update status=completed`（或 `blocked`）后才结束；提醒有上限，
@@ -624,6 +632,8 @@ export class AgentRunner {
         ...(input.cacheBreakpoints ? { cacheBreakpoints: true } : {}),
         ...(input.invariants ? { invariants: true } : {}), // 请求不变式检查继承（同 toolResultsDir）
         ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 子运行继承项目规范（同 toolResultsDir）
+        // 人格核心继承（同 projectDocs）：人格 agent 派的子代理仍是同一个人格，而不是退回编程 agent。
+        ...(input.coreSystem ? { coreSystem: input.coreSystem } : {}),
         // 进度转发（对齐 peer，`G5-15`）**组合**：子代理自己要看进度（看门狗当「有进展」信号），父级显示也**带着归属**。
         //
         // `静默` = **后台**子代理（刀73）：它可能在父 run 收尾之后还在跑，那时再往父通道推事件，屏上就会在
@@ -737,6 +747,8 @@ export class AgentRunner {
             ...(input.cacheBreakpoints ? { cacheBreakpoints: true } : {}),
             ...(input.invariants ? { invariants: true } : {}), // 请求不变式检查继承（同 toolResultsDir）
             ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 子运行继承项目规范（同 toolResultsDir）
+            // 人格核心继承（同 projectDocs）：验证者看到的是同一个人格，不是缺省编程 agent。
+            ...(input.coreSystem ? { coreSystem: input.coreSystem } : {}),
             // 进度转发：验证者常跑十几分钟（实测 16–37 分钟），不转发等于父级全程黑屏。
             // 但**必须带归属**（刀73）：不加就是「主代理莫名其妙在跑测试」——验证者是另一个会话。
             ...(input.onToolCall
@@ -849,6 +861,8 @@ export class AgentRunner {
               ...(input.cacheBreakpoints ? { cacheBreakpoints: true } : {}),
               ...(input.invariants ? { invariants: true } : {}), // 请求不变式检查继承（同 toolResultsDir）
               ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 子运行继承项目规范（同 toolResultsDir）
+              // 人格核心继承（同 projectDocs）：成员与 Lead 是同一个人格（能力面一致，spec 决策 15）。
+              ...(input.coreSystem ? { coreSystem: input.coreSystem } : {}),
               // 成员执行对 UI 可见（不静默）——**带归属**（刀73）：成员是与 Lead 并行的另一个会话，
               // 不加归属时屏上就是「Lead 自己在跑一堆命令」。
               ...(input.onToolCall
@@ -1094,6 +1108,8 @@ export class AgentRunner {
       // 来源（S-06）：子运行的权限请求带上「谁在问、哪次调用派的」——主 run 不传 ⇒ 不带
       ...(input.permissionOrigin ? { permissionOrigin: input.permissionOrigin } : {}),
       ...(input.extraSystem ? { extraSystem: input.extraSystem } : {}),
+      // 人格核心（static system 首段）：装配方给了整份身份 ⇒ request step 用它替换缺省编程 agent 身份
+      ...(input.coreSystem ? { coreSystem: input.coreSystem } : {}),
       ...(input.stream ? { useStream: true, onModelDelta: input.onModelDelta } : {}),
       ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),
       ...(input.cacheBreakpoints ? { cacheBreakpoints: true } : {}),
