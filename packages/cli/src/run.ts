@@ -175,9 +175,10 @@ async function main() {
     return
   }
 
-  // `daluo persona`：人格预设管理（list / install / remove / use / clear / show）——
+  // `daluo persona`：人格预设管理（list / install <文件|URL> / update / remove / use / clear / show）——
   // spec/system-prompt.md 人格节 + spec/settings.md `agent.personaFile`。**本地状态管理、
-  // 不需要 LLM 凭证**，与 session/gc 同档，故在凭证引导之前。
+  // 不需要 LLM 凭证**，与 session/gc 同档，故在凭证引导之前。`install <https URL>` 是人格远程分发：
+  // 来源记录进 `<id>.source.json`，`update` 按来源重装。
   if (command === 'persona') {
     const { runPersonaCommand } = await import('./persona.ts')
     const code = await runPersonaCommand(args.slice(1), {
@@ -282,7 +283,7 @@ async function main() {
         '      daluo serve [port]          起本机 HTTP 服务（只绑 loopback；启动行给浏览器链接）\n' +
         '      daluo auth [ls|grant|revoke|clear] [--global|--project <路径>|--env <名字>]   授权总览与逐项撤销（S-01；无需凭证）\n' +
         '      daluo memory [ls|revoke|grant] [--global|--project <路径>]   记忆授权（`daluo auth` 的兼容入口；无需凭证）\n' +
-        '      daluo persona [list|install <文件>|remove <id>|use <id>|clear|show <id>]   人格预设管理（无需凭证）\n' +
+        '      daluo persona [list|install <文件|URL>|update <id>|remove <id>|use <id>|clear|show <id>] 人格预设管理（无需凭证）\n' +
         '      daluo config                配置 LLM 凭证（写入用户级配置）\n' +
         '\n选项: --trust                    信任当前目录（跳过确认，CI 用）',
         '\n环境: DALUO_PROFILE=read-only|workspace|danger-full   权限档（缺省 danger-full）',

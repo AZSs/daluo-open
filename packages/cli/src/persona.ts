@@ -7,33 +7,43 @@
  * 「空人格」尤其不能放过：模型会收到一份没有身份的 system 首段，行为不可预期——
  * 悄悄退回编程 agent 人格比报错更难查。
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { basename, isAbsolute, join, resolve } from 'node:path'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { basename, join, resolve } from 'node:path'
 import {
+  PersonaError,
   globalSettingsFile,
+  listPersonaFiles,
   loadSettingsSync,
+  projectPersonaDir,
+  readPersonaText,
+  resolvePersona as coreResolvePersona,
   saveSettings,
   setSetting,
   SETTING_AGENT_PERSONA_FILE,
   stringSetting,
-  userConfigDir,
+  userPersonaDir,
+  type PersonaEntry,
+  type ResolvedPersona,
 } from '@daluo/core/internal'
 import { EXIT } from './exit-codes.ts'
 import { CliUsageError } from './errors.ts'
 
-/** 已解析的人格：文件、记忆归属 id（basename 去 `.md`）、整份身份文本。 */
-export interface ResolvedPersona {
-  file: string
-  id: string
-  text: string
-}
+// 目录/文件层在 core（`session/personas.ts`）：Web 设置面板与 CLI 共用同一套扫描与校验。
+export { listPersonaFiles, projectPersonaDir, userPersonaDir }
+export type { PersonaEntry, ResolvedPersona }
 
+/**
+ * CLI 侧包装：core 的 `PersonaError` → `CliUsageError`（exit 42 的既有语义）。
+ * 真正「认不认这份人格」的校验只有 core 一份，这里只翻译错误类型。
+ */
 export function readPersona(file: string, cwd: string): string {
-  const path = isAbsolute(file) ? file : resolve(cwd, file)
-  if (!existsSync(path)) throw new CliUsageError(`--persona 文件不存在：${path}`)
-  const text = readFileSync(path, 'utf8').trim()
-  if (text === '') throw new CliUsageError(`--persona 文件为空：${path}（空人格会让模型失去身份，拒绝静默降级）`)
-  return text
+  try {
+    return readPersonaText(file, cwd)
+  } catch (error) {
+    if (error instanceof PersonaError) throw new CliUsageError(error.message)
+    throw error
+  }
 }
 
 /**
@@ -45,7 +55,12 @@ export function readPersona(file: string, cwd: string): string {
  */
 export function resolvePersona(file: string | undefined, cwd: string): ResolvedPersona | undefined {
   if (file === undefined) return undefined
-  return { file, id: basename(file).replace(/\.md$/i, ''), text: readPersona(file, cwd) }
+  try {
+    return coreResolvePersona(file, cwd)
+  } catch (error) {
+    if (error instanceof PersonaError) throw new CliUsageError(error.message)
+    throw error
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -58,60 +73,77 @@ export function resolvePersona(file: string | undefined, cwd: string): ResolvedP
 //   - 项目级：`<cwd>/.daluo/personas/*.md`（跟仓库走、团队共享；`install --project` 装这里）
 // 同名时用户级胜出（与设置「用户级覆盖项目级」的既有优先级一致）。
 //
-// 不联网：install 只收本地文件。远程人格分发（URL / 人格市场）需要先定「来源信任、校验、
-// 未安装时的降级」——那是另一条线，等真实分发诉求再开，不在此铺空壳。
+// 不联网的默认路径：install 收本地文件。远程人格分发（https URL）见下方 `installFromUrl`——
+// 边界是「来源信任、大小上限、来源记录可审计」：装一份人格 = 让外部文本进 system 首段，
+// 所以必须能回答「这份人格从哪来」（`<id>.source.json`），并且可被 `persona update` 重装。
 // ---------------------------------------------------------------------------
 
-/** 用户级人格目录（跨项目可用）：`<configHome>/personas`。 */
-export function userPersonaDir(configHome?: string): string {
-  return join(configHome ?? userConfigDir(), 'personas')
+/** 远程人格大小上限：256KB。人格文本会整份进 system 首段，不该有「几兆的人格」。 */
+const MAX_PERSONA_BYTES = 256 * 1024
+
+/** 远程安装的来源记录（`<dir>/<id>.source.json`）：可审计、可 `update`。 */
+export interface PersonaSource {
+  url: string
+  sha256: string
+  installedAt: string
 }
 
-/** 项目级人格目录（跟仓库走、团队共享）：`<cwd>/.daluo/personas`。 */
-export function projectPersonaDir(cwd: string): string {
-  return join(cwd, '.daluo', 'personas')
+/** 来源记录文件路径：`<dir>/<id>.source.json`（与 `<id>.md` 同目录，`list` 只扫 `.md` 不会误读）。 */
+function sourceFileOf(dir: string, id: string): string {
+  return join(dir, `${id}.source.json`)
 }
 
-/** 一个人格预设（`list` / `use` / `show` 共用）。 */
-export interface PersonaEntry {
-  id: string
-  file: string
-  scope: 'user' | 'project'
-}
-
-/** 扫两个目录（用户级在前；同名用户级胜出）。坏文件/目录读不动就跳过——列清单不该因一个坏项整体失败。 */
-export function listPersonaFiles(cwd: string, configHome?: string): PersonaEntry[] {
-  const 结果: PersonaEntry[] = []
-  const 扫 = (dir: string, scope: 'user' | 'project'): void => {
-    if (!existsSync(dir)) return
-    let 文件名们: string[]
-    try {
-      文件名们 = readdirSync(dir).sort()
-    } catch {
-      return
-    }
-    for (const 名 of 文件名们) {
-      if (!名.toLowerCase().endsWith('.md')) continue
-      const file = join(dir, 名)
-      try {
-        if (!statSync(file).isFile()) continue
-      } catch {
-        continue
-      }
-      结果.push({ id: 名.replace(/\.md$/i, ''), file, scope })
-    }
+/** 读来源记录；没有/坏 JSON 都返回 undefined（不猜）。 */
+export function readPersonaSource(dir: string, id: string): PersonaSource | undefined {
+  const file = sourceFileOf(dir, id)
+  if (!existsSync(file)) return undefined
+  try {
+    const 原 = JSON.parse(readFileSync(file, 'utf8')) as Partial<PersonaSource>
+    if (typeof 原.url !== 'string' || typeof 原.sha256 !== 'string' || typeof 原.installedAt !== 'string') return undefined
+    return { url: 原.url, sha256: 原.sha256, installedAt: 原.installedAt }
+  } catch {
+    return undefined
   }
-  扫(userPersonaDir(configHome), 'user')
-  扫(projectPersonaDir(cwd), 'project')
-  const 见过 = new Set<string>()
-  return 结果.filter((e) => {
-    if (见过.has(e.id)) return false
-    见过.add(e.id)
-    return true
-  })
 }
 
-/** 人格文件首段非标题行（≤40 字）——`list` 的一行说明，读不懂就空着，不猜。 */
+/** 从 http(s) URL 下载一份人格：超时 15s、大小上限、非空校验，失败全部 fail loud。 */
+async function installFromUrl(url: string): Promise<{ id: string; text: string }> {
+  let 解析: URL
+  try {
+    解析 = new URL(url)
+  } catch {
+    throw new CliUsageError(`不是合法的 URL：${url}`)
+  }
+  if (解析.protocol !== 'http:' && 解析.protocol !== 'https:') {
+    throw new CliUsageError(`人格分发只接受 http(s) URL：${url}`)
+  }
+  let 文本: string
+  try {
+    const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(15_000) })
+    if (!res.ok) throw new CliUsageError(`下载失败：HTTP ${res.status} ${url}`)
+    文本 = (await res.text()).trim()
+  } catch (error) {
+    if (error instanceof CliUsageError) throw error
+    throw new CliUsageError(`下载失败：${url}（${error instanceof Error ? error.message : String(error)}）`)
+  }
+  if (文本 === '') throw new CliUsageError(`下载到的人格为空：${url}`)
+  if (Buffer.byteLength(文本, 'utf8') > MAX_PERSONA_BYTES) {
+    throw new CliUsageError(`人格超过 ${MAX_PERSONA_BYTES} 字节上限：${url}（人格文本会整份进 system 首段）`)
+  }
+  const 末段 = decodeURIComponent(解析.pathname.split('/').filter((s) => s !== '').pop() ?? '')
+  const id = 末段.replace(/\.md$/i, '') === '' ? 'persona' : 末段.replace(/\.md$/i, '')
+  return { id, text: 文本 }
+}
+
+/** sha256（记录用；`update` 可据此判断远端是否变了）。 */
+function sha256Of(text: string): string {
+  return createHash('sha256').update(text, 'utf8').digest('hex')
+}
+
+/** 写来源记录（远程安装 / update 共用）。 */
+function 记录来源(dir: string, id: string, url: string, text: string): void {
+  writeFileSync(sourceFileOf(dir, id), `${JSON.stringify({ url, sha256: sha256Of(text), installedAt: new Date().toISOString() }, null, 2)}\n`, 'utf8')
+}
 function 简述(text: string): string {
   for (const line of text.split('\n')) {
     const t = line.trim()
@@ -146,13 +178,13 @@ export async function runPersonaCommand(args: readonly string[], io: PersonaComm
     io.err(`daluo persona: ${msg}`)
     return EXIT.input
   }
-  const 用法 = '用法：daluo persona [list | install <文件> [--project] [--force] | remove <id> [--project] | use <id> | clear | show <id>]'
+  const 用法 = '用法：daluo persona [list | install <文件|URL> [--project] [--force] | update <id> | remove <id> [--project] | use <id> | clear | show <id>]'
 
   if (动作 === 'list') {
     const 条目 = listPersonaFiles(io.cwd, io.configHome)
     const 默认 = 默认人格(io)
     if (条目.length === 0) {
-      io.out('还没有人格预设。安装一份：daluo persona install <文件.md>（personas/ 下有模板）')
+      io.out('还没有人格预设。安装一份：daluo persona install <文件.md 或 https://…>（personas/ 下有模板）')
       return 0
     }
     io.out('人格预设（daluo persona use <id> 设为默认；--persona <文件> 按次覆盖）：')
@@ -163,7 +195,8 @@ export async function runPersonaCommand(args: readonly string[], io: PersonaComm
       } catch {
         描述 = ''
       }
-      io.out(`  - ${e.id}（${e.scope === 'user' ? '用户级' : '项目级'}）${描述 === '' ? '' : `  ${描述}`}`)
+      const 远程 = readPersonaSource(e.scope === 'user' ? userPersonaDir(io.configHome) : projectPersonaDir(io.cwd), e.id) !== undefined
+      io.out(`  - ${e.id}（${e.scope === 'user' ? '用户级' : '项目级'}${远程 ? ' · 远程' : ''}）${描述 === '' ? '' : `  ${描述}`}`)
     }
     if (默认 === undefined) {
       io.out('当前默认：（未设置，缺省编程 agent）')
@@ -177,14 +210,25 @@ export async function runPersonaCommand(args: readonly string[], io: PersonaComm
 
   if (动作 === 'install') {
     const 源 = 位置[0]
-    if (源 === undefined) return 错(`install 缺文件参数。${用法}`)
+    if (源 === undefined) return 错(`install 缺文件或 URL 参数。${用法}`)
+    const 远程 = /^https?:\/\//i.test(源)
+    // 另一种「URL 形态」（ftp://、file://…）：交给 installFromUrl 报「只接受 http(s)」，
+    // 而不是当成本地路径去拼 cwd —— 否则 Windows 上会得到「ftp:\example.com\a.md 不存在」这种误导。
+    const 任意URL = /^[a-z][a-z0-9+.-]*:\/\//i.test(源)
     let text: string
+    let id: string
     try {
-      text = readPersona(源, io.cwd)
+      if (远程 || 任意URL) {
+        const 结果 = await installFromUrl(源)
+        text = 结果.text
+        id = 结果.id
+      } else {
+        text = readPersona(源, io.cwd)
+        id = basename(源).replace(/\.md$/i, '')
+      }
     } catch (error) {
       return 错(error instanceof Error ? error.message : String(error))
     }
-    const id = basename(源).replace(/\.md$/i, '')
     const dir = 选项.has('--project') ? projectPersonaDir(io.cwd) : userPersonaDir(io.configHome)
     const 目标 = join(dir, `${id}.md`)
     if (existsSync(目标)) {
@@ -197,13 +241,36 @@ export async function runPersonaCommand(args: readonly string[], io: PersonaComm
       if (现有 !== text) {
         if (!选项.has('--force')) return 错(`人格 ${id} 已存在且内容不同：${目标}（--force 覆盖）`)
       } else {
-        io.out(`人格 ${id} 已存在且内容一致：${目标}`)
+        if (远程) 记录来源(dir, id, 源, text)
+        io.out(`人格 ${id} 已存在且内容一致：${目标}${远程 ? `（来源 ${源}）` : ''}`)
         return 0
       }
     }
     mkdirSync(dir, { recursive: true })
     writeFileSync(目标, `${text}\n`, 'utf8')
-    io.out(`已安装人格 ${id}（${选项.has('--project') ? '项目级' : '用户级'}）→ ${目标}`)
+    if (远程) 记录来源(dir, id, 源, text)
+    io.out(`已安装人格 ${id}（${选项.has('--project') ? '项目级' : '用户级'}${远程 ? `，来源 ${源}` : ''}）→ ${目标}`)
+    return 0
+  }
+
+  if (动作 === 'update') {
+    const id = 位置[0]
+    if (id === undefined) return 错(`update 缺 id。${用法}`)
+    const 条目 = listPersonaFiles(io.cwd, io.configHome).find((e) => e.id === id)
+    if (条目 === undefined) return 错(`没有找到人格 ${id}（daluo persona list 看现有）`)
+    const dir = 条目.scope === 'user' ? userPersonaDir(io.configHome) : projectPersonaDir(io.cwd)
+    const 来源 = readPersonaSource(dir, id)
+    if (来源 === undefined) return 错(`人格 ${id} 没有来源记录——只有从 URL 装的人格才能 update（本地文件请重新 install）`)
+    let 结果: { id: string; text: string }
+    try {
+      结果 = await installFromUrl(来源.url)
+    } catch (error) {
+      return 错(error instanceof Error ? error.message : String(error))
+    }
+    const 目标 = join(dir, `${id}.md`)
+    writeFileSync(目标, `${结果.text}\n`, 'utf8')
+    记录来源(dir, id, 来源.url, 结果.text)
+    io.out(`已更新人格 ${id}（${来源.sha256 === sha256Of(结果.text) ? '内容未变' : '内容已更新'}）← ${来源.url}`)
     return 0
   }
 
@@ -214,6 +281,11 @@ export async function runPersonaCommand(args: readonly string[], io: PersonaComm
     const 目标 = join(dir, `${id}.md`)
     if (!existsSync(目标)) return 错(`人格 ${id} 不存在：${目标}（daluo persona list 看现有）`)
     unlinkSync(目标)
+    try {
+      unlinkSync(sourceFileOf(dir, id)) // 远程来源记录随人格一起删；本地装的大多没有，属正常
+    } catch {
+      /* 没有来源记录是常态 */
+    }
     const 默认 = 默认人格(io)
     const 提醒 =
       默认 !== undefined && resolve(io.cwd, 默认) === resolve(目标)

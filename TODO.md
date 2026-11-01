@@ -41,9 +41,15 @@
 
 - [x] **人格预设管理（`daluo persona`）** —— 2026-11-01 落地（`feat/persona-core`）
   - 动机（动手前）：`--persona` 要记路径、设置 `agent.personaFile` 只有一个值——没有任何入口让用户**看见装了哪些人格、切到哪个**。人格只有「一个文件路径」这一种形态，不构成可管理的预设。
-  - 做了什么：目录约定 用户级 `<configHome>/personas/*.md` + 项目级 `<cwd>/.daluo/personas/*.md`（同名用户级胜出）；子命令 `list`（列预设 + 描述 + 当前默认）/ `install <文件> [--project] [--force]`（空文件、重名不同内容 fail loud）/ `remove <id> [--project]`（删默认指向的人格时提醒先 `clear`）/ `use <id>`（写设置 `agent.personaFile`，写前校验可读）/ `clear`（删键）/ `show <id>`；CLI 分支放在凭证引导之前（无需 LLM）。
-  - 判据：`persona-command.test.ts` 9 例（真 tmp 目录 + 真设置文件：空目录提示 / 用户级安装与简述 / 空文件 42 / `--project` / 重名与 `--force` / `use` 写键 + `clear` 删键 / `remove` 提醒 / `show` 与未知动作 42 / 同名去重）；真实冒烟：`install → list → use → list（当前默认）→ show → clear` 全链 + `use` 后真 LLM run 的 system 首段 = 人格文件。
-  - **边界**：不联网——远程人格分发（URL / 人格市场）未做，需先定来源信任、校验、未安装时降级，触发条件 = 真实分发诉求；项目级人格随仓库走，团队共享靠 git；`show` 原样打印文件，不解析 Markdown。
+  - 做了什么：目录约定 用户级 `<configHome>/personas/*.md` + 项目级 `<cwd>/.daluo/personas/*.md`（同名用户级胜出）；子命令 `list`（列预设 + 描述 + 当前默认）/ `install <文件|URL> [--project] [--force]`（空文件、重名不同内容 fail loud）/ `update <id>`（按来源重装）/ `remove <id> [--project]`（删默认指向的人格时提醒先 `clear`）/ `use <id>`（写设置 `agent.personaFile`，写前校验可读）/ `clear`（删键）/ `show <id>`；CLI 分支放在凭证引导之前（无需 LLM）。
+  - 判据：`persona-command.test.ts` 14 例（真 tmp 目录 + 真设置文件：空目录提示 / 用户级安装与简述 / 空文件 42 / `--project` / 重名与 `--force` / `use` 写键 + `clear` 删键 / `remove` 提醒 / `show` 与未知动作 42 / 同名去重 / 远程分发 5 例）；真实冒烟：`install → list → use → list（当前默认）→ show → clear` 全链 + `use` 后真 LLM run 的 system 首段 = 人格文件。
+  - **边界**：远程分发见下一条（URL 安装已做，市场未做）；项目级人格随仓库走，团队共享靠 git；`show` 原样打印文件，不解析 Markdown。
+
+- [x] **人格远程分发 + Web 人格页** —— 2026-11-01 落地（`feat/persona-core`）
+  - 动机（动手前）：人格预设只能从本地文件装，分享要传文件；网页端没有任何人格入口（只能命令行改设置）。
+  - 做了什么：①远程分发 `install <https://…>`（`fetch` + 15s 超时 + 256KB 上限 + 只认 http(s)；来源记录 `<人格目录>/<id>.source.json`（url/sha256/installedAt）；`list` 对带来源的条目标「远程」；`update <id>` 按来源重拉，内容未变如实说「内容未变」）；②人格读取层从 `packages/cli/src/persona.ts` 抽到 `packages/core/src/session/personas.ts`（`PersonaError` / `listPersonaFiles` / `readPersonaText` / `resolvePersona`，经 `@daluo/core/internal` 暴露），CLI 与 server 共用；③Web 设置面板新增「人格」页（`#setpage-persona`）：`GET /settings` 回 `values.personaFile` 与 `personas`（id/file/scope/current，`current` 按真实路径比对），「设为默认」走 `POST /settings { personaFile }`（坏路径 400 且不落盘）、「恢复缺省」写 `null`；页面文案如实写「新会话生效」。
+  - 判据：`persona-command.test.ts` 14 例（远程 5 例：真 http server URL 安装 + 来源 sha256 + `list` 标远程 / 404 不落文件 / `update` 重拉与「内容未变」/ 本地无来源 42 / `ftp` 与 300KB 超限拒）；`server.test.ts` 新增「/settings 人格」1 例（GET 列用户级+项目级、设默认落 `agent.personaFile`、坏路径 400 不覆盖、`null` 清空）；`ui.test.ts` + `page.test.ts` + `check-templates.test.ts` 76 例绿；`persona-e2e.test.ts` 7 例（断言随人格文件层通用化改为「人格文件不存在/为空」）；手动 `tsc --noEmit` 0 错误。
+  - **边界**：未做人格市场 / 中心化目录（索引、评分、签名校验）——先定信任模型；远程装的是**本地副本**，运行期零网络依赖；`update` 只对带来源记录的人格有效（手工放进目录的文件没有来源）；Web 页只做「选择 + 清空」，不做编辑器。
 
 - [x] **溢出压缩熔断改优雅停** —— **2026-09-14 用户拍板后落地**（阈值 2 → 3 + 优雅停）。详见上文「溢出压缩熔断改优雅停（阈值 2 → 3）」
   - *（下面三条是**改判前**的评估记录，保留为决策经过；「现状」已不再是现状）*

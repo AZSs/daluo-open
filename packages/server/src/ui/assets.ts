@@ -32,11 +32,16 @@ import { BRAND_MARK_BOX, BRAND_MARK_PATH } from '../brand.ts'
 export const BRAND_MARK_BOX_PLACEHOLDER = '__DALUO_BRAND_MARK_BOX__'
 export const BRAND_MARK_PATH_PLACEHOLDER = '__DALUO_BRAND_MARK_PATH__'
 
-/** 读一个资源。缺了就**说清缺哪个 + 最可能的原因**（失败不许静默）。 */
+/** 读一个资源。缺了就**说清缺哪个 + 最可能的原因**（失败不许静默）。
+ *
+ * 行尾归一化（2026-11-01）：Windows 上 `core.autocrlf=true` 的检出是 CRLF，而判据里的片段按 LF 写。
+ * 归一化**不改文件本身**（`scripts/build.ts` 的逐字节断言比的是拷贝后的文件），只改内存里的文本；
+ * 服务端发出去的就是归一化后的文本，`expect(js).toBe(UI_JS)` 仍两侧同源。
+ */
 function readAsset(name: string): string {
   const url = new URL(`./${name}`, import.meta.url)
   try {
-    return readFileSync(url, 'utf8')
+    return readFileSync(url, 'utf8').replace(/\r\n/g, '\n')
   } catch (error) {
     throw new Error(
       `页面资源读不到：${url.pathname}（${(error as Error).message}）。`

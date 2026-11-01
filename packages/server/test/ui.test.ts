@@ -23,10 +23,12 @@ import { configFilePath, saveUserConfig } from '@daluo/core/internal'
  * 有几条判据扫的是**未求值的源码**（转义纪律、结构门），不是求值后的字符串——它们必须读文件，
  * 且**必须读到那一段**：读错文件对**否定式**断言（`not.toContain`）当场变成永真的空判据。
  */
+/** 读文件并归一化行尾：`core.autocrlf=true` 的 Windows 检出是 CRLF，而判据里的片段是按 LF 写的。 */
+const uiText = (url: URL): string => readFileSync(url, 'utf8').replace(/\r\n/g, '\n')
 const UI_RAW = {
-  html: readFileSync(new URL('../src/ui/html.ts', import.meta.url), 'utf8'),
-  css: readFileSync(new URL('../src/ui/page.css', import.meta.url), 'utf8'),
-  js: readFileSync(new URL('../src/ui/page.js', import.meta.url), 'utf8'),
+  html: uiText(new URL('../src/ui/html.ts', import.meta.url)),
+  css: uiText(new URL('../src/ui/page.css', import.meta.url)),
+  js: uiText(new URL('../src/ui/page.js', import.meta.url)),
 }
 
 const dirs: string[] = []

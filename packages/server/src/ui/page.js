@@ -3798,15 +3798,80 @@
   var setPage = 'general'
   function showSetPage(name) {
     setPage = name
-    ;['general', 'models', 'plugins'].forEach(function (p2) {
+    ;['general', 'models', 'plugins', 'persona'].forEach(function (p2) {
       $('setpage-' + p2).hidden = p2 !== name
       $('setnav-' + p2).setAttribute('aria-selected', p2 === name ? 'true' : 'false')
     })
+    if (name === 'persona') loadPersonas()
   }
-  ;['general', 'models', 'plugins'].forEach(function (p2) {
+  ;['general', 'models', 'plugins', 'persona'].forEach(function (p2) {
     $('setnav-' + p2).onclick = function () { showSetPage(p2) }
   })
+  $('persona-clear').onclick = personaClear
   $('settings-mask').onclick = function () { $('settings-panel').hidden = true }
+  /**
+   * 人格设置页（spec/system-prompt.md 决策 9）：列已安装预设 + 设默认。
+   *
+   * 数据源是 `GET /settings`：`personas` 由服务端从两个目录（`<配置目录>/personas`、
+   * `<项目>/.daluo/personas`）扫出来，`current` 按**真实路径**比对（不是比 id——同名可能跨目录）。
+   * 写走 `POST /settings { personaFile }`：`null` = 回到缺省编程 agent。写的是**新会话**的默认；
+   * 当前会话已在跑的那份 system 不会变（如实写在页面上，不假装即时生效）。
+   */
+  function loadPersonas() {
+    fetch('/settings').then(function (r) { return r.json() }).then(function (j) {
+      var values = (j && j.values) || {}
+      var list = $('persona-list')
+      // 零 HTML 字符串注入（spec/web-ui.md 判据 4）：清空只摘节点，不写页面标记
+      while (list.firstChild) list.removeChild(list.firstChild)
+      var personas = (j && j.personas) || []
+      var 默认 = values.personaFile || null
+      $('persona-current').textContent = 默认 === null ? '（未设置，缺省编程 agent）' : 默认
+      $('persona-clear').disabled = 默认 === null
+      personas.forEach(function (p) {
+        var row = el('div', 'setrow')
+        var text = el('div', 'settext')
+        text.appendChild(el('span', 'setlabel', p.id))
+        text.appendChild(el('span', 'setdesc', (p.scope === 'project' ? '项目级' : '用户级') + ' · ' + p.file))
+        var ctl = el('span', 'setctl')
+        if (p.current) {
+          ctl.appendChild(el('b', '', '当前默认'))
+        } else {
+          var btn = el('button', 'btn', '设为默认')
+          btn.title = '写设置 agent.personaFile（新会话生效；--persona 仍可覆盖）'
+          btn.onclick = function () { personaUse(p.file) }
+          ctl.appendChild(btn)
+        }
+        row.appendChild(text)
+        row.appendChild(ctl)
+        list.appendChild(row)
+      })
+      $('persona-empty').hidden = personas.length > 0
+    }).catch(function (e) { note('人格列表读不出来：' + e) })
+  }
+
+  /** 设默认人格：POST 后重拉列表（服务端以写入后的设置为准，不在前端猜）。 */
+  function personaUse(file) {
+    fetch('/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ personaFile: file }) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j } }) })
+      .then(function (x) {
+        if (!x.ok) { note('人格没设上：' + (x.j.error || '未知错误')); return }
+        note('默认人格已切换（新会话生效）：' + (x.j.values && x.j.values.personaFile ? x.j.values.personaFile : file))
+        loadPersonas()
+      })
+      .catch(function (e) { note('人格没设上：' + e) })
+  }
+
+  /** 清除默认人格（personaFile: null）→ 回到缺省编程 agent。 */
+  function personaClear() {
+    fetch('/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ personaFile: null }) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j } }) })
+      .then(function (x) {
+        if (!x.ok) { note('没清掉：' + (x.j.error || '未知错误')); return }
+        note('已清除默认人格（回到缺省编程 agent）')
+        loadPersonas()
+      })
+      .catch(function (e) { note('没清掉：' + e) })
+  }
     /**
    * 模型设置页（spec/web-ui.md 决策 64，2026-09-19 用户指定参考图）：左 = 提供方列表，右 = 选中那条的详情卡。
    *

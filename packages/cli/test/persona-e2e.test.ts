@@ -125,7 +125,7 @@ describe('--persona <file>：真子进程把文件读成 system 首段', () => {
       DALUO_LLM_MODEL: 'm',
     })
     expect(r.status).toBe(42)
-    expect(r.stderr).toContain('--persona 文件不存在')
+    expect(r.stderr).toContain('人格文件不存在')
   })
 
   it('空文件 ⇒ 输入错误 42（空人格等于让模型丢掉身份）', async () => {
@@ -139,7 +139,7 @@ describe('--persona <file>：真子进程把文件读成 system 首段', () => {
       DALUO_LLM_MODEL: 'm',
     })
     expect(r.status).toBe(42)
-    expect(r.stderr).toContain('--persona 文件为空')
+    expect(r.stderr).toContain('人格文件为空')
   })
 })
 
@@ -221,6 +221,6 @@ describe('默认人格文件（settings `agent.personaFile`）：不传 --person
       DALUO_LLM_MODEL: 'm',
     })
     expect(r.status).toBe(42)
-    expect(r.stderr).toContain('--persona 文件不存在')
+    expect(r.stderr).toContain('人格文件不存在')
   })
 })

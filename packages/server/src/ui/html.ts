@@ -160,6 +160,7 @@ export function uiHtml(cwd: string, themeCss = ''): string {
         <button class="navcell" id="setnav-general" role="tab" data-page="general" aria-selected="true" aria-controls="setpage-general"><span>通用设置</span></button>
         <button class="navcell" id="setnav-models" role="tab" data-page="models" aria-selected="false" aria-controls="setpage-models"><span>模型</span></button>
         <button class="navcell" id="setnav-plugins" role="tab" data-page="plugins" aria-selected="false" aria-controls="setpage-plugins"><span>插件</span></button>
+        <button class="navcell" id="setnav-persona" role="tab" data-page="persona" aria-selected="false" aria-controls="setpage-persona"><span>人格</span></button>
       </div>
     </div>
     <div class="setcontent">
@@ -241,6 +242,17 @@ export function uiHtml(cwd: string, themeCss = ''): string {
           <div class="setpagetitle">插件</div>
           <div id="plugin-rows" hidden></div>
           <div class="fnote" id="plugin-empty" hidden>这个装配里没有插件贡献设置行。</div>
+        </div>
+        <!-- 人格（spec/system-prompt.md 决策 9）：列已安装预设 + 设默认。
+             只摆「真的会改行为」的那条：写设置 agent.personaFile，下个新会话生效；--persona 仍按次覆盖。 -->
+        <div class="setpage" id="setpage-persona" role="tabpanel" aria-labelledby="setnav-persona" hidden>
+          <div class="setpagetitle">人格</div>
+          <div class="setsub">默认人格随<strong>新会话</strong>生效（写设置 <code>agent.personaFile</code>）；<code>--persona &lt;文件&gt;</code> 仍可按次覆盖。人格文件在 <code>&lt;配置目录&gt;/personas/</code> 与 <code>&lt;项目&gt;/.daluo/personas/</code>，用 <code>daluo persona install</code> 安装（支持本地文件与 https URL）。</div>
+          <div id="persona-list"></div>
+          <div class="fnote" id="persona-empty" hidden>还没有人格预设。用 <code>daluo persona install &lt;文件|URL&gt;</code> 安装一份。</div>
+          <div class="setrow"><span class="setlabel">当前默认</span><span class="setctl"><b id="persona-current"></b></span></div>
+          <div class="setrow"><span class="setlabel">恢复缺省</span><span class="setctl"><button class="btn" id="persona-clear">清除默认人格（回到编程 agent）</button></span></div>
+          <div class="fnote" id="persona-note" role="status"></div>
         </div>
       </div>
     </div>
