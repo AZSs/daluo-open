@@ -75,7 +75,8 @@ function runCliCapture(cwd: string, home: string, args: string[], extraEnv: Reco
   const r = spawnSync(process.execPath, [CLI, ...args], {
     cwd,
     encoding: 'utf8',
-    env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, ...extraEnv },
+    // Windows 上 `homedir()` 读 USERPROFILE（不读 HOME）——只设 HOME 等于没隔离（同 server 侧 test 的注释）
+    env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, ...(process.platform === 'win32' ? { USERPROFILE: home } : {}), ...extraEnv },
     timeout: 60_000,
   })
   return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' }
@@ -110,7 +111,7 @@ describe('--output-format json：stdout 恰好一个 result 对象，别无他�
       expect(payload.is_error).toBe(false)
       expect(payload.result).toContain('干完了。')
       expect(typeof payload.session_id).toBe('string')
-      expect(String(payload.log_file)).toMatch(/\.daluo\/sessions\/.*\.jsonl$/)
+      expect(String(payload.log_file).replace(/\\/g, '/')).toMatch(/\.daluo\/sessions\/.*\.jsonl$/)
       expect(typeof payload.duration_ms).toBe('number')
       expect('stop_reason' in payload).toBe(false)
       // stdout 卫生：人读信息（含 `日志:` 那行）不许混进来

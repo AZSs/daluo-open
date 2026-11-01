@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { 有可用POSIX壳 } from '../../core/test/helpers/posix-shell.ts'
+
 /**
  * 命令输出回显的**端到端**判据（`G2-44`，spec/command-stream.md 呈现侧）。
  *
@@ -61,7 +63,7 @@ function runCli(cwd: string, home: string, args: string[], port: number): { stat
   return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' }
 }
 
-describe('命令输出回显（G2-44）', () => {
+describe.skipIf(!有可用POSIX壳()) ('命令输出回显（G2-44）', () => {
   it('★ `--stream`：命令的增量刷到 **stderr**（stdout 仍是 reply），且这一轮正常收尾', async () => {
     const cwd = await tempDir()
     const home = await tempDir()

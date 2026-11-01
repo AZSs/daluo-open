@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { 有可用POSIX壳 } from '../helpers/posix-shell.ts'
+
 import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { bashTool, readFileTool } from '../../src/agent/tools/index.ts'
@@ -68,7 +70,7 @@ async function 跑一轮(cwd: string): Promise<{ log: EventLog; 产物目录: st
   return { log: await EventLog.restore(logFile), 产物目录: join(cwd, '.daluo', 'tool-results', 's1') }
 }
 
-describe('工件的完整性校验（G2-34 / G2-36）', () => {
+describe.skipIf(!有可用POSIX壳()) ('工件的完整性校验（G2-34 / G2-36）', () => {
   it('★ 落盘时留指纹侧车；没被动的产物读得回来（指纹对得上）', async () => {
     const cwd = await tempDir()
     const { 产物目录 } = await 跑一轮(cwd)

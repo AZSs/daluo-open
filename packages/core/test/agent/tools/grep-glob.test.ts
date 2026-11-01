@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { buildBwrapProfileArgs, setBwrapRun, setSandboxChains, setSandboxProbe } from '../../../src/agent/tools/sandbox.ts'
@@ -201,7 +201,7 @@ describe('ro 沙箱接线（spec/sandbox.md 演进：四个直 spawn 缺口收�
     setBwrapRun(undefined)
   })
 
-  it('★ rgExecForm：注入沙箱 ⇒ 包进 bwrap 只读形状（argv=构造器产物+rg+原参数）；没注入 ⇒ 裸 rg', async () => {
+  it.skipIf(process.platform === 'win32')('★ rgExecForm：注入沙箱 ⇒ 包进 bwrap 只读形状（argv=构造器产物+rg+原参数）；没注入 ⇒ 裸 rg', async () => {
     const dir = await tempRepo()
     const argv = ['--json', '-n', 'needle', dir]
     expect(await rgExecForm(argv), '没注入就原样').toEqual({ command: 'rg', args: argv })
@@ -227,11 +227,11 @@ describe('ro 沙箱接线（spec/sandbox.md 演进：四个直 spawn 缺口收�
   })
 
   it('★ policy 注入：workspace 档放行 grep ⇒ input 带 cwd + ro 沙箱（enableBashSandbox 开着）', () => {
-    const policy = createPolicy({ cwd: '/ws', profile: 'workspace', enableBashSandbox: true, forbiddenCommands: [] })
+    const policy = createPolicy({ cwd: resolve('/ws'), profile: 'workspace', enableBashSandbox: true, forbiddenCommands: [] })
     const out = policy({ toolCallId: 'c1', toolName: grepTool.name, input: { pattern: 'x' }, meta: toolMetaOf(grepTool) }) as { kind: string; input?: Record<string, unknown> }
     expect(out.kind).toBe('allow')
-    expect(out.input?.sandbox).toEqual({ workspace: '/ws', readOnly: true })
-    expect(out.input?.cwd).toBe('/ws')
+    expect(out.input?.sandbox).toEqual({ workspace: resolve('/ws'), readOnly: true })
+    expect(out.input?.cwd).toBe(resolve('/ws'))
   })
 
   it('★ 决策层路径门（pathScoped 翻面）：搜索根在允许根之外 ⇒ 问（此前走「非路径工具放行」，任意路径可搜）', () => {
@@ -245,11 +245,11 @@ describe('ro 沙箱接线（spec/sandbox.md 演进：四个直 spawn 缺口收�
   })
 
   it('★ 相对搜索根：重写为 cwd 内绝对，注入不丢', () => {
-    const policy = createPolicy({ cwd: '/ws', profile: 'workspace', enableBashSandbox: true, forbiddenCommands: [] })
+    const policy = createPolicy({ cwd: resolve('/ws'), profile: 'workspace', enableBashSandbox: true, forbiddenCommands: [] })
     const out = policy({ toolCallId: 'c1', toolName: globTool.name, input: { pattern: '**/*.ts', path: 'sub' }, meta: toolMetaOf(globTool) }) as { kind: string; input?: Record<string, unknown> }
     expect(out.kind).toBe('allow')
-    expect(out.input?.path).toBe('/ws/sub')
-    expect(out.input?.sandbox).toEqual({ workspace: '/ws', readOnly: true })
+    expect(out.input?.path).toBe(join(resolve('/ws'), 'sub'))
+    expect(out.input?.sandbox).toEqual({ workspace: resolve('/ws'), readOnly: true })
   })
 
   it('★ enableBashSandbox 关着 ⇒ 只读工具照常放行但**不注入**（开关语义与 bash 一致）', () => {

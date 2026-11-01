@@ -1,3 +1,4 @@
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { matchBashRules, tokenizeCommand, type BashRule } from '../../src/agent/bash-rules.ts'
@@ -49,15 +50,15 @@ describe('Policy Profile 三档 + DSL 接入', () => {
   const callFor = (toolName: string, input: Record<string, unknown>) => ({ toolCallId: 'c1', toolName, input, meta: metaOf(toolName) }) as import('../../src/hooks/decision-points.ts').ToolPreExecution
 
   it('danger-full（缺省）：普通 bash 自动放行注入 cwd，无哨兵', () => {
-    const p = createPolicy({ cwd: '/ws' })
+    const p = createPolicy({ cwd: resolve('/ws') })
     const out = p(callFor('bash', { command: 'echo hi' }))
     expect(out.kind === 'deny').toBe(false)
     expect(out.kind === 'ask').toBe(false)
-    expect(((out.kind === 'allow' ? out.input : {}) as Record<string, unknown>).cwd).toBe('/ws')
+    expect(((out.kind === 'allow' ? out.input : {}) as Record<string, unknown>).cwd).toBe(resolve('/ws'))
   })
 
   it('read-only：read_file 自动；write_file/非只读 bash 降 ask', () => {
-    const p = createPolicy({ cwd: '/ws', profile: 'read-only' })
+    const p = createPolicy({ cwd: resolve('/ws'), profile: 'read-only' })
     expect(p(callFor('read_file', { path: '/ws/a.ts' })).kind).toBe('allow')
     expect(p(callFor('write_file', { path: '/ws/b.ts', content: 'x' })).kind).toBe('ask')
     expect(p(callFor('bash', { command: 'cat /ws/x' })).kind).toBe('allow') // 只读安全命令自动
@@ -65,7 +66,7 @@ describe('Policy Profile 三档 + DSL 接入', () => {
   })
 
   it('workspace：OS 沙箱未激活 → 非只读 bash 降 ask', () => {
-    const noSandbox = createPolicy({ cwd: '/ws', profile: 'workspace', enableBashSandbox: false })
+    const noSandbox = createPolicy({ cwd: resolve('/ws'), profile: 'workspace', enableBashSandbox: false })
     expect(noSandbox(callFor('bash', { command: 'make build' })).kind).toBe('ask')
     expect(noSandbox(callFor('bash', { command: 'ls /ws' })).kind).toBe('allow') // 只读安全自动
   })
@@ -73,13 +74,13 @@ describe('Policy Profile 三档 + DSL 接入', () => {
   // 激活门是**平台能力**（darwin seatbelt / linux bwrap）：无 OS 沙箱的平台（如 win32）
   // 恒为 ask 才是正确行为，故该断言只在真有沙箱的平台上跑（对齐 sandbox.test 的 skipIf 惯例）。
   it.skipIf(!hasActiveSandbox())('workspace：OS 沙箱激活 → 非只读 bash 自动放行', () => {
-    const withSandbox = createPolicy({ cwd: '/ws', profile: 'workspace', enableBashSandbox: true })
+    const withSandbox = createPolicy({ cwd: resolve('/ws'), profile: 'workspace', enableBashSandbox: true })
     expect(withSandbox(callFor('bash', { command: 'make build' })).kind).toBe('allow')
   })
 
   it('DSL deny 覆盖默认放行；DSL allow 先于 ask 子串', () => {
     const p = createPolicy({
-      cwd: '/ws',
+      cwd: resolve('/ws'),
       bashRules: [{ program: 'rm', args: ['-rf'], action: 'deny' }, { program: 'git', action: 'allow' }],
       ask: { commands: ['status'] }, // 子串 ask——但 DSL allow git 已命中先行
     })

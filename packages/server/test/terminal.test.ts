@@ -16,7 +16,8 @@ import { createDaluoServer } from '../src/server.ts'
  */
 const dirs: string[] = []
 afterEach(async () => {
-  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  // Windows 上被终端进程占着的目录 rmdir 会 EBUSY；rm 的 retry 给句柄释放留时间（POSIX 上等价无操作）
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })))
   dirs.length = 0
 })
 

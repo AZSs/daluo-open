@@ -209,8 +209,10 @@ describe('★ 端到端：子代理的 workspace 提示词按 worktree 算（G5-
     expect(bodies.length, '主 + 子两轮请求都要发生').toBeGreaterThanOrEqual(2)
     // 工作区是**动态 context 块**（`request-step.ts` 的 `工作目录：<cwd>`）——不是静态 system
     const 子代理体 = JSON.stringify(bodies[1])
-    expect(子代理体, '子代理的工作目录应是它的 worktree').toContain(`工作目录：${join(worktreesDirOf(cwd), 'sub-')}`)
-    expect(子代理体, '不能把父仓当工作目录').not.toContain(`工作目录：${cwd}\n`)
+    // 断言的是 JSON 里的形状：Windows 反斜杠在 JSON 里是 `\\`（POSIX 路径没有反斜杠，恒等）
+    const 在JSON里 = (s: string): string => JSON.stringify(s).slice(1, -1)
+    expect(子代理体, '子代理的工作目录应是它的 worktree').toContain(在JSON里(`工作目录：${join(worktreesDirOf(cwd), 'sub-')}`))
+    expect(子代理体, '不能把父仓当工作目录').not.toContain(在JSON里(`工作目录：${cwd}\n`))
   })
 })
 

@@ -1,3 +1,4 @@
+import { mkdtempSync, rmSync, symlinkSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,6 +8,22 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { LlmClient } from '@daluo/core'
 import { MAX_ENTRIES, MAX_LINES, MAX_PAGE_BYTES } from '../src/files.ts'
 import { createDaluoServer } from '../src/server.ts'
+
+/**
+ * 建软链需要特权（Windows 普通用户没有 SeCreateSymbolicLinkPrivilege）。没有就跳过：
+ * 判据是「软链不跟随 / 越界拒」，不是「这台机器有没有权限建软链」。
+ */
+const 有软链权限 = ((): boolean => {
+  const d = mkdtempSync(join(tmpdir(), 'daluo-symlink-probe-'))
+  try {
+    symlinkSync(d, join(d, 'probe'))
+    return true
+  } catch {
+    return false
+  } finally {
+    rmSync(d, { recursive: true, force: true })
+  }
+})()
 
 /**
  * 工作区文件读面（spec/web-files.md，M2-3）。判据的重心在**越界与有界**两条：
@@ -49,7 +66,7 @@ async function get(h: { base: string; cookie: string }, path: string): Promise<F
 }
 
 describe('工作区文件读面（spec/web-files.md）', () => {
-  it('★ 判据 1：列根目录——只回名字与元数据，**响应里不得出现绝对路径**', async () => {
+  it.skipIf(!有软链权限)('★ 判据 1：列根目录——只回名字与元数据，**响应里不得出现绝对路径**', async () => {
     const dir = await tempDir()
     await writeFile(join(dir, 'a.txt'), 'hello\n')
     await writeFile(join(dir, 'b.txt'), 'x')
@@ -111,7 +128,7 @@ describe('工作区文件读面（spec/web-files.md）', () => {
     }
   })
 
-  it('★ 判据 3：越界一批全拒，且响应里不得泄露目标内容或绝对路径', async () => {
+  it.skipIf(!有软链权限)('★ 判据 3：越界一批全拒，且响应里不得泄露目标内容或绝对路径', async () => {
     const dir = await tempDir()
     await writeFile(join(dir, 'inside.txt'), 'inside\n')
     await mkdir(join(dir, 'sub'))

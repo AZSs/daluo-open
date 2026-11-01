@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'node:url'
+
 import { describe, expect, it } from 'vitest'
 
 import { 旋钮们, type 旋钮记载 } from '../../../../scripts/config-registry.ts'
@@ -12,7 +14,7 @@ import {
  * 「开了才有什么 / 谁在跑它 / 证据到什么档位 / 等到什么才该回来补证据」。判据负责让这张表**不能塌**：
  * 双向穷尽（旋钮表标了就必须登记、登记了就必须真标）、不许空表态、弱证据必须给触发条件、落点必须存在。
  */
-const 仓根 = new URL('../../../../', import.meta.url).pathname
+const 仓根 = fileURLToPath(new URL('../../../../', import.meta.url))
 
 describe('默认关闭的面：登记表 + 双向穷尽（G10-31）', () => {
   it('★ 当前树上干净：双向穷尽 + 无空表态 + 弱证据都有触发条件 + 落点都在', () => {

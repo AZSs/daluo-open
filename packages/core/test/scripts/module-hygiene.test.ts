@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
@@ -16,7 +17,7 @@ import {
  * **P2 的两级口径**也在判据里钉住：workspace 兄弟包按包查；外部 npm 包按**全仓**查
  * （因为 `packages/cli` 的 dependencies 是 `scripts/build.ts` 的 `externalDeps()` 构建期生成的 externals）。
  */
-const 仓根 = new URL('../../../../', import.meta.url).pathname
+const 仓根 = fileURLToPath(new URL('../../../../', import.meta.url))
 
 const 临时: string[] = []
 afterEach(() => {

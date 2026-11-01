@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
@@ -14,7 +15,7 @@ import { 归一形态, 盲区类闭集, 盲区们, 认领形态 } from '../../..
  * 每个条件跳过点都要有一条登记写清「挡住什么 / 为什么此刻挡 / 触发条件」，且**双向穷尽**。
  * 判据负责让这张表**不能塌**，并证明闸对五类违规都会红。
  */
-const 仓根 = new URL('../../../../', import.meta.url).pathname
+const 仓根 = fileURLToPath(new URL('../../../../', import.meta.url))
 
 /** 现扫一遍受检面（判据与闸读同一份真相）。 */
 function 扫现状(): 盲区点[] {

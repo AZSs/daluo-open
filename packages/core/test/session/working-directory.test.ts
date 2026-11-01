@@ -1,7 +1,9 @@
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+
+import { 有软链权限 } from '../helpers/posix-shell.ts'
 
 import { foldSession } from '../../src/session/fold.ts'
 import type { SessionEvent } from '../../src/session/event/schema.ts'
@@ -37,15 +39,17 @@ describe('在界内 / 执行基点（纯函数）', () => {
   })
 
   it('★ 执行基点：缺省 / 空串 / 越界 一律 fail-closed 落回边界根', () => {
-    expect(执行基点(undefined, '/a/b')).toBe('/a/b')
-    expect(执行基点('', '/a/b')).toBe('/a/b')
-    expect(执行基点('/etc', '/a/b'), '越界候选不能当基点').toBe('/a/b')
-    expect(执行基点('/a/bc', '/a/b'), '前缀相似的兄弟目录也不行').toBe('/a/b')
+    const 根 = resolve('/a/b')
+    expect(执行基点(undefined, 根)).toBe(根)
+    expect(执行基点('', 根)).toBe(根)
+    expect(执行基点(resolve('/etc'), 根), '越界候选不能当基点').toBe(根)
+    expect(执行基点(resolve('/a/bc'), 根), '前缀相似的兄弟目录也不行').toBe(根)
   })
 
   it('执行基点：界内相对/绝对都归一成绝对；相对按**边界根**解析（不是进程 cwd）', () => {
-    expect(执行基点('/a/b/c', '/a/b')).toBe('/a/b/c')
-    expect(执行基点('c', '/a/b')).toBe('/a/b/c')
+    const 根 = resolve('/a/b')
+    expect(执行基点(resolve('/a/b/c'), 根)).toBe(resolve('/a/b/c'))
+    expect(执行基点('c', 根)).toBe(resolve('/a/b/c'))
   })
 
   it('当前工作目录：日志有值用日志，没有则落回起点根；都没有 = undefined', () => {
@@ -96,7 +100,7 @@ describe('校验待切目录（真文件系统）', () => {
     expect(上跳.kind).toBe('error')
   })
 
-  it('★ 软链接指向界外时拒（字符串包含判定拦不住它，真身判定才拦得住）', async () => {
+  it.skipIf(!有软链权限()) ('★ 软链接指向界外时拒（字符串包含判定拦不住它，真身判定才拦得住）', async () => {
     const 根 = tempDir()
     const 外 = tempDir()
     symlinkSync(外, join(根, 'link'))

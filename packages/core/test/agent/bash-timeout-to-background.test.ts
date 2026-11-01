@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { 有可用POSIX壳 } from '../helpers/posix-shell.ts'
+
 import { backgroundRegistry, resetBackgroundRegistry } from '../../src/agent/background.ts'
 import { bashTool } from '../../src/agent/tools/index.ts'
 
@@ -28,7 +30,7 @@ afterEach(async () => {
 const 提示 = (结果: { kind: string; output?: unknown }): string => String(结果.kind === 'success' ? 结果.output : JSON.stringify(结果))
 
 describe('超时转后台（G2-18）', () => {
-  it('★ 超时 ⇒ **不杀**：交后台、回 taskId，随后查得到它真跑完的输出', async () => {
+  it.skipIf(!有可用POSIX壳()) ('★ 超时 ⇒ **不杀**：交后台、回 taskId，随后查得到它真跑完的输出', async () => {
     const cwd = await tempDir()
     const 结果 = await bashTool.run(
       { command: 'echo 先吐一句; sleep 0.6; echo 最后一句', timeoutMs: 250, cwd },
@@ -65,7 +67,9 @@ describe('超时转后台（G2-18）', () => {
     expect(backgroundRegistry().get(taskId)?.output ?? '').not.toContain('不该出现')
   }, 20_000)
 
-  it('★ 没有 cwd（无归属）⇒ 退回「收树 + killed (timeout)」（现状保留）', async () => {
+  // 这条走「收树」路径（没有 cwd 时 taskkill 整棵进程树）；WSL 的 bash 起进程再收树在 Windows
+  // 上会挂满 20s（2026-11-01 在 pre-commit 里实测），是机器条件不是被测语义 ⇒ 与上面同门跳过。
+  it.skipIf(!有可用POSIX壳())('★ 没有 cwd（无归属）⇒ 退回「收树 + killed (timeout)」（现状保留）', async () => {
     const 结果 = await bashTool.run({ command: 'sleep 30', timeoutMs: 200 }, new AbortController().signal)
     expect(结果.kind).toBe('error')
     expect(JSON.stringify(结果)).toContain('killed (timeout)')

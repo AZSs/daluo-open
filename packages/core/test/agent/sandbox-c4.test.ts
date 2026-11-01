@@ -17,7 +17,9 @@ describe('sandbox 平台探测', () => {
   })
 })
 
-describe('bwrap 计划器（linux，纯函数）', () => {
+// ro 根来自 `planBwrapSystemRoots()` 的**宿主 FS 现实**（/usr、/bin 等存在才挂）；Windows 上没有这些 POSIX 根，
+// 计划器必然产出空 ro-bind 列表——这是环境事实，不是计划器缺陷（linux 上照跑）。
+describe.skipIf(process.platform === 'win32')('bwrap 计划器（linux，纯函数）', () => {
   it('buildBwrapProfileArgs：禁网 + bind workspace 可写 + chdir + 只读系统', () => {
     const args = buildBwrapProfileArgs('/ws')
     expect(args).toContain('--unshare-net')
