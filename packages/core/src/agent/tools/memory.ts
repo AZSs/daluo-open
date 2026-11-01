@@ -37,6 +37,12 @@ export interface MemoryStores {
   projects: MemoryLog
   global?: MemoryLog
   /**
+   * **人格归属**（人格记忆隔离）：当前会话的人格 id（`--persona` 文件的 basename）。
+   * 缺省 = 缺省编程 agent（只可见/可写**公共记忆**）。装配方把它连同 store 一起传下来——
+   * 工具与 `runner` 的自动召回/提取用**同一个值**，否则人格会话能看到别人格的记忆而记不进去。
+   */
+  persona?: string
+  /**
    * **授权判定**（G4-04 后半，spec/a4-memory.md 演进）：`scope → 通行与否`。
    * 缺省（undefined）= 不设闸（库内既有调用方与测试零回归）；装配方从用户设置里读出来注进来，
    * 撤销后**三个工具一律拒**并给可行动原因——撤销的是**通路**不是数据（历史记忆仍在）。
@@ -122,6 +128,8 @@ export function rememberTool(stores: MemoryStores): Tool {
           origin: originFromInput(input as Record<string, unknown>),
           ...(memoryType ? { memoryType } : {}),
           ...(confidence !== undefined ? { confidence } : {}),
+          // **人格归属**（人格记忆隔离）：人格会话写下的记忆带上自己的 id；公共侧不带。
+          ...(stores.persona !== undefined ? { persona: stores.persona } : {}),
         })
         return { kind: 'success', output: `已记住：${key}${memoryType ? `（${memoryType}）` : ''}` }
       } catch (error) {
@@ -165,7 +173,8 @@ export function recallTool(stores: MemoryStores): Tool {
       // 读前追平磁盘（跨进程）：别的 daluo 进程刚记下的约定也要能被这次检索看到。
       // 只在**主动检索**这一条路上付这次 stat —— 自动召回是每轮热路径，不值得每次问磁盘。
       await store.refresh()
-      const ranked = store.recallRanked(query, memoryType, includeHistory)
+      // **人格记忆隔离**：人格会话只可见公共 + 自己；缺省会话只可见公共。
+      const ranked = store.recallRanked(query, memoryType, includeHistory, { persona: stores.persona })
       if (ranked.length === 0) return { kind: 'success', output: '无相关记忆' }
       // 相关性排序 + 预算滤噪：取前 MAX_RECALL_HITS、单条截断（防命中一堆噪音全文灌给 LLM）
       const shown = ranked.slice(0, MAX_RECALL_HITS)
@@ -222,7 +231,7 @@ export function forgetTool(stores: MemoryStores): Tool {
       if (拒 !== undefined) return 拒
       try {
         const store = resolveStore(stores, input.scope)
-        await store.forget({ key, reason, ...(supersededBy !== undefined ? { supersededBy } : {}) })
+        await store.forget({ key, reason, ...(supersededBy !== undefined ? { supersededBy } : {}), ...(stores.persona !== undefined ? { persona: stores.persona } : {}) })
         return {
           kind: 'success',
           output: `已标记失效：${key}（${reason}${supersededBy !== undefined ? `，被 ${supersededBy} 取代` : ''}）——正文保留，${RECALL} 默认不再返回`,

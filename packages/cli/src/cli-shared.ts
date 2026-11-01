@@ -355,6 +355,12 @@ export async function setupSession(input: {
   confirm?: (question: string) => Promise<boolean>
   /** computer use 的应用同意问答通道（chat/TUI 有；run/server 缺省没有）。 */
   cuaAsk?: import('@daluo/core').AskQuestion
+  /**
+   * **当前人格 id**（人格记忆隔离，`spec/a4-memory.md`）：`--persona <file>` 的 basename 去 `.md`。
+   * 装配进 `MemoryStores.persona` ⇒ remember/recall/forget 工具与 runner 自动召回都按它过滤。
+   * 缺省不传 ⇒ 缺省编程 agent 只读写公共记忆（旧行为零回归）。
+   */
+  personaId?: string
   /** 用户配置目录（测试注入；缺省按 XDG 规则推）。 */
   configHome?: string
   /**
@@ -405,7 +411,10 @@ export async function setupSession(input: {
   // （`esc.escalation.profile` 是会话内提升后的档，提升过就按提升后的算）。
   const getProfile = (): PolicyProfile => (dangerOn ? 'danger-full' : (esc?.escalation.profile ?? profile))
 
-  const memory = await restoreMemoryStores(cwd)
+  // **人格记忆隔离**：人格会话的 memory store 带 `persona` 签名——工具（remember/recall/forget）
+  // 与装配方拿到的 `memory` 是同一份，口径必须一致，所以在这里一次给全。
+  const restoredMemory = await restoreMemoryStores(cwd)
+  const memory = input.personaId === undefined ? restoredMemory : { ...restoredMemory, persona: input.personaId }
   const assembly = await assembleTools({ cwd, env, memory, ...(input.cuaAsk === undefined ? {} : { cuaAsk: input.cuaAsk }) })
   // 技能根（R15/R16）**先读**：下面两处都要用——决策点的只读白名单（R16）与技能注册表（R15）。
   const 技能根 = skillRootsFromEnv(env)
