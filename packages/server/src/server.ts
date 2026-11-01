@@ -14,7 +14,7 @@ import { Readable } from 'node:stream'
 import { createReadStream, existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { readFile, stat, writeFile } from 'node:fs/promises'
-import { join, basename, sep } from 'node:path'
+import { join, basename, sep, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 
 import { applicationRoots, launchDetached, launchSpecFor, listApplications } from './open-external.ts'
@@ -109,12 +109,16 @@ import {
   globalSettingsFile,
   goalModeFromEnv,
   globalWorkspaceRegistryFile,
+  listPersonaFiles,
   loadSettings,
+  PersonaError,
+  readPersonaText,
   saveSettings,
   setSetting,
   stringListSetting,
   stringSetting,
   SETTING_ACTIVE_WORKSPACE_ROOT,
+  SETTING_AGENT_PERSONA_FILE,
   SETTING_PICKER_ROOTS,
   SETTING_MODEL_DEFAULT,
   SETTING_MODELS_KNOWN,
@@ -3585,6 +3589,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         const { url, method } = ctx
         const file = globalSettingsFile(configDir())
         const settings = await loadSettings(file)
+        const personaFile = stringSetting(settings, SETTING_AGENT_PERSONA_FILE) ?? null
         return json(200, {
           file,
           // 启动环境那一档（**缺省档**：会话没有 policy/profile 事件时用它）。
@@ -3598,7 +3603,17 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             processDisplay: normalizeProcessDisplay(settings.values[SETTING_UI_PROCESS_DISPLAY]),
             goalMode: normalizeGoalMode(settings.values[SETTING_UI_GOAL_MODE]),
             modelDefault: stringSetting(settings, SETTING_MODEL_DEFAULT) ?? null,
+            // 人格（spec/system-prompt.md 决策 9）：默认人格文件；null = 缺省编程 agent
+            personaFile,
           },
+          // 已安装的人格预设（用户级 + 项目级；同名用户级胜出）。`current` 按真实路径比对，
+          // 不是按 id——同一个人格可能同时存在于两个目录，路径才是「哪一份」。
+          personas: listPersonaFiles(activeRoot, configDir()).map((e) => ({
+            id: e.id,
+            file: e.file,
+            scope: e.scope,
+            current: personaFile !== null && resolve(activeRoot, personaFile) === resolve(e.file),
+          })),
         }, NOSNIFF)
       },
     },
@@ -3625,7 +3640,26 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         if ('sendWhileBusy' in patch) settings = setSetting(settings, SETTING_UI_SEND_WHILE_BUSY, normalizeSendWhileBusy(patch.sendWhileBusy))
         if ('processDisplay' in patch) settings = setSetting(settings, SETTING_UI_PROCESS_DISPLAY, normalizeProcessDisplay(patch.processDisplay))
         if ('goalMode' in patch) settings = setSetting(settings, SETTING_UI_GOAL_MODE, normalizeGoalMode(patch.goalMode))
+        // 人格（spec/system-prompt.md 决策 9）：null/'' = 回到缺省编程 agent；字符串 = 设默认（先按
+        // 真实可读校验——存一个坏路径会让**下一次启动**失败，且失败点离用户操作很远）。只写**新会话**默认。
+        if ('personaFile' in patch) {
+          const 值 = patch.personaFile
+          if (值 === null || 值 === '') {
+            settings = setSetting(settings, SETTING_AGENT_PERSONA_FILE, undefined)
+          } else if (typeof 值 === 'string') {
+            try {
+              readPersonaText(值, activeRoot)
+            } catch (error) {
+              if (error instanceof PersonaError) return json(400, { error: error.message, code: 'bad-request' })
+              throw error
+            }
+            settings = setSetting(settings, SETTING_AGENT_PERSONA_FILE, 值)
+          } else {
+            return json(400, { error: 'personaFile 必须是人格文件路径或 null', code: 'bad-request' })
+          }
+        }
         await saveSettings(file, settings)
+        const personaFile = stringSetting(settings, SETTING_AGENT_PERSONA_FILE) ?? null
         return json(200, {
           file,
           values: {
@@ -3636,7 +3670,14 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             processDisplay: normalizeProcessDisplay(settings.values[SETTING_UI_PROCESS_DISPLAY]),
             goalMode: normalizeGoalMode(settings.values[SETTING_UI_GOAL_MODE]),
             modelDefault: stringSetting(settings, SETTING_MODEL_DEFAULT) ?? null,
+            personaFile,
           },
+          personas: listPersonaFiles(activeRoot, configDir()).map((e) => ({
+            id: e.id,
+            file: e.file,
+            scope: e.scope,
+            current: personaFile !== null && resolve(activeRoot, personaFile) === resolve(e.file),
+          })),
         }, NOSNIFF)
       },
     },

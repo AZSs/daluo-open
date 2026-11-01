@@ -338,7 +338,11 @@ tool 循环里末条是 `tool` role，末尾 push 一个 `user` 消息**会被�
 - 用户级 `<configHome>/personas/*.md`（跨项目可用；`install` 缺省装这里）
 - 项目级 `<cwd>/.daluo/personas/*.md`（跟仓库走、团队共享；`install --project` 装这里）
 - 同名时用户级胜出（与设置「用户级覆盖项目级」的既有优先级一致）
-子命令：`list`（列预设 + 当前默认）/ `install <文件> [--project] [--force]`（空文件、重名不同内容 fail loud）/ `remove <id> [--project]`（删默认指向的人格时提醒先 `clear`）/ `use <id>`（写设置 `agent.personaFile`，写前校验文件可读）/ `clear`（删键，回到缺省编程 agent）/ `show <id>`。**不联网**：远程人格分发（URL / 市场）未做——需先定来源信任、校验与未安装时的降级，触发条件 = 真实分发诉求，不提前铺空壳。
+子命令：`list`（列预设 + 当前默认）/ `install <文件|URL> [--project] [--force]`（空文件、重名不同内容 fail loud）/ `update <id>`（按来源重装）/ `remove <id> [--project]`（删默认指向的人格时提醒先 `clear`）/ `use <id>`（写设置 `agent.personaFile`，写前校验文件可读）/ `clear`（删键，回到缺省编程 agent）/ `show <id>`。
+
+**远程分发（`install <https://…>` / `update <id>`，2026-11-01）**：装的是**下载到本地的人格文件副本**，不是「运行时按 URL 现拉」——运行期零网络依赖（拉取失败不会让某个会话静默少一块身份）。规则：只认 `http(s)`（`ftp://`/`file://` 明确拒，报「只接受 http(s)」）；单文件 ≤ 256KB；15s 超时；非 2xx / 空正文 / 超限 fail loud；id 取 URL 末段（去 `.md`，空则 `persona`）。来源记录 `<人格目录>/<id>.source.json`（`{ url, sha256, installedAt }`）：`update <id>` 按来源重拉并覆盖（内容未变则原样保留并如实说「内容未变」）；`list` 对带来源的条目标「远程」。**未做**：人格市场 / 中心化目录（索引、评分、签名校验）——那要先定信任模型，触发条件 = 真实市场诉求。
+
+**Web 设置里的人格页（2026-11-01）**：`GET /settings` 随 `values` 回 `personaFile`（当前默认）与 `personas`（`{ id, file, scope, current }`，`current` 按**真实路径**比对——同一个 id 可能用户级/项目级都有）；`POST /settings { personaFile }` 设默认（字符串先按真实路径校验可读，坏路径 400；`null` 清空）。页面上如实写「新会话生效」：写的是设置，不假装改当前会话已发出的 system。
 
 **为什么替换而非拼接**：拼在 `CORE_SYSTEM` 后面会让模型收到两份身份（"你是编程 agent" + "你是人格助手"），冲突时按位置赌输赢；整份替换才让装配方对身份有单一来源。缺省不传 ⇒ 逐字沿用 `CORE_SYSTEM`（既有行为不变，`prompt.test.ts` 回归）。
 

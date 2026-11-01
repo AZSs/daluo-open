@@ -7,6 +7,7 @@
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { existsSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -167,5 +168,122 @@ describe('daluo persona', () => {
     const 条目 = listPersonaFiles(cwd, configHome)
     expect(条目.filter((e) => e.id === '小蓝')).toHaveLength(1)
     expect(条目.find((e) => e.id === '小蓝')?.scope).toBe('user')
+  })
+})
+
+describe('daluo persona 远程分发（install <URL> / update）', () => {
+  /** 一次性 HTTP 服务：`/xiaolan.md` 返回当前文本，其余 404；记录请求次数。 */
+  async function 起服务(内容: { current: string }): Promise<{ url: string; close: () => Promise<void>; 请求数: () => number }> {
+    let 次数 = 0
+    const server = createServer((req, res) => {
+      次数 += 1
+      if (req.url === '/xiaolan.md') {
+        res.writeHead(200, { 'content-type': 'text/markdown' })
+        res.end(内容.current)
+      } else {
+        res.writeHead(404)
+        res.end('not found')
+      }
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const addr = server.address()
+    const port = typeof addr === 'object' && addr !== null ? addr.port : 0
+    return {
+      url: `http://127.0.0.1:${port}/xiaolan.md`,
+      close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+      请求数: () => 次数,
+    }
+  }
+
+  it('install <URL>：下载落盘 + 写来源记录（url/sha256/installedAt）；list 标「远程」', async () => {
+    const { configHome, cwd } = 建目录()
+    const srv = await 起服务({ current: 人格文本 })
+    try {
+      const c = 捕获()
+      expect(await runPersonaCommand(['install', srv.url], { cwd, configHome, ...c.io })).toBe(0)
+      expect(c.out.join('\n')).toContain('来源 http://127.0.0.1')
+      const 目标 = join(configHome, 'personas', 'xiaolan.md')
+      expect(readFileSync(目标, 'utf8').trim()).toBe(人格文本.trim())
+      const 来源 = JSON.parse(readFileSync(join(configHome, 'personas', 'xiaolan.source.json'), 'utf8')) as {
+        url: string
+        sha256: string
+        installedAt: string
+      }
+      expect(来源.url).toBe(srv.url)
+      expect(来源.sha256).toMatch(/^[0-9a-f]{64}$/)
+      expect(Number.isNaN(Date.parse(来源.installedAt))).toBe(false)
+
+      const c2 = 捕获()
+      await runPersonaCommand(['list'], { cwd, configHome, ...c2.io })
+      expect(c2.out.join('\n')).toContain('xiaolan（用户级 · 远程）')
+    } finally {
+      await srv.close()
+    }
+  })
+
+  it('install <URL> 404：失败 exit 42，不留下半截文件', async () => {
+    const { configHome, cwd } = 建目录()
+    const srv = await 起服务({ current: 人格文本 })
+    try {
+      const c = 捕获()
+      const code = await runPersonaCommand(['install', `http://127.0.0.1:${new URL(srv.url).port}/nope.md`], { cwd, configHome, ...c.io })
+      expect(code).toBe(EXIT.input)
+      expect(c.err.join('\n')).toContain('HTTP 404')
+      expect(existsSync(join(configHome, 'personas', 'nope.md'))).toBe(false)
+    } finally {
+      await srv.close()
+    }
+  })
+
+  it('update：按来源重装；内容变化才更新，未变化说「内容未变」', async () => {
+    const { configHome, cwd } = 建目录()
+    const 内容 = { current: 人格文本 }
+    const srv = await 起服务(内容)
+    try {
+      await runPersonaCommand(['install', srv.url], { cwd, configHome, ...捕获().io })
+      const 目标 = join(configHome, 'personas', 'xiaolan.md')
+
+      内容.current = `${人格文本}\n我还会讲冷笑话。\n`
+      const u = 捕获()
+      expect(await runPersonaCommand(['update', 'xiaolan'], { cwd, configHome, ...u.io })).toBe(0)
+      expect(u.out.join('\n')).toContain('内容已更新')
+      expect(readFileSync(目标, 'utf8')).toContain('冷笑话')
+
+      const u2 = 捕获()
+      expect(await runPersonaCommand(['update', 'xiaolan'], { cwd, configHome, ...u2.io })).toBe(0)
+      expect(u2.out.join('\n')).toContain('内容未变')
+      expect(srv.请求数()).toBe(3) // install 一次 + update 两次
+    } finally {
+      await srv.close()
+    }
+  })
+
+  it('update 本地人格（没有来源记录）：fail loud，不静默重装', async () => {
+    const { configHome, cwd } = 建目录()
+    const 源 = join(cwd, '小蓝.md')
+    mkdirSync(cwd, { recursive: true })
+    writeFileSync(源, 人格文本, 'utf8')
+    await runPersonaCommand(['install', 源], { cwd, configHome, ...捕获().io })
+    const c = 捕获()
+    expect(await runPersonaCommand(['update', '小蓝'], { cwd, configHome, ...c.io })).toBe(EXIT.input)
+    expect(c.err.join('\n')).toContain('没有来源记录')
+  })
+
+  it('install 只接受 http(s)：ftp:// 拒绝；超大文本拒绝', async () => {
+    const { configHome, cwd } = 建目录()
+    const bad = 捕获()
+    expect(await runPersonaCommand(['install', 'ftp://example.com/a.md'], { cwd, configHome, ...bad.io })).toBe(EXIT.input)
+    expect(bad.err.join('\n')).toContain('只接受 http(s)')
+
+    const srv = await 起服务({ current: `# 身份\n\n${'长'.repeat(300 * 1024)}` })
+    try {
+      const c = 捕获()
+      const code = await runPersonaCommand(['install', srv.url], { cwd, configHome, ...c.io })
+      expect(code).toBe(EXIT.input)
+      expect(c.err.join('\n')).toContain('字节上限')
+      expect(existsSync(join(configHome, 'personas', 'xiaolan.md'))).toBe(false)
+    } finally {
+      await srv.close()
+    }
   })
 })
