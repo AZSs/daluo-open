@@ -812,7 +812,18 @@
       断言 DOM/主题/缩放/会话列表/会话头/消息流 + 无运行时异常与 CSP 拦截）。P0 首屏 12 条全过；
       真跑抓到并修掉两处只有浏览器才暴露的缺陷：CSP 缺 `style-src 'self'`（外链 CSS 被拒 ⇒ 整页无样式）、
       主题 `<style>` 注入位置（Vite 7 的 script 在 stylesheet 前 ⇒ 暗色用户 token 被 page.css 盖掉）。
-    - [ ] 下一步：P0 渲染层补齐（设置/右栏/侧栏动作/队列/引用/命令/模型芯片/折叠/统计/流式增量）→ P6 切 `/` 并删旧 `page.js`。
+    - [x] **P0 渲染层四块并行落地（本笔）**：对话流深度（回合折叠/思维链/工具卡/事件映射表/导航条/统计）+
+      composer 全链路（队列面板/模型座/@ 引用/斜杠命令/附件/上下文芯片/IME）+ 右栏 dock（文件树/搜索/预览/
+      git+diff/宽度与全屏）+ 设置浮层（通用/模型/提供方/插件行）+ 侧栏会话动作（重命名/分支/归档/删除两步确认/导出）。
+      证据：`packages/web/test` **70 文件 / 455 用例全绿**；`npx tsc --noEmit -p packages/web/tsconfig.json` 0 错误；
+      真浏览器验收（真 server + 假 LLM + 真 Chrome over CDP）**17 条全过**（含打开真会话/会话头菜单/侧栏搜索/
+      右栏/设置四页签/零运行时异常）。
+    - [x] **真跑抓到并修掉的三个缺陷（只有浏览器暴露）**：①CSP 缺 `style-src 'self'`（外链 CSS 被拒、整页无样式）；
+      ②主题 `<style>` 注入位置（暗色用户 token 被 page.css 盖掉）；③回合导航条在 `/events` 重放风暴下 effect 内同步
+      `setState` ⇒ React #185 `Maximum update depth exceeded`（修法：滚动读数走 rAF + 同值短路；`renderToStaticMarkup`
+      判据永远看不到这类缺陷，取证只能靠验收脚本）。
+    - [ ] 下一步（P1 尾账 → P6 切换）：`/live` 流式正文与实时区、轨迹页签、终端管道档、权限档芯片、任务区、
+      `/file-version` 预览变更条、图片预览字节面（需服务端新端点 + CSP）→ P6 切 `/` 并删旧 `page.js`/`page.css`/`html.ts`。
 
 ## 待办（回炉工程——已实现件厚化，进度对齐 spec/refactor-plan.md）
 

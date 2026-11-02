@@ -6,17 +6,19 @@
  * **真相仍只在服务端事件日志里**：这里存的 events 是 `/events` 的镜像（按 seq 去重、有序），
  * 列表/运行态/偏好都随时可从服务端重取；store 里没有任何「日志之外的真相」。
  */
-import { ApiError, getJson, postJson } from '../lib/api.ts'
+import { ApiError, getJson, postBytes, postJson, sessionExportUrl } from '../lib/api.ts'
 import type {
   Ev,
   ModelGroup,
   PendingAsk,
   Prefs,
   QueueItem,
+  RefHit,
   SessionGroup,
   SessionRow,
   SessionsPayload,
   SettingsPayload,
+  UploadReceipt,
 } from '../lib/types.ts'
 
 const SESSION_KEY = 'daluo.session'
@@ -319,6 +321,76 @@ class WebStore {
   }
 
   /**
+   * 分叉一条会话（`POST /sessions/fork`）：建成即切过去（分支的意义就是在新的那条上继续走），
+   * 源会话原样保留；列表随后刷新把它显出来。
+   */
+  async fork(name: string): Promise<void> {
+    const root = this.state.session?.root ?? this.state.activeRoot
+    try {
+      const result = await postJson<{ session?: string }>('/sessions/fork', { session: name })
+      if (typeof result.session === 'string') {
+        if (root !== null) await this.openSession(root, result.session)
+        this.note(`已分支：${result.session}（源会话原样保留）`)
+      }
+      await this.loadSessions()
+    } catch (error) {
+      this.note(`分支没建成：${errorText(error)}`, 'error')
+    }
+  }
+
+  /** 会话导出的下载链接（派生自当前会话名；`<a download>` 用它，不拼字符串）。 */
+  exportUrl(name: string): string {
+    return sessionExportUrl(name)
+  }
+
+  /** 侧栏/会话头要显示的标题：`GET /sessions` 的派生 title 优先，拿不到才退文件名。 */
+  titleOf(name: string): string {
+    for (const group of this.state.sessions) {
+      for (const row of group.sessions) {
+        if (row.name === name) return row.title ?? row.name.replace(/^s-/, '').replace(/\.jsonl$/, '')
+      }
+    }
+    return name.replace(/^s-/, '').replace(/\.jsonl$/, '')
+  }
+
+  /**
+   * 一次队列操作（`POST /queue`：`{op:'add'|'edit'|'remove'|'take'|'move'|'steer', ...}`）。
+   * 服务端为准：改完**重读**待发列表，不做乐观更新（旧页面的同一条纪律）。
+   */
+  async queueOp(payload: Record<string, unknown>): Promise<void> {
+    const session = this.state.session
+    if (session === null) return
+    try {
+      const result = await postJson<{ pending?: QueueItem[] }>('/queue', { session: session.name, ...payload })
+      if (this.state.session?.name !== session.name) return
+      this.set({ queue: result.pending ?? [] })
+    } catch (error) {
+      this.note(`队列操作失败：${errorText(error)}`, 'error')
+    }
+  }
+
+  /** `GET /refs?query=`：@ 引用与文件搜索共用的命中（读失败 = 空列表，不编造）。 */
+  async searchRefs(query: string): Promise<RefHit[]> {
+    try {
+      // 服务端回的是 `{ candidates, truncated }`（`refs.ts` 的 CandidateList）：键读错会静默恒空
+      const payload = await getJson<{ candidates?: RefHit[] }>(`/refs?query=${encodeURIComponent(query)}`)
+      return payload.candidates ?? []
+    } catch {
+      return []
+    }
+  }
+
+  /** `POST /upload?name=<文件名>`（二进制体）：返回落盘路径，composer 把它插进 @ 引用。 */
+  async uploadFile(file: File): Promise<UploadReceipt | null> {
+    try {
+      return await postBytes<UploadReceipt>(`/upload?name=${encodeURIComponent(file.name)}`, file)
+    } catch (error) {
+      this.note(`上传失败：${errorText(error)}`, 'error')
+      return null
+    }
+  }
+
+  /**
    * 会话内切模型（`POST /session-model`）：**一个选择同时给 provider 与 model**。
    * 服务端回 `found` 说「在不在目录里」，但它**不据此拒绝**——照旧如实回报、不猜（旧页面同口径）。
    */
@@ -371,8 +443,14 @@ class WebStore {
   async send(raw: string): Promise<boolean> {
     const prompt = raw.trim()
     if (prompt === '') return false
-    if (this.state.running && this.state.prefs.sendWhileBusy === 'queued') {
-      await this.enqueue(prompt)
+    // 运行中**一律**进队列：`/chat` 在跑着的时候会 409（旧页 `page.js:4995` 的原话）。
+    // pref 只决定默认 placement（排队 / 下一次 request 前插话），不决定走不走队列。
+    if (this.state.running) {
+      await this.queueOp({
+        op: 'add',
+        content: prompt,
+        placement: this.state.prefs.sendWhileBusy === 'steering' ? 'steering' : 'queued',
+      })
       return true
     }
     const isNew = this.state.session === null
@@ -409,15 +487,9 @@ class WebStore {
     return true
   }
 
-  async enqueue(text: string): Promise<void> {
-    const session = this.state.session
-    if (session === null) return
-    try {
-      await postJson('/queue', { session: session.name, op: 'add', text })
-      await this.loadQueue(session.name)
-    } catch (error) {
-      this.note(`进队列失败：${errorText(error)}`, 'error')
-    }
+  /** 进待发队列（`POST /queue` 认 `content`，不是 `text`——旧页 `enqueueFromComposer` 同款字段名）。 */
+  async enqueue(text: string, placement: 'queued' | 'steering' = 'queued'): Promise<void> {
+    await this.queueOp({ op: 'add', content: text, placement })
   }
 
   /** 审批/提问应答：页面不解释选项语义，只把服务端认得的字段原样送回去。 */

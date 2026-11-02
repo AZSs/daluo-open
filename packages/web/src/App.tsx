@@ -5,12 +5,15 @@
  * 令牌与布局层，id 对不上就等于重写一遍样式——迁移的判据是「同一份样式、换渲染层」，不是重画。
  * 这一版完成 P0 主链路：侧栏列表 / 会话流 / composer / 会话头 / 提示行；右栏与设置按批次补。
  */
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 
 import { AskBar } from './components/AskBar.tsx'
 import { Composer } from './components/Composer.tsx'
+import { SessionHead } from './components/SessionHead.tsx'
 import { Sidebar } from './components/Sidebar.tsx'
-import { Stream } from './components/Stream.tsx'
+import { JumpToBottom, SessionStats, Stream, TodoDock, TurnRail } from './components/Stream.tsx'
+import { Dock, toggleDock, useDockUi } from './dock/Dock.tsx'
+import { SettingsPanel } from './settings/SettingsPanel.tsx'
 import { resolveUiScale } from './core/ui-scale.ts'
 import { store } from './state/store.ts'
 import { useStore } from './state/useStore.ts'
@@ -57,6 +60,10 @@ function useBootstrap(): void {
 
 export function App(): ReactNode {
   const state = useStore()
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  // 「最近一次跳转命中的 seq」= 旧页 lastJumpSeq：刚跳过去的回合格外不能马上被折起来
+  const [focusSeq, setFocusSeq] = useState<number | null>(null)
+  const dock = useDockUi()
   useBootstrap()
   useApplyPrefs(state.prefs)
 
@@ -67,17 +74,10 @@ export function App(): ReactNode {
         activeRoot={state.activeRoot}
         session={state.session}
         showArchived={state.showArchived}
+        onOpenSettings={() => setSettingsOpen(true)}
       />
       <section id="conv">
-        {state.session !== null ? (
-          <div className="sesshead">
-            <div className="titleRow">
-              <div className="titleCluster">
-                <span className="meta">{titleOf(state.session.name)}</span>
-              </div>
-            </div>
-          </div>
-        ) : null}
+        <SessionHead session={state.session} dockOpen={dock.open} onToggleDock={toggleDock} />
         <div className="streamwrap">
           <div id="stream">
             <Stream
@@ -85,13 +85,16 @@ export function App(): ReactNode {
               pendingUser={state.pendingUser}
               running={state.running}
               session={state.session?.name ?? null}
+              processDisplay={state.prefs.processDisplay}
+              focusSeq={focusSeq}
             />
-            {state.note !== null ? (
+            {state.note !== null && !settingsOpen ? (
               <div className={`note${state.note.tone === 'error' ? ' err' : ''}`} key={state.note.id}>
                 {state.note.text}
               </div>
             ) : null}
           </div>
+          <TurnRail events={state.events} onJumpSeq={setFocusSeq} />
         </div>
         <AskBar ask={state.ask} running={state.running} />
         <Composer
@@ -99,14 +102,11 @@ export function App(): ReactNode {
           running={state.running}
           queueCount={state.queue.length}
           hasSession={state.session !== null}
+          onOpenSettings={() => setSettingsOpen(true)}
         />
       </section>
-      <aside className="rightdock" hidden aria-label="右侧栏" />
+      <Dock />
+      <SettingsPanel open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </main>
   )
-}
-
-/** 会话文件名 → 标题（服务端给了 title 就用 title；这里只做没有会话对象时的兜底显示）。 */
-function titleOf(name: string): string {
-  return name.replace(/^s-/, '').replace(/\.jsonl$/, '')
 }

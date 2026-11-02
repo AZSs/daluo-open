@@ -71,10 +71,11 @@ export interface RunningPayload {
 }
 
 /** 待发项（`GET /queue?session=`）：只映页面要画的字段。 */
+/** 待发队列的一条（= 服务端 `InboxItem`，`core/session/fold.ts` 的投影形状；字段名别自己另起）。 */
 export interface QueueItem {
   id: string
-  text: string
-  state?: string
+  content: string
+  placement: 'queued' | 'steering'
 }
 
 /** `/commands` 的一条候选（宿主斜杠命令）。 */
@@ -135,10 +136,10 @@ export interface PluginUiRow {
 }
 
 /** `GET /refs?query=` 一条命中（@ 引用与文件搜索共用）。 */
+/** `GET /refs` 的一条候选（服务端 `refs.ts` 的 `Candidate`：kind 只有 file/directory 两档）。 */
 export interface RefHit {
   path: string
-  name?: string
-  kind?: 'file' | 'dir'
+  kind: 'file' | 'directory'
 }
 
 /** `POST /upload?name=` 的回执。 */

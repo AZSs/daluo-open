@@ -61,3 +61,8 @@ export async function postOk(path: string, body: unknown): Promise<void> {
     body: JSON.stringify(body),
   })
 }
+
+/** 会话导出链接（`GET /sessions/export?session=` 回原始 JSONL 附件；页面只负责给 `<a download>`）。 */
+export function sessionExportUrl(name: string): string {
+  return `/sessions/export?session=${encodeURIComponent(name)}`
+}

@@ -1,0 +1,434 @@
+/**
+ * 对话流渲染判据（`renderToStaticMarkup`，不装 jsdom——判据是"结构/属性对得上"，不是浏览器行为）。
+ *
+ * 覆盖：用户气泡与系统行、思维链（先想后答 / 尾部摘要 / 默认收起）、工具卡（标题/状态/失败默认展开/
+ * exitSemantics/diff/ANSI）、回合折叠（摘要、内容不丢、展开同一份内容、运行中不折）、斜杠命令配对、
+ * 空态、待发气泡，以及四块 chrome（raol/dock/stats/回到底部）的结构。
+ */
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+
+import { JumpToBottom, SessionStats, Stream, TodoDock, TurnRail } from '../../src/components/Stream.tsx'
+import type { Ev } from '../../src/lib/types.ts'
+import { buildStreamModel, foldOfTurn } from '../../src/stream/stream-model.ts'
+import { TurnView } from '../../src/stream/turn-view.tsx'
+
+const T0 = Date.UTC(2026, 10, 2, 0, 0, 0)
+let seq = 0
+function ev(type: string, extra: Record<string, unknown> = {}): Ev {
+  seq += 1
+  return { type, seq, ts: new Date(T0 + (seq - 1) * 1000).toISOString(), ...extra }
+}
+function assistant(content: unknown[], extra: Record<string, unknown> = {}): Ev {
+  return ev('message/assistant', { content, ...extra })
+}
+function toolCall(id: string, name = 'shell', input: unknown = { command: 'ls' }): {
+  type: 'tool-call'
+  toolCallId: string
+  toolName: string
+  input: unknown
+} {
+  return { type: 'tool-call', toolCallId: id, toolName: name, input }
+}
+function result(id: string, output: unknown, extra: Record<string, unknown> = {}): Ev {
+  return ev('tool/result', { toolCallId: id, output, ...extra })
+}
+
+function render(node: Parameters<typeof renderToStaticMarkup>[0]): string {
+  return renderToStaticMarkup(node)
+}
+function streamOf(events: Ev[], extra: { running?: boolean; processDisplay?: 'fold' | 'expand'; focusSeq?: number | null; pendingUser?: string | null; session?: string | null } = {}): string {
+  return render(
+    createElement(Stream, {
+      events,
+      pendingUser: extra.pendingUser ?? null,
+      running: extra.running ?? false,
+      session: extra.session === undefined ? 's-1.jsonl' : extra.session,
+      ...(extra.processDisplay === undefined ? {} : { processDisplay: extra.processDisplay }),
+      ...(extra.focusSeq === undefined ? {} : { focusSeq: extra.focusSeq }),
+    }),
+  )
+}
+function count(haystack: string, needle: string): number {
+  return haystack.split(needle).length - 1
+}
+
+describe('用户消息 / 系统注入 / 待发气泡 / 空态', () => {
+  it('用户消息：气泡 + 动作行时间戳；流没有额外包裹层（#stream 的直接孩子才是消息）', () => {
+    const html = streamOf([ev('message/user', { content: '你好呀' })])
+    expect(html.startsWith('<div class="msg user" data-seq="1">')).toBe(true)
+    expect(html).toContain('<div class="ububble">你好呀</div>')
+    expect(html).toContain('class="actions"')
+    expect(html).toContain('class="tstart"')
+  })
+
+  it('系统注入的用户消息 → 系统行（不用用户气泡装）', () => {
+    const html = streamOf([ev('message/user', { content: '[system 完成门纠正] 还差一步' })])
+    expect(html).toContain('class="sysline"')
+    expect(html).toContain('系统注入')
+    expect(html).not.toContain('class="ububble"')
+  })
+
+  it('待发气泡：乐观显示，带 pending 标记', () => {
+    const html = streamOf([], { pendingUser: '还没落盘的一句' })
+    expect(html).toContain('class="msg user pending"')
+    expect(html).toContain('还没落盘的一句')
+  })
+
+  it('空态：没选会话给"怎么开始"，选了会话说还没消息', () => {
+    expect(streamOf([], { session: null })).toContain('左栏选一个会话')
+    expect(streamOf([], { session: 's-1.jsonl' })).toContain('这个会话还没有消息')
+  })
+
+  it('在跑但还没有第一帧 ⇒ 一条会消失的"正在生成"状态行（不是赖着不走的 note）', () => {
+    const html = streamOf([ev('message/user', { content: '问' })], { running: true })
+    expect(html).toContain('msg assistant streaming')
+    expect(html).toContain('正在生成')
+    expect(streamOf([ev('message/user', { content: '问' })], { running: false })).not.toContain('正在生成')
+  })
+})
+
+describe('助手正文与思维链', () => {
+  it('思维链块：标题 / 尾部摘要 / 默认收起（body hidden）', () => {
+    const reasoning = '开头先想一下' + '想'.repeat(120) + '最后想到这'
+    const html = streamOf([
+      ev('message/user', { content: '问' }),
+      assistant([{ type: 'reasoning', text: reasoning }, { type: 'text', text: '答案' }]),
+    ])
+    expect(html).toContain('class="think"')
+    expect(html).toContain('think-title')
+    expect(html).toContain('思考了一会儿')
+    expect(html).toContain('think-summary')
+    expect(html).toContain('最后想到这')
+    // 摘要是尾部，不是开头（正文里当然还有开头——这里只看 think-summary 那一行）
+    const start = html.indexOf('think-summary">') + 'think-summary">'.length
+    const summary = html.slice(start, html.indexOf('</span>', start))
+    expect(summary).not.toContain('开头先想一下')
+    expect(html).toContain('<div class="think-body" hidden="">')
+    expect(html).toContain('答案')
+  })
+
+  it('先想后答：思维链块在正文前面（历史日志里 reasoning 追加在末尾也要摆正）', () => {
+    const html = streamOf([
+      ev('message/user', { content: '问' }),
+      assistant([{ type: 'text', text: '正文在这里' }, { type: 'reasoning', text: '理由' }]),
+    ])
+    expect(html.indexOf('class="think"')).toBeGreaterThan(-1)
+    expect(html.indexOf('class="think"')).toBeLessThan(html.indexOf('class="md"'))
+  })
+
+  it('空正文不留空气泡（只画思维链）', () => {
+    const html = streamOf([
+      ev('message/user', { content: '问' }),
+      assistant([{ type: 'reasoning', text: '只想不说' }, { type: 'text', text: '   ' }]),
+    ])
+    expect(html).not.toContain('class="md"')
+    expect(html).toContain('class="think"')
+  })
+
+  it('正文走 core 的 Markdown 子集（粗体等）', () => {
+    const html = streamOf([
+      ev('message/user', { content: '问' }),
+      assistant([{ type: 'text', text: '这是**粗体**正文' }]),
+    ])
+    expect(html).toContain('<strong>粗体</strong>')
+  })
+})
+
+describe('工具卡', () => {
+  it('成功卡：标题听工具的（present.title）、状态 ✓、参数/结果两块、默认收起', () => {
+    const html = streamOf([
+      ev('message/user', { content: '跑' }),
+      assistant([toolCall('a', 'shell', { command: 'ls -la' })]),
+      result('a', '文件列表', { present: { title: '列出目录', kind: 'shell' } }),
+    ])
+    expect(html).toContain('class="tool"')
+    expect(html).toContain('data-state="ok"')
+    expect(html).toContain('data-kind="shell"')
+    expect(html).toContain('class="tname">shell<')
+    expect(html).toContain('class="tsum">列出目录<')
+    expect(html).toContain('✓')
+    expect(html).toContain('class="lbl">参数<')
+    expect(html).toContain('class="lbl">结果<')
+    expect(html).toContain('<div class="tool-body" hidden="">')
+    expect(html).toContain('文件列表')
+  })
+
+  it('没有 present 时标题退回参数猜（core 的 toolSummary：命令给 $ 前缀）', () => {
+    const html = streamOf([
+      ev('message/user', { content: '跑' }),
+      assistant([toolCall('a', 'shell', { command: 'ls -la' })]),
+      result('a', 'ok'),
+    ])
+    expect(html).toContain('class="tsum">$ ls -la<')
+  })
+
+  it('运行中的卡：状态 …（不是假装成功）', () => {
+    const html = streamOf([
+      ev('message/user', { content: '跑' }),
+      assistant([toolCall('a')]),
+    ])
+    expect(html).toContain('data-state="running"')
+    expect(html).toContain('class="tstat">…<')
+  })
+
+  it('★ 失败的卡默认展开（错误就该吵），成功卡仍收起', () => {
+    const html = streamOf([
+      ev('message/user', { content: '跑两个' }),
+      assistant([toolCall('ok1'), toolCall('bad1')]),
+      result('ok1', '成功输出'),
+      result('bad1', { error: '炸了' }),
+    ])
+    expect(html).toContain('data-state="err"')
+    expect(html).toContain('✗')
+    expect(count(html, '<div class="tool-body">')).toBe(1) // 只有失败那张是展开的
+    expect(count(html, '<div class="tool-body" hidden="">')).toBe(1)
+  })
+
+  it('exitSemantics 作为可见标签（旧页只在失败里看得到退出码，这里非失败语义也标出来）', () => {
+    const html = streamOf([
+      ev('message/user', { content: '搜' }),
+      assistant([toolCall('a', 'search', { query: 'x' })]),
+      result('a', '没有匹配', { exitSemantics: { code: 1, label: '无匹配' } }),
+    ])
+    expect(html).toContain('无匹配')
+    expect(html).toContain('data-state="ok"') // 非失败语义 ≠ 失败
+  })
+
+  it('diff 输出：每行按 core 的 diffLineRole 带 data-role（add/del/hunk）', () => {
+    const diff = 'diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-old\n+new'
+    const html = streamOf([
+      ev('message/user', { content: 'diff' }),
+      assistant([toolCall('a')]),
+      result('a', diff),
+    ])
+    expect(html).toContain('class="dbody"')
+    expect(html).toContain('data-role="hunk"')
+    expect(html).toContain('data-role="add"')
+    expect(html).toContain('data-role="del"')
+    expect(html).toContain('data-role="meta"')
+  })
+
+  it('ANSI 输出：一行一个 trow，颜色来自 core 的语义 token（不另造上色表）', () => {
+    const html = streamOf([
+      ev('message/user', { content: '彩色' }),
+      assistant([toolCall('a')]),
+      result('a', '\u001b[31m红字\u001b[0m\n第二行'),
+    ])
+    expect(html).toContain('class="tout tscreen"')
+    expect(count(html, 'class="trow"')).toBe(2)
+    expect(html).toContain('color:var(--daluo-alias-state-error-primary)')
+    expect(html).toContain('红字')
+  })
+
+  it('超长结果截断（6000 字）而不是把页面塞爆', () => {
+    const long = 'x'.repeat(7000)
+    const html = streamOf([
+      ev('message/user', { content: '长' }),
+      assistant([toolCall('a')]),
+      result('a', long),
+    ])
+    expect(html).toContain('…')
+    expect(html.length).toBeLessThan(12000)
+  })
+})
+
+describe('回合折叠', () => {
+  function twoTurns(): Ev[] {
+    return [
+      ev('message/user', { content: '第一轮' }),
+      assistant([toolCall('t1'), toolCall('t2')]),
+      result('t1', '输出一'),
+      result('t2', '输出二'),
+      ev('message/user', { content: '第二轮' }),
+      assistant([{ type: 'text', text: '第二轮的答案' }]),
+    ]
+  }
+
+  it('★ 两个工具、无失败的过去回合 ⇒ 折；摘要报工具数/消息数，卡片/思维链 hidden 但内容还在 DOM', () => {
+    const html = streamOf(twoTurns())
+    expect(html).toContain('class="tgroup"')
+    expect(html).toContain('class="tglabel"')
+    expect(html).toContain('2 个工具调用')
+    expect(html).toContain('1 条消息')
+    expect(count(html, 'class="tool"')).toBe(2)
+    expect(count(html, 'class="tool" data-state="ok"')).toBe(2)
+    expect(html).toContain('输出一')
+    expect(html).toContain('输出二')
+  })
+
+  it('★ 展开后与折叠前是同一份内容（节点数一致、每个工具卡都在）', () => {
+    const model = buildStreamModel(twoTurns())
+    const turn = model.turns[0]
+    if (turn === undefined) throw new Error('missing turn')
+    const decision = foldOfTurn(turn, false, { processDisplay: 'fold' })
+    const folded = render(createElement(TurnView, { turn, folded: true, summary: decision.summary }))
+    const opened = render(createElement(TurnView, { turn, folded: true, summary: decision.summary, initialOpen: true }))
+    expect(count(opened, 'data-seq=')).toBe(count(folded, 'data-seq='))
+    expect(count(opened, 'class="tool"')).toBe(count(folded, 'class="tool"'))
+    expect(opened).toContain('输出一')
+    expect(folded).toContain('输出一')
+    // 折叠态卡片带 hidden，展开后不带
+    expect(folded).toContain('data-state="ok" hidden=""')
+    expect(opened).not.toContain('data-state="ok" hidden=""')
+  })
+
+  it('★ 最后一个回合（正在跑的那条）永不折：两个工具也摊开', () => {
+    const html = streamOf([
+      ev('message/user', { content: '问' }),
+      assistant([toolCall('a'), toolCall('b')]),
+      result('a', '一'),
+      result('b', '二'),
+    ])
+    expect(html).not.toContain('class="tgroup"')
+  })
+
+  it('★ 运行中：只有过去回合折，当前回合摊开', () => {
+    const events = [
+      ...twoTurns(),
+      ev('message/user', { content: '第三轮' }),
+      assistant([toolCall('u1'), toolCall('u2')]),
+      result('u1', '三'),
+      result('u2', '四'),
+    ]
+    const html = streamOf(events, { running: true })
+    expect(count(html, 'class="tgroup"')).toBe(1) // 只有第一轮折了
+    expect(count(html, 'class="tool"')).toBe(4)
+  })
+
+  it('有失败不折（错误不该被摘要吞掉）', () => {
+    const events = [
+      ev('message/user', { content: '第一轮' }),
+      assistant([toolCall('t1'), toolCall('t2')]),
+      result('t1', 'ok'),
+      result('t2', { error: '炸' }),
+      ev('message/user', { content: '第二轮' }),
+    ]
+    expect(streamOf(events)).not.toContain('class="tgroup"')
+  })
+
+  it('偏好 expand ⇒ 全摊开（连失败都不折）', () => {
+    expect(streamOf(twoTurns(), { processDisplay: 'expand' })).not.toContain('class="tgroup"')
+  })
+
+  it('刚跳中的回合不折；跳到别处照折', () => {
+    const events = twoTurns()
+    const firstTurnSeq = buildStreamModel(events).turns[0]?.user?.event.seq
+    if (firstTurnSeq === undefined) throw new Error('missing user seq')
+    expect(streamOf(events, { focusSeq: firstTurnSeq })).not.toContain('class="tgroup"')
+    expect(streamOf(events, { focusSeq: 999_999 })).toContain('class="tgroup"')
+  })
+})
+
+describe('斜杠命令 / 过程行', () => {
+  it('command/run 与 command/done 按 commandId 接成一行；配不到的 done 如实标出来', () => {
+    const html = streamOf([
+      ev('message/user', { content: '命令' }),
+      ev('command/run', { commandId: 'c1', name: 'compact', args: '--now', source: 'user' }),
+      ev('command/done', { commandId: 'c1', outcome: { kind: 'ok', message: '已压缩' } }),
+      ev('command/done', { commandId: 'ghost', outcome: { kind: 'error' } }),
+    ])
+    expect(html).toContain('class="sysline"')
+    expect(html).toContain('斜杠命令')
+    expect(html).toContain('/compact --now → 已压缩')
+    expect(html).toContain('未配到命令行')
+    expect(html).toContain('执行失败')
+  })
+
+  it('元数据事件画成一行 meta（目标变化）', () => {
+    const html = streamOf([ev('goal/set', { objective: '把流做对', status: 'active' })])
+    expect(html).toContain('class="meta"')
+    expect(html).toContain('目标：把流做对（active）')
+  })
+})
+
+describe('chrome：回合导航条 / 回到底部 / 任务 dock / 统计行', () => {
+  it('导航条：一格一轮真实用户消息，aria-current 标当前；系统注入不占格', () => {
+    const events = [
+      ev('message/user', { content: '第一句' }),
+      assistant([{ type: 'text', text: '第一答' }]),
+      ev('message/user', { content: '[system 纠正]' }),
+      ev('message/user', { content: '第二句' }),
+    ]
+    const html = render(createElement(TurnRail, { events }))
+    expect(count(html, 'class="railmark"')).toBe(2)
+    expect(html).toContain('aria-current="true"')
+    expect(html).toContain('aria-current="false"')
+    expect(html).toContain('第一句 — 第一答')
+    expect(html).toContain('跳到第 1 轮')
+    expect(html).toContain('跳到第 2 轮')
+  })
+
+  it('导航条：没有真实回合时整条隐藏', () => {
+    const html = render(createElement(TurnRail, { events: [] }))
+    expect(html).toContain('class="rail"')
+    expect(html).toContain('hidden=""')
+    expect(html).not.toContain('class="railmark"')
+  })
+
+  it('回到底部：初始隐藏，文案有指路（显隐由滚动事件决定，静态渲染只验这两点）', () => {
+    const html = render(createElement(JumpToBottom))
+    expect(html).toContain('class="tobottom"')
+    expect(html).toContain('hidden=""')
+    expect(html).toContain('回到最新')
+  })
+
+  it('任务 dock：空清单不画；有清单给进度与条目标记（默认收起）', () => {
+    expect(render(createElement(TodoDock, { events: [] }))).toBe('')
+    const events = [
+      ev('todo/update', {
+        todos: [
+          { id: '1', content: '写判据', status: 'completed' },
+          { id: '2', content: '跑绿灯', status: 'in_progress' },
+          { id: '3', content: '交给 Lead', status: 'pending' },
+        ],
+      }),
+    ]
+    const html = render(createElement(TodoDock, { events }))
+    expect(html).toContain('class="tododock"')
+    expect(html).toContain('class="tdprogress"')
+    expect(html).toContain('1 已完成')
+    expect(html).toContain('1 进行中')
+    expect(html).toContain('1 待处理')
+    expect(html).toContain('aria-expanded="false"')
+    expect(html).not.toContain('class="tdlist"') // 默认收起
+  })
+
+  it('任务 dock 展开：条目按 data-status 分档', () => {
+    const events = [
+      ev('todo/update', {
+        todos: [
+          { id: '1', content: '写判据', status: 'completed' },
+          { id: '2', content: '跑绿灯', status: 'in_progress' },
+        ],
+      }),
+    ]
+    const html = render(createElement(TodoDock, { events, defaultOpen: true }))
+    expect(html).toContain('class="tdlist"')
+    expect(html).toContain('data-status="completed"')
+    expect(html).toContain('data-status="in_progress"')
+    expect(html).toContain('aria-expanded="true"')
+  })
+
+  it('统计行：轮/步 + token；空会话整行隐藏', () => {
+    const html = render(
+      createElement(SessionStats, {
+        events: [
+          ev('message/user', { content: '问' }),
+          ev('message/assistant', {
+            content: [{ type: 'text', text: '答' }],
+            usage: { promptTokens: 1200, completionTokens: 300 },
+          }),
+          result('ghost', '一步'),
+        ],
+      }),
+    )
+    expect(html).toContain('class="stats"')
+    expect(html).toContain('1 轮')
+    expect(html).toContain('1 步')
+    expect(html).toContain('tok')
+    const empty = render(createElement(SessionStats, { events: [] }))
+    expect(empty).toContain('hidden=""')
+  })
+})
