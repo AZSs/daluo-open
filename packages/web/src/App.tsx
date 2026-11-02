@@ -5,7 +5,7 @@
  * 令牌与布局层，id 对不上就等于重写一遍样式——迁移的判据是「同一份样式、换渲染层」，不是重画。
  * 这一版完成 P0 主链路：侧栏列表 / 会话流 / composer / 会话头 / 提示行；右栏与设置按批次补。
  */
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 
 import { AskBar } from './components/AskBar.tsx'
 import { Composer } from './components/Composer.tsx'
@@ -17,6 +17,7 @@ import { SettingsPanel } from './settings/SettingsPanel.tsx'
 import { AccessChip } from './access/AccessChip.tsx'
 import { TrajectoryView, type TrajViewMode } from './traj/TrajectoryView.tsx'
 import { resolveUiScale } from './core/ui-scale.ts'
+import { buildStreamModel } from './stream/stream-model.ts'
 import { store } from './state/store.ts'
 import { useStore } from './state/useStore.ts'
 import type { Prefs } from './lib/types.ts'
@@ -70,6 +71,28 @@ export function App(): ReactNode {
   useBootstrap()
   useApplyPrefs(state.prefs)
 
+  // 空态判据与 Stream 同源（`model.turns.length === 0 && pendingUser === null`）：旧页给 `#conv`
+  // 打 `data-hero="1"` 让 composer 与 hero 一起垂直居中（`page.js:5103`）。只有 session 元事件的
+  // 空会话 events 非空但 turns 为空，仍算空态——所以不能拿 `events.length === 0` 顶替。
+  const heroEmpty = useMemo(() => {
+    if (state.pendingUser !== null) return false
+    return buildStreamModel(state.events).turns.length === 0
+  }, [state.events, state.pendingUser])
+
+  // 跳到检索命中的那一条（旧页 addSeq：滚到质心 + flash；`page.js:289-302`）。
+  // 只在 focusSeq 真的变了时滚一次；跳到会话的第一次渲染时节点可能还没挂，用 rAF 等一帧。
+  useEffect(() => {
+    if (focusSeq === null) return
+    const frame = requestAnimationFrame(() => {
+      const node = document.querySelector(`#stream [data-seq="${focusSeq}"]`)
+      if (node === null) return
+      node.scrollIntoView({ block: 'center' })
+      node.classList.add('flash')
+      window.setTimeout(() => node.classList.remove('flash'), 1700)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [focusSeq])
+
   return (
     <main>
       <Sidebar
@@ -78,8 +101,13 @@ export function App(): ReactNode {
         session={state.session}
         showArchived={state.showArchived}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenHit={(hit) => {
+          // 旧页 `subscribe(hit.file, hit.seq)`：/search 只搜活动根，hit.file 是该根下的 `.jsonl` basename。
+          if (state.activeRoot !== null) store.openSession(state.activeRoot, hit.file)
+          setFocusSeq(hit.seq)
+        }}
       />
-      <section id="conv">
+      <section id="conv" data-hero={heroEmpty && view === 'events' ? '1' : undefined}>
         <SessionHead
           session={state.session}
           dockOpen={dock.open}
@@ -100,6 +128,13 @@ export function App(): ReactNode {
                   session={state.session?.name ?? null}
                   processDisplay={state.prefs.processDisplay}
                   focusSeq={focusSeq}
+                  workspaceName={
+                    state.activeRoot === null ? null : (state.activeRoot.split('/').filter(Boolean).pop() ?? null)
+                  }
+                  onOpenWorkspace={() => {
+                    // 旧页 chip 就是「用头部那个控件」：等价于点一下侧栏 `#wsgroup`（trigger 自带开合）。
+                    document.getElementById('wsgroup')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+                  }}
                 />
                 {state.note !== null && !settingsOpen ? (
                   <div className={`note${state.note.tone === 'error' ? ' err' : ''}`} key={state.note.id}>

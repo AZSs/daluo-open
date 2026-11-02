@@ -12,7 +12,7 @@
 
 | 闸 | 管什么（为什么不重叠） |
 |---|---|
-| `check:erasable` / `check:templates` / `check:site` / `check:completeness` | 源码可剥离性 / 嵌入模板 / 文档站 / 未完成标记 |
+| `check:erasable` / `check:site` / `check:completeness` | 源码可剥离性 / 文档站 / 未完成标记（`check:templates` 已于 P6 退役） |
 | `check:budget` | 单文件体积棘轮 |
 | `check:architecture` | **包与包之间**的依赖方向 |
 | `check:gates` | 「闸要能自证会红」（管的是**闸**，不是配置） |

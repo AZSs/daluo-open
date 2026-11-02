@@ -218,28 +218,18 @@ describe('附件上传（spec/attachments.md）', () => {
   }, 60_000)
 })
 
-describe('附件上传的呈现侧（发出去的页面与 /ui.js）', () => {
-  it('★ 判据 8：有附件入口（按钮 + 拖放），真接 `/upload`，且三条如实都在', async () => {
-    const root = await tempRoot()
-    const h = await startServer(root)
-    try {
-      const html = await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text()
-      const js = await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text()
-      expect(html).toContain('id="attach"')
-      expect(html).toContain('id="file-input"')
-      expect(html).toContain('multiple hidden')
-      expect(js).toContain("fetch('/upload?name='")
-      expect(js).toContain('function uploadFile')
-      expect(js).toContain("insertAtCaret('@'")   // 落盘后插成 @ 提及（零契约变更那条路）
-      expect(js).toContain('ondrop')              // 拖进来
-      expect(js).toContain('ondragover')
-      // 三条如实：超限给另一条路 / 非文本明说模型拿不到内容 / 失败按 code 显示
-      expect(js).toContain('大文件请直接放进工作区')
-      expect(js).toContain('模型拿不到内容')
-      expect(js).toContain('res.j.code')
-      expect(() => new Function(js)).not.toThrow()
-    } finally {
-      await h.close()
-    }
-  })
-})
+// ── 退役：附件上传的呈现侧（P6）───────────────────────────────────────────────────────────
+// 本节原先拉 `/` 与旧页脚本 `GET /ui.js` 断言附件入口的**呈现接线**：`id="attach"`、`id="file-input"`、
+// `multiple hidden`、`fetch('/upload?name='`、`insertAtCaret('@'`、`ondrop/ondragover`、三条如实文案、
+// `res.j.code`、`new Function` 可解析。P6 把 `packages/server/src/ui.ts` 与 `src/ui/` 整份删了
+// （旧页下线，`GET /` 改出 React 外壳），`GET /ui.js` 已 404 —— **目标文件已不存在**。
+//
+// 行为现在在 React 侧，**有等价判据**：
+//  · 入口与拖放：`packages/web/src/composer/ComposerView.tsx:165-173`（`onDragOver`/`onDrop` + `type="file"`
+//    + `multiple`）、按钮 `:182`（`id="attach"`）；
+//  · `POST /upload` 真接线：`packages/web/src/state/store.ts:383-390`（`uploadFile` → `postBytes('/upload?name='…)`）；
+//  · 三条如实：`packages/web/src/composer/attach.ts:28`（超限指路「大文件请直接放进工作区…」）、
+//    `:66`（非文本「模型拿不到内容」），失败码经 `store.uploadFile` 的 catch 进 note；
+//  · 判据：`packages/web/test/composer/attach.test.ts`（超限指路 / 插提及 / 非文本如实 / 回执文案）。
+//
+// 服务端上传契约（`POST /upload` 的形态、落盘、@ 提及、read_file 真读到内容）由本文件上面的用例原样保留。

@@ -10,14 +10,14 @@ import { DEFAULT_STATIC_CSP } from '../src/static.ts'
 import { resolveWebDir, webCsp } from '../src/web.ts'
 
 /**
- * Vite 前端的载体接入（`spec/web-frontend.md` 决策 3 的 P0–P5 共存形态）：`GET /app` 出注入后的产物外壳、
- * `GET /app/assets/:file` 出带 hash 的静态资源（新前端收在 `/app` 之下，不与根静态面截胡）。
+ * Vite 前端的载体接入（`spec/web-frontend.md` 决策 3 的 P0–P5 共存形态）：`GET /` 出注入后的产物外壳、
+ * `GET /assets/:file` 出带 hash 的静态资源（旧页（`/ui.js`、`page.js`）已删。
  *
  * 判据重心在**五处静默失效**：
  * ①**注入位置**——主题 `<style>` 与插件脚本必须落在第一个 module script **之前**（插件覆盖层抢首帧；
  *   写在后面等于没写）；
  * ②**CSP 按需**——没装页面素材时与旧 `/` **逐字同一串**（加接缝 ≠ 给所有部署悄悄放宽 `media-src`）；
- * ③**外壳不缓存**——`/app` 是 `no-store`（「重装后刷新还是旧界面」那条老 bug 的防线）；
+ * ③**外壳不缓存**——`/` 是 `no-store`（「重装后刷新还是旧界面」那条老 bug 的防线）；
  * ④**路径门**——`%2e%2e%2f` 这类编码穿越是真能穿过客户端解析的形态，必须逐条红过；
  * ⑤**fail loud**——缺 `index.html` 时 500 且**说清缺哪个 + 最可能的原因**（不许退化成空白页）。
  *
@@ -77,8 +77,8 @@ async function makeWebDir(options: { index?: string } = {}): Promise<string> {
     join(webDir, 'index.html'),
     options.index
       ?? '<!doctype html>\n<html lang="zh-CN"><head><meta charset="utf-8"><title>fixture web</title>\n'
-        + '<script type="module" crossorigin src="/app/assets/index-TESTHASH.js"></script>\n'
-        + '<link rel="stylesheet" crossorigin href="/app/assets/index-TESTHASH.css">\n'
+        + '<script type="module" crossorigin src="/assets/index-TESTHASH.js"></script>\n'
+        + '<link rel="stylesheet" crossorigin href="/assets/index-TESTHASH.css">\n'
         + '</head><body><div id="root"></div><p id="web-fixture-marker">fixture</p></body></html>\n',
   )
   await writeFile(join(webDir, 'assets', 'index-TESTHASH.js'), 产物BUNDLE)
@@ -211,7 +211,7 @@ describe('webCsp（新前端的 CSP 差集）', () => {
   })
 })
 
-describe('GET /app（产物外壳 + 注入）', () => {
+describe('GET /（React 外壳 + 注入）', () => {
   it('★ 200 + 主题 style 与插件脚本都注入在第一个 module script 之前；CSP 按需 media-src；no-store', async () => {
     const home = await isolateHome()
     await mkdir(join(home, '.config', 'daluo'), { recursive: true })
@@ -220,7 +220,7 @@ describe('GET /app（产物外壳 + 注入）', () => {
     const webDir = await makeWebDir()
     const h = await startServer({ cwd, webDir })
     try {
-      const r = await 取(h, '/app')
+      const r = await 取(h, '/')
       expect(r.status).toBe(200)
       expect(r.headers.get('content-type')).toBe('text/html; charset=utf-8')
       expect(r.headers.get('cache-control'), '外壳 URL 无版本指纹 ⇒ 不许缓存').toBe('no-store')
@@ -230,7 +230,7 @@ describe('GET /app（产物外壳 + 注入）', () => {
       // 主题 CSS 逐字（`themeStyleTag` 生成的外壳 + 用户 token）
       expect(html).toContain('<style id="user-theme">:root[data-theme]{ --daluo-accent: rgb(18, 52, 86); }</style>')
       // 原产物的内容原样保留（注入不是整页替换）
-      expect(html).toContain('/app/assets/index-TESTHASH.js')
+      expect(html).toContain('/assets/index-TESTHASH.js')
       expect(html).toContain('id="web-fixture-marker"')
       // 装了页面素材挂载 ⇒ CSP 才追加 media-src；script-src 不放宽
       const csp = r.headers.get('content-security-policy') ?? ''
@@ -239,11 +239,8 @@ describe('GET /app（产物外壳 + 注入）', () => {
       expect(csp, 'script-src 一个字不放宽').toContain("script-src 'self'")
       expect(csp).toContain(`media-src 'self'`)
       expect(csp.startsWith(webCsp(DEFAULT_STATIC_CSP))).toBe(true)
-      // 旧 `/` 与 `/ui.js` 行为不变（共存期，P6 才切）
-      const 旧页 = await 取(h, '/')
-      expect(旧页.status).toBe(200)
-      expect(await 旧页.text()).toContain('<script src="/ui.js"></script>')
-      expect((await 取(h, '/ui.js')).status).toBe(200)
+      // P6：`/` 就是这份外壳（旧页已删，`/ui.js` 不再存在——路由摘表后落到根静态面/404）
+      expect((await 取(h, '/ui.js')).status).toBe(404)
     } finally {
       await h.close()
     }
@@ -255,7 +252,7 @@ describe('GET /app（产物外壳 + 注入）', () => {
     const webDir = await makeWebDir()
     const h = await startServer({ cwd, webDir })
     try {
-      const r = await 取(h, '/app')
+      const r = await 取(h, '/')
       expect(r.status).toBe(200)
       expect(r.headers.get('content-security-policy')).toBe(webCsp(DEFAULT_STATIC_CSP))
       const html = await r.text()
@@ -267,28 +264,28 @@ describe('GET /app（产物外壳 + 注入）', () => {
   })
 })
 
-describe('GET /app/assets/:file（真资源面）', () => {
+describe('GET /assets/:file（真资源面）', () => {
   it('★ 200 + MIME 按扩展名 + 一年 immutable 长缓存 + nosniff；缺文件 404', async () => {
     await isolateHome()
     const { cwd } = await makeFixture(false)
     const webDir = await makeWebDir()
     const h = await startServer({ cwd, webDir })
     try {
-      const js = await 取(h, '/app/assets/index-TESTHASH.js')
+      const js = await 取(h, '/assets/index-TESTHASH.js')
       expect(js.status).toBe(200)
       expect(js.headers.get('content-type')).toBe('application/javascript; charset=utf-8')
       expect(js.headers.get('cache-control'), '带 hash 的产物可长缓存').toBe('public, max-age=31536000, immutable')
       expect(js.headers.get('x-content-type-options')).toBe('nosniff')
       expect(await js.text()).toBe(产物BUNDLE)
 
-      const css = await 取(h, '/app/assets/index-TESTHASH.css')
+      const css = await 取(h, '/assets/index-TESTHASH.css')
       expect(css.status).toBe(200)
       expect(css.headers.get('content-type')).toBe('text/css; charset=utf-8')
       expect(await css.text()).toBe(产物CSS)
 
-      expect((await 取(h, '/app/assets/nope.js')).status, '门过了但没这个文件').toBe(404)
-      expect((await 取(h, '/app/assets/')).status, '空段不匹配').toBe(404)
-      expect((await 取(h, '/app/assets/foo/bar.js')).status, '产物是平铺的，多段不匹配').toBe(404)
+      expect((await 取(h, '/assets/nope.js')).status, '门过了但没这个文件').toBe(404)
+      expect((await 取(h, '/assets/')).status, '空段不匹配').toBe(404)
+      expect((await 取(h, '/assets/foo/bar.js')).status, '产物是平铺的，多段不匹配').toBe(404)
     } finally {
       await h.close()
     }
@@ -303,13 +300,13 @@ describe('路径门（穿越）', () => {
     const h = await startServer({ cwd, webDir })
     try {
       const 穿越形态 = [
-        '/app/assets/%2e%2e%2fsecret.txt', // 解码后 ../secret.txt（段内含 /）
-        '/app/assets/..%2fsecret.txt',
-        '/app/assets/%2e%2e%2f%2e%2e%2fetc%2fpasswd',
-        '/app/assets/%2fetc%2fpasswd', // 解码后段首 /
-        '/app/assets/%00x', // NUL
-        '/app/assets/a%2Fb.js', // 解码后含 /
-        '/app/assets/%2e%2e%2f%2e%2e%2fWEB-BUNDLE.js',
+        '/assets/%2e%2e%2fsecret.txt', // 解码后 ../secret.txt（段内含 /）
+        '/assets/..%2fsecret.txt',
+        '/assets/%2e%2e%2f%2e%2e%2fetc%2fpasswd',
+        '/assets/%2fetc%2fpasswd', // 解码后段首 /
+        '/assets/%00x', // NUL
+        '/assets/a%2Fb.js', // 解码后含 /
+        '/assets/%2e%2e%2f%2e%2e%2fWEB-BUNDLE.js',
       ]
       for (const 路径 of 穿越形态) {
         const r = await 取(h, 路径)
@@ -330,7 +327,7 @@ describe('失败档（未认证 / 缺产物）', () => {
     const webDir = await makeWebDir()
     const h = await startServer({ cwd, webDir })
     try {
-      for (const 路径 of ['/app', '/app/assets/index-TESTHASH.js', '/app/assets/nope.js']) {
+      for (const 路径 of ['/', '/assets/index-TESTHASH.js', '/assets/nope.js']) {
         expect((await fetch(`${h.base}${路径}`)).status, `${路径} 未认证`).toBe(401)
       }
     } finally {
@@ -346,13 +343,13 @@ describe('失败档（未认证 / 缺产物）', () => {
     await writeFile(join(webDir, 'assets', 'index-TESTHASH.js'), 产物BUNDLE)
     const h = await startServer({ cwd, webDir })
     try {
-      const r = await 取(h, '/app')
+      const r = await 取(h, '/')
       expect(r.status).toBe(500)
       const body = (await r.json()) as { error: string }
       expect(body.error, '缺哪个文件要说清').toContain('index.html')
       expect(body.error, '最可能的原因要说清').toMatch(/npm run build/)
       // 只是外壳缺：资源面照常（诊断时能分开这两件事）
-      expect((await 取(h, '/app/assets/index-TESTHASH.js')).status).toBe(200)
+      expect((await 取(h, '/assets/index-TESTHASH.js')).status).toBe(200)
     } finally {
       await h.close()
     }
@@ -364,7 +361,7 @@ describe('失败档（未认证 / 缺产物）', () => {
     const webDir = await makeWebDir({ index: '<!doctype html><html><body><div id="root"></div></body></html>\n' })
     const h = await startServer({ cwd, webDir })
     try {
-      const r = await 取(h, '/app')
+      const r = await 取(h, '/')
       expect(r.status).toBe(500)
       expect(((await r.json()) as { error: string }).error).toContain('module')
     } finally {
@@ -373,15 +370,15 @@ describe('失败档（未认证 / 缺产物）', () => {
   })
 })
 
-describe('共存边界（`ui: false` 让位）', () => {
-  it('★ `ui: false` 时 `/app` 与 `/app/assets/*` 都不注册（产品 SPA 占 `/`，内建前端不许截走）', async () => {
+describe('让位边界（`ui: false`）', () => {
+  it('★ `ui: false` 时 `/` 与 `/assets/*` 都不注册（产品 SPA 占 `/`，内建前端不许截走）', async () => {
     await isolateHome()
     const { cwd } = await makeFixture(false)
     const webDir = await makeWebDir()
     const h = await startServer({ cwd, webDir, ui: false })
     try {
-      expect((await 取(h, '/app')).status).toBe(404)
-      expect((await 取(h, '/app/assets/index-TESTHASH.js')).status).toBe(404)
+      expect((await 取(h, '/')).status).toBe(404)
+      expect((await 取(h, '/assets/index-TESTHASH.js')).status).toBe(404)
     } finally {
       await h.close()
     }

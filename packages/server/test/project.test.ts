@@ -288,48 +288,19 @@ describe('项目选择与切换（spec/settings.md 决策 2/3）', () => {
   }, 60_000)
 })
 
-describe('项目选择器的呈现侧（发出去的页面与 /ui.js）', () => {
-  it('★ 判据 7：页面真接 `/fs-dirs` 与 `POST /workspace`，切完整页重载（而不是只改个显示）', async () => {
-    const home = await tempHome()
-    const projectA = join(home, 'proj-a')
-    await mkdir(projectA)
-    const h = await startServer(projectA)
-    try {
-      const html = await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text()
-      const js = await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text()
-      // 侧栏工作区行是**可点**的（按钮语义 + 菜单挂载点），不是死的标签
-      expect(html).toContain('id="wsgroup" role="button" tabindex="0" aria-haspopup="menu"')
-      expect(html).toContain('id="wsmenu"')
-      expect(html).toContain('id="picker"')
-      expect(html).toContain('id="picker-choose"')
-      expect(html).toContain('id="picker-list"')
-      // 真接线：浏览走 /fs-dirs，切换走 POST /workspace
-      expect(js).toContain("fetch('/fs-dirs'")
-      expect(js).toContain("fetch('/workspace'")
-      expect(js).toContain('function loadPicker')
-      expect(js).toContain('function choosePicker')
-      // 切完**整页重载**——「界面说切了、底下没切」是最难查的一类问题，从设计上避免
-      expect(js).toContain('location.reload()')
-      expect(js).toContain('function loadWorkspace')
-      // **全屏模态不许压着正在跑的页面**（用户实测反馈）：发送 / 流式开始 / 点输入框都收起它
-      expect(js).toContain('closePicker()') // 这三处都要有调用点
-      const sendAt = js.indexOf("function send(e) {")
-      expect(js.slice(sendAt, sendAt + 400), '发送时先收起选择器').toContain('closePicker()')
-      const liveAt = js.indexOf('function openLive(name) {')
-      expect(js.slice(liveAt, liveAt + 200), '流式开始时收起选择器').toContain('closePicker()')
-      expect(js, '键盘 focus 也收起（兜底）').toContain("$('prompt').onfocus = closePicker")
-      // **它不许是全屏模态**（用户实测：遮罩盖着正文与输入框，点什么都穿不过去）——浮层 + 点外面收起
-      expect(html, '项目选择器不得用全屏遮罩').not.toContain('.modal{position:fixed;inset:0')
-      expect(html).toContain('.modal{position:fixed;top:3rem;left:1rem')
-      expect(js, '点外面收起（capture）').toContain("}, true)")
-      // 错误按服务端 code 显示（切不动时要说清是越界还是忙）
-      expect(js).toContain("res.j.code")
-      expect(() => new Function(js)).not.toThrow()
-    } finally {
-      await h.close()
-    }
-  })
-})
+// ── 退役：项目选择器的呈现侧（P6）─────────────────────────────────────────────────────────
+// 本节原先拉 `/` 与旧页脚本 `GET /ui.js` 断言项目选择器的**呈现接线**：`id="wsgroup"/"wsmenu"/"picker"…`
+// 的按钮语义、`fetch('/fs-dirs')`、`fetch('/workspace')`、`loadPicker/choosePicker`、切完 `location.reload()`、
+// 全屏模态禁令、点外面收起（capture）、错误按 `res.j.code` 显示、`new Function` 可解析。
+// P6 把 `packages/server/src/ui.ts` 与 `src/ui/` 整份删了（旧页下线，`GET /` 改出 React 外壳），
+// `GET /ui.js` 已 404 —— **目标文件已不存在**，这条断言无处可断。
+//
+// 行为现在在哪：**P6 退役缺口，无等价判据** —— React 侧还没有工作区选择器
+// （`packages/web/src` 里 grep 不到 `/fs-dirs`，也没有 `POST /workspace`；`components/Sidebar.tsx:190`
+// 只渲染当前工作区名/计数，不是选择器）。
+//
+// 服务端契约（`GET /workspace` / `GET /fs-dirs` / `POST /workspace`：状态码分档、越界、登记+记住+
+// 当场生效、失败不留半截、有会话在跑时 409 明拒、登记过的工作区一律可切）由本文件判据 1-6、8 原样保留。
 
 /**
  * 工作区登记的**卫生**（2026-09-17 事故：用户真实 `~/.config/daluo/workspaces.jsonl` 里攒了

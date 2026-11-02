@@ -153,7 +153,7 @@ session/reclaim-gate.ts         回收闸（决定是否压缩）
    ⇒ 必须入面（决策 3 的判据）。
 
 范式参照：`packages/server/test/routes.test.ts`（读源码文本 + 计数断言）、
-`packages/server/test/theme-tokens.test.ts`（读 `page.css` 扫规则）。
+`packages/server/test/theme-tokens.test.ts`（P6 后读 `packages/web/src/styles/page.css` 扫规则）。
 
 > 第 5–7 条把「**检测器自己会不会坏**」也做成了判据：本仓的 `G10-13`（「规则必红过」）要求新增闸
 > 必须附「塞违规样本 ⇒ 变红」的记录，这里干脆让**每次 `npm test` 都在重验**检测器还能抓住违规。

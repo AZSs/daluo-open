@@ -22,6 +22,7 @@
  */
 import { useMemo, type ReactNode } from 'react'
 
+import { brandMarkSvg } from '../brand.ts'
 import type { Ev } from '../lib/types.ts'
 import { LiveStream } from '../live/LiveStream.tsx'
 import { buildStreamModel, foldOfTurn } from '../stream/stream-model.ts'
@@ -43,6 +44,10 @@ export interface StreamProps {
   processDisplay?: 'fold' | 'expand'
   /** 最近一次跳转命中的 seq（旧页 `lastJumpSeq`）：那一回合不折，避免"刚跳过去就被折起来"。 */
   focusSeq?: number | null
+  /** 空态 hero 的工作区 chip 标签（旧页 `showHero` 的 `wsChip`，`page.js:5108-5111`）；缺省不画。 */
+  workspaceName?: string | null
+  /** 点 hero 的工作区 chip：旧页 `toggleWorkspaceMenu()` 的等价入口（由 App 转给侧栏工作区行）。 */
+  onOpenWorkspace?: () => void
 }
 
 /**
@@ -57,6 +62,8 @@ export function Stream({
   session,
   processDisplay = 'fold',
   focusSeq = null,
+  workspaceName = null,
+  onOpenWorkspace,
 }: StreamProps): ReactNode {
   const model = useMemo(() => buildStreamModel(events), [events])
   const lastIndex = model.turns.length - 1
@@ -79,10 +86,25 @@ export function Stream({
       {/* 直播气泡：自己开 /live（正文/思维链增量 + done 收尾）；最终消息一到就交棒收掉 */}
       <LiveStream session={session} running={running} handoffSeq={handoffSeq} />
       {model.turns.length === 0 && pendingUser === null ? (
-        <div className="note">
-          {session === null
-            ? '左栏选一个会话，或在下面直接提问——事件流会实时显示（读、改、跑命令都会出现在这里）。'
-            : '这个会话还没有消息；在下面说一句话就开始。'}
+        // 空态：旧页是 `.hero`（品牌 48 + 一句话 + 工作区 chip，`page.js:5100-5114`），且给 `#conv`
+        // 打 `data-hero="1"` 让 composer 一起垂直居中（`page.js:5103`）。这里先补**品牌标记 + 原有文案**；
+        // `data-hero` 与工作区 chip 要动 App.tsx / 工作区选择器（不在本次写域），差异见报告。
+        <div className="hero">
+          <span aria-hidden="true" dangerouslySetInnerHTML={{ __html: brandMarkSvg(48) }} />
+          <h2>
+            {session === null
+              ? '左栏选一个会话，或在下面直接提问——事件流会实时显示（读、改、跑命令都会出现在这里）。'
+              : '这个会话还没有消息；在下面说一句话就开始。'}
+          </h2>
+          {onOpenWorkspace === undefined ? null : (
+            <div className="hero-chips">
+              {/* 旧页 showHero 的工作区 chip（page.js:5108-5111）：**入口**，点了就用侧栏那颗控件，
+                  不在这里另存状态；标签 = 当前工作区目录名 + ▾。 */}
+              <button className="chip" title="切换工作区" onClick={onOpenWorkspace}>
+                {(workspaceName ?? '工作区') + ' ▾'}
+              </button>
+            </div>
+          )}
         </div>
       ) : null}
     </>

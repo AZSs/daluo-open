@@ -1,7 +1,7 @@
 # Web 前端重建（迁 React/Vite 组件化）：独立立项
 
-> 状态：**实施中（2026-11-02 立项；同日完成第 1 步「41 段纯函数抽 TS 模块 + 判据改直接 import」与
-> 第 2 步「Vite 产物接入 server（`/app` + `/app/assets/*`）+ 构建/分发链」，P0 渲染层在建）**。用户当日拍板：现有 Web 端「服务端直出单页」太丑，**单独立项迁到
+> 状态：**已收口（2026-11-02 立项并当日完成全部阶段：P0 渲染层 → P1 尾账五块 → P6 切换 `/` 并删旧页）**。
+> 历史过程见下方「3. P0 渲染层落地」「4. P1 尾账落地」「5. P6 切换」。用户当日拍板：现有 Web 端「服务端直出单页」太丑，**单独立项迁到
 > React/Vite 组件化**，与插件适配解耦。本 spec 只定**目标、边界、阶段、判据与风险处置**；
 > 具体实现按阶段逐笔提交。
 >
@@ -54,7 +54,8 @@
 
 这是本立项最硬的约束，来自盘点 §7.1：现有质量线几乎全是**对发出的字节做源码文本断言**
 （`js === UI_JS`、`new Function(纯函数区段)`、`toContain("new EventSource('/events?session=")`、
-`check:web-endpoints` 扫 `page.js` 的 `fetch` 字面量、`check:templates` 只检 `html.ts`）。
+`check:web-endpoints` 扫 `page.js` 的 `fetch` 字面量、`check:templates` 只检 `html.ts`——两者均在 P6 随之迁移/退役，
+见「5. P6 切换」）。
 React 一上，这些判据**要么必红、要么静默恒绿（扫到 0 文件仍 pass 的假门）**。
 
 | 步 | 动作 | 不可换的理由 |
@@ -68,9 +69,9 @@ React 一上，这些判据**要么必红、要么静默恒绿（扫到 0 文件
 | 7 | P1：轨迹 / git+diff / 任务 / 终端管道档 / `/watch` / 插件行（**已落地**，见「4. P1 尾账落地」） | |
 | 8 | 判据收口：**每条退役都要在同一 commit 写「为什么退役 + 用什么等价判据替代」** | 本仓纪律：闸要么红过、要么显式退役，不许留假绿 |
 
-**共存的实现形态（P0–P5）**：新页面挂在 `/app`（`GET /app` 出 Vite 产物、`GET /app/assets/:file` 出静态资源；
-Vite `base = '/app/'`——写 `/app/assets/` 会叠成 `/app/assets/assets/…`，真跑抓到过），
-旧 `GET /` 与 `/ui.js` 原样保留（根 `/assets/*` 仍 404，不截胡）；P6 切换 `/` 到新产物并删旧 `page.js`/`page.css`/`html.ts` 的模板区段。
+**共存的实现形态（P0–P5，历史）**：新页面挂在 `/app`（`GET /app` 出 Vite 产物、`GET /app/assets/:file` 出静态资源；
+Vite `base = '/app/'`），旧 `GET /` 与 `/ui.js` 原样保留。**P6 已切换**：`GET /` 出 React 外壳、`GET /assets/:file` 出资源
+（`base = '/'`），旧 `page.js`/`page.css`/`html.ts`/`/ui.js`/`/app` 全部删除，见「5. P6 切换」。
 **为什么不是直接替换**：一旦判据先行退役，旧页面一删就再没有对照物；共存期让「旧的行为」与「新的行为」
 可以**逐屏对照**（截图 + 真跑），P6 才有依据删。
 
@@ -125,6 +126,56 @@ Vite `base = '/app/'`——写 `/app/assets/` 会叠成 `/app/assets/assets/…`
    需要独立 spec（版本/隔离/生命周期），不在本立项顺手开。
 
 ## 演进
+
+### 5. P6 切换：`/` 换 React、旧页删除、判据归宿（2026-11-02）
+
+**切换本身**
+- `GET /`：旧 `uiHtml(activeRoot, theme.css, 页面脚本)` → `webShell()`（`packages/server/src/web.ts`）：Vite `index.html`
+  + 主题 `<style id="user-theme">`（`</head>` 前）+ 页面插件脚本（第一个 module script 前）+ CSP（旧基线 `style-src`
+  加 `'self'`，有素材挂载才加 `media-src 'self'`）+ `no-store` + `nosniff`。
+- 资源：`GET /app/assets/:file` → `GET /assets/:file`（Vite `base: '/app/'` → `'/'`）；`/app` 外壳路由删除。
+- 删除：`packages/server/src/ui.ts`、`ui/page.js`（7661 行）、`ui/page.css`（1828 行）、`ui/html.ts`、`ui/assets.ts`、
+  `GET /ui.js` 路由、`scripts/build.ts` 的页面资源拷贝、`scripts/source-budget.json` 的 page.js ceiling、
+  `verify-install` 的 `page.{css,js}` 断言。`ui: false` 让位表收缩为 `['/']`；`/assets/*` 随 `webRoutes` 整组让位。
+- **页面就绪接缝真的接上了**：`packages/web/src/main.tsx` 在根挂载后的 rAF 里派发 `daluo:page-ready` +
+  `__DALUO_PAGE_READY__ = true`（插件覆盖层交棒；旧页同语义那条随 page.js 删除）。真浏览器验收断言它。
+
+**判据归宿（每条都写明「为什么退役 + 等价判据在哪」）**
+| 旧判据 | 处置 |
+|---|---|
+| `ui.test.ts`（65 条：CSP/no-store/注入/转义/`UI_JS` 语法） | 退役：受检面 `ui.ts`/`page.js` 已删；等价判据在 `packages/server/test/web.test.ts`（外壳 CSP/no-store/注入顺序/路径门）+ `scripts/verify-install.ts`（分发产物带 bundle）+ 真浏览器验收 |
+| `check-templates.test.ts` + `check:templates` 闸 + 注册表条目 + npm 命令 | **显式退役**：靶文件 `ui/html.ts` 删除、闸没有任何受检面；`MIN_注册表` 15 → 14（只随退役下调，理由写在此） |
+| `event-render-coverage.test.ts`（page.js 事件表全覆盖） | 退役：等价在 `packages/web/test/stream/event-render.test.ts`（45 类：26 画/19 明确跳过；未知类型不画原始 type） |
+| `theme-tokens.test.ts`（`uiHtml()` 的 token 对账） | 重定向：读 `packages/web/src/styles/page.css`（旧 page.css 的逐字副本），逐值对账逻辑不变 |
+| `brand-mark.test.ts`（三处同源） | 改指当前消费者（React 侧栏 logo）；旧页两处消费面已不存在 |
+| `ui-{dsh-metrics,markdown,queue-resync,refs,scale,send-order,sidebar}.test.ts` | 退役：行为判据在 P0/P1 已迁到 `packages/web/test/{stream,composer,dock,settings,core}/**`；旧页 `UI_JS` 源码切片无受检面 |
+| 各服务端测试里的「呈现侧（`/ui.js`）」段（search/project/upload/live/sessions-revision/model-catalog） | 退役并留理由；**服务端 HTTP 契约判据一条不删弱**（逐文件报告见 commit message） |
+
+**验证**：`npm run check` 全绿（typecheck + 14 道静态闸 + vitest）；`packages/web` 94 文件 672 用例；
+真浏览器验收（真 server + 假 LLM + 真 Chrome over CDP）**22 条全过**：`/` 出 React 外壳、页面派发就绪接缝、
+会话/流式占位/侧栏/dock 四入口/设置/轨迹/权限档/任务段、零运行时异常与零 CSP 违规。
+
+**仍未收的账（P6 不假装收掉）**：图片预览无字节端点；轨迹的搜索/导轨四投影/详情面板/行点击未迁；
+`/live` 无 `id:` 帧 ⇒ 断线增量不可恢复；`/watch` 断线 + `Last-Event-ID` 端到端未验；
+`/file-version` 探针不接会话 tool 事件桥。逐条在 `TODO.md` 的 P6 块里带指针。
+
+### 6. P6 缺口在同一轮补齐（2026-11-02，不留余地）
+
+P6 删旧页时把三块能力一起删掉了；判据退役报告把它们点出来后，**同一轮全部迁回**（不是记账了事）：
+
+| 缺口 | 旧页来源 | React 落地 | 判据 |
+|---|---|---|---|
+| 工作区切换（`#wsgroup`→`#wsmenu`→`#picker`，`/fs-dirs`、`POST /workspace`、`/workspaces/unregister`） | `page.js:1427-1496/3498-3549/3750-3790` | `src/workspace/{api,model,data,hooks,views}.tsx`；`Sidebar` 接线（trigger/menu/picker + `#wsgroup` 目录字形） | `test/workspace/**` 50 条（回包解析/失败≠空目录/回执不认不 reload/菜单与 picker 结构） |
+| 会话正文检索命中区（`GET /search?q=`、250ms 合并、skipped 如实、点命中跳 seq） | `page.js:1251-1289`、`page.js:1548-1550` | `src/search/**`（parse/client/texts/filter/view + `SessionSearch`）；`Sidebar` 列表之后接线；命中点击 → `store.openSession` + App `focusSeq` + `[data-seq]` 滚动 + `.flash` | `test/search/**` 51 条（坏回包按失败、不吞 skipped、去抖只发最后一次、空查询不请求、SSR 结构与点击参数） |
+| 品牌标记（侧栏 logo / 空态 hero / favicon） | `html.ts:26/34`、`page.js:5100-5114` | `src/brand.ts`（与 `server/src/brand.ts` 逐字副本）+ `Sidebar` logo `brandMarkSvg(20)` + `Stream` 空态 `.hero` `brandMarkSvg(48)` + `main.tsx` 注入 data-URI favicon；空态 chip 回侧栏工作区入口 | `server/test/brand-mark.test.ts` 12 条（两副本逐字相等 + 三个消费面）；hero 空态判据 `buildStreamModel` 与 `Stream` 同源，`#conv[data-hero]` 由 App 摊 |
+
+**如实差异（不是缺口，是选择）**：①工作区失败提示就地显示（旧页是全局吐司——React 侧栏没有吐司挂点，文案逐字保留）；
+②旧页侧栏「搜索会话」`Ctrl+K` 按钮/折叠输入框未复刻（输入框恒显，行为等价）；③hero 工作区 chip 走「点 `#wsgroup`」同一条路径，
+不另存状态；④侧栏「会话」平铺视图（`viewTabs` 的第二档）仍未迁——**记录在案**（`TODO.md` P6 块），不假装已收。
+
+**仍未收的账（保持原清单）**：图片预览无字节端点；轨迹的搜索/导轨四投影/详情面板/行点击未迁；`/live` 无 `id:` 帧 ⇒ 断线增量不可恢复；
+`/watch` 断线 + `Last-Event-ID` 端到端未验；`/file-version` 探针不接会话 tool 事件桥；模型菜单的 found 三态 / POST 两半+重拉 /
+键盘实际动作 / `isConnected` 守卫只到参数层判据；`loadSessions` 的 revision 消费者只在 store 里、无自动化判据。
 
 ### 4. P1 尾账落地（2026-11-02）
 

@@ -55,7 +55,8 @@
    `session` 参数**只当隔离键**，但仍过 `/events` 那道路径门（basename / `isWithinDir` /
    realpath 判定，`spec/web-transport.md` §5）⇒ 越界、带分隔符、非 `.jsonl` 一律 400：
    别让一个 `../x` 变成一条**永远不会被认领**的订阅（那是最难查的一类「页面静悄悄」）。
-7. **呈现侧只动受影响的视图**（`page.js` 的纯函数 `变更命中`，判据拿那段源码跑真输入）：
+7. **呈现侧只动受影响的视图**（P6 后实现是 `packages/web/src/watch/hit.ts` 的 `changeHit` + `dock/tree.ts`
+   的 `expandedDirs`，判据 `packages/web/test/watch/hit.test.ts`；P6 前是 `page.js` 的纯函数 `变更命中`）：
    - **预览**：只有「就是你正看的这份」才直接判 `gone`；**上层目录**被删只报 `change`，
      交回既有的 `/file-version` 探针去判 —— 一次 `mv`、编辑器的原子替换（temp + rename）
      都是「先 unlink 再 add」，在这一层判死就是误报。

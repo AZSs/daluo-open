@@ -257,35 +257,29 @@ describe('会话内模型切换（spec/session-model.md）', () => {
   })
 })
 
-describe('模型切换的呈现侧（发出去的页面与 /ui.js）', () => {
-  it('★ 判据 7：composer 行里有**模型座位**（自绘按钮 + 菜单），真接 `/models` 与 `POST /session-model`，且如实回显', async () => {
-    const home = await tempHome()
-    const project = join(home, 'proj')
-    await mkdir(project)
-    const h = await startServer(project)
-    try {
-      const html = await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text()
-      const js = await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text()
-      // 2026-09-19 翻面：原生 `<select>` → 自绘座位 + 浮动面板（用户实测「样式不行」：
-      // 210 个模型的原生下拉是一长条系统平列表）。这条判据钉的**意图**不变：
-      // 座位在 composer 的按钮行里、真接两个端点、切换的话如实说清。
-      expect(html).toContain('<button class="modelseat" id="model"')
-      expect(html).toContain('class="modelmenu" id="modelmenu"')
-      expect(html, '模型座位在 composer 按钮行里（不再挂全局头部）').toMatch(/<div class="trailing">[^]*?<button class="modelseat" id="model"/)
-      expect(js).toContain("fetch('/models'")
-      expect(js).toContain("fetch('/session-model'")
-      expect(js).toContain('function loadModels')
-      expect(js).toContain('function switchModel')
-      // 换会话要重取（每个会话各记各的模型）
-      expect(js).toContain('loadModels() // 换会话 ⇒ 当前模型可能不同')
-      // **如实回显**：没验过 / 默认没存上都要说出来
-      expect(js).toContain('没验过')
-      expect(js).toContain('默认没存上')
-      // 「下一个请求生效」这句必须出现——否则用户会以为切了正在跑的那轮也变
-      expect(js).toContain('下一个请求生效')
-      expect(() => new Function(js)).not.toThrow()
-    } finally {
-      await h.close()
-    }
-  })
-})
+/**
+ * ── P6 退役（2026-11-02）：`模型切换的呈现侧（发出去的页面与 /ui.js）` 整体退役（1 条：判据 7）──
+ *
+ * 理由：这条断言的是旧页实现（`packages/server/src/ui.ts` 的 `UI_JS` / `uiHtml()` → `ui/page.js`：
+ * `<button class="modelseat" id="model">`、`function loadModels`、`fetch('/session-model')` …）。P6 把旧页
+ * 整份删了（`ui.ts` / `ui/page.js` / `ui/html.ts` / `ui/page.css` / `ui/assets.ts` 全删；`/ui.js` 已无路由，
+ * `GET /` 改由 `web.ts` 的 `webShell()` 出 React 外壳）⇒ 判据的**目标文件不存在**（P6 后实测 1 failed：
+ * `expected '<!doctype html>…' to contain '<button class="modelseat" id="model"'`）。
+ * 也不该退回「外壳里随便某个串」：服务端起 server 只看得到 Vite 外壳（`<div id="root">`），看不到组件结构。
+ *
+ * 行为现在在哪（等价判据已 grep 核实；缺口的完整登记在 `model-catalog.test.ts:188-246` 的同一批 P6 退役，
+ * 不在两处各写一份会漂移的清单）：
+ *   · 座位/菜单/接线：`packages/web/src/composer/ModelSeat.tsx`（芯片 `id="model"` + `role="menu"`）、
+ *     `packages/web/src/composer/models.ts`（行表 / 芯片文案 / `pickModelRow`）、
+ *     `packages/web/src/components/Composer.tsx:400-436`（`switchModel` / 菜单键盘）；
+ *   · 判据：`packages/web/test/composer/models.test.ts`（`:109-125` 交给 `store.switchModel` 的三个参数）、
+ *     `packages/web/test/composer/views.test.ts`（`:178-260` 芯片 / 两级菜单 / 过滤 / 空态 / 事件交给上层）
+ *     ⇒ 参数层与呈现层等价。
+ *   · ⚠️ 缺口（无等价判据，照实记）：`found` 三态文案（`store.ts:411-415`）、`POST /session-model` 真带
+ *     `provider` 两半 + 切完真重拉目录（`store.ts:397-422` 的接线层）、菜单键盘**实际动作**
+ *     （Esc 关 / ↑↓ 环绕 / ← 回根，`Composer.tsx:408-436`）、点外面收起的 `isConnected` 守卫。
+ *
+ * 服务端模型切换契约（本文件上面 6 条，`describe('会话内模型切换（spec/session-model.md）')`：端到端
+ * 落日志 + 下一请求用新模型 / 默认起点 / 目录探不到非 500 / found advisory / 运行中 409 / 兜底清单）
+ * 与渲染层无关，**一条未删未弱**，继续钉服务端。
+ */

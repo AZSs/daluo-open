@@ -31,7 +31,8 @@ import { promisify } from 'node:util'
 import { 仓根 as 默认仓根, 闸们, type 闸记载 } from './gate-registry.ts'
 
 /** 注册表下限：低于它就是闸门失效（空集上的「三向一致」是真命题）。 */
-export const MIN_注册表 = 15 // 棘轮：每加一道闸就抬一档（2026-10-21 加 check:structured（结构化契约单一来源闸），14 → 15）
+export const MIN_注册表 = 14 // 棘轮：每加一道闸就抬一档；**只在闸退役时下调**（2026-10-21 加 check:structured 14 → 15；
+// 2026-11-02 P6 退役 check:templates 15 → 14：靶文件 `ui/html.ts` 已删，闸没有受检面，退役理由见 `spec/web-ui.md` 末节）
 /** 跑真闸的超时（毫秒）。超时既不是「通过」也不是「违规」——那是闸门自己坏了。 */
 const 跑闸超时 = 120_000
 /** 同时最多几个子进程（别在负载高的机器上自己制造假红；本机 12 核 ⇒ 取一半留余量）。 */

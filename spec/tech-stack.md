@@ -30,7 +30,9 @@
   那正是最容易引入不可擦除语法的地方。
 - **已改写 22 处**：15 参数属性 / 3 `const enum` / 4 运行时 `namespace`（其中 4 个 type-only 的无需改）。
   改法：参数属性 → 显式字段；`const enum` → `as const` 对象 + 同名类型；运行时 namespace → 具名导出/对象。
-- **`npm run check:templates`**（`scripts/check-embedded-templates.ts`，2026-09-19 加）：
+- **`npm run check:templates`**（`scripts/check-embedded-templates.ts`，2026-09-19 加；**2026-11-02 P6 退役**：
+  React 前端不再有「模板字面量装 HTML」的受检面——旧 `ui/html.ts` 已删，`GET /` 出 Vite 产物；闸文件、注册表条目、
+  `package.json` 命令与 `check:templates` 判据同步删除，`MIN_注册表` 15 → 14。退役理由见 `spec/web-frontend.md`「P6 切换」）：
   页面源码里**还在模板字面量里的那一段**（现为 `packages/server/src/ui/html.ts` 的页面骨架；2026-09-21
   起 CSS 与页面 JS 已改成真资源文件 `ui/page.{css,js}`，见 `spec/web-ui.md` 决策 71）把 HTML
   **当模板字面量的内容**装着，在里面写一个**没转义的反引号**会把模板**当场截断**
@@ -316,7 +318,7 @@ manifest 里写 `"license": "MIT"` 只是声明，没有正文等于没给授权
 
 **当时的形态**（`已撤除`，此处留档是为了别把已经付出过的代价重新交一遍）：
 - **CI 里不引入本机没有的步骤**：跑的就是本机那一条 `npm ci` + `npm run check`
-  （typecheck + check:erasable + check:templates + check:site + 全量测试）；`verify:sdk` 串在
+  （typecheck + check:erasable + check:site + 全量测试——`check:templates` 已于 P6 退役）；`verify:sdk` 串在
   `check` 之后（ubuntu/windows 两档，它要连 registry 装 zod，故不进 `check`）。
 - 矩阵 **ubuntu / windows / macOS 三平台全部阻塞**（macOS 于 2026-09-13 由 experimental 转阻塞：
   seatbelt 真跑在该平台绿过一次）。

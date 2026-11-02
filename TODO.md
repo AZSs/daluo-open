@@ -835,9 +835,28 @@
       + P6 前旧页」；新增「受检文件数下限」自证；闸夹具与 `gate-red-proof` 同步。违规样本（临时在 api.ts 塞
       `getJson('/definitely-gone')`）→ `node scripts/check-web-endpoints.ts` 退出码 **1** 并点名
       `packages/web/src/lib/api.ts:70 /definitely-gone`，还原后 111 条字面量全通过。
-    - [ ] 下一步（P6 切换）：`GET /` 指向 React 产物、删旧 `page.js`/`page.css`/`html.ts` 模板区段、`check:templates`
-      显式退役（写理由+替代判据）、旧 `ui*` 判据逐条归宿（平移/重写/退役并记理由）、图片预览字节面（需服务端新端点 + CSP）、
-      `/file-version` 在真实 `/watch` 断线场景的行为补验（当前只到纯逻辑 + SSR 判据）。
+    - [x] **P6 切换（2026-11-02，收口「不留余地」）**：`GET /` 换 React 外壳（`web.ts` 的 `webShell()`）+ 资源
+      `GET /assets/:file`（Vite `base: '/'`）+ 页面就绪接缝（`main.tsx` 的 rAF 派发 `daluo:page-ready` /
+      `__DALUO_PAGE_READY__`）；**旧页全删**：`ui.ts`、`ui/page.js`(7661 行)、`ui/page.css`(1828 行)、`ui/html.ts`、
+      `ui/assets.ts`、`GET /ui.js`、`/app` 外壳、build 的页面资源拷贝、source-budget 的 page.js ceiling。
+      证据：`npm run check` 全绿（typecheck + 14 道静态闸 + vitest 600 文件 / 6749 用例）；`packages/web` 94 文件
+      672 用例；真浏览器验收（真 server + 假 LLM + 真 Chrome over CDP）**22 条全过**（`/` 出 React 外壳、就绪接缝真派发、
+      轨迹切换/权限档/任务段/dock 四入口、零运行时异常与零 CSP 违规）。
+    - [x] **旧判据逐条归宿（P6 同笔）**：`ui.test.ts`(65 条)/`ui-{dsh-metrics,markdown,queue-resync,refs,scale,send-order,sidebar}`/
+      `event-render-coverage` 退役（等价判据在 `packages/web/test/**` 与 `server/test/web.test.ts`，逐条理由见
+      `spec/web-frontend.md`「5. P6 切换」表）；`theme-tokens` 重定向到 `packages/web/src/styles/page.css`（逐值对账不放宽）；
+      `brand-mark` 改指 React 侧栏消费者；各服务端测试里的「呈现侧 `/ui.js`」段退役、**HTTP 契约判据一条不删弱**；
+      `check:templates` 闸 + 注册表条目 + npm 命令 + `check-templates.test.ts` **显式退役**（靶文件已删，无受检面，
+      `MIN_注册表` 15 → 14 只随退役下调）。
+    - [x] **P6 缺口同轮补齐（2026-11-02）**：①工作区切换整条（`src/workspace/**` + Sidebar trigger/menu/picker，50 条判据）；
+      ②会话正文检索命中区（`src/search/**` + Sidebar 接线 + 命中跳 seq + 滚动 flash，51 条判据）；③品牌标记接回
+      （`web/src/brand.ts` 与服务端逐字同源 + 侧栏 logo 20 + 空态 hero 48 + favicon data URI，brand-mark 12 条判据）。
+      证据：`npm run typecheck` 0 错误；`npx vitest run packages/web/test` 104 文件 / 773 用例全绿；各任务附「违规样本→变红」记录。
+    - [ ] P6 之后的未收账（都带指针，不许当已收）：①图片预览字节端点（`/file` 对二进制 415 + CSP 只有 `img-src data:`）；
+      ②轨迹的搜索/导轨四投影/详情面板/行点击跳转未迁；③`/live` 无 `id:` 帧 ⇒ 断线期间增量不可恢复（服务端现状）；
+      ④`/watch` 断线 + `Last-Event-ID` 续取的端到端链路只到纯逻辑判据，未见真浏览器；⑤`/file-version` 探针不接会话
+      tool 事件桥（只由 `/watch` 驱动）；⑥若干旧页源码切片判据退役后，对应能力的判据强度如实下降（逐条记在
+      `spec/web-frontend.md`「5. P6 切换」）。
 
 ## 待办（回炉工程——已实现件厚化，进度对齐 spec/refactor-plan.md）
 

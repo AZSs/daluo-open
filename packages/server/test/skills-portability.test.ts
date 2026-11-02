@@ -157,12 +157,13 @@ describe('R15：技能目录可配（含 HTTP 那条路）', () => {
     // 反方向：不配就该**不传**（缺省行为与改动前逐字相同——不去偷偷扫用户的 home）
     const h = await startServer()
     try {
-      // 73 = 69（迁移 60 + R10 的三条 `/runs` 那组 + R25 的 `/sessions/labels` + S-02 的 `/grants` 两条
-      // + **G7-20 的 `GET /tokens`** + **G2-40 的 `GET /watch`** + **G2-44 的 `POST /command/stop`**）
-      // + 插件页面接缝 2（spec/plugin-page.md）+ **spec/web-frontend.md 共存期的 `/app` 与 `/assets/:file`**
+      // 71 = 68（迁移 60 + R10 的三条 `/runs` 那组 + R25 的 `/sessions/labels` + S-02 的 `/grants` 两条
+      // + **G7-20 的 `GET /tokens`** + **G2-40 的 `GET /watch`** + **G2-44 的 `POST /command/stop`**
+      // − **P6 删除的 `GET /ui.js`**）
+      // + 插件页面接缝 2（spec/plugin-page.md）+ P6 之后的 `/assets/:file`（`/app` 外壳随旧页一起删）
       // ——与 routes.test.ts / auth.test.ts 同源
-      //（三处一起改，理由同上：加端点要带理由）。
-      expect(h.routes.length, '不配也能正常装配（内建 73 条都在：69 + 插件页面接缝 2 + Vite 前端共存 2）').toBe(73)
+      //（三处一起改，理由同上：动端点要带理由）。
+      expect(h.routes.length, '不配也能正常装配（内建 71 条都在：68 + 插件页面接缝 2 + Vite 前端资源 1）').toBe(71)
     } finally {
       await h.close()
     }

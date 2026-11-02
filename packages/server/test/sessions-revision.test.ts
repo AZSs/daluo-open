@@ -6,7 +6,6 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { LlmClient } from '@daluo/core'
 import { createDaluoServer } from '../src/server.ts'
-import { UI_JS } from '../src/ui.ts'
 
 /**
  * 会话列表的 **revision / unchanged 增量**（`G10-39`，spec/shared-snapshot.md）。
@@ -191,11 +190,19 @@ describe('会话列表 revision（G10-39）', () => {
       await h.close()
     }
   })
-  it('★ 页面侧真接线：带 revision、认 unchanged、且只在同一档筛选时带', () => {
-    // 页面是**真资源文件**（`ui/page.js` 经 `ui.ts` 出口）：按源码文本断言接线（同 ui-sidebar 的做法）
-    expect(UI_JS, '带 revision 去问').toContain("'&revision=' + sessionsRevision")
-    expect(UI_JS, '认 unchanged（没变就不动 DOM）').toContain('j.unchanged === true')
-    expect(UI_JS, '只在同一档筛选时带（换档必须重取）').toContain('sessionsRevisionArchived === showArchived')
-    expect(UI_JS, '把这次的 revision 记下来供下次带').toContain('sessionsRevision = j.revision')
-  })
+
+  // ── 退役：页面侧源码切片断言（P6）───────────────────────────────────────────────────────────
+  // 旧判据断言的是 `packages/server/src/ui/page.js` 的源码文本（经 `src/ui.ts` 出口的 `UI_JS`：
+  // `'&revision=' + sessionsRevision`、`j.unchanged === true`、`sessionsRevisionArchived === showArchived`、
+  // `sessionsRevision = j.revision`）。P6 把 `src/ui.ts` 与 `src/ui/` 整份删了（旧页下线），
+  // `GET /ui.js` 不再存在 —— **目标文件已不存在**，这条断言无处可断。
+  //
+  // 行为现在在 React 侧：`packages/web/src/state/store.ts:178-193` 的 `loadSessions()`——
+  // 带 `&revision=`（:180-181）、认 `payload.unchanged === true` 就直接返回（:184）、把 `payload.revision`
+  // 记下来供下次带（:188）；`toggleArchived()`（:195-196）换归档档时清空 `sessionsRevision` ⇒ 下次必重取，
+  // 即旧页 `sessionsRevisionArchived === showArchived` 那个条件的等价物。
+  // **等价自动化判据：无** —— `packages/web/test/**` 里没有 store / `loadSessions` 的测试
+  // （`core/sidebar-view.test.ts` 只判侧栏行序）。⇒ P6 退役缺口，如实记在这里，不假装有。
+  //
+  // 服务端契约（`GET /sessions?revision=` 的 `unchanged`/revision 语义）由本文件上面 5 条判据原样守着。
 })

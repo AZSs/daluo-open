@@ -287,7 +287,7 @@ _Avoid_: 把 `allow-session` 做成通用选项（`plan` 只读约束、交互�
   优先级 `askPermission > askUser`）。
 - `server/src/server.ts`：`/answer` 收 `optionId` / `modifiedInput`；新增 `GET /grants`、
   `POST /grants/revoke`（同 `/answer` 的路径门与 cookie 围栏、同 `channels.get(sessionFile)` 取通道）。
-- `server/src/ui/page.js`：审批条渲染**请求方给的选项**（回 `optionId`）；
+- 客户端审批条（P6 后 `packages/web/src/stream/**` 的事件渲染；此前是 `server/src/ui/page.js`，已删）：渲染**请求方给的选项**（回 `optionId`）；
   `allowModify` 时给一个可编辑输入框（改后批准）；一条「本会话已允许」列表带撤销按钮。
 - `cli/src/chat.ts`：`confirm` 升级为结构化 `askPermission`（readline：`y` 放行 / `n` 拒 /
   `e` 改后批准（再读一行新输入）），`confirm` 布尔路保留。

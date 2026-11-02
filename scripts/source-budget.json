@@ -1,7 +1,6 @@
 {
   "redline": 800,
   "files": {
-    "packages/server/src/ui/page.js": 7661,
     "packages/server/src/server.ts": 4446,
     "packages/core/src/agent/team/service.ts": 1530,
     "packages/core/src/agent/runner.ts": 1298,

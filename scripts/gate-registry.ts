@@ -68,11 +68,6 @@ function 写JSON(根: string, 相对: string, 值: unknown): void {
   写文件(根, 相对, `${JSON.stringify(值, null, 2)}\n`)
 }
 
-/** 嵌入模板闸的靶文件路径（与 `check-embedded-templates.ts` 的 `TARGETS` 对齐）。 */
-const 模板靶 = 'packages/server/src/ui/html.ts'
-/** 嵌入模板闸的起始锚（与 `TARGETS[0].anchor` 逐字相同）。 */
-const 模板锚 = 'return `<!doctype html>'
-
 /** 六条记录。顺序与 `check` 链一致，便于对读。 */
 export const 闸们: readonly 闸记载[] = [
   {
@@ -98,20 +93,6 @@ export const 闸们: readonly 闸记载[] = [
       填充(根, 'packages/server/src', 39)
       填充(根, 'scripts', 39)
       if (注入违规) 写文件(根, 'packages/core/src/坏.ts', '// TODO: 还没做完\nconst x = 1\n')
-      return { cwd: 根, 参数: [] }
-    },
-  },
-  {
-    脚本: 'scripts/check-embedded-templates.ts',
-    npm脚本: 'check:templates',
-    违规退出码: 1,
-    失效退出码: 2,
-    造夹具(根, 注入违规) {
-      const 头 = `export function uiHtml(): string {\n  ${模板锚}\n`
-      const 体 = 注入违规
-        ? '    <p>x</p>\n'
-        : `${Array.from({ length: 260 }, (_, i) => `    <p>${i}</p>`).join('\n')}\n`
-      写文件(根, 模板靶, `${头}${体}\`\n}\n`)
       return { cwd: 根, 参数: [] }
     },
   },
