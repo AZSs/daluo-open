@@ -63,10 +63,13 @@ describe('会话流渲染：事件 → 形态（真输出）', () => {
       type: 'message/assistant',
       seq: 2,
       ts: '2026-11-02T00:00:01.000Z',
-      content: [{ type: 'text', text: '**在**。' }],
+      // 工具调用是 assistant 消息的 ContentPart，**不是**独立的 /events 事件（真契约如此）
+      content: [
+        { type: 'text', text: '**在**。' },
+        { type: 'tool-call', toolCallId: 't1', toolName: 'bash', input: { command: 'ls' } },
+      ],
     },
-    { type: 'tool-call', seq: 3, ts: '2026-11-02T00:00:02.000Z', toolCallId: 't1', toolName: 'bash', input: { command: 'ls' } },
-    { type: 'tool/result', seq: 4, ts: '2026-11-02T00:00:03.000Z', toolCallId: 't1', output: 'a.txt' },
+    { type: 'tool/result', seq: 3, ts: '2026-11-02T00:00:03.000Z', toolCallId: 't1', output: 'a.txt' },
   ]
 
   it('用户气泡 / 助手 Markdown / 工具卡都在；工具结果回挂到调用卡', () => {
@@ -74,8 +77,9 @@ describe('会话流渲染：事件 → 形态（真输出）', () => {
     expect(html).toContain('class="msg user"')
     expect(html).toContain('你好')
     expect(html).toContain('<strong>在</strong>')
-    expect(html).toContain('class="toolcard')
+    expect(html).toContain('class="tool"')
     expect(html).toContain('bash')
+    expect(html).toContain('a.txt')
   })
 
   it('乐观待发气泡：pendingUser 存在时渲染，且不重复画成正式消息', () => {

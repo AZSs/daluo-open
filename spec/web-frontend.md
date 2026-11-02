@@ -126,6 +126,32 @@ Vite `base = '/app/'`——写 `/app/assets/` 会叠成 `/app/assets/assets/…`
 
 ## 演进
 
+### 3. P0 渲染层落地（2026-11-02）
+
+四块并行（写域互斥，Lead 只做接线与验收）：
+
+| 块 | 交付 | 判据 |
+|---|---|---|
+| 对话流 | `src/stream/**` + 重写 `components/Stream.tsx`：45 类事件**显式映射表**（26 画 / 19 不画，每条带理由；未知类型只给通用提示、不露原始 type）、回合折叠（末回合永不折）、思维链、工具卡（ANSI/diff/exitSemantics）、导航条/回到底部/任务 dock/统计行 | `test/stream` 4 文件 75 用例；两条闸的违规样本→变红 |
+| composer | `src/composer/**` + 重写 `components/Composer.tsx`：运行中一律进队列（pref 只定 placement）、队列面板、模型座、@ 引用、斜杠命令、附件三入口、上下文/用量芯片、IME 三重判据 | `test/composer` 9 文件 131 用例 |
+| 右栏 | `src/dock/**`：开合/全屏/宽度（localStorage 三键 + `--dock-w` 唯一接缝）、文件树、搜索（`/refs` + `/files` 两通道）、预览、git/diff | `test/dock` 10 文件 77 用例 |
+| 设置 | `src/settings/**`：通用/模型/提供方/插件四页；插件行 POST 后**重拉真值**；provider 保存/测试/删除两段确认 | `test/settings` 6 文件 90 用例 |
+| 侧栏/会话头 | 会话动作（重命名/分支/归档/删除两步确认/导出）由**同一份** `sessionActions.tsx` 供侧栏行菜单与会话头 ⋯；标题行内改名；侧栏搜索；设置入口 | 由验收脚本覆盖（DOM 行为） |
+
+- 真浏览器验收（`.scratch/web-migration/accept.mjs`，真 server + 假 LLM + 真 Chrome over CDP）**17 条全过**：
+  React 挂载 / `#prompt` / `aside` / `#conv` / 真会话列表 / `data-theme` / `--ui-scale` / 点开真会话出
+  `.sesshead` + `.msg` + 导出链接 / 会话头动作菜单四项 / 侧栏搜索 / 右栏打开 / 设置浮层四页签 / **零运行时异常与 CSP 拦截**。
+- **真跑抓到并修掉三个浏览器专属缺陷**（判据层看不到，取证只能靠验收脚本）：
+  1. CSP 缺 `style-src 'self'`（见决策 2 注）；
+  2. 主题 `<style>` 注入位置（Vite 7 的 script 在 stylesheet 前）；
+  3. 回合导航条 effect 内**同步** `setState`，在 `/events` 重放风暴下被记成嵌套更新超限（React #185）——
+     修法：滚动读数改 `requestAnimationFrame` + 同值短路。
+- **顺带修掉旧页面三个契约读错**（旧页同段代码也有，但迁移按服务端单一真相改）：`enqueue` 发的字段名
+  （`text`→`content`）、运行中 `steering` 会落 `/chat` 409（改为一律进队列、pref 只定 placement）、
+  `searchRefs` 读错 `/refs` 回包键（`{candidates}`，原实现恒空）。
+- **P1 尾账（P6 前要收）**：`/live` 流式正文与 `.tcmdlive` 实时区、轨迹页签、终端管道档、权限档芯片、
+  任务区、`/file-version` 预览变更条、图片预览字节面（需服务端新端点 + CSP `img-src` 扩展）。
+
 ### 2. 第 1 步 + 第 2 步落地（2026-11-02）
 
 - **第 1 步（纯函数抽模块）**：41 段 `*-core` 逐字抽成 `packages/web/src/core/*.ts`（`@ts-nocheck`、
