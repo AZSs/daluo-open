@@ -12,6 +12,7 @@ import { PreviewView } from '../../src/dock/PreviewView.tsx'
 import { DIFF_EMPTY_NOTE, GIT_CLEAN_NOTE, GIT_NOT_REPO_NOTE } from '../../src/dock/git.ts'
 import { GUIDE_ENTRIES, makeTab } from '../../src/dock/model.ts'
 import { IMAGE_PREVIEW_NOTE } from '../../src/dock/preview.ts'
+import { CHANGED_BAR_TEXT, GONE_BAR_TEXT, changeBarOf } from '../../src/watch/probe.ts'
 import type { SearchRow } from '../../src/dock/search.ts'
 import type { TreeRow } from '../../src/dock/tree.ts'
 import type { DockGitFacts, DockKind } from '../../src/dock/types.ts'
@@ -117,12 +118,13 @@ describe('DockView：容器结构与开合/全屏形态', () => {
     expect(guide).not.toContain('class="dockx"')
   })
 
-  it('★ ＋菜单：默认收起；打开后三条入口（文件/变更/开始），已开的标 on', () => {
+  it('★ ＋菜单：默认收起；打开后四条入口（文件/终端/变更/开始，旧页顺序），已开的标 on', () => {
     const closed = el(dockProps())
     expect(tagOf(closed, 'class="appmenu dockmenu"')).toContain('hidden=""')
     const open = el(dockProps({ menuOpen: true }))
     expect(tagOf(open, 'class="appmenu dockmenu"')).not.toContain('hidden')
-    expect(open.match(/role="menuitem"/g)).toHaveLength(3)
+    expect(open.match(/role="menuitem"/g)).toHaveLength(4)
+    expect(open).toContain('终端')
     expect(open).toContain('变更')
     expect(open).toContain('开始')
     expect(open).toContain('class="on"')
@@ -216,6 +218,8 @@ describe('预览页：正文档位', () => {
     failure: null,
     status: '12B · 已到第 2 行，还有更多',
     canLoadMore: true,
+    change: null,
+    onReload: noop,
     onLoadMore: noop,
   }
   function preview(over: Partial<PreviewProps> = {}): string {
@@ -263,6 +267,56 @@ describe('预览页：正文档位', () => {
     const html = preview({ failure: '读不到：boom', status: '', canLoadMore: false })
     expect(html).toContain('class="ferr">读不到：boom')
     expect(tagOf(html, 'class="btn"')).toContain('hidden=""')
+  })
+})
+
+describe('预览页：变更条（/watch + /file-version 探针的呈现）', () => {
+  type PreviewProps = Parameters<typeof PreviewView>[0]
+  const basePreview: PreviewProps = {
+    path: 'src/a.ts',
+    text: 'line1\nline2',
+    mode: 'text',
+    failure: null,
+    status: '12B · 已到第 2 行，还有更多',
+    canLoadMore: true,
+    change: null,
+    onReload: noop,
+    onLoadMore: noop,
+  }
+  const preview = (over: Partial<PreviewProps> = {}): string =>
+    renderToStaticMarkup(createElement(PreviewView, Object.assign({}, basePreview, over)))
+
+  it('★ 没变更（change=null）⇒ 不画条（不误报）', () => {
+    expect(preview()).not.toContain('class="fchanged"')
+  })
+
+  it('★ changed：条在**最上面**（先于路径头），文案逐字旧页，带「重新载入」', () => {
+    const html = preview({ change: changeBarOf('changed') })
+    expect(html).toContain('class="fchanged"')
+    expect(html).toContain(CHANGED_BAR_TEXT)
+    expect(html).toContain('重新载入')
+    // 变更条必须压在路径头之上（旧页 showChanged 是 `.fview` 的首个子元素）
+    expect(html.indexOf('class="fchanged"')).toBeLessThan(html.indexOf('class="fpath2"'))
+    // 正文照旧在（announce 不 apply：读者看的那份不动）
+    expect(html).toContain('class="fline">line1')
+  })
+
+  it('★ gone：文案说明「下面还是你打开时的那份」，带「重新载入」', () => {
+    const html = preview({ change: changeBarOf('gone') })
+    expect(html).toContain(GONE_BAR_TEXT)
+    expect(html).toContain('重新载入')
+    expect(html).toContain('class="fline">line1')
+  })
+
+  it('★ unknown（探针失败）：画「无法判断」+ 原因，**不给重载按钮**', () => {
+    const html = preview({ change: changeBarOf('unknown', 'HTTP 500：探不了盘（internal）') })
+    expect(html).toContain('class="fchanged"')
+    expect(html).toContain('无法判断文件是否变了：HTTP 500：探不了盘（internal）')
+    expect(html).not.toContain('重新载入')
+  })
+
+  it('★ same：不画条（探针判定「没变」时不吓人）', () => {
+    expect(preview({ change: changeBarOf('same') })).not.toContain('class="fchanged"')
   })
 })
 

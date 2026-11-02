@@ -18,13 +18,16 @@ import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, 
 import { dockMenuPos as dockMenuPosRaw } from '../core/dock-menu.ts'
 import { railWidthNow as railWidthNowRaw } from '../core/dockw.ts'
 import { resolveUiScale } from '../core/ui-scale.ts'
+import { store } from '../state/store.ts'
 import { useStore } from '../state/useStore.ts'
+import { useWorkspaceWatch } from '../watch/useWorkspaceWatch.ts'
 
 import { DiffPane } from './DiffPane.tsx'
 import { DockView } from './DockView.tsx'
 import { FilesPane } from './FilesPane.tsx'
 import { GitPane } from './GitPane.tsx'
 import { GuideView } from './GuideView.tsx'
+import { TerminalPane } from '../terminal/TerminalPane.tsx'
 import { PreviewPane } from './PreviewPane.tsx'
 import {
   GUIDE_ENTRIES,
@@ -62,6 +65,8 @@ export { setDockOpen, toggleDock, useDockUi }
 export function Dock(): ReactElement {
   const ui = useDockUi()
   const state = useStore()
+  // 工作区变更订阅：跟着会话走（一条 EventSource 扇出给各页；不连 store 改动的边）。
+  const watch = useWorkspaceWatch(state.session === null ? null : state.session.name)
   const [tabs, setTabs] = useState<DockTab[]>([])
   const [current, setCurrent] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
@@ -125,6 +130,12 @@ export function Dock(): ReactElement {
     setTabs([tab])
     setCurrent(tab.id)
   }, [ui.open, tabs.length])
+
+  // 「只看了 N 层目录」要如实说一声（旧页 /watch 的 ready 帧处理，page.js:2236-2238）。
+  useEffect(() => {
+    if (watch.ready === null || watch.ready.truncated !== true) return
+    store.note(`变更订阅只看了 ${watch.ready.dirs} 层目录——有些子树的改动收不到（重开页面可再试）`)
+  }, [watch.ready])
 
   // 开合状态同步到那个按钮的无障碍属性（旧页判据钉过这一对）。
   useEffect(() => {
@@ -193,7 +204,7 @@ export function Dock(): ReactElement {
 
   const openKind = (kind: DockKind): void => {
     setMenuOpen(false)
-    if (kind === 'files' || kind === 'git' || kind === 'guide') openPane(kind, '')
+    if (kind === 'files' || kind === 'git' || kind === 'terminal' || kind === 'guide') openPane(kind, '')
   }
 
   const openFromGuide = (kind: DockKind): void => {
@@ -267,13 +278,25 @@ export function Dock(): ReactElement {
   const pages = tabs.map((tab) => (
     <div className="dockpage" data-kind={tab.kind} key={tab.id} hidden={tab.id !== current}>
       {tab.kind === 'files' ? (
-        <FilesPane rootName={workspaceLabel(state.sessions, state.activeRoot)} onOpenPreview={openPreview} />
+        <FilesPane
+          rootName={workspaceLabel(state.sessions, state.activeRoot)}
+          onOpenPreview={openPreview}
+          watchSubscribe={watch.subscribe}
+        />
       ) : tab.kind === 'preview' ? (
-        <PreviewPane path={tab.address} />
+        // 探针只盯**看得见**的那一份（旧页 `activePreviewCtx`：栏收起/当前页不是它就不探，
+        // `page.js:7413-7418`）——它是在向读者报「你正看着的东西变了」，藏着的页不报。
+        <PreviewPane
+          path={tab.address}
+          watchSubscribe={ui.open && tab.id === current ? watch.subscribe : null}
+        />
       ) : tab.kind === 'git' ? (
-        <GitPane onOpenDiff={openDiff} />
+        <GitPane onOpenDiff={openDiff} watchSubscribe={watch.subscribe} />
       ) : tab.kind === 'diff' ? (
         <DiffPane path={tab.address} />
+      ) : tab.kind === 'terminal' ? (
+        // 隐藏页不建 shell（旧页是「开标签才建页」；新 dock 会预挂载全部页，所以要 active 门）
+        <TerminalPane session={state.session?.name ?? null} active={tab.id === current} />
       ) : (
         <GuideView entries={GUIDE_ENTRIES} described={guideEntriesDescribed()} onOpen={openFromGuide} />
       )}

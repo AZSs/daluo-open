@@ -8,6 +8,8 @@
 import { useState, type ReactNode } from 'react'
 
 import { store } from '../state/store.ts'
+import { TaskMenu } from '../tasks/Tasks.tsx'
+import { TrajectoryTabs, type TrajViewMode } from '../traj/TrajectoryView.tsx'
 import { SessionMenu } from './sessionActions.tsx'
 
 export interface SessionHeadProps {
@@ -16,9 +18,12 @@ export interface SessionHeadProps {
   /** 右栏是否开着（按钮的 aria-expanded / 收起态）；接线方不传时右栏按钮不画。 */
   dockOpen?: boolean
   onToggleDock?: () => void
+  /** 「对话 / 轨迹」当前档；不传则页签不画（保持老调用面的形态）。 */
+  view?: TrajViewMode
+  onView?: (mode: TrajViewMode) => void
 }
 
-export function SessionHead({ session, dockOpen, onToggleDock }: SessionHeadProps): ReactNode {
+export function SessionHead({ session, dockOpen, onToggleDock, view, onView }: SessionHeadProps): ReactNode {
   const [menuOpen, setMenuOpen] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [draft, setDraft] = useState('')
@@ -66,6 +71,7 @@ export function SessionHead({ session, dockOpen, onToggleDock }: SessionHeadProp
           )}
         </div>
         <div className="headerUtilities" style={{ position: 'relative' }}>
+          <TaskMenu />
           <a className="btn" id="export" download href={store.exportUrl(session.name)} title="把这条会话的原始 JSONL 导出来">
             导出此会话
           </a>
@@ -108,6 +114,11 @@ export function SessionHead({ session, dockOpen, onToggleDock }: SessionHeadProp
           )}
         </div>
       </div>
+      {view === undefined || onView === undefined ? null : (
+        <div className="viewTabs" role="tablist" aria-label="会话视图">
+          <TrajectoryTabs mode={view} onMode={onView} />
+        </div>
+      )}
     </div>
   )
 }
