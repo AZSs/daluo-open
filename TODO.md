@@ -808,8 +808,8 @@
       `scripts/build.ts` 接 `vite build` 并拷 `dist/ui-web/`、`verify-install` 断言 tarball 里有 `ui-web/`。
       证据：`packages/server/test/web.test.ts` 11 用例；真跑 curl（`/app` 200 no-store、资源 200 immutable、
       旧 `/` 与 `/ui.js` 仍 200、根 `/assets/*` 404、`%2e%2e%2f` 400）；`npm run check` 全绿（547 文件 / 6159 用例）。
-    - [x] **真浏览器验收脚手架**：`.scratch/web-migration/accept.mjs`（真 server + 假 LLM + 真 Chrome over CDP，
-      断言 DOM/主题/缩放/会话列表/会话头/消息流 + 无运行时异常与 CSP 拦截）。P0 首屏 12 条全过；
+    - [x] **真浏览器验收脚手架**：`scripts/web-acceptance.mjs`（`npm run verify:web`；真 server + 假 LLM + 真 Chrome over CDP，
+      断言 DOM/主题/缩放/会话列表/会话头/消息流 + 无运行时异常与 CSP 拦截；P6 扩到 22 条，现为仓内可复现命令）。P0 首屏 12 条全过；
       真跑抓到并修掉两处只有浏览器才暴露的缺陷：CSP 缺 `style-src 'self'`（外链 CSS 被拒 ⇒ 整页无样式）、
       主题 `<style>` 注入位置（Vite 7 的 script 在 stylesheet 前 ⇒ 暗色用户 token 被 page.css 盖掉）。
     - [x] **P0 渲染层四块并行落地（本笔）**：对话流深度（回合折叠/思维链/工具卡/事件映射表/导航条/统计）+
