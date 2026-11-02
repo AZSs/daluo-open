@@ -2,10 +2,22 @@
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "paths": {
-      "highlight.js": ["./packages/cli/src/tui/highlight-core.ts"],
-      "highlight.js/lib/core": ["./packages/cli/src/tui/highlight-core.ts"],
-      "highlight.js/lib/languages/*": ["./packages/cli/src/tui/highlight-language.ts"]
+      "highlight.js": [
+        "./packages/cli/src/tui/highlight-core.ts"
+      ],
+      "highlight.js/lib/core": [
+        "./packages/cli/src/tui/highlight-core.ts"
+      ],
+      "highlight.js/lib/languages/*": [
+        "./packages/cli/src/tui/highlight-language.ts"
+      ]
     }
   },
-  "include": ["packages/*/src", "packages/*/test"]
+  "include": [
+    "packages/*/src",
+    "packages/*/test"
+  ],
+  "exclude": [
+    "packages/web"
+  ]
 }

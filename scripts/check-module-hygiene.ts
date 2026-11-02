@@ -87,7 +87,12 @@ export function 包名(spec: string): string | undefined {
   return 段[0] === '' ? undefined : 段[0]
 }
 
-/** 相对说明符 → 仓根相对文件路径（带 `.ts` 补全；目录说明符补 `/index.ts`）。 */
+/**
+ * 相对说明符 → 仓根相对文件路径（带 `.ts` / `.tsx` 补全；目录说明符补 `/index.ts`）。
+ *
+ * 2026-11-02：`.tsx` 与 `.ts` 同等（React 前端）。`./App.tsx` 若不认 `.tsx` 会被补成
+ * `App.tsx.ts` ⇒ 所有 `.tsx` 都被判成孤儿（误报的代价是逼人把组件塞进 `.ts`）。
+ */
 export function 解析相对(from: string, spec: string): string {
    const 基 = from.split('/').slice(0, -1)
   const 要处理的 = spec.split('/')
@@ -97,7 +102,7 @@ export function 解析相对(from: string, spec: string): string {
     else 基.push(段)
   }
   const 拼 = 基.join('/')
-  if (拼.endsWith('.ts')) return 拼
+  if (拼.endsWith('.ts') || 拼.endsWith('.tsx')) return 拼
   return `${拼}.ts`
 }
 
@@ -171,7 +176,9 @@ function 走(目录: string, 出: string[]): void {
   for (const e of readdirSync(目录, { withFileTypes: true })) {
     const p = join(目录, e.name)
     if (e.isDirectory()) { 走(p, 出); continue }
-    if (e.name.endsWith('.ts')) 出.push(p)
+    // `.tsx` 与 `.ts` 同等对待（2026-11-02：`packages/web` 是 React 前端，组件全是 `.tsx`；
+    // 只扫 `.ts` 会把「只被 `.tsx` import 的模块」误判成孤儿——`useStore.ts` 就是这么红的）。
+    if (e.name.endsWith('.ts') || e.name.endsWith('.tsx')) 出.push(p)
   }
 }
 
@@ -206,7 +213,7 @@ export function 收包(仓根: string, 包目录: string): 包材料 {
   ]
   const 入口 = 入口候选
     .map((v) => (v.startsWith('./dist/') && v.endsWith('.js') ? `./src/${v.slice('./dist/'.length, -'.js'.length)}.ts` : v))
-    .filter((v) => v.startsWith('./src/') && v.endsWith('.ts'))
+    .filter((v) => v.startsWith('./src/') && (v.endsWith('.ts') || v.endsWith('.tsx')))
     .map((v) => `${包目录}/${v.slice(2)}`)
   const srcAbs: string[] = []
   走(join(仓根, 包目录, 'src'), srcAbs)

@@ -2,7 +2,7 @@
   "redline": 800,
   "files": {
     "packages/server/src/ui/page.js": 7661,
-    "packages/server/src/server.ts": 4440,
+    "packages/server/src/server.ts": 4446,
     "packages/core/src/agent/team/service.ts": 1530,
     "packages/core/src/agent/runner.ts": 1298,
     "packages/core/src/session/event/schema.ts": 1085,
@@ -386,6 +386,13 @@
       "file": "packages/core/src/session/event/schema.ts",
       "from": 1086,
       "to": 1085
+    },
+    {
+      "date": "2026-11-02",
+      "file": "packages/server/src/server.ts",
+      "from": 4440,
+      "to": 4446,
+      "reason": "Vite 前端产物接入（`spec/web-frontend.md` 决策 3 的共存期）：+6 行 = 1 行 import（`webRoutes`/`WebServerOptions`）+ 1 行 `DaluoServerOptions extends WebServerOptions` 的说明（选项本体与它的文档都在 `web.ts`，与那两条路由的行为细节住一起）+ 3 行路由表里的说明 + 1 行 spread。**先把大头挪走了**：`GET /app`（注入 / CSP / no-store）与 `GET /assets/:file`（路径门 / MIME / 长缓存）的全部行为都在新文件 `web.ts` 的 `webRoutes` 工厂里，server.ts 只留一行 spread——与 `pluginPageRoutes` 同一形态。让位规则跟着 `uiEnabled`：`ui: false` 时 `/` 与 `/assets/*` 都归产品 SPA（R2「谁占 `/` 由装配方定」不被内建前端截走）。**治本路径**：P6 把 `/` 切到新产物时会整段删掉旧 `GET /` 处理器与 `/ui.js`（约 −80 行），届时 ceiling 按实测收紧。"
     }
   ]
 }

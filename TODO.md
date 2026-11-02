@@ -799,7 +799,20 @@
     **先抽 41 个纯函数区段，再换渲染层，最后收判据**；需求基线 `spec/web-frontend-baseline.md`）。
     **依赖白名单与 lock 变更待用户确认**（候选：react / react-dom / vite / @vitejs/plugin-react /
     testing-library）；`scripts/build.ts`、`verify-install`、`check:web-endpoints`、`check:templates` 要跟着改。
-    **未开工**（本笔只立项：spec + board task + 本条）。
+  - **2026-11-02 开工（用户拍板「直接迁移，不留余地」）**：主工作树单写者推进，按 spec 的 8 步顺序。
+    - [x] **第 1 步：41 段纯函数抽 `packages/web/src/core/*.ts` + 判据改直接 import**（本笔）。
+      证据：`packages/web/test/core` 40 文件 / 74 用例全绿；server 侧 6 个 UI 测试文件 249 用例全绿；
+      剩余 `new Function` 只剩变异对照/结构门（P6 删 `page.js` 时收口）。
+    - [x] **第 2 步：Vite 产物接入 server（`/app` + `/app/assets/:file`）+ 构建/分发链**（本笔）。
+      `packages/server/src/web.ts`（注入 / CSP 差集 / 路径门 / no-store 外壳 + immutable 资源）、
+      `scripts/build.ts` 接 `vite build` 并拷 `dist/ui-web/`、`verify-install` 断言 tarball 里有 `ui-web/`。
+      证据：`packages/server/test/web.test.ts` 11 用例；真跑 curl（`/app` 200 no-store、资源 200 immutable、
+      旧 `/` 与 `/ui.js` 仍 200、根 `/assets/*` 404、`%2e%2e%2f` 400）；`npm run check` 全绿（547 文件 / 6159 用例）。
+    - [x] **真浏览器验收脚手架**：`.scratch/web-migration/accept.mjs`（真 server + 假 LLM + 真 Chrome over CDP，
+      断言 DOM/主题/缩放/会话列表/会话头/消息流 + 无运行时异常与 CSP 拦截）。P0 首屏 12 条全过；
+      真跑抓到并修掉两处只有浏览器才暴露的缺陷：CSP 缺 `style-src 'self'`（外链 CSS 被拒 ⇒ 整页无样式）、
+      主题 `<style>` 注入位置（Vite 7 的 script 在 stylesheet 前 ⇒ 暗色用户 token 被 page.css 盖掉）。
+    - [ ] 下一步：P0 渲染层补齐（设置/右栏/侧栏动作/队列/引用/命令/模型芯片/折叠/统计/流式增量）→ P6 切 `/` 并删旧 `page.js`。
 
 ## 待办（回炉工程——已实现件厚化，进度对齐 spec/refactor-plan.md）
 

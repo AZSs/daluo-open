@@ -185,20 +185,7 @@ describe('会话区与输入栏的度量（逐条取自 dsh 组件 CSS）', () =
   })
 })
 describe('轨迹区（对齐 dsh 的 Trajectory：平表 + kind 徽章 + 回合分隔 + 计数/搜索）', () => {
-  /** 取 traj-core 纯函数区段（判据拿它跑真输入，与其它核心区段同一手法）。 */
-  function trajCore(): {
-    flatTrajRows: (t: unknown) => { kind: string; badge: string; cls: string; label: string; seq: number; toSeq: number; ref: string; turn: number | null; turnStart: boolean }[]
-    filterTrajRows: (rows: unknown[], q: string) => unknown[]
-    trajKind: (k: string) => [string, string]
-    trajCounts: (rows: unknown[]) => { turns: number; calls: number; rows: number }
-  } {
-    const start = UI_JS.indexOf('/* traj-core:start')
-    const end = UI_JS.indexOf('/* traj-core:end */')
-    expect(start, '找不到 traj-core 区段').toBeGreaterThan(0)
-    expect(end).toBeGreaterThan(start)
-    const src = UI_JS.slice(start, end)
-    return new Function(`${src}\nreturn { flatTrajRows: flatTrajRows, filterTrajRows: filterTrajRows, trajKind: trajKind, trajCounts: trajCounts }`)()
-  }
+  // 纯函数判据（拍平/过滤/泳道/投影）已迁到 packages/web/test/core/traj.test.ts（直接 import 模块）。
 
   const sample = {
     preamble: [{ kind: 'event', fromSeq: 1, toSeq: 1, label: 'session/created' }],
@@ -267,25 +254,6 @@ describe('轨迹区（对齐 dsh 的 Trajectory：平表 + kind 徽章 + 回合�
     expect(ruleOf('.trajsearch')).toContain('border:0.5px solid var(--daluo-alias-border-l3)')
     expect(UI_JS).toContain("box.placeholder = '搜索轨迹（kind / 内容 / seq）'")
     expect(UI_JS).toContain('box.oninput = paint')
-  })
-
-  it('★ 拍平与过滤是纯函数：顺序即发生序、turnStart 只标首行、过滤大小写不敏感', () => {
-    const core = trajCore()
-    const rows = core.flatTrajRows(sample)
-    expect(rows.map((r) => r.kind)).toEqual(['event', 'user', 'assistant-text', 'tool-call', 'user'])
-    expect(rows.map((r) => r.turnStart), '每个回合只有第一行标 turnStart').toEqual([false, true, false, false, true])
-    expect(rows.map((r) => r.seq)).toEqual([1, 2, 3, 4, 10])
-    expect(rows[3]!.cls, 'tool-call 走 kt-tool 档').toBe('kt-tool')
-    expect(core.trajCounts(rows)).toEqual({ turns: 2, calls: 1, rows: 5 })
-    // 过滤：空词全给；大小写不敏感；kind/badge/ref/seq 都能命中
-    expect(core.filterTrajRows(rows, '')).toHaveLength(5)
-    expect(core.filterTrajRows(rows, 'TOOL')).toHaveLength(1)
-    expect(core.filterTrajRows(rows, 'readme'), '扫的是整行 label：user 行与 tool 行都含 README').toHaveLength(2)
-    expect(core.filterTrajRows(rows, 'c1'), 'ref 也能搜').toHaveLength(1)
-    expect(core.filterTrajRows(rows, 'seq3'), 'seq 也能搜').toHaveLength(1)
-    expect(core.filterTrajRows(rows, '不存在')).toHaveLength(0)
-    // 未知 kind 也要有徽章（轨迹不许静默丢行）
-    expect(core.trajKind('future-event')).toEqual(['FUTURE-EVENT', 'kt-sys'])
   })
 
   describe('变异对照（每条都先证明「改到了源码」）', () => {
@@ -389,15 +357,7 @@ describe('文件面板（对齐 dsh：FilesBody 的树 + TextPreview 的预览�
   it('★ 全量按名搜索接在输入框上（走 /refs 引擎，不再只过滤已展开层）', () => {
     // 2026-09-17 翻面：treeMatch（客户端只过滤已渲染行）已随全量搜索退场——
     // 打字走 /refs（BFS 扫盘 + 打分），空词回树。纯函数换成 searchRowOf（候选→行的拆解）。
-    const start = UI_JS.indexOf('/* search-core:start')
-    const end = UI_JS.indexOf('/* search-core:end */')
-    expect(start, '标记在').toBeGreaterThan(0)
-    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { searchRowOf: searchRowOf }`)() as {
-      searchRowOf: (c: { path: string; kind: string }) => { name: string; dir: string; isDir: boolean; drill: string }
-    }
-    expect(core.searchRowOf({ path: 'a/b/c.ts', kind: 'file' })).toEqual({ name: 'c.ts', dir: 'a/b/', isDir: false, drill: '' })
-    expect(core.searchRowOf({ path: 'src', kind: 'directory' })).toEqual({ name: 'src', dir: '', isDir: true, drill: 'src/' })
-    expect(core.searchRowOf({ path: '', kind: 'file' })).toEqual({ name: '', dir: '', isDir: false, drill: '' })
+    // searchRowOf 纯函数判据已迁到 packages/web/test/core/search.test.ts（直接 import 模块）。
     expect(UI_JS, '过滤框按页接线（一页一份，不再是全局 id）').toContain('made.filter.oninput = function () { scheduleFileSearch(made) }')
     expect(UI_JS, '防抖 150ms（连打不该一个字符一次扫盘）').toContain('}, 150)')
     expect(UI_JS, '过期应答不画（词变了/清空了，迟到的旧结果别覆盖新状态）').toContain('if (seq !== fileSeq) return')
@@ -460,16 +420,6 @@ describe('文件面板（对齐 dsh：FilesBody 的树 + TextPreview 的预览�
 })
 
 describe('轨迹区续：导轨（三泳道缩略图）+ 就地展开 IO + 扫光/检视胶囊', () => {
-  function trajCore2(): {
-    trajRail: (rows: unknown[]) => { lanes: string[]; bars: { lane: number; cls: string; left: number; width: number; index: number; seq: number }[]; boundaries: number[] }
-    trajLane: (r: unknown) => number
-    trajTone: (r: unknown) => string
-    trajInFocus: (index: number, focus: number | null) => boolean
-  } {
-    const start = UI_JS.indexOf('/* traj-core:start')
-    const end = UI_JS.indexOf('/* traj-core:end */')
-    return new Function(`${UI_JS.slice(start, end)}\nreturn { trajRail: trajRail, trajLane: trajLane, trajTone: trajTone, trajInFocus: trajInFocus }`)()
-  }
   const row = (kind: string, seq: number, turnStart = false) => ({ kind, badge: kind.toUpperCase(), cls: 'kt-sys', label: kind, seq, toSeq: seq, ref: '', turn: 1, turnStart })
 
   it('★ 导轨是 dsh 的三泳道（50px / 左 44px 标签 / 条 8px 圆角 1px / 泳道间距 14px）', () => {
@@ -494,29 +444,6 @@ describe('轨迹区续：导轨（三泳道缩略图）+ 就地展开 IO + 扫�
     expect(ruleOf('.trajbar.k2')).toContain('state-success-primary')
     expect(ruleOf('.trajbar.k3')).toContain('--daluo-alias-brand-primary-new-colorprimary-new-color')
     expect(ruleOf('.trajbar.k4')).toContain('state-warn-primary')
-  })
-
-  it('★ 泳道/色档/条位是纯函数（dsh laneFor：工具=2 / 模型=1 / 其余=0）', () => {
-    const core = trajCore2()
-    expect(core.trajLane(row('tool-call', 1))).toBe(2)
-    expect(core.trajLane(row('subagent', 1))).toBe(2)
-    expect(core.trajLane(row('assistant-text', 1))).toBe(1)
-    expect(core.trajLane(row('user', 1))).toBe(0)
-    expect(core.trajTone(row('assistant-text', 1))).toBe('k3')
-    expect(core.trajTone(row('user', 1))).toBe('k1')
-    expect(core.trajTone(row('tool-call', 1))).toBe('k4')
-    expect(core.trajTone(row('compaction', 1)), '压缩这类算上下文（绿）').toBe('k2')
-    expect(core.trajTone(row('event', 1)), '兜底 event 走灰').toBe('k0')
-    const rail = core.trajRail([row('user', 1, true), row('assistant-text', 3), row('tool-call', 4), row('user', 5, true)])
-    expect(rail.lanes).toEqual(['输入', '模型', '工具'])
-    expect(rail.bars.map((b) => [b.index, b.lane, b.cls])).toEqual([[0, 0, 'k1'], [1, 1, 'k3'], [2, 2, 'k4'], [3, 0, 'k1']])
-    // 条位是百分比：n=4 ⇒ 步长 25、宽 24（留 1% 缝）
-    expect(rail.bars.map((b) => b.left)).toEqual([0, 25, 50, 75])
-    expect(rail.bars.every((b) => Math.abs(b.width - 24) < 1e-9)).toBe(true)
-    expect(rail.boundaries, '回合边界（除第一行）').toEqual([75])
-    expect(core.trajInFocus(2, null), '不聚焦时全在窗口内').toBe(true)
-    expect(core.trajInFocus(2, 3)).toBe(false)
-    expect(core.trajInFocus(3, 3)).toBe(true)
   })
 
   it('★ 点一行 ⇒ 右侧开**详情面板**（2026-09-17 翻面：行内展开退场，改为 dsh 的 .details）', () => {
@@ -555,29 +482,7 @@ describe('轨迹区续：导轨（三泳道缩略图）+ 就地展开 IO + 扫�
     expect(UI_JS, '可用性从事件原文现算后再问 detailTabsOf').toContain('hasInput: findToolCall(r) !== null')
   })
 
-  it('★ 详情页签集按格类型给，且**没有数据的页签不给**（dsh detailTabs 的裁剪版）', () => {
-    const start = UI_JS.indexOf('/* trajdetail-core:start')
-    const end = UI_JS.indexOf('/* trajdetail-core:end */')
-    expect(start, '标记在').toBeGreaterThan(0)
-    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { detailTabsOf: detailTabsOf }`)() as {
-      detailTabsOf: (r: { kind: string; hasInput?: boolean; hasOutput?: boolean; text: string }) => { id: string; label: string }[]
-    }
-    const ids = (r: Parameters<typeof core.detailTabsOf>[0]) => core.detailTabsOf(r).map((t) => t.id)
-    // 工具往返：概述 / 参数 / 结果 / 计时（有入参出参才给对应页签）
-    expect(ids({ kind: 'tool-call', hasInput: true, hasOutput: true, text: '' })).toEqual(['overview', 'input', 'output', 'timing'])
-    expect(ids({ kind: 'tool-call', hasInput: true, hasOutput: false, text: '' }), '还没结果 ⇒ 不给「结果」空壳').toEqual(['overview', 'input', 'timing'])
-    expect(ids({ kind: 'tool-call', hasInput: false, hasOutput: false, text: '' })).toEqual(['overview', 'timing'])
-    // 文本与元数据：概述 / 预览（有正文才给）/ 原始内容
-    expect(ids({ kind: 'assistant-text', text: '正文' })).toEqual(['overview', 'rendered', 'raw'])
-    expect(ids({ kind: 'user', text: '你说了什么' })).toEqual(['overview', 'rendered', 'raw'])
-    expect(ids({ kind: 'todo', text: '' }), '没有正文 ⇒ 不给「预览」').toEqual(['overview', 'raw'])
-    expect(ids({ kind: 'event', text: 'x' })).toEqual(['overview', 'rendered', 'raw'])
-    // **边界**：dsh 还有 Schema / 来源 / 差异三个页签——我们的投影不带工具 schema、不带注入来源，
-    // 所以一律不给（点了就是空壳）；这条断言把边界钉在判据里，不是靠注释。
-    expect(ids({ kind: 'tool-call', hasInput: true, hasOutput: true, text: 'x' })).not.toContain('schema')
-    expect(ids({ kind: 'assistant-text', text: 'x' })).not.toContain('source')
-    expect(ids({ kind: 'compaction', text: 'x' })).not.toContain('diff')
-  })
+  // 详情页签纯函数判据已迁到 packages/web/test/core/trajdetail.test.ts（直接 import 模块）。
 
   it('★ 详情内容从**事件原文**来（投影只带指针），拿不到就如实说', () => {
     expect(UI_JS, '页面按 seq 留原文（同 seen 的生命周期）').toContain('rawBySeq[ev.seq] = ev')
@@ -647,20 +552,8 @@ describe('轨迹区续：导轨（三泳道缩略图）+ 就地展开 IO + 扫�
 })
 
 describe('片④续：文件类型配色 + 工具行的「看文件」→ 预览定位行', () => {
-  function treeCore3(): {
-    classifyIcon: (name: string, isDir?: boolean) => string
-    pathOfInput: (input: unknown) => { path: string; line: number } | null
-    relToRoot: (p: string, root: string) => string
-  } {
-    // 分类函数用的表在 icons-core（48 语言 artwork + 四张分类表）——三个区段一起取
-    const iconsStart = UI_JS.indexOf('/* icons-core:start')
-    const iconsEnd = UI_JS.indexOf('/* icons-core:end */')
-    const start = UI_JS.indexOf('/* classify-core:start')
-    const end = UI_JS.indexOf('/* classify-core:end */')
-    const tradStart = UI_JS.indexOf('/* tree-core:start')
-    const tradEnd = UI_JS.indexOf('/* tree-core:end */')
-    return new Function(`${UI_JS.slice(iconsStart, iconsEnd)}\n${UI_JS.slice(start, end)}\n${UI_JS.slice(tradStart, tradEnd)}\nreturn { classifyIcon: classifyIcon, pathOfInput: pathOfInput, relToRoot: relToRoot }`)()
-  }
+  // classifyIcon / pathOfInput / relToRoot 纯函数判据已迁到 packages/web/test/core/classify.test.ts
+  // 与 packages/web/test/core/tree.test.ts（直接 import 模块）。
 
   it('★ 文件类型配色逐条对 dsh 的 FileTypeIcon（目录=**琥珀**、代码=deepseek-500、其余各档）', () => {
     expect(ruleOf('.ft-dir'), 'dsh 的文件夹图标是琥珀色（不是灰的）').toContain('color:var(--daluo-static-amber-400)')
@@ -676,43 +569,7 @@ describe('片④续：文件类型配色 + 工具行的「看文件」→ 预览
     expect(UI_JS).toContain('svgIcon(e.name, e.type === \'directory\')')
   })
 
-  it('★ 类型判定是纯函数（2026-09-17 翻面：classifyIcon 的按语言分类接管粗分档）', () => {
-    const core = treeCore3()
-    // 语言档（dsh code-file-types 的四级优先级各验一条）
-    expect(core.classifyIcon('a.ts')).toBe('code:typescript')
-    expect(core.classifyIcon('app.tsx')).toBe('code:react')
-    expect(core.classifyIcon('package.json'), '名字精确规则').toBe('code:node')
-    expect(core.classifyIcon('Dockerfile'), '大小写不敏感 + 名字规则').toBe('code:docker')
-    expect(core.classifyIcon('.gitignore')).toBe('code:git')
-    expect(core.classifyIcon('.env.local'), '前缀规则').toBe('code:env')
-    expect(core.classifyIcon('tab.component.ts'), '后缀规则').toBe('code:angular')
-    expect(core.classifyIcon('main.rs')).toBe('code:rust')
-    // 传统档（dsh FileTypeIcon 的 EXTENSION_TYPES / NAME_TYPES）
-    expect(core.classifyIcon('README.MD'), '大小写不敏感').toBe('markdown')
-    expect(core.classifyIcon('index.htm')).toBe('html')
-    expect(core.classifyIcon('logo.svg')).toBe('image')
-    expect(core.classifyIcon('book.xlsx')).toBe('excel')
-    expect(core.classifyIcon('v.mp4')).toBe('video')
-    expect(core.classifyIcon('paper.pdf')).toBe('pdf')
-    expect(core.classifyIcon('deck.pptx')).toBe('ppt')
-    expect(core.classifyIcon('memo.docx')).toBe('word')
-    expect(core.classifyIcon('sheet.scss'), 'scss 是传统 code 档（不是语言图标）').toBe('code')
-    // 兜底与优先级
-    expect(core.classifyIcon('LICENSE'), '无扩展名 ≠ 代码').toBe('other')
-    expect(core.classifyIcon('anydir', true), '目录优先于名字').toBe('dir')
-  })
-
-  it('★ 工具行的「看文件」：只认结构化入参，点了打开面板并定位到那一行', () => {
-    const core = treeCore3()
-    expect(core.pathOfInput({ path: '/w/a.ts', line: 12 })).toEqual({ path: '/w/a.ts', line: 12 })
-    expect(core.pathOfInput({ file_path: '/w/b.py' }), '没有行号 ⇒ 0（不假装知道）').toEqual({ path: '/w/b.py', line: 0 })
-    expect(core.pathOfInput({ command: 'cat /etc/passwd' }), '**不从正文猜路径**').toBe(null)
-    expect(core.pathOfInput({ path: '' })).toBe(null)
-    expect(core.pathOfInput(null)).toBe(null)
-    expect(core.pathOfInput({ path: 'x', offset: 3.7 }), '行号取整').toEqual({ path: 'x', line: 3 })
-    expect(core.relToRoot('/w/sub/a.ts', '/w')).toBe('sub/a.ts')
-    expect(core.relToRoot('/w', '/w')).toBe('')
-    expect(core.relToRoot('/elsewhere/a.ts', '/w'), '不在工作区内就原样交给服务端路径门去拒').toBe('/elsewhere/a.ts')
+  it('★ 工具行的「看文件」：按钮接 openPreview 并定位行（纯函数部分已迁到 tree.test.ts）', () => {
     // 接线：按钮 + 打开面板 + 定位行
     expect(UI_JS).toContain("el('button', 'tool-inspect', '看文件')")
     expect(UI_JS, '走 openPreview：按地址开一枚预览标签（同路径已开则聚焦那一枚）').toContain("openPreview(relToRoot(target.path, $('wsgroup').title || ''), { line: target.line })")
@@ -1027,11 +884,7 @@ describe('片②续：队列 dock（对齐 dsh ui-conversation/queue/QueueDock�
 })
 
 describe('片②续：推理行与动作行对齐 dsh（ReasoningRow / .actions）', () => {
-  function usageCore(): { compactTokens: (n: number) => string } {
-    const start = UI_JS.indexOf('/* usage-core:start')
-    const end = UI_JS.indexOf('/* usage-core:end */')
-    return new Function(`${UI_JS.slice(start, end)}\nreturn { compactTokens: compactTokens }`)()
-  }
+  // compactTokens 纯函数判据已迁到 packages/web/test/core/usage.test.ts（直接 import 模块）。
 
   it('★ 推理行 = dsh ReasoningRow：折叠成 24px 一行 + 一行 13px 摘要 + chevron（不再是有边框的盒子）', () => {
     const head = ruleOf('.think-head')
@@ -1064,51 +917,17 @@ describe('片②续：推理行与动作行对齐 dsh（ReasoningRow / .actions�
   })
 
   it('★ 折叠态摘要取**尾部**（dsh .summary[data-follow-end] 同义）+ 结束态换措辞并停扫光', () => {
-    const start = UI_JS.indexOf('/* think-core:start')
-    const end = UI_JS.indexOf('/* think-core:end */')
-    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { shortTail: shortTail }`)() as { shortTail: (t: string, m?: number) => string }
-    expect(core.shortTail('  多   空格\n换行  ')).toBe('多 空格 换行')
-    expect(core.shortTail('一二三四五', 3)).toBe('…三四五')
-    expect(core.shortTail('短', 60)).toBe('短')
-    expect(core.shortTail('', 10)).toBe('')
+    // shortTail 纯函数判据已迁到 packages/web/test/core/think.test.ts（直接 import 模块）。
     expect(UI_JS, '流式时摘要跟着尾部走').toContain('liveThinkSummary.textContent = shortTail(frame.reasoning)')
     expect(UI_JS, '历史块的摘要也取尾部').toContain("head.appendChild(el('span', 'think-summary', shortTail(text)))")
     expect(UI_JS).toContain("if (t) t.textContent = '思考了一会儿'")
     expect(UI_JS).toContain("liveThink.classList.remove('streaming-think')")
   })
 
-  /**
-   * 起点对齐词边界（2026-09-19 用户实测驱动）：按字符数硬切会切在词中间——英文里 `here.` 被切成
-   * `ere.`，那行读起来像**坏字**（"省略了开头"的信号被读成"文字坏了"）。三条边界都要钉住：
-   * 英文退到词首、中文（无空格）照旧按字切、超长词退无可退时也照旧按字切（**不能无限退**）。
-   */
-  it('★ 摘要起点对齐**词边界**（英文退到词首；中文与超长词仍按字切，不无限退）', () => {
-    const start = UI_JS.indexOf('/* think-core:start')
-    const end = UI_JS.indexOf('/* think-core:end */')
-    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { shortTail: shortTail }`)() as { shortTail: (t: string, m?: number) => string }
-    // 硬切会落在 "delta" 中间（`…elta epsilon`）；退到词首 ⇒ 从 delta 起
-    expect(core.shortTail('alpha beta gamma delta epsilon', 12), '退到词首').toBe('…delta epsilon')
-    // 用户现场那句的真实形态：原样喂进去，起点必须是 `here.` 而不是 `ere.`
-    const 现场 =
-      'The user said "说一句话" (say a sentence) and then "1". This is just a simple request to say something. There\'s no task here. I should just respond with a sentence. No tools needed.'
-    const 摘要 = core.shortTail(现场)
-    expect(摘要.startsWith('…here.'), `起点该是词首，实际 ${JSON.stringify(摘要)}`).toBe(true)
-    expect(摘要, '绝不留下被切坏的残词').not.toContain('…ere.')
-    // 中文没空格 ⇒ 照旧按字切（那本来就是中文的正常形态，不是残缺）
-    expect(core.shortTail('一二三四五六七八九十', 4)).toBe('…七八九十')
-    // 超长词（16 字内没有空白）⇒ 也照旧按字切（**不能无限往后退**，否则摘要长度失控）
-    expect(core.shortTail('x'.repeat(40) + ' ' + 'y'.repeat(30), 10)).toBe('…' + 'y'.repeat(10))
-  })
+  // shortTail 词边界纯函数判据已迁到 packages/web/test/core/think.test.ts（直接 import 模块）。
 
   it('★ 动作行：用量（紧凑读法）+ 耗时（不足一秒不写）+ 时间挪到末位（dsh 的 Usage/Ran for/时间 顺序）', () => {
-    const core = usageCore()
-    expect(core.compactTokens(950)).toBe('950')
-    expect(core.compactTokens(18200), 'dsh 写 18.2K').toBe('18.2K')
-    expect(core.compactTokens(1000)).toBe('1K')
-    expect(core.compactTokens(150000)).toBe('150K')
-    expect(core.compactTokens(1500000)).toBe('1.5M')
-    expect(core.compactTokens(0)).toBe('0')
-    expect(core.compactTokens(-5)).toBe('0')
+    // compactTokens 纯函数判据已迁到 packages/web/test/core/usage.test.ts（直接 import 模块）。
     // 2026-09-17 翻面：用量/用时不再写「用量/耗时」的文字，改 dsh 的带图标 pill（数据库/时钟）
     expect(UI_JS, '用量 pill 的标签只有数字 + tok（词在图标里）').toContain("el('span', 'plabel', compactTokens(opts.tokens) + ' tok')")
     expect(UI_JS, "用时 pill 的标签").toContain("el('span', 'plabel', '用时 ' + opts.duration)")
@@ -1334,40 +1153,10 @@ describe('变更条（dsh TextPreview 的 .changed/.action，2026-09-17）', () 
 })
 
 describe('按语言的图标字形（dsh FileTypeIcon + CodeFileIcon 全套，2026-09-17）', () => {
-  function iconsCore(): {
-    artKeys: number; nameKeys: number; extKeys: number; tradExtKeys: number; tradNameKeys: number
-    artValues: string[]; glyphKeys: string[]; folder: string
-  } {
-    const start = UI_JS.indexOf('/* icons-core:start')
-    const end = UI_JS.indexOf('/* icons-core:end */')
-    return new Function(`${UI_JS.slice(start, end)}
-return {
-  artKeys: Object.keys(CODE_ART).length,
-  nameKeys: Object.keys(CODE_NAME).length,
-  extKeys: Object.keys(CODE_EXT).length,
-  tradExtKeys: Object.keys(TRAD_EXT).length,
-  tradNameKeys: Object.keys(TRAD_NAME).length,
-  artValues: Object.values(CODE_ART),
-  glyphKeys: Object.keys(GLYPH.marks),
-  folder: GLYPH.folder,
-}`)()
-  }
+  // 冻结表的纯函数判据（键数 / 三张分类表 / artwork 无脚本事件属性）已迁到
+  // packages/web/test/core/icons.test.ts（直接 import 模块）。
 
-  it('★ 冻结表完整性：CODE_ART 48 键、分类表 28/107/49/3；artwork 不含脚本与事件属性', () => {
-    const core = iconsCore()
-    expect(core.artKeys, '语言 logo（dsh CODE_FILE_TYPES 全集）').toBe(48)
-    expect(core.nameKeys).toBe(28)
-    expect(core.extKeys).toBe(107)
-    expect(core.tradExtKeys).toBe(49)
-    expect(core.tradNameKeys).toBe(3)
-    expect(core.glyphKeys.sort()).toEqual(['code', 'excel', 'html', 'image', 'markdown', 'pdf', 'ppt', 'video', 'word'])
-    expect(core.folder.length, '目录形不是空串').toBeGreaterThan(500)
-    // 喂 DOMParser 的只有这张冻结表：静态标记不许夹脚本/事件属性（dsh 包测同款检查）
-    for (const v of core.artValues) {
-      expect(v).not.toMatch(/<script/i)
-      expect(v).not.toMatch(/\son\w+=/)
-      expect(v).not.toContain('`')
-    }
+  it('★ 接线：冻结表里有 typescript / rust 的键，且两张画不同（结构门）', () => {
     // 抽查：不同语言的画真的不同（不是同一张图重彩色）——键是字典序稳定表
     const ts = /'typescript': '((?:[^'\\]|\\.)*)'/.exec(UI_JS)
     const rs = /'rust': '((?:[^'\\]|\\.)*)'/.exec(UI_JS)
@@ -1496,18 +1285,8 @@ describe('任务面板（dsh TodoPanel，2026-09-17）', () => {
     expect(UI_JS, '工具栏图标（14 盒那套）').toContain("lead.appendChild(uiIcon('checklist'))")
   })
 
-  it('★ 纯函数：进度计数（零项不写、U+2002 分隔）', () => {
-    const start = UI_JS.indexOf('/* todo-core:start')
-    const end = UI_JS.indexOf('/* todo-core:end */')
-    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { todoProgress: todoProgress }`)() as {
-      todoProgress: (t: { status: string }[]) => string
-    }
-    // 三态齐全：三段都用 U+2002 + '·' + U+2002 连（ASCII 空格连写会被 HTML 吃掉——dsh 原文）
-    expect(core.todoProgress([{ status: 'completed' }, { status: 'in_progress' }, { status: 'pending' }])).toBe('1 已完成\u2002·\u20021 进行中\u2002·\u20021 待处理')
-    // 零的一项不写（dsh progressLabel：a non-empty list keeps at least one）
-    expect(core.todoProgress([{ status: 'completed' }, { status: 'completed' }])).toBe('2 已完成')
-    expect(core.todoProgress([{ status: 'pending' }])).toBe('1 待处理')
-    expect(core.todoProgress([])).toBe('')
+  it('★ 接线：页面不感知工具名，工具行标题走 present', () => {
+    // todoProgress 纯函数判据已迁到 packages/web/test/core/todo.test.ts（直接 import 模块）。
     // 工具行的标题**由工具自己声明**（core 的 todoPresentTitle，present 会落日志所以必须是 core 的纯函数）——
     // 页面不认工具名（结构门：工具名单一来源是 names.ts；我第一版硬编码当场被拦）
     expect(UI_JS, '页面对工具名保持无感知').not.toContain("'todo_write'")
@@ -2130,62 +1909,6 @@ describe('右栏 dock：标签条与标签表的规则（dsh ui-dockkit / ui-sid
     expect(UI_JS).toContain('var size = described ? 26 : 22')
   })
 
-  it('★ 标签表规则跑真输入：页类型去重 / 资源按地址 reveal / 引导单独留着不可关 / 关到最后一枚收起', () => {
-    const start = UI_JS.indexOf('/* dock-core:start')
-    const end = UI_JS.indexOf('/* dock-core:end */')
-    expect(start, '标记在').toBeGreaterThan(0)
-    expect(UI_JS.indexOf('/* dock-core:start'), '标记恰好一处').toBe(UI_JS.lastIndexOf('/* dock-core:start'))
-    const src = UI_JS.slice(start, end)
-    const core = new Function(`${src}\nreturn { dockIndexOf: dockIndexOf, dockOpen: dockOpen, dockInsertAt: dockInsertAt, dockCanClose: dockCanClose, dockClose: dockClose, dockNeighbor: dockNeighbor, dockReplace: dockReplace, guideShowsDesc: guideShowsDesc, GUIDE_KIND: GUIDE_KIND }`)() as {
-      dockIndexOf: (t: { kind: string; address: string }[], kind: string, address: string) => number
-      dockOpen: (t: unknown[], tab: unknown) => unknown[]
-      dockInsertAt: (t: unknown[], i: number, tab: unknown) => unknown[]
-      dockCanClose: (t: { id: string; kind: string }[], id: string) => boolean
-      dockClose: (t: { id: string; kind: string }[], id: string, cur: string) => { tabs: { id: string }[]; cur: string; collapse: boolean }
-      dockNeighbor: (t: { id: string }[], id: string, step: number) => string
-      dockReplace: (t: unknown[], id: string, tab: unknown) => unknown[]
-      guideShowsDesc: (n: number) => boolean
-    }
-    const guide = { id: 'g', kind: 'guide', address: '', title: '引导' }
-    const files = { id: 'f', kind: 'files', address: '', title: '工作区文件' }
-    const aTs = { id: 'p1', kind: 'preview', address: 'a.ts', title: 'a.ts' }
-    const bTs = { id: 'p2', kind: 'preview', address: 'b.ts', title: 'b.ts' }
-
-    // ① 页类型去重：同一类型再开一次 = **同一张表**（调用方只会去聚焦它）
-    const one = [files]
-    expect(core.dockOpen(one, { id: 'x', kind: 'files', address: '', title: 'x' })).toBe(one)
-    expect(core.dockIndexOf(one, 'files', '')).toBe(0)
-    // ② 资源按地址 reveal：同路径不开第二份，不同路径才加一枚
-    expect(core.dockOpen([aTs], { id: 'y', kind: 'preview', address: 'a.ts', title: 'a.ts' })).toHaveLength(1)
-    expect(core.dockOpen([aTs], { id: 'y', kind: 'preview', address: 'b.ts', title: 'b.ts' })).toHaveLength(2)
-    // ③ 引导页单独留着时不可关（它是这栏的兜底页）；旁边还有别人时就能关
-    expect(core.dockCanClose([guide], 'g'), '单独留着 ⇒ 关不掉').toBe(false)
-    expect(core.dockCanClose([guide, files], 'g'), '还有别的页 ⇒ 能关').toBe(true)
-    expect(core.dockCanClose([files], 'f'), '不可关的规则只点名引导页').toBe(true)
-    expect(core.dockCanClose([guide], '不存在')).toBe(false)
-    // ④ 关当前标签：焦点落到右邻；没有右邻就左邻；不是当前的那枚被关则焦点不动
-    const three = [files, aTs, bTs]
-    expect(core.dockClose(three, 'p1', 'p1')).toEqual({ tabs: [files, bTs], cur: 'p2', collapse: false })
-    expect(core.dockClose(three, 'p2', 'p2')).toEqual({ tabs: [files, aTs], cur: 'p1', collapse: false })
-    expect(core.dockClose(three, 'f', 'p1'), '关的不是当前那枚').toEqual({ tabs: [aTs, bTs], cur: 'p1', collapse: false })
-    // ⑤ 关到最后一枚 ⇒ 收起（空栏不留：dsh 的 closeTab 同义）
-    expect(core.dockClose([files], 'f', 'f')).toEqual({ tabs: [], cur: '', collapse: true })
-    expect(core.dockClose(three, '不存在', 'p1')).toEqual({ tabs: three, cur: 'p1', collapse: false })
-    // 键盘：到头上绕回另一头
-    expect(core.dockNeighbor(three, 'p2', 1)).toBe('f')
-    expect(core.dockNeighbor(three, 'f', -1)).toBe('p2')
-    // 引导页那道门：新页**占引导那一格**，引导同时走（dsh 的 replaceTab：opens in this tab's place and
-    // closes this tab in the same step）——只插不删会让两枚并存（活体抓到过）
-    expect(core.dockReplace([guide, files], 'g', aTs)).toEqual([aTs, files])
-    expect(core.dockReplace([files, guide], 'g', aTs), '占的是引导那一格（不是表尾）').toEqual([files, aTs])
-    expect(core.dockReplace([files], '不存在', aTs), '没这枚就当普通插入').toEqual([files, aTs])
-    expect(core.dockInsertAt([files, bTs], 0, aTs)).toEqual([aTs, files, bTs])
-    expect(core.dockInsertAt([files], 9, aTs), '越界夹进表尾').toEqual([files, aTs])
-    // 至多四条带描述（dsh MAX_DESCRIBED_ENTRIES = 4）
-    expect(core.guideShowsDesc(1)).toBe(true)
-    expect(core.guideShowsDesc(4)).toBe(true)
-    expect(core.guideShowsDesc(5)).toBe(false)
-  })
 
   it('★ 接线：三类页模板 + 注册表驱动 + 引导是「门」（占它的位置开）+ ＋ 菜单与全屏', () => {
     // 页模板：一类一份（页是克隆出来的，页内一律 class ⇒ 不会撞 id）
@@ -2213,15 +1936,7 @@ describe('右栏 dock：标签条与标签表的规则（dsh ui-dockkit / ui-sid
     )
     expect(UI_JS).toContain("$('dock-add').onclick = function (e) { e.stopPropagation(); openDockMenu() }")
     expect(UI_JS, '＋ 菜单是类型表').toContain('function renderDockMenu()')
-    // ＋ 菜单落点：视口坐标 + 右缘夹取（纯函数，真输入）
-    const mStart = UI_JS.indexOf('/* dock-menu-core:start')
-    const mEnd = UI_JS.indexOf('/* dock-menu-core:end */')
-    const mCore = new Function(`${UI_JS.slice(mStart, mEnd)}\nreturn { dockMenuPos: dockMenuPos }`)() as {
-      dockMenuPos: (r: { left: number; bottom: number }, w: number, vw: number) => { left: number; top: number }
-    }
-    expect(mCore.dockMenuPos({ left: 100, bottom: 30 }, 180, 1600)).toEqual({ left: 100, top: 36 })
-    expect(mCore.dockMenuPos({ left: 1500, bottom: 30 }, 180, 1600), '右边越界就贴右缘').toEqual({ left: 1412, top: 36 })
-    expect(mCore.dockMenuPos({ left: -20, bottom: 30 }, 180, 1600), '左越界贴 0').toEqual({ left: 0, top: 36 })
+    // dockMenuPos 纯函数判据已迁到 packages/web/test/core/dock-menu.test.ts（直接 import 模块）。
     expect(ruleOf('.dockmenu'), '菜单是 fixed（坐标就是视口坐标）').toContain('position:fixed')
     // 键盘：标签之间走 + 关（不能只有鼠标一条路）
     expect(UI_JS).toContain("focusDockTab(dockNeighbor(dockTabs, tab.id, e.key === 'ArrowRight' ? 1 : -1))")
@@ -2310,24 +2025,6 @@ describe('终端面板：终端面的 token 与两条呈现规则', () => {
     expect(ruleOf('.tline:focus')).toContain('border-color:var(--daluo-alias-label-tertiary)')
   })
 
-  it('★ 两条呈现规则跑真输入：钉底判定 / 页面侧上限', () => {
-    const start = UI_JS.indexOf('/* term-core:start')
-    const end = UI_JS.indexOf('/* term-core:end */')
-    expect(start, '标记在').toBeGreaterThan(0)
-    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { termPinned: termPinned, termTrimLength: termTrimLength, TERM_PAGE_MAX_CHARS: TERM_PAGE_MAX_CHARS }`)() as {
-      termPinned: (top: number, client: number, scroll: number) => boolean
-      termTrimLength: (text: string, max: number) => number
-      TERM_PAGE_MAX_CHARS: number
-    }
-    // 钉底：差 8px 内算「在底部」（用户往上翻了就别抢他的滚动位置）
-    expect(core.termPinned(700, 100, 800)).toBe(true)
-    expect(core.termPinned(693, 100, 800), '差 7px：还算在底部').toBe(true)
-    expect(core.termPinned(600, 100, 800), '往上翻了 100px：不抢').toBe(false)
-    // 页面侧上限：超了从头丢，没超就是 0
-    expect(core.termTrimLength('abc', 10)).toBe(0)
-    expect(core.termTrimLength('abcdef', 4)).toBe(2)
-    expect(core.TERM_PAGE_MAX_CHARS, '上限是两三百 KB 量级（服务端的回滚才是真相）').toBeGreaterThan(64 * 1024)
-  })
 
   it('★ 接线：注册表里多一条就把门、＋ 菜单、页模板全都接上了', () => {
     expect(UI_JS, '终端是不认地址的页类型 + 带描述 ⇒ 引导页自动多一道门').toContain(
@@ -2380,31 +2077,6 @@ describe('终端面板：终端面的 token 与两条呈现规则', () => {
  * `packages/server/test/git.test.ts` 里验；这里验**呈现侧**：两条纯函数规则、注册表接线、配色 token。
  */
 describe('变更面板与改动页（spec/web-git.md）', () => {
-  it('★ 变更行的语义档与 diff 行的角色（纯函数跑真输入）', () => {
-    const start = UI_JS.indexOf('/* git-core:start')
-    const end = UI_JS.indexOf('/* git-core:end */')
-    expect(start, '标记在').toBeGreaterThan(0)
-    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { gitRowState: gitRowState, diffLineRole: diffLineRole }`)() as {
-      gitRowState: (f: { path: string; index: string; worktree: string }) => string
-      diffLineRole: (line: string) => string
-    }
-    expect(core.gitRowState({ path: 'a', index: ' ', worktree: 'M' })).toBe('changed')
-    expect(core.gitRowState({ path: 'a', index: 'A', worktree: ' ' })).toBe('added')
-    expect(core.gitRowState({ path: 'a', index: '?', worktree: '?' })).toBe('added')
-    expect(core.gitRowState({ path: 'a', index: ' ', worktree: 'D' })).toBe('removed')
-    expect(core.gitRowState({ path: 'a', index: 'U', worktree: 'U' }), '冲突单独一档（红）').toBe('conflict')
-    expect(core.gitRowState({ path: 'a', index: 'U', worktree: 'M' }), '一侧 U 就算冲突').toBe('conflict')
-    // diff 行：真 diff 的行都用得上
-    expect(core.diffLineRole('+added')).toBe('add')
-    expect(core.diffLineRole('-gone')).toBe('del')
-    expect(core.diffLineRole('@@ -1 +1,2 @@')).toBe('hunk')
-    expect(core.diffLineRole('diff --git a/a.txt b/a.txt')).toBe('meta')
-    expect(core.diffLineRole('index 7898192..422c2b7 100644')).toBe('meta')
-    expect(core.diffLineRole('--- a/a.txt')).toBe('meta')
-    expect(core.diffLineRole('+++ b/a.txt')).toBe('meta')
-    expect(core.diffLineRole('new file mode 100644')).toBe('meta')
-    expect(core.diffLineRole(' context')).toBe('context')
-  })
 
   it('★ 接线：注册表两条（变更/改动）+ 端点 + 分支芯片不画假面', () => {
     expect(UI_JS).toContain("{ kind: 'git', kindTitle: '变更', desc: '看这个工作区的 git 变更', page: true, make: makeGitPage }")
@@ -2449,25 +2121,6 @@ describe('变更面板与改动页（spec/web-git.md）', () => {
  * 宿主面（注册表/端点）在 `packages/server/test/tasks.test.ts` 里验；这里验呈现侧两条纯函数与接线。
  */
 describe('后台任务浮层（spec/web-jobs.md）', () => {
-  it('★ 状态词与用时（纯函数跑真输入）：认不出的状态也给词、坏时间不画 NaN', () => {
-    const start = UI_JS.indexOf('/* jobs-core:start')
-    const end = UI_JS.indexOf('/* jobs-core:end */')
-    expect(start, '标记在').toBeGreaterThan(0)
-    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { taskStatusLabel: taskStatusLabel, taskElapsed: taskElapsed }`)() as {
-      taskStatusLabel: (s: string) => string
-      taskElapsed: (t: string, now: number) => string
-    }
-    expect(core.taskStatusLabel('running')).toBe('运行中')
-    expect(core.taskStatusLabel('completed')).toBe('已完成')
-    expect(core.taskStatusLabel('stopped')).toBe('已停止')
-    expect(core.taskStatusLabel('error')).toBe('失败')
-    expect(core.taskStatusLabel('什么鬼'), '认不出的状态也要给词（行不许空白）').toBe('未知')
-    const now = Date.parse('2026-09-18T10:00:30.000Z')
-    expect(core.taskElapsed('2026-09-18T10:00:00.000Z', now)).toBe('30s')
-    expect(core.taskElapsed('2026-09-18T09:50:00.000Z', now), '10 分 30 秒 ⇒ 四舍五入到 11m（分钟档）').toBe('11m')
-    expect(core.taskElapsed('2026-09-18T07:00:00.000Z', now)).toBe('3h')
-    expect(core.taskElapsed('不是时间', now), '坏时间给空串而不是 NaN').toBe('')
-  })
 
   it('★ 接线：没有任务按钮不出现；点行展开输出尾巴；运行中给停止', () => {
     expect(UI_JS, '从端点拿').toContain("fetch('/tasks')")
@@ -2501,24 +2154,6 @@ describe('后台任务浮层（spec/web-jobs.md）', () => {
  * 的「图标 + 标签」芯片标题、`ui-dockkit` 的 TabTitle 裁剪容差。
  */
 describe('与 dsh 并排的样式差（时间读法 / 芯片字形）', () => {
-  it('★ 相对时间是中文阶梯：刚刚 / N分钟 / N小时 / N天 / N个月 / N年（改前是 4h / 1d）', () => {
-    const start = UI_JS.indexOf('/* age-core:start')
-    const end = UI_JS.indexOf('/* age-core:end */')
-    expect(start, '标记在').toBeGreaterThan(0)
-    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { age: age }`)() as { age: (ms: number) => string }
-    const now = Date.now()
-    const ago = (ms: number): string => core.age(now - ms)
-    expect(ago(30_000), '不到一分半：刚刚').toBe('刚刚')
-    expect(ago(8 * 60_000)).toBe('8分钟')
-    expect(ago(5 * 3600_000)).toBe('5小时')
-    expect(ago(2 * 86400_000)).toBe('2天')
-    expect(ago(70 * 86400_000)).toBe('2个月')
-    expect(ago(400 * 86400_000)).toBe('1年')
-    // 反面：不许再出现拉丁短单位（那正是「并排看不像」的地方）
-    for (const v of ['8分钟', '5小时', '2天', '2个月', '1年']) {
-      expect(v, '中文档位里不许混进 h/d/mo').not.toMatch(/[hd]|mo/)
-    }
-  })
 
   it('★ 芯片标题带类型字形；每个类型各自的图（不是一律文件夹）', () => {
     expect(UI_JS).toContain('var glyph = dockKindGlyph(tab.kind, 16)')
@@ -2585,36 +2220,6 @@ describe('真终端：ANSI 上色 / 活行 / 光标（用户口径「要这种�
  * 这里验「一个键 → 该写什么字节」这条纯函数与接线。
  */
 describe('真 PTY：按键转发（一个键 → 一个/一串字节）', () => {
-  it('★ 按键 → 字节：可见字符/回车/退格/方向键/Tab/Ctrl 字母（纯函数跑真按键形状）', () => {
-    const start = UI_JS.indexOf('/* keys-core:start')
-    const end = UI_JS.indexOf('/* keys-core:end */')
-    expect(start, '标记在').toBeGreaterThan(0)
-    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { keyBytes: keyBytes }`)() as { keyBytes: (e: unknown) => string | null }
-    const k = (key: string, mods: Record<string, boolean> = {}): string | null =>
-      core.keyBytes({ key, ctrlKey: false, metaKey: false, altKey: false, ...mods })
-    expect(k('a')).toBe('a')
-    expect(k('中'), '可见字符照原样（CJK 由 IME 那层给）').toBe('中')
-    // 期望值写**真字符**：UI_JS 里那条 `return '\\r'` 在模板里被煮成真 CR，JS 解出来就是 CR 本身
-    // ——这正是终端行规程要的（`\r` 的转义写法只是为了读起来清楚）。
-    expect(k('Enter'), '回车是 CR（终端行规程只认 CR）').toBe('\r')
-    expect(k('Backspace')).toBe('\x7f')
-    expect(k('Tab')).toBe('\t')
-    expect(k('Escape')).toBe('\x1b')
-    expect(k('ArrowUp')).toBe('\x1b[A')
-    expect(k('ArrowLeft')).toBe('\x1b[D')
-    expect(k('Delete')).toBe('\x1b[3~')
-    expect(k('c', { ctrlKey: true }), 'Ctrl-C = ETX（行规程翻成前台作业的 SIGINT——vim 也靠它）').toBe('\x03')
-    expect(k('a', { ctrlKey: true }), 'Ctrl-A 行首').toBe('\x01')
-    expect(k('e', { ctrlKey: true })).toBe('\x05')
-    expect(k('u', { ctrlKey: true })).toBe('\x15')
-    expect(k('l', { ctrlKey: true }), 'Ctrl-L 清屏').toBe('\x0c')
-    expect(k('ArrowUp', { altKey: true }), 'Alt-<键> = ESC 前缀（Alt-↑ 是 ESC ESC [ A，不是 ESC [ A）').toBe('\x1b\x1b[A')
-    expect(k('a', { altKey: true }), 'Alt-字母同理').toBe('\x1ba')
-    // **不接管**的：浏览器/系统快捷键（否则会把复制粘贴、切换标签页吃掉）
-    expect(k('c', { metaKey: true }), 'Cmd-C 交给浏览器').toBeNull()
-    expect(k('Control')).toBeNull()
-    expect(k('F5')).toBeNull()
-  })
 
   it('★ 接线：PTY 档走按键转发（页面不再自己画那一行）；管道档保留整行 + 页面历史', () => {
     expect(UI_JS, 'pty 标记来自服务端').toContain('made.pty = res.j.pty === true')
@@ -2650,36 +2255,6 @@ describe('真 PTY：按键转发（一个键 → 一个/一串字节）', () => 
  * **鼠标上报**（SGR 编码；应用没开就交给浏览器做选区/滚动）。
  */
 describe('终端输入面：模式决定编码（DECCKM / 括号粘贴 / 鼠标上报）', () => {
-  it('★ 方向键按 DECCKM 换方言；paste 按 ?2004 包起来；鼠标按档位发（纯函数跑真输入）', () => {
-    const start = UI_JS.indexOf('/* keys-core:start')
-    const end = UI_JS.indexOf('/* keys-core:end */')
-    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { keyBytes: keyBytes, mouseReport: mouseReport, pasteBytes: pasteBytes, cursorKeyBytes: cursorKeyBytes }`)() as {
-      keyBytes: (e: unknown) => string | null
-      mouseReport: (i: unknown) => string | null
-      pasteBytes: (t: string, b: boolean) => string
-      cursorKeyBytes: (k: string, app: boolean) => string | null
-    }
-    // ① DECCKM：同一颗方向键两种方言（vim/htop 认 ESC O A）
-    expect(core.keyBytes({ key: 'ArrowUp', ctrlKey: false, metaKey: false, altKey: false })).toBe('\u001b[A')
-    expect(core.keyBytes({ key: 'ArrowUp', ctrlKey: false, metaKey: false, altKey: false, applicationCursorKeys: true })).toBe('\u001bOA')
-    expect(core.keyBytes({ key: 'End', ctrlKey: false, metaKey: false, altKey: false, applicationCursorKeys: true })).toBe('\u001bOF')
-    expect(core.keyBytes({ key: 'a', ctrlKey: false, metaKey: false, altKey: false, applicationCursorKeys: true }), '普通字符不受模式影响').toBe('a')
-    // ② 括号粘贴
-    expect(core.pasteBytes('a\nb', false)).toBe('a\nb')
-    expect(core.pasteBytes('a\nb', true)).toBe('\u001b[200~a\nb\u001b[201~')
-    // ③ 鼠标：坐标从 1 开始；按下 M、松开 m；滚轮 64/65；形态随档位收窄
-    expect(core.mouseReport({ mode: 'vt200', kind: 'down', button: 0, col: 3, row: 4 })).toBe('\u001b[<0;3;4M')
-    expect(core.mouseReport({ mode: 'vt200', kind: 'up', button: 2, col: 3, row: 4 })).toBe('\u001b[<2;3;4m')
-    expect(core.mouseReport({ mode: 'vt200', kind: 'wheelUp', button: 0, col: 1, row: 1 })).toBe('\u001b[<64;1;1M')
-    expect(core.mouseReport({ mode: 'vt200', kind: 'wheelDown', button: 0, col: 1, row: 1 })).toBe('\u001b[<65;1;1M')
-    expect(core.mouseReport({ mode: 'vt200', kind: 'down', button: 0, col: 1, row: 1, shift: true, ctrl: true }), '修饰位：shift 4 / alt 8 / ctrl 16').toBe('\u001b[<20;1;1M')
-    expect(core.mouseReport({ mode: 'vt200', kind: 'move', button: 0, col: 1, row: 1, pressed: true }), 'vt200 不发移动').toBeNull()
-    expect(core.mouseReport({ mode: 'drag', kind: 'move', button: 0, col: 2, row: 2, pressed: true }), 'drag 按下时才发移动（+32）').toBe('\u001b[<32;2;2M')
-    expect(core.mouseReport({ mode: 'drag', kind: 'move', button: 0, col: 2, row: 2, pressed: false })).toBeNull()
-    expect(core.mouseReport({ mode: 'any', kind: 'move', button: 0, col: 2, row: 2, pressed: false }), 'any 连没按也发（没按着 = 3，不是 0）').toBe('\u001b[<35;2;2M')
-    expect(core.mouseReport({ mode: 'x10', kind: 'up', button: 0, col: 1, row: 1 }), 'x10 只按下').toBeNull()
-    expect(core.mouseReport({ mode: 'none', kind: 'down', button: 0, col: 1, row: 1 }), '**没开就交给浏览器**（选区/滚动）').toBeNull()
-  })
 
   it('★ 接线：模式来自屏幕快照；鼠标只在开上报时发；粘贴读括号粘贴档', () => {
     expect(UI_JS, '模式跟格子一起给（一次轮询拿全）').toContain('made.modes = view.modes || null')
@@ -2693,17 +2268,7 @@ describe('终端输入面：模式决定编码（DECCKM / 括号粘贴 / 鼠标�
   it('★ 输入法：组合中的键一个字节都不发；**提交的文本走 compositionend 转发**（中文那条路）', () => {
     // 中文用户打「你好」时 keydown 是 Process/229（组合中）⇒ 转发出去会变成拼音字母；
     // 而提交后的文本只从 compositionend 出来 ⇒ **不听它就一个字都进不去**（此前终端正是这样）。
-    const start = UI_JS.indexOf('/* ime-core:start')
-    const end = UI_JS.indexOf('/* ime-core:end */')
-    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { isComposingKey: isComposingKey }`)() as {
-      isComposingKey: (e: unknown, until: number, now: number) => boolean
-    }
-    const 组合中 = { isComposing: true, keyCode: 229, key: 'Process' }
-    expect(core.isComposingKey(组合中, 0, 1000), '现代引擎：isComposing').toBe(true)
-    expect(core.isComposingKey({ isComposing: false, keyCode: 229, key: 'Enter' }, 0, 1000), '老引擎：229').toBe(true)
-    expect(core.isComposingKey({ isComposing: false, keyCode: 13, key: 'Enter' }, 1010, 1005), 'Safari：收尾窗口内也算组合').toBe(true)
-    expect(core.isComposingKey({ isComposing: false, keyCode: 13, key: 'Enter' }, 1010, 1020), '出了窗口就放行').toBe(false)
-    expect(core.isComposingKey({ isComposing: false, keyCode: 65, key: 'a' }, 0, 1000), '普通字母不算组合').toBe(false)
+    // isComposingKey 纯函数判据已迁到 packages/web/test/core/ime.test.ts（直接 import 模块）。
     // 接线：终端按键先过守卫；compositionend 把提交文本转发过去
     expect(UI_JS, '终端按键先问输入法').toContain('if (isComposingKey(e, made.composingUntil, Date.now())) return')
     expect(UI_JS, 'composer 与终端**共用同一份**判据（不各写一份）').toContain('function isComposingKey(e, composingUntil, now)')
@@ -2749,7 +2314,7 @@ describe('终端输入面：模式决定编码（DECCKM / 括号粘贴 / 鼠标�
  * 字段名一旦对不上（改回 `planMode`、或上游把 `active` 改名），这里立刻红。
  */
 describe('会话头：计划模式指示（真状态，不是 dsh 那枚预设名芯片）', () => {
-  it('★ 判据 13：用 core 的 SessionEvent 真事件回放——开着亮、关掉灭、last-wins、无关事件不动', () => {
+  it('变异对照：把字段读回 planMode ⇒ 真事件也点不亮（这正是修复前 139 条判据全绿的状态）', () => {
     const start = UI_JS.indexOf('/* plan-chip-core:start')
     expect(UI_JS.indexOf('/* plan-chip-core:start'), '标记必须恰好一处').toBe(UI_JS.lastIndexOf('/* plan-chip-core:start'))
     const end = UI_JS.indexOf('/* plan-chip-core:end */')
@@ -2757,23 +2322,9 @@ describe('会话头：计划模式指示（真状态，不是 dsh 那枚预设�
     const src = UI_JS.slice(start, end)
     expect(src.length, '切出来的必须是真源码（不是空串）').toBeGreaterThan(200)
     const load = (code: string) => new Function(`${code}\nreturn planChipNext`)() as (prev: boolean, ev: unknown) => boolean
-    const next = load(src)
-
-    // 事件从 **core 的契约**造（不是手写对象）：`active` 一旦改名，这里构造就失败 ⇒ 红
-    const evOf = (o: Record<string, unknown>) => SessionEvent.parse({
-      sessionId: 's1', seq: 1, ts: '2026-09-18T00:00:00.000Z', type: 'plan/mode', ...o,
-    })
-    const on = evOf({ active: true })
-    const off = evOf({ active: false })
-    expect((on as { active?: unknown }).active, '自检：真解析出的字段就叫 active').toBe(true)
-
-    expect(next(false, on), '进计划模式 ⇒ 亮').toBe(true)
-    expect(next(true, off), '交出计划（退出）⇒ 灭').toBe(false)
-    expect(next(true, { type: 'todo/update', todos: [] }), '无关事件不改显示态（last-wins，只有 plan/mode 说了算）').toBe(true)
-    expect(next(false, undefined), '没有事件时不亮').toBe(false)
-    // **阳性对照**：这条断言必须能红——真事件开着时若结果还是 false，说明在读别的字段
-    expect(next(false, on)).not.toBe(false)
-
+    // 回放纯函数判据已迁到 packages/web/test/core/plan-chip.test.ts（直接 import 模块）。
+    // 变异对照仍留在这里：它要改的是**发出去的源码**（page.js 区段），不是模块源码——改模块那是另一回事。
+    const on = SessionEvent.parse({ sessionId: 's1', seq: 1, ts: '2026-09-18T00:00:00.000Z', type: 'plan/mode', active: true })
     // 变异对照：把字段读回今天踩过的那个错名字 ⇒ 必须红（证明这段判据真的看得见字段名）
     const mutated = src.replace('ev.active === true', 'ev.planMode === true')
     expect(mutated, '变异锚点必须命中（锚点会随重构静默失配）').not.toBe(src)

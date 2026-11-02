@@ -63,6 +63,23 @@ function main(): void {
     const 缺的 = 资源.filter((a) => !files.includes(a))
     if (缺的.length > 0) throw new Error(`tarball 缺页面资源（serve 的页面会起不来）：\n  ${缺的.join('\n  ')}`)
 
+    // ④b **前端产物**（`spec/web-frontend.md` 决策 1/5）：`/app` 在分发形态按 `<run.js 同目录>/ui-web/`
+    // 找 `index.html` 与带 hash 的 `assets/*.js`（`packages/server/src/web.ts` 的打包态分档）。
+    // 漏拷的症状同样是「构建绿、装出来 `/app` 500」——所以和 page.css/js 一样在这里钉住。
+    const uiWebIndex = 'package/dist/ui-web/index.html'
+    if (!files.includes(uiWebIndex)) {
+      throw new Error('tarball 缺前端外壳（dist/ui-web/index.html：分发形态的 `GET /app` 会 500）')
+    }
+    const uiWebJs = files.filter((f) => /^package\/dist\/ui-web\/assets\/[^/]+\.js$/.test(f))
+    if (uiWebJs.length === 0) {
+      throw new Error('tarball 缺前端 bundle（dist/ui-web/assets/*.js：Vite 带 hash 的产物没进包）')
+    }
+    // 外壳必须引用 `/app/assets/`：base 写错时 tarball 里文件齐全、页面却白屏（URL 与服务端路由对不上）。
+    const uiWebIndexHtml = tarIn(['-xOzf', tarball, uiWebIndex])
+    if (!uiWebIndexHtml.includes('/app/assets/')) {
+      throw new Error('dist/ui-web/index.html 没有引用 /app/assets/（vite base 写错了？分发形态的页面会白屏）')
+    }
+
     // ⑤ 仓库外一次性 consumer：用 file: 指向本地 tarball（其余依赖走 registry）
     mkdirSync(join(consumerDir, 'node_modules'), { recursive: true })
     writeFileSync(

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 
-import { normalizeUiScale, UI_SCALE_STEPS } from '@daluo/core'
 import { uiHtml, UI_JS } from '../src/ui.ts'
 
 /**
@@ -32,67 +31,7 @@ function ruleOf(selector: string): string {
   return css.slice(at + selector.length + 2, css.indexOf('}', at))
 }
 
-/** 纯函数区段（判据拿这段源码跑真输入——与 dock/order 那几段同一个办法）。 */
-function scaleCore(): {
-  resolveUiScale: (pref: unknown, winW: number, winH: number) => number
-  normalizeUiScale: (v: unknown) => 'auto' | number
-} {
-  const start = UI_JS.indexOf('/* ui-scale-core:start')
-  const end = UI_JS.indexOf('/* ui-scale-core:end */')
-  expect(start, '标记恰好一处').toBe(UI_JS.lastIndexOf('/* ui-scale-core:start'))
-  expect(end).toBeGreaterThan(start)
-  return new Function(
-    `${UI_JS.slice(start, end)}\nreturn { resolveUiScale: resolveUiScale, normalizeUiScale: normalizeUiScale }`,
-  )() as never
-}
-
-describe('界面缩放：档位解算（纯函数，真输入）', () => {
-  it('★ 设计参照视口上**必须是 1**（1280×800 的行为与改前逐字一致，既有 dsh 比对结论不受影响）', () => {
-    const { resolveUiScale } = scaleCore()
-    expect(resolveUiScale('auto', 1280, 800), '参照视口').toBe(1)
-    expect(resolveUiScale('auto', 1024, 768), '比参照小：不缩（缩了反而更看不清）').toBe(1)
-    expect(resolveUiScale('auto', 1440, 900), '只大一点：保守档不介入').toBe(1)
-  })
-
-  it('★ 用户那台机器（2560×1271）⇒ 1.5：宽高比取**更小**的那个，且只落保守档位', () => {
-    const { resolveUiScale } = scaleCore()
-    // min(2560/1280, 1271/800) = min(2.00, 1.589) = 1.589 ⇒ 1.5
-    expect(resolveUiScale('auto', 2560, 1271)).toBe(1.5)
-    // 只看宽的话这种「又宽又扁」的窗口会被放大到装不下（竖向溢出）——高度比把它按住
-    expect(resolveUiScale('auto', 2560, 800), '宽够高不够 ⇒ 不放大').toBe(1)
-    expect(resolveUiScale('auto', 3840, 2160), '4K：min(3, 2.7) ⇒ 2').toBe(2)
-    expect(resolveUiScale('auto', 1920, 1080), '1080p 笔电：min(1.5, 1.35) ⇒ 1（自动档不猜中间值）').toBe(1)
-    expect(resolveUiScale('auto', 2560, 1600), '1440p 竖着多一点：min(2, 2) ⇒ 2').toBe(2)
-  })
-
-  it('★ 手动档优先于自动，坏值一律回 auto（手改坏一个 99 不该把页面放大 99 倍）', () => {
-    const { resolveUiScale, normalizeUiScale } = scaleCore()
-    expect(resolveUiScale(1.25, 2560, 1271), '钉死 125%：窗口再大也听用户的').toBe(1.25)
-    expect(resolveUiScale(2, 1280, 800), '钉死 200%：小窗口也听').toBe(2)
-    expect(resolveUiScale('1.5', 1280, 800), '字符串数字（settings.json 手写的）也认').toBe(1.5)
-    expect(resolveUiScale('乱写', 2560, 1271), '坏值 → auto 的解').toBe(1.5)
-    expect(resolveUiScale(99, 2560, 1271), '档位外 → auto 的解').toBe(1.5)
-    expect(resolveUiScale(0.5, 2560, 1271), '小于 1 的档不接受（0.5 是缩小，不是本能力）').toBe(1.5)
-    expect(resolveUiScale(NaN, 1280, 800)).toBe(1)
-    expect(normalizeUiScale('auto')).toBe('auto')
-    expect(normalizeUiScale(1.5)).toBe(1.5)
-    expect(normalizeUiScale('1.25')).toBe(1.25)
-    expect(normalizeUiScale(99)).toBe('auto')
-    expect(normalizeUiScale('')).toBe('auto')
-  })
-
-  it('★ core 的档位表与页面侧的解算**同一组值**（两边各写一份必然漂移）', () => {
-    // 服务端归一化用的 UI_SCALE_STEPS 与页面 normalizeUiScale 认的档必须一致——
-    // 否则会出现「服务端存进去了、页面当坏值丢掉」（或反过来）
-    expect(UI_SCALE_STEPS).toEqual([1, 1.25, 1.5, 2])
-    for (const step of UI_SCALE_STEPS) {
-      expect(normalizeUiScale(step), `服务端认 ${step}`).toBe(step)
-      expect(scaleCore().normalizeUiScale(step), `页面也认 ${step}`).toBe(step)
-    }
-    expect(normalizeUiScale(3), '两边都不认 3').toBe('auto')
-    expect(scaleCore().normalizeUiScale(3)).toBe('auto')
-  })
-})
+// 纯函数判据（档位解算）已迁到直接 import 模块单测：packages/web/test/core/ui-scale.test.ts。
 
 /** 取**缩放的**那个 :root 块（页里有两块 :root：先过渡层别名、再缩放三件套，取第一块会取错）。 */
 function scaleRootBlock(): string {

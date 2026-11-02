@@ -257,9 +257,10 @@ describe('接缝：产品 verifier 认出来的身份驱动四档与 roles（R5 
       const r = await fetch(`${h.base}/provider`)
       expect(r.status).toBe(200)
       expect(await r.text(), '产品那条接管了 `/provider`').toBe('产品自己的 /provider')
-      // 自审视图：能看到全部（内建 69 + 注入 4），且注入那条确实排在前面
-      // 69 = 68（R10/R25/S-02/G7-20/G2-40 之后）+ **G2-44 的 `POST /command/stop`**；与 routes.test.ts 同源
-      expect(h.routes.length, '内建 71（69 + spec/plugin-page.md 的 /plugin-assets、/plugin-data 两条）+ 注入 4').toBe(75)
+      // 自审视图：能看到全部（内建 73 + 注入 4），且注入那条确实排在前面
+      // 73 = 71（69 + spec/plugin-page.md 的 /plugin-assets、/plugin-data 两条）
+      // + **spec/web-frontend.md 共存期的 `/app` 与 `/assets/:file`**；与 routes.test.ts 同源
+      expect(h.routes.length, '内建 73（69 + 插件页面接缝 2 + Vite 前端共存 2）+ 注入 4').toBe(77)
       const 位次 = h.routes.findIndex((x) => x.path === '/provider' && x.run.toString().includes('产品自己的'))
       const 内建位次 = h.routes.findIndex((x) => x.path === '/provider' && !x.run.toString().includes('产品自己的'))
       expect(位次, '注入那条在前').toBeLessThan(内建位次)
