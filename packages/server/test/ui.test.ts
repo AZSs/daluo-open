@@ -9,7 +9,6 @@ import { LlmClient } from '@daluo/core'
 import { createDaluoServer } from '../src/server.ts'
 import { UI_JS, uiHtml } from '../src/ui.ts'
 import { BRAND_FAVICON_DARK, BRAND_FAVICON_LIGHT, BRAND_MARK_BOX, BRAND_MARK_PATH } from '../src/brand.ts'
-import * as coreExports from '@daluo/core/internal'
 import { configFilePath, saveUserConfig } from '@daluo/core/internal'
 
 /**
@@ -352,15 +351,7 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       expect(html, '搜索结果容器在文件页模板里（与树同一个盒位）').toMatch(/id="tpl-files"[\s\S]*?class="fsearch"/)
       expect(js).toContain('ctx.tree.hidden = true')
       expect(js).toContain('ctx.tree.hidden = false')
-      // 行渲染是纯函数（search-core 区段，判据拿这段源码跑真输入）
-      const start = js.indexOf('/* search-core:start')
-      const end = js.indexOf('/* search-core:end */')
-      expect(start, '标记在').toBeGreaterThan(0)
-      const core = new Function(`${js.slice(start, end)}\nreturn { searchRowOf: searchRowOf }`)() as {
-        searchRowOf: (c: { path: string; kind: string }) => { name: string; dir: string; isDir: boolean; drill: string }
-      }
-      expect(core.searchRowOf({ path: 'packages/deep/a.ts', kind: 'file' })).toEqual({ name: 'a.ts', dir: 'packages/deep/', isDir: false, drill: '' })
-      expect(core.searchRowOf({ path: 'src', kind: 'directory' })).toEqual({ name: 'src', dir: '', isDir: true, drill: 'src/' })
+      // searchRowOf 纯函数判据已迁到 packages/web/test/core/search.test.ts（直接 import 模块）。
       // 点文件 → openPreview（按地址开预览标签那条真路）；点目录 → 下钻（query 变成目录前缀）
       expect(js).toContain('openPreview(c.path)')
       expect(js, '搜索结果的目录行带下钻词').toContain("drill: isDir ? candidate.path + '/' : ''")
@@ -494,19 +485,9 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     const src = UI_JS.slice(start, end)
     expect(src.length, '切出来的必须是真源码（不是空串）').toBeGreaterThan(300)
     const load = (code: string) => new Function(`${code}\nreturn enterAction`)() as (e: Record<string, unknown>, until: number, now: number) => string
-    const enter = load(src)
     const ev = (o: Record<string, unknown> = {}) => ({ key: 'Enter', ...o })
-    // 三重判据各挡一类引擎：现代引擎、老引擎（无 isComposing 时发 keyCode 229）、Safari（收尾 keydown 在 compositionend 之后）
-    expect(enter(ev({ isComposing: true }), 0, 1000)).toBe('ime')
-    expect(enter(ev({ keyCode: 229 }), 0, 1000)).toBe('ime')
-    expect(enter(ev(), 1010, 1005), 'compositionend（时刻 1000）之后 10ms 窗口内仍属输入法').toBe('ime')
-    // 其余姿态：Shift+Enter 换行、非回车键、按住回车
-    expect(enter(ev({ shiftKey: true }), 0, 1000)).toBe('pass')
-    expect(enter({ key: 'a' }, 0, 1000)).toBe('pass')
-    expect(enter(ev({ repeat: true }), 0, 1000)).toBe('ignore')
-    // **阳性对照**：这条断言必须能红——普通回车（不组合、不在窗口内、没按住）**要**发出去
-    expect(enter(ev(), 0, 1000)).toBe('send')
-    expect(enter(ev(), 1000, 1000), '窗口边界：等于不加（不漏不误）').toBe('send')
+    // enterAction 纯函数判据已迁到 packages/web/test/core/ime.test.ts（直接 import 模块）；
+    // 下面是变异对照（改的是**发出去的源码**，不是模块源码）。
     // 变异对照：把三重判据那行**改成恒假** ⇒ 组合中的回车必须变成 send（证明上面三条不是恒真）。
     // 锚点跟着实现走：2026-09-18 把这条规则抽成 `isComposingKey`（composer 与终端共用一份），
     // 旧锚点当场失配 ⇒ 判据自己报了「变异没真的改到源码」（这正是那条断言存在的意义）。
@@ -535,27 +516,8 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(src.length, '切出来的必须是真源码').toBeGreaterThan(400)
     type Core = { stampOf: (iso: string, now: Date) => string; messageText: (ev: Record<string, unknown>) => string }
     const load = (code: string) => new Function(`${code}\nreturn { stampOf: stampOf, messageText: messageText }`)() as Core
-    const core = load(src)
-    const now = new Date(2026, 8, 16, 15, 30, 0) // 本地时间固定，避免判据随运行时刻漂
-    const at = (y: number, m: number, d: number, h: number, min: number) => new Date(y, m - 1, d, h, min).toISOString()
-    expect(core.stampOf(at(2026, 9, 16, 9, 5), now)).toBe('09:05') // 今天：只有时分
-    expect(core.stampOf(at(2026, 8, 3, 8, 7), now)).toBe('8/3 08:07') // 今年：月/日 + 时分
-    expect(core.stampOf(at(2025, 12, 31, 23, 59), now)).toBe('2025/12/31') // 跨年才带年份
-    expect(core.stampOf('不是时间', now)).toBe('') // 坏时间戳不炸、留空
-    // 阳性对照：真时间戳必须给得出东西（否则上面几条可能是「恒空」蒙对的）
-    expect(core.stampOf(at(2026, 9, 16, 0, 0), now)).not.toBe('')
-    // 复制口径
-    expect(core.messageText({ type: 'message/user', content: '把这段拿走' })).toBe('把这段拿走')
-    expect(core.messageText({
-      type: 'message/assistant',
-      content: [
-        { type: 'text', text: '第一段' },
-        { type: 'tool-call', toolCallId: 't1', name: 'bash', arguments: { command: 'rm -rf /' } },
-        { type: 'text', text: '   ' }, // 纯空白不当一段
-        { type: 'text', text: '第二段' },
-      ],
-    })).toBe('第一段\n\n第二段')
-    expect(core.messageText({ type: 'message/assistant', content: [{ type: 'tool-call', toolCallId: 't1', name: 'bash' }] })).toBe('')
+    // stampOf / messageText 纯函数判据已迁到 packages/web/test/core/copy.test.ts（直接 import 模块）；
+    // 下面是变异对照。
     // **变异对照**：去掉「只要 text 部分」这半条 ⇒ 工具参数必须漏进正文（证明这个过滤是承重的）
     const naked = src.replace("if (p.type === 'text' && p.text && p.text.trim() !== '') parts.push(p.text)", 'parts.push(String(p.text === undefined ? "" : p.text))')
     expect(naked, '变异必须真的改到源码').not.toBe(src)
@@ -605,31 +567,8 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       fmtDuration: (ms: number) => string
       shouldFold: (t: number, f: number, j: boolean, mode: string) => boolean
     }
-    const core = new Function(`${src}\nreturn { turnSummary: turnSummary, fmtDuration: fmtDuration, shouldFold: shouldFold }`)() as Core
-    expect(core.turnSummary(3, 0, 0, 0)).toBe('3 个工具调用')
-    expect(core.turnSummary(3, 1, 0, 0), '失败要点名（否则折起来把炸过藏了）').toBe('3 个工具调用（含 1 个失败）')
-    // 补口径（对比清单第一梯队第 4 条，对齐 dsh 的「18 tool calls · 2 messages」）：消息数与用时
-    expect(core.turnSummary(3, 0, 2, 0), '要报这个回合产出多少条消息').toBe('3 个工具调用 · 2 条消息')
-    // 用时单位走 dsh 中文 locale（'{minutes}分{seconds}秒'）——2026-09-17 随动作行一起改的
-    expect(core.turnSummary(3, 1, 2, 94000)).toBe('3 个工具调用 · 2 条消息（含 1 个失败） · 1分34秒')
-    // **缺项不占位**：消息数为 0 不写「0 条消息」、用时太短不写「0s」（空话比没有更烦）
-    expect(core.turnSummary(3, 0, 0, 900)).toBe('3 个工具调用')
-    expect(core.turnSummary(0, 0, 5, 1000), '没有工具调用的回合不折，也就没有摘要').toBe('')
-    // 用时的人话（三档，单位走 dsh 中文 locale：'{seconds}秒' / '{minutes}分{seconds}秒' / '{hours}小时…'；
-    // 秒一律两位补零——dsh 的 pad2，'1分05秒' 而不是 '1分5秒'）
-    expect(core.fmtDuration(12000)).toBe('12秒')
-    expect(core.fmtDuration(94000)).toBe('1分34秒')
-    expect(core.fmtDuration(120000)).toBe('2分00秒')
-    expect(core.fmtDuration(3_840_000)).toBe('1小时04分00秒')
-    expect(core.fmtDuration(0)).toBe('')
-    // 折的三条口径
-    expect(core.shouldFold(2, 0, false, 'fold')).toBe(true)
-    expect(core.shouldFold(1, 0, false, 'fold'), '一个卡片本来就够紧凑，折了反而多一次点击').toBe(false)
-    expect(core.shouldFold(0, 0, false, 'fold')).toBe(false)
-    expect(core.shouldFold(2, 1, false, 'fold'), '有失败不折（错误就该吵）').toBe(false)
-    expect(core.shouldFold(5, 0, true, 'fold'), '检索刚跳过来的那回合不折（折了等于没跳）').toBe(false)
-    // 设置里选了「全摊开」⇒ 连失败都不折（用户明确要看过程，这是他的选择）
-    expect(core.shouldFold(9, 3, true, 'expand')).toBe(false)
+    // turnSummary / fmtDuration / shouldFold 纯函数判据已迁到 packages/web/test/core/fold.test.ts（直接 import 模块）；
+    // 下面是变异对照（改的是**发出去的源码**）。
     // **变异对照**①：把 shouldFold 改成恒真 ⇒ 「一个也折 / 失败也折 / 跳转也折」三条必须同时红
     const always = src.replace(/return total >= 2 && failed === 0 && jumped !== true/, 'return true')
     expect(always, '变异必须真的改到源码').not.toBe(src)
@@ -699,12 +638,8 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     expect(src.length, '切出来的必须是真源码').toBeGreaterThan(300)
     type Core = { queueLabel: (p: string) => string; queueRowText: (i: { placement: string; content: string }) => string }
     const load = (code: string) => new Function(`${code}\nreturn { queueLabel: queueLabel, queueRowText: queueRowText }`)() as Core
-    const core = load(src)
-    // **两档必须分得清**：措辞含糊会让人以为「排队」也能立刻生效
-    expect(core.queueLabel('queued')).toBe('排队')
-    expect(core.queueLabel('steering')).toBe('插话')
-    expect(core.queueLabel('steering')).not.toBe(core.queueLabel('queued'))
-    expect(core.queueRowText({ placement: 'steering', content: '记得看第二行' })).toBe('插话：记得看第二行')
+    // queueLabel / queueRowText 纯函数判据已迁到 packages/web/test/core/queue.test.ts（直接 import 模块）；
+    // 下面是变异对照。
     // **变异对照**：两档文案合并 ⇒ 上面那条「分得清」必须红
     const merged = src.replace("return placement === 'steering' ? '插话' : '排队'", "return '排队'")
     expect(merged, '变异必须真的改到源码').not.toBe(src)
@@ -753,16 +688,9 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       const src = js.slice(start, end)
       expect(src.length, '切出来的必须是真源码').toBeGreaterThan(300)
       type Core = { stepFont: (c: unknown, d: number) => number; busyActions: (m: unknown) => { main: string; alt: string } }
-      const core = new Function(`${src}\nreturn { stepFont: stepFont, busyActions: busyActions }`)() as Core
-      expect(core.stepFont(14, 1)).toBe(15)
-      expect(core.stepFont(18, 1), '上界夹住').toBe(18)
-      expect(core.stepFont(12, -1), '下界夹住').toBe(12)
-      expect(core.stepFont('乱写', 1), '非数字回落缺省').toBe(15)
-      // **两档必须互补**（主键做一档、副键就做另一档；同一件事不该有两个按钮）
-      expect(core.busyActions('queued')).toEqual({ main: 'queued', alt: 'steering' })
-      expect(core.busyActions('steering')).toEqual({ main: 'steering', alt: 'queued' })
-      expect(core.busyActions('乱写'), '乱写回落不打断').toEqual({ main: 'queued', alt: 'steering' })
-      // 变异对照：两档不互补（主副同档）⇒ 上面的断言必须红
+      // stepFont / busyActions 纯函数判据已迁到 packages/web/test/core/pref.test.ts（直接 import 模块）；
+    // 下面是变异对照。
+    // 变异对照：两档不互补（主副同档）⇒ 上面的断言必须红
       const same = src.replace("return { main: main, alt: main === 'queued' ? 'steering' : 'queued' }", 'return { main: main, alt: main }')
       expect(same, '变异必须真的改到源码').not.toBe(src)
       const bad = new Function(`${same}\nreturn { busyActions: busyActions }`)() as Core
@@ -910,15 +838,10 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
     type Core = { cardTitle: (p: unknown, i: unknown) => string; cardKind: (p: unknown) => string }
     // 借 tool-core 区段里的 toolSummary（同一份字节，判据不另写等价实现）
     const toolCore = UI_JS.slice(UI_JS.indexOf('/* tool-core:start'), UI_JS.indexOf('/* tool-core:end */'))
-    const core = new Function(`${toolCore}\n${src}\nreturn { cardTitle: cardTitle, cardKind: cardKind }`)() as Core
-    const 参数 = { command: 'npm test' }
-    expect(core.cardTitle({ title: '运行命令：npm test', kind: 'shell' }, 参数), '工具有话说 → 听工具的').toBe('运行命令：npm test')
-    expect(core.cardTitle(undefined, 参数), '工具没给 → 回退到从参数猜（老行为）').toBe('$ npm test')
-    expect(core.cardTitle({ title: '' }, 参数), '空标题不算「有话说」').toBe('$ npm test')
-    expect(core.cardKind({ kind: 'shell' })).toBe('shell')
-    expect(core.cardKind(undefined)).toBe('')
-    expect(core.cardKind({ kind: '' }), '没有 kind 就不显示（不拿工具名冒充类型）').toBe('')
+    // cardTitle / cardKind 纯函数判据已迁到 packages/web/test/core/present.test.ts（直接 import 模块；
+    // toolSummary 依赖已由模块 import 提供）；下面是变异对照。
     // **变异对照**：无视工具给的标题（一律自己猜）⇒ 第一条断言必须红
+    const 参数 = { command: 'npm test' }
     const 变异 = src.replace("if (present && typeof present.title === 'string' && present.title !== '') return present.title", '')
     expect(变异, '变异必须真的改到源码').not.toBe(src)
     const bad = new Function(`${toolCore}\n${变异}\nreturn { cardTitle: cardTitle }`)() as Core
@@ -987,20 +910,7 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
   })
 
   it('★ 判据 38：右侧栏可拖宽（宽度夹取是纯函数；只记这台浏览器；键盘也能调）', () => {
-    const start = UI_JS.indexOf('/* dockw-core:start')
-    const end = UI_JS.indexOf('/* dockw-core:end */')
-    expect(UI_JS.indexOf('/* dockw-core:start'), '标记恰好一处').toBe(UI_JS.lastIndexOf('/* dockw-core:start'))
-    const src = UI_JS.slice(start, end)
-    const core = new Function(`${src}\nreturn { clampDockWidth: clampDockWidth }`)() as { clampDockWidth: (px: number, w: number) => number }
-    expect(core.clampDockWidth(600, 1600), '区间内原样').toBe(600)
-    expect(core.clampDockWidth(10, 1600), '太窄夹到下限（读不了）').toBe(240)
-    expect(core.clampDockWidth(1900, 1600), '太宽夹到窗口的 60%（别把对话区挤没）').toBe(960)
-    // 语义在 2026-09-18 变严：上限取「窗口 60%」与「可用 − 对话列底线」的**更小者**。
-    // 600px 窗口、左栏按 0 算：min(360, 600−320=280) = 280（真实左栏 280 时形态会直接判成占满）
-    expect(core.clampDockWidth(400, 600), '窄屏：上限跟着窗口走，且给对话列留底线').toBe(280)
-    // 坏值/没存过 ⇒ 落到**缺省宽度**（352 = 22rem，与 CSS 的 var(--dock-w,22rem) 同值），不是 NaN 也不是下限
-    expect(core.clampDockWidth(NaN, 1600), '坏值给缺省而不是 NaN').toBe(352)
-    expect(core.clampDockWidth(0, 1600), '没存过（0）同样给缺省').toBe(352)
+    // clampDockWidth 纯函数判据已迁到 packages/web/test/core/dockw.test.ts（直接 import 模块）。
 
     // 接线：宽度走 CSS 变量、拖拽条与面板同显隐、拖完记住、键盘也能调
     const html = uiHtml('', '')
@@ -1030,18 +940,7 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
   })
 
   it('★ 判据 37：侧栏拖拽排序（移动一格是纯函数；只有活动组能拖；存的是用户动过的顺序）', () => {
-    const start = UI_JS.indexOf('/* order-core:start')
-    const end = UI_JS.indexOf('/* order-core:end */')
-    expect(UI_JS.indexOf('/* order-core:start'), '标记恰好一处').toBe(UI_JS.lastIndexOf('/* order-core:start'))
-    const src = UI_JS.slice(start, end)
-    const core = new Function(`${src}\nreturn { reorderNames: reorderNames }`)() as { reorderNames: (n: string[], f: number, t: number) => string[] }
-    const base = ['a', 'b', 'c', 'd']
-    expect(core.reorderNames(base, 0, 2), '往下拖：插到目标之后').toEqual(['b', 'c', 'a', 'd'])
-    expect(core.reorderNames(base, 3, 0), '往上拖：插到目标之前').toEqual(['d', 'a', 'b', 'c'])
-    expect(core.reorderNames(base, 1, 1), '拖到自己身上 = 没动（不该产生一次写）').toEqual(base)
-    expect(core.reorderNames(base, -1, 2)).toEqual(base)
-    expect(core.reorderNames(base, 0, 9)).toEqual(base)
-    expect(base, '**不许改原数组**（调用方要拿返回值发给服务端）').toEqual(['a', 'b', 'c', 'd'])
+    // reorderNames 纯函数判据已迁到 packages/web/test/core/order.test.ts（直接 import 模块）。
 
     // 接线：只有活动组可拖、拖拽中有视觉提示、落下即存（以服务端为准：失败如实说并重列）
     expect(UI_JS).toContain('wrap.draggable = true')
@@ -1080,44 +979,8 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
   })
 
   it('★ 判据 35：语法高亮是**自写词法**（零外部依赖），认不出的语言不着色', () => {
-    const start = UI_JS.indexOf('/* hl-core:start')
-    const end = UI_JS.indexOf('/* hl-core:end */')
-    expect(UI_JS.indexOf('/* hl-core:start'), '标记恰好一处').toBe(UI_JS.lastIndexOf('/* hl-core:start'))
-    const src = UI_JS.slice(start, end)
-    type Tok = { t: string; v: string }
-    // 这个区段用到页面级的换行常量 `NL`（定义在 md-core，不在本区段内）——把它**喂进去**，
-    // 而不是在区段里另写一份（那样就成了两份真相，判据也就测不到真源码了）。
-    const core = new Function('NL', `${src}\nreturn { highlight: highlight, hlLangOf: hlLangOf }`)(String.fromCharCode(10)) as {
-      highlight: (t: string, lang: string) => Tok[][] | null
-      hlLangOf: (l: string) => string | null
-    }
-    const kinds = (line: Tok[]): string[] => line.map((x) => x.t)
-    const textOf = (line: Tok[]): string => line.map((x) => x.v).join('')
-
-    // ts：关键字 / 数字 / 注释 / 字符串四类都命中
-    const ts = core.highlight('const n = 42 // 说明\nconst s = "hi"', 'ts')!
-    expect(ts.length, '按行切').toBe(2)
-    expect(textOf(ts[0]!), '**不许吃掉字符**（着色是"换个画法"，不是重写内容）').toBe('const n = 42 // 说明')
-    // 相邻的 plain 会**合并**成一个 token（与 mdInline 同款）——断言带上值，把这层行为也钉住
-    expect(ts[0]!.map((x) => x.t + ':' + x.v)).toEqual(['kw:const', 'plain: n = ', 'num:42', 'plain: ', 'com:// 说明'])
-    expect(kinds(ts[1]!).filter((k) => k !== 'plain'), '字符串要着色').toContain('str')
-
-    // bash：`#` 是注释（不是 ts 的 `//`）——同一段文本换个语言结论就该变
-    expect(kinds(core.highlight('# 注释', 'bash')![0]!)).toEqual(['com'])
-    expect(kinds(core.highlight('# 注释', 'ts')![0]!), 'ts 里 # 不是注释').not.toEqual(['com'])
-
-    // 转义引号不许把字符串截断（只看前一个字符是不是反斜杠）
-    const esc = core.highlight('const s = "a\\"b"', 'ts')![0]!
-    expect(textOf(esc)).toBe('const s = "a\\"b"')
-    expect(esc.filter((x) => x.t === 'str').length, '转义引号仍属于同一个字符串 token').toBe(1)
-
-    // 语言别名归一 + **认不出返回 null**（阳性对照：不许假装会高亮）
-    expect(core.hlLangOf('TS')).toBe('ts')
-    expect(core.hlLangOf('py')).toBe('python')
-    expect(core.hlLangOf('yml')).toBe('yaml')
-    expect(core.hlLangOf('brainfuck')).toBe(null)
-    expect(core.highlight('SELECT 1', 'brainfuck')).toBe(null)
-    expect(core.highlight('SELECT 1', '')).toBe(null)
+    // highlight / hlLangOf 纯函数判据已迁到 packages/web/test/core/hl.test.ts（直接 import 模块；
+    // NL 依赖已由模块 import 提供）。
 
     // 渲染侧：逐行建 span（用 textContent/createTextNode，不拼 HTML），且四类样式都在
     expect(UI_JS).toContain("codeEl.appendChild(el('span', 'hl-' + tk.t, tk.v))")
@@ -1198,42 +1061,7 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
   })
 
   it('★ 判据 31：GFM 表格（模型经常吐表格；此前原样显示竖线）', () => {
-    const start = UI_JS.indexOf('/* md-core:start')
-    const end = UI_JS.indexOf('/* md-core:end */')
-    expect(UI_JS.indexOf('/* md-core:start'), '标记恰好一处').toBe(UI_JS.lastIndexOf('/* md-core:start'))
-    const src = UI_JS.slice(start, end)
-    type Seg = { t: string; v: string }
-    type Block = { kind: string; head?: Seg[][]; align?: string[]; rows?: Seg[][][]; inline?: Seg[] }
-    const core = new Function(`${src}\nreturn { mdParse: mdParse }`)() as { mdParse: (t: string) => Block[] }
-    const text = (segs: Seg[]): string => segs.map((x) => x.v).join('')
-
-    // 基本形态 + 对齐（分隔行定义列数与对齐）
-    const t1 = core.mdParse('| 名字 | 数量 |\n| --- | ---: |\n| 甲 | 2 |')
-    expect(t1.length).toBe(1)
-    expect(t1[0]!.kind, '三段应当解析成**一个**表格块').toBe('table')
-    expect(t1[0]!.align).toEqual(['', 'right'])
-    expect(t1[0]!.head!.map(text)).toEqual(['名字', '数量'])
-    expect(t1[0]!.rows!.map((r) => r.map(text))).toEqual([['甲', '2']])
-
-    // 居中 / 左对齐
-    expect(core.mdParse('| a |\n| :--: |\n| 1 |')[0]!.align).toEqual(['center'])
-    expect(core.mdParse('| a |\n| :-- |\n| 1 |')[0]!.align).toEqual(['left'])
-
-    // 列数按**分隔行**对齐：多的截掉、少的补空（GFM 口径）
-    const ragged = core.mdParse('| a | b | c |\n| - | - |\n| 1 |')
-    expect(ragged[0]!.head!.length, '表头多出的列按分隔行截掉').toBe(2)
-    expect(ragged[0]!.rows![0]!.map(text), '缺的列补空').toEqual(['1', ''])
-
-    // 单元格里仍然走行内（粗体在前几十行里就有）
-    expect(core.mdParse('| **粗** |\n| - |')[0]!.head![0]!.some((x) => x.t === 'b'), '单元格内行内格式照常').toBe(true)
-
-    // **阳性对照**：散文里出现竖线（没有分隔行）**不是**表格——只看竖线就会把这类文本吃掉
-    const prose = core.mdParse('a | b 这种写法\n下一行也有 | 竖线')
-    expect(prose.length).toBe(1)
-    expect(prose[0]!.kind).toBe('p')
-    // 段落后面接表格：段落必须在这里断开（否则表格被吞进段落文本里）
-    const split = core.mdParse('上面是正文\n| a |\n| - |\n| 1 |')
-    expect(split.map((b) => b.kind)).toEqual(['p', 'table'])
+    // mdParse 的 GFM 表格判据已迁到 packages/web/test/core/md.test.ts（直接 import 模块）。
 
     // 渲染侧：真的建 table/th/td，且对齐走 class（不用行内 style）
     expect(UI_JS).toContain("el('table', 'mtable')")
@@ -1279,30 +1107,7 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
   })
 
   it('★ 判据 29：回合导航条 + 回到最新浮标（刻度按**真实**用户消息数，浮标只在滚上去时出现）', () => {
-    const start = UI_JS.indexOf('/* rail-core:start')
-    const end = UI_JS.indexOf('/* rail-core:end */')
-    expect(UI_JS.indexOf('/* rail-core:start'), '标记恰好一处').toBe(UI_JS.lastIndexOf('/* rail-core:start'))
-    expect(start).toBeGreaterThan(0)
-    const src = UI_JS.slice(start, end)
-    type Core = { activeTurnIndex: (tops: number[], scrollTop: number) => number; shouldShowToBottom: (atBottom: boolean, overflow: boolean) => boolean }
-    const core = new Function(`${src}\nreturn { activeTurnIndex: activeTurnIndex, shouldShowToBottom: shouldShowToBottom }`)() as Core
-
-    // 没有回合就没有 active（返回 -1，调用方据此不给任何刻度上色）
-    expect(core.activeTurnIndex([], 0)).toBe(-1)
-    const tops = [0, 100, 200]
-    expect(core.activeTurnIndex(tops, 0)).toBe(0)
-    expect(core.activeTurnIndex(tops, 98), '还差 2px 没到 ⇒ 仍是上一格').toBe(0)
-    // 边界（**容差是刻意的**）：差 1px 之内算"到达了"——浏览器给的 rect 有子像素误差，
-    // 严格比较会让某几格永远点不亮（第一版判据就是把这个容差当成了 bug，写反了期望）。
-    expect(core.activeTurnIndex(tops, 99)).toBe(1)
-    expect(core.activeTurnIndex(tops, 99.6)).toBe(1)
-    expect(core.activeTurnIndex(tops, 100), '正好到第二轮的顶 ⇒ 第二格亮').toBe(1)
-    expect(core.activeTurnIndex(tops, 250), '滚到最后 ⇒ 最后一格亮（不是越界）').toBe(2)
-
-    // 浮标：没得滚不出现、已在底部不出现、滚上去了才出现
-    expect(core.shouldShowToBottom(true, true)).toBe(false)
-    expect(core.shouldShowToBottom(false, false)).toBe(false)
-    expect(core.shouldShowToBottom(false, true)).toBe(true)
+    // activeTurnIndex / shouldShowToBottom 纯函数判据已迁到 packages/web/test/core/rail.test.ts（直接 import 模块）。
 
     // 接线：容器在（缺省 hidden）、样式在、按真实用户消息建刻度、滚动时更新、active 走 aria-current
     const html = uiHtml('', '')
@@ -1321,44 +1126,7 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
   })
 
   it('★ 判据 28：会话统计行——数据全从已收到的事件来（轮/步/tokens/缓存命中），空会话不画', () => {
-    // 纯函数区段（判据拿发出去的那段源码跑真输入）
-    const start = UI_JS.indexOf('/* stats-core:start')
-    const end = UI_JS.indexOf('/* stats-core:end */')
-    expect(UI_JS.indexOf('/* stats-core:start'), '标记恰好一处').toBe(UI_JS.lastIndexOf('/* stats-core:start'))
-    expect(start).toBeGreaterThan(0)
-    const src = UI_JS.slice(start, end)
-    type Core = {
-      statPills: (s: { turns: number; steps: number; promptTokens: number; completionTokens: number; cachedTokens: number | null }) => string[]
-      fmtTokens: (n: number) => string
-    }
-    const core = new Function(`${src}\nreturn { statPills: statPills, fmtTokens: fmtTokens }`)() as Core
-
-    // 空会话**不画**（没数据就别占地方——空壳红线）。
-    // 注意要挑一个"能分辨"的输入：全 0 时就算没那条守卫，pills 也是空的、输出同样是 []（判据会假绿）。
-    // 所以这里用「有 tokens 但没有轮也没有步」（比如从中段跳进来的视图）——那种状态没有可描述的意义。
-    expect(core.statPills({ turns: 0, steps: 0, promptTokens: 0, completionTokens: 0, cachedTokens: null })).toEqual([])
-    expect(core.statPills({ turns: 0, steps: 0, promptTokens: 100, completionTokens: 50, cachedTokens: null })).toEqual([])
-    // 两枚胶囊（对齐 dsh StatsPills 的「1 turns 10 steps」「297K tok · Cache hit 87%」那种分法）：
-    // 左 = 轮/步，右 = tok + 缓存命中
-    expect(core.statPills({ turns: 3, steps: 12, promptTokens: 8000, completionTokens: 410, cachedTokens: 6960 })).toEqual([
-      '3 轮 · 12 步',
-      '8.4K tok · 缓存命中 87%',
-    ])
-    // **缺项不占位**：provider 没回 cachedTokens ⇒ 不写命中率（不编）；只有轮没有步 ⇒ 不写「0 步」
-    expect(core.statPills({ turns: 1, steps: 0, promptTokens: 100, completionTokens: 20, cachedTokens: null })).toEqual(['1 轮', '120 tok'])
-    // 人话 token 数三档 + 边界
-    expect(core.fmtTokens(999)).toBe('999')
-    expect(core.fmtTokens(1234)).toBe('1.2K')
-    expect(core.fmtTokens(12345)).toBe('12K')
-    expect(core.fmtTokens(2_000_000)).toBe('2.0M')
-    expect(core.fmtTokens(0)).toBe('0')
-    // **不做 tok/s 是刻意的**（日志里没有 per-request 时间戳，编不出诚实的速率）——
-    // 判据用**行为**而不是扫源码：注释里就写着 "tok/s" 这个词，扫子串会误伤解释（同类坑：早先那条
-    // 也栽在"注释里的 innerHTML"上）。这里给一个"最诱人算速率"的输入，断言输出里没有速率。
-    expect(
-      core.statPills({ turns: 5, steps: 20, promptTokens: 500_000, completionTokens: 20_000, cachedTokens: null }),
-      '编不出诚实的速率就别写速率',
-    ).not.toContain('tok/s')
+    // statPills / fmtTokens 纯函数判据已迁到 packages/web/test/core/stats.test.ts（直接 import 模块）。
 
     // 接线：容器在（缺省 hidden）、三处累加都在、换会话清零、样式在
     const html = uiHtml('', '')
@@ -1390,28 +1158,9 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
   })
 
   it('★ 判据 24：系统注入的用户消息**不画成人的气泡**（与 core 的前缀同源、判据钉住）', () => {
-    // 纯函数区段：判据拿发出去的那段源码跑真输入（前几片的同款做法）
-    const start = UI_JS.indexOf('/* sysline-core:start')
-    const end = UI_JS.indexOf('/* sysline-core:end */')
-    expect(UI_JS.indexOf('/* sysline-core:start'), '标记恰好一处').toBe(UI_JS.lastIndexOf('/* sysline-core:start'))
-    expect(start).toBeGreaterThan(0)
-    const src = UI_JS.slice(start, end)
-    type Core = { isSystemInjected: (t: unknown) => boolean; SYSTEM_PREFIX: string }
-    const core = new Function(`${src}\nreturn { isSystemInjected: isSystemInjected, SYSTEM_PREFIX: SYSTEM_PREFIX }`)() as Core
-    // 完成门那句就是真实样本（`completion-guard` 追加的）
-    expect(core.isSystemInjected('[system 纠正] 本轮执行了实际动作，却没有显式声明完成')).toBe(true)
-    // **阳性对照**：普通用户消息不能被判成注入（否则每个人说的话都被打成系统行）
-    expect(core.isSystemInjected('读一下 README.md 的前 5 行')).toBe(false)
-    // 边界（**宁可窄**）：前缀带空格，所以用户自己打的 `[system]` 不算注入——别把人打的方括号认成系统行
-    expect(core.isSystemInjected('[system]')).toBe(false)
-    expect(core.isSystemInjected('[system] 这是啥')).toBe(false)
-    expect(core.isSystemInjected('前面提到了 [system 纠正] 吗？')).toBe(false) // 中段出现不算
-    expect(core.isSystemInjected(undefined)).toBe(false)
-    // **与 core 同源**：页面是独立字符串、import 不了 core，所以这一份复制由判据钉住——
-    // core 那边改前缀（或页面自己改）都会让这条红。core 侧的单一来源是 CORRECTION_PREFIX。
-    expect(coreExports.CORRECTION_PREFIX).toBe('[system 纠正]')
-    expect(core.SYSTEM_PREFIX, '页面判定的前缀必须与 core 的 CORRECTION_PREFIX 同源').toBe(coreExports.CORRECTION_PREFIX.slice(0, '[system '.length))
-    expect(coreExports.CORRECTION_PREFIX.startsWith(core.SYSTEM_PREFIX), 'core 的前缀要以页面那个更宽的前缀开头').toBe(true)
+    // isSystemInjected / SYSTEM_PREFIX 纯函数判据已迁到 packages/web/test/core/sysline.test.ts
+    // （直接 import 模块；与 core 的 CORRECTION_PREFIX 同源比对也一起迁过去）。
+
     // 接线与样式：分流真的接上、且这一行有自己的样子
     expect(UI_JS).toContain('isSystemInjected(ev.content)')
     expect(UI_JS).toContain("el('div', 'sysline')")
@@ -1544,20 +1293,7 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
 })
 
 describe('变更条（spec/web-files.md 决策 7，2026-09-17）', () => {
-  it('★ 探针判定是纯函数：same/changed/gone/unknown 四档，探不到不谎报', () => {
-    const start = UI_JS.indexOf('/* version-core:start')
-    const end = UI_JS.indexOf('/* version-core:end */')
-    expect(start, '标记在').toBeGreaterThan(0)
-    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { probeVerdict: probeVerdict }`)() as {
-      probeVerdict: (status: number, version: unknown, loaded: unknown) => string
-    }
-    expect(core.probeVerdict(200, 5, 5)).toBe('same')
-    expect(core.probeVerdict(200, 6, 5)).toBe('changed')
-    expect(core.probeVerdict(404, undefined, 5)).toBe('gone')
-    expect(core.probeVerdict(500, 5, 5), '探针失败 ≠ 文件变更（不吓人）').toBe('unknown')
-    expect(core.probeVerdict(200, undefined, 5), '版本没拿到 ≠ 变更').toBe('unknown')
-    expect(core.probeVerdict(200, 5, undefined), '没记到打开时的版本 ⇒ 不比对（首帧没回 version 时不出条）').toBe('unknown')
-  })
+  // probeVerdict 纯函数判据已迁到 packages/web/test/core/version.test.ts（直接 import 模块）。
 
   it('★ 接线：/file 记版本、tool 事件触发探针、/file-version 比对出条（dsh 文案）、重载钮走 openFile', () => {
     // 打开预览时记版本（比对基准）
@@ -1959,32 +1695,7 @@ function uiJs(): string {
 describe('斜杠命令的页面侧（spec/commands.md 决策 1 的 UI 批次）', () => {
   const html = uiHtml('', '')
 
-  it('★ 命令行识别：行首 / + 名字形态才走命令；**路径不被误当命令**（真输入，不是字符串比对）', () => {
-    const start = UI_JS.indexOf('/* slash-core:start')
-    const end = UI_JS.indexOf('/* slash-core:end */')
-    expect(start, '取到纯函数区段').toBeGreaterThan(0)
-    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { commandLineOf: commandLineOf, activeCmdName: activeCmdName }`)() as {
-      commandLineOf: (t: string) => { name: string; line: string } | null
-      activeCmdName: (l: string) => string | null
-    }
-    // 正例：命令 + 参数、光杆命令
-    expect(core.commandLineOf('/title 新名字')?.name).toBe('title')
-    expect(core.commandLineOf('/help')?.name).toBe('help')
-    expect(core.commandLineOf('/archive')).toMatchObject({ name: 'archive' })
-    // **反例（承重）：绝对路径不是命令**——名字规则是小写字母开头，大写字母天然排除
-    expect(core.commandLineOf('/Users/zhangzhi/Documents/x.md')).toBe(null)
-    expect(core.commandLineOf('/tmp/a.txt 读一下')).toBe(null)
-    // 不在行首都不是命令；中文/空也不是
-    expect(core.commandLineOf('你好 /help')).toBe(null)
-    expect(core.commandLineOf('/')).toBe(null)
-    expect(core.commandLineOf('/UPPER')).toBe(null)
-    // 菜单 token：只在「还在写名字」时给候选（出现空白 = 已在写参数 ⇒ 收起）
-    expect(core.activeCmdName('/ti')).toBe('ti')
-    expect(core.activeCmdName('/')).toBe('')
-    expect(core.activeCmdName('/title 新名')).toBe(null)
-    expect(core.activeCmdName('看 /ti')).toBe(null)
-    expect(core.activeCmdName('/Users'), '菜单 token 也要挡大写（否则 /Users 一路列出候选）').toBe(null)
-  })
+  // commandLineOf / activeCmdName 纯函数判据已迁到 packages/web/test/core/slash.test.ts（直接 import 模块）。
 
   it('★ 菜单与发送分流：候选来自 /commands、插入名字、发送时不发给模型', () => {
     expect(html, '浮层与 @ 提及同族（同一个 .refs 壳）').toContain('<div class="refs" id="cmds" hidden></div>')
@@ -2100,20 +1811,7 @@ describe('收起侧栏 = 折成 56px rail（2026-09-17 用户实测：收起后�
 describe('上下文用量芯片（对齐清单第 3 项，2026-09-17）', () => {
   const html = uiHtml('', '')
 
-  it('★ 百分比是纯函数：分子=最近一次请求、夹 0–100、取不到就给 null（不猜数）', () => {
-    const start = UI_JS.indexOf('/* ctx-core:start')
-    const end = UI_JS.indexOf('/* ctx-core:end */')
-    expect(start, '取到纯函数区段').toBeGreaterThan(0)
-    const core = new Function(`${UI_JS.slice(start, end)}\nreturn { ctxPercent: ctxPercent }`)() as { ctxPercent: (u: unknown, w: unknown) => number | null }
-    expect(core.ctxPercent(26800, 128000)).toBe(21)
-    expect(core.ctxPercent(128000, 128000)).toBe(100)
-    expect(core.ctxPercent(200000, 128000), '超了就封顶 100，不印 156%').toBe(100)
-    expect(core.ctxPercent(0, 128000)).toBe(0)
-    // **取不到就不猜**：窗口缺/为 0/非法、分子缺 → null（页面据此整枚不画）
-    for (const [u, w] of [[null, 128000], [26800, null], [26800, 0], [26800, ''], ['x', 128000], [26800, 'abc'], [-1, 128000]] as const) {
-      expect(core.ctxPercent(u, w), `(${String(u)},${String(w)}) 要给 null`).toBe(null)
-    }
-  })
+  // ctxPercent 纯函数判据已迁到 packages/web/test/core/ctx.test.ts（直接 import 模块）。
 
   it('★ 接线：窗口来自 GET /provider（不新增端点）、分子来自事件里的 usage、换会话清分子重取窗口', () => {
     // 2026-09-19 翻面：模型座位从原生 <select> 换成自绘按钮（决策 64 的样式翻面），相邻关系跟着换
@@ -2190,18 +1888,7 @@ describe('宿主动作：显示工作区 / 用其他应用打开（对齐清单�
     expect(UI_JS, '点外面收起菜单').toContain("box.hidden = true; $('openwith').setAttribute('aria-expanded', 'false')")
     expect(html, '菜单贴着那颗钮弹（headerUtilities 是定位上下文）').toContain('.headerUtilities{position:relative;')
     expect(html, '菜单同皮（白底/描边/圆角）').toContain('.appmenu{position:absolute;z-index:12;')
-    // **落点相对定位祖先**（不是视口）：第一版拿 getBoundingClientRect 的视口坐标去设 left/top，
-    // 菜单整块被推到屏幕外（活体实测：候选渲染了 98 条却看不见）。真数字判据：
-    const start = UI_JS.indexOf('/* menu-pos-core:start')
-    const end = UI_JS.indexOf('/* menu-pos-core:end */')
-    expect(start, '取到落点纯函数').toBeGreaterThan(0)
-    const pos = new Function(`${UI_JS.slice(start, end)}\nreturn { menuOffset: menuOffset }`)() as {
-      menuOffset: (b: { right: number; bottom: number }, h: { left: number; top: number }, w: number) => { left: number; top: number }
-    }
-    // 钮在视口 x=1202（祖先左缘 1120）⇒ left 必须是相对祖先的 1202+14-1120-200 = -104 ⇒ 夹到 0
-    expect(pos.menuOffset({ right: 1216, bottom: 39 }, { left: 1120, top: 12 }, 200)).toEqual({ left: 0, top: 33 })
-    // 祖先就在视口原点时，两者等价（对照组：说明差别只在"参照物"）
-    expect(pos.menuOffset({ right: 1216, bottom: 39 }, { left: 0, top: 0 }, 200)).toEqual({ left: 1016, top: 45 })
+    // menuOffset 落点纯函数判据已迁到 packages/web/test/core/menu-pos.test.ts（直接 import 模块）。
   })
 })
 
@@ -2312,15 +1999,8 @@ describe('权限档芯片（对齐清单第 2 项，2026-09-18）', () => {
     expect(UI_JS, '当前档有标记').toContain("b.setAttribute('aria-current', p === eff ? 'true' : 'false')")
     expect(UI_JS, '说清用户可双向、模型只能往高').toContain('用户可双向切；模型自己只能申请往高切（需你批准）')
     expect(UI_JS, '说清生效时机（HTML 里不能留 markdown 星号）').toContain('切完下一次请求生效。')
-    // **向上开的落点是纯函数**（fixed ⇒ 视口坐标）：第一版给这个菜单设 bottom，
-    // 而它的定位祖先是页面顶部那行 ⇒ 菜单被摆到视口上方（实测 y=-171，整块看不见）。
-    const upAt = UI_JS.indexOf('/* menu-pos-core:start')
-    const upEnd = UI_JS.indexOf('/* menu-pos-core:end */')
-    const pos = new Function(`${UI_JS.slice(upAt, upEnd)}\nreturn { menuOffsetUp: menuOffsetUp }`)() as {
-      menuOffsetUp: (b: { left: number; top: number }, h: number, w: number) => { left: number; bottom: number; width: number }
-    }
-    // 芯片在 (400, 743)、视口高 800 ⇒ 菜单左缘贴芯片左缘、底边在芯片上方 6px
-    expect(pos.menuOffsetUp({ left: 400, top: 743 }, 800, 208)).toEqual({ left: 400, bottom: 63, width: 208 })
+    // menuOffsetUp 落点纯函数判据已迁到 packages/web/test/core/menu-pos.test.ts（直接 import 模块）。
+
     expect(UI_JS, '点一项就落事件').toContain("fetch('/session-profile', { method: 'POST'")
     expect(UI_JS, '失败如实说').toContain("note('切档失败：' + (res.j.error || '未知错误'))")
     // 没有当前会话时不假装能切（档位是会话级的）

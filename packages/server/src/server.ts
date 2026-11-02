@@ -75,6 +75,7 @@ import {
   type StaticMount,
 } from './static.ts'
 import { pluginPageRoutes } from './plugin-page.ts'
+import { webRoutes, type WebServerOptions } from './web.ts'
 import { isWithinDir, liveWriterPid, probeProvider, readRepairs, writerBusyMessage } from '@daluo/core/internal'
 import { 是会话日志名 } from '@daluo/core/internal'
 import type { DiagnosticsProbeFn } from '@daluo/core/internal'
@@ -187,7 +188,8 @@ export interface AnswerRequest {
 /** 会话导出缺省上限（64 MiB）：超过就该走「分段/外部工具」，而不是让服务端把整份拉进内存。 */
 export const DEFAULT_MAX_EXPORT_BYTES = 64 * 1024 * 1024
 
-export interface DaluoServerOptions {
+/** 载体选项：Vite 前端的接入选项（`webDir`）单列在 `web.ts`，与那两条路由的行为细节住一起。 */
+export interface DaluoServerOptions extends WebServerOptions {
   llm: LlmClient
   /** 会话落盘目录基准（缺省 process.cwd()——同 CLI 的 .daluo/sessions 约定）。 */
   cwd?: string
@@ -3710,6 +3712,10 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     // 页面侧插件的素材面与数据面（spec/plugin-page.md）：路由与处理器都在 plugin-page.ts，
     // 这里只把「按根缓存的决策点装配」注入进去（它属于载体）。
     ...pluginPageRoutes(pageAssembly),
+    // Vite 前端（`spec/web-frontend.md` 决策 3 的共存期 P0–P5）：`/app` 出产物外壳、`/app/assets/*`
+    // 出带 hash 的静态资源，处理器全在 `web.ts`。与内建 UI 走同一条让位规则——`ui: false` 时产品
+    // SPA 占 `/`（届时也占 `/app`），不该被内建前端截走（R2「谁占 `/` 由装配方定」）。
+    ...(uiEnabled ? webRoutes({ assembly: pageAssembly, themeCss: () => themeStyleTag(homedir()).css, uiCsp, webDir: opts.webDir }) : []),
     {
       method: 'GET',
       path: '/sessions',

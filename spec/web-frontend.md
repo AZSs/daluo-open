@@ -1,6 +1,7 @@
 # Web 前端重建（迁 React/Vite 组件化）：独立立项
 
-> 状态：**立项（2026-11-02），未开工**。用户当日拍板：现有 Web 端「服务端直出单页」太丑，**单独立项迁到
+> 状态：**实施中（2026-11-02 立项；同日完成第 1 步「41 段纯函数抽 TS 模块 + 判据改直接 import」与
+> 第 2 步「Vite 产物接入 server（`/app` + `/app/assets/*`）+ 构建/分发链」，P0 渲染层在建）**。用户当日拍板：现有 Web 端「服务端直出单页」太丑，**单独立项迁到
 > React/Vite 组件化**，与插件适配解耦。本 spec 只定**目标、边界、阶段、判据与风险处置**；
 > 具体实现按阶段逐笔提交。
 >
@@ -25,7 +26,9 @@
 
 - 新增 workspace `packages/web`（**不在** `packages/server/src/ui/` 里长 React 源文件）；
   `vite build` 产出 `index.html` + `assets/*.js|css`（带 hash），由 `scripts/build.ts` 拷进
-  `packages/server/dist/ui-web/`；server 用现有静态面 + `no-store` 规则服务它。
+  **`packages/cli/dist/ui-web/`**（与打包态 `run.js` 同级，tarball 里是 `package/dist/ui-web/`；
+  server 的解析基准见 `packages/server/src/web.ts` 的 `resolveWebDir`：源码态 `packages/web/dist`、
+  打包态 `<run.js 同目录>/ui-web/`、`webDir` 选项覆盖）；server 用现有静态面 + `no-store` 规则服务它。
 - **不引入 SSR / Next / RSC**：本仓页面是 loopback + launch token + 同源 CSP 的本地应用，
   SSR 只增加一条「服务端渲染状态从哪来」的第二真相，收益为零。
 - **不改后端契约**：端点表（`spec/web-transport.md`）、SSE 四条、事件 schema、`localStorage` 6 个 key、
@@ -36,6 +39,13 @@
 1. **插件脚本仍在 React bundle 之前**（parser-blocking）——插件覆盖层要抢首帧；
    React 宿主在根挂载后派发 `daluo:page-ready`（并置 `window.__DALUO_PAGE_READY__ = true`），
    插件监听这个事件，**不依赖任何 React 内部**。
+   注：**主题 `<style id="user-theme">` 不在这条里**——它注在 `</head>` 之前（页面自带
+   `<link rel="stylesheet">` 之后）。理由：Vite 7 把 module script 排在 stylesheet 之前，
+   暗色 token 的 `:root[data-theme]` 与 `page.css` 的 `:root[data-theme="dark"]` 特异性相同，
+   「靠后的赢」⇒ 注在 script 前会让用户暗色 token 被 page.css 盖掉（亮色不受影响）。
+   **CSP 只加一条**：新前端 `style-src 'self' 'unsafe-inline'`（外部样式表要 `'self'`；
+   旧 `/` 是内联 `<style>`，CSP 一字不动）。这条是 P2 真跑抓到的：漏了它 HTML/JS 全 200、
+   React 也挂上，但整页没有 CSS。
 2. **CSP 一个字不放宽**：`script-src 'self'`；Vite dev server 那条路**不通**（HMR/websocket 会撞 CSP）⇒
    验收统一走「`vite build` + 真 server + 手动刷新」，与 `spec/plugin-page.md` Out of Scope 7 一致。
    `media-src 'self'` 仍只按需追加。
@@ -58,8 +68,9 @@ React 一上，这些判据**要么必红、要么静默恒绿（扫到 0 文件
 | 7 | P1：轨迹 / git+diff / 任务 / 终端管道档 / `/watch` / 插件行 | |
 | 8 | 判据收口：**每条退役都要在同一 commit 写「为什么退役 + 用什么等价判据替代」** | 本仓纪律：闸要么红过、要么显式退役，不许留假绿 |
 
-**共存的实现形态（P0–P5）**：新页面挂在 `/app`（`GET /app` 出 Vite 产物、`GET /app/assets/*` 出静态资源），
-旧 `GET /` 与 `/ui.js` 原样保留；P6 切换 `/` 到新产物并删旧 `page.js`/`page.css`/`html.ts` 的模板区段。
+**共存的实现形态（P0–P5）**：新页面挂在 `/app`（`GET /app` 出 Vite 产物、`GET /app/assets/:file` 出静态资源；
+Vite `base = '/app/'`——写 `/app/assets/` 会叠成 `/app/assets/assets/…`，真跑抓到过），
+旧 `GET /` 与 `/ui.js` 原样保留（根 `/assets/*` 仍 404，不截胡）；P6 切换 `/` 到新产物并删旧 `page.js`/`page.css`/`html.ts` 的模板区段。
 **为什么不是直接替换**：一旦判据先行退役，旧页面一删就再没有对照物；共存期让「旧的行为」与「新的行为」
 可以**逐屏对照**（截图 + 真跑），P6 才有依据删。
 
@@ -82,16 +93,19 @@ React 一上，这些判据**要么必红、要么静默恒绿（扫到 0 文件
 
 ### 决策 6：依赖与工作流（需用户确认后开工）
 
-- 工作流：**独立 git worktree**（`../daluo-web`，分支 `web/react`），不与人共用工作树；实现与旧页面同库不同目录，
-  P6 再合并删旧文件。
-- 依赖白名单（**待用户拍板**；本仓现在是零前端依赖）：
+- 工作流：**主工作树单写者**（2026-11-02 用户拍板「直接迁移，不留余地」后开工；未开 worktree——
+  理由：迁移期间旧页面/判据/构建链与 `packages/web` 在同一棵树里要频繁对照，跨 worktree 的合并成本
+  高于并发收益；纪律仍是「同一时间一个写者 + 显式 `git add <paths>`」）。
+- 依赖白名单（**已落地**，见 `packages/web/package.json`）：
   `react` / `react-dom` / `vite` / `@vitejs/plugin-react`；测试侧 `@testing-library/react` + `jsdom`（或 `happy-dom`）。
   可选 `xterm.js` 仅在 P2 PTY 档（`spec` 允许，但需先过 CSP 与「零外部请求」两条红线）。
 - 每个阶段一个 commit；判据退役与该屏实现同 commit，message 写理由 + 替代判据。
 
 ## Testing Decisions
 
-1. **纯函数区段**：41 段全部搬完并有直接单测；旧判据的 `new Function` 求值改为 import——**同一批断言、同一批用例名**。
+1. **纯函数区段**：41 段全部搬完并有直接单测（40 文件 / 74 用例）；旧判据的 `new Function` 求值改为 import——
+   同一批断言（`ui-markdown` 的 10 条旧 `it` 归并成 7 条、`traj/keys/think` 等 1:1；24 个混合 `it` 拆成
+   「纯函数半边迁 web + 结构/变异半边留 server」），总数对账见第 1 步的落地记录。
 2. **每阶段真跑**：`vite build` → 真 server（带插件）→ 真浏览器打开 `/app`：P0 每屏可用；
    截图与旧页面逐屏对照（人工看，记录在归档条目里）。
 3. **契约**：P6 前用脚本对 diff 检查「60 组合」清单（新代码里的 fetch/EventSource 字面量 vs 旧清单）。
@@ -111,6 +125,30 @@ React 一上，这些判据**要么必红、要么静默恒绿（扫到 0 文件
    需要独立 spec（版本/隔离/生命周期），不在本立项顺手开。
 
 ## 演进
+
+### 2. 第 1 步 + 第 2 步落地（2026-11-02）
+
+- **第 1 步（纯函数抽模块）**：41 段 `*-core` 逐字抽成 `packages/web/src/core/*.ts`（`@ts-nocheck`、
+  只补 `export` 与 3 处跨段 import：classify←icons、hl←md 的 NL、present←toolSummary）；
+  旧判据从「按标记切 `page.js` + `new Function`」改成直接 import。
+  证据：`packages/web/test/core` **40 文件 / 74 用例**全绿；server 侧 6 个 UI 测试文件 **249 用例**全绿；
+  server 侧保留的 `new Function` 只剩**变异对照/结构门**（改坏页面字节必须红那条元性质，P6 删 `page.js` 时一起收口）。
+- **第 2 步（产物接入）**：`packages/server/src/web.ts`（253 行）新增 `GET /app` 与 `GET /app/assets/:file`
+  （注入、CSP 差集、路径门复用 `static.ts`、`no-store` 外壳 + 一年 immutable 资源）；
+  `scripts/build.ts` 接 `vite build` 并拷 `dist/ui-web/`；`verify-install` 断言 tarball 里有 `ui-web/index.html` 与 assets。
+  证据：`packages/server/test/web.test.ts` **11 用例**；真跑 curl：`/app` 200 no-store、资源 200 immutable、
+  旧 `/` 与 `/ui.js` 仍 200、根 `/assets/*` 404、`%2e%2e%2f` 400；`npm run check` 全绿（547 文件 / 6159 用例）。
+- **闸的「违规样本 → 变红」**：①注入位置改到锚点之后 ⇒ web.test 2 条红（`expected 323 to be less than 90`）；
+  ②tarball 缺 `ui-web/assets/*.js` ⇒ verify-install 红；③外壳引用 `/wrong/…` ⇒ verify-install 红；
+  ④产物目录指到不存在位置 ⇒ 构建红（ENOENT + 指路）；⑤`packages/web/src/components/zz-red-sample.tsx`
+  （没人 import 的 `.tsx`）⇒ `check-module-hygiene` 红 1 处（exit 1）；删掉即绿。
+- **迭代中修掉的两个真缺陷（真跑才暴露）**：
+  1. **CSP 缺 `style-src 'self'`** ⇒ Vite 外链 CSS 被拒，整页无样式（截图对照才看出来）。修法 = `webCsp()`
+     只放宽这一条，并在缺基线串时**抛错**（静默 replace 失败会让样式悄悄全丢）。
+  2. **主题注入位置**：见决策 2 的注。
+- **判据机制的连带修改**：`check-module-hygiene` 的扫描面从 `.ts` 扩到 **`.ts` + `.tsx`**（只扫 `.ts` 会把
+  「只被 `.tsx` import 的模块」全判成孤儿），并让相对说明符解析认 `.tsx`；`@daluo/web` 的 `main` 指向
+  `./src/main.tsx` 作为闸可判的入口。红样本见上（⑤）。
 
 ### 1. 立项（2026-11-02）
 

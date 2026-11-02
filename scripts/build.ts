@@ -15,13 +15,17 @@
  */
 import { build } from 'esbuild'
 import { execSync } from 'node:child_process'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+
+import { runNpm } from './npm-run.ts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const cliDir = join(root, 'packages', 'cli')
 const outFile = join(cliDir, 'dist', 'run.js')
+/** web 前端的产物目录（`vite build` 输出；`spec/web-frontend.md` 决策 5）。 */
+const webDistDir = join(root, 'packages', 'web', 'dist')
 
 /**
  * 收集产物需要的**全部外部依赖**（所有 workspace 包的 dependencies 并集，排除 @daluo/*）。
@@ -86,6 +90,77 @@ async function copyPageAssets(distDir: string): Promise<void> {
 }
 
 /**
+ * 递归列出目录里的**普通文件**（相对路径、`/` 分隔、排序）。
+ * 复制要按清单走而不是「拷个大概」：漏一个 `assets/*.js` 的症状是页面 500，构建期看不出来。
+ */
+async function listFiles(dir: string, prefix = ''): Promise<string[]> {
+  const entries = await readdir(dir, { withFileTypes: true })
+  const out: string[] = []
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    const rel = prefix === '' ? entry.name : `${prefix}/${entry.name}`
+    if (entry.isDirectory()) out.push(...(await listFiles(join(dir, entry.name), rel)))
+    else if (entry.isFile()) out.push(rel)
+  }
+  return out
+}
+
+/**
+ * 构建 web 前端（`packages/web` 的 `vite build`）——`/app` 的页面与 `/app/assets/*` 资源来自这里。
+ *
+ * 走 `npm run build --workspace @daluo/web`（而不是直接调 vite 的 bin）：workspace 脚本是
+ * `package.json` 里的单一来源，独立跑 `npm run build -w @daluo/web` 与接进构建链**同一条命令**，
+ * 不会出现「两条路各写一份 vite 参数」。
+ */
+function buildWeb(): void {
+  console.log('  构建 web 前端（vite build）…')
+  const out = runNpm(['run', 'build', '--workspace', '@daluo/web'], root)
+  for (const line of out.trim().split('\n')) {
+    if (line.trim() !== '') console.log(`  ${line.trim()}`)
+  }
+}
+
+/**
+ * web 产物（`packages/web/dist` 整个）→ `dist/ui-web/`（**与 `run.js` 同级**的目录）。
+ *
+ * **为什么是目录 `ui-web/`、且不能拍平**：`packages/server/src/web.ts` 在打包态按
+ * `<run.js 同目录>/ui-web/` 找 `index.html` 与 `assets/`（esbuild 会把目录结构拍平，`import.meta.url`
+ * 就是 `dist/run.js`）；目录名用 spec 决策 1 的 `ui-web`，比 `web/` 更明确（旁边还有 `page.css` 那组旧页面资源）。
+ *
+ * 拷完**逐字节比对**（同 `copyPageAssets`）：这是「交付断点」那道闸的延伸——dist 停在旧提交、
+ * 或资源漏拷，都在这里当场报错，而不是等用户在浏览器里看到 `/app` 500。
+ */
+async function copyWebDist(distDir: string): Promise<void> {
+  const dst = join(distDir, 'ui-web')
+  let files: string[]
+  try {
+    files = await listFiles(webDistDir)
+  } catch (error) {
+    throw new Error(`web 产物目录读不到：${webDistDir}（${(error as Error).message}）—— 先跑一次 \`npm run build -w @daluo/web\``)
+  }
+  if (!files.includes('index.html')) {
+    throw new Error(`web 产物缺 index.html：${join(webDistDir, 'index.html')}（vite 的输出目录被改坏了？）`)
+  }
+  if (!files.some((rel) => /^assets\/[^/]+\.js$/.test(rel))) {
+    throw new Error(`web 产物缺 assets/*.js：${join(webDistDir, 'assets')}（Vite 的 bundle 没产出来？）`)
+  }
+  await rm(dst, { recursive: true, force: true })
+  for (const rel of files) {
+    const src = await readFile(join(webDistDir, rel))
+    const target = join(dst, rel)
+    await mkdir(dirname(target), { recursive: true })
+    await writeFile(target, src)
+    const back = await readFile(target)
+    if (!back.equals(src)) throw new Error(`web 产物拷贝后不一致：${rel}`)
+  }
+  // 反方向也要一致：目标里多出文件说明清目录失败（旧 hash 的产物会让「长缓存」发出去的字节不可控）
+  const 回读 = await listFiles(dst)
+  if (JSON.stringify(回读) !== JSON.stringify(files)) {
+    throw new Error(`web 产物拷贝后文件清单不一致：源 ${files.length} 个、目标 ${回读.length} 个`)
+  }
+  console.log(`  web 产物：dist/ui-web/（${files.length} 个文件，与源逐字节一致）`)
+}
+
+/**
  * 把外部依赖写回 cli 包的 dependencies（产物 import 什么，包就声明什么——防漂移）。
  *
  * **两组分开写**（2026-10-23）：`optionalDependencies` 那组是「装不上也能跑」的原生依赖
@@ -143,6 +218,8 @@ async function syncCliDependencies(
 }
 
 async function main(): Promise<void> {
+  // **先构建 web 前端**：它失败时旧 `dist/` 还没被清掉（装配产物不该因为前端没构建而变成半截）。
+  buildWeb()
   const externalGroups = await externalDeps()
   const external = externalGroups.dependencies
   await rm(join(cliDir, 'dist'), { recursive: true, force: true })
@@ -167,6 +244,8 @@ async function main(): Promise<void> {
 
   // 页面资源跟着产物走（运行时读盘 ⇒ dist 不再自足；拷完逐字节断言）
   await copyPageAssets(join(cliDir, 'dist'))
+  // web 前端产物（`/app` 的页面与 `/app/assets/*`）同样跟着产物走，落点是 `dist/ui-web/`
+  await copyWebDist(join(cliDir, 'dist'))
 
   const bytes = Object.values(result.metafile.outputs)[0]?.bytes ?? 0
   console.log(`✓ 构建完成：${outFile.replace(root + '/', '')}（${(bytes / 1024).toFixed(1)} KB）`)

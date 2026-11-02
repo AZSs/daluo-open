@@ -1,0 +1,492 @@
+/**
+ * 页面状态层（`spec/web-frontend.md` 决策 3）。
+ *
+ * 旧页面是「模块级变量 + DOM 即状态」；React 版把**可观察状态**收进一个 store：
+ * `subscribe`/`getSnapshot` 给 `useSyncExternalStore` 用，写入口是几个 async 方法。
+ * **真相仍只在服务端事件日志里**：这里存的 events 是 `/events` 的镜像（按 seq 去重、有序），
+ * 列表/运行态/偏好都随时可从服务端重取；store 里没有任何「日志之外的真相」。
+ */
+import { ApiError, getJson, postJson } from '../lib/api.ts'
+import type {
+  Ev,
+  ModelGroup,
+  PendingAsk,
+  Prefs,
+  QueueItem,
+  SessionGroup,
+  SessionRow,
+  SessionsPayload,
+  SettingsPayload,
+} from '../lib/types.ts'
+
+const SESSION_KEY = 'daluo.session'
+
+export interface Note {
+  id: number
+  text: string
+  /** 附注级别：错误用 red（不自动消失，用户手动关；与旧页面 note 同款）。 */
+  tone: 'info' | 'error'
+}
+
+export interface State {
+  /** 首屏数据到位（列表 + 偏好都问过一次）。 */
+  ready: boolean
+  note: Note | null
+  sessions: SessionGroup[]
+  activeRoot: string | null
+  sessionsRevision: string | null
+  showArchived: boolean
+  /** 当前在看的会话（null = 空态）。 */
+  session: { root: string; name: string } | null
+  events: Ev[]
+  running: boolean
+  /** 当前待审批/待回答的那条（`ask/requested`，答完清空）。 */
+  ask: PendingAsk | null
+  pendingUser: string | null
+  queue: QueueItem[]
+  prefs: Prefs
+  models: ModelGroup[]
+  /** 当前会话用的模型（`GET /models` 的 current）；目录取不到就是 null（不编造标签）。 */
+  currentModel: string | null
+  defaultModel: string | null
+  /** 当前会话/提供方的上下文窗口（取不到为 null，不画芯片）。 */
+  contextWindow: number | null
+  /** 服务端配置档（`GET /settings` 的 profile）。 */
+  profile: string | null
+  settingsFile: string | null
+}
+
+const 默认偏好: Prefs = {
+  theme: 'light',
+  fontSize: 14,
+  scale: 'auto',
+  sendWhileBusy: 'queued',
+  processDisplay: 'fold',
+  goalMode: false,
+}
+
+function readStoredSession(): { root: string; name: string } | null {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY)
+    if (raw === null) return null
+    const parsed = (JSON.parse(raw) as { root?: unknown; name?: unknown })
+    if (typeof parsed.name !== 'string' || typeof parsed.root !== 'string') return null
+    return { root: parsed.root, name: parsed.name }
+  } catch {
+    return null
+  }
+}
+
+class WebStore {
+  private state: State = {
+    ready: false,
+    note: null,
+    sessions: [],
+    activeRoot: null,
+    sessionsRevision: null,
+    showArchived: false,
+    session: null,
+    events: [],
+    running: false,
+    ask: null,
+    pendingUser: null,
+    queue: [],
+    prefs: 默认偏好,
+    models: [],
+    currentModel: null,
+    defaultModel: null,
+    contextWindow: null,
+    profile: null,
+    settingsFile: null,
+  }
+
+  private listeners = new Set<() => void>()
+  private events = new Map<number, Ev>()
+  private es: EventSource | null = null
+  private noteSeq = 0
+  private noteTimer: ReturnType<typeof setTimeout> | null = null
+
+  // ── React 接缝 ────────────────────────────────────────────────────────────
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  readonly getSnapshot = (): State => this.state
+
+  private set(patch: Partial<State>): void {
+    this.state = { ...this.state, ...patch }
+    for (const listener of this.listeners) listener()
+  }
+
+  // ── 提示条（旧页面 note：一切失败都要有出口）──────────────────────────────
+  note(text: string, tone: 'info' | 'error' = 'info'): void {
+    this.noteSeq += 1
+    const note = { id: this.noteSeq, text, tone }
+    if (this.noteTimer !== null) clearTimeout(this.noteTimer)
+    this.noteTimer = tone === 'error' ? null : setTimeout(() => this.dismissNote(note.id), 6000)
+    this.set({ note })
+  }
+
+  dismissNote(id?: number): void {
+    if (this.noteTimer !== null) {
+      clearTimeout(this.noteTimer)
+      this.noteTimer = null
+    }
+    if (id !== undefined && this.state.note?.id !== id) return
+    this.set({ note: null })
+  }
+
+  // ── 首屏 ─────────────────────────────────────────────────────────────────
+  async init(): Promise<void> {
+    const stored = readStoredSession()
+    await Promise.all([this.loadPrefs(), this.loadSessions()])
+    if (stored !== null) {
+      this.openSession(stored.root, stored.name)
+    }
+    this.set({ ready: true })
+  }
+
+  async loadPrefs(): Promise<void> {
+    try {
+      const payload = await getJson<SettingsPayload>('/settings')
+      this.set({
+        prefs: { ...默认偏好, ...(payload.values ?? {}) },
+        profile: payload.profile ?? null,
+        settingsFile: payload.file ?? null,
+      })
+    } catch (error) {
+      // 偏好问不到就用缺省画（与旧页面同口径：不拦页面）
+      this.note(`读取界面偏好失败：${errorText(error)}`, 'error')
+    }
+  }
+
+  async setPref(patch: Partial<Prefs>): Promise<void> {
+    try {
+      const payload = await postJson<SettingsPayload>('/settings', patch)
+      this.set({ prefs: { ...this.state.prefs, ...(payload.values ?? {}) } })
+    } catch (error) {
+      this.note(`设置没存上：${errorText(error)}`, 'error')
+    }
+  }
+
+  // ── 会话列表 ──────────────────────────────────────────────────────────────
+  async loadSessions(): Promise<void> {
+    const archived = this.state.showArchived ? '&archived=1' : ''
+    const revision =
+      this.state.sessionsRevision !== null && !this.state.showArchived ? `&revision=${this.state.sessionsRevision}` : ''
+    try {
+      const payload = await getJson<SessionsPayload>(`/sessions?grouped=1${archived}${revision}`)
+      if (payload.unchanged === true) return
+      this.set({
+        sessions: payload.groups ?? [],
+        activeRoot: payload.active ?? this.state.activeRoot,
+        sessionsRevision: payload.revision ?? this.state.sessionsRevision,
+      })
+    } catch (error) {
+      this.note(`会话列表加载失败：${errorText(error)}`, 'error')
+    }
+  }
+
+  toggleArchived(): void {
+    this.set({ showArchived: !this.state.showArchived, sessionsRevision: null })
+    void this.loadSessions()
+  }
+
+  // ── 当前会话 ──────────────────────────────────────────────────────────────
+  openSession(root: string, name: string): void {
+    this.closeStream()
+    this.events.clear()
+    this.set({ session: { root, name }, events: [], running: false, ask: null, pendingUser: null, queue: [] })
+    try {
+      localStorage.setItem(SESSION_KEY, JSON.stringify({ root, name }))
+    } catch {
+      // localStorage 不可用（隐私模式）：只影响「记住上次」，不拦页面
+    }
+    this.openStream(name)
+    void this.loadRunning(name)
+    void this.loadQueue(name)
+    void this.loadModels(name)
+    void this.loadContextWindow(name)
+  }
+
+  /** 空态（新建会话还没落盘）：列表照旧，会话流清空。 */
+  newSession(): void {
+    this.closeStream()
+    this.events.clear()
+    this.set({ session: null, events: [], running: false, ask: null, pendingUser: null, queue: [] })
+    try {
+      localStorage.removeItem(SESSION_KEY)
+    } catch {
+      // 同上：只影响「记住上次」
+    }
+  }
+
+  closeStream(): void {
+    if (this.es !== null) {
+      this.es.close()
+      this.es = null
+    }
+  }
+
+  private openStream(name: string): void {
+    const es = new EventSource(`/events?session=${encodeURIComponent(name)}`)
+    this.es = es
+    // 连上就一次拉回「此刻的队列/运行态」：Last-Event-ID 只补事件，运行态是另一条路（spec/b3-server.md）
+    es.onopen = () => {
+      void this.loadQueue(name)
+      void this.loadRunning(name)
+    }
+    es.onmessage = (message) => {
+      let event: Ev
+      try {
+        event = JSON.parse(message.data) as Ev
+      } catch {
+        return // 坏帧丢弃（与旧页面同口径；不吞成形似事件）
+      }
+      this.pushEvent(event)
+    }
+    es.addEventListener('note', (message) => {
+      const data = (message as MessageEvent).data
+      if (typeof data === 'string') this.note(data)
+    })
+    // onerror 空实现：EventSource 自己会重连（断网恢复后带 Last-Event-ID 补齐）
+  }
+
+  private pushEvent(event: Ev): void {
+    if (this.events.has(event.seq)) return
+    this.events.set(event.seq, event)
+    const events = [...this.events.values()].sort((a, b) => a.seq - b.seq)
+    const patch: Partial<State> = { events }
+    if (event.type === 'message/user' && typeof event.content === 'string' && event.content === this.state.pendingUser) {
+      patch.pendingUser = null
+    }
+    if (event.type === 'ask/requested') {
+      patch.ask = {
+        id: String(event.id ?? ''),
+        question: String(event.question ?? ''),
+        options: Array.isArray(event.options) ? (event.options as PendingAsk['options']) : [],
+        input: event.input,
+        riskLevel: typeof event.riskLevel === 'string' ? event.riskLevel : undefined,
+        origin: typeof event.origin === 'string' ? event.origin : undefined,
+      }
+    }
+    if (event.type === 'ask/answered' && this.state.ask !== null && String(event.id ?? '') === this.state.ask.id) {
+      patch.ask = null
+    }
+    if (event.type === 'message/assistant' || event.type === 'tool/result') this.set(patch)
+    else this.set(patch)
+  }
+
+  async loadRunning(name: string): Promise<void> {
+    try {
+      const payload = await getJson<{ running?: boolean }>(`/running?session=${encodeURIComponent(name)}`)
+      if (this.state.session?.name !== name) return
+      this.set({ running: payload.running === true })
+    } catch {
+      // 问不到就不订（运行态是辅助面，失败不刷错误条——否则断网时满屏红）
+    }
+  }
+
+  async loadQueue(name: string): Promise<void> {
+    try {
+      const payload = await getJson<{ pending?: QueueItem[] }>(`/queue?session=${encodeURIComponent(name)}`)
+      if (this.state.session?.name !== name) return
+      this.set({ queue: payload.pending ?? [] })
+    } catch {
+      // 同上：队列是辅助面
+    }
+  }
+
+  async loadModels(name?: string): Promise<void> {
+    try {
+      const query = name === undefined ? '' : `?session=${encodeURIComponent(name)}`
+      const payload = await getJson<{
+        groups?: ModelGroup[]
+        current?: string
+        default?: string
+      }>(`/models${query}`)
+      this.set({
+        models: payload.groups ?? [],
+        currentModel: typeof payload.current === 'string' ? payload.current : this.state.currentModel,
+        defaultModel: typeof payload.default === 'string' ? payload.default : this.state.defaultModel,
+      })
+    } catch {
+      // 模型目录拿不到 = 不画模型芯片，不拦页面
+    }
+  }
+
+  /**
+   * 会话内切模型（`POST /session-model`）：**一个选择同时给 provider 与 model**。
+   * 服务端回 `found` 说「在不在目录里」，但它**不据此拒绝**——照旧如实回报、不猜（旧页面同口径）。
+   */
+  async switchModel(provider: string | undefined, providerName: string | undefined, model: string): Promise<void> {
+    if (model === '') return
+    const session = this.state.session
+    try {
+      const result = await postJson<{
+        provider?: string
+        model?: string
+        found?: boolean | null
+        defaultSaved?: boolean
+      }>('/session-model', {
+        model,
+        ...(provider === undefined ? {} : { provider }),
+        ...(session === null ? {} : { session: session.name }),
+      })
+      const 在不在目录 =
+        result.found === false
+          ? '——目录里没有它：仍已切好，但下一次请求若上游不认会当场报错'
+          : result.found === null
+            ? '——目录取不到，**没验过**'
+            : ''
+      this.note(
+        `已切到 ${result.provider !== undefined ? `${providerName ?? result.provider} / ` : ''}${result.model ?? model}（${
+          session === null ? '作为新会话的默认' : '本会话'
+        }；下一个请求生效）${在不在目录}${result.defaultSaved === false ? '；默认没存上（选择已在会话日志里）' : ''}`,
+      )
+      await this.loadModels(session?.name)
+    } catch (error) {
+      this.note(`切模型失败：${errorText(error)}`, 'error')
+    }
+  }
+
+  async loadContextWindow(name: string): Promise<void> {
+    try {
+      const payload = await getJson<{
+        provider?: { contextWindowTokens?: number } | null
+        contextWindowTokens?: number
+      }>(`/provider?session=${encodeURIComponent(name)}`)
+      const window = payload.contextWindowTokens ?? payload.provider?.contextWindowTokens
+      if (this.state.session?.name !== name) return
+      this.set({ contextWindow: typeof window === 'number' && window > 0 ? window : null })
+    } catch {
+      this.set({ contextWindow: null })
+    }
+  }
+
+  // ── 发送 / 中断 ───────────────────────────────────────────────────────────
+  async send(raw: string): Promise<boolean> {
+    const prompt = raw.trim()
+    if (prompt === '') return false
+    if (this.state.running && this.state.prefs.sendWhileBusy === 'queued') {
+      await this.enqueue(prompt)
+      return true
+    }
+    const isNew = this.state.session === null
+    const root = this.state.session?.root ?? this.state.activeRoot
+    if (root === null) {
+      this.note('还不知道工作区根：先等首屏加载完', 'error')
+      return false
+    }
+    const name = isNew ? `s-${Date.now()}.jsonl` : this.state.session!.name
+    if (isNew) this.openSession(root, name)
+    this.set({ pendingUser: prompt, running: true })
+    try {
+      await postJson<{ interrupted?: boolean; error?: string }>('/chat', {
+        prompt,
+        logFile: name,
+        ...(isNew ? { sessionId: name.replace(/\.jsonl$/, '') } : {}),
+        stream: true,
+      })
+      if (this.state.session?.name !== name.replace(/\.jsonl$/, '')) {
+        // 发出去之后服务端可能建了带别的 id 的日志（续跑以日志自身 sessionId 为准）：回列表重新对齐
+        void this.loadSessions()
+      }
+      // 正常结束什么都不写：回复本身就在事件流里（旧页面同口径）
+    } catch (error) {
+      // 发送失败 ⇒ 把乐观气泡摘掉（它根本没出去，留着就是撒谎）
+      this.set({ pendingUser: null })
+      this.note(`发送失败：${errorText(error)}`, 'error')
+      this.set({ running: false })
+      return false
+    } finally {
+      if (this.state.session?.name === name.replace(/\.jsonl$/, '') || isNew) this.set({ running: false })
+      void this.loadSessions()
+    }
+    return true
+  }
+
+  async enqueue(text: string): Promise<void> {
+    const session = this.state.session
+    if (session === null) return
+    try {
+      await postJson('/queue', { session: session.name, op: 'add', text })
+      await this.loadQueue(session.name)
+    } catch (error) {
+      this.note(`进队列失败：${errorText(error)}`, 'error')
+    }
+  }
+
+  /** 审批/提问应答：页面不解释选项语义，只把服务端认得的字段原样送回去。 */
+  async answer(payload: Record<string, unknown>): Promise<void> {
+    const session = this.state.session
+    if (session === null) return
+    try {
+      await postJson('/answer', { session: session.name, ...payload })
+    } catch (error) {
+      this.note(`应答未被接受：${errorText(error)}`, 'error')
+    }
+  }
+
+  async stop(): Promise<void> {
+    const session = this.state.session
+    if (session === null) return
+    try {
+      await postJson('/interrupt', { session: session.name })
+    } catch (error) {
+      this.note(`停止没生效：${errorText(error)}`, 'error')
+    } finally {
+      // 运行态归真相：问服务端（停止可能已经没在跑）
+      void this.loadRunning(session.name)
+    }
+  }
+
+  // ── 会话动作 ──────────────────────────────────────────────────────────────
+  async archive(name: string, archived: boolean): Promise<void> {
+    try {
+      await postJson('/sessions/archive', { session: name, archived })
+      await this.loadSessions()
+    } catch (error) {
+      this.note(`归档失败：${errorText(error)}`, 'error')
+    }
+  }
+
+  async rename(name: string, title: string): Promise<void> {
+    try {
+      await postJson('/sessions/rename', { session: name, title })
+      await this.loadSessions()
+    } catch (error) {
+      this.note(`改名失败：${errorText(error)}`, 'error')
+    }
+  }
+
+  async remove(name: string): Promise<void> {
+    try {
+      await postJson('/sessions/delete', { session: name })
+      if (this.state.session?.name === name) this.newSession()
+      await this.loadSessions()
+    } catch (error) {
+      this.note(`删除失败：${errorText(error)}`, 'error')
+    }
+  }
+
+  /** 列表里所有根拍平（平铺视图用；根信息靠每行的 root 分组携带）。 */
+  flatRows(): { row: SessionRow; root: string; groupName: string }[] {
+    const rows: { row: SessionRow; root: string; groupName: string }[] = []
+    for (const group of this.state.sessions) {
+      for (const row of group.sessions) rows.push({ row, root: group.root, groupName: group.name })
+    }
+    rows.sort((a, b) => b.row.lastActiveMs - a.row.lastActiveMs)
+    return rows
+  }
+}
+
+function errorText(error: unknown): string {
+  if (error instanceof ApiError) return error.message
+  return error instanceof Error ? error.message : String(error)
+}
+
+export const store = new WebStore()
