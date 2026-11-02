@@ -208,6 +208,28 @@ describe('stopServeServer：优雅关闭', () => {
   })
 })
 
+describe('stopServeServer：装配级资源收口', () => {
+  it('★ dispose 被 await（fire-and-forget 会让 SIGINT 先于插件子进程的 SIGTERM）', async () => {
+    let closed = false
+    let disposed = false
+    const fake = {
+      closeAllConnections: (): void => {},
+      close: (cb: () => void): void => {
+        closed = true
+        cb()
+      },
+      // 故意异步：不 await 的实现会让断言读到 false
+      dispose: async (): Promise<void> => {
+        await new Promise((r) => setTimeout(r, 20))
+        disposed = true
+      },
+    } as unknown as Parameters<typeof stopServeServer>[0]
+    await stopServeServer(fake)
+    expect(closed).toBe(true)
+    expect(disposed, 'dispose 没被 await').toBe(true)
+  })
+})
+
 describe('serveCompactBudget：客户声明的上下文窗口接线（spec/compaction.md「窗口改由客户声明」——serve 入口不得直用 128k 兜底）', () => {
   const CRED = {
     DALUO_LLM_BASE_URL: 'https://x/v1',

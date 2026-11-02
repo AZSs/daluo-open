@@ -76,6 +76,17 @@ const MIME_BY_EXT: Readonly<Record<string, string>> = {
   '.wasm': 'application/wasm',
   '.pdf': 'application/pdf',
   '.zip': 'application/zip',
+  // 视频/音频：页面侧插件素材要用（启动动画的 mp4）。浏览器 `<video>` 的播放/拖动依赖正确的
+  // `content-type` + Range，认不出的扩展名会被当八位字节流，有些浏览器就**不播**。
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/x-m4v',
+  '.webm': 'video/webm',
+  '.ogv': 'video/ogg',
+  '.mov': 'video/quicktime',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.m4a': 'audio/mp4',
 }
 
 /** 扩展名 → MIME（大小写不敏感；认不出回 `DEFAULT_STATIC_MIME`）。 */

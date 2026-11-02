@@ -161,7 +161,7 @@ describe('R15：技能目录可配（含 HTTP 那条路）', () => {
       // + **G7-20 的 `GET /tokens`** + **G2-40 的 `GET /watch`** + **G2-44 的 `POST /command/stop`**
       // ——与 routes.test.ts / auth.test.ts 同源
       //（三处一起改，理由同上：加端点要带理由）。
-      expect(h.routes.length, '不配也能正常装配（内建 69 条都在）').toBe(69)
+      expect(h.routes.length, '不配也能正常装配（内建 71 条都在：69 + 插件页面接缝 2）').toBe(71)
     } finally {
       await h.close()
     }

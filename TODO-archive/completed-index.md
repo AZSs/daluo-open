@@ -395,3 +395,10 @@
 | 闸拒绝不可见（G1-32 自审 M6） | `b502511` |
 
 <!-- 批条目索引:end -->
+
+## 插件适配（2026-11-02）
+
+- [x] 页面侧插件接缝（同源脚本 / 素材挂载 / 动态 JSON）— `spec/plugin-page.md`，本笔（2026-11-02）
+- [x] `packages/plugin-codewave-gateway`（CodeWave 本地网关，host-side）— 本笔，零依赖，39 用例
+- [x] `packages/plugin-boot-animation`（启动动画，page-side）— 本笔，54 用例，`source-budget` 已登记 ceiling
+- 逐笔落地记录（做了什么/判据/变异/真跑证据/边界）见 `TODO-archive/2026-11.md` ①

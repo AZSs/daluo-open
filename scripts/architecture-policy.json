@@ -1,5 +1,26 @@
 {
-  "layerOrder": ["cosmokit", "protocol", "cordis", "core", "server", "cli"],
-  "forbiddenDeps": ["effect", "@effect", "inversify", "tsyringe", "awilix", "typedi"],
-  "notes": []
+  "layerOrder": [
+    "cosmokit",
+    "protocol",
+    "cordis",
+    "core",
+    "server",
+    "cli",
+    "plugin-boot-animation",
+    "plugin-codewave-gateway"
+  ],
+  "forbiddenDeps": [
+    "effect",
+    "@effect",
+    "inversify",
+    "tsyringe",
+    "awilix",
+    "typedi"
+  ],
+  "notes": [
+    {
+      "date": "2026-11-02",
+      "note": "新增两个**产品插件包** `plugin-boot-animation` / `plugin-codewave-gateway`：它们是依赖 core/cordis 的上层包（不是基座），排在 `cli` 之后。两者 `src` 均**零 `@daluo/*` 运行时依赖**（boot-animation 用自定结构类型避免幽灵依赖，gateway 只用 `node:`）；仍显式登记层，避免「来源包不在 layerOrder」这类提示与将来真加类型依赖时静默跳过。测试文件里的 `@daluo/core/internal` 是 test-only import，不进本闸的边统计。"
+    }
+  ]
 }

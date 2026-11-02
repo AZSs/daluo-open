@@ -62,7 +62,7 @@ async function assembleWithGuard(deny: string): Promise<DecisionAssembly> {
 describe('装配顺序 = 语义（waterfall 短路）', () => {
   it('★ 用户插件在 policy 之前：它的 deny 生效（真跑翻车的那条）', async () => {
     const asm = await assembleWithGuard('bash')
-    expect(asm.entries.map((e) => e.id)).toEqual(['plugin-ui', 'plugin-tools', 'guard', 'policy', 'doom-loop']) // 顺序本身也钉住（两个注册表最先）
+    expect(asm.entries.map((e) => e.id)).toEqual(['plugin-ui', 'plugin-tools', 'plugin-page', 'guard', 'policy', 'doom-loop']) // 顺序本身也钉住（两个注册表最先）
     const out = await dispatchPreExecute(asm.ctx, { toolCallId: 'c', toolName: 'bash', input: { command: 'echo x' }, meta: META_BASH })
     expect(out).toMatchObject({ kind: 'deny' })
   })

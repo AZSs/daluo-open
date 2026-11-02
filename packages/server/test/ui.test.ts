@@ -320,7 +320,9 @@ describe('Web UI：页面与脚本（spec/web-ui.md 判据 1–4）', () => {
       // 页面真能拿到数据（走一遍真请求，证明这两个端点与这个 cwd 对得上）
       const list = (await (await fetch(`${h.base}/files`, { headers: { cookie: h.cookie } })).json()) as { entries: { name: string }[] }
       // API 是**稳定的名字序**（目录在前是 UI 的呈现排序，不是 API 的承诺）——这里钉住的正是这个分工
-      expect(list.entries.map((e) => e.name)).toEqual(['README.md', 'packages'])
+      // `.daluo` 由 `GET /` 的首屏装配创建（工具产物根；spec/plugin-page.md 决策 6 的成本），
+      // 它确实在盘上 ⇒ `/files` 如实列出它；这条判据只看**用户文件**的稳定名字序。
+      expect(list.entries.map((e) => e.name).filter((n) => n !== '.daluo')).toEqual(['README.md', 'packages'])
       const page = (await (await fetch(`${h.base}/file?path=README.md`, { headers: { cookie: h.cookie } })).json()) as { text: string; eof: boolean }
       expect(page.text).toBe('# 标题\n正文')
       expect(page.eof).toBe(true)
