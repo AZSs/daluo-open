@@ -82,7 +82,7 @@ export interface BootAnimationHostContext {
   logger?: { warn(...args: unknown[]): void }
 }
 
-/** 页面脚本的同源 URL（宿主把它作为 `<script src>` 注入 `/ui.js` 之前）。 */
+/** 页面脚本的同源 URL（宿主把它作为 `<script src>` 注入 React 入口 module script 之前）。 */
 export const SCRIPT_SRC = `${ASSETS_PREFIX}/${PLUGIN_MOUNT}/boot-screen.js`
 
 /**

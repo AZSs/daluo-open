@@ -58,16 +58,16 @@
 见「5. P6 切换」）。
 React 一上，这些判据**要么必红、要么静默恒绿（扫到 0 文件仍 pass 的假门）**。
 
-| 步 | 动作 | 不可换的理由 |
-|---|---|---|
-| 1 | 把 41 个 `*-core` 纯函数区段**原样**抽成 TS 模块（`packages/web/src/core/*.ts`），判据改为直接 import 单测 | 先保住 40+ 条最有价值的行为判据，这一步不碰 UI，风险最低 |
-| 2 | 搭 `packages/web` + 打通 `/` 的产物服务/CSP/no-store | 先证明「发得出去、加载得起来」 |
-| 3 | token 层 + 三列骨架（侧栏/composer/右栏空壳）+ 主题/字号/缩放 | 视觉基本盘先立 |
-| 4 | 对话流 + `/events`（乐观节点、折叠、导航条、工具卡、Markdown） | 最高频、判据最密 |
-| 5 | composer 全链路 + 审批条 + 队列 | 一次会话闭环 |
-| 6 | 侧栏列表 + 设置（通用/模型）+ 右栏 files/preview | P0 |
-| 7 | P1：轨迹 / git+diff / 任务 / 终端管道档 / `/watch` / 插件行（**已落地**，见「4. P1 尾账落地」） | |
-| 8 | 判据收口：**每条退役都要在同一 commit 写「为什么退役 + 用什么等价判据替代」** | 本仓纪律：闸要么红过、要么显式退役，不许留假绿 |
+| 步 | 动作 | 不可换的理由 | 状态（2026-11-02） |
+|---|---|---|---|
+| 1 | 把 41 个 `*-core` 纯函数区段**原样**抽成 TS 模块（`packages/web/src/core/*.ts`），判据改为直接 import 单测 | 先保住 40+ 条最有价值的行为判据，这一步不碰 UI，风险最低 | ✅ `aef5be85`：41 段进 web/core，server 侧 `ui-*` 纯函数判据全部改直接 import |
+| 2 | 搭 `packages/web` + 打通 `/` 的产物服务/CSP/no-store | 先证明「发得出去、加载得起来」 | ✅ `a617e525`（`/app` 共存）→ `9f8caec1` P6 切 `/` + `/assets/:file` |
+| 3 | token 层 + 三列骨架（侧栏/composer/右栏空壳）+ 主题/字号/缩放 | 视觉基本盘先立 | ✅ `a617e525`：`page.css` 586 变量逐字搬、`useApplyPrefs`（主题/字号/缩放） |
+| 4 | 对话流 + `/events`（乐观节点、折叠、导航条、工具卡、Markdown） | 最高频、判据最密 | ✅ `a617e525`：45 类事件显式映射表 + 折叠/思维链/工具卡/导航条 |
+| 5 | composer 全链路 + 审批条 + 队列 | 一次会话闭环 | ✅ `a617e525`：队列/模型座/@ 引用/斜杠/附件/上下文芯片 + 审批条 |
+| 6 | 侧栏列表 + 设置（通用/模型）+ 右栏 files/preview | P0 | ✅ `a617e525`：侧栏动作 + 设置四页 + 右栏 files/preview/git |
+| 7 | P1：轨迹 / git+diff / 任务 / 终端管道档 / `/watch` / 插件行（**已落地**，见「4. P1 尾账落地」） | | ✅ `aef5be85`：五块全落 + 端点闸扫描面迁 React |
+| 8 | 判据收口：**每条退役都要在同一 commit 写「为什么退役 + 用什么等价判据替代」** | 本仓纪律：闸要么红过、要么显式退役，不许留假绿 | ✅ `9f8caec1`：`spec/web-frontend.md` §5 逐条表 + `check:templates` 显式退役 + `gate-red-proof` 换被试 |
 
 **共存的实现形态（P0–P5，历史）**：新页面挂在 `/app`（`GET /app` 出 Vite 产物、`GET /app/assets/:file` 出静态资源；
 Vite `base = '/app/'`），旧 `GET /` 与 `/ui.js` 原样保留。**P6 已切换**：`GET /` 出 React 外壳、`GET /assets/:file` 出资源
@@ -147,7 +147,8 @@ Vite `base = '/app/'`），旧 `GET /` 与 `/ui.js` 原样保留。**P6 已切�
 | `check-templates.test.ts` + `check:templates` 闸 + 注册表条目 + npm 命令 | **显式退役**：靶文件 `ui/html.ts` 删除、闸没有任何受检面；`MIN_注册表` 15 → 14（只随退役下调，理由写在此） |
 | `event-render-coverage.test.ts`（page.js 事件表全覆盖） | 退役：等价在 `packages/web/test/stream/event-render.test.ts`（45 类：26 画/19 明确跳过；未知类型不画原始 type） |
 | `theme-tokens.test.ts`（`uiHtml()` 的 token 对账） | 重定向：读 `packages/web/src/styles/page.css`（旧 page.css 的逐字副本），逐值对账逻辑不变 |
-| `brand-mark.test.ts`（三处同源） | 改指当前消费者（React 侧栏 logo）；旧页两处消费面已不存在 |
+| `brand-mark.test.ts`（三处同源） | 重写成 `packages/web/test/brand.test.ts`：几何/取色/三消费面照旧；
+「web 副本 ↔ 服务端副本逐字相等」改「单源」（服务端副本只剩测试引用 ⇒ P6 收尾删除，见 §6） |
 | `ui-{dsh-metrics,markdown,queue-resync,refs,scale,send-order,sidebar}.test.ts` | 退役：行为判据在 P0/P1 已迁到 `packages/web/test/{stream,composer,dock,settings,core}/**`；旧页 `UI_JS` 源码切片无受检面 |
 | 各服务端测试里的「呈现侧（`/ui.js`）」段（search/project/upload/live/sessions-revision/model-catalog） | 退役并留理由；**服务端 HTTP 契约判据一条不删弱**（逐文件报告见 commit message） |
 
@@ -167,7 +168,7 @@ P6 删旧页时把三块能力一起删掉了；判据退役报告把它们点�
 |---|---|---|---|
 | 工作区切换（`#wsgroup`→`#wsmenu`→`#picker`，`/fs-dirs`、`POST /workspace`、`/workspaces/unregister`） | `page.js:1427-1496/3498-3549/3750-3790` | `src/workspace/{api,model,data,hooks,views}.tsx`；`Sidebar` 接线（trigger/menu/picker + `#wsgroup` 目录字形） | `test/workspace/**` 50 条（回包解析/失败≠空目录/回执不认不 reload/菜单与 picker 结构） |
 | 会话正文检索命中区（`GET /search?q=`、250ms 合并、skipped 如实、点命中跳 seq） | `page.js:1251-1289`、`page.js:1548-1550` | `src/search/**`（parse/client/texts/filter/view + `SessionSearch`）；`Sidebar` 列表之后接线；命中点击 → `store.openSession` + App `focusSeq` + `[data-seq]` 滚动 + `.flash` | `test/search/**` 51 条（坏回包按失败、不吞 skipped、去抖只发最后一次、空查询不请求、SSR 结构与点击参数） |
-| 品牌标记（侧栏 logo / 空态 hero / favicon） | `html.ts:26/34`、`page.js:5100-5114` | `src/brand.ts`（与 `server/src/brand.ts` 逐字副本）+ `Sidebar` logo `brandMarkSvg(20)` + `Stream` 空态 `.hero` `brandMarkSvg(48)` + `main.tsx` 注入 data-URI favicon；空态 chip 回侧栏工作区入口 | `server/test/brand-mark.test.ts` 12 条（两副本逐字相等 + 三个消费面）；hero 空态判据 `buildStreamModel` 与 `Stream` 同源，`#conv[data-hero]` 由 App 摊 |
+| 品牌标记（侧栏 logo / 空态 hero / favicon） | `html.ts:26/34`、`page.js:5100-5114` | **单源** `packages/web/src/brand.ts`（服务端旧副本只剩测试引用 ⇒ 收尾删除）+ `Sidebar` logo `brandMarkSvg(20)` + `Stream` 空态 `.hero` `brandMarkSvg(48)` + `main.tsx` 注入 data-URI favicon；空态 chip 回侧栏工作区入口 | `web/test/brand.test.ts` 10 条（几何/取色/导出面/三个消费面）；hero 空态判据 `buildStreamModel` 与 `Stream` 同源，`#conv[data-hero]` 由 App 摊 |
 
 **如实差异（不是缺口，是选择）**：①工作区失败提示就地显示（旧页是全局吐司——React 侧栏没有吐司挂点，文案逐字保留）；
 ②旧页侧栏「搜索会话」`Ctrl+K` 按钮/折叠输入框未复刻（输入框恒显，行为等价）；③hero 工作区 chip 走「点 `#wsgroup`」同一条路径，

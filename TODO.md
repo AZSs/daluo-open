@@ -850,7 +850,9 @@
       `MIN_注册表` 15 → 14 只随退役下调）。
     - [x] **P6 缺口同轮补齐（2026-11-02）**：①工作区切换整条（`src/workspace/**` + Sidebar trigger/menu/picker，50 条判据）；
       ②会话正文检索命中区（`src/search/**` + Sidebar 接线 + 命中跳 seq + 滚动 flash，51 条判据）；③品牌标记接回
-      （`web/src/brand.ts` 与服务端逐字同源 + 侧栏 logo 20 + 空态 hero 48 + favicon data URI，brand-mark 12 条判据）。
+      （`web/src/brand.ts` 单源 + 侧栏 logo 20 + 空态 hero 48 + favicon data URI，`web/test/brand.test.ts` 10 条判据）。
+      P6 收尾时删掉旧页遗留的 `server/src/brand.ts` 副本（只剩测试在引用 ⇒ 死代码）与 `server/test/brand-mark.test.ts`，
+      判据迁到 `packages/web/test/brand.test.ts`（几何/取色/导出面/三个消费面）。
       证据：`npm run typecheck` 0 错误；`npx vitest run packages/web/test` 104 文件 / 773 用例全绿；各任务附「违规样本→变红」记录。
     - [ ] P6 之后的未收账（都带指针，不许当已收）：①图片预览字节端点（`/file` 对二进制 415 + CSP 只有 `img-src data:`）；
       ②轨迹的搜索/导轨四投影/详情面板/行点击跳转未迁；③`/live` 无 `id:` 帧 ⇒ 断线期间增量不可恢复（服务端现状）；

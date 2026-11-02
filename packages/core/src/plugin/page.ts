@@ -31,7 +31,7 @@ declare module '@daluo/cordis' {
   }
 }
 
-/** 一条同源脚本贡献：宿主把它作为 `<script src>` 注入内建页面的 `/ui.js` **之前**。 */
+/** 一条同源脚本贡献：宿主把它作为 `<script src>` 注入内建页面**第一个 module script（React 入口）之前**。 */
 export interface PluginPageScript {
   /** 全局唯一（重复 = 报错，不静默覆盖——同 loader / pluginUi 的口径）。 */
   id: string
