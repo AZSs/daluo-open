@@ -152,7 +152,7 @@ Vite `base = '/app/'`），旧 `GET /` 与 `/ui.js` 原样保留。**P6 已切�
 | 各服务端测试里的「呈现侧（`/ui.js`）」段（search/project/upload/live/sessions-revision/model-catalog） | 退役并留理由；**服务端 HTTP 契约判据一条不删弱**（逐文件报告见 commit message） |
 
 **验证**：`npm run check` 全绿（typecheck + 14 道静态闸 + vitest）；`packages/web` 94 文件 672 用例；
-真浏览器验收（真 server + 假 LLM + 真 Chrome over CDP）**22 条全过**：`/` 出 React 外壳、页面派发就绪接缝、
+真浏览器验收（`npm run verify:web`，真 server + 假 LLM + 真 Chrome over CDP）**22 条全过**：`/` 出 React 外壳、页面派发就绪接缝、
 会话/流式占位/侧栏/dock 四入口/设置/轨迹/权限档/任务段、零运行时异常与零 CSP 违规。
 
 **仍未收的账（P6 不假装收掉）**：图片预览无字节端点；轨迹的搜索/导轨四投影/详情面板/行点击未迁；
@@ -206,7 +206,8 @@ P6 删旧页时把三块能力一起删掉了；判据退役报告把它们点�
 | 设置 | `src/settings/**`：通用/模型/提供方/插件四页；插件行 POST 后**重拉真值**；provider 保存/测试/删除两段确认 | `test/settings` 6 文件 90 用例 |
 | 侧栏/会话头 | 会话动作（重命名/分支/归档/删除两步确认/导出）由**同一份** `sessionActions.tsx` 供侧栏行菜单与会话头 ⋯；标题行内改名；侧栏搜索；设置入口 | 由验收脚本覆盖（DOM 行为） |
 
-- 真浏览器验收（`.scratch/web-migration/accept.mjs`，真 server + 假 LLM + 真 Chrome over CDP）**17 条全过**：
+- 真浏览器验收（`npm run verify:web` → `scripts/web-acceptance.mjs`，真 server + 假 LLM + 真 Chrome over CDP；
+  手动跑、不进 `check`，前置 `npm run build -w @daluo/web`）**17 条全过**：
   React 挂载 / `#prompt` / `aside` / `#conv` / 真会话列表 / `data-theme` / `--ui-scale` / 点开真会话出
   `.sesshead` + `.msg` + 导出链接 / 会话头动作菜单四项 / 侧栏搜索 / 右栏打开 / 设置浮层四页签 / **零运行时异常与 CSP 拦截**。
 - **真跑抓到并修掉三个浏览器专属缺陷**（判据层看不到，取证只能靠验收脚本）：

@@ -19,6 +19,7 @@
     "check:erasable": "node scripts/check-erasable.ts",
     "build": "node scripts/build.ts",
     "verify:install": "node scripts/verify-install.ts",
+    "verify:web": "node scripts/web-acceptance.mjs",
     "build:sdk": "node scripts/build-sdk.ts",
     "verify:sdk": "node scripts/verify-sdk.ts",
     "release:verify": "npm run build && npm run build:sdk && npm run verify:install && npm run verify:sdk",
