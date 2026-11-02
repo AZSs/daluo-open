@@ -794,9 +794,12 @@
     **手写 SPA 没有组件架构**（`page.js` 7661 行、imperative DOM、无组件/状态边界；`spec/web-ui.md` 决策 25 只移植了
     dsh 的 design token，没移植它的组件层）。
     口径：**独立工作流**（单独 git worktree `../daluo-web`），与插件适配解耦；`spec/plugin-page.md` 的接缝与现有
-    API/SSE 契约**不变**；P0 先出 `spec/web-frontend.md`（Vite + React + 目录/构建产物/端点契约/`/app` 共存期），
-    P6 才删旧 `page.js`。**依赖白名单与 lock 变更待用户确认**（候选：react / react-dom / vite / @vitejs/plugin-react /
-    testing-library）；`scripts/build.ts` 与 `check:web-endpoints` 要跟着改。**未开工**（本笔只立 board task + 本条）。
+    API/SSE 契约**不变**；**spec 已出**：`spec/web-frontend.md`（2026-11-02：独立包 `packages/web` = Vite + React、
+    构建产物由现有 server 静态服务、`/app` 共存期 P0–P5、P6 删旧 `page.js`；三条不变式 + 8 步实施顺序：
+    **先抽 41 个纯函数区段，再换渲染层，最后收判据**；需求基线 `spec/web-frontend-baseline.md`）。
+    **依赖白名单与 lock 变更待用户确认**（候选：react / react-dom / vite / @vitejs/plugin-react /
+    testing-library）；`scripts/build.ts`、`verify-install`、`check:web-endpoints`、`check:templates` 要跟着改。
+    **未开工**（本笔只立项：spec + board task + 本条）。
 
 ## 待办（回炉工程——已实现件厚化，进度对齐 spec/refactor-plan.md）
 
