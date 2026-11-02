@@ -74,6 +74,7 @@ import {
   resolveStaticTarget,
   type StaticMount,
 } from './static.ts'
+import { pluginPageRoutes } from './plugin-page.ts'
 import { isWithinDir, liveWriterPid, probeProvider, readRepairs, writerBusyMessage } from '@daluo/core/internal'
 import { 是会话日志名 } from '@daluo/core/internal'
 import type { DiagnosticsProbeFn } from '@daluo/core/internal'
@@ -1029,6 +1030,19 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     return decisionAssembly
   }
 
+  /**
+   * 页面侧贡献的装配来源（`spec/plugin-page.md`）：`GET /`、`/plugin-assets/...`、`/plugin-data/...` 共用。
+   *
+   * 与 `/chat`、`/plugin-ui` 是**同一份按根缓存**（`decisionFor`）——页面拿到的脚本清单、素材挂载
+   * 与 agent 实际吃的策略来自同一次装配；分两份的话「页面注入了脚本、底下却是另一套插件」就是静默漂移。
+   * 代价如实写：**首屏会等一次装配**（插件模块导入 + 可能的 MCP/LSP 连接，只发生一次）；
+   * 装了慢 MCP 的部署首屏会变慢——这是「页面侧插件」的固有成本，不藏。
+   */
+  async function pageAssembly(): Promise<DecisionAssembly> {
+    const { probe, tools: builtinTools } = await buildTools()
+    return decisionFor(probe, builtinTools)
+  }
+
   /** 会话内模型切换：**落日志**（真相）+ 存默认（新会话的起点）。 */
   async function switchRoot(next: string): Promise<void> {
     if (next === activeRoot) return
@@ -1470,12 +1484,18 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         // 不给 `'self'`/`https:`，所以「从网络取图」这条路依然是堵死的。
         // 主题接缝（spec/web-ui.md 决策 4）：用户 token 覆盖注入在页面自带样式**之后** ⇒ 用户优先
         const theme = themeStyleTag(homedir())
-        return new Response(uiHtml(activeRoot, theme.css), {
+        // 页面侧插件贡献（spec/plugin-page.md）：脚本清单与素材挂载来自**按根缓存的那次装配**。
+        // 首屏触发的这一次装配与 `/chat`、`/plugin-ui` 共用（不是每请求新建）。
+        const asm = await pageAssembly()
+        const 页面脚本 = asm.page.listScripts().map((脚本) => 脚本.src)
+        // `media-src` 只在真有素材挂载时放开：没装页面插件时 CSP 与改动前**逐字相同**（行为零变化）。
+        const 页面Csp = asm.page.listAssets().length > 0 ? `${uiCsp}; media-src 'self'` : uiCsp
+        return new Response(uiHtml(activeRoot, theme.css, 页面脚本), {
           status: 200,
           headers: {
             'content-type': 'text/html; charset=utf-8',
             // R2：CSP 从硬编码字面量改成**可覆盖的基座缺省**（`options.uiCsp`；缺省值与本改动前逐字相同）
-            'content-security-policy': uiCsp,
+            'content-security-policy': 页面Csp,
             // **不许缓存**（2026-09-18 实测踩到）：这一版是单文件 UI，URL 里没有任何版本指纹——
             // 没有 cache-control 时浏览器按启发式缓存，于是「重装/重启 daluo 后刷新页面还是旧界面」。
             // 本人现场踩到：新构建 + 新服务进程，页面里仍是旧 CSS（`--ui-scale` 读不到）。
@@ -3687,6 +3707,9 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         }
       },
     },
+    // 页面侧插件的素材面与数据面（spec/plugin-page.md）：路由与处理器都在 plugin-page.ts，
+    // 这里只把「按根缓存的决策点装配」注入进去（它属于载体）。
+    ...pluginPageRoutes(pageAssembly),
     {
       method: 'GET',
       path: '/sessions',
@@ -4277,6 +4300,12 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       // 装配失败的 promise 直接吞掉：半路抛错时资源未建成（或已由调用方善后），close 不该再抛。
       const assembly = await toolsAssembly?.catch(() => undefined)
       await assembly?.close()
+      // **插件装配也是进程级资源**（`ctx.effect` 里可能 spawn 子进程、开监听、挂 watcher）：
+      // 服务关了不 dispose 就是孤儿进程/泄漏句柄（2026-11-02 由 CodeWave 网关插件真跑暴露：
+      // 服务关掉后代理子进程还在 18999 上监听）。按根缓存的决策装配同上，吞掉装配失败。
+      const decision = await decisionAssembly?.catch(() => undefined)
+      decisionAssembly = undefined
+      await decision?.dispose()
       // 终端是本进程起的长驻 shell：**必须一起收**，否则服务关了、shell 还挂着（孤儿进程；
       // 上游 terminal 服务的 dispose 同理是 awaited 收尾）。注册表在这个闭包里，所以收在这里。
       await terminals.closeAll()
@@ -4348,7 +4377,7 @@ export function compactForModelResolver(
   return (model) => compactBudgetForModel(provider, model, compact, env)
 }
 
-export function createDaluoServer(opts: DaluoServerOptions): Server & { launchToken: string; routes: readonly RouteDef[]; runs: RunRegistry } {
+export function createDaluoServer(opts: DaluoServerOptions): Server & { launchToken: string; routes: readonly RouteDef[]; runs: RunRegistry; dispose: () => Promise<void> } {
   const handle = createDaluoFetch(opts)
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     void (async () => {
@@ -4400,5 +4429,12 @@ export function createDaluoServer(opts: DaluoServerOptions): Server & { launchTo
     })()
   })
   server.on('close', () => { void handle.close() }) // 终端同在这条路上（见 createDaluoFetch 的 close）
-  return Object.assign(server, { launchToken: handle.launchToken, routes: handle.routes, runs: handle.runs })
+  return Object.assign(server, {
+    launchToken: handle.launchToken,
+    routes: handle.routes,
+    runs: handle.runs,
+    // 显式收口入口：`close` 事件里的 `handle.close()` 是 fire-and-forget（浏览器端关闭路径不该等），
+    // 而**程序化关闭**（CLI 的 SIGINT、测试、宿主）需要 `await` 到资源真收完。
+    dispose: handle.close,
+  })
 }

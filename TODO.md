@@ -789,6 +789,14 @@
     不能当纯重构顺手做。
   - 选项：（a）按面板拆多个真文件 + 多个同源 `<script src>`（**不需要构建**，CSP 仍 `'self'`，但改红线）；
     （b）基座 UI 整体构建化——`spec/web-static.md` 早记过「`ui.ts` 已 8000+ 行，基座自己的 UI 也迟早构建化」。
+  - **2026-11-02 拍板：走 (b) 的彻底版——单独立项迁 React/Vite（组件化），不再按 (a) 拆同源 script 走。**
+    起因：用户当场判「服务端直出单页不太对，怎么这么丑」；核实后根因**不是单文件行数**，而是
+    **手写 SPA 没有组件架构**（`page.js` 7661 行、imperative DOM、无组件/状态边界；`spec/web-ui.md` 决策 25 只移植了
+    dsh 的 design token，没移植它的组件层）。
+    口径：**独立工作流**（单独 git worktree `../daluo-web`），与插件适配解耦；`spec/plugin-page.md` 的接缝与现有
+    API/SSE 契约**不变**；P0 先出 `spec/web-frontend.md`（Vite + React + 目录/构建产物/端点契约/`/app` 共存期），
+    P6 才删旧 `page.js`。**依赖白名单与 lock 变更待用户确认**（候选：react / react-dom / vite / @vitejs/plugin-react /
+    testing-library）；`scripts/build.ts` 与 `check:web-endpoints` 要跟着改。**未开工**（本笔只立 board task + 本条）。
 
 ## 待办（回炉工程——已实现件厚化，进度对齐 spec/refactor-plan.md）
 

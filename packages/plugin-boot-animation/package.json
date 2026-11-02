@@ -1,0 +1,30 @@
+{
+  "name": "@daluo/plugin-boot-animation",
+  "version": "0.1.0",
+  "description": "大罗启动动画：首屏覆盖层、多片随机、片尾交叉溶解、点击进入；设置走 daluo 设置页（移植自 dsh-boot-animation）。",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "license": "MIT",
+  "author": "dsh-boot-animation contributors (upstream: lxj5820)",
+  "contributors": [
+    "daluo contributors"
+  ],
+  "upstream": {
+    "name": "dsh-boot-animation",
+    "version": "0.2.0",
+    "author": "lxj5820",
+    "url": "https://github.com/lxj5820/dsh-boot-animation",
+    "license": "MIT",
+    "note": "src/client/boot-screen.js 从上游 src/boot-screen.js 移植（保留 MIT 头注与改写说明）；宿主半按 daluo 页面侧接缝重写，见 README。"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}

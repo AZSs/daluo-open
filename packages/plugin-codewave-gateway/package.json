@@ -1,0 +1,24 @@
+{
+  "name": "@daluo/plugin-codewave-gateway",
+  "version": "0.1.0",
+  "description": "把 CodeWave 测试环境网关接进大罗：本地 OpenAI 兼容代理 + 幂等写入 daluo provider 的 cordis 插件，每个使用者用自己的 CodeWave 登录态",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "keywords": [
+    "daluo",
+    "plugin",
+    "codewave",
+    "openai-proxy"
+  ]
+}

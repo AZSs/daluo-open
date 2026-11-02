@@ -168,12 +168,15 @@ export async function startServeServer(
  * 为什么不能只 `server.close(cb)`：`/events` 是**永续 SSE 长连接**，浏览器还开着时那条连接
  * 既不结束也不空闲——close 的回调要等**所有**连接结束才触发，第一次 Ctrl+C 后进程会挂住。
  */
-export function stopServeServer(server: Server): Promise<void> {
+export async function stopServeServer(server: Server & { dispose?: () => Promise<void> }): Promise<void> {
   // 先拆存量连接再 close：否则 SSE 永续连接让 close 回调永远不触发（Node ≥18.2，本仓 engines ≥22.18）
   server.closeAllConnections()
-  return new Promise<void>((resolve) => {
+  await new Promise<void>((resolve) => {
     server.close(() => resolve())
   })
+  // close 事件里的资源收口是 fire-and-forget；**SIGINT 这条路上必须等它**，
+  // 否则进程退出比「插件 spawn 的子进程收到 SIGTERM」更快（2026-11-02 真跑暴露的孤儿进程）。
+  await server.dispose?.()
 }
 
 export interface ServeCommandInput {

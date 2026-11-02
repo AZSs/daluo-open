@@ -9,8 +9,25 @@ import { brandFaviconHref, brandMarkSvg } from '../brand.ts'
 import { escapeHtml } from '../copy.ts'
 import { UI_CSS } from './assets.ts'
 
-/** 页面骨架（样式与对 /ui.js 的引用；不放内联脚本，好让 CSP 收紧到 script-src 'self'）。 */
-export function uiHtml(cwd: string, themeCss = ''): string {
+/**
+ * 属性值转义：`escapeHtml` 只覆盖文本节点需要的那三个字符（`& < >`），
+ * 而写进 `src="..."` 时**引号同样能提前闭合并注入属性**。注册表侧已经拒了引号/尖括号/空白，
+ * 这里是模板拼接层的最后一道——两道都成立才叫门，只靠一道就是「另一个调用方忘转义」的伏笔。
+ */
+function 属性转义(值: string): string {
+  return escapeHtml(值).replaceAll('"', '&quot;').replaceAll("'", '&#39;')
+}
+
+/**
+ * 页面骨架（样式与对 /ui.js 的引用；不放内联脚本，好让 CSP 收紧到 script-src 'self'）。
+ *
+ * `pageScripts` = 页面侧插件贡献的同源脚本（`spec/plugin-page.md`），**写在 `/ui.js` 之前**：
+ * 覆盖层必须抢在页面脚本之前跑（parser-blocking 才有意义）。src 已在注册表侧过了
+ * 「同源绝对路径」那道门；这里**再做一次属性转义**——门漏一个字符时，属性提前闭合
+ * 会把插件提供的字符串变成标签，转义是模板拼接这层的最后一道。
+ */
+export function uiHtml(cwd: string, themeCss = '', pageScripts: readonly string[] = []): string {
+  const 插件脚本 = pageScripts.map((src) => `<script src="${属性转义(src)}"></script>`).join('')
   return `<!doctype html>
 <html lang="zh-CN" data-theme="light"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -255,6 +272,6 @@ export function uiHtml(cwd: string, themeCss = ''): string {
   </div>
 </div>
 <style id="user-theme">${escapeHtml(themeCss)}</style>
-<script src="/ui.js"></script>
+${插件脚本}<script src="/ui.js"></script>
 </body></html>`
 }

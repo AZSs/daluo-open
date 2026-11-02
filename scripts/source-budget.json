@@ -2,14 +2,29 @@
   "redline": 800,
   "files": {
     "packages/server/src/ui/page.js": 7661,
-    "packages/server/src/server.ts": 4404,
+    "packages/server/src/server.ts": 4440,
     "packages/core/src/agent/team/service.ts": 1530,
     "packages/core/src/agent/runner.ts": 1298,
     "packages/core/src/session/event/schema.ts": 1085,
     "packages/core/src/terminal/session.ts": 819,
-    "packages/core/src/session/storage/jsonl.ts": 809
+    "packages/core/src/session/storage/jsonl.ts": 809,
+    "packages/plugin-boot-animation/src/client/boot-screen.js": 1072
   },
   "notes": [
+    {
+      "date": "2026-11-02",
+      "file": "packages/server/src/server.ts",
+      "from": 4404,
+      "to": 4440,
+      "reason": "页面侧插件接缝（spec/plugin-page.md）的载体入口：+23 行 = `GET /` 里的注入（pageAssembly + 取脚本清单 + 按需 `media-src`，约 8 行）+ `pageAssembly()` 装配来源（约 9 行，注释压过）+ import/spread 两行。**先治本过一轮**：`/plugin-assets` 与 `/plugin-data` 两条路由连同 Range/分档处理器整体搬进新文件 `plugin-page.ts`（`pluginPageRoutes` 工厂），server.ts 只留一行 spread——初稿 +49（4453），搬走后 +23。另 +13 行同日补的**生命周期收口**：`handle.close()` 里 dispose 按根缓存的插件装配（`decisionAssembly`）+ 返回对象上的 `dispose: handle.close`（程序化关闭要能 await）。**这不是可选增量**：真跑暴露了不 dispose 就留孤儿进程（CodeWave 网关 spawn 的代理在服务关掉后仍监听 18999），根因是 `handle.close` 只收了 toolsAssembly/terminal/watch，漏了插件 ctx.effect。剩余增长无法再挪：注入点在 `GET /` 处理器里，装配来源涉及 `buildTools`/`decisionFor` 的按根缓存，都是载体专属（core 不知道服务端如何装配）。治本路径：下次拆 server.ts 时跟 `GET /` 一起搬（与既有 G1-36 那批同批）。"
+    },
+    {
+      "date": "2026-11-02",
+      "file": "packages/plugin-boot-animation/src/client/boot-screen.js",
+      "from": 0,
+      "to": 1072,
+      "reason": "启动动画的**浏览器端脚本**（`dsh-boot-animation` MIT 源码移植，上游 1541 行；只删 dsh 专属能力：进度弧、预览 API、React 设置卡片、moov 恢复，并把配置来源改为 `GET /plugin-data/boot-animation/boot.json`、交棒改为 `daluo:page-ready` + 15s 兜底）。**为什么是单个大文件不拆模块**：它是**按 URL 原样发出字节的浏览器资源**（`/plugin-assets/boot-animation/plugin/boot-screen.js`），拆成多文件要么给零依赖插件包加打包步骤、要么加第二个 `script` 注册（执行顺序/失败隔离都变成新面）；本包要能被任意已安装的大罗按绝对路径加载，这两条都不能接受。纯静态资产、不参与本仓构建；判据是 `new Function` 契约测 10 条 + 真装配集成 3 条（`packages/plugin-boot-animation/test`，5 文件 54 用例全绿）。预算按「移植资产」入账，不按本仓手写源码的口径收紧。"
+    },
     {
       "date": "2026-10-23",
       "file": "packages/server/src/ui/page.js",

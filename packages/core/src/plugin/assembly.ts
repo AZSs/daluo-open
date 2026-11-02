@@ -2,7 +2,8 @@
  * 决策点装配的**唯一入口**（`spec/plugin-system.md` 决策 6）：三个载体（CLI / HTTP server / MCP）
  * 都用它，于是「本进程的决策点面是什么」只有一个答案。
  *
- * 装配内容（按装载顺序）：**两个注册表**（`plugin-ui` / `plugin-tools`，见 `ui.ts` / `tools.ts`）
+ * 装配内容（按装载顺序）：**三个注册表**（`plugin-ui` / `plugin-tools` / `plugin-page`，
+ * 见 `ui.ts` / `tools.ts` / `page.ts`）
  * → **用户插件**（`daluo.plugins.ts` / `DALUO_PLUGINS`，见 `config.ts`）→ **内置条目**
  * （policy / guardian / after-edit-diag，见 `builtins.ts`），然后一次性装载并审计。
  *
@@ -31,6 +32,7 @@ import { resolvePluginConfig, type ResolvePluginConfigInput } from './config.ts'
 import { decisionEntries } from './builtins.ts'
 import { EXTERNAL_HOOKS_SERVICE, type ExternalHookConfig } from '../hooks/external.ts'
 import { pluginUiProvider, type PluginUiRegistry } from './ui.ts'
+import { pluginPageProvider, type PluginPageRegistry } from './page.ts'
 import { mergeTools, pluginToolsProvider } from './tools.ts'
 import type { Tool } from '../agent/tool.ts'
 import { loadPlugins, type PluginAuditRow, type PluginEntry } from './loader.ts'
@@ -87,6 +89,11 @@ export interface DecisionAssembly {
   /** 页面侧插件行注册表（`GET/POST /plugin-ui` 读它；见 `spec/plugin-ui.md`）。 */
   ui: PluginUiRegistry
   /**
+   * 页面侧贡献注册表（同源脚本 / 素材挂载 / 动态 JSON；见 `spec/plugin-page.md`）。
+   * 载体在内建页面 `/`、`/plugin-assets/...`、`/plugin-data/...` 三处消费它。
+   */
+  page: PluginPageRegistry
+  /**
    * **工具面（内置 + 插件，已合并）**——载体直接用它，**不必也不许**自己再拼一遍
    * （R24；`spec/plugin-tools.md` 决策 4'）。合并只在本函数里做一次，撞名照旧抛错。
    */
@@ -114,11 +121,12 @@ export async function resolveDecisionEntries(
   })
   const config: ResolvePluginConfigInput = { cwd: input.cwd, env: input.env, ...(input.home ? { home: input.home } : {}) }
   const user = await resolvePluginConfig(config)
-  // 顺序：页面侧注册表 → 用户插件 → 内置。两段理由都在文件头：
+  // 顺序：**三个注册表** → 用户插件 → 内置。两段理由都在文件头：
   // ①注册表必须最早（inject 缺席 = 插件静默不做事）；②用户插件必须在 policy 之前（waterfall 短路）。
   const uiRow: PluginEntry = { id: 'plugin-ui', plugin: pluginUiProvider() }
   const toolsRow: PluginEntry = { id: 'plugin-tools', plugin: pluginToolsProvider() }
-  return { entries: [uiRow, toolsRow, ...user.entries, ...builtin], baseUrl: user.baseUrl, sources: user.sources }
+  const pageRow: PluginEntry = { id: 'plugin-page', plugin: pluginPageProvider() }
+  return { entries: [uiRow, toolsRow, pageRow, ...user.entries, ...builtin], baseUrl: user.baseUrl, sources: user.sources }
 }
 
 /** 装好一个可直接交给 runner 的决策点 context（装配失败即抛，消息列出所有坏行）。 */
@@ -136,9 +144,11 @@ export async function assembleDecisionContext(input: DecisionAssemblyInput): Pro
     ctx.provide(EXTERNAL_HOOKS_SERVICE, input.externalHooks)
   }
   const audit = await loadPlugins(ctx, entries, options)
-  // 注册表由 `plugin-ui` 那条 entry 在装载时提供（装完必在；不在就是装配坏了，让它炸而不是给个空表）
+  // 注册表由 `plugin-ui` / `plugin-tools` / `plugin-page` 三条 entry 在装载时提供
+  //（装完必在；不在就是装配坏了，让它炸而不是给个空表）
   const ui = ctx.pluginUi
+  const page = ctx.pluginPage
   // **合并只有这一处**（R24；决策 4'）：内置 + 插件，撞名抛错。载体直接拿 `tools` 用。
   const tools: readonly Tool[] = mergeTools(input.builtinTools, ctx.pluginTools.list())
-  return { ctx, entries, sources, audit, ui, tools, dispose: () => ctx.fiber.dispose() }
+  return { ctx, entries, sources, audit, ui, page, tools, dispose: () => ctx.fiber.dispose() }
 }
