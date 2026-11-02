@@ -10,6 +10,8 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactElement } from 'react'
 
 import { getJson } from '../lib/api.ts'
+import { changeHit } from '../watch/hit.ts'
+import type { WatchSubscribe } from '../watch/types.ts'
 
 import { failureText } from './errors.ts'
 import { SearchRows, TreeRows } from './FilesView.tsx'
@@ -20,6 +22,7 @@ import {
   dirsFailed,
   dirsLoaded,
   dirsLoadStart,
+  expandedDirs,
   flattenTree,
   normalizeListing,
   rootNote,
@@ -40,15 +43,23 @@ const IDLE_SEARCH: SearchState = { phase: 'idle', rows: [], failure: null, trunc
 export function FilesPane({
   rootName,
   onOpenPreview,
+  watchSubscribe,
 }: {
   rootName: string
   onOpenPreview: (path: string) => void
+  /** `/watch` 订阅（`null` = 没连上/还没开会话）；收到变更只重取受影响的已展开层。 */
+  watchSubscribe: WatchSubscribe | null
 }): ReactElement {
   const [dirs, setDirs] = useState<DirMap>(() => dirsLoadStart({}, ''))
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState('')
   const [search, setSearch] = useState<SearchState>(IDLE_SEARCH)
   const seq = useRef(0)
+  /** 订阅回调里要读**当前**展开态（闭包只拿得到建立订阅那一刻的 `dirs`）。 */
+  const dirsRef = useRef<DirMap>(dirs)
+  dirsRef.current = dirs
+  /** 同一层的重取合并成一次（变更成串来时不排一串 `/files`）。 */
+  const refreshing = useRef(new Set<string>())
 
   const loadDir = useCallback((path: string): void => {
     setDirs((current) => dirsLoadStart(current, path))
@@ -64,6 +75,40 @@ export function FilesPane({
   useEffect(() => {
     loadDir('')
   }, [loadDir])
+
+  /**
+   * 变更驱动的**增量重取**（旧页 `refreshDirs`，`page.js:7274-7288`）：只重取受影响的已展开层。
+   * 展开态不必手工恢复——它挂在 `DirMap` 的 `expanded` 上，父层重取不会碰子层的状态，
+   * 子目录只要还出现在父层列表里就自动保持展开（旧页要按 `data-path` 认回，是因为状态在 DOM 里）。
+   */
+  const refreshDir = useCallback((path: string): void => {
+    if (refreshing.current.has(path)) return
+    refreshing.current.add(path)
+    setDirs((current) => dirsLoadStart(current, path))
+    getJson<DockDirListing>(`/files?path=${encodeURIComponent(path)}`)
+      .then((raw) => {
+        setDirs((current) => dirsLoaded(current, path, normalizeListing(raw)))
+      })
+      .catch((error: unknown) => {
+        setDirs((current) => dirsFailed(current, path, failureText('读不到目录', error)))
+      })
+      .finally(() => {
+        refreshing.current.delete(path)
+      })
+  }, [])
+
+  useEffect(() => {
+    if (watchSubscribe === null) return undefined
+    return watchSubscribe((frame) => {
+      if (frame.kind === 'gap') {
+        // 断档 ⇒ 整块重取（旧页 `变更整块重取`：文件页重取根这一层）。
+        for (const path of expandedDirs(dirsRef.current)) refreshDir(path)
+        return
+      }
+      const hit = changeHit(frame.event, { previewPath: '', dirs: expandedDirs(dirsRef.current) })
+      for (const path of hit.dirs) refreshDir(path)
+    })
+  }, [watchSubscribe, refreshDir])
 
   const toggleDir = (path: string): void => {
     const dir = dirs[path]

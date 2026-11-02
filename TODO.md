@@ -822,8 +822,22 @@
       ②主题 `<style>` 注入位置（暗色用户 token 被 page.css 盖掉）；③回合导航条在 `/events` 重放风暴下 effect 内同步
       `setState` ⇒ React #185 `Maximum update depth exceeded`（修法：滚动读数走 rAF + 同值短路；`renderToStaticMarkup`
       判据永远看不到这类缺陷，取证只能靠验收脚本）。
-    - [ ] 下一步（P1 尾账 → P6 切换）：`/live` 流式正文与实时区、轨迹页签、终端管道档、权限档芯片、任务区、
-      `/file-version` 预览变更条、图片预览字节面（需服务端新端点 + CSP）→ P6 切 `/` 并删旧 `page.js`/`page.css`/`html.ts`。
+    - [x] **P1 尾账五块并行落地（本笔）**：`/live` 流式正文与 `.tcmdlive` 实时区（自包含 `LiveStream` + 工具卡实时尾巴
+      + `.tool-stop`，交棒去重/`done` 收连接/4s 兜底）、轨迹页签（`#tab-chat/#tab-traj` + 六列表格 + 拍平语义）、
+      终端管道档（`TerminalPane`，引擎无 PTY 时如实走管道档、不画假终端）、任务区（`#taskarea` + `#tasks` 菜单，
+      3s 轮询）、权限档芯片（`#accesschip/#accessmenu` + `POST /session-profile` 成功才覆盖）、`/watch` 订阅
+      （帧解析/抖动合并/可见展开层增量重取/预览 `/file-version` 探针三态变更条）。
+      证据：`packages/web/test` **94 文件 / 672 用例全绿**；web tsc 0 错误；真浏览器验收 **21 条全过**（新增轨迹切换/
+      权限档芯片/任务段/dock 终端入口）。另修 store 真缺陷：`session.name` 带 `.jsonl` 与去扩展名值比较恒 false
+      （`send` 的 finally 不落 `running=false`，页面停在运行态；真跑由 live 队友顺带发现）。
+    - [x] **`check:web-endpoints` 扫描面迁移（本笔，P6 前置）**：从「只扫 `page.js` 的 `fetch` 字面量」改到
+      「`packages/web/src` 下全部 `.ts/.tsx` 的 `fetch|getJson|postJson|postBytes|postOk|sessionExportUrl|new EventSource`
+      + P6 前旧页」；新增「受检文件数下限」自证；闸夹具与 `gate-red-proof` 同步。违规样本（临时在 api.ts 塞
+      `getJson('/definitely-gone')`）→ `node scripts/check-web-endpoints.ts` 退出码 **1** 并点名
+      `packages/web/src/lib/api.ts:70 /definitely-gone`，还原后 111 条字面量全通过。
+    - [ ] 下一步（P6 切换）：`GET /` 指向 React 产物、删旧 `page.js`/`page.css`/`html.ts` 模板区段、`check:templates`
+      显式退役（写理由+替代判据）、旧 `ui*` 判据逐条归宿（平移/重写/退役并记理由）、图片预览字节面（需服务端新端点 + CSP）、
+      `/file-version` 在真实 `/watch` 断线场景的行为补验（当前只到纯逻辑 + SSR 判据）。
 
 ## 待办（回炉工程——已实现件厚化，进度对齐 spec/refactor-plan.md）
 

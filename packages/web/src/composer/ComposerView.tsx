@@ -100,6 +100,8 @@ export interface ComposerViewProps {
   state: ComposerViewState
   actions: ComposerViewActions
   refs: ComposerViewRefs
+  /** 工具条最前面的外壳注入节点（权限档芯片 `#accesschip`；旧页它在 tools 第一位）。 */
+  chrome?: ReactNode
 }
 
 /** 空态与有会话态的两句 placeholder（旧页 `syncPlaceholder` 逐字）。 */
@@ -109,7 +111,7 @@ export function placeholderFor(hasSession: boolean): string {
     : '问点什么——这句会开一个新会话（@ 引用工作区文件；Enter 发送，Shift+Enter 换行）'
 }
 
-export function ComposerView({ state, actions, refs }: ComposerViewProps): ReactNode {
+export function ComposerView({ state, actions, refs, chrome }: ComposerViewProps): ReactNode {
   const placements = busyPlacements(state.prefs.sendWhileBusy)
   const menus = state.menus
   return (
@@ -174,6 +176,7 @@ export function ComposerView({ state, actions, refs }: ComposerViewProps): React
         />
         <div className="crow">
           <div className="tools">
+            {chrome}
             <button
               className="add"
               id="attach"

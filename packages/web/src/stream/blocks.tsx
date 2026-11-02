@@ -6,15 +6,18 @@
  * 纯函数口径全部 import 自 `core/`（`cardTitle`/`cardKind`/`shortTail`/`outputText`/`compactTokens`/
  * `stampOf`/`diffLineRole`/`ansiLines`），本文件只决定「元素怎么摆」。
  */
-import { useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 
 import { Markdown } from '../components/Markdown.tsx'
 import { stampOf } from '../core/copy.ts'
 import { fmtDuration } from '../core/fold.ts'
 import { cardKind, cardTitle } from '../core/present.ts'
 import { short, outputText } from '../core/tool.ts'
+import { termPinned } from '../core/term.ts'
 import { shortTail } from '../core/think.ts'
 import { compactTokens } from '../core/usage.ts'
+import { currentLiveSession, useLiveCommands } from '../live/registry.ts'
+import { stopLiveCommand } from '../live/stop.ts'
 import type { Ev } from '../lib/types.ts'
 import { UNKNOWN_EVENT_TEXT } from './event-render.ts'
 import type { AssistantBlock, AssistantData, ToolCallBlock, TurnBadge } from './stream-model.ts'
@@ -137,6 +140,23 @@ export function ToolCard({ block, hidden = false }: { block: ToolCallBlock; hidd
   const kind = String(cardKind(result?.present))
   const state = result === null ? 'running' : failed ? 'err' : 'ok'
   const inputText = short(outputText(block.input) as string, 4000) as string
+  // 命令实时区（`G2-44` 呈现侧）：帧从 `/live` 来，经 `live/registry.ts` 送到这张卡上。
+  // 结果一到就不再画（结果才是权威那份；旧页 `page.js:3205` 同款），所以这里按 `result === null` 收。
+  const liveView = useLiveCommands().get(block.toolCallId) ?? null
+  const liveTail = liveView === null ? '' : liveView.tail
+  const showLive = result === null && liveView !== null
+  const [stopping, setStopping] = useState(false)
+  const [stopError, setStopError] = useState('')
+  const liveRef = useRef<HTMLPreElement | null>(null)
+  // 实时区只留尾巴 4000 字（`core/command.ts` 的 `命令尾部`，在 `live/state.ts` 里截）；
+  // 这里只管"跟不跟到底"：用户往上翻了就别抢他的滚动（终端页同一条判据 `termPinned`，8px 内算在底部）。
+  useEffect(() => {
+    const node = liveRef.current
+    if (node === null) return
+    if (termPinned(node.scrollTop, node.clientHeight, node.scrollHeight) === true) {
+      node.scrollTop = node.scrollHeight
+    }
+  }, [liveTail])
   return (
     <div className="tool" data-state={state} data-kind={kind === '' ? undefined : kind} hidden={hidden}>
       <div
@@ -156,7 +176,31 @@ export function ToolCard({ block, hidden = false }: { block: ToolCallBlock; hidd
           </span>
         ) : null}
         <span className="tstat">{state === 'running' ? '…' : failed ? '✗' : '✓'}</span>
+        {showLive && liveView.running ? (
+          <button
+            className="tool-stop"
+            type="button"
+            disabled={stopping}
+            onClick={(event) => {
+              event.stopPropagation()
+              setStopping(true)
+              void stopLiveCommand(block.toolCallId, currentLiveSession()).then((message) => {
+                if (message === '') return
+                setStopping(false)
+                setStopError(message)
+              })
+            }}
+          >
+            停止这条
+          </button>
+        ) : null}
       </div>
+      {showLive ? (
+        <pre className="tcmdlive" ref={liveRef}>
+          {liveTail}
+        </pre>
+      ) : null}
+      {showLive && stopError !== '' ? <div className="meta">{stopError}</div> : null}
       <div className="tool-body" hidden={!open}>
         <div className="lbl">参数</div>
         <pre>{inputText}</pre>

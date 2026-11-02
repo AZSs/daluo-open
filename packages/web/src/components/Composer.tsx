@@ -46,9 +46,11 @@ interface ComposerProps {
    * 外壳没接就不渲染那行（不摆一个按不动的钮）。
    */
   onOpenSettings?: () => void
+  /** 工具条最前面的外壳注入节点（权限档芯片；不传就不画）。 */
+  toolsSlot?: ReactNode
 }
 
-export function Composer({ prefs, running, queueCount, hasSession, onOpenSettings }: ComposerProps): ReactNode {
+export function Composer({ prefs, running, queueCount, hasSession, onOpenSettings, toolsSlot }: ComposerProps): ReactNode {
   const state = useStore()
   const queued = toQueuedInputs(state.queue)
   const sessionName = state.session?.name ?? null
@@ -621,6 +623,7 @@ export function Composer({ prefs, running, queueCount, hasSession, onOpenSetting
         attaching,
       }}
       actions={actions}
+      chrome={toolsSlot}
       refs={{
         textarea: textareaRef,
         fileInput: fileInputRef,

@@ -23,6 +23,7 @@
 import { useMemo, type ReactNode } from 'react'
 
 import type { Ev } from '../lib/types.ts'
+import { LiveStream } from '../live/LiveStream.tsx'
 import { buildStreamModel, foldOfTurn } from '../stream/stream-model.ts'
 import { TurnView } from '../stream/turn-view.tsx'
 
@@ -60,9 +61,10 @@ export function Stream({
   const model = useMemo(() => buildStreamModel(events), [events])
   const lastIndex = model.turns.length - 1
   const lastTurn = model.turns[lastIndex]
-  // 按下发送到第一帧之间总得有个「在跑」的线索，而且它必须是**会消失**的那一种（旧页 live 气泡的
-  // statusline 同款）；它由下一条 assistant 消息取代。流式正文本身走 /live，那是另一条通道（见报告）。
-  const waitingFirstFrame = running && lastTurn !== undefined && lastTurn.assistants.length === 0
+  // 交棒序号：最新一条 assistant 消息的 seq。它一变 ⇒ `/live` 的直播正文立刻收掉
+  // （最终消息才是权威那份；旧页在 message/assistant 分支里调 dropLive()，page.js:3141）。
+  const lastAssistant = lastTurn === undefined ? undefined : lastTurn.assistants[lastTurn.assistants.length - 1]
+  const handoffSeq = lastAssistant === undefined ? null : lastAssistant.event.seq
   return (
     <>
       {model.turns.map((turn, index) => {
@@ -74,11 +76,8 @@ export function Stream({
           <div className="ububble">{pendingUser}</div>
         </div>
       ) : null}
-      {waitingFirstFrame ? (
-        <div className="msg assistant streaming" key="streaming">
-          <div className="statusline">正在生成</div>
-        </div>
-      ) : null}
+      {/* 直播气泡：自己开 /live（正文/思维链增量 + done 收尾）；最终消息一到就交棒收掉 */}
+      <LiveStream session={session} running={running} handoffSeq={handoffSeq} />
       {model.turns.length === 0 && pendingUser === null ? (
         <div className="note">
           {session === null

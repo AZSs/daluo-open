@@ -38,6 +38,7 @@ export const DOCK_KIND_TITLES: Record<DockKind, string> = {
   preview: '文本预览',
   git: '变更',
   diff: '改动',
+  terminal: '终端',
   guide: '开始',
 }
 
@@ -94,9 +95,9 @@ export function canCloseTab(tabs: readonly DockTab[], id: string): boolean {
 
 /**
  * ＋菜单的页类型（旧页 `renderDockMenu`：注册表里 `page=true` 的全部类型 = 文件 / 终端 / 变更 / 开始）。
- * 终端不在 task-8 范围，所以这里只摆文件 / 变更 / 开始；菜单项的顺序与旧页一致（引导殿后）。
+ * 顺序与旧页一致（引导殿后）。
  */
-export const DOCK_MENU_KINDS: readonly DockKind[] = ['files', 'git', 'guide']
+export const DOCK_MENU_KINDS: readonly DockKind[] = ['files', 'terminal', 'git', 'guide']
 
 /** 引导页的一枚入口（旧页 `dockGuideEntries`：注册表里 page=true、有描述、且不是引导自己）。 */
 export interface GuideEntry {

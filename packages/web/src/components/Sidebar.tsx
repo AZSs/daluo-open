@@ -13,6 +13,7 @@ import { useState, type ReactNode } from 'react'
 import { store } from '../state/store.ts'
 import type { SessionGroup, SessionRow } from '../lib/types.ts'
 import { SessionMenu } from './sessionActions.tsx'
+import { TasksSection } from '../tasks/Tasks.tsx'
 
 function rowLabel(row: SessionRow): string {
   return row.title ?? row.name.replace(/^s-|\.jsonl$/g, '')
@@ -217,6 +218,7 @@ export function Sidebar({
           ))}
         </div>
       </div>
+      <TasksSection />
       {onOpenSettings === undefined ? null : (
         <div className="footArea">
           <button className="panelRow" id="settings" title="设置（外观 / 对话 / 模型 / 配置文件）" onClick={onOpenSettings}>

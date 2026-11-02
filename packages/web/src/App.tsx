@@ -14,6 +14,8 @@ import { Sidebar } from './components/Sidebar.tsx'
 import { JumpToBottom, SessionStats, Stream, TodoDock, TurnRail } from './components/Stream.tsx'
 import { Dock, toggleDock, useDockUi } from './dock/Dock.tsx'
 import { SettingsPanel } from './settings/SettingsPanel.tsx'
+import { AccessChip } from './access/AccessChip.tsx'
+import { TrajectoryView, type TrajViewMode } from './traj/TrajectoryView.tsx'
 import { resolveUiScale } from './core/ui-scale.ts'
 import { store } from './state/store.ts'
 import { useStore } from './state/useStore.ts'
@@ -64,6 +66,7 @@ export function App(): ReactNode {
   // 「最近一次跳转命中的 seq」= 旧页 lastJumpSeq：刚跳过去的回合格外不能马上被折起来
   const [focusSeq, setFocusSeq] = useState<number | null>(null)
   const dock = useDockUi()
+  const [view, setView] = useState<TrajViewMode>('events')
   useBootstrap()
   useApplyPrefs(state.prefs)
 
@@ -77,24 +80,36 @@ export function App(): ReactNode {
         onOpenSettings={() => setSettingsOpen(true)}
       />
       <section id="conv">
-        <SessionHead session={state.session} dockOpen={dock.open} onToggleDock={toggleDock} />
+        <SessionHead
+          session={state.session}
+          dockOpen={dock.open}
+          onToggleDock={toggleDock}
+          view={view}
+          onView={setView}
+        />
         <div className="streamwrap">
-          <div id="stream">
-            <Stream
-              events={state.events}
-              pendingUser={state.pendingUser}
-              running={state.running}
-              session={state.session?.name ?? null}
-              processDisplay={state.prefs.processDisplay}
-              focusSeq={focusSeq}
-            />
-            {state.note !== null && !settingsOpen ? (
-              <div className={`note${state.note.tone === 'error' ? ' err' : ''}`} key={state.note.id}>
-                {state.note.text}
-              </div>
-            ) : null}
+          <div id="stream" className={view === 'trajectory' ? 'traj-mode' : undefined}>
+            {view === 'trajectory' ? (
+              <TrajectoryView session={state.session} />
+            ) : (
+              <>
+                <Stream
+                  events={state.events}
+                  pendingUser={state.pendingUser}
+                  running={state.running}
+                  session={state.session?.name ?? null}
+                  processDisplay={state.prefs.processDisplay}
+                  focusSeq={focusSeq}
+                />
+                {state.note !== null && !settingsOpen ? (
+                  <div className={`note${state.note.tone === 'error' ? ' err' : ''}`} key={state.note.id}>
+                    {state.note.text}
+                  </div>
+                ) : null}
+              </>
+            )}
           </div>
-          <TurnRail events={state.events} onJumpSeq={setFocusSeq} />
+          {view === 'trajectory' ? null : <TurnRail events={state.events} onJumpSeq={setFocusSeq} />}
         </div>
         <AskBar ask={state.ask} running={state.running} />
         <Composer
@@ -103,6 +118,14 @@ export function App(): ReactNode {
           queueCount={state.queue.length}
           hasSession={state.session !== null}
           onOpenSettings={() => setSettingsOpen(true)}
+          toolsSlot={
+            <AccessChip
+              session={state.session?.name ?? null}
+              events={state.events}
+              envProfile={state.profile}
+              onNote={(text, tone) => store.note(text, tone)}
+            />
+          }
         />
       </section>
       <Dock />

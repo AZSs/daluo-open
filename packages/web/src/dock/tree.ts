@@ -203,6 +203,30 @@ export function rootNote(dirs: DirMap): TreeNodeNote | null {
   return null
 }
 
+/**
+ * 当前**可见**的已展开目录（含恒在的根 `''`）——变更订阅要重取的层（旧页 `展开目录们`，
+ * `page.js:7258-7263`：`''` + 所有 `data-open="1"` 的目录行）。
+ *
+ * 「可见」是关键：父层收起了，子层的 `expanded` 还留着（旧页也留着 `data-open`），但它这时
+ * 不在 DOM 里、也不该为一条变更付一次 `/files`。只沿**展开**的链往下走，顺序与 `flattenTree` 一致。
+ */
+export function expandedDirs(dirs: DirMap): string[] {
+  const out: string[] = ['']
+  const visit = (parent: string): void => {
+    const dir = dirs[parent]
+    if (dir === undefined) return
+    for (const entry of dir.entries) {
+      if (entry.type !== 'directory') continue
+      const path = joinPath(parent, entry.name)
+      if (dirs[path]?.expanded !== true) continue
+      out.push(path)
+      visit(path)
+    }
+  }
+  visit('')
+  return out
+}
+
 /** 根目录条目被截断的说明（放在所有行之后，与旧页的顺序一致）。 */
 export function rootTruncatedNote(dirs: DirMap): string | null {
   const root = dirs['']

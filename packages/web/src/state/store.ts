@@ -469,7 +469,7 @@ class WebStore {
         ...(isNew ? { sessionId: name.replace(/\.jsonl$/, '') } : {}),
         stream: true,
       })
-      if (this.state.session?.name !== name.replace(/\.jsonl$/, '')) {
+      if (!同一日志(this.state.session?.name, name)) {
         // 发出去之后服务端可能建了带别的 id 的日志（续跑以日志自身 sessionId 为准）：回列表重新对齐
         void this.loadSessions()
       }
@@ -481,7 +481,7 @@ class WebStore {
       this.set({ running: false })
       return false
     } finally {
-      if (this.state.session?.name === name.replace(/\.jsonl$/, '') || isNew) this.set({ running: false })
+      if (isNew || 同一日志(this.state.session?.name, name)) this.set({ running: false })
       void this.loadSessions()
     }
     return true
@@ -554,6 +554,19 @@ class WebStore {
     rows.sort((a, b) => b.row.lastActiveMs - a.row.lastActiveMs)
     return rows
   }
+}
+
+/**
+ * 两个「日志名」是不是同一条会话。
+ *
+ * 服务端的会话名**带 `.jsonl`**（`SessionSummary.name` 就是文件名，`server.ts:630/663-672` 用
+ * `join(dir, name)`）；而 `/chat` 的 `sessionId` 是**去扩展名**的 id。这一层比较必须两种形态都认，
+ * 否则对既有会话恒 false（真跑缺陷：`send` 的 finally 不落 `running=false`，页面停在运行态）。
+ */
+function 同一日志(current: string | undefined, name: string): boolean {
+  if (current === undefined) return false
+  const strip = (value: string): string => value.replace(/\.jsonl$/u, '')
+  return current === name || strip(current) === strip(name)
 }
 
 function errorText(error: unknown): string {

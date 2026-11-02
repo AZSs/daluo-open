@@ -79,7 +79,7 @@ export interface DockGitDiff {
 }
 
 /** dock 的页类型（旧页 `DOCK_KINDS` 里 task-8 负责的那几种 + 空栏兜底页）。 */
-export type DockKind = 'files' | 'preview' | 'git' | 'diff' | 'guide'
+export type DockKind = 'files' | 'preview' | 'git' | 'diff' | 'terminal' | 'guide'
 
 /** 一枚标签：`address` 是资源地址（文件路径），页类型标签为空串。 */
 export interface DockTab {

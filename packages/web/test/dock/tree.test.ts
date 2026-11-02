@@ -6,6 +6,7 @@ import {
   dirsFailed,
   dirsLoaded,
   dirsLoadStart,
+  expandedDirs,
   flattenTree,
   joinPath,
   normalizeListing,
@@ -185,6 +186,32 @@ describe('文件树：扁平化与说明行', () => {
     )
     expect(rootTruncatedNote(map({ '': dir({ loaded: true }) }))).toBeNull()
     expect(rootTruncatedNote(map({}))).toBeNull()
+  })
+
+  it('★ 可见的已展开目录（变更重取的输入）：只有沿展开链能走到的层', () => {
+    const tree = map({
+      '': dir({ expanded: true, loaded: true, entries: [entry('src', 'directory'), entry('docs', 'directory'), entry('a.md', 'file')] }),
+      src: dir({ expanded: true, loaded: true, entries: [entry('agent', 'directory'), entry('x.ts', 'file')] }),
+      'src/agent': dir({ expanded: true, loaded: true, entries: [entry('y.ts', 'file')] }),
+      // docs 没展开：不进清单（它的子层 expanded 状态即使留着也不算「可见」）
+      docs: dir({ expanded: false, loaded: true, entries: [entry('deep', 'directory')] }),
+      'docs/deep': dir({ expanded: true, loaded: true, entries: [] }),
+    })
+    expect(expandedDirs(tree)).toEqual(['', 'src', 'src/agent'])
+  })
+
+  it('★ 父层收起 ⇒ 子层（即使 expanded 还留着）不算可见：不为一条变更付 /files', () => {
+    const tree = map({
+      '': dir({ expanded: true, loaded: true, entries: [entry('src', 'directory')] }),
+      src: dir({ expanded: false, loaded: true, entries: [entry('agent', 'directory')] }),
+      'src/agent': dir({ expanded: true, loaded: true, entries: [] }),
+    })
+    expect(expandedDirs(tree)).toEqual([''])
+  })
+
+  it('★ 空状态/没载入的树也安全：只有根', () => {
+    expect(expandedDirs(map({}))).toEqual([''])
+    expect(expandedDirs(map({ '': dir() }))).toEqual([''])
   })
 
   it('★ 缩进：旧页 10 + depth×18 px', () => {
