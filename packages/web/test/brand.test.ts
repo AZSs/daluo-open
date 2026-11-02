@@ -10,8 +10,8 @@
  *      `page.js:5105` 的 `brandMark(48)`）；
  *   ③ 浏览器 favicon —— `packages/web/src/main.tsx` 的 `installFavicon()`（`brandFaviconHref()`，旧页
  *      `ui/html.ts:26` 的 `<link rel="icon">`）。
- * 三处共用 `packages/web/src/brand.ts` 一份几何；该文件是 `packages/server/src/brand.ts` 的**逐字副本**
- * （服务端副本是旧页遗留，P6 后只剩本判据在用）⇒ 本文件同时钉「三处都在用」与「两份 path 逐字相等」。
+ * 三处共用 `../src/brand.ts` 一份几何。P6 删旧页时它曾在服务端留过一份逐字副本（旧页拼 HTML 用），
+ * 旧页删掉后那份副本只剩测试在引用 ⇒ 已删，**现在只有 web 这一份源**；本文件钉「几何本身」与「三处都在用」。
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -27,33 +27,14 @@ import {
   brandMarkSvg,
 } from '../src/brand.ts'
 
-/** 品牌色/形状的样式面 = web 侧逐字搬过来的 page.css；`main.tsx` 直接 import 它。 */
-const PAGE_CSS = readFileSync(
-  join(import.meta.dirname, '..', '..', 'web', 'src', 'styles', 'page.css'),
-  'utf8',
-)
+/** 品牌色/形状的样式面 = 本包样式表；`main.tsx` 直接 import 它。 */
+const PAGE_CSS = readFileSync(join(import.meta.dirname, '..', 'src', 'styles', 'page.css'), 'utf8')
 
-/** web 侧几何源（逐字副本）与三个消费面：判据按源码文本钉「谁在用它」。 */
-const WEB_SRC = join(import.meta.dirname, '..', '..', 'web', 'src')
-const WEB_BRAND = readFileSync(join(WEB_SRC, 'brand.ts'), 'utf8')
-const SERVER_BRAND = readFileSync(join(import.meta.dirname, '..', 'src', 'brand.ts'), 'utf8')
-const SIDEBAR = readFileSync(join(WEB_SRC, 'components', 'Sidebar.tsx'), 'utf8')
-const STREAM = readFileSync(join(WEB_SRC, 'components', 'Stream.tsx'), 'utf8')
-const MAIN = readFileSync(join(WEB_SRC, 'main.tsx'), 'utf8')
-
-/** 从源码里取一个字符串字面量常量（`NAME = '…'`）；取不到就抛——别让对账静默变成空真命题。 */
-function literalOf(source: string, name: string): string {
-  const match = new RegExp(`${name} = '([^']*)'`).exec(source)
-  if (match === null) throw new Error(`源码里没找到 ${name} 的字符串字面量`)
-  return match[1] as string
-}
-
-/** 同上，取数字字面量常量。 */
-function numberLiteralOf(source: string, name: string): number {
-  const match = new RegExp(`${name} = (\\d+)`).exec(source)
-  if (match === null) throw new Error(`源码里没找到 ${name} 的数字字面量`)
-  return Number(match[1])
-}
+/** 几何源与三个消费面：判据按源码文本钉「谁在用它」。 */
+const WEB_BRAND = readFileSync(join(import.meta.dirname, '..', 'src', 'brand.ts'), 'utf8')
+const SIDEBAR = readFileSync(join(import.meta.dirname, '..', 'src', 'components', 'Sidebar.tsx'), 'utf8')
+const STREAM = readFileSync(join(import.meta.dirname, '..', 'src', 'components', 'Stream.tsx'), 'utf8')
+const MAIN = readFileSync(join(import.meta.dirname, '..', 'src', 'main.tsx'), 'utf8')
 
 /** #rrggbb → `rgb(r, g, b)`（页面 token 就是这种写法，用来把 favicon 的色对回主题 token）。 */
 function hexToRgb(hex: string): string {
@@ -142,22 +123,12 @@ describe('品牌标记：形态与取色（旧页三处同源里的两处已随 
 
 })
 
-describe('几何单源：web 侧副本与服务端遗留副本逐字相等（改一处必须改另一处）', () => {
-  it('BRAND_MARK_PATH：web/src/brand.ts 与 server/src/brand.ts 逐字相等，且等于导出值', () => {
-    const webPath = literalOf(WEB_BRAND, 'BRAND_MARK_PATH')
-    const serverPath = literalOf(SERVER_BRAND, 'BRAND_MARK_PATH')
-    expect(webPath).toBe(serverPath)
-    expect(webPath).toBe(BRAND_MARK_PATH)
-  })
-
-  it('画板与两个 favicon 色也逐字相等（不只钉 path：色漂移同样是品牌漂移）', () => {
-    expect(numberLiteralOf(WEB_BRAND, 'BRAND_MARK_BOX')).toBe(numberLiteralOf(SERVER_BRAND, 'BRAND_MARK_BOX'))
-    expect(literalOf(WEB_BRAND, 'BRAND_FAVICON_LIGHT')).toBe(literalOf(SERVER_BRAND, 'BRAND_FAVICON_LIGHT'))
-    expect(literalOf(WEB_BRAND, 'BRAND_FAVICON_DARK')).toBe(literalOf(SERVER_BRAND, 'BRAND_FAVICON_DARK'))
-  })
-
-  it('web 副本导出三件套（消费面拿得到：内联标记 / favicon 文档 / data URI）', () => {
+describe('几何单源：`src/brand.ts` 是唯一来源（P6 后服务端副本已删）', () => {
+  it('导出三件套 + 两个常量都在（消费面拿得到：内联标记 / favicon 文档 / data URI）', () => {
     expect(WEB_BRAND).toContain('export const BRAND_MARK_PATH')
+    expect(WEB_BRAND).toContain('export const BRAND_MARK_BOX')
+    expect(WEB_BRAND).toContain('export const BRAND_FAVICON_LIGHT')
+    expect(WEB_BRAND).toContain('export const BRAND_FAVICON_DARK')
     expect(WEB_BRAND).toContain('export function brandMarkSvg')
     expect(WEB_BRAND).toContain('export function brandFaviconSvg')
     expect(WEB_BRAND).toContain('export function brandFaviconHref')

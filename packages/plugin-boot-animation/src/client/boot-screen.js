@@ -41,7 +41,7 @@
 //      moov 优化的 POST 按钮/路由。设置项从 boot.json 的 `settings` 读，样式仍由本文件决定；
 //   4. 全局诊断名 `__DALUO_BOOT_ANIM__`、sessionStorage 轮换键 `daluo-boot-animation:recent`。
 //
-// 它仍是**普通脚本**（不是 module）：宿主把它作为同源脚本标签注入 `/ui.js` 之前，
+// 它仍是**普通脚本**（不是 module）：宿主把它作为同源脚本标签注入 React 入口 module script 之前，
 // 解析阻塞执行。它不碰 React、不碰 daluo 页面内部结构——只读 `document.body` 与自己的 DOM。
 /* eslint-disable */
 ;(function () {

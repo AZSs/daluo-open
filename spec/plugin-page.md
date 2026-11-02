@@ -35,21 +35,23 @@ _Avoid_：把「页面贡献」说成「客户端插件」——后者在本仓�
 
 ```ts
 // 插件在 apply(ctx, config) 里用（inject: ['pluginUi', 'pluginPage']）
-ctx.pluginPage.script({ id, src })                 // => disposer；src 同源绝对路径，注入 /ui.js 之前
+ctx.pluginPage.script({ id, src })                 // => disposer；src 同源绝对路径，注入 module script 之前
 ctx.pluginPage.assets({ id, mount, dir })          // => disposer；GET /plugin-assets/<id>/<mount>/<file>
 ctx.pluginPage.json({ id, name, get })             // => disposer；GET /plugin-data/<id>/<name> 现问 get()
 ```
 
 - `script` 只有 `{id, src}`：**没有**内联源码、没有 `async`/`defer`、没有 `type="module"` 选项。
-  注入位置固定为 `/ui.js` **之前**（parser-blocking）——这是本接缝存在的理由，做成可配只会多一种时序。
+  注入位置固定为页面产物里**第一个 `<script type="module">`（React 入口）之前**（parser-blocking）——
+  这是本接缝存在的理由，做成可配只会多一种时序。P6 前锚点是 `/ui.js`（旧单页），换渲染层后语义不变、
+  锚点换成 React 入口（见「演进 · 2. P6 之后」）。
 - `assets` 只有 `{id, mount, dir}`：宿主只做「按 URL 取目录里的文件」，**不**做目录列表、不**做**写、
   不**做**上传；一个插件可以挂多个 mount（例如 `clips` 放用户素材、`plugin` 放插件包自带的脚本）。
 - `json` 的 `get()` 同步/异步都可以，宿主一律 `await`；值必须可 `JSON.stringify`（不可序列化 = 500 带原因）。
 
 **为什么不做 slot / React 组件 / 面板注册**：那需要客户端组件体系（模块加载器、slot 协议、版本兼容），
-而本仓 Web 端目前是**手写单页**（`page.js`），没有可挂的组件树。页面扩展的声明式路线已经由
-`pluginUi` 覆盖设置面；本片只补「时序 + 素材 + 会变的数据」这三件声明式表达不了的。
-（Web 端迁 React 的立项见 `TODO.md`；迁移后本接缝**照旧成立**——见「演进」。）
+本仓不引这套（`CLAUDE.md` 禁基座、`spec/web-ui.md` 三态登记）。P6 之后 Web 端已是 React（`packages/web`），
+但组件树是**页面自己的**，不向插件开放；插件仍只拿「时序 + 素材 + 会变的数据」三件声明式表达不了的东西。
+（迁移期间本接缝照旧成立、锚点从 `/ui.js` 换成 React 入口，见「演进 · 2」。）
 
 ### 决策 2：注册面是 ctx 上的服务 `pluginPage`（第三个装配级注册表）
 
@@ -136,7 +138,7 @@ disposer 全部幂等；`listScripts()` 按**注册顺序**返回（宿主按序
 3. **装配顺序**：`inject: ['pluginPage']` 的插件在真装配里是 `active`，且脚本/素材/JSON 都出现在
    `asm.page` 上（去掉 `plugin-page` 条目 ⇒ 审计变 `pending`，复用装载审计那条判据）。
 4. **载体端点**（`plugin-page.test.ts`，真起 server + 真插件配置）：
-   - `/` 注入脚本且**在 `/ui.js` 之前**；有素材时 CSP 含 `media-src 'self'`；
+   - `/` 注入脚本且**在第一个 `<script type="module">` 之前**；有素材时 CSP 含 `media-src 'self'`；
    - **阳性对照**：空插件表 ⇒ 不注入、CSP 与改动前**逐字相同**；
    - 素材：整文件 200 + `video/mp4` + `accept-ranges`；`bytes=10-19` → 206 + 精确切片；
      `bytes=-5` 后缀、`bytes=9999-` → 416 + `bytes */size`；空文件任何 Range → 416；
@@ -174,11 +176,23 @@ disposer 全部幂等；`listScripts()` 按**注册顺序**返回（宿主按序
   `servePluginJson`。
 - `packages/server/src/server.ts`：`GET /` 注入脚本 + 按需追加 `media-src`；`GET /plugin-assets/:id/:mount/:file`；
   `GET /plugin-data/:id/:name`；`pageAssembly()` 复用按根缓存。
-- `packages/server/src/ui/html.ts`：`uiHtml(..., pageScripts)`（`/ui.js` 之前 + 属性转义）。
+- `packages/server/src/ui/html.ts`：`uiHtml(..., pageScripts)`（`/ui.js` 之前 + 属性转义）。**该文件随 P6 删除，
+  注入点迁到 `packages/server/src/web.ts` 的 `webShell()`，见「演进 · 2」。**
 - `packages/server/src/static.ts`：MIME 表扩视频/音频类型。
 - 判据：core 5 条 + server 5 条（含阳性对照），见 `packages/core/test/plugin/page.test.ts`、
   `packages/server/test/plugin-page.test.ts`。
 - 首个消费者：`packages/plugin-boot-animation`（启动动画，见 `TODO.md` 条目）。
+
+### 2. P6 之后：锚点从 `/ui.js` 换成 React 入口（2026-11-02）
+
+旧页（`ui/html.ts` + `/ui.js`）随 P6 删除，`GET /` 改由 `packages/server/src/web.ts` 的 `webShell()` 出 Vite 产物。
+接缝**语义不变**、实现落点变了：
+
+- 注入函数：`uiHtml(..., pageScripts)` → `webShell()`；注入位置 = 产物里第一个 `<script type="module">` 之前
+  （`indexOf`，找不到锚点则拒绝注入而不是猜位置），脚本标签仍是**普通 script**（parser-blocking）⇒ 时序保证不变。
+- 主题 `<style id="user-theme">` 注在 `</head>` 前（不是本接缝的脚本位）——见 `spec/web-frontend.md` 决策 2 注。
+- 判据：`plugin-page.test.ts` 的锚点判据改成「脚本位 < `indexOf('<script type="module"')` 且锚位 > 0」，
+  阳性对照改成 `<div id="root">` 外壳仍在 + `/ui.js` 不存在；素材/Range/JSON 判据一字未动。
 
 ### 2. 与 Web 前端重建的关系（2026-11-02 立项）
 
