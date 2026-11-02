@@ -65,31 +65,6 @@ export async function externalDeps(): Promise<{
 }
 
 /**
- * 页面资源（`packages/server/src/ui/page.{css,js}`）→ `dist/`（**与 `run.js` 同级**）。
- *
- * **为什么产物不再只有一个文件**（2026-09-21）：页面的 CSS 与 JS 此前装在 TS 模板字面量里
- * （67 处转义书写税 + 一道专门看住它的闸），改成**真资源文件**后由运行时读盘 ⇒ 分发物必须带着它们。
- * 拷完**逐字节比对**：这是「交付断点」那道闸的延伸——dist 停在旧提交、或资源漏拷，
- * 都在这里当场报错，而不是等用户在浏览器里看到一张空白页。
- *
- * **为什么是平铺而不是 `dist/ui/`**：esbuild 会把目录结构**拍平**，bundled 之后
- * `import.meta.url` 指向 `dist/run.js`，所以页面侧的「同目录」就是 `dist/` 本身
- * （当时拷进 `dist/ui/` 就是这么错的：真起一次 serve 立刻报「页面资源读不到」）。
- */
-async function copyPageAssets(distDir: string): Promise<void> {
-  const srcDir = join(root, 'packages', 'server', 'src', 'ui')
-  await mkdir(distDir, { recursive: true })
-  const names = ['page.css', 'page.js']
-  for (const name of names) {
-    const src = await readFile(join(srcDir, name))
-    await writeFile(join(distDir, name), src)
-    const back = await readFile(join(distDir, name))
-    if (!back.equals(src)) throw new Error(`页面资源拷贝后不一致：${name}`)
-  }
-  console.log(`  页面资源：dist/（${names.join(' / ')}，与 run.js 同级）`)
-}
-
-/**
  * 递归列出目录里的**普通文件**（相对路径、`/` 分隔、排序）。
  * 复制要按清单走而不是「拷个大概」：漏一个 `assets/*.js` 的症状是页面 500，构建期看不出来。
  */
@@ -124,9 +99,9 @@ function buildWeb(): void {
  *
  * **为什么是目录 `ui-web/`、且不能拍平**：`packages/server/src/web.ts` 在打包态按
  * `<run.js 同目录>/ui-web/` 找 `index.html` 与 `assets/`（esbuild 会把目录结构拍平，`import.meta.url`
- * 就是 `dist/run.js`）；目录名用 spec 决策 1 的 `ui-web`，比 `web/` 更明确（旁边还有 `page.css` 那组旧页面资源）。
+ * 就是 `dist/run.js`）；目录名用 spec 决策 1 的 `ui-web`，比 `web/` 更明确（P6 起旧页面资源已删，不再有并列的第二组）。
  *
- * 拷完**逐字节比对**（同 `copyPageAssets`）：这是「交付断点」那道闸的延伸——dist 停在旧提交、
+ * 拷完**逐字节比对**：这是「交付断点」那道闸的延伸——dist 停在旧提交、
  * 或资源漏拷，都在这里当场报错，而不是等用户在浏览器里看到 `/app` 500。
  */
 async function copyWebDist(distDir: string): Promise<void> {
@@ -243,8 +218,7 @@ async function main(): Promise<void> {
   await syncCliDependencies(external, externalGroups.optionalDependencies)
 
   // 页面资源跟着产物走（运行时读盘 ⇒ dist 不再自足；拷完逐字节断言）
-  await copyPageAssets(join(cliDir, 'dist'))
-  // web 前端产物（`/app` 的页面与 `/app/assets/*`）同样跟着产物走，落点是 `dist/ui-web/`
+  // web 前端产物（`GET /` 的页面与 `/assets/*`）同样跟着产物走，落点是 `dist/ui-web/`
   await copyWebDist(join(cliDir, 'dist'))
 
   const bytes = Object.values(result.metafile.outputs)[0]?.bytes ?? 0

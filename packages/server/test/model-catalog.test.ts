@@ -185,76 +185,61 @@ describe('模型目录：`{provider, model}` 是一体选择（改前没有提�
   })
 })
 
-describe('模型目录：页面侧（换模型在会话里看得见 + `found` 三态如实回报）', () => {
-  it('★ `found` 三态如实回报，但**不据此拒绝**（advisory）', async () => {
-    const { UI_JS } = await import('../src/ui.ts')
-    expect(UI_JS, 'false：目录里没有它，仍已切').toContain('目录里没有它：仍已切好')
-    expect(UI_JS, 'null：目录取不到，不猜').toContain('目录取不到，**没验过**')
-  })
-
-  it('★ 换模型**在会话里看得见**：元数据事件有了过程行标签（改前露的是原始 type）', async () => {
-    const { UI_JS } = await import('../src/ui.ts')
-    expect(UI_JS, 'metaOf 给了它标签').toContain("if (ev.type === 'session/model-changed') return '模型已切到 ' + ev.model")
-    // 阴性对照：DEFAULT 分支仍是「回原始 type」（别把兜底改没了）
-    expect(UI_JS).toContain('    return ev.type\n  }')
-  })
-
-  it('★ 切换时把 {provider, providerName, model} 一起交上去（**一次选择两半都切**）', async () => {
-    const { UI_JS } = await import('../src/ui.ts')
-    expect(UI_JS, 'POST 体里带 provider').toContain('if (provider) body.provider = provider')
-    expect(UI_JS, '提示用**提供方名字**（拿不到才退 id）').toContain('(providerName || res.j.provider)')
-    expect(UI_JS, '换完重画目录（换了提供方 ⇒ 整份清单变了）').toContain('loadModels()')
-  })
-})
-
 /**
- * 模型座位：**自绘菜单**（2026-09-19 用户实测「样式不行」后翻面，形态对齐 dsh 的 `ModelSelect`）。
+ * ── P6 退役（2026-11-02）：下面两段「页面侧」判据整体退役（8 条）──────────────────
  *
- * 为什么翻面：两条提供方的目录加起来 **210 个模型**，原生 `<select>` 就是一长条系统平列表
- * ——没有分组标题、没有搜索、宽度由系统定（用户截图：一列两百行）。dsh 是自绘两级菜单：
- * 根 pane = 「标签 + 当前值 + ›」的行；点进去是分组列表，加载/失败各有位置。
+ * 退役条数：8（`模型目录：页面侧` 3 条 + `模型座位：自绘菜单` 5 条）。
+ * 理由：它们断言的是 `UI_JS` / `uiHtml()`（`packages/server/src/ui.ts` → `ui/page.js`）的源码切片；
+ * P6 把旧页删了（`ui.ts` / `ui/page.js` / `ui/html.ts` / `ui/page.css` / `ui/assets.ts` 全删，
+ * `GET /` 改由 `web.ts` 的 `webShell()` 出 React 外壳，`/ui.js` 路由已删）⇒ 目标文件不存在。
+ *
+ * 这些行为现在在哪（逐条证据指针；等价判据都 grep 核实过，不按记忆写）：
+ *
+ * 1) `found` 三态如实回报、不据此拒绝（advisory）
+ *    实现：`packages/web/src/state/store.ts:411-415`（与旧页同口径文案）。
+ *    ⚠️ **无等价判据**：`packages/web/test` 里 grep 不到「没验过 / 目录里没有它」⇒ P6 退役缺口。
+ *
+ * 2) `session/model-changed` 的过程行标签（不再露原始 type）
+ *    实现：`packages/web/src/stream/event-render.ts:109-112`（`meta: 模型已切到 …`）。
+ *    判据：`packages/web/test/stream/event-render.test.ts:50`（该事件在 fixture 里）+
+ *          同文件 `:147`「每种 meta 类型都渲染出 rule.meta(ev) 的原文」⇒ 等价。
+ *
+ * 3) 切换时把 `{provider, providerName, model}` 一起交、换完重画目录
+ *    实现：`packages/web/src/components/Composer.tsx:400-407`（→ `store.switchModel`）+
+ *          `packages/web/src/state/store.ts:397-422`（body 带 provider/model/session，回来后 `loadModels()`）。
+ *    判据：`packages/web/test/composer/models.test.ts:109-125`（`pickModelRow` 三参数）+
+ *          `packages/web/test/composer/views.test.ts:230-237`（点一行交给 `onSwitch` 的三参数）⇒ 参数层等价。
+ *    ⚠️ 缺口：「POST 体里真的带 provider 两半 + 切完真的重拉目录」这半条无 web 判据。
+ *
+ * 4) 座位是按钮 + 浮动面板（不是原生 `<select>`）
+ *    实现：`packages/web/src/composer/ModelSeat.tsx:64-90`（`id="model"` 芯片 + `id="modelmenu"` `role="menu"`）。
+ *    判据：`packages/web/test/composer/views.test.ts:178-200`（芯片/开合/role/menuitem）+
+ *          `:389-404`（`id="model"`、`id="modelmenu"`、`过滤模型名…`）⇒ 等价。
+ *    （旧判据里「不再有 `<select>`」在 React 侧无对应物：新实现没有这笔旧债。）
+ *
+ * 5) 形态对齐 dsh：根 pane 两行（模型 / 管理模型）+ 模型 pane（搜索 + 分组 + ✓ + 失败告警）
+ *    实现：`packages/web/src/composer/models.ts:29-120`（行表）+ `ModelSeat.tsx:90-150`（渲染）。
+ *    判据：`packages/web/test/composer/models.test.ts:73-107`（head/warn/check/badge/过滤/空态）+
+ *          `packages/web/test/composer/views.test.ts:195-229`（根 pane 两行、搜索框、mmhead/mmwarn/mmcheck）
+ *          ⇒ 强等价。
+ *
+ * 6) 键盘：Esc 关、↑↓ 走、← 回根 pane
+ *    实现：`packages/web/src/components/Composer.tsx:408-435`（Esc 关 + 焦点回座位；↑↓ 环绕；← 回 root）。
+ *    判据：只有「事件交给上层」半条 `packages/web/test/composer/views.test.ts:251-260`。
+ *    ⚠️ 缺口：Esc 关 + 焦点归位、↑↓ 环绕、← 回根 pane 的**实际动作**无 web 判据。
+ *
+ * 7) 座位标签：模型名 + 窗口徽章 + 同名跨组先在活动组找
+ *    实现：`packages/web/src/composer/models.ts:15-35`（`windowBadge` / `modelSeatLabel`）。
+ *    判据：`packages/web/test/composer/models.test.ts:37-71`（徽章紧凑写法/非法值、活动组不写提供方、
+ *          非活动组补提供方、找不到不编、空目录占位）⇒ 强等价。
+ *
+ * 8) 落点走布局空间：向上开 + toLayoutRect；点外面收起带 isConnected 守卫
+ *    实现：`packages/web/src/composer/models.ts:127-155`（`toLayoutRect` / `modelMenuStyle`）+
+ *          `packages/web/src/composer/position.ts:4`（页面根 zoom ⇒ rect 要除回布局空间的前提）。
+ *    判据：`packages/web/test/composer/models.test.ts:127-155`（除以缩放 / 非法缩放按 1 / bottom 与 320 宽 /
+ *          负 left 夹 0）⇒ 落点等价。
+ *    ⚠️ 缺口：「点外面收起带 isConnected 守卫」无 web 判据。
+ *
+ * 仍然保留的服务端判据：`{provider, model}` 是一体选择的**契约**（`describe('模型目录：…一体选择')`，
+ * 3 条）：`POST /session-model` 一次切两半 + 持久化 + 热替换 + 409，与渲染层无关，继续钉服务端。
  */
-describe('模型座位：自绘菜单（不是原生 select）', () => {
-  it('★ 座位是按钮 + 浮动面板（不再是 `<select>`）', async () => {
-    const html = (await import('../src/ui.ts')).uiHtml('', '')
-    expect(html, '座位是按钮').toContain('class="modelseat" id="model"')
-    expect(html, '浮动面板').toContain('class="modelmenu" id="modelmenu"')
-    expect(html, '按钮带菜单语义').toContain('aria-haspopup="menu" aria-expanded="false"')
-    expect(html, '不再有 <select id="model">').not.toContain('<select id="model"')
-  })
-
-  it('★ 形态对齐 dsh：根 pane 两行（模型 / 管理模型）+ 模型 pane（搜索 + 分组 + ✓ + 失败告警）', async () => {
-    const { UI_JS } = await import('../src/ui.ts')
-    expect(UI_JS, '根 pane：模型行带当前值与 ›').toContain("trailingCls: 'mmvalue', trailing: $('model-label').textContent")
-    expect(UI_JS, '「管理模型」打开既有设置页（不是新能力）').toContain("onclick: function () { closeModelMenu(); openSettings('models') }")
-    expect(UI_JS, '模型 pane 有搜索框（210 个模型没有搜索没法用——这条差异是有意的）').toContain("搜.placeholder = '过滤模型名…'")
-    expect(UI_JS, '分组标题').toContain("el('span', 'mmpv', g.name + (g.active ? '（当前）' : ''))")
-    expect(UI_JS, '当前那条打勾').toContain("leading: g.active && m.name === currentModelName ? '✓' : ''")
-    expect(UI_JS, '逐条提供方失败如实摆一行').toContain("w.appendChild(el('span', '', g.name + ' 目录取不到：' + g.failure))")
-    expect(UI_JS, '点一行 = 一次把 {提供方, 模型} 两半交上去').toContain('onclick: function () { closeModelMenu(); switchModel(g.id, g.name, m.name) }')
-  })
-
-  it('★ 键盘：Esc 关、↑↓ 走、← 回根 pane（原生 select 给的键盘习惯，自绘要自己补）', async () => {
-    const { UI_JS } = await import('../src/ui.ts')
-    expect(UI_JS, 'Esc 关并把焦点还给座位').toContain("if (e.key === 'Escape') { e.preventDefault(); closeModelMenu(); $('model').focus(); return }")
-    expect(UI_JS, '↑↓ 在菜单项之间走').toContain("if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); moveMenuItem(")
-    expect(UI_JS, '← 从模型 pane 回根 pane').toContain("if (e.key === 'ArrowLeft' && modelMenuPane === 'models')")
-    expect(UI_JS, '打字过滤后焦点还给搜索框').toContain('回到搜索框()')
-  })
-
-  it('★ 座位标签：模型名 + 窗口徽章；**同名跨组时先在活动组里找**（否则后一组会覆盖）', async () => {
-    const { UI_JS } = await import('../src/ui.ts')
-    expect(UI_JS, '先在活动组里找').toContain('if (g.active) 在活动组 = true')
-    expect(UI_JS, '只有不在活动组目录里时才写它属于哪家').toContain("var 提供方 = 在活动组 ? '' : 别家")
-    expect(UI_JS, '徽章来自声明窗口').toContain("徽章 = m.contextWindowTokens ? windowBadge(m.contextWindowTokens) : ''")
-  })
-
-  it('★ 落点走布局空间（决策 62）：向上开 + toLayoutRect；点外面收起带 isConnected 守卫', async () => {
-    const { UI_JS } = await import('../src/ui.ts')
-    expect(UI_JS).toContain("var off = menuOffsetUp(toLayoutRect($('model').getBoundingClientRect()), layoutViewport().h, 320)")
-    expect(UI_JS, '向上开（bottom 定位）').toContain("box.style.bottom = off.bottom + 'px'")
-    expect(UI_JS, '点外面收起带守卫').toContain('if (t instanceof Node && !t.isConnected) return')
-  })
-})
-
-

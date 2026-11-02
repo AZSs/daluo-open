@@ -5,7 +5,6 @@
 **单文件体积没有上限，也没有任何机械闸挡着它。** 实测（本片勘察，扫描面 = 自有源码 252 个文件）：
 
 ```
-  7350  packages/server/src/ui/page.js
   4121  packages/server/src/server.ts
   1531  packages/core/src/agent/team/service.ts
   1230  packages/core/src/agent/runner.ts
@@ -29,7 +28,8 @@
     —— **扫描面塌陷 = 闸门失效**（「空集上的『无残留』是真命题，不是检查通过」，`:126` ⇒ `exit 2`）。
   - `scripts/check-completeness.ts:77` `selfTest()`：**内建自检**（塞违规样本必须红、塞合法样本必须不红），
     `:81/:86/:96` 任一不过 ⇒ `exit 2`；`:136` 真违规 ⇒ `exit 1`。
-  - `scripts/check-embedded-templates.ts:85` `probeEmbedded`：闸把**纯函数导出**，判据直接调它。
+  - （`scripts/check-embedded-templates.ts:85` `probeEmbedded` 的先例已随 P6 退役：靶文件 `ui/html.ts` 删除，
+    闸与判据一起退役，见 `spec/web-frontend.md`「P6 切换」。）
   - `packages/server/test/check-templates.test.ts:25-33`：**闸的判据形态** ——
     `execFileSync('node', [脚本])` 断言**真退出码**（`:36-41`「当前树上干净 ⇒ 0」），
     动态 `import` 断言**纯函数**行为，并**专门有一条 `exit 2` 的用例**（`:59-61`「覆盖口只认受检路径」）。

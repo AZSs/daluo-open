@@ -23,7 +23,7 @@
     两条断言都在；`:232-237` `main()` **每次运行先跑自检**，不 ok ⇒ `exit 2`；
     `:291-299` **只在被直接执行时跑闸**的守卫（否则判据一 `import` 就在收集阶段被 `process.exit` 打断）。
   - `scripts/check-architecture.ts:271` 同形态（`selfTest(判定 = 判定全部)`）。
-  - `scripts/check-erasable.ts:42`、`scripts/check-completeness.ts:77`、`scripts/check-embedded-templates.ts:112-133`、
+  - `scripts/check-erasable.ts:42`、`scripts/check-completeness.ts:77`、
     `scripts/check-docs-site.ts:553`：**另外四个闸的自检** —— 形态各不相同（三个是 `function selfTest(): void` 各自
     `process.exit(2)`，一个是内联块，一个基于模块级累加器）。**本片的边界 1 解释了为什么不把它们收齐**。
 - **「扫描面塌陷 = 闸门失效」**（`exit 2`）：`scripts/check-source-budget.ts:62-63`（`MIN_SCANNED_FILES = 100`）、
@@ -47,7 +47,7 @@
 
 - **F 里有、C 里没有** ⇒ 这个闸**根本没在跑**，它的 ✓ 是幻觉。
 - **C 里有、F 里没有** ⇒ 链里挂着一条不存在的闸（改名/删文件后的残骸）。
-- 注意 `check:templates` 的名字与 `check-embedded-templates.ts` **不同名** ⇒ 比对**认命令不认名字**。
+- 注意「命令名 ≠ 脚本名」是合法形态（`check:templates` 曾与 `check-embedded-templates.ts` 不同名，P6 已随靶文件退役）⇒ 比对**认命令不认名字**。
 
 ### 决策 2：注册表是**代码**，不是 JSON —— 因为「违规样本构造器」是代码
 

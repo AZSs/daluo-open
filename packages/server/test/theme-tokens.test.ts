@@ -2,15 +2,15 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-import { uiHtml } from '../src/ui.ts'
-
 /**
  * 设计 token 层：**dsh 逐字移植**（spec/web-ui.md 决策 25 / 2026-09-17）。
  *
  * 判据的形状与别的判据不同：这里不比「有没有某个字符串」，而是**逐条比对值**——
  * `tokens.dsh.json` 是用 `.scratch/dsh-style-port/port-tokens.mjs` 从 dsh 源文件生成的一次快照
  * （三层 token + 字体/动效 + 圆角曲率 + 滚动条 + 代码调色板，亮暗各一份），
- * 本判据拿它跟 `uiHtml()` 真正吐出来的 CSS 对账。**任何一处值被改动/漏掉/写错都会红**，
+ * 本判据拿它跟 web 侧 `styles/page.css` 对账（P6 旧页删除后，token 的真相 = 这份样式表：
+ * 它是 P0 迁移时从旧 `ui/page.css` **逐字搬过来**的，`packages/web/src/main.tsx:7` 直接 import 它）。
+ * **任何一处值被改动/漏掉/写错都会红**，
  * 而「以后要跟新版 dsh 同步」只要重跑脚本 + 看这一条的 diff。
  *
  * 为什么不写「包含 --daluo-alias-label-primary」这种断言：那种断言在值被改错时照样绿
@@ -33,8 +33,10 @@ const SNAPSHOT = JSON.parse(
   selectors: { light: string; dark: string }
 }
 
-const html = uiHtml('/tmp/ws', '')
-const css = html.slice(html.indexOf('<style>') + 7, html.indexOf('</style>'))
+const css = readFileSync(
+  join(import.meta.dirname, '..', '..', 'web', 'src', 'styles', 'page.css'),
+  'utf8',
+)
 
 const norm = (v: string): string => v.replace(/\s+/g, ' ').trim()
 

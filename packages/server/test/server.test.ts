@@ -12,6 +12,14 @@ import { createDaluoFetch, createDaluoServer } from '../src/server.ts'
 
 /** @daluo/server（spec/b3-server.md）：原生 http 最小壳——外部 fetch 真调 agent 会话。 */
 
+/**
+ * 判据用的**最小 Vite 产物夹具**（`test/fixtures/web-shell/`，提交进仓）：
+ * 真产物 `packages/web/dist` 是 gitignored —— 干净克隆没 build 过 web 时读不到 `index.html`，
+ * `GET /` 会 500。外壳判据不该被「本机构建状态」绑架，所以在起 server 处注入这份与真产物同形的夹具
+ * （`<div id="root">` + `/assets/` 带 hash 的 module 入口 + 外链 CSS；见 `web.ts` 的 `webDir`）。
+ */
+const 判据外壳目录 = join(import.meta.dirname, 'fixtures/web-shell')
+
 const dirs: string[] = []
 async function tempDir(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'daluo-server-'))
@@ -62,7 +70,7 @@ async function withServer(
   fn: (af: (path: string, init?: RequestInit) => Promise<Response>, base: string) => Promise<void>,
   extra: { tools?: readonly Tool[]; maxTurns?: number } = {},
 ): Promise<void> {
-  const server = createDaluoServer({ llm, cwd, ...extra })
+  const server = createDaluoServer({ llm, cwd, ...extra, webDir: 判据外壳目录 })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
   const addr = server.address() as AddressInfo
   const base = `http://127.0.0.1:${addr.port}`
@@ -498,14 +506,30 @@ describe('传输载体：围栏与授权', () => {
     })
   })
 
-  it('★ 落地页 `GET /`：带 cookie → 200 HTML（如实说明「还没有 UI」）；不带 cookie → 401', async () => {
+  it('★ 落地页 `GET /`：带 cookie → 200 React 外壳（Vite 产物 + 注入）；不带 cookie → 401', async () => {
     const { llm } = mockLlm(['x'])
     await withServer(llm, await tempDir(), async (af, base) => {
       const ok = await af('/')
       expect(ok.status).toBe(200)
       expect(ok.headers.get('content-type')).toContain('text/html')
+      expect(ok.headers.get('cache-control'), '外壳 URL 没有版本指纹 ⇒ no-store').toBe('no-store')
       const html = await ok.text()
-      expect(html).toContain('/ui.js') // 2026-09-15（M3 第一片）：`/` 的占位页已换成能用的 UI 页
+      // P6：`/` 由 `web.ts` 的 `webShell()` 出 **Vite 产物**（判据注入 `fixtures/web-shell` 这份同形夹具；
+      // 真产物是 gitignored 的 `packages/web/dist`，判据不依赖本机构建）+ 两段注入。
+      // 三条一起钉「发出去的是 React 外壳」，不是「包含某个随便的串」：
+      //   ①挂载点 `<div id="root">`（React 19 的 createRoot 目标；旧页没有它）；
+      //   ②module script 指向 `/assets/` 里带 hash 的产物（Vite 入口，旧页是 classic `/ui.js`）；
+      //   ③主题 `<style id="user-theme">`（`webShell` 的注入，说明走的是新外壳而不是裸产物）。
+      expect(html).toContain('<div id="root"></div>')
+      expect(html).toMatch(/<script type="module"[^>]*src="\/assets\/[^"]+\.js"/)
+      expect(html).toContain('<style id="user-theme">')
+      expect(html, '旧页单文件脚本（P6 已删）不该还在').not.toContain('/ui.js')
+      // 外壳引用的产物**真能取到**（带 hash ⇒ 长缓存）：只断言字符串会漏掉「入口指向不存在的文件」。
+      const 入口 = /<script type="module"[^>]*src="(\/assets\/[^"]+\.js)"/.exec(html)?.[1]
+      expect(入口, '外壳里有 module 入口').toBeDefined()
+      const 产物 = await af(入口 ?? '')
+      expect(产物.status, '外壳引用的产物真能取到').toBe(200)
+      expect(产物.headers.get('cache-control'), '带 hash 的产物长缓存').toContain('immutable')
       expect(html).not.toContain('还没有 Web UI') // 占位页那一版如实标注过「前端在里程碑 3」——现在它来了
       expect((await fetch(`${base}/`)).status).toBe(401)
     })

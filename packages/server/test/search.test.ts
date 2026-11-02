@@ -6,7 +6,6 @@ import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { LlmClient } from '@daluo/core'
-import { UI_JS } from '../src/ui.ts'
 import { createDaluoServer } from '../src/server.ts'
 
 /**
@@ -163,26 +162,15 @@ describe('会话全文检索（spec/session-search.md）', () => {
   })
 })
 
-describe('检索的呈现侧（发出去的 /ui.js）', () => {
-  it('★ 判据 6：页面真接 `/search`，命中可点且**跳到那一条**（data-seq + 滚动 + 高亮）', async () => {
-    const dir = await tempDir()
-    const h = await startServer(dir)
-    try {
-      const js = await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text()
-      expect(js).toContain("fetch('/search?q='")
-      expect(js).toContain('function appendHits')
-      expect(js).toContain('subscribe(hit.file, hit.seq)') // 命中点开 = 打开该会话并定位
-      expect(js).toContain("setAttribute('data-seq'") // 渲染节点带 seq，才可能「跳过去」
-      expect(js).toContain('pendingSeq')
-      expect(js).toContain('flash') // 跳过去还要能认出来是哪一条
-      // 读数如实：跳过的会话要说出来，否则「没搜到」会被当成「确实没有」
-      expect(js).toContain('未参与检索')
-      // 整份脚本仍要能跑（前一片那条结构门的同款把关）
-      expect(() => new Function(js)).not.toThrow()
-      const html = await (await fetch(`${h.base}/`, { headers: { cookie: h.cookie } })).text()
-      expect(html).toContain('搜索会话') // 输入框语义写清了它搜什么
-    } finally {
-      await h.close()
-    }
-  })
-})
+// ── 退役：检索的呈现侧（P6）────────────────────────────────────────────────────────────────
+// 本节原先拉旧页脚本 `GET /ui.js` 断言「页面真接 `/search`」：`fetch('/search?q='`、`appendHits`、
+// `subscribe(hit.file, hit.seq)`、`data-seq`、`pendingSeq`、`flash`、`未参与检索`、`new Function` 可解析，
+// 以及 `/` 里有「搜索会话」输入框。P6 把 `packages/server/src/ui.ts` 与 `src/ui/` 整份删了
+// （旧页下线，`GET /` 改出 React 外壳），`GET /ui.js` 已 404 —— **目标文件已不存在**。
+//
+// 行为现在在哪：**P6 退役缺口，无等价判据** —— `packages/web/src` 里没有跨会话全文检索的接线
+// （grep 不到 `fetch('/search')`）。侧栏搜索框 `packages/web/src/components/Sidebar.tsx:183-184`
+// 只是标题/标签的**本地过滤**，不是 `/search` 的全量检索，不能拿来冒充等价判据。
+//
+// 服务端 `/search` 契约（判据 1-5：命中 `seq` 指向真相、索引可丢弃、门/认证、limit、filesScanned/skipped
+// 如实）由本文件上面的用例原样保留，一条未删。

@@ -75,13 +75,12 @@ import {
   type StaticMount,
 } from './static.ts'
 import { pluginPageRoutes } from './plugin-page.ts'
-import { webRoutes, type WebServerOptions } from './web.ts'
+import { webRoutes, webShell, type WebServerOptions } from './web.ts'
 import { isWithinDir, liveWriterPid, probeProvider, readRepairs, writerBusyMessage } from '@daluo/core/internal'
 import { 是会话日志名 } from '@daluo/core/internal'
 import type { DiagnosticsProbeFn } from '@daluo/core/internal'
 import { Context } from '@daluo/cordis'
 import { buildTrajectory, createAskChannel, createSessionGrants, estimateTokens, liveAsks, measureSessionTokens, type AskChannel, type SessionGrants } from '@daluo/core/internal'
-import { UI_JS, uiHtml } from './ui.ts'
 import { themeStyleTag } from './theme.ts'
 import { homedir } from 'node:os'
 import { TerminalRegistry, readGitDiff, readGitFacts, type TerminalSignal } from '@daluo/core'
@@ -289,7 +288,7 @@ export interface DaluoServerOptions extends WebServerOptions {
    */
   staticMounts?: readonly StaticMount[]
   /**
-   * 是否注册**内建 UI** 那两条端点（`GET /` 与 `GET /ui.js`）；缺省 `true`。
+   * 是否注册**内建 UI** 的端点（`GET /`，P6 起是 React 外壳）；缺省 `true`。
    *
    * **这是「谁占 `/` 由装配方定」的开关**（R2 的附带要求）：产品的 SPA 要占根，就传 `false`——
    * 那两条从路由表里摘掉，`/` 归静态挂载。做成显式开关而不是"看见挂了 `/` 就自动让位"，
@@ -367,7 +366,7 @@ export interface DaluoServerOptions extends WebServerOptions {
   /**
    * 内建 UI 页面的 CSP（缺省 = `DEFAULT_STATIC_CSP`，与本次改动前的字面量**逐字相同**）。
    * R2 要的「可配 CSP」对基座自己的页面同样成立——否则产品想放宽 `img-src https:` 还得改基座源码。
-   * 注意 `/ui.js` **不跟着放宽**：它对 JS 响应本来就基本无效，留着严格那一版没成本。
+   * 注意它只作用于 HTML 响应；`/assets/*` 的静态资源响应不带 CSP（对 JS/CSS 本来就基本无效）。
    */
   uiCsp?: string
 }
@@ -1474,37 +1473,11 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     {
       method: 'GET',
       path: '/',
-      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
-      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
-      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`。
+      // P6：这个位置由 React 前端（Vite 产物）占据——注入、CSP、`no-store` 都在 `web.ts` 的 `webShell()`，
+      // 载体只留这一行（旧页 `page.js` 已删，不再有第二条页面路径）。
       auth: 'any',
-      run: async (request, ctx) => {
-        const { url, method } = ctx
-        // 里程碑 3 的第一片（spec/web-ui.md）：占位页换成能用的页面。CSP 把「偷偷联网」变成不可能：
-        // 脚本只允许同源（/ui.js）、连接只允许同源（/events /chat /sessions /answer）、无外部资源。
-        // `img-src data:` 只有一处用途：**favicon 的 data URI**（零请求、不新开端点）；
-        // 不给 `'self'`/`https:`，所以「从网络取图」这条路依然是堵死的。
-        // 主题接缝（spec/web-ui.md 决策 4）：用户 token 覆盖注入在页面自带样式**之后** ⇒ 用户优先
-        const theme = themeStyleTag(homedir())
-        // 页面侧插件贡献（spec/plugin-page.md）：脚本清单与素材挂载来自**按根缓存的那次装配**。
-        // 首屏触发的这一次装配与 `/chat`、`/plugin-ui` 共用（不是每请求新建）。
-        const asm = await pageAssembly()
-        const 页面脚本 = asm.page.listScripts().map((脚本) => 脚本.src)
-        // `media-src` 只在真有素材挂载时放开：没装页面插件时 CSP 与改动前**逐字相同**（行为零变化）。
-        const 页面Csp = asm.page.listAssets().length > 0 ? `${uiCsp}; media-src 'self'` : uiCsp
-        return new Response(uiHtml(activeRoot, theme.css, 页面脚本), {
-          status: 200,
-          headers: {
-            'content-type': 'text/html; charset=utf-8',
-            // R2：CSP 从硬编码字面量改成**可覆盖的基座缺省**（`options.uiCsp`；缺省值与本改动前逐字相同）
-            'content-security-policy': 页面Csp,
-            // **不许缓存**（2026-09-18 实测踩到）：这一版是单文件 UI，URL 里没有任何版本指纹——
-            // 没有 cache-control 时浏览器按启发式缓存，于是「重装/重启 daluo 后刷新页面还是旧界面」。
-            // 本人现场踩到：新构建 + 新服务进程，页面里仍是旧 CSS（`--ui-scale` 读不到）。
-            'cache-control': 'no-store',
-          },
-        })
-      },
+      run: async () => webShell({ assembly: pageAssembly, themeCss: () => themeStyleTag(homedir()).css, uiCsp, webDir: opts.webDir }),
     },
     {
       method: 'GET',
@@ -3046,23 +3019,6 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     },
     {
       method: 'GET',
-      path: '/ui.js',
-      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
-      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
-      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
-      auth: 'any',
-      run: async (request, ctx) => {
-        const { url, method } = ctx
-        return new Response(UI_JS, {
-          status: 200,
-          // 与 `/` 同一条：URL 无版本指纹 ⇒ 不许缓存（否则页面是新的、脚本还是旧的，接线整片落空）
-          // CSP 这里**不跟着 `uiCsp` 放宽**：它对 JS 响应本来就基本无效，留着严格那一版没成本（spec 决策 8）
-          headers: { 'content-type': 'application/javascript; charset=utf-8', 'content-security-policy': "default-src 'none'", 'cache-control': 'no-store' },
-        })
-      },
-    },
-    {
-      method: 'GET',
       path: '/terminals',
       // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
       // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
@@ -3712,9 +3668,9 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     // 页面侧插件的素材面与数据面（spec/plugin-page.md）：路由与处理器都在 plugin-page.ts，
     // 这里只把「按根缓存的决策点装配」注入进去（它属于载体）。
     ...pluginPageRoutes(pageAssembly),
-    // Vite 前端（`spec/web-frontend.md` 决策 3 的共存期 P0–P5）：`/app` 出产物外壳、`/app/assets/*`
-    // 出带 hash 的静态资源，处理器全在 `web.ts`。与内建 UI 走同一条让位规则——`ui: false` 时产品
-    // SPA 占 `/`（届时也占 `/app`），不该被内建前端截走（R2「谁占 `/` 由装配方定」）。
+    // Vite 前端的带 hash 资源（`spec/web-frontend.md` 决策 3）：`/assets/*`，处理器在 `web.ts`。
+    // 与内建 UI 走同一条让位规则——`ui: false` 时产品 SPA 占 `/`，不该被内建前端截走
+    // （R2「谁占 `/` 由装配方定」）。
     ...(uiEnabled ? webRoutes({ assembly: pageAssembly, themeCss: () => themeStyleTag(homedir()).css, uiCsp, webDir: opts.webDir }) : []),
     {
       method: 'GET',
@@ -4187,12 +4143,12 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
   ]
 
   /**
-   * **内建 UI 的两条端点**（`GET /`、`GET /ui.js`）：`opts.ui === false` 时整组从表里摘掉，
+   * **内建 UI 的端点**（`GET /`，P6 起是 React 外壳）：`opts.ui === false` 时从表里摘掉，
    * 把 `/` 让给装配方的 SPA（R2「谁占 `/` 由装配方定」）。
-   * 用**摘表**而不是"派发时特判跳过"：后者等于那两条还占着路径（只是拒绝服务），
+   * 用**摘表**而不是"派发时特判跳过"：后者等于它还占着路径（只是拒绝服务），
    * 而这里要的是**让位**——路径真正回到静态挂载手里。
    */
-  const 内建UI路径 = ['/', '/ui.js'] as const
+  const 内建UI路径 = ['/'] as const
   /** 装配方注入的在**前**：同具体度时先登记的先赢（`sort` 稳定）⇒ 产品能显式覆盖内建那条。 */
   const endpointRoutes = createRouteTable([
     ...(opts.routes ?? []),

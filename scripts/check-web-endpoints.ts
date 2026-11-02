@@ -7,7 +7,7 @@
  * 解决；本仓取**便宜形态**：一条静态交叉检查，不引 codegen。
  *
  * **扫描面（P6 起）**：`packages/web/src` 下的 `.ts`/`.tsx`（React 渲染层，调用都经 `lib/api.ts` 的薄层）
- * 与 `packages/server/src/ui/page.js`（P6 前旧页仍在服务 `/`）。扫描 helper 集合 + `new EventSource`：
+ * P6 起唯一的前端面是 `packages/web/src`（旧 `page.js` 已删，不再有第二条扫描面）。扫描 helper 集合 + `new EventSource`：
  * 新代码不再直接 `fetch`，只扫 `fetch` 会漏掉全部调用（扫到 0 条还显示通过 = 假门）。
  *
  * **判定（三向）**：
@@ -32,9 +32,6 @@ const 端点表变量 = '端点定义'
 const 服务端文件 = 'packages/server/src/server.ts'
 /** React 渲染层（P6 后**唯一**前端面）。 */
 const 前端目录 = 'packages/web/src'
-/** P6 前旧页仍服务 `/`，一并扫；P6 删旧页时这个常量一起删。 */
-const 旧页文件 = 'packages/server/src/ui/page.js'
-
 /**
  * 会带「端点路径」的调用/构造集合，`lib/api.ts` 的薄层与直接 `fetch`/`EventSource` 都在内。
  * 为什么不是只扫 `fetch`：React 渲染层统一走 `getJson/postJson/...`，只扫 `fetch` 会一条都扫不到
@@ -83,7 +80,7 @@ export function 取端点(源: string): string[] {
 }
 
 /** 从一个前端源文件里取「带端点的调用点」（字面量记路径，其余记「静态看不出来」）。 */
-export function 取前端调用(源: string, file = 旧页文件): 前端调用[] {
+export function 取前端调用(源: string, file = 'packages/web/src/lib/api.ts'): 前端调用[] {
   const 脚本种类 = file.endsWith('.tsx') || file.endsWith('.jsx') ? ts.ScriptKind.TSX
     : file.endsWith('.ts') ? ts.ScriptKind.TS
     : ts.ScriptKind.JS
@@ -208,12 +205,6 @@ function main(): void {
   for (const file of 文件们) {
     调用们.push(...取前端调用(readFileSync(join(根, file), 'utf8'), file))
   }
-  // P6 前旧页也在服务（`GET /`），它的 fetch 字面量一并扫；文件不存在就跳过（P6 删除后自然为空）。
-  try {
-    调用们.push(...取前端调用(readFileSync(join(根, 旧页文件), 'utf8'), 旧页文件))
-  } catch {
-    // 旧页已删 ⇒ 只剩 React 面
-  }
   const 字面量 = 调用们.filter((c): c is { path: string; line: number; file: string } => c.path !== undefined)
   const 动态 = 调用们.length - 字面量.length
 
@@ -234,7 +225,7 @@ function main(): void {
   const 坏 = 字面量.filter((c) => !命中(c.path, 端点们))
   if (verbose || 坏.length > 0) {
     console.log(
-      `前端 ${调用们.length} 处带路径的调用（${文件们.length} 个文件 + 旧页）：字面量 ${字面量.length}`
+      `前端 ${调用们.length} 处带路径的调用（${文件们.length} 个文件）：字面量 ${字面量.length}`
         + `（对上 ${字面量.length - 坏.length}） / 静态看不出来 ${动态} 处（变量或模板插值——如实报，不假装覆盖）；`
         + `端点表 ${端点们.length} 条。`,
     )

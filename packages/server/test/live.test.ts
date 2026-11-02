@@ -185,27 +185,19 @@ describe('Web 端流式（spec/streaming.md 演进节）', () => {
     }
   }, 60_000)
 
-  it('★ 判据 6：呈现侧真接 `/live`，最终消息**替换**进行中气泡，done 收尾', async () => {
-    const root = await tempRoot()
-    const h = await startServer(root)
-    try {
-      const js = await (await fetch(`${h.base}/ui.js`, { headers: { cookie: h.cookie } })).text()
-      expect(js).toContain("new EventSource('/live?session='")
-      expect(js, '页面显式要求流式（缺省不变）').toContain('stream: true')
-      expect(js).toContain('function openLive')
-      expect(js).toContain('function dropLive')
-      expect(js).toContain('function closeLive')
-      // 最终消息到达时先收气泡（**替换**语义，不是叠加）
-      const dropAt = js.indexOf('dropLive() // **替换**')
-      const renderAt = js.indexOf("var block = el('div', 'msg assistant')")
-      expect(dropAt).toBeGreaterThan(0)
-      expect(dropAt).toBeLessThan(renderAt)
-      // done 帧的处理存在，且丢帧要如实提示
-      expect(js).toContain('frame.done === true')
-      expect(js).toContain('流式有丢帧')
-      expect(() => new Function(js)).not.toThrow()
-    } finally {
-      await h.close()
-    }
-  })
+  // ── 退役：呈现侧真接 `/live`（P6）─────────────────────────────────────────────────────────
+  // 本节原先拉旧页脚本 `GET /ui.js` 断言直播接线：`new EventSource('/live?session='`、`stream: true`、
+  // `openLive/dropLive/closeLive`、最终消息**替换**进行中气泡、`frame.done === true`、「流式有丢帧」、
+  // `new Function` 可解析。P6 把 `packages/server/src/ui.ts` 与 `src/ui/` 整份删了（旧页下线，
+  // `GET /` 改出 React 外壳），`GET /ui.js` 已 404 —— **目标文件已不存在**。
+  //
+  // 行为现在在 React 侧，**有等价判据**：
+  //  · `/live?session=` 的 URL：`packages/web/src/live/frames.ts:50-52`（判据 `packages/web/test/live/frames.test.ts`）；
+  //  · 开连接：`packages/web/src/live/controller.ts:129`（`this.#factory(liveUrl(session))`），气泡自包含在
+  //    `packages/web/src/live/LiveStream.tsx`；
+  //  · 页面显式要求流式：`packages/web/src/state/store.ts:470`（`stream: true`）；
+  //  · done 收尾 / 替换进行中气泡 / 交棒去重 / 丢帧提示：`packages/web/test/live/controller.test.ts:89-93,211-260`、
+  //    `packages/web/test/live/state.test.ts:183-194`。
+  //
+  // 服务端 `/live` 契约（判据 1-5：双订阅同增量、done 帧、reasoning 帧外发、日志不脏、门与认证）由本文件原样保留。
 })

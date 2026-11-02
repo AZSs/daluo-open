@@ -7,18 +7,22 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { LlmClient } from '@daluo/core'
 import { parseRange, servePluginJson } from '../src/plugin-page.ts'
 import { createDaluoServer } from '../src/server.ts'
+import { DEFAULT_STATIC_CSP } from '../src/static.ts'
+import { webCsp } from '../src/web.ts'
 
 /**
  * 页面侧插件贡献的载体端（`spec/plugin-page.md`）：`/` 注入脚本、`/plugin-assets` 素材（Range）、
  * `/plugin-data` 动态 JSON。
  *
  * 判据重心在**两处静默失效**：
- * ①**注入位置**——脚本必须写在 `/ui.js` 之前（覆盖层要抢在页面脚本之前跑；写在后面等于没写）；
+ * ①**注入位置**——脚本必须写在 React 外壳的**第一个 module script 之前**（P6 前锚点是旧页 `/ui.js`；
+ *   覆盖层要抢在页面脚本之前跑，写在后面等于没写）；
  * ②**Range 与路径门**——几十 MB 的视频靠 206 分段取；而 URL 路径里的 `%2e%2e%2f` 是真能穿过
  *   客户端解析的穿越形态，必须逐条红过。
  *
  * **阳性对照写在同一个文件里**：没装页面插件时 `/` 的输出与 CSP 必须**逐字不变**（不注入、不放宽
- * `media-src`）——否则「加了接缝」就变成了「给所有部署悄悄放宽 CSP」。
+ * `media-src`）——否则「加了接缝」就变成了「给所有部署悄悄放宽 CSP」。P6 之后「不变」的基准是
+ * 新外壳的唯一基线 `webCsp(DEFAULT_STATIC_CSP)`（旧页删了，`/` 的形态变了；差集本身在 web.test.ts 钉住）。
  */
 
 const dirs: string[] = []
@@ -73,13 +77,20 @@ async function makeFixture(): Promise<{ cwd: string; 配置: string; 插件目�
   return { cwd, 配置, 插件目录 }
 }
 
+/**
+ * 判据用的**最小 Vite 产物夹具**（`test/fixtures/web-shell/`，提交进仓）：真产物 `packages/web/dist`
+ * 是 gitignored，干净克隆没 build 过 web 时 `GET /` 会 500。外壳判据不该被本机构建状态绑架，
+ * 起 server 处注入这份同形夹具（`<div id="root">` + `/assets/` module 入口 + 外链 CSS）。
+ */
+const 判据外壳目录 = join(import.meta.dirname, 'fixtures/web-shell')
+
 async function startServer(cwd: string): Promise<{ base: string; cookie: string; dispose: () => Promise<void>; close: () => Promise<void> }> {
   const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, (async () =>
     new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }] }), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
     })) as unknown as typeof fetch)
-  const server = createDaluoServer({ llm, cwd, guardian: false })
+  const server = createDaluoServer({ llm, cwd, guardian: false, webDir: 判据外壳目录 })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   const auth = await fetch(`${base}/auth`, {
@@ -121,7 +132,7 @@ describe('Range 解析（纯函数）', () => {
 })
 
 describe('装载插件后的页面（注入 / 素材 / JSON）', () => {
-  it('★ `/` 把脚本注入在 `/ui.js` 之前，并按需放宽 media-src；素材与 JSON 端点真能用', async () => {
+  it('★ `/` 把脚本注入在 React 外壳的 module script 之前，并按需放宽 media-src；素材与 JSON 端点真能用', async () => {
     const { cwd, 配置 } = await makeFixture()
     process.env.DALUO_PLUGINS_FILE = 配置
     const h = await startServer(cwd)
@@ -129,7 +140,12 @@ describe('装载插件后的页面（注入 / 素材 / JSON）', () => {
       const html = await (await 取(h, '/')).text()
       const 脚本位 = html.indexOf('<script src="/plugin-assets/fixture/plugin/boot.js"></script>')
       expect(脚本位, '注入了插件脚本').toBeGreaterThan(0)
-      expect(脚本位, '脚本在 /ui.js 之前').toBeLessThan(html.indexOf('<script src="/ui.js"></script>'))
+      // P6 的锚点 = Vite 产物的第一个 module script（React 入口）。插件脚本必须排在它**之前**：
+      // module 天然 defer，parser-blocking 的插件脚本写在后面就抢不到 React 首帧（契约见 web.ts:93-105）。
+      const 锚位 = html.indexOf('<script type="module"')
+      expect(锚位, '外壳里必须有 module 脚本（React 入口）').toBeGreaterThan(0)
+      expect(脚本位, '插件脚本在 React 入口之前').toBeLessThan(锚位)
+      expect(html, '旧页单文件脚本（P6 已删）不该还在').not.toContain('/ui.js')
 
       const 页面 = await 取(h, '/')
       expect(页面.headers.get('content-security-policy')).toContain("media-src 'self'")
@@ -229,7 +245,7 @@ describe('装配级资源收口（服务关闭 ⇒ 插件 ctx.effect 真收）',
 })
 
 describe('阳性对照：没装页面插件时页面逐字不变', () => {
-  it('★ 不注入脚本、不放宽 media-src（CSP 与改动前同一串）', async () => {
+  it('★ 不注入脚本、不放宽 media-src（CSP = 新外壳唯一基线 `webCsp(旧基线)`，一个字节不多）', async () => {
     const { cwd, 配置 } = await makeFixture()
     // 显式给一个空插件表，避免读到跑测试这台机器上的真实用户配置
     process.env.DALUO_PLUGINS_FILE = 配置
@@ -241,10 +257,16 @@ describe('阳性对照：没装页面插件时页面逐字不变', () => {
       const 页面 = await 取(h, '/')
       const html = await 页面.text()
       expect(html).not.toContain('/plugin-assets/')
-      expect(html).toContain('<script src="/ui.js"></script>')
+      // P6：`/` 是 React 外壳（Vite 产物 + `webShell` 注入）。没装页面插件时**不注入任何页面脚本**，
+      // 外壳本身仍在（挂载点 + 唯一的 module 入口）。
+      expect(html).toContain('<div id="root"></div>')
+      expect(html).not.toContain('<script src="/plugin-assets/')
+      expect(html, '旧页脚本已删').not.toContain('/ui.js')
       const csp = 页面.headers.get('content-security-policy') ?? ''
       expect(csp).not.toContain('media-src')
-      expect(csp).toBe("default-src 'none'; img-src data:; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'")
+      // P6 的「逐字不变」= 内建外壳基线经 `webCsp` 的唯一放宽（`style-src 'self'`，外链 CSS 必需；
+      // 差集本身在 web.test.ts 逐条钉住）。没插件 ⇒ 一个字节都不多。
+      expect(csp).toBe(webCsp(DEFAULT_STATIC_CSP))
     } finally {
       await h.close()
     }

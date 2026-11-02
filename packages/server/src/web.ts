@@ -1,11 +1,10 @@
 /**
- * Vite 前端的产物接入（`spec/web-frontend.md` 决策 3 的 P0–P5 共存形态）：
- * `GET /app` 出注入后的 `index.html`、`GET /app/assets/<file>` 出带 hash 的静态资源。
- * **旧 `GET /` 与 `/ui.js` 原样不动**——P6 才切换（本文件只加共存的那两条）。
+ * Vite 前端的产物接入（`spec/web-frontend.md` 决策 3；P6 之后是**唯一**的前端形态）：
+ * `GET /` 出注入后的 `index.html`、`GET /assets/<file>` 出带 hash 的静态资源。
+ * 旧页（`page.js` / `page.css` / `html.ts` / `/ui.js`）已在 P6 删除，不再有第二条页面路径。
  *
- * **为什么前缀是 `/app` 而不是根上的 `/assets`**：共存期新旧两套页面同时在，根静态面迟早要放
- * 产品自己的东西；把新前端的产物收在 `/app/` 之下，P6 切 `/` 时只需要改外壳的挂载点，
- * 不会与根上的静态面互相截胡（`spec/web-frontend.md` 决策 3 的共存形态）。
+ * **为什么资源前缀是根上的 `/assets`**：P6 之前收在 `/app/` 之下是为了共存期不截胡根静态面；
+ * 旧页删掉之后那条理由消失，`/` + `/assets/*` 就是最终形态（Vite `base: '/'` 直接对齐）。
  *
  * **为什么单开一个文件**（同 `./plugin-page.ts` 的先例）：`server.ts` 顶在源码预算 ceiling 上，
  * 而这两条端点的行为细节（产物目录分档 / 注入点 / URL 路径门 / 长缓存头）全在这里，
@@ -15,7 +14,7 @@
  * 同源脚本都写在 **Vite 产物的第一个 `<script type="module">` 之前**——插件覆盖层要抢首帧，
  * React bundle 是 module（天然 defer），写在它后面的 classic script 就晚了。
  *
- * **路径基准（`./ui/assets.ts` 那次踩坑的同一课）**：esbuild 打包会把目录结构**拍平**——
+ * **路径基准（`./ui/assets.ts` 那次踩坑的同一课；`ui/` 已删除，教训保留）**：esbuild 打包会把目录结构**拍平**——
  * 源码态 `import.meta.url` 是 `packages/server/src/web.ts`（产物在 `<repo>/packages/web/dist`）；
  * bundled 之后是 `dist/run.js`，产物由 `scripts/build.ts` 拷到**与它同级**的 `dist/ui-web/`。
  * 所以这里**不写死一条相对路径**，按两种形态分档（测试 / 装配方用 `webDir` 覆盖）。
@@ -31,7 +30,7 @@ import { mimeOf, readStaticFile, resolveStaticTarget } from './static.ts'
 
 /**
  * 带 hash 的产物可以长缓存：URL 指纹变了就换 URL（`spec/web-frontend.md` 决策 5）。
- * **外壳 HTML 仍是 `no-store`**（那条防线在 `/app` 的响应头里，不是可优化项）。
+ * **外壳 HTML 仍是 `no-store`**（那条防线在 `GET /` 的响应头里，不是可优化项）。
  */
 export const WEB_ASSET_CACHE_CONTROL = 'public, max-age=31536000, immutable'
 
@@ -110,7 +109,7 @@ const HEAD_END = '</head>'
 /**
  * 新前端的 CSP = 旧内建页面的 CSP + **一条**放宽：`style-src` 加 `'self'`。
  *
- * 为什么必须加（真跑抓到，2026-11-02）：Vite 产物把 CSS 拆成 `<link rel="stylesheet" href="/app/assets/index-*.css">`，
+ * 为什么必须加（真跑抓到，2026-11-02）：Vite 产物把 CSS 拆成 `<link rel="stylesheet" href="/assets/index-*.css">`，
  * 而旧 CSP 的 `style-src 'unsafe-inline'` **不允许外部样式表**（'unsafe-inline' 只管内联 `<style>`）。
  * 结果：HTML 与 JS 都 200、React 也挂上了，但整页**没有任何 CSS**（截图就是「浏览器默认样式」）。
  * 这不是「顺手放宽」：新工程形态的样式面就是外链文件；旧 `/` 仍是内联 `<style>`，它的 CSP 一字不动。
@@ -213,74 +212,68 @@ export async function serveWebAsset(fileRaw: string, webDir: string = resolveWeb
   })
 }
 
-/** `webRoutes` 的装配来源（回调注入：按根缓存的装配与主题读取都属于载体，本文件不该知道它们怎么建）。 */
+/** 页面外壳 / 资源两处共用的装配来源（回调注入：按根缓存的装配与主题读取都属于载体，本文件不该知道它们怎么建）。 */
 export interface WebRoutesDeps {
   /**
-   * 页面侧装配来源（与 `/`、`/chat`、`/plugin-ui` **同一份按根缓存**）：
+   * 页面侧装配来源（与 `/chat`、`/plugin-ui` **同一份按根缓存**）：
    * 首屏注入的脚本清单与 agent 实际吃的策略必须来自同一次装配，分两份就是静默漂移。
    */
   assembly: () => Promise<DecisionAssembly>
   /** 主题 CSS（载体算：`themeStyleTag(homedir()).css`，单一来源）。 */
   themeCss: () => string
-  /** 内建 UI 页面的 CSP（`opts.uiCsp ?? DEFAULT_STATIC_CSP`）——与旧 `/` **同一串**。 */
+  /** 内建 UI 页面的 CSP（`opts.uiCsp ?? DEFAULT_STATIC_CSP`）。 */
   uiCsp: string
   /** 产物目录（缺省按 `resolveWebDir()` 分档）。 */
   webDir?: string
 }
 
 /**
- * 新前端在载体侧的两条 GET：`/app`（外壳）与 `/app/assets/:file`（带 hash 的产物）。
+ * `GET /` 的响应：注入后的产物外壳（`text/html`、**`no-store`**、按需 `media-src`）。
  *
- * **前缀与目录名的分工**：URL 上是 `/app/assets/<file>`（收在 `/app` 之下，见文件头），磁盘上仍是
- * `<webDir>/assets/`（Vite 自己的输出目录）——两者名字里都有 `assets` 但不是同一层，别把它们混成一条路径。
+ * 与 P6 之前的旧 `/` 只差两处，都是新前端形态带来的：
+ * ①CSP 的 `style-src` 加 `'self'`（Vite 的 CSS 是外链文件，见 `webCsp`）；
+ * ②注入的是「主题 `<style>` + 插件脚本」而不是单文件页面的脚本标签。
+ * 其余（`no-store` / `nosniff` / `media-src` 只在真有素材挂载时放开）逐字沿用旧 `/` 的口径。
+ */
+export async function webShell(deps: WebRoutesDeps): Promise<Response> {
+  const asm = await deps.assembly()
+  // `media-src` 只在真有素材挂载时放开：没装页面插件时 CSP 与旧 `/` 只差 `style-src` 那一档。
+  const 基线 = webCsp(deps.uiCsp)
+  const csp = asm.page.listAssets().length > 0 ? `${基线}; media-src 'self'` : 基线
+  return new Response(
+    webHtml({
+      themeCss: deps.themeCss(),
+      pageScripts: asm.page.listScripts().map((脚本) => 脚本.src),
+      dir: resolveWebDir(deps.webDir),
+    }),
+    {
+      status: 200,
+      headers: {
+        'content-type': 'text/html; charset=utf-8',
+        'content-security-policy': csp,
+        // 外壳 URL 没有版本指纹：不许缓存（「重装/重启后刷新还是旧界面」那条老 bug 的防线）
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+      },
+    },
+  )
+}
+
+/**
+ * 带 hash 的产物资源：`GET /assets/:file`（Vite 的产物是平的，单段 `:file` 足够；
+ * 真出现子目录时这条不匹配会如实 404，不静默回落成外壳——那会让「资源 404」看起来像「页面正常」）。
  *
  * 装配来源用回调注入而不是写在 `server.ts` 的端点表里，理由同 `pluginPageRoutes`：
- * 行为细节都在本文件，载体只留一行 spread；而「按根缓存的决策点装配」属于载体。
+ * 行为细节都在本文件，载体只留一行 spread。
  */
 export function webRoutes(deps: WebRoutesDeps): RouteDef[] {
   const dir = resolveWebDir(deps.webDir)
   return [
     {
       method: 'GET',
-      path: '/app',
+      path: '/assets/:file',
       auth: 'any',
-      run: async () => {
-        const asm = await deps.assembly()
-        // 与旧 `/` 只差 `style-src 'self'`（Vite 的 CSS 是外链文件，见 `webCsp` 的注释）。
-        // `media-src` 只在真有素材挂载时放开。
-        const 基线 = webCsp(deps.uiCsp)
-        const csp = asm.page.listAssets().length > 0 ? `${基线}; media-src 'self'` : 基线
-        return new Response(
-          webHtml({
-            themeCss: deps.themeCss(),
-            pageScripts: asm.page.listScripts().map((脚本) => 脚本.src),
-            dir,
-          }),
-          {
-            status: 200,
-            headers: {
-              'content-type': 'text/html; charset=utf-8',
-              'content-security-policy': csp,
-              // 外壳 URL 没有版本指纹：不许缓存（「重装/重启后刷新还是旧界面」那条老 bug 的防线）
-              'cache-control': 'no-store',
-              'x-content-type-options': 'nosniff',
-            },
-          },
-        )
-      },
-    },
-    {
-      method: 'GET',
-      // Vite 的产物是平的（`assets/index-<hash>.{js,css}`），单段 `:file` 足够；真出现子目录时这条不匹配
-      // 会如实 404（不静默回落成外壳——那会让「资源 404」看起来像「页面正常」）。
-      path: '/app/assets/:file',
-      auth: 'any',
-      run: async (_request, ctx) => {
-        // 门要的是**未解码**的文件名段：路由参数已经解码过一份，但「先判后解码」等于没判。
-        // 路径形状：`/app/assets/<file>` ⇒ 切出来是 ['', 'app', 'assets', file]。
-        const 段 = ctx.url.pathname.split('/')
-        return await serveWebAsset(段.length === 4 ? (段[3] ?? '') : '', dir)
-      },
+      run: async (_request, ctx) => serveWebAsset(ctx.params.file ?? '', dir),
     },
   ]
 }

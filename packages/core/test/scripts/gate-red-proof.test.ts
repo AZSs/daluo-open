@@ -165,7 +165,9 @@ describe('闸：闸的闸（G10-13）', () => {
   })
 
   it('★ G2 真跑：声明的违规码与实际不符（声明 3、实际 1）⇒ 报违规', async () => {
-    const 记 = 闸们.find((m) => m.脚本 === 'scripts/check-embedded-templates.ts')
+    // P6 前拿退役的 check:templates 当被试；它随旧页删除后又换成 check-completeness
+    // （夹具只需「违规样本真红 + 声明的码对不上」，与具体闸无关）。
+    const 记 = 闸们.find((m) => m.脚本 === 'scripts/check-completeness.ts')
     expect(记).toBeDefined()
     const 违规 = await 跑一条({ ...(记 as 闸记载), 违规退出码: 3 }, true)
     expect(违规.map((v) => v.detail).join('\n')).toContain('3')
@@ -173,7 +175,7 @@ describe('闸：闸的闸（G10-13）', () => {
   }, 120_000)
 
   it('★ G2 正控：同一份填充**不注入违规** ⇒ 零违规（排掉「永远红的闸」也合格）', async () => {
-    const 记 = 闸们.find((m) => m.脚本 === 'scripts/check-embedded-templates.ts') as 闸记载
+    const 记 = 闸们.find((m) => m.脚本 === 'scripts/check-completeness.ts') as 闸记载
     expect(await 跑一条(记, false)).toEqual([])
   }, 120_000)
 

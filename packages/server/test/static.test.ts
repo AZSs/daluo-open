@@ -17,6 +17,7 @@ import {
   type StaticMount,
 } from '../src/static.ts'
 import { createDaluoServer } from '../src/server.ts'
+import { webCsp } from '../src/web.ts'
 
 /**
  * 静态资源托管 + SPA fallback + 可配 CSP（R2；spec/web-static.md）。
@@ -53,6 +54,13 @@ async function makeSite(root: string): Promise<void> {
   await writeFile(join(root, 'nested', 'index.html'), '<!doctype html><title>子目录</title>')
 }
 
+/**
+ * 判据用的**最小 Vite 产物夹具**（`test/fixtures/web-shell/`，提交进仓）：真产物 `packages/web/dist`
+ * 是 gitignored，干净克隆没 build 过 web 时 `GET /` 会 500。外壳判据不该被本机构建状态绑架，
+ * 所有起 server 处都注入这份同形夹具（`<div id="root">` + `/assets/` module 入口 + 外链 CSS）。
+ */
+const 判据外壳目录 = join(import.meta.dirname, 'fixtures/web-shell')
+
 async function startServer(
   cwd: string,
   mounts: readonly StaticMount[],
@@ -61,7 +69,7 @@ async function startServer(
   const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, (async () =>
     new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }] }),
       { status: 200, headers: { 'Content-Type': 'application/json' } })) as unknown as typeof fetch)
-  const server = createDaluoServer({ llm, cwd, guardian: false, staticMounts: mounts, ...extra })
+  const server = createDaluoServer({ llm, cwd, guardian: false, staticMounts: mounts, ...extra, webDir: 判据外壳目录 })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   const auth = await fetch(`${base}/auth`, {
@@ -303,23 +311,44 @@ describe('静态挂载：接在 seam 上（真 HTTP + 真目录）', () => {
     }
   })
 
-  it('★ 内建 UI 的 CSP 可配（`uiCsp`）：缺省不变，传了就以传的为准', async () => {
+  it('★ 内建 UI 的 CSP 可配（`uiCsp`）：缺省 = `webCsp(基线)`，传了就以传的为准；让位后不溢出到静态面', async () => {
+    // P6：`/` 是 Vite 产物（CSS 是外链文件）⇒ `style-src` 必须加 `'self'`（`webCsp`，判据见 web.test.ts）。
+    // 这里钉「载体确实把它接上了」：忘了套 `webCsp` 就会回裸基线（外链 CSS 被拦 = 整页没样式）。
     const 缺省 = await startServer(await tempDir(), [])
     try {
-      expect((await 取(缺省, '/')).headers.get('content-security-policy')).toBe(DEFAULT_STATIC_CSP)
+      expect((await 取(缺省, '/')).headers.get('content-security-policy')).toBe(webCsp(DEFAULT_STATIC_CSP))
     } finally {
       await 缺省.close()
     }
-    // 头值只能是 ByteString ⇒ CSP 里写 ASCII 域名（非 ASCII 会让 Response 构造直接抛）
-    const 改过 = await startServer(await tempDir(), [], { uiCsp: "default-src 'none'; connect-src 'self' https://api.example.cn" })
+    // 头值只能是 ByteString ⇒ CSP 里写 ASCII 域名（非 ASCII 会让 Response 构造直接抛）。
+    // 自定义基线里**必须**留着 `style-src 'unsafe-inline'` 那一段：`webCsp` 的等价替换靠它定位，
+    // 找不到就 fail-loud（静默少一条 = 外链 CSS 被拦且无人察觉；契约见 web.ts:110-126）。
+    const 自定义基线 = "default-src 'none'; style-src 'unsafe-inline'; connect-src 'self' https://api.example.cn"
+    const 改过 = await startServer(await tempDir(), [], { uiCsp: 自定义基线 })
     try {
       const r = await 取(改过, '/')
       expect(r.status).toBe(200)
-      expect(r.headers.get('content-security-policy')).toBe("default-src 'none'; connect-src 'self' https://api.example.cn")
-      // `/ui.js` **不跟着放宽**（spec 决策 8）
-      expect((await 取(改过, '/ui.js')).headers.get('content-security-policy')).toBe("default-src 'none'")
+      expect(r.headers.get('content-security-policy')).toBe(webCsp(自定义基线))
     } finally {
       await 改过.close()
+    }
+    // spec/web-static.md 决策 8 的等价物（P6 旧页删掉之后）：内建页面的 CSP **只属于内建外壳**。
+    // 旧形态是「`/ui.js` 不跟着放宽」；旧页删了之后同一件事的活形态是：`ui: false` 让位给产品 SPA 时，
+    // `/` 的响应带的是**静态挂载自己的 CSP**（缺省基线），不是上面那条 `uiCsp` override。
+    const 根 = await tempDir()
+    await writeFile(join(根, 'index.html'), '<!doctype html><title>产品 SPA</title>')
+    const 让位 = await startServer(
+      await tempDir(),
+      [{ prefix: '/', dir: 根, fallback: 'index.html', auth: 'public' as const }],
+      { ui: false, uiCsp: 自定义基线 },
+    )
+    try {
+      const sp = await 取(让位, '/')
+      expect(sp.status).toBe(200)
+      expect(await sp.text()).toContain('产品 SPA')
+      expect(sp.headers.get('content-security-policy'), '内建页面的 uiCsp 不许跟着让位').toBe(DEFAULT_STATIC_CSP)
+    } finally {
+      await 让位.close()
     }
   })
 
@@ -446,11 +475,14 @@ describe('静态挂载：接在 seam 上（真 HTTP + 真目录）', () => {
     expect(MAX_STATIC_BYTES).toBe(16 * 1024 * 1024)
   })
 
-  it('★ **谁占 `/` 由装配方定**：`ui: false` 摘掉内建 UI 两条，`/` 归产品 SPA；缺省仍归内建 UI', async () => {
+  it('★ **谁占 `/` 由装配方定**：`ui: false` 摘掉内建 UI 两条（`/` 与 `/assets/:file`），`/` 归产品 SPA；缺省仍归内建 UI', async () => {
     const 根 = await tempDir()
     await writeFile(join(根, 'index.html'), '<!doctype html><title>产品 SPA</title>')
+    // 静态面里放一个与内建资源路由**同路径形态**的探针：`/assets/` 归谁接住，一眼可辨。
+    await mkdir(join(根, 'assets'), { recursive: true })
+    await writeFile(join(根, 'assets', 'probe.js'), 'console.log("PROBE-ASSET")')
     const 表 = [{ prefix: '/', dir: 根, fallback: 'index.html', auth: 'public' as const }]
-    // 缺省：内建 UI 占着 `/`（它自己的 CSP + no-store），静态挂载拿不到
+    // 缺省：内建 UI 占着 `/` 与 `/assets/:file`（自己的 CSP + no-store + 长缓存），静态挂载拿不到
     const 缺省 = await startServer(await tempDir(), 表)
     try {
       const r = await 取(缺省, '/')
@@ -459,11 +491,22 @@ describe('静态挂载：接在 seam 上（真 HTTP + 真目录）', () => {
       const 正文 = await r.text() // 体只能读一次
       expect(正文).toContain('<!doctype html>')
       expect(正文, '缺省时 `/` 是内建 UI，不是产品 SPA').not.toContain('产品 SPA')
-      expect((await 取(缺省, '/ui.js')).status, '内建脚本端点也在').toBe(200)
+      // 旧页脚本端点 `/ui.js` 已在 P6 删除：它现在落到静态 fallback（正是 SPA 语义），**不是**内建端点。
+      // 旧实现下这里回的是旧页脚本（`application/javascript`）；现在回 HTML ⇒ 端点真没了，不是被拒。
+      const 旧脚本 = await 取(缺省, '/ui.js')
+      expect(旧脚本.status).toBe(200)
+      expect(旧脚本.headers.get('content-type'), '旧页脚本端点已删，接住它的是静态面').toContain('text/html')
+      expect(await 旧脚本.text()).toContain('产品 SPA')
+      // `/assets/:file` 是内建资源路由（`web.ts` 的 `webRoutes`）：缺省档由它接住 ⇒
+      // 探针文件取不到（它只在静态目录里），回 JSON 404 而不是静态面的那个文件。
+      const 内建资源 = await 取(缺省, '/assets/probe.js')
+      expect(内建资源.status, '内建资源路由占着 `/assets/`').toBe(404)
+      expect(内建资源.headers.get('content-type')).toContain('application/json')
+      expect(await 内建资源.text(), '不该是静态面的探针').not.toContain('PROBE-ASSET')
     } finally {
       await 缺省.close()
     }
-    // `ui: false`：两条从表里摘掉 ⇒ `/` 真归 SPA（含深链 fallback）
+    // `ui: false`：两条从表里摘掉（`/` 与 `webRoutes` 的 `/assets/:file`）⇒ 真归 SPA/静态面
     const 让位 = await startServer(await tempDir(), 表, { ui: false })
     try {
       const r = await 取(让位, '/')
@@ -472,6 +515,11 @@ describe('静态挂载：接在 seam 上（真 HTTP + 真目录）', () => {
       expect((await 取(让位, '/records/42')).status, 'SPA 深链').toBe(200)
       // 摘表之后 `/ui.js` 不再是端点：落到静态（这里 fallback 成 index.html——正是 SPA 语义）
       expect(await (await 取(让位, '/ui.js')).text()).toContain('产品 SPA')
+      // 资源面同理让位：`/assets/probe.js` 由静态挂载出**真文件**（内建路由整组跟着 `uiEnabled` 摘掉）
+      const 探针 = await 取(让位, '/assets/probe.js')
+      expect(探针.status, '`/assets/` 归静态挂载').toBe(200)
+      expect(探针.headers.get('content-type')).toBe('application/javascript; charset=utf-8')
+      expect(await 探针.text()).toContain('PROBE-ASSET')
     } finally {
       await 让位.close()
     }

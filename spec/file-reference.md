@@ -30,11 +30,11 @@
 | 侧 | 干什么 | 在哪 |
 |---|---|---|
 | 宿主 | 给定 query 字符串 → 回候选（**只回相对路径 + kind**） | `GET /refs?query=…`（`refs.ts`） |
-| 客户端 | 光标处的 `@` 语法、插入文本、弹层交互 | `UI_JS` 的 `ref-core` 区段 |
+| 客户端 | 光标处的 `@` 语法、插入文本、弹层交互 | `packages/web/src/composer/refs.ts`（P6 前是 `UI_JS` 的 `ref-core` 区段） |
 
-**为什么语法必须在客户端**：只有客户端知道光标在哪。所以 `activeAtToken`/`formatMention` 是**纯函数**，
-放在 `/* ref-core:start */` 区段里，判据从发出去的 `/ui.js` 里切出来直接跑
-（与 `md-core`/`tool-core` 同一套做法——判据跑的就是发出去的字节）。
+**为什么语法必须在客户端**：只有客户端知道光标在哪。所以 `activeAtToken`/`formatMention` 是**纯函数**。
+P6 之后它们住在 `packages/web/src/composer/refs.ts`，判据直接 `import`（P6 前是 `page.js` 的 `ref-core` 区段、
+判据从发出去的 `/ui.js` 里切成字节跑——迁 React 时随 `spec/web-frontend.md` 一起改掉）。
 
 ### 决策 3：筛选与打分**照上游借**（含一条反直觉的判断）
 

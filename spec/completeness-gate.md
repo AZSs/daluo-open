@@ -105,7 +105,7 @@ const STUB_INCOMPLETE_CONTEXT =
 
 ```json
 "check:completeness": "node scripts/check-completeness.ts",
-"check": "npm run typecheck && npm run check:erasable && npm run check:completeness && npm run check:templates && npm run check:site && npm test"
+"check": "npm run typecheck && npm run check:erasable && npm run check:completeness && npm run check:site && npm test"  // check:templates 已于 P6 退役（spec/web-frontend.md）
 ```
 
 这意味着它进了 **pre-commit**（husky → `npm run check`）。
