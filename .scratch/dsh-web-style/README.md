@@ -88,3 +88,23 @@ dsh GUI 是空态，造不出带消息的会话 ⇒ 组件皮肤用 **CSS 源**�
 daluo 侧用 `spec.mjs --session`（点开侧栏第一条真会话）取元素度量，截图用
 `shoot-daluo.mjs --session`。
 
+## 开源源码参考树（2026-11-03 起，源码优先）
+
+dsh 前端是 MIT 开源的：`/Users/zhangzhi/Documents/myproject/deepseek-harness`（git）。**装机版本
+0.2.1-rc.5 有对应 tag `dsh-v0.2.1-rc.5`**，抽取只读参考树：
+
+```bash
+mkdir -p /tmp/dsh-src-rc5
+git -C /Users/zhangzhi/Documents/myproject/deepseek-harness \
+  archive dsh-v0.2.1-rc.5 packages/client | tar -x -C /tmp/dsh-src-rc5
+```
+
+已核：装机 asar 里 `/0dsh-css:` 区域的 CSS **等于**该 tag 的 `*.module.css`（只差类名 hash 前缀
+`Prefix_hash` 与压缩空白）——例：`ui-sidebar-right/src/client/shell/SidebarRight.module.css` 与
+`stream-css/SidebarRight.module.css.mjs` 规范化后逐字符一致（除 `Dv5QdW_` 前缀）。
+⇒ 两条取证通道等价：**源码（可读的声明 + TSX 结构）优先**，bundle（装机真值）用于交叉验证；
+真机计算值（probe）仍是最终判据。
+
+本批（第十批）起把用到的源 CSS 也抄进 `src-css-rc5/<包名>/<模块名>`（**平铺**：`.gitignore` 的
+`.scratch/**/src/` 会吃掉原路径里的 `src/`；文件内容逐字未改），
+组件 TSX 不抄（只读 `/tmp` 参考树，不引入 dsh 依赖/运行时）。

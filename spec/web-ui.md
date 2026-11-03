@@ -760,6 +760,31 @@ store 缺省也是关，可 `[hidden]{display:none!important}` 守卫**在源码
 右栏各面板、菜单/浮层材料、轨迹区；输入区内胆的 placeholder 文案与「工作区行」位置（dsh 在卡上方
 909×28 一行，本仓是卡上方一枚 workspace chip）仍属 IA 差异，不算已收。
 
+#### 25-undecies. 会话列宽与消息间距（2026-11-03 第十批，源码优先）
+
+**取证通道升级**：dsh 前端开源（MIT）且装机版本有 tag `dsh-v0.2.1-rc.5`。已抽只读参考树
+（`git archive dsh-v0.2.1-rc.5 packages/client` → `/tmp/dsh-src-rc5`），并核实装机 asar 的
+`\0dsh-css:` CSS 与该 tag 的 `*.module.css` 规范化后逐字符一致（只差类名 hash 前缀）——见
+`.scratch/dsh-web-style/README.md`「开源源码参考树」。本批起**源码声明优先**，真机计算值仍作最终判据。
+
+| 项 | dsh 源声明 / 真机值 | daluo 实测（本批后） |
+|---|---|---|
+| 会话内容列宽 | `ConversationRoot.module.css`：`.body{--dsh-chat-content-width:var(--dsh-chat-user-width, clamp(680px, calc(var(--dsh-conversation-column-width) * 0.64), 920px))}`；列宽由 JS 发布 px ⇒ 1600 视口 = **845**（真机 `composerCard` 877 = 845+32，shell fixture） | **844.8** ✓（`#conv` 上 `clamp(680px,64cqi,920px)`；改前 `.msg` 实算 **680**——见下） |
+| 用户气泡栈 | `MessageItem`：`min(calc(chat * 0.702), 82%)` | `min(593.05px, 82%)` ✓（= 845×0.702） |
+| 消息流间距 | `ChatView.module.css`：流项默认 `--dsh-chat-flow-gap:6px`；`.flowItem[data-chat-group-part="response"]{--dsh-chat-flow-gap:12px}`（assistant 回应前后 12） | `#stream{gap:6px}` + `.msg.assistant{margin-top:6px}`（合 12）✓（改前一律 16） |
+| 用户行内间距 | `MessageItem`：`.userRow{gap:6px}`（动作行与气泡栈之间） | `.msg.user{gap:6px}` ✓（改前 8） |
+| 气泡本体 | `MessageItem .bubble{max-width:100%; background:specific-bubble; border-radius:radius-xl(20); padding:10px 16px; pre-wrap; break-word}` | 同值 ✓（既有） |
+
+**修掉的真缺陷（用户可见）**：本仓把 `clamp(680px,64%,920px)` 定义在 `:root`，同一份百分比在
+**每个使用处按各自包含块重新解析**：`#stream` 的 padding 算对了 845，而 `.msg{max-width}` 解析时
+包含块已变成去掉 padding 后的 845px 内容盒，64% 只剩 540 → 被 680 兜住 ⇒ **消息列实算 680px**
+（比 dsh 窄 165px，长回答更早换行）。改法：宽度定义下移到 `#conv`，`#conv` 成为
+`container-type:inline-size` 容器，用 **`64cqi`** 表达（容器单位不随使用处包含块漂移，等价 dsh 的
+「JS 发布 px，只解析一次」）。实测 `.msg.assistant` max-width `clamp(680px, 64%, 920px)` → **844.8px**。
+
+**边界**：dsh 有「用户拖拽内容列宽」的 `.widthHandle`（两侧 10px 热区、发布 `--dsh-chat-user-width`），
+本仓没有该交互（宽度自适应固定）；dsh 的 assistant 渐变（TTFT/decoding 双色）本仓也没有对应计时数据。
+
 #### 25-decies. 轨迹区（2026-11-03 第九批）
 
 dsh 轨迹三块 CSS 源已逐字抽进 `.scratch/dsh-web-style/stream-css/`：`TrajectoryTable.module.css.mjs`

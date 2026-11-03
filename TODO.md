@@ -960,6 +960,17 @@
       **已记边界**：dsh 中文档事件列 84px + 19px 图标徽章（本仓 122 + 文字徽章，未移植 icon-only 档）；
       dsh 还有工具栏控件 / 50px 三泳道时间线 / 虚拟化 / 右侧详情面板（本仓视图只渲染统计行+平表，
       时间线与详情面板 CSS 是旧页遗留、React 不渲染）。决策与对账表 `spec/web-ui.md` 决策 25-decies。
+    - [x] **Web 视觉 1:1：会话列宽与消息间距（2026-11-03，本笔，第十批，源码优先）**：dsh 前端开源
+      （MIT），装机 0.2.1-rc.5 有 tag `dsh-v0.2.1-rc.5` ⇒ 抽只读参考树 `/tmp/dsh-src-rc5`（`git archive`），
+      并核实装机 asar 的 CSS 与该 tag 源 CSS 规范化后逐字符一致（只差类名 hash 前缀）。方法说明进
+      `.scratch/dsh-web-style/README.md`，用到的源 CSS 抄进 `src-css-rc5/`，组件 TSX 只读不引入。
+      **修掉的真缺陷**：`clamp(680px,64%,920px)` 定义在 `:root` 时百分比按各使用处包含块重解析，
+      `.msg{max-width}` 实算 **680**（dsh 是 845）⇒ 改为在 `#conv` 上定义 + `container-type:inline-size`
+      + `64cqi`（容器单位只解析一次，等价 dsh 的 JS 发布 px）；实测 `.msg.assistant` max-width **844.8px**、
+      用户栈 `min(593.05px,82%)`、`#stream` padding 237.6 ✓。消息间距 16→dsh 源（默认 gap **6**、
+      assistant 回应项 12、userRow 6）已逐条对齐。**边界**：dsh 有拖拽内容列宽 `.widthHandle`
+      （`--dsh-chat-user-width`）与 assistant TTFT/decoding 渐变，本仓无对应交互/数据。
+      决策与对账表 `spec/web-ui.md` 决策 25-undecies。
     - [ ] P6 之后的未收账（都带指针，不许当已收）：①图片预览字节端点（`/file` 对二进制 415 + CSP 只有 `img-src data:`）；
       ②轨迹的搜索/导轨四投影/详情面板/行点击跳转未迁；③`/live` 无 `id:` 帧 ⇒ 断线期间增量不可恢复（服务端现状）；
       ④`/watch` 断线 + `Last-Event-ID` 续取的端到端链路只到纯逻辑判据，未见真浏览器；⑤`/file-version` 探针不接会话
