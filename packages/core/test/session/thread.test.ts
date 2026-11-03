@@ -1,0 +1,68 @@
+import { describe, expect, it } from 'vitest'
+
+import { buildThread } from '../../src/session/thread.ts'
+import type { SessionEvent } from '../../src/session/event/schema.ts'
+
+const ev = (seq: number, type: string, extra: Record<string, unknown>): SessionEvent =>
+  ({ sessionId: 's-1', seq, ts: `2026-11-03T10:00:0${String(seq)}.000Z`, type, ...extra }) as unknown as SessionEvent
+
+describe('buildThread（事件 → 回合视图，模块 5 的呈现投影）', () => {
+  it('用户 / 助手 / 工具调用按发生序成回合，tool/result 补回同一次调用', () => {
+    const view = buildThread([
+      ev(1, 'message/user', { content: '把 check 跑绿' }),
+      ev(2, 'message/assistant', {
+        content: [
+          { type: 'reasoning', text: '先看清单' },
+          { type: 'text', text: '好，我先跑一遍。' },
+          { type: 'tool-call', toolCallId: 't1', toolName: 'bash', input: { command: 'npm run check' } },
+        ],
+      }),
+      ev(3, 'tool/result', { toolCallId: 't1', output: { ok: true, output: 'all green' } }),
+    ])
+    expect(view.turns).toHaveLength(2)
+    expect(view.turns[0]).toMatchObject({ role: 'user', text: '把 check 跑绿', seq: 1 })
+    expect(view.turns[1]).toMatchObject({ role: 'assistant', text: '好，我先跑一遍。', reasoning: '先看清单', seq: 2 })
+    expect(view.turns[1]?.toolCalls[0]).toMatchObject({ toolCallId: 't1', toolName: 'bash', state: 'done' })
+    expect(view.total).toBe(3)
+  })
+
+  it('★ 没有 tool/result 的调用如实标 running（不假装完成）', () => {
+    const view = buildThread([
+      ev(1, 'message/assistant', { content: [{ type: 'tool-call', toolCallId: 't9', toolName: 'read', input: { path: 'a.ts' } }] }),
+    ])
+    expect(view.turns[0]?.toolCalls[0]).toMatchObject({ state: 'running' })
+  })
+
+  it('★ 结果里带 error / ok:false ⇒ state=error（不是 done）', () => {
+    const view = buildThread([
+      ev(1, 'message/assistant', { content: [{ type: 'tool-call', toolCallId: 't2', toolName: 'bash', input: {} }] }),
+      ev(2, 'tool/result', { toolCallId: 't2', output: { error: 'exit 1' } }),
+      ev(3, 'message/assistant', { content: [{ type: 'tool-call', toolCallId: 't3', toolName: 'bash', input: {} }] }),
+      ev(4, 'tool/result', { toolCallId: 't3', output: { ok: false } }),
+    ])
+    expect(view.turns[0]?.toolCalls[0]?.state).toBe('error')
+    expect(view.turns[1]?.toolCalls[0]?.state).toBe('error')
+  })
+
+  it('元数据（goal / todos / planMode / inbox）来自 fold，不重复实现', () => {
+    const view = buildThread([
+      ev(1, 'goal/set', { goalId: 'g1', objective: '把 Web 前端做完', status: 'active' }),
+      ev(2, 'todo/update', { todos: [{ text: '模块 5', status: 'doing' }] }),
+      ev(3, 'plan/mode', { active: true }),
+      ev(4, 'inbox/queued', { id: 'q1', content: '顺便修一下', placement: 'queued' }),
+    ])
+    expect(view.goal?.objective).toBe('把 Web 前端做完')
+    expect(view.todos).toHaveLength(1)
+    expect(view.planMode).toBe(true)
+    expect(view.inbox.pending).toEqual([{ id: 'q1', content: '顺便修一下', placement: 'queued' }])
+  })
+
+  it('assistant/delta 不进投影（流式由页面侧消费）；空日志 total=0', () => {
+    const view = buildThread([
+      ev(1, 'assistant/delta', { delta: { kind: 'text', text: '流式中' } }),
+    ])
+    expect(view.turns).toHaveLength(0)
+    expect(view.total).toBe(1)
+    expect(buildThread([]).total).toBe(0)
+  })
+})

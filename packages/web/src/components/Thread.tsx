@@ -1,162 +1,257 @@
 import { useState } from 'react'
 
-import { planSteps } from '../data.ts'
+import type { ThreadData, ThreadToolCallData, ThreadTurnData } from '../api.ts'
 
 interface ThreadProps {
-  readonly extraUser: readonly string[]
+  readonly view: ThreadData | null
+  readonly loading: boolean
+  readonly error: string | null
+  readonly liveText: string
+  /** 已展示的回合数（历史分页 = 往前多露几条，见 spec 的边界）。 */
+  readonly visible: number
+  readonly onLoadEarlier: () => void
+  readonly onRetry: () => void
+  readonly onBack: () => void
 }
 
-/** 会话流（原型静态样例）：目标条 / 用户行 / 思考 / 计划 / 工具行 / 终端 / 审批 / 动作行。 */
-export function Thread({ extraUser }: ThreadProps) {
+const 无输出 = (output: unknown): string => {
+  if (typeof output === 'string') return output
+  if (typeof output === 'object' && output !== null) {
+    const record = output as Record<string, unknown>
+    if (typeof record.output === 'string') return record.output
+    if (typeof record.error === 'string') return record.error
+    if (typeof record.content === 'string') return record.content
+    const text = JSON.stringify(output)
+    return text === undefined ? '' : text
+  }
+  return output === undefined ? '' : String(output)
+}
+
+const 工具标题 = (call: ThreadToolCallData): string => {
+  const input = typeof call.input === 'object' && call.input !== null ? (call.input as Record<string, unknown>) : {}
+  for (const key of ['command', 'path', 'pattern', 'url', 'query', 'file_path']) {
+    const value = input[key]
+    if (typeof value === 'string' && value !== '') return value
+  }
+  return call.toolName
+}
+
+const 工具名 = (name: string): string => {
+  const table: Record<string, string> = {
+    bash: '运行', run_command: '运行', shell: '运行', read: '读取', read_file: '读取',
+    write: '写入', write_file: '写入', edit: '编辑', str_replace: '编辑',
+    grep: '搜索', search: '搜索', glob: '查找', list: '列目录', ls: '列目录',
+    task: '子任务', subagent: '子任务', todo: '计划', web_fetch: '抓取', web_search: '搜索',
+  }
+  return table[name] ?? name
+}
+
+const 时间是终端 = (name: string): boolean => ['bash', 'run_command', 'shell'].includes(name)
+
+function 工具行({ call }: { readonly call: ThreadToolCallData }) {
+  const outputText = 无输出(call.output)
+  const 完整 = call.state !== 'running' && 时间是终端(call.toolName) && outputText.trim() !== ''
+  return (
+    <>
+      <div className="tool-row">
+        <span className={call.state === 'running' ? 'ic g g-run' : call.state === 'error' ? 'ic g g-err' : 'ic g g-ok'}>
+          {call.state === 'running' ? '◌' : call.state === 'error' ? '✕' : '✓'}
+        </span>
+        <span className="name">{工具名(call.toolName)}</span>
+        <span className="target" title={工具标题(call)}>{工具标题(call)}</span>
+        <span className={call.state === 'running' ? 'state' : 'state ok'}>
+          {call.state === 'running' ? '进行中' : call.state === 'error' ? '失败' : '完成'}
+        </span>
+      </div>
+      {完整 ? (
+        <div className="terminal">
+          <div className="bar">
+            <span className="dot" />
+            <span className="t">$ {工具标题(call)}</span>
+          </div>
+          <pre className="out">{outputText.length > 1200 ? `${outputText.slice(0, 1200)}\n…（已截断）` : outputText}</pre>
+        </div>
+      ) : null}
+    </>
+  )
+}
+
+function 助手回合({ turn, model, live }: { readonly turn: ThreadTurnData; readonly model?: string; readonly live?: string }) {
   const [thinkingOpen, setThinkingOpen] = useState(false)
+  const reasoning = turn.reasoning.trim()
+  return (
+    <div className="turn">
+      <div className="ai">
+        <div className="ai-avatar g">●</div>
+        <div className="ai-body">
+          <div className="ai-head">
+            <span className="ai-name">大罗</span>
+            {model === undefined ? null : <span className="ai-model">{model}</span>}
+            {turn.ts === undefined ? null : <span className="ai-time">{new Date(turn.ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span>}
+          </div>
+          {reasoning === '' ? null : (
+            <>
+              <button className="disclosure" aria-expanded={thinkingOpen} onClick={() => { setThinkingOpen((open) => !open) }}>
+                <span className="g g-accent">✻</span>
+                <span>思考</span>
+                <span className="chev">▾</span>
+              </button>
+              <div className={thinkingOpen ? 'disclosure-body open' : 'disclosure-body'}>
+                <p>{reasoning}</p>
+              </div>
+            </>
+          )}
+          {turn.text.trim() === '' ? null : <div className="prose">{turn.text}</div>}
+          {turn.toolCalls.map((call) => <工具行 call={call} key={call.toolCallId} />)}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** 会话流：真 thread（`/thread` 投影）+ 流式文本 + 历史分页 + 载入/失败/空态。 */
+export function Thread({ view, loading, error, liveText, visible, onLoadEarlier, onRetry, onBack }: ThreadProps) {
+  if (loading && view === null) {
+    return (
+      <div className="thread-skeleton" aria-label="载入会话">
+        <div className="sk sk-user" />
+        <div className="sk sk-head" />
+        <div className="sk sk-line" />
+        <div className="sk sk-line" />
+        <div className="sk sk-line short" />
+        <div className="sk sk-head" />
+        <div className="sk sk-line" />
+      </div>
+    )
+  }
+
+  if (error !== null) {
+    return (
+      <div className="thread-error-page">
+        <div className="warn">⚠</div>
+        <h2>会话读取失败</h2>
+        <p>事件日志读不出来（可能是文件被删/权限变化/服务重连中）。这一页不会假装是空会话。</p>
+        <p className="detail">{error}</p>
+        <div className="actions">
+          <button className="btn" onClick={onBack}>返回列表</button>
+          <button className="btn primary" onClick={onRetry}>重试</button>
+        </div>
+      </div>
+    )
+  }
+
+  if (view === null) return null
+  const turns = view.turns
+  const hidden = Math.max(0, turns.length - visible)
+  const shown = hidden === 0 ? turns : turns.slice(hidden)
+  const done = view.todos.filter((todo) => todo.status === 'completed').length
+
+  if (turns.length === 0 && liveText === '') {
+    return <div className="thread-empty">这个会话还没有消息——在下面输入一句话开始。</div>
+  }
 
   return (
     <>
-      <div className="goal-strip">
-        <span className="tag g">◆ 目标</span>
-        <span className="txt">把 dsh 的 Web 前端按模块搬进大罗，只换功能层</span>
-        <span className="right">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M20 6 9 17l-5-5" />
-          </svg>
-          3 / 12 步
-        </span>
-      </div>
-
-      <div className="turn user-turn">
-        <div>
-          <div className="user-bubble">
-            <span className="u-mark">❯</span>
-            先给我看主页面：左栏会话、中列对话、右边一个可收起的文件/终端面板。留出目标条和输入卡的位置。
-          </div>
-          <div className="user-meta">
-            <span>10:24</span>
-            <span>·</span>
-            <span>已编辑</span>
-          </div>
+      {view.goal === undefined ? null : (
+        <div className="goal-strip">
+          <span className="tag g">◆ 目标</span>
+          <span className="txt">{view.goal.objective}</span>
+          {view.todos.length === 0 ? null : (
+            <span className="right">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M20 6 9 17l-5-5" />
+              </svg>
+              {done} / {view.todos.length} 步
+            </span>
+          )}
         </div>
-      </div>
+      )}
 
-      <div className="turn">
-        <div className="ai">
-          <div className="ai-avatar g">●</div>
-          <div className="ai-body">
-            <div className="ai-head">
-              <span className="ai-name">大罗</span>
-              <span className="ai-model">deepseek-v4 · 1M 上下文</span>
-              <span className="ai-time">10:24</span>
-            </div>
+      {hidden > 0 ? (
+        <div className="load-earlier">
+          <button className="btn" onClick={onLoadEarlier}>载入更早的 {hidden} 条</button>
+          <span className="muted">更早的记录已折叠（{hidden} 条）</span>
+        </div>
+      ) : null}
 
-            <button className="disclosure" aria-expanded={thinkingOpen} onClick={() => setThinkingOpen((open) => !open)}>
-              <span className="g g-accent">✻</span>
-              思考 12 秒
-              <span className="chev">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="m9 6 6 6-6 6" />
-                </svg>
-              </span>
-            </button>
-            <div className={thinkingOpen ? 'disclosure-body open' : 'disclosure-body'}>
-              <p>用户要的是「主页面原型」而不是完整应用：先定三栏骨架（会话列表 / 对话 / 可收起面板），再定输入卡与目标条位置。</p>
-              <p>参考 dsh 的比例：侧栏 272，中列内容宽 812，右栏 320；输入卡浮在底部、圆角 24，目标条放在对话流顶部而非输入框上方。</p>
-            </div>
+      {view.planMode ? <div className="thread-note">计划模式：只读分析中，不会改文件</div> : null}
 
-            <div className="prose">
-              <p>
-                好，先给一版静态原型：三栏骨架 + 目标条 + 输入卡 + 右侧文件/终端面板（可收起）。配色按 dsh 的中性灰，主色只用在「运行中 / 选中」这类状态上。
-              </p>
-            </div>
-
-            <div className="plan">
-              <div className="plan-head">
-                <span className="g">◆</span>
-                执行计划
-                <span className="badge chip">2 / 4</span>
-              </div>
-              <ul className="plan-list">
-                {planSteps.map((step) => (
-                  <li key={step.text} className={step.state === 'done' ? 'done' : step.state === 'doing' ? 'doing' : undefined}>
-                    <span className={step.state === 'doing' ? 'tick g g-accent' : 'tick g'}>{step.state === 'done' ? '✓' : step.state === 'doing' ? '◌' : ''}</span>
-                    {step.text}
-                    <span className="step-note">{step.note}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            <div className="tool-row">
-              <span className="ic g g-ok">✓</span>
-              <span className="name">读取</span>
-              <span className="target">packages/server/src/web.ts</span>
-              <span className="state">0.8s</span>
-            </div>
-            <div className="tool-row">
-              <span className="ic g g-run">◌</span>
-              <span className="name">运行</span>
-              <span className="target">npm run typecheck</span>
-              <span className="state">进行中</span>
-            </div>
-
-            <div className="terminal">
-              <div className="bar">
-                <span className="g">·</span> zsh · 大罗工作区
-              </div>
-              <pre>
-                <span className="dim">$</span> npm run typecheck{'\n'}
-                <span className="ok">✓</span> 0 errors (187 files, 2.4s){'\n'}
-                <span className="dim">$</span> npm run check:gates{'\n'}
-                <span className="ok">✓</span> 13/13 gates green
-              </pre>
-            </div>
-
-            <div className="approval">
-              <div className="row1">
-                <span className="g g-warn" style={{ fontSize: '15px' }}>
-                  !
+      {view.todos.length === 0 ? null : (
+        <div className="plan">
+          <div className="plan-head">
+            <span className="g">◆</span>
+            <span>执行计划</span>
+            <span className="badge chip">{done} / {view.todos.length}</span>
+          </div>
+          <ul className="plan-list">
+            {view.todos.map((todo) => (
+              <li key={todo.id} className={todo.status === 'completed' ? 'done' : todo.status === 'in_progress' ? 'doing' : undefined}>
+                <span className={todo.status === 'in_progress' ? 'tick g g-accent' : 'tick g'}>
+                  {todo.status === 'completed' ? '✓' : todo.status === 'in_progress' ? '◌' : ''}
                 </span>
-                需要你确认 <span className="warn">·</span> <span style={{ fontWeight: 500, color: 'var(--text-2)' }}>写操作</span>
-              </div>
-              <p>
-                准备删除临时产物目录并重建：<code>rm -rf .scratch/web-prototype/out && npm run build</code>
-              </p>
-              <div className="actions">
-                <button className="btn">拒绝</button>
-                <button className="btn danger">本次跳过</button>
-                <button className="btn primary">允许执行</button>
+                {todo.content}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {shown.map((turn, index) => {
+        if (turn.role === 'user') {
+          if (turn.source === 'context') {
+            const chars = turn.text.length
+            return (
+              <details className="context-block" key={`${String(turn.seq)}-${String(index)}`}>
+                <summary>上下文注入 · {chars} 字（模型可见块，默认折叠）</summary>
+                <pre>{turn.text}</pre>
+              </details>
+            )
+          }
+          return (
+            <div className="turn user-turn" key={`${String(turn.seq)}-${String(index)}`}>
+              <div>
+                <div className="user-bubble">
+                  <span className="u-mark">❯</span>
+                  {turn.text}
+                </div>
+                <div className="user-meta">
+                  {turn.ts === undefined ? null : <span>{new Date(turn.ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span>}
+                </div>
               </div>
             </div>
+          )
+        }
+        return <助手回合 key={`${String(turn.seq)}-${String(index)}`} turn={turn} model={view.model} />
+      })}
 
-            <div className="prose">
-              <p>原型先出骨架。你看三栏比例、目标条位置、输入卡的形状；哪里不对我按你的意见改，之后再把真实数据接进来。</p>
-            </div>
-
-            <div className="ai-actions">
-              <button className="g" title="复制">
-                复制
-              </button>
-              <button className="g" title="重试">
-                ↻ 重试
-              </button>
-              <span className="sep" />
-              <span className="hint">12.4k tokens · 12s</span>
+      {liveText === '' ? null : (
+        <div className="turn">
+          <div className="ai">
+            <div className="ai-avatar g">●</div>
+            <div className="ai-body">
+              <div className="ai-head">
+                <span className="ai-name">大罗</span>
+                {view.model === undefined ? null : <span className="ai-model">{view.model}</span>}
+              </div>
+              <div className="prose">
+                {liveText}
+                <span className="live-cursor">▌</span>
+              </div>
             </div>
           </div>
         </div>
-      </div>
+      )}
 
-      {extraUser.map((text, index) => (
-        <div className="turn user-turn" key={`${text}-${String(index)}`}>
-          <div>
-            <div className="user-bubble">
-              <span className="u-mark">❯</span>
-              {text}
-            </div>
-            <div className="user-meta">
-              <span>刚刚</span>
-            </div>
-          </div>
+      {view.inbox.pending.length === 0 ? null : (
+        <div className="statusline">
+          {view.inbox.pending.map((item) => (
+            <span className="queue" key={item.id}>
+              <span className="g">≡</span>
+              {item.content.length > 24 ? `${item.content.slice(0, 24)}…` : item.content}
+            </span>
+          ))}
         </div>
-      ))}
+      )}
     </>
   )
 }

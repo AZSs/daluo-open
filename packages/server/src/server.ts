@@ -80,7 +80,7 @@ import { isWithinDir, liveWriterPid, probeProvider, readRepairs, writerBusyMessa
 import { 是会话日志名 } from '@daluo/core/internal'
 import type { DiagnosticsProbeFn } from '@daluo/core/internal'
 import { Context } from '@daluo/cordis'
-import { buildTrajectory, createAskChannel, createSessionGrants, estimateTokens, liveAsks, measureSessionTokens, type AskChannel, type SessionGrants } from '@daluo/core/internal'
+import { buildThread, buildTrajectory, createAskChannel, createSessionGrants, estimateTokens, liveAsks, measureSessionTokens, type AskChannel, type SessionGrants } from '@daluo/core/internal'
 import { themeStyleTag } from './theme.ts'
 import { homedir } from 'node:os'
 import { TerminalRegistry, readGitDiff, readGitFacts, type TerminalSignal } from '@daluo/core'
@@ -1509,6 +1509,34 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           return json(404, { error: `会话文件不存在或不可读：${name}`, cause: error instanceof Error ? error.message : String(error) })
         }
         return json(200, buildTrajectory(log.snapshot()))
+      },
+    },
+    {
+      method: 'GET',
+      path: '/thread',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
+        const name = url.searchParams.get('session') ?? ''
+        let file: string
+        try {
+          file = resolveSessionFile(sessionsDirOf(activeRoot), name)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error) })
+        }
+        // 快照读（与 `/trajectory` 同口径）：文件不存在即 404——不把「拼错的会话名」渲染成空会话。
+        if (!existsSync(file)) return json(404, { error: `会话文件不存在：${name}` })
+        let log: EventLog
+        try {
+          log = await EventLog.restore(file, { onTruncated: () => undefined })
+        } catch (error) {
+          return json(404, { error: `会话文件不存在或不可读：${name}`, cause: error instanceof Error ? error.message : String(error) })
+        }
+        // 呈现投影在 core（`buildThread`）：页面**不重算 fold**，只做「回合 → 组件」的映射。
+        return json(200, { session: basename(file), ...buildThread(log.snapshot()) })
       },
     },
     {
