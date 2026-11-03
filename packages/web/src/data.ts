@@ -122,3 +122,47 @@ export const fileTree: readonly FileNode[] = [
   { name: 'web-ui.md', kind: 'file', depth: 1, tag: '改' },
   { name: 'tech-stack.md', kind: 'file', depth: 1 },
 ]
+
+/** 输入卡 `@` 候选（样例：工作区文件索引 + 最近文件 + 编辑器选区）。 */
+export interface MentionCandidate {
+  readonly icon: string
+  readonly name: string
+  readonly tag: string
+  readonly kind: 'file' | 'selection'
+}
+
+export const mentionCandidates: readonly MentionCandidate[] = [
+  { icon: '▤', name: 'packages/web/src/App.tsx', tag: '最近', kind: 'file' },
+  { icon: '▤', name: 'packages/web/src/components/Composer.tsx', tag: 'src', kind: 'file' },
+  { icon: '▤', name: 'spec/web-ui.md', tag: 'spec', kind: 'file' },
+  { icon: '◻', name: '选中文本 · 3 行（来自编辑器）', tag: '选区', kind: 'selection' },
+]
+
+/** 输入卡 `/` 命令表（与 TUI 键位表 / 帮助同源，接运行时后由同一份表驱动）。 */
+export interface SlashCommand {
+  readonly name: string
+  readonly desc: string
+  readonly scope: string
+}
+
+export const slashCommands: readonly SlashCommand[] = [
+  { name: '/model', desc: '换模型（可跨供应商）', scope: '本会话' },
+  { name: '/compact', desc: '压缩上下文', scope: '本会话' },
+  { name: '/goal', desc: '设定目标并持续追踪', scope: '目标' },
+  { name: '/review', desc: '审阅当前改动', scope: '技能' },
+]
+
+export interface ModelOption {
+  readonly id: string
+  readonly label: string
+  readonly note: string
+}
+
+export const modelOptions: readonly ModelOption[] = [
+  { id: 'deepseek-v4', label: 'deepseek-v4', note: '1M 上下文 · 当前' },
+  { id: 'deepseek-v4-fast', label: 'deepseek-v4-fast', note: '低延迟' },
+  { id: 'claude-sonnet-4.5', label: 'claude-sonnet-4.5', note: '另一供应商' },
+]
+
+/** 演示用附件（真实附件走上传端点）。 */
+export const demoAttachments: readonly string[] = ['截图 2026-11-03.png', 'packages/web/src/App.tsx']

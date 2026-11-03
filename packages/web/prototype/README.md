@@ -6,7 +6,7 @@
 | 文件 | 内容 | 状态 |
 |---|---|---|
 | `index.html` | 模块 1：应用外壳（三栏）+ 会话页 + 新建会话页（空态，`?view=empty`）；暗色 `?theme=dark` | 已落地 React（`packages/web/src`） |
-| `module2-composer.html` | 模块 2：输入卡（composer）状态画廊 —— 默认 / 多行+附件 / `@` 引用 / `/` 指令 / 发送中（停止+排队）/ 审批条 | **待用户定稿后实现** |
+| `module2-composer.html` | 模块 2：输入卡（composer）状态画廊 —— 默认 / 多行+附件 / `@` 引用 / `/` 指令 / 发送中（停止+排队）/ 审批条 | 已落地 React（`Composer.tsx` + `ApprovalBar.tsx`） |
 
 约定：字形沿用 TUI（`❯ ● ✻ ◌ ✓ ◆`，来源 `packages/cli/src/tui/layout.ts` 的 `GLYPH`）；目录/分支在输入卡下方的环境条；
 尺寸口径：侧栏 272 / 中列内容 812 / 右栏 320；输入卡圆角 24、发送键 32；亮暗两档一致。
