@@ -7,6 +7,7 @@
  * 列表/运行态/偏好都随时可从服务端重取；store 里没有任何「日志之外的真相」。
  */
 import { ApiError, getJson, postBytes, postJson, sessionExportUrl } from '../lib/api.ts'
+import { projectAsk } from './ask.ts'
 import type {
   Ev,
   ModelGroup,
@@ -40,6 +41,8 @@ export interface State {
   showArchived: boolean
   /** 当前在看的会话（null = 空态）。 */
   session: { root: string; name: string } | null
+  /** 这条是「刚发出、日志文件还没落盘」的新会话（不让 Composer 去问 /queue、/tokens —— 必然 404）。 */
+  freshSession: boolean
   events: Ev[]
   running: boolean
   /** 当前待审批/待回答的那条（`ask/requested`，答完清空）。 */
@@ -88,6 +91,7 @@ class WebStore {
     sessionsRevision: null,
     showArchived: false,
     session: null,
+    freshSession: false,
     events: [],
     running: false,
     ask: null,
@@ -105,6 +109,8 @@ class WebStore {
   private listeners = new Set<() => void>()
   private events = new Map<number, Ev>()
   private es: EventSource | null = null
+  /** 这条是「刚发出、文件还没落盘」的新会话（见 openSession 的 opts.fresh）。 */
+  private fresh = false
   private noteSeq = 0
   private noteTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -198,10 +204,26 @@ class WebStore {
   }
 
   // ── 当前会话 ──────────────────────────────────────────────────────────────
-  openSession(root: string, name: string): void {
+  /**
+   * 打开一条会话。
+   *
+   * `opts.fresh`：**刚发出的新会话**——日志文件由 `/chat` 创建，此刻还不存在；
+   * 这时候去问 `/queue` / `/tokens` 只会拿到 404（浏览器控制台一片红，用户以为坏了）。
+   * 所以新建会话这一路先不问，等第一帧事件到达（文件已落盘）再回到正常节奏。
+   */
+  openSession(root: string, name: string, opts?: { fresh?: boolean }): void {
     this.closeStream()
     this.events.clear()
-    this.set({ session: { root, name }, events: [], running: false, ask: null, pendingUser: null, queue: [] })
+    this.fresh = opts?.fresh === true
+    this.set({
+      session: { root, name },
+      freshSession: this.fresh,
+      events: [],
+      running: false,
+      ask: null,
+      pendingUser: null,
+      queue: [],
+    })
     try {
       localStorage.setItem(SESSION_KEY, JSON.stringify({ root, name }))
     } catch {
@@ -209,16 +231,17 @@ class WebStore {
     }
     this.openStream(name)
     void this.loadRunning(name)
-    void this.loadQueue(name)
+    if (!this.fresh) void this.loadQueue(name)
     void this.loadModels(name)
-    void this.loadContextWindow(name)
+    if (!this.fresh) void this.loadContextWindow(name)
   }
 
   /** 空态（新建会话还没落盘）：列表照旧，会话流清空。 */
   newSession(): void {
     this.closeStream()
     this.events.clear()
-    this.set({ session: null, events: [], running: false, ask: null, pendingUser: null, queue: [] })
+    this.fresh = false
+    this.set({ session: null, freshSession: false, events: [], running: false, ask: null, pendingUser: null, queue: [] })
     try {
       localStorage.removeItem(SESSION_KEY)
     } catch {
@@ -238,7 +261,7 @@ class WebStore {
     this.es = es
     // 连上就一次拉回「此刻的队列/运行态」：Last-Event-ID 只补事件，运行态是另一条路（spec/b3-server.md）
     es.onopen = () => {
-      void this.loadQueue(name)
+      if (!this.fresh) void this.loadQueue(name)
       void this.loadRunning(name)
     }
     es.onmessage = (message) => {
@@ -258,22 +281,26 @@ class WebStore {
   }
 
   private pushEvent(event: Ev): void {
+    const 首帧 = this.fresh
+    this.fresh = false
+    if (首帧) {
+      // 第一帧到达 ⇒ 日志文件已落盘：补上新建会话时跳过的那两条（队列 / 上下文窗口）。
+      const 会话名 = this.state.session?.name
+      if (会话名 !== undefined) {
+        void this.loadQueue(会话名)
+        void this.loadContextWindow(会话名)
+      }
+    }
     if (this.events.has(event.seq)) return
     this.events.set(event.seq, event)
     const events = [...this.events.values()].sort((a, b) => a.seq - b.seq)
-    const patch: Partial<State> = { events }
+    const patch: Partial<State> = { events, ...(首帧 ? { freshSession: false } : {}) }
     if (event.type === 'message/user' && typeof event.content === 'string' && event.content === this.state.pendingUser) {
       patch.pendingUser = null
     }
     if (event.type === 'ask/requested') {
-      patch.ask = {
-        id: String(event.id ?? ''),
-        question: String(event.question ?? ''),
-        options: Array.isArray(event.options) ? (event.options as PendingAsk['options']) : [],
-        input: event.input,
-        riskLevel: typeof event.riskLevel === 'string' ? event.riskLevel : undefined,
-        origin: typeof event.origin === 'string' ? event.origin : undefined,
-      }
+      // 收窄规则在 `state/ask.ts`（纯函数，单测钉住字段）：这里只把事件交给它。
+      patch.ask = projectAsk(event)
     }
     if (event.type === 'ask/answered' && this.state.ask !== null && String(event.id ?? '') === this.state.ask.id) {
       patch.ask = null
@@ -460,7 +487,7 @@ class WebStore {
       return false
     }
     const name = isNew ? `s-${Date.now()}.jsonl` : this.state.session!.name
-    if (isNew) this.openSession(root, name)
+    if (isNew) this.openSession(root, name, { fresh: true })
     this.set({ pendingUser: prompt, running: true })
     try {
       await postJson<{ interrupted?: boolean; error?: string }>('/chat', {

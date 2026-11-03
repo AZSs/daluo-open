@@ -8,6 +8,8 @@
  * 为什么用 server render 而不是 jsdom：这一段是**纯函数式渲染**，不需要浏览器环境；
  * 交互面（滚动、菜单、拖拽）另有判据，别把两件事混在一个环境里。
  */
+import { readFileSync } from 'node:fs'
+
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
@@ -15,7 +17,7 @@ import { describe, expect, it } from 'vitest'
 import { AskBar } from '../src/components/AskBar.tsx'
 import { Markdown } from '../src/components/Markdown.tsx'
 import { Stream } from '../src/components/Stream.tsx'
-import type { Ev } from '../src/lib/types.ts'
+import type { Ev, PendingAsk } from '../src/lib/types.ts'
 
 function render(node: Parameters<typeof renderToStaticMarkup>[0]): string {
   return renderToStaticMarkup(node)
@@ -90,31 +92,106 @@ describe('会话流渲染：事件 → 形态（真输出）', () => {
 
 })
 
-describe('审批条（#ask 常驻位）：在跑才给按钮，历史里只说明', () => {
-  const ask = {
+describe('审批条（#ask 常驻位）：先「看得见」，再「答得对」', () => {
+  // 【可见性契约】#ask 的 CSS 是「缺省 display:none、`.on` 才 flex」（旧页切换 className）。
+  // 组件只画一个 id 不带 on ⇒ 整条永远不可见，而旧的纯结构断言照样绿 —— 2026-11-03 用户实测
+  // 就是这样「唤起了提问、却看不到审批条」（ask 5 分钟超时后按拒绝收尾）。这条闸把两层钉在一起：
+  // ①渲染输出带 on 类；②page.css 的可见态确实是 `.on`。任一被改坏都会红。
+  const css = readFileSync(new URL('../src/styles/page.css', import.meta.url), 'utf8')
+  const ask: PendingAsk = {
     id: 'ask-1',
+    kind: 'permission',
     question: '要不要跑？',
-    options: [{ id: 'yes', label: '跑' }, { id: 'no', label: '不跑' }],
+    options: [],
+    permissionOptions: [
+      { optionId: 'allow-once', label: '跑', effect: { kind: 'allow' } },
+      { optionId: 'deny', label: '不跑', effect: { kind: 'deny' } },
+    ],
     input: undefined,
+    multiSelect: false,
+    allowModify: false,
   }
 
-  it('在跑 + 选项表 → 每个选项一枚按钮', () => {
+  it('可见性：page.css 的可见态是 #ask.on{display:flex}，渲染就必须带 on 类', () => {
+    expect(css).toMatch(/#ask\.on\s*\{[^}]*display:\s*flex/)
     const html = render(createElement(AskBar, { ask, running: true }))
-    expect(html).toContain('要不要跑？')
-    expect(html).toContain('跑')
-    expect(html).toContain('不跑')
+    expect(html).toMatch(/<div[^>]*id="ask"[^>]*class="on"/)
   })
 
-  it('不在跑（历史重放）→ 不给按钮，只说失效（弹一条注定 409 的审批条是误导）', () => {
+  it('权限档 + 选项表 → data-opts="1"、每枚按钮一项，不再画固定允许/拒绝', () => {
+    const html = render(createElement(AskBar, { ask, running: true }))
+    expect(html).toContain('要不要跑？')
+    expect(html).toContain('data-opts="1"')
+    expect(html).toContain('跑')
+    expect(html).toContain('不跑')
+    expect(html).not.toContain('允许')
+  })
+
+  it('风险档与来源（对象）→ data-risk + 两枚徽章（来源文案含子代理身份）', () => {
+    const html = render(
+      createElement(AskBar, {
+        ask: {
+          ...ask,
+          riskLevel: 'high',
+          origin: { kind: 'subagent', agentId: 'sa-1', description: '整理目录' },
+        },
+        running: true,
+      }),
+    )
+    expect(html).toContain('data-risk="high"')
+    expect(html).toContain('风险·高')
+    expect(html).toContain('子代理 sa-1：整理目录')
+  })
+
+  it('不在跑（历史重放）→ on stale 可见、只说失效，不给按钮', () => {
     const html = render(createElement(AskBar, { ask, running: false }))
+    expect(html).toMatch(/<div[^>]*id="ask"[^>]*class="on stale"/)
     expect(html).toContain('已失效')
     expect(html).not.toContain('<button')
   })
 
-  it('没有选项表 → 允许/拒绝兜底 + 自由回答入口', () => {
-    const html = render(createElement(AskBar, { ask: { ...ask, options: [] }, running: true }))
+  it('提问档（kind=question）→ data-mode="question" + 候选按钮；点一项即答（label 原样回传）', () => {
+    const question: PendingAsk = {
+      ...ask,
+      kind: 'question',
+      question: '你指的是哪个？',
+      options: [{ label: '继续下一步' }, { label: '换一个话题', description: '从头来' }],
+    }
+    const html = render(createElement(AskBar, { ask: question, running: true }))
+    expect(html).toContain('data-mode="question"')
+    expect(html).toContain('继续下一步')
+    expect(html).toContain('换一个话题')
+    expect(html).not.toContain('允许')
+    expect(html).not.toContain('id="ask-text"')
+  })
+
+  it('提问档 + multiSelect → 勾选态（aria-pressed）+ 提交按钮；提交按钮在勾选前禁用', () => {
+    const multi: PendingAsk = {
+      ...ask,
+      kind: 'question',
+      question: '选几个',
+      options: [{ label: 'A' }, { label: 'B' }],
+      multiSelect: true,
+    }
+    const html = render(createElement(AskBar, { ask: multi, running: true }))
+    expect(html).toContain('aria-pressed="false"')
+    expect(html).toContain('id="ask-send"')
+    expect(html).toMatch(/id="ask-send"[^>]*disabled/)
+    expect(html).toContain('id="ask-text"')
+  })
+
+  it('提问档无候选 → 自由输入 + 提交（空输入禁用）', () => {
+    const free: PendingAsk = { ...ask, kind: 'question', question: '随便说点', options: [] }
+    const html = render(createElement(AskBar, { ask: free, running: true }))
+    expect(html).toContain('data-mode="question"')
+    expect(html).toContain('id="ask-text"')
+    expect(html).toContain('id="ask-send"')
+    expect(html).not.toContain('允许')
+  })
+
+  it('权限档无选项表 → 允许/拒绝兜底', () => {
+    const html = render(createElement(AskBar, { ask: { ...ask, permissionOptions: [] }, running: true }))
     expect(html).toContain('允许')
     expect(html).toContain('拒绝')
-    expect(html).toContain('id="ask-text"')
   })
 })

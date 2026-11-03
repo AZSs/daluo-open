@@ -1282,6 +1282,9 @@ pre{margin:.2rem 0;padding:.4rem;border:1px solid var(--line);border-radius:6px;
 /* 改后批准（决策 2）：同一条 bar 再加一个输入框。与问答那档的差别是**原问题与选项都还在**——
    改了主意能直接点「拒绝」，不会被这一个输入框困住（这也是它不回落到只读提示的原因）。 */
 #ask[data-mode="modify"]{flex-wrap:wrap}
+/* 提问档的多选勾选态（ask_user_question 的 multiSelect；与 TUI 的 [x]/[ ] 同义）：
+   勾没勾必须一眼看出来——按钮语义从「点一下就走」变成「再点一下才提交」。 */
+#ask button[aria-pressed="true"]{border-color:var(--daluo-alias-brand-primary);background:var(--daluo-alias-interactive-bg-active);color:var(--daluo-alias-label-primary)}
 #ask[data-mode="modify"] #ask-q{flex:1 1 100%;max-width:100%}
 /* 本会话已授予的「总是允许」（决策 3）：一枚工具一片、撤销一键可达。空表整块 hidden——
    「没授予」是一件无需占用版面的事（与 /grants 回空表同一条口径）。 */

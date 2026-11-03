@@ -153,7 +153,7 @@ Vite `base = '/app/'`），旧 `GET /` 与 `/ui.js` 原样保留。**P6 已切�
 | 各服务端测试里的「呈现侧（`/ui.js`）」段（search/project/upload/live/sessions-revision/model-catalog） | 退役并留理由；**服务端 HTTP 契约判据一条不删弱**（逐文件报告见 commit message） |
 
 **验证**：`npm run check` 全绿（typecheck + 14 道静态闸 + vitest）；`packages/web` 94 文件 672 用例；
-真浏览器验收（`npm run verify:web`，真 server + 假 LLM + 真 Chrome over CDP）**22 条全过**（2026-11-03 扩到 24 条，见 §7）：`/` 出 React 外壳、页面派发就绪接缝、
+真浏览器验收（`npm run verify:web`，真 server + 假 LLM + 真 Chrome over CDP）**22 条全过**（2026-11-03 扩到 27 条，见 §7/§8）：`/` 出 React 外壳、页面派发就绪接缝、
 会话/流式占位/侧栏/dock 四入口/设置/轨迹/权限档/任务段、零运行时异常与零 CSP 违规。
 
 **仍未收的账（P6 不假装收掉）**：图片预览无字节端点；轨迹的搜索/导轨四投影/详情面板/行点击未迁；
@@ -272,3 +272,26 @@ P6 删旧页时把三块能力一起删掉了；判据退役报告把它们点�
 
 教训：「元素存在」判据不能替代「元素在视口内」；迁移对账必须含**宿主骨架**（body 的直接子级），
 不只是组件皮肤。
+### 8. 真跑回归：审批/提问条可见性（2026-11-03）
+
+用户真跑：模型调用 `ask_user_question` 后**看不到审批/提问条**，5 分钟超时按拒绝收尾
+（会话日志 `postmortem/logs/0005-ask-timeout.jsonl`：seq 7 `ask/requested` → seq 14 `ask/answered{timeout}`）。
+
+根因：React 版 `AskBar` 渲染 `<div id="ask">` 时**没带 `on` 类**，而 `page.css` 沿用旧页的
+「缺省 `display:none`、`#ask.on` 才 `flex`」⇒ 整条永远不可见。同一层还有三处收窄缺陷：
+`kind`（question/permission）、`permissionOptions`（权限按钮表）、`origin`（对象被当字符串 ⇒ 来源徽章永不出现）、
+`multiSelect` 在 store 里被丢；即使条显示出来，提问档也会退化成错误形态。
+
+修法：①新增 `packages/web/src/state/ask.ts` 的纯投影 `projectAsk`（按事件 schema 收窄，不猜不发明，
+单测 `packages/web/test/state/ask.test.ts` 8 条）；②`AskBar` 补 `on`/`stale` 类与
+`data-mode`/`data-risk`/`data-opts`，提问档支持候选单选/多选 + 自由回答，权限档按 `permissionOptions`
+渲染（`modify` 走改后批准），与 TUI prompt 同语义；③新会话 `freshSession` 门：文件未落盘前不问
+`/queue`、`/tokens`（消除必然 404 的控制台噪声），第一帧到达后由 store 补读。
+
+判据（先红后绿）：`render.test.ts` 钉**可见性契约**（样式表 `#ask.on{display:flex}` × 渲染输出必须带
+`on` 类）+ 各档形态，未修树 **7 条红**；`verify:web` 新增 3 条**真浏览器**判据（`#ask.on` 计算样式
+`display:flex`、`data-mode=question` + 两项候选、点候选后条收起），未修树 **4 条红/exit 1**，
+修后 **27/27 绿/exit 0**。复盘：`postmortem/0005-ask-bar-invisible.md`。
+
+教训：「组件挂上了」不等于「用户看得见」；旧页的状态类（`on`/`stale`/`data-mode`）是要平移的契约，
+结构断言对 `display:none` 完全无感——UI 存在性判据必须同时读计算样式/样式表规则。
