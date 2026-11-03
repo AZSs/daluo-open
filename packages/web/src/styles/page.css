@@ -28,8 +28,17 @@
    用户气泡栈再乘 0.702 且不超 82%）。我们没有它那层「会话列」容器，取流区的 64% 作等价；
    次要字号（content-font-size-secondary / delta-secondary）**不在这里**——它已由 token 层
    `--daluo-content-font-*` 的 dsh 公式派生（字号偏好一变就跟着缩放，与 dsh 同口径）。 */
-:root{
-  --daluo-chat-content-width:clamp(680px,64%,920px);
+/* **2026-11-03（第十批，源码优先）修正**：dsh 的公式挂在 `.body` 上，用 JS 发布的
+   `--dsh-conversation-column-width`（px）算 `0.64 × 列宽`，所以百分比只解析一次。
+   本仓原来把 `clamp(680px,64%,920px)` 定义在 `:root`：同一份百分比在每个使用处按**各自的**
+   包含块重新解析——`#stream` 的 padding 用它算对了（845），而 `.msg` 的 `max-width` 解析时
+   包含块已经是**去掉 padding 的 845px 内容盒**，64% 只剩 540 → 被 680 兜住 ⇒ 消息列 680 而不是
+   845（dsh 真机 composerCard 877 = 内容列 845 + 32 的同一根轴，见 shell fixture）。
+   改法：把宽度定义下移到会话列 `#conv` 上，并让 `#conv` 成为 **inline-size 容器**，用容器单位
+   `64cqi` 表达——容器单位永远按容器宽解析，不随使用处包含块漂移（= dsh 用 px 发布同一语义）。 */
+#conv{
+  container-type:inline-size;
+  --daluo-chat-content-width:clamp(680px,64cqi,920px);
   --daluo-composer-card-max-width:calc(var(--daluo-chat-content-width) + 32px);
 }
 /* ─── 界面缩放（spec/web-ui.md 决策 62，2026-09-18）──────────────────────────────
@@ -1239,7 +1248,11 @@ section{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden}
    改前是 'max(0px,…)'，流区比内容列窄时内边距归零、正文贴边（审计 P3#14）。
    居中收在**容器**这一层，所有孩子（含 '.msg.user' 的 'margin-left:auto'）自动落进同一条列，
    不必给每个消息类各写一遍。hero / traj 两态各自把 padding 归零（要满宽），特异性更高，不受影响。 */
-#stream{flex:1;overflow:auto;padding:1rem max(32px, calc((100% - var(--daluo-chat-content-width)) / 2));display:flex;flex-direction:column;gap:16px}
+/* 消息间距（dsh ChatView.module.css 源声明）：流项默认 `--dsh-chat-flow-gap:6px`，
+   assistant「回应」项是 **12px**（12 = gap 6 + 该项自身再让 6）。本仓原来一律 16px。 */
+#stream{flex:1;overflow:auto;padding:1rem max(32px, calc((100% - var(--daluo-chat-content-width)) / 2));display:flex;flex-direction:column;gap:6px}
+/* dsh `.flowItem[data-chat-group-part="response"]{--dsh-chat-flow-gap:12px}` ⇒ 在 gap 6 之上再多 6 */
+.msg.assistant{margin-top:6px}
 /* 短会话**贴着输入框往上长**（2026-09-19，用户实测"这布局你自己看着对吗"）：改前内容顶在上面、
    下方空出一大片（1280×800 实测最后一条消息底边 y≈375 而输入框顶边 y≈655 ⇒ ~280px 纯空；
    2560×1271 上半屏以上），短会话看着像"没加载完"。
@@ -1265,7 +1278,9 @@ section{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden}
 /* 用户消息 = **栈**（气泡 + 动作行），逐条对 dsh MessageItem 的 .userStack：flex column、
    align-items:flex-end、gap 8px，气泡栈宽 = min(内容列*0.702, 82%)。
    **动作行在气泡外面**（旧版把时间/复制塞进气泡里，看着像正文的一部分——dsh 是气泡下方独立一行）。 */
-.msg.user{display:flex;flex-direction:column;align-items:flex-end;gap:8px;max-width:min(calc(var(--daluo-chat-content-width) * 0.702),82%);margin-left:auto;padding:0;border-radius:0;background:none}
+/* 行内两件（气泡栈 / 动作行）之间的间距 = dsh `.userRow{gap:6px}`（**不是**栈内的 8px：
+   dsh 是 userRow > userStack(gap 8) > bubble，动作行是 userStack 的兄弟 ⇒ 与气泡隔 6px）。 */
+.msg.user{display:flex;flex-direction:column;align-items:flex-end;gap:6px;max-width:min(calc(var(--daluo-chat-content-width) * 0.702),82%);margin-left:auto;padding:0;border-radius:0;background:none}
 /* 气泡本体（dsh .bubble）：22px 圆角、10/16 内边距、bubble 专用色、行高 = 22px + delta
    **min-width（2026-09-19）**：圆角 22px + 上下内边距 10px ⇒ 气泡高度 42px；单字符消息（如"1"）
    宽度只有 ~46px 就成了**近圆形**，看着像侧栏那种计数徽章、不像一条消息。给个下限让它保持横长比例；
