@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import type { AnswerBody, AskData, ThreadData, ThreadToolCallData, ThreadTurnData } from '../api.ts'
+import { renderMarkdown } from '../markdown.tsx'
 import { ExpiredAskCard, QuestionCard, type ExpiredAsk } from './AskCards.tsx'
 
 interface ThreadProps {
@@ -18,6 +19,26 @@ interface ThreadProps {
   /** 过期/失效的确认：留在流里可追溯。 */
   readonly expired: readonly ExpiredAsk[]
   readonly onAnswer: (body: AnswerBody) => Promise<void>
+  /** 会话正在跑（等第一段文本时显示「思考中，用时 N 秒」的进度行）。 */
+  readonly busy: boolean
+}
+
+/** 执行中的进度行：每秒自增，结束后整行消失（参考形态：「思考中，用时 N 秒…」）。 */
+function 思考中() {
+  const 起点 = useRef(Date.now())
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => { setNow(Date.now()) }, 1000)
+    return () => { clearInterval(timer) }
+  }, [])
+  const 秒 = Math.max(0, Math.round((now - 起点.current) / 1000))
+  return (
+    <div className="working" aria-live="polite">
+      <span className="work-mark g" aria-hidden="true">✦</span>
+      <span className="work-dots" aria-hidden="true"><i /><i /><i /></span>
+      思考中，用时 {秒} 秒…
+    </div>
+  )
 }
 
 const 无输出 = (output: unknown): string => {
@@ -107,7 +128,7 @@ function 助手回合({ turn, model, live }: { readonly turn: ThreadTurnData; re
               </div>
             </>
           )}
-          {turn.text.trim() === '' ? null : <div className="prose">{turn.text}</div>}
+          {turn.text.trim() === '' ? null : renderMarkdown(turn.text)}
           {turn.toolCalls.map((call) => <工具行 call={call} key={call.toolCallId} />)}
         </div>
       </div>
@@ -116,7 +137,7 @@ function 助手回合({ turn, model, live }: { readonly turn: ThreadTurnData; re
 }
 
 /** 会话流：真 thread（`/thread` 投影）+ 流式文本 + 历史分页 + 载入/失败/空态。 */
-export function Thread({ view, loading, error, liveText, visible, onLoadEarlier, onRetry, onBack, questions, expired, onAnswer }: ThreadProps) {
+export function Thread({ view, loading, error, liveText, visible, onLoadEarlier, onRetry, onBack, questions, expired, onAnswer, busy }: ThreadProps) {
   if (loading && view === null) {
     return (
       <div className="thread-skeleton" aria-label="载入会话">
@@ -223,6 +244,8 @@ export function Thread({ view, loading, error, liveText, visible, onLoadEarlier,
         return <助手回合 key={`${String(turn.seq)}-${String(index)}`} turn={turn} model={view.model} />
       })}
 
+      {busy ? <思考中 /> : null}
+
       {liveText === '' ? null : (
         <div className="turn">
           <div className="ai">
@@ -232,10 +255,8 @@ export function Thread({ view, loading, error, liveText, visible, onLoadEarlier,
                 <span className="ai-name">大罗</span>
                 {view.model === undefined ? null : <span className="ai-model">{view.model}</span>}
               </div>
-              <div className="prose">
-                {liveText}
-                <span className="live-cursor">▌</span>
-              </div>
+              {renderMarkdown(liveText)}
+              <span className="live-cursor">▌</span>
             </div>
           </div>
         </div>

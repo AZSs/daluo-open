@@ -3463,3 +3463,23 @@ codegen（Hono + OpenAPI + 生成客户端）解决；本仓取**便宜形态**�
 当前项打点；切「只读」**无弹窗**直接生效（chip 变只读）；再切「完全放开」弹出确认框，点取消不生效（chip 仍只读），
 点确认后 chip 变「完全放开」且日志多一条 `policy/profile`；设置页导航确认只剩 外观 / 模型与提供方 / 关于；`npm run check` 全绿。
 **边界**：①没有「缺省档」的可视化编辑（只显示「缺省档」字样）；②切档写入后要等下一次请求才真正按新档执行（服务端 `appliesTo: next-request`）。
+
+
+**正文渲染与执行中状态（2026-11-03 用户定稿：可以用成熟库）**
+
+用户原话：「输出这里太丑了，要格式化」+「为什么不能引入呢，可以引入，自研更麻烦」。
+
+| 面 | 落地 |
+|---|---|
+| 渲染 | 助手正文走 `react-markdown` + `remark-gfm`（依赖装在 `@daluo/web`，`packages/web/package.json`）：标题 / 段落 / 无序有序列表 / 行内代码 / 代码围栏 / 引用 / 分隔线 / GFM 表格 / 删除线 / 任务框 / 链接 |
+| 安全 | 不解析原始 HTML（模型输出里的 `<script>` 只显示成文本）、不碰 `dangerouslySetInnerHTML`；外链统一 `target=_blank rel="noreferrer noopener"` + 🌐 图标，非 `http(s)/mailto` 的链接降级成纯文本 |
+| 皮肤 | `markdown.tsx` 只做 class 皮肤（`.md-pre` / `.md-table-wrap` / `.md-link`），样式集中在 `app.css` 的 `.md` 段 |
+| 执行中状态 | 会话在跑时消息流末尾出现进度行：`✦ 思考中，用时 N 秒…`（三个脉冲点 + 每秒自增），本轮结束即消失——用户要求「执行的时候也可以出现这种东西」 |
+
+**验证**：`npx vitest run packages/web/test/markdown.test.ts` 5 条全过（标题/粗体/行内码/列表/表格、代码围栏、
+链接新窗口与 javascript: 降级、`<script>` 转义、空串返回 null）；`npm run typecheck` 0；`vite build`；
+CDP 真跑一轮 LLM（`?session=…` 里发一句要求 markdown 列表的提示）：运行中抓 `.working` = 「✦ 思考中，用时 0 秒…」，
+结束后助手消息渲染成「段落 + 无序列表」而非裸文本；另一条历史会话里 `## 验收小节 / 行内 code / 粗体 / 表格` 全部按样式渲染。
+
+**边界**：①不做「已完成，用时 N 秒」的完成态摘要（投影里没有每轮耗时，等 turn 计时进 `/thread` 再做，不编数字）；
+②图片/附件不在正文渲染（`![...]` 目前渲染成图片标签吗？—— `react-markdown` 会渲染 `<img>`，但本仓附件协议未定，暂不特殊处理）。
