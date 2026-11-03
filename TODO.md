@@ -985,6 +985,14 @@
       **判据**：`npm run check` 全绿（602 files / 6589 tests / 7 skipped）；`npm run verify:web` 30/30 exit 0；
       新增 `test/stream/reasoning-row.test.ts` 5 条（摘要口径/展开挂载/图标切换/preview/空推理）。
       **边界**：推理正文 dsh 是 compact markdown，本仓暂按纯文本 `.thinkraw`；a11y running 读屏标签未搬。
+    - [ ] **Web 整体换壳（进行中，2026-11-03 第十二批起）**：用户判词「现在的 web 效果还是差太多」⇒
+      从「逐条对 CSS」改为**整体换壳**（复刻 UI，功能/数据自研）。**已完成的本批**：打通 dsh **真会话基准**——
+      `dsh-chat.mjs` 能起 5100 端口的 dsh web（绑定 daluo 目录）、点开历史会话并截图/量计算值；
+      真机布局图入 `spec/web-ui.md` 决策 25-terdecies（中列头 76 两行、会话列 845@x=514、
+      composerSeat 1313×170 浮层 = goal-bar 36 + card 877×98 + dock 26、左栏行高 36/新会话 252×38 等），
+      基准截图 `shots/dsh-real/*.png`。**剩余批次**：①中列头+会话 body 结构 ②会话流内部（回合尾行/actions/older chip）
+      ③markdown 排印（标题/表格/inline code pill/代码块）④工具卡组（ToolRow/ToolCallTree/ToolDetails/QuestionToolRow）
+      ⑤输入区（goal-bar/dock chip/底部状态栏）⑥左栏组 ⑦右栏/设置/菜单余项 + 轨迹页。每批保持 check + verify:web 全绿。
     - [ ] P6 之后的未收账（都带指针，不许当已收）：①图片预览字节端点（`/file` 对二进制 415 + CSP 只有 `img-src data:`）；
       ②轨迹的搜索/导轨四投影/详情面板/行点击跳转未迁；③`/live` 无 `id:` 帧 ⇒ 断线期间增量不可恢复（服务端现状）；
       ④`/watch` 断线 + `Last-Event-ID` 续取的端到端链路只到纯逻辑判据，未见真浏览器；⑤`/file-version` 探针不接会话

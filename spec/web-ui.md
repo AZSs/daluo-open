@@ -760,6 +760,55 @@ store 缺省也是关，可 `[hidden]{display:none!important}` 守卫**在源码
 右栏各面板、菜单/浮层材料、轨迹区；输入区内胆的 placeholder 文案与「工作区行」位置（dsh 在卡上方
 909×28 一行，本仓是卡上方一枚 workspace chip）仍属 IA 差异，不算已收。
 
+#### 25-terdecies. 整体换壳的**真机基准**与推进计划（2026-11-03，第十二批）
+
+用户判词（2026-11-03）：「现在的 web 效果还是差太多」⇒ 不再挤牙膏式逐条对 CSS，改为**整体换壳**：
+把聊天页外壳与各组件的 DOM/CSS/交互皮肤按 dsh 源码复刻（`packages/web/src/dsh-ui/` 同一套机械转换），
+数据仍由大罗自己的 store 注入；dsh 有而大罗没有的功能按「骨架 + 空态/禁用态」如实呈现（用户已选此口径）。
+
+**取证通道补齐（关键）**：之前 dsh 空工作区没有会话，消息流/工具卡只能「源声明 × 计算值」。现在
+**dsh 真会话可直接渲染**——dsh 的 `~/.dsh/sessions/<workspace>/` 里就有 daluo 工作区的历史会话
+（`session.*.jsonl.zstd`）。起一个绑定 daluo 目录的 dsh web：
+
+```bash
+cd /Users/zhangzhi/Documents/myproject/daluo
+node /tmp/asar-out/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js --profile web --port 5100 --no-open
+# 启动行会打印带 token 的 URL
+DSH_WEB_URL='http://127.0.0.1:5100/?token=…' DSH_SESSION='<侧栏会话名>' DSH_APP_ASAR=/tmp/asar-out \
+  node .scratch/dsh-web-style/dsh-chat.mjs --out /tmp/dsh-real --shot … --scroll top|bottom [--eval '<js>']
+```
+
+`dsh-chat.mjs`（本批新增）负责：关「预览版说明」→ 点开指定会话 → 滚动 → 跑表达式 / 截图。
+基准截图：`shots/dsh-real/{chat-top,chat-bottom,chat-rich-1,chat-rich-2}.png`。
+
+**实测布局图**（真机 1600×1000，亮档，`--eval` 导出；类名是 dsh 的 CSS module hash）：
+
+| 区域 | 真机结构 / 度量 |
+|---|---|
+| 外壳 | `PIRFFq_frame[data-rightbar-collapsed]` 1600×1000 = 侧栏 280 + 中列 1320 + 右栏 push 720（dock 面板空 tab host 在 x=880） |
+| 左栏 | `PIRFFq_sidebarCol` 0,0,280×1000；logoRow 12,6,256×60；newSession **252×38**（y=70）；panelList 256×112（行高 **36**）；regionArea 272×702；settingsArea 256×52 |
+| 中列头 | `kiGsTW_header` **76** 高 = titleRow 30（y=10，标题+模式 chip+子智能体 chip）+ tabs 25（y=50，对话/轨迹/…） |
+| 会话 body | `data-conversation-region=chat` 1320×924；`data-conversation-scroll` 1318×924；`kiGsTW_viewArea` 内 `tnXGgG_column[data-chat-flow]` **845 宽 @x=514**（= (1313−845)/2 + 280，与第十批的 845 同一根轴 ✓）；`tnXGgG_older`「加载更早」845×25 |
+| 输入区 | `data-composer-seat` **1313×170** 浮在会话底部（y=830）；内为 `stack`：goal-bar **845×36**（y=830，`data-goal-bar`）+ composerCard **877×98**（y=872，`data-composer-card`，输入 36 + row 42）+ composerDock 457×26（y=970，模式/模型 chip） |
+| 消息行（真机形态，见 `chat-rich-1`） | 用户气泡右对齐、lavender 底；回合结束后一行 **“已完成，用时 19分58秒 ˅”**（可折叠）；assistant 正文：H2 ~22px/600、表格带表头下边框、inline code 是**带边框的 pill（mono 11px）**、链接蓝色下划线、列表缩进；正文右上有复制按钮；底部 footer 状态栏“8 轮 435 步 · 184 tok/s · 56.9M tok · 缓存命中 98% · 44%” |
+
+**与大罗现状的差距（本批结论，驱动下一批）**：大罗仍缺/不同——①中列头只有单行（无模式/子智能体 chip、tab 条样式不同）；
+②没有「已完成，用时 …」可折叠回合尾行（现为 `20.8K tok 用时 2秒 09:12` 文本行）；③markdown 排印：标题字号/表格/
+inline code pill/链接色与 dsh 不同；④输入区没有 goal-bar（“已暂停的目标…”卡片）、独立 composerDock chip 行、
+底部状态栏；⑤没有右栏 push 面板的空 tab host 与滚动指示条；⑥「加载更早」chip 与历史分段。
+以上均为**结构缺口**，只能靠换壳解决，不是调几个声明能补的。
+
+**推进计划（每批一个组件组；保持 `npm run check` + `verify:web` 全绿 + 对账表 + 截图 + 单 commit）**：
+
+1. **聊天页外壳**：中列头（76 两行：标题行/模式 chip/子智能体 chip + tab 条）、会话 body 三段结构
+   （scrollBody / viewArea / column 845）、composerSeat 浮层定位（170 高、底部覆盖）。
+2. **会话流内部**：user row、turn meta（“已完成，用时 …”折叠）、actions（时间戳/复制）、older chip、滚动指示条。
+3. **markdown 排印组**：`AssistantMarkdown` + `ui-primitives/markdown/*`（标题/段落/列表/表格/引用/链接/
+   inline code pill/代码块 + CodeCard 工具条）。
+4. **工具卡组**：`ToolRow`/`ToolCallTree`/`ToolDetails`/`QuestionToolRow`/`GenericCommandCard`（用 `chat-rich-1/2` 对照）。
+5. **输入区组**：composer card 结构（两行：input scroll + row）、composerDock chips、send/attach、footer 状态栏、goal-bar。
+6. **左栏组**：logoRow/newSession/panelList/regionArea/settingsArea 行（与 dsh 同结构，工作区/会话行按现有数据）。
+7. **右栏/设置/菜单余项**、**轨迹页**（工具栏 + 时间线 + 表格 + 详情面板）。
 #### 25-duodecies. 第十一批：**UI 层直接复刻 dsh 源码**（思考行 ReasoningRow 首例，2026-11-03）
 
 用户口径（2026-11-03）：「现阶段可以复刻 dsh 的 web，CLAUDE.md 明确写『不复刻 dsh』，但我们只是复刻
