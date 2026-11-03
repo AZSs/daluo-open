@@ -8,6 +8,7 @@
  * 为什么不做流式增量：`assistant/delta` 在 fold 里被忽略（它是渲染侧消费的），
  * thread 视图也就不假装自己拼 delta——页面侧的「流式中」由它自己消费 delta 帧，落地后以本投影为准。
  */
+import type { AskRequest } from './fold.ts'
 import type { ContentPart, Goal, SessionEvent, Todo } from './event/schema.ts'
 import { isReasoningPart, isTextPart, isToolCallPart } from './event/schema.ts'
 import { foldSession } from './fold.ts'
@@ -48,6 +49,12 @@ export interface ThreadView {
   readonly planMode: boolean
   readonly todos: readonly Todo[]
   readonly inbox: { readonly pending: readonly ThreadInboxItem[] }
+  /**
+   * 待应答的审批/提问（`ask/requested − ask/answered`，fold 的 `asks.pending`）。
+   * 详情字段（permissionOptions / allowModify / input / riskLevel / origin / multiSelect / expiresAt）
+   * 原样带出：**呈现层据此决定卡片形态**，不在投影里丢信息。
+   */
+  readonly asks: { readonly pending: readonly AskRequest[] }
   readonly sessionId?: string
   readonly title?: string
   readonly model?: string
@@ -135,6 +142,7 @@ export function buildThread(events: readonly SessionEvent[]): ThreadView {
     planMode: folded.planMode,
     todos: folded.todos,
     inbox: { pending: folded.inbox.pending.map((item) => ({ id: item.id, content: item.content, placement: item.placement })) },
+    asks: { pending: folded.asks.pending },
     ...(folded.sessionId === undefined ? {} : { sessionId: folded.sessionId }),
     ...(folded.title === undefined ? {} : { title: folded.title }),
     ...(folded.model === undefined ? {} : { model: folded.model }),

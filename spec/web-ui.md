@@ -3397,3 +3397,27 @@ codegen（Hono + OpenAPI + 生成客户端）解决；本仓取**便宜形态**�
 ②流式只在页面消费 `assistant/delta` 文本，**未接 LLM 真跑**（本仓 serve 未配模型时不会产生 delta 帧）；
 ③后台任务 registry 的计数/取消未接（原型 05 只落了队列 chip）；
 ④审批条仍是 `?approval=1` 的评审入口，真 ask 事件驱动留到审批模块。
+
+
+**模块 6（本次）：审批与提问（ask channel）**（用户定稿：审批卡贴输入卡旁边 / 危险命令红档 + 按钮 / 过期卡留在消息流）：
+
+| 面 | 落地 |
+|---|---|
+| 数据 | `buildThread` 增 `asks.pending`（fold 的 `asks = requested − answered`，字段原样带出：`kind/question/options/permissionOptions/allowModify/input/multiSelect/riskLevel/origin/toolName/expiresAt`）——呈现层据此决定卡片形态，不从输入反推 |
+| 审批卡 | **贴输入卡上方**（`PermissionBar`，不内联进消息流）：标题=`question` + 来源（主代理 / 子代理 / 工作流节点 / 团队成员）+ 工具名；第二行=风险档徽标 + 目标（`command`/`path`/`pattern`…）；多档风险：`high`/`critical` 换红档（边框/底色/徽标）并加后果提示 |
+| 按钮 | 有 `permissionOptions` 就**照它渲染**（`optionId` + `label`，`deny` 红、`allow-once` 主按钮，`modify` 打开改后批准）；没有就退回「拒绝 / 改后批准? / 允许执行」。应答 `POST /answer {session,id,allow|optionId|modifiedInput}` |
+| 改后批准 | `allowModify` 为真时展开 JSON 编辑框（预填 `ask.input`），提交前本地 parse 失败即拦下（不把坏 JSON 发给服务端） |
+| 危险命令 | 红档 + 「我确认，执行」类按钮由 `permissionOptions` 文案决定；**不做输入命令名二次确认**（用户定稿） |
+| 提问卡 | **内联在消息流**（`QuestionCard`，属于这一轮对话、不挡输入）：单选点一项即答（`{answer:label, selected:[label]}`）、多选勾选 + 显式「提交这 N 项」（`{selected}`），自由输入 Enter 提交（`{answer}`） |
+| 排队 | 权限卡只显示第一条，右上写「还有 N 个等待确认」；左侧会话行由 `/sessions` 的 `waiting` 标 `!`（模块 3 已有） |
+| 过期/失效 | 应答 409（没在跑/已被应答/来晚了）⇒ 本地记为失效：**灰色卡留在消息流**（原因 + 时间 + 原问题），且**不再弹同一张审批卡**（否则「点了没反应」）；投影里的 ask 仍在，直到真实 `ask/answered` 落盘 |
+| 多标签/重连 | ask 来自投影，SSE 重连/刷新后自动恢复；无本地「已答」状态 |
+
+**验证**：`npm run typecheck` 0；`vite build`；无 token serve + CDP（用两条手工日志造 pending ask，**不跑 LLM**）——
+权限日志（2 条 pending，`riskLevel=high`+`critical`）：`.perm.danger` 渲染、徽标「高风险」、目标路径、`还有 2 个等待确认`、
+按钮来自 `permissionOptions`（允许本次/拒绝）；点「允许本次」→ 服务端 409（无通道）→ 灰色失效卡带原因+时间，
+审批卡自动切到下一条 pending。提问日志（multiSelect 3 选项）：`.ask` 内联、勾 2 项后按钮「提交这 2 项」→ 409 → 失效卡；
+`packages/core/test/session/thread.test.ts` 增 1 例（asks 原样带出）；`npm run check` 全绿。
+**边界**：①审批卡**不画 diff**（只给目标/命令；`input` 原文在改后批准框里可见）；②`origin` 只显示类型 + agentId，
+不展开子会话链接；③已失效判断是**本地痕迹**（不代表日志里 ask 已被应答）；④真 ask 流程需模型/工具真跑才触发，
+本模块用日志造事件验收。

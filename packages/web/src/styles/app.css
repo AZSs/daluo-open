@@ -751,3 +751,58 @@
 @keyframes live-blink { to { visibility: hidden; } }
 
 .statusline { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 0 14px; }
+
+/* ── 模块 6：审批与提问（贴输入卡 / 危险档 / 提问卡 / 过期留痕） ── */
+.perm.danger {
+  border-color: color-mix(in srgb, var(--red) 45%, var(--border));
+  background: color-mix(in srgb, var(--red) 6%, var(--panel));
+}
+.perm.danger .t .g { color: var(--red); }
+.perm.expired { border-color: var(--border); background: var(--panel-2); }
+.perm.expired .t { color: var(--text-3); font-weight: 500; }
+.perm-tool {
+  display: flex; align-items: center; gap: 8px; margin-top: 7px;
+  color: var(--text-2); font-size: 12.5px;
+}
+.perm .badge {
+  font-size: 10.5px; padding: 1px 6px; border-radius: 6px;
+  border: 1px solid var(--border); color: var(--text-3);
+}
+.perm .badge.high { color: var(--red); border-color: color-mix(in srgb, var(--red) 40%, var(--border)); }
+.perm .hint { margin-top: 6px; font-size: 11.5px; color: var(--text-3); }
+.perm-modify textarea {
+  width: 100%; box-sizing: border-box; margin-top: 8px; min-height: 90px;
+  padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--panel-2); color: var(--text); font-family: var(--mono); font-size: 11.5px;
+  resize: vertical;
+}
+.perm-modify .err { margin-top: 5px; color: var(--red); font-size: 11.5px; }
+
+.ask {
+  margin: 10px 0; border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border));
+  border-radius: 12px; background: color-mix(in srgb, var(--accent) 4%, var(--panel));
+  padding: 11px 13px;
+}
+.ask .t { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; }
+.ask .t .g { color: var(--accent); }
+.ask .q { margin: 6px 0 9px; font-size: 12.8px; color: var(--text-2); line-height: 1.65; }
+.ask .opts { display: flex; flex-direction: column; gap: 6px; }
+.opt {
+  display: flex; align-items: center; gap: 9px; padding: 7px 10px;
+  border: 1px solid var(--border); border-radius: 9px; background: var(--panel);
+  font-size: 12.5px; color: var(--text-2); text-align: left;
+}
+.opt.sel { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: color-mix(in srgb, var(--accent) 7%, var(--panel)); color: var(--text); }
+.opt .box {
+  width: 15px; height: 15px; flex: 0 0 15px; border: 1px solid var(--border-strong); border-radius: 4px;
+  display: grid; place-items: center; font-size: 10px; color: var(--panel);
+}
+.opt .box.radio { border-radius: 50%; }
+.opt.sel .box { background: var(--accent); border-color: var(--accent); }
+.opt .desc { margin-left: auto; color: var(--text-3); font-size: 11px; }
+.ask .foot { display: flex; align-items: center; gap: 8px; margin-top: 9px; }
+.ask .foot .free {
+  flex: 1; border: 0; border-bottom: 1px dashed var(--border); background: transparent;
+  color: var(--text); font: inherit; font-size: 12.5px; padding: 4px 2px; outline: 0;
+}
+.ask .foot .muted { color: var(--text-3); font-size: 11px; }

@@ -57,6 +57,22 @@ describe('buildThread（事件 → 回合视图，模块 5 的呈现投影）', 
     expect(view.inbox.pending).toEqual([{ id: 'q1', content: '顺便修一下', placement: 'queued' }])
   })
 
+  it('★ 待应答的审批/提问原样带出（卡片形态由这些字段决定）', () => {
+    const view = buildThread([
+      ev(1, 'ask/requested', {
+        id: 'a1', kind: 'permission', question: '允许写 App.tsx？', toolName: 'write_file',
+        input: { path: 'packages/web/src/App.tsx' }, riskLevel: 'medium', allowModify: true,
+        permissionOptions: [{ optionId: 'allow', label: '允许执行', effect: 'allow' }],
+        origin: 'agent', expiresAt: '2026-11-03T10:01:00.000Z',
+      }),
+      ev(2, 'ask/requested', { id: 'a2', kind: 'question', question: '用哪种分页？', multiSelect: false, options: [{ label: '按钮' }, { label: '自动' }] }),
+    ])
+    expect(view.asks.pending).toHaveLength(2)
+    expect(view.asks.pending[0]).toMatchObject({ id: 'a1', kind: 'permission', riskLevel: 'medium', allowModify: true })
+    expect(view.asks.pending[1]).toMatchObject({ id: 'a2', kind: 'question' })
+    expect(view.asks.pending[1]?.options).toHaveLength(2)
+  })
+
   it('assistant/delta 不进投影（流式由页面侧消费）；空日志 total=0', () => {
     const view = buildThread([
       ev(1, 'assistant/delta', { delta: { kind: 'text', text: '流式中' } }),
