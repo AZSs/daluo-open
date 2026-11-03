@@ -468,6 +468,8 @@ export function Composer({ prefs, running, queueCount, hasSession, onOpenSetting
     hideCmds()
     setTokenEstimate(null)
     if (sessionName === null) return
+    // 新建会话的文件由 /chat 创建：它还没落盘时 /tokens 必然 404（控制台一片红，像坏了）。
+    if (state.freshSession) return
     let alive = true
     void fetchTokenSnapshot(sessionName).then((tokens) => {
       if (alive) setTokenEstimate(tokens)
@@ -476,15 +478,16 @@ export function Composer({ prefs, running, queueCount, hasSession, onOpenSetting
       alive = false
     }
     // closeModelMenu/hideRefs/hideCmds 是稳定回调（useCallback 空依赖/固定依赖）
-  }, [sessionName, closeModelMenu, hideRefs, hideCmds])
+  }, [sessionName, state.freshSession, closeModelMenu, hideRefs, hideCmds])
 
   // 运行态变化（旧页 setRunning 的两个动作）：队列可能被投递/消费 ⇒ 重读一次（服务端投影，页面不自己猜）；
   // 侧栏「运行中」那格也要跟着变 ⇒ 重列会话（revision 未变故而是空转，代价很低）。
   useEffect(() => {
     if (sessionName === null) return
-    void store.loadQueue(sessionName)
+    // 同上：文件还没落盘的瞬间别去问队列（404），等第一帧到达由 store 补读。
+    if (!state.freshSession) void store.loadQueue(sessionName)
     void store.loadSessions()
-  }, [running, sessionName])
+  }, [running, sessionName, state.freshSession])
 
   // 模型菜单：点外面收起（菜单内的点击不算「外面」）
   useEffect(() => {

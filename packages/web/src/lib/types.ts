@@ -109,20 +109,50 @@ export type AssistantPart =
   | { type: 'tool-call'; toolCallId: string; toolName: string; input: unknown }
   | { type: 'reasoning'; text: string }
 
-/** 审批/提问条（`ask/requested` 事件；选项表由请求方给，页面只负责原样回传）。 */
-export interface AskOption {
-  id: string
-  label?: string
+/**
+ * 审批/提问条（`ask/requested` 事件；选项表由请求方给，页面只负责原样回传）。
+ *
+ * 两档的字段形状**不同**（`spec/ask-channel.md` 决策 1 + `spec/permission-response.md`）：
+ * - `question`：`options` 是候选（label/description），回答走 `answer` + `selected`；
+ * - `permission`：`permissionOptions` 是**带效果的按钮**（optionId/effect），回答走 `optionId`。
+ */
+export interface AskCandidate {
+  label: string
   description?: string
 }
 
+/** 权限确认的一枚按钮（`ask/requested.permissionOptions`，`optionId` 原样回传）。 */
+export interface AskPermissionOption {
+  optionId: string
+  label: string
+  description?: string
+  effect?: unknown
+}
+
+/** 请求来源（`ask/requested.origin`：子代理 / 工作流节点 / 团队成员发起的确认）。 */
+export interface AskOrigin {
+  kind: 'subagent' | 'workflow-node' | 'teammate'
+  agentId: string
+  description?: string
+}
+
+export type AskRiskLevel = 'low' | 'medium' | 'high' | 'critical'
+
 export interface PendingAsk {
   id: string
+  kind: 'permission' | 'question'
   question: string
-  options: AskOption[]
+  /** kind=question 的候选（label 原样回传成 selected / answer）。 */
+  options: AskCandidate[]
+  /** kind=permission 的按钮表（为空 ⇒ 回落到允许/拒绝两枚固定按钮）。 */
+  permissionOptions: AskPermissionOption[]
   input: unknown
-  riskLevel?: string
-  origin?: string
+  multiSelect: boolean
+  allowModify: boolean
+  toolName?: string
+  riskLevel?: AskRiskLevel
+  origin?: AskOrigin
+  expiresAt?: string
 }
 
 /** 插件贡献的设置行（`GET /plugin-ui` 的行：数据由插件给、行为在宿主侧；页面只画，不跑插件代码）。 */

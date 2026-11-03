@@ -1,0 +1,16 @@
+# 修前：判据先加、对未修树跑（2026-11-03，命令与输出摘录）
+
+$ npx vitest run packages/web/test/state/ask.test.ts packages/web/test/render.test.ts
+（ask.ts 未写 → 模块加载失败；render.test 里「可见性」等 7 条红）
+FAIL packages/web/test/render.test.ts > 审批条（#ask 常驻位）：先「看得见」，再「答得对」 > 可见性：page.css 的可见态是 #ask.on{display:flex}，渲染就必须带 on 类
+AssertionError: expected '<div id="ask" aria-label="需要你拍板"><spa…' to match /<div[^>]*id="ask"[^>]*class="on"/
+FAIL 提问档（kind=question）→ data-mode="question" + 候选按钮…
+Received: "<div id="ask" aria-label="需要你拍板">…"   ← 没有 on 类、没有 data-mode
+Test Files  1 failed (1)
+     Tests  7 failed | 6 passed (13)
+
+$ node scripts/web-acceptance.mjs
+✗ 提问条可见（#ask.on 计算样式 display:flex） {"display":"none","cls":"","mode":null,"q":"","buttons":[]}
+✗ 提问条按事件画候选（data-mode=question + 两项候选） {...same...}
+✗ 点了候选 → 应答落盘、提问条收起 no-button
+失败 4 项

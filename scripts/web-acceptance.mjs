@@ -19,7 +19,7 @@
  * 退出码 0 = 断言全过；1 = 有失败（打印失败项 + 页面异常）；2 = 没构建过 web 产物。
  */
 import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -49,14 +49,57 @@ if (!existsSync(join(WEB_DIST, 'index.html'))) {
 const { createDaluoServer } = await import(pathToFileURL(join(REPO, 'packages/server/src/server.ts')).href)
 const { LlmClient } = await import(pathToFileURL(join(REPO, 'packages/core/src/llm/client.ts')).href)
 
-/** 假 LLM：验收不跑真模型（只验证渲染与交互链路）。 */
+/**
+ * 假 LLM：验收不跑真模型（只验证渲染与交互链路）。
+ *
+ * 脚本化分支：prompt 里带 `__ASK_ACCEPT__` 时，第一次请求回一个 `ask_user_question` 工具调用
+ * （验收「提问条真的看得见、点得动」）；工具结果回来后回一句正文，让回合正常收尾。
+ * 其余请求一律回「好」（既有判据不动）。
+ */
 function fakeLlm() {
-  return new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, async () =>
-    new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }] }), {
+  let 已提问 = false
+  return new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, async (_input, init) => {
+    let 触发提问 = false
+    try {
+      const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}')
+      const messages = Array.isArray(body.messages) ? body.messages : []
+      // **只认带工具的主循环请求**：旁路调用（记忆提取等）也带同一段会话文本，
+      // 对着它回 tool_calls 会把旁路弄坏（而旁路没有工具通道）。
+      const 带工具 = Array.isArray(body.tools) && body.tools.length > 0
+      const 有工具结果 = messages.some((m) => m?.role === 'tool')
+      const 用户文本 = messages
+        .filter((m) => m?.role === 'user')
+        .map((m) => (typeof m.content === 'string' ? m.content : ''))
+        .join('\n')
+      触发提问 = 带工具 && 用户文本.includes('__ASK_ACCEPT__') && !有工具结果 && !已提问
+    } catch {
+      // 请求体解析不了：按普通回复走（不为验收脚本失败编造分支）
+    }
+    if (触发提问) 已提问 = true
+    const message = 触发提问
+      ? {
+          role: 'assistant',
+          content: null,
+          tool_calls: [
+            {
+              id: 'call-ask-accept',
+              type: 'function',
+              function: {
+                name: 'ask_user_question',
+                arguments: JSON.stringify({
+                  question: '验收：请选一个',
+                  options: [{ label: '选项甲' }, { label: '选项乙', description: '第二项' }],
+                }),
+              },
+            },
+          ],
+        }
+      : { role: 'assistant', content: 已提问 ? '已收到选择' : '好' }
+    return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 触发提问 ? 'tool_calls' : 'stop', message }] }), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
-    }),
-  )
+    })
+  })
 }
 
 const failures = []
@@ -176,6 +219,8 @@ async function evaluate(sessionId, expression) {
 }
 
 let chromeSession
+/** 验收里新建的那条会话文件（应答后删掉；只删自己建的）。 */
+let askSessionFile = ''
 try {
   const { targetId } = await send('Target.createTarget', { url: 'about:blank' })
   chromeSession = (await send('Target.attachToTarget', { targetId, flatten: true })).sessionId
@@ -201,6 +246,14 @@ try {
     },
   ])
   await send('Network.enable', {}, chromeSession)
+  eventHandlers.set('Network.responseReceived', [
+    (params) => {
+      const response = params.response ?? {}
+      if (typeof response.status === 'number' && response.status >= 400) {
+        pageErrors.push(`http ${String(response.status)} ${String(response.url)}`)
+      }
+    },
+  ])
   await send('Network.setCookie', { name: cookieName, value: cookieValue, url: base, path: '/' }, chromeSession)
 
   const loaded = once('Page.loadEventFired')
@@ -377,6 +430,74 @@ try {
   await evaluate(chromeSession, `(() => { const m = document.querySelector('.setmask'); if (m !== null) m.click() })()`)
   await new Promise((resolve) => setTimeout(resolve, 300))
 
+  // ── 审批/提问条真跑（2026-11-03 用户实测缺陷的回归）────────────────────────
+  // 缺陷原状：组件只画 `<div id="ask">`、**不带 `on` 类**，而 page.css 的可见态是 `#ask.on` ——
+  // 整条永远 display:none。用户在模型提问时「唤起了 ask 工具却看不到卡片」，5 分钟后按拒绝收尾。
+  // 这里走真链路：假 LLM 回 ask_user_question 工具调用 → 服务端落 ask/requested → 页面画条 →
+  // 点候选 → POST /answer → ask/answered 收起。判据全部读**计算样式**，不再只比结构字符串。
+  await evaluate(chromeSession, `(async () => {
+    const b = document.querySelector('#new-session'); if (b !== null) b.click();
+    await new Promise((r) => setTimeout(r, 300));
+    const i = document.querySelector('#prompt');
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+    setter.call(i, '__ASK_ACCEPT__');
+    i.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 200));
+    document.querySelector('#send')?.click();
+  })()`)
+  const 提问条 = JSON.parse(String(await evaluate(chromeSession, `(async () => {
+    const until = Date.now() + 20000
+    while (Date.now() < until) {
+      const bar = document.querySelector('#ask')
+      if (bar !== null && bar.classList.contains('on')) {
+        const s = getComputedStyle(bar)
+        return JSON.stringify({
+          display: s.display,
+          cls: bar.className,
+          mode: bar.getAttribute('data-mode'),
+          q: bar.querySelector('#ask-q')?.textContent ?? '',
+          buttons: Array.from(bar.querySelectorAll('button')).map((b) => b.textContent),
+        })
+      }
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    return JSON.stringify({ display: 'none', cls: '', mode: null, q: '', buttons: [] })
+  })()`)))
+  if (提问条.display !== 'flex') {
+    // 失败时把「回合到底走没走到提问」的现场打出来（否则只看到一条 none，分不清是没发出去还是没画）
+    const 现场 = await evaluate(chromeSession, `(() => JSON.stringify({
+      stream: (document.querySelector('#stream')?.textContent ?? '').slice(0, 400),
+      note: (document.querySelector('.note')?.textContent ?? '').slice(0, 200),
+      ask: document.querySelector('#ask')?.outerHTML.slice(0, 300) ?? null,
+      running: document.querySelector('#send')?.className ?? '',
+    }))()`)
+    console.log(`提问现场 ${String(现场)}`)
+  }
+  check(
+    '提问条可见（#ask.on 计算样式 display:flex）',
+    提问条.display === 'flex' && String(提问条.cls).includes('on'),
+    JSON.stringify(提问条),
+  )
+  check(
+    '提问条按事件画候选（data-mode=question + 两项候选）',
+    提问条.mode === 'question' && 提问条.buttons.includes('选项甲') && 提问条.buttons.includes('选项乙'),
+    JSON.stringify(提问条),
+  )
+  // 验收会真的建一条会话（/chat 建文件）：记下文件名，收尾时删掉——不留垃圾进用户会话目录。
+  askSessionFile = await evaluate(chromeSession, `(() => { try { const raw = localStorage.getItem('daluo.session'); return raw === null ? '' : (JSON.parse(raw).name ?? '') } catch { return '' } })()`)
+  const 答后 = await evaluate(chromeSession, `(async () => {
+    const b = Array.from(document.querySelectorAll('#ask button')).find((x) => x.textContent === '选项甲')
+    if (b === undefined) return 'no-button'
+    b.click()
+    const until = Date.now() + 15000
+    while (Date.now() < until) {
+      if (document.querySelector('#ask') === null) return 'gone'
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    return 'still-there'
+  })()`)
+  check('点了候选 → 应答落盘、提问条收起', 答后 === 'gone', String(答后))
+
   // 页面没有任何运行时异常（React 报错 / CSP 拒绝 / 资源 404 都会在这）
   check('页面无运行时异常 / console.error', pageErrors.length === 0, pageErrors.join('\n'))
 } finally {
@@ -401,6 +522,18 @@ try {
   }
   server.closeAllConnections()
   await new Promise((resolve) => server.close(resolve))
+  // 只删自己建的那条（且内容确实是验收标记）——真会话目录里不留垃圾
+  if (askSessionFile !== '') {
+    const file = join(REPO, '.daluo', 'sessions', askSessionFile)
+    try {
+      if (existsSync(file) && readFileSync(file, 'utf8').includes('__ASK_ACCEPT__')) rmSync(file, { force: true })
+      const writer = `${file}.writer`
+      if (existsSync(writer)) rmSync(writer, { force: true })
+    } catch {
+      // 清理失败不判验收失败（会话文件是过程产物；报告里会带着名字）
+      console.error(`验收会话文件没清掉：${file}`)
+    }
+  }
 }
 
 if (failures.length > 0) {

@@ -1,0 +1,11 @@
+# 修后：同一组判据 + 真浏览器验收（2026-11-03）
+
+$ npx vitest run packages/web/test/state/ask.test.ts packages/web/test/render.test.ts
+Test Files  2 passed (2)
+     Tests  16 passed (16)
+
+$ node scripts/web-acceptance.mjs
+✓ 提问条可见（#ask.on 计算样式 display:flex）
+✓ 提问条按事件画候选（data-mode=question + 两项候选）
+✓ 点了候选 → 应答落盘、提问条收起
+全部通过（27/27）

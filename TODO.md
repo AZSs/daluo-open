@@ -859,6 +859,18 @@
       首屏整片空白。修法：`#root{flex:1;min-height:0;display:flex;flex-direction:column}`（`page.css`）。
       判据先加后修：`verify:web` 两条「首屏视口」检查，对未修树跑 → 2 条红/exit 1；修后 **24/24 全绿**。
       复盘：`postmortem/0004-web-first-screen-blank.md`。
+    - [x] **真跑回归：审批/提问条整条不可见（2026-11-03，用户真跑发现，本笔）**：用户看到模型调了
+      `ask_user_question` 却始终没出现卡片，5 分钟后按 `timeout` 拒绝收尾（会话日志 seq 7 → seq 14）。
+      根因：`AskBar` 渲染 `<div id="ask">` **不带 `on` 类**，而 `page.css` 沿用旧页「缺省 `display:none`、
+      `#ask.on` 才 `flex`」⇒ 整条永远不可见；同层还有 `kind`/`permissionOptions`/`origin`/`multiSelect`
+      被 store 丢掉的收窄缺陷（即使显示出来，提问档也会退化）。修法：①`src/state/ask.ts` 纯投影
+      `projectAsk` 按 schema 收窄（`test/state/ask.test.ts` 8 条）；②`AskBar` 补 `on`/`stale` 类与
+      `data-mode`/`data-risk`/`data-opts`，提问档候选单选/多选 + 自由回答、权限档按 `permissionOptions`
+      渲染（`modify` 走改后批准，与 TUI prompt 同语义）；③新会话 `freshSession` 门（文件未落盘前不问
+      `/queue`/`/tokens`，消掉必现 404 噪声）。判据先红后修：`render.test.ts` 可见性契约（样式表
+      `#ask.on{display:flex}` × 渲染输出必须带 `on`）7 条红；`verify:web` 新增 3 条真浏览器判据
+      （`#ask.on` 计算样式 `display:flex`、`data-mode=question` + 两项候选、点候选后收起），未修树 4 条红/exit 1，
+      修后 **27/27 全绿**。复盘：`postmortem/0005-ask-bar-invisible.md`。
     - [ ] P6 之后的未收账（都带指针，不许当已收）：①图片预览字节端点（`/file` 对二进制 415 + CSP 只有 `img-src data:`）；
       ②轨迹的搜索/导轨四投影/详情面板/行点击跳转未迁；③`/live` 无 `id:` 帧 ⇒ 断线期间增量不可恢复（服务端现状）；
       ④`/watch` 断线 + `Last-Event-ID` 续取的端到端链路只到纯逻辑判据，未见真浏览器；⑤`/file-version` 探针不接会话

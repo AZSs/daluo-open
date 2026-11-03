@@ -146,7 +146,8 @@ export function App(): ReactNode {
           </div>
           {view === 'trajectory' ? null : <TurnRail events={state.events} onJumpSeq={setFocusSeq} />}
         </div>
-        <AskBar ask={state.ask} running={state.running} />
+        {/* key = ask.id：换一条请求就重置输入态（上一条的草稿/勾选不带进下一条）。 */}
+        <AskBar key={state.ask?.id ?? 'none'} ask={state.ask} running={state.running} />
         <Composer
           prefs={state.prefs}
           running={state.running}
