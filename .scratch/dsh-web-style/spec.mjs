@@ -189,6 +189,19 @@ if (process.argv.includes('--session')) {
   await new Promise((resolve) => setTimeout(resolve, 1500))
 }
 
+// --eval / --shot：一次性表达式取证 + 截图（第十三批起：与 `dsh-chat.mjs` 的 dsh 真机同一口径）
+const evalIdx = process.argv.indexOf('--eval')
+if (evalIdx >= 0) {
+  const value = await evaluate(process.argv[evalIdx + 1])
+  console.log(typeof value === 'string' ? value : JSON.stringify(value, null, 2))
+}
+const shotIdx = process.argv.indexOf('--shot')
+if (shotIdx >= 0) {
+  const got = await send('Page.captureScreenshot', { format: 'png' }, sessionId)
+  writeFileSync(process.argv[shotIdx + 1], Buffer.from(got.data, 'base64'))
+  console.log('shot:', process.argv[shotIdx + 1])
+}
+
 const spec = JSON.parse(String(await evaluate(`(() => {
   const PROPS = ['display','position','flexDirection','alignItems','justifyContent','gap','padding','margin',
     'width','height','minWidth','maxWidth','background','backgroundColor','backgroundImage','color',

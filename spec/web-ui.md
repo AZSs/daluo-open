@@ -809,6 +809,58 @@ inline code pill/链接色与 dsh 不同；④输入区没有 goal-bar（“已�
 5. **输入区组**：composer card 结构（两行：input scroll + row）、composerDock chips、send/attach、footer 状态栏、goal-bar。
 6. **左栏组**：logoRow/newSession/panelList/regionArea/settingsArea 行（与 dsh 同结构，工作区/会话行按现有数据）。
 7. **右栏/设置/菜单余项**、**轨迹页**（工具栏 + 时间线 + 表格 + 详情面板）。
+#### 25-quaterdecies. 第十三批：会话体外壳三段（中列头 + 滚动器/845 列/sticky 输入区，2026-11-03）
+
+按 25-terdecies 的**整体换壳**计划执行第 1 批。依据 = dsh 真机会话（`dsh-chat.mjs`）实测 + dsh 源码
+`ui-conversation/src/client/skeleton/ConversationRoot.module.css`（下称 dsh-root）与
+`ui-chat/src/client/chat/ChatView.module.css`（下称 dsh-chatview）。
+
+**改前**：大罗把「滚动器」和「845px 居中列」挤在 `#stream` 一个元素上（`#stream{flex:1;overflow:auto;padding:1rem
+max(32px,…)}`），输入区是滚动器外的兄弟 —— 滚到顶时输入区不动、正文与它之间空一条；无法复刻 dsh 的
+「正文从输入区底下淡出」。**改后**（`App.tsx` + `page.css`）：
+
+```
+#conv
+├─ .sesshead（76：titleRow 30 + tabs 25，上一批已对齐）
+└─ .convbody                                    ← dsh `.body`
+   ├─ .scrollbody[data-conversation-scroll]     ← dsh `.scrollBody`（真滚动器；margin-right:2px + scrollbar-gutter:stable）
+   │  ├─ .viewArea.streamwrap                   ← dsh `.viewArea`（flex:1 0 auto；padding:16px 32px = dsh `.scroll` 的 16/32）
+   │  │  └─ #stream（845 居中列，max-width:var(--daluo-chat-content-width)）
+   │  └─ .composerseat[data-composer-seat]      ← dsh `.composerSeat`（position:sticky;bottom:0;z-index:7；
+   │     └─ AskBar + Composer                      background:linear-gradient(180deg, base 0% → base 36px)）
+   └─ .rail（回合导航条，绝对定位在 convbody 上——不随正文滚走）
+```
+
+**对账表**（1600×1000 亮档；dsh = 真机 `--eval` 导出，daluo = `spec.mjs --session --eval` 导出；`file:line` 为改动落点）：
+
+| 项 | dsh 真机 | daluo 改后 | 依据 |
+|---|---|---|---|
+| 中列 | 1320×1000 @x=280 | 1320×1000 @x=280 | dsh `kiGsTW_centerCol`；`page.css` `#conv` |
+| 会话头高 | 76（titleRow 30 + tabs 25） | 77（76 + 0.5 边框取整） | dsh-root `.header`；`page.css` `.sesshead` |
+| 会话 body | `data-conversation-region=chat` 1320×924 | `.convbody` 1320×923 | dsh-root `.body`；`page.css` `.convbody` |
+| 滚动器 | `data-conversation-scroll` 1318×924，margin-right 2 + gutter stable | 1318×923，margin-right 2 + gutter stable | dsh-root `.scrollBody`；`page.css` `.scrollbody` |
+| 正文内边距 | 16 / 32（`16px calc(side-clearance + 16px)`，clearance=16） | 16 / 32 | dsh-chatview `.scroll`；`page.css` `.viewArea` |
+| 消息列 | **845 @x=514**，max-width = chat-content-width | **845 @x=514**，max-width 844.8（clamp 取整） | dsh `tnXGgG_column`；`page.css` `#stream` |
+| 输入区座位 | `data-composer-seat` 1313×170 @y=830，sticky z7，36px 渐隐 | 1313×122 @y=878，sticky z7，36px 渐隐 | dsh-root `.composerSeat`；`page.css` `.composerseat` |
+| 输入卡 | 877×98 @x=498 | 877×114 @x=498 | 宽度/横轴已 1:1；**高度差 16 = 输入区内部结构**（第五批） |
+
+**与 dsh 的差异（本批明确不装）**：①中列头右侧 dsh 是头像/…/面板图标，我们放「导出此会话 / ⋯ / 面板」——功能
+入口按大罗自己的来，只对齐度量与皮肤；②dsh 的「创造模式 / 子智能体」chip 依赖它的子智能体运行时，大罗没有该
+数据 ⇒ 不画假 chip（按用户口径：骨架/空态，如实标注）；③seat 高 170 vs 122 是**输入区内部**（goal-bar 36 +
+card 98 + dock 26）差异，留给第五批，不在本批伪造。
+
+**回归闸**：`scripts/web-acceptance.mjs` 新增「会话体三段结构」判据（滚动器独立且真可滚 / 845 列 @x=514 /
+seat sticky z7 + 渐变 / 卡片 877）。**违规样本 → 变红**：临时删掉 `data-conversation-scroll` 属性 →
+`verify:web` exit **1**，唯一红行 `✗ 会话体三段结构（独立滚动器 / 845 列 @x=514 / sticky 输入区 z7）`
+（日志 `/tmp/verify-viol.log`）；恢复后 exit **0**、31 条全绿。
+
+**证据**：`shots/daluo-{light,dark}-session.png`（改后真会话截图）、`/tmp/daluo-b13/daluo-spec-light.json`
+（656 元素全量计算值）、`/tmp/daluo-b13/shell-session.png`。**结果**：`npm run check` 全绿
+（602 files / 6589 tests / 7 skipped）、`verify:web` 31/31、根 `npm run build` 通过。
+
+**下一批**：会话流内部（user row / 「已完成，用时 …」回合尾行 / actions / 加载更早 / 滚动指示条），
+按计划批次 2 推进；随后 markdown / 工具卡 / 输入区 / 左栏 / 右栏+轨迹。
+
 #### 25-duodecies. 第十一批：**UI 层直接复刻 dsh 源码**（思考行 ReasoningRow 首例，2026-11-03）
 
 用户口径（2026-11-03）：「现阶段可以复刻 dsh 的 web，CLAUDE.md 明确写『不复刻 dsh』，但我们只是复刻

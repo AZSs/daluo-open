@@ -18,11 +18,21 @@ import { todoProgress } from '../core/todo.ts'
 import type { Ev } from '../lib/types.ts'
 import { buildStreamModel, latestTodos, sessionStats, turnAnchors } from './stream-model.ts'
 
-/** 会话内滚动容器的 id（`spec/web-frontend.md` 决策 2：沿用旧页 DOM id，CSS 才能原样套上）。 */
+/**
+ * 会话内**滚动容器**。
+ *
+ * 第十三批把「滚动器」与「845px 居中列」拆开（对齐 dsh 的 `.scrollBody` / `.column`）：
+ * 滚动器现在是 `.scrollbody[data-conversation-scroll]`，`#stream` 只是列容器。读数必须取
+ * 真滚动器（否则 `scrollTop` 恒 0、回合导航条永远点亮第一格）。旧 DOM（没有新属性的测试夹具）
+ * 回退到 `#stream`，静态渲染不跑 effect，不影响判据。
+ */
 const STREAM_ID = 'stream'
 
 function streamEl(): HTMLElement | null {
-  return document.getElementById(STREAM_ID)
+  const scroller = document.querySelector('[data-conversation-scroll]')
+  if (scroller instanceof HTMLElement) return scroller
+  const fallback = document.getElementById(STREAM_ID)
+  return fallback instanceof HTMLElement ? fallback : null
 }
 
 /** 滚动容器里某条事件的节点（`data-seq` 由各消息/过程行带上）。 */
