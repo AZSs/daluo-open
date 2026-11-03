@@ -57,6 +57,27 @@ const FILES = [
     prefix: 'dsh-tt',
     classes: ['root', 'actions'],
   },
+  {
+    // dsh 的 markdown 排印表（根类沿用本仓的 `.md`：m 组件根 + 测试都按 `class="md"` 认，
+    // 其余辅助类加 dsh-md- 前缀；`:global(.md-table-wide)` / `:global(.md-code-block)` 是
+    // renderer 的稳定 hook 名，保持原样）。
+    src: 'ui-primitives/src/markdown/MarkdownText.module.css',
+    out: 'markdown.css',
+    prefix: 'dsh-md',
+    classes: [
+      'markdown',
+      'compact',
+      'fileLink',
+      'fileMention',
+      'image',
+      'imageAlt',
+      'imageButton',
+      'linkIcon',
+      'previewName',
+      'tableFill',
+      'tableScroll',
+    ],
+  },
 ]
 
 function transform(css, { prefix, classes }) {
@@ -65,8 +86,19 @@ function transform(css, { prefix, classes }) {
   out = out.replaceAll('--dsw-', '--daluo-')
   out = out.replaceAll('--dsh-', '--daluo-')
   out = out.replaceAll('--ds-ease-in-out', '--daluo-ease-in-out')
+  // 两个 dsh 全局 token（不属于 --dsw-/--dsh- 命名空间）在本仓的等价名：
+  out = out.replaceAll('--ds-font-family-code', '--daluo-font-family-code')
+  out = out.replaceAll('--ds-transition-duration', '--daluo-transition-duration')
+  // CSS Modules 的 `:global(X)` 在普通 CSS 里是非法选择器（整条规则会被浏览器丢掉）——
+  // 机械展开成 `X`：`:global(.md-code-block)` → `.md-code-block`（都是简单类选择器，无嵌套括号）。
+  out = out.replace(/:global\(([^()]*)\)/g, '$1')
+  // `.markdown` 根是本仓既有的 `.md`（m 组件根 + 测试都按 class="md" 认）——其余类加前缀。
+  if (classes.includes('markdown')) {
+    out = out.replace(/\.markdown(?![\w-])/g, '.md')
+  }
   // 类选择器：只替换本模块登记过的类名 token（按 CSS 标识符边界）
   for (const cls of classes) {
+    if (cls === 'markdown') continue
     const re = new RegExp(`\\.${cls}(?![\\w-])`, 'g')
     out = out.replace(re, `.${prefix}-${cls}`)
   }

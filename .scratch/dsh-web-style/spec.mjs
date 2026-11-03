@@ -173,9 +173,21 @@ if (process.argv.includes('--settings')) {
   await new Promise((resolve) => setTimeout(resolve, 1200))
 }
 
-// --session：先点开侧栏第一条真会话（消息流/工具卡/思考块的度量只在会话页有）
+// --session：先点开侧栏第一条真会话（消息流/工具卡/思考块的度量只在会话页有）。
+// `--pick <标题片段>`：点开标题命中的那条（对齐 dsh 的 `DSH_SESSION=<标题>`），用于量含
+// 表格/标题的富 markdown 会话。
+const pickIdx = process.argv.indexOf('--pick')
+const pickText = pickIdx >= 0 ? process.argv[pickIdx + 1] : null
 if (process.argv.includes('--session')) {
-  const opened = await evaluate(`(() => { const b = document.querySelector('aside button.sess'); if (b === null) return 'none'; b.click(); return 'clicked' })()`)
+  const pick = JSON.stringify(pickText)
+  const opened = await evaluate(`(() => {
+    const wanted = ${pick}
+    const rows = [...document.querySelectorAll('aside button.sess')]
+    const hit = wanted === null ? rows[0] : rows.find((b) => (b.textContent ?? '').includes(wanted))
+    if (hit === undefined) return 'none'
+    hit.click()
+    return 'clicked'
+  })()`)
   console.log('session:', opened)
   await new Promise((resolve) => setTimeout(resolve, 4000))
   // 展开每个工具行与思考块：ioCard/thinkBody 只在展开态有尺寸，不展开就没度量

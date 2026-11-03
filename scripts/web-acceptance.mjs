@@ -56,6 +56,25 @@ const { LlmClient } = await import(pathToFileURL(join(REPO, 'packages/core/src/l
  * （验收「提问条真的看得见、点得动」）；工具结果回来后回一句正文，让回合正常收尾。
  * 其余请求一律回「好」（既有判据不动）。
  */
+/**
+ * 假 LLM 的默认回复：带齐 markdown 排印组的判据样本（标题 / 段落 / 粗体 / 列表 / 行内码 / 表格），
+ * 让验收闸能在真浏览器里量到 `dsh-ui/styles/markdown.css` 的计算值（对齐 dsh 真机）。
+ */
+const RICH_MARKDOWN = [
+  '开场白。',
+  '',
+  '## 验收小节',
+  '',
+  '第一段，含行内 `code` 与 **粗体**。',
+  '',
+  '- 条目一',
+  '- 条目二',
+  '',
+  '| 列 A | 列 B |',
+  '| --- | --- |',
+  '| 1 | 2 |',
+].join('\n')
+
 function fakeLlm() {
   let 已提问 = false
   return new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, async (_input, init) => {
@@ -94,7 +113,7 @@ function fakeLlm() {
             },
           ],
         }
-      : { role: 'assistant', content: 已提问 ? '已收到选择' : '好' }
+      : { role: 'assistant', content: 已提问 ? '已收到选择' : RICH_MARKDOWN }
     return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 触发提问 ? 'tool_calls' : 'stop', message }] }), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
@@ -408,6 +427,32 @@ try {
 
 
   // 打开一个真会话：点侧栏第一条 → 等事件流渲染 → 断言消息/工具卡出现
+  // ── 确定性会话底料（第十五批）──────────────────────────────────────────────
+  // 会话列表按最近排序；工作树里的历史会话长短不可控（曾出现「首条会话只有 1 条消息 ⇒
+  // 滚动器不可滚」让三段结构判据误红）。这里先新建会话、真发三条消息（假 LLM 回 RICH_MARKDOWN）：
+  // 前两轮因此**已封口**（有「已完成，用时」行），总高超过一屏（滚动器真可滚），后续判据都落在这份
+  // 可预期内容上。
+  await evaluate(chromeSession, `(async () => {
+    document.querySelector('#new-session')?.click()
+    await new Promise((r) => setTimeout(r, 500))
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+    for (let n = 1; n <= 3; n++) {
+      const i = document.querySelector('#prompt')
+      setter.call(i, '第 ' + n + ' 条：请给一段带标题、列表与表格的 markdown')
+      i.dispatchEvent(new Event('input', { bubbles: true }))
+      await new Promise((r) => setTimeout(r, 150))
+      document.querySelector('#send')?.click()
+      const until = Date.now() + 20000
+      while (Date.now() < until) {
+        const rich = [...document.querySelectorAll('.md')].filter((e) => e.querySelector('h2') !== null && e.querySelector('table') !== null)
+        if (rich.length >= n) break
+        await new Promise((r) => setTimeout(r, 100))
+      }
+    }
+    return true
+  })()`)
+  await new Promise((resolve) => setTimeout(resolve, 600))
+
   const clicked = await evaluate(
     chromeSession,
     `(() => { const b = document.querySelector('.sessrow'); if (b === null) return null; b.click(); return b.textContent; })()`,
@@ -552,6 +597,56 @@ try {
     会话流.tail !== null && 会话流.tail.w === 845 &&
     会话流.tailRoot !== null && 会话流.tailActions !== null
   check('会话流内部（用户动作行 / 已完成用时行 / 回合尾）', 会话流OK, JSON.stringify(会话流))
+
+  // markdown 排印组（第十五批）：量 vendored 排印表的真计算值——根字 14/24 + overflow-wrap:anywhere、
+  // h2 19/700/28 + 32/16 边距、strong 600、li 间距 6、行内码 inline-flex pill（0.875em=12.25px、19 行高、
+  // 0 5 内边距、8 圆角、0.5px 描边）、表格 wrapper（<4 列 dsh-md-tableFill、overflow-x:auto、max-width:100%）
+  // + th/td 的 10px 16px 内边距 / 13-22 字号行高 / th 500 权重 / l3-l2 底边（与 dsh 真机同值）。
+  const 排印 = JSON.parse(String(await evaluate(chromeSession, `(() => {
+    const css = (e, props) => { if (e === null) return null; const s = getComputedStyle(e); const out = {}; for (const p of props) out[p] = s[p]; return out }
+    const all = [...document.querySelectorAll('.md')]
+    const md = all.find((e) => e.querySelector('table') !== null) ?? all[0] ?? null
+    if (md === null) return JSON.stringify({ error: 'no .md' })
+    const h2 = md.querySelector('h2')
+    const p1 = md.querySelector('p')
+    const strong = md.querySelector('strong')
+    const ul = md.querySelector('ul')
+    const li2 = md.querySelector('li:nth-child(2)')
+    const code = md.querySelector(':not(pre) > code')
+    const wrap = md.querySelector('.dsh-md-tableScroll')
+    const th = wrap === null ? null : wrap.querySelector('th')
+    const td = wrap === null ? null : wrap.querySelector('td')
+    return JSON.stringify({
+      root: css(md, ['fontSize', 'lineHeight', 'overflowWrap']),
+      h2: css(h2, ['fontSize', 'fontWeight', 'lineHeight', 'marginTop', 'marginBottom']),
+      p: css(p1, ['fontSize', 'lineHeight', 'marginTop']),
+      strong: css(strong, ['fontWeight']),
+      ul: css(ul, ['marginTop', 'marginBottom', 'paddingLeft']),
+      li2: css(li2, ['marginTop']),
+      code: css(code, ['display', 'fontSize', 'lineHeight', 'padding', 'borderRadius', 'borderTopWidth', 'borderTopStyle']),
+      wrapClass: wrap === null ? null : wrap.className,
+      wrap: css(wrap, ['overflowX', 'maxWidth']),
+      th: css(th, ['padding', 'borderBottom', 'fontSize', 'lineHeight', 'fontWeight']),
+      td: css(td, ['padding', 'borderBottom', 'fontSize', 'lineHeight']),
+      diag: { mdCount: all.length, hasH2: h2 !== null, hasTable: wrap !== null, richTextPresent: document.body.textContent.includes('验收小节') },
+    })
+  })()`)))
+  const 排印OK =
+    排印.root !== null && 排印.root.fontSize === '14px' && 排印.root.lineHeight === '24px' && 排印.root.overflowWrap === 'anywhere' &&
+    排印.h2 !== null && 排印.h2.fontSize === '19px' && 排印.h2.fontWeight === '700' && 排印.h2.lineHeight === '28px' &&
+    排印.h2.marginTop === '32px' && 排印.h2.marginBottom === '16px' &&
+    排印.p !== null && 排印.p.fontSize === '14px' && 排印.p.lineHeight === '24px' &&
+    排印.strong !== null && 排印.strong.fontWeight === '600' &&
+    排印.li2 !== null && 排印.li2.marginTop === '6px' &&
+    排印.ul !== null && 排印.ul.paddingLeft === '18px' && 排印.ul.marginTop === '16px' &&
+    排印.code !== null && 排印.code.display === 'inline-flex' && 排印.code.fontSize === '12.25px' &&
+    排印.code.lineHeight === '19px' && 排印.code.padding === '0px 5px' && 排印.code.borderRadius === '8px' &&
+    排印.wrapClass !== null && 排印.wrapClass.includes('dsh-md-tableFill') &&
+    排印.wrap !== null && 排印.wrap.overflowX === 'auto' && 排印.wrap.maxWidth === '100%' &&
+    排印.th !== null && 排印.th.padding === '10px 16px 10px 0px' && 排印.th.fontSize === '13px' &&
+    排印.th.lineHeight === '22px' && 排印.th.fontWeight === '500' && 排印.th.borderBottom.includes('solid') &&
+    排印.td !== null && 排印.td.padding === '10px 16px 10px 0px' && 排印.td.fontSize === '13px' && 排印.td.lineHeight === '22px'
+  check('markdown 排印（标题/段落/粗体/列表/行内码/表格 dsh 同值）', 排印OK, JSON.stringify(排印))
 
   // 权限档芯片 / 侧栏任务段：P1-C 的两处接线（有档位才画芯片，空任务则不画 #tasks）
   const p1Chrome = await evaluate(chromeSession, `(() => {

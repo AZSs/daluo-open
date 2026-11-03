@@ -809,6 +809,53 @@ inline code pill/链接色与 dsh 不同；④输入区没有 goal-bar（“已�
 5. **输入区组**：composer card 结构（两行：input scroll + row）、composerDock chips、send/attach、footer 状态栏、goal-bar。
 6. **左栏组**：logoRow/newSession/panelList/regionArea/settingsArea 行（与 dsh 同结构，工作区/会话行按现有数据）。
 7. **右栏/设置/菜单余项**、**轨迹页**（工具栏 + 时间线 + 表格 + 详情面板）。
+#### 25-sedecies. 第十五批：markdown 排印组整组换成 dsh 排印表（2026-11-03）
+
+按 25-terdecies 的 7 批计划执行**第 3 批**。依据 = dsh 源码 `ui-primitives/src/markdown/MarkdownText.module.css`
+（逐字搬运）+ dsh 主题 token 表 `ui-theme/src/styles/gradient-shadow-text.css`（`--dsw-font-markdown-*`，
+本仓 token 层早已按同一套建好）+ **dsh 真机计算值**（5100 端口会话 `Numeric input 111` 里的表格）。
+
+**改前**：`page.css` 里手抄了一份 `.md` 排印（标题/段落/列表/引用/链接/行内码/表格），与本仓 token 表并存——
+「数值大致对」但不保证与声明逐条一致，且表格是 `display:block` 的旧写法。**改后**：
+
+- `dsh-ui/styles/markdown.css`：**逐字搬运** `MarkdownText.module.css`（`vendor-css.mjs` 机械转换）。根类沿用
+  本仓既有的 `.md`（m 组件根 + 测试按 `class="md"` 认），其余辅助类加 `dsh-md-` 前缀；同时补两条机械映射：
+  `:global(X)` → `X`（CSS Modules 语法在普通 CSS 里非法，整条规则会被浏览器丢掉）、`--ds-font-family-code` /
+  `--ds-transition-duration` → 本仓 `--daluo-*` 同名 token。
+- `components/Markdown.tsx`：表格改成 dsh `renderTable` 的 wrapper 结构——≥4 列 `dsh-md-tableScroll md-table-wide`
+  （自然宽 + 悬停才出横向滚动条 + tabindex=0 键盘可达），<4 列加 `dsh-md-tableFill`（填满列宽换行）；单元格对齐
+  从 `al-c/al-r` 类改成 dsh 的内联 `textAlign`。
+- `page.css`：手抄的 `.md` 排印规则**整组删除**（留注释指向 vendored 表）；代码块一族（`.md .codeblock`）不动，
+  属第 4 批。
+
+**对账表**（1600×1000 亮档；dsh = 真机 `--eval`，daluo = `spec.mjs --session --eval` + 验收闸真浏览器）：
+
+| 项 | dsh 真机 | daluo 改后 |
+|---|---|---|
+| markdown 根 | 14px/24px、overflow-wrap:anywhere、min-width 0 | 同值 |
+| h2 | token `700 19px/28px`、margin 32 0 16 | 19/700/28、margin 32/16 |
+| p / li | 14/24、li 之间 6、ul 左 18 | 同值（首/末子元素 margin 0 的 `!important` 规则同样生效） |
+| strong | 600 | 600 |
+| 行内码 | inline-flex、0.875em=12.25px、19 行高、padding 0 5、radius 8、0.5px l1 描边 | 同值（含 computed 取整 1px） |
+| 表格 wrapper | `_tableScroll`：max-width 100%、overflow-x auto；窄表 `_tableFill` | `dsh-md-tableScroll` + `dsh-md-tableFill`，同值 |
+| th | padding 10 16（首列左 0）、13/22、weight 500、底 0.5px l3 | 10px 16px 10px 0px / 13 / 22 / 500 / rgba(0,0,0,.12) |
+| td | padding 10 16（首列左 0）、13/22、底 0.5px l2 | 同值（rgba(0,0,0,.1)） |
+
+**与 dsh 的差异（本批明确不装）**：dsh 排印表里 `fileMention` / `fileLink` 图标、图片、KaTeX 数学、citation
+这些**依赖 dsh 渲染管线与数据**的钩子没有对应 DOM（大罗 markdown 子集不产出），CSS 随表搬来但不触发——不伪造
+引用/文件芯片；KaTeX 数学与图片预览按既有 TODO 边界（`图片预览` 未做）。代码块皮肤留第 4 批。
+
+**回归闸**：`scripts/web-acceptance.mjs` 新增「markdown 排印（标题/段落/粗体/列表/行内码/表格 dsh 同值）」判据：
+先在**新建会话里真发 3 条消息**（假 LLM 默认回 RICH_MARKDOWN，前两轮因此封口、总高过一屏 ⇒ 顺带修掉「首条会话
+太短导致三段结构误红」的既有不稳定），再用计算样式量根/h2/p/strong/li/ul/行内码/表格 wrapper/th/td。
+**违规样本 → 变红**：临时注释掉 `Markdown.tsx` 里的 `import '../dsh-ui/styles/markdown.css'` → `verify:web`
+exit **1**、唯一红行就是这条（`/tmp/verify-b15-red.log`）；恢复后 exit **0**、33 条全绿（`/tmp/verify-b15g.log`）。
+
+**证据**：`shots/daluo-{light,dark}-session.png`（改后真会话，含 h2/列表/行内码/表格）、
+`shots/dsh-real/chat-markdown.png`（dsh 真机同会话参照）、`/tmp/daluo-b15/daluo-spec-light.json`（1211 元素全量
+计算值）、`/tmp/verify-b15g.log`（33/33）。**下一批**：工具卡组（ToolRow / 工具组折叠 / 问题卡 / 命令卡），
+即计划第 4 批。
+
 #### 25-quindecies. 第十四批：会话流内部三段（user row / 已完成用时行 / turn-tail，2026-11-03）
 
 按 25-terdecies 的 7 批计划执行**第 2 批**。依据 = dsh 真机会话（5100 端口 `dsh-chat.mjs` 量出的

@@ -11,6 +11,8 @@ import { Fragment, createElement, type ReactNode } from 'react'
 
 import { highlight } from '../core/hl.ts'
 import { mdInline, mdParse } from '../core/md.ts'
+// dsh 的 markdown 排印表（逐字搬运，见 dsh-ui/README 与 vendor-css.mjs）：根类沿用 `.md`。
+import '../dsh-ui/styles/markdown.css'
 
 interface Seg {
   t: string
@@ -33,6 +35,10 @@ interface Block {
 interface Token {
   t: string
   v: string
+}
+
+function cellAlign(align: string | null | undefined): { textAlign: 'left' | 'center' | 'right' } | undefined {
+  return align === 'center' || align === 'right' || align === 'left' ? { textAlign: align } : undefined
 }
 
 function inlineNodes(segs: readonly Seg[] | undefined): ReactNode[] {
@@ -59,9 +65,6 @@ function inlineNodes(segs: readonly Seg[] | undefined): ReactNode[] {
   })
 }
 
-function alignClass(align: string | null | undefined): string | undefined {
-  return align === 'right' || align === 'center' ? `align-${align}` : undefined
-}
 
 function CodeBlock({ text, lang }: { text: string; lang?: string }): ReactNode {
   const lines = highlight(text, lang ?? '') as Token[][] | null
@@ -99,30 +102,40 @@ function blockNode(block: Block, index: number): ReactNode {
     case 'hr':
       return <hr key={index} />
     case 'table': {
+      // dsh render.tsx `renderTable`：wrapper 决定「填满列 vs 保持原宽」；≥4 列算对比矩阵，
+      // 保持自然宽 + `md-table-wide` hook（悬停才出横向滚动条），否则填满列宽换行。
       const align = block.align ?? []
+      const columns = block.head?.length ?? 0
+      const wide = columns >= 4
       return (
-        <table key={index} className="mtable">
-          <thead>
-            <tr>
-              {(block.head ?? []).map((cell, cellIndex) => (
-                <th key={cellIndex} className={alignClass(align[cellIndex])}>
-                  {inlineNodes(cell)}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {(block.rows ?? []).map((row, rowIndex) => (
-              <tr key={rowIndex}>
-                {row.map((cell, cellIndex) => (
-                  <td key={cellIndex} className={alignClass(align[cellIndex])}>
+        <div
+          key={index}
+          className={wide ? 'dsh-md-tableScroll md-table-wide' : 'dsh-md-tableScroll dsh-md-tableFill'}
+          tabIndex={wide ? 0 : undefined}
+        >
+          <table className="mtable">
+            <thead>
+              <tr>
+                {(block.head ?? []).map((cell, cellIndex) => (
+                  <th key={cellIndex} style={cellAlign(align[cellIndex])}>
                     {inlineNodes(cell)}
-                  </td>
+                  </th>
                 ))}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {(block.rows ?? []).map((row, rowIndex) => (
+                <tr key={rowIndex}>
+                  {row.map((cell, cellIndex) => (
+                    <td key={cellIndex} style={cellAlign(align[cellIndex])}>
+                      {inlineNodes(cell)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )
     }
     case 'h': {

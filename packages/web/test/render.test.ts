@@ -50,11 +50,23 @@ describe('Markdown 渲染：与 core 分词同一份（真输出）', () => {
     expect(plain).not.toContain('hl-kw')
   })
 
-  it('表格：表头/表体/对齐类都在', () => {
+  it('表格：dsh 的 wrapper（<4 列填满列宽）+ 表头/表体/对齐内联样式都在', () => {
     const html = render(createElement(Markdown, { text: '| a | b |\n| --- | ---: |\n| 1 | 2 |' }))
+    expect(html).toContain('class="dsh-md-tableScroll dsh-md-tableFill"')
     expect(html).toContain('<table class="mtable">')
     expect(html).toContain('<th>a</th>')
-    expect(html).toContain('align-right')
+    expect(html).toContain('text-align:right')
+    // ≥4 列的对比矩阵保持自然宽（悬停才出横向滚动条），带稳定 hook 且可键盘聚焦
+    const wide = render(createElement(Markdown, { text: '| a | b | c | d |\n| --- | --- | --- | --- |\n| 1 | 2 | 3 | 4 |' }))
+    expect(wide).toContain('class="dsh-md-tableScroll md-table-wide"')
+    expect(wide).toContain('tabindex="0"')
+  })
+
+  it('markdown 排印：根类仍是 .md，strong/行内码走 dsh 声明（vendored markdown.css）', () => {
+    const html = render(createElement(Markdown, { text: '**粗** 和 `code`' }))
+    expect(html).toContain('<div class="md">')
+    expect(html).toContain('<strong>粗</strong>')
+    expect(html).toContain('<code>code</code>')
   })
 })
 
