@@ -1094,13 +1094,14 @@
       core 新增呈现投影 `buildThread`（user/assistant 回合、思考、工具调用 `running/done/error`，元数据复用 fold）+
       `GET /thread` 端点（404 不伪装空会话、路径门与 `/page` 同源）；Web 删掉静态样例会话流，接 `/thread` + `/events`：
       载入骨架、历史分页（默认 12 回合并按 12 递增、折叠条数如实）、`assistant/delta` 即时文本 + 落地清空、
-      断线横幅 + 立即重连、读取失败页（原因 + 重试 + 返回列表）、上下文注入折叠、工具行 + 受限终端卡、
+      断线横幅 + 立即重连、读取失败页（原因 + 重试 + 返回列表）、工具行 + 受限终端卡、
       输入卡接 `POST /chat`（含空会话页新建会话）与 `/interrupt`。
       验证：`npm run typecheck` 0；`vite build`；无 token serve + CDP 真机（默认会话 3 回合/1 工具行；37 回合会话
       「载入更早的 25 条」→ 点后 13 隐藏；`?session=nope.jsonl` 错误页；**SSE 外部追加日志 1.5s 内回合 6→7**）；
       `thread.test.ts` core 5 + server 3 单测；`npm run check` 全绿。
       边界：历史分页是页面切片（`/page` seq 游标留给大日志懒载）；delta 文本流未接真 LLM 冒烟；后台任务 registry 未接；
-      审批条仍为 `?approval=1` 评审入口。
+      审批条仍为 `?approval=1` 评审入口（模块 6 已换成真 ask）。
+      更正（2026-11-03 用户定稿）：`context/injected` 在会话流里**不展示**（投影仍带，UI 过滤；原「折叠成 details」已撤）。
     - [x] **模块 6：审批与提问（ask channel）接真数据** —— **已落（同一 commit）**：
       `buildThread` 带出 `asks.pending`（字段原样，不从输入反推）；审批卡贴输入卡（风险档徽标 / 目标 / 来源 /
       `permissionOptions` 照渲染 / 改后批准 JSON 编辑 / 危险档红底 + 后果提示）；提问卡内联消息流（单选即答、

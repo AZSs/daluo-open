@@ -147,7 +147,9 @@ export function Thread({ view, loading, error, liveText, visible, onLoadEarlier,
   }
 
   if (view === null) return null
-  const turns = view.turns
+  // 上下文注入块**不展示**（用户 2026-11-03 定稿）：它在会话流里只是噪音；
+  // 原始注入内容仍可由日志/轨迹追溯，投影里也不丢（`source==='context'` 的回合仍保留在 `/thread`）。
+  const turns = view.turns.filter((turn) => turn.source !== 'context')
   const hidden = Math.max(0, turns.length - visible)
   const shown = hidden === 0 ? turns : turns.slice(hidden)
   const done = view.todos.filter((todo) => todo.status === 'completed').length
@@ -204,15 +206,6 @@ export function Thread({ view, loading, error, liveText, visible, onLoadEarlier,
 
       {shown.map((turn, index) => {
         if (turn.role === 'user') {
-          if (turn.source === 'context') {
-            const chars = turn.text.length
-            return (
-              <details className="context-block" key={`${String(turn.seq)}-${String(index)}`}>
-                <summary>上下文注入 · {chars} 字（模型可见块，默认折叠）</summary>
-                <pre>{turn.text}</pre>
-              </details>
-            )
-          }
           return (
             <div className="turn user-turn" key={`${String(turn.seq)}-${String(index)}`}>
               <div>
