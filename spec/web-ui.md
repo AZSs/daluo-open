@@ -3345,7 +3345,7 @@ codegen（Hono + OpenAPI + 生成客户端）解决；本仓取**便宜形态**�
 列表来自真实接口、搜索 4 命中且高亮、`navigator.clipboard.readText()` 读回 `http://…/?session=<name>`、
 重命名落盘（标题变「侧栏真实重命名」）、删除后文件数 3 → 2；截图见 `.scratch/web-prototype/impl-sidebar-*.png`；
 `packages/web/test/time.test.ts` 6 个单测。
-**边界**：会话内容渲染/切换仍是静态会话流（事件流模块接入后才按 `?session=` 载入真实 thread）；行操作只覆盖活动工作区。
+**边界**：行操作只覆盖活动工作区（跨目录同名行无 `⋯`）。
 
 **模块 4（本次）：右栏 dock 接真数据 + 收起 rail**（用户「继续」= 按原型落地，三个待定项按实现取值）：
 
@@ -3368,3 +3368,32 @@ codegen（Hono + OpenAPI + 生成客户端）解决；本仓取**便宜形态**�
 `packages/web/test/term.test.ts` 3 个单测；`npm run check` 全绿。
 **边界**：文件选中**不做内容预览**（原型未定义，留给文件预览模块）；终端是行输入不是全屏交互（无 xterm/按键转发）；
 页脚「事件流已连接」类状态仍由事件流模块接管。
+
+
+**模块 5（本次）：会话事件流接真数据**（用户「继续」= 按原型落地：「载入骨架 / 历史分页 / 流式 / 断线 / 后台任务 / 读取失败」六态取实现默认值）：
+
+| 面 | 落地 |
+|---|---|
+| 数据 | `GET /thread?session=` 返回**呈现投影**（core `buildThread`：回合 = user / assistant，助手含文本、思考、工具调用及其 `running/done/error` 状态；另带 goal / todos / planMode / inbox / sessionId / model / total）。投影是纯函数，**页面不重算 fold**；未知会话 404、非 `.jsonl`/越界 400（与 `/page` 同源路径门） |
+| 真实会话 | `?session=` 深链 / 侧栏切换都载入该日志的 thread；**不再用静态样例冒充会话**（模块 1-2 的样例会话流删除）；无深链时默认打开活动工作区第一条会话 |
+| 载入态 | 首载画骨架（`.thread-skeleton`，不先闪「空会话」）；成功后一次性替换 |
+| 历史分页 | 默认露最近 12 个回合；顶部「载入更早的 N 条」每次多露 12 条，并如实写「更早的记录已折叠（N 条）」——**整份投影一次取回、页面切片**（见边界） |
+| 实时跟随 | `EventSource('/events?session=')`：收到任一事件就重拉 `/thread`（150ms 合并）；`assistant/delta` 的文本增量即时追加到「流式中」段（带闪烁光标），`message/assistant` 一到就清空、以投影为准——页面不产生第二份真相 |
+| 断线 | `EventSource.onerror` ⇒ 顶部横幅「与事件流的连接断开，自动重连中…」+「立即重连」；**已载入内容留着**，不整页清空 |
+| 读取失败 | `/thread` 失败（404/网络）⇒ 错误页：原因 + 「重试」+「返回列表」；**不写「还没有消息」把错误伪装成空态** |
+| 真实空会话 | 真没有消息时显示「这个会话还没有消息——在下面输入一句话开始」 |
+| 上下文注入 | `context/injected` 不渲染成用户气泡：折叠为「上下文注入 · N 字（模型可见块，默认折叠）」 |
+| 发送 | 输入卡接 `POST /chat {prompt, logFile, sessionId}`；发送中显示「运行中 · Ns」；`POST /interrupt {session}` 走停止键；空会话页发送 = 新建会话（响应 `logFile` 即新会话名，自动跳过去） |
+| 工具呈现 | 工具行（图标/中文名/目标/状态）+ bash 类结果渲染成受限终端卡（输出 ≤1200 字、卡内滚动 ≤260px，截断如实标注）；长目标省略号，状态字不换行 |
+| 后台任务/队列 | 队列（`inbox.pending`）显示为 thread 尾部状态行 chip；**进程内后台任务表**（`/running` 之外的后台任务 registry）原型里的「2 个后台任务」**本模块未接**（见边界） |
+
+**验证**：`npm run typecheck` 0 错误；`vite build` 通过；无 token `daluo serve` 真机（CDP）——
+默认打开真实会话（3 回合、1 个用户气泡、1 个工具行）；长会话 `s-1792977981958.jsonl`（37 回合 / 30 次工具调用）
+显示「载入更早的 25 条」，点击后隐藏 13 条、展示 12 回合；工具行 `✓ 运行 <cmd> 完成` + 终端卡限高 260px；
+上下文块折叠；`?session=nope.jsonl` 显示「会话读取失败 + 原因 + 返回列表/重试」；
+**SSE 真验**：临时复制日志、外部追加一条 `message/user`，1.5s 内页面回合数 6 → 7 且出现新用户气泡（随后删除临时文件）；
+`packages/core/test/session/thread.test.ts` 5 个单测、`packages/server/test/thread.test.ts` 3 个单测；`npm run check` 全绿。
+**边界**：①历史分页是**页面切片**（`/thread` 一次给整份投影；`/page` 的 seq 游标留给后续「大日志懒载」）；
+②流式只在页面消费 `assistant/delta` 文本，**未接 LLM 真跑**（本仓 serve 未配模型时不会产生 delta 帧）；
+③后台任务 registry 的计数/取消未接（原型 05 只落了队列 chip）；
+④审批条仍是 `?approval=1` 的评审入口，真 ask 事件驱动留到审批模块。

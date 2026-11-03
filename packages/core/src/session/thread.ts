@@ -1,0 +1,143 @@
+/**
+ * 会话 thread 投影（模块 5：Web 会话页要「真数据」）——spec/web-ui.md 模块 5。
+ *
+ * 与 `foldSession` 的分工：fold 给的是**模型侧**的当前态（消息窗口、待确认、队列…），
+ * 这里给的是**呈现侧**的回合视图（谁说了什么、哪次工具调用还没结果）。
+ * 两者都从同一份事件重放、都是纯函数——**呈现不重算 fold，fold 不掺呈现**。
+ *
+ * 为什么不做流式增量：`assistant/delta` 在 fold 里被忽略（它是渲染侧消费的），
+ * thread 视图也就不假装自己拼 delta——页面侧的「流式中」由它自己消费 delta 帧，落地后以本投影为准。
+ */
+import type { ContentPart, Goal, SessionEvent, Todo } from './event/schema.ts'
+import { isReasoningPart, isTextPart, isToolCallPart } from './event/schema.ts'
+import { foldSession } from './fold.ts'
+
+/** 一次工具调用在 thread 里的样子（`running` = 还没有 `tool/result`）。 */
+export interface ThreadToolCall {
+  readonly toolCallId: string
+  readonly toolName: string
+  readonly input: unknown
+  readonly output?: unknown
+  readonly state: 'running' | 'done' | 'error'
+}
+
+/** 一个回合：用户的发言，或助手的一次产出（文本/思考/工具调用）。 */
+export interface ThreadTurn {
+  readonly seq: number
+  readonly role: 'user' | 'assistant'
+  readonly ts?: string
+  /** 用户文本，或助手文本块拼接。 */
+  readonly text: string
+  /** 助手的思考块（折叠面板内容）；用户回合恒为空串。 */
+  readonly reasoning: string
+  readonly toolCalls: readonly ThreadToolCall[]
+  /** `context` = 不是用户说的话，而是动态上下文注入（模���可见块），呈现时不做成用户气泡。 */
+  readonly source?: 'context'
+}
+
+export interface ThreadInboxItem {
+  readonly id: string
+  readonly content: string
+  readonly placement: 'queued' | 'steering'
+}
+
+/** 一页会话的呈现数据（整份日志的投影；分页由页面侧按回合切片，见 spec 的边界）。 */
+export interface ThreadView {
+  readonly turns: readonly ThreadTurn[]
+  readonly goal?: Goal
+  readonly planMode: boolean
+  readonly todos: readonly Todo[]
+  readonly inbox: { readonly pending: readonly ThreadInboxItem[] }
+  readonly sessionId?: string
+  readonly title?: string
+  readonly model?: string
+  readonly total: number
+}
+
+/** 可变的中间态（对外只读，内部装配需要就地补 tool/result）。 */
+interface DraftTurn {
+  seq: number
+  role: 'user' | 'assistant'
+  ts?: string
+  text: string
+  reasoning: string
+  toolCalls: ThreadToolCall[]
+  source?: 'context'
+}
+
+const 错误输出 = (output: unknown): boolean => {
+  if (typeof output !== 'object' || output === null) return false
+  const record = output as Record<string, unknown>
+  return typeof record.error === 'string' || record.ok === false
+}
+
+/** 从事件日志投影出 thread（同输入恒等；不读盘、不碰运行态）。 */
+export function buildThread(events: readonly SessionEvent[]): ThreadView {
+  const turns: DraftTurn[] = []
+  const calls = new Map<string, { turn: DraftTurn; index: number }>()
+  const folded = foldSession(events)
+
+  for (const event of events) {
+    if (event.type === 'message/user') {
+      turns.push({
+        seq: event.seq,
+        role: 'user',
+        ...(typeof event.ts === 'string' && event.ts !== '' ? { ts: event.ts } : {}),
+        text: String((event as unknown as { content?: unknown }).content ?? ''),
+        reasoning: '',
+        toolCalls: [],
+      })
+      continue
+    }
+    if (event.type === 'context/injected') {
+      turns.push({
+        seq: event.seq,
+        role: 'user',
+        text: String((event as unknown as { content?: unknown }).content ?? ''),
+        reasoning: '',
+        toolCalls: [],
+        source: 'context',
+      })
+      continue
+    }
+    if (event.type === 'message/assistant') {
+      const parts = ((event as unknown as { content?: ContentPart[] }).content ?? []) as ContentPart[]
+      const turn: DraftTurn = {
+        seq: event.seq,
+        role: 'assistant',
+        ...(typeof event.ts === 'string' && event.ts !== '' ? { ts: event.ts } : {}),
+        text: parts.filter(isTextPart).map((part) => part.text).join(''),
+        reasoning: parts.filter(isReasoningPart).map((part) => part.text).join(''),
+        toolCalls: [],
+      }
+      for (const part of parts.filter(isToolCallPart)) {
+        calls.set(part.toolCallId, { turn, index: turn.toolCalls.length })
+        turn.toolCalls.push({ toolCallId: part.toolCallId, toolName: part.toolName, input: part.input, state: 'running' })
+      }
+      turns.push(turn)
+      continue
+    }
+    if (event.type === 'tool/result') {
+      const call = calls.get(event.toolCallId)
+      if (call === undefined) continue
+      call.turn.toolCalls[call.index] = {
+        ...call.turn.toolCalls[call.index]!,
+        output: event.output,
+        state: 错误输出(event.output) ? 'error' : 'done',
+      }
+    }
+  }
+
+  const last = events[events.length - 1]
+  return {
+    turns,
+    ...(folded.goal === undefined ? {} : { goal: folded.goal }),
+    planMode: folded.planMode,
+    todos: folded.todos,
+    inbox: { pending: folded.inbox.pending.map((item) => ({ id: item.id, content: item.content, placement: item.placement })) },
+    ...(folded.sessionId === undefined ? {} : { sessionId: folded.sessionId }),
+    ...(folded.title === undefined ? {} : { title: folded.title }),
+    ...(folded.model === undefined ? {} : { model: folded.model }),
+    total: last === undefined ? 0 : last.seq,
+  }
+}

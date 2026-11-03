@@ -152,3 +152,80 @@ export function readTerminal(id: string, count = 400): Promise<TerminalRead> {
 export function closeTerminal(id: string): Promise<unknown> {
   return 请求('/terminal/close', JSON_POST({ id }))
 }
+
+// ── 会话页 thread（模块 5：呈现投影 `/thread` + 实时跟随 `/events`） ──
+
+export interface ThreadToolCallData {
+  readonly toolCallId: string
+  readonly toolName: string
+  readonly input: unknown
+  readonly output?: unknown
+  readonly state: 'running' | 'done' | 'error'
+}
+
+export interface ThreadTurnData {
+  readonly seq: number
+  readonly role: 'user' | 'assistant'
+  readonly ts?: string
+  readonly text: string
+  readonly reasoning: string
+  readonly toolCalls: readonly ThreadToolCallData[]
+  readonly source?: 'context'
+}
+
+export interface ThreadGoalData {
+  readonly goalId: string
+  readonly objective: string
+  readonly status: 'active' | 'completed' | 'blocked'
+  readonly criteria?: string
+}
+
+export interface ThreadTodoData {
+  readonly id: string
+  readonly content: string
+  readonly status: 'pending' | 'in_progress' | 'completed'
+}
+
+export interface ThreadInboxData {
+  readonly id: string
+  readonly content: string
+  readonly placement: 'queued' | 'steering'
+}
+
+export interface ThreadData {
+  readonly session: string
+  readonly turns: readonly ThreadTurnData[]
+  readonly goal?: ThreadGoalData
+  readonly planMode: boolean
+  readonly todos: readonly ThreadTodoData[]
+  readonly inbox: { readonly pending: readonly ThreadInboxData[] }
+  readonly sessionId?: string
+  readonly title?: string
+  readonly model?: string
+  readonly total: number
+}
+
+/** 会话页一份完整投影（`GET /thread`）。404 = 日志不存在（服务端不伪装成空会话）。 */
+export function fetchThread(session: string): Promise<ThreadData> {
+  return 请求<ThreadData>(`/thread?session=${encodeURIComponent(session)}`)
+}
+
+/** `POST /chat` 的响应：`logFile` 是会话文件名（新建会话时就靠它跳过去）。 */
+export interface ChatResult {
+  readonly logFile: string
+  readonly sessionId?: string
+}
+
+/** 发一条用户输入。`logFile` 缺省 = 新建会话（响应里的 `logFile` 即新会话名）。 */
+export function sendPrompt(prompt: string, logFile?: string, sessionId?: string): Promise<ChatResult> {
+  return 请求<ChatResult>('/chat', JSON_POST({
+    prompt,
+    ...(logFile === undefined || logFile === '' ? {} : { logFile }),
+    ...(sessionId === undefined ? {} : { sessionId }),
+  }))
+}
+
+/** 停掉该会话正在跑的回合（`POST /interrupt {session}`）。 */
+export function interruptSession(session: string): Promise<unknown> {
+  return 请求('/interrupt', JSON_POST({ session }))
+}

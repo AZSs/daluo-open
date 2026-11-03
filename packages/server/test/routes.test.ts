@@ -141,7 +141,7 @@ describe('端点表接线（迁移进度闸）', () => {
     // 与 `/interrupt` 分工：那条停整个回合）⇒ 69；**P6 删除旧页的 `GET /ui.js`** ⇒ 68。
     // 这个数只许**带着理由**改（加端点写明新增能力；删端点写明退役理由）：
     // 它防的是"漏迁一条 → 静默 404"，不是"不许动端点"。
-    expect(表项, '表项 68 条 = 迁移 60 + R10 的 3 条 + R25 的 /sessions/labels + S-02 的 /grants 两条 + G7-20 的 /tokens + G2-40 的 /watch + G2-44 的 /command/stop − P6 删除的 /ui.js').toBe(68)
+    expect(表项, '表项 69 条 = 迁移 60 + R10 的 3 条 + R25 的 /sessions/labels + S-02 的 /grants 两条 + G7-20 的 /tokens + G2-40 的 /watch + G2-44 的 /command/stop + 模块 5 的 /thread − P6 删除的 /ui.js').toBe(69)
     // 派发只有一条路：表命中就 run，表没命中就 404；**不再有"尚未迁移"那段链**
     expect(src, '派发按表走').toContain('const 命中 = endpointRoutes.match(method, url.pathname)')
     expect(src, '那段过渡链已删').not.toContain('其余端点**尚未迁移**')

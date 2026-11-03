@@ -1090,6 +1090,17 @@
       验证：`npm run typecheck` 0；`vite build`；无 token `daluo serve` + CDP 真机（文件筛选命中 App.tsx、
       diff 真内容、终端 `echo module4-ok` 回显、rail 4 按钮可展开）；`term.test.ts` 3 个单测；`npm run check` 全绿。
       边界：文件无内容预览；终端是行输入（无全屏 TUI/按键转发）；事件流状态待模块 5。
+    - [x] **模块 5：会话事件流接真数据（骨架 / 分页 / 流式 / 断线 / 读取失败）** —— **已落（同一 commit）**：
+      core 新增呈现投影 `buildThread`（user/assistant 回合、思考、工具调用 `running/done/error`，元数据复用 fold）+
+      `GET /thread` 端点（404 不伪装空会话、路径门与 `/page` 同源）；Web 删掉静态样例会话流，接 `/thread` + `/events`：
+      载入骨架、历史分页（默认 12 回合并按 12 递增、折叠条数如实）、`assistant/delta` 即时文本 + 落地清空、
+      断线横幅 + 立即重连、读取失败页（原因 + 重试 + 返回列表）、上下文注入折叠、工具行 + 受限终端卡、
+      输入卡接 `POST /chat`（含空会话页新建会话）与 `/interrupt`。
+      验证：`npm run typecheck` 0；`vite build`；无 token serve + CDP 真机（默认会话 3 回合/1 工具行；37 回合会话
+      「载入更早的 25 条」→ 点后 13 隐藏；`?session=nope.jsonl` 错误页；**SSE 外部追加日志 1.5s 内回合 6→7**）；
+      `thread.test.ts` core 5 + server 3 单测；`npm run check` 全绿。
+      边界：历史分页是页面切片（`/page` seq 游标留给大日志懒载）；delta 文本流未接真 LLM 冒烟；后台任务 registry 未接；
+      审批条仍为 `?approval=1` 评审入口。
     - [x] **本机 serve 免 token（2026-11-03，用户口径）** —— **已落（同一 commit）**：`daluo serve` 在
       「只绑 loopback + 未声明 `DALUO_SERVE_TOKEN` + 未声明对外公开源」时默认免 token，启动行直接给可打开
       URL；实现 = `startServeServer({ localOpen })` 注入 `via: 'local'` 验证器，`decideAuth` 对 local 跳过

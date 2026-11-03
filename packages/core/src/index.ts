@@ -50,6 +50,10 @@ export type { ShellDialect, ShellLaunch } from './terminal/rc.ts'
 export { emptySession, foldEvent, foldSession } from './session/fold.ts'
 export type { FoldedAssistantMessage, FoldedSession, FoldedTeam, FoldedUserMessage, SessionMessage, ToolCallState } from './session/fold.ts'
 
+// ── 会话呈现投影（thread：事件 → 回合视图，Web 会话页消费） ──
+export { buildThread } from './session/thread.ts'
+export type { ThreadInboxItem, ThreadToolCall, ThreadTurn, ThreadView } from './session/thread.ts'
+
 // ── 会话存储（append-only JSONL） ──
 // 写走 EventLog、读走 loadEvents；格式版本与 torn-tail 信息是消费者必须能看到的。
 // ── 宿主斜杠命令（spec/commands.md）──

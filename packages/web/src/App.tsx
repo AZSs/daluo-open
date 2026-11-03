@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 
-import { deleteSession, fetchSessions, renameSession, setSessionOrder, type SessionGroupInfo, type SessionRow } from './api.ts'
+import { deleteSession, fetchSessions, interruptSession, renameSession, sendPrompt, setSessionOrder, type SessionGroupInfo, type SessionRow } from './api.ts'
 import { ConversationView } from './components/ConversationView.tsx'
 import { Dock } from './components/Dock.tsx'
 import { EmptyView } from './components/EmptyView.tsx'
 import { Sidebar } from './components/Sidebar.tsx'
-import { defaultSessionTitle } from './data.ts'
+import { useThread } from './useThread.ts'
 
 type View = 'conv' | 'empty'
 type Theme = 'light' | 'dark'
@@ -15,17 +15,18 @@ const 初始主题: Theme = 查询.get('theme') === 'dark' ? 'dark' : 'light'
 const 初始视图: View = 查询.get('view') === 'empty' ? 'empty' : 'conv'
 const 初始会话 = 查询.get('session')
 
-/** 应用外壳：左栏（真实会话列表）+ 中列（会话页 / 新建会话）+ 右栏。 */
+/** 应用外壳：左栏（真实会话列表）+ 中列（真会话流 / 新建会话）+ 右栏。 */
 export function App() {
   const [theme, setTheme] = useState<Theme>(初始主题)
   const [view, setView] = useState<View>(初始视图)
   const [groups, setGroups] = useState<readonly SessionGroupInfo[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [activeName, setActiveName] = useState<string | null>(null)
-  const [title, setTitle] = useState(defaultSessionTitle)
-  const [extraUser, setExtraUser] = useState<readonly string[]>([])
+  const [activeName, setActiveName] = useState<string | null>(初始会话)
+  const [title, setTitle] = useState('新会话')
   const [dockOpen, setDockOpen] = useState(true)
+  const [sendError, setSendError] = useState<string | null>(null)
+  const thread = useThread(activeName)
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -44,10 +45,15 @@ export function App() {
           if (row !== undefined) {
             setActiveName(row.name)
             setTitle(row.title ?? row.name)
-            break
+            return
           }
         }
+        // 深链指向不存在的会话：交给 `/thread` 的 404 显示「会话读取失败」，不悄悄换成别的会话。
+        setActiveName(wanted)
+        setTitle(wanted)
+        return
       }
+      setTitle((current) => current)
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : String(error))
     } finally {
@@ -59,27 +65,62 @@ export function App() {
     void reload()
   }, [reload])
 
+  // 没有深链时默认打开第一个会话（活动工作区优先）——不再用静态样例冒充真会话。
+  useEffect(() => {
+    if (loading || view !== 'conv' || activeName !== null) return
+    if (new URLSearchParams(location.search).get('session') !== null) return
+    const group = groups.find((item) => item.active) ?? groups[0]
+    const row = group?.sessions[0]
+    if (row === undefined) return
+    setActiveName(row.name)
+    setTitle(row.title ?? row.name)
+    history.replaceState(null, '', `/?session=${encodeURIComponent(row.name)}`)
+  }, [loading, groups, view, activeName])
+
   const toggleTheme = (): void => {
     setTheme((current) => (current === 'dark' ? 'light' : 'dark'))
+  }
+
+  const openSession = (name: string, nextTitle?: string): void => {
+    setView('conv')
+    setActiveName(name)
+    setTitle(nextTitle ?? name)
+    history.replaceState(null, '', `/?session=${encodeURIComponent(name)}`)
   }
 
   const newChat = (): void => {
     setView('empty')
     setActiveName(null)
+    setTitle('新会话')
     history.replaceState(null, '', '/')
   }
 
   const select = (row: SessionRow): void => {
-    setView('conv')
-    setActiveName(row.name)
-    setTitle(row.title ?? row.name)
-    history.replaceState(null, '', `/?session=${encodeURIComponent(row.name)}`)
+    openSession(row.name, row.title ?? row.name)
   }
 
-  const sendFromEmpty = (text: string): void => {
-    setView('conv')
-    setTitle(text.length > 24 ? `${text.slice(0, 24)}…` : text)
-    setExtraUser((current) => [...current, text])
+  const send = async (text: string): Promise<void> => {
+    if (activeName === null) return
+    setSendError(null)
+    try {
+      await sendPrompt(text, activeName, thread.view?.sessionId)
+    } catch (error) {
+      setSendError(error instanceof Error ? error.message : String(error))
+    } finally {
+      await thread.reload()
+      await reload()
+    }
+  }
+
+  const sendFromEmpty = async (text: string): Promise<void> => {
+    setSendError(null)
+    try {
+      const result = await sendPrompt(text)
+      openSession(result.logFile, text.length > 24 ? `${text.slice(0, 24)}…` : text)
+      await reload()
+    } catch (error) {
+      setSendError(error instanceof Error ? error.message : String(error))
+    }
   }
 
   return (
@@ -98,11 +139,7 @@ export function App() {
         }}
         onDelete={async (row) => {
           await deleteSession(row.name)
-          if (activeName === row.name) {
-            setActiveName(null)
-            setView('empty')
-            history.replaceState(null, '', '/')
-          }
+          if (activeName === row.name) newChat()
           await reload()
         }}
         onPin={async (row) => {
@@ -116,17 +153,27 @@ export function App() {
       />
 
       <main className="main">
+        {sendError === null ? null : (
+          <div className="conn-banner" style={{ margin: '10px auto 0', maxWidth: '812px' }}>
+            <span className="warn">⚠</span>
+            <span>{sendError}</span>
+            <button className="btn" onClick={() => { setSendError(null) }}>知道了</button>
+          </div>
+        )}
         {view === 'conv' ? (
           <ConversationView
+            key={activeName ?? 'none'}
             title={title}
-            extraUser={extraUser}
+            thread={thread}
             onToggleTheme={toggleTheme}
-            onSend={(text) => {
-              setExtraUser((current) => [...current, text])
+            onSend={send}
+            onStop={() => {
+              if (activeName !== null) void interruptSession(activeName)
             }}
+            onBack={newChat}
           />
         ) : (
-          <EmptyView onToggleTheme={toggleTheme} onSend={sendFromEmpty} />
+          <EmptyView onToggleTheme={toggleTheme} onSend={(text) => { void sendFromEmpty(text) }} />
         )}
       </main>
 
