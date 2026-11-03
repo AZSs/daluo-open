@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
-import type { ThreadData, ThreadToolCallData, ThreadTurnData } from '../api.ts'
+import type { AnswerBody, AskData, ThreadData, ThreadToolCallData, ThreadTurnData } from '../api.ts'
+import { ExpiredAskCard, QuestionCard, type ExpiredAsk } from './AskCards.tsx'
 
 interface ThreadProps {
   readonly view: ThreadData | null
@@ -12,6 +13,11 @@ interface ThreadProps {
   readonly onLoadEarlier: () => void
   readonly onRetry: () => void
   readonly onBack: () => void
+  /** 结构化提问：内联在消息流（审批卡在输入卡旁，见 `PermissionBar`）。 */
+  readonly questions: readonly AskData[]
+  /** 过期/失效的确认：留在流里可追溯。 */
+  readonly expired: readonly ExpiredAsk[]
+  readonly onAnswer: (body: AnswerBody) => Promise<void>
 }
 
 const 无输出 = (output: unknown): string => {
@@ -110,7 +116,7 @@ function 助手回合({ turn, model, live }: { readonly turn: ThreadTurnData; re
 }
 
 /** 会话流：真 thread（`/thread` 投影）+ 流式文本 + 历史分页 + 载入/失败/空态。 */
-export function Thread({ view, loading, error, liveText, visible, onLoadEarlier, onRetry, onBack }: ThreadProps) {
+export function Thread({ view, loading, error, liveText, visible, onLoadEarlier, onRetry, onBack, questions, expired, onAnswer }: ThreadProps) {
   if (loading && view === null) {
     return (
       <div className="thread-skeleton" aria-label="载入会话">
@@ -241,6 +247,9 @@ export function Thread({ view, loading, error, liveText, visible, onLoadEarlier,
           </div>
         </div>
       )}
+
+      {questions.map((ask) => <QuestionCard ask={ask} key={ask.id} onAnswer={onAnswer} />)}
+      {expired.map((record) => <ExpiredAskCard record={record} key={`${record.id}-${String(record.atMs)}`} />)}
 
       {view.inbox.pending.length === 0 ? null : (
         <div className="statusline">

@@ -164,6 +164,7 @@ export function App() {
           <ConversationView
             key={activeName ?? 'none'}
             title={title}
+            session={activeName}
             thread={thread}
             onToggleTheme={toggleTheme}
             onSend={send}

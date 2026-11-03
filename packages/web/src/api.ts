@@ -192,6 +192,34 @@ export interface ThreadInboxData {
   readonly placement: 'queued' | 'steering'
 }
 
+export interface AskOptionData {
+  readonly label: string
+  readonly description?: string
+}
+
+export interface AskPermissionOptionData {
+  readonly optionId: 'allow-once' | 'allow-session' | 'allow-persist' | 'modify' | 'deny'
+  readonly label: string
+  readonly description?: string
+  readonly effect: { readonly kind: string; readonly rule?: unknown }
+}
+
+/** 待应答的审批 / 提问（`ask/requested` 投影；字段原样来自事件）。 */
+export interface AskData {
+  readonly id: string
+  readonly kind: 'permission' | 'question'
+  readonly question: string
+  readonly options?: readonly AskOptionData[]
+  readonly permissionOptions?: readonly AskPermissionOptionData[]
+  readonly allowModify?: boolean
+  readonly input?: unknown
+  readonly multiSelect?: boolean
+  readonly riskLevel?: 'low' | 'medium' | 'high' | 'critical'
+  readonly origin?: { readonly kind: string; readonly agentId: string; readonly agentType?: string }
+  readonly toolName?: string
+  readonly expiresAt?: string
+}
+
 export interface ThreadData {
   readonly session: string
   readonly turns: readonly ThreadTurnData[]
@@ -199,6 +227,7 @@ export interface ThreadData {
   readonly planMode: boolean
   readonly todos: readonly ThreadTodoData[]
   readonly inbox: { readonly pending: readonly ThreadInboxData[] }
+  readonly asks: { readonly pending: readonly AskData[] }
   readonly sessionId?: string
   readonly title?: string
   readonly model?: string
@@ -228,4 +257,19 @@ export function sendPrompt(prompt: string, logFile?: string, sessionId?: string)
 /** 停掉该会话正在跑的回合（`POST /interrupt {session}`）。 */
 export function interruptSession(session: string): Promise<unknown> {
   return 请求('/interrupt', JSON_POST({ session }))
+}
+
+
+/** 应答一条审批/提问（`POST /answer`；409 = 来晚了/已被应答——过期证据在响应里）。 */
+export interface AnswerBody {
+  readonly id: string
+  readonly allow?: boolean
+  readonly optionId?: string
+  readonly modifiedInput?: unknown
+  readonly answer?: string
+  readonly selected?: readonly string[]
+}
+
+export function answerAsk(session: string, body: AnswerBody): Promise<unknown> {
+  return 请求('/answer', JSON_POST({ session, ...body }))
 }

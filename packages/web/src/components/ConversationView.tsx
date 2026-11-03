@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 
+import { answerAsk, type AnswerBody } from '../api.ts'
 import type { ThreadState } from '../useThread.ts'
-import { ApprovalBar } from './ApprovalBar.tsx'
+import { PermissionBar, type ExpiredAsk } from './AskCards.tsx'
 import { Composer } from './Composer.tsx'
 import { Thread } from './Thread.tsx'
 import { TopBar } from './TopBar.tsx'
 
 interface ConversationViewProps {
   readonly title: string
+  /** 会话日志名（`/answer` 的路径门参数）；null = 还没选中会话。 */
+  readonly session: string | null
   readonly thread: ThreadState
   readonly onToggleTheme: () => void
   readonly onSend: (text: string) => Promise<void>
@@ -19,13 +22,13 @@ interface ConversationViewProps {
 const 页大小 = 12
 
 /** 会话页：顶栏 + 真会话流（`/thread` 投影 + `/events` 跟随）+ 输入卡 + 断线/失败/载入态。 */
-export function ConversationView({ title, thread, onToggleTheme, onSend, onStop, onBack }: ConversationViewProps) {
+export function ConversationView({ title, session, thread, onToggleTheme, onSend, onStop, onBack }: ConversationViewProps) {
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [seconds, setSeconds] = useState(0)
   const [visible, setVisible] = useState(页大小)
-  // 审批条是「需要当场确认」的评审入口：`?approval=1` 看该状态（真实 ask 事件接入在后续模块）。
-  const [approval, setApproval] = useState<boolean>(() => new URLSearchParams(location.search).get('approval') === '1')
+  // 409（来晚了/回合已结束）的确认留痕：用户定稿「过期卡留在消息流里可追溯」。
+  const [expired, setExpired] = useState<readonly ExpiredAsk[]>([])
   const threadRef = useRef<HTMLDivElement>(null)
   const lastTurns = useRef(0)
 
@@ -63,6 +66,27 @@ export function ConversationView({ title, thread, onToggleTheme, onSend, onStop,
     void thread.reload()
   }
 
+  // 409 之后该 ask 仍会留在投影里（日志里没有 answered）——本地已判失效的不再弹卡，只留灰色留痕。
+  const expiredIds = new Set(expired.map((record) => record.id))
+  const asks = (thread.view?.asks.pending ?? []).filter((ask) => !expiredIds.has(ask.id))
+  const permissions = asks.filter((ask) => ask.kind === 'permission')
+  const questions = asks.filter((ask) => ask.kind === 'question')
+  const permission = permissions[0]
+  const 应答 = async (body: AnswerBody): Promise<void> => {
+    if (session === null) return
+    const ask = asks.find((item) => item.id === body.id)
+    try {
+      await answerAsk(session, body)
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      if (ask !== undefined) {
+        setExpired((current) => [...current, { id: ask.id, kind: ask.kind, question: ask.question, reason, atMs: Date.now() }])
+      }
+    } finally {
+      await thread.reload()
+    }
+  }
+
   return (
     <div className="view" style={{ display: 'flex' }}>
       <TopBar title={title} running={sending} showShare onToggleTheme={onToggleTheme} />
@@ -85,24 +109,24 @@ export function ConversationView({ title, thread, onToggleTheme, onSend, onStop,
             onLoadEarlier={() => { setVisible((value) => value + 页大小) }}
             onRetry={() => { void thread.reload() }}
             onBack={onBack}
+            questions={questions}
+            expired={expired}
+            onAnswer={应答}
           />
         </div>
       </div>
 
       <div className="composer-wrap">
-        {approval ? (
-          <ApprovalBar
-            onAnswer={() => {
-              setApproval(false)
-            }}
-          />
-        ) : null}
+        {permission === undefined ? null : (
+          <PermissionBar ask={permission} count={permissions.length} onAnswer={应答} />
+        )}
 
         {sending ? (
           <div className="composer-status">
             <span className="g g-run">◌</span> 运行中 · {seconds}s
             <span style={{ marginLeft: 'auto' }}>
-              {(thread.view?.inbox.pending.length ?? 0) === 0 ? null : `排队 ${String(thread.view?.inbox.pending.length)} 条`}
+              {permissions.length > 1 ? `还有 ${String(permissions.length)} 个等待确认` : ''}
+              {(thread.view?.inbox.pending.length ?? 0) === 0 ? null : ` · 排队 ${String(thread.view?.inbox.pending.length)} 条`}
             </span>
           </div>
         ) : null}

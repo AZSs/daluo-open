@@ -1101,6 +1101,15 @@
       `thread.test.ts` core 5 + server 3 单测；`npm run check` 全绿。
       边界：历史分页是页面切片（`/page` seq 游标留给大日志懒载）；delta 文本流未接真 LLM 冒烟；后台任务 registry 未接；
       审批条仍为 `?approval=1` 评审入口。
+    - [x] **模块 6：审批与提问（ask channel）接真数据** —— **已落（同一 commit）**：
+      `buildThread` 带出 `asks.pending`（字段原样，不从输入反推）；审批卡贴输入卡（风险档徽标 / 目标 / 来源 /
+      `permissionOptions` 照渲染 / 改后批准 JSON 编辑 / 危险档红底 + 后果提示）；提问卡内联消息流（单选即答、
+      多选显式提交、自由输入 Enter）；排队计数「还有 N 个等待确认」；`POST /answer` 409 ⇒ 灰色失效卡留在流里
+      且不再弹同一张（本地痕迹，日志真相不变）。用户定稿：贴输入卡 / 红档 + 按钮 / 留在消息流。
+      验证：`npm run typecheck` 0；`vite build`；无 token serve + CDP 用两条手工日志造 pending ask（不跑 LLM）：
+      权限卡红档 + 2 条排队 → 点按钮 409 → 失效卡 + 自动切下一条；多选提问勾 2 → 提交 409 → 失效卡；
+      core thread 测试 6 例；`npm run check` 全绿。
+      边界：审批卡不画 diff（只给目标/命令）；origin 只显示类型 + agentId；失效是本地痕迹；真 ask 需真跑模型。
     - [x] **本机 serve 免 token（2026-11-03，用户口径）** —— **已落（同一 commit）**：`daluo serve` 在
       「只绑 loopback + 未声明 `DALUO_SERVE_TOKEN` + 未声明对外公开源」时默认免 token，启动行直接给可打开
       URL；实现 = `startServeServer({ localOpen })` 注入 `via: 'local'` 验证器，`decideAuth` 对 local 跳过

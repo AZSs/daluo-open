@@ -1,0 +1,207 @@
+import { useState } from 'react'
+
+import type { AnswerBody, AskData } from '../api.ts'
+
+/** 过期/失效的确认记录（409 后留在流里作追溯；不静默消失——用户定稿）。 */
+export interface ExpiredAsk {
+  readonly id: string
+  readonly kind: 'permission' | 'question'
+  readonly question: string
+  readonly reason: string
+  readonly atMs: number
+}
+
+const 风险名: Record<string, string> = { low: '低风险', medium: '中风险', high: '高风险', critical: '极高风险' }
+
+/** 工具输入里最能说明「要批什么」的那一段（命令 / 路径 / 查询）。 */
+function 目标(input: unknown): string {
+  if (typeof input !== 'object' || input === null) return ''
+  const record = input as Record<string, unknown>
+  for (const key of ['command', 'path', 'file_path', 'pattern', 'url', 'query']) {
+    const value = record[key]
+    if (typeof value === 'string' && value !== '') return value
+  }
+  const text = JSON.stringify(input)
+  return text === undefined ? '' : text
+}
+
+interface AnswerProps {
+  readonly onAnswer: (body: AnswerBody) => Promise<void>
+}
+
+/** 审批卡：**贴输入卡旁边**（用户定稿），不内联进消息流——它挡住的是「这一轮还能不能继续」。 */
+export function PermissionBar({ ask, count, onAnswer }: AnswerProps & { readonly ask: AskData; readonly count: number }) {
+  const [modifyOpen, setModifyOpen] = useState(false)
+  const [draft, setDraft] = useState(() => JSON.stringify(ask.input ?? {}, null, 2))
+  const [parseError, setParseError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const risk = ask.riskLevel ?? 'medium'
+  const danger = risk === 'high' || risk === 'critical'
+  const target = 目标(ask.input)
+  const options = ask.permissionOptions ?? []
+
+  const 提交 = (body: Omit<AnswerBody, 'id'>): void => {
+    setBusy(true)
+    void onAnswer({ id: ask.id, ...body }).finally(() => {
+      setBusy(false)
+    })
+  }
+
+  const 改后批准 = (): void => {
+    try {
+      const parsed: unknown = JSON.parse(draft)
+      setParseError(null)
+      提交({ optionId: 'modify', modifiedInput: parsed })
+    } catch {
+      setParseError('改后的输入不是合法 JSON——没发出去')
+    }
+  }
+
+  return (
+    <div className={danger ? 'perm danger' : 'perm'}>
+      <div className="t">
+        <span className="g">!</span>
+        需要你确认 · {ask.question}
+        <span style={{ marginLeft: 'auto', color: 'var(--text-3)', fontWeight: 400 }}>
+          {ask.origin === undefined
+            ? '主代理'
+            : `来自 ${ask.origin.kind === 'subagent' ? '子代理' : ask.origin.kind === 'workflow-node' ? '工作流节点' : '团队成员'} ${ask.origin.agentType ?? ask.origin.agentId}`}
+          {ask.toolName === undefined ? '' : ` · ${ask.toolName}`}
+        </span>
+      </div>
+      <div className="perm-tool">
+        <span className={danger ? 'badge high' : 'badge'}>{风险名[risk] ?? risk}</span>
+        {target === '' ? null : <code>{target}</code>}
+        {count > 1 ? <span style={{ marginLeft: 'auto', color: 'var(--text-3)' }}>还有 {count} 个等待确认</span> : null}
+      </div>
+      {danger ? (
+        <div className="hint">这是破坏性操作：执行后可能删改工作区内容。看清楚命令再点。</div>
+      ) : null}
+      {ask.expiresAt === undefined ? null : (
+        <div className="hint">截止：{new Date(ask.expiresAt).toLocaleTimeString('zh-CN')}（超时按拒绝处理）</div>
+      )}
+      {modifyOpen ? (
+        <div className="perm-modify">
+          <textarea value={draft} onChange={(event) => { setDraft(event.target.value) }} spellCheck={false} />
+          {parseError === null ? null : <div className="err">{parseError}</div>}
+          <div className="a">
+            <button className="btn" onClick={() => { setModifyOpen(false) }}>取消</button>
+            <button className="btn primary" disabled={busy} onClick={改后批准}>提交改后的输入</button>
+          </div>
+        </div>
+      ) : (
+        <div className="a">
+          {options.length === 0 ? (
+            <>
+              <button className="btn" disabled={busy} onClick={() => { 提交({ allow: false }) }}>拒绝</button>
+              {ask.allowModify === true ? (
+                <button className="btn" disabled={busy} onClick={() => { setModifyOpen(true) }}>改后批准</button>
+              ) : null}
+              <button className="btn primary" disabled={busy} onClick={() => { 提交({ allow: true }) }}>允许执行</button>
+            </>
+          ) : (
+            options.map((option) => (
+              <button
+                key={option.optionId}
+                className={option.optionId === 'deny' ? 'btn danger' : option.optionId === 'allow-once' ? 'btn primary' : 'btn'}
+                title={option.description ?? option.label}
+                disabled={busy}
+                onClick={() => {
+                  if (option.optionId === 'modify') {
+                    setModifyOpen(true)
+                    return
+                  }
+                  提交({ optionId: option.optionId })
+                }}
+              >
+                {option.label}
+              </button>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** 结构化提问卡：**内联在消息流**（属于这一轮对话，不挡输入）。 */
+export function QuestionCard({ ask, onAnswer }: AnswerProps & { readonly ask: AskData }) {
+  const [selected, setSelected] = useState<readonly string[]>([])
+  const [free, setFree] = useState('')
+  const [busy, setBusy] = useState(false)
+  const multi = ask.multiSelect === true
+  const options = ask.options ?? []
+
+  const 提交 = (body: Omit<AnswerBody, 'id'>): void => {
+    setBusy(true)
+    void onAnswer({ id: ask.id, ...body }).finally(() => {
+      setBusy(false)
+    })
+  }
+
+  const toggle = (label: string): void => {
+    if (!multi) {
+      提交({ answer: label, selected: [label] })
+      return
+    }
+    setSelected((current) => (current.includes(label) ? current.filter((item) => item !== label) : [...current, label]))
+  }
+
+  return (
+    <div className="ask">
+      <div className="t"><span className="g">?</span>需要你回答 · {multi ? `多选${selected.length === 0 ? '' : `（${String(selected.length)} 项已选）`}` : '单选'}</div>
+      <div className="q">{ask.question}</div>
+      {options.length === 0 ? null : (
+        <div className="opts">
+          {options.map((option) => {
+            const sel = selected.includes(option.label)
+            return (
+              <button key={option.label} className={sel ? 'opt sel' : 'opt'} disabled={busy} onClick={() => { toggle(option.label) }}>
+                <span className={multi ? 'box' : 'box radio'}>{sel ? '✓' : ''}</span>
+                {option.label}
+                {option.description === undefined ? null : <span className="desc">{option.description}</span>}
+              </button>
+            )
+          })}
+        </div>
+      )}
+      <div className="foot">
+        <input
+          className="free"
+          value={free}
+          placeholder="或者直接说你的想法…"
+          onChange={(event) => { setFree(event.target.value) }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter') return
+            event.preventDefault()
+            const text = free.trim()
+            if (text !== '') 提交({ answer: text })
+          }}
+        />
+        {multi ? (
+          <button className="btn primary" disabled={busy || selected.length === 0} onClick={() => { 提交({ selected: [...selected] }) }}>
+            提交这 {selected.length} 项
+          </button>
+        ) : (
+          <span className="muted">Enter 提交</span>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** 过期/失效卡：留在消息流里可追溯（409 之后显示原因与时间）。 */
+export function ExpiredAskCard({ record }: { readonly record: ExpiredAsk }) {
+  return (
+    <div className="perm expired">
+      <div className="t">
+        <span className="g" style={{ color: 'var(--text-3)' }}>⌛</span>
+        已失效 · {record.reason}
+        <span style={{ marginLeft: 'auto', color: 'var(--text-3)', fontWeight: 400 }}>
+          {new Date(record.atMs).toLocaleTimeString('zh-CN')}
+        </span>
+      </div>
+      <div className="hint">{record.kind === 'permission' ? '审批' : '提问'}：{record.question}</div>
+    </div>
+  )
+}
