@@ -1,0 +1,15 @@
+/* 逐字搬运自 dsh @ dsh-v0.2.1-rc.5（MIT）：packages/client/ui-chat/src/client/chat/TurnTailNodeView.module.css
+   机械替换：类名 root/actions 加 .dsh-tt- 前缀；--dsw-/--dsh- → --daluo-。
+   生成脚本：.scratch/dsh-web-style/vendor-css.mjs（重跑即与上游同步）。 */
+.dsh-tt-root {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.dsh-tt-actions {
+  /* With tail content, this adds to the root gap; without it, the Chat flow's
+     preceding-item offset supplies the other 16px. */
+  margin-top: 4px;
+  margin-left: -6px;
+}

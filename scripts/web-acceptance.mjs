@@ -508,6 +508,51 @@ try {
     会话体.card !== null && 会话体.card.w === 877
   check('会话体三段结构（独立滚动器 / 845 列 @x=514 / sticky 输入区 z7）', 会话体OK, JSON.stringify(会话体))
 
+  // 会话流内部（第十三批之二：dsh 的 user 动作行 / turn-process 行 / turn-tail）。
+  // 取真实会话里已封口回合的第一行来量：用户气泡（radius 20、padding 10/16）+ 动作行（13/24 时间 +
+  // 复制按钮）、「已完成，用时 …」行（845×33、底部 0.5px l2、14px 三级色、chevron 14）、回合尾动作行。
+  const 会话流 = JSON.parse(String(await evaluate(chromeSession, `(() => {
+    const rect = (e) => { if (e === null) return null; const b = e.getBoundingClientRect(); return { x: Math.round(b.x), w: Math.round(b.width), h: Math.round(b.height) } }
+    const css = (e, props) => { if (e === null) return null; const s = getComputedStyle(e); const out = {}; for (const p of props) out[p] = s[p]; return out }
+    const user = document.querySelector('[data-chat-flow-kind="user"]')
+    const bubble = user === null ? null : user.querySelector('.ububble')
+    const startActions = user === null ? null : user.querySelector('.dsh-ma-actions[data-clock="start"]')
+    const timeStart = user === null ? null : user.querySelector('.dsh-ma-timeStart')
+    const copyStart = user === null ? null : user.querySelector('.dsh-ma-action')
+    const process = document.querySelector('.dsh-tp-root')
+    const processLabel = process === null ? null : process.querySelector('.dsh-tp-label')
+    const tail = document.querySelector('[data-chat-flow-kind="turn-tail"]')
+    const tailRoot = tail === null ? null : tail.querySelector('.dsh-tt-root')
+    const tailActions = tail === null ? null : tail.querySelector('.dsh-ma-actions[data-clock="end"]')
+    return JSON.stringify({
+      user: rect(user),
+      bubble: { rect: rect(bubble), ...(css(bubble, ['borderRadius', 'padding', 'backgroundColor'])) },
+      startActions: rect(startActions),
+      timeStart: { rect: rect(timeStart), ...(css(timeStart, ['fontSize', 'lineHeight', 'color', 'paddingRight'])) },
+      copyStart: { rect: rect(copyStart), ...(css(copyStart, ['borderRadius', 'padding'])) },
+      process: { rect: rect(process), ...(css(process, ['paddingBottom', 'borderBottom', 'fontSize', 'color'])) },
+      processLabel: processLabel === null ? null : { text: processLabel.textContent ?? '', rect: rect(processLabel) },
+      tail: rect(tail),
+      tailRoot: tailRoot === null ? null : { rect: rect(tailRoot), ...(css(tailRoot, ['gap'])) },
+      tailActions: rect(tailActions),
+    })
+  })()`)))
+  const 会话流OK =
+    会话流.user !== null && 会话流.user.w === 845 &&
+    会话流.bubble !== null && 会话流.bubble.rect !== null && 会话流.bubble.rect.h === 42 &&
+    会话流.bubble.borderRadius === '20px' && 会话流.bubble.padding === '10px 16px' &&
+    会话流.startActions !== null && 会话流.startActions.h === 28 &&
+    会话流.timeStart !== null && 会话流.timeStart.fontSize === '13px' && 会话流.timeStart.lineHeight === '24px' &&
+    会话流.timeStart.paddingRight === '12px' &&
+    会话流.copyStart !== null && 会话流.copyStart.rect.w === 28 && 会话流.copyStart.rect.h === 28 &&
+    会话流.process !== null && 会话流.process.rect.w === 845 && 会话流.process.rect.h === 33 &&
+    会话流.process.paddingBottom === '8px' && 会话流.process.fontSize === '14px' &&
+    会话流.process.borderBottom.includes('solid') &&
+    会话流.processLabel !== null && 会话流.processLabel.text.includes('已完成') &&
+    会话流.tail !== null && 会话流.tail.w === 845 &&
+    会话流.tailRoot !== null && 会话流.tailActions !== null
+  check('会话流内部（用户动作行 / 已完成用时行 / 回合尾）', 会话流OK, JSON.stringify(会话流))
+
   // 权限档芯片 / 侧栏任务段：P1-C 的两处接线（有档位才画芯片，空任务则不画 #tasks）
   const p1Chrome = await evaluate(chromeSession, `(() => {
     const values = {

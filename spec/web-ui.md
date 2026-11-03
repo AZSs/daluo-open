@@ -809,6 +809,57 @@ inline code pill/链接色与 dsh 不同；④输入区没有 goal-bar（“已�
 5. **输入区组**：composer card 结构（两行：input scroll + row）、composerDock chips、send/attach、footer 状态栏、goal-bar。
 6. **左栏组**：logoRow/newSession/panelList/regionArea/settingsArea 行（与 dsh 同结构，工作区/会话行按现有数据）。
 7. **右栏/设置/菜单余项**、**轨迹页**（工具栏 + 时间线 + 表格 + 详情面板）。
+#### 25-quindecies. 第十四批：会话流内部三段（user row / 已完成用时行 / turn-tail，2026-11-03）
+
+按 25-terdecies 的 7 批计划执行**第 2 批**。依据 = dsh 真机会话（5100 端口 `dsh-chat.mjs` 量出的
+user flow item / turn-tail 计算值）+ dsh 源码 `ui-chat/src/client/chat/` 的
+`TurnProcessNodeView.{tsx,module.css}`、`MessageIconActions.{tsx,module.css}`、`TurnTailNodeView.module.css`、
+`message-chrome.ts`（`formatRunDuration`）与 locale 文案。
+
+**改前**：会话流是「用户气泡 + 时间戳」「回合中插一行大罗自己的摘要（`2 个工具调用 · 1 条消息`）」、
+「回合尾挂 token/用时两枚文字 pill」——三处都是大罗口径，不是 dsh 的形状。**改后**（`stream/turn-view.tsx`、
+`stream/blocks.tsx`、`dsh-ui/{TurnProcessRow,MessageActions}.tsx`、`dsh-ui/styles/*`、`core/duration.ts`）：
+
+```
+一个回合（#stream 的直接孩子）
+├─ .msg.user[data-chat-flow-kind=user]（845 满行，气泡右对齐 + 动作行）
+│  ├─ .ububble（radius 20 / padding 10 16 / 14-22 / specific-bubble）
+│  └─ .dsh-ma-actions[data-clock=start] → .dsh-ma-timeStart（13/24 + padding-right 12）+ .dsh-ma-action（复制，28×28）
+├─ .dsh-tp-root（「已完成，用时 19分58秒 ⌄」845×33，border-bottom 0.5px l2，14/24 三级色，数字等宽 tabular）
+├─ 过程（思维链/工具卡，收起时 hidden）→ 答复正文（正文永远可见）
+└─ [data-chat-flow-kind=turn-tail] > .dsh-tt-root（gap 16）> .dsh-ma-actions[data-clock=end]
+   （复制 28×28 + .dsh-ma-endInfo > .dsh-ma-timeEnd 12/24；行 margin-left -6/上 4）
+```
+
+**对账表**（1600×1000 亮档；dsh = 真机 `dsh-chat.mjs --eval`，daluo = `spec.mjs --session --eval`）：
+
+| 项 | dsh 真机 | daluo 改后 | 落点 |
+|---|---|---|---|
+| user 行 | 845×76，gap 6，内容右对齐 | 845×76，gap 6，右对齐 | dsh `MessageItem` `.userRow/.userStack`；`page.css` `.msg.user` |
+| 气泡 | h42，radius 20，padding 10/16，14/22，bg `rgb(237,243,254)` | 同值 | `.ububble` + dsh 同款 token |
+| 用户动作行 | h28，gap 8；时间 13/24 + padding-right 12；图标 28×28（padding 6/radius 8/15px 字形） | 同值；复制按钮 `aria-label=复制这条消息` | dsh `MessageIconActions`；`dsh-ui/MessageActions.tsx` |
+| 用时行 | 845×33，padding 0 0 8，border-bottom 0.5px l2，14/24 三级色 | 845×33 / 同 padding / 同字号色；边框取 token（浏览器 computed 取整 1px） | dsh `TurnProcessNodeView`；`dsh-ui/TurnProcessRow.tsx` + `styles/turn-process.css` |
+| 用时文案 | `已完成，用时 ` + 19分58秒（数字等宽） | 同文案；`核心/core/duration.ts` 逐字复刻 `formatRunDuration`（满 60 秒才出「分」） | dsh `message-chrome.ts`；`core/duration.ts` |
+| 回合尾 | flow item 845×32，actions 起于 x=508（margin-left -6），gap 16；收尾时间 12/24 | 845×32，actions x=508，gap 16，12/24 | dsh `TurnTailNodeView`；`turn-view.tsx` |
+| 旧回合动作行显隐 | `data-chat-flow-kind=user:has(~ user)` → opacity 0，悬停/聚焦才现 | 同一条 vendored 规则（`styles/message-actions.css`） | dsh `MessageIconActions.module.css` |
+
+**与 dsh 的差异（本批明确不装）**：①回合尾缺 `TurnUsagePanel`（token 用量 pill + 点击弹窗）——它属于「用量统计
+面板」，随第五批 footer/统计组一起做，不做假 pill；②「加载更早」chip 不画：大罗会话一次性装载、没有分页，按用户口径
+只做骨架/空态、不放假控件（差异记在此）；③复制成功的反馈用原地对勾 1.4s，dsh 用 toast（同一件事的可见反馈，不引入
+它的 toast 运行时）；④点赞/点踩不做（没有反馈后端）。**旧版大罗口径的回合摘要与 token/用时 pill 已删除**，不保留开关。
+
+**回归闸**：`scripts/web-acceptance.mjs` 新增「会话流内部（用户动作行 / 已完成用时行 / 回合尾）」判据（user 行 845、
+气泡 h42/radius20/padding 10 16、动作行 h28、时间 13-24/padding-right 12、复制按钮 28×28、用时行 845×33 且文案含
+「已完成」、tail 845 + `.dsh-tt-root` + `data-clock=end`）。**违规样本 → 变红**：把用时行文案临时改成「完成了，用时 」
+→ `verify:web` exit **1**、唯一红行就是这条（日志 `/tmp/verify-b14-red2.log`）；恢复后 exit **0**、32 条全绿
+（`/tmp/verify-b14f.log`）。
+
+**证据**：`shots/daluo-{light,dark}-session.png`（改后真会话截图）、`/tmp/daluo-b14/daluo-spec-light.json`
+（693 元素全量计算值）、`/tmp/daluo-b14/session2.png`。**结果**：`npm run check` 全绿（603 files / 6594 tests /
+7 skipped）、`verify:web` 32/32、根 `npm run build` 通过。
+
+**下一批**：会话流外的 markdown 排印组（H2 22/600、表格、行内 code pill、链接、列表），即计划批次 3。
+
 #### 25-quaterdecies. 第十三批：会话体外壳三段（中列头 + 滚动器/845 列/sticky 输入区，2026-11-03）
 
 按 25-terdecies 的**整体换壳**计划执行第 1 批。依据 = dsh 真机会话（`dsh-chat.mjs`）实测 + dsh 源码

@@ -1,6 +1,6 @@
 /**
  * dsh 图标（SVG 路径逐字搬运自 dsh @ dsh-v0.2.1-rc.5 的
- * `packages/client/ui-primitives/src/icons/index.tsx`，MIT；只保留本目录组件用到的三个）。
+ * `packages/client/ui-primitives/src/icons/index.tsx`，MIT；只保留本目录组件用到的几个）。
  *
  * 描边宽度同 dsh 的 `ICON_REGULAR_STROKE = 1`；尺寸由调用方 CSS 决定（dsh 的
  * DisclosureRow 会把 16px 盒里的 svg 压到 14px，见 `disclosure-row.css`）。
@@ -37,6 +37,25 @@ export function ChevronUpIcon({ size = 14, className }: IconProps): ReactNode {
   return (
     <svg width={size} height={size} className={className} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" strokeWidth={1}>
       <path d="M12 10L8.70711 6.70711C8.31658 6.31658 7.68342 6.31658 7.29289 6.70711L4 10" stroke="currentColor" />
+    </svg>
+  )
+}
+
+/** dsh `IconCopyOutlineRegular`：双矩形 + 折角（复制按钮，15px 在 28px 圆角方块里）。 */
+export function CopyIcon({ size = 16, className }: IconProps): ReactNode {
+  return (
+    <svg width={size} height={size} className={className} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" strokeWidth={1}>
+      <rect x="1.52075" y="4.07373" width="10.3932" height="10.3932" rx="2" stroke="currentColor" />
+      <path d="M11.9792 1.53296C13.36 1.53296 14.4792 2.65225 14.4792 4.03296V9.42847C14.4792 10.3756 13.9521 11.1987 13.1755 11.6228V10.3298C13.3652 10.0787 13.4792 9.7674 13.4792 9.42847V4.03296C13.4792 3.20453 12.8077 2.53296 11.9792 2.53296H6.58374C6.27966 2.53301 5.99684 2.6235 5.7605 2.77905H4.42358C4.85652 2.03463 5.66056 1.53304 6.58374 1.53296H11.9792Z" fill="currentColor" />
+    </svg>
+  )
+}
+
+/** dsh `IconCheckOutlineRegular`：复制成功后的对勾。 */
+export function CheckIcon({ size = 16, className }: IconProps): ReactNode {
+  return (
+    <svg width={size} height={size} className={className} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" strokeWidth={1}>
+      <path d="M2.25 8.5L5.49732 11.7473C5.90519 12.1552 6.57263 12.1344 6.95426 11.7018L13.75 4" stroke="currentColor" />
     </svg>
   )
 }

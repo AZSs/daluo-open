@@ -76,7 +76,15 @@ export function Stream({
     <>
       {model.turns.map((turn, index) => {
         const decision = foldOfTurn(turn, index === lastIndex, { processDisplay, focusSeq })
-        return <TurnView key={turn.key} turn={turn} folded={decision.folded} summary={decision.summary} />
+        // 默认展开口径（dsh：运行中的最后一回合展开，已结束的回合收起；展开档/刚跳过的那轮照旧展开）。
+        // 只有「明确要展开」时才传 true；传 undefined 让 TurnView 退回 `!folded` 口径。
+        const openByDefault =
+          processDisplay === 'expand' ||
+          (index === lastIndex && running) ||
+          (focusSeq !== null && turn.seqs.includes(focusSeq))
+            ? true
+            : undefined
+        return <TurnView key={turn.key} turn={turn} folded={decision.folded} openByDefault={openByDefault} />
       })}
       {pendingUser !== null ? (
         <div className="msg user pending" key="pending-user">
