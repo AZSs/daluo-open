@@ -37,9 +37,10 @@ function useApplyPrefs(prefs: Prefs): void {
 
   useEffect(() => {
     const root = document.documentElement
-    // 字号与行高**一起走**：行高 = 基线 22px + 同一个 delta（旧页面同款，比例行高会把中文长段落拉散）
+    // 只写**字号**；行高增量（--daluo-content-font-delta）由 token 层的 dsh 公式派生
+    // `calc(var(--daluo-content-font-size,14px) - 14px)`——与 dsh theme presenter 同口径：
+    // 行高 = 基线 22px + 同一个 delta（旧页面同款，比例行高会把中文长段落拉散）。
     root.style.setProperty('--daluo-content-font-size', `${prefs.fontSize}px`)
-    root.style.setProperty('--daluo-content-font-delta', `${prefs.fontSize - 14}px`)
   }, [prefs.fontSize])
 
   useEffect(() => {

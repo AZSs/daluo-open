@@ -36,10 +36,27 @@ const SIDEBAR = readFileSync(join(import.meta.dirname, '..', 'src', 'components'
 const STREAM = readFileSync(join(import.meta.dirname, '..', 'src', 'components', 'Stream.tsx'), 'utf8')
 const MAIN = readFileSync(join(import.meta.dirname, '..', 'src', 'main.tsx'), 'utf8')
 
-/** #rrggbb → `rgb(r, g, b)`（页面 token 就是这种写法，用来把 favicon 的色对回主题 token）。 */
-function hexToRgb(hex: string): string {
-  const n = Number.parseInt(hex.slice(1), 16)
-  return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`
+/** 颜色归一：页面 token 0.2.1-rc.5 起用 **hex 记法**（`#0f1115`），favicon 常量是 `#rrggbb`；
+ *  判据要比的是**颜色值本身**，不锁写法——两边都归一成 `r,g,b` 三元组再比。 */
+function normColor(value: string): string {
+  const text = value.trim().toLowerCase()
+  const hex = /^#([0-9a-f]{3,8})$/.exec(text)
+  if (hex !== null) {
+    const h = hex[1]!
+    const full = h.length <= 4 ? [...h].map((c) => c + c).join('') : h
+    if (full.length < 6) return text
+    return `${Number.parseInt(full.slice(0, 2), 16)},${Number.parseInt(full.slice(2, 4), 16)},${Number.parseInt(full.slice(4, 6), 16)}`
+  }
+  const rgb = /^rgba?\(([^)]*)\)$/.exec(text)
+  if (rgb !== null) {
+    return rgb[1]!.split(',').slice(0, 3).map((part) => String(Number.parseFloat(part))).join(',')
+  }
+  return text
+}
+
+/** 取页面样式表里某条 token 的值（同名取**最后一条**，与浏览器层叠同序）。 */
+function cssToken(name: string): string {
+  return [...PAGE_CSS.matchAll(new RegExp(`${name}:([^;]+);`, 'g'))].at(-1)?.[1] ?? ''
 }
 
 describe('品牌标记：几何本身', () => {
@@ -111,11 +128,11 @@ describe('品牌标记：形态与取色（旧页三处同源里的两处已随 
     // 页内标记的色走 --daluo-alias-brand-primary（亮 → neutral-bluish-1000、暗 → neutral-bluish-50）
     expect(PAGE_CSS).toContain('.brandMark{')
     expect(PAGE_CSS).toContain('color:var(--daluo-alias-brand-primary)')
-    expect(PAGE_CSS, '亮档 favicon 色 = 亮色主题文字色').toContain(
-      `--daluo-static-neutral-bluish-1000:${hexToRgb(BRAND_FAVICON_LIGHT)}`,
+    expect(normColor(cssToken('--daluo-static-neutral-bluish-1000')), '亮档 favicon 色 = 亮色主题文字色').toBe(
+      normColor(BRAND_FAVICON_LIGHT),
     )
-    expect(PAGE_CSS, '暗档 favicon 色 = 暗色主题文字色').toContain(
-      `--daluo-static-neutral-bluish-50:${hexToRgb(BRAND_FAVICON_DARK)}`,
+    expect(normColor(cssToken('--daluo-static-neutral-bluish-50')), '暗档 favicon 色 = 暗色主题文字色').toBe(
+      normColor(BRAND_FAVICON_DARK),
     )
     expect(PAGE_CSS, '亮档品牌色指向 1000').toContain('--daluo-alias-brand-primary:var(--daluo-static-neutral-bluish-1000)')
     expect(PAGE_CSS, '暗档品牌色指向 50').toContain('--daluo-alias-brand-primary:var(--daluo-static-neutral-bluish-50)')

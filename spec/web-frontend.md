@@ -153,7 +153,7 @@ Vite `base = '/app/'`），旧 `GET /` 与 `/ui.js` 原样保留。**P6 已切�
 | 各服务端测试里的「呈现侧（`/ui.js`）」段（search/project/upload/live/sessions-revision/model-catalog） | 退役并留理由；**服务端 HTTP 契约判据一条不删弱**（逐文件报告见 commit message） |
 
 **验证**：`npm run check` 全绿（typecheck + 14 道静态闸 + vitest）；`packages/web` 94 文件 672 用例；
-真浏览器验收（`npm run verify:web`，真 server + 假 LLM + 真 Chrome over CDP）**22 条全过**（2026-11-03 扩到 27 条，见 §7/§8）：`/` 出 React 外壳、页面派发就绪接缝、
+真浏览器验收（`npm run verify:web`，真 server + 假 LLM + 真 Chrome over CDP）**22 条全过**（2026-11-03 扩到 29 条：27 条见 §7/§8 + 2 条 token 层真浏览器对账，见 §9）：`/` 出 React 外壳、页面派发就绪接缝、
 会话/流式占位/侧栏/dock 四入口/设置/轨迹/权限档/任务段、零运行时异常与零 CSP 违规。
 
 **仍未收的账（P6 不假装收掉）**：图片预览无字节端点；轨迹的搜索/导轨四投影/详情面板/行点击未迁；
@@ -295,3 +295,20 @@ P6 删旧页时把三块能力一起删掉了；判据退役报告把它们点�
 
 教训：「组件挂上了」不等于「用户看得见」；旧页的状态类（`on`/`stale`/`data-mode`）是要平移的契约，
 结构断言对 `display:none` 完全无感——UI 存在性判据必须同时读计算样式/样式表规则。
+
+## 9. 真跑回归：与 dsh Web GUI 的视觉 1:1（token 层，2026-11-03 起）
+
+用户目标：「把 daluo Web 前端（`packages/web`）的视觉样式 1:1 对齐 dsh Web GUI，以本机可启动的 dsh web
+（桌面应用 0.2.1-rc.5）为准，逐层对齐设计 token、字体字号、外壳布局度量、共享组件皮肤」。
+逐批证据与决策记在 `spec/web-ui.md` 决策 **25-bis**（token 层批）；本文件只记验收面的变化：
+
+- **固定视口 1600×1000**：`scripts/web-acceptance.mjs` 现在在会话建立后设
+  `Emulation.setDeviceMetricsOverride`。原因是 headless 默认窗口只有 800×600（`innerHeight` 469px），
+  空态 hero + composer 正好卡在首屏判据的边界上（`prompt.bottom=477.5` vs `innerHeight=469` ⇒ 假红）；
+  dsh 的取证快照（token 计算值、元素度量）也都在 1600×1000 上读的，两边同档才对得上。
+- **新增 2 条 token 层真浏览器对账**：亮/暗各 1 条，拿
+  `packages/server/test/fixtures/dsh-web-0.2.1-rc.5.computed.json`（真浏览器在 dsh 页面 `body` 上读的
+  **402 条 `--dsw-*`** 计算值）与 daluo 真页面的计算值**逐条**比对，任一 token 不同即红并打印前 6 条差异。
+  验收数 **27 → 29**。
+- 断言集合的**边界**：这两条只证明 token 层（颜色/字体/圆角/阴影/渐变/排印）与 dsh 同值，
+  不证明布局度量与组件皮肤——那两层另有批次与判据（见 `spec/web-ui.md` 25-bis 的「边界」段）。
