@@ -158,9 +158,12 @@ describe('三处消费面（React 侧，取代旧页的服务端拼字符串 / c
     expect(SIDEBAR).toMatch(/className="brand"[\s\S]{0,400}brandMarkSvg\(20\)[\s\S]{0,200}<b>daluo<\/b>/)
   })
 
-  it('② 空态 hero：`brandMark(48)` 的 React 等价物（`brandMarkSvg(48)` 在 `.hero` 里，旧 `page.js:5105`）', () => {
+  it('② 空态 hero：品牌鱼在**标题行**里（`brandMarkSvg(48)` 渲染后由 CSS 缩到 34，dsh 实测 34×25；旧 `page.js:5105`）', () => {
     expect(STREAM).toContain('brandMarkSvg(48)')
-    expect(STREAM).toMatch(/className="hero"[\s\S]{0,300}brandMarkSvg\(48\)/)
+    // 2026-11-03：标题行结构照 dsh ComposerHero——鱼 + 26/500 短标题同一行，提示语降为下一行 14px
+    expect(STREAM).toMatch(/className="hero"[\s\S]{0,900}className="hero-headline"[\s\S]{0,300}brandMarkSvg\(48\)/)
+    expect(PAGE_CSS, '鱼在 dsh 标题行是 34 高').toContain('.hero .brandMark{width:34px;height:34px')
+    expect(PAGE_CSS, '标题 26/500/32（dsh headline 实测）').toContain('.hero h2{margin:0;font-size:26px;line-height:32px')
   })
 
   it('③ favicon：`main.tsx` 用 `brandFaviconHref()` 建/更新 `<link rel="icon">`（旧 `ui/html.ts:26`）', () => {

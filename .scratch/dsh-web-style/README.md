@@ -10,6 +10,7 @@
 |---|---|
 | `probe.mjs` | **dsh 端**取证：headless Chrome over CDP 打开 dsh web（带 token 的地址），关掉首启引导框，读 `<html>` 的 data-* 属性、`body` 上全部 `--dsw-*` 计算值（亮/暗）、存 DOM、截亮暗两张图 |
 | `shoot-daluo.mjs` | **daluo 端**截图：真 server（`packages/server/src/server.ts`）+ 真 Chrome，1600×1000，亮/暗两张 |
+| `spec.mjs` | **daluo 端**元素度量：同视口遍历 DOM，取 30 个计算属性（与 dsh 端探针同口径）→ `daluo-spec-<theme>.json`，外壳/组件对账用 |
 | `shots/` | 对照图（`dsh-*.png` / `daluo-*.png`，2026-11-03 拍摄，dsh 首启「开始使用」框已关） |
 
 ## 怎么跑
@@ -26,6 +27,7 @@ DSH_WEB_URL='http://127.0.0.1:5099/?token=<TOKEN>' \
 # 2) daluo 端截图（先构建产物）
 npm run build -w @daluo/web
 node .scratch/dsh-web-style/shoot-daluo.mjs --out /tmp/daluo-style
+node .scratch/dsh-web-style/spec.mjs --out /tmp/daluo-style --theme light
 ```
 
 `probe.mjs` 的输出 `/tmp/dsh-style/dsh-computed.json` 里，亮档 402 条 `--dsw-*` 计算值就是
@@ -49,3 +51,13 @@ token 的 CSS 文本一致 ≠ 计算结果一致：级联、继承、同名变�
 在 dsh 里前缀不同、不会撞名；机械改名把两者都收成 `--daluo-*` 后，body 上的声明变成**自引用环**，
 计算值直接变空，紧跟其后的 6 条代码字体 token 全被带空。文本快照比对对此无感（声明看着没问题），
 `verify:web` 的计算值对账一跑就红——这就是要这层的理由。
+
+## 外壳度量那一批（2026-11-03，第二批）的量法
+
+- dsh 侧：`probe.mjs` 之外，早先另有一份 `/tmp/dsh-spec.json`（296 个元素 × 30 属性，同视口空态）；
+  关键 9 组已固化成仓库内 fixture `packages/server/test/fixtures/dsh-web-0.2.1-rc.5.shell.json`，
+  `verify:web` 第 30 条判据拿它逐项比（宽度/高度/圆角/字号/字重/底色），并已做「违规样本→变红」。
+- daluo 侧：`spec.mjs` 产出同结构 JSON（`daluo-spec-{light,dark}.json`），对账时逐元素 print/比对。
+- 这一步抓到的大件：右栏 `[hidden]` 被 `display:flex` 盖掉 ⇒ 「收起」的右栏仍占 352px、中列 968、输入卡 712
+  （dsh 1320/877）。复盘 `postmortem/0006-right-dock-never-hides.md`。
+

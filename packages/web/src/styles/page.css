@@ -791,12 +791,18 @@ body,body *{
 header .btn svg{vertical-align:-2px;margin-right:.25rem}
 /* 空状态 hero：**不用背景图**（CSP 禁外部资源，内联大图又会把单文件撑爆）——用渐变 + 一句人话交代下一步 */
 /* 空态 hero（对齐 dsh 的三件：品牌 + 一句话 + 上下文 chip）。底是一层极浅径向渐变（纯 CSS，零请求）。 */
-.hero{display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:center;flex:1;text-align:center;color:var(--daluo-alias-label-secondary);padding:2rem 1rem;background:radial-gradient(60% 50% at 50% 42%,color-mix(in srgb,var(--daluo-alias-bg-module-platform) 55%,transparent),transparent 100%)}
+/* 空态 hero（dsh ComposerHero 实测：无背景、垂直居中，标题行 = 品牌鱼 34×25 + 26px/500 标题，
+   下面一行 28px 高的上下文 chip） */
+.hero{display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;flex:1;text-align:center;color:var(--daluo-alias-label-secondary);padding:2rem 1rem}
 /* 品牌标记（大罗）：页内一处色 = --daluo-alias-brand-primary（亮 #0f1115 / 暗 #f9fafb），
    与 favicon 的两个色值同源；形状走 currentColor，不另配一套色。 */
 .brandMark{flex:none;display:block;color:var(--daluo-alias-brand-primary)}
-.hero .brandMark{width:3rem;height:3rem}
-.hero h2{margin:0;font-size:1.05rem;color:var(--daluo-alias-label-primary);font-weight:600}
+/* 侧栏品牌行里的标：dsh 实测 24×18（.brandMark），不是 20 */
+.logoRow .brand .brandMark{width:24px;height:24px}
+.hero .brandMark{width:34px;height:34px;color:var(--daluo-alias-label-primary)}
+.hero-headline{display:flex;align-items:center;gap:10px}
+.hero h2{margin:0;font-size:26px;line-height:32px;color:var(--daluo-alias-label-primary);font-weight:500;letter-spacing:.01em}
+.hero-hint{margin:0;max-width:34rem;font-size:14px;line-height:calc(24px + var(--daluo-content-font-delta,0px));color:var(--daluo-alias-label-secondary)}
 .hero .hero-chips{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap}
 /* ── 空态居中（对 dsh ConversationRoot 的 '[data-phase='hero'] .scrollBody{justify-content:center}'，
    2026-09-17）：没选会话时 composer 与 hero 一起**垂直居中**（不是 hero 在左上、卡片钉在底部）。
@@ -1024,9 +1030,9 @@ main{flex:1;display:flex;min-height:0;overflow:hidden}
    不是「顶一条全局头部、下面再分栏」。改前那条 48px 全局 header（品牌/工作区/模型/主题/文件/设置
    挤一排）是页面骨架与 dsh 差距最大的一块：控件各归各位（品牌+收起→侧栏 logo 行、模型→composer、
    设置→侧栏底、文件→会话头角部），头部不再存在。 */
-aside{--rail-w:280px;flex:none;width:var(--rail-w);display:flex;flex-direction:column;height:100%;padding:6px 12px;overflow:hidden;background:var(--daluo-specific-sidebar-fill);border-right:0.5px solid var(--daluo-alias-border-l3);color:var(--daluo-alias-label-primary);font-size:14px}
+aside{--rail-w:280px;flex:none;width:var(--rail-w);display:flex;flex-direction:column;height:100%;padding:6px 12px;overflow:hidden;background:var(--daluo-specific-sidebar-fill);color:var(--daluo-alias-label-primary);font-size:14px}
 /* logo 行（dsh .logoRow）：60px 高，品牌 18px/600/letter-spacing .04em 在左，收起钮 28px 圆在右 */
-.logoRow{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;height:60px;padding:8px 0 8px 4px;margin-bottom:8px;overflow:hidden}
+.logoRow{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;height:60px;padding:8px 0 8px 4px;margin-bottom:4px;overflow:hidden}
 .logoRow .brand{flex:1;min-width:0;display:inline-flex;align-items:center;gap:8px;height:24px;font-size:18px;font-weight:600;line-height:24px;letter-spacing:.04em;color:var(--fg)}
 /* 圆图标钮（dsh .iconButton）：28px 正圆、透明底、悬停 interactive-bg-hover——会话头角部的文件钮同款 */
 .iconButton{flex:none;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border:none;border-radius:50%;corner-shape:round;padding:0;background:transparent;cursor:pointer;color:var(--daluo-alias-label-secondary)}
@@ -1035,14 +1041,17 @@ aside{--rail-w:280px;flex:none;width:var(--rail-w);display:flex;flex-direction:c
    一行 = 16px 字形 + 标签 + 右贴快捷键提示（32px 行、8px 圆角、悬停 interactive-bg-hover）。
    **为什么换掉原先那条 38px 的「新会话」大按钮**：参考图里顶部是一列**并列的动作**，不是一个主按钮；
    daluo 真有的动作有三个（新建/搜索/插件）——大按钮只装得下第一个。 */
-.navList{flex:none;display:flex;flex-direction:column;gap:2px;margin:0 2px 10px}
-.navRow{display:flex;align-items:center;gap:8px;width:100%;height:32px;padding:0 8px;border:none;border-radius:8px;background:transparent;color:var(--daluo-alias-label-primary);font:inherit;font-size:14px;line-height:22px;text-align:left;cursor:pointer}
+.navList{flex:none;display:flex;flex-direction:column;gap:2px;margin:0}
+/* 新会话（dsh .newSession 实测：252×38、圆角 12、白卡 + 1px border-l3、500 字重、
+   图标+文字**居中**一组、快捷键贴右、margin:0 2px 12px）。改前是 32 高透明行（决策 63 的
+   「并列动作列」形态），与 dsh 首屏一眼可辨——这里翻回 dsh 的主按钮形态。 */
+.navRow{position:relative;display:flex;align-items:center;justify-content:center;gap:8px;width:calc(100% - 4px);height:38px;margin:0 2px 12px;padding:8px 12px;border:1px solid var(--daluo-alias-border-l3);border-radius:12px;background:var(--daluo-alias-bg-layer-2);color:var(--daluo-alias-label-primary);font:inherit;font-size:14px;font-weight:500;line-height:22px;text-align:center;cursor:pointer}
 .navRow:hover{background:var(--daluo-alias-interactive-bg-hover)}
 .navglyph{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;color:var(--daluo-alias-label-secondary)}
-.navlabel{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.navlabel{flex:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* 快捷键提示（12/20 tertiary、贴右）：它是**真的按得动**的键（Ctrl+N / Ctrl+K 见快捷键接线），
    不是装饰——写在这里是为了让人知道那个键存在。 */
-.navkey{flex:none;font-size:12px;line-height:20px;color:var(--daluo-alias-label-tertiary)}
+.navkey{position:absolute;right:12px;top:50%;transform:translateY(-50%);font-size:12px;line-height:20px;color:var(--daluo-alias-label-tertiary)}
 /* 视图页签（对齐参考图的「分组 | 项目」分段控件）：30px 槽 + 26px 选中片、圆角 9，
    底槽走 interactive-bg-hover、选中片浮上来（layer-2）——与设置面板 .segbox 同一套语言。 */
 .viewTabs{flex:none;display:flex;align-items:center;gap:2px;height:30px;padding:2px;margin:0 0 6px;border-radius:9px;background:var(--daluo-alias-interactive-bg-hover)}
@@ -1080,10 +1089,10 @@ aside.collapsed .navglyph{width:20px;height:20px;color:var(--daluo-alias-label-p
    '0 10px 0 8px' 内边距**、悬停底（dsh ui-settings-general/SettingsRoot.module.css:16-36 的 '.trigger'，
    审计 P2#8）。改前 36px/8px/'7px 8px'：矮一档、圆角小一档，左右内边距方向也反了
    （dsh 是「左窄右宽」——左边贴图标、右边给文字留口）。 */
-.footArea{flex:none;display:flex;flex-direction:column;margin-top:2px}
-.panelRow{display:flex;align-items:center;gap:8px;width:100%;height:42px;padding:0 10px 0 8px;box-sizing:border-box;border:none;border-radius:12px;background:transparent;color:var(--daluo-alias-label-secondary);font:inherit;line-height:22px;text-align:left;cursor:pointer}
+.footArea{flex:none;display:flex;flex-direction:column;margin-top:2px;padding:4px 0}
+.panelRow{display:flex;align-items:center;gap:8px;width:100%;height:32px;padding:0 8px;box-sizing:border-box;border:none;border-radius:12px;background:transparent;color:var(--daluo-alias-label-secondary);font:inherit;line-height:22px;text-align:left;cursor:pointer}
 .panelRow:hover{background:var(--daluo-alias-interactive-bg-hover)}
-#sessions{flex:1;min-height:0;overflow-y:auto}
+#sessions{flex:1;min-height:0;overflow-y:auto;padding-right:7px}
 /* 侧栏会话区**段头**（逐字对 dsh ui-workspace WorkspaceBrowser.module.css 的 .sectionHeader/.sectionLabel，
    2026-09-17 第三轮改判）：36px 一行、gap 4px、padding-left 4px、非 rail 下 margin 2px -4px 4px 0。
    **标签自己没有字号**——上游 .sectionLabel 只给 line-height:20px（实测活体 dsh：14px/20px），
@@ -1093,7 +1102,7 @@ aside.collapsed .navglyph{width:20px;height:20px;color:var(--daluo-alias-label-p
    **36px 一行**、右对齐、gap 4、圆角 12、tertiary 墨；标签最多占 45%。
    **搜索默认收成一枚 28px 图标**，点了原地展开成输入框——展开时标签与动作簇各自收成 0 宽（180ms 缓动），
    于是「搜索占满这一行」而不是另起一行（这正是 dsh 的形态；我们原来是常显一整行搜索框）。 */
-.wsSection{flex:none;display:flex;align-items:center;justify-content:flex-end;gap:4px;height:36px;padding-left:4px;margin:2px -4px 4px 0;border-radius:12px;overflow:hidden;color:var(--daluo-alias-label-tertiary)}
+.wsSection{flex:none;display:flex;align-items:center;justify-content:flex-end;gap:4px;height:36px;padding-left:4px;margin:2px 8px 4px 0;border-radius:12px;overflow:hidden;color:var(--daluo-alias-label-tertiary)}
 .wsSection .wsSectionLabel{transition:max-width 180ms ease-in-out,opacity 120ms ease-in-out,visibility 0s linear}
 .wsSection.open .wsSectionLabel{max-width:0;opacity:0;visibility:hidden;transition-delay:0s,0s,180ms}
 .wsSection .wsSectionActions{transition:max-width 180ms ease-in-out,opacity 120ms ease-in-out,visibility 0s linear}
@@ -1108,7 +1117,7 @@ aside.collapsed .navglyph{width:20px;height:20px;color:var(--daluo-alias-label-p
 .wsSectionLabel{flex:1;min-width:0;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:20px;color:var(--daluo-alias-label-tertiary)}
 /* 工作区行（逐字对 dsh ui-workspace Rows.module.css 的 .projectRow）：**34px**（与 32px 的会话行不同高）、
    圆角 8、0 8px 内边距、gap 6px、label-primary。 */
-.wsgroup{display:flex;align-items:center;justify-content:space-between;height:34px;padding:0 8px;border:none;border-radius:8px;background:transparent;color:var(--daluo-alias-label-primary);font:inherit;line-height:22px;cursor:pointer}
+.wsgroup{display:flex;align-items:center;justify-content:space-between;height:34px;margin-right:12px;padding:0 8px;border:none;border-radius:12px;background:transparent;color:var(--daluo-alias-label-primary);font:inherit;line-height:22px;cursor:pointer}
 .wsgroup>.wslead{display:flex;align-items:center;gap:6px;min-width:0}
 /* 当前项目行那枚文件夹字形（决策 63：与别的根的行同一个字形）。`.wslead` 是 flex，字形不许被压扁。 */
 .wsgroup .wsrglyph{flex:none;display:inline-flex;align-items:center;color:var(--daluo-alias-label-secondary)}
@@ -1158,7 +1167,7 @@ aside.collapsed .navglyph{width:20px;height:20px;color:var(--daluo-alias-label-p
    **行里不显示文件名**——上游行内只有标题与时间（文件名留在 title 提示与行菜单里）。
    选中态与悬停同底（上游 .sessionRow.selected 就是 interactive-bg-hover），不再另加粗。 */
 .sessrow{position:relative;display:flex;align-items:center;height:32px}
-aside button.sess{display:flex;align-items:center;width:100%;min-width:0;height:32px;padding:0 8px;border:0;border-radius:8px;background:none;color:var(--daluo-alias-label-primary);font:inherit;font-size:14px;line-height:20px;text-align:left;cursor:pointer;overflow:hidden}
+aside button.sess{display:flex;align-items:center;width:100%;min-width:0;height:32px;padding:0 8px;border:0;border-radius:12px;background:none;color:var(--daluo-alias-label-primary);font:inherit;font-size:14px;line-height:20px;text-align:left;cursor:pointer;overflow:hidden}
 aside button.sess:hover{background:var(--daluo-alias-interactive-bg-hover)}
 aside button.sess.active{background:var(--daluo-alias-interactive-bg-hover)}
 .sessrow .slot{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:20px;margin-right:4px;color:var(--daluo-alias-label-tertiary)}
@@ -1413,7 +1422,7 @@ pre{margin:.2rem 0;padding:.4rem;border:1px solid var(--line);border-radius:6px;
 .askgrants .grevoke:hover{color:var(--fg);background:var(--soft)}
 /* composer 卡片（dsh InputBar.card）：22px 圆角 + input-major 底 + elevation-soft（描边起头的柔光），
    顶部 8px 内边距、行距 12px、宽度 = 内容列宽 + 32px。 */
-form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--daluo-composer-card-max-width);margin:0 auto 8px;padding:8px 0 0;border-radius:22px;background:var(--daluo-specific-input-major);box-shadow:var(--daluo-elevation-soft);font-size:var(--daluo-content-font-size,14px);line-height:calc(24px + var(--daluo-content-font-delta,0px));position:relative}
+form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--daluo-composer-card-max-width);margin:0 auto 8px;padding:8px 0 0;border-radius:var(--daluo-radius-panel);background:var(--daluo-specific-input-major);box-shadow:var(--daluo-elevation-soft);font-size:var(--daluo-content-font-size,14px);line-height:calc(24px + var(--daluo-content-font-delta,0px));position:relative}
 /* ── 会话统计（逐条对 dsh 'ui-chat/src/client/chat/StatsPills.module.css'，2026-09-17）────
    卡片下方一行**两枚胶囊**（不是一条线）：13/20 tertiary、tabular-nums、圆角 24、'padding:1px 8px'，
    整行居中、宽 = 内容列（'max-width:var(--daluo-chat-content-width)'）、'padding:4px 32px 0'。 */
@@ -1639,6 +1648,10 @@ button:disabled{opacity:.5;cursor:default}
 aside.rightdock{--dock-chat-floor:320px;display:flex;flex-direction:column;width:var(--dock-w,22rem);max-width:calc(var(--ui-vw) - var(--rail-w, 280px) - var(--dock-chat-floor));min-width:0;border-right:0;border-left:0.5px solid var(--daluo-alias-border-l4);background:var(--daluo-alias-bg-base);padding:0;overflow:hidden}
 /* 全屏档（dsh 的 push 模式）：对话列被推出去 ⇒ 上限那条要让开（宽度由 --dock-w 自己算） */
 aside.rightdock.full{max-width:none}
+/* `hidden` 属性是 dock 开合的**唯一**开关，但作者样式 `aside.rightdock{display:flex}`
+   会盖掉 UA 的 `[hidden]{display:none}`（特异性 0,1,1 > 0,0,1,0）⇒ 收起后右栏仍占 352px、
+   中列被压窄（与 dsh 的首屏差异最大的一块）。这条把它钉回来。 */
+aside.rightdock[hidden]{display:none}
 .fresize{width:5px;margin-left:-5px;cursor:col-resize;flex:0 0 auto;background:none;border:0;padding:0}
 .fresize:hover,.fresize[data-dragging]{background:var(--accent)}
 .fresize:focus-visible{outline:2px solid var(--accent)}

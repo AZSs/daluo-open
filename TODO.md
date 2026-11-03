@@ -882,6 +882,16 @@
       对照图 `.scratch/dsh-web-style/shots/`（dsh/daluo 各亮暗两张，1600×1000）。**后续批次未做**（不许当已收）：
       字体/字号、外壳布局度量（侧栏/中列/右栏/输入区/空态）、共享组件皮肤（侧栏行、按钮、会话行、消息流、工具卡、
       设置浮层、右栏、菜单/浮层）——对 dsh 有而 daluo 没有的面，按「诚实缺口」逐条登记。
+    - [x] **Web 视觉 1:1：外壳度量与空态（2026-11-03，本笔，第二批）**：token 层之后首屏仍差一块，
+      差距在几何：用 `.scratch/dsh-web-style/spec.mjs` 在真浏览器（1600×1000 空态）逐元素量 30 个计算属性，
+      对齐侧栏 280/品牌行 60/新会话 252×38 圆角 12 白卡/会话行 256×32 圆角 12/项目行 256×34/设置行 32/
+      中列 1320/输入卡 877×114 圆角 28/空态标题 26px/500。**同批抓到真缺陷**：右栏「收起」关不掉
+      （`aside.rightdock{display:flex}` 盖掉 UA `[hidden]{display:none}` ⇒ 关着的右栏仍占 352px、中列 968、
+      输入卡 712），修 `aside.rightdock[hidden]{display:none}`，复盘 `postmortem/0006-right-dock-never-hides.md`。
+      判据：新增 fixture `dsh-web-0.2.1-rc.5.shell.json` + `verify:web` 第 30 条逐项比对（缺元素也算红），
+      违规样本（改回 `display:flex`）→ 判据红 `centerCol dsh=1320 daluo=968`、exit 1；修后 **30/30 绿**。
+      决策/度量表/IA 差异：`spec/web-ui.md` 决策 25-ter；对照图 `.scratch/dsh-web-style/shots/`。
+      **仍未做**：输入区内胆（发送钮 disabled 态/附件座/模型座）、消息流、工具卡、设置浮层、右栏、菜单/浮层皮、轨迹区。
     - [ ] P6 之后的未收账（都带指针，不许当已收）：①图片预览字节端点（`/file` 对二进制 415 + CSP 只有 `img-src data:`）；
       ②轨迹的搜索/导轨四投影/详情面板/行点击跳转未迁；③`/live` 无 `id:` 帧 ⇒ 断线期间增量不可恢复（服务端现状）；
       ④`/watch` 断线 + `Last-Event-ID` 续取的端到端链路只到纯逻辑判据，未见真浏览器；⑤`/file-version` 探针不接会话

@@ -677,6 +677,49 @@ onboarding/typography/gradients/elevation/code/scrollbar/cornerShape）。改名
 消息流、工具卡、设置浮层、右栏、菜单）是后续批次；亮暗对照图见 `.scratch/dsh-web-style/shots/`
 （dsh 与 daluo 各两张，1600×1000）。
 
+#### 25-ter. 外壳度量与空态：**按元素级真浏览器计算值**逐项对（2026-11-03 第二批）
+
+token 层对到 402 条字符串相等之后，首屏仍差一块——差距在**几何**不在颜色。这一批把「像不像」拆成
+可量的字段：宽度/高度/圆角/字号/字重/内边距/底色，逐元素比。
+
+**取源**：`.scratch/dsh-web-style/spec.mjs`（daluo 端）与 `.scratch/dsh-web-style/probe.mjs`（dsh 端）同口径：
+headless Chrome、`Emulation.setDeviceMetricsOverride(1600×1000)`、空态、遍历 DOM 取 30 个计算属性，
+产出 `daluo-spec-light.json` / `dsh-spec.json`（296 个元素）。对账表（dsh 实测 → 本仓改后）：
+
+| 元素 | dsh 0.2.1-rc.5（1600×1000 空态） | daluo 改后 |
+|---|---|---|
+| 侧栏列 | 280px 宽、`specific-sidebar-fill`（#f9fafb）、padding 6/12 | 同 |
+| 品牌行 | 256×60、mark 24 高、名称 18px/600 | 同 |
+| 新会话 | 252×38、圆角 12、白底 + `border-l3` 1px、500 字重、内容居中、快捷键贴右 | 同（原为 32 高透明行） |
+| 会话行 / 项目行 | 256×32 / 256×34、圆角 12、选中底 `interactive-bg-hover` | 同（原圆角 8） |
+| 设置入口 | 高 32、圆角 12 | 同（原 42） |
+| 侧栏分类区 | region 272 宽（含负外边距）、行区 256、底 40 | region 272 / 行 256 / 底 40 |
+| 中列 | 1320 宽（右栏关：`rightbarCol` 宽 0） | 1320（修了 `[hidden]` 失效，见下） |
+| 输入卡 | 877×114、圆角 28、上内边距 8、行距 12 | 同（原 712/22——被右栏压窄） |
+| 空态标题 | 品牌鱼 34×25 + 26px/500 标题同一行，行高 32 | 同（标题改「大罗」，提示语降为下一行 14px） |
+
+**同批抓到的真缺陷（用户面）**：右栏 dock 的「收起」从来关不掉——`DockView` 用原生 `hidden` 表达关，
+store 缺省也是关，但作者样式 `aside.rightdock{display:flex}` 特异性盖过 UA 的 `[hidden]{display:none}`
+⇒ 关着的右栏照样占 352px、中列只剩 968、输入卡被压成 712。这解释了「daluo 首屏比 dsh 窄一块」里
+最大的一笔。修法与复盘见 `postmortem/0006-right-dock-never-hides.md`。
+
+**IA 差异（不是 CSS，如实登记，不当已收）**：dsh 侧栏顶部是「插件 / 自动化任务 / 更多」三条导航行，
+工作区段头带搜索与两个图标钮，底部是「更多」；daluo 是「项目 / 归档」分段 + 项目区（浏览目录/登记新项目）
++ 任务段 + 设置。两边**功能集不同源**（daluo 无「插件」&「自动化任务」侧栏入口；dsh 无项目/归档分段），
+本批只对齐**共有元素**的度量与皮肤，不伪造对方没有的入口。
+
+**判据**：
+- `packages/server/test/fixtures/dsh-web-0.2.1-rc.5.shell.json`：dsh 真浏览器量出的 9 组外壳度量；
+  `verify:web` 第 **30** 条判据逐项比（宽度/圆角/字号/字重/底色，缺元素也算红）。跑在「打开会话之前」
+  的空态现场。
+- 违规样本已红过：把 `[hidden]{display:none}` 改回 `flex` → 判据红
+  `centerCol.width dsh=1320 daluo=968; composerCard.width dsh=877 daluo=712`，exit 1；还原后 30/30 绿。
+- 对照图（1600×1000）：`.scratch/dsh-web-style/shots/{dsh,daluo}-{light,dark}.png`。
+
+**边界（诚实记，下一批）**：输入区内胆（发送钮的 disabled 态、附件/模型座的位置与皮肤）、
+消息流（气泡/代码块/工具卡）、设置浮层、右栏、菜单/浮层皮、轨迹区，以及上表未覆盖的字体层级
+（排印 token 已 1:1，但逐元素用在哪一档仍需按 dsh 组件表核）。
+
 **这一片的边界（诚实记）**：本决策只做**token 层 + 三件机制**。用户点名的**会话区 / 轨迹区 / 文件预览**
 三个区块的度量对齐（消息行、输入栏、工具行、时间线、文本预览）是**接着的三片**，各自要按 dsh 对应模块的
 CSS 逐条取度量，见 `TODO.md`「对齐 dsh 外观层」一节——**没有一次做完**，别把它当已完成。
