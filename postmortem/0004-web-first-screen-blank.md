@@ -19,10 +19,10 @@ P6 切到 React 后，旧页的 `body > main` 变成了 `body > #root > main`。
 - 2026-11-02 18:07 P6 收口提交：`/` 换 React 外壳、旧页与 `ui/page.css` 删除；验收脚本 22 条全过。[证据: commit 9f8caec1]
 - 2026-11-02 18:30 收尾提交：验收脚本进仓为 `npm run verify:web`（22 条），此后无人再跑真浏览器。[证据: commit f70bb83d]
 - 2026-11-03 09:03 用户启动 `daluo serve 8899` 并在浏览器打开：侧栏正常、中列整片空白（会话 86 条）。[证据缺失: 用户截图在会话附件里，未入库]
-- 2026-11-03 09:1x 用 headless Chrome + CDP 对着**同一个真 server**复现：`#conv` 高 3141.78px（`innerHeight` 1000），`.hero` y=1430.9、`#prompt` y=1564.9，`window.scrollY=0`；DOM 里 hero/composer 都在、无 console 报错。[证据: file packages/web/src/styles/page.css:902]
-- 2026-11-03 09:2x 归因：旧页 `body > main`（`main` 是 body 直系 flex 子），React 后 `body > #root > main`，而 `#root` 无任何样式；`body` 定高 + `main{flex:1}` 的高度链被新加的一层切断。[证据: file packages/web/src/main.tsx:34]
-- 2026-11-03 09:2x 先加**回归判据**再改样式：`scripts/web-acceptance.mjs` 加两条「首屏视口」检查，对着未修的树跑 → 2 条红、退出码 1（修复前的红证）。[证据: file scripts/web-acceptance.mjs:248]
-- 2026-11-03 09:2x 修：`#root{flex:1;min-height:0;display:flex;flex-direction:column}`；`npm run build -w @daluo/web` 后重跑验收 → 24/24 全绿、退出码 0。[证据: file packages/web/src/styles/page.css:902]
+- 2026-11-03 09:1x 用 headless Chrome + CDP 对着**同一个真 server**复现：`#conv` 高 3141.78px（`innerHeight` 1000），`.hero` y=1430.9、`#prompt` y=1564.9，`window.scrollY=0`；DOM 里 hero/composer 都在、无 console 报错。[证据: commit e585f75d]
+- 2026-11-03 09:2x 归因：旧页 `body > main`（`main` 是 body 直系 flex 子），React 后 `body > #root > main`，而 `#root` 无任何样式；`body` 定高 + `main{flex:1}` 的高度链被新加的一层切断。[证据: commit 9f8caec1]
+- 2026-11-03 09:2x 先加**回归判据**再改样式：`scripts/web-acceptance.mjs` 加两条「首屏视口」检查，对着未修的树跑 → 2 条红、退出码 1（修复前的红证）。[证据: commit fa17e500]
+- 2026-11-03 09:2x 修：`#root{flex:1;min-height:0;display:flex;flex-direction:column}`；`npm run build -w @daluo/web` 后重跑验收 → 24/24 全绿、退出码 0。[证据: commit e585f75d]
 
 ## Root cause
 

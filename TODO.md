@@ -1044,6 +1044,14 @@
       标注「未逐项重测」（材质已于旧第八批按 dsh 菜单调过，DOM 结构不同）。亮/暗逐屏对账表（6 屏 × 两档
       截图证据 + 7 批 commit/决策/闸总表）见 `spec/web-ui.md` 决策 25-vicies。最终验证：`npm run check`
       全绿（603 files / 6595 tests / 7 skipped）、`verify:web` **37/37**、根 build 通过。
+    - [x] **删除 Web 前端源码，转入 dsh 源码重构（2026-11-03，用户决定）**：`packages/web/` 整包删除
+      （304 个文件，最后全量前端在 `fa17e500` 可回取）；同步适配 typecheck（去掉浏览器侧第二程序）、build
+      （去掉 vite 与 `dist/ui-web/` 拷贝）、`package.json`（去掉 `verify:web`/`check:web-endpoints`）、
+      `check-gates` 下限 14→13（受检面随前端删除）、删除 `theme-tokens.test.ts`、theme/web 服务端判据改用
+      `fixtures/web-shell/`、`web.ts` 缺产物报错改成「源码已删除、API 仍可用」、`verify-install.ts` 去掉
+      ui-web 硬检查、postmortem 里指向已删文件的 `file:line` 证据改成 `commit <hash>`（仍可机验）。
+      验证：`npm run check` 全绿（**494 files / 5769 tests / 7 skipped**）、`npm run build` 通过。
+      重构计划（按模块 copy dsh 源码 + 只换功能）见 `spec/web-ui.md` 决策 25-unvicies。
     - [ ] P6 之后的未收账（都带指针，不许当已收）：①图片预览字节端点（`/file` 对二进制 415 + CSP 只有 `img-src data:`）；
       ②轨迹的搜索/导轨四投影/详情面板/行点击跳转未迁；③`/live` 无 `id:` 帧 ⇒ 断线期间增量不可恢复（服务端现状）；
       ④`/watch` 断线 + `Last-Event-ID` 续取的端到端链路只到纯逻辑判据，未见真浏览器；⑤`/file-version` 探针不接会话

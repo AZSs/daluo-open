@@ -23,8 +23,8 @@ React/Vite 新前端按 spec 在 `/app` 上线后，第一次用真 server + 真
 - P0 四块（stream/composer/dock/settings）接线完成，vitest 455 用例 + tsc 0 错误全绿，`/app` 静态产物正常 [证据: commit 18211723]
 - 真浏览器第一批验收：截图整页**无样式**（裸 HTML），DevTools `Log.entryAdded` 报 CSP 拒绝外链样式——旧 CSP 只有 `style-src 'unsafe-inline'`，没有 `'self'`；修法 `webCsp()` 用**差集替换**（把旧 `style-src` 子句换成 `'self' 'unsafe-inline'`，其余逐字不动；找不到旧子句就抛，防止基线漂移后静默放行） [证据: file packages/server/src/web.ts:126]
 - 修完样式后暗色仍不对：用户 `theme=dark` 的 token 被 `page.css` 的 `:root` 同特异性规则盖掉；根因是主题 `<style id="user-theme">` 注在 module script 之前，而 Vite 7 把 `<link rel=stylesheet>` 排在 script 之后，同特异性下后者胜；修法把主题锚点改为 `</head>`（stylesheet 之后），插件脚本锚点仍是第一个 module script 之前（覆盖层必须先于页面脚本解析），两条锚点各自有闸 [证据: file packages/server/src/web.ts:159]
-- 打开一条真会话（约 500 条事件）后 2–3 秒抛 `Minified React error #185`（`Maximum update depth exceeded`），栈顶是 `forceStoreRerender` ← `WebStore.pushEvent`；逐个摘组件 bisect：摘掉 `TurnRail`/`JumpToBottom`/`TodoDock`/`SessionStats` 即不再复现，再在 effect 上打点确认是导航条 effect 里的 `setActive`；根因是 `/events` 重放时每条事件一次 `store.set` → 重渲 → effect 同步 `setState`，同一 flush 内嵌套更新被反复累加超过 React 上限 [证据: file packages/web/src/stream/chrome.tsx:51]
-- 修法：滚动读数**推到 `requestAnimationFrame`** 再 set，且用函数式 setState **同值短路**（读数没变就不 set）；修复后同一验收脚本 17 条全过、零运行时异常，补拍右栏/设置两张截图做视觉对照 [证据: file packages/web/src/stream/chrome.tsx:75]
+- 打开一条真会话（约 500 条事件）后 2–3 秒抛 `Minified React error #185`（`Maximum update depth exceeded`），栈顶是 `forceStoreRerender` ← `WebStore.pushEvent`；逐个摘组件 bisect：摘掉 `TurnRail`/`JumpToBottom`/`TodoDock`/`SessionStats` 即不再复现，再在 effect 上打点确认是导航条 effect 里的 `setActive`；根因是 `/events` 重放时每条事件一次 `store.set` → 重渲 → effect 同步 `setState`，同一 flush 内嵌套更新被反复累加超过 React 上限 [证据: commit e585f75d]
+- 修法：滚动读数**推到 `requestAnimationFrame`** 再 set，且用函数式 setState **同值短路**（读数没变就不 set）；修复后同一验收脚本 17 条全过、零运行时异常，补拍右栏/设置两张截图做视觉对照 [证据: commit e585f75d]
 
 ## Root cause
 

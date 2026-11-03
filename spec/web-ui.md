@@ -809,6 +809,47 @@ inline code pill/链接色与 dsh 不同；④输入区没有 goal-bar（“已�
 5. **输入区组**：composer card 结构（两行：input scroll + row）、composerDock chips、send/attach、footer 状态栏、goal-bar。
 6. **左栏组**：logoRow/newSession/panelList/regionArea/settingsArea 行（与 dsh 同结构，工作区/会话行按现有数据）。
 7. **右栏/设置/菜单余项**、**轨迹页**（工具栏 + 时间线 + 表格 + 详情面板）。
+#### 25-unvicies. 删除 Web 前端源码，转入「copy dsh 源码、只替换功能」的重构（2026-11-03）
+
+**用户决定**（原话两轮：「copy 他 dsh 的 web 前端源码，只替换功能吧」「那就先删掉项目的所有 web 端代码吧，后续再重构」）。
+不再走「手写 CSS 逐条对账 dsh 计算值」的路线，改为**按模块搬 dsh 客户端源码结构**，只把数据/连接/插槽/i18n
+运行时换成大罗自有实现（红线不变：UI 可复刻、功能/架构自研，来源与许可随代码）。
+
+**本次删除**：`packages/web/` 整包（304 个受版本控制文件：React 组件、vendored 的 dsh 样式、测试、
+vite 配置与产物目录）。删除前完整保留在 git 历史里（最后含全量前端的是 `fa17e500`），需要时可按需取回
+单个文件/样式，不必从零重画。
+
+**同批适配（删了就得让仓回到绿，不能留半截）**：
+- `tsconfig.json` / `scripts/typecheck.ts`：浏览器侧第二个 TS 程序（DOM lib + jsx）移除，typecheck 回到单程序。
+- `scripts/build.ts`：去掉 `vite build` 与 `dist/ui-web/` 拷贝；构建链只剩 CLI bundle（重构后的前端在此处重新接入）。
+- `package.json`：删 `verify:web`、`check:web-endpoints`（及其在 check 链里的位置）。
+- 闸退役：`scripts/web-acceptance.mjs`、`scripts/check-web-endpoints.ts` 删除；`check-gates` 注册表下限
+  **14 → 13**（受检面 `packages/web/src` 没了，退役理由按纪律写进注释）。前端重建后该闸按前后端一体重建、下限抬回。
+- `packages/server/test/theme-tokens.test.ts` 删除：它的真相源是 `packages/web/src/styles/page.css`（已删），
+  dsh computed 夹具留在 `packages/server/test/fixtures/`，新前端落地时按新 token 文件重建这条契约。
+- `packages/server/test/theme.test.ts`：真起服务的页面注入判据改用 `fixtures/web-shell/` 夹具（不再依赖本机 vite build）。
+- `packages/server/src/web.ts`：路由与注入逻辑**保留**（重构后的前端按同一路径接入），缺产物时的报错改成
+  「Web 前端源码已删除，转入重构；API 仍可用」，并同步 `web.test.ts` 的断言。
+- `scripts/verify-install.ts`：tarball 的 `dist/ui-web/*` 硬检查随前端一起移除（重构后按原口径恢复）。
+- `postmortem/0003,0004,0005,0006` 里指向已删文件的 `file:line` 证据改成 `commit <hash>`（该文件最后一次被改的提交），
+  证据仍可机验（`git cat-file -e`），不靠记忆。
+
+**仍保留**：服务端 API/静态托管机制、`daluo serve`、`spec/web-ui.md` 的历史决策（作为重构的对照资料）、
+`.scratch/dsh-web-style/` 的 dsh 真机探针与截图（重构期的基准）。
+
+**验证**：`npm run check` 全绿（**494 files / 5769 tests / 7 skipped**，比删除前少 109 个前端文件、826 条前端用例）；
+`npm run build` 通过（不再有前端步骤）。
+
+**下一步（重构计划，按模块 copy dsh 源码 + 换接线层）**：
+1. `ui-primitives`（Button/Tooltip/Menu/markdown 排印原语，纯展示）；
+2. `ui-conversation`（InputBar / ChatFlow / MessageRow / AssistantMarkdown / TurnMeta / actions）——观感大头；
+3. `ui-sidebar`（logoRow/newSession/panelList/会话列表）；
+4. `ui-dockkit` + `ui-sidebar-right`（右栏三态与 tab strip）；
+5. `ui-settings-*` 与 `ui-trajectory`；
+6. `ui-layout` / `web` 外壳装配。
+每模块一个 commit，保持 `npm run check` 全绿；数据层用大罗现有的 store/API client 适配，不引入 dsh 的
+connection/slots/i18n/插件运行时。
+
 #### 25-vicies. 第十九批：右栏 / 设置 / 菜单余项 / 轨迹页 + 整体逐屏对账（2026-11-03）
 
 按 25-terdecies 的 7 批计划执行**第 7 批（最后一批）**，并做一次**亮/暗两档逐屏对账收尾**。

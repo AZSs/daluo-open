@@ -31,14 +31,11 @@ try {
     锁文件,
     () =>
       new Promise<void>((resolve) => {
-        // **两个 TS 程序**（spec/web-frontend.md 决策 1）：
-        // ①仓根 tsconfig（node 侧：core/cli/server/插件，lib 只有 ESNext）；
-        // ②packages/web（浏览器侧：lib 加 DOM、jsx=react-jsx）。
-        // 为什么必须分开：DOM lib 一旦进 node 侧程序，会和 @types/node 的 fetch/BodyInit 打架
-        // （Buffer 不再是合法 body），实测一开就 5 处报错。两套 lib 只能各管一段。
+        // **一个 TS 程序**：仓根 tsconfig（node 侧：core/cli/server/插件，lib 只有 ESNext）。
+        // 2026-11-03 用户决定删除 Web 前端（`packages/web`）转入 dsh 源码重构 ⇒ 浏览器侧的
+        // 第二个程序（DOM lib + jsx）随之移除；重构落地时按新前端的 tsconfig 重新加回。
         const 程序们 = [
           ['tsc', ['--noEmit', '--incremental', '--tsBuildInfoFile', 构建信息, ...process.argv.slice(2)]],
-          ['tsc', ['-p', 'packages/web/tsconfig.json', ...process.argv.slice(2)]],
         ]
         let 下标 = 0
         const 跑下一个 = (): void => {

@@ -63,23 +63,8 @@ function main(): void {
     const 缺的 = 资源.filter((a) => !files.includes(a))
     if (缺的.length > 0) throw new Error(`tarball 缺页面资源（serve 的页面会起不来）：\n  ${缺的.join('\n  ')}`)
 
-    // ④ **前端产物**（`spec/web-frontend.md` 决策 1/5，P6 起是唯一的页面）：`GET /` 在分发形态按
-    // `<run.js 同目录>/ui-web/` 找 `index.html` 与带 hash 的 `assets/*.js`（`web.ts` 的打包态分档）。
-    // 漏拷的症状是「构建绿、装出来 `/` 500」——在这里钉住。
-    const uiWebIndex = 'package/dist/ui-web/index.html'
-    if (!files.includes(uiWebIndex)) {
-      throw new Error('tarball 缺前端外壳（dist/ui-web/index.html：分发形态的 `GET /` 会 500）')
-    }
-    const uiWebJs = files.filter((f) => /^package\/dist\/ui-web\/assets\/[^/]+\.js$/.test(f))
-    if (uiWebJs.length === 0) {
-      throw new Error('tarball 缺前端 bundle（dist/ui-web/assets/*.js：Vite 带 hash 的产物没进包）')
-    }
-    // 外壳必须引用 `/assets/`：base 写错时 tarball 里文件齐全、页面却白屏（URL 与服务端路由对不上）。
-    const uiWebIndexHtml = tarIn(['-xOzf', tarball, uiWebIndex])
-    if (!uiWebIndexHtml.includes('/assets/')) {
-      throw new Error('dist/ui-web/index.html 没有引用 /assets/（vite base 写错了？分发形态的页面会白屏）')
-    }
-
+    // ④ 前端产物检查已移除（2026-11-03：Web 前端源码删除，转入 dsh 源码重构）。
+    // 重构落地后按原口径恢复：`dist/ui-web/index.html` + `assets/*.js` 必须进 tarball，且外壳引用 `/assets/`。
     // ⑤ 仓库外一次性 consumer：用 file: 指向本地 tarball（其余依赖走 registry）
     mkdirSync(join(consumerDir, 'node_modules'), { recursive: true })
     writeFileSync(

@@ -62,6 +62,9 @@ export interface WebServerOptions {
 /**
  * 解析 web dist 目录（绝对路径）：源码态 = `<repo>/packages/web/dist`；打包态 = `<run.js 同目录>/ui-web/`。
  *
+ * **2026-11-03 起 `packages/web` 源码已删除**（用户决定转入 dsh 源码整体重构，见 `spec/web-ui.md`）：
+ * 目录与产物暂时都不存在，`readWebIndex` 会 fail loud；路由代码保留到重构落地，届时按同一路径接入。
+ *
  * **空字符串是配置错误**：它会被 `resolve('')` 悄悄当成 cwd（于是页面读 `<cwd>/index.html`）——
  * 那种「写错了但看起来配上了」的形态最难查，所以在这里就抛（装配期 fail loud）。
  */
@@ -85,7 +88,8 @@ export function readWebIndex(webDir: string = resolveWebDir()): string {
   } catch (error) {
     throw new Error(
       `web 页面产物读不到：${file}（${(error as Error).message}）。`
-      + '最可能的原因：`packages/web/dist` 没构建 —— 跑一次 `npm run build -w @daluo/web`（或 `npm run build`）。',
+      + '2026-11-03 起 Web 前端源码已删除（转入 dsh 源码重构），产物目录暂不存在：'
+      + 'API 端点仍可用；重构后的前端重建产物后，这里按原路径自动接入。',
     )
   }
 }
