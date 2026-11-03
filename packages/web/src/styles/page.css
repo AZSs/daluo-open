@@ -1127,8 +1127,8 @@ aside.collapsed .navglyph{width:20px;height:20px;color:var(--daluo-alias-label-p
 .wsgroup .caret{color:var(--daluo-alias-label-tertiary);font-size:12px}
 .wstitle{font-weight:500;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* 工作区菜单（对齐 dsh 的 Workspaces 菜单）：已登记的根一步切换；「浏览目录…」才是picker */
-.wsmenu{margin:.2rem 0 .4rem;border:0;border-radius:20px;background:var(--daluo-specific-menu);padding:4px;display:flex;flex-direction:column;gap:.1rem;--daluo-elevation-stroke-color:var(--daluo-alias-border-l1);box-shadow:var(--daluo-elevation-prominent);--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}
-.wsmenu button{display:flex;align-items:center;gap:8px;width:100%;min-height:40px;padding:8px 10px;border:0;border-radius:10px;background:none;color:var(--daluo-alias-label-primary);cursor:pointer;text-align:left;font-size:14px;line-height:22px}
+.wsmenu{margin:.2rem 0 .4rem;border:0;border-radius:var(--daluo-radius-lg);background:var(--daluo-specific-menu);backdrop-filter:var(--daluo-menu-backdrop-filter);padding:4px;display:flex;flex-direction:column;gap:.1rem;--daluo-elevation-stroke-color:var(--daluo-alias-border-l1);box-shadow:var(--daluo-elevation-prominent);--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}
+.wsmenu button{display:flex;align-items:center;gap:8px;width:100%;min-height:40px;padding:8px 10px;border:0;border-radius:var(--daluo-radius-md);background:none;color:var(--daluo-alias-label-primary);cursor:pointer;text-align:left;font-size:14px;line-height:22px}
 .wsmenu button:hover{background:var(--daluo-alias-interactive-bg-hover)}
 .wsmenu button .wsm-sub{font-size:12px;line-height:18px;color:var(--daluo-alias-label-tertiary);margin-left:auto}
 .wsmenu button[aria-current="true"]{color:var(--accent);font-weight:600}
@@ -1196,8 +1196,8 @@ aside button.sess.active{background:var(--daluo-alias-interactive-bg-hover)}
 .sessmore{flex:none;display:none;align-items:center;justify-content:center;width:16px;height:20px;border:0;background:none;color:var(--daluo-alias-label-tertiary);cursor:pointer;font:16px var(--daluo-font-family-code);padding:0}
 .sessrow:hover .sessmore,.sessrow.menuopen .sessmore,.sessrow:focus-within .sessmore{display:inline-flex}
 .sessmore:hover{color:var(--daluo-alias-label-primary)}
-.sessmenu{position:absolute;right:.2rem;top:100%;z-index:12;background:var(--daluo-specific-menu);border:0;border-radius:20px;box-shadow:var(--daluo-elevation-prominent);padding:4px;display:flex;flex-direction:column;min-width:8rem;--daluo-elevation-stroke-color:var(--daluo-alias-border-l1);--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}
-.sessmenu button{display:flex;align-items:center;gap:8px;width:100%;min-height:40px;padding:8px 10px;border:0;border-radius:10px;background:none;color:var(--daluo-alias-label-primary);cursor:pointer;text-align:left;font-size:14px;line-height:22px}
+.sessmenu{position:absolute;right:.2rem;top:100%;z-index:12;background:var(--daluo-specific-menu);backdrop-filter:var(--daluo-menu-backdrop-filter);border:0;border-radius:var(--daluo-radius-lg);box-shadow:var(--daluo-elevation-prominent);padding:4px;display:flex;flex-direction:column;min-width:8rem;--daluo-elevation-stroke-color:var(--daluo-alias-border-l1);--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}
+.sessmenu button{display:flex;align-items:center;gap:8px;width:100%;min-height:40px;padding:8px 10px;border:0;border-radius:var(--daluo-radius-md);background:none;color:var(--daluo-alias-label-primary);cursor:pointer;text-align:left;font-size:14px;line-height:22px}
 .sessmenu button:hover{background:var(--daluo-alias-interactive-bg-hover)}
 .sessmenu button.danger{color:var(--daluo-alias-state-error-primary)}
 .sessmenu button.danger:hover{background:var(--daluo-alias-interactive-bg-hover-danger)}
@@ -1456,8 +1456,10 @@ form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--dalu
 /* 标题行内改名：**长得像标题**（不是显眼的输入框）——改名是一次就地编辑，不是表单 */
 .titlerename{font:inherit;color:var(--daluo-alias-label-primary);background:var(--daluo-alias-bg-module-platform);border:0.5px solid var(--daluo-alias-border-l3);border-radius:8px;padding:2px 8px;min-width:12rem;outline:none}
 .titlerename:focus{border-color:var(--daluo-alias-label-secondary)}
-.appmenu{position:absolute;z-index:12;max-height:320px;overflow:auto;min-width:10rem;padding:4px;background:var(--daluo-specific-menu);border:0;border-radius:20px;--daluo-elevation-stroke-color:var(--daluo-alias-border-l1);box-shadow:var(--daluo-elevation-prominent);--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}
-.appmenu button{display:block;width:100%;border:0;background:none;border-radius:6px;padding:6px 8px;text-align:left;font:inherit;font-size:13px;color:var(--daluo-alias-label-primary);cursor:pointer}
+.appmenu{position:absolute;z-index:12;max-height:320px;overflow:auto;min-width:10rem;padding:4px;background:var(--daluo-specific-menu);backdrop-filter:var(--daluo-menu-backdrop-filter);border:0;border-radius:var(--daluo-radius-lg);--daluo-elevation-stroke-color:var(--daluo-alias-border-l1);box-shadow:var(--daluo-elevation-prominent);--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}
+/* dsh 基础菜单行（._item_4ub78_90）：min-height 34 / padding 6 8 / radius-md(12) / 13px-20。
+   改前 r6、无 min-height。 */
+.appmenu button{display:flex;align-items:center;gap:6px;box-sizing:border-box;width:100%;min-height:34px;border:0;background:none;border-radius:var(--daluo-radius-md);padding:6px 8px;text-align:left;font:inherit;font-size:13px;line-height:20px;color:var(--daluo-alias-label-primary);cursor:pointer}
 .appmenu button:hover{background:var(--daluo-alias-interactive-bg-hover)}
 /* ＋ 菜单（dock 那张类型表）：贴按钮下方开、视口坐标（.appmenu 默认是相对定位祖先，这里得 fixed）。 */
 .dockmenu{position:fixed;z-index:13}
@@ -1476,7 +1478,7 @@ form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--dalu
    在输入卡里像一枚独立按钮，与 dsh 的「轻座位」不一致。 */
 .accesschip{flex:none;display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 4px 0 8px;border:0;border-radius:8px;background:transparent;color:var(--daluo-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;font-weight:500;cursor:pointer;white-space:nowrap}
 .accesschip:hover{background:var(--daluo-alias-interactive-bg-hover);color:var(--daluo-alias-label-primary)}
-.accessmenu{position:fixed;z-index:12;min-width:13rem;padding:4px;background:var(--daluo-specific-menu);border:0;border-radius:20px;--daluo-elevation-stroke-color:var(--daluo-alias-border-l1);box-shadow:var(--daluo-elevation-prominent);--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}
+.accessmenu{position:fixed;z-index:12;min-width:13rem;padding:4px;background:var(--daluo-specific-menu);backdrop-filter:var(--daluo-menu-backdrop-filter);border:0;border-radius:var(--daluo-radius-lg);--daluo-elevation-stroke-color:var(--daluo-alias-border-l1);box-shadow:var(--daluo-elevation-prominent);--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}
 .accessmenu button{display:block;width:100%;border:0;background:none;border-radius:6px;padding:6px 8px;text-align:left;font:inherit;font-size:13px;color:var(--daluo-alias-label-primary);cursor:pointer}
 .accessmenu button:hover{background:var(--daluo-alias-interactive-bg-hover)}
 .accessmenu button[aria-current="true"]{color:var(--daluo-alias-link);font-weight:500}
@@ -1544,7 +1546,7 @@ form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--dalu
    底走 'specific-menu'、分离靠 'elevation-prominent'（描边起头的柔光，不是粗阴影）、**没有边框**；
    行 'min-height:40px' / 'padding:8px 10px' / 'gap:8px' / 圆角 10px / **14px 正文字体**（改前是 12px 等宽），
    选中行底色 'interactive-bg-hover'；图标 16px（我们用**文件类型配色**那套），路径靠右、dimmed、省略号。 */
-.refs{position:absolute;bottom:calc(100% + 4px);left:0;right:0;box-sizing:border-box;max-height:400px;overflow:auto;padding:4px;display:flex;flex-direction:column;background:var(--daluo-specific-menu);border:0;border-radius:20px;box-shadow:var(--daluo-elevation-prominent);z-index:5;--daluo-elevation-stroke-color:var(--daluo-alias-border-l1);--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}
+.refs{position:absolute;bottom:calc(100% + 4px);left:0;right:0;box-sizing:border-box;max-height:400px;overflow:auto;padding:4px;display:flex;flex-direction:column;background:var(--daluo-specific-menu);backdrop-filter:var(--daluo-menu-backdrop-filter);border:0;border-radius:var(--daluo-radius-lg);box-shadow:var(--daluo-elevation-prominent);z-index:5;--daluo-elevation-stroke-color:var(--daluo-alias-border-l1);--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}
 .refrow{display:flex;align-items:center;gap:8px;width:100%;min-height:40px;box-sizing:border-box;padding:8px 10px;border-radius:10px;background:transparent;cursor:pointer;font-size:14px;line-height:22px;color:var(--daluo-alias-label-primary)}
 .refrow:hover,.refrow.sel{background:var(--daluo-alias-interactive-bg-hover)}
 .refrow .ricon{flex:none;display:inline-flex;align-items:center;width:16px;height:16px;color:var(--daluo-alias-label-tertiary)}
@@ -1617,7 +1619,7 @@ section[data-hero="1"] textarea{min-height:52px}
    以及**抬升面的滚动条拇指重绑到 l2**（同文件 :26-27）。
    改前：圆角 10px + 0.5px l3 实体描边 + 无重绑 ⇒ 比参考"方"且多一圈硬线。
    高度上限也对齐 ModelSelect.module.css:111 的 min(360px, calc(100vh - 96px))（本页 vh 用 --ui-vh）。 */
-.modelmenu{position:fixed;z-index:14;display:flex;flex-direction:column;width:320px;max-height:min(360px,calc(var(--ui-vh) - 96px));padding:4px;background:var(--daluo-specific-menu);border:0;border-radius:20px;--daluo-elevation-stroke-color:var(--daluo-alias-border-l1);box-shadow:var(--daluo-elevation-prominent);--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2);overflow:hidden}
+.modelmenu{position:fixed;z-index:14;display:flex;flex-direction:column;width:320px;max-height:min(360px,calc(var(--ui-vh) - 96px));padding:4px;background:var(--daluo-specific-menu);backdrop-filter:var(--daluo-menu-backdrop-filter);border:0;border-radius:var(--daluo-radius-lg);--daluo-elevation-stroke-color:var(--daluo-alias-border-l1);box-shadow:var(--daluo-elevation-prominent);--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2);overflow:hidden}
 .modelmenu[hidden]{display:none}
 /* 根 pane 的行（dsh .cell）：标签左、当前值右、再一枚 › */
 .mmcell{display:flex;align-items:center;gap:8px;width:100%;height:40px;padding:0 10px;border:0;border-radius:10px;background:none;color:var(--daluo-alias-label-primary);font:inherit;font-size:14px;line-height:22px;text-align:left;cursor:pointer}
@@ -1720,7 +1722,7 @@ aside.rightdock.full{max-width:none}
    树的展开态不被销毁。行是「图标 + 名字 + dim 目录前缀（右对齐）」，点文件开预览、点目录下钻。 */
 .fsearch{flex:1;min-height:0;overflow:auto;padding:8px 0 8px 8px}
 /* 后台任务浮层（spec/web-jobs.md）：与 appmenu 同皮；一行 = 命令 + 状态 + 用时（+ 运行中的停止钮）。 */
-.taskmenu{position:fixed;z-index:13;width:min(30rem,calc(var(--ui-vw) - 2rem));max-height:22rem;overflow:auto;padding:4px;background:var(--daluo-specific-menu);border:0;border-radius:20px;--daluo-elevation-stroke-color:var(--daluo-alias-border-l1);box-shadow:var(--daluo-elevation-prominent);--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}
+.taskmenu{position:fixed;z-index:13;width:min(30rem,calc(var(--ui-vw) - 2rem));max-height:22rem;overflow:auto;padding:4px;background:var(--daluo-specific-menu);backdrop-filter:var(--daluo-menu-backdrop-filter);border:0;border-radius:var(--daluo-radius-lg);--daluo-elevation-stroke-color:var(--daluo-alias-border-l1);box-shadow:var(--daluo-elevation-prominent);--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}
 .taskrow{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;cursor:pointer}
 .taskrow:hover{background:var(--daluo-alias-interactive-bg-hover)}
 .taskrow .tcmd{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--daluo-font-family-code);font-size:12px;color:var(--daluo-alias-label-primary)}

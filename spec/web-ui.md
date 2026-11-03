@@ -760,6 +760,30 @@ store 缺省也是关，可 `[hidden]{display:none!important}` 守卫**在源码
 右栏各面板、菜单/浮层材料、轨迹区；输入区内胆的 placeholder 文案与「工作区行」位置（dsh 在卡上方
 909×28 一行，本仓是卡上方一枚 workspace chip）仍属 IA 差异，不算已收。
 
+#### 25-nonies. 菜单/浮层材料（2026-11-03 第八批）
+
+用 `dsh-eval.mjs` 在真机量了两处菜单：账号菜单（底部）与模型菜单（输入区）。
+daluo 侧 `spec.mjs --menu`（开会话 → 点会话头 `#more`）。对账（1600×1000）：
+
+| 项 | dsh 实测/声明 | daluo 实测（本批后） |
+|---|---|---|
+| 菜单面圆角 | **16**（`radius-lg`；`_surface_ri079_1`） | **16** ✓（本仓 6 处菜单原都是 20） |
+| 菜单面底 | `--dsw-menu-surface-fill` = **rgba(248,249,250,0.58)** + `backdrop-filter: blur(40px) saturate(150%)` | rgba(248,249,250,0.58) ✓；本批补上 `backdrop-filter`（原缺） |
+| 菜单面内边距/阴影 | padding 4；`elevation-prominent` = 0 0 0 .5px + 0 3px 8px + 0 0 20px | 4px / 同一条阴影 ✓ |
+| 菜单面宽度 | min-width 144（compact 156）；账号菜单实测 124（按内容） | appmenu min-width 10rem；会话菜单 min-width 200（本仓按内容定，更宽） |
+| 行（基础） | `min-height:34px; padding:6px 8px; radius-md(12); font 13/20; gap 6` | `.appmenu button` **改后**同值（原 r6、无 min-height） |
+| 行（大号/账号菜单变体） | **40 高 / padding 8 10 / r12 / 14px-22**（真机 account menu 行） | `.wsmenu/.sessmenu button` **r10 → 12**，其余已同值 |
+| 分组标签 | 11px/15、padding 6 8、tertiary | 既有 `.mmhead` 12/18 —— 未改（尺寸差 1px，属于模型菜单自己的分组头，**未冒充已对齐**） |
+| 分隔线 | 0.5px、margin 3px 2px、border-l2 | 既有分隔线同色，margin 未核 |
+
+**顺带修掉一个真缺陷**：`SessionMenu`（侧栏行菜单与会话头 ⋯ 共用）还带着旧页**内联材质**——
+`borderRadius: 8`、白底、`0 8px 24px` 阴影、行内 padding ——类名上的 `.sessmenu` 规则被内联样式全压掉。
+本批删掉内联材质与行内 ITEM，材质/行交给 `.sessmenu` CSS（实测现在 r16 / rgba(248,249,250,0.58) /
+elevation-prominent / padding4；行 40 高 r12 14-22）。
+
+**结构边界（不冒充）**：dsh 菜单用 CSS anchor positioning（`anchor-name` / `position-anchor`）+ `position:fixed`；
+本仓用 JS 算位置写 inline style。dsh 菜单还有 `data-platform=darwin` 的 `_backing` 垫层（vibrancy 底），本仓没有。
+
 #### 25-octies. 右栏 dock 皮肤与默认宽度（2026-11-03 第七批）
 
 新增 `.scratch/dsh-web-style/dock-probe.mjs`：真机点会话头「打开右侧边栏」→ 量面板/tab strip/图标钮，
