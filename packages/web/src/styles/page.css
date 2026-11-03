@@ -894,6 +894,12 @@ select.chip:hover{color:var(--daluo-alias-label-primary)}
 .kindtag.kt-sys{color:var(--daluo-alias-label-secondary);background:var(--daluo-alias-bg-module-platform)}
 .trajrow:hover{background:var(--daluo-alias-interactive-bg-hover)}*{box-sizing:border-box}
 body{margin:0;height:var(--ui-vh);display:flex;flex-direction:column;font:14px/1.6 var(--daluo-font-family);color:var(--fg)}
+/* React 挂载点（P6 起）：旧页 `main` 是 `body` 的直系 flex 子，React 多出 `#root` 一层。
+   不补这条高度链，`main{flex:1}` 没有可 flex 的父级 ⇒ 中列高度改由侧栏内容撑：
+   真仓 86 条会话时实测 `#conv` 高 3141px（= 侧栏内容高），空态 hero/composer 被
+   `justify-content:center` 居中到 y≈1430 的视口外 ⇒ 首屏看起来一整片空白。
+   用户 2026-11-03 真跑截图即此形态；判据见 `scripts/web-acceptance.mjs` 的两条「首屏视口」检查。 */
+#root{flex:1;min-height:0;display:flex;flex-direction:column}
 main{flex:1;display:flex;min-height:0;overflow:hidden}
 /* ── 页面骨架（逐条对 dsh 'ui-layout/src/client/AppFrame.module.css' +
    'ui-sidebar/src/client/SidebarRoot.module.css'，2026-09-17）─────────────────────

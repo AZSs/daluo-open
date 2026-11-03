@@ -153,7 +153,7 @@ Vite `base = '/app/'`），旧 `GET /` 与 `/ui.js` 原样保留。**P6 已切�
 | 各服务端测试里的「呈现侧（`/ui.js`）」段（search/project/upload/live/sessions-revision/model-catalog） | 退役并留理由；**服务端 HTTP 契约判据一条不删弱**（逐文件报告见 commit message） |
 
 **验证**：`npm run check` 全绿（typecheck + 14 道静态闸 + vitest）；`packages/web` 94 文件 672 用例；
-真浏览器验收（`npm run verify:web`，真 server + 假 LLM + 真 Chrome over CDP）**22 条全过**：`/` 出 React 外壳、页面派发就绪接缝、
+真浏览器验收（`npm run verify:web`，真 server + 假 LLM + 真 Chrome over CDP）**22 条全过**（2026-11-03 扩到 24 条，见 §7）：`/` 出 React 外壳、页面派发就绪接缝、
 会话/流式占位/侧栏/dock 四入口/设置/轨迹/权限档/任务段、零运行时异常与零 CSP 违规。
 
 **仍未收的账（P6 不假装收掉）**：图片预览无字节端点；轨迹的搜索/导轨四投影/详情面板/行点击未迁；
@@ -253,3 +253,22 @@ P6 删旧页时把三块能力一起删掉了；判据退役报告把它们点�
 - 盘点基线：`spec/web-frontend-baseline.md`（778 行，只读；快照时 `page.js`/`page.css` 未变，
   `html.ts` 按 277 行版复核，`server.ts` 行号会漂但路径名稳定）。
 - 前置已完成：`spec/plugin-page.md`（插件脚本注入点/素材面/`page-ready` 交棒，与框架无关）。
+
+### 7. 真跑回归：首屏高度链（2026-11-03）
+
+用户启动 `daluo serve` 真跑，侧栏正常但中列**整片空白**。复现（headless Chrome 对同一真 server）：
+`#conv` 高 3141.78px 而 `innerHeight` 1000，空态 `.hero` y≈1430.9、`#prompt` y≈1564.9 —— hero/composer
+都在 DOM 里，但被居中到视口外。
+
+根因：旧页是 `body > main`（`main` 为 body 直系 flex 子），React 外壳多一层 `#root`；P6 只逐字搬了
+`page.css` 的组件皮肤，没给新挂载点补布局 ⇒ `main{flex:1}` 在非 flex 父级里退化为 `height:auto`，
+中列高度改由侧栏内容撑（本机 86 条会话 ⇒ 3141px），`section[data-hero="1"]{justify-content:center}`
+再把空态内容居中到视口外。
+
+修法：`packages/web/src/styles/page.css` 给 `#root` 补 `flex:1;min-height:0;display:flex;flex-direction:column`
+（旧页高度链的等价物）。判据：`scripts/web-acceptance.mjs` 新增两条**视口**判据——`#conv` 高必须 =
+`innerHeight`（±1px）；`hero.top ≥ 0` 且 `#prompt.bottom ≤ innerHeight`；**先对着未修的树跑到 2 条红
+（exit 1），修后 24/24 绿（exit 0）**。复盘：`postmortem/0004-web-first-screen-blank.md`。
+
+教训：「元素存在」判据不能替代「元素在视口内」；迁移对账必须含**宿主骨架**（body 的直接子级），
+不只是组件皮肤。

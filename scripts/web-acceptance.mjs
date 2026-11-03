@@ -231,6 +231,30 @@ try {
     (await evaluate(chromeSession, 'getComputedStyle(document.documentElement).getPropertyValue("--ui-scale").trim()')) !== '',
   )
 
+  // 首屏视口约束：真会话可能有几十上百条，侧栏内容**不能**把中列撑出视口。
+  // 这条是 2026-11-03 真跑抓到的缺陷的回归判据：body > #root > main 少了高度链时，
+  // `main{flex:1}` 失效 ⇒ 中列高度 = 侧栏内容高（实测 86 条会话时 3141px），
+  // 空态 hero/composer 被 `justify-content:center` 顶到 y≈1430（视口外）⇒ 用户看到的是一整片空白。
+  const 视口 = JSON.parse(String(await evaluate(chromeSession, `(() => {
+    const rect = (sel) => { const e = document.querySelector(sel); if (e === null) return null; const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, height: r.height } }
+    return JSON.stringify({
+      innerHeight: window.innerHeight,
+      conv: rect('#conv'),
+      hero: rect('.hero'),
+      prompt: rect('#prompt'),
+    })
+  })()`)))
+  check(
+    '首屏中列高度 = 视口高（不随侧栏会话条数长高）',
+    Math.abs(视口.conv.height - 视口.innerHeight) <= 1,
+    `#conv=${String(视口.conv.height)}px innerHeight=${String(视口.innerHeight)}px`,
+  )
+  check(
+    '首屏 hero 与 composer 都在视口内（空态不是一片空白）',
+    视口.hero !== null && 视口.prompt !== null && 视口.hero.top >= 0 && 视口.prompt.bottom <= 视口.innerHeight + 1,
+    JSON.stringify(视口),
+  )
+
   // 打开一个真会话：点侧栏第一条 → 等事件流渲染 → 断言消息/工具卡出现
   const clicked = await evaluate(
     chromeSession,
