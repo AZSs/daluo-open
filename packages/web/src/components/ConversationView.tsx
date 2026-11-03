@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { Composer } from './Composer.tsx'
-import { EnvBar } from './EnvBar.tsx'
-import { KeyHints } from './KeyHints.tsx'
 import { Thread } from './Thread.tsx'
 import { TopBar } from './TopBar.tsx'
 
@@ -49,10 +47,6 @@ export function ConversationView({ title, extraUser, onToggleTheme, onSend }: Co
             setDraft('')
           }}
         />
-        <EnvBar rightText="事件流已连接 · seq 1,284" align="composer" />
-        <div className="composer-hint">
-          <KeyHints />
-        </div>
       </div>
     </div>
   )
