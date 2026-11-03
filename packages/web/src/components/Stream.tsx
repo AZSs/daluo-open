@@ -90,12 +90,18 @@ export function Stream({
         // 打 `data-hero="1"` 让 composer 一起垂直居中（`page.js:5103`）。这里先补**品牌标记 + 原有文案**；
         // `data-hero` 与工作区 chip 要动 App.tsx / 工作区选择器（不在本次写域），差异见报告。
         <div className="hero">
-          <span aria-hidden="true" dangerouslySetInnerHTML={{ __html: brandMarkSvg(48) }} />
-          <h2>
+          {/* 标题行照 dsh ComposerHero 的节奏：品牌鱼 + 26px/500 短标题**同一行**（dsh 实测
+              headline 行高 32、鱼 34×25、标题 26/500），提示语降为下一行 14px 次要色。
+              改前是一行 1.05rem 的整句提示（26px 下会拉成一整行），与 dsh 首屏一眼可辨。 */}
+          <div className="hero-headline">
+            <span aria-hidden="true" dangerouslySetInnerHTML={{ __html: brandMarkSvg(48) }} />
+            <h2>大罗</h2>
+          </div>
+          <p className="hero-hint">
             {session === null
               ? '左栏选一个会话，或在下面直接提问——事件流会实时显示（读、改、跑命令都会出现在这里）。'
               : '这个会话还没有消息；在下面说一句话就开始。'}
-          </h2>
+          </p>
           {onOpenWorkspace === undefined ? null : (
             <div className="hero-chips">
               {/* 旧页 showHero 的工作区 chip（page.js:5108-5111）：**入口**，点了就用侧栏那颗控件，

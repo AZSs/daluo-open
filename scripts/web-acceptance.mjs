@@ -352,6 +352,35 @@ try {
     JSON.stringify(视口),
   )
 
+  // 外壳/空态度量对账（dsh 0.2.1-rc.5 真浏览器计算值，fixture: dsh-web-0.2.1-rc.5.shell.json）：
+  // 宽度/高度/圆角/字号/字重/底色逐条比，验的是「1:1」里最容易被 CSS 一层层改漂的那部分。
+  const shellSpec = JSON.parse(readFileSync(join(REPO, 'packages/server/test/fixtures/dsh-web-0.2.1-rc.5.shell.json'), 'utf8'))
+  const shellFit = await evaluate(chromeSession, `(async () => {
+    const spec = ${JSON.stringify(JSON.stringify(shellSpec.elements))}
+    const want = JSON.parse(spec)
+    const sel = {
+      sidebar: 'main > aside:not(.rightdock)', logoRow: '.logoRow', newSession: '#new-session',
+      sessionRow: 'aside button.sess', projectRow: '#wsgroup', settings: '#settings',
+      centerCol: '#conv', composerCard: '#composer', heroTitle: '.hero h2',
+    }
+    const read = (el) => {
+      const cs = getComputedStyle(el); const r = el.getBoundingClientRect()
+      return { width: Math.round(r.width), height: Math.round(r.height), borderRadius: cs.borderRadius,
+        fontSize: cs.fontSize, fontWeight: cs.fontWeight, backgroundColor: cs.backgroundColor, padding: cs.padding }
+    }
+    const bad = []
+    for (const [key, expect] of Object.entries(want)) {
+      const el = document.querySelector(sel[key]); if (el === null) { bad.push(key + ':missing'); continue }
+      const got = read(el)
+      for (const [prop, value] of Object.entries(expect)) {
+        if (got[prop] !== value) bad.push(key + '.' + prop + ' dsh=' + value + ' daluo=' + got[prop])
+      }
+    }
+    return bad.length === 0 ? 'ok' : 'bad|' + bad.slice(0, 6).join('; ')
+  })()`)
+  check('外壳/空态度量：侧栏/会话行/输入区/空态标题与 dsh 同值', shellFit === 'ok', String(shellFit).slice(0, 300))
+
+
   // 打开一个真会话：点侧栏第一条 → 等事件流渲染 → 断言消息/工具卡出现
   const clicked = await evaluate(
     chromeSession,

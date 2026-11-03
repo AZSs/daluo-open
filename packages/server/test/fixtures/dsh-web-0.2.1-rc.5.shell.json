@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "source": "DeepSeek Harness 0.2.1-rc.5（桌面应用 asar 解包；真浏览器 headless Chrome 1600×1000）",
+  "note": "外壳/空态关键元素的**真浏览器计算值**（getBoundingClientRect + getComputedStyle）。verify:web 拿它跟 daluo 真页面对账：宽度/高度/圆角/字号/字重/底色，任一不同即红。只收 daluo 也有的面（dsh 独有的 IA，如「插件/自动化任务」导航行，不在表里）。",
+  "provenance": {
+    "method": "headless Chrome over CDP，Emulation.setDeviceMetricsOverride(1600×1000)，页面空态（首启引导框已关）",
+    "script": ".scratch/dsh-web-style/probe.mjs（dsh 端）/ .scratch/dsh-web-style/spec.mjs（daluo 端，同口径）",
+    "capturedAt": "2026-11-03",
+    "dshBuild": "0.2.1-rc.5",
+    "viewport": {
+      "width": 1600,
+      "height": 1000
+    }
+  },
+  "elements": {
+    "sidebar": {
+      "width": 280,
+      "backgroundColor": "rgb(249, 250, 251)",
+      "padding": "6px 12px"
+    },
+    "logoRow": {
+      "width": 256,
+      "height": 60
+    },
+    "newSession": {
+      "width": 252,
+      "height": 38,
+      "borderRadius": "12px",
+      "fontSize": "14px",
+      "fontWeight": "500",
+      "backgroundColor": "rgb(255, 255, 255)"
+    },
+    "sessionRow": {
+      "width": 256,
+      "height": 32,
+      "borderRadius": "12px"
+    },
+    "projectRow": {
+      "width": 256,
+      "height": 34,
+      "borderRadius": "12px"
+    },
+    "settings": {
+      "height": 32,
+      "borderRadius": "12px"
+    },
+    "centerCol": {
+      "width": 1320
+    },
+    "composerCard": {
+      "width": 877,
+      "height": 114,
+      "borderRadius": "28px"
+    },
+    "heroTitle": {
+      "fontSize": "26px",
+      "fontWeight": "500"
+    }
+  }
+}

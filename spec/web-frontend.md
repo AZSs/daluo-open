@@ -153,7 +153,7 @@ Vite `base = '/app/'`），旧 `GET /` 与 `/ui.js` 原样保留。**P6 已切�
 | 各服务端测试里的「呈现侧（`/ui.js`）」段（search/project/upload/live/sessions-revision/model-catalog） | 退役并留理由；**服务端 HTTP 契约判据一条不删弱**（逐文件报告见 commit message） |
 
 **验证**：`npm run check` 全绿（typecheck + 14 道静态闸 + vitest）；`packages/web` 94 文件 672 用例；
-真浏览器验收（`npm run verify:web`，真 server + 假 LLM + 真 Chrome over CDP）**22 条全过**（2026-11-03 扩到 29 条：27 条见 §7/§8 + 2 条 token 层真浏览器对账，见 §9）：`/` 出 React 外壳、页面派发就绪接缝、
+真浏览器验收（`npm run verify:web`，真 server + 假 LLM + 真 Chrome over CDP）**22 条全过**（2026-11-03 扩到 30 条：27 条见 §7/§8 + 2 条 token 层真浏览器对账 + 1 条外壳度量对账，见 §9）：`/` 出 React 外壳、页面派发就绪接缝、
 会话/流式占位/侧栏/dock 四入口/设置/轨迹/权限档/任务段、零运行时异常与零 CSP 违规。
 
 **仍未收的账（P6 不假装收掉）**：图片预览无字节端点；轨迹的搜索/导轨四投影/详情面板/行点击未迁；
@@ -306,9 +306,14 @@ P6 删旧页时把三块能力一起删掉了；判据退役报告把它们点�
   `Emulation.setDeviceMetricsOverride`。原因是 headless 默认窗口只有 800×600（`innerHeight` 469px），
   空态 hero + composer 正好卡在首屏判据的边界上（`prompt.bottom=477.5` vs `innerHeight=469` ⇒ 假红）；
   dsh 的取证快照（token 计算值、元素度量）也都在 1600×1000 上读的，两边同档才对得上。
-- **新增 2 条 token 层真浏览器对账**：亮/暗各 1 条，拿
+- **新增 3 条「1:1」对账**（token 层 2 条 + 外壳度量 1 条）。外壳那条读
+  `packages/server/test/fixtures/dsh-web-0.2.1-rc.5.shell.json`（dsh 真浏览器量的 9 组度量：侧栏 280/品牌行 60/
+  新会话 252×38 r12/会话行 256×32 r12/项目行 256×34 r12/设置 32/中列 1320/输入卡 877×114 r28/空态标题 26-500），
+  逐项比 `getBoundingClientRect` + `getComputedStyle`，缺元素也算红；跑在「打开会话之前」的空态现场
+  （会话选中会换掉 hero、搜索过滤会清空列表——判据要贴着它要量的态）。验收数 **27 → 30**。
+- **token 层那 2 条**：亮/暗各 1 条，拿
   `packages/server/test/fixtures/dsh-web-0.2.1-rc.5.computed.json`（真浏览器在 dsh 页面 `body` 上读的
   **402 条 `--dsw-*`** 计算值）与 daluo 真页面的计算值**逐条**比对，任一 token 不同即红并打印前 6 条差异。
-  验收数 **27 → 29**。
+  
 - 断言集合的**边界**：这两条只证明 token 层（颜色/字体/圆角/阴影/渐变/排印）与 dsh 同值，
   不证明布局度量与组件皮肤——那两层另有批次与判据（见 `spec/web-ui.md` 25-bis 的「边界」段）。
