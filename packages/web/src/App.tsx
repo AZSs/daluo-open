@@ -170,6 +170,8 @@ export function App(): ReactNode {
                   />
                 }
               />
+              {/* dsh 的统计 dock 在输入卡片**下方**（`InputBar` root 的 .dock，12px 间距、4px 顶距） */}
+              <SessionStats events={state.events} />
             </div>
           </div>
           {view === 'trajectory' ? null : <TurnRail events={state.events} onJumpSeq={setFocusSeq} />}

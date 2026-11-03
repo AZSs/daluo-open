@@ -809,6 +809,58 @@ inline code pill/链接色与 dsh 不同；④输入区没有 goal-bar（“已�
 5. **输入区组**：composer card 结构（两行：input scroll + row）、composerDock chips、send/attach、footer 状态栏、goal-bar。
 6. **左栏组**：logoRow/newSession/panelList/regionArea/settingsArea 行（与 dsh 同结构，工作区/会话行按现有数据）。
 7. **右栏/设置/菜单余项**、**轨迹页**（工具栏 + 时间线 + 表格 + 详情面板）。
+#### 25-octodecies. 第十七批：输入区组对齐 dsh（卡片 / 统计 dock，2026-11-03）
+
+按 25-terdecies 的 7 批计划执行**第 5 批**（输入区组）。依据 = dsh **真机计算值**（5100 端口会话
+`Numeric input 111`：`#composer` 卡片、输入区、工具行、`.composerStack` 与
+`conversation.composer.dock`/`StatsPills`）+ dsh 源码
+`ui-conversation/src/client/skeleton/InputBar.module.css` 与 `ui-chat/src/client/chat/StatsPills.module.css`。
+
+**改前**：卡片 **877×114**（输入 52 高——`rows=2` 的浏览器缺省把卡片撑高 16px）、seat **122/132**、
+统计行 `.stats` 根本**没挂到 composer 下**（`SessionStats` 只在组件测试里，App 未渲染）且胶囊是
+24 圆角的手写样式。**改后**：
+
+- 输入区自增高（`ComposerView`）：先按相位取基准高（坐底 36 / hero 52，对应 dsh `.input` 与
+  `.hero .input` 的 min-height），量内容前把 `min-height`/`height` 归零再读 `scrollHeight`，上限 336；
+  **删掉** `components/Composer.tsx` 里重复的另一份 `height:'auto'` 自增高（它按 `rows=2` 读到 52，
+  是卡片高 114 的真因；React 父层 effect 在子层之后跑，会把子层写回的 36 覆盖回 52）。
+- 卡片间距：`form` 的 `margin-bottom:8px` 去掉，`.composerseat` 加 `padding-bottom:4px`（dsh `InputBar`
+  root 的 `padding:0 … 4`）⇒ 卡片与统计 dock 之间**没有**间距，4px 只留在最下沿。
+- 统计 dock：新增 vendored `dsh-ui/styles/stats-pills.css`（`anchor/pill/label/sep` → `dsh-stat-`），
+  `Stream.tsx` 的 `SessionStats` 改成 dsh 的 `anchor > pill > label` 静态形态（每项一个
+  `data-composer-stat` 条目），并在 `App.tsx` 的 `.composerseat` 里、`<Composer>` **之后**渲染
+  （dsh 同位置）。dsh 的胶囊是可点开明细弹窗的按钮（`stat-dialog`），大罗没有那份对话数据 ⇒ 只画
+  静态读数，不做假弹窗。
+
+**对账表**（1600×1000 亮档；dsh = 真机 `--eval`；daluo = `spec.mjs --eval` + 验收闸真浏览器）：
+
+| 项 | dsh 真机 | daluo 改后 |
+|---|---|---|
+| composer 卡片 | 877×98 @x=498、圆角 28、`padding-top:8`、`gap:12` | 877×98 @x=498、28、8、12 |
+| 卡片阴影 | `0 0 0 0.5px rgba(0,0,0,.1)` + `0 4px 16px` + `0 0 24px`（各 `.03`） | 同值（elevation-soft） |
+| 输入区 | 873×36、`padding:4px 8px 0 14px`、14/24、min-height 36 | 877×36（同内边距/字号/行高） |
+| 工具行 | 877×42、`height:34`、`padding:2px 8px 6px`、`gap:12` | 42、2 8 6、12 |
+| composerSeat | 1313×128 @y=872（卡片 98 + dock 26 + 4 底距） | 1313×128 @y=872 |
+| 统计 dock | 445×26、gap 12、`padding-top:4`、居中 | 26、12、4、居中 |
+| 统计条目 | 22 高、anchor 12/20 | 22、12/20 |
+| 统计胶囊 | `padding:1px 8px`、radius 8、`rgb(129,133,140)`（tertiary） | 同值 |
+
+**与 dsh 的差异（本批明确不装）**：① **goal-bar**（目标条 36px，dsh 在有 goal 的会话里出现）——
+大罗 Web 没有目标条 UI/入口，不伪造；② dsh 的 composer dock 还有队列 dock / 附件条 / 权限模式 chip 的
+数据级联动，本仓队列面板与权限 chip 是自己的实现（位置/尺寸已对齐，内部条目语义不同）；③ 统计胶囊
+的明细弹窗（`stat-dialog`：逐轮 token/缓存明细）不搬——没有对应数据源；④ dsh 输入区是
+`contenteditable` + lexical 编辑器（mention/命令高亮），本仓仍是 `textarea` + 自定义 `@`/`/` 菜单
+（视觉与高度已对齐，DOM 与高亮机制不同）。
+
+**回归闸**：`scripts/web-acceptance.mjs` 新增「输入区（卡片 877×98 / 输入 36 / 工具行 42 / seat 128 /
+统计 dock 26 dsh 同值）」——在会话态读卡片/输入区/工具行/seat/dock/anchor/pill 的计算值与矩形。
+**违规样本 → 变红**：把 `.composerseat` 的 `padding-bottom:4px` 改成 0 → `verify:web` exit **1**、
+唯一红行就是这条（`/tmp/verify-b17-red.log`）；恢复后 exit **0**、**35** 条全绿（`/tmp/verify-b17d.log`）。
+
+**证据**：`shots/daluo-{light,dark}-session.png`（改后真会话：877×98 卡片 + 底部统计 dock）、
+`/tmp/daluo-b17/daluo-spec-light.json`、`/tmp/verify-b17c.log`（35/35）。**下一批**：左栏组
+（logoRow 256×60 / 新会话 252×38 / 面板列表行 36 / settingsArea 256×52），即计划第 6 批。
+
 #### 25-septendecies. 第十六批：工具卡整组换成 dsh `ToolRow`（2026-11-03）
 
 按 25-terdecies 的 7 批计划执行**第 4 批**。依据 = dsh 源码 `ui-tool/src/client/tool/components/`

@@ -620,6 +620,45 @@ try {
     会话流.tailRoot !== null && 会话流.tailActions !== null
   check('会话流内部（用户动作行 / 已完成用时行 / 回合尾）', 会话流OK, JSON.stringify(会话流))
 
+  // 输入区组（第十七批）：会话态输入卡片 = dsh 真机 877×98（输入 36 高 + 工具行 42 + 卡片 8 顶距/
+  // 12 间距）、seat 128（卡片 98 + 统计 dock 26 + 4 底距，贴视口底）、统计条 = dsh StatsPills
+  // （dock 26：padding-top 4 + 22 条目；条目 anchor 12-20、pill padding 1 8 + 8 圆角 + tertiary）。
+  const 输入区 = JSON.parse(String(await evaluate(chromeSession, `(() => {
+    const r = (el) => { if (el === null) return null; const b = el.getBoundingClientRect(); return { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height) } }
+    const cs = (el, props) => { if (el === null) return null; const s = getComputedStyle(el); const out = {}; for (const p of props) out[p] = s[p]; return out }
+    const card = document.querySelector('#composer')
+    const ta = document.querySelector('#prompt')
+    const row = document.querySelector('#composer .crow')
+    const seat = document.querySelector('[data-composer-seat]')
+    const dock = document.querySelector('.dsh-stat-dock')
+    const anchor = dock === null ? null : dock.querySelector('.dsh-stat-anchor')
+    const pill = dock === null ? null : dock.querySelector('.dsh-stat-pill')
+    return JSON.stringify({
+      card: { rect: r(card), style: cs(card, ['borderRadius', 'paddingTop', 'gap']) },
+      ta: { rect: r(ta), style: cs(ta, ['minHeight', 'padding', 'fontSize', 'lineHeight']) },
+      row: { rect: r(row), style: cs(row, ['padding']) },
+      seat: r(seat),
+      dock: { rect: r(dock), style: cs(dock, ['display', 'gap', 'paddingTop', 'justifyContent']) },
+      anchor: cs(anchor, ['fontSize', 'lineHeight']),
+      pill: cs(pill, ['padding', 'borderRadius', 'fontSize', 'lineHeight']),
+      dockCount: dock === null ? 0 : dock.children.length,
+    })
+  })()`)))
+  const 输入区OK =
+    输入区.card !== null && 输入区.card.rect.w >= 876 && 输入区.card.rect.w <= 878 && 输入区.card.rect.h === 98 &&
+    输入区.card.style.borderRadius === '28px' && 输入区.card.style.paddingTop === '8px' && 输入区.card.style.gap === '12px' &&
+    输入区.ta !== null && 输入区.ta.rect.h === 36 && 输入区.ta.style.minHeight === '36px' &&
+    输入区.ta.style.padding === '4px 8px 0px 14px' && 输入区.ta.style.fontSize === '14px' &&
+    输入区.row !== null && 输入区.row.rect.h === 42 && 输入区.row.style.padding === '2px 8px 6px' &&
+    输入区.seat !== null && 输入区.seat.h === 128 && 输入区.seat.w === 1313 && Math.abs(输入区.seat.y + 输入区.seat.h - 1000) <= 1 &&
+    输入区.dock !== null && 输入区.dock.rect.h === 26 && 输入区.dock.style.display === 'flex' &&
+    输入区.dock.style.gap === '12px' && 输入区.dock.style.paddingTop === '4px' && 输入区.dock.style.justifyContent === 'center' &&
+    输入区.dockCount >= 1 &&
+    输入区.anchor !== null && 输入区.anchor.fontSize === '12px' && 输入区.anchor.lineHeight === '20px' &&
+    输入区.pill !== null && 输入区.pill.padding === '1px 8px' && 输入区.pill.borderRadius === '8px' &&
+    输入区.pill.fontSize === '12px' && 输入区.pill.lineHeight === '20px'
+  check('输入区（卡片 877×98 / 输入 36 / 工具行 42 / seat 128 / 统计 dock 26 dsh 同值）', 输入区OK, JSON.stringify(输入区))
+
   // markdown 排印组（第十五批）：量 vendored 排印表的真计算值——根字 14/24 + overflow-wrap:anywhere、
   // h2 19/700/28 + 32/16 边距、strong 600、li 间距 6、行内码 inline-flex pill（0.875em=12.25px、19 行高、
   // 0 5 内边距、8 圆角、0.5px 描边）、表格 wrapper（<4 列 dsh-md-tableFill、overflow-x:auto、max-width:100%）

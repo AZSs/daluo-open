@@ -443,7 +443,7 @@ describe('chrome：回合导航条 / 回到底部 / 任务 dock / 统计行', ()
     expect(html).toContain('aria-expanded="true"')
   })
 
-  it('统计行：轮/步 + token；空会话整行隐藏', () => {
+  it('统计 dock：dsh StatsPills 的 anchor > pill > label；空会话整行隐藏', () => {
     const html = render(
       createElement(SessionStats, {
         events: [
@@ -456,7 +456,10 @@ describe('chrome：回合导航条 / 回到底部 / 任务 dock / 统计行', ()
         ],
       }),
     )
-    expect(html).toContain('class="stats"')
+    expect(html).toContain('class="dsh-stat-dock"')
+    expect(html).toContain('class="dsh-stat-anchor"')
+    expect(html).toContain('class="dsh-stat-pill"')
+    expect(html).toContain('class="dsh-stat-label"')
     expect(html).toContain('1 轮')
     expect(html).toContain('1 步')
     expect(html).toContain('tok')

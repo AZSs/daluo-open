@@ -1021,8 +1021,17 @@
       terminal/diff/read/image/search/web/code 专属视图是各工具插件自带的，大罗统一 generic 卡不伪造终端皮肤；
       工具图标只按文件/搜索/编辑三族映射；inspectButton（跳轨迹胶囊）留第七批；行宽 840 vs 845 的 5px 差
       来自 dsh 外层 scrollbar-gutter:stable，留档不凑。
-      *剩余*：⑤输入区内部（seat 170 vs 现 122：goal-bar 36 + card 98 + dock 26）⑥左栏组
-      ⑦右栏/设置/菜单余项 + 轨迹页。每批保持 check + verify:web 全绿。
+      **⑤输入区组已落地（第十七批）**：卡片从 **877×114** 收到 dsh 的 **877×98**（真因是
+      `components/Composer.tsx` 里另一份按 `rows=2` 的 `height:'auto'` 自增高把 52px 写回——已删；
+      `ComposerView` 改为按相位取基准高 36/52、量内容前归零 min-height/height，上限 336）；
+      `.composerseat` 去 8px 卡片下边距、加 4px 底距 ⇒ **1313×128 @y=872**（卡片 98 + dock 26 + 4）；
+      `SessionStats` 从「未挂载的 `.stats` 手写胶囊」改成 dsh `StatsPills` 静态形态
+      （vendored `stats-pills.css`：anchor 12/20、pill `1px 8px`/radius 8/tertiary）并挂到 composer 下。
+      对账全同值（见 `spec/web-ui.md` 决策 25-octodecies 表）。`verify:web` 新增「输入区」判据并做过
+      违规样本变红（`.composerseat` 的 `padding-bottom` 4→0 ⇒ exit 1，唯一红行；`/tmp/verify-b17-red.log`）。
+      *本批边界*：goal-bar（dsh 有 goal 会话的 36px 目标条）大罗 Web 无入口不伪造；统计胶囊的明细弹窗
+      （`stat-dialog`）无数据源不搬；输入区仍是 textarea + 自定义 @// 菜单（dsh 是 contenteditable）。
+      *剩余*：⑥左栏组 ⑦右栏/设置/菜单余项 + 轨迹页。每批保持 check + verify:web 全绿。
     - [ ] P6 之后的未收账（都带指针，不许当已收）：①图片预览字节端点（`/file` 对二进制 415 + CSP 只有 `img-src data:`）；
       ②轨迹的搜索/导轨四投影/详情面板/行点击跳转未迁；③`/live` 无 `id:` 帧 ⇒ 断线期间增量不可恢复（服务端现状）；
       ④`/watch` 断线 + `Last-Event-ID` 续取的端到端链路只到纯逻辑判据，未见真浏览器；⑤`/file-version` 探针不接会话

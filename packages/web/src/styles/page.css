@@ -1261,7 +1261,10 @@ section{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden}
 #stream{flex:1;display:flex;flex-direction:column;gap:6px;max-width:var(--daluo-chat-content-width);width:100%;margin:0 auto;overflow:visible}
 /* 输入区座位（dsh `.composerSeat`）：sticky 贴底 + 顶部 36px 渐隐（像素停点，不是百分比——
    草稿长高时渐隐带不变、下方实色区变高）。z-index 7 盖住 markdown 代码块的 sticky 头（dsh 同值）。 */
-.composerseat{position:sticky;bottom:0;z-index:7;flex:none;display:flex;flex-direction:column;background:linear-gradient(180deg,color-mix(in srgb,var(--daluo-alias-bg-base) 0%,transparent) 0px,var(--daluo-alias-bg-base) 36px)}
+/* dsh `InputBar.module.css` 的 `.root`：`padding:0 var(--dsh-composer-side-clearance) 4px`。
+   卡片与统计 dock 之间**没有**间距（dsh 真机 card 底 y=970 = dock 顶 y=970），4px 只留在最下面
+   ⇒ seat 高 = 卡片 98 + dock 26 + 4 = 128（改前 form 带 margin-bottom 8，seat 132）。 */
+.composerseat{position:sticky;bottom:0;z-index:7;flex:none;display:flex;flex-direction:column;padding-bottom:4px;background:linear-gradient(180deg,color-mix(in srgb,var(--daluo-alias-bg-base) 0%,transparent) 0px,var(--daluo-alias-bg-base) 36px)}
 /* dsh `.flowItem[data-chat-group-part="response"]{--dsh-chat-flow-gap:12px}` ⇒ 在 gap 6 之上再多 6 */
 .msg.assistant{margin-top:6px}
 /* 短会话**贴着输入框往上长**（2026-09-19，用户实测"这布局你自己看着对吗"）：改前内容顶在上面、
@@ -1401,7 +1404,7 @@ pre{margin:.2rem 0;padding:.4rem;border:1px solid var(--line);border-radius:6px;
 .askgrants .grevoke:hover{color:var(--fg);background:var(--soft)}
 /* composer 卡片（dsh InputBar.card）：22px 圆角 + input-major 底 + elevation-soft（描边起头的柔光），
    顶部 8px 内边距、行距 12px、宽度 = 内容列宽 + 32px。 */
-form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--daluo-composer-card-max-width);margin:0 auto 8px;padding:8px 0 0;border-radius:var(--daluo-radius-panel);background:var(--daluo-specific-input-major);box-shadow:var(--daluo-elevation-soft);font-size:var(--daluo-content-font-size,14px);line-height:calc(24px + var(--daluo-content-font-delta,0px));position:relative}
+form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--daluo-composer-card-max-width);margin:0 auto;padding:8px 0 0;border-radius:var(--daluo-radius-panel);background:var(--daluo-specific-input-major);box-shadow:var(--daluo-elevation-soft);font-size:var(--daluo-content-font-size,14px);line-height:calc(24px + var(--daluo-content-font-delta,0px));position:relative}
 /* ── 会话统计（逐条对 dsh 'ui-chat/src/client/chat/StatsPills.module.css'，2026-09-17）────
    卡片下方一行**两枚胶囊**（不是一条线）：13/20 tertiary、tabular-nums、圆角 24、'padding:1px 8px'，
    整行居中、宽 = 内容列（'max-width:var(--daluo-chat-content-width)'）、'padding:4px 32px 0'。 */
@@ -1446,8 +1449,10 @@ form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--dalu
 .accessmenu .amnote{padding:4px 8px 2px;font-size:12px;line-height:18px;color:var(--daluo-alias-label-tertiary)}
 .ctxchip{flex:none;border:0;background:none;color:var(--daluo-alias-label-tertiary);font:inherit;font-size:13px;line-height:20px;padding:0 6px;border-radius:6px;cursor:pointer;white-space:nowrap}
 .ctxchip:hover{background:var(--daluo-alias-interactive-bg-hover);color:var(--daluo-alias-label-primary)}
-.stats{display:flex;justify-content:center;gap:12px;max-width:var(--daluo-chat-content-width);width:100%;margin:0 auto;box-sizing:border-box;padding:4px 32px 0;font-size:var(--daluo-content-font-size-secondary,13px);line-height:calc(20px + var(--daluo-content-font-delta-secondary,0px));color:var(--daluo-alias-label-tertiary)}
-.stats .pill{display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;max-width:100%;padding:1px 8px;border:none;border-radius:24px;background:transparent;color:var(--daluo-alias-label-tertiary);font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap}
+/* 统计 dock 容器（dsh `ui-conversation/src/client/skeleton/InputBar.module.css` 的 `.dock`：
+   `display:flex; align-items:center; justify-content:center; gap:12px; max-width:100%; padding-top:4px`）。
+   条目/胶囊本身在 vendored `dsh-ui/styles/stats-pills.css`（12-20、1px 8、8 圆角、label-tertiary）。 */
+.dsh-stat-dock{display:flex;align-items:center;justify-content:center;gap:12px;max-width:100%;padding-top:4px}
 /* 待发队列（spec/input-queue.md）：跑着的时候还能说话——排队/插话、编辑、删除、切档都在这一条上 */
 .qpanel{border-top:1px solid var(--line);padding:.35rem .6rem;display:flex;flex-direction:column;gap:.25rem;background:var(--soft)}
 /* 待发队列 dock（逐条对 dsh 'ui-conversation/src/client/queue/QueueDock.module.css'，2026-09-17）：
@@ -1530,7 +1535,7 @@ form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--dalu
    为什么必须显式写：浏览器的 outline:auto 在这个环境下解析成 **1px 琥珀色**（实测
    auto 1px rgb(229, 151, 0) —— 用户当场问「选中为什么有黄框」），与全页的焦点语言（token 化的
    :focus-visible 环）不是一回事。焦点线索改由**卡片边缘**承担（下面那条 :focus-within）。 */
-textarea{width:100%;resize:none;min-height:36px;max-height:336px;box-sizing:border-box;padding:4px 8px 0 14px;border:0;background:none;outline:none;color:var(--daluo-alias-label-primary);caret-color:var(--daluo-alias-state-business-primary);font:inherit}
+textarea{width:100%;height:36px;resize:none;min-height:36px;max-height:336px;box-sizing:border-box;padding:4px 8px 0 14px;border:0;background:none;outline:none;overflow-y:auto;color:var(--daluo-alias-label-primary);caret-color:var(--daluo-alias-state-business-primary);font:inherit}
 /* hero（空态居中）保留两行下限 52px：dsh '.hero .input{min-height:52px}'（InputBar.module.css:238-240，
    注释原话「fits two lines」）。特异性高过上面那条，只在空态生效。 */
 section[data-hero="1"] textarea{min-height:52px}
