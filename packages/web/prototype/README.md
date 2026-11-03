@@ -11,7 +11,7 @@
 | `module4-dock.html` | 模块 4：右栏 dock 状态 —— 文件 / 文件筛选 / 终端 / 改动+diff / 收起 rail / 空改动（`?only=N` 逐卡看） | 已落地 React（`Dock.tsx` + `term.ts`，接 `/files` `/git` `/terminal*` 端点） |
 | `module5-events.html` | 模块 5：会话事件流状态 —— 载入 / 历史分页 / 工具流式 / 断线重连 / 后台任务 / 读取失败（`?only=N` 逐卡看） | 已落地 React（`Thread.tsx` + `useThread.ts`，接 `/thread` + `/events`） |
 | `module6-approval.html` | 模块 6：审批与提问 —— 写文件审批 / 危险命令 / 单选提问 / 多选提问 / 多条待应答 / 过期失效（`?only=N` 逐卡看） | 已落地 React（`AskCards.tsx`，接 `buildThread` 的 `asks` + `/answer`） |
-| `module7-settings.html` | 模块 7：设置 —— 外观 / 模型与提供方 / 权限档 / 上下文与压缩 / 未保存保存条 / 保存失败（`?only=N` 逐卡看） | **待用户定稿** |
+| `module7-settings.html` | 模块 7：设置 —— 外观 / 模型与提供方 / 权限档 / 上下文与压缩 / 未保存保存条 / 保存失败（`?only=N` 逐卡看） | 已落地 React（`SettingsPage.tsx`，接 `/provider` 多套 CRUD + `/settings` + `/models` + `/session-profile`；上下文与压缩一节省略，见 spec） |
 
 约定：字形沿用 TUI（`❯ ● ✻ ◌ ✓ ◆`，来源 `packages/cli/src/tui/layout.ts` 的 `GLYPH`）；目录/分支在输入卡下方的环境条；
 尺寸口径：侧栏 272 / 中列内容 812 / 右栏 320；输入卡圆角 24、发送键 32；亮暗两档一致。

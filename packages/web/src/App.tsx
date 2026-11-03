@@ -4,15 +4,16 @@ import { deleteSession, fetchSessions, interruptSession, renameSession, sendProm
 import { ConversationView } from './components/ConversationView.tsx'
 import { Dock } from './components/Dock.tsx'
 import { EmptyView } from './components/EmptyView.tsx'
+import { SettingsPage } from './components/SettingsPage.tsx'
 import { Sidebar } from './components/Sidebar.tsx'
 import { useThread } from './useThread.ts'
 
-type View = 'conv' | 'empty'
+type View = 'conv' | 'empty' | 'settings'
 type Theme = 'light' | 'dark'
 
 const 查询 = new URLSearchParams(location.search)
 const 初始主题: Theme = 查询.get('theme') === 'dark' ? 'dark' : 'light'
-const 初始视图: View = 查询.get('view') === 'empty' ? 'empty' : 'conv'
+const 初始视图: View = 查询.get('view') === 'settings' ? 'settings' : 查询.get('view') === 'empty' ? 'empty' : 'conv'
 const 初始会话 = 查询.get('session')
 
 /** 应用外壳：左栏（真实会话列表）+ 中列（真会话流 / 新建会话）+ 右栏。 */
@@ -31,6 +32,18 @@ export function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme
   }, [theme])
+
+  // 侧栏底部那枚 `⌘,` 得真能用：打开设置（Esc 由设置页的「返回会话」兜底）。
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if ((event.metaKey || event.ctrlKey) && event.key === ',') {
+        event.preventDefault()
+        setView('settings')
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => { window.removeEventListener('keydown', onKey) }
+  }, [])
 
   const reload = useCallback(async (): Promise<void> => {
     setLoading(true)
@@ -150,6 +163,7 @@ export function App() {
         onReload={async () => {
           await reload()
         }}
+        onOpenSettings={() => { setView('settings') }}
       />
 
       <main className="main">
@@ -160,7 +174,14 @@ export function App() {
             <button className="btn" onClick={() => { setSendError(null) }}>知道了</button>
           </div>
         )}
-        {view === 'conv' ? (
+        {view === 'settings' ? (
+          <SettingsPage
+            onClose={() => { setView(activeName === null ? 'empty' : 'conv') }}
+            session={activeName}
+            sessionProfile={thread.view?.profile}
+            onTheme={setTheme}
+          />
+        ) : view === 'conv' ? (
           <ConversationView
             key={activeName ?? 'none'}
             title={title}

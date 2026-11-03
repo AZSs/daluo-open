@@ -14,6 +14,8 @@ interface SidebarProps {
   readonly onDelete: (row: SessionRow) => Promise<void>
   readonly onPin: (row: SessionRow) => Promise<void>
   readonly onReload: () => void
+  /** 打开设置页（整页视图，模块 7）。 */
+  readonly onOpenSettings: () => void
 }
 
 /** 行身份：会话文件名只在单个工作目录内唯一，跨目录会重名（同一天两份拷贝就能撞）。 */
@@ -44,7 +46,7 @@ function Highlight({ text, query }: { readonly text: string; readonly query: str
 }
 
 /** 左栏：品牌 + 新会话 + 搜索 + 按工作目录分组 + 行操作（重命名 / 置顶 / 复制链接 / 删除）。 */
-export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onSelect, onRename, onDelete, onPin, onReload }: SidebarProps) {
+export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onSelect, onRename, onDelete, onPin, onReload, onOpenSettings }: SidebarProps) {
   const [query, setQuery] = useState('')
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const [menuFor, setMenuFor] = useState<RowKey | null>(null)
@@ -390,14 +392,14 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
       </div>
 
       <div className="sidebar-foot">
-        <div className="foot-item">
+        <button className="foot-item" onClick={onOpenSettings}>
           <span className="g" style={{ width: '15px', textAlign: 'center' }}>
             ⚙
           </span>
           设置
           <span className="spacer" />
           <kbd>⌘,</kbd>
-        </div>
+        </button>
       </div>
     </aside>
   )

@@ -221,6 +221,8 @@ export interface AskData {
 }
 
 export interface ThreadData {
+  /** 会话内权限档（`policy/profile`）；undefined = 跟随缺省档。 */
+  readonly profile?: 'read-only' | 'workspace' | 'danger-full'
   readonly session: string
   readonly turns: readonly ThreadTurnData[]
   readonly goal?: ThreadGoalData
@@ -272,4 +274,124 @@ export interface AnswerBody {
 
 export function answerAsk(session: string, body: AnswerBody): Promise<unknown> {
   return 请求('/answer', JSON_POST({ session, ...body }))
+}
+
+/* ── 设置 / 提供方 / 模型（模块 7） ───────────────────────── */
+
+export interface SettingsValues {
+  readonly theme: string
+  readonly fontSize: number
+  readonly scale: string
+  readonly sendWhileBusy: string
+  readonly processDisplay: string
+  readonly goalMode: string
+  readonly modelDefault: string | null
+}
+
+export interface SettingsData {
+  readonly file: string
+  /** 启动环境那一档（缺省权限档）；null = 没显式声明。 */
+  readonly profile: 'read-only' | 'workspace' | 'danger-full' | null
+  readonly values: SettingsValues
+}
+
+export function fetchSettings(): Promise<SettingsData> {
+  return 请求<SettingsData>('/settings')
+}
+
+export function saveSettings(patch: Partial<Pick<SettingsValues, 'theme' | 'fontSize' | 'scale' | 'sendWhileBusy' | 'processDisplay' | 'goalMode'>>): Promise<SettingsData> {
+  return 请求<SettingsData>('/settings', JSON_POST(patch))
+}
+
+export interface ProviderModelData {
+  readonly name: string
+  readonly contextWindowTokens?: string | number
+  readonly enabled?: boolean
+}
+
+export interface ProviderData {
+  readonly id: string
+  readonly name: string
+  readonly baseUrl: string
+  readonly model?: string
+  readonly contextWindowTokens?: string | number
+  readonly models: readonly ProviderModelData[]
+  readonly enabled: boolean
+  readonly apiKeySet: boolean
+  readonly apiKeyHint: string
+}
+
+export interface ProvidersData {
+  readonly providers: readonly ProviderData[]
+  readonly activeProviderId: string
+  readonly configFile: string
+  readonly runningBaseUrl: string
+  readonly runningModel: string
+  readonly envOverride: readonly string[]
+  readonly userConfigEmpty: boolean
+}
+
+export function fetchProviders(): Promise<ProvidersData> {
+  return 请求<ProvidersData>('/provider')
+}
+
+export interface ProviderPatch {
+  readonly op: 'add' | 'update' | 'remove' | 'activate'
+  readonly id?: string
+  readonly name?: string
+  readonly baseUrl?: string
+  readonly apiKey?: string
+  readonly clearApiKey?: boolean
+  readonly model?: string
+  readonly contextWindowTokens?: string
+  readonly models?: readonly ProviderModelData[]
+  readonly enabled?: boolean
+}
+
+export function providerOp(patch: ProviderPatch): Promise<ProvidersData> {
+  return 请求<ProvidersData>('/provider', JSON_POST(patch))
+}
+
+export interface ProviderTestResult {
+  readonly ok: boolean
+  readonly ms: number
+  readonly baseUrl: string
+  readonly models?: number
+  readonly error?: string
+}
+
+export function testProvider(body: { readonly id?: string; readonly baseUrl?: string; readonly apiKey?: string }): Promise<ProviderTestResult> {
+  return 请求<ProviderTestResult>('/provider/test', JSON_POST(body))
+}
+
+export interface ModelGroupData {
+  readonly id: string
+  readonly name: string
+  readonly baseUrl: string
+  readonly active: boolean
+  readonly models: readonly ProviderModelData[]
+  readonly failure?: string
+}
+
+export interface ModelsData {
+  readonly current: string
+  readonly currentSource: string
+  readonly default: string
+  readonly models: readonly string[]
+  readonly groups: readonly ModelGroupData[]
+  readonly declared: readonly ProviderModelData[]
+}
+
+export function fetchModels(session?: string): Promise<ModelsData> {
+  const query = session === undefined ? '' : `?session=${encodeURIComponent(session)}`
+  return 请求<ModelsData>(`/models${query}`)
+}
+
+/** 切模型：带 session = 只改这个会话；不带 = 改新会话默认（服务端写 `SETTING_MODEL_DEFAULT`）。 */
+export function setModel(model: string, session?: string): Promise<unknown> {
+  return 请求('/session-model', JSON_POST(session === undefined ? { model } : { session, model }))
+}
+
+export function setSessionProfile(session: string, profile: 'read-only' | 'workspace' | 'danger-full'): Promise<unknown> {
+  return 请求('/session-profile', JSON_POST({ session, profile }))
 }
