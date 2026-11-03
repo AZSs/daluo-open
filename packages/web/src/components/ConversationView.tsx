@@ -120,6 +120,7 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
             questions={questions}
             expired={expired}
             onAnswer={应答}
+            busy={sending}
           />
         </div>
       </div>
