@@ -1031,7 +1031,13 @@
       违规样本变红（`.composerseat` 的 `padding-bottom` 4→0 ⇒ exit 1，唯一红行；`/tmp/verify-b17-red.log`）。
       *本批边界*：goal-bar（dsh 有 goal 会话的 36px 目标条）大罗 Web 无入口不伪造；统计胶囊的明细弹窗
       （`stat-dialog`）无数据源不搬；输入区仍是 textarea + 自定义 @// 菜单（dsh 是 contenteditable）。
-      *剩余*：⑥左栏组 ⑦右栏/设置/菜单余项 + 轨迹页。每批保持 check + verify:web 全绿。
+      **⑥左栏组已对账（第十八批）**：侧栏 280 宽 / `rgb(249,250,251)`、logoRow **256×60 @12,6**
+      （padding 8 0 8 4）、新会话 **252×38 @14,70**（radius 12、padding 8 12、14/500）、会话行
+      **256×32**（radius 12、padding 0 8、14px）——四项真机复核与 dsh 同值，`verify:web` 新增
+      「左栏组」判据锁住并做过违规样本变红（logoRow padding 8 0 8 4 → 8 0 8 6 ⇒ exit 1 唯一红行）。
+      对账表与三条边界（dsh 1px 右边框 / dsh 底部是 44 高账号菜单触发钮而大罗是直接设置行 /
+      dsh 顶部三个 panelRow 入口在大罗对应设置页与 #taskarea，不画假行）见 `spec/web-ui.md` 决策
+      25-novodecies。*剩余*：⑦右栏/设置/菜单余项 + 轨迹页（最后一批），随后整体亮/暗逐屏收尾。
     - [ ] P6 之后的未收账（都带指针，不许当已收）：①图片预览字节端点（`/file` 对二进制 415 + CSP 只有 `img-src data:`）；
       ②轨迹的搜索/导轨四投影/详情面板/行点击跳转未迁；③`/live` 无 `id:` 帧 ⇒ 断线期间增量不可恢复（服务端现状）；
       ④`/watch` 断线 + `Last-Event-ID` 续取的端到端链路只到纯逻辑判据，未见真浏览器；⑤`/file-version` 探针不接会话
