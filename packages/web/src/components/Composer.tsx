@@ -434,19 +434,27 @@ export function Composer({ prefs, running, queueCount, hasSession, onOpenSetting
   )
 
   // ── 副作用 ─────────────────────────────────────────────────────────────────
+  // 输入框随内容长高（dsh `InputBar.module.css` 的 `.input`：坐底态 min-height 36、hero 态 52，
+  // 上限 `--dsh-composer-text-max-height: 336px`）。量内容前把 min-height/height 归零：hero 的 52 下限
+  // 否则会喂进 `scrollHeight`，会话态回落时读到 52（真机复现过：base 36 却写 52px）。
+  // 放在父层而不是 ComposerView：后者被测试按函数直调（无 hook 契约）。
+  useEffect(() => {
+    const element = textareaRef.current
+    if (element === null) return
+    const base = sessionName === null ? 52 : 36
+    const prevMin = element.style.minHeight
+    element.style.minHeight = '0px'
+    element.style.height = '0px'
+    const content = element.scrollHeight
+    element.style.minHeight = prevMin
+    element.style.height = `${String(Math.min(Math.max(content, base), 336))}px`
+  }, [value, sessionName])
+
   // 挂载：焦点只给一次（换会话不抢焦点）；模型目录问一次（旧页启动即 loadModels，空态也要能选）
   useEffect(() => {
     textareaRef.current?.focus()
     void store.loadModels(store.getSnapshot().session?.name)
   }, [])
-
-  // 输入框随内容长高（dsh 的输入区自适应；上限由 CSS 的 max-height 兜）
-  useEffect(() => {
-    const element = textareaRef.current
-    if (element === null) return
-    element.style.height = 'auto'
-    element.style.height = `${Math.min(element.scrollHeight, 336)}px`
-  }, [value])
 
   // 程序化插入之后把光标放到插入文本之后
   useEffect(() => {

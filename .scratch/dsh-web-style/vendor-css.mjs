@@ -93,6 +93,13 @@ const FILES = [
     ],
   },
   {
+    // composer 统计 pills（dsh `ui-chat/src/client/chat/StatsPills.module.css`）。
+    src: 'ui-chat/src/client/chat/StatsPills.module.css',
+    out: 'stats-pills.css',
+    prefix: 'dsh-stat',
+    classes: ['anchor', 'pill', 'label', 'sep'],
+  },
+  {
     src: 'ui-tool/src/client/tool/components/ExitCodeBadge.module.css',
     out: 'exit-code-badge.css',
     prefix: 'dsh-exit',

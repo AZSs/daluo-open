@@ -39,9 +39,17 @@ TSX **复刻结构与交互**，但依赖换成本地实现（不引入 dsh 的 
 
 **样式落地**：`styles/*.css`（逐字搬运 + 机械前缀），由组件 `import`。全局只多了 `.dsh-*` 一节：
 `text-shimmer.css` / `disclosure-row.css` / `reasoning-row.css` / `turn-process.css` / `message-actions.css` /
-`turn-tail.css` / `markdown.css` / `tool-row.css` / `exit-code-badge.css`；`page.css` 里旧的 `.think*`、
+`turn-tail.css` / `markdown.css` / `tool-row.css` / `exit-code-badge.css` / `stats-pills.css`；`page.css` 里旧的 `.think*`、
 `.tgroup*`、`.actions/.tstart/.tend/.act`、`.md` 手抄排印、`.tool/.tool-head/.tool-body` 手写规则已删
 （`grep -nE '\.think|\.tgroup|\.tstart|\.tend|\.tool-head' styles/page.css` 只剩注释为空）。
+
+## 统计 dock（dsh `ui-chat` StatsPills）
+
+`SessionStats`（`stream/chrome.tsx`）按 dsh `StatsPills.tsx` 的静态形态渲染：每个统计项是一个
+`data-composer-stat` 条目（`activity` / `usage`），条目内 `dsh-stat-anchor > dsh-stat-pill >
+dsh-stat-label` 三层，视觉全部来自 `styles/stats-pills.css`（12/20、`padding:1px 8px`、8 圆角、
+label-tertiary）；容器 `.dsh-stat-dock` 对应 dsh `InputBar.module.css` 的 `.dock`（gap 12、
+`padding-top:4`、居中）。dsh 的胶囊可点开 `stat-dialog` 明细，大罗没有那份数据 ⇒ 只画静态读数。
 
 ## 工具行（dsh `ui-tool`）
 

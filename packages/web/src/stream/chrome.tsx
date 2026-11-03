@@ -12,6 +12,7 @@
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 
+import '../dsh-ui/styles/stats-pills.css'
 import { activeTurnIndex, shouldShowToBottom } from '../core/rail.ts'
 import { statPills } from '../core/stats.ts'
 import { todoProgress } from '../core/todo.ts'
@@ -228,13 +229,22 @@ export function TodoDock({
  * 会话统计行（对齐 dsh StatsPills 的两枚）：轮/步 + token/缓存命中。
  * 口径唯一在 `core/stats.ts` 的 `statPills`；本组件只把事件折成它的入参（旧页 `stats` 累加同款）。
  */
+/**
+ * 输入区下方的统计 dock（dsh `ui-chat/src/client/chat/StatsPills.tsx` 的静态形态）：
+ * 每个统计项一个 `data-composer-stat` 条目（`activity` / `usage`），条目内是
+ * `anchor > pill > label` 三层；视觉全在 vendored `styles/stats-pills.css`（12px/20 行、
+ * `padding:1px 8px`、8 圆角、label-tertiary）。dsh 的 pill 可点开明细弹窗（`stat-dialog`），
+ * 大罗没有那份对话数据 ⇒ 只画静态读数，不做假弹窗（边界见 spec/web-ui.md）。
+ */
 export function SessionStats({ events }: { events: readonly Ev[] }): ReactNode {
   const pills = useMemo(() => statPills(sessionStats(events)) as string[], [events])
   return (
-    <div className="stats" hidden={pills.length === 0}>
+    <div className="dsh-stat-dock" hidden={pills.length === 0}>
       {pills.map((text, index) => (
-        <span className="pill" key={index}>
-          {text}
+        <span className="dsh-stat-anchor" data-composer-stat={index === 0 ? 'activity' : 'usage'} key={index}>
+          <span className="dsh-stat-pill">
+            <span className="dsh-stat-label">{text}</span>
+          </span>
         </span>
       ))}
     </div>

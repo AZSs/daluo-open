@@ -1,0 +1,60 @@
+/* 逐字搬运自 dsh @ dsh-v0.2.1-rc.5（MIT）：packages/client/ui-chat/src/client/chat/StatsPills.module.css
+   机械替换：类名 anchor/pill/label/sep 加 .dsh-stat- 前缀；--dsw-/--dsh- → --daluo-。
+   生成脚本：.scratch/dsh-web-style/vendor-css.mjs（重跑即与上游同步）。 */
+/* Composer statistics use compact controls; their click-open panels share
+   stat-dialog.module.css. */
+
+/* Entry root and dialog anchor: shrink-wraps its pill so the panel clamp
+   measures the pill. */
+.dsh-stat-anchor {
+  display: inline-flex;
+  min-width: 0;
+  font-size: calc(var(--daluo-content-font-size-secondary, 13px) - 1px);
+  line-height: calc(20px + var(--daluo-content-font-delta-secondary, 0px));
+}
+
+.dsh-stat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 1px 8px;
+  border: none;
+  border-radius: var(--daluo-radius-sm);
+  background: transparent;
+  color: var(--daluo-alias-label-tertiary);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  line-height: inherit;
+  white-space: nowrap;
+}
+
+.dsh-stat-pill svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+/* Only the button form (a pill with dialog rows to open) invites interaction;
+   the static span form keeps the resting tertiary reading. */
+button.dsh-stat-pill {
+  cursor: pointer;
+}
+
+button.dsh-stat-pill:hover,
+button.dsh-stat-pill[aria-expanded='true'] {
+  background: var(--daluo-alias-interactive-bg-hover);
+  color: var(--daluo-alias-label-secondary);
+}
+
+.dsh-stat-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dsh-stat-sep {
+  color: var(--daluo-alias-separator-primary);
+  margin: 0 6px;
+}
