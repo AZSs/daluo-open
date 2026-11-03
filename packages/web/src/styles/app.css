@@ -923,3 +923,13 @@ button.pill.on { background: var(--text); color: var(--panel); border-color: var
 .modal h3 { margin: 0 0 8px; font-size: 14px; display: flex; align-items: center; gap: 7px; }
 .modal p { margin: 0 0 14px; font-size: 12.8px; color: var(--text-2); line-height: 1.7; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* 设置整页视图：左上角返回 + 内容列限宽（参考形态：全屏设置，不留会话列表） */
+.set-nav .back {
+  display: inline-flex; align-items: center; gap: 6px; align-self: flex-start;
+  width: auto; margin-bottom: 10px; padding: 5px 10px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--panel);
+  color: var(--text-2); font: inherit; font-size: 12.5px;
+}
+.set-nav .back:hover { border-color: var(--border-strong); color: var(--text); }
+.set-body { max-width: 980px; width: 100%; margin: 0 auto; }

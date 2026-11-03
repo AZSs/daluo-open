@@ -136,6 +136,19 @@ export function App() {
     }
   }
 
+  // 设置是整页视图：会话列表与 dock 都不渲染（左上角「← 返回」退回会话），与参考一致。
+  if (view === 'settings') {
+    return (
+      <div className="app">
+        <SettingsPage
+          onClose={() => { setView(activeName === null ? 'empty' : 'conv') }}
+          session={activeName}
+          onTheme={setTheme}
+        />
+      </div>
+    )
+  }
+
   return (
     <div className="app">
       <Sidebar
@@ -174,13 +187,7 @@ export function App() {
             <button className="btn" onClick={() => { setSendError(null) }}>知道了</button>
           </div>
         )}
-        {view === 'settings' ? (
-          <SettingsPage
-            onClose={() => { setView(activeName === null ? 'empty' : 'conv') }}
-            session={activeName}
-            onTheme={setTheme}
-          />
-        ) : view === 'conv' ? (
+        {view === 'conv' ? (
           <ConversationView
             key={activeName ?? 'none'}
             title={title}
