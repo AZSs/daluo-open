@@ -122,6 +122,15 @@ if (process.argv.includes('--session')) {
   const opened = await evaluate(`(() => { const b = document.querySelector('aside button.sess'); if (b === null) return 'none'; b.click(); return 'clicked' })()`)
   console.log('session:', opened)
   await new Promise((resolve) => setTimeout(resolve, 4000))
+  // 展开每个工具行与思考块：ioCard/thinkBody 只在展开态有尺寸，不展开就没度量
+  const expanded = await evaluate(`(() => {
+    let n = 0
+    for (const b of document.querySelectorAll('.tool-head')) { if (b.getAttribute('aria-expanded') === 'false') { b.click(); n++ } }
+    for (const b of document.querySelectorAll('.think-head')) { const st = b.closest('.think'); if (st !== null && !st.dataset.expanded) { b.click(); n++ } }
+    return n
+  })()`)
+  console.log('expanded rows:', expanded)
+  await new Promise((resolve) => setTimeout(resolve, 1500))
 }
 
 const spec = JSON.parse(String(await evaluate(`(() => {
