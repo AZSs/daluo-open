@@ -947,6 +947,11 @@ select.chip:hover{color:var(--daluo-alias-label-primary)}
 .modal .pfoot{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:16px 24px;border-top:0.5px solid var(--daluo-alias-border-l3)}
 .modal .pfoot .btn{min-width:72px}
 .modal .pfoot .fnote,.modal .plist .fnote{padding:4px;font-size:12px;line-height:18px;color:var(--daluo-alias-label-secondary)}
+/* 思考正文（dsh ReasoningContent 用 MarkdownText variant="compact"；本仓先把正文按纯文本画，
+   排印取次级档、**不设高度上限**——dsh 的推理正文跟着会话一起滚，旧实现截 14rem 是自加的）。
+   正文内边距由 vendored `.dsh-think-thinkBody` 负责（4px 0 4px 22+delta）。 */
+.thinkraw{white-space:pre-wrap;word-break:break-word;color:var(--daluo-alias-label-tertiary);font-size:var(--daluo-content-font-size-secondary,13px);line-height:calc(20px + var(--daluo-content-font-delta-secondary,0px))}
+
 /* ─── 轨迹区（逐条取自 dsh 'ui-trajectory/src/client/TrajectoryTable.module.css'，2026-09-17）───
    dsh 的轨迹是**一张平表**：'table-layout:fixed' + 'border-spacing:0'、行高 **30px**、
    左列 122px（'padding:0 4px 0 36px'——36px 留给导轨与 Turn 标签）、右边内容单行截断、
@@ -1874,13 +1879,6 @@ button.hit .hitmeta{font:11px var(--daluo-font-family-code);color:var(--muted);m
    于是那行读起来像"右侧那一列的东西"（而右侧正好是用户气泡），不像"这句在思考"。
    改成左对齐紧跟标签（+10px 间距）。**这是对 dsh 那一条 metric 的有意偏离**，
    `ui-dsh-metrics.test.ts` 里那条断言跟着改（原先钉 `text-align:right`），理由记在这里。 */
-.think{margin:0}
-.think-head{display:flex;align-items:center;gap:6px;box-sizing:border-box;width:100%;height:calc(24px + var(--daluo-content-font-delta,0px));border:0;background:none;padding:0;text-align:left;color:var(--daluo-alias-label-secondary);font-size:var(--daluo-content-font-size,14px);line-height:24px;cursor:pointer;position:relative;overflow:hidden}
-.think-head .think-title{flex:none;font-weight:400}
-.think-head .think-summary{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;padding-left:10px;font-size:var(--daluo-content-font-size-secondary);line-height:calc(20px + var(--daluo-content-font-delta-secondary));color:var(--daluo-alias-label-tertiary)}
-.think-head .chevron{flex:none;color:var(--daluo-alias-label-secondary);font-size:11px}
-.think.streaming-think .think-head::after{content:'';position:absolute;top:0;bottom:0;left:0;width:300px;pointer-events:none;background:linear-gradient(90deg,transparent 0,color-mix(in srgb,var(--daluo-alias-bg-base) 60%,transparent) 55%,transparent 100%);animation:toolsweep 2.6s ease-out infinite}
-.think-body{padding:4px 0 4px calc(22px + var(--daluo-content-font-delta,0px));color:var(--daluo-alias-label-tertiary);font-size:var(--daluo-content-font-size-secondary);line-height:calc(20px + var(--daluo-content-font-delta-secondary));white-space:pre-wrap;word-break:break-word}
 /* 流式状态行（逐条对 dsh 'ui-chat/src/client/chat/ChatView.module.css' 的 .turnStatus/.turnStatusClock）：
    一条**渐变文字**（deepseek-500 → deepseek-200 → deepseek-500，250% 宽，1.8s linear 无限把背景推过去 =
    "还在写"的动感线索；文字本身用 background-clip:text + 透明色，所以它同时给了颜色与流动）。
@@ -1890,8 +1888,6 @@ button.hit .hitmeta{font:11px var(--daluo-font-family-code);color:var(--muted);m
 @keyframes statusshimmer{to{background-position:0 0}}
 @media (prefers-reduced-motion: reduce){.statusline{background-position:0 0;background-size:100% 100%;animation:none}}
 .statusclock{margin-left:8px;font-size:var(--daluo-content-font-size-secondary);line-height:calc(20px + var(--daluo-content-font-delta-secondary));font-variant-numeric:tabular-nums;color:var(--daluo-alias-label-caption);-webkit-text-fill-color:var(--daluo-alias-label-caption)}
-button.think-head:hover{color:var(--fg)}
-.think .think-body{padding:4px 0 4px calc(22px + var(--daluo-content-font-delta,0px));font-size:var(--daluo-content-font-size-secondary,13px);line-height:calc(20px + var(--daluo-content-font-delta-secondary,0px));color:var(--daluo-alias-label-tertiary);white-space:pre-wrap;word-break:break-word;max-height:14rem;overflow:auto}
 /* 回合过程折叠（对齐 dsh 的 Compact 档）：完成回合里的工具卡收进一行可展开的摘要。
    只藏卡片、**不搬节点**——顺序与气泡结构不动，展开时它们就长回原位。 */
 /* 回合过程折叠 = dsh 的 Compact 档（TurnProcessNodeView.module.css 逐值，2026-09-20 决策 68）：

@@ -971,6 +971,20 @@
       assistant 回应项 12、userRow 6）已逐条对齐。**边界**：dsh 有拖拽内容列宽 `.widthHandle`
       （`--dsh-chat-user-width`）与 assistant TTFT/decoding 渐变，本仓无对应交互/数据。
       决策与对账表 `spec/web-ui.md` 决策 25-undecies。
+    - [x] **Web 视觉 1:1：UI 层直接复刻 dsh 源码（2026-11-03，本笔，第十一批）**：用户口径「可以复刻 dsh 的
+      web，只是复刻 UI，功能还是我们自己的」⇒ 方法从「逐条抄 CSS」升级为**源码级复刻 UI**：
+      新建 `packages/web/src/dsh-ui/`（MIT，来源 tag `dsh-v0.2.1-rc.5` + `LICENSE` + README），
+      CSS 用 `.scratch/dsh-web-style/vendor-css.mjs` 从源码机械搬运（只改类名前缀与 `--dsw-/--dsh-`→`--daluo-`），
+      组件 TSX 复刻结构/交互、依赖换成本地（不引 dsh 运行时）。
+      **首例：思考行 `ReasoningRow` + `DisclosureRow` + `TextShimmer` + 三个图标**（上游
+      `ui-chat/.../ReasoningRow.tsx`、`ui-primitives/...`）——旧 `.think*` 规则与「思考了一会儿」文案同批退役，
+      历史区与直播共用同一份组件；摘要口径换成 dsh 的 `firstLine` / `latestCompletedParagraphFirstLine`
+      （正在写的那行不进摘要）；收起态正文不挂载（dsh `{open && children}`）；扫光用 `DecorativeCopy` context。
+      **对账**：`.dsh-think-root` 840×24、leading 16×16 + gap 6、标题 13/24、分隔点 2×2 r1 @+8、
+      摘要 13/20、色 label-tertiary/label-caption —— 见 `spec/web-ui.md` 决策 25-duodecies 表。
+      **判据**：`npm run check` 全绿（602 files / 6589 tests / 7 skipped）；`npm run verify:web` 30/30 exit 0；
+      新增 `test/stream/reasoning-row.test.ts` 5 条（摘要口径/展开挂载/图标切换/preview/空推理）。
+      **边界**：推理正文 dsh 是 compact markdown，本仓暂按纯文本 `.thinkraw`；a11y running 读屏标签未搬。
     - [ ] P6 之后的未收账（都带指针，不许当已收）：①图片预览字节端点（`/file` 对二进制 415 + CSP 只有 `img-src data:`）；
       ②轨迹的搜索/导轨四投影/详情面板/行点击跳转未迁；③`/live` 无 `id:` 帧 ⇒ 断线期间增量不可恢复（服务端现状）；
       ④`/watch` 断线 + `Last-Event-ID` 续取的端到端链路只到纯逻辑判据，未见真浏览器；⑤`/file-version` 探针不接会话

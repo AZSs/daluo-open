@@ -108,3 +108,12 @@ git -C /Users/zhangzhi/Documents/myproject/deepseek-harness \
 本批（第十批）起把用到的源 CSS 也抄进 `src-css-rc5/<包名>/<模块名>`（**平铺**：`.gitignore` 的
 `.scratch/**/src/` 会吃掉原路径里的 `src/`；文件内容逐字未改），
 组件 TSX 不抄（只读 `/tmp` 参考树，不引入 dsh 依赖/运行时）。
+
+## 逐字复刻的落地点（第十一批起）
+
+- **CSS**：`.scratch/dsh-web-style/vendor-css.mjs` 从 `/tmp/dsh-src-rc5` 读 `*.module.css`，只做两类机械替换
+  （类选择器加 `dsh-*` 前缀、`--dsw-*`/`--dsh-*`→`--daluo-*`），产物写 `packages/web/src/dsh-ui/styles/*.css`。
+  重跑即与上游同步；`git diff` 就是「上游这版改了什么」。
+- **组件**：`packages/web/src/dsh-ui/` 下按上游同名结构复刻 TSX（依赖换成本地，不引 dsh 运行时），
+  来源/许可/差异写在该目录 `README.md`。首例：`ReasoningRow` + `DisclosureRow` + `TextShimmer`。
+- 真机对账仍用 `spec.mjs --session`（daluo 侧计算值）↔ 上游源声明；截图 `shots/daluo-{light,dark}-*.png`。

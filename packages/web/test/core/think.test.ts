@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { shortTail as shortTailRaw } from '../../src/core/think.ts'
+import { reasoningSummary, shortTail as shortTailRaw, summaryCompletedLine, summaryFirstLine } from '../../src/core/think.ts'
 
 // 测试侧类型桥：抽出的模块保持原样（第二参无默认值）。
 const shortTail = shortTailRaw as (t: string, m?: number) => string
@@ -39,5 +39,30 @@ describe('推理行（ReasoningRow）：折叠态摘要', () => {
     expect(shortTail('一二三四五六七八九十', 4)).toBe('…七八九十')
     // 超长词（16 字内没有空白）⇒ 也照旧按字切（**不能无限往后退**，否则摘要长度失控）
     expect(shortTail('x'.repeat(40) + ' ' + 'y'.repeat(30), 10)).toBe('…' + 'y'.repeat(10))
+  })
+})
+
+/**
+ * dsh `ReasoningRow` 的摘要口径（2026-11-03 复刻后）：非流式取**第一行**、流式取
+ * 「最近完成段落的第一行」（正在写的那行不算），并去掉 `**` 标记。三个纯函数逐字移植自
+ * dsh @ dsh-v0.2.1-rc.5 的 `ui-chat/src/client/chat/ReasoningRow.tsx`。
+ */
+describe('思考行摘要（dsh ReasoningRow 口径）', () => {
+  it('非流式：取第一行（不再做尾部截断）', () => {
+    expect(summaryFirstLine('第一行\n第二行')).toBe('第一行')
+    expect(summaryFirstLine('只有一行')).toBe('只有一行')
+    expect(reasoningSummary('第一行\n第二行', false)).toBe('第一行')
+  })
+
+  it('流式：取最近完成行的第一行，正在写的那行不进摘要', () => {
+    expect(summaryCompletedLine('一段第一行\n一段第二行\n\n二段第一行\n还在写')).toBe('二段第一行')
+    expect(summaryCompletedLine('一段第一行\n还在写')).toBe('一段第一行')
+    // 完全没有换行（还在写第一行）⇒ 没有可用的完成行
+    expect(summaryCompletedLine('还在写')).toBe('')
+    expect(reasoningSummary('还在写', true)).toBe('')
+  })
+
+  it('去掉 markdown 的 ** 标记（dsh 同款）', () => {
+    expect(reasoningSummary('**粗体**开头\n第二行', false)).toBe('粗体开头')
   })
 })

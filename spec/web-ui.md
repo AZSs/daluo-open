@@ -760,6 +760,40 @@ store 缺省也是关，可 `[hidden]{display:none!important}` 守卫**在源码
 右栏各面板、菜单/浮层材料、轨迹区；输入区内胆的 placeholder 文案与「工作区行」位置（dsh 在卡上方
 909×28 一行，本仓是卡上方一枚 workspace chip）仍属 IA 差异，不算已收。
 
+#### 25-duodecies. 第十一批：**UI 层直接复刻 dsh 源码**（思考行 ReasoningRow 首例，2026-11-03）
+
+用户口径（2026-11-03）：「现阶段可以复刻 dsh 的 web，CLAUDE.md 明确写『不复刻 dsh』，但我们只是复刻
+UI，功能还是我们自己的」。据此把方法从「对着 CSS 逐条抄」升级为**源码级复刻**：
+
+- **只复刻 UI**：结构（DOM/属性）、样式（CSS module 声明）、交互皮肤；**功能/数据/运行时仍自研**，
+  不引入 dsh 的 slots / connection / i18n / dockkit。
+- 许可：dsh 前端 MIT，版本 tag `dsh-v0.2.1-rc.5`（与装机应用一致），`LICENSE` 随代码放
+  `packages/web/src/dsh-ui/LICENSE`，来源注释在 `packages/web/src/dsh-ui/README.md`。
+- 机械转换只有两类（`CLAUDE.md` 红线允许的事实溯源，不是「跟 dsh 一致」的依赖表述）：
+  ① 类选择器加 `dsh-*` 前缀；② `--dsw-*`/`--dsh-*` 换成本仓 `--daluo-*`（token 层同映射）。
+  生成脚本 `.scratch/dsh-web-style/vendor-css.mjs`（重跑即同步，diff = 上游改了什么）。
+- 落地目录 `packages/web/src/dsh-ui/`；`page.css` 里旧的等价规则同批删除（不许两套皮肤并存）。
+
+**首例：思考行 `ReasoningRow` + 其依赖 `DisclosureRow` / `TextShimmer` / 三个图标**
+（`ui-chat/src/client/chat/ReasoningRow.tsx`、`ui-primitives/src/{DisclosureRow,TextShimmer}.module.css`）。
+
+| 项 | dsh 源声明 / 口径 | daluo 实测（`spec.mjs --session`，亮档 1600×1000） |
+|---|---|---|
+| 根 | `.root{flex-column}`；收起 `contain:size layout; height:calc(24px+delta)`；`data-variant=think` / `data-state=running|ok` / `data-expanded` / `data-preview` | `div.dsh-think-root` **840×24**（delta 0），`data-state="ok" data-preview="true"` ✓ |
+| 行 | `.row{height:calc(24px+delta); color:label-tertiary}`；hover → label-secondary | 行 **24px**、色 `rgb(129,133,140)`（= label-tertiary）✓ |
+| 前置图标 | `.leading{16+delta 方盒} .leading svg{14+delta}`；`margin-right:6px` | leading **16×16** @x=518；标题起点 **x=540**（= 518+16+6）✓ |
+| 标题 | 13px/24（secondary 档），颜色 inherit | 13px/**24px**、`dsh-dr-title` ✓；文案 = dsh locale `message.think`「**思考**」（旧页「思考了一会儿」已改，历史区与直播同一份） |
+| 分隔点 | `.separator{2×2; radius:1; margin:0 8; background:label-caption}` | **2×2** r1 @x=574（标题尾 566+8）、bg `rgb(173,178,184)` = label-caption ✓ |
+| 摘要 | `.summary{13px/20; nowrap; ellipsis; flex:1}`；流式 `mask-image` 渐变 | **13px/20px**，宽度撑满剩余 ✓ |
+| 摘要口径 | 非流式 `firstLine`；流式 `latestCompletedParagraphFirstLine`（取「最近完成」那行，正在写的不算） | 两个纯函数**逐字移植**并有单测（`test/stream/reasoning-row.test.ts`）✓ |
+| 展开正文 | `.thinkBody{padding:4px 0 4px calc(22px+delta)}`；`{open && children}`（收起不挂载） | 同 padding；收起态 DOM 无正文（旧实现是 `hidden`）；单测断言 ✓ |
+| 扫光 | `TextShimmer` + `DecorativeCopy` context：装饰副本里嵌套实例只出纯文本，不套第二层 | 同款 context；流式有 `dsh-shimmer-decoration`，收尾后移除 ✓ |
+| 交互 | 整行可点 + Enter/Space；展开换向上 chevron；`previewChevron=false` 时悬停不换图标 | 同（注意 dsh 的 think 行**不**传 `previewChevron`）✓ |
+
+**边界（照旧登记，不假装对齐）**：推理正文 dsh 用 `MarkdownText variant="compact"`（紧凑 markdown
+排印表），本仓先按纯文本 `.thinkraw` 画（次级排印、不设高度上限）；dsh 的 a11y「running」读屏标签未搬。
+**下一批**：工具子调用树 / ToolDetails 浮层 / 代码块 `pre` 内边距可照此方法整组复刻。
+
 #### 25-undecies. 会话列宽与消息间距（2026-11-03 第十批，源码优先）
 
 **取证通道升级**：dsh 前端开源（MIT）且装机版本有 tag `dsh-v0.2.1-rc.5`。已抽只读参考树

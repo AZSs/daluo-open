@@ -1,0 +1,91 @@
+/* 逐字搬运自 dsh @ dsh-v0.2.1-rc.5（MIT）：packages/client/ui-primitives/src/TextShimmer.module.css
+   机械替换：类名 root/content/text/decoration/sweep/highlight 加 .dsh-shimmer- 前缀；--dsw-/--dsh- → --daluo-。
+   生成脚本：.scratch/dsh-web-style/vendor-css.mjs（重跑即与上游同步）。 */
+.dsh-shimmer-root {
+  position: relative;
+  display: inline-grid;
+  width: max-content;
+  max-width: 100%;
+  min-width: 0;
+  vertical-align: top;
+  color: inherit;
+}
+
+.dsh-shimmer-content {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.dsh-shimmer-text {
+  color: inherit;
+}
+
+.dsh-shimmer-text[data-shimmer-text]::after {
+  content: attr(data-shimmer-text);
+}
+
+.dsh-shimmer-decoration {
+  position: absolute;
+  inset: 0;
+  /* The moving mask must not enlarge any ancestor's scrollable area. */
+  overflow: clip;
+  pointer-events: none;
+  user-select: none;
+}
+
+.dsh-shimmer-sweep {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  color: var(--daluo-alias-label-shimmer);
+  mask-image: linear-gradient(105deg, transparent 0%, black 40% 60%, transparent 100%);
+  transform: translateX(-100%);
+  animation-name: dsh-row-shimmer-sweep;
+}
+
+/* Semantic base colors stay on the real content; the overlay supplies one tint. */
+.dsh-shimmer-sweep * {
+  color: inherit !important;
+}
+
+.dsh-shimmer-sweep [data-shimmer-decoration] {
+  background: currentColor;
+}
+
+/* Opposite transforms keep every glyph aligned while their shared mask moves. */
+.dsh-shimmer-highlight {
+  width: 100%;
+  height: 100%;
+  transform: translateX(100%);
+  animation-name: dsh-row-shimmer-highlight;
+}
+
+.dsh-shimmer-sweep,
+.dsh-shimmer-highlight {
+  animation-duration: 1.5s;
+  animation-delay: 0.3s;
+  animation-timing-function: steps(48, end);
+  animation-iteration-count: infinite;
+}
+
+@keyframes dsh-row-shimmer-sweep {
+  0% { transform: translateX(-100%); }
+  66.6667%, 100% { transform: translateX(100%); }
+}
+
+@keyframes dsh-row-shimmer-highlight {
+  0% { transform: translateX(100%); }
+  66.6667%, 100% { transform: translateX(-100%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dsh-shimmer-decoration {
+    display: none;
+  }
+
+  .dsh-shimmer-sweep,
+  .dsh-shimmer-highlight {
+    animation: none;
+  }
+}

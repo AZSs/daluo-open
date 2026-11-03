@@ -23,3 +23,39 @@ export function shortTail(text, max) {
   }
   return '…' + one.slice(start)
 }
+
+/**
+ * 思考行收起态摘要的**第一行**（dsh `ReasoningRow` 的 `firstLine`，逐字移植）：
+ * 非流式时摘要就取文本第一行，不再做「尾部截断」。
+ */
+export function summaryFirstLine(text: string): string {
+  const newline = text.indexOf('\n')
+  return newline === -1 ? text : text.slice(0, newline)
+}
+
+/**
+ * 流式时摘要取**最近完成段落**的第一行（dsh `latestCompletedParagraphFirstLine`，逐字移植）：
+ * 正在写的那一行不进摘要，避免那一行跟着字抖。
+ */
+export function summaryCompletedLine(text: string): string {
+  let summary = ''
+  let paragraphStart = 0
+  const separator = /\r?\n(?:[\t ]*\r?\n)+/g
+  while (true) {
+    const nextParagraph = separator.exec(text)
+    const paragraphEnd = nextParagraph === null ? text.length : nextParagraph.index + nextParagraph[0].indexOf('\n')
+    const newline = text.indexOf('\n', paragraphStart)
+    if (newline !== -1 && newline <= paragraphEnd) {
+      const candidate = text.slice(paragraphStart, newline).trim()
+      if (candidate !== '') summary = candidate
+    }
+    if (nextParagraph === null) return summary
+    paragraphStart = nextParagraph.index + nextParagraph[0].length
+  }
+}
+
+/** 思考行收起态摘要：流式取最近完成行、非流式取第一行；dsh 会去掉 `**` 标记（同款）。 */
+export function reasoningSummary(text: string, running: boolean): string {
+  const raw = running ? summaryCompletedLine(text) : summaryFirstLine(text)
+  return raw.replaceAll('**', '')
+}
