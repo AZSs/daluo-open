@@ -809,6 +809,62 @@ inline code pill/链接色与 dsh 不同；④输入区没有 goal-bar（“已�
 5. **输入区组**：composer card 结构（两行：input scroll + row）、composerDock chips、send/attach、footer 状态栏、goal-bar。
 6. **左栏组**：logoRow/newSession/panelList/regionArea/settingsArea 行（与 dsh 同结构，工作区/会话行按现有数据）。
 7. **右栏/设置/菜单余项**、**轨迹页**（工具栏 + 时间线 + 表格 + 详情面板）。
+#### 25-vicies. 第十九批：右栏 / 设置 / 菜单余项 / 轨迹页 + 整体逐屏对账（2026-11-03）
+
+按 25-terdecies 的 7 批计划执行**第 7 批（最后一批）**，并做一次**亮/暗两档逐屏对账收尾**。
+依据 = dsh 真机（5100 端口：右栏 `[data-sidebar-right-expand]` 点开后的 `.rightbarCol`/`data-dockkit-pane`/
+`_tabStrip_`；设置浮层 800×800 r28/188 导航为此前已核值；轨迹运行时 `--dsh-trajectory-toolbar-height:32px`）。
+
+**对账（右栏/设置/轨迹，均为 daluo 真机计算值与 dsh 真机同值，本批加闸锁住）**：
+
+| 项 | dsh 真机 | daluo 真机 |
+|---|---|---|
+| 右栏 dock | 720×1000 @x=880（push 中列到 600） | 720×1000 @x=880 ✓ |
+| tab strip | 719×38（内高 28、padding `10 6 0 10`、gap 4） | `.docktabs` 719×38、同 padding/gap ✓ |
+| 面板页签 | 28 高 | 28 高 ✓ |
+| 面板钮 | 28×28 | `#dock-add` 28×28 ✓ |
+| 设置浮层 | 800×800 @400,100、r28、左导航 188 | 同值 ✓（决策 40/25 已对齐，本批复核） |
+| 轨迹工具栏 | 32 高（runtime 注入变量） | `.trajtool` 32×?、`height:32px` ✓ |
+
+**菜单余项（会话动作 / 模型 / 权限档）**：材质与行高在第八批（旧编号）已按 dsh 菜单调过（bg-layer-2 +
+elevation-prominent、12 圆角、行高 32、快捷键右对齐）；本批**未逐项重测**（dsh 菜单由 dockkit/menu 组件
+渲染，DOM 结构与大罗自绘菜单不同，逐像素对账意义有限）——如实标注，不当成「已逐条对齐」。
+
+**7 批计划收尾表**（每批一个 commit、spec 决策、验收闸）：
+
+| 批 | 内容 | 决策 | commit | 闸 |
+|---|---|---|---|---|
+| ① | 会话体外壳三段 + sticky 输入区 | 25-terdecies | `c34039a4` | 会话体三段结构 |
+| ② | 会话流内部（动作行/用时行/回合尾） | 25-duodecies 前后 | `7103264d` | 会话流内部 |
+| ③ | markdown 排印组 | 25-sedecies | `279e90ab` | markdown 排印 |
+| ④ | 工具卡组（ToolRow/ioCard） | 25-septendecies | `654ad1d3` | 工具卡 |
+| ⑤ | 输入区组（卡片/统计 dock） | 25-octodecies | `e585f75d` | 输入区 |
+| ⑥ | 左栏组 | 25-novodecies | `b64475f0` | 左栏组 |
+| ⑦ | 右栏/设置/菜单余项/轨迹页 + 收尾 | 25-vicies | 本 commit | 右栏/设置/轨迹 |
+
+**亮/暗逐屏对账**（真浏览器截图，dsh 真机 ↔ daluo；dsh 侧为 `shots/dsh-*.png`、`shots/dsh-real/*.png`）：
+
+| 屏 | 亮档证据 | 暗档证据 | 结论 |
+|---|---|---|---|
+| 空态首屏 | `shots/daluo-light.png` | `shots/daluo-dark.png` | token 亮/暗两层在验收闸里逐条对 dsh 同值；外壳/hero/composer 度量同值 |
+| 会话流 | `shots/daluo-light-session.png` | `shots/daluo-dark-session.png` | 845 列 @514、user 动作行、回合用时行、markdown、工具卡、统计 dock 均同值 |
+| 右栏 dock | `shots/daluo-light-dock.png` | `shots/daluo-dark-dock.png` | 720/38 strip/28 钮同值 |
+| 设置浮层 | `shots/daluo-light-settings.png` | `shots/daluo-dark-settings.png` | 800×800 r28/188 导航同值 |
+| 菜单 | `shots/daluo-light-menu.png` | `shots/daluo-dark-menu.png` | 菜单材料已对齐（未逐项重测，见上） |
+| 轨迹页 | `shots/daluo-light-traj.png` | `shots/daluo-dark-traj.png` | 工具栏 32 同值；轨迹交互能力缺口见 TODO |
+
+**回归闸**：`scripts/web-acceptance.mjs` 新增「右栏/设置/轨迹（dock 720 + strip 38 + 钮 28 / 设置 800×800 r28 /
+轨迹工具栏 32）」——真点 `#files` 开右栏、点 `#settings` 开设置、点 `#tab-traj` 切轨迹，读矩形与计算样式。
+**违规样本 → 变红**：把 `.docktabs` 的 `height:38px` 改成 `36px` → `verify:web` exit **1**、唯一红行就是这条
+（`/tmp/verify-b19-red.log`）；恢复后 exit **0**、**37** 条全绿（`/tmp/verify-b19b.log`）。
+
+**诚实边界（换壳之外的功能缺口，不在本计划内，已记 TODO）**：goal-bar（大罗无目标条入口）、统计明细弹窗、
+图片预览字节端点、轨迹的搜索/导轨四投影/详情面板/行点击跳转、`/live` 无 id 帧的增量恢复、`/watch` 断线续取
+端到端、`/file-version` 探针桥、侧栏 tile 视图、模型菜单分组重排等——这些是**功能/数据**缺口，不是 UI 复刻范围。
+
+**证据**：`shots/daluo-{light,dark}{,-session,-dock,-settings,-menu,-traj}.png`（本批真浏览器截图，含暗档）；
+`/tmp/dsh-real/chat.png` 系列（dsh 真机）；`/tmp/verify-b19b.log`（37/37）；`npm run check` 全绿。
+
 #### 25-novodecies. 第十八批：左栏组逐项对账（2026-11-03）
 
 按 25-terdecies 的 7 批计划执行**第 6 批**（左栏组）。依据 = dsh **真机**侧栏（5100 端口

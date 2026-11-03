@@ -700,6 +700,46 @@ try {
   })()
   check('左栏组（280 栏 / logoRow 256×60 / 新会话 252×38 / 会话行 256×32 dsh 同值）', 左栏OK, JSON.stringify(左栏))
 
+  // 右栏 / 设置 / 轨迹页（第十九批，换壳计划第 7 批）。dsh 真机（1600×1000）：
+  // 右栏 dock = 720 宽 @x=880（push 中列到 600）、tab strip 719×38（内高 28、padding 10 6 0 10、gap 4）、
+  // 面板钮 28×28；设置浮层 = 800×800 @400,100、r28、左导航 188 宽；轨迹工具栏 = 32 高（dsh runtime
+  // `--dsh-trajectory-toolbar-height:32px`）。
+  const 右栏 = JSON.parse(String(await evaluate(chromeSession, `(async () => {
+    const r = (el) => { if (el === null) return null; const b = el.getBoundingClientRect(); return { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height) } }
+    const cs = (el, props) => { if (el === null) return null; const s = getComputedStyle(el); const out = {}; for (const p of props) out[p] = s[p]; return out }
+    const click = (sel) => { const b = document.querySelector(sel); if (b !== null) b.click(); return b !== null }
+    click('#files')
+    await new Promise((res) => setTimeout(res, 700))
+    const dock = { rect: r(document.querySelector('#rightdock')), tabs: { rect: r(document.querySelector('#rightdock .docktabs')), style: cs(document.querySelector('#rightdock .docktabs'), ['padding', 'gap', 'height']) }, tab: r(document.querySelector('#rightdock .docktab')), add: r(document.querySelector('#dock-add')) }
+    click('#files')
+    await new Promise((res) => setTimeout(res, 400))
+    click('#settings')
+    await new Promise((res) => setTimeout(res, 700))
+    const settings = { panel: { rect: r(document.querySelector('.setpanel')), style: cs(document.querySelector('.setpanel'), ['borderRadius']) }, nav: r(document.querySelector('.setnav')) }
+    click('#settings-close')
+    await new Promise((res) => setTimeout(res, 500))
+    const trajTab = document.querySelector('#tab-traj')
+    if (trajTab !== null) { trajTab.click(); await new Promise((res) => setTimeout(res, 700)) }
+    const traj = { tool: { rect: r(document.querySelector('.trajtool')), style: cs(document.querySelector('.trajtool'), ['height', 'padding']) }, pane: document.querySelector('.trajpane') !== null }
+    const chatTab = document.querySelector('#tab-chat')
+    if (chatTab !== null) { chatTab.click(); await new Promise((res) => setTimeout(res, 400)) }
+    return JSON.stringify({ dock, settings, traj })
+  })()`)))
+  const 右栏OK =
+    右栏.dock.rect !== null && 右栏.dock.rect.w === 720 && 右栏.dock.rect.x === 880 && 右栏.dock.rect.h === 1000 &&
+    右栏.dock.tabs.rect !== null && 右栏.dock.tabs.rect.w === 719 && 右栏.dock.tabs.rect.h === 38 &&
+    右栏.dock.tabs.style.height === '38px' && 右栏.dock.tabs.style.padding === '10px 6px 0px 10px' &&
+    右栏.dock.tabs.style.gap === '4px' &&
+    右栏.dock.tab !== null && 右栏.dock.tab.h === 28 &&
+    右栏.dock.add !== null && 右栏.dock.add.w === 28 && 右栏.dock.add.h === 28 &&
+    右栏.settings.panel.rect !== null && 右栏.settings.panel.rect.w === 800 && 右栏.settings.panel.rect.h === 800 &&
+    右栏.settings.panel.rect.x === 400 && 右栏.settings.panel.rect.y === 100 &&
+    右栏.settings.panel.style.borderRadius === '28px' &&
+    右栏.settings.nav !== null && 右栏.settings.nav.w === 188 &&
+    右栏.traj.tool.rect !== null && 右栏.traj.tool.rect.h === 32 && 右栏.traj.tool.style.height === '32px' &&
+    右栏.traj.pane === true
+  check('右栏/设置/轨迹（dock 720 + strip 38 + 钮 28 / 设置 800×800 r28 / 轨迹工具栏 32）', 右栏OK, JSON.stringify(右栏))
+
   // markdown 排印组（第十五批）：量 vendored 排印表的真计算值——根字 14/24 + overflow-wrap:anywhere、
   // h2 19/700/28 + 32/16 边距、strong 600、li 间距 6、行内码 inline-flex pill（0.875em=12.25px、19 行高、
   // 0 5 内边距、8 圆角、0.5px 描边）、表格 wrapper（<4 列 dsh-md-tableFill、overflow-x:auto、max-width:100%）
