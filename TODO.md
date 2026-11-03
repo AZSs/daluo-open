@@ -1052,6 +1052,14 @@
       ui-web 硬检查、postmortem 里指向已删文件的 `file:line` 证据改成 `commit <hash>`（仍可机验）。
       验证：`npm run check` 全绿（**494 files / 5769 tests / 7 skipped**）、`npm run build` 通过。
       重构计划（按模块 copy dsh 源码 + 只换功能）见 `spec/web-ui.md` 决策 25-unvicies。
+    - [x] **Web 前端模块 1：外壳 + 会话页 + 新建会话页（照原型复刻，2026-11-03）** —— **已落（同一 commit）**：
+      用户口径从「copy dsh 源码」改成「**照着 `packages/web/prototype` 的原型做，必须和原型一致**；每完成一个模块先给
+      下一个模块的原型」。`packages/web` 重建为 React 19 + Vite 7（TS strict + 浏览器侧独立 tsconfig），`app.css`
+      逐字取自原型 style 块；组件 `Sidebar/TopBar/ConversationView/Thread/Composer/EnvBar/KeyHints/EmptyView/Dock`。
+      `scripts/build.ts` 恢复 `vite build` + 按清单拷 `dist/ui-web/`（缺产物当场红）、`scripts/typecheck.ts` 恢复第二程序。
+      验证：`npm run check` 全绿（494 files / 5769 tests / 7 skipped）、`npm run build` 通过、
+      `daluo serve 5199` 真跑 `GET /` 与 `/assets/*` 均 200、截图与原型一致。下一个模块（输入卡交互）的原型见
+      `packages/web/prototype/module2-composer.html`。决策见 `spec/web-ui.md` 25-duovicies。
     - [ ] P6 之后的未收账（都带指针，不许当已收）：①图片预览字节端点（`/file` 对二进制 415 + CSP 只有 `img-src data:`）；
       ②轨迹的搜索/导轨四投影/详情面板/行点击跳转未迁；③`/live` 无 `id:` 帧 ⇒ 断线期间增量不可恢复（服务端现状）；
       ④`/watch` 断线 + `Last-Event-ID` 续取的端到端链路只到纯逻辑判据，未见真浏览器；⑤`/file-version` 探针不接会话

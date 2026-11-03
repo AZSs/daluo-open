@@ -15,7 +15,7 @@
  */
 import { build } from 'esbuild'
 import { execSync } from 'node:child_process'
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -125,9 +125,36 @@ async function syncCliDependencies(
   }
 }
 
+/**
+ * 构建 Web 前端（`packages/web` → `packages/web/dist`），并把产物逐文件拷到
+ * **`<run.js 同目录>/ui-web/`**（`packages/server/src/web.ts` 的 `resolveWebDir` 打包态口径）。
+ *
+ * 为什么按清单复制而不是整目录 cp：漏一个 `assets/*.js` 的症状是页面 500/白屏，构建期看不出来；
+ * 复制清单 + 数量断言让「产物不完整」当场失败。
+ */
+async function buildWeb(): Promise<void> {
+  const webDir = join(root, 'packages', 'web')
+  const distDir = join(webDir, 'dist')
+  console.log('  构建 Web 前端（vite build）…')
+  const 输出 = runNpm(['run', 'build'], webDir)
+  process.stdout.write(输出)
+  const files = await listFiles(distDir)
+  if (files.length === 0) throw new Error(`web 产物为空：${distDir}`)
+  if (!files.includes('index.html')) throw new Error(`web 产物缺 index.html：${distDir}`)
+  if (!files.some((file) => file.startsWith('assets/') && file.endsWith('.js'))) {
+    throw new Error(`web 产物缺 assets/*.js：${distDir}`)
+  }
+  const target = join(cliDir, 'dist', 'ui-web')
+  await rm(target, { recursive: true, force: true })
+  for (const rel of files) {
+    const to = join(target, rel)
+    await mkdir(dirname(to), { recursive: true })
+    await copyFile(join(distDir, rel), to)
+  }
+  console.log(`✓ Web 产物：dist/ui-web/（${String(files.length)} 个文件）`)
+}
+
 async function main(): Promise<void> {
-  // 2026-11-03 起 Web 前端已删除（`packages/web` 去重构），构建链只剩 CLI bundle；
-  // 重构后的前端在此处重新接入（产物照旧拷到 `<run.js 同目录>/ui-web/`，见 `packages/server/src/web.ts`）。
   const externalGroups = await externalDeps()
   const external = externalGroups.dependencies
   await rm(join(cliDir, 'dist'), { recursive: true, force: true })
@@ -150,6 +177,8 @@ async function main(): Promise<void> {
   // 产物 import 什么，包就声明什么——自动写回，防手写漂移
   await syncCliDependencies(external, externalGroups.optionalDependencies)
 
+  // 前端产物与服务端同批构建：`GET /` 读的就是它（打包态 `<run.js 同目录>/ui-web/`）。
+  await buildWeb()
 
   const bytes = Object.values(result.metafile.outputs)[0]?.bytes ?? 0
   console.log(`✓ 构建完成：${outFile.replace(root + '/', '')}（${(bytes / 1024).toFixed(1)} KB）`)
