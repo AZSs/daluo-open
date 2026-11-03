@@ -14,6 +14,8 @@ export interface SessionGroup {
   readonly path: string
   /** 是否当前工作区（右侧标「当前」） */
   readonly current?: boolean
+  /** 该目录下最近一次会话时间（静态样例；真实数据来自会话索引） */
+  readonly recent?: string
   readonly items: readonly SessionItem[]
 }
 
@@ -23,6 +25,7 @@ export const sessionGroups: readonly SessionGroup[] = [
     dir: 'daluo',
     path: '~/Documents/myproject/daluo',
     current: true,
+    recent: '刚刚',
     items: [
       { id: 'm1', title: '规划 Mission Control 界面', meta: '', running: true },
       { id: 'm2', title: '把主页面的布局重新拆一遍', meta: '10:12' },
@@ -33,6 +36,7 @@ export const sessionGroups: readonly SessionGroup[] = [
   {
     dir: 'sirius',
     path: '~/Documents/myproject/sirius',
+    recent: '3 天前',
     items: [
       { id: 's1', title: '审阅 provider 适配层改动', meta: '16:05' },
       { id: 's2', title: '写一个 TUI 折行回归用例', meta: '14:31' },
@@ -41,6 +45,7 @@ export const sessionGroups: readonly SessionGroup[] = [
   {
     dir: 'docs',
     path: '~/Documents/myproject/docs',
+    recent: '5 天前',
     items: [
       { id: 'd1', title: '整理 web 前端删除清单', meta: '11:08' },
       { id: 'd2', title: 'compaction 后的重注策略', meta: '10-30' },
