@@ -61,3 +61,16 @@ token 的 CSS 文本一致 ≠ 计算结果一致：级联、继承、同名变�
 - 这一步抓到的大件：右栏 `[hidden]` 被 `display:flex` 盖掉 ⇒ 「收起」的右栏仍占 352px、中列 968、输入卡 712
   （dsh 1320/877）。复盘 `postmortem/0006-right-dock-never-hides.md`。
 
+## 重新生成 token 区的**安全写法**（2026-11-03 踩过）
+
+```bash
+# ✅ 只把 CSS 写进文件（生成器的摘要走 stderr，留在屏幕上）
+DSH_APP_ASAR=/tmp/asar-out node .scratch/dsh-web-style/port-tokens-app.mjs --css > /tmp/tokens.css
+# ❌ 别写 `> /tmp/tokens.css 2>&1`
+```
+
+后者会把生成器 stderr 的两行 `生成完成：…` 一起写进文件；拼回 `page.css` 后，CSS 解析器会把
+「摘要行 + 紧随其后的 `[hidden]{display:none!important}`」当成一条无效规则整条丢弃——守卫文本还在、
+级联里已没有 ⇒ 右栏「收起」关不掉、空芯片漏出（复盘 `postmortem/0006-right-dock-never-hides.md`）。
+现在有单元闸兜底（`theme-tokens.test.ts`：注释外必须全 ASCII），但写产物时也别制造坏样。
+

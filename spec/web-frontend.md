@@ -311,6 +311,11 @@ P6 删旧页时把三块能力一起删掉了；判据退役报告把它们点�
   新会话 252×38 r12/会话行 256×32 r12/项目行 256×34 r12/设置 32/中列 1320/输入卡 877×114 r28/空态标题 26-500），
   逐项比 `getBoundingClientRect` + `getComputedStyle`，缺元素也算红；跑在「打开会话之前」的空态现场
   （会话选中会换掉 hero、搜索过滤会清空列表——判据要贴着它要量的态）。验收数 **27 → 30**。
+  2026-11-03 第三批把 fixture 由 9 组扩到 14 组（补输入区内胆：输入块 52/行 42 与内边距/＋钮 28-999-
+  `#f5f6f7`/发送 34-999-`#4176e6`/模型座位 28-r8-13-400），并加了**hidden 元素的最终计算样式断言**
+  （`#rightdock`/`#accessmenu`/`#modelmenu`/`#taskmenu`/`#accesschip`：属性 `hidden` 时 `display` 必须
+  是 `none`）——属性是意图，计算样式才是用户看到的。另记一条量的纪律：发送钮有
+  `transition:background-color 100ms`，主题切换后立刻量会读到中间态，判据里等 250ms 落定。
 - **token 层那 2 条**：亮/暗各 1 条，拿
   `packages/server/test/fixtures/dsh-web-0.2.1-rc.5.computed.json`（真浏览器在 dsh 页面 `body` 上读的
   **402 条 `--dsw-*`** 计算值）与 daluo 真页面的计算值**逐条**比对，任一 token 不同即红并打印前 6 条差异。

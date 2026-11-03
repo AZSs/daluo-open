@@ -327,6 +327,9 @@ try {
     暗档diff.slice(0, 6).join('\n'),
   )
   await evaluate(chromeSession, `(() => { document.documentElement.dataset.theme = 'light'; return true })()`)
+  // 等 100ms 以上的**过渡**落定：发送钮上有 `transition:background-color 100ms`，紧接着量会读到
+  // 暗档旧值（#7aaaff）与亮档新值之间的中间态——这不是配色错，是量得太早。
+  await new Promise((resolve) => setTimeout(resolve, 250))
 
   // 首屏视口约束：真会话可能有几十上百条，侧栏内容**不能**把中列撑出视口。
   // 这条是 2026-11-03 真跑抓到的缺陷的回归判据：body > #root > main 少了高度链时，
@@ -362,20 +365,43 @@ try {
       sidebar: 'main > aside:not(.rightdock)', logoRow: '.logoRow', newSession: '#new-session',
       sessionRow: 'aside button.sess', projectRow: '#wsgroup', settings: '#settings',
       centerCol: '#conv', composerCard: '#composer', heroTitle: '.hero h2',
+      composerInput: '#prompt', composerRow: '#composer .crow', attachButton: '#attach',
+      sendButton: '#send', modelSeat: '#model',
     }
     const read = (el) => {
       const cs = getComputedStyle(el); const r = el.getBoundingClientRect()
       return { width: Math.round(r.width), height: Math.round(r.height), borderRadius: cs.borderRadius,
-        fontSize: cs.fontSize, fontWeight: cs.fontWeight, backgroundColor: cs.backgroundColor, padding: cs.padding }
+        fontSize: cs.fontSize, fontWeight: cs.fontWeight, backgroundColor: cs.backgroundColor, padding: cs.padding, gap: cs.gap,
+        hover: el.matches(':hover'), disabled: 'disabled' in el ? el.disabled : undefined, opacity: cs.opacity }
     }
     const bad = []
     for (const [key, expect] of Object.entries(want)) {
       const el = document.querySelector(sel[key]); if (el === null) { bad.push(key + ':missing'); continue }
       const got = read(el)
       for (const [prop, value] of Object.entries(expect)) {
-        if (got[prop] !== value) bad.push(key + '.' + prop + ' dsh=' + value + ' daluo=' + got[prop])
+        if (got[prop] !== value) {
+          const hint = prop === 'backgroundColor'
+            ? ' (hover=' + got.hover + ',disabled=' + String(got.disabled) + ',opacity=' + got.opacity +
+              ',theme=' + document.documentElement.dataset.theme +
+              ',infoFill=' + getComputedStyle(document.body).getPropertyValue('--daluo-alias-button-info-fill') + ')'
+            : ''
+          bad.push(key + '.' + prop + ' dsh=' + value + ' daluo=' + got[prop] + hint)
+        }
       }
     }
+    // hidden 属性的**最终计算样式**守卫：page.css 里那条 [hidden]{display:none!important} 必须真的
+    // 在级联里生效（历史上它被样式表里的非 CSS 行弄成无效选择器整条丢掉，见 postmortem/0006）。
+    const menus = ['#accessmenu', '#modelmenu', '#taskmenu']
+    for (const sel of menus) {
+      const el = document.querySelector(sel)
+      if (el !== null && el.hidden && getComputedStyle(el).display !== 'none') {
+        bad.push(sel + '.display=' + getComputedStyle(el).display + '(hidden 却仍显示)')
+      }
+    }
+    const dock = document.querySelector('#rightdock')
+    if (dock !== null && dock.hidden && getComputedStyle(dock).display !== 'none') bad.push('#rightdock 关着却仍显示')
+    const chip = document.querySelector('#accesschip')
+    if (chip !== null && chip.hidden && getComputedStyle(chip).display !== 'none') bad.push('#accesschip 空档却仍显示')
     return bad.length === 0 ? 'ok' : 'bad|' + bad.slice(0, 6).join('; ')
   })()`)
   check('外壳/空态度量：侧栏/会话行/输入区/空态标题与 dsh 同值', shellFit === 'ok', String(shellFit).slice(0, 300))

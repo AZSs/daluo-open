@@ -100,7 +100,7 @@ export interface ComposerViewProps {
   state: ComposerViewState
   actions: ComposerViewActions
   refs: ComposerViewRefs
-  /** 工具条最前面的外壳注入节点（权限档芯片 `#accesschip`；旧页它在 tools 第一位）。 */
+  /** 工具条里的外壳注入节点（权限档座位 `#accesschip`；位置在附件钮**之后**，与 dsh .tools 的 [add][modes] 同序）。 */
   chrome?: ReactNode
 }
 
@@ -176,7 +176,8 @@ export function ComposerView({ state, actions, refs, chrome }: ComposerViewProps
         />
         <div className="crow">
           <div className="tools">
-            {chrome}
+            {/* dsh .tools 的顺序是 [add][modes]：＋ 在最左、模式座位在其右（实测 1600×1000 空态
+                add 于 506、modes 于 546）。改前我们把权限档座位放最前，视觉上像另一种输入栏。 */}
             <button
               className="add"
               id="attach"
@@ -190,6 +191,7 @@ export function ComposerView({ state, actions, refs, chrome }: ComposerViewProps
                 <path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
               </svg>
             </button>
+            {chrome}
             {state.running ? (
               <button
                 className="btn"

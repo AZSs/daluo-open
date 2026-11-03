@@ -406,3 +406,32 @@ describe('设计 token 层（dsh 逐字移植）', () => {
     })
   })
 })
+
+/** 注释一律先剥掉：中文只允许出现在注释里（CSS 语法本身是 ASCII）。 */
+function nonAsciiOutsideComments(src: string): Array<[number, string]> {
+  return src
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('\n')
+    .flatMap((line, i) => (/[^\x00-\x7F]/.test(line) ? [[i + 1, line.trim()] as [number, string]] : []))
+}
+
+describe('样式表本身必须可解析（防生成器 stderr 混进 CSS）', () => {
+  // 2026-11-03 真踩过：把 `dsh-token-port --css > file 2>&1` 的输出整段拼进 page.css，文件末尾多出两行
+  // `生成完成：…`。CSS 解析器把「摘要行 + 紧随其后的 [hidden]{…}」当成**一条无效规则**整条丢弃 ⇒
+  // `[hidden]{display:none!important}` 这条守卫静默失效，右栏「收起」关不掉、空态还漏出一枚空芯片
+  // （复盘 postmortem/0006-right-dock-never-hides.md）。这类坏样**单元测试能抓**，不必等浏览器。
+  it('★ 注释外必须全是 ASCII（非 CSS 行会让紧随其后的规则被整条丢弃）', () => {
+    expect(nonAsciiOutsideComments(css).map(([line, text]) => `${String(line)}: ${text.slice(0, 60)}`)).toEqual([])
+  })
+
+  it('★ [hidden] 守卫必须在位：页面里所有「收起/不显示」都靠它', () => {
+    expect(css).toContain('[hidden]{display:none!important}')
+  })
+
+  it('变异：往样式表里塞一行生成器摘要 ⇒ ASCII 判据必须红', () => {
+    const src = css
+    const mutated = src.replace('[hidden]{display:none!important}', '生成完成：static 77 / alias 101\n[hidden]{display:none!important}')
+    expect(mutated, '变异必须真的改到源码').not.toBe(src)
+    expect(nonAsciiOutsideComments(mutated).length).toBeGreaterThan(0)
+  })
+})
