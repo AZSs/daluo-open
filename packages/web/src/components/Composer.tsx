@@ -12,6 +12,10 @@ interface ComposerProps {
   readonly busy?: boolean
   readonly onStop?: () => void
   readonly onQueue?: () => void
+  /** 会话权限档（undefined = 跟随缺省档）；传了才显示切换 chip。 */
+  readonly profile?: 'read-only' | 'workspace' | 'danger-full'
+  /** 切档：由页面写 `policy/profile`（危险档的二次确认在输入卡里做）。 */
+  readonly onProfile?: (profile: 'read-only' | 'workspace' | 'danger-full') => void
 }
 
 type Menu =
@@ -19,7 +23,9 @@ type Menu =
   | { readonly kind: 'slash'; readonly query: string }
 
 /** 输入卡：多行自适应 + 附件/引用 chips + `@`/`/` 菜单 + 模型选择 + 发送/停止。 */
-export function Composer({ value, onChange, onSend, contextLabel, empty = false, busy = false, onStop, onQueue }: ComposerProps) {
+export function Composer({ value, onChange, onSend, contextLabel, empty = false, busy = false, onStop, onQueue, profile, onProfile }: ComposerProps) {
+  const [profileMenu, setProfileMenu] = useState(false)
+  const [确认危险, set确认危险] = useState(false)
   const textarea = useRef<HTMLTextAreaElement>(null)
   const [attachments, setAttachments] = useState<readonly string[]>([])
   const [refs, setRefs] = useState<readonly string[]>([])
@@ -255,6 +261,46 @@ export function Composer({ value, onChange, onSend, contextLabel, empty = false,
           /
         </button>
         <span className="grow" />
+        {onProfile === undefined ? null : (
+          <span style={{ position: 'relative' }}>
+            <button
+              className={profile === 'danger-full' ? 'model-chip profile-chip danger' : 'model-chip profile-chip'}
+              title="切换这个会话的权限档（写 policy/profile，下一轮生效）"
+              onClick={() => { setProfileMenu((open) => !open) }}
+            >
+              <span className="g" style={{ fontSize: '11px' }}>⛨</span>
+              {profile === undefined ? '缺省档' : 档名[profile]}
+              <span className="g g-dim" style={{ fontSize: '10px' }}>▾</span>
+            </button>
+            {profileMenu ? (
+              <div className="menu" style={{ position: 'absolute', bottom: '36px', right: 0, width: '300px', marginBottom: 0 }}>
+                <div className="menu-head">会话权限档 · 只影响这个会话</div>
+                {(['read-only', 'workspace', 'danger-full'] as const).map((value) => (
+                  <button
+                    className={value === profile ? 'menu-item sel' : 'menu-item'}
+                    key={value}
+                    onClick={() => {
+                      setProfileMenu(false)
+                      if (value === profile) return
+                      if (value === 'danger-full') {
+                        set确认危险(true)
+                        return
+                      }
+                      onProfile(value)
+                    }}
+                  >
+                    <span className="g">{value === profile ? '●' : '○'}</span>
+                    {档名[value]}
+                    <span className="key">{档说明[value]}</span>
+                  </button>
+                ))}
+                <div className="menu-head" style={{ borderTop: '1px solid var(--border)', paddingTop: '6px' }}>
+                  切档写进事件日志，下一轮请求生效
+                </div>
+              </div>
+            ) : null}
+          </span>
+        )}
         <button className="tool-btn g" title="上下文用量">
           {contextLabel}
         </button>
@@ -304,6 +350,25 @@ export function Composer({ value, onChange, onSend, contextLabel, empty = false,
           </button>
         )}
       </div>
+      {确认危险 ? (
+        <div className="modal-mask" role="dialog" aria-modal="true">
+          <div className="modal">
+            <h3><span className="g" style={{ color: 'var(--red)' }}>⚠</span> 切到「完全放开」？</h3>
+            <p>这个会话不再限制路径：写文件、跑命令都会执行。<b>每条命令仍会先问你一次</b>，但它能改的东西比工作区大。</p>
+            <div className="modal-actions">
+              <button className="btn" onClick={() => { set确认危险(false) }}>取消</button>
+              <button className="btn danger" onClick={() => { set确认危险(false); onProfile?.('danger-full') }}>确认切换</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }
+
+const 档名 = { 'read-only': '只读', workspace: '可写工作区', 'danger-full': '完全放开' } as const
+const 档说明 = {
+  'read-only': '只能读',
+  workspace: '工作区内可写',
+  'danger-full': '不限路径',
+} as const

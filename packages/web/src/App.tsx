@@ -178,7 +178,6 @@ export function App() {
           <SettingsPage
             onClose={() => { setView(activeName === null ? 'empty' : 'conv') }}
             session={activeName}
-            sessionProfile={thread.view?.profile}
             onTheme={setTheme}
           />
         ) : view === 'conv' ? (

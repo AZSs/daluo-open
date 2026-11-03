@@ -1,33 +1,22 @@
 import { useEffect, useState } from 'react'
 
 import {
-  fetchModels, fetchProviders, fetchSettings, providerOp, saveSettings, setModel, setSessionProfile, testProvider,
+  fetchModels, fetchProviders, fetchSettings, providerOp, saveSettings, setModel, testProvider,
   type ModelsData, type ProviderData, type ProviderModelData, type ProvidersData, type SettingsData,
 } from '../api.ts'
 
-type Section = 'appearance' | 'providers' | 'profile' | 'about'
-type 权限档 = 'read-only' | 'workspace' | 'danger-full'
-
-const 档名: Record<权限档, string> = { 'read-only': '只读', workspace: '可写工作区', 'danger-full': '完全放开' }
-const 档序: Record<权限档, number> = { 'read-only': 0, workspace: 1, 'danger-full': 2 }
-const 档说明: Record<权限档, string> = {
-  'read-only': '只读文件与跑只读命令；任何写/执行都被拒。',
-  workspace: '工作区内可写；越界写、危险命令需要确认。',
-  'danger-full': '不限路径；每条命令都按高风险问一次。别在重要仓库里开。',
-}
+type Section = 'appearance' | 'providers' | 'about'
 
 interface SettingsPageProps {
   /** 返回会话（设置是整页视图，不是弹层）。 */
   readonly onClose: () => void
-  /** 当前打开的会话（`/session-model`、`/session-profile` 用）；null = 还没选会话。 */
+  /** 当前打开的会话（`/session-model` 用）；null = 还没选会话。 */
   readonly session: string | null
-  /** 当前会话的权限档（`/thread` 的 `profile`）；undefined = 跟随缺省档。 */
-  readonly sessionProfile: 权限档 | undefined
   readonly onTheme: (theme: 'light' | 'dark') => void
 }
 
 /** 设置（模块 7）：整页 + 左分节导航；**多套提供方**各自可配、可切、可测。 */
-export function SettingsPage({ onClose, session, sessionProfile, onTheme }: SettingsPageProps) {
+export function SettingsPage({ onClose, session, onTheme }: SettingsPageProps) {
   const [section, setSection] = useState<Section>('appearance')
   const [settings, setSettings] = useState<SettingsData | null>(null)
   const [providers, setProviders] = useState<ProvidersData | null>(null)
@@ -71,7 +60,6 @@ export function SettingsPage({ onClose, session, sessionProfile, onTheme }: Sett
         {([
           ['◐', '外观', 'appearance'],
           ['◇', '模型与提供方', 'providers'],
-          ['⛨', '权限档', 'profile'],
           ['ⓘ', '关于', 'about'],
         ] as const).map(([icon, label, key]) => (
           <button key={key} className={section === key ? 'on' : ''} onClick={() => { setSection(key) }}>
@@ -95,8 +83,6 @@ export function SettingsPage({ onClose, session, sessionProfile, onTheme }: Sett
           <外观节 p={{ settings, 保存设置, onTheme }} />
         ) : section === 'providers' ? (
           <提供方节 p={{ providers, models, session, 刷新, setError, setNotice }} />
-        ) : section === 'profile' ? (
-          <权限节 p={{ settings, session, sessionProfile, setError, setNotice }} />
         ) : (
           <关于节 p={{ settings, providers }} />
         )}
@@ -402,67 +388,6 @@ function 提供方节({ p }: { readonly p: 提供方节Props }) {
         {(providers.providers.find((p) => p.id === providers.activeProviderId)?.models ?? []).length === 0 ? (
           <div className="hint">当前提供方还没有模型：先在它那一行点「获取模型」，勾选要用的模型保存。</div>
         ) : null}
-      </div>
-    </>
-  )
-}
-
-/* ── 权限档 ───────────────────────────────────────────────── */
-
-function 权限节({ p }: {
-  readonly p: {
-    readonly settings: SettingsData | null
-    readonly session: string | null
-    readonly sessionProfile: 权限档 | undefined
-    readonly setError: (value: string | null) => void
-    readonly setNotice: (value: string | null) => void
-  }
-}) {
-  const { settings, session, sessionProfile, setError, setNotice } = p
-  const [busy, setBusy] = useState(false)
-  const 当前 = sessionProfile ?? settings?.profile ?? null
-  const 切档 = async (profile: 权限档): Promise<void> => {
-    if (session === null) {
-      setError('先打开一个会话再切档（会话级覆盖要写进那条会话的日志）')
-      return
-    }
-    setBusy(true)
-    try {
-      await setSessionProfile(session, profile)
-      setNotice(`已切到「${档名[profile]}」，下一轮请求生效`)
-      setError(null)
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <>
-      <div className="set-title"><h2>权限档</h2><span className="muted">缺省档由启动环境决定；会话内只能升档</span></div>
-      <div className="card">
-        <h3>当前：{当前 === null ? '未声明（跟随启动环境）' : 档名[当前]}{sessionProfile === undefined ? '' : ' · 会话内覆盖'}</h3>
-        <div className="sub">写操作问一次；破坏性命令升红档再问。切档写 `policy/profile` 事件，下一轮请求生效。</div>
-        <div className="level">
-          {(['read-only', 'workspace', 'danger-full'] as const).map((profile) => {
-            const 可点 = session !== null && (当前 === null || 档序[profile] > 档序[当前])
-            return (
-              <button key={profile} className={
-                (当前 === profile ? 'lv on' : 'lv') + (可点 ? ' clickable' : '')
-              } disabled={busy || !可点} onClick={() => { void 切档(profile) }}>
-                <span className="dot">{当前 === profile ? '✓' : ''}</span>
-                <span className="txt"><b>{profile} · {档名[profile]}</b><span>{档说明[profile]}</span></span>
-              </button>
-            )
-          })}
-        </div>
-        {session === null ? <div className="hint">还没打开会话：先回会话列表选一条，再回来切会话档。</div> : <div className="hint">只能升档：降档改的是缺省档（由启动参数决定），不在会话里做。</div>}
-      </div>
-      <div className="card">
-        <h3>缺省档</h3>
-        <div className="field"><span className="k">启动环境 profile</span><span className="v">{settings?.profile ?? '未声明'}</span></div>
-        <div className="field"><span className="k">设置文件</span><span className="v">{settings?.file ?? '—'}</span></div>
       </div>
     </>
   )
