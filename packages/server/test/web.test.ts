@@ -347,7 +347,7 @@ describe('失败档（未认证 / 缺产物）', () => {
       expect(r.status).toBe(500)
       const body = (await r.json()) as { error: string }
       expect(body.error, '缺哪个文件要说清').toContain('index.html')
-      expect(body.error, '最可能的原因要说清').toMatch(/npm run build/)
+      expect(body.error, '最可能的原因要说清').toMatch(/Web 前端源码已删除|重构/)
       // 只是外壳缺：资源面照常（诊断时能分开这两件事）
       expect((await 取(h, '/assets/index-TESTHASH.js')).status).toBe(200)
     } finally {

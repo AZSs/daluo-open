@@ -23,11 +23,11 @@ React 版 `AskBar` 渲染 `<div id="ask">` 时**没带 `on` 类**，而 `page.cs
 - 2026-11-03 09:12:52（UTC+8）用户会话里模型调用提问工具，`ask/requested` 落盘（5 分钟有界等待开始）[证据: log postmortem/logs/0005-ask-timeout.jsonl#7]
 - 2026-11-03 09:17:52 同一 id 落 `ask/answered`，`reason:"timeout"`、`allow:false`——按拒绝收尾 [证据: log postmortem/logs/0005-ask-timeout.jsonl#14]
 - 用户贴截图反馈「看起来是唤起了 ask 工具，但是没有出现 ask 卡片」[证据缺失: 截图只存在于对话里，仓内没有副本（时间线以上两条日志即同一次真跑）]
-- 定位：`AskBar` 渲染的 `#ask` 不带 `on` 类，而样式表的可见态只认 `#ask.on` [证据: file packages/web/src/styles/page.css:1252]
+- 定位：`AskBar` 渲染的 `#ask` 不带 `on` 类，而样式表的可见态只认 `#ask.on` [证据: commit e585f75d]
 - 该「无类渲染」自 P6 第 5 步（审批条接线）起就在，不是本次新引入 [证据: commit a617e525]
 - 判据先加后修：对未修树跑渲染判据，7 条红（可见性契约 + 提问/多选/风险/来源形态）[证据: file postmortem/logs/0005-red.txt:1]
 - 修后同一组判据全绿，且真浏览器验收 27/27（含 3 条提问条真跑）[证据: file postmortem/logs/0005-green.txt:1]
-- 修法：`AskBar` 补 `on`/`stale` 类与 `data-mode`/`data-risk`/`data-opts`，`.on` 的可见性契约写进判据 [证据: file packages/web/src/components/AskBar.tsx:106]
+- 修法：`AskBar` 补 `on`/`stale` 类与 `data-mode`/`data-risk`/`data-opts`，`.on` 的可见性契约写进判据 [证据: commit 1f6866bb]
 
 ## Root cause
 

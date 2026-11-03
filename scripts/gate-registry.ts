@@ -16,7 +16,6 @@ import { fileURLToPath } from 'node:url'
 
 import { 非旋钮, 旋钮们 } from './config-registry.ts'
 import { MIN_测试文件 } from './check-blind-spots.ts'
-import { MIN_字面量 as MIN_前端字面量, MIN_文件 as MIN_前端文件, MIN_端点 } from './check-web-endpoints.ts'
 import { SCHEMA_PATH, 序列化 as 序列化设置Schema } from './export-settings-schema.ts'
 import { 认领形态, 盲区们 } from './blind-spot-registry.ts'
 import { 域们 } from './real-path-registry.ts'
@@ -254,26 +253,6 @@ export const 闸们: readonly 闸记载[] = [
           + ['G1 400', 'G2 0', 'G3 0', 'G4 0', 'G5 0', 'G6 0', 'G7 0', 'G8 0', 'G9 0', 'G10 0']
               .map((c, i) => `| t${i} | ${c.split(' ')[0]} | ${c.split(' ')[1]} |`).join('\n')
           + '\n')
-      return { cwd: 根, 参数: [] }
-    },
-  },
-  {
-    脚本: 'scripts/check-web-endpoints.ts',
-    npm脚本: 'check:web-endpoints',
-    违规退出码: 1,
-    失效退出码: 2,
-    造夹具(根, 注入违规) {
-      // 受检面 = React 渲染层（packages/web/src 下的 .ts/.tsx）+ 服务端端点表：两侧都撑过下限
-      // （下限见闸脚本的 MIN_ 常量）。P6 前旧页也在扫描面里，但夹具不造它（旧页删掉后本夹具照样成立）。
-      const 端点 = Array.from({ length: MIN_端点 }, (_, i) => `    { method: 'GET', path: '/e${i}' },`)
-      写文件(根, 'packages/server/src/server.ts', `const 端点定义 = [\n${端点.join('\n')}\n]\n`)
-      const 调用 = Array.from({ length: MIN_前端字面量 }, (_, i) => `export const p${i} = getJson('/e${i}')`)
-      // 合法侧：全部对上；注入违规：多一条**端点表里没有**的（端点改名/写错就是这个形状）。
-      写文件(根, 'packages/web/src/calls.ts', `${调用.join('\n')}\n${注入违规 ? "export const bad = getJson('/gone')\n" : ''}`)
-      // 文件数下限：夹具必须让「受检文件数」撑过 MIN_文件，否则闸按「扫描面被搬走」退 2（那不是违规样本的码）。
-      for (let i = 0; i < MIN_前端文件; i += 1) {
-        写文件(根, `packages/web/src/占位${i}.ts`, `export const 占位${i} = ${i}\n`)
-      }
       return { cwd: 根, 参数: [] }
     },
   },

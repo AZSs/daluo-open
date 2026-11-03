@@ -16,8 +16,5 @@
   "include": [
     "packages/*/src",
     "packages/*/test"
-  ],
-  "exclude": [
-    "packages/web"
   ]
 }

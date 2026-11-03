@@ -76,7 +76,7 @@ describe('theme：真的注入到页面（真起服务）', () => {
     const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, (async () =>
       new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }] }),
         { status: 200, headers: { 'Content-Type': 'application/json' } })) as unknown as typeof fetch)
-    const server = createDaluoServer({ llm, cwd, guardian: false })
+    const server = createDaluoServer({ llm, cwd, guardian: false, webDir: join(import.meta.dirname, 'fixtures', 'web-shell') })
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
     const auth = await fetch(`${base}/auth`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: server.launchToken }) })

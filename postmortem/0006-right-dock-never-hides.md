@@ -28,14 +28,14 @@ store 的缺省也是「关」（localStorage 空 ⇒ `readDockOpen` 返回 fals
 
 - 2026-11-03 上午：token 层批次收尾（`verify:web` 29/29、`npm run check` 6578 用例绿）并提交。 [证据: commit 0df61c38]
 - 2026-11-03 10:0x：`.scratch/dsh-web-style/spec.mjs` 在真浏览器 1600×1000 量 daluo 空态外壳：`aside#rightdock` 矩形 (1248,0,352×1000)、`#conv` (280,0,968×1000)，而 dsh 同视口 `centerCol` 为 1320（目标值已固化进 fixture）。 [证据: file packages/server/test/fixtures/dsh-web-0.2.1-rc.5.shell.json:47]
-- 同刻：读 dock store 的缺省初始化——localStorage 空时 `open=false`（即「关」是缺省态）。 [证据: file packages/web/src/dock/ui.ts:45]
-- 同刻：`DockView` 用 HTML 原生 `hidden={!open}` 表达关，DOM 语义本身正确。 [证据: file packages/web/src/dock/DockView.tsx:148]
-- 同刻：`page.css` 里 `aside.rightdock{display:flex}`（作者规则）在守卫**已死**的情况下让「关」在视觉上无效（当时误以为这是级联特异性问题，见下方更正）。 [证据: file packages/web/src/styles/page.css:1649]
-- 修复：补 `aside.rightdock[hidden]{display:none}`；重测 `#conv` 1320、`#composer` 877×114，与 dsh 同值。 [证据: file packages/web/src/styles/page.css:1654]
-- 补判据：新增外壳度量 fixture + `verify:web` 第 30 条；违规样本（改回 `display:flex`）→ 判据红 `centerCol.width dsh=1320 daluo=968; composerCard.width dsh=877 daluo=712`、exit 1；还原后 30/30 绿、exit 0。 [证据: file scripts/web-acceptance.mjs:381]
-- 第二批收尾复查样式表：在 token 区末尾读到两行非 CSS 文本 `生成完成：static 77 / …`——它们让紧随其后的 `[hidden]{display:none!important}` 被 CSS 解析器并成一条无效规则、整条丢弃。**这才是本事故的真因**；第二批的「特异性」归因是误判（当时没问「守卫为什么没生效」）。 [证据: file packages/web/src/styles/page.css:779]
+- 同刻：读 dock store 的缺省初始化——localStorage 空时 `open=false`（即「关」是缺省态）。 [证据: commit a617e525]
+- 同刻：`DockView` 用 HTML 原生 `hidden={!open}` 表达关，DOM 语义本身正确。 [证据: commit a617e525]
+- 同刻：`page.css` 里 `aside.rightdock{display:flex}`（作者规则）在守卫**已死**的情况下让「关」在视觉上无效（当时误以为这是级联特异性问题，见下方更正）。 [证据: commit e585f75d]
+- 修复：补 `aside.rightdock[hidden]{display:none}`；重测 `#conv` 1320、`#composer` 877×114，与 dsh 同值。 [证据: commit e585f75d]
+- 补判据：新增外壳度量 fixture + `verify:web` 第 30 条；违规样本（改回 `display:flex`）→ 判据红 `centerCol.width dsh=1320 daluo=968; composerCard.width dsh=877 daluo=712`、exit 1；还原后 30/30 绿、exit 0。 [证据: commit fa17e500]
+- 第二批收尾复查样式表：在 token 区末尾读到两行非 CSS 文本 `生成完成：static 77 / …`——它们让紧随其后的 `[hidden]{display:none!important}` 被 CSS 解析器并成一条无效规则、整条丢弃。**这才是本事故的真因**；第二批的「特异性」归因是误判（当时没问「守卫为什么没生效」）。 [证据: commit e585f75d]
 - 同刻确认污染来源：生成器 `--css` 只把 CSS 写 stdout、摘要走 stderr，是我拼接时用了 `> 文件 2>&1` 把两行摘要混进了样式表（token 批引入）。生成器补了警示注释。 [证据: file .scratch/dsh-web-style/port-tokens-app.mjs:267]
-- 修复：删掉两行污染 + 恢复守卫为唯一权威（撤回第二批那条 `aside.rightdock[hidden]` 补丁，避免「双写漂移」）；新增单元闸「注释外必须全 ASCII」+ 验收里对 hidden 元素**最终计算样式**的断言。红样：塞回摘要行 ⇒ 单测 `1 failed`；验收 ⇒ `#rightdock 关着却仍显示; #accesschip 空档却仍显示`、exit 1。 [证据: file packages/server/test/theme-tokens.test.ts:418]
+- 修复：删掉两行污染 + 恢复守卫为唯一权威（撤回第二批那条 `aside.rightdock[hidden]` 补丁，避免「双写漂移」）；新增单元闸「注释外必须全 ASCII」+ 验收里对 hidden 元素**最终计算样式**的断言。红样：塞回摘要行 ⇒ 单测 `1 failed`；验收 ⇒ `#rightdock 关着却仍显示; #accesschip 空档却仍显示`、exit 1。 [证据: commit 9f8caec1]
 
 ## Root cause
 
