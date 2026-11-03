@@ -203,10 +203,15 @@
 
   .turn { margin-bottom: 26px; }
   .user-turn { display: flex; justify-content: flex-end; }
+  /* 宽度上限放在**外层**：气泡自己的 `max-width:%` 在 shrink-to-fit 的 flex 项里会解析成很窄的值
+     （长 ASCII 串时整条气泡缩成一条竖排）——`__TOOL_ACCEPT__` 验收时踩到 */
+  .user-turn > div { max-width: 78%; min-width: 0; }
   .user-bubble {
-    max-width: 78%; background: var(--panel); border: 1px solid var(--border);
+    max-width: 100%; background: var(--panel); border: 1px solid var(--border);
     border-radius: var(--radius-lg) var(--radius-lg) 6px var(--radius-lg);
     padding: 11px 15px; box-shadow: var(--shadow-sm); font-size: 14px;
+    /* 用户原文可能是长 ASCII 串（`__TOOL_ACCEPT__`）——必须换行，不能把气泡挤成一条 */
+    overflow-wrap: anywhere; word-break: break-word; min-width: 0;
   }
   .user-meta { display: flex; justify-content: flex-end; gap: 8px; color: var(--text-3); font-size: 11.5px; margin-top: 6px; }
 
