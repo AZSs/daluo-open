@@ -111,6 +111,13 @@ const loaded = once('Page.loadEventFired')
 await send('Page.navigate', { url: `${base}/` }, sessionId)
 await loaded
 await new Promise((resolve) => setTimeout(resolve, 3500))
+if (process.argv.includes('--dock')) {
+  // 右栏只在会话页有入口：先开会话再点 #files
+  await evaluate(`(() => { const b = document.querySelector('aside button.sess'); if (b !== null) b.click(); return true })()`)
+  await new Promise((resolve) => setTimeout(resolve, 3500))
+  await evaluate(`(() => { const b = document.querySelector('#files'); if (b !== null) b.click(); return true })()`)
+  await new Promise((resolve) => setTimeout(resolve, 1500))
+}
 if (process.argv.includes('--settings')) {
   await evaluate(`(() => { const b = document.querySelector('#settings'); if (b !== null) b.click(); return true })()`)
   await new Promise((resolve) => setTimeout(resolve, 1200))
@@ -132,10 +139,10 @@ const shot = async (file) => {
 }
 await evaluate(`(() => { document.documentElement.dataset.theme = 'light'; return true })()`)
 await new Promise((resolve) => setTimeout(resolve, 500))
-await shot(join(OUT, process.argv.includes('--session') ? 'daluo-light-session.png' : process.argv.includes('--settings') ? 'daluo-light-settings.png' : 'daluo-light.png'))
+await shot(join(OUT, process.argv.includes('--session') ? 'daluo-light-session.png' : process.argv.includes('--settings') ? 'daluo-light-settings.png' : process.argv.includes('--dock') ? 'daluo-light-dock.png' : 'daluo-light.png'))
 await evaluate(`(() => { document.documentElement.dataset.theme = 'dark'; return true })()`)
 await new Promise((resolve) => setTimeout(resolve, 500))
-await shot(join(OUT, process.argv.includes('--session') ? 'daluo-dark-session.png' : process.argv.includes('--settings') ? 'daluo-dark-settings.png' : 'daluo-dark.png'))
+await shot(join(OUT, process.argv.includes('--session') ? 'daluo-dark-session.png' : process.argv.includes('--settings') ? 'daluo-dark-settings.png' : process.argv.includes('--dock') ? 'daluo-dark-dock.png' : 'daluo-dark.png'))
 
 try {
   await send('Browser.close')

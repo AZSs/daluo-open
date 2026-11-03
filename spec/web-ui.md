@@ -760,6 +760,28 @@ store 缺省也是关，可 `[hidden]{display:none!important}` 守卫**在源码
 右栏各面板、菜单/浮层材料、轨迹区；输入区内胆的 placeholder 文案与「工作区行」位置（dsh 在卡上方
 909×28 一行，本仓是卡上方一枚 workspace chip）仍属 IA 差异，不算已收。
 
+#### 25-octies. 右栏 dock 皮肤与默认宽度（2026-11-03 第七批）
+
+新增 `.scratch/dsh-web-style/dock-probe.mjs`：真机点会话头「打开右侧边栏」→ 量面板/tab strip/图标钮，
+亮暗截图；支持 `DSH_VIEWPORT=1400x1000` 换视口。daluo 侧 `spec.mjs --dock`（先开会话再点 `#files`）。
+对账（1600×1000，另加 1400 一档验公式）：
+
+| 项 | dsh 实测 | daluo 实测（本批后） |
+|---|---|---|
+| 右栏默认宽 | **45vw**：1600→720、1400→630（两档线性） | **720 / 630** ✓（原缺省 352＝22rem；现在没存过宽度时按 `0.45 × 布局视口` 落，拖动持久值仍优先） |
+| 面板盒 | (880,0) 720×1000、absolute 右贴边、overflow clip | **(880,0) 720×1000** ✓（本仓是 grid 列，视觉同位置同宽；结构差异见下） |
+| tab strip | `height:28px; padding:10px 6px 0 10px; gap:4px`（总高 38） | 38 / pad 10 6 0 10 / gap 4 ✓ |
+| 标签 | 28 高、padding 0 10、min80/max170、**r8**（`radius-sm`）、13px；选中 `markdown-tag` 底 + label-primary | 28 / 0 10 / 80–170 / **r8**（原 12）/ 13px / 选中底同值 ✓ |
+| 关标签钮 | 20×20、top4 right4、**r8** | 20×20 / 4-4 / **r8** ✓（原圆形 20） |
+| 新标签钮 | 28×28、**r8**、label-secondary | 28×28、**r8** ✓（原 12） |
+| 标签间分隔 | `.slot{10×28}` + `:before{0.5×14, border-l4}` | 同值 ✓ |
+| 图标钮 | 28×28、padding 6、r8 | 同值 ✓ |
+| 面板底/分隔线 | host `bg-base`；divider `0.5px border-l4` | `bg-base` + `border-left 0.5px border-l4` ✓ |
+
+**结构/IA 差异（不冒充已对齐）**：dsh 右栏是 `position:absolute` 覆盖层 + `translateX` 滑入动画
+（`--ds-transition-duration-slow`），本仓是 grid 第三列；dsh 空栏显示 3 张工具卡
+（工作区文件 / 新建终端 / 更多工具）且没有默认标签，本仓有「开始」引导标签 + 2 张卡（工作区文件 / 变更）。
+
 #### 25-septies. 设置浮层皮肤（2026-11-03 第六批）
 
 dsh 设置入口不在侧栏行里：**账号菜单 → 「设置⌥⌘,」**。新增探针
