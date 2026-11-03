@@ -49,7 +49,7 @@ export function readDockFull(storage: DockStorage | null): boolean {
   return read(storage, DOCK_STORAGE_KEYS.full) === '1'
 }
 
-/** 没存过 / 坏值 ⇒ 0（= 交给 `dockPresentation` 的缺省宽度 352，不在这里自己定上限）。 */
+/** 没存过 / 坏值 ⇒ 0（= 交给 Dock 层按 dsh 实测缺省 45vw 落；核心 352 只兜坏值，不在这里定上限）。 */
 export function readDockWidth(storage: DockStorage | null): number {
   const raw = read(storage, DOCK_STORAGE_KEYS.width)
   if (raw === null) return 0

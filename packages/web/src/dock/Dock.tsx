@@ -113,7 +113,10 @@ export function Dock(): ReactElement {
     typeof document === 'undefined'
       ? 280
       : railWidthNow()
-  const layout = dockLayoutOf(layoutWinW, railW, ui.width, ui.full)
+  // 没存过宽度（0）时按 **dsh 实测的缺省 = 45vw** 落（2026-11-03 第六批对账：dsh 右栏 1600→720、
+  // 1400→630，正好 45%，两档线性；`core/dockw.ts` 的 352 只是坏值兜底、不再当产品缺省）。
+  const wantedDockWidth = ui.width > 0 ? ui.width : Math.round(layoutWinW * 0.45)
+  const layout = dockLayoutOf(layoutWinW, railW, wantedDockWidth, ui.full)
   const dockCssWidth = dockCssWidthOf(layout)
   // 占满由有效形态决定：窗口装不下时即使没点过全屏也要占满（按钮此时不摆）。
   const autoFull = layout.mode === 'fullscreen'

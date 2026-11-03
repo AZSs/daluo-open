@@ -117,6 +117,19 @@ await loaded
 await new Promise((resolve) => setTimeout(resolve, 3500))
 await evaluate(`(() => { document.documentElement.dataset.theme = ${JSON.stringify(THEME)}; return true })()`)
 await new Promise((resolve) => setTimeout(resolve, 500))
+// --dock：打开右侧栏（对照 dsh 的 720 宽 dock / 38 高 tab strip / 28 图标钮）
+if (process.argv.includes('--dock')) {
+  // 空态没有会话头（也就没有 #files）：先开一条会话再开右栏
+  let opened = await evaluate(`(() => { const b = document.querySelector('#files'); if (b === null) return 'none'; b.click(); return 'clicked' })()`)
+  if (opened === 'none') {
+    await evaluate(`(() => { const b = document.querySelector('aside button.sess'); if (b !== null) b.click(); return true })()`)
+    await new Promise((resolve) => setTimeout(resolve, 3500))
+    opened = await evaluate(`(() => { const b = document.querySelector('#files'); if (b === null) return 'none'; b.click(); return 'clicked' })()`)
+  }
+  console.log('dock:', opened)
+  await new Promise((resolve) => setTimeout(resolve, 1200))
+}
+
 // --settings：打开设置面板（对照 dsh 的 800×800 / r28 / 188 导航）
 if (process.argv.includes('--settings')) {
   const opened = await evaluate(`(() => { const b = document.querySelector('#settings'); if (b === null) return 'none'; b.click(); return 'clicked' })()`)

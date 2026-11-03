@@ -1666,7 +1666,9 @@ button:disabled{opacity:.5;cursor:default}
    两胶囊之间是 **10px 的槽**、槽心一道 0.5px border-l4 竖线；**当前胶囊是唯一填色块**（markdown-tag），
    且紧邻它的两个槽的竖线消失——这行因此读起来是「一块胶囊躺在裸标签之间」。
    关闭钮**不在流里**（绝对定位在胶囊尾部一个 20px 圆），悬停/聚焦/当前才现 ⇒ 胶囊宽度不因悬停变化。 */
-aside.rightdock{--dock-chat-floor:320px;display:flex;flex-direction:column;width:var(--dock-w,22rem);max-width:calc(var(--ui-vw) - var(--rail-w, 280px) - var(--dock-chat-floor));min-width:0;border-right:0;border-left:0.5px solid var(--daluo-alias-border-l4);background:var(--daluo-alias-bg-base);padding:0;overflow:hidden}
+aside.rightdock{--dock-chat-floor:320px;display:flex;flex-direction:column;/* dsh 0.2.1-rc.5 右栏默认宽 = **45vw**（真机两档实测：1600→720、1400→630，正好 45%）；
+   本仓原默认 22rem=352。拖动后的持久值仍走 --dock-w。 */
+width:var(--dock-w,45vw);max-width:calc(var(--ui-vw) - var(--rail-w, 280px) - var(--dock-chat-floor));min-width:0;border-right:0;border-left:0.5px solid var(--daluo-alias-border-l4);background:var(--daluo-alias-bg-base);padding:0;overflow:hidden}
 /* 全屏档（dsh 的 push 模式）：对话列被推出去 ⇒ 上限那条要让开（宽度由 --dock-w 自己算） */
 aside.rightdock.full{max-width:none}
 .fresize{width:5px;margin-left:-5px;cursor:col-resize;flex:0 0 auto;background:none;border:0;padding:0}
@@ -1680,20 +1682,20 @@ aside.rightdock.full{max-width:none}
 .dockslot{display:flex;flex:none;align-items:center;justify-content:center;width:10px;height:28px}
 .dockslot::before{content:'';width:0.5px;height:14px;background:var(--daluo-alias-border-l4)}
 .docktab.cur+.dockslot::before,.dockslot:has(+.docktab.cur)::before{background:transparent}
-.docktab{position:relative;display:flex;flex:0 1 auto;align-items:center;min-width:80px;max-width:170px;height:28px;padding:0 10px;border:0;border-radius:12px;background:transparent;color:var(--daluo-alias-label-secondary);font-family:inherit;font-size:13px;line-height:1;white-space:nowrap;cursor:pointer;touch-action:none;user-select:none}
+.docktab{position:relative;display:flex;flex:0 1 auto;align-items:center;min-width:80px;max-width:170px;height:28px;padding:0 10px;border:0;border-radius:var(--daluo-radius-sm);background:transparent;color:var(--daluo-alias-label-secondary);font-family:inherit;font-size:13px;line-height:1;white-space:nowrap;cursor:pointer;touch-action:none;user-select:none}
 .docktab:hover{background:var(--daluo-alias-interactive-bg-hover)}
 .docktab.cur{color:var(--daluo-alias-label-primary);background:var(--daluo-alias-markdown-tag)}
 .docktabtitle{display:flex;flex:1 1 auto;gap:5px;align-items:center;min-width:0;overflow:hidden;line-height:1.4}
 .docktabtitle[data-clipped]{mask-image:linear-gradient(to right,black calc(100% - 16px),transparent)}
 .docktab:not(.quiet):hover .docktabtitle,.docktab:not(.quiet):focus-within .docktabtitle,.docktab.cur .docktabtitle{mask-image:linear-gradient(to right,black calc(100% - 30px),transparent calc(100% - 14px))}
-.dockx{position:absolute;top:4px;right:4px;display:flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border:none;border-radius:20px;background:transparent;color:var(--daluo-alias-label-tertiary);line-height:1;cursor:pointer;opacity:0;pointer-events:none}
+.dockx{position:absolute;top:4px;right:4px;display:flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border:none;border-radius:var(--daluo-radius-sm);background:transparent;color:var(--daluo-alias-label-tertiary);line-height:1;cursor:pointer;opacity:0;pointer-events:none}
 .docktab:hover .dockx,.docktab:focus-within .dockx,.docktab.cur .dockx{opacity:1;pointer-events:auto}
 .dockx:hover{color:var(--daluo-alias-label-primary);background:var(--daluo-alias-interactive-bg-hover)}
 /* 唯一且不可关的那个标签（引导页单独留着时）**是一个标签、不是一个选择**：无胶囊、无悬停底、
    标题也不给关闭钮让位（dsh 的 .tabQuiet 同义）。 */
 .docktab.quiet,.docktab.quiet:hover{color:var(--daluo-alias-label-primary);background:transparent;cursor:default}
 .docktab.quiet .docktabtitle{mask-image:none}
-.dockadd{display:flex;flex:none;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:none;border-radius:12px;background:transparent;color:var(--daluo-alias-label-secondary);line-height:1;cursor:pointer}
+.dockadd{display:flex;flex:none;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:none;border-radius:var(--daluo-radius-sm);background:transparent;color:var(--daluo-alias-label-secondary);line-height:1;cursor:pointer}
 .dockadd:hover{color:var(--daluo-alias-label-primary);background:var(--daluo-alias-interactive-bg-hover)}
 .dockchrome{display:flex;flex:none;gap:8px;align-items:center;height:28px;margin-left:4px}
 .dockpages{display:flex;flex:1;min-height:0}
