@@ -126,9 +126,19 @@
   .sessions::-webkit-scrollbar { width: 8px; }
   .sessions::-webkit-scrollbar-thumb { background: var(--border); border-radius: 8px; }
   .group-label {
-    display: flex; align-items: center; gap: 6px;
-    padding: 14px 10px 6px; font-size: 11px; font-weight: 600;
-    letter-spacing: .4px; color: var(--text-3);
+    display: flex; align-items: center; gap: 7px;
+    padding: 12px 10px 4px; font-size: 11px; font-weight: 600;
+    letter-spacing: .4px; color: var(--text-3); cursor: pointer;
+    border-radius: 8px; user-select: none;
+  }
+  .group-label:hover { color: var(--text-2); }
+  .group-label .chev { transition: transform .12s ease; flex: 0 0 auto; }
+  .group[data-open="false"] .group-label .chev { transform: rotate(-90deg); }
+  .group[data-open="false"] .group-items { display: none; }
+  .group-label .dir { color: var(--text-2); letter-spacing: 0; font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .group-label .here {
+    font-size: 10px; font-weight: 500; letter-spacing: 0; color: var(--accent);
+    background: var(--accent-soft); border-radius: 5px; padding: 1px 5px; flex: 0 0 auto;
   }
   .group-label .count { margin-left: auto; font-weight: 500; }
   .session {

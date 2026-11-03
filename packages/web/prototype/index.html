@@ -133,9 +133,19 @@
   .sessions::-webkit-scrollbar { width: 8px; }
   .sessions::-webkit-scrollbar-thumb { background: var(--border); border-radius: 8px; }
   .group-label {
-    display: flex; align-items: center; gap: 6px;
-    padding: 14px 10px 6px; font-size: 11px; font-weight: 600;
-    letter-spacing: .4px; color: var(--text-3);
+    display: flex; align-items: center; gap: 7px;
+    padding: 12px 10px 4px; font-size: 11px; font-weight: 600;
+    letter-spacing: .4px; color: var(--text-3); cursor: pointer;
+    border-radius: 8px; user-select: none;
+  }
+  .group-label:hover { color: var(--text-2); }
+  .group-label .chev { transition: transform .12s ease; flex: 0 0 auto; }
+  .group[data-open="false"] .group-label .chev { transform: rotate(-90deg); }
+  .group[data-open="false"] .group-items { display: none; }
+  .group-label .dir { color: var(--text-2); letter-spacing: 0; font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .group-label .here {
+    font-size: 10px; font-weight: 500; letter-spacing: 0; color: var(--accent);
+    background: var(--accent-soft); border-radius: 5px; padding: 1px 5px; flex: 0 0 auto;
   }
   .group-label .count { margin-left: auto; font-weight: 500; }
   .session {
@@ -545,50 +555,78 @@
     </div>
 
     <div class="sessions">
-      <div class="group-label">今天<span class="count">3</span></div>
-      <div class="session active" onclick="openSession(this)">
-        <span class="dot"></span>
-        <span class="title" id="conv-title">规划 Mission Control 界面</span>
-        <span class="meta running">●</span>
-      </div>
-      <div class="session" onclick="openSession(this)">
-        <span class="dot"></span>
-        <span class="title">把主页面的布局重新拆一遍</span>
-        <span class="meta">10:12</span>
-      </div>
-      <div class="session" onclick="openSession(this)">
-        <span class="dot"></span>
-        <span class="title">评估 dsh 的右栏 dock 交互</span>
-        <span class="meta">09:40</span>
-      </div>
-      <div class="group-label">昨天<span class="count">4</span></div>
-      <div class="session" onclick="openSession(this)">
-        <span class="dot"></span>
-        <span class="title">事件日志 fold 的边界条件</span>
-        <span class="meta">18:22</span>
-      </div>
-      <div class="session">
-        <span class="dot"></span>
-        <span class="title">审阅 provider 适配层改动</span>
-        <span class="meta">16:05</span>
-      </div>
-      <div class="session">
-        <span class="dot"></span>
-        <span class="title">写一个 TUI 折行回归用例</span>
-        <span class="meta">14:31</span>
-      </div>
-      <div class="session">
-        <span class="dot"></span>
-        <span class="title">整理 web 前端删除清单</span>
-        <span class="meta">11:08</span>
-      </div>
-      <div class="group-label">更早<span class="count">6</span></div>
-      <div class="session"><span class="dot"></span><span class="title">compaction 后的重注策略</span><span class="meta">10-30</span></div>
-      <div class="session"><span class="dot"></span><span class="title">subagent 派生的写作用域</span><span class="meta">10-29</span></div>
-      <div class="session"><span class="dot"></span><span class="title">右栏文件树的虚拟滚动</span><span class="meta">10-28</span></div>
-      <div class="session"><span class="dot"></span><span class="title">设置面板 800×800 的间距</span><span class="meta">10-27</span></div>
-    </div>
+      <div class="group" data-open="true">
+        <div class="group-label" title="~/Documents/myproject/daluo" onclick="toggleGroup(this)">
+          <svg class="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6"/></svg>
+          <span class="g">▤</span><span class="dir">daluo</span><span class="here">当前</span><span class="count">4</span>
+        </div>
+        <div class="group-items">
+          <div class="session active">
+            <span class="dot"></span>
+            <span class="title">规划 Mission Control 界面</span>
+            <span class="meta running">●</span>
+          </div>
 
+          <div class="session" onclick="openSession(this)">
+            <span class="dot"></span>
+            <span class="title">把主页面的布局重新拆一遍</span>
+            <span class="meta">10:12</span>
+          </div>
+
+          <div class="session" onclick="openSession(this)">
+            <span class="dot"></span>
+            <span class="title">评估 dsh 的右栏 dock 交互</span>
+            <span class="meta">09:40</span>
+          </div>
+
+          <div class="session" onclick="openSession(this)">
+            <span class="dot"></span>
+            <span class="title">事件日志 fold 的边界条件</span>
+            <span class="meta">18:22</span>
+          </div>
+
+        </div>
+      </div>
+      <div class="group" data-open="true">
+        <div class="group-label" title="~/Documents/myproject/sirius" onclick="toggleGroup(this)">
+          <svg class="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6"/></svg>
+          <span class="g">▤</span><span class="dir">sirius</span><span class="count">2</span>
+        </div>
+        <div class="group-items">
+          <div class="session">
+            <span class="dot"></span>
+            <span class="title">审阅 provider 适配层改动</span>
+            <span class="meta">16:05</span>
+          </div>
+
+          <div class="session">
+            <span class="dot"></span>
+            <span class="title">写一个 TUI 折行回归用例</span>
+            <span class="meta">14:31</span>
+          </div>
+
+        </div>
+      </div>
+      <div class="group" data-open="true">
+        <div class="group-label" title="~/Documents/myproject/docs" onclick="toggleGroup(this)">
+          <svg class="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6"/></svg>
+          <span class="g">▤</span><span class="dir">docs</span><span class="count">2</span>
+        </div>
+        <div class="group-items">
+          <div class="session">
+            <span class="dot"></span>
+            <span class="title">整理 web 前端删除清单</span>
+            <span class="meta">11:08</span>
+          </div>
+
+          <div class="session">
+            <span class="dot"></span>
+            <span class="title">compaction 后的重注策略</span>
+            <span class="meta">10-30</span>
+          </div>
+
+        </div>
+      </div>
     <div class="sidebar-foot">
       <div class="foot-item">
         <span class="g" style="width:15px;text-align:center">⚙</span>
@@ -958,6 +996,11 @@
     document.querySelectorAll('.session').forEach((s) => s.classList.remove('active'));
     document.getElementById('empty-input').focus();
   }
+  function toggleGroup(el) {
+    const group = el.closest('.group')
+    group.dataset.open = group.dataset.open === 'false' ? 'true' : 'false'
+  }
+
   function openSession(el) {
     showView('conv');
     document.querySelectorAll('.session').forEach((s) => s.classList.toggle('active', s === el));

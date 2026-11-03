@@ -8,40 +8,42 @@ export interface SessionItem {
 }
 
 export interface SessionGroup {
-  readonly label: string
-  /** 原型里显示的计数；与 `items.length` 可以不同（列表是样例，不是全量）。 */
-  readonly count: number
+  /** 目录名（分组标题） */
+  readonly dir: string
+  /** 目录完整路径（悬停提示；`~` 开头） */
+  readonly path: string
+  /** 是否当前工作区（右侧标「当前」） */
+  readonly current?: boolean
   readonly items: readonly SessionItem[]
 }
 
+/** 侧栏按**工作目录**分组（用户 2026-11-03 口径），不再按今天/昨天/更早。 */
 export const sessionGroups: readonly SessionGroup[] = [
   {
-    label: '今天',
-    count: 3,
+    dir: 'daluo',
+    path: '~/Documents/myproject/daluo',
+    current: true,
     items: [
       { id: 'm1', title: '规划 Mission Control 界面', meta: '', running: true },
       { id: 'm2', title: '把主页面的布局重新拆一遍', meta: '10:12' },
       { id: 'm3', title: '评估 dsh 的右栏 dock 交互', meta: '09:40' },
+      { id: 'm4', title: '事件日志 fold 的边界条件', meta: '18:22' },
     ],
   },
   {
-    label: '昨天',
-    count: 4,
+    dir: 'sirius',
+    path: '~/Documents/myproject/sirius',
     items: [
-      { id: 'y1', title: '事件日志 fold 的边界条件', meta: '18:22' },
-      { id: 'y2', title: '审阅 provider 适配层改动', meta: '16:05' },
-      { id: 'y3', title: '写一个 TUI 折行回归用例', meta: '14:31' },
-      { id: 'y4', title: '整理 web 前端删除清单', meta: '11:08' },
+      { id: 's1', title: '审阅 provider 适配层改动', meta: '16:05' },
+      { id: 's2', title: '写一个 TUI 折行回归用例', meta: '14:31' },
     ],
   },
   {
-    label: '更早',
-    count: 6,
+    dir: 'docs',
+    path: '~/Documents/myproject/docs',
     items: [
-      { id: 'e1', title: 'compaction 后的重注策略', meta: '10-30' },
-      { id: 'e2', title: 'subagent 派生的写作用域', meta: '10-29' },
-      { id: 'e3', title: '右栏文件树的虚拟滚动', meta: '10-28' },
-      { id: 'e4', title: '设置面板 800×800 的间距', meta: '10-27' },
+      { id: 'd1', title: '整理 web 前端删除清单', meta: '11:08' },
+      { id: 'd2', title: 'compaction 后的重注策略', meta: '10-30' },
     ],
   },
 ]
