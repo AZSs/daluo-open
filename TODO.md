@@ -1082,6 +1082,12 @@
       CDP 临时工作区真机验收（列表真接口 / 搜索 4 命中 / clipboard 读回链接 / 重命名落盘 / 删除后 3→2 个日志文件）、
       `packages/web/test/time.test.ts` 6 个单测、截图 `.scratch/web-prototype/impl-sidebar-*.png`。
       边界：会话内容仍是静态流（事件流模块接入后按 `?session=` 载入真实 thread）。
+    - [x] **本机 serve 免 token（2026-11-03，用户口径）** —— **已落（同一 commit）**：`daluo serve` 在
+      「只绑 loopback + 未声明 `DALUO_SERVE_TOKEN` + 未声明对外公开源」时默认免 token，启动行直接给可打开
+      URL；实现 = `startServeServer({ localOpen })` 注入 `via: 'local'` 验证器，`decideAuth` 对 local 跳过
+      通道档位（角色仍照常判）；设 token / 公开源即回到 token 流程。验证：`auth.test.ts` local 通道矩阵、
+      `serve.test.ts` 启动行与「不带 cookie GET /sessions = 200 / GET / = 200」、真起 `daluo serve`（无 env）
+      后 `curl /`、`/sessions`、静态 `assets` 均 200；token 模式回归用例仍绿。spec/web-transport.md §3 已同步。
     - [ ] P6 之后的未收账（都带指针，不许当已收）：①图片预览字节端点（`/file` 对二进制 415 + CSP 只有 `img-src data:`）；
       ②轨迹的搜索/导轨四投影/详情面板/行点击跳转未迁；③`/live` 无 `id:` 帧 ⇒ 断线期间增量不可恢复（服务端现状）；
       ④`/watch` 断线 + `Last-Event-ID` 续取的端到端链路只到纯逻辑判据，未见真浏览器；⑤`/file-version` 探针不接会话

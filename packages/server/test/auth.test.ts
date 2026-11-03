@@ -46,6 +46,16 @@ describe('授权判定（纯函数矩阵，spec/auth-principal.md）', () => {
     expect(decideAuth({ auth: 'any', verified: LOCAL_BEARER }).ok).toBe(true)
   })
 
+  it('★ 本机免 token（via local）不受通道档位限制：cookie/bearer/any 路由都过（spec §3 修订）', () => {
+    const 本机: Verified = { principal: LOCAL_PRINCIPAL, via: 'local' }
+    for (const 档 of ['cookie', 'bearer', 'any'] as const) {
+      expect(decideAuth({ auth: 档, verified: 本机 }).ok, `${档} 路由在本机免 token 模式下该放行`).toBe(true)
+    }
+    // 通道免了，**角色仍照常判**：本机模式不是"什么都能干"的旁路
+    const 缺角色 = decideAuth({ auth: 'any', roles: ['admin'], verified: 本机 })
+    expect(缺角色.ok ? 0 : 缺角色.status).toBe(403)
+  })
+
   it('★ 401 与 403 的分界：**没身份 ⇒ 401**（"你是谁"没答上来），**有身份但缺角色 ⇒ 403**', () => {
     const 要 = { auth: 'any' as const, roles: ['admin'] }
     expect((decideAuth({ ...要, verified: undefined }).ok ? 0 : decideAuth({ ...要, verified: undefined }))).toMatchObject({ status: 401 })

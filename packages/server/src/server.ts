@@ -132,7 +132,7 @@ import {
   verifySession,
   type PublicTrustPolicy,
 } from './trust.ts'
-import { decideAuth, defaultVerifier, type Principal, type RequestVerifier, type Verified } from './auth.ts'
+import { decideAuth, defaultVerifier, LOCAL_PRINCIPAL, type Principal, type RequestVerifier, type Verified } from './auth.ts'
 
 // 传输原语作为**包面**导出：CLI 的 `daluo serve` 要 `resolveServeHost`、嵌入方要自己挂载体时
 // 要 `evaluateTrust`/cookie 原语——它们是 spec/web-transport.md 的公开判据，不是内部细节。
@@ -187,7 +187,6 @@ export interface AnswerRequest {
 /** 会话导出缺省上限（64 MiB）：超过就该走「分段/外部工具」，而不是让服务端把整份拉进内存。 */
 export const DEFAULT_MAX_EXPORT_BYTES = 64 * 1024 * 1024
 
-/** 载体选项：Vite 前端的接入选项（`webDir`）单列在 `web.ts`，与那两条路由的行为细节住一起。 */
 export interface DaluoServerOptions extends WebServerOptions {
   llm: LlmClient
   /** 会话落盘目录基准（缺省 process.cwd()——同 CLI 的 .daluo/sessions 约定）。 */
@@ -370,6 +369,10 @@ export interface DaluoServerOptions extends WebServerOptions {
    */
   uiCsp?: string
 }
+
+/** 本机免 token 模式下验证器要返回的那个身份（spec/web-transport.md §3 修订）。 */
+export { LOCAL_PRINCIPAL }
+export type { Verified }
 
 /** 载体 seam 的句柄（spec/web-transport.md §4）。 */
 export interface DaluoFetchHandle {

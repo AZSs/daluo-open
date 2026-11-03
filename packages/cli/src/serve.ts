@@ -11,7 +11,14 @@
 import type { Server } from 'node:http'
 
 import { LlmClient, loadLlmConfig, parsePlanModeEnv, sessionCompactBudget, 项目级忽略提示 } from '@daluo/core'
-import { createDaluoServer, resolvePublicTrust, resolveServeHost, type PublicTrustPolicy } from '@daluo/server'
+import {
+  createDaluoServer,
+  LOCAL_PRINCIPAL,
+  resolvePublicTrust,
+  resolveServeHost,
+  type PublicTrustPolicy,
+  type Verified,
+} from '@daluo/server'
 import { 压缩设置读数, type 压缩设置来源 } from './compact-settings.ts'
 import { loadDotEnv, parseProfileEnv } from './cli-shared.ts'
 import { resolveLlmEnv } from './user-config.ts'
@@ -71,7 +78,15 @@ export function parseServePort(input: { argPort?: string | undefined; env: Recor
  * `external: true`（spec/web-transport.md §8）时换掉最后一行：本机那句「只监听 loopback」
  * 在对外模式下是假的——**启动行不许说谎**（它是操作员唯一能照着做的依据）。
  */
-export function serveStartupLines(info: { url: string; token: string; external?: boolean }): string[] {
+export function serveStartupLines(info: { url: string; token: string; external?: boolean; localOpen?: boolean }): string[] {
+  if (info.localOpen === true) {
+    // 本机免 token（2026-11-03 用户口径）：loopback + 未声明 DALUO_SERVE_TOKEN = 直接打开就能用，
+    // 不再让本机用户先复制一枚一次性链接。想在本机也上闸就设 DALUO_SERVE_TOKEN（回到 token 流程）。
+    return [
+      `daluo serve 已启动：${info.url}`,
+      `直接在浏览器打开：${info.url}（本机 loopback，免 token；设 DALUO_SERVE_TOKEN 可开启 token 校验）`,
+    ]
+  }
   const lines = [
     `daluo serve 已启动：${info.url}`,
     `在浏览器打开（一次即可，之后用 cookie）：${info.url}/auth?token=${info.token}`,
@@ -101,6 +116,14 @@ export interface StartServeInput {
   trust?: PublicTrustPolicy
   /** 固定 launch token（对外模式从 env 注入；不传 = 进程内随机生成）。 */
   launchToken?: string
+  /**
+   * 本机免 token（本机 loopback 且未声明 `DALUO_SERVE_TOKEN` 时的缺省形态）：
+   * 验证器直接给 `LOCAL_PRINCIPAL`（`via: 'local'`），不再要求 `/auth` 换 cookie。
+   *
+   * 只在本机 loopback 下允许——装配方给这个开关的同时是否给了 `trust` 由 `runServeCommand` 把关；
+   * seam 层不猜，传了就是本机免 token。
+   */
+  localOpen?: boolean
 }
 
 /**
@@ -145,6 +168,8 @@ export async function startServeServer(
     // 对外模式（spec/web-transport.md §8）——两条都是**显式声明才生效**的，不传即本机形态
     ...(input.trust ? { trust: input.trust } : {}),
     ...(input.launchToken ? { launchToken: input.launchToken } : {}),
+    // 本机免 token（spec/web-transport.md §3 修订）：验证器不认凭证，直接给本机操作员身份
+    ...(input.localOpen === true ? { verifier: (): Verified => ({ principal: LOCAL_PRINCIPAL, via: 'local' }) } : {}),
   })
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
@@ -222,6 +247,9 @@ export async function runServeCommand(input: ServeCommandInput): Promise<void> {
   })
   const host = resolveServeHost(merged.DALUO_SERVE_HOST, trust)
   const launchToken = resolveServeToken(merged.DALUO_SERVE_TOKEN)
+  // 本机免 token：只绑 loopback、没声明对外公开源、也没设 token ⇒ 直接打开就能用（2026-11-03 用户口径）。
+  // 设了 DALUO_SERVE_TOKEN 仍回到 token 流程（想在本机也上闸的人有开关）。
+  const localOpen = trust === undefined && launchToken === undefined
   const llm = new LlmClient(loadLlmConfig(merged))
   // 压缩预算随客户声明的窗口缩放（spec/compaction.md）：所有入口（run/chat/mcp/serve）一律经 sessionCompactBudget 接线；
   // **设置也在这里进来**（用户级 + 项目级 `compaction.*`），与 TUI 同一份合并读（`compact-settings.ts`）。
@@ -242,11 +270,12 @@ export async function runServeCommand(input: ServeCommandInput): Promise<void> {
     env: merged,
     ...(trust ? { trust } : {}),
     ...(launchToken ? { launchToken } : {}),
+    ...(localOpen ? { localOpen } : {}),
   })
   const { server, url, token } = started
   // 对外模式下**显示公开源**：打印 `http://0.0.0.0:PORT` 对操作员没有任何用（他打不开那个地址），
   // 而启动行是他唯一能照着做的事（第二行那个链接就是入口）。
-  for (const line of serveStartupLines({ url: trust?.origin ?? url, token, external: trust !== undefined })) {
+  for (const line of serveStartupLines({ url: trust?.origin ?? url, token, external: trust !== undefined, localOpen })) {
     console.log(line)
   }
 
