@@ -1,58 +1,5 @@
 /** 原型（`.scratch/web-prototype/index.html`）里的静态样例数据；接真数据时整块替换。 */
 
-export interface SessionItem {
-  readonly id: string
-  readonly title: string
-  readonly meta: string
-  readonly running?: boolean
-}
-
-export interface SessionGroup {
-  /** 目录名（分组标题） */
-  readonly dir: string
-  /** 目录完整路径（悬停提示；`~` 开头） */
-  readonly path: string
-  /** 是否当前工作区（右侧标「当前」） */
-  readonly current?: boolean
-  /** 该目录下最近一次会话时间（静态样例；真实数据来自会话索引） */
-  readonly recent?: string
-  readonly items: readonly SessionItem[]
-}
-
-/** 侧栏按**工作目录**分组（用户 2026-11-03 口径），不再按今天/昨天/更早。 */
-export const sessionGroups: readonly SessionGroup[] = [
-  {
-    dir: 'daluo',
-    path: '~/Documents/myproject/daluo',
-    current: true,
-    recent: '刚刚',
-    items: [
-      { id: 'm1', title: '规划 Mission Control 界面', meta: '', running: true },
-      { id: 'm2', title: '把主页面的布局重新拆一遍', meta: '10:12' },
-      { id: 'm3', title: '评估 dsh 的右栏 dock 交互', meta: '09:40' },
-      { id: 'm4', title: '事件日志 fold 的边界条件', meta: '18:22' },
-    ],
-  },
-  {
-    dir: 'sirius',
-    path: '~/Documents/myproject/sirius',
-    recent: '3 天前',
-    items: [
-      { id: 's1', title: '审阅 provider 适配层改动', meta: '16:05' },
-      { id: 's2', title: '写一个 TUI 折行回归用例', meta: '14:31' },
-    ],
-  },
-  {
-    dir: 'docs',
-    path: '~/Documents/myproject/docs',
-    recent: '5 天前',
-    items: [
-      { id: 'd1', title: '整理 web 前端删除清单', meta: '11:08' },
-      { id: 'd2', title: 'compaction 后的重注策略', meta: '10-30' },
-    ],
-  },
-]
-
 export const defaultSessionTitle = '规划 Mission Control 界面'
 
 export interface Suggestion {

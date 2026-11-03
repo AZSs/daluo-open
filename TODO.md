@@ -1074,6 +1074,14 @@
       审批条 `ApprovalBar` 贴在 composer 上方（`?approval=1` 评审开关，真实 `ask` 事件后续接入）。
       验证：`npm run typecheck` 0 错误、`vite build` 通过、CDP 驱动真交互截图 4 张（`.scratch/web-prototype/impl-composer-*.png`）、
       `npm run check` 全绿。边界：菜单/附件/模型为样例数据；真实文件索引、上传、命令派发、模型生效等随数据/运行时模块接入。
+    - [x] **Web 前端模块 3：侧栏真数据 + 行操作（2026-11-03，用户定稿）** —— **已落（同一 commit）**：
+      侧栏接 `GET /sessions?grouped=1`（目录分组、活动工作区在前）；搜索只搜标题 + 高亮 + `⌘K`/`Esc`；
+      行内重命名（`/sessions/rename`）、行内两步删除（`/sessions/delete`，**连日志一起删**）、置顶（`/sessions/order`）、
+      复制会话链接（`?session=<name>` 深链）；行身份 `(root,name)` 修掉跨目录同名串行；只有活动工作区的行给 `⋯`；
+      **没有账号机制 ⇒ 侧栏底部删掉账号行**（原型同步）。验证：typecheck 0、`npm run check` 全绿、
+      CDP 临时工作区真机验收（列表真接口 / 搜索 4 命中 / clipboard 读回链接 / 重命名落盘 / 删除后 3→2 个日志文件）、
+      `packages/web/test/time.test.ts` 6 个单测、截图 `.scratch/web-prototype/impl-sidebar-*.png`。
+      边界：会话内容仍是静态流（事件流模块接入后按 `?session=` 载入真实 thread）。
     - [ ] P6 之后的未收账（都带指针，不许当已收）：①图片预览字节端点（`/file` 对二进制 415 + CSP 只有 `img-src data:`）；
       ②轨迹的搜索/导轨四投影/详情面板/行点击跳转未迁；③`/live` 无 `id:` 帧 ⇒ 断线期间增量不可恢复（服务端现状）；
       ④`/watch` 断线 + `Last-Event-ID` 续取的端到端链路只到纯逻辑判据，未见真浏览器；⑤`/file-version` 探针不接会话
