@@ -908,3 +908,18 @@ button.pill.on { background: var(--text); color: var(--panel); border-color: var
 .pick.on { color: var(--text); }
 .pick .nm { font-family: var(--mono); font-size: 12px; }
 .pick input { accent-color: var(--accent); }
+
+/* 会话权限档 chip + 危险档二次确认弹窗 */
+.profile-chip { gap: 5px; }
+.profile-chip.danger { color: var(--red); border-color: color-mix(in srgb, var(--red) 40%, var(--border)); background: color-mix(in srgb, var(--red) 6%, var(--panel)); }
+.modal-mask {
+  position: fixed; inset: 0; z-index: 60; display: grid; place-items: center;
+  background: rgba(10, 10, 12, .38); backdrop-filter: blur(2px);
+}
+.modal {
+  width: min(420px, calc(100vw - 40px)); background: var(--panel); border: 1px solid var(--border-strong);
+  border-radius: 14px; box-shadow: var(--shadow-lg); padding: 18px 18px 14px;
+}
+.modal h3 { margin: 0 0 8px; font-size: 14px; display: flex; align-items: center; gap: 7px; }
+.modal p { margin: 0 0 14px; font-size: 12.8px; color: var(--text-2); line-height: 1.7; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; }

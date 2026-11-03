@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { answerAsk, type AnswerBody } from '../api.ts'
+import { answerAsk, setSessionProfile, type AnswerBody } from '../api.ts'
 import type { ThreadState } from '../useThread.ts'
 import { PermissionBar, type ExpiredAsk } from './AskCards.tsx'
 import { Composer } from './Composer.tsx'
@@ -29,6 +29,7 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
   const [visible, setVisible] = useState(页大小)
   // 409（来晚了/回合已结束）的确认留痕：用户定稿「过期卡留在消息流里可追溯」。
   const [expired, setExpired] = useState<readonly ExpiredAsk[]>([])
+  const [profileError, setProfileError] = useState<string | null>(null)
   const threadRef = useRef<HTMLDivElement>(null)
   const lastTurns = useRef(0)
 
@@ -72,6 +73,13 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
   const permissions = asks.filter((ask) => ask.kind === 'permission')
   const questions = asks.filter((ask) => ask.kind === 'question')
   const permission = permissions[0]
+  const 切档 = (profile: 'read-only' | 'workspace' | 'danger-full'): void => {
+    if (session === null) return
+    void setSessionProfile(session, profile)
+      .then(async () => { setProfileError(null); await thread.reload() })
+      .catch((cause: unknown) => { setProfileError(cause instanceof Error ? cause.message : String(cause)) })
+  }
+
   const 应答 = async (body: AnswerBody): Promise<void> => {
     if (session === null) return
     const ask = asks.find((item) => item.id === body.id)
@@ -135,6 +143,8 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
           value={draft}
           onChange={setDraft}
           contextLabel="ctx —"
+          profile={thread.view?.profile}
+          onProfile={切档}
           busy={sending}
           onSend={submit}
           onStop={() => {
