@@ -89,7 +89,6 @@
   .g-run { color: var(--accent); }
   .g-dim { color: var(--text-3); }
   .g-warn { color: var(--amber); }
-  .u-mark { font-family: var(--mono); color: var(--text-3); margin-right: 7px; font-size: 12px; }
   .brand-name { font-weight: 620; font-size: 15px; letter-spacing: .2px; }
   .brand-sub { font-size: 11px; color: var(--text-3); margin-left: auto; }
   .icon-btn {
@@ -993,3 +992,37 @@ button.pill.on { background: var(--text); color: var(--panel); border-color: var
   margin: 1px 0 9px; color: var(--text-2); font-size: 12.3px;
 }
 .turn-done .g { font-size: 10.5px; opacity: .75; }
+
+/* 命令面板（⌘K） */
+.cmdk-mask {
+  position: fixed; inset: 0; z-index: 80;
+  display: flex; justify-content: center; align-items: flex-start;
+  padding: 13vh 20px 20px; background: rgba(10, 10, 12, .34); backdrop-filter: blur(2px);
+}
+.cmdk {
+  width: min(620px, 100%); background: var(--panel);
+  border: 1px solid var(--border-strong); border-radius: 14px;
+  box-shadow: var(--shadow-lg); overflow: hidden;
+}
+.cmdk-input {
+  width: 100%; box-sizing: border-box; padding: 13px 16px;
+  border: 0; border-bottom: 1px solid var(--border); background: transparent;
+  color: var(--text); font: inherit; font-size: 14.5px; outline: 0;
+}
+.cmdk-input::placeholder { color: var(--text-3); }
+.cmdk-list { max-height: 50vh; overflow: auto; padding: 6px; }
+.cmdk-group { padding: 9px 10px 4px; font-size: 11px; color: var(--text-2); letter-spacing: .04em; }
+.cmdk-item {
+  display: flex; align-items: center; gap: 9px; width: 100%;
+  padding: 8px 10px; border: 0; border-radius: 8px; background: none;
+  color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+.cmdk-item.sel { background: var(--panel-2); }
+.cmdk-icon { color: var(--text-2); font-size: 12px; width: 14px; text-align: center; }
+.cmdk-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmdk-hint { margin-left: auto; flex: 0 0 auto; color: var(--text-2); font-size: 11.5px; font-family: var(--mono); }
+.cmdk-empty { padding: 22px 12px; text-align: center; color: var(--text-2); font-size: 12.5px; }
+.cmdk-foot {
+  display: flex; gap: 14px; padding: 7px 12px;
+  border-top: 1px solid var(--border); color: var(--text-2); font-size: 11.5px;
+}
