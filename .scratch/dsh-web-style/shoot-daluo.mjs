@@ -115,6 +115,11 @@ if (process.argv.includes('--session')) {
   await evaluate(`(() => { const b = document.querySelector('aside button.sess'); if (b !== null) b.click(); return true })()`)
   await new Promise((resolve) => setTimeout(resolve, 4000))
 }
+// 展开工具行：截图要能看到 ioCard（圆角/底/边框/代码字体）本身
+if (process.argv.includes('--session')) {
+  await evaluate(`(() => { for (const b of document.querySelectorAll('.tool-head')) { if (b.getAttribute('aria-expanded') === 'false') b.click() } return true })()`)
+  await new Promise((resolve) => setTimeout(resolve, 800))
+}
 
 const shot = async (file) => {
   const got = await send('Page.captureScreenshot', { format: 'png' }, sessionId)

@@ -916,6 +916,14 @@
       代码字体、思考行四值核过（24/400/13-20/4-0-4-22）。
       **已记边界（不猜）**：消息列宽 680 vs dsh fallback 748、markdown 块间距（dsh flex gap16）、代码块
       pre 内边距、工具行/详情/树未移植、思考摘要分隔点。决策与对账表 `spec/web-ui.md` 决策 25-quinquies。
+    - [x] **Web 视觉 1:1：工具卡皮肤（2026-11-03，本笔，第五批）**：参照 `stream-css/ToolRow.module.css.mjs`
+      + `ToolCallTree.module.css.mjs` 原文声明；daluo 侧 `spec.mjs --session` 新增「自动展开每个 `.tool-head`」
+      （不展开 `ioCard` 无尺寸）。改：工具行圆角 6→**8**（`radius-sm`）、工具名权重 600→**400**（dsh `.title`）、
+      输出卡 `ioCard` 圆角 12→**16**（`radius-lg`）+ `font:font-markdown-code-block-small` + 读数色
+      label-secondary（实测 r16 / rgb(249,250,251) / 11px-16px / rgb(97,102,107)）、参数结果标签补
+      `position:sticky;top:0`、工具体去掉 2px 左竖线改 dsh `margin:4px 0 4px 4px`。
+      **已记边界**：子调用树 `.subCalls` 结构、`ToolDetails` 弹层未移植、终端输出 max-height（dsh 224 vs 本仓 96）、
+      `diffStat`。决策与对账表 `spec/web-ui.md` 决策 25-sexies；截图已更新为展开态。
     - [ ] P6 之后的未收账（都带指针，不许当已收）：①图片预览字节端点（`/file` 对二进制 415 + CSP 只有 `img-src data:`）；
       ②轨迹的搜索/导轨四投影/详情面板/行点击跳转未迁；③`/live` 无 `id:` 帧 ⇒ 断线期间增量不可恢复（服务端现状）；
       ④`/watch` 断线 + `Last-Event-ID` 续取的端到端链路只到纯逻辑判据，未见真浏览器；⑤`/file-version` 探针不接会话

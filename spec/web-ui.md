@@ -760,6 +760,27 @@ store 缺省也是关，可 `[hidden]{display:none!important}` 守卫**在源码
 右栏各面板、菜单/浮层材料、轨迹区；输入区内胆的 placeholder 文案与「工作区行」位置（dsh 在卡上方
 909×28 一行，本仓是卡上方一枚 workspace chip）仍属 IA 差异，不算已收。
 
+#### 25-sexies. 工具卡皮肤：行高/权重/输出卡/标签（2026-11-03 第五批）
+
+用 `stream-css/ToolRow.module.css.mjs`、`ToolCallTree.module.css.mjs` 的原文声明做参照，
+daluo 侧用 `spec.mjs --session`（点开侧栏第一条会话 + 自动展开每个 `.tool-head`，否则 `ioCard`
+没有尺寸）量计算样式。对账表：
+
+| 组件 | dsh 声明（源） | 解析值 | daluo 真浏览器实测 |
+|---|---|---|---|
+| 工具行圆角 | `ToolCallTree .callRow{border-radius:var(--dsw-radius-sm)}` | 8px | **8px** ✓（原写死 6） |
+| 工具名权重 | `ToolRow .title{font-weight:400}`（仅 `cordis_` 前缀 500） | 400 | **400** ✓（原 600） |
+| 摘要/状态 | `.summary{font-size:secondary;line-height:calc(24px+delta);white-space:nowrap;ellipsis}` | 13px/24px | 13px/24px ✓ |
+| 输出卡 | `.ioCard{border:.5px l1;border-radius:radius-lg;background:markdown-code-block;font:font-markdown-code-block-small;margin:4px 0 4px 4px}` | r16、`#f9fafb`、11px/16 | **r16、rgb(249,250,251)、11px/16px** ✓（原 r12、继承全局 12px） |
+| 读数文字 | `.ioText{color:var(--dsw-alias-label-secondary)}` | `#61666b` | rgb(97,102,107) ✓ |
+| 参数/结果标签 | `.ioLabel{color:label-caption;position:sticky;top:0}` | `#adb2b8`、sticky | label-caption + sticky ✓（本批补 sticky） |
+| 工具体容器 | `.codeBody,.terminalBody,.diffBody{margin:4px 0 4px 4px}`，**无左竖线** | 4 0 4 4 | **4px 0px 4px 4px、border-left 0** ✓（原 2px 竖线 + 1rem 缩进） |
+| 思考正文 | `ReasoningRow .thinkBody{padding:4px 0 4px calc(22px+delta)}` | 4 0 4 22 | 4px 0px 4px 22px、13px/20px ✓ |
+
+**未对齐/未核（如实登记）**：`ToolRow` 的子调用树（`.subCalls` 左侧 `.5px` 线 + `margin:4px 0 2px 22px`）
+本仓工具卡没有对应结构；`ToolDetails` 弹层未移植；终端输出 `max-height` dsh 224px、本仓 96px；
+`diffStat`（代码字体、secondary-2、hover 变色）未做；`cordis_` 前缀工具的 500 权重规则不适用。
+
 #### 25-quinquies. 消息流皮肤：用户气泡 / markdown / 代码块 / 思考行（2026-11-03 第四批）
 
 **取源换了一层**：token 能靠真浏览器 402 条计算值对账，但消息流要**带消息的 dsh 会话**才能量——dsh GUI
