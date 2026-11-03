@@ -25,17 +25,6 @@ export interface SessionMenuProps {
   style?: React.CSSProperties
 }
 
-const ITEM: React.CSSProperties = {
-  display: 'block',
-  width: '100%',
-  textAlign: 'left',
-  padding: '6px 10px',
-  background: 'transparent',
-  border: '0',
-  color: 'inherit',
-  cursor: 'pointer',
-  font: 'inherit',
-}
 
 /** 会话动作菜单（重命名 / 分支 / 归档 / 删除；导出是会话头里的一条 `<a download>`，不在这里）。 */
 export function SessionMenu({ name, title, archived, onRename, onClose, style }: SessionMenuProps): ReactNode {
@@ -51,22 +40,11 @@ export function SessionMenu({ name, title, archived, onRename, onClose, style }:
       className="sessmenu"
       role="menu"
       aria-label={`会话动作：${title}`}
-      style={{
-        position: 'absolute',
-        zIndex: 20,
-        minWidth: 200,
-        padding: '4px 0',
-        background: 'var(--daluo-menu-bg, Canvas)',
-        border: '1px solid var(--daluo-border, #8884)',
-        borderRadius: 8,
-        boxShadow: '0 8px 24px #0003',
-        ...style,
-      }}
+      style={{ position: 'absolute', zIndex: 20, minWidth: 200, ...style }}
       onClick={(event) => event.stopPropagation()}
     >
       <button
         type="button"
-        style={ITEM}
         role="menuitem"
         onClick={() => run(() => onRename())}
       >
@@ -74,7 +52,6 @@ export function SessionMenu({ name, title, archived, onRename, onClose, style }:
       </button>
       <button
         type="button"
-        style={ITEM}
         role="menuitem"
         title="复制这条会话到现在为止的全部内容，另开一条可以独立往下走的（源会话原样保留）"
         onClick={() => run(() => void store.fork(name))}
@@ -83,7 +60,6 @@ export function SessionMenu({ name, title, archived, onRename, onClose, style }:
       </button>
       <button
         type="button"
-        style={ITEM}
         role="menuitem"
         onClick={() => run(() => void store.archive(name, archived !== true))}
       >
@@ -91,7 +67,7 @@ export function SessionMenu({ name, title, archived, onRename, onClose, style }:
       </button>
       <button
         type="button"
-        style={{ ...ITEM, color: 'var(--daluo-danger, #d33)' }}
+        className="danger"
         role="menuitem"
         data-armed={armed ? '1' : undefined}
         onClick={() => {

@@ -117,6 +117,30 @@ await loaded
 await new Promise((resolve) => setTimeout(resolve, 3500))
 await evaluate(`(() => { document.documentElement.dataset.theme = ${JSON.stringify(THEME)}; return true })()`)
 await new Promise((resolve) => setTimeout(resolve, 500))
+// --menu：打开会话头的「更多会话操作」菜单（对照 dsh 菜单材料/菜单行）
+if (process.argv.includes('--menu')) {
+  let opened = await evaluate(`(() => { const b = document.querySelector('#more'); if (b === null) return 'none'; b.click(); return 'clicked' })()`)
+  if (opened === 'none') {
+    await evaluate(`(() => { const b = document.querySelector('aside button.sess'); if (b !== null) b.click(); return true })()`)
+    await new Promise((resolve) => setTimeout(resolve, 3500))
+    opened = await evaluate(`(() => { const b = document.querySelector('#more'); if (b === null) return 'none'; b.click(); return 'clicked' })()`)
+  }
+  console.log('menu:', opened)
+  await new Promise((resolve) => setTimeout(resolve, 900))
+}
+
+// --modelmenu：打开模型菜单
+if (process.argv.includes('--modelmenu')) {
+  let opened = await evaluate(`(() => { const b = document.querySelector('.modelseat'); if (b === null) return 'none'; b.click(); return 'clicked' })()`)
+  if (opened === 'none') {
+    await evaluate(`(() => { const b = document.querySelector('aside button.sess'); if (b !== null) b.click(); return true })()`)
+    await new Promise((resolve) => setTimeout(resolve, 3500))
+    opened = await evaluate(`(() => { const b = document.querySelector('.modelseat'); if (b === null) return 'none'; b.click(); return 'clicked' })()`)
+  }
+  console.log('modelmenu:', opened)
+  await new Promise((resolve) => setTimeout(resolve, 900))
+}
+
 // --dock：打开右侧栏（对照 dsh 的 720 宽 dock / 38 高 tab strip / 28 图标钮）
 if (process.argv.includes('--dock')) {
   // 空态没有会话头（也就没有 #files）：先开一条会话再开右栏

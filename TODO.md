@@ -941,6 +941,16 @@
       分隔 slot 10×28+0.5×14、图标钮 28×28/pad6/r8、面板底 bg-base + 0.5px border-l4 —— 核过已同值。
       **结构/IA 边界**：dsh 是 absolute 覆盖层 + translateX 滑入，本仓是 grid 第三列；dsh 空栏 3 张工具卡、
       无默认标签，本仓「开始」标签 + 2 张卡。决策与对账表 `spec/web-ui.md` 决策 25-octies。
+    - [x] **Web 视觉 1:1：菜单/浮层材料（2026-11-03，本笔，第八批）**：`dsh-eval.mjs` 真机量账号菜单与
+      模型菜单；daluo 侧 `spec.mjs --menu`。改：6 处菜单面圆角 20→**16**（`radius-lg`）并补
+      `backdrop-filter:var(--daluo-menu-backdrop-filter)`（dsh 材质层 = menu-surface-fill + blur(40px)
+      saturate(150%)；本仓原来只有半透明底、没有模糊）；菜单面底/内边距/阴影核过已同值
+      （rgba(248,249,250,0.58) / 4px / elevation-prominent）；`.appmenu button` 圆角 6→**12**、补
+      min-height **34**、行高 13-20（dsh 基础行）；工作区/会话菜单行圆角 10→**12**（dsh 大号行实测 40/8 10/14-22）。
+      **顺带修真缺陷**：`SessionMenu` 的内联材质（r8/白底/0 8 24 阴影/行内 padding）压掉了 `.sessmenu`
+      规则——删掉内联材质与行内 ITEM，实测现在 r16 / rgba(248,249,250,0.58) / elevation-prominent。
+      **已记边界**：dsh 用 CSS anchor positioning + darwin `_backing` vibrancy 垫层，本仓用 JS 算位置；
+      模型菜单分组头 12/18 vs dsh 11/15 未改。决策与对账表 `spec/web-ui.md` 决策 25-nonies。
     - [ ] P6 之后的未收账（都带指针，不许当已收）：①图片预览字节端点（`/file` 对二进制 415 + CSP 只有 `img-src data:`）；
       ②轨迹的搜索/导轨四投影/详情面板/行点击跳转未迁；③`/live` 无 `id:` 帧 ⇒ 断线期间增量不可恢复（服务端现状）；
       ④`/watch` 断线 + `Last-Event-ID` 续取的端到端链路只到纯逻辑判据，未见真浏览器；⑤`/file-version` 探针不接会话
