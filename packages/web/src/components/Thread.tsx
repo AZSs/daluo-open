@@ -41,6 +41,12 @@ function 思考中() {
   )
 }
 
+const 耗时 = (ms: number): string => {
+  if (ms < 1000) return '不到 1 秒'
+  if (ms < 60_000) return `${String(Math.round(ms / 1000))} 秒`
+  return `${String(Math.floor(ms / 60_000))} 分 ${String(Math.round((ms % 60_000) / 1000))} 秒`
+}
+
 const 无输出 = (output: unknown): string => {
   if (typeof output === 'string') return output
   if (typeof output === 'object' && output !== null) {
@@ -103,7 +109,15 @@ function 工具行({ call }: { readonly call: ThreadToolCallData }) {
   )
 }
 
-function 助手回合({ turn, model, live }: { readonly turn: ThreadTurnData; readonly model?: string; readonly live?: string }) {
+function 助手回合({ turn, model, live, durationMs, 收尾 }: {
+  readonly turn: ThreadTurnData
+  readonly model?: string
+  readonly live?: string
+  /** 本轮耗时（日志时间戳算出来的；没时间戳就没有这个行）。 */
+  readonly durationMs?: number
+  /** 本轮的最后一条回复：只有它显示「已完成，用时 N 秒」。 */
+  readonly 收尾?: boolean
+}) {
   const [thinkingOpen, setThinkingOpen] = useState(false)
   const reasoning = turn.reasoning.trim()
   return (
@@ -116,6 +130,12 @@ function 助手回合({ turn, model, live }: { readonly turn: ThreadTurnData; re
             {model === undefined ? null : <span className="ai-model">{model}</span>}
             {turn.ts === undefined ? null : <span className="ai-time">{new Date(turn.ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span>}
           </div>
+          {收尾 && durationMs !== undefined ? (
+            <div className="turn-done">
+              <span className="g g-dim" aria-hidden="true">✓</span>
+              已完成，用时 {耗时(durationMs)}
+            </div>
+          ) : null}
           {reasoning === '' ? null : (
             <>
               <button className="disclosure" aria-expanded={thinkingOpen} onClick={() => { setThinkingOpen((open) => !open) }}>
@@ -225,8 +245,16 @@ export function Thread({ view, loading, error, liveText, visible, onLoadEarlier,
         </div>
       )}
 
-      {shown.map((turn, index) => {
+      {(() => {
+        const 毫秒 = (ts: string | undefined): number | undefined => {
+          if (ts === undefined) return undefined
+          const value = Date.parse(ts)
+          return Number.isNaN(value) ? undefined : value
+        }
+        let 上次用户 = 0
+        return shown.map((turn, index) => {
         if (turn.role === 'user') {
+          上次用户 = 毫秒(turn.ts) ?? 上次用户
           return (
             <div className="turn user-turn" key={`${String(turn.seq)}-${String(index)}`}>
               <div>
@@ -241,8 +269,20 @@ export function Thread({ view, loading, error, liveText, visible, onLoadEarlier,
             </div>
           )
         }
-        return <助手回合 key={`${String(turn.seq)}-${String(index)}`} turn={turn} model={view.model} />
-      })}
+        const 下一条 = shown[index + 1]
+        const 本条 = 毫秒(turn.ts)
+        const 耗时值 = 上次用户 > 0 && 本条 !== undefined && 本条 > 上次用户 ? 本条 - 上次用户 : undefined
+        return (
+          <助手回合
+            key={`${String(turn.seq)}-${String(index)}`}
+            turn={turn}
+            model={view.model}
+            durationMs={耗时值}
+            收尾={下一条 === undefined || 下一条.role === 'user'}
+          />
+        )
+        })
+      })()}
 
       {busy ? <思考中 /> : null}
 
