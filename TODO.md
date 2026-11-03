@@ -1082,6 +1082,13 @@
       CDP 临时工作区真机验收（列表真接口 / 搜索 4 命中 / clipboard 读回链接 / 重命名落盘 / 删除后 3→2 个日志文件）、
       `packages/web/test/time.test.ts` 6 个单测、截图 `.scratch/web-prototype/impl-sidebar-*.png`。
       边界：会话内容仍是静态流（事件流模块接入后按 `?session=` 载入真实 thread）。
+    - [x] **模块 4：右栏 dock（文件 / 终端 / 改动）接真数据 + 收起 rail** —— **已落（同一 commit）**：
+      `/files` 懒加载目录树 + 有界筛选遍历（300 目录、跳依赖/隐藏目录）；`/git` + `/git/diff` 真改动列表与
+      只读 diff；`/terminals` + `/terminal|send|read|close` 真 PTY（无 xterm：回滚文本 + `stripAnsi` 清洗）；
+      收起为 44px rail（tab 图标 + 展开）；页脚改真分支/运行中终端数。原型 `module4-dock.html` 6 状态已定稿。
+      验证：`npm run typecheck` 0；`vite build`；无 token `daluo serve` + CDP 真机（文件筛选命中 App.tsx、
+      diff 真内容、终端 `echo module4-ok` 回显、rail 4 按钮可展开）；`term.test.ts` 3 个单测；`npm run check` 全绿。
+      边界：文件无内容预览；终端是行输入（无全屏 TUI/按键转发）；事件流状态待模块 5。
     - [x] **本机 serve 免 token（2026-11-03，用户口径）** —— **已落（同一 commit）**：`daluo serve` 在
       「只绑 loopback + 未声明 `DALUO_SERVE_TOKEN` + 未声明对外公开源」时默认免 token，启动行直接给可打开
       URL；实现 = `startServeServer({ localOpen })` 注入 `via: 'local'` 验证器，`decideAuth` 对 local 跳过

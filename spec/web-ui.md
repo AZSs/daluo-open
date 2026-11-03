@@ -3346,3 +3346,25 @@ codegen（Hono + OpenAPI + 生成客户端）解决；本仓取**便宜形态**�
 重命名落盘（标题变「侧栏真实重命名」）、删除后文件数 3 → 2；截图见 `.scratch/web-prototype/impl-sidebar-*.png`；
 `packages/web/test/time.test.ts` 6 个单测。
 **边界**：会话内容渲染/切换仍是静态会话流（事件流模块接入后才按 `?session=` 载入真实 thread）；行操作只覆盖活动工作区。
+
+**模块 4（本次）：右栏 dock 接真数据 + 收起 rail**（用户「继续」= 按原型落地，三个待定项按实现取值）：
+
+| 面 | 落地 |
+|---|---|
+| 文件 | `GET /files?path=` 真目录，点目录懒加载展开；顶部筛选框（`Esc` 清空、`✕` 清空）；选中行高亮并在树上方显示相对路径 |
+| 文件筛选 | 有界遍历：BFS 最多 300 个目录、跳过隐藏目录与 `node_modules/.git/dist/build/target/venv…`；命中路径的祖先目录保留；到上限如实提示「已搜 300 个目录」 |
+| 终端 | `GET /terminals` 列表 + `POST /terminal` 新建（真 PTY，工作区根）；tab 按进程分，运行中 `●` / 退出 `✓`；`POST /terminal/read` 每 1.2s 拉一次回滚页；输入行 `POST /terminal/send`（`submit` 缺省加换行）；`POST /terminal/close` 关 tab |
+| 终端呈现 | 无 xterm：按回滚文本渲染，客户端 `stripAnsi()` 去 CSI/OSC（`packages/web/src/term.ts`，3 个单测）——**不做**全屏 TUI/光标重绘/按键转发（`raw` 未用） |
+| 改动 | `GET /git` 真事实（分支 + `changed`）；状态字母取 `worktree`/`index`（`?` 记 `A`，`R/C` 记 `R`）；`GET /git/diff?path=` 真 diff，选中行下方只读预览（`+`/`-`/`@@` 着色，截断如实标注） |
+| 改动筛选 | 改动文件多时（未跟踪产物）顶部筛选路径；列表区独立滚动，diff 固定在下半区（≤46%） |
+| 空态 | 非 git 仓库 / 零改动 / 无终端都有空态文案，**不画假数据** |
+| 收起 | 收起 = **44px rail**（文件/终端/改动图标 + 展开），点哪个 tab 就带哪个 tab 展开；会话区随之变宽（rail 替代 320px dock，不浮层） |
+| 页脚 | 显示真实分支与「运行中终端数」（不再写死「事件流已连接 seq 1,284」） |
+
+**验证**：`npm run typecheck` 0 错误；`vite build` 通过；无 token 的 `daluo serve` 真机（CDP）——
+文件树读到仓库根、展开 `packages`、筛选 `App.tsx` 命中 `packages/web/src/App.tsx`；
+改动 130 个文件、选中 `App.tsx` 得到真实 diff（`- const [dockOpen…]` / `+ <Dock collapsed=…>`）；
+新建终端跑 `echo module4-ok` 回显 `module4-ok`（ANSI 已清洗）；收起后 `.dock.rail` 4 个按钮、展开回 dock；
+`packages/web/test/term.test.ts` 3 个单测；`npm run check` 全绿。
+**边界**：文件选中**不做内容预览**（原型未定义，留给文件预览模块）；终端是行输入不是全屏交互（无 xterm/按键转发）；
+页脚「事件流已连接」类状态仍由事件流模块接管。
