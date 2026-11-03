@@ -4,7 +4,10 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>大罗 · 模块 2 原型 · 输入卡（composer）</title>
-<style>:root {
+<style>
+  .board.only { padding: 16px 20px 40px; }
+  .board.only .state { margin-top: 0; }
+:root {
     --bg: #f6f6f7;
     --panel: #ffffff;
     --panel-2: #fbfbfc;
@@ -561,7 +564,7 @@
     <p class="meta">沿用模块 1 的 token / 键位 / TUI 字形 · 亮暗两档一致 · 尺寸：内容宽 812、卡片圆角 24、发送键 32</p>
   </div>
 
-  <div class="state">
+  <div class="state" id="s1">
     <div class="state-head"><span class="num">01</span>默认态<span class="note">未聚焦 / 有焦点</span></div>
     <div class="state-body">
       <div class="composer" style="max-width:none">
@@ -578,7 +581,7 @@
     </div>
   </div>
 
-  <div class="state">
+  <div class="state" id="s2">
     <div class="state-head"><span class="num">02</span>多行 + 附件<span class="note">自适应高度 / chips</span></div>
     <div class="state-body">
       <div class="composer" style="max-width:none">
@@ -599,7 +602,7 @@
     </div>
   </div>
 
-  <div class="state">
+  <div class="state" id="s3">
     <div class="state-head"><span class="num">03</span>@ 引用文件<span class="note">菜单浮在输入卡上方</span></div>
     <div class="state-body">
       <div class="composer" style="max-width:none">
@@ -623,7 +626,7 @@
     </div>
   </div>
 
-  <div class="state">
+  <div class="state" id="s4">
     <div class="state-head"><span class="num">04</span>/ 技能与指令<span class="note">命令面板</span></div>
     <div class="state-body">
       <div class="composer" style="max-width:none">
@@ -647,7 +650,7 @@
     </div>
   </div>
 
-  <div class="state">
+  <div class="state" id="s5">
     <div class="state-head"><span class="num">05</span>发送中<span class="note">停止键 / 排队</span></div>
     <div class="state-body">
       <div class="row-demo"><span class="g g-run">◌</span> 运行中 · 12s · 正在读取 187 个文件<span style="margin-left:auto"><span class="queue"><span class="g">≡</span> 排队 1 条</span></span></div>
@@ -665,7 +668,7 @@
     </div>
   </div>
 
-  <div class="state">
+  <div class="state" id="s6">
     <div class="state-head"><span class="num">06</span>审批条<span class="note">贴在输入卡上方</span></div>
     <div class="state-body">
       <div class="perm">
@@ -691,5 +694,15 @@
     <p class="meta">仍待你定：① <b>@ 引用的候选来源</b>（文件索引 + 最近 + 选区，够不够）② <b>审批条</b>该贴 composer 上方还是消息内（模块 1 是消息内）③ 发送中是否要「排队」这一档，还是先只做停止。</p>
   </div>
 </div>
+<script>
+  const only = new URLSearchParams(location.search).get('only')
+  if (only !== null) {
+    document.querySelector('.board').classList.add('only')
+    document.querySelectorAll('.board-head').forEach((el) => el.remove())
+    document.querySelectorAll('.state').forEach((el, index) => {
+      if (String(index + 1) !== only) el.remove()
+    })
+  }
+</script>
 </body>
 </html>

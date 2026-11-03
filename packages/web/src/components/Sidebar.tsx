@@ -66,6 +66,7 @@ export function Sidebar({ activeId, onNewChat, onSelect }: SidebarProps) {
               <span className="g">▤</span>
               <span className="dir">{group.dir}</span>
               {group.current === true ? <span className="here">当前</span> : null}
+              {group.recent === undefined ? null : <span className="recent">{group.recent}</span>}
               <span className="count">{group.items.length}</span>
             </div>
             <div className="group-items">
