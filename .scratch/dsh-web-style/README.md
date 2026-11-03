@@ -117,3 +117,20 @@ git -C /Users/zhangzhi/Documents/myproject/deepseek-harness \
 - **组件**：`packages/web/src/dsh-ui/` 下按上游同名结构复刻 TSX（依赖换成本地，不引 dsh 运行时），
   来源/许可/差异写在该目录 `README.md`。首例：`ReasoningRow` + `DisclosureRow` + `TextShimmer`。
 - 真机对账仍用 `spec.mjs --session`（daluo 侧计算值）↔ 上游源声明；截图 `shots/daluo-{light,dark}-*.png`。
+
+## 真机会话基准（2026-11-03 第十二批起）
+
+dsh 空工作区没有会话，但 `~/.dsh/sessions/<workspace>/session.*.jsonl.zstd` 里有历史会话。起一个绑定
+daluo 目录的 dsh web（端口 5100），侧栏就会列出 daluo 工作区的真会话，`dsh-chat.mjs` 可点开并截图：
+
+```bash
+cd /Users/zhangzhi/Documents/myproject/daluo
+node /tmp/asar-out/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js --profile web --port 5100 --no-open
+# 输出行 dsh web: http://127.0.0.1:5100/?token=…
+DSH_WEB_URL='http://127.0.0.1:5100/?token=…' DSH_SESSION='Numeric input 111' DSH_APP_ASAR=/tmp/asar-out \
+  node .scratch/dsh-web-style/dsh-chat.mjs --out /tmp/dsh-real --shot /tmp/dsh-real/x.png \
+  --scroll top --eval "$(cat /tmp/eval.js)"
+```
+
+基准截图在 `shots/dsh-real/`（chat-top / chat-bottom / chat-rich-1 / chat-rich-2）。
+实测布局图与换壳计划见 `spec/web-ui.md` 决策 25-terdecies。
