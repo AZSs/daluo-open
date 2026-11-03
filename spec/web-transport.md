@@ -60,6 +60,14 @@
   适配器与 seam **同一口径**（都按字节；二次自审实测 seam 曾漏成字符）。
 - 这是**本机授权**不是身份体系：不引入用户账号/多用户/角色。
 
+**修订（2026-11-03，用户口径「我们本地启动，可不可以不带 token」）**：本机模式（只绑 loopback、
+未声明 `DALUO_SERVE_TOKEN`、未声明对外公开源）**默认免 token**——`daluo serve` 的启动行直接给可打开的
+URL，`/` 与全部端点不再要求先换 cookie。实现：`startServeServer({ localOpen: true })` 注入一个常量验证器
+（`{ principal: LOCAL_PRINCIPAL, via: 'local' }`），`decideAuth` 对 `via: 'local'` **跳过通道档位匹配**
+（角色仍照常判 403）；`DALUO_SERVE_TOKEN` / 对外公开源一旦声明，行为回到本节的 token 流程（本机想上闸有开关）。
+安全口径不变的部分：仍只绑 loopback，源围栏对跨源请求照旧 403；**变的部分**：本机进程不再需要凭证，
+它本来就能读工作区文件，威胁模型上不额外扩张——这是「本地开箱即用」换来的明确代价，不写成「没有影响」。
+
 ### 4. 载体 seam（`createDaluoFetch`）
 
 ```

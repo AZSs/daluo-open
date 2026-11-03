@@ -98,6 +98,14 @@ describe('serveStartupLines', () => {
     expect(lines.join('\n')).toContain('loopback')
   })
 
+  it('★ 本机免 token 模式：只给可直接打开的 URL，不再打印 /auth 一次性链接（spec §3 修订）', () => {
+    const lines = serveStartupLines({ url: 'http://127.0.0.1:3000', token: 'TOK', localOpen: true })
+    expect(lines[0]).toContain('http://127.0.0.1:3000')
+    expect(lines.join('\n')).not.toContain('/auth?token=')
+    expect(lines[1]).toContain('直接')
+    expect(lines.join('\n')).toContain('免 token')
+  })
+
   it('★ 对外模式不再说「只监听本机 loopback」——**启动行不许说谎**（那是操作员唯一的依据）', () => {
     const lines = serveStartupLines({ url: 'https://daluo-abc.example.com', token: 'TOK', external: true })
     expect(lines[1]).toContain('https://daluo-abc.example.com/auth?token=TOK')
@@ -155,6 +163,22 @@ describe('startServeServer：真起服务 + 授权往返', () => {
  * 为什么单列一条而不是只测纯函数：纯函数全绿、装配那行漏传，页面上就是「起得来但谁都进不去」
  * （换 cookie 的 token 对不上）或「所有请求 403」（策略没下去）——两种都只在真起服务时才露出来。
  */
+describe('startServeServer：本机免 token（2026-11-03 用户口径）', () => {
+  it('★ 不开 token 也进得去：不带任何 cookie 直接 GET /sessions = 200（此前是 401）', async () => {
+    const cwd = await tempDir()
+    const { server, url } = await startServeServer({ llm: mockLlm(), cwd, port: 0, host: '127.0.0.1', localOpen: true })
+    try {
+      const 列表 = await fetch(`${url}/sessions`)
+      expect(列表.status).toBe(200)
+      expect(((await 列表.json()) as { sessions: string[] }).sessions).toEqual([])
+      // 静态页也能直接开（浏览器落地页）
+      expect((await fetch(`${url}/`)).status).toBe(200)
+    } finally {
+      await stopServeServer(server)
+    }
+  })
+})
+
 describe('startServeServer 对外模式接线', () => {
   it('★ 固定 token + 公开源策略：公开源 Origin 放行、别的源 403、token 就是服务认的那一个', async () => {
     const cwd = await tempDir()

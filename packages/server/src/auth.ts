@@ -27,7 +27,8 @@ export interface Principal {
 /** 验证结果：认出来了，且知道是**哪条通道**认出来的。 */
 export interface Verified {
   principal: Principal
-  via: 'cookie' | 'bearer'
+  /** `local` = 本机免 token 模式（loopback + 未声明 token）：没有通道可言，见 `decideAuth` ②。 */
+  via: 'cookie' | 'bearer' | 'local'
 }
 
 /**
@@ -82,6 +83,8 @@ export type AuthDecision = { ok: true; principal: Principal | undefined } | { ok
  *   也不让不可信请求触发产品 verifier 的副作用）。
  * ②档位与"认出来的通道"必须相配：声明 `cookie` 的路由**不接受**靠 Bearer 认出来的身份（反之亦然），
  *   `any` 两条都收。不相配 = **没通过**（401），不是 403——那等于"凭证类型不对"。
+ *   **例外：`via: 'local'`**（本机免 token 模式）跳过通道匹配——那个模式下根本没有凭证通道，
+ *   若还按通道判，所有 `cookie` 路由都会 401，等于"免 token"的声明是假的。
  * ③渠道过了再看角色：声明了 `roles` 就要**全部**具备。缺角色 ⇒ **403**。
  *
  * 401 与 403 的分界（如实记，判据钉着）：**没身份 ⇒ 401**（"你是谁"没答上来）；
@@ -99,7 +102,7 @@ export function decideAuth(input: {
     return { ok: false, status: 401, reason: '未授权：先 POST /auth { token }（token 见启动行）换 cookie，或用 Authorization: Bearer <token>' }
   }
   const 要通道 = input.auth === 'any' ? undefined : input.auth
-  if (要通道 !== undefined && input.verified.via !== 要通道) {
+  if (input.verified.via !== 'local' && 要通道 !== undefined && input.verified.via !== 要通道) {
     return { ok: false, status: 401, reason: `未授权：这条路由要求 ${要通道} 通道，这次是 ${input.verified.via}` }
   }
   const 要角色 = input.roles ?? []
