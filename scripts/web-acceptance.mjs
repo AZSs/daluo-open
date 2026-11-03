@@ -659,6 +659,47 @@ try {
     输入区.pill.fontSize === '12px' && 输入区.pill.lineHeight === '20px'
   check('输入区（卡片 877×98 / 输入 36 / 工具行 42 / seat 128 / 统计 dock 26 dsh 同值）', 输入区OK, JSON.stringify(输入区))
 
+  // 左栏组（第十八批）：dsh 真机（1600×1000）侧栏 = 280 宽 / rgb(249,250,251)；
+  // logoRow 256×60 @12,6（padding 8 0 8 4）、新会话 252×38 @14,70（radius 12、padding 8 12、14/500）、
+  // 会话行 256×32（radius 12、padding 0 8、14px）。大罗这四项已逐条同值，这里锁住不漂。
+  const 左栏 = JSON.parse(String(await evaluate(chromeSession, `(() => {
+    const r = (el) => { if (el === null) return null; const b = el.getBoundingClientRect(); return { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height) } }
+    const cs = (el, props) => { if (el === null) return null; const s = getComputedStyle(el); const out = {}; for (const p of props) out[p] = s[p]; return out }
+    const aside = document.querySelector('main > aside:not(.rightdock)')
+    const logo = document.querySelector('.logoRow')
+    const newBtn = document.querySelector('#new-session')
+    const sess = document.querySelector('aside button.sess')
+    const settings = document.querySelector('#settings')
+    return JSON.stringify({
+      aside: { rect: r(aside), style: cs(aside, ['backgroundColor']) },
+      logo: { rect: r(logo), style: cs(logo, ['padding']) },
+      newBtn: { rect: r(newBtn), style: cs(newBtn, ['borderRadius', 'padding', 'fontSize', 'fontWeight']) },
+      sess: { rect: r(sess), style: cs(sess, ['borderRadius', 'padding', 'fontSize']) },
+      settings: { rect: r(settings), style: cs(settings, ['borderRadius']) },
+    })
+  })()`)))
+  const 左栏OK = (() => {
+    const seg = (obj, want) => {
+      if (obj === null || obj === undefined) return false
+      const rect = obj.rect ?? null
+      const style = obj.style ?? null
+      if (rect === null || style === null) return false
+      for (const [k, v] of Object.entries(want)) {
+        const got = k in rect ? rect[k] : style[k]
+        if (got !== v) return false
+      }
+      return true
+    }
+    return (
+      seg(左栏.aside, { w: 280 }) && 左栏.aside.style?.backgroundColor === 'rgb(249, 250, 251)' &&
+      seg(左栏.logo, { w: 256, h: 60, x: 12, y: 6, padding: '8px 0px 8px 4px' }) &&
+      seg(左栏.newBtn, { w: 252, h: 38, x: 14, y: 70, borderRadius: '12px', padding: '8px 12px', fontSize: '14px', fontWeight: '500' }) &&
+      (左栏.sess === null || 左栏.sess.rect === null || seg(左栏.sess, { w: 256, h: 32, borderRadius: '12px', padding: '0px 8px', fontSize: '14px' })) &&
+      seg(左栏.settings, { h: 32, borderRadius: '12px' })
+    )
+  })()
+  check('左栏组（280 栏 / logoRow 256×60 / 新会话 252×38 / 会话行 256×32 dsh 同值）', 左栏OK, JSON.stringify(左栏))
+
   // markdown 排印组（第十五批）：量 vendored 排印表的真计算值——根字 14/24 + overflow-wrap:anywhere、
   // h2 19/700/28 + 32/16 边距、strong 600、li 间距 6、行内码 inline-flex pill（0.875em=12.25px、19 行高、
   // 0 5 内边距、8 圆角、0.5px 描边）、表格 wrapper（<4 列 dsh-md-tableFill、overflow-x:auto、max-width:100%）

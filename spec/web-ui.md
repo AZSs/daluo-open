@@ -809,6 +809,40 @@ inline code pill/链接色与 dsh 不同；④输入区没有 goal-bar（“已�
 5. **输入区组**：composer card 结构（两行：input scroll + row）、composerDock chips、send/attach、footer 状态栏、goal-bar。
 6. **左栏组**：logoRow/newSession/panelList/regionArea/settingsArea 行（与 dsh 同结构，工作区/会话行按现有数据）。
 7. **右栏/设置/菜单余项**、**轨迹页**（工具栏 + 时间线 + 表格 + 详情面板）。
+#### 25-novodecies. 第十八批：左栏组逐项对账（2026-11-03）
+
+按 25-terdecies 的 7 批计划执行**第 6 批**（左栏组）。依据 = dsh **真机**侧栏（5100 端口
+`dsh-chat.mjs` 量的 `sidebarCol` / 品牌行 / 新会话行 / 会话行 / 账号菜单触发钮）+ dsh 源码
+`ui-sidebar/SidebarRoot.module.css`、`ui-settings-general/SettingsRoot.module.css`。
+
+**对账结论：这四项大罗已经与 dsh 同值**（前几批已对齐，本批逐项真机复核并加闸锁住）：
+
+| 项 | dsh 真机 | daluo 真机 |
+|---|---|---|
+| 侧栏容器 | 280 宽（279 + 1px 右边框）、`rgb(249,250,251)` | 280 宽、`rgb(249,250,251)`（无右边框，见边界①） |
+| 品牌行 logoRow | 256×60 @x=12,y=6、padding `8 0 8 4` | 同值 |
+| 新会话 | 252×38 @x=14,y=70、radius 12、padding `8 12`、14/500 | 同值 |
+| 会话行 | 256×32、radius 12、padding `0 8`、14px | 同值 |
+| 底部设置座 | 账号菜单触发钮 260×44 @x=10、padding 6、radius 12（dsh 的「设置」在账号菜单里） | `#settings` 252×32、radius 12（见边界②） |
+
+**与 dsh 的差异（本批明确不装 / 不合成）**：① dsh 侧栏有 1px 右边框，本仓靠 280 宽 + 同底色分界，
+不加边框是因为容器宽度会跟着变 281，需要连带动中列 x 基准（dsh 279+1=280 与我们的 280 视觉同线），
+留档不凑；② dsh 底部是**账号菜单**触发钮（44 高，设置项在菜单里），大罗底部是**直接的设置行**
+（32 高，与既有 shell fixture 的 dsh 实测值一致）——入口模型不同，不为了形态一致把设置藏进菜单；
+③ dsh 左栏顶部是 `插件 / 自动化任务 / 更多` 三个 `.panelRow`（36 高、gap 2、margin-bottom 8），
+大罗顶部是「项目 / 归档」视图页签 + 项目段头 + 会话列表（插件在设置页、任务在 `#taskarea`）——
+**没有对应入口就不画三个假行**；本批只锁已对齐的真实行。
+
+**回归闸**：`scripts/web-acceptance.mjs` 新增「左栏组（280 栏 / logoRow 256×60 / 新会话 252×38 /
+会话行 256×32 dsh 同值）」——读侧栏/品牌行/新会话/会话行/设置行的矩形与计算样式（会话行在该相位
+若被虚拟化移除则跳过该项，其余硬判）。**违规样本 → 变红**：把 `.logoRow` 的 `padding` 从 `8 0 8 4`
+改成 `8 0 8 6` → `verify:web` exit **1**、唯一红行就是这条（`/tmp/verify-b18-red.log`）；
+恢复后 exit **0**、**36** 条全绿（`/tmp/verify-b18f.log`）。
+
+**证据**：`shots/daluo-{light,dark}-session.png`（侧栏在画面内：品牌行/新会话/会话行/底部设置）、
+`/tmp/dsh-side3.json`（dsh 真机侧栏按钮表）、`/tmp/daluo-b18/daluo-spec-light.json`。
+**下一批**：右栏 / 设置 / 菜单余项 + 轨迹页（计划第 7 批，最后一批）。
+
 #### 25-octodecies. 第十七批：输入区组对齐 dsh（卡片 / 统计 dock，2026-11-03）
 
 按 25-terdecies 的 7 批计划执行**第 5 批**（输入区组）。依据 = dsh **真机计算值**（5100 端口会话
