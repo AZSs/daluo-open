@@ -1060,6 +1060,10 @@
       验证：`npm run check` 全绿（494 files / 5769 tests / 7 skipped）、`npm run build` 通过、
       `daluo serve 5199` 真跑 `GET /` 与 `/assets/*` 均 200、截图与原型一致。下一个模块（输入卡交互）的原型见
       `packages/web/prototype/module2-composer.html`。决策见 `spec/web-ui.md` 25-duovicies。
+    - [x] **侧栏会话分组改为「按工作目录」**（用户 2026-11-03 口径：「这里应该以目录为组」，原按今天/昨天/更早）：
+      分组头 = 折叠三角 + `▤` + 目录名 + 当前工作区「当前」标 + 会话数（悬停给完整路径），整组可折叠；
+      原型与 React 实现同改（`prototype/index.html`、`Sidebar.tsx`、`data.ts`），截图逐屏一致。
+      验证：`npm run typecheck` 0 错误、`vite build` 通过（19.34 kB CSS / 243 kB JS）。
     - [ ] P6 之后的未收账（都带指针，不许当已收）：①图片预览字节端点（`/file` 对二进制 415 + CSP 只有 `img-src data:`）；
       ②轨迹的搜索/导轨四投影/详情面板/行点击跳转未迁；③`/live` 无 `id:` 帧 ⇒ 断线期间增量不可恢复（服务端现状）；
       ④`/watch` 断线 + `Last-Event-ID` 续取的端到端链路只到纯逻辑判据，未见真浏览器；⑤`/file-version` 探针不接会话
