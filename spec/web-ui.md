@@ -760,6 +760,39 @@ store 缺省也是关，可 `[hidden]{display:none!important}` 守卫**在源码
 右栏各面板、菜单/浮层材料、轨迹区；输入区内胆的 placeholder 文案与「工作区行」位置（dsh 在卡上方
 909×28 一行，本仓是卡上方一枚 workspace chip）仍属 IA 差异，不算已收。
 
+#### 25-quinquies. 消息流皮肤：用户气泡 / markdown / 代码块 / 思考行（2026-11-03 第四批）
+
+**取源换了一层**：token 能靠真浏览器 402 条计算值对账，但消息流要**带消息的 dsh 会话**才能量——dsh GUI
+当前是空态，我们没法凭空造出带工具卡/代码块的会话。于是这一批改用 dsh **组件 CSS 源**做参照：
+把 asar 里各包的 CSS 原文抽出来入库（`.scratch/dsh-web-style/stream-css/`，共 19 份）——
+`dsh-web-frontend.css`（web 前端 bundle，含 markdown 渲染器规则）、`dsh-*.css`（主题包 8 份内联基础 CSS）、
+`MessageItem/AssistantMarkdown/ReasoningRow/ToolRow/ToolDetails/ToolCallTree/ChatView/...module.css`。
+dsh 端「声明 × token 计算值（402 条 fixture）」= 期望值；daluo 端用**真会话**（`spec.mjs --session`
+点开侧栏第一条）量计算样式。对账表：
+
+| 组件 | dsh 声明（源） | 解析值 | daluo 真浏览器实测 |
+|---|---|---|---|
+| 用户气泡 | `MessageItem .bubble{border-radius:var(--dsw-radius-xl)}` | 20px | **20px** ✓（原 22） |
+| 用户气泡底/内边距/字 | `.bubble{background:var(--dsw-specific-bubble);padding:10px 16px;font-size:var(--dsh-content-font-size,14px);line-height:calc(22px + delta)}` | `#edf3fe` / 10px 16px / 14px / 22px | rgb(237,243,254) / 10px 16px / 14px / 22px ✓ |
+| markdown 根 | `._markdown_1ypvv_5{min-width:0;overflow-wrap:anywhere;font:var(--dsw-font-markdown-base);color:var(--dsw-alias-label-primary)}`（**无** pre-wrap/word-break） | 14px/24、`#0f1115` | 14px/24、rgb(15,17,21) ✓（去掉 pre-wrap） |
+| 行内代码 | `:not(pre)>code{display:inline-flex;align-items:center;box-sizing:border-box;font-size:.875em!important;background:inline-code;border:.5px l1;border-radius:var(--dsw-radius-sm);padding:0 5px}` | 12.25px、r8、`#fafafa` | 12.25px、r8、rgb(250,250,250) ✓（原 r6、无 inline-flex） |
+| 列表 | `:where(ul,ol){margin:16px 0;padding-left:18px}`、`li:not(:first-child){margin-top:6px}`、`ol{list-style-position:inside;padding-left:0}`、`li>p{margin:8px 0}`、`ol li p{display:inline}` | — | margin 16 / pad-left 18 / li margin-top 6 ✓（后三条本批补上） |
+| 引用块 | `blockquote{margin:16px 0 0;padding-left:14px;border-left:2px solid label-caption}`，**不设 color** | 2px `#adb2b8` | 同（去掉旧 `--muted` 色） |
+| 代码块卡 | `._card_1pq26_1{margin:16px 0;color:label-primary;background:markdown-code-block;border-radius:radius-lg;font:font-markdown-code-block}` | r16、`#f9fafb`、11px/19 | 声明已落（本会话无 fenced 代码块，**未实测**，记为边界） |
+| 代码块头 | `._header_1pq26_10{gap:12px;padding:10px 18px 8px 22px;color:label-secondary;font:11px/18 code;无下边框}` | `#61666b` | 同上（未实测） |
+| 思考行 | `ReasoningRow .root:not([data-expanded]){height:calc(24px+delta)}`、`.title{font-weight:400}`、`.summary{font-size:secondary;line-height:calc(20px+secondary-delta)}`、`.thinkBody{padding:4px 0 4px calc(22px+delta)}` | 24px / 400 / 13px-20px / 4 0 4 22 | 24px / 400 / 13px-20px / 4px 0 4px 22px ✓ |
+
+**同批改的真缺陷**：`.md` 根原写 `white-space:pre-wrap;word-break:break-word`，与 dsh 的块级排版不同
+（会把源码软换行画出来）；行内代码原 6px 圆角、非 inline-flex；用户气泡 22px 圆角（dsh `radius-xl`=20）。
+
+**未对齐/未核（如实登记，下一批）**：
+- 消息列宽度：dsh 组件 CSS 的 fallback 是 `--dsh-chat-content-width:748px`（运行时由 JS 写入），本仓
+  `clamp(680px,64%,920px)` 在会话列内解析为 **680px**——差 68px，但没有带消息的 dsh 会话可量，不猜。
+- markdown 块间距：dsh `AssistantMarkdown .body{display:flex;gap:16px}` + markdown `p{margin:16px 0}`
+  （flex 下不折叠）⇒ 若照抄会变成 32px；本仓仍用 margin，**待 dsh 实渲染证据**。
+- 代码块 `pre` 内边距、工具行/工具详情/工具树（`ToolRow/ToolDetails/ToolCallTree` 已抽源未移植）、
+  思考摘要的 2px 分隔点（dsh 用 `.separator`，本仓用 `padding-left:10px`）。
+
 **这一片的边界（诚实记）**：本决策只做**token 层 + 三件机制**。用户点名的**会话区 / 轨迹区 / 文件预览**
 三个区块的度量对齐（消息行、输入栏、工具行、时间线、文本预览）是**接着的三片**，各自要按 dsh 对应模块的
 CSS 逐条取度量，见 `TODO.md`「对齐 dsh 外观层」一节——**没有一次做完**，别把它当已完成。

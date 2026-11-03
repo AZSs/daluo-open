@@ -117,6 +117,12 @@ await loaded
 await new Promise((resolve) => setTimeout(resolve, 3500))
 await evaluate(`(() => { document.documentElement.dataset.theme = ${JSON.stringify(THEME)}; return true })()`)
 await new Promise((resolve) => setTimeout(resolve, 500))
+// --session：先点开侧栏第一条真会话（消息流/工具卡/思考块的度量只在会话页有）
+if (process.argv.includes('--session')) {
+  const opened = await evaluate(`(() => { const b = document.querySelector('aside button.sess'); if (b === null) return 'none'; b.click(); return 'clicked' })()`)
+  console.log('session:', opened)
+  await new Promise((resolve) => setTimeout(resolve, 4000))
+}
 
 const spec = JSON.parse(String(await evaluate(`(() => {
   const PROPS = ['display','position','flexDirection','alignItems','justifyContent','gap','padding','margin',

@@ -74,3 +74,17 @@ DSH_APP_ASAR=/tmp/asar-out node .scratch/dsh-web-style/port-tokens-app.mjs --css
 级联里已没有 ⇒ 右栏「收起」关不掉、空芯片漏出（复盘 `postmortem/0006-right-dock-never-hides.md`）。
 现在有单元闸兜底（`theme-tokens.test.ts`：注释外必须全 ASCII），但写产物时也别制造坏样。
 
+## 消息流那一批（2026-11-03，第四批）的取证方式
+
+dsh GUI 是空态，造不出带消息的会话 ⇒ 组件皮肤用 **CSS 源**做参照，原文入库在 `stream-css/`：
+
+| 文件 | 来源（asar 内） |
+|---|---|
+| `dsh-web-frontend.css` | `dsh-web-frontend/dist/assets/index-*.css`（含 markdown 渲染器规则、`_markdown_1ypvv_5`） |
+| `dsh-*.css.css` | `dsh-client-ui-theme/lib/client.js` 的 8 份 `\0dsh-inline-css` 原文（base/design-platform/corner-shape/focus/onboarding/scrollbar/gradient-shadow-text/shiki） |
+| `MessageItem/AssistantMarkdown/ReasoningRow/ChatView/GenericCommandCard.module.css.mjs` | `dsh-client-ui-chat/lib/client.js` 的 `\0dsh-css` region |
+| `ToolRow/ToolDetails/ToolCallTree/QuestionToolRow.module.css.mjs` | `dsh-client-ui-tool/lib/client.js` 的 `\0dsh-css` region |
+
+daluo 侧用 `spec.mjs --session`（点开侧栏第一条真会话）取元素度量，截图用
+`shoot-daluo.mjs --session`。
+

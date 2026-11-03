@@ -906,6 +906,16 @@
       （exit 1）；模型座位圆角 8→14 ⇒ 验收红 `modelSeat.borderRadius dsh=8px daluo=14px`（exit 1）。
       修后 `verify:web` **30/30 绿**；决策与度量表 `spec/web-ui.md` 决策 25-quater。
       **仍未做**：消息流（气泡/代码块/工具卡/思考块）、会话头与动作菜单、设置浮层、右栏、菜单/浮层材料、轨迹区。
+    - [x] **Web 视觉 1:1：消息流基础皮肤（2026-11-03，本笔，第四批）**：dsh GUI 空态无法造带消息会话，
+      改用 dsh **组件 CSS 源**做参照——asar 内 19 份 CSS 原文入库（`.scratch/dsh-web-style/stream-css/`：
+      web 前端 bundle + 主题包 8 份内联 CSS + `MessageItem/AssistantMarkdown/ReasoningRow/ToolRow/...`），
+      期望值 = dsh 声明 × 402 条 token 计算值；daluo 侧用 `spec.mjs --session` 点开真会话量计算样式。
+      改：用户气泡圆角 22→20（`radius-xl`）、`.md` 根去 pre-wrap 改 `min-width:0;overflow-wrap:anywhere`、
+      行内代码补 inline-flex/align-items/box-sizing 且圆角 6→8（`radius-sm`）、引用块去旧 muted 色、
+      列表补 ol 内部三条、代码块卡圆角 12→16（`radius-lg`）+ 头部 `10px 18px 8px 22px`/无下边框/11px-18
+      代码字体、思考行四值核过（24/400/13-20/4-0-4-22）。
+      **已记边界（不猜）**：消息列宽 680 vs dsh fallback 748、markdown 块间距（dsh flex gap16）、代码块
+      pre 内边距、工具行/详情/树未移植、思考摘要分隔点。决策与对账表 `spec/web-ui.md` 决策 25-quinquies。
     - [ ] P6 之后的未收账（都带指针，不许当已收）：①图片预览字节端点（`/file` 对二进制 415 + CSP 只有 `img-src data:`）；
       ②轨迹的搜索/导轨四投影/详情面板/行点击跳转未迁；③`/live` 无 `id:` 帧 ⇒ 断线期间增量不可恢复（服务端现状）；
       ④`/watch` 断线 + `Last-Event-ID` 续取的端到端链路只到纯逻辑判据，未见真浏览器；⑤`/file-version` 探针不接会话
