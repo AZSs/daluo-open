@@ -951,6 +951,15 @@
       规则——删掉内联材质与行内 ITEM，实测现在 r16 / rgba(248,249,250,0.58) / elevation-prominent。
       **已记边界**：dsh 用 CSS anchor positioning + darwin `_backing` vibrancy 垫层，本仓用 JS 算位置；
       模型菜单分组头 12/18 vs dsh 11/15 未改。决策与对账表 `spec/web-ui.md` 决策 25-nonies。
+    - [x] **Web 视觉 1:1：轨迹区工具栏（2026-11-03，本笔，第九批）**：把 dsh 轨迹三块 CSS 源逐字抽进
+      `.scratch/dsh-web-style/stream-css/`（TrajectoryTable 35.9KB / Toolbar 3.7KB / Timeline 5.8KB）。
+      dsh 真机这份工作区是新的（无消息 ⇒ 轨迹无数据），故本批证据 = **dsh 源声明 × daluo 真机计算值**；
+      daluo 侧 `spec.mjs --traj`。改：`.trajtool` 高 30→**32**（dsh runtime 注入
+      `--dsh-trajectory-toolbar-height:32px`）、底 specific-sidebar-fill→**bg-layer-1**、内边距 0 8→**0 6**；
+      表 td 30 高 / padding 0 8 / 0.5px l1 / xxs-12 / 悬停 interactive-bg-hover 核过已同值。
+      **已记边界**：dsh 中文档事件列 84px + 19px 图标徽章（本仓 122 + 文字徽章，未移植 icon-only 档）；
+      dsh 还有工具栏控件 / 50px 三泳道时间线 / 虚拟化 / 右侧详情面板（本仓视图只渲染统计行+平表，
+      时间线与详情面板 CSS 是旧页遗留、React 不渲染）。决策与对账表 `spec/web-ui.md` 决策 25-decies。
     - [ ] P6 之后的未收账（都带指针，不许当已收）：①图片预览字节端点（`/file` 对二进制 415 + CSP 只有 `img-src data:`）；
       ②轨迹的搜索/导轨四投影/详情面板/行点击跳转未迁；③`/live` 无 `id:` 帧 ⇒ 断线期间增量不可恢复（服务端现状）；
       ④`/watch` 断线 + `Last-Event-ID` 续取的端到端链路只到纯逻辑判据，未见真浏览器；⑤`/file-version` 探针不接会话
