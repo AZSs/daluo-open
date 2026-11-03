@@ -165,28 +165,17 @@ interface 表单 {
   readonly apiKey: string
   readonly clearApiKey: boolean
   readonly contextWindowTokens: string
-  readonly modelsText: string
 }
 
-const 空表单: 表单 = { name: '', baseUrl: '', apiKey: '', clearApiKey: false, contextWindowTokens: '', modelsText: '' }
-
-/** 模型清单文本：每行 `name` 或 `name=窗口`。 */
-function 解析模型(text: string): ProviderModelData[] {
-  return text.split('\n').map((line) => line.trim()).filter((line) => line !== '').map((line) => {
-    const [name = '', window = ''] = line.split('=')
-    return window.trim() === '' ? { name: name.trim() } : { name: name.trim(), contextWindowTokens: window.trim() }
-  })
-}
-
-function 模型文本(models: readonly ProviderModelData[]): string {
-  return models.map((m) => (m.contextWindowTokens === undefined || m.contextWindowTokens === '' ? m.name : `${m.name}=${String(m.contextWindowTokens)}`)).join('\n')
-}
+const 空表单: 表单 = { name: '', baseUrl: '', apiKey: '', clearApiKey: false, contextWindowTokens: '' }
 
 function 提供方节({ p }: { readonly p: 提供方节Props }) {
   const { providers, models, session, 刷新, setError, setNotice } = p
   const [form, setForm] = useState<表单>(空表单)
   const [busy, setBusy] = useState(false)
   const [测试结果, set测试结果] = useState<Record<string, string>>({})
+  // 「获取模型」：从提供方接口拉清单，用户勾选要添加的（用户要求：不铺全量目录，让客户自己挑）
+  const [选择器, set选择器] = useState<{ providerId: string; name: string; 全部: readonly string[]; 选中: readonly string[]; 过滤: string } | null>(null)
 
   const 操作 = async (run: () => Promise<unknown>, after?: string): Promise<void> => {
     setBusy(true)
@@ -211,7 +200,6 @@ function 提供方节({ p }: { readonly p: 提供方节Props }) {
       ...(form.apiKey === '' ? {} : { apiKey: form.apiKey }),
       ...(form.clearApiKey ? { clearApiKey: true } : {}),
       ...(form.contextWindowTokens === '' ? {} : { contextWindowTokens: form.contextWindowTokens }),
-      models: 解析模型(form.modelsText),
     }), form.id === undefined ? '已新增提供方' : '已保存提供方')
     setForm(空表单)
   }
@@ -224,8 +212,36 @@ function 提供方节({ p }: { readonly p: 提供方节Props }) {
       apiKey: '',
       clearApiKey: false,
       contextWindowTokens: provider.contextWindowTokens === undefined ? '' : String(provider.contextWindowTokens),
-      modelsText: 模型文本(provider.models),
     })
+  }
+
+  const 获取模型 = async (provider: ProviderData): Promise<void> => {
+    set测试结果((current) => ({ ...current, [provider.id]: '拉取模型清单…' }))
+    try {
+      const result = await testProvider({ id: provider.id })
+      if (result.modelsOk !== true) {
+        set测试结果((current) => ({ ...current, [provider.id]: `拉取失败：${(result.errors ?? []).join('；') || '取不到清单'}` }))
+        return
+      }
+      const 全部 = result.models ?? []
+      set测试结果((current) => ({ ...current, [provider.id]: `接口返回 ${String(全部.length)} 个模型 · 补全${result.completionOk === true ? ' ✓' : '未测通'}` }))
+      set选择器({ providerId: provider.id, name: provider.name, 全部, 选中: provider.models.map((m) => m.name), 过滤: '' })
+    } catch (cause) {
+      set测试结果((current) => ({ ...current, [provider.id]: `拉取失败：${cause instanceof Error ? cause.message : String(cause)}` }))
+    }
+  }
+
+  const 保存选中模型 = async (): Promise<void> => {
+    if (选择器 === null) return
+    const provider = providers?.providers.find((p) => p.id === 选择器.providerId)
+    const 已有窗口 = new Map((provider?.models ?? []).map((m) => [m.name, m.contextWindowTokens]))
+    const selected = new Set(选择器.选中)
+    const models: ProviderModelData[] = 选择器.全部.filter((name) => selected.has(name)).map((name) => {
+      const win = 已有窗口.get(name)
+      return win === undefined || win === '' ? { name } : { name, contextWindowTokens: win }
+    })
+    await 操作(() => providerOp({ op: 'update', id: 选择器.providerId, models }), `已保存 ${String(models.length)} 个模型`)
+    set选择器(null)
   }
 
   const 测试 = async (provider: ProviderData): Promise<void> => {
@@ -270,6 +286,7 @@ function 提供方节({ p }: { readonly p: 提供方节Props }) {
                 </div>
                 <span className="tagm" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                   <button className="btn" disabled={busy} onClick={() => { void 测试(provider) }}>测试</button>
+                  <button className="btn" disabled={busy} onClick={() => { void 获取模型(provider) }}>获取模型</button>
                   <button className="btn" disabled={busy || provider.id === providers.activeProviderId || !provider.enabled} onClick={() => {
                     void 操作(() => providerOp({ op: 'activate', id: provider.id }), `已切到 ${provider.name}`)
                   }}>启用</button>
@@ -286,19 +303,65 @@ function 提供方节({ p }: { readonly p: 提供方节Props }) {
             ))}
           </div>
         )}
+        {选择器 === null ? null : (
+          <div className="picker">
+            <div className="picker-head">
+              <b>{选择器.name}</b>
+              <span>· 接口返回 {选择器.全部.length} 个模型 · 已选 {选择器.选中.length}</span>
+              <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
+                <button className="btn" onClick={() => { set选择器({ ...选择器, 选中: 选择器.全部 }) }}>全选</button>
+                <button className="btn" onClick={() => { set选择器({ ...选择器, 选中: [] }) }}>清空</button>
+              </span>
+            </div>
+            <input
+              className="picker-search"
+              value={选择器.过滤}
+              placeholder="筛选模型名…"
+              onChange={(event) => { set选择器({ ...选择器, 过滤: event.target.value }) }}
+            />
+            <div className="picker-list">
+              {选择器.全部
+                .filter((name) => 选择器.过滤 === '' || name.toLowerCase().includes(选择器.过滤.toLowerCase()))
+                .map((name) => {
+                  const checked = 选择器.选中.includes(name)
+                  const 已添加 = providers.providers.find((p) => p.id === 选择器.providerId)?.models.some((m) => m.name === name) === true
+                  return (
+                    <label key={name} className={checked ? 'pick on' : 'pick'}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => {
+                          set选择器({
+                            ...选择器,
+                            选中: checked ? 选择器.选中.filter((item) => item !== name) : [...选择器.选中, name],
+                          })
+                        }}
+                      />
+                      <span className="nm">{name}</span>
+                      {已添加 ? null : <span className="pill">未添加</span>}
+                    </label>
+                  )
+                })}
+            </div>
+            <div className="section-actions">
+              <button className="btn" onClick={() => { set选择器(null) }}>取消</button>
+              <button className="btn primary" disabled={busy} onClick={() => { void 保存选中模型() }}>保存勾选的 {选择器.选中.length} 个</button>
+            </div>
+          </div>
+        )}
+        <div className="hint">模型清单从提供方接口拉取（`/provider/test` 的 `models`），勾选后才写进配置——默认模型只显示已添加的。</div>
         <div className="hint">配置文件：{providers.configFile}</div>
       </div>
 
       <div className="card">
         <h3>{form.id === undefined ? '新增提供方' : `编辑：${form.name}`}</h3>
-        <div className="sub">模型清单每行一个，可选窗口：`deepseek-v4=1000000`。</div>
+        <div className="sub">模型不在表单里手填：新增后在列表里点「获取模型」从提供方接口拉清单，勾选要用的那些。</div>
         <div className="form-grid">
           <label>名称<input value={form.name} placeholder="DeepSeek / 公司网关" onChange={(e) => { setForm({ ...form, name: e.target.value }) }} /></label>
           <label>baseURL<input value={form.baseUrl} placeholder="https://api.deepseek.com/v1" onChange={(e) => { setForm({ ...form, baseUrl: e.target.value }) }} /></label>
           <label>密钥<input type="password" value={form.apiKey} placeholder={form.id === undefined ? 'sk-…（可留空，用环境变量）' : '留空 = 不改'} onChange={(e) => { setForm({ ...form, apiKey: e.target.value }) }} /></label>
           <label>上下文窗口<input value={form.contextWindowTokens} placeholder="1000000（可留空）" onChange={(e) => { setForm({ ...form, contextWindowTokens: e.target.value }) }} /></label>
         </div>
-        <label className="wide">模型清单<textarea rows={4} value={form.modelsText} placeholder={'deepseek-v4=1000000\ndeepseek-reasoner=128000'} onChange={(e) => { setForm({ ...form, modelsText: e.target.value }) }} /></label>
         {form.id === undefined ? null : (
           <label className="check"><input type="checkbox" checked={form.clearApiKey} onChange={(e) => { setForm({ ...form, clearApiKey: e.target.checked }) }} />清除已存的密钥</label>
         )}
@@ -316,32 +379,29 @@ function 提供方节({ p }: { readonly p: 提供方节Props }) {
           当前：{models?.current ?? '—'}（{models?.currentSource ?? '—'}）· 新会话默认：{models?.default ?? '—'}
           {session === null ? '' : ' · 改的是这个会话'}
         </div>
-        <div className="models">
-          {(models?.groups ?? []).map((group) => (
-            <div key={group.id}>
-              <div className="hint">{group.name}{group.active ? ' · 当前提供方' : ''}{group.failure === undefined ? '' : ` · ${group.failure}`}</div>
-              <div className="pills">
-                {group.models.map((model) => (
-                  <button
-                    key={model.name}
-                    className={models?.current === model.name ? 'pill on' : 'pill'}
-                    disabled={busy}
-                    onClick={() => {
-                      setBusy(true)
-                      void setModel(model.name, session ?? undefined)
-                        .then(async () => { await 刷新(); setNotice(`已切到 ${model.name}`) })
-                        .catch((cause: unknown) => { setError(cause instanceof Error ? cause.message : String(cause)) })
-                        .finally(() => { setBusy(false) })
-                    }}
-                  >
-                    {model.name}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
-          {(models?.groups ?? []).length === 0 ? <div className="hint">没有可用模型：先在上面配好提供方并测试连通。</div> : null}
+        <div className="pills">
+          {(providers.providers.find((p) => p.id === providers.activeProviderId)?.models ?? [])
+            .filter((model) => model.enabled !== false)
+            .map((model) => (
+              <button
+                key={model.name}
+                className={models?.current === model.name ? 'pill on' : 'pill'}
+                disabled={busy}
+                onClick={() => {
+                  setBusy(true)
+                  void setModel(model.name, session ?? undefined)
+                    .then(async () => { await 刷新(); setNotice(`已切到 ${model.name}`) })
+                    .catch((cause: unknown) => { setError(cause instanceof Error ? cause.message : String(cause)) })
+                    .finally(() => { setBusy(false) })
+                }}
+              >
+                {model.name}
+              </button>
+            ))}
         </div>
+        {(providers.providers.find((p) => p.id === providers.activeProviderId)?.models ?? []).length === 0 ? (
+          <div className="hint">当前提供方还没有模型：先在它那一行点「获取模型」，勾选要用的模型保存。</div>
+        ) : null}
       </div>
     </>
   )

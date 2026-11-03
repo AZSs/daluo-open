@@ -356,7 +356,12 @@ export interface ProviderTestResult {
   readonly ok: boolean
   readonly ms: number
   readonly baseUrl: string
-  readonly models?: number
+  /** 拉到的模型清单（`probeProvider` 的 `models`；取不到时为空数组）。 */
+  readonly models?: readonly string[]
+  readonly modelsOk?: boolean
+  readonly completionOk?: boolean
+  /** 逐条人话（列模型/补全哪一步失败）。 */
+  readonly errors?: readonly string[]
   readonly error?: string
 }
 
