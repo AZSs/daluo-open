@@ -519,3 +519,48 @@
   @media (max-width: 860px) {
     .sidebar { display: none; }
   }
+
+  /* ── 输入卡：附件 / 引用 / 菜单 / 停止 / 排队 / 审批条（模块 2） ── */
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .att {
+    display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px;
+    border-radius: 7px; border: 1px solid var(--border); background: var(--panel-2);
+    font-family: var(--mono); font-size: 11.5px; color: var(--text-2);
+  }
+  .att .x { color: var(--text-3); }
+  .att .x:hover { color: var(--text); }
+  .menu { margin-bottom: 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); box-shadow: var(--shadow-lg); overflow: hidden; }
+  .menu-head { padding: 7px 12px; font-size: 11px; color: var(--text-3); border-bottom: 1px solid var(--border); display: flex; gap: 8px; }
+  .menu-item {
+    width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 12px;
+    font-size: 12.8px; color: var(--text-2); text-align: left;
+  }
+  .menu-item.sel { background: var(--accent-soft); color: var(--text); }
+  .menu-item .g { color: var(--text-3); width: 14px; text-align: center; }
+  .menu-item .key { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--text-3); }
+  .composer .send:disabled { background: var(--border-strong); color: var(--panel); cursor: default; opacity: 1; }
+  .composer .stop {
+    width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--red); color: #fff; margin-left: 6px; font-size: 13px;
+  }
+  .composer .stop:hover { opacity: .92; }
+  .composer-status {
+    max-width: 812px; margin: 0 auto 8px; display: flex; align-items: center; gap: 8px;
+    padding: 0 14px; font-size: 11.5px; color: var(--text-3);
+  }
+  .composer-status .g-run { color: var(--accent); }
+  .queue {
+    display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px;
+    border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border);
+    font-size: 11.5px; color: var(--text-2);
+  }
+  .queue .g { color: var(--text-3); }
+  .perm {
+    max-width: 812px; margin: 0 auto 10px; border: 1px solid color-mix(in srgb, var(--amber) 45%, var(--border));
+    background: color-mix(in srgb, var(--amber) 7%, var(--panel)); border-radius: 12px; padding: 10px 12px;
+  }
+  .perm .t { display: flex; align-items: center; gap: 8px; font-size: 12.8px; font-weight: 600; }
+  .perm .t .g { color: var(--amber); }
+  .perm code { font-family: var(--mono); font-size: 11.5px; }
+  .perm .a { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
+  .perm .a .btn { padding: 4px 10px; font-size: 12px; }
