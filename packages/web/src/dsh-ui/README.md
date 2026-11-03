@@ -33,13 +33,19 @@ TSX **复刻结构与交互**，但依赖换成本地实现（不引入 dsh 的 
 | `TextShimmer.tsx` | `ui-primitives/src/TextShimmer.tsx` | 无 `clsx`（本地 `cx`）；`DecorativeCopy` context 同款保留（嵌套实例共享外层动画） |
 | `DisclosureRow.tsx` | `ui-primitives/src/DisclosureRow.tsx` | 同上；DOM / `data-disclosure-*` / `data-open` / `data-expandable` 逐条保留 |
 | `ReasoningRow.tsx` | `ui-chat/src/client/chat/ReasoningRow.tsx` | dsh 的 `useDisclosure`/`usePresentation`/`renderSlot`/`t` 改为调用方传 `expanded`/`onToggle`/`running`/`children`；摘要算法（`firstLine` / `latestCompletedParagraphFirstLine`）逐字保留；标题用 dsh locale 的「思考」 |
-| `icons.tsx` | `ui-primitives/src/icons/index.tsx` | 只搬用到的三个 SVG（think / chevron down / chevron up） |
+| `MessageActions.tsx` | `ui-chat/src/client/chat/MessageIconActions.tsx` | 图标动作只实现**复制**（点赞/点踩要反馈后端，大罗没有 ⇒ 不做假按钮）；复制成功原地换对勾 1.4s，dsh 用 toast；时间/几何/类名逐条同 dsh |
+| `TurnProcessRow.tsx` | `ui-chat/src/client/chat/TurnProcessNodeView.tsx` | `useTurnProcess`/`usePresentation` 换成调用方传 `open`/`onToggle`/`label`；文案与 `formatRunDuration` 口径逐字同 dsh（`core/duration.ts`）；aria-live 播报保留 |
+| `icons.tsx` | `ui-primitives/src/icons/index.tsx` | 只搬用到的 SVG（think / chevron down / chevron up / copy / check） |
 
-**样式落地**：`styles/*.css`（逐字搬运 + 机械前缀），由组件 `import`。全局只多了 `.dsh-*` 一节，
-`page.css` 里旧 `.think*` 规则已删（`grep -n '\.think' styles/page.css` 为空）。
+**样式落地**：`styles/*.css`（逐字搬运 + 机械前缀），由组件 `import`。全局只多了 `.dsh-*` 一节：
+`text-shimmer.css` / `disclosure-row.css` / `reasoning-row.css` / `turn-process.css` / `message-actions.css` /
+`turn-tail.css`；`page.css` 里旧的 `.think*`、`.tgroup*`、`.actions/.tstart/.tend/.act` 手写规则已删
+（`grep -nE '\.think|\.tgroup|\.tstart|\.tend' styles/page.css` 为空）。
 
 ## 已记边界（不假装对齐）
 
 - 推理正文：dsh 用 `MarkdownText variant="compact"`（紧凑 markdown）；本仓先按纯文本
   `.thinkraw` 画（次级排印、不设高度上限）。紧凑 markdown 的排印表未移植。
 - dsh 的 a11y「running」读屏标签（`visuallyHidden`）未搬；扫光动画、折叠语义已一致。
+- 回合尾的 `TurnUsagePanel`（token 用量 pill + 点击弹窗）与「加载更早」chip 未搬：前者随输入区/统计组（第五批），
+  后者大罗一次性装载会话、没有分页（不放假控件）；点赞/点踩同理（无反馈后端）。

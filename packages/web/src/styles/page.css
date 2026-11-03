@@ -1291,12 +1291,12 @@ section{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden}
    **动作行在气泡外面**（旧版把时间/复制塞进气泡里，看着像正文的一部分——dsh 是气泡下方独立一行）。 */
 /* 行内两件（气泡栈 / 动作行）之间的间距 = dsh `.userRow{gap:6px}`（**不是**栈内的 8px：
    dsh 是 userRow > userStack(gap 8) > bubble，动作行是 userStack 的兄弟 ⇒ 与气泡隔 6px）。 */
-.msg.user{display:flex;flex-direction:column;align-items:flex-end;gap:6px;max-width:min(calc(var(--daluo-chat-content-width) * 0.702),82%);margin-left:auto;padding:0;border-radius:0;background:none}
+.msg.user{display:flex;flex-direction:column;align-items:flex-end;gap:6px;width:100%;padding:0;border-radius:0;background:none}
 /* 气泡本体（dsh .bubble）：22px 圆角、10/16 内边距、bubble 专用色、行高 = 22px + delta
    **min-width（2026-09-19）**：圆角 22px + 上下内边距 10px ⇒ 气泡高度 42px；单字符消息（如"1"）
    宽度只有 ~46px 就成了**近圆形**，看着像侧栏那种计数徽章、不像一条消息。给个下限让它保持横长比例；
    长消息完全不受影响（下限只在内容更窄时起作用）。 */
-.msg.user .ububble{background:var(--daluo-specific-bubble);color:var(--daluo-alias-label-primary);border-radius:var(--daluo-radius-xl);padding:10px 16px;min-width:4.5em;line-height:calc(22px + var(--daluo-content-font-delta,0px));white-space:pre-wrap;word-break:break-word}
+.msg.user .ububble{background:var(--daluo-specific-bubble);color:var(--daluo-alias-label-primary);border-radius:var(--daluo-radius-xl);padding:10px 16px;min-width:4.5em;max-width:min(calc(var(--daluo-chat-content-width) * 0.702),82%);line-height:calc(22px + var(--daluo-content-font-delta,0px));white-space:pre-wrap;word-break:break-word}
 /* assistant 正文**不装气泡**（对齐 dsh 的文档式排版）：回答直接排在页面底色上，过程（工具卡/思维链）才是有框的东西。
    旧版给每条消息套灰底+边框，结果是长会话读起来像一堆聊天记录而不是一篇文档（spec/web-ui.md 决策 11）。 */
 .msg.assistant{background:none;border:0;padding:0}
@@ -1896,17 +1896,9 @@ button.hit .hitmeta{font:11px var(--daluo-font-family-code);color:var(--muted);m
 .statusclock{margin-left:8px;font-size:var(--daluo-content-font-size-secondary);line-height:calc(20px + var(--daluo-content-font-delta-secondary));font-variant-numeric:tabular-nums;color:var(--daluo-alias-label-caption);-webkit-text-fill-color:var(--daluo-alias-label-caption)}
 /* 回合过程折叠（对齐 dsh 的 Compact 档）：完成回合里的工具卡收进一行可展开的摘要。
    只藏卡片、**不搬节点**——顺序与气泡结构不动，展开时它们就长回原位。 */
-/* 回合过程折叠 = dsh 的 Compact 档（TurnProcessNodeView.module.css 逐值，2026-09-20 决策 68）：
-   这一行**不是盒子**——它是摘要行 + 底下一条 0.5px l2 的发丝线（dsh 的 .root 是 border:none +
-   border-bottom:0.5px l2 且带 box-sizing:border-box，33px 里含底部 8px 的留白）；
-   改前画的是 1px **虚线框** + 12px 等宽，两样都不是 dsh 的形状。文字 14px/24px、chevron 16px 左距 6px、
-   收起时整行再往下留 8px（dsh 的 .root:not([data-open]) 那条）。 */
-.tgroup{margin:.35rem 0}
-.tgroup-head{box-sizing:border-box;display:flex;align-items:center;width:100%;min-width:0;height:33px;padding:0 0 8px;border:0;border-bottom:0.5px solid var(--daluo-alias-border-l2);background:none;color:var(--daluo-alias-label-secondary);cursor:pointer;text-align:left;font-size:14px;line-height:24px}
-.tgroup[data-open="0"] .tgroup-head{margin-bottom:8px}
-.tgroup-head:hover{color:var(--daluo-alias-label-primary)}
-.tgroup-head .caret{flex:none;width:16px;margin-left:6px;color:var(--daluo-alias-label-tertiary)}
-.tglabel{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 回合过程折叠：**已整组换成 dsh 的 vendored 组件**（`dsh-ui/TurnProcessRow.tsx` +
+   `styles/turn-process.css`，第十三批），原来这里的 `.tgroup*`/`.tglabel` 手写规则已删除——
+   摘要行也不再是「N 个工具调用」，而是 dsh 的「已完成，用时 19分58秒」。 */
 /* 设置面板：同 picker 的浮层形态（贴住头部、点外面收起、靠 hidden 开关——见顶部 [hidden] 守卫） */
 /* 设置行（逐字对**活体 dsh** 的 .row/.rowText/.title/.desc，2026-09-17 第三轮）：
    padding 16px 0、gap 8px、border-bottom 0.5px（最后一行的线去掉，同 dsh 那条
@@ -1952,36 +1944,12 @@ button.seg[aria-pressed="true"]{background:var(--daluo-alias-button-elevated-fil
    tertiary→secondary + interactive-bg-hover），不写字——文字留给了 tooltip 与无障碍名。
    用量/用时是**带图标的 pill**（数据库/时钟 + 标签，'padding:6px 8px'、'gap:4px'、13px/tabular-nums、
    相邻两枚 'margin-left:-6px' 读成一簇）；时间是纯文本（用户消息在图标**之前**，助手在**之后**）。 */
-.actions{display:flex;align-items:center;gap:8px;height:calc(28px + var(--daluo-content-font-delta,0px))}
-.actions .tstart{padding-right:12px;font-size:var(--daluo-content-font-size-secondary,13px);line-height:calc(24px + var(--daluo-content-font-delta,0px));color:var(--daluo-alias-label-tertiary);white-space:nowrap}
-.actions .tend{font-size:var(--daluo-content-font-size-secondary,13px);line-height:calc(24px + var(--daluo-content-font-delta,0px));color:var(--daluo-alias-label-tertiary);white-space:nowrap}
-.actions .act{display:inline-flex;align-items:center;justify-content:center;width:calc(28px + var(--daluo-content-font-delta,0px));height:calc(28px + var(--daluo-content-font-delta,0px));padding:6px;border:none;border-radius:28px;background:transparent;color:var(--daluo-alias-label-tertiary);cursor:pointer}
-.actions .act svg{width:calc(15px + var(--daluo-content-font-delta,0px));height:calc(15px + var(--daluo-content-font-delta,0px))}
-/* 反馈态（「已复制」）：临时从 28px 圆钮变成能放下三个字的小药丸——**不撑破动作行**，
-   宽度随文字走（不加 transition：一闪而过的东西不该有动画尾巴）。 */
-.actions .act.saying{width:auto;min-width:calc(28px + var(--daluo-content-font-delta,0px));padding:0 8px}
-/* 反馈态把图标收起来（**必须走 CSS**：SVGElement 没有 hidden 的 IDL 属性，svg.hidden = true 不生效） */
-.actions .act.saying svg{display:none}
-.actions .act .actsay{font-size:var(--daluo-content-font-size-secondary,13px);line-height:calc(24px + var(--daluo-content-font-delta,0px));white-space:nowrap}
-/* 悬停/按下/键盘焦点**三态都要有反馈**（2026-09-18 用户实测「点击没有反馈」——
-   原来只有 :hover，鼠标点下去、键盘 Tab 过去都一样没动静）。按下走 interactive-bg-active，
-   焦点环用 label-secondary（与全页焦点环同一档）。 */
-.actions .act:hover{background:var(--daluo-alias-interactive-bg-hover);color:var(--daluo-alias-label-secondary)}
-.actions .act:active{background:var(--daluo-alias-interactive-bg-active);color:var(--daluo-alias-label-primary)}
-.actions .act:focus-visible{outline:2px solid var(--daluo-alias-label-secondary);outline-offset:2px}
-.actions .pill{display:inline-flex;align-items:center;gap:4px;min-width:0;height:calc(28px + var(--daluo-content-font-delta,0px));padding:6px 8px;border:none;border-radius:28px;background:transparent;color:var(--daluo-alias-label-tertiary);font-size:var(--daluo-content-font-size-secondary,13px);font-variant-numeric:tabular-nums;line-height:calc(24px + var(--daluo-content-font-delta,0px));white-space:nowrap}
-.actions .pill svg{width:calc(15px + var(--daluo-content-font-delta,0px));height:calc(15px + var(--daluo-content-font-delta,0px));flex:none}
-.actions .pill+.pill{margin-left:-6px}
-.actions .plabel{min-width:0;overflow:hidden;text-overflow:ellipsis}
-/* 只有**最新一回合**的动作行常显；更早的那些悬停/聚焦才现（dsh '[data-actions-reveal=hover]'：
-   长会话里每行都挂一串图标会淹掉正文）。opacity 而不是 display——布局不跳。
-   触屏（无 hover）保底全显，与 dsh 同一条 @media 门。 */
-@media (hover: hover){
-  .actions[data-reveal="hover"]{opacity:0;transition:opacity 80ms ease}
-  .msg:hover .actions[data-reveal="hover"],.msg:focus-within .actions[data-reveal="hover"]{opacity:1}
-  .msg.user:has(~ .msg.user) .actions{opacity:0;transition:opacity 80ms ease}
-  .msg.user:has(~ .msg.user):hover .actions,.msg.user:has(~ .msg.user):focus-within .actions{opacity:1}
-}
+/* 动作行：**已换成 dsh 的 vendored 组件**（`dsh-ui/MessageActions.tsx` + `styles/message-actions.css`，
+   第十三批）。原来手写的 `.actions/.tstart/.tend/.act` 全部删除——时间、复制按钮、行高、间距、悬停底色
+   现在逐条来自 dsh 的声明。 */
+/* 悬停/按下/焦点态在 dsh 的 `message-actions.css` 里（`.dsh-ma-action`），这里不再重复。
+   旧版还有 `.actions[data-reveal="hover"]` 的「只有最新回合常显」——dsh 用 `data-actions-reveal`
+   属性 + 同样的 opacity 手法；本批把行级 reveal 留到后续（当前动作行总是可见，差异记在 spec 边界）。 */
 .ferr{color:var(--danger)}
 /* 路径行：**目录 dimmed + 文件名亮**（dsh TextPreview 的 pathDirectory/pathName 两色），12px、右侧省略 */
 .fview .fpath2{display:flex;font-size:12px;margin:0 12px 8px 0;overflow:hidden;white-space:nowrap;mask-image:linear-gradient(to right, transparent, black 28px)}

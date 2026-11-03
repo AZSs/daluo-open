@@ -1,0 +1,115 @@
+/* 逐字搬运自 dsh @ dsh-v0.2.1-rc.5（MIT）：packages/client/ui-chat/src/client/chat/MessageIconActions.module.css
+   机械替换：类名 actions/timeStart/timeEnd/endInfo/action/visuallyHidden 加 .dsh-ma- 前缀；--dsw-/--dsh- → --daluo-。
+   生成脚本：.scratch/dsh-web-style/vendor-css.mjs（重跑即与上游同步）。 */
+/* Shared message IconActions row (user + assistant). Parent modules own
+   layout offsets via the composed className. Row containers gate visibility
+   by recency through data-actions-reveal. */
+
+.dsh-ma-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: calc(28px + var(--daluo-content-font-delta, 0px));
+}
+
+/* The user clock keeps the secondary tier. */
+.dsh-ma-timeStart {
+  padding-right: 12px;
+  font-size: var(--daluo-content-font-size-secondary, 13px);
+  line-height: calc(24px + var(--daluo-content-font-delta, 0px));
+  color: var(--daluo-alias-label-tertiary);
+  white-space: nowrap;
+}
+
+/* Assistant-tail metadata keeps the smaller information size while sharing
+   the action icons' resting color. */
+.dsh-ma-timeEnd {
+  font-size: calc(var(--daluo-content-font-size-secondary, 13px) - 1px);
+  line-height: calc(24px + var(--daluo-content-font-delta, 0px));
+  color: inherit;
+  white-space: nowrap;
+}
+
+.dsh-ma-endInfo {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-left: 8px;
+  color: var(--daluo-alias-label-tertiary);
+}
+
+/* Earlier user-authored flow rows and opted-in turn tails reveal the complete
+   actions row on hover or focus-within. Opacity keeps layout stable, and
+   devices without hover keep every row visible. */
+@media (hover: hover) {
+  [data-actions-reveal='hover'] .dsh-ma-actions,
+  :is([data-chat-flow-kind='user'], [data-chat-flow-kind='steering']):has(
+    ~ :is([data-chat-flow-kind='user'], [data-chat-flow-kind='steering'])
+  ) .dsh-ma-actions {
+    opacity: 0;
+    transition: opacity 80ms ease;
+  }
+
+  [data-actions-reveal='hover']:hover .dsh-ma-actions,
+  [data-actions-reveal='hover']:focus-within .dsh-ma-actions,
+  :is([data-chat-flow-kind='user'], [data-chat-flow-kind='steering']):has(
+    ~ :is([data-chat-flow-kind='user'], [data-chat-flow-kind='steering'])
+  ):hover .dsh-ma-actions,
+  :is([data-chat-flow-kind='user'], [data-chat-flow-kind='steering']):has(
+    ~ :is([data-chat-flow-kind='user'], [data-chat-flow-kind='steering'])
+  ):focus-within .dsh-ma-actions {
+    opacity: 1;
+  }
+}
+
+.dsh-ma-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(28px + var(--daluo-content-font-delta, 0px));
+  height: calc(28px + var(--daluo-content-font-delta, 0px));
+  padding: 6px;
+  border: none;
+  border-radius: var(--daluo-radius-sm);
+  background: transparent;
+  color: var(--daluo-alias-label-tertiary);
+  cursor: pointer;
+}
+
+/* Action glyphs follow the same px delta as the text they serve; the
+   assistant completion row gives them two extra pixels. */
+.dsh-ma-action svg {
+  width: calc(15px + var(--daluo-content-font-delta, 0px));
+  height: calc(15px + var(--daluo-content-font-delta, 0px));
+}
+
+.dsh-ma-actions[data-clock='end'] .dsh-ma-action svg {
+  width: calc(17px + var(--daluo-content-font-delta, 0px));
+  height: calc(17px + var(--daluo-content-font-delta, 0px));
+}
+
+.dsh-ma-action:hover {
+  background: var(--daluo-alias-interactive-bg-hover);
+  color: var(--daluo-alias-label-secondary);
+}
+
+/* Unavailable stays focusable and hoverable so Tooltip can explain why. */
+.dsh-ma-action[data-unavailable] {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.dsh-ma-action[data-unavailable]:hover {
+  background: transparent;
+  color: var(--daluo-alias-label-tertiary);
+}
+
+.dsh-ma-visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

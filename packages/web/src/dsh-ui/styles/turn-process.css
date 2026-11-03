@@ -1,0 +1,63 @@
+/* 逐字搬运自 dsh @ dsh-v0.2.1-rc.5（MIT）：packages/client/ui-chat/src/client/chat/TurnProcessNodeView.module.css
+   机械替换：类名 root/label/durationNumber/chevron 加 .dsh-tp- 前缀；--dsw-/--dsh- → --daluo-。
+   生成脚本：.scratch/dsh-web-style/vendor-css.mjs（重跑即与上游同步）。 */
+.dsh-tp-root {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  height: calc(33px + var(--daluo-content-font-delta, 0px));
+  padding: 0 0 8px;
+  border: none;
+  border-bottom: 0.5px solid var(--daluo-alias-border-l2);
+  background: none;
+  color: var(--daluo-alias-label-tertiary);
+  font: inherit;
+  font-size: var(--daluo-content-font-size, 14px);
+  cursor: pointer;
+  text-align: left;
+  transition: color 100ms ease;
+}
+
+.dsh-tp-root:disabled {
+  cursor: default;
+}
+
+.dsh-tp-root:hover:not(:disabled) {
+  color: var(--daluo-alias-label-secondary);
+}
+
+.dsh-tp-chevron {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-left: 4px;
+  color: inherit;
+  transition: transform 100ms ease;
+}
+
+.dsh-tp-root[data-open] .dsh-tp-chevron {
+  transform: rotate(180deg);
+}
+
+.dsh-tp-label {
+  min-width: 0;
+  overflow: hidden;
+  font-size: inherit;
+  line-height: calc(24px + var(--daluo-content-font-delta, 0px));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dsh-tp-durationNumber {
+  font-family: var(--ds-font-family-code);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dsh-tp-root,
+  .dsh-tp-chevron {
+    transition: none;
+  }
+}

@@ -55,12 +55,15 @@ function count(haystack: string, needle: string): number {
 }
 
 describe('用户消息 / 系统注入 / 待发气泡 / 空态', () => {
-  it('用户消息：气泡 + 动作行时间戳；流没有额外包裹层（#stream 的直接孩子才是消息）', () => {
+  it('用户消息：气泡 + dsh 动作行（时间 + 复制）；流没有额外包裹层（#stream 的直接孩子才是消息）', () => {
     const html = streamOf([ev('message/user', { content: '你好呀' })])
-    expect(html.startsWith('<div class="msg user" data-seq="1">')).toBe(true)
+    expect(html.startsWith('<div class="msg user" data-seq="1" data-chat-flow-kind="user">')).toBe(true)
     expect(html).toContain('<div class="ububble">你好呀</div>')
-    expect(html).toContain('class="actions"')
-    expect(html).toContain('class="tstart"')
+    // dsh MessageIconActions：行 data-clock=start，时间在前、28px 图标按钮（复制）在后
+    expect(html).toContain('class="dsh-ma-actions" data-clock="start"')
+    expect(html).toContain('class="dsh-ma-timeStart"')
+    expect(html).toContain('class="dsh-ma-action"')
+    expect(html).toContain('aria-label="复制这条消息"')
   })
 
   it('系统注入的用户消息 → 系统行（不用用户气泡装）', () => {
@@ -239,7 +242,7 @@ describe('工具卡', () => {
   })
 })
 
-describe('回合折叠', () => {
+describe('回合折叠 / 回合用时行（dsh turn-process）', () => {
   function twoTurns(): Ev[] {
     return [
       ev('message/user', { content: '第一轮' }),
@@ -251,45 +254,51 @@ describe('回合折叠', () => {
     ]
   }
 
-  it('★ 两个工具、无失败的过去回合 ⇒ 折；摘要报工具数/消息数，卡片/思维链 hidden 但内容还在 DOM', () => {
+  it('★ 过去的回合：dsh 的「已完成，用时 …」行出现，工具卡 hidden 但内容还在 DOM', () => {
     const html = streamOf(twoTurns())
-    expect(html).toContain('class="tgroup"')
-    expect(html).toContain('class="tglabel"')
-    expect(html).toContain('2 个工具调用')
-    expect(html).toContain('1 条消息')
+    expect(html).toContain('class="dsh-tp-root"')
+    expect(html).toContain('class="dsh-tp-label"')
+    expect(html).toContain('已完成，用时 ')
+    // durationNumber：数字走等宽 tabular（dsh `.durationNumber`）
+    expect(html).toContain('class="dsh-tp-durationNumber"')
+    expect(html).toContain('秒')
     expect(count(html, 'class="tool"')).toBe(2)
-    expect(count(html, 'class="tool" data-state="ok"')).toBe(2)
     expect(html).toContain('输出一')
     expect(html).toContain('输出二')
+    // 收起态卡片带 hidden（答复正文不受影响）
+    expect(html).toContain('data-state="ok" hidden=""')
   })
 
   it('★ 展开后与折叠前是同一份内容（节点数一致、每个工具卡都在）', () => {
     const model = buildStreamModel(twoTurns())
     const turn = model.turns[0]
     if (turn === undefined) throw new Error('missing turn')
-    const decision = foldOfTurn(turn, false, { processDisplay: 'fold' })
-    const folded = render(createElement(TurnView, { turn, folded: true, summary: decision.summary }))
-    const opened = render(createElement(TurnView, { turn, folded: true, summary: decision.summary, initialOpen: true }))
+    const folded = render(createElement(TurnView, { turn, folded: true }))
+    const opened = render(createElement(TurnView, { turn, folded: true, initialOpen: true }))
     expect(count(opened, 'data-seq=')).toBe(count(folded, 'data-seq='))
     expect(count(opened, 'class="tool"')).toBe(count(folded, 'class="tool"'))
     expect(opened).toContain('输出一')
     expect(folded).toContain('输出一')
-    // 折叠态卡片带 hidden，展开后不带
+    // 折叠态卡片带 hidden，展开后不带；用时行用 data-open 标记展开态（dsh 同款）
     expect(folded).toContain('data-state="ok" hidden=""')
     expect(opened).not.toContain('data-state="ok" hidden=""')
+    expect(opened).toContain('data-open="true"')
+    expect(folded).not.toContain('data-open="true"')
   })
 
-  it('★ 最后一个回合（正在跑的那条）永不折：两个工具也摊开', () => {
+  it('★ 最后一个回合（还没被下一条 user 封口）：不画用时行，过程摊开', () => {
     const html = streamOf([
       ev('message/user', { content: '问' }),
       assistant([toolCall('a'), toolCall('b')]),
       result('a', '一'),
       result('b', '二'),
     ])
-    expect(html).not.toContain('class="tgroup"')
+    expect(html).not.toContain('class="dsh-tp-root"')
+    expect(count(html, 'class="tool"')).toBe(2)
+    expect(html).not.toContain('data-state="ok" hidden=""')
   })
 
-  it('★ 运行中：只有过去回合折，当前回合摊开', () => {
+  it('★ 运行中：只有过去回合收起（用时行在、卡片 hidden），当前回合过程摊开', () => {
     const events = [
       ...twoTurns(),
       ev('message/user', { content: '第三轮' }),
@@ -298,31 +307,52 @@ describe('回合折叠', () => {
       result('u2', '四'),
     ]
     const html = streamOf(events, { running: true })
-    expect(count(html, 'class="tgroup"')).toBe(1) // 只有第一轮折了
+    // 两个已封口回合各有一行（dsh：closed 回合都有 turn-process 行，含无可折内容的 disabled 行）
+    expect(count(html, 'class="dsh-tp-root"')).toBe(2)
     expect(count(html, 'class="tool"')).toBe(4)
   })
 
-  it('有失败不折（错误不该被摘要吞掉）', () => {
+  it('有失败的回合：行文案是「处理失败」，过程不收起（错误不该被折叠吞掉）', () => {
     const events = [
       ev('message/user', { content: '第一轮' }),
       assistant([toolCall('t1'), toolCall('t2')]),
       result('t1', 'ok'),
       result('t2', { error: '炸' }),
       ev('message/user', { content: '第二轮' }),
+      assistant([{ type: 'text', text: '回答' }]),
     ]
-    expect(streamOf(events)).not.toContain('class="tgroup"')
+    const html = streamOf(events)
+    expect(html).toContain('class="dsh-tp-root"')
+    expect(html).toContain('处理失败')
+    expect(html).not.toContain('已完成，用时 ')
+    expect(html).not.toContain('data-state="ok" hidden=""')
   })
 
-  it('偏好 expand ⇒ 全摊开（连失败都不折）', () => {
-    expect(streamOf(twoTurns(), { processDisplay: 'expand' })).not.toContain('class="tgroup"')
+  it('偏好 expand ⇒ 过程都摊开（行仍在，只是 data-open）', () => {
+    const html = streamOf(twoTurns(), { processDisplay: 'expand' })
+    expect(html).toContain('class="dsh-tp-root"')
+    expect(html).toContain('data-open="true"')
+    expect(html).not.toContain('data-state="ok" hidden=""')
   })
 
-  it('刚跳中的回合不折；跳到别处照折', () => {
+  it('刚跳中的回合展开；跳到别处照旧收起', () => {
     const events = twoTurns()
     const firstTurnSeq = buildStreamModel(events).turns[0]?.user?.event.seq
     if (firstTurnSeq === undefined) throw new Error('missing user seq')
-    expect(streamOf(events, { focusSeq: firstTurnSeq })).not.toContain('class="tgroup"')
-    expect(streamOf(events, { focusSeq: 999_999 })).toContain('class="tgroup"')
+    const jumped = streamOf(events, { focusSeq: firstTurnSeq })
+    expect(jumped).toContain('data-open="true"')
+    expect(jumped).not.toContain('data-state="ok" hidden=""')
+    const elsewhere = streamOf(events, { focusSeq: 999_999 })
+    expect(elsewhere).toContain('data-state="ok" hidden=""')
+  })
+
+  it('回合尾动作行：turn-tail + data-clock=end，只有复制动作与收尾时间', () => {
+    const html = streamOf([ev('message/user', { content: '问' }), assistant([{ type: 'text', text: '答' }])])
+    expect(html).toContain('data-chat-flow-kind="turn-tail"')
+    expect(html).toContain('class="dsh-tt-root" data-actions-reveal="always"')
+    expect(html).toContain('data-clock="end"')
+    expect(html).toContain('class="dsh-ma-timeEnd"')
+    expect(html).toContain('aria-label="复制这条消息"')
   })
 })
 

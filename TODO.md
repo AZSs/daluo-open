@@ -994,9 +994,15 @@
       **①会话体外壳已落地（第十三批）**：`.convbody / .scrollbody[data-conversation-scroll] / .viewArea /
       #stream 845 列 / .composerseat` 三段结构 + sticky 输入区（z7 + 36px 渐隐）；daluo 实测 845 列 @x=514
       与 dsh 真机同值、滚动器 1318 + margin-right 2 + gutter stable 同值；`verify:web` 新增「会话体三段结构」
-      判据并做过违规样本变红（删 `data-conversation-scroll` → exit 1）。*剩余*：②会话流内部（回合尾行/actions/
-      older chip/滚动指示）③markdown 排印 ④工具卡组 ⑤输入区内部（seat 170 vs 现 122：goal-bar 36 + card 98 +
-      dock 26）⑥左栏组 ⑦右栏/设置/菜单余项 + 轨迹页。每批保持 check + verify:web 全绿。
+      判据并做过违规样本变红（删 `data-conversation-scroll` → exit 1）。
+      **②会话流内部已落地（第十四批）**：user 行改成 dsh 的 845 满行 + 气泡动作行（时间 13/24 + 复制 28×28）、
+      回合中用 dsh 的「已完成，用时 19分58秒」可折叠行（845×33、0.5px l2、数字等宽；`core/duration.ts` 逐字复刻
+      `formatRunDuration`）、回合尾改成 turn-tail（845×32、actions x=508、12/24 收尾时间）；旧的大罗摘要行与
+      token/用时 pill 删除。daluo 实测与 dsh 真机同值（user 845×76、气泡 h42/radius20/padding 10 16、用时行
+      845×33、tail 845×32）；`verify:web` 新增「会话流内部」判据并做过违规样本变红（用时文案改「完成了」→ exit 1）。
+      *本批边界*：tail 的 TurnUsagePanel（用量 pill+弹窗）随第五批统计组；「加载更早」chip 不做（大罗一次性装载，
+      不放假控件）；点赞/点踩无后端不做。*剩余*：③markdown 排印 ④工具卡组 ⑤输入区内部（seat 170 vs 现 122：
+      goal-bar 36 + card 98 + dock 26）⑥左栏组 ⑦右栏/设置/菜单余项 + 轨迹页。每批保持 check + verify:web 全绿。
     - [ ] P6 之后的未收账（都带指针，不许当已收）：①图片预览字节端点（`/file` 对二进制 415 + CSP 只有 `img-src data:`）；
       ②轨迹的搜索/导轨四投影/详情面板/行点击跳转未迁；③`/live` 无 `id:` 帧 ⇒ 断线期间增量不可恢复（服务端现状）；
       ④`/watch` 断线 + `Last-Event-ID` 续取的端到端链路只到纯逻辑判据，未见真浏览器；⑤`/file-version` 探针不接会话

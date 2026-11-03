@@ -39,6 +39,24 @@ const FILES = [
     prefix: 'dsh-think',
     classes: ['root', 'row', 'leading', 'title', 'separator', 'summary', 'summaryText', 'thinkBody'],
   },
+  {
+    src: 'ui-chat/src/client/chat/TurnProcessNodeView.module.css',
+    out: 'turn-process.css',
+    prefix: 'dsh-tp',
+    classes: ['root', 'label', 'durationNumber', 'chevron'],
+  },
+  {
+    src: 'ui-chat/src/client/chat/MessageIconActions.module.css',
+    out: 'message-actions.css',
+    prefix: 'dsh-ma',
+    classes: ['actions', 'timeStart', 'timeEnd', 'endInfo', 'action', 'visuallyHidden'],
+  },
+  {
+    src: 'ui-chat/src/client/chat/TurnTailNodeView.module.css',
+    out: 'turn-tail.css',
+    prefix: 'dsh-tt',
+    classes: ['root', 'actions'],
+  },
 ]
 
 function transform(css, { prefix, classes }) {

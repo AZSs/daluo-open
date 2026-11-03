@@ -9,18 +9,17 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 
 import { Markdown } from '../components/Markdown.tsx'
+import { MessageActions } from '../dsh-ui/MessageActions.tsx'
 import { ReasoningRow } from '../dsh-ui/ReasoningRow.tsx'
 import { stampOf } from '../core/copy.ts'
-import { fmtDuration } from '../core/fold.ts'
 import { cardKind, cardTitle } from '../core/present.ts'
 import { short, outputText } from '../core/tool.ts'
 import { termPinned } from '../core/term.ts'
-import { compactTokens } from '../core/usage.ts'
 import { currentLiveSession, useLiveCommands } from '../live/registry.ts'
 import { stopLiveCommand } from '../live/stop.ts'
 import type { Ev } from '../lib/types.ts'
 import { UNKNOWN_EVENT_TEXT } from './event-render.ts'
-import type { AssistantBlock, AssistantData, ToolCallBlock, TurnBadge } from './stream-model.ts'
+import type { AssistantBlock, AssistantData, ToolCallBlock } from './stream-model.ts'
 import { RESULT_TEXT_MAX, outputView, type AnsiSpan, type DiffLine } from './tool-output.ts'
 
 /** 本机时钟（纯函数不读 Date；渲染时只在这里取一次，判据喂固定 ts 也只会读到"今天/往年"两档）。 */
@@ -205,46 +204,19 @@ export function ToolCard({ block, hidden = false }: { block: ToolCallBlock; hidd
   )
 }
 
-// ── 动作行（回合尾的 token / 用时徽章 + 时间戳）──────────────────────────────
-
-/** 用户消息的动作行：只有时间戳（旧页用户行不挂 token 徽章）。 */
-function UserActions({ ts }: { ts: string }): ReactNode {
-  return (
-    <div className="actions">
-      <span className="tstart">{stamp(ts)}</span>
-    </div>
-  )
-}
-
-/** 助手动作行：本轮 token / 用时两枚 pill + 收尾时间（旧页 `actionsRow` 的可见部分）。 */
-function AssistantActions({ event, badge }: { event: Ev; badge: TurnBadge }): ReactNode {
-  const duration = String(fmtDuration(badge.durationMs))
-  return (
-    <div className="actions">
-      {badge.tokens > 0 ? (
-        <span className="pill" title={`本轮用量：${badge.tokens} tokens`}>
-          <span className="plabel">{String(compactTokens(badge.tokens))} tok</span>
-        </span>
-      ) : null}
-      {duration !== '' ? (
-        <span className="pill" title="本轮用时">
-          <span className="plabel">用时 {duration}</span>
-        </span>
-      ) : null}
-      <span className="tend">{stamp(event.ts)}</span>
-    </div>
-  )
-}
-
 // ── 消息 ─────────────────────────────────────────────────────────────────
 
-/** 用户气泡；harness 自己追加的 `[system ` 消息画成系统行（与"人说的话"分开）。 */
+/**
+ * 用户气泡（dsh `MessageItem` 的 `.userRow` / `.userStack` / `.bubble` + `MessageIconActions`）。
+ * dsh 的结构是「行（gap 6）→ 气泡栈（gap 8）→ 气泡」+ 动作行（时间 + 复制）；本仓此前把时间
+ * 直接放在 `.actions` 里、没有复制入口——动作行现在走 dsh 的 vendored 组件。
+ */
 export function UserMessage({ event }: { event: Ev }): ReactNode {
   const content = typeof event.content === 'string' ? event.content : ''
   return (
-    <div className="msg user" data-seq={event.seq}>
+    <div className="msg user" data-seq={event.seq} data-chat-flow-kind="user">
       <div className="ububble">{content}</div>
-      <UserActions ts={event.ts} />
+      <MessageActions clock="start" time={stamp(event.ts)} copyText={content} />
     </div>
   )
 }
@@ -254,7 +226,7 @@ export function SysLine({ event, text }: { event: Ev; text: string }): ReactNode
     <div className="sysline" data-seq={event.seq}>
       <span className="syslabel">系统注入</span>
       <span className="systext">{text}</span>
-      <UserActions ts={event.ts} />
+      <MessageActions clock="start" time={stamp(event.ts)} />
     </div>
   )
 }
@@ -267,18 +239,13 @@ export function SysLine({ event, text }: { event: Ev; text: string }): ReactNode
 export function AssistantMessage({
   data,
   dimProcess,
-  showActions,
-  badge,
 }: {
   data: AssistantData
-  /** 本回合处于折叠态且未展开：过程（思维链/工具卡）收起。 */
+  /** 本回合过程收起：思维链/工具卡 `hidden`（dsh 的 turn-process 收起来时同样只留答复）。 */
   dimProcess: boolean
-  /** 本回合最后一条 assistant 才挂动作行（旧页动作行跟着回合尾走）。 */
-  showActions: boolean
-  badge: TurnBadge
 }): ReactNode {
   const hasVisibleText = data.blocks.some((block) => block.kind === 'text' && block.text.trim() !== '')
-  const shell = dimProcess && !hasVisibleText && !showActions
+  const shell = dimProcess && !hasVisibleText
   return (
     <div className="msg assistant" data-seq={data.event.seq} hidden={shell}>
       {data.blocks
@@ -298,7 +265,6 @@ export function AssistantMessage({
           }
           return null
         })}
-      {showActions ? <AssistantActions event={data.event} badge={badge} /> : null}
     </div>
   )
 }
