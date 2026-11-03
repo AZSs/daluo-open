@@ -841,7 +841,7 @@
       `ui/assets.ts`、`GET /ui.js`、`/app` 外壳、build 的页面资源拷贝、source-budget 的 page.js ceiling。
       证据：`npm run check` 全绿（typecheck + 14 道静态闸 + vitest 600 文件 / 6749 用例）；`packages/web` 94 文件
       672 用例；真浏览器验收（真 server + 假 LLM + 真 Chrome over CDP）**22 条全过**（`/` 出 React 外壳、就绪接缝真派发、
-      轨迹切换/权限档/任务段/dock 四入口、零运行时异常与零 CSP 违规）。
+      轨迹切换/权限档/任务段/dock 四入口、零运行时异常与零 CSP 违规）。2026-11-03 扩到 24 条（加首屏视口判据，见下条）。
     - [x] **旧判据逐条归宿（P6 同笔）**：`ui.test.ts`(65 条)/`ui-{dsh-metrics,markdown,queue-resync,refs,scale,send-order,sidebar}`/
       `event-render-coverage` 退役（等价判据在 `packages/web/test/**` 与 `server/test/web.test.ts`，逐条理由见
       `spec/web-frontend.md`「5. P6 切换」表）；`theme-tokens` 重定向到 `packages/web/src/styles/page.css`（逐值对账不放宽）；
@@ -854,6 +854,11 @@
       P6 收尾时删掉旧页遗留的 `server/src/brand.ts` 副本（只剩测试在引用 ⇒ 死代码）与 `server/test/brand-mark.test.ts`，
       判据迁到 `packages/web/test/brand.test.ts`（几何/取色/导出面/三个消费面）。
       证据：`npm run typecheck` 0 错误；`npx vitest run packages/web/test` 104 文件 / 773 用例全绿；各任务附「违规样本→变红」记录。
+    - [x] **真跑回归：首屏高度链（2026-11-03，用户真跑发现）**：`body > #root > main` 比旧页多一层，`main{flex:1}`
+      失去父级高度链 ⇒ 中列高 = 侧栏内容高（86 条会话时 `#conv` 3141px），空态 hero/composer 被居中到视口外，
+      首屏整片空白。修法：`#root{flex:1;min-height:0;display:flex;flex-direction:column}`（`page.css`）。
+      判据先加后修：`verify:web` 两条「首屏视口」检查，对未修树跑 → 2 条红/exit 1；修后 **24/24 全绿**。
+      复盘：`postmortem/0004-web-first-screen-blank.md`。
     - [ ] P6 之后的未收账（都带指针，不许当已收）：①图片预览字节端点（`/file` 对二进制 415 + CSP 只有 `img-src data:`）；
       ②轨迹的搜索/导轨四投影/详情面板/行点击跳转未迁；③`/live` 无 `id:` 帧 ⇒ 断线期间增量不可恢复（服务端现状）；
       ④`/watch` 断线 + `Last-Event-ID` 续取的端到端链路只到纯逻辑判据，未见真浏览器；⑤`/file-version` 探针不接会话
