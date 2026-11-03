@@ -888,3 +888,23 @@ button.pill.on { background: var(--text); color: var(--panel); border-color: var
 }
 .err-bar .warn { color: var(--red); }
 .err-bar .grow { flex: 1; }
+
+/* 「获取模型」选择面板（模型清单来自提供方接口，勾选后才写配置） */
+.picker { margin-top: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2); padding: 10px; }
+.picker-head { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); }
+.picker-head b { color: var(--text); }
+.picker-search {
+  width: 100%; box-sizing: border-box; margin: 8px 0; padding: 6px 9px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--panel);
+  color: var(--text); font: inherit; font-size: 12.5px; outline: 0;
+}
+.picker-search:focus { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+.picker-list { max-height: 260px; overflow: auto; display: flex; flex-direction: column; gap: 3px; }
+.pick {
+  display: flex; align-items: center; gap: 8px; padding: 4px 7px;
+  border-radius: 7px; font-size: 12.5px; color: var(--text-2); cursor: pointer;
+}
+.pick:hover { background: var(--panel); }
+.pick.on { color: var(--text); }
+.pick .nm { font-family: var(--mono); font-size: 12px; }
+.pick input { accent-color: var(--accent); }
