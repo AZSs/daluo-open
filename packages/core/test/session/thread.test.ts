@@ -73,6 +73,12 @@ describe('buildThread（事件 → 回合视图，模块 5 的呈现投影）', 
     expect(view.asks.pending[1]?.options).toHaveLength(2)
   })
 
+  it('会话内权限档随投影带出（设置页据此显示「当前会话档」）', () => {
+    const view = buildThread([ev(1, 'policy/profile', { profile: 'workspace', by: 'user' })])
+    expect(view.profile).toBe('workspace')
+    expect(buildThread([]).profile).toBeUndefined()
+  })
+
   it('assistant/delta 不进投影（流式由页面侧消费）；空日志 total=0', () => {
     const view = buildThread([
       ev(1, 'assistant/delta', { delta: { kind: 'text', text: '流式中' } }),

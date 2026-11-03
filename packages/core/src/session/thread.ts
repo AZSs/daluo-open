@@ -47,6 +47,8 @@ export interface ThreadView {
   readonly turns: readonly ThreadTurn[]
   readonly goal?: Goal
   readonly planMode: boolean
+  /** 会话内权限档（`policy/profile` 最新值）；undefined = 跟随启动环境的缺省档。 */
+  readonly profile?: 'read-only' | 'workspace' | 'danger-full'
   readonly todos: readonly Todo[]
   readonly inbox: { readonly pending: readonly ThreadInboxItem[] }
   /**
@@ -140,6 +142,7 @@ export function buildThread(events: readonly SessionEvent[]): ThreadView {
     turns,
     ...(folded.goal === undefined ? {} : { goal: folded.goal }),
     planMode: folded.planMode,
+    ...(folded.profile === undefined ? {} : { profile: folded.profile }),
     todos: folded.todos,
     inbox: { pending: folded.inbox.pending.map((item) => ({ id: item.id, content: item.content, placement: item.placement })) },
     asks: { pending: folded.asks.pending },
