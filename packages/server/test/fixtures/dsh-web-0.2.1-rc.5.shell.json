@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "source": "DeepSeek Harness 0.2.1-rc.5（桌面应用 asar 解包；真浏览器 headless Chrome 1600×1000）",
-  "note": "外壳/空态关键元素的**真浏览器计算值**（getBoundingClientRect + getComputedStyle）。verify:web 拿它跟 daluo 真页面对账：宽度/高度/圆角/字号/字重/底色，任一不同即红。只收 daluo 也有的面（dsh 独有的 IA，如「插件/自动化任务」导航行，不在表里）。",
+  "note": "外壳/空态与输入区内胆关键元素的**真浏览器计算值**（getBoundingClientRect + getComputedStyle）。verify:web 拿它跟 daluo 真页面对账：宽度/高度/圆角/字号/字重/底色，任一不同即红。只收 daluo 也有的面（dsh 独有的 IA，如「插件/自动化任务」导航行，不在表里）。",
   "provenance": {
     "method": "headless Chrome over CDP，Emulation.setDeviceMetricsOverride(1600×1000)，页面空态（首启引导框已关）",
     "script": ".scratch/dsh-web-style/probe.mjs（dsh 端）/ .scratch/dsh-web-style/spec.mjs（daluo 端，同口径）",
@@ -55,6 +55,33 @@
     "heroTitle": {
       "fontSize": "26px",
       "fontWeight": "500"
+    },
+    "composerInput": {
+      "height": 52,
+      "padding": "4px 8px 0px 14px"
+    },
+    "composerRow": {
+      "height": 42,
+      "padding": "2px 8px 6px",
+      "gap": "12px"
+    },
+    "attachButton": {
+      "width": 28,
+      "height": 28,
+      "borderRadius": "999px",
+      "backgroundColor": "rgb(245, 246, 247)"
+    },
+    "sendButton": {
+      "width": 34,
+      "height": 34,
+      "borderRadius": "999px",
+      "backgroundColor": "rgb(65, 118, 230)"
+    },
+    "modelSeat": {
+      "height": 28,
+      "borderRadius": "8px",
+      "fontSize": "13px",
+      "fontWeight": "400"
     }
   }
 }

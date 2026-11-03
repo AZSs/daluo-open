@@ -699,9 +699,11 @@ headless Chrome、`Emulation.setDeviceMetricsOverride(1600×1000)`、空态、�
 | 空态标题 | 品牌鱼 34×25 + 26px/500 标题同一行，行高 32 | 同（标题改「大罗」，提示语降为下一行 14px） |
 
 **同批抓到的真缺陷（用户面）**：右栏 dock 的「收起」从来关不掉——`DockView` 用原生 `hidden` 表达关，
-store 缺省也是关，但作者样式 `aside.rightdock{display:flex}` 特异性盖过 UA 的 `[hidden]{display:none}`
-⇒ 关着的右栏照样占 352px、中列只剩 968、输入卡被压成 712。这解释了「daluo 首屏比 dsh 窄一块」里
-最大的一笔。修法与复盘见 `postmortem/0006-right-dock-never-hides.md`。
+store 缺省也是关，可 `[hidden]{display:none!important}` 守卫**在源码里、却不在级联里**（token 移植时
+把生成器 stderr 摘要行拼进了样式表，紧随其后的守卫被解析器整条丢弃）⇒ 关着的右栏照样占 352px、
+中列只剩 968、输入卡被压成 712。这解释了「daluo 首屏比 dsh 窄一块」里最大的一笔。
+修法与复盘见 `postmortem/0006-right-dock-never-hides.md`（第二批先按「特异性」误判修了症状，
+第三批查出真因，见下方 25-quater）。
 
 **IA 差异（不是 CSS，如实登记，不当已收）**：dsh 侧栏顶部是「插件 / 自动化任务 / 更多」三条导航行，
 工作区段头带搜索与两个图标钮，底部是「更多」；daluo 是「项目 / 归档」分段 + 项目区（浏览目录/登记新项目）
@@ -719,6 +721,44 @@ store 缺省也是关，但作者样式 `aside.rightdock{display:flex}` 特异�
 **边界（诚实记，下一批）**：输入区内胆（发送钮的 disabled 态、附件/模型座的位置与皮肤）、
 消息流（气泡/代码块/工具卡）、设置浮层、右栏、菜单/浮层皮、轨迹区，以及上表未覆盖的字体层级
 （排印 token 已 1:1，但逐元素用在哪一档仍需按 dsh 组件表核）。
+
+#### 25-quater. 输入区内胆 + `[hidden]` 守卫真因 + 样式表可解析性闸（2026-11-03 第三批）
+
+**输入区内胆（composer）逐元素对**（dsh 1600×1000 空态实测 → 本仓改后）：
+
+| 元素 | dsh 0.2.1-rc.5 | daluo 改后 |
+|---|---|---|
+| 输入块 | 873×52、`padding:4px 8px 0 14px`、placeholder 14px/`#adb2b8` | 877×52、同 padding（宽度差 4px 是 dsh 内层滚动条预留，未追） |
+| 按钮行 | 877×42、`padding:2px 8px 6px`、`gap:12px` | 同 |
+| ＋（附件） | 28×28、正圆 999、底 `#f5f6f7`（`specific-selector`）、14px 图标 | 同（原就在位） |
+| 工具条顺序 | `[+][模式座位]`（add 在 506、modes 在 546） | 同（原把权限档座位放最前） |
+| 权限档座位 | 28 高、圆角 **8**、13px/**500**、`#61666b`（label-secondary）、**透明底**、`padding:0 4px 0 8px`、`gap:4` | 同（原 14 圆角 + module-platform 底 + 侧内边距 10 ⇒ 像独立按钮） |
+| 模型座位 | 28 高、圆角 **8**、13px/**400**、`#61666b`、透明底、`0 4px 0 8px` | 同（原 14 圆角 / 500 字重） |
+| 发送 | 34×34、正圆 999、`#4176e6`（`button-info-fill`）、白箭头、`translateY(-2px)`；空输入 `opacity:.4` | 同 |
+
+**真因更正（`[hidden]` 守卫为什么死了）**：token 移植（`0df61c38`）时我用
+`dsh-token-port --css > page.css 片段 2>&1` 拼接，把生成器写到 stderr 的两行摘要
+（`生成完成：static 77 / …`）也拼进了样式表。CSS 解析器遇到非 CSS 行会一直找到下一个 `{`、把它们
+当成一条**无效选择器**，连同 `{display:none!important}` 整条丢弃 ⇒ 守卫文本在、级联里无。第二批
+（`cc741cab`）按「作者样式特异性盖过 UA」误判，补了 `aside.rightdock[hidden]` 规则掩盖症状；第三批
+删掉污染行、恢复守卫为唯一权威（撤回那条补丁），并补两道闸：
+
+- **单元闸**：`packages/server/test/theme-tokens.test.ts` 新增「注释外必须全是 ASCII」（CSS 语法本身是
+  ASCII，非 ASCII 只可能来自混入的日志/摘要）+ `[hidden]` 守卫在位 + 变异样本（塞回摘要行 ⇒ 红）。
+- **验收闸**：外壳判据里对 `#rightdock` / `#accessmenu` / `#modelmenu` / `#taskmenu` / `#accesschip`
+  加**最终计算样式**断言——`hidden === true` 时 `display` 必须是 `none`。属性是意图，计算样式才是用户看到的。
+
+**判据**：fixture 由 9 组扩到 14 组（新增 `composerInput`/`composerRow`/`attachButton`/`sendButton`/
+`modelSeat`），仍是 `verify:web` 第 30 条逐项比；验收 **30/30 绿**。红样两条：
+① 塞回摘要行 ⇒ 单测 `1 failed`、验收红 `#rightdock 关着却仍显示; #accesschip 空档却仍显示`（exit 1）；
+② 模型座位圆角 8→14 ⇒ 验收红 `modelSeat.borderRadius dsh=8px daluo=14px`（exit 1）。
+
+**量的教训**：发送钮有 `transition:background-color 100ms`。验收在亮/暗 token 对账后立刻量外壳，会读到
+暗档旧值（`#7aaaff`）与亮档新值之间的中间态——不是配色错，是**量得太早**。判据里补了 250ms 落定等待。
+
+**边界（诚实记，下一批）**：消息流（气泡/代码块/工具卡/思考块）、会话头与会话动作菜单、设置浮层、
+右栏各面板、菜单/浮层材料、轨迹区；输入区内胆的 placeholder 文案与「工作区行」位置（dsh 在卡上方
+909×28 一行，本仓是卡上方一枚 workspace chip）仍属 IA 差异，不算已收。
 
 **这一片的边界（诚实记）**：本决策只做**token 层 + 三件机制**。用户点名的**会话区 / 轨迹区 / 文件预览**
 三个区块的度量对齐（消息行、输入栏、工具行、时间线、文本预览）是**接着的三片**，各自要按 dsh 对应模块的

@@ -770,8 +770,6 @@ body,body *{
 ::-webkit-scrollbar-thumb{border:var(--daluo-scrollbar-thumb-border) solid transparent;border-radius:999px;corner-shape:round;background:var(--daluo-scrollbar-thumb);background-clip:content-box}
 ::-webkit-scrollbar-thumb:hover{background-color:var(--daluo-scrollbar-thumb-hover)}
 ::-webkit-scrollbar-corner{background:transparent}
-生成完成：static 77 / alias 101 / specific 11 / extra 1
-生成完成：static 77 / alias 101 / specific 11 / extra 1
 /* hidden 是页面里**唯一**的显示开关（元素靠 el.hidden 收起/展开，不切样式类）——但浏览器给
    [hidden] 配的那条 display:none 在 **UA 样式**里，而级联中**作者样式永远赢过 UA 样式**
    （与特异性无关）。于是任何一条带 display 的作者规则都会**静默废掉** hidden：实测中招两处——
@@ -1453,7 +1451,10 @@ form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--dalu
 .spbody{margin:6px 0 0;padding:10px 12px;max-height:420px;overflow:auto;white-space:pre-wrap;word-break:break-word;background:var(--daluo-alias-markdown-code-block);border-radius:12px;font:12px/1.6 var(--daluo-font-family-code);color:var(--daluo-alias-label-primary)}
 /* 权限档芯片（dsh 的 Access mode 位，spec/policy.md 决策 9）：**可双向切**的是用户，
    模型自己的升级申请仍只能往高（那条约束在工具侧）。文案只有两个字 + 当前档，点开是三项菜单。 */
-.accesschip{flex:none;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:0;border-radius:14px;background:var(--daluo-alias-bg-module-platform);color:var(--daluo-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;cursor:pointer;white-space:nowrap}
+/* 权限档座位（dsh 的 .modes > trigger，真浏览器实测：28 高、圆角 8、13px/500、#61666b、透明底、
+   '0 4px 0 8px'、gap 4）——**不是**芯片皮。改前是 14 圆角 + module-platform 底 + 10px 侧内边距，
+   在输入卡里像一枚独立按钮，与 dsh 的「轻座位」不一致。 */
+.accesschip{flex:none;display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 4px 0 8px;border:0;border-radius:8px;background:transparent;color:var(--daluo-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;font-weight:500;cursor:pointer;white-space:nowrap}
 .accesschip:hover{background:var(--daluo-alias-interactive-bg-hover);color:var(--daluo-alias-label-primary)}
 .accessmenu{position:fixed;z-index:12;min-width:13rem;padding:4px;background:var(--daluo-specific-menu);border:0;border-radius:20px;--daluo-elevation-stroke-color:var(--daluo-alias-border-l1);box-shadow:var(--daluo-elevation-prominent);--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}
 .accessmenu button{display:block;width:100%;border:0;background:none;border-radius:6px;padding:6px 8px;text-align:left;font:inherit;font-size:13px;color:var(--daluo-alias-label-primary);cursor:pointer}
@@ -1579,9 +1580,9 @@ section[data-hero="1"] textarea{min-height:52px}
 /* 座位皮的度量逐值对 dsh ModelSelect.module.css:15-28 的 '.trigger'（审计 P3#15 + 实施时补核）：
    上限先给一条 legacy 兜底 220px，再给**行相对**的上限 'min(360px, 45cqw)'（长模型名多给点余量、
    又不让它吃掉整个 composer；cqw 靠上面 '.crow' 的尺寸容器）；gap 4px；'0 4px 0 8px' 内边距；
-   圆角 14px（dsh 写 24px，但 28px 高的盒子上相邻圆角不得重叠 ⇒ 被夹到 28/2 = **14px**，
-   与 '.accesschip' 同一个「写实际值」的口径）。改前 260px / gap 2px / '0 6px 0 8px' / 8px 圆角。 */
-.modelseat{display:inline-flex;align-items:center;gap:4px;max-width:220px;max-width:min(360px,45cqw);height:28px;padding:0 4px 0 8px;border:none;border-radius:14px;background-color:transparent;color:var(--daluo-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;font-weight:500;white-space:nowrap;cursor:pointer;overflow:hidden}
+   圆角 **8px**、字重 **400**——这是 0.2.1-rc.5 真浏览器量出来的 trigger 实际值（95×28、r8、13/400），
+   早先注释里「dsh 写 24px、被夹到 14」是从旧源码猜的，已按实测改正。改前 260px / gap 2px。 */
+.modelseat{display:inline-flex;align-items:center;gap:4px;max-width:220px;max-width:min(360px,45cqw);height:28px;padding:0 4px 0 8px;border:none;border-radius:8px;background-color:transparent;color:var(--daluo-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;font-weight:400;white-space:nowrap;cursor:pointer;overflow:hidden}
 .modelseat:hover:not(:disabled){background-color:var(--daluo-alias-interactive-bg-hover)}
 .modelseat:disabled{opacity:.5;cursor:default}
 .modelseat .mslabel{overflow:hidden;text-overflow:ellipsis}
@@ -1648,10 +1649,6 @@ button:disabled{opacity:.5;cursor:default}
 aside.rightdock{--dock-chat-floor:320px;display:flex;flex-direction:column;width:var(--dock-w,22rem);max-width:calc(var(--ui-vw) - var(--rail-w, 280px) - var(--dock-chat-floor));min-width:0;border-right:0;border-left:0.5px solid var(--daluo-alias-border-l4);background:var(--daluo-alias-bg-base);padding:0;overflow:hidden}
 /* 全屏档（dsh 的 push 模式）：对话列被推出去 ⇒ 上限那条要让开（宽度由 --dock-w 自己算） */
 aside.rightdock.full{max-width:none}
-/* `hidden` 属性是 dock 开合的**唯一**开关，但作者样式 `aside.rightdock{display:flex}`
-   会盖掉 UA 的 `[hidden]{display:none}`（特异性 0,1,1 > 0,0,1,0）⇒ 收起后右栏仍占 352px、
-   中列被压窄（与 dsh 的首屏差异最大的一块）。这条把它钉回来。 */
-aside.rightdock[hidden]{display:none}
 .fresize{width:5px;margin-left:-5px;cursor:col-resize;flex:0 0 auto;background:none;border:0;padding:0}
 .fresize:hover,.fresize[data-dragging]{background:var(--accent)}
 .fresize:focus-visible{outline:2px solid var(--accent)}

@@ -264,6 +264,9 @@ if (process.argv.includes('--json')) {
   process.exit(0)
 }
 
+// 只把 CSS 写到 stdout：摘要走 stderr。**别用 `--css > 文件 2>&1`**——把 stderr 混进 CSS 会让
+// 文件末尾多出一行非 CSS 文本，紧跟其后的规则（历史上是 `[hidden]{display:none!important}`）会被
+// CSS 解析器当成无效选择器整条丢掉（2026-11-03 真踩过，见 postmortem/0006）。
 process.stdout.write(cssText)
 console.error(
   `生成完成：static ${tierOf(platLight, 'static').length} / alias ${tierOf(platLight, 'alias').length} / specific ${tierOf(platLight, 'specific').length} / extra ${extraOf(platLight).length}`,

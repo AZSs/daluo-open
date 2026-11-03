@@ -892,6 +892,20 @@
       违规样本（改回 `display:flex`）→ 判据红 `centerCol dsh=1320 daluo=968`、exit 1；修后 **30/30 绿**。
       决策/度量表/IA 差异：`spec/web-ui.md` 决策 25-ter；对照图 `.scratch/dsh-web-style/shots/`。
       **仍未做**：输入区内胆（发送钮 disabled 态/附件座/模型座）、消息流、工具卡、设置浮层、右栏、菜单/浮层皮、轨迹区。
+    - [x] **Web 视觉 1:1：输入区内胆 + `[hidden]` 守卫真因 + 样式表闸（2026-11-03，本笔，第三批）**：
+      按 dsh 真浏览器实测对齐 composer 内胆——输入块 52 高/padding `4px 8px 0 14px`、按钮行 42/`2px 8px 6px`/
+      gap 12、工具条顺序改 `[+][权限档座位]`、权限档座位改 28/r8/13-500/label-secondary/透明底、
+      模型座位改 r8/13-400、发送钮 34-999-`#4176e6`（空输入 `opacity:.4`）。
+      **同批查出第二批归因错误的真因**：token 移植时 `--css > 文件 2>&1` 把生成器 stderr 摘要两行拼进
+      page.css，CSS 解析器把「摘要行 + `[hidden]{display:none!important}`」并成无效规则整条丢弃 ⇒ 守卫
+      在源码里、不在级联里（右栏关不掉、空权限芯片漏出的根因）。修复：删污染行 + 恢复守卫为唯一权威
+      （撤回第二批的 `aside.rightdock[hidden]` 补丁）；生成器加警示注释；`postmortem/0006` 已按真因重写。
+      判据：单元闸「注释外必须全 ASCII」+ `[hidden]` 守卫在位 + 变异样本；验收外壳判据加 hidden 元素的
+      **最终计算样式**断言；fixture 9→14 组（补 composerInput/composerRow/attachButton/sendButton/modelSeat）。
+      红样两条：塞回摘要行 ⇒ 单测 1 failed、验收红 `#rightdock 关着却仍显示; #accesschip 空档却仍显示`
+      （exit 1）；模型座位圆角 8→14 ⇒ 验收红 `modelSeat.borderRadius dsh=8px daluo=14px`（exit 1）。
+      修后 `verify:web` **30/30 绿**；决策与度量表 `spec/web-ui.md` 决策 25-quater。
+      **仍未做**：消息流（气泡/代码块/工具卡/思考块）、会话头与动作菜单、设置浮层、右栏、菜单/浮层材料、轨迹区。
     - [ ] P6 之后的未收账（都带指针，不许当已收）：①图片预览字节端点（`/file` 对二进制 415 + CSP 只有 `img-src data:`）；
       ②轨迹的搜索/导轨四投影/详情面板/行点击跳转未迁；③`/live` 无 `id:` 帧 ⇒ 断线期间增量不可恢复（服务端现状）；
       ④`/watch` 断线 + `Last-Event-ID` 续取的端到端链路只到纯逻辑判据，未见真浏览器；⑤`/file-version` 探针不接会话
