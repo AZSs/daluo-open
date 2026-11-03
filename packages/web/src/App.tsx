@@ -130,7 +130,7 @@ export function App() {
         )}
       </main>
 
-      {dockOpen ? <Dock onCollapse={() => setDockOpen(false)} /> : null}
+      <Dock collapsed={!dockOpen} onToggle={() => setDockOpen((open) => !open)} />
     </div>
   )
 }

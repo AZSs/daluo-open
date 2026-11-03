@@ -613,3 +613,65 @@
   .confirm .a .btn { padding: 3px 9px; font-size: 11.5px; }
   .btn.danger-solid { background: var(--red); color: #fff; border-color: var(--red); }
   .action-error { margin: 0 8px 6px; padding: 6px 8px; border-radius: 8px; font-size: 11.5px; color: var(--red); background: color-mix(in srgb, var(--red) 7%, transparent); }
+
+  /* ── 右栏：筛选 / 改动 / diff / 终端 / rail（模块 4） ── */
+  .dock-search {
+    margin: 0 8px 8px; display: flex; align-items: center; gap: 8px;
+    background: var(--panel-2); border: 1px solid transparent; border-radius: 8px; padding: 5px 8px;
+    color: var(--text-3); font-size: 12px;
+  }
+  .dock-search.searching { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); color: var(--text-2); }
+  .dock-search input {
+    flex: 1; min-width: 0; border: 0; outline: 0; background: transparent;
+    font: inherit; font-size: 12px; color: var(--text);
+  }
+  .dock-search input::placeholder { color: var(--text-3); }
+  .dock-search .clear { color: var(--text-3); }
+  .dock-search .clear:hover { color: var(--text); }
+  .tree-hint { padding: 4px 8px; font-size: 11px; color: var(--text-3); word-break: break-all; }
+  .changes-head { display: flex; align-items: center; gap: 8px; padding: 2px 8px 8px; font-size: 11.5px; color: var(--text-3); }
+  .changes-head .sum { margin-left: auto; }
+  .change {
+    display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 7px;
+    font-size: 12px; font-family: var(--mono); color: var(--text-2); cursor: pointer;
+  }
+  .change:hover { background: var(--panel-2); color: var(--text); }
+  .change.sel { background: var(--accent-soft); color: var(--text); }
+  .change .st { width: 12px; text-align: center; font-weight: 700; font-size: 11px; }
+  .change .st.M { color: var(--amber); }
+  .change .st.A { color: var(--green); }
+  .change .st.D { color: var(--red); }
+  .change .st.R { color: var(--accent); }
+  .diff {
+    border-top: 1px solid var(--border); margin-top: 8px; padding-top: 6px; flex: 0 0 auto;
+    max-height: 46%; overflow: auto; font-family: var(--mono); font-size: 11px;
+  }
+  .diff .hunk { display: block; color: var(--text-3); padding: 2px 10px; }
+  .diff .l { display: block; padding: 1px 10px; white-space: pre; color: var(--text-2); }
+  .diff .l.plus { background: color-mix(in srgb, var(--green) 12%, transparent); }
+  .diff .l.minus { background: color-mix(in srgb, var(--red) 12%, transparent); }
+  .diff .l.ctx { color: var(--text-3); }
+  .term-out {
+    flex: 1 1 0; min-height: 0; overflow: auto; margin: 0 0 0; padding: 8px 10px;
+    font-family: var(--mono); font-size: 11.5px; line-height: 1.6;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+    white-space: pre-wrap; word-break: break-all; color: var(--text-2);
+  }
+  .term-input {
+    display: flex; gap: 6px; align-items: center; margin-top: 8px;
+    border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px;
+    font-family: var(--mono); font-size: 12px; color: var(--text-3);
+  }
+  .term-input input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; color: var(--text); }
+  .term-input input::placeholder { color: var(--text-3); }
+  .dock-body { display: flex; flex-direction: column; }
+  .dock-body:has(.term-out), .dock-body:has(.changes-list) { overflow: hidden; }
+  .changes-list { flex: 1 1 0; min-height: 0; overflow: auto; }
+  .mini-tab.add { margin-left: 2px; }
+  .mini-tab.close { margin-left: auto; }
+  .dock-empty .big { font-size: 20px; color: var(--text-2); display: block; margin-bottom: 6px; }
+  .dock.rail { width: 44px; flex: 0 0 44px; padding: 10px 0; align-items: center; gap: 4px; }
+  .dock.rail .rbtn { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: var(--text-3); }
+  .dock.rail .rbtn:hover { background: var(--panel-2); color: var(--text); }
+  .dock.rail .rbtn.active { background: var(--accent-soft); color: var(--accent); }
+  .dock.rail .spacer { flex: 1; }
