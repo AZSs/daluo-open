@@ -760,6 +760,34 @@ store 缺省也是关，可 `[hidden]{display:none!important}` 守卫**在源码
 右栏各面板、菜单/浮层材料、轨迹区；输入区内胆的 placeholder 文案与「工作区行」位置（dsh 在卡上方
 909×28 一行，本仓是卡上方一枚 workspace chip）仍属 IA 差异，不算已收。
 
+#### 25-decies. 轨迹区（2026-11-03 第九批）
+
+dsh 轨迹三块 CSS 源已逐字抽进 `.scratch/dsh-web-style/stream-css/`：`TrajectoryTable.module.css.mjs`
+（35.9KB）、`TrajectoryToolbar.module.css.mjs`（3.7KB）、`TrajectoryTimeline.module.css.mjs`（5.8KB）。
+**本批证据类型 = dsh 源声明 × daluo 真机计算值**：dsh 真机这份工作区是新的（无消息 ⇒ 轨迹页无数据，
+无法渲染量测），故只能用源声明；daluo 侧 `spec.mjs --traj`（开会话 → 点「轨迹」页签）拿计算值。
+截图：`shots/daluo-{light,dark}-traj.png`（真机 1600×1000）。
+
+| 项 | dsh 源声明 | daluo 真机计算值（本批后） |
+|---|---|---|
+| 工具栏高 | `height: var(--dsh-trajectory-toolbar-height)`，runtime 注入 **32px** | **32** ✓（原 30） |
+| 工具栏底 | `background: bg-layer-1`（亮档 #fff） | rgb(255,255,255) ✓（原 specific-sidebar-fill #f9fafb） |
+| 工具栏内边距/间距 | `.inner{padding:0 6px; gap:8px}` | `0px 6px` / gap 8 ✓（原 0 8） |
+| 工具栏下边 | `border-bottom:.5px solid border-l2` | 同 ✓ |
+| 表 td | `height:30px; padding:0 8px; border-bottom:.5px solid border-l1; ellipsis+nowrap` | 30 / `0 8` / 同 ✓（原已逐条相同） |
+| 表字体 | `font: xxs-12` | 12px/18px ✓ |
+| 行悬停 | `tbody tr:hover{background: interactive-bg-hover}`（选中 = `interactive-bg-active`） | 悬停同 ✓；选中态本仓没有 |
+| 事件列宽 | `width:122px`；**`:lang(zh)` 下 84px**，且 zh 档 kindTag 收成 **19px 图标**、turnLabel 收起 | 122 + **文字徽章**（USER/EVENT/TOOL） |
+
+**边界（不冒充已对齐）**：
+1. 事件列在 dsh 的**中文档**是 84px 图标徽章；本仓是 122px 文字徽章。要对齐得先移植 icon-only 徽章档
+   （`.kindTag/.turnLabelFull/turnLabelCompact` 的 19px 收展与 transition），本批未做。
+2. dsh 轨迹 = 工具栏控件（投影切换/搜索/动作）+ 50px 三泳道时间线 + 虚拟化平表 + 右侧详情面板
+   （`clamp(320px,38%,440px)`、头部 42px、8px 拖拽条、42px 详情头、overview 22px 行）；
+   本仓轨迹视图当前只渲染「统计行 + 平表」——时间线/详情面板的 CSS 仍在 `page.css`（旧页遗留），
+   React 视图**不渲染**它们。本批只对齐了已渲染部分的皮肤；缺的三块是**未完成的呈现层**，明确记在此。
+3. dsh 表有 request-only / history-load / collapsed-summary / selection rail 等行形态，本仓没有对应数据形态。
+
 #### 25-nonies. 菜单/浮层材料（2026-11-03 第八批）
 
 用 `dsh-eval.mjs` 在真机量了两处菜单：账号菜单（底部）与模型菜单（输入区）。

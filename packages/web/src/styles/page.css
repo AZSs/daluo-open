@@ -948,7 +948,7 @@ select.chip:hover{color:var(--daluo-alias-label-primary)}
 .trajpane{flex:1;display:flex;flex-direction:column;min-height:0;background:var(--daluo-alias-bg-layer-1);--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}
 /* 轨迹工具栏：**一行、不折**（用户实测：窄列下四个投影按钮里的字各自换行成两行）。
    两处一起：①所有子元素 nowrap；②搜索框可缩（flex 基准 18rem、下限 6rem），统计文字可省略。 */
-.trajtool{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;box-sizing:border-box;height:30px;padding:0 8px;border-bottom:0.5px solid var(--daluo-alias-border-l2);background:var(--daluo-specific-sidebar-fill);color:var(--daluo-alias-label-tertiary);font:var(--daluo-font-xxs-12);white-space:nowrap}
+.trajtool{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;box-sizing:border-box;height:32px;padding:0 6px;border-bottom:0.5px solid var(--daluo-alias-border-l2);background:var(--daluo-alias-bg-layer-1);color:var(--daluo-alias-label-tertiary);font:var(--daluo-font-xxs-12);white-space:nowrap}
 .trajtool .trajstat{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .trajtool .segbox,.trajtool .seg{flex:none;white-space:nowrap}
 /* 导轨（dsh TrajectoryTimeline.module.css）：**50px 高的三泳道缩略图**——左 44px 标签列

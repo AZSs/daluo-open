@@ -117,6 +117,18 @@ await loaded
 await new Promise((resolve) => setTimeout(resolve, 3500))
 await evaluate(`(() => { document.documentElement.dataset.theme = ${JSON.stringify(THEME)}; return true })()`)
 await new Promise((resolve) => setTimeout(resolve, 500))
+// --traj：打开轨迹页签（会话头 viewTabs 里的「轨迹」）
+if (process.argv.includes('--traj')) {
+  let tab = await evaluate(`(() => { const t = [...document.querySelectorAll('.viewTabs [role=tab], .viewTabs button')].find(x => (x.textContent || '').includes('轨迹')); if (!t) return 'none'; t.click(); return 'clicked' })()`)
+  if (tab === 'none') {
+    await evaluate(`(() => { const b = document.querySelector('aside button.sess'); if (b !== null) b.click(); return true })()`)
+    await new Promise((resolve) => setTimeout(resolve, 3500))
+    tab = await evaluate(`(() => { const t = [...document.querySelectorAll('.viewTabs [role=tab], .viewTabs button')].find(x => (x.textContent || '').includes('轨迹')); if (!t) return 'none'; t.click(); return 'clicked' })()`)
+  }
+  console.log('traj:', tab)
+  await new Promise((resolve) => setTimeout(resolve, 2000))
+}
+
 // --menu：打开会话头的「更多会话操作」菜单（对照 dsh 菜单材料/菜单行）
 if (process.argv.includes('--menu')) {
   let opened = await evaluate(`(() => { const b = document.querySelector('#more'); if (b === null) return 'none'; b.click(); return 'clicked' })()`)

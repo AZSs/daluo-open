@@ -111,6 +111,12 @@ const loaded = once('Page.loadEventFired')
 await send('Page.navigate', { url: `${base}/` }, sessionId)
 await loaded
 await new Promise((resolve) => setTimeout(resolve, 3500))
+if (process.argv.includes('--traj')) {
+  await evaluate(`(() => { const b = document.querySelector('aside button.sess'); if (b !== null) b.click(); return true })()`)
+  await new Promise((resolve) => setTimeout(resolve, 3500))
+  await evaluate(`(() => { const t = [...document.querySelectorAll('.viewTabs [role=tab], .viewTabs button')].find(x => (x.textContent || '').includes('轨迹')); if (t !== null) t.click(); return true })()`)
+  await new Promise((resolve) => setTimeout(resolve, 2000))
+}
 if (process.argv.includes('--menu')) {
   await evaluate(`(() => { const b = document.querySelector('aside button.sess'); if (b !== null) b.click(); return true })()`)
   await new Promise((resolve) => setTimeout(resolve, 3500))
@@ -145,10 +151,10 @@ const shot = async (file) => {
 }
 await evaluate(`(() => { document.documentElement.dataset.theme = 'light'; return true })()`)
 await new Promise((resolve) => setTimeout(resolve, 500))
-await shot(join(OUT, process.argv.includes('--session') ? 'daluo-light-session.png' : process.argv.includes('--settings') ? 'daluo-light-settings.png' : process.argv.includes('--dock') ? 'daluo-light-dock.png' : process.argv.includes('--menu') ? 'daluo-light-menu.png' : 'daluo-light.png'))
+await shot(join(OUT, process.argv.includes('--session') ? 'daluo-light-session.png' : process.argv.includes('--settings') ? 'daluo-light-settings.png' : process.argv.includes('--dock') ? 'daluo-light-dock.png' : process.argv.includes('--menu') ? 'daluo-light-menu.png' : process.argv.includes('--traj') ? 'daluo-light-traj.png' : 'daluo-light.png'))
 await evaluate(`(() => { document.documentElement.dataset.theme = 'dark'; return true })()`)
 await new Promise((resolve) => setTimeout(resolve, 500))
-await shot(join(OUT, process.argv.includes('--session') ? 'daluo-dark-session.png' : process.argv.includes('--settings') ? 'daluo-dark-settings.png' : process.argv.includes('--dock') ? 'daluo-dark-dock.png' : process.argv.includes('--menu') ? 'daluo-dark-menu.png' : 'daluo-dark.png'))
+await shot(join(OUT, process.argv.includes('--session') ? 'daluo-dark-session.png' : process.argv.includes('--settings') ? 'daluo-dark-settings.png' : process.argv.includes('--dock') ? 'daluo-dark-dock.png' : process.argv.includes('--menu') ? 'daluo-dark-menu.png' : process.argv.includes('--traj') ? 'daluo-dark-traj.png' : 'daluo-dark.png'))
 
 try {
   await send('Browser.close')
