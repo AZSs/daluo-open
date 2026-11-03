@@ -871,6 +871,17 @@
       `#ask.on{display:flex}` × 渲染输出必须带 `on`）7 条红；`verify:web` 新增 3 条真浏览器判据
       （`#ask.on` 计算样式 `display:flex`、`data-mode=question` + 两项候选、点候选后收起），未修树 4 条红/exit 1，
       修后 **27/27 全绿**。复盘：`postmortem/0005-ask-bar-invisible.md`。
+    - [x] **Web 视觉 1:1 对齐 dsh Web GUI：token 层（2026-11-03，本笔）**：用户要求「比对 dsh 前端源码、1:1 还原、
+      样式完全一致」，以本机可启动的 dsh web（桌面应用 **0.2.1-rc.5**）为准。第一批：把 token 层从「读 dsh 源码仓」
+      改为「读**应用产物** + 真浏览器计算值对账」——新增无层 `menu-surface-fill` 与 static 77 / alias 101 / specific 11
+      （共 **190 条**，旧版 163）、base 圆角 6 档 + 字体双层链 + `Montserrat` 品牌栈、焦点环、onboarding、渐变/遮罩
+      （`mask-blur:none`、`menu-backdrop-filter`、暗档 `linear-gradient-think`）、排印 184 条（代码字号走 calc+delta）。
+      判据：`theme-tokens.test.ts` 18 条（含 402 条真浏览器计算值名字全覆盖 + 6 条变异）；`verify:web` 新增 2 条
+      「亮/暗各 402 条 `--dsw-*` 与 dsh 真页面计算值逐条同值」，验收 **27 → 29 条全绿**（顺带把 headless 视口固定成
+      1600×1000，消掉首屏判据在 800×600 上的假红）。证据与逐项差异表：`spec/web-ui.md` 决策 25-bis；
+      对照图 `.scratch/dsh-web-style/shots/`（dsh/daluo 各亮暗两张，1600×1000）。**后续批次未做**（不许当已收）：
+      字体/字号、外壳布局度量（侧栏/中列/右栏/输入区/空态）、共享组件皮肤（侧栏行、按钮、会话行、消息流、工具卡、
+      设置浮层、右栏、菜单/浮层）——对 dsh 有而 daluo 没有的面，按「诚实缺口」逐条登记。
     - [ ] P6 之后的未收账（都带指针，不许当已收）：①图片预览字节端点（`/file` 对二进制 415 + CSP 只有 `img-src data:`）；
       ②轨迹的搜索/导轨四投影/详情面板/行点击跳转未迁；③`/live` 无 `id:` 帧 ⇒ 断线期间增量不可恢复（服务端现状）；
       ④`/watch` 断线 + `Last-Event-ID` 续取的端到端链路只到纯逻辑判据，未见真浏览器；⑤`/file-version` 探针不接会话

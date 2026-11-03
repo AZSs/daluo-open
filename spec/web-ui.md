@@ -610,7 +610,7 @@ dsh 自己有一条 spec 专治这个：*a superellipse deforms a circle into a 
 （含它的 `isFullRound` 判定函数），补齐 8 条规则。**对照条实测**：同一尺寸下「不配对」的 6px 点肉眼可见成方块、
 90×24 胶囊两端被削平；配对后是真圆与真胶囊。
 
-判据：`packages/server/test/theme-tokens.test.ts`（14 条）——三层 token **逐条对快照**（亮暗各 163 条）、
+判据（2026-09-17 版）：`packages/server/test/theme-tokens.test.ts`（14 条）——三层 token **逐条对快照**（亮暗各 163 条）、
 反向「不许造 dsh 没有的 token」、字体栈与接线、圆角配对、两处 `@supports` 门、代码调色板、
 过渡层必须是别名；**外部变异 6/6 转红**（改错一条 alias / 去掉滚动条门 / 短名写成字面色 /
 字体栈加回裸 monospace / 一处字体声明退回裸名 / 自己造 token）。
@@ -621,6 +621,61 @@ dsh 自己有一条 spec 专治这个：*a superellipse deforms a circle into a 
 = `rgb(15,17,21)`、`body` 背景 = `alias-bg-base` (#fff)、用户气泡 = `specific-bubble` (deepseek-50)、
 `#ws` 胶囊 `corner-shape: round`（999px）而 `.btn` 8px 圆角保持 `superellipse(1.5)`；
 亮暗两版截图与「配对 vs 未配对」对照条见 `.scratch/dsh-style-port/`。
+
+#### 25-bis. 重移植：以 **0.2.1-rc.5 应用产物 + 真浏览器计算值** 为准（2026-11-03）
+
+起因：用户要求「比对 dsh 前端源码，1:1 还原；样式需要完全一致」，并指出本机可启动的 dsh web 才是准绳。
+上一版移植读的是 dsh **源码仓**（`ui-theme/src/styles/`），而本机 dsh 桌面应用的产物已经领先一版：
+**190 条三层 token**（static 77 / alias 101 / specific 11 + 无层的 `menu-surface-fill` 1），我们只有 163 条。
+差的不只是 27 个名字——是三层之外还有四份表（base 圆角/字体链、焦点环、onboarding、渐变/遮罩）没搬全。
+
+**取源换了，方式没变（仍不是手抄）**：新探针 `.scratch/dsh-web-style/port-tokens-app.mjs` 从**应用产物**
+（asar 解包：`@deepseek-ai/dsh-client-ui-theme/lib/client.js` 里的 8 段内联 CSS）读源生成 token 块与
+`packages/server/tokens.dsh.json`（schema 2：按家族存 static/alias/specific/extra/vars/varsBody/focus/
+onboarding/typography/gradients/elevation/code/scrollbar/cornerShape）。改名规则仍是机械的，新增两条：
+`--dsh-font-family-{text,code}`（**用户偏好运行时变量**）→ `--daluo-user-font-family-*`
+——若不改名，`--dsw-font-family-code`（token）会引用同名的 `--dsh-font-family-code`（运行时变量），
+收成同一前缀后变成**自引用环** ⇒ 计算值变空，紧跟其后的代码字体 token 全被带空（真浏览器验收抓到的）。
+
+**元素层级是承重的**：dsh 把字体链与整张排印表声明在 `body` 上（`:root` 给默认栈、`body` 用运行时变量二次声明）、
+把逐元素派生阴影声明在 `body,body *` 上。照搬到 `:root` 会在 html 上就把 `var()` 解析掉（双层字体栈只剩单层）。
+所以这两档**保留 `body` 选择器**（本页也有 body，同一 DOM 形状）；主题接缝仍换成
+`:root[data-theme="dark"]`（暗档的 body 覆盖写成 `:root[data-theme="dark"] body`）。
+
+**第二重证据：真浏览器计算值快照**。`packages/server/test/fixtures/dsh-web-0.2.1-rc.5.computed.json`
+是在**跑起来的 dsh Web GUI**（headless Chrome over CDP，1600×1000）上对 `body` 读 `getComputedStyle`
+得到的 **402 条 `--dsw-*` 计算值**（亮/暗各一份，附 provenance 与复跑脚本 `.scratch/dsh-web-style/probe.mjs`）。
+它比 CSS 文本强的地方：**级联/继承/自引用环/主题切换**都已经被浏览器解过一遍——源码看着一样、
+级联一变就不一样的那类漂移，只有这层能抓。`verify:web` 现在把它跟 daluo 真页面的计算值**逐条对账**
+（402 条 × 亮暗两档），当前 **402/402 两档全同**。
+
+**这一批的差异账**（`page.css` token 区，机械 diff）：新增 token **51 条**、删除 **0 条**、既有值改动 138 条，
+其中**语义变化**的主要项：
+
+| 语义变化 | 旧 | 新（0.2.1-rc.5） |
+|---|---|---|
+| `alias-brand-primary-new-color…` | 字面 `rgb(65,118,230)` | `var(--daluo-static-deepseek-450)` |
+| `static-deepseek-400` | `rgb(103,158,254)` | `#7aaaff` |
+| `specific-menu` | `var(--daluo-alias-bg-layer-3)`（不透明） | `var(--daluo-menu-surface-fill)`（磨砂面） |
+| `mask-blur` | `blur(2px)` | `none` |
+| `scrollbar-width` | `8px` | `5px` |
+| 字体链 | 单条字体栈 | `var(--daluo-user-font-family-*, 默认栈), 默认栈` 双层链 + 6 档圆角 + `Montserrat` 品牌栈 |
+| 排印 | 代码字号写死 `12px/19px` | `calc(12px + var(--daluo-code-font-delta))`（跟随代码字号偏好） |
+| `content-font-size-secondary` | 写死 `13px` / `0px` | dsh 的 `min(calc(...), max(...))` 公式 |
+| 遮罩/浮层 | 无 `menu-backdrop-filter` | `blur(40px) saturate(150%)` + 暗档 `linear-gradient-think` 覆盖 |
+
+其余 100+ 条是**记法归一**（`rgba()`→hex、`0.5px`→`.5px`、逗号后空格），值等价；判据按**应用产物原文**比对
+（快照存原文，不换成浏览器序列化形式），所以这类差异必须消灭——否则「和 dsh 逐字一致」无从断言。
+
+**判据**：`theme-tokens.test.ts` 扩到 **18 条**——三层 190 条逐条对快照（含无层 `menu-surface-fill`）、
+静态色阶亮暗只差一条、字体链/圆角/动效、排印 184 条、elevation/渐变/遮罩、焦点环 + onboarding + 设置卡、
+402 条浏览器计算值**名字全覆盖**、圆角配对、两处 @supports 门、过渡层、6 条变异对照。
+`verify:web` 新增 2 条真浏览器对账（亮/暗各 402 条同值），验收 **29/29 绿**。
+`App.tsx` 只写 `--daluo-content-font-size`（delta 由 CSS 公式派生），与 dsh presenter 同口径。
+
+**边界（诚实记）**：本批只做 **token 层**。用户点名的字体/外壳度量/共享组件皮肤（侧栏行、按钮、会话行、
+消息流、工具卡、设置浮层、右栏、菜单）是后续批次；亮暗对照图见 `.scratch/dsh-web-style/shots/`
+（dsh 与 daluo 各两张，1600×1000）。
 
 **这一片的边界（诚实记）**：本决策只做**token 层 + 三件机制**。用户点名的**会话区 / 轨迹区 / 文件预览**
 三个区块的度量对齐（消息行、输入栏、工具行、时间线、文本预览）是**接着的三片**，各自要按 dsh 对应模块的

@@ -26,10 +26,9 @@
 /* ─── 会话区度量（逐条取自 dsh，2026-09-17）─────────────────────────────────────
    内容列宽：dsh 是 clamp(680px, 列宽*0.64, 920px)（ConversationRoot.module.css 的 --dsh-chat-content-width，
    用户气泡栈再乘 0.702 且不超 82%）。我们没有它那层「会话列」容器，取流区的 64% 作等价；
-   两档字号来自 MessageItem/ChatView：正文 content-font-size（已有）+ 次要 content-font-size-secondary。 */
+   次要字号（content-font-size-secondary / delta-secondary）**不在这里**——它已由 token 层
+   `--daluo-content-font-*` 的 dsh 公式派生（字号偏好一变就跟着缩放，与 dsh 同口径）。 */
 :root{
-  --daluo-content-font-size-secondary:13px;
-  --daluo-content-font-delta-secondary:0px;
   --daluo-chat-content-width:clamp(680px,64%,920px);
   --daluo-composer-card-max-width:calc(var(--daluo-chat-content-width) + 32px);
 }
@@ -54,99 +53,233 @@
   --ui-vh:calc(100vh / var(--ui-scale));
   zoom:var(--ui-scale);
 }
-/* ─── dsh 设计 token 层（**逐字移植**，2026-09-17）───────────────────────────────
-   来源：dsh 仓 packages/client/ui-theme/src/styles/design-platform.css（亮 4-78 / 暗 80-154 /
-   alias+specific 亮 156-247 / 暗 249-340）、base.css（字体与动效）、corner-shape.css、scrollbar.css。
-   移植方式**不是手抄**：.scratch/dsh-style-port/port-tokens.mjs 读源文件生成，只做两件机械改名——
-   前缀 --dsw- → --daluo-（另含 dsh 自己的 --ds-/--dsh- 两个零散前缀），选择器 body → :root、
-   body[data-ds-dark-theme] → :root[data-theme="dark"]（与 daluo 既有主题接缝同一套选择器）。
-   三层结构照抄 dsh：static（色阶，只是颜色）/ alias（语义位，组件只该用这一层）/ specific（少数专用位）。
-   packages/server/tokens.dsh.json 是同一次生成的快照，ui.test.ts 逐条比对——漂移会被判据抓住。 */
-/* 字体与动效（dsh base.css）。代码字体栈**刻意不带裸 monospace 尾巴**——Windows 中文会掉到 SimSun。 */
-:root{--daluo-font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',  'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif;--daluo-font-family-code:'SF Mono', 'JetBrains Mono', 'Fira Code', Consolas,  'Liberation Mono', Menlo, Courier, 'PingFang SC', 'Microsoft YaHei';--daluo-ease-in-out:cubic-bezier(0.4, 0, 0.2, 1);--daluo-transition-duration:0.2s;--daluo-transition-duration-fast:0.1s;--daluo-transition-duration-slow:0.3s;}
+
+/* ─── dsh 设计 token 层（**逐字移植**，2026-09-17；2026-11-03 按 0.2.1-rc.5 应用产物重移植）──────────
+   上游：DeepSeek Harness 0.2.1-rc.5 桌面应用（asar 解包：@deepseek-ai/dsh-client-ui-theme/lib/client.js，
+        原文件 packages/client/ui-theme/src/styles/{base,corner-shape,design-platform,focus,onboarding,scrollbar,gradient-shadow-text,shiki}.css）。
+   移植方式**不是手抄**：.scratch/dsh-web-style/port-tokens-app.mjs 从应用产物读源生成，只做机械改名——
+   前缀 --dsw-/--dsh-/--ds-/--shiki- → --daluo-*；选择器基本照抄（body 仍是 body），只有「主题接缝」换成
+   daluo 既有的那套：body[data-ds-dark-theme] → :root[data-theme="dark"]（本页主题开关在 html 上）。
+   **元素层级照抄是承重的**：字体链与整张排印表在 dsh 里声明在 body 上（html 档 → body 档二次声明），
+   照搬到 html 上会因同名变量自引用而解析成空/单层（对账见 packages/server/test/theme-tokens.test.ts）。
+   三层结构照抄 dsh：static（色阶，只是颜色）/ alias（语义位，组件只该用这一层）/ specific（少数专用位）；
+   dsh 另有一个**不带层前缀**的 menu-surface-fill（浮层磨砂面），按原样放在 alias 块尾部。
+   packages/server/tokens.dsh.json 是同一次生成的快照，theme-tokens.test.ts 逐条比对——漂移会被判据抓住。 */
+/* 字体与动效（dsh base.css）：字号/字体栈是**变量链**——dsh 的 theme presenter 往 body 写
+   --dsh-font-family-text / --dsh-font-family-code（用户偏好）时整条链跟着换；我们用 :root 承接同一套。 */
+:root{
+  --daluo-font-family-text-default:-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --daluo-font-family:var(--daluo-font-family-text-default);
+  --daluo-font-family-brand:"Montserrat", var(--daluo-font-family-text-default);
+  --daluo-font-family-code-default:"SF Mono", "JetBrains Mono", "Fira Code", Consolas, "Liberation Mono", Menlo, Courier, "PingFang SC", "Microsoft YaHei";
+  --daluo-font-family-code:var(--daluo-font-family-code-default);
+  --daluo-ease-in-out:cubic-bezier(.4, 0, .2, 1);
+  --daluo-transition-duration:.2s;
+  --daluo-transition-duration-fast:.1s;
+  --daluo-transition-duration-slow:.3s;
+  --daluo-radius-xs:4px;
+  --daluo-radius-sm:8px;
+  --daluo-radius-md:12px;
+  --daluo-radius-lg:16px;
+  --daluo-radius-xl:20px;
+  --daluo-radius-panel:28px;
+}
+/* dsh 的 body 档覆盖（同一个 token 在 body 上**二次声明**，用运行时变量兜住偏好）。
+   这一档**必须留在 body 上**：--dsh-font-family-code: var(--dsh-font-family-code, …) 在同元素上
+   就是自引用环（计算值变空，紧跟其后的字体/排印 token 全被带空）。dsh 靠 html→body 的继承把环解开，
+   照抄元素层级即照抄语义。 */
+body{
+  --daluo-font-family:var(--daluo-user-font-family-text,var(--daluo-font-family-text-default)), var(--daluo-font-family-text-default);
+  --daluo-font-family-code:var(--daluo-user-font-family-code,var(--daluo-font-family-code-default)), var(--daluo-font-family-code-default);
+  --daluo-alias-settings-card-fill:var(--daluo-alias-bg-layer-2);
+  --daluo-alias-settings-card-stroke:var(--daluo-alias-border-l4);
+}
 /* 静态色阶 —— 亮暗仅 neutral-bluish-60 一个值不同（dsh 设计如此）。 */
 :root{
-  --daluo-static-amber-100:rgb(254, 245, 231);
-  --daluo-static-amber-400:rgb(247, 173, 49);
-  --daluo-static-amber-500:rgb(245, 158, 11);
-  --daluo-static-amber-600:rgb(221, 134, 41);
-  --daluo-static-amber-900:rgb(39, 36, 31);
-  --daluo-static-blue-100:rgb(219, 234, 254);
-  --daluo-static-blue-300:rgb(147, 197, 253);
-  --daluo-static-blue-400:rgb(96, 165, 250);
-  --daluo-static-blue-450:rgb(77, 147, 248);
-  --daluo-static-blue-500:rgb(59, 130, 246);
-  --daluo-static-blue-50:rgb(239, 246, 255);
-  --daluo-static-blue-50p:rgb(234, 243, 255);
-  --daluo-static-blue-600:rgb(37, 99, 235);
-  --daluo-static-blue-75:rgb(229, 240, 255);
-  --daluo-static-blue-800:rgb(30, 64, 175);
-  --daluo-static-blue-900:rgb(14, 48, 116);
-  --daluo-static-blue-950:rgb(23, 37, 84);
-  --daluo-static-deepseek-100:rgb(228, 237, 253);
-  --daluo-static-deepseek-200:rgb(211, 226, 255);
-  --daluo-static-deepseek-300:rgb(183, 200, 254);
-  --daluo-static-deepseek-400:rgb(103, 158, 254);
-  --daluo-static-deepseek-450:rgb(86, 134, 254);
-  --daluo-static-deepseek-500:rgb(65, 118, 230);
-  --daluo-static-deepseek-50:rgb(237, 243, 254);
-  --daluo-static-deepseek-600:rgb(72, 104, 178);
-  --daluo-static-deepseek-700-delete:rgb(47, 76, 143);
-  --daluo-static-deepseek-800:rgb(52, 65, 91);
-  --daluo-static-deepseek-900:rgb(40, 49, 66);
-  --daluo-static-green-100:rgb(230, 250, 237);
-  --daluo-static-green-400:rgb(78, 209, 126);
-  --daluo-static-green-500:rgb(34, 197, 94);
-  --daluo-static-green-900:rgb(35, 60, 44);
-  --daluo-static-neutral-00:rgb(255, 255, 255);
-  --daluo-static-neutral-1000:rgb(0, 0, 0);
-  --daluo-static-neutral-100:rgb(245, 245, 245);
-  --daluo-static-neutral-150:rgb(237, 237, 237);
-  --daluo-static-neutral-200:rgb(229, 229, 229);
-  --daluo-static-neutral-250:rgb(220, 220, 220);
-  --daluo-static-neutral-300:rgb(212, 212, 212);
-  --daluo-static-neutral-400:rgb(162, 164, 166);
-  --daluo-static-neutral-500:rgb(127, 130, 135);
-  --daluo-static-neutral-50:rgb(250, 250, 250);
-  --daluo-static-neutral-550:rgb(101, 103, 107);
-  --daluo-static-neutral-600:rgb(84, 85, 87);
-  --daluo-static-neutral-700:rgb(60, 60, 61);
-  --daluo-static-neutral-800:rgb(41, 41, 41);
-  --daluo-static-neutral-850:rgb(33, 33, 35);
-  --daluo-static-neutral-900:rgb(15, 15, 15);
-  --daluo-static-neutral-bluish-00:rgb(255, 255, 255);
-  --daluo-static-neutral-bluish-1000:rgb(15, 17, 21);
-  --daluo-static-neutral-bluish-100:rgb(235, 238, 242);
-  --daluo-static-neutral-bluish-150:rgb(233, 236, 242);
-  --daluo-static-neutral-bluish-200:rgb(225, 229, 238);
-  --daluo-static-neutral-bluish-300:rgb(207, 211, 214);
-  --daluo-static-neutral-bluish-400:rgb(173, 178, 184);
-  --daluo-static-neutral-bluish-500:rgb(151, 157, 166);
-  --daluo-static-neutral-bluish-50:rgb(249, 250, 251);
-  --daluo-static-neutral-bluish-600:rgb(129, 133, 140);
-  --daluo-static-neutral-bluish-60:rgb(245, 246, 247);
-  --daluo-static-neutral-bluish-700:rgb(97, 102, 107);
-  --daluo-static-neutral-bluish-750:rgb(67, 69, 74);
-  --daluo-static-neutral-bluish-75:rgb(241, 243, 245);
-  --daluo-static-neutral-bluish-800:rgb(53, 54, 56);
-  --daluo-static-neutral-bluish-850:rgb(44, 44, 46);
-  --daluo-static-neutral-bluish-875:rgb(35, 35, 36);
-  --daluo-static-neutral-bluish-900:rgb(27, 27, 28);
-  --daluo-static-neutral-bluish-950:rgb(21, 21, 23);
-  --daluo-static-red-100:rgb(254, 226, 226);
-  --daluo-static-red-400:rgb(242, 90, 90);
-  --daluo-static-red-500:rgb(239, 68, 68);
-  --daluo-static-red-50:rgb(254, 242, 242);
-  --daluo-static-red-600:rgb(236, 19, 19);
-  --daluo-static-red-900:rgb(87, 12, 12);
+  --daluo-static-amber-100:#fef5e7;
+  --daluo-static-amber-400:#f7ad31;
+  --daluo-static-amber-500:#f59e0b;
+  --daluo-static-amber-600:#dd8629;
+  --daluo-static-amber-900:#27241f;
+  --daluo-static-blue-100:#dbeafe;
+  --daluo-static-blue-300:#93c5fd;
+  --daluo-static-blue-400:#60a5fa;
+  --daluo-static-blue-450:#4d93f8;
+  --daluo-static-blue-500:#3b82f6;
+  --daluo-static-blue-50:#eff6ff;
+  --daluo-static-blue-50p:#eaf3ff;
+  --daluo-static-blue-600:#2563eb;
+  --daluo-static-blue-75:#e5f0ff;
+  --daluo-static-blue-800:#1e40af;
+  --daluo-static-blue-900:#0e3074;
+  --daluo-static-blue-950:#172554;
+  --daluo-static-deepseek-100:#e4edfd;
+  --daluo-static-deepseek-200:#d3e2ff;
+  --daluo-static-deepseek-300:#b7c8fe;
+  --daluo-static-deepseek-400:#7aaaff;
+  --daluo-static-deepseek-450:#5686fe;
+  --daluo-static-deepseek-500:#4176e6;
+  --daluo-static-deepseek-50:#edf3fe;
+  --daluo-static-deepseek-600:#4868b2;
+  --daluo-static-deepseek-700-delete:#2f4c8f;
+  --daluo-static-deepseek-800:#34415b;
+  --daluo-static-deepseek-900:#283142;
+  --daluo-static-green-100:#e6faed;
+  --daluo-static-green-400:#4ed17e;
+  --daluo-static-green-500:#22c55e;
+  --daluo-static-green-500-a08:#22c55e14;
+  --daluo-static-green-500-a12:#22c55e1f;
+  --daluo-static-green-900:#233c2c;
+  --daluo-static-neutral-00:#fff;
+  --daluo-static-neutral-1000:#000;
+  --daluo-static-neutral-100:#f5f5f5;
+  --daluo-static-neutral-150:#ededed;
+  --daluo-static-neutral-200:#e5e5e5;
+  --daluo-static-neutral-250:#dcdcdc;
+  --daluo-static-neutral-300:#d4d4d4;
+  --daluo-static-neutral-400:#a2a4a6;
+  --daluo-static-neutral-500:#7f8287;
+  --daluo-static-neutral-50:#fafafa;
+  --daluo-static-neutral-550:#65676b;
+  --daluo-static-neutral-600:#545557;
+  --daluo-static-neutral-700:#3c3c3d;
+  --daluo-static-neutral-800:#292929;
+  --daluo-static-neutral-850:#212123;
+  --daluo-static-neutral-900:#0f0f0f;
+  --daluo-static-neutral-bluish-00:#fff;
+  --daluo-static-neutral-bluish-1000:#0f1115;
+  --daluo-static-neutral-bluish-100:#ebeef2;
+  --daluo-static-neutral-bluish-150:#e9ecf2;
+  --daluo-static-neutral-bluish-200:#e1e5ee;
+  --daluo-static-neutral-bluish-300:#cfd3d6;
+  --daluo-static-neutral-bluish-400:#adb2b8;
+  --daluo-static-neutral-bluish-500:#979da6;
+  --daluo-static-neutral-bluish-50:#f9fafb;
+  --daluo-static-neutral-bluish-600:#81858c;
+  --daluo-static-neutral-bluish-60:#f5f6f7;
+  --daluo-static-neutral-bluish-700:#61666b;
+  --daluo-static-neutral-bluish-750:#43454a;
+  --daluo-static-neutral-bluish-75:#f1f3f5;
+  --daluo-static-neutral-bluish-800:#353638;
+  --daluo-static-neutral-bluish-850:#2c2c2e;
+  --daluo-static-neutral-bluish-875:#232324;
+  --daluo-static-neutral-bluish-900:#1b1b1c;
+  --daluo-static-neutral-bluish-950:#151517;
+  --daluo-static-red-100:#fee2e2;
+  --daluo-static-red-400:#f25a5a;
+  --daluo-static-red-400-a12:#f25a5a1f;
+  --daluo-static-red-500:#ef4444;
+  --daluo-static-red-50:#fef2f2;
+  --daluo-static-red-600:#ec1313;
+  --daluo-static-red-600-a08:#ec131314;
+  --daluo-static-red-900:#570c0c;
+}
+:root[data-theme="dark"]{
+  --daluo-static-amber-100:#fef5e7;
+  --daluo-static-amber-400:#f7ad31;
+  --daluo-static-amber-500:#f59e0b;
+  --daluo-static-amber-600:#dd8629;
+  --daluo-static-amber-900:#27241f;
+  --daluo-static-blue-100:#dbeafe;
+  --daluo-static-blue-300:#93c5fd;
+  --daluo-static-blue-400:#60a5fa;
+  --daluo-static-blue-450:#4d93f8;
+  --daluo-static-blue-500:#3b82f6;
+  --daluo-static-blue-50:#eff6ff;
+  --daluo-static-blue-50p:#eaf3ff;
+  --daluo-static-blue-600:#2563eb;
+  --daluo-static-blue-75:#e5f0ff;
+  --daluo-static-blue-800:#1e40af;
+  --daluo-static-blue-900:#0e3074;
+  --daluo-static-blue-950:#172554;
+  --daluo-static-deepseek-100:#e4edfd;
+  --daluo-static-deepseek-200:#d3e2ff;
+  --daluo-static-deepseek-300:#b7c8fe;
+  --daluo-static-deepseek-400:#7aaaff;
+  --daluo-static-deepseek-450:#5686fe;
+  --daluo-static-deepseek-500:#4176e6;
+  --daluo-static-deepseek-50:#edf3fe;
+  --daluo-static-deepseek-600:#4868b2;
+  --daluo-static-deepseek-700-delete:#2f4c8f;
+  --daluo-static-deepseek-800:#34415b;
+  --daluo-static-deepseek-900:#283142;
+  --daluo-static-green-100:#e6faed;
+  --daluo-static-green-400:#4ed17e;
+  --daluo-static-green-500:#22c55e;
+  --daluo-static-green-500-a08:#22c55e14;
+  --daluo-static-green-500-a12:#22c55e1f;
+  --daluo-static-green-900:#233c2c;
+  --daluo-static-neutral-00:#fff;
+  --daluo-static-neutral-1000:#000;
+  --daluo-static-neutral-100:#f5f5f5;
+  --daluo-static-neutral-150:#ededed;
+  --daluo-static-neutral-200:#e5e5e5;
+  --daluo-static-neutral-250:#dcdcdc;
+  --daluo-static-neutral-300:#d4d4d4;
+  --daluo-static-neutral-400:#a2a4a6;
+  --daluo-static-neutral-500:#7f8287;
+  --daluo-static-neutral-50:#fafafa;
+  --daluo-static-neutral-550:#65676b;
+  --daluo-static-neutral-600:#545557;
+  --daluo-static-neutral-700:#3c3c3d;
+  --daluo-static-neutral-800:#292929;
+  --daluo-static-neutral-850:#212123;
+  --daluo-static-neutral-900:#0f0f0f;
+  --daluo-static-neutral-bluish-00:#fff;
+  --daluo-static-neutral-bluish-1000:#0f1115;
+  --daluo-static-neutral-bluish-100:#ebeef2;
+  --daluo-static-neutral-bluish-150:#e9ecf2;
+  --daluo-static-neutral-bluish-200:#e1e5ee;
+  --daluo-static-neutral-bluish-300:#cfd3d6;
+  --daluo-static-neutral-bluish-400:#adb2b8;
+  --daluo-static-neutral-bluish-500:#979da6;
+  --daluo-static-neutral-bluish-50:#f9fafb;
+  --daluo-static-neutral-bluish-600:#81858c;
+  --daluo-static-neutral-bluish-60:#f9fafb;
+  --daluo-static-neutral-bluish-700:#61666b;
+  --daluo-static-neutral-bluish-750:#43454a;
+  --daluo-static-neutral-bluish-75:#f1f3f5;
+  --daluo-static-neutral-bluish-800:#353638;
+  --daluo-static-neutral-bluish-850:#2c2c2e;
+  --daluo-static-neutral-bluish-875:#232324;
+  --daluo-static-neutral-bluish-900:#1b1b1c;
+  --daluo-static-neutral-bluish-950:#151517;
+  --daluo-static-red-100:#fee2e2;
+  --daluo-static-red-400:#f25a5a;
+  --daluo-static-red-400-a12:#f25a5a1f;
+  --daluo-static-red-500:#ef4444;
+  --daluo-static-red-50:#fef2f2;
+  --daluo-static-red-600:#ec1313;
+  --daluo-static-red-600-a08:#ec131314;
+  --daluo-static-red-900:#570c0c;
+}
+/* 语义别名 + 专用位（组件只消费这一层；值可以是 var()，也可以是字面 rgba/hex/color-mix）。 */
+:root{
   --daluo-alias-bg-base:var(--daluo-static-neutral-bluish-00);
+  --daluo-alias-bg-document-preview:var(--daluo-static-neutral-bluish-100);
+  --daluo-alias-bg-document-selection:color-mix(in srgb, var(--daluo-static-blue-500) 40%, transparent);
+  --daluo-alias-label-document-preview:var(--daluo-static-neutral-bluish-700);
   --daluo-alias-bg-layer-1:var(--daluo-static-neutral-bluish-00);
   --daluo-alias-bg-layer-2:var(--daluo-static-neutral-bluish-00);
   --daluo-alias-bg-layer-3:var(--daluo-static-neutral-bluish-00);
+  --daluo-alias-bg-mask-1:#0000003d;
+  --daluo-alias-bg-mask-2:#0000001f;
+  --daluo-alias-bg-mask-3:#0000007a;
+  --daluo-alias-bg-mask-photo:#000000e0;
+  --daluo-alias-bg-mask-drop:#ffffffb3;
   --daluo-alias-bg-module-platform:var(--daluo-static-neutral-bluish-60);
   --daluo-alias-bg-multi-select:var(--daluo-static-neutral-bluish-60);
   --daluo-alias-bg-overlay:var(--daluo-static-neutral-bluish-150);
+  --daluo-alias-bg-skeleton:#0000000a;
+  --daluo-alias-border-inverted2:#0000;
+  --daluo-alias-border-inverted:#0000;
+  --daluo-alias-border-l1:#0000000a;
+  --daluo-alias-border-l2-darkmode-thin:#0000001a;
+  --daluo-alias-border-l2:#0000001a;
+  --daluo-alias-border-l3:#0000001f;
+  --daluo-alias-border-l4:#00000029;
   --daluo-alias-brand-primary-invert:var(--daluo-static-neutral-bluish-1000);
+  --daluo-alias-brand-primary-new-colorprimary-new-color:#4176e6;
   --daluo-alias-brand-primary:var(--daluo-static-neutral-bluish-1000);
   --daluo-alias-brand-text:var(--daluo-static-neutral-bluish-1000);
   --daluo-alias-button-contrast-fill:var(--daluo-static-neutral-bluish-700);
@@ -159,9 +292,19 @@
   --daluo-alias-button-info-fill:var(--daluo-static-deepseek-500);
   --daluo-alias-button-info-hover:var(--daluo-static-deepseek-400);
   --daluo-alias-button-primary-dimmed:var(--daluo-static-neutral-bluish-100);
+  --daluo-alias-button-primary-fill:var(--daluo-alias-brand-primary);
   --daluo-alias-button-primary-hover:var(--daluo-static-neutral-bluish-750);
+  --daluo-alias-button-tool-bar-fill-invisible:#1f1f1f5c;
+  --daluo-alias-button-tool-bar-fill:#54555780;
+  --daluo-alias-button-tool-bar-hover:#54555799;
+  --daluo-alias-interactive-bg-active:#2631481a;
+  --daluo-alias-interactive-bg-hover-accent:#26314824;
+  --daluo-alias-interactive-bg-hover-danger:#ec13130d;
   --daluo-alias-interactive-bg-hover-solid:var(--daluo-static-neutral-bluish-75);
+  --daluo-alias-interactive-bg-hover:#2631480f;
   --daluo-alias-label-caption:var(--daluo-static-neutral-bluish-400);
+  --daluo-alias-label-deep-diving:color-mix(in srgb, var(--daluo-static-deepseek-500) 70%, var(--daluo-static-blue-950));
+  --daluo-alias-label-deep-diving-shimmer:color-mix(in srgb, var(--daluo-static-deepseek-500) 30%, var(--daluo-static-blue-950));
   --daluo-alias-label-dimmed:var(--daluo-static-neutral-bluish-200);
   --daluo-alias-label-primary-bluish:var(--daluo-static-blue-900);
   --daluo-alias-label-primary-dimmed:var(--daluo-static-neutral-bluish-950);
@@ -169,7 +312,9 @@
   --daluo-alias-label-primary-inverted:var(--daluo-static-neutral-bluish-00);
   --daluo-alias-label-primary:var(--daluo-static-neutral-bluish-1000);
   --daluo-alias-label-secondary:var(--daluo-static-neutral-bluish-700);
+  --daluo-alias-label-shimmer:color-mix(in srgb, var(--daluo-static-neutral-1000) 30%, transparent);
   --daluo-alias-label-tertiary:var(--daluo-static-neutral-bluish-600);
+  --daluo-alias-menu-icon:var(--daluo-static-neutral-bluish-800);
   --daluo-alias-link:var(--daluo-static-deepseek-500);
   --daluo-alias-markdown-citation:var(--daluo-static-neutral-bluish-100);
   --daluo-alias-markdown-code-block-banner:var(--daluo-static-neutral-bluish-50);
@@ -185,8 +330,17 @@
   --daluo-alias-scrollbar-hover-l2:var(--daluo-static-neutral-300);
   --daluo-alias-state-business-primary:var(--daluo-static-deepseek-500);
   --daluo-alias-state-business-tertiary:var(--daluo-static-deepseek-100);
+  --daluo-alias-code-diff-added:var(--daluo-static-green-500-a08);
+  --daluo-alias-code-diff-deleted:var(--daluo-static-red-600-a08);
+  --daluo-alias-file-diff-added-bg:#e6f4e7;
+  --daluo-alias-file-diff-added-gutter:#edf7ed;
+  --daluo-alias-file-diff-added-marker:#01a241;
+  --daluo-alias-file-diff-deleted-bg:#fce6e2;
+  --daluo-alias-file-diff-deleted-gutter:#fdece9;
+  --daluo-alias-file-diff-deleted-marker:#ba2723;
   --daluo-alias-state-error-primary:var(--daluo-static-red-600);
   --daluo-alias-state-error-secondary:var(--daluo-static-red-400);
+  --daluo-alias-state-idle-primary:var(--daluo-static-neutral-300);
   --daluo-alias-state-success-primary:var(--daluo-static-green-500);
   --daluo-alias-state-success-secondary:var(--daluo-static-green-400);
   --daluo-alias-state-success-tertiary:var(--daluo-static-green-100);
@@ -194,100 +348,51 @@
   --daluo-alias-state-warn-primary:var(--daluo-static-amber-500);
   --daluo-alias-state-warn-secondary:var(--daluo-static-amber-400);
   --daluo-alias-state-warn-tertiary:var(--daluo-static-amber-100);
+  --daluo-alias-switch-thumb:var(--daluo-static-neutral-bluish-00);
   --daluo-alias-toast-bg:var(--daluo-static-neutral-bluish-800);
+  --daluo-alias-toast-label:var(--daluo-static-neutral-bluish-00);
   --daluo-alias-tooltip-bg:var(--daluo-static-neutral-bluish-850);
+  --daluo-alias-tooltip-key-bg:color-mix(in srgb, var(--daluo-alias-tooltip-bg), white 18%);
+  --daluo-alias-turn-trigger-bg:var(--daluo-alias-markdown-code-block);
+  --daluo-alias-turn-trigger-bg-hover:var(--daluo-alias-interactive-bg-hover);
+  --daluo-alias-menu-group-header-fill:#f8f9faf0;
   --daluo-specific-bubble-highlight:var(--daluo-static-deepseek-200);
   --daluo-specific-bubble:var(--daluo-static-deepseek-50);
   --daluo-specific-input-major:var(--daluo-static-neutral-bluish-00);
   --daluo-specific-login-input:var(--daluo-static-neutral-bluish-50);
+  --daluo-specific-menu:var(--daluo-menu-surface-fill);
   --daluo-specific-selector:var(--daluo-static-neutral-bluish-60);
   --daluo-specific-sidebar-fill:var(--daluo-static-neutral-bluish-50);
   --daluo-specific-sidebar-nav-item-active-accent:var(--daluo-static-deepseek-100);
   --daluo-specific-sidebar-nav-item-active:var(--daluo-static-neutral-bluish-100);
   --daluo-specific-sidebar-nav-item-hover:var(--daluo-static-neutral-bluish-75);
   --daluo-specific-tip:var(--daluo-static-neutral-bluish-60);
+  --daluo-menu-surface-fill:#f8f9fa94;
 }
 :root[data-theme="dark"]{
-  --daluo-static-amber-100:rgb(254, 245, 231);
-  --daluo-static-amber-400:rgb(247, 173, 49);
-  --daluo-static-amber-500:rgb(245, 158, 11);
-  --daluo-static-amber-600:rgb(221, 134, 41);
-  --daluo-static-amber-900:rgb(39, 36, 31);
-  --daluo-static-blue-100:rgb(219, 234, 254);
-  --daluo-static-blue-300:rgb(147, 197, 253);
-  --daluo-static-blue-400:rgb(96, 165, 250);
-  --daluo-static-blue-450:rgb(77, 147, 248);
-  --daluo-static-blue-500:rgb(59, 130, 246);
-  --daluo-static-blue-50:rgb(239, 246, 255);
-  --daluo-static-blue-50p:rgb(234, 243, 255);
-  --daluo-static-blue-600:rgb(37, 99, 235);
-  --daluo-static-blue-75:rgb(229, 240, 255);
-  --daluo-static-blue-800:rgb(30, 64, 175);
-  --daluo-static-blue-900:rgb(14, 48, 116);
-  --daluo-static-blue-950:rgb(23, 37, 84);
-  --daluo-static-deepseek-100:rgb(228, 237, 253);
-  --daluo-static-deepseek-200:rgb(211, 226, 255);
-  --daluo-static-deepseek-300:rgb(183, 200, 254);
-  --daluo-static-deepseek-400:rgb(103, 158, 254);
-  --daluo-static-deepseek-450:rgb(86, 134, 254);
-  --daluo-static-deepseek-500:rgb(65, 118, 230);
-  --daluo-static-deepseek-50:rgb(237, 243, 254);
-  --daluo-static-deepseek-600:rgb(72, 104, 178);
-  --daluo-static-deepseek-700-delete:rgb(47, 76, 143);
-  --daluo-static-deepseek-800:rgb(52, 65, 91);
-  --daluo-static-deepseek-900:rgb(40, 49, 66);
-  --daluo-static-green-100:rgb(230, 250, 237);
-  --daluo-static-green-400:rgb(78, 209, 126);
-  --daluo-static-green-500:rgb(34, 197, 94);
-  --daluo-static-green-900:rgb(35, 60, 44);
-  --daluo-static-neutral-00:rgb(255, 255, 255);
-  --daluo-static-neutral-1000:rgb(0, 0, 0);
-  --daluo-static-neutral-100:rgb(245, 245, 245);
-  --daluo-static-neutral-150:rgb(237, 237, 237);
-  --daluo-static-neutral-200:rgb(229, 229, 229);
-  --daluo-static-neutral-250:rgb(220, 220, 220);
-  --daluo-static-neutral-300:rgb(212, 212, 212);
-  --daluo-static-neutral-400:rgb(162, 164, 166);
-  --daluo-static-neutral-500:rgb(127, 130, 135);
-  --daluo-static-neutral-50:rgb(250, 250, 250);
-  --daluo-static-neutral-550:rgb(101, 103, 107);
-  --daluo-static-neutral-600:rgb(84, 85, 87);
-  --daluo-static-neutral-700:rgb(60, 60, 61);
-  --daluo-static-neutral-800:rgb(41, 41, 41);
-  --daluo-static-neutral-850:rgb(33, 33, 35);
-  --daluo-static-neutral-900:rgb(15, 15, 15);
-  --daluo-static-neutral-bluish-00:rgb(255, 255, 255);
-  --daluo-static-neutral-bluish-1000:rgb(15, 17, 21);
-  --daluo-static-neutral-bluish-100:rgb(235, 238, 242);
-  --daluo-static-neutral-bluish-150:rgb(233, 236, 242);
-  --daluo-static-neutral-bluish-200:rgb(225, 229, 238);
-  --daluo-static-neutral-bluish-300:rgb(207, 211, 214);
-  --daluo-static-neutral-bluish-400:rgb(173, 178, 184);
-  --daluo-static-neutral-bluish-500:rgb(151, 157, 166);
-  --daluo-static-neutral-bluish-50:rgb(249, 250, 251);
-  --daluo-static-neutral-bluish-600:rgb(129, 133, 140);
-  --daluo-static-neutral-bluish-60:rgb(249, 250, 251);
-  --daluo-static-neutral-bluish-700:rgb(97, 102, 107);
-  --daluo-static-neutral-bluish-750:rgb(67, 69, 74);
-  --daluo-static-neutral-bluish-75:rgb(241, 243, 245);
-  --daluo-static-neutral-bluish-800:rgb(53, 54, 56);
-  --daluo-static-neutral-bluish-850:rgb(44, 44, 46);
-  --daluo-static-neutral-bluish-875:rgb(35, 35, 36);
-  --daluo-static-neutral-bluish-900:rgb(27, 27, 28);
-  --daluo-static-neutral-bluish-950:rgb(21, 21, 23);
-  --daluo-static-red-100:rgb(254, 226, 226);
-  --daluo-static-red-400:rgb(242, 90, 90);
-  --daluo-static-red-500:rgb(239, 68, 68);
-  --daluo-static-red-50:rgb(254, 242, 242);
-  --daluo-static-red-600:rgb(236, 19, 19);
-  --daluo-static-red-900:rgb(87, 12, 12);
   --daluo-alias-bg-base:var(--daluo-static-neutral-bluish-950);
+  --daluo-alias-bg-document-preview:var(--daluo-static-neutral-bluish-950);
+  --daluo-alias-bg-document-selection:color-mix(in srgb, var(--daluo-static-blue-500) 40%, transparent);
+  --daluo-alias-label-document-preview:var(--daluo-static-neutral-bluish-300);
   --daluo-alias-bg-layer-1:var(--daluo-static-neutral-bluish-875);
   --daluo-alias-bg-layer-2:var(--daluo-static-neutral-bluish-850);
   --daluo-alias-bg-layer-3:var(--daluo-static-neutral-bluish-800);
+  --daluo-alias-bg-mask-1:#00000080;
+  --daluo-alias-bg-mask-2:#0003;
+  --daluo-alias-bg-mask-3:#0000007a;
+  --daluo-alias-bg-mask-photo:#000000e0;
+  --daluo-alias-bg-mask-drop:#272730b3;
   --daluo-alias-bg-module-platform:var(--daluo-static-neutral-bluish-800);
   --daluo-alias-bg-multi-select:var(--daluo-static-neutral-850);
   --daluo-alias-bg-overlay:var(--daluo-static-neutral-bluish-700);
+  --daluo-alias-bg-skeleton:#ffffff14;
+  --daluo-alias-border-inverted2:#ffffff14;
+  --daluo-alias-border-inverted:#ffffff0f;
+  --daluo-alias-border-l1:#ffffff0f;
+  --daluo-alias-border-l2-darkmode-thin:#ffffff0f;
+  --daluo-alias-border-l2:#ffffff1f;
+  --daluo-alias-border-l3:#ffffff29;
+  --daluo-alias-border-l4:#fff3;
   --daluo-alias-brand-primary-invert:var(--daluo-static-neutral-bluish-50);
   --daluo-alias-brand-primary-new-colorprimary-new-color:var(--daluo-static-deepseek-450);
   --daluo-alias-brand-primary:var(--daluo-static-neutral-bluish-50);
@@ -302,9 +407,19 @@
   --daluo-alias-button-info-fill:var(--daluo-static-deepseek-400);
   --daluo-alias-button-info-hover:var(--daluo-static-deepseek-500);
   --daluo-alias-button-primary-dimmed:var(--daluo-static-neutral-bluish-750);
+  --daluo-alias-button-primary-fill:var(--daluo-alias-brand-primary);
   --daluo-alias-button-primary-hover:var(--daluo-static-neutral-bluish-100);
+  --daluo-alias-button-tool-bar-fill-invisible:#1f1f1f5c;
+  --daluo-alias-button-tool-bar-fill:#54555780;
+  --daluo-alias-button-tool-bar-hover:#54555799;
+  --daluo-alias-interactive-bg-active:#ffffff24;
+  --daluo-alias-interactive-bg-hover-accent:#ffffff3d;
+  --daluo-alias-interactive-bg-hover-danger:#f25a5a26;
   --daluo-alias-interactive-bg-hover-solid:var(--daluo-static-neutral-bluish-800);
+  --daluo-alias-interactive-bg-hover:#ffffff14;
   --daluo-alias-label-caption:var(--daluo-static-neutral-bluish-600);
+  --daluo-alias-label-deep-diving:color-mix(in srgb, var(--daluo-static-deepseek-450) 55%, var(--daluo-static-neutral-bluish-400));
+  --daluo-alias-label-deep-diving-shimmer:color-mix(in srgb, var(--daluo-static-blue-300) 65%, var(--daluo-static-deepseek-400));
   --daluo-alias-label-dimmed:var(--daluo-static-neutral-bluish-750);
   --daluo-alias-label-primary-bluish:var(--daluo-static-neutral-bluish-50);
   --daluo-alias-label-primary-dimmed:var(--daluo-static-neutral-bluish-100);
@@ -312,7 +427,9 @@
   --daluo-alias-label-primary-inverted:var(--daluo-static-neutral-bluish-800);
   --daluo-alias-label-primary:var(--daluo-static-neutral-bluish-50);
   --daluo-alias-label-secondary:var(--daluo-static-neutral-bluish-300);
+  --daluo-alias-label-shimmer:color-mix(in srgb, var(--daluo-static-neutral-00) 45%, transparent);
   --daluo-alias-label-tertiary:var(--daluo-static-neutral-bluish-400);
+  --daluo-alias-menu-icon:var(--daluo-alias-label-primary-dimmed);
   --daluo-alias-link:var(--daluo-static-deepseek-400);
   --daluo-alias-markdown-citation:var(--daluo-static-neutral-bluish-800);
   --daluo-alias-markdown-code-block-banner:var(--daluo-static-neutral-bluish-850);
@@ -328,8 +445,17 @@
   --daluo-alias-scrollbar-hover-l2:var(--daluo-static-neutral-550);
   --daluo-alias-state-business-primary:var(--daluo-static-deepseek-400);
   --daluo-alias-state-business-tertiary:var(--daluo-static-deepseek-800);
+  --daluo-alias-code-diff-added:var(--daluo-static-green-500-a12);
+  --daluo-alias-code-diff-deleted:var(--daluo-static-red-400-a12);
+  --daluo-alias-file-diff-added-bg:#1f3124;
+  --daluo-alias-file-diff-added-gutter:#132016;
+  --daluo-alias-file-diff-added-marker:#41c977;
+  --daluo-alias-file-diff-deleted-bg:#3c1f1b;
+  --daluo-alias-file-diff-deleted-gutter:#28130e;
+  --daluo-alias-file-diff-deleted-marker:#fa423e;
   --daluo-alias-state-error-primary:var(--daluo-static-red-400);
   --daluo-alias-state-error-secondary:var(--daluo-static-red-400);
+  --daluo-alias-state-idle-primary:var(--daluo-static-neutral-600);
   --daluo-alias-state-success-primary:var(--daluo-static-green-500);
   --daluo-alias-state-success-secondary:var(--daluo-static-green-400);
   --daluo-alias-state-success-tertiary:var(--daluo-static-green-900);
@@ -337,68 +463,46 @@
   --daluo-alias-state-warn-primary:var(--daluo-static-amber-500);
   --daluo-alias-state-warn-secondary:var(--daluo-static-amber-400);
   --daluo-alias-state-warn-tertiary:var(--daluo-static-amber-900);
+  --daluo-alias-switch-thumb:var(--daluo-static-neutral-bluish-400);
   --daluo-alias-toast-bg:var(--daluo-static-neutral-bluish-750);
+  --daluo-alias-toast-label:var(--daluo-static-neutral-bluish-00);
+  --daluo-alias-turn-trigger-bg:var(--daluo-alias-interactive-bg-hover);
+  --daluo-alias-turn-trigger-bg-hover:var(--daluo-alias-interactive-bg-active);
   --daluo-alias-tooltip-bg:var(--daluo-static-neutral-bluish-750);
+  --daluo-alias-tooltip-key-bg:color-mix(in srgb, var(--daluo-alias-tooltip-bg), white 18%);
+  --daluo-alias-menu-group-header-fill:#303136f0;
   --daluo-specific-bubble-highlight:var(--daluo-static-neutral-bluish-750);
   --daluo-specific-bubble:var(--daluo-static-neutral-bluish-850);
   --daluo-specific-input-major:var(--daluo-static-neutral-bluish-850);
   --daluo-specific-login-input:var(--daluo-static-neutral-bluish-900);
+  --daluo-specific-menu:var(--daluo-menu-surface-fill);
   --daluo-specific-selector:var(--daluo-static-neutral-bluish-800);
   --daluo-specific-sidebar-fill:var(--daluo-static-neutral-bluish-900);
   --daluo-specific-sidebar-nav-item-active-accent:var(--daluo-static-neutral-bluish-800);
   --daluo-specific-sidebar-nav-item-active:var(--daluo-static-neutral-bluish-750);
   --daluo-specific-sidebar-nav-item-hover:var(--daluo-static-neutral-bluish-850);
   --daluo-specific-tip:var(--daluo-static-neutral-bluish-800);
+  --daluo-menu-surface-fill:#43454a73;
 }
-/* 语义别名 + 专用位（组件只消费这一层；值可以是 var()，也可以是字面 rgba）。 */
+/* onboarding（dsh onboarding.css）：dsh 登录/引导页的 token 面。daluo 没有 onboarding 页，
+   但 token 层要求「全量映射」——缺了它，将来接引导页就得再摸一遍应用产物。 */
 :root{
-  --daluo-alias-bg-mask-1:rgba(0, 0, 0, 0.24);
-  --daluo-alias-bg-mask-2:rgba(0, 0, 0, 0.12);
-  --daluo-alias-bg-mask-3:rgba(0, 0, 0, 0.48);
-  --daluo-alias-bg-mask-photo:rgba(0, 0, 0, 0.88);
-  --daluo-alias-bg-mask-drop:rgba(255, 255, 255, 0.7);
-  --daluo-alias-bg-skeleton:rgba(0, 0, 0, 0.04);
-  --daluo-alias-border-inverted2:rgba(0, 0, 0, 0);
-  --daluo-alias-border-inverted:rgba(0, 0, 0, 0);
-  --daluo-alias-border-l1:rgba(0, 0, 0, 0.04);
-  --daluo-alias-border-l2-darkmode-thin:rgba(0, 0, 0, 0.1);
-  --daluo-alias-border-l2:rgba(0, 0, 0, 0.1);
-  --daluo-alias-border-l3:rgba(0, 0, 0, 0.12);
-  --daluo-alias-border-l4:rgba(0, 0, 0, 0.16);
-  --daluo-alias-brand-primary-new-colorprimary-new-color:rgb(65, 118, 230);
-  --daluo-alias-button-primary-fill:var(--daluo-alias-brand-primary);
-  --daluo-alias-button-tool-bar-fill-invisible:rgba(31, 31, 31, 0.36);
-  --daluo-alias-button-tool-bar-fill:rgba(84, 85, 87, 0.5);
-  --daluo-alias-button-tool-bar-hover:rgba(84, 85, 87, 0.6);
-  --daluo-alias-interactive-bg-active:rgba(38, 49, 72, 0.1);
-  --daluo-alias-interactive-bg-hover-accent:rgba(38, 49, 72, 0.14);
-  --daluo-alias-interactive-bg-hover-danger:rgba(236, 19, 19, 0.05);
-  --daluo-alias-interactive-bg-hover:rgba(38, 49, 72, 0.06);
-  --daluo-specific-menu:var(--daluo-alias-bg-layer-3);
+  --daluo-alias-onboarding-accent:#3964fe;
+  --daluo-gradient-onboarding-violet-stops:#2a2fb6 33.102%, #8b76f6 50.954%, #c5c0ff 85.326%, #2a2fb6;
+  --daluo-gradient-onboarding-blue-stops:#3964fe 18.75%, #398efe 51.78%, #6dccff 86.252%, #3964fe;
+  --daluo-gradient-onboarding-cyan-stops:#0293b4 21.154%, #2dc8eb 50.954%, #aff0ff 85.326%, #0293b4;
+  --daluo-alias-onboarding-card-fill:color-mix(in srgb, var(--daluo-static-neutral-bluish-00) 80%, transparent);
+  --daluo-alias-onboarding-secondary-fill:var(--daluo-static-neutral-bluish-00);
+  --daluo-alias-onboarding-checkbox-border:color-mix(in srgb, var(--daluo-static-neutral-bluish-1000) 20%, transparent);
 }
 :root[data-theme="dark"]{
-  --daluo-alias-bg-mask-1:rgba(0, 0, 0, 0.5);
-  --daluo-alias-bg-mask-2:rgba(0, 0, 0, 0.2);
-  --daluo-alias-bg-mask-3:rgba(0, 0, 0, 0.48);
-  --daluo-alias-bg-mask-photo:rgba(0, 0, 0, 0.88);
-  --daluo-alias-bg-mask-drop:rgba(39, 39, 48, 0.7);
-  --daluo-alias-bg-skeleton:rgba(255, 255, 255, 0.08);
-  --daluo-alias-border-inverted2:rgba(255, 255, 255, 0.08);
-  --daluo-alias-border-inverted:rgba(255, 255, 255, 0.06);
-  --daluo-alias-border-l1:rgba(255, 255, 255, 0.06);
-  --daluo-alias-border-l2-darkmode-thin:rgba(255, 255, 255, 0.06);
-  --daluo-alias-border-l2:rgba(255, 255, 255, 0.12);
-  --daluo-alias-border-l3:rgba(255, 255, 255, 0.16);
-  --daluo-alias-border-l4:rgba(255, 255, 255, 0.2);
-  --daluo-alias-button-primary-fill:var(--daluo-alias-brand-primary);
-  --daluo-alias-button-tool-bar-fill-invisible:rgba(31, 31, 31, 0.36);
-  --daluo-alias-button-tool-bar-fill:rgba(84, 85, 87, 0.5);
-  --daluo-alias-button-tool-bar-hover:rgba(84, 85, 87, 0.6);
-  --daluo-alias-interactive-bg-active:rgba(255, 255, 255, 0.14);
-  --daluo-alias-interactive-bg-hover-accent:rgba(255, 255, 255, 0.24);
-  --daluo-alias-interactive-bg-hover-danger:rgba(242, 90, 90, 0.15);
-  --daluo-alias-interactive-bg-hover:rgba(255, 255, 255, 0.08);
-  --daluo-specific-menu:var(--daluo-alias-bg-layer-3);
+  --daluo-alias-onboarding-card-fill:color-mix(in srgb, var(--daluo-static-neutral-bluish-850) 80%, transparent);
+  --daluo-alias-onboarding-secondary-fill:#48494c;
+  --daluo-alias-onboarding-checkbox-border:var(--daluo-alias-border-l2);
+}
+/* 焦点环（dsh focus.css）：宽度是 token，颜色**按输入模态条件覆盖**（指针操作时不画环）。 */
+:root{
+  --daluo-focus-ring-width:2px;
 }
 /* 圆角曲率：圆 → 超椭圆(1.5)（介于圆弧与 squircle 之间）。引擎不支持时 token 与规则都不存在 ⇒ 退回圆角。 */
 @supports (corner-shape: superellipse(1.5)){
@@ -406,8 +510,10 @@
   *,*::before,*::after{corner-shape:var(--daluo-corner-shape)}
 }
 /* 排印 token（同一份表）：dsh 的 markdown 标题/正文/代码字号行高**全是** 'calc(Npx + delta)' 的简写，
-   所以对话字号偏好一动，标题与正文一起缩放（这正是它排版稳的原因）。我们照抄，组件按角色取。 */
-:root{
+   所以对话字号偏好一动，标题与正文一起缩放（这正是它排版稳的原因）。我们照抄，组件按角色取。
+   **必须声明在 body 上**：这一档里全是 var(--daluo-font-family) 引用，而字体链在 body 上才解析成
+   dsh 那串双层栈（在 html 上解析只剩单层，见 packages/server/test/theme-tokens.test.ts 的对账）。 */
+body{
   --daluo-font-markdown-h1:700 calc(21px + var(--daluo-content-font-delta)) / calc(30px + var(--daluo-content-font-delta)) var(--daluo-font-family);
   --daluo-font-markdown-h1-font-family:var(--daluo-font-family);
   --daluo-font-markdown-h1-font-weight:700;
@@ -426,47 +532,47 @@
   --daluo-font-markdown-h3-line-height:calc(26px + var(--daluo-content-font-delta));
   --daluo-font-markdown-h3-font-size:calc(18px + var(--daluo-content-font-delta));
   --daluo-font-markdown-h3-font-style:normal;
-  --daluo-font-markdown-h4:600 var(--daluo-content-font-size, 14px) / calc(24px + var(--daluo-content-font-delta)) var(--daluo-font-family);
+  --daluo-font-markdown-h4:600 var(--daluo-content-font-size,14px) / calc(24px + var(--daluo-content-font-delta)) var(--daluo-font-family);
   --daluo-font-markdown-h4-font-family:var(--daluo-font-family);
   --daluo-font-markdown-h4-font-weight:600;
   --daluo-font-markdown-h4-line-height:calc(24px + var(--daluo-content-font-delta));
-  --daluo-font-markdown-h4-font-size:var(--daluo-content-font-size, 14px);
+  --daluo-font-markdown-h4-font-size:var(--daluo-content-font-size,14px);
   --daluo-font-markdown-h4-font-style:normal;
-  --daluo-font-markdown-base:var(--daluo-content-font-size, 14px) / calc(24px + var(--daluo-content-font-delta)) var(--daluo-font-family);
+  --daluo-font-markdown-base:var(--daluo-content-font-size,14px) / calc(24px + var(--daluo-content-font-delta)) var(--daluo-font-family);
   --daluo-font-markdown-base-font-family:var(--daluo-font-family);
   --daluo-font-markdown-base-font-weight:400;
   --daluo-font-markdown-base-line-height:calc(24px + var(--daluo-content-font-delta));
-  --daluo-font-markdown-base-font-size:var(--daluo-content-font-size, 14px);
+  --daluo-font-markdown-base-font-size:var(--daluo-content-font-size,14px);
   --daluo-font-markdown-base-font-style:normal;
-  --daluo-font-markdown-base-strong:600 var(--daluo-content-font-size, 14px) / calc(24px + var(--daluo-content-font-delta)) var(--daluo-font-family);
+  --daluo-font-markdown-base-strong:600 var(--daluo-content-font-size,14px) / calc(24px + var(--daluo-content-font-delta)) var(--daluo-font-family);
   --daluo-font-markdown-base-strong-font-family:var(--daluo-font-family);
   --daluo-font-markdown-base-strong-font-weight:600;
   --daluo-font-markdown-base-strong-line-height:calc(24px + var(--daluo-content-font-delta));
-  --daluo-font-markdown-base-strong-font-size:var(--daluo-content-font-size, 14px);
+  --daluo-font-markdown-base-strong-font-size:var(--daluo-content-font-size,14px);
   --daluo-font-markdown-base-strong-font-style:normal;
-  --daluo-font-markdown-base-italic:italic var(--daluo-content-font-size, 14px) / calc(24px + var(--daluo-content-font-delta)) var(--daluo-font-family);
+  --daluo-font-markdown-base-italic:italic var(--daluo-content-font-size,14px) / calc(24px + var(--daluo-content-font-delta)) var(--daluo-font-family);
   --daluo-font-markdown-base-italic-font-family:var(--daluo-font-family);
   --daluo-font-markdown-base-italic-font-weight:400;
   --daluo-font-markdown-base-italic-line-height:calc(24px + var(--daluo-content-font-delta));
-  --daluo-font-markdown-base-italic-font-size:var(--daluo-content-font-size, 14px);
+  --daluo-font-markdown-base-italic-font-size:var(--daluo-content-font-size,14px);
   --daluo-font-markdown-base-italic-font-style:italic;
-  --daluo-font-markdown-base-strong-italic:italic 600 var(--daluo-content-font-size, 14px) / calc(24px + var(--daluo-content-font-delta)) var(--daluo-font-family);
+  --daluo-font-markdown-base-strong-italic:italic 600 var(--daluo-content-font-size,14px) / calc(24px + var(--daluo-content-font-delta)) var(--daluo-font-family);
   --daluo-font-markdown-base-strong-italic-font-family:var(--daluo-font-family);
   --daluo-font-markdown-base-strong-italic-font-weight:600;
   --daluo-font-markdown-base-strong-italic-line-height:calc(24px + var(--daluo-content-font-delta));
-  --daluo-font-markdown-base-strong-italic-font-size:var(--daluo-content-font-size, 14px);
+  --daluo-font-markdown-base-strong-italic-font-size:var(--daluo-content-font-size,14px);
   --daluo-font-markdown-base-strong-italic-font-style:italic;
-  --daluo-font-markdown-table:var(--daluo-content-font-size-secondary, 13px)/calc(22px + var(--daluo-content-font-delta-secondary, 0px)) var(--daluo-font-family);
+  --daluo-font-markdown-table:var(--daluo-content-font-size-secondary,13px)/calc(22px + var(--daluo-content-font-delta-secondary,0px)) var(--daluo-font-family);
   --daluo-font-markdown-table-font-family:var(--daluo-font-family);
   --daluo-font-markdown-table-font-weight:400;
-  --daluo-font-markdown-table-line-height:calc(22px + var(--daluo-content-font-delta-secondary, 0px));
-  --daluo-font-markdown-table-font-size:var(--daluo-content-font-size-secondary, 13px);
+  --daluo-font-markdown-table-line-height:calc(22px + var(--daluo-content-font-delta-secondary,0px));
+  --daluo-font-markdown-table-font-size:var(--daluo-content-font-size-secondary,13px);
   --daluo-font-markdown-table-font-style:normal;
-  --daluo-font-markdown-table-head:500 var(--daluo-content-font-size-secondary, 13px)/calc(22px + var(--daluo-content-font-delta-secondary, 0px)) var(--daluo-font-family);
+  --daluo-font-markdown-table-head:500 var(--daluo-content-font-size-secondary,13px)/calc(22px + var(--daluo-content-font-delta-secondary,0px)) var(--daluo-font-family);
   --daluo-font-markdown-table-head-font-family:var(--daluo-font-family);
   --daluo-font-markdown-table-head-font-weight:500;
-  --daluo-font-markdown-table-head-line-height:calc(22px + var(--daluo-content-font-delta-secondary, 0px));
-  --daluo-font-markdown-table-head-font-size:var(--daluo-content-font-size-secondary, 13px);
+  --daluo-font-markdown-table-head-line-height:calc(22px + var(--daluo-content-font-delta-secondary,0px));
+  --daluo-font-markdown-table-head-font-size:var(--daluo-content-font-size-secondary,13px);
   --daluo-font-markdown-table-head-font-style:normal;
   --daluo-font-markdown-small:12px/20px var(--daluo-font-family);
   --daluo-font-markdown-small-font-family:var(--daluo-font-family);
@@ -492,23 +598,23 @@
   --daluo-font-markdown-small-strong-italic-line-height:20px;
   --daluo-font-markdown-small-strong-italic-font-size:12px;
   --daluo-font-markdown-small-strong-italic-font-style:italic;
-  --daluo-font-markdown-code:12px/19px var(--daluo-font-family-code);
+  --daluo-font-markdown-code:calc(12px + var(--daluo-code-font-delta)) / calc(19px + var(--daluo-code-font-delta)) var(--daluo-font-family-code);
   --daluo-font-markdown-code-font-family:var(--daluo-font-family-code);
   --daluo-font-markdown-code-font-weight:400;
-  --daluo-font-markdown-code-line-height:19px;
-  --daluo-font-markdown-code-font-size:12px;
+  --daluo-font-markdown-code-line-height:calc(19px + var(--daluo-code-font-delta));
+  --daluo-font-markdown-code-font-size:calc(12px + var(--daluo-code-font-delta));
   --daluo-font-markdown-code-font-style:normal;
-  --daluo-font-markdown-code-block:11px/19px var(--daluo-font-family-code);
+  --daluo-font-markdown-code-block:var(--daluo-code-font-size,11px) / calc(19px + var(--daluo-code-font-delta)) var(--daluo-font-family-code);
   --daluo-font-markdown-code-block-font-family:var(--daluo-font-family-code);
   --daluo-font-markdown-code-block-font-weight:400;
-  --daluo-font-markdown-code-block-line-height:19px;
-  --daluo-font-markdown-code-block-font-size:11px;
+  --daluo-font-markdown-code-block-line-height:calc(19px + var(--daluo-code-font-delta));
+  --daluo-font-markdown-code-block-font-size:var(--daluo-code-font-size,11px);
   --daluo-font-markdown-code-block-font-style:normal;
-  --daluo-font-markdown-code-block-small:11px/16px var(--daluo-font-family-code);
+  --daluo-font-markdown-code-block-small:var(--daluo-code-font-size,11px) / calc(16px + var(--daluo-code-font-delta)) var(--daluo-font-family-code);
   --daluo-font-markdown-code-block-small-font-family:var(--daluo-font-family-code);
   --daluo-font-markdown-code-block-small-font-weight:400;
-  --daluo-font-markdown-code-block-small-line-height:16px;
-  --daluo-font-markdown-code-block-small-font-size:11px;
+  --daluo-font-markdown-code-block-small-line-height:calc(16px + var(--daluo-code-font-delta));
+  --daluo-font-markdown-code-block-small-font-size:var(--daluo-code-font-size,11px);
   --daluo-font-markdown-code-block-small-font-style:normal;
   --daluo-font-xl-24:600 24px/32px var(--daluo-font-family);
   --daluo-font-xl-24-font-family:var(--daluo-font-family);
@@ -588,27 +694,36 @@
   --daluo-font-xxxs-strong-11-line-height:14px;
   --daluo-font-xxxs-strong-11-font-size:11px;
   --daluo-font-xxxs-strong-11-font-style:normal;
+  --daluo-content-font-delta:calc(var(--daluo-content-font-size,14px) - 14px);
+  --daluo-content-font-size-secondary:min(calc(var(--daluo-content-font-size,14px) - 1px), max(13px, calc(var(--daluo-content-font-size,14px) - 2px)));
+  --daluo-content-font-delta-secondary:calc(var(--daluo-content-font-size-secondary) - 13px);
+  --daluo-code-font-delta:calc(var(--daluo-code-font-size,11px) - 11px);
 }
 /* 高度/阴影/渐变（dsh gradient-shadow-text.css）：composer 卡片与浮层的分离靠「0.5px 描边 + 柔光」，
    而不是粗阴影。派生档 dsh 是**逐元素**声明的（继承会把 body 上替换好的值传下去，组件就重绑不了描边色）——
-   我们没有重绑需求，但仍按它的形状声明在 ':root,:root *' 上，保持这份契约可复用。 */
-:root{
-  --daluo-shadow-lv1:0 2px 4px 0 rgba(0, 0, 0, 0.05);
-  --daluo-shadow-lv1-blur:0 4px 12px 0 rgba(0, 0, 0, 0.02);
-  --daluo-shadow-lv2:0 4px 12px 0 rgba(0, 0, 0, 0.02), 0 2px 8px 0 rgba(0, 0, 0, 0.04);
-  --daluo-shadow-lv3:0 0 1px 0 rgba(0, 0, 0, 0.2), 0 0 4px 0 rgba(0, 0, 0, 0.02), 0 12px 32px 0 rgba(0, 0, 0, 0.08);
+   我们没有重绑需求，但仍按它的形状声明在 body,body * 上，保持这份契约可复用。 */
+body{
+  --daluo-linear-gradient-think:linear-gradient(180deg, #fff 20.19%, #fff0 100%);
+  --daluo-linear-think-select:linear-gradient(180deg, #f5f6f7 20.19%, #f5f6f700 100%);
+  --daluo-shadow-lv1:0 2px 4px 0 #0000000d;
+  --daluo-shadow-lv1-blur:0 4px 12px 0 #00000005;
+  --daluo-shadow-lv2:0 4px 12px 0 #00000005, 0 2px 8px 0 #0000000a;
+  --daluo-shadow-lv3:0 0 1px 0 #0003, 0 0 4px 0 #00000005, 0 12px 32px 0 #00000014;
   --daluo-elevation-stroke-color:var(--daluo-alias-border-l4);
-  --daluo-mask-blur:blur(2px);
+  --daluo-mask-blur:none;
+  --daluo-menu-backdrop-filter:blur(40px) saturate(150%);
 }
-:root[data-theme="dark"]{
-
+body,body *{
+  --daluo-elevation-stroke:0 0 0 .5px var(--daluo-elevation-stroke-color);
+  --daluo-elevation-panel:var(--daluo-elevation-stroke), 0 3px 8px 0 #00000008, 0 0 16px 0 #00000005;
+  --daluo-elevation-prominent:var(--daluo-elevation-stroke), 0 3px 8px 0 #0000000a, 0 0 20px 0 #0000000d;
+  --daluo-elevation-soft:var(--daluo-elevation-stroke), 0 4px 16px 0 #00000008, 0 0 24px 0 #00000008;
 }
-:root,:root *{
-  --daluo-elevation-stroke:0 0 0 0.5px var(--daluo-elevation-stroke-color);
-  --daluo-elevation-panel:var(--daluo-elevation-stroke), 0 3px 8px 0 rgba(0, 0, 0, 0.03), 0 0 16px 0 rgba(0, 0, 0, 0.02);
-  --daluo-elevation-prominent:var(--daluo-elevation-stroke), 0 3px 8px 0 rgba(0, 0, 0, 0.04), 0 0 20px 0 rgba(0, 0, 0, 0.05);
-  --daluo-elevation-soft:var(--daluo-elevation-stroke), 0 4px 16px 0 rgba(0, 0, 0, 0.03), 0 0 24px 0 rgba(0, 0, 0, 0.03);
+:root[data-theme="dark"] body{
+  --daluo-linear-gradient-think:linear-gradient(180deg, #151517 20.19%, #15151700 100%);
+  --daluo-linear-think-select:linear-gradient(180deg, #232325 20.19%, #23232500 100%);
 }
+[data-theme="dark"] [data-menu-material]{--daluo-elevation-stroke-color:var(--daluo-alias-border-l3)}
 /* 代码高亮调色板（dsh shiki.css —— shiki 的 css-variables 主题吐的就是这些变量）。
    前后景**刻意别名到 markdown 代码块 token**：高亮块与纯代码块的底色才不会两样。 */
 :root{
@@ -641,7 +756,7 @@
   --daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l1);
   --daluo-scrollbar-thumb-border:0px;
   --daluo-scrollbar-track-margin:0px;
-  --daluo-scrollbar-width:8px;
+  --daluo-scrollbar-width:5px;
 }
 /* 两条路**互斥且门是承重的**（dsh 实测：非 auto 的 scrollbar-width/color 会让 Chromium/Safari
    丢弃该元素上所有 ::-webkit-scrollbar* 规则，**包括 thumb:hover**——而实现 hover 伪元素的引擎
@@ -655,6 +770,8 @@
 ::-webkit-scrollbar-thumb{border:var(--daluo-scrollbar-thumb-border) solid transparent;border-radius:999px;corner-shape:round;background:var(--daluo-scrollbar-thumb);background-clip:content-box}
 ::-webkit-scrollbar-thumb:hover{background-color:var(--daluo-scrollbar-thumb-hover)}
 ::-webkit-scrollbar-corner{background:transparent}
+生成完成：static 77 / alias 101 / specific 11 / extra 1
+生成完成：static 77 / alias 101 / specific 11 / extra 1
 /* hidden 是页面里**唯一**的显示开关（元素靠 el.hidden 收起/展开，不切样式类）——但浏览器给
    [hidden] 配的那条 display:none 在 **UA 样式**里，而级联中**作者样式永远赢过 UA 样式**
    （与特异性无关）。于是任何一条带 display 的作者规则都会**静默废掉** hidden：实测中招两处——

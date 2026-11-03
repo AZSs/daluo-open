@@ -1,0 +1,135 @@
+#!/usr/bin/env node
+/**
+ * daluo Web GUI 截图取证（真 server + 真 Chrome，1600×1000，亮/暗两张）。
+ *
+ * 与 `scripts/web-acceptance.mjs` 的分工：那份是**断言**（退出码 = 过没过），本脚本只出**对照图**
+ * （token 层逐批对账时，人工看一眼「亮/暗两档有没有串味」）。前置：`npm run build -w @daluo/web`。
+ *
+ * 用法：node .scratch/dsh-web-style/shoot-daluo.mjs [--out /tmp/daluo-style]
+ */
+import { spawn } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const REPO = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
+const outIdx = process.argv.indexOf('--out')
+const OUT = outIdx >= 0 ? process.argv[outIdx + 1] : '/tmp/daluo-style'
+if (!existsSync(OUT)) mkdirSync(OUT, { recursive: true })
+
+const CHROME = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', 'google-chrome', 'chromium'].find(
+  (candidate) => !candidate.includes('/') || existsSync(candidate),
+)
+if (CHROME === undefined) {
+  console.error('找不到 Chrome')
+  process.exit(2)
+}
+
+const { createDaluoServer } = await import(pathToFileURL(join(REPO, 'packages/server/src/server.ts')).href)
+const server = createDaluoServer({ cwd: REPO, guardian: false, webDir: join(REPO, 'packages/web/dist') })
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+const base = `http://127.0.0.1:${String(server.address().port)}`
+const auth = await fetch(`${base}/auth`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ token: server.launchToken }),
+})
+const [cookieName, cookieValue] = (auth.headers.get('set-cookie') ?? '').split(';')[0].split('=')
+
+const profile = mkdtempSync(join(tmpdir(), 'daluo-shots-'))
+const chrome = spawn(
+  CHROME,
+  [
+    '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-sandbox',
+    '--disable-gpu', '--disable-dev-shm-usage', '--no-first-run', '--no-default-browser-check', 'about:blank',
+  ],
+  { stdio: ['ignore', 'ignore', 'pipe'] },
+)
+const wsUrl = await new Promise((resolve, reject) => {
+  let buffer = ''
+  const timer = setTimeout(() => reject(new Error('等不到 DevTools 行')), 20_000)
+  chrome.stderr.setEncoding('utf8')
+  chrome.stderr.on('data', (chunk) => {
+    buffer += chunk
+    const hit = /DevTools listening on (ws:\/\/\S+)/.exec(buffer)
+    if (hit !== null) {
+      clearTimeout(timer)
+      resolve(hit[1])
+    }
+  })
+})
+const ws = new WebSocket(wsUrl)
+await new Promise((resolve, reject) => {
+  ws.addEventListener('open', resolve, { once: true })
+  ws.addEventListener('error', reject, { once: true })
+})
+let nextId = 1
+const pending = new Map()
+const eventHandlers = new Map()
+ws.addEventListener('message', (event) => {
+  const msg = JSON.parse(String(event.data))
+  if (msg.id !== undefined) {
+    const waiter = pending.get(msg.id)
+    if (waiter !== undefined) {
+      pending.delete(msg.id)
+      if (msg.error) waiter.reject(new Error(JSON.stringify(msg.error)))
+      else waiter.resolve(msg.result)
+    }
+  } else if (msg.method !== undefined) {
+    for (const handler of eventHandlers.get(msg.method) ?? []) handler(msg.params)
+  }
+})
+const send = (method, params = {}, sessionId) =>
+  new Promise((resolve, reject) => {
+    const id = nextId++
+    pending.set(id, { resolve, reject })
+    ws.send(JSON.stringify({ id, method, params, ...(sessionId === undefined ? {} : { sessionId }) }))
+  })
+const once = (method, timeoutMs = 15_000) =>
+  new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`等不到 ${method}`)), timeoutMs)
+    const handlers = eventHandlers.get(method) ?? []
+    const handler = (params) => {
+      clearTimeout(timer)
+      eventHandlers.set(method, (eventHandlers.get(method) ?? []).filter((h) => h !== handler))
+      resolve(params)
+    }
+    eventHandlers.set(method, [...handlers, handler])
+  })
+const evaluate = async (expression) =>
+  (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId)).result?.value
+
+const { targetId } = await send('Target.createTarget', { url: 'about:blank' })
+const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
+await send('Page.enable', {}, sessionId)
+await send('Runtime.enable', {}, sessionId)
+await send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false }, sessionId)
+await send('Network.enable', {}, sessionId)
+await send('Network.setCookie', { name: cookieName, value: cookieValue, url: base, path: '/' }, sessionId)
+const loaded = once('Page.loadEventFired')
+await send('Page.navigate', { url: `${base}/` }, sessionId)
+await loaded
+await new Promise((resolve) => setTimeout(resolve, 3500))
+
+const shot = async (file) => {
+  const got = await send('Page.captureScreenshot', { format: 'png' }, sessionId)
+  writeFileSync(file, Buffer.from(got.data, 'base64'))
+  console.log(`已写 ${file}`)
+}
+await evaluate(`(() => { document.documentElement.dataset.theme = 'light'; return true })()`)
+await new Promise((resolve) => setTimeout(resolve, 500))
+await shot(join(OUT, 'daluo-light.png'))
+await evaluate(`(() => { document.documentElement.dataset.theme = 'dark'; return true })()`)
+await new Promise((resolve) => setTimeout(resolve, 500))
+await shot(join(OUT, 'daluo-dark.png'))
+
+try {
+  await send('Browser.close')
+} catch {
+  // 已关就算
+}
+chrome.kill()
+rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+server.close()
+process.exit(0)

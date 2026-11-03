@@ -6,10 +6,13 @@ import { describe, expect, it } from 'vitest'
  * 设计 token 层：**dsh 逐字移植**（spec/web-ui.md 决策 25 / 2026-09-17）。
  *
  * 判据的形状与别的判据不同：这里不比「有没有某个字符串」，而是**逐条比对值**——
- * `tokens.dsh.json` 是用 `.scratch/dsh-style-port/port-tokens.mjs` 从 dsh 源文件生成的一次快照
- * （三层 token + 字体/动效 + 圆角曲率 + 滚动条 + 代码调色板，亮暗各一份），
- * 本判据拿它跟 web 侧 `styles/page.css` 对账（P6 旧页删除后，token 的真相 = 这份样式表：
- * 它是 P0 迁移时从旧 `ui/page.css` **逐字搬过来**的，`packages/web/src/main.tsx:7` 直接 import 它）。
+ * `tokens.dsh.json` 是用 `.scratch/dsh-style-port/port-tokens-app.mjs` 从 **dsh 桌面应用产物
+ * （0.2.1-rc.5，asar 解包出的 `@deepseek-ai/dsh-client-ui-theme/lib/client.js` 内联 CSS）** 生成的一次快照
+ * （三层 token + 无层的 menu-surface-fill + 字体/动效/圆角 + 焦点环 + onboarding + 渐变/阴影 +
+ * 圆角曲率 + 滚动条 + 代码调色板 + 排印表，亮暗各一份），本判据拿它跟 web 侧 `styles/page.css` 对账
+ * （P6 旧页删除后，token 的真相 = 这份样式表，`packages/web/src/main.tsx:7` 直接 import 它）。
+ * 第二重证据是 `fixtures/dsh-web-0.2.1-rc.5.computed.json`：**真浏览器**在跑起来的 dsh Web GUI 上
+ * 读到的 402 条 `--dsw-*` 计算值（`scripts/web-acceptance.mjs` 拿它跟 daluo 真页面的计算值逐条对账）。
  * **任何一处值被改动/漏掉/写错都会红**，
  * 而「以后要跟新版 dsh 同步」只要重跑脚本 + 看这一条的 diff。
  *
@@ -20,14 +23,19 @@ import { describe, expect, it } from 'vitest'
 const SNAPSHOT = JSON.parse(
   readFileSync(join(import.meta.dirname, '..', 'tokens.dsh.json'), 'utf8'),
 ) as {
-  counts: { static: number; alias: number; specific: number }
+  counts: { static: number; alias: number; specific: number; extra: number }
   static: { light: Record<string, string>; dark: Record<string, string> }
   alias: { light: Record<string, string>; dark: Record<string, string> }
   specific: { light: Record<string, string>; dark: Record<string, string> }
+  extra: { light: Record<string, string>; dark: Record<string, string> }
   code: { light: Record<string, string>; dark: Record<string, string> }
   typography: { light: Record<string, string>; dark: Record<string, string> }
   elevation: { light: Record<string, string>; dark: Record<string, string>; perElement: Record<string, string> }
   vars: Record<string, string>
+  varsBody: Record<string, string>
+  focus: Record<string, string>
+  onboarding: { light: Record<string, string>; dark: Record<string, string> }
+  gradients: { light: Record<string, string>; dark: Record<string, string> }
   cornerShape: { name: string; value: string }
   scrollbar: Record<string, string>
   selectors: { light: string; dark: string }
@@ -44,9 +52,8 @@ const norm = (v: string): string => v.replace(/\s+/g, ' ').trim()
 const LOCAL_TOKENS = [
   '--fg', '--muted', '--line', '--soft', '--bg', '--accent', '--warn', '--warnbg', '--danger',
   '--hover', '--active', '--user', '--hl-kw', '--hl-str', '--hl-com', '--hl-num',
-  // 会话区度量（dsh 的对应值写在各规则的注释里：内容列宽 = clamp(680px,列宽*0.64,920px) 的等价物，
-  // 两档字号来自 MessageItem/ChatView 的 content-font-size-secondary）
-  '--daluo-content-font-size-secondary', '--daluo-content-font-delta-secondary',
+  // 会话区度量（dsh 的对应值写在各规则的注释里：内容列宽 = clamp(680px,列宽*0.64,920px) 的等价物；
+  // 两档次要字号 content-font-size-secondary 不在这里——2026-11-03 起由 token 层的 dsh 公式派生）
   '--daluo-chat-content-width', '--daluo-composer-card-max-width',
   // 界面缩放（spec/web-ui.md 决策 62）：整页 scaling 的三件套——dsh 没有这一层（它是桌面壳窗口，
   // 尺寸由窗口管），所以是 daluo 自己的名字；判据在 ui-dsh-metrics.test.ts 的缩放那节。
@@ -61,30 +68,67 @@ const supportsConditions = (source: string): string[] =>
 const hasBareMonospace = (stack: string): boolean =>
   stack.split(',').map((s) => s.trim()).includes('monospace')
 
+/** 按花括号深度扫**顶层块**（`@supports` 递归进去）。不能 `indexOf(selector+'{')`——
+ *  那样 `:root[data-theme="dark"] body{…}` 会被当成 `body` 块合进亮档（第一版栽过：
+ *  亮档的 linear-gradient-think 读成了暗色值）。 */
+function blocksOf(source: string): { selector: string; decls: string }[] {
+  const clean = source.replace(/\/\*[\s\S]*?\*\//g, '')
+  const out: { selector: string; decls: string }[] = []
+  let i = 0
+  while (i < clean.length) {
+    const open = clean.indexOf('{', i)
+    if (open < 0) break
+    const selector = clean.slice(i, open).trim().replace(/\s+/g, ' ')
+    if (selector === '') {
+      i = open + 1
+      continue
+    }
+    let depth = 1
+    let j = open + 1
+    while (j < clean.length && depth > 0) {
+      if (clean[j] === '{') depth += 1
+      else if (clean[j] === '}') depth -= 1
+      j += 1
+    }
+    out.push({ selector, decls: clean.slice(open + 1, j - 1) })
+    i = j
+  }
+  return out
+}
+
 /**
  * 取某一档的声明表。**同一选择器会有多块**（静态色阶一块、语义位一块、过渡层一块……），
- * 所以是「扫全部块并按顺序合并」，不是只取第一处。
+ * 所以是「扫全部块并按出现顺序合并」——与浏览器层叠同序（后出现的胜）。
  */
 function tokensOf(source: string, selector: string): Map<string, string> {
   const out = new Map<string, string>()
-  const clean = source.replace(/\/\*[\s\S]*?\*\//g, '')
-  let from = 0
-  for (;;) {
-    const i = clean.indexOf(selector + '{', from)
-    if (i < 0) break
-    const close = clean.indexOf('}', i)
-    for (const m of clean.slice(i, close).matchAll(/(--[\w-]+)\s*:\s*([^;}]+)/g)) {
-      out.set(m[1]!, norm(m[2]!))
+  const walk = (blocks: { selector: string; decls: string }[]): void => {
+    for (const block of blocks) {
+      if (block.selector === selector) {
+        for (const m of block.decls.matchAll(/(--[\w-]+)\s*:\s*([^;}]+)/g)) out.set(m[1]!, norm(m[2]!))
+      } else if (block.selector.startsWith('@')) {
+        walk(blocksOf(block.decls))
+      }
     }
-    from = close
   }
+  walk(blocksOf(source))
   return out
 }
 
 /** 亮档 = `:root{…}` ∪ `:root,:root *{…}`（dsh 把派生阴影**逐元素**声明，好让组件重绑描边色；
     我们没有重绑需求，但仍按它的形状声明——所以解析时两块都要收）。 */
-const light = (): Map<string, string> => new Map([...tokensOf(css, ':root'), ...tokensOf(css, ':root,:root *')])
-const dark = (): Map<string, string> => tokensOf(css, ':root[data-theme="dark"]')
+const light = (): Map<string, string> => new Map([
+  ...tokensOf(css, ':root'),
+  // dsh 的 base.css 把「用户偏好可换的字体链」再声明在 body 上（解开自引用环）；daluo 照抄元素层级，
+  // 所以生效值 = html 档 → body 档（后者胜出）→ 逐元素的派生阴影档。
+  ...tokensOf(css, 'body'),
+  ...tokensOf(css, 'body,body *'),
+])
+const dark = (): Map<string, string> => new Map([
+  ...tokensOf(css, ':root[data-theme="dark"]'),
+  // 暗档里还有一档声明在 body 上（dsh：body[data-ds-dark-theme] 的渐变覆盖）
+  ...tokensOf(css, ':root[data-theme="dark"] body'),
+])
 
 /** 逐条比对：返回「快照里有、而页面不是这个值」的条目（空数组 = 完全一致）。 */
 function compare(map: Map<string, string>, want: Record<string, string>): string[] {
@@ -103,20 +147,24 @@ function unknownTokens(map: Map<string, string>, known: Record<string, string>[]
 }
 
 describe('设计 token 层（dsh 逐字移植）', () => {
-  it('★ 三层 token 逐条对上 dsh 快照（亮暗各 163 条：static 73 / alias 79 / specific 11）', () => {
+  it('★ 三层 token 逐条对上 dsh 快照（亮暗各 190 条：static 77 / alias 101 / specific 11 + 无层 menu-surface-fill）', () => {
     expect(light().size).toBeGreaterThan(0)
-    expect(compare(light(), SNAPSHOT.static.light)).toEqual([])
-    expect(compare(light(), SNAPSHOT.alias.light)).toEqual([])
-    expect(compare(light(), SNAPSHOT.specific.light)).toEqual([])
-    expect(compare(dark(), SNAPSHOT.static.dark)).toEqual([])
-    expect(compare(dark(), SNAPSHOT.alias.dark)).toEqual([])
-    expect(compare(dark(), SNAPSHOT.specific.dark)).toEqual([])
+    for (const [family, label] of [
+      [SNAPSHOT.static, 'static'], [SNAPSHOT.alias, 'alias'], [SNAPSHOT.specific, 'specific'], [SNAPSHOT.extra, 'extra'],
+    ] as const) {
+      expect(compare(light(), family.light), `${label} 亮档`).toEqual([])
+      expect(compare(dark(), family.dark), `${label} 暗档`).toEqual([])
+    }
+    // 条数钉住（0.2.1-rc.5 的应用产物）：漏抄一整档、或把同名 token 抄重了都会在这行露馅
+    expect(SNAPSHOT.counts.static + SNAPSHOT.counts.alias + SNAPSHOT.counts.specific + SNAPSHOT.counts.extra, 'dsh 应用产物的 token 总数').toBe(190)
     // 条数也钉住：漏抄一整档（比如 dark 的 specific 11 条）光靠 compare 是发现不了的
     // ——compare 只查「快照里有的」在不在，少了一整档就等于「快照里那些键全缺失」，那会红；
     //    但反过来「多抄了几条 dsh 没有的」得靠下面这行。
     const known = [
-      SNAPSHOT.static, SNAPSHOT.alias, SNAPSHOT.specific, SNAPSHOT.code,
-      { light: SNAPSHOT.vars }, { light: SNAPSHOT.scrollbar },
+      SNAPSHOT.static, SNAPSHOT.alias, SNAPSHOT.specific, SNAPSHOT.extra, SNAPSHOT.code,
+      { light: SNAPSHOT.vars }, { light: SNAPSHOT.varsBody }, { light: SNAPSHOT.focus },
+      SNAPSHOT.onboarding, SNAPSHOT.gradients,
+      { light: SNAPSHOT.scrollbar },
       { light: SNAPSHOT.elevation.light }, { light: SNAPSHOT.elevation.perElement },
       { light: SNAPSHOT.typography.light },
       { light: { [SNAPSHOT.cornerShape.name]: SNAPSHOT.cornerShape.value } },
@@ -129,18 +177,31 @@ describe('设计 token 层（dsh 逐字移植）', () => {
     const lightStatic = SNAPSHOT.static.light
     const darkStatic = SNAPSHOT.static.dark
     const diff = Object.keys(lightStatic).filter((k) => lightStatic[k] !== darkStatic[k])
-    expect(diff, '唯一该不同的是 neutral-bluish-60（245,246,247 → 249,250,251）').toEqual(['--daluo-static-neutral-bluish-60'])
-    // 页面上（改名前）这个值也要真的分档
-    expect(light().get('--daluo-static-neutral-bluish-60')).toBe('rgb(245, 246, 247)')
-    expect(dark().get('--daluo-static-neutral-bluish-60')).toBe('rgb(249, 250, 251)')
+    expect(diff, '唯一该不同的是 neutral-bluish-60（#f5f6f7 → #f9fafb）').toEqual(['--daluo-static-neutral-bluish-60'])
+    // 页面上也要真的分档（0.2.1-rc.5 的应用产物用 hex 记法，快照存的是**原文**，不换成 rgb()）
+    expect(light().get('--daluo-static-neutral-bluish-60')).toBe('#f5f6f7')
+    expect(dark().get('--daluo-static-neutral-bluish-60')).toBe('#f9fafb')
   })
 
   it('★ 字体与动效：dsh 的两套字体栈，且代码栈**不带裸 monospace 尾巴**', () => {
-    expect(compare(light(), SNAPSHOT.vars)).toEqual([])
-    const code = light().get('--daluo-font-family-code') ?? ''
-    expect(hasBareMonospace(code), 'dsh 注释点名的坑：带裸 monospace ⇒ Windows 中文掉 SimSun').toBe(false)
-    expect(code).toContain("'SF Mono'")
-    expect(light().get('--daluo-font-family')).toContain("'PingFang SC'")
+    // 基础层（字体栈/动效曲线/圆角梯）与 dsh base.css 逐条对齐：dsh 把同名字体 token 在 body 上
+    // 二次声明成 `var(--dsh-font-family-text,默认栈), 默认栈` 的链（用户偏好一动整链跟着换），两档都要对。
+    // base.css 在 dsh 里是 **两档**：`:root` 给默认栈、`body` 用运行时变量二次声明（后者胜出）。
+    // daluo 两档都落在 `:root` 上——合并后的**生效值**才是要逐条比对的。
+    expect(compare(light(), { ...SNAPSHOT.vars, ...SNAPSHOT.varsBody }), 'base.css 生效值').toEqual([])
+    expect(SNAPSHOT.vars['--daluo-font-family-text-default']).toContain('-apple-system')
+    expect(SNAPSHOT.varsBody['--daluo-font-family']).toContain('var(--daluo-user-font-family-text,')
+    expect(SNAPSHOT.varsBody['--daluo-font-family-code']).toContain('var(--daluo-user-font-family-code,')
+    const codeDefault = light().get('--daluo-font-family-code-default') ?? ''
+    expect(hasBareMonospace(codeDefault), 'dsh 注释点名的坑：带裸 monospace ⇒ Windows 中文掉 SimSun').toBe(false)
+    expect(codeDefault).toContain('"SF Mono"')
+    expect(light().get('--daluo-font-family-text-default')).toContain('"PingFang SC"')
+    expect(light().get('--daluo-font-family-code'), '代码字体栈必须是链（用户偏好可替换）').toContain('var(--daluo-font-family-code-default)')
+    expect(light().get('--daluo-font-family-brand')).toContain('"Montserrat"')
+    // 圆角是 6 档（xs/sm/md/lg/xl/panel），不是散落在规则里的字面量
+    expect(['xs', 'sm', 'md', 'lg', 'xl', 'panel'].map((k) => light().get(`--daluo-radius-${k}`))).toEqual([
+      '4px', '8px', '12px', '16px', '20px', '28px',
+    ])
     // **接线**：栈定义了但没人用 = 白定义（本页 39 处字体声明都该走它）
     expect(css, '页面里不该再有裸 ui-monospace').not.toContain('ui-monospace')
     expect(css.match(/var\(--daluo-font-family-code\)/g)?.length ?? 0).toBeGreaterThan(20)
@@ -181,9 +242,15 @@ describe('设计 token 层（dsh 逐字移植）', () => {
     expect(dark().has('--fg'), '暗色不该再单独覆盖短名（别名自己会翻）').toBe(false)
   })
 
-  it('★ 排印：dsh 的 180 条 `--dsw-font-*` 逐条对上（标题/正文/代码，全是 calc(Npx + delta)）', () => {
+  it('★ 排印：dsh 的 184 条排印 token 逐条对上（180 条 `--dsw-font-*` + 4 条字号增量派生）', () => {
     expect(compare(light(), SNAPSHOT.typography.light)).toEqual([])
-    expect(Object.keys(SNAPSHOT.typography.light).length, 'dsh 的排印表条数').toBeGreaterThan(150)
+    expect(Object.keys(SNAPSHOT.typography.light).length, 'dsh 的排印表条数（含 content/code 字号派生）').toBe(184)
+    // 字号增量是 **dsh 公式**，不是写死的 px：对话字号偏好一动，标题/正文/代码一起缩放
+    expect(light().get('--daluo-content-font-delta')).toBe('calc(var(--daluo-content-font-size,14px) - 14px)')
+    expect(light().get('--daluo-content-font-size-secondary')).toBe(
+      'min(calc(var(--daluo-content-font-size,14px) - 1px), max(13px, calc(var(--daluo-content-font-size,14px) - 2px)))',
+    )
+    expect(light().get('--daluo-code-font-delta')).toBe('calc(var(--daluo-code-font-size,11px) - 11px)')
     // 语义：字号必须跟着对话字号偏好走（calc + delta），不是写死的 px —— 这是 dsh 排版稳的机制
     expect(light().get('--daluo-font-markdown-h1')).toContain('calc(21px + var(--daluo-content-font-delta))')
     expect(light().get('--daluo-font-xxs-12')).toBe('12px/18px var(--daluo-font-family)')
@@ -201,7 +268,45 @@ describe('设计 token 层（dsh 逐字移植）', () => {
     expect(compare(light(), SNAPSHOT.elevation.perElement)).toEqual([])
     // 语义：柔光阴影**必须**由 0.5px 描边起头（dsh 的设计：分离靠描边，不靠粗阴影）
     expect(light().get('--daluo-elevation-soft')).toMatch(/^var\(--daluo-elevation-stroke\)/)
-    expect(light().get('--daluo-elevation-stroke')).toBe('0 0 0 0.5px var(--daluo-elevation-stroke-color)')
+    expect(light().get('--daluo-elevation-stroke')).toBe('0 0 0 .5px var(--daluo-elevation-stroke-color)')
+    // 0.2.1-rc.5 的两处真实变化：遮罩不再虚化、浮层改用 40px 磨砂
+    expect(light().get('--daluo-mask-blur'), '旧版是 blur(2px)，应用产物是 none').toBe('none')
+    expect(light().get('--daluo-menu-backdrop-filter')).toBe('blur(40px) saturate(150%)')
+    expect(compare(light(), SNAPSHOT.gradients.light)).toEqual([])
+    expect(compare(dark(), SNAPSHOT.gradients.dark)).toEqual([])
+  })
+
+  it('★ 其余 token 家族也全量搬（焦点环 / onboarding / 设置卡 / 无层浮层面）', () => {
+    expect(compare(light(), SNAPSHOT.focus)).toEqual([])
+    expect(compare(light(), SNAPSHOT.onboarding.light)).toEqual([])
+    expect(compare(dark(), SNAPSHOT.onboarding.dark)).toEqual([])
+    expect(light().get('--daluo-focus-ring-width')).toBe('2px')
+    expect(light().get('--daluo-alias-onboarding-accent')).toBe('#3964fe')
+    expect(light().get('--daluo-alias-settings-card-fill')).toBe('var(--daluo-alias-bg-layer-2)')
+    expect(light().get('--daluo-alias-settings-card-stroke')).toBe('var(--daluo-alias-border-l4)')
+    // 浮层磨砂面：dsh 里唯一不带层前缀的位；specific-menu 指向它（旧版是不透明的 bg-layer-3）
+    expect(light().get('--daluo-menu-surface-fill')).toBe('#f8f9fa94')
+    expect(dark().get('--daluo-menu-surface-fill')).toBe('#43454a73')
+    expect(light().get('--daluo-specific-menu')).toBe('var(--daluo-menu-surface-fill)')
+  })
+
+  it('★ dsh Web GUI 真浏览器算出来的 402 条 --dsw-* 一条不缺（亮暗各一份计算值快照）', () => {
+    const fixture = JSON.parse(
+      readFileSync(join(import.meta.dirname, 'fixtures', 'dsh-web-0.2.1-rc.5.computed.json'), 'utf8'),
+    ) as { provenance: { method: string }; light: Record<string, string>; dark: Record<string, string> }
+    expect(fixture.provenance.method, '快照必须是真浏览器读的，不是从 CSS 文本推的').toContain('getComputedStyle')
+    expect(Object.keys(fixture.light).length, 'dsh 亮档 --dsw-* 计算值条数').toBe(402)
+    expect(Object.keys(fixture.light).sort()).toEqual(Object.keys(fixture.dark).sort())
+    const effectiveDark = new Map([...light(), ...dark()])
+    const missing: string[] = []
+    for (const theme of ['light', 'dark'] as const) {
+      const declared = theme === 'light' ? light() : effectiveDark
+      for (const name of Object.keys(fixture[theme])) {
+        const local = `--daluo-${name.slice('--dsw-'.length)}`
+        if (!declared.has(local)) missing.push(`${theme}: ${name} → ${local}`)
+      }
+    }
+    expect(missing.slice(0, 8), '这些是 dsh 在浏览器里**实际解析出来**的 token，缺一条就是缺一个 dsh 有的面').toEqual([])
   })
 
   describe('圆角曲率与整圆形状的**配对**（判据取自 dsh 自己的 spec，不是我们发明的）', () => {
@@ -287,9 +392,9 @@ describe('设计 token 层（dsh 逐字移植）', () => {
 
     it('给代码字体栈加回裸 monospace 尾巴 ⇒ 字体判据必须红', () => {
       const src = css
-      const mutated = src.replace("'PingFang SC', 'Microsoft YaHei';", "'PingFang SC', 'Microsoft YaHei', monospace;")
+      const mutated = src.replace('"PingFang SC", "Microsoft YaHei";', '"PingFang SC", "Microsoft YaHei", monospace;')
       expect(mutated, '变异必须真的改到源码').not.toBe(src)
-      expect(hasBareMonospace(tokensOf(mutated, ':root').get('--daluo-font-family-code') ?? '')).toBe(true)
+      expect(hasBareMonospace(tokensOf(mutated, ':root').get('--daluo-font-family-code-default') ?? '')).toBe(true)
     })
 
     it('造一个 dsh 没有的 token ⇒ 反方向判据必须红', () => {

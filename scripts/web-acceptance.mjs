@@ -226,6 +226,9 @@ try {
   chromeSession = (await send('Target.attachToTarget', { targetId, flatten: true })).sessionId
   await send('Page.enable', {}, chromeSession)
   await send('Runtime.enable', {}, chromeSession)
+  // **固定视口 1600×1000**（与 dsh 取证探针同一档）：headless 默认窗口只有 800×600 → 高 469px，
+  // 空态 hero + composer 正好卡在边界上（判据会飘）；token/元素对账也要求两边同一档尺寸。
+  await send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false }, chromeSession)
   eventHandlers.set('Runtime.exceptionThrown', [
     (params) =>
       pageErrors.push(
@@ -283,6 +286,47 @@ try {
     '界面缩放变量已发布（--ui-scale）',
     (await evaluate(chromeSession, 'getComputedStyle(document.documentElement).getPropertyValue("--ui-scale").trim()')) !== '',
   )
+
+  // ── token 层逐条对账（dsh 0.2.1-rc.5）：真浏览器里算出来的 190 条三层 token + 其余家族，
+  //    dsh 端与 daluo 端**同值**。快照不是抄 CSS 文本，而是在跑起来的 dsh Web GUI 上用
+  //    getComputedStyle 读的（`packages/server/test/fixtures/dsh-web-0.2.1-rc.5.computed.json`），
+  //    所以这条能抓住「源码看着一样、级联/继承/选择器一变就不一样」的漂移。
+  const TOKEN_FIXTURE = JSON.parse(
+    readFileSync(join(REPO, 'packages/server/test/fixtures/dsh-web-0.2.1-rc.5.computed.json'), 'utf8'),
+  )
+  const tokenNames = Object.keys(TOKEN_FIXTURE.light)
+  const readTokens = (names) => `(() => {
+    // 从 **body** 读（与 dsh 快照同一层）：dsh 的字体链覆盖声明在 body 上，html 上读会丢那一档
+    const cs = getComputedStyle(document.body)
+    const out = {}
+    for (const name of ${JSON.stringify(names)}) out['--daluo-' + name.slice('--dsw-'.length)] = cs.getPropertyValue('--daluo-' + name.slice('--dsw-'.length)).trim()
+    return JSON.stringify(out)
+  })()`
+  const 对账 = (want, got) =>
+    tokenNames
+      .map((name) => {
+        const local = `--daluo-${name.slice('--dsw-'.length)}`
+        const value = got[local]
+        return value === want[name] ? null : `${local}: dsh=${String(want[name])} daluo=${String(value ?? '(缺)')}`
+      })
+      .filter((line) => line !== null)
+  await evaluate(chromeSession, `(() => { document.documentElement.dataset.theme = 'light'; return true })()`)
+  await new Promise((resolve) => setTimeout(resolve, 250))
+  const 亮档diff = 对账(TOKEN_FIXTURE.light, JSON.parse(String(await evaluate(chromeSession, readTokens(tokenNames)))))
+  check(
+    `token 层亮档：${String(tokenNames.length)} 条 --dsw-* 与 dsh 真浏览器同值`,
+    亮档diff.length === 0,
+    亮档diff.slice(0, 6).join('\n'),
+  )
+  await evaluate(chromeSession, `(() => { document.documentElement.dataset.theme = 'dark'; return true })()`)
+  await new Promise((resolve) => setTimeout(resolve, 250))
+  const 暗档diff = 对账(TOKEN_FIXTURE.dark, JSON.parse(String(await evaluate(chromeSession, readTokens(tokenNames)))))
+  check(
+    `token 层暗档：${String(tokenNames.length)} 条 --dsw-* 与 dsh 真浏览器同值`,
+    暗档diff.length === 0,
+    暗档diff.slice(0, 6).join('\n'),
+  )
+  await evaluate(chromeSession, `(() => { document.documentElement.dataset.theme = 'light'; return true })()`)
 
   // 首屏视口约束：真会话可能有几十上百条，侧栏内容**不能**把中列撑出视口。
   // 这条是 2026-11-03 真跑抓到的缺陷的回归判据：body > #root > main 少了高度链时，
