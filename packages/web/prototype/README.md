@@ -9,7 +9,8 @@
 | `module2-composer.html` | 模块 2：输入卡（composer）状态画廊 —— 默认 / 多行+附件 / `@` 引用 / `/` 指令 / 发送中（停止+排队）/ 审批条 | 已落地 React（`Composer.tsx` + `ApprovalBar.tsx`） |
 | `module3-sidebar.html` | 模块 3：侧栏状态 —— 默认 / 搜索 / 搜索空结果 / 行操作菜单 / 重命名 / 删除确认（`?only=N` 逐卡看） | 已落地 React（`Sidebar.tsx` + `api.ts`，接真 `/sessions` 端点） |
 | `module4-dock.html` | 模块 4：右栏 dock 状态 —— 文件 / 文件筛选 / 终端 / 改动+diff / 收起 rail / 空改动（`?only=N` 逐卡看） | 已落地 React（`Dock.tsx` + `term.ts`，接 `/files` `/git` `/terminal*` 端点） |
-| `module5-events.html` | 模块 5：会话事件流状态 —— 载入 / 历史分页 / 工具流式 / 断线重连 / 后台任务 / 读取失败（`?only=N` 逐卡看） | **待用户定稿** |
+| `module5-events.html` | 模块 5：会话事件流状态 —— 载入 / 历史分页 / 工具流式 / 断线重连 / 后台任务 / 读取失败（`?only=N` 逐卡看） | 已落地 React（`Thread.tsx` + `useThread.ts`，接 `/thread` + `/events`） |
+| `module6-approval.html` | 模块 6：审批与提问 —— 写文件审批 / 危险命令 / 单选提问 / 多选提问 / 多条待应答 / 过期失效（`?only=N` 逐卡看） | **待用户定稿** |
 
 约定：字形沿用 TUI（`❯ ● ✻ ◌ ✓ ◆`，来源 `packages/cli/src/tui/layout.ts` 的 `GLYPH`）；目录/分支在输入卡下方的环境条；
 尺寸口径：侧栏 272 / 中列内容 812 / 右栏 320；输入卡圆角 24、发送键 32；亮暗两档一致。
