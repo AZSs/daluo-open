@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import { deleteSession, fetchSessions, interruptSession, renameSession, sendPrompt, setSessionOrder, type SessionGroupInfo, type SessionRow } from './api.ts'
+import { CommandPalette } from './components/CommandPalette.tsx'
 import { ConversationView } from './components/ConversationView.tsx'
 import { Dock } from './components/Dock.tsx'
 import { EmptyView } from './components/EmptyView.tsx'
 import { SettingsPage } from './components/SettingsPage.tsx'
 import { Sidebar } from './components/Sidebar.tsx'
+import { relativeTime } from './time.ts'
 import { useThread } from './useThread.ts'
+import type { 面板条目 } from './commands.ts'
 
 type View = 'conv' | 'empty' | 'settings'
 type Theme = 'light' | 'dark'
@@ -27,15 +30,21 @@ export function App() {
   const [title, setTitle] = useState('新会话')
   const [dockOpen, setDockOpen] = useState(true)
   const [sendError, setSendError] = useState<string | null>(null)
+  const [palette, setPalette] = useState(false)
   const thread = useThread(activeName)
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
   }, [theme])
 
-  // 侧栏底部那枚 `⌘,` 得真能用：打开设置（Esc 由设置页的「返回会话」兜底）。
+  // ⌘K / Ctrl+K = 命令面板（再按一次关掉）；⌘, = 设置（侧栏那枚 kbd 得真能用）。
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setPalette((open) => !open)
+        return
+      }
       if ((event.metaKey || event.ctrlKey) && event.key === ',') {
         event.preventDefault()
         setView('settings')
@@ -111,6 +120,23 @@ export function App() {
   const select = (row: SessionRow): void => {
     openSession(row.name, row.title ?? row.name)
   }
+
+  // 命令面板条目：动作在前（全局命令），会话按侧栏顺序在后；不做拼音/模糊，够用即止。
+  const 现在 = Date.now()
+  const paletteItems: readonly 面板条目[] = [
+    { id: 'action:new', group: '动作', label: '新会话', hint: '⌘N', keywords: 'new chat', run: newChat },
+    { id: 'action:settings', group: '动作', label: '打开设置', hint: '⌘,', keywords: 'settings 提供方 模型 外观', run: () => { setView('settings') } },
+    { id: 'action:theme', group: '动作', label: theme === 'dark' ? '切换到浅色主题' : '切换到深色主题', hint: '主题', keywords: 'theme dark light', run: () => { setTheme(theme === 'dark' ? 'light' : 'dark') } },
+    { id: 'action:reload', group: '动作', label: '刷新会话列表', hint: 'R', keywords: 'refresh reload', run: () => { void reload() } },
+    ...groups.flatMap((group) => group.sessions.map((row) => ({
+      id: `session:${row.name}`,
+      group: '会话' as const,
+      label: row.title ?? row.name,
+      hint: relativeTime(row.lastActiveMs, 现在),
+      keywords: `${row.name} ${group.name}`,
+      run: () => { setView('conv'); select(row) },
+    }))).slice(0, 80),
+  ]
 
   const send = async (text: string): Promise<void> => {
     if (activeName === null) return
@@ -205,6 +231,7 @@ export function App() {
         )}
       </main>
 
+      {palette ? <CommandPalette items={paletteItems} onClose={() => { setPalette(false) }} /> : null}
       <Dock collapsed={!dockOpen} onToggle={() => setDockOpen((open) => !open)} />
     </div>
   )

@@ -258,10 +258,7 @@ export function Thread({ view, loading, error, liveText, visible, onLoadEarlier,
           return (
             <div className="turn user-turn" key={`${String(turn.seq)}-${String(index)}`}>
               <div>
-                <div className="user-bubble">
-                  <span className="u-mark">❯</span>
-                  {turn.text}
-                </div>
+                <div className="user-bubble">{turn.text}</div>
                 <div className="user-meta">
                   {turn.ts === undefined ? null : <span>{new Date(turn.ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span>}
                 </div>
