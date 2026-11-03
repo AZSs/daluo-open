@@ -56,6 +56,9 @@ export function SettingsPage({ onClose, session, onTheme }: SettingsPageProps) {
   return (
     <div className="settings">
       <div className="set-nav">
+        <button className="back" onClick={onClose} title="返回会话">
+          <span aria-hidden="true">←</span> 返回
+        </button>
         <div className="gtitle">设置</div>
         {([
           ['◐', '外观', 'appearance'],
@@ -66,9 +69,6 @@ export function SettingsPage({ onClose, session, onTheme }: SettingsPageProps) {
             <span className="g">{icon}</span>{label}
           </button>
         ))}
-        <div style={{ marginTop: 'auto', padding: '10px 8px 0' }}>
-          <button className="btn" onClick={onClose}>← 返回会话</button>
-        </div>
       </div>
 
       <div className="set-body">
