@@ -1001,8 +1001,17 @@
       token/用时 pill 删除。daluo 实测与 dsh 真机同值（user 845×76、气泡 h42/radius20/padding 10 16、用时行
       845×33、tail 845×32）；`verify:web` 新增「会话流内部」判据并做过违规样本变红（用时文案改「完成了」→ exit 1）。
       *本批边界*：tail 的 TurnUsagePanel（用量 pill+弹窗）随第五批统计组；「加载更早」chip 不做（大罗一次性装载，
-      不放假控件）；点赞/点踩无后端不做。*剩余*：③markdown 排印 ④工具卡组 ⑤输入区内部（seat 170 vs 现 122：
-      goal-bar 36 + card 98 + dock 26）⑥左栏组 ⑦右栏/设置/菜单余项 + 轨迹页。每批保持 check + verify:web 全绿。
+      不放假控件）；点赞/点踩无后端不做。
+      **③markdown 排印组已落地（第十五批）**：`dsh-ui/styles/markdown.css` 逐字搬运 dsh
+      `MarkdownText.module.css`（根类沿用 `.md`；`:global()` 展开、`--ds-*` token 换名两条机械映射），
+      `Markdown.tsx` 表格改成 dsh 的 `dsh-md-tableScroll/tableFill` wrapper（≥4 列自然宽+悬停滚动、对齐改内联
+      `textAlign`），`page.css` 手抄 `.md` 排印整组删除。daluo 真机计算值与 dsh 真机同值：根 14/24 anywhere、
+      h2 19/700/28 + 32/16、strong 600、li 间距 6、ul 左 18、行内码 12.25/19 + 0 5 + radius 8、表格 th
+      10 16/13-22/500/l3、td 10 16/13-22/l2。`verify:web` 新增「markdown 排印」判据并做过违规样本变红
+      （注释掉 markdown.css → exit 1）；顺带修掉「首条会话太短导致三段结构误红」的验收不稳定（先真发 3 条
+      消息造确定性底料）。*本批边界*：fileMention/图片/KaTeX/citation 无对应 DOM 不伪造；代码块皮肤留第 4 批。
+      *剩余*：④工具卡组 ⑤输入区内部（seat 170 vs 现 122：goal-bar 36 + card 98 + dock 26）⑥左栏组
+      ⑦右栏/设置/菜单余项 + 轨迹页。每批保持 check + verify:web 全绿。
     - [ ] P6 之后的未收账（都带指针，不许当已收）：①图片预览字节端点（`/file` 对二进制 415 + CSP 只有 `img-src data:`）；
       ②轨迹的搜索/导轨四投影/详情面板/行点击跳转未迁；③`/live` 无 `id:` 帧 ⇒ 断线期间增量不可恢复（服务端现状）；
       ④`/watch` 断线 + `Last-Event-ID` 续取的端到端链路只到纯逻辑判据，未见真浏览器；⑤`/file-version` 探针不接会话
