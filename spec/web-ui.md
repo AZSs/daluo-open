@@ -3327,3 +3327,22 @@ codegen（Hono + OpenAPI + 生成客户端）解决；本仓取**便宜形态**�
 见 `.scratch/web-prototype/impl-composer-*.png`；`npm run check` 全绿（pre-commit hook）。
 **边界**：菜单/附件/模型都是样例数据；`@` 的真实文件索引、附件上传、`/` 命令派发、模型切换生效等
 要等数据层 / 运行时模块；顶栏「运行中」仍是静态演示（模块 3 接会话列表与事件后改成真实状态）。
+
+**模块 3（本次）：侧栏会话列表接真数据 + 行操作**（用户定稿：删除要删日志、行操作要有会话链接、搜索不搜内容、不展示账号）：
+
+| 面 | 落地 |
+|---|---|
+| 列表 | `GET /sessions?grouped=1` 真数据（目录 = 工作区分组、活动工作区排最前、计数与最近时间）；`revision` 暂不轮询 |
+| 搜索 | **只搜标题**（用户口径「搜索不需要包含内容」）——客户端在已取到的标题上过滤 + 高亮；`⌘K` 聚焦、`Esc` 清空、命中计数、空结果态 |
+| 重命名 | 行内 input（`Enter` 保存 / `Esc` 取消 / 失焦取消，空名拒绝）→ `POST /sessions/rename`，成功后重取列表 |
+| 删除 | 行内两步确认（文案写明「日志一起删、不可恢复」）→ `POST /sessions/delete`（服务端 `rm` 日志；在跑 409 原样提示） |
+| 会话链接 | 行操作「复制会话链接」→ `?session=<name>` 深链（`navigator.clipboard`）；打开深链进入该会话选中态 |
+| 置顶 | 行操作「置顶」→ `POST /sessions/order` 把该会话写到手工顺序首位 |
+| 账号 | **没有账号机制 ⇒ 侧栏底部不再展示账号行**（只留「设置」）；原型与实现同步删 |
+| 跨目录同名 | 行身份 = `(root, name)`（同名文件可跨目录撞名）；`/sessions/*` 只作用于活动根 ⇒ **只有活动工作区的行有 `⋯` 操作** |
+
+**验证**：`npm run typecheck` 0 错误；`vite build` 通过；`npm run check` 全绿；CDP 对临时工作区（3 条会话）真机验收——
+列表来自真实接口、搜索 4 命中且高亮、`navigator.clipboard.readText()` 读回 `http://…/?session=<name>`、
+重命名落盘（标题变「侧栏真实重命名」）、删除后文件数 3 → 2；截图见 `.scratch/web-prototype/impl-sidebar-*.png`；
+`packages/web/test/time.test.ts` 6 个单测。
+**边界**：会话内容渲染/切换仍是静态会话流（事件流模块接入后才按 `?session=` 载入真实 thread）；行操作只覆盖活动工作区。
