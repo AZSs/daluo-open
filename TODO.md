@@ -990,9 +990,13 @@
       `dsh-chat.mjs` 能起 5100 端口的 dsh web（绑定 daluo 目录）、点开历史会话并截图/量计算值；
       真机布局图入 `spec/web-ui.md` 决策 25-terdecies（中列头 76 两行、会话列 845@x=514、
       composerSeat 1313×170 浮层 = goal-bar 36 + card 877×98 + dock 26、左栏行高 36/新会话 252×38 等），
-      基准截图 `shots/dsh-real/*.png`。**剩余批次**：①中列头+会话 body 结构 ②会话流内部（回合尾行/actions/older chip）
-      ③markdown 排印（标题/表格/inline code pill/代码块）④工具卡组（ToolRow/ToolCallTree/ToolDetails/QuestionToolRow）
-      ⑤输入区（goal-bar/dock chip/底部状态栏）⑥左栏组 ⑦右栏/设置/菜单余项 + 轨迹页。每批保持 check + verify:web 全绿。
+      基准截图 `shots/dsh-real/*.png`。
+      **①会话体外壳已落地（第十三批）**：`.convbody / .scrollbody[data-conversation-scroll] / .viewArea /
+      #stream 845 列 / .composerseat` 三段结构 + sticky 输入区（z7 + 36px 渐隐）；daluo 实测 845 列 @x=514
+      与 dsh 真机同值、滚动器 1318 + margin-right 2 + gutter stable 同值；`verify:web` 新增「会话体三段结构」
+      判据并做过违规样本变红（删 `data-conversation-scroll` → exit 1）。*剩余*：②会话流内部（回合尾行/actions/
+      older chip/滚动指示）③markdown 排印 ④工具卡组 ⑤输入区内部（seat 170 vs 现 122：goal-bar 36 + card 98 +
+      dock 26）⑥左栏组 ⑦右栏/设置/菜单余项 + 轨迹页。每批保持 check + verify:web 全绿。
     - [ ] P6 之后的未收账（都带指针，不许当已收）：①图片预览字节端点（`/file` 对二进制 415 + CSP 只有 `img-src data:`）；
       ②轨迹的搜索/导轨四投影/详情面板/行点击跳转未迁；③`/live` 无 `id:` 帧 ⇒ 断线期间增量不可恢复（服务端现状）；
       ④`/watch` 断线 + `Last-Event-ID` 续取的端到端链路只到纯逻辑判据，未见真浏览器；⑤`/file-version` 探针不接会话

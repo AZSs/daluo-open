@@ -476,6 +476,38 @@ try {
   })()`)
   check('轨迹页签可切换（.trajpane + #stream.traj-mode）', typeof traj === 'string' && traj.startsWith('ok'), String(traj).slice(0, 160))
 
+  // 会话体三段结构（第十三批：对齐 dsh ConversationRoot 的 `.body`/`.scrollBody`/`.viewArea`/`.composerSeat`）。
+  // 断言的是**结构与度量**，不是外观：真滚动器独立于 845px 居中列、输入区 sticky 贴底且带 36px 渐隐、
+  // 列落在 x=514/宽 845（dsh 真机实测同值）。三条任一退回旧布局（#stream 自己滚 / 输入区在滚动器外）即红。
+  const 会话体 = JSON.parse(String(await evaluate(chromeSession, `(() => {
+    const pick = (s) => document.querySelector(s)
+    const scroll = pick('[data-conversation-scroll]')
+    const stream = pick('#stream')
+    const seat = pick('[data-composer-seat]')
+    const card = pick('#composer')
+    const rect = (e) => { const b = e.getBoundingClientRect(); return { x: Math.round(b.x), w: Math.round(b.width) } }
+    const s = scroll === null ? null : getComputedStyle(scroll)
+    const st = seat === null ? null : getComputedStyle(seat)
+    const sm = stream === null ? null : getComputedStyle(stream)
+    return JSON.stringify({
+      scroll: s === null ? null : { overflowY: s.overflowY, marginRight: s.marginRight, gutter: s.scrollbarGutter,
+        scrollable: scroll.scrollHeight > scroll.clientHeight },
+      stream: stream === null ? null : { ...rect(stream), maxWidth: sm.maxWidth },
+      seat: st === null ? null : { position: st.position, bottom: st.bottom, zIndex: st.zIndex,
+        gradient: st.backgroundImage.startsWith('linear-gradient') },
+      card: card === null ? null : rect(card),
+    })
+  })()`)))
+  const 会话体OK =
+    会话体.scroll !== null && 会话体.scroll.overflowY === 'auto' && 会话体.scroll.marginRight === '2px' &&
+    会话体.scroll.gutter === 'stable' && 会话体.scroll.scrollable === true &&
+    会话体.stream !== null && 会话体.stream.w === 845 && 会话体.stream.x === 514 &&
+    Math.abs(Number.parseFloat(会话体.stream.maxWidth) - 845) <= 1 &&
+    会话体.seat !== null && 会话体.seat.position === 'sticky' && 会话体.seat.bottom === '0px' &&
+    会话体.seat.zIndex === '7' && 会话体.seat.gradient === true &&
+    会话体.card !== null && 会话体.card.w === 877
+  check('会话体三段结构（独立滚动器 / 845 列 @x=514 / sticky 输入区 z7）', 会话体OK, JSON.stringify(会话体))
+
   // 权限档芯片 / 侧栏任务段：P1-C 的两处接线（有档位才画芯片，空任务则不画 #tasks）
   const p1Chrome = await evaluate(chromeSession, `(() => {
     const values = {

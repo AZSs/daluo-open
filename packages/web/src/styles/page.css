@@ -814,9 +814,10 @@ header .btn svg{vertical-align:-2px;margin-right:.25rem}
 /* ── 空态居中（对 dsh ConversationRoot 的 '[data-phase='hero'] .scrollBody{justify-content:center}'，
    2026-09-17）：没选会话时 composer 与 hero 一起**垂直居中**（不是 hero 在左上、卡片钉在底部）。
    'padding-bottom:32px' 让整组浮在中心上方一点（dsh 的 .composerHero 同款）。 */
-section[data-hero="1"]{justify-content:center;gap:8px;padding-bottom:32px}
-section[data-hero="1"] .streamwrap{flex:0 0 auto}
-section[data-hero="1"] #stream{overflow:visible;padding:0}
+section[data-hero="1"] .convbody{justify-content:center;gap:8px;padding-bottom:32px}
+section[data-hero="1"] .scrollbody{flex:0 0 auto;overflow:visible;margin-right:0;scrollbar-gutter:auto}
+section[data-hero="1"] .viewArea{padding:0}
+section[data-hero="1"] #stream{overflow:visible;padding:0;max-width:none}
 section[data-hero="1"] .hero{flex:none;padding:0 1rem}
 /* 芯片（工作区名 / 模型名 + ▾）= dsh InputBar 的芯片状闭合控件（2026-09-20 决策 68 逐值）：
    '.select' 给形状与排印——**无边框**、圆角 8px、高 28px、13/20 **500** secondary；
@@ -958,7 +959,8 @@ select.chip:hover{color:var(--daluo-alias-label-primary)}
    行间 **0.5px** 'border-l1'、回合首行一条 2px 分隔线 + 左上角 Turn 标签（8px/10px code、'border-radius:0 0 2px'）、
    表格字体走它排印表的 'xxs-12' 档、kind 徽章 10px/650/字距 .035em、高 19px、'padding:0 5px'、圆角 4px。
    原来的三层缩进树（回合→步→格）没有一处数据支撑它比平表更好看/更好用——同一份投影，改成平表。 */
-#stream.traj-mode{padding:0;gap:0}
+#stream.traj-mode{padding:0;gap:0;max-width:none}
+.viewArea.streamwrap:has(#stream.traj-mode){padding:0}
 .trajpane{flex:1;display:flex;flex-direction:column;min-height:0;background:var(--daluo-alias-bg-layer-1);--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}
 /* 轨迹工具栏：**一行、不折**（用户实测：窄列下四个投影按钮里的字各自换行成两行）。
    两处一起：①所有子元素 nowrap；②搜索框可缩（flex 基准 18rem、下限 6rem），统计文字可省略。 */
@@ -1234,28 +1236,32 @@ section{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden}
 /* 标题（dsh .crumbCurrent）：14/20、500、primary——不再是 12px 等宽的 .meta */
 #title{font-size:14px;line-height:20px;font-weight:500;color:var(--daluo-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .headerUtilities{position:relative;display:flex;flex:none;align-items:center;gap:8px;margin-left:20px}
-.tabs{position:relative;z-index:1;display:flex;gap:36px;margin-top:10px;padding-left:8px}
+/* 页签间距 = dsh `.viewTabs{gap:32px}`（第十三批改：原 36px 是估的，真机是 32） */
+.tabs{position:relative;z-index:1;display:flex;gap:32px;margin-top:10px;padding-left:8px}
 /* 页签用 aria-selected 表达"当前是哪一个"——**语义先于样式**（读屏与键盘同样能读到） */
 .tab{position:relative;padding:0 0 9px;border:none;background:transparent;color:var(--daluo-alias-label-tertiary);font-size:13px;line-height:16px;font-weight:500;cursor:pointer}
 .tab::after{content:'';position:absolute;right:0;bottom:-1px;left:0;height:2px;border-radius:2px;background:transparent}
 .tab[aria-selected="true"]{color:var(--daluo-alias-state-business-primary)}
 .tab[aria-selected="true"]::after{background:var(--daluo-alias-state-business-primary)}
-.streamwrap{position:relative;flex:1;display:flex;min-height:0}
-/* 消息间节奏 = dsh '--dsh-chat-flow-gap' 的**默认值 16px**（ChatView.module.css:49-52：
-   '.column > :not([hidden]) ~ :not([hidden]){margin-top:var(--dsh-chat-flow-gap,16px)}'），
-   容器内边距 16px（dsh 同值）。**改前写 8px 是把特例当默认**：dsh 里 8px 只给
-   '.flowItem[data-turn-process-answer]'（:62-64，收起的「过程→答复」对）。daluo 的 DOM 比 dsh 扁
-   ——工具组('.tgroup')/回执都是 '#stream' 的直接孩子，dsh 里它们包在同一个 flowItem 内——
-   没有那个配对单位可挂 ⇒ 取默认值、一律 16px（2026-09-20 样式差异审计 P1#1；spec/web-ui.md 决策 66）。
-   **横向内边距 = max(32px, (流区 − 内容列宽)/2)**（决策 65 定的居中手法 + 决策 66 补的下限）——
-   32px 是 dsh 的下限：'.scroll{padding:16px calc(var(--dsh-composer-side-clearance) + 16px)}'
-   （side-clearance=16px，ConversationRoot.module.css:363）⇒ 窄视口下 dsh 的正文恒比视口窄 32px。
-   改前是 'max(0px,…)'，流区比内容列窄时内边距归零、正文贴边（审计 P3#14）。
-   居中收在**容器**这一层，所有孩子（含 '.msg.user' 的 'margin-left:auto'）自动落进同一条列，
-   不必给每个消息类各写一遍。hero / traj 两态各自把 padding 归零（要满宽），特异性更高，不受影响。 */
-/* 消息间距（dsh ChatView.module.css 源声明）：流项默认 `--dsh-chat-flow-gap:6px`，
-   assistant「回应」项是 **12px**（12 = gap 6 + 该项自身再让 6）。本仓原来一律 16px。 */
-#stream{flex:1;overflow:auto;padding:1rem max(32px, calc((100% - var(--daluo-chat-content-width)) / 2));display:flex;flex-direction:column;gap:6px}
+/* ── 会话体三段（逐条对 dsh ConversationRoot.module.css 的 `.body` / `.scrollBody` / `.viewArea` /
+   `.composerSeat`，2026-11-03 第十三批）──────────────────────────────────────────────────────
+   dsh 的层级是：`body`（定位上下文 + 内容宽度轴）→ `scrollBody`（**真滚动器**：
+   `margin-right:2px; overflow-y:auto; scrollbar-gutter:stable`）→ `viewArea`（`flex:1 0 auto`，
+   里面是 ChatView 的 `.scroll{padding:16px calc(side-clearance + 16px)}` + `.column`）+
+   `composerSeat`（`position:sticky; bottom:0; z-index:7`，顶部 36px 由底色的 0% 渐隐到实色）。
+   本仓原来把「滚动器」和「居中列」挤在 `#stream` 一个元素上、输入区是滚动器外的兄弟——
+   滚到顶时输入区不动、正文与它之间永远空一条；且无法复刻 dsh 的「正文从输入区底下淡出」。
+   拆开之后：滚动的只有 `.scrollbody`；`#stream` 只负责 845px 居中列；输入区 sticky 在滚动器内。 */
+.convbody{position:relative;flex:1;display:flex;flex-direction:column;min-height:0}
+.scrollbody{display:flex;flex:1;flex-direction:column;min-height:0;margin-right:2px;overflow-y:auto;scrollbar-gutter:stable}
+/* 正文内边距：dsh '.scroll{padding:16px calc(var(--dsh-composer-side-clearance) + 16px)}'（16/32） */
+.viewArea.streamwrap{display:flex;flex:1 0 auto;flex-direction:column;min-height:0;padding:16px 32px}
+/* 消息间节奏（dsh ChatView：流项默认 gap 6px、assistant「回应」项 12px）。**居中收在列这一层**：
+   所有孩子（含 '.msg.user' 的 'margin-left:auto'）自动落进同一条 845px 列。 */
+#stream{flex:1;display:flex;flex-direction:column;gap:6px;max-width:var(--daluo-chat-content-width);width:100%;margin:0 auto;overflow:visible}
+/* 输入区座位（dsh `.composerSeat`）：sticky 贴底 + 顶部 36px 渐隐（像素停点，不是百分比——
+   草稿长高时渐隐带不变、下方实色区变高）。z-index 7 盖住 markdown 代码块的 sticky 头（dsh 同值）。 */
+.composerseat{position:sticky;bottom:0;z-index:7;flex:none;display:flex;flex-direction:column;background:linear-gradient(180deg,color-mix(in srgb,var(--daluo-alias-bg-base) 0%,transparent) 0px,var(--daluo-alias-bg-base) 36px)}
 /* dsh `.flowItem[data-chat-group-part="response"]{--dsh-chat-flow-gap:12px}` ⇒ 在 gap 6 之上再多 6 */
 .msg.assistant{margin-top:6px}
 /* 短会话**贴着输入框往上长**（2026-09-19，用户实测"这布局你自己看着对吗"）：改前内容顶在上面、

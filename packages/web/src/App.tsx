@@ -116,54 +116,64 @@ export function App(): ReactNode {
           view={view}
           onView={setView}
         />
-        <div className="streamwrap">
-          <div id="stream" className={view === 'trajectory' ? 'traj-mode' : undefined}>
-            {view === 'trajectory' ? (
-              <TrajectoryView session={state.session} />
-            ) : (
-              <>
-                <Stream
-                  events={state.events}
-                  pendingUser={state.pendingUser}
-                  running={state.running}
-                  session={state.session?.name ?? null}
-                  processDisplay={state.prefs.processDisplay}
-                  focusSeq={focusSeq}
-                  workspaceName={
-                    state.activeRoot === null ? null : (state.activeRoot.split('/').filter(Boolean).pop() ?? null)
-                  }
-                  onOpenWorkspace={() => {
-                    // 旧页 chip 就是「用头部那个控件」：等价于点一下侧栏 `#wsgroup`（trigger 自带开合）。
-                    document.getElementById('wsgroup')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-                  }}
-                />
-                {state.note !== null && !settingsOpen ? (
-                  <div className={`note${state.note.tone === 'error' ? ' err' : ''}`} key={state.note.id}>
-                    {state.note.text}
-                  </div>
-                ) : null}
-              </>
-            )}
+        {/* 会话体三段（dsh ConversationRoot.module.css：`.body` / `.scrollBody` / `.viewArea`）。
+            **滚动器 = `.scrollbody`**，消息列 `#stream` 只负责居中（max-width 845）；输入区是
+            `.composerseat`（dsh 同名，`position:sticky;bottom:0`）——滚到顶时它仍贴底、正文从它底下
+            淡出。TurnRail 挂在 `.convbody` 上（绝对定位，不随内容滚走）。 */}
+        <div className="convbody">
+          <div className="scrollbody" data-conversation-scroll="">
+            <div className="viewArea streamwrap">
+              <div id="stream" className={view === 'trajectory' ? 'traj-mode' : undefined}>
+                {view === 'trajectory' ? (
+                  <TrajectoryView session={state.session} />
+                ) : (
+                  <>
+                    <Stream
+                      events={state.events}
+                      pendingUser={state.pendingUser}
+                      running={state.running}
+                      session={state.session?.name ?? null}
+                      processDisplay={state.prefs.processDisplay}
+                      focusSeq={focusSeq}
+                      workspaceName={
+                        state.activeRoot === null ? null : (state.activeRoot.split('/').filter(Boolean).pop() ?? null)
+                      }
+                      onOpenWorkspace={() => {
+                        // 旧页 chip 就是「用头部那个控件」：等价于点一下侧栏 `#wsgroup`（trigger 自带开合）。
+                        document.getElementById('wsgroup')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+                      }}
+                    />
+                    {state.note !== null && !settingsOpen ? (
+                      <div className={`note${state.note.tone === 'error' ? ' err' : ''}`} key={state.note.id}>
+                        {state.note.text}
+                      </div>
+                    ) : null}
+                  </>
+                )}
+              </div>
+            </div>
+            <div className="composerseat" data-composer-seat="">
+              {/* key = ask.id：换一条请求就重置输入态（上一条的草稿/勾选不带进下一条）。 */}
+              <AskBar key={state.ask?.id ?? 'none'} ask={state.ask} running={state.running} />
+              <Composer
+                prefs={state.prefs}
+                running={state.running}
+                queueCount={state.queue.length}
+                hasSession={state.session !== null}
+                onOpenSettings={() => setSettingsOpen(true)}
+                toolsSlot={
+                  <AccessChip
+                    session={state.session?.name ?? null}
+                    events={state.events}
+                    envProfile={state.profile}
+                    onNote={(text, tone) => store.note(text, tone)}
+                  />
+                }
+              />
+            </div>
           </div>
           {view === 'trajectory' ? null : <TurnRail events={state.events} onJumpSeq={setFocusSeq} />}
         </div>
-        {/* key = ask.id：换一条请求就重置输入态（上一条的草稿/勾选不带进下一条）。 */}
-        <AskBar key={state.ask?.id ?? 'none'} ask={state.ask} running={state.running} />
-        <Composer
-          prefs={state.prefs}
-          running={state.running}
-          queueCount={state.queue.length}
-          hasSession={state.session !== null}
-          onOpenSettings={() => setSettingsOpen(true)}
-          toolsSlot={
-            <AccessChip
-              session={state.session?.name ?? null}
-              events={state.events}
-              envProfile={state.profile}
-              onNote={(text, tone) => store.note(text, tone)}
-            />
-          }
-        />
       </section>
       <Dock />
       <SettingsPanel open={settingsOpen} onClose={() => setSettingsOpen(false)} />
