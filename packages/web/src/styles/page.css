@@ -830,7 +830,9 @@ select.chip:hover{color:var(--daluo-alias-label-primary)}
    原型还有「智能体预设」，我们没有这个能力，不摆一页空壳。 */
 .setoverlay{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center}
 .setmask{position:absolute;inset:0;background:var(--daluo-alias-bg-mask-1);backdrop-filter:var(--daluo-mask-blur);-webkit-backdrop-filter:var(--daluo-mask-blur)}
-.setpanel{position:relative;z-index:1;display:flex;width:800px;height:min(800px,calc(var(--ui-vh) - 48px));max-width:calc(var(--ui-vw) - 48px);border-radius:32px;overflow:hidden;background:var(--daluo-alias-bg-layer-2);box-shadow:var(--daluo-elevation-prominent);--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}
+/* dsh 0.2.1-rc.5 设置面板实测（1600×1000）：800×800 @ (400,100)、border-radius **28px**、
+   display:flex/row、overflow:hidden、max-width:calc(100vw - 48px)。改前圆角 32。 */
+.setpanel{position:relative;z-index:1;display:flex;width:800px;height:min(800px,calc(var(--ui-vh) - 48px));max-width:calc(var(--ui-vw) - 48px);border-radius:28px;overflow:hidden;background:var(--daluo-alias-bg-layer-2);box-shadow:var(--daluo-elevation-prominent);--daluo-scrollbar-thumb:var(--daluo-alias-scrollbar-bg-l2);--daluo-scrollbar-thumb-hover:var(--daluo-alias-scrollbar-hover-l2)}
 .setnav{flex:none;display:flex;flex-direction:column;gap:18px;width:188px;padding:22px 12px 0;box-sizing:border-box}
 .setnavtitle{padding:0 12px;font-size:16px;line-height:24px;font-weight:500;color:var(--daluo-alias-label-primary)}
 .setnavlist{display:flex;flex-direction:column;gap:4px}
@@ -901,7 +903,9 @@ select.chip:hover{color:var(--daluo-alias-label-primary)}
 .pvcardfoot{display:flex;align-items:center;gap:8px;margin:20px 0 0}
 .pvcardfoot .pvfootnote{flex:1;min-width:0;font-size:12px;color:var(--daluo-alias-label-tertiary);text-align:right}
 /* 设置页里的输入控件在 .pvinput（决策 64 把提供方表单换成左右两栏后，旧的 .setinput 没有消费者了） */
-.setselect{box-sizing:border-box;max-width:16rem;height:28px;padding:0 8px;border:0.5px solid var(--daluo-alias-border-l1);border-radius:6px;background:var(--daluo-alias-bg-layer-1);color:var(--daluo-alias-label-primary);font-size:13px;cursor:pointer}
+/* dsh 设置页控件实测：36 高、radius-md(12)、padding 0 14、底 specific-selector(#f5f6f7)、14px。
+   改前 28 高 / r6 / 0 8 / bg-layer-1 / 13px。 */
+.setselect{box-sizing:border-box;max-width:16rem;height:36px;padding:0 14px;border:0.5px solid var(--daluo-alias-border-l1);border-radius:var(--daluo-radius-md);background:var(--daluo-specific-selector);color:var(--daluo-alias-label-primary);font-size:14px;cursor:pointer}
 .setpages{flex:1;min-height:0;overflow:auto;padding:0 24px 24px}
 /* 面板内的回执（决策 64）：一条会消失的横幅，落在**用户正操作的那个面**上。
    它不占位（[hidden] 时零高），所以没回执时面板看起来没有任何多余的东西。 */
@@ -1899,8 +1903,9 @@ button.think-head:hover{color:var(--fg)}
    不换行，长值到 60% 封顶后就地换行。三条路都试过（活体各抓一次）：不设下限 ⇒ 长值把文字列挤扁；
    有下限但控制侧可收缩 ⇒ 短值被压成两行（danger-/full）；本式两处都对。 */
 .settext{flex:1 1 auto;min-width:9rem;display:flex;flex-direction:column;gap:4px;padding-right:48px}
-.setlabel{font-size:14px;line-height:22px;color:var(--daluo-alias-label-primary)}
-.setdesc{font-size:12px;line-height:18px;color:var(--daluo-alias-label-tertiary)}
+/* dsh 设置行实测：标题 16px/24、说明 13px/20（本仓原为 14/22 + 12/18）。 */
+.setlabel{font-size:16px;line-height:24px;color:var(--daluo-alias-label-primary)}
+.setdesc{font-size:13px;line-height:20px;color:var(--daluo-alias-label-tertiary)}
 .setctl{flex:0 0 auto;display:flex;gap:.5rem;align-items:center;justify-content:flex-end;flex-wrap:wrap;min-width:0;max-width:60%}
 .setctl b{font-size:13px;color:var(--daluo-alias-label-primary);overflow-wrap:anywhere}
 .setctl code{font:11px var(--daluo-font-family-code);color:var(--daluo-alias-label-tertiary);word-break:break-all}

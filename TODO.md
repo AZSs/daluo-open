@@ -924,6 +924,14 @@
       `position:sticky;top:0`、工具体去掉 2px 左竖线改 dsh `margin:4px 0 4px 4px`。
       **已记边界**：子调用树 `.subCalls` 结构、`ToolDetails` 弹层未移植、终端输出 max-height（dsh 224 vs 本仓 96）、
       `diffStat`。决策与对账表 `spec/web-ui.md` 决策 25-sexies；截图已更新为展开态。
+    - [x] **Web 视觉 1:1：设置浮层皮肤（2026-11-03，本笔，第六批）**：dsh 入口=账号菜单→「设置⌥⌘,」；
+      新增 `settings-probe.mjs`（真机打开设置量面板 + 亮/暗截图）与通用 `dsh-eval.mjs`；daluo 侧
+      `spec.mjs --settings`。实测对齐：面板圆角 32→**28**（800×800 @ (400,100) 同位置）、设置行标题
+      14→**16px/24**、说明 12→**13px/20**、控件 28→**36 高**/r6→**r12**/padding 0 8→**0 14**/
+      底 layer-1→**specific-selector(#f5f6f7)**/13→**14px**；导航列 188/gap18/pad22 12 0 与导航行
+      164×40/r12/pad9 16 9 12/选中底 rgb(235,238,242) 核过已同值。
+      **IA 边界（不冒充）**：dsh 头部有「打开配置文件」按钮、外观是三张卡片；daluo 是关闭 X + 配置行、
+      紧凑分段。决策与对账表 `spec/web-ui.md` 决策 25-septies。
     - [ ] P6 之后的未收账（都带指针，不许当已收）：①图片预览字节端点（`/file` 对二进制 415 + CSP 只有 `img-src data:`）；
       ②轨迹的搜索/导轨四投影/详情面板/行点击跳转未迁；③`/live` 无 `id:` 帧 ⇒ 断线期间增量不可恢复（服务端现状）；
       ④`/watch` 断线 + `Last-Event-ID` 续取的端到端链路只到纯逻辑判据，未见真浏览器；⑤`/file-version` 探针不接会话
