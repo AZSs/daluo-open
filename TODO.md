@@ -1084,7 +1084,8 @@
       边界：会话内容仍是静态流（事件流模块接入后按 `?session=` 载入真实 thread）。
     - [x] **模块 4：右栏 dock（文件 / 终端 / 改动）接真数据 + 收起 rail** —— **已落（同一 commit）**：
       `/files` 懒加载目录树 + 有界筛选遍历（300 目录、跳依赖/隐藏目录）；`/git` + `/git/diff` 真改动列表与
-      只读 diff；`/terminals` + `/terminal|send|read|close` 真 PTY（无 xterm：回滚文本 + `stripAnsi` 清洗）；
+      只读 diff（**进 tab 默认展示第一个改动文件的 diff**，点行切换；`展开`/`收起` 可让 diff 占满右栏）；
+      `/terminals` + `/terminal|send|read|close` 真 PTY（无 xterm：回滚文本 + `stripAnsi` 清洗）；
       收起为 44px rail（tab 图标 + 展开）；页脚改真分支/运行中终端数。原型 `module4-dock.html` 6 状态已定稿。
       验证：`npm run typecheck` 0；`vite build`；无 token `daluo serve` + CDP 真机（文件筛选命中 App.tsx、
       diff 真内容、终端 `echo module4-ok` 回显、rail 4 按钮可展开）；`term.test.ts` 3 个单测；`npm run check` 全绿。

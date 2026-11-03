@@ -3355,7 +3355,7 @@ codegen（Hono + OpenAPI + 生成客户端）解决；本仓取**便宜形态**�
 | 文件筛选 | 有界遍历：BFS 最多 300 个目录、跳过隐藏目录与 `node_modules/.git/dist/build/target/venv…`；命中路径的祖先目录保留；到上限如实提示「已搜 300 个目录」 |
 | 终端 | `GET /terminals` 列表 + `POST /terminal` 新建（真 PTY，工作区根）；tab 按进程分，运行中 `●` / 退出 `✓`；`POST /terminal/read` 每 1.2s 拉一次回滚页；输入行 `POST /terminal/send`（`submit` 缺省加换行）；`POST /terminal/close` 关 tab |
 | 终端呈现 | 无 xterm：按回滚文本渲染，客户端 `stripAnsi()` 去 CSI/OSC（`packages/web/src/term.ts`，3 个单测）——**不做**全屏 TUI/光标重绘/按键转发（`raw` 未用） |
-| 改动 | `GET /git` 真事实（分支 + `changed`）；状态字母取 `worktree`/`index`（`?` 记 `A`，`R/C` 记 `R`）；`GET /git/diff?path=` 真 diff，选中行下方只读预览（`+`/`-`/`@@` 着色，截断如实标注） |
+| 改动 | `GET /git` 真事实（分支 + `changed`）；状态字母取 `worktree`/`index`（`?` 记 `A`，`R/C` 记 `R`）；`GET /git/diff?path=` 真 diff——**进 tab 默认选中并展示第一个文件的 diff**（用户定稿），点其他行切换；`展开`/`收起` 可让 diff 占满右栏（隐藏列表）；`+`/`-`/`@@` 着色，截断如实标注 |
 | 改动筛选 | 改动文件多时（未跟踪产物）顶部筛选路径；列表区独立滚动，diff 固定在下半区（≤46%） |
 | 空态 | 非 git 仓库 / 零改动 / 无终端都有空态文案，**不画假数据** |
 | 收起 | 收起 = **44px rail**（文件/终端/改动图标 + 展开），点哪个 tab 就带哪个 tab 展开；会话区随之变宽（rail 替代 320px dock，不浮层） |

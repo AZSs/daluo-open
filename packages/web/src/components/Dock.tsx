@@ -98,6 +98,7 @@ export function Dock({ collapsed, onToggle }: DockProps) {
   const [diffText, setDiffText] = useState('')
   const [diffTruncated, setDiffTruncated] = useState(false)
   const [changeFilter, setChangeFilter] = useState('')
+  const [diffExpanded, setDiffExpanded] = useState(false)
 
   const [terminals, setTerminals] = useState<readonly TerminalInfo[]>([])
   const [activeTerm, setActiveTerm] = useState<string | null>(null)
@@ -224,6 +225,12 @@ export function Dock({ collapsed, onToggle }: DockProps) {
       setGitError(error instanceof Error ? error.message : String(error))
     }
   }
+
+  // 默认就展示 diff（用户定稿「希望默认展示 diff，但可以展开」）：进「改动」tab 自动选中第一个文件
+  useEffect(() => {
+    if (tab !== 'diff' || facts === null || facts.changed.length === 0 || diffPath !== null) return
+    void openDiff(facts.changed[0]?.path ?? '')
+  }, [tab, facts, diffPath])
 
   const startTerminal = async (): Promise<void> => {
     try {
@@ -429,7 +436,7 @@ export function Dock({ collapsed, onToggle }: DockProps) {
                 />
                 {changeFilter === '' ? null : <button className="clear" title="清空 (Esc)" onClick={() => { setChangeFilter('') }}>✕</button>}
               </div>
-              <div className="changes-list">
+              {diffExpanded ? null : <div className="changes-list">
                 {facts.changed
                   .filter((file) => changeFilter.trim() === '' || file.path.toLowerCase().includes(changeFilter.trim().toLowerCase()))
                   .map((file) => {
@@ -442,13 +449,19 @@ export function Dock({ collapsed, onToggle }: DockProps) {
                         onClick={() => { void openDiff(file.path) }}
                       >
                         <span className={`st ${letter}`}>{letter}</span>
-                        {file.path}
+                        <span className="p" title={file.path}>{file.path}</span>
                       </div>
                     )
                   })}
-              </div>
+              </div>}
               {diffPath === null ? null : (
-                <div className="diff">
+                <div className={diffExpanded ? 'diff expanded' : 'diff'}>
+                  <div className="diff-head">
+                    <span className="path" title={diffPath}>{diffPath}</span>
+                    <button className="link-btn" onClick={() => { setDiffExpanded((open) => !open) }}>
+                      {diffExpanded ? '收起' : '展开'}
+                    </button>
+                  </div>
                   {diffTruncated ? <div className="hunk">（diff 太大，已截断）</div> : null}
                   {diffText === '' ? <div className="hunk">（无 diff 内容）</div> : null}
                   {diffText.split('\n').map((line, index) => (
