@@ -1266,7 +1266,7 @@ section{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden}
    **min-width（2026-09-19）**：圆角 22px + 上下内边距 10px ⇒ 气泡高度 42px；单字符消息（如"1"）
    宽度只有 ~46px 就成了**近圆形**，看着像侧栏那种计数徽章、不像一条消息。给个下限让它保持横长比例；
    长消息完全不受影响（下限只在内容更窄时起作用）。 */
-.msg.user .ububble{background:var(--daluo-specific-bubble);color:var(--daluo-alias-label-primary);border-radius:22px;padding:10px 16px;min-width:4.5em;line-height:calc(22px + var(--daluo-content-font-delta,0px));white-space:pre-wrap;word-break:break-word}
+.msg.user .ububble{background:var(--daluo-specific-bubble);color:var(--daluo-alias-label-primary);border-radius:var(--daluo-radius-xl);padding:10px 16px;min-width:4.5em;line-height:calc(22px + var(--daluo-content-font-delta,0px));white-space:pre-wrap;word-break:break-word}
 /* assistant 正文**不装气泡**（对齐 dsh 的文档式排版）：回答直接排在页面底色上，过程（工具卡/思维链）才是有框的东西。
    旧版给每条消息套灰底+边框，结果是长会话读起来像一堆聊天记录而不是一篇文档（spec/web-ui.md 决策 11）。 */
 .msg.assistant{background:none;border:0;padding:0}
@@ -1280,7 +1280,9 @@ section{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden}
    基础行高走 markdown-base（14px/24px+delta，**不是**流区那档 22px）；段落 16px；标题用 h1..h4 的 token
    （所以标题会跟着 'ui.fontSize' 偏好一起缩放——dsh 排版稳的机制就在这儿）；列表 16px/左缩进 18px、
    列表项之间 6px；引用 16px 0 0 / 左缩进 14px；分隔线 32px；行内代码 0.875em + 左右 5px。 */
-.md{font:var(--daluo-font-markdown-base);white-space:pre-wrap;word-break:break-word}
+/* dsh 的 markdown 根（._markdown_1ypvv_5）：min-width:0;overflow-wrap:anywhere，**没有** pre-wrap/word-break。
+   本仓原写 pre-wrap 会把源码里的软换行原样画出来（与 dsh 的块级排版不同）。 */
+.md{min-width:0;overflow-wrap:anywhere;font:var(--daluo-font-markdown-base)}
 .md>*:first-child{margin-top:0}
 .md>*:last-child{margin-bottom:0}
 .md h1{font:var(--daluo-font-markdown-h1);margin:32px 0 16px}
@@ -1291,10 +1293,13 @@ section{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden}
 .md p{margin:16px 0}
 .md ul,.md ol{margin:16px 0;padding-left:18px}
 .md li:not(:first-child){margin-top:6px}
+.md :where(ul,ol) ol{list-style-position:inside;padding-left:0}
+.md :where(ul,ol) ol li p{display:inline}
+.md li>p{margin:8px 0}
 /* 引用条 2px + label-caption（dsh MarkdownText.module.css:151-155：'border-left:2px solid
    var(--dsw-alias-label-caption)'）。改前 3px + '--line'——粗 1px，且颜色走的是「边框灰」，
    比参考淡一档（审计 P2#7）。 */
-.md blockquote{margin:16px 0 0;padding-left:14px;border-left:2px solid var(--daluo-alias-label-caption);color:var(--muted)}
+.md blockquote{margin:16px 0 0;padding-left:14px;border-left:2px solid var(--daluo-alias-label-caption)}
 /* 分隔线 0.5px + border-l2（dsh MarkdownText.module.css:143-149：'border:none;height:0.5px;
    background:var(--dsw-alias-border-l2)'）。改前 1px——同色、粗细差一倍（审计 P2#12）。 */
 .md hr{border:none;height:0.5px;margin:32px 0;background:var(--daluo-alias-border-l2)}
@@ -1302,7 +1307,8 @@ section{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden}
 /* 行内码 0.5px + 6px 圆角 + markdown-inline-code 底（dsh MarkdownText.module.css:163-174）。
    改前 1px + 4px 圆角 + '--soft' 底——边框粗一倍、圆角小一档，底色也不是那个 token
    （'--soft' 是侧栏底 bluish-50，行内码该走 neutral-50）（审计 P2#11）。 */
-.md code{background:var(--daluo-alias-markdown-inline-code);border:0.5px solid var(--daluo-alias-border-l1);border-radius:6px;padding:0 5px;font:var(--daluo-font-markdown-code);font-size:.875em}
+/* dsh 行内代码：inline-flex / align-items:center / box-sizing:border-box / radius-sm(8px) / 0 5px。 */
+.md code{display:inline-flex;align-items:center;box-sizing:border-box;background:var(--daluo-alias-markdown-inline-code);border:0.5px solid var(--daluo-alias-border-l1);border-radius:var(--daluo-radius-sm);padding:0 5px;font:var(--daluo-font-markdown-code);font-family:var(--daluo-font-family-code);font-size:.875em}
 /* GFM 表格（spec/web-ui.md 决策 17）：模型经常吐表格，此前原样显示竖线——那是"看内容"的天花板。
    宽表格自己横向滚动（display:block + overflow），别把对话区撑宽。 */
 .md .mtable{border-collapse:collapse;margin:.5rem 0;font-size:13px;display:block;max-width:100%;overflow:auto}
@@ -1315,8 +1321,11 @@ section{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden}
    比参考「硬」）；'.block :where(pre)' = 'padding:16px' + 'font: var(--dsl-code-block-content-font)'
    （= --dsw-font-markdown-code-block = 11px/19px，改前 8px 9.6px / 12px）；'.banner' = 'padding:9px 14px'
    + 'font: 11px/18px'（改前 2.4px 9.6px / 11px 无行高 ⇒ 语言条被压扁）。 */
-.md .codeblock{margin:16px 0;border-radius:12px;background:var(--daluo-alias-markdown-code-block);overflow:hidden}
-.md .code-lang{font:11px/18px var(--daluo-font-family-code);color:var(--muted);padding:9px 14px;border-bottom:0.5px solid var(--daluo-alias-border-l2)}
+/* dsh 的 markdown 代码块（._card_1pq26_1）：radius-lg=16、font=markdown-code-block、position:relative；
+   头部（._header_1pq26_10）：flex/justify-between/gap 12/padding 10px 18px 8px 22px/无下边框/11px-18 代码字体、
+   文字色 label-secondary。改前是 12 圆角 + 9px 14px 头 + 一条下边框。 */
+.md .codeblock{position:relative;margin:16px 0;border-radius:var(--daluo-radius-lg);background:var(--daluo-alias-markdown-code-block);overflow:hidden;font:var(--daluo-font-markdown-code-block)}
+.md .code-lang{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 18px 8px 22px;color:var(--daluo-alias-label-secondary);font:11px/18px var(--daluo-font-family-code)}
 .md pre.code{margin:0;border:0;border-radius:0;background:none;max-height:24rem;overflow:auto}
 .md pre.code code{display:block;padding:16px;background:none;border:0;border-radius:0;font:var(--daluo-font-markdown-code-block);white-space:pre}
 /* 语法高亮（spec/web-ui.md 决策 21）：**自写词法、零外部依赖**（CSP 只允许同源脚本，也不许引 CDN）。

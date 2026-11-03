@@ -316,6 +316,10 @@ P6 删旧页时把三块能力一起删掉了；判据退役报告把它们点�
   （`#rightdock`/`#accessmenu`/`#modelmenu`/`#taskmenu`/`#accesschip`：属性 `hidden` 时 `display` 必须
   是 `none`）——属性是意图，计算样式才是用户看到的。另记一条量的纪律：发送钮有
   `transition:background-color 100ms`，主题切换后立刻量会读到中间态，判据里等 250ms 落定。
+- **消息流层的取证方式（第四批起）**：dsh GUI 无带消息的会话可量，所以组件皮肤改用 dsh **CSS 源**：
+  asar 内各包 CSS 原文抽出入库 `.scratch/dsh-web-style/stream-css/`（19 份，含 web 前端 bundle 与
+  `MessageItem/ReasoningRow/ToolRow/...module.css`）；dsh 期望值 = 声明 × 402 条 token 计算值，
+  daluo 实测 = `spec.mjs --session`（点开侧栏第一条真会话后逐元素取计算样式）。
 - **token 层那 2 条**：亮/暗各 1 条，拿
   `packages/server/test/fixtures/dsh-web-0.2.1-rc.5.computed.json`（真浏览器在 dsh 页面 `body` 上读的
   **402 条 `--dsw-*`** 计算值）与 daluo 真页面的计算值**逐条**比对，任一 token 不同即红并打印前 6 条差异。
