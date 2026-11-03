@@ -809,6 +809,56 @@ inline code pill/链接色与 dsh 不同；④输入区没有 goal-bar（“已�
 5. **输入区组**：composer card 结构（两行：input scroll + row）、composerDock chips、send/attach、footer 状态栏、goal-bar。
 6. **左栏组**：logoRow/newSession/panelList/regionArea/settingsArea 行（与 dsh 同结构，工作区/会话行按现有数据）。
 7. **右栏/设置/菜单余项**、**轨迹页**（工具栏 + 时间线 + 表格 + 详情面板）。
+#### 25-septendecies. 第十六批：工具卡整组换成 dsh `ToolRow`（2026-11-03）
+
+按 25-terdecies 的 7 批计划执行**第 4 批**。依据 = dsh 源码 `ui-tool/src/client/tool/components/`
+（`ToolRow.module.css` 逐字搬运 + `ExitCodeBadge.module.css`）+ **dsh 真机计算值**（5100 端口会话
+`dsh插件适配daluo` 里 `job_output` 展开后的 generic 变体——dsh 的 generic 变体就是 IN/OUT `ioCard`）。
+
+**改前**：`.tool` 一行摘要 + 两个手写 `pre`（「参数」「结果」两块，各带自己的边框/底色/内边距），
+与 dsh 的「24px 单行 + 一张 IN/OUT 卡」结构不一样（展开后视觉是两张卡）。**改后**：
+
+- `dsh-ui/styles/tool-row.css` + `exit-code-badge.css`：逐字搬运（类前缀 `dsh-tool-`/`dsh-exit-`）。
+- `stream/blocks.tsx` 的 `ToolCard` 重写成 dsh `ToolRow` 结构：`DisclosureRow`（`keepContentWhenOpen`、
+  `expandOnRowClick`、`previewChevron`——悬停把图标换成 chevron，与 dsh 同款）+ 展开态
+  `generic` 变体的 `ioCard`（输入/输出两段、每段 `max-height:150px` 自滚、中间 0.5px l2 分隔线）。
+  标题/摘要把大罗 `present.title`（`写文件：/path` 这种合体串）按首个冒号拆开；没有冒号就只画标题。
+- 保留的大罗能力：命令实时区（`/live` 帧）、「停止这条」、失败默认展开、ansi/diff 输出渲染。
+- `page.css`：旧的 `.tool/.tool-head/.caret/.tname/.tsum/.tstat/.tool-body/.lbl` 与 `toolsweep` 扫光整组删除。
+
+**对账表**（1600×1000 亮档；dsh = 真机 `--eval` 展开 `job_output`，daluo = `spec.mjs --eval` 展开
+`read_file` + 验收闸真浏览器）：
+
+| 项 | dsh 真机 | daluo 改后 |
+|---|---|---|
+| 行高 / 前置图标 | 24px / 14×14 | 24px / 14×14 |
+| 标题 | 13px/24px、weight 400（`cordis_` 前缀才 500） | 13/24、400 |
+| 摘要 | 13/24、`ellipsis` + `nowrap`、填满剩余宽 | 13/24、ellipsis、nowrap |
+| 行宽 | 840（外层过程体 `scrollbar-gutter:stable` 吃掉 5px） | 845（本仓过程体内联展开、无稳定 gutter） |
+| ioCard | 0.5px l1 边框（computed 1px）、16 圆角、`rgb(249,250,251)` 底、字体 11px | 同值 |
+| ioSection | `padding:12px 16px`、`max-height:150px`、`overflow-y:auto`、grid、列间距 14px | 同值 |
+| ioLabel | 11/16、`rgb(173,178,184)`（caption）、`position:sticky` | 同值 |
+| ioText | 11/16、`rgb(97,102,107)`（secondary）、`pre-wrap` | 同值 |
+| ioDivider | 0.5px、l2（`rgba(0,0,0,.1)`） | 同值 |
+| 退出码标签 | `ExitCodeBadge`（4px 圆点 + 标签，error 色） | 同值（`dsh-exit-badge` + `dsh-exit-dot`） |
+
+**与 dsh 的差异（本批明确不装）**：① dsh 的 `terminal / diff / read / image / search / web / code`
+专属正文是**各工具插件自带视图**（`TerminalBlock`/`DiffBlock`/`ReadBlock`…），大罗工具结果没有那份结构
+⇒ 统一走 generic IN/OUT 卡，不伪造终端皮肤；② 工具前置图标只按「文件 / 搜索 / 编辑」三族映射（dsh 是
+20+ 工具各自自报的图标，没有对应数据，不假装逐工具一致）；③ `inspectButton`（跳轨迹记录的悬停胶囊）
+未搬——它依赖 dsh 的轨迹页联动，属第七批；④ 行宽 840 vs 845 的 5px 差来自 dsh 外层过程体
+`scrollbar-gutter:stable`，本仓过程体不走内部滚动，留档不硬凑。
+
+**回归闸**：`scripts/web-acceptance.mjs` 新增「工具卡（dsh ToolRow 24px 行 + generic ioCard dsh 同值）」——
+假 LLM 收到 `__TOOL_ACCEPT__` 时回一个**真** `read_file` 工具调用（读 `package.json`），服务端真执行、
+结果回灌后再回正文；浏览器里等卡出现、点开、读计算样式（行/图标/标题/摘要/ioCard/段/标签/正文/分隔线）。
+**违规样本 → 变红**：临时注释 `blocks.tsx` 的 `import '../dsh-ui/styles/tool-row.css'` → `verify:web`
+exit **1**、唯一红行就是这条（`/tmp/verify-b16-red.log`）；恢复后 exit **0**、34 条全绿（`/tmp/verify-b16f.log`）。
+
+**证据**：`shots/daluo-{light,dark}-session.png`（改后真会话，工具卡展开态：24px 行 + 读文件 + IN/OUT 卡）、
+`/tmp/daluo-b16/daluo-spec-light.json`（570 元素全量计算值）、`/tmp/verify-b16f.log`（34/34）。
+**下一批**：输入区组（goal-bar / dock chip / footer 状态栏 / composer 卡 / TurnUsagePanel），即计划第 5 批。
+
 #### 25-sedecies. 第十五批：markdown 排印组整组换成 dsh 排印表（2026-11-03）
 
 按 25-terdecies 的 7 批计划执行**第 3 批**。依据 = dsh 源码 `ui-primitives/src/markdown/MarkdownText.module.css`

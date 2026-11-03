@@ -1010,7 +1010,18 @@
       10 16/13-22/500/l3、td 10 16/13-22/l2。`verify:web` 新增「markdown 排印」判据并做过违规样本变红
       （注释掉 markdown.css → exit 1）；顺带修掉「首条会话太短导致三段结构误红」的验收不稳定（先真发 3 条
       消息造确定性底料）。*本批边界*：fileMention/图片/KaTeX/citation 无对应 DOM 不伪造；代码块皮肤留第 4 批。
-      *剩余*：④工具卡组 ⑤输入区内部（seat 170 vs 现 122：goal-bar 36 + card 98 + dock 26）⑥左栏组
+      **④工具卡组已落地（第十六批）**：`dsh-ui/styles/tool-row.css` + `exit-code-badge.css` 逐字搬运，
+      `ToolCard` 重写成 dsh `ToolRow`（DisclosureRow 24px 单行：14px 工具族图标 / 标题 13-24/400 /
+      2×2 分隔点 / 摘要 13-24 截断；展开态 generic 变体 IN/OUT ioCard），`page.css` 旧 `.tool*` 手写规则删除。
+      dsh 真机（展开 job_output）与 daluo 真机（展开 read_file）同值：行 24/图标 14、标题 13-24/400、
+      摘要 ellipsis+nowrap、ioCard 0.5px l1 边框+16 圆角+rgb(249,250,251) 底+11px 字体、段 12-16 内边距+
+      max-height 150 自滚+grid 列距 14、标签 11-16 caption sticky、正文 11-16 secondary pre-wrap、分隔线
+      0.5px l2、退出码 ExitCodeBadge。`verify:web` 新增「工具卡」判据（假 LLM 回真 read_file 调用→服务端
+      真执行→浏览器读计算样式）并做过违规样本变红（注释 tool-row.css → exit 1）。*本批边界*：dsh 的
+      terminal/diff/read/image/search/web/code 专属视图是各工具插件自带的，大罗统一 generic 卡不伪造终端皮肤；
+      工具图标只按文件/搜索/编辑三族映射；inspectButton（跳轨迹胶囊）留第七批；行宽 840 vs 845 的 5px 差
+      来自 dsh 外层 scrollbar-gutter:stable，留档不凑。
+      *剩余*：⑤输入区内部（seat 170 vs 现 122：goal-bar 36 + card 98 + dock 26）⑥左栏组
       ⑦右栏/设置/菜单余项 + 轨迹页。每批保持 check + verify:web 全绿。
     - [ ] P6 之后的未收账（都带指针，不许当已收）：①图片预览字节端点（`/file` 对二进制 415 + CSP 只有 `img-src data:`）；
       ②轨迹的搜索/导轨四投影/详情面板/行点击跳转未迁；③`/live` 无 `id:` 帧 ⇒ 断线期间增量不可恢复（服务端现状）；

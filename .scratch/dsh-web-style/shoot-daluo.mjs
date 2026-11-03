@@ -135,12 +135,27 @@ if (process.argv.includes('--settings')) {
   await new Promise((resolve) => setTimeout(resolve, 1200))
 }
 if (process.argv.includes('--session')) {
-  await evaluate(`(() => { const b = document.querySelector('aside button.sess'); if (b !== null) b.click(); return true })()`)
+  // `--pick <标题片段>`：点开标题命中的那条会话（与 spec.mjs 的 --pick 同义），默认第一条。
+  const pickIdx = process.argv.indexOf('--pick')
+  const pick = JSON.stringify(pickIdx >= 0 ? process.argv[pickIdx + 1] : null)
+  await evaluate(`(() => {
+    const wanted = ${pick}
+    const rows = [...document.querySelectorAll('aside button.sess')]
+    const hit = wanted === null ? rows[0] : rows.find((b) => (b.textContent ?? '').includes(wanted))
+    if (hit === undefined) return false
+    hit.click()
+    return true
+  })()`)
   await new Promise((resolve) => setTimeout(resolve, 4000))
 }
 // 展开工具行：截图要能看到 ioCard（圆角/底/边框/代码字体）本身
 if (process.argv.includes('--session')) {
-  await evaluate(`(() => { for (const b of document.querySelectorAll('.tool-head')) { if (b.getAttribute('aria-expanded') === 'false') b.click() } return true })()`)
+  await evaluate(`(() => {
+    for (const b of document.querySelectorAll('.dsh-tool-root [data-disclosure-row]')) {
+      if (b.getAttribute('aria-expanded') === 'false') b.click()
+    }
+    return true
+  })()`)
   await new Promise((resolve) => setTimeout(resolve, 800))
 }
 

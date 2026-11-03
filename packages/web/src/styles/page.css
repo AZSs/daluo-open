@@ -1332,54 +1332,21 @@ section{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden}
 .hl-str{color:var(--hl-str)}
 .hl-com{color:var(--hl-com);font-style:italic}
 .hl-num{color:var(--hl-num)}
-/* 工具调用**只占一行**（对齐 dsh）：过程不该淹没答复——旧版每次都套一张带边框的卡 + 「参数」「结果」两个 pre，
-   一条长会话里答复被顶得看不见。现在：一行（caret + 工具名 + 人话标题 + 状态），点开才出参数与结果。
-   **没有框**是刻意的：有框的东西留给"这是内容"（代码块、审批条），过程用缩进与底线表示从属关系。 */
-.tool{margin:.1rem 0}
-/* 工具行摘要的字体 = **次要字号档 + 正文字体族**（dsh ToolRow.module.css:81-90 的 '.summary'：
-   'font-size:var(--dsh-content-font-size-secondary,13px); line-height:calc(24px + delta)'，**未设
-   font-family** ⇒ 走正文的 sans）。改前是 'font:12px var(--daluo-font-family-code)'——字号小一档
-   **且**字体族是等宽，工具行与正文观感分家（审计 P2#5）；行高也要跟着立起来（'font:' 简写会把
-   line-height 重置成 normal ≈14px，dsh 是「24px 单行」）。圆角 6px 对 dsh '.callRow'
-   （ChatView.module.css:73-75，审计 P3#13）。 */
-/* dsh ToolCallTree.module.css: .callRow{ border-radius:var(--dsw-radius-sm) }（8px）；行高 24+delta、摘要 13px 与
-   本仓一致。改前圆角写死 6px。 */
-.tool-head{display:flex;gap:.4rem;align-items:baseline;padding:.12rem .35rem;cursor:pointer;font-size:var(--daluo-content-font-size-secondary,13px);line-height:calc(24px + var(--daluo-content-font-delta,0px));color:var(--muted);border-radius:var(--daluo-radius-sm)}
-.tool-head:hover{background:var(--soft)}
-.tool-head:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-.tool-head .caret{color:var(--muted)}
-/* dsh ToolRow .UHhYua_title{font-weight:400}；只有 cordis_ 前缀工具走 500（本仓工具名无该前缀）。改前 600。 */
-.tool-head .tname{color:var(--fg);font-weight:400}
-.tool-head .tsum{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
-.tool[data-state="err"] .tname,.tool[data-state="err"] .tstat{color:var(--danger)}
-/* 运行中的扫光（dsh ToolRow：'root[data-state='running'] .row::after' 一条 300px 宽的线性渐变扫过，
-   2.6s ease-out 无限循环）。它给的是"还在跑"的**动感线索**（颜色之外的第二条线索）；reduced-motion 下不动。 */
-.tool-head{position:relative;overflow:hidden}
-.tool[data-state="running"] .tool-head::after{content:'';position:absolute;top:0;bottom:0;left:0;width:300px;pointer-events:none;background:linear-gradient(90deg,transparent 0,color-mix(in srgb,var(--daluo-alias-bg-base) 60%,transparent) 55%,transparent 100%);animation:toolsweep 2.6s ease-out infinite}
-@keyframes toolsweep{from{transform:translateX(-300px)}to{transform:translateX(100%)}}
-@media (prefers-reduced-motion: reduce){.tool[data-state="running"] .tool-head::after{display:none}}
-/* 悬停才出现的「检视」胶囊（dsh ToolRow.inspectButton：0.5px 描边 + 999px 圆角 + 11px，
-   平时 opacity:0，悬停/聚焦才 1 —— 它把「展开全部参数」这个动作留给需要的人，不占常态视觉）。 */
-.tool-inspect{display:inline-flex;align-items:center;gap:4px;margin:4px 0 2px 4px;padding:2px 8px;border:0.5px solid var(--daluo-alias-border-l3);border-radius:999px;corner-shape:round;background:var(--daluo-alias-bg-base);color:var(--daluo-alias-label-secondary);font-size:11px;line-height:16px;opacity:0;cursor:pointer;transition:opacity 100ms ease}
-.tool:hover .tool-inspect,.tool-inspect:focus-visible{opacity:1}
+/* 工具卡：整组样式已换成 vendored 的 dsh `ui-tool` 表（`dsh-ui/styles/tool-row.css` +
+   `exit-code-badge.css`，逐字搬运自 dsh @ dsh-v0.2.1-rc.5，MIT；见 spec/web-ui.md 决策 25-septendecies）。
+   DOM 由 `stream/blocks.tsx` 的 `ToolCard` 直接复刻 dsh `ToolRow`：24px 单行（工具族图标 / 标题 /
+   2×2 分隔点 / 13px 摘要截断）+ 展开后 generic 变体的 IN/OUT ioCard（0.5px 边框、12px 圆角、
+   12/16 内边距、每段 max-height 150 自滚、中间 0.5px l2 分隔线）。**旧的 `.tool/.tool-head/.caret/
+   .tname/.tsum/.tstat/.tool-body/.lbl` 与 `toolsweep` 扫光整组删除**（一行注释代替，别再手写第二份）。 */
+/* 大罗保留的两处（dsh 没有对应物）：命令实时区（`/live` 帧，未出结果时贴在卡片里）与「停止这条」按钮。 */
+.dsh-tool-root .tcmdlive{margin:4px 0 4px;border-left:2px solid var(--line);padding:.1rem 0 .1rem .6rem;max-height:6rem;overflow:auto;white-space:pre-wrap;font:12px var(--daluo-font-family-code);color:var(--daluo-alias-label-secondary);background:transparent;border-top:0;border-right:0;border-bottom:0}
 .tool-stop{flex:none;border:0.5px solid var(--daluo-alias-border-l3);border-radius:999px;corner-shape:round;background:var(--daluo-alias-bg-base);color:var(--daluo-alias-label-secondary);font-size:11px;line-height:16px;padding:2px 8px;cursor:pointer}
 .tool-stop:hover{background:var(--daluo-alias-interactive-bg-hover-solid);color:var(--daluo-alias-label-primary)}
 .tool-stop:disabled{opacity:.5;cursor:default}
-/* 命令实时区（G2-44）：**不展开也看得见** —— 长命令的价值就在这个位置（展开才看得到等于没做）。
-   只留尾巴（`命令尾部` 裁到 4000 字符），且用等宽 + 单行滚动，别把卡片撑成一堵墙。 */
-.tool .tcmdlive{margin:.1rem 0 .2rem 1.4rem;border-left:2px solid var(--line);padding:.1rem 0 .1rem .6rem;max-height:6rem;overflow:auto;white-space:pre-wrap;font:12px var(--daluo-font-family-code);color:var(--daluo-alias-label-secondary);background:transparent;border-top:0;border-right:0;border-bottom:0}
-.tool-inspect:hover{background:var(--daluo-alias-interactive-bg-hover-solid);color:var(--daluo-alias-label-primary)}
-/* 展开体：dsh 的 'ioCard' + 'ioSection'（ui-tool/ToolRow.module.css）——**一张 IO 卡片**：
-   0.5px 的 border-l1 边框、12px 圆角、底色走 markdown-code-block（与代码块同一底色），
-   内边距 12/16、'max-height:150px' 每段自己滚；标签用 label-caption（它是"这段是什么"，不是内容）。
-   与左侧那条 2px 竖线并存：竖线表示**从属关系**（dsh 的工具行也缩进），卡片表示"这是内容"。 */
-/* dsh ToolRow 的 codeBody/terminalBody/diffBody/readBody 全是 margin:4px 0 4px 4px、无左侧竖线（子调用树才用
-   .subCalls 的左侧 .5px 线）。改前是 2px 竖线 + 1rem 缩进。 */
-.tool-body{margin:4px 0 4px 4px;border-left:0;padding:0}
-.tool-body .lbl{position:sticky;top:0;font:11px var(--daluo-font-family-code);color:var(--daluo-alias-label-caption);margin:.3rem 0 .1rem}
-/* dsh ToolRow：.ioCard{border:.5px l1; border-radius:radius-lg; background:markdown-code-block; font:markdown-code-block-small;
-   margin:4px 0 4px 4px}、.ioSection{padding:12px 16px; max-height:150px}。改前 radius 12 + 继承全局 pre 的 12px 字体。 */
-.tool-body pre{margin:4px 0 4px 4px;border:0.5px solid var(--daluo-alias-border-l1);border-radius:var(--daluo-radius-lg);background:var(--daluo-alias-markdown-code-block);padding:12px 16px;max-height:150px;overflow:auto;font:var(--daluo-font-markdown-code-block-small);color:var(--daluo-alias-label-secondary)}
+/* 非纯文本输出（ansi / diff）走 `ToolOutput` 的 pre：dsh 的 generic 变体只画纯文本，这两档是本仓
+   更强的呈现（终端色 / diff 行色），样式上跟着 ioCard 的 code-block 字体与配色走。 */
+.dsh-tool-root .dsh-tool-ioText pre{margin:0;padding:0;border:0;background:transparent;font:inherit;white-space:pre-wrap;max-height:none;overflow:visible;color:inherit}
+.dsh-tool-root .dsh-tool-ioTextInput{white-space:pre-wrap}
 pre{margin:.2rem 0;padding:.4rem;border:1px solid var(--line);border-radius:6px;overflow:auto;font:12px var(--daluo-font-family-code);max-height:14rem;white-space:pre-wrap}
 .meta,.note{font-size:12px;color:var(--muted)}
 /* 回执行：**与正文同一条居中列**（`#stream` 是 flex column，内容列宽由 `.msg` 自己夹；
