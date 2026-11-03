@@ -31,11 +31,13 @@ try {
     锁文件,
     () =>
       new Promise<void>((resolve) => {
-        // **一个 TS 程序**：仓根 tsconfig（node 侧：core/cli/server/插件，lib 只有 ESNext）。
-        // 2026-11-03 用户决定删除 Web 前端（`packages/web`）转入 dsh 源码重构 ⇒ 浏览器侧的
-        // 第二个程序（DOM lib + jsx）随之移除；重构落地时按新前端的 tsconfig 重新加回。
+        // **两个 TS 程序**：
+        // ① 仓根 tsconfig（node 侧：core/cli/server/插件，lib 只有 ESNext）；
+        // ② `packages/web/tsconfig.json`（浏览器侧：DOM lib + jsx，2026-11-03 前端重建随之恢复）。
+        const 浏览器构建信息 = join(仓根, 'node_modules', '.cache', 'tsbuildinfo-web')
         const 程序们 = [
           ['tsc', ['--noEmit', '--incremental', '--tsBuildInfoFile', 构建信息, ...process.argv.slice(2)]],
+          ['tsc', ['-p', 'packages/web/tsconfig.json', '--incremental', '--tsBuildInfoFile', 浏览器构建信息]],
         ]
         let 下标 = 0
         const 跑下一个 = (): void => {

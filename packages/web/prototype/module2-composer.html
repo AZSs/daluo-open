@@ -1,0 +1,695 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>大罗 · 模块 2 原型 · 输入卡（composer）</title>
+<style>:root {
+    --bg: #f6f6f7;
+    --panel: #ffffff;
+    --panel-2: #fbfbfc;
+    --border: #e6e6e9;
+    --border-strong: #d9d9de;
+    --text: #16171a;
+    --text-2: #5c5f66;
+    --text-3: #8e929b;
+    --accent: #4c6ef5;
+    --accent-soft: #eef1ff;
+    --green: #12a150;
+    --amber: #b7791f;
+    --red: #d64545;
+    --shadow-sm: 0 1px 2px rgba(16,16,18,.04);
+    --shadow-md: 0 8px 24px rgba(16,16,18,.06), 0 1px 2px rgba(16,16,18,.04);
+    --shadow-lg: 0 16px 48px rgba(16,16,18,.10), 0 2px 6px rgba(16,16,18,.05);
+    --radius-sm: 8px;
+    --radius: 12px;
+    --radius-lg: 18px;
+    --radius-xl: 24px;
+    --sidebar: 272px;
+    --dock: 320px;
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+    --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  [data-theme="dark"] {
+    --bg: #0e0f11;
+    --panel: #16171a;
+    --panel-2: #1b1c20;
+    --border: #26282d;
+    --border-strong: #33363c;
+    --text: #ececee;
+    --text-2: #9a9ea6;
+    --text-3: #6f747d;
+    --accent: #7c8cf8;
+    --accent-soft: #20233a;
+    --green: #3ecf73;
+    --amber: #e0a94f;
+    --red: #f07171;
+    --shadow-sm: 0 1px 2px rgba(0,0,0,.4);
+    --shadow-md: 0 8px 24px rgba(0,0,0,.35), 0 1px 2px rgba(0,0,0,.3);
+    --shadow-lg: 0 16px 48px rgba(0,0,0,.5), 0 2px 6px rgba(0,0,0,.3);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 14px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  svg { display: block; }
+
+  /* ── shell ─────────────────────────────────────────────── */
+  .app { display: flex; height: 100vh; }
+  .sidebar {
+    width: var(--sidebar); flex: 0 0 var(--sidebar);
+    background: var(--panel); border-right: 1px solid var(--border);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg); }
+  .dock {
+    width: var(--dock); flex: 0 0 var(--dock);
+    background: var(--panel); border-left: 1px solid var(--border);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+
+  /* ── sidebar ───────────────────────────────────────────── */
+  .brand {
+    display: flex; align-items: center; gap: 10px;
+    padding: 16px 16px 12px 18px;
+  }
+  .brand-mark {
+    width: 28px; height: 28px; border-radius: 9px;
+    background: linear-gradient(145deg, #2b2d33, #545862);
+    color: #fff; display: grid; place-items: center;
+    font-family: var(--mono); font-size: 14px;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.18);
+  }
+  .g { font-family: var(--mono); font-weight: 400; }
+  .g-accent { color: var(--accent); }
+  .g-ok { color: var(--green); }
+  .g-run { color: var(--accent); }
+  .g-dim { color: var(--text-3); }
+  .g-warn { color: var(--amber); }
+  .u-mark { font-family: var(--mono); color: var(--text-3); margin-right: 7px; font-size: 12px; }
+  .brand-name { font-weight: 620; font-size: 15px; letter-spacing: .2px; }
+  .brand-sub { font-size: 11px; color: var(--text-3); margin-left: auto; }
+  .icon-btn {
+    width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center;
+    color: var(--text-3); transition: background .15s, color .15s;
+  }
+  .icon-btn:hover { background: var(--panel-2); color: var(--text); }
+
+  .new-chat {
+    margin: 2px 14px 10px;
+    display: flex; align-items: center; gap: 8px;
+    padding: 9px 12px; border-radius: var(--radius);
+    border: 1px solid var(--border); background: var(--panel);
+    color: var(--text); font-weight: 550; box-shadow: var(--shadow-sm);
+    transition: border-color .15s, transform .05s;
+  }
+  .new-chat:hover { border-color: var(--border-strong); }
+  .new-chat:active { transform: scale(.995); }
+  .new-chat kbd { margin-left: auto; }
+
+  .search {
+    margin: 0 14px 12px; display: flex; align-items: center; gap: 8px;
+    padding: 7px 10px; border-radius: 10px; background: var(--panel-2);
+    border: 1px solid transparent; color: var(--text-3); font-size: 13px;
+  }
+  .search:hover { border-color: var(--border); }
+
+  kbd {
+    font-family: var(--font); font-size: 10.5px; color: var(--text-3);
+    border: 1px solid var(--border); background: var(--panel-2);
+    border-radius: 5px; padding: 1px 4px;
+  }
+  .sessions { flex: 1; overflow: auto; padding: 0 8px 8px; min-height: 0; }
+  .sessions::-webkit-scrollbar { width: 8px; }
+  .sessions::-webkit-scrollbar-thumb { background: var(--border); border-radius: 8px; }
+  .group-label {
+    display: flex; align-items: center; gap: 6px;
+    padding: 14px 10px 6px; font-size: 11px; font-weight: 600;
+    letter-spacing: .4px; color: var(--text-3);
+  }
+  .group-label .count { margin-left: auto; font-weight: 500; }
+  .session {
+    display: flex; align-items: center; gap: 9px;
+    padding: 8px 10px; border-radius: 9px; color: var(--text-2);
+    cursor: pointer; min-width: 0;
+  }
+  .session:hover { background: var(--panel-2); color: var(--text); }
+  .session.active { background: var(--accent-soft); color: var(--text); }
+  .session.active .dot { background: var(--accent); }
+  .dot {
+    width: 6px; height: 6px; border-radius: 50%; flex: 0 0 6px;
+    background: var(--border-strong);
+  }
+  .session .title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+  .session .meta { font-size: 11px; color: var(--text-3); }
+  .session .running { color: var(--green); }
+
+  .sidebar-foot {
+    border-top: 1px solid var(--border); padding: 10px 10px;
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .foot-item {
+    display: flex; align-items: center; gap: 9px; padding: 8px 10px;
+    border-radius: 9px; color: var(--text-2); font-size: 13px;
+  }
+  .foot-item:hover { background: var(--panel-2); color: var(--text); }
+  .foot-item .spacer { flex: 1; }
+  .avatar {
+    width: 24px; height: 24px; border-radius: 50%; flex: 0 0 24px;
+    background: linear-gradient(145deg, #7d8cf7, #4c6ef5); color: #fff;
+    display: grid; place-items: center; font-size: 11px; font-weight: 600;
+  }
+
+  /* ── main header ───────────────────────────────────────── */
+  .topbar {
+    height: 52px; flex: 0 0 52px;
+    display: flex; align-items: center; gap: 10px;
+    padding: 0 14px 0 18px; border-bottom: 1px solid var(--border);
+    background: color-mix(in srgb, var(--bg) 80%, var(--panel) 20%);
+    backdrop-filter: blur(8px);
+  }
+  .topbar .title { font-weight: 600; font-size: 14px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 11.5px; color: var(--text-2);
+    border: 1px solid var(--border); background: var(--panel);
+    padding: 2px 8px; border-radius: 999px;
+  }
+  .chip.live { color: var(--green); border-color: color-mix(in srgb, var(--green) 30%, var(--border)); }
+  .chip .pulse { width: 6px; height: 6px; border-radius: 50%; background: var(--green); animation: pulse 1.6s infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+  .topbar .grow { flex: 1; }
+  .topbar .icon-btn { width: 30px; height: 30px; }
+
+  /* ── conversation ──────────────────────────────────────── */
+  .thread { flex: 1; overflow: auto; min-height: 0; scroll-behavior: smooth; }
+  .thread::-webkit-scrollbar { width: 10px; }
+  .thread::-webkit-scrollbar-thumb { background: var(--border); border-radius: 10px; }
+  .thread-inner { max-width: 812px; margin: 0 auto; padding: 30px 28px 140px; }
+
+  .turn { margin-bottom: 26px; }
+  .user-turn { display: flex; justify-content: flex-end; }
+  .user-bubble {
+    max-width: 78%; background: var(--panel); border: 1px solid var(--border);
+    border-radius: var(--radius-lg) var(--radius-lg) 6px var(--radius-lg);
+    padding: 11px 15px; box-shadow: var(--shadow-sm); font-size: 14px;
+  }
+  .user-meta { display: flex; justify-content: flex-end; gap: 8px; color: var(--text-3); font-size: 11.5px; margin-top: 6px; }
+
+  .ai { display: flex; gap: 11px; }
+  .ai-avatar {
+    width: 26px; height: 26px; flex: 0 0 26px;
+    display: grid; place-items: center; font-family: var(--mono);
+    font-size: 15px; color: var(--text-2); margin-top: 1px;
+  }
+  .icon-btn.g { font-size: 14px; }
+  .ai-body { flex: 1; min-width: 0; }
+  .ai-head { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; }
+  .ai-name { font-weight: 620; font-size: 13.5px; }
+  .ai-model { font-size: 11.5px; color: var(--text-3); }
+  .ai-time { font-size: 11.5px; color: var(--text-3); margin-left: auto; }
+
+  .disclosure {
+    display: flex; align-items: center; gap: 8px; width: 100%;
+    padding: 7px 10px; margin: 2px 0 10px;
+    border-radius: 9px; background: var(--panel-2); border: 1px solid transparent;
+    color: var(--text-2); font-size: 12.5px; text-align: left;
+  }
+  .disclosure:hover { border-color: var(--border); color: var(--text); }
+  .disclosure .chev { margin-left: auto; color: var(--text-3); transition: transform .18s; }
+  .disclosure[aria-expanded="true"] .chev { transform: rotate(90deg); }
+  .disclosure-body {
+    margin: -4px 0 12px; padding: 10px 12px 12px 14px;
+    border-left: 2px solid var(--border); color: var(--text-2);
+    font-size: 12.8px; display: none;
+  }
+  .disclosure-body.open { display: block; }
+  .disclosure-body p { margin: 0 0 8px; }
+  .disclosure-body p:last-child { margin: 0; }
+
+  .prose { font-size: 14px; color: var(--text); }
+  .prose p { margin: 0 0 12px; }
+  .prose p:last-child { margin-bottom: 0; }
+  .prose strong { font-weight: 620; }
+  .prose code {
+    font-family: var(--mono); font-size: 12px; background: var(--panel-2);
+    border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px;
+  }
+
+  /* plan card */
+  .plan {
+    margin: 14px 0; border: 1px solid var(--border); border-radius: var(--radius);
+    background: var(--panel); box-shadow: var(--shadow-sm); overflow: hidden;
+  }
+  .plan-head {
+    display: flex; align-items: center; gap: 8px; padding: 10px 13px;
+    border-bottom: 1px solid var(--border); font-weight: 600; font-size: 12.5px;
+  }
+  .plan-head .badge { margin-left: auto; }
+  .plan-list { list-style: none; margin: 0; padding: 6px 8px; }
+  .plan-list li {
+    display: flex; align-items: flex-start; gap: 9px; padding: 7px 6px;
+    border-radius: 7px; font-size: 13px; color: var(--text-2);
+  }
+  .plan-list li.done { color: var(--text-3); text-decoration: line-through; }
+  .plan-list li.done .tick { background: var(--green); border-color: var(--green); color: #fff; }
+  .plan-list li.doing .tick { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
+  .tick {
+    width: 16px; height: 16px; flex: 0 0 16px; border-radius: 50%;
+    border: 1.5px solid var(--border-strong); margin-top: 2px;
+    display: grid; place-items: center; font-size: 9px; color: transparent;
+  }
+  .plan-list .step-note { margin-left: auto; font-size: 11px; color: var(--text-3); white-space: nowrap; }
+
+  /* tool rows */
+  .tool-row {
+    display: flex; align-items: center; gap: 9px;
+    padding: 8px 12px; margin: 6px 0;
+    border: 1px solid var(--border); border-radius: 9px;
+    background: var(--panel); font-size: 12.8px; color: var(--text-2);
+    box-shadow: var(--shadow-sm);
+  }
+  .tool-row .ic {
+    width: 18px; flex: 0 0 18px; text-align: center;
+    font-family: var(--mono); font-size: 13px; color: var(--text-3);
+  }
+  .tool-row .name { font-family: var(--mono); font-size: 12px; color: var(--text); }
+  .tool-row .target { color: var(--text-2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .tool-row .state { margin-left: auto; font-size: 11.5px; color: var(--text-3); display: flex; align-items: center; gap: 5px; }
+  .tool-row .state.ok { color: var(--green); }
+  .tool-row .state.run { color: var(--accent); }
+  .spinner {
+    width: 10px; height: 10px; border-radius: 50%;
+    border: 1.5px solid color-mix(in srgb, var(--accent) 30%, transparent);
+    border-top-color: var(--accent); animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .terminal {
+    margin: 10px 0; border: 1px solid var(--border); border-radius: 10px;
+    background: var(--panel-2); overflow: hidden; box-shadow: var(--shadow-sm);
+  }
+  .terminal .bar {
+    display: flex; align-items: center; gap: 6px; padding: 8px 11px;
+    border-bottom: 1px solid var(--border); font-size: 11.5px; color: var(--text-3);
+    font-family: var(--mono);
+  }
+  .terminal pre {
+    margin: 0; padding: 10px 14px; font-family: var(--mono); font-size: 12px;
+    line-height: 1.65; overflow: auto; color: var(--text-2);
+  }
+  .terminal pre .ok { color: var(--green); }
+  .terminal pre .dim { color: var(--text-3); }
+
+  /* approval */
+  .approval {
+    margin: 14px 0; border: 1px solid color-mix(in srgb, var(--amber) 45%, var(--border));
+    border-radius: var(--radius); background: color-mix(in srgb, var(--amber) 7%, var(--panel));
+    padding: 13px 14px; box-shadow: var(--shadow-sm);
+  }
+  .approval .row1 { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; }
+  .approval .warn { color: var(--amber); }
+  .approval p { margin: 7px 0 11px; font-size: 12.8px; color: var(--text-2); }
+  .approval code { font-family: var(--mono); font-size: 12px; }
+  .approval .actions { display: flex; gap: 8px; justify-content: flex-end; }
+  .btn {
+    padding: 6px 13px; border-radius: 8px; font-size: 12.5px; font-weight: 550;
+    border: 1px solid var(--border); background: var(--panel); color: var(--text);
+  }
+  .btn:hover { border-color: var(--border-strong); }
+  .btn.primary { background: var(--text); color: var(--panel); border-color: var(--text); }
+  .btn.primary:hover { opacity: .9; }
+  .btn.danger { color: var(--red); border-color: color-mix(in srgb, var(--red) 35%, var(--border)); }
+
+  .ai-actions {
+    display: flex; align-items: center; gap: 4px; margin-top: 10px;
+    color: var(--text-3);
+  }
+  .ai-actions .icon-btn { width: 26px; height: 26px; border-radius: 7px; }
+  .ai-actions .sep { width: 1px; height: 14px; background: var(--border); margin: 0 4px; }
+  .ai-actions .hint { margin-left: auto; font-size: 11px; }
+
+  /* goal strip */
+  .goal-strip {
+    display: flex; align-items: center; gap: 10px;
+    margin: 0 0 22px; padding: 9px 13px;
+    border: 1px dashed color-mix(in srgb, var(--accent) 40%, var(--border));
+    border-radius: var(--radius); background: color-mix(in srgb, var(--accent) 5%, var(--panel));
+    font-size: 12.5px; color: var(--text-2);
+  }
+  .goal-strip .tag {
+    font-size: 10.5px; font-weight: 650; letter-spacing: .5px;
+    color: var(--accent); text-transform: uppercase;
+  }
+  .goal-strip .txt { color: var(--text); font-weight: 550; }
+  .goal-strip .right { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: 11.5px; }
+
+  /* ── composer ──────────────────────────────────────────── */
+  .composer-wrap {
+    position: sticky; bottom: 0; padding: 10px 28px 16px;
+    background: linear-gradient(to bottom, transparent, var(--bg) 38%);
+  }
+  .composer {
+    max-width: 812px; margin: 0 auto;
+    background: var(--panel); border: 1px solid var(--border-strong);
+    border-radius: var(--radius-xl); box-shadow: var(--shadow-lg);
+    padding: 13px 14px 11px;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .composer:focus-within {
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong));
+    box-shadow: 0 18px 52px rgba(16,16,18,.12), 0 0 0 3px color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+  [data-theme="dark"] .composer:focus-within { box-shadow: 0 18px 52px rgba(0,0,0,.55), 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
+  .composer textarea {
+    width: 100%; border: 0; outline: 0; resize: none; background: transparent;
+    color: var(--text); font: inherit; font-size: 14px; line-height: 1.55;
+    min-height: 44px; max-height: 220px;
+  }
+  .composer textarea::placeholder { color: var(--text-3); }
+  .composer-bar { display: flex; align-items: center; gap: 4px; margin-top: 6px; }
+  .composer-bar .grow { flex: 1; }
+  .tool-btn {
+    height: 30px; padding: 0 9px; border-radius: 8px; display: inline-flex;
+    align-items: center; gap: 6px; color: var(--text-2); font-size: 12.5px;
+  }
+  .tool-btn.key {
+    font-family: var(--mono); font-size: 13px; min-width: 28px;
+    justify-content: center; border: 1px solid var(--border);
+    background: var(--panel-2); color: var(--text-2); border-radius: 7px;
+    height: 26px; padding: 0 7px;
+  }
+  .tool-btn.key:hover { background: var(--panel); color: var(--text); border-color: var(--border-strong); }
+  .tool-btn:hover { background: var(--panel-2); color: var(--text); }
+  .tool-btn .ring { width: 15px; height: 15px; }
+  .model-chip {
+    height: 28px; padding: 0 10px; border-radius: 8px; display: inline-flex;
+    align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2);
+    border: 1px solid var(--border); background: var(--panel);
+  }
+  .model-chip:hover { border-color: var(--border-strong); color: var(--text); }
+  .send {
+    width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--text); color: var(--panel); margin-left: 6px;
+    transition: transform .06s, opacity .15s;
+  }
+  .send:hover { opacity: .92; }
+  .send:active { transform: scale(.94); }
+  .composer-hint {
+    max-width: 812px; margin: 8px auto 0; text-align: center;
+    font-size: 11px; color: var(--text-3);
+  }
+  .composer-hint kbd { font-size: 10px; }
+
+  /* ── views (会话 / 新建会话) ─────────────────────────────── */
+  .view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  #view-empty { display: none; }
+  .new-chat.active { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: var(--accent-soft); }
+
+  .empty-body { flex: 1; overflow: auto; min-height: 0; display: flex; flex-direction: column; }
+  .empty-body::-webkit-scrollbar { width: 10px; }
+  .empty-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 10px; }
+  .empty-wrap {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 36px 28px 24px; min-height: 0;
+  }
+  .empty-inner { width: 100%; max-width: 760px; }
+  .empty-hero { text-align: center; }
+  .empty-mark {
+    margin: 0 auto 14px; width: max-content; padding: 14px 20px 12px;
+    font-family: var(--mono); font-size: 13px; line-height: 1.36;
+    color: var(--text-2); white-space: pre; letter-spacing: 1px;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: var(--radius-lg); box-shadow: var(--shadow-sm);
+  }
+  .empty-mark .star { color: var(--accent); font-weight: 500; }
+  .empty-ver { margin-top: 10px; font-size: 11px; color: var(--text-3); letter-spacing: .8px; }
+  .empty-title { margin: 16px 0 7px; font-size: 26px; font-weight: 660; letter-spacing: .1px; }
+  .empty-sub { margin: 0; color: var(--text-2); font-size: 13.5px; }
+  .empty-sub .ctx { color: var(--text-3); }
+  .empty-composer { margin-top: 22px; max-width: none; }
+  .env-bar { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding: 0 2px; }
+  .env-pill {
+    display: inline-flex; align-items: center; gap: 6px; height: 27px;
+    padding: 0 10px; border-radius: 7px; font-size: 12.5px;
+    background: var(--panel-2); border: 1px solid var(--border); color: var(--text-2);
+  }
+  .env-pill:hover { border-color: var(--border-strong); color: var(--text); }
+  .env-pill .g { font-size: 13px; color: var(--text-2); }
+  .env-pill .g.chev { font-size: 10px; color: var(--text-3); }
+  .env-right { margin-left: auto; font-size: 11.5px; color: var(--text-3); }
+  .env-right .g { font-size: 11px; }
+  .suggestions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 20px; }
+  .sugg {
+    display: flex; align-items: flex-start; gap: 10px; text-align: left;
+    padding: 11px 13px; border-radius: 12px; border: 1px solid var(--border);
+    background: var(--panel); box-shadow: var(--shadow-sm);
+    transition: border-color .15s, transform .06s;
+  }
+  .sugg:hover { border-color: var(--border-strong); }
+  .sugg:active { transform: scale(.995); }
+  .sugg .ico {
+    width: 28px; height: 28px; flex: 0 0 28px; border-radius: 8px;
+    display: grid; place-items: center; color: var(--text-2);
+    background: var(--panel-2); border: 1px solid var(--border);
+    font-family: var(--mono); font-size: 13px;
+  }
+  .sugg > span:last-child { display: flex; flex-direction: column; min-width: 0; }
+  .sugg .t { display: block; font-size: 12.8px; font-weight: 600; color: var(--text); }
+  .sugg .d { display: block; font-size: 11.8px; color: var(--text-3); line-height: 1.5; margin-top: 2px; }
+  .empty-foot { margin-top: 18px; text-align: center; font-size: 11.5px; color: var(--text-3); }
+  .empty-foot .kbd-row { justify-content: center; gap: 14px; display: flex; }
+
+  /* ── right dock ────────────────────────────────────────── */
+  .dock-tabs {
+    display: flex; align-items: center; gap: 2px; padding: 10px 10px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .dock-tab {
+    padding: 7px 10px 9px; font-size: 12.5px; color: var(--text-3);
+    border-bottom: 2px solid transparent; margin-bottom: -1px;
+  }
+  .dock-tab.active { color: var(--text); border-bottom-color: var(--text); }
+  .dock-tabs .grow { flex: 1; }
+  .dock-body { flex: 1; overflow: auto; min-height: 0; padding: 10px 8px; }
+  .dock-body::-webkit-scrollbar { width: 8px; }
+  .dock-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 8px; }
+  .tree { font-size: 12.5px; }
+  .tree .item {
+    display: flex; align-items: center; gap: 7px; padding: 5px 8px;
+    border-radius: 6px; color: var(--text-2); white-space: nowrap;
+  }
+  .tree .item:hover { background: var(--panel-2); color: var(--text); }
+  .tree .item.dir { font-weight: 550; color: var(--text); }
+  .tree .item.sel { background: var(--accent-soft); color: var(--text); }
+  .tree .indent { width: 14px; flex: 0 0 14px; }
+  .tree .ico { color: var(--text-3); flex: 0 0 auto; }
+  .tree .item .tag { margin-left: auto; font-size: 10.5px; color: var(--text-3); }
+  .dock-empty { padding: 16px 12px; color: var(--text-3); font-size: 12.5px; }
+  .dock-footer {
+    border-top: 1px solid var(--border); padding: 8px 12px;
+    display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-3);
+  }
+
+  .mini-tabs { display: flex; gap: 4px; padding: 0 6px 8px; }
+  .mini-tab { font-size: 11.5px; color: var(--text-3); padding: 4px 8px; border-radius: 6px; }
+  .mini-tab:hover { background: var(--panel-2); color: var(--text); }
+  .mini-tab.active { color: var(--text); background: var(--panel-2); }
+
+  .status-line { display: flex; align-items: center; gap: 6px; }
+  .kbd-row { display: flex; gap: 10px; }
+
+  @media (max-width: 1180px) {
+    .dock { display: none; }
+  }
+  @media (max-width: 860px) {
+    .sidebar { display: none; }
+  }
+
+  /* ── 模块 2：状态画廊 ─────────────────────────────────── */
+  body { overflow: auto; }
+  .board { max-width: 1180px; margin: 0 auto; padding: 34px 28px 80px; }
+  .board-head h1 { margin: 0 0 6px; font-size: 22px; letter-spacing: .2px; }
+  .board-head p { margin: 0 0 4px; color: var(--text-2); font-size: 13px; }
+  .board-head .meta { color: var(--text-3); font-size: 12px; }
+  .state { margin-top: 26px; border: 1px solid var(--border); border-radius: 16px; background: var(--panel); box-shadow: var(--shadow-sm); overflow: hidden; }
+  .state-head { display: flex; align-items: center; gap: 10px; padding: 11px 16px; border-bottom: 1px solid var(--border); font-size: 12.5px; font-weight: 620; }
+  .state-head .num { font-family: var(--mono); color: var(--text-3); font-weight: 400; }
+  .state-head .note { margin-left: auto; font-weight: 400; color: var(--text-3); font-size: 11.5px; }
+  .state-body { padding: 22px 22px 18px; background: linear-gradient(180deg, var(--panel-2), var(--panel)); }
+  .state-body.plain { background: var(--panel); }
+  .cap { margin-top: 12px; color: var(--text-3); font-size: 12px; line-height: 1.65; }
+  .cap b { color: var(--text-2); font-weight: 600; }
+  .composer { box-shadow: var(--shadow-md); }
+  .row-demo { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; color: var(--text-3); font-size: 11.5px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .att { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--panel-2); font-family: var(--mono); font-size: 11.5px; color: var(--text-2); }
+  .att .x { color: var(--text-3); }
+  .menu { margin-bottom: 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); box-shadow: var(--shadow-lg); overflow: hidden; }
+  .menu-head { padding: 7px 12px; font-size: 11px; color: var(--text-3); border-bottom: 1px solid var(--border); display: flex; gap: 8px; }
+  .menu-item { display: flex; align-items: center; gap: 10px; padding: 8px 12px; font-size: 12.8px; color: var(--text-2); }
+  .menu-item.sel { background: var(--accent-soft); color: var(--text); }
+  .menu-item .g { color: var(--text-3); width: 14px; text-align: center; }
+  .menu-item .key { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--text-3); }
+  .stop { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--red); color: #fff; margin-left: 6px; font-size: 13px; }
+  .perm { margin-bottom: 10px; border: 1px solid color-mix(in srgb, var(--amber) 45%, var(--border)); background: color-mix(in srgb, var(--amber) 7%, var(--panel)); border-radius: 12px; padding: 10px 12px; }
+  .perm .t { display: flex; align-items: center; gap: 8px; font-size: 12.8px; font-weight: 600; }
+  .perm .t .g { color: var(--amber); }
+  .perm code { font-family: var(--mono); font-size: 11.5px; }
+  .perm .a { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
+  .perm .a .btn { padding: 4px 10px; font-size: 12px; }
+  .queue { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); font-size: 11.5px; color: var(--text-2); }
+  .queue .g { color: var(--text-3); }
+  .send.on { background: var(--text); }
+  .send.off { background: var(--border-strong); color: var(--panel); }
+</style>
+</head>
+<body>
+<div class="board">
+  <div class="board-head">
+    <h1>模块 2 · 输入卡（composer）</h1>
+    <p>模块 1（外壳 + 会话页 / 新建会话页）已落地 React 版，这一页只演输入卡的状态与交互；<b>看完定稿我再实现</b>。</p>
+    <p class="meta">沿用模块 1 的 token / 键位 / TUI 字形 · 亮暗两档一致 · 尺寸：内容宽 812、卡片圆角 24、发送键 32</p>
+  </div>
+
+  <div class="state">
+    <div class="state-head"><span class="num">01</span>默认态<span class="note">未聚焦 / 有焦点</span></div>
+    <div class="state-body">
+      <div class="composer" style="max-width:none">
+        <textarea rows="1" placeholder="说一句话就开始（Enter 提交，Shift+Enter 换行）"></textarea>
+        <div class="composer-bar">
+          <button class="tool-btn key">+</button><button class="tool-btn key">@</button><button class="tool-btn key">!</button><button class="tool-btn key">/</button>
+          <span class="grow"></span>
+          <button class="tool-btn g">ctx 12%</button>
+          <button class="model-chip"><span style="width:6px;height:6px;border-radius:50%;background:var(--green);display:inline-block"></span>deepseek-v4<span class="g g-dim" style="font-size:10px">▾</span></button>
+          <button class="send off"><span class="g" style="font-size:16px">↵</span></button>
+        </div>
+      </div>
+      <div class="cap"><b>空内容</b>：发送键置灰不可点；<b>聚焦</b>：卡边框换成 accent 55% + 3px 光晕；placeholder 只在空内容时显示。</div>
+    </div>
+  </div>
+
+  <div class="state">
+    <div class="state-head"><span class="num">02</span>多行 + 附件<span class="note">自适应高度 / chips</span></div>
+    <div class="state-body">
+      <div class="composer" style="max-width:none">
+        <div class="chips">
+          <span class="att"><span class="g">▤</span>packages/web/src/App.tsx<span class="x">✕</span></span>
+          <span class="att"><span class="g">▤</span>截图 2026-11-03.png<span class="x">✕</span></span>
+        </div>
+        <textarea rows="3">这个空态我想再收敛一点：层天图形小一号，标题下面那句副文案去掉，然后把目录/分支留在输入卡下方。</textarea>
+        <div class="composer-bar">
+          <button class="tool-btn key">+</button><button class="tool-btn key">@</button><button class="tool-btn key">!</button><button class="tool-btn key">/</button>
+          <span class="grow"></span>
+          <button class="tool-btn g">ctx 12%</button>
+          <button class="model-chip"><span style="width:6px;height:6px;border-radius:50%;background:var(--green);display:inline-block"></span>deepseek-v4<span class="g g-dim" style="font-size:10px">▾</span></button>
+          <button class="send on"><span class="g" style="font-size:16px">↵</span></button>
+        </div>
+      </div>
+      <div class="cap"><b>高度</b>：随内容 44 → 220px 封顶，超出内部滚动；<b>有内容</b>发送键变实心；附件 chip 鼠标悬停显 ✕，Backspace 在空行删除最后一个 chip。</div>
+    </div>
+  </div>
+
+  <div class="state">
+    <div class="state-head"><span class="num">03</span>@ 引用文件<span class="note">菜单浮在输入卡上方</span></div>
+    <div class="state-body">
+      <div class="composer" style="max-width:none">
+        <div class="menu">
+          <div class="menu-head"><span>引用文件 · 工作区 daluo</span><span style="margin-left:auto">↑↓ 选择 · Enter 插入 · Esc 关闭</span></div>
+          <div class="menu-item sel"><span class="g">▤</span>packages/web/src/App.tsx<span class="key">最近</span></div>
+          <div class="menu-item"><span class="g">▤</span>packages/web/src/components/Composer.tsx<span class="key">src</span></div>
+          <div class="menu-item"><span class="g">▤</span>spec/web-ui.md<span class="key">spec</span></div>
+          <div class="menu-item"><span class="g">◻</span>选中文本 · 3 行（来自编辑器）<span class="key">选区</span></div>
+        </div>
+        <textarea rows="1">看看这个输入卡的实现@</textarea>
+        <div class="composer-bar">
+          <button class="tool-btn key">+</button><button class="tool-btn key">@</button><button class="tool-btn key">!</button><button class="tool-btn key">/</button>
+          <span class="grow"></span>
+          <button class="tool-btn g">ctx 12%</button>
+          <button class="model-chip"><span style="width:6px;height:6px;border-radius:50%;background:var(--green);display:inline-block"></span>deepseek-v4<span class="g g-dim" style="font-size:10px">▾</span></button>
+          <button class="send on"><span class="g" style="font-size:16px">↵</span></button>
+        </div>
+      </div>
+      <div class="cap"><b>触发</b>：输入 <code>@</code> 或点键帽弹出；候选 = 工作区文件索引（`/workspace/files`）+ 最近文件 + 选区。<b>Enter 插入</b>后变成行内引用 chip（`@App.tsx` 8px 圆角、可点开），不是纯文本。</div>
+    </div>
+  </div>
+
+  <div class="state">
+    <div class="state-head"><span class="num">04</span>/ 技能与指令<span class="note">命令面板</span></div>
+    <div class="state-body">
+      <div class="composer" style="max-width:none">
+        <div class="menu">
+          <div class="menu-head"><span>技能与指令</span><span style="margin-left:auto">Tab 补全 · Enter 执行 · Esc 关闭</span></div>
+          <div class="menu-item sel"><span class="g">›</span>/model 换模型（可跨供应商）<span class="key">本会话</span></div>
+          <div class="menu-item"><span class="g">›</span>/compact 压缩上下文<span class="key">本会话</span></div>
+          <div class="menu-item"><span class="g">›</span>/goal 设定目标并持续追踪<span class="key">目标</span></div>
+          <div class="menu-item"><span class="g">›</span>/review 审阅当前改动<span class="key">技能</span></div>
+        </div>
+        <textarea rows="1">/</textarea>
+        <div class="composer-bar">
+          <button class="tool-btn key">+</button><button class="tool-btn key">@</button><button class="tool-btn key">!</button><button class="tool-btn key">/</button>
+          <span class="grow"></span>
+          <button class="tool-btn g">ctx 12%</button>
+          <button class="model-chip"><span style="width:6px;height:6px;border-radius:50%;background:var(--green);display:inline-block"></span>deepseek-v4<span class="g g-dim" style="font-size:10px">▾</span></button>
+          <button class="send on"><span class="g" style="font-size:16px">↵</span></button>
+        </div>
+      </div>
+      <div class="cap"><b>同源</b>：菜单项与 TUI 首屏键位表 / `?` 帮助是<b>同一份命令表</b>（不给 web 单独维护一份）；技能项带来源标签，命令项带作用域（本会话 / 全局）。</div>
+    </div>
+  </div>
+
+  <div class="state">
+    <div class="state-head"><span class="num">05</span>发送中<span class="note">停止键 / 排队</span></div>
+    <div class="state-body">
+      <div class="row-demo"><span class="g g-run">◌</span> 运行中 · 12s · 正在读取 187 个文件<span style="margin-left:auto"><span class="queue"><span class="g">≡</span> 排队 1 条</span></span></div>
+      <div class="composer" style="max-width:none">
+        <textarea rows="2">等下跑完把 typecheck 的结果贴给我，再把红的用例列出</textarea>
+        <div class="composer-bar">
+          <button class="tool-btn key">+</button><button class="tool-btn key">@</button><button class="tool-btn key">!</button><button class="tool-btn key">/</button>
+          <span class="grow"></span>
+          <button class="tool-btn g">ctx 34%</button>
+          <button class="model-chip"><span style="width:6px;height:6px;border-radius:50%;background:var(--green);display:inline-block"></span>deepseek-v4<span class="g g-dim" style="font-size:10px">▾</span></button>
+          <button class="stop">■</button>
+        </div>
+      </div>
+      <div class="cap"><b>流式中</b>：发送键变 ■ 停止；再按 Enter 不打断，而是<b>入队</b>（顶部排队 chip，可点开删改）；停止 = 中断当前轮，已发内容保留。</div>
+    </div>
+  </div>
+
+  <div class="state">
+    <div class="state-head"><span class="num">06</span>审批条<span class="note">贴在输入卡上方</span></div>
+    <div class="state-body">
+      <div class="perm">
+        <div class="t"><span class="g">!</span>需要你确认 · 写操作<span style="margin-left:auto;color:var(--text-3);font-weight:400">来自 npm run build</span></div>
+        <div style="margin-top:6px;color:var(--text-2);font-size:12.5px">准备删除 <code>.scratch/web-prototype/out</code> 并重建产物</div>
+        <div class="a"><button class="btn">拒绝</button><button class="btn danger">本次跳过</button><button class="btn primary">允许执行</button></div>
+      </div>
+      <div class="composer" style="max-width:none">
+        <textarea rows="1" placeholder="说一句话就开始（Enter 提交，Shift+Enter 换行）"></textarea>
+        <div class="composer-bar">
+          <button class="tool-btn key">+</button><button class="tool-btn key">@</button><button class="tool-btn key">!</button><button class="tool-btn key">/</button>
+          <span class="grow"></span>
+          <button class="tool-btn g">ctx 12%</button>
+          <button class="model-chip"><span style="width:6px;height:6px;border-radius:50%;background:var(--green);display:inline-block"></span>deepseek-v4<span class="g g-dim" style="font-size:10px">▾</span></button>
+          <button class="send off"><span class="g" style="font-size:16px">↵</span></button>
+        </div>
+      </div>
+      <div class="cap"><b>位置</b>：需要当场做的确认贴在 composer <b>上方</b>（固定一行，不遮挡输入）；<b>不会被消息流带走</b>。Esc 等于「本次跳过」，只对这一次生效。</div>
+    </div>
+  </div>
+
+  <div class="board-head" style="margin-top:30px">
+    <p class="meta">仍待你定：① <b>@ 引用的候选来源</b>（文件索引 + 最近 + 选区，够不够）② <b>审批条</b>该贴 composer 上方还是消息内（模块 1 是消息内）③ 发送中是否要「排队」这一档，还是先只做停止。</p>
+  </div>
+</div>
+</body>
+</html>

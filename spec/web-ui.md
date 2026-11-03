@@ -3281,3 +3281,25 @@ codegen（Hono + OpenAPI + 生成客户端）解决；本仓取**便宜形态**�
 | `G9-56` 传输层：把「已开流内的上行」变成协议一等公民 | **形态不同**：本仓的**上行**是**独立的 HTTP 请求**（`POST /chat`、`POST /answer`、`POST /terminal`、`POST /interrupt`），与 SSE 下行**分离** —— 这样「已开流内的上行」这个**协议缝隙**根本不存在（不需要在流里嵌一条上行通道）。**触发条件**：真出现「必须复用同一条连接双向跑」（例如受限网络只允许一条长连接）的实例 |
 | `G9-57` Host-owned 定时提醒（日程消息，独立于会话激活） | **不做（同 `G5-34`）**：会话内自唤醒要引入**长时间挂起的会话**（进程、锁、日志增长、谁收尾）。**触发条件**：真出现「必须在某时刻自动继续」的实例 ⇒ 用系统 cron + `daluo run`（今天就能做，不需要产品内建），真要做产品内建时先答「进程在哪活、死了怎么办」 |
 
+#### 25-duovicies. 前端重建改为「照原型做」：模块 1（外壳 + 会话页/新会话页）落地（2026-11-03）
+
+**用户口径变更**（原话：「是照着原型做，先完成第一个模块，必须和原型一致，完成一个模块就开发下一个模块的原型给我看」）：
+不再按 25-unvicies 的「按模块 copy dsh 源码」推进，改为**以 `packages/web/prototype/index.html`（大罗自己的原型）为唯一视觉基准**，
+模块逐个落地；每完成一个模块，先产出下一个模块的原型给用户过目，再实现。
+
+**模块 1（本次）= 应用外壳 + 会话页 + 新建会话页**（静态样例数据，交互按原型）：
+
+| 面 | 落地 |
+|---|---|
+| 工程 | `packages/web`：React 19 + Vite 7 + TS strict（浏览器侧独立 tsconfig：DOM lib + jsx）；`base: '/'`，`GET /` 与 `/assets/*` 由 `packages/server/src/web.ts` 服务 |
+| 样式 | `src/styles/app.css` **逐字取自原型的 `<style>` 块**（510 行）——「和原型一致」有单一来源，不在两处各写一份 |
+| 结构 | `src/App.tsx`（主题/视图/会话状态）+ `src/data.ts`（样例数据）+ `components/{Sidebar,TopBar,ConversationView,Thread,Composer,EnvBar,KeyHints,EmptyView,Dock}.tsx` |
+| 交互 | 明暗切换、会话↔新会话、思考折叠、右栏三 tab / 收起、输入卡多行 + Enter 提交（先只追加用户消息）、建议卡填草稿 |
+| 界面口径 | 图标沿用 TUI 字形（`❯ ● ✻ ◌ ✓ ◆`，来源 `packages/cli/src/tui/layout.ts` 的 `GLYPH`）；目录/分支在输入卡下方环境条；空态用 `welcome.ts` 的层天图形 |
+| 接线 | `scripts/build.ts` 恢复 `vite build` + 产物按清单拷到 `packages/cli/dist/ui-web/`（缺 `index.html`/`assets/*.js` 当场红）；`scripts/typecheck.ts` 恢复浏览器侧第二程序；server 路径未改 |
+
+**验证**：`npm run check` 全绿（**494 files / 5769 tests / 7 skipped**）；`npm run build` 通过（`dist/ui-web/` 3 文件 + `run.js`）；
+`daluo serve 5199` 真跑：`GET /` **200**（注入 `<style id="user-theme">`）、`GET /assets/*.js` **200**，headless 截图与原型逐屏一致（亮/暗 + 空态）。
+
+**边界（本次不做，模块 2–6）**：数据层仍是静态样例；`/events` SSE、侧栏真实会话、composer 的 `@` 引用 / 附件 / 模型选择 / `ctx` 实时值、
+设置页与轨迹页均未接；`verify:web` / `check:web-endpoints` 未恢复（前后端一体重建时再加）。
