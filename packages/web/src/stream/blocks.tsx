@@ -9,12 +9,12 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 
 import { Markdown } from '../components/Markdown.tsx'
+import { ReasoningRow } from '../dsh-ui/ReasoningRow.tsx'
 import { stampOf } from '../core/copy.ts'
 import { fmtDuration } from '../core/fold.ts'
 import { cardKind, cardTitle } from '../core/present.ts'
 import { short, outputText } from '../core/tool.ts'
 import { termPinned } from '../core/term.ts'
-import { shortTail } from '../core/think.ts'
 import { compactTokens } from '../core/usage.ts'
 import { currentLiveSession, useLiveCommands } from '../live/registry.ts'
 import { stopLiveCommand } from '../live/stop.ts'
@@ -93,26 +93,20 @@ export function ToolOutput({ text }: { text: string }): ReactNode {
 // ── 思维链 ─────────────────────────────────────────────────────────────────
 
 /**
- * 思维链块（`core/think.ts` 的 `shortTail` 只用于折叠摘要）：默认收起、与正文分离；
- * 回合折起来时**跟着一起收**（旧页 `turnThink` 同款），所以 `hidden` 由回合层传下来。
+ * 思维链块：**直接复刻 dsh `ReasoningRow`**（见 `dsh-ui/ReasoningRow.tsx`）——
+ * 收起态 24px 高、顿号图标（悬停换 chevron）、「思考」+ 分隔点 + 一行摘要；展开态正文缩进。
+ * 回合折起来时跟着一起收（旧页 `turnThink` 同款），所以 `hidden` 由回合层传下来。
+ * 摘要口径换成 dsh 的：非流式取第一行、流式取「最近完成段落」的第一行（旧页是尾部截断）。
  */
 export function ThinkBlock({ text, hidden = false }: { text: string; hidden?: boolean }): ReactNode {
   const [open, setOpen] = useState(false)
+  // 回合折起来时用 hidden 包一层（内容留在 DOM 里，展开/折叠是同一份节点，旧页同款）；
+  // dsh 的 ReasoningRow 自身只在「推理文本被清空」时才不渲染，这里不复用那个语义。
   return (
-    <div className="think" hidden={hidden}>
-      <button
-        className="think-head"
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-      >
-        <span className="think-title">思考了一会儿</span>
-        <span className="think-summary">{String(shortTail(text, 60))}</span>
-        <span className="chevron">{open ? '⌄' : '›'}</span>
-      </button>
-      <div className="think-body" hidden={!open}>
-        {text}
-      </div>
+    <div className="thinkwrap" hidden={hidden}>
+      <ReasoningRow text={text} running={false} expanded={open} onToggle={() => setOpen(!open)}>
+        <div className="thinkraw">{text}</div>
+      </ReasoningRow>
     </div>
   )
 }

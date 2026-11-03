@@ -27,7 +27,7 @@ function bubble(state: LiveState): string {
 /** 一段"已经流了一半"的直播状态（正文 + 思维链 + 一条在跑的命令）。 */
 function streamingState(): LiveState {
   let state = emptyLiveState('s-1.jsonl')
-  state = applyLiveFrame(state, { kind: 'reasoning', text: '先看清楚再动手' })
+  state = applyLiveFrame(state, { kind: 'reasoning', text: '先看清楚再动手\n再核对一遍' })
   state = applyLiveFrame(state, { kind: 'delta', text: '我在读文件' })
   state = applyLiveFrame(state, { kind: 'command', frame: { phase: 'start', toolCallId: 't1', command: 'npm test', cwd: null, stream: null, text: '', tail: '', exitCode: null, stopped: null, note: null } })
   state = applyLiveFrame(state, { kind: 'command', frame: { phase: 'output', toolCallId: 't1', command: '', cwd: null, stream: 'stdout', text: 'PASS 一', tail: '', exitCode: null, stopped: null, note: null } })
@@ -58,21 +58,27 @@ describe('LiveStream 气泡（/live 呈现侧）', () => {
     expect(html).toContain('正在生成')
   })
 
-  it('思维链 ⇒ 单独一块、默认收起、摘要跟着尾部；正文一到就退掉扫光', () => {
+  it('思维链 ⇒ dsh ReasoningRow：收起、标题「思考」、收尾后摘要取首行且不再扫光', () => {
+    // 已有正文 ⇒ `answered`，不再是流式：data-state=ok、没有扫光装饰副本
     const html = bubble(streamingState())
-    expect(html).toContain('class="think"')
-    expect(html).not.toContain('streaming-think')
-    expect(html).toContain('思考了一会儿')
-    expect(html).toContain('class="think-summary"')
-    expect(html).toContain('先看清楚再动手')
-    expect(html).toContain('class="think-body" hidden=""')
+    expect(html).toContain('class="dsh-think-root"')
+    expect(html).toContain('data-state="ok"')
+    expect(html).toContain('>思考<')
+    expect(html).toContain('class="dsh-think-summary"')
+    // 收尾态摘要 = firstLine（不是尾部截断）
+    expect(html).toContain('>先看清楚再动手<')
+    expect(html).not.toContain('class="dsh-shimmer-decoration"')
+    // 收起态正文不挂载
+    expect(html).not.toContain('thinkraw')
   })
 
-  it('只有思维链、还没有正文 ⇒ 还是「思考中…」并保持扫光', () => {
+  it('只有思维链、还没有正文 ⇒ 只有「思考」+扫光；没有完成段落时不给摘要（dsh 口径）', () => {
     const state = applyLiveFrame(emptyLiveState('s-1.jsonl'), { kind: 'reasoning', text: '在想' })
     const html = bubble(state)
-    expect(html).toContain('think streaming-think')
-    expect(html).toContain('思考中…')
+    expect(html).toContain('data-state="running"')
+    expect(html).toContain('>思考<')
+    // dsh 用 CSS 的 [data-preview] 隐藏分隔点/摘要（DOM 在、视觉不在），不是不挂载
+    expect(html).not.toContain('data-preview="true"')
     expect(html).not.toContain('class="md"')
   })
 

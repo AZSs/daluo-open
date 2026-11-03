@@ -16,7 +16,7 @@
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
-import { shortTail } from '../core/think.ts'
+import { ReasoningRow } from '../dsh-ui/ReasoningRow.tsx'
 import { LiveController, type LiveAfter, type LiveSchedule, type LiveSourceFactory } from './controller.ts'
 import { publishLive, resetLive } from './registry.ts'
 import { droppedNotice, emptyLiveState, type LiveState } from './state.ts'
@@ -62,20 +62,16 @@ function useElapsedSeconds(active: boolean): number {
   return sec
 }
 
-/** 直播里的思维链块：默认收起，摘要**跟着尾部**；正文一到就退掉扫光（旧页 `:2145-2157`）。 */
+/**
+ * 直播里的思维链块：**同一份 dsh `ReasoningRow`**（与历史区一致，别两套皮肤）。
+ * `running = !answered`：流式时扫光 + 摘要取「最近完成段落」的第一行；收尾后改取第一行。
+ */
 function LiveThink({ text, answered }: { text: string; answered: boolean }): ReactNode {
   const [open, setOpen] = useState(false)
   return (
-    <div className={answered ? 'think' : 'think streaming-think'}>
-      <button className="think-head" type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="think-title">{answered ? '思考了一会儿' : '思考中…'}</span>
-        <span className="think-summary">{String(shortTail(text, 60))}</span>
-        <span className="chevron">{open ? '⌄' : '›'}</span>
-      </button>
-      <div className="think-body" hidden={!open}>
-        {text}
-      </div>
-    </div>
+    <ReasoningRow text={text} running={!answered} expanded={open} onToggle={() => setOpen(!open)}>
+      <div className="thinkraw">{text}</div>
+    </ReasoningRow>
   )
 }
 

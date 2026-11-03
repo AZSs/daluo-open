@@ -90,22 +90,27 @@ describe('用户消息 / 系统注入 / 待发气泡 / 空态', () => {
 })
 
 describe('助手正文与思维链', () => {
-  it('思维链块：标题 / 尾部摘要 / 默认收起（body hidden）', () => {
-    const reasoning = '开头先想一下' + '想'.repeat(120) + '最后想到这'
+  it('思维链块：dsh ReasoningRow 结构（图标 +「思考」+ 分隔点 + 首行摘要），默认收起且正文不挂载', () => {
+    const reasoning = '开头先想一下\n第二行正文\n\n第二段'
     const html = streamOf([
       ev('message/user', { content: '问' }),
       assistant([{ type: 'reasoning', text: reasoning }, { type: 'text', text: '答案' }]),
     ])
-    expect(html).toContain('class="think"')
-    expect(html).toContain('think-title')
-    expect(html).toContain('思考了一会儿')
-    expect(html).toContain('think-summary')
-    expect(html).toContain('最后想到这')
-    // 摘要是尾部，不是开头（正文里当然还有开头——这里只看 think-summary 那一行）
-    const start = html.indexOf('think-summary">') + 'think-summary">'.length
-    const summary = html.slice(start, html.indexOf('</span>', start))
-    expect(summary).not.toContain('开头先想一下')
-    expect(html).toContain('<div class="think-body" hidden="">')
+    // 外层：dsh 的 .root[data-variant=think][data-state=ok][data-preview]
+    expect(html).toContain('class="dsh-think-root"')
+    expect(html).toContain('data-variant="think"')
+    expect(html).toContain('data-state="ok"')
+    expect(html).toContain('data-preview="true"')
+    // 标题 = dsh locale 的「思考」（不是旧页的「思考了一会儿」）
+    expect(html).toContain('dsh-dr-title')
+    expect(html).toContain('>思考<')
+    expect(html).not.toContain('思考了一会儿')
+    // 收起态摘要 = firstLine（dsh 非流式口径）；流式才取「最近完成段落」
+    expect(html).toContain('class="dsh-think-summary"')
+    expect(html).toContain('>开头先想一下<')
+    expect(html).not.toContain('第二段')
+    // 收起时正文根本不进 DOM（dsh `{open && children}`），不是 hidden
+    expect(html).not.toContain('thinkraw')
     expect(html).toContain('答案')
   })
 
@@ -114,8 +119,8 @@ describe('助手正文与思维链', () => {
       ev('message/user', { content: '问' }),
       assistant([{ type: 'text', text: '正文在这里' }, { type: 'reasoning', text: '理由' }]),
     ])
-    expect(html.indexOf('class="think"')).toBeGreaterThan(-1)
-    expect(html.indexOf('class="think"')).toBeLessThan(html.indexOf('class="md"'))
+    expect(html.indexOf('class="dsh-think-root"')).toBeGreaterThan(-1)
+    expect(html.indexOf('class="dsh-think-root"')).toBeLessThan(html.indexOf('class="md"'))
   })
 
   it('空正文不留空气泡（只画思维链）', () => {
@@ -124,7 +129,7 @@ describe('助手正文与思维链', () => {
       assistant([{ type: 'reasoning', text: '只想不说' }, { type: 'text', text: '   ' }]),
     ])
     expect(html).not.toContain('class="md"')
-    expect(html).toContain('class="think"')
+    expect(html).toContain('class="dsh-think-root"')
   })
 
   it('正文走 core 的 Markdown 子集（粗体等）', () => {
