@@ -8,6 +8,10 @@
  */
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 
+import { DisclosureRow } from '../dsh-ui/DisclosureRow.tsx'
+import { EditIcon, FileIcon, SearchIcon } from '../dsh-ui/icons.tsx'
+import '../dsh-ui/styles/tool-row.css'
+import '../dsh-ui/styles/exit-code-badge.css'
 import { Markdown } from '../components/Markdown.tsx'
 import { MessageActions } from '../dsh-ui/MessageActions.tsx'
 import { ReasoningRow } from '../dsh-ui/ReasoningRow.tsx'
@@ -120,16 +124,26 @@ function toggleKey(event: KeyboardEvent<HTMLDivElement>, run: () => void): void 
 }
 
 /**
- * 工具卡：一行摘要 + 可展开详情（参数 / 结果）。
- * `cardTitle`/`cardKind` 是唯一口径（工具给了 `present.title` 就听工具的，否则从参数猜）；
- * 结果失败（`isErrOutput`）**默认展开**——错误就该吵（旧页同款）。
+ * 工具卡：**直接复刻 dsh `ui-tool` 的 `ToolRow`**（见 `dsh-ui/styles/tool-row.css`）——
+ * 24px 单行摘要（前置工具族图标 → 标题 → 分隔点 → 摘要截断）+ 展开后的通用 ioCard 详情
+ * （输入/输出两段，各带滚动，中间一条 0.5px l2 分隔线）。dsh 的终端/文件/图片专属视图是
+ * 各工具插件自带的呈现（`TerminalBlock`/`ReadBlock`/`DiffBlock`…），大罗的工具结果没有那份
+ * 结构，因此按 dsh 的 **generic 变体**（`formatToolBody` 的 IN/OUT 卡）复刻，不伪造终端皮肤。
+ *
+ * 保留的大罗能力：命令实时区（`/live` 帧）、停止按钮、失败默认展开、ansi/diff 输出渲染。
  */
 export function ToolCard({ block, hidden = false }: { block: ToolCallBlock; hidden?: boolean }): ReactNode {
   const result = block.result
   const failed = result !== null && result.failed
   const [userOpen, setUserOpen] = useState<boolean | null>(null)
   const open = userOpen ?? failed
-  const title = String(cardTitle(result?.present, block.input))
+  // dsh 行是「短标题 + 摘要」两段：大罗工具的 `present.title` 自带「动作：对象」的合体标题
+  // （`写文件：/path`、`读文件：/path`），按首个冒号拆成标题/摘要；没有冒号时标题听工具的、
+  // 没有冒号（纯标题，如 `toolSummary` 的 `$ ls -la`）就只画标题、摘要留空——不把同一句写两遍。
+  const presented = String(cardTitle(result?.present, block.input))
+  const colon = presented.indexOf('：')
+  const title = colon > 0 ? presented.slice(0, colon) : presented
+  const summary = colon > 0 ? presented.slice(colon + 1) : ''
   const kind = String(cardKind(result?.present))
   const state = result === null ? 'running' : failed ? 'err' : 'ok'
   const inputText = short(outputText(block.input) as string, 4000) as string
@@ -150,58 +164,97 @@ export function ToolCard({ block, hidden = false }: { block: ToolCallBlock; hidd
       node.scrollTop = node.scrollHeight
     }
   }, [liveTail])
+  const exit = result !== null && result.exitSemantics !== undefined ? result.exitSemantics : null
+  const status = state === 'running' ? '运行中' : failed ? '失败' : '已完成'
   return (
-    <div className="tool" data-state={state} data-kind={kind === '' ? undefined : kind} hidden={hidden}>
-      <div
-        className="tool-head"
-        tabIndex={0}
-        role="button"
-        aria-expanded={open}
-        onClick={() => setUserOpen(!open)}
-        onKeyDown={(event) => toggleKey(event, () => setUserOpen(!open))}
+    <div
+      className="dsh-tool-root"
+      data-variant={kind === '' ? 'generic' : kind}
+      data-tool={block.toolName}
+      data-state={state}
+      hidden={hidden}
+    >
+      <span className="dsh-tool-visuallyHidden">{status}</span>
+      <DisclosureRow
+        icon={<ToolGlyph name={block.toolName} kind={kind} />}
+        title={title}
+        open={open}
+        expandable
+        expandOnRowClick
+        previewChevron
+        keepContentWhenOpen
+        running={state === 'running'}
+        onToggle={() => setUserOpen(!open)}
+        rowClassName="dsh-tool-row"
+        leadingClassName="dsh-tool-leading"
+        titleClassName="dsh-tool-title"
+        collapsedContent={
+          <>
+            <span className="dsh-tool-sep" aria-hidden />
+            <span className={failed ? 'dsh-tool-summary dsh-tool-errorSummary' : 'dsh-tool-summary'}>{summary}</span>
+            {showLive && liveView.running ? (
+              <button
+                className="tool-stop"
+                type="button"
+                disabled={stopping}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  setStopping(true)
+                  void stopLiveCommand(block.toolCallId, currentLiveSession()).then((message) => {
+                    if (message === '') return
+                    setStopping(false)
+                    setStopError(message)
+                  })
+                }}
+              >
+                停止这条
+              </button>
+            ) : null}
+            {exit === null ? null : (
+              <span className="dsh-exit-badge dsh-tool-summarySuffix" title={`退出码 ${exit.code}：${exit.label}`}>
+                <span className="dsh-exit-dot" aria-hidden />
+                {exit.label}
+              </span>
+            )}
+          </>
+        }
       >
-        <span className="caret">{open ? '▾' : '▸'}</span>
-        <span className="tname">{block.toolName}</span>
-        <span className="tsum">{title}</span>
-        {result !== null && result.exitSemantics !== undefined ? (
-          <span className="tstat" title={`退出码 ${result.exitSemantics.code}：${result.exitSemantics.label}`}>
-            {result.exitSemantics.label}
-          </span>
-        ) : null}
-        <span className="tstat">{state === 'running' ? '…' : failed ? '✗' : '✓'}</span>
-        {showLive && liveView.running ? (
-          <button
-            className="tool-stop"
-            type="button"
-            disabled={stopping}
-            onClick={(event) => {
-              event.stopPropagation()
-              setStopping(true)
-              void stopLiveCommand(block.toolCallId, currentLiveSession()).then((message) => {
-                if (message === '') return
-                setStopping(false)
-                setStopError(message)
-              })
-            }}
-          >
-            停止这条
-          </button>
-        ) : null}
-      </div>
+        <div className="dsh-tool-bodyWrap">
+          <div className="dsh-tool-ioCard">
+            <div className="dsh-tool-ioSection">
+              <span className="dsh-tool-ioLabel">输入</span>
+              <span className="dsh-tool-ioText dsh-tool-ioTextInput">{inputText}</span>
+            </div>
+            <span className="dsh-tool-ioDivider" aria-hidden />
+            <div className="dsh-tool-ioSection">
+              <span className="dsh-tool-ioLabel">输出</span>
+              <span className="dsh-tool-ioText" data-error={failed || undefined}>
+                {result === null ? '' : <ToolOutput text={result.text} />}
+              </span>
+            </div>
+          </div>
+        </div>
+      </DisclosureRow>
+      {/* 命令实时区在折叠体**之外**（daluo 既有能力；dsh 无对应物）：没展开也看得见 */}
       {showLive ? (
         <pre className="tcmdlive" ref={liveRef}>
           {liveTail}
         </pre>
       ) : null}
       {showLive && stopError !== '' ? <div className="meta">{stopError}</div> : null}
-      <div className="tool-body" hidden={!open}>
-        <div className="lbl">参数</div>
-        <pre>{inputText}</pre>
-        <div className="lbl">结果</div>
-        {result === null ? <pre>{''}</pre> : <ToolOutput text={result.text} />}
-      </div>
     </div>
   )
+}
+
+/**
+ * 工具行前置图标：按工具族挑 dsh 的最近图标（文件 / 搜索 / 编辑）。dsh 的图标是各工具插件
+ * 自报的 20+ 专属图标，大罗没有那份数据 ⇒ 只映射三族，不假装逐工具一致（spec 边界）。
+ */
+function ToolGlyph({ name, kind }: { name: string; kind: string }): ReactNode {
+  const both = `${name} ${kind}`.toLowerCase()
+  if (/search|grep|glob|find|web_search|web_fetch/.test(both)) return <SearchIcon />
+  if (/write|edit|patch|replace|apply|insert|delete|rm|mv|cp|move|copy/.test(both)) return <EditIcon />
+  return <FileIcon />
 }
 
 // ── 消息 ─────────────────────────────────────────────────────────────────

@@ -77,8 +77,10 @@ const RICH_MARKDOWN = [
 
 function fakeLlm() {
   let 已提问 = false
+  let 已工具 = false
   return new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, async (_input, init) => {
     let 触发提问 = false
+    let 触发工具 = false
     try {
       const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}')
       const messages = Array.isArray(body.messages) ? body.messages : []
@@ -91,11 +93,31 @@ function fakeLlm() {
         .map((m) => (typeof m.content === 'string' ? m.content : ''))
         .join('\n')
       触发提问 = 带工具 && 用户文本.includes('__ASK_ACCEPT__') && !有工具结果 && !已提问
+      // 工具卡验收分支：回一个真工具调用（read_file 现有工具），工具结果回来后再回正文。
+      触发工具 =
+        带工具 &&
+        用户文本.includes('__TOOL_ACCEPT__') &&
+        !有工具结果 &&
+        messages.every((m) => m?.role !== 'tool') &&
+        !已工具
     } catch {
       // 请求体解析不了：按普通回复走（不为验收脚本失败编造分支）
     }
     if (触发提问) 已提问 = true
-    const message = 触发提问
+    if (触发工具) 已工具 = true
+    const message = 触发工具
+      ? {
+          role: 'assistant',
+          content: null,
+          tool_calls: [
+            {
+              id: 'call-tool-accept',
+              type: 'function',
+              function: { name: 'read_file', arguments: JSON.stringify({ path: 'package.json' }) },
+            },
+          ],
+        }
+      : 触发提问
       ? {
           role: 'assistant',
           content: null,
@@ -114,7 +136,7 @@ function fakeLlm() {
           ],
         }
       : { role: 'assistant', content: 已提问 ? '已收到选择' : RICH_MARKDOWN }
-    return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 触发提问 ? 'tool_calls' : 'stop', message }] }), {
+    return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 触发提问 || 触发工具 ? 'tool_calls' : 'stop', message }] }), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
     })
@@ -768,6 +790,74 @@ try {
     return 'still-there'
   })()`)
   check('点了候选 → 应答落盘、提问条收起', 答后 === 'gone', String(答后))
+
+  // 工具卡（第十六批）：真发一条「带工具调用」的回合——假 LLM 回 `read_file` 工具调用、服务端真执行
+  // `package.json` 的读取、结果回灌后再回正文。判据读计算样式：dsh ToolRow 的 24px 单行 +
+  // 展开后的 generic ioCard（0.5px 边框 / 16 圆角 / code-block 底 / 11px 字号 / 12-16 内边距 /
+  // 每段 max-height 150 自滚 / 11-16 caption 标签 / 0.5px l2 分隔线）。
+  await evaluate(chromeSession, `(async () => {
+    document.querySelector('#new-session')?.click()
+    await new Promise((r) => setTimeout(r, 400))
+    const i = document.querySelector('#prompt')
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+    setter.call(i, '__TOOL_ACCEPT__')
+    i.dispatchEvent(new Event('input', { bubbles: true }))
+    await new Promise((r) => setTimeout(r, 200))
+    document.querySelector('#send')?.click()
+    const until = Date.now() + 30000
+    while (Date.now() < until) {
+      const card = document.querySelector('.dsh-tool-root[data-state="ok"]')
+      if (card !== null) {
+        const row = card.querySelector('[data-disclosure-row]')
+        if (row !== null && row.getAttribute('aria-expanded') === 'false') row.click()
+        return 'ok'
+      }
+      await new Promise((r) => setTimeout(r, 150))
+    }
+    return 'timeout'
+  })()`)
+  const 工具卡 = JSON.parse(String(await evaluate(chromeSession, `(async () => {
+    const until = Date.now() + 5000
+    let card = null
+    while (Date.now() < until) {
+      card = document.querySelector('.dsh-tool-root[data-tool="read_file"]')
+      if (card !== null && card.querySelector('.dsh-tool-ioCard') !== null) break
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    if (card === null) return JSON.stringify({ missing: true })
+    const pick = (e, props) => { if (e === null) return null; const s = getComputedStyle(e); const out = {}; for (const p of props) out[p] = s[p]; return out }
+    const row = card.querySelector('[data-disclosure-row]')
+    const leading = card.querySelector('.dsh-tool-leading svg')
+    return JSON.stringify({
+      tool: card.getAttribute('data-tool'),
+      state: card.getAttribute('data-state'),
+      row: pick(row, ['height', 'fontSize', 'lineHeight']),
+      leading: pick(leading, ['width', 'height']),
+      title: pick(card.querySelector('.dsh-tool-title'), ['fontSize', 'lineHeight', 'fontWeight']),
+      summary: pick(card.querySelector('.dsh-tool-summary'), ['fontSize', 'lineHeight', 'whiteSpace', 'textOverflow']),
+      ioCard: pick(card.querySelector('.dsh-tool-ioCard'), ['borderTopWidth', 'borderTopStyle', 'borderRadius', 'backgroundColor', 'fontSize']),
+      section: pick(card.querySelector('.dsh-tool-ioSection'), ['padding', 'maxHeight', 'overflowY', 'display', 'columnGap']),
+      label: pick(card.querySelector('.dsh-tool-ioLabel'), ['fontSize', 'lineHeight', 'color', 'position']),
+      text: pick(card.querySelector('.dsh-tool-ioText'), ['fontSize', 'lineHeight', 'whiteSpace']),
+      divider: pick(card.querySelector('.dsh-tool-ioDivider'), ['height']),
+    })
+  })()`)))
+  const 工具卡OK =
+    工具卡.missing === undefined &&
+    工具卡.tool === 'read_file' &&
+    工具卡.state === 'ok' &&
+    工具卡.row !== null && 工具卡.row.height === '24px' &&
+    工具卡.leading !== null && 工具卡.leading.width === '14px' && 工具卡.leading.height === '14px' &&
+    工具卡.title !== null && 工具卡.title.fontSize === '13px' && 工具卡.title.lineHeight === '24px' && 工具卡.title.fontWeight === '400' &&
+    工具卡.summary !== null && 工具卡.summary.fontSize === '13px' && 工具卡.summary.whiteSpace === 'nowrap' && 工具卡.summary.textOverflow === 'ellipsis' &&
+    工具卡.ioCard !== null && 工具卡.ioCard.borderTopStyle === 'solid' && 工具卡.ioCard.borderRadius === '16px' &&
+    工具卡.ioCard.backgroundColor === 'rgb(249, 250, 251)' && 工具卡.ioCard.fontSize === '11px' &&
+    工具卡.section !== null && 工具卡.section.padding === '12px 16px' && 工具卡.section.maxHeight === '150px' &&
+    工具卡.section.overflowY === 'auto' && 工具卡.section.display === 'grid' && 工具卡.section.columnGap === '14px' &&
+    工具卡.label !== null && 工具卡.label.fontSize === '11px' && 工具卡.label.lineHeight === '16px' && 工具卡.label.position === 'sticky' &&
+    工具卡.text !== null && 工具卡.text.fontSize === '11px' && 工具卡.text.lineHeight === '16px' && 工具卡.text.whiteSpace === 'pre-wrap' &&
+    工具卡.divider !== null && 工具卡.divider.height === '0.5px'
+  check('工具卡（dsh ToolRow 24px 行 + generic ioCard dsh 同值）', 工具卡OK, JSON.stringify(工具卡))
 
   // 页面没有任何运行时异常（React 报错 / CSP 拒绝 / 资源 404 都会在这）
   check('页面无运行时异常 / console.error', pageErrors.length === 0, pageErrors.join('\n'))

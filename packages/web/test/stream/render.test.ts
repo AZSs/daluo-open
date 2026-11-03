@@ -10,6 +10,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
 import { JumpToBottom, SessionStats, Stream, TodoDock, TurnRail } from '../../src/components/Stream.tsx'
+import { ToolOutput } from '../../src/stream/blocks.tsx'
 import type { Ev } from '../../src/lib/types.ts'
 import { buildStreamModel, foldOfTurn } from '../../src/stream/stream-model.ts'
 import { TurnView } from '../../src/stream/turn-view.tsx'
@@ -144,41 +145,43 @@ describe('助手正文与思维链', () => {
   })
 })
 
-describe('工具卡', () => {
-  it('成功卡：标题听工具的（present.title）、状态 ✓、参数/结果两块、默认收起', () => {
+describe('工具卡（dsh ToolRow：24px 单行 + IN/OUT ioCard）', () => {
+  it('成功卡：标题/摘要拆自工具的 present.title、状态「已完成」、输入/输出两段、默认收起', () => {
     const html = streamOf([
       ev('message/user', { content: '跑' }),
       assistant([toolCall('a', 'shell', { command: 'ls -la' })]),
-      result('a', '文件列表', { present: { title: '列出目录', kind: 'shell' } }),
+      result('a', '文件列表', { present: { title: '运行命令：ls -la', kind: 'shell' } }),
     ])
-    expect(html).toContain('class="tool"')
+    expect(html).toContain('class="dsh-tool-root"')
     expect(html).toContain('data-state="ok"')
-    expect(html).toContain('data-kind="shell"')
-    expect(html).toContain('class="tname">shell<')
-    expect(html).toContain('class="tsum">列出目录<')
-    expect(html).toContain('✓')
-    expect(html).toContain('class="lbl">参数<')
-    expect(html).toContain('class="lbl">结果<')
-    expect(html).toContain('<div class="tool-body" hidden="">')
-    expect(html).toContain('文件列表')
+    expect(html).toContain('data-tool="shell"')
+    expect(html).toContain('data-variant="shell"')
+    expect(html).toContain('class="dsh-shimmer-text dsh-dr-title dsh-tool-title">运行命令<')
+    expect(html).toContain('class="dsh-tool-summary">ls -la<')
+    expect(html).toContain('class="dsh-tool-visuallyHidden">已完成<')
+    // 收起：行在（24px 单行）、正文不挂载
+    expect(html).toContain('class="dsh-dr-row dsh-tool-row"')
+    expect(html).not.toContain('class="dsh-tool-bodyWrap"')
+    expect(html).not.toContain('dsh-tool-ioCard')
   })
 
-  it('没有 present 时标题退回参数猜（core 的 toolSummary：命令给 $ 前缀）', () => {
+  it('没有 present 时标题退回参数猜（core 的 toolSummary：命令给 $ 前缀），摘要留空不重复', () => {
     const html = streamOf([
       ev('message/user', { content: '跑' }),
       assistant([toolCall('a', 'shell', { command: 'ls -la' })]),
       result('a', 'ok'),
     ])
-    expect(html).toContain('class="tsum">$ ls -la<')
+    expect(html).toContain('class="dsh-shimmer-text dsh-dr-title dsh-tool-title">$ ls -la<')
+    expect(html).toContain('class="dsh-tool-summary"><')
   })
 
-  it('运行中的卡：状态 …（不是假装成功）', () => {
+  it('运行中的卡：状态「运行中」（不是假装成功）', () => {
     const html = streamOf([
       ev('message/user', { content: '跑' }),
       assistant([toolCall('a')]),
     ])
     expect(html).toContain('data-state="running"')
-    expect(html).toContain('class="tstat">…<')
+    expect(html).toContain('class="dsh-tool-visuallyHidden">运行中<')
   })
 
   it('★ 失败的卡默认展开（错误就该吵），成功卡仍收起', () => {
@@ -189,28 +192,28 @@ describe('工具卡', () => {
       result('bad1', { error: '炸了' }),
     ])
     expect(html).toContain('data-state="err"')
-    expect(html).toContain('✗')
-    expect(count(html, '<div class="tool-body">')).toBe(1) // 只有失败那张是展开的
-    expect(count(html, '<div class="tool-body" hidden="">')).toBe(1)
+    expect(html).toContain('class="dsh-tool-summary dsh-tool-errorSummary"')
+    expect(html).toContain('class="dsh-tool-visuallyHidden">失败<')
+    expect(count(html, 'dsh-tool-bodyWrap"')).toBe(1) // 只有失败那张是展开的
+    expect(html).toContain('class="dsh-tool-ioLabel">输入<')
+    expect(html).toContain('class="dsh-tool-ioLabel">输出<')
   })
 
-  it('exitSemantics 作为可见标签（旧页只在失败里看得到退出码，这里非失败语义也标出来）', () => {
+  it('exitSemantics 走 dsh ExitCodeBadge（圆点 + 标签），非失败语义 ≠ 失败', () => {
     const html = streamOf([
       ev('message/user', { content: '搜' }),
       assistant([toolCall('a', 'search', { query: 'x' })]),
       result('a', '没有匹配', { exitSemantics: { code: 1, label: '无匹配' } }),
     ])
+    expect(html).toContain('class="dsh-exit-badge dsh-tool-summarySuffix"')
+    expect(html).toContain('class="dsh-exit-dot"')
     expect(html).toContain('无匹配')
-    expect(html).toContain('data-state="ok"') // 非失败语义 ≠ 失败
+    expect(html).toContain('data-state="ok"')
   })
 
   it('diff 输出：每行按 core 的 diffLineRole 带 data-role（add/del/hunk）', () => {
     const diff = 'diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-old\n+new'
-    const html = streamOf([
-      ev('message/user', { content: 'diff' }),
-      assistant([toolCall('a')]),
-      result('a', diff),
-    ])
+    const html = render(createElement(ToolOutput, { text: diff }))
     expect(html).toContain('class="dbody"')
     expect(html).toContain('data-role="hunk"')
     expect(html).toContain('data-role="add"')
@@ -219,11 +222,7 @@ describe('工具卡', () => {
   })
 
   it('ANSI 输出：一行一个 trow，颜色来自 core 的语义 token（不另造上色表）', () => {
-    const html = streamOf([
-      ev('message/user', { content: '彩色' }),
-      assistant([toolCall('a')]),
-      result('a', '\u001b[31m红字\u001b[0m\n第二行'),
-    ])
+    const html = render(createElement(ToolOutput, { text: '\u001b[31m红字\u001b[0m\n第二行' }))
     expect(html).toContain('class="tout tscreen"')
     expect(count(html, 'class="trow"')).toBe(2)
     expect(html).toContain('color:var(--daluo-alias-state-error-primary)')
@@ -232,11 +231,7 @@ describe('工具卡', () => {
 
   it('超长结果截断（6000 字）而不是把页面塞爆', () => {
     const long = 'x'.repeat(7000)
-    const html = streamOf([
-      ev('message/user', { content: '长' }),
-      assistant([toolCall('a')]),
-      result('a', long),
-    ])
+    const html = render(createElement(ToolOutput, { text: long }))
     expect(html).toContain('…')
     expect(html.length).toBeLessThan(12000)
   })
@@ -254,7 +249,7 @@ describe('回合折叠 / 回合用时行（dsh turn-process）', () => {
     ]
   }
 
-  it('★ 过去的回合：dsh 的「已完成，用时 …」行出现，工具卡 hidden 但内容还在 DOM', () => {
+  it('★ 过去的回合：dsh 的「已完成，用时 …」行出现，工具卡 hidden（正文按 dsh 不挂载）', () => {
     const html = streamOf(twoTurns())
     expect(html).toContain('class="dsh-tp-root"')
     expect(html).toContain('class="dsh-tp-label"')
@@ -262,9 +257,10 @@ describe('回合折叠 / 回合用时行（dsh turn-process）', () => {
     // durationNumber：数字走等宽 tabular（dsh `.durationNumber`）
     expect(html).toContain('class="dsh-tp-durationNumber"')
     expect(html).toContain('秒')
-    expect(count(html, 'class="tool"')).toBe(2)
-    expect(html).toContain('输出一')
-    expect(html).toContain('输出二')
+    expect(count(html, 'class="dsh-tool-root"')).toBe(2)
+    // 折叠回合里工具卡是 hidden 的收起行；dsh 的 DisclosureRow 正文只在展开态挂载 ⇒ 正文不在 DOM
+    expect(html).not.toContain('输出一')
+    expect(html).not.toContain('输出二')
     // 收起态卡片带 hidden（答复正文不受影响）
     expect(html).toContain('data-state="ok" hidden=""')
   })
@@ -276,9 +272,10 @@ describe('回合折叠 / 回合用时行（dsh turn-process）', () => {
     const folded = render(createElement(TurnView, { turn, folded: true }))
     const opened = render(createElement(TurnView, { turn, folded: true, initialOpen: true }))
     expect(count(opened, 'data-seq=')).toBe(count(folded, 'data-seq='))
-    expect(count(opened, 'class="tool"')).toBe(count(folded, 'class="tool"'))
-    expect(opened).toContain('输出一')
-    expect(folded).toContain('输出一')
+    expect(count(opened, 'class="dsh-tool-root"')).toBe(count(folded, 'class="dsh-tool-root"'))
+    // dsh DisclosureRow 的正文只在展开态挂载 ⇒ 折叠/展开两态都不含工具正文（内容在事件日志里，不在 DOM）
+    expect(opened).not.toContain('输出一')
+    expect(folded).not.toContain('输出一')
     // 折叠态卡片带 hidden，展开后不带；用时行用 data-open 标记展开态（dsh 同款）
     expect(folded).toContain('data-state="ok" hidden=""')
     expect(opened).not.toContain('data-state="ok" hidden=""')
@@ -294,7 +291,7 @@ describe('回合折叠 / 回合用时行（dsh turn-process）', () => {
       result('b', '二'),
     ])
     expect(html).not.toContain('class="dsh-tp-root"')
-    expect(count(html, 'class="tool"')).toBe(2)
+    expect(count(html, 'class="dsh-tool-root"')).toBe(2)
     expect(html).not.toContain('data-state="ok" hidden=""')
   })
 
@@ -309,7 +306,7 @@ describe('回合折叠 / 回合用时行（dsh turn-process）', () => {
     const html = streamOf(events, { running: true })
     // 两个已封口回合各有一行（dsh：closed 回合都有 turn-process 行，含无可折内容的 disabled 行）
     expect(count(html, 'class="dsh-tp-root"')).toBe(2)
-    expect(count(html, 'class="tool"')).toBe(4)
+    expect(count(html, 'class="dsh-tool-root"')).toBe(4)
   })
 
   it('有失败的回合：行文案是「处理失败」，过程不收起（错误不该被折叠吞掉）', () => {

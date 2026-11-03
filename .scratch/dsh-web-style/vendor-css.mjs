@@ -78,6 +78,26 @@ const FILES = [
       'tableScroll',
     ],
   },
+  {
+    // 工具行（dsh `ui-tool/src/client/tool/components/ToolRow.module.css`）：24px 单行摘要 +
+    // 通用 ioCard 详情（本批不用它的终端/文件/图片专属视图，详见 spec 边界）。
+    src: 'ui-tool/src/client/tool/components/ToolRow.module.css',
+    out: 'tool-row.css',
+    prefix: 'dsh-tool',
+    classes: [
+      'root', 'row', 'leading', 'title', 'sep', 'summary', 'summarySuffix', 'errorSummary',
+      'stoppedSummary', 'diffStat', 'diffAdded', 'diffRemoved', 'fileLink', 'bodyWrap',
+      'detailsBodyWrap', 'inspectButton', 'terminalBody', 'diffBody', 'readBody', 'imageBody',
+      'imageMeta', 'imageExtra', 'searchBody', 'searchRecovery', 'webBody', 'codeBody',
+      'bodyScroll', 'ioCard', 'ioSection', 'ioLabel', 'ioText', 'ioDivider', 'visuallyHidden',
+    ],
+  },
+  {
+    src: 'ui-tool/src/client/tool/components/ExitCodeBadge.module.css',
+    out: 'exit-code-badge.css',
+    prefix: 'dsh-exit',
+    classes: ['badge', 'dot'],
+  },
 ]
 
 function transform(css, { prefix, classes }) {

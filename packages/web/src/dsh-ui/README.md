@@ -35,12 +35,26 @@ TSX **复刻结构与交互**，但依赖换成本地实现（不引入 dsh 的 
 | `ReasoningRow.tsx` | `ui-chat/src/client/chat/ReasoningRow.tsx` | dsh 的 `useDisclosure`/`usePresentation`/`renderSlot`/`t` 改为调用方传 `expanded`/`onToggle`/`running`/`children`；摘要算法（`firstLine` / `latestCompletedParagraphFirstLine`）逐字保留；标题用 dsh locale 的「思考」 |
 | `MessageActions.tsx` | `ui-chat/src/client/chat/MessageIconActions.tsx` | 图标动作只实现**复制**（点赞/点踩要反馈后端，大罗没有 ⇒ 不做假按钮）；复制成功原地换对勾 1.4s，dsh 用 toast；时间/几何/类名逐条同 dsh |
 | `TurnProcessRow.tsx` | `ui-chat/src/client/chat/TurnProcessNodeView.tsx` | `useTurnProcess`/`usePresentation` 换成调用方传 `open`/`onToggle`/`label`；文案与 `formatRunDuration` 口径逐字同 dsh（`core/duration.ts`）；aria-live 播报保留 |
-| `icons.tsx` | `ui-primitives/src/icons/index.tsx` | 只搬用到的 SVG（think / chevron down / chevron up / copy / check） |
+| `icons.tsx` | `ui-primitives/src/icons/index.tsx` | 只搬用到的 SVG（think / chevron down / chevron up / copy / check / file / search / edit） |
 
 **样式落地**：`styles/*.css`（逐字搬运 + 机械前缀），由组件 `import`。全局只多了 `.dsh-*` 一节：
 `text-shimmer.css` / `disclosure-row.css` / `reasoning-row.css` / `turn-process.css` / `message-actions.css` /
-`turn-tail.css`；`page.css` 里旧的 `.think*`、`.tgroup*`、`.actions/.tstart/.tend/.act` 手写规则已删
-（`grep -nE '\.think|\.tgroup|\.tstart|\.tend' styles/page.css` 为空）。
+`turn-tail.css` / `markdown.css` / `tool-row.css` / `exit-code-badge.css`；`page.css` 里旧的 `.think*`、
+`.tgroup*`、`.actions/.tstart/.tend/.act`、`.md` 手抄排印、`.tool/.tool-head/.tool-body` 手写规则已删
+（`grep -nE '\.think|\.tgroup|\.tstart|\.tend|\.tool-head' styles/page.css` 只剩注释为空）。
+
+## 工具行（dsh `ui-tool`）
+
+`ToolCard`（`stream/blocks.tsx`）直接复刻 dsh `ToolRow` 的结构：`DisclosureRow` 24px 单行
+（前置工具族图标 14px / 标题 13-24/400 / 2×2 分隔点 / 摘要 13-24 截断）+ 展开态 generic 变体的
+IN/OUT `ioCard`（0.5px 边框、16 圆角、code-block 底、11px 代码字体、12-16 内边距、每段
+`max-height:150px` 自滚、中间 0.5px l2 分隔线、标签 11-16 caption）。失败卡默认展开；
+`exitSemantics` 走 dsh `ExitCodeBadge`（4px 圆点 + 标签）。
+
+**边界（不假装对齐）**：dsh 的 `terminal/diff/read/image/search/web/code` 专属正文是各工具插件
+自带视图（`TerminalBlock`/`DiffBlock`/`ReadBlock`…），大罗工具结果没有那份结构 ⇒ 统一走 generic
+IN/OUT 卡，不伪造终端皮肤；工具前置图标只按「文件 / 搜索 / 编辑」三族映射（dsh 是 20+ 工具
+各自自报的图标，没有对应数据）；`inspectButton`（跳轨迹记录胶囊）未搬（轨迹联动属第七批）。
 
 ## 已记边界（不假装对齐）
 

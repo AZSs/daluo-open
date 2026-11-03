@@ -91,9 +91,11 @@ describe('会话流渲染：事件 → 形态（真输出）', () => {
     expect(html).toContain('class="msg user"')
     expect(html).toContain('你好')
     expect(html).toContain('<strong>在</strong>')
-    expect(html).toContain('class="tool"')
-    expect(html).toContain('bash')
-    expect(html).toContain('a.txt')
+    expect(html).toContain('class="dsh-tool-root"')
+    expect(html).toContain('data-tool="bash"')
+    // 收起态：dsh DisclosureRow 不挂载正文 ⇒ 摘要（`$ ls`）在行上，结果文本不在 DOM
+    expect(html).toContain('$ ls')
+    expect(html).not.toContain('dsh-tool-bodyWrap')
   })
 
   it('乐观待发气泡：pendingUser 存在时渲染，且不重复画成正式消息', () => {

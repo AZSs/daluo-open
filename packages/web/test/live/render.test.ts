@@ -119,9 +119,9 @@ describe('工具卡上的 `.tcmdlive` 实时区（命令帧落到卡）', () => 
     expect(html).toContain('PASS 一')
     expect(html).toContain('class="tool-stop"')
     expect(html).toContain('停止这条')
-    // 实时区必须是 head 的**兄弟**、body 之前：折叠时也看得见
-    expect(html.indexOf('class="tcmdlive"')).toBeLessThan(html.indexOf('class="tool-body"'))
-    expect(html).toContain('class="tool-body" hidden=""')
+    // 实时区在 DisclosureRow 之外（折叠体不挂载正文时也在 DOM 里）：折叠也看得见
+    expect(html.indexOf('class="tcmdlive"')).toBeGreaterThan(html.indexOf('class="dsh-dr-header"'))
+    expect(html).not.toContain('class="dsh-tool-bodyWrap"')
   })
 
   it('命令收场 ⇒ 撤掉停止按钮，收场那行接在尾巴后面', () => {
