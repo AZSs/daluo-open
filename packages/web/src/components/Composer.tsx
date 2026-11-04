@@ -354,7 +354,7 @@ export function Composer({ value, onChange, onSend, contextLabel, empty = false,
         <div className="modal-mask" role="dialog" aria-modal="true">
           <div className="modal">
             <h3><span className="g" style={{ color: 'var(--red)' }}>⚠</span> 切到「完全放开」？</h3>
-            <p>这个会话不再限制路径：写文件、跑命令都会执行。<b>每条命令仍会先问你一次</b>，但它能改的东西比工作区大。</p>
+            <p>这个会话不再限制路径，也不再跑 Guardian 审查：写文件、跑命令都会直接执行。风险和它造成的一切由你自己兜。</p>
             <div className="modal-actions">
               <button className="btn" onClick={() => { set确认危险(false) }}>取消</button>
               <button className="btn danger" onClick={() => { set确认危险(false); onProfile?.('danger-full') }}>确认切换</button>
@@ -370,5 +370,5 @@ const 档名 = { 'read-only': '只读', workspace: '可写工作区', 'danger-fu
 const 档说明 = {
   'read-only': '只能读',
   workspace: '工作区内可写',
-  'danger-full': '不限路径',
+  'danger-full': '不限路径 · 不审查',
 } as const
