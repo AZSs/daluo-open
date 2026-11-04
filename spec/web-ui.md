@@ -3468,7 +3468,7 @@ codegen（Hono + OpenAPI + 生成客户端）解决；本仓取**便宜形态**�
 `spec/provider-probe.md` 的结论）；清单只在**没拉到**时附注一句，拉到了不报、更不铺名字；按钮改名「测试连通」。
 模型清单归「获取模型」：同一端点、选择面板、写回 `models`。判据：`packages/web/test/providerTestText.test.ts` 4 条
 （全通只报型号不铺清单 / 补全失败带原因 / 本地端点无 `/models` 仍报连通 / error 字段不吞）；
-真机 CDP 复验：`api.deepseek.com` 行点「测试连通」⇒ `连通 ✓ 1238ms · 补全 ✓（deepseek-flash）`（34 字，无逗号清单、无「个模型」）。
+真机 CDP 复验：`api.deepseek.com` 行点「测试连通」⇒ `连通 ✓ 1238ms · 补全 ✓（deepseek-flash）`（34 字，无逗号清单、无「个模型」）。**反向红样**（规则必红过）：把 success 文案改回 `String(models)` 形态 ⇒ 3 条红（含 `not.toContain('个模型')` 命中），还原后 4/4 绿。
 边界：**接口层面测试仍会拉一次清单**（补全要选型号、`probeProvider` 的三步探测的一部分），只是页面不展示；
 「测试连通」与「获取模型」打的是同一个端点，区别在**呈现语义**与**是否打开选择面板**。
 
