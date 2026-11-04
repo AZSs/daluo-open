@@ -19,10 +19,14 @@
  * 引擎只负责**快照与回退**；自动打点在 `mutation-checkpoint.ts`，用户入口在 `packages/cli/src/rewind.ts`。
  */
 import { execFile } from 'node:child_process'
-import { mkdir, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { mkdir, copyFile, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 
 import { resolveSnapshotDir, shadowGitDirOf } from '../session/project-paths.ts'
+import { safeSideChannel } from '../session/storage/side-channel.ts'
 import { byKey } from './keyed-serial.ts'
 import { directoryBytes } from './dir-size.ts'
 
@@ -168,8 +172,15 @@ async function ensureShadowRepo(cwd: string, env?: NodeJS.ProcessEnv): Promise<s
   } catch (error) {
     return `无法创建影子仓库目录：${error instanceof Error ? error.message : String(error)}`
   }
-  const init = await runGit([`--git-dir=${影子目录(cwd, env)}`, 'init', '--quiet'], { cwd, ...(env ? { env } : {}) })
-  return init.ok ? undefined : `git init 失败：${init.stderr.trim()}`
+  const 影子 = 影子目录(cwd, env)
+  const init = await runGit([`--git-dir=${影子}`, 'init', '--quiet'], { cwd, ...(env ? { env } : {}) })
+  if (!init.ok) return `git init 失败：${init.stderr.trim()}`
+  // 影子仓库自己的 `info/exclude`：`.daluo/` 永远不进快照（影子仓库通常就住在这里面）。
+  // 为什么不靠 pathspec 的 `:(exclude).daluo`：git 2.55 上「paths 落在点目录 + 带 exclude magic +
+  // 还没有 HEAD」会让 `git add` **静默什么都不加**（本仓 2026-11-04 真机复现：`.scratch/x.md`
+  // 的首个快照恒 unchanged），换成仓库级 exclude 后与路径无关、且 `git add` 不必再带 exclude。
+  await safeSideChannel('快照影子仓库 info/exclude', () => writeFile(join(影子, 'info', 'exclude'), '.daluo/\n', 'utf8'))
+  return undefined
 }
 
 /**
@@ -224,8 +235,29 @@ async function createCheckpointLocked(input: {
   }
 
   // 排除项写进 pathspec（大文件 + `.daluo/` 自身——否则影子仓库会把自己也纳进去，无限膨胀）
-  const excludes = [...oversize.map((p) => `:(exclude)${p}`), ':(exclude).daluo']
-  const add = await runGit(shadowArgs(cwd, env, ['add', '-A', '--', ...scope, ...excludes]), { cwd, ...(env ? { env } : {}) })
+  const excludes = [...oversize.map((p) => `:(exclude)${p}`)]
+  // `.daluo` 由影子仓库的 `info/exclude` 挡住（见 ensureShadowRepo）：不在这里用 exclude magic——
+  // 点目录 + exclude + 无 HEAD 的组合会让 add 静默失败（真机复现）。
+  // `paths` 里可能有**还不存在**的文件（`write_file` 新建文件时，打点发生在写之前）：
+  // `git add -A -- <不存在且未跟踪的路径>` 会整体失败（pathspec did not match），于是这一轮
+  // 连 before 快照都没有。做法：这类路径根本不进 add 范围（也没内容可快照）；
+  // 已跟踪但工作区已删的路径**保留**（要如实记录删除）。
+  let 范围 = scope
+  if (input.paths !== undefined && input.paths.length > 0) {
+    const tracked = await runGit(shadowArgs(cwd, env, ['ls-files', '-z', '--', ...scope]), { cwd, ...(env ? { env } : {}) })
+    const 已跟踪 = new Set(tracked.ok ? tracked.stdout.split('\0').filter((p) => p !== '') : [])
+    // 工具输入可能是绝对路径（真机 label 就是绝对路径）：先归一成 workspace 相对再判存在/已跟踪
+    const 相对 = (p: string): string | undefined => {
+      const rel = relative(cwd, isAbsolute(p) ? p : resolve(cwd, p))
+      return rel === '' || rel.startsWith('..') || isAbsolute(rel) ? undefined : rel
+    }
+    范围 = scope.filter((p) => {
+      const rel = 相对(p)
+      return rel !== undefined && (已跟踪.has(rel) || existsSync(join(cwd, rel)))
+    })
+    if (范围.length === 0) return { ok: true, unchanged: true, files: 0, ...(skipped.length ? { skipped } : {}) }
+  }
+  const add = await runGit(shadowArgs(cwd, env, ['add', '-A', '--', ...范围, ...excludes]), { cwd, ...(env ? { env } : {}) })
   if (!add.ok) return { ok: false, reason: `git add 失败：${add.stderr.trim()}`, ...(skipped.length ? { skipped } : {}) }
 
   const staged = await runGit(shadowArgs(cwd, env, ['diff', '--cached', '--name-only', '-z']), { cwd, ...(env ? { env } : {}) })
@@ -361,6 +393,148 @@ async function restoreCheckpointLocked(input: {
   return out.ok
     ? { ok: true, restored: target }
     : { ok: false, reason: `恢复失败：${out.stderr.trim()}` }
+}
+
+/**
+ * 两份快照之间的逐文件增删（`spec/web-turn-changes.md`：回合文件改动卡的服务端统计）。
+ *
+ * `to` 缺省 = **当前工作区**：为了把「这一轮新建、还没进任何快照的未跟踪文件」也算进来，
+ * 用一个**临时 index**（`GIT_INDEX_FILE` 指到 tmp）先 `git add -A` 再 `git diff --cached <from>`——
+ * **不动影子仓库的 index**（并发打点/回退共用它，碰它会串味）。
+ * `paths` 给了就只看这些路径（回合卡只统计这一轮工具改过的文件，避免把 bash/外部改动算进来）。
+ */
+export interface SnapshotDiffFile {
+  readonly path: string
+  readonly added: number
+  readonly removed: number
+  /** git name-status 字母：A 新增 / M 修改 / D 删除（`--no-renames`：重命名拆成 A+D）。 */
+  readonly status: 'A' | 'M' | 'D'
+  /** 二进制（numstat 给 `-`）：行数不可数，按 0 报，页面自己标明。 */
+  readonly binary?: boolean
+}
+
+export interface SnapshotDiffResult {
+  readonly ok: boolean
+  readonly files: readonly SnapshotDiffFile[]
+  readonly reason?: string
+  /** 超过上限被截断（按 path 排序取前 N 条）。 */
+  readonly truncated?: boolean
+}
+
+/** 一次最多报多少文件（回合卡的消费方是页面，铺太多没有意义，也没人看得完）。 */
+const SNAPSHOT_DIFF_MAX_FILES = 400
+
+/** 解析 `git diff --numstat` 的输出（`added\tremoved\tpath`；二进制是 `-\t-\tpath`）。 */
+function 解析Numstat(stdout: string): Map<string, { added: number; removed: number; binary: boolean }> {
+  const out = new Map<string, { added: number; removed: number; binary: boolean }>()
+  for (const line of stdout.split('\n')) {
+    if (line === '') continue
+    const 第一 = line.indexOf('\t')
+    if (第一 < 0) continue
+    const 第二 = line.indexOf('\t', 第一 + 1)
+    if (第二 < 0) continue
+    const 加 = line.slice(0, 第一)
+    const 删 = line.slice(第一 + 1, 第二)
+    const path = line.slice(第二 + 1)
+    if (path === '') continue
+    const binary = 加 === '-' || 删 === '-'
+    out.set(path, {
+      added: binary ? 0 : Number.parseInt(加, 10) || 0,
+      removed: binary ? 0 : Number.parseInt(删, 10) || 0,
+      binary,
+    })
+  }
+  return out
+}
+
+/** 解析 `git diff --name-status` 的输出（`M\tpath`；`--no-renames` 之后只有 A/M/D）。 */
+function 解析NameStatus(stdout: string): Map<string, 'A' | 'M' | 'D'> {
+  const out = new Map<string, 'A' | 'M' | 'D'>()
+  for (const line of stdout.split('\n')) {
+    if (line === '') continue
+    const 制表 = line.indexOf('\t')
+    if (制表 < 0) continue
+    const code = line.slice(0, 制表).charAt(0)
+    const path = line.slice(制表 + 1)
+    if (path === '') continue
+    out.set(path, code === 'A' || code === 'D' ? code : 'M')
+  }
+  return out
+}
+
+export async function diffSnapshots(input: {
+  cwd: string
+  /** 变更前的快照（`listCheckpoints` 的 hash）。 */
+  from: string
+  /** 变更后的快照；缺省 = 当前工作区（含未跟踪文件，临时 index）。 */
+  to?: string
+  /** 只看这些路径；**空数组 = 明确没有路径**（返回空结果，不退化成全树）。 */
+  paths?: readonly string[]
+  env?: NodeJS.ProcessEnv
+}): Promise<SnapshotDiffResult> {
+  const { cwd, env } = input
+  if (input.paths !== undefined && input.paths.length === 0) return { ok: true, files: [] }
+  const 运行env = env ?? process.env
+  const 路径参数 = input.paths === undefined ? [] : ['--', ...input.paths]
+
+  const 收集 = async (numstat: GitOutcome, nameStatus: GitOutcome): Promise<SnapshotDiffResult> => {
+    if (!numstat.ok) return { ok: false, files: [], reason: numstat.stderr.trim() || 'git diff 失败' }
+    if (!nameStatus.ok) return { ok: false, files: [], reason: nameStatus.stderr.trim() || 'git diff 失败' }
+    const 数 = 解析Numstat(numstat.stdout)
+    const 状 = 解析NameStatus(nameStatus.stdout)
+    const files: SnapshotDiffFile[] = []
+    for (const [path, stat] of 数) {
+      if (path === '.daluo' || path.startsWith('.daluo/')) continue
+      const status = 状.get(path)
+      files.push({ path, added: stat.added, removed: stat.removed, status: status ?? 'M', ...(stat.binary ? { binary: true } : {}) })
+    }
+    // name-status 里有、numstat 里没有的（极端情况，比如过滤规则不同）也如实带上 0/0
+    for (const [path, status] of 状) {
+      if (path === '.daluo' || path.startsWith('.daluo/')) continue
+      if (数.has(path)) continue
+      files.push({ path, added: 0, removed: 0, status })
+    }
+    files.sort((a, b) => a.path.localeCompare(b.path))
+    const truncated = files.length > SNAPSHOT_DIFF_MAX_FILES
+    return { ok: true, files: truncated ? files.slice(0, SNAPSHOT_DIFF_MAX_FILES) : files, ...(truncated ? { truncated: true } : {}) }
+  }
+
+  if (input.to !== undefined) {
+    const numstat = await runGit(shadowArgs(cwd, env, ['-c', 'core.quotepath=false', 'diff', '--numstat', '--no-renames', input.from, input.to, ...路径参数]), { cwd, ...(env ? { env } : {}) })
+    const nameStatus = await runGit(shadowArgs(cwd, env, ['-c', 'core.quotepath=false', 'diff', '--name-status', '--no-renames', input.from, input.to, ...路径参数]), { cwd, ...(env ? { env } : {}) })
+    return 收集(numstat, nameStatus)
+  }
+
+  // 当前工作区：临时 index（copy 影子仓库既有 index 作为起点；没有就空 index）
+  const 影子 = 影子目录(cwd, env)
+  const 临时 = join(tmpdir(), `daluo-diff-${randomUUID()}.index`)
+  try {
+    await copyFile(join(影子, 'index'), 临时)
+  } catch {
+    // 没有 index（还没提交过）⇒ 空 index 起步，与 git 自己一样
+  }
+  try {
+    const 带临时index = { ...运行env, GIT_INDEX_FILE: 临时 }
+    let 范围: readonly string[] = input.paths ?? ['.']
+    if (input.paths !== undefined) {
+      // 被 .gitignore 忽略、又没进过任何快照的文件**加不进临时 index**（git add 会直接报错）：
+      // 先按「已跟踪 or 未跟踪但没被忽略」过滤——与打点侧 `--exclude-standard` 同一口径，
+      // 这类文件本来就不在任何快照里，撤不回去，也就不该出现在卡片的 +/− 里。
+      const tracked = await runGit(shadowArgs(cwd, env, ['ls-files', '-z', '--', ...input.paths]), { cwd, ...(env ? { env } : {}) })
+      const untracked = await runGit(shadowArgs(cwd, env, ['ls-files', '-o', '--exclude-standard', '-z', '--', ...input.paths]), { cwd, ...(env ? { env } : {}) })
+      const 可入 = new Set([...(tracked.ok ? tracked.stdout.split('\0') : []), ...(untracked.ok ? untracked.stdout.split('\0') : [])].filter((p) => p !== ''))
+      范围 = input.paths.filter((p) => 可入.has(p))
+      if (范围.length === 0) return { ok: true, files: [] }
+    }
+    const add = await runGit(shadowArgs(cwd, env, ['add', '-A', '--', ...范围]), { cwd, env: 带临时index })
+    // `git add` 失败时不要静默：这里返回 ok:false，调用方（回合卡）如实不显示数字
+    if (!add.ok) return { ok: false, files: [], reason: add.stderr.trim() || 'git add 失败' }
+    const numstat = await runGit(shadowArgs(cwd, env, ['-c', 'core.quotepath=false', 'diff', '--cached', '--no-renames', '--numstat', input.from, ...路径参数]), { cwd, env: 带临时index })
+    const nameStatus = await runGit(shadowArgs(cwd, env, ['-c', 'core.quotepath=false', 'diff', '--cached', '--no-renames', '--name-status', input.from, ...路径参数]), { cwd, env: 带临时index })
+    return 收集(numstat, nameStatus)
+  } finally {
+    await rm(临时, { force: true }).catch(() => undefined)
+  }
 }
 
 /**

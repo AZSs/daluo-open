@@ -18,13 +18,15 @@ interface ConversationViewProps {
   readonly onBack: () => void
   /** 顶栏「轨迹」入口（整页轨迹视图）。 */
   readonly onTrajectory: () => void
+  /** 回合改动卡「查看变更」→ 打开右栏「改动」tab（App 负责 dock 的开/切）。 */
+  readonly onViewChanges?: () => void
 }
 
 /** 历史分页的步长：一次多露 12 个回合（原型 02 的「载入更早的 40 条」按条数展示，这里按回合）。 */
 const 页大小 = 12
 
 /** 会话页：顶栏 + 真会话流（`/thread` 投影 + `/events` 跟随）+ 输入卡 + 断线/失败/载入态。 */
-export function ConversationView({ title, session, thread, onToggleTheme, onSend, onStop, onBack, onTrajectory }: ConversationViewProps) {
+export function ConversationView({ title, session, thread, onToggleTheme, onSend, onStop, onBack, onTrajectory, onViewChanges }: ConversationViewProps) {
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   // 服务端口径的「真在跑」：拉 `/running` 得到。**不信本地那次请求的 Promise**——请求一断
@@ -158,6 +160,7 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
             expired={expired}
             onAnswer={应答}
             busy={busy}
+            onViewChanges={onViewChanges}
           />
         </div>
       </div>

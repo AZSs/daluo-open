@@ -1,0 +1,237 @@
+/**
+ * 回合文件改动卡（`spec/web-turn-changes.md`）的**服务端统计 + 撤销**。
+ *
+ * 为什么在服务端算（用户 2026-11-04 定稿：「按服务端算」）：+X −Y 必须来自**真 diff**，
+ * 不是把 edit 输入的行数加起来——`write_file` 覆盖已有文件、`multiedit`、bash 里重定向
+ * 都不在输入里，客户端算不准。真源是影子仓库（`workspace/snapshot.ts`）的快照：
+ * 每条自动打点的 label 带 `#seq=<n>`（承载该批工具调用的 assistant 消息 seq），
+ * 于是「这一轮从哪到哪」可以直接用 seq 对齐，不需要另存一份真相。
+ *
+ * 口径（写进 spec，别在别处再解释一遍）：
+ * - **只看工具改过文件的路径**（`write_file`/`edit`/`multiedit` 的 `path`/`paths`，成功的才进；
+ *   被拒的只计数不并进 +/−）——bash 重定向、外部编辑器改动**不算**（它们没有「这一轮的工具调用」可归因）；
+ * - `before` = 这一轮助手 seq 范围内**最早**的快照；`after` = 全程**第一条 seq 更大**的快照；
+ *   没有 after（= 最后一轮）就 diff 到**当前工作区**（含未跟踪的新文件，临时 index 算）；
+ * - 只允许撤销**最后一轮**（用户定稿）：后面回合还改过同一文件的话，整树回退会误伤。
+ *
+ * 只统计、不记录：本模块**不写**会话日志（一条事件都不追加），卡片是投影的呈现。
+ */
+import { rm } from 'node:fs/promises'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
+
+import {
+  diffSnapshots,
+  listCheckpoints,
+  restoreCheckpoint,
+  type ThreadTurn,
+  type ThreadView,
+} from '@daluo/core/internal'
+
+/** 会改文件的工具（与 `workspace/mutation-checkpoint.ts` 的 `FILE_MUTATING` 同一组）。 */
+const 文件工具: ReadonlySet<string> = new Set(['write_file', 'edit', 'multiedit'])
+
+/** 一「轮」在文件统计里的定位（从 thread 投影算；不携带内容，只带位置与路径）。 */
+export interface 回合定位 {
+  /** 发起这一轮的用户消息 seq；会话一开始没有用户消息时 = 0。 */
+  readonly key: number
+  readonly 首个助手seq: number
+  readonly 最后助手seq: number
+  /** 这一轮**成功**改文件的工具调用涉及的路径（原样，未规范化）。 */
+  readonly 文件路径们: readonly string[]
+  /** 这一轮被拒绝/失败的写文件工具调用数（权限 / Guardian / 工具失败）。 */
+  readonly 被拒数: number
+}
+
+/** 从工具调用 input 里取路径（与引擎 `pathsOfInput`、自动打点同口径：`path` / `paths[]`）。 */
+function 路径们Of(input: unknown): string[] {
+  if (input === null || typeof input !== 'object') return []
+  const 记录 = input as Record<string, unknown>
+  const out: string[] = []
+  if (typeof 记录['path'] === 'string' && 记录['path'] !== '') out.push(记录['path'])
+  if (Array.isArray(记录['paths'])) {
+    for (const p of 记录['paths']) if (typeof p === 'string' && p !== '') out.push(p)
+  }
+  return out
+}
+
+/** 把 thread 投影切成「轮」，并定位每轮的工具改文件动作（纯函数，判据直接测它）。 */
+export function 定位回合(view: ThreadView): 回合定位[] {
+  const out: 回合定位[] = []
+  let 当前: { key: number; 助手seq们: number[]; 路径们: string[]; 被拒: number } = { key: 0, 助手seq们: [], 路径们: [], 被拒: 0 }
+  const 收尾 = (): void => {
+    if (当前.助手seq们.length === 0) return
+    out.push({
+      key: 当前.key,
+      首个助手seq: Math.min(...当前.助手seq们),
+      最后助手seq: Math.max(...当前.助手seq们),
+      文件路径们: [...当前.路径们],
+      被拒数: 当前.被拒,
+    })
+  }
+  for (const turn of view.turns as readonly ThreadTurn[]) {
+    if (turn.role === 'user') {
+      收尾()
+      当前 = { key: turn.seq, 助手seq们: [], 路径们: [], 被拒: 0 }
+      continue
+    }
+    当前.助手seq们.push(turn.seq)
+    for (const call of turn.toolCalls) {
+      if (!文件工具.has(call.toolName)) continue
+      if (call.state === 'error') {
+        当前.被拒 += 1
+        continue
+      }
+      if (call.state !== 'done') continue
+      当前.路径们.push(...路径们Of(call.input))
+    }
+  }
+  收尾()
+  return out
+}
+
+/** 把工具输入里的路径规范成「相对 cwd 的工作区路径」；工作区外的直接丢弃（不替用户统计别人的文件）。 */
+function 规范路径(cwd: string, raw: string): string | undefined {
+  const 绝对 = isAbsolute(raw) ? raw : resolve(cwd, raw)
+  const rel = relative(cwd, 绝对)
+  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return undefined
+  if (rel === '.daluo' || rel.startsWith(`.daluo${sep}`)) return undefined
+  return rel.split(sep).join('/')
+}
+
+export interface TurnChangeFile {
+  readonly path: string
+  readonly added: number
+  readonly removed: number
+  readonly status: 'A' | 'M' | 'D'
+  readonly binary?: boolean
+}
+
+export interface TurnChangeTurn {
+  /** 与 thread 投影的 key 对齐：发起这一轮的用户消息 seq（0 = 会话开头没有用户消息的那一轮）。 */
+  readonly key: number
+  readonly at?: string
+  readonly files: readonly TurnChangeFile[]
+  readonly added: number
+  readonly removed: number
+  /** 被拒绝/失败的写文件调用数（如实计数，不并进 +/−）。 */
+  readonly denied: number
+  /** 允不允许撤销：只允许最后一轮，且这一轮确实有净改动。 */
+  readonly undoable: boolean
+}
+
+export interface TurnChangesResult {
+  readonly ok: boolean
+  readonly turns: readonly TurnChangeTurn[]
+  /** 会话最后一轮的 key（`定位回合` 的最后一条；没有回合时 = -1）。 */
+  readonly lastKey: number
+  /** 影子仓库里带 seq 的快照条数（给页面解释「为什么没有卡」用）。 */
+  readonly checkpointCount: number
+  readonly reason?: string
+}
+
+interface 内部回合改动 {
+  readonly 回合: 回合定位
+  readonly before: string
+  readonly files: readonly TurnChangeFile[]
+}
+
+/** 算每一轮的净改动（内部版：额外带 before 快照 hash，撤销要用）。 */
+async function 内部计算(cwd: string, view: ThreadView): Promise<{ ok: boolean; 改动们: 内部回合改动[]; lastKey: number; checkpointCount: number; reason?: string }> {
+  const 回合们 = 定位回合(view)
+  const lastKey = 回合们.length === 0 ? -1 : 回合们[回合们.length - 1]?.key ?? -1
+  const 快照 = await listCheckpoints({ cwd, limit: 1000 })
+  if (!快照.ok) return { ok: false, 改动们: [], lastKey, checkpointCount: 0, reason: 快照.reason ?? '没有文件快照（DALUO_SNAPSHOT=off，或快照目录写不进去）' }
+  const 带seq = 快照.checkpoints.filter((cp) => cp.seq !== undefined).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
+  if (带seq.length === 0) return { ok: true, 改动们: [], lastKey, checkpointCount: 0, reason: '快照里没有会话位置（旧快照 / 手工打点），算不出属于哪一轮' }
+
+  const 改动们: 内部回合改动[] = []
+  for (const 回合 of 回合们) {
+    if (回合.文件路径们.length === 0) continue
+    const before = 带seq.find((cp) => (cp.seq ?? 0) >= 回合.首个助手seq && (cp.seq ?? 0) <= 回合.最后助手seq)
+    if (before === undefined) continue // 这一轮没有自动打点（快照关/工具没走 dispatch）⇒ 不编数字
+    const after = 带seq.find((cp) => (cp.seq ?? 0) > 回合.最后助手seq)
+    const 相对们 = [...new Set(回合.文件路径们.map((p) => 规范路径(cwd, p)).filter((p): p is string => p !== undefined))]
+    if (相对们.length === 0) continue
+    const diff = await diffSnapshots({
+      cwd,
+      from: before.hash,
+      ...(after !== undefined ? { to: after.hash } : {}),
+      paths: 相对们,
+    })
+    if (!diff.ok) continue // 如实不显示，而不是报 0
+    const files: TurnChangeFile[] = diff.files.map((f) => ({
+      path: f.path,
+      added: f.added,
+      removed: f.removed,
+      status: f.status,
+      ...(f.binary === true ? { binary: true } : {}),
+    }))
+    if (files.length === 0 && 回合.被拒数 === 0) continue
+    改动们.push({ 回合, before: before.hash, files })
+  }
+  return { ok: true, 改动们, lastKey, checkpointCount: 带seq.length }
+}
+
+/** 给页面用的整份结果（不含 before 快照 hash）。 */
+export async function computeTurnChanges(input: { cwd: string; view: ThreadView }): Promise<TurnChangesResult> {
+  const 算 = await 内部计算(input.cwd, input.view)
+  const turns: TurnChangeTurn[] = 算.改动们.map((项) => {
+    const added = 项.files.reduce((sum, f) => sum + f.added, 0)
+    const removed = 项.files.reduce((sum, f) => sum + f.removed, 0)
+    return {
+      key: 项.回合.key,
+      files: 项.files,
+      added,
+      removed,
+      denied: 项.回合.被拒数,
+      undoable: 项.回合.key === 算.lastKey && 项.files.length > 0,
+    }
+  })
+  return {
+    ok: 算.ok,
+    turns,
+    lastKey: 算.lastKey,
+    checkpointCount: 算.checkpointCount,
+    ...(算.reason !== undefined ? { reason: 算.reason } : {}),
+  }
+}
+
+export interface 撤销结果 {
+  readonly ok: boolean
+  readonly restored: readonly string[]
+  readonly removed: readonly string[]
+  readonly reason?: string
+  readonly 原因码?: 'not-last' | 'no-changes' | 'no-checkpoint' | 'running'
+}
+
+/** 撤销一个回合对文件的改动（**只允许最后一轮**；用户 2026-11-04 定稿）。 */
+export async function undoLastTurn(input: { cwd: string; view: ThreadView; key: number }): Promise<撤销结果> {
+  const { cwd, view, key } = input
+  const 算 = await 内部计算(cwd, view)
+  if (!算.ok) return { ok: false, restored: [], removed: [], 原因码: 'no-checkpoint', ...(算.reason !== undefined ? { reason: 算.reason } : {}) }
+  if (key !== 算.lastKey) return { ok: false, restored: [], removed: [], 原因码: 'not-last', reason: '只允许撤销最后一轮（后面还有回合改动过文件）' }
+  const 目标 = 算.改动们.find((项) => 项.回合.key === key)
+  if (目标 === undefined || 目标.files.length === 0) return { ok: false, restored: [], removed: [], 原因码: 'no-changes', reason: '这一轮没有可撤销的文件改动' }
+
+  const restored: string[] = []
+  const removed: string[] = []
+  for (const file of 目标.files) {
+    const 绝对 = resolve(cwd, file.path)
+    const rel = relative(cwd, 绝对)
+    if (rel.startsWith('..') || isAbsolute(rel)) return { ok: false, restored, removed, reason: `路径在工作区外，拒绝撤销：${file.path}` }
+    if (file.status === 'A') {
+      // 这一轮新建的文件：before 里没有它，checkout 恢复不了（也删不掉），只能移除文件本身
+      try {
+        await rm(绝对, { force: true })
+        removed.push(file.path)
+      } catch (error) {
+        return { ok: false, restored, removed, reason: `删除 ${file.path} 失败：${error instanceof Error ? error.message : String(error)}` }
+      }
+      continue
+    }
+    const 恢复 = await restoreCheckpoint({ cwd, checkpoint: 目标.before, path: file.path })
+    if (!恢复.ok) return { ok: false, restored, removed, reason: `恢复 ${file.path} 失败：${恢复.reason ?? '未知原因'}` }
+    restored.push(file.path)
+  }
+  return { ok: true, restored, removed }
+}

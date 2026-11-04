@@ -32,6 +32,8 @@ export function App() {
   const [activeName, setActiveName] = useState<string | null>(初始会话)
   const [title, setTitle] = useState('新会话')
   const [dockOpen, setDockOpen] = useState(true)
+  // 回合改动卡「查看变更」：自增一次 = 打开右栏并切到「改动」tab（Dock 监听这个信号）
+  const [changesSignal, setChangesSignal] = useState(0)
   const [sendError, setSendError] = useState<string | null>(null)
   const [palette, setPalette] = useState(false)
   const thread = useThread(activeName)
@@ -248,6 +250,7 @@ export function App() {
             }}
             onBack={newChat}
             onTrajectory={() => { setView('trajectory') }}
+            onViewChanges={() => { setDockOpen(true); setChangesSignal((value) => value + 1) }}
           />
         ) : (
           <EmptyView onToggleTheme={toggleTheme} onSend={(text) => { void sendFromEmpty(text) }} />
@@ -255,7 +258,7 @@ export function App() {
       </main>
 
       {palette ? <CommandPalette items={paletteItems} onClose={() => { setPalette(false) }} /> : null}
-      <Dock collapsed={!dockOpen} onToggle={() => setDockOpen((open) => !open)} />
+      <Dock collapsed={!dockOpen} changesSignal={changesSignal} onToggle={() => setDockOpen((open) => !open)} />
     </div>
   )
 }
