@@ -1032,3 +1032,103 @@ button.pill.on { background: var(--text); color: var(--panel); border-color: var
 .tool-row.clickable:hover { background: var(--panel-2); }
 .tool-row .out-hint { margin-left: auto; color: var(--text-2); font-size: 11.5px; flex: 0 0 auto; }
 .tool-row .state { margin-left: 0; }
+
+/* ── 轨迹页（模块 9）：账本 + 四态导轨 + 检查器 ─────────────────── */
+.traj-page { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+.traj-top {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 9px 14px; border-bottom: 1px solid var(--border); background: var(--panel);
+}
+.traj-top .back {
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--panel);
+  color: var(--text-2); font: inherit; font-size: 12.5px; cursor: pointer;
+}
+.traj-top .back:hover { border-color: var(--border-strong); color: var(--text); }
+.traj-name { font-size: 13.5px; font-weight: 620; }
+.traj-name .mut { margin-left: 5px; color: var(--text-3); font-family: var(--mono); font-size: 11px; font-weight: 400; }
+.traj-meta { color: var(--text-3); font-size: 11.5px; white-space: nowrap; }
+.traj-top .grow { flex: 1; }
+.traj-top .seg { display: flex; gap: 3px; }
+.traj-top .seg button, .traj-fold {
+  padding: 3px 9px; border: 1px solid var(--border); border-radius: 7px;
+  background: var(--panel); color: var(--text-2); font: inherit; font-size: 11.5px; cursor: pointer;
+}
+.traj-top .seg button.on { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: color-mix(in srgb, var(--accent) 8%, var(--panel)); color: var(--text); font-weight: 600; }
+.traj-fold.on { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); color: var(--text); }
+.traj-search {
+  width: 150px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--panel); color: var(--text); font: inherit; font-size: 11.5px;
+}
+.traj-search:focus { outline: none; border-color: var(--border-strong); }
+
+.traj-body { flex: 1; min-height: 0; display: flex; }
+.traj-main { flex: 1; min-width: 0; overflow: auto; }
+.traj-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.traj-table .c-kind { width: 90px; }
+.traj-table .c-seq { width: 84px; }
+.traj-table .c-dur { width: 66px; }
+.traj-table .c-rail { width: 176px; }
+.traj-table th {
+  position: sticky; top: 0; z-index: 1; text-align: left; padding: 6px 12px;
+  background: var(--bg); border-bottom: 1px solid var(--border);
+  color: var(--text-3); font-size: 10.5px; font-weight: 500; letter-spacing: .03em;
+}
+.traj-turn-row td { padding: 11px 12px 5px; font-size: 11.5px; color: var(--text-2); cursor: pointer; }
+.traj-turn-row .chev { display: inline-block; width: 12px; color: var(--text-3); }
+.traj-turn-row .th { font-weight: 620; color: var(--text); margin-right: 8px; }
+.traj-turn-row .mut { color: var(--text-3); margin-right: 8px; }
+.traj-turn-row .time { float: right; color: var(--text-3); font-family: var(--mono); font-size: 10.5px; }
+.traj-step-row td { padding: 5px 12px; font-size: 11px; color: var(--text-3); cursor: pointer; border-top: 1px dashed var(--border); }
+.traj-step-row:hover { background: var(--panel-2); }
+.traj-step-row .chev { display: inline-block; width: 12px; }
+.traj-step-row .req { color: var(--text-2); margin-right: 8px; }
+.traj-step-row .mut { margin-right: 10px; color: var(--text-3); }
+.traj-cell-row { cursor: pointer; }
+.traj-cell-row:hover { background: var(--panel-2); }
+.traj-cell-row.sel { background: var(--accent-soft); }
+.traj-cell-row td { padding: 5px 12px; font-size: 12px; }
+.traj-cell-row .k { color: var(--text-2); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.traj-cell-row .k .ic { display: inline-block; width: 15px; margin-right: 5px; text-align: center; color: var(--text-3); }
+.traj-cell-row .k .ic.tool { color: var(--accent); }
+.traj-cell-row .k .ic.as { color: var(--green); }
+.traj-cell-row .label { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.traj-cell-row .seq, .traj-cell-row .dur { color: var(--text-3); font-size: 10.5px; white-space: nowrap; }
+.traj-cell-row .rail .track {
+  display: block; position: relative; height: 15px; border-radius: 4px;
+  border: 1px solid var(--border); background: var(--panel-2); overflow: hidden;
+}
+.traj-cell-row .rail .bar {
+  position: absolute; top: 0; bottom: 0; border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.traj-more td { padding: 10px 12px; text-align: center; }
+.traj-table th:nth-child(n+2), .traj-cell-row td:nth-child(n) { overflow: hidden; }
+
+.traj-inspector {
+  width: 360px; flex: 0 0 360px; min-height: 0; display: flex; flex-direction: column;
+  border-left: 1px solid var(--border); background: var(--panel);
+}
+.traj-ins-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); font-size: 12.5px; font-weight: 620; }
+.traj-ins-head .ic { color: var(--text-3); }
+.traj-ins-head .mut { margin-left: auto; color: var(--text-3); font-family: var(--mono); font-size: 11px; font-weight: 400; }
+.traj-tabs { display: flex; flex-wrap: wrap; gap: 2px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.traj-tabs button { padding: 3px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--text-3); font: inherit; font-size: 11px; cursor: pointer; }
+.traj-tabs button.on { background: var(--panel-2); color: var(--text); font-weight: 600; }
+.traj-ins-body { flex: 1; min-height: 0; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.traj-facts { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 6px 10px; margin: 0; font-size: 12px; }
+.traj-facts dt { color: var(--text-3); }
+.traj-facts dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
+.traj-pre {
+  margin: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--panel-2); color: var(--text); font-family: var(--mono); font-size: 11px;
+  line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow: auto;
+}
+.traj-ins-empty { color: var(--text-3); font-size: 12px; padding: 4px 0; }
+.traj-ins-err { padding: 8px 10px; border-radius: 8px; font-size: 11.5px; color: var(--red); border: 1px solid color-mix(in srgb, var(--red) 40%, var(--border)); }
+.traj-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 30px; text-align: center; }
+.traj-empty .eic { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; border: 1px dashed var(--border-strong); color: var(--text-3); }
+.traj-empty .et { font-size: 13px; font-weight: 600; }
+.traj-empty .es { font-size: 12px; color: var(--text-3); max-width: 320px; line-height: 1.7; }
+.traj-skeleton { padding: 16px; }
+.mono { font-family: var(--mono); }

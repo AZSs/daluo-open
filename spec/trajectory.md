@@ -57,7 +57,8 @@ dsh 的挂载机制（客户端插件 + Slot 组合 + `dsh.client` 声明）今�
 cell 种类（**逐个对应已有事件**，不发明新数据）：`assistant-text`（`message/assistant` 的 text 块）、
 `tool-call`（含 `tool/result` 的成败）、`user`（`message/user`）、`compaction`（`compaction/summary`）、
 `ask`（`ask/requested|answered`，M2-12）、`inbox`（`inbox/*`，M2-11）、`feedback`（`feedback/*`，M2-10a）、
-`goal`/`todo`（`goal/set`、`todo/update`）、`subagent`/`workflow`/`team`（`subagent/*`、`workflow/*`、`team/*`）。
+`goal`/`todo`（`goal/set`、`todo/update`）、`subagent`/`workflow`/`team`（`subagent/*`、`workflow/*`、`team/*`）、
+`system`（`prompt/system`——这一轮真发出去的那份系统提示词）、`context`（`context/injected`——注入的上下文块）。
 
 **为什么单独立一个投影而不塞进 `fold`**：`fold` 服务的是**模型上下文与完成门**（谁在跑、谁被阻塞）；
 轨迹服务的是**呈现**（这一轮长什么样）。把呈现关切塞进 fold 会让完成门依赖呈现细节——
@@ -86,10 +87,48 @@ cell 种类（**逐个对应已有事件**，不发明新数据）：`assistant-
 
 ## Out of Scope（本文不排，附理由）
 
-1. **视图本身**（轨迹页、虚拟滚动、跳转、时长条）：**M3**。本 spec 只定派生契约——
-   呈现细节不该由 core 关心（`spec/web-desktop.md` 的「呈现」归属）。
+1. ~~**视图本身**（轨迹页、虚拟滚动、跳转、时长条）：**M3**。~~ 2026-11-04 已落地第一版
+   （模块 9：账本 + 四态导轨 + 检查器，见 `spec/web-ui.md`「模块 9」）——本 spec 仍然只管派生契约；
+   视图里的虚拟滚动**还没做**（见那一节边界）。
 2. **模型可读的 trace 工具**（dsh 的 `session_trace`/`session_event_trace`）：**不接**——
    dsh 自己**默认不发**（`.agents/notes/archived/feature/2026-07-24-model-facing-session-query-tools.zh.md`，
    隔壁笔记名即 `session-search-not-shipped-default`）；要接是另一个决定（影响模型可见面与 token 预算）。
 3. **把轨迹落成事件/新日志**：**不做**——那就是第二真相（决策 2）。
 4. **跨会话的轨迹聚合**：有真实诉求再说（现在加是空壳）。
+
+
+## 演进（2026-11-04，用户拍板「dsh 请求行有 tokens，我们要补」）：请求行的事实 + 两种新格
+
+背景：dsh 的轨迹账本每行有「请求 #N · 模型 · 用量 · 耗时」，我们的投影此前只有 `ts`/`durationMs`
+（而且助手格的 `durationMs` 是「上一条事件 → 这条」的差，会把等工具的时间算进去）。用户 2026-11-04
+明确要求补 tokens，故：
+
+### 契约新增：`TrajectoryStep` 上的三个事实（**不是第二真相**）
+
+| 字段 | 来源（逐字） | 规则 |
+|---|---|---|
+| `usage` | `message/assistant.usage` | **原样搬**：`promptTokens`/`completionTokens` 必有，`cachedTokens`/`reasoningTokens` **没回就不出现**（不补 0、不减缓存，减了就是第二份算法） |
+| `model` | `message/assistant.model` | 观测到的产出者（不是会话设置）；没有该字段的老日志不出现 |
+| `durationMs` | `message/assistant.durationMs` | **优先**用它（真实请求墙钟，不含工具执行）；老日志退回「上一条带 ts 的事件 → 这条 assistant」的差；两者都测不到就不出现 |
+
+为什么挂在 **step** 而不是 cell：step = 一次 assistant 产物 = 一次请求的落点（与 dsh 的「请求行」同粒度）；
+摊到每个文本格会让同一次请求的账在账本里重复好几遍。
+
+### 助手格时长改口径
+
+`assistant-text` 格的 `durationMs` 从「ts 差」改为 **`event.durationMs ?? ts 差`**。
+理由：ts 差把「上一条事件到发请求之间」的等待也算进去了（实测：请求 3.9 s，ts 差 6 ms、37 ms 这种数字
+在导轨上完全没有意义）；日志有实测值就用实测值，没有才退回旧口径。
+
+### 两种新 kind
+
+`prompt/system` → `system`（此前兜底 `event`）、`context/injected` → `context`（此前兜底 `event`）。
+对齐 dsh 的 SYSTEM / CONTEXT 行；**不漏格纪律不变**（未分类事件仍兜底 `event`）。
+行摘要也补了四处人话：`policy/profile` → 「用户切到权限档 danger-full」、`tool/batch` → 「并发批次 N 个调用」、
+`context/report` → 「上下文水位 21,635 tok（窗口 100,000）」、`memory/extract` → 「记忆抽取：入账 N 条 / 拒绝 M 条」
+（内部类型名对读者没信息量，字段缺了就不写对应片段）。
+
+**判据**：`packages/core/test/session/trajectory.test.ts` 判据 6 共 8 条——用量原样搬（含「没回的字段不补 0」）、
+老日志三键都不出现、step 字段集合被钉住（不许正文键）、无 durationMs 时退回 ts 差、system/context 各自成 kind、
+权限档/批次摘要、遥测/记忆摘要、助手格优先取实测 durationMs。
+`npx vitest run packages/core/test/session/trajectory.test.ts` 18/18。

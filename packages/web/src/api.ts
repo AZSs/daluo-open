@@ -405,3 +405,66 @@ export function setModel(model: string, session?: string): Promise<unknown> {
 export function setSessionProfile(session: string, profile: 'read-only' | 'workspace' | 'danger-full'): Promise<unknown> {
   return 请求('/session-profile', JSON_POST({ session, profile }))
 }
+
+/** 轨迹投影（`GET /trajectory?session=` → `buildTrajectory`，见 `spec/trajectory.md`）。 */
+export type TrajectoryKind =
+  | 'user' | 'assistant-text' | 'tool-call' | 'compaction' | 'ask' | 'inbox' | 'feedback'
+  | 'goal' | 'todo' | 'subagent' | 'workflow' | 'team' | 'system' | 'context' | 'event'
+
+/** 一次请求的 token 账，原样取自日志（不重算）。 */
+export interface TrajectoryUsageData {
+  readonly promptTokens: number
+  readonly completionTokens: number
+  readonly cachedTokens?: number
+  readonly reasoningTokens?: number
+}
+
+export interface TrajectoryCellData {
+  readonly kind: TrajectoryKind
+  readonly fromSeq: number
+  readonly toSeq: number
+  readonly ref?: string
+  readonly label?: string
+  readonly ts?: string
+  readonly durationMs?: number
+}
+
+export interface TrajectoryStepData {
+  readonly fromSeq: number
+  readonly toSeq: number
+  readonly cells: readonly TrajectoryCellData[]
+  readonly usage?: TrajectoryUsageData
+  readonly model?: string
+  readonly durationMs?: number
+}
+
+export interface TrajectoryTurnData {
+  readonly fromSeq: number
+  readonly toSeq: number
+  readonly cells: readonly TrajectoryCellData[]
+  readonly steps: readonly TrajectoryStepData[]
+}
+
+export interface TrajectoryData {
+  readonly preamble: readonly TrajectoryCellData[]
+  readonly turns: readonly TrajectoryTurnData[]
+}
+
+export function fetchTrajectory(session: string): Promise<TrajectoryData> {
+  return 请求<TrajectoryData>(`/trajectory?session=${encodeURIComponent(session)}`)
+}
+
+/** 原始事件分页（`GET /page?session=&from=&limit=`）：检查器按 seq 回查正文用。 */
+export interface PageData {
+  readonly session: string
+  readonly events: readonly unknown[]
+  readonly firstSeq: number | null
+  readonly lastSeq: number | null
+  readonly total: number
+  readonly prevFrom: number | null
+  readonly nextFrom: number | null
+}
+
+export function fetchPage(session: string, from: number, limit: number): Promise<PageData> {
+  return 请求<PageData>(`/page?session=${encodeURIComponent(session)}&from=${String(from)}&limit=${String(limit)}`)
+}
