@@ -10,3 +10,8 @@
 #      连通 ✓ 1238ms · 补全 ✓（deepseek-flash）
 #    hint 长度 34；hasCommaList=false；has个模型=false；截图 /tmp/provider-test-connectivity.png
 # 4) 修复前用户截图：测试结果里铺出 api.deepseek.com 与 exampleai 两行的几百个模型名（同事复现）
+# 5) 反向验证（规则必红过，2026-11-04 14:27 实跑）：
+#    把 success 分支改回 `${String((r).models ?? 0)} 个模型` ⇒
+#      × 全通用例：expected '连通 ✓ 869ms · 补全 ✓（deepseek-flash） · d…' to be '…（deepseek-flash）'
+#      × 补全失败用例、× 本地端点用例（not.toContain('个模型') 命中）⇒ 共 3 条 red
+#    git checkout 还原后 4/4 绿（'4 passed' 命中 1 次）
