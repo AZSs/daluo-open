@@ -84,20 +84,35 @@ const 时间是终端 = (name: string): boolean => ['bash', 'run_command', 'shel
 
 function 工具行({ call }: { readonly call: ThreadToolCallData }) {
   const outputText = 无输出(call.output)
-  const 完整 = call.state !== 'running' && 时间是终端(call.toolName) && outputText.trim() !== ''
+  const 有输出 = call.state !== 'running' && 时间是终端(call.toolName) && outputText.trim() !== ''
+  // 原始输出默认收起（用户定稿：不该铺一面 stdout 在消息流里）；失败时默认展开——错误信息不看会误判。
+  const [open, setOpen] = useState(() => call.state === 'error')
+  useEffect(() => {
+    if (call.state === 'error') setOpen(true)
+  }, [call.state])
+  const 行 = (
+    <>
+      <span className={call.state === 'running' ? 'ic g g-run' : call.state === 'error' ? 'ic g g-err' : 'ic g g-ok'}>
+        {call.state === 'running' ? '◌' : call.state === 'error' ? '✕' : '✓'}
+      </span>
+      <span className="name">{工具名(call.toolName)}</span>
+      <span className="target" title={工具标题(call)}>{工具标题(call)}</span>
+      {有输出 ? <span className="out-hint">{open ? '收起输出' : '展开输出'}</span> : null}
+      <span className={call.state === 'running' ? 'state' : 'state ok'}>
+        {call.state === 'running' ? '进行中' : call.state === 'error' ? '失败' : '完成'}
+      </span>
+    </>
+  )
   return (
     <>
-      <div className="tool-row">
-        <span className={call.state === 'running' ? 'ic g g-run' : call.state === 'error' ? 'ic g g-err' : 'ic g g-ok'}>
-          {call.state === 'running' ? '◌' : call.state === 'error' ? '✕' : '✓'}
-        </span>
-        <span className="name">{工具名(call.toolName)}</span>
-        <span className="target" title={工具标题(call)}>{工具标题(call)}</span>
-        <span className={call.state === 'running' ? 'state' : 'state ok'}>
-          {call.state === 'running' ? '进行中' : call.state === 'error' ? '失败' : '完成'}
-        </span>
-      </div>
-      {完整 ? (
+      {有输出 ? (
+        <button type="button" className="tool-row clickable" aria-expanded={open} onClick={() => { setOpen((value) => !value) }}>
+          {行}
+        </button>
+      ) : (
+        <div className="tool-row">{行}</div>
+      )}
+      {有输出 && open ? (
         <div className="terminal">
           <div className="bar">
             <span className="dot" />
