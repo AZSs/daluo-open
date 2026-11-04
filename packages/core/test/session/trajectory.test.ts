@@ -198,3 +198,129 @@ describe('轨迹格的时间戳与实测时长（spec/web-ui.md 决策 53）', (
     expect(badCells.find((c) => (c.label ?? '').includes('早于上一条'))!.durationMs, '逆序不给时长').toBeUndefined()
   })
 })
+
+/**
+ * 用量与计时（2026-11-04 用户决定：dsh 的轨迹请求行有 tokens，我们要补）。
+ *
+ * 三条口径：
+ * 1. **原样搬，不重算**：`promptTokens` 就是 provider 回的 prompt，不在这里减缓存、不换算；
+ * 2. **测不到就不给**：老日志没有 usage/model/durationMs 时，这三个键**不出现**（不写 0、不写 null）；
+ * 3. **step 是请求的落点**：用量/模型/请求墙钟属于「一次请求」，挂在 step 上，不摊到每个文本格。
+ */
+describe('轨迹：用量与计时（判据 6，2026-11-04）', () => {
+  const 有账 = (): SessionEvent[] => [
+    ev(1, { type: 'session/created' }),
+    ev(2, { type: 'message/user', content: '跑一下' }),
+    ev(3, {
+      type: 'message/assistant',
+      content: [{ type: 'text', text: '好' }],
+      usage: { promptTokens: 100, completionTokens: 20, cachedTokens: 60, reasoningTokens: 5 },
+      model: 'deepseek-flash',
+      durationMs: 1234,
+      finishReason: 'stop',
+    }),
+    ev(4, {
+      type: 'message/assistant',
+      content: [{ type: 'tool-call', toolCallId: 'c1', toolName: 'bash', input: { command: 'echo 1' } }],
+      usage: { promptTokens: 130, completionTokens: 8 },
+      durationMs: 900,
+    }),
+  ]
+
+  it('★ 一步的用量原样搬（不重算、不合并、不带正文）', () => {
+    const steps = buildTrajectory(有账()).turns[0]!.steps
+    expect(steps).toHaveLength(2)
+    expect(steps[0]!.usage).toEqual({ promptTokens: 100, completionTokens: 20, cachedTokens: 60, reasoningTokens: 5 })
+    expect(steps[0]!.model).toBe('deepseek-flash')
+    expect(steps[0]!.durationMs, '请求墙钟优先取日志里的 durationMs').toBe(1234)
+    // 只有 prompt/completion 的老 provider 账：cached/reasoning 不出现（不是 0）
+    expect(steps[1]!.usage).toEqual({ promptTokens: 130, completionTokens: 8 })
+    expect('cachedTokens' in steps[1]!.usage!, '没回的字段不补 0').toBe(false)
+    // 正文/工具参数只在**格**的摘录里（既有口径），step 上只加三个事实标量：不带 finishReason/prompt/options
+    for (const step of steps) {
+      const 键 = Object.keys(step)
+      expect(键, 'step 不搬 finishReason').not.toContain('finishReason')
+      expect(键, 'step 不搬 prompt').not.toContain('prompt')
+      expect(键, 'step 不搬 options').not.toContain('options')
+    }
+  })
+
+  it('★ 老日志（没有 usage/model/durationMs）：三个键都不出现', () => {
+    const steps = buildTrajectory(sampleSession()).turns[0]!.steps
+    for (const step of steps) {
+      expect(step.usage, '没账就不给').toBeUndefined()
+      expect(step.model, '没记模型就不给').toBeUndefined()
+      expect('usage' in step).toBe(false)
+      expect('model' in step).toBe(false)
+    }
+  })
+
+  it('★ 字段集合被钉住：step 只允许 seq 范围 + cells + 用量/模型/请求时长', () => {
+    for (const step of buildTrajectory(有账()).turns[0]!.steps) {
+      const keys = Object.keys(step).sort()
+      expect(keys.every((k) => ['fromSeq', 'toSeq', 'cells', 'usage', 'model', 'durationMs'].includes(k)), `未知字段：${keys.join(',')}`).toBe(true)
+      for (const 正文键 of ['content', 'input', 'output', 'text', 'summary', 'prompt', 'tools', 'options']) {
+        expect(keys, `不许把事件的 ${正文键} 塞进 step`).not.toContain(正文键)
+      }
+    }
+  })
+
+  it('没有 durationMs 的老日志：请求时长退回 ts 差（上一条事件 → 这条 assistant）', () => {
+    const steps = buildTrajectory([
+      ev(1, { type: 'session/created' }),
+      ev(2, { type: 'message/user', content: '问一句' }),
+      { ...ev(3, { type: 'message/assistant', content: [{ type: 'text', text: '答' }] }), ts: new Date(Date.parse(TS) + 3000).toISOString() },
+    ] as SessionEvent[]).turns[0]!.steps
+    expect(steps[0]!.durationMs, 'ts 差 = 真实请求跨度（老日志口径）').toBe(3000)
+  })
+})
+
+describe('轨迹：系统/上下文行与行摘要（2026-11-04，对齐 dsh 的 SYSTEM/CONTEXT 行）', () => {
+  it('★ prompt/system 与 context/injected 各自成 kind（不再挤进兜底的「事件」）', () => {
+    const traj = buildTrajectory([
+      ev(1, { type: 'session/created' }),
+      ev(2, { type: 'message/user', content: '问一句' }),
+      ev(3, { type: 'context/injected', content: '[context:date]\n当前日期：2026-11-03' }),
+      ev(4, { type: 'prompt/system', content: '你是大罗（系统提示词正文）', tools: ['read'] }),
+      ev(5, { type: 'message/assistant', content: [{ type: 'text', text: '答' }] }),
+    ])
+    const kinds = traj.turns[0]!.cells.map((c) => c.kind)
+    expect(kinds).toEqual(['user', 'context', 'system'])
+    const all = traj.turns[0]!.cells
+    expect(all.find((c) => c.kind === 'context')!.label, '上下文行有摘录').toContain('当前日期')
+    expect(all.find((c) => c.kind === 'system')!.label, '系统行显示提示词开头').toContain('你是大罗')
+  })
+
+  it('权限档 / 并发批次：行摘要给人话，不显示内部类型名', () => {
+    const traj = buildTrajectory([
+      ev(1, { type: 'session/created' }),
+      ev(2, { type: 'message/user', content: '问一句' }),
+      ev(3, { type: 'policy/profile', profile: 'danger-full', by: 'user' }),
+      ev(4, { type: 'tool/batch', toolCallIds: ['a', 'b'], startedAt: TS, ok: 2, failed: 0 }),
+    ])
+    const labels = traj.turns[0]!.cells.map((c) => c.label)
+    expect(labels).toContain('用户切到权限档 danger-full')
+    expect(labels).toContain('并发批次 2 个调用')
+  })
+
+  it('遥测/记忆：行摘要给水位与条数（不是内部类型名）', () => {
+    const traj = buildTrajectory([
+      ev(1, { type: 'session/created' }),
+      ev(2, { type: 'message/user', content: '问一句' }),
+      ev(3, { type: 'context/report', tokens: 21635, window: 100000 }),
+      ev(4, { type: 'memory/extract', admitted: ['a'], rejected: [{ key: 'b', reason: '过闸不过' }] }),
+    ])
+    const labels = traj.turns[0]!.cells.map((c) => c.label)
+    expect(labels).toContain('上下文水位 21,635 tok（窗口 100,000）')
+    expect(labels).toContain('记忆抽取：入账 1 条 / 拒绝 1 条')
+  })
+
+  it('★ 助手格时长优先取请求实测 durationMs（老日志才退回 ts 差）', () => {
+    const 实测 = buildTrajectory([
+      ev(1, { type: 'session/created' }),
+      ev(2, { type: 'message/user', content: '问' }),
+      { ...ev(3, { type: 'message/assistant', content: [{ type: 'text', text: '答' }], durationMs: 4200 }), ts: new Date(Date.parse(TS) + 6000).toISOString() },
+    ] as SessionEvent[])
+    expect(实测.turns[0]!.steps[0]!.cells[0]!.durationMs, '用日志实测值，不是 6s 的 ts 差').toBe(4200)
+  })
+})

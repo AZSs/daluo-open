@@ -6,17 +6,20 @@ import { ConversationView } from './components/ConversationView.tsx'
 import { Dock } from './components/Dock.tsx'
 import { EmptyView } from './components/EmptyView.tsx'
 import { SettingsPage } from './components/SettingsPage.tsx'
+import { TrajectoryPage } from './components/TrajectoryPage.tsx'
 import { Sidebar } from './components/Sidebar.tsx'
 import { relativeTime } from './time.ts'
 import { useThread } from './useThread.ts'
 import type { 面板条目 } from './commands.ts'
 
-type View = 'conv' | 'empty' | 'settings'
+type View = 'conv' | 'empty' | 'settings' | 'trajectory'
 type Theme = 'light' | 'dark'
 
 const 查询 = new URLSearchParams(location.search)
 const 初始主题: Theme = 查询.get('theme') === 'dark' ? 'dark' : 'light'
-const 初始视图: View = 查询.get('view') === 'settings' ? 'settings' : 查询.get('view') === 'empty' ? 'empty' : 'conv'
+const 初始视图: View = 查询.get('view') === 'settings'
+  ? 'settings'
+  : 查询.get('view') === 'trajectory' ? 'trajectory' : 查询.get('view') === 'empty' ? 'empty' : 'conv'
 const 初始会话 = 查询.get('session')
 
 /** 应用外壳：左栏（真实会话列表）+ 中列（真会话流 / 新建会话）+ 右栏。 */
@@ -48,6 +51,11 @@ export function App() {
       if ((event.metaKey || event.ctrlKey) && event.key === ',') {
         event.preventDefault()
         setView('settings')
+        return
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 't') {
+        event.preventDefault()
+        setView('trajectory')
       }
     }
     window.addEventListener('keydown', onKey)
@@ -126,6 +134,7 @@ export function App() {
   const paletteItems: readonly 面板条目[] = [
     { id: 'action:new', group: '动作', label: '新会话', hint: '⌘N', keywords: 'new chat', run: newChat },
     { id: 'action:settings', group: '动作', label: '打开设置', hint: '⌘,', keywords: 'settings 提供方 模型 外观', run: () => { setView('settings') } },
+    { id: 'action:trajectory', group: '动作', label: '打开轨迹', hint: '⌘T', keywords: 'trajectory 轨迹 时间线 用量 tokens', run: () => { setView('trajectory') } },
     { id: 'action:theme', group: '动作', label: theme === 'dark' ? '切换到浅色主题' : '切换到深色主题', hint: '主题', keywords: 'theme dark light', run: () => { setTheme(theme === 'dark' ? 'light' : 'dark') } },
     { id: 'action:reload', group: '动作', label: '刷新会话列表', hint: 'R', keywords: 'refresh reload', run: () => { void reload() } },
     ...groups.flatMap((group) => group.sessions.map((row) => ({
@@ -170,6 +179,19 @@ export function App() {
           onClose={() => { setView(activeName === null ? 'empty' : 'conv') }}
           session={activeName}
           onTheme={setTheme}
+        />
+      </div>
+    )
+  }
+
+  // 轨迹也是整页视图（会话列表与 dock 都不渲染；左上「← 返回」回会话）——与设置同一套整页规矩。
+  if (view === 'trajectory') {
+    return (
+      <div className="app">
+        <TrajectoryPage
+          session={activeName}
+          title={title}
+          onBack={() => { setView(activeName === null ? 'empty' : 'conv') }}
         />
       </div>
     )
@@ -225,6 +247,7 @@ export function App() {
               if (activeName !== null) void interruptSession(activeName)
             }}
             onBack={newChat}
+            onTrajectory={() => { setView('trajectory') }}
           />
         ) : (
           <EmptyView onToggleTheme={toggleTheme} onSend={(text) => { void sendFromEmpty(text) }} />

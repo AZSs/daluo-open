@@ -16,6 +16,10 @@ import type { SessionEvent } from './event/schema.ts'
 export type TrajectoryCellKind =
   | 'user' | 'assistant-text' | 'tool-call' | 'compaction' | 'ask' | 'inbox' | 'feedback'
   | 'goal' | 'todo' | 'subagent' | 'workflow' | 'team'
+  /** 这一轮真发出去的系统提示词（`prompt/system`，对齐 dsh 的 SYSTEM 行）。 */
+  | 'system'
+  /** 注入的上下文块（`context/injected`，对齐 dsh 的 CONTEXT 行）。 */
+  | 'context'
   /** 未分类事件的兜底（保证不漏格；见文件头第 3 条纪律）。 */
   | 'event'
 
@@ -59,11 +63,37 @@ export function shortLabel(text: string, max: number = TRAJECTORY_LABEL_MAX): st
   return one.length > max ? `${one.slice(0, Math.max(0, max - 1))}…` : one
 }
 
-/** 一步：一次 assistant 产物 + 它触发的工具往返（工具调用格会延展到它的结果）。 */
+/** 一次请求的 token 账，**原样取自** `message/assistant.usage`（不重算、不换算）。 */
+export interface TrajectoryUsage {
+  /** provider 回的 prompt tokens（**含**缓存命中部分；本仓不在这里减，减了就是第二份算法）。 */
+  promptTokens: number
+  completionTokens: number
+  /** 缓存命中 token：provider 没回就不出现（不是 0）。 */
+  cachedTokens?: number
+  /** 思维链占用的输出 token（含在 completionTokens 内）：provider 没回就不出现。 */
+  reasoningTokens?: number
+}
+
+/**
+ * 一步：一次 assistant 产物 + 它触发的工具往返（工具调用格会延展到它的结果）。
+ *
+ * 用量/模型/请求时长挂在**步**上（= 一次请求的落点，对齐 dsh 的「请求行」）：
+ * 摊到每个文本格会让一次请求的账在页面上重复出现好几遍。
+ */
 export interface TrajectoryStep {
   fromSeq: number
   toSeq: number
   cells: TrajectoryCell[]
+  /** 这次请求的 token 账：日志有就原样给，没有就不出现（老日志/旁路调用都没这键）。 */
+  usage?: TrajectoryUsage
+  /** 这次请求实际用的模型（`message/assistant.model`，观测值，不是会话设置）。 */
+  model?: string
+  /**
+   * 这次请求的墙钟耗时：**优先**取日志里的 `durationMs`（真实请求耗时，不含工具执行）；
+   * 老日志没有该字段时退回「上一条带 ts 的事件 → 这条 assistant」的差（_口径同格的 durationMs_）；
+   * 两者都测不到就不出现。
+   */
+  durationMs?: number
 }
 
 /** 一回合：从一个**真实 user 消息**起（`[system 纠正]` 那种 harness 注入不开新回合）。 */
@@ -106,7 +136,8 @@ const META_KINDS: Record<string, TrajectoryCellKind> = {
   'goal/set': 'goal',
   'goal/cleared': 'goal',
   'todo/update': 'todo',
-  'prompt/system': 'event', // 这一轮真发出去的 system（决策 49）：**不 skip**——它是那次跑的真实一部分
+  'prompt/system': 'system', // 这一轮真发出去的 system（决策 49）：**不 skip**——它是那次跑的真实一部分
+  'context/injected': 'context', // 注入的上下文块：与 dsh 的 CONTEXT 行同位置（不是兜底的「事件」）
   'subagent/start': 'subagent',
   'subagent/report': 'subagent',
   'workflow/start': 'workflow',
@@ -184,6 +215,28 @@ export function buildTrajectory(events: readonly SessionEvent[]): Trajectory {
       const 要点 = findings.map((f) => `${名[f.field ?? ''] ?? f.field ?? '?'}${f.detail === undefined ? '' : `(${f.detail})`}`).join('、')
       return 要点 === '' ? '缓存断裂' : `缓存断裂：${要点}`
     }
+    // 权限档切换：一行说清切到哪档（内部类型名对读者没信息量）
+    if (event.type === 'policy/profile') {
+      const by = e.by === 'agent' ? 'agent' : '用户'
+      return shortLabel(`${by}切到权限档 ${String(e.profile ?? '?')}`)
+    }
+    // 一批并发调用：说清几个（批次 id 本身在指纹里，不进账本）
+    if (event.type === 'tool/batch') {
+      const ids = Array.isArray(e.toolCallIds) ? e.toolCallIds.length : 0
+      return shortLabel(`并发批次 ${String(ids)} 个调用`)
+    }
+    // 上下文水位上报：一行说出「这一请求实测多少 tok、窗口多大」（测不到的字段不写）
+    if (event.type === 'context/report') {
+      const tokens = typeof e.tokens === 'number' ? e.tokens.toLocaleString('en-US') : '?'
+      const window = typeof e.window === 'number' ? `（窗口 ${e.window.toLocaleString('en-US')}）` : ''
+      return shortLabel(`上下文水位 ${tokens} tok${window}`)
+    }
+    // 记忆抽取：入账/拒绝各几条（拒绝理由在原始 JSON 里，账本只给计数）
+    if (event.type === 'memory/extract') {
+      const admitted = Array.isArray(e.admitted) ? e.admitted.length : 0
+      const rejected = Array.isArray(e.rejected) ? e.rejected.length : 0
+      return shortLabel(`记忆抽取：入账 ${String(admitted)} 条 / 拒绝 ${String(rejected)} 条`)
+    }
     for (const key of ['objective', 'content', 'query', 'text', 'reason', 'name', 'title', 'status', 'path', 'command']) {
       const value = e[key]
       if (typeof value === 'string' && value.trim() !== '') return shortLabel(value)
@@ -243,13 +296,26 @@ export function buildTrajectory(events: readonly SessionEvent[]): Trajectory {
       if (turn === undefined) turn = { fromSeq: event.seq, toSeq: event.seq, cells: [], steps: [] }
       if (turn !== undefined && turns[turns.length - 1] !== turn) turns.push(turn)
       step = { fromSeq: event.seq, toSeq: event.seq, cells: [] }
+      // 请求行的事实（2026-11-04）：用量原样搬、模型原样记、时长优先用日志实测
+      if (event.usage !== undefined) {
+        step.usage = {
+          promptTokens: event.usage.promptTokens,
+          completionTokens: event.usage.completionTokens,
+          ...(event.usage.cachedTokens === undefined ? {} : { cachedTokens: event.usage.cachedTokens }),
+          ...(event.usage.reasoningTokens === undefined ? {} : { reasoningTokens: event.usage.reasoningTokens }),
+        }
+      }
+      if (event.model !== undefined) step.model = event.model
+      const 请求耗时 = event.durationMs ?? msBetween(上一条ts, event.ts)
+      if (请求耗时 !== undefined) step.durationMs = 请求耗时
       turn.steps.push(step)
       turn.toSeq = event.seq
       for (const part of event.content) {
         if (part.type === 'text') {
           const cell = cellOf(event, 'assistant-text', undefined, shortLabel(part.text))
-          // 助手格的墙钟跨度 = 上一条事件 → 这条 assistant（**那就是这次请求的耗时**；测不到不给）
-          const ms = msBetween(上一条ts, event.ts)
+          // 助手格时长：**优先**用日志里的请求实测 `durationMs`（真实请求墙钟，不含工具执行）；
+          // 老日志没有该字段时退回「上一条带 ts 的事件 → 这条 assistant」的差（测不到就不给）。
+          const ms = event.durationMs ?? msBetween(上一条ts, event.ts)
           if (ms !== undefined) cell.durationMs = ms
           step.cells.push(cell)
         } else if (part.type === 'tool-call') {

@@ -1,0 +1,1596 @@
+
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>大罗 · 模块 9 原型 · 轨迹页</title>
+<style>:root {
+    --bg: #f6f6f7;
+    --panel: #ffffff;
+    --panel-2: #fbfbfc;
+    --border: #e6e6e9;
+    --border-strong: #d9d9de;
+    --text: #16171a;
+    --text-2: #5c5f66;
+    --text-3: #8e929b;
+    --accent: #4c6ef5;
+    --accent-soft: #eef1ff;
+    --green: #12a150;
+    --amber: #b7791f;
+    --red: #d64545;
+    --shadow-sm: 0 1px 2px rgba(16,16,18,.04);
+    --shadow-md: 0 8px 24px rgba(16,16,18,.06), 0 1px 2px rgba(16,16,18,.04);
+    --shadow-lg: 0 16px 48px rgba(16,16,18,.10), 0 2px 6px rgba(16,16,18,.05);
+    --radius-sm: 8px;
+    --radius: 12px;
+    --radius-lg: 18px;
+    --radius-xl: 24px;
+    --sidebar: 272px;
+    --dock: 320px;
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+    --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  [data-theme="dark"] {
+    --bg: #0e0f11;
+    --panel: #16171a;
+    --panel-2: #1b1c20;
+    --border: #26282d;
+    --border-strong: #33363c;
+    --text: #ececee;
+    --text-2: #9a9ea6;
+    --text-3: #6f747d;
+    --accent: #7c8cf8;
+    --accent-soft: #20233a;
+    --green: #3ecf73;
+    --amber: #e0a94f;
+    --red: #f07171;
+    --shadow-sm: 0 1px 2px rgba(0,0,0,.4);
+    --shadow-md: 0 8px 24px rgba(0,0,0,.35), 0 1px 2px rgba(0,0,0,.3);
+    --shadow-lg: 0 16px 48px rgba(0,0,0,.5), 0 2px 6px rgba(0,0,0,.3);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 14px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  svg { display: block; }
+
+  /* ── shell ─────────────────────────────────────────────── */
+  .app { display: flex; height: 100vh; }
+  .sidebar {
+    width: var(--sidebar); flex: 0 0 var(--sidebar);
+    background: var(--panel); border-right: 1px solid var(--border);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg); }
+  .dock {
+    width: var(--dock); flex: 0 0 var(--dock);
+    background: var(--panel); border-left: 1px solid var(--border);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+
+  /* ── sidebar ───────────────────────────────────────────── */
+  .brand {
+    display: flex; align-items: center; gap: 10px;
+    padding: 16px 16px 12px 18px;
+  }
+  .brand-mark {
+    width: 28px; height: 28px; border-radius: 9px;
+    background: linear-gradient(145deg, #2b2d33, #545862);
+    color: #fff; display: grid; place-items: center;
+    font-family: var(--mono); font-size: 14px;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.18);
+  }
+  .g { font-family: var(--mono); font-weight: 400; }
+  .g-accent { color: var(--accent); }
+  .g-ok { color: var(--green); }
+  .g-run { color: var(--accent); }
+  .g-dim { color: var(--text-3); }
+  .g-warn { color: var(--amber); }
+  .brand-name { font-weight: 620; font-size: 15px; letter-spacing: .2px; }
+  .brand-sub { font-size: 11px; color: var(--text-3); margin-left: auto; }
+  .icon-btn {
+    width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center;
+    color: var(--text-3); transition: background .15s, color .15s;
+  }
+  .icon-btn:hover { background: var(--panel-2); color: var(--text); }
+
+  .new-chat {
+    margin: 2px 14px 10px;
+    display: flex; align-items: center; gap: 8px;
+    padding: 9px 12px; border-radius: var(--radius);
+    border: 1px solid var(--border); background: var(--panel);
+    color: var(--text); font-weight: 550; box-shadow: var(--shadow-sm);
+    transition: border-color .15s, transform .05s;
+  }
+  .new-chat:hover { border-color: var(--border-strong); }
+  .new-chat:active { transform: scale(.995); }
+  .new-chat kbd { margin-left: auto; }
+
+  .search {
+    margin: 0 14px 12px; display: flex; align-items: center; gap: 8px;
+    padding: 7px 10px; border-radius: 10px; background: var(--panel-2);
+    border: 1px solid transparent; color: var(--text-3); font-size: 13px;
+  }
+  .search:hover { border-color: var(--border); }
+
+  kbd {
+    font-family: var(--font); font-size: 10.5px; color: var(--text-3);
+    border: 1px solid var(--border); background: var(--panel-2);
+    border-radius: 5px; padding: 1px 4px;
+  }
+  .sessions { flex: 1; overflow: auto; padding: 0 8px 8px; min-height: 0; }
+  .sessions::-webkit-scrollbar { width: 8px; }
+  .sessions::-webkit-scrollbar-thumb { background: var(--border); border-radius: 8px; }
+  .group-label {
+    display: flex; align-items: center; gap: 7px;
+    padding: 12px 10px 4px; font-size: 11px; font-weight: 600;
+    letter-spacing: .4px; color: var(--text-3); cursor: pointer;
+    border-radius: 8px; user-select: none;
+  }
+  .group-label:hover { color: var(--text-2); }
+  .group-label .chev { transition: transform .12s ease; flex: 0 0 auto; }
+  .group[data-open="false"] .group-label .chev { transform: rotate(-90deg); }
+  .group[data-open="false"] .group-items { display: none; }
+  .group-label .dir { color: var(--text-2); letter-spacing: 0; font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .group-label .here {
+    font-size: 10px; font-weight: 500; letter-spacing: 0; color: var(--accent);
+    background: var(--accent-soft); border-radius: 5px; padding: 1px 5px; flex: 0 0 auto;
+  }
+  .group-label .recent { font-size: 10px; font-weight: 500; letter-spacing: 0; color: var(--text-3); }
+  .group-label .count { margin-left: auto; font-weight: 500; }
+  .session {
+    display: flex; align-items: center; gap: 9px;
+    padding: 8px 10px; border-radius: 9px; color: var(--text-2);
+    cursor: pointer; min-width: 0;
+  }
+  .session:hover { background: var(--panel-2); color: var(--text); }
+  .session.active { background: var(--accent-soft); color: var(--text); }
+  .session.active .dot { background: var(--accent); }
+  .dot {
+    width: 6px; height: 6px; border-radius: 50%; flex: 0 0 6px;
+    background: var(--border-strong);
+  }
+  .session .title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+  .session .meta { font-size: 11px; color: var(--text-3); }
+  .session .running { color: var(--green); }
+
+  .sidebar-foot {
+    border-top: 1px solid var(--border); padding: 10px 10px;
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .foot-item {
+    display: flex; align-items: center; gap: 9px; padding: 8px 10px;
+    border-radius: 9px; color: var(--text-2); font-size: 13px;
+  }
+  .foot-item:hover { background: var(--panel-2); color: var(--text); }
+  .foot-item .spacer { flex: 1; }
+  .avatar {
+    width: 24px; height: 24px; border-radius: 50%; flex: 0 0 24px;
+    background: linear-gradient(145deg, #7d8cf7, #4c6ef5); color: #fff;
+    display: grid; place-items: center; font-size: 11px; font-weight: 600;
+  }
+
+  /* ── main header ───────────────────────────────────────── */
+  .topbar {
+    height: 52px; flex: 0 0 52px;
+    display: flex; align-items: center; gap: 10px;
+    padding: 0 14px 0 18px; border-bottom: 1px solid var(--border);
+    background: color-mix(in srgb, var(--bg) 80%, var(--panel) 20%);
+    backdrop-filter: blur(8px);
+  }
+  .topbar .title { font-weight: 600; font-size: 14px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 11.5px; color: var(--text-2);
+    border: 1px solid var(--border); background: var(--panel);
+    padding: 2px 8px; border-radius: 999px;
+  }
+  .chip.live { color: var(--green); border-color: color-mix(in srgb, var(--green) 30%, var(--border)); }
+  .chip .pulse { width: 6px; height: 6px; border-radius: 50%; background: var(--green); animation: pulse 1.6s infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+  .topbar .grow { flex: 1; }
+  .topbar .icon-btn { width: 30px; height: 30px; }
+
+  /* ── conversation ──────────────────────────────────────── */
+  .thread { flex: 1; overflow: auto; min-height: 0; scroll-behavior: smooth; }
+  .thread::-webkit-scrollbar { width: 10px; }
+  .thread::-webkit-scrollbar-thumb { background: var(--border); border-radius: 10px; }
+  .thread-inner { max-width: 812px; margin: 0 auto; padding: 30px 28px 140px; }
+
+  .turn { margin-bottom: 26px; }
+  .user-turn { display: flex; justify-content: flex-end; }
+  /* 宽度上限放在<b>外层</b>：气泡自己的 <code>max-width:%</code> 在 shrink-to-fit 的 flex 项里会解析成很窄的值
+     （长 ASCII 串时整条气泡缩成一条竖排）——<code>__TOOL_ACCEPT__</code> 验收时踩到 */
+  .user-turn > div { max-width: 78%; min-width: 0; }
+  .user-bubble {
+    max-width: 100%; background: var(--panel); border: 1px solid var(--border);
+    border-radius: var(--radius-lg) var(--radius-lg) 6px var(--radius-lg);
+    padding: 11px 15px; box-shadow: var(--shadow-sm); font-size: 14px;
+    /* 用户原文可能是长 ASCII 串（<code>__TOOL_ACCEPT__</code>）——必须换行，不能把气泡挤成一条 */
+    overflow-wrap: anywhere; word-break: break-word; min-width: 0;
+  }
+  .user-meta { display: flex; justify-content: flex-end; gap: 8px; color: var(--text-3); font-size: 11.5px; margin-top: 6px; }
+
+  .ai { display: flex; gap: 11px; }
+  .ai-avatar {
+    width: 26px; height: 26px; flex: 0 0 26px;
+    display: grid; place-items: center; font-family: var(--mono);
+    font-size: 15px; color: var(--text-2); margin-top: 1px;
+  }
+  .icon-btn.g { font-size: 14px; }
+  .ai-body { flex: 1; min-width: 0; }
+  .ai-head { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; }
+  .ai-name { font-weight: 620; font-size: 13.5px; }
+  .ai-model { font-size: 11.5px; color: var(--text-3); }
+  .ai-time { font-size: 11.5px; color: var(--text-3); margin-left: auto; }
+
+  .disclosure {
+    display: flex; align-items: center; gap: 8px; width: 100%;
+    padding: 7px 10px; margin: 2px 0 10px;
+    border-radius: 9px; background: var(--panel-2); border: 1px solid transparent;
+    color: var(--text-2); font-size: 12.5px; text-align: left;
+  }
+  .disclosure:hover { border-color: var(--border); color: var(--text); }
+  .disclosure .chev { margin-left: auto; color: var(--text-3); transition: transform .18s; }
+  .disclosure[aria-expanded="true"] .chev { transform: rotate(90deg); }
+  .disclosure-body {
+    margin: -4px 0 12px; padding: 10px 12px 12px 14px;
+    border-left: 2px solid var(--border); color: var(--text-2);
+    font-size: 12.8px; display: none;
+  }
+  .disclosure-body.open { display: block; }
+  .disclosure-body p { margin: 0 0 8px; }
+  .disclosure-body p:last-child { margin: 0; }
+
+  .prose { font-size: 14px; color: var(--text); }
+  .prose p { margin: 0 0 12px; }
+  .prose p:last-child { margin-bottom: 0; }
+  .prose strong { font-weight: 620; }
+  .prose code {
+    font-family: var(--mono); font-size: 12px; background: var(--panel-2);
+    border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px;
+  }
+
+  /* plan card */
+  .plan {
+    margin: 14px 0; border: 1px solid var(--border); border-radius: var(--radius);
+    background: var(--panel); box-shadow: var(--shadow-sm); overflow: hidden;
+  }
+  .plan-head {
+    display: flex; align-items: center; gap: 8px; padding: 10px 13px;
+    border-bottom: 1px solid var(--border); font-weight: 600; font-size: 12.5px;
+  }
+  .plan-head .badge { margin-left: auto; }
+  .plan-list { list-style: none; margin: 0; padding: 6px 8px; }
+  .plan-list li {
+    display: flex; align-items: flex-start; gap: 9px; padding: 7px 6px;
+    border-radius: 7px; font-size: 13px; color: var(--text-2);
+  }
+  .plan-list li.done { color: var(--text-3); text-decoration: line-through; }
+  .plan-list li.done .tick { background: var(--green); border-color: var(--green); color: #fff; }
+  .plan-list li.doing .tick { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
+  .tick {
+    width: 16px; height: 16px; flex: 0 0 16px; border-radius: 50%;
+    border: 1.5px solid var(--border-strong); margin-top: 2px;
+    display: grid; place-items: center; font-size: 9px; color: transparent;
+  }
+  .plan-list .step-note { margin-left: auto; font-size: 11px; color: var(--text-3); white-space: nowrap; }
+
+  /* tool rows */
+  .tool-row {
+    display: flex; align-items: center; gap: 9px;
+    padding: 8px 12px; margin: 6px 0;
+    border: 1px solid var(--border); border-radius: 9px;
+    background: var(--panel); font-size: 12.8px; color: var(--text-2);
+    box-shadow: var(--shadow-sm);
+  }
+  .tool-row .ic {
+    width: 18px; flex: 0 0 18px; text-align: center;
+    font-family: var(--mono); font-size: 13px; color: var(--text-3);
+  }
+  .tool-row .name { font-family: var(--mono); font-size: 12px; color: var(--text); white-space: nowrap; flex: 0 0 auto; }
+  .tool-row .target { color: var(--text-2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+  .tool-row .state { margin-left: auto; font-size: 11.5px; color: var(--text-3); display: flex; align-items: center; gap: 5px; white-space: nowrap; flex: 0 0 auto; }
+  .tool-row .state.ok { color: var(--green); }
+  .tool-row .state.run { color: var(--accent); }
+  .spinner {
+    width: 10px; height: 10px; border-radius: 50%;
+    border: 1.5px solid color-mix(in srgb, var(--accent) 30%, transparent);
+    border-top-color: var(--accent); animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .terminal {
+    margin: 10px 0; border: 1px solid var(--border); border-radius: 10px;
+    background: var(--panel-2); overflow: hidden; box-shadow: var(--shadow-sm);
+  }
+  .terminal .bar {
+    display: flex; align-items: center; gap: 6px; padding: 8px 11px;
+    border-bottom: 1px solid var(--border); font-size: 11.5px; color: var(--text-3);
+    font-family: var(--mono);
+  }
+  .terminal pre {
+    margin: 0; padding: 10px 14px; font-family: var(--mono); font-size: 12px;
+    line-height: 1.65; overflow: auto; max-height: 260px; color: var(--text-2);
+  }
+  .terminal pre .ok { color: var(--green); }
+  .terminal pre .dim { color: var(--text-3); }
+
+  /* approval */
+  .approval {
+    margin: 14px 0; border: 1px solid color-mix(in srgb, var(--amber) 45%, var(--border));
+    border-radius: var(--radius); background: color-mix(in srgb, var(--amber) 7%, var(--panel));
+    padding: 13px 14px; box-shadow: var(--shadow-sm);
+  }
+  .approval .row1 { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; }
+  .approval .warn { color: var(--amber); }
+  .approval p { margin: 7px 0 11px; font-size: 12.8px; color: var(--text-2); }
+  .approval code { font-family: var(--mono); font-size: 12px; }
+  .approval .actions { display: flex; gap: 8px; justify-content: flex-end; }
+  .btn {
+    padding: 6px 13px; border-radius: 8px; font-size: 12.5px; font-weight: 550;
+    border: 1px solid var(--border); background: var(--panel); color: var(--text);
+  }
+  .btn:hover { border-color: var(--border-strong); }
+  .btn.primary { background: var(--text); color: var(--panel); border-color: var(--text); }
+  .btn.primary:hover { opacity: .9; }
+  .btn.danger { color: var(--red); border-color: color-mix(in srgb, var(--red) 35%, var(--border)); }
+
+  .ai-actions {
+    display: flex; align-items: center; gap: 4px; margin-top: 10px;
+    color: var(--text-3);
+  }
+  .ai-actions .icon-btn { width: 26px; height: 26px; border-radius: 7px; }
+  .ai-actions .sep { width: 1px; height: 14px; background: var(--border); margin: 0 4px; }
+  .ai-actions .hint { margin-left: auto; font-size: 11px; }
+
+  /* goal strip */
+  .goal-strip {
+    display: flex; align-items: center; gap: 10px;
+    margin: 0 0 22px; padding: 9px 13px;
+    border: 1px dashed color-mix(in srgb, var(--accent) 40%, var(--border));
+    border-radius: var(--radius); background: color-mix(in srgb, var(--accent) 5%, var(--panel));
+    font-size: 12.5px; color: var(--text-2);
+  }
+  .goal-strip .tag {
+    font-size: 10.5px; font-weight: 650; letter-spacing: .5px;
+    color: var(--accent); text-transform: uppercase;
+  }
+  .goal-strip .txt { color: var(--text); font-weight: 550; }
+  .goal-strip .right { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: 11.5px; }
+
+  /* ── composer ──────────────────────────────────────────── */
+  .composer-wrap {
+    position: sticky; bottom: 0; padding: 10px 28px 16px;
+    background: linear-gradient(to bottom, transparent, var(--bg) 38%);
+  }
+  .composer {
+    max-width: 812px; margin: 0 auto;
+    background: var(--panel); border: 1px solid var(--border-strong);
+    border-radius: var(--radius-xl); box-shadow: var(--shadow-lg);
+    padding: 13px 14px 11px;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .composer:focus-within {
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong));
+    box-shadow: 0 18px 52px rgba(16,16,18,.12), 0 0 0 3px color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+  [data-theme="dark"] .composer:focus-within { box-shadow: 0 18px 52px rgba(0,0,0,.55), 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
+  .composer textarea {
+    width: 100%; border: 0; outline: 0; resize: none; background: transparent;
+    color: var(--text); font: inherit; font-size: 14px; line-height: 1.55;
+    min-height: 44px; max-height: 220px;
+  }
+  .composer textarea::placeholder { color: var(--text-3); }
+  .composer-bar { display: flex; align-items: center; gap: 4px; margin-top: 6px; }
+  .composer-bar .grow { flex: 1; }
+  .tool-btn {
+    height: 30px; padding: 0 9px; border-radius: 8px; display: inline-flex;
+    align-items: center; gap: 6px; color: var(--text-2); font-size: 12.5px;
+  }
+  .tool-btn.key {
+    font-family: var(--mono); font-size: 13px; min-width: 28px;
+    justify-content: center; border: 1px solid var(--border);
+    background: var(--panel-2); color: var(--text-2); border-radius: 7px;
+    height: 26px; padding: 0 7px;
+  }
+  .tool-btn.key:hover { background: var(--panel); color: var(--text); border-color: var(--border-strong); }
+  .tool-btn:hover { background: var(--panel-2); color: var(--text); }
+  .tool-btn .ring { width: 15px; height: 15px; }
+  .model-chip {
+    height: 28px; padding: 0 10px; border-radius: 8px; display: inline-flex;
+    align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2);
+    border: 1px solid var(--border); background: var(--panel);
+  }
+  .model-chip:hover { border-color: var(--border-strong); color: var(--text); }
+  .send {
+    width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--text); color: var(--panel); margin-left: 6px;
+    transition: transform .06s, opacity .15s;
+  }
+  .send:hover { opacity: .92; }
+  .send:active { transform: scale(.94); }
+  .composer-hint {
+    max-width: 812px; margin: 8px auto 0; text-align: center;
+    font-size: 11px; color: var(--text-3);
+  }
+  .composer-hint kbd { font-size: 10px; }
+
+  /* ── views (会话 / 新建会话) ─────────────────────────────── */
+  .view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  #view-empty { display: none; }
+  .new-chat.active { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: var(--accent-soft); }
+
+  .empty-body { flex: 1; overflow: auto; min-height: 0; display: flex; flex-direction: column; }
+  .empty-body::-webkit-scrollbar { width: 10px; }
+  .empty-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 10px; }
+  .empty-wrap {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 36px 28px 24px; min-height: 0;
+  }
+  .empty-inner { width: 100%; max-width: 760px; }
+  .empty-hero { text-align: center; }
+  .empty-mark {
+    margin: 0 auto 14px; width: max-content; padding: 14px 20px 12px;
+    font-family: var(--mono); font-size: 13px; line-height: 1.36;
+    color: var(--text-2); white-space: pre; letter-spacing: 1px;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: var(--radius-lg); box-shadow: var(--shadow-sm);
+  }
+  .empty-mark .star { color: var(--accent); font-weight: 500; }
+  .empty-ver { margin-top: 10px; font-size: 11px; color: var(--text-3); letter-spacing: .8px; }
+  .empty-title { margin: 16px 0 7px; font-size: 26px; font-weight: 660; letter-spacing: .1px; }
+  .empty-sub { margin: 0; color: var(--text-2); font-size: 13.5px; }
+  .empty-sub .ctx { color: var(--text-3); }
+  .empty-composer { margin-top: 22px; max-width: none; }
+  .env-bar { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding: 0 2px; }
+  .env-pill {
+    display: inline-flex; align-items: center; gap: 6px; height: 27px;
+    padding: 0 10px; border-radius: 7px; font-size: 12.5px;
+    background: var(--panel-2); border: 1px solid var(--border); color: var(--text-2);
+  }
+  .env-pill:hover { border-color: var(--border-strong); color: var(--text); }
+  .env-pill .g { font-size: 13px; color: var(--text-2); }
+  .env-pill .g.chev { font-size: 10px; color: var(--text-3); }
+  .env-right { margin-left: auto; font-size: 11.5px; color: var(--text-3); }
+  .env-right .g { font-size: 11px; }
+  .suggestions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 20px; }
+  .sugg {
+    display: flex; align-items: flex-start; gap: 10px; text-align: left;
+    padding: 11px 13px; border-radius: 12px; border: 1px solid var(--border);
+    background: var(--panel); box-shadow: var(--shadow-sm);
+    transition: border-color .15s, transform .06s;
+  }
+  .sugg:hover { border-color: var(--border-strong); }
+  .sugg:active { transform: scale(.995); }
+  .sugg .ico {
+    width: 28px; height: 28px; flex: 0 0 28px; border-radius: 8px;
+    display: grid; place-items: center; color: var(--text-2);
+    background: var(--panel-2); border: 1px solid var(--border);
+    font-family: var(--mono); font-size: 13px;
+  }
+  .sugg > span:last-child { display: flex; flex-direction: column; min-width: 0; }
+  .sugg .t { display: block; font-size: 12.8px; font-weight: 600; color: var(--text); }
+  .sugg .d { display: block; font-size: 11.8px; color: var(--text-3); line-height: 1.5; margin-top: 2px; }
+  .empty-foot { margin-top: 18px; text-align: center; font-size: 11.5px; color: var(--text-3); }
+  .empty-foot .kbd-row { justify-content: center; gap: 14px; display: flex; }
+
+  /* ── right dock ────────────────────────────────────────── */
+  .dock-tabs {
+    display: flex; align-items: center; gap: 2px; padding: 10px 10px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .dock-tab {
+    padding: 7px 10px 9px; font-size: 12.5px; color: var(--text-3);
+    border-bottom: 2px solid transparent; margin-bottom: -1px;
+  }
+  .dock-tab.active { color: var(--text); border-bottom-color: var(--text); }
+  .dock-tabs .grow { flex: 1; }
+  .dock-body { flex: 1; overflow: auto; min-height: 0; padding: 10px 8px; }
+  .dock-body::-webkit-scrollbar { width: 8px; }
+  .dock-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 8px; }
+  .tree { font-size: 12.5px; }
+  .tree .item {
+    display: flex; align-items: center; gap: 7px; padding: 5px 8px;
+    border-radius: 6px; color: var(--text-2); white-space: nowrap;
+  }
+  .tree .item:hover { background: var(--panel-2); color: var(--text); }
+  .tree .item.dir { font-weight: 550; color: var(--text); }
+  .tree .item.sel { background: var(--accent-soft); color: var(--text); }
+  .tree .indent { width: 14px; flex: 0 0 14px; }
+  .tree .ico { color: var(--text-3); flex: 0 0 auto; }
+  .tree .item .tag { margin-left: auto; font-size: 10.5px; color: var(--text-3); }
+  .dock-empty { padding: 16px 12px; color: var(--text-3); font-size: 12.5px; }
+  .dock-footer {
+    border-top: 1px solid var(--border); padding: 8px 12px;
+    display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-3);
+  }
+
+  .mini-tabs { display: flex; gap: 4px; padding: 0 6px 8px; }
+  .mini-tab { font-size: 11.5px; color: var(--text-3); padding: 4px 8px; border-radius: 6px; }
+  .mini-tab:hover { background: var(--panel-2); color: var(--text); }
+  .mini-tab.active { color: var(--text); background: var(--panel-2); }
+
+  .status-line { display: flex; align-items: center; gap: 6px; }
+  .kbd-row { display: flex; gap: 10px; }
+
+  @media (max-width: 1180px) {
+    .dock { display: none; }
+  }
+  @media (max-width: 860px) {
+    .sidebar { display: none; }
+  }
+
+  /* ── 输入卡：附件 / 引用 / 菜单 / 停止 / 排队 / 审批条（模块 2） ── */
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .att {
+    display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px;
+    border-radius: 7px; border: 1px solid var(--border); background: var(--panel-2);
+    font-family: var(--mono); font-size: 11.5px; color: var(--text-2);
+  }
+  .att .x { color: var(--text-3); }
+  .att .x:hover { color: var(--text); }
+  .menu { margin-bottom: 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); box-shadow: var(--shadow-lg); overflow: hidden; }
+  .menu-head { padding: 7px 12px; font-size: 11px; color: var(--text-3); border-bottom: 1px solid var(--border); display: flex; gap: 8px; }
+  .menu-item {
+    width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 12px;
+    font-size: 12.8px; color: var(--text-2); text-align: left;
+  }
+  .menu-item.sel { background: var(--accent-soft); color: var(--text); }
+  .menu-item .g { color: var(--text-3); width: 14px; text-align: center; }
+  .menu-item .key { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--text-3); }
+  .composer .send:disabled { background: var(--border-strong); color: var(--panel); cursor: default; opacity: 1; }
+  .composer .stop {
+    width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--red); color: #fff; margin-left: 6px; font-size: 13px;
+  }
+  .composer .stop:hover { opacity: .92; }
+  .composer-status {
+    max-width: 812px; margin: 0 auto 8px; display: flex; align-items: center; gap: 8px;
+    padding: 0 14px; font-size: 11.5px; color: var(--text-3);
+  }
+  .composer-status .g-run { color: var(--accent); }
+  .queue {
+    display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px;
+    border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border);
+    font-size: 11.5px; color: var(--text-2);
+  }
+  .queue .g { color: var(--text-3); }
+  .perm {
+    max-width: 812px; margin: 0 auto 10px; border: 1px solid color-mix(in srgb, var(--amber) 45%, var(--border));
+    background: color-mix(in srgb, var(--amber) 7%, var(--panel)); border-radius: 12px; padding: 10px 12px;
+  }
+  .perm .t { display: flex; align-items: center; gap: 8px; font-size: 12.8px; font-weight: 600; }
+  .perm .t .g { color: var(--amber); }
+  .perm code { font-family: var(--mono); font-size: 11.5px; }
+  .perm .a { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
+  .perm .a .btn { padding: 4px 10px; font-size: 12px; }
+
+  /* ── 侧栏：搜索 / 行操作 / 重命名 / 删除确认（模块 3） ── */
+  .search input {
+    flex: 1; min-width: 0; border: 0; outline: 0; background: transparent;
+    font: inherit; font-size: 13px; color: var(--text);
+  }
+  .search input::placeholder { color: var(--text-3); }
+  .search .clear { color: var(--text-3); font-size: 12px; }
+  .search .clear:hover { color: var(--text); }
+  .search.searching { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+  .result-meta { padding: 8px 12px 2px; font-size: 11px; color: var(--text-3); }
+  .sessions-state { padding: 18px 12px; font-size: 12px; color: var(--text-3); line-height: 1.8; }
+  .sessions-state .err { color: var(--red); }
+  .link-btn { color: var(--accent); font-size: 12px; margin-left: 6px; }
+  .empty-result { padding: 26px 14px; text-align: center; color: var(--text-3); font-size: 12px; line-height: 1.8; }
+  .empty-result .big { font-size: 20px; color: var(--text-2); display: block; margin-bottom: 6px; }
+  mark { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); border-radius: 3px; padding: 0 1px; }
+  .row-menu { position: relative; }
+  .session { position: relative; }
+  .session .meta { padding-right: 18px; }
+  .session .more {
+    position: absolute; right: 2px; top: 50%; transform: translateY(-50%);
+    width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center;
+    color: var(--text-3); opacity: 0; font-size: 15px; line-height: 1;
+  }
+  .session:hover .more, .session.menu-open .more { opacity: 1; }
+  .session .more:hover { background: var(--border); color: var(--text); }
+  .row-menu-pop {
+    position: absolute; right: 4px; top: 34px; width: 186px; z-index: 20; margin: 0;
+  }
+  .menu-item.danger { color: var(--red); }
+  .menu-item.danger .g { color: var(--red); }
+  .session.editing { padding: 4px 10px; }
+  .rename-input {
+    width: 100%; font: inherit; font-size: 13.5px; color: var(--text);
+    background: var(--panel); border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+    border-radius: 7px; padding: 3px 7px; outline: 0;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+  .confirm {
+    margin: 2px 8px 6px; border: 1px solid color-mix(in srgb, var(--red) 45%, var(--border));
+    background: color-mix(in srgb, var(--red) 6%, var(--panel)); border-radius: 10px; padding: 9px 10px;
+  }
+  .confirm .t { font-size: 12px; color: var(--text-2); line-height: 1.55; }
+  .confirm .t b { color: var(--text); }
+  .confirm .a { display: flex; gap: 6px; justify-content: flex-end; margin-top: 8px; }
+  .confirm .a .btn { padding: 3px 9px; font-size: 11.5px; }
+  .btn.danger-solid { background: var(--red); color: #fff; border-color: var(--red); }
+  .action-error { margin: 0 8px 6px; padding: 6px 8px; border-radius: 8px; font-size: 11.5px; color: var(--red); background: color-mix(in srgb, var(--red) 7%, transparent); }
+
+  /* ── 右栏：筛选 / 改动 / diff / 终端 / rail（模块 4） ── */
+  .dock-search {
+    margin: 0 8px 8px; display: flex; align-items: center; gap: 8px;
+    background: var(--panel-2); border: 1px solid transparent; border-radius: 8px; padding: 5px 8px;
+    color: var(--text-3); font-size: 12px;
+  }
+  .dock-search.searching { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); color: var(--text-2); }
+  .dock-search input {
+    flex: 1; min-width: 0; border: 0; outline: 0; background: transparent;
+    font: inherit; font-size: 12px; color: var(--text);
+  }
+  .dock-search input::placeholder { color: var(--text-3); }
+  .dock-search .clear { color: var(--text-3); }
+  .dock-search .clear:hover { color: var(--text); }
+  .tree-hint { padding: 4px 8px; font-size: 11px; color: var(--text-3); word-break: break-all; }
+  .changes-head { display: flex; align-items: center; gap: 8px; padding: 2px 8px 8px; font-size: 11.5px; color: var(--text-3); }
+  .changes-head .sum { margin-left: auto; }
+  .change {
+    display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 7px;
+    font-size: 12px; font-family: var(--mono); color: var(--text-2); cursor: pointer;
+  }
+  .change:hover { background: var(--panel-2); color: var(--text); }
+  .change .p { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .change.sel { background: var(--accent-soft); color: var(--text); }
+  .change .st { width: 12px; text-align: center; font-weight: 700; font-size: 11px; }
+  .change .st.M { color: var(--amber); }
+  .change .st.A { color: var(--green); }
+  .change .st.D { color: var(--red); }
+  .change .st.R { color: var(--accent); }
+  .diff {
+    border-top: 1px solid var(--border); margin-top: 8px; padding-top: 6px; flex: 0 0 auto;
+    max-height: 46%; overflow: auto; font-family: var(--mono); font-size: 11px;
+  }
+  .diff-head { display: flex; align-items: center; gap: 8px; padding: 2px 8px 6px; font-size: 11px; color: var(--text-3); }
+  .diff-head .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
+  .diff-head .link-btn { margin-left: auto; }
+  .diff.expanded { flex: 1 1 0; max-height: none; }
+  .diff .hunk { display: block; color: var(--text-3); padding: 2px 10px; }
+  .diff .l { display: block; padding: 1px 10px; white-space: pre; color: var(--text-2); }
+  .diff .l.plus { background: color-mix(in srgb, var(--green) 12%, transparent); }
+  .diff .l.minus { background: color-mix(in srgb, var(--red) 12%, transparent); }
+  .diff .l.ctx { color: var(--text-3); }
+  .term-out {
+    flex: 1 1 0; min-height: 0; overflow: auto; margin: 0 0 0; padding: 8px 10px;
+    font-family: var(--mono); font-size: 11.5px; line-height: 1.6;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+    white-space: pre-wrap; word-break: break-all; color: var(--text-2);
+  }
+  .term-input {
+    display: flex; gap: 6px; align-items: center; margin-top: 8px;
+    border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px;
+    font-family: var(--mono); font-size: 12px; color: var(--text-3);
+  }
+  .term-input input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; color: var(--text); }
+  .term-input input::placeholder { color: var(--text-3); }
+  .dock-body { display: flex; flex-direction: column; }
+  .dock-body:has(.term-out), .dock-body:has(.changes-list) { overflow: hidden; }
+  .changes-list { flex: 1 1 0; min-height: 0; overflow: auto; }
+  .mini-tab.add { margin-left: 2px; }
+  .mini-tab.close { margin-left: auto; }
+  .dock-empty .big { font-size: 20px; color: var(--text-2); display: block; margin-bottom: 6px; }
+  .dock.rail { width: 44px; flex: 0 0 44px; padding: 10px 0; align-items: center; gap: 4px; }
+  .dock.rail .rbtn { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: var(--text-3); }
+  .dock.rail .rbtn:hover { background: var(--panel-2); color: var(--text); }
+  .dock.rail .rbtn.active { background: var(--accent-soft); color: var(--accent); }
+  .dock.rail .spacer { flex: 1; }
+
+/* ── 模块 5：会话事件流状态（载入骨架 / 断线横幅 / 读取失败 / 历史分页 / 流式光标） ── */
+.conn-banner {
+  display: flex; align-items: center; gap: 10px;
+  margin: 10px 16px 0; padding: 9px 12px;
+  border: 1px solid var(--amber); border-radius: 10px;
+  background: var(--amber-soft); color: var(--text);
+  font-size: 12.5px;
+}
+.conn-banner .warn { color: var(--amber); }
+.conn-banner .btn { margin-left: auto; }
+
+.thread-skeleton { display: flex; flex-direction: column; gap: 12px; padding: 18px 20px; }
+.sk {
+  border-radius: 10px;
+  background: linear-gradient(90deg, var(--panel-2) 25%, var(--panel) 37%, var(--panel-2) 63%);
+  background-size: 400% 100%;
+  animation: sk-shimmer 1.4s ease-in-out infinite;
+}
+.sk-user { width: 46%; height: 64px; align-self: flex-end; margin-bottom: 6px; }
+.sk-head { width: 26%; height: 16px; }
+.sk-line { width: 88%; height: 14px; }
+.sk-line.short { width: 58%; }
+@keyframes sk-shimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: 0 0; }
+}
+
+.thread-error-page {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 8px; min-height: 420px; padding: 40px 20px; text-align: center;
+}
+.thread-error-page .warn { font-size: 30px; color: var(--red); }
+.thread-error-page h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.thread-error-page p { margin: 0; max-width: 460px; color: var(--text-2); font-size: 13px; line-height: 1.7; }
+.thread-error-page .detail { color: var(--text-3); font-family: var(--mono); font-size: 11.5px; }
+.thread-error-page .actions { display: flex; gap: 10px; margin-top: 8px; }
+
+.thread-empty { padding: 60px 20px; text-align: center; color: var(--text-3); font-size: 13px; }
+
+.load-earlier {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  padding: 4px 0 10px; font-size: 12px;
+}
+
+.thread-note {
+  margin: 4px 0 10px; padding: 7px 11px;
+  border: 1px dashed var(--border); border-radius: 9px;
+  color: var(--text-3); font-size: 12px;
+}
+
+.live-cursor {
+  display: inline-block; width: 8px; margin-left: 2px;
+  color: var(--text-2);
+  animation: live-blink 1s steps(2, start) infinite;
+}
+@keyframes live-blink { to { visibility: hidden; } }
+
+.statusline { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 0 14px; }
+
+/* ── 模块 6：审批与提问（贴输入卡 / 危险档 / 提问卡 / 过期留痕） ── */
+.perm.danger {
+  border-color: color-mix(in srgb, var(--red) 45%, var(--border));
+  background: color-mix(in srgb, var(--red) 6%, var(--panel));
+}
+.perm.danger .t .g { color: var(--red); }
+.perm.expired { border-color: var(--border); background: var(--panel-2); }
+.perm.expired .t { color: var(--text-3); font-weight: 500; }
+.perm-tool {
+  display: flex; align-items: center; gap: 8px; margin-top: 7px;
+  color: var(--text-2); font-size: 12.5px;
+}
+.perm .badge {
+  font-size: 10.5px; padding: 1px 6px; border-radius: 6px;
+  border: 1px solid var(--border); color: var(--text-3);
+}
+.perm .badge.high { color: var(--red); border-color: color-mix(in srgb, var(--red) 40%, var(--border)); }
+.perm .hint { margin-top: 6px; font-size: 11.5px; color: var(--text-3); }
+.perm-modify textarea {
+  width: 100%; box-sizing: border-box; margin-top: 8px; min-height: 90px;
+  padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--panel-2); color: var(--text); font-family: var(--mono); font-size: 11.5px;
+  resize: vertical;
+}
+.perm-modify .err { margin-top: 5px; color: var(--red); font-size: 11.5px; }
+
+.ask {
+  margin: 10px 0; border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border));
+  border-radius: 12px; background: color-mix(in srgb, var(--accent) 4%, var(--panel));
+  padding: 11px 13px;
+}
+.ask .t { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; }
+.ask .t .g { color: var(--accent); }
+.ask .q { margin: 6px 0 9px; font-size: 12.8px; color: var(--text-2); line-height: 1.65; }
+.ask .opts { display: flex; flex-direction: column; gap: 6px; }
+.opt {
+  display: flex; align-items: center; gap: 9px; padding: 7px 10px;
+  border: 1px solid var(--border); border-radius: 9px; background: var(--panel);
+  font-size: 12.5px; color: var(--text-2); text-align: left;
+}
+.opt.sel { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: color-mix(in srgb, var(--accent) 7%, var(--panel)); color: var(--text); }
+.opt .box {
+  width: 15px; height: 15px; flex: 0 0 15px; border: 1px solid var(--border-strong); border-radius: 4px;
+  display: grid; place-items: center; font-size: 10px; color: var(--panel);
+}
+.opt .box.radio { border-radius: 50%; }
+.opt.sel .box { background: var(--accent); border-color: var(--accent); }
+.opt .desc { margin-left: auto; color: var(--text-3); font-size: 11px; }
+.ask .foot { display: flex; align-items: center; gap: 8px; margin-top: 9px; }
+.ask .foot .free {
+  flex: 1; border: 0; border-bottom: 1px dashed var(--border); background: transparent;
+  color: var(--text); font: inherit; font-size: 12.5px; padding: 4px 2px; outline: 0;
+}
+.ask .foot .muted { color: var(--text-3); font-size: 11px; }
+
+/* ── 模块 7：设置（整页 · 多套提供方 · 权限档） ──────────── */
+.settings { flex: 1; display: flex; min-height: 0; background: var(--bg); }
+.set-nav {
+  width: 190px; flex: 0 0 190px; border-right: 1px solid var(--border);
+  background: var(--panel); padding: 14px 10px; display: flex; flex-direction: column; gap: 2px;
+}
+.set-nav .gtitle { padding: 0 8px 8px; font-size: 11px; color: var(--text-3); letter-spacing: .4px; }
+.set-nav button {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 9px;
+  border: 0; border-radius: 8px; background: transparent; color: var(--text-2);
+  font: inherit; font-size: 12.8px; text-align: left;
+}
+.set-nav button.on { background: var(--panel-2); color: var(--text); font-weight: 600; }
+.set-nav .g { width: 15px; text-align: center; color: var(--text-3); }
+.set-body {
+  flex: 1; min-width: 0; overflow: auto; padding: 16px 20px 24px;
+  display: flex; flex-direction: column; gap: 12px;
+}
+.set-title { display: flex; align-items: baseline; gap: 10px; }
+.set-title h2 { margin: 0; font-size: 15px; }
+.set-title .muted { font-size: 11.5px; color: var(--text-3); }
+.set-body .card { border: 1px solid var(--border); border-radius: 12px; background: var(--panel); padding: 12px 14px; }
+.set-body .card h3 { margin: 0 0 4px; font-size: 12.8px; }
+.set-body .card .sub { color: var(--text-3); font-size: 11.5px; margin-bottom: 10px; line-height: 1.6; }
+.set-body .hint { margin-top: 6px; font-size: 11.5px; color: var(--text-3); line-height: 1.6; }
+.seg { display: flex; gap: 6px; flex-wrap: wrap; }
+.seg button {
+  padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--panel); color: var(--text-2); font: inherit; font-size: 12.5px;
+}
+.seg button.on { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: color-mix(in srgb, var(--accent) 7%, var(--panel)); color: var(--text); font-weight: 600; }
+.field { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--border); font-size: 12.8px; }
+.field:first-of-type { border-top: 0; }
+.field .k { color: var(--text-2); }
+.field .v { margin-left: auto; color: var(--text-3); font-family: var(--mono); font-size: 11.5px; overflow-wrap: anywhere; text-align: right; }
+.models { display: flex; flex-direction: column; gap: 6px; }
+.model {
+  display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px;
+  border: 1px solid var(--border); border-radius: 9px; background: var(--panel);
+  font-size: 12.5px; color: var(--text-2);
+}
+.model.on { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: color-mix(in srgb, var(--accent) 6%, var(--panel)); color: var(--text); }
+.model .nm { font-family: var(--mono); color: var(--text); }
+.model .tagm { color: var(--text-3); font-size: 11px; }
+.pills { display: flex; gap: 6px; flex-wrap: wrap; }
+.pill {
+  font-size: 11px; padding: 2px 8px; border-radius: 999px;
+  border: 1px solid var(--border); color: var(--text-3); background: var(--panel);
+}
+button.pill { font: inherit; font-size: 11px; cursor: pointer; }
+button.pill:hover { border-color: var(--border-strong); color: var(--text-2); }
+button.pill.on { background: var(--text); color: var(--panel); border-color: var(--text); }
+.level { display: flex; flex-direction: column; gap: 6px; }
+.lv {
+  display: flex; align-items: flex-start; gap: 10px; padding: 9px 11px; width: 100%;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--panel);
+  font: inherit; font-size: 12.5px; color: var(--text-2); text-align: left;
+}
+.lv.clickable { cursor: pointer; }
+.lv.clickable:hover { border-color: var(--border-strong); }
+.lv.on { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: color-mix(in srgb, var(--accent) 6%, var(--panel)); color: var(--text); }
+.lv .dot { width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--border-strong); margin-top: 2px; flex: 0 0 14px; display: grid; place-items: center; font-size: 9px; color: var(--panel); }
+.lv.on .dot { background: var(--accent); border-color: var(--accent); }
+.lv .txt b { font-weight: 600; }
+.lv .txt span { display: block; color: var(--text-3); font-size: 11.5px; margin-top: 2px; line-height: 1.6; }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+.form-grid label, .set-body .wide { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--text-3); }
+.form-grid input, .set-body .wide textarea {
+  padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--panel-2); color: var(--text); font: inherit; font-size: 12.5px; outline: 0;
+}
+.set-body .wide textarea { font-family: var(--mono); font-size: 11.5px; resize: vertical; }
+.form-grid input:focus, .set-body .wide textarea:focus { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+.set-body .check { display: flex; align-items: center; gap: 7px; margin-top: 8px; font-size: 12px; color: var(--text-2); }
+.section-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.save-bar {
+  display: flex; align-items: center; gap: 10px; padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--green) 40%, var(--border)); border-radius: 10px;
+  background: color-mix(in srgb, var(--green) 6%, var(--panel)); font-size: 12.5px; color: var(--text-2);
+}
+.save-bar .grow { flex: 1; }
+.err-bar {
+  display: flex; align-items: center; gap: 10px; padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--red) 40%, var(--border)); border-radius: 10px;
+  background: color-mix(in srgb, var(--red) 6%, var(--panel)); font-size: 12.5px; color: var(--text-2);
+}
+.err-bar .warn { color: var(--red); }
+.err-bar .grow { flex: 1; }
+
+/* 「获取模型」选择面板（模型清单来自提供方接口，勾选后才写配置） */
+.picker { margin-top: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2); padding: 10px; }
+.picker-head { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); }
+.picker-head b { color: var(--text); }
+.picker-search {
+  width: 100%; box-sizing: border-box; margin: 8px 0; padding: 6px 9px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--panel);
+  color: var(--text); font: inherit; font-size: 12.5px; outline: 0;
+}
+.picker-search:focus { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+.picker-list { max-height: 260px; overflow: auto; display: flex; flex-direction: column; gap: 3px; }
+.pick {
+  display: flex; align-items: center; gap: 8px; padding: 4px 7px;
+  border-radius: 7px; font-size: 12.5px; color: var(--text-2); cursor: pointer;
+}
+.pick:hover { background: var(--panel); }
+.pick.on { color: var(--text); }
+.pick .nm { font-family: var(--mono); font-size: 12px; }
+.pick input { accent-color: var(--accent); }
+
+/* 会话权限档 chip + 危险档二次确认弹窗 */
+.profile-chip { gap: 5px; }
+.profile-chip.danger { color: var(--red); border-color: color-mix(in srgb, var(--red) 40%, var(--border)); background: color-mix(in srgb, var(--red) 6%, var(--panel)); }
+.modal-mask {
+  position: fixed; inset: 0; z-index: 60; display: grid; place-items: center;
+  background: rgba(10, 10, 12, .38); backdrop-filter: blur(2px);
+}
+.modal {
+  width: min(420px, calc(100vw - 40px)); background: var(--panel); border: 1px solid var(--border-strong);
+  border-radius: 14px; box-shadow: var(--shadow-lg); padding: 18px 18px 14px;
+}
+.modal h3 { margin: 0 0 8px; font-size: 14px; display: flex; align-items: center; gap: 7px; }
+.modal p { margin: 0 0 14px; font-size: 12.8px; color: var(--text-2); line-height: 1.7; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* 设置整页视图：左上角返回 + 内容列限宽（参考形态：全屏设置，不留会话列表） */
+.set-nav .back {
+  display: inline-flex; align-items: center; gap: 6px; align-self: flex-start;
+  width: auto; margin-bottom: 10px; padding: 5px 10px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--panel);
+  color: var(--text-2); font: inherit; font-size: 12.5px;
+}
+.set-nav .back:hover { border-color: var(--border-strong); color: var(--text); }
+.set-body { max-width: 980px; width: 100%; margin: 0 auto; }
+
+/* 助手正文 markdown（react-markdown + remark-gfm 的皮肤） */
+.md { font-size: inherit; line-height: 1.78; color: var(--text); overflow-wrap: anywhere; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md p { margin: 0 0 10px; }
+.md h1, .md h2, .md h3, .md h4 { margin: 18px 0 8px; line-height: 1.45; font-weight: 600; }
+.md h1 { font-size: 18px; }
+.md h2 { font-size: 16px; }
+.md h3 { font-size: 14.5px; }
+.md h4 { font-size: 13.5px; }
+.md strong { font-weight: 650; }
+.md ul, .md ol { margin: 0 0 10px; padding-left: 22px; }
+.md li { margin: 3px 0; }
+.md li > ul, .md li > ol { margin: 3px 0; }
+.md code {
+  font-family: var(--mono); font-size: 12.4px; padding: 1.5px 5px;
+  border-radius: 5px; background: var(--panel-2); border: 1px solid var(--border);
+  color: color-mix(in srgb, var(--text) 88%, var(--accent));
+}
+.md pre.md-pre {
+  margin: 0 0 12px; padding: 12px 14px; overflow: auto;
+  background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px;
+}
+.md pre.md-pre code { padding: 0; border: 0; background: none; font-size: 12.4px; line-height: 1.7; }
+.md blockquote {
+  margin: 0 0 12px; padding: 2px 0 2px 12px;
+  border-left: 3px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  color: var(--text-2);
+}
+.md hr { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
+.md-table-wrap { margin: 0 0 12px; overflow: auto; border: 1px solid var(--border); border-radius: 10px; }
+.md table { border-collapse: collapse; width: 100%; font-size: 12.8px; }
+.md th, .md td { padding: 7px 11px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+.md th { background: var(--panel-2); font-weight: 600; white-space: nowrap; }
+.md tr:last-child td { border-bottom: 0; }
+.md a.md-link { color: var(--accent); text-decoration: none; }
+.md a.md-link:hover { text-decoration: underline; }
+.md-link-icon { font-size: 10.5px; margin-right: 3px; opacity: .8; }
+.md input.md-task { margin-right: 5px; accent-color: var(--accent); }
+
+/* 执行中的进度行（「思考中，用时 N 秒…」） */
+.working {
+  display: inline-flex; align-items: center; gap: 7px;
+  margin: 6px 0 16px; padding: 3px 2px;
+  color: var(--text-2); font-size: 12.8px;
+}
+.work-mark { color: var(--accent); font-size: 12px; }
+.work-dots { display: inline-flex; gap: 3px; }
+.work-dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--accent); opacity: .35; animation: work-bounce 1.2s infinite ease-in-out; }
+.work-dots i:nth-child(2) { animation-delay: .15s; }
+.work-dots i:nth-child(3) { animation-delay: .3s; }
+@keyframes work-bounce { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
+
+/* 完成态的耗时行（「✓ 已完成，用时 N 秒」；数字来自日志时间戳） */
+.turn-done {
+  display: flex; align-items: center; gap: 6px;
+  margin: 1px 0 9px; color: var(--text-2); font-size: 12.3px;
+}
+.turn-done .g { font-size: 10.5px; opacity: .75; }
+
+/* 命令面板（⌘K） */
+.cmdk-mask {
+  position: fixed; inset: 0; z-index: 80;
+  display: flex; justify-content: center; align-items: flex-start;
+  padding: 13vh 20px 20px; background: rgba(10, 10, 12, .34); backdrop-filter: blur(2px);
+}
+.cmdk {
+  width: min(620px, 100%); background: var(--panel);
+  border: 1px solid var(--border-strong); border-radius: 14px;
+  box-shadow: var(--shadow-lg); overflow: hidden;
+}
+.cmdk-input {
+  width: 100%; box-sizing: border-box; padding: 13px 16px;
+  border: 0; border-bottom: 1px solid var(--border); background: transparent;
+  color: var(--text); font: inherit; font-size: 14.5px; outline: 0;
+}
+.cmdk-input::placeholder { color: var(--text-3); }
+.cmdk-list { max-height: 50vh; overflow: auto; padding: 6px; }
+.cmdk-group { padding: 9px 10px 4px; font-size: 11px; color: var(--text-2); letter-spacing: .04em; }
+.cmdk-item {
+  display: flex; align-items: center; gap: 9px; width: 100%;
+  padding: 8px 10px; border: 0; border-radius: 8px; background: none;
+  color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+.cmdk-item.sel { background: var(--panel-2); }
+.cmdk-icon { color: var(--text-2); font-size: 12px; width: 14px; text-align: center; }
+.cmdk-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmdk-hint { margin-left: auto; flex: 0 0 auto; color: var(--text-2); font-size: 11.5px; font-family: var(--mono); }
+.cmdk-empty { padding: 22px 12px; text-align: center; color: var(--text-2); font-size: 12.5px; }
+.cmdk-foot {
+  display: flex; gap: 14px; padding: 7px 12px;
+  border-top: 1px solid var(--border); color: var(--text-2); font-size: 11.5px;
+}
+
+/* 工具卡：原始输出默认收起（行可点开/收起） */
+.tool-row.clickable { width: 100%; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.tool-row.clickable:hover { background: var(--panel-2); }
+.tool-row .out-hint { margin-left: auto; color: var(--text-2); font-size: 11.5px; flex: 0 0 auto; }
+.tool-row .state { margin-left: 0; }
+
+  /* ── 模块 9：轨迹页画廊 ─────────────────────────────── */
+  html, body { height: auto; overflow: auto; }
+  .board { max-width: 1240px; margin: 0 auto; padding: 32px 28px 70px; }
+  .board-head h1 { margin: 0 0 6px; font-size: 21px; }
+  .board-head p { margin: 0 0 4px; color: var(--text-2); font-size: 13px; line-height: 1.6; }
+  .board-head .meta { color: var(--text-3); font-size: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 24px; }
+  .gal { border: 1px solid var(--border); border-radius: 16px; background: var(--panel); box-shadow: var(--shadow-sm); overflow: hidden; }
+  .gal-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); font-size: 12.5px; font-weight: 620; }
+  .gal-head .num { font-family: var(--mono); color: var(--text-3); font-weight: 400; }
+  .gal-head .note { margin-left: auto; font-weight: 400; color: var(--text-3); font-size: 11px; }
+  .canvas { height: 540px; background: var(--bg); display: flex; flex-direction: column; overflow: hidden; }
+  .cap { padding: 10px 14px 12px; color: var(--text-3); font-size: 12px; line-height: 1.7; border-top: 1px solid var(--border); }
+  .cap b { color: var(--text-2); font-weight: 600; }
+
+  .traj-bar { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--border); background: var(--panel); }
+  .traj-bar .back { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text-2); font: inherit; font-size: 11.5px; }
+  .traj-bar .tb-title { font-size: 13px; font-weight: 620; }
+  .traj-bar .tb-title .mut { color: var(--text-3); font-weight: 400; font-family: var(--mono); font-size: 11px; }
+  .traj-bar .tb-meta { color: var(--text-3); font-size: 11px; white-space: nowrap; }
+  .traj-bar .tb-title { white-space: nowrap; }
+  .traj-bar .tb-grow { flex: 1; }
+  .modes { display: flex; gap: 4px; }
+  .modes button { padding: 3px 8px; white-space: nowrap; border: 1px solid var(--border); border-radius: 7px; background: var(--panel); color: var(--text-2); font: inherit; font-size: 11.5px; }
+  .modes button.on { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: color-mix(in srgb, var(--accent) 8%, var(--panel)); color: var(--text); font-weight: 600; }
+
+  .traj { flex: 1; min-height: 0; overflow: auto; padding: 8px 10px 16px; }
+  .traj-head { display: grid; grid-template-columns: 74px minmax(0,1fr) 74px 56px 150px; gap: 8px; padding: 4px 8px 6px; color: var(--text-3); font-size: 10.5px; letter-spacing: .03em; border-bottom: 1px solid var(--border); }
+  .turn-head { display: flex; align-items: center; gap: 8px; padding: 12px 8px 5px; font-size: 11.5px; color: var(--text-2); }
+  .turn-head .th { font-weight: 620; color: var(--text); }
+  .turn-head .mut { color: var(--text-3); }
+  .turn-head .time { margin-left: auto; color: var(--text-3); font-family: var(--mono); font-size: 10.5px; }
+  .row { display: grid; grid-template-columns: 74px minmax(0,1fr) 74px 56px 150px; gap: 8px; align-items: center; padding: 5px 8px; border-radius: 7px; font-size: 12px; }
+  .row:hover { background: var(--panel-2); }
+  .row .k { display: flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 11.5px; }
+  .row .k .ic { font-style: normal; width: 13px; text-align: center; color: var(--text-3); }
+  .row.tool .k .ic { color: var(--accent); }
+  .row.meta .k .ic { color: var(--green); }
+  .row .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+  .row.meta .lbl { color: var(--text-2); }
+  .row .seq { color: var(--text-3); font-family: var(--mono); font-size: 10.5px; }
+  .row .dur { color: var(--text-3); font-family: var(--mono); font-size: 10.5px; text-align: right; }
+  .row .rail { position: relative; height: 16px; border-radius: 4px; background: var(--panel-2); border: 1px solid var(--border); overflow: hidden; }
+  .row .rail .bar { position: absolute; top: 0; bottom: 0; left: 0; background: color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 3px; }
+  .row .rail .bar.full { width: 100%; background: color-mix(in srgb, var(--text-3) 35%, transparent); }
+  .row .rail .tick { position: absolute; top: 2px; bottom: 2px; width: 2px; background: var(--accent); border-radius: 1px; }
+  .row.user .rail .bar, .row.user .rail .tick { background: color-mix(in srgb, var(--text-2) 45%, transparent); }
+  .row.live .k .ic { color: var(--amber); }
+  .row.live .lbl { color: var(--text-2); }
+  .empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; padding: 30px; }
+  .empty .eic { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; border: 1px dashed var(--border-strong); color: var(--text-3); }
+  .empty .et { font-size: 13px; font-weight: 600; }
+  .empty .es { font-size: 12px; color: var(--text-3); max-width: 300px; line-height: 1.7; }
+  .board.only { padding: 16px 20px 40px; }
+  .board.only .grid { display: block; margin-top: 0; max-width: 1000px; }
+  .board.only .gal { width: 100%; }
+  .board.only .canvas { height: 640px; }
+</style>
+</head>
+<body>
+<div class="board">
+  <div class="board-head">
+    <h1>模块 9 · 轨迹页（turn → step → cell + 导轨四态）</h1>
+    <p>数据来源就是真接口：<code>/trajectory?session=s-1789533488898.jsonl</code> 的真实输出（1 轮 · 6 步 · 16 格），
+       下面的条目、seq、实测时长都是那次的真实值；第 2 轮是为了演示多轮滚动补的样例。</p>
+    <p class="meta">只画轨迹本身：整页视图（左上「← 返回」回到会话）、四态导轨开关、行 = 一格（类型 / 内容摘要 / seq / 实测时长 / 导轨位置）</p>
+  </div>
+  <div class="grid">
+    <div class="gal">
+      <div class="gal-head"><span class="num">1</span>序（缺省）<span class="note">等宽 · 不压缩 · 不漏格</span></div>
+      <div class="canvas">
+        <div class="traj-bar">
+          <button class="back"><span>←</span> 返回</button>
+          <div class="tb-title">轨迹 <span class="mut">__TOOL_ACCEPT__</span></div>
+          <div class="tb-meta">1 轮 · 9 格 · 23 秒</div>
+          <div class="tb-grow"></div>
+          <div class="modes">
+            <button class="on">序</button>
+            <button class="">时长</button>
+            <button class="">时间</button>
+            <button class="">实际</button>
+          </div>
+        </div>
+      <div class="traj">
+      <div class="traj-head"><span class="k">类型</span><span class="lbl">内容</span><span class="seq">seq</span><span class="dur">时长</span><span class="rail">导轨</span></div>
+      <div class="turn-head"><span class="th">第 1 轮</span><span class="mut">用户消息 · 6 步</span><span class="time">04:38</span></div>
+        <div class="row user">
+          <span class="k"><i class="ic">●</i>用户</span>
+          <span class="lbl" title="写一段大约 400 字的短文，主题是秋天，不要用列表。">写一段大约 400 字的短文，主题是秋天，不要用列表。</span>
+          <span class="seq">#2</span>
+          <span class="dur">—</span>
+          <span class="rail"><i class="bar full"></i></span>
+        </div>
+        <div class="row meta">
+          <span class="k"><i class="ic">◎</i>目标</span>
+          <span class="lbl" title="写一段约400字、主题为秋天的短文（不使用列表）">写一段约400字、主题为秋天的短文（不使用列表）</span>
+          <span class="seq">#6</span>
+          <span class="dur">—</span>
+          <span class="rail"><i class="bar full"></i></span>
+        </div>
+        <div class="row meta">
+          <span class="k"><i class="ic">◎</i>目标</span>
+          <span class="lbl" title="写一段约400字、主题为秋天的短文（不使用列表）">写一段约400字、主题为秋天的短文（不使用列表）</span>
+          <span class="seq">#13</span>
+          <span class="dur">—</span>
+          <span class="rail"><i class="bar full"></i></span>
+        </div>
+        <div class="row tool">
+          <span class="k"><i class="ic">▸</i>工具</span>
+          <span class="lbl" title="写一段约400字、主题为秋天的短文（不使用列表）">写一段约400字、主题为秋天的短文（不使用列表）</span>
+          <span class="seq">#3–4</span>
+          <span class="dur">13ms</span>
+          <span class="rail"><i class="bar full"></i></span>
+        </div>
+        <div class="row tool">
+          <span class="k"><i class="ic">▸</i>工具</span>
+          <span class="lbl" title="写一段约400字、主题为秋天的短文（不使用列表）">写一段约400字、主题为秋天的短文（不使用列表）</span>
+          <span class="seq">#5–7</span>
+          <span class="dur">14ms</span>
+          <span class="rail"><i class="bar full"></i></span>
+        </div>
+        <div class="row tool">
+          <span class="k"><i class="ic">▸</i>工具</span>
+          <span class="lbl" title="python3 - <<'EOF' t = &quot;&quot;&quot;风是从夜里开始转向的。前一日还带着暑气的南风，第二天清晨就换成了干爽的北风，吹在脸上，有种被轻轻擦过的凉。秋天到来时总是这样，不张扬，也不通知谁，只是某天早起推开窗，看见天空忽然高了一截，云薄了，颜色淡了，才知道季节已经换了手…">python3 - <<'EOF' t = """风是从夜里开始转向的。前一日还带着暑气的南风，第二天清晨就换成了干爽的北风，吹在脸上，有种被轻轻擦过的凉。秋天到来时总是这样，不张扬，也不通知谁，只是某天早起推开窗，看见天空忽然高了一截，云薄了，颜色淡了，才知道季节已经换了手…</span>
+          <span class="seq">#8–9</span>
+          <span class="dur">1.3s</span>
+          <span class="rail"><i class="bar full"></i></span>
+        </div>
+        <div class="row tool">
+          <span class="k"><i class="ic">▸</i>工具</span>
+          <span class="lbl" title="python3 - <<'EOF' t = &quot;&quot;&quot;风是从夜里开始转向的。前一日还带着暑气的南风，第二天清晨就换成了干爽的北风，吹在脸上，有种被轻轻擦过的凉。秋天到来时总是这样，不张扬，也不通知谁，只是某天早起推开窗，看见天空忽然高了一截，云薄了，颜色淡了，才知道季节已经换了手…">python3 - <<'EOF' t = """风是从夜里开始转向的。前一日还带着暑气的南风，第二天清晨就换成了干爽的北风，吹在脸上，有种被轻轻擦过的凉。秋天到来时总是这样，不张扬，也不通知谁，只是某天早起推开窗，看见天空忽然高了一截，云薄了，颜色淡了，才知道季节已经换了手…</span>
+          <span class="seq">#10–11</span>
+          <span class="dur">1.1s</span>
+          <span class="rail"><i class="bar full"></i></span>
+        </div>
+        <div class="row tool">
+          <span class="k"><i class="ic">▸</i>工具</span>
+          <span class="lbl" title="goal {&quot;operation&quot;:&quot;update&quot;,&quot;status&quot;:&quot;completed&quot;}">goal {"operation":"update","status":"completed"}</span>
+          <span class="seq">#12–14</span>
+          <span class="dur">17ms</span>
+          <span class="rail"><i class="bar full"></i></span>
+        </div>
+        <div class="row meta">
+          <span class="k"><i class="ic">◆</i>回复</span>
+          <span class="lbl" title="风是从夜里开始转向的。前一日还带着暑气的南风，第二天清晨就换成了干爽的北风，吹在脸上，有种被轻轻擦过的凉。秋天到来时总是这样，不张扬，也不通知谁，只是某天早起推开窗，看见天空忽然高了一截，云薄了，颜色淡了，才知道季节已经换了手。 树是最先知道的。杨树叶子还绿着，边缘却已卷起发黄的角；梧桐的落叶开始一片两片地掉，落在人…">风是从夜里开始转向的。前一日还带着暑气的南风，第二天清晨就换成了干爽的北风，吹在脸上，有种被轻轻擦过的凉。秋天到来时总是这样，不张扬，也不通知谁，只是某天早起推开窗，看见天空忽然高了一截，云薄了，颜色淡了，才知道季节已经换了手。 树是最先知道的。杨树叶子还绿着，边缘却已卷起发黄的角；梧桐的落叶开始一片两片地掉，落在人…</span>
+          <span class="seq">#15</span>
+          <span class="dur">2.1s</span>
+          <span class="rail"><i class="bar full"></i></span>
+        </div>
+      <div class="turn-head"><span class="th">第 2 轮</span><span class="mut">用户消息 · 2 步</span><span class="time">12:41</span></div>
+        <div class="row user"><span class="k"><i class="ic">●</i>用户</span><span class="lbl">再压缩一点，目标 300 字</span><span class="seq">#16</span><span class="dur">—</span><span class="rail"><i class="bar full"></i></span></div>
+        <div class="row tool"><span class="k"><i class="ic">▸</i>工具</span><span class="lbl">bash python3 -c "len(t)"</span><span class="seq">#17–#18</span><span class="dur">212ms</span><span class="rail"><i class="bar full"></i></span></div>
+        <div class="row meta"><span class="k"><i class="ic">◆</i>回复</span><span class="lbl">压缩到 302 字，删掉两处形容词…</span><span class="seq">#19</span><span class="dur">1.4s</span><span class="rail"><i class="bar full"></i></span></div>
+      </div>
+      </div>
+      <div class="cap">序投影：每格等宽，<b>不压缩空档、不丢没时间戳的格</b>——看顺序与谁挨着谁。</div>
+    </div>
+    <div class="gal">
+      <div class="gal-head"><span class="num">2</span>时长<span class="note">条宽 = 实测时长 · 空档压缩</span></div>
+      <div class="canvas">
+        <div class="traj-bar">
+          <button class="back"><span>←</span> 返回</button>
+          <div class="tb-title">轨迹 <span class="mut">__TOOL_ACCEPT__</span></div>
+          <div class="tb-meta">1 轮 · 9 格 · 23 秒</div>
+          <div class="tb-grow"></div>
+          <div class="modes">
+            <button class="">序</button>
+            <button class="on">时长</button>
+            <button class="">时间</button>
+            <button class="">实际</button>
+          </div>
+        </div>
+      <div class="traj">
+      <div class="traj-head"><span class="k">类型</span><span class="lbl">内容</span><span class="seq">seq</span><span class="dur">时长</span><span class="rail">导轨</span></div>
+      <div class="turn-head"><span class="th">第 1 轮</span><span class="mut">用户消息 · 6 步</span><span class="time">04:38</span></div>
+        <div class="row user">
+          <span class="k"><i class="ic">●</i>用户</span>
+          <span class="lbl" title="写一段大约 400 字的短文，主题是秋天，不要用列表。">写一段大约 400 字的短文，主题是秋天，不要用列表。</span>
+          <span class="seq">#2</span>
+          <span class="dur">—</span>
+          <span class="rail"><i class="bar" style="width:0.60%"></i></span>
+        </div>
+        <div class="row meta">
+          <span class="k"><i class="ic">◎</i>目标</span>
+          <span class="lbl" title="写一段约400字、主题为秋天的短文（不使用列表）">写一段约400字、主题为秋天的短文（不使用列表）</span>
+          <span class="seq">#6</span>
+          <span class="dur">—</span>
+          <span class="rail"><i class="bar" style="width:0.60%"></i></span>
+        </div>
+        <div class="row meta">
+          <span class="k"><i class="ic">◎</i>目标</span>
+          <span class="lbl" title="写一段约400字、主题为秋天的短文（不使用列表）">写一段约400字、主题为秋天的短文（不使用列表）</span>
+          <span class="seq">#13</span>
+          <span class="dur">—</span>
+          <span class="rail"><i class="bar" style="width:0.60%"></i></span>
+        </div>
+        <div class="row tool">
+          <span class="k"><i class="ic">▸</i>工具</span>
+          <span class="lbl" title="写一段约400字、主题为秋天的短文（不使用列表）">写一段约400字、主题为秋天的短文（不使用列表）</span>
+          <span class="seq">#3–4</span>
+          <span class="dur">13ms</span>
+          <span class="rail"><i class="bar" style="width:0.60%"></i></span>
+        </div>
+        <div class="row tool">
+          <span class="k"><i class="ic">▸</i>工具</span>
+          <span class="lbl" title="写一段约400字、主题为秋天的短文（不使用列表）">写一段约400字、主题为秋天的短文（不使用列表）</span>
+          <span class="seq">#5–7</span>
+          <span class="dur">14ms</span>
+          <span class="rail"><i class="bar" style="width:0.60%"></i></span>
+        </div>
+        <div class="row tool">
+          <span class="k"><i class="ic">▸</i>工具</span>
+          <span class="lbl" title="python3 - <<'EOF' t = &quot;&quot;&quot;风是从夜里开始转向的。前一日还带着暑气的南风，第二天清晨就换成了干爽的北风，吹在脸上，有种被轻轻擦过的凉。秋天到来时总是这样，不张扬，也不通知谁，只是某天早起推开窗，看见天空忽然高了一截，云薄了，颜色淡了，才知道季节已经换了手…">python3 - <<'EOF' t = """风是从夜里开始转向的。前一日还带着暑气的南风，第二天清晨就换成了干爽的北风，吹在脸上，有种被轻轻擦过的凉。秋天到来时总是这样，不张扬，也不通知谁，只是某天早起推开窗，看见天空忽然高了一截，云薄了，颜色淡了，才知道季节已经换了手…</span>
+          <span class="seq">#8–9</span>
+          <span class="dur">1.3s</span>
+          <span class="rail"><i class="bar" style="width:29.25%"></i></span>
+        </div>
+        <div class="row tool">
+          <span class="k"><i class="ic">▸</i>工具</span>
+          <span class="lbl" title="python3 - <<'EOF' t = &quot;&quot;&quot;风是从夜里开始转向的。前一日还带着暑气的南风，第二天清晨就换成了干爽的北风，吹在脸上，有种被轻轻擦过的凉。秋天到来时总是这样，不张扬，也不通知谁，只是某天早起推开窗，看见天空忽然高了一截，云薄了，颜色淡了，才知道季节已经换了手…">python3 - <<'EOF' t = """风是从夜里开始转向的。前一日还带着暑气的南风，第二天清晨就换成了干爽的北风，吹在脸上，有种被轻轻擦过的凉。秋天到来时总是这样，不张扬，也不通知谁，只是某天早起推开窗，看见天空忽然高了一截，云薄了，颜色淡了，才知道季节已经换了手…</span>
+          <span class="seq">#10–11</span>
+          <span class="dur">1.1s</span>
+          <span class="rail"><i class="bar" style="width:24.60%"></i></span>
+        </div>
+        <div class="row tool">
+          <span class="k"><i class="ic">▸</i>工具</span>
+          <span class="lbl" title="goal {&quot;operation&quot;:&quot;update&quot;,&quot;status&quot;:&quot;completed&quot;}">goal {"operation":"update","status":"completed"}</span>
+          <span class="seq">#12–14</span>
+          <span class="dur">17ms</span>
+          <span class="rail"><i class="bar" style="width:0.60%"></i></span>
+        </div>
+        <div class="row meta">
+          <span class="k"><i class="ic">◆</i>回复</span>
+          <span class="lbl" title="风是从夜里开始转向的。前一日还带着暑气的南风，第二天清晨就换成了干爽的北风，吹在脸上，有种被轻轻擦过的凉。秋天到来时总是这样，不张扬，也不通知谁，只是某天早起推开窗，看见天空忽然高了一截，云薄了，颜色淡了，才知道季节已经换了手。 树是最先知道的。杨树叶子还绿着，边缘却已卷起发黄的角；梧桐的落叶开始一片两片地掉，落在人…">风是从夜里开始转向的。前一日还带着暑气的南风，第二天清晨就换成了干爽的北风，吹在脸上，有种被轻轻擦过的凉。秋天到来时总是这样，不张扬，也不通知谁，只是某天早起推开窗，看见天空忽然高了一截，云薄了，颜色淡了，才知道季节已经换了手。 树是最先知道的。杨树叶子还绿着，边缘却已卷起发黄的角；梧桐的落叶开始一片两片地掉，落在人…</span>
+          <span class="seq">#15</span>
+          <span class="dur">2.1s</span>
+          <span class="rail"><i class="bar" style="width:45.19%"></i></span>
+        </div>
+      <div class="turn-head"><span class="th">第 2 轮</span><span class="mut">用户消息 · 2 步</span><span class="time">12:41</span></div>
+        <div class="row user"><span class="k"><i class="ic">●</i>用户</span><span class="lbl">再压缩一点，目标 300 字</span><span class="seq">#16</span><span class="dur">—</span><span class="rail"></span></div>
+        <div class="row tool"><span class="k"><i class="ic">▸</i>工具</span><span class="lbl">bash python3 -c "len(t)"</span><span class="seq">#17–#18</span><span class="dur">212ms</span><span class="rail"><i class="bar" style="width:14%"></i></span></div>
+        <div class="row meta"><span class="k"><i class="ic">◆</i>回复</span><span class="lbl">压缩到 302 字，删掉两处形容词…</span><span class="seq">#19</span><span class="dur">1.4s</span><span class="rail"><i class="bar" style="width:34%"></i></span></div>
+      </div>
+      </div>
+      <div class="cap">时长投影：条宽 = 实测时长，<b>压缩掉等待空档</b>——谁占了多少干活时间（工具 1.3s / 回复 14ms 一眼看出来）。</div>
+    </div>
+    <div class="gal">
+      <div class="gal-head"><span class="num">3</span>时间<span class="note">归零标记 · 空档保留</span></div>
+      <div class="canvas">
+        <div class="traj-bar">
+          <button class="back"><span>←</span> 返回</button>
+          <div class="tb-title">轨迹 <span class="mut">__TOOL_ACCEPT__</span></div>
+          <div class="tb-meta">1 轮 · 9 格 · 23 秒</div>
+          <div class="tb-grow"></div>
+          <div class="modes">
+            <button class="">序</button>
+            <button class="">时长</button>
+            <button class="on">时间</button>
+            <button class="">实际</button>
+          </div>
+        </div>
+      <div class="traj">
+      <div class="traj-head"><span class="k">类型</span><span class="lbl">内容</span><span class="seq">seq</span><span class="dur">时长</span><span class="rail">导轨</span></div>
+      <div class="turn-head"><span class="th">第 1 轮</span><span class="mut">用户消息 · 6 步</span><span class="time">04:38</span></div>
+        <div class="row user">
+          <span class="k"><i class="ic">●</i>用户</span>
+          <span class="lbl" title="写一段大约 400 字的短文，主题是秋天，不要用列表。">写一段大约 400 字的短文，主题是秋天，不要用列表。</span>
+          <span class="seq">#2</span>
+          <span class="dur">—</span>
+          <span class="rail"><i class="tick" style="left:0.00%"></i></span>
+        </div>
+        <div class="row meta">
+          <span class="k"><i class="ic">◎</i>目标</span>
+          <span class="lbl" title="写一段约400字、主题为秋天的短文（不使用列表）">写一段约400字、主题为秋天的短文（不使用列表）</span>
+          <span class="seq">#6</span>
+          <span class="dur">—</span>
+          <span class="rail"><i class="tick" style="left:33.87%"></i></span>
+        </div>
+        <div class="row meta">
+          <span class="k"><i class="ic">◎</i>目标</span>
+          <span class="lbl" title="写一段约400字、主题为秋天的短文（不使用列表）">写一段约400字、主题为秋天的短文（不使用列表）</span>
+          <span class="seq">#13</span>
+          <span class="dur">—</span>
+          <span class="rail"><i class="tick" style="left:90.99%"></i></span>
+        </div>
+        <div class="row tool">
+          <span class="k"><i class="ic">▸</i>工具</span>
+          <span class="lbl" title="写一段约400字、主题为秋天的短文（不使用列表）">写一段约400字、主题为秋天的短文（不使用列表）</span>
+          <span class="seq">#3–4</span>
+          <span class="dur">13ms</span>
+          <span class="rail"><i class="tick" style="left:28.94%"></i></span>
+        </div>
+        <div class="row tool">
+          <span class="k"><i class="ic">▸</i>工具</span>
+          <span class="lbl" title="写一段约400字、主题为秋天的短文（不使用列表）">写一段约400字、主题为秋天的短文（不使用列表）</span>
+          <span class="seq">#5–7</span>
+          <span class="dur">14ms</span>
+          <span class="rail"><i class="tick" style="left:33.84%"></i></span>
+        </div>
+        <div class="row tool">
+          <span class="k"><i class="ic">▸</i>工具</span>
+          <span class="lbl" title="python3 - <<'EOF' t = &quot;&quot;&quot;风是从夜里开始转向的。前一日还带着暑气的南风，第二天清晨就换成了干爽的北风，吹在脸上，有种被轻轻擦过的凉。秋天到来时总是这样，不张扬，也不通知谁，只是某天早起推开窗，看见天空忽然高了一截，云薄了，颜色淡了，才知道季节已经换了手…">python3 - <<'EOF' t = """风是从夜里开始转向的。前一日还带着暑气的南风，第二天清晨就换成了干爽的北风，吹在脸上，有种被轻轻擦过的凉。秋天到来时总是这样，不张扬，也不通知谁，只是某天早起推开窗，看见天空忽然高了一截，云薄了，颜色淡了，才知道季节已经换了手…</span>
+          <span class="seq">#8–9</span>
+          <span class="dur">1.3s</span>
+          <span class="rail"><i class="tick" style="left:57.89%"></i></span>
+        </div>
+        <div class="row tool">
+          <span class="k"><i class="ic">▸</i>工具</span>
+          <span class="lbl" title="python3 - <<'EOF' t = &quot;&quot;&quot;风是从夜里开始转向的。前一日还带着暑气的南风，第二天清晨就换成了干爽的北风，吹在脸上，有种被轻轻擦过的凉。秋天到来时总是这样，不张扬，也不通知谁，只是某天早起推开窗，看见天空忽然高了一截，云薄了，颜色淡了，才知道季节已经换了手…">python3 - <<'EOF' t = """风是从夜里开始转向的。前一日还带着暑气的南风，第二天清晨就换成了干爽的北风，吹在脸上，有种被轻轻擦过的凉。秋天到来时总是这样，不张扬，也不通知谁，只是某天早起推开窗，看见天空忽然高了一截，云薄了，颜色淡了，才知道季节已经换了手…</span>
+          <span class="seq">#10–11</span>
+          <span class="dur">1.1s</span>
+          <span class="rail"><i class="tick" style="left:75.95%"></i></span>
+        </div>
+        <div class="row tool">
+          <span class="k"><i class="ic">▸</i>工具</span>
+          <span class="lbl" title="goal {&quot;operation&quot;:&quot;update&quot;,&quot;status&quot;:&quot;completed&quot;}">goal {"operation":"update","status":"completed"}</span>
+          <span class="seq">#12–14</span>
+          <span class="dur">17ms</span>
+          <span class="rail"><i class="tick" style="left:90.94%"></i></span>
+        </div>
+        <div class="row meta">
+          <span class="k"><i class="ic">◆</i>回复</span>
+          <span class="lbl" title="风是从夜里开始转向的。前一日还带着暑气的南风，第二天清晨就换成了干爽的北风，吹在脸上，有种被轻轻擦过的凉。秋天到来时总是这样，不张扬，也不通知谁，只是某天早起推开窗，看见天空忽然高了一截，云薄了，颜色淡了，才知道季节已经换了手。 树是最先知道的。杨树叶子还绿着，边缘却已卷起发黄的角；梧桐的落叶开始一片两片地掉，落在人…">风是从夜里开始转向的。前一日还带着暑气的南风，第二天清晨就换成了干爽的北风，吹在脸上，有种被轻轻擦过的凉。秋天到来时总是这样，不张扬，也不通知谁，只是某天早起推开窗，看见天空忽然高了一截，云薄了，颜色淡了，才知道季节已经换了手。 树是最先知道的。杨树叶子还绿着，边缘却已卷起发黄的角；梧桐的落叶开始一片两片地掉，落在人…</span>
+          <span class="seq">#15</span>
+          <span class="dur">2.1s</span>
+          <span class="rail"><i class="tick" style="left:100.00%"></i></span>
+        </div>
+      <div class="turn-head"><span class="th">第 2 轮</span><span class="mut">用户消息 · 2 步</span><span class="time">12:41</span></div>
+        <div class="row user"><span class="k"><i class="ic">●</i>用户</span><span class="lbl">再压缩一点，目标 300 字</span><span class="seq">#16</span><span class="dur">—</span><span class="rail"></span></div>
+        <div class="row tool"><span class="k"><i class="ic">▸</i>工具</span><span class="lbl">bash python3 -c "len(t)"</span><span class="seq">#17–#18</span><span class="dur">212ms</span><span class="rail"><i class="tick" style="left:52%"></i></span></div>
+        <div class="row meta"><span class="k"><i class="ic">◆</i>回复</span><span class="lbl">压缩到 302 字，删掉两处形容词…</span><span class="seq">#19</span><span class="dur">1.4s</span><span class="rail"><i class="tick" style="left:78%"></i></span></div>
+      </div>
+      </div>
+      <div class="cap">时间投影：条归零成最小标记，<b>空档留着</b>——真实时间轴上的位置；没时间戳的格不进时间轴（不画假标记）。</div>
+    </div>
+    <div class="gal">
+      <div class="gal-head"><span class="num">4</span>实际<span class="note">位置 + 宽度</span></div>
+      <div class="canvas">
+        <div class="traj-bar">
+          <button class="back"><span>←</span> 返回</button>
+          <div class="tb-title">轨迹 <span class="mut">__TOOL_ACCEPT__</span></div>
+          <div class="tb-meta">1 轮 · 9 格 · 23 秒</div>
+          <div class="tb-grow"></div>
+          <div class="modes">
+            <button class="">序</button>
+            <button class="">时长</button>
+            <button class="">时间</button>
+            <button class="on">实际</button>
+          </div>
+        </div>
+      <div class="traj">
+      <div class="traj-head"><span class="k">类型</span><span class="lbl">内容</span><span class="seq">seq</span><span class="dur">时长</span><span class="rail">导轨</span></div>
+      <div class="turn-head"><span class="th">第 1 轮</span><span class="mut">用户消息 · 6 步</span><span class="time">04:38</span></div>
+        <div class="row user">
+          <span class="k"><i class="ic">●</i>用户</span>
+          <span class="lbl" title="写一段大约 400 字的短文，主题是秋天，不要用列表。">写一段大约 400 字的短文，主题是秋天，不要用列表。</span>
+          <span class="seq">#2</span>
+          <span class="dur">—</span>
+          <span class="rail"><i class="bar" style="left:0.00%;width:0.50%"></i></span>
+        </div>
+        <div class="row meta">
+          <span class="k"><i class="ic">◎</i>目标</span>
+          <span class="lbl" title="写一段约400字、主题为秋天的短文（不使用列表）">写一段约400字、主题为秋天的短文（不使用列表）</span>
+          <span class="seq">#6</span>
+          <span class="dur">—</span>
+          <span class="rail"><i class="bar" style="left:33.87%;width:0.50%"></i></span>
+        </div>
+        <div class="row meta">
+          <span class="k"><i class="ic">◎</i>目标</span>
+          <span class="lbl" title="写一段约400字、主题为秋天的短文（不使用列表）">写一段约400字、主题为秋天的短文（不使用列表）</span>
+          <span class="seq">#13</span>
+          <span class="dur">—</span>
+          <span class="rail"><i class="bar" style="left:90.99%;width:0.50%"></i></span>
+        </div>
+        <div class="row tool">
+          <span class="k"><i class="ic">▸</i>工具</span>
+          <span class="lbl" title="写一段约400字、主题为秋天的短文（不使用列表）">写一段约400字、主题为秋天的短文（不使用列表）</span>
+          <span class="seq">#3–4</span>
+          <span class="dur">13ms</span>
+          <span class="rail"><i class="bar" style="left:28.94%;width:56.47%"></i></span>
+        </div>
+        <div class="row tool">
+          <span class="k"><i class="ic">▸</i>工具</span>
+          <span class="lbl" title="写一段约400字、主题为秋天的短文（不使用列表）">写一段约400字、主题为秋天的短文（不使用列表）</span>
+          <span class="seq">#5–7</span>
+          <span class="dur">14ms</span>
+          <span class="rail"><i class="bar" style="left:33.84%;width:60.81%"></i></span>
+        </div>
+        <div class="row tool">
+          <span class="k"><i class="ic">▸</i>工具</span>
+          <span class="lbl" title="python3 - <<'EOF' t = &quot;&quot;&quot;风是从夜里开始转向的。前一日还带着暑气的南风，第二天清晨就换成了干爽的北风，吹在脸上，有种被轻轻擦过的凉。秋天到来时总是这样，不张扬，也不通知谁，只是某天早起推开窗，看见天空忽然高了一截，云薄了，颜色淡了，才知道季节已经换了手…">python3 - <<'EOF' t = """风是从夜里开始转向的。前一日还带着暑气的南风，第二天清晨就换成了干爽的北风，吹在脸上，有种被轻轻擦过的凉。秋天到来时总是这样，不张扬，也不通知谁，只是某天早起推开窗，看见天空忽然高了一截，云薄了，颜色淡了，才知道季节已经换了手…</span>
+          <span class="seq">#8–9</span>
+          <span class="dur">1.3s</span>
+          <span class="rail"><i class="bar" style="left:57.89%;width:5815.92%"></i></span>
+        </div>
+        <div class="row tool">
+          <span class="k"><i class="ic">▸</i>工具</span>
+          <span class="lbl" title="python3 - <<'EOF' t = &quot;&quot;&quot;风是从夜里开始转向的。前一日还带着暑气的南风，第二天清晨就换成了干爽的北风，吹在脸上，有种被轻轻擦过的凉。秋天到来时总是这样，不张扬，也不通知谁，只是某天早起推开窗，看见天空忽然高了一截，云薄了，颜色淡了，才知道季节已经换了手…">python3 - <<'EOF' t = """风是从夜里开始转向的。前一日还带着暑气的南风，第二天清晨就换成了干爽的北风，吹在脸上，有种被轻轻擦过的凉。秋天到来时总是这样，不张扬，也不通知谁，只是某天早起推开窗，看见天空忽然高了一截，云薄了，颜色淡了，才知道季节已经换了手…</span>
+          <span class="seq">#10–11</span>
+          <span class="dur">1.1s</span>
+          <span class="rail"><i class="bar" style="left:75.95%;width:4890.76%"></i></span>
+        </div>
+        <div class="row tool">
+          <span class="k"><i class="ic">▸</i>工具</span>
+          <span class="lbl" title="goal {&quot;operation&quot;:&quot;update&quot;,&quot;status&quot;:&quot;completed&quot;}">goal {"operation":"update","status":"completed"}</span>
+          <span class="seq">#12–14</span>
+          <span class="dur">17ms</span>
+          <span class="rail"><i class="bar" style="left:90.94%;width:73.84%"></i></span>
+        </div>
+        <div class="row meta">
+          <span class="k"><i class="ic">◆</i>回复</span>
+          <span class="lbl" title="风是从夜里开始转向的。前一日还带着暑气的南风，第二天清晨就换成了干爽的北风，吹在脸上，有种被轻轻擦过的凉。秋天到来时总是这样，不张扬，也不通知谁，只是某天早起推开窗，看见天空忽然高了一截，云薄了，颜色淡了，才知道季节已经换了手。 树是最先知道的。杨树叶子还绿着，边缘却已卷起发黄的角；梧桐的落叶开始一片两片地掉，落在人…">风是从夜里开始转向的。前一日还带着暑气的南风，第二天清晨就换成了干爽的北风，吹在脸上，有种被轻轻擦过的凉。秋天到来时总是这样，不张扬，也不通知谁，只是某天早起推开窗，看见天空忽然高了一截，云薄了，颜色淡了，才知道季节已经换了手。 树是最先知道的。杨树叶子还绿着，边缘却已卷起发黄的角；梧桐的落叶开始一片两片地掉，落在人…</span>
+          <span class="seq">#15</span>
+          <span class="dur">2.1s</span>
+          <span class="rail"><i class="bar" style="left:100.00%;width:8986.67%"></i></span>
+        </div>
+      <div class="turn-head"><span class="th">第 2 轮</span><span class="mut">用户消息 · 2 步</span><span class="time">12:41</span></div>
+        <div class="row user"><span class="k"><i class="ic">●</i>用户</span><span class="lbl">再压缩一点，目标 300 字</span><span class="seq">#16</span><span class="dur">—</span><span class="rail"></span></div>
+        <div class="row tool"><span class="k"><i class="ic">▸</i>工具</span><span class="lbl">bash python3 -c "len(t)"</span><span class="seq">#17–#18</span><span class="dur">212ms</span><span class="rail"><i class="tick" style="left:52%"></i></span></div>
+        <div class="row meta"><span class="k"><i class="ic">◆</i>回复</span><span class="lbl">压缩到 302 字，删掉两处形容词…</span><span class="seq">#19</span><span class="dur">1.4s</span><span class="rail"><i class="tick" style="left:78%"></i></span></div>
+      </div>
+      </div>
+      <div class="cap">实际投影：位置 + 宽度都要——真实时间轴上「实际发生」在哪、各花多久。</div>
+    </div>
+    <div class="gal">
+      <div class="gal-head"><span class="num">5</span>空轨迹<span class="note">没格可画</span></div>
+      <div class="canvas">
+        <div class="traj-bar">
+          <button class="back"><span>←</span> 返回</button>
+          <div class="tb-title">轨迹 <span class="mut">__TOOL_ACCEPT__</span></div>
+          <div class="tb-meta">1 轮 · 9 格 · 23 秒</div>
+          <div class="tb-grow"></div>
+          <div class="modes">
+            <button class="on">序</button>
+            <button class="">时长</button>
+            <button class="">时间</button>
+            <button class="">实际</button>
+          </div>
+        </div>
+      <div class="empty">
+        <div class="eic">◇</div>
+        <div class="et">这个会话还没有轨迹</div>
+        <div class="es">轨迹由事件日志派生；发一句话、跑一次工具之后就会出现。</div>
+      </div>
+      </div>
+      <div class="cap">空态：会话还没产生任何格（新会话）——给一句它是怎么来的，不摆空表格。</div>
+    </div>
+    <div class="gal">
+      <div class="gal-head"><span class="num">6</span>运行中<span class="note">末行脉冲</span></div>
+      <div class="canvas">
+        <div class="traj-bar">
+          <button class="back"><span>←</span> 返回</button>
+          <div class="tb-title">轨迹 <span class="mut">__TOOL_ACCEPT__</span></div>
+          <div class="tb-meta">1 轮 · 9 格 · 23 秒</div>
+          <div class="tb-grow"></div>
+          <div class="modes">
+            <button class="on">序</button>
+            <button class="">时长</button>
+            <button class="">时间</button>
+            <button class="">实际</button>
+          </div>
+        </div>
+      <div class="traj">
+      <div class="traj-head"><span class="k">类型</span><span class="lbl">内容</span><span class="seq">seq</span><span class="dur">时长</span><span class="rail">导轨</span></div>
+      <div class="turn-head"><span class="th">第 1 轮</span><span class="mut">用户消息 · 6 步</span><span class="time">04:38</span></div>
+        <div class="row user">
+          <span class="k"><i class="ic">●</i>用户</span>
+          <span class="lbl" title="写一段大约 400 字的短文，主题是秋天，不要用列表。">写一段大约 400 字的短文，主题是秋天，不要用列表。</span>
+          <span class="seq">#2</span>
+          <span class="dur">—</span>
+          <span class="rail"><i class="bar full"></i></span>
+        </div>
+        <div class="row meta">
+          <span class="k"><i class="ic">◎</i>目标</span>
+          <span class="lbl" title="写一段约400字、主题为秋天的短文（不使用列表）">写一段约400字、主题为秋天的短文（不使用列表）</span>
+          <span class="seq">#6</span>
+          <span class="dur">—</span>
+          <span class="rail"><i class="bar full"></i></span>
+        </div>
+        <div class="row meta">
+          <span class="k"><i class="ic">◎</i>目标</span>
+          <span class="lbl" title="写一段约400字、主题为秋天的短文（不使用列表）">写一段约400字、主题为秋天的短文（不使用列表）</span>
+          <span class="seq">#13</span>
+          <span class="dur">—</span>
+          <span class="rail"><i class="bar full"></i></span>
+        </div>
+        <div class="row tool">
+          <span class="k"><i class="ic">▸</i>工具</span>
+          <span class="lbl" title="写一段约400字、主题为秋天的短文（不使用列表）">写一段约400字、主题为秋天的短文（不使用列表）</span>
+          <span class="seq">#3–4</span>
+          <span class="dur">13ms</span>
+          <span class="rail"><i class="bar full"></i></span>
+        </div>
+        <div class="row tool">
+          <span class="k"><i class="ic">▸</i>工具</span>
+          <span class="lbl" title="写一段约400字、主题为秋天的短文（不使用列表）">写一段约400字、主题为秋天的短文（不使用列表）</span>
+          <span class="seq">#5–7</span>
+          <span class="dur">14ms</span>
+          <span class="rail"><i class="bar full"></i></span>
+        </div>
+        <div class="row tool">
+          <span class="k"><i class="ic">▸</i>工具</span>
+          <span class="lbl" title="python3 - <<'EOF' t = &quot;&quot;&quot;风是从夜里开始转向的。前一日还带着暑气的南风，第二天清晨就换成了干爽的北风，吹在脸上，有种被轻轻擦过的凉。秋天到来时总是这样，不张扬，也不通知谁，只是某天早起推开窗，看见天空忽然高了一截，云薄了，颜色淡了，才知道季节已经换了手…">python3 - <<'EOF' t = """风是从夜里开始转向的。前一日还带着暑气的南风，第二天清晨就换成了干爽的北风，吹在脸上，有种被轻轻擦过的凉。秋天到来时总是这样，不张扬，也不通知谁，只是某天早起推开窗，看见天空忽然高了一截，云薄了，颜色淡了，才知道季节已经换了手…</span>
+          <span class="seq">#8–9</span>
+          <span class="dur">1.3s</span>
+          <span class="rail"><i class="bar full"></i></span>
+        </div>
+        <div class="row tool">
+          <span class="k"><i class="ic">▸</i>工具</span>
+          <span class="lbl" title="python3 - <<'EOF' t = &quot;&quot;&quot;风是从夜里开始转向的。前一日还带着暑气的南风，第二天清晨就换成了干爽的北风，吹在脸上，有种被轻轻擦过的凉。秋天到来时总是这样，不张扬，也不通知谁，只是某天早起推开窗，看见天空忽然高了一截，云薄了，颜色淡了，才知道季节已经换了手…">python3 - <<'EOF' t = """风是从夜里开始转向的。前一日还带着暑气的南风，第二天清晨就换成了干爽的北风，吹在脸上，有种被轻轻擦过的凉。秋天到来时总是这样，不张扬，也不通知谁，只是某天早起推开窗，看见天空忽然高了一截，云薄了，颜色淡了，才知道季节已经换了手…</span>
+          <span class="seq">#10–11</span>
+          <span class="dur">1.1s</span>
+          <span class="rail"><i class="bar full"></i></span>
+        </div>
+        <div class="row tool">
+          <span class="k"><i class="ic">▸</i>工具</span>
+          <span class="lbl" title="goal {&quot;operation&quot;:&quot;update&quot;,&quot;status&quot;:&quot;completed&quot;}">goal {"operation":"update","status":"completed"}</span>
+          <span class="seq">#12–14</span>
+          <span class="dur">17ms</span>
+          <span class="rail"><i class="bar full"></i></span>
+        </div>
+        <div class="row meta">
+          <span class="k"><i class="ic">◆</i>回复</span>
+          <span class="lbl" title="风是从夜里开始转向的。前一日还带着暑气的南风，第二天清晨就换成了干爽的北风，吹在脸上，有种被轻轻擦过的凉。秋天到来时总是这样，不张扬，也不通知谁，只是某天早起推开窗，看见天空忽然高了一截，云薄了，颜色淡了，才知道季节已经换了手。 树是最先知道的。杨树叶子还绿着，边缘却已卷起发黄的角；梧桐的落叶开始一片两片地掉，落在人…">风是从夜里开始转向的。前一日还带着暑气的南风，第二天清晨就换成了干爽的北风，吹在脸上，有种被轻轻擦过的凉。秋天到来时总是这样，不张扬，也不通知谁，只是某天早起推开窗，看见天空忽然高了一截，云薄了，颜色淡了，才知道季节已经换了手。 树是最先知道的。杨树叶子还绿着，边缘却已卷起发黄的角；梧桐的落叶开始一片两片地掉，落在人…</span>
+          <span class="seq">#15</span>
+          <span class="dur">2.1s</span>
+          <span class="rail"><i class="bar full"></i></span>
+        </div>
+      <div class="turn-head"><span class="th">第 2 轮</span><span class="mut">用户消息 · 2 步</span><span class="time">12:41</span></div>
+        <div class="row user"><span class="k"><i class="ic">●</i>用户</span><span class="lbl">再压缩一点，目标 300 字</span><span class="seq">#16</span><span class="dur">—</span><span class="rail"><i class="bar full"></i></span></div>
+        <div class="row tool"><span class="k"><i class="ic">▸</i>工具</span><span class="lbl">bash python3 -c "len(t)"</span><span class="seq">#17–#18</span><span class="dur">212ms</span><span class="rail"><i class="bar full"></i></span></div>
+        <div class="row meta"><span class="k"><i class="ic">◆</i>回复</span><span class="lbl">压缩到 302 字，删掉两处形容词…</span><span class="seq">#19</span><span class="dur">1.4s</span><span class="rail"><i class="bar full"></i></span></div>
+        <div class="row live"><span class="k"><i class="ic">◌</i>进行中</span><span class="lbl">正在生成第 3 步…</span><span class="seq">#20</span><span class="dur">—</span><span class="rail"></span></div>
+      </div>
+      </div>
+      <div class="cap">运行中：最后一行是「进行中」脉冲，其余照常（轨迹随事件追加，不整页刷新）。</div>
+    </div>
+  </div>
+  <div class="board-head" style="margin-top:24px">
+    <p class="meta">待你定：① 轨迹做成整页视图（如图）还是右侧抽屉？② 入口放顶栏「轨迹」按钮、还是点「✓ 已完成，用时 N 秒」就展开这一轮？③ 四态开关默认停在「序」还是「实际」？④ 工具行摘要现在从 JSON 里抽 command/path（原型已按此展示），要不要连思考文本也进轨迹？</p>
+  </div>
+</div>
+<script>
+  const only = new URLSearchParams(location.search).get('only')
+  if (only !== null) {
+    document.querySelector('.board').classList.add('only')
+    document.querySelectorAll('.board-head').forEach(function (el) { el.remove() })
+    document.querySelectorAll('.grid > .gal').forEach(function (el, index) {
+      if (String(index + 1) !== only) el.remove()
+    })
+  }
+</script>
+</body>
+</html>

@@ -4,10 +4,12 @@ interface TopBarProps {
   readonly onToggleTheme: () => void
   /** 空态只有「主题 / 更多」两个按钮（原型口径）；会话页多一个分享。 */
   readonly showShare?: boolean
+  /** 打开整页轨迹（`▤` 按钮；只有会话页给）。 */
+  readonly onTrajectory?: () => void
 }
 
 /** 顶栏：标题 + 状态 chip + 右侧字形按钮（TUI 字形：◐ 主题 / ↗ 分享 / ⋯ 更多）。 */
-export function TopBar({ title, running, onToggleTheme, showShare = false }: TopBarProps) {
+export function TopBar({ title, running, onToggleTheme, showShare = false, onTrajectory }: TopBarProps) {
   return (
     <header className="topbar">
       <div className="title" id="conv-title">
@@ -22,6 +24,11 @@ export function TopBar({ title, running, onToggleTheme, showShare = false }: Top
       )}
       <span className="chip">deepseek-v4</span>
       <div className="grow" />
+      {onTrajectory === undefined ? null : (
+        <button className="icon-btn g" title="轨迹" aria-label="打开轨迹" onClick={onTrajectory}>
+          ▤
+        </button>
+      )}
       <button className="icon-btn g theme-toggle" title="主题切换" aria-label="切换明暗主题" onClick={onToggleTheme}>
         ◐
       </button>
