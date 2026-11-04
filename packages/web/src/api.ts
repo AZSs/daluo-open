@@ -422,6 +422,10 @@ export interface ProviderTestResult {
   readonly models?: readonly string[]
   readonly modelsOk?: boolean
   readonly completionOk?: boolean
+  /** 实际探的型号（补全那一步打的是它；没有型号时缺省、补全跳过）。 */
+  readonly probedModel?: string
+  /** 首字延迟（ms）。 */
+  readonly latencyMs?: number
   /** 逐条人话（列模型/补全哪一步失败）。 */
   readonly errors?: readonly string[]
   readonly error?: string

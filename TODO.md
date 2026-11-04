@@ -1212,6 +1212,17 @@
       CDP 真机核对确认框文案（`/tmp/profile-full-open-dialog.png`）；`npm run typecheck` 0；`npm run check` 全绿。
       spec `spec/permission-response.md` 演进节 + `spec/web-ui.md` 模块 7 行；复盘
       `postmortem/0008-full-open-still-guardian-blocked.md`。
+    - [x] **设置页「测试连通」不再铺模型清单（用户真机反馈）**（2026-11-04）：
+      用户在「设置 → 模型与提供方」点「测试」，行内铺出几百个模型名，问「我点的是测试，那就应该是测试是否联通，
+      而不是获取模型」。真因：`/provider/test` 的 `models` 是**名字数组**，旧文案写
+      `` `${String(result.models ?? 0)} 个模型` `` ⇒ `String(数组)` 把元素逗号拼开。修法：文案抽纯函数
+      `测试文案`（`packages/web/src/providerTestText.ts`）——首判定 `completionOk`（最小补全真出话才算连通），
+      清单只在没拉到时附注一句；按钮改名「测试连通」；清单归「获取模型」。补 `ProviderTestResult.probedModel/latencyMs`
+      （服务端早回了、页面类型没声明）。验证：`packages/web/test/providerTestText.test.ts` 4/4
+      （全通只报型号不铺清单 / 补全失败带原因 / 本地端点无 `/models` 仍报连通 / error 字段不吞）；
+      CDP 真机点 `api.deepseek.com` 行「测试连通」⇒ `连通 ✓ 1238ms · 补全 ✓（deepseek-flash）`（34 字，
+      无逗号清单/「个模型」）；typecheck 0；vite build；`npm run check` 全绿。spec `spec/web-ui.md`
+      模块 7（提供方行 + 边界③ + 演进小节）；复盘 `postmortem/0009-provider-test-dumps-model-list.md`。
     - [ ] **模块 11：插件管理页（原型出稿，待用户定稿）**（2026-11-04，用户点名「插件管理页」）：
       原型 `packages/web/prototype/module11-plugins.html`（4 张卡，`?only=N` 逐卡评审）：放**设置整页**左导航新增
       「插件」一节，复用模块 7 框架。

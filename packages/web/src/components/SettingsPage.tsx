@@ -4,6 +4,7 @@ import {
   fetchModels, fetchProviders, fetchSettings, providerOp, saveSettings, setModel, testProvider,
   type ModelsData, type ProviderData, type ProviderModelData, type ProvidersData, type SettingsData,
 } from '../api.ts'
+import { 测试文案 } from '../providerTestText.ts'
 
 type Section = 'appearance' | 'providers' | 'about'
 
@@ -233,13 +234,12 @@ function 提供方节({ p }: { readonly p: 提供方节Props }) {
   const 测试 = async (provider: ProviderData): Promise<void> => {
     set测试结果((current) => ({ ...current, [provider.id]: '测试中…' }))
     try {
+      // 只测连通（最小补全真出话）+ 清单状态附注；**不展示模型清单**（用户 2026-11-04 定稿：
+      // 「我点的是测试，那就应该是测试是否联通，而不是获取模型」——清单归下面那颗「获取模型」）。
       const result = await testProvider({ id: provider.id })
-      set测试结果((current) => ({
-        ...current,
-        [provider.id]: result.ok ? `连通 ✓ ${String(result.ms)}ms · ${String(result.models ?? 0)} 个模型` : `失败：${result.error ?? '未知原因'}`,
-      }))
+      set测试结果((current) => ({ ...current, [provider.id]: 测试文案(result) }))
     } catch (cause) {
-      set测试结果((current) => ({ ...current, [provider.id]: cause instanceof Error ? cause.message : String(cause) }))
+      set测试结果((current) => ({ ...current, [provider.id]: `不通 · ${cause instanceof Error ? cause.message : String(cause)}` }))
     }
   }
 
@@ -271,7 +271,7 @@ function 提供方节({ p }: { readonly p: 提供方节Props }) {
                   {测试结果[provider.id] === undefined ? null : <div className="hint">{测试结果[provider.id]}</div>}
                 </div>
                 <span className="tagm" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                  <button className="btn" disabled={busy} onClick={() => { void 测试(provider) }}>测试</button>
+                  <button className="btn" disabled={busy} onClick={() => { void 测试(provider) }} title="真打一次提供方：列清单 + 一次最小补全，只报连通/补全状态">测试连通</button>
                   <button className="btn" disabled={busy} onClick={() => { void 获取模型(provider) }}>获取模型</button>
                   <button className="btn" disabled={busy || provider.id === providers.activeProviderId || !provider.enabled} onClick={() => {
                     void 操作(() => providerOp({ op: 'activate', id: provider.id }), `已切到 ${provider.name}`)
