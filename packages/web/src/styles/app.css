@@ -1026,3 +1026,9 @@ button.pill.on { background: var(--text); color: var(--panel); border-color: var
   display: flex; gap: 14px; padding: 7px 12px;
   border-top: 1px solid var(--border); color: var(--text-2); font-size: 11.5px;
 }
+
+/* 工具卡：原始输出默认收起（行可点开/收起） */
+.tool-row.clickable { width: 100%; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.tool-row.clickable:hover { background: var(--panel-2); }
+.tool-row .out-hint { margin-left: auto; color: var(--text-2); font-size: 11.5px; flex: 0 0 auto; }
+.tool-row .state { margin-left: 0; }
