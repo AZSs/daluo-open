@@ -568,3 +568,57 @@ export interface PageData {
 export function fetchPage(session: string, from: number, limit: number): Promise<PageData> {
   return 请求<PageData>(`/page?session=${encodeURIComponent(session)}&from=${String(from)}&limit=${String(limit)}`)
 }
+
+/* ── 插件页（模块 11） ─────────────────────────────────────── */
+
+export type PluginCardKindData = 'registry' | 'builtin' | 'user'
+export type PluginCardStateData = 'active' | 'failed' | 'pending' | 'disabled'
+
+export interface PluginContributionData {
+  readonly type: string
+  readonly value: string
+  readonly note?: string
+}
+
+/** 一张插件卡（服务端把「当前这次装配」翻成的可渲染行）。 */
+export interface PluginCardData {
+  readonly id: string
+  readonly title: string
+  readonly description: string
+  readonly kind: PluginCardKindData
+  readonly locked: boolean
+  readonly state: PluginCardStateData
+  readonly source: string
+  readonly order: number
+  readonly detail?: string
+  readonly log: string
+  readonly pageUrl?: string
+  readonly contributions: readonly PluginContributionData[]
+}
+
+export interface PluginsData {
+  readonly ok: boolean
+  readonly error?: string
+  readonly rows?: readonly { readonly id: string; readonly source: string; readonly state: PluginCardStateData; readonly detail?: string }[]
+  readonly sources?: readonly string[]
+  readonly disabled?: readonly string[]
+  readonly counts?: { readonly active: number; readonly failed: number; readonly pending: number; readonly disabled: number }
+  readonly builtin?: readonly PluginCardData[]
+  readonly user?: readonly PluginCardData[]
+}
+
+/** 当前装配的插件清单（与 agent 吃到的是同一份；`ok:false` 时 `error/rows` 是 loader 原话）。 */
+export function fetchPlugins(): Promise<PluginsData> {
+  return 请求<PluginsData>('/plugins')
+}
+
+/** 启停一个**用户插件**（内置 / 注册表会被服务端 403）。立即生效 = 下一条消息重新装配。 */
+export function togglePlugin(id: string, enabled: boolean): Promise<{
+  readonly ok: boolean
+  readonly id: string
+  readonly enabled: boolean
+  readonly applied: string
+  readonly disabled: readonly string[]
+}> {
+  return 请求('/plugins/toggle', JSON_POST({ id, enabled }))
+}

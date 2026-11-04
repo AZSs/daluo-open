@@ -267,10 +267,11 @@ describe('接缝：产品 verifier 认出来的身份驱动四档与 roles（R5 
       const r = await fetch(`${h.base}/provider`)
       expect(r.status).toBe(200)
       expect(await r.text(), '产品那条接管了 `/provider`').toBe('产品自己的 /provider')
-      // 自审视图：能看到全部（内建 75 + 注入 4），且注入那条确实排在前面
-      // 75 = 72（P6 删掉 `/ui.js` 后的 70 − 1 + 模块 10 的 /file/raw + 模块 12 的 /turn-changes、/turn-undo）+ spec/plugin-page.md 的 /plugin-assets、/plugin-data 两条 + 模块 7 的插件接缝 1
-      // + P6 之后的 `/assets/:file`（`/app` 外壳随旧页一起删）；与 routes.test.ts 同源
-      expect(h.routes.length, '内建 75（72 + 插件页面接缝 2 + Vite 前端资源 1）+ 注入 4').toBe(79)
+      // 自审视图：能看到全部（内建 77 + 注入 4），且注入那条确实排在前面
+      // 77 = 75（P6 删掉 `/ui.js` 后的 70 − 1 + 模块 10 的 /file/raw + 模块 12 的 /turn-changes、/turn-undo
+      // + spec/plugin-page.md 的 /plugin-assets、/plugin-data 两条 + P6 之后的 `/assets/:file`）
+      // + **模块 11 的 /plugins、/plugins/toggle 两条**（插件管理页）；与 routes.test.ts 同源
+      expect(h.routes.length, '内建 77（75 + 模块 11 插件管理 2）+ 注入 4').toBe(81)
       const 位次 = h.routes.findIndex((x) => x.path === '/provider' && x.run.toString().includes('产品自己的'))
       const 内建位次 = h.routes.findIndex((x) => x.path === '/provider' && !x.run.toString().includes('产品自己的'))
       expect(位次, '注入那条在前').toBeLessThan(内建位次)

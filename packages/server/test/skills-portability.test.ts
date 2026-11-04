@@ -163,7 +163,8 @@ describe('R15：技能目录可配（含 HTTP 那条路）', () => {
       // + 插件页面接缝 2（spec/plugin-page.md）+ P6 之后的 `/assets/:file`（`/app` 外壳随旧页一起删）
       // ——与 routes.test.ts / auth.test.ts 同源
       //（三处一起改，理由同上：动端点要带理由）。
-      expect(h.routes.length, '不配也能正常装配（内建 75 条都在：72 + 插件页面接缝 2 + Vite 前端资源 1）').toBe(75)
+      // 75 + 模块 11 的 /plugins、/plugins/toggle 两条 = 77
+      expect(h.routes.length, '不配也能正常装配（内建 77 条都在：75 + 模块 11 插件管理 2）').toBe(77)
     } finally {
       await h.close()
     }

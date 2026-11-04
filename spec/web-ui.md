@@ -3739,3 +3739,46 @@ PDF 真文件（589 字节最小 PDF）选中后 `.pv-pdf` iframe 419×758、子
 typecheck 0；vite build；活体 CDP（真 serve + 真影子仓，1440×900）：卡标题/默认展开/`.add` 计算色
 `rgb(18,161,80)`、折叠↔展开 rows 2↔0、`查看变更` 后 dock「改动」active、撤销确认条文案三件事、确认后
 「已撤销本轮 2 个文件的改动」+ 磁盘文件真回到 before（新建文件已删）、撤销后 `/turn-changes` ⇒ `turns: []`。
+
+---
+
+## 模块 11：插件管理页（2026-11-04 实现；用户定稿「整页，但需要有类似的内置插件，立即生效，内置插件不允许停止」）
+
+**落点**：设置整页左导航新增「插件」一节（复用模块 7 的设置框架，不是弹层、不是侧栏单开）。
+页面数据 = **当前这次决策装配**（`GET /plugins` 读 server 里按根缓存的 `DecisionAssembly`，与 `/chat` 吃到的
+是同一份条目表）——页面不另建插件清单，也不从配置文件自己推。
+
+| 区块 | 画法 |
+|---|---|
+| 页头 | 计数（`N 个已装载 · N 个已停用 · N 个未就绪 · N 个装载失败`，零项不出现）+ 来源清单（`daluo.plugins.ts` / `DALUO_PLUGINS_FILE` / `DALUO_PLUGINS`）+ 「🔒 内置插件不允许停止」+ 「启停立即生效（下一条消息起）」+ 刷新 |
+| 内置插件（卡片网格） | 注册表 3 条（设置行 / 插件工具 / 页面贡献）+ 内置决策（policy / guardian / doom-loop，以及装配时给了 probe 的 after-edit-diag）。卡片给**标题、一句职责、slug、分类角标、状态角标**；开关**锁死**（`aria-checked` 不可点、`title` 说明原因）；可展开详情 |
+| 用户插件（卡片网格） | 来自配置文件 / 环境变量条目；**只有这里可启停**。停用中卡片标「已停用」（不是「装载失败」），开关切回即启用 |
+| 详情（展开） | 来源（`name` 或 `(inline)`）、装配顺序 `#n`（与 loader 实际顺序一致）、装载日志原文、贡献面逐条（同源脚本 / 素材挂载 / 动态 JSON / 设置行）、页面入口（`mount=plugin` 且目录里真有 `index.html` 才给同源新标签链接，没有就不画） |
+| 失败 | 装配抛 `PluginLoadError` ⇒ `ok:false` + `error` + `rows`（loader 原话：id / source / detail），页面照抄，**不显示空列表、不改写原因** |
+| 空态 | 用户插件区区分「没有配置用户插件」（给三条来源与写法提示）与「没有匹配」（筛选造成）——混了用户会以为插件被删了 |
+| 筛选 | 一个输入框按 id / 标题 / 职责过滤**两组**卡片；清空即还原 |
+| 启停反馈 | 点击开关 → `POST /plugins/toggle` → 成功给 `save-bar`：「已停用「id」：下一条消息起生效（正在跑的回合不拆）」；失败给 `err-bar` 原话 + 重试 |
+
+**服务端**（`packages/server/src/plugin-management.ts`，路由表里 spread）：
+
+- `GET /plugins`：`{ok, counts, sources, disabled, builtin[], user[]}`；卡片字段
+  `{id,title,description,kind,locked,state,source,order,detail?,log,pageUrl?,contributions[]}`。
+  `state` 四态 **active / failed / pending / disabled**；`disabled` 来自设置，其余来自 loader 审计行。
+- `POST /plugins/toggle {id, enabled}`：只接受 `kind=user`（`registry`/`builtin` ⇒ **403 `forbidden`**，
+  文案说清后果；未知 id ⇒ 404；缺字段 ⇒ 400）。成功 = 写设置 `plugins.disabled` + 弃旧装配，
+  返回 `{ok, id, enabled, applied:'next-turn', disabled[]}`。
+- 装配侧：`PluginEntry` 增 `title/description/kind`；`resolveDecisionEntries({disabledPlugins})` 只把**用户条目**
+  标 `disabled:true`（loader 跳过装载，条目仍留在表里供页面列出）；内置 id 即使出现在设置里也**不停**。
+  CLI 与 server 都从 `plugins.disabled` 读同一份列表；`plugins.disabled` 已登记 `设置项们` 并重生成 schema。
+
+**边界（如实记）**：①「立即生效」= **下一条消息**起（重装配发生在下一次请求；正在跑的回合不热拆）；
+②启停只覆盖**配置文件/环境变量里的用户插件**，进程环境临时拼的条目也按 id 生效（同一份表），但页面不区分来源；
+③贡献面只归因**与插件 id 同名**的注册项（`pluginPage.script/assets/json` 的 id、`pluginUi` 行的 `id` 前缀、
+`mount=plugin` 的页面入口）——对不上就不列，不做跨 fiber owner 追踪（不硬塞给某个插件）；
+④内置决策插件是否出现在列表取决于本次装配是否挂了它（例如没有 LSP probe 时 `after-edit-diag` 不在表里）；
+⑤设置文件写失败 ⇒ 500 且**不改内存状态**（页面保留原开关，刷新后仍读到旧值）。
+
+**判据**：core `disable.test.ts` 4/4；server `plugins.test.ts` 7/7（含同进程跨层 ★：页面停用用户插件 ⇒
+下一条消息真不装；内置 403；装配失败原话；401）；web `pluginPageText.test.ts` 5/5；typecheck 0；vite build；
+活体 CDP（真 serve，1440×900）：设置 → 插件页打开、内置 6 张卡全锁、搜索筛选、用户插件停用/启用往返 +
+`schema/settings.schema.json` 随注册表重生成、设置文件真写、刷新后状态保持。

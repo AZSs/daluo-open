@@ -81,6 +81,13 @@ export interface DecisionAssemblyInput {
   pluginLoadDeadlineMs?: number
   /** 关汇报。**按请求重复装配的载体**（HTTP server 每条 /chat）应当只在第一次开。 */
   quiet?: boolean
+  /**
+   * **用户插件**里要停用的 id（`plugins.disabled` 设置项，页面「插件」页写）。
+   *
+   * 只作用于用户条目：内置 / 注册表即使名字出现在这里也**不**停（用户定稿「内置插件不允许停止」）。
+   * 载体从设置文件读到就传；不传 = 一个都不停，行为与改动前逐字相同。
+   */
+  disabledPlugins?: readonly string[]
 }
 
 export interface DecisionAssembly {
@@ -108,7 +115,7 @@ export interface DecisionAssembly {
 
 /** 组装条目表（不建 ctx、不装载）——给需要在建 context 之前就知道"会装什么"的调用方。 */
 export async function resolveDecisionEntries(
-  input: Pick<DecisionAssemblyInput, 'cwd' | 'env' | 'policy' | 'guardianLlm' | 'guardianConfirm' | 'guardianEnabled' | 'doomLoopConfirm' | 'afterEditDiag' | 'home'>,
+  input: Pick<DecisionAssemblyInput, 'cwd' | 'env' | 'policy' | 'guardianLlm' | 'guardianConfirm' | 'guardianEnabled' | 'doomLoopConfirm' | 'afterEditDiag' | 'home' | 'disabledPlugins'>,
 ): Promise<{ entries: PluginEntry[]; baseUrl: string; sources: string[] }> {
   const builtin = decisionEntries({
     cwd: input.cwd,
@@ -123,10 +130,27 @@ export async function resolveDecisionEntries(
   const user = await resolvePluginConfig(config)
   // 顺序：**三个注册表** → 用户插件 → 内置。两段理由都在文件头：
   // ①注册表必须最早（inject 缺席 = 插件静默不做事）；②用户插件必须在 policy 之前（waterfall 短路）。
-  const uiRow: PluginEntry = { id: 'plugin-ui', plugin: pluginUiProvider() }
-  const toolsRow: PluginEntry = { id: 'plugin-tools', plugin: pluginToolsProvider() }
-  const pageRow: PluginEntry = { id: 'plugin-page', plugin: pluginPageProvider() }
-  return { entries: [uiRow, toolsRow, pageRow, ...user.entries, ...builtin], baseUrl: user.baseUrl, sources: user.sources }
+  const uiRow: PluginEntry = {
+    id: 'plugin-ui', plugin: pluginUiProvider(), kind: 'registry',
+    title: '设置行注册表', description: '插件向设置页贡献可渲染的一行（label + 值 + 宿主侧读写，/plugin-ui）',
+  }
+  const toolsRow: PluginEntry = {
+    id: 'plugin-tools', plugin: pluginToolsProvider(), kind: 'registry',
+    title: '插件工具注册表', description: '插件贡献模型可调用的工具；与内置工具撞名即抛错（不允许静默覆盖）',
+  }
+  const pageRow: PluginEntry = {
+    id: 'plugin-page', plugin: pluginPageProvider(), kind: 'registry',
+    title: '页面贡献注册表', description: '同源脚本 / 素材挂载 / 动态 JSON 三条路由（/plugin-assets、/plugin-data）',
+  }
+  // 用户插件：**默认 kind=user**；被页面停用的（`disabledPlugins`）标 disabled，loader 会跳过装载
+  //（内置 / 注册表一律不受影响——「内置插件不允许停止」是用户 2026-11-04 的定稿）。
+  const 停用 = new Set(input.disabledPlugins ?? [])
+  const 用户条目 = user.entries.map((entry) => ({
+    ...entry,
+    kind: entry.kind ?? ('user' as const),
+    ...(停用.has(entry.id) ? { disabled: true } : {}),
+  }))
+  return { entries: [uiRow, toolsRow, pageRow, ...用户条目, ...builtin], baseUrl: user.baseUrl, sources: user.sources }
 }
 
 /** 装好一个可直接交给 runner 的决策点 context（装配失败即抛，消息列出所有坏行）。 */

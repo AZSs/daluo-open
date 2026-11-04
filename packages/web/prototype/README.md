@@ -16,7 +16,7 @@
 | `module9-trajectory.html` | 模块 9：轨迹页 —— turn → step → cell 表格 + 导轨四态（序 / 时长 / 时间 / 实际）+ 空轨迹 / 运行中；数据取自真 `/trajectory?session=s-1789533488898.jsonl`（`?only=N` 逐卡看） | 原型待定稿 |
 | `module7-settings.html` | 模块 7：设置 —— 外观 / 模型与提供方 / 权限档 / 上下文与压缩 / 未保存保存条 / 保存失败（`?only=N` 逐卡看） | 已落地 React（`SettingsPage.tsx`，接 `/provider` 多套 CRUD + `/settings` + `/models` + `/session-profile`；上下文与压缩一节省略，见 spec） |
 | `module12-file-changes.html` | 模块 12：回合文件改动卡（Codex 式）——折叠「已编辑 N 个文件 +X −Y」/ 展开逐文件增删 / 点「撤销」二次确认（回到回合前快照）/ 已撤销态 / 边界（无快照·被拒写入·非 git）；真数据：会话 `s-1793689243823` 最后回合（3 文件 +116 −4，另有 3 个写入被拒）+ 大回合折叠取自会话 `s-1792399693122` 真 7 文件回合（+136 −18）（`?only=N` 逐卡看） | **已落地**（用户定稿四答：「按服务端算，只允许最后一轮，放回合末尾，默认展开」；实现见 `spec/web-turn-changes.md`、`spec/web-ui.md` 模块 12） |
-| `module11-plugins.html` | 模块 11：插件管理 —— 设置左导航新增「插件」：已装清单（内置注册表 / 内置决策 / 用户插件，按装配顺序）/ 插件详情（来源、注入、同源脚本·素材挂载·动态 JSON 贡献面、装载日志原文、页面插件入口）/ 启停三态（已装载 → 写盘 → 待重启生效 / 未写入磁盘）/ 未就绪与加载失败（loader 原文照抄）；数据 = 本机真 serve 的 6 个内置插件 + 仓内测试夹具 `page-fixture`（`?only=N` 逐卡看） | 原型待定稿（待用户定：放设置整页 or 侧栏入口；启停只做「写设置 + 下次启动生效」；插件页新标签 or iframe；内置决策插件能否全停） |
+| `module11-plugins.html` | 模块 11：插件管理（**已落地**）—— 设置左导航「插件」整页：内置插件画成卡片网格（标题/职责/slug/分类·状态角标，开关锁死「内置插件不允许停止」）/ 用户插件可启停（立即生效 = 写 `plugins.disabled` + 弃旧装配 ⇒ 下一条消息重新装配，不重启 serve）/ 详情展开（来源、装配顺序、贡献面、装载日志原文、页面插件入口）/ 失败与空态（loader 原话照抄；没配 vs 被筛掉分开说）；4 帧定稿版（`?only=N` 逐帧看） | 已落地（用户定稿「整页，但需要有类似的内置插件，立即生效，内置插件不允许停止」；实现 `packages/web/src/components/PluginSettings.tsx` + `packages/server/src/plugin-management.ts`） |
 
 约定：字形沿用 TUI（`❯ ● ✻ ◌ ✓ ◆`，来源 `packages/cli/src/tui/layout.ts` 的 `GLYPH`）；目录/分支在输入卡下方的环境条；
 尺寸口径：侧栏 272 / 中列内容 812 / 右栏 320；输入卡圆角 24、发送键 32；亮暗两档一致。

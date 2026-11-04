@@ -188,6 +188,11 @@ export class PluginPageRegistry extends Service<never> {
     return [...this.assetEntries.values()]
   }
 
+  /** 已注册的动态 JSON 端点（插件页「贡献面」列出用；载体只在请求时现调 `get()`）。 */
+  listJsons(): readonly PluginPageJson[] {
+    return [...this.jsonEntries.values()]
+  }
+
   /** 按 URL 段找挂载（没注册过 → `undefined`，载体据此回 404）。 */
   findAsset(id: string, mount: string): PluginPageAsset | undefined {
     return this.assetEntries.get(`${id}/${mount}`)

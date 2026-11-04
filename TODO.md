@@ -1253,24 +1253,25 @@
       磁盘上 `card-demo.md` 回到 3 行、`card-demo-new.md` 已删；撤销后 `/turn-changes` 回 `turns: []`；
       `POST /turn-undo` 乱 key ⇒ 409 `code:"conflict"`。spec `spec/web-turn-changes.md`（新）+
       `spec/web-ui.md` 模块 12 + `spec/workspace-rewind.md` 演进节。
-    - [ ] **模块 11：插件管理页（原型出稿，待用户定稿）**（2026-11-04，用户点名「插件管理页」）：
-      原型 `packages/web/prototype/module11-plugins.html`（4 张卡，`?only=N` 逐卡评审）：放**设置整页**左导航新增
-      「插件」一节，复用模块 7 框架。
-      ① 默认：计数条「6 已装载 / 0 未就绪 / 0 用户插件」+ 三组按装配顺序（注册表 `plugin-ui`/`plugin-tools`/
-      `plugin-page`——不可停用，停掉=三条贡献面没有注册面；内置决策 `policy`/`guardian`/`doom-loop`；用户插件空态
-      给 `DALUO_PLUGINS`/`DALUO_PLUGINS_FILE`/设置文件三条来源）。
-      ② 详情：点行展开——来源指针（配置文件里的 name）、注入服务、贡献面逐条列（同源脚本 / 素材挂载 Range /
-      动态 JSON / 设置行 / 工具），只列注册表真有的；「打开插件页」= 插件自己给的 HTML，同源新标签
-      `/plugin-assets/<id>/plugin/index.html`，没有入口就说没有、不画灰按钮。
-      ③ 启停：写设置文件、**下次 serve 启动生效**（不热插拔，理由：运行中卸载要动正在跑的会话与工具表）；
-      三态分开显示「已装载 / 已停用·待重启生效 / 未写入磁盘（写盘失败保留选择 + 重试，不回滚）」；确认条逐插件讲后果。
-      ④ 未就绪：failed（apply 抛错原文 `插件工具 bash 必须显式声明 external`、重复 id、配置形状）、pending（缺
-      `pluginTools` 服务）；加载失败不显示空列表，空态只说「没有用户插件」——两者分开。
-      数据真实性：内置 6 条 + 装载日志原文取自本机真 serve（`/tmp/daluo-serve.log`）；`page-fixture` 与 `evil`
-      取自仓内测试夹具（`packages/server/test/plugin-page.test.ts`、`plugin-tools.test.ts`）。
-      待用户定：① 放设置整页 or 侧栏单开入口；② 启停只做「写设置 + 下次启动生效」还是加「重启 serve」按钮；
-      ③ 插件页同源新标签 or 内嵌 iframe（iframe 要再放一条 CSP，参照模块 10 PDF）；④ 内置决策插件允许全停吗。
-      实现未开始：出稿后等用户定稿再落 React + `GET /plugins` 端点。
+    - [x] **模块 11：插件管理页（用户定稿「整页，但需要有类似的内置插件，立即生效，内置插件不允许停止」）**（2026-11-04）：
+      落点 = 设置整页左导航新增「插件」一节（`SettingsPage` 新 section + `PluginSettings`；原型 module11 重画为
+      4 帧定稿版，删掉旧口径「启停需重启 serve」「内置决策可全停」）。服务端新模块
+      `packages/server/src/plugin-management.ts`：
+      `GET /plugins` 把**当前这次装配**（与 `/chat` 吃到的同一份）翻成卡片——id / title / description /
+      kind（registry·builtin·user）/ state（active·failed·pending·disabled）/ source / 装配顺序 / 装载日志原文 /
+      贡献面（只列与插件 id 同名的脚本·素材·JSON·设置行）/ 页面入口（`mount=plugin` 且真有 index.html）；
+      内置与注册表 `locked:true`；装配失败 ⇒ `ok:false` + loader 原话 `rows`（不显示空列表）。
+      `POST /plugins/toggle`：只接受用户插件（内置 / 注册表直调 **403 `forbidden`**，不是把开关藏起来）；
+      写设置 `plugins.disabled` + **弃按根缓存的装配** ⇒ 下一条消息重新装配（不重启 serve；正在跑的回合不热拆）。
+      装配侧：`PluginEntry` 加 `title/description/kind`；`resolveDecisionEntries({disabledPlugins})` 只对用户条目置
+      `disabled`（内置即使写进设置也不停）；CLI 与 server 读同一个设置键；`plugins.disabled` 已进 schema 并重生成
+      `schema/settings.schema.json`。
+      验证：core `disable.test.ts` 4/4（用户停用仍列但标记 / 内置写进列表也不停 / 不传=一个不停 / apply 真没跑
+      + 阳性对照）；server `plugins.test.ts` 7/7（★ 同进程跨层：开插件开关 ⇒ 第一轮 bash 被拒 → 页面「停用」⇒
+      同一条 serve 第二轮 bash 真跑 → 再启用恢复；内置 403 且设置文件不写；未知 id 404 / 缺 enabled 400；
+      装载失败 `ok:false` 原话；未认证 401）；web `pluginPageText.test.ts` 5/5（分类/状态/计数/筛选/空态/提示）；
+      `npm run typecheck` 0；`npm run build -w @daluo/web`；活体 CDP 截图见 `.scratch/module11-evidence/`。
+      spec：`spec/web-ui.md` 模块 11 + `spec/plugin-system.md` 演进节 + `spec/settings.md` 设置键表。
 
     - [x] **Web 会话流：「已完成」章不再提前盖（用户真机反馈）**（2026-11-04）：
       用户截图里同屏出现「已完成，用时 N 秒」+「思考中 / 工具进行中」，问「这是不是重复了，

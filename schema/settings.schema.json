@@ -155,6 +155,13 @@
             "type": "string"
           }
         },
+        "plugins.disabled": {
+          "description": "被页面停用的用户插件 id（内置插件不在射程内，见 spec/plugin-system.md）",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "hooks.commands": {
           "description": "外部命令 hook（`[{事件: PreToolUse|PostToolUse, 命令, 匹配?, 超时ms?, 失败策略?}]`；spec/external-hooks.md，P1-70）",
           "type": "array",
