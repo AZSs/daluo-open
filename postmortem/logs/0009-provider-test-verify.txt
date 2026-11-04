@@ -1,0 +1,12 @@
+# 0009 判据留档（2026-11-04）
+# 1) 单测：packages/web/test/providerTestText.test.ts 4/4 绿
+#    Test Files 1 passed (1) / Tests 4 passed (4)
+# 2) 旧实现的真凶行（module 7 提交 f29888af 里可复查）：
+#    git show f29888af:packages/web/src/components/SettingsPage.tsx | grep String(result.models
+#    ⇒ `${String(result.models ?? 0)} 个模型`（models 是 string[]，String() 拼成逗号清单）
+# 3) 真机 CDP（1440×900，http://127.0.0.1:5194/?view=settings → 模型与提供方）：
+#    行按钮：测试连通 | 获取模型 | 启用 | 编辑 | 停用 | 删除
+#    点 api.deepseek.com 行「测试连通」⇒ hint:
+#      连通 ✓ 1238ms · 补全 ✓（deepseek-flash）
+#    hint 长度 34；hasCommaList=false；has个模型=false；截图 /tmp/provider-test-connectivity.png
+# 4) 修复前用户截图：测试结果里铺出 api.deepseek.com 与 exampleai 两行的几百个模型名（同事复现）
