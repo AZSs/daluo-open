@@ -15,6 +15,7 @@
 | `module10-p2.html` | 模块 10 P2：浮动面板（tab 浮出为独立窗口，可拖动/缩放/固定/关闭）+ 多分栏（树 190 / 预览 / 终端三栏，分隔条可拖、布局记忆）+ 终端上下分屏（两个独立 PTY）+ 文档预览边界（PDF 走浏览器原生查看器；Office 不内嵌 → 系统应用打开 / Finder 显示 / 复制路径）；数据沿用模块 10 真抓（`?only=N` 逐卡看） | 已落地 React（P2，commit `67ed5737` + 调整：浮层 620×468 / 固定到右栏 / 三栏·双栏·单栏分段与自动降级 / 树宽可拖；PDF 用 `<iframe>` 而非 `<embed>`——只放宽 `frame-src 'self'` 一条 CSP，见 `spec/web-files.md` 决策 8） |
 | `module9-trajectory.html` | 模块 9：轨迹页 —— turn → step → cell 表格 + 导轨四态（序 / 时长 / 时间 / 实际）+ 空轨迹 / 运行中；数据取自真 `/trajectory?session=s-1789533488898.jsonl`（`?only=N` 逐卡看） | 原型待定稿 |
 | `module7-settings.html` | 模块 7：设置 —— 外观 / 模型与提供方 / 权限档 / 上下文与压缩 / 未保存保存条 / 保存失败（`?only=N` 逐卡看） | 已落地 React（`SettingsPage.tsx`，接 `/provider` 多套 CRUD + `/settings` + `/models` + `/session-profile`；上下文与压缩一节省略，见 spec） |
+| `module11-plugins.html` | 模块 11：插件管理 —— 设置左导航新增「插件」：已装清单（内置注册表 / 内置决策 / 用户插件，按装配顺序）/ 插件详情（来源、注入、同源脚本·素材挂载·动态 JSON 贡献面、装载日志原文、页面插件入口）/ 启停三态（已装载 → 写盘 → 待重启生效 / 未写入磁盘）/ 未就绪与加载失败（loader 原文照抄）；数据 = 本机真 serve 的 6 个内置插件 + 仓内测试夹具 `page-fixture`（`?only=N` 逐卡看） | 原型待定稿（待用户定：放设置整页 or 侧栏入口；启停只做「写设置 + 下次启动生效」；插件页新标签 or iframe；内置决策插件能否全停） |
 
 约定：字形沿用 TUI（`❯ ● ✻ ◌ ✓ ◆`，来源 `packages/cli/src/tui/layout.ts` 的 `GLYPH`）；目录/分支在输入卡下方的环境条；
 尺寸口径：侧栏 272 / 中列内容 812 / 右栏 320；输入卡圆角 24、发送键 32；亮暗两档一致。

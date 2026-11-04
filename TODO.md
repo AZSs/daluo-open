@@ -1181,6 +1181,25 @@
       边界：只有 PDF 可内嵌（Office 一律外置动作，不引文档内核）；分栏只支持两栏、终端分屏只支持上下两块；
       浮层同一时刻只有一层；终端分屏不记「下屏是哪个 id」（会话 id 每轮本来就变）。
       `scripts/source-budget.json` 未动：`server.ts` 一行没改，web 侧新逻辑都在 800 红线内（Dock 517 / dock.ts 561）。
+    - [ ] **模块 11：插件管理页（原型出稿，待用户定稿）**（2026-11-04，用户点名「插件管理页」）：
+      原型 `packages/web/prototype/module11-plugins.html`（4 张卡，`?only=N` 逐卡评审）：放**设置整页**左导航新增
+      「插件」一节，复用模块 7 框架。
+      ① 默认：计数条「6 已装载 / 0 未就绪 / 0 用户插件」+ 三组按装配顺序（注册表 `plugin-ui`/`plugin-tools`/
+      `plugin-page`——不可停用，停掉=三条贡献面没有注册面；内置决策 `policy`/`guardian`/`doom-loop`；用户插件空态
+      给 `DALUO_PLUGINS`/`DALUO_PLUGINS_FILE`/设置文件三条来源）。
+      ② 详情：点行展开——来源指针（配置文件里的 name）、注入服务、贡献面逐条列（同源脚本 / 素材挂载 Range /
+      动态 JSON / 设置行 / 工具），只列注册表真有的；「打开插件页」= 插件自己给的 HTML，同源新标签
+      `/plugin-assets/<id>/plugin/index.html`，没有入口就说没有、不画灰按钮。
+      ③ 启停：写设置文件、**下次 serve 启动生效**（不热插拔，理由：运行中卸载要动正在跑的会话与工具表）；
+      三态分开显示「已装载 / 已停用·待重启生效 / 未写入磁盘（写盘失败保留选择 + 重试，不回滚）」；确认条逐插件讲后果。
+      ④ 未就绪：failed（apply 抛错原文 `插件工具 bash 必须显式声明 external`、重复 id、配置形状）、pending（缺
+      `pluginTools` 服务）；加载失败不显示空列表，空态只说「没有用户插件」——两者分开。
+      数据真实性：内置 6 条 + 装载日志原文取自本机真 serve（`/tmp/daluo-serve.log`）；`page-fixture` 与 `evil`
+      取自仓内测试夹具（`packages/server/test/plugin-page.test.ts`、`plugin-tools.test.ts`）。
+      待用户定：① 放设置整页 or 侧栏单开入口；② 启停只做「写设置 + 下次启动生效」还是加「重启 serve」按钮；
+      ③ 插件页同源新标签 or 内嵌 iframe（iframe 要再放一条 CSP，参照模块 10 PDF）；④ 内置决策插件允许全停吗。
+      实现未开始：出稿后等用户定稿再落 React + `GET /plugins` 端点。
+
     - [x] **同一轮多条助手消息合并成一个块**（用户反馈「他们这不属于同一批调用吗」）：
       `threadGroups.ts` 的 `分块()` 把连续助手消息合成一个助手块（用户消息不合并）；
       助手块只画一次头像/名字/模型/时间，块内按原顺序渲染 思考折叠 / 正文 / 工具卡；
