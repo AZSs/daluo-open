@@ -274,3 +274,42 @@ listener 的返回值就是链的结果）。而 `createPolicy` 正是**直接 r
 `cli/test/session-setup.test.ts`（缺省 10s / 空串视作没设 / `0` 关闭 / 正好上限放行 / `-1`、`1.5`、`abc`、
 `300001` 一律 **抛**）。**变异 3/3 真红**（不设超时 ⇒ 判据挂住被判超时 / 超时不点名 / 坏值不抛）。
 
+
+---
+
+## 演进：**用户插件启停**（模块 11，2026-11-04，**真改动**）
+
+**用户定稿**：插件管理是**设置整页**（不是弹层/侧栏），要「有类似的内置插件」卡片，启停**立即生效**，
+**内置插件不允许停止**。
+
+**落法（三处，缺一不可）**：
+
+1. **数据面**：`PluginEntry` 增 `title?` / `description?` / `kind?: 'registry'|'builtin'|'user'`（纯展示 + 分类事实，
+   loader 的 `entryProblem` 逐字段校验）。内置条目（`builtins.ts`）与三条注册表（`assembly.ts`）都填了
+   title/description/kind；用户条目缺省 `kind='user'`。
+2. **装配面**：`resolveDecisionEntries` / `assembleDecisionContext` 接受 `disabledPlugins?: readonly string[]`，
+   只对**用户条目** `{...entry, disabled:true}`——loader 既有语义「`disabled` 就不装」原样复用，条目仍在
+   `assembly.entries` 里（页面要列出来、能再打开）。**内置/注册表条目永不置 disabled**：不是靠调用方守规矩，
+   是装配函数里就只遍历用户段。
+3. **载体面**：server 的 `GET /plugins` / `POST /plugins/toggle`（`plugin-management.ts`）+ CLI 的
+   `assembleDecisionContext({disabledPlugins})` 都读同一个设置键 `plugins.disabled`（用户级；schema 已登记）。
+   启停 = 写设置 + **弃掉 server 按根缓存的装配**（dispose 旧的）⇒ 下一条消息重新装载；不重启进程。
+
+**为什么设置放 settings.json 而不是插件配置文件**：`daluo.plugins.ts` 可能随仓库分发，页面去改仓库里的 TS
+既不安全也不合理；开关是**用户偏好**（与 `ui.theme` 同类），所以进用户级设置、且**不许进项目级白名单**
+（项目级写入 = 拉一个仓库就停掉你的安全插件）。
+
+**为什么不许停内置（写进服务端而不是只藏按钮）**：注册表是三条贡献面的接缝（停掉 = 页面/工具插件一起废）；
+`policy` 是路径门 / 权限档 / ask 的唯一硬闸（关掉等于拆安全门）；`guardian` / `doom-loop` 是花钱与循环的兜底。
+页面把开关画成锁死，**服务端直调 `/plugins/toggle` 也 403 `forbidden`**——否则「不允许」只是一句 UI 文案。
+要改行为应当改它的**配置**（如 policy 的权限档），不是停掉它。
+
+**失败/空态口径**：装配抛 `PluginLoadError` ⇒ `GET /plugins` 返回 `ok:false` + `error` + `rows`（loader 原话），
+页面照抄并给重试；不返回空列表（空列表会被读成「一个插件都没有」）。贡献面归因只认与插件 id 同名的注册项，
+对不上不列（见 `spec/web-ui.md` 模块 11 边界 ③）。
+
+**判据**：core `plugin/disable.test.ts`（用户停用仍列出但标记 / 内置写进设置也不停 / 不传=不停 / 停用后
+`apply` 真没跑 + 阳性对照同一份配置不停用会跑）；server `plugins.test.ts`（★ 同进程跨层：开插件开关 ⇒
+bash 被拒 → 页面停用 ⇒ 同一 serve 下一轮 bash 真跑 → 再启用恢复；内置 403 且设置文件不写；失败原话；
+未认证 401）；web `pluginPageText.test.ts`。**变异核对**：把 `resolveDecisionEntries` 的用户过滤改成「所有条目」
+⇒ 内置不可停判据红；把 reload 去掉 ⇒ 跨层「停用后下一轮放行」红（旧装配还在）。

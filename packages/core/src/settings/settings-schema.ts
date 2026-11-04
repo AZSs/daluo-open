@@ -113,6 +113,7 @@ export const 设置项们: readonly 设置项[] = [
     说明:
       '**追加**只读安全程序（`jq`/`fd`/`tree` 这类；内置九个删不掉，只加不减——spec/policy.md P1-11）',
   },
+  { 键: 'plugins.disabled', 类型: 'string[]', 说明: '被页面停用的用户插件 id（内置插件不在射程内，见 spec/plugin-system.md）' },
   {
     键: 'hooks.commands',
     类型: 'object[]',

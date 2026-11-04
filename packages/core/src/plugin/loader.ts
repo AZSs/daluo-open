@@ -28,8 +28,19 @@ export interface PluginEntry {
   plugin?: Plugin
   /** 交给 `ctx.plugin(plugin, config)`。 */
   config?: unknown
-  /** 留位不装（阳性对照：同一行打开就装）。 */
+  /** 留位不装（阳性对照：同一行打开就装）；用户插件被页面停用时由装配置 true。 */
   disabled?: boolean
+  /** 展示标题（页面「插件」页的卡片标题；缺省用 `id`）。 */
+  title?: string
+  /** 一句职责说明（卡片副标题；缺省空）。 */
+  description?: string
+  /**
+   * 分类：`registry`（三条贡献面的接缝）/ `builtin`（内置决策）/ `user`（配置文件里的用户插件）。
+   *
+   * **分类决定能不能停**：只有 `user` 可停（用户 2026-11-04 定稿「内置插件不允许停止」）；
+   * registry/builtin 的开关在页面上是锁死的。缺省按 `user` 处理（配置文件的条目天然是用户插件）。
+   */
+  kind?: 'registry' | 'builtin' | 'user'
 }
 
 /** 装载结果的一行（`active` 之外都要让人看见）。 */
@@ -96,6 +107,15 @@ export function entryProblem(entry: PluginEntry): string | undefined {
   const hasPlugin = entry.plugin !== undefined
   if (hasName && hasPlugin) return `entry ${entry.id}：\`name\` 与 \`plugin\` 只能给一个`
   if (!hasName && !hasPlugin) return `entry ${entry.id}：\`name\` 或 \`plugin\` 必须给一个`
+  if (entry.title !== undefined && (typeof entry.title !== 'string' || entry.title.trim() === '')) {
+    return `entry ${entry.id}：\`title\` 必须是非空字符串`
+  }
+  if (entry.description !== undefined && typeof entry.description !== 'string') {
+    return `entry ${entry.id}：\`description\` 必须是字符串`
+  }
+  if (entry.kind !== undefined && entry.kind !== 'registry' && entry.kind !== 'builtin' && entry.kind !== 'user') {
+    return `entry ${entry.id}：\`kind\` 只能是 registry / builtin / user`
+  }
   return undefined
 }
 

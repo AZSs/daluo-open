@@ -5,8 +5,9 @@ import {
   type ModelsData, type ProviderData, type ProviderModelData, type ProvidersData, type SettingsData,
 } from '../api.ts'
 import { 测试文案 } from '../providerTestText.ts'
+import { PluginSettings } from './PluginSettings.tsx'
 
-type Section = 'appearance' | 'providers' | 'about'
+type Section = 'appearance' | 'providers' | 'plugins' | 'about'
 
 interface SettingsPageProps {
   /** 返回会话（设置是整页视图，不是弹层）。 */
@@ -64,6 +65,7 @@ export function SettingsPage({ onClose, session, onTheme }: SettingsPageProps) {
         {([
           ['◐', '外观', 'appearance'],
           ['◇', '模型与提供方', 'providers'],
+          ['✧', '插件', 'plugins'],
           ['ⓘ', '关于', 'about'],
         ] as const).map(([icon, label, key]) => (
           <button key={key} className={section === key ? 'on' : ''} onClick={() => { setSection(key) }}>
@@ -84,6 +86,8 @@ export function SettingsPage({ onClose, session, onTheme }: SettingsPageProps) {
           <外观节 p={{ settings, 保存设置, onTheme }} />
         ) : section === 'providers' ? (
           <提供方节 p={{ providers, models, session, 刷新, setError, setNotice }} />
+        ) : section === 'plugins' ? (
+          <PluginSettings />
         ) : (
           <关于节 p={{ settings, providers }} />
         )}

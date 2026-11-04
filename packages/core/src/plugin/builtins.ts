@@ -28,6 +28,9 @@ import type { PluginEntry } from './loader.ts'
 export function policyEntry(config: PolicyConfig): PluginEntry {
   return {
     id: 'policy',
+    kind: 'builtin',
+    title: '策略门',
+    description: '路径门 / 权限档 / ask（挂在 tools/pre-execute，放行必须 next()）',
     plugin: {
       name: 'policy',
       apply(ctx: Context, cfg: unknown) {
@@ -52,6 +55,9 @@ export function guardianEntry(
 ): PluginEntry {
   return {
     id: 'guardian',
+    kind: 'builtin',
+    title: 'Guardian 审查',
+    description: '执行前一次 LLM 审查；review 时可问人（挂在 tools/execute）',
     plugin: {
       name: 'guardian',
       apply(ctx: Context, cfg: unknown) {
@@ -74,6 +80,9 @@ export function guardianEntry(
 export function doomLoopEntry(confirm?: (question: string) => Promise<boolean>): PluginEntry {
   return {
     id: 'doom-loop',
+    kind: 'builtin',
+    title: '重复调用检测',
+    description: '同工具同入参连续第 3 次执行前问人（挂在 tools/execute）',
     plugin: {
       name: 'doom-loop',
       apply(ctx: Context) {
@@ -86,6 +95,9 @@ export function doomLoopEntry(confirm?: (question: string) => Promise<boolean>):
 /** 后置诊断插件（挂在 `tools/post-execute`），只在 probe 可用（LSP 装配成功）时挂。 */export function afterEditDiagEntry(probe: DiagnosticsProbeFn): PluginEntry {
   return {
     id: 'after-edit-diag',
+    kind: 'builtin',
+    title: '后置诊断',
+    description: '写 / 改文件后跑 LSP 诊断，把问题贴回工具结果（挂在 tools/post-execute）',
     plugin: {
       name: 'after-edit-diag',
       apply(ctx: Context, cfg: unknown) {

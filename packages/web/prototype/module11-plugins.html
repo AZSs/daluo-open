@@ -940,245 +940,447 @@
   .notice .warn { color: var(--amber); }
   .logbox { font-family: var(--mono); font-size: 10.5px; color: var(--text-2); background: var(--panel-2); border: 1px solid var(--border); border-radius: 7px; padding: 6px 8px; line-height: 1.7; overflow-wrap: anywhere; }
 
-</style>
-</head>
-<body>
 
+  /* ── 插件页（模块 11 定稿：内置卡片 + 用户可停） ── */
+  .plug-page { display: flex; flex-direction: column; gap: 12px; }
+  .plug-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); font-size: 11.5px; color: var(--text-2); flex-wrap: wrap; }
+  .plug-head .grow { flex: 1; }
+  .plug-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 18%, transparent); }
+  .plug-locknote { color: var(--text-3); }
+  .plug-effective { color: var(--accent); }
+  .plug-sources { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 11.5px; color: var(--text-3); }
+  .plug-sources code { background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: 1px 6px; font-size: 11px; color: var(--text-2); }
+  .plug-search { display: flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); padding: 0 10px; height: 32px; }
+  .plug-search input { flex: 1; background: transparent; border: 0; outline: none; color: var(--text); font-size: 12px; }
+  .plug-search span { color: var(--text-3); }
+  .plug-search .ghost { background: none; border: 0; color: var(--text-3); cursor: pointer; font-size: 11.5px; }
+  .plug-group { display: flex; flex-direction: column; gap: 6px; }
+  .plug-group h3 { margin: 4px 0 0; font-size: 12.5px; display: flex; align-items: center; gap: 6px; color: var(--text); }
+  .plug-group .sub { color: var(--text-3); font-size: 11.4px; }
+  .plug-count { font-size: 10.5px; font-weight: 500; color: var(--text-3); border: 1px solid var(--border); border-radius: 20px; padding: 0 6px; }
+  .plug-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px; }
+  .plug-card { border: 1px solid var(--border); border-radius: 11px; background: var(--panel); overflow: hidden; }
+  .plug-card.open { border-color: var(--border-strong); }
+  .plug-card.off { background: var(--panel-2); }
+  .plug-card.off .plug-name, .plug-card.off .plug-desc { opacity: .6; }
+  .plug-card-main { display: flex; align-items: flex-start; gap: 9px; padding: 10px; }
+  .plug-ico { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; font-size: 13px; flex: none; background: var(--panel-2); border: 1px solid var(--border); color: var(--text-2); }
+  .plug-ico.registry { color: #7c9cff; } .plug-ico.builtin { color: #d9a441; } .plug-ico.user { color: var(--green); }
+  .plug-body { flex: 1; min-width: 0; }
+  .plug-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .plug-name { font-size: 12.5px; font-weight: 600; color: var(--text); }
+  .plug-tag { font-size: 9.5px; border-radius: 4px; padding: 1px 5px; border: 1px solid var(--border); color: var(--text-3); }
+  .plug-tag.registry { color: #7c9cff; border-color: color-mix(in srgb, #7c9cff 40%, var(--border)); }
+  .plug-tag.builtin { color: #d9a441; border-color: color-mix(in srgb, #d9a441 40%, var(--border)); }
+  .plug-tag.user { color: var(--green); border-color: color-mix(in srgb, var(--green) 40%, var(--border)); }
+  .plug-state { font-size: 9.5px; border-radius: 4px; padding: 1px 5px; background: var(--panel-2); color: var(--text-3); }
+  .plug-state.active { color: var(--green); } .plug-state.failed { color: var(--red); }
+  .plug-state.pending { color: var(--amber); } .plug-state.disabled { color: var(--text-3); }
+  .plug-slug { font-family: var(--mono); font-size: 10.5px; color: var(--text-3); margin-top: 2px; }
+  .plug-desc { font-size: 11.4px; color: var(--text-2); line-height: 1.55; margin-top: 3px; }
+  .plug-switch { flex: none; width: 30px; height: 17px; border-radius: 20px; border: 1px solid var(--border); background: var(--panel-2); padding: 1px; cursor: pointer; margin-top: 3px; }
+  .plug-switch > span { display: block; width: 13px; height: 13px; border-radius: 50%; background: var(--text-3); transition: transform .15s; }
+  .plug-switch.on { background: color-mix(in srgb, var(--accent) 30%, var(--panel-2)); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+  .plug-switch.on > span { transform: translateX(13px); background: var(--accent); }
+  .plug-switch.locked { opacity: .5; cursor: not-allowed; }
+  .plug-expand { flex: none; background: none; border: 0; color: var(--text-3); cursor: pointer; font-size: 11px; padding: 4px 2px; }
+  .plug-detail { border-top: 1px solid var(--border); padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 5px; font-size: 11.3px; color: var(--text-2); }
+  .plug-kv { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+  .plug-kv > span:first-child { flex: none; width: 58px; color: var(--text-3); font-size: 11px; }
+  .plug-kv code { font-size: 10.8px; color: var(--text-2); overflow-wrap: anywhere; }
+  .plug-kv code.bad { color: var(--red); }
+  .plug-kv a { color: var(--accent); text-decoration: none; font-size: 11.3px; }
+  .plug-contrib { display: flex; flex-direction: column; gap: 4px; }
+  .plug-contrib > span { color: var(--text-3); font-size: 11px; }
+  .plug-contrib-line { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; padding-left: 2px; }
+  .plug-contrib-line b { font-weight: 500; color: var(--text-2); font-size: 10.8px; flex: none; }
+  .plug-contrib-line code { font-size: 10.6px; color: var(--text-3); }
+  .plug-lockhint { color: var(--text-3); font-size: 10.8px; line-height: 1.5; }
+  .plug-empty { border: 1px dashed var(--border); border-radius: 10px; padding: 14px; color: var(--text-3); font-size: 11.6px; line-height: 1.6; background: var(--panel); }
+  .plug-logline { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; border-top: 1px solid var(--border); font-size: 11.3px; flex-wrap: wrap; }
+  .plug-bad { color: var(--red); }
+  .save-bar { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 1px solid color-mix(in srgb, var(--green) 40%, var(--border)); border-radius: 9px; background: color-mix(in srgb, var(--green) 8%, var(--panel)); font-size: 11.5px; color: var(--text-2); }
+  .save-bar .grow { flex: 1; }
+  .canvas { height: auto; min-height: 640px; }
+  .canvas .settings { min-height: 640px; }
+  .final { margin-top: 18px; border: 1px solid var(--border); border-radius: 14px; background: var(--panel); padding: 14px 16px; font-size: 12px; color: var(--text-2); line-height: 1.75; }
+  .final h2 { margin: 0 0 6px; font-size: 13px; color: var(--text); }
+  .final table { border-collapse: collapse; width: 100%; margin-top: 6px; }
+  .final td, .final th { border-top: 1px solid var(--border); text-align: left; padding: 6px 8px; vertical-align: top; font-size: 11.5px; }
+  .final th { color: var(--text-3); font-weight: 500; }
+</style>
+
+<body>
 <div class="board">
   <div class="board-head">
-    <h1>模块 11 · 插件管理（已装插件 / 启停 / 页面插件入口）</h1>
-    <p>模块 10 P2 之后的下一个模块。插件管理页放在<b>设置整页</b>里（左导航新增「插件」一节），复用模块 7 的框架；
-      数据只读装配审计（同一份决策装配，与 <code>/chat</code>、<code>/plugin-ui</code> 同源），启停写设置文件、<b>下次 serve 启动生效</b>（不热插拔）。</p>
-    <p class="meta">原型数据：本机真 serve 的 6 个内置插件（<code>plugin-ui</code> / <code>plugin-tools</code> / <code>plugin-page</code> / <code>policy</code> / <code>guardian</code> / <code>doom-loop</code>，装配日志逐行真抓），
-      用户插件样例取自仓内测试夹具 <code>page-fixture</code>（贡献面与错误原文都来自真 loader/注册表）。</p>
+    <h1>模块 11 · 插件管理（内置卡片 / 启停立即生效 / 内置不允许停止）</h1>
+    <p>用户定稿：「整页，但需要有类似的内置插件，立即生效，内置插件不允许停止」。落点：<b>设置整页</b>（左导航「插件」），
+      数据 = <b>当前这次装配</b>（与 <code>/chat</code>、<code>/plugin-ui</code> 同源）；内置插件只读、开关锁死；
+      用户插件可停，写设置 <code>plugins.disabled</code> + 服务端弃旧装配 ⇒ <b>下一条消息起生效</b>（不重启 serve）。</p>
+    <p class="meta">卡片里的 id / title / description / 装配顺序 / 装载日志都是真 serve 的装配结果（内置 3 接缝 + 3 决策）；
+      用户插件样例取自仓内测试夹具与 <code>plugin-boot-animation</code> 的真实注册面。</p>
   </div>
   <div class="grid">
-
-    <!-- 01 默认 -->
+    <!-- 01 -->
     <div class="gal">
-      <div class="gal-head"><span class="num">01</span>插件 · 默认<span class="note">6 已装载 / 0 未就绪 / 0 用户插件</span></div>
-      <div class="canvas"><div class="settings">
-        <div class="set-nav">
-          <div class="gtitle">设置</div>
-          <button><span class="g">◐</span>外观</button>
-          <button><span class="g">◇</span>模型与提供方</button>
-          <button><span class="g">⛨</span>权限档</button>
-          <button><span class="g">▤</span>上下文与压缩</button>
-          <button class="on"><span class="g">✧</span>插件</button>
-          <button><span class="g">ⓘ</span>关于</button>
-        </div>
-        <div class="set-body">
-          <div class="set-title"><h2>插件</h2><span class="muted">装配审计 · 与 agent 实际吃到的是同一份</span></div>
-          <div class="plug-head">
-            <span class="st"></span><span><b>6 个已装载</b> · 0 个未就绪</span>
-            <span class="grow"></span>
-            <span class="tagp">只读审计</span>
-            <span class="tagp warn">启停需重启 serve</span>
-          </div>
-
-          <div class="pgroup">
-            <div class="gt"><span>注册表（接缝本身）</span><span class="tail">不可停用：停掉 = 页面/工具插件没有注册面</span></div>
-            <div class="plug"><span class="st"></span><div class="body">
-              <div class="l1"><span class="nm">plugin-ui</span><span class="tagp">注册表</span><span class="tagp ok">已装载</span></div>
-              <div class="src">(inline) · 贡献：设置行注册表 /plugin-ui</div>
-            </div><span class="sw on locked" title="注册表插件不可停用"></span></div>
-            <div class="plug"><span class="st"></span><div class="body">
-              <div class="l1"><span class="nm">plugin-tools</span><span class="tagp">注册表</span><span class="tagp ok">已装载</span></div>
-              <div class="src">(inline) · 贡献：插件工具注册表（与内置工具撞名即抛错）</div>
-            </div><span class="sw on locked" title="注册表插件不可停用"></span></div>
-            <div class="plug"><span class="st"></span><div class="body">
-              <div class="l1"><span class="nm">plugin-page</span><span class="tagp">注册表</span><span class="tagp ok">已装载</span></div>
-              <div class="src">(inline) · 贡献：同源脚本 / 素材挂载 / 动态 JSON 三条路由</div>
-            </div><span class="sw on locked" title="注册表插件不可停用"></span></div>
-          </div>
-
-          <div class="pgroup">
-            <div class="gt"><span>内置决策插件</span><span class="tail">装配在用户插件之后（waterfall 短路语义）</span></div>
-            <div class="plug"><span class="st"></span><div class="body">
-              <div class="l1"><span class="nm">policy</span><span class="tagp">决策</span><span class="tagp ok">已装载</span></div>
-              <div class="src">(inline) · 挂在 tools/pre-execute：路径门 / 权限档 / ask</div>
-            </div><span class="sw on"></span></div>
-            <div class="plug"><span class="st"></span><div class="body">
-              <div class="l1"><span class="nm">guardian</span><span class="tagp">决策</span><span class="tagp ok">已装载</span></div>
-              <div class="src">(inline) · 挂在 tools/execute：执行前一次 LLM 审查（review 时可问人）</div>
-            </div><span class="sw on"></span></div>
-            <div class="plug"><span class="st"></span><div class="body">
-              <div class="l1"><span class="nm">doom-loop</span><span class="tagp">决策</span><span class="tagp ok">已装载</span></div>
-              <div class="src">(inline) · 挂在 tools/execute：同工具同入参连续第 3 次前问人</div>
-            </div><span class="sw on"></span></div>
-          </div>
-
-          <div class="pgroup">
-            <div class="gt"><span>用户插件</span><span class="tail">来自 DALUO_PLUGINS / DALUO_PLUGINS_FILE / 设置文件</span></div>
-            <div class="plug"><div class="body">
-              <div class="l1"><span class="nm" style="color:var(--text-3)">没有配置用户插件</span></div>
-              <div class="why">把插件写进 <code>daluo.plugins.ts</code>（或 <code>DALUO_PLUGINS</code>）后重启 serve；装载失败的原话会出现在下面「未就绪」区，不吞。</div>
-            </div></div>
-          </div>
-        </div>
-      </div></div>
-      <div class="cap">页面第一眼要回答「<b>装了什么、从哪来、装没装上</b>」：内置按装配顺序分组（注册表 → 用户插件 → 内置决策），每行给 id、来源、状态点与一句职责。
-        注册表 3 个<b>不提供停用</b>（它们是三条贡献面的接缝，停掉等于把页面/工具插件一起废掉），开关显示为锁定。</div>
+      <div class="gal-head"><span class="num">01</span>定稿 · 整页 + 内置卡片（默认）<span class="note">6 已装载 / 0 用户插件</span></div>
+      <div class="canvas"><div class="settings"><div class="set-nav">
+  <button><span class="g">←</span>返回</button>
+  <div class="gtitle">设置</div>
+  <button><span class="g">◐</span>外观</button>
+  <button><span class="g">◇</span>模型与提供方</button>
+  <button class="on"><span class="g">✧</span>插件</button>
+  <button><span class="g">ⓘ</span>关于</button>
+</div><div class="set-body"><div class="set-title"><h2>插件</h2><span class="muted">装配审计 · 与 agent 实际吃到的是同一份</span></div>
+<div class="plug-head"><span class="plug-dot"></span><span><b>6 个已装载</b></span><span class="grow"></span><span class="plug-locknote">🔒 内置插件不允许停止</span><span class="plug-effective">启停立即生效（下一条消息起）</span><button class="btn">刷新</button></div>
+<div class="plug-sources"><span>来源：</span><span>没有用户插件配置（daluo.plugins.ts / DALUO_PLUGINS_FILE / DALUO_PLUGINS）</span></div><div class="plug-search"><span>⌕</span><input placeholder="按 id / 名称 / 职责筛选插件…" value=""><button class="ghost" style="visibility:hidden">清空</button></div><div class="plug-group"><h3>内置插件 <span class="plug-count">6</span></h3>
+<div class="sub">三条贡献面的接缝 + 安全/省钱硬闸；只读详情，开关锁定。</div>
+<div class="plug-grid"><div class="plug-card">
+  <div class="plug-card-main">
+    <span class="plug-ico registry">◇</span>
+    <div class="plug-body">
+      <div class="plug-title"><span class="plug-name">设置行注册表</span><span class="plug-tag registry">注册表</span><span class="plug-state active">已装载</span></div>
+      <div class="plug-slug">plugin-ui</div>
+      <div class="plug-desc">插件向设置页贡献可渲染的一行（label + 值 + 宿主侧读写，/plugin-ui）</div>
     </div>
-
-    <!-- 02 详情 + 页面插件入口 -->
-    <div class="gal">
-      <div class="gal-head"><span class="num">02</span>插件详情 · 页面插件入口<span class="note">点行展开</span></div>
-      <div class="canvas"><div class="settings">
-        <div class="set-nav">
-          <div class="gtitle">设置</div>
-          <button><span class="g">◐</span>外观</button>
-          <button><span class="g">◇</span>模型与提供方</button>
-          <button><span class="g">⛨</span>权限档</button>
-          <button><span class="g">▤</span>上下文与压缩</button>
-          <button class="on"><span class="g">✧</span>插件</button>
-          <button><span class="g">ⓘ</span>关于</button>
-        </div>
-        <div class="set-body">
-          <div class="set-title"><h2>插件</h2><span class="muted">点一行看它贡献了什么</span></div>
-          <div class="pgroup">
-            <div class="gt"><span>用户插件（1）</span><span class="tail">来源都是配置文件里的 name，不猜版本号</span></div>
-            <div class="plug sel"><span class="st"></span><div class="body">
-              <div class="l1"><span class="nm">page-fixture</span><span class="tagp">用户插件</span><span class="tagp ok">已装载</span></div>
-              <div class="src">pkg/index.ts · 注入 pluginPage</div>
-            </div><span class="sw on"></span></div>
-            <div class="plug-detail">
-              <div class="dh"><span class="nm">page-fixture</span><span class="tagp ok">已装载</span><span class="grow" style="flex:1"></span><span class="tagp">装配序号 4</span></div>
-              <div class="kv">
-                <span class="k">来源</span><span class="v">pkg/index.ts（设置文件 daluo.plugins.ts 里第 1 条）</span>
-                <span class="k">装载阶段</span><span class="v">pluginPage 注册表就绪 → apply 返回 → active</span>
-                <span class="k">失败影响</span><span class="v">一条坏行不会拖垮其它插件；行上直接给原因</span>
-              </div>
-              <div class="contrib">
-                <div class="cr"><span class="ty">同源脚本</span><code>/plugin-assets/fixture/plugin/boot.js</code><span class="grow"></span><span class="mini">注入在 React 入口之前</span></div>
-                <div class="cr"><span class="ty">素材挂载</span><code>/plugin-assets/fixture/clips/…</code><span class="grow"></span><span class="mini">支持 Range（206），视频可拖</span></div>
-                <div class="cr"><span class="ty">素材挂载</span><code>/plugin-assets/fixture/plugin/…</code><span class="grow"></span><span class="mini">插件页自己的静态文件</span></div>
-                <div class="cr"><span class="ty">动态 JSON</span><code>/plugin-data/fixture/boot.json</code><span class="grow"></span><span class="mini">现问插件要值</span></div>
-              </div>
-              <div class="plug-actions">
-                <button class="btn primary" title="同源新标签打开插件自己给的 HTML">打开插件页</button>
-                <button class="btn" title="复制插件页 URL">复制插件页 URL</button>
-                <span class="grow" style="flex:1"></span>
-                <span class="mini">页面由插件提供，宿主不渲染</span>
-              </div>
-              <div class="mini">「打开插件页」只对<b>注册过 <code>plugin</code> 素材挂载且目录里有 <code>index.html</code></b> 的插件出现，链接是
-                <code>/plugin-assets/&lt;id&gt;/plugin/index.html</code>（同源、新标签）；没有就明确显示「这个插件没有页面入口」，不画灰按钮。</div>
-              <div class="logbox">插件：page-fixture 已装载</div>
-            </div>
-          </div>
-        </div>
-      </div></div>
-      <div class="cap">详情只展示<b>注册表里真有的贡献</b>（脚本 / 素材挂载 / JSON / 设置行 / 工具），没有的类别不列。
-        「页面插件入口」不是宿主画的页面，而是<b>插件自己给的 HTML</b>——同源新标签打开，宿主不渲染、不注入它的 DOM；
-        这正是模块 10 之前定的 CSP 口径：<code>script-src 'self'</code>，不给第三方 bundle 进页面。</div>
-    </div>
-
-    <!-- 03 启停 + 待生效 + 写盘失败 -->
-    <div class="gal">
-      <div class="gal-head"><span class="num">03</span>启停 · 待重启生效 / 写盘失败<span class="note">先确认，再落设置</span></div>
-      <div class="canvas"><div class="settings">
-        <div class="set-nav">
-          <div class="gtitle">设置</div>
-          <button><span class="g">◐</span>外观</button>
-          <button><span class="g">◇</span>模型与提供方</button>
-          <button><span class="g">⛨</span>权限档</button>
-          <button><span class="g">▤</span>上下文与压缩</button>
-          <button class="on"><span class="g">✧</span>插件</button>
-          <button><span class="g">ⓘ</span>关于</button>
-        </div>
-        <div class="set-body">
-          <div class="set-title"><h2>插件</h2><span class="muted">启停写设置文件，下次 serve 启动生效</span></div>
-          <div class="err-bar"><span class="warn">⚠</span><span class="grow">停用 guardian？当前进程里它仍在审查；<b>下次启动</b>才不装。会话级「危险模式」开关不受影响。</span>
-            <button class="btn">取消</button><button class="btn primary">停用并写盘</button></div>
-          <div class="pgroup">
-            <div class="gt"><span>内置决策插件（3）</span><span class="tail">可逐个停用；全停也可以（后果在确认条里说清）</span></div>
-            <div class="plug"><span class="st"></span><div class="body">
-              <div class="l1"><span class="nm">policy</span><span class="tagp ok">已装载</span></div>
-              <div class="src">(inline) · 路径门 / 权限档</div>
-              <div class="why">停用后：跨根读写与权限档判定<b>全部失去</b>，只剩工具自身检查——页面会在确认条里逐条说。</div>
-            </div><span class="sw on"></span></div>
-            <div class="plug"><span class="st warn"></span><div class="body">
-              <div class="l1"><span class="nm">guardian</span><span class="tagp warn">已停用 · 待重启生效</span></div>
-              <div class="src">(inline) · 执行前 LLM 审查</div>
-              <div class="why">已写进设置文件 <code>plugins.disabled</code>；当前进程仍装载（页面显示真实状态，不假装立即停）。</div>
-            </div><span class="sw"></span></div>
-            <div class="plug"><span class="st warn"></span><div class="body">
-              <div class="l1"><span class="nm">doom-loop</span><span class="tagp warn">未写入磁盘</span></div>
-              <div class="src">(inline) · 同工具同参第 3 次前问人</div>
-              <div class="why">写设置失败：<code>EACCES: permission denied, open '~/.config/daluo/settings.json'</code>。界面保留你的选择，标「未写入磁盘」，给重试——不回滚、不静默。</div>
-            </div><span class="sw"></span></div>
-          </div>
-          <div class="err-bar"><span class="warn">⚠</span><span class="grow">写设置失败：EACCES: permission denied, open '~/.config/daluo/settings.json'</span><button class="btn">重试</button></div>
-          <div class="mini">热插拔不做：插件在服务启动时装配一次，运行中卸载/装载要动正在跑的会话与工具表（<code>/chat</code> 与页面共享同一份装配）。
-            与其做半套，不如把「下次启动生效」写在按钮旁边。<b>待你定</b>：要不要做「重启 serve」按钮（起新进程 = 断当前会话）？</div>
-        </div>
-      </div></div>
-      <div class="cap">启停是<b>写设置 + 等重启</b>，所以三态必须分开显示：<span class="tagp ok">已装载</span>（当前进程）、
-        <span class="tagp warn">已停用 · 待重启生效</span>（写盘成功、进程没变）、<span class="tagp warn">未写入磁盘</span>（写盘失败，保留选择）。
-        确认条先讲影响（每个插件一句真实后果），不做「一刀切确认」。</div>
-    </div>
-
-    <!-- 04 失败 / 未就绪 / 加载失败 / 空态 -->
-    <div class="gal">
-      <div class="gal-head"><span class="num">04</span>未就绪 / 加载失败 / 空态<span class="note">错误原文照抄</span></div>
-      <div class="canvas"><div class="settings">
-        <div class="set-nav">
-          <div class="gtitle">设置</div>
-          <button><span class="g">◐</span>外观</button>
-          <button><span class="g">◇</span>模型与提供方</button>
-          <button><span class="g">⛨</span>权限档</button>
-          <button><span class="g">▤</span>上下文与压缩</button>
-          <button class="on"><span class="g">✧</span>插件</button>
-          <button><span class="g">ⓘ</span>关于</button>
-        </div>
-        <div class="set-body">
-          <div class="set-title"><h2>插件</h2><span class="muted">失败行不隐藏、不改写原因</span></div>
-          <div class="plug-head">
-            <span class="st warn"></span><span><b>5 个已装载</b> · <b style="color:var(--red)">1 个未就绪</b></span>
-            <span class="grow"></span>
-            <span class="tagp bad">有失败行</span>
-          </div>
-          <div class="pgroup">
-            <div class="gt"><span>未就绪（3）</span><span class="tail">loader 原话，不做二次解释</span></div>
-            <div class="plug"><span class="st bad"></span><div class="body">
-              <div class="l1"><span class="nm">evil</span><span class="tagp bad">装载失败</span></div>
-              <div class="src">/var/folders/…/evil.ts</div>
-              <div class="why">apply 失败：插件工具 bash 必须显式声明 <code>external</code>（是否直接触达外部世界）</div>
-            </div><span class="sw locked" title="装载失败时无法启停"></span></div>
-            <div class="plug"><span class="st warn"></span><div class="body">
-              <div class="l1"><span class="nm">weather</span><span class="tagp warn">未就绪</span></div>
-              <div class="src">~/plugins/weather/index.ts</div>
-              <div class="why">缺服务：pluginTools（注册表就绪后才会重试；先把服务提供插件装好）</div>
-            </div><span class="sw locked"></span></div>
-            <div class="plug"><span class="st bad"></span><div class="body">
-              <div class="l1"><span class="nm">dup</span><span class="tagp bad">配置错误</span></div>
-              <div class="src">两处都声明了 id=dup</div>
-              <div class="why">entry id 重复：dup（不静默覆盖：一条都不装，两行都报）</div>
-            </div><span class="sw locked"></span></div>
-          </div>
-          <div class="err-bar"><span class="warn">⚠</span><span class="grow">读取失败：GET /plugins 500 Internal Server Error（装配还没起来）</span><button class="btn">重试</button></div>
-          <div class="notice"><span class="warn">ⓘ</span><span>加载失败时<b>不显示空列表</b>：空态只说「没有用户插件」，读失败必须说读失败——两者混在一起，用户会以为插件被删了。</span></div>
-        </div>
-      </div></div>
-      <div class="cap">未就绪三态来自 loader 真实状态机：<b>failed</b>（apply 抛错 / 配置形状错 / id 重复）、<b>pending</b>（缺服务，注册表就绪后重试）。
-        行上直接给<b>错误原文与来源指针</b>（文件路径）；失败行不提供启停（无从停）。上方计数与行必须自洽。</div>
-    </div>
-
+    <span class="plug-switch locked" title="内置插件不允许停止"><span></span></span>
+    <button class="plug-expand" aria-expanded="false">▾</button>
   </div>
-  <div class="board-head" style="margin-top:24px">
-    <p class="meta">待你定：① 插件页放设置整页里，还是侧栏单开入口？② 启停只做「写设置 + 下次启动生效」（现方案），还是要热插拔/重启按钮？
-      ③ 「打开插件页」用同源新标签还是内嵌 iframe（iframe 要再放一条 CSP，见模块 10 PDF 的先例）？④ 内置决策插件允许全停吗？</p>
+</div>
+<div class="plug-card">
+  <div class="plug-card-main">
+    <span class="plug-ico registry">◇</span>
+    <div class="plug-body">
+      <div class="plug-title"><span class="plug-name">插件工具注册表</span><span class="plug-tag registry">注册表</span><span class="plug-state active">已装载</span></div>
+      <div class="plug-slug">plugin-tools</div>
+      <div class="plug-desc">插件贡献模型可调用的工具；与内置工具撞名即抛错（不允许静默覆盖）</div>
+    </div>
+    <span class="plug-switch locked" title="内置插件不允许停止"><span></span></span>
+    <button class="plug-expand" aria-expanded="false">▾</button>
+  </div>
+</div>
+<div class="plug-card">
+  <div class="plug-card-main">
+    <span class="plug-ico registry">◇</span>
+    <div class="plug-body">
+      <div class="plug-title"><span class="plug-name">页面贡献注册表</span><span class="plug-tag registry">注册表</span><span class="plug-state active">已装载</span></div>
+      <div class="plug-slug">plugin-page</div>
+      <div class="plug-desc">同源脚本 / 素材挂载 / 动态 JSON 三条路由（/plugin-assets、/plugin-data）</div>
+    </div>
+    <span class="plug-switch locked" title="内置插件不允许停止"><span></span></span>
+    <button class="plug-expand" aria-expanded="false">▾</button>
+  </div>
+</div>
+<div class="plug-card">
+  <div class="plug-card-main">
+    <span class="plug-ico builtin">⛨</span>
+    <div class="plug-body">
+      <div class="plug-title"><span class="plug-name">策略门</span><span class="plug-tag builtin">内置</span><span class="plug-state active">已装载</span></div>
+      <div class="plug-slug">policy</div>
+      <div class="plug-desc">路径门 / 权限档 / ask（挂在 tools/pre-execute，放行必须 next()）</div>
+    </div>
+    <span class="plug-switch locked" title="内置插件不允许停止"><span></span></span>
+    <button class="plug-expand" aria-expanded="false">▾</button>
+  </div>
+</div>
+<div class="plug-card">
+  <div class="plug-card-main">
+    <span class="plug-ico builtin">⛨</span>
+    <div class="plug-body">
+      <div class="plug-title"><span class="plug-name">Guardian 审查</span><span class="plug-tag builtin">内置</span><span class="plug-state active">已装载</span></div>
+      <div class="plug-slug">guardian</div>
+      <div class="plug-desc">执行前一次 LLM 审查；review 时可问人（挂在 tools/execute）</div>
+    </div>
+    <span class="plug-switch locked" title="内置插件不允许停止"><span></span></span>
+    <button class="plug-expand" aria-expanded="false">▾</button>
+  </div>
+</div>
+<div class="plug-card">
+  <div class="plug-card-main">
+    <span class="plug-ico builtin">⛨</span>
+    <div class="plug-body">
+      <div class="plug-title"><span class="plug-name">重复调用检测</span><span class="plug-tag builtin">内置</span><span class="plug-state active">已装载</span></div>
+      <div class="plug-slug">doom-loop</div>
+      <div class="plug-desc">同工具同入参连续第 3 次执行前问人（挂在 tools/execute）</div>
+    </div>
+    <span class="plug-switch locked" title="内置插件不允许停止"><span></span></span>
+    <button class="plug-expand" aria-expanded="false">▾</button>
+  </div>
+</div></div></div><div class="plug-group"><h3>用户插件 <span class="plug-count">0</span></h3>
+<div class="sub">来自 daluo.plugins.ts / DALUO_PLUGINS_FILE / DALUO_PLUGINS；只有这里能启停。</div>
+<div class="plug-empty">没有配置用户插件。把插件写进 daluo.plugins.ts（或 DALUO_PLUGINS）后刷新即可，装载失败的原话会出现在上面。</div></div></div></div></div>
+      <div class="cap">用户定稿「整页，但需要有类似的内置插件」：内置插件画成<b>卡片网格</b>（标题 + 一句职责 + slug + 分类/状态角标 + 锁定的开关），第一眼回答「装了什么、从哪来、装没装上」。<b>内置开关锁死</b>（用户定稿「内置插件不允许停止」）。</div>
+    </div>
+    <!-- 02 -->
+    <div class="gal">
+      <div class="gal-head"><span class="num">02</span>详情展开 + 页面插件入口<span class="note">点卡片 ▾ 看贡献面 / 装载日志 / 页面入口</span></div>
+      <div class="canvas"><div class="settings"><div class="set-nav">
+  <button><span class="g">←</span>返回</button>
+  <div class="gtitle">设置</div>
+  <button><span class="g">◐</span>外观</button>
+  <button><span class="g">◇</span>模型与提供方</button>
+  <button class="on"><span class="g">✧</span>插件</button>
+  <button><span class="g">ⓘ</span>关于</button>
+</div><div class="set-body"><div class="set-title"><h2>插件</h2><span class="muted">装配审计 · 与 agent 实际吃到的是同一份</span></div>
+<div class="plug-head"><span class="plug-dot"></span><span><b>7 个已装载</b></span><span class="grow"></span><span class="plug-locknote">🔒 内置插件不允许停止</span><span class="plug-effective">启停立即生效（下一条消息起）</span><button class="btn">刷新</button></div>
+<div class="plug-sources"><span>来源：</span><code>~/.config/daluo/plugins.ts</code></div><div class="plug-search"><span>⌕</span><input placeholder="按 id / 名称 / 职责筛选插件…" value=""><button class="ghost" style="visibility:hidden">清空</button></div><div class="plug-group"><h3>内置插件 <span class="plug-count">6</span></h3>
+<div class="sub">三条贡献面的接缝 + 安全/省钱硬闸；只读详情，开关锁定。</div>
+<div class="plug-grid"><div class="plug-card">
+  <div class="plug-card-main">
+    <span class="plug-ico registry">◇</span>
+    <div class="plug-body">
+      <div class="plug-title"><span class="plug-name">设置行注册表</span><span class="plug-tag registry">注册表</span><span class="plug-state active">已装载</span></div>
+      <div class="plug-slug">plugin-ui</div>
+      <div class="plug-desc">插件向设置页贡献可渲染的一行（label + 值 + 宿主侧读写，/plugin-ui）</div>
+    </div>
+    <span class="plug-switch locked" title="内置插件不允许停止"><span></span></span>
+    <button class="plug-expand" aria-expanded="false">▾</button>
+  </div>
+</div>
+<div class="plug-card">
+  <div class="plug-card-main">
+    <span class="plug-ico registry">◇</span>
+    <div class="plug-body">
+      <div class="plug-title"><span class="plug-name">插件工具注册表</span><span class="plug-tag registry">注册表</span><span class="plug-state active">已装载</span></div>
+      <div class="plug-slug">plugin-tools</div>
+      <div class="plug-desc">插件贡献模型可调用的工具；与内置工具撞名即抛错（不允许静默覆盖）</div>
+    </div>
+    <span class="plug-switch locked" title="内置插件不允许停止"><span></span></span>
+    <button class="plug-expand" aria-expanded="false">▾</button>
+  </div>
+</div>
+<div class="plug-card">
+  <div class="plug-card-main">
+    <span class="plug-ico registry">◇</span>
+    <div class="plug-body">
+      <div class="plug-title"><span class="plug-name">页面贡献注册表</span><span class="plug-tag registry">注册表</span><span class="plug-state active">已装载</span></div>
+      <div class="plug-slug">plugin-page</div>
+      <div class="plug-desc">同源脚本 / 素材挂载 / 动态 JSON 三条路由（/plugin-assets、/plugin-data）</div>
+    </div>
+    <span class="plug-switch locked" title="内置插件不允许停止"><span></span></span>
+    <button class="plug-expand" aria-expanded="false">▾</button>
+  </div>
+</div>
+<div class="plug-card open">
+  <div class="plug-card-main">
+    <span class="plug-ico builtin">⛨</span>
+    <div class="plug-body">
+      <div class="plug-title"><span class="plug-name">策略门</span><span class="plug-tag builtin">内置</span><span class="plug-state active">已装载</span></div>
+      <div class="plug-slug">policy</div>
+      <div class="plug-desc">路径门 / 权限档 / ask（挂在 tools/pre-execute，放行必须 next()）</div>
+    </div>
+    <span class="plug-switch locked" title="内置插件不允许停止"><span></span></span>
+    <button class="plug-expand" aria-expanded="true">▴</button>
+  </div>
+  <div class="plug-detail"><div class="plug-kv"><span>来源</span><code>(inline)</code></div>
+<div class="plug-kv"><span>装配顺序</span><code>#5</code></div>
+<div class="plug-kv"><span>装载日志</span><code>插件：policy 已装载</code></div>
+<div class="plug-lockhint">🔒 内置插件不允许停止（用户定稿）：要改行为请改它的配置，而不是停掉它。</div>
+  </div>
+</div>
+<div class="plug-card">
+  <div class="plug-card-main">
+    <span class="plug-ico builtin">⛨</span>
+    <div class="plug-body">
+      <div class="plug-title"><span class="plug-name">Guardian 审查</span><span class="plug-tag builtin">内置</span><span class="plug-state active">已装载</span></div>
+      <div class="plug-slug">guardian</div>
+      <div class="plug-desc">执行前一次 LLM 审查；review 时可问人（挂在 tools/execute）</div>
+    </div>
+    <span class="plug-switch locked" title="内置插件不允许停止"><span></span></span>
+    <button class="plug-expand" aria-expanded="false">▾</button>
+  </div>
+</div>
+<div class="plug-card">
+  <div class="plug-card-main">
+    <span class="plug-ico builtin">⛨</span>
+    <div class="plug-body">
+      <div class="plug-title"><span class="plug-name">重复调用检测</span><span class="plug-tag builtin">内置</span><span class="plug-state active">已装载</span></div>
+      <div class="plug-slug">doom-loop</div>
+      <div class="plug-desc">同工具同入参连续第 3 次执行前问人（挂在 tools/execute）</div>
+    </div>
+    <span class="plug-switch locked" title="内置插件不允许停止"><span></span></span>
+    <button class="plug-expand" aria-expanded="false">▾</button>
+  </div>
+</div></div></div>
+<div class="plug-group"><h3>用户插件 <span class="plug-count">1</span></h3>
+<div class="sub">来自 daluo.plugins.ts / DALUO_PLUGINS_FILE / DALUO_PLUGINS；只有这里能启停。</div>
+<div class="plug-grid"><div class="plug-card open">
+  <div class="plug-card-main">
+    <span class="plug-ico user">✧</span>
+    <div class="plug-body">
+      <div class="plug-title"><span class="plug-name">启动动画</span><span class="plug-tag user">用户插件</span><span class="plug-state active">已装载</span></div>
+      <div class="plug-slug">boot-animation</div>
+      <div class="plug-desc">首屏覆盖层 + 多片随机轮换 + 片尾交叉溶解进界面</div>
+    </div>
+    <button class="plug-switch on" role="switch" aria-checked="true"><span></span></button>
+    <button class="plug-expand" aria-expanded="true">▴</button>
+  </div>
+  <div class="plug-detail"><div class="plug-kv"><span>来源</span><code>/Users/you/daluo/packages/plugin-boot-animation/src/index.ts</code></div>
+<div class="plug-kv"><span>装配顺序</span><code>#3</code></div>
+<div class="plug-kv"><span>页面入口</span><a href="#">/plugin-assets/boot-animation/plugin/index.html ↗</a></div>
+<div class="plug-contrib"><span>贡献面</span>
+<div class="plug-contrib-line"><b>同源脚本</b><code>/plugin-assets/plugin/boot-screen.js</code></div>
+<div class="plug-contrib-line"><b>素材挂载</b><code>/plugin-assets/boot-animation/clips/</code><span>支持 Range（视频可拖）</span></div>
+<div class="plug-contrib-line"><b>设置行</b><code>boot-animation:enabled</code><span>显示启动动画</span></div>
+</div>
+<div class="plug-kv"><span>装载日志</span><code>插件：boot-animation 已装载</code></div>
+  </div>
+</div></div></div></div></div></div>
+      <div class="cap">详情不是第二张表：来源、装配顺序、贡献面（与插件 id 同名的脚本/素材/JSON/设置行）、loader 日志都在卡片内展开。页面插件（<code>mount=plugin</code> 且真有 <code>index.html</code>）给<b>同源新标签</b>入口。</div>
+    </div>
+    <!-- 03 -->
+    <div class="gal">
+      <div class="gal-head"><span class="num">03</span>启停立即生效（不重启 serve）<span class="note">写设置 + 弃旧装配 ⇒ 下一条消息起</span></div>
+      <div class="canvas"><div class="settings"><div class="set-nav">
+  <button><span class="g">←</span>返回</button>
+  <div class="gtitle">设置</div>
+  <button><span class="g">◐</span>外观</button>
+  <button><span class="g">◇</span>模型与提供方</button>
+  <button class="on"><span class="g">✧</span>插件</button>
+  <button><span class="g">ⓘ</span>关于</button>
+</div><div class="set-body"><div class="set-title"><h2>插件</h2><span class="muted">装配审计 · 与 agent 实际吃到的是同一份</span></div>
+<div class="plug-head"><span class="plug-dot"></span><span><b>7 个已装载 · 1 个已停用</b></span><span class="grow"></span><span class="plug-locknote">🔒 内置插件不允许停止</span><span class="plug-effective">启停立即生效（下一条消息起）</span><button class="btn">刷新</button></div>
+<div class="plug-sources"><span>来源：</span><code>~/.config/daluo/plugins.ts</code></div><div class="save-bar"><span>✓</span><span class="grow">已停用「tool-guard」：下一条消息起生效（正在跑的回合不拆）</span><button class="btn">知道了</button></div><div class="plug-search"><span>⌕</span><input placeholder="按 id / 名称 / 职责筛选插件…" value=""><button class="ghost" style="visibility:hidden">清空</button></div><div class="plug-group"><h3>内置插件 <span class="plug-count">6</span></h3>
+<div class="sub">三条贡献面的接缝 + 安全/省钱硬闸；只读详情，开关锁定。</div>
+<div class="plug-grid"><div class="plug-card">
+  <div class="plug-card-main">
+    <span class="plug-ico registry">◇</span>
+    <div class="plug-body">
+      <div class="plug-title"><span class="plug-name">设置行注册表</span><span class="plug-tag registry">注册表</span><span class="plug-state active">已装载</span></div>
+      <div class="plug-slug">plugin-ui</div>
+      <div class="plug-desc">插件向设置页贡献可渲染的一行（label + 值 + 宿主侧读写，/plugin-ui）</div>
+    </div>
+    <span class="plug-switch locked" title="内置插件不允许停止"><span></span></span>
+    <button class="plug-expand" aria-expanded="false">▾</button>
+  </div>
+</div>
+<div class="plug-card">
+  <div class="plug-card-main">
+    <span class="plug-ico registry">◇</span>
+    <div class="plug-body">
+      <div class="plug-title"><span class="plug-name">插件工具注册表</span><span class="plug-tag registry">注册表</span><span class="plug-state active">已装载</span></div>
+      <div class="plug-slug">plugin-tools</div>
+      <div class="plug-desc">插件贡献模型可调用的工具；与内置工具撞名即抛错（不允许静默覆盖）</div>
+    </div>
+    <span class="plug-switch locked" title="内置插件不允许停止"><span></span></span>
+    <button class="plug-expand" aria-expanded="false">▾</button>
+  </div>
+</div>
+<div class="plug-card">
+  <div class="plug-card-main">
+    <span class="plug-ico registry">◇</span>
+    <div class="plug-body">
+      <div class="plug-title"><span class="plug-name">页面贡献注册表</span><span class="plug-tag registry">注册表</span><span class="plug-state active">已装载</span></div>
+      <div class="plug-slug">plugin-page</div>
+      <div class="plug-desc">同源脚本 / 素材挂载 / 动态 JSON 三条路由（/plugin-assets、/plugin-data）</div>
+    </div>
+    <span class="plug-switch locked" title="内置插件不允许停止"><span></span></span>
+    <button class="plug-expand" aria-expanded="false">▾</button>
+  </div>
+</div>
+<div class="plug-card">
+  <div class="plug-card-main">
+    <span class="plug-ico builtin">⛨</span>
+    <div class="plug-body">
+      <div class="plug-title"><span class="plug-name">策略门</span><span class="plug-tag builtin">内置</span><span class="plug-state active">已装载</span></div>
+      <div class="plug-slug">policy</div>
+      <div class="plug-desc">路径门 / 权限档 / ask（挂在 tools/pre-execute，放行必须 next()）</div>
+    </div>
+    <span class="plug-switch locked" title="内置插件不允许停止"><span></span></span>
+    <button class="plug-expand" aria-expanded="false">▾</button>
+  </div>
+</div>
+<div class="plug-card">
+  <div class="plug-card-main">
+    <span class="plug-ico builtin">⛨</span>
+    <div class="plug-body">
+      <div class="plug-title"><span class="plug-name">Guardian 审查</span><span class="plug-tag builtin">内置</span><span class="plug-state active">已装载</span></div>
+      <div class="plug-slug">guardian</div>
+      <div class="plug-desc">执行前一次 LLM 审查；review 时可问人（挂在 tools/execute）</div>
+    </div>
+    <span class="plug-switch locked" title="内置插件不允许停止"><span></span></span>
+    <button class="plug-expand" aria-expanded="false">▾</button>
+  </div>
+</div>
+<div class="plug-card">
+  <div class="plug-card-main">
+    <span class="plug-ico builtin">⛨</span>
+    <div class="plug-body">
+      <div class="plug-title"><span class="plug-name">重复调用检测</span><span class="plug-tag builtin">内置</span><span class="plug-state active">已装载</span></div>
+      <div class="plug-slug">doom-loop</div>
+      <div class="plug-desc">同工具同入参连续第 3 次执行前问人（挂在 tools/execute）</div>
+    </div>
+    <span class="plug-switch locked" title="内置插件不允许停止"><span></span></span>
+    <button class="plug-expand" aria-expanded="false">▾</button>
+  </div>
+</div></div></div>
+<div class="plug-group"><h3>用户插件 <span class="plug-count">2</span></h3>
+<div class="sub">来自 daluo.plugins.ts / DALUO_PLUGINS_FILE / DALUO_PLUGINS；只有这里能启停。</div>
+<div class="plug-grid"><div class="plug-card off">
+  <div class="plug-card-main">
+    <span class="plug-ico user">✧</span>
+    <div class="plug-body">
+      <div class="plug-title"><span class="plug-name">工具守卫</span><span class="plug-tag user">用户插件</span><span class="plug-state disabled">已停用</span></div>
+      <div class="plug-slug">tool-guard</div>
+      <div class="plug-desc">拒绝 bash（插件提供开关）；停用后下一条消息起不再拦截</div>
+    </div>
+    <button class="plug-switch" role="switch" aria-checked="false"><span></span></button>
+    <button class="plug-expand" aria-expanded="false">▾</button>
+  </div>
+</div>
+<div class="plug-card">
+  <div class="plug-card-main">
+    <span class="plug-ico user">✧</span>
+    <div class="plug-body">
+      <div class="plug-title"><span class="plug-name">启动动画</span><span class="plug-tag user">用户插件</span><span class="plug-state active">已装载</span></div>
+      <div class="plug-slug">boot-animation</div>
+      <div class="plug-desc">首屏覆盖层 + 多片随机轮换 + 片尾交叉溶解进界面</div>
+    </div>
+    <button class="plug-switch on" role="switch" aria-checked="true"><span></span></button>
+    <button class="plug-expand" aria-expanded="false">▾</button>
+  </div>
+</div></div></div></div></div></div>
+      <div class="cap">用户定稿「立即生效」：开关只写设置 <code>plugins.disabled</code>，服务端<b>弃掉按根缓存的装配</b>，下一条消息重新装配——不重启 serve、不中断当前回合（正在跑的回合不热拆，文案如实写）。<b>停用 ≠ 失败</b>：卡片标「已停用」，不是「装载失败」。</div>
+    </div>
+    <!-- 04 -->
+    <div class="gal">
+      <div class="gal-head"><span class="num">04</span>失败 / 空态如实<span class="note">loader 原话 + 没配 vs 被筛掉</span></div>
+      <div class="canvas"><div class="settings"><div class="set-nav">
+  <button><span class="g">←</span>返回</button>
+  <div class="gtitle">设置</div>
+  <button><span class="g">◐</span>外观</button>
+  <button><span class="g">◇</span>模型与提供方</button>
+  <button class="on"><span class="g">✧</span>插件</button>
+  <button><span class="g">ⓘ</span>关于</button>
+</div><div class="set-body"><div class="set-title"><h2>插件</h2><span class="muted">装配失败 · 失败行不隐藏、不改写原因</span></div>
+<div style="display:flex;gap:8px;padding:8px 10px;border:1px solid color-mix(in srgb,var(--red) 35%,var(--border));border-radius:9px;background:color-mix(in srgb,var(--red) 7%,var(--panel));font-size:11.5px;color:var(--text-2)"><span style="color:var(--red)">⚠</span><span style="flex:1">插件装载失败（1 条）</span><button class="btn">重试</button></div>
+<div class="plug-group"><h3>装载失败的行</h3><div class="sub">loader 原话照抄（来源 + 原因）。修好配置后重启 serve 或重新装配。</div>
+<div class="plug-card" style="padding:8px 10px"><div class="plug-logline"><code>broken</code><span class="plug-slug">./no-such-plugin.ts</span><span class="plug-bad">import 失败：Cannot find module '/…/no-such-plugin.ts' imported from /…/plugins.ts</span></div></div></div>
+<div class="set-title" style="margin-top:4px"><h2>插件</h2><span class="muted">筛选空态 · 没配 vs 被筛掉，两句话分开说</span></div>
+<div class="plug-search"><span>⌕</span><input placeholder="按 id / 名称 / 职责筛选插件…" value="策略"><button class="ghost">清空</button></div><div class="plug-group"><h3>内置插件 <span class="plug-count">0</span></h3><div class="sub">三条贡献面的接缝 + 安全/省钱硬闸；只读详情，开关锁定。</div>
+<div class="plug-grid"></div></div>
+<div class="plug-group"><h3>用户插件 <span class="plug-count">0</span></h3><div class="sub">来自 daluo.plugins.ts / DALUO_PLUGINS_FILE / DALUO_PLUGINS；只有这里能启停。</div>
+<div class="plug-empty">没有匹配的用户插件——清掉筛选看看。</div></div></div></div></div>
+      <div class="cap">装配抛 <code>PluginLoadError</code> 时：<code>ok:false</code> + loader 原话行（来源 + 原因），<b>不显示空列表、不改写原因</b>；用户插件区区分「没有配置」与「被筛选掉」——混了用户会以为插件被删了。</div>
+    </div>
+  </div>
+  <div class="final">
+    <h2>定稿口径（可核对）</h2>
+    <table>
+      <tr><th>问题</th><th>定稿</th><th>落点</th></tr>
+      <tr><td>页面形态</td><td>设置<b>整页</b>，左导航新增「插件」一节</td><td><code>SettingsPage</code> 新 section + <code>PluginSettings</code></td></tr>
+      <tr><td>内置插件</td><td>画成<b>卡片</b>（标题/职责/slug/分类/状态），只读详情</td><td><code>GET /plugins</code> 的 <code>builtin</code>（<code>kind=registry|builtin</code>）</td></tr>
+      <tr><td>启停</td><td>用户插件可停；<b>立即生效</b> = 写设置 + 弃旧装配，下一条消息重新装配</td><td><code>POST /plugins/toggle</code> + <code>plugins.disabled</code></td></tr>
+      <tr><td>内置能不能停</td><td><b>不允许</b>——页面开关锁死，服务端直调也 403</td><td><code>locked:true</code> + 403 <code>forbidden</code></td></tr>
+      <tr><td>失败 / 空态</td><td>loader 原话照抄；没配 vs 被筛掉分开说；<b>不伪造</b>贡献面</td><td><code>ok:false + rows</code>；只列与插件 id 同名的贡献</td></tr>
+    </table>
+    <p class="meta" style="margin:10px 0 0">边界：①「立即生效」= <b>下一条消息</b>起（正在跑的回合不热拆）；②启停只覆盖<b>配置文件里的用户插件</b>，不覆盖进程环境里临时加的；③贡献面归因只认「与插件 id 同名」的注册项，对不上就不列（不硬塞给某个插件）。</p>
   </div>
 </div>
 <script>
+  // `?only=N`：单独看某一帧（真浏览器截图用；与其它模块原型同一约定）
   const only = new URLSearchParams(location.search).get('only')
-  if (only !== null) {
-    document.querySelector('.board').classList.add('only')
-    document.querySelectorAll('.board-head').forEach(function (el) { el.remove() })
-    document.querySelectorAll('.grid > .gal').forEach(function (el, index) {
-      if (String(index + 1) !== only) el.remove()
-    })
-  }
+  if (only !== null) document.querySelectorAll('.gal').forEach((el, i) => el.style.display = i + 1 === Number(only) ? '' : 'none')
 </script>
 </body>
 </html>

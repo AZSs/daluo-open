@@ -1,7 +1,7 @@
 {
   "redline": 800,
   "files": {
-    "packages/server/src/server.ts": 4592,
+    "packages/server/src/server.ts": 4607,
     "packages/core/src/agent/team/service.ts": 1530,
     "packages/core/src/agent/runner.ts": 1298,
     "packages/core/src/session/event/schema.ts": 1085,
@@ -10,6 +10,13 @@
     "packages/plugin-boot-animation/src/client/boot-screen.js": 1072
   },
   "notes": [
+    {
+      "date": "2026-11-04",
+      "file": "packages/server/src/server.ts",
+      "from": 4592,
+      "to": 4607,
+      "reason": "模块 11「插件」页（spec/web-ui.md 模块 11 + spec/plugin-system.md 演进节）：+15 行 = import 1 行 + `SETTING_PLUGINS_DISABLED` 进既有设置常量 import 1 行 + `decisionFor` 里把停用列表交给装配 1 行 + 路由 spread（`pluginManagementRoutes({ assembly, settingsFile, reload })` 12 行，reload 要 dispose 旧装配）。**已先治本**：列表/启停逻辑全在 `plugin-management.ts`（新文件），server.ts 只留载体专属的接线（pageAssembly 与 decisionAssembly 缓存只有载体知道）。**为什么必须在这里**：设置文件路径（configDir）与按根缓存的装配生命周期都是载体事实（与 P1-70 hooks 同一条理由）。治本路径：下次拆 server.ts 时把「设置文件读写 + 装配缓存失效」一起抽成 `assembly-cache.ts`（触发条件：再往这个缓存加第三件东西）。"
+    },
     {
       "date": "2026-11-02",
       "file": "packages/server/src/server.ts",

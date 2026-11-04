@@ -75,6 +75,7 @@ import {
   type StaticMount,
 } from './static.ts'
 import { pluginPageRoutes } from './plugin-page.ts'
+import { pluginManagementRoutes } from './plugin-management.ts'
 import { webRoutes, webShell, type WebServerOptions } from './web.ts'
 import { isWithinDir, liveWriterPid, probeProvider, readRepairs, writerBusyMessage } from '@daluo/core/internal'
 import { 是会话日志名 } from '@daluo/core/internal'
@@ -120,6 +121,7 @@ import {
   SETTING_PICKER_ROOTS,
   SETTING_MODEL_DEFAULT,
   SETTING_MODELS_KNOWN,
+  SETTING_PLUGINS_DISABLED,
 } from '@daluo/core/internal'
 
 import {
@@ -1025,6 +1027,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       // 与"按根缓存"不冲突：内置工具是装配级常量，换根时这份缓存一起换。
       builtinTools,
       env: process.env, // 与工具面同约定（DALUO_PLUGINS / DALUO_PLUGINS_FILE 走进程环境）
+      disabledPlugins: stringListSetting(loadSettingsSync(globalSettingsFile(configDir())), SETTING_PLUGINS_DISABLED) ?? [],
       externalHooks: 外部Hook配置(loadSettingsSync(globalSettingsFile(configDir())).values).configs, // P1-70：用户级 hooks.commands（脏项逐条丢）
       policy: {
         ...(opts.policyAsk ? { ask: opts.policyAsk } : {}),
@@ -3858,6 +3861,18 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     // 页面侧插件的素材面与数据面（spec/plugin-page.md）：路由与处理器都在 plugin-page.ts，
     // 这里只把「按根缓存的决策点装配」注入进去（它属于载体）。
     ...pluginPageRoutes(pageAssembly),
+    // 模块 11「插件」页（spec/web-ui.md）：列表读的是**同一次装配**；启停只写设置 + 弃旧装配
+    //（下一条消息重新装配 ⇒ 立即生效，不重启 serve；内置/注册表在服务端 403，不允许停止）。
+    ...pluginManagementRoutes({
+      assembly: pageAssembly,
+      settingsFile: () => globalSettingsFile(configDir()),
+      reload: async () => {
+        const 旧 = decisionAssembly
+        decisionAssembly = undefined
+        decisionRoot = undefined
+        if (旧 !== undefined) await 旧.then((a) => a.dispose()).catch(() => undefined)
+      },
+    }),
     // Vite 前端的带 hash 资源（`spec/web-frontend.md` 决策 3）：`/assets/*`，处理器在 `web.ts`。
     // 与内建 UI 走同一条让位规则——`ui: false` 时产品 SPA 占 `/`，不该被内建前端截走
     // （R2「谁占 `/` 由装配方定」）。

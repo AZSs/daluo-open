@@ -69,6 +69,17 @@ export const SETTING_PERMISSION_READ_ONLY_PROGRAMS = 'permission.readOnlyProgram
 export const SETTING_HOOKS_COMMANDS = 'hooks.commands'
 
 /**
+ * **被页面停用的用户插件 id**（模块 11「插件」页，`spec/plugin-system.md` 演进节）。
+ *
+ * 只放**用户插件**的 id：内置 / 注册表插件不允许停止（用户 2026-11-04 定稿），所以这里写进去
+ * 也不会让它们停（装配侧只对用户条目过滤）。缺省空数组 = 全启，行为与改动前逐字相同。
+ *
+ * 为什么落在 settings.json 而不是插件配置文件里：开关是**用户偏好**（跟主题同类），而插件配置是
+ * `daluo.plugins.ts`（可能随仓库分发）——让页面去改仓库里的 TS 是不合理的（也不安全）。
+ */
+export const SETTING_PLUGINS_DISABLED = 'plugins.disabled'
+
+/**
  * 从设置值里读出外部 hook 配置（**三载体同源的一处**）：脏项逐条丢、缺省补齐都在
  * `normalizeHookConfigs` 里，载体拿到的是「已经能用」的数组，不再各自判一遍形状。
  *
