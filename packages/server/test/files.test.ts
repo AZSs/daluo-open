@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { LlmClient } from '@daluo/core'
-import { MAX_ENTRIES, MAX_LINES, MAX_PAGE_BYTES } from '../src/files.ts'
+import { FileApiError, MAX_ENTRIES, MAX_LINES, MAX_PAGE_BYTES, MAX_RAW_BYTES, readWorkspaceBytes } from '../src/files.ts'
 import { createDaluoServer } from '../src/server.ts'
 
 /**
@@ -282,6 +282,122 @@ describe('文件版本信号（spec/web-files.md 决策 7，2026-09-17）', () =
       expect(outside.status).toBe(400)
       const anon = await fetch(`${h.base}/file-version?path=a.txt`)
       expect(anon.status).toBe(401)
+    } finally {
+      await h.close()
+    }
+  })
+})
+
+/**
+ * 图片/字节读面（`GET /file/raw`，模块 10 P1 图片预览，2026-11-04）。
+ *
+ * 与 `/file`（文本页）分开的理由是**呈现的是字节而不是文本**：图片预览要的是原始字节，
+ * 不能走 UTF-8 解码（会 415）、也不能把 5 MiB 的图截成「一页」。两条硬约束照旧：
+ * ① 越界与 `/file` 同一道路径门；② 超上限**拒绝（413）而不是静默截断**——半张图比报错更坏。
+ */
+describe('图片字节读面（GET /file/raw；P1 图片预览）', () => {
+  const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01, 0x02, 0xff])
+
+  it('★ readWorkspaceBytes：字节与 size 如实；maxBytes 超限 ⇒ 413 payload-too-large（不截断）', async () => {
+    const dir = await tempDir()
+    await writeFile(join(dir, 'img.png'), PNG_SIG)
+    await mkdir(join(dir, 'sub'))
+    const read = await readWorkspaceBytes(dir, 'img.png')
+    expect(Buffer.from(read.bytes).equals(PNG_SIG)).toBe(true)
+    expect(read.size).toBe(PNG_SIG.length)
+    // 缺省上限是 16 MiB（图片预览的量级；再大就该走「分段/外部工具」）
+    expect(MAX_RAW_BYTES).toBe(16 * 1024 * 1024)
+    // 边界：恰好等于上限 ⇒ 放行
+    expect((await readWorkspaceBytes(dir, 'img.png', { maxBytes: PNG_SIG.length })).size).toBe(PNG_SIG.length)
+    // 上限比文件小 1 字节 ⇒ 413（**不是**回一半字节）
+    const error = await readWorkspaceBytes(dir, 'img.png', { maxBytes: PNG_SIG.length - 1 }).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(FileApiError)
+    expect((error as FileApiError).status).toBe(413)
+    expect((error as FileApiError).code).toBe('payload-too-large')
+    // 与 /file 同一套边界码：不存在 404、目录 400、坏 maxBytes 400
+    await expect(readWorkspaceBytes(dir, 'nope.png')).rejects.toMatchObject({ status: 404, code: 'not-found' })
+    await expect(readWorkspaceBytes(dir, 'sub')).rejects.toMatchObject({ status: 400, code: 'not-regular-file' })
+    await expect(readWorkspaceBytes(dir, '')).rejects.toMatchObject({ status: 400, code: 'bad-request' })
+    for (const bad of [0, -1, 1.5, Number.NaN]) {
+      await expect(readWorkspaceBytes(dir, 'img.png', { maxBytes: bad })).rejects.toMatchObject({ status: 400, code: 'bad-request' })
+    }
+  })
+
+  it('★ /file/raw：图片字节原样、content-type 按扩展名、nosniff/no-store/content-length 都在', async () => {
+    const dir = await tempDir()
+    await writeFile(join(dir, 'img.png'), PNG_SIG)
+    const h = await startServer(dir)
+    try {
+      const res = await fetch(`${h.base}/file/raw?path=img.png`, { headers: { cookie: h.cookie } })
+      expect(res.status).toBe(200)
+      expect(res.headers.get('content-type')).toBe('image/png')
+      expect(res.headers.get('x-content-type-options'), 'nosniff：这条端点回吐工作区字节，不能被当文档解释').toBe('nosniff')
+      expect(res.headers.get('cache-control'), 'no-store：预览要看到磁盘上的当前那份').toBe('no-store')
+      expect(res.headers.get('content-length')).toBe(String(PNG_SIG.length))
+      // 直连导航（不是 <img>）时 SVG 里的脚本本来会同源执行；沙箱 CSP 让这条 URL 永远只是「资源」
+      const 沙箱 = res.headers.get('content-security-policy')
+      expect(沙箱, 'SVG 直连导航要有 sandbox：图片面不该是文档面').toContain('sandbox')
+      expect(沙箱).toContain("default-src 'none'")
+      expect(Buffer.from(await res.arrayBuffer()).equals(PNG_SIG), '字节必须逐字节相等（不能被文本层改动）').toBe(true)
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('★ content-type 只认图片扩展名；陌生/文本扩展名一律 application/octet-stream（绝不 text/html）', async () => {
+    const dir = await tempDir()
+    const cases: [string, string][] = [
+      ['a.png', 'image/png'],
+      ['a.jpg', 'image/jpeg'],
+      ['a.jpeg', 'image/jpeg'],
+      ['a.gif', 'image/gif'],
+      ['a.webp', 'image/webp'],
+      ['a.svg', 'image/svg+xml'],
+      ['a.avif', 'image/avif'],
+      ['a.bmp', 'image/bmp'],
+      ['a.ico', 'image/x-icon'],
+      // 其余一律八位字节流——尤其 .html：工作区里的 HTML 不能因为「扩展名认识」就被当文档执行
+      ['a.bin', 'application/octet-stream'],
+      ['a.html', 'application/octet-stream'],
+      ['a.txt', 'application/octet-stream'],
+    ]
+    for (const [name] of cases) await writeFile(join(dir, name), Buffer.from([1, 2, 3]))
+    const h = await startServer(dir)
+    try {
+      for (const [name, type] of cases) {
+        const res = await fetch(`${h.base}/file/raw?path=${encodeURIComponent(name)}`, { headers: { cookie: h.cookie } })
+        expect(res.status, name).toBe(200)
+        expect(res.headers.get('content-type'), name).toBe(type)
+        await res.arrayBuffer()
+      }
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('★ /file/raw 的边界与 /file 同一套：越界 400、不存在 404、目录 400、无 cookie 401；错误体不泄露绝对路径', async () => {
+    const dir = await tempDir()
+    await writeFile(join(dir, 'ok.png'), PNG_SIG)
+    await mkdir(join(dir, 'sub'))
+    await symlink('/etc/hosts', join(dir, 'escape'))
+    const h = await startServer(dir)
+    try {
+      const cases: [string, number][] = [
+        ['/file/raw?path=../../etc/passwd', 400],
+        ['/file/raw?path=%2Fetc%2Fpasswd', 400],
+        ['/file/raw?path=escape', 400],
+        ['/file/raw?path=nope.png', 404],
+        ['/file/raw?path=sub', 400],
+        ['/file/raw?path=', 400],
+      ]
+      for (const [path, status] of cases) {
+        const res = await fetch(`${h.base}${path}`, { headers: { cookie: h.cookie } })
+        expect(res.status, path).toBe(status)
+        const body = (await res.json()) as Record<string, unknown>
+        expect(typeof body.code, `${path} 带稳定 code`).toBe('string')
+        expect(JSON.stringify(body), `${path} 不得泄露工作区绝对路径`).not.toContain(dir)
+      }
+      expect((await fetch(`${h.base}/file/raw?path=ok.png`)).status, '这条端点也要 cookie').toBe(401)
     } finally {
       await h.close()
     }

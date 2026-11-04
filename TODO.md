@@ -1124,6 +1124,26 @@
       CDP 真数据 8 轮 14 步 73 格，头部用量合计、工具格 6 tab、参数/用量 tab 实测；npm run check 全绿。
       边界：子调用折叠不做（投影无嵌套调用标识，不摆假开关）；TTFT 不可用（日志不落首 token 时刻）；
       虚拟滚动/时间概览条 P2 暂缓。
+    - [x] **模块 10：右栏 dock 深化 P0+P1**（2026-11-04，用户「可以，没什么问题，允许上 xterm，P0,P1,P2，按顺序来」）：
+      原型 `packages/web/prototype/module10-dock.html`（5 张状态卡，真数据）；spec 见 `spec/web-ui.md` 模块 10、
+      `spec/web-files.md` 决策 8、`spec/web-terminal.md` 演进节。
+      P0：拖拽调宽（280–640，双击复位 420，localStorage 记忆）+ 文件 tab 树与代码预览同屏/单栏两布局（树在选择时
+      不卸载）+ `/file` 分页预览（行号/轻量着色/面包屑/刷新/换行/复制路径/加载更多/字节数）+ `/file-version` 磁盘
+      变更条（announce 不 apply）+ 改动 tab 真 diff（双列行号、`+`绿`−`红、增删统计、展开给全高）+ **xterm.js 6**
+      多终端（`/terminal/events?raw=1` 原始流 + 12ms 合批 `send {raw:true}` + fit 后 `resize` 250ms 防抖 +
+      亮/暗主题跟随）+ 44px rail 记住上次 tab + footer 分支/改动数/运行终端数。
+      P1：Markdown 预览（与对话同一 `renderMarkdown`）+ **图片预览**（新 `GET /file/raw`：16MiB 上限、仅图片
+      content-type、超限 413 不截断、`sandbox` CSP；页面 `webCsp` 放行 `img-src 'self'`）+ 右键菜单（复制相对/绝对
+      路径、在 Finder 中显示，走 `/open-external {path,reveal}`，Linux 无选中语义 501）+ 终端真历史（↑↓ 直通 PTY）。
+      服务端：`/file/raw` + `/open-external` 的 `path`/`reveal`（越界 400 不碰执行口；macOS `open -R`、Windows
+      `explorer /select,`、Linux 501）；core：PTY 原始字节流（`rawSnapshotMaxBytes` 512KiB）与 `rawSnapshot()`。
+      验证：web `dock.test.ts` 15/15；core `terminal/session.test.ts` 15/15（+1 原始流判据）；server
+      `terminal.test.ts`（+1 raw SSE）、`files.test.ts` 14/14（+4 `/file/raw` 与 sandbox CSP）、`open-external.test.ts`
+      12/12、`web.test.ts`（CSP 翻面 1 条）；`npm run typecheck` 0；`vite build`；CDP 真工作区（`s-1793689243823.jsonl`）
+      真数据：代码 247 行/259 段着色、README 渲染 h1+7 h2+8 代码块、PNG 真显示 3040×2216、改动 tab `+17 −0` 双列行号、
+      真 zsh 提示符 + `echo hi` 回车回显 + ↑ 召回、拖宽 420→516 刷新仍 516、双击 420、rail 展开「终端」记住 tab；
+      `npm run check` 全绿。
+      边界：P2（浮动面板/多分栏、PDF/Office 预览）未做，需先出原型卡；终端字号/字体未接设置；大文件无虚拟滚动。
     - [x] **同一轮多条助手消息合并成一个块**（用户反馈「他们这不属于同一批调用吗」）：
       `threadGroups.ts` 的 `分块()` 把连续助手消息合成一个助手块（用户消息不合并）；
       助手块只画一次头像/名字/模型/时间，块内按原顺序渲染 思考折叠 / 正文 / 工具卡；

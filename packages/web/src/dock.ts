@@ -1,0 +1,316 @@
+/**
+ * 右栏 dock 的纯逻辑：面板宽度夹取、文件分类、补丁解析、轻量着色、终端状态文案。
+ *
+ * 放在这里而不是组件里，是为了能单测（宽度的越界/坏值、diff 双列行号、着色边界这些
+ * 都是纯函数就能钉住的；组件只负责把结果画出来）。
+ */
+import type { TerminalStatus } from './api.ts'
+
+/** 面板宽度上下限与缺省（`spec/web-ui.md` 模块 10：拖拽 280–640，缺省 420）。 */
+export const 面板最小宽 = 280
+export const 面板最大宽 = 640
+export const 面板默认宽 = 420
+
+/** 宽度夹取：坏值/空值一律走缺省（不猜用户想要多宽），越界夹到边界。 */
+export function 夹取宽(value: unknown): number {
+  if (value === null || value === undefined || value === '') return 面板默认宽
+  const n = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(n)) return 面板默认宽
+  return Math.min(面板最大宽, Math.max(面板最小宽, Math.round(n)))
+}
+
+export type 面板tab = 'files' | 'term' | 'diff'
+export const 面板宽键 = 'daluo.dock.width'
+export const 面板tab键 = 'daluo.dock.tab'
+
+/** 最小 Storage 形状（测试可注入假对象；浏览器里就是 localStorage）。 */
+export interface StorageLike {
+  getItem(key: string): string | null
+  setItem(key: string, value: string): void
+  removeItem(key: string): void
+}
+
+const 浏览器storage = (): StorageLike | null => {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage
+  } catch {
+    return null
+  }
+}
+
+/** 读记忆宽度：没存/坏值/读不到都走缺省（隐私模式里 localStorage 会抛，不许把面板带崩）。 */
+export function 读取面板宽(storage: StorageLike | null = 浏览器storage()): number {
+  if (storage === null) return 面板默认宽
+  try {
+    return 夹取宽(storage.getItem(面板宽键))
+  } catch {
+    return 面板默认宽
+  }
+}
+
+/** 写记忆宽度：先夹取再存；写失败只影响「下次打开记不记得」，返回最终宽度。 */
+export function 保存面板宽(storage: StorageLike | null = 浏览器storage(), width?: unknown): number {
+  const value = width === undefined ? 面板默认宽 : 夹取宽(width)
+  if (storage === null) return value
+  try {
+    storage.setItem(面板宽键, String(value))
+  } catch {
+    /* 配额满/隐私模式：记不住就记不住，不影响本次 */
+  }
+  return value
+}
+
+/** 读上次的 tab（收起 rail 展开时回到上次看的那页）；只认三个 tab，其余回文件。 */
+export function 读取面板tab(storage: StorageLike | null = 浏览器storage()): 面板tab {
+  if (storage === null) return 'files'
+  try {
+    const raw = storage.getItem(面板tab键)
+    return raw === 'term' || raw === 'diff' ? raw : 'files'
+  } catch {
+    return 'files'
+  }
+}
+
+export function 保存面板tab(storage: StorageLike | null = 浏览器storage(), tab: 面板tab): 面板tab {
+  if (storage !== null) {
+    try {
+      storage.setItem(面板tab键, tab)
+    } catch {
+      /* 同上：记不住不影响本次 */
+    }
+  }
+  return tab
+}
+
+export type 文本类型 = 'image' | 'markdown' | 'code' | 'text' | 'binary'
+
+const 图片扩展名 = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif', 'heic'])
+const 代码扩展名 = new Set([
+  'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'json', 'jsonc', 'css', 'scss', 'less', 'html', 'htm', 'vue', 'svelte',
+  'py', 'rb', 'go', 'rs', 'java', 'kt', 'c', 'h', 'cc', 'cpp', 'hpp', 'cs', 'swift', 'php', 'lua', 'sh', 'bash', 'zsh',
+  'fish', 'ps1', 'sql', 'yaml', 'yml', 'toml', 'ini', 'xml', 'gradle', 'dockerfile', 'makefile', 'cmake', 'proto',
+])
+const 文本扩展名 = new Set(['txt', 'log', 'csv', 'tsv', 'env', 'lock', 'gitignore', 'editorconfig', 'patch', 'diff', 'license'])
+const 二进制扩展名 = new Set([
+  'wasm', 'pdf', 'zip', 'gz', 'tgz', 'tar', 'bz2', 'xz', '7z', 'rar', 'jar', 'exe', 'dll', 'so', 'dylib', 'o', 'a',
+  'class', 'pyc', 'woff', 'woff2', 'ttf', 'otf', 'eot', 'mp3', 'mp4', 'mov', 'avi', 'webm', 'wav', 'flac', 'docx',
+  'xlsx', 'pptx', 'doc', 'xls', 'ppt',
+])
+
+/** 按扩展名（或特殊无扩展名）分类：预览走哪条路由此决定。未知扩展名当纯文本（能读就读，读失败页面报错）。 */
+export function 文件类型(path: string): 文本类型 {
+  const name = path.slice(path.lastIndexOf('/') + 1)
+  const dot = name.lastIndexOf('.')
+  const ext = (dot > 0 ? name.slice(dot + 1) : name).toLowerCase()
+  if (图片扩展名.has(ext)) return 'image'
+  if (ext === 'md' || ext === 'markdown' || ext === 'mdx') return 'markdown'
+  if (代码扩展名.has(ext)) return 'code'
+  if (文本扩展名.has(ext) || name === 'LICENSE' || name === 'Makefile' || name === 'Dockerfile') return 'text'
+  if (二进制扩展名.has(ext)) return 'binary'
+  return 'text'
+}
+
+/** 文本类（代码/Markdown/纯文本）能按 `/file` 读；图片走字节端点；二进制如实说不支持。 */
+export function 可否文本预览(type: 文本类型): boolean {
+  return type === 'code' || type === 'markdown' || type === 'text'
+}
+
+/** 路径拆成「目录 + 文件名」（面包屑里目录暗、文件名亮）。 */
+export function 拆分路径(path: string): { dir: string; name: string } {
+  const at = path.lastIndexOf('/')
+  return at < 0 ? { dir: '', name: path } : { dir: path.slice(0, at), name: path.slice(at + 1) }
+}
+
+/** 字节数 → 人话（预览头/文件树用）。 */
+export function 格式化字节(size: number): string {
+  if (!Number.isFinite(size) || size < 0) return '—'
+  if (size < 1024) return `${String(Math.round(size))} B`
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`
+}
+
+export interface 补丁行 {
+  readonly kind: 'add' | 'del' | 'ctx' | 'hunk' | 'meta'
+  /** 旧文件行号（新增行没有）。 */
+  readonly oldLine: number | null
+  /** 新文件行号（删除行没有）。 */
+  readonly newLine: number | null
+  readonly text: string
+}
+
+/** 解析 unified diff：双列行号、hunk 头、文件头/`\ No newline` 归 meta（测试钉住逐行值）。 */
+export function 解析补丁(diff: string): { 行: 补丁行[]; 增: number; 删: number } {
+  if (diff === '') return { 行: [], 增: 0, 删: 0 }
+  const 行: 补丁行[] = []
+  let oldLine = 0
+  let newLine = 0
+  let 增 = 0
+  let 删 = 0
+  for (const raw of diff.split('\n')) {
+    // **文件头先判**：`+++ b/x` / `--- a/x` 也是 +/- 开头，先当增删行会把补丁头算进行数（真 bug）
+    if (raw.startsWith('diff --git') || raw.startsWith('index ') || raw.startsWith('--- ') || raw.startsWith('+++ ') || raw.startsWith('\\')) {
+      行.push({ kind: 'meta', oldLine: null, newLine: null, text: raw })
+      continue
+    }
+    if (raw.startsWith('@@')) {
+      const m = /-(\d+)(?:,\d+)? \+(\d+)(?:,\d+)?/.exec(raw)
+      if (m !== null) {
+        oldLine = Number(m[1])
+        newLine = Number(m[2])
+      }
+      const 正文 = raw.slice(raw.indexOf('@@', 2) + 2).trim()
+      行.push({ kind: 'hunk', oldLine: null, newLine: null, text: `@@ ${正文}` })
+      continue
+    }
+    if (raw.startsWith('+')) {
+      行.push({ kind: 'add', oldLine: null, newLine, text: raw.slice(1) })
+      newLine += 1
+      增 += 1
+      continue
+    }
+    if (raw.startsWith('-')) {
+      行.push({ kind: 'del', oldLine, newLine: null, text: raw.slice(1) })
+      oldLine += 1
+      删 += 1
+      continue
+    }
+    if (raw.startsWith(' ')) {
+      行.push({ kind: 'ctx', oldLine, newLine, text: raw.slice(1) })
+      oldLine += 1
+      newLine += 1
+      continue
+    }
+    // 文件头（diff --git / index / --- / +++）与 `\ No newline at end of file`：不进内容列
+    行.push({ kind: 'meta', oldLine: null, newLine: null, text: raw })
+  }
+  return { 行, 增, 删 }
+}
+
+export interface 着色段 {
+  readonly cls: 'k' | 's' | 'c' | 'n' | ''
+  readonly text: string
+}
+
+const 关键词 = new Set<string>([
+  'import', 'from', 'export', 'const', 'let', 'var', 'type', 'interface', 'function', 'return', 'if', 'else', 'new',
+  'async', 'await', 'readonly', 'true', 'false', 'undefined', 'null', 'for', 'of', 'in', 'as', 'void', 'class',
+  'extends', 'implements', 'default', 'this', 'typeof', 'switch', 'case', 'break', 'continue', 'try', 'catch',
+  'throw', 'def', 'elif', 'fn', 'pub', 'struct', 'impl', 'match', 'package', 'func', 'defer', 'select', 'range',
+  'and', 'or', 'not', 'is', 'with', 'lambda', 'yield', 'pass', 'raise', 'except', 'finally', 'while', 'do', 'end',
+])
+
+const 是标识符 = (ch: string): boolean => /[A-Za-z0-9_$]/.test(ch)
+
+/**
+ * 单行轻量着色：返回「段」由渲染层拼 `<span class>`（不在纯函数里拼 HTML，转义归 React）。
+ * 顺序敏感：先注释/字符串再关键词——否则 `"http://x"` 里的 `//` 会被吞成注释。
+ */
+export function 语法着色行(line: string): readonly 着色段[] {
+  const out: 着色段[] = []
+  let plain = ''
+  const flush = (): void => {
+    if (plain !== '') {
+      out.push({ cls: '', text: plain })
+      plain = ''
+    }
+  }
+  let i = 0
+  while (i < line.length) {
+    const ch = line[i] ?? ''
+    if (ch === '/' && line[i + 1] === '/') {
+      flush()
+      out.push({ cls: 'c', text: line.slice(i) })
+      return out
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      flush()
+      let j = i + 1
+      while (j < line.length) {
+        const c = line[j] ?? ''
+        if (c === '\\' && j + 1 < line.length) {
+          j += 2
+          continue
+        }
+        if (c === ch) {
+          j += 1
+          break
+        }
+        j += 1
+      }
+      out.push({ cls: 's', text: line.slice(i, j) })
+      i = j
+      continue
+    }
+    if (是标识符(ch) && !/^\d$/.test(ch)) {
+      let j = i
+      while (j < line.length && 是标识符(line[j] ?? '')) j += 1
+      const word = line.slice(i, j)
+      flush()
+      out.push({ cls: 关键词.has(word) ? 'k' : '', text: word })
+      i = j
+      continue
+    }
+    if (/^\d$/.test(ch)) {
+      let j = i
+      while (j < line.length && /[\d.]/.test(line[j] ?? '')) j += 1
+      flush()
+      out.push({ cls: 'n', text: line.slice(i, j) })
+      i = j
+      continue
+    }
+    plain += ch
+    i += 1
+  }
+  flush()
+  const merged: 着色段[] = []
+  for (const segment of out) {
+    const last = merged[merged.length - 1]
+    if (last !== undefined && last.cls === segment.cls) {
+      merged[merged.length - 1] = { cls: last.cls, text: last.text + segment.text }
+    } else {
+      merged.push(segment)
+    }
+  }
+  return merged.length === 0 ? [{ cls: '', text: '' }] : merged
+}
+
+/** git 状态字母：worktree 优先于 index；`?` = 未跟踪；重命名归 R。 */
+export function 改动字母(file: { readonly index: string; readonly worktree: string }): string {
+  const raw = file.worktree.trim() !== '' && file.worktree !== '?' ? file.worktree : file.index
+  if (raw === '?') return '?'
+  if (raw === 'A') return 'A'
+  if (raw === 'D') return 'D'
+  if (raw === 'R' || raw === 'C') return 'R'
+  if (raw !== '' && raw !== ' ') return 'M'
+  return '?'
+}
+
+/** 工作区根 + 相对路径 → 绝对路径（根尾斜杠与 root='' 都不产生 `//`）。 */
+export function 绝对路径(root: string, rel: string): string {
+  if (root === '') return rel
+  const base = root.endsWith('/') ? root.slice(0, -1) : root
+  return `${base}/${rel}`
+}
+
+export interface 文件菜单项 {
+  readonly id: 'copy-rel' | 'copy-abs' | 'reveal'
+  readonly label: string
+  readonly hint: string
+}
+
+/** 文件右键菜单（P1）：复制相对路径 / 复制绝对路径 / 在 Finder 里显示。 */
+export function 文件菜单项(root: string, path: string): readonly 文件菜单项[] {
+  const 项: 文件菜单项[] = [
+    { id: 'copy-rel', label: '复制相对路径', hint: path },
+    { id: 'copy-abs', label: '复制绝对路径', hint: 绝对路径(root, path) },
+  ]
+  if (root !== '') 项.push({ id: 'reveal', label: '在 Finder 中显示', hint: 拆分路径(path).name })
+  return 项
+}
+
+/** 终端状态 → 一行文案（tab 上要短：运行中 / 已退出 0 / 已退出 SIGTERM）。 */
+export function 终端状态文本(status: TerminalStatus): string {
+  if (status.kind === 'running') return '运行中'
+  if (status.exitCode !== null) return `已退出 ${String(status.exitCode)}`
+  return `已退出 ${status.signal ?? '未知'}`
+}

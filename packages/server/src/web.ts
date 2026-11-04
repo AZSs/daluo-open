@@ -122,11 +122,20 @@ const HEAD_END = '</head>'
  * 静默 `replace` 失败会让 CSP 少一条且无人察觉——那种失败模式是「样式悄悄全丢」。
  */
 export function webCsp(base: string): string {
-  const 旧 = "style-src 'unsafe-inline'"
-  if (!base.includes(旧)) {
-    throw new Error(`web 页面 CSP 的基线里没有 ${旧}（基线：${base}）—— 契约变了，先更新 webCsp 的等价替换`)
+  const 旧样式 = "style-src 'unsafe-inline'"
+  if (!base.includes(旧样式)) {
+    throw new Error(`web 页面 CSP 的基线里没有 ${旧样式}（基线：${base}）—— 契约变了，先更新 webCsp 的等价替换`)
   }
-  return base.replace(旧, "style-src 'self' 'unsafe-inline'")
+  /**
+   * 模块 10 P1：文件预览要显示工作区里的图片，字节走同源 `GET /file/raw`，所以 `img-src` 必须放行
+   * `'self'`（`data:` 保留给内联 favicon）。只放宽这一档——外链图片仍然不许，脚本/连接口径不动。
+   * 找不到该指令同样抛错：静默 replace 失败会让图片预览在真浏览器里被 CSP 拦成「加载失败」。
+   */
+  const 旧图 = 'img-src data:'
+  if (!base.includes(旧图)) {
+    throw new Error(`web 页面 CSP 的基线里没有 ${旧图}（基线：${base}）—— 契约变了，先更新 webCsp 的等价替换`)
+  }
+  return base.replace(旧样式, "style-src 'self' 'unsafe-inline'").replace(旧图, "img-src 'self' data:")
 }
 
 export interface WebHtmlOptions {

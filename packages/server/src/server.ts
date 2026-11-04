@@ -87,7 +87,7 @@ import { TerminalRegistry, readGitDiff, readGitFacts, type TerminalSignal } from
 import type { PolicyProfile } from '@daluo/core'
 import type { AskQuestion } from '@daluo/core/internal'
 import { HEARTBEAT_FRAME, HEARTBEAT_MS, RESET_FRAME, followSession, resolveSessionFile } from './events.ts'
-import { fileErrorStatus, listWorkspace, readWorkspaceText, resolveWorkspacePath, statWorkspaceVersion } from './files.ts'
+import { fileErrorStatus, listWorkspace, rawContentType, readWorkspaceBytes, readWorkspaceText, resolveWorkspacePath, statWorkspaceVersion } from './files.ts'
 import { backgroundRegistry } from '@daluo/core/internal'
 import { feedbackEntries, recordFeedback, retractFeedback } from '@daluo/core/internal'
 import { activeProvider, configFilePath, loadUserConfig, normalizeProviderModels, providerNameOf, saveUserConfig, userConfigDir } from '@daluo/core/internal'
@@ -2276,10 +2276,22 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         } catch {
           return json(400, { error: 'body 非 JSON', code: 'bad-request' })
         }
-        const wanted = (typeof body === 'object' && body !== null ? body : {}) as { target?: unknown; app?: unknown }
+        const wanted = (typeof body === 'object' && body !== null ? body : {}) as {
+          target?: unknown; app?: unknown; path?: unknown; reveal?: unknown
+        }
         if (wanted.target !== 'finder' && wanted.target !== 'app') {
           return json(400, { error: "target 只能是 'finder' 或 'app'", code: 'bad-request' })
         }
+        // path = **工作区相对**（缺省 '' = 活动根）；reveal = 在文件管理器里选中它（缺省 false）。
+        // 类型在进路径门之前就判：`path: 42` 不该先被当成路径再报一个含糊的错。
+        if (wanted.path !== undefined && typeof wanted.path !== 'string') {
+          return json(400, { error: 'path 必须是字符串（相对工作区根的路径）', code: 'bad-request' })
+        }
+        if (wanted.reveal !== undefined && typeof wanted.reveal !== 'boolean') {
+          return json(400, { error: 'reveal 必须是 boolean', code: 'bad-request' })
+        }
+        const 相对路径 = typeof wanted.path === 'string' ? wanted.path : ''
+        const reveal = wanted.reveal === true
         let target: { kind: 'finder' } | { kind: 'app'; app: string }
         if (wanted.target === 'finder') {
           target = { kind: 'finder' }
@@ -2295,9 +2307,20 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           }
           target = { kind: 'app', app: wanted.app }
         }
-        const spec = launchSpecFor(hostPlatform(), target, activeRoot)
+        // 路径门与 /file 一族同源：绝对路径 / `..` / 软链越界 ⇒ 400（`fileErrorStatus` 带稳定 code）。
+        // 这一道是必须的：`open`/`explorer` 的 argv 直接来自它，路径若能从请求体逃出工作区，
+        // 一个 cookie 就能把宿主机任意文件交给 GUI 打开。
+        let 绝对路径: string
+        try {
+          绝对路径 = await resolveWorkspacePath(activeRoot, 相对路径)
+        } catch (error) {
+          const { status, body } = fileErrorStatus(error)
+          return json(status, body, NOSNIFF)
+        }
+        const spec = launchSpecFor(hostPlatform(), target, 绝对路径, { reveal })
         if (spec === null) {
-          return json(501, { error: `这个平台（${hostPlatform()}）上做不到「打开工作区」`, code: 'unsupported' })
+          const 动作 = reveal ? '在文件管理器里选中' : '打开工作区'
+          return json(501, { error: `这个平台（${hostPlatform()}）上做不到「${动作}」`, code: 'unsupported' })
         }
         try {
           await (opts.openExternal ?? ((s2) => launchDetached(s2)))(spec)
@@ -2400,6 +2423,43 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             limit: num('limit'),
           })
           return json(200, page, NOSNIFF)
+        } catch (error) {
+          const { status, body } = fileErrorStatus(error)
+          return json(status, body, NOSNIFF)
+        }
+      },
+    },
+    {
+      method: 'GET',
+      path: '/file/raw',
+      // R6：cookie 或 Bearer **任一**有效（与 /file、/files、/file-version 同族）。
+      auth: 'any',
+      /**
+       * **原始字节读面**（模块 10 P1 图片预览）：`/file` 是文本页——UTF-8 fatal 解码（图片会 415）、
+       * 每页 2 MiB（大图会 413）、且按行分页（字节会被换行语义改动）。图片预览要的是**原始字节**，
+       * 所以单开这条：不解码、不分页、**超 16 MiB 拒绝（413）而不是截断**（半张图比报错更坏）。
+       *
+       * content-type 只认图片扩展名（`rawContentType`），其余一律 `application/octet-stream`——
+       * 工作区里的 `.html` **绝不**能被当文档解释（存储型 XSS 的经典入口；nosniff 是第二道防线）。
+       */
+      run: async (request, ctx) => {
+        const { url, method } = ctx
+        const rel = url.searchParams.get('path') ?? ''
+        try {
+          const raw = await readWorkspaceBytes(activeRoot, rel)
+          return new Response(raw.bytes, {
+            status: 200,
+            headers: {
+              'content-type': rawContentType(rel),
+              // 与静态资源同两条纪律：不猜类型、不缓存（预览要看到磁盘上当前那份）
+              'x-content-type-options': 'nosniff',
+              'cache-control': 'no-store',
+              'content-length': String(raw.size),
+              // `image/svg+xml` 的脚本在 `<img>` 里不执行，但**直接导航**到这条 URL 时会在同源执行
+              // （nosniff 不防这个）。沙箱 CSP 让这条永远只是「资源」：脚本/表单/同源读全关。
+              'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+            },
+          })
         } catch (error) {
           const { status, body } = fileErrorStatus(error)
           return json(status, body, NOSNIFF)
@@ -3163,12 +3223,23 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           flush()
         }
         const frame = (payload: unknown): string => `data: ${JSON.stringify(payload)}\n\n`
+        // `raw=1`：给 **xterm.js 面板**用的字节流（清屏/光标寻址/备用屏原样给，由前端解释）；
+        // 缺省：给行式渲染/重连回铺用的**净化后**文本（与回滚、模型那侧同一份口径）。
+        const wantRaw = url.searchParams.get('raw') === '1'
         // 首帧是**整段回滚**（不是只有 motd）：页面据此把这块画成服务端那份真相——
         // 于是「重连/重开这页」也是幂等的（同一份文本覆盖，不会把启动输出画两遍；这个坑活体踩到过）。
-        push(frame({ kind: 'snapshot', text: session.read({ count: TERMINAL_SNAPSHOT_LINES }).text, status: session.status() }))
-        const off = session.onOutput((chunk) => {
-          push(frame({ kind: 'chunk', text: chunk.text, prompt: chunk.prompt }))
-        })
+        push(frame({
+          kind: 'snapshot',
+          text: wantRaw ? session.rawSnapshot() : session.read({ count: TERMINAL_SNAPSHOT_LINES }).text,
+          status: session.status(),
+        }))
+        const off = wantRaw
+          ? session.onRawOutput((text) => {
+            push(frame({ kind: 'chunk', text }))
+          })
+          : session.onOutput((chunk) => {
+            push(frame({ kind: 'chunk', text: chunk.text, prompt: chunk.prompt }))
+          })
         // 退出**立刻**发一帧（不等心跳）：面板要在这一刻把「已退出 + 重启」画出来
         const offExit = session.onExit((status) => {
           push(frame({ kind: 'status', status }))

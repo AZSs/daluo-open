@@ -135,6 +135,25 @@ they are looking at*）。我们的**诚实适配**在于触发信号：dsh 靠 
 活体（真模型真改文件）：预览 `hello/world` → 模型改成 `changed-bar-test` → tool 事件后 800ms 出条
 （预览正文未动）→ 点重载 → 正文刷新、条消失。截图 `shots/25`。
 
+### 决策 8：`GET /file/raw`——原始字节读面（模块 10 P1 图片预览，2026-11-04）
+
+`/file` 是**文本页**：UTF-8 fatal 解码（图片 415）、每页 2MiB（大图 413）、按行分页（字节被换行语义改动）。
+图片预览要的是**原始字节**，所以单开一条：不解码、不分页、**超 16MiB 拒绝（413 `payload-too-large`）而不是截断**
+（半张图比报错更坏）。`files.ts` 的 `readWorkspaceBytes(root, rel, {maxBytes})`：先 `stat` 预判（大文件一字节不读），
+再分块读到「上限+1」为止（stat 之后文件继续长大也只会 413，内存有界 ≤ 上限）。
+
+- **content-type 只认图片扩展名**（png/jpg/jpeg/gif/webp/svg/avif/bmp/ico），**其余一律 `application/octet-stream`**
+  ——含 `.html`：工作区里的 HTML 被当文档解释就是存储型 XSS 的经典入口（不复用 `static.ts` 的 `mimeOf`，那份认 html）。
+- 头：`content-type` / `x-content-type-options: nosniff` / `cache-control: no-store` / `content-length`，
+  外加 **`content-security-policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`**：`image/svg+xml` 的脚本在
+  `<img>` 里不执行，但**直接导航**到这条 URL 会在同源执行（nosniff 不防这个）；沙箱 CSP 让这条永远只是「资源」。
+- 路径门与错误码与 `/file` 同一套（越界 400 / 不存在 404 / 目录 400 / 无 cookie 401），错误体不泄露绝对路径。
+- **页面侧**：`<img src="/file/raw?path=…">`（同源 cookie 自动带）⇒ 页面 CSP 必须放行 `img-src 'self'`
+  （`webCsp` 只放宽这一档，`data:` 保留给内联 favicon；其余逐字不动，判据见 `web.test.ts`）。
+
+判据：`files.test.ts` +4（`readWorkspaceBytes` 单元/超限 413 不截断；`/file/raw` 字节与头；content-type 全表；
+边界 400/404/401 + 不泄露绝对路径）+ `/file/raw` 的 sandbox CSP 断言；`web.test.ts` 翻面 1 条（CSP 只放宽两条）。
+
 ## Testing Decisions
 
 1. **正路**：根目录列表含已知文件与子目录、`truncated:false`；读一个已知文件头 N 行，`text`/`lines`/`eof` 正确。
@@ -158,8 +177,8 @@ they are looking at*）。我们的**诚实适配**在于触发信号：dsh 靠 
    **只读是**这一片的边界——一个能写的 HTTP 面必须有对应的审批设计，不能顺手开。
 2. **文件监听（上游 `changes` 流）**：上游靠 instrumented fs 的观察流，我们的事件真相在会话日志里，
    文件变动**不是**事件（`spec/session-event.md` 三原则①）。要做得先定「文件变更算不算真相」。
-3. **二进制/图片/PDF 预览**：上游另有 `readBytes`/`readAll`（base64 窗口 + 32MiB 全文件上限）。
-   本片只做**文本**；图片预览等有真实需求再加，且要先定「怎么把字节发给页面」。
+3. **二进制/图片/PDF 预览**：图片预览**已落地**（模块 10 P1 的决策 8：`GET /file/raw`）；**PDF/Office 仍未做**
+   ——要渲染内核（pdf.js / docx 解析），先定依赖与降级文案再说。
 4. **目录选择器 / 换工作区根**：`spec/web-desktop.md` §7 另有两行（`directory-picker`、workspace 增删），
    属于 M2-4 与 workspace 写面。
 5. **`@` 引用解析**（M2-2）：它要的是**结构化引用 + 越界拒绝**，与本片的读面共用路径门，

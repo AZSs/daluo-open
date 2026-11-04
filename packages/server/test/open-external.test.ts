@@ -57,6 +57,27 @@ describe('open-external 纯函数（借 dsh 的三条纪律）', () => {
     expect(launchSpecFor('darwin', { kind: 'app', app: '   ' }, '/tmp/ws')).toBe(null)
   })
 
+  it('★ reveal（在文件管理器里**选中**）：macOS `open -R`、Windows `explorer /select,`、Linux 如实 null', () => {
+    // macOS：选中的唯一可移植 argv 就是 `open -R`（finder 的 reveal）
+    expect(launchSpecFor('darwin', { kind: 'finder' }, '/tmp/ws/a.txt', { reveal: true })).toEqual({
+      command: 'open', args: ['-R', '/tmp/ws/a.txt'],
+    })
+    expect(launchSpecFor('darwin', { kind: 'finder' }, '/tmp/ws/a.txt', { reveal: false })).toEqual({
+      command: 'open', args: ['/tmp/ws/a.txt'],
+    })
+    // Windows：explorer 的 /select,<abs>（一个 argv，逗号后跟路径）
+    expect(launchSpecFor('win32', { kind: 'finder' }, 'C:\\ws\\a.txt', { reveal: true })).toEqual({
+      command: 'explorer', args: ['/select,C:\\ws\\a.txt'],
+    })
+    // Linux：没有可移植的「选中」语义 ⇒ **如实 null**（端点回 501，不假装选中）
+    expect(launchSpecFor('linux', { kind: 'finder' }, '/tmp/ws/a.txt', { reveal: true })).toBe(null)
+    expect(launchSpecFor('linux', { kind: 'finder' }, '/tmp/ws/a.txt', { reveal: false })?.command).toBe('xdg-open')
+    // reveal 只对 finder 有意义：target=app 仍是「用应用打开这个路径」（不擅自改成选中）
+    expect(launchSpecFor('darwin', { kind: 'app', app: 'Safari' }, '/tmp/ws/a.txt', { reveal: true })).toEqual({
+      command: 'open', args: ['-a', 'Safari', '/tmp/ws/a.txt'],
+    })
+  })
+
   it('★ 应用清单：只看一层子目录、去重排序、目录不存在不算错', async () => {
     const root = await tempDir()
     await mkdir(join(root, 'Utilities'), { recursive: true })
@@ -147,20 +168,116 @@ describe('open-external 端点（执行口注入：判据不许真的弹应用�
     }
   })
 
-  it('★ 路径**不来自请求体**（请求里塞 path 也不认，只动活动根）', async () => {
+  it('★ path 来自请求体但**只能在工作区内**：绝对/越界 400（不碰执行口）；相对 path 解析成绝对路径再开', async () => {
     const root = await tempDir()
     await mkdir(join(root, 'Safari.app'), { recursive: true })
     const apps = { roots: [root], calls: [] as { command: string; args: string[] }[] }
     const cwd = await tempDir('daluo-openws-')
+    await mkdir(join(cwd, 'sub'), { recursive: true })
+    await writeFile(join(cwd, 'sub', 'a.txt'), 'x\n')
     const h = await startServer(cwd, apps, 'darwin')
-    try {
+    const post = async (body: unknown): Promise<{ status: number; body: Record<string, unknown> }> => {
       const res = await fetch(`${h.base}/open-external`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', cookie: h.cookie },
-        body: JSON.stringify({ target: 'finder', path: '/etc' }), // 想让它开 /etc
+        method: 'POST', headers: { 'Content-Type': 'application/json', cookie: h.cookie }, body: JSON.stringify(body),
       })
-      expect(res.status).toBe(200)
-      expect(apps.calls.at(-1), '动作的是**活动根**，请求里的 path 被无视').toEqual({ command: 'open', args: [cwd] })
-      expect(apps.calls.at(-1)!.args).not.toContain('/etc')
+      return { status: res.status, body: (await res.json()) as Record<string, unknown> }
+    }
+    try {
+      // 越界不认：绝对路径与 .. 都拒，且**根本不该碰到执行口**
+      expect((await post({ target: 'finder', path: '/etc' })).status, '绝对路径 400').toBe(400)
+      expect((await post({ target: 'finder', path: '../outside' })).status, '.. 越界 400').toBe(400)
+      expect(apps.calls, '被拒的 path 不该启动任何东西').toHaveLength(0)
+      // 工作区内的相对 path：真的开它（解析成绝对路径）
+      expect((await post({ target: 'finder', path: 'sub/a.txt' })).status).toBe(200)
+      expect(apps.calls.at(-1)).toEqual({ command: 'open', args: [join(cwd, 'sub', 'a.txt')] })
+      expect(apps.calls.at(-1)!.args.at(-1)).not.toBe(cwd) // 不是回落成根
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('★ finder 的 path/reveal 组合：reveal 在 macOS 用 `open -R`（选中文件）；缺省 path = 根', async () => {
+    const root = await tempDir()
+    await mkdir(join(root, 'Safari.app'), { recursive: true })
+    const apps = { roots: [root], calls: [] as { command: string; args: string[] }[] }
+    const cwd = await tempDir('daluo-openws-')
+    await mkdir(join(cwd, 'sub'), { recursive: true })
+    await writeFile(join(cwd, 'sub', 'a.txt'), 'x\n')
+    const h = await startServer(cwd, apps, 'darwin')
+    const post = async (body: unknown): Promise<number> => {
+      const res = await fetch(`${h.base}/open-external`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', cookie: h.cookie }, body: JSON.stringify(body),
+      })
+      return res.status
+    }
+    try {
+      // reveal=false（缺省）⇒ 打开文件本身
+      expect(await post({ target: 'finder', path: 'sub/a.txt' })).toBe(200)
+      expect(apps.calls.at(-1)).toEqual({ command: 'open', args: [join(cwd, 'sub', 'a.txt')] })
+      // reveal=true ⇒ 在 Finder 里**选中**它
+      expect(await post({ target: 'finder', path: 'sub/a.txt', reveal: true })).toBe(200)
+      expect(apps.calls.at(-1)).toEqual({ command: 'open', args: ['-R', join(cwd, 'sub', 'a.txt')] })
+      // 缺省 path = 工作区根；根也能被选中
+      expect(await post({ target: 'finder', reveal: true })).toBe(200)
+      expect(apps.calls.at(-1)).toEqual({ command: 'open', args: ['-R', cwd] })
+      // 坏输入各自 400（类型与越界分开报）
+      expect(await post({ target: 'finder', path: 42 })).toBe(400)
+      expect(await post({ target: 'finder', reveal: 'yes' })).toBe(400)
+      expect(await post({ target: 'finder', path: 'sub/../..' })).toBe(400)
+      expect(apps.calls).toHaveLength(3)
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('★ reveal 的平台语义：Linux 无「选中」⇒ 501 如实说（不假装成功）；Windows 用 explorer /select,', async () => {
+    const root = await tempDir()
+    await mkdir(join(root, 'Safari.app'), { recursive: true })
+    const cwd = await tempDir('daluo-openws-')
+    await writeFile(join(cwd, 'a.txt'), 'x\n')
+    const 打 = async (platform: NodeJS.Platform, body: unknown): Promise<{ status: number; body: Record<string, unknown>; calls: { command: string; args: string[] }[] }> => {
+      const apps = { roots: [root], calls: [] as { command: string; args: string[] }[] }
+      const h = await startServer(cwd, apps, platform)
+      try {
+        const res = await fetch(`${h.base}/open-external`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', cookie: h.cookie }, body: JSON.stringify(body),
+        })
+        return { status: res.status, body: (await res.json()) as Record<string, unknown>, calls: apps.calls }
+      } finally {
+        await h.close()
+      }
+    }
+    // Linux：reveal 做不到 ⇒ 501；同一条端点 reveal=false 仍然正常打开
+    const linuxReveal = await 打('linux', { target: 'finder', path: 'a.txt', reveal: true })
+    expect(linuxReveal.status, '做不到就 501（不是 200 也不是静默）').toBe(501)
+    expect(String(linuxReveal.body.code)).toBe('unsupported')
+    expect(linuxReveal.calls, '做不到 ⇒ 不碰执行口').toHaveLength(0)
+    expect((await 打('linux', { target: 'finder', path: 'a.txt' })).status).toBe(200)
+    // Windows：/select,<abs> 一个 argv
+    const winReveal = await 打('win32', { target: 'finder', path: 'a.txt', reveal: true })
+    expect(winReveal.status).toBe(200)
+    expect(winReveal.calls.at(-1)).toEqual({ command: 'explorer', args: [`/select,${join(cwd, 'a.txt')}`] })
+  })
+
+  it('★ target=app 的 path 同样解析（缺省仍是根）：`open -a <app> <abs>`', async () => {
+    const root = await tempDir()
+    await mkdir(join(root, 'Safari.app'), { recursive: true })
+    const apps = { roots: [root], calls: [] as { command: string; args: string[] }[] }
+    const cwd = await tempDir('daluo-openws-')
+    await mkdir(join(cwd, 'sub'), { recursive: true })
+    await writeFile(join(cwd, 'sub', 'a.txt'), 'x\n')
+    const h = await startServer(cwd, apps, 'darwin')
+    const post = async (body: unknown): Promise<number> => {
+      const res = await fetch(`${h.base}/open-external`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', cookie: h.cookie }, body: JSON.stringify(body),
+      })
+      return res.status
+    }
+    try {
+      expect(await post({ target: 'app', app: 'Safari', path: 'sub/a.txt' })).toBe(200)
+      expect(apps.calls.at(-1)).toEqual({ command: 'open', args: ['-a', 'Safari', join(cwd, 'sub', 'a.txt')] })
+      expect(await post({ target: 'app', app: 'Safari' })).toBe(200)
+      expect(apps.calls.at(-1)).toEqual({ command: 'open', args: ['-a', 'Safari', cwd] })
     } finally {
       await h.close()
     }

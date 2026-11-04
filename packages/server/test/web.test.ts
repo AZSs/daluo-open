@@ -198,12 +198,17 @@ describe('dist 目录解析（源码态 / 覆盖值）', () => {
 })
 
 describe('webCsp（新前端的 CSP 差集）', () => {
-  it('★ 只放宽 style-src 一条：加 self、保留 unsafe-inline；其余逐字不动', () => {
+  it('★ 放宽且只放宽两条：style-src 加 self、img-src 加 self（同源 /file/raw 图片预览）；其余逐字不动', () => {
     const csp = webCsp(DEFAULT_STATIC_CSP)
     expect(csp).toContain("style-src 'self' 'unsafe-inline'")
     expect(csp).not.toContain("style-src 'unsafe-inline';")
-    // 除了 style-src 那段，其余逐字相同
-    expect(csp.replace("style-src 'self' 'unsafe-inline'", "style-src 'unsafe-inline'")).toBe(DEFAULT_STATIC_CSP)
+    // 模块 10 P1：图片预览走同源 /file/raw，所以页面 CSP 必须放行 img-src 'self'（data: 保留给 favicon）
+    expect(csp).toContain("img-src 'self' data:")
+    // 除了这两段，其余逐字相同
+    const 还原 = csp
+      .replace("style-src 'self' 'unsafe-inline'", "style-src 'unsafe-inline'")
+      .replace("img-src 'self' data:", 'img-src data:')
+    expect(还原).toBe(DEFAULT_STATIC_CSP)
   })
 
   it('基线里找不到 style-src 契约 ⇒ 抛错（静默 replace 失败会让样式悄悄全丢）', () => {

@@ -81,6 +81,42 @@ export function listDir(path: string): Promise<DirListing> {
   return 请求<DirListing>(`/files?path=${encodeURIComponent(path)}`)
 }
 
+/** 文件一页（`GET /file?path=&offset=&limit=`）：文本按行切好给，`eof` 说还有没有下一段。 */
+export interface FilePageData {
+  readonly path: string
+  readonly text: string
+  readonly lines: number
+  readonly offset: number
+  readonly eof: boolean
+  readonly bytes?: number
+  /** 磁盘版本（服务端 stat 出来的）；undefined = 没报（旧服务端）。 */
+  readonly version?: number
+}
+
+export function fetchFileText(path: string, options: { offset?: number; limit?: number } = {}): Promise<FilePageData> {
+  const offset = options.offset ?? 1
+  const limit = options.limit ?? 400
+  return 请求<FilePageData>(`/file?path=${encodeURIComponent(path)}&offset=${String(offset)}&limit=${String(limit)}`)
+}
+
+/** 文件版本/大小（`GET /file-version`）：用来判断「磁盘上被别的进程改了」。 */
+export function fetchFileVersion(path: string): Promise<{ readonly version: number; readonly size: number }> {
+  return 请求(`/file-version?path=${encodeURIComponent(path)}`)
+}
+
+/**
+ * 在系统里打开/选中工作区里的东西（`POST /open-external`）。
+ * `path` 是**工作区相对**路径（服务端自己解析成绝对路径并挡越界）；`reveal` 只在 Finder 语义下有意义。
+ */
+export function openExternal(body: {
+  readonly target: 'finder' | 'app'
+  readonly app?: string
+  readonly path?: string
+  readonly reveal?: boolean
+}): Promise<{ readonly ok: true }> {
+  return 请求('/open-external', JSON_POST(body))
+}
+
 export interface GitChangedFile {
   readonly path: string
   readonly index: string
@@ -152,6 +188,27 @@ export function readTerminal(id: string, count = 400): Promise<TerminalRead> {
 export function closeTerminal(id: string): Promise<unknown> {
   return 请求('/terminal/close', JSON_POST({ id }))
 }
+
+/** 键盘字节转发（xterm.js 的 onData）：`raw: true` = 一个字节都不加/不改。 */
+export function sendTerminalRaw(id: string, data: string): Promise<unknown> {
+  return 请求('/terminal/send', JSON_POST({ id, text: data, raw: true }))
+}
+
+/** 面板尺寸协商（xterm fit 之后报行列，TUI 据此重排）。 */
+export function resizeTerminal(id: string, cols: number, rows: number): Promise<unknown> {
+  return 请求('/terminal/resize', JSON_POST({ id, cols, rows }))
+}
+
+/** 终端事件流（`/terminal/events`）：`raw` 给 xterm.js 字节流，缺省给净化后的行式文本。 */
+export function terminalEventsUrl(id: string, raw: boolean): string {
+  return `/terminal/events?id=${encodeURIComponent(id)}${raw ? '&raw=1' : ''}`
+}
+
+/** 一条终端事件（服务端 SSE 的 `data:` 层）。 */
+export type TerminalEvent =
+  | { readonly kind: 'snapshot'; readonly text: string; readonly status: TerminalStatus }
+  | { readonly kind: 'chunk'; readonly text: string; readonly prompt?: boolean }
+  | { readonly kind: 'status'; readonly status: TerminalStatus }
 
 // ── 会话页 thread（模块 5：呈现投影 `/thread` + 实时跟随 `/events`） ──
 

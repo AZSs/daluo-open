@@ -2233,14 +2233,17 @@ dsh 的会话头有 `Open workspace in Finder` 与 `Choose an app to open in`。
 4. **启动成功与进程退出解耦**（上游注释原文的理由：kitty / JetBrains 这类启动器会占前台直到窗口关掉）：
    watch 窗口内还活着 = 成功（unref、不杀）；窗口内非 0 退出 / ENOENT = 失败并**把启动器原话带回去**。
 
-**面很窄是有意的**：`POST /open-external` 只对**活动工作区根**动作——**路径不来自请求体**
-（判据专门塞了一个 `path:/etc` 进去，断言被无视）；平台做不到 ⇒ **501 如实说**（不假装成功）；
-`GET /apps` 非 macOS 回空 + `supported:false`（不假装有清单）。
+**面很窄是有意的**：`POST /open-external` 的 `path` 缺省 = 活动工作区根；模块 10 起允许请求体带
+**工作区相对** `path`（预览头/右键菜单要「在 Finder 里显示这个文件」）——但走 `resolveWorkspacePath`
+同一道门：绝对路径 / `..` / 软链越界一律 **400 且不碰执行口**（判据原来塞 `<path:/etc>` 断言「被无视」，
+现在改为断言「**400 拒绝**」，语义没放宽只是从「不看」变成「看但只在门内」）。`reveal:true` = 在文件管理器里
+**选中**该文件：macOS `open -R`、Windows `explorer /select,`、**Linux 没有这个语义 ⇒ 501 如实说不支持**
+（不假装成功）。平台做不到 ⇒ 501；`GET /apps` 非 macOS 回空 + `supported:false`（不假装有清单）。
 `platform` 做成可注入的宿主事实——上游也是这么写的（`OpenInAppInternals.platform`：
 *Injectable platform facts for deterministic tests*），判据才能在一个平台上验到 linux 的 `xdg-open` 与 501 分支。
 
-判据：`open-external` 8 条（擦洗 / argv 元字符 / 清单枚举 / 解耦三态 / 路径不来自请求体 / 平台分支 /
-启动失败带原话）+ 页面 1 条 + 落点纯函数 2 组真数字；**变异 10/10 转红**。
+判据：`open-external` 12 条（擦洗 / argv 元字符 / 清单枚举 / 解耦三态 / path 只认工作区内 / reveal 平台分支 /
+启动失败带原话 / target=app 的 path）+ 页面 1 条 + 落点纯函数 2 组真数字；**变异 10/10 转红**（2026-11-04 加 path/reveal 后条数 12，原「路径不来自请求体」那条已按新语义改写）。
 活体：点「显示工作区」⇒ Finder 里出现 **`changxi`**（正是当时的活动根）的窗口；
 点「用其他应用打开」⇒ 候选 98 条（Activity Monitor / AirPort Utility / Apifox…）。
 
@@ -3592,3 +3595,52 @@ run 结束约 8s 内（2s 轮询粒度）`.working` 自动消失，最后一条�
 **边界**：①请求行/格的时长同屏出现两个口径（请求行=日志实测 `durationMs`，格=同值优先、退回 ts 差）——
 检查器「计时」把两者分开列；②同一 seq 可能对应多格（一条 assistant 产物的 text 块与 tool-call 块），
 选中态按 `(fromSeq, kind)` 判；③搜索只搜摘录/类型名/标识，**不搜正文**（正文在日志里，投影没有）。
+
+**模块 10：右栏 dock 深化**（2026-11-04；原型 `packages/web/prototype/module10-dock.html`，用户拍板
+「可以，没什么问题，允许上 xterm，P0,P1,P2，按顺序来」）
+
+模块 4 的 dock 只有「树 / 终端轮询 / 逐文件 diff」。这一模块把它做成真正能用的工作台，按用户点名的
+**P0 → P1** 顺序落地（P2 另开，见文末边界）：
+
+| 面 | 落地（P0） |
+|---|---|
+| 宽度 | 左边界 6px 拖拽手柄（`cursor: col-resize`，hover 3px accent 线）；实时改宽、松手落盘；**双击复位 420**；夹取 **280–640**；宽度记 `localStorage['daluo.dock.width']`（坏值/隐私模式回落缺省，纯函数 `dock.ts: 夹取宽/读取面板宽/保存面板宽`） |
+| 文件 tab | 搜索 + 懒加载树（点文件就地预览；宽 ≥460 树 168px + 预览同屏，窄了预览占满一页 + ← 返回）。**树在选择预览时不卸载**（否则展开的层/筛选词全丢） |
+| 代码预览 | `/file` 分页（offset **1-based**、一页 400 行）+ 行号 + 轻量着色（注释→字符串→标识→数字，相邻同类合并）；面包屑（目录暗/文件名亮）；刷新 / 自动换行 / 复制路径 / 关闭；长行默认不折；底部「已加载 N 行 · 到文件末尾 / 加载更多」+ 文件大小 |
+| 变更条 | `/file-version` 每 2.5s 探一次（面板开着且在看文件才探）：版本对不上 ⇒ 顶部出条「磁盘上的文件已更新（版本对不上）」+ 重载（**announce 不 apply**：读者手里那份不被换掉）；探不到不出条 |
+| 改动 tab | 真 `git status` + 逐文件真 diff：列表（`M/A/D/?/R` 字母 + 筛选）、当前 diff（**旧/新双列行号**、`+` 绿 `−` 红、hunk/meta 分色、每文件增删统计、截断如实标）、「展开」把列表收起给 diff 全高；默认选第一个改动 |
+| 终端 tab | **xterm.js 6** + `@xterm/addon-fit`：多 tab（`term-1`…、状态点/已退出文案、＋新建、清屏、关闭）；字节走 **`/terminal/events?raw=1`** 原始 PTY 流（首帧整段快照、之后增量），按键合并 **12ms** 一批走 `POST /terminal/send {raw:true}`；fit 后 `POST /terminal/resize`（250ms 防抖）；主题跟随 `data-theme`（MutationObserver）；历史/行编辑/Tab/vim/Ctrl-C 都是真 shell 行为 |
+| 收起态 | 44px rail：三个 tab 图标常驻 + 底部展开；点哪个带哪个 tab 展开，**记住上次 tab**（`localStorage['daluo.dock.tab']`）；文件/终端/改动三态都从记忆恢复 |
+| footer | 分支（↑ahead ↓behind）+ 改动数（点开改动 tab）+ 运行中终端数（点开终端 tab）+ 新建终端 |
+
+P1（同模块第二片）：
+
+| 面 | 落地（P1） |
+|---|---|
+| Markdown 预览 | `文件类型()` 分 `image / markdown / code / text / binary`；md 走 `renderMarkdown`（与对话同一渲染器），`/file` 分页加载、底部加载更多/字节数 |
+| 图片预览 | **`GET /file/raw`**（见 `spec/web-files.md` 决策 8）直接给 `<img>`；页面 CSP **`img-src 'self' data:`**（`webCsp` 只放宽这一档，其余逐字不动）；二进制如实说「不做文本预览」 |
+| 右键菜单 | 树上文件 / 预览头右键：**复制相对路径 / 复制绝对路径 / 在 Finder 中显示**（`POST /open-external {target:'finder', path, reveal:true}`）；用 `navigator.clipboard`，失败如实报「剪贴板不可用」；点空白/Esc 关；轻提示条 |
+| 终端历史 | 真 shell 历史：↑/↓ 由 xterm 直通 PTY，不自己维护一份「历史」（`spec/web-terminal.md` 演进节） |
+
+**为什么新开 `?raw=1` 而不是复用既有 `/terminal/events`**：既有的那条是**净化后的行式文本**（给 `/terminal/read`
+与模型工具用：剥 OSC/光标寻址/双字节转义、裸 `\r` 当行内光标）。面板要自己解释清屏/光标寻址/备用屏才能
+对得上真终端，所以在 core 的 PTY 输出口**另挂一条原始字节流**（`rawSnapshotMaxBytes` 缺省 **512KiB**、
+超限从前丢并保最新），服务端按 `?raw=1` 走 `rawSnapshot()` + `onRawOutput` 分块。**两条消费互不污染**：
+净化那条的契约与判据原样不动。快照帧到来时页面 `term.reset()` 再写 ⇒ 重连幂等（不会把启动输出叠两遍）。
+
+**判据**：web `dock.test.ts` 15 条（宽度夹取/记忆坏值回落/文件类型/路径拆分/字节格式化/diff 解析与增删统计/
+着色优先级/改动字母/绝对路径/右键菜单项/终端状态文案）；core `terminal/session.test.ts` +1（原始流保住
+`\u001b[2J` 与 SGR、净化 `read()` 里没有 `\u001b[2J`、快照两者都有）；server `terminal.test.ts` +1
+（`raw=1` 快照带清屏序列、`/terminal/read` 不带）；server `web.test.ts` 翻面 1 条（UI CSP 放宽 img-src 一条）；
+`files.test.ts` +1（`/file/raw` 响应带 `sandbox` CSP）；typecheck 0；`vite build`。
+**活体**（CDP，真 serve + 真工作区 `s-1793689243823.jsonl`）：文件 tab 点 `Dock.tsx` 出 247 行代码（259 段着色、
+底部「已加载 247 行 · 到文件末尾 · 8.8 KB」）；`README.md` 渲染出 h1+7 个 h2+8 个代码块；`docs/assets/architecture-overview.png`
+真显示（naturalWidth 3040）；改动 tab 真 diff（package-lock `+17 −0`，双列行号）；终端 tab 真 zsh 提示符 +
+字节输入 `echo hi` 回车出真实回显、↑ 召回上一条；拖宽 420→516 落盘、刷新后仍 516、双击回 420；收起 rail 展开
+「终端」并记住 tab。
+
+**边界（如实记）**：
+1. **P2 未做**：浮动面板/多分栏与 PDF/Office 预览不在本片；模块 10 原型只定到 P1，P2 需要先出原型卡再动手。
+2. **终端字体/主题是缺省档**：字号 12、`--mono` 字体、亮/暗两套 16 色映射；用户自定义字体/字号没接（没有设置入口）。
+3. **大文件**：单页 400 行、`/file` 一页 2MiB / 全文超页 413 由服务端把关；预览不做虚拟滚动（万行文件滚动会掉帧）。
+4. **图片尺寸**：`/file/raw` 16MiB 上限，超限 413 不截断；不做缩放/下载按钮。

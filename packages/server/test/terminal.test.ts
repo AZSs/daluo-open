@@ -152,6 +152,66 @@ describe('终端端点（spec/web-terminal.md）', () => {
     }
   })
 
+  it('★ raw=1：给 xterm.js 的字节流保留清屏/光标寻址（行式那侧仍被净化）', async () => {
+    const s = await startServer()
+    try {
+      const created = (await (
+        await fetch(`${s.base}/terminal`, { method: 'POST', headers: { cookie: s.cookie }, body: '{}' })
+      ).json()) as { id: string }
+
+      /** 从一条 SSE 响应里收帧（两种流共用一个泵：测试只关心帧内容）。 */
+      const pumpFrames = (body: ReadableStream<Uint8Array>): {
+        pump: () => Promise<void>
+        frames: Record<string, unknown>[]
+        cancel: () => Promise<void>
+      } => {
+        const reader = body.getReader()
+        const decoder = new TextDecoder()
+        const frames: Record<string, unknown>[] = []
+        let buffer = ''
+        const pump = async (): Promise<void> => {
+          const { value, done } = await reader.read()
+          if (done) return
+          buffer += decoder.decode(value, { stream: true })
+          let cut = buffer.indexOf('\n\n')
+          while (cut >= 0) {
+            const line = buffer.slice(0, cut)
+            buffer = buffer.slice(cut + 2)
+            if (line.startsWith('data: ')) frames.push(JSON.parse(line.slice(6)) as Record<string, unknown>)
+            cut = buffer.indexOf('\n\n')
+          }
+        }
+        return { pump, frames, cancel: () => reader.cancel() }
+      }
+
+      const rawStream = await fetch(`${s.base}/terminal/events?id=${created.id}&raw=1`, { headers: { cookie: s.cookie } })
+      const raw = pumpFrames(rawStream.body!)
+      await raw.pump()
+      expect(raw.frames[0]!.kind, '原始流的首帧也是整段快照（重开页面不叠屏）').toBe('snapshot')
+      await fetch(`${s.base}/terminal/send`, {
+        method: 'POST',
+        headers: { cookie: s.cookie },
+        body: JSON.stringify({ id: created.id, text: 'printf "\\033[2J\\033[31mRAW\\n"' }),
+      })
+      const deadline = Date.now() + 8_000
+      while (Date.now() < deadline && !JSON.stringify(raw.frames).includes('\\u001b[2J')) {
+        await raw.pump()
+      }
+      expect(JSON.stringify(raw.frames), '清屏序列原样到前端（xterm 自己解释）').toContain('\\u001b[2J')
+      expect(JSON.stringify(raw.frames), 'SGR 也在').toContain('\\u001b[31m')
+
+      // 行式那侧（同一个会话的 /terminal/read）：清屏序列已被净化器摘掉——两条消费面互不污染
+      const page = (await (
+        await fetch(`${s.base}/terminal/read?id=${created.id}&count=200`, { headers: { cookie: s.cookie } })
+      ).json()) as { text: string }
+      expect(page.text, '行式回滚里有可见文本（不是空流）').toContain('RAW')
+      expect(page.text, '行式回滚里清屏序列已被摘掉').not.toContain('\u001b[2J')
+      await raw.cancel()
+    } finally {
+      await s.close()
+    }
+  })
+
   it('★ 信号：只认清单里的；中断真的打得到前台命令', async () => {
     const s = await startServer()
     try {

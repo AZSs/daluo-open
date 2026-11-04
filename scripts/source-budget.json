@@ -1,11 +1,11 @@
 {
   "redline": 800,
   "files": {
-    "packages/server/src/server.ts": 4446,
+    "packages/server/src/server.ts": 4504,
     "packages/core/src/agent/team/service.ts": 1530,
     "packages/core/src/agent/runner.ts": 1298,
     "packages/core/src/session/event/schema.ts": 1085,
-    "packages/core/src/terminal/session.ts": 819,
+    "packages/core/src/terminal/session.ts": 868,
     "packages/core/src/session/storage/jsonl.ts": 809,
     "packages/plugin-boot-animation/src/client/boot-screen.js": 1072
   },
@@ -392,6 +392,20 @@
       "from": 4440,
       "to": 4446,
       "reason": "Vite 前端产物接入（`spec/web-frontend.md` 决策 3 的共存期）：+6 行 = 1 行 import（`webRoutes`/`WebServerOptions`）+ 1 行 `DaluoServerOptions extends WebServerOptions` 的说明（选项本体与它的文档都在 `web.ts`，与那两条路由的行为细节住一起）+ 3 行路由表里的说明 + 1 行 spread。**先把大头挪走了**：`GET /app`（注入 / CSP / no-store）与 `GET /assets/:file`（路径门 / MIME / 长缓存）的全部行为都在新文件 `web.ts` 的 `webRoutes` 工厂里，server.ts 只留一行 spread——与 `pluginPageRoutes` 同一形态。让位规则跟着 `uiEnabled`：`ui: false` 时 `/` 与 `/assets/*` 都归产品 SPA（R2「谁占 `/` 由装配方定」不被内建前端截走）。**治本路径**：P6 把 `/` 切到新产物时会整段删掉旧 `GET /` 处理器与 `/ui.js`（约 −80 行），届时 ceiling 按实测收紧。"
+    },
+    {
+      "date": "2026-11-04",
+      "file": "packages/server/src/server.ts",
+      "from": 4446,
+      "to": 4504,
+      "reason": "模块 10（右栏 dock 深化）的载体增量：+58 行 ≈ ①`GET /terminal/events` 的 `?raw=1` 分岔（原始 PTY 字节流：快照 `rawSnapshot()` + `onRawOutput` 分块；净化那条原样保留）约 12 行；②`GET /file/raw` 路由（字节 + 图片 content-type + nosniff/no-store/content-length + `sandbox` CSP）约 33 行；③`POST /open-external` 的 `path`/`reveal`（工作区相对路径门 + macOS `open -R`/Windows `explorer /select,`/Linux 501 语义）约 13 行。这三笔都只能是载体专属：①要绑 SSE 响应与按根 session 缓存，②要绑 HTTP 响应与 activeRoot，③要绑注入的 `openExternal` 探针与 `GET /apps` 白名单——core 不知道服务端如何装配 HTTP/SSE/子进程。先治本的方向：下次拆 server.ts 时把「文件读面（/file、/file-version、/file/raw、/files）」与「终端 SSE/写面（/terminal、/terminal/events、/terminal/send…）」各自整段搬进 `web-files.ts` / `web-terminal.ts` 工厂（与 `webRoutes`/`pluginPageRoutes` 同形态，server.ts 只留 spread 与 auth 声明），预计可回收 250+ 行。"
+    },
+    {
+      "date": "2026-11-04",
+      "file": "packages/core/src/terminal/session.ts",
+      "from": 819,
+      "to": 868,
+      "reason": "模块 10 P0（网页面板换 xterm.js）的**原始字节流**：+49 行 = ①选项 `rawSnapshotMaxBytes`（缺省 512KiB，与 `maxReadBytes`/`scrollbackMaxBytes` 同族）；②`rawListeners`/`rawBuffer` 两个字段；③`onRawOutput()` / `rawSnapshot()` 两个只读接口；④私有 `ingestRaw()`（字节上限、超限从前面丢并切到下一个 `\\n`，避免把半条转义序列留在开头）；⑤PTY `onData` 与管道 `feed` 各一行接线。**为什么不放服务端**：原始流与净化流必须吃**同一个 PTY 输出口**（`onData` 里先 `ingestRaw` 再 `screen.write`/`ingest`），放服务端就得在两边各接一次、还会漏掉管道档；会话对象是字节的唯一出口，缓冲也属于它（跟 `BoundedText` 一样是会话的内脏）。治本路径：把「原始回滚缓冲」抽成 `terminal/raw.ts` 的 `RawScrollback` 类（bytes cap + 监听器集合，约 40 行可独立单测），session.ts 只留注入与转发——下一轮拆 terminal 时一起做。"
     }
   ]
 }

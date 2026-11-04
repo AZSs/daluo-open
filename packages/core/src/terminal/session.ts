@@ -37,6 +37,8 @@ export const TERMINAL_DEFAULTS = {
   scrollbackLines: 10_000,
   /** 回滚字节上限（上游 4MiB）。 */
   scrollbackMaxBytes: 4 * 1024 * 1024,
+  /** Web 面板（xterm.js）重连时回铺的原始字节上限：一张屏 + 一屏回滚够用，别无限攒。 */
+  rawSnapshotMaxBytes: 512 * 1024,
   /** 单次 read 最多回多少字节（上游 256KiB）。 */
   maxReadBytes: 256 * 1024,
   /** 空闲检查的轮询间隔（上游 50ms）。 */
@@ -172,6 +174,8 @@ export interface TerminalSessionOptions {
   cols?: number
   scrollbackLines?: number
   scrollbackMaxBytes?: number
+  /** 原始字节快照上限（xterm.js 面板重连回铺用；缺省 512KiB）。 */
+  rawSnapshotMaxBytes?: number
   maxReadBytes?: number
   pollIntervalMs?: number
   idleSilenceMs?: number
@@ -201,6 +205,7 @@ interface ResolvedTerminalOptions {
   cols: number
   scrollbackLines: number
   scrollbackMaxBytes: number
+  rawSnapshotMaxBytes: number
   maxReadBytes: number
   pollIntervalMs: number
   idleSilenceMs: number
@@ -269,6 +274,13 @@ export class TerminalSession {
   private readonly sanitizer: TerminalSanitizer
   private readonly buffer: BoundedText
   private readonly listeners = new Set<(chunk: { text: string; prompt: boolean }) => void>()
+  /**
+   * **原始字节流**的第二条消费面（Web 面板的 xterm.js）：
+   * 面板要自己解释清屏/光标寻址/备用屏，而回滚与模型那侧只吃净化后的行式文本——两条消费
+   * 共用一个 PTY，但不能互相污染。这里只做有界保留（重连时回铺一张屏）与转发，不做任何清洗。
+   */
+  private readonly rawListeners = new Set<(data: string) => void>()
+  private rawBuffer = ''
   private readonly exitListeners = new Set<(status: TerminalSessionStatus) => void>()
   private child: ChildProcess | null = null
   /** 这次的启动规格（收尾时删临时 rc 目录）。 */
@@ -309,6 +321,7 @@ export class TerminalSession {
       cols: options.cols ?? TERMINAL_DEFAULTS.cols,
       scrollbackLines: options.scrollbackLines ?? TERMINAL_DEFAULTS.scrollbackLines,
       scrollbackMaxBytes: options.scrollbackMaxBytes ?? TERMINAL_DEFAULTS.scrollbackMaxBytes,
+      rawSnapshotMaxBytes: options.rawSnapshotMaxBytes ?? TERMINAL_DEFAULTS.rawSnapshotMaxBytes,
       maxReadBytes: options.maxReadBytes ?? TERMINAL_DEFAULTS.maxReadBytes,
       pollIntervalMs: options.pollIntervalMs ?? TERMINAL_DEFAULTS.pollIntervalMs,
       idleSilenceMs: options.idleSilenceMs ?? TERMINAL_DEFAULTS.idleSilenceMs,
@@ -401,9 +414,11 @@ export class TerminalSession {
       // 屏幕模型**惰性建**（xterm 是惰性 import 的：没开终端会话的进程不该背它的句柄）
       this.screen = await TerminalScreen.create({ cols: this.options.cols, rows: this.options.rows })
       this.pty.onData((data) => {
-        // 两条消费者共用一个流：**屏幕模型**（面板按格子渲染）与**净化器**（就绪标记/回滚/模型那侧）。
-        this.screen?.write(String(data))
-        this.ingest(String(data))
+        // 三个消费者共用一个流：**原始面**（xterm.js 面板）、**屏幕模型**（格子）、**净化器**（回滚/模型）
+        const text = String(data)
+        this.ingestRaw(text)
+        this.screen?.write(text)
+        this.ingest(text)
       })
       this.exited = new Promise<void>((resolve) => {
         this.pty!.onExit(({ exitCode }) => {
@@ -428,7 +443,11 @@ export class TerminalSession {
     })
     this.child = child
     this.lastOutputAt = Date.now()
-    const feed = (data: Buffer): void => this.ingest(data.toString())
+    const feed = (data: Buffer): void => {
+      const text = data.toString()
+      this.ingestRaw(text)
+      this.ingest(text)
+    }
     child.stdout?.on('data', feed)
     child.stderr?.on('data', feed)
     child.on('error', (err) => {
@@ -574,6 +593,36 @@ export class TerminalSession {
   private stopIdleTimer(): void {
     if (this.idleTimer !== null) clearInterval(this.idleTimer)
     this.idleTimer = null
+  }
+
+  /** 订阅**原始**输出（xterm.js 面板走这条；返回退订函数）。 */
+  onRawOutput(listener: (data: string) => void): () => void {
+    this.rawListeners.add(listener)
+    return () => {
+      this.rawListeners.delete(listener)
+    }
+  }
+
+  /** 原始字节快照：面板刚连上/重连时据此把一屏铺回来（不是空屏，也不会叠两份）。 */
+  rawSnapshot(): string {
+    return this.rawBuffer
+  }
+
+  /**
+   * 原始面入账：有界保留 + 转发。
+   * 超出上限时**从下一个换行之后开始留**——否则快照会从半个转义序列/半个宽字符中间开始，
+   * xterm 首屏会多出几枚乱码（宁可少前面几行，也不要坏序列）。
+   */
+  private ingestRaw(raw: string): void {
+    this.rawBuffer += raw
+    const max = this.options.rawSnapshotMaxBytes
+    if (Buffer.byteLength(this.rawBuffer, 'utf8') > max) {
+      let tail = this.rawBuffer.slice(-max)
+      const newline = tail.indexOf('\n')
+      if (newline >= 0 && newline < tail.length - 1) tail = tail.slice(newline + 1)
+      this.rawBuffer = tail
+    }
+    for (const listener of this.rawListeners) listener(raw)
   }
 
   /** 订阅输出（返回退订函数）。面板走这条（不关心就绪，来一块画一块）。 */
