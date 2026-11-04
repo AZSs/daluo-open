@@ -1231,6 +1231,15 @@
       验证（真机 CDP 1440×900）：`.picker` computed `position=absolute`、`top=264` 紧贴行底 `259`、宽 520；
       筛选 `claude-opus` ⇒ 158 → 12；`zzz-nope` ⇒ `没有匹配的模型`；`Esc` ⇒ 关闭；截图 `/tmp/provider-picker-popover.png`；
       typecheck 0；vite build；`npm run check` 全绿。spec `spec/web-ui.md` 模块 7（获取模型行 + 演进小节）。
+    - [x] **会话区底色改白，和侧栏/右栏统一（2026-11-04，用户反馈「会话区需要白色，和其他几个窗口一致」）**：
+      亮色下会话区（`.main`）用 `--bg` 灰底 `#f6f6f7`，而侧栏/右栏和卡片是 `--panel` 白 `#fff`，并排像没刷完；
+      暗色同理（会话区 `#0e0f11` 比面板 `#16171a` 更暗）。改 `packages/web/src/styles/app.css` 三处：
+      `.main` → `--panel`、`.topbar` 混色 → `--panel`、`.composer-wrap` 渐隐终点 → `--panel`；
+      `body` 的 `--bg` 与设置页/轨迹页画布不动（见 spec 边界）。验证（真 serve + 临时 light 配置，CDP 1440×900）：
+      `.main`/`.topbar` computed `rgb(255, 255, 255)`；空态页同底色；`data-theme=dark` 后 `.main` computed
+      `rgb(22, 23, 26)` = `--panel`，与侧栏/右栏一致；thread 里用户行/工具行卡片的边框仍清楚；
+      截图 `.scratch/conv-white-evidence/`。typecheck 0；vite build；`npm run check` 全绿。
+      spec `spec/web-ui.md` 演进节「会话区底色与侧栏/右栏统一」。
     - [x] **模块 12：回合文件改动卡（Codex 式）**（2026-11-04；用户定稿四答：「按服务端算，只允许最后一轮，
       放回合末尾，默认展开」）。
       用户在会话流里指着 Codex 的「已编辑 12 个文件 +310 −18」卡问「为什么这里不展示文件有修改的文件呢，类似codex」。

@@ -64,7 +64,8 @@
     background: var(--panel); border-right: 1px solid var(--border);
     display: flex; flex-direction: column; min-height: 0;
   }
-  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg); }
+  /* 会话区用 --panel：与侧栏/右侧窗口/卡片同一底色（2026-11-04 用户反馈：会话区需要白色，和其他几个窗口一致） */
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--panel); }
   .dock {
     width: var(--dock); flex: 0 0 var(--dock);
     background: var(--panel); border-left: 1px solid var(--border);
@@ -178,7 +179,8 @@
     height: 52px; flex: 0 0 52px;
     display: flex; align-items: center; gap: 10px;
     padding: 0 14px 0 18px; border-bottom: 1px solid var(--border);
-    background: color-mix(in srgb, var(--bg) 80%, var(--panel) 20%);
+    /* 顶栏与会话区同为 --panel（原先混了 --bg 的灰，独立成一条"灰带"） */
+    background: var(--panel);
     backdrop-filter: blur(8px);
   }
   .topbar .title { font-weight: 600; font-size: 14px; }
@@ -365,7 +367,8 @@
   /* ── composer ──────────────────────────────────────────── */
   .composer-wrap {
     position: sticky; bottom: 0; padding: 10px 28px 16px;
-    background: linear-gradient(to bottom, transparent, var(--bg) 38%);
+    /* 渐隐终点跟着会话区底色走，否则底部会透出一条灰带 */
+    background: linear-gradient(to bottom, transparent, var(--panel) 38%);
   }
   .composer {
     max-width: 812px; margin: 0 auto;
