@@ -256,6 +256,11 @@ export function sendPrompt(prompt: string, logFile?: string, sessionId?: string)
   }))
 }
 
+/** 这个会话此刻是否真在跑（`GET /running?session=`，服务端 run 注册表的口径）。 */
+export function fetchRunning(session: string): Promise<{ readonly running: boolean }> {
+  return 请求<{ readonly running: boolean }>(`/running?session=${encodeURIComponent(session)}`)
+}
+
 /** 停掉该会话正在跑的回合（`POST /interrupt {session}`）。 */
 export function interruptSession(session: string): Promise<unknown> {
   return 请求('/interrupt', JSON_POST({ session }))
