@@ -1,0 +1,899 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>大罗 · 模块 13 原型 · 智能体团队 + 后台任务</title>
+<style>
+  :root {
+    --bg: #f6f6f7;
+    --panel: #ffffff;
+    --panel-2: #fbfbfc;
+    --border: #e6e6e9;
+    --border-strong: #d9d9de;
+    --text: #16171a;
+    --text-2: #5c5f66;
+    --text-3: #8e929b;
+    --accent: #4c6ef5;
+    --accent-soft: #eef1ff;
+    --green: #12a150;
+    --amber: #b7791f;
+    --red: #d64545;
+    --shadow-sm: 0 1px 2px rgba(16,16,18,.04);
+    --shadow-md: 0 8px 24px rgba(16,16,18,.06), 0 1px 2px rgba(16,16,18,.04);
+    --shadow-lg: 0 16px 48px rgba(16,16,18,.10), 0 2px 6px rgba(16,16,18,.05);
+    --radius-sm: 8px;
+    --radius: 12px;
+    --radius-lg: 18px;
+    --radius-xl: 24px;
+    --sidebar: 272px;
+    --dock: 320px;
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+    --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  [data-theme="dark"] {
+    --bg: #0e0f11;
+    --panel: #16171a;
+    --panel-2: #1b1c20;
+    --border: #26282d;
+    --border-strong: #33363c;
+    --text: #ececee;
+    --text-2: #9a9ea6;
+    --text-3: #6f747d;
+    --accent: #7c8cf8;
+    --accent-soft: #20233a;
+    --green: #3ecf73;
+    --amber: #e0a94f;
+    --red: #f07171;
+    --shadow-sm: 0 1px 2px rgba(0,0,0,.4);
+    --shadow-md: 0 8px 24px rgba(0,0,0,.35), 0 1px 2px rgba(0,0,0,.3);
+    --shadow-lg: 0 16px 48px rgba(0,0,0,.5), 0 2px 6px rgba(0,0,0,.3);
+  }
+  * { box-sizing: border-box; }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  .g { font-family: var(--mono); font-weight: 400; }
+
+  /* ── shell（摘自 app.css，会话区已是 --panel） ─────────── */
+  .topbar {
+    height: 52px; flex: 0 0 52px;
+    display: flex; align-items: center; gap: 8px;
+    padding: 0 12px 0 16px; border-bottom: 1px solid var(--border);
+    background: var(--panel);
+  }
+  .topbar .title { font-weight: 600; font-size: 13.5px; white-space: nowrap; }
+  .topbar .grow { flex: 1; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 11.5px; color: var(--text-2);
+    border: 1px solid var(--border); background: var(--panel);
+    padding: 2px 8px; border-radius: 999px; white-space: nowrap;
+  }
+  .chip.live { color: var(--green); border-color: color-mix(in srgb, var(--green) 30%, var(--border)); }
+  .chip .pulse { width: 6px; height: 6px; border-radius: 50%; background: var(--green); animation: pulse 1.6s infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+  .topbar .icon-btn { width: 30px; height: 30px; }
+
+  .thread { flex: 1; overflow: auto; min-height: 0; }
+  .thread-inner { max-width: 760px; margin: 0 auto; padding: 18px 24px 24px; }
+  .turn { margin-bottom: 18px; }
+  .user-turn { display: flex; justify-content: flex-end; }
+  .user-turn > div { max-width: 78%; min-width: 0; }
+  .user-bubble {
+    max-width: 100%; background: var(--panel); border: 1px solid var(--border);
+    border-radius: var(--radius-lg) var(--radius-lg) 6px var(--radius-lg);
+    padding: 10px 14px; box-shadow: var(--shadow-sm); font-size: 13.5px;
+    overflow-wrap: anywhere; word-break: break-word; min-width: 0;
+  }
+  .ai { display: flex; gap: 11px; }
+  .ai-avatar {
+    width: 26px; height: 26px; flex: 0 0 26px;
+    display: grid; place-items: center; font-family: var(--mono);
+    font-size: 15px; color: var(--text-2); margin-top: 1px;
+  }
+  .ai-body { flex: 1; min-width: 0; }
+  .ai-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .ai-name { font-weight: 620; font-size: 13px; }
+  .ai-model { font-size: 11.5px; color: var(--text-3); }
+  .ai-time { font-size: 11.5px; color: var(--text-3); margin-left: auto; }
+  .prose { font-size: 13.5px; line-height: 1.7; color: var(--text); margin: 0 0 8px; }
+
+  .tool-row {
+    display: flex; align-items: center; gap: 9px;
+    padding: 8px 12px; margin: 6px 0;
+    border: 1px solid var(--border); border-radius: 9px;
+    background: var(--panel); font-size: 12.8px; color: var(--text-2);
+    box-shadow: var(--shadow-sm);
+  }
+  .tool-row .ic { width: 18px; flex: 0 0 18px; text-align: center; font-family: var(--mono); font-size: 13px; color: var(--text-3); }
+  .tool-row .name { font-family: var(--mono); font-size: 12px; color: var(--text); white-space: nowrap; flex: 0 0 auto; }
+  .tool-row .target { color: var(--text-2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+  .tool-row .state { margin-left: auto; font-size: 11.5px; color: var(--text-3); display: flex; align-items: center; gap: 5px; white-space: nowrap; flex: 0 0 auto; }
+  .tool-row .state.ok { color: var(--green); }
+  .tool-row .state.run { color: var(--accent); }
+  .spinner {
+    width: 10px; height: 10px; border-radius: 50%;
+    border: 1.5px solid color-mix(in srgb, var(--accent) 30%, transparent);
+    border-top-color: var(--accent); animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+<style>
+  /* ── 模块 13 画廊 ──────────────────────────────────────── */
+  html, body { height: auto; overflow: auto; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: var(--font); font-size: 14px; line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  .board { max-width: 1060px; margin: 0 auto; padding: 32px 28px 70px; }
+  .board-head h1 { margin: 0 0 6px; font-size: 21px; }
+  .board-head p { margin: 0 0 4px; color: var(--text-2); font-size: 13px; line-height: 1.7; }
+  .board-head .meta { color: var(--text-3); font-size: 12px; }
+  .board-head code, .cap code {
+    font-family: var(--mono); font-size: 11.5px; color: var(--text-2);
+    background: var(--panel-2); border: 1px solid var(--border); border-radius: 5px; padding: 0 4px;
+  }
+  .grid { display: block; margin-top: 24px; }
+  .grid > .gal + .gal { margin-top: 18px; }
+  .gal { border: 1px solid var(--border); border-radius: 16px; background: var(--panel); box-shadow: var(--shadow-sm); overflow: hidden; }
+  .gal-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); font-size: 12.5px; font-weight: 620; }
+  .gal-head .num { font-family: var(--mono); color: var(--text-3); font-weight: 400; }
+  .gal-head .note { margin-left: auto; font-weight: 400; color: var(--text-3); font-size: 11px; }
+  .canvas { position: relative; background: var(--panel); overflow: hidden; display: flex; flex-direction: column; }
+  .cap { padding: 10px 14px 12px; color: var(--text-3); font-size: 12px; line-height: 1.7; border-top: 1px solid var(--border); }
+  .cap b { color: var(--text-2); font-weight: 600; }
+  .board.only { padding: 16px 20px 40px; }
+  .board.only .grid { margin-top: 0; }
+
+  /* ── 模块 13：智能体团队 + 后台任务 ───────────────────── */
+  .conv { display: flex; flex-direction: column; height: 100%; position: relative; background: var(--panel); }
+
+  .team-btn {
+    display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px;
+    border-radius: 8px; color: var(--text-2); font-size: 12.5px; white-space: nowrap;
+  }
+  .team-btn:hover, .team-btn.on { background: var(--panel-2); color: var(--text); }
+  .team-btn .ticon { font-family: var(--mono); font-size: 13px; color: var(--accent); }
+  .team-btn .n {
+    font-family: var(--mono); font-size: 10.5px; color: var(--text-3);
+    border: 1px solid var(--border); border-radius: 999px; padding: 0 5px; line-height: 15px;
+  }
+  .chip-btn { cursor: pointer; }
+  .chip-btn:hover { border-color: var(--border-strong); }
+  .chip-btn.on { background: var(--panel-2); border-color: var(--border-strong); color: var(--text); }
+  .chip .caret { font-size: 9px; color: var(--text-3); }
+
+  .pop {
+    width: 620px; max-height: 700px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+    box-shadow: var(--shadow-lg); overflow: hidden;
+    display: flex; flex-direction: column;
+  }
+  .pop.abs { position: absolute; top: 60px; z-index: 5; }
+  .pop-head { display: flex; align-items: center; gap: 8px; padding: 11px 14px 9px; border-bottom: 1px solid var(--border); flex: 0 0 auto; }
+  .pop-head .ttl { font-weight: 620; font-size: 13px; }
+  .pop-head .count { font-family: var(--mono); font-size: 11.5px; color: var(--text-3); }
+  .pop-head .facts { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-2); }
+  .pop-head .facts .sep { color: var(--border-strong); }
+  .pop-body { overflow: auto; padding: 10px 14px 14px; min-height: 0; }
+  .pop-body::-webkit-scrollbar { width: 8px; }
+  .pop-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 8px; }
+  .pop-foot { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-top: 1px solid var(--border); font-size: 11.5px; color: var(--text-3); flex: 0 0 auto; }
+  .pop-foot .go { margin-left: auto; color: var(--text-2); }
+  .pop-foot button:hover { color: var(--text); }
+
+  .member-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .member {
+    display: flex; gap: 8px; align-items: flex-start; min-width: 0;
+    padding: 7px 9px; border: 1px solid var(--border); border-radius: 11px; background: var(--panel);
+  }
+  .member.lead { border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); background: color-mix(in srgb, var(--accent) 4%, var(--panel)); }
+  .member.failed { border-color: color-mix(in srgb, var(--red) 32%, var(--border)); }
+  .member.provisioning { border-color: color-mix(in srgb, var(--amber) 32%, var(--border)); }
+  .m-ava {
+    width: 22px; height: 22px; flex: 0 0 22px; border-radius: 50%;
+    border: 1px solid var(--border-strong); display: grid; place-items: center;
+    font-size: 10px; color: var(--text-3); margin-top: 1px;
+  }
+  .member.running .m-ava { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); color: var(--accent); }
+  .m-main { min-width: 0; flex: 1; }
+  .m-name { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12.5px; font-weight: 600; line-height: 18px; }
+  .m-name .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .m-desc { color: var(--text-3); font-size: 10.5px; line-height: 1.45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .m-status { display: flex; align-items: center; gap: 5px; font-size: 10.5px; color: var(--text-2); margin-top: 1px; }
+  .m-status .why { color: var(--red); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .st-dot { width: 6px; height: 6px; border-radius: 50%; flex: 0 0 6px; }
+  .st-dot.run { background: var(--green); }
+  .st-dot.idle { background: var(--border-strong); }
+  .st-dot.prov { background: var(--amber); }
+  .st-dot.fail { background: var(--red); }
+  .badge {
+    font-size: 9.5px; line-height: 14px; padding: 0 5px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--text-3); white-space: nowrap; flex: 0 0 auto;
+  }
+  .badge.lead { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
+  .badge.seat { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 35%, var(--border)); }
+  .badge.unread { color: #fff; background: var(--accent); border-color: var(--accent); font-family: var(--mono); }
+
+  .tsec { display: flex; align-items: center; gap: 8px; margin: 14px 0 0; }
+  .tsec .ttl { font-size: 12.5px; font-weight: 620; }
+  .tsec .count { font-family: var(--mono); font-size: 11px; color: var(--text-3); }
+  .fchips { margin-left: auto; display: flex; gap: 2px; }
+  .fchips .fc { font-size: 10.5px; padding: 1px 8px; border-radius: 999px; border: 1px solid transparent; color: var(--text-3); }
+  .fchips .fc:hover { color: var(--text); }
+  .fchips .fc.on { border-color: var(--border); background: var(--panel-2); color: var(--text); }
+
+  .tcard { border: 1px solid var(--border); border-radius: 11px; padding: 9px 11px; background: var(--panel); margin-top: 8px; }
+  .tcard.open { border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); }
+  .trow1 { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .trow1 .subj { font-size: 12.8px; font-weight: 600; line-height: 1.45; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tstat { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--text-3); white-space: nowrap; flex: 0 0 auto; }
+  .tstat.done { color: var(--green); }
+  .tstat.prog { color: var(--accent); }
+  .tstat.todo { color: var(--text-3); }
+  .tdesc { color: var(--text-2); font-size: 11.5px; line-height: 1.55; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .tcard.open .tdesc { -webkit-line-clamp: 4; }
+  .tfoot { display: flex; align-items: center; gap: 7px; margin-top: 6px; color: var(--text-3); font-size: 10.5px; min-width: 0; }
+  .tfoot .tid { font-family: var(--mono); flex: 0 0 auto; }
+  .tfoot .who, .tfoot .scope { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tfoot > span:not(.tid):not(.scope):not(.who) { flex: 0 0 auto; }
+  .tfoot .expand { margin-left: auto; color: var(--text-2); font-size: 11px; flex: 0 0 auto; }
+  .tdetail { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border); display: flex; flex-direction: column; gap: 6px; }
+  .drow { display: flex; gap: 8px; font-size: 11.5px; align-items: baseline; min-width: 0; }
+  .drow .dk { color: var(--text-3); flex: 0 0 62px; }
+  .drow .dv { color: var(--text-2); min-width: 0; }
+  .drow .dv .mono { font-family: var(--mono); }
+  .scope-chip {
+    font-family: var(--mono); font-size: 10.5px; color: var(--text-2);
+    border: 1px solid var(--border); border-radius: 6px; padding: 0 5px;
+    background: var(--panel-2); margin-right: 4px; display: inline-block;
+  }
+  .scope-warn {
+    display: flex; gap: 7px; align-items: flex-start; margin-top: 7px;
+    padding: 6px 9px; border-radius: 8px;
+    border: 1px solid color-mix(in srgb, var(--amber) 40%, var(--border));
+    background: color-mix(in srgb, var(--amber) 8%, var(--panel));
+    color: var(--text-2); font-size: 11px; line-height: 1.55;
+  }
+  .scope-warn .w { color: var(--amber); }
+  .readonly { margin-left: auto; color: var(--text-3); font-size: 10.5px; }
+
+  .srow, .jrow { display: flex; align-items: flex-start; gap: 9px; padding: 8px 2px; border-top: 1px solid var(--border); }
+  .srow:first-child, .jrow:first-child { border-top: 0; }
+  .srow .st-dot, .jrow .st-dot { margin-top: 6px; }
+  .s-main, .j-main { flex: 1; min-width: 0; }
+  .s-title, .j-cmd { font-size: 12.5px; font-weight: 600; line-height: 1.5; display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .s-title .nm, .j-cmd .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .j-cmd .nm { font-family: var(--mono); font-size: 11.5px; font-weight: 500; }
+  .kind {
+    font-family: var(--mono); font-size: 9.5px; color: var(--text-3); font-weight: 400;
+    border: 1px solid var(--border); border-radius: 999px; padding: 0 5px; flex: 0 0 auto;
+  }
+  .s-sub { color: var(--text-3); font-size: 11px; line-height: 1.55; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .s-right { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; margin-top: 1px; }
+  .s-status { font-size: 11px; color: var(--text-3); white-space: nowrap; }
+  .s-status.run { color: var(--accent); }
+  .s-status.fail { color: var(--red); }
+  .s-status.done { color: var(--green); }
+  .stop-btn {
+    width: 22px; height: 22px; border-radius: 6px; border: 1px solid var(--border);
+    display: grid; place-items: center; color: var(--text-3); font-size: 9px; flex: 0 0 auto;
+  }
+  .stop-btn:hover { color: var(--red); border-color: color-mix(in srgb, var(--red) 40%, var(--border)); }
+  .caret-btn { color: var(--text-3); font-size: 10px; padding: 0 2px; }
+  .j-sub { color: var(--text-3); font-size: 11px; line-height: 1.55; margin-top: 1px; display: flex; align-items: center; gap: 6px; }
+  .j-sub .sep { color: var(--border-strong); }
+
+  .empty-row { display: flex; gap: 14px; padding: 18px; height: 100%; align-items: stretch; }
+  .mini-pop {
+    flex: 1; min-width: 0; border: 1px solid var(--border); border-radius: 12px;
+    background: var(--panel); box-shadow: var(--shadow-sm); display: flex; flex-direction: column; overflow: hidden;
+  }
+  .mini-pop .pop-head { padding: 9px 12px; }
+  .mini-body { padding: 12px 12px 14px; color: var(--text-3); font-size: 11.5px; line-height: 1.7; }
+  .mini-body b { color: var(--text-2); font-weight: 600; display: block; margin-bottom: 3px; }
+  .mini-body .mono { font-family: var(--mono); color: var(--text-2); font-size: 11px; }
+  .mini-body .empty-lead { color: var(--text-3); }
+  .mini-body .member { margin-bottom: 8px; }
+
+  .canvas[data-theme="dark"] { color: var(--text); }
+  .split { display: flex; gap: 16px; padding: 16px; height: 100%; align-items: stretch; }
+  .split .half { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .split .half .pop { position: static; width: auto; flex: 1; max-height: 100%; }
+</style>
+</head>
+<body>
+<div class="board">
+  <div class="board-head">
+    <h1>模块 13 · 智能体团队 + 后台任务</h1>
+    <p>照 dsh 的三个浮层（<b>智能体团队</b> / <b>子智能体</b> / <b>后台任务</b>）做视觉，但每一格读数都来自大罗自己的事实面，不另造状态。</p>
+    <p class="meta">数据来源：团队 = <code>foldSession().team</code>（<code>team/member</code> / <code>team/task</code> 事件重放，TeamId = 根会话 id）；子智能体 = <code>AsyncAgentRegistry</code>（进程内，<code>subagent(run_in_background)</code>）；后台任务 = <code>backgroundRegistry</code>（进程内，<code>bash(run_in_background)</code>，<code>GET /tasks</code> 已有）。状态文案只走 <code>agent/task-status.ts</code> 的统一四态（运行中 / 已完成 / 失败 / 已停止）+ <code>statusLabel()</code>。</p>
+    <p class="meta">演示数据：团队与共享任务用大罗本仓的模块 13 故事（本仓日志里暂无 <code>team/*</code> 真实事件；该能力已在别的项目跑过）；子智能体 / 后台任务的行取真实会话记录里的命令（如 <code>s-1789605545445</code> 的 <code>npm test 2>&amp;&gt;1 | tail -40</code>）。</p>
+  </div>
+
+  <div class="grid">
+
+    <!-- 01 顶栏读数 -->
+    <div class="gal">
+      <div class="gal-head"><span class="num">01</span>顶栏读数<span class="note">团队按钮 + 两个 chip，有活才亮</span></div>
+      <div class="canvas" style="height:180px">
+        <div class="conv">
+          <div class="topbar">
+            <span class="title">dsh 插件适配→daluo</span>
+            <span class="chip live"><span class="pulse"></span>就绪</span>
+            <button class="team-btn"><span class="ticon">⊛</span>智能体团队<span class="n">9</span></button>
+            <button class="chip chip-btn"><span class="g">◉</span>9 个子智能体<span class="caret">▾</span></button>
+            <button class="chip chip-btn live"><span class="pulse"></span>3 个后台任务运行中<span class="caret">▾</span></button>
+            <span class="grow"></span>
+            <span class="chip">deepseek-v4</span>
+            <button class="icon-btn">⋯</button>
+          </div>
+          <div class="thread"><div class="thread-inner">
+            <div class="turn"><div class="ai">
+              <div class="ai-avatar g">●</div>
+              <div class="ai-body">
+                <div class="ai-head"><span class="ai-name">大罗</span><span class="ai-model">deepseek-v4</span><span class="ai-time">16:12</span></div>
+                <div class="prose">团队和任务的读数都在服务端；顶栏只放「有多少活」。</div>
+                <div class="tool-row"><span class="ic g">✓</span><span class="name">bash</span><span class="target">npm run check 2>&amp;&gt;1 | tail -120</span><span class="state run">后台运行中</span></div>
+              </div>
+            </div></div>
+          </div></div>
+        </div>
+      </div>
+      <div class="cap"><b>0 个就不占位</b>：没有子智能体 / 没有后台任务时，两个 chip 整条不出现（不做「0 个后台任务」的常驻噪音）。团队按钮常在（badge = 花名册人数，有成员在跑时补绿点，见 07）。读数来自 <code>/team</code> <code>/subagents</code> <code>/tasks</code> 三个快照 + 现有 <code>/events</code> SSE 刷新。</div>
+    </div>
+
+    <!-- 02 团队浮层 -->
+    <div class="gal">
+      <div class="gal-head"><span class="num">02</span>智能体团队浮层<span class="note">成员 9 + 共享任务 20</span></div>
+      <div class="canvas" style="height:780px">
+        <div class="conv">
+          <div class="topbar">
+            <span class="title">dsh 插件适配→daluo</span>
+            <span class="chip live"><span class="pulse"></span>就绪</span>
+            <button class="team-btn on"><span class="ticon">⊛</span>智能体团队<span class="n">9</span></button>
+            <button class="chip chip-btn"><span class="g">◉</span>9 个子智能体<span class="caret">▾</span></button>
+            <button class="chip chip-btn live"><span class="pulse"></span>3 个后台任务运行中<span class="caret">▾</span></button>
+            <span class="grow"></span>
+            <span class="chip">deepseek-v4</span>
+          </div>
+          <div class="thread"><div class="thread-inner">
+            <div class="turn"><div class="user-turn"><div><div class="user-bubble">照截图把团队和后台任务补上，先出原型。</div></div></div></div>
+          </div></div>
+
+          <div class="pop abs" style="left:120px">
+            <div class="pop-head">
+              <span class="ttl">成员</span><span class="count">9</span>
+              <span class="facts"><span>运行中 2</span><span class="sep">·</span><span>空闲 5</span><span class="sep">·</span><span>启动中 1</span><span class="sep">·</span><span>失败 1</span></span>
+            </div>
+            <div class="pop-body">
+              <div class="member-grid">
+                <div class="member lead running">
+                  <div class="m-ava">●</div>
+                  <div class="m-main">
+                    <div class="m-name"><span class="nm">lead</span><span class="badge lead">LEAD</span></div>
+                    <div class="m-desc">主会话 · 决策与合议</div>
+                    <div class="m-status"><span class="st-dot run"></span>运行中 · 当前会话</div>
+                  </div>
+                </div>
+                <div class="member running">
+                  <div class="m-ava">◌</div>
+                  <div class="m-main">
+                    <div class="m-name"><span class="nm">gateway-dev</span><span class="badge">临时</span><span class="badge unread">2</span></div>
+                    <div class="m-desc">插件包迁移与代理层</div>
+                    <div class="m-status"><span class="st-dot run"></span>运行中</div>
+                  </div>
+                </div>
+                <div class="member">
+                  <div class="m-ava">◌</div>
+                  <div class="m-main">
+                    <div class="m-name"><span class="nm">boot-anim-dev</span><span class="badge">临时</span></div>
+                    <div class="m-desc">启动动画页面插件</div>
+                    <div class="m-status"><span class="st-dot idle"></span>空闲 · 可唤醒</div>
+                  </div>
+                </div>
+                <div class="member">
+                  <div class="m-ava">◌</div>
+                  <div class="m-main">
+                    <div class="m-name"><span class="nm">core-tests</span><span class="badge seat">席位</span></div>
+                    <div class="m-desc">核心回归与判据</div>
+                    <div class="m-status"><span class="st-dot idle"></span>空闲 · 可唤醒</div>
+                  </div>
+                </div>
+                <div class="member provisioning">
+                  <div class="m-ava">◌</div>
+                  <div class="m-main">
+                    <div class="m-name"><span class="nm">web-infra</span><span class="badge">临时</span></div>
+                    <div class="m-desc">Web 重建与产物接入</div>
+                    <div class="m-status"><span class="st-dot prov"></span>启动中</div>
+                  </div>
+                </div>
+                <div class="member failed">
+                  <div class="m-ava">◌</div>
+                  <div class="m-main">
+                    <div class="m-name"><span class="nm">web-stream</span><span class="badge">临时</span></div>
+                    <div class="m-desc">对话流深度与事件流</div>
+                    <div class="m-status"><span class="st-dot fail"></span>失败 <span class="why">· 429 限流，可唤醒重试</span></div>
+                  </div>
+                </div>
+                <div class="member">
+                  <div class="m-ava">◌</div>
+                  <div class="m-main">
+                    <div class="m-name"><span class="nm">web-composer</span><span class="badge">临时</span></div>
+                    <div class="m-desc">输入卡与审批条</div>
+                    <div class="m-status"><span class="st-dot idle"></span>空闲 · 可唤醒</div>
+                  </div>
+                </div>
+                <div class="member">
+                  <div class="m-ava">◌</div>
+                  <div class="m-main">
+                    <div class="m-name"><span class="nm">web-dock</span><span class="badge seat">席位</span></div>
+                    <div class="m-desc">右栏 dock 与终端</div>
+                    <div class="m-status"><span class="st-dot idle"></span>空闲 · 可唤醒</div>
+                  </div>
+                </div>
+                <div class="member">
+                  <div class="m-ava">◌</div>
+                  <div class="m-main">
+                    <div class="m-name"><span class="nm">web-settings</span><span class="badge">临时</span></div>
+                    <div class="m-desc">设置页与插件管理</div>
+                    <div class="m-status"><span class="st-dot idle"></span>空闲 · 可唤醒</div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="tsec">
+                <span class="ttl">共享任务</span><span class="count">20</span>
+                <div class="fchips">
+                  <button class="fc on">全部 20</button>
+                  <button class="fc">待认领 5</button>
+                  <button class="fc">进行中 3</button>
+                  <button class="fc">已完成 12</button>
+                </div>
+              </div>
+
+              <div class="tcard">
+                <div class="trow1">
+                  <span class="st-dot run" style="background: var(--green)"></span>
+                  <span class="subj">Phase A: dsh-codexgateway 适配为 daluo 插件包</span>
+                  <span class="tstat done"><span class="st-dot" style="background: var(--green)"></span>已完成</span>
+                </div>
+                <div class="tdesc">在 daluo 仓库新建 packages/plugin-codexgateway：把 dsh 的 gateway server.mjs 迁成严格 TS 的 src/proxy.ts，14 个入口按原行为对齐。</div>
+                <div class="tfoot">
+                  <span class="tid">task-7</span><span>·</span><span class="who">Owner gateway-dev</span><span>·</span><span class="scope">写入范围 packages/plugin-codexgateway</span>
+                  <button class="expand">展开 ▾</button>
+                </div>
+              </div>
+
+              <div class="tcard">
+                <div class="trow1">
+                  <span class="st-dot run"></span>
+                  <span class="subj">Web 前端重建：手写单页 → React/Vite 组件化</span>
+                  <span class="tstat prog"><span class="st-dot" style="background: var(--accent)"></span>进行中</span>
+                </div>
+                <div class="tdesc">按模块推进：先定稿原型再实现，样式基准 app.css 逐字取自 index.html，三栏尺寸 272 / 812 / 320。</div>
+                <div class="tfoot">
+                  <span class="tid">task-11</span><span>·</span><span class="who">Owner web-infra</span><span>·</span><span class="scope">写入范围 packages/web/src</span>
+                  <button class="expand">展开 ▾</button>
+                </div>
+              </div>
+
+              <div class="tcard">
+                <div class="trow1">
+                  <span class="st-dot idle"></span>
+                  <span class="subj">模块 13 实现：/team + /subagents 端点与面板接线</span>
+                  <span class="tstat todo"><span class="st-dot idle"></span>待认领</span>
+                </div>
+                <div class="tdesc">新增 GET /team?session=（读 fold 的 team 投影）、GET /subagents（读 AsyncAgentRegistry），前端接三个浮层；本模块只读。</div>
+                <div class="tfoot">
+                  <span class="tid">task-13</span><span>·</span><span class="who">Owner 未认领</span><span>·</span><span class="scope">写入范围 packages/server/src packages/web/src</span>
+                  <button class="expand">展开 ▾</button>
+                </div>
+              </div>
+            </div>
+            <div class="pop-foot"><span>共 20 条，按 status / owner / ready 过滤走 service（spec 决策 18）</span><button class="go">再显示 17 条 ▾</button></div>
+          </div>
+        </div>
+      </div>
+      <div class="cap">成员卡三行：<b>名字 + kind 角标 + 未读数</b> / 职责（<code>team/member.description</code>）/ 派生状态。状态不落盘（spec 决策 11）：<b>运行中</b>来自进程内 running 集合，<b>启动中 / 失败</b>看 durable <code>phase</code>，其余是<b>空闲</b>；失败卡带原因（<code>member.error</code>）。任务卡：subject / 描述两行 / <code>task-N</code> + Owner + 写入范围。Lead 不是 <code>team/member</code> 事件（见页脚 ④）。</div>
+    </div>
+
+    <!-- 03 任务展开 + 筛选 + 重叠告警 -->
+    <div class="gal">
+      <div class="gal-head"><span class="num">03</span>团队浮层 · 任务展开<span class="note">筛选「进行中」+ 写作用域重叠告警</span></div>
+      <div class="canvas" style="height:780px">
+        <div class="conv">
+          <div class="topbar">
+            <span class="title">dsh 插件适配→daluo</span>
+            <span class="chip live"><span class="pulse"></span>就绪</span>
+            <button class="team-btn on"><span class="ticon">⊛</span>智能体团队<span class="n">9</span></button>
+            <button class="chip chip-btn"><span class="g">◉</span>9 个子智能体<span class="caret">▾</span></button>
+            <button class="chip chip-btn live"><span class="pulse"></span>3 个后台任务运行中<span class="caret">▾</span></button>
+            <span class="grow"></span>
+            <span class="chip">deepseek-v4</span>
+          </div>
+          <div class="thread"><div class="thread-inner">
+            <div class="turn"><div class="user-turn"><div><div class="user-bubble">照截图把团队和后台任务补上，先出原型。</div></div></div></div>
+          </div></div>
+
+          <div class="pop abs" style="left:120px">
+            <div class="pop-head">
+              <span class="ttl">共享任务</span><span class="count">3 / 20</span>
+              <span class="facts"><span>按「进行中」筛选</span></span>
+            </div>
+            <div class="pop-body">
+              <div class="tsec" style="margin-top:0">
+                <div class="fchips" style="margin-left:0">
+                  <button class="fc">全部 20</button>
+                  <button class="fc">待认领 5</button>
+                  <button class="fc on">进行中 3</button>
+                  <button class="fc">已完成 12</button>
+                </div>
+                <span class="readonly" style="margin-left:auto">只读 · 本模块不做认领/完成</span>
+              </div>
+
+              <div class="tcard">
+                <div class="trow1">
+                  <span class="st-dot run"></span>
+                  <span class="subj">Web 前端重建：手写单页 → React/Vite 组件化</span>
+                  <span class="tstat prog"><span class="st-dot" style="background: var(--accent)"></span>进行中</span>
+                </div>
+                <div class="tdesc">按模块推进：先定稿原型再实现，样式基准 app.css 逐字取自 index.html，三栏尺寸 272 / 812 / 320。</div>
+                <div class="tfoot">
+                  <span class="tid">task-11</span><span>·</span><span class="who">Owner web-infra</span><span>·</span><span class="scope">写入范围 packages/web/src</span>
+                  <button class="expand">展开 ▾</button>
+                </div>
+              </div>
+
+              <div class="tcard open">
+                <div class="trow1">
+                  <span class="st-dot run"></span>
+                  <span class="subj">模块 13 原型：智能体团队 + 后台任务</span>
+                  <span class="tstat prog"><span class="st-dot" style="background: var(--accent)"></span>进行中</span>
+                </div>
+                <div class="tdesc">照 dsh 的三个浮层出原型：顶栏读数（团队按钮 + 子智能体 + 后台任务两个 chip）、团队浮层（成员 + 共享任务）、子智能体 / 后台任务两个列表浮层，亮暗两档。等用户定稿后再实现。</div>
+                <div class="tfoot">
+                  <span class="tid">task-12</span><span>·</span><span class="who">Owner web-settings</span><span>·</span><span class="scope">写入范围 packages/web/src packages/web/prototype/module13-team-tasks.html</span>
+                  <button class="expand">展开 ▴</button>
+                </div>
+                <div class="tdetail">
+                  <div class="drow"><span class="dk">写入范围</span><span class="dv"><span class="scope-chip">packages/web/src</span><span class="scope-chip">packages/web/prototype/module13-team-tasks.html</span></span></div>
+                  <div class="drow"><span class="dk">被依赖</span><span class="dv">task-11（Web 前端重建）· 就绪 = blockedBy 全完成，读时派生</span></div>
+                  <div class="drow"><span class="dk">版本</span><span class="dv"><span class="mono">revision 2</span>（CAS：认领/改状态要带这版，spec 决策 21）</span></div>
+                  <div class="drow"><span class="dk">回执</span><span class="dv">尚无执行回执（团队结果流水按 append-only 取最后一条）</span></div>
+                  <div class="scope-warn"><span class="w">⚠</span><span>写入范围重叠：与 <b>task-11</b> 都覆盖 <code>packages/web/src</code>。只提醒、不阻塞（spec 决策 16）；只比对「至少一方进行中」的活跃任务。</span></div>
+                </div>
+              </div>
+            </div>
+            <div class="pop-foot"><span>筛选在 service（单一真相），不在前端重写规则</span><button class="go">全部 20 条 ▾</button></div>
+          </div>
+        </div>
+      </div>
+      <div class="cap">筛选走 <code>/team?session=&amp;status=in_progress</code>；<b>重叠只提醒不阻塞</b>，比较只在活跃任务之间（spec 决策 16），规则在 <code>session/team-write-scope.ts</code> 一处、fold 再校验一次。<b>本模块只读</b>：没有认领 / 完成 / 指派按钮，避免和模型工具面（<code>team_task_update</code>）出现两个写者——要不要给面板开写操作，见页脚 ①。</div>
+    </div>
+
+    <!-- 04 子智能体 -->
+    <div class="gal">
+      <div class="gal-head"><span class="num">04</span>子智能体浮层<span class="note">后台子代理 · label + 状态 + 时长 + 输出尾</span></div>
+      <div class="canvas" style="height:700px">
+        <div class="conv">
+          <div class="topbar">
+            <span class="title">dsh 插件适配→daluo</span>
+            <span class="chip live"><span class="pulse"></span>就绪</span>
+            <button class="team-btn"><span class="ticon">⊛</span>智能体团队<span class="n">9</span></button>
+            <button class="chip chip-btn on"><span class="g">◉</span>9 个子智能体<span class="caret">▴</span></button>
+            <button class="chip chip-btn live"><span class="pulse"></span>3 个后台任务运行中<span class="caret">▾</span></button>
+            <span class="grow"></span>
+            <span class="chip">deepseek-v4</span>
+          </div>
+          <div class="thread"><div class="thread-inner">
+            <div class="turn"><div class="user-turn"><div><div class="user-bubble">照截图把团队和后台任务补上，先出原型。</div></div></div></div>
+          </div></div>
+
+          <div class="pop abs" style="left:300px; width:500px">
+            <div class="pop-head">
+              <span class="ttl">子智能体</span><span class="count">9</span>
+              <span class="facts"><span>运行中 2</span><span class="sep">·</span><span>已完成 6</span><span class="sep">·</span><span>失败 1</span></span>
+            </div>
+            <div class="pop-body">
+              <div class="srow">
+                <span class="st-dot run"></span>
+                <div class="s-main">
+                  <div class="s-title"><span class="kind">subagent</span><span class="nm">Phase A: gateway 迁移与代理层</span></div>
+                  <div class="s-sub">你在 daluo 仓库实现 dsh-codexgateway 插件包，proxy 语义按 spec 对齐… 正在跑 npm test</div>
+                </div>
+                <div class="s-right"><span class="s-status run">运行中</span><span class="s-status">12 分 26 秒</span><button class="stop-btn">■</button></div>
+              </div>
+              <div class="srow">
+                <span class="st-dot run"></span>
+                <div class="s-main">
+                  <div class="s-title"><span class="kind">subagent</span><span class="nm">Phase B: boot-animation 迁移</span></div>
+                  <div class="s-sub">把 dsh 的 boot-screen.js 迁成页面插件，首帧渲染与动效时长按原样…</div>
+                </div>
+                <div class="s-right"><span class="s-status run">运行中</span><span class="s-status">5 分 10 秒</span><button class="stop-btn">■</button></div>
+              </div>
+              <div class="srow">
+                <span class="st-dot idle" style="background: var(--green)"></span>
+                <div class="s-main">
+                  <div class="s-title"><span class="kind">subagent</span><span class="nm">Inventory current daluo web UI</span></div>
+                  <div class="s-sub">输出：12 个模块清单与依赖关系已产出，逐页对照 index.html 的尺寸口径…</div>
+                </div>
+                <div class="s-right"><span class="s-status done">已完成</span><span class="s-status">7 分 54 秒</span></div>
+              </div>
+              <div class="srow">
+                <span class="st-dot idle" style="background: var(--green)"></span>
+                <div class="s-main">
+                  <div class="s-title"><span class="kind">subagent</span><span class="nm">迁移第 1 步：41 段纯函数判据改直</span></div>
+                  <div class="s-sub">输出：判据清单与改写方案，0 处行为差异…</div>
+                </div>
+                <div class="s-right"><span class="s-status done">已完成</span><span class="s-status">4 分 12 秒</span></div>
+              </div>
+              <div class="srow">
+                <span class="st-dot idle" style="background: var(--green)"></span>
+                <div class="s-main">
+                  <div class="s-title"><span class="kind">subagent</span><span class="nm">迁移第 2 步：Vite 产物接入 server</span></div>
+                  <div class="s-sub">输出：dist 与静态路由接好，GET / 与 /assets/* 200…</div>
+                </div>
+                <div class="s-right"><span class="s-status done">已完成</span><span class="s-status">24 分 20 秒</span></div>
+              </div>
+              <div class="srow">
+                <span class="st-dot idle" style="background: var(--green)"></span>
+                <div class="s-main">
+                  <div class="s-title"><span class="kind">subagent</span><span class="nm">P0-A 对话流深度</span></div>
+                  <div class="s-sub">输出：事件流 / 历史分页 / 断线重连三块验收截图…</div>
+                </div>
+                <div class="s-right"><span class="s-status done">已完成</span><span class="s-status">28 分 01 秒</span></div>
+              </div>
+              <div class="srow">
+                <span class="st-dot idle" style="background: var(--green)"></span>
+                <div class="s-main">
+                  <div class="s-title"><span class="kind">subagent</span><span class="nm">P0-B composer 全链路</span></div>
+                  <div class="s-sub">输出：输入卡状态画廊逐帧比对通过…</div>
+                </div>
+                <div class="s-right"><span class="s-status done">已完成</span><span class="s-status">36 分 17 秒</span></div>
+              </div>
+              <div class="srow">
+                <span class="st-dot idle" style="background: var(--green)"></span>
+                <div class="s-main">
+                  <div class="s-title"><span class="kind">subagent</span><span class="nm">P0-C 右栏 dock</span></div>
+                  <div class="s-sub">输出：文件树 / 预览 / 多终端三段收口…</div>
+                </div>
+                <div class="s-right"><span class="s-status done">已完成</span><span class="s-status">54 分 43 秒</span></div>
+              </div>
+              <div class="srow">
+                <span class="st-dot fail"></span>
+                <div class="s-main">
+                  <div class="s-title"><span class="kind">subagent</span><span class="nm">P0-D 设置浮层</span></div>
+                  <div class="s-sub">失败原因：LLM 502（上游网关），已停止</div>
+                </div>
+                <div class="s-right"><span class="s-status fail">失败</span><span class="s-status">13 分 02 秒</span></div>
+              </div>
+            </div>
+            <div class="pop-foot"><span>已结束 7</span><button class="go">展开 ▾</button></div>
+          </div>
+        </div>
+      </div>
+      <div class="cap">子智能体 = <code>subagent(run_in_background)</code> 起的异步子代理（<code>AsyncAgentRegistry</code>）。行 = <b>label</b>（<code>AsyncAgentTask.label</code>：角色名优先，没有就是派活那句话）+ 状态 + 时长 + 输出尾（<code>reply</code> 截断一行）。<b>停止走 <code>subagent_stop</code></b>——「停」有意不归一（bash 是 <code>task_stop</code>、成员是 <code>interrupt_agent</code>），见 <code>spec/tool-registry.md</code>。时长要 registry 有 <code>startedAt</code>（现在没有，见页脚 ②）。</div>
+    </div>
+
+    <!-- 05 后台任务 -->
+    <div class="gal">
+      <div class="gal-head"><span class="num">05</span>后台任务浮层<span class="note">bash 后台任务 · 运行中 3 + 已结束 14</span></div>
+      <div class="canvas" style="height:420px">
+        <div class="conv">
+          <div class="topbar">
+            <span class="title">dsh 插件适配→daluo</span>
+            <span class="chip live"><span class="pulse"></span>就绪</span>
+            <button class="team-btn"><span class="ticon">⊛</span>智能体团队<span class="n">9</span></button>
+            <button class="chip chip-btn"><span class="g">◉</span>9 个子智能体<span class="caret">▾</span></button>
+            <button class="chip chip-btn on"><span class="pulse"></span>3 个后台任务运行中<span class="caret">▴</span></button>
+            <span class="grow"></span>
+            <span class="chip">deepseek-v4</span>
+          </div>
+          <div class="thread"><div class="thread-inner">
+            <div class="turn"><div class="user-turn"><div><div class="user-bubble">照截图把团队和后台任务补上，先出原型。</div></div></div></div>
+          </div></div>
+
+          <div class="pop abs" style="left:360px; width:590px">
+            <div class="pop-head">
+              <span class="ttl">后台任务</span>
+              <span class="facts"><span>3 个运行中</span></span>
+            </div>
+            <div class="pop-body">
+              <div class="jrow">
+                <span class="st-dot run"></span>
+                <div class="j-main">
+                  <div class="j-cmd"><span class="kind">bash</span><span class="nm">cd /Users/zhangzhi/Documents/myproject/daluo &amp;&amp; npm run check 2&gt;&amp;1 | tail -120</span></div>
+                  <div class="j-sub"><span>已运行 2 分 02 秒</span><span class="sep">·</span><span>输出 12.4 KB</span></div>
+                </div>
+                <div class="s-right"><button class="stop-btn">■</button><button class="caret-btn">▾</button></div>
+              </div>
+              <div class="jrow">
+                <span class="st-dot run"></span>
+                <div class="j-main">
+                  <div class="j-cmd"><span class="kind">bash</span><span class="nm">npm test &gt; /tmp/daluo-test.log 2&gt;&amp;1; echo "VITEST_EXIT=$?"</span></div>
+                  <div class="j-sub"><span>已运行 5 分 31 秒</span><span class="sep">·</span><span>输出 3.1 KB</span></div>
+                </div>
+                <div class="s-right"><button class="stop-btn">■</button><button class="caret-btn">▾</button></div>
+              </div>
+              <div class="jrow">
+                <span class="st-dot run"></span>
+                <div class="j-main">
+                  <div class="j-cmd"><span class="kind">bash</span><span class="nm">node packages/cli/test/fixtures/mock-llm.mjs text</span></div>
+                  <div class="j-sub"><span>已运行 12 秒</span><span class="sep">·</span><span>输出 320 B</span></div>
+                </div>
+                <div class="s-right"><button class="stop-btn">■</button><button class="caret-btn">▾</button></div>
+              </div>
+            </div>
+            <div class="pop-foot"><span>已结束 14</span><button class="go">展开 ▸</button><button class="go" style="margin-left:0">清空</button></div>
+          </div>
+        </div>
+      </div>
+      <div class="cap">后台任务 = <code>bash(run_in_background)</code>（<code>backgroundRegistry</code>，<code>GET /tasks</code> 已有）。<b>命令原样显示不截断</b>（registry 也原样存，页面 / 工具都要据此认出「这是哪件事」）：放不下就省略号 + hover 全文。第二行是 <b>bash + 已运行时长</b>（<code>startedAt</code> 现成），<b>停止 = <code>task_stop</code></b>。进程退出即灭、不承诺跨进程恢复（原则①豁免），「清空」见页脚 ③。</div>
+    </div>
+
+    <!-- 06 空态 -->
+    <div class="gal">
+      <div class="gal-head"><span class="num">06</span>空态三连<span class="note">说「为什么空」和「怎么才会有」</span></div>
+      <div class="canvas" style="height:320px">
+        <div class="empty-row">
+          <div class="mini-pop">
+            <div class="pop-head"><span class="ttl">智能体团队</span><span class="count">1</span></div>
+            <div class="mini-body">
+              <div class="member lead running" style="margin-bottom:8px">
+                <div class="m-ava">●</div>
+                <div class="m-main">
+                  <div class="m-name"><span class="nm">lead</span><span class="badge lead">LEAD</span></div>
+                  <div class="m-desc">主会话 · 决策与合议</div>
+                  <div class="m-status"><span class="st-dot run"></span>运行中 · 当前会话</div>
+                </div>
+              </div>
+              <b>还没有共享任务</b>
+              Lead 用 <span class="mono">team_task_create</span> 建第一张；任务板只从 <span class="mono">team/task</span> 事件重放，不另存真相。
+            </div>
+          </div>
+          <div class="mini-pop">
+            <div class="pop-head"><span class="ttl">子智能体</span><span class="count">0</span></div>
+            <div class="mini-body">
+              <b>没有后台子代理</b>
+              只有 <span class="mono">subagent(run_in_background)</span> 起的才会出现在这里；同步子代理跑完就回，不占列表。
+            </div>
+          </div>
+          <div class="mini-pop">
+            <div class="pop-head"><span class="ttl">后台任务</span><span class="count">0</span></div>
+            <div class="mini-body">
+              <b>没有后台任务</b>
+              只有 <span class="mono">bash(run_in_background)</span> 起的才会出现在这里；进程退出即清空，不保证跨进程还在。
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="cap">三处空态都说<b>原因 + 怎么才会有</b>，不写「暂无数据」：团队空态保留 Lead 卡（当前会话不是 <code>team/member</code> 事件），子智能体 / 后台任务空态各自点明来源工具。注意 <b>0 个时顶栏对应 chip 不出现</b>（01），空态是点进浮层才看到的。</div>
+    </div>
+
+    <!-- 07 暗色 -->
+    <div class="gal">
+      <div class="gal-head"><span class="num">07</span>暗色<span class="note">团队 + 后台任务同套 token</span></div>
+      <div class="canvas" data-theme="dark" style="height:600px; background: var(--bg)">
+        <div class="split">
+          <div class="half">
+            <div class="pop">
+              <div class="pop-head">
+                <span class="ttl">智能体团队</span><span class="count">9</span>
+                <span class="facts"><span>运行中 2</span><span class="sep">·</span><span>空闲 5</span></span>
+              </div>
+              <div class="pop-body">
+                <div class="member-grid" style="grid-template-columns: repeat(2, minmax(0,1fr))">
+                  <div class="member lead running">
+                    <div class="m-ava">●</div>
+                    <div class="m-main">
+                      <div class="m-name"><span class="nm">lead</span><span class="badge lead">LEAD</span></div>
+                      <div class="m-desc">主会话 · 决策与合议</div>
+                      <div class="m-status"><span class="st-dot run"></span>运行中</div>
+                    </div>
+                  </div>
+                  <div class="member running">
+                    <div class="m-ava">◌</div>
+                    <div class="m-main">
+                      <div class="m-name"><span class="nm">gateway-dev</span><span class="badge">临时</span><span class="badge unread">2</span></div>
+                      <div class="m-desc">插件包迁移与代理层</div>
+                      <div class="m-status"><span class="st-dot run"></span>运行中</div>
+                    </div>
+                  </div>
+                  <div class="member">
+                    <div class="m-ava">◌</div>
+                    <div class="m-main">
+                      <div class="m-name"><span class="nm">core-tests</span><span class="badge seat">席位</span></div>
+                      <div class="m-desc">核心回归与判据</div>
+                      <div class="m-status"><span class="st-dot idle"></span>空闲 · 可唤醒</div>
+                    </div>
+                  </div>
+                  <div class="member failed">
+                    <div class="m-ava">◌</div>
+                    <div class="m-main">
+                      <div class="m-name"><span class="nm">web-stream</span><span class="badge">临时</span></div>
+                      <div class="m-desc">对话流深度与事件流</div>
+                      <div class="m-status"><span class="st-dot fail"></span>失败</div>
+                    </div>
+                  </div>
+                </div>
+                <div class="tsec"><span class="ttl">共享任务</span><span class="count">20</span></div>
+                <div class="tcard">
+                  <div class="trow1">
+                    <span class="st-dot run"></span>
+                    <span class="subj">Web 前端重建：手写单页 → React/Vite 组件化</span>
+                    <span class="tstat prog"><span class="st-dot" style="background: var(--accent)"></span>进行中</span>
+                  </div>
+                  <div class="tfoot">
+                    <span class="tid">task-11</span><span>·</span><span class="who">Owner web-infra</span><span>·</span><span class="scope">写入范围 packages/web/src</span>
+                    <button class="expand">展开 ▾</button>
+                  </div>
+                </div>
+              </div>
+              <div class="pop-foot"><button class="go">全部 20 条 ▾</button></div>
+            </div>
+          </div>
+          <div class="half">
+            <div class="pop">
+              <div class="pop-head">
+                <span class="ttl">后台任务</span>
+                <span class="facts"><span>3 个运行中</span></span>
+              </div>
+              <div class="pop-body">
+                <div class="jrow">
+                  <span class="st-dot run"></span>
+                  <div class="j-main">
+                    <div class="j-cmd"><span class="kind">bash</span><span class="nm">npm run check 2&gt;&amp;1 | tail -120</span></div>
+                    <div class="j-sub"><span>已运行 2 分 02 秒</span></div>
+                  </div>
+                  <div class="s-right"><button class="stop-btn">■</button></div>
+                </div>
+                <div class="jrow">
+                  <span class="st-dot run"></span>
+                  <div class="j-main">
+                    <div class="j-cmd"><span class="kind">bash</span><span class="nm">npm test &gt; /tmp/daluo-test.log 2&gt;&amp;1</span></div>
+                    <div class="j-sub"><span>已运行 5 分 31 秒</span></div>
+                  </div>
+                  <div class="s-right"><button class="stop-btn">■</button></div>
+                </div>
+                <div class="jrow">
+                  <span class="st-dot run"></span>
+                  <div class="j-main">
+                    <div class="j-cmd"><span class="kind">bash</span><span class="nm">node packages/cli/test/fixtures/mock-llm.mjs text</span></div>
+                    <div class="j-sub"><span>已运行 12 秒</span></div>
+                  </div>
+                  <div class="s-right"><button class="stop-btn">■</button></div>
+                </div>
+              </div>
+              <div class="pop-foot"><span>已结束 14</span><button class="go">清空</button></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="cap">暗色沿用同一套 token（<code>--panel</code> 浮层底 / <code>--border</code> 描边 / <code>--shadow-lg</code> 分档加重），没有为浮层单开颜色。团队按钮在成员运行中时补绿点（本帧未画顶栏，落地时按 01）。</div>
+    </div>
+
+  </div>
+
+  <div class="board-head" style="margin-top:24px">
+    <p class="meta">待你定：① <b>只读还是可写</b>：本原型按「只读观测」做（认领 / 完成 / 指派全不做，写仍只在模型工具面，避免两个写者）；要不要给团队任务卡加 Lead 直点「认领 / 完成」？<br>
+    ② <b>子智能体标题与时长</b>：标题用 <code>label</code>（派活那句话）还是 <code>agentId</code>？时长要 registry 加一个 <code>startedAt</code>（进程内字段，不动事件契约）——加不加？<br>
+    ③ <b>后台任务「清空」</b>：只清页面上的已结束，还是连 registry 条目一起清（要加 <code>DELETE /tasks?finished=1</code>）？<br>
+    ④ <b>Lead 卡</b>：dsh 把 Lead 画成成员卡；大罗 <code>fold.team.members</code> 不含 Lead（Lead = 会话本身）。面板里合成一张「当前会话」卡（本原型），还是不显示？</p>
+  </div>
+</div>
+<script>
+  const only = new URLSearchParams(location.search).get('only')
+  if (only !== null) {
+    document.querySelector('.board').classList.add('only')
+    document.querySelectorAll('.board-head').forEach(function (el) { el.remove() })
+    document.querySelectorAll('.grid > .gal').forEach(function (el, index) {
+      if (String(index + 1) !== only) el.remove()
+    })
+  }
+  if (new URLSearchParams(location.search).get('theme') === 'dark') {
+    document.documentElement.setAttribute('data-theme', 'dark')
+  }
+</script>
+</body>
+</html>
