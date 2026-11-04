@@ -18,8 +18,10 @@ import {
   格式化用量,
   总览,
   筛选格,
+  筛选前导,
   时长文本,
   合计用量,
+  轨迹窗口,
   type 导轨格,
   type 导轨模式,
 } from '../trajectory.ts'
@@ -35,6 +37,8 @@ interface 表项 {
 }
 
 type 行 =
+  /** 首次用户消息之前的格（`preamble`）：单列一节，不造空轮、不并入第 1 轮（用户定稿④）。 */
+  | { readonly type: 'preamble'; readonly cells: readonly TrajectoryCellData[]; readonly 时刻: string | undefined; readonly 收起: boolean }
   | { readonly type: 'turn'; readonly 轮号: number; readonly turn: TrajectoryTurnData; readonly 时刻: string | undefined; readonly 步数: number; readonly 格数: number }
   | { readonly type: 'step'; readonly 请求号: number; readonly step: TrajectoryStepData; readonly 格数: number }
   | { readonly type: 'cell'; readonly 项: 表项 }
@@ -255,17 +259,32 @@ export function TrajectoryPage({ session, title, onBack }: {
   }, [session, load])
 
   const turns = data?.turns ?? []
-  const 可见 = useMemo(() => turns.slice(Math.max(0, turns.length - 可见轮数)), [turns, 可见轮数])
-  const 隐藏轮数 = Math.max(0, turns.length - 可见轮数)
+  const 前导 = data?.preamble ?? []
+  // 搜索非空 = 整会话（忽略窗口）：见 `trajectory.ts:轨迹窗口` 的「为什么」。
+  const { 视图: 可见, 隐藏轮数 } = useMemo(() => 轨迹窗口(turns, 每页轮数, query), [turns, query])
+  const 前导格 = useMemo(() => 筛选前导(前导, query), [前导, query])
   const 概览 = useMemo(() => 总览(turns), [turns])
+  /** 轮次键：`0` = 启动前（preamble）那一节；其余 = 各轮的 `fromSeq`。 */
+  const 轮键 = useMemo(() => [...(前导.length > 0 ? [0] : []), ...可见.map((turn) => turn.fromSeq)], [前导.length, 可见])
 
-  const 全部收起轮 = 可见.length > 0 && 可见.every((turn) => 折叠轮.has(turn.fromSeq))
+  const 全部收起轮 = 轮键.length > 0 && 轮键.every((key) => 折叠轮.has(key))
   const 全部收起步 = 可见.flatMap((turn) => turn.steps).length > 0 && 可见.flatMap((turn) => turn.steps).every((step) => 折叠步.has(step.fromSeq))
 
   const 行 = useMemo(() => {
     const 输出: 行[] = []
     let 请求号 = 0
     let railIndex = 0
+    // 启动前：只在有格可显示时出现（搜索中没命中就不造空节）。
+    if (前导格.length > 0) {
+      const 收起 = 折叠轮.has(0)
+      输出.push({ type: 'preamble', cells: 前导格, 时刻: 取时刻(前导格), 收起 })
+      if (!收起) {
+        for (const cell of 前导格) {
+          输出.push({ type: 'cell', 项: { cell, railIndex } })
+          railIndex += 1
+        }
+      }
+    }
     for (let index = 0; index < 可见.length; index += 1) {
       const turn = 可见[index]
       if (turn === undefined) continue
@@ -301,7 +320,7 @@ export function TrajectoryPage({ session, title, onBack }: {
       }
     }
     return 输出
-  }, [可见, turns, query, 折叠轮, 折叠步])
+  }, [可见, 前导格, turns, query, 折叠轮, 折叠步])
 
   const 全部格: 导轨格[] = []
   for (const item of 行) if (item.type === 'cell') 全部格.push(item.项.cell)
@@ -315,8 +334,7 @@ export function TrajectoryPage({ session, title, onBack }: {
   }
 
   const 轮全展开 = (): void => {
-    const keys = 可见.map((turn) => turn.fromSeq)
-    set折叠轮(全部收起轮 ? new Set() : new Set(keys))
+    set折叠轮(全部收起轮 ? new Set() : new Set(轮键))
   }
 
   const 步全展开 = (): void => {
@@ -345,7 +363,7 @@ export function TrajectoryPage({ session, title, onBack }: {
         <button className="back" type="button" onClick={onBack}><span aria-hidden="true">←</span> 返回</button>
         <div className="traj-name">轨迹 <span className="mut">{title}</span></div>
         <div className="traj-meta">
-          {概览.轮数} 轮 · {概览.步数} 步 · {概览.格数} 格
+          {概览.轮数} 轮 · {概览.步数} 步 · {概览.格数 + 前导.length} 格
           {概览.时长Ms === null ? '' : ` · ${时长文本(概览.时长Ms) ?? ''}`}
           {概览.用量 === undefined ? '' : ` · ${格式化用量(概览.用量)}`}
         </div>
@@ -387,8 +405,8 @@ export function TrajectoryPage({ session, title, onBack }: {
           ) : 行.length === 0 ? (
             <div className="traj-empty">
               <div className="eic">◇</div>
-              <div className="et">{turns.length === 0 ? '这个会话还没有轨迹' : '没有匹配的格'}</div>
-              <div className="es">{turns.length === 0 ? '轨迹由事件日志派生：发一句话、跑一次工具之后就会出现。' : '换个关键词，或清空搜索框。'}</div>
+              <div className="et">{turns.length === 0 && 前导.length === 0 ? '这个会话还没有轨迹' : '没有匹配的格'}</div>
+              <div className="es">{turns.length === 0 && 前导.length === 0 ? '轨迹由事件日志派生：发一句话、跑一次工具之后就会出现。' : '换个关键词，或清空搜索框。'}</div>
             </div>
           ) : (
             <table className="traj-table" aria-label="轨迹账本">
@@ -405,6 +423,18 @@ export function TrajectoryPage({ session, title, onBack }: {
                   </td></tr>
                 ) : null}
                 {行.map((item, index) => {
+                  if (item.type === 'preamble') {
+                    return (
+                      <tr key="preamble" className="traj-turn-row" onClick={() => { 切换集合(set折叠轮, 折叠轮, 0, []) }}>
+                        <td colSpan={5}>
+                          <span className="chev">{item.收起 ? '▸' : '▾'}</span>
+                          <span className="th">启动前</span>
+                          <span className="mut">{item.cells.length} 格 · 首次用户消息之前</span>
+                          <span className="time">{时刻文本(item.时刻)}</span>
+                        </td>
+                      </tr>
+                    )
+                  }
                   if (item.type === 'turn') {
                     const 收起 = 折叠轮.has(item.turn.fromSeq)
                     return (

@@ -187,6 +187,38 @@ export function 总览(turns: readonly TrajectoryTurnData[]): 总览结果 {
   }
 }
 
+/** 会话窗口：搜索为空时只给最后 `每页轮数` 轮（客户端窗口）；搜索非空时给**整会话**。 */
+export interface 轨迹窗口结果 {
+  /** 要迭代的轮（搜索中 = 全部轮；否则 = 最后 N 轮）。 */
+  readonly 视图: readonly TrajectoryTurnData[]
+  /** 窗口外还有几轮（搜索中恒 0：没有窗口）。 */
+  readonly 隐藏轮数: number
+}
+
+/**
+ * 搜索范围 = 整会话（2026-11-04 用户定稿③）。
+ *
+ * 为什么不是「只搜已载入的 8 轮」：投影本来就是一次快照全量返回，窗口只是呈现上的懒加载；
+ * 按窗口筛会让「明明有却搜不到」，而页面上又看不出这个限制。搜索时忽略窗口（轮本身不过滤，
+ * 命中的格由行构建器筛），无窗口就不该有「载入更早」。
+ */
+export function 轨迹窗口(
+  turns: readonly TrajectoryTurnData[],
+  every: number,
+  query: string,
+): 轨迹窗口结果 {
+  if (query.trim() !== '') return { 视图: turns, 隐藏轮数: 0 }
+  const 隐藏轮数 = Math.max(0, turns.length - every)
+  return { 视图: turns.slice(隐藏轮数), 隐藏轮数 }
+}
+
+/** 启动前（preamble）：首次用户消息之前的格——空查询全留，否则按同一套格筛选。 */
+export function 筛选前导(preamble: readonly TrajectoryCellData[], query: string): readonly TrajectoryCellData[] {
+  const 词 = query.trim()
+  if (词 === '') return preamble
+  return preamble.filter((cell) => 筛选格(cell, 词))
+}
+
 /** 轨迹格搜索：查摘录 / 类型名 / 标识指针（大小写不敏感；空查询全命中）。 */
 export function 筛选格(cell: Pick<TrajectoryCellData, 'kind' | 'label' | 'ref'>, query: string): boolean {
   const 词 = query.trim().toLowerCase()
