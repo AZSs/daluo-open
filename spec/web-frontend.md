@@ -184,7 +184,7 @@ P6 删旧页时把三块能力一起删掉了；判据退役报告把它们点�
 |---|---|---|
 | 流式 | `src/live/**` + `Stream.tsx` 占位升级：`/live` 帧解析（`{delta}`/`{reasoning}`/`{done,dropped}`/`{命令:帧}`，未知帧静默丢）、rAF 批处理 + 同值短路、工具卡 `.tcmdlive` 实时尾巴（4000 字）/`.tool-stop`、交棒去重、`done` 即收连接 + 4s 兜底 | `test/live` 5 文件 67 用例 + 原 `test/stream` 75 条未破 |
 | 轨迹 | `src/traj/**`：`#tab-chat/#tab-traj` 切换、六列表格（种类/seq/位置/子调用/摘要/耗时，token 列仅在回包真带时出现）、`flattenTrajectory` 拍平语义、空/失败/未选如实 | `test/traj` 3 文件 37 用例 |
-| 终端 | `src/terminal/**`：`TerminalPane({session,active})`（隐藏页不建 shell）、屏幕档格子重画 + `/terminal/events` SSE、引擎无 PTY 时如实走管道档（状态行写明） | `test/terminal` 6 文件 33 用例 |
+| 终端 | `src/terminal/**`：`TerminalPane({session,active})`（隐藏页不建 shell）、屏幕档格子重画 + `/terminal/events` SSE、引擎无 PTY 时如实走管道档（状态行写明）。**React 版已换 xterm.js + `/terminal/events?raw=1` 原始流**（模块 10 P0，见 `spec/web-terminal.md` 演进节） | `test/terminal` 6 文件 33 用例 |
 | 任务 | `src/tasks/**`：`#taskarea` 侧栏段 + `#tasks` 会话头菜单、3s 轮询、空态/失败如实 | `test/tasks` 2 文件 17 用例 |
 | 权限档 | `src/access/**`：`#accesschip/#accessmenu`、档位 = 会话事件 last-wins ?? `/settings` profile、`POST /session-profile` 成功才覆盖（失败说服务端原话） | `test/access` 2 文件 17 用例 |
 | 工作区变更 | `src/watch/**` + dock 集成：`/watch` 帧解析、600ms 固定窗口合并、可见展开层增量重取、预览 `/file-version` 探针三态（变了/不在了/无法判断）变更条 | `test/watch` 6 文件 38 用例 + dock 增量 8 条（合计 123） |
@@ -193,7 +193,9 @@ P6 删旧页时把三块能力一起删掉了；判据退役报告把它们点�
 - **顺带修掉 store 真缺陷**：`SessionSummary.name` 带 `.jsonl`，而 `send` 的 finally 与 `sessionId` 用去扩展名值比较 ⇒ 对既有会话恒 false，`running` 落不下去（页面停在运行态）。修法：单点 `同一日志()` 归一两种形态；判据在 composer/live 的 running 语义里。
 - **契约修正（如实记）**：任务描述里的 `/terminal/open`、`/terminal/size` 实际是 `POST /terminal`、`POST /terminal/resize`；`/terminal/screen` 在引擎无 PTY 时回 **501 `no-screen`**（`core/src/terminal/session.ts:103/116` 恒 `pty:false`）——页面走管道档，不画假终端。
 - **闸迁移（P6 前置）**：`check:web-endpoints` 扫描面从 `page.js` 的 `fetch` 扩为 `packages/web/src` 的 `fetch|getJson|postJson|postBytes|postOk|sessionExportUrl|new EventSource` + 旧页；新增受检文件数下限（防目录搬走后空集真命题）；夹具与 `gate-red-proof` 同步；违规样本 exit 1 已记录（`/definitely-gone`）。
-- **仍未收的账**：①图片预览无字节端点（`/file` 对二进制 415，CSP 只有 `img-src data:`）；②轨迹旧页的搜索/导轨四投影/详情面板/行点击跳转未迁；③`/live` 无 `id:` 帧 ⇒ 断线期间增量不可恢复（服务端现状，不是页面取舍）；④`/watch` 断线、`Last-Event-ID` 续取的端到端链路只到纯逻辑判据，未见真浏览器；⑤`/file-version` 探针不接会话 tool 事件桥（只由 `/watch` 驱动）。
+- **仍未收的账（仅指旧迁移页；React 版另记）**：①图片预览无字节端点（`/file` 对二进制 415，CSP 只有 `img-src data:`）——
+  **React 版已在模块 10 P1 收掉**：`GET /file/raw` + `webCsp` 放行 `img-src 'self'`（`spec/web-files.md` 决策 8、
+  `spec/web-ui.md` 模块 10）；②轨迹旧页的搜索/导轨四投影/详情面板/行点击跳转未迁；③`/live` 无 `id:` 帧 ⇒ 断线期间增量不可恢复（服务端现状，不是页面取舍）；④`/watch` 断线、`Last-Event-ID` 续取的端到端链路只到纯逻辑判据，未见真浏览器；⑤`/file-version` 探针不接会话 tool 事件桥（只由 `/watch` 驱动）。
 
 ### 3. P0 渲染层落地（2026-11-02）
 

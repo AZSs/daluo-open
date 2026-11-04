@@ -13,7 +13,7 @@
  * 少最后一道，工作区里一个指向 `/etc` 的软链就读得到外面（那条洞在会话那条路上自审实测修过）。
  */
 import { lstat, open, realpath, readdir, stat } from 'node:fs/promises'
-import { join, sep } from 'node:path'
+import { extname, join, sep } from 'node:path'
 
 import { isWithinDir } from '@daluo/core/internal'
 import type { ErrorCode } from './error-codes.ts'
@@ -26,6 +26,12 @@ export const MAX_LINES = 5000
 export const MAX_PAGE_BYTES = 2 * 1024 * 1024
 /** 单次读块：一个 10GB 日志不会因为「看一眼第 1 行」把内存吃掉。 */
 export const MAX_READ_BYTES = 256 * 1024
+/**
+ * **原始字节读面**（`GET /file/raw`，图片预览）的单次上限：16 MiB。
+ * 图片预览要的是原始字节（`/file` 的 UTF-8 fatal 解码会把图当 415、每页 2MiB 会 413），
+ * 但「看一眼图」也不该把服务端内存变成上传通道的镜像：超上限**拒绝（413）**，绝不静默截断。
+ */
+export const MAX_RAW_BYTES = 16 * 1024 * 1024
 
 /** 带状态码与稳定 `code` 的用户级错误（UI 按 code 分支，不用猜中文措辞）。 */
 export class FileApiError extends Error {
@@ -263,6 +269,92 @@ export async function statWorkspaceVersion(root: string, rel: string): Promise<{
   const followed = await stat(file)
   if (!followed.isFile()) throw new FileApiError(400, 'not-regular-file', `${rel} 解析后不是常规文件`)
   return { version: followed.mtimeMs, size: followed.size }
+}
+
+/**
+ * **原始字节读面**（`GET /file/raw`，模块 10 P1 图片预览）：读出来是 `Uint8Array`，不是文本。
+ *
+ * 与 `readWorkspaceText` 同一道路径门与同一套边界码（404 不存在 / 400 不是常规文件 / 400 bad-request），
+ * 只有两处不同：
+ * ① **不解码**——图片的字节不能过 UTF-8（会 415），也不能被换行处理改动；
+ * ② **超上限拒绝**——`maxBytes`（缺省 16 MiB）之外**413，绝不截断**：半张图看起来像坏图，
+ *    比「明确说太大」更难查（同 `/file` 的超页口径）。
+ *
+ * 读取按块进行且有界：先按 `stat` 预判（大文件不读一个字节就拒），再按块读到上限+1 字节为止——
+ * 即使文件在 `stat` 之后**继续长大**，也只会 413，不会把内存吃掉。
+ */
+export async function readWorkspaceBytes(
+  root: string,
+  rel: string,
+  opts: { maxBytes?: number } = {},
+): Promise<{ bytes: Uint8Array; size: number }> {
+  if (rel.trim() === '') throw new FileApiError(400, 'bad-request', 'path 必填（相对工作区根的文件路径）')
+  const maxBytes = opts.maxBytes ?? MAX_RAW_BYTES
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) {
+    throw new FileApiError(400, 'bad-request', `maxBytes 必须是 >= 1 的整数：${String(opts.maxBytes)}`)
+  }
+  const file = await resolveWorkspacePath(root, rel)
+  let link
+  try {
+    link = await lstat(file)
+  } catch {
+    throw new FileApiError(404, 'not-found', `没有这个文件：${rel}`)
+  }
+  if (!link.isFile() && !link.isSymbolicLink()) throw new FileApiError(400, 'not-regular-file', `${rel} 不是常规文件`)
+  const followed = await stat(file)
+  if (!followed.isFile()) throw new FileApiError(400, 'not-regular-file', `${rel} 解析后不是常规文件`)
+  // 预判：比上限大的文件一个字节都不读（`stat` 说谎/文件在长大时下面的循环还会兜住）
+  if (followed.size > maxBytes) {
+    throw new FileApiError(413, 'payload-too-large', `${rel} 有 ${followed.size} 字节，超过 ${maxBytes} 字节上限（原始字节读面不截断）`)
+  }
+  const chunks: Buffer[] = []
+  let total = 0
+  const handle = await open(file, 'r')
+  try {
+    for (;;) {
+      // 最多再读 1 字节越过上限：刚好在上限处收尾与「又长了」区分得开
+      const length = Math.min(MAX_READ_BYTES, maxBytes + 1 - total)
+      const buf = Buffer.allocUnsafe(length)
+      const { bytesRead } = await handle.read(buf, 0, length, total)
+      if (bytesRead <= 0) break
+      total += bytesRead
+      if (total > maxBytes) {
+        throw new FileApiError(413, 'payload-too-large', `${rel} 超过 ${maxBytes} 字节上限（原始字节读面不截断）`)
+      }
+      chunks.push(buf.subarray(0, bytesRead))
+    }
+  } finally {
+    await handle.close()
+  }
+  const bytes = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return { bytes, size: total }
+}
+
+/** 原始字节读面认的扩展名 → content-type：**只列图片**，其余一律（含 `.html`）八位字节流。 */
+const RAW_IMAGE_TYPES: Readonly<Record<string, string>> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.avif': 'image/avif',
+  '.bmp': 'image/bmp',
+  '.ico': 'image/x-icon',
+}
+
+/**
+ * `/file/raw` 的 content-type。**不能复用静态资源那份 `mimeOf`**：静态挂载是给"我们自己发布的产物"用的，
+ * 它认 `.html`；这条端点回吐的是**用户工作区里的任意文件**——一个 `.html` 被当文档解释就是存储型 XSS
+ * （nosniff 是第二道，不是唯一一道）。所以这里只白名单图片，认不出一律 octet-stream。
+ */
+export function rawContentType(fileName: string): string {
+  return RAW_IMAGE_TYPES[extname(fileName).toLowerCase()] ?? 'application/octet-stream'
 }
 
 /** 把 `FileApiError` 映射成响应；其它错误如实 500（不伪装成用户错误）。 */

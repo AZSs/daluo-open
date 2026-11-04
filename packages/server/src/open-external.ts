@@ -43,26 +43,36 @@ export interface LaunchSpec {
 }
 
 /**
- * 「打开工作区」在某个平台上要跑什么。`null` = **这个平台我们做不到**（端点如实回 501，不假装成功）。
+ * 「打开工作区/文件」在某个平台上要跑什么。`null` = **这个平台我们做不到**（端点如实回 501，不假装成功）。
  * `app` 只接受**枚举清单里的名字**（调用方负责校验；本函数只拼 argv，永不过 shell）。
+ *
+ * `reveal`（在文件管理器里**选中**而不是打开）是**平台能力**而不是体验装饰：
+ * - macOS：`open -R <abs>` 是选中的唯一可移植 argv；
+ * - Windows：`explorer /select,<abs>`（注意 `/select,` 与路径同一个 argv，逗号后直接接路径）；
+ * - Linux：文件管理器没有可移植的「选中」语义 ⇒ **null**（端点 501，不假装选中）。
+ *   reveal 只对 `finder` 有意义：`target=app` 仍是「用那个应用打开这个路径」，不擅自改成选中。
  */
 export function launchSpecFor(
   platform: NodeJS.Platform,
   target: { kind: 'finder' } | { kind: 'app'; app: string },
   root: string,
+  options: { reveal?: boolean } = {},
 ): LaunchSpec | null {
   if (target.kind === 'app' && target.app.trim() === '') return null
+  const reveal = options.reveal === true && target.kind === 'finder'
   if (platform === 'darwin') {
-    return target.kind === 'finder'
-      ? { command: 'open', args: [root] }
-      : { command: 'open', args: ['-a', target.app, root] }
+    if (target.kind === 'app') return { command: 'open', args: ['-a', target.app, root] }
+    return reveal ? { command: 'open', args: ['-R', root] } : { command: 'open', args: [root] }
   }
   if (platform === 'win32') {
-    // explorer 的 /select 需要文件；目录直接给路径即可（Windows 上用资源管理器打开目录）
-    return { command: 'explorer', args: [root] }
+    // Windows 没有「用应用打开」的 argv 通道（`gtk-launch`/`open -a` 的对应物），target=app 也不假装
+    if (target.kind === 'app') return { command: 'explorer', args: [root] }
+    return reveal ? { command: 'explorer', args: [`/select,${root}`] } : { command: 'explorer', args: [root] }
   }
   if (platform === 'linux') {
-    return target.kind === 'finder' ? { command: 'xdg-open', args: [root] } : { command: 'gtk-launch', args: [target.app, root] }
+    if (target.kind === 'app') return { command: 'gtk-launch', args: [target.app, root] }
+    if (reveal) return null // 没有可移植的「选中」语义
+    return { command: 'xdg-open', args: [root] }
   }
   return null
 }

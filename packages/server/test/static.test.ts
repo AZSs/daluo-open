@@ -321,9 +321,9 @@ describe('静态挂载：接在 seam 上（真 HTTP + 真目录）', () => {
       await 缺省.close()
     }
     // 头值只能是 ByteString ⇒ CSP 里写 ASCII 域名（非 ASCII 会让 Response 构造直接抛）。
-    // 自定义基线里**必须**留着 `style-src 'unsafe-inline'` 那一段：`webCsp` 的等价替换靠它定位，
-    // 找不到就 fail-loud（静默少一条 = 外链 CSS 被拦且无人察觉；契约见 web.ts:110-126）。
-    const 自定义基线 = "default-src 'none'; style-src 'unsafe-inline'; connect-src 'self' https://api.example.cn"
+    // 自定义基线里**必须**留着 `style-src 'unsafe-inline'` 与 `img-src data:` 两段：`webCsp` 的等价替换
+    // 靠它们定位，找不到就 fail-loud（静默少一条 = 外链 CSS/图片被拦且无人察觉；契约见 web.ts 的 webCsp）。
+    const 自定义基线 = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; connect-src 'self' https://api.example.cn"
     const 改过 = await startServer(await tempDir(), [], { uiCsp: 自定义基线 })
     try {
       const r = await 取(改过, '/')

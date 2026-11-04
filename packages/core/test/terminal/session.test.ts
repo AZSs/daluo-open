@@ -263,6 +263,31 @@ describe.skipIf(!POSIX)('终端会话（真进程 + 管道直连 shell）', () =
     }
   })
 
+  it('★ 原始流（xterm 面板用）：光标寻址原样留着，回滚/模型那侧仍是净化后的', async () => {
+    // 面板要的是**终端字节流**：清屏/光标寻址这些序列 xterm.js 要自己解释；而模型/回滚消费的是
+    // 净化后的行式文本（spec/web-terminal.md 的「屏幕快照」口径）。两条消费不能互相污染。
+    const t = await session()
+    try {
+      const raw: string[] = []
+      const off = t.onRawOutput((data) => raw.push(data))
+      // `\033[2J` 清屏是**别的 CSI**（净化器摘掉），`\033[31m` 是 SGR（净化器留着）——正好分辨两条流
+      t.write('printf "\\033[2J\\033[31mRAW-RED\\033[0m\\n"\n')
+      await waitFor(() => raw.join('').includes('RAW-RED'))
+      off()
+      const joined = raw.join('')
+      expect(joined, '原始流里清屏序列还在').toContain('\u001b[2J')
+      expect(joined, '原始流里 SGR 也在').toContain('\u001b[31m')
+      expect(joined, '原始流里可见文本不缺').toContain('RAW-RED')
+      await waitFor(() => t.read({ count: 100 }).text.includes('RAW-RED'))
+      expect(t.read({ count: 100 }).text, '回滚那侧被净化了：不要清屏序列').not.toContain('\u001b[2J')
+      // 快照：重连/重开页面时 xterm 要据此把一屏铺回来（不是空屏）
+      expect(t.rawSnapshot(), '快照含原始字节（清屏/SGR）').toContain('\u001b[31m')
+      expect(t.rawSnapshot(), '快照含可见文本').toContain('RAW-RED')
+    } finally {
+      await t.dispose()
+    }
+  })
+
   it('★ 回滚是有界的、分页按「相对最新行的偏移」', async () => {
     const t = await session({ scrollbackLines: 40 })
     try {

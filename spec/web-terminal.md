@@ -245,11 +245,40 @@ rc 分档、`loadPty` 不抛）+ 页面 2 条（按键映射 20 例含 Cmd 不�
      （对齐 dsh「开在宽档下的终端不能在一次降档后继续活着」），要换档就 `close` 再 `open`；
    - **归属是构造性的**：工具持**私有 registry**，`list` 只看得到自己开的会话 ——
      够不到用户在网页面板里开的那个（判据专钉）。
-2. **鼠标 / 图片协议 / IME 候选窗 / OSC 8 超链接**：前两件要真终端的前端（xterm.js 那一套），
-   后两件与浏览器输入法、OSC 支持有关。**触发条件：有真需求**（TUI、行编辑、isatty 上色都已落地）。
+2. **鼠标 / 图片协议 / IME 候选窗 / OSC 8 超链接**：前端已换成 xterm.js（模块 10 P0），但鼠标上报需要
+   显式打开 DEC 鼠标模式并送 SGR 坐标、图片协议要前端插件——都与「有真需求」绑定，暂不开；
+   IME 与浏览器输入法有关（xterm 的 composition 支持没接）。**触发条件：有真需求**。
 3. **换用用户自己的 `$SHELL`（zsh）**：实测可行（`zsh -f -i` + `precmd(){ printf '\033]133;D;\007' }`
    + PS1 一样出标记、也一样认得出就绪），但要多一套方言（zsh 的 `prompt_sp`/`prompt_cr` 会额外吐
    `%`+CR 之类的装饰，得 `unsetopt` 掉）⇒ 现在是**单方言 bash**（与 dsh 的受控 shell 同选型）。
    **触发条件：用户点名要自己的 shell**。macOS bash 那条弃用提示已经关掉
    （`BASH_SILENCE_DEPRECATION_WARNING=1`，实测关得掉），所以留在 bash 不再有观感代价。
 3. **面板侧的窗口尺寸协商**（`SIGWINCH` / 改 PTY 行列）：没有 PTY，无从谈起；随第 2 条一起。
+
+## 演进：面板换 xterm.js + 原始字节流（模块 10 P0，2026-11-04）
+
+用户拍板「允许上 xterm」后，网页面板从「服务端屏幕仿真 → 页面按格子渲染」换成**浏览器里的 xterm.js 6**，
+理由是职责归位：终端解释器本来就该在**看的人**这一侧，服务端只提供字节。
+
+1. **两条流，互不污染**：
+   - 既有 `GET /terminal/events`（缺省）＝**净化后的行式文本**：剥 OSC/光标寻址/双字节转义、裸 `\r` 当行内光标、
+     首帧整段回滚快照 + `prompt` 字段。**`/terminal/read` 与模型工具继续用它**，契约与判据一字不动。
+   - 新增 `GET /terminal/events?raw=1`＝**原始 PTY 字节**：首帧 `session.rawSnapshot()`（缺省 **512KiB**，
+     `rawSnapshotMaxBytes` 可配；超限从前丢、切在下一个 `\n`），之后 `onRawOutput` 分块。
+     面板自己解释清屏/光标寻址/备用屏/局部重画——和真终端对得上。
+2. **快照幂等**：页面收到 `snapshot` 帧先 `term.reset()` 再写 ⇒ EventSource 自动重连后不会叠两遍启动输出。
+3. **写路径不变**：`POST /terminal/send {raw:true}` 一个字节都不加/不改；页面把 `onData` 的字节**合并 12ms 一批**
+   （与 `sendSubmitted` 批处理同款理由：并行 POST 会让字符交错）。
+4. **尺寸**：xterm `FitAddon` 量出 cols/rows 后 `POST /terminal/resize`（250ms 防抖）；内核 `session.resize` 走 SIGWINCH。
+5. **不在页面维护「历史/行编辑」**：↑↓、Tab、Ctrl-C、vim 全是 PTY 与 shell 自己的行为；页面只转发字节
+   （这也顺带把上一版「面板代劳行编辑」的临时实现删掉）。
+6. **降级**：内核没 PTY（管道档）时原始流仍可读（字节就是 shell 子进程的 stdout），但按键无意义 ⇒ 面板
+   如实显示空态/管道行为，不假装有 TUI。
+
+**判据**：core `session.test.ts` +1（原始流保住 `\u001b[2J`/SGR；净化 `read()` 里没有 `\u001b[2J`；`rawSnapshot()` 两者都有）；
+server `terminal.test.ts` +1（`raw=1` 的 SSE 快照带清屏序列，`/terminal/read` 不带）；页面 `dock.test.ts` 的
+`终端状态文本` 与 `m10-term-history` 活体（↑ 召回上一条命令）。
+**活体**：真 zsh 提示符带色渲染、`echo hi` 回车出真实回显、↑ 召回、Ctrl-L 清屏、关终端后 `/terminals` 里消失。
+
+**边界**：①滚动回看上限 5000 行（xterm `scrollback`），超出丢最旧；②鼠标上报/OSC 8 超链接/图片协议仍未开
+（触发条件同下）；③面板字号/字体没接设置项。
