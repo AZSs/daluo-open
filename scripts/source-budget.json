@@ -1,7 +1,7 @@
 {
   "redline": 800,
   "files": {
-    "packages/server/src/server.ts": 4504,
+    "packages/server/src/server.ts": 4528,
     "packages/core/src/agent/team/service.ts": 1530,
     "packages/core/src/agent/runner.ts": 1298,
     "packages/core/src/session/event/schema.ts": 1085,
@@ -406,6 +406,13 @@
       "from": 819,
       "to": 868,
       "reason": "模块 10 P0（网页面板换 xterm.js）的**原始字节流**：+49 行 = ①选项 `rawSnapshotMaxBytes`（缺省 512KiB，与 `maxReadBytes`/`scrollbackMaxBytes` 同族）；②`rawListeners`/`rawBuffer` 两个字段；③`onRawOutput()` / `rawSnapshot()` 两个只读接口；④私有 `ingestRaw()`（字节上限、超限从前面丢并切到下一个 `\\n`，避免把半条转义序列留在开头）；⑤PTY `onData` 与管道 `feed` 各一行接线。**为什么不放服务端**：原始流与净化流必须吃**同一个 PTY 输出口**（`onData` 里先 `ingestRaw` 再 `screen.write`/`ingest`），放服务端就得在两边各接一次、还会漏掉管道档；会话对象是字节的唯一出口，缓冲也属于它（跟 `BoundedText` 一样是会话的内脏）。治本路径：把「原始回滚缓冲」抽成 `terminal/raw.ts` 的 `RawScrollback` 类（bytes cap + 监听器集合，约 40 行可独立单测），session.ts 只留注入与转发——下一轮拆 terminal 时一起做。"
+    },
+    {
+      "date": "2026-11-04",
+      "file": "packages/server/src/server.ts",
+      "from": 4504,
+      "to": 4528,
+      "reason": "「完全放开」= 全部放行：decisionFor 里把会话档接到 Guardian 两个开关（+24 行）。构成：现档() helper 3 行（提成单一来源，policy 的 getProfile 与 guardianEnabled 共用，防 `?? 'danger-full'` 两处漂移）+ Guardian 装配 19 行（guardianEnabled「danger-full 不审」+ guardianConfirm 走审批通道 + 两条 spec 引用注释）+ getProfile 由内联表达式改为 现档 引用（-1 行）。**先治本过一轮**：本可把这段搬进独立 `guardian-wiring.ts`，但那会拆散 decisionFor「同一份按根缓存」的装配点（guardianEnabled/Confirm 必须与 policy.getProfile 共用同一个 现档 闭包），且仅省 ~15 行；留待 decisionFor 整体搬家时一并处理（触发条件：下次 server.ts 再涨 20 行以上）。"
     }
   ]
 }

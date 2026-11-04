@@ -1,0 +1,12 @@
+# 0008 判据留档（2026-11-04）
+# 1) 修复后：packages/server/test/guardian-profile.test.ts
+#    Test Files 1 passed (1) / Tests 3 passed (3)
+# 2) 反向验证（规则必红过）
+#    删 guardianEnabled 一行 ⇒ ★缺省档 danger-full 用例 red：60009ms 超时（审查被调、review 转成审批卡，无人应答）
+#    删 guardianConfirm 两行 ⇒ ★低档 workspace 照审用例 red：10539ms，Error: waitForAsk 超时：ask/requested 没落盘
+#    还原后 3/3 绿
+# 3) 真机 UI（CDP，1440×900，/?session=s-1793772444972.jsonl，档=workspace）
+#    chip: ⛨ 可写工作区 ▾
+#    menu: 完全放开 | 不限路径 · 不审查
+#    dialog: 这个会话不再限制路径，也不再跑 Guardian 审查：写文件、跑命令都会直接执行。风险和它造成的一切由你自己兜。
+#    截图：/tmp/profile-full-open-dialog.png

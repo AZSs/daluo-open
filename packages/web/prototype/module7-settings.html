@@ -982,7 +982,7 @@
           <div class="level">
             <div class="lv"><span class="dot"></span><span class="txt"><b>read-only · 只读</b><span>只读文件与跑只读命令；任何写/执行都被拒。</span></span></div>
             <div class="lv on"><span class="dot">✓</span><span class="txt"><b>workspace · 可写工作区</b><span>工作区内可写；越界写、危险命令需要确认。</span></span></div>
-            <div class="lv"><span class="dot"></span><span class="txt"><b>danger-full · 完全放开</b><span>不限路径；每条命令都按高风险问一次。别在重要仓库里开。</span></span></div>
+            <div class="lv"><span class="dot"></span><span class="txt"><b>danger-full · 完全放开</b><span>不限路径，也不再跑 Guardian 审查（全部放行）；别在重要仓库里开。</span></span></div>
           </div>
         </div>
         <div class="card">
@@ -1069,7 +1069,7 @@
           <div class="level">
             <div class="lv"><span class="dot"></span><span class="txt"><b>read-only · 只读</b><span>只读文件与跑只读命令。</span></span></div>
             <div class="lv on"><span class="dot">✓</span><span class="txt"><b>workspace · 可写工作区</b><span>尚未写入磁盘（待重试）。</span></span></div>
-            <div class="lv"><span class="dot"></span><span class="txt"><b>danger-full · 完全放开</b><span>不限路径；每条命令按高风险问。</span></span></div>
+            <div class="lv"><span class="dot"></span><span class="txt"><b>danger-full · 完全放开</b><span>不限路径，也不再跑 Guardian 审查（全部放行）。</span></span></div>
           </div>
         </div>
       </div>

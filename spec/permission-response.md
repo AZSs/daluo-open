@@ -1277,3 +1277,58 @@ issue 第一版的错话是「沙箱拦远程 MCP 工具没有安全收益，所
 
 **顶层少一层 `values` 是最常见的一脚**：文件在、能读、能存，规则一条都不生效。
 本仓已把它识别出来并出声（`run` / `chat` 走 stderr、TUI 走首屏），见 `spec/settings.md` 演进「顶层错位」。
+
+---
+
+# 演进（2026-11-04）：Web 的「完全放开」= 全部放行（不跑 Guardian；review 接审批通道）
+
+## Problem Statement
+
+用户真机现场（截图）：Web 会话页权限档显示「完全放开」，agent 跑
+
+```
+node .scratch/demo-long-context/demo.ts 2>&1 | head -60; echo "[exit ${PIPESTATUS[0]}]"
+```
+
+工具卡直接 `失败`，正文是 `Guardian 需人工 review：执行本地 TypeScript 脚本可能产生未知副作用或泄露数据，
+需人工确认脚本内容安全。`；模型随后自己绕路、被反复拦，用户问「完全权限为什么还能被拦住呢」，
+并给出产品口径：**「完全权限就是全部放行」**。
+
+真因是两层语义在 Web 上分叉：
+
+1. **权限档只管 policy**：`danger-full` 让 policy 不再 ask，但 Guardian 是挂在 `tools/execute` 的**外层**
+   （`packages/core/src/agent/guardian.ts:235` 起），默认开启、与档位无关。
+2. **Web 没有「危险模式」开关**：TUI 的 `/danger`（刀57/62）才会绕过 Guardian 并把档位钉 `danger-full`；
+   serve 入口既不传 `guardian: false`、也不认 `DALUO_DANGER`，Web 用户**没有任何**能绕过审查的开关。
+3. **review 没有人可问**：Guardian 的 `review` 本意是「交给人看一眼」（刀58）。TUI 接了确认条；
+   服务端装配从没传 `guardianConfirm` ⇒ `guardian.ts` 的「没有通道」分支把它变成一条 error
+   （`packages/core/src/agent/guardian.ts:261`）——产品上表现为「完全放开却被拦死」。
+
+## Solution
+
+服务端装配（`packages/server/src/server.ts` 的 `decisionFor`）把**会话档**同时接到 Guardian 的两处开关：
+
+- `guardianEnabled: () => 现档() !== 'danger-full'`：会话档 `danger-full` ⇒ **不跑审查**（用户定稿的
+  「全部放行」语义；与 TUI 危险模式同义——绕过 Guardian + 档位钉 danger-full，区别只是 Web 里档位
+  就是唯一总开关）。`workspace` / `read-only` ⇒ 照审。
+- `guardianConfirm`：`review` 时走**页面已有的审批通道**问人（`opts.askUser` 优先，否则内建通道
+  `runningChannel.askUser`）：允许 → 执行；拒绝/超时 → error（fail-safe 不破，与刀58 的 TUI 行为一致）。
+
+UI 同步（`packages/web/src/components/Composer.tsx`）：切「完全放开」的确认框改为
+「不再限制路径，也不再跑 Guardian 审查：写文件、跑命令都会直接执行」（旧文案「每条命令仍会先问你一次」
+与事实不符，删掉）；档说明改为「不限路径 · 不审查」。
+
+**边界如实记**：①并发跑两个不同档的会话时 `现档()` 是「最后开跑的那个」（已知限制，与既有
+`effectiveProfile` 同款——Web 面一次跑一条）；②`guardianEnabled` 是**用时才读**，会话内切档在下一轮
+生效，在跑的那轮不打断；③Guardian 的断路器/截断逻辑不变。
+
+## 验证
+
+- `packages/server/test/guardian-profile.test.ts` 3 条（真 HTTP `/chat` + 真事件日志 + mock LLM）：
+  ①缺省档 danger-full ⇒ 审查 LLM **0 次调用**、命令状态 `done`；
+  ②`profile: 'workspace'` ⇒ 审查 1 次、`/answer` 放行后命令 `done`；
+  ③同样的低档但没人应答（`askTimeoutMs: 300`）⇒ 命令 `error` 且输出含 `Guardian`（fail-safe 未破）。
+- 反向验证（规则必红过）：删掉 `guardianEnabled` 一行 ⇒ ①红（审查真的被调、`review` 转成审批卡
+  等人；用例无人应答 ⇒ 60s 超时失败）；删掉 `guardianConfirm` 两行 ⇒ ②红
+  （`waitForAsk 超时：ask/requested 没落盘`，10.5s）。还原后 3/3 绿。
+- `npm run check` 全绿（见本次 commit message）。

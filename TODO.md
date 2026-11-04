@@ -19,6 +19,20 @@
 
 ## 待办（新功能）
 
+### 长上下文 / 记忆（对标 `spec/context-recall-benchmark.md`，2026-11-03）
+
+- [ ] **G-1 压缩后「什么活、什么死」没有对外说法**（P1 / S，纯文档）—— 用户与模型都只知道「折叠了 N 条」，
+  不知道系统提示 / 规则文件 / 自动记忆 / plan / 最近文件在压缩后是否仍在。落点：`spec/compaction.md` 增一节
+  「压缩后各机制的命运」，每类给 `fold` case 锚点；若要进模型上下文再动 `system-prompt.ts`。
+- [ ] **G-2 `ruleSummary` 没有主题级检索线索**（P1 / M，**行为变更**）—— 规则摘要只取全文头 800 字 + 尾 800 字
+  （`RULE_SUMMARY_MAX_CHARS`），关键信息落中段会丢；2026-11-03 演示已复现（`long-context-demo.test.ts`）。
+  落点：`packages/core/src/session/compaction.ts` 的 `ruleSummary` + `spec/compaction.md` 演进节。
+  先定「线索长度上限」，否则是拿保留窗口 token 换召回率。
+- [ ] **G-3 压缩阈值作用域 `total` / `body_after_prefix`**（P2 / S）—— Codex 的概念，针对反复压缩时阈值抖动。
+  触发条件：真出现「压完立刻又超阈值」的实测，再引入；否则只是多一个旋钮。
+- [ ] **G-4 比例阈值**（P2 / S）—— Gemini 用窗口百分比（默认 0.5）而非绝对 token。触发条件：接入 ≥3 个窗口
+  差异显著的 provider。
+
 ### 核心补全
 
 - [x] **溢出压缩熔断改优雅停** —— **2026-09-14 用户拍板后落地**（阈值 2 → 3 + 优雅停）。详见上文「溢出压缩熔断改优雅停（阈值 2 → 3）」
@@ -1181,6 +1195,23 @@
       边界：只有 PDF 可内嵌（Office 一律外置动作，不引文档内核）；分栏只支持两栏、终端分屏只支持上下两块；
       浮层同一时刻只有一层；终端分屏不记「下屏是哪个 id」（会话 id 每轮本来就变）。
       `scripts/source-budget.json` 未动：`server.ts` 一行没改，web 侧新逻辑都在 800 红线内（Dock 517 / dock.ts 561）。
+    - [x] **Web 权限档语义收口：「完全放开」= 全部放行（不跑 Guardian；review 接审批卡）**（2026-11-04）：
+      用户真机截图：档位「完全放开」下 `node .scratch/...demo.ts | head` 工具卡 `失败`，正文
+      「Guardian 需人工 review：执行本地 TypeScript 脚本可能产生未知副作用或泄露数据…」；用户问
+      「完全权限为什么还能被拦住呢」，并定口径 **「完全权限就是全部放行」**。真因三层分叉：
+      ① 权限档只管 policy ask，Guardian 是 `tools/execute` 外层 LLM 审查、与档位无关（默认恒挂）；
+      ② Web/serve 没有 TUI `/danger` 的绕过开关（serve 不传 `guardian`、也不认 `DALUO_DANGER`）；
+      ③ Guardian `review` 要「交给人看一眼」，但服务端从没接 `guardianConfirm` ⇒ 直接变 error，没有人可问。
+      修法：服务端把**当前档**提成单一来源 `现档()`（`effectiveProfile ?? opts.profile ?? 'danger-full'`），
+      policy `getProfile` 与 Guardian 共用；接 `guardianEnabled: () => 现档() !== 'danger-full'`
+      （完全放开 ⇒ 不审）与 `guardianConfirm` → 页面审批通道（低档 review 问人：允许才执行，拒绝/超时仍 error）。
+      UI 同步：确认框/档说明改成「不再限制路径，也不再跑 Guardian 审查（全部放行），风险自负」，
+      删掉与事实不符的「每条命令仍会先问你一次」；原型 `module7-settings.html` 两处文案同步。
+      验证：新增 `packages/server/test/guardian-profile.test.ts` 3/3（真 HTTP `/chat` + 真事件日志 + mock LLM）；
+      反向红样：删 `guardianEnabled` ⇒ 60s 超时红、删 `guardianConfirm` ⇒ `waitForAsk 超时` 10.5s 红，还原后绿；
+      CDP 真机核对确认框文案（`/tmp/profile-full-open-dialog.png`）；`npm run typecheck` 0；`npm run check` 全绿。
+      spec `spec/permission-response.md` 演进节 + `spec/web-ui.md` 模块 7 行；复盘
+      `postmortem/0008-full-open-still-guardian-blocked.md`。
     - [ ] **模块 11：插件管理页（原型出稿，待用户定稿）**（2026-11-04，用户点名「插件管理页」）：
       原型 `packages/web/prototype/module11-plugins.html`（4 张卡，`?only=N` 逐卡评审）：放**设置整页**左导航新增
       「插件」一节，复用模块 7 框架。

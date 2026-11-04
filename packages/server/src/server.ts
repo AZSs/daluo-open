@@ -792,6 +792,15 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
    */
   let effectiveProfile: PolicyProfile | undefined
 
+  /**
+   * 当前生效的权限档（**用时才读**，与 policy 的 `getProfile` 同一份定义）。
+   *
+   * 为什么提出来：Guardian 现在也要读它——「完全放开」必须真的全部放行（2026-11-04 用户定稿：
+   * 选了完全放开还被 Guardian review 拦下 ⇒ 档位语义失真）。两处各写一份 `?? 'danger-full'`
+   * 迟早漂（一处改了另一处忘），故只留这一个来源。
+   */
+  const 现档 = (): PolicyProfile => effectiveProfile ?? opts.profile ?? 'danger-full'
+
   /** 宿主平台（可注入：判据要能验到别的平台分支，同上游 `OpenInAppInternals.platform`）。 */
   const hostPlatform = (): NodeJS.Platform => opts.platform ?? process.platform
   const 记住的工作区 = ((): string | undefined => {
@@ -1022,13 +1031,28 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         ...(opts.profile ? { profile: opts.profile } : {}),
         // **用时才读**（`getProfile` 是闭包，policy 每次判权限都调它）：会话内切的档立刻在这一轮之后生效
         //（在跑的那一轮不打断——它的档在 /chat 开头已经定下）。没有会话档就落到启动环境那一档。
-        getProfile: () => effectiveProfile ?? opts.profile ?? 'danger-full',
+        getProfile: 现档,
         ...(opts.getProfile ? { getProfile: opts.getProfile } : {}),
         // **技能目录自动进只读白名单**（R16）：技能根与策略根是同一份事实——分两处写必然漂，
         // 所以在这里并入，产品只写一次 `skillRoots`。显式给的 `readOnlyRoots` 与技能根合并（去重）。
         ...(只读可及根().length > 0 ? { readOnlyRoots: 只读可及根() } : {}),
       },
-      ...(guardianLlm ? { guardianLlm } : {}),
+      ...(guardianLlm
+        ? {
+            guardianLlm,
+            // 「完全放开」= 全部放行（2026-11-04 用户定稿，`spec/permission-response.md` 演进节）：
+            // 会话档是 danger-full 时**不跑** Guardian 审查。与 TUI 危险模式同义（刀57/62：绕过 Guardian +
+            // 档位钉 danger-full），区别只在开关位置——Web 没有 `/danger`，权限档就是它唯一的总开关，
+            // 所以最宽那档必须真的「全放行」，否则用户会看到「完全放开却仍被拦下」。
+            // 用时才读（与 `getProfile` 同款）：会话内切档在下一轮生效，在跑的那轮不打断。
+            guardianEnabled: () => 现档() !== 'danger-full',
+            // `review` 这一态**必须有人可问**（`spec/permission-response.md` 刀58 的教训：
+            // 「需人工 review」若没有人工通道，就等于一条 error）。低档（workspace/read-only）下
+            // Guardian 照审，拿不准时走页面已有的审批通道问人：允许 → 执行，拒绝/超时 → error（fail-safe 不破）。
+            guardianConfirm: (question: string) =>
+              (opts.askUser ?? ((q: string) => runningChannel?.askUser(q) ?? Promise.resolve(false)))(question),
+          }
+        : {}),
       ...((opts.afterEditDiag ?? probe) ? { afterEditDiag: opts.afterEditDiag ?? probe } : {}),
     })
     return decisionAssembly
