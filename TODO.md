@@ -1119,6 +1119,13 @@
       验证：threadGroups.test.ts 5/5；typecheck 0；vite build；CDP 一轮 1 用户+5 工具 = 1 个 .ai-head
       + 5 个 .tool-row + 1 行「已完成，用时 23 秒」；npm run check 全绿。
       边界：多段思考各留自己的折叠；只露半轮（用户消息被折叠）时不显示耗时。
+    - [x] **「运行中/思考中」改以服务端 `/running` 为准**（用户反馈：输出完了还在「思考中，用时 43 秒」）：
+      之前 busy 只由本页 `POST /chat` 的 Promise 决定，请求一断/一悬就永远收不掉；现在每 2s 轮询
+      `GET /running?session=`，`busy = sending || running`，`running=false` 时清状态并自动重取 `/thread`；
+      别处发起（TUI/别的标签页）的 run 打开页面也能显示、跑完自动收。
+      验证：真 LLM 在页面外发起一轮（/running=true）→ 打开页面见「思考中」→ 结束后 ~8s 内自动消失并补上
+      最后消息「✓ 已完成，用时 2 秒」；顺手清掉 5194 上重复的两个 serve 进程（同一个端口两个监听）。
+      边界：秒数从页面开始显示算（/running 不给 startedAt，不编）；轮询 2s ⇒ 收尾最多滞后 2s。
     - [x] **模块 8：命令面板（⌘K）** —— **已落（同一 commit）**：
       `⌘K`/`Ctrl+K` 开合（再按关、Esc/遮罩关）；一个列表两组：动作（新会话 ⌘N / 打开设置 ⌘, /
       切主题 / 刷新会话列表）+ 会话（侧栏顺序 + 相对时间，最多 80 条）；输入即筛、↑↓ 回环、Enter/点击执行。

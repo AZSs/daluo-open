@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { answerAsk, setSessionProfile, type AnswerBody } from '../api.ts'
+import { answerAsk, fetchRunning, setSessionProfile, type AnswerBody } from '../api.ts'
 import type { ThreadState } from '../useThread.ts'
 import { PermissionBar, type ExpiredAsk } from './AskCards.tsx'
 import { Composer } from './Composer.tsx'
@@ -25,12 +25,18 @@ const 页大小 = 12
 export function ConversationView({ title, session, thread, onToggleTheme, onSend, onStop, onBack }: ConversationViewProps) {
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
+  // 服务端口径的「真在跑」：拉 `/running` 得到。**不信本地那次请求的 Promise**——请求一断
+  // （页面刷新、网络抖动、服务端重启）就永远收不掉「思考中」，2026-11-04 用户踩到过。
+  const [running, setRunning] = useState(false)
   const [seconds, setSeconds] = useState(0)
+  const busy = sending || running
   const [visible, setVisible] = useState(页大小)
   // 409（来晚了/回合已结束）的确认留痕：用户定稿「过期卡留在消息流里可追溯」。
   const [expired, setExpired] = useState<readonly ExpiredAsk[]>([])
   const [profileError, setProfileError] = useState<string | null>(null)
   const threadRef = useRef<HTMLDivElement>(null)
+  const reloadRef = useRef(thread.reload)
+  reloadRef.current = thread.reload
   const lastTurns = useRef(0)
 
   useEffect(() => {
@@ -43,14 +49,43 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
   }, [thread.view, thread.liveText])
 
   useEffect(() => {
-    if (!sending) return
+    if (!busy) return
     const id = setInterval(() => {
       setSeconds((value) => value + 1)
     }, 1000)
     return () => {
       clearInterval(id)
     }
-  }, [sending])
+  }, [busy])
+
+  // 轮询服务端的真实运行态：进入页面时若已在跑（别处发起）也能显示「运行中」，
+  // 跑完了无论本地请求有没有回来都会收掉，并重取一次投影把最后一条消息补上。
+  useEffect(() => {
+    if (session === null) {
+      setRunning(false)
+      return
+    }
+    let alive = true
+    const 查 = async (): Promise<void> => {
+      try {
+        const state = await fetchRunning(session)
+        if (!alive) return
+        setRunning((was) => {
+          if (was && !state.running) void reloadRef.current()
+          return state.running
+        })
+        if (!state.running) setSending(false)
+      } catch {
+        // 查询失败不改状态：下个 tick 再试（不把「不知道」当成「没在跑」）
+      }
+    }
+    void 查()
+    const id = setInterval(() => { void 查() }, 2000)
+    return () => {
+      alive = false
+      clearInterval(id)
+    }
+  }, [session])
 
   const submit = (): void => {
     const text = draft.trim()
@@ -97,7 +132,7 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
 
   return (
     <div className="view" style={{ display: 'flex' }}>
-      <TopBar title={title} running={sending} showShare onToggleTheme={onToggleTheme} />
+      <TopBar title={title} running={busy} showShare onToggleTheme={onToggleTheme} />
 
       <div className="thread" ref={threadRef}>
         {thread.stream === 'closed' && thread.view !== null ? (
@@ -120,7 +155,7 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
             questions={questions}
             expired={expired}
             onAnswer={应答}
-            busy={sending}
+            busy={busy}
           />
         </div>
       </div>
@@ -130,7 +165,7 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
           <PermissionBar ask={permission} count={permissions.length} onAnswer={应答} />
         )}
 
-        {sending ? (
+        {busy ? (
           <div className="composer-status">
             <span className="g g-run">◌</span> 运行中 · {seconds}s
             <span style={{ marginLeft: 'auto' }}>
@@ -146,7 +181,7 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
           contextLabel="ctx —"
           profile={thread.view?.profile}
           onProfile={切档}
-          busy={sending}
+          busy={busy}
           onSend={submit}
           onStop={() => {
             setSending(false)
