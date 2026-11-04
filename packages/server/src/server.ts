@@ -81,6 +81,7 @@ import { 是会话日志名 } from '@daluo/core/internal'
 import type { DiagnosticsProbeFn } from '@daluo/core/internal'
 import { Context } from '@daluo/cordis'
 import { buildThread, buildTrajectory, createAskChannel, createSessionGrants, estimateTokens, liveAsks, measureSessionTokens, type AskChannel, type SessionGrants } from '@daluo/core/internal'
+import { computeTurnChanges, undoLastTurn } from './turn-changes.ts'
 import { themeStyleTag } from './theme.ts'
 import { homedir } from 'node:os'
 import { TerminalRegistry, readGitDiff, readGitFacts, type TerminalSignal } from '@daluo/core'
@@ -1561,6 +1562,69 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         }
         // 呈现投影在 core（`buildThread`）：页面**不重算 fold**，只做「回合 → 组件」的映射。
         return json(200, { session: basename(file), ...buildThread(log.snapshot()) })
+      },
+    },
+    {
+      method: 'GET',
+      path: '/turn-changes',
+      // 回合文件改动卡（spec/web-turn-changes.md）：按影子快照算每一轮的真 diff（不是输入行数相加）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const name = ctx.url.searchParams.get('session') ?? ''
+        let file: string
+        try {
+          file = resolveSessionFile(sessionsDirOf(activeRoot), name)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error) })
+        }
+        if (!existsSync(file)) return json(404, { error: `会话文件不存在：${name}` })
+        let log: EventLog
+        try {
+          log = await EventLog.restore(file, { onTruncated: () => undefined })
+        } catch (error) {
+          return json(404, { error: `会话文件不存在或不可读：${name}`, cause: error instanceof Error ? error.message : String(error) })
+        }
+        try {
+          return json(200, await computeTurnChanges({ cwd: activeRoot, view: buildThread(log.snapshot()) }), NOSNIFF)
+        } catch (error) {
+          return json(500, { error: `算回合文件改动失败：${error instanceof Error ? error.message : String(error)}` })
+        }
+      },
+    },
+    {
+      method: 'POST',
+      path: '/turn-undo',
+      auth: 'any',
+      run: async (request) => {
+        const raw = await request.text()
+        let body: unknown
+        try {
+          body = JSON.parse(raw)
+        } catch {
+          return json(400, { error: 'body 非 JSON', code: 'bad-request' })
+        }
+        const req = (typeof body === 'object' && body !== null ? body : {}) as { session?: unknown; key?: unknown }
+        const name = typeof req.session === 'string' ? req.session : ''
+        const key = typeof req.key === 'number' ? req.key : Number(req.key)
+        if (name === '' || !Number.isInteger(key)) return json(400, { error: '需要 session（文件名）与 key（用户消息 seq）', code: 'bad-request' })
+        let file: string
+        try {
+          file = resolveSessionFile(sessionsDirOf(activeRoot), name)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error) })
+        }
+        if (!existsSync(file)) return json(404, { error: `会话文件不存在：${name}` })
+        if (runningOf(file)) return json(409, { error: '会话还在跑：等这一轮结束再撤销（撤销会覆盖正在写的文件）', code: 'busy' })
+        let log: EventLog
+        try {
+          log = await EventLog.restore(file, { onTruncated: () => undefined })
+        } catch (error) {
+          return json(404, { error: `会话文件不存在或不可读：${name}`, cause: error instanceof Error ? error.message : String(error) })
+        }
+        const 结果 = await undoLastTurn({ cwd: activeRoot, view: buildThread(log.snapshot()), key })
+        // 错误码走封闭词表（spec/web-errors.md）：撤销失败统一 409，只有「会话还在跑」用 busy。
+        if (!结果.ok) return json(409, { error: 结果.reason ?? '撤销失败', code: 结果.原因码 === 'running' ? 'busy' : 'conflict', restored: 结果.restored, removed: 结果.removed })
+        return json(200, { ok: true, restored: 结果.restored, removed: 结果.removed }, NOSNIFF)
       },
     },
     {

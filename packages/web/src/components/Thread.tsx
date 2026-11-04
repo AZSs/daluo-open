@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
-import type { AnswerBody, AskData, ThreadData, ThreadToolCallData, ThreadTurnData } from '../api.ts'
+import { fetchTurnChanges, type AnswerBody, type AskData, type ThreadData, type ThreadToolCallData, type ThreadTurnData, type TurnChangesData, type TurnChangeTurnData } from '../api.ts'
 import { renderMarkdown } from '../markdown.tsx'
 import { 分块, 回合收尾 } from '../threadGroups.ts'
 import { ExpiredAskCard, QuestionCard, type ExpiredAsk } from './AskCards.tsx'
+import { TurnChangesCard } from './TurnChangesCard.tsx'
 
 interface ThreadProps {
   readonly view: ThreadData | null
@@ -22,6 +23,8 @@ interface ThreadProps {
   readonly onAnswer: (body: AnswerBody) => Promise<void>
   /** 会话正在跑（等第一段文本时显示「思考中，用时 N 秒」的进度行）。 */
   readonly busy: boolean
+  /** 回合改动卡「查看变更」→ 打开右栏「改动」tab（App 打开 dock 并切 tab 的信号）。 */
+  readonly onViewChanges?: () => void
 }
 
 /** 执行中的进度行：每秒自增，结束后整行消失（参考形态：「思考中，用时 N 秒…」）。 */
@@ -142,13 +145,17 @@ function 思考块({ text }: { readonly text: string }) {
 }
 
 /** 一个助手块 = 同一轮的多条助手消息（思考 / 工具调用 / 正文），只画一次头像与名字。 */
-function 助手块({ parts, model, durationMs, 收尾 }: {
+function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewChanges }: {
   readonly parts: readonly ThreadTurnData[]
   readonly model?: string
   /** 本轮耗时（日志时间戳算出来的；没时间戳就没有这个行）。 */
   readonly durationMs?: number
   /** 本轮已经结束（后面没有更多助手消息）：显示「已完成，用时 N 秒」。 */
   readonly 收尾?: boolean
+  /** 这一轮的文件改动（服务端真快照 diff）；只有回合收尾才画卡。 */
+  readonly 改动?: TurnChangeTurnData
+  readonly session?: string
+  readonly onViewChanges?: () => void
 }) {
   const 首条 = parts[0]
   return (
@@ -177,6 +184,14 @@ function 助手块({ parts, model, durationMs, 收尾 }: {
               </div>
             )
           })}
+          {收尾 === true && 改动 !== undefined && session !== undefined && session !== '' ? (
+            <TurnChangesCard
+              data={改动}
+              session={session}
+              onViewChanges={onViewChanges}
+              onUndone={() => undefined}
+            />
+          ) : null}
         </div>
       </div>
     </div>
@@ -184,7 +199,28 @@ function 助手块({ parts, model, durationMs, 收尾 }: {
 }
 
 /** 会话流：真 thread（`/thread` 投影）+ 流式文本 + 历史分页 + 载入/失败/空态。 */
-export function Thread({ view, loading, error, liveText, visible, onLoadEarlier, onRetry, onBack, questions, expired, onAnswer, busy }: ThreadProps) {
+export function Thread({ view, loading, error, liveText, visible, onLoadEarlier, onRetry, onBack, questions, expired, onAnswer, busy, onViewChanges }: ThreadProps) {
+  // 每一轮的文件改动（服务端真快照 diff）：只在**不忙**时取——跑着取到的是半截数字，
+  // 且每落一条助手消息都重取会把服务端 git 打爆。收尾后 busy 翻 false 再取，正好是整轮的终值。
+  const 会话名 = view?.session
+  const [改动, set改动] = useState<TurnChangesData | null>(null)
+  const 载入改动 = useCallback(async (): Promise<void> => {
+    if (会话名 === undefined || 会话名 === '') {
+      set改动(null)
+      return
+    }
+    try {
+      const data = await fetchTurnChanges(会话名)
+      set改动(data.ok ? data : null) // 快照不可用 ⇒ 不画卡（不编数字）
+    } catch {
+      set改动(null)
+    }
+  }, [会话名])
+  useEffect(() => {
+    if (busy) return
+    void 载入改动()
+  }, [载入改动, busy])
+
   if (loading && view === null) {
     return (
       <div className="thread-skeleton" aria-label="载入会话">
@@ -279,10 +315,12 @@ export function Thread({ view, loading, error, liveText, visible, onLoadEarlier,
           return Number.isNaN(value) ? undefined : value
         }
         let 上次用户 = 0
+        let 用户seq = 0
         const 块 = 分块(shown)
         return 块.map((block, index) => {
           if (block.kind === 'user') {
             上次用户 = 毫秒(block.turn.ts) ?? 上次用户
+            用户seq = block.turn.seq
             return (
               <div className="turn user-turn" key={`${String(block.turn.seq)}-${String(index)}`}>
                 <div>
@@ -298,6 +336,7 @@ export function Thread({ view, loading, error, liveText, visible, onLoadEarlier,
           const 末 = 毫秒(末条?.ts)
           const 耗时值 = 上次用户 > 0 && 末 !== undefined && 末 > 上次用户 ? 末 - 上次用户 : undefined
           const 下一条 = 块[index + 1]
+          const 改动项 = 改动?.turns.find((item) => item.key === 用户seq)
           return (
             <助手块
               key={`a-${String(末条?.seq ?? index)}-${String(index)}`}
@@ -305,6 +344,9 @@ export function Thread({ view, loading, error, liveText, visible, onLoadEarlier,
               model={view?.model}
               durationMs={耗时值}
               收尾={回合收尾(busy, 下一条)}
+              改动={改动项}
+              session={view?.session}
+              onViewChanges={onViewChanges}
             />
           )
         })

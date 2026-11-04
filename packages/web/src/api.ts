@@ -298,6 +298,45 @@ export function fetchThread(session: string): Promise<ThreadData> {
   return 请求<ThreadData>(`/thread?session=${encodeURIComponent(session)}`)
 }
 
+/** 回合文件改动卡的一份文件行（服务端 `GET /turn-changes` 的真 diff；服务端算，页面不重算）。 */
+export interface TurnChangeFileData {
+  readonly path: string
+  readonly added: number
+  readonly removed: number
+  readonly status: 'A' | 'M' | 'D'
+  readonly binary?: boolean
+}
+
+export interface TurnChangeTurnData {
+  /** 与 thread 投影对齐：发起这一轮的用户消息 seq（0 = 会话开头没有用户消息的那一轮）。 */
+  readonly key: number
+  readonly files: readonly TurnChangeFileData[]
+  readonly added: number
+  readonly removed: number
+  /** 被拒绝/失败的写文件调用数（不并进 +/−，卡上单独一行如实标出）。 */
+  readonly denied: number
+  /** 允不允许撤销（只允许最后一轮）。 */
+  readonly undoable: boolean
+}
+
+export interface TurnChangesData {
+  readonly ok: boolean
+  readonly turns: readonly TurnChangeTurnData[]
+  readonly lastKey: number
+  readonly checkpointCount: number
+  readonly reason?: string
+}
+
+/** 每一轮改了哪些文件（真快照 diff）；`ok:false` = 快照不可用，页面不显示卡（不编 0）。 */
+export function fetchTurnChanges(session: string): Promise<TurnChangesData> {
+  return 请求<TurnChangesData>(`/turn-changes?session=${encodeURIComponent(session)}`)
+}
+
+/** 撤销最后一轮的文件改动（服务端 409：不是最后一轮 / 会话还在跑 / 没有可撤的改动）。 */
+export function undoTurnChanges(session: string, key: number): Promise<{ ok: boolean; restored?: readonly string[]; removed?: readonly string[] }> {
+  return 请求('/turn-undo', JSON_POST({ session, key }))
+}
+
 /** `POST /chat` 的响应：`logFile` 是会话文件名（新建会话时就靠它跳过去）。 */
 export interface ChatResult {
   readonly logFile: string

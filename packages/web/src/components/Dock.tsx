@@ -37,6 +37,8 @@ import { TerminalTab } from './dock/TerminalTab.tsx'
 interface DockProps {
   readonly collapsed: boolean
   readonly onToggle: () => void
+  /** 每次自增 = 「打开改动 tab」请求（回合改动卡的「查看变更」）；0/不变 = 不动作。 */
+  readonly changesSignal?: number
 }
 
 const tabs: readonly { id: 面板tab; label: string }[] = [
@@ -113,7 +115,7 @@ function 视口(): { width: number; height: number } {
  * 宽度与 tab 同样记在 localStorage（坏值/隐私模式回落缺省，见 `dock.ts`）；宽度用**内联 style**
  * （CSS 里的 `--dock` 只是缺省），拖拽时只改 state、松手才落盘。
  */
-export function Dock({ collapsed, onToggle }: DockProps) {
+export function Dock({ collapsed, onToggle, changesSignal }: DockProps) {
   const [tab, setTab] = useState<面板tab>(() => 读取面板tab())
   const [width, setWidth] = useState<number>(() => 读取面板宽())
   const [布局, set布局] = useState<dock布局>(() => 读取布局())
@@ -127,6 +129,12 @@ export function Dock({ collapsed, onToggle }: DockProps) {
   const [refreshKey, setRefreshKey] = useState(0)
   const [termStats, setTermStats] = useState({ running: 0, total: 0 })
   const [terminalSignal, setTerminalSignal] = useState(0)
+
+  // 回合改动卡「查看变更」：不强制展开（用户可能刻意收起了右栏）——只切 tab；
+  // 展开由 App 的 setDockOpen 负责（点击动作本来就是「打开看」）。
+  useEffect(() => {
+    if ((changesSignal ?? 0) > 0) setTab('diff')
+  }, [changesSignal])
   const drag = useRef<{ startX: number; startW: number } | null>(null)
   const floatDrag = useRef<{ dx: number; dy: number } | null>(null)
   const floatResize = useRef<{ startX: number; startY: number; startW: number; startH: number } | null>(null)

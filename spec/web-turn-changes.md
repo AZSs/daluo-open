@@ -1,0 +1,119 @@
+# 回合文件改动卡（Codex 式）与「撤销这一轮」
+
+> 模块 12（`spec/web-ui.md`）；用户 2026-11-04 定稿四答：**「按服务端算，只允许最后一轮，
+> 放回合末尾，默认展开」**。原型 `packages/web/prototype/module12-file-changes.html`（5 卡）。
+
+## 问题（用户原话）
+
+会话流里只有**逐条工具行**（写入 / 编辑），想知道「这一轮到底改了哪些文件、加了多少行」得点开一条条数。
+Codex 会在回合末尾给**一张聚合卡**：「已编辑 N 个文件 +X −Y」 ⇒ 用户问「为什么这里不展示文件有修改的文件呢，
+类似 codex」。
+
+## 决策（用户定稿，逐条对应）
+
+| 问题 | 定稿 | 落地 |
+|---|---|---|
+| ①统计口径 | **按服务端算** | +/− 来自**影子快照的真 diff**（`git diff --numstat`），不是把 edit 输入的行数加起来——`write_file` 覆盖已有文件、`multiedit`、bash 里重定向都不在输入里 |
+| ②撤销范围 | **只允许最后一轮** | 服务端与页面**都**按「这一轮是不是会话最后一轮」判；不是最后一轮 ⇒ 按钮不出现，直调 API ⇒ 409 |
+| ③位置 | **回合末尾** | 与「✓ 已完成」同一落点（`回合收尾` 判据），不是每个工具一条 |
+| ④默认展开 / 被拒写入 | **默认展开**；被拒写入**不并进 +/−**、底部单独一句如实注 | 卡默认 `open`（逐文件可见，可点标题栏收起）；`另有 N 个写入被拒绝（权限 / Guardian），未计入上面的增删` |
+
+## 服务端口径（`packages/server/src/turn-changes.ts`）
+
+**为什么不能客户端算**：`edit` 的 `old_string/new_string` 能数行，但 `write_file` 覆盖已有文件时算不出删行，
+`multiedit` 与 bash 重定向更算不出。**真源 = 影子仓库**（`workspace/snapshot.ts`）：自动打点的 label 带
+`#seq=<n>`（承载该批工具调用的 assistant 消息 seq），于是「这一轮从哪到哪」可以直接用 seq 对齐，
+不需要另存一份真相（原则 1：日志之外不存真相；快照是文件时间线，不是会话真相）。
+
+**一轮的边界**：
+
+- `key` = 发起这一轮的用户消息 seq（会话开头没有用户消息的那一轮 = 0），与 `/thread` 投影的回合对齐；
+- 助手 seq 区间 `[首个, 最后]`；`before` = 区间内**最早**的带 seq 快照；`after` = 全程**第一条** seq 更大的快照；
+- 最后一轮没有 `after` ⇒ diff 到**当前工作区**（用临时 `GIT_INDEX_FILE` 把未跟踪的新文件也算进来，
+  **不动影子仓库自己的 index**）；
+- **只看这一轮成功改过文件的工具调用涉及的路径**（`write_file` / `edit` / `multiedit` 的 `path`/`paths`）：
+  bash 重定向、外部编辑器改动**不算**（没有「这一轮的工具调用」可归因，硬算就是编）；工作区外路径丢弃；
+  `.daluo/` 内部产物不算（不是用户文件）；被 `.gitignore` 忽略且不在任何快照里的文件也不算（撤不回去，不编数字）；
+- 被拒绝 / 失败的写文件工具调用只**计数**（`denied`），不并进 +/−；本轮没有任何净改动且无被拒 ⇒ 卡不出现。
+
+## API
+
+`GET /turn-changes?session=<会话文件名>`（auth: any；不是会话真相，是文件时间线派生）
+
+```json
+{
+  "ok": true,
+  "lastKey": 20,
+  "checkpointCount": 25,
+  "turns": [
+    {
+      "key": 1,
+      "files": [
+        { "path": "spec/a.md", "added": 77, "removed": 0, "status": "M" },
+        { "path": "new.md", "added": 3, "removed": 0, "status": "A" },
+        { "path": "old.md", "added": 0, "removed": 4, "status": "D" }
+      ],
+      "added": 80,
+      "removed": 4,
+      "denied": 3,
+      "undoable": false
+    }
+  ]
+}
+```
+
+- `ok:false + reason` = 快照不可用（`DALUO_SNAPSHOT=off` / git 不可用 / 工作区没有带 seq 的快照）：
+  **页面不画卡**，不报 0 改动；
+- `status`：A 新增 / M 修改 / D 删除（`--no-renames`：重命名拆成 A+D）；二进制 `added/removed=0` 且
+  `binary:true`（行数不可数就标「二进制」，不假装 0 行有改动）；
+- `undoable` = `key === lastKey && files.length > 0`（服务端在撤销时**再校验一次**，不只信这个字段）。
+
+`POST /turn-undo {session, key}`（auth: any）
+
+- 200 `{ok:true, restored:[...], removed:[...]}`：`status !== 'A'` 的文件用 `restoreCheckpoint`（before 快照，
+  按 path 选择性回退）；`status === 'A'` 的文件**真删掉**（before 里没有它，checkout 恢复不了/删不掉）；
+- 409：`code:"busy"` 会话还在跑（撤销会覆盖正在写的文件）/ `code:"conflict"` 不是最后一轮、没有可撤的改动、
+  没有 before 快照；`error` 人话原样带到卡上；
+- 撤销**不写会话日志**（一条事件都不追加）：卡是投影的呈现；撤销后的「已撤销」态只在本页保留（刷新后该轮
+  diff 已为空，卡不再出现）——这是如实边界，不伪造「撤销记录」进日志。
+
+## 保护语义（确认条必须说清三件事）
+
+1. **撤哪些文件**：本轮净改动的 N 个文件（卡上和确认条里同一个 N）；
+2. **回到哪个时刻**：本轮**开始前**的快照（`before`），不是「反向再改一遍」——失败原因原样报；
+3. **跨回合会怎样**：只允许最后一轮，所以不存在「把后面回合的改动也退掉」；但撤完之后**用户自己**再改同名文件
+   仍会覆盖回快照内容（确认条原话：「之后若这些文件又被改过，也会退回那个快照的内容；对话记录不受影响」）。
+
+## 边界（如实记）
+
+1. **bash / 外部编辑不归因**：只算这一轮工具改过的路径。bash 里 `>` 出来的文件、别的会话/用户改的文件不进卡；
+2. **最后一轮 = 查询时刻的工作区**：同一路径在回合结束**之后**又被改过（别的会话/用户），那部分会算进这一轮
+   的 +/−；回合刚结束时取到的就是终值（页面在不忙时才取）。更早的回合用「下一轮第一条快照」收口，没有这个漂移；
+3. **旧会话 / 手工打点**：没有 `#seq=` 的快照无法定位到回合 ⇒ 那一轮不显示卡（`checkpointCount` 给页面解释用）；
+4. **被 `.gitignore` 忽略的新文件**既不进快照也不进统计（快照引擎 `--exclude-standard` 同口径）；
+5. **撤销态不持久**：本页保留「已撤销」卡（审计事实：确实改过又撤了），刷新后该轮 diff 为空 ⇒ 卡消失；
+   不往事件日志里写「撤销」事件（原则 1：卡不是会话真相）；
+6. **不做 per-file 撤销**（CLI `daluo rewind to <hash> --path <p>` 有；页面本轮只做「撤整轮」）。
+
+## 快照引擎的同批修复（`spec/workspace-rewind.md` 演进节）
+
+本卡把两个原本被掩住的真问题暴露成必现，同 commit 修掉（详见该 spec 演进节）：
+
+1. `write_file` 新建文件时打点在写之前，`paths` 里有**还不存在**的路径 ⇒ 整批 `git add` 报
+   `pathspec did not match`、这一轮连 before 快照都没有；做法：这类路径不进 add 范围（已跟踪但工作区已删的
+   保留，要如实记删除）；
+2. pathspec 带 `:(exclude).daluo` 时，**点目录里的文件**（`.scratch/x.md`）+ 新影子仓库（无 HEAD）会让
+   `git add` **静默什么都不加**（根目录文件则直接报「paths are ignored: .daluo」）；改成影子仓库自己的
+   `info/exclude` 挡 `.daluo/`，`git add` 不再带 exclude magic——与路径形状无关。
+
+## 判据
+
+- core `packages/core/test/workspace/snapshot-diff.test.ts` 11/11：真 git 临时仓（A/M/D 真算、`paths` 限定、
+  工作区未跟踪、二进制、git 不可用、首个快照、点目录首快照、还不存在的新文件、被忽略文件不进统计）；
+- server `packages/server/test/turn-changes.test.ts` 5/5：定位回合（key/seq 区间/路径/被拒数）、两轮各算各的、
+  无快照如实 `ok:false`、工作区外不统计、撤销只最后一轮且真删新建文件；
+- web `packages/web/test/turnChangesText.test.ts` 5/5：标题/增删分段/二进制/撤销文案/被拒文案；
+- 活体 CDP（真 serve + 真影子仓，1440×900）：卡「已编辑 2 个文件」+5、默认展开逐文件（`.add` 色
+  `rgb(18,161,80)`）、`查看变更` ⇒ dock「改动」tab active、折叠/展开往返、撤销确认条三件事、确认后卡变
+  「已撤销本轮 2 个文件的改动」、磁盘文件真回到 before（新建文件已删）、撤销后 `/turn-changes` ⇒ `turns: []`、
+  乱 key 的 `POST /turn-undo` ⇒ 409 `code:"conflict"`。

@@ -114,6 +114,12 @@ export const WRITE_SITES: readonly WriteSite[] = [
   // `tools/atomic-write.ts` 一处（同目录 tmp + rename + 失败清 tmp），所以这张表里它们不再各占一行 ——
   // 注册表的口径是「检测器实测的写盘点」，不是「谁语义上在写文件」。
   {
+    file: 'packages/core/src/workspace/snapshot.ts',
+    role: 'side-channel',
+    sites: 1,
+    why: '写的是**影子仓库自己的** `info/exclude`（一行 `.daluo/`，防止快照把影子目录收进去）。它只是让快照更干净的性能/自保优化，不是任何真相；写不进去顶多让 `.daluo` 落进快照（或依赖用户 .gitignore），快照本身照常工作 —— 故失败只吞掉、不让打点失败。',
+  },
+  {
     file: 'packages/core/src/terminal/rc.ts',
     role: 'user-file',
     sites: 1,

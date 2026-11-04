@@ -1231,13 +1231,28 @@
       验证（真机 CDP 1440×900）：`.picker` computed `position=absolute`、`top=264` 紧贴行底 `259`、宽 520；
       筛选 `claude-opus` ⇒ 158 → 12；`zzz-nope` ⇒ `没有匹配的模型`；`Esc` ⇒ 关闭；截图 `/tmp/provider-picker-popover.png`；
       typecheck 0；vite build；`npm run check` 全绿。spec `spec/web-ui.md` 模块 7（获取模型行 + 演进小节）。
-    - [ ] **模块 12：回合文件改动卡（Codex 式，原型出稿待定稿）**（2026-11-04）：
+    - [x] **模块 12：回合文件改动卡（Codex 式）**（2026-11-04；用户定稿四答：「按服务端算，只允许最后一轮，
+      放回合末尾，默认展开」）。
       用户在会话流里指着 Codex 的「已编辑 12 个文件 +310 −18」卡问「为什么这里不展示文件有修改的文件呢，类似codex」。
-      原型 `packages/web/prototype/module12-file-changes.html`（5 卡：折叠 / 展开逐文件 / 撤销确认 / 已撤销 / 边界；
-      真数据：会话 `s-1793689243823` 最后回合 3 文件 +116 −4，另有 3 个写入被权限/Guardian 拒绝；大回合折叠取自
-      `s-1792399693122` 真 7 文件回合 +136 −18；快照取自真 `daluo rewind ls --json` 影子仓 21 个快照）。
-      待用户定：①统计口径（工具输入 vs 服务端按回合快照真 diff）②撤销范围（只最后一轮 vs 任意回合）
-      ③位置（回合末 vs 右栏）④默认折叠/展开、被拒写入是否单列。
+      原型 `packages/web/prototype/module12-file-changes.html`（5 卡，`?only=N` 逐卡评审；真数据见该文件）。
+      **落地**：服务端 `GET /turn-changes` 用影子快照算每一轮真 diff（`before` = 该轮 seq 内最早快照、
+      `after` = 更晚第一条快照、最后一轮 = 当前工作区；只统计这一轮工具真的改过的路径；见
+      `packages/server/src/turn-changes.ts`），`POST /turn-undo` 只允许最后一轮、按 before 快照逐文件回退
+      （新建文件真删除）并拒跑中会话；页面在回合收尾插卡、默认展开、逐文件 +/− 上色，`撤销` 走二次确认条，
+      `查看变更` 打开右栏「改动」tab。核心快照引擎同 commit 修了三个会挡住本卡的真问题（见
+      `spec/workspace-rewind.md` 演进节）：新 workspace 首个快照恒 `unchanged`（无 HEAD 时
+      `git diff --cached` 空）、`write_file` 新建文件时 paths 里不存在路径让整批 `git add` 失败、
+      点目录 + pathspec exclude 的 git 静默不加。
+      **判据**：core `snapshot-diff.test.ts` 11/11（真 git 临时仓：A/M/D 真算、paths 限定、工作区未跟踪、
+      二进制、git 不可用、首个快照、点目录、还不存在的新文件）；server `turn-changes.test.ts` 5/5（定位回合 /
+      两轮各算各的 / 无快照如实 false / 工作区外不统计 / 撤销只最后一轮且真删新建）；web
+      `turnChangesText.test.ts` 5/5；typecheck 0；vite build；**CDP 真机**（真 serve + 真影子仓，1440×900）：
+      卡标题「已编辑 2 个文件」+5，默认展开两行（`card-demo-new.md .scratch/ +2`、`card-demo.md .scratch/ +3`，
+      `.add` 计算色 `rgb(18,161,80)`），`查看变更` 后 dock `改动` tab active，折叠/展开往返（`.open` + rows 2↔0）；
+      撤销确认条文案含文件数/「本轮开始前的快照」/「对话记录不受影响」，确认后卡变「已撤销本轮 2 个文件的改动」、
+      磁盘上 `card-demo.md` 回到 3 行、`card-demo-new.md` 已删；撤销后 `/turn-changes` 回 `turns: []`；
+      `POST /turn-undo` 乱 key ⇒ 409 `code:"conflict"`。spec `spec/web-turn-changes.md`（新）+
+      `spec/web-ui.md` 模块 12 + `spec/workspace-rewind.md` 演进节。
     - [ ] **模块 11：插件管理页（原型出稿，待用户定稿）**（2026-11-04，用户点名「插件管理页」）：
       原型 `packages/web/prototype/module11-plugins.html`（4 张卡，`?only=N` 逐卡评审）：放**设置整页**左导航新增
       「插件」一节，复用模块 7 框架。
