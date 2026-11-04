@@ -21,6 +21,39 @@ import {
   改动字母,
   绝对路径,
   文件菜单项,
+  办公文档标签,
+  缺省浮出矩形,
+  夹取浮出矩形,
+  解析浮出矩形,
+  读取浮出矩形,
+  保存浮出矩形,
+  读取浮出,
+  保存浮出,
+  读取分栏,
+  保存分栏,
+  夹取分栏比,
+  读取分栏比,
+  保存分栏比,
+  附栏首选tab,
+  读取附栏tab,
+  保存附栏tab,
+  读取终端分屏,
+  保存终端分屏,
+  夹取分屏比,
+  读取分屏比,
+  保存分屏比,
+  分屏比键,
+  浮出矩形键,
+  浮出键,
+  分栏键,
+  分栏比键,
+  附栏tab键,
+  终端分屏键,
+  浮出最小宽,
+  浮出最小高,
+  浮出缺省宽,
+  浮出缺省高,
+  type 浮出矩形,
   type 着色段,
 } from '../src/dock.ts'
 import type { TerminalStatus } from '../src/api.ts'
@@ -75,7 +108,7 @@ describe('dock：文件类型与路径', () => {
     expect(文件类型('notes.txt')).toBe('text')
     expect(文件类型('LICENSE')).toBe('text')
     expect(文件类型('a.wasm')).toBe('binary')
-    expect(文件类型('a.pdf')).toBe('binary')
+    expect(文件类型('a.pdf')).toBe('pdf')
   })
 
   it('★ 只有能按文本读的类型才走文本预览（图片走字节、二进制说不支持）', () => {
@@ -194,5 +227,179 @@ describe('dock：终端状态文案', () => {
     expect(状态({ kind: 'running' })).toBe('运行中')
     expect(状态({ kind: 'exited', exitCode: 0, signal: null })).toBe('已退出 0')
     expect(状态({ kind: 'exited', exitCode: null, signal: 'SIGTERM' })).toBe('已退出 SIGTERM')
+  })
+})
+
+describe('dock P2：浮出面板的矩形（拖动/缩放/记忆，坏值一律回落）', () => {
+  const 视口 = { width: 1440, height: 900 }
+  const 内存 = (): { storage: { getItem: (k: string) => string | null; setItem: (k: string, v: string) => void; removeItem: (k: string) => void }; map: Map<string, string> } => {
+    const map = new Map<string, string>()
+    return {
+      map,
+      storage: {
+        getItem: (key: string) => map.get(key) ?? null,
+        setItem: (key: string, value: string) => { map.set(key, value) },
+        removeItem: (key: string) => { map.delete(key) },
+      },
+    }
+  }
+
+  it('缺省矩形在视口内且水平居中', () => {
+    const rect = 缺省浮出矩形(视口)
+    expect(rect.width).toBe(浮出缺省宽)
+    expect(rect.height).toBe(浮出缺省高)
+    expect(rect.x * 2 + rect.width).toBe(视口.width)
+    expect(rect.y).toBeGreaterThanOrEqual(0)
+  })
+
+  it('夹取：宽高不越下限/视口，x/y 不会把整块拖出屏幕', () => {
+    expect(夹取浮出矩形({ width: 1, height: 1, x: -999, y: -999 }, 视口)).toEqual({
+      x: 8, y: 8, width: 浮出最小宽, height: 浮出最小高,
+    })
+    const 超 = 夹取浮出矩形({ width: 9999, height: 9999, x: 9999, y: 9999 }, 视口)
+    expect(超.width).toBe(视口.width - 16)
+    expect(超.height).toBe(视口.height - 16)
+    expect(超.x + 超.width).toBeLessThanOrEqual(视口.width - 8)
+    expect(超.y + 超.height).toBeLessThanOrEqual(视口.height - 8)
+  })
+
+  it('坏字段（字符串/NaN/缺字段）逐字段回落，不是整块丢弃', () => {
+    const rect = 夹取浮出矩形({ x: '不是数', width: '520', y: 40 }, 视口)
+    expect(rect.width).toBe(520)
+    expect(rect.y).toBe(40)
+    expect(rect.x).toBe(缺省浮出矩形(视口).x)
+  })
+
+  it('★ 记忆：save→read 走同一夹取；坏 JSON/坏类型回落缺省；storage 不可用不抛', () => {
+    const { storage, map } = 内存()
+    expect(读取浮出矩形(storage, 视口)).toEqual(缺省浮出矩形(视口))
+    const saved = 保存浮出矩形(storage, { x: 100, y: 80, width: 620, height: 500 }, 视口)
+    expect(saved).toEqual({ x: 100, y: 80, width: 620, height: 500 })
+    expect(JSON.parse(map.get(浮出矩形键) ?? '')).toEqual(saved)
+    expect(读取浮出矩形(storage, 视口)).toEqual(saved)
+    map.set(浮出矩形键, '不是 JSON')
+    expect(读取浮出矩形(storage, 视口)).toEqual(缺省浮出矩形(视口))
+    map.set(浮出矩形键, '{"width":"x"}')
+    expect(读取浮出矩形(storage, 视口).width).toBe(浮出缺省宽)
+    const 抛 = { getItem: () => { throw new Error('privacy') }, setItem: () => { throw new Error('privacy') }, removeItem: () => {} }
+    expect(读取浮出矩形(抛, 视口)).toEqual(缺省浮出矩形(视口))
+    expect(() => 保存浮出矩形(抛, { width: 500 }, 视口)).not.toThrow()
+  })
+
+  it('解析浮出矩形：空/坏串走缺省，好串照读', () => {
+    expect(解析浮出矩形(null, 视口)).toEqual(缺省浮出矩形(视口))
+    expect(解析浮出矩形('  ', 视口)).toEqual(缺省浮出矩形(视口))
+    expect(解析浮出矩形('{"x":10,"y":20,"width":600,"height":400}', 视口)).toEqual({ x: 10, y: 20, width: 600, height: 400 })
+  })
+
+  it('浮出开关：缺省关、写完记住、坏值当关', () => {
+    const { storage, map } = 内存()
+    expect(读取浮出(storage)).toBe(false)
+    保存浮出(storage, true)
+    expect(map.get(浮出键)).toBe('1')
+    expect(读取浮出(storage)).toBe(true)
+    map.set(浮出键, 'yes')
+    expect(读取浮出(storage)).toBe(false)
+  })
+})
+
+describe('dock P2：分栏（主栏 + 附栏）与终端分屏的记忆', () => {
+  const 内存 = (): { storage: { getItem: (k: string) => string | null; setItem: (k: string, v: string) => void; removeItem: (k: string) => void }; map: Map<string, string> } => {
+    const map = new Map<string, string>()
+    return {
+      map,
+      storage: {
+        getItem: (key: string) => map.get(key) ?? null,
+        setItem: (key: string, value: string) => { map.set(key, value) },
+        removeItem: (key: string) => { map.delete(key) },
+      },
+    }
+  }
+
+  it('★ 分栏比夹在 25%–75%，坏值回落 50%', () => {
+    expect(夹取分栏比(0.1)).toBe(0.25)
+    expect(夹取分栏比(0.9)).toBe(0.75)
+    expect(夹取分栏比('0.62')).toBe(0.62)
+    expect(夹取分栏比('坏值')).toBe(0.5)
+    expect(夹取分栏比(Number.NaN)).toBe(0.5)
+  })
+
+  it('分栏开关与比例的记忆（坏值回落）', () => {
+    const { storage, map } = 内存()
+    expect(读取分栏(storage)).toBe(false)
+    expect(读取分栏比(storage)).toBe(0.5)
+    保存分栏(storage, true)
+    保存分栏比(storage, 0.66)
+    expect(map.get(分栏键)).toBe('1')
+    expect(读取分栏(storage)).toBe(true)
+    expect(读取分栏比(storage)).toBe(0.66)
+    map.set(分栏比键, '不是数')
+    expect(读取分栏比(storage)).toBe(0.5)
+    expect(保存分栏比(storage, 9)).toBe(0.75)
+  })
+
+  it('★ 附栏页签永远不等于主栏（存的是主栏那页 ⇒ 换首选）', () => {
+    const { storage, map } = 内存()
+    expect(附栏首选tab('files')).toBe('term')
+    expect(附栏首选tab('term')).toBe('files')
+    expect(附栏首选tab('diff')).toBe('term')
+    expect(读取附栏tab(storage, 'files')).toBe('term')
+    保存附栏tab(storage, 'diff')
+    expect(map.get(附栏tab键)).toBe('diff')
+    expect(读取附栏tab(storage, 'files')).toBe('diff')
+    expect(读取附栏tab(storage, 'diff')).toBe('term')
+    map.set(附栏tab键, '不存在的页签')
+    expect(读取附栏tab(storage, 'term')).toBe('files')
+  })
+
+  it('终端分屏开关的记忆（坏值当关）', () => {
+    const { storage, map } = 内存()
+    expect(读取终端分屏(storage)).toBe(false)
+    保存终端分屏(storage, true)
+    expect(map.get(终端分屏键)).toBe('1')
+    expect(读取终端分屏(storage)).toBe(true)
+    map.set(终端分屏键, '')
+    expect(读取终端分屏(storage)).toBe(false)
+  })
+
+  it('终端分屏比例：夹 25%–75%、坏值回落 50%；开关与比例各自记忆', () => {
+    expect(夹取分屏比(0.1)).toBe(0.25)
+    expect(夹取分屏比(0.9)).toBe(0.75)
+    expect(夹取分屏比('坏值')).toBe(0.5)
+    const { storage, map } = 内存()
+    expect(读取分屏比(storage)).toBe(0.5)
+    保存分屏比(storage, 0.4)
+    expect(map.get(分屏比键)).toBe('0.4')
+    expect(读取分屏比(storage)).toBe(0.4)
+    map.set(分屏比键, 'x')
+    expect(读取分屏比(storage)).toBe(0.5)
+  })
+
+  it('浮出矩形/分栏的常量口径（下限小于缺省，缺省不超上限）', () => {
+    const rect: 浮出矩形 = 缺省浮出矩形()
+    expect(rect.width).toBeGreaterThanOrEqual(浮出最小宽)
+    expect(rect.height).toBeGreaterThanOrEqual(浮出最小高)
+    expect(浮出缺省宽).toBeGreaterThanOrEqual(浮出最小宽)
+    expect(浮出缺省高).toBeGreaterThanOrEqual(浮出最小高)
+  })
+})
+
+describe('dock P2：文件类型 —— PDF 单独一档，Office 仍是 binary（边界卡自己说清）', () => {
+  it('★ .pdf 归 pdf（浏览器能内嵌），不再落 binary', () => {
+    expect(文件类型('docs/验收.pdf')).toBe('pdf')
+    expect(文件类型('A.PDF')).toBe('pdf')
+    expect(可否文本预览('pdf' as never)).toBe(false)
+  })
+
+  it('Office 扩展名给大写标签；非办公文档回 null', () => {
+    expect(办公文档标签('spec/模块10-验收.docx')).toBe('DOCX')
+    expect(办公文档标签('a.XLSX')).toBe('XLSX')
+    expect(办公文档标签('slides.pptx')).toBe('PPTX')
+    expect(办公文档标签('legacy.doc')).toBe('DOC')
+    expect(办公文档标签('notes.md')).toBe(null)
+    expect(办公文档标签('LICENSE')).toBe(null)
+    expect(办公文档标签('README')).toBe(null)
+    expect(文件类型('a.docx')).toBe('binary')
+    expect(文件类型('a.xlsx')).toBe('binary')
   })
 })

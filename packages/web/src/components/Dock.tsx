@@ -4,13 +4,26 @@ import { fetchGitFacts, type GitFacts } from '../api.ts'
 import {
   保存面板tab,
   保存面板宽,
+  保存分栏,
+  保存分栏比,
+  保存浮出,
+  保存浮出矩形,
+  保存附栏tab,
+  夹取分栏比,
   夹取宽,
   改动字母,
+  读取分栏,
+  读取分栏比,
+  读取浮出,
+  读取浮出矩形,
   读取面板tab,
   读取面板宽,
+  读取附栏tab,
   面板默认宽,
   面板最大宽,
   面板最小宽,
+  附栏首选tab,
+  type 浮出矩形,
   type 面板tab,
 } from '../dock.ts'
 import { ChangesTab } from './dock/ChangesTab.tsx'
@@ -76,23 +89,42 @@ function Rail({ tab, onExpand }: { readonly tab: 面板tab; readonly onExpand: (
 
 const 宽键提示 = `${String(面板最小宽)}–${String(面板最大宽)} px · 双击复位 ${String(面板默认宽)}`
 
+/** 视口尺寸取一次就够（变化走 resize 监听重新夹取）。 */
+function 视口(): { width: number; height: number } {
+  if (typeof window === 'undefined') return { width: 1440, height: 900 }
+  return { width: window.innerWidth, height: window.innerHeight }
+}
+
 /**
- * 右栏（模块 10 深化）：文件预览 / 真 diff / xterm 终端 / 拖拽调宽 / 收起 rail。
+ * 右栏（模块 10）：文件预览 / 真 diff / xterm 终端 / 拖拽调宽 / 收起 rail。
  *
- * 宽度与上次 tab 都记在 localStorage（坏值/隐私模式回落缺省，见 `dock.ts`）；
- * 宽度用**内联 style**（CSS 里的 `--dock` 只是缺省），拖拽时只改 state、松手才落盘。
+ * P2 追加两件：
+ * - **浮出**：整个 dock 变成一个可拖动/缩放的浮层（`position: fixed`），位置与大小记 localStorage；
+ * - **分栏**：主栏 + 附栏并排（附栏页签不能与主栏相同），分隔条拖动、比例与附栏页签都记住。
+ *
+ * 宽度与 tab 同样记在 localStorage（坏值/隐私模式回落缺省，见 `dock.ts`）；宽度用**内联 style**
+ * （CSS 里的 `--dock` 只是缺省），拖拽时只改 state、松手才落盘。
  */
 export function Dock({ collapsed, onToggle }: DockProps) {
   const [tab, setTab] = useState<面板tab>(() => 读取面板tab())
   const [width, setWidth] = useState<number>(() => 读取面板宽())
+  const [float, setFloat] = useState<boolean>(() => 读取浮出())
+  const [rect, setRect] = useState<浮出矩形>(() => 读取浮出矩形())
+  const [split, setSplit] = useState<boolean>(() => 读取分栏())
+  const [ratio, setRatio] = useState<number>(() => 读取分栏比())
+  const [side, setSide] = useState<面板tab>(() => 读取附栏tab(undefined, 读取面板tab()))
   const [facts, setFacts] = useState<GitFacts | null>(null)
   const [gitError, setGitError] = useState<string | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
   const [termStats, setTermStats] = useState({ running: 0, total: 0 })
   const [terminalSignal, setTerminalSignal] = useState(0)
   const drag = useRef<{ startX: number; startW: number } | null>(null)
+  const floatDrag = useRef<{ dx: number; dy: number } | null>(null)
+  const floatResize = useRef<{ startX: number; startY: number; startW: number; startH: number } | null>(null)
+  const splitDrag = useRef<{ startX: number; startRatio: number; width: number } | null>(null)
   const latestWidth = useRef(width)
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const rectSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const loadGit = useCallback(async (): Promise<void> => {
     try {
@@ -114,6 +146,24 @@ export function Dock({ collapsed, onToggle }: DockProps) {
     document.body.classList.toggle('dock-resizing', drag.current !== null)
   }, [width])
 
+  // 浮层跟着视口走：窗口变小/转屏后不把标题栏留在屏幕外（夹取逻辑与持久化同一套）。
+  useEffect(() => {
+    if (!float) return
+    const onResize = (): void => {
+      setRect((current) => {
+        const next = 保存浮出矩形(undefined, current, 视口())
+        return next
+      })
+    }
+    window.addEventListener('resize', onResize)
+    return () => { window.removeEventListener('resize', onResize) }
+  }, [float])
+
+  useEffect(() => () => {
+    if (saveTimer.current !== null) clearTimeout(saveTimer.current)
+    if (rectSaveTimer.current !== null) clearTimeout(rectSaveTimer.current)
+  }, [])
+
   const changed = useMemo(() => {
     const map = new Map<string, string>()
     for (const file of facts?.changed ?? []) map.set(file.path, 改动字母(file))
@@ -121,6 +171,12 @@ export function Dock({ collapsed, onToggle }: DockProps) {
   }, [facts])
 
   const switchTab = (next: 面板tab): void => {
+    if (next === side) {
+      // 附栏不能与主栏同页：换主栏时把旧主栏挪到附栏（两栏始终显示不同内容）
+      const 旧主栏 = tab
+      setSide(旧主栏)
+      保存附栏tab(undefined, 旧主栏)
+    }
     setTab(next)
     保存面板tab(undefined, next)
   }
@@ -168,24 +224,230 @@ export function Dock({ collapsed, onToggle }: DockProps) {
     setWidth(保存面板宽(undefined, 面板默认宽))
   }
 
+  // ── 浮出：拖动标题栏 / 拖右下角缩放 / 收回右栏 / 关闭 ───────────────────
+  const 记浮出矩形 = (next: 浮出矩形): void => {
+    setRect(next)
+    if (rectSaveTimer.current !== null) clearTimeout(rectSaveTimer.current)
+    rectSaveTimer.current = setTimeout(() => {
+      rectSaveTimer.current = null
+      保存浮出矩形(undefined, next, 视口())
+    }, 300)
+  }
+
+  const startFloatDrag = (event: React.PointerEvent<HTMLDivElement>): void => {
+    if (event.button !== 0) return
+    if ((event.target as HTMLElement).closest('button') !== null) return
+    event.currentTarget.setPointerCapture(event.pointerId)
+    floatDrag.current = { dx: event.clientX - rect.x, dy: event.clientY - rect.y }
+  }
+
+  const moveFloatDrag = (event: React.PointerEvent<HTMLDivElement>): void => {
+    if (floatDrag.current === null) return
+    记浮出矩形({ ...rect, x: event.clientX - floatDrag.current.dx, y: event.clientY - floatDrag.current.dy })
+  }
+
+  const endFloatDrag = (event: React.PointerEvent<HTMLDivElement>): void => {
+    if (floatDrag.current === null) return
+    floatDrag.current = null
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    } catch {
+      /* 指针已经释放 */
+    }
+    保存浮出矩形(undefined, rect, 视口())
+  }
+
+  const startFloatResize = (event: React.PointerEvent<HTMLSpanElement>): void => {
+    if (event.button !== 0) return
+    event.currentTarget.setPointerCapture(event.pointerId)
+    floatResize.current = { startX: event.clientX, startY: event.clientY, startW: rect.width, startH: rect.height }
+  }
+
+  const moveFloatResize = (event: React.PointerEvent<HTMLSpanElement>): void => {
+    if (floatResize.current === null) return
+    记浮出矩形({
+      ...rect,
+      width: floatResize.current.startW + (event.clientX - floatResize.current.startX),
+      height: floatResize.current.startH + (event.clientY - floatResize.current.startY),
+    })
+  }
+
+  const endFloatResize = (event: React.PointerEvent<HTMLSpanElement>): void => {
+    if (floatResize.current === null) return
+    floatResize.current = null
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    } catch {
+      /* 指针已经释放 */
+    }
+    保存浮出矩形(undefined, rect, 视口())
+  }
+
+  const 切浮出 = (on: boolean): void => {
+    if (on) {
+      const next = 保存浮出矩形(undefined, rect, 视口())
+      setRect(next)
+      setFloat(保存浮出(undefined, true))
+    } else {
+      setFloat(保存浮出(undefined, false))
+      保存浮出矩形(undefined, rect, 视口())
+    }
+  }
+
+  const 收起 = (): void => {
+    // 收起 = 回右栏 rail：先退出浮出，别让下次展开又是个浮层
+    保存浮出(undefined, false)
+    setFloat(false)
+    onToggle()
+  }
+
+  // ── 分栏：主栏 + 附栏，分隔条拖动改比例 ─────────────────────────────────
+  const 切分栏 = (on: boolean): void => {
+    setSplit(保存分栏(undefined, on))
+    if (on && side === tab) {
+      const next = 附栏首选tab(tab)
+      setSide(next)
+      保存附栏tab(undefined, next)
+    }
+  }
+
+  const 换附栏 = (next: 面板tab): void => {
+    if (next === tab) return
+    setSide(next)
+    保存附栏tab(undefined, next)
+  }
+
+  const startSplitDrag = (event: React.PointerEvent<HTMLSpanElement>): void => {
+    if (event.button !== 0) return
+    event.currentTarget.setPointerCapture(event.pointerId)
+    splitDrag.current = { startX: event.clientX, startRatio: ratio, width: 面板宽() }
+  }
+
+  const moveSplitDrag = (event: React.PointerEvent<HTMLSpanElement>): void => {
+    const state = splitDrag.current
+    if (state === null || state.width <= 0) return
+    const next = 夹取分栏比(state.startRatio + (event.clientX - state.startX) / state.width)
+    setRatio(next)
+    保存分栏比(undefined, next)
+  }
+
+  const endSplitDrag = (event: React.PointerEvent<HTMLSpanElement>): void => {
+    if (splitDrag.current === null) return
+    splitDrag.current = null
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    } catch {
+      /* 指针已经释放 */
+    }
+    保存分栏比(undefined, ratio)
+  }
+
+  /** 当前面板像素宽（分栏比例按它算；浮出时按浮层宽）。 */
+  const 面板宽 = (): number => (float ? rect.width : width)
+
+  const 页签内容 = (which: 面板tab, 宽: number) => {
+    if (which === 'files') {
+      return (
+        <div className="dock-body files">
+          <FilesTab width={宽} changed={changed} refreshKey={refreshKey} root={facts?.root ?? ''} />
+        </div>
+      )
+    }
+    if (which === 'term') {
+      return (
+        <div className="dock-body term">
+          <TerminalTab onStats={setTermStats} createSignal={terminalSignal} />
+        </div>
+      )
+    }
+    return (
+      <div className="dock-body diff">
+        <ChangesTab
+          facts={facts}
+          factsError={gitError}
+          refreshKey={refreshKey}
+          onRefresh={() => { setRefreshKey((value) => value + 1); void loadGit() }}
+        />
+      </div>
+    )
+  }
+
   if (collapsed) {
     return <Rail tab={tab} onExpand={(next) => { switchTab(next); onToggle() }} />
   }
 
-  return (
-    <aside className="dock" style={{ width, flex: `0 0 ${String(width)}px` }}>
-      <div
-        className="dock-resize"
-        title={宽键提示}
+  const 分栏像素 = Math.max(240, Math.round((面板宽() - 5) * ratio))
+  const 附栏像素 = Math.max(200, 面板宽() - 5 - 分栏像素)
+
+  const 主体 = split ? (
+    <div className="dock-panes">
+      <div className="dock-pane" style={{ flex: `0 0 ${String(分栏像素)}px` }}>
+        {页签内容(tab, 分栏像素)}
+      </div>
+      <span
+        className="dock-splitter"
+        title="拖动分栏（双击复位 50%）"
         role="separator"
         aria-orientation="vertical"
-        aria-label="拖动调整右栏宽度"
-        onPointerDown={startDrag}
-        onPointerMove={moveDrag}
-        onPointerUp={endDrag}
-        onPointerCancel={endDrag}
-        onDoubleClick={resetWidth}
+        aria-label="拖动调整分栏"
+        onPointerDown={startSplitDrag}
+        onPointerMove={moveSplitDrag}
+        onPointerUp={endSplitDrag}
+        onPointerCancel={endSplitDrag}
+        onDoubleClick={() => { setRatio(保存分栏比(undefined, 0.5)) }}
       />
+      <div className="dock-pane side">
+        <div className="dock-side-head">
+          <TabIcon tab={side} />
+          <span className="nm">{tabs.find((item) => item.id === side)?.label ?? side}</span>
+          <span className="grow" />
+          <button className="ib" title="关闭附栏" aria-label="关闭附栏" onClick={() => { 切分栏(false) }}>✕</button>
+        </div>
+        {页签内容(side, 附栏像素)}
+      </div>
+    </div>
+  ) : (
+    <div className={`dock-body-wrap ${tab}`}>{页签内容(tab, 面板宽())}</div>
+  )
+
+  const 面板 = (
+    <aside
+      className={float ? 'dock dock-float' : 'dock'}
+      style={float
+        ? { left: rect.x, top: rect.y, width: rect.width, height: rect.height }
+        : { width, flex: `0 0 ${String(width)}px` }}
+    >
+      {float ? (
+        <div
+          className="dock-float-bar"
+          title="拖动浮层（双击收回右栏）"
+          onPointerDown={startFloatDrag}
+          onPointerMove={moveFloatDrag}
+          onPointerUp={endFloatDrag}
+          onPointerCancel={endFloatDrag}
+          onDoubleClick={() => { 切浮出(false) }}
+        >
+          <span className="grip">⠿</span>
+          <span className="float-title">面板 · {tabs.find((item) => item.id === tab)?.label ?? tab}</span>
+          <span className="float-tag">浮出</span>
+          <span className="grow" />
+          <button className="icon-btn" title="收回右栏" aria-label="收回右栏" onClick={() => { 切浮出(false) }}>⤓</button>
+          <button className="icon-btn" title="关闭（收起到 rail）" aria-label="关闭面板" onClick={收起}>✕</button>
+        </div>
+      ) : (
+        <div
+          className="dock-resize"
+          title={宽键提示}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="拖动调整右栏宽度"
+          onPointerDown={startDrag}
+          onPointerMove={moveDrag}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+          onDoubleClick={resetWidth}
+        />
+      )}
 
       <div className="dock-tabs">
         {tabs.map((item) => (
@@ -194,37 +456,32 @@ export function Dock({ collapsed, onToggle }: DockProps) {
           </button>
         ))}
         <span className="grow" />
-        <span className="dock-width" title={宽键提示}>{width}px</span>
-        <button className="icon-btn" title="收起面板" aria-label="收起面板" onClick={onToggle}>
+        <button className={split ? 'icon-btn on' : 'icon-btn'} title="分栏（主栏 + 附栏）" aria-label="分栏" aria-pressed={split} onClick={() => { 切分栏(!split) }}>
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
             <rect x="3" y="4" width="18" height="16" rx="2" />
-            <path d="M15 4v16" />
+            <path d="M12 4v16" />
           </svg>
         </button>
+        {float ? null : (
+          <>
+            <span className="dock-width" title={宽键提示}>{width}px</span>
+            <button className="icon-btn" title="浮出面板" aria-label="浮出面板" onClick={() => { 切浮出(true) }}>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                <rect x="3" y="4" width="18" height="16" rx="2" />
+                <path d="M9 9h6v6" />
+              </svg>
+            </button>
+            <button className="icon-btn" title="收起面板" aria-label="收起面板" onClick={收起}>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                <rect x="3" y="4" width="18" height="16" rx="2" />
+                <path d="M15 4v16" />
+              </svg>
+            </button>
+          </>
+        )}
       </div>
 
-      {tab === 'files' ? (
-        <div className="dock-body files">
-          <FilesTab width={width} changed={changed} refreshKey={refreshKey} root={facts?.root ?? ''} />
-        </div>
-      ) : null}
-
-      {tab === 'term' ? (
-        <div className="dock-body term">
-          <TerminalTab onStats={setTermStats} createSignal={terminalSignal} />
-        </div>
-      ) : null}
-
-      {tab === 'diff' ? (
-        <div className="dock-body diff">
-          <ChangesTab
-            facts={facts}
-            factsError={gitError}
-            refreshKey={refreshKey}
-            onRefresh={() => { setRefreshKey((value) => value + 1); void loadGit() }}
-          />
-        </div>
-      ) : null}
+      {主体}
 
       <div className="dock-footer">
         <button className="status-line" title={facts?.root ?? '工作区'} onClick={() => { switchTab('diff') }}>
@@ -242,6 +499,19 @@ export function Dock({ collapsed, onToggle }: DockProps) {
         </button>
         <button className="ft-r" title="新建终端" onClick={() => { if (tab !== 'term') switchTab('term'); setTerminalSignal((value) => value + 1) }}>＋</button>
       </div>
+
+      {float ? (
+        <span
+          className="dock-float-grip"
+          title="拖动缩放浮层"
+          onPointerDown={startFloatResize}
+          onPointerMove={moveFloatResize}
+          onPointerUp={endFloatResize}
+          onPointerCancel={endFloatResize}
+        />
+      ) : null}
     </aside>
   )
+
+  return 面板
 }

@@ -282,3 +282,23 @@ server `terminal.test.ts` +1（`raw=1` 的 SSE 快照带清屏序列，`/termina
 
 **边界**：①滚动回看上限 5000 行（xterm `scrollback`），超出丢最旧；②鼠标上报/OSC 8 超链接/图片协议仍未开
 （触发条件同下）；③面板字号/字体没接设置项。
+
+## 演进：面板上下分屏（模块 10 P2，2026-11-04）
+
+原型 `packages/web/prototype/module10-p2.html` 03 卡定稿后落地：终端 tab 里可以**上下分屏**看两个终端。
+
+1. **两块 = 两条会话**：上屏是当前主屏，下屏自动挑「另一个还在跑」的 `/terminals` 会话；没有就
+   `POST /terminal` 真开一个（不是把同一个 PTY 画两遍）。两块各有一个 `TerminalView`（各自 xterm 实例、
+   各自 `?raw=1` 流、各自 cols/rows 与 `resize`）。
+2. **比例可拖**：5px 分隔条改上下份额，夹 **25%–75%**、双击复位 50%，比例记
+   `localStorage['daluo.term.split.ratio']`；开关记 `['daluo.term.split']`，刷新后恢复（终端会话本身由服务端持有，
+   换页/刷新不丢；进程退出则如实显示退出码）。
+3. **单块可关**：只关下屏（回单栏），PTY 本身留着；关整个终端仍走既有的 `close`。主屏切 tab 不影响下屏。
+4. **尺寸协商不变**：两个 xterm 各自 `FitAddon` → 250ms 防抖 `POST /terminal/resize`；分屏拖动时用
+   `ResizeObserver` 自然触发，不手写第二套。
+
+**判据**：web `dock.test.ts` 的「终端分屏开关与比例记忆」2 条；**活体**（CDP + 真 serve）：两个 PTY
+（`term-1`/`term-2`）分屏后 `.term-split .tp`=2、两个 `.xterm` 都出真 zsh 提示符；拖分隔条比例落 0.71（上屏 540px），
+刷新后分屏与 0.71 都恢复。
+
+**边界**：只支持上下两块、不能再嵌套；比例夹在 25%–75%；不记忆「下屏是哪个 terminal id」（每轮会话 id 本来就变）。

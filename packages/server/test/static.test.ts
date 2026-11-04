@@ -321,14 +321,19 @@ describe('静态挂载：接在 seam 上（真 HTTP + 真目录）', () => {
       await 缺省.close()
     }
     // 头值只能是 ByteString ⇒ CSP 里写 ASCII 域名（非 ASCII 会让 Response 构造直接抛）。
-    // 自定义基线里**必须**留着 `style-src 'unsafe-inline'` 与 `img-src data:` 两段：`webCsp` 的等价替换
-    // 靠它们定位，找不到就 fail-loud（静默少一条 = 外链 CSS/图片被拦且无人察觉；契约见 web.ts 的 webCsp）。
+    // 自定义基线里**必须**留着 `style-src 'unsafe-inline'`、`img-src data:` 与 `default-src 'none'` 三段：
+    // `webCsp` 的等价替换靠它们定位，找不到就 fail-loud（静默少一条 = 外链 CSS/图片/PDF 被拦且无人察觉；
+    // 契约见 web.ts 的 webCsp）。`connect-src` 在这份基线里带着额外来源——P2 的 frame-src 插在
+    // `default-src` 之后，所以**不会**把这里的额外来源挪到别的指令上。
     const 自定义基线 = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; connect-src 'self' https://api.example.cn"
     const 改过 = await startServer(await tempDir(), [], { uiCsp: 自定义基线 })
     try {
       const r = await 取(改过, '/')
       expect(r.status).toBe(200)
       expect(r.headers.get('content-security-policy')).toBe(webCsp(自定义基线))
+      // 自定义基线上第三条放宽同样生效，且 `connect-src` 的额外来源原样留在原指令里（不被误挪）
+      expect(r.headers.get('content-security-policy')).toContain("frame-src 'self'")
+      expect(r.headers.get('content-security-policy')).toContain("connect-src 'self' https://api.example.cn")
     } finally {
       await 改过.close()
     }
