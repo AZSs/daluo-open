@@ -1223,6 +1223,13 @@
       CDP 真机点 `api.deepseek.com` 行「测试连通」⇒ `连通 ✓ 1238ms · 补全 ✓（deepseek-flash）`（34 字，
       无逗号清单/「个模型」）；typecheck 0；vite build；`npm run check` 全绿。spec `spec/web-ui.md`
       模块 7（提供方行 + 边界③ + 演进小节）；复盘 `postmortem/0009-provider-test-dumps-model-list.md`。
+    - [ ] **模块 12：回合文件改动卡（Codex 式，原型出稿待定稿）**（2026-11-04）：
+      用户在会话流里指着 Codex 的「已编辑 12 个文件 +310 −18」卡问「为什么这里不展示文件有修改的文件呢，类似codex」。
+      原型 `packages/web/prototype/module12-file-changes.html`（5 卡：折叠 / 展开逐文件 / 撤销确认 / 已撤销 / 边界；
+      真数据：会话 `s-1793689243823` 最后回合 3 文件 +116 −4，另有 3 个写入被权限/Guardian 拒绝；大回合折叠取自
+      `s-1792399693122` 真 7 文件回合 +136 −18；快照取自真 `daluo rewind ls --json` 影子仓 21 个快照）。
+      待用户定：①统计口径（工具输入 vs 服务端按回合快照真 diff）②撤销范围（只最后一轮 vs 任意回合）
+      ③位置（回合末 vs 右栏）④默认折叠/展开、被拒写入是否单列。
     - [ ] **模块 11：插件管理页（原型出稿，待用户定稿）**（2026-11-04，用户点名「插件管理页」）：
       原型 `packages/web/prototype/module11-plugins.html`（4 张卡，`?only=N` 逐卡评审）：放**设置整页**左导航新增
       「插件」一节，复用模块 7 框架。
