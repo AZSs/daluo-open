@@ -53,6 +53,20 @@ import {
   浮出最小高,
   浮出缺省宽,
   浮出缺省高,
+  布局键,
+  读取布局,
+  保存布局,
+  有效布局,
+  夹取树宽,
+  读取树宽,
+  保存树宽,
+  树宽键,
+  树最小宽,
+  树最大宽,
+  树缺省宽,
+  读取浮出固定,
+  保存浮出固定,
+  浮出固定键,
   type 浮出矩形,
   type 着色段,
 } from '../src/dock.ts'
@@ -246,7 +260,7 @@ describe('dock P2：浮出面板的矩形（拖动/缩放/记忆，坏值一律�
 
   it('缺省矩形在视口内且水平居中', () => {
     const rect = 缺省浮出矩形(视口)
-    expect(rect.width).toBe(浮出缺省宽)
+    expect(rect.width).toBe(浮出缺省宽) // 620（原型 01 卡）
     expect(rect.height).toBe(浮出缺省高)
     expect(rect.x * 2 + rect.width).toBe(视口.width)
     expect(rect.y).toBeGreaterThanOrEqual(0)
@@ -373,6 +387,47 @@ describe('dock P2：分栏（主栏 + 附栏）与终端分屏的记忆', () => 
     expect(读取分屏比(storage)).toBe(0.4)
     map.set(分屏比键, 'x')
     expect(读取分屏比(storage)).toBe(0.5)
+  })
+
+  it('★ 布局三态：坏值回单栏；按宽度降级（三栏需主栏=文件且 ≥560，双栏 ≥460）', () => {
+    const { storage, map } = 内存()
+    expect(读取布局(storage)).toBe('单栏')
+    保存布局(storage, '三栏')
+    expect(map.get(布局键)).toBe('三栏')
+    expect(读取布局(storage)).toBe('三栏')
+    map.set(布局键, '九栏')
+    expect(读取布局(storage)).toBe('单栏')
+    expect(有效布局('三栏', 640, 'files')).toBe('三栏')
+    expect(有效布局('三栏', 640, 'term')).toBe('双栏')
+    expect(有效布局('三栏', 500, 'files')).toBe('双栏')
+    expect(有效布局('三栏', 459, 'files')).toBe('单栏')
+    expect(有效布局('双栏', 460, 'term')).toBe('双栏')
+    expect(有效布局('双栏', 459, 'files')).toBe('单栏')
+    expect(有效布局('单栏', 900, 'files')).toBe('单栏')
+  })
+
+  it('三栏里文件树宽度夹 140–240、缺省 176，记忆坏值回落', () => {
+    expect(夹取树宽(100)).toBe(树最小宽)
+    expect(夹取树宽(999)).toBe(树最大宽)
+    expect(夹取树宽('不是数')).toBe(树缺省宽)
+    expect(夹取树宽(null)).toBe(树缺省宽)
+    const { storage, map } = 内存()
+    expect(读取树宽(storage)).toBe(树缺省宽)
+    保存树宽(storage, 200)
+    expect(map.get(树宽键)).toBe('200')
+    expect(读取树宽(storage)).toBe(200)
+    map.set(树宽键, 'x')
+    expect(读取树宽(storage)).toBe(树缺省宽)
+  })
+
+  it('浮层固定到右栏的开关记忆（坏值当关）', () => {
+    const { storage, map } = 内存()
+    expect(读取浮出固定(storage)).toBe(false)
+    保存浮出固定(storage, true)
+    expect(map.get(浮出固定键)).toBe('1')
+    expect(读取浮出固定(storage)).toBe(true)
+    map.set(浮出固定键, 'yes')
+    expect(读取浮出固定(storage)).toBe(false)
   })
 
   it('浮出矩形/分栏的常量口径（下限小于缺省，缺省不超上限）', () => {
