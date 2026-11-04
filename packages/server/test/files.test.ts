@@ -294,8 +294,10 @@ describe('文件版本信号（spec/web-files.md 决策 7，2026-09-17）', () =
  * 与 `/file`（文本页）分开的理由是**呈现的是字节而不是文本**：图片预览要的是原始字节，
  * 不能走 UTF-8 解码（会 415）、也不能把 5 MiB 的图截成「一页」。两条硬约束照旧：
  * ① 越界与 `/file` 同一道路径门；② 超上限**拒绝（413）而不是静默截断**——半张图比报错更坏。
+ *
+ * 模块 10 P2 追加：**PDF 也走这条面**（浏览器内联渲染的文档格式，不是图片；Office 仍不内嵌）。
  */
-describe('图片字节读面（GET /file/raw；P1 图片预览）', () => {
+describe('原始字节读面（GET /file/raw；P1 图片 + P2 PDF）', () => {
   const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01, 0x02, 0xff])
 
   it('★ readWorkspaceBytes：字节与 size 如实；maxBytes 超限 ⇒ 413 payload-too-large（不截断）', async () => {
@@ -339,6 +341,57 @@ describe('图片字节读面（GET /file/raw；P1 图片预览）', () => {
       expect(沙箱, 'SVG 直连导航要有 sandbox：图片面不该是文档面').toContain('sandbox')
       expect(沙箱).toContain("default-src 'none'")
       expect(Buffer.from(await res.arrayBuffer()).equals(PNG_SIG), '字节必须逐字节相等（不能被文本层改动）').toBe(true)
+    } finally {
+      await h.close()
+    }
+  })
+
+  /**
+   * 手写最小 PDF：xref 偏移按**真实字节偏移**算（不是随便几个以 `%PDF` 开头的字节）——
+   * 这一条要证明的是「真 PDF 字节原样过去、content-type 让 Chrome 走内联查看器」，不是只比 header。
+   */
+  function 手写PDF(): Buffer {
+    const content = 'BT /F1 18 Tf 20 100 Td (PDF preview OK) Tj ET\n'
+    const objs = [
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R'
+        + ' /Resources << /Font << /F1 5 0 R >> >> >>',
+      `<< /Length ${content.length} >>\nstream\n${content}endstream`,
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    ]
+    let body = '%PDF-1.4\n'
+    const offsets: number[] = []
+    for (const [i, obj] of objs.entries()) {
+      offsets.push(Buffer.byteLength(body, 'latin1'))
+      body += `${i + 1} 0 obj\n${obj}\nendobj\n`
+    }
+    const xrefStart = Buffer.byteLength(body, 'latin1')
+    body += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`
+    for (const off of offsets) body += `${String(off).padStart(10, '0')} 00000 n \n`
+    body += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`
+    return Buffer.from(body, 'latin1')
+  }
+
+  it('★ PDF 也按「可内联渲染的文档」放行：真 PDF 字节 ⇒ application/pdf；`.html` 仍是 octet-stream', async () => {
+    const dir = await tempDir()
+    const pdf = 手写PDF()
+    expect(pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-')
+    await writeFile(join(dir, 'doc.pdf'), pdf)
+    await writeFile(join(dir, 'evil.html'), '<script>alert(1)</script>')
+    const h = await startServer(dir)
+    try {
+      const res = await fetch(`${h.base}/file/raw?path=doc.pdf`, { headers: { cookie: h.cookie } })
+      expect(res.status).toBe(200)
+      expect(res.headers.get('content-type'), 'PDF 不是图片，但同属浏览器可内联渲染的文档格式').toBe('application/pdf')
+      expect(res.headers.get('x-content-type-options')).toBe('nosniff')
+      expect(res.headers.get('cache-control')).toBe('no-store')
+      expect(res.headers.get('content-length')).toBe(String(pdf.length))
+      expect(Buffer.from(await res.arrayBuffer()).equals(pdf), 'PDF 字节必须逐字节相等').toBe(true)
+      // 白名单仍只认「浏览器可内联渲染」的类型：HTML 不在里面（存储型 XSS 的入口）
+      const evil = await fetch(`${h.base}/file/raw?path=evil.html`, { headers: { cookie: h.cookie } })
+      expect(evil.headers.get('content-type'), '.html 绝不 text/html').toBe('application/octet-stream')
+      await evil.arrayBuffer()
     } finally {
       await h.close()
     }

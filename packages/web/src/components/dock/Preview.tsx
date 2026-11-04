@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { fetchFileText, fetchFileVersion, type FilePageData } from '../../api.ts'
-import { 可否文本预览, 拆分路径, 格式化字节, 文件类型, 语法着色行 } from '../../dock.ts'
+import { fetchFileText, fetchFileVersion, openExternal, type FilePageData } from '../../api.ts'
+import { 可否文本预览, 拆分路径, 格式化字节, 文件类型, 语法着色行, 办公文档标签 } from '../../dock.ts'
 import { renderMarkdown } from '../../markdown.tsx'
 
 interface PreviewProps {
@@ -37,7 +37,9 @@ export function Preview({ path, narrow, onBack, onNotice, onMenu }: PreviewProps
   const [busy, setBusy] = useState(false)
   const [wrap, setWrap] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [提示, set提示] = useState<string | null>(null)
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const type = 文件类型(path)
   const 文本模式 = 可否文本预览(type)
 
@@ -93,6 +95,7 @@ export function Preview({ path, narrow, onBack, onNotice, onMenu }: PreviewProps
 
   useEffect(() => () => {
     if (copyTimer.current !== null) clearTimeout(copyTimer.current)
+    if (noticeTimer.current !== null) clearTimeout(noticeTimer.current)
   }, [])
 
   const copyPath = async (): Promise<void> => {
@@ -104,6 +107,12 @@ export function Preview({ path, narrow, onBack, onNotice, onMenu }: PreviewProps
     } catch {
       onNotice?.('剪贴板不可用（浏览器拒了）')
     }
+  }
+
+  const 反馈 = (message: string): void => {
+    set提示(message)
+    if (noticeTimer.current !== null) clearTimeout(noticeTimer.current)
+    noticeTimer.current = setTimeout(() => { set提示(null) }, 2200)
   }
 
   const { dir, name } = 拆分路径(path)
@@ -139,16 +148,77 @@ export function Preview({ path, narrow, onBack, onNotice, onMenu }: PreviewProps
 
   if (!文本模式) {
     const 是图片 = type === 'image'
+    const 是PDF = type === 'pdf'
+    const 办公标签 = 办公文档标签(path)
+    const 后缀 = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toUpperCase() : 'BIN'
+    const 打开 = async (reveal: boolean): Promise<void> => {
+      try {
+        await openExternal(reveal ? { target: 'finder', path, reveal: true } : { target: 'finder', path })
+        反馈(reveal ? '已在 Finder 中显示' : '已交给系统默认应用打开')
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : String(cause)
+        onNotice?.(`打开失败：${message}`)
+        反馈(`打开失败：${message}`)
+      }
+    }
+    const 动作 = (
+      <>
+        <button className="ib" title="复制路径" onClick={() => { void copyPath() }}>⧉</button>
+        <button className="ib" title="用系统应用打开" onClick={() => { void 打开(false) }}>↗</button>
+        <button className="ib" title="关闭预览" aria-label="关闭预览" onClick={onBack}>✕</button>
+      </>
+    )
     return (
       <div className="pv">
-        {头部}
+        <div
+          className="pv-head"
+          onContextMenu={(event) => {
+            event.preventDefault()
+            onMenu?.(path, event.clientX, event.clientY)
+          }}
+        >
+          {narrow ? <button className="ib" title="返回文件树" aria-label="返回文件树" onClick={onBack}>←</button> : null}
+          <span className="pv-path" title={path}>
+            {dir === '' ? null : <span className="dim">{dir}/</span>}
+            <b>{name}</b>
+          </span>
+          <span className="pv-actions">{动作}</span>
+        </div>
         {是图片 ? (
           <div className="pv-body image">
             {/* 真字节：/file/raw（服务端按扩展名给 content-type） */}
             <img src={`/file/raw?path=${encodeURIComponent(path)}`} alt={name} />
           </div>
-        ) : (
-          <div className="pv-empty">这个文件是二进制（{文件类型(path)}），不做文本预览。</div>
+        ) : null}
+        {是PDF ? (
+          <>
+            <div className="pv-body pdf">
+              {/* 浏览器原生 PDF 查看器：字节走 /file/raw（.pdf → application/pdf，CSP frame-src 'self'） */}
+              <iframe className="pv-pdf" title={name} src={`/file/raw?path=${encodeURIComponent(path)}`} />
+            </div>
+            <div className="pv-more">
+              <span>浏览器原生 PDF 查看器</span>
+              <span className="dim">· 字节走 /file/raw（application/pdf）</span>
+            </div>
+          </>
+        ) : null}
+        {是图片 || 是PDF ? null : (
+          <div className="pv-boundary">
+            <span className="doc-badge">{办公标签 ?? 后缀}</span>
+            <h3>{办公标签 === null ? '这个文件不做内嵌预览' : 'Office 文档不内嵌预览'}</h3>
+            <p>
+              {办公标签 === null
+                ? `二进制（${type}）不内嵌、也不当文本读——不装作能看，给真动作：`
+                : '要渲染 .docx / .xlsx / .pptx 得引一套文档内核（解析 + 排版），与「UI 复刻、功能自研」的取舍不一致。不装作能看，给真动作：'}
+            </p>
+            <div className="pv-boundary-actions">
+              <button className="btn primary" onClick={() => { void 打开(false) }}>用系统应用打开</button>
+              <button className="btn" onClick={() => { void 打开(true) }}>在 Finder 中显示</button>
+              <button className="btn" onClick={() => { void copyPath() }}>复制路径</button>
+            </div>
+            <p className="dim small">「用系统应用打开」= POST /open-external 的 open &lt;文件&gt;（系统默认应用）；「Finder 显示」= reveal 选中。</p>
+            {提示 === null ? null : <p className="pv-note">{提示}</p>}
+          </div>
         )}
       </div>
     )

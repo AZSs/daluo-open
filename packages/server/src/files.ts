@@ -335,8 +335,12 @@ export async function readWorkspaceBytes(
   return { bytes, size: total }
 }
 
-/** 原始字节读面认的扩展名 → content-type：**只列图片**，其余一律（含 `.html`）八位字节流。 */
-const RAW_IMAGE_TYPES: Readonly<Record<string, string>> = {
+/**
+ * 原始字节读面认的扩展名 → content-type：**只列「浏览器能安全内联渲染」的类型**——图片（P1）+ PDF（P2）。
+ * 其余一律（含 `.html`）八位字节流。PDF 不是图片，但同属浏览器内置查看器渲染的文档格式：
+ * 给 `application/pdf` 才能让 Chrome 走内联查看器（给 octet-stream 就成了「下载」而不是「预览」）。
+ */
+const RAW_INLINE_TYPES: Readonly<Record<string, string>> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
@@ -346,15 +350,17 @@ const RAW_IMAGE_TYPES: Readonly<Record<string, string>> = {
   '.avif': 'image/avif',
   '.bmp': 'image/bmp',
   '.ico': 'image/x-icon',
+  '.pdf': 'application/pdf',
 }
 
 /**
  * `/file/raw` 的 content-type。**不能复用静态资源那份 `mimeOf`**：静态挂载是给"我们自己发布的产物"用的，
  * 它认 `.html`；这条端点回吐的是**用户工作区里的任意文件**——一个 `.html` 被当文档解释就是存储型 XSS
- * （nosniff 是第二道，不是唯一一道）。所以这里只白名单图片，认不出一律 octet-stream。
+ * （nosniff 是第二道，不是唯一一道）。所以这里是「浏览器可内联渲染」的**白名单**（图片 + PDF），
+ * 认不出一律 octet-stream——`.html` **仍然不许**（PDF 能放是因为它只能被 PDF 查看器解释，不是可执行文档）。
  */
 export function rawContentType(fileName: string): string {
-  return RAW_IMAGE_TYPES[extname(fileName).toLowerCase()] ?? 'application/octet-stream'
+  return RAW_INLINE_TYPES[extname(fileName).toLowerCase()] ?? 'application/octet-stream'
 }
 
 /** 把 `FileApiError` 映射成响应；其它错误如实 500（不伪装成用户错误）。 */

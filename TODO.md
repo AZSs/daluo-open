@@ -1143,7 +1143,35 @@
       真数据：代码 247 行/259 段着色、README 渲染 h1+7 h2+8 代码块、PNG 真显示 3040×2216、改动 tab `+17 −0` 双列行号、
       真 zsh 提示符 + `echo hi` 回车回显 + ↑ 召回、拖宽 420→516 刷新仍 516、双击 420、rail 展开「终端」记住 tab；
       `npm run check` 全绿。
-      边界：P2（浮动面板/多分栏、PDF/Office 预览）未做，需先出原型卡；终端字号/字体未接设置；大文件无虚拟滚动。
+      边界：P2 见下一条（已落地）；终端字号/字体未接设置；大文件无虚拟滚动。
+    - [x] **模块 10 P2：浮出面板 / 多分栏 / 终端上下分屏 / 文档预览边界**（2026-11-04，用户对 04 卡定稿
+      「就跟原来一样，只有 PDF 可预览吧」⇒ **只有 PDF 内嵌，Office 一律不内嵌**）：
+      原型 `packages/web/prototype/module10-p2.html`（4 张卡）；spec 见 `spec/web-ui.md` 模块 10 P2 节、
+      `spec/web-terminal.md` 演进「面板上下分屏」、`spec/web-files.md` 决策 8「PDF 内嵌」。
+      **浮出**：dock `⧉` ⇒ `position: fixed` 浮层（缺省 560×420、居中距顶 56；拖标题栏移动、拖右下角缩放，
+      下限 360×280、不超出视口−16）；条上「收回右栏 ⤓ / 关闭 ✕（收起到 rail 并退出浮出）」；视口 resize 重新夹取；
+      位置/大小/开关记 `daluo.dock.float.rect`/`.float`。
+      **多分栏**：页签行 `▤` ⇒ 主栏 + 附栏并排（附栏页签不能等于主栏，撞了就把旧主栏挪过去）；5px 分隔条拖动
+      改比例（夹 25%–75%、双击复位 50%）；关附栏回单栏；开关/比例/附栏页签记 `daluo.dock.split`/`.split.ratio`/`.side`。
+      **终端上下分屏**：终端 tab `▤` ⇒ 上下两块**各自独立 PTY**（各自 xterm + `?raw=1` 流 + 状态点），
+      下屏自动挑另一个在跑的终端、没有就真新建；5px 分隔条改上下比例（夹 25%–75%、进 0.5 复位）；
+      单块可关（PTY 留着）；开关/比例记 `daluo.term.split`/`.split.ratio`。
+      **文档边界**：`文件类型()` 新增 `pdf` 一档；PDF 用**同源 `<iframe src="/file/raw?path=…">`** 交给浏览器原生
+      查看器（server `rawContentType` 白名单加 `.pdf` → `application/pdf`；页面 CSP **只加** `frame-src 'self'` 一条，
+      不放 `object-src`、也不用 `<embed>`）；Office/二进制不内嵌、不画假页面 ⇒ 边界卡（真实大写后缀徽标 + 三个真动作：
+      **用系统应用打开** / **在 Finder 中显示** / **复制路径**，失败如实说服务端原话）。
+      验证：web `dock.test.ts` 29/29（P2 +14：浮出缺省/夹取/字段级回落/JSON 读写/开关记忆、分栏比与附栏≠主栏、
+      终端分屏开关+比例记忆、pdf 分类、Office 标签）；server `files.test.ts` 15/15（+1 手写 589B 真 PDF →
+      `application/pdf`、`.html` 仍 octet-stream）、`web.test.ts` 11/11（+frame-src 存在/object-src 不存在/塞回旧值翻面/
+      三锚点 fail-loud）、`static.test.ts` 18/18（自定义 `uiCsp` 基线同步）；`npm run typecheck` 0；`vite build`；
+      **CDP 真 serve 活体**（`:5194`，真工作区）：浮出缺省 560×420 → 拖到 (520,116) → 缩到 620×460 → 刷新原样恢复 →
+      收回后 `position: relative`；分栏两栏（附栏=终端）、拖分隔条比例落 0.25、关附栏回单栏、刷新恢复浮出+分栏；
+      终端分屏后 `.term-split .tp`=2、两个 `.xterm` 各出真 zsh 提示符、拖分隔条比例 0.71（上屏 540px）、刷新恢复；
+      `.docx` 选中出边界卡（DOCX 徽标 + 三个按钮 + 真动作说明）；最小 PDF 选中后 `.pv-pdf` iframe 419×758、
+      子 frame `mimeType: application/pdf`（非不透明 origin），Chromium 查看器真渲出「PDF preview OK」。
+      边界：只有 PDF 可内嵌（Office 一律外置动作，不引文档内核）；分栏只支持两栏、终端分屏只支持上下两块；
+      浮层同一时刻只有一层；终端分屏不记「下屏是哪个 id」（会话 id 每轮本来就变）。
+      `scripts/source-budget.json` 未动：`server.ts` 一行没改，web 侧新逻辑都在 800 红线内（Dock 517 / dock.ts 561）。
     - [x] **同一轮多条助手消息合并成一个块**（用户反馈「他们这不属于同一批调用吗」）：
       `threadGroups.ts` 的 `分块()` 把连续助手消息合成一个助手块（用户消息不合并）；
       助手块只画一次头像/名字/模型/时间，块内按原顺序渲染 思考折叠 / 正文 / 工具卡；

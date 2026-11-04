@@ -198,21 +198,33 @@ describe('dist 目录解析（源码态 / 覆盖值）', () => {
 })
 
 describe('webCsp（新前端的 CSP 差集）', () => {
-  it('★ 放宽且只放宽两条：style-src 加 self、img-src 加 self（同源 /file/raw 图片预览）；其余逐字不动', () => {
+  it('★ 放宽且只放宽三条：style-src/img-src 加 self、frame-src 加 self（同源 /file/raw 图片 + PDF 预览）；其余逐字不动', () => {
     const csp = webCsp(DEFAULT_STATIC_CSP)
     expect(csp).toContain("style-src 'self' 'unsafe-inline'")
     expect(csp).not.toContain("style-src 'unsafe-inline';")
     // 模块 10 P1：图片预览走同源 /file/raw，所以页面 CSP 必须放行 img-src 'self'（data: 保留给 favicon）
     expect(csp).toContain("img-src 'self' data:")
-    // 除了这两段，其余逐字相同
+    // 模块 10 P2：PDF 预览用同源 `<iframe src="/file/raw?path=…pdf">`，受 frame-src 管
+    // （未显式设置时回落到 default-src 'none' ⇒ 实测被拦，见 spec/web-files.md 决策 8 的 PDF 段）。
+    expect(csp, 'PDF 预览要 iframe ⇒ frame-src 必须放行同源').toContain("frame-src 'self'")
+    // 只加 iframe 这一条：`<embed>` 那条路要再放宽 `object-src`，没必要（客户端用 iframe）
+    expect(csp, '不为 <embed> 多放宽 object-src').not.toContain('object-src')
+    // 除了这三段，其余逐字相同（翻面：谁把旧值塞回来，这里立刻不相等）
     const 还原 = csp
       .replace("style-src 'self' 'unsafe-inline'", "style-src 'unsafe-inline'")
       .replace("img-src 'self' data:", 'img-src data:')
-    expect(还原).toBe(DEFAULT_STATIC_CSP)
+      .replace("; frame-src 'self'", '')
+    expect(还原, '除三处放宽外必须逐字回到基线（放宽面不许悄悄扩大）').toBe(DEFAULT_STATIC_CSP)
+    // 显式翻面：`webCsp` 的返回值不能是「旧值原样」（旧值 = 只做 style/img 两条的 P1 形态）
+    expect(csp).not.toBe(DEFAULT_STATIC_CSP)
   })
 
-  it('基线里找不到 style-src 契约 ⇒ 抛错（静默 replace 失败会让样式悄悄全丢）', () => {
+  it('基线里找不到锚点 ⇒ 抛错（静默 replace 失败会让样式/图片/PDF 悄悄全被拦）', () => {
     expect(() => webCsp("default-src 'none'")).toThrow(/style-src/)
+    // img-src 锚点缺失（P1 图片预览靠它）
+    expect(() => webCsp("default-src 'none'; style-src 'unsafe-inline'")).toThrow(/img-src/)
+    // frame-src 的插入锚点缺失（P2 PDF 预览靠它）——基线的 `default-src 'none'` 是它
+    expect(() => webCsp("style-src 'unsafe-inline'; img-src data:")).toThrow(/default-src/)
   })
 })
 

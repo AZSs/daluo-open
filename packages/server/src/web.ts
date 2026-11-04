@@ -111,15 +111,21 @@ const MODULE_SCRIPT = '<script type="module"'
 const HEAD_END = '</head>'
 
 /**
- * 新前端的 CSP = 旧内建页面的 CSP + **一条**放宽：`style-src` 加 `'self'`。
+ * 新前端的 CSP = 旧内建页面的 CSP + **三条**放宽（每条都对应一个真跑抓到的能力缺口，
+ * 不多放一条；差集本身在 `web.test.ts` 逐条钉住）：
  *
- * 为什么必须加（真跑抓到，2026-11-02）：Vite 产物把 CSS 拆成 `<link rel="stylesheet" href="/assets/index-*.css">`，
- * 而旧 CSP 的 `style-src 'unsafe-inline'` **不允许外部样式表**（'unsafe-inline' 只管内联 `<style>`）。
- * 结果：HTML 与 JS 都 200、React 也挂上了，但整页**没有任何 CSS**（截图就是「浏览器默认样式」）。
- * 这不是「顺手放宽」：新工程形态的样式面就是外链文件；旧 `/` 仍是内联 `<style>`，它的 CSP 一字不动。
+ * ① `style-src` 加 `'self'`（真跑抓到，2026-11-02）：Vite 产物把 CSS 拆成
+ *    `<link rel="stylesheet" href="/assets/index-*.css">`，而旧 CSP 的 `style-src 'unsafe-inline'`
+ *    **不允许外部样式表**（'unsafe-inline' 只管内联 `<style>`）。结果：HTML 与 JS 都 200、React 也挂上了，
+ *    但整页**没有任何 CSS**（截图就是「浏览器默认样式」）。这不是「顺手放宽」：新工程形态的样式面就是外链文件。
+ * ② `img-src` 加 `'self'`（模块 10 P1）：图片预览走同源 `GET /file/raw`（`data:` 保留给内联 favicon）。
+ * ③ `frame-src` 加 `'self'`（模块 10 P2）：PDF 预览用同源 `<iframe src="/file/raw?path=…pdf">` 内嵌
+ *    Chrome 的 PDF 查看器；`frame-src` 未显式设置时回落到 `default-src 'none'` ⇒ 实测被拦。只加 iframe
+ *    这一条：`<embed>` 那条路要再放宽 `object-src`（实测也能渲），没必要多开一个面。
  *
- * 识别不到旧串就**抛错**：说明契约变了（有人改了 `DEFAULT_STATIC_CSP` 的写法），
- * 静默 `replace` 失败会让 CSP 少一条且无人察觉——那种失败模式是「样式悄悄全丢」。
+ * 三条都靠**锚点等价替换**实现（旧 `/` 仍是内联 `<style>`，它的 CSP 一字不动）；
+ * 识别不到锚点就**抛错**：说明契约变了（有人改了 `DEFAULT_STATIC_CSP` 的写法），
+ * 静默 `replace` 失败会让 CSP 少一条且无人察觉——那种失败模式是「样式/图片/PDF 悄悄全被拦」。
  */
 export function webCsp(base: string): string {
   const 旧样式 = "style-src 'unsafe-inline'"
@@ -135,7 +141,20 @@ export function webCsp(base: string): string {
   if (!base.includes(旧图)) {
     throw new Error(`web 页面 CSP 的基线里没有 ${旧图}（基线：${base}）—— 契约变了，先更新 webCsp 的等价替换`)
   }
-  return base.replace(旧样式, "style-src 'self' 'unsafe-inline'").replace(旧图, "img-src 'self' data:")
+  /**
+   * 模块 10 P2：PDF 预览用同源 iframe（`frame-src` 管；`<embed>` 由 `object-src` 管，没用它就不开那条）。
+   * 插在 `default-src 'none'` 之后：所有基线都有这一段（连自定义 `uiCsp` 基线也保留它），
+   * 而 `connect-src` 在自定义基线里可能还带着额外来源——按整串末尾追加虽然也行，但这里选**锚定插入**，
+   * 保持「只多一条指令、既有指令逐字不动」的读法。
+   */
+  const 旧底 = "default-src 'none'"
+  if (!base.includes(旧底)) {
+    throw new Error(`web 页面 CSP 的基线里没有 ${旧底}（基线：${base}）—— 契约变了，先更新 webCsp 的等价替换`)
+  }
+  return base
+    .replace(旧样式, "style-src 'self' 'unsafe-inline'")
+    .replace(旧图, "img-src 'self' data:")
+    .replace(旧底, "default-src 'none'; frame-src 'self'")
 }
 
 export interface WebHtmlOptions {

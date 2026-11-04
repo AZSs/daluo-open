@@ -1312,3 +1312,90 @@ body.dock-resizing { cursor: col-resize; user-select: none; }
   font-size: 11.5px; box-shadow: var(--shadow-lg); z-index: 70; pointer-events: none; white-space: nowrap;
 }
 .files-wrap.split.no-pv .tree-pane { flex: 1 1 0; width: auto; border-right: 0; }
+
+/* ── 模块 10 P2：浮出面板 / dock 分栏 / 终端上下分屏 / PDF·文档边界 ─────────── */
+.dock-float {
+  position: fixed; z-index: 40; overflow: hidden;
+  border: 1px solid var(--border-strong); border-radius: 12px;
+  box-shadow: 0 28px 72px rgba(16, 16, 18, 0.22), 0 4px 12px rgba(16, 16, 18, 0.10);
+  background: var(--panel);
+}
+.dock-float-bar {
+  display: flex; align-items: center; gap: 8px; flex: 0 0 32px; padding: 0 8px;
+  background: var(--panel-2); border-bottom: 1px solid var(--border);
+  font-size: 11.5px; cursor: grab; user-select: none;
+}
+.dock-float-bar:active { cursor: grabbing; }
+.dock-float-bar .grip { color: var(--text-3); font-family: var(--mono); letter-spacing: 1px; }
+.dock-float-bar .float-title { font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dock-float-bar .float-tag {
+  font-family: var(--mono); font-size: 10px; color: var(--text-3);
+  border: 1px solid var(--border); border-radius: 4px; padding: 0 4px;
+}
+.dock-float-bar .icon-btn { width: 24px; height: 24px; border-radius: 6px; display: inline-grid; place-items: center; color: var(--text-3); font-size: 12px; }
+.dock-float-bar .icon-btn:hover { background: var(--panel); color: var(--text); }
+.dock-float-grip {
+  position: absolute; right: 0; bottom: 0; width: 14px; height: 14px;
+  cursor: nwse-resize; z-index: 3;
+}
+.dock-float-grip::after {
+  content: ''; position: absolute; right: 3px; bottom: 3px; width: 7px; height: 7px;
+  border-right: 2px solid var(--border-strong); border-bottom: 2px solid var(--border-strong); border-radius: 1px;
+}
+.dock-panes { flex: 1 1 0; min-height: 0; display: flex; }
+.dock-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.dock-splitter {
+  width: 5px; flex: 0 0 5px; cursor: col-resize; position: relative; background: var(--panel-2);
+}
+.dock-splitter::after { content: ''; position: absolute; left: 2px; top: 0; bottom: 0; width: 1px; background: var(--border); }
+.dock-splitter:hover::after { background: var(--accent); width: 2px; left: 2px; }
+.dock-side-head {
+  display: flex; align-items: center; gap: 6px; flex: 0 0 30px; padding: 0 8px;
+  background: var(--panel-2); border-bottom: 1px solid var(--border);
+  font-size: 11.5px; color: var(--text-2);
+}
+.dock-side-head .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dock-side-head .ib { width: 20px; height: 20px; border-radius: 4px; display: inline-grid; place-items: center; color: var(--text-3); font-size: 11px; }
+.dock-side-head .ib:hover { background: var(--panel); color: var(--text); }
+.dock-body-wrap { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+.icon-btn.on { color: var(--accent); background: var(--accent-soft); }
+
+/* 终端上下分屏：两个独立 PTY，各自 tp-head，等高各占一半 */
+.term-split { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; }
+.term-split .tp { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; }
+.term-split .tp + .tp { border-top: 2px solid var(--accent); }
+.tp-head {
+  display: flex; align-items: center; gap: 6px; flex: 0 0 24px; padding: 0 8px;
+  background: var(--panel-2); border-bottom: 1px solid var(--border); font-size: 10.5px; color: var(--text-3);
+}
+.tp-head .ib { width: 18px; height: 18px; border-radius: 4px; display: inline-grid; place-items: center; color: var(--text-3); font-size: 11px; }
+.tp-head .ib:hover { background: var(--panel); color: var(--text); }
+.term-hosts.split { flex: 1 1 0; min-height: 0; }
+.dock-empty.small { padding: 12px; font-size: 11px; }
+
+/* PDF：浏览器原生查看器（iframe 吃 /file/raw 的 application/pdf） */
+.pv-body.pdf { padding: 0; overflow: hidden; display: flex; }
+.pv-pdf { flex: 1 1 0; width: 100%; min-height: 0; border: 0; background: var(--panel-2); }
+
+/* 文档边界（Office / 二进制）：不做假预览，给三个真动作 */
+.pv-boundary {
+  flex: 1 1 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 10px; padding: 24px; text-align: center;
+}
+.pv-boundary .doc-badge {
+  width: 52px; height: 52px; border-radius: 13px; display: grid; place-items: center;
+  background: var(--panel-2); border: 1px solid var(--border);
+  color: var(--text-3); font-family: var(--mono); font-size: 12px;
+}
+.pv-boundary h3 { margin: 0; font-size: 13.5px; color: var(--text); }
+.pv-boundary p { margin: 0; max-width: 320px; font-size: 11.5px; line-height: 1.75; color: var(--text-3); }
+.pv-boundary-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.pv-boundary .small { font-size: 10.5px; }
+.pv-note {
+  margin: 2px 0 0; padding: 4px 10px; border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent); font-size: 11px;
+}
+
+.term-splitter { height: 5px; flex: 0 0 5px; cursor: row-resize; position: relative; background: var(--panel-2); }
+.term-splitter::after { content: ''; position: absolute; left: 0; right: 0; top: 2px; height: 1px; background: var(--border); }
+.term-splitter:hover::after { background: var(--accent); height: 2px; top: 1px; }

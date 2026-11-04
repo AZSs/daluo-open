@@ -82,7 +82,7 @@ export function 保存面板tab(storage: StorageLike | null = 浏览器storage()
   return tab
 }
 
-export type 文本类型 = 'image' | 'markdown' | 'code' | 'text' | 'binary'
+export type 文本类型 = 'image' | 'pdf' | 'markdown' | 'code' | 'text' | 'binary'
 
 const 图片扩展名 = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif', 'heic'])
 const 代码扩展名 = new Set([
@@ -92,7 +92,7 @@ const 代码扩展名 = new Set([
 ])
 const 文本扩展名 = new Set(['txt', 'log', 'csv', 'tsv', 'env', 'lock', 'gitignore', 'editorconfig', 'patch', 'diff', 'license'])
 const 二进制扩展名 = new Set([
-  'wasm', 'pdf', 'zip', 'gz', 'tgz', 'tar', 'bz2', 'xz', '7z', 'rar', 'jar', 'exe', 'dll', 'so', 'dylib', 'o', 'a',
+  'wasm', 'zip', 'gz', 'tgz', 'tar', 'bz2', 'xz', '7z', 'rar', 'jar', 'exe', 'dll', 'so', 'dylib', 'o', 'a',
   'class', 'pyc', 'woff', 'woff2', 'ttf', 'otf', 'eot', 'mp3', 'mp4', 'mov', 'avi', 'webm', 'wav', 'flac', 'docx',
   'xlsx', 'pptx', 'doc', 'xls', 'ppt',
 ])
@@ -103,6 +103,7 @@ export function 文件类型(path: string): 文本类型 {
   const dot = name.lastIndexOf('.')
   const ext = (dot > 0 ? name.slice(dot + 1) : name).toLowerCase()
   if (图片扩展名.has(ext)) return 'image'
+  if (ext === 'pdf') return 'pdf'
   if (ext === 'md' || ext === 'markdown' || ext === 'mdx') return 'markdown'
   if (代码扩展名.has(ext)) return 'code'
   if (文本扩展名.has(ext) || name === 'LICENSE' || name === 'Makefile' || name === 'Dockerfile') return 'text'
@@ -113,6 +114,17 @@ export function 文件类型(path: string): 文本类型 {
 /** 文本类（代码/Markdown/纯文本）能按 `/file` 读；图片走字节端点；二进制如实说不支持。 */
 export function 可否文本预览(type: 文本类型): boolean {
   return type === 'code' || type === 'markdown' || type === 'text'
+}
+
+/** Office/老格式的扩展名 → 边界卡上的大写标签；不是办公文档回 null。 */
+const 办公文档扩展名: Readonly<Record<string, string>> = {
+  docx: 'DOCX', doc: 'DOC', xlsx: 'XLSX', xls: 'XLS', pptx: 'PPTX', ppt: 'PPT',
+}
+export function 办公文档标签(path: string): string | null {
+  const name = path.slice(path.lastIndexOf('/') + 1)
+  const dot = name.lastIndexOf('.')
+  if (dot <= 0) return null
+  return 办公文档扩展名[name.slice(dot + 1).toLowerCase()] ?? null
 }
 
 /** 路径拆成「目录 + 文件名」（面包屑里目录暗、文件名亮）。 */
@@ -313,4 +325,237 @@ export function 终端状态文本(status: TerminalStatus): string {
   if (status.kind === 'running') return '运行中'
   if (status.exitCode !== null) return `已退出 ${String(status.exitCode)}`
   return `已退出 ${status.signal ?? '未知'}`
+}
+
+// ── 模块 10 P2：浮出面板 / dock 分栏 / 终端上下分屏 ─────────────────────────
+// 全是纯函数（夹取、记忆读写的坏值回落），组件只负责把结果画出来——和宽度那套同一规矩。
+
+export const 浮出最小宽 = 360
+export const 浮出最小高 = 280
+export const 浮出缺省宽 = 560
+export const 浮出缺省高 = 420
+export const 浮出键 = 'daluo.dock.float'
+export const 浮出矩形键 = 'daluo.dock.float.rect'
+export const 分栏键 = 'daluo.dock.split'
+export const 分栏比键 = 'daluo.dock.split.ratio'
+export const 附栏tab键 = 'daluo.dock.side'
+export const 终端分屏键 = 'daluo.term.split'
+
+export interface 视口尺寸 { readonly width: number; readonly height: number }
+export interface 浮出矩形 { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+
+/** 浮层离视口边缘的最小距离（也用于「别把标题栏拖到屏幕外」的夹取）。 */
+const 浮出边距 = 8
+
+const 当前视口 = (): 视口尺寸 => (typeof window === 'undefined'
+  ? { width: 1440, height: 900 }
+  : { width: window.innerWidth, height: window.innerHeight })
+
+/** 缺省浮层：屏幕水平居中、距顶 56px；视口比缺省还小时按视口收缩（再小也不低于下限）。 */
+export function 缺省浮出矩形(viewport: 视口尺寸 = 当前视口()): 浮出矩形 {
+  const width = Math.max(浮出最小宽, Math.min(浮出缺省宽, viewport.width - 浮出边距 * 2))
+  const height = Math.max(浮出最小高, Math.min(浮出缺省高, viewport.height - 浮出边距 * 2))
+  return { x: Math.round((viewport.width - width) / 2), y: 56, width, height }
+}
+
+/** 夹取浮出矩形：宽高夹在 [下限, 视口-边距]，x/y 夹在「整块可见」的范围内；坏值回落缺省。 */
+export function 夹取浮出矩形(value: unknown, viewport: 视口尺寸 = 当前视口()): 浮出矩形 {
+  const 缺省 = 缺省浮出矩形(viewport)
+  const raw = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>
+  const 数 = (v: unknown, fallback: number): number => {
+    const n = typeof v === 'number' ? v : Number(v)
+    return Number.isFinite(n) ? Math.round(n) : fallback
+  }
+  const 最大宽 = Math.max(浮出最小宽, viewport.width - 浮出边距 * 2)
+  const 最大高 = Math.max(浮出最小高, viewport.height - 浮出边距 * 2)
+  const width = Math.min(最大宽, Math.max(浮出最小宽, 数(raw.width, 缺省.width)))
+  const height = Math.min(最大高, Math.max(浮出最小高, 数(raw.height, 缺省.height)))
+  const x = Math.min(Math.max(浮出边距, viewport.width - width - 浮出边距), Math.max(浮出边距, 数(raw.x, 缺省.x)))
+  const y = Math.min(Math.max(浮出边距, viewport.height - height - 浮出边距), Math.max(浮出边距, 数(raw.y, 缺省.y)))
+  return { x, y, width, height }
+}
+
+/** 从记忆串解析：空/坏 JSON 一律走缺省（JSON.parse 的异常不外泄）。 */
+export function 解析浮出矩形(raw: string | null, viewport: 视口尺寸 = 当前视口()): 浮出矩形 {
+  if (raw === null || raw.trim() === '') return 缺省浮出矩形(viewport)
+  try {
+    return 夹取浮出矩形(JSON.parse(raw), viewport)
+  } catch {
+    return 缺省浮出矩形(viewport)
+  }
+}
+
+/** 读记忆矩形：坏 JSON / 坏字段一律走缺省（隐私模式 localStorage 抛也接住）。 */
+export function 读取浮出矩形(storage: StorageLike | null = 浏览器storage(), viewport: 视口尺寸 = 当前视口()): 浮出矩形 {
+  if (storage === null) return 缺省浮出矩形(viewport)
+  try {
+    return 解析浮出矩形(storage.getItem(浮出矩形键), viewport)
+  } catch {
+    return 缺省浮出矩形(viewport)
+  }
+}
+
+/** 写记忆矩形：先夹取再存；写失败只影响「下次记不记得」，返回最终矩形。 */
+export function 保存浮出矩形(
+  storage: StorageLike | null = 浏览器storage(),
+  rect?: unknown,
+  viewport: 视口尺寸 = 当前视口(),
+): 浮出矩形 {
+  const value = 夹取浮出矩形(rect, viewport)
+  if (storage !== null) {
+    try {
+      storage.setItem(浮出矩形键, JSON.stringify(value))
+    } catch {
+      /* 配额满/隐私模式：记不住就记不住，不影响本次 */
+    }
+  }
+  return value
+}
+
+/** 浮出模式（面板浮成一个独立窗口而不是右栏）。 */
+export function 读取浮出(storage: StorageLike | null = 浏览器storage()): boolean {
+  if (storage === null) return false
+  try {
+    return storage.getItem(浮出键) === '1'
+  } catch {
+    return false
+  }
+}
+
+export function 保存浮出(storage: StorageLike | null = 浏览器storage(), on: boolean): boolean {
+  if (storage !== null) {
+    try {
+      storage.setItem(浮出键, on ? '1' : '0')
+    } catch {
+      /* 同上 */
+    }
+  }
+  return on
+}
+
+/** dock 内分栏开关（主栏 + 附栏并排）。 */
+export function 读取分栏(storage: StorageLike | null = 浏览器storage()): boolean {
+  if (storage === null) return false
+  try {
+    return storage.getItem(分栏键) === '1'
+  } catch {
+    return false
+  }
+}
+
+export function 保存分栏(storage: StorageLike | null = 浏览器storage(), on: boolean): boolean {
+  if (storage !== null) {
+    try {
+      storage.setItem(分栏键, on ? '1' : '0')
+    } catch {
+      /* 同上 */
+    }
+  }
+  return on
+}
+
+/** 分栏比例 = 主栏占的份额；夹在 25%–75%（两侧都留得下内容），坏值回落 50%。 */
+export function 夹取分栏比(value: unknown): number {
+  if (value === null || value === undefined || value === '') return 0.5
+  const n = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(n)) return 0.5
+  return Math.round(Math.min(0.75, Math.max(0.25, n)) * 100) / 100
+}
+
+export function 读取分栏比(storage: StorageLike | null = 浏览器storage()): number {
+  if (storage === null) return 0.5
+  try {
+    return 夹取分栏比(storage.getItem(分栏比键))
+  } catch {
+    return 0.5
+  }
+}
+
+export function 保存分栏比(storage: StorageLike | null = 浏览器storage(), ratio?: unknown): number {
+  const value = ratio === undefined ? 0.5 : 夹取分栏比(ratio)
+  if (storage !== null) {
+    try {
+      storage.setItem(分栏比键, String(value))
+    } catch {
+      /* 同上 */
+    }
+  }
+  return value
+}
+
+/** 附栏的缺省页签：主栏是终端就给文件，否则给终端（并排看「代码 + 命令」最常用）。 */
+export function 附栏首选tab(main: 面板tab): 面板tab {
+  return main === 'term' ? 'files' : 'term'
+}
+
+/** 读附栏页签：只认三个 tab，且**不能等于主栏**（两栏显示同一页签没意义）。 */
+export function 读取附栏tab(storage: StorageLike | null = 浏览器storage(), main: 面板tab = 'files'): 面板tab {
+  if (storage === null) return 附栏首选tab(main)
+  try {
+    const raw = storage.getItem(附栏tab键)
+    if ((raw === 'files' || raw === 'term' || raw === 'diff') && raw !== main) return raw
+    return 附栏首选tab(main)
+  } catch {
+    return 附栏首选tab(main)
+  }
+}
+
+export function 保存附栏tab(storage: StorageLike | null = 浏览器storage(), side: 面板tab): 面板tab {
+  if (storage !== null) {
+    try {
+      storage.setItem(附栏tab键, side)
+    } catch {
+      /* 同上 */
+    }
+  }
+  return side
+}
+
+/** 终端上下分屏的比例（上屏份额，夹 25%–75%，缺省 50%）。 */
+export function 夹取分屏比(value: unknown): number {
+  return 夹取分栏比(value)
+}
+
+export const 分屏比键 = 'daluo.term.split.ratio'
+
+export function 读取分屏比(storage: StorageLike | null = 浏览器storage()): number {
+  if (storage === null) return 0.5
+  try {
+    return 夹取分屏比(storage.getItem(分屏比键))
+  } catch {
+    return 0.5
+  }
+}
+
+export function 保存分屏比(storage: StorageLike | null = 浏览器storage(), ratio?: unknown): number {
+  const value = ratio === undefined ? 0.5 : 夹取分屏比(ratio)
+  if (storage !== null) {
+    try {
+      storage.setItem(分屏比键, String(value))
+    } catch {
+      /* 同上 */
+    }
+  }
+  return value
+}
+
+/** 终端上下分屏开关（同一终端 tab 内两个独立 PTY）。 */
+export function 读取终端分屏(storage: StorageLike | null = 浏览器storage()): boolean {
+  if (storage === null) return false
+  try {
+    return storage.getItem(终端分屏键) === '1'
+  } catch {
+    return false
+  }
+}
+
+export function 保存终端分屏(storage: StorageLike | null = 浏览器storage(), on: boolean): boolean {
+  if (storage !== null) {
+    try {
+      storage.setItem(终端分屏键, on ? '1' : '0')
+    } catch {
+      /* 同上 */
+    }
+  }
+  return on
 }
