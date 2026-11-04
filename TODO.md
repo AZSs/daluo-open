@@ -21,11 +21,13 @@
 
 ### 长上下文 / 记忆（对标 `spec/context-recall-benchmark.md`，2026-11-03）
 
-- [ ] **G-1 压缩后「什么活、什么死」没有对外说法**（P1 / S，纯文档）—— 用户与模型都只知道「折叠了 N 条」，
-  不知道系统提示 / 规则文件 / 自动记忆 / plan / 最近文件在压缩后是否仍在。落点：`spec/compaction.md` 增一节
-  「压缩后各机制的命运」，每类给 `fold` case 锚点；若要进模型上下文再动 `system-prompt.ts`。
-- [ ] **G-2 `ruleSummary` 没有主题级检索线索**（P1 / M，**行为变更**）—— 规则摘要只取全文头 800 字 + 尾 800 字
-  （`RULE_SUMMARY_MAX_CHARS`），关键信息落中段会丢；2026-11-03 演示已复现（`long-context-demo.test.ts`）。
+- ~~**G-1 压缩后「什么活、什么死」没有对外说法**~~ —— **已撤销（2026-11-03 独立核查）**：
+  `spec/compaction.md` 演进「压缩后重注的**显式清单**」（2026-09-21）已逐项覆盖系统提示 / 规则文件 /
+  自动记忆 / plan / 最近文件，`compaction.test.ts` 有覆盖重注的判据（该文件 24 passed）。原判定只看 `foldedNote`、
+  漏了 spec 层清单 ⇒ 不是缺口。编号保留以免与文档引用错位。
+- [ ] **G-2 `ruleSummary` 没有主题级检索线索**（P1 / M，**行为变更**）—— 规则摘要把折叠消息拼成一段后
+  **整体截到 800 字**（`RULE_SUMMARY_MAX_CHARS = 800`，取头 399 + `…` + 尾 399），关键信息落中段会丢；
+  2026-11-03 演示已复现（`long-context-demo.test.ts`）。
   落点：`packages/core/src/session/compaction.ts` 的 `ruleSummary` + `spec/compaction.md` 演进节。
   先定「线索长度上限」，否则是拿保留窗口 token 换召回率。
 - [ ] **G-3 压缩阈值作用域 `total` / `body_after_prefix`**（P2 / S）—— Codex 的概念，针对反复压缩时阈值抖动。
@@ -1223,6 +1225,12 @@
       CDP 真机点 `api.deepseek.com` 行「测试连通」⇒ `连通 ✓ 1238ms · 补全 ✓（deepseek-flash）`（34 字，
       无逗号清单/「个模型」）；typecheck 0；vite build；`npm run check` 全绿。spec `spec/web-ui.md`
       模块 7（提供方行 + 边界③ + 演进小节）；复盘 `postmortem/0009-provider-test-dumps-model-list.md`。
+    - [x] **「获取模型」改成浮层选择器（带筛选）**（2026-11-04，用户原话：「获取模型后，模型列表应该是选择器，选择器可以筛选模型」）：
+      原先是内联面板（158 个模型把页面撑开、看着像一段输出）；改成锚在那一行「获取模型」按钮下方的浮层选择器：
+      筛选框自动聚焦（输入即过滤）、`没有匹配的模型` 空态、`Esc`/点外面/取消关闭、全选/清空/保存不变。
+      验证（真机 CDP 1440×900）：`.picker` computed `position=absolute`、`top=264` 紧贴行底 `259`、宽 520；
+      筛选 `claude-opus` ⇒ 158 → 12；`zzz-nope` ⇒ `没有匹配的模型`；`Esc` ⇒ 关闭；截图 `/tmp/provider-picker-popover.png`；
+      typecheck 0；vite build；`npm run check` 全绿。spec `spec/web-ui.md` 模块 7（获取模型行 + 演进小节）。
     - [ ] **模块 12：回合文件改动卡（Codex 式，原型出稿待定稿）**（2026-11-04）：
       用户在会话流里指着 Codex 的「已编辑 12 个文件 +310 −18」卡问「为什么这里不展示文件有修改的文件呢，类似codex」。
       原型 `packages/web/prototype/module12-file-changes.html`（5 卡：折叠 / 展开逐文件 / 撤销确认 / 已撤销 / 边界；
