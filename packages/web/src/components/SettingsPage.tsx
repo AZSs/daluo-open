@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import {
   fetchModels, fetchProviders, fetchSettings, providerOp, saveSettings, setModel, testProvider,
@@ -163,6 +163,28 @@ function 提供方节({ p }: { readonly p: 提供方节Props }) {
   const [测试结果, set测试结果] = useState<Record<string, string>>({})
   // 「获取模型」：从提供方接口拉清单，用户勾选要添加的（用户要求：不铺全量目录，让客户自己挑）
   const [选择器, set选择器] = useState<{ providerId: string; name: string; 全部: readonly string[]; 选中: readonly string[]; 过滤: string } | null>(null)
+  const 筛选框 = useRef<HTMLInputElement | null>(null)
+  const 选择器开着 = 选择器 !== null
+  useEffect(() => {
+    if (!选择器开着) return
+    筛选框.current?.focus()
+    const 按外面 = (event: MouseEvent): void => {
+      const 目标 = event.target
+      if (!(目标 instanceof Element)) return
+      if (目标.closest('.picker') !== null) return
+      if (目标.closest('[data-picker-trigger]') !== null) return
+      set选择器(null)
+    }
+    const 按Esc = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') set选择器(null)
+    }
+    document.addEventListener('mousedown', 按外面)
+    document.addEventListener('keydown', 按Esc)
+    return () => {
+      document.removeEventListener('mousedown', 按外面)
+      document.removeEventListener('keydown', 按Esc)
+    }
+  }, [选择器开着])
 
   const 操作 = async (run: () => Promise<unknown>, after?: string): Promise<void> => {
     setBusy(true)
@@ -261,7 +283,7 @@ function 提供方节({ p }: { readonly p: 提供方节Props }) {
         ) : (
           <div className="models">
             {providers.providers.map((provider) => (
-              <div key={provider.id} className={provider.id === providers.activeProviderId ? 'model on' : 'model'}>
+              <div key={provider.id} style={{ position: 'relative' }} className={provider.id === providers.activeProviderId ? 'model on' : 'model'}>
                 <div style={{ minWidth: 0 }}>
                   <div><span className="nm">{provider.name}</span>
                     {provider.id === providers.activeProviderId ? <span className="pill" style={{ marginLeft: 8 }}>当前</span> : null}
@@ -272,7 +294,7 @@ function 提供方节({ p }: { readonly p: 提供方节Props }) {
                 </div>
                 <span className="tagm" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                   <button className="btn" disabled={busy} onClick={() => { void 测试(provider) }} title="真打一次提供方：列清单 + 一次最小补全，只报连通/补全状态">测试连通</button>
-                  <button className="btn" disabled={busy} onClick={() => { void 获取模型(provider) }}>获取模型</button>
+                  <button className="btn" data-picker-trigger="1" disabled={busy} onClick={() => { void 获取模型(provider) }}>获取模型</button>
                   <button className="btn" disabled={busy || provider.id === providers.activeProviderId || !provider.enabled} onClick={() => {
                     void 操作(() => providerOp({ op: 'activate', id: provider.id }), `已切到 ${provider.name}`)
                   }}>启用</button>
@@ -285,54 +307,58 @@ function 提供方节({ p }: { readonly p: 提供方节Props }) {
                     void 操作(() => providerOp({ op: 'remove', id: provider.id }), '已删除')
                   }}>删除</button>
                 </span>
+      {选择器 === null || 选择器.providerId !== provider.id ? null : (
+        <div className="picker" data-picker="1">
+          <div className="picker-head">
+            <b>{选择器.name}</b>
+            <span>· 接口返回 {选择器.全部.length} 个模型 · 已选 {选择器.选中.length}</span>
+            <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
+              <button className="btn" onClick={() => { set选择器({ ...选择器, 选中: 选择器.全部 }) }}>全选</button>
+              <button className="btn" onClick={() => { set选择器({ ...选择器, 选中: [] }) }}>清空</button>
+            </span>
+          </div>
+          <input
+            ref={筛选框}
+            className="picker-search"
+            value={选择器.过滤}
+            placeholder="筛选模型名…（Esc 关闭）"
+            onChange={(event) => { set选择器({ ...选择器, 过滤: event.target.value }) }}
+          />
+          <div className="picker-list">
+            {选择器.全部
+              .filter((name) => 选择器.过滤.trim() === '' || name.toLowerCase().includes(选择器.过滤.trim().toLowerCase()))
+              .map((name) => {
+                const checked = 选择器.选中.includes(name)
+                const 已添加 = providers.providers.find((p) => p.id === 选择器.providerId)?.models.some((m) => m.name === name) === true
+                return (
+                  <label key={name} className={checked ? 'pick on' : 'pick'}>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => {
+                        set选择器({
+                          ...选择器,
+                          选中: checked ? 选择器.选中.filter((item) => item !== name) : [...选择器.选中, name],
+                        })
+                      }}
+                    />
+                    <span className="nm">{name}</span>
+                    {已添加 ? null : <span className="pill">未添加</span>}
+                  </label>
+                )
+              })}
+            {选择器.全部.filter((name) => 选择器.过滤.trim() === '' || name.toLowerCase().includes(选择器.过滤.trim().toLowerCase())).length === 0 ? (
+              <div className="picker-empty">没有匹配的模型</div>
+            ) : null}
+          </div>
+          <div className="section-actions">
+            <button className="btn" onClick={() => { set选择器(null) }}>取消</button>
+            <button className="btn primary" disabled={busy} onClick={() => { void 保存选中模型() }}>保存勾选的 {选择器.选中.length} 个</button>
+          </div>
+        </div>
+      )}
               </div>
             ))}
-          </div>
-        )}
-        {选择器 === null ? null : (
-          <div className="picker">
-            <div className="picker-head">
-              <b>{选择器.name}</b>
-              <span>· 接口返回 {选择器.全部.length} 个模型 · 已选 {选择器.选中.length}</span>
-              <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
-                <button className="btn" onClick={() => { set选择器({ ...选择器, 选中: 选择器.全部 }) }}>全选</button>
-                <button className="btn" onClick={() => { set选择器({ ...选择器, 选中: [] }) }}>清空</button>
-              </span>
-            </div>
-            <input
-              className="picker-search"
-              value={选择器.过滤}
-              placeholder="筛选模型名…"
-              onChange={(event) => { set选择器({ ...选择器, 过滤: event.target.value }) }}
-            />
-            <div className="picker-list">
-              {选择器.全部
-                .filter((name) => 选择器.过滤 === '' || name.toLowerCase().includes(选择器.过滤.toLowerCase()))
-                .map((name) => {
-                  const checked = 选择器.选中.includes(name)
-                  const 已添加 = providers.providers.find((p) => p.id === 选择器.providerId)?.models.some((m) => m.name === name) === true
-                  return (
-                    <label key={name} className={checked ? 'pick on' : 'pick'}>
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => {
-                          set选择器({
-                            ...选择器,
-                            选中: checked ? 选择器.选中.filter((item) => item !== name) : [...选择器.选中, name],
-                          })
-                        }}
-                      />
-                      <span className="nm">{name}</span>
-                      {已添加 ? null : <span className="pill">未添加</span>}
-                    </label>
-                  )
-                })}
-            </div>
-            <div className="section-actions">
-              <button className="btn" onClick={() => { set选择器(null) }}>取消</button>
-              <button className="btn primary" disabled={busy} onClick={() => { void 保存选中模型() }}>保存勾选的 {选择器.选中.length} 个</button>
-            </div>
           </div>
         )}
         <div className="hint">模型清单从提供方接口拉取（`/provider/test` 的 `models`），勾选后才写进配置——默认模型只显示已添加的。</div>
