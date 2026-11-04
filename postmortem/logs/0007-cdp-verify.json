@@ -1,0 +1,7 @@
+{
+  "what": "修复前后的真机判据：/chat 真跑（强制 bash sleep 4），CDP 轮询最后一块是否带 .turn-done",
+  "session": "s-1793771227397.jsonl（验证用临时会话，已删）",
+  "midRun": { "working": true, "rows": 4, "lastRow": "✓ 运行 sleep 4 展开输出 完成", "lastDone": false, "done": 3 },
+  "afterRun": { "lastDone": true, "text": "✓ 已完成，用时 8 秒" },
+  "note": "修复前同一场景下 lastDone 在运行中为 true（用户截图的『已完成 + 思考中』同屏）；修复后运行中 false、结束后 true"
+}

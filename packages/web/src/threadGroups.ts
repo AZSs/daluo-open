@@ -35,3 +35,17 @@ export function 分块<T extends { readonly role: 'user' | 'assistant' }>(turns:
   }
   return blocks
 }
+
+/**
+ * 这个助手块能不能盖「已完成」章。
+ *
+ * 判据不是「它是不是最后一块」——**会话还在跑（busy）时最后一块就是正在长的那一块**，
+ * 提前盖章会得到「已完成，用时 N 秒」+ 下面还在「思考中」的自相矛盾画面（2026-11-04 用户反馈：
+ * 「这里显示完成，但他其实还在执行中」）。所以：
+ * - 后面跟着用户消息 ⇒ 这一轮一定已经收尾（用户消息只会在回合结束后才成为 turn），照盖；
+ * - 没有下一块 ⇒ 只有**服务端口径已经不在跑**（`busy === false`）才盖。
+ */
+export function 回合收尾(busy: boolean, 下一块: 回合块<unknown> | undefined): boolean {
+  if (下一块 === undefined) return !busy
+  return 下一块.kind === 'user'
+}

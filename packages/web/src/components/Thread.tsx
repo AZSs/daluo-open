@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import type { AnswerBody, AskData, ThreadData, ThreadToolCallData, ThreadTurnData } from '../api.ts'
 import { renderMarkdown } from '../markdown.tsx'
-import { 分块 } from '../threadGroups.ts'
+import { 分块, 回合收尾 } from '../threadGroups.ts'
 import { ExpiredAskCard, QuestionCard, type ExpiredAsk } from './AskCards.tsx'
 
 interface ThreadProps {
@@ -304,7 +304,7 @@ export function Thread({ view, loading, error, liveText, visible, onLoadEarlier,
               parts={block.parts}
               model={view?.model}
               durationMs={耗时值}
-              收尾={下一条 === undefined || 下一条.kind === 'user'}
+              收尾={回合收尾(busy, 下一条)}
             />
           )
         })

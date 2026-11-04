@@ -1200,6 +1200,19 @@
       ③ 插件页同源新标签 or 内嵌 iframe（iframe 要再放一条 CSP，参照模块 10 PDF）；④ 内置决策插件允许全停吗。
       实现未开始：出稿后等用户定稿再落 React + `GET /plugins` 端点。
 
+    - [x] **Web 会话流：「已完成」章不再提前盖（用户真机反馈）**（2026-11-04）：
+      用户截图里同屏出现「已完成，用时 N 秒」+「思考中 / 工具进行中」，问「这是不是重复了，
+      还有，这里显示完成，但他其实还在执行中」。真因不是重复渲染，而是**块尾判据太早**：
+      原来「后面没有下一块 ⇒ 已完成」，而服务端还在跑时最后一块就是正在长的那块，每条助手消息落盘都先盖一次章。
+      修法：判据提成纯函数 `回合收尾(busy, 下一块)`（`packages/web/src/threadGroups.ts`）——
+      后面跟用户消息 ⇒ 必然已收尾、照盖；没有下一块 ⇒ **只有 `busy === false` 才盖**（`busy` = 本地
+      `POST /chat` 未回 或 `/running` 报在跑，2s 轮询；最多晚 2s 显示，不提前）。Thread 改调它。
+      验证：`threadGroups.test.ts` 8/8（+3：跑完才盖 / **跑着不盖** / 后面跟用户消息必盖）；
+      `npm run typecheck` 0；`vite build`；真机 CDP 真跑（`POST /chat` 强制先 `bash sleep 4`）：
+      running 期间最后一块无 `.turn-done`，跑完后出现「已完成，用时 8 秒」；截图与判据见
+      `postmortem/logs/0007-cdp-verify.json`。复盘 `postmortem/0007-completed-stamp-while-running.md`；
+      spec `spec/web-ui.md` 模块 5 演进节。
+
     - [x] **同一轮多条助手消息合并成一个块**（用户反馈「他们这不属于同一批调用吗」）：
       `threadGroups.ts` 的 `分块()` 把连续助手消息合成一个助手块（用户消息不合并）；
       助手块只画一次头像/名字/模型/时间，块内按原顺序渲染 思考折叠 / 正文 / 工具卡；
