@@ -12,7 +12,7 @@
 | `module5-events.html` | 模块 5：会话事件流状态 —— 载入 / 历史分页 / 工具流式 / 断线重连 / 后台任务 / 读取失败（`?only=N` 逐卡看） | 已落地 React（`Thread.tsx` + `useThread.ts`，接 `/thread` + `/events`） |
 | `module6-approval.html` | 模块 6：审批与提问 —— 写文件审批 / 危险命令 / 单选提问 / 多选提问 / 多条待应答 / 过期失效（`?only=N` 逐卡看） | 已落地 React（`AskCards.tsx`，接 `buildThread` 的 `asks` + `/answer`） |
 | `module10-dock.html` | 模块 10：右栏 dock 深化 —— 文件树 + 代码预览（行号/着色/面包屑/操作）/ Markdown 预览 + 磁盘变更条 / 改动列表 + 真实 diff / 多终端 tab（状态/清屏/历史）/ 收起 rail + 拖拽调宽；数据取自真 `/files`、`/file`、`/git`、`/git/diff` 与真 PTY（`?only=N` 逐卡看） | 已落地 React（P0+P1，commit `50b33343`：`Dock.tsx` + `components/dock/*`） |
-| `module10-p2.html` | 模块 10 P2：浮动面板（tab 浮出为独立窗口，可拖动/缩放/固定/关闭）+ 多分栏（树 190 / 预览 / 终端三栏，分隔条可拖、布局记忆）+ 终端上下分屏（两个独立 PTY）+ 文档预览边界（PDF 走浏览器原生查看器；Office 不内嵌 → 系统应用打开 / Finder 显示 / 复制路径）；数据沿用模块 10 真抓（`?only=N` 逐卡看） | 已落地 React（P2，commit `67ed5737`：浮动/分栏/终端分屏/PDF·Office 边界；PDF 用 `<iframe>` 而非 `<embed>`——只放宽 `frame-src 'self'` 一条 CSP，见 `spec/web-files.md` 决策 8） |
+| `module10-p2.html` | 模块 10 P2：浮动面板（tab 浮出为独立窗口，可拖动/缩放/固定/关闭）+ 多分栏（树 190 / 预览 / 终端三栏，分隔条可拖、布局记忆）+ 终端上下分屏（两个独立 PTY）+ 文档预览边界（PDF 走浏览器原生查看器；Office 不内嵌 → 系统应用打开 / Finder 显示 / 复制路径）；数据沿用模块 10 真抓（`?only=N` 逐卡看） | 已落地 React（P2，commit `67ed5737` + 调整：浮层 620×468 / 固定到右栏 / 三栏·双栏·单栏分段与自动降级 / 树宽可拖；PDF 用 `<iframe>` 而非 `<embed>`——只放宽 `frame-src 'self'` 一条 CSP，见 `spec/web-files.md` 决策 8） |
 | `module9-trajectory.html` | 模块 9：轨迹页 —— turn → step → cell 表格 + 导轨四态（序 / 时长 / 时间 / 实际）+ 空轨迹 / 运行中；数据取自真 `/trajectory?session=s-1789533488898.jsonl`（`?only=N` 逐卡看） | 原型待定稿 |
 | `module7-settings.html` | 模块 7：设置 —— 外观 / 模型与提供方 / 权限档 / 上下文与压缩 / 未保存保存条 / 保存失败（`?only=N` 逐卡看） | 已落地 React（`SettingsPage.tsx`，接 `/provider` 多套 CRUD + `/settings` + `/models` + `/session-profile`；上下文与压缩一节省略，见 spec） |
 

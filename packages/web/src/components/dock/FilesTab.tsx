@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
+import { 保存树宽, 夹取树宽, 读取树宽 } from '../../dock.ts'
 import { ContextMenu } from './ContextMenu.tsx'
 import { FileTree } from './FileTree.tsx'
 import { Preview } from './Preview.tsx'
@@ -11,6 +12,10 @@ interface FilesTabProps {
   readonly refreshKey: number
   /** 工作区根（绝对路径；右键菜单的「复制绝对路径 / 在 Finder 中显示」要用）。 */
   readonly root: string
+  /** 三栏模式：主栏固定「树 + 预览」并排（不按宽度阈值退单栏，树宽可拖）。 */
+  readonly forceSplit?: boolean
+  /** 三栏模式里收起文件树（Dock 据此退回双栏）。 */
+  readonly onCollapseTree?: () => void
 }
 
 const 分栏阈值 = 460
@@ -19,7 +24,7 @@ const 分栏阈值 = 460
  * 文件 tab：搜索 + 树（P0 保留模块 4 的有界筛选），点文件就地预览。
  * 宽了树与预览同屏，窄了预览占满一页、带返回——两种布局在原型 01/02 卡里都定过。
  */
-export function FilesTab({ width, changed, refreshKey, root }: FilesTabProps) {
+export function FilesTab({ width, changed, refreshKey, root, forceSplit = false, onCollapseTree }: FilesTabProps) {
   const [q, setQ] = useState('')
   const [selected, setSelected] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -27,7 +32,9 @@ export function FilesTab({ width, changed, refreshKey, root }: FilesTabProps) {
   const [menu, setMenu] = useState<{ path: string; x: number; y: number } | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const 分栏 = width >= 分栏阈值
+  const 分栏 = forceSplit || width >= 分栏阈值
+  const [树宽, set树宽] = useState(() => 读取树宽())
+  const treeDrag = useRef<{ startX: number; startW: number } | null>(null)
 
   useEffect(() => () => {
     if (toastTimer.current !== null) clearTimeout(toastTimer.current)
@@ -56,8 +63,37 @@ export function FilesTab({ width, changed, refreshKey, root }: FilesTabProps) {
     </div>
   )
 
+  const startTreeDrag = (event: React.PointerEvent<HTMLSpanElement>): void => {
+    if (event.button !== 0) return
+    event.currentTarget.setPointerCapture(event.pointerId)
+    treeDrag.current = { startX: event.clientX, startW: 树宽 }
+  }
+
+  const moveTreeDrag = (event: React.PointerEvent<HTMLSpanElement>): void => {
+    if (treeDrag.current === null) return
+    set树宽(夹取树宽(treeDrag.current.startW + (event.clientX - treeDrag.current.startX)))
+  }
+
+  const endTreeDrag = (event: React.PointerEvent<HTMLSpanElement>): void => {
+    if (treeDrag.current === null) return
+    treeDrag.current = null
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    } catch {
+      /* 指针已经释放 */
+    }
+    保存树宽(undefined, 树宽)
+  }
+
   const 树 = (
-    <div className="tree-pane">
+    <div className="tree-pane" style={forceSplit ? { flex: `0 0 ${String(树宽)}px`, width: 树宽 } : undefined}>
+      {forceSplit ? (
+        <div className="pane-head tree-head">
+          <span>文件树</span>
+          <span className="grow" />
+          <button className="ib" title="收起文件树（回双栏）" aria-label="收起文件树" onClick={() => { onCollapseTree?.() }}>✕</button>
+        </div>
+      ) : null}
       {搜索框}
       {notice === null ? null : <div className="tree-hint err">{notice}</div>}
       <div className="tree-scroll">
@@ -88,9 +124,30 @@ export function FilesTab({ width, changed, refreshKey, root }: FilesTabProps) {
 
   // 结构始终是「树 + 预览槽」：切到预览时**不卸载树**——否则展开的目录、筛选词全丢（来回点文件很痛）
   return (
-    <div className={['files-wrap', 分栏 ? 'split' : 'single', selected === null ? 'no-pv' : 'has-pv'].join(' ')}>
+    <div className={['files-wrap', 分栏 ? 'split' : 'single', selected === null ? 'no-pv' : 'has-pv', forceSplit ? 'force-split' : ''].join(' ')}>
       {树}
-      <div className="pv-slot">{预览}</div>
+      {forceSplit ? (
+        <span
+          className="dock-splitter tree-splitter"
+          title="拖动调整文件树宽度（双击复位 176）"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="拖动调整文件树宽度"
+          onPointerDown={startTreeDrag}
+          onPointerMove={moveTreeDrag}
+          onPointerUp={endTreeDrag}
+          onPointerCancel={endTreeDrag}
+          onDoubleClick={() => { set树宽(保存树宽(undefined, 176)) }}
+        />
+      ) : null}
+      <div className="pv-slot">
+        {预览 ?? (forceSplit ? (
+          <div className="pv-empty">
+            <span className="dim">选一个文件看预览</span>
+            <span className="smaller">三栏里中间这格是预览；树宽可拖（140–240），栏头 ✕ 收起回双栏</span>
+          </div>
+        ) : null)}
+      </div>
       {menu === null ? null : (
         <ContextMenu root={root} path={menu.path} x={menu.x} y={menu.y} onClose={() => { setMenu(null) }} onFeedback={反馈} />
       )}

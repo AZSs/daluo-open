@@ -1399,3 +1399,24 @@ body.dock-resizing { cursor: col-resize; user-select: none; }
 .term-splitter { height: 5px; flex: 0 0 5px; cursor: row-resize; position: relative; background: var(--panel-2); }
 .term-splitter::after { content: ''; position: absolute; left: 0; right: 0; top: 2px; height: 1px; background: var(--border); }
 .term-splitter:hover::after { background: var(--accent); height: 2px; top: 1px; }
+
+/* 三栏模式：文件树固定宽（可拖）+ 栏头；树/预览之间也是分隔条 */
+.files-wrap.force-split .tree-pane { flex: 0 0 176px; }
+.files-wrap.force-split .tree-splitter { flex: 0 0 5px; }
+.files-wrap.force-split .pane-head.tree-head { display: flex; align-items: center; gap: 6px; height: 28px; flex: 0 0 auto; padding: 0 8px; background: var(--panel-2); border-bottom: 1px solid var(--border); font-size: 11px; color: var(--text-2); }
+.files-wrap.force-split .tree-head .ib { width: 20px; height: 20px; border-radius: 4px; display: inline-grid; place-items: center; color: var(--text-3); font-size: 11px; }
+.files-wrap.force-split .tree-head .ib:hover { background: var(--panel); color: var(--text); }
+/* dock 页签行的布局分段控件（三栏 / 双栏 / 单栏） */
+.seg { display: inline-flex; align-items: center; gap: 2px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 7px; padding: 2px; flex: 0 0 auto; }
+.seg button { padding: 3px 7px; border-radius: 5px; font-size: 10.5px; color: var(--text-3); white-space: nowrap; }
+.seg button:hover:not(:disabled) { color: var(--text); }
+.seg button.on { background: var(--panel); color: var(--text); box-shadow: var(--shadow-sm); }
+.seg button:disabled { opacity: .38; cursor: not-allowed; }
+/* 浮层固定到右栏：吸附右缘全高 */
+.dock-float.fixed { border-radius: 10px 0 0 10px; }
+.dock-float-bar .float-tag.on { color: var(--accent); border-color: var(--accent); }
+
+.pv-empty { flex: 1 1 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 18px; text-align: center; }
+.pv-empty .smaller { font-size: 10.5px; color: var(--text-3); max-width: 240px; line-height: 1.7; }
+
+.seg-note { font-size: 10px; color: var(--text-3); white-space: nowrap; align-self: center; }

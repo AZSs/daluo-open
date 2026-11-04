@@ -1148,11 +1148,16 @@
       「就跟原来一样，只有 PDF 可预览吧」⇒ **只有 PDF 内嵌，Office 一律不内嵌**）：
       原型 `packages/web/prototype/module10-p2.html`（4 张卡）；spec 见 `spec/web-ui.md` 模块 10 P2 节、
       `spec/web-terminal.md` 演进「面板上下分屏」、`spec/web-files.md` 决策 8「PDF 内嵌」。
-      **浮出**：dock `⧉` ⇒ `position: fixed` 浮层（缺省 560×420、居中距顶 56；拖标题栏移动、拖右下角缩放，
-      下限 360×280、不超出视口−16）；条上「收回右栏 ⤓ / 关闭 ✕（收起到 rail 并退出浮出）」；视口 resize 重新夹取；
-      位置/大小/开关记 `daluo.dock.float.rect`/`.float`。
-      **多分栏**：页签行 `▤` ⇒ 主栏 + 附栏并排（附栏页签不能等于主栏，撞了就把旧主栏挪过去）；5px 分隔条拖动
-      改比例（夹 25%–75%、双击复位 50%）；关附栏回单栏；开关/比例/附栏页签记 `daluo.dock.split`/`.split.ratio`/`.side`。
+      **浮出**：dock `⧉` ⇒ `position: fixed` 浮层（**缺省 620×468** 对齐原型 01 卡、居中距顶 56；拖标题栏移动、
+      拖右下角缩放，下限 360×280、不超出视口−16）；条上三个按钮照原型：「收回右栏 ⤓（回右栏内嵌）/
+      **固定到右栏 ⇥**（吸附右缘 + 全高、禁拖禁缩、再点取消）/ 关闭 ✕（收起到 rail 并退出浮出）」；
+      视口 resize 重新夹取；位置/大小/开关/固定态记 `daluo.dock.float.rect`/`.float`/`.float.pinned`。
+      **布局三态**（P2 调整，按原型 02 卡）：页签行 `三栏 / 双栏 / 单栏` 分段控件；三栏 = 文件树 + 预览 + 附栏
+      （主栏必须是文件；三栏里点终端/改动 tab = 换附栏），双栏 = 主栏 + 附栏，单栏 = 只剩主栏；选择记
+      `daluo.dock.layout`，`有效布局()` 按宽度自动降级（双栏 ≥460、三栏 ≥560 且主栏=文件），降级时页签行标
+      「自动降为 X」；三栏树宽可拖（缺省 176、夹 140–240、记 `daluo.files.tree`），树栏头 ✕ 收起回双栏；
+      主栏↔附栏 5px 分隔条改比例（夹 25%–75%、双击复位 50%、记 `.split.ratio`），附栏页签不能等于主栏
+      （撞了把旧主栏挪过去、记 `.side`）；三栏默认把主栏份额调到 0.62（640 宽下预览才留得下）。
       **终端上下分屏**：终端 tab `▤` ⇒ 上下两块**各自独立 PTY**（各自 xterm + `?raw=1` 流 + 状态点），
       下屏自动挑另一个在跑的终端、没有就真新建；5px 分隔条改上下比例（夹 25%–75%、进 0.5 复位）；
       单块可关（PTY 留着）；开关/比例记 `daluo.term.split`/`.split.ratio`。
@@ -1160,13 +1165,17 @@
       查看器（server `rawContentType` 白名单加 `.pdf` → `application/pdf`；页面 CSP **只加** `frame-src 'self'` 一条，
       不放 `object-src`、也不用 `<embed>`）；Office/二进制不内嵌、不画假页面 ⇒ 边界卡（真实大写后缀徽标 + 三个真动作：
       **用系统应用打开** / **在 Finder 中显示** / **复制路径**，失败如实说服务端原话）。
-      验证：web `dock.test.ts` 29/29（P2 +14：浮出缺省/夹取/字段级回落/JSON 读写/开关记忆、分栏比与附栏≠主栏、
-      终端分屏开关+比例记忆、pdf 分类、Office 标签）；server `files.test.ts` 15/15（+1 手写 589B 真 PDF →
-      `application/pdf`、`.html` 仍 octet-stream）、`web.test.ts` 11/11（+frame-src 存在/object-src 不存在/塞回旧值翻面/
-      三锚点 fail-loud）、`static.test.ts` 18/18（自定义 `uiCsp` 基线同步）；`npm run typecheck` 0；`vite build`；
-      **CDP 真 serve 活体**（`:5194`，真工作区）：浮出缺省 560×420 → 拖到 (520,116) → 缩到 620×460 → 刷新原样恢复 →
-      收回后 `position: relative`；分栏两栏（附栏=终端）、拖分隔条比例落 0.25、关附栏回单栏、刷新恢复浮出+分栏；
-      终端分屏后 `.term-split .tp`=2、两个 `.xterm` 各出真 zsh 提示符、拖分隔条比例 0.71（上屏 540px）、刷新恢复；
+      验证：web `dock.test.ts` **32/32**（P2 +17：浮出缺省 620×468/夹取/字段级回落/JSON 读写/开关记忆、固定态记忆、
+      布局三态宽度降级、树宽夹取与记忆、分栏比与附栏≠主栏、终端分屏开关+比例记忆、pdf 分类、Office 标签）；
+      server `files.test.ts` 15/15（+1 手写 589B 真 PDF → `application/pdf`、`.html` 仍 octet-stream）、
+      `web.test.ts` 11/11（+frame-src 存在/object-src 不存在/塞回旧值翻面/三锚点 fail-loud）、
+      `static.test.ts` 18/18（自定义 `uiCsp` 基线同步）；`npm run typecheck` 0；`vite build`；
+      **CDP 真 serve 活体**（`:5194`，真工作区）：浮出缺省 **620×468**（x=410,y=56）→ 拖到 (520,116) → 缩到 620×460 →
+      刷新原样恢复 → 收回后 `position: relative`；「固定到右栏」后 `right/top/bottom`=8/8/8、tag「已固定」、取消固定回浮动；
+      **三栏**：dock 640 下 `.dock-pane`=2 且主栏 `files-wrap.force-split`（树 176 + 预览 + 附栏终端），拖树分隔条后
+      `daluo.files.tree`=216、树宽 216；树栏头 ✕ 后布局键回「双栏」；dock 400 下选三栏 ⇒ 自动降为单栏（`.dock-pane`=0）；
+      双栏附栏=终端、拖分隔条比例落 0.25、关附栏回单栏、刷新恢复浮出+布局；
+      终端分屏后 `.term-split .tp`=2、两个 `.xterm` 各出真 zsh 提示符、头部「term-1 · 分屏 1」、拖分隔条比例 0.71（上屏 540px）、刷新恢复；
       `.docx` 选中出边界卡（DOCX 徽标 + 三个按钮 + 真动作说明）；最小 PDF 选中后 `.pv-pdf` iframe 419×758、
       子 frame `mimeType: application/pdf`（非不透明 origin），Chromium 查看器真渲出「PDF preview OK」。
       边界：只有 PDF 可内嵌（Office 一律外置动作，不引文档内核）；分栏只支持两栏、终端分屏只支持上下两块；

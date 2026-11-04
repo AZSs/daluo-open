@@ -332,8 +332,8 @@ export function 终端状态文本(status: TerminalStatus): string {
 
 export const 浮出最小宽 = 360
 export const 浮出最小高 = 280
-export const 浮出缺省宽 = 560
-export const 浮出缺省高 = 420
+export const 浮出缺省宽 = 620
+export const 浮出缺省高 = 468
 export const 浮出键 = 'daluo.dock.float'
 export const 浮出矩形键 = 'daluo.dock.float.rect'
 export const 分栏键 = 'daluo.dock.split'
@@ -558,4 +558,101 @@ export function 保存终端分屏(storage: StorageLike | null = 浏览器storag
     }
   }
   return on
+}
+
+// ── P2 布局：单栏 / 双栏 / 三栏（原型 02 卡的分段控件）─────────────────────
+
+/** 三栏 = 文件树 + 预览 + 附栏（主栏必须是文件 tab）；双栏 = 主栏 + 附栏；单栏 = 只有主栏。 */
+export type dock布局 = '单栏' | '双栏' | '三栏'
+export const 布局键 = 'daluo.dock.layout'
+
+export function 读取布局(storage: StorageLike | null = 浏览器storage()): dock布局 {
+  if (storage === null) return '单栏'
+  try {
+    const raw = storage.getItem(布局键)
+    return raw === '双栏' || raw === '三栏' ? raw : '单栏'
+  } catch {
+    return '单栏'
+  }
+}
+
+export function 保存布局(storage: StorageLike | null = 浏览器storage(), layout: dock布局): dock布局 {
+  if (storage !== null) {
+    try {
+      storage.setItem(布局键, layout)
+    } catch {
+      /* 记不住不影响本次 */
+    }
+  }
+  return layout
+}
+
+/**
+ * 有效布局 = 用户选的布局 **按可用宽度降级**（原型 02 卡「窄到放不下自动退回单栏」）。
+ * 阈值是实测口径：双栏 = 主栏下限 240 + 分隔 5 + 附栏下限 200 ⇒ **460 起**（低于它就一侧挤爆）；
+ * 三栏 = 树 140 + 预览 + 附栏 200 至少 550 才不挤 ⇒ **560 起**；主栏不是文件时三栏没有意义
+ * （三栏的第一块是文件树）⇒ 降到双栏。
+ */
+export function 有效布局(chosen: dock布局, width: number, main: 面板tab = 'files'): dock布局 {
+  const w = Number.isFinite(width) ? width : 0
+  if (chosen === '三栏') return main === 'files' && w >= 560 ? '三栏' : w >= 460 ? '双栏' : '单栏'
+  if (chosen === '双栏') return w >= 460 ? '双栏' : '单栏'
+  return '单栏'
+}
+
+/** 三栏里文件树那一栏的宽度（原型 140–190；拖动可调，夹 140–240）。 */
+export const 树最小宽 = 140
+export const 树最大宽 = 240
+export const 树缺省宽 = 176
+export const 树宽键 = 'daluo.files.tree'
+
+export function 夹取树宽(value: unknown): number {
+  if (value === null || value === undefined || value === '') return 树缺省宽
+  const n = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(n)) return 树缺省宽
+  return Math.min(树最大宽, Math.max(树最小宽, Math.round(n)))
+}
+
+export function 读取树宽(storage: StorageLike | null = 浏览器storage()): number {
+  if (storage === null) return 树缺省宽
+  try {
+    return 夹取树宽(storage.getItem(树宽键))
+  } catch {
+    return 树缺省宽
+  }
+}
+
+export function 保存树宽(storage: StorageLike | null = 浏览器storage(), width?: unknown): number {
+  const value = width === undefined ? 树缺省宽 : 夹取树宽(width)
+  if (storage !== null) {
+    try {
+      storage.setItem(树宽键, String(value))
+    } catch {
+      /* 同上 */
+    }
+  }
+  return value
+}
+
+/** 浮层「固定到右栏」= 吸附右边缘、全高、禁拖禁缩（原型 01 卡第二个按钮）。 */
+export const 浮出固定键 = 'daluo.dock.float.pinned'
+
+export function 读取浮出固定(storage: StorageLike | null = 浏览器storage()): boolean {
+  if (storage === null) return false
+  try {
+    return storage.getItem(浮出固定键) === '1'
+  } catch {
+    return false
+  }
+}
+
+export function 保存浮出固定(storage: StorageLike | null = 浏览器storage(), pinned: boolean): boolean {
+  if (storage !== null) {
+    try {
+      storage.setItem(浮出固定键, pinned ? '1' : '0')
+    } catch {
+      /* 同上 */
+    }
+  }
+  return pinned
 }

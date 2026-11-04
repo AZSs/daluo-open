@@ -212,10 +212,10 @@ export function TerminalTab({ onStats, createSignal }: TerminalTabProps) {
         <div className="term-split" ref={splitRef}>
           <div className="tp" style={{ flex: `0 0 ${String(Math.round(ratio * 100))}%` }}>
             <div className="tp-head">
-              <span>{active ?? '没有终端'}</span>
+              <span>{active === null ? '没有终端' : `${active} · 分屏 1`}</span>
               {active === null ? null : 状态点(active)}
               <span className="grow" />
-              <span className="dim">主屏</span>
+              <span className="dim">上</span>
             </div>
             <div className="term-hosts split">
               {active === null ? <div className="dock-empty small">没有终端</div> : (
@@ -242,7 +242,7 @@ export function TerminalTab({ onStats, createSignal }: TerminalTabProps) {
           />
           <div className="tp" style={{ flex: '1 1 0' }}>
             <div className="tp-head">
-              <span>{second ?? '没有第二个终端'}</span>
+              <span>{second === null ? '没有第二个终端' : `${second} · 分屏 2`}</span>
               {second === null ? null : 状态点(second)}
               <span className="grow" />
               {second !== null ? (
@@ -276,7 +276,7 @@ export function TerminalTab({ onStats, createSignal }: TerminalTabProps) {
           ))}
         </div>
       )}
-      <div className="term-hint">↑↓ 历史 · Ctrl-C 中断 · ⌫ 清屏（Ctrl-L） · 分屏 = 两个独立 PTY（xterm.js）</div>
+      <div className="term-hint">↑↓ 历史 · Ctrl-C 中断 · ⌫ 清屏（Ctrl-L） · 字节直通真 PTY（xterm.js）</div>
     </div>
   )
 }
