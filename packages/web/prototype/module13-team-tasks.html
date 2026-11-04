@@ -257,6 +257,12 @@
   }
   .scope-warn .w { color: var(--amber); }
   .readonly { margin-left: auto; color: var(--text-3); font-size: 10.5px; }
+  .claim {
+    font-size: 11px; font-weight: 600; color: #fff; background: var(--accent);
+    border-radius: 7px; padding: 2px 9px; flex: 0 0 auto;
+  }
+  .claim:hover { opacity: .9; }
+  .claim:disabled { opacity: .5; }
 
   .srow, .jrow { display: flex; align-items: flex-start; gap: 9px; padding: 8px 2px; border-top: 1px solid var(--border); }
   .srow:first-child, .jrow:first-child { border-top: 0; }
@@ -308,6 +314,7 @@
     <h1>模块 13 · 智能体团队 + 后台任务</h1>
     <p>照 dsh 的三个浮层（<b>智能体团队</b> / <b>子智能体</b> / <b>后台任务</b>）做视觉，但每一格读数都来自大罗自己的事实面，不另造状态。</p>
     <p class="meta">数据来源：团队 = <code>foldSession().team</code>（<code>team/member</code> / <code>team/task</code> 事件重放，TeamId = 根会话 id）；子智能体 = <code>AsyncAgentRegistry</code>（进程内，<code>subagent(run_in_background)</code>）；后台任务 = <code>backgroundRegistry</code>（进程内，<code>bash(run_in_background)</code>，<code>GET /tasks</code> 已有）。状态文案只走 <code>agent/task-status.ts</code> 的统一四态（运行中 / 已完成 / 失败 / 已停止）+ <code>statusLabel()</code>。</p>
+    <p class="meta"><b>已定稿</b>（2026-11-04 用户四答）：① 只读，但<b>可以加认领</b>（唯一写操作；完成/指派/编辑仍走模型工具面）② 子智能体标题用 <code>label</code>，registry 加 <code>startedAt</code> 显示时长 ③ 后台任务「清空」连 registry 条目一起清（新增端点）④ Lead 合成一张「当前会话」卡。</p>
     <p class="meta">演示数据：团队与共享任务用大罗本仓的模块 13 故事（本仓日志里暂无 <code>team/*</code> 真实事件；该能力已在别的项目跑过）；子智能体 / 后台任务的行取真实会话记录里的命令（如 <code>s-1789605545445</code> 的 <code>npm test 2>&amp;&gt;1 | tail -40</code>）。</p>
   </div>
 
@@ -487,6 +494,7 @@
                 <div class="tdesc">新增 GET /team?session=（读 fold 的 team 投影）、GET /subagents（读 AsyncAgentRegistry），前端接三个浮层；本模块只读。</div>
                 <div class="tfoot">
                   <span class="tid">task-13</span><span>·</span><span class="who">Owner 未认领</span><span>·</span><span class="scope">写入范围 packages/server/src packages/web/src</span>
+                  <button class="claim">认领</button>
                   <button class="expand">展开 ▾</button>
                 </div>
               </div>
@@ -529,7 +537,7 @@
                   <button class="fc on">进行中 3</button>
                   <button class="fc">已完成 12</button>
                 </div>
-                <span class="readonly" style="margin-left:auto">只读 · 本模块不做认领/完成</span>
+                <span class="readonly" style="margin-left:auto">只读 · 只有「认领」一个写操作</span>
               </div>
 
               <div class="tcard">
@@ -569,7 +577,7 @@
           </div>
         </div>
       </div>
-      <div class="cap">筛选走 <code>/team?session=&amp;status=in_progress</code>；<b>重叠只提醒不阻塞</b>，比较只在活跃任务之间（spec 决策 16），规则在 <code>session/team-write-scope.ts</code> 一处、fold 再校验一次。<b>本模块只读</b>：没有认领 / 完成 / 指派按钮，避免和模型工具面（<code>team_task_update</code>）出现两个写者——要不要给面板开写操作，见页脚 ①。</div>
+      <div class="cap">筛选走 <code>/team?session=&amp;status=in_progress</code>；<b>重叠只提醒不阻塞</b>，比较只在活跃任务之间（spec 决策 16），规则在 <code>session/team-write-scope.ts</code> 一处、fold 再校验一次。<b>只读 + 认领</b>：认领是唯一写操作（CAS 带 revision；会话在跑时面板置灰 409 busy），完成 / 指派 / 编辑 / 释放仍只在模型工具面（<code>team_task_update</code>），避免两个写者并发改同一张任务板。</div>
     </div>
 
     <!-- 04 子智能体 -->
@@ -876,10 +884,10 @@
   </div>
 
   <div class="board-head" style="margin-top:24px">
-    <p class="meta">待你定：① <b>只读还是可写</b>：本原型按「只读观测」做（认领 / 完成 / 指派全不做，写仍只在模型工具面，避免两个写者）；要不要给团队任务卡加 Lead 直点「认领 / 完成」？<br>
-    ② <b>子智能体标题与时长</b>：标题用 <code>label</code>（派活那句话）还是 <code>agentId</code>？时长要 registry 加一个 <code>startedAt</code>（进程内字段，不动事件契约）——加不加？<br>
-    ③ <b>后台任务「清空」</b>：只清页面上的已结束，还是连 registry 条目一起清（要加 <code>DELETE /tasks?finished=1</code>）？<br>
-    ④ <b>Lead 卡</b>：dsh 把 Lead 画成成员卡；大罗 <code>fold.team.members</code> 不含 Lead（Lead = 会话本身）。面板里合成一张「当前会话」卡（本原型），还是不显示？</p>
+    <p class="meta"><b>定稿（2026-11-04 用户四答）</b>：① 只读，<b>可以加认领</b>——认领是本模块唯一写操作（POST /team/claim，CAS 带 revision；会话在跑时 409 busy，避免与模型工具面并发写）。完成 / 指派 / 编辑 / 释放仍只在模型工具面。<br>
+    ② 子智能体标题用 <code>label</code>（没有 label 回落 agentId）；<code>AsyncAgentRegistry</code> 加进程内 <code>startedAt</code>/<code>finishedAt</code> 显示时长（不动事件契约）。<br>
+    ③ 后台任务「清空」连 registry 条目一起清（新增 POST /tasks/clear，只清终态，运行中不动）。<br>
+    ④ Lead 合成一张「当前会话」卡（<code>fold.team.members</code> 不含 Lead）。</p>
   </div>
 </div>
 <script>
