@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import type { AnswerBody, AskData, ThreadData, ThreadToolCallData, ThreadTurnData } from '../api.ts'
 import { renderMarkdown } from '../markdown.tsx'
+import { 分块 } from '../threadGroups.ts'
 import { ExpiredAskCard, QuestionCard, type ExpiredAsk } from './AskCards.tsx'
 
 interface ThreadProps {
@@ -109,17 +110,32 @@ function 工具行({ call }: { readonly call: ThreadToolCallData }) {
   )
 }
 
-function 助手回合({ turn, model, live, durationMs, 收尾 }: {
-  readonly turn: ThreadTurnData
+function 思考块({ text }: { readonly text: string }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button className="disclosure" aria-expanded={open} onClick={() => { setOpen((value) => !value) }}>
+        <span className="g g-accent">✻</span>
+        <span>思考</span>
+        <span className="chev">▾</span>
+      </button>
+      <div className={open ? 'disclosure-body open' : 'disclosure-body'}>
+        <p>{text}</p>
+      </div>
+    </>
+  )
+}
+
+/** 一个助手块 = 同一轮的多条助手消息（思考 / 工具调用 / 正文），只画一次头像与名字。 */
+function 助手块({ parts, model, durationMs, 收尾 }: {
+  readonly parts: readonly ThreadTurnData[]
   readonly model?: string
-  readonly live?: string
   /** 本轮耗时（日志时间戳算出来的；没时间戳就没有这个行）。 */
   readonly durationMs?: number
-  /** 本轮的最后一条回复：只有它显示「已完成，用时 N 秒」。 */
+  /** 本轮已经结束（后面没有更多助手消息）：显示「已完成，用时 N 秒」。 */
   readonly 收尾?: boolean
 }) {
-  const [thinkingOpen, setThinkingOpen] = useState(false)
-  const reasoning = turn.reasoning.trim()
+  const 首条 = parts[0]
   return (
     <div className="turn">
       <div className="ai">
@@ -128,7 +144,7 @@ function 助手回合({ turn, model, live, durationMs, 收尾 }: {
           <div className="ai-head">
             <span className="ai-name">大罗</span>
             {model === undefined ? null : <span className="ai-model">{model}</span>}
-            {turn.ts === undefined ? null : <span className="ai-time">{new Date(turn.ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span>}
+            {首条?.ts === undefined ? null : <span className="ai-time">{new Date(首条.ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span>}
           </div>
           {收尾 && durationMs !== undefined ? (
             <div className="turn-done">
@@ -136,20 +152,16 @@ function 助手回合({ turn, model, live, durationMs, 收尾 }: {
               已完成，用时 {耗时(durationMs)}
             </div>
           ) : null}
-          {reasoning === '' ? null : (
-            <>
-              <button className="disclosure" aria-expanded={thinkingOpen} onClick={() => { setThinkingOpen((open) => !open) }}>
-                <span className="g g-accent">✻</span>
-                <span>思考</span>
-                <span className="chev">▾</span>
-              </button>
-              <div className={thinkingOpen ? 'disclosure-body open' : 'disclosure-body'}>
-                <p>{reasoning}</p>
+          {parts.map((part, index) => {
+            const reasoning = part.reasoning.trim()
+            return (
+              <div className="assistant-part" key={`${String(part.seq)}-${String(index)}`}>
+                {reasoning === '' ? null : <思考块 text={reasoning} />}
+                {part.text.trim() === '' ? null : renderMarkdown(part.text)}
+                {part.toolCalls.map((call) => <工具行 call={call} key={call.toolCallId} />)}
               </div>
-            </>
-          )}
-          {turn.text.trim() === '' ? null : renderMarkdown(turn.text)}
-          {turn.toolCalls.map((call) => <工具行 call={call} key={call.toolCallId} />)}
+            )
+          })}
         </div>
       </div>
     </div>
@@ -252,32 +264,34 @@ export function Thread({ view, loading, error, liveText, visible, onLoadEarlier,
           return Number.isNaN(value) ? undefined : value
         }
         let 上次用户 = 0
-        return shown.map((turn, index) => {
-        if (turn.role === 'user') {
-          上次用户 = 毫秒(turn.ts) ?? 上次用户
-          return (
-            <div className="turn user-turn" key={`${String(turn.seq)}-${String(index)}`}>
-              <div>
-                <div className="user-bubble">{turn.text}</div>
-                <div className="user-meta">
-                  {turn.ts === undefined ? null : <span>{new Date(turn.ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span>}
+        const 块 = 分块(shown)
+        return 块.map((block, index) => {
+          if (block.kind === 'user') {
+            上次用户 = 毫秒(block.turn.ts) ?? 上次用户
+            return (
+              <div className="turn user-turn" key={`${String(block.turn.seq)}-${String(index)}`}>
+                <div>
+                  <div className="user-bubble">{block.turn.text}</div>
+                  <div className="user-meta">
+                    {block.turn.ts === undefined ? null : <span>{new Date(block.turn.ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span>}
+                  </div>
                 </div>
               </div>
-            </div>
+            )
+          }
+          const 末条 = block.parts.at(-1)
+          const 末 = 毫秒(末条?.ts)
+          const 耗时值 = 上次用户 > 0 && 末 !== undefined && 末 > 上次用户 ? 末 - 上次用户 : undefined
+          const 下一条 = 块[index + 1]
+          return (
+            <助手块
+              key={`a-${String(末条?.seq ?? index)}-${String(index)}`}
+              parts={block.parts}
+              model={view?.model}
+              durationMs={耗时值}
+              收尾={下一条 === undefined || 下一条.kind === 'user'}
+            />
           )
-        }
-        const 下一条 = shown[index + 1]
-        const 本条 = 毫秒(turn.ts)
-        const 耗时值 = 上次用户 > 0 && 本条 !== undefined && 本条 > 上次用户 ? 本条 - 上次用户 : undefined
-        return (
-          <助手回合
-            key={`${String(turn.seq)}-${String(index)}`}
-            turn={turn}
-            model={view.model}
-            durationMs={耗时值}
-            收尾={下一条 === undefined || 下一条.role === 'user'}
-          />
-        )
         })
       })()}
 
