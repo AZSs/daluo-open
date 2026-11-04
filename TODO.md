@@ -1240,6 +1240,27 @@
       `rgb(22, 23, 26)` = `--panel`，与侧栏/右栏一致；thread 里用户行/工具行卡片的边框仍清楚；
       截图 `.scratch/conv-white-evidence/`。typecheck 0；vite build；`npm run check` 全绿。
       spec `spec/web-ui.md` 演进节「会话区底色与侧栏/右栏统一」。
+    - [x] **模块 13：智能体团队 + 后台任务（2026-11-04；用户对四问定稿「只读，可以加认领，其他的都同意」）**：
+      用户截了 DSH GUI 的「智能体团队弹窗 / 子智能体下拉 / 后台任务下拉」问「这里有做不」；先出 7 帧原型
+      `packages/web/prototype/module13-team-tasks.html`（顶栏读数 / 团队浮层 / 任务展开 / 子智能体 / 后台任务 /
+      空态 / 暗色），用户四答定稿后落地。**唯一写操作 = 认领**（其余只读）。
+      页面：`packages/web/src/components/TaskPanels.tsx`（`PanelChips` + `TaskPanelPopover` 三弹层）+
+      `taskPanels.ts`（纯格式化：时长 / 读数 / 筛选映射 / 认领出现条件）+ `useTaskPanels.ts`（三路
+      `Promise.allSettled` + 4s 轮询 + 动作后静默刷新）；`TopBar` 加 `panels` 插槽、`ConversationView` 接线。
+      服务端：`packages/server/src/team-panel.ts`（`/team` 读面组装：durable phase→派生状态回落、ready/计数/
+      写作用域告警读时派生、任务按 `task-<n>` 数字 id 升序；`/team/claim` 走 TeamService CAS，TeamError 映射进
+      封闭错误码词表：404 `not-found` / 409 `conflict` + `stale:true` / 会话在跑或外部写者 409 `busy`）+
+      `server.ts` 新路由 `/team`、`/team/claim`、`/subagents`（label/taskStatus/elapsedMs/replyTail）、
+      `/subagents/stop`、`/tasks/clear`；`GET /tasks` 收口成统一执行态 + 输出尾巴 ≤4000。
+      core（不动事件契约）：`AsyncAgentTask.startedAt/finishedAt`（进程内字段）、`BackgroundRegistry.clearFinished()`、
+      `RunInput.onTeamService`（server 按日志文件存运行中的 TeamService，`/team` 用它保持 running 真实）。
+      验证：server `team-panel.test.ts` 9/9（含任务数字 id 升序、认领 CAS 语义）+ `team.test.ts` 6/6（端点形状/
+      状态码/stale 语义/清空只清终态）；core `task-list.test.ts` fixture 更新；web `taskPanels.test.ts` 12/12；
+      `npm run typecheck` 0；`npm run build -w @daluo/web`；**活体 CDP**（真 serve + 真团队日志 + 进程内 spawn，
+      1120×900）：顶栏三读数与单行标题、团队浮层 9 成员 + 5 任务 + 筛选计数、待认领 task-13 认领后
+      `/team` 回 `status:in_progress owner:lead revision:2` 且卡不跳位、子智能体 3 行（时长每秒走 / 停止键）、
+      后台任务 3 运行 + 已结束 1 →「查看已结束」→ `清空` 后「已结束 0」而运行中仍在、暗色、空团队会话空态、
+      控制台零错误。spec `spec/web-ui.md` 模块 13；原型状态 `packages/web/prototype/README.md` 改「已落地」。
     - [x] **模块 12：回合文件改动卡（Codex 式）**（2026-11-04；用户定稿四答：「按服务端算，只允许最后一轮，
       放回合末尾，默认展开」）。
       用户在会话流里指着 Codex 的「已编辑 12 个文件 +310 −18」卡问「为什么这里不展示文件有修改的文件呢，类似codex」。

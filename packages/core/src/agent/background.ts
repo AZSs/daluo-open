@@ -185,6 +185,25 @@ export class BackgroundRegistry {
   list(): BackgroundTask[] {
     return [...this.tasks.values()]
   }
+
+  /**
+   * 清掉**已结束**的任务条目（页面「清空」的落点；运行中的不进）。
+   *
+   * 为什么 registry 需要这个：后台任务是进程内运行态（原则①豁免），没有 TTL、也不进日志——
+   * 进程活多久，条目就攒多久。页面把「已结束 14」清掉后，数字要真的降下来（只清 UI 等于假清）。
+   *
+   * @returns 清掉的条数（= 页面可据以显示「已清空 N 条」）。
+   */
+  clearFinished(): number {
+    let removed = 0
+    for (const [taskId, task] of this.tasks) {
+      if (task.status === 'running') continue
+      this.tasks.delete(taskId)
+      this.children.delete(taskId)
+      removed += 1
+    }
+    return removed
+  }
 }
 
 let singleton: BackgroundRegistry | undefined

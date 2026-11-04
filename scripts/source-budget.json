@@ -1,9 +1,9 @@
 {
   "redline": 800,
   "files": {
-    "packages/server/src/server.ts": 4607,
+    "packages/server/src/server.ts": 4600,
     "packages/core/src/agent/team/service.ts": 1530,
-    "packages/core/src/agent/runner.ts": 1298,
+    "packages/core/src/agent/runner.ts": 1301,
     "packages/core/src/session/event/schema.ts": 1085,
     "packages/core/src/terminal/session.ts": 868,
     "packages/core/src/session/storage/jsonl.ts": 809,
@@ -427,6 +427,19 @@
       "from": 4528,
       "to": 4592,
       "reason": "模块 12（回合文件改动卡）：+64 行 = 两条路由（`GET /turn-changes`、`POST /turn-undo`）的 HTTP 外壳（会话文件名解析、日志还原、running 守卫、JSON/409 的映射，共约 62 行）+ 顶部 import 1 行。统计算法与撤销逻辑**不在** server.ts：`packages/server/src/turn-changes.ts`（+250 行）承接，喂给它的只有 `{cwd, view}`。可移植形态：把两条路由挂进路由表时只留 `run` 一行转调（下一轮拆 `server/routes/` 时一起做）。"
+    },
+    {
+      "date": "2026-11-04",
+      "file": "packages/core/src/agent/runner.ts",
+      "from": 1298,
+      "to": 1301,
+      "reason": "模块 13（智能体团队面板，spec/web-ui.md）：`RunInput` 增一行可选回调 `onTeamService`（声明 1 行 + Root 装配后调用 1 行，净 +3 含空行）。**为什么必须加在这只文件**：成员「运行中」是派生量（spec/agent-team.md 决策 11），只活在 runner 自建的 TeamService 的进程内 running 集合里；日志只有 durable phase（active 分不出在跑还是空闲）。服务端拿不到那只实例就只能把 active 一律说成空闲——假话。**为什么不是把服务交给载体建**：TeamService 需要 runner 内部的 spawnPeer/事件注入口，载体注入的替身会让根会话的队友无法真 spawn。回调只交出只读视图入口（`listMemberViews`/`queryTaskBoard`），写仍走 `/team/claim` 的 CAS。**治本路径**：本文件贴着 ceiling，下次再为它加能力前先把 RunInput 的回调项收成一组（触发条件：再加 ≥1 个回调或 ≥10 行）。"
+    },
+    {
+      "date": "2026-11-04",
+      "file": "packages/server/src/server.ts",
+      "from": 4607,
+      "to": 4600
     }
   ]
 }

@@ -3715,6 +3715,69 @@ PDF 真文件（589 字节最小 PDF）选中后 `.pv-pdf` iframe 419×758、子
 4. 终端分屏只支持两块（上 + 下），不能继续嵌套；比例可拖但不能把任一块压到 25% 以下。
 5. 三栏里的「文件树/预览/附栏」头只在三栏模式出现；单/双栏沿用 P0/P1 的 tab 内布局（不重复摊开树）。
 
+**模块 13：智能体团队 + 后台任务（2026-11-04 实现；用户对四问定稿「只读，可以加认领，其他的都同意」）**
+原型 `packages/web/prototype/module13-team-tasks.html`（7 帧，已定稿）。此前团队读面只在 CLI/TUI，Web 侧只有
+一条 `GET /tasks`；这一片把「有多少活」搬上顶栏，把团队成员 / 共享任务 / 子智能体 / 后台任务搬进三个弹层。
+
+| 面 | 落地 |
+|---|---|
+| 顶栏读数 | 团队按钮常在（`⊛ 智能体团队` + badge = 花名册人数，有成员在跑补绿点）；`N 个子智能体` / `N 个后台任务运行中` 两个 chip **0 个整条不出现**（不做「0 个后台任务」的常驻噪音）。三个读数来自 `/team` `/subagents` `/tasks` 三个快照，4s 轮询 + 动作后静默刷新 |
+| 团队浮层（成员） | 双列网格：**Lead 合成卡**（`lead` / LEAD 角标 / 「当前会话 · 决策与合议」，会话在跑=运行中、否则空闲——`fold.team.members` 不含 Lead，见边界⑤）+ 每成员 name / kind 角标（临时 / 席位）/ 未读角标 / 职责 / 派生状态点（运行中·空闲·可唤醒·启动中·失败 + 错误原话）；头行计数「运行中 N · 空闲 N · 启动中 N · 失败 N」 |
+| 共享任务板 | 筛选 chips `全部 / 待认领 / 进行中 / 已完成`（计数来自服务端 `counts`，**不受筛选影响**）；任务卡：状态点 + 主题 + 状态字（pending 且就绪 = 待认领，未就绪 = **被阻塞**）+ 描述两行 + `task-N` / Owner / 写入范围 + `展开`；展开显示 revision（CAS 口径）/ 阻塞 / 写入范围 chips / 核验义务 / 两侧都提示的写作用域重叠告警（advisory，不阻塞）；`hasMore` 时提示还有 N 条 |
+| 认领（唯一写操作） | 只有 `pending + ready` 的卡出现 `认领`；点击 `POST /team/claim`（带卡上的 revision，CAS）→ 成功静默刷新（状态变进行中、Owner lead、revision+1）；**会话在跑时按钮禁用**并给原因（任务板同时只许一个写者，服务端 409 `busy` 兜底）；revision 过期给「这张任务刚被改过（revision 过期）：读数已刷新，请再试一次」，不原样抛长句 |
+| 子智能体浮层 | 每行 `subagent` + **标题（label 优先，缺省回退 agentId）** + 副行（运行中「正在跑…」，终态给输出尾巴，无产出如实「（无文本产出）」）+ 统一状态字 + 时长（运行中每秒走，来自进程内 `startedAt`）+ `■` 停止（`POST /subagents/stop`）；头行分四格：运行中 / 已完成 / 失败 / 已停止 |
+| 后台任务浮层 | 每行 `bash` + 命令（单行省略）+ `task-N` / 已运行时长 / exit code / 输出截断标记 + 状态字 + `■` 停止 + 输出展开（`outputTail`，≤4000 字符，空输出如实「（无输出）」）；底栏 `查看已结束 N / 只看运行中` 切换 + `清空`（`POST /tasks/clear`，只清已结束条目，运行中不动） |
+| 空态 | 团队浮层无成员时只有 Lead 卡，任务板 0 条说「**还没有**共享任务——Lead 建的活会出现在这里（轮询自动刷新）」（筛选造成的空才说「这个筛选下没有任务」）；子智能体 / 后台任务各自空句；顶栏 0 个时那两个 chip 整条不出现 |
+| 深浅色 | 全用现有 token（`--panel/--border/--accent/--green/--amber/--red/--mono`），暗色同套；弹层 `--shadow-lg`，遮罩点掉关闭（弹层自身不吃点击） |
+
+**服务端**（`packages/server/src/team-panel.ts` 新模块 + `server.ts` 路由）：
+
+- `GET /team?session=<日志文件名>&status=&ready=&limit=&offset=`：`{teamId, running, members[], counts{pending,in_progress,completed}, tasks{total,hasMore,tasks[]}, warnings[], failures[]}`。
+  `members[]` 字段 `name/id/description/context/kind/phase/status/unread/error?`；`status` 派生四态
+  **running / idle / provisioning / failed**（`running` 来自进程内运行 Set；没有运行中 TeamService 时 durable phase
+  回落 **active→idle**，绝不假装在跑）；released 成员不出现。任务字段 = `fold` 的 Task + `ready`（blockedBy 全部
+  completed 且自身 pending）。任务顺序按 `task-<n>` 的**数字 id 升序**（fold 数组是「最后一次快照追加顺序」，
+  认领/改状态会把卡挪到末尾——顺序属呈现约定，服务端一处排）。非法 `status/ready/limit/offset` ⇒ 400。
+- `POST /team/claim {session,taskId,expectedRevision}`：唯一写操作。`TeamError` 映射进封闭错误码词表——
+  `TEAM_TASK_NOT_FOUND` ⇒ 404 `not-found`；`TEAM_TASK_STALE_REVISION` ⇒ 409 `conflict` + `stale:true`；
+  `TEAM_TASK_NOT_CLAIMABLE` / `TEAM_TASK_BLOCKED` / 缺字段 ⇒ 400 / 409；**会话在跑（`/running` 或 runningLogs）
+  或存在外部写者（`liveWriterPid`）⇒ 409 `busy`**；成功回 `TaskView`（revision 已 +1）。
+- `GET /subagents`：进程内 `AsyncAgentRegistry` 快照 `{agentId,label?,taskStatus,statusText,startedAt,finishedAt?,elapsedMs,replyTail?}`，
+  排序运行中在前、`startedAt` 降序；`POST /subagents/stop {agentId}` ⇒ `{stopped:true|false}`（未知 404）。
+- `POST /tasks/clear`：`backgroundRegistry().clearFinished()` ⇒ `{cleared:n}`，只删**非 running** 的 tasks + children；
+  不动事件日志、不动会话真相。`GET /tasks` 同时收口到统一执行态（`taskStatus` + `statusText` + `outputTail≤4000`）。
+- core 侧（不动事件契约）：`AsyncAgentTask` 加进程内 `startedAt/finishedAt`；`BackgroundRegistry.clearFinished()`；
+  `RunInput.onTeamService` 把根自己建的 TeamService 交给 server（`/chat` 存进按日志文件索引的表，`/team` 读）。
+
+**边界（如实记）**：
+1. **只读 + 认领**：面板不提供完成 / 指派 / 编辑 / 解绑（用户定稿①）；写操作只有「认领给当前会话（Lead）」。
+2. **认领是 CAS**：必须带卡上的 `expectedRevision`；过期不静默覆盖（409 + `stale:true`，页面提示刷新再试）。
+   会话在跑时**服务端拒绝**（409 `busy`）——不是靠按钮禁用兜底。
+3. **团队读数是「日志 durable 态 + 进程内运行态」的合并**：serve 重启后 durable phase 仍是 active 但没人跑，
+   面板显示**空闲**（不伪造 running）；子智能体与后台任务两个登记表是**进程内**的，重启即空（与 dsh 同口径，
+   非会话真相，见 `CLAUDE.md` 原则 1 豁免）。
+4. **后台任务「清空」只清 registry 条目**（用户定稿③）：已结束的命令/输出不再出现在面板，但事件日志里的对应
+   工具结果不动——清的不是真相。
+5. **Lead 卡前端合成**（用户定稿④）：`fold.team.members` 没有 Lead 这条；姓名/id 固定 `lead`，描述「当前会话 ·
+   决策与合议」，状态只由会话是否在跑决定，不参与花名册计数之外的任何逻辑。
+6. **刷新靠轮询**（4s + 动作后刷）：不为团队/子智能体/任务新开 SSE 事件类型（`/events` 的现有事件仍驱动会话流）。
+7. **「查看已结束」是本地切换**：`/tasks` 一次返回全部（运行中 + 已结束），切换不发请求；任务多时未做分页。
+8. 任务顺序是**服务端一处排**（`task-<n>` 数字升序），不是 fold 顺序——否则每次认领那张卡都会跳到最底下。
+
+**判据**：server `team-panel.test.ts` 9/9（durable 派生 active→idle / provisioning / failed、released 排除、未读、
+ready+counts+筛选+分页、warnings、service 与 fallback 等价、**任务数字 id 升序**、认领 CAS 语义、查询串非法值、
+后台任务统一文案与输出尾巴有界）；server `team.test.ts` 6/6（`/team` 形状与 404/400 边界、`/team/claim` 成功与 stale
+⇒ 409 `{code:'conflict',stale:true}` + 缺字段 400 / 未知任务 404 / 未知会话 404、`/subagents` 列表与 stop、
+未知 404、`/tasks/clear` 只清终态）；core `task-list.test.ts` fixture 随 `startedAt` 更新；web `taskPanels.test.ts`
+12/12（时长格式化、成员四态与读数、Lead 合成、子智能体 label 优先/副行/四格、后台任务读写数、筛选映射、
+`待认领/被阻塞` 状态字、认领出现条件、重叠告警两侧提示）；`npm run typecheck` 0；`npm run build -w @daluo/web`；
+**活体 CDP**（真 serve + 真团队日志 + 进程内 spawn，1120×900）：顶栏出现「⊛ 智能体团队 9 / 3 个子智能体 /
+3 个后台任务运行中」且标题单行省略；团队浮层 9 张成员卡（失败卡红框 + 错误原话）+ 5 张任务卡 + 筛选计数
+`2/2/1`；待认领 task-13 点 `认领` ⇒ `/team` 回 `status:in_progress, owner:lead, revision:2`、计数 `1/3/1`、
+按钮消失且卡片**不跳位**；展开卡显示 revision / 写入范围 chips / 两条重叠告警；子智能体 3 行（运行中 32 秒 /
+已完成 / 失败 + 输出尾）；后台任务 3 条运行中 + 已结束 1 ⇒ 「查看已结束」出已完成行（exit 0）⇒ `清空` 后
+「已结束 0」而 3 条运行中仍在；暗色浮层同套 token；空团队会话只有 Lead 卡 + 「还没有共享任务」；控制台零错误。
+
 **模块 12：回合文件改动卡（2026-11-04 实现；用户定稿「按服务端算，只允许最后一轮，放回合末尾，默认展开」）**
 原型 `packages/web/prototype/module12-file-changes.html`（5 卡，已按四答定稿；功能 spec 见
 `spec/web-turn-changes.md`）。

@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { answerAsk, fetchRunning, setSessionProfile, type AnswerBody } from '../api.ts'
+import { useTaskPanels } from '../useTaskPanels.ts'
+import type { PanelKind } from '../taskPanels.ts'
 import type { ThreadState } from '../useThread.ts'
 import { PermissionBar, type ExpiredAsk } from './AskCards.tsx'
+import { PanelChips, TaskPanelPopover } from './TaskPanels.tsx'
 import { Composer } from './Composer.tsx'
 import { Thread } from './Thread.tsx'
 import { TopBar } from './TopBar.tsx'
@@ -38,6 +41,9 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
   // 409（来晚了/回合已结束）的确认留痕：用户定稿「过期卡留在消息流里可追溯」。
   const [expired, setExpired] = useState<readonly ExpiredAsk[]>([])
   const [profileError, setProfileError] = useState<string | null>(null)
+  // 模块 13：顶栏三个读数 + 弹层（团队 / 子智能体 / 后台任务）。数据轮询在 hook 里（4s）。
+  const panels = useTaskPanels(session)
+  const [panel, setPanel] = useState<PanelKind | null>(null)
   const threadRef = useRef<HTMLDivElement>(null)
   const reloadRef = useRef(thread.reload)
   reloadRef.current = thread.reload
@@ -136,7 +142,25 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
 
   return (
     <div className="view" style={{ display: 'flex' }}>
-      <TopBar title={title} running={busy} showShare onToggleTheme={onToggleTheme} onTrajectory={onTrajectory} />
+      <TopBar
+        title={title}
+        running={busy}
+        showShare
+        onToggleTheme={onToggleTheme}
+        onTrajectory={onTrajectory}
+        panels={
+          <PanelChips
+            team={panels.team}
+            agents={panels.agents}
+            jobs={panels.jobs}
+            open={panel}
+            onOpen={(kind) => { setPanel((current) => (current === kind ? null : kind)) }}
+          />
+        }
+      />
+      {panel === null || session === null ? null : (
+        <TaskPanelPopover kind={panel} panel={panels} session={session} onClose={() => { setPanel(null) }} />
+      )}
 
       <div className="thread" ref={threadRef}>
         {thread.stream === 'closed' && thread.view !== null ? (

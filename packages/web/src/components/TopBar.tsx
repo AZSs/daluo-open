@@ -1,7 +1,14 @@
+import type { ReactNode } from 'react'
+
 interface TopBarProps {
   readonly title: string
   readonly running: boolean
   readonly onToggleTheme: () => void
+  /**
+   * 顶栏中段的**读数/入口**插槽（模块 13：团队按钮 + 子智能体/后台任务 chip）。
+   * 为什么是插槽而不是给 TopBar 传三份数据：空态页没有团队（无会话），TopBar 不该知道这些概念。
+   */
+  readonly panels?: ReactNode
   /** 空态只有「主题 / 更多」两个按钮（原型口径）；会话页多一个分享。 */
   readonly showShare?: boolean
   /** 打开整页轨迹（`▤` 按钮；只有会话页给）。 */
@@ -9,7 +16,7 @@ interface TopBarProps {
 }
 
 /** 顶栏：标题 + 状态 chip + 右侧字形按钮（TUI 字形：◐ 主题 / ↗ 分享 / ⋯ 更多）。 */
-export function TopBar({ title, running, onToggleTheme, showShare = false, onTrajectory }: TopBarProps) {
+export function TopBar({ title, running, onToggleTheme, panels, showShare = false, onTrajectory }: TopBarProps) {
   return (
     <header className="topbar">
       <div className="title" id="conv-title">
@@ -22,6 +29,7 @@ export function TopBar({ title, running, onToggleTheme, showShare = false, onTra
       ) : (
         <span className="chip">就绪</span>
       )}
+      {panels}
       <span className="chip">deepseek-v4</span>
       <div className="grow" />
       {onTrajectory === undefined ? null : (
