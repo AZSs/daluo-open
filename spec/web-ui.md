@@ -3782,3 +3782,28 @@ typecheck 0；vite build；活体 CDP（真 serve + 真影子仓，1440×900）�
 下一条消息真不装；内置 403；装配失败原话；401）；web `pluginPageText.test.ts` 5/5；typecheck 0；vite build；
 活体 CDP（真 serve，1440×900）：设置 → 插件页打开、内置 6 张卡全锁、搜索筛选、用户插件停用/启用往返 +
 `schema/settings.schema.json` 随注册表重生成、设置文件真写、刷新后状态保持。
+
+---
+
+## 演进：会话区底色与侧栏/右栏统一（2026-11-04，用户反馈「会话区需要白色，和其他几个窗口一致」）
+
+**症状**：会话区（`.main`）底色用 `--bg`（亮色 `#f6f6f7` / 暗色 `#0e0f11`），而侧栏、右栏、卡片（`.sidebar` /
+`.dock` / `.composer` / 工具行）用 `--panel`（亮色 `#fff` / 暗色 `#16171a`）。亮色下会话区是一整块**灰底**，
+和两边白底窗口并排时像"没刷完"；用户截图圈出会话区空白处（以 DSH 的白底对话区为参照），要求会话区也白。
+
+**改法**（`packages/web/src/styles/app.css`，只动会话区自己的三处面）：
+- `.main`：`background: var(--bg)` → `var(--panel)`（会话区与侧栏/右栏同底色；亮色白、暗色面板色，两套主题都成立）
+- `.topbar`：`color-mix(in srgb, var(--bg) 80%, var(--panel) 20%)` → `var(--panel)`（原先单独挂一条灰带，
+  和白底会话区接不上；侧栏/右栏的头也都是 `--panel`）
+- `.composer-wrap`：渐隐终点 `var(--bg)` → `var(--panel)`（输入区上方的渐隐必须落在会话区自己的底色上，
+  否则底部透出一条灰带）
+
+**未动（如实记）**：①`body` 的 `--bg` 保持原样——三栏完全盖住它，改它只会让页面外圈变样；②设置页 / 轨迹页
+仍按 `--bg` 画布（它们是独立整页，本片只收「会话区」这一面；要不要一起白化是另一个决定）；③老原型
+（module1/11/12 等 HTML 里的 `.main`）仍写 `--bg`，本片以用户最新口径为准，后续重绘原型时一并改。
+
+**判据**：`vite build`；活体 CDP（真 serve + 临时 light 配置，1440×900）：`.main` / `.topbar` computed
+`rgb(255, 255, 255)`（与侧栏/右栏同白），thread 顶部用户行与工具行卡片的 `--border` 仍可见，空态页同底色；
+暗色切 `data-theme="dark"` 后 `.main` computed `rgb(22, 23, 26)` = `--panel`（不再是更暗的 `#0e0f11`，
+与侧栏/右栏一致）。截图：`.scratch/conv-white-evidence/`（`light-conv.png` / `light-top.png` /
+`light-empty-view.png` / `dark-conv2.png`）。
