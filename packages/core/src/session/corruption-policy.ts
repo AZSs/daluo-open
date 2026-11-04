@@ -65,7 +65,7 @@ export interface TruthReadPath {
 }
 
 /**
- * 第一方包读真相的全部路径（**27 条 / 27 文件**，2026-10-14 第 64 批 +`G8-16`；2026-10-13 实测，探针见
+ * 第一方包读真相的全部路径（**28 条 / 28 文件**，2026-10-14 第 64 批 +`G8-16`；2026-10-13 实测，探针见
  * `.scratch/g3-38-2026-10-10/probe-truth-readers.mjs`；2026-10-16 TUI 刀16 +`cli/src/tui/tui.ts`，
  * 刀17b +`cli/src/tui/resume.ts`，刀17e +`cli/src/tui/compact.ts`，刀59 +`cli/src/tui/session.ts`
  * ——会话装配从 `tui.ts` 拆出去，那里的标题回读是一个新的读点，**拆文件不等于拆掉登记**；
@@ -269,5 +269,12 @@ export const TRUTH_READ_PATHS: readonly TruthReadPath[] = [
     policy: 'tolerate-last-line',
     notice: 'repairs-ledger',
     why: '服务端 17 处读点全写成 `onTruncated: () => undefined`（**不回告调用方**），但修复动作**确实落账** ⇒ notice 记 `repairs-ledger` 而非「无」。单响应面不带标记，已如实登记在 spec 边界。',
+  },
+  {
+    file: 'packages/server/src/team-panel.ts',
+    entry: 'EventLog.restore',
+    policy: 'tolerate-last-line',
+    notice: 'repairs-ledger',
+    why: '模块 13 的 `/team`（读投影）与 `/team/claim`（读-判-写：restore → TeamService 校验 revision → append）都重开会话日志：末行残行容忍、修复动作落账（与 `server.ts` 的 17 处同款 `onTruncated: () => undefined`，单响应面不带标记）。**为什么单列一条**：路由体从 `server.ts` 拆到本模块（源码预算），读点跟着文件走——拆文件不等于拆掉登记。',
   },
 ]

@@ -116,6 +116,13 @@ export * from './agent/run-registry.ts'
 // 后台子代理的运行态（刀73b）：`runningBackgroundSubagents()` 是从**策展面**提到 index.ts 的唯一一件，
 // 其余（registry 那只带 stop/send/spawn 的手）留在内部门——策展面 ⊆ 内部面这条闸要求这里也能拿到。
 export * from './agent/async-agent.ts'
+// 统一执行态（运行中/已完成/失败/已停止）与四个来源的穷尽映射——页面/服务端不得各写一份文案。
+export { FROM_ASYNC_AGENT, FROM_BACKGROUND, FROM_MEMBER_RUN, TASK_STATUS_LABEL, isTerminal, statusLabel } from './agent/task-status.ts'
+export type { TaskKind, TaskStatus } from './agent/task-status.ts'
+// 团队协作态（spec/agent-team.md）：服务端 /team 端点要读花名册/任务板、/team/claim 要复用同一套 CAS 语义。
+export { LEAD_ID, LEAD_NAME, TEAM_DEFAULTS, TeamError, TeamService } from './agent/team/service.ts'
+export type { MemberLifecycleStatus, MemberView, TaskQuery, TaskQueryResult, TaskView, TeamServiceOptions, WriteScopeWarning } from './agent/team/service.ts'
+export { isNormalizedWriteScope, normalizeWriteScope, normalizeWriteScopes, scopesOverlap } from './session/team-write-scope.ts'
 export * from './agent/budget.ts'
 export * from './agent/auto-plan.ts'
 export * from './agent/assembly.ts'

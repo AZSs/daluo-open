@@ -412,6 +412,8 @@ export interface RunInput {
    * Root log，否则 A 建的任务 B 看不到，「共享任务板」名存实亡。Root 自己不传（用本会话 log 自建）。
    */
   teamService?: TeamService
+  /** Root 自建 TeamService 后回调一次（peer 复用注入实例，不回调）：`/team` 的「运行中」只能来自它。 */
+  onTeamService?: (service: TeamService) => void
 }
 
 // 对外产物与结束原因搬到了 `run-output.ts`（纯声明，刀50 顺手把 runner 从预算 ceiling 上挪下来）：
@@ -880,6 +882,7 @@ export class AgentRunner {
             return peerLog.snapshot().some((e) => e.type === 'message/user' && e.content === prompt)
           },
         })
+        input.onTeamService?.(bound)
       }
       registry.registerMany(createTeamTools({ service: bound, caller: teamName, depth }))
       taskSources.members = bound // task_list 的成员来源（enableTeam 才有）

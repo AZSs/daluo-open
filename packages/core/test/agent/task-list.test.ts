@@ -18,7 +18,7 @@ import type { MemberRunStatus } from '../../src/agent/team/service.ts'
 const bg = (taskId: string, status: BackgroundTaskStatus, output = ''): BackgroundTask =>
   ({ taskId, command: `echo ${taskId}`, status, output, startedAt: '2026-09-13T00:00:00.000Z' })
 const ag = (agentId: string, status: AsyncAgentStatus, reply?: string): AsyncAgentTask =>
-  ({ agentId, status, logFile: '/tmp/x.jsonl', ...(reply === undefined ? {} : { reply }) })
+  ({ agentId, status, logFile: '/tmp/x.jsonl', startedAt: '2026-09-13T00:00:00.000Z', ...(reply === undefined ? {} : { reply }) })
 const mem = (name: string, status: MemberRunStatus, reply?: string): { name: string; status: MemberRunStatus; reply?: string } =>
   ({ name, status, ...(reply === undefined ? {} : { reply }) })
 

@@ -622,3 +622,124 @@ export function togglePlugin(id: string, enabled: boolean): Promise<{
 }> {
   return 请求('/plugins/toggle', JSON_POST({ id, enabled }))
 }
+
+// ── 模块 13：智能体团队 + 子智能体 + 后台任务（`/team`、`/subagents`、`/tasks`） ──
+
+/** 统一执行态（`agent/task-status.ts` 的四个字面量；服务端把文案也给了，页面不重写）。 */
+export type TaskStatusData = 'running' | 'completed' | 'failed' | 'cancelled'
+
+/** 成员编制态（spec 决策 11：`status` 是派生量，`phase` 是落盘事实）。 */
+export interface TeamMemberData {
+  readonly name: string
+  readonly id: string
+  readonly description: string
+  readonly context: 'fresh' | 'fork'
+  readonly kind: 'temp' | 'seat'
+  readonly phase: 'provisioning' | 'active' | 'failed' | 'released'
+  readonly status: 'running' | 'idle' | 'provisioning' | 'failed' | 'released'
+  readonly unread: number
+  readonly error?: string
+}
+
+export interface TeamTaskData {
+  readonly id: string
+  readonly subject: string
+  readonly description: string
+  readonly status: 'pending' | 'in_progress' | 'completed'
+  readonly ownerName?: string
+  readonly blockedBy: readonly string[]
+  readonly writeScopes: readonly string[]
+  readonly obligations: readonly string[]
+  readonly revision: number
+  /** 读时派生：blockedBy 全 completed（spec 决策 18）。 */
+  readonly ready: boolean
+}
+
+export interface TeamWarningData {
+  readonly taskId: string
+  readonly otherTaskId: string
+  readonly a: string
+  readonly b: string
+}
+
+export interface TeamPanelData {
+  readonly session: string
+  readonly teamId: string
+  readonly running: boolean
+  readonly members: readonly TeamMemberData[]
+  readonly tasks: { readonly tasks: readonly TeamTaskData[]; readonly total: number; readonly hasMore: boolean }
+  /** 不受筛选影响的总数（chip 上印「待认领 5」用）。 */
+  readonly counts: { readonly pending: number; readonly in_progress: number; readonly completed: number }
+  readonly warnings: readonly TeamWarningData[]
+  readonly failures: readonly string[]
+}
+
+/** 任务板筛选（`/team` 的查询串；筛选规则在服务端一处算）。 */
+export interface TeamTaskFilter {
+  readonly status?: 'pending' | 'in_progress' | 'completed'
+  readonly ready?: boolean
+}
+
+/** 团队读面（真相 = fold 的 team 投影；`running` = 本进程此刻在跑）。 */
+export function fetchTeam(session: string, filter: TeamTaskFilter = {}): Promise<TeamPanelData> {
+  const params = new URLSearchParams({ session })
+  if (filter.status !== undefined) params.set('status', filter.status)
+  if (filter.ready !== undefined) params.set('ready', filter.ready ? '1' : '0')
+  return 请求<TeamPanelData>(`/team?${params.toString()}`)
+}
+
+/** 认领一张就绪任务（本模块**唯一**写操作；CAS 带 revision——过期 → 409 `stale`）。 */
+export function claimTeamTask(session: string, taskId: string, expectedRevision: number): Promise<{ readonly ok: true; readonly task: TeamTaskData }> {
+  return 请求('/team/claim', JSON_POST({ session, taskId, expectedRevision }))
+}
+
+export interface SubagentData {
+  readonly agentId: string
+  /** 屏上标题（派活那句话/角色名）；缺省时页面回落 agentId。 */
+  readonly label?: string
+  readonly taskStatus: TaskStatusData
+  readonly statusText: string
+  readonly startedAt: string
+  readonly finishedAt?: string
+  /** 已运行/总耗时（ms；服务端按 startedAt/finishedAt 算，页面只格式化）。 */
+  readonly elapsedMs: number
+  /** 最终产出（终态有；有界尾巴）。 */
+  readonly replyTail?: string
+}
+
+/** 进程内子智能体清单（重启即空，与 `task_list task=subagent` 一致）。 */
+export function fetchSubagents(): Promise<{ readonly agents: readonly SubagentData[] }> {
+  return 请求('/subagents')
+}
+
+/** 停掉一只运行中的子智能体（幂等：终态/未知 → 404 或 `{stopped:false}`）。 */
+export function stopSubagent(agentId: string): Promise<{ readonly stopped: boolean }> {
+  return 请求('/subagents/stop', JSON_POST({ agentId }))
+}
+
+export interface BackgroundTaskData {
+  readonly taskId: string
+  readonly command: string
+  readonly taskStatus: TaskStatusData
+  readonly statusText: string
+  readonly startedAt: string
+  readonly outputTail: string
+  readonly outputBytes: number
+  readonly exitCode?: number
+  readonly exitLabel?: string
+  readonly truncated?: true
+}
+
+/** 后台任务（bash）清单：进程内运行态（原则①豁免）。 */
+export function fetchBackgroundTasks(): Promise<{ readonly tasks: readonly BackgroundTaskData[] }> {
+  return 请求('/tasks')
+}
+
+export function stopBackgroundTask(taskId: string): Promise<{ readonly stopped: boolean }> {
+  return 请求('/task-stop', JSON_POST({ taskId }))
+}
+
+/** 清空**已结束**的后台任务（运行中的不动）；返回真删掉的条数。 */
+export function clearFinishedTasks(): Promise<{ readonly cleared: number }> {
+  return 请求('/tasks/clear', JSON_POST({}))
+}

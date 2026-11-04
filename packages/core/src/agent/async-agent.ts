@@ -82,6 +82,13 @@ export interface AsyncAgentTask {
   /** 子代理 session 路径（供 subagent_send 续写）。 */
   logFile: string
   /**
+   * 起来的时间（ISO）与结束时间（终态时写）——**进程内展示字段**（原则①豁免：进程死即灭，
+   * 不进事件日志、不参与 fold/snapshot）。页面「N 个子智能体」要显示「已运行 12 分 26 秒」，
+   * 没有它就只能显示「运行中」——那是另一句信息量更低的话。
+   */
+  startedAt: string
+  finishedAt?: string
+  /**
    * 给人看的一小段（刀73b）：角色名优先，没有角色就是派活那句话。**只给屏上的常驻读数用**
    * （状态栏「还有几个在跑」、`/status` 的一条一行）——`agentId` 是排障用的，屏上没人靠它认识任务。
    */
@@ -129,7 +136,13 @@ export class AsyncAgentRegistry {
     const id = agentId ?? `agent-${this.seq}`
     mkdirSync(SUBAGENTS_DIR, { recursive: true })
     const logFile = join(SUBAGENTS_DIR, `${id}.jsonl`)
-    const task: AsyncAgentTask = { agentId: id, status: 'running', logFile, ...(label !== undefined ? { label } : {}) }
+    const task: AsyncAgentTask = {
+      agentId: id,
+      status: 'running',
+      logFile,
+      startedAt: new Date().toISOString(),
+      ...(label !== undefined ? { label } : {}),
+    }
     this.tasks.set(id, task)
     const controller = new AbortController()
     this.controllers.set(id, controller)
@@ -140,12 +153,14 @@ export class AsyncAgentRegistry {
         if (task.status === 'running') {
           task.status = r.status
           task.reply = r.reply
+          task.finishedAt = new Date().toISOString()
         }
       } catch (error) {
         // 被打断（stop abort）→ 保持 stopped，不覆盖为 failed
         if (task.status === 'running' && !controller.signal.aborted) {
           task.status = 'failed'
           task.reply = error instanceof Error ? error.message : String(error)
+          task.finishedAt = new Date().toISOString()
         }
       }
     })()
@@ -163,6 +178,7 @@ export class AsyncAgentRegistry {
     const controller = this.controllers.get(agentId)
     if (!task || task.status !== 'running') return { stopped: false }
     task.status = 'stopped'
+    task.finishedAt = new Date().toISOString()
     controller?.abort() // 真 abort：打断子代理 request step 的 LLM 调用
     return { stopped: true }
   }

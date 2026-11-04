@@ -90,7 +90,8 @@ import type { PolicyProfile } from '@daluo/core'
 import type { AskQuestion } from '@daluo/core/internal'
 import { HEARTBEAT_FRAME, HEARTBEAT_MS, RESET_FRAME, followSession, resolveSessionFile } from './events.ts'
 import { fileErrorStatus, listWorkspace, rawContentType, readWorkspaceBytes, readWorkspaceText, resolveWorkspacePath, statWorkspaceVersion } from './files.ts'
-import { backgroundRegistry } from '@daluo/core/internal'
+import { backgroundRegistry, type TeamService } from '@daluo/core/internal'
+import { mapBackgroundTask, teamRoutes } from './team-panel.ts'
 import { feedbackEntries, recordFeedback, retractFeedback } from '@daluo/core/internal'
 import { activeProvider, configFilePath, loadUserConfig, normalizeProviderModels, providerNameOf, saveUserConfig, userConfigDir } from '@daluo/core/internal'
 import {
@@ -430,8 +431,6 @@ function json(status: number, body: unknown, headers: Record<string, string> = {
 const NOSNIFF: Record<string, string> = { 'x-content-type-options': 'nosniff' }
 /** 一次往终端写多少字节的上限（面板粘贴的上限；超了 413——别把 shell 的输入缓冲灌爆）。 */
 const TERMINAL_WRITE_MAX_BYTES = 64 * 1024
-/** 后台任务输出给页面的尾巴长度（面板看进展，不是搬运 256KB）。 */
-const TASK_OUTPUT_TAIL_CHARS = 4 * 1024
 /** SSE 首帧给多少行回滚（够把「重开这页」画全，又不至于一次灌太多）。 */
 const TERMINAL_SNAPSHOT_LINES = 2000
 /** 允许发给终端的信号（与 core 的 `TerminalSignal` 同集合；不认的一律 400）。 */
@@ -904,6 +903,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
    * 先例：ask 通道也是用运行中的这条日志 append（`createAskChannel(sessionLog)`）。
    */
   const runningLogs = new Map<string, EventLog>()
+  /** 运行中的 TeamService（按会话文件；`/team` 的「运行中」只能来自它，见 team-panel.ts 头注）。 */
+  const teamServices = new Map<string, TeamService>()
   /**
    * **run 注册表**（R10；spec/run-registry.md）：此前这里是两个**内部 Map**——`runningAborts`
    * （中断控制器）与 `channels`（应答通道），外部拿不到；`GET /running` 只答「这个会话在不在跑」一个布尔；
@@ -1387,6 +1388,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             // env（DALUO_GOAL=1）作为进程级兜底。缺省关：普通问答/只读探查不再被套目标语义。
             requireGoalCompletion: goalModeFromEnv(process.env) || normalizeGoalMode((await loadSettings(globalSettingsFile(configDir()))).values[SETTING_UI_GOAL_MODE]) === 'on',
             enableSubagent: true,
+            onTeamService: (service) => { teamServices.set(logFile, service) },
             // R9：**具名角色**（spec/subagent-roles.md）——产品声明它的角色（persona + 工具白名单 +
             // 可选 model），模型只能按名选。不声明 ⇒ 零改动（模型仍可自己填 `tools` 子集）。
             // 白名单里的名字必须在装配目录（工具集）里存在，否则**这一轮装配就抛**（fail loud）。
@@ -1488,6 +1490,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           if (chatLogFile !== undefined) {
             channels.delete(chatLogFile) // 残留通道只会让 /answer 白等
             runningLogs.delete(chatLogFile)
+            teamServices.delete(chatLogFile)
             // done 帧：页面据此收掉「进行中」气泡（丢帧数如实回报——页面可提示「以最终消息为准」）
             const dropped = liveDropped.get(chatLogFile) ?? 0
             liveDropped.delete(chatLogFile)
@@ -2672,20 +2675,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       auth: 'any',
       run: async (request, ctx) => {
         const { url, method } = ctx
-        const tasks = backgroundRegistry().list().map((task) => {
-          const tail = task.output.length > TASK_OUTPUT_TAIL_CHARS ? task.output.slice(-TASK_OUTPUT_TAIL_CHARS) : task.output
-          return {
-            taskId: task.taskId,
-            command: task.command,
-            status: task.status,
-            startedAt: task.startedAt,
-            ...(task.exitCode === undefined ? {} : { exitCode: task.exitCode }),
-            ...(task.truncated === true ? { truncated: true } : {}),
-            // 输出只给尾巴（**有界**：面板是「看进展」，不是把 256KB 搬上页面）
-            outputTail: tail,
-            outputBytes: Buffer.byteLength(task.output),
-          }
-        })
+        // 统一执行态在 core 一处映射（`agent/task-status.ts`）：机器枚举 + 屏上文案都给，页面不再各写词表。
+        const tasks = backgroundRegistry().list().map((task) => mapBackgroundTask(task))
         return json(200, { tasks }, NOSNIFF)
       },
     },
@@ -2705,6 +2696,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         return json(200, backgroundRegistry().stop(taskId))
       },
     },
+    // 模块 13（spec/web-ui.md）：团队 / 子智能体 / 后台任务的路由体在 team-panel.ts，这里只注入运行态入口。
+    ...teamRoutes({ sessionsDir: () => sessionsDirOf(activeRoot), running: (file) => runningOf(file) || runningLogs.has(file), liveWriterPid, writerBusyMessage, service: (file) => teamServices.get(file) }),
     {
       method: 'GET',
       path: '/git',
