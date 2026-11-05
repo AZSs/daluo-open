@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { fetchTurnChanges, type AnswerBody, type AskData, type ThreadData, type ThreadToolCallData, type ThreadTurnData, type TurnChangesData, type TurnChangeTurnData } from '../api.ts'
+import { fetchForkAnchors, fetchTurnChanges, type AnswerBody, type AskData, type ThreadData, type ThreadToolCallData, type ThreadTurnData, type TurnChangesData, type TurnChangeTurnData } from '../api.ts'
 import { renderMarkdown } from '../markdown.tsx'
+import { assistantAnchor, canFork } from '../sessionAdmin.ts'
 import { 分块, 回合收尾 } from '../threadGroups.ts'
 import { ExpiredAskCard, QuestionCard, type ExpiredAsk } from './AskCards.tsx'
 import { TurnChangesCard } from './TurnChangesCard.tsx'
@@ -25,6 +26,11 @@ interface ThreadProps {
   readonly busy: boolean
   /** 回合改动卡「查看变更」→ 打开右栏「改动」tab（App 打开 dock 并切 tab 的信号）。 */
   readonly onViewChanges?: () => void
+  /**
+   * 消息级分叉（模块 14）：`at` = 前缀最后一事件的 seq；`quote` = 被分叉的那条消息
+   * （弹窗里引用）、`round` = 第几轮。抛错 ⇒ 本组件把服务端原话挂在被点的那条消息下面。
+   */
+  readonly onFork?: (target: { readonly at: number; readonly quote: string; readonly round: number; readonly ts?: string; readonly kind: 'user' | 'assistant' }) => Promise<void>
 }
 
 /** 执行中的进度行：每秒自增，结束后整行消失（参考形态：「思考中，用时 N 秒…」）。 */
@@ -145,7 +151,7 @@ function 思考块({ text }: { readonly text: string }) {
 }
 
 /** 一个助手块 = 同一轮的多条助手消息（思考 / 工具调用 / 正文），只画一次头像与名字。 */
-function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewChanges }: {
+function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewChanges, 分叉, onFork, forkError }: {
   readonly parts: readonly ThreadTurnData[]
   readonly model?: string
   /** 本轮耗时（日志时间戳算出来的；没时间戳就没有这个行）。 */
@@ -156,6 +162,11 @@ function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewCh
   readonly 改动?: TurnChangeTurnData
   readonly session?: string
   readonly onViewChanges?: () => void
+  /** 「从这条回答分叉」：收尾块才有；`null` = 这条消息不是合法锚点（不画按钮）。 */
+  readonly 分叉?: { readonly at: number; readonly quote: string; readonly round: number; readonly ts?: string; readonly kind: 'user' | 'assistant' } | null
+  readonly onFork?: (target: { readonly at: number; readonly quote: string; readonly round: number; readonly ts?: string; readonly kind: 'user' | 'assistant' }) => void
+  /** 分叉失败的服务端原话（挂在这条消息下面）。 */
+  readonly forkError?: string | null
 }) {
   const 首条 = parts[0]
   return (
@@ -192,6 +203,20 @@ function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewCh
               onUndone={() => undefined}
             />
           ) : null}
+          {分叉 === null || 分叉 === undefined || onFork === undefined ? null : (
+            <div className="ai-actions">
+              <button
+                className="msg-tool fork"
+                title="新会话保留到这条回答为止，源会话只读"
+                onClick={() => {
+                  onFork(分叉)
+                }}
+              >
+                <span className="g">⑂</span> 从这条回答分叉
+              </button>
+            </div>
+          )}
+          {forkError === null || forkError === undefined ? null : <div className="msg-error">{forkError}</div>}
         </div>
       </div>
     </div>
@@ -199,7 +224,7 @@ function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewCh
 }
 
 /** 会话流：真 thread（`/thread` 投影）+ 流式文本 + 历史分页 + 载入/失败/空态。 */
-export function Thread({ view, loading, error, liveText, visible, onLoadEarlier, onRetry, onBack, questions, expired, onAnswer, busy, onViewChanges }: ThreadProps) {
+export function Thread({ view, loading, error, liveText, visible, onLoadEarlier, onRetry, onBack, questions, expired, onAnswer, busy, onViewChanges, onFork }: ThreadProps) {
   // 每一轮的文件改动（服务端真快照 diff）：只在**不忙**时取——跑着取到的是半截数字，
   // 且每落一条助手消息都重取会把服务端 git 打爆。收尾后 busy 翻 false 再取，正好是整轮的终值。
   const 会话名 = view?.session
@@ -220,6 +245,46 @@ export function Thread({ view, loading, error, liveText, visible, onLoadEarlier,
     if (busy) return
     void 载入改动()
   }, [载入改动, busy])
+
+  // 合法分叉锚点（模块 14）：打开会话时抓一次，决定消息上的分叉按钮显不显。
+  // 取失败/还没回来 ⇒ `null`，按钮不隐藏（服务端仍兜底校验并回原话——不拿「不知道」当「不行」）；
+  // 跑完一轮后重抓：新落的消息可能带新锚点，旧集合不更新会把新回答的分叉按钮误藏。
+  const [锚点, set锚点] = useState<ReadonlySet<number> | null>(null)
+  const [分叉中, set分叉中] = useState<number | null>(null)
+  const [分叉错误, set分叉错误] = useState<{ readonly seq: number; readonly message: string } | null>(null)
+  useEffect(() => {
+    if (会话名 === undefined || 会话名 === '') {
+      set锚点(null)
+      return
+    }
+    if (busy) return
+    let alive = true
+    void (async () => {
+      try {
+        const data = await fetchForkAnchors(会话名)
+        if (!alive) return
+        set锚点(new Set(data.anchors))
+      } catch {
+        if (alive) set锚点(null)
+      }
+    })()
+    return () => {
+      alive = false
+    }
+  }, [会话名, busy])
+
+  const 发起分叉 = async (target: { readonly at: number; readonly quote: string; readonly round: number; readonly ts?: string; readonly kind: 'user' | 'assistant' }): Promise<void> => {
+    if (onFork === undefined || 分叉中 !== null) return
+    set分叉错误(null)
+    set分叉中(target.at)
+    try {
+      await onFork(target)
+    } catch (error) {
+      set分叉错误({ seq: target.at, message: error instanceof Error ? error.message : String(error) })
+    } finally {
+      set分叉中(null)
+    }
+  }
 
   if (loading && view === null) {
     return (
@@ -316,18 +381,37 @@ export function Thread({ view, loading, error, liveText, visible, onLoadEarlier,
         }
         let 上次用户 = 0
         let 用户seq = 0
+        let 轮 = 0
         const 块 = 分块(shown)
         return 块.map((block, index) => {
           if (block.kind === 'user') {
             上次用户 = 毫秒(block.turn.ts) ?? 上次用户
             用户seq = block.turn.seq
+            轮 += 1
+            const 本轮 = 轮
+            const 锚 = block.turn.seq
             return (
               <div className="turn user-turn" key={`${String(block.turn.seq)}-${String(index)}`}>
+                {onFork === undefined || !canFork(锚点, 锚) ? null : (
+                  <div className="msg-tools">
+                    <button
+                      className="msg-tool fork"
+                      title="新会话保留到这句为止，让它重新答；源会话只读"
+                      disabled={分叉中 !== null}
+                      onClick={() => {
+                        void 发起分叉({ at: 锚, quote: block.turn.text, round: 本轮, ts: block.turn.ts, kind: 'user' })
+                      }}
+                    >
+                      <span className="g">⑂</span> 从这句分叉
+                    </button>
+                  </div>
+                )}
                 <div>
                   <div className="user-bubble">{block.turn.text}</div>
                   <div className="user-meta">
                     {block.turn.ts === undefined ? null : <span>{new Date(block.turn.ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span>}
                   </div>
+                  {分叉错误 !== null && 分叉错误.seq === 锚 ? <div className="msg-error">{分叉错误.message}</div> : null}
                 </div>
               </div>
             )
@@ -337,16 +421,25 @@ export function Thread({ view, loading, error, liveText, visible, onLoadEarlier,
           const 耗时值 = 上次用户 > 0 && 末 !== undefined && 末 > 上次用户 ? 末 - 上次用户 : undefined
           const 下一条 = 块[index + 1]
           const 改动项 = 改动?.turns.find((item) => item.key === 用户seq)
+          const 收尾 = 回合收尾(busy, 下一条)
+          const 锚 = assistantAnchor(block.parts)
+          const 可 = onFork !== undefined && 收尾 && canFork(锚点, 锚)
+          const 引用文本 = [...block.parts].reverse().find((part) => part.text.trim() !== '')?.text.trim() ?? '（这条回答没有正文）'
           return (
             <助手块
               key={`a-${String(末条?.seq ?? index)}-${String(index)}`}
               parts={block.parts}
               model={view?.model}
               durationMs={耗时值}
-              收尾={回合收尾(busy, 下一条)}
+              收尾={收尾}
               改动={改动项}
               session={view?.session}
               onViewChanges={onViewChanges}
+              分叉={可 && 锚 !== null ? { at: 锚, quote: 引用文本, round: 轮, ts: 末条?.ts, kind: 'assistant' } : null}
+              onFork={(target) => {
+                void 发起分叉(target)
+              }}
+              forkError={分叉错误 !== null && 分叉错误.seq === 锚 ? 分叉错误.message : null}
             />
           )
         })

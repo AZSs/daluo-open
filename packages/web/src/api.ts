@@ -9,6 +9,10 @@ export interface SessionRow {
   readonly waiting?: true
   readonly running?: true
   readonly repaired?: true
+  /** 标签（`/sessions/labels` 写的自由字典；旧服务端不报 = 没有标签）。 */
+  readonly labels?: Readonly<Record<string, string>>
+  /** 出生记录（fork 的源文件与切点）；根会话不报。 */
+  readonly forkedFrom?: { readonly file: string; readonly seq: number }
 }
 
 export interface SessionGroupInfo {
@@ -45,9 +49,13 @@ const JSON_POST = (body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 })
 
-/** 分组列表（目录 = 工作区，活动工作区排最前；`revision` 可用于轮询跳过重建）。 */
-export function fetchSessions(): Promise<SessionsResponse> {
-  return 请求<SessionsResponse>('/sessions?grouped=1')
+/**
+ * 分组列表（目录 = 工作区，活动工作区排最前；`revision` 可用于轮询跳过重建）。
+ * `archived: true` 时连归档会话一起取（行上带 `archived: true`），Web 自己分「主列表 / 已归档 N」——
+ * 不另要服务端接口，也不靠「先取一次数归档」的第二条真相。
+ */
+export function fetchSessions(options: { readonly archived?: boolean } = {}): Promise<SessionsResponse> {
+  return 请求<SessionsResponse>(`/sessions?grouped=1${options.archived === true ? '&archived=1' : ''}`)
 }
 
 export function renameSession(session: string, title: string): Promise<unknown> {
@@ -62,6 +70,32 @@ export function deleteSession(session: string): Promise<unknown> {
 /** 置顶：把 `names` 写成手工顺序（第一条在最前）。 */
 export function setSessionOrder(names: readonly string[]): Promise<unknown> {
   return 请求('/sessions/order', JSON_POST({ names }))
+}
+
+/** 归档 / 取回归档：日志不动，只把「显示不显示在主列表」这个状态位翻过去（可逆）。 */
+export function archiveSession(session: string, archived: boolean): Promise<unknown> {
+  return 请求('/sessions/archive', JSON_POST({ session, archived }))
+}
+
+/** 标签：**整份字典覆盖**（`{}` = 清空）；键和值都是自由字符串，只作关联标识、不进决策链。 */
+export function setSessionLabels(session: string, labels: Readonly<Record<string, string>>): Promise<unknown> {
+  return 请求('/sessions/labels', JSON_POST({ session, labels }))
+}
+
+/** 分叉：`at` = 前缀最后一事件的 seq（必须是服务端认可的自洽边界），新建会话、源日志只读。 */
+export interface ForkResult {
+  readonly session: string
+  readonly forkedFrom: string
+  readonly at: number
+}
+
+export function forkSession(session: string, at: number): Promise<ForkResult> {
+  return 请求<ForkResult>('/sessions/fork', JSON_POST({ session, at }))
+}
+
+/** 合法分叉锚点（前缀里每个 tool-call 都有 result 的 seq，升序）。 */
+export function fetchForkAnchors(session: string): Promise<{ readonly anchors: readonly number[] }> {
+  return 请求<{ readonly anchors: readonly number[] }>(`/sessions/anchors?session=${encodeURIComponent(session)}`)
 }
 
 /** 工作区目录（`GET /files`，`packages/server/src/files.ts`）。 */

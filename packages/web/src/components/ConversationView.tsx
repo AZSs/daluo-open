@@ -23,13 +23,15 @@ interface ConversationViewProps {
   readonly onTrajectory: () => void
   /** 回合改动卡「查看变更」→ 打开右栏「改动」tab（App 负责 dock 的开/切）。 */
   readonly onViewChanges?: () => void
+  /** 消息级分叉（模块 14）：App 负责调服务端、切会话、弹「已分叉」弹窗。 */
+  readonly onFork?: (target: { readonly at: number; readonly quote: string; readonly round: number; readonly ts?: string; readonly kind: 'user' | 'assistant' }) => Promise<void>
 }
 
 /** 历史分页的步长：一次多露 12 个回合（原型 02 的「载入更早的 40 条」按条数展示，这里按回合）。 */
 const 页大小 = 12
 
 /** 会话页：顶栏 + 真会话流（`/thread` 投影 + `/events` 跟随）+ 输入卡 + 断线/失败/载入态。 */
-export function ConversationView({ title, session, thread, onToggleTheme, onSend, onStop, onBack, onTrajectory, onViewChanges }: ConversationViewProps) {
+export function ConversationView({ title, session, thread, onToggleTheme, onSend, onStop, onBack, onTrajectory, onViewChanges, onFork }: ConversationViewProps) {
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   // 服务端口径的「真在跑」：拉 `/running` 得到。**不信本地那次请求的 Promise**——请求一断
@@ -185,6 +187,7 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
             onAnswer={应答}
             busy={busy}
             onViewChanges={onViewChanges}
+            onFork={onFork}
           />
         </div>
       </div>
