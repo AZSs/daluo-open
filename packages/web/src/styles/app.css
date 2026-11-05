@@ -1888,3 +1888,28 @@ body.dock-resizing { cursor: col-resize; user-select: none; }
   border-radius: 10px; padding: 8px 12px; font-size: 12px; line-height: 1.7;
   color: var(--text); background: color-mix(in srgb, var(--red) 7%, transparent); overflow-wrap: anywhere;
 }
+
+/* ── 附件真上传（模块 16）：芯片 / 上传中 / 失败 / 缩略图 / 拖拽投递区 ── */
+.att-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.att-size { flex: 0 0 auto; font-family: var(--mono); font-size: 10px; color: var(--text-3); }
+.att-tag { flex: 0 0 auto; font-size: 10px; border-radius: 4px; padding: 0 4px; white-space: nowrap; }
+.att-tag.ok { color: var(--green); background: color-mix(in srgb, var(--green) 12%, transparent); }
+.att-tag.warn { color: var(--amber); background: color-mix(in srgb, var(--amber) 14%, transparent); }
+.att-tag.bad { color: var(--red); background: color-mix(in srgb, var(--red) 10%, transparent); }
+.att-tag.muted { color: var(--text-3); background: var(--panel-2); }
+.att .thumb { width: 22px; height: 22px; flex: 0 0 22px; border-radius: 4px; object-fit: cover; border: 1px solid var(--border); }
+.att.uploading { opacity: .8; }
+.att.uploading .spinner { width: 11px; height: 11px; }
+.att.failed { border-color: color-mix(in srgb, var(--red) 45%, var(--border)); }
+.att-error { margin-top: 8px; padding: 7px 9px; border-radius: 8px; font-size: 12px; line-height: 1.65; color: var(--text); background: color-mix(in srgb, var(--red) 7%, transparent); border: 1px solid color-mix(in srgb, var(--red) 38%, var(--border)); overflow-wrap: anywhere; }
+.att-error-title b { color: var(--red); }
+.att-error-line { margin-top: 2px; overflow-wrap: anywhere; }
+.att-error-line.dim { color: var(--text-2); }
+/* 拖拽投递：整个中列都接（`.view` 已是 position: relative） */
+.drop-overlay { position: absolute; inset: 0; z-index: 30; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 55%, transparent); backdrop-filter: blur(2px); }
+.drop-card { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 26px 34px; border: 1.5px dashed var(--accent); border-radius: 16px; background: var(--panel); box-shadow: var(--shadow-lg); text-align: center; }
+.drop-icon { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; font-size: 19px; color: var(--accent); background: var(--accent-soft); }
+.drop-title { font-size: 14px; }
+.drop-sub { font-size: 11.5px; color: var(--text-3); }
+.drop-sub.dim { font-size: 11px; }
+.drop-card code { font-family: var(--mono); font-size: 11.5px; background: var(--panel-2); border-radius: 4px; padding: 0 3px; }

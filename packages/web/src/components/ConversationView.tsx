@@ -7,7 +7,8 @@ import type { PanelKind } from '../taskPanels.ts'
 import type { ThreadState } from '../useThread.ts'
 import { PermissionBar, type ExpiredAsk } from './AskCards.tsx'
 import { PanelChips, TaskPanelPopover } from './TaskPanels.tsx'
-import { Composer } from './Composer.tsx'
+import { Composer, type ComposerHandle } from './Composer.tsx'
+import { AttachmentDropOverlay, useFileDrop } from './AttachmentDrop.tsx'
 import { QueueDock } from './QueueDock.tsx'
 import { Thread } from './Thread.tsx'
 import { TopBar } from './TopBar.tsx'
@@ -36,6 +37,9 @@ const 页大小 = 12
 export function ConversationView({ title, session, thread, onToggleTheme, onSend, onStop, onBack, onTrajectory, onViewChanges, onFork }: ConversationViewProps) {
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
+  // 拖拽投递：整个会话页都是投递区；文件交给输入卡（附件状态只在那边存一份）。
+  const composerRef = useRef<ComposerHandle>(null)
+  const drop = useFileDrop((files) => { composerRef.current?.addFiles(files) })
   // 服务端口径的「真在跑」：拉 `/running` 得到。**不信本地那次请求的 Promise**——请求一断
   // （页面刷新、网络抖动、服务端重启）就永远收不掉「思考中」，2026-11-04 用户踩到过。
   const [running, setRunning] = useState(false)
@@ -181,7 +185,7 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
   }
 
   return (
-    <div className="view" style={{ display: 'flex' }}>
+    <div className="view" style={{ display: 'flex' }} {...drop.handlers}>
       <TopBar
         title={title}
         running={busy}
@@ -257,6 +261,7 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
         ) : null}
 
         <Composer
+          ref={composerRef}
           value={draft}
           onChange={setDraft}
           contextLabel="ctx —"
@@ -272,6 +277,7 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
           }}
         />
       </div>
+      {drop.dragging ? <AttachmentDropOverlay /> : null}
     </div>
   )
 }

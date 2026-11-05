@@ -95,6 +95,3 @@ export const modelOptions: readonly ModelOption[] = [
   { id: 'deepseek-v4-fast', label: 'deepseek-v4-fast', note: '低延迟' },
   { id: 'claude-sonnet-4.5', label: 'claude-sonnet-4.5', note: '另一供应商' },
 ]
-
-/** 演示用附件（真实附件走上传端点）。 */
-export const demoAttachments: readonly string[] = ['截图 2026-11-03.png', 'packages/web/src/App.tsx']

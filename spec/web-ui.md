@@ -3943,7 +3943,7 @@ typecheck 0；vite build；活体 CDP（真 serve + 真影子仓，1440×900）�
    Web 只渲染投影；刷新/重开都是 `GET /thread` 的 `inbox.pending`。
 4. **两种档位的语义不在前端解释**：`queued` / `steering` 的消费时机在服务端（`spec/input-queue.md` 决策 2），
    UI 只标「插话」并按 `op:'steer'` 改档；不在前端猜投递时机或伪造「已发送」。
-5. **附件（`+`）仍是既有演示按钮**：不在本模块范围（真上传通道未接），不因为加了 `@` 就假装附件也真了。
+5. **附件（`+`）不在本模块范围**：本模块只动 `@` 与队列；真上传通道随后由模块 16 接上（`POST /upload`，见下节）。
 6. **`/` 指令菜单未接服务端**：本模块只动 `@` 与队列；`/` 仍是既有 `data.ts` 表（与模块 2 的边界一致）。
 
 **判据**：web `composerMentions.test.ts` 11 条（`refLabel` 目录尾斜杠；`composePrompt` 只在引用 / 文字+另起一段 /
@@ -3955,3 +3955,31 @@ web 全套 119 条全绿；`npm run typecheck` 0；`npm run build -w @daluo/web`
 跑完后该条自动作为下一回合输入并清空）；`✎` 保存真改 `inbox/edited`；`↑` 改档后行标「插话」、`/queue` 变 `steering`；
 `✕` 删除后计数与 `/queue` 一致；`⌘/Ctrl+Enter` 把 3 条全改 `steering`；外部删掉后再点 `✕` → 卡片下方显示真 400 原话；
 暗色卡片 `rgb(22,23,26)`、控制台零错误。
+
+**模块 16：附件真上传 —— 文件 / 拖拽 / 粘贴截图（2026-11-05 实现；用户三答「其他的可以，按你说的来」：保留缩略图与粘贴截图入口，其余按原型）**
+原型 `packages/web/prototype/module16-attachments.html`（8 帧，已定稿）。此前输入卡的 `+` 是演示按钮：
+从 `data.ts` 拿写死的文件名塞 chips、**发送时丢掉**。这一片把三条入口接到服务端**既有**的 `POST /upload`
+（`spec/attachments.md`，服务端无改动、无新路由、无新事件、`message/user` 仍是纯文本）。
+
+| 面 | 落地 |
+|---|---|
+| 上传入口（`+`） | 打开原生文件选择器（`multiple`），选中的文件以**原始字节** `POST /upload?name=<basename>`；服务端落 `<工作区>/.daluo/uploads/`（不覆盖、重名加后缀、不逐次审批）。成功后才拿到真路径，之前发送键置灰——不编造路径、不编进度条（`fetch` 无上传进度事件，收件箱上限只有 1 MiB） |
+| 拖拽 | **整个中列**都是投递区（`.view` 上挂 `dragenter/over/dragleave/drop`，深度计数防子元素抖动）；悬停出「松开上传到 `.daluo/uploads/`」遮罩；drop 后每个 `DataTransferItem` 走同一个 `/upload`——三条入口共用一套校验/命名/落盘 |
+| 粘贴截图 | 输入卡 `paste` 里取 `image/*`，命名 `粘贴图片-HHMMSS.png`（同一时刻多张加 `-N`，服务端再兜重名后缀），走同一个 `/upload`；非图片粘贴不拦（照常插文本） |
+| 芯片（两结局如实） | `textLike:true` ⇒ `▤` + 名字 + 字节 + 「可读」；`textLike:false` ⇒ 真缩略图（`GET /file/raw?path=`）+ 名字 + 字节 + 「非文本 · 模型读不到」。`uploading` 转圈且发送键置灰；失败芯片留原地（不静默丢）并标「失败」 |
+| 发送 | 发送那一刻 `composePrompt(value, [...refs, ...附件引用(附件)])`：`ok` 附件按 `path` 去重后并成 `@.daluo/uploads/…`（只发附件、没打字时正文就是那行提及）；发送后芯片清空；气泡里由 `splitMentions` 高亮。运行中 Enter 入队同样先并正文，不丢附件引用 |
+| 失败 | 413 / 400 / 401 / 409 / 网络错误**照转服务端原话**（不是「上传失败」）：芯片标「失败」，输入卡内 `.att-error` 列第一条原话 + 其余逐条，并写另一条真路「大文件请直接放进工作区再用 `@` 引用（cp 一次，没有中间层）；空文件不上传」；有失败/上传中附件时不能发送 |
+| 移除 | `✕` 只去掉本次输入里的引用，**不删磁盘文件**（`.daluo/uploads/` 里的文件仍在；删除是工作区写面，要走审批，本模块不做），`title` 里写明 |
+| 深浅色 | 芯片/标签/错误条/拖拽遮罩全部走既有 token（`--panel-2/--border/--green/--amber/--red/--accent-soft`），暗色不另配一套 |
+
+**边界（如实记）**：
+1. **非文本的模型可见不做**：图片只是工作区文件（可缩略/预览），`/file` 对它是真 415（`… 不是 UTF-8 文本`），模型 `read_file` 拿不到内容；要让它「看见」得改 `message/user` 的 `content: z.string()` 契约，单列（`spec/attachments.md` Out of Scope 第 1 条）。
+2. **上限与请求体同源（1 MiB）**：413 原话 + `cp` 另一条路，不给 `/upload` 开大 body 特例。
+3. **删除不做**：上传是「只能往收件箱添新、永不覆盖」的窄写面，所以不逐次审批；删除已上传文件是改工作区写面，要走审批。
+4. **粘贴入口**：`spec/attachments.md` 原把「拖拽之外的入口」列为 Out of Scope，本模块按用户审批接上「粘贴截图」这一条（仍是同一个 `/upload`）；摄像头等其他入口仍不做。
+5. **不做上传进度**：`fetch` 无进度事件、文件 ≤1 MiB，只标「上传中」，不编百分比。
+6. **拖拽整目录不支持**：`DataTransfer` 只给目录项、没有字节；拖进来的目录会被浏览器忽略（不报假成功）。
+
+**判据**：web `attachments.test.ts` 8 条（`格式化字节` B/KB/MB；`粘贴文件名` 时间戳+序号；`附件引用` 只算 ok、去重、uploading/failed 不算；`可以发送` 正文/引用/附件任一 + 上传中/失败拦截；`上传附件` URL 编码 + method/body 原样 + 413 服务端原话透传）；web 全套 127 条全绿；`npm run typecheck` 0；`npm run build -w @daluo/web`；`npm run check` 全绿。
+**活体 CDP**（真 serve + 真工作区 `/tmp/m16-demo`，1440×900）：`+` 传 89 B 文本 → 芯片「可读」；传真 PNG → 芯片「非文本 · 模型读不到」且缩略图 `naturalWidth > 0`（真 `/file/raw`）；传 1.2 MB → 芯片「失败」+ 输入卡内 413 原话 + 发送键置灰；拖拽悬停出遮罩、drop 后 `m16-dropped.txt` 真落盘；粘贴截图 → `粘贴图片-110040.png` 真上传；发送后 `message/user` 文本 = `只回一个字：好\n\n@.daluo/uploads/m16-send-check.txt`，气泡 `.mention` 高亮，模型真 `read_file` 后回「好」；只发图片（不打字）后 `message/user` = `@.daluo/uploads/m16-only-image.png`，模型回复原话「read_file 拒绝二进制，我也没有能看图的工具，所以不能说『看过了』」——「非文本·模型读不到」这条不是 UI 文案，是模型侧事实；暗色芯片/遮罩正常、控制台零错误。
+**同 commit 修一个模块 15 遗留**：`EmptyView` 的 `onSend` 忽略 `Composer` 已合成的正文（`send()` 用 `draft.trim()` 覆盖），空态发 `@` 引用/附件时提及被丢掉；改成收到什么发什么（`send(text)`），真活体验证见上。
