@@ -103,9 +103,12 @@ describe('POST /sessions/fork', () => {
       // 分支是**读源**：源文件一个字节都不该变
       expect((await readFile(srcFile)).equals(before), '源会话必须逐字节不变').toBe(true)
       // 列表里多了一条（分出来的那条）
-      const rows = ((await (await fetch(`${h.base}/sessions`, { headers: { cookie: h.cookie } })).json()) as { sessions: Array<{ name: string }> }).sessions
+      const rows = ((await (await fetch(`${h.base}/sessions`, { headers: { cookie: h.cookie } })).json()) as { sessions: Array<{ name: string; forkedFrom?: { file: string; seq: number } }> }).sessions
       expect(rows.map((r) => r.name)).toContain(body.session)
       expect(rows.map((r) => r.name)).toContain('src.jsonl')
+      // 列表行要带出生记录：Web 侧栏的「分叉」小标靠它（否则前端只能编一个来源）
+      expect(rows.find((r) => r.name === body.session)?.forkedFrom, '行上要有 forkedFrom').toEqual({ file: 'src.jsonl', seq: 5 })
+      expect(rows.find((r) => r.name === 'src.jsonl')?.forkedFrom, '根会话没有出生记录').toBeUndefined()
     } finally {
       await h.close()
     }

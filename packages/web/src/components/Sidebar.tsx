@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import type { SessionGroupInfo, SessionRow } from '../api.ts'
+import { labelsToRows, rowsToLabels, splitArchived, type LabelRow } from '../sessionAdmin.ts'
 import { groupRecent, rowTime } from '../time.ts'
 
 interface SidebarProps {
@@ -13,6 +14,10 @@ interface SidebarProps {
   readonly onRename: (row: SessionRow, title: string) => Promise<void>
   readonly onDelete: (row: SessionRow) => Promise<void>
   readonly onPin: (row: SessionRow) => Promise<void>
+  /** 归档 / 取回归档（`archived:false`）；日志不动，可逆。 */
+  readonly onArchive: (row: SessionRow, archived: boolean) => Promise<void>
+  /** 标签整份覆盖（`{}` = 清空）。 */
+  readonly onLabels: (row: SessionRow, labels: Readonly<Record<string, string>>) => Promise<void>
   readonly onReload: () => void
   /** 打开设置页（整页视图，模块 7）。 */
   readonly onOpenSettings: () => void
@@ -45,16 +50,40 @@ function Highlight({ text, query }: { readonly text: string; readonly query: str
   )
 }
 
-/** 左栏：品牌 + 新会话 + 搜索 + 按工作目录分组 + 行操作（重命名 / 置顶 / 复制链接 / 删除）。 */
-export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onSelect, onRename, onDelete, onPin, onReload, onOpenSettings }: SidebarProps) {
+/** 标签胶囊：键:值 一行一个，超长省略（放在行内第二行，不挤标题）。 */
+function LabelChips({ labels }: { readonly labels: Readonly<Record<string, string>> }) {
+  return (
+    <span className="label-chips">
+      {Object.entries(labels).map(([key, value]) => (
+        <span className="label-chip" key={key} title={`${key}: ${value}`}>
+          <span className="k">{key}</span>
+          {value}
+        </span>
+      ))}
+    </span>
+  )
+}
+
+const 标签字典 = (row: SessionRow): Readonly<Record<string, string>> => row.labels ?? {}
+
+/** 左栏：品牌 + 新会话 + 搜索 + 按工作目录分组 + 行操作（重命名 / 置顶 / 复制链接 / 标签 / 归档 / 删除）+ 已归档区。 */
+export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onSelect, onRename, onDelete, onPin, onArchive, onLabels, onReload, onOpenSettings }: SidebarProps) {
   const [query, setQuery] = useState('')
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const [menuFor, setMenuFor] = useState<RowKey | null>(null)
   const [renaming, setRenaming] = useState<RowKey | null>(null)
   const [renameValue, setRenameValue] = useState('')
   const [confirming, setConfirming] = useState<RowKey | null>(null)
+  const [archiving, setArchiving] = useState<RowKey | null>(null)
   const [actionError, setActionError] = useState<ActionError | null>(null)
   const [copied, setCopied] = useState<RowKey | null>(null)
+  // 标签编辑弹层：整份字典覆盖，保存时 `rowsToLabels` 去空白 / 丢空键。
+  const [labelsTarget, setLabelsTarget] = useState<{ readonly key: RowKey; readonly row: SessionRow } | null>(null)
+  const [labelRows, setLabelRows] = useState<readonly LabelRow[]>([])
+  const [labelError, setLabelError] = useState<string | null>(null)
+  const [savingLabels, setSavingLabels] = useState(false)
+  // 已归档区：底部可折叠（默认收起）；有归档会话才出现。
+  const [archivedOpen, setArchivedOpen] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -80,21 +109,24 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
     }
   }, [copied])
 
+  const { active: activeGroups, archived } = useMemo(() => splitArchived(groups), [groups])
+
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase()
-    return groups
+    return activeGroups
       .map((group) => ({
         group,
         sessions: group.sessions.filter((row) => needle === '' || (row.title ?? row.name).toLowerCase().includes(needle)),
       }))
       .filter((entry) => entry.sessions.length > 0)
-  }, [groups, query])
+  }, [activeGroups, query])
 
   const total = filtered.reduce((sum, entry) => sum + entry.sessions.length, 0)
 
   const openMenu = (key: RowKey): void => {
     setMenuFor((current) => (same(current, key) ? null : key))
     setConfirming(null)
+    setArchiving(null)
   }
 
   const startRename = (key: RowKey, row: SessionRow): void => {
@@ -126,6 +158,37 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
       setCopied(key)
     } catch {
       setActionError({ key, message: `复制失败，手动复制：${link}` })
+    }
+  }
+
+  const 打开标签编辑 = (key: RowKey, row: SessionRow): void => {
+    setMenuFor(null)
+    setLabelsTarget({ key, row })
+    setLabelRows(labelsToRows(row.labels))
+    setLabelError(null)
+  }
+
+  const 保存标签 = async (): Promise<void> => {
+    if (labelsTarget === null || savingLabels) return
+    setSavingLabels(true)
+    setLabelError(null)
+    try {
+      await onLabels(labelsTarget.row, rowsToLabels(labelRows))
+      setLabelsTarget(null)
+    } catch (error) {
+      setLabelError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setSavingLabels(false)
+    }
+  }
+
+  const 归档 = async (key: RowKey, row: SessionRow): Promise<void> => {
+    setArchiving(null)
+    setMenuFor(null)
+    try {
+      await onArchive(row, true)
+    } catch (error) {
+      setActionError({ key, message: error instanceof Error ? error.message : String(error) })
     }
   }
 
@@ -218,9 +281,10 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
 
         {!loading && loadError === null && total === 0 && query === '' ? (
           <div className="empty-result">
-            <span className="big">◇</span>还没有会话
+            <span className="big">◇</span>
+            {archived.length === 0 ? '还没有会话' : '没有活跃会话'}
             <br />
-            点「新会话」开始
+            {archived.length === 0 ? '点「新会话」开始' : `展开下面的「已归档 ${String(archived.length)}」`}
           </div>
         ) : null}
 
@@ -251,6 +315,7 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
               {sessions.map((row) => {
                 const key: RowKey = { root: group.root, name: row.name }
                 const title = row.title ?? row.name
+                const 有标签 = Object.keys(标签字典(row)).length > 0
                 return (
                   <div key={`${group.root}/${row.name}`} className="row-menu">
                     {same(renaming, key) ? (
@@ -285,7 +350,7 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
                       </div>
                     ) : (
                       <div
-                        className={`session${row.name === activeName && group.active ? ' active' : ''}${same(menuFor, key) ? ' menu-open' : ''}`}
+                        className={`session${row.name === activeName && group.active ? ' active' : ''}${same(menuFor, key) ? ' menu-open' : ''}${有标签 ? ' has-labels' : ''}`}
                         onClick={() => {
                           onSelect(row)
                         }}
@@ -294,6 +359,11 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
                         <span className="title">
                           <Highlight text={title} query={query} />
                         </span>
+                        {row.forkedFrom === undefined ? null : (
+                          <span className="fork-badge" title={`从 ${row.forkedFrom.file} 的 seq ${String(row.forkedFrom.seq)} 分叉`}>
+                            分叉
+                          </span>
+                        )}
                         {same(copied, key) ? <span className="meta">已复制</span> : null}
                         {same(copied, key) ? null : row.waiting === true ? (
                           <span className="meta waiting">!</span>
@@ -315,6 +385,7 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
                             ⋯
                           </button>
                         ) : null}
+                        {有标签 ? <LabelChips labels={标签字典(row)} /> : null}
                       </div>
                     )}
 
@@ -343,6 +414,26 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
                         >
                           <span className="g">⑂</span> 复制会话链接<span className="key" />
                         </button>
+                        <div className="menu-sep" />
+                        <button
+                          className="menu-item"
+                          onClick={() => {
+                            打开标签编辑(key, row)
+                          }}
+                        >
+                          <span className="g">⌁</span> 标签…<span className="key" />
+                        </button>
+                        <button
+                          className="menu-item"
+                          onClick={() => {
+                            setMenuFor(null)
+                            setArchiving(key)
+                            setActionError(null)
+                          }}
+                        >
+                          <span className="g">▣</span> 归档<span className="key" />
+                        </button>
+                        <div className="menu-sep" />
                         <button
                           className="menu-item danger"
                           onClick={() => {
@@ -353,6 +444,29 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
                         >
                           <span className="g">✕</span> 删除会话<span className="key">⌫</span>
                         </button>
+                      </div>
+                    ) : null}
+
+                    {same(archiving, key) ? (
+                      <div className="confirm archived-confirm">
+                        <div className="t">
+                          归档会话 <b className="t-name">「{title}」</b>？
+                          <br />
+                          从主列表移到「已归档」，日志不动；随时可以恢复。
+                        </div>
+                        <div className="a">
+                          <button className="btn" onClick={() => { setArchiving(null) }}>
+                            取消
+                          </button>
+                          <button
+                            className="btn primary"
+                            onClick={() => {
+                              void 归档(key, row)
+                            }}
+                          >
+                            归档
+                          </button>
+                        </div>
                       </div>
                     ) : null}
 
@@ -391,6 +505,54 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
         ))}
       </div>
 
+      {archived.length === 0 ? null : (
+        <div className="archived" data-open={archivedOpen}>
+          <button
+            className="archived-toggle"
+            aria-expanded={archivedOpen}
+            onClick={() => {
+              setArchivedOpen((open) => !open)
+            }}
+          >
+            <span className="chev">{archivedOpen ? '▾' : '▸'}</span> 已归档 <span className="count">{archived.length}</span>
+          </button>
+          {archivedOpen ? (
+            <div className="archived-items">
+              {archived.map(({ group, row }) => {
+                const key: RowKey = { root: group.root, name: row.name }
+                const title = row.title ?? row.name
+                return (
+                  <div className="row-menu" key={`${group.root}/${row.name}`}>
+                    <div
+                      className="session archived-row"
+                      title="点开查看；取消归档会把它放回主列表"
+                      onClick={() => {
+                        onSelect(row)
+                      }}
+                    >
+                      <span className="dot" />
+                      <span className="title">{title}</span>
+                      <button
+                        className="unarchive"
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          void onArchive(row, false).catch((error: unknown) => {
+                            setActionError({ key, message: error instanceof Error ? error.message : String(error) })
+                          })
+                        }}
+                      >
+                        取消归档
+                      </button>
+                    </div>
+                    {actionError !== null && same(actionError.key, key) ? <div className="action-error">{actionError.message}</div> : null}
+                  </div>
+                )
+              })}
+            </div>
+          ) : null}
+        </div>
+      )}
+
       <div className="sidebar-foot">
         <button className="foot-item" onClick={onOpenSettings}>
           <span className="g" style={{ width: '15px', textAlign: 'center' }}>
@@ -401,6 +563,87 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
           <kbd>⌘,</kbd>
         </button>
       </div>
+
+      {labelsTarget === null ? null : (
+        <div
+          className="modal-backdrop label-backdrop"
+          onClick={() => {
+            if (!savingLabels) setLabelsTarget(null)
+          }}
+        >
+          <div
+            className="modal-card"
+            role="dialog"
+            aria-label="编辑标签"
+            onClick={(event) => {
+              event.stopPropagation()
+            }}
+          >
+            <div className="modal-head">
+              编辑标签 <span className="mut">{labelsTarget.row.title ?? labelsTarget.row.name}</span>
+            </div>
+            <div className="modal-body">
+              <div className="label-rows">
+                {labelRows.map((row, index) => (
+                  <div className="label-row" key={index}>
+                    <input
+                      className="label-key"
+                      value={row.key}
+                      placeholder="键（如 run / pr / ticket）"
+                      aria-label="标签键"
+                      onChange={(event) => {
+                        const next = event.target.value
+                        setLabelRows((current) => current.map((item, i) => (i === index ? { ...item, key: next } : item)))
+                      }}
+                    />
+                    <span className="sep">=</span>
+                    <input
+                      className="label-val"
+                      value={row.value}
+                      placeholder="值"
+                      aria-label="标签值"
+                      onChange={(event) => {
+                        const next = event.target.value
+                        setLabelRows((current) => current.map((item, i) => (i === index ? { ...item, value: next } : item)))
+                      }}
+                    />
+                    <button
+                      className="label-del"
+                      title="删除"
+                      onClick={() => {
+                        setLabelRows((current) => current.filter((_, i) => i !== index))
+                      }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <button
+                className="add-label"
+                onClick={() => {
+                  setLabelRows((current) => [...current, { key: '', value: '' }])
+                }}
+              >
+                ＋ 添加标签
+              </button>
+              <div className="modal-note">
+                标签写进日志（<code>session/labels</code>），只作关联标识、不进决策链；<b>键和值都是自由字符串</b>，
+                <code>{'{}'}</code> 清空。会话在跑时改不了（日志归那一轮写，服务端 409）。
+              </div>
+              {labelError === null ? null : <div className="dialog-error">{labelError}</div>}
+            </div>
+            <div className="modal-foot">
+              <button className="btn" disabled={savingLabels} onClick={() => { setLabelsTarget(null) }}>
+                取消
+              </button>
+              <button className="btn primary" disabled={savingLabels} onClick={() => { void 保存标签() }}>
+                保存标签
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </aside>
   )
 }

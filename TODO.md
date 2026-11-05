@@ -1268,6 +1268,28 @@
       `/team` 回 `status:in_progress owner:lead revision:2` 且卡不跳位、子智能体 3 行（时长每秒走 / 停止键）、
       后台任务 3 运行 + 已结束 1 →「查看已结束」→ `清空` 后「已结束 0」而运行中仍在、暗色、空团队会话空态、
       控制台零错误。spec `spec/web-ui.md` 模块 13；原型状态 `packages/web/prototype/README.md` 改「已落地」。
+    - [x] **模块 14：会话管理 + 侧栏深化（2026-11-05；用户定稿「分叉做到消息上、切到新会话出弹窗、导出不做、归档和标签按原型」）**：
+      用户指着侧栏行菜单问「分叉为啥不直接做到消息上呢，导出其实不是很必要。归档就按原型来吧。标签也按照你说的来」，
+      再问「切到新会话，出弹窗。按钮的话，你觉得放哪里比较好？」→ 采纳「两边都放、都只在 hover 时浮现」。原型
+      `packages/web/prototype/module14-session-admin.html`（8 帧：行菜单收敛 / 标签胶囊 + 弹层 / 已归档区 / 归档确认 /
+      消息级分叉 hover / 切新会话 + 弹窗 / 分叉失败真 400 原话 / 暗色），真 serve 抓的 `/sessions` + `/thread` +
+      `/sessions/anchors` 快照，样式逐字取自 `app.css`。
+      **落地**：web `sessionAdmin.ts`（标签行↔字典、`splitArchived`、助手锚点、`canFork` 三态纯函数）+ `Sidebar.tsx`
+      （行菜单三段收敛、标签胶囊行内第二行、标签编辑弹层整份覆盖、归档中性行内确认、底部「已归档 N」折叠区 + 取消归档、
+      「没有活跃会话」空态）+ `Thread.tsx`（用户气泡 hover「从这句分叉」、助手收尾块动作行「从这条回答分叉」、
+      打开会话抓 `/sessions/anchors` 决定按钮显不显、服务端原话挂被点消息下 `.msg-error`）+ `ForkDoneDialog.tsx`
+      （切到新会话后弹窗：引用原话 / 第 N 轮 / seq / 时间 / 源会话 + 回到源会话/开始输入）+ `App.tsx` 接线
+      （`fetchSessions({archived:true})` 分堆、fork 后刷新+切换、归档/标签回调）；`api.ts` 补 `labels/forkedFrom` 字段 +
+      `archiveSession/setSessionLabels/forkSession/fetchForkAnchors`；`app.css` 新增模块 14 段（标签/归档/弹层/消息分叉/分叉弹窗，深浅色同套 token）。
+      服务端**无新路由**：`/sessions` 行补 `forkedFrom {file,seq}`（fold 里本来就有的出生记录，`spec/session-tree.md` 决策 1；
+      路由计数判据不动），`scripts/source-budget.json` server.ts 4600→4601 显式入账（+1 行，行只在此处组装）。
+      验证：web `sessionAdmin.test.ts` 7/7（标签去空白/丢空键/重复键覆盖/空值保留/清空、归档分堆、锚点、`canFork`）；
+      server `session-fork.test.ts` 4/4（新增 `/sessions` 行报 `forkedFrom`、根会话不报）；`npm run typecheck` 0；
+      `npm run build -w @daluo/web`；`npm run check` 全绿；**活体 CDP**（真 serve + 真工作区，1120×900）：
+      标签胶囊真出现、菜单六项三段顺序、归档→「已归档 1」→取消归档回主列表（`/sessions` 真值对拍）、
+      标签弹层保存真落盘、用户消息 hover「从这句分叉」、点它 → 切到新会话 + 弹窗（原话/第 N 轮/seq/源会话）、
+      「回到源会话」跳回、`.fork-badge` 出现、暗色、控制台零错误。spec `spec/web-ui.md` 模块 14；
+      原型状态 `packages/web/prototype/README.md` 改「已落地」。
     - [x] **模块 12：回合文件改动卡（Codex 式）**（2026-11-04；用户定稿四答：「按服务端算，只允许最后一轮，
       放回合末尾，默认展开」）。
       用户在会话流里指着 Codex 的「已编辑 12 个文件 +310 −18」卡问「为什么这里不展示文件有修改的文件呢，类似codex」。

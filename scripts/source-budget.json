@@ -1,7 +1,7 @@
 {
   "redline": 800,
   "files": {
-    "packages/server/src/server.ts": 4600,
+    "packages/server/src/server.ts": 4601,
     "packages/core/src/agent/team/service.ts": 1530,
     "packages/core/src/agent/runner.ts": 1301,
     "packages/core/src/session/event/schema.ts": 1085,
@@ -440,6 +440,13 @@
       "file": "packages/server/src/server.ts",
       "from": 4607,
       "to": 4600
+    },
+    {
+      "date": "2026-11-05",
+      "file": "packages/server/src/server.ts",
+      "from": 4600,
+      "to": 4601,
+      "reason": "模块 14（会话管理，spec/web-ui.md）：+1 行 = `/sessions` 行补 `forkedFrom`（fold 已有的出生记录，spec/session-tree.md 决策 1）。**为什么必须在这里**：出生记录是 session 列表投影的一部分，行只在 server.ts 的摘要快照里组装；Web 的「分叉」小标要它，否则前端只能编一个来源。**无新路由、无新状态**（只把已在 fold state 里的字段读出来），路由计数判据不动。治本路径：会话摘要的组装整体属于「载体投影」，下次拆 server.ts 时与 `/sessions` 路由一起抽成 `session-list.ts`（触发条件：摘要再长 ≥10 行）。"
     }
   ]
 }

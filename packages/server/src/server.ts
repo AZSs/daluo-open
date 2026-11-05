@@ -631,7 +631,7 @@ async function ensureActiveRootRegistered(root: string, configDir: string): Prom
  *   别把"别的根没在跑"写成事实（那是"不知道"）。
  * 两者都**缺项不写**（不是 false 占位——没这条信息就干脆没有这个键）。
  */
-interface SessionSummary { name: string; title?: string; /** **缺省排序键**（`G3-23`）：创建时间（毫秒）——首事件 `ts` 是权威来源，读不到回落文件名 `s-<ts>.jsonl`。 */ createdAtMs: number; /** 最近活动（文件 mtime；仍如实给，只是**不再当排序键**——避免列表随活跃上下跳）。 */ lastActiveMs: number; archived: boolean; waiting?: true; running?: true; /** 被崩溃修复过（G8-25，spec/repair-observability.md）：修复账本非空才写 —— 与 waiting/running 同档，缺项不占位。 */ repaired?: true; /** 关联标签（R25；spec/session-events.md）：非空才写。**不参与 fold**，纯可查标识。 */ labels?: Readonly<Record<string, string>> }
+interface SessionSummary { name: string; title?: string; /** **缺省排序键**（`G3-23`）：创建时间（毫秒）——首事件 `ts` 是权威来源，读不到回落文件名 `s-<ts>.jsonl`。 */ createdAtMs: number; /** 最近活动（文件 mtime；仍如实给，只是**不再当排序键**——避免列表随活跃上下跳）。 */ lastActiveMs: number; archived: boolean; waiting?: true; running?: true; /** 被崩溃修复过（G8-25，spec/repair-observability.md）：修复账本非空才写 —— 与 waiting/running 同档，缺项不占位。 */ repaired?: true; /** 关联标签（R25；spec/session-events.md）：非空才写。**不参与 fold**，纯可查标识。 */ labels?: Readonly<Record<string, string>>; /** 出生记录（fork 的源文件与切点）；根会话没有。 */ forkedFrom?: { readonly file: string; readonly seq: number } }
 
 /** 首事件 ts → 毫秒（解析不出来 ⇒ undefined，交给回落）。 */
 function 首事件ts(ts: string | undefined): number | undefined {
@@ -706,6 +706,7 @@ async function sessionSummaries(
           lastActiveMs: 最后活动,
           archived: log.state.archived === true,
           ...(Object.keys(labelsOf(log.snapshot())).length > 0 ? { labels: labelsOf(log.snapshot()) } : {}),
+          ...(log.state.forkedFrom === undefined ? {} : { forkedFrom: { file: log.state.forkedFrom.file, seq: log.state.forkedFrom.seq } }),
           // 在等你拍板：从日志判（requested − answered），任何根都准；**过期的那些不算**（`P1-59`）——发起它的进程结束后 `ask/answered` 永远没人写，否则侧栏永远亮、答它却回 409
           ...(liveAsks(log.state.asks.pending).length > 0 ? { waiting: true as const } : {}),
           ...(修复过 ? { repaired: true as const } : {}),

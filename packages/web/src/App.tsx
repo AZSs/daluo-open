@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 
-import { deleteSession, fetchSessions, interruptSession, renameSession, sendPrompt, setSessionOrder, type SessionGroupInfo, type SessionRow } from './api.ts'
+import { archiveSession, deleteSession, fetchSessions, forkSession, interruptSession, renameSession, sendPrompt, setSessionLabels, setSessionOrder, type SessionGroupInfo, type SessionRow } from './api.ts'
 import { CommandPalette } from './components/CommandPalette.tsx'
 import { ConversationView } from './components/ConversationView.tsx'
 import { Dock } from './components/Dock.tsx'
 import { EmptyView } from './components/EmptyView.tsx'
+import { ForkDoneDialog, type ForkDoneInfo } from './components/ForkDoneDialog.tsx'
 import { SettingsPage } from './components/SettingsPage.tsx'
 import { TrajectoryPage } from './components/TrajectoryPage.tsx'
 import { Sidebar } from './components/Sidebar.tsx'
@@ -36,6 +37,8 @@ export function App() {
   const [changesSignal, setChangesSignal] = useState(0)
   const [sendError, setSendError] = useState<string | null>(null)
   const [palette, setPalette] = useState(false)
+  // 分叉完成的落点/来源（模块 14）：切到新会话后弹一次说明；「回到源会话」要能跳回去。
+  const [forkDone, setForkDone] = useState<ForkDoneInfo | null>(null)
   const thread = useThread(activeName)
 
   useEffect(() => {
@@ -67,7 +70,8 @@ export function App() {
   const reload = useCallback(async (): Promise<void> => {
     setLoading(true)
     try {
-      const response = await fetchSessions()
+      // `archived=1`：连归档会话一起取，侧栏自己分「主列表 / 已归档 N」（不另要第二条真相）。
+      const response = await fetchSessions({ archived: true })
       setGroups(response.groups)
       setLoadError(null)
       const wanted = new URLSearchParams(location.search).get('session') ?? 初始会话
@@ -102,7 +106,8 @@ export function App() {
     if (loading || view !== 'conv' || activeName !== null) return
     if (new URLSearchParams(location.search).get('session') !== null) return
     const group = groups.find((item) => item.active) ?? groups[0]
-    const row = group?.sessions[0]
+    // 归档会话不在主列表里：没有活跃会话时不要悄悄打开一个「看不见的」会话。
+    const row = group?.sessions.find((item) => item.archived !== true)
     if (row === undefined) return
     setActiveName(row.name)
     setTitle(row.title ?? row.name)
@@ -148,6 +153,30 @@ export function App() {
       run: () => { setView('conv'); select(row) },
     }))).slice(0, 80),
   ]
+
+  /**
+   * 消息级分叉：调 `/sessions/fork` → 刷新列表 → 切到新会话 → 弹说明。
+   * 失败原话不在这里吞：`Thread` 接住并挂在被点的那条消息下面（照服务端原文）。
+   */
+  const forkFromMessage = async (target: { readonly at: number; readonly quote: string; readonly round: number; readonly ts?: string; readonly kind: 'user' | 'assistant' }): Promise<void> => {
+    if (activeName === null) return
+    const source = activeName
+    const sourceTitle = title
+    const result = await forkSession(source, target.at)
+    // 先切到新会话再 reload：URL 变了，reload 才会把**派生标题**填进 topbar（否则顶栏显示文件名）。
+    openSession(result.session)
+    await reload()
+    setForkDone({
+      session: result.session,
+      source,
+      sourceTitle,
+      at: target.at,
+      round: target.round,
+      quote: target.quote.length > 160 ? `${target.quote.slice(0, 160)}…` : target.quote,
+      ts: target.ts,
+      kind: target.kind,
+    })
+  }
 
   const send = async (text: string): Promise<void> => {
     if (activeName === null) return
@@ -223,6 +252,14 @@ export function App() {
           await setSessionOrder([row.name, ...names.filter((name) => name !== row.name)])
           await reload()
         }}
+        onArchive={async (row, archived) => {
+          await archiveSession(row.name, archived)
+          await reload()
+        }}
+        onLabels={async (row, labels) => {
+          await setSessionLabels(row.name, labels)
+          await reload()
+        }}
         onReload={async () => {
           await reload()
         }}
@@ -249,6 +286,7 @@ export function App() {
               if (activeName !== null) void interruptSession(activeName)
             }}
             onBack={newChat}
+            onFork={forkFromMessage}
             onTrajectory={() => { setView('trajectory') }}
             onViewChanges={() => { setDockOpen(true); setChangesSignal((value) => value + 1) }}
           />
@@ -259,6 +297,16 @@ export function App() {
 
       {palette ? <CommandPalette items={paletteItems} onClose={() => { setPalette(false) }} /> : null}
       <Dock collapsed={!dockOpen} changesSignal={changesSignal} onToggle={() => setDockOpen((open) => !open)} />
+      {forkDone === null ? null : (
+        <ForkDoneDialog
+          info={forkDone}
+          onClose={() => { setForkDone(null) }}
+          onBackToSource={() => {
+            openSession(forkDone.source, forkDone.sourceTitle)
+            setForkDone(null)
+          }}
+        />
+      )}
     </div>
   )
 }

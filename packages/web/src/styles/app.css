@@ -1703,3 +1703,124 @@ body.dock-resizing { cursor: col-resize; user-select: none; }
   font-family: var(--mono); font-size: 10.5px; line-height: 1.55; color: var(--text-2);
   background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; white-space: pre-wrap;
 }
+
+/* ── 模块 14：会话管理（标签 / 归档 / 消息级分叉 / 分叉完成弹窗） ─────────────── */
+/* 标签行内胶囊：有标签的行多一行「键:值」，超长省略；不挤标题的省略号 */
+.session.has-labels { flex-wrap: wrap; row-gap: 3px; }
+.session.has-labels .label-chips { flex: 1 0 100%; padding-left: 15px; }
+.session .label-chips { display: flex; flex-wrap: wrap; gap: 3px 4px; min-width: 0; }
+.label-chip {
+  display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; max-width: 100%;
+  height: 15px; padding: 0 5px; border-radius: 4px;
+  border: 1px solid var(--border); background: var(--panel-2);
+  font-family: var(--mono); font-size: 10px; color: var(--text-3);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.label-chip .k { color: var(--text-3); opacity: .75; }
+.label-chip .k::after { content: ":"; }
+.session .fork-badge {
+  margin-left: 5px; font-family: var(--mono); font-size: 10px; font-weight: 400;
+  color: var(--accent); background: var(--accent-soft); border-radius: 4px; padding: 0 4px; flex: 0 0 auto;
+}
+.row-menu-pop .menu-sep { height: 1px; background: var(--border); margin: 4px 0; }
+
+/* 已归档区：底部、设置上方可折叠；折叠时只报数不占主区 */
+.archived { border-top: 1px solid var(--border); padding: 6px 8px 2px; flex: 0 0 auto; }
+.archived-toggle {
+  display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 10px;
+  border-radius: 8px; font-size: 11.5px; color: var(--text-3); text-align: left;
+}
+.archived-toggle:hover { background: var(--panel-2); color: var(--text-2); }
+.archived-toggle .chev { font-family: var(--mono); }
+.archived-toggle .count { margin-left: auto; font-family: var(--mono); font-size: 10.5px; }
+.archived .archived-items { margin-top: 2px; }
+.archived-row { color: var(--text-3); }
+.archived-row .title { color: var(--text-3); }
+.archived-row:hover .title { color: var(--text-2); }
+.unarchive {
+  font-size: 10.5px; color: var(--text-3); border: 1px solid var(--border); border-radius: 5px;
+  padding: 0 5px; height: 18px; flex: 0 0 auto; opacity: .55;
+}
+.archived-row:hover .unarchive { opacity: 1; }
+.unarchive:hover { color: var(--text); border-color: var(--border-strong); }
+
+/* 归档确认：中性色（可恢复），与删除的红色二次确认刻意区分 */
+.archived-confirm { border-color: var(--border-strong); background: var(--panel-2); }
+.archived-confirm .t-name { display: inline-block; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+
+/* 标签编辑弹层：盖在主区上（侧栏保持清晰——标签就显示在那里） */
+.modal-backdrop {
+  position: fixed; inset: 0; z-index: 120;
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+  display: grid; place-items: center; padding: 18px;
+}
+.modal-backdrop.label-backdrop { inset: 0 0 0 var(--sidebar); z-index: 60; }
+.modal-card {
+  width: min(464px, 100%); background: var(--panel); border: 1px solid var(--border);
+  border-radius: 14px; box-shadow: var(--shadow-lg); overflow: hidden;
+}
+.modal-head {
+  display: flex; align-items: center; gap: 8px; padding: 11px 14px;
+  border-bottom: 1px solid var(--border); font-size: 13px; font-weight: 620;
+}
+.modal-head .mut { font-weight: 400; font-size: 11px; color: var(--text-3); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.modal-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.modal-note { font-size: 11.5px; color: var(--text-3); line-height: 1.7; }
+.modal-note code { font-family: var(--mono); font-size: 11px; background: var(--panel-2); border-radius: 4px; padding: 0 3px; }
+.modal-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); }
+.modal-foot .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.label-rows { display: flex; flex-direction: column; gap: 6px; }
+.label-row { display: flex; align-items: center; gap: 6px; }
+.label-row .label-key { flex: 0 0 92px; }
+.label-row input {
+  flex: 1; min-width: 0; height: 28px; padding: 0 8px; border-radius: 7px;
+  border: 1px solid var(--border); background: var(--panel-2);
+  font-family: var(--mono); font-size: 11.5px; color: var(--text); outline: 0;
+}
+.label-row input:focus { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 10%, transparent); }
+.label-row .sep { color: var(--text-3); font-family: var(--mono); font-size: 11px; }
+.label-del { width: 22px; height: 22px; border-radius: 6px; color: var(--text-3); font-size: 11px; }
+.label-del:hover:not(:disabled) { background: var(--panel-2); color: var(--text); }
+.add-label { align-self: flex-start; font-size: 11.5px; color: var(--accent); }
+.dialog-error {
+  padding: 8px 10px; border-radius: 8px; font-size: 12px; line-height: 1.6;
+  color: var(--text); background: color-mix(in srgb, var(--red) 7%, transparent);
+  border: 1px solid color-mix(in srgb, var(--red) 40%, var(--border));
+}
+
+/* 消息级分叉：悬停浮出（用户气泡上方 / 助手动作行），不做常驻按钮 */
+.user-turn { position: relative; }
+.user-turn .msg-tools {
+  position: absolute; right: 0; top: 0; transform: translateY(-100%);
+  padding-bottom: 6px; display: flex; gap: 4px;
+  opacity: 0; pointer-events: none; transition: opacity .12s ease;
+}
+.user-turn:hover .msg-tools, .user-turn:focus-within .msg-tools { opacity: 1; pointer-events: auto; }
+.msg-tool {
+  display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px;
+  border-radius: 6px; border: 1px solid var(--border); background: var(--panel);
+  font-size: 11.5px; color: var(--text-2); box-shadow: var(--shadow-sm);
+}
+.msg-tool:hover:not(:disabled) { color: var(--text); border-color: var(--border-strong); }
+.msg-tool:disabled { opacity: .5; cursor: default; }
+.msg-tool .g { color: var(--text-3); font-family: var(--mono); font-size: 12px; }
+.ai-actions .msg-tool { height: 24px; box-shadow: none; background: var(--panel-2); border-color: transparent; opacity: 0; transition: opacity .12s ease; }
+.turn:hover .ai-actions .msg-tool, .turn:focus-within .ai-actions .msg-tool { opacity: 1; }
+.ai-actions .msg-tool:hover:not(:disabled) { border-color: var(--border); background: var(--panel); }
+.msg-error {
+  margin-top: 10px; padding: 9px 11px; border-radius: 9px; font-size: 12px; line-height: 1.7;
+  color: var(--text); background: color-mix(in srgb, var(--red) 7%, transparent);
+  border: 1px solid color-mix(in srgb, var(--red) 40%, var(--border)); overflow-wrap: anywhere;
+}
+
+/* 分叉完成弹窗：切到新会话后弹一次，引用被分叉的原话 + 轮次/seq/时间/源会话 */
+.fork-done-backdrop { z-index: 130; }
+.fork-done .modal-head .ok { color: var(--green); }
+.fork-quote {
+  margin: 0; padding: 9px 11px; border-radius: 9px; background: var(--panel-2);
+  border: 1px solid var(--border); font-size: 12.5px; line-height: 1.7; color: var(--text-2);
+  overflow-wrap: anywhere; white-space: pre-wrap; max-height: 132px; overflow: auto;
+}
+.fork-meta { display: flex; flex-wrap: wrap; gap: 6px 10px; font-size: 11px; color: var(--text-3); font-family: var(--mono); }
+.fork-meta .chip { font-family: inherit; }
+.fork-done .modal-note b { color: var(--text-2); }
