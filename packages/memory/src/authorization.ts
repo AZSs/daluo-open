@@ -22,13 +22,14 @@ import {
   type AuthorizationSource,
   type AuthorizationTarget,
   type AuthorizationView,
-} from '../authorization/ledger.ts'
+} from '@daluo/core/internal'
 
 /** 记忆授权对象：一个项目的记忆，或全局记忆（两者是**不同**的对象，各授各的）。 */
 export type MemoryGrantTarget = { scope: 'project'; project: string } | { scope: 'global' }
 
 /** 旧键（**只读兼容**；新写入一律走 `AUTHORIZATION_SETTING_KEY`）。 */
-export const MEMORY_GRANTS_SETTING_KEY = 'memoryGrants'
+// 键名定义在内核 authorization/ledger.ts（设置文件格式是内核契约）；这里 re-export 供包内与判据用。
+export { MEMORY_GRANTS_SETTING_KEY } from '@daluo/core/internal'
 
 /** 记忆对象 → 通用账本键（`memory:project:/w` / `memory:global`）。 */
 export function memoryGrantTargetFor(target: MemoryGrantTarget): string {
@@ -126,4 +127,3 @@ export function setMemoryAuthorization(
   })
 }
 
-export { AUTHORIZATION_SETTING_KEY }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { containsSensitive, scrubMemoryText } from '../../src/memory/scrub.ts'
+import { containsSensitive, scrubMemoryText } from '../src/scrub.ts'
 
 /**
  * 记忆写入前的 secret 脱敏（spec/a4-memory.md Phase 5）。

@@ -62,7 +62,7 @@ export type { IgnoredEventInfo, LoadOptions, RepairNote, TornTailInfo } from './
 
 // ── 项目布局（`.daluo/` 下放什么） ──
 // 用户可见的数据落点，属契约（消费者要知道去哪读会话/记忆/产物）。
-export { daluoDirOf, globalMemoryFile, makeNewSessionLogFile, projectMemoryFile, resolveSessionIndex, restoreMemoryStores, sessionIndexFileOf, sessionsDirOf, toolResultsDirOf } from './session/project-paths.ts'
+export { daluoDirOf, globalMemoryFile, makeNewSessionLogFile, projectMemoryFile, resolveSessionIndex, sessionIndexFileOf, sessionsDirOf, toolResultsDirOf } from './session/project-paths.ts'
 
 // ── 文件时间线 / 快照（spec/workspace-rewind.md） ──
 // 宿主面只给**读**（GitHub issue #8）：列快照 + 报磁盘代价，供面板/状态栏显示「能回到哪、占了多少」。
@@ -167,9 +167,12 @@ export { TokenEstimator } from './session/token-estimator.ts'
 
 // ── 记忆 ──
 // 记忆是 append-only 的独立日志，读写与折叠口径属契约。
-export type { MemoryStores } from './agent/tools/memory.ts'
-export { DEFAULT_MEMORY_SOURCE, DEFAULT_MEMORY_TYPE, MEMORY_SOURCES, MEMORY_TYPES, MemoryEvent, MemoryLog, emptyMemory, foldMemoryEvent, foldMemorySession } from './memory/memory.ts'
-export type { MemoryEventType, MemoryFact, MemoryInvalidationReason, MemorySource, MemoryState, MemoryType } from './memory/memory.ts'
+// ── 记忆引擎 → @daluo/memory（2026-11-05 拆出，内核边界收敛第 5 刀） ──
+// 契约跟搬：MemoryStores / MEMORY_TYPES / MemoryLog / foldMemory* 等全部记忆导出迁至
+// `@daluo/memory`（引擎 = 存储 + 精华闸 + 脱敏 + 授权判定 + 三工具 + LLM 提取）。
+// 留在 core 的：memory/extract 事件 schema（词汇表冻结）、splitQueryTerms（两族共用打分
+// 口径，session/search-terms.ts）、设置键名与授权账本读取、路径约定。快照 diff 见
+// api-surface.json 本次提交。
 
 // ── 技能 ──
 // 技能供给方是插件形态（自带 provider 注册进 registry）。

@@ -20,7 +20,8 @@ import {
   AgentRunner, LlmClient, loadLlmConfig, makeNewSessionLogFile, sessionsDirOf, toolResultsDirOf,
   sessionBudgetFromEnv, verifyBudgetFromEnv, sessionCompactBudget, parsePlanModeEnv,
 } from '@daluo/core'
-import type { IgnoredEventInfo, McpCallContext, MemoryStores, Tool } from '@daluo/core'
+import type { IgnoredEventInfo, McpCallContext, Tool } from '@daluo/core'
+import type { MemoryStores } from '@daluo/memory'
 // 项目规范的读取是管道件 ⇒ 走内部面（spec/sdk-surface.md）
 import { globalSettingsFile, interruptedCallsReport, loadProjectDocs } from '@daluo/core/internal'
 import { 压缩设置读数, type 压缩设置来源 } from './compact-settings.ts'

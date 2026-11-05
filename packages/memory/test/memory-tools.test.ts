@@ -4,11 +4,11 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { Context } from '@daluo/cordis'
-import { AgentRunner } from '../../src/agent/runner.ts'
-import { forgetTool, rememberTool, recallTool } from '../../src/agent/tools/memory.ts'
-import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
-import { MemoryLog, USER_ORIGIN } from '../../src/memory/memory.ts'
-import { EventLog } from '../../src/session/event-log.ts'
+import { AgentRunner } from '@daluo/core/internal'
+import { forgetTool, rememberTool, recallTool } from '../src/tools.ts'
+import { LlmClient, type LlmToolCall } from '@daluo/core/internal'
+import { MemoryLog, USER_ORIGIN } from '../src/memory.ts'
+import { EventLog } from '@daluo/core/internal'
 
 /** 记忆工具 + 跨会话复用（spec/a4-memory.md）：会话 A remember → 会话 B（新 logFile 同 memory.jsonl）recall 复用。 */
 

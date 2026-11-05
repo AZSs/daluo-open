@@ -13,7 +13,7 @@ import { join, basename } from 'node:path'
 import { loadEvents } from './storage/jsonl.ts'
 import { 是会话日志名 } from './compress.ts'
 import { isTextPart, type SessionEvent } from './event/schema.ts'
-import { splitQueryTerms } from '../memory/memory.ts'
+import { splitQueryTerms } from './search-terms.ts'
 import type { SessionIndex } from './search-index.ts'
 
 export interface SessionSearchHit {

@@ -7,7 +7,9 @@
 import { mkdir, open, stat, unlink } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { z } from 'zod'
-import { appendEventLine, loadEventLines } from '../session/storage/log-io.ts'
+import { appendEventLine, loadEventLines } from '@daluo/core/internal'
+// 拆词元留在内核（session 检索与 memory 召回共用同一份打分口径——见 core/src/session/search-terms.ts 头）
+import { splitQueryTerms } from '@daluo/core/internal'
 import { scrubMemoryText } from './scrub.ts'
 
 /** 记忆类型（对齐 claudecode：user/feedback/project/reference——记忆来源类别，非内容类型）。 */
@@ -639,18 +641,3 @@ export class MemoryLog {
   }
 }
 
-/** 查询拆词元：latin 词（≥2）+ CJK run（整段 ≥2 或 ≥3 时补每相邻双字 bigram）。供召回/测试。 */
-export function splitQueryTerms(q: string): string[] {
-  const out = new Set<string>()
-  for (const w of q.split(/[^a-z0-9]+/)) {
-    if (w.length >= 2) out.add(w)
-  }
-  const cjkRun = q.match(/[一-龥]+/g) ?? []
-  for (const run of cjkRun) {
-    if (run.length >= 2) out.add(run)
-    if (run.length >= 3) {
-      for (let i = 0; i + 1 < run.length; i++) out.add(run.slice(i, i + 2))
-    }
-  }
-  return [...out]
-}

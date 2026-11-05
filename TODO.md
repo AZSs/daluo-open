@@ -849,6 +849,40 @@
   - **验证**：红证双向（规则必红过）——联合塞 `zzz/gate-proof` ⇒ 红「冒出了基线外的 type」；
     静默删 `command/done` ⇒ 红「少了基线里的 type…旧日志读不回」；恢复后 3/3 绿。
     `npm run check` 全绿。spec/session-event.md 补「事件词汇表冻结」演进节。
+- [x] **内核边界收敛⑤：memory 引擎拆成能力包**（2026-11-05，架构审计第 5 刀）—— **已落**。
+  - **判据**：「删掉它 agent 还能不能跑完一轮」——memory 整个删掉照跑（`enableMemory=false` /
+    不注入 `autoExtract` 即此状态的持续验证），记忆是旁路增强不是正确性 ⇒ 引擎整体下沉
+    `@daluo/memory`（与②③不同：非 plugin，server 网页面板直连消费，形态是 core↔server
+    之间的能力包，同第 2 刀口径）。
+  - **落法**：**拆分线四样留内核**——①`memory/extract` 事件 schema（SessionEvent 词汇表，
+    ④已冻结）；②`splitQueryTerms`（session 检索与 memory 召回共用打分口径，分家 = 同一查询
+    两处召回不同，`core/src/session/search-terms.ts`）；③设置键名 + 授权账本读取
+    （`MEMORY_GRANTS_SETTING_KEY` 归 `authorization/ledger.ts`——键 = 设置文件格式 = 内核契约；
+    判定逻辑 `memoryAccessFrom` 归引擎）；④路径约定（projectMemoryFile/globalMemoryFile 留
+    project-paths）。**接缝反转**：`RunInput.autoExtract` 改引擎边界段
+    `{ run(ctx) => Promise<void> }`（`autoExtractBoundary` 闭包注入，全程 catch 保证不抛）——
+    内核保「何时」（run 结束/心跳看护/中断跳过），引擎管「怎么做」。**契约跟搬**（同③口径）：
+    core 公开面记忆导出整体迁 `@daluo/memory`，不留垫片（api-surface 375→358，17 符号纯删除）；
+    cli/server/tui/mcp 六载体同 commit 改 import。引擎 9 文件 + 9 测试随包走。
+  - **验证**：红证七组（规则必红过）——P0 layerOrder 摘条目 ⇒ 2 红；side-channel 扫面缺
+    memory ⇒ 红；预算 ×3（server.ts 4654→4663 接线入账、check-docs-site.ts 805 新巨石入账
+    含治本触发）；模块卫生（cli 补 devDeps、server 补 deps）；docs 站闸 RENAMES 搬迁登记表
+    （摘 memory 登记 ⇒ 4 红；治本 = docs 按新基准重出时删表）；**结构化契约闸扫描面**——
+    auto-memory 搬出后调用点 4→3 触发闸自身失效检测（「扫描面低于下限…闸门失效，不是
+    没有问题」），修法：`扫描目录们` 单目录改多目录 + 路径口径统一为仓库根相对（两包都可能
+    长 `agent/x.ts`，裸名撞）+ 登记表 `文件` 列同口径改写 + gate-registry 夹具按登记表路径
+    直落（天然覆盖双根）；红证：摘 memory 出扫描目录们 ⇒ exit 2（3 < 4），恢复 ⇒ 绿。
+    `npm run check` 全绿。spec/a4-memory.md 补「引擎拆出 core」演进节（拆分线/接缝反转/
+    契约跟搬/闸同步全记录）。
+- [ ] **内核边界收敛⑥：lsp plugin 化**（架构审计第 6 刀，未动）。
+  - **判据**：lsp 删了照跑（诊断/补全是能力不是正确性）⇒ 该走 plugin 机制；但 lsp/diagnostics
+    被 plugin/assembly 消费（跨包耦合），**先抽接口再搬**。mcp 同类（工具形态的能力面），
+    审计建议**留在 core**（plugin 已有同款机制，搬它收益低）。
+- [ ] **内核边界收敛⑦：team+council 下沉**（架构审计第 7 刀，最后做，未动）。
+  - **判据**：team（审计时 2485 行）/council（1189 行）删了照跑 ⇒ 该下沉；但
+    `runner.ts` 直连 import 绕过 plugin 的 `ctx.pluginTools` 机制，且 council「长在
+    team 之上」有真实耦合——**前置：runner.ts 的装配接缝先抽成正式接口**（同⑤的
+    autoExtract 边界段形状），再谈搬去哪。
 - [x] **dispatch 层 schema 校验**：tools.md 承诺「tool-loop 接入后收敛 run 内 typeof 校验到 dispatch 层」——zod 从 tool.parameters 生成校验器，删工具 run 内校验
   - tool-schema.ts：parametersToZod（JSON schema→zod，宽松）；tool-dispatch 执行前校验，缺参/错型 → error result
   - 删三工具 run 内 typeof 校验，commit `903868b`

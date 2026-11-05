@@ -80,12 +80,16 @@ export type ParseResult<T> = { ok: true; value: T } | { ok: false; 原因: strin
  * 没有登记表时，加一个新角色既不会有人发现「你漏了失败策略」，也没法回答
  * 「我们到底有几处结构化输出、各自放宽到什么程度」——这恰好是安全面最需要能回答的问题。
  *
- * 闸（`test/llm/structured-roles.test.ts`）核对三件事：
+ * 闸（`scripts/check-structured-contracts.ts`，守护测试 `packages/core/test/scripts/structured-contracts-gate.test.ts`）核对三件事：
  * ①每一行的 `契约` 符号真在 `文件` 里（登记表自己不许漂）；
  * ②`文件` 里确实调了 `parseStructured`/`completeStructured`（不许「登记了但没用」）；
- * ③仓里除本文件外**没有第二份剥围栏实现**（不许第五次手抄）。
+ * ③扫描面里除本文件外**没有第二份剥围栏实现**（不许第五次手抄）。
  *
- * 加一盏新的结构化输出：**先往这里加一行，再写代码**。
+ * `文件` 列是**仓库根相对路径**（如 `packages/memory/src/auto-memory.ts`）——扫描面是
+ * core + 能力包的并集（2026-11-05 第 5 刀 memory 搬出后跨包），裸文件名会撞，带前缀才唯一。
+ *
+ * 加一盏新的结构化输出：**先往这里加一行，再写代码**；新包出现结构化调用点时，
+ * 同步扩 `check-structured-contracts.ts` 的 `扫描目录们`。
  */
 export const 结构化角色登记: readonly {
   角色: string
@@ -96,28 +100,28 @@ export const 结构化角色登记: readonly {
 }[] = [
   {
     角色: 'guardian（工具调用审查）',
-    文件: 'agent/guardian.ts',
+    文件: 'packages/core/src/agent/guardian.ts',
     契约: 'GUARDIAN_VERDICT',
     候选: '仅整段',
     失败策略: 'fail-closed → review（交给人看，绝不静默放行）',
   },
   {
     角色: 'auto-memory（记忆提取）',
-    文件: 'agent/auto-memory.ts',
+    文件: 'packages/memory/src/auto-memory.ts',
     契约: 'MEMORY_ITEM',
     候选: '仅整段',
     失败策略: '丢掉这次提取（不写假记忆）；单项坏字段 `.catch` 兜底，不整条否掉',
   },
   {
     角色: 'council 席位产出',
-    文件: 'agent/council/tools.ts',
+    文件: 'packages/core/src/agent/council/tools.ts',
     契约: 'SeatContributionSchema',
     候选: '含围栏',
     失败策略: '单席重试一次；仍失败记「产出不可解析」并列进裁决面',
   },
   {
     角色: 'council r2 复议表态',
-    文件: 'agent/council/tools.ts',
+    文件: 'packages/core/src/agent/council/tools.ts',
     契约: 'RebuttalsSchema',
     候选: '含围栏',
     失败策略: '按「无表态」处理（该冲突退回 r1 裁定）',

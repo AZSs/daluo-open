@@ -3,7 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { MemoryLog, MemoryEvent, foldMemorySession, splitQueryTerms, isCurrentFact, USER_ORIGIN } from '../../src/memory/memory.ts'
+import { MemoryLog, MemoryEvent, foldMemorySession, isCurrentFact, USER_ORIGIN } from '../src/memory.ts'
+// 拆词元留在内核（session 检索与 memory 召回共用打分口径）——从 internal 拿，见 src/index.ts 的拆分线注记
+import { splitQueryTerms } from '@daluo/core/internal'
 
 /** 项目记忆（spec/a4-memory.md）：项目级 append-only 事件日志（memory log）的 fold 投影——key→latest 键值，跨会话共享。 */
 

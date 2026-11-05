@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from 'node:fs/promises'
+import { autoExtractBoundary } from '@daluo/memory'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -439,7 +440,7 @@ describe('peer 装配的**刻意不继承**项（判断，非疏漏）', () => {
     const decision = new Context()
     await new AgentRunner().run({
       prompt: '派个成员', sessionId: 'lead_ae', logFile, llm: spyLlm, decision, enableTeam: true,
-      autoExtract: { store: store as never },
+      autoExtract: autoExtractBoundary({ store: store as never }),
       // 本用例用 LLM 调用次数区分「是否继承 autoExtract」——完成契约会引入额外轮次，故关闭
       //（它的行为由 goal-completion.test.ts 覆盖）。
       requireGoalCompletion: false,

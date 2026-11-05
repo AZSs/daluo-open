@@ -5,6 +5,7 @@
     "cordis",
     "core",
     "computer-use",
+    "memory",
     "terminal",
     "server",
     "cli",
@@ -31,6 +32,10 @@
     {
       "date": "2026-11-05",
       "change": "第 3 刀（内核边界收敛，TODO.md）：terminal（1985 行会话机制 + 231 行模型侧工具）拆出 core 成 @daluo/terminal。形态是能力包而非 plugin：server 的网页面板直接消费 TerminalRegistry（HTTP 载体不走 plugin 机制），模型工具与面板会话共用同一份会话机制。契约跟着搬（用户拍板）：core 公开面不再导出终端符号（快照 diff 见 api-surface.json），唯一 SDK 消费者 server.ts 同 commit 改 import。core 反向依赖经 internal 面两条显名导出（defaultShell / 删目录并核实）。"
+    },
+    {
+      "date": "2026-11-05",
+      "change": "第 5 刀（内核边界收敛，TODO.md）：memory 引擎（946 行存储 + 闸 + 脱敏 + 授权判定 + 三工具 + 234 行 LLM 提取）拆出 core 成 @daluo/memory。接缝反转：runner 的 RunInput.autoExtract 变引擎边界段注入（autoExtractBoundary——内核保「何时」，引擎管「怎么做」）。留在 core：memory/extract 事件 schema（词汇表冻结）、splitQueryTerms（session 检索与 memory 召回共用打分口径，session/search-terms.ts）、设置键名与 readAuthorizationFile（env-passthrough 共用）、路径约定。契约跟搬：core 公开面的记忆导出整体迁至能力包（快照 diff 见 api-surface.json）。"
     }
   ]
 }

@@ -2,10 +2,10 @@
  * 记忆工具 remember/recall（spec/a4-memory.md）：跨会话项目记忆——agent 记/查项目约定。
  * 工厂注入 MemoryLog 单例（进程内共享——CLI 建一次跨 run/会话复用；并发 append 串行在 MemoryLog 内部）。
  */
-import type { Tool } from '../tool.ts'
-import type { MemoryInvalidationReason, MemoryLog, MemoryType } from '../../memory/memory.ts'
-import { isCurrentFact, MEMORY_TYPES, EXTERNAL_ORIGIN, type MemoryOrigin } from '../../memory/memory.ts'
-import { FORGET, RECALL, REMEMBER, SESSION_SEARCH } from './names.ts'
+import type { Tool } from '@daluo/core/internal'
+import type { MemoryInvalidationReason, MemoryLog, MemoryType } from './memory.ts'
+import { isCurrentFact, MEMORY_TYPES, EXTERNAL_ORIGIN, type MemoryOrigin } from './memory.ts'
+import { FORGET, RECALL, REMEMBER, SESSION_SEARCH } from '@daluo/core/internal'
 
 /** 注入的**会话出处**（G4-19；dispatch 按 `Tool.provenanceScoped` 注入，见 `tool.ts`）。 */
 export interface MemoryProvenance {

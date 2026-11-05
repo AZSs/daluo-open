@@ -27,6 +27,7 @@ const 仓根 = resolve(here, '..', '..', '..', '..')
 const 第一方面: string[] = [
   'packages/core/src',
   'packages/computer-use/src',
+  'packages/memory/src',
   'packages/terminal/src',
   'packages/server/src',
   'packages/cli/src',

@@ -72,8 +72,13 @@ export interface AuthorizationView {
   session?: AuthorizationLedger
 }
 
-/** 设置文件里的键名（**唯一来源**；旧键见 `MEMORY_GRANTS_SETTING_KEY`）。 */
+/**
+ * 设置文件里的两个键名（**唯一来源**）。`memoryGrants` 是旧键（legacy 只读兼容，S-01 迁移）——
+ * 键名属于**设置文件格式**（内核契约，`readAuthorizationFile` 两个都要读），判定逻辑在
+ * `@daluo/memory`（2026-11-05 memory 引擎拆出 core 后的分工）。
+ */
 export const AUTHORIZATION_SETTING_KEY = 'authorizations'
+export const MEMORY_GRANTS_SETTING_KEY = 'memoryGrants'
 
 /** 授权对象 → 账本键。 */
 export function authorizationKey(target: AuthorizationTarget): string {

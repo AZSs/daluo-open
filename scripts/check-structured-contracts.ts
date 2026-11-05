@@ -18,8 +18,8 @@
  * **为什么这几条必须是静态闸**：`parseStructured` 的行为是纯函数，行为测试只能证明「这几种输入能解」，
  * 证明不了「仓里没有第五份手抄」——那是**结构问题**，只能看源码。
  *
- * **边界（如实记）**：只扫 `packages/core/src`（`packages/cli`/`server` 目前零结构化输出；
- * 出现时要扩扫描面，否则闸看着绿但其实没覆盖）；只认**标识符调用**
+ * **边界（如实记）**：扫描面 = core + memory 两个包的 `src`（`packages/cli`/`server` 目前零
+ * 结构化输出；下一包出现时要扩 `扫描目录们`，否则闸看着绿但其实没覆盖）；只认**标识符调用**
  * （`(0, parseStructured)(…)` 这种间接调用认不到——本仓没有，也不该有）。
  *
  * 用法：`node scripts/check-structured-contracts.ts [--root=<仓根>] [--verbose]`
@@ -33,11 +33,13 @@ import ts from 'typescript'
 
 import { 结构化角色登记 } from '../packages/core/src/llm/structured.ts'
 
-/** 扫描面（单一来源；改名 ⇒ 扫不到任何调用点 ⇒ 下限直接红）。 */
-export const 扫描目录 = 'packages/core/src'
+/** 扫描面（单一来源；改名 ⇒ 扫不到任何调用点 ⇒ 下限直接红）：core + 能力包（memory 的
+ * auto-memory 提取是结构化调用方——2026-11-05 第 5 刀搬出后补；下一包出现结构化输出时同样要加）。 */
+export const 扫描目录们 = ['packages/core/src', 'packages/memory/src']
 
-/** 共用实现自己所在文件（唯一允许「自己实现围栏剥除」的地方）。 */
-export const 唯一实现 = 'llm/structured.ts'
+/** 共用实现自己所在文件（唯一允许「自己实现围栏剥除」的地方）。**仓库根相对路径**（多扫描根后
+ * 口径统一：core 的文件不再裸写 `llm/structured.ts`，而是带 `packages/<pkg>/src/` 前缀）。 */
+export const 唯一实现 = 'packages/core/src/llm/structured.ts'
 
 /**
  * 调用点下限（真实值见 `--verbose`）。
@@ -48,7 +50,7 @@ export const 唯一实现 = 'llm/structured.ts'
 export const MIN_调用点 = 4
 
 export interface 调用点 {
-  /** 相对 `packages/core/src` 的路径（与登记表 `文件` 列同一口径）。 */
+  /** 仓库根相对路径（如 `packages/memory/src/auto-memory.ts`；与登记表 `文件` 列同一口径）。 */
   file: string
   /** 1 起。 */
   line: number
@@ -96,7 +98,8 @@ export function 是手抄(源: string): boolean {
   return /\/```/.test(源) && /JSON\.parse\(/.test(源)
 }
 
-/** 递归取一个目录下的全部 `.ts`（不取 `.test.ts` / `.d.ts`）。 */
+/** 递归取扫描面下全部 `.ts`（不取 `.test.ts` / `.d.ts`）。`相对` 是**仓库根相对路径**——
+ * 多个扫描根（core + 能力包）后，裸文件名会撞（两个包都可能有 `agent/x.ts`），带前缀才唯一。 */
 function 取源文件(根: string): { 相对: string; 绝对: string }[] {
   const out: { 相对: string; 绝对: string }[] = []
   const 走 = (目录: string): void => {
@@ -113,10 +116,10 @@ function 取源文件(根: string): { 相对: string; 绝对: string }[] {
         continue
       }
       if (!String(项.name).endsWith('.ts') || String(项.name).endsWith('.d.ts') || String(项.name).endsWith('.test.ts')) continue
-      out.push({ 相对: relative(join(根, 扫描目录), 全), 绝对: 全 })
+      out.push({ 相对: relative(根, 全), 绝对: 全 })
     }
   }
-  走(join(根, 扫描目录))
+  for (const 目录 of 扫描目录们) 走(join(根, 目录))
   return out
 }
 
@@ -257,7 +260,7 @@ function main(): void {
 
   const { 违规们, 调用点们, 文件数 } = 扫目录(根)
   if (verbose || 违规们.length > 0) {
-    console.log(`扫 ${扫描目录}：${文件数} 个文件，结构化调用点 ${调用点们.length} 个（下限 ${MIN_调用点}），登记 ${结构化角色登记.length} 行，命中违规 ${违规们.length} 处。`)
+    console.log(`扫 ${扫描目录们.join(' + ')}：${文件数} 个文件，结构化调用点 ${调用点们.length} 个（下限 ${MIN_调用点}），登记 ${结构化角色登记.length} 行，命中违规 ${违规们.length} 处。`)
   }
   if (调用点们.length < MIN_调用点) {
     console.error(

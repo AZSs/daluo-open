@@ -2,7 +2,7 @@
   "schema": 1,
   "package": "@daluo/core",
   "note": "契约快照（2026-09-13 起公开面已策展）：覆盖**策展入口** index.ts——显式列举、不许 export *；内部实现走 @daluo/core/internal（无兼容承诺）。任何变化都必须更新本文件，让 diff 可评审。npm run api:surface 重新生成。",
-  "count": 375,
+  "count": 358,
   "exports": [
     {
       "name": "AgentRunner",
@@ -122,14 +122,6 @@
     },
     {
       "name": "DEFAULT_MAX_TURNS",
-      "kind": "value"
-    },
-    {
-      "name": "DEFAULT_MEMORY_SOURCE",
-      "kind": "value"
-    },
-    {
-      "name": "DEFAULT_MEMORY_TYPE",
       "kind": "value"
     },
     {
@@ -337,14 +329,6 @@
       "kind": "value"
     },
     {
-      "name": "MEMORY_SOURCES",
-      "kind": "value"
-    },
-    {
-      "name": "MEMORY_TYPES",
-      "kind": "value"
-    },
-    {
       "name": "McpAssemblyHandle",
       "kind": "type"
     },
@@ -394,42 +378,6 @@
     },
     {
       "name": "McpToolServerOptions",
-      "kind": "type"
-    },
-    {
-      "name": "MemoryEvent",
-      "kind": "value"
-    },
-    {
-      "name": "MemoryEventType",
-      "kind": "type"
-    },
-    {
-      "name": "MemoryFact",
-      "kind": "type"
-    },
-    {
-      "name": "MemoryInvalidationReason",
-      "kind": "type"
-    },
-    {
-      "name": "MemoryLog",
-      "kind": "both"
-    },
-    {
-      "name": "MemorySource",
-      "kind": "type"
-    },
-    {
-      "name": "MemoryState",
-      "kind": "type"
-    },
-    {
-      "name": "MemoryStores",
-      "kind": "type"
-    },
-    {
-      "name": "MemoryType",
       "kind": "type"
     },
     {
@@ -1137,10 +1085,6 @@
       "kind": "value"
     },
     {
-      "name": "emptyMemory",
-      "kind": "value"
-    },
-    {
       "name": "emptySession",
       "kind": "value"
     },
@@ -1178,14 +1122,6 @@
     },
     {
       "name": "foldEvent",
-      "kind": "value"
-    },
-    {
-      "name": "foldMemoryEvent",
-      "kind": "value"
-    },
-    {
-      "name": "foldMemorySession",
       "kind": "value"
     },
     {
@@ -1406,10 +1342,6 @@
     },
     {
       "name": "resolveSubagentRoles",
-      "kind": "value"
-    },
-    {
-      "name": "restoreMemoryStores",
       "kind": "value"
     },
     {

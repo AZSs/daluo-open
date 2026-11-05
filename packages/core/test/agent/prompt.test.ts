@@ -10,7 +10,7 @@ import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
-import { MemoryLog, USER_ORIGIN } from '../../src/memory/memory.ts'
+import { MemoryLog, USER_ORIGIN } from '@daluo/memory'
 
 /** 提示词审计（演进块）：系统指引/工具 description 是否包含引导模型的关键约束——防 shell 裸干、预算续读、文件门、绝对路径。 */
 

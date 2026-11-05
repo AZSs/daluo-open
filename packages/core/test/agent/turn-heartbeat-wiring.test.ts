@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from 'node:fs/promises'
+import { autoExtractBoundary } from '@daluo/memory'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -71,13 +72,13 @@ describe('★ turn 心跳接线（P0-03 第四件）', () => {
       llm,
       decision,
       // 边界段的「旁路增强」：真开启，才走得到那段
-      autoExtract: {
+      autoExtract: autoExtractBoundary({
         store: {
           state: { facts: new Map() },
           remember: async () => ({ ok: true }),
           forget: async () => ({ ok: true }),
         } as never,
-      },
+      }),
       turnHeartbeat: { silentMs: 20, hardStallMs: 60, onSilent: (i) => silent.push(i.silentMs), onHardStall: (i) => hard.push(i.hardStallMs) },
     })
     await decision.fiber.dispose()
@@ -104,13 +105,13 @@ describe('★ turn 心跳接线（P0-03 第四件）', () => {
       llm,
       decision,
       signal: controller.signal,
-      autoExtract: {
+      autoExtract: autoExtractBoundary({
         store: {
           state: { facts: new Map() },
           remember: async () => ({ ok: true }),
           forget: async () => ({ ok: true }),
         } as never,
-      },
+      }),
     })
     // 不装心跳 ⇒ 只能靠外部 signal 中止（Ctrl+C 那条路）
     for (let i = 0; i < 200 && !seen.aborted; i += 1) {

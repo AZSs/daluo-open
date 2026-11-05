@@ -13,6 +13,8 @@ import { Context } from '@daluo/cordis'
 import {
   AgentRunner, CommandRegistry, createBuiltinCommandRegistry, EventLog, LlmClient, TokenEstimator, sessionBudgetFromEnv,
 } from '@daluo/core'
+// 引擎边界段（@daluo/memory，第 5 刀）：自动记忆提取的「怎么做」注入。
+import { autoExtractBoundary } from '@daluo/memory'
 import type { Tool } from '@daluo/core'
 import { interruptedCallsReport, maybeAutoTitle, renameSession, setArchived } from '@daluo/core/internal'
 import { makeNewSessionLogFile, toolResultsDirOf, setupSession, charsPerTokenOf, 设置错位出声 } from './cli-shared.ts'
@@ -85,12 +87,11 @@ export interface ChatLoopOptions {
     session?: { injected: Set<string>; used: number }
     authorization?: (scope: 'projects' | 'global') => { allowed: boolean; reason?: string }
   }
-  /** 自动记忆提取（spec/a4-memory.md Phase 4/5）：run 结束后 LLM 提取四类记忆写入 store。 */
-  autoExtract?: {
-    store: import('@daluo/core').MemoryLog
-    llm?: import('@daluo/core').LlmClient
-    authorization?: (scope: 'projects' | 'global') => { allowed: boolean; reason?: string }
-  }
+  /**
+   * 自动记忆提取（spec/a4-memory.md Phase 4/5）：**引擎边界段**（@daluo/memory 的
+   * `autoExtractBoundary` 产物）——内核保「何时」，引擎管「怎么做」（第 5 刀接缝）。
+   */
+  autoExtract?: { run: (ctx: import('@daluo/memory').AutoExtractContext) => Promise<void> }
   /** 环境/工作区快照（动态 context：date 自动 + cwd/gitStatus）。 */
   env?: { date?: string; cwd?: string; gitStatus?: string }
   /** 自适应 token 估算器（chat 共享单例，跨轮累积实测 tokens/字符 比值）。 */
@@ -382,7 +383,7 @@ export async function chatMain(argv: string[]): Promise<void> {
       invariants: s.invariants, // 请求不变式检查（缺省关，DALUO_INVARIANTS=1 开）
       ...(s.projectDocs ? { projectDocs: s.projectDocs } : {}), // 项目规范（AGENTS.md/CLAUDE.md）进静态 system
       autoRecall: { store: memory.projects, limit: 5, session: memorySession, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, // 自动相关记忆注入（动态 context，项目 scope）
-      autoExtract: { store: memory.projects, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, // 自动记忆提取（run 结束后 LLM 提取四类，spec/a4-memory.md Phase 4/5）
+      autoExtract: autoExtractBoundary({ store: memory.projects, ...(memory.authorization ? { authorization: memory.authorization } : {}) }), // 引擎边界段（@daluo/memory，第 5 刀）：内核保「何时」、引擎管「怎么做」
       tokenEstimator, // 压缩阈值自校准
       env: { cwd }, // date 由 runner 自动锚定会话起点
       stream: streaming, // B2 流式渲染（--stream）
