@@ -6,7 +6,7 @@
  * 本文件纯进程内运行态，不落事件日志。
  */
 import { readFile } from 'node:fs/promises'
-import type { Tool } from '../agent/tool.ts'
+import type { Tool } from '@daluo/core'
 import { LspStdioClient, type 诊断等待结果, type LspServerConfig } from './client.ts'
 import { createDiagnosticsProbeFromManager, type DiagnosticsProbeFn, type DiagnosticsProbeOptions } from './diagnostics.ts'
 import { createLspToolFromManager } from './tools.ts'

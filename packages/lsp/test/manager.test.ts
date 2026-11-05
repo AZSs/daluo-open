@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { createLspAssembly } from '../../src/lsp/manager.ts'
+import { createLspAssembly } from '../src/manager.ts'
 import { DEMO_LSP_SERVER } from './demo-server.ts'
 
 /** LSP 装配（spec/c3-lsp.md 演进）：lsp 工具 + 后置诊断 probe 共享单 manager → 同 config 只 spawn 一个 server 进程。 */

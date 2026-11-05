@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { createDiagnosticsProbeFromManager, formatDiagnosticsBlock } from '../../src/lsp/diagnostics.ts'
-import { createLspAssembly, LspServerManager } from '../../src/lsp/manager.ts'
+import { createDiagnosticsProbeFromManager, formatDiagnosticsBlock } from '../src/diagnostics.ts'
+import { createLspAssembly, LspServerManager } from '../src/manager.ts'
 import { DEMO_LSP_SERVER, DEMO_LSP_SERVER_SILENT } from './demo-server.ts'
 
 /** diagnostics probe + 块格式化（spec/c3-lsp.md 演进）：severity 过滤/截断纯函数 + 真 demo server probe 语义。 */

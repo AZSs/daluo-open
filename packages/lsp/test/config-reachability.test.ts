@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { LspStdioClient } from '../../src/lsp/client.ts'
+import { LspStdioClient } from '../src/client.ts'
 import { DEMO_LSP_SERVER } from './demo-server.ts'
 
 /**

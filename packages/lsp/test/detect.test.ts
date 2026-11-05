@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { 合并lsp配置, 命令在路径, 探测lsp服务 } from '../../src/lsp/detect.ts'
-import { lspDetectEnabled } from '../../src/lsp/env.ts'
+import { 合并lsp配置, 命令在路径, 探测lsp服务 } from '../src/detect.ts'
+import { lspDetectEnabled } from '../src/env.ts'
 
 /**
  * LSP 自动探测（`G2-59`，spec/c3-lsp.md 演进）。

@@ -114,6 +114,7 @@ import { createComputerUseForWorkspace, type ComputerUseAssembly } from '@daluo/
 import { createTerminalTool } from '@daluo/terminal'
 // memory 能力包（2026-11-05 拆出 core，第 5 刀）：store 恢复、三工具与引擎边界段由载体装配。
 import { autoExtractBoundary, forgetTool, recallTool, rememberTool, restoreMemoryStores, type MemoryStores } from '@daluo/memory'
+import { createLspAssemblyForEnv } from '@daluo/lsp'
 import type { SessionIndex } from '@daluo/core'
 import type { DecisionAssembly } from '@daluo/core'
 import { PluginUiNotFoundError, PluginUiValueError } from '@daluo/core'
@@ -223,7 +224,8 @@ export interface DaluoServerOptions extends WebServerOptions {
   tools?: readonly Tool[]
   /**
    * write/edit 后置诊断 probe（spec/c3-lsp.md 演进）：注入接缝——库不读 env，宿主用
-   * createLspAssembly(configs).probe 生成后传入。生命周期归调用方（建议 server 'close' 时关）。
+   * `createLspAssemblyForEnv(cwd, env).probe`（@daluo/lsp，第 6 刀拆出后）生成后传入。
+   * 生命周期归调用方（建议 server 'close' 时关）。
    */
   afterEditDiag?: (path: string) => Promise<string>
   /**
@@ -897,6 +899,9 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       cwd: activeRoot,
       env: process.env, // DALUO_LSP_SERVERS / DALUO_MCP_SERVERS / DALUO_SEARCH_INDEX 与 CLI 同约定
       enableSessionIndex: enableIndex,
+      // LSP（第 6 刀拆出 core）：env 解析 + 探测 + 单 manager 在 @daluo/lsp；装配产出注入
+      // 内核（管理合并与 close 收口）。注意与 toolsAssembly 同缓存同失效——切根时随 close 一起走。
+      lsp: createLspAssemblyForEnv(activeRoot, process.env),
     })
     cuaAssembly ??= createComputerUseForWorkspace({ cwd: activeRoot, env: process.env })
     // memory（第 5 刀拆出 core）：store 在这里恢复（projects + global 两个 scope——HTTP 入口

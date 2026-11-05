@@ -5,8 +5,8 @@
  * server 生命周期经 LspServerManager（lsp/manager.ts，与 write/edit 后置诊断 probe 共享同一 config→client 映射）。
  * 无匹配 server → 清晰 error（对齐两参考「No LSP server available for file type」）。自研不引重型 SDK。
  */
-import type { Tool, ToolOutcome } from '../agent/tool.ts'
-import { LSP } from '../agent/tools/names.ts'
+import type { Tool, ToolOutcome } from '@daluo/core'
+import { LSP } from '@daluo/core/internal'
 import type { LspServerManager } from './manager.ts'
 import type { LspServer } from './manager.ts'
 import { formatDiagnosticsBlock } from './diagnostics.ts'

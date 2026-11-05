@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { MemoryLog } from '@daluo/memory'
-import { assembleTools } from '../src/cli-shared.ts'
+import { assembleProductTools } from '../src/cli-shared.ts'
 
 /** 产品工具装配（spec/c3-lsp.md 演进）：assembleTools 把 LSP 工具 + 后置诊断 probe + MCP + 记忆一处收口；未配 env 零回归。 */
 
@@ -60,7 +60,7 @@ async function memory(dir: string): Promise<MemoryLog> {
 describe('assembleTools（产品工具装配）', () => {
   it('未配 LSP/MCP env → 工具集无 lsp、probe 空（零回归），close 可调', async () => {
     const dir = await tempDir()
-    const assembly = await assembleTools({ cwd: dir, env: {} })
+    const assembly = await assembleProductTools({ cwd: dir, env: {} })
     try {
       expect(assembly.tools.some((t) => t.name === 'lsp')).toBe(false)
       expect(assembly.probe).toBeUndefined()
@@ -80,7 +80,7 @@ describe('assembleTools（产品工具装配）', () => {
     const env = {
       DALUO_LSP_SERVERS: JSON.stringify([{ command: process.execPath, args: [server], extensions: ['.ts'] }]),
     }
-    const assembly = await assembleTools({ cwd: dir, env })
+    const assembly = await assembleProductTools({ cwd: dir, env })
     try {
       const lsp = assembly.tools.find((t) => t.name === 'lsp')
       expect(lsp).toBeDefined()
@@ -98,7 +98,7 @@ describe('assembleTools（产品工具装配）', () => {
   it('DALUO_LSP_SERVERS 坏 JSON → warn + 不挂 lsp（零回归）', async () => {
     const dir = await tempDir()
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const assembly = await assembleTools({ cwd: dir, env: { DALUO_LSP_SERVERS: '{oops' } })
+    const assembly = await assembleProductTools({ cwd: dir, env: { DALUO_LSP_SERVERS: '{oops' } })
     try {
       expect(assembly.tools.some((t) => t.name === 'lsp')).toBe(false)
       expect(assembly.probe).toBeUndefined()
@@ -125,7 +125,7 @@ describe('assembleTools（产品工具装配）', () => {
     const file = join(dir, 'a.ts')
     await writeFile(file, 'const x = 1;\n', 'utf8')
     // `--stdio` 是探测表给它的参数；这个假 server 不看参数，照常答话
-    const assembly = await assembleTools({ cwd: dir, env: { PATH: bin } })
+    const assembly = await assembleProductTools({ cwd: dir, env: { PATH: bin } })
     try {
       const lsp = assembly.tools.find((t) => t.name === 'lsp')
       expect(lsp, '不手配也该有 lsp 工具（这就是 G2-59 的缺口）').toBeDefined()
@@ -144,7 +144,7 @@ describe('assembleTools（产品工具装配）', () => {
     await writeFile(假server, `#!/usr/bin/env node\n${DEMO_LSP}`, 'utf8')
     await chmod(假server, 0o755)
     await writeFile(join(dir, 'tsconfig.json'), '{}', 'utf8')
-    const assembly = await assembleTools({ cwd: dir, env: { PATH: bin, DALUO_LSP_DETECT: '0' } })
+    const assembly = await assembleProductTools({ cwd: dir, env: { PATH: bin, DALUO_LSP_DETECT: '0' } })
     try {
       expect(assembly.tools.some((t) => t.name === 'lsp')).toBe(false)
     } finally {

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { LspStdioClient } from '../../src/lsp/client.ts'
+import { LspStdioClient } from '../src/client.ts'
 import { DEMO_LSP_SERVER, DEMO_LSP_SERVER_SILENT } from './demo-server.ts'
 
 /** client.waitForDiagnostics（spec/c3-lsp.md 演进）：真 spawn demo LSP server，验证 publishDiagnostics 等待/匹配/FIFO/超时/close。 */

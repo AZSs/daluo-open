@@ -5,6 +5,7 @@
     "cordis",
     "core",
     "computer-use",
+    "lsp",
     "memory",
     "terminal",
     "server",
@@ -36,6 +37,10 @@
     {
       "date": "2026-11-05",
       "change": "第 5 刀（内核边界收敛，TODO.md）：memory 引擎（946 行存储 + 闸 + 脱敏 + 授权判定 + 三工具 + 234 行 LLM 提取）拆出 core 成 @daluo/memory。接缝反转：runner 的 RunInput.autoExtract 变引擎边界段注入（autoExtractBoundary——内核保「何时」，引擎管「怎么做」）。留在 core：memory/extract 事件 schema（词汇表冻结）、splitQueryTerms（session 检索与 memory 召回共用打分口径，session/search-terms.ts）、设置键名与 readAuthorizationFile（env-passthrough 共用）、路径约定。契约跟搬：core 公开面的记忆导出整体迁至能力包（快照 diff 见 api-surface.json）。"
+    },
+    {
+      "date": "2026-11-05",
+      "change": "第 6 刀（内核边界收敛，TODO.md）：LSP 引擎（client/manager/tools/diagnostics/env/detect 六文件 1227 行 + 12 测试）拆出 core 成 @daluo/lsp。形态是能力包而非 plugin（用户拍板）：probe 要透出宿主面、manager close 归 ToolAssembly 生命周期、doctor 直连探测函数——plugin 的 ctx.pluginTools 只有注册工具一条通道。留在 core：DiagnosticsProbeFn/applyPostExecuteDiag/formatDiagnosticsBlock（plugin/post-edit-diag.ts——决策点接线与 probe 契约随 plugin 面走）与 assembleTools 注入面 LspAssemblyInput（内核管合并与 close 收口，引擎管 env 解析+探测+单 manager）。契约跟搬：core 公开面 4 个 LSP 符号迁至能力包（快照 diff 见 api-surface.json）。"
     }
   ]
 }

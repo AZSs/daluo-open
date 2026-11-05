@@ -15,6 +15,7 @@
     "@daluo/computer-use": "*",
     "@daluo/cordis": "*",
     "@daluo/core": "*",
+    "@daluo/lsp": "*",
     "@daluo/memory": "*",
     "@daluo/protocol": "*",
     "@daluo/terminal": "*"
