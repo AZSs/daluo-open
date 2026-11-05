@@ -3918,3 +3918,40 @@ typecheck 0；vite build；活体 CDP（真 serve + 真影子仓，1440×900）�
 （真 serve + 真工作区）：标签胶囊真出现、菜单项顺序、归档→「已归档 1」→取消归档回主列表（真 `/sessions` 对拍）、
 标签弹层保存真落盘、用户消息 hover 出「从这句分叉」、点它 → 切到新会话 + 弹窗引用原话/第 N 轮/seq/源会话、
 「回到源会话」跳回、`.fork-badge` 出现、暗色、控制台零错误。
+
+**模块 15：输入区补全 —— `@` 引用 + 输入队列（2026-11-05 实现；用户回图定队列卡片样式：「队列做成这样就行了」）**
+原型 `packages/web/prototype/module15-mentions-queue.html`（8 帧，已定稿）。服务端两套接缝早就有、Web 还停在演示态：
+`Composer.tsx` 的 `@` 候选是 `data.ts` 里写死的 4 条样例，选中后只塞 chips（**发送时被丢掉**，正文里没有 `@path`）；
+运行中 Enter 走的是 `ConversationView` 没传的 `onQueue`（**按了没反应**）；队列项只在会话流末尾以小 chip 显示，
+不能编辑/删除/改档。这一片把两件都接到真端点，服务端**无新路由、无新状态**。
+
+| 面 | 落地 |
+|---|---|
+| `@` 候选（真数据） | 打 `@` 后按已输入串查 `GET /refs?query=`（120ms 防抖；过期响应丢弃）：服务端真遍历工作区（排除 `node_modules / dist / …`、上限 20 条 / 50k 条目），按「名字精确 > 前缀 > 包含 > 路径包含 > 子序列 + 目录奖励」排名；**空查询先列目录**。菜单项 = 图标（文件 `▤` / 目录 `◻`）+ 路径（超长省略）+ 目录标；`truncated` 时菜单脚注如实写「可能被截断」；取不到时候选为空并把服务端/网络原话写在菜单里；没有匹配写「没有匹配的路径」。运行中（busy）也允许开 `@` 菜单（不再因 busy 把菜单关掉——正在排队打字的场景就要能引用） |
+| 引用芯片 | 选中进 chips（`{path,kind}`），按 `path` 去重；目录呈现/插入补尾斜杠（`refs.ts` 的分工：候选是裸路径，尾斜杠是 UI 的事）；芯片路径单独一层、超长省略（不顶出输入卡）；`✕` 移除 |
+| 发送（引用写回正文） | 发送那一刻 `composePrompt(value, refs)` 把引用并回正文：`文字\n\n@a @b`；已在正文里手打过的同一条不重复追加（按完整 token 判，`@src/a.tsx` 不算包含 `@src/a.ts`）；只引用没打字时正文就是提及行。发出去的 `message/user` 文本里真带 `@path`（服务端 `spec/file-reference.md` 口径：path-only 提及，不塞文件内容、模型自己 read；服务端在请求前会注入「以 @ 开头的词是工作区路径」的说明）。发送后 chips 清空 |
+| 用户气泡高亮 | `splitMentions(text)` 切分，`@path` 以等宽 + 同色系底渲染（`.mention`）；文本没有提及时不改变原样 |
+| 队列卡片（运行中入队） | 运行中按 Enter → `onQueue(草稿)` → `POST /queue {op:'add'}`（缺省 `queued` = 这一轮跑完当新一回合输入），清空输入卡；卡片出现在输入卡上方（与权限条同层），**头部 = `≣` + 「N 条排队消息」+ 折叠箭头**，行 = 编号 + 内容 + `✎ / ✕ / ↑`，底部 `⌘/Ctrl+Enter 插话发送全部排队消息`——按用户给的 dsh 样式；`steering` 项行上加「插话」小标。点头部折叠，只留计数行 |
+| 队列编辑 / 删除 / 插话 | `✎` 行内 textarea + 保存/取消 → `POST /queue {op:'edit'}`；`✕` → `op:'remove'`；`↑` → `op:'steer'`（改档 `steering` = 下一轮 request 前插进去）。`⌘/Ctrl+Enter` → 把 pending 里非 `steering` 的项逐条 `op:'steer'`。每次操作成功后 `thread.reload()` 重取 fold 投影（不维护影子队列）；失败把**服务端原话**留在卡片下方独立一条 `.q-error.standalone`（卡片会随 pending 清空而消失，错误不跟着消失——真 400 样例：`removeInput: 待发项 in-… 不在队列里（未知 / 已投递 / 已移除）`） |
+| 空态 / 折叠 | `pending.length === 0` 时整张卡片不渲染（不是空卡）；运行中状态行的「排队 N 条」与卡片同源（`thread.inbox.pending`，fold 投影） |
+| 深浅色 | 全部走既有 token（`--panel/--panel-2/--border/--text-3/--accent-soft`），暗色不另配一套 |
+
+**边界（如实记）**：
+1. **引用不塞内容**：`@path` 只是正文提及；文件内容仍由模型自己 `read`（不把文件塞进请求，不新增事件/字段）。
+2. **候选上限**：服务端 20 条 / 50k 条目截断；截断时 UI 如实提示，不假装看全。
+3. **队列不持久到本页**：队列的持久性由服务端日志保证（`inbox/queued|edited|removed|requeued`，`spec/input-queue.md`），
+   Web 只渲染投影；刷新/重开都是 `GET /thread` 的 `inbox.pending`。
+4. **两种档位的语义不在前端解释**：`queued` / `steering` 的消费时机在服务端（`spec/input-queue.md` 决策 2），
+   UI 只标「插话」并按 `op:'steer'` 改档；不在前端猜投递时机或伪造「已发送」。
+5. **附件（`+`）仍是既有演示按钮**：不在本模块范围（真上传通道未接），不因为加了 `@` 就假装附件也真了。
+6. **`/` 指令菜单未接服务端**：本模块只动 `@` 与队列；`/` 仍是既有 `data.ts` 表（与模块 2 的边界一致）。
+
+**判据**：web `composerMentions.test.ts` 11 条（`refLabel` 目录尾斜杠；`composePrompt` 只在引用 / 文字+另起一段 /
+已手打不重复 / token 边界 / 无引用 / 重复引用去重；`splitMentions` 无提及 / 中间提及 / 目录尾斜杠 / 空文本）；
+web 全套 119 条全绿；`npm run typecheck` 0；`npm run build -w @daluo/web`；`npm run check` 全绿；
+**活体 CDP**（真 serve + 真工作区，1440×900）：`@` 菜单出真候选（含 `packages/web/src/composerMentions.ts`）、
+选中进芯片、发送后 `message/user` 文本 = `这次只回一个字：好。\n\n@packages/web/src/composerMentions.ts`
+且气泡里 `.mention` 高亮、模型回「好。」；运行中 Enter 入队（状态行「排队 1 条」+ 卡片 1 行、`/queue` 待发项真落盘、
+跑完后该条自动作为下一回合输入并清空）；`✎` 保存真改 `inbox/edited`；`↑` 改档后行标「插话」、`/queue` 变 `steering`；
+`✕` 删除后计数与 `/queue` 一致；`⌘/Ctrl+Enter` 把 3 条全改 `steering`；外部删掉后再点 `✕` → 卡片下方显示真 400 原话；
+暗色卡片 `rgb(22,23,26)`、控制台零错误。

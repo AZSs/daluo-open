@@ -1290,6 +1290,32 @@
       标签弹层保存真落盘、用户消息 hover「从这句分叉」、点它 → 切到新会话 + 弹窗（原话/第 N 轮/seq/源会话）、
       「回到源会话」跳回、`.fork-badge` 出现、暗色、控制台零错误。spec `spec/web-ui.md` 模块 14；
       原型状态 `packages/web/prototype/README.md` 改「已落地」。
+    - [x] **模块 15：输入区补全 —— @ 引用 + 输入队列（2026-11-05；用户回图定队列卡片样式「队列做成这样就行了」）**：
+      用户看完模块 15 原型后贴了一张队列卡片截图（头部「2 条排队消息」+ 折叠 / 行 = 编号 + 编辑·删除·↑ /
+      底部「Cmd/Ctrl+Enter 插话发送全部排队消息」）说「队列做成这样就行了」。原型
+      `packages/web/prototype/module15-mentions-queue.html`（8 帧：真候选 @ 菜单 / 输入过滤 / 引用芯片 × 发送后 @path /
+      排队卡片 / 行内编辑 / 折叠与空态 / 边界真 400 / 暗色）随之改成该结构；数据 = 真 serve 抓的
+      `/refs?query=` 五组候选 + 真 `POST /queue` 入队两条后的待发项。
+      **落地**：`composerMentions.ts`（`refLabel` 目录尾斜杠、`composePrompt` 发送时把 `@path` 并回正文且不重复、
+      `splitMentions` 气泡高亮切分）+ `Composer.tsx`（`@` 候选改查 `GET /refs?query=`，120ms 防抖 + 过期响应丢弃 +
+      截断/错误/空态照写；芯片按 path 去重；发送走 `composePrompt`；运行中 Enter 入队、`⌘/Ctrl+Enter` 插话全部；
+      busy 不再关掉 `@` 菜单）+ `QueueDock.tsx`（头部计数 + 折叠、行 = 编号 + 内容 + 编辑/删除/↑、行内编辑、
+      底部快捷键、`pending` 空则整卡不渲染）+ `ConversationView.tsx`（队列操作收口：`POST /queue` 的
+      add/edit/remove/steer，成功后 `thread.reload()` 重取 fold 投影，失败原话留在卡片下方独立 `.q-error.standalone`）+
+      `Thread.tsx`（用户气泡 `@path` 高亮；删掉旧的 statusline 排队小 chip，队列卡片接管）+ `api.ts`
+      （`fetchRefs` + `enqueueInput/editQueued/removeQueued/steerQueued`，`RefCandidate`/`QueueReply` 类型）+
+      `app.css` 新增模块 15 段（候选路径省略 / 提及高亮 / 队列卡片 / 独立错误条，深浅色同套 token）；
+      `data.ts` 删掉写死的 `mentionCandidates` 演示候选。服务端**无改动**（`/refs` `/queue` 早就有，
+      `spec/input-queue.md` 已定语义；路由计数与 source-budget 均不动）。
+      验证：web `composerMentions.test.ts` 11/11（`refLabel`；`composePrompt` 只在引用/文字+另起一段/已手打不重复/
+      token 边界/无引用/重复引用去重；`splitMentions` 无提及/中间提及/目录尾斜杠/空文本）；web 全套 119 条全绿；
+      `npm run typecheck` 0；`npm run build -w @daluo/web`；`npm run check` 全绿；**活体 CDP**（真 serve + 真工作区，
+      1440×900）：`@` 出真候选、选中进芯片、发送后 `message/user` 文本含 `\n\n@packages/web/src/composerMentions.ts`
+      且气泡 `.mention` 高亮、模型回「好。」；运行中 Enter 入队（「排队 1 条」+ 卡片 1 行、`/queue` 真落盘、
+      跑完自动作为下一回合输入并清空）；`✎` 保存真改 `inbox/edited`；`↑` 改档后标「插话」且 `/queue` 变 `steering`；
+      `✕` 删除后计数一致；`⌘/Ctrl+Enter` 3 条全改 `steering`；外部删掉后再点 `✕` → 卡片下方显示真 400 原话；
+      暗色卡片 `rgb(22,23,26)`、控制台零错误。spec `spec/web-ui.md` 模块 15；
+      原型状态 `packages/web/prototype/README.md` 改「已落地」。
     - [x] **模块 12：回合文件改动卡（Codex 式）**（2026-11-04；用户定稿四答：「按服务端算，只允许最后一轮，
       放回合末尾，默认展开」）。
       用户在会话流里指着 Codex 的「已编辑 12 个文件 +310 −18」卡问「为什么这里不展示文件有修改的文件呢，类似codex」。

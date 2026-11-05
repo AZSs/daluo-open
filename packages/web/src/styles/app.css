@@ -1824,3 +1824,67 @@ body.dock-resizing { cursor: col-resize; user-select: none; }
 .fork-meta { display: flex; flex-wrap: wrap; gap: 6px 10px; font-size: 11px; color: var(--text-3); font-family: var(--mono); }
 .fork-meta .chip { font-family: inherit; }
 .fork-done .modal-note b { color: var(--text-2); }
+
+/* ── 模块 15：@ 引用 + 输入队列（队列卡片按用户给的 dsh 样式） ── */
+/* `@` 候选：路径一列可省略；目录的「目录」标在右端 */
+.menu-item .path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-item.empty { color: var(--text-3); }
+.menu-item.empty:hover { background: transparent; color: var(--text-3); }
+.menu-foot { padding: 6px 12px; font-size: 11px; color: var(--text-3); border-top: 1px solid var(--border); background: var(--panel-2); }
+/* 引用芯片：路径单独一层，超长省略（不让一枚芯片顶出输入卡） */
+.chips .att { max-width: 100%; min-width: 0; }
+.att-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 用户气泡里的 @path：等宽 + 同色系底，不换行不抢眼 */
+.user-bubble .mention {
+  font-family: var(--mono); font-size: 11.5px; color: var(--text-2);
+  background: var(--panel-2); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px;
+  overflow-wrap: anywhere;
+}
+/* 队列卡片：头部 N 条排队消息 + 折叠；行 = 编号 + 内容 + 编辑/删除/↑；底部快捷键提示 */
+.qdock {
+  max-width: 812px; margin: 0 auto 8px; border: 1px solid var(--border); border-radius: 12px;
+  background: var(--panel); box-shadow: var(--shadow-sm);
+}
+.qdock-head {
+  display: flex; align-items: center; gap: 7px; width: 100%; padding: 8px 12px;
+  font-size: 12.5px; color: var(--text-2); text-align: left;
+}
+.qdock-head .qicon { color: var(--text-3); font-size: 12px; }
+.qdock-head b { font-weight: 600; }
+.qdock-head .qchev { margin-left: auto; color: var(--text-3); font-size: 10px; }
+.qitems { border-top: 1px solid var(--border); }
+.qrow { display: flex; align-items: center; gap: 9px; padding: 6px 12px; border-top: 1px solid var(--border); }
+.qrow:first-child { border-top: 0; }
+.qrow:last-child { border-bottom: 1px solid var(--border); }
+.qno { flex: 0 0 auto; width: 12px; text-align: right; font-family: var(--mono); font-size: 11px; color: var(--text-3); }
+.qtag { flex: 0 0 auto; font-size: 10px; color: var(--accent); background: var(--accent-soft); border-radius: 4px; padding: 0 4px; }
+.qtext { flex: 1; min-width: 0; font-size: 12.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qact { flex: 0 0 auto; display: flex; gap: 1px; opacity: .55; }
+.qrow:hover .qact, .qrow:focus-within .qact { opacity: 1; }
+.qact button { width: 24px; height: 24px; border-radius: 6px; color: var(--text-3); font-size: 12px; }
+.qact button:hover { background: var(--panel-2); color: var(--text); }
+.qrow.editing { align-items: flex-start; }
+.qedit { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.qedit textarea {
+  width: 100%; resize: vertical; min-height: 42px; padding: 6px 8px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
+  font: inherit; font-size: 12px; outline: 0;
+}
+.qedit textarea:focus { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+.qedit-act { display: flex; gap: 6px; justify-content: flex-end; }
+.qedit-act .mini { width: auto; padding: 0 9px; height: 24px; border-radius: 6px; font-size: 11.5px; color: var(--text-2); }
+.qedit-act .mini:hover { background: var(--panel-2); }
+.qedit-act .mini.primary { background: var(--accent); color: #fff; }
+.qfoot { padding: 7px 12px; font-size: 11px; color: var(--text-3); background: var(--panel-2); border-radius: 0 0 12px 12px; }
+.q-error {
+  margin: 0; padding: 8px 12px; font-size: 12px; line-height: 1.7; color: var(--text);
+  background: color-mix(in srgb, var(--red) 7%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--red) 40%, var(--border));
+  border-radius: 0 0 12px 12px; overflow-wrap: anywhere;
+}
+/* 队列操作失败：独立一条（待发项清空后卡片会消失，错误不跟着消失） */
+.q-error.standalone {
+  max-width: 812px; margin: 0 auto 8px; border: 1px solid color-mix(in srgb, var(--red) 40%, var(--border));
+  border-radius: 10px; padding: 8px 12px; font-size: 12px; line-height: 1.7;
+  color: var(--text); background: color-mix(in srgb, var(--red) 7%, transparent); overflow-wrap: anywhere;
+}

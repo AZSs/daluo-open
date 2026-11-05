@@ -1,3 +1,5 @@
+import { JSON_POST, 请求 } from './apiHttp.ts'
+
 /** 会话 API（`daluo serve` 的 `/sessions*` 端点；cookie 同源，见 `packages/server/src/server.ts`）。 */
 
 export interface SessionRow {
@@ -29,25 +31,6 @@ export interface SessionsResponse {
   readonly active: string
   readonly revision: string
 }
-
-async function 请求<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, init)
-  const text = await response.text()
-  const body: unknown = text === '' ? undefined : (JSON.parse(text) as unknown)
-  if (!response.ok) {
-    const message = typeof body === 'object' && body !== null && typeof (body as { error?: unknown }).error === 'string'
-      ? (body as { error: string }).error
-      : `HTTP ${String(response.status)}`
-    throw new Error(message)
-  }
-  return body as T
-}
-
-const JSON_POST = (body: unknown): RequestInit => ({
-  method: 'POST',
-  headers: { 'content-type': 'application/json' },
-  body: JSON.stringify(body),
-})
 
 /**
  * 分组列表（目录 = 工作区，活动工作区排最前；`revision` 可用于轮询跳过重建）。
