@@ -4,6 +4,7 @@
     "protocol",
     "cordis",
     "core",
+    "computer-use",
     "server",
     "cli",
     "plugin-boot-animation",
@@ -21,6 +22,10 @@
     {
       "date": "2026-11-02",
       "note": "新增两个**产品插件包** `plugin-boot-animation` / `plugin-codewave-gateway`：它们是依赖 core/cordis 的上层包（不是基座），排在 `cli` 之后。两者 `src` 均**零 `@daluo/*` 运行时依赖**（boot-animation 用自定结构类型避免幽灵依赖，gateway 只用 `node:`）；仍显式登记层，避免「来源包不在 layerOrder」这类提示与将来真加类型依赖时静默跳过。测试文件里的 `@daluo/core/internal` 是 test-only import，不进本闸的边统计。"
+    },
+    {
+      "date": "2026-11-05",
+      "note": "新增能力包 @daluo/computer-use（内核边界收敛第 2 刀：CUA 适配器从 packages/core/src/computer-use/ 拆出）。层序插在 core 与 server 之间：它运行时依赖 core（Tool 类型 / 原子写 / 工具名常量，经 @daluo/core 与 @daluo/core/internal），而 server 与 cli 都要装配它（下行合法）。core 的 assembleTools 不再引 CUA——三个载体（cli-shared setupSession / server buildTools / cli mcp.ts）各自装配，行为与拆前一致（env 门 DALUO_COMPUTER_USE 缺省 off）。@trycua/cua-driver 的 optionalDependencies 语义随包迁移（瘦安装 fail-soft 不变）。"
     }
   ]
 }

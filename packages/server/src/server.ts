@@ -105,6 +105,9 @@ import {
 } from './project.ts'
 import { REFERENCE_PROMPT, listCandidates } from './refs.ts'
 import type { LlmClient, Tool, MemoryStores, ToolAssembly } from '@daluo/core'
+// computer use 能力包（2026-11-05 拆出 core）：CUA 工具由载体自己装配（env 门在能力包里，
+// 缺省 off；server 无交互入口 ⇒ 不传 ask，只剩允许列表——与拆前行为一致）。
+import { createComputerUseForWorkspace, type ComputerUseAssembly } from '@daluo/computer-use'
 import type { SessionIndex } from '@daluo/core'
 import type { DecisionAssembly } from '@daluo/core'
 import { PluginUiNotFoundError, PluginUiValueError } from '@daluo/core'
@@ -873,6 +876,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
    * （只有后写进变量的那个会被 close 释放）。赋 promise 是同步完成的，并发下天然只装配一次。
    */
   let toolsAssembly: Promise<ToolAssembly> | undefined
+  /** CUA 装配（同款 promise 缓存 + 按根失效；缺省 off ⇒ undefined promise 也缓存，防重复探测）。 */
+  let cuaAssembly: Promise<ComputerUseAssembly | undefined> | undefined
   /**
    * 决策点装配（含页面侧插件行注册表）**按活动根缓存**，而不是每条 `/chat` 建一份：
    * ①`GET/POST /plugin-ui` 必须与 `/chat` 用的是**同一份**注册表——两份的话，页面改的开关
@@ -888,9 +893,10 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       enableMemory,
       enableSessionIndex: enableIndex,
     })
-    const assembly = await toolsAssembly
+    cuaAssembly ??= createComputerUseForWorkspace({ cwd: activeRoot, env: process.env })
+    const [assembly, cua] = await Promise.all([toolsAssembly, cuaAssembly])
     return {
-      tools: assembly.tools,
+      tools: [...assembly.tools, ...(cua?.tools ?? [])],
       ...(assembly.memory ? { memory: assembly.memory } : {}),
       ...(assembly.probe ? { probe: assembly.probe } : {}),
       ...(assembly.sessionIndex ? { sessionIndex: assembly.sessionIndex } : {}),
@@ -1091,12 +1097,21 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     if (next === activeRoot) return
     activeRoot = next
     const stale = toolsAssembly
+    const staleCua = cuaAssembly
     toolsAssembly = undefined
+    cuaAssembly = undefined
     if (stale !== undefined) {
       try {
         await (await stale).close()
       } catch {
         /* 关不掉不该拦住切换：新装配照样能建 */
+      }
+    }
+    if (staleCua !== undefined) {
+      try {
+        await (await staleCua)?.close()
+      } catch {
+        /* 同上：CUA 关不掉不拦切换 */
       }
     }
     // 决策点装配与根绑定（policy 的 cwd 白名单、插件行注册表都随根变），一起弃掉旧的
@@ -4492,6 +4507,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       // 装配失败的 promise 直接吞掉：半路抛错时资源未建成（或已由调用方善后），close 不该再抛。
       const assembly = await toolsAssembly?.catch(() => undefined)
       await assembly?.close()
+      const cua = await cuaAssembly?.catch(() => undefined)
+      await cua?.close()
       // **插件装配也是进程级资源**（`ctx.effect` 里可能 spawn 子进程、开监听、挂 watcher）：
       // 服务关了不 dispose 就是孤儿进程/泄漏句柄（2026-11-02 由 CodeWave 网关插件真跑暴露：
       // 服务关掉后代理子进程还在 18999 上监听）。按根缓存的决策装配同上，吞掉装配失败。

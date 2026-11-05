@@ -795,6 +795,23 @@
   - **验证**：`npm run check` 全绿（typecheck + 全套闸 + vitest 6000+ 条）；eval 判据 12 条全过 +
     `npm run eval` 三条用例全过（提示规模 1921/1807/2046，均在基线上界内；与 spec 旧记 1926/1811/2051
     差 ~5 token 是 worktree 路径更短所致——cwd 嵌进系统提示，非回归）。
+- [x] **内核边界收敛②：computer-use 拆成能力包**（2026-11-05，架构审计第 2 刀）—— **已落**。
+  - **判据**：同①——CUA 删了照跑（env 门 `DALUO_COMPUTER_USE` 缺省 off ⇒ 装配返回 undefined），
+    桌面控制是**偏好**不是正确性。拆成 plugin 不成立（TUI 消费 `cuaConsent.setAsk`、server 也要
+    装配）⇒ 形态是 core 与 server 之间的**能力包**：层序 `core → computer-use → server/cli`。
+  - **落法**：`packages/core/src/computer-use/cua-driver.ts` → `packages/computer-use/`（git mv，
+    687 行）；新入口 `createComputerUseForWorkspace` 收口目录约定（cua-images / cua-apps.json）；
+    core `internal.ts` 补两条**显名**导出（原子写 + describeBlocks/McpContentBlock——显名遮蔽
+    mcp/client.ts 已再导出的二义名）；三载体接线（cli-shared setupSession / cli mcp / server
+    buildTools+switchRoot+close）；`@trycua/cua-driver` 的 optional 声明**跟包走**（`scripts/build.ts`
+    的 union 清单加 computer-use——漏了它构建写回会把 cli 的 optionalDependencies 洗掉，
+    `build-externals.test.ts` 两条红证抓到后补）；架构闸 layerOrder 插入 + notes 登记第 2 刀；
+    spec 侧 `mcp-client.md` 补演进节、`tech-stack.md` 可选依赖节补声明家搬迁、
+    `source-budget.json` server.ts 入账（4632→4649，按根缓存装配的载体接线）。
+  - **验证**：`npm run check` 全绿（6024 条）；P0 层序闸红证——临时摘 layerOrder 声明 ⇒
+    `[undeclared-package]` 两条红（来源包/目标包各一），恢复后 exit 0。行为不变承诺：env 门、
+    目录约定、瘦安装语义（optional + 缺包 fail loud 指路）逐字保留；MCP 暴露面与 agent 面同源
+    （`daluo mcp` 与 run/chat 共用同款装配——声称有 X 就真拿得到 X）。
 - [x] **dispatch 层 schema 校验**：tools.md 承诺「tool-loop 接入后收敛 run 内 typeof 校验到 dispatch 层」——zod 从 tool.parameters 生成校验器，删工具 run 内校验
   - tool-schema.ts：parametersToZod（JSON schema→zod，宽松）；tool-dispatch 执行前校验，缺参/错型 → error result
   - 删三工具 run 内 typeof 校验，commit `903868b`

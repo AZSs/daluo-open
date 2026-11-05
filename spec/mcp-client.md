@@ -133,7 +133,7 @@ daluo 内置工具集外，需要接入外部工具（编译器/lint/db/内部�
   模型拿不到后续动作要用的寻址依据，也分不清「已派发」与「已验证完成」。
 - 工具描述同步当前图像管道：截图落盘 + 交出引用；**声明了视觉的模型会看到图**，
   不再写「本版本不给模型看」那种会过期的断言。
-- 判据：`packages/core/test/computer-use/computer-use-guidance.test.ts`——工具带 capability；
+- 判据：`packages/computer-use/test/computer-use-guidance.test.ts`——工具带 capability；
   真请求的 system 含指引（含上游的 `STALE_SNAPSHOT` / `SCREENSHOT_REQUIRED` 等标记）；
   工具面不含时不出现（正反两向）。`cua-driver.test.ts` 另钉 `structuredJson` 字符串/对象两形态、
   `action`/`verification` 透传，以及**含 bigint 的真实 `VerifyStateOutput` 不炸**（整次 `run()` 仍 success）。
@@ -145,7 +145,7 @@ daluo 内置工具集外，需要接入外部工具（编译器/lint/db/内部�
 **背景**：上游 0.2.1 用 `ApplicationAccess` + `getApp` 做「原生观测/输入前先获得应用同意」。
 daluo 的工具面是 raw `cua_driver__*`（没有 appHandle 对象），所以用等价的最小接缝：
 
-- 新工具 `cua_get_app`（`packages/core/src/computer-use/cua-driver.ts`）：`{selector, launch?}` 解析
+- 新工具 `cua_get_app`（`packages/computer-use/src/cua-driver.ts`）：`{selector, launch?}` 解析
   `list_apps` 的**正在运行**应用（名称 / bundle id / 绝对路径 / pid，必须唯一），检查允许列表后
   把它记进本次装配的已授权集合。**真实驱动的 `list_apps` 是 snake_case（`bundle_id` / `launch_path`）
   且会带 `running:false / pid:0` 的未运行项**——解析时两种拼写都兼容，且只收 `running:true && pid>0`；
@@ -187,7 +187,7 @@ daluo 的工具面是 raw `cua_driver__*`（没有 appHandle 对象），所以�
   pid + app identity 双校验（身份**逐字段**比较 bundle id / 路径 / 名称，存在性与值都一致；同 bundle id
   但路径/名称不同也会重新询问），但已经授权的 pid 门本身仍按 pid 键控——原应用退出、pid 被另一应用复用时，
   在该窗口内其他工具的门可能放行（驱动没有 appHandle；重新 `cua_get_app` 会重新询问）。
-- 判据：`packages/core/test/computer-use/cua-driver.test.ts` 的「应用级同意」组——允许列表内授权后可执行、
+- 判据：`packages/computer-use/test/cua-driver.test.ts` 的「应用级同意」组——允许列表内授权后可执行、
   未先 `get_app` 被拒、列表外拒且不产生授权、无 pid 拒、`launch_app` 按 selector gate、
   `launch:true` 启动未运行应用并在轮询命中后授权、启动被拒时不调 `launch_app`、允许列表解析、
   通道允许 ⇒ 本次任务授权、通道拒绝 ⇒ 同应用不再追问、通道抛错 ⇒ 不可用、
@@ -231,7 +231,7 @@ daluo 的工具面是 raw `cua_driver__*`（没有 appHandle 对象），所以�
 > 工具与指引全归提供方；npm 上只有**原生 SDK**（`@trycua/cua-driver`，无 CLI），MCP 那条要另装
 > Rust CLI——所以原生是门槛最低的一条。
 
-**落地的形状**（`core/src/computer-use/cua-driver.ts`）：
+**落地的形状**（`packages/computer-use/src/cua-driver.ts`）：
 
 - **懒加载 + fail loud**：`loadCuaDriver()` 动态 `import()`（**必须动态 import**：这个包是 ESM-only，
   `createRequire` 会 `ERR_PACKAGE_PATH_NOT_EXPORTED`——判据当场抓到），拿不到就 null（同 `loadPty`）。
@@ -415,3 +415,22 @@ withModel 真换一次跟变 + 换回还原、坏条目抛；变异 3 条（`.sc
 **Testing 判据**（`test/mcp/mcp.test.ts`，真子进程 server）：
 `structuredContent: { unchanged: true }` ⇒ outcome 带 `unchanged: true` 且正文照旧；
 `{ unchanged: 'true' }` ⇒ **不**带（严格性）；`isError: true` + `unchanged: true` ⇒ 结果仍是 error、**不**带。
+
+## 演进：computer use 拆成能力包（2026-11-05，内核边界收敛第 2 刀）
+
+CUA 适配器从 `packages/core/src/computer-use/` 拆出为独立能力包 `@daluo/computer-use`
+（层序 `core < computer-use < server < cli`，见 `scripts/architecture-policy.json`）。
+
+- **判据**：「删掉它，agent 还能不能跑完一轮」——CUA 删了照跑（缺省 off 的可选能力，
+  外部原生 SDK 的适配器），不该长在 core 的依赖面里。
+- **行为不变**：env 门（`DALUO_COMPUTER_USE=cua-driver`）、目录约定（截图
+  `<cwd>/.daluo/tool-results/cua-images`、授权账本 `<cwd>/.daluo/cua-apps.json`）、
+  `@trycua/cua-driver` 的 optionalDependencies 瘦安装语义，全部随包迁移逐字保留。
+- **接线从一处变三处**（这是有意的代价）：core 的 `assembleTools` 不再装配 CUA——
+  CLI（`cli-shared.ts` 的 `setupSession`，TUI 的 `cuaConsent.setAsk` 消费不变）、
+  server（`server.ts` 的 `buildTools`，promise 缓存 + 按根失效 + 服务关闭三处同款）、
+  MCP（`cli/src/mcp.ts`，**暴露面同源**不变式要求它跟上）各自装配。
+  路径约定收口在能力包的 `createComputerUseForWorkspace`，防三处各算一份漂移。
+- core 的 `internal.ts` 显具名补两个运行时件（`原子写文件`/`串行写`、`describeBlocks`/
+  `McpContentBlock`）——能力包经 `@daluo/core/internal` 引用；`McpContentBlock` 用显名
+  遮蔽 `mcp/client.ts` 的星号再导出，避免二义名。

@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { createPolicy } from '../../src/agent/policy.ts'
-import { toolMetaOf } from '../../src/agent/tool-dispatch.ts'
+import { createPolicy } from '@daluo/core/internal'
+import { toolMetaOf } from '@daluo/core/internal'
 import {
   COMPUTER_USE_ALLOWED_APPS_ENV,
   COMPUTER_USE_ENV,
@@ -24,7 +24,7 @@ import {
   readCuaAppsFile,
   type CuaDriverLike,
   type CuaToolDecl,
-} from '../../src/computer-use/cua-driver.ts'
+} from '../src/cua-driver.ts'
 
 /**
  * computer use 的原生提供方（spec/mcp-client.md 演进节）。
@@ -256,7 +256,7 @@ describe('computer use：应用级同意（默认 fail-closed）', () => {
   })
 
   it('交互式同意的问题写明范围（本次任务 / 观察 / 截图 / 输入）', async () => {
-    let asked: import('../../src/agent/tools/ask-user-question.ts').UserQuestion | undefined
+    let asked: import('@daluo/core').UserQuestion | undefined
     const consent = new CuaConsent([])
     consent.setAsk(async (q) => { asked = q; return { answer: '', selected: ['本次任务允许'] } })
     await createCuaGetAppTool(appDriver(), consent).run({ selector: 'Calculator' })
@@ -264,7 +264,7 @@ describe('computer use：应用级同意（默认 fail-closed）', () => {
     expect(asked?.question).toContain('观察')
     expect(asked?.question).toContain('截图')
     expect(asked?.question).toContain('输入')
-    expect(asked?.options?.map((o) => o.label)).toEqual(['本次任务允许', '拒绝'])
+    expect(asked?.options?.map((o: { label: string }) => o.label)).toEqual(['本次任务允许', '拒绝'])
     expect(asked?.options?.[0]?.description).toContain('Enter')
     expect(asked?.options?.[1]?.description).toContain('Esc')
   })
