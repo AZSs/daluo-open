@@ -1316,6 +1316,31 @@
       `✕` 删除后计数一致；`⌘/Ctrl+Enter` 3 条全改 `steering`；外部删掉后再点 `✕` → 卡片下方显示真 400 原话；
       暗色卡片 `rgb(22,23,26)`、控制台零错误。spec `spec/web-ui.md` 模块 15；
       原型状态 `packages/web/prototype/README.md` 改「已落地」。
+    - [x] **模块 16：附件真上传 —— 文件 / 拖拽 / 粘贴截图（2026-11-05；用户三答「其他的可以，按你说的来」：保留缩略图与粘贴入口）**：
+      输入卡的 `+` 此前是演示按钮：从 `data.ts` 拿写死的文件名塞 chips、**发送时丢掉**。本模块接服务端既有
+      `POST /upload`（`spec/attachments.md`；服务端**无改动**、无新路由、无新事件、`message/user` 仍纯文本）。
+      原型 `packages/web/prototype/module16-attachments.html`（8 帧；真数据：四次真上传 200/200/413/400、
+      `/file` 对 PNG 真 415、真 `POST /chat` 一轮后的 `GET /thread`：user 439 → read_file 443 → assistant 447）。
+      **落地**：新增 `packages/web/src/attachments.ts`（`上传附件` = 原始字节 `POST /upload?name=`；
+      `格式化字节` / `粘贴文件名`（`粘贴图片-HHMMSS`，多张加 `-N`）/ `附件引用`（只算 ok、按 path 去重）/
+      `可以发送`（正文·引用·附件任一，上传中/失败拦截））+ `components/AttachmentDrop.tsx`（`useFileDrop` 深度计数 +
+      `.drop-overlay` 遮罩）+ `Composer.tsx`（`+` 打开原生 file input multiple；`uploading → ok|failed` 芯片 +
+      缩略图/「可读」/「非文本 · 模型读不到」标签；`paste` 取 `image/*` 走同一通道；发送与运行中入队都走
+      `composePrompt(value, [...refs, ...附件引用])`；失败照抄服务端原话 + 大文件另一条路；`✕` 只移除引用不删盘上文件）+
+      `ConversationView.tsx`/`EmptyView.tsx`（整个中列挂拖拽 handlers，文件交给输入卡的 `ComposerHandle.addFiles`）+
+      `app.css` 模块 16 段（芯片标签/缩略图/错误条/拖拽遮罩，深浅色同套 token）；`data.ts` 删掉写死的 `demoAttachments`。
+      **同 commit 修模块 15 遗留**：`EmptyView` 的 `onSend` 用 `draft.trim()` 覆盖了 `Composer` 已合成的正文
+      （空态发 `@` 引用/附件时提及被丢），改成收到什么发什么。
+      验证：web `attachments.test.ts` 8/8（字节格式 / 粘贴命名 / 附件引用去重与状态过滤 / 可发送拦截 /
+      URL 编码 + method·body 原样 + 413 服务端原话透传）；web 全套 127 条全绿；`npm run typecheck` 0；
+      `npm run build -w @daluo/web`；`npm run check` 全绿；**活体 CDP**（真 serve + 真工作区 `/tmp/m16-demo`，1440×900）：
+      `+` 传 89 B 文本 → 「可读」；传真 PNG → 「非文本 · 模型读不到」且缩略图 `naturalWidth > 0`（真 `/file/raw`）；
+      传 1.2 MB → 「失败」+ 输入卡内 413 原话 + 发送键置灰；拖拽悬停遮罩 + drop 后 `m16-dropped.txt` 真落盘；
+      粘贴截图 → `粘贴图片-110040.png` 真上传；发送后 `message/user` = `只回一个字：好\n\n@.daluo/uploads/m16-send-check.txt`
+      且气泡 `.mention` 高亮、模型真 `read_file` 后回「好」；只发图片 `message/user` = `@.daluo/uploads/m16-only-image.png`，
+      模型回复「read_file 拒绝二进制…不能说『看过了』」（非文本边界是模型侧事实）；暗色芯片/遮罩正常、控制台零错误。
+      spec `spec/web-ui.md` 模块 16 + `spec/attachments.md` 决策 5 / Out of Scope 第 4 条同步；
+      原型状态 `packages/web/prototype/README.md` 改「已落地」。
     - [x] **模块 12：回合文件改动卡（Codex 式）**（2026-11-04；用户定稿四答：「按服务端算，只允许最后一轮，
       放回合末尾，默认展开」）。
       用户在会话流里指着 Codex 的「已编辑 12 个文件 +310 −18」卡问「为什么这里不展示文件有修改的文件呢，类似codex」。

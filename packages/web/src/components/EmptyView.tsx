@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 import { suggestions } from '../data.ts'
-import { Composer } from './Composer.tsx'
+import { Composer, type ComposerHandle } from './Composer.tsx'
+import { AttachmentDropOverlay, useFileDrop } from './AttachmentDrop.tsx'
 import { EnvBar } from './EnvBar.tsx'
 import { KeyHints } from './KeyHints.tsx'
 import { TopBar } from './TopBar.tsx'
@@ -14,16 +15,20 @@ interface EmptyViewProps {
 /** 新建会话（空态）：层天字标 + 标题 + 输入卡 + 环境条 + 建议卡。 */
 export function EmptyView({ onToggleTheme, onSend }: EmptyViewProps) {
   const [draft, setDraft] = useState('')
+  // 空态也接拖拽：整个中列都是投递区，文件交给输入卡。
+  const composerRef = useRef<ComposerHandle>(null)
+  const drop = useFileDrop((files) => { composerRef.current?.addFiles(files) })
 
-  const send = (): void => {
-    const text = draft.trim()
-    if (text === '') return
-    onSend(text)
+  /** 收到的是输入卡已并好引用/附件的正文（`composePrompt` 的结果），这里只做非空校验。 */
+  const send = (text: string): void => {
+    const body = text.trim()
+    if (body === '') return
+    onSend(body)
     setDraft('')
   }
 
   return (
-    <div className="view" style={{ display: 'flex' }}>
+    <div className="view" style={{ display: 'flex' }} {...drop.handlers}>
       <TopBar title="新会话" running={false} onToggleTheme={onToggleTheme} />
 
       <div className="empty-body">
@@ -45,7 +50,7 @@ export function EmptyView({ onToggleTheme, onSend }: EmptyViewProps) {
               <p className="empty-sub">说一句话就开始</p>
             </div>
 
-            <Composer value={draft} onChange={setDraft} contextLabel="ctx 0%" onSend={send} empty />
+            <Composer ref={composerRef} value={draft} onChange={setDraft} contextLabel="ctx 0%" onSend={send} empty />
 
             <EnvBar rightText="事件流已连接" />
 
@@ -73,6 +78,7 @@ export function EmptyView({ onToggleTheme, onSend }: EmptyViewProps) {
           </div>
         </div>
       </div>
+      {drop.dragging ? <AttachmentDropOverlay /> : null}
     </div>
   )
 }

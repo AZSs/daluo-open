@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
 
-import { demoAttachments, modelOptions, slashCommands } from '../data.ts'
+import { modelOptions, slashCommands } from '../data.ts'
 import { fetchRefs, type RefCandidate } from '../sessionInput.ts'
 import { composePrompt, refLabel, type MentionRef } from '../composerMentions.ts'
+import { 上传附件, 可以发送, 格式化字节, 粘贴文件名, 新附件ID, 附件引用, type 附件项 } from '../attachments.ts'
 
 interface ComposerProps {
   readonly value: string
@@ -24,16 +25,25 @@ interface ComposerProps {
   readonly onProfile?: (profile: 'read-only' | 'workspace' | 'danger-full') => void
 }
 
+/** 输入卡暴露给视图的投递入口：拖拽/粘贴都从这进（附件状态只在输入卡里，视图不另存一份）。 */
+export interface ComposerHandle {
+  readonly addFiles: (files: readonly File[]) => void
+}
+
 type Menu =
   | { readonly kind: 'mention'; readonly query: string }
   | { readonly kind: 'slash'; readonly query: string }
 
 /** 输入卡：多行自适应 + 附件/引用 chips + `@`/`/` 菜单 + 模型选择 + 发送/停止。 */
-export function Composer({ value, onChange, onSend, contextLabel, empty = false, busy = false, onStop, onQueue, onInterjectAll, profile, onProfile }: ComposerProps) {
+export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
+  { value, onChange, onSend, contextLabel, empty = false, busy = false, onStop, onQueue, onInterjectAll, profile, onProfile },
+  ref,
+) {
   const [profileMenu, setProfileMenu] = useState(false)
   const [确认危险, set确认危险] = useState(false)
   const textarea = useRef<HTMLTextAreaElement>(null)
-  const [attachments, setAttachments] = useState<readonly string[]>([])
+  const filePicker = useRef<HTMLInputElement>(null)
+  const [附件, set附件] = useState<readonly 附件项[]>([])
   const [refs, setRefs] = useState<readonly MentionRef[]>([])
   const [menu, setMenu] = useState<Menu | null>(null)
   const [menuIndex, setMenuIndex] = useState(0)
@@ -49,6 +59,25 @@ export function Composer({ value, onChange, onSend, contextLabel, empty = false,
     textarea.current?.focus()
   }
 
+  /** 每个文件一件芯片：先 `uploading`，POST 回来再分「可读 / 非文本」；失败留在原地（不静默丢）。 */
+  const 添加文件 = (files: readonly File[]): void => {
+    for (const file of files) {
+      const id = 新附件ID()
+      set附件((current) => [...current, { id, name: file.name, state: 'uploading' }])
+      void 上传附件(file)
+        .then((result) => {
+          set附件((current) => current.map((item) => (item.id === id ? { ...item, name: result.name, state: 'ok', result } : item)))
+        })
+        .catch((error: unknown) => {
+          set附件((current) =>
+            current.map((item) => (item.id === id ? { ...item, state: 'failed', error: error instanceof Error ? error.message : String(error) } : item)),
+          )
+        })
+    }
+  }
+
+  useImperativeHandle(ref, () => ({ addFiles: 添加文件 }))
+
   useEffect(() => {
     const el = textarea.current
     if (el === null) return
@@ -58,7 +87,8 @@ export function Composer({ value, onChange, onSend, contextLabel, empty = false,
 
   const mentionList = menu?.kind === 'mention' ? candidates : []
   const slashList = menu?.kind === 'slash' ? slashCommands.filter((item) => item.name.includes(menu.query)) : []
-  const canSend = value.trim() !== '' || refs.length > 0
+  const canSend = 可以发送(value, refs, 附件)
+  const 失败附件 = 附件.filter((item) => item.state === 'failed')
 
   // 菜单打开期间按输入串查候选：120ms 防抖 + 只认最后一次（过期的响应直接丢）。
   useEffect(() => {
@@ -121,9 +151,9 @@ export function Composer({ value, onChange, onSend, contextLabel, empty = false,
   }
 
   const 发送 = (): void => {
-    onSend(composePrompt(value, refs))
+    onSend(composePrompt(value, [...refs, ...附件引用(附件)]))
     setRefs([])
-    setAttachments([])
+    set附件([])
   }
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>): void => {
@@ -165,7 +195,11 @@ export function Composer({ value, onChange, onSend, contextLabel, empty = false,
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
       if (busy) {
-        if (value.trim() !== '') onQueue?.(value)
+        if (value.trim() !== '' || refs.length > 0 || 附件.length > 0) {
+          onQueue?.(composePrompt(value, [...refs, ...附件引用(附件)]))
+          setRefs([])
+          set附件([])
+        }
         return
       }
       if (canSend) 发送()
@@ -174,7 +208,7 @@ export function Composer({ value, onChange, onSend, contextLabel, empty = false,
 
   return (
     <div className={empty ? 'composer empty-composer' : 'composer'}>
-      {refs.length > 0 || attachments.length > 0 ? (
+      {refs.length > 0 || 附件.length > 0 ? (
         <div className="chips">
           {refs.map((ref) => (
             <span className="att" key={`ref-${ref.path}`}>
@@ -191,21 +225,41 @@ export function Composer({ value, onChange, onSend, contextLabel, empty = false,
               </button>
             </span>
           ))}
-          {attachments.map((name) => (
-            <span className="att" key={`att-${name}`}>
-              <span className="g">▤</span>
-              {name}
-              <button
-                className="x"
-                title="移除附件"
-                onClick={() => {
-                  setAttachments((current) => current.filter((item) => item !== name))
-                }}
-              >
-                ✕
-              </button>
-            </span>
-          ))}
+          {附件.map((item) => {
+            const 结果 = item.result
+            const 是文本 = 结果?.textLike ?? true
+            const 状态类 = item.state === 'uploading' ? ' uploading' : item.state === 'failed' ? ' failed' : ''
+            return (
+              <span className={`att${状态类}`} key={item.id} title={结果?.path ?? item.name}>
+                {结果 !== undefined && !结果.textLike ? (
+                  <img className="thumb" src={`/file/raw?path=${encodeURIComponent(结果.path)}`} alt="" />
+                ) : (
+                  <span className="g">▤</span>
+                )}
+                <span className="att-name">{item.name}</span>
+                {结果 === undefined ? null : <span className="att-size">{格式化字节(结果.bytes)}</span>}
+                {item.state === 'uploading' ? (
+                  <span className="att-tag muted">上传中</span>
+                ) : item.state === 'failed' ? (
+                  <span className="att-tag bad">失败</span>
+                ) : 是文本 ? (
+                  <span className="att-tag ok">可读</span>
+                ) : (
+                  <span className="att-tag warn">非文本 · 模型读不到</span>
+                )}
+                {item.state === 'uploading' ? <span className="spinner" /> : null}
+                <button
+                  className="x"
+                  title="移除附件（只去掉本次输入里的引用；已上传的文件仍在 .daluo/uploads/，删除要走审批）"
+                  onClick={() => {
+                    set附件((current) => current.filter((entry) => entry.id !== item.id))
+                  }}
+                >
+                  ✕
+                </button>
+              </span>
+            )
+          })}
         </div>
       ) : null}
 
@@ -260,6 +314,18 @@ export function Composer({ value, onChange, onSend, contextLabel, empty = false,
         </div>
       ) : null}
 
+      <input
+        ref={filePicker}
+        type="file"
+        multiple
+        hidden
+        onChange={(event) => {
+          const files = Array.from(event.target.files ?? [])
+          event.target.value = ''
+          添加文件(files)
+        }}
+      />
+
       <textarea
         ref={textarea}
         rows={1}
@@ -269,15 +335,37 @@ export function Composer({ value, onChange, onSend, contextLabel, empty = false,
           handleChange(event.target.value)
         }}
         onKeyDown={handleKeyDown}
+        onPaste={(event) => {
+          // 剪贴板图片：命名后走同一个 /upload（不是第二套通道；图片仍是「只落盘、模型读不到」）。
+          const 图片 = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith('image/'))
+          if (图片.length === 0) return
+          event.preventDefault()
+          const now = new Date()
+          添加文件(图片.map((file, index) => new File([file], 粘贴文件名(now, index), { type: file.type })))
+        }}
       />
+
+      {失败附件.length === 0 ? null : (
+        <div className="att-error">
+          <div className="att-error-title">
+            <b>上传被拒：</b>
+            {失败附件[0]?.error}
+          </div>
+          {失败附件.slice(1).map((item) => (
+            <div className="att-error-line" key={item.id}>
+              {item.name}：{item.error}
+            </div>
+          ))}
+          <div className="att-error-line dim">大文件请直接放进工作区再用 @ 引用（cp 一次，没有中间层）；空文件不上传。</div>
+        </div>
+      )}
 
       <div className="composer-bar">
         <button
           className="tool-btn key"
-          title="添加附件"
+          title="添加附件（也可以把文件拖进来，或直接粘贴截图）"
           onClick={() => {
-            const next = demoAttachments.find((name) => !attachments.includes(name))
-            if (next !== undefined) setAttachments((current) => [...current, next])
+            filePicker.current?.click()
           }}
         >
           +
@@ -419,7 +507,7 @@ export function Composer({ value, onChange, onSend, contextLabel, empty = false,
       ) : null}
     </div>
   )
-}
+})
 
 const 档名 = { 'read-only': '只读', workspace: '可写工作区', 'danger-full': '完全放开' } as const
 const 档说明 = {
