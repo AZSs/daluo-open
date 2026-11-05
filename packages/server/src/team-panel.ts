@@ -25,8 +25,11 @@ import {
   TeamService,
   asyncAgentRegistry,
   backgroundRegistry,
+  buildThread,
   makeAnnotator,
+  peerLogFileIn,
   scopesOverlap,
+  seatLogFileIn,
   statusLabel,
   type MemberView,
   type TaskQueryResult,
@@ -326,6 +329,37 @@ export interface TeamRoutesDeps {
   readonly writerBusyMessage: (pid: number) => string
   /** 本会话运行中的 TeamService（拿不到 ⇒ durable 回落）。 */
   readonly service: (file: string) => TeamService | undefined
+  /** 工作区根（模块 19：成员子会话路径解析——temp 在 tmpdir 按项目分桶、seat 在项目 `.daluo/seats/`）。 */
+  readonly projectDir: () => string
+}
+
+/** 成员收到的消息（`team/message/queued` 投影；交付态来自 delivered 集合）。 */
+interface MemberMessageView {
+  readonly id: string
+  readonly senderName: string
+  readonly content: string
+  readonly delivered: boolean
+}
+
+function 成员消息(depsServiceLog: EventLog, memberId: string): readonly MemberMessageView[] {
+  const { messages, delivered } = depsServiceLog.state.team
+  return messages
+    .filter((m) => m.targetId === memberId)
+    .slice(-30)
+    .map((m) => ({ id: m.id, senderName: m.senderName, content: m.content, delivered: delivered.has(m.id) }))
+}
+
+/** 成员子会话路径（temp = peers 按项目分桶；seat = 项目 `.daluo/seats/`）。 */
+function 子会话路径(projectDir: string, member: MemberView): string {
+  return member.kind === 'seat' ? seatLogFileIn(projectDir, member.name) : peerLogFileIn(projectDir, member.name)
+}
+
+/** `TeamError`（消息/唤醒）→ HTTP 响应。错误码落封闭词表（同 claimErrorResponse 的理由）。 */
+function 对话错误响应(error: TeamError): { status: number; code: 'bad-request' | 'not-found' | 'conflict' | 'busy' } {
+  if (error.code === 'TEAM_UNKNOWN_TARGET' || error.code === 'TEAM_UNKNOWN_MEMBER') return { status: 404, code: 'not-found' }
+  if (error.code === 'TEAM_MEMBER_RUNNING' || error.code === 'TEAM_MAILBOX_FULL') return { status: 409, code: 'busy' }
+  if (error.code === 'TEAM_MEMBER_NOT_WAKEABLE') return { status: 400, code: 'bad-request' }
+  return { status: 409, code: 'conflict' }
 }
 
 const TEAM_HEADERS: Record<string, string> = { 'content-type': 'application/json', 'x-content-type-options': 'nosniff' }
@@ -487,6 +521,117 @@ export function teamRoutes(deps: TeamRoutesDeps): readonly RouteDef[] {
           if (error instanceof TeamError) {
             const mapped = claimErrorResponse(error)
             return 响应(mapped.status, { error: error.message, code: mapped.code, ...(mapped.stale === true ? { stale: true } : {}) })
+          }
+          throw error
+        }
+      },
+    },
+    {
+      method: 'GET',
+      path: '/team/member',
+      auth: 'any',
+      run: async (_request, ctx) => {
+        const name = ctx.url.searchParams.get('session') ?? ''
+        const memberName = ctx.url.searchParams.get('name') ?? ''
+        if (memberName === '') return 响应(400, { error: '缺 name（成员名）', code: 'bad-request' })
+        const resolved = 会话文件(deps, name)
+        if (!resolved.ok) return resolved.response
+        let log: EventLog
+        try {
+          log = await EventLog.restore(resolved.file, { onTruncated: () => undefined })
+        } catch (error) {
+          return 响应(404, { error: `会话文件不存在或不可读：${name}`, cause: error instanceof Error ? error.message : String(error) })
+        }
+        const service = deps.service(resolved.file)
+        const members = service === undefined ? durableMemberViews(log) : service.listMemberViews()
+        const member = members.find((m) => m.name === memberName)
+        if (member === undefined) return 响应(404, { error: `没有这个成员：${memberName}（或已释放）`, code: 'not-found' })
+        const childPath = 子会话路径(deps.projectDir(), member)
+        let child: { readable: boolean; session?: string; thread?: ReturnType<typeof buildThread> & { session: string } } = { readable: false }
+        if (existsSync(childPath)) {
+          try {
+            const childLog = await EventLog.restore(childPath, { onTruncated: () => undefined })
+            child = { readable: true, session: basename(childPath), thread: { ...buildThread(childLog.snapshot()), session: basename(childPath) } }
+          } catch {
+            child = { readable: false } // 读不出 = 如实不可读，不画假 thread
+          }
+        }
+        return 响应(200, {
+          session: basename(resolved.file),
+          member,
+          messages: 成员消息(log, member.id),
+          child,
+          parentRunning: deps.running(resolved.file),
+          // 唤醒需要父会话进程内还握着 TeamService（见下方 /team/wake 的 409）；恒久离线时只能投递。
+          canWake: service !== undefined && member.status === 'idle',
+        })
+      },
+    },
+    {
+      method: 'POST',
+      path: '/team/message',
+      auth: 'any',
+      run: async (request) => {
+        const body = await 读体(request)
+        if (body === null) return 响应(400, { error: 'body 非 JSON', code: 'bad-request' })
+        const name = typeof body.session === 'string' ? body.session : ''
+        const to = typeof body.to === 'string' ? body.to : ''
+        const content = typeof body.content === 'string' ? body.content.trim() : ''
+        if (name === '' || to === '' || content === '') return 响应(400, { error: '需要 session、to、content（非空）', code: 'bad-request' })
+        const resolved = 会话文件(deps, name)
+        if (!resolved.ok) return resolved.response
+        let log: EventLog
+        try {
+          log = await EventLog.restore(resolved.file, { onTruncated: () => undefined })
+        } catch (error) {
+          return 响应(404, { error: `会话文件不存在或不可读：${name}`, cause: error instanceof Error ? error.message : String(error) })
+        }
+        // 父会话在跑就复用它在跑那只服务（同一串行器）；空闲时用只写服务（不 spawn，只 append）。
+        const service = deps.service(resolved.file) ?? createClaimService(log)
+        try {
+          const result = await service.sendMessage({ caller: LEAD_NAME, target: to, content })
+          const member = service.listMemberViews().find((m) => m.name === to)
+          return 响应(200, {
+            ok: true,
+            status: result.status,
+            targetRunning: result.targetRunning,
+            messageId: result.id,
+            ...(member === undefined ? {} : { messages: 成员消息(log, member.id) }),
+          })
+        } catch (error) {
+          if (error instanceof TeamError) {
+            const mapped = 对话错误响应(error)
+            return 响应(mapped.status, { error: error.message, code: mapped.code })
+          }
+          throw error
+        }
+      },
+    },
+    {
+      method: 'POST',
+      path: '/team/wake',
+      auth: 'any',
+      run: async (request) => {
+        const body = await 读体(request)
+        if (body === null) return 响应(400, { error: 'body 非 JSON', code: 'bad-request' })
+        const name = typeof body.session === 'string' ? body.session : ''
+        const to = typeof body.to === 'string' ? body.to : ''
+        const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
+        if (name === '' || to === '' || prompt === '') return 响应(400, { error: '需要 session、to、prompt（非空）', code: 'bad-request' })
+        const resolved = 会话文件(deps, name)
+        if (!resolved.ok) return resolved.response
+        const service = deps.service(resolved.file)
+        if (service === undefined) {
+          // 如实降级：空闲的父会话没有 TeamService，起不了 peer run（需完整 peer 装配，模块 19 不做）。
+          return 响应(409, { error: '父会话没在跑：无法唤醒成员（可以投递消息，等下次唤醒读取）', code: 'busy' })
+        }
+        try {
+          await service.wakeMember({ name: to, prompt, background: true })
+          return 响应(200, { ok: true, woken: true, background: true })
+        } catch (error) {
+          if (error instanceof TeamError) {
+            const mapped = 对话错误响应(error)
+            return 响应(mapped.status, { error: error.message, code: mapped.code })
           }
           throw error
         }

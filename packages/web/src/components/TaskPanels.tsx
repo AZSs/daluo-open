@@ -125,18 +125,21 @@ export function TaskPanelPopover({
   panel,
   session,
   onClose,
+  onOpenMember,
 }: {
   readonly kind: PanelKind
   readonly panel: TaskPanelsState
   readonly session: string
   readonly onClose: () => void
+  /** 模块 19：打开成员子会话抽屉（成员行「对话」）。 */
+  readonly onOpenMember?: (name: string) => void
 }): React.JSX.Element {
   if (kind === 'agents') return <AgentsPanel panel={panel} onClose={onClose} />
   if (kind === 'jobs') return <JobsPanel panel={panel} onClose={onClose} />
-  return <TeamPanel panel={panel} session={session} onClose={onClose} />
+  return <TeamPanel panel={panel} session={session} onClose={onClose} onOpenMember={onOpenMember} />
 }
 
-function TeamPanel({ panel, session, onClose }: { readonly panel: TaskPanelsState; readonly session: string; readonly onClose: () => void }): React.JSX.Element {
+function TeamPanel({ panel, session, onClose, onOpenMember }: { readonly panel: TaskPanelsState; readonly session: string; readonly onClose: () => void; readonly onOpenMember?: (name: string) => void }): React.JSX.Element {
   const team = panel.team
   const [tab, setTab] = useState<TeamTaskTab>('all')
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
@@ -196,7 +199,7 @@ function TeamPanel({ panel, session, onClose }: { readonly panel: TaskPanelsStat
       onClose={onClose}
       foot={
         <>
-          <span>只读 · 认领是唯一写操作</span>
+          <span>认领 / 成员消息是写操作（均走服务端校验）</span>
           <button className="go" onClick={() => { void panel.reload({ silent: true }) }}>刷新</button>
         </>
       }
@@ -240,6 +243,17 @@ function TeamPanel({ panel, session, onClose }: { readonly panel: TaskPanelsStat
                 ) : member.status === 'idle' ? '空闲 · 可唤醒' : memberStatusText(member)}
               </div>
             </div>
+            {onOpenMember === undefined ? null : (
+              <button
+                className="tp-talk"
+                type="button"
+                title={member.status === 'failed' || member.status === 'provisioning' ? '成员不可对话（失败/启动中）' : '打开子会话并给它发消息'}
+                disabled={member.status === 'failed' || member.status === 'provisioning'}
+                onClick={() => { onOpenMember(member.name) }}
+              >
+                对话
+              </button>
+            )}
           </div>
         ))}
       </div>

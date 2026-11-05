@@ -2720,7 +2720,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       },
     },
     // 模块 13（spec/web-ui.md）：团队 / 子智能体 / 后台任务的路由体在 team-panel.ts，这里只注入运行态入口。
-    ...teamRoutes({ sessionsDir: () => sessionsDirOf(activeRoot), running: (file) => runningOf(file) || runningLogs.has(file), liveWriterPid, writerBusyMessage, service: (file) => teamServices.get(file) }),
+    ...teamRoutes({ sessionsDir: () => sessionsDirOf(activeRoot), running: (file) => runningOf(file) || runningLogs.has(file), liveWriterPid, writerBusyMessage, service: (file) => teamServices.get(file), projectDir: () => activeRoot }),
     // 模块 18（spec/web-ui.md）：目标 / 计划模式的用户写入口（spec/goal-ops.md、spec/plan-mode.md）。
     ...goalRoutes({
       resolveSession: (name) => resolveSessionFile(sessionsDirOf(activeRoot), name),

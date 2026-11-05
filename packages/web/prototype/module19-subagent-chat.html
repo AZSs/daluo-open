@@ -2073,7 +2073,7 @@ body[data-theme="dark"] .board { color: #ececee; }
 <body>
 <div class="board">
   <div class="board-head">
-    <h1>模块 19 · 子智能体对话<span class="pg-tag todo">待评审</span></h1>
+    <h1>模块 19 · 子智能体对话<span class="pg-tag todo">已定稿 · 已落地</span></h1>
     <p>现在 Web 的团队/子智能体面板只有<b>只读汇总</b>（模块 13）：花名册、状态、输出尾、停止。看不到子会话的完整 thread，也不能发消息。这一片补：<b>成员 → 打开子会话（只读 thread）→ 发消息</b>——消息走 core 已有的 <code>team/message/queued</code>；成员空闲时发送 = <code>wake_member</code>（未读并入）。<b>不做 live 打断</b>；父会话空闲时服务端没有 TeamService 实例，「空闲唤醒」需要额外一档 peer run 装配（页脚如实写，先拍板）。</p>
     <div class="meta">数据：父会话 thread 取真会话 <code>s-1789534717731</code>；<b>子会话示例用真会话 <code>s-1789891617250</code> 片段</b>（本机无留存 peer 会话，不假装它是真实成员会话）；成员/消息/错误码按 core TeamService 的真实字段写。样式逐字取自 <code>app.css</code>，模块 19 新增段在末尾；<code>?only=N</code> 逐帧、<code>?theme=dark</code> 暗色。</div>
   </div>
@@ -2605,13 +2605,13 @@ body[data-theme="dark"] .board { color: #ececee; }
   </figure>
   </div>
   <div class="pg-foot">
-  <h2>定稿记录（待评审 · 2026-11-05）</h2>
+  <h2>定稿记录（已定稿 · 已落地 · 2026-11-05）</h2>
   <p>① <b>看什么</b>：成员 → 子会话路径由 core 的 <code>peerLogFileIn(projectDir,name)</code>（临时）与 <code>seatLogFileIn(projectDir,name)</code>（席位）给出，服务端用 <code>buildThread</code> 读成只读 thread。成员信息沿用模块 13 的 <code>GET /team</code>；子会话不存在/已释放如实三态。</p>
   <p>② <b>怎么对话</b>：消息走 core <code>TeamService.sendMessage</code>（<code>team/message/queued</code>，durable；回执 <code>queued</code> + <code>targetRunning</code>，<b>不等于送达</b>）；成员空闲时发送 = <code>wake_member(prompt)</code>（未读自动并入，复用同一成员会话）。不做 live 打断。</p>
   <p>③ <b>真实约束（重要，先拍板再实现）</b>：<code>wake_member</code> 需要父会话进程内还握着 <code>TeamService</code>（由 runner 的 <code>onTeamService</code> 注入）。<b>父会话空闲时服务端没有实例</b>——这一版能可靠做的是「查看 + 投递（queued）」；「空闲成员点发送就唤醒」需要在服务端新起 peer run 装配（回到 runner 的 peer 装配那一档，工作量大），或接受降级：空闲时只投递，等下一次有人在主会话里唤醒它。**原型按「能唤醒」画，但实现前请你拍板接受哪一档。**</p>
   <p>④ <b>接口草案</b>：<code>GET /team/member?session=&amp;name=</code>（成员 + 子会话可读性 + 未读/待投递）、<code>GET /team/thread?session=&amp;name=</code>（只读 buildThread；读不到 404 原话）、<code>POST /team/message {session,to,content}</code>、<code>POST /team/wake {session,to,prompt}</code>（仅父会话运行中可用，否则 409「父会话没在跑：先投递」）。</p>
   <p class="pg-q">数据：父会话 thread 取真会话 <code>s-1789534717731</code>；<b>子会话示例用真会话 <code>s-1789891617250</code> 的片段</b>——本机没有留存 peer 会话日志（PEERS_DIR 在 tmpdir、已清理），页内不假装它是某只真实成员的会话；成员/消息/错误文案按 core/service 的真实字段与错误码写。样式逐字取自 <code>app.css</code>，模块 19 新增段在末尾。</p>
-  <p class="pg-q">待定（评审时请拍板）：① 入口放团队浮层每行（现在）还是顶栏「子智能体」chip？② 抽屉宽度 640 / 覆盖主栏是否合适？③ 空闲唤醒接受本模块实现「服务端新起 peer run」，还是先降级为「只投递」？④ 消息投递状态要不要在抽屉里显示历史（现在只显示本次会话内我发的）？</p>
+  <p class="pg-q">定稿（2026-11-05）：实现按 <b>C 档</b>——查看 + 投递 + 「父会话运行中」可唤醒；<b>父会话空闲时服务端没有 TeamService，只能投递</b>（UI 如实提示，不假装唤醒）。服务端新起 peer run 的完整装配留作后续；子会话只读、不画假 thread；入口放团队浮层成员行「对话」。实现与 spec 见 <code>spec/web-ui.md</code> 模块 19。</p>
 </div>
 </div>
 <script>
