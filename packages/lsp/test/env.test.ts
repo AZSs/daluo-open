@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseLspServersEnv } from '../../src/lsp/env.ts'
+import { parseLspServersEnv } from '../src/env.ts'
 
 /** DALUO_LSP_SERVERS 解析（spec/c3-lsp.md 演进）：宽松——缺省/坏值/非法 item → undefined，合法 → configs。 */
 

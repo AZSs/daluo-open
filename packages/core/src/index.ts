@@ -127,7 +127,7 @@ export type { SessionLineage, SessionTreeNode } from './session/tree.ts'
 // ── 工具契约 ──
 // 注册自己的工具、看装配面、按装配面派生（MCP server 就是这么派生的）。
 export { assembleTools } from './agent/assembly.ts'
-export type { AssembleToolsInput, ToolAssembly } from './agent/assembly.ts'
+export type { AssembleToolsInput, LspAssemblyInput, ToolAssembly } from './agent/assembly.ts'
 export { foldToLlmMessages } from './agent/to-llm.ts'
 export { executeCall } from './agent/tool-dispatch.ts'
 export { ToolRegistry } from './agent/tool-registry.ts'
@@ -190,11 +190,9 @@ export { searchSessions } from './session/search.ts'
 export type { Doc, SessionSearchHit, SessionSearchOptions } from './session/search.ts'
 
 // ── LSP ──
-// 只公开装配入口与 server 配置；协议客户端与诊断渲染是实现细节。
-export type { LspServerConfig } from './lsp/client.ts'
-export { parseLspServersEnv } from './lsp/env.ts'
-export { createLspAssembly } from './lsp/manager.ts'
-export type { LspAssembly } from './lsp/manager.ts'
+// 引擎已拆出 core（2026-11-05 第 6 刀，@daluo/lsp 能力包，契约跟搬口径）：LspServerConfig /
+// parseLspServersEnv / createLspAssembly / LspAssembly 从 @daluo/lsp 导入；assembleTools 的
+// 注入面类型 LspAssemblyInput 在本面（agent/assembly.ts）。
 
 // ── MCP 两端 ──
 // daluo 既能消费别人的 MCP server，也能把自己暴露成 MCP server——两侧都是对外契约。

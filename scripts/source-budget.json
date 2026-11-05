@@ -1,14 +1,14 @@
 {
   "redline": 800,
   "files": {
-    "packages/server/src/server.ts": 4663,
+    "packages/server/src/server.ts": 4668,
     "packages/core/src/agent/team/service.ts": 1530,
     "packages/core/src/agent/runner.ts": 1301,
     "packages/core/src/session/event/schema.ts": 1085,
     "packages/core/src/session/storage/jsonl.ts": 809,
     "packages/plugin-boot-animation/src/client/boot-screen.js": 1072,
     "packages/terminal/src/session.ts": 868,
-    "scripts/check-docs-site.ts": 805
+    "scripts/check-docs-site.ts": 807
   },
   "notes": [
     {
@@ -504,6 +504,18 @@
       "from": 766,
       "to": 805,
       "reason": "站点闸新增 RENAMES 搬迁登记表（内核边界收敛①-⑤ 的正规军机制）：docs 章节页基于历史 commit 写成、引用老路径，仓库整目录搬家后页面引用在工作树候选池里消失（误报「引用不实/不在基准」）。+39 行 = 登记表本体（11 条：eval/computer-use/terminal/memory 五刀的 git mv 路径）+ 归一搬迁函数 + sourceLines 搬迁分支 + sources() 别名投池（目录条目枚举新目录反推老路径）。**为什么必须在这**：闸自己就是「引用核对对着哪个文件」的裁判——登记表长在裁判里，搬迁才不会被误报洗掉；红证在案（摘掉 memory 那条登记 ⇒ 4 条红，恢复 ⇒ 通过）。**治本路径**：docs 站点整体按新基准 commit 重出时，老路径引用清零，登记表随之删除。"
+    },
+    {
+      "date": "2026-11-05",
+      "file": "packages/server/src/server.ts",
+      "reason": "内核边界收敛第 6 刀（LSP 拆出 core）：+5 行 = @daluo/lsp import 1 行 + buildTools 的 lsp 注入面 4 行（注释 3 + 参数 1，createLspAssemblyForEnv(activeRoot, process.env) 直接进 assembleTools 入参）。治本触发：buildTools 再接第三件能力包时，把「能力包装配产出 → assembleTools 注入」抽成装配清单 helper。",
+      "to": 4668
+    },
+    {
+      "date": "2026-11-05",
+      "file": "scripts/check-docs-site.ts",
+      "reason": "内核边界收敛第 6 刀：RENAMES 搬迁登记表补 lsp 两条目录映射（src/ 与 test/）。治本：docs 站按当前 HEAD 重出基准时删 RENAMES 表（第 5 刀已记同款触发条件）。",
+      "to": 807
     }
   ]
 }

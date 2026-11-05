@@ -17,7 +17,7 @@
 import { Context } from '@daluo/cordis'
 import { ToolRegistry, assembleDecisionContext, executeCall, mergeTools, serveMcpStdio } from '@daluo/core'
 import type { ToolOutcome } from '@daluo/core'
-import { assembleTools, parseProfileEnv, restoreMemoryStores } from './cli-shared.ts'
+import { assembleProductTools, parseProfileEnv, restoreMemoryStores } from './cli-shared.ts'
 // computer use 能力包（2026-11-05 拆出 core）：**暴露面同源**不变式要求 MCP 面与 agent 面一致——
 // agent（CLI setupSession）装配了 CUA，这里同样装配（env 门在能力包里，缺省 off）。
 import { createComputerUseForWorkspace } from '@daluo/computer-use'
@@ -39,7 +39,8 @@ export interface McpCommandInput {
 export async function runMcpCommand(cmd: McpCommandInput): Promise<void> {
   const memory = await restoreMemoryStores(cmd.cwd)
   const [内核assembly, cua] = await Promise.all([
-    assembleTools({ cwd: cmd.cwd, env: cmd.env }),
+    // 产品装配（第 6 刀）：LSP 注入在这里收口——MCP 暴露面与 agent 面同源（缺它就反向违背「暴露面同源」）
+    assembleProductTools({ cwd: cmd.cwd, env: cmd.env }),
     createComputerUseForWorkspace({ cwd: cmd.cwd, env: cmd.env }),
   ])
   // terminal 工具与 CUA 同款道理（暴露面同源）：agent 面常驻 terminal，MCP 面就也得有——

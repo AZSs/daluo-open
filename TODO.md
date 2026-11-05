@@ -874,10 +874,30 @@
     直落（天然覆盖双根）；红证：摘 memory 出扫描目录们 ⇒ exit 2（3 < 4），恢复 ⇒ 绿。
     `npm run check` 全绿。spec/a4-memory.md 补「引擎拆出 core」演进节（拆分线/接缝反转/
     契约跟搬/闸同步全记录）。
-- [ ] **内核边界收敛⑥：lsp plugin 化**（架构审计第 6 刀，未动）。
-  - **判据**：lsp 删了照跑（诊断/补全是能力不是正确性）⇒ 该走 plugin 机制；但 lsp/diagnostics
-    被 plugin/assembly 消费（跨包耦合），**先抽接口再搬**。mcp 同类（工具形态的能力面），
-    审计建议**留在 core**（plugin 已有同款机制，搬它收益低）。
+- [x] **内核边界收敛⑥：LSP 引擎拆成能力包**（2026-11-05，架构审计第 6 刀）—— **已落**。
+  - **判据**：「删掉它 agent 还能不能跑完一轮」——LSP 删了照跑（没配 env 就是不挂），诊断/符号是
+    能力增强不是正确性 ⇒ 引擎整体下沉 `@daluo/lsp`。**形态是能力包而非 plugin**（用户拍板）：
+    plugin 的 `ctx.pluginTools` 只有注册工具一条通道，而 LSP 有三个宿主面消费点——probe 透出
+    （`ToolAssembly.probe` → `decisionEntries.afterEditDiag`）、manager close 归 `ToolAssembly.close()`
+    （三载体拍子不同，绑 fiber dispose 会踩 TUI unmount 已知坑）、doctor 直连探测函数。参考项目
+    实测（myproject 9 仓）：claudecode/wave-agent 的 LSP 都是宿主内核（插件只供配置）、opencode
+    干脆删了 LSP client——没有一家把 client 做成 plugin。mcp 按审计建议留 core 不动。
+  - **落法**：**先抽接口**（审计前置）：`DiagnosticsProbeFn`/`applyPostExecuteDiag`/
+    `formatDiagnosticsBlock` 收进 `core/src/plugin/post-edit-diag.ts`（决策点接线与 probe 契约随
+    plugin 面走——它们不依赖 LSP，linter 也能喂）。六文件 1227 行 + 12 测试 git mv 随包走；
+    `createLspAssemblyForEnv`（原 assembleTools 的 LSP 段整体搬来，行为逐字一致）；
+    `assembleTools` 注入面 `input.lsp?: LspAssemblyInput`（内核管合并与 close 收口）；**产品装配
+    收口** `assembleProductTools`（cli-shared：内核版 + LSP 注入）供 `daluo mcp`/`daluo tools`/
+    判据共用，chat/tui 走 setupSession、server 在 buildTools 直注（同缓存同失效）。
+    **搬家逼出存量缺口当场修**：`mcp.ts` 裸调 core 版不注入 LSP——MCP 暴露面曾漏 LSP 工具，
+    反向违背自身注释的「暴露面同源」。doctor 改 import @daluo/lsp。`enableLsp` 老开关随引擎走
+    （不注入=不挂，仓库内无消费者）。
+  - **验证**：红证五组（规则必红过）——P0 layerOrder 摘 lsp ⇒ 12 红；docs 站闸摘 RENAMES 的
+    lsp 登记 ⇒ 13 红；预算 ×2（server.ts 4663→4668 注入面接线入账、check-docs-site.ts 805→807
+    RENAMES 两条入账，均留治本触发）；模块卫生三处（cli devDeps/server deps/lsp 摘僵尸 cordis）；
+    build union 加 lsp。契约跟搬：api-surface 358→355（−4 跟搬 +1 新注入面类型）。
+    `npm run check` 全绿（13 闸 + 529 文件 / 6035+ 用例）。spec/c3-lsp.md 补「引擎拆出 core」
+    演进节（形态论证/拆分线/落法/闸同步/判据全记录）。
 - [ ] **内核边界收敛⑦：team+council 下沉**（架构审计第 7 刀，最后做，未动）。
   - **判据**：team（审计时 2485 行）/council（1189 行）删了照跑 ⇒ 该下沉；但
     `runner.ts` 直连 import 绕过 plugin 的 `ctx.pluginTools` 机制，且 council「长在

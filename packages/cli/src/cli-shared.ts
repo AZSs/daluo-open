@@ -5,7 +5,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 
 import {
-  assembleDecisionContext, createLspAssembly, goalModeFromEnv, mergeTools, parseLspServersEnv,
+  assembleDecisionContext, goalModeFromEnv, mergeTools,
   daluoTools,
   LlmClient, loadLlmConfig, SkillRegistry, FileSystemSkillProvider, skillRootsFromEnv,
   // 项目布局约定 + MCP 装配已移入 core：这里 import 供本文件内部使用，并在下方转出
@@ -46,6 +46,7 @@ import { createComputerUseForWorkspace, type CuaConsent } from '@daluo/computer-
 import { createTerminalTool } from '@daluo/terminal'
 // memory 能力包（2026-11-05 拆出 core，第 5 刀）：三工具由载体装配（引擎与 SDK 记忆面都在能力包）。
 import { forgetTool, recallTool, rememberTool, restoreMemoryStores, type MemoryStores } from '@daluo/memory'
+import { createLspAssemblyForEnv } from '@daluo/lsp'
 
 /** 从 .env 读配置（极简 dotenv——core 不依赖 dotenv 包）。 */
 export function loadDotEnv(file: string): Record<string, string> {
@@ -357,6 +358,15 @@ export interface SessionSetup {
  * escalate 注册条件：低档 profile **且有确认通道**——无通道等于无人可审批，暴露给模型只会空转
  * （对齐 ask_user_question 的「无通道=模型不可见」先例）。
  */
+/**
+ * 产品工具装配（第 6 刀）：内核 `assembleTools` + LSP 注入——env 解析/探测/单 manager 在
+ * @daluo/lsp（`createLspAssemblyForEnv`），内核管合并与 close 收口。MCP 面与判据共用这一份
+ * （暴露面同源：agent 面有 LSP 工具，MCP 面就也有）；chat/tui 走 setupSession（内部同款）。
+ */
+export async function assembleProductTools(input: { cwd: string; env: Record<string, string | undefined> }): Promise<ToolAssembly> {
+  return assembleTools({ cwd: input.cwd, env: input.env, lsp: createLspAssemblyForEnv(input.cwd, input.env) })
+}
+
 export async function setupSession(input: {
   cwd: string
   /** 额外环境（覆盖 .env 与 process.env；测试注入用）。 */
@@ -421,7 +431,9 @@ export async function setupSession(input: {
   // cuaConsent 透出（TUI 的 `s.assembly.cuaConsent?.setAsk` 与 assemblyClose 两处消费不用改）。
   // CUA 的 env 门在能力包里（缺省 off，DALUO_COMPUTER_USE=cua-driver 才挂）；terminal 常驻
   // （`bash` 记不住 `cd`，但缺 PTY 时工具 open 如实报错指路 bash——不静默换档）。
-  const 内核assembly = await assembleTools({ cwd, env })
+  // LSP（第 6 刀拆出 core）：env 解析 + 探测 + 单 manager 在 @daluo/lsp，装配产出注入内核
+  // assembleTools（内核管合并与 close 收口——行为与拆前逐字一致，含坏 env 的 warn 与懒起）。
+  const 内核assembly = await assembleProductTools({ cwd, env })
   const cua = await createComputerUseForWorkspace({ cwd, env, ...(input.cuaAsk === undefined ? {} : { ask: input.cuaAsk }) })
   const assembly: ToolAssembly & { cuaConsent?: CuaConsent } = {
     ...内核assembly,
@@ -734,6 +746,8 @@ export async function setupSession(input: {
 /**
  * 工具装配**已移入 core**（`@daluo/core` 的 `assembleTools`）——CLI / HTTP server / MCP server
  * 三处共用同一份装配，装配面同源（此前各写一份，server 那份缺 LSP/MCP/global 记忆/索引开关）。
+ * 第 6 刀后 core 版是「内核合并器」：LSP 引擎在 @daluo/lsp，注入由这里收口——**产品装配**
+ * `assembleProductTools`（LSP 注入内核版）供 mcp/测试直调；setupSession 内部同款接线。
  */
 export { assembleTools }
 export type { ToolAssembly } from '@daluo/core'

@@ -1,0 +1,15 @@
+{
+  "name": "@daluo/lsp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json",
+    "./test/demo-server.ts": "./test/demo-server.ts"
+  },
+  "dependencies": {
+    "@daluo/core": "*",
+    "zod": "^4.0.0"
+  }
+}

@@ -357,6 +357,8 @@ const RENAMES: Readonly<Record<string, string>> = {
   'packages/core/test/memory/': 'packages/memory/test/',
   'packages/core/test/agent/memory-tools.test.ts': 'packages/memory/test/memory-tools.test.ts',
   'packages/core/test/agent/auto-memory.test.ts': 'packages/memory/test/auto-memory.test.ts',
+  'packages/core/src/lsp/': 'packages/lsp/src/',
+  'packages/core/test/lsp/': 'packages/lsp/test/',
 }
 
 /** 引用路径按搬迁表归一：老路径（基准时代的）→ 当前工作树路径。前缀条目（目录搬）也认。 */

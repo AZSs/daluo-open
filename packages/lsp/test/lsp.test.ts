@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { LspStdioClient } from '../../src/lsp/client.ts'
-import { createLspToolFromManager } from '../../src/lsp/tools.ts'
-import { createLspAssembly, LspServerManager } from '../../src/lsp/manager.ts'
+import { LspStdioClient } from '../src/client.ts'
+import { createLspToolFromManager } from '../src/tools.ts'
+import { createLspAssembly, LspServerManager } from '../src/manager.ts'
 import { DEMO_LSP_SERVER as DEMO_SERVER } from './demo-server.ts'
 
 const UTF8_SERVER = String.raw`${'let buf=""'}

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { createLspAssembly } from '../../src/lsp/manager.ts'
+import { createLspAssembly } from '../src/manager.ts'
 import { DEMO_LSP_SERVER, DEMO_LSP_SERVER_SILENT } from './demo-server.ts'
 
 /**

@@ -4,7 +4,7 @@ import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { LspStdioClient } from '../../src/lsp/client.ts'
+import { LspStdioClient } from '../src/client.ts'
 
 /**
  * LSP 握手的**工作区告知**与 **server→client 请求应答**（`spec/c3-lsp.md` 演进节，`G2-68`）。
