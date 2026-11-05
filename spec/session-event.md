@@ -864,3 +864,25 @@ memory/extract {
 **边界**：这次只把**用量**记账，不改**货币成本**的归因——`costForEvents` 仍只算
 `message/assistant.usage`（旁路调用共用的已知边界：`memory/extract` 也一样；触发条件 = 真出现
 「旁路成本要进账单」的需求，那时两族一起做，别只做一族）。
+
+## 演进：事件词汇表冻结（2026-11-05，内核边界收敛第 ④ 刀）
+
+`SessionEvent` 联合的 type 集合**冻结在 45 个**（`packages/core/test/session/event/
+vocabulary-freeze.test.ts`，双向棘轮：多一条红、少一条也红）。
+
+**为什么冻结**：内核边界收敛（①eval ②computer-use ③terminal，TODO.md 重构欠账）之后，
+第 ⑤ 刀拆 memory 引擎——`memory/extract` 是词汇表的一员、引擎要下沉而**事件留内核**。
+词汇表是内核契约的收口点，先钉死再动引擎，拆的时候才不会顺手漂移。
+
+**谁该进词汇表（判据）**：删掉这个事件，fold 还能不能算对会话当前态？不能 ⇒ 内核契约
+（留）；能 ⇒ 实现细节，走派生索引/旁路账本（`spec/derived-index.md`），不进 SessionEvent
+——每个 type 都是读侧永远的债（jsonl 读循环按 type 校验、schema 五道闸、外部导入、fold
+投影全都要认得它）。
+
+**冻结名单不是永久禁止**：新增要走三步——①本 spec 补演进节（事件过判据的论证）；
+②冻结基线同 commit 更新；③判据文件里的变更账留一条。**退役更重**：旧日志里有它，
+从联合里删掉等于那些会话读不回——要先给迁移/兼容故事，不是静默消失。
+
+**红证（规则必红过，2026-11-05）**：①联合里塞 `zzz/gate-proof` ⇒ 红「词汇表冒出了基线外
+的 type…每个 type 都是读侧永远的债」；②静默删 `command/done` ⇒ 红「词汇表少了基线里的
+type…旧日志里有它」。恢复后 3/3 绿。
