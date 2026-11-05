@@ -1,0 +1,1514 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>模块 15 · 输入区补全：@ 引用 + 输入队列（原型）</title>
+<style>
+:root {
+    --bg: #f6f6f7;
+    --panel: #ffffff;
+    --panel-2: #fbfbfc;
+    --border: #e6e6e9;
+    --border-strong: #d9d9de;
+    --text: #16171a;
+    --text-2: #5c5f66;
+    --text-3: #8e929b;
+    --accent: #4c6ef5;
+    --accent-soft: #eef1ff;
+    --green: #12a150;
+    --amber: #b7791f;
+    --red: #d64545;
+    --shadow-sm: 0 1px 2px rgba(16,16,18,.04);
+    --shadow-md: 0 8px 24px rgba(16,16,18,.06), 0 1px 2px rgba(16,16,18,.04);
+    --shadow-lg: 0 16px 48px rgba(16,16,18,.10), 0 2px 6px rgba(16,16,18,.05);
+    --radius-sm: 8px;
+    --radius: 12px;
+    --radius-lg: 18px;
+    --radius-xl: 24px;
+    --sidebar: 272px;
+    --dock: 320px;
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+    --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  
+[data-theme="dark"] {
+    --bg: #0e0f11;
+    --panel: #16171a;
+    --panel-2: #1b1c20;
+    --border: #26282d;
+    --border-strong: #33363c;
+    --text: #ececee;
+    --text-2: #9a9ea6;
+    --text-3: #6f747d;
+    --accent: #7c8cf8;
+    --accent-soft: #20233a;
+    --green: #3ecf73;
+    --amber: #e0a94f;
+    --red: #f07171;
+    --shadow-sm: 0 1px 2px rgba(0,0,0,.4);
+    --shadow-md: 0 8px 24px rgba(0,0,0,.35), 0 1px 2px rgba(0,0,0,.3);
+    --shadow-lg: 0 16px 48px rgba(0,0,0,.5), 0 2px 6px rgba(0,0,0,.3);
+  }
+  
+* { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 14px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  svg { display: block; }
+
+  
+/* ── shell ─────────────────────────────────────────────── */
+  .app { display: flex; height: 100vh; }
+  .sidebar {
+    width: var(--sidebar); flex: 0 0 var(--sidebar);
+    background: var(--panel); border-right: 1px solid var(--border);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  /* 会话区用 --panel：与侧栏/右侧窗口/卡片同一底色（2026-11-04 用户反馈：会话区需要白色，和其他几个窗口一致） */
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--panel); }
+  .dock {
+    width: var(--dock); flex: 0 0 var(--dock);
+    background: var(--panel); border-left: 1px solid var(--border);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+
+  
+  .btn {
+    padding: 6px 13px; border-radius: 8px; font-size: 12.5px; font-weight: 550;
+    border: 1px solid var(--border); background: var(--panel); color: var(--text);
+  }
+  .btn:hover { border-color: var(--border-strong); }
+  .btn.primary { background: var(--text); color: var(--panel); border-color: var(--text); }
+  .btn.primary:hover { opacity: .9; }
+  .btn.danger { color: var(--red); border-color: color-mix(in srgb, var(--red) 35%, var(--border)); }
+.brand {
+    display: flex; align-items: center; gap: 10px;
+    padding: 16px 16px 12px 18px;
+  }
+  .brand-mark {
+    width: 28px; height: 28px; border-radius: 9px;
+    background: linear-gradient(145deg, #2b2d33, #545862);
+    color: #fff; display: grid; place-items: center;
+    font-family: var(--mono); font-size: 14px;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.18);
+  }
+  .g { font-family: var(--mono); font-weight: 400; }
+  .g-accent { color: var(--accent); }
+  .g-ok { color: var(--green); }
+  .g-run { color: var(--accent); }
+  .g-dim { color: var(--text-3); }
+  .g-warn { color: var(--amber); }
+  .brand-name { font-weight: 620; font-size: 15px; letter-spacing: .2px; }
+  .brand-sub { font-size: 11px; color: var(--text-3); margin-left: auto; }
+  .icon-btn {
+    width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center;
+    color: var(--text-3); transition: background .15s, color .15s;
+  }
+  .icon-btn:hover { background: var(--panel-2); color: var(--text); }
+
+  .new-chat {
+    margin: 2px 14px 10px;
+    display: flex; align-items: center; gap: 8px;
+    padding: 9px 12px; border-radius: var(--radius);
+    border: 1px solid var(--border); background: var(--panel);
+    color: var(--text); font-weight: 550; box-shadow: var(--shadow-sm);
+    transition: border-color .15s, transform .05s;
+  }
+  .new-chat:hover { border-color: var(--border-strong); }
+  .new-chat:active { transform: scale(.995); }
+  .new-chat kbd { margin-left: auto; }
+
+  .search {
+    margin: 0 14px 12px; display: flex; align-items: center; gap: 8px;
+    padding: 7px 10px; border-radius: 10px; background: var(--panel-2);
+    border: 1px solid transparent; color: var(--text-3); font-size: 13px;
+  }
+  .search:hover { border-color: var(--border); }
+
+  kbd {
+    font-family: var(--font); font-size: 10.5px; color: var(--text-3);
+    border: 1px solid var(--border); background: var(--panel-2);
+    border-radius: 5px; padding: 1px 4px;
+  }
+  .sessions { flex: 1; overflow: auto; padding: 0 8px 8px; min-height: 0; }
+  .sessions::-webkit-scrollbar { width: 8px; }
+  .sessions::-webkit-scrollbar-thumb { background: var(--border); border-radius: 8px; }
+  .group-label {
+    display: flex; align-items: center; gap: 7px;
+    padding: 12px 10px 4px; font-size: 11px; font-weight: 600;
+    letter-spacing: .4px; color: var(--text-3); cursor: pointer;
+    border-radius: 8px; user-select: none;
+  }
+  .group-label:hover { color: var(--text-2); }
+  .group-label .chev { transition: transform .12s ease; flex: 0 0 auto; }
+  .group[data-open="false"] .group-label .chev { transform: rotate(-90deg); }
+  .group[data-open="false"] .group-items { display: none; }
+  .group-label .dir { color: var(--text-2); letter-spacing: 0; font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .group-label .here {
+    font-size: 10px; font-weight: 500; letter-spacing: 0; color: var(--accent);
+    background: var(--accent-soft); border-radius: 5px; padding: 1px 5px; flex: 0 0 auto;
+  }
+  .group-label .recent { font-size: 10px; font-weight: 500; letter-spacing: 0; color: var(--text-3); }
+  .group-label .count { margin-left: auto; font-weight: 500; }
+  .session {
+    display: flex; align-items: center; gap: 9px;
+    padding: 8px 10px; border-radius: 9px; color: var(--text-2);
+    cursor: pointer; min-width: 0;
+  }
+  .session:hover { background: var(--panel-2); color: var(--text); }
+  .session.active { background: var(--accent-soft); color: var(--text); }
+  .session.active .dot { background: var(--accent); }
+  .dot {
+    width: 6px; height: 6px; border-radius: 50%; flex: 0 0 6px;
+    background: var(--border-strong);
+  }
+  .session .title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+  .session .meta { font-size: 11px; color: var(--text-3); }
+  .session .running { color: var(--green); }
+
+  .sidebar-foot {
+    border-top: 1px solid var(--border); padding: 10px 10px;
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .foot-item {
+    display: flex; align-items: center; gap: 9px; padding: 8px 10px;
+    border-radius: 9px; color: var(--text-2); font-size: 13px;
+  }
+  .foot-item:hover { background: var(--panel-2); color: var(--text); }
+  .foot-item .spacer { flex: 1; }
+
+/* ── main header ───────────────────────────────────────── */
+  .topbar {
+    height: 52px; flex: 0 0 52px;
+    display: flex; align-items: center; gap: 10px;
+    padding: 0 14px 0 18px; border-bottom: 1px solid var(--border);
+    /* 顶栏与会话区同为 --panel（原先混了 --bg 的灰，独立成一条"灰带"） */
+    background: var(--panel);
+    backdrop-filter: blur(8px);
+  }
+  .topbar .title { font-weight: 600; font-size: 14px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 11.5px; color: var(--text-2);
+    border: 1px solid var(--border); background: var(--panel);
+    padding: 2px 8px; border-radius: 999px;
+  }
+  .chip.live { color: var(--green); border-color: color-mix(in srgb, var(--green) 30%, var(--border)); }
+  .chip .pulse { width: 6px; height: 6px; border-radius: 50%; background: var(--green); animation: pulse 1.6s infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+  .topbar .grow { flex: 1; }
+  .topbar .icon-btn { width: 30px; height: 30px; }
+
+  /* ── conversation ──────────────────────────────────────── */
+  .thread { flex: 1; overflow: auto; min-height: 0; scroll-behavior: smooth; }
+  .thread::-webkit-scrollbar { width: 10px; }
+  .thread::-webkit-scrollbar-thumb { background: var(--border); border-radius: 10px; }
+  .thread-inner { max-width: 812px; margin: 0 auto; padding: 30px 28px 140px; }
+
+  .turn { margin-bottom: 26px; }
+  .user-turn { display: flex; justify-content: flex-end; }
+  /* 宽度上限放在**外层**：气泡自己的 `max-width:%` 在 shrink-to-fit 的 flex 项里会解析成很窄的值
+     （长 ASCII 串时整条气泡缩成一条竖排）——`__TOOL_ACCEPT__` 验收时踩到 */
+  .user-turn > div { max-width: 78%; min-width: 0; }
+  .user-bubble {
+    max-width: 100%; background: var(--panel); border: 1px solid var(--border);
+    border-radius: var(--radius-lg) var(--radius-lg) 6px var(--radius-lg);
+    padding: 11px 15px; box-shadow: var(--shadow-sm); font-size: 14px;
+    /* 用户原文可能是长 ASCII 串（`__TOOL_ACCEPT__`）——必须换行，不能把气泡挤成一条 */
+    overflow-wrap: anywhere; word-break: break-word; min-width: 0;
+  }
+  .user-meta { display: flex; justify-content: flex-end; gap: 8px; color: var(--text-3); font-size: 11.5px; margin-top: 6px; }
+
+  .ai { display: flex; gap: 11px; }
+  .ai-avatar {
+    width: 26px; height: 26px; flex: 0 0 26px;
+    display: grid; place-items: center; font-family: var(--mono);
+    font-size: 15px; color: var(--text-2); margin-top: 1px;
+  }
+  .icon-btn.g { font-size: 14px; }
+  .ai-body { flex: 1; min-width: 0; }
+  .ai-head { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; }
+  .ai-name { font-weight: 620; font-size: 13.5px; }
+  .ai-model { font-size: 11.5px; color: var(--text-3); }
+  .ai-time { font-size: 11.5px; color: var(--text-3); margin-left: auto; }
+
+  .disclosure {
+    display: flex; align-items: center; gap: 8px; width: 100%;
+    padding: 7px 10px; margin: 2px 0 10px;
+    border-radius: 9px; background: var(--panel-2); border: 1px solid transparent;
+    color: var(--text-2); font-size: 12.5px; text-align: left;
+  }
+  .disclosure:hover { border-color: var(--border); color: var(--text); }
+  .disclosure .chev { margin-left: auto; color: var(--text-3); transition: transform .18s; }
+  .disclosure[aria-expanded="true"] .chev { transform: rotate(90deg); }
+  .disclosure-body {
+    margin: -4px 0 12px; padding: 10px 12px 12px 14px;
+    border-left: 2px solid var(--border); color: var(--text-2);
+    font-size: 12.8px; display: none;
+  }
+  .disclosure-body.open { display: block; }
+  .disclosure-body p { margin: 0 0 8px; }
+  .disclosure-body p:last-child { margin: 0; }
+
+  .prose { font-size: 14px; color: var(--text); }
+  .prose p { margin: 0 0 12px; }
+  .prose p:last-child { margin-bottom: 0; }
+  .prose strong { font-weight: 620; }
+  .prose code {
+    font-family: var(--mono); font-size: 12px; background: var(--panel-2);
+    border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px;
+  }
+
+  /* plan card */
+  .plan {
+    margin: 14px 0; border: 1px solid var(--border); border-radius: var(--radius);
+    background: var(--panel); box-shadow: var(--shadow-sm); overflow: hidden;
+  }
+  .plan-head {
+    display: flex; align-items: center; gap: 8px; padding: 10px 13px;
+    border-bottom: 1px solid var(--border); font-weight: 600; font-size: 12.5px;
+  }
+  .plan-head .badge { margin-left: auto; }
+  .plan-list { list-style: none; margin: 0; padding: 6px 8px; }
+  .plan-list li {
+    display: flex; align-items: flex-start; gap: 9px; padding: 7px 6px;
+    border-radius: 7px; font-size: 13px; color: var(--text-2);
+  }
+  .plan-list li.done { color: var(--text-3); text-decoration: line-through; }
+  .plan-list li.done .tick { background: var(--green); border-color: var(--green); color: #fff; }
+  .plan-list li.doing .tick { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
+  .tick {
+    width: 16px; height: 16px; flex: 0 0 16px; border-radius: 50%;
+    border: 1.5px solid var(--border-strong); margin-top: 2px;
+    display: grid; place-items: center; font-size: 9px; color: transparent;
+  }
+  .plan-list .step-note { margin-left: auto; font-size: 11px; color: var(--text-3); white-space: nowrap; }
+
+  /* tool rows */
+  .tool-row {
+    display: flex; align-items: center; gap: 9px;
+    padding: 8px 12px; margin: 6px 0;
+    border: 1px solid var(--border); border-radius: 9px;
+    background: var(--panel); font-size: 12.8px; color: var(--text-2);
+    box-shadow: var(--shadow-sm);
+  }
+  .tool-row .ic {
+    width: 18px; flex: 0 0 18px; text-align: center;
+    font-family: var(--mono); font-size: 13px; color: var(--text-3);
+  }
+  .tool-row .name { font-family: var(--mono); font-size: 12px; color: var(--text); white-space: nowrap; flex: 0 0 auto; }
+  .tool-row .target { color: var(--text-2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+  .tool-row .state { margin-left: auto; font-size: 11.5px; color: var(--text-3); display: flex; align-items: center; gap: 5px; white-space: nowrap; flex: 0 0 auto; }
+  .tool-row .state.ok { color: var(--green); }
+  .tool-row .state.run { color: var(--accent); }
+  .spinner {
+    width: 10px; height: 10px; border-radius: 50%;
+    border: 1.5px solid color-mix(in srgb, var(--accent) 30%, transparent);
+    border-top-color: var(--accent); animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .terminal {
+    margin: 10px 0; border: 1px solid var(--border); border-radius: 10px;
+    background: var(--panel-2); overflow: hidden; box-shadow: var(--shadow-sm);
+  }
+  .terminal .bar {
+    display: flex; align-items: center; gap: 6px; padding: 8px 11px;
+    border-bottom: 1px solid var(--border); font-size: 11.5px; color: var(--text-3);
+    font-family: var(--mono);
+  }
+  .terminal pre {
+    margin: 0; padding: 10px 14px; font-family: var(--mono); font-size: 12px;
+    line-height: 1.65; overflow: auto; max-height: 260px; color: var(--text-2);
+  }
+  .terminal pre .ok { color: var(--green); }
+  .terminal pre .dim { color: var(--text-3); }
+
+  /* approval */
+  .approval {
+    margin: 14px 0; border: 1px solid color-mix(in srgb, var(--amber) 45%, var(--border));
+    border-radius: var(--radius); background: color-mix(in srgb, var(--amber) 7%, var(--panel));
+    padding: 13px 14px; box-shadow: var(--shadow-sm);
+  }
+  .approval .row1 { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; }
+  .approval .warn { color: var(--amber); }
+  .approval p { margin: 7px 0 11px; font-size: 12.8px; color: var(--text-2); }
+  .approval code { font-family: var(--mono); font-size: 12px; }
+  .approval .actions { display: flex; gap: 8px; justify-content: flex-end; }
+  .btn {
+    padding: 6px 13px; border-radius: 8px; font-size: 12.5px; font-weight: 550;
+    border: 1px solid var(--border); background: var(--panel); color: var(--text);
+  }
+  .btn:hover { border-color: var(--border-strong); }
+  .btn.primary { background: var(--text); color: var(--panel); border-color: var(--text); }
+  .btn.primary:hover { opacity: .9; }
+  .btn.danger { color: var(--red); border-color: color-mix(in srgb, var(--red) 35%, var(--border)); }
+
+  .ai-actions {
+    display: flex; align-items: center; gap: 4px; margin-top: 10px;
+    color: var(--text-3);
+  }
+  .ai-actions .icon-btn { width: 26px; height: 26px; border-radius: 7px; }
+  .ai-actions .sep { width: 1px; height: 14px; background: var(--border); margin: 0 4px; }
+  .ai-actions .hint { margin-left: auto; font-size: 11px; }
+
+  /* goal strip */
+  .goal-strip {
+    display: flex; align-items: center; gap: 10px;
+    margin: 0 0 22px; padding: 9px 13px;
+    border: 1px dashed color-mix(in srgb, var(--accent) 40%, var(--border));
+    border-radius: var(--radius); background: color-mix(in srgb, var(--accent) 5%, var(--panel));
+    font-size: 12.5px; color: var(--text-2);
+  }
+  .goal-strip .tag {
+    font-size: 10.5px; font-weight: 650; letter-spacing: .5px;
+    color: var(--accent); text-transform: uppercase;
+  }
+  .goal-strip .txt { color: var(--text); font-weight: 550; }
+  .goal-strip .right { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: 11.5px; }
+
+  
+/* ── 侧栏：搜索 / 行操作 / 重命名 / 删除确认（模块 3） ── */
+  .search input {
+    flex: 1; min-width: 0; border: 0; outline: 0; background: transparent;
+    font: inherit; font-size: 13px; color: var(--text);
+  }
+  .search input::placeholder { color: var(--text-3); }
+  .search .clear { color: var(--text-3); font-size: 12px; }
+  .search .clear:hover { color: var(--text); }
+  .search.searching { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+  .result-meta { padding: 8px 12px 2px; font-size: 11px; color: var(--text-3); }
+  .sessions-state { padding: 18px 12px; font-size: 12px; color: var(--text-3); line-height: 1.8; }
+  .sessions-state .err { color: var(--red); }
+  .link-btn { color: var(--accent); font-size: 12px; margin-left: 6px; }
+  .empty-result { padding: 26px 14px; text-align: center; color: var(--text-3); font-size: 12px; line-height: 1.8; }
+  .empty-result .big { font-size: 20px; color: var(--text-2); display: block; margin-bottom: 6px; }
+  mark { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); border-radius: 3px; padding: 0 1px; }
+  .row-menu { position: relative; }
+  .session { position: relative; }
+  .session .meta { padding-right: 18px; }
+  .session .more {
+    position: absolute; right: 2px; top: 50%; transform: translateY(-50%);
+    width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center;
+    color: var(--text-3); opacity: 0; font-size: 15px; line-height: 1;
+  }
+  .session:hover .more, .session.menu-open .more { opacity: 1; }
+  .session .more:hover { background: var(--border); color: var(--text); }
+  .row-menu-pop {
+    position: absolute; right: 4px; top: 34px; width: 186px; z-index: 20; margin: 0;
+  }
+  .menu-item.danger { color: var(--red); }
+  .menu-item.danger .g { color: var(--red); }
+  .session.editing { padding: 4px 10px; }
+  .rename-input {
+    width: 100%; font: inherit; font-size: 13.5px; color: var(--text);
+    background: var(--panel); border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+    border-radius: 7px; padding: 3px 7px; outline: 0;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+  .confirm {
+    margin: 2px 8px 6px; border: 1px solid color-mix(in srgb, var(--red) 45%, var(--border));
+    background: color-mix(in srgb, var(--red) 6%, var(--panel)); border-radius: 10px; padding: 9px 10px;
+  }
+  .confirm .t { font-size: 12px; color: var(--text-2); line-height: 1.55; }
+  .confirm .t b { color: var(--text); }
+  .confirm .a { display: flex; gap: 6px; justify-content: flex-end; margin-top: 8px; }
+  .confirm .a .btn { padding: 3px 9px; font-size: 11.5px; }
+  .btn.danger-solid { background: var(--red); color: #fff; border-color: var(--red); }
+  .action-error { margin: 0 8px 6px; padding: 6px 8px; border-radius: 8px; font-size: 11.5px; color: var(--red); background: color-mix(in srgb, var(--red) 7%, transparent); }
+
+  
+  .menu { margin-bottom: 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); box-shadow: var(--shadow-lg); overflow: hidden; }
+  .menu-head { padding: 7px 12px; font-size: 11px; color: var(--text-3); border-bottom: 1px solid var(--border); display: flex; gap: 8px; }
+  .menu-item {
+    width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 12px;
+    font-size: 12.8px; color: var(--text-2); text-align: left;
+  }
+  .menu-item.sel { background: var(--accent-soft); color: var(--text); }
+  .menu-item .g { color: var(--text-3); width: 14px; text-align: center; }
+  .menu-item .key { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--text-3); }
+
+/* ── composer ──────────────────────────────────────────── */
+  .composer-wrap {
+    position: sticky; bottom: 0; padding: 10px 28px 16px;
+    /* 渐隐终点跟着会话区底色走，否则底部会透出一条灰带 */
+    background: linear-gradient(to bottom, transparent, var(--panel) 38%);
+  }
+  .composer {
+    max-width: 812px; margin: 0 auto;
+    background: var(--panel); border: 1px solid var(--border-strong);
+    border-radius: var(--radius-xl); box-shadow: var(--shadow-lg);
+    padding: 13px 14px 11px;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .composer:focus-within {
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong));
+    box-shadow: 0 18px 52px rgba(16,16,18,.12), 0 0 0 3px color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+  [data-theme="dark"] .composer:focus-within { box-shadow: 0 18px 52px rgba(0,0,0,.55), 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
+  .composer textarea {
+    width: 100%; border: 0; outline: 0; resize: none; background: transparent;
+    color: var(--text); font: inherit; font-size: 14px; line-height: 1.55;
+    min-height: 44px; max-height: 220px;
+  }
+  .composer textarea::placeholder { color: var(--text-3); }
+  .composer-bar { display: flex; align-items: center; gap: 4px; margin-top: 6px; }
+  .composer-bar .grow { flex: 1; }
+  .tool-btn {
+    height: 30px; padding: 0 9px; border-radius: 8px; display: inline-flex;
+    align-items: center; gap: 6px; color: var(--text-2); font-size: 12.5px;
+  }
+  .tool-btn.key {
+    font-family: var(--mono); font-size: 13px; min-width: 28px;
+    justify-content: center; border: 1px solid var(--border);
+    background: var(--panel-2); color: var(--text-2); border-radius: 7px;
+    height: 26px; padding: 0 7px;
+  }
+  .tool-btn.key:hover { background: var(--panel); color: var(--text); border-color: var(--border-strong); }
+  .tool-btn:hover { background: var(--panel-2); color: var(--text); }
+  .tool-btn .ring { width: 15px; height: 15px; }
+  .model-chip {
+    height: 28px; padding: 0 10px; border-radius: 8px; display: inline-flex;
+    align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2);
+    border: 1px solid var(--border); background: var(--panel);
+  }
+  .model-chip:hover { border-color: var(--border-strong); color: var(--text); }
+  .send {
+    width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--text); color: var(--panel); margin-left: 6px;
+    transition: transform .06s, opacity .15s;
+  }
+  .send:hover { opacity: .92; }
+  .send:active { transform: scale(.94); }
+  .composer-hint {
+    max-width: 812px; margin: 8px auto 0; text-align: center;
+    font-size: 11px; color: var(--text-3);
+  }
+  .composer-hint kbd { font-size: 10px; }
+
+  /* ── views (会话 / 新建会话) ─────────────────────────────── */
+  .view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  #view-empty { display: none; }
+  .new-chat.active { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: var(--accent-soft); }
+
+  .empty-body { flex: 1; overflow: auto; min-height: 0; display: flex; flex-direction: column; }
+  .empty-body::-webkit-scrollbar { width: 10px; }
+  .empty-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 10px; }
+  .empty-wrap {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 36px 28px 24px; min-height: 0;
+  }
+  .empty-inner { width: 100%; max-width: 760px; }
+  .empty-hero { text-align: center; }
+  .empty-mark {
+    margin: 0 auto 14px; width: max-content; padding: 14px 20px 12px;
+    font-family: var(--mono); font-size: 13px; line-height: 1.36;
+    color: var(--text-2); white-space: pre; letter-spacing: 1px;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: var(--radius-lg); box-shadow: var(--shadow-sm);
+  }
+  .empty-mark .star { color: var(--accent); font-weight: 500; }
+  .empty-ver { margin-top: 10px; font-size: 11px; color: var(--text-3); letter-spacing: .8px; }
+  .empty-title { margin: 16px 0 7px; font-size: 26px; font-weight: 660; letter-spacing: .1px; }
+  .empty-sub { margin: 0; color: var(--text-2); font-size: 13.5px; }
+  .empty-sub .ctx { color: var(--text-3); }
+  .empty-composer { margin-top: 22px; max-width: none; }
+  .env-bar { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding: 0 2px; }
+  .env-pill {
+    display: inline-flex; align-items: center; gap: 6px; height: 27px;
+    padding: 0 10px; border-radius: 7px; font-size: 12.5px;
+    background: var(--panel-2); border: 1px solid var(--border); color: var(--text-2);
+  }
+  .env-pill:hover { border-color: var(--border-strong); color: var(--text); }
+  .env-pill .g { font-size: 13px; color: var(--text-2); }
+  .env-pill .g.chev { font-size: 10px; color: var(--text-3); }
+  .env-right { margin-left: auto; font-size: 11.5px; color: var(--text-3); }
+  .env-right .g { font-size: 11px; }
+  .suggestions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 20px; }
+  .sugg {
+    display: flex; align-items: flex-start; gap: 10px; text-align: left;
+    padding: 11px 13px; border-radius: 12px; border: 1px solid var(--border);
+    background: var(--panel); box-shadow: var(--shadow-sm);
+    transition: border-color .15s, transform .06s;
+  }
+  .sugg:hover { border-color: var(--border-strong); }
+  .sugg:active { transform: scale(.995); }
+  .sugg .ico {
+    width: 28px; height: 28px; flex: 0 0 28px; border-radius: 8px;
+    display: grid; place-items: center; color: var(--text-2);
+    background: var(--panel-2); border: 1px solid var(--border);
+    font-family: var(--mono); font-size: 13px;
+  }
+  .sugg > span:last-child { display: flex; flex-direction: column; min-width: 0; }
+  .sugg .t { display: block; font-size: 12.8px; font-weight: 600; color: var(--text); }
+  .sugg .d { display: block; font-size: 11.8px; color: var(--text-3); line-height: 1.5; margin-top: 2px; }
+  .empty-foot { margin-top: 18px; text-align: center; font-size: 11.5px; color: var(--text-3); }
+  .empty-foot .kbd-row { justify-content: center; gap: 14px; display: flex; }
+
+  /* ── right dock ────────────────────────────────────────── */
+  .dock-tabs {
+    display: flex; align-items: center; gap: 2px; padding: 10px 10px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .dock-tab {
+    padding: 7px 10px 9px; font-size: 12.5px; color: var(--text-3);
+    border-bottom: 2px solid transparent; margin-bottom: -1px;
+  }
+  .dock-tab.active { color: var(--text); border-bottom-color: var(--text); }
+  .dock-tabs .grow { flex: 1; }
+  .dock-body { flex: 1; overflow: auto; min-height: 0; padding: 10px 8px; }
+  .dock-body::-webkit-scrollbar { width: 8px; }
+  .dock-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 8px; }
+  .tree { font-size: 12.5px; }
+  .tree .item {
+    display: flex; align-items: center; gap: 7px; padding: 5px 8px;
+    border-radius: 6px; color: var(--text-2); white-space: nowrap;
+  }
+  .tree .item:hover { background: var(--panel-2); color: var(--text); }
+  .tree .item.dir { font-weight: 550; color: var(--text); }
+  .tree .item.sel { background: var(--accent-soft); color: var(--text); }
+  .tree .indent { width: 14px; flex: 0 0 14px; }
+  .tree .ico { color: var(--text-3); flex: 0 0 auto; }
+  .tree .item .tag { margin-left: auto; font-size: 10.5px; color: var(--text-3); }
+  .dock-empty { padding: 16px 12px; color: var(--text-3); font-size: 12.5px; }
+  .dock-footer {
+    border-top: 1px solid var(--border); padding: 8px 12px;
+    display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-3);
+  }
+
+  .mini-tabs { display: flex; gap: 4px; padding: 0 6px 8px; }
+  .mini-tab { font-size: 11.5px; color: var(--text-3); padding: 4px 8px; border-radius: 6px; }
+  .mini-tab:hover { background: var(--panel-2); color: var(--text); }
+  .mini-tab.active { color: var(--text); background: var(--panel-2); }
+
+  .status-line { display: flex; align-items: center; gap: 6px; }
+  .kbd-row { display: flex; gap: 10px; }
+
+  @media (max-width: 1180px) {
+    .dock { display: none; }
+  }
+  @media (max-width: 860px) {
+    .sidebar { display: none; }
+  }
+
+  /* ── 输入卡：附件 / 引用 / 菜单 / 停止 / 排队 / 审批条（模块 2） ── */
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .att {
+    display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px;
+    border-radius: 7px; border: 1px solid var(--border); background: var(--panel-2);
+    font-family: var(--mono); font-size: 11.5px; color: var(--text-2);
+  }
+  .att .x { color: var(--text-3); }
+  .att .x:hover { color: var(--text); }
+  .menu { margin-bottom: 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); box-shadow: var(--shadow-lg); overflow: hidden; }
+  .menu-head { padding: 7px 12px; font-size: 11px; color: var(--text-3); border-bottom: 1px solid var(--border); display: flex; gap: 8px; }
+  .menu-item {
+    width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 12px;
+    font-size: 12.8px; color: var(--text-2); text-align: left;
+  }
+  .menu-item.sel { background: var(--accent-soft); color: var(--text); }
+  .menu-item .g { color: var(--text-3); width: 14px; text-align: center; }
+  .menu-item .key { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--text-3); }
+  .composer .send:disabled { background: var(--border-strong); color: var(--panel); cursor: default; opacity: 1; }
+  .composer .stop {
+    width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--red); color: #fff; margin-left: 6px; font-size: 13px;
+  }
+  .composer .stop:hover { opacity: .92; }
+  .composer-status {
+    max-width: 812px; margin: 0 auto 8px; display: flex; align-items: center; gap: 8px;
+    padding: 0 14px; font-size: 11.5px; color: var(--text-3);
+  }
+  .composer-status .g-run { color: var(--accent); }
+  .queue {
+    display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px;
+    border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border);
+    font-size: 11.5px; color: var(--text-2);
+  }
+  .queue .g { color: var(--text-3); }
+  .perm {
+    max-width: 812px; margin: 0 auto 10px; border: 1px solid color-mix(in srgb, var(--amber) 45%, var(--border));
+    background: color-mix(in srgb, var(--amber) 7%, var(--panel)); border-radius: 12px; padding: 10px 12px;
+  }
+  .perm .t { display: flex; align-items: center; gap: 8px; font-size: 12.8px; font-weight: 600; }
+  .perm .t .g { color: var(--amber); }
+  .perm code { font-family: var(--mono); font-size: 11.5px; }
+  .perm .a { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
+  .perm .a .btn { padding: 4px 10px; font-size: 12px; }
+
+  
+/* ── 模块 14（背景里用到的标签胶囊 / 分叉标 / 归档，逐字来自 app.css 实现段） ── */
+.session.has-labels { flex-wrap: wrap; row-gap: 3px; }
+.session.has-labels .label-chips { flex: 1 0 100%; padding-left: 15px; }
+.session .label-chips { display: flex; flex-wrap: wrap; gap: 3px 4px; min-width: 0; }
+.label-chip { display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; max-width: 100%; height: 15px; padding: 0 5px; border-radius: 4px; border: 1px solid var(--border); background: var(--panel-2); font-family: var(--mono); font-size: 10px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.label-chip .k { color: var(--text-3); opacity: .75; }
+.label-chip .k::after { content: ":"; }
+.session .fork-badge { margin-left: 5px; font-family: var(--mono); font-size: 10px; font-weight: 400; color: var(--accent); background: var(--accent-soft); border-radius: 4px; padding: 0 4px; flex: 0 0 auto; }
+/* ── 模块 15：@ 引用 + 输入队列（待实现样式就是这个块） ── */
+.menu-item .path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-item .key { margin-left: auto; }
+.menu-item.empty { color: var(--text-3); }
+.menu-foot { padding: 6px 12px; font-size: 11px; color: var(--text-3); border-top: 1px solid var(--border); background: var(--panel-2); }
+.user-bubble .mention {
+  font-family: var(--mono); font-size: 11.5px; color: var(--text-2);
+  background: var(--panel-2); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px;
+}
+.qdock { max-width: 812px; margin: 0 auto 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); box-shadow: var(--shadow-sm); }
+.qdock-head { display: flex; align-items: center; gap: 7px; width: 100%; padding: 8px 12px; font-size: 12.5px; color: var(--text-2); text-align: left; }
+.qdock-head .qicon { color: var(--text-3); font-size: 12px; }
+.qdock-head b { font-weight: 600; }
+.qdock-head .qchev { margin-left: auto; color: var(--text-3); font-size: 10px; }
+.qitems { border-top: 1px solid var(--border); }
+.qrow { display: flex; align-items: center; gap: 9px; padding: 6px 12px; border-top: 1px solid var(--border); }
+.qrow:first-child { border-top: 0; }
+.qrow:last-child { border-bottom: 1px solid var(--border); }
+.qno { flex: 0 0 auto; width: 12px; text-align: right; font-family: var(--mono); font-size: 11px; color: var(--text-3); }
+.qtag { flex: 0 0 auto; font-size: 10px; color: var(--accent); background: var(--accent-soft); border-radius: 4px; padding: 0 4px; }
+.qtext { flex: 1; min-width: 0; font-size: 12.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qact { flex: 0 0 auto; display: flex; gap: 1px; opacity: .55; }
+.qrow:hover .qact { opacity: 1; }
+.qact button { width: 24px; height: 24px; border-radius: 6px; color: var(--text-3); font-size: 12px; }
+.qact button:hover { background: var(--panel-2); color: var(--text); }
+.qrow.editing { align-items: flex-start; }
+.qedit { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.qedit textarea {
+  width: 100%; resize: vertical; min-height: 42px; padding: 6px 8px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
+  font: inherit; font-size: 12px; outline: 0;
+}
+.qedit textarea:focus { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+.qedit-act { display: flex; gap: 6px; justify-content: flex-end; }
+.qedit-act .mini { width: auto; padding: 0 9px; height: 24px; border-radius: 6px; font-size: 11.5px; color: var(--text-2); }
+.qedit-act .mini:hover { background: var(--panel-2); }
+.qedit-act .mini.primary { background: var(--accent); color: #fff; }
+.qfoot { padding: 7px 12px; font-size: 11px; color: var(--text-3); background: var(--panel-2); border-radius: 0 0 12px 12px; }
+.q-error { margin-top: 6px; padding: 8px 10px; border-radius: 9px; font-size: 12px; line-height: 1.7; color: var(--text); background: color-mix(in srgb, var(--red) 7%, transparent); border: 1px solid color-mix(in srgb, var(--red) 40%, var(--border)); }
+.q-error b { color: var(--red); }
+.tool-btn.active { color: var(--accent); }
+.chips .att { max-width: 100%; min-width: 0; }
+.att-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* ── 原型画廊（非实现样式） ── */
+html, body { height: auto; overflow: auto; }
+.board { max-width: 1240px; margin: 0 auto; padding: 30px 26px 70px; }
+.board-head h1 { margin: 0 0 6px; font-size: 21px; }
+.board-head p { margin: 0 0 4px; color: var(--text-2); font-size: 13px; line-height: 1.6; }
+.board-head .meta { color: var(--text-3); font-size: 12px; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 24px; }
+.state { margin: 0; border: 1px solid var(--border); border-radius: 16px; background: var(--panel); box-shadow: var(--shadow-sm); overflow: hidden; }
+.state.wide { grid-column: 1 / -1; }
+.state-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); font-size: 12.5px; font-weight: 620; }
+.state-head .num { font-family: var(--mono); color: var(--text-3); font-weight: 400; }
+.state-head .note { margin-left: auto; font-weight: 400; color: var(--text-3); font-size: 11px; }
+.canvas { position: relative; display: flex; height: 720px; background: var(--bg); overflow: hidden; }
+.canvas .sidebar { width: 272px; flex: 0 0 272px; height: 100%; }
+.canvas > .sidebar-wrap { width: 272px; flex: 0 0 272px; height: 100%; display: flex; }
+.canvas > .sidebar-wrap .sidebar { height: 100%; }
+.canvas > .main-wrap { position: relative; flex: 1; min-width: 0; }
+.canvas.wide { height: 780px; }
+.state.tall .canvas.wide { height: 880px; }
+.canvas .wide-note { position: absolute; right: 10px; bottom: 100px; font-size: 10.5px; color: var(--text-3); background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px; }
+.main-mock { position: relative; height: 100%; display: flex; flex-direction: column; background: var(--panel); }
+.main-mock .thread { flex: 1; overflow: hidden; }
+.main-mock .thread-inner { padding: 20px 24px 8px; max-width: none; }
+.main-mock .turn { margin-bottom: 22px; }
+.main-mock .composer-wrap { flex: 0 0 auto; }
+.board.only { padding: 16px 20px 40px; }
+.board.only .grid { display: block; margin-top: 0; max-width: 100%; }
+.board.only .state { width: 100%; margin-bottom: 16px; }
+.cap { padding: 10px 14px 12px; color: var(--text-3); font-size: 12px; line-height: 1.75; border-top: 1px solid var(--border); }
+.cap b { color: var(--text-2); font-weight: 600; }
+.cap code, .pg-foot code, .board-head code { font-family: var(--mono); font-size: 11px; background: var(--panel-2); border-radius: 4px; padding: 0 3px; }
+.pg-tag { display: inline-block; margin-left: 8px; font-size: 11px; font-weight: 500; border-radius: 999px; padding: 1px 8px; vertical-align: 2px; }
+.pg-tag.done { color: var(--green); background: color-mix(in srgb, var(--green) 12%, transparent); }
+.pg-tag.todo { color: var(--amber); background: var(--amber-soft); }
+.pg-foot { margin-top: 26px; border-top: 1px solid var(--border); padding-top: 16px; }
+.pg-foot h2 { font-size: 15px; margin: 0 0 8px; }
+.pg-foot p { margin: 0 0 6px; color: var(--text-2); font-size: 12.5px; line-height: 1.7; }
+.pg-foot .pg-q { color: var(--text-3); font-size: 11.5px; margin-top: 10px; }
+body[data-theme="dark"] { background: #0e0f11; }
+body[data-theme="dark"] .board { color: #ececee; }
+@media (max-width: 980px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="board">
+  <div class="board-head">
+    <h1>模块 15 · 输入区补全：<code>@</code> 引用 + 输入队列<span class="pg-tag done">已定稿</span></h1>
+    <p>两件「服务端早就有、Web 还停在演示态」的事：<b>@ 引用</b>——现在的候选是 <code>data.ts</code> 里写死的 4 条演示数据，且选中后<b>发送时被丢掉</b>（只进 chips、不进正文）；<b>输入队列</b>——运行中按 Enter 走的是个没接上的 <code>onQueue</code>（<b>按了没反应</b>），队列条目只在会话流末尾以小 chip 显示，不能编辑/删除/改档。</p>
+    <div class="meta">服务端端点已齐：<code>GET /refs?query=</code>（真遍历工作区、20 条上限、50k 截断如实报）、<code>GET /queue?session=</code>、<code>POST /queue {op: add|edit|remove|steer}</code>。数据：真 serve（工作区 daluo）抓的候选快照 + 真入队两条（queued + steering）后的待发项；400 文案是服务端原话。样式逐字取自 <code>app.css</code>。<code>?only=N</code> 逐帧、<code>?theme=dark</code> 暗色。</div>
+  </div>
+  <div class="grid">
+<figure class="state wide">
+    <figcaption class="state-head"><span class="num">01</span>@ 引用 · 真候选（空查询）<span class="note">工作区真遍历：GET /refs</span></figcaption>
+    <div class="canvas wide"><div class="sidebar-wrap"><aside class="sidebar">
+  <div class="brand"><div class="brand-mark">✦</div><div><div class="brand-name">大罗</div></div><div class="brand-sub">v0.1</div><button class="icon-btn" title="收起侧栏">▥</button></div>
+  <button class="new-chat"><span class="g">＋</span> 新会话<kbd>⌘N</kbd></button>
+  <div class="search"><span class="g">⌕</span><input placeholder="搜索会话…" /><kbd>⌘K</kbd></div>
+  <div class="sessions">
+    <div class="result-meta" style="display:none"></div>
+    <div class="group" data-open="true">
+      <div class="group-label"><svg class="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6" /></svg><span class="g">▤</span><span class="dir">m14-demo</span><span class="here">当前</span><span class="recent">刚刚</span><span class="count">8</span></div>
+      <div class="group-items"><div class="row-menu"><div class="session active">
+  <span class="dot"></span><span class="title">轨迹页定稿 · 从第 6 轮重答</span>
+  
+  <span class="meta">09:21</span>
+  
+</div></div><div class="row-menu"><div class="session has-labels">
+  <span class="dot"></span><span class="title">轨迹页：真数据对拍 + 定稿</span>
+  
+  <span class="meta">09:08</span>
+  <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-142</span><span class="label-chip"><span class="k">branch</span>feat/web-trajectory</span></span>
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">Markdown 渲染对照（标题/列表/表格）</span>
+  
+  <span class="meta">09:08</span>
+  
+</div></div><div class="row-menu"><div class="session has-labels">
+  <span class="dot"></span><span class="title">`daluo usage` 现在只输出人类可读的文本。加一个 --json 开关</span>
+  
+  <span class="meta">09:08</span>
+  <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-138</span></span>
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">你好</span>
+  
+  <span class="meta">10-20</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">1</span>
+  
+  <span class="meta">10-19</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">只输出一个 ts 代码块（围栏标 ts），里面写 5 行 TypeScript：</span>
+  
+  <span class="meta">09-16</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">读一下 README.md 的前 5 行，再用一句话说它讲了什么。</span>
+  
+  <span class="meta">09-16</span>
+  
+</div></div></div>
+    </div>
+  </div>
+  <div class="sidebar-foot"><button class="foot-item"><span class="g" style="width:15px;text-align:center">⚙</span>设置<span class="spacer"></span><kbd>⌘,</kbd></button></div>
+</aside></div><div class="main-wrap"><div class="main-mock">
+  <div class="topbar"><div class="title">轨迹页定稿 · 从第 6 轮重答</div><span class="chip">就绪</span><span class="chip">deepseek-v4</span><div class="grow"></div><button class="icon-btn" title="轨迹">▤</button><button class="icon-btn" title="查找">⌕</button></div>
+  <div class="thread"><div class="thread-inner"><div class="turn user-turn"><div><div class="user-bubble">先不管 <code>@</code>：把「已归档」那块挪到底部再压扁一点。</div><div class="user-meta"><span>08:52</span></div></div></div>,<div class="turn"><div class="ai"><div class="ai-avatar g">●</div><div class="ai-body">
+  <div class="ai-head"><span class="ai-name">大罗</span><span class="ai-model">deepseek-v4</span><span class="ai-time">08:51</span></div>
+  <div class="md-text"><p>好，归档区挪到底部、压成一行；主列表不再被它压着。</p></div>
+</div></div></div></div></div>
+  <div class="composer-wrap">
+  
+  
+  <div class="composer">
+    <div class="chips"></div>
+    <div class="menu">
+    <div class="menu-head"><span>引用文件 · 工作区 daluo</span><span style="margin-left:auto">↑↓ 选择 · Enter 插入 · Esc 关闭</span></div>
+    <button class="menu-item sel"><span class="g">◻</span><span class="path">TODO-archive</span><span class="key">目录</span></button><button class="menu-item"><span class="g">◻</span><span class="path">docs</span><span class="key">目录</span></button><button class="menu-item"><span class="g">◻</span><span class="path">docs/assets</span><span class="key">目录</span></button><button class="menu-item"><span class="g">◻</span><span class="path">docs/chapters</span><span class="key">目录</span></button><button class="menu-item"><span class="g">◻</span><span class="path">eval</span><span class="key">目录</span></button><button class="menu-item"><span class="g">◻</span><span class="path">eval/suites</span><span class="key">目录</span></button><button class="menu-item"><span class="g">◻</span><span class="path">eval/suites/core</span><span class="key">目录</span></button>
+    
+    
+    
+  </div>
+    <textarea rows="1" placeholder="说一句话就开始（Enter 提交，Shift+Enter 换行）">@</textarea>
+    <div class="composer-bar">
+      <button class="tool-btn key" title="添加附件">+</button>
+      <button class="tool-btn key active" title="引用文件 @">@</button>
+      <button class="tool-btn key" title="跑本机命令 !">!</button>
+      <button class="tool-btn key" title="技能与指令 /">/</button>
+      <span class="grow"></span>
+      
+      <span class="model-chip"><span class="dot"></span>deepseek-v4<span class="g g-dim">▾</span></span>
+      <button class="send">↑</button>
+    </div>
+  </div>
+</div>
+  
+</div></div><div class="wide-note">候选来自 /refs?query= · 真实工作区</div></div>
+    <div class="cap"><b>候选不是演示数据</b>：<code>@</code> 一打出来就查 <code>GET /refs?query=</code>——服务端真遍历工作区（排除 <code>node_modules / dist / build / …</code>，上限 20 条、50k 条目），按「名字精确 &gt; 前缀 &gt; 包含 &gt; 路径包含 &gt; 子序列」+ 目录奖励排序。<b>空查询先目录</b>（这一点和 dsh 同款：不知道你要进哪个目录时，先把门列出来）；↑↓ 选、Enter 插入、Esc 关闭。</div>
+  </figure>
+<figure class="state wide">
+    <figcaption class="state-head"><span class="num">02</span>@ 引用 · 输入过滤「composer」<span class="note">真排名：Composer.tsx 第一</span></figcaption>
+    <div class="canvas wide"><div class="sidebar-wrap"><aside class="sidebar">
+  <div class="brand"><div class="brand-mark">✦</div><div><div class="brand-name">大罗</div></div><div class="brand-sub">v0.1</div><button class="icon-btn" title="收起侧栏">▥</button></div>
+  <button class="new-chat"><span class="g">＋</span> 新会话<kbd>⌘N</kbd></button>
+  <div class="search"><span class="g">⌕</span><input placeholder="搜索会话…" /><kbd>⌘K</kbd></div>
+  <div class="sessions">
+    <div class="result-meta" style="display:none"></div>
+    <div class="group" data-open="true">
+      <div class="group-label"><svg class="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6" /></svg><span class="g">▤</span><span class="dir">m14-demo</span><span class="here">当前</span><span class="recent">刚刚</span><span class="count">8</span></div>
+      <div class="group-items"><div class="row-menu"><div class="session active">
+  <span class="dot"></span><span class="title">轨迹页定稿 · 从第 6 轮重答</span>
+  
+  <span class="meta">09:21</span>
+  
+</div></div><div class="row-menu"><div class="session has-labels">
+  <span class="dot"></span><span class="title">轨迹页：真数据对拍 + 定稿</span>
+  
+  <span class="meta">09:08</span>
+  <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-142</span><span class="label-chip"><span class="k">branch</span>feat/web-trajectory</span></span>
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">Markdown 渲染对照（标题/列表/表格）</span>
+  
+  <span class="meta">09:08</span>
+  
+</div></div><div class="row-menu"><div class="session has-labels">
+  <span class="dot"></span><span class="title">`daluo usage` 现在只输出人类可读的文本。加一个 --json 开关</span>
+  
+  <span class="meta">09:08</span>
+  <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-138</span></span>
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">你好</span>
+  
+  <span class="meta">10-20</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">1</span>
+  
+  <span class="meta">10-19</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">只输出一个 ts 代码块（围栏标 ts），里面写 5 行 TypeScript：</span>
+  
+  <span class="meta">09-16</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">读一下 README.md 的前 5 行，再用一句话说它讲了什么。</span>
+  
+  <span class="meta">09-16</span>
+  
+</div></div></div>
+    </div>
+  </div>
+  <div class="sidebar-foot"><button class="foot-item"><span class="g" style="width:15px;text-align:center">⚙</span>设置<span class="spacer"></span><kbd>⌘,</kbd></button></div>
+</aside></div><div class="main-wrap"><div class="main-mock">
+  <div class="topbar"><div class="title">轨迹页定稿 · 从第 6 轮重答</div><span class="chip">就绪</span><span class="chip">deepseek-v4</span><div class="grow"></div><button class="icon-btn" title="轨迹">▤</button><button class="icon-btn" title="查找">⌕</button></div>
+  <div class="thread"><div class="thread-inner"><div class="turn user-turn"><div><div class="user-bubble">先不管 <code>@</code>：把「已归档」那块挪到底部再压扁一点。</div><div class="user-meta"><span>08:52</span></div></div></div>,<div class="turn"><div class="ai"><div class="ai-avatar g">●</div><div class="ai-body">
+  <div class="ai-head"><span class="ai-name">大罗</span><span class="ai-model">deepseek-v4</span><span class="ai-time">08:51</span></div>
+  <div class="md-text"><p>好，归档区挪到底部、压成一行；主列表不再被它压着。</p></div>
+</div></div></div></div></div>
+  <div class="composer-wrap">
+  
+  
+  <div class="composer">
+    <div class="chips"></div>
+    <div class="menu">
+    <div class="menu-head"><span>引用文件 · 工作区 daluo</span><span style="margin-left:auto">↑↓ 选择 · Enter 插入 · Esc 关闭</span></div>
+    <button class="menu-item sel"><span class="g">▤</span><span class="path">packages/web/src/components/Composer.tsx</span></button><button class="menu-item"><span class="g">▤</span><span class="path">packages/web/prototype/module2-composer.html</span></button><button class="menu-item"><span class="g">▤</span><span class="path">packages/web/src/components/EnvBar.tsx</span></button><button class="menu-item"><span class="g">▤</span><span class="path">packages/web/src/components/ConversationView.tsx</span></button><button class="menu-item"><span class="g">▤</span><span class="path">packages/web/src/components/Sidebar.tsx</span></button><button class="menu-item"><span class="g">▤</span><span class="path">packages/core/test/mcp/demo-http-server.cjs</span></button><button class="menu-item"><span class="g">▤</span><span class="path">packages/web/src/components/dock/TerminalTab.tsx</span></button>
+    
+    
+    
+  </div>
+    <textarea rows="1" placeholder="说一句话就开始（Enter 提交，Shift+Enter 换行）">@composer</textarea>
+    <div class="composer-bar">
+      <button class="tool-btn key" title="添加附件">+</button>
+      <button class="tool-btn key active" title="引用文件 @">@</button>
+      <button class="tool-btn key" title="跑本机命令 !">!</button>
+      <button class="tool-btn key" title="技能与指令 /">/</button>
+      <span class="grow"></span>
+      
+      <span class="model-chip"><span class="dot"></span>deepseek-v4<span class="g g-dim">▾</span></span>
+      <button class="send">↑</button>
+    </div>
+  </div>
+</div>
+  
+</div></div><div class="wide-note">查 /refs?query=composer 的原样排名</div></div>
+    <div class="cap"><b>过滤是服务端做的</b>（不是前端 <code>includes</code>）：输入 <code>composer</code> 后，真实排名第一条是 <code>packages/web/src/components/Composer.tsx</code>（名字包含 + 路径短），随后才是 <code>module2-composer.html</code>、<code>EnvBar.tsx</code> 等。选中项高亮、鼠标 <code>mousedown</code> 也能插（不抢 textarea 焦点）。结果被 50k 上限截断时，菜单底部如实写「可能被截断」，不假装看全了。</div>
+  </figure>
+<figure class="state wide">
+    <figcaption class="state-head"><span class="num">03</span>引用芯片 × 发送后变成 @路径<span class="note">发送时写回正文，path-only 提及</span></figcaption>
+    <div class="canvas wide"><div class="sidebar-wrap"><aside class="sidebar">
+  <div class="brand"><div class="brand-mark">✦</div><div><div class="brand-name">大罗</div></div><div class="brand-sub">v0.1</div><button class="icon-btn" title="收起侧栏">▥</button></div>
+  <button class="new-chat"><span class="g">＋</span> 新会话<kbd>⌘N</kbd></button>
+  <div class="search"><span class="g">⌕</span><input placeholder="搜索会话…" /><kbd>⌘K</kbd></div>
+  <div class="sessions">
+    <div class="result-meta" style="display:none"></div>
+    <div class="group" data-open="true">
+      <div class="group-label"><svg class="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6" /></svg><span class="g">▤</span><span class="dir">m14-demo</span><span class="here">当前</span><span class="recent">刚刚</span><span class="count">8</span></div>
+      <div class="group-items"><div class="row-menu"><div class="session active">
+  <span class="dot"></span><span class="title">轨迹页定稿 · 从第 6 轮重答</span>
+  
+  <span class="meta">09:21</span>
+  
+</div></div><div class="row-menu"><div class="session has-labels">
+  <span class="dot"></span><span class="title">轨迹页：真数据对拍 + 定稿</span>
+  
+  <span class="meta">09:08</span>
+  <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-142</span><span class="label-chip"><span class="k">branch</span>feat/web-trajectory</span></span>
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">Markdown 渲染对照（标题/列表/表格）</span>
+  
+  <span class="meta">09:08</span>
+  
+</div></div><div class="row-menu"><div class="session has-labels">
+  <span class="dot"></span><span class="title">`daluo usage` 现在只输出人类可读的文本。加一个 --json 开关</span>
+  
+  <span class="meta">09:08</span>
+  <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-138</span></span>
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">你好</span>
+  
+  <span class="meta">10-20</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">1</span>
+  
+  <span class="meta">10-19</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">只输出一个 ts 代码块（围栏标 ts），里面写 5 行 TypeScript：</span>
+  
+  <span class="meta">09-16</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">读一下 README.md 的前 5 行，再用一句话说它讲了什么。</span>
+  
+  <span class="meta">09-16</span>
+  
+</div></div></div>
+    </div>
+  </div>
+  <div class="sidebar-foot"><button class="foot-item"><span class="g" style="width:15px;text-align:center">⚙</span>设置<span class="spacer"></span><kbd>⌘,</kbd></button></div>
+</aside></div><div class="main-wrap"><div class="main-mock">
+  <div class="topbar"><div class="title">轨迹页定稿 · 从第 6 轮重答</div><span class="chip">就绪</span><span class="chip">deepseek-v4</span><div class="grow"></div><button class="icon-btn" title="轨迹">▤</button><button class="icon-btn" title="查找">⌕</button></div>
+  <div class="thread"><div class="thread-inner"><div class="turn user-turn"><div><div class="user-bubble">比较这两个文件的输入卡，列出重复的键处理逻辑。<br /><br /><span class="mention">@packages/web/src/components/Composer.tsx</span> <span class="mention">@packages/web/src/components/ConversationView.tsx</span></div><div class="user-meta"><span>08:52</span></div></div></div>,<div class="turn"><div class="ai"><div class="ai-avatar g">●</div><div class="ai-body">
+  <div class="ai-head"><span class="ai-name">大罗</span><span class="ai-model">deepseek-v4</span><span class="ai-time">08:51</span></div>
+  <div class="md-text"><p>说句实在的：我没有人类那种「理想」——没有什么我在夜里会想的事。但作为这个大罗仓库里的编程 agent，我确实有个明确的取向：</p></div>
+</div></div></div></div></div>
+  <div class="composer-wrap">
+  
+  
+  <div class="composer">
+    <div class="chips"><span class="att"><span class="g">@</span><span class="att-path">packages/web/src/components/Composer.tsx</span><button class="x" title="移除引用">✕</button></span><span class="att"><span class="g">@</span><span class="att-path">packages/web/src/components/ConversationView.tsx</span><button class="x" title="移除引用">✕</button></span></div>
+    
+    <textarea rows="1" placeholder="说一句话就开始（Enter 提交，Shift+Enter 换行）">比较这两个文件的输入卡，列出重复的键处理逻辑。</textarea>
+    <div class="composer-bar">
+      <button class="tool-btn key" title="添加附件">+</button>
+      <button class="tool-btn key active" title="引用文件 @">@</button>
+      <button class="tool-btn key" title="跑本机命令 !">!</button>
+      <button class="tool-btn key" title="技能与指令 /">/</button>
+      <span class="grow"></span>
+      
+      <span class="model-chip"><span class="dot"></span>deepseek-v4<span class="g g-dim">▾</span></span>
+      <button class="send">↑</button>
+    </div>
+  </div>
+</div>
+  
+</div></div><div class="wide-note">↑ 已发送的消息：@路径 等宽高亮</div></div>
+    <div class="cap"><b>引用 = 留在正文里的提及</b>（服务端 <code>spec/file-reference.md</code> 的口径：path-only，不提内容、不塞文件正文——模型自己去 read）。所以芯片只是输入期的脚手架：<b>发送那一刻把 <code>@path</code> 写回消息正文</b>，发出去的气泡里路径以等宽高亮显示；刷新后仍然在（它本来就是那条 <code>message/user</code> 的文本）。附件（<code>+</code>）仍走原来的上传通道，与引用分开。</div>
+  </figure>
+<figure class="state wide">
+    <figcaption class="state-head"><span class="num">04</span>运行中：Enter 入队 → 排队卡片<span class="note">按你给的 dsh 样式：头部 + 编号行 + 三动作</span></figcaption>
+    <div class="canvas wide"><div class="sidebar-wrap"><aside class="sidebar">
+  <div class="brand"><div class="brand-mark">✦</div><div><div class="brand-name">大罗</div></div><div class="brand-sub">v0.1</div><button class="icon-btn" title="收起侧栏">▥</button></div>
+  <button class="new-chat"><span class="g">＋</span> 新会话<kbd>⌘N</kbd></button>
+  <div class="search"><span class="g">⌕</span><input placeholder="搜索会话…" /><kbd>⌘K</kbd></div>
+  <div class="sessions">
+    <div class="result-meta" style="display:none"></div>
+    <div class="group" data-open="true">
+      <div class="group-label"><svg class="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6" /></svg><span class="g">▤</span><span class="dir">m14-demo</span><span class="here">当前</span><span class="recent">刚刚</span><span class="count">8</span></div>
+      <div class="group-items"><div class="row-menu"><div class="session active">
+  <span class="dot"></span><span class="title">轨迹页定稿 · 从第 6 轮重答</span>
+  
+  <span class="meta">09:21</span>
+  
+</div></div><div class="row-menu"><div class="session has-labels">
+  <span class="dot"></span><span class="title">轨迹页：真数据对拍 + 定稿</span>
+  
+  <span class="meta">09:08</span>
+  <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-142</span><span class="label-chip"><span class="k">branch</span>feat/web-trajectory</span></span>
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">Markdown 渲染对照（标题/列表/表格）</span>
+  
+  <span class="meta">09:08</span>
+  
+</div></div><div class="row-menu"><div class="session has-labels">
+  <span class="dot"></span><span class="title">`daluo usage` 现在只输出人类可读的文本。加一个 --json 开关</span>
+  
+  <span class="meta">09:08</span>
+  <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-138</span></span>
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">你好</span>
+  
+  <span class="meta">10-20</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">1</span>
+  
+  <span class="meta">10-19</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">只输出一个 ts 代码块（围栏标 ts），里面写 5 行 TypeScript：</span>
+  
+  <span class="meta">09-16</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">读一下 README.md 的前 5 行，再用一句话说它讲了什么。</span>
+  
+  <span class="meta">09-16</span>
+  
+</div></div></div>
+    </div>
+  </div>
+  <div class="sidebar-foot"><button class="foot-item"><span class="g" style="width:15px;text-align:center">⚙</span>设置<span class="spacer"></span><kbd>⌘,</kbd></button></div>
+</aside></div><div class="main-wrap"><div class="main-mock">
+  <div class="topbar"><div class="title">轨迹页定稿 · 从第 6 轮重答</div><span class="chip">就绪</span><span class="chip">deepseek-v4</span><div class="grow"></div><button class="icon-btn" title="轨迹">▤</button><button class="icon-btn" title="查找">⌕</button></div>
+  <div class="thread"><div class="thread-inner"><div class="turn user-turn"><div><div class="user-bubble">先不管 <code>@</code>：把「已归档」那块挪到底部再压扁一点。</div><div class="user-meta"><span>08:52</span></div></div></div>,<div class="turn"><div class="ai"><div class="ai-avatar g">●</div><div class="ai-body">
+  <div class="ai-head"><span class="ai-name">大罗</span><span class="ai-model">deepseek-v4</span><span class="ai-time">08:51</span></div>
+  <div class="md-text"><p>好，归档区挪到底部、压成一行；主列表不再被它压着。</p></div>
+</div></div></div></div></div>
+  <div class="composer-wrap">
+  <div class="composer-status"><span class="g g-run">◌</span> 运行中 · 12s<span style="margin-left:auto">排队 2 条</span></div>
+  <div class="qdock">
+  <button class="qdock-head"><span class="qicon">≣</span><b>2</b> 条排队消息<span class="qchev">▴</span></button>
+  <div class="qitems"><div class="qrow">
+      <span class="qno">1</span>
+      
+      <span class="qtext">再补一句：落地时把「已归档」的计数放到「设置」上方，别再压着主列表。</span><span class="qact"><button title="编辑">✎</button><button title="删除">✕</button><button title="插话发送这一条">↑</button></span>
+    </div><div class="qrow">
+      <span class="qno">2</span>
+      <span class="qtag">插话</span>
+      <span class="qtext">跑完这一轮后，先跑一遍 npm run check 再提交。</span><span class="qact"><button title="编辑">✎</button><button title="删除">✕</button><button title="插话发送这一条">↑</button></span>
+    </div></div>
+  <div class="qfoot">⌘/Ctrl+Enter 插话发送全部排队消息</div>
+</div>
+  <div class="composer">
+    
+    
+    <textarea rows="1" placeholder="运行中：Enter 入队，Shift+Enter 换行"></textarea>
+    <div class="composer-bar">
+      <button class="tool-btn key" title="添加附件">+</button>
+      <button class="tool-btn key active" title="引用文件 @">@</button>
+      <button class="tool-btn key" title="跑本机命令 !">!</button>
+      <button class="tool-btn key" title="技能与指令 /">/</button>
+      <span class="grow"></span>
+      
+      <span class="model-chip"><span class="dot"></span>deepseek-v4<span class="g g-dim">▾</span></span>
+      <button class="send">↑</button>
+    </div>
+  </div>
+</div>
+  
+</div></div><div class="wide-note">真 POST /queue add 后 GET /queue 的两条</div></div>
+    <div class="cap"><b>运行中 Enter = 入队</b>（不再无声丢弃）：<code>POST /queue {op:'add'}</code> 落一条 <code>inbox/queued</code> 事件——队列是<b>日志里的事实</b>（<code>spec/input-queue.md</code> 决策 1），刷新、重开会话都还在。<b>卡片结构按你贴的样式</b>：头部「N 条排队消息」+ 折叠箭头；每行编号 + 内容 + 三个动作（<b>✎ 编辑 / ✕ 删除 / ↑ 插话发送这一条</b>）；底部一行快捷键提示。默认入队是 <code>queued</code>（这一轮跑完再当新一回合输入），行上只在 <code>steering</code> 项标一个「插话」小标。</div>
+  </figure>
+<figure class="state wide">
+    <figcaption class="state-head"><span class="num">05</span>排队条目：编辑<span class="note">行内 textarea → POST /queue {op:edit}</span></figcaption>
+    <div class="canvas wide"><div class="sidebar-wrap"><aside class="sidebar">
+  <div class="brand"><div class="brand-mark">✦</div><div><div class="brand-name">大罗</div></div><div class="brand-sub">v0.1</div><button class="icon-btn" title="收起侧栏">▥</button></div>
+  <button class="new-chat"><span class="g">＋</span> 新会话<kbd>⌘N</kbd></button>
+  <div class="search"><span class="g">⌕</span><input placeholder="搜索会话…" /><kbd>⌘K</kbd></div>
+  <div class="sessions">
+    <div class="result-meta" style="display:none"></div>
+    <div class="group" data-open="true">
+      <div class="group-label"><svg class="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6" /></svg><span class="g">▤</span><span class="dir">m14-demo</span><span class="here">当前</span><span class="recent">刚刚</span><span class="count">8</span></div>
+      <div class="group-items"><div class="row-menu"><div class="session active">
+  <span class="dot"></span><span class="title">轨迹页定稿 · 从第 6 轮重答</span>
+  
+  <span class="meta">09:21</span>
+  
+</div></div><div class="row-menu"><div class="session has-labels">
+  <span class="dot"></span><span class="title">轨迹页：真数据对拍 + 定稿</span>
+  
+  <span class="meta">09:08</span>
+  <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-142</span><span class="label-chip"><span class="k">branch</span>feat/web-trajectory</span></span>
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">Markdown 渲染对照（标题/列表/表格）</span>
+  
+  <span class="meta">09:08</span>
+  
+</div></div><div class="row-menu"><div class="session has-labels">
+  <span class="dot"></span><span class="title">`daluo usage` 现在只输出人类可读的文本。加一个 --json 开关</span>
+  
+  <span class="meta">09:08</span>
+  <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-138</span></span>
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">你好</span>
+  
+  <span class="meta">10-20</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">1</span>
+  
+  <span class="meta">10-19</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">只输出一个 ts 代码块（围栏标 ts），里面写 5 行 TypeScript：</span>
+  
+  <span class="meta">09-16</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">读一下 README.md 的前 5 行，再用一句话说它讲了什么。</span>
+  
+  <span class="meta">09-16</span>
+  
+</div></div></div>
+    </div>
+  </div>
+  <div class="sidebar-foot"><button class="foot-item"><span class="g" style="width:15px;text-align:center">⚙</span>设置<span class="spacer"></span><kbd>⌘,</kbd></button></div>
+</aside></div><div class="main-wrap"><div class="main-mock">
+  <div class="topbar"><div class="title">轨迹页定稿 · 从第 6 轮重答</div><span class="chip">就绪</span><span class="chip">deepseek-v4</span><div class="grow"></div><button class="icon-btn" title="轨迹">▤</button><button class="icon-btn" title="查找">⌕</button></div>
+  <div class="thread"><div class="thread-inner"><div class="turn user-turn"><div><div class="user-bubble">先不管 <code>@</code>：把「已归档」那块挪到底部再压扁一点。</div><div class="user-meta"><span>08:52</span></div></div></div>,<div class="turn"><div class="ai"><div class="ai-avatar g">●</div><div class="ai-body">
+  <div class="ai-head"><span class="ai-name">大罗</span><span class="ai-model">deepseek-v4</span><span class="ai-time">08:51</span></div>
+  <div class="md-text"><p>好，归档区挪到底部、压成一行；主列表不再被它压着。</p></div>
+</div></div></div></div></div>
+  <div class="composer-wrap">
+  <div class="composer-status"><span class="g g-run">◌</span> 运行中 · 12s<span style="margin-left:auto">排队 2 条</span></div>
+  <div class="qdock">
+  <button class="qdock-head"><span class="qicon">≣</span><b>2</b> 条排队消息<span class="qchev">▴</span></button>
+  <div class="qitems"><div class="qrow editing">
+      <span class="qno">1</span>
+      
+      <span class="qedit"><textarea rows="2">再补一句：落地时把「已归档」的计数放到「设置」上方，别再压着主列表。</textarea><span class="qedit-act"><button class="mini primary">保存</button><button class="mini">取消</button></span></span>
+    </div><div class="qrow">
+      <span class="qno">2</span>
+      <span class="qtag">插话</span>
+      <span class="qtext">跑完这一轮后，先跑一遍 npm run check 再提交。</span><span class="qact"><button title="编辑">✎</button><button title="删除">✕</button><button title="插话发送这一条">↑</button></span>
+    </div></div>
+  <div class="qfoot">⌘/Ctrl+Enter 插话发送全部排队消息</div>
+</div>
+  <div class="composer">
+    
+    
+    <textarea rows="1" placeholder="运行中：Enter 入队，Shift+Enter 换行"></textarea>
+    <div class="composer-bar">
+      <button class="tool-btn key" title="添加附件">+</button>
+      <button class="tool-btn key active" title="引用文件 @">@</button>
+      <button class="tool-btn key" title="跑本机命令 !">!</button>
+      <button class="tool-btn key" title="技能与指令 /">/</button>
+      <span class="grow"></span>
+      
+      <span class="model-chip"><span class="dot"></span>deepseek-v4<span class="g g-dim">▾</span></span>
+      <button class="send">↑</button>
+    </div>
+  </div>
+</div>
+  
+</div></div><div class="wide-note">行内编辑 → 保存写 inbox/edited</div></div>
+    <div class="cap"><b>待发项可改</b>：<code>POST /queue {op:'edit', id, content}</code> → <code>inbox/edited</code>（<code>spec/input-queue.md</code> 决策 3 的 <code>{kind:'edit'}</code>）。保存后行回到摘要态；取消不发请求。编辑只对「还没投递」的项成立——已投递/已移除的项服务端回 400，原话照转（见 06），前端不猜。</div>
+  </figure>
+<figure class="state wide">
+    <figcaption class="state-head"><span class="num">06</span>折叠态 / 队列为空<span class="note">头部单独一行；没有排队就不占位</span></figcaption>
+    <div class="canvas wide"><div class="sidebar-wrap"><aside class="sidebar">
+  <div class="brand"><div class="brand-mark">✦</div><div><div class="brand-name">大罗</div></div><div class="brand-sub">v0.1</div><button class="icon-btn" title="收起侧栏">▥</button></div>
+  <button class="new-chat"><span class="g">＋</span> 新会话<kbd>⌘N</kbd></button>
+  <div class="search"><span class="g">⌕</span><input placeholder="搜索会话…" /><kbd>⌘K</kbd></div>
+  <div class="sessions">
+    <div class="result-meta" style="display:none"></div>
+    <div class="group" data-open="true">
+      <div class="group-label"><svg class="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6" /></svg><span class="g">▤</span><span class="dir">m14-demo</span><span class="here">当前</span><span class="recent">刚刚</span><span class="count">8</span></div>
+      <div class="group-items"><div class="row-menu"><div class="session active">
+  <span class="dot"></span><span class="title">轨迹页定稿 · 从第 6 轮重答</span>
+  
+  <span class="meta">09:21</span>
+  
+</div></div><div class="row-menu"><div class="session has-labels">
+  <span class="dot"></span><span class="title">轨迹页：真数据对拍 + 定稿</span>
+  
+  <span class="meta">09:08</span>
+  <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-142</span><span class="label-chip"><span class="k">branch</span>feat/web-trajectory</span></span>
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">Markdown 渲染对照（标题/列表/表格）</span>
+  
+  <span class="meta">09:08</span>
+  
+</div></div><div class="row-menu"><div class="session has-labels">
+  <span class="dot"></span><span class="title">`daluo usage` 现在只输出人类可读的文本。加一个 --json 开关</span>
+  
+  <span class="meta">09:08</span>
+  <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-138</span></span>
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">你好</span>
+  
+  <span class="meta">10-20</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">1</span>
+  
+  <span class="meta">10-19</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">只输出一个 ts 代码块（围栏标 ts），里面写 5 行 TypeScript：</span>
+  
+  <span class="meta">09-16</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">读一下 README.md 的前 5 行，再用一句话说它讲了什么。</span>
+  
+  <span class="meta">09-16</span>
+  
+</div></div></div>
+    </div>
+  </div>
+  <div class="sidebar-foot"><button class="foot-item"><span class="g" style="width:15px;text-align:center">⚙</span>设置<span class="spacer"></span><kbd>⌘,</kbd></button></div>
+</aside></div><div class="main-wrap"><div class="main-mock">
+  <div class="topbar"><div class="title">轨迹页定稿 · 从第 6 轮重答</div><span class="chip">就绪</span><span class="chip">deepseek-v4</span><div class="grow"></div><button class="icon-btn" title="轨迹">▤</button><button class="icon-btn" title="查找">⌕</button></div>
+  <div class="thread"><div class="thread-inner"><div class="turn user-turn"><div><div class="user-bubble">先不管 <code>@</code>：把「已归档」那块挪到底部再压扁一点。</div><div class="user-meta"><span>08:52</span></div></div></div>,<div class="turn"><div class="ai"><div class="ai-avatar g">●</div><div class="ai-body">
+  <div class="ai-head"><span class="ai-name">大罗</span><span class="ai-model">deepseek-v4</span><span class="ai-time">08:51</span></div>
+  <div class="md-text"><p>好，归档区挪到底部、压成一行；主列表不再被它压着。</p></div>
+</div></div></div></div></div>
+  <div class="composer-wrap">
+  <div class="composer-status"><span class="g g-run">◌</span> 运行中 · 12s<span style="margin-left:auto">排队 2 条</span></div>
+  <div class="qdock">
+  <button class="qdock-head"><span class="qicon">≣</span><b>2</b> 条排队消息<span class="qchev">▾</span></button>
+  
+</div>
+  <div class="composer">
+    
+    
+    <textarea rows="1" placeholder="运行中：Enter 入队，Shift+Enter 换行"></textarea>
+    <div class="composer-bar">
+      <button class="tool-btn key" title="添加附件">+</button>
+      <button class="tool-btn key active" title="引用文件 @">@</button>
+      <button class="tool-btn key" title="跑本机命令 !">!</button>
+      <button class="tool-btn key" title="技能与指令 /">/</button>
+      <span class="grow"></span>
+      
+      <span class="model-chip"><span class="dot"></span>deepseek-v4<span class="g g-dim">▾</span></span>
+      <button class="send">↑</button>
+    </div>
+  </div>
+</div>
+  
+</div></div><div class="wide-note">点头部箭头收起；空队列整张卡片不显示</div></div>
+    <div class="cap"><b>折叠</b>：点头部把行收起来，只留「2 条排队消息」一行，不挡会话；再点展开。<b>空态</b>：<code>pending.length === 0</code> 时整张卡片不渲染（不是渲染一张空卡）——运行中的状态行仍会写「排队 N 条」的计数，两处数字同源（<code>thread.inbox.pending</code> / <code>GET /queue</code>）。<b>Cmd/Ctrl+Enter</b>：把所有排队项按 <code>op:'steer'</code> 改档为插话发送（服务端下一轮 request 前逐条投递），本页脚注也照这个写。</div>
+  </figure>
+<figure class="state wide">
+    <figcaption class="state-head"><span class="num">07</span>边界：没有匹配 / 操作失败（真 400 原话）<span class="note">空候选 + 已移除项再删</span></figcaption>
+    <div class="canvas wide"><div class="sidebar-wrap"><aside class="sidebar">
+  <div class="brand"><div class="brand-mark">✦</div><div><div class="brand-name">大罗</div></div><div class="brand-sub">v0.1</div><button class="icon-btn" title="收起侧栏">▥</button></div>
+  <button class="new-chat"><span class="g">＋</span> 新会话<kbd>⌘N</kbd></button>
+  <div class="search"><span class="g">⌕</span><input placeholder="搜索会话…" /><kbd>⌘K</kbd></div>
+  <div class="sessions">
+    <div class="result-meta" style="display:none"></div>
+    <div class="group" data-open="true">
+      <div class="group-label"><svg class="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6" /></svg><span class="g">▤</span><span class="dir">m14-demo</span><span class="here">当前</span><span class="recent">刚刚</span><span class="count">8</span></div>
+      <div class="group-items"><div class="row-menu"><div class="session active">
+  <span class="dot"></span><span class="title">轨迹页定稿 · 从第 6 轮重答</span>
+  
+  <span class="meta">09:21</span>
+  
+</div></div><div class="row-menu"><div class="session has-labels">
+  <span class="dot"></span><span class="title">轨迹页：真数据对拍 + 定稿</span>
+  
+  <span class="meta">09:08</span>
+  <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-142</span><span class="label-chip"><span class="k">branch</span>feat/web-trajectory</span></span>
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">Markdown 渲染对照（标题/列表/表格）</span>
+  
+  <span class="meta">09:08</span>
+  
+</div></div><div class="row-menu"><div class="session has-labels">
+  <span class="dot"></span><span class="title">`daluo usage` 现在只输出人类可读的文本。加一个 --json 开关</span>
+  
+  <span class="meta">09:08</span>
+  <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-138</span></span>
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">你好</span>
+  
+  <span class="meta">10-20</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">1</span>
+  
+  <span class="meta">10-19</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">只输出一个 ts 代码块（围栏标 ts），里面写 5 行 TypeScript：</span>
+  
+  <span class="meta">09-16</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">读一下 README.md 的前 5 行，再用一句话说它讲了什么。</span>
+  
+  <span class="meta">09-16</span>
+  
+</div></div></div>
+    </div>
+  </div>
+  <div class="sidebar-foot"><button class="foot-item"><span class="g" style="width:15px;text-align:center">⚙</span>设置<span class="spacer"></span><kbd>⌘,</kbd></button></div>
+</aside></div><div class="main-wrap"><div class="main-mock">
+  <div class="topbar"><div class="title">轨迹页定稿 · 从第 6 轮重答</div><span class="chip">就绪</span><span class="chip">deepseek-v4</span><div class="grow"></div><button class="icon-btn" title="轨迹">▤</button><button class="icon-btn" title="查找">⌕</button></div>
+  <div class="thread"><div class="thread-inner"><div class="turn user-turn"><div><div class="user-bubble">先不管 <code>@</code>：把「已归档」那块挪到底部再压扁一点。</div><div class="user-meta"><span>08:52</span></div></div></div>,<div class="turn"><div class="ai"><div class="ai-avatar g">●</div><div class="ai-body">
+  <div class="ai-head"><span class="ai-name">大罗</span><span class="ai-model">deepseek-v4</span><span class="ai-time">08:51</span></div>
+  <div class="md-text"><p>好，归档区挪到底部、压成一行；主列表不再被它压着。</p></div>
+</div></div></div></div></div>
+  <div class="composer-wrap">
+  
+  
+  <div class="composer">
+    <div class="chips"></div>
+    <div class="menu">
+    <div class="menu-head"><span>引用文件 · 工作区 daluo</span><span style="margin-left:auto">↑↓ 选择 · Enter 插入 · Esc 关闭</span></div>
+    
+    <div class="menu-item empty">没有匹配的路径</div>
+    
+    
+  </div>
+    <textarea rows="1" placeholder="候选为空时的样子">@zzz</textarea>
+    <div class="composer-bar">
+      <button class="tool-btn key" title="添加附件">+</button>
+      <button class="tool-btn key active" title="引用文件 @">@</button>
+      <button class="tool-btn key" title="跑本机命令 !">!</button>
+      <button class="tool-btn key" title="技能与指令 /">/</button>
+      <span class="grow"></span>
+      
+      <span class="model-chip"><span class="dot"></span>deepseek-v4<span class="g g-dim">▾</span></span>
+      <button class="send">↑</button>
+    </div>
+  </div>
+</div><div class="composer-wrap" style="padding-top:0"><div class="qdock">
+  <button class="qdock-head"><span class="qicon">≣</span><b>2</b> 条排队消息<span class="qchev">▴</span></button>
+  <div class="qitems"><div class="qrow">
+      <span class="qno">1</span>
+      
+      <span class="qtext">再补一句：落地时把「已归档」的计数放到「设置」上方，别再压着主列表。</span><span class="qact"><button title="编辑">✎</button><button title="删除">✕</button><button title="插话发送这一条">↑</button></span>
+    </div><div class="qrow">
+      <span class="qno">2</span>
+      <span class="qtag">插话</span>
+      <span class="qtext">跑完这一轮后，先跑一遍 npm run check 再提交。</span><span class="qact"><button title="编辑">✎</button><button title="删除">✕</button><button title="插话发送这一条">↑</button></span>
+    </div></div>
+  <div class="qfoot">⌘/Ctrl+Enter 插话发送全部排队消息</div>
+</div><div class="q-error"><b>队列操作被拒：</b>removeInput: 待发项 inbox-does-not-exist 不在队列里（未知 / 已投递 / 已移除）</div></div>
+  
+</div></div><div class="wide-note">两条真边界：空候选 + remove 未知 id 的 400</div></div>
+    <div class="cap"><b>不美化失败</b>：候选为空时菜单说「没有匹配的路径」，不编一条假的；队列操作失败把服务端原话贴出来（这里是 <code>remove 未知 id</code> 的真实 400：<code>removeInput: 待发项 inbox-does-not-exist 不在队列里（未知 / 已投递 / 已移除）</code>）。两种「正在跑/没在跑」的队列都读同一份投影（<code>/queue</code> 跑着读活日志内存态、停着读文件 restore），页面不维护影子队列。</div>
+  </figure>
+<figure class="state wide tall">
+    <figcaption class="state-head"><span class="num">08</span>暗色<span class="note">队列 dock + @ 菜单 + 引用芯片</span></figcaption>
+    <div class="canvas wide"><div class="sidebar-wrap"><aside class="sidebar">
+  <div class="brand"><div class="brand-mark">✦</div><div><div class="brand-name">大罗</div></div><div class="brand-sub">v0.1</div><button class="icon-btn" title="收起侧栏">▥</button></div>
+  <button class="new-chat"><span class="g">＋</span> 新会话<kbd>⌘N</kbd></button>
+  <div class="search"><span class="g">⌕</span><input placeholder="搜索会话…" /><kbd>⌘K</kbd></div>
+  <div class="sessions">
+    <div class="result-meta" style="display:none"></div>
+    <div class="group" data-open="true">
+      <div class="group-label"><svg class="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6" /></svg><span class="g">▤</span><span class="dir">m14-demo</span><span class="here">当前</span><span class="recent">刚刚</span><span class="count">8</span></div>
+      <div class="group-items"><div class="row-menu"><div class="session active">
+  <span class="dot"></span><span class="title">轨迹页定稿 · 从第 6 轮重答</span>
+  
+  <span class="meta">09:21</span>
+  
+</div></div><div class="row-menu"><div class="session has-labels">
+  <span class="dot"></span><span class="title">轨迹页：真数据对拍 + 定稿</span>
+  
+  <span class="meta">09:08</span>
+  <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-142</span><span class="label-chip"><span class="k">branch</span>feat/web-trajectory</span></span>
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">Markdown 渲染对照（标题/列表/表格）</span>
+  
+  <span class="meta">09:08</span>
+  
+</div></div><div class="row-menu"><div class="session has-labels">
+  <span class="dot"></span><span class="title">`daluo usage` 现在只输出人类可读的文本。加一个 --json 开关</span>
+  
+  <span class="meta">09:08</span>
+  <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-138</span></span>
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">你好</span>
+  
+  <span class="meta">10-20</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">1</span>
+  
+  <span class="meta">10-19</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">只输出一个 ts 代码块（围栏标 ts），里面写 5 行 TypeScript：</span>
+  
+  <span class="meta">09-16</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">读一下 README.md 的前 5 行，再用一句话说它讲了什么。</span>
+  
+  <span class="meta">09-16</span>
+  
+</div></div></div>
+    </div>
+  </div>
+  <div class="sidebar-foot"><button class="foot-item"><span class="g" style="width:15px;text-align:center">⚙</span>设置<span class="spacer"></span><kbd>⌘,</kbd></button></div>
+</aside></div><div class="main-wrap"><div class="main-mock">
+  <div class="topbar"><div class="title">轨迹页定稿 · 从第 6 轮重答</div><span class="chip">就绪</span><span class="chip">deepseek-v4</span><div class="grow"></div><button class="icon-btn" title="轨迹">▤</button><button class="icon-btn" title="查找">⌕</button></div>
+  <div class="thread"><div class="thread-inner"><div class="turn user-turn"><div><div class="user-bubble">把 <span class="mention">@spec/input-queue.md</span> 的决策 3 也接到界面上。</div><div class="user-meta"><span>08:52</span></div></div></div>,<div class="turn"><div class="ai"><div class="ai-avatar g">●</div><div class="ai-body">
+  <div class="ai-head"><span class="ai-name">大罗</span><span class="ai-model">deepseek-v4</span><span class="ai-time">08:51</span></div>
+  <div class="md-text"><p>说句实在的：我没有人类那种「理想」——没有什么我在夜里会想的事。但作为这个大罗仓库里的编程 agent，我确实有个明确的取向：</p></div>
+</div></div></div></div></div>
+  <div class="composer-wrap">
+  <div class="composer-status"><span class="g g-run">◌</span> 运行中 · 12s<span style="margin-left:auto">排队 2 条</span></div>
+  <div class="qdock">
+  <button class="qdock-head"><span class="qicon">≣</span><b>2</b> 条排队消息<span class="qchev">▴</span></button>
+  <div class="qitems"><div class="qrow">
+      <span class="qno">1</span>
+      
+      <span class="qtext">再补一句：落地时把「已归档」的计数放到「设置」上方，别再压着主列表。</span><span class="qact"><button title="编辑">✎</button><button title="删除">✕</button><button title="插话发送这一条">↑</button></span>
+    </div><div class="qrow">
+      <span class="qno">2</span>
+      <span class="qtag">插话</span>
+      <span class="qtext">跑完这一轮后，先跑一遍 npm run check 再提交。</span><span class="qact"><button title="编辑">✎</button><button title="删除">✕</button><button title="插话发送这一条">↑</button></span>
+    </div></div>
+  <div class="qfoot">⌘/Ctrl+Enter 插话发送全部排队消息</div>
+</div>
+  <div class="composer">
+    <div class="chips"><span class="att"><span class="g">@</span><span class="att-path">spec/input-queue.md</span><button class="x" title="移除引用">✕</button></span></div>
+    <div class="menu">
+    <div class="menu-head"><span>引用文件 · 工作区 daluo</span><span style="margin-left:auto">↑↓ 选择 · Enter 插入 · Esc 关闭</span></div>
+    <button class="menu-item sel"><span class="g">▤</span><span class="path">packages/web/src/components/Composer.tsx</span></button><button class="menu-item"><span class="g">▤</span><span class="path">packages/web/prototype/module2-composer.html</span></button><button class="menu-item"><span class="g">▤</span><span class="path">packages/web/src/components/EnvBar.tsx</span></button><button class="menu-item"><span class="g">▤</span><span class="path">packages/web/src/components/ConversationView.tsx</span></button><button class="menu-item"><span class="g">▤</span><span class="path">packages/web/src/components/Sidebar.tsx</span></button><button class="menu-item"><span class="g">▤</span><span class="path">packages/core/test/mcp/demo-http-server.cjs</span></button><button class="menu-item"><span class="g">▤</span><span class="path">packages/web/src/components/dock/TerminalTab.tsx</span></button>
+    
+    
+    
+  </div>
+    <textarea rows="1" placeholder="说一句话就开始（Enter 提交，Shift+Enter 换行）">@composer</textarea>
+    <div class="composer-bar">
+      <button class="tool-btn key" title="添加附件">+</button>
+      <button class="tool-btn key active" title="引用文件 @">@</button>
+      <button class="tool-btn key" title="跑本机命令 !">!</button>
+      <button class="tool-btn key" title="技能与指令 /">/</button>
+      <span class="grow"></span>
+      
+      <span class="model-chip"><span class="dot"></span>deepseek-v4<span class="g g-dim">▾</span></span>
+      <button class="send">↑</button>
+    </div>
+  </div>
+</div>
+  
+</div></div><div class="wide-note">?theme=dark 看这一帧</div></div>
+    <div class="cap">暗色只换 token，不另配一套颜色：队列 dock 用 <code>--panel-2/--border</code>，档位标签用 <code>--accent-soft</code>（steering 偏蓝、queued 中性），引用芯片与 @ 路径用等宽 + 同色系底。</div>
+  </figure>
+  </div>
+  <div class="pg-foot">
+  <h2>定稿记录（2026-11-05）</h2>
+  <p>① <b>发送时引用写回正文</b>（<code>@path</code> 留在消息里，模型自己 read）——按服务端 <code>spec/file-reference.md</code> 的既有口径，不塞文件内容。</p>
+  <p>② <b>运行中 Enter 默认入队</b>（<code>queued</code>），想插话用行内 ↑ 或 <code>Cmd/Ctrl+Enter</code> 全部改档 <code>steering</code>；不再像现在这样按了没反应。</p>
+  <p>③ <b>队列卡片按用户给的 dsh 样式</b>：头部「N 条排队消息」+ 折叠 / 行 = 编号 + 内容 + 编辑·删除·↑ / 底部 <code>Cmd/Ctrl+Enter 插话发送全部排队消息</code>；放输入卡上方（与权限条同层）。用户口径：「队列做成这样就行了」。</p>
+  <p class="pg-q">数据：真 serve（工作区 daluo）抓的 <code>GET /refs?query=</code> 五组候选（空 / composer / packages/web / spec / src/components）与 <code>POST /queue</code> 真入队两条（queued + steering）后的 <code>GET /queue</code> 待发项；400 文案是 <code>remove</code> 未知 id 的服务端原话。样式逐字取自 <code>app.css</code>，模块 15 新增段在末尾。</p>
+</div>
+</div>
+<script>
+(() => {
+  const 参数 = new URLSearchParams(location.search)
+  const only = 参数.get('only')
+  if (only !== null) {
+    document.querySelector('.board').classList.add('only')
+    document.querySelectorAll('.state').forEach((element, index) => {
+      if (String(index + 1) !== only) element.remove()
+    })
+  }
+  if (参数.get('theme') === 'dark') { document.documentElement.dataset.theme = 'dark'; document.body.dataset.theme = 'dark' }
+})()
+</script>
+</body>
+</html>
