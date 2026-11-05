@@ -4,13 +4,14 @@ import { modelOptions, slashCommands } from '../data.ts'
 import { fetchRefs, type RefCandidate } from '../sessionInput.ts'
 import { composePrompt, refLabel, type MentionRef } from '../composerMentions.ts'
 import { fetchModels } from '../api.ts'
-import { 上传附件, 可以发送, 图片发送提示, 是图片附件, 格式化字节, 粘贴文件名, 新附件ID, 附件引用, type 附件项 } from '../attachments.ts'
+import { 上传附件, 可以发送, 图片发送提示, 图片引用, 图片占位文本, 是图片附件, 格式化字节, 粘贴文件名, 新附件ID, 附件引用, type 附件项 } from '../attachments.ts'
 
 interface ComposerProps {
   readonly value: string
   readonly onChange: (value: string) => void
   /** 发送（正文已把引用并进去；`composePrompt` 保证 `@path` 留在消息里）。 */
-  readonly onSend: (text: string) => void
+  /** 发送：正文 + 随这句附的图（`images` 只带上传响应里的相对路径；服务端自己认类型/尺寸）。 */
+  readonly onSend: (text: string, images?: readonly { readonly path: string }[]) => void
   readonly contextLabel: string
   readonly empty?: boolean
   /** 运行中：发送键变 ■ 停止，Enter 改为入队。 */
@@ -59,8 +60,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [modelMenu, setModelMenu] = useState(false)
   /** 当前模型的图片输入能力（undefined = 还没取到/取失败：不拦，避免没依据的拒绝）。 */
   const [图片能力, set图片能力] = useState<{ readonly name: string; readonly vision: boolean } | undefined>(undefined)
-  /** 发送时被图片闸拦下的一句话（`本模型不支持图片`）；下一次发送/移除图片即清。 */
-  const [图片提示, set图片提示] = useState<string | null>(null)
+  /** 发送时被图片闸拦下的一句话（主句 + 一行说明）；下一次发送/移除图片即清。 */
+  const [图片提示, set图片提示] = useState<{ readonly text: string; readonly hint: string } | null>(null)
 
   useEffect(() => {
     let 取消 = false
@@ -179,13 +180,16 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const 图片被拦 = (): boolean => {
     const 提示 = 图片发送提示(附件, 图片能力?.vision ?? null)
     if (提示 === null) return false
-    set图片提示(提示)
+    set图片提示({ text: 提示, hint: '换一个声明了图片输入的模型，或先把图片移除。' })
     return true
   }
 
   const 发送 = (): void => {
     if (图片被拦()) return
-    onSend(composePrompt(value, [...refs, ...附件引用(附件)]))
+    const 图 = 图片引用(附件)
+    const 正文 = composePrompt(value, [...refs, ...附件引用(附件)])
+    // 只发图、没打字：正文给一句占位（`/chat` 要非空 prompt；图本身走 `images`，不进正文）
+    onSend(正文.trim() === '' && 图.length > 0 ? 图片占位文本(附件) : 正文, 图.length === 0 ? undefined : 图)
     setRefs([])
     set附件([])
   }
@@ -230,6 +234,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       event.preventDefault()
       if (busy) {
         if (图片被拦()) return
+        // 排队通道只存文本（`POST /queue` 的契约）——运行中带图排队会把图静默丢掉，所以**明确拒绝**：
+        // 要么等这一轮结束再发，要么先移除图片。不假装排上了。
+        if (图片引用(附件).length > 0) {
+          set图片提示({ text: '运行中不能排队带图', hint: '等这一轮结束再发；或先把图片移除。' })
+          return
+        }
         if (value.trim() !== '' || refs.length > 0 || 附件.length > 0) {
           onQueue?.(composePrompt(value, [...refs, ...附件引用(附件)]))
           setRefs([])
@@ -385,9 +395,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       {图片提示 === null ? null : (
         <div className="att-error">
           <div className="att-error-title">
-            <b>{图片提示}</b>
+            <b>{图片提示.text}</b>
           </div>
-          <div className="att-error-line dim">换一个声明了图片输入的模型，或先把图片移除。</div>
+          <div className="att-error-line dim">{图片提示.hint}</div>
         </div>
       )}
 

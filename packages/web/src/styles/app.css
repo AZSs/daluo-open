@@ -1789,6 +1789,12 @@ body.dock-resizing { cursor: col-resize; user-select: none; }
 }
 
 /* 消息级分叉：悬停浮出（用户气泡上方 / 助手动作行），不做常驻按钮 */
+/* 用户随消息发出的图（模块 17）：缩略图排一行，点开原图（`/file/raw` 真字节）。
+   图片气泡不套「对话气泡」底：图本身就是内容，再加一层边框会看起来像附件卡。 */
+.user-images { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; margin-bottom: 6px; }
+.user-image { display: block; border-radius: 12px; overflow: hidden; border: 1px solid var(--border); background: var(--panel-2); line-height: 0; }
+.user-image img { display: block; width: auto; height: auto; max-width: 220px; max-height: 160px; object-fit: cover; }
+.user-images + .user-bubble { margin-top: 0; }
 .user-turn { position: relative; }
 .user-turn .msg-tools {
   position: absolute; right: 0; top: 0; transform: translateY(-100%);

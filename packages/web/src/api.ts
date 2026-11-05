@@ -237,6 +237,15 @@ export interface ThreadToolCallData {
   readonly state: 'running' | 'done' | 'error'
 }
 
+/** 会话里一条用户附图（`message/user.images` 的呈现形态；`path` 是**工作区相对路径**，页面用它取 `/file/raw`）。 */
+export interface ThreadImageData {
+  readonly path: string
+  readonly mediaType: string
+  readonly bytes: number
+  readonly width?: number
+  readonly height?: number
+}
+
 export interface ThreadTurnData {
   readonly seq: number
   readonly role: 'user' | 'assistant'
@@ -245,6 +254,8 @@ export interface ThreadTurnData {
   readonly reasoning: string
   readonly toolCalls: readonly ThreadToolCallData[]
   readonly source?: 'context'
+  /** 这条用户消息附的图（模块 17）；`source==='context'` 的注入块没有图。 */
+  readonly images?: readonly ThreadImageData[]
 }
 
 export interface ThreadGoalData {
@@ -361,11 +372,20 @@ export interface ChatResult {
 }
 
 /** 发一条用户输入。`logFile` 缺省 = 新建会话（响应里的 `logFile` 即新会话名）。 */
-export function sendPrompt(prompt: string, logFile?: string, sessionId?: string): Promise<ChatResult> {
+/**
+ * 随消息附一张图：**只给上传响应里的 `path`**（工作区相对路径）。
+ * 服务端自己读字节、按字节头认类型/尺寸——客户端不编 mediaType/bytes（`ChatRequest.images` 的注释写了理由）。
+ */
+export interface ChatImageRefData {
+  readonly path: string
+}
+
+export function sendPrompt(prompt: string, logFile?: string, sessionId?: string, images?: readonly ChatImageRefData[]): Promise<ChatResult> {
   return 请求<ChatResult>('/chat', JSON_POST({
     prompt,
     ...(logFile === undefined || logFile === '' ? {} : { logFile }),
     ...(sessionId === undefined ? {} : { sessionId }),
+    ...(images === undefined || images.length === 0 ? {} : { images }),
   }))
 }
 

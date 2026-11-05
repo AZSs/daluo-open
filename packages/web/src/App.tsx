@@ -178,11 +178,11 @@ export function App() {
     })
   }
 
-  const send = async (text: string): Promise<void> => {
+  const send = async (text: string, images?: readonly { readonly path: string }[]): Promise<void> => {
     if (activeName === null) return
     setSendError(null)
     try {
-      await sendPrompt(text, activeName, thread.view?.sessionId)
+      await sendPrompt(text, activeName, thread.view?.sessionId, images)
     } catch (error) {
       setSendError(error instanceof Error ? error.message : String(error))
     } finally {
@@ -191,10 +191,10 @@ export function App() {
     }
   }
 
-  const sendFromEmpty = async (text: string): Promise<void> => {
+  const sendFromEmpty = async (text: string, images?: readonly { readonly path: string }[]): Promise<void> => {
     setSendError(null)
     try {
-      const result = await sendPrompt(text)
+      const result = await sendPrompt(text, undefined, undefined, images)
       openSession(result.logFile, text.length > 24 ? `${text.slice(0, 24)}…` : text)
       await reload()
     } catch (error) {
@@ -291,7 +291,7 @@ export function App() {
             onViewChanges={() => { setDockOpen(true); setChangesSignal((value) => value + 1) }}
           />
         ) : (
-          <EmptyView onToggleTheme={toggleTheme} onSend={(text) => { void sendFromEmpty(text) }} />
+          <EmptyView onToggleTheme={toggleTheme} onSend={(text, images) => { void sendFromEmpty(text, images) }} />
         )}
       </main>
 

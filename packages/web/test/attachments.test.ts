@@ -4,6 +4,8 @@ import {
   上传附件,
   可以发送,
   图片发送提示,
+  图片引用,
+  图片占位文本,
   是图片附件,
   有图片附件,
   附件引用,
@@ -130,5 +132,37 @@ describe('图片发送闸', () => {
   it('没有图片附件 ⇒ 不拦（支持与否无关）', () => {
     expect(图片发送提示([成功], false)).toBeNull()
     expect(图片发送提示([], false)).toBeNull()
+  })
+})
+
+describe('图片随消息发送（模块 17）', () => {
+  const 图片2: 附件项 = {
+    id: 'att-3',
+    name: 'b.jpg',
+    state: 'ok',
+    mediaType: 'image/jpeg',
+    result: { name: 'b.jpg', path: '.daluo/uploads/b.jpg', bytes: 900, textLike: false },
+  }
+
+  it('图片引用只算已上传成功的图（按路径去重）；文本附件不算', () => {
+    expect(图片引用([成功, 图片])).toEqual([{ path: 图片.result?.path }])
+    expect(图片引用([成功])).toEqual([])
+    expect(图片引用([{ ...图片, state: 'uploading' }])).toEqual([])
+    expect(图片引用([图片, 图片2, { ...图片, id: 'att-4' }])).toEqual([
+      { path: 图片.result?.path },
+      { path: 图片2.result?.path },
+    ])
+  })
+
+  it('★ 图片不再并回正文 @path（图随 images 走；正文里再留 @path 只会诱模型读二进制）', () => {
+    expect(附件引用([成功, 图片, 图片2])).toEqual([{ path: 成功.result?.path, kind: 'file' }])
+  })
+
+  it('只发图、没打字 ⇒ 正文占位 `[图片 #N]`（`/chat` 要非空 prompt）', () => {
+    expect(图片占位文本([图片])).toBe('[图片 #1]')
+    expect(图片占位文本([图片, 图片2])).toBe('[图片 #1] [图片 #2]')
+    expect(图片占位文本([图片, 图片])).toBe('[图片 #1]')
+    expect(图片占位文本([成功])).toBe('')
+    expect(图片占位文本([])).toBe('')
   })
 })

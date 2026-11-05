@@ -89,11 +89,11 @@ import { TerminalRegistry, readGitDiff, readGitFacts, type TerminalSignal } from
 import type { PolicyProfile } from '@daluo/core'
 import type { AskQuestion } from '@daluo/core/internal'
 import { HEARTBEAT_FRAME, HEARTBEAT_MS, RESET_FRAME, followSession, resolveSessionFile } from './events.ts'
-import { fileErrorStatus, listWorkspace, rawContentType, readWorkspaceBytes, readWorkspaceText, resolveWorkspacePath, statWorkspaceVersion } from './files.ts'
+import { FileApiError, fileErrorStatus, listWorkspace, rawContentType, readWorkspaceBytes, readWorkspaceText, resolveWorkspacePath, statWorkspaceVersion } from './files.ts'
 import { backgroundRegistry, type TeamService } from '@daluo/core/internal'
 import { mapBackgroundTask, teamRoutes } from './team-panel.ts'
 import { feedbackEntries, recordFeedback, retractFeedback } from '@daluo/core/internal'
-import { activeProvider, configFilePath, loadUserConfig, normalizeProviderModels, providerNameOf, saveUserConfig, userConfigDir, visionForModel } from '@daluo/core/internal'
+import { activeProvider, configFilePath, loadUserConfig, normalizeProviderModels, providerNameOf, saveUserConfig, userConfigDir, visionForModel, type UserImage } from '@daluo/core/internal'
 import {
   listChildDirs,
   pickerRoots,
@@ -137,6 +137,7 @@ import {
   type PublicTrustPolicy,
 } from './trust.ts'
 import { decideAuth, defaultVerifier, LOCAL_PRINCIPAL, type Principal, type RequestVerifier, type Verified } from './auth.ts'
+import { resolveChatImages, threadImagesRelative } from './chat-images.ts'
 
 // 传输原语作为**包面**导出：CLI 的 `daluo serve` 要 `resolveServeHost`、嵌入方要自己挂载体时
 // 要 `evaluateTrust`/cookie 原语——它们是 spec/web-transport.md 的公开判据，不是内部细节。
@@ -166,6 +167,13 @@ export interface ChatRequest {
    *   **给空对象**（`{}`）⇒ 显式清空、**不继承**——两种"空"必须分得开，否则产品没法起一条与实体无关的 run。
    */
   meta?: Record<string, string>
+  /**
+   * 用户随这句附的图（模块 17，`spec/web-ui.md` 模块 17）：**只给工作区相对路径**
+   * （上传响应里的 `path`）。服务端自己过路径门、读字节、按字节头认类型与尺寸
+   * （不采信客户端报的 mediaType/bytes），解析成 `message/user.images` 的绝对路径引用。
+   * 缺省 = 纯文本；带图但当前模型没声明视觉输入时，core 会如实记一行「没随请求发送」。
+   */
+  images?: readonly { path: string }[]
 }
 
 /** `/answer` 的请求体（spec/ask-channel.md 决策 3）：对一条 `ask/requested` 作答。 */
@@ -1277,6 +1285,15 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           if (typeof chat.prompt !== 'string' || chat.prompt.trim() === '') {
             return json(400, { error: '缺 prompt（非空字符串）' })
           }
+          // 用户附图（模块 17）：请求里只有路径，真伪由服务端读字节判定（见 `chat-images.ts`）。
+          let 用户图: UserImage[] = []
+          try {
+            用户图 = await resolveChatImages(activeRoot, chat.images)
+          } catch (error) {
+            if (!(error instanceof FileApiError)) throw error
+            const 映射 = fileErrorStatus(error)
+            return json(映射.status, 映射.body)
+          }
           // R14：`meta` 的形状与会话标签**同一套口径**（决策 5）——先给人话，再交给 `assertLabelsOk` 的
           // 上限（32 条 / 键 64 / 值 256）。**不做宽容转换**：值不是字符串就 400，不 `String(v)` 吞下去。
           if (chat.meta !== undefined) {
@@ -1363,6 +1380,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           chatLogFile = logFile // 先占位：下面的注册与 finally 的清理都按它
           const result = await runner.run({
             prompt: chat.prompt,
+            // 图与那句话**同一条事件**（core 的 user images 通道，刀72 已接）：字节在磁盘，事件只记引用
+            ...(用户图.length === 0 ? {} : { images: 用户图 }),
             sessionId,
             logFile: (chatLogFile = logFile),
             // 会话内模型（spec/session-model.md 决策 4）：**下一个请求**生效——开跑时按
@@ -1568,7 +1587,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
           return json(404, { error: `会话文件不存在或不可读：${name}`, cause: error instanceof Error ? error.message : String(error) })
         }
         // 呈现投影在 core（`buildThread`）：页面**不重算 fold**，只做「回合 → 组件」的映射。
-        return json(200, { session: basename(file), ...buildThread(log.snapshot()) })
+        return json(200, { session: basename(file), ...threadImagesRelative(buildThread(log.snapshot()), activeRoot) })
       },
     },
     {

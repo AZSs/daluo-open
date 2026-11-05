@@ -1,7 +1,7 @@
 {
   "redline": 800,
   "files": {
-    "packages/server/src/server.ts": 4603,
+    "packages/server/src/server.ts": 4622,
     "packages/core/src/agent/team/service.ts": 1530,
     "packages/core/src/agent/runner.ts": 1301,
     "packages/core/src/session/event/schema.ts": 1085,
@@ -10,6 +10,13 @@
     "packages/plugin-boot-animation/src/client/boot-screen.js": 1072
   },
   "notes": [
+    {
+      "date": "2026-11-05",
+      "file": "packages/server/src/server.ts",
+      "from": 4603,
+      "to": 4622,
+      "reason": "模块 17「/chat 接入 image」（spec/web-ui.md 模块 17）：+19 行 = ChatRequest.images 字段与注释 7 行 + /chat 里解析附图并映射错误 8 行 + runner.run 传 images 1 行 + 全局 import 2 行 + /thread 一行换成 threadImagesRelative 1 行（校验/读字节/认类型尺寸/相对化全在新文件 `packages/server/src/chat-images.ts`）。**为什么必须在 server.ts**：/chat 与 /thread 是载体路由，工作区根（activeRoot）与运行器（runner）都是载体事实，core 不知道它们。治本路径：下次拆 server.ts 时把 /chat 处理器整段搬进 `chat-routes.ts`（触发条件：再往 /chat 请求体加字段）。"
+    },
     {
       "date": "2026-11-05",
       "file": "packages/server/src/server.ts",

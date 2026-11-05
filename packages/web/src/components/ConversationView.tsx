@@ -19,7 +19,7 @@ interface ConversationViewProps {
   readonly session: string | null
   readonly thread: ThreadState
   readonly onToggleTheme: () => void
-  readonly onSend: (text: string) => Promise<void>
+  readonly onSend: (text: string, images?: readonly { readonly path: string }[]) => Promise<void>
   readonly onStop: () => void
   readonly onBack: () => void
   /** 顶栏「轨迹」入口（整页轨迹视图）。 */
@@ -107,13 +107,13 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
     }
   }, [session])
 
-  const submit = (text: string): void => {
+  const submit = (text: string, images?: readonly { readonly path: string }[]): void => {
     const trimmed = text.trim()
     if (trimmed === '') return
     setDraft('')
     setSeconds(0)
     setSending(true)
-    void onSend(trimmed).finally(() => {
+    void onSend(trimmed, images).finally(() => {
       setSending(false)
     })
   }
