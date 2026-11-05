@@ -25,10 +25,68 @@ import { InterruptController } from './interrupt.ts'
 import { listSessions, printSessions } from './ls.ts'
 import { CliUsageError, classifyCliError, exitCodeForStopReason } from './errors.ts'
 import { EXIT } from './exit-codes.ts'
+import { cliVersion } from './version.ts'
+
+/**
+ * 用法文本（`daluo --help` / 无参数 / 未知命令共用）。
+ *
+ * 为什么抽成函数：以前只有「报错时打一遍」这一条路，于是 `daluo --help` 落成未知命令 exit 42——
+ * 显式求助被当成出错（`daluo --help | less` 直接断在 42）。同一份文本两处引用，不抄第二份。
+ */
+function 用法(): string {
+  return (
+    '用法: daluo <命令>\n' +
+    '      daluo run "<prompt>" [--resume <会话文件>] [--stream] [--plan|--no-plan] [--persona <人格文件>]\n' +
+    '                                 [--debug]  把模型 / token / 缓存断裂等诊断逐行写 stderr（缺省关）\n' +
+    '                                 [--output-format text|json|stream-json]  stdout 编码（缺省 text）\n' +
+    '                                 --plan: 只要计划（只读探索→提交计划即收尾，不改码）\n' +
+    '                                 --no-plan: 本次不自动进计划模式（缺省 auto：改动型+大工作区才进）\n' +
+    '      daluo chat [--resume <会话文件>] [--no-stream] [--debug] [--persona <人格文件>]\n' +
+    '      daluo tui ["<prompt>"]\n' +
+    '      daluo ls [--archived]        列历史会话（--archived 连归档的一起列）\n' +
+    '      daluo usage [<会话文件>]      会话 token 用量（缺省列当前目录全部会话）\n' +
+    '      daluo log [<会话文件>] [--lines <N>|--export|--repairs]   会话日志尾部检视 / 原样导出字节 / 修复账（无需凭证）\n      daluo doctor                 环境健康检查 + 日志落点（只读、无参数；无需凭证）\n' +
+    '      daluo ports [--json|--set-baseline]   本机监听端口 + 哪些属于本工作区（只读；无需凭证）\n' +
+    '      daluo tools [--json]         工具目录（真实装配面导出；只读；无需凭证）\n' +
+    '      daluo session <rename|fork|summarize|revert|import|archive|unarchive>  会话生命周期（无需凭证）\n' +
+    '      daluo rewind [ls|to <hash>]                     文件快照列表 / 回退（无需凭证）\n' +
+    '      daluo worktree [ls|create|reset|remove <name>]  并行隔离的工作树（无需凭证；建在 .daluo/worktrees/）\n' +
+    '      daluo gc [--apply]                              回收 .daluo/ 里的派生物（**缺省只看不动**）\n' +
+    '      daluo workspace <add|ls|rename|move|remove>   工作区注册表（无需凭证）\n' +
+    '      daluo queue <add|ls|rm|steer>                 输入队列（无需凭证）\n' +
+    '      daluo mcp [--all-tools]     作为 MCP server 暴露工具面（stdio；缺省只读收窄）\n' +
+    '      daluo serve [port]          起本机 HTTP 服务（只绑 loopback；启动行给浏览器链接）\n' +
+    '      daluo auth [ls|grant|revoke|clear] [--global|--project <路径>|--env <名字>]   授权总览与逐项撤销（S-01；无需凭证）\n' +
+    '      daluo memory [ls|revoke|grant] [--global|--project <路径>]   记忆授权（`daluo auth` 的兼容入口；无需凭证）\n' +
+    '      daluo persona [list|install <文件|URL>|update <id>|remove <id>|use <id>|clear|show <id>] 人格预设管理（无需凭证）\n' +
+    '      daluo config                配置 LLM 凭证（写入用户级配置）\n' +
+    '      daluo --version             打印版本号（--version / -V；无需凭证）\n' +
+    '\n选项: --trust                    信任当前目录（跳过确认，CI 用） ' +
+    '\n环境: DALUO_PROFILE=read-only|workspace|danger-full   权限档（缺省 danger-full） ' +
+    '\n      DALUO_DANGER=1             危险模式：不挂 Guardian 审查 + 权限档固定 danger-full ' +
+    '\n                                 （policy 硬墙与工具校验仍在；开启时启动行会明说）'
+  )
+}
 
 async function main() {
   const args = process.argv.slice(2)
   const command = args[0]
+
+  // `--version` / `-V`（spec/b1-cli.md §3 演进）：报版本号后退出。
+  // 放在凭证引导之前——与 ls/usage/doctor 同族：**只读、无参数、不碰配置**，
+  // 装完就能验「装的是哪个版本」（此前只认子命令，`daluo --version` 报未知命令 exit 42）。
+  // 版本号的单一来源是 `version.ts`（mcp serverInfo / TUI 落款共用），这里不另读 package.json。
+  if ((command === '--version' || command === '-V') && args.length === 1) {
+    console.log(`daluo ${cliVersion()}`)
+    return
+  }
+
+  // `--help` / `-h`：**显式求助**不是错误——打到 stdout、exit 0（与「未知命令打 stderr + 42」分开）。
+  // 不做这件事时 `daluo --help` 是「未知命令 --help」exit 42，`daluo --help | less` 会直接断。
+  if ((command === '--help' || command === '-h') && args.length === 1) {
+    console.log(用法())
+    return
+  }
 
   // 不需要 LLM 凭证的命令——先放行，不触发首次引导
   if (command === 'ls') {
@@ -175,6 +233,21 @@ async function main() {
     return
   }
 
+  // `daluo persona`：人格预设管理（list / install <文件|URL> / update / remove / use / clear / show）——
+  // spec/system-prompt.md 人格节 + spec/settings.md `agent.personaFile`。**本地状态管理、
+  // 不需要 LLM 凭证**，与 session/gc 同档，故在凭证引导之前。`install <https URL>` 是人格远程分发：
+  // 来源记录进 `<id>.source.json`，`update` 按来源重装。
+  if (command === 'persona') {
+    const { runPersonaCommand } = await import('./persona.ts')
+    const code = await runPersonaCommand(args.slice(1), {
+      cwd: process.cwd(),
+      out: (line) => process.stdout.write(`${line}\n`),
+      err: (line) => process.stderr.write(`${line}\n`),
+    })
+    if (code !== 0) process.exit(code)
+    return
+  }
+
   // `daluo mcp`：把工具面作为 MCP server 暴露（能力差距审计 B2）。**不需要 LLM 凭证**
   // （工具服务，不是 agent 会话）——故同样放在 LLM 引导之前。
   if (command === 'mcp') {
@@ -244,36 +317,8 @@ async function main() {
   const parsed = parseCliArgs(args, { valueOptions: [...VALUE_OPTIONS, 'output-format'] })
   const prompt = parsed.positional[0]
   if (command !== 'run' || !prompt) {
-    console.error(
-      '用法: daluo <命令>\n' +
-        '      daluo run "<prompt>" [--resume <会话文件>] [--stream] [--plan|--no-plan]\n' +
-        '                                 [--debug]  把模型 / token / 缓存断裂等诊断逐行写 stderr（缺省关）\n' +
-        '                                 [--output-format text|json|stream-json]  stdout 编码（缺省 text）\n' +
-        '                                 --plan: 只要计划（只读探索→提交计划即收尾，不改码）\n' +
-        '                                 --no-plan: 本次不自动进计划模式（缺省 auto：改动型+大工作区才进）\n' +
-        '      daluo chat [--resume <会话文件>] [--no-stream] [--debug]\n' +
-        '      daluo tui ["<prompt>"]\n' +
-        '      daluo ls [--archived]        列历史会话（--archived 连归档的一起列）\n' +
-        '      daluo usage [<会话文件>]      会话 token 用量（缺省列当前目录全部会话）\n' +
-        '      daluo log [<会话文件>] [--lines <N>|--export|--repairs]   会话日志尾部检视 / 原样导出字节 / 修复账（无需凭证）\n      daluo doctor                 环境健康检查 + 日志落点（只读、无参数；无需凭证）\n' +
-        '      daluo ports [--json|--set-baseline]   本机监听端口 + 哪些属于本工作区（只读；无需凭证）\n' +
-        '      daluo tools [--json]         工具目录（真实装配面导出；只读；无需凭证）\n' +
-        '      daluo session <rename|fork|summarize|revert|import|archive|unarchive>  会话生命周期（无需凭证）\n' +
-        '      daluo rewind [ls|to <hash>]                     文件快照列表 / 回退（无需凭证）\n' +
-        '      daluo worktree [ls|create|reset|remove <name>]  并行隔离的工作树（无需凭证；建在 .daluo/worktrees/）\n' +
-        '      daluo gc [--apply]                              回收 .daluo/ 里的派生物（**缺省只看不动**）\n' +
-        '      daluo workspace <add|ls|rename|move|remove>   工作区注册表（无需凭证）\n' +
-        '      daluo queue <add|ls|rm|steer>                 输入队列（无需凭证）\n' +
-        '      daluo mcp [--all-tools]     作为 MCP server 暴露工具面（stdio；缺省只读收窄）\n' +
-        '      daluo serve [port]          起本机 HTTP 服务（只绑 loopback；启动行给浏览器链接）\n' +
-        '      daluo auth [ls|grant|revoke|clear] [--global|--project <路径>|--env <名字>]   授权总览与逐项撤销（S-01；无需凭证）\n' +
-        '      daluo memory [ls|revoke|grant] [--global|--project <路径>]   记忆授权（`daluo auth` 的兼容入口；无需凭证）\n' +
-        '      daluo config                配置 LLM 凭证（写入用户级配置）\n' +
-        '\n选项: --trust                    信任当前目录（跳过确认，CI 用）',
-        '\n环境: DALUO_PROFILE=read-only|workspace|danger-full   权限档（缺省 danger-full）',
-        '\n      DALUO_DANGER=1             危险模式：不挂 Guardian 审查 + 权限档固定 danger-full',
-        '\n                                 （policy 硬墙与工具校验仍在；开启时启动行会明说）',
-    )
+    console.error(用法())
+    // 冲突解决：persona 分支的内联用法文本已合并进 用法() 函数（daluo persona 行 + run/chat 的 --persona）
     // 帮助已经打在 stderr；再抛一句**短**说明，让顶层 catch 统一走 usage 档
     // （`spec/cli-structured-output.md` §6：结构化档下所有失败都要有一行可判别错误）。
     throw new CliUsageError(command !== 'run' ? `未知命令 ${command}（用法见上方）` : '缺少 prompt（用法见上方）')
@@ -307,6 +352,12 @@ async function main() {
   // 必须放在 setupSession 之前：否则会话已装配，「静默开新会话」事实上已发生。
   const resumeMissing = missingValueError(parsed, 'resume')
   if (resumeMissing !== undefined) throw new CliUsageError(resumeMissing)
+  // 人格入口（`--persona <file>`，spec/system-prompt.md 决策 9）：缺值 fail loud；
+  // 文件读取与「设置里的默认人格」在 setupSession 里解析（那里同时管记忆归属签名，入口不各读一遍）。
+  // 放在 setupSession 之前：缺值不许等到「会话已建好」才报。
+  const personaMissing = missingValueError(parsed, 'persona')
+  if (personaMissing !== undefined) throw new CliUsageError(personaMissing)
+  const personaFile = parsed.options.get('persona')
   const resumeRaw = parsed.options.get('resume')
   // 跨 worktree / 跨项目寻址（G3-20）：本地优先，别处找到就**直接续**或给 cd 指路（提示走 stderr）。
   const resolved = resumeRaw ? await resolveResumeAcrossWorktrees(resumeRaw, process.cwd()) : undefined
@@ -325,6 +376,7 @@ async function main() {
     sessionId: `s-${Date.now()}`,
     // 确认通道：有 tty 才可用（CI/管道 → undefined，保持 fail-safe deny 语义）
     confirm: createConfirmChannel({ isTTY: Boolean(process.stdin.isTTY) }),
+    ...(personaFile !== undefined ? { personaFile } : {}),
   })
   const { llm, decision, assembly, memory, sessionId } = s
   // 续跑：用既有日志（runner restore 后自动沿用历史 sessionId）；新会话用装配时生成的路径
@@ -401,6 +453,7 @@ async function main() {
       cacheBreakpoints: s.cacheBreakpoints, // 显式缓存断点（缺省关，DALUO_LLM_CACHE_BREAKPOINTS=1 开）
       // 项目规范（AGENTS.md / CLAUDE.md）：会话建立时已读好，进静态 system（spec/system-prompt.md 决策 6）
       ...(s.projectDocs ? { projectDocs: s.projectDocs } : {}),
+      ...(s.persona !== undefined ? { coreSystem: s.persona.text, personaId: s.persona.id } : {}), // 人格核心 + 记忆归属（--persona 或设置默认人格）
       autoRecall: { store: memory.projects, limit: 5, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, // 自动相关记忆注入（动态 context，项目 scope）
       autoExtract: { store: memory.projects, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, // 自动记忆提取（run 结束后 LLM 提取四类，spec/a4-memory.md Phase 4/5）
       env: { cwd: process.cwd() }, // date 由 runner 自动锚定会话起点

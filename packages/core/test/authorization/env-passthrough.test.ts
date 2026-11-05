@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { 有可用POSIX壳 } from '../helpers/posix-shell.ts'
+
 import { bashTool } from '../../src/agent/tools/bash.ts'
 import { ENV_PASSTHROUGH_VAR, scrubbedParentEnv, setEnvPassthroughSource } from '../../src/agent/env-scrub.ts'
 import { grantedEnvNames, installEnvPassthroughFromSettings } from '../../src/authorization/env-passthrough.ts'
@@ -60,7 +62,7 @@ describe('grantedEnvNames（纯函数：谁被放行）', () => {
   })
 })
 
-describe('★ 真跑：放行 ⇒ 子进程读得到；撤销 ⇒ 读不到（这才是「授权真的生效面」）', () => {
+describe.skipIf(!有可用POSIX壳()) ('★ 真跑：放行 ⇒ 子进程读得到；撤销 ⇒ 读不到（这才是「授权真的生效面」）', () => {
   const 变量 = 'DALUO_TEST_PASS_SECRET'
 
   it('账本里放行 ⇒ bash 子进程**真的**读到了该变量', async () => {

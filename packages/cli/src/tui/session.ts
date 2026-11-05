@@ -33,6 +33,11 @@ export interface Session {
   llmConfig: LlmConfig
   decision: Context
   memory: MemoryStores
+  /**
+   * 本次会话的人格（`spec/system-prompt.md` 决策 9）：`--persona` 或设置 `agent.personaFile`
+   * 解析出的身份文本 + 记忆归属 id（setupSession 不再各入口各读一遍）。缺省 undefined = 缺省编程 agent。
+   */
+  persona?: { id: string; text: string }
   memorySession: { injected: Set<string>; used: number }
   tokenEstimator: TokenEstimator
   assemblyClose: () => Promise<void> // LSP + MCP 外部资源 close（spec/c3-lsp.md + mcp-client.md 演进）
@@ -180,6 +185,7 @@ export async function buildSession(cwd: string, resumeLog?: string, 提问?: Pro
     llmConfig: s.llmConfig,
     decision: s.decision,
     memory: s.memory,
+    ...(s.persona !== undefined ? { persona: s.persona } : {}),
     memorySession,
     tokenEstimator,
     assemblyClose: s.assembly.close,
@@ -251,6 +257,7 @@ export function runOpts(s: Session, memorySession: Session['memorySession']) {
     toolResultsDir: join(s.cwd, '.daluo', 'tool-results'),
     invariants: s.invariants, // 请求不变式检查（缺省关，DALUO_INVARIANTS=1 开）
     ...(s.projectDocs ? { projectDocs: s.projectDocs } : {}), // 项目规范（AGENTS.md/CLAUDE.md）进静态 system
+    ...(s.persona !== undefined ? { coreSystem: s.persona.text, personaId: s.persona.id } : {}), // 人格核心 + 记忆归属（--persona 或设置默认人格）
     stream: true,
     // 续跑的一致性告知（G3-19）：本版本不认识的条目被跳过时出声——
     // TUI 的面板没有通知位，故与 G3-20 的跨 worktree 提示同路走 stderr（不污染面板）。

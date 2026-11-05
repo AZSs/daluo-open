@@ -9,7 +9,8 @@ import type { ToolMetadata } from '../../src/agent/tool.ts'
 
 /** 权限策略（spec/policy.md）：cwd 白名单 + bash 禁命令。policy 返回 PreExecuteOutcome（allow/deny/ask）。 */
 
-const cwd = '/home/user/work'
+/** 平台绝对路径：POSIX 上 resolve 恒等；Windows 上 resolve('/a/b') = '<当前盘>:\\a\\b'，与 policy 内部 resolve 同一口径。 */
+const cwd = resolve('/home/user/work')
 
 /** 测试按 toolName 声明 exec，helper 补全执行元数据（policy 读 meta 而非 toolName 判分支）。 */
 function metaOf(toolName: string): ToolMetadata | undefined {
@@ -71,7 +72,7 @@ describe('createPolicy cwd 白名单', () => {
     const out = policy(call({ toolName: 'read_file', input: { path: resolve(cwd, '../etc/passwd') } }))
     expect(out.kind, '读跨界 ⇒ ask').toBe('ask')
     // 问句要说清**那个绝对路径**：用户手上只有这一句，认不出对象就等于闭眼批（刀58 的同一条纪律）
-    expect(out.kind === 'ask' ? out.question : '').toMatch(/\/etc\/passwd/)
+    expect(out.kind === 'ask' ? out.question : '').toContain(resolve(cwd, '../etc/passwd'))
   })
 
   it('write_file 绝对路径出 cwd → 拒绝', () => {

@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -37,7 +37,7 @@ function 列目录(相对目录: string): string[] {
     for (const 名 of readdirSync(绝对目录)) {
       const 绝对 = join(绝对目录, 名)
       if (statSync(绝对).isDirectory()) 走(绝对)
-      else if (名.endsWith('.ts')) 出.push(relative(仓根, 绝对))
+      else if (名.endsWith('.ts')) 出.push(relative(仓根, 绝对).split(sep).join('/'))
     }
   }
   走(join(仓根, 相对目录))

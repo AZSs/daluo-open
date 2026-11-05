@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
 
@@ -336,7 +336,7 @@ describe('外部落点 DALUO_SNAPSHOT_DIR（GitHub issue #8）', () => {
     expect(cp.ok).toBe(true)
 
     const dir = shadowGitDirOf(cwd, root)
-    expect(dir.startsWith(root + '/')).toBe(true) // ★ 真在外部根下
+    expect(dir.startsWith(root + sep)).toBe(true) // ★ 真在外部根下
     expect(await readFile(join(dir, 'HEAD'), 'utf8')).toBeTruthy() // ★ 那里真的是个 git 目录
     // ★ 项目目录里**没有** `.daluo`（没写一半、没留空目录）
     expect(existsSync(join(cwd, '.daluo'))).toBe(false)
@@ -364,7 +364,7 @@ describe('外部落点 DALUO_SNAPSHOT_DIR（GitHub issue #8）', () => {
     const cp = await createCheckpoint({ cwd, label: 'cp', env: 外部env('snap-root') })
     expect(cp.ok).toBe(true)
     const dir = shadowGitDirOf(cwd, 'snap-root')
-    expect(dir.startsWith(join(cwd, 'snap-root') + '/')).toBe(true) // ★ 相对路径拼在 cwd 下
+    expect(dir.startsWith(join(cwd, 'snap-root') + sep)).toBe(true) // ★ 相对路径拼在 cwd 下
     expect(existsSync(join(dir, 'HEAD'))).toBe(true) // ★ 真的建起来了
   })
 
@@ -390,7 +390,7 @@ describe('外部落点 DALUO_SNAPSHOT_DIR（GitHub issue #8）', () => {
 
     expect((await createCheckpoint({ cwd, label: 'cp' })).ok).toBe(true) // 不传 env ⇒ 进程环境
     expect(existsSync(join(cwd, '.daluo', 'snapshots', 'shadow.git', 'HEAD'))).toBe(true) // ★ 仍落默认
-    expect(existsSync(join(陷阱, shadowGitDirOf(cwd, 陷阱).split(陷阱 + '/')[1]!))).toBe(false) // ★ 陷阱里空着
+    expect(existsSync(join(陷阱, relative(陷阱, shadowGitDirOf(cwd, 陷阱))))).toBe(false) // ★ 陷阱里空着
   })
 
   it('★ listCheckpoints 回的 `dir` 是**当前生效**的落点（宿主据此去取）+ withFiles 数改动文件数', async () => {

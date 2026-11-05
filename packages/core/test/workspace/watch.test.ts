@@ -225,7 +225,12 @@ describe('文件订阅集（假盘面驱动）', () => {
   })
 })
 
-describe('真实监听（真跑内核，只钉「收得到」）', () => {
+/**
+ * Windows 上跳过「真监听」：本机实测 fs.watch({ recursive: true }) 会对临时目录打出**事件风暴**
+ * （单次写入触发数千条 rename），vitest worker 直接被打死（Channel closed）。这是本机盘面/安全软件
+ * 与 ReadDirectoryChangesW 的环境差异，不是被测行为；macOS（FSEvents）与 Linux（inotify）上恒跑。
+ */
+describe.skipIf(process.platform === 'win32')('真实监听（真跑内核，只钉「收得到」）', () => {
   /**
    * 盘面要「武装」需要一点时间（FSEvents 后端实测几十毫秒到几百毫秒），而 `fs.watch` 是**只看之后**
    * 的。所以第一次写入要**重试**——这不是把判据放宽，是别让判据跟武装窗口赛跑（本仓在「探针比事件早」

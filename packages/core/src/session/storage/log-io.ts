@@ -23,6 +23,7 @@ import {
   type TornTailInfo,
   versionHeaderLine,
 } from './jsonl.ts'
+import { truncateForRollback } from './rollback.ts'
 
 /** append 一行 JSONL（空文件先写版本头；fsync 后返回；写失败回滚到写前大小，不留半行）。
  *
@@ -51,11 +52,7 @@ export async function appendEventLine(file: string, line: string): Promise<void>
     success = true
   } finally {
     if (!success && 写前 >= 0) {
-      try {
-        await handle.truncate(写前)
-      } catch {
-        // 回滚失败时仍把原始写错误抛给调用方。
-      }
+      await truncateForRollback(file, 写前, handle)
     }
     await handle.close()
   }

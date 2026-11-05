@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { 有POSIX权限位 } from '../helpers/posix-shell.ts'
+
 import { 合并lsp配置, 命令在路径, 探测lsp服务 } from '../../src/lsp/detect.ts'
 import { lspDetectEnabled } from '../../src/lsp/env.ts'
 
@@ -27,7 +29,7 @@ afterEach(() => {
 })
 
 describe('命令在路径', () => {
-  it('★ 只看**可执行**的文件：一个 644 的同名文件不是能跑的 server', () => {
+  it.skipIf(!有POSIX权限位) ('★ 只看**可执行**的文件：一个 644 的同名文件不是能跑的 server', () => {
     const bin = tempDir()
     writeFileSync(join(bin, 'my-server'), '#!/bin/sh\n', 'utf8')
     chmodSync(join(bin, 'my-server'), 0o755)

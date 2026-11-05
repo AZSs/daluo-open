@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
@@ -17,7 +18,7 @@ import { externalDepsOfCore, optionalDepsOfCore, 发布manifestOf } from '../../
  * **期望值不抄实现**：清单从 `packages/core/package.json` 现读（那才是声明的地方），
  * 产物从 `发布manifestOf` 拿——两边独立，哪边单方面改都会红。
  */
-const 仓根 = new URL('../../../../', import.meta.url).pathname
+const 仓根 = fileURLToPath(new URL('../../../../', import.meta.url))
 const 读manifest = (相对: string): Record<string, unknown> =>
   JSON.parse(readFileSync(join(仓根, 相对), 'utf8')) as Record<string, unknown>
 

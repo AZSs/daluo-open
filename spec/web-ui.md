@@ -4113,3 +4113,39 @@ web 全套 119 条全绿；`npm run typecheck` 0；`npm run build -w @daluo/web`
 **活体 CDP**（真 serve + 真会话列表，仓库工作区）：点「⇅」菜单出现三组选项；选「单列表」⇒ 1 个「全部会话」分组 / 138 行；选「按工作区树」⇒ `myproject`（父，无行）+ `daluo`（子，138 行）；选「仅显示已归档」⇒ 主列表空（本机无归档）；localStorage = `{"grouping":"tree","sorting":"manual","filter":"all"}`（点选即持久化）。控制台零错误。
 
 **边界（如实记）**：① 树是**两级**（父目录 → 工作区），不是任意深度递归；② 「全部对话（显示已归档）」保留底部可折叠归档区（不做归档行内联混排）；③ 「仅显示已归档」时归档区强制展开、不再响应折叠（无意义）；④ 偏好是本机 localStorage，不跨设备/不进 `/settings`；⑤ 标题搜索跨工作区，内容全文搜索仍按活动根（未变）。
+
+
+---
+
+## 决策 72：设置面板加「人格」页——列预设 / 设默认 / 清空（2026-11-01）
+
+**背景**：人格链路（`spec/system-prompt.md` 决策 9）此前只有命令行入口（`--persona`、`daluo persona use`）。网页用户没有入口，只能手改设置文件。
+
+**决策**：设置面板加第四页「人格」（`#setpage-persona`，nav `setnav-persona`），数据与写入复用既有 `/settings`：
+
+- `GET /settings` 的 `values` 增 `personaFile`（当前默认，`null` = 未设置），响应体增 `personas: [{ id, file, scope: 'user'|'project', current }]`；`current` 按**真实路径**比对（同一个 id 可能用户级/项目级都有——路径才是「哪一份」）。
+- `POST /settings { personaFile }`：字符串 = 设默认（服务端先按真实路径校验可读，坏路径 400，**不写坏设置**）；`null` / `''` = 清空回到缺省编程 agent；其它类型 400。
+- 页面行（`setrow`）：id + 「用户级/项目级 · 路径」+ 当前默认标记，或「设为默认」按钮；「恢复缺省」按钮；回执走 `#setnote`（面板内，不进会话流）。
+- 口径如实：写的是**新会话**默认，当前会话已发出的 system 不会变——页面文案直接写明，不假装即时生效。
+
+**边界（初版）**：这一页只做「选择 + 清空」，不做人格编辑器（编辑 md 属文件管理，先交给编辑器/CLI）；不做人格市场（见决策 9 的远程分发小节）。
+
+**演变（2026-11-01，同日）**：初版边界里的「不做编辑器」被用户需求推翻（截图对照 dsh 的「Agent 预设」），改为三入口：
+
+- **新建**：人格页加「＋ 新建人格」（`#persona-form`：id / 模板 / 范围 / 全文 / 立即设为默认）。写入 `POST /personas`（id `^[a-z0-9][a-z0-9._-]{0,40}$`、正文非空、≤ 256KB、同名已存在拒——`overwrite` 参数为后续编辑预留，本期页面不传）。写的是**同一目录约定**（用户级 `<configHome>/personas/`、项目级 `<cwd>/.daluo/personas/`）——网页不是第二套存储。
+- **从模板新建**：`PERSONA_TEMPLATES`（空白九节骨架 / 桌面助手 / 苏格拉底 / 解释者）只在页面里，选模板填充 textarea，之后仍是普通文件，可被 CLI 管理。
+- **「让 Agent 帮我创建」**：不写文件，只把一句话放进新会话输入框，由 agent 自己用 `daluo persona install` / 编辑收尾。原则：**让 agent 学会用 daluo 自己，不在模板里开第二份 API 文档**（dsh 先例：prompt 里说「读 Cordis 文档而不是自己猜」，不贴 SDK 清单）。
+
+**页脚版本描述（同日）**：侧栏底部 `#appver` 显示 `daluo v<版本>`；版本由宿主注入（`daluo serve` 传 `cliVersion()`），**不用 server 包自己的 package.json 版本**（monorepo 里两包各自升，页脚要报用户真正在跑的那个）；不注入时空着，不报一个错的数。
+
+**边界（更新）**：人格仍是装配期读一次的文本（新建改的是文件，不热改已发出的 system）；「让 Agent 帮我创建」依赖 agent 自己会读文档，不保证成功；**编辑已有预设**（行内改一份已装人格）本期没做——`overwrite` 是端点预留，页面入口等真实编辑诉求再补（现走 CLI 或编辑器改文件）。
+
+**版式对齐 dsh 设置面板（2026-11-01，同日）**：用户截图对照 dsh「设置 → Agent 预设」，要求 daluo 也做成圆角卡片。改的是**版式不是功能**：
+
+- 左导航：`.setnavtitle`「设置」+ `.setgrouphead`「配置」+ 四项各带内联 SVG 图标（齿轮/卡片/四宫格/人像），当前项浅灰底圆角高亮。
+- 内容区 header：页标题 `#set-title` 在左（随导航切换「通用设置/模型/插件/人格」），「打开配置文件」与关闭按钮在右；页内不再重复标题。
+- 人格页：`.persona-grid` 两列网格；`.persona-card` 圆角 12、模块底色、名字 14/500 + 用户级/项目级 tag + 「当前默认」tag；路径 mono 两行截断；底部「当前生效」文字链。自定义区两张虚线卡（`persona-newcard`）：＋ 新建人格 / 让 Agent 帮我创建。
+- 「打开配置文件」：daluo 网页没有本地「打开文件」能力——如实 note 设置文件路径与生效方式（保存后重启服务生效），不伪造一个打不开的按钮（与本 spec「不摆假能力」同一条纪律）。
+- 判据（`packages/server/test/ui.test.ts`）：「★ 设置面板逐字对 dsh」（setnavtitle/setgrouphead/四个 navcell/SVG ≥4/set-title/settings-open-config/`SET_TITLES`）与「★ 人格页是卡片网格」（persona-grid/persona-section/persona-newcard/persona-actions/卡片渲染字符串）。
+
+**文案口径（2026-11-01，同日，`348e6100`）**：页面文案不写**设置键名**（`agent.personaFile`）、**CLI 命令**（`daluo persona install` / `daluo config set`）、**环境变量名**（`DALUO_PROFILE`）、**目录结构**与 mode 值（`mode 0600`）——那些是给维护者看的实现细节，写进界面等于把内部结构外露。用户该看到的只有「做什么、怎么生效、边界在哪」（例：人格页写「人格对**新会话**生效；已经开始的会话不变」，不写键名）。判据：`ui.test.ts` 断言 HTML 不含 `agent.personaFile` / `daluo persona install`；`ui-dsh-metrics.test.ts` / `model-catalog.test.ts` / `session-model.test.ts` 同步断言新话术。

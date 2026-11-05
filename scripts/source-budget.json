@@ -1,15 +1,29 @@
 {
   "redline": 800,
   "files": {
-    "packages/server/src/server.ts": 4632,
+    "packages/server/src/server.ts": 4726,
     "packages/core/src/agent/team/service.ts": 1530,
-    "packages/core/src/agent/runner.ts": 1301,
+    "packages/core/src/agent/runner.ts": 1344,
     "packages/core/src/session/event/schema.ts": 1085,
     "packages/core/src/terminal/session.ts": 868,
     "packages/core/src/session/storage/jsonl.ts": 809,
     "packages/plugin-boot-animation/src/client/boot-screen.js": 1072
   },
   "notes": [
+    {
+      "date": "2026-11-05",
+      "file": "packages/server/src/server.ts",
+      "from": 4632,
+      "to": 4726,
+      "reason": "合并 origin/master（人格系统 15 个 commit）后的**入账补记**：远端分支的 `feat(persona)` 在 server.ts 加了人格设置/列表/新建/远程分发相关路由与 `/settings` 字段（+94 行），但远端没同步 `scripts/source-budget.json`；本 merge 把两边的变化合到一起后棘轮才看见差额。**已先治本**：人格的业务实现（`core/session/personas.ts`、CLI 分发、schema）都在各自模块；server.ts 只留路由接线。治本路径：与账本里既有的「下次拆 server.ts」同一触发条件（再把设置/人格路由搬去 `settings-routes.ts`）。"
+    },
+    {
+      "date": "2026-11-05",
+      "file": "packages/core/src/agent/runner.ts",
+      "from": 1301,
+      "to": 1344,
+      "reason": "合并 origin/master（人格系统 15 个 commit）后的**入账补记**：远端为 `--persona` / system-prompt 分层加了 +43 行注入与运行接线（`coreSystem` / persona 文件 / 记忆归属），但未同步账本。**已先治本**：人格内容的解析/模板/隔离在 `core/session/personas.ts` 与 `core/memory`，runner 只留装配接线。治本路径：把 persona 装配抽成 `agent/persona-assembly.ts`（触发条件：下次再往 runner 加人格相关字段）。"
+    },
     {
       "date": "2026-11-05",
       "file": "packages/server/src/server.ts",

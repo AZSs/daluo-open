@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { 有可用POSIX壳 } from '../helpers/posix-shell.ts'
+
 import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { 整份查看的文件 } from '../../src/agent/shell-views.ts'
@@ -82,7 +84,7 @@ describe('整份查看的识别（纯函数）', () => {
   })
 })
 
-describe('整份 `cat` 之后 write_file 放行（G2-10）', () => {
+describe.skipIf(!有可用POSIX壳()) ('整份 `cat` 之后 write_file 放行（G2-10）', () => {
   it('★ `cat <文件>`（输出完整）⇒ 之后 write 该文件**不再要求 read_file**，且内容真写进去了', async () => {
     const cwd = await tempDir()
     const 文件 = join(cwd, 'a.txt')

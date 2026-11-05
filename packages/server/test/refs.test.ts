@@ -1,3 +1,4 @@
+import { mkdtempSync, rmSync, symlinkSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,6 +8,22 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { LlmClient } from '@daluo/core'
 import { MAX_RESULTS } from '../src/refs.ts'
 import { createDaluoServer } from '../src/server.ts'
+
+/**
+ * 建软链需要特权（Windows 普通用户没有 SeCreateSymbolicLinkPrivilege）。没有就跳过：
+ * 判据是「软链不跟随」，不是「这台机器有没有权限建软链」。
+ */
+const 有软链权限 = ((): boolean => {
+  const d = mkdtempSync(join(tmpdir(), 'daluo-symlink-probe-'))
+  try {
+    symlinkSync(d, join(d, 'probe'))
+    return true
+  } catch {
+    return false
+  } finally {
+    rmSync(d, { recursive: true, force: true })
+  }
+})()
 
 /**
  * `@` 引用候选发现（spec/file-reference.md，M2-2）。判据重心是上游那套**筛选纪律**：
@@ -109,7 +126,7 @@ describe('`@` 引用候选（spec/file-reference.md）', () => {
     }
   })
 
-  it('★ 判据 3：越界与成环——软链不跟随（自引用软链不许把磁盘走穿），`..` 前缀回空', async () => {
+  it.skipIf(!有软链权限)('★ 判据 3：越界与成环——软链不跟随（自引用软链不许把磁盘走穿），`..` 前缀回空', async () => {
     const dir = await tempDir()
     await mkdir(join(dir, 'sub'), { recursive: true })
     await writeFile(join(dir, 'sub', 'real.txt'), 'x')

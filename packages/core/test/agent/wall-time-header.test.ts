@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { 有可用POSIX壳 } from '../helpers/posix-shell.ts'
+
 import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { createPolicy } from '../../src/agent/policy.ts'
@@ -88,7 +90,7 @@ describe('耗时头（G2-63）', () => {
     expect(加耗时头('正文', 120)).toBe('[耗时 0.1s]\n正文')
   })
 
-  it('★ 真跑：bash 的正文带上一行耗时，数值与真等的时间对得上', async () => {
+  it.skipIf(!有可用POSIX壳()) ('★ 真跑：bash 的正文带上一行耗时，数值与真等的时间对得上', async () => {
     const dir = await tempDir()
     const 结果 = await 跑一轮(
       [{ toolCalls: [call('b1', 'bash', { command: 'sleep 0.4; echo 完事' })] }, { content: '好' }],

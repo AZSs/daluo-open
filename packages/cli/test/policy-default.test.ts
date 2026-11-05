@@ -1,6 +1,6 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { assembleDecisionContext, dispatchPreExecute, type DecisionAssembly, type ToolMetadata } from '@daluo/core'
@@ -31,7 +31,8 @@ afterEach(async () => {
 async function assemble(): Promise<DecisionAssembly> {
   const home = await mkdtemp(join(tmpdir(), 'daluo-cli-plugins-'))
   homes.push(home)
-  const asm = await assembleDecisionContext({ builtinTools: [], cwd: '/ws', env: {}, home, quiet: true })
+  const 工作区 = resolve('/ws')
+  const asm = await assembleDecisionContext({ builtinTools: [], cwd: 工作区, env: {}, home, quiet: true })
   assemblies.push(asm)
   return asm
 }
@@ -51,8 +52,8 @@ describe('assembleDecisionContext（三入口共用的默认安全装配）', ()
 
     const ok = await dispatchPreExecute(ctx, { toolCallId: 'o', toolName: 'bash', input: { command: 'echo hi' }, meta: metaOf('bash') })
     const input = (ok.kind === 'allow' ? ok.input : {}) as { cwd?: string; sandbox?: { workspace?: string } }
-    expect(input.cwd).toBe('/ws')
-    expect(input.sandbox).toEqual({ workspace: '/ws' }) // darwin sandbox-exec 激活键
+    expect(input.cwd).toBe(resolve('/ws'))
+    expect(input.sandbox).toEqual({ workspace: resolve('/ws') }) // darwin sandbox-exec 激活键
   })
 
   it('read_file 逃逸 cwd 外 → 问（刀60：读跨根改成问一句；无通道的入口仍 fail-safe 拒）', async () => {

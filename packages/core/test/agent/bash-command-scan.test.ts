@@ -10,12 +10,14 @@
  */
 
 import { describe, expect, it } from 'vitest'
+import { resolve } from 'node:path'
 
 import { 扫描命令, 可自动放行段 } from '../../src/agent/bash-command-scan.ts'
 import { createPolicy, SAFE_READONLY_PROGRAMS, type PolicyConfig } from '../../src/agent/policy.ts'
 import type { PreExecuteOutcome } from '../../src/hooks/decision-points.ts'
 
-const cwd = '/home/user/work'
+// 绝对 POSIX 路径：POSIX 上就是它本身，Windows 上被 `resolve` 成本盘根（policy 内部同样 resolve，口径一致）。
+const cwd = resolve('/home/user/work')
 
 /** 走**真 policy**（不是手造判定）：只有 policy 的门才能证明「接线了」。 */
 function 判(command: string, 配置: Partial<PolicyConfig> = {}): PreExecuteOutcome {

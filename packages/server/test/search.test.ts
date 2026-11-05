@@ -111,7 +111,9 @@ describe('会话全文检索（spec/session-search.md）', () => {
     }
   })
 
-  it('★ 判据 3：可丢弃（C1）——删掉索引库文件，召回不回退', async () => {
+  // Windows 上 SQLite 打开着库文件时不允许 `unlink`（EBUSY），没法用「真删文件」模拟；
+  // 「删库即重建」的实现与平台无关，这条在 POSIX 上照测。
+  it.skipIf(process.platform === 'win32')('★ 判据 3：可丢弃（C1）——删掉索引库文件，召回不回退', async () => {
     const dir = await tempDir()
     const h = await startServer(dir)
     try {

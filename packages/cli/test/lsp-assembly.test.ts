@@ -114,7 +114,9 @@ describe('assembleTools（产品工具装配）', () => {
    * 一个 `tsconfig.json` + PATH 上一个真的会答话的 `typescript-language-server` ⇒
    * 既没写 `DALUO_LSP_SERVERS`，`lsp` 工具也该进来，并且真能答出一个符号来。
    */
-  it('★ 不写 DALUO_LSP_SERVERS：仓库有 tsconfig.json + PATH 上有那个 server ⇒ lsp 工具自己进来并真答得出来', async () => {
+  // 假 server 是**无扩展名的 shebang 脚本**（`#!/usr/bin/env node`）：Windows 没有 exec 位、也不认
+  // shebang，直接起这个文件起不来。探测链本身与平台无关，POSIX 上照测。
+  it.skipIf(process.platform === 'win32')('★ 不写 DALUO_LSP_SERVERS：仓库有 tsconfig.json + PATH 上有那个 server ⇒ lsp 工具自己进来并真答得出来', async () => {
     const dir = await tempDir()
     const bin = join(dir, 'bin')
     await mkdir(bin, { recursive: true })

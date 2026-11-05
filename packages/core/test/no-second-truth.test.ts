@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
@@ -167,9 +167,9 @@ describe('没有第二真相：真相路径不读派生索引（spec/no-second-t
   })
 })
 
-/** 把「从某文件出发的相对 import」规范化成仓根相对路径。 */
+/** 把「从某文件出发的相对 import」规范化成仓根相对路径（仓根相对一律正斜杠：Windows 的 relative 给反斜杠）。 */
 function 归一化(从文件: string, 相对路: string): string {
-  let 全 = relative(仓根, resolve(仓根, dirname(从文件), 相对路))
+  let 全 = relative(仓根, resolve(仓根, dirname(从文件), 相对路)).split(sep).join('/')
   if (!/\.(ts|tsx|json)$/.test(全)) 全 += '.ts'
   return 全
 }

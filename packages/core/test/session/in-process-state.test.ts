@@ -34,14 +34,14 @@ const 第一方面: string[] = [
 type 读源码 = (文件: string) => string
 type 一条命中 = { file: string; symbol: string }
 
-/** 递归列出一个相对目录下的全部 `.ts`（相对仓根的路径）。 */
+/** 递归列出一个相对目录下的全部 `.ts`（相对仓根的路径，**一律正斜杠**——注册表按 POSIX 形态书写）。 */
 function 列目录(相对目录: string): string[] {
   const 出: string[] = []
   const 走 = (绝对: string): void => {
     for (const 名 of readdirSync(绝对)) {
       const 全 = join(绝对, 名)
       if (statSync(全).isDirectory()) 走(全)
-      else if (全.endsWith('.ts')) 出.push(relative(仓根, 全))
+      else if (全.endsWith('.ts')) 出.push(relative(仓根, 全).split('\\').join('/'))
     }
   }
   走(resolve(仓根, 相对目录))

@@ -164,6 +164,8 @@ export interface WebHtmlOptions {
   pageScripts: readonly string[]
   /** 产物目录（缺省 `resolveWebDir()`；判据注入用）。 */
   dir?: string
+  /** 宿主注入的版本（`daluo serve` 传 `cliVersion()`）；不注入 = 页面不显示版本。 */
+  version?: string
 }
 
 /**
@@ -179,6 +181,11 @@ export function webHtml(options: WebHtmlOptions): string {
   const dir = options.dir ?? resolveWebDir()
   const html = readWebIndex(dir)
   const 脚本 = options.pageScripts.map((src) => `<script src="${escapeAttr(src)}"></script>`).join('')
+  // 版本由宿主注入（`daluo serve` 的 cliVersion）；React 页面是客户端渲染，服务端只能把读数放进
+  // 启动脚本，Sidebar 启动时读它显示（不注入 ⇒ 两个全局都不存在，页面不报版本）。
+  const 版本 = options.version === undefined || options.version === ''
+    ? ''
+    : `<script>window.__DALUO_VERSION__=${JSON.stringify(options.version)};window.__DALUO_VERSION_LABEL__=${JSON.stringify(`daluo v${options.version}`)}</script>`
   const 主题 = `<style id="user-theme">${escapeHtml(options.themeCss)}</style>`
   const 脚本锚 = html.indexOf(MODULE_SCRIPT)
   if (脚本锚 < 0) {
@@ -195,7 +202,7 @@ export function webHtml(options: WebHtmlOptions): string {
     )
   }
   // 先插脚本（位置靠前），再插主题：主题锚点不会被前一步挪动（脚本锚点在前、head 尾在后）
-  const 带脚本 = html.slice(0, 脚本锚) + 脚本 + html.slice(脚本锚)
+  const 带脚本 = html.slice(0, 脚本锚) + 脚本 + 版本 + html.slice(脚本锚)
   const 主题锚2 = 带脚本.indexOf(HEAD_END)
   return 带脚本.slice(0, 主题锚2) + 主题 + 带脚本.slice(主题锚2)
 }
@@ -257,6 +264,8 @@ export interface WebRoutesDeps {
   uiCsp: string
   /** 产物目录（缺省按 `resolveWebDir()` 分档）。 */
   webDir?: string
+  /** 宿主版本（`opts.version`；不传 = 页面不显示版本）。 */
+  version?: () => string
 }
 
 /**
@@ -277,6 +286,7 @@ export async function webShell(deps: WebRoutesDeps): Promise<Response> {
       themeCss: deps.themeCss(),
       pageScripts: asm.page.listScripts().map((脚本) => 脚本.src),
       dir: resolveWebDir(deps.webDir),
+      ...(deps.version === undefined ? {} : { version: deps.version() }),
     }),
     {
       status: 200,

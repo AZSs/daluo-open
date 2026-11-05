@@ -22,6 +22,10 @@ import { AgentRunner } from '../../src/agent/runner.ts'
 import { EventLog } from '../../src/session/event-log.ts'
 import { LlmClient } from '../../src/llm/client.ts'
 import { daluoTools } from '../../src/agent/tools/index.ts'
+import { 能跑真verify命令 } from '../helpers/real-verify-env.ts'
+
+// 机器条件（真 make + 认得 Windows 绝对路径的 POSIX shell）不满足时如实跳过，理由见 helper 文件头。
+const 跳过真verify = !能跑真verify命令()
 
 interface NodeSpec {
   id: string
@@ -139,7 +143,7 @@ async function writeVerifyFixture(dir: string, name: string, mode: 'pass' | 'fai
 }
 
 describe('workflow 波间门（真 AgentRunner + 真 bash 工具）', () => {
-  it('★①本波声明的 verify 真跑且失败 ⇒ 余下 node 全 skipped（不静默放行），汇总带门失败原因', async () => {
+  it.skipIf(跳过真verify)('★①本波声明的 verify 真跑且失败 ⇒ 余下 node 全 skipped（不静默放行），汇总带门失败原因', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'daluo-wfg-fail-'))
     try {
       const { cmd, marker } = await writeVerifyFixture(dir, 'failing', 'fail')
@@ -165,7 +169,7 @@ describe('workflow 波间门（真 AgentRunner + 真 bash 工具）', () => {
     }
   })
 
-  it('②verify 通过 ⇒ 后续波正常执行（正例对照，防「一律拦」）', async () => {
+  it.skipIf(跳过真verify)('②verify 通过 ⇒ 后续波正常执行（正例对照，防「一律拦」）', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'daluo-wfg-pass-'))
     try {
       const { cmd, marker } = await writeVerifyFixture(dir, 'passing', 'pass')
@@ -240,7 +244,7 @@ describe('workflow 波间门（真 AgentRunner + 真 bash 工具）', () => {
     }
   })
 
-  it('⑤自愈复评：首次失败、复评通过 ⇒ 放行（有界一次）', async () => {
+  it.skipIf(跳过真verify)('⑤自愈复评：首次失败、复评通过 ⇒ 放行（有界一次）', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'daluo-wfg-heal-'))
     try {
       const { cmd, marker, seen } = await writeVerifyFixture(dir, 'flaky', 'fail-once')

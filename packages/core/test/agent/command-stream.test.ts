@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { 有可用POSIX壳 } from '../helpers/posix-shell.ts'
+
 import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { 命令流, 建命令通道, 命令尾部上限, type 命令帧 } from '../../src/agent/command-stream.ts'
@@ -117,7 +119,7 @@ describe('命令流集（纯登记）', () => {
   })
 })
 
-describe('真 run 里的命令流（G2-44）', () => {
+describe.skipIf(!有可用POSIX壳()) ('真 run 里的命令流（G2-44）', () => {
   it('★ 边跑边推：第一块输出**早于**收场帧几百毫秒到（不是退出时一次性灌）', async () => {
     const cwd = await tempDir()
     // 先打一行、停 0.8s、再打一行：只有真的「边跑边推」才会看到第一块**早到**

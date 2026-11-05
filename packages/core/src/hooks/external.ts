@@ -16,7 +16,7 @@
  * ③**失败与拦截是两件事**：脚本崩了（退出码非 0 非 2）不等于它说"不行"，缺省按 `失败策略: open`
  *   放过去、把失败原因如实带出；`exit 2` 才是用户明示的 block（`stderr` 当原因）。
  */
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { inlineElide } from '../agent/tool-result-budget.ts'
 
 /** 一条 hook 的缺省超时。够跑 lint/格式化，又短到用户不会以为「卡住了」。 */
@@ -167,6 +167,27 @@ export interface HookRunInput {
   toolResponse?: unknown
 }
 
+/**
+ * hook 的 shell：POSIX 恒 `/bin/sh`（spec 口径，行为不变）；Windows 上没有 `/bin/sh` 这个路径，
+ * 走 PATH 里的 `sh`（Git for Windows/MSYS 提供）。只影响 win32，macOS/Linux 逐字不变。
+ */
+const hookShell = (): string => (process.platform === 'win32' ? 'sh' : '/bin/sh')
+
+/**
+ * 到点 / 超限后杀进程。POSIX 上 `SIGKILL` 杀的就是那个 `sh`；Windows 上 `kill()` 只杀 `sh` 本身，
+ * 它派生的子进程（`sleep`、`node`…）会继续跑并占着管道 ⇒ `close` 迟迟不来，"到点返回"就落不了地。
+ * 用 `taskkill /T` 整棵树杀掉。只影响 win32，macOS/Linux 走原来的 `kill`。
+ */
+function 杀掉子树(子: ChildProcess): void {
+  if (process.platform === 'win32' && 子.pid !== undefined) {
+    try {
+      spawnSync('taskkill', ['/pid', String(子.pid), '/T', '/F'], { stdio: 'ignore' })
+      return
+    } catch { /* taskkill 不可用 ⇒ 退化为普通 kill */ }
+  }
+  子.kill('SIGKILL')
+}
+
 /** 真跑一次 hook：spawn `/bin/sh -c`，stdin 递 JSON，超时与输出上限都在这里收口。 */
 export async function runExternalHook(
   cfg: ExternalHookConfig,
@@ -181,7 +202,7 @@ export async function runExternalHook(
     tool_input: 输入.toolInput,
     ...(输入.toolResponse !== undefined ? { tool_response: 输入.toolResponse } : {}),
   })
-  const 子 = spawn('/bin/sh', ['-c', cfg.命令], {
+  const 子 = spawn(hookShell(), ['-c', cfg.命令], {
     cwd: opts.cwd ?? 输入.cwd,
     env: { ...process.env, ...opts.env },
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -196,7 +217,7 @@ export async function runExternalHook(
     stdout += 块
     if (stdout.length > MAX_HOOK_STDOUT_CHARS) {
       溢出 = true
-      子.kill('SIGKILL')
+      杀掉子树(子)
     }
   })
   子.stderr.setEncoding('utf8')
@@ -205,7 +226,7 @@ export async function runExternalHook(
   })
   const 定时 = setTimeout(() => {
     超时 = true
-    子.kill('SIGKILL')
+    杀掉子树(子)
   }, cfg.超时ms ?? DEFAULT_HOOK_TIMEOUT_MS)
   const 码 = await new Promise<number | null>((落) => {
     子.on('close', (c) => { 落(c) })

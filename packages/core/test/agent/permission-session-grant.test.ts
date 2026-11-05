@@ -11,6 +11,7 @@ import { executeCall } from '../../src/agent/tool-dispatch.ts'
 import { setSandboxProbe } from '../../src/agent/tools/sandbox.ts'
 import { EventLog } from '../../src/session/event-log.ts'
 import { createAskChannel, type AskChannel } from '../../src/session/ask-channel.ts'
+import { 有可用POSIX壳 } from '../helpers/posix-shell.ts'
 import type { AskRequest } from '../../src/session/fold.ts'
 import { createSessionGrants, type SessionGrants } from '../../src/authorization/session-grants.ts'
 import type { Tool } from '../../src/agent/tool.ts'
@@ -99,7 +100,9 @@ async function 跑bash(
 }
 
 describe('本会话总是允许：授予真的免掉后续确认（真通道 + 真 policy）', () => {
-  it('★ 第一次选 allow-session ⇒ 授予进账本；第二次**不再问**（日志里没有新的 ask/requested）', async () => {
+  // 这条要真跑 bash（`echo alpha`）拿输出；Windows 上 bash 工具只有 WSL 可走、拿不到输出。
+  // 授予逻辑本身与平台无关，POSIX 上照测。
+  it.skipIf(!有可用POSIX壳())('★ 第一次选 allow-session ⇒ 授予进账本；第二次**不再问**（日志里没有新的 ask/requested）', async () => {
     const dir = await tempDir()
     const log = await EventLog.restore(join(dir, 's.jsonl'))
     await log.append({ sessionId: 's1', seq: 1, ts: '2026-09-22T00:00:00.000Z', type: 'session/created' })

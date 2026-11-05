@@ -91,7 +91,8 @@ describe('构造器（安装脚本，X1 形态——第 8 轮端到端全绿的�
 
 describe('enforcement 与生产链（不得把 partial 当 full；full 先 partial 后）', () => {
   it('★ unshare 的 enforcement 必须是 partial（根树只读是真的，/tmp、/mnt 等独立挂载不在栅栏内）', () => {
-    setSandboxChains({ darwin: ['unshare'] })
+    // 这台机器是什么平台都要走同一套注入链：win32 也给同名链，否则在 Windows 上会落到「无后端」
+    setSandboxChains({ darwin: ['unshare'], win32: ['unshare'] })
     setSandboxProbe((b) => b === 'unshare')
     const av = sandboxAvailability()
     expect(av.backend).toBe('unshare')
@@ -131,7 +132,7 @@ describe('验证探针：通过 = 栅栏真立起来了（不是「能起进程�
 
 describe('链序与云端获救（分派走 resolveChainForShape 的链序，不是平台后门）', () => {
   it('★ 云端获救：bwrap 可写形状挂（容器原文）⇒ 落 unshare 档，launch 给出完整的 spawn argv', async () => {
-    setSandboxChains({ darwin: ['bwrap', 'unshare'] })
+    setSandboxChains({ darwin: ['bwrap', 'unshare'], win32: ['bwrap', 'unshare'] })
     setSandboxProbe((b) => b === 'unshare')
     setBwrapRun(() => ({ status: 1, stderr: BIND_FAIL }))
     const launch = await sandboxLaunch('/ws', {})
@@ -147,7 +148,7 @@ describe('链序与云端获救（分派走 resolveChainForShape 的链序，不
   })
 
   it('★ full 优先：同一形状 bwrap 也能起 ⇒ 用 bwrap（链序 full 先 partial 后，不倒挂）', async () => {
-    setSandboxChains({ darwin: ['bwrap', 'unshare'] })
+    setSandboxChains({ darwin: ['bwrap', 'unshare'], win32: ['bwrap', 'unshare'] })
     setSandboxProbe((b) => b === 'unshare')
     setBwrapRun(() => ({ status: 0, stderr: '' }))
     const launch = await sandboxLaunch('/ws', {})
@@ -166,7 +167,7 @@ describe('bash 结果写明哪档（降级不静默）', () => {
 
 describe('可诊断性：每一档的失败原因都进拒门文案（云端第 5 轮的教训）', () => {
   it('★ bwrap 挡在前面时，unshare 的判负原因不再被吞——detail 同时带两档的原文，拒门文案原样带出', async () => {
-    setSandboxChains({ darwin: ['bwrap', 'unshare'] })
+    setSandboxChains({ darwin: ['bwrap', 'unshare'], win32: ['bwrap', 'unshare'] })
     setSandboxProbe(undefined) // 真分派：能力探针走 DEFAULT_PROBES（探针真跑，stderr 才有留档）
     setBwrapRun(() => ({ status: 1, stderr: BIND_FAIL }))
     setUnshareRun(() => ({ status: 4, stderr: 'mount: /: permission denied' })) // 第 5 轮 U1 的原文形态

@@ -321,6 +321,35 @@ tool 循环里末条是 `tool` role，末尾 push 一个 `user` 消息**会被�
   daluo 的块走 **user 侧 + 日志权威 + append-only**（决策 7），**不需要折回**。这条差异单独写进
   下面的「与上游的取舍」表，防后人照抄。
 
+### 9. 人格核心可替换（`coreSystem` / `--persona <file>`，2026-11-01）
+
+前面 1–8 节都在调这份**编程 agent** 的 system；但「人格 Agent」（同一个运行时换一个身份：助手 / 角色 / 陪伴）此前做不了——`assembleSystemPrompt` 恒以 `CORE_SYSTEM`（`你是 daluo（大罗）编程 agent…`）开头，装配方只能往 `extraSystem` 塞会话级指令，它走 user turn 前的动态块、**不是身份**（决策 7 的判据：静态 system 才管身份）。
+
+**决策**：给 system 组装链加一个**整份替换**的 `coreSystem`：
+
+- `assembleSystemPrompt({ coreSystem })` ⇒ `parts[0] = coreSystem ?? CORE_SYSTEM`；环境节与行为模块（todo/subagent/skill…）**照旧追加**——人格管「我是谁」，模块管「这环境里有什么工具」。
+- 透传链：`AgentRunner.run({ coreSystem })` → `StepContext.coreSystem` → `request-step` 组装静态 system。
+- **子运行按同一份继承**（与 `projectDocs` 同款）：`runSubagent` / 验证者 / 团队成员三处子 run 都带父的 `coreSystem`——人格 agent 派的子代理与成员仍是同一个人格，不是退回编程 agent。
+- 入口：`daluo chat --persona <file>` / `daluo run "<prompt>" --persona <file>`。读一次整份文件作为身份；**缺值 / 文件不存在 / 空文件都 fail loud**（`packages/cli/src/persona.ts`）——空人格会让模型收到没有身份的 system 首段，悄悄退回编程 agent 人格比报错更难查。
+
+**入口的常驻缺省：设置 `agent.personaFile`（2026-11-01）**。`--persona` 要求每次重敲路径；常驻方案是设置里一个用户级键：`agent.personaFile` 指向一份人格文件，`--persona <file>` 按次覆盖它。优先级：`--persona` > 设置 > 无（无 ⇒ `CORE_SYSTEM`）。解析统一收在 CLI 装配层 `setupSession`（`packages/cli/src/cli-shared.ts` 的 `resolvePersona`），run / chat / tui 三入口**同一处**读——不各读一遍、也不各算一个 `personaId`（身份文本与记忆归属必须同源，见 `spec/a4-memory.md` 人格记忆隔离）。**刻意不进项目级白名单**（`spec/settings.md`：项目级只放压缩预算与外观）：人格文本整份进 system，`git clone` 一个仓库不该能改你的 agent 身份。
+
+**人格预设管理（`daluo persona`，2026-11-01）**：人格从「一个路径」变成可枚举、可安装、可切换的对象。目录约定：
+- 用户级 `<configHome>/personas/*.md`（跨项目可用；`install` 缺省装这里）
+- 项目级 `<cwd>/.daluo/personas/*.md`（跟仓库走、团队共享；`install --project` 装这里）
+- 同名时用户级胜出（与设置「用户级覆盖项目级」的既有优先级一致）
+子命令：`list`（列预设 + 当前默认）/ `install <文件|URL> [--project] [--force]`（空文件、重名不同内容 fail loud）/ `update <id>`（按来源重装）/ `remove <id> [--project]`（删默认指向的人格时提醒先 `clear`）/ `use <id>`（写设置 `agent.personaFile`，写前校验文件可读）/ `clear`（删键，回到缺省编程 agent）/ `show <id>`。
+
+**远程分发（`install <https://…>` / `update <id>`，2026-11-01）**：装的是**下载到本地的人格文件副本**，不是「运行时按 URL 现拉」——运行期零网络依赖（拉取失败不会让某个会话静默少一块身份）。规则：只认 `http(s)`（`ftp://`/`file://` 明确拒，报「只接受 http(s)」）；单文件 ≤ 256KB；15s 超时；非 2xx / 空正文 / 超限 fail loud；id 取 URL 末段（去 `.md`，空则 `persona`）。来源记录 `<人格目录>/<id>.source.json`（`{ url, sha256, installedAt }`）：`update <id>` 按来源重拉并覆盖（内容未变则原样保留并如实说「内容未变」）；`list` 对带来源的条目标「远程」。**未做**：人格市场 / 中心化目录（索引、评分、签名校验）——那要先定信任模型，触发条件 = 真实市场诉求。
+
+**Web 设置里的人格页（2026-11-01）**：`GET /settings` 随 `values` 回 `personaFile`（当前默认）与 `personas`（`{ id, file, scope, current }`，`current` 按**真实路径**比对——同一个 id 可能用户级/项目级都有）；`POST /settings { personaFile }` 设默认（字符串先按真实路径校验可读，坏路径 400；`null` 清空）。页面上如实写「新会话生效」：写的是设置，不假装改当前会话已发出的 system。同页可**新建**人格（`POST /personas`，校验与 CLI 同源、写同一目录约定；模板只在页面里），另有一个「让 Agent 帮我创建」入口——它不写文件，只把一句话放进新会话，由 agent 自己用 `daluo persona` 收尾（原则：让 agent 学会用 daluo 自己，不在模板里开第二份 API 文档）。行内编辑已有预设本期没做。
+
+**为什么替换而非拼接**：拼在 `CORE_SYSTEM` 后面会让模型收到两份身份（"你是编程 agent" + "你是人格助手"），冲突时按位置赌输赢；整份替换才让装配方对身份有单一来源。缺省不传 ⇒ 逐字沿用 `CORE_SYSTEM`（既有行为不变，`prompt.test.ts` 回归）。
+
+**与子代理 `persona` 分工**（`spec/subagent-roles.md`）：那个是**子代理的职责描述**（进 `extraSystem`，与父的 `SUBAGENT_CHILD_PROMPT` 拼接）；本节的 `coreSystem` 是**整个会话的身份**（替换静态 system 首段）。两者可叠加：人格 agent 仍可给子代理派角色。
+
+**边界（如实记）**：`coreSystem` 是**装配期参数**（与 `projectDocs` 同款），不新增会话事件。真发出去的 system 每轮由 `prompt/system` 事件留档（变化时记），但 `--resume` 恢复会话时静态 system 会按**当前装配参数**重算——不重传 `--persona` 就退回 `CORE_SYSTEM`。要让「恢复后零漂移」需把 `coreSystem` 落进装配状态或 `prompt/system` 的独立字段（改事件契约须先改 spec + 测试）；触发条件是出现真实的人格漂移诉求，而不是提前造。
+
 ## 与上游的取舍（最低优先级）
 
 | 上游做法 | daluo | 理由 |

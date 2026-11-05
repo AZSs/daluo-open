@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { backgroundRegistry, resetBackgroundRegistry, BACKGROUND_MAX_BUFFER_CHARS } from '../../src/agent/background.ts'
+import { 有可用POSIX壳 } from '../helpers/posix-shell.ts'
+
+// 下面几条要「真 spawn 一个 POSIX 壳、收得到 stdout」——机器条件不满足时如实跳过（理由见 helper 文件头）。
+const 有壳 = 有可用POSIX壳()
 
 /** 后台任务 registry（spec/bash-background.md）：真进程 spawn + 输出收集 + stop；进程内运行态豁免。 */
 
@@ -15,7 +19,7 @@ async function waitFor(pred: () => boolean, timeoutMs = 3000): Promise<void> {
 }
 
 describe('BackgroundRegistry（进程内运行态）', () => {
-  it('spawn 返回 taskId；任务完成后 status=completed + exitCode + 全量输出', async () => {
+  it.skipIf(!有壳)('spawn 返回 taskId；任务完成后 status=completed + exitCode + 全量输出', async () => {
     const reg = backgroundRegistry()
     const { taskId } = reg.spawn('echo hello')
     await waitFor(() => reg.get(taskId)?.status === 'completed')
@@ -25,7 +29,7 @@ describe('BackgroundRegistry（进程内运行态）', () => {
     expect(task.output).toContain('hello')
   })
 
-  it('运行中查询 → running；完成后 → 累积全量输出 + exit code', async () => {
+  it.skipIf(!有壳)('运行中查询 → running；完成后 → 累积全量输出 + exit code', async () => {
     const reg = backgroundRegistry()
     const { taskId } = reg.spawn('echo start && sleep 0.3 && echo done')
     expect(reg.get(taskId)!.status).toBe('running') // spawn 后立即 running
@@ -45,7 +49,7 @@ describe('BackgroundRegistry（进程内运行态）', () => {
     await waitFor(() => !reg.list().some((t) => t.taskId === taskId && t.status === 'running'))
   })
 
-  it('非零 exit → status=error + exitCode', async () => {
+  it.skipIf(!有壳)('非零 exit → status=error + exitCode', async () => {
     const reg = backgroundRegistry()
     const { taskId } = reg.spawn('exit 3')
     await waitFor(() => reg.get(taskId)?.status === 'error')
@@ -83,7 +87,7 @@ describe('BackgroundRegistry（进程内运行态）', () => {
     }
   })
 
-  it('产出 >256KB → truncated=true + 滑动窗口保留最新（不冻结在首次溢出）', async () => {
+  it.skipIf(!有壳)('产出 >256KB → truncated=true + 滑动窗口保留最新（不冻结在首次溢出）', async () => {
     const reg = backgroundRegistry()
     // 产出 0..99999 递增数字（约 488KB > 256KB）
     const { taskId } = reg.spawn('node -e "for(let i=0;i<100000;i++)console.log(i)"')

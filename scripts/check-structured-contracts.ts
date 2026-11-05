@@ -27,7 +27,7 @@
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import type { Dirent } from 'node:fs'
-import { join, relative } from 'node:path'
+import { join, relative, sep } from 'node:path'
 
 import ts from 'typescript'
 
@@ -113,7 +113,7 @@ function 取源文件(根: string): { 相对: string; 绝对: string }[] {
         continue
       }
       if (!String(项.name).endsWith('.ts') || String(项.name).endsWith('.d.ts') || String(项.name).endsWith('.test.ts')) continue
-      out.push({ 相对: relative(join(根, 扫描目录), 全), 绝对: 全 })
+      out.push({ 相对: relative(join(根, 扫描目录), 全).split(sep).join('/'), 绝对: 全 })
     }
   }
   走(join(根, 扫描目录))

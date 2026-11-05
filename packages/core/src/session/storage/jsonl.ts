@@ -10,6 +10,7 @@ import { dirname } from 'node:path'
 import { SessionEvent, SESSION_EVENT_TYPES, type SessionEvent as SessionEventType } from '../event/schema.ts'
 import { 读会话文本, 是压缩会话 } from '../compress.ts'
 import { safeSideChannel } from './side-channel.ts'
+import { truncateForRollback } from './rollback.ts'
 
 /** 当前 JSONL 文件格式版本。 */
 export const DALUO_FORMAT_VERSION = 1
@@ -209,11 +210,7 @@ async function appendLines(
     return { dev: after.dev, ino: after.ino, size: after.size }
   } finally {
     if (!success && 写前 >= 0) {
-      try {
-        await handle.truncate(写前)
-      } catch {
-        // 回滚失败时仍把原始写错误抛给调用方。
-      }
+      await truncateForRollback(file, 写前, handle)
     }
     await handle.close()
   }

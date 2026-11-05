@@ -40,7 +40,8 @@ async function tempDir(): Promise<string> {
   return dir
 }
 afterEach(async () => {
-  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  // Windows：client.close() 只发 kill，子进程可能还没退干净，目录句柄没释放 ⇒ 带重试（macOS/Linux 上首次就成功）
+    await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 })))
   dirs.length = 0
 })
 

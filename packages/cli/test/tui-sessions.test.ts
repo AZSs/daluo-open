@@ -55,7 +55,7 @@ describe('`/resume` 的候选（sessions）', () => {
 
   it('value 是**全路径**（采纳时直接交回装配方，两边不必再约定一次拼接规则）；摘要压成一行', () => {
     const { items } = sessionChoices([项({ file: 's-1.jsonl', lastMessage: '第一行\n第二行' })], dir, 'x')
-    expect(items[0]?.value).toBe(`${dir}/s-1.jsonl`)
+    expect(items[0]?.value).toBe(join(dir, 's-1.jsonl'))
     expect(items[0]?.describe).toContain('第一行 第二行') // 折行会把面板的「一行一项」毁掉
   })
 
