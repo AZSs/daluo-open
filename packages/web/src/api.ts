@@ -261,9 +261,11 @@ export interface ThreadTurnData {
 export interface ThreadGoalData {
   readonly goalId: string
   readonly objective: string
-  readonly status: 'active' | 'completed' | 'blocked'
+  /** `paused` = 用户挂起（2026-11-05 裁定）：可见但 completion-guard 不再逼表态。 */
+  readonly status: 'active' | 'paused' | 'completed' | 'blocked'
   readonly criteria?: string
 }
+
 
 export interface ThreadTodoData {
   readonly id: string

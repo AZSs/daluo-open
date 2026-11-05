@@ -1,7 +1,7 @@
 {
   "redline": 800,
   "files": {
-    "packages/server/src/server.ts": 4622,
+    "packages/server/src/server.ts": 4632,
     "packages/core/src/agent/team/service.ts": 1530,
     "packages/core/src/agent/runner.ts": 1301,
     "packages/core/src/session/event/schema.ts": 1085,
@@ -10,6 +10,13 @@
     "packages/plugin-boot-animation/src/client/boot-screen.js": 1072
   },
   "notes": [
+    {
+      "date": "2026-11-05",
+      "file": "packages/server/src/server.ts",
+      "from": 4622,
+      "to": 4632,
+      "reason": "模块 18「目标（/goal）+ 计划模式开关」（spec/web-ui.md 模块 18）：+10 行 = import 1 行 + goalRoutes 路由 spread 9 行（resolveSession + busyReason 闭包）。**已先治本**：两个端点（POST /goal、POST /plan-mode）的校验/写事件/回投影全在新文件 `packages/server/src/goal-routes.ts`（core 侧 goal-ops / setPlanMode 是唯一校验源）；server.ts 只留运行态接线（runningOf/runningLogs/channels/liveWriterPid 都是载体事实，core 不知道）。治本路径：把 busyReason 那段与 /sessions/rename 等路由重复的「在跑/外部写者」判定抽成一处 helper（触发条件：再加第三处用户写入口）。"
+    },
     {
       "date": "2026-11-05",
       "file": "packages/server/src/server.ts",

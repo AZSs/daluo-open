@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>模块 18 · 目标（/goal）+ 计划模式开关（原型 v3）</title>
+<title>模块 18 · 目标（/goal）+ 计划模式开关（原型（已落地））</title>
 <style>
 :root {
     --bg: #f6f6f7;
@@ -2002,7 +2002,7 @@ body[data-theme="dark"] .board { color: #ececee; }
 <body>
 <div class="board">
   <div class="board-head">
-    <h1>模块 18 · 目标（<code>/goal</code>）+ 计划模式开关<span class="pg-tag todo">待评审 v3</span></h1>
+    <h1>模块 18 · 目标（<code>/goal</code>）+ 计划模式开关<span class="pg-tag todo">已定稿 · 已落地</span></h1>
     <p>按用户五条裁定改：目标只要<b>一条 <code>/goal &lt;目标&gt;</code> 指令</b>（不跑模型，写 <code>goal/set</code>；改目标 = 再发一条覆盖；空参数只回用法）；目标条放<b>输入卡上方</b>；<b>支持暂停/恢复</b>（写 <code>goal/set status=paused/active</code>）；<b>清除直接消失、不二次确认</b>（写 <code>goal/cleared</code>，历史不删）；<b>没有完成标准</b>（以用户提示词为准，<code>criteria</code> 不设）。长目标条上省略、<b>hover 看全文</b>。<b>唯一契约变更 = <code>Goal.status</code> 加 <code>paused</code></b>；两个消费方不变：目标模式进 <code>completion-guard</code>（只认 active），计划模式进 <code>policy</code> 只读护栏。新增服务端写入口 <code>POST /goal</code>、<code>POST /plan-mode</code>。</p>
     <div class="meta">数据取自真 serve（工作区 <code>/tmp/m18g-demo</code>）的 <code>GET /thread</code> / <code>GET /sessions?grouped=1</code>；目标/计划事件与 completion-guard 的 <code>[system 纠正]</code> 取自真会话 <code>s-1789534717731.jsonl</code>。样式逐字取自 <code>app.css</code>，模块 18 新增段在末尾；<code>?only=N</code> 逐帧、<code>?theme=dark</code> 暗色。</div>
   </div>
@@ -2595,7 +2595,7 @@ body[data-theme="dark"] .board { color: #ececee; }
   <p>⑤ <b>清除目标不二次确认</b>（用户裁定「清楚后直接消失」）：写 <code>goal/cleared</code>（带 goalId）→ 条直接消失 + toast；历史日志不删、可回放。已完成/已暂停态同样可 ✕。</p>
   <p>⑥ <b>计划模式开关「跑中禁用」的意思</b>：<code>plan/mode</code> 是每次请求装配时读一次的状态；一轮跑到一半切它，会让同一个 run 前后判据不一致（工具权限半途翻转）。所以只允许空闲时切换——等这一轮结束，而不是「跑中切、下一轮生效」。计划模式本身的消费方不变：<code>policy</code> 只读护栏 + <code>request-step</code> 上下文块。</p>
   <p class="pg-q">数据：真 serve（工作区 <code>/tmp/m18g-demo</code>）的 <code>GET /thread</code> / <code>GET /sessions?grouped=1</code>；目标/计划事件、<code>[system 纠正]</code> 与终答取自真会话 <code>s-1789534717731.jsonl</code>（plan/mode seq 2→11、goal/set active seq 14 → completed seq 21、纠正 seq 19、终答 seq 23）；长目标示例取自同仓另一会话的真 <code>goal/set</code>（77 字）。样式逐字取自 <code>app.css</code>，模块 18 新增段在末尾。计划模式拒因原话取自 <code>packages/core/src/agent/policy.ts</code> 的 plan 分支。</p>
-  <p class="pg-q">待定（评审时请拍板）：① 暂停/恢复要不要也给命令形式（<code>/goal pause</code>、<code>/goal resume</code>），还是只留条上的 ⏸/▶？② 已暂停时再发 <code>/goal 新目标</code> 直接覆盖并回到 active，可以吗？③ 「暂停」的状态文案用「已暂停」够不够清楚？④ 计划模式若改成「跑中可点、提示下一轮生效」，你会选哪种？</p>
+  <p class="pg-q">定稿（2026-11-05）：① 暂停/恢复只留条上 ⏸/▶，<b>不加 <code>/goal pause</code>/<code>resume</code> 命令</b>（用户裁定「不需要这种命令」）；② 计划模式<b>跑中禁用</b>（用户裁定），不是「跑中切、下一轮生效」；③ 空 <code>/goal</code> 只回用法不写事件；④ 长目标 hover 看全文；⑤ 清除直接消失、不二次确认。实现见 <code>spec/web-ui.md</code> 模块 18。</p>
 </div>
 </div>
 <script>

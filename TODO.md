@@ -1392,6 +1392,29 @@
       `/private/tmp/m17-image-demo/.daluo/uploads/验证图-4.png`；控制台零错误。
       spec `spec/web-ui.md` 模块 17 + `spec/attachments.md` 决策 4/5 与 Out of Scope 第 1 条同步；
       原型 `module16-attachments.html` 说明与 `prototype/README.md` 模块 16 行标注「模块 17 起图随消息发送」。
+    - [x] **模块 18：目标（`/goal`）+ 计划模式开关（2026-11-05；用户五条裁定）**：
+      用户口径：目标就一条 `/goal <目标>` 命令（不要弹层/编辑表单）、目标条放**输入卡上方**、需要**暂停/恢复**、
+      长目标 hover 可看全文、清除后**直接消失**（不二次确认）；后续补答「不需要 pause/resume 命令，只看条上按钮」
+      「计划模式跑中禁用」。**落地**：① core 契约 `Goal.status` 加 `paused`（唯一契约变更；`schema.ts` +
+      `spec/session-event.md` + `spec/goal.md` 同改）——暂停=用户挂起，completion-guard 只认 `active`，
+      所以暂停不逼完成、恢复写回 active；模型面 `goal` 工具仍只有 active/completed/blocked；
+      `session/goal-ops.ts` 新增 `pauseGoal`/`resumeGoal`，`session/lifecycle.ts` 新增 `setPlanMode`；
+      ② server 新增 `packages/server/src/goal-routes.ts`：`POST /goal`（set/pause/resume/clear，set 不设 criteria）
+      + `POST /plan-mode`，会话在跑 409（与 `/sessions/rename` 同一道写者闸）；③ web 新增
+      `goalCommand.ts`（`解析目标命令`：`/goal <目标>` vs 空参数 usage vs `/goals` 不误判）+ `GoalBar.tsx`
+      （输入卡上方一行：目标 + 状态 + ⏸/▶ + ✕，长目标 title 全文）+ `goalApi.ts`；`ConversationView.submit`
+      与 `App.sendFromEmpty` 拦截 `/goal`（不跑模型）；`Composer` 拦截跑中 `/goal` 排队（明说等这轮结束）；
+      计划模式 chip 在输入卡右侧、`disabled = busy`；操作后 toast + 重取 `/thread`（前端不留影子状态）；
+      ④ 被：`scripts/source-budget.json` 按 server +10 行显式入账（端点体全在新文件，已先说治本路径）。
+      **验证**：core `goal-ops.test.ts` +1（pause/resume/`goalUnconfirmed` 语义/幂等/无目标抛）；
+      server `goal-routes.test.ts` 3/3（全链路 set→pause→resume→覆盖→clear 墓碑 + `/thread` 投影；
+      失败不写半截；`/plan-mode` 进 fold）；web `goalCommand.test.ts` 3/3；`npm run typecheck` 0；
+      `npm run build -w @daluo/web`；`npm run check` 全绿。**活体 CDP**（真 serve + 真会话 `/tmp/m18-impl-demo`）：
+      `/goal …` 发送 ⇒ 目标条出现 + toast、thread goal=active（无模型回合）；⏸⇒paused、▶⇒active、
+      ◐⇒planMode true/false、✕⇒goal 消失（日志留 `goal/cleared`）；控制台零错误。
+      spec `spec/web-ui.md` 模块 18 + `spec/goal-ops.md` 决策 2/测试/Out of Scope + `spec/goal.md` 演进 +
+      `spec/session-event.md` 枚举 + `spec/plan-mode.md` 用户开关演进同步；原型 `module18-goal-plan.html`
+      与 `prototype/README.md` 行改「已落地」。
     - [x] **模块 12：回合文件改动卡（Codex 式）**（2026-11-04；用户定稿四答：「按服务端算，只允许最后一轮，
       放回合末尾，默认展开」）。
       用户在会话流里指着 Codex 的「已编辑 12 个文件 +310 −18」卡问「为什么这里不展示文件有修改的文件呢，类似codex」。

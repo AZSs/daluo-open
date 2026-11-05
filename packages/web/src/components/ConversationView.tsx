@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { answerAsk, fetchRunning, setSessionProfile, type AnswerBody } from '../api.ts'
+import { goalAction, setPlanMode } from '../goalApi.ts'
+import { 解析目标命令 } from '../goalCommand.ts'
 import { editQueued, enqueueInput, removeQueued, steerQueued } from '../sessionInput.ts'
 import { useTaskPanels } from '../useTaskPanels.ts'
 import type { PanelKind } from '../taskPanels.ts'
@@ -8,6 +10,7 @@ import type { ThreadState } from '../useThread.ts'
 import { PermissionBar, type ExpiredAsk } from './AskCards.tsx'
 import { PanelChips, TaskPanelPopover } from './TaskPanels.tsx'
 import { Composer, type ComposerHandle } from './Composer.tsx'
+import { GoalBar } from './GoalBar.tsx'
 import { AttachmentDropOverlay, useFileDrop } from './AttachmentDrop.tsx'
 import { QueueDock } from './QueueDock.tsx'
 import { Thread } from './Thread.tsx'
@@ -51,6 +54,18 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
   const [profileError, setProfileError] = useState<string | null>(null)
   // 队列操作失败的服务端原话（卡片里就地显示，不换通用文案）。
   const [queueError, setQueueError] = useState<string | null>(null)
+  /** 目标 / 计划模式的瞬时回执（设定、暂停、恢复、清除、失败原话）。 */
+  const [toast, setToast] = useState<string | null>(null)
+  /** 上一次 toast 的定时器：不清掉旧 timer，后一个 toast 会被前一个提前收走。 */
+  const toastTimer = useRef<number | null>(null)
+  const 提示 = (text: string): void => {
+    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current)
+    setToast(text)
+    toastTimer.current = window.setTimeout(() => { setToast(null) }, 2600)
+  }
+  useEffect(() => () => {
+    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current)
+  }, [])
   // 模块 13：顶栏三个读数 + 弹层（团队 / 子智能体 / 后台任务）。数据轮询在 hook 里（4s）。
   const panels = useTaskPanels(session)
   const [panel, setPanel] = useState<PanelKind | null>(null)
@@ -110,12 +125,56 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
   const submit = (text: string, images?: readonly { readonly path: string }[]): void => {
     const trimmed = text.trim()
     if (trimmed === '') return
+    const 目标命令 = 解析目标命令(trimmed)
+    if (目标命令 !== null) {
+      setDraft('')
+      if (session === null) {
+        提示('先发一句话建会话，再设目标')
+        return
+      }
+      if (目标命令.kind === 'usage') {
+        提示('用法：/goal <目标>')
+        return
+      }
+      setSending(true)
+      void goalAction(session, 'set', 目标命令.objective)
+        .then(async () => {
+          await thread.reload()
+          提示('目标已设定')
+        })
+        .catch((error: unknown) => { 提示(error instanceof Error ? error.message : String(error)) })
+        .finally(() => { setSending(false) })
+      return
+    }
     setDraft('')
     setSeconds(0)
     setSending(true)
     void onSend(trimmed, images).finally(() => {
       setSending(false)
     })
+  }
+
+  /** 目标操作（暂停/恢复/清除）：写一次事件再重取 `/thread`，不在前端维护影子状态。 */
+  const 目标操作 = (op: 'pause' | 'resume' | 'clear'): void => {
+    if (session === null) return
+    void goalAction(session, op)
+      .then(async () => {
+        await thread.reload()
+        提示(op === 'pause' ? '目标已暂停' : op === 'resume' ? '目标已恢复' : '已清除目标')
+      })
+      .catch((error: unknown) => { 提示(error instanceof Error ? error.message : String(error)) })
+  }
+
+  /** 计划模式开关：跑中禁用（plan/mode 下次请求装配时才读，跑中切会让同一 run 前后判据不一致）。 */
+  const 切计划 = (): void => {
+    if (session === null) return
+    const 目标 = thread.view?.planMode !== true
+    void setPlanMode(session, 目标)
+      .then(async () => {
+        await thread.reload()
+        提示(目标 ? '计划模式已开启（只读）' : '计划模式已关闭')
+      })
+      .catch((error: unknown) => { 提示(error instanceof Error ? error.message : String(error)) })
   }
 
   /** 队列操作统一收口：失败把服务端原话留在卡片里；成功后重取 fold 投影（不维护影子队列）。 */
@@ -235,6 +294,16 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
       </div>
 
       <div className="composer-wrap">
+        {toast === null ? null : <div className="goal-toast">{toast}</div>}
+        {thread.view?.goal === undefined ? null : (
+          <GoalBar
+            goal={thread.view.goal}
+            busy={busy}
+            onPause={() => { 目标操作('pause') }}
+            onResume={() => { 目标操作('resume') }}
+            onClear={() => { 目标操作('clear') }}
+          />
+        )}
         {permission === undefined ? null : (
           <PermissionBar ask={permission} count={permissions.length} onAnswer={应答} />
         )}
@@ -272,6 +341,9 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
           onSend={submit}
           onQueue={入队}
           onInterjectAll={插话全部}
+          planMode={thread.view?.planMode === true}
+          planDisabled={busy}
+          onTogglePlan={切计划}
           onStop={() => {
             setSending(false)
             onStop()

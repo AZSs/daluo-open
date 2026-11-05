@@ -76,6 +76,7 @@ import {
 } from './static.ts'
 import { pluginPageRoutes } from './plugin-page.ts'
 import { pluginManagementRoutes } from './plugin-management.ts'
+import { goalRoutes } from './goal-routes.ts'
 import { webRoutes, webShell, type WebServerOptions } from './web.ts'
 import { isWithinDir, liveWriterPid, probeProvider, readRepairs, writerBusyMessage } from '@daluo/core/internal'
 import { 是会话日志名 } from '@daluo/core/internal'
@@ -2720,6 +2721,15 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     },
     // 模块 13（spec/web-ui.md）：团队 / 子智能体 / 后台任务的路由体在 team-panel.ts，这里只注入运行态入口。
     ...teamRoutes({ sessionsDir: () => sessionsDirOf(activeRoot), running: (file) => runningOf(file) || runningLogs.has(file), liveWriterPid, writerBusyMessage, service: (file) => teamServices.get(file) }),
+    // 模块 18（spec/web-ui.md）：目标 / 计划模式的用户写入口（spec/goal-ops.md、spec/plan-mode.md）。
+    ...goalRoutes({
+      resolveSession: (name) => resolveSessionFile(sessionsDirOf(activeRoot), name),
+      busyReason: (file) => {
+        const 外部队列写者 = runningOf(file) || runningLogs.has(file) || channels.has(file) ? undefined : liveWriterPid(file)
+        if (!(runningOf(file) || runningLogs.has(file) || channels.has(file) || 外部队列写者 !== undefined)) return undefined
+        return 外部队列写者 === undefined ? '该会话正在跑' : writerBusyMessage(外部队列写者)
+      },
+    }),
     {
       method: 'GET',
       path: '/git',

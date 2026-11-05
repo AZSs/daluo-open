@@ -18,6 +18,17 @@ agent 需要一个「会话目标」的显式记录（回答「为什么做」�
      模式缺省关（用户显式开启：网页 `ui.goalMode=on` / `DALUO_GOAL=1` / `RunInput.requireGoalCompletion: true`）。
      关着时工具面与系统提示里一个字都不提目标：普通问答不该被工具描述与行为指引推着去建目标。
 
+### 演进（2026-11-05）：`paused` 状态（用户挂起）
+
+用户明确要求「暂停 / 恢复」（Web 模块 18）。`Goal.status` 枚举扩为
+`active | paused | completed | blocked`：
+- `paused` = **用户**主动挂起目标（不是 dsh 轮次驱动器的 arm/disarm——daluo 的 goal 不是驱动器）：
+  目标在投影里仍可见，但 `completion-guard` 只认 `active`，暂停期间不再要求「完成必须显式表态」；
+- 恢复写回 `active`（同一 `goalId`）；与 `blocked` 的区别：blocked 是「声明不再推进」的终态，
+  paused 是「暂时搁置、随时恢复」；
+- **模型面的 `goal` 工具仍只接受 active/completed/blocked**——暂停/恢复是用户动作
+  （`spec/goal-ops.md` 决策 2 演进）。
+
 ## 契约影响
 
 `goal/set` 事件（schema + fold `state.goal` + spec/session-event.md + 测试同 commit）。

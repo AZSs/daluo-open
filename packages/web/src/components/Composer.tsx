@@ -4,6 +4,7 @@ import { modelOptions, slashCommands } from '../data.ts'
 import { fetchRefs, type RefCandidate } from '../sessionInput.ts'
 import { composePrompt, refLabel, type MentionRef } from '../composerMentions.ts'
 import { fetchModels } from '../api.ts'
+import { 解析目标命令 } from '../goalCommand.ts'
 import { 上传附件, 可以发送, 图片发送提示, 图片引用, 图片占位文本, 是图片附件, 格式化字节, 粘贴文件名, 新附件ID, 附件引用, type 附件项 } from '../attachments.ts'
 
 interface ComposerProps {
@@ -27,6 +28,11 @@ interface ComposerProps {
   readonly onProfile?: (profile: 'read-only' | 'workspace' | 'danger-full') => void
   /** 会话日志名：`/models?session=` 用它取当前模型的图片输入能力（新会话不传 = 取默认模型）。 */
   readonly session?: string | undefined
+  /** 计划模式开关（模块 18）：当前状态由 `/thread` 的 planMode 投影给。 */
+  readonly planMode?: boolean
+  /** 跑中禁用（plan/mode 每次请求装配时读一次，跑中切会让同一 run 前后判据不一致）。 */
+  readonly planDisabled?: boolean
+  readonly onTogglePlan?: () => void
 }
 
 /** 输入卡暴露给视图的投递入口：拖拽/粘贴都从这进（附件状态只在输入卡里，视图不另存一份）。 */
@@ -40,7 +46,7 @@ type Menu =
 
 /** 输入卡：多行自适应 + 附件/引用 chips + `@`/`/` 菜单 + 模型选择 + 发送/停止。 */
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-  { value, onChange, onSend, contextLabel, empty = false, busy = false, onStop, onQueue, onInterjectAll, profile, onProfile, session },
+  { value, onChange, onSend, contextLabel, empty = false, busy = false, onStop, onQueue, onInterjectAll, profile, onProfile, session, planMode = false, planDisabled = false, onTogglePlan },
   ref,
 ) {
   const [profileMenu, setProfileMenu] = useState(false)
@@ -61,7 +67,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   /** 当前模型的图片输入能力（undefined = 还没取到/取失败：不拦，避免没依据的拒绝）。 */
   const [图片能力, set图片能力] = useState<{ readonly name: string; readonly vision: boolean } | undefined>(undefined)
   /** 发送时被图片闸拦下的一句话（主句 + 一行说明）；下一次发送/移除图片即清。 */
-  const [图片提示, set图片提示] = useState<{ readonly text: string; readonly hint: string } | null>(null)
+  const [输入提示, set输入提示] = useState<{ readonly text: string; readonly hint: string } | null>(null)
 
   useEffect(() => {
     let 取消 = false
@@ -78,7 +84,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   }, [session])
 
   useEffect(() => {
-    if (图片发送提示(附件, 图片能力?.vision ?? null) === null) set图片提示(null)
+    if (图片发送提示(附件, 图片能力?.vision ?? null) === null) set输入提示(null)
   }, [附件, 图片能力])
 
   const focus = (): void => {
@@ -180,7 +186,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const 图片被拦 = (): boolean => {
     const 提示 = 图片发送提示(附件, 图片能力?.vision ?? null)
     if (提示 === null) return false
-    set图片提示({ text: 提示, hint: '换一个声明了图片输入的模型，或先把图片移除。' })
+    set输入提示({ text: 提示, hint: '换一个声明了图片输入的模型，或先把图片移除。' })
     return true
   }
 
@@ -237,7 +243,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         // 排队通道只存文本（`POST /queue` 的契约）——运行中带图排队会把图静默丢掉，所以**明确拒绝**：
         // 要么等这一轮结束再发，要么先移除图片。不假装排上了。
         if (图片引用(附件).length > 0) {
-          set图片提示({ text: '运行中不能排队带图', hint: '等这一轮结束再发；或先把图片移除。' })
+          set输入提示({ text: '运行中不能排队带图', hint: '等这一轮结束再发；或先把图片移除。' })
+          return
+        }
+        // `/goal` 是客户端拦截的命令（不发给模型）：跑中排队它，下一轮会被当聊天发出去。
+        // 目标写入口本身跑中也 409，所以这里直接拒绝，不假装排上了。
+        if (解析目标命令(value) !== null) {
+          set输入提示({ text: '运行中不能改目标', hint: '等这一轮结束再发；或先停止当前回合。' })
           return
         }
         if (value.trim() !== '' || refs.length > 0 || 附件.length > 0) {
@@ -392,12 +404,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         }}
       />
 
-      {图片提示 === null ? null : (
+      {输入提示 === null ? null : (
         <div className="att-error">
           <div className="att-error-title">
-            <b>{图片提示.text}</b>
+            <b>{输入提示.text}</b>
           </div>
-          <div className="att-error-line dim">{图片提示.hint}</div>
+          <div className="att-error-line dim">{输入提示.hint}</div>
         </div>
       )}
 
@@ -502,6 +514,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         )}
         <button className="tool-btn g" title="上下文用量">
           {contextLabel}
+        </button>
+        <button
+          className={planMode === true ? 'plan-toggle on' : 'plan-toggle'}
+          type="button"
+          title={planDisabled === true ? '运行中不能切计划模式：等这一轮结束' : '计划模式：只读探索，不写文件'}
+          disabled={planDisabled === true}
+          onClick={onTogglePlan}
+        >
+          ◐ 计划模式
         </button>
         <span style={{ position: 'relative' }}>
           <button
