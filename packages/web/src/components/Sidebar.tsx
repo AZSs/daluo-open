@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import type { SessionGroupInfo, SessionRow } from '../api.ts'
-import { labelsToRows, rowsToLabels, splitArchived, type LabelRow } from '../sessionAdmin.ts'
+import { labelsToRows, rowsToLabels, type LabelRow } from '../sessionAdmin.ts'
+import { 存偏好, 读偏好, 整理会话, type 分组方式, type 排序方式, type 筛选方式, type 视图偏好 } from '../sidebarView.ts'
 import { groupRecent, rowTime } from '../time.ts'
 
 interface SidebarProps {
@@ -67,6 +68,11 @@ function LabelChips({ labels }: { readonly labels: Readonly<Record<string, strin
 
 const 标签字典 = (row: SessionRow): Readonly<Record<string, string>> => row.labels ?? {}
 
+/** 模块 21：视图菜单的三组选项（值 → 文案）。 */
+const 分组选项: readonly (readonly [分组方式, string])[] = [['workspace', '按工作区'], ['tree', '按工作区树'], ['flat', '单列表']]
+const 排序选项: readonly (readonly [排序方式, string])[] = [['manual', '手动排序'], ['recent', '最近更新']]
+const 筛选选项: readonly (readonly [筛选方式, string])[] = [['active', '隐藏已归档'], ['all', '全部对话（显示已归档）'], ['archived', '仅显示已归档']]
+
 /** 左栏：品牌 + 新会话 + 搜索 + 按工作目录分组 + 行操作（重命名 / 置顶 / 复制链接 / 标签 / 归档 / 删除）+ 已归档区。 */
 export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onSelect, onRename, onDelete, onPin, onArchive, onLabels, onReload, onOpenSettings }: SidebarProps) {
   const [query, setQuery] = useState('')
@@ -85,7 +91,11 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
   const [savingLabels, setSavingLabels] = useState(false)
   // 已归档区：底部可折叠（默认收起）；有归档会话才出现。
   const [archivedOpen, setArchivedOpen] = useState(false)
+  /** 模块 21：分组/排序/筛选（UI 偏好，存 localStorage；手工顺序仍由服务端给）。 */
+  const [view, setView] = useState<视图偏好>(() => 读偏好(typeof window === 'undefined' ? undefined : window.localStorage))
+  const [viewMenu, setViewMenu] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
+  const viewMenuRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -101,6 +111,20 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
   }, [])
 
   useEffect(() => {
+    if (!viewMenu) return
+    const 关闭 = (event: MouseEvent): void => {
+      if (viewMenuRef.current !== null && !viewMenuRef.current.contains(event.target as Node)) setViewMenu(false)
+    }
+    const 键 = (event: KeyboardEvent): void => { if (event.key === 'Escape') setViewMenu(false) }
+    document.addEventListener('mousedown', 关闭)
+    document.addEventListener('keydown', 键)
+    return () => {
+      document.removeEventListener('mousedown', 关闭)
+      document.removeEventListener('keydown', 键)
+    }
+  }, [viewMenu])
+
+  useEffect(() => {
     if (copied === null) return
     const id = setTimeout(() => {
       setCopied(null)
@@ -110,19 +134,12 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
     }
   }, [copied])
 
-  const { active: activeGroups, archived } = useMemo(() => splitArchived(groups), [groups])
-
-  const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase()
-    return activeGroups
-      .map((group) => ({
-        group,
-        sessions: group.sessions.filter((row) => needle === '' || (row.title ?? row.name).toLowerCase().includes(needle)),
-      }))
-      .filter((entry) => entry.sessions.length > 0)
-  }, [activeGroups, query])
-
-  const total = filtered.reduce((sum, entry) => sum + entry.sessions.length, 0)
+  const model = useMemo(() => 整理会话(groups, view, query), [groups, view, query])
+  const { sections, archivedRows, total } = model
+  useEffect(() => {
+    存偏好(view, typeof window === 'undefined' ? undefined : window.localStorage)
+    if (view.filter === 'archived') setArchivedOpen(true)
+  }, [view])
 
   const openMenu = (key: RowKey): void => {
     setMenuFor((current) => (same(current, key) ? null : key))
@@ -219,12 +236,13 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
         <kbd>⌘N</kbd>
       </button>
 
-      <div className={query === '' ? 'search' : 'search searching'}>
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
+      <div className="search-line" ref={viewMenuRef}>
+              <div className={query === '' ? 'search' : 'search searching'}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
           <circle cx="11" cy="11" r="7" />
           <path d="m20 20-3.5-3.5" />
         </svg>
-        <input
+          <input
           ref={searchRef}
           value={query}
           placeholder="搜索会话…"
@@ -239,7 +257,7 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
             }
           }}
         />
-        {query === '' ? (
+          {query === '' ? (
           <kbd>⌘K</kbd>
         ) : (
           <button
@@ -253,6 +271,38 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
             ✕
           </button>
         )}
+      </div>
+        <button
+          className={viewMenu ? 'sb-view-btn on' : 'sb-view-btn'}
+          type="button"
+          title="分组 / 排序 / 筛选"
+          aria-label="分组 / 排序 / 筛选"
+          onClick={() => { setViewMenu((open) => !open) }}
+        >
+          ⇅
+        </button>
+        {viewMenu ? (
+          <div className="sb-view-menu">
+            <div className="sb-menu-head">分组方式</div>
+            {分组选项.map(([value, label]) => (
+              <button key={value} className="sb-opt" type="button" onClick={() => { setView((prev) => ({ ...prev, grouping: value })); setViewMenu(false) }}>
+                <span className="g">{view.grouping === value ? '✓' : ' '}</span>{label}
+              </button>
+            ))}
+            <div className="sb-menu-head">排序方式</div>
+            {排序选项.map(([value, label]) => (
+              <button key={value} className="sb-opt" type="button" onClick={() => { setView((prev) => ({ ...prev, sorting: value })); setViewMenu(false) }}>
+                <span className="g">{view.sorting === value ? '✓' : ' '}</span>{label}
+              </button>
+            ))}
+            <div className="sb-menu-head">筛选会话</div>
+            {筛选选项.map(([value, label]) => (
+              <button key={value} className="sb-opt" type="button" onClick={() => { setView((prev) => ({ ...prev, filter: value })); setViewMenu(false) }}>
+                <span className="g">{view.filter === value ? '✓' : ' '}</span>{label}
+              </button>
+            ))}
+          </div>
+        ) : null}
       </div>
 
       <div className="sessions">
@@ -283,22 +333,23 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
         {!loading && loadError === null && total === 0 && query === '' ? (
           <div className="empty-result">
             <span className="big">◇</span>
-            {archived.length === 0 ? '还没有会话' : '没有活跃会话'}
+            {archivedRows.length === 0 ? (view.filter === 'archived' ? '还没有已归档会话' : '还没有会话') : (view.filter === 'archived' ? '' : '没有活跃会话')}
             <br />
-            {archived.length === 0 ? '点「新会话」开始' : `展开下面的「已归档 ${String(archived.length)}」`}
+            {archivedRows.length === 0 ? '点「新会话」开始' : (view.filter === 'archived' ? '这里只显示已归档会话' : `展开下面的「已归档 ${String(archivedRows.length)}」`)}
           </div>
         ) : null}
 
-        {filtered.map(({ group, sessions }) => (
-          <div key={group.root} className="group" data-open={!collapsed.has(group.root) || query !== ''}>
+        {sections.map((section) => (
+          <div key={section.key} className={`group${section.depth > 0 ? ' tree-child' : ''}`} data-open={!collapsed.has(section.key) || query !== ''}>
             <div
               className="group-label"
-              title={group.root}
+              title={section.root === '' ? section.title : section.root}
+              style={section.depth > 0 ? { paddingLeft: '26px' } : undefined}
               onClick={() => {
                 setCollapsed((current) => {
                   const next = new Set(current)
-                  if (next.has(group.root)) next.delete(group.root)
-                  else next.add(group.root)
+                  if (next.has(section.key)) next.delete(section.key)
+                  else next.add(section.key)
                   return next
                 })
               }}
@@ -307,13 +358,13 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
                 <path d="m6 9 6 6 6-6" />
               </svg>
               <span className="g">▤</span>
-              <span className="dir">{group.name}</span>
-              {group.active ? <span className="here">当前</span> : null}
-              <span className="recent">{groupRecent(sessions)}</span>
-              <span className="count">{sessions.length}</span>
+              <span className="dir">{section.title}</span>
+              {section.active ? <span className="here">当前</span> : null}
+              <span className="recent">{section.rows.length === 0 ? '' : groupRecent(section.rows.map((item) => item.row))}</span>
+              {section.rows.length === 0 ? null : <span className="count">{section.rows.length}</span>}
             </div>
             <div className="group-items">
-              {sessions.map((row) => {
+              {section.rows.map(({ row, group }) => {
                 const key: RowKey = { root: group.root, name: row.name }
                 const title = row.title ?? row.name
                 const 有标签 = Object.keys(标签字典(row)).length > 0
@@ -506,8 +557,8 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
         ))}
       </div>
 
-      {archived.length === 0 ? null : (
-        <div className="archived" data-open={archivedOpen}>
+      {archivedRows.length === 0 ? null : (
+        <div className="archived" data-open={view.filter === 'archived' ? true : archivedOpen}>
           <button
             className="archived-toggle"
             aria-expanded={archivedOpen}
@@ -515,11 +566,11 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
               setArchivedOpen((open) => !open)
             }}
           >
-            <span className="chev">{archivedOpen ? '▾' : '▸'}</span> 已归档 <span className="count">{archived.length}</span>
+            <span className="chev">{view.filter === 'archived' || archivedOpen ? '▾' : '▸'}</span> 已归档 <span className="count">{archivedRows.length}</span>
           </button>
-          {archivedOpen ? (
+          {archivedOpen || view.filter === 'archived' ? (
             <div className="archived-items">
-              {archived.map(({ group, row }) => {
+              {archivedRows.map(({ group, row }) => {
                 const key: RowKey = { root: group.root, name: row.name }
                 const title = row.title ?? row.name
                 return (

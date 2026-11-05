@@ -1462,6 +1462,21 @@
       验证：`npm run typecheck` 0；`npm run build -w @daluo/web`；`npm run check` 全绿；真服务上从
       `/tmp/m21-demo` 工作区点开 daluo 分组的会话 ⇒ 切根 + 重载后打开该会话（真 thread）。
       **边界**：切根会重载页面（不是只读预览）；跑中切根 409；跨区全文搜索仍不做（`/search` 按活动根）。
+    - [x] **模块 21（重新立项）：侧栏视图选项 —— 分组 / 排序 / 筛选（2026-11-05；用户回图「你还不如实现这个」）**：
+      显式工作区模块撤回后，按用户贴的 dsh 侧栏菜单实现：分组方式（按工作区 / 按工作区树 / 单列表）、
+      排序方式（手动排序 / 最近更新）、筛选会话（隐藏已归档 / 全部对话（显示已归档）/ 仅显示已归档）。
+      **落地**：新增 `packages/web/src/sidebarView.ts`（纯函数 `整理会话` + `读偏好`/`存偏好`，localStorage
+      `daluo.sidebar.view`；坏值回落缺省）；`Sidebar.tsx` 搜索框右侧加「⇅」按钮 + 三段式菜单，选中即生效；
+      把原来「按工作区 + 已归档区」的渲染改成 sections/archivedRows 通用渲染（树父节点无行、子分组缩进；
+      flat 单分组；三种筛选控制归档区）；`manual` 保服务端顺序、`recent` 按 `lastActiveMs` 降序；
+      `app.css` 加菜单/按钮/树缩进样式。**零新端点、零事件变更**。
+      验证：web `sidebarView.test.ts` 7/7（三种分组 / recent 与 manual 排序 / 三种筛选 / query 空分组 /
+      偏好坏值回落与写入）；`npm run typecheck` 0；`npm run build -w @daluo/web`；`npm run check` 全绿。
+      **活体 CDP**（真 serve + 真列表）：菜单三段都出现；单列表 = 1 个「全部会话」/138 行；按工作区树 =
+      `myproject`（父无行）+ `daluo`（138 行）；仅显示已归档 = 主列表空；localStorage 点选即持久化；
+      控制台零错误。spec `spec/web-ui.md` 模块 21（重新立项）节同步。
+      **边界**：树只两级；「全部对话」保留底部折叠归档区（不内联混排）；偏好只存本机 localStorage；
+      内容全文搜索仍按活动根。
     - [x] **模块 12：回合文件改动卡（Codex 式）**（2026-11-04；用户定稿四答：「按服务端算，只允许最后一轮，
       放回合末尾，默认展开」）。
       用户在会话流里指着 Codex 的「已编辑 12 个文件 +310 −18」卡问「为什么这里不展示文件有修改的文件呢，类似codex」。
