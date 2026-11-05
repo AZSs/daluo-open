@@ -131,12 +131,8 @@ export const WRITE_SITES: readonly WriteSite[] = [
     sites: 1,
     why: '上传接口把用户上传的字节**原样落盘**到工作区：失败必须回 HTTP 错误，不许静默吞掉一次上传。',
   },
-  {
-    file: 'packages/core/src/eval/harness.ts',
-    role: 'user-file',
-    sites: 1,
-    why: '评测用例的**准备步**把用例声明的文件铺进临时工作目录（`G8-16`，`spec/eval-harness.md`）：铺不进去这次评测就不成立，必须 fail loud（静默少铺一个文件会让用例在错误的前提下跑）。',
-  },
+  // eval harness（2026-11-05 起在 scripts/eval/）曾在此注册：它搬出第一方包 src 后，
+  // 与其它仓级脚本同分类，不入本表（扫描面 = 第一方包，spec/side-channel-fail-safe.md）。
   {
     file: 'packages/core/src/agent/tools/atomic-write.ts',
     role: 'user-file',
