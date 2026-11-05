@@ -836,6 +836,19 @@
     原先蹭 core 声明）、build-externals / build-sdk-manifest 3（node-pty 版本真源搬家 + SDK
     optional 面为空的新事实），全部按口径修后转绿。行为不变：terminal 工具仍常驻装配（agent
     面、MCP 面、server 面三处同有）；PTY 缺失时 fail loud 指路 bash 的语义逐字保留。
+- [x] **内核边界收敛④：事件词汇表冻结**（2026-11-05，架构审计第 4 刀）—— **已落**。
+  - **判据**：SessionEvent 的 type 集合是内核契约的收口点——第 ⑤ 刀要拆 memory 引擎
+    （`memory/extract` 事件留内核、引擎下沉），词汇表先冻结再动引擎，拆的时候才不会顺手漂移
+    （漏事件 = fold 缺账；多事件 = 契约膨胀，每个 type 都是读侧永远的债）。
+  - **落法**：`packages/core/test/session/event/vocabulary-freeze.test.ts`——**双向集合冻结**
+    （非只数数：多一条红「契约膨胀」、少一条红「旧日志读不回」，防静默换词）；基线 45 条
+    2026-11-05 冻结时点从 `SESSION_EVENT_TYPES`（union 派生，单一来源）逐字誊抄；
+    第三条用例钉基线自身健全（45 条/无重复/已排序——表塌了或抄错了比对就是假绿）；
+    变更账随行（动表必须同 commit 留 why）。新事件入表三步：spec 演进节 + 基线更新 +
+    变更账；退役要先给迁移/兼容故事。
+  - **验证**：红证双向（规则必红过）——联合塞 `zzz/gate-proof` ⇒ 红「冒出了基线外的 type」；
+    静默删 `command/done` ⇒ 红「少了基线里的 type…旧日志读不回」；恢复后 3/3 绿。
+    `npm run check` 全绿。spec/session-event.md 补「事件词汇表冻结」演进节。
 - [x] **dispatch 层 schema 校验**：tools.md 承诺「tool-loop 接入后收敛 run 内 typeof 校验到 dispatch 层」——zod 从 tool.parameters 生成校验器，删工具 run 内校验
   - tool-schema.ts：parametersToZod（JSON schema→zod，宽松）；tool-dispatch 执行前校验，缺参/错型 → error result
   - 删三工具 run 内 typeof 校验，commit `903868b`
