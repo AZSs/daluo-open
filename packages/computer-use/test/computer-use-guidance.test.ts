@@ -13,10 +13,10 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@daluo/cordis'
-import { AgentRunner } from '../../src/agent/runner.ts'
-import { LlmClient } from '../../src/llm/client.ts'
-import { CuaConsent, cuaTools, type CuaDriverLike, type CuaToolDecl } from '../../src/computer-use/cua-driver.ts'
-import type { Tool } from '../../src/agent/tool.ts'
+import { AgentRunner } from '@daluo/core'
+import { LlmClient } from '@daluo/core'
+import { CuaConsent, cuaTools, type CuaDriverLike, type CuaToolDecl } from '../src/cua-driver.ts'
+import type { Tool } from '@daluo/core/internal'
 
 const decls: CuaToolDecl[] = [
   { name: 'list_apps', description: '列出运行中的 app', annotations: { readOnlyHint: true } },

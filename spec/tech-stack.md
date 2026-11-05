@@ -229,6 +229,10 @@ core 在 `loadPty` 里 best-effort 补执行位；**补不上（只读安装）�
 `node-pty` 与 `@trycua/cua-driver` 从 `dependencies` 移到 **`optionalDependencies`**（两个 manifest 都改）。
 判据是两条**实测事实**：
 
+> 演进（2026-11-05，内核边界收敛第 2 刀）：`@trycua/cua-driver` 的声明家随 CUA 适配器一起搬进
+> `packages/computer-use/package.json`（core 不再声明它）；`scripts/build.ts` 的 `externalDeps()`
+> 包清单同步加了 `computer-use`，union 语义不变。cli 的 `optionalDependencies` 仍由构建写回。
+
 - `node-pty@1.1.0` 的 `prebuilds/` 只有 `darwin-*` 与 `win32-*`（win32-arm64 28M + win32-x64 30M），
   **linux 一个都没有** ⇒ linux 上装它必然落到 `node-gyp`（要 python + 编译链）。宿主在容器里
   `npm i -g @daluo/cli` 卡住的就是这一步，而那个容器**根本用不到 PTY**。

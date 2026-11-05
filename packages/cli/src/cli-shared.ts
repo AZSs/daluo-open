@@ -40,6 +40,8 @@ import { 收孤儿 } from '@daluo/core/internal'
 import type {
   Tool, McpEnvServer, McpServerHandle, MemoryStores, PolicyProfile, ToolAssembly, RunBudget, LlmConfig,
 } from '@daluo/core'
+// computer use 能力包（2026-11-05 拆出 core）：CUA 工具 + 同意对象由载体（这里与 server / mcp）装配。
+import { createComputerUseForWorkspace, type CuaConsent } from '@daluo/computer-use'
 
 /** 从 .env 读配置（极简 dotenv——core 不依赖 dotenv 包）。 */
 export function loadDotEnv(file: string): Record<string, string> {
@@ -169,7 +171,8 @@ export interface SessionSetup {
   /** policy 消费的可变 profile 读取器（escalation 提升后反映新档）。 */
   getProfile: () => PolicyProfile
   memory: MemoryStores
-  assembly: ToolAssembly
+  /** 内核装配 + CUA 扩层（cuaConsent 由 CLI 侧装配补上——core 的 ToolAssembly 已无此字段）。 */
+  assembly: ToolAssembly & { cuaConsent?: CuaConsent }
   logFile: string
   sessionId: string
   /** 确认通道（无 tty 时 undefined）。调用方传给 runner 的 askUser。 */
@@ -406,7 +409,21 @@ export async function setupSession(input: {
   const getProfile = (): PolicyProfile => (dangerOn ? 'danger-full' : (esc?.escalation.profile ?? profile))
 
   const memory = await restoreMemoryStores(cwd)
-  const assembly = await assembleTools({ cwd, env, memory, ...(input.cuaAsk === undefined ? {} : { cuaAsk: input.cuaAsk }) })
+  // 内核工具装配（computer use 已拆出 core —— 2026-11-05 内核边界收敛第 2 刀）：CUA 是可选能力包
+  // （@daluo/computer-use），载体自己接线。这里在 core 产物上**就地扩一层**：tools 追加、close 合并、
+  // cuaConsent 透出（TUI 的 `s.assembly.cuaConsent?.setAsk` 与 assemblyClose 两处消费不用改）。
+  // env 门在能力包里（缺省 off，DALUO_COMPUTER_USE=cua-driver 才挂），行为与拆前逐字一致。
+  const 内核assembly = await assembleTools({ cwd, env, memory })
+  const cua = await createComputerUseForWorkspace({ cwd, env, ...(input.cuaAsk === undefined ? {} : { ask: input.cuaAsk }) })
+  const assembly: ToolAssembly & { cuaConsent?: CuaConsent } = {
+    ...内核assembly,
+    tools: [...内核assembly.tools, ...(cua?.tools ?? [])],
+    ...(cua ? { cuaConsent: cua.consent } : {}),
+    close: async () => {
+      await 内核assembly.close()
+      await cua?.close()
+    },
+  }
   // 技能根（R15/R16）**先读**：下面两处都要用——决策点的只读白名单（R16）与技能注册表（R15）。
   const 技能根 = skillRootsFromEnv(env)
   /**

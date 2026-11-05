@@ -35,14 +35,14 @@ import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { promisify } from 'node:util'
-import type { Tool, ToolOutcome } from '../agent/tool.ts'
-import type { AskQuestion } from '../agent/tools/ask-user-question.ts'
-import { 原子写文件, 串行写 } from '../agent/tools/atomic-write.ts'
-import { describeBlocks, type McpContentBlock } from '../mcp/blocks.ts'
+import type { Tool, ToolOutcome } from '@daluo/core/internal'
+import type { AskQuestion } from '@daluo/core'
+import { 原子写文件, 串行写 } from '@daluo/core/internal'
+import { describeBlocks, type McpContentBlock } from '@daluo/core/internal'
 
-/** 工具名前缀（namespace：与内建工具、MCP 工具都不会撞）。单一来源在 `agent/tools/names.ts`。 */
-export { CUA_TOOL_PREFIX } from '../agent/tools/names.ts'
-import { CUA_TOOL_PREFIX } from '../agent/tools/names.ts'
+/** 工具名前缀（namespace：与内建工具、MCP 工具都不会撞）。单一来源在 core 的 `agent/tools/names.ts`（经 internal）。 */
+export { CUA_TOOL_PREFIX } from '@daluo/core/internal'
+import { CUA_TOOL_PREFIX } from '@daluo/core/internal'
 
 /** 装配开关的 env 键（**缺省 off**：桌面控制是偏好，不是正确性——对齐上游「两个提供方都不缺省开」）。 */
 export const COMPUTER_USE_ENV = 'DALUO_COMPUTER_USE'

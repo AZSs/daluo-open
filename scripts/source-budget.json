@@ -1,7 +1,7 @@
 {
   "redline": 800,
   "files": {
-    "packages/server/src/server.ts": 4632,
+    "packages/server/src/server.ts": 4649,
     "packages/core/src/agent/team/service.ts": 1530,
     "packages/core/src/agent/runner.ts": 1301,
     "packages/core/src/session/event/schema.ts": 1085,
@@ -468,6 +468,13 @@
       "from": 4600,
       "to": 4601,
       "reason": "模块 14（会话管理，spec/web-ui.md）：+1 行 = `/sessions` 行补 `forkedFrom`（fold 已有的出生记录，spec/session-tree.md 决策 1）。**为什么必须在这里**：出生记录是 session 列表投影的一部分，行只在 server.ts 的摘要快照里组装；Web 的「分叉」小标要它，否则前端只能编一个来源。**无新路由、无新状态**（只把已在 fold state 里的字段读出来），路由计数判据不动。治本路径：会话摘要的组装整体属于「载体投影」，下次拆 server.ts 时与 `/sessions` 路由一起抽成 `session-list.ts`（触发条件：摘要再长 ≥10 行）。"
+    },
+    {
+      "date": "2026-11-05",
+      "file": "packages/server/src/server.ts",
+      "from": 4632,
+      "to": 4649,
+      "reason": "computer use 拆成能力包后的载体接线（内核边界收敛第 2 刀，TODO.md + spec/mcp-client.md 演进节）：+17 行 = import 与说明 3 + `cuaAssembly` 按根 promise 缓存声明 2 + `buildTools` 里并行装配与 tools 合并 2 + `switchRoot` 的旧装配失效与静默 close 7 + 服务 close 收口 2。**已先治本**：CUA 适配器实现（687 行）整体搬出 core 成 `@daluo/computer-use`，env 门（缺省 off）与目录约定（cua-images / cua-apps.json）都收口在 `createComputerUseForWorkspace` 里，server.ts 不复述。**为什么必须在 server.ts**：按活动根缓存的装配生命周期（promise 缓存、switchRoot 失效、close 收口）是载体事实——core 不知道服务端如何装配，与 toolsAssembly/decisionAssembly 同一条理由（见插件装配那条 note）。**治本路径与触发条件**：出现第三件按根缓存的装配时，把「promise 缓存 + 按根失效 + 静默 close」抽成 keyed-assembly helper，本 ceiling 调回实测值。"
     }
   ]
 }

@@ -13,7 +13,8 @@ import { externalDeps } from '../../../../scripts/build.ts'
  * 写回 `packages/cli/package.json`。写错一处，`--omit=optional` 就白省了（用户以为瘦安装了，
  * 实际 manifest 仍要求 node-pty ⇒ 容器里照样 node-gyp）。
  *
- * **期望值不抄实现**：版本号从 `packages/core/package.json` 现读（那才是声明的地方），
+ * **期望值不抄实现**：版本号从**声明它的那份 manifest** 现读（node-pty 在 core，
+ * `@trycua/cua-driver` 在 computer-use——2026-11-05 拆能力包时跟着搬过去的），
  * 分组结论从 `externalDeps()` 拿——两边独立，哪边单方面改都会红。
  */
 const 仓根 = new URL('../../../../', import.meta.url).pathname
@@ -29,13 +30,16 @@ describe('构建期外部依赖分组（node-pty / @trycua 是 optional）', () 
     expect(键(组.dependencies)).not.toContain('@trycua/cua-driver')
   })
 
-  it('★ 版本号来自 core 的 manifest（不是这里另写的常量）', async () => {
+  it('★ 版本号来自声明它的 manifest（core 的 node-pty / computer-use 的 @trycua），不是另写的常量', async () => {
     const 组 = await externalDeps()
     const core = 读manifest('packages/core/package.json') as {
       optionalDependencies?: Record<string, string>
     }
+    const computerUse = 读manifest('packages/computer-use/package.json') as {
+      optionalDependencies?: Record<string, string>
+    }
     expect(组.optionalDependencies['node-pty']).toBe(core.optionalDependencies?.['node-pty'])
-    expect(组.optionalDependencies['@trycua/cua-driver']).toBe(core.optionalDependencies?.['@trycua/cua-driver'])
+    expect(组.optionalDependencies['@trycua/cua-driver']).toBe(computerUse.optionalDependencies?.['@trycua/cua-driver'])
   })
 
   it('★ 两组不重叠：同时在两处声明的按**必需**算（强声明赢，装不上不能跑就别假装可选）', async () => {
