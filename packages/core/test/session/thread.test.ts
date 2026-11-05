@@ -26,6 +26,12 @@ describe('buildThread（事件 → 回合视图，模块 5 的呈现投影）', 
     expect(view.total).toBe(3)
   })
 
+  it('用户随消息附的图原样带出（模块 17：页面据此画缩略图，别只留一句占位文本）', () => {
+    const 图 = { path: '/ws/.daluo/uploads/a.png', mediaType: 'image/png', bytes: 16883, width: 520, height: 340 }
+    const view = buildThread([ev(1, 'message/user', { content: '[图片 #1]', images: [图] })])
+    expect(view.turns[0]?.images).toEqual([图])
+  })
+
   it('★ 没有 tool/result 的调用如实标 running（不假装完成）', () => {
     const view = buildThread([
       ev(1, 'message/assistant', { content: [{ type: 'tool-call', toolCallId: 't9', toolName: 'read', input: { path: 'a.ts' } }] }),

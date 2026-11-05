@@ -1362,6 +1362,36 @@
       spec `spec/web-ui.md` 模块 16 补丁 + `spec/attachments.md` 决策 4 同步；原型 `module16-attachments.html` 芯片
       文案与说明同步、`prototype/README.md` 模块 16 行更新。**边界**：声明了图片输入的模型本次仍收不到图字节——
       要接得改 `ChatRequest`/`RunInput.images`，是另一片。
+    - [x] **模块 17：`/chat` 接入 image —— 图随消息真正发给模型（2026-11-05；用户原话「/chat接入image吧」）**：
+      core/TUI 早有用户附图通道（`UserImage` + `message/user.images` + `RunInput.images` + `planUserImages`
+      → `[text, image_url…]`，刀72），断点只在 Web：模块 16 把图并成 `@path` 文本，模型拿不到字节。
+      **不做**设置页/输入类型选择器（用户 2026-11-05 明确否掉「不需要其他的东西」），只把发送链路接上。
+      **落地**：① core 新增 `session/image-bytes.ts`（`sniffImageMediaType` / `imageDimensions`，PNG/JPEG/GIF/WebP
+      按字节头认、读尺寸纯 JS）——TUI `paste-image.ts` 的 `认图片类型`/`图片尺寸` 改为从 core 单一实现再导出
+      （CLI 23/23 原样绿）；`buildThread` 给 user 回合带出 `images`；② server 新增 `chat-images.ts`
+      （`resolveChatImages`：路径过既有 `resolveWorkspacePath` 门 + `readWorkspaceBytes` 读真字节 + 字节头认
+      mediaType/尺寸，不采信客户端报的字段，最多 4 张/单张 ≤4 MiB；`threadImagesRelative`：`/thread` 把绝对路径
+      换成工作区相对路径，越界的图丢掉不泄露本机目录）+ `/chat` 接 `images` 并传 `runner.run({ images })`
+      + `/thread` 用相对化投影；③ web `api.ts`（`ChatImageRefData` + `sendPrompt(..., images)` + `ThreadImageData`）+
+      `attachments.ts`（`附件引用` 排除图片；`图片引用` 只算 ok 图并去重；`图片占位文本`）+ `Composer.tsx`
+      （图随 `images` 发；只发图不打字时正文 `[图片 #1]`；运行中带图入队明确拒绝「运行中不能排队带图」——
+      `POST /queue` 只存文本，不静默丢图）+ 视图/App 透传 + `Thread.tsx` 用户气泡画缩略图（`/file/raw` 真字节、
+      点开原图；占位行不显示）+ `app.css` `.user-images`。
+      **契约**：`POST /chat` 新增可选 `images: [{path}]`（工作区相对路径，上传响应原样）；事件仍是既有
+      `message/user.images`（绝对路径 + 真 mediaType/bytes/尺寸），**不改 schema、不新增事件**。
+      **测试**：core `image-bytes.test.ts` 5/5 + `thread.test.ts` 8/8（+1 图带出）；server
+      `chat-images.test.ts` 4/4（真 `image_url` 分片发给假上游 / 事件绝对路径 + `/thread` 相对路径与真尺寸 /
+      文本冒充图 400 / 不存在·越界·超张数 404·400·400）；web `attachments.test.ts` 16/16（+3：图片引用去重 /
+      正文排除图片 / 占位文本）；`npm run typecheck` 0；`npm run build -w @daluo/web`；`npm run check` 全绿。
+      **活体 CDP**（真 serve + 真 exampleai/deepseek-flash vision 配置，工作区 `/tmp/m17-image-demo`）：新会话传
+      `验证图.png`（480×240，3024 B）→ **只发图不打字** ⇒ `/chat` 请求体
+      `{"prompt":"[图片 #1]","images":[{"path":".daluo/uploads/验证图-4.png"}]}`；`/thread` user 回合
+      `images[0] = {path:".daluo/uploads/验证图-4.png", mediaType:"image/png", bytes:3024, width:480, height:240}`；
+      气泡缩略图 `naturalWidth=480`、占位不显示；模型原话答出「`DALUO-173` / `MODULE 17` / 红色实心圆 / 480×240」
+      ——真读图。JSONL 里 `message/user.images[0].path` 是绝对路径
+      `/private/tmp/m17-image-demo/.daluo/uploads/验证图-4.png`；控制台零错误。
+      spec `spec/web-ui.md` 模块 17 + `spec/attachments.md` 决策 4/5 与 Out of Scope 第 1 条同步；
+      原型 `module16-attachments.html` 说明与 `prototype/README.md` 模块 16 行标注「模块 17 起图随消息发送」。
     - [x] **模块 12：回合文件改动卡（Codex 式）**（2026-11-04；用户定稿四答：「按服务端算，只允许最后一轮，
       放回合末尾，默认展开」）。
       用户在会话流里指着 Codex 的「已编辑 12 个文件 +310 −18」卡问「为什么这里不展示文件有修改的文件呢，类似codex」。

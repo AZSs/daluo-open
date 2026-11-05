@@ -3973,7 +3973,7 @@ web 全套 119 条全绿；`npm run typecheck` 0；`npm run build -w @daluo/web`
 | 深浅色 | 芯片/标签/错误条/拖拽遮罩全部走既有 token（`--panel-2/--border/--green/--amber/--red/--accent-soft`），暗色不另配一套 |
 
 **边界（如实记）**：
-1. **非文本随请求发送不做**：图片只是工作区文件（可缩略/预览），`/file` 对它是真 415（`… 不是 UTF-8 文本`），本模块只发 `@path`——**不是模型读不了图**（core/TUI 的 `message/user.images` + `planUserImages` 已支持，模型是多模态的），是 Web 这条链路没把字节并进请求。要接得改 `ChatRequest` + 发送链路，单列（`spec/attachments.md` Out of Scope 第 1 条）。
+1. **非文本随请求发送不做**（模块 16 当时）：图片只是工作区文件（可缩略/预览），`/file` 对它是真 415（`… 不是 UTF-8 文本`），本模块只发 `@path`——**不是模型读不了图**（core/TUI 的 `message/user.images` + `planUserImages` 已支持，模型是多模态的），是 Web 这条链路没把字节并进请求。**模块 17 已把这条接上**（`ChatRequest.images` → `message/user.images`，见下节）：图片不再并 `@path`；其他非文本仍只落盘。
 2. **上限与请求体同源（1 MiB）**：413 原话 + `cp` 另一条路，不给 `/upload` 开大 body 特例。
 3. **删除不做**：上传是「只能往收件箱添新、永不覆盖」的窄写面，所以不逐次审批；删除已上传文件是改工作区写面，要走审批。
 4. **粘贴入口**：`spec/attachments.md` 原把「拖拽之外的入口」列为 Out of Scope，本模块按用户审批接上「粘贴截图」这一条（仍是同一个 `/upload`）；摄像头等其他入口仍不做。
@@ -3981,7 +3981,7 @@ web 全套 119 条全绿；`npm run typecheck` 0；`npm run build -w @daluo/web`
 6. **拖拽整目录不支持**：`DataTransfer` 只给目录项、没有字节；拖进来的目录会被浏览器忽略（不报假成功）。
 
 **判据**：web `attachments.test.ts` 8 条（`格式化字节` B/KB/MB；`粘贴文件名` 时间戳+序号；`附件引用` 只算 ok、去重、uploading/failed 不算；`可以发送` 正文/引用/附件任一 + 上传中/失败拦截；`上传附件` URL 编码 + method/body 原样 + 413 服务端原话透传）；web 全套 127 条全绿；`npm run typecheck` 0；`npm run build -w @daluo/web`；`npm run check` 全绿。
-**活体 CDP**（真 serve + 真工作区 `/tmp/m16-demo`，1440×900）：`+` 传 89 B 文本 → 芯片「可读」；传真 PNG → 芯片「非文本 · 模型读不到」且缩略图 `naturalWidth > 0`（真 `/file/raw`）；传 1.2 MB → 芯片「失败」+ 输入卡内 413 原话 + 发送键置灰；拖拽悬停出遮罩、drop 后 `m16-dropped.txt` 真落盘；粘贴截图 → `粘贴图片-110040.png` 真上传；发送后 `message/user` 文本 = `只回一个字：好\n\n@.daluo/uploads/m16-send-check.txt`，气泡 `.mention` 高亮，模型真 `read_file` 后回「好」；只发图片（不打字）后 `message/user` = `@.daluo/uploads/m16-only-image.png`，模型回复原话「read_file 拒绝二进制…不能说『看过了』」——那是**请求里没有图**的结果，不是模型没有视觉能力（2026-11-05 补丁已把「模型读不到」的措辞改掉）；暗色芯片/遮罩正常、控制台零错误。
+**活体 CDP**（真 serve + 真工作区 `/tmp/m16-demo`，1440×900）：`+` 传 89 B 文本 → 芯片「可读」；传真 PNG → 芯片「图片」（旧版曾是「非文本 · 模型读不到」，已按补丁改掉）且缩略图 `naturalWidth > 0`（真 `/file/raw`）；传 1.2 MB → 芯片「失败」+ 输入卡内 413 原话 + 发送键置灰；拖拽悬停出遮罩、drop 后 `m16-dropped.txt` 真落盘；粘贴截图 → `粘贴图片-110040.png` 真上传；发送后 `message/user` 文本 = `只回一个字：好\n\n@.daluo/uploads/m16-send-check.txt`，气泡 `.mention` 高亮，模型真 `read_file` 后回「好」；只发图片（不打字）后 `message/user` = `@.daluo/uploads/m16-only-image.png`，模型回复原话「read_file 拒绝二进制…不能说『看过了』」——那是**请求里没有图**的结果，不是模型没有视觉能力（2026-11-05 补丁已把「模型读不到」的措辞改掉）；暗色芯片/遮罩正常、控制台零错误。
 
 **模块 16 补丁（2026-11-05 用户裁定）：「本模型不支持图片」发送提示**
 
@@ -3996,5 +3996,31 @@ web 全套 119 条全绿；`npm run typecheck` 0；`npm run build -w @daluo/web`
 | 测试 | core `vision-for-model.test.ts` 6 条（模型级压提供方级两个方向 / 未声明随提供方 / 清单外随提供方兜底 / 关掉的条目不算 / 无提供方 = undefined）；server `model-vision.test.ts` 3 条（模型级 true / 模型级 false / 换提供方后提供方级兜底）；web `attachments.test.ts` +5 条（图片识别 2 / 发送闸 3：不支持且带图 ⇒ 提示；支持或未知 ⇒ 不拦；无图 ⇒ 不拦） |
 | 活体 CDP | 非 vision 配置真 serve：粘贴截图 → 芯片「图片」；点发送 ⇒ 不新建会话、红条「本模型不支持图片」、草稿与附件保留；vision 配置同样操作 ⇒ 无提示（发送链路仍是模块 16 的 `@path`） |
 
-**边界（补丁同样如实记）**：这道闸只管「模型没声明图片输入」这一种情况；**声明了图片输入的模型，本次仍不会收到图字节**（发送链路还是 `@path`）——要让图真进请求得改 `ChatRequest`/`RunInput.images`，是另一片（用户本次明确「不需要其他的东西」）。
+**边界（补丁同样如实记）**：这道闸只管「模型没声明图片输入」这一种情况；**声明了图片输入的模型，补丁当时仍不会收到图字节**（发送链路还是 `@path`）——要让图真进请求得改 `ChatRequest`/`RunInput.images`，是另一片（用户本次明确「不需要其他的东西」）。**该另一片已由模块 17 接上**（下节）。
 **同 commit 修一个模块 15 遗留**：`EmptyView` 的 `onSend` 忽略 `Composer` 已合成的正文（`send()` 用 `draft.trim()` 覆盖），空态发 `@` 引用/附件时提及被丢掉；改成收到什么发什么（`send(text)`），真活体验证见上。
+
+**模块 17：`/chat` 接入 image —— 图随消息真正发给模型（2026-11-05 实现；用户原话「/chat接入image吧」）**
+
+背景：core/TUI 早已有用户附图通道（`UserImage` + `message/user.images` + `RunInput.images` + `planUserImages` → `[text, image_url…]`，刀72），断点只在 Web：模块 16 把图并成 `@path` 文本，模型拿不到字节。模块 16 补丁只加了「本模型不支持图片」的发送闸。这一片把发送链路接上——**不做**设置页/输入类型选择器（用户 2026-11-05 明确否掉「不需要其他的东西」）。
+
+| 面 | 落地 |
+|---|---|
+| 请求契约 | `POST /chat` 新增可选 `images: [{ path }]`（**只有工作区相对路径**，上传响应原样）。`ChatRequest.images` 注释写明：服务端自己过路径门、读字节、按字节头认类型/尺寸，**不采信客户端报的 mediaType/bytes**。缺省 = 纯文本（老客户端不受影响）。事件契约**不变**：仍是既有 `message/user.images`（刀72），**不改 schema、不新增事件** |
+| 服务端校验（`packages/server/src/chat-images.ts`） | `resolveChatImages(root, raw)`：最多 4 张（>4 ⇒ 400，与 core `TOOL_IMAGE_MAX_COUNT` 同数）；路径过 `resolveWorkspacePath`（相对路径/`..` 段/符号链接越界都拒）；`readWorkspaceBytes`（上限 `TOOL_IMAGE_MAX_BYTES` 4 MiB）；`sniffImageMediaType` 不是 PNG/JPEG/GIF/WebP ⇒ 400「不是支持的图片（只收 …）」；尺寸 `imageDimensions`（读不出就不带，不编）；落成 `UserImage[]`（**绝对路径**，符合 schema 契约）。所有失败走 `FileApiError` → 既有错误码词表（400/404/413） |
+| 认类型/读尺寸的单一实现 | 三个入口同一份判据：TUI 粘贴（`cli/tui/paste-image.ts`）、工具结果图预算、Web `/chat` 附图。实现搬到 core `session/image-bytes.ts`（`sniffImageMediaType` / `imageDimensions`，PNG/JPEG/GIF/WebP 按**字节头**认、尺寸纯 JS 读头）；CLI 的 `认图片类型`/`图片尺寸` 改为再导出，测试原样绿 |
+| 发请求 | `runner.run({ ..., images })`（core 既有通道）：图与那句话同一条 `message/user` 事件；`planUserImages` 按 `llm.supportsVision` 决定读字节发 `image_url`；模型没声明视觉输入 ⇒ 不读字节、记一行「N 张用户附的图未随请求发送…」（Web 的发送闸已先拦；API 直连仍能看到这行诚实的话） |
+| 日志与呈现 | 事件里 `message/user.images` 记**绝对路径** + 真 mediaType/bytes/尺寸（回放/排障的真相）；`GET /thread` 用 `threadImagesRelative` 把路径换成**工作区相对路径**（页面用 `/file/raw?path=` 真字节取图；绝对路径不发给浏览器；工作区外的图直接丢，不泄露本机目录）。`buildThread` 的 `ThreadTurn.images` 原样带出 |
+| Web 发送 | 芯片里的图从正文 `@path` 拆出来：`图片引用(附件)` 只算 `ok` 且是图片（按 path 去重），随 `sendPrompt(..., images)` 走 `images`；`附件引用` **排除图片**（正文里再留 `@.daluo/uploads/x.png` 只会诱模型 `read_file` 二进制，拿到 415）。只发图不打字 ⇒ 正文用占位 `[图片 #1] [图片 #2]`（`/chat` 要非空 prompt；气泡里这行占位不显示） |
+| 排队边界 | `POST /queue` 只存文本；运行中 Enter 带图 ⇒ **明确拒绝**「运行中不能排队带图」+「等这一轮结束再发；或先把图片移除。」，不静默丢图（不假装排上了） |
+| 气泡 | 用户消息里的图渲染成缩略图（`/file/raw` 真字节，点开原图），不套对话气泡底（图就是内容，再加气泡边框像附件卡）；`Thread.tsx` 只对 `message/user.images` 画 |
+| 不做的 | 不加上传输入类型选择器/多模态设置（用户明确否掉）；不给 `/upload` 开大 body（1 MiB 仍是上传上限——Web 侧图 >1 MiB 走 `/upload` 会 413，如实转原话）；不做图片编辑/删除（同模块 16 边界 3）；不做流式图片增量（本轮请求前一次性发） |
+| 测试 | core `image-bytes.test.ts` 5 条（四类型认头 / PDF·文本·空字节不认 / 白名单判定 / 四类型尺寸 / 头截断不编尺寸）+ `thread.test.ts` +1 条（用户图原样带出）；server `chat-images.test.ts` 4 条（真 `image_url` 分片发给假上游且前缀 `data:image/png;base64,` / 事件绝对路径 + `/thread` 相对路径 + 真尺寸 / 文本冒充图 ⇒ 400 / 不存在·越界·超张数 ⇒ 404·400·400）；web `attachments.test.ts` +3 条（图片引用只算 ok 图并去重 / 正文排除图片 / 占位文本）；CLI `tui-paste-image.test.ts` 23 条原样绿（实现改由 core 提供） |
+| 失败语义 | 上传失败图根本进不了芯片（模块 16 的失败态）；图文件在发送前被删 ⇒ 404 服务端原话进 `.att-error`（`sendError` 横幅）；非图/越界/超张数 ⇒ 400 原话，不静默丢；队列带图 ⇒ 输入卡内红条明确拒绝 |
+| 活体 CDP | 真 serve + 真 `exampleai/deepseek-flash`（用户配置 `vision:true`，临时 HOME `/tmp/m17-home-img`），工作区 `/tmp/m17-image-demo`：新会话 → `+` 传 `验证图.png`（480×240，3024 B）→ **只点发送、不打字** ⇒ 请求体 `{"prompt":"[图片 #1]","images":[{"path":".daluo/uploads/验证图-4.png"}]}`；`GET /thread` 的 user 回合 `images[0] = {path:".daluo/uploads/验证图-4.png", mediaType:"image/png", bytes:3024, width:480, height:240}`（相对路径）；气泡出缩略图（`/file/raw` 真字节，`naturalWidth=480`），占位 `[图片 #1]` 不显示；模型回答原话「黑色：`DALUO-173` / 蓝色：`MODULE 17` / 左侧红色实心圆…画面 480×240」——**真读了图**（不是模块 16 当时那种「read_file 拒绝二进制」）。JSONL 里 `message/user.images[0].path` 是绝对路径 `/private/tmp/m17-image-demo/.daluo/uploads/验证图-4.png`；控制台零错误。文本文件冒充图/越界/超张数的 400·404 由 server `chat-images.test.ts` 覆盖 |
+
+**边界（模块 17 同样如实记）**：
+1. **图只从 `/upload` 收件箱来**：`images[].path` 走与 `/file` 同一道路径门（相对工作区、无 `..`、符号链接不越界），所以 API 调用方也能发工作区里任意图片文件（不只 `.daluo/uploads/`）——这是路径门允许的既有写面/读面语义，不是新开的口子。
+2. **单张 ≤4 MiB / 一次 ≤4 张**：Web 上传上限更紧（1 MiB）；超限如实 413/400，不缩图（不在用户不知情时改像素）。
+3. **模型没声明 vision 时不会偷偷降级成功**：core 记「N 张…未随请求发送」，Web 闸先拦。切换模型后能力位随 `/models.currentVision` 变（模块 16 补丁的规则）。
+4. **`/thread` 只给相对路径**：工作区外的图（日志来自别的目录）直接不显示——宁可没有图，也不把本机绝对路径透给浏览器。
+5. **不做「图 + 文本」以外的新形态**：不接 PDF/视频/音频（`sniffImageMediaType` 只认四种图）。

@@ -66,17 +66,48 @@ export function 粘贴文件名(now: Date, index = 0): string {
   return `粘贴图片-${stamp}${index === 0 ? '' : `-${String(index)}`}.png`
 }
 
-/** 发送时并回正文的引用：只算已上传成功的，按路径去重（正文里同一条提及不出现两遍）。 */
+/**
+ * 发送时并回正文的引用：只算已上传成功的，按路径去重（正文里同一条提及不出现两遍）。
+ *
+ * **图片不算正文引用**（模块 17）：它们随请求走 `images`（模型直接看见），
+ * 正文里再留一行 `@.daluo/uploads/x.png` 只会诱使模型去 `read_file` 一个二进制（415）。
+ */
 export function 附件引用(附件: readonly 附件项[]): readonly MentionRef[] {
   const seen = new Set<string>()
   const refs: MentionRef[] = []
   for (const item of 附件) {
     if (item.state !== 'ok' || item.result === undefined) continue
+    if (是图片附件(item)) continue
     if (seen.has(item.result.path)) continue
     seen.add(item.result.path)
     refs.push({ path: item.result.path, kind: 'file' })
   }
   return refs
+}
+
+/** 发送时要随消息附给模型的图（只算已上传成功、去重；顺序 = 芯片顺序）。 */
+export function 图片引用(附件: readonly 附件项[]): readonly { readonly path: string }[] {
+  const seen = new Set<string>()
+  const refs: { path: string }[] = []
+  for (const item of 附件) {
+    if (item.state !== 'ok' || item.result === undefined || !是图片附件(item)) continue
+    if (seen.has(item.result.path)) continue
+    seen.add(item.result.path)
+    refs.push({ path: item.result.path })
+  }
+  return refs
+}
+
+/**
+ * 只发图、没打字时的正文占位（`/chat` 要非空 prompt；图本身另走 `images`）。
+ *
+ * 用固定短标记而不是 `@path`：正文是**给模型看的一句话**，不是文件清单——
+ * 模型已经直接看见图了，正文只需要说明「这几张图是随这句话发的」。
+ */
+export function 图片占位文本(附件: readonly 附件项[]): string {
+  const 张数 = 图片引用(附件).length
+  if (张数 === 0) return ''
+  return Array.from({ length: 张数 }, (_, index) => `[图片 #${String(index + 1)}]`).join(' ')
 }
 
 /**

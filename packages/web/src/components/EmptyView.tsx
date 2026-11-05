@@ -9,7 +9,7 @@ import { TopBar } from './TopBar.tsx'
 
 interface EmptyViewProps {
   readonly onToggleTheme: () => void
-  readonly onSend: (text: string) => void
+  readonly onSend: (text: string, images?: readonly { readonly path: string }[]) => void
 }
 
 /** 新建会话（空态）：层天字标 + 标题 + 输入卡 + 环境条 + 建议卡。 */
@@ -19,11 +19,11 @@ export function EmptyView({ onToggleTheme, onSend }: EmptyViewProps) {
   const composerRef = useRef<ComposerHandle>(null)
   const drop = useFileDrop((files) => { composerRef.current?.addFiles(files) })
 
-  /** 收到的是输入卡已并好引用/附件的正文（`composePrompt` 的结果），这里只做非空校验。 */
-  const send = (text: string): void => {
+  /** 收到的是输入卡已并好引用/附件的正文（`composePrompt` 的结果）；图随 `images` 单独给（模块 17）。 */
+  const send = (text: string, images?: readonly { readonly path: string }[]): void => {
     const body = text.trim()
     if (body === '') return
-    onSend(body)
+    onSend(body, images)
     setDraft('')
   }
 

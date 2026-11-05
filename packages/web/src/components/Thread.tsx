@@ -52,6 +52,9 @@ function 思考中() {
   )
 }
 
+/** 只发图时正文是 Composer 的占位（`[图片 #1] …`）；图已经画在下面，不再把这行占位当正文显示。 */
+const 纯图片占位 = (text: string): boolean => /^(?:\[图片 #\d+\]\s*)+$/u.test(text.trim())
+
 const 耗时 = (ms: number): string => {
   if (ms < 1000) return '不到 1 秒'
   if (ms < 60_000) return `${String(Math.round(ms / 1000))} 秒`
@@ -408,15 +411,29 @@ export function Thread({ view, loading, error, liveText, visible, onLoadEarlier,
                   </div>
                 )}
                 <div>
-                  <div className="user-bubble">
-                    {splitMentions(block.turn.text).map((segment, segmentIndex) =>
-                      segment.mention ? (
-                        <span className="mention" key={`m-${String(segmentIndex)}`}>{segment.text}</span>
-                      ) : (
-                        <span key={`t-${String(segmentIndex)}`}>{segment.text}</span>
-                      ),
-                    )}
-                  </div>
+                  {block.turn.images === undefined || block.turn.images.length === 0 ? null : (
+                    <div className="user-images">
+                      {block.turn.images.map((image) => {
+                        const src = `/file/raw?path=${encodeURIComponent(image.path)}`
+                        return (
+                          <a className="user-image" key={image.path} href={src} target="_blank" rel="noreferrer">
+                            <img src={src} alt="" loading="lazy" />
+                          </a>
+                        )
+                      })}
+                    </div>
+                  )}
+                  {纯图片占位(block.turn.text) ? null : (
+                    <div className="user-bubble">
+                      {splitMentions(block.turn.text).map((segment, segmentIndex) =>
+                        segment.mention ? (
+                          <span className="mention" key={`m-${String(segmentIndex)}`}>{segment.text}</span>
+                        ) : (
+                          <span key={`t-${String(segmentIndex)}`}>{segment.text}</span>
+                        ),
+                      )}
+                    </div>
+                  )}
                   <div className="user-meta">
                     {block.turn.ts === undefined ? null : <span>{new Date(block.turn.ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span>}
                   </div>

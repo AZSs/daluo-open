@@ -51,16 +51,16 @@
 
 - 存储**不做解码**（不是「读成字符串再写回去」）——那会把非 UTF-8 的字节改掉。判据用**逐字节比对**。
 - 响应带 `textLike`：按读面同一条规则判（含 NUL 或非法 UTF-8 ⇒ 非文本）。
-- 页面据此说清两种结局：**文本** ⇒ 插 `@` 提及，模型能读；**非文本**（图片等）⇒ 落盘 + 给路径
-  （本模块**只发 `@path`、不把字节并进请求**，见 `spec/web-ui.md` 模块 16 补丁）。
+- 页面据此说清两种结局：**文本** ⇒ 插 `@` 提及，模型自己 `read_file`；**图片** ⇒ 芯片给缩略图，
+  发送时走**独立的 user images 通道**（`POST /chat` 的 `images` + `message/user.images`，模块 17，
+  见 `spec/web-ui.md` 模块 17）——**不是** `@path`，模型直接看见字节；其他非文本 ⇒ 只落盘 + 给路径
+  （模型要内容得自己 `read_file`，二进制会拿到 415）。
 - 图片芯片不再做「模型读不到」的能力断言（那会把「Web 没发图」误归因成模型缺陷）；当前模型没声明图片输入时，
   Web 在**发送那一刻**直接提示「本模型不支持图片」（`GET /models` 的 `currentVision`）。
 
 ### 决策 5：进对话靠 `@` 提及（零契约变更）
 
-上传成功后 Web 输入卡以**附件芯片**承载（模块 16，`spec/web-ui.md` 模块 16）：芯片显示名字 / 字节 / `textLike` 结局，发送时 `composePrompt` 把 `@.daluo/uploads/foo.txt` 并回正文（只发附件、没打字时正文就是那行提及）。提及是**纯文本**，
-落在 `message/user` 里（M2-2 的形态），模型自己 `read_file` 读它——于是这次读取**在日志里有痕**
-（`tool-call`/`tool/result`）。不新增事件、不改 schema。
+上传成功后 Web 输入卡以**附件芯片**承载（模块 16，`spec/web-ui.md` 模块 16）：芯片显示名字 / 字节 / `textLike` 结局。**文本**附件发送时 `composePrompt` 把 `@.daluo/uploads/foo.txt` 并回正文（只发附件、没打字时正文就是那行提及）——提及是**纯文本**，落在 `message/user` 里（M2-2 的形态），模型自己 `read_file` 读它，于是这次读取**在日志里有痕**（`tool-call`/`tool/result`）。**图片**附件不并回正文（模块 17）：`path` 进 `POST /chat` 的 `images`，服务端读字节后由 core 发成 `image_url` 分片，事件里是 `message/user.images`（刀72 的既有契约）。不新增事件、不改 schema。
 
 ## Testing Decisions
 
@@ -78,10 +78,11 @@
 
 ## Out of Scope（本片不做，附理由）
 
-1. **图片/PDF 的模型可见**：**工具侧那条已接**（2026-09-20，`spec/mcp-client.md` 演进节：
-   `tool/result` 的可选 `images` + 请求侧附图 + `DALUO_LLM_VISION` 门）。**人在界面上传图**这条仍未接：
-   它要动的是 `message/user` 的 `content: z.string()`（契约变更），单列。本片仍**诚实标边界**，
-   不做假预览、不做假附件。
+1. **图片/PDF 的模型可见**：**两条都已接**——工具侧（2026-09-20，`spec/mcp-client.md` 演进节：
+   `tool/result` 的可选 `images` + 请求侧附图 + `DALUO_LLM_VISION` 门）；**人在界面上传图**（2026-11-05，
+   `spec/web-ui.md` 模块 17：`POST /chat` 的 `images` → `message/user.images`）。**没有**动
+   `message/user` 的 `content: z.string()`：图的契约是同一事件上的可选 `images` 字段（刀72 早有）。
+   PDF 仍不算图片（只收 PNG/JPEG/GIF/WebP），要模型读 PDF 走文本提取或工具。本片仍不做假预览、不做假附件。
 2. **大文件上传（分片/断点/进度条）**：上限同源那条边界先立住；真需要再设计（那时要谈的是
    传输面硬化怎么改，而不是悄悄放一个特例）。
 3. **删除/管理已上传的附件**：那是「工作区文件的写面」，要走审批（见决策 3 的最后一段）。

@@ -920,7 +920,7 @@ body[data-theme="dark"] .board { color: #ececee; }
 </div>
   
 </div></div><div class="wide-note">真 POST /upload 两个文件（238 B 文本 / 153.8 KB PNG）</div></div>
-    <div class="cap"><b>两种结局如实分开</b>：服务端响应里 <code>textLike</code> 说了算——<b>文本</b>（<code>.daluo/uploads/m16-notes.txt</code>，238 B）标「可读」；<b>图片</b>（<code>.daluo/uploads/m16-shot.png</code>，153.8 KB）标「图片」，并给真缩略图（<code>/file/raw</code> 真回 <code>image/png</code>；<code>/file</code> 对它是 <b>415</b>：<code>.daluo/uploads/m16-shot.png 不是 UTF-8 文本（预览不替换字节）</code>）。<b>不说「模型读不到」</b>（模型是多模态的，core/TUI 早已支持用户附图；这条 Web 链路只是没把字节并进请求——<code>spec/web-ui.md</code> 模块 16 补丁）。图片这次只当工作区文件落盘、发送时并成 <code>@path</code>；<b>当前模型没声明图片输入时，发送那一刻直接提示「本模型不支持图片」</b>（<code>GET /models</code> 的 <code>currentVision</code>）。发送后两条都变成正文里的 <code>@path</code> 提及（下一帧）。</div>
+    <div class="cap"><b>两种结局如实分开</b>：服务端响应里 <code>textLike</code> 说了算——<b>文本</b>（<code>.daluo/uploads/m16-notes.txt</code>，238 B）标「可读」；<b>图片</b>（<code>.daluo/uploads/m16-shot.png</code>，153.8 KB）标「图片」，并给真缩略图（<code>/file/raw</code> 真回 <code>image/png</code>；<code>/file</code> 对它是 <b>415</b>：<code>.daluo/uploads/m16-shot.png 不是 UTF-8 文本（预览不替换字节）</code>）。<b>不说「模型读不到」</b>（模型是多模态的，core/TUI 早已支持用户附图；这条 Web 链路只是没把字节并进请求——<code>spec/web-ui.md</code> 模块 16 补丁）。图片这次只当工作区文件落盘、发送时并成 <code>@path</code>（**模块 17 起改为图随消息发送**：<code>POST /chat</code> 的 <code>images</code> → <code>message/user.images</code>，见 <code>spec/web-ui.md</code> 模块 17）；<b>当前模型没声明图片输入时，发送那一刻直接提示「本模型不支持图片」</b>（<code>GET /models</code> 的 <code>currentVision</code>）。发送后两条都变成正文里的 <code>@path</code> 提及（下一帧）。</div>
   </figure>
 <figure class="frame wide">
     <figcaption class="frame-head"><span class="num">03</span>拖拽上传<span class="note">整个中列都是投递区；松手即上传</span></figcaption>
@@ -1278,7 +1278,7 @@ body[data-theme="dark"] .board { color: #ececee; }
 </div>
   
 </div></div><div class="wide-note">剪贴板 bitmap → File(名带时间戳) → POST /upload</div></div>
-    <div class="cap"><b>截图粘贴</b>是同一类的入口：<code>paste</code> 事件里取 <code>image/*</code> 的 <code>File</code>，命名 <code>粘贴图片-HHMMSS.png</code>（重名由服务端加后缀），上传走同一个 <code>/upload</code>。<b>边界没变</b>：图片仍是「落盘 + 可预览、只发 <code>@path</code>」——它不会因为从剪贴板进来就变成模型可见；当前模型没声明图片输入时，发送那一刻直接提示「本模型不支持图片」。若你不想保留这个入口，说一声，只留「+ / 拖拽」两条。</div>
+    <div class="cap"><b>截图粘贴</b>是同一类的入口：<code>paste</code> 事件里取 <code>image/*</code> 的 <code>File</code>，命名 <code>粘贴图片-HHMMSS.png</code>（重名由服务端加后缀），上传走同一个 <code>/upload</code>。<b>边界没变</b>：图片是「落盘 + 可预览」（模块 16 当时只发 <code>@path</code>；**模块 17 起图随消息发给模型**）；当前模型没声明图片输入时，发送那一刻直接提示「本模型不支持图片」。若你不想保留这个入口，说一声，只留「+ / 拖拽」两条。</div>
   </figure>
 <figure class="frame wide">
     <figcaption class="frame-head"><span class="num">07</span>移除附件 ≠ 删除文件<span class="note">✕ 只去掉本次输入里的引用</span></figcaption>
@@ -1470,12 +1470,12 @@ body[data-theme="dark"] .board { color: #ececee; }
   </div>
   <div class="pg-foot">
   <h2>定稿记录（2026-11-05）</h2>
-  <p>① <b>附件 = 上传到专用收件箱 + 正文里的 <code>@path</code></b>：零契约变更（不新增事件、不改 <code>message/user</code> schema），模型自己 <code>read_file</code>——日志里留痕。按 <code>spec/attachments.md</code> 的既有决策，不重新发明。</p>
+  <p>① <b>附件 = 上传到专用收件箱 + 正文里的 <code>@path</code></b>：零契约变更（不新增事件、不改 <code>message/user</code> schema），模型自己 <code>read_file</code>——日志里留痕。按 <code>spec/attachments.md</code> 的既有决策，不重新发明。<b>唯一演进</b>（模块 17）：图片不再只发 <code>@path</code>，而是走同一事件的既有 <code>images</code> 字段随请求发给模型。</p>
   <p>② <b>文本 / 非文本两种结局如实分开</b>：服务端 <code>textLike</code> 说算——文本标「可读」；图片标「图片」、其他非文本标「非文本 · 只落盘」（<code>/file</code> 真 415 原话在帧 02）。不再做「模型读不到」的能力断言：模型能读图，是 Web 这条链路没发图（2026-11-05 补丁；当前模型没声明图片输入时发送那一刻提示「本模型不支持图片」）。</p>
   <p>③ <b>三个入口一条通道</b>：<code>+</code> 文件选择、拖拽、粘贴截图，全部走同一个 <code>POST /upload</code>；上限与请求体同源（1 MiB，413 真原话 + 另一条路）。</p>
   <p>④ <b>移除 ≠ 删除</b>：<code>✕</code> 只去掉本次输入里的引用；磁盘文件不动、删除要走审批（本模块不做）。</p>
   <p class="pg-q">数据：真 serve（工作区 <code>/tmp/m16-demo</code>）抓的 <code>POST /upload</code> 四种响应（238 B 文本 / 153.8 KB PNG / 1.2 MB 超限 413 / 空 400）、<code>GET /file</code> 的文本与 415 原话、以及真 <code>POST /chat</code> 一轮后的 <code>GET /thread</code>（user 439 → read_file 443 → assistant 447）；缩略图是真 PNG 的 44px 缩图。样式逐字取自 <code>app.css</code>，模块 16 新增段在末尾。</p>
-  <p class="pg-q">待定（评审时请拍板）：① 图片要不要缩略图/点开预览（<code>/file/raw</code> 真能出图），还是严格按 spec 只给路径？② 粘贴截图这个入口要不要留？③ 「非文本」提示只在输入期可见，发送后正文只剩 <code>@path</code>——要不要在气泡里补一个提示？（2026-11-05 补丁新增的发送闸只提示「本模型不支持图片」，不改发送链路。）</p>
+  <p class="pg-q">待定（评审时请拍板）：① 图片要不要缩略图/点开预览（<code>/file/raw</code> 真能出图），还是严格按 spec 只给路径？② 粘贴截图这个入口要不要留？③ 「非文本」提示只在输入期可见，发送后正文只剩 <code>@path</code>——要不要在气泡里补一个提示？（2026-11-05 补丁新增的发送闸只提示「本模型不支持图片」；**模块 17 已把发送链路接上**，气泡里直接画缩略图、占位文字不再显示。）</p>
 </div>
 </div>
 <script>

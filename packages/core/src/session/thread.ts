@@ -9,7 +9,7 @@
  * thread 视图也就不假装自己拼 delta——页面侧的「流式中」由它自己消费 delta 帧，落地后以本投影为准。
  */
 import type { AskRequest } from './fold.ts'
-import type { ContentPart, Goal, SessionEvent, Todo } from './event/schema.ts'
+import type { ContentPart, Goal, SessionEvent, Todo, UserImage } from './event/schema.ts'
 import { isReasoningPart, isTextPart, isToolCallPart } from './event/schema.ts'
 import { foldSession } from './fold.ts'
 
@@ -34,6 +34,8 @@ export interface ThreadTurn {
   readonly toolCalls: readonly ThreadToolCall[]
   /** `context` = 不是用户说的话，而是动态上下文注入（模���可见块），呈现时不做成用户气泡。 */
   readonly source?: 'context'
+  /** 用户随这句话附的图（模块 17）：只记引用；页面据此画缩略图（`/file/raw` 读字节）。 */
+  readonly images?: readonly UserImage[]
 }
 
 export interface ThreadInboxItem {
@@ -95,6 +97,7 @@ export function buildThread(events: readonly SessionEvent[]): ThreadView {
         text: String((event as unknown as { content?: unknown }).content ?? ''),
         reasoning: '',
         toolCalls: [],
+        ...(event.images === undefined || event.images.length === 0 ? {} : { images: event.images }),
       })
       continue
     }
