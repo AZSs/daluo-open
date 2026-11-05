@@ -503,6 +503,8 @@ export interface ModelGroupData {
 export interface ModelsData {
   readonly current: string
   readonly currentSource: string
+  /** 当前模型声明了图片输入没有（模型级 > 提供方级；未声明 = false）——发送图片前的提示用它。 */
+  readonly currentVision: boolean
   readonly default: string
   readonly models: readonly string[]
   readonly groups: readonly ModelGroupData[]

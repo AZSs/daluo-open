@@ -1,7 +1,7 @@
 {
   "redline": 800,
   "files": {
-    "packages/server/src/server.ts": 4601,
+    "packages/server/src/server.ts": 4603,
     "packages/core/src/agent/team/service.ts": 1530,
     "packages/core/src/agent/runner.ts": 1301,
     "packages/core/src/session/event/schema.ts": 1085,
@@ -10,6 +10,13 @@
     "packages/plugin-boot-animation/src/client/boot-screen.js": 1072
   },
   "notes": [
+    {
+      "date": "2026-11-05",
+      "file": "packages/server/src/server.ts",
+      "from": 4601,
+      "to": 4603,
+      "reason": "模块 16 补丁「本模型不支持图片」的 /models 能力位：+2 行 = `currentVision` 字段 + 它上面一行注释（`visionForModel(activeProvider(用户配置), current) ?? llmRef.supportsVision`）。**已先治本**：能力解析规则（模型级 vision > 提供方级 vision > false，fail-closed）整体落在 `packages/core/src/session/user-config.ts` 的 `visionForModel`（与 `windowTokensForModel` 同处同口径）；server.ts 只留「读用户配置 + 退回客户端能力位」这一行接线。**为什么必须在 server.ts**：`/models` 是载体路由，`用户配置`（config 文件路径）与 `llmRef`（启动时装配的连接）都是载体事实，core 不知道它们。治本路径：下次拆 server.ts 时把 `/models` 处理器整段搬进 `model-catalog.ts`（触发条件：再往 `/models` 响应加字段）。"
+    },
     {
       "date": "2026-11-04",
       "file": "packages/server/src/server.ts",

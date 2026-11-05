@@ -93,7 +93,7 @@ import { fileErrorStatus, listWorkspace, rawContentType, readWorkspaceBytes, rea
 import { backgroundRegistry, type TeamService } from '@daluo/core/internal'
 import { mapBackgroundTask, teamRoutes } from './team-panel.ts'
 import { feedbackEntries, recordFeedback, retractFeedback } from '@daluo/core/internal'
-import { activeProvider, configFilePath, loadUserConfig, normalizeProviderModels, providerNameOf, saveUserConfig, userConfigDir } from '@daluo/core/internal'
+import { activeProvider, configFilePath, loadUserConfig, normalizeProviderModels, providerNameOf, saveUserConfig, userConfigDir, visionForModel } from '@daluo/core/internal'
 import {
   listChildDirs,
   pickerRoots,
@@ -2007,6 +2007,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
         return json(200, {
           current,
           currentSource: source,
+          // 当前模型声明了图片输入没有（模型级 > 提供方级；未声明 = false）——Web 发送闸用它提示。
+          currentVision: visionForModel(activeProvider(用户配置), current) ?? llmRef.supportsVision,
           default: defaultModel,
           models: flat,
           /** 分组目录（按提供方）：`{id,name,baseUrl,active,models[],failure?}`——UI 据此画分组选择器。 */

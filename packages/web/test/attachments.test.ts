@@ -3,6 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   上传附件,
   可以发送,
+  图片发送提示,
+  是图片附件,
+  有图片附件,
   附件引用,
   格式化字节,
   粘贴文件名,
@@ -88,5 +91,44 @@ describe('上传附件', () => {
       new Response(JSON.stringify({ error: '请求体超过 1048576 字节上限', code: 'payload-too-large' }), { status: 413 }),
     )
     await expect(上传附件(new File(['x'], 'big.bin'))).rejects.toThrow('请求体超过 1048576 字节上限')
+  })
+})
+
+const 图片: 附件项 = {
+  id: 'att-2',
+  name: 'm17-vision-test.png',
+  state: 'ok',
+  mediaType: 'image/png',
+  result: { name: 'm17-vision-test.png', path: '.daluo/uploads/m17-vision-test.png', bytes: 16_883, textLike: false },
+}
+
+describe('图片附件识别', () => {
+  it('认 File.type 的 image/*（粘贴截图也带）；没有 type 才看扩展名', () => {
+    expect(是图片附件(图片)).toBe(true)
+    expect(是图片附件({ ...图片, mediaType: 'image/jpeg' })).toBe(true)
+    expect(是图片附件({ id: 'x', name: 'a.png', state: 'ok' })).toBe(true)
+    expect(是图片附件(成功)).toBe(false)
+    expect(是图片附件({ id: 'y', name: 'a.bin', state: 'ok', mediaType: 'application/zip' })).toBe(false)
+  })
+
+  it('有图片附件 = 任一图片（二进制不都是图）', () => {
+    expect(有图片附件([成功])).toBe(false)
+    expect(有图片附件([成功, 图片])).toBe(true)
+  })
+})
+
+describe('图片发送闸', () => {
+  it('模型明确不支持图片且本次有图 ⇒ 提示「本模型不支持图片」', () => {
+    expect(图片发送提示([图片], false)).toBe('本模型不支持图片')
+  })
+
+  it('模型支持 / 能力未知（null）⇒ 不拦', () => {
+    expect(图片发送提示([图片], true)).toBeNull()
+    expect(图片发送提示([图片], null)).toBeNull()
+  })
+
+  it('没有图片附件 ⇒ 不拦（支持与否无关）', () => {
+    expect(图片发送提示([成功], false)).toBeNull()
+    expect(图片发送提示([], false)).toBeNull()
   })
 })

@@ -265,6 +265,7 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
           value={draft}
           onChange={setDraft}
           contextLabel="ctx —"
+          session={session ?? undefined}
           profile={thread.view?.profile}
           onProfile={切档}
           busy={busy}

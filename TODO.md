@@ -1325,7 +1325,7 @@
       `格式化字节` / `粘贴文件名`（`粘贴图片-HHMMSS`，多张加 `-N`）/ `附件引用`（只算 ok、按 path 去重）/
       `可以发送`（正文·引用·附件任一，上传中/失败拦截））+ `components/AttachmentDrop.tsx`（`useFileDrop` 深度计数 +
       `.drop-overlay` 遮罩）+ `Composer.tsx`（`+` 打开原生 file input multiple；`uploading → ok|failed` 芯片 +
-      缩略图/「可读」/「非文本 · 模型读不到」标签；`paste` 取 `image/*` 走同一通道；发送与运行中入队都走
+      缩略图/「可读」/「非文本 · 模型读不到」标签（2026-11-05 补丁改为「图片」/「非文本 · 只落盘」）+ 发送闸「本模型不支持图片」；`paste` 取 `image/*` 走同一通道；发送与运行中入队都走
       `composePrompt(value, [...refs, ...附件引用])`；失败照抄服务端原话 + 大文件另一条路；`✕` 只移除引用不删盘上文件）+
       `ConversationView.tsx`/`EmptyView.tsx`（整个中列挂拖拽 handlers，文件交给输入卡的 `ComposerHandle.addFiles`）+
       `app.css` 模块 16 段（芯片标签/缩略图/错误条/拖拽遮罩，深浅色同套 token）；`data.ts` 删掉写死的 `demoAttachments`。
@@ -1341,6 +1341,27 @@
       模型回复「read_file 拒绝二进制…不能说『看过了』」（非文本边界是模型侧事实）；暗色芯片/遮罩正常、控制台零错误。
       spec `spec/web-ui.md` 模块 16 + `spec/attachments.md` 决策 5 / Out of Scope 第 4 条同步；
       原型状态 `packages/web/prototype/README.md` 改「已落地」。
+    - [x] **模块 16 补丁：发送时直接提示「本模型不支持图片」（2026-11-05；用户口径「不用，发送消息的时候，直接提示，本模型不支持图片就行，不需要其他的东西」）**：
+      用户否掉整片「多模态输入 + 选择模型勾输入类型」设计（模块 17 原型 `module17-vision.html` 同 commit 撤回），
+      只保留一道发送前提示。**根因承认**：模块 16 的「非文本 · 模型读不到」是错误归因——模型是多模态的，
+      core/TUI 早已支持用户附图（`UserImage` + `message/user.images` + `planUserImages` → `[text, image_url…]`，
+      TUI 刀72 已用），断点在 Web 没把图并进请求。
+      **落地**：能力规则落在 core `visionForModel`（`session/user-config.ts`，与 `windowTokensForModel` 同处：
+      当前提供方下模型级 `vision` > 当前提供方级 `vision` > `false` fail-closed；无提供方 = `undefined` 退回运行连接）
+      + `GET /models` 新增 `currentVision`（server 只留一行接线；`scripts/source-budget.json` 按 +2 行显式入账并附 note）+
+      `api.ts` `ModelsData.currentVision` + `attachments.ts`（`附件项.mediaType` + `是图片附件`/`有图片附件`/
+      `图片发送提示`：模型明确不支持且本次有图 ⇒ `本模型不支持图片`，未知不拦）+ `Composer.tsx`（发送/入队前
+      过图片闸，拦下保留草稿与附件；红条提示 + 换模型/移除图片指引；芯片文案改「图片」「非文本 · 只落盘」；
+      `session` prop 拉 `/models?session=`）+ `ConversationView.tsx` 传 `session`。
+      验证：core `vision-for-model.test.ts` 6/6（模型级压提供方级双向 / 未声明随提供方 / 清单外随提供方兜底 /
+      关掉的条目不算 / 无提供方 = undefined）；server `model-vision.test.ts` 3/3（模型级 true / 模型级 false /
+      换提供方后提供方级兜底）；web `attachments.test.ts` 13/13（新增图片识别 2 + 发送闸 3）；
+      `npm run typecheck` 0；`npm run build -w @daluo/web`；
+      **活体 CDP**（真 serve 两套临时 HOME 配置，工作区 `/tmp/m17-demo*`）：无 vision 配置下粘贴截图 → 芯片「图片」，
+      点发送 ⇒ 不新建会话、红条「本模型不支持图片」、草稿与附件保留；vision 配置同操作 ⇒ 无提示（链路仍是 `@path`）。
+      spec `spec/web-ui.md` 模块 16 补丁 + `spec/attachments.md` 决策 4 同步；原型 `module16-attachments.html` 芯片
+      文案与说明同步、`prototype/README.md` 模块 16 行更新。**边界**：声明了图片输入的模型本次仍收不到图字节——
+      要接得改 `ChatRequest`/`RunInput.images`，是另一片。
     - [x] **模块 12：回合文件改动卡（Codex 式）**（2026-11-04；用户定稿四答：「按服务端算，只允许最后一轮，
       放回合末尾，默认展开」）。
       用户在会话流里指着 Codex 的「已编辑 12 个文件 +310 −18」卡问「为什么这里不展示文件有修改的文件呢，类似codex」。
