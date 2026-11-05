@@ -1,0 +1,1546 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>模块 17 · 多模态输入：图片真进请求 + 选模型时选输入类型（原型）</title>
+<style>
+:root {
+    --bg: #f6f6f7;
+    --panel: #ffffff;
+    --panel-2: #fbfbfc;
+    --border: #e6e6e9;
+    --border-strong: #d9d9de;
+    --text: #16171a;
+    --text-2: #5c5f66;
+    --text-3: #8e929b;
+    --accent: #4c6ef5;
+    --accent-soft: #eef1ff;
+    --green: #12a150;
+    --amber: #b7791f;
+    --red: #d64545;
+    --shadow-sm: 0 1px 2px rgba(16,16,18,.04);
+    --shadow-md: 0 8px 24px rgba(16,16,18,.06), 0 1px 2px rgba(16,16,18,.04);
+    --shadow-lg: 0 16px 48px rgba(16,16,18,.10), 0 2px 6px rgba(16,16,18,.05);
+    --radius-sm: 8px;
+    --radius: 12px;
+    --radius-lg: 18px;
+    --radius-xl: 24px;
+    --sidebar: 272px;
+    --dock: 320px;
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+    --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  
+[data-theme="dark"] {
+    --bg: #0e0f11;
+    --panel: #16171a;
+    --panel-2: #1b1c20;
+    --border: #26282d;
+    --border-strong: #33363c;
+    --text: #ececee;
+    --text-2: #9a9ea6;
+    --text-3: #6f747d;
+    --accent: #7c8cf8;
+    --accent-soft: #20233a;
+    --green: #3ecf73;
+    --amber: #e0a94f;
+    --red: #f07171;
+    --shadow-sm: 0 1px 2px rgba(0,0,0,.4);
+    --shadow-md: 0 8px 24px rgba(0,0,0,.35), 0 1px 2px rgba(0,0,0,.3);
+    --shadow-lg: 0 16px 48px rgba(0,0,0,.5), 0 2px 6px rgba(0,0,0,.3);
+  }
+  
+* { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 14px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  svg { display: block; }
+
+  
+/* ── shell ─────────────────────────────────────────────── */
+  .app { display: flex; height: 100vh; }
+  .sidebar {
+    width: var(--sidebar); flex: 0 0 var(--sidebar);
+    background: var(--panel); border-right: 1px solid var(--border);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  /* 会话区用 --panel：与侧栏/右侧窗口/卡片同一底色（2026-11-04 用户反馈：会话区需要白色，和其他几个窗口一致） */
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--panel); }
+  .dock {
+    width: var(--dock); flex: 0 0 var(--dock);
+    background: var(--panel); border-left: 1px solid var(--border);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+
+  
+  .btn {
+    padding: 6px 13px; border-radius: 8px; font-size: 12.5px; font-weight: 550;
+    border: 1px solid var(--border); background: var(--panel); color: var(--text);
+  }
+  .btn:hover { border-color: var(--border-strong); }
+  .btn.primary { background: var(--text); color: var(--panel); border-color: var(--text); }
+  .btn.primary:hover { opacity: .9; }
+  .btn.danger { color: var(--red); border-color: color-mix(in srgb, var(--red) 35%, var(--border)); }
+.brand {
+    display: flex; align-items: center; gap: 10px;
+    padding: 16px 16px 12px 18px;
+  }
+  .brand-mark {
+    width: 28px; height: 28px; border-radius: 9px;
+    background: linear-gradient(145deg, #2b2d33, #545862);
+    color: #fff; display: grid; place-items: center;
+    font-family: var(--mono); font-size: 14px;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.18);
+  }
+  .g { font-family: var(--mono); font-weight: 400; }
+  .g-accent { color: var(--accent); }
+  .g-ok { color: var(--green); }
+  .g-run { color: var(--accent); }
+  .g-dim { color: var(--text-3); }
+  .g-warn { color: var(--amber); }
+  .brand-name { font-weight: 620; font-size: 15px; letter-spacing: .2px; }
+  .brand-sub { font-size: 11px; color: var(--text-3); margin-left: auto; }
+  .icon-btn {
+    width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center;
+    color: var(--text-3); transition: background .15s, color .15s;
+  }
+  .icon-btn:hover { background: var(--panel-2); color: var(--text); }
+
+  .new-chat {
+    margin: 2px 14px 10px;
+    display: flex; align-items: center; gap: 8px;
+    padding: 9px 12px; border-radius: var(--radius);
+    border: 1px solid var(--border); background: var(--panel);
+    color: var(--text); font-weight: 550; box-shadow: var(--shadow-sm);
+    transition: border-color .15s, transform .05s;
+  }
+  .new-chat:hover { border-color: var(--border-strong); }
+  .new-chat:active { transform: scale(.995); }
+  .new-chat kbd { margin-left: auto; }
+
+  .search {
+    margin: 0 14px 12px; display: flex; align-items: center; gap: 8px;
+    padding: 7px 10px; border-radius: 10px; background: var(--panel-2);
+    border: 1px solid transparent; color: var(--text-3); font-size: 13px;
+  }
+  .search:hover { border-color: var(--border); }
+
+  kbd {
+    font-family: var(--font); font-size: 10.5px; color: var(--text-3);
+    border: 1px solid var(--border); background: var(--panel-2);
+    border-radius: 5px; padding: 1px 4px;
+  }
+  .sessions { flex: 1; overflow: auto; padding: 0 8px 8px; min-height: 0; }
+  .sessions::-webkit-scrollbar { width: 8px; }
+  .sessions::-webkit-scrollbar-thumb { background: var(--border); border-radius: 8px; }
+  .group-label {
+    display: flex; align-items: center; gap: 7px;
+    padding: 12px 10px 4px; font-size: 11px; font-weight: 600;
+    letter-spacing: .4px; color: var(--text-3); cursor: pointer;
+    border-radius: 8px; user-select: none;
+  }
+  .group-label:hover { color: var(--text-2); }
+  .group-label .chev { transition: transform .12s ease; flex: 0 0 auto; }
+  .group[data-open="false"] .group-label .chev { transform: rotate(-90deg); }
+  .group[data-open="false"] .group-items { display: none; }
+  .group-label .dir { color: var(--text-2); letter-spacing: 0; font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .group-label .here {
+    font-size: 10px; font-weight: 500; letter-spacing: 0; color: var(--accent);
+    background: var(--accent-soft); border-radius: 5px; padding: 1px 5px; flex: 0 0 auto;
+  }
+  .group-label .recent { font-size: 10px; font-weight: 500; letter-spacing: 0; color: var(--text-3); }
+  .group-label .count { margin-left: auto; font-weight: 500; }
+  .session {
+    display: flex; align-items: center; gap: 9px;
+    padding: 8px 10px; border-radius: 9px; color: var(--text-2);
+    cursor: pointer; min-width: 0;
+  }
+  .session:hover { background: var(--panel-2); color: var(--text); }
+  .session.active { background: var(--accent-soft); color: var(--text); }
+  .session.active .dot { background: var(--accent); }
+  .dot {
+    width: 6px; height: 6px; border-radius: 50%; flex: 0 0 6px;
+    background: var(--border-strong);
+  }
+  .session .title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+  .session .meta { font-size: 11px; color: var(--text-3); }
+  .session .running { color: var(--green); }
+
+  .sidebar-foot {
+    border-top: 1px solid var(--border); padding: 10px 10px;
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .foot-item {
+    display: flex; align-items: center; gap: 9px; padding: 8px 10px;
+    border-radius: 9px; color: var(--text-2); font-size: 13px;
+  }
+  .foot-item:hover { background: var(--panel-2); color: var(--text); }
+  .foot-item .spacer { flex: 1; }
+
+/* ── main header ───────────────────────────────────────── */
+  .topbar {
+    height: 52px; flex: 0 0 52px;
+    display: flex; align-items: center; gap: 10px;
+    padding: 0 14px 0 18px; border-bottom: 1px solid var(--border);
+    /* 顶栏与会话区同为 --panel（原先混了 --bg 的灰，独立成一条"灰带"） */
+    background: var(--panel);
+    backdrop-filter: blur(8px);
+  }
+  .topbar .title { font-weight: 600; font-size: 14px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 11.5px; color: var(--text-2);
+    border: 1px solid var(--border); background: var(--panel);
+    padding: 2px 8px; border-radius: 999px;
+  }
+  .chip.live { color: var(--green); border-color: color-mix(in srgb, var(--green) 30%, var(--border)); }
+  .chip .pulse { width: 6px; height: 6px; border-radius: 50%; background: var(--green); animation: pulse 1.6s infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+  .topbar .grow { flex: 1; }
+  .topbar .icon-btn { width: 30px; height: 30px; }
+
+  /* ── conversation ──────────────────────────────────────── */
+  .thread { flex: 1; overflow: auto; min-height: 0; scroll-behavior: smooth; }
+  .thread::-webkit-scrollbar { width: 10px; }
+  .thread::-webkit-scrollbar-thumb { background: var(--border); border-radius: 10px; }
+  .thread-inner { max-width: 812px; margin: 0 auto; padding: 30px 28px 140px; }
+
+  .turn { margin-bottom: 26px; }
+  .user-turn { display: flex; justify-content: flex-end; }
+  /* 宽度上限放在**外层**：气泡自己的 `max-width:%` 在 shrink-to-fit 的 flex 项里会解析成很窄的值
+     （长 ASCII 串时整条气泡缩成一条竖排）——`__TOOL_ACCEPT__` 验收时踩到 */
+  .user-turn > div { max-width: 78%; min-width: 0; }
+  .user-bubble {
+    max-width: 100%; background: var(--panel); border: 1px solid var(--border);
+    border-radius: var(--radius-lg) var(--radius-lg) 6px var(--radius-lg);
+    padding: 11px 15px; box-shadow: var(--shadow-sm); font-size: 14px;
+    /* 用户原文可能是长 ASCII 串（`__TOOL_ACCEPT__`）——必须换行，不能把气泡挤成一条 */
+    overflow-wrap: anywhere; word-break: break-word; min-width: 0;
+  }
+  .user-meta { display: flex; justify-content: flex-end; gap: 8px; color: var(--text-3); font-size: 11.5px; margin-top: 6px; }
+
+  .ai { display: flex; gap: 11px; }
+  .ai-avatar {
+    width: 26px; height: 26px; flex: 0 0 26px;
+    display: grid; place-items: center; font-family: var(--mono);
+    font-size: 15px; color: var(--text-2); margin-top: 1px;
+  }
+  .icon-btn.g { font-size: 14px; }
+  .ai-body { flex: 1; min-width: 0; }
+  .ai-head { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; }
+  .ai-name { font-weight: 620; font-size: 13.5px; }
+  .ai-model { font-size: 11.5px; color: var(--text-3); }
+  .ai-time { font-size: 11.5px; color: var(--text-3); margin-left: auto; }
+
+  .disclosure {
+    display: flex; align-items: center; gap: 8px; width: 100%;
+    padding: 7px 10px; margin: 2px 0 10px;
+    border-radius: 9px; background: var(--panel-2); border: 1px solid transparent;
+    color: var(--text-2); font-size: 12.5px; text-align: left;
+  }
+  .disclosure:hover { border-color: var(--border); color: var(--text); }
+  .disclosure .chev { margin-left: auto; color: var(--text-3); transition: transform .18s; }
+  .disclosure[aria-expanded="true"] .chev { transform: rotate(90deg); }
+  .disclosure-body {
+    margin: -4px 0 12px; padding: 10px 12px 12px 14px;
+    border-left: 2px solid var(--border); color: var(--text-2);
+    font-size: 12.8px; display: none;
+  }
+  .disclosure-body.open { display: block; }
+  .disclosure-body p { margin: 0 0 8px; }
+  .disclosure-body p:last-child { margin: 0; }
+
+  .prose { font-size: 14px; color: var(--text); }
+  .prose p { margin: 0 0 12px; }
+  .prose p:last-child { margin-bottom: 0; }
+  .prose strong { font-weight: 620; }
+  .prose code {
+    font-family: var(--mono); font-size: 12px; background: var(--panel-2);
+    border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px;
+  }
+
+  /* plan card */
+  .plan {
+    margin: 14px 0; border: 1px solid var(--border); border-radius: var(--radius);
+    background: var(--panel); box-shadow: var(--shadow-sm); overflow: hidden;
+  }
+  .plan-head {
+    display: flex; align-items: center; gap: 8px; padding: 10px 13px;
+    border-bottom: 1px solid var(--border); font-weight: 600; font-size: 12.5px;
+  }
+  .plan-head .badge { margin-left: auto; }
+  .plan-list { list-style: none; margin: 0; padding: 6px 8px; }
+  .plan-list li {
+    display: flex; align-items: flex-start; gap: 9px; padding: 7px 6px;
+    border-radius: 7px; font-size: 13px; color: var(--text-2);
+  }
+  .plan-list li.done { color: var(--text-3); text-decoration: line-through; }
+  .plan-list li.done .tick { background: var(--green); border-color: var(--green); color: #fff; }
+  .plan-list li.doing .tick { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
+  .tick {
+    width: 16px; height: 16px; flex: 0 0 16px; border-radius: 50%;
+    border: 1.5px solid var(--border-strong); margin-top: 2px;
+    display: grid; place-items: center; font-size: 9px; color: transparent;
+  }
+  .plan-list .step-note { margin-left: auto; font-size: 11px; color: var(--text-3); white-space: nowrap; }
+
+  /* tool rows */
+  .tool-row {
+    display: flex; align-items: center; gap: 9px;
+    padding: 8px 12px; margin: 6px 0;
+    border: 1px solid var(--border); border-radius: 9px;
+    background: var(--panel); font-size: 12.8px; color: var(--text-2);
+    box-shadow: var(--shadow-sm);
+  }
+  .tool-row .ic {
+    width: 18px; flex: 0 0 18px; text-align: center;
+    font-family: var(--mono); font-size: 13px; color: var(--text-3);
+  }
+  .tool-row .name { font-family: var(--mono); font-size: 12px; color: var(--text); white-space: nowrap; flex: 0 0 auto; }
+  .tool-row .target { color: var(--text-2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+  .tool-row .state { margin-left: auto; font-size: 11.5px; color: var(--text-3); display: flex; align-items: center; gap: 5px; white-space: nowrap; flex: 0 0 auto; }
+  .tool-row .state.ok { color: var(--green); }
+  .tool-row .state.run { color: var(--accent); }
+  .spinner {
+    width: 10px; height: 10px; border-radius: 50%;
+    border: 1.5px solid color-mix(in srgb, var(--accent) 30%, transparent);
+    border-top-color: var(--accent); animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .terminal {
+    margin: 10px 0; border: 1px solid var(--border); border-radius: 10px;
+    background: var(--panel-2); overflow: hidden; box-shadow: var(--shadow-sm);
+  }
+  .terminal .bar {
+    display: flex; align-items: center; gap: 6px; padding: 8px 11px;
+    border-bottom: 1px solid var(--border); font-size: 11.5px; color: var(--text-3);
+    font-family: var(--mono);
+  }
+  .terminal pre {
+    margin: 0; padding: 10px 14px; font-family: var(--mono); font-size: 12px;
+    line-height: 1.65; overflow: auto; max-height: 260px; color: var(--text-2);
+  }
+  .terminal pre .ok { color: var(--green); }
+  .terminal pre .dim { color: var(--text-3); }
+
+  /* approval */
+  .approval {
+    margin: 14px 0; border: 1px solid color-mix(in srgb, var(--amber) 45%, var(--border));
+    border-radius: var(--radius); background: color-mix(in srgb, var(--amber) 7%, var(--panel));
+    padding: 13px 14px; box-shadow: var(--shadow-sm);
+  }
+  .approval .row1 { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; }
+  .approval .warn { color: var(--amber); }
+  .approval p { margin: 7px 0 11px; font-size: 12.8px; color: var(--text-2); }
+  .approval code { font-family: var(--mono); font-size: 12px; }
+  .approval .actions { display: flex; gap: 8px; justify-content: flex-end; }
+  .btn {
+    padding: 6px 13px; border-radius: 8px; font-size: 12.5px; font-weight: 550;
+    border: 1px solid var(--border); background: var(--panel); color: var(--text);
+  }
+  .btn:hover { border-color: var(--border-strong); }
+  .btn.primary { background: var(--text); color: var(--panel); border-color: var(--text); }
+  .btn.primary:hover { opacity: .9; }
+  .btn.danger { color: var(--red); border-color: color-mix(in srgb, var(--red) 35%, var(--border)); }
+
+  .ai-actions {
+    display: flex; align-items: center; gap: 4px; margin-top: 10px;
+    color: var(--text-3);
+  }
+  .ai-actions .icon-btn { width: 26px; height: 26px; border-radius: 7px; }
+  .ai-actions .sep { width: 1px; height: 14px; background: var(--border); margin: 0 4px; }
+  .ai-actions .hint { margin-left: auto; font-size: 11px; }
+
+  /* goal strip */
+  .goal-strip {
+    display: flex; align-items: center; gap: 10px;
+    margin: 0 0 22px; padding: 9px 13px;
+    border: 1px dashed color-mix(in srgb, var(--accent) 40%, var(--border));
+    border-radius: var(--radius); background: color-mix(in srgb, var(--accent) 5%, var(--panel));
+    font-size: 12.5px; color: var(--text-2);
+  }
+  .goal-strip .tag {
+    font-size: 10.5px; font-weight: 650; letter-spacing: .5px;
+    color: var(--accent); text-transform: uppercase;
+  }
+  .goal-strip .txt { color: var(--text); font-weight: 550; }
+  .goal-strip .right { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: 11.5px; }
+
+  
+/* ── 侧栏：搜索 / 行操作 / 重命名 / 删除确认（模块 3） ── */
+  .search input {
+    flex: 1; min-width: 0; border: 0; outline: 0; background: transparent;
+    font: inherit; font-size: 13px; color: var(--text);
+  }
+  .search input::placeholder { color: var(--text-3); }
+  .search .clear { color: var(--text-3); font-size: 12px; }
+  .search .clear:hover { color: var(--text); }
+  .search.searching { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+  .result-meta { padding: 8px 12px 2px; font-size: 11px; color: var(--text-3); }
+  .sessions-state { padding: 18px 12px; font-size: 12px; color: var(--text-3); line-height: 1.8; }
+  .sessions-state .err { color: var(--red); }
+  .link-btn { color: var(--accent); font-size: 12px; margin-left: 6px; }
+  .empty-result { padding: 26px 14px; text-align: center; color: var(--text-3); font-size: 12px; line-height: 1.8; }
+  .empty-result .big { font-size: 20px; color: var(--text-2); display: block; margin-bottom: 6px; }
+  mark { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); border-radius: 3px; padding: 0 1px; }
+  .row-menu { position: relative; }
+  .session { position: relative; }
+  .session .meta { padding-right: 18px; }
+  .session .more {
+    position: absolute; right: 2px; top: 50%; transform: translateY(-50%);
+    width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center;
+    color: var(--text-3); opacity: 0; font-size: 15px; line-height: 1;
+  }
+  .session:hover .more, .session.menu-open .more { opacity: 1; }
+  .session .more:hover { background: var(--border); color: var(--text); }
+  .row-menu-pop {
+    position: absolute; right: 4px; top: 34px; width: 186px; z-index: 20; margin: 0;
+  }
+  .menu-item.danger { color: var(--red); }
+  .menu-item.danger .g { color: var(--red); }
+  .session.editing { padding: 4px 10px; }
+  .rename-input {
+    width: 100%; font: inherit; font-size: 13.5px; color: var(--text);
+    background: var(--panel); border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+    border-radius: 7px; padding: 3px 7px; outline: 0;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+  .confirm {
+    margin: 2px 8px 6px; border: 1px solid color-mix(in srgb, var(--red) 45%, var(--border));
+    background: color-mix(in srgb, var(--red) 6%, var(--panel)); border-radius: 10px; padding: 9px 10px;
+  }
+  .confirm .t { font-size: 12px; color: var(--text-2); line-height: 1.55; }
+  .confirm .t b { color: var(--text); }
+  .confirm .a { display: flex; gap: 6px; justify-content: flex-end; margin-top: 8px; }
+  .confirm .a .btn { padding: 3px 9px; font-size: 11.5px; }
+  .btn.danger-solid { background: var(--red); color: #fff; border-color: var(--red); }
+  .action-error { margin: 0 8px 6px; padding: 6px 8px; border-radius: 8px; font-size: 11.5px; color: var(--red); background: color-mix(in srgb, var(--red) 7%, transparent); }
+
+  
+  .menu { margin-bottom: 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); box-shadow: var(--shadow-lg); overflow: hidden; }
+  .menu-head { padding: 7px 12px; font-size: 11px; color: var(--text-3); border-bottom: 1px solid var(--border); display: flex; gap: 8px; }
+  .menu-item {
+    width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 12px;
+    font-size: 12.8px; color: var(--text-2); text-align: left;
+  }
+  .menu-item.sel { background: var(--accent-soft); color: var(--text); }
+  .menu-item .g { color: var(--text-3); width: 14px; text-align: center; }
+  .menu-item .key { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--text-3); }
+
+/* ── composer ──────────────────────────────────────────── */
+  .composer-wrap {
+    position: sticky; bottom: 0; padding: 10px 28px 16px;
+    /* 渐隐终点跟着会话区底色走，否则底部会透出一条灰带 */
+    background: linear-gradient(to bottom, transparent, var(--panel) 38%);
+  }
+  .composer {
+    max-width: 812px; margin: 0 auto;
+    background: var(--panel); border: 1px solid var(--border-strong);
+    border-radius: var(--radius-xl); box-shadow: var(--shadow-lg);
+    padding: 13px 14px 11px;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .composer:focus-within {
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong));
+    box-shadow: 0 18px 52px rgba(16,16,18,.12), 0 0 0 3px color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+  [data-theme="dark"] .composer:focus-within { box-shadow: 0 18px 52px rgba(0,0,0,.55), 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
+  .composer textarea {
+    width: 100%; border: 0; outline: 0; resize: none; background: transparent;
+    color: var(--text); font: inherit; font-size: 14px; line-height: 1.55;
+    min-height: 44px; max-height: 220px;
+  }
+  .composer textarea::placeholder { color: var(--text-3); }
+  .composer-bar { display: flex; align-items: center; gap: 4px; margin-top: 6px; }
+  .composer-bar .grow { flex: 1; }
+  .tool-btn {
+    height: 30px; padding: 0 9px; border-radius: 8px; display: inline-flex;
+    align-items: center; gap: 6px; color: var(--text-2); font-size: 12.5px;
+  }
+  .tool-btn.key {
+    font-family: var(--mono); font-size: 13px; min-width: 28px;
+    justify-content: center; border: 1px solid var(--border);
+    background: var(--panel-2); color: var(--text-2); border-radius: 7px;
+    height: 26px; padding: 0 7px;
+  }
+  .tool-btn.key:hover { background: var(--panel); color: var(--text); border-color: var(--border-strong); }
+  .tool-btn:hover { background: var(--panel-2); color: var(--text); }
+  .tool-btn .ring { width: 15px; height: 15px; }
+  .model-chip {
+    height: 28px; padding: 0 10px; border-radius: 8px; display: inline-flex;
+    align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2);
+    border: 1px solid var(--border); background: var(--panel);
+  }
+  .model-chip:hover { border-color: var(--border-strong); color: var(--text); }
+  .send {
+    width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--text); color: var(--panel); margin-left: 6px;
+    transition: transform .06s, opacity .15s;
+  }
+  .send:hover { opacity: .92; }
+  .send:active { transform: scale(.94); }
+  .composer-hint {
+    max-width: 812px; margin: 8px auto 0; text-align: center;
+    font-size: 11px; color: var(--text-3);
+  }
+  .composer-hint kbd { font-size: 10px; }
+
+  /* ── views (会话 / 新建会话) ─────────────────────────────── */
+  .view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  #view-empty { display: none; }
+  .new-chat.active { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: var(--accent-soft); }
+
+  .empty-body { flex: 1; overflow: auto; min-height: 0; display: flex; flex-direction: column; }
+  .empty-body::-webkit-scrollbar { width: 10px; }
+  .empty-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 10px; }
+  .empty-wrap {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 36px 28px 24px; min-height: 0;
+  }
+  .empty-inner { width: 100%; max-width: 760px; }
+  .empty-hero { text-align: center; }
+  .empty-mark {
+    margin: 0 auto 14px; width: max-content; padding: 14px 20px 12px;
+    font-family: var(--mono); font-size: 13px; line-height: 1.36;
+    color: var(--text-2); white-space: pre; letter-spacing: 1px;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: var(--radius-lg); box-shadow: var(--shadow-sm);
+  }
+  .empty-mark .star { color: var(--accent); font-weight: 500; }
+  .empty-ver { margin-top: 10px; font-size: 11px; color: var(--text-3); letter-spacing: .8px; }
+  .empty-title { margin: 16px 0 7px; font-size: 26px; font-weight: 660; letter-spacing: .1px; }
+  .empty-sub { margin: 0; color: var(--text-2); font-size: 13.5px; }
+  .empty-sub .ctx { color: var(--text-3); }
+  .empty-composer { margin-top: 22px; max-width: none; }
+  .env-bar { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding: 0 2px; }
+  .env-pill {
+    display: inline-flex; align-items: center; gap: 6px; height: 27px;
+    padding: 0 10px; border-radius: 7px; font-size: 12.5px;
+    background: var(--panel-2); border: 1px solid var(--border); color: var(--text-2);
+  }
+  .env-pill:hover { border-color: var(--border-strong); color: var(--text); }
+  .env-pill .g { font-size: 13px; color: var(--text-2); }
+  .env-pill .g.chev { font-size: 10px; color: var(--text-3); }
+  .env-right { margin-left: auto; font-size: 11.5px; color: var(--text-3); }
+  .env-right .g { font-size: 11px; }
+  .suggestions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 20px; }
+  .sugg {
+    display: flex; align-items: flex-start; gap: 10px; text-align: left;
+    padding: 11px 13px; border-radius: 12px; border: 1px solid var(--border);
+    background: var(--panel); box-shadow: var(--shadow-sm);
+    transition: border-color .15s, transform .06s;
+  }
+  .sugg:hover { border-color: var(--border-strong); }
+  .sugg:active { transform: scale(.995); }
+  .sugg .ico {
+    width: 28px; height: 28px; flex: 0 0 28px; border-radius: 8px;
+    display: grid; place-items: center; color: var(--text-2);
+    background: var(--panel-2); border: 1px solid var(--border);
+    font-family: var(--mono); font-size: 13px;
+  }
+  .sugg > span:last-child { display: flex; flex-direction: column; min-width: 0; }
+  .sugg .t { display: block; font-size: 12.8px; font-weight: 600; color: var(--text); }
+  .sugg .d { display: block; font-size: 11.8px; color: var(--text-3); line-height: 1.5; margin-top: 2px; }
+  .empty-foot { margin-top: 18px; text-align: center; font-size: 11.5px; color: var(--text-3); }
+  .empty-foot .kbd-row { justify-content: center; gap: 14px; display: flex; }
+
+  /* ── right dock ────────────────────────────────────────── */
+  .dock-tabs {
+    display: flex; align-items: center; gap: 2px; padding: 10px 10px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .dock-tab {
+    padding: 7px 10px 9px; font-size: 12.5px; color: var(--text-3);
+    border-bottom: 2px solid transparent; margin-bottom: -1px;
+  }
+  .dock-tab.active { color: var(--text); border-bottom-color: var(--text); }
+  .dock-tabs .grow { flex: 1; }
+  .dock-body { flex: 1; overflow: auto; min-height: 0; padding: 10px 8px; }
+  .dock-body::-webkit-scrollbar { width: 8px; }
+  .dock-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 8px; }
+  .tree { font-size: 12.5px; }
+  .tree .item {
+    display: flex; align-items: center; gap: 7px; padding: 5px 8px;
+    border-radius: 6px; color: var(--text-2); white-space: nowrap;
+  }
+  .tree .item:hover { background: var(--panel-2); color: var(--text); }
+  .tree .item.dir { font-weight: 550; color: var(--text); }
+  .tree .item.sel { background: var(--accent-soft); color: var(--text); }
+  .tree .indent { width: 14px; flex: 0 0 14px; }
+  .tree .ico { color: var(--text-3); flex: 0 0 auto; }
+  .tree .item .tag { margin-left: auto; font-size: 10.5px; color: var(--text-3); }
+  .dock-empty { padding: 16px 12px; color: var(--text-3); font-size: 12.5px; }
+  .dock-footer {
+    border-top: 1px solid var(--border); padding: 8px 12px;
+    display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-3);
+  }
+
+  .mini-tabs { display: flex; gap: 4px; padding: 0 6px 8px; }
+  .mini-tab { font-size: 11.5px; color: var(--text-3); padding: 4px 8px; border-radius: 6px; }
+  .mini-tab:hover { background: var(--panel-2); color: var(--text); }
+  .mini-tab.active { color: var(--text); background: var(--panel-2); }
+
+  .status-line { display: flex; align-items: center; gap: 6px; }
+  .kbd-row { display: flex; gap: 10px; }
+
+  @media (max-width: 1180px) {
+    .dock { display: none; }
+  }
+  @media (max-width: 860px) {
+    .sidebar { display: none; }
+  }
+
+  /* ── 输入卡：附件 / 引用 / 菜单 / 停止 / 排队 / 审批条（模块 2） ── */
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .att {
+    display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px;
+    border-radius: 7px; border: 1px solid var(--border); background: var(--panel-2);
+    font-family: var(--mono); font-size: 11.5px; color: var(--text-2);
+  }
+  .att .x { color: var(--text-3); }
+  .att .x:hover { color: var(--text); }
+  .menu { margin-bottom: 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); box-shadow: var(--shadow-lg); overflow: hidden; }
+  .menu-head { padding: 7px 12px; font-size: 11px; color: var(--text-3); border-bottom: 1px solid var(--border); display: flex; gap: 8px; }
+  .menu-item {
+    width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 12px;
+    font-size: 12.8px; color: var(--text-2); text-align: left;
+  }
+  .menu-item.sel { background: var(--accent-soft); color: var(--text); }
+  .menu-item .g { color: var(--text-3); width: 14px; text-align: center; }
+  .menu-item .key { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--text-3); }
+  .composer .send:disabled { background: var(--border-strong); color: var(--panel); cursor: default; opacity: 1; }
+  .composer .stop {
+    width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--red); color: #fff; margin-left: 6px; font-size: 13px;
+  }
+  .composer .stop:hover { opacity: .92; }
+  .composer-status {
+    max-width: 812px; margin: 0 auto 8px; display: flex; align-items: center; gap: 8px;
+    padding: 0 14px; font-size: 11.5px; color: var(--text-3);
+  }
+  .composer-status .g-run { color: var(--accent); }
+  .queue {
+    display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px;
+    border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border);
+    font-size: 11.5px; color: var(--text-2);
+  }
+  .queue .g { color: var(--text-3); }
+  .perm {
+    max-width: 812px; margin: 0 auto 10px; border: 1px solid color-mix(in srgb, var(--amber) 45%, var(--border));
+    background: color-mix(in srgb, var(--amber) 7%, var(--panel)); border-radius: 12px; padding: 10px 12px;
+  }
+  .perm .t { display: flex; align-items: center; gap: 8px; font-size: 12.8px; font-weight: 600; }
+  .perm .t .g { color: var(--amber); }
+  .perm code { font-family: var(--mono); font-size: 11.5px; }
+  .perm .a { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
+  .perm .a .btn { padding: 4px 10px; font-size: 12px; }
+
+  
+.settings { flex: 1; display: flex; min-height: 0; background: var(--bg); }
+.set-nav {
+  width: 190px; flex: 0 0 190px; border-right: 1px solid var(--border);
+  background: var(--panel); padding: 14px 10px; display: flex; flex-direction: column; gap: 2px;
+}
+.set-nav .gtitle { padding: 0 8px 8px; font-size: 11px; color: var(--text-3); letter-spacing: .4px; }
+.set-nav button {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 9px;
+  border: 0; border-radius: 8px; background: transparent; color: var(--text-2);
+  font: inherit; font-size: 12.8px; text-align: left;
+}
+.set-nav button.on { background: var(--panel-2); color: var(--text); font-weight: 600; }
+.set-nav .g { width: 15px; text-align: center; color: var(--text-3); }
+.set-body {
+  flex: 1; min-width: 0; overflow: auto; padding: 16px 20px 24px;
+  display: flex; flex-direction: column; gap: 12px;
+}
+.set-title { display: flex; align-items: baseline; gap: 10px; }
+.set-title h2 { margin: 0; font-size: 15px; }
+.set-title .muted { font-size: 11.5px; color: var(--text-3); }
+.set-body .card { border: 1px solid var(--border); border-radius: 12px; background: var(--panel); padding: 12px 14px; }
+.set-body .card h3 { margin: 0 0 4px; font-size: 12.8px; }
+.set-body .card .sub { color: var(--text-3); font-size: 11.5px; margin-bottom: 10px; line-height: 1.6; }
+.set-body .hint { margin-top: 6px; font-size: 11.5px; color: var(--text-3); line-height: 1.6; }
+.seg { display: flex; gap: 6px; flex-wrap: wrap; }
+.seg button {
+  padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--panel); color: var(--text-2); font: inherit; font-size: 12.5px;
+}
+.seg button.on { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: color-mix(in srgb, var(--accent) 7%, var(--panel)); color: var(--text); font-weight: 600; }
+.field { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--border); font-size: 12.8px; }
+.field:first-of-type { border-top: 0; }
+.field .k { color: var(--text-2); }
+.field .v { margin-left: auto; color: var(--text-3); font-family: var(--mono); font-size: 11.5px; overflow-wrap: anywhere; text-align: right; }
+.models { display: flex; flex-direction: column; gap: 6px; }
+.model {
+  position: relative;
+  display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px;
+  border: 1px solid var(--border); border-radius: 9px; background: var(--panel);
+  font-size: 12.5px; color: var(--text-2);
+}
+.model.on { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: color-mix(in srgb, var(--accent) 6%, var(--panel)); color: var(--text); }
+.model .nm { font-family: var(--mono); color: var(--text); }
+.model .tagm { color: var(--text-3); font-size: 11px; }
+.pills { display: flex; gap: 6px; flex-wrap: wrap; }
+.pill {
+  font-size: 11px; padding: 2px 8px; border-radius: 999px;
+  border: 1px solid var(--border); color: var(--text-3); background: var(--panel);
+}
+button.pill { font: inherit; font-size: 11px; cursor: pointer; }
+button.pill:hover { border-color: var(--border-strong); color: var(--text-2); }
+button.pill.on { background: var(--text); color: var(--panel); border-color: var(--text); }
+.level { display: flex; flex-direction: column; gap: 6px; }
+.lv {
+  display: flex; align-items: flex-start; gap: 10px; padding: 9px 11px; width: 100%;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--panel);
+  font: inherit; font-size: 12.5px; color: var(--text-2); text-align: left;
+}
+.lv.clickable { cursor: pointer; }
+.lv.clickable:hover { border-color: var(--border-strong); }
+.lv.on { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: color-mix(in srgb, var(--accent) 6%, var(--panel)); color: var(--text); }
+.lv .dot { width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--border-strong); margin-top: 2px; flex: 0 0 14px; display: grid; place-items: center; font-size: 9px; color: var(--panel); }
+.lv.on .dot { background: var(--accent); border-color: var(--accent); }
+.lv .txt b { font-weight: 600; }
+.lv .txt span { display: block; color: var(--text-3); font-size: 11.5px; margin-top: 2px; line-height: 1.6; }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+.form-grid label, .set-body .wide { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--text-3); }
+.form-grid input, .set-body .wide textarea {
+  padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--panel-2); color: var(--text); font: inherit; font-size: 12.5px; outline: 0;
+}
+.set-body .wide textarea { font-family: var(--mono); font-size: 11.5px; resize: vertical; }
+.form-grid input:focus, .set-body .wide textarea:focus { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+.set-body .check { display: flex; align-items: center; gap: 7px; margin-top: 8px; font-size: 12px; color: var(--text-2); }
+.section-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.save-bar {
+  display: flex; align-items: center; gap: 10px; padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--green) 40%, var(--border)); border-radius: 10px;
+  background: color-mix(in srgb, var(--green) 6%, var(--panel)); font-size: 12.5px; color: var(--text-2);
+}
+.save-bar .grow { flex: 1; }
+.err-bar {
+  display: flex; align-items: center; gap: 10px; padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--red) 40%, var(--border)); border-radius: 10px;
+  background: color-mix(in srgb, var(--red) 6%, var(--panel)); font-size: 12.5px; color: var(--text-2);
+}
+.err-bar .warn { color: var(--red); }
+.err-bar .grow { flex: 1; }
+
+/* 「获取模型」选择面板（模型清单来自提供方接口，勾选后才写配置） */
+/* 「获取模型」的选择器 = 浮层（锚在那一行的按钮下；带筛选、勾选、全选/清空） */
+.picker {
+  position: absolute; right: 8px; top: calc(100% + 6px); z-index: 60;
+  width: min(520px, calc(100vw - 56px));
+  border: 1px solid var(--border); border-radius: 12px; background: var(--panel); padding: 10px;
+  box-shadow: var(--shadow-md);
+}
+.picker-empty { color: var(--text-3); font-size: 12px; padding: 10px 2px; text-align: center; }
+.picker-head { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); }
+.picker-head b { color: var(--text); }
+.picker-search {
+  width: 100%; box-sizing: border-box; margin: 8px 0; padding: 6px 9px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--panel);
+  color: var(--text); font: inherit; font-size: 12.5px; outline: 0;
+}
+.picker-search:focus { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+.picker-list { max-height: 260px; overflow: auto; display: flex; flex-direction: column; gap: 3px; }
+.pick {
+  display: flex; align-items: center; gap: 8px; padding: 4px 7px;
+  border-radius: 7px; font-size: 12.5px; color: var(--text-2); cursor: pointer;
+}
+.pick:hover { background: var(--panel); }
+.pick.on { color: var(--text); }
+.pick .nm { font-family: var(--mono); font-size: 12px; }
+.pick input { accent-color: var(--accent); }
+
+/* 会话权限档 chip + 危险档二次确认弹窗 */
+.profile-chip { gap: 5px; }
+.profile-chip.danger { color: var(--red); border-color: color-mix(in srgb, var(--red) 40%, var(--border)); background: color-mix(in srgb, var(--red) 6%, var(--panel)); }
+.modal-mask {
+  position: fixed; inset: 0; z-index: 60; display: grid; place-items: center;
+  background: rgba(10, 10, 12, .38); backdrop-filter: blur(2px);
+}
+.modal {
+  width: min(420px, calc(100vw - 40px)); background: var(--panel); border: 1px solid var(--border-strong);
+  border-radius: 14px; box-shadow: var(--shadow-lg); padding: 18px 18px 14px;
+}
+.modal h3 { margin: 0 0 8px; font-size: 14px; display: flex; align-items: center; gap: 7px; }
+.modal p { margin: 0 0 14px; font-size: 12.8px; color: var(--text-2); line-height: 1.7; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* 设置整页视图：左上角返回 + 内容列限宽（参考形态：全屏设置，不留会话列表） */
+.set-nav .back {
+  display: inline-flex; align-items: center; gap: 6px; align-self: flex-start;
+  width: auto; margin-bottom: 10px; padding: 5px 10px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--panel);
+  color: var(--text-2); font: inherit; font-size: 12.5px;
+}
+.set-nav .back:hover { border-color: var(--border-strong); color: var(--text); }
+.set-body { max-width: 980px; width: 100%; margin: 0 auto; }
+
+
+/* 「获取模型」的选择器 = 浮层（锚在那一行的按钮下；带筛选、勾选、全选/清空） */
+.picker {
+  position: absolute; right: 8px; top: calc(100% + 6px); z-index: 60;
+  width: min(520px, calc(100vw - 56px));
+  border: 1px solid var(--border); border-radius: 12px; background: var(--panel); padding: 10px;
+  box-shadow: var(--shadow-md);
+}
+.picker-empty { color: var(--text-3); font-size: 12px; padding: 10px 2px; text-align: center; }
+.picker-head { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); }
+.picker-head b { color: var(--text); }
+.picker-search {
+  width: 100%; box-sizing: border-box; margin: 8px 0; padding: 6px 9px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--panel);
+  color: var(--text); font: inherit; font-size: 12.5px; outline: 0;
+}
+.picker-search:focus { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+.picker-list { max-height: 260px; overflow: auto; display: flex; flex-direction: column; gap: 3px; }
+.pick {
+  display: flex; align-items: center; gap: 8px; padding: 4px 7px;
+  border-radius: 7px; font-size: 12.5px; color: var(--text-2); cursor: pointer;
+}
+.pick:hover { background: var(--panel); }
+.pick.on { color: var(--text); }
+.pick .nm { font-family: var(--mono); font-size: 12px; }
+.pick input { accent-color: var(--accent); }
+
+
+.md { font-size: inherit; line-height: 1.78; color: var(--text); overflow-wrap: anywhere; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md p { margin: 0 0 10px; }
+.md h1, .md h2, .md h3, .md h4 { margin: 18px 0 8px; line-height: 1.45; font-weight: 600; }
+.md h1 { font-size: 18px; }
+.md h2 { font-size: 16px; }
+.md h3 { font-size: 14.5px; }
+.md h4 { font-size: 13.5px; }
+.md strong { font-weight: 650; }
+.md ul, .md ol { margin: 0 0 10px; padding-left: 22px; }
+.md li { margin: 3px 0; }
+.md li > ul, .md li > ol { margin: 3px 0; }
+.md code {
+  font-family: var(--mono); font-size: 12.4px; padding: 1.5px 5px;
+  border-radius: 5px; background: var(--panel-2); border: 1px solid var(--border);
+  color: color-mix(in srgb, var(--text) 88%, var(--accent));
+}
+.md pre.md-pre {
+  margin: 0 0 12px; padding: 12px 14px; overflow: auto;
+  background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px;
+}
+.md pre.md-pre code { padding: 0; border: 0; background: none; font-size: 12.4px; line-height: 1.7; }
+.md blockquote {
+  margin: 0 0 12px; padding: 2px 0 2px 12px;
+  border-left: 3px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  color: var(--text-2);
+}
+.md hr { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
+.md-table-wrap { margin: 0 0 12px; overflow: auto; border: 1px solid var(--border); border-radius: 10px; }
+.md table { border-collapse: collapse; width: 100%; font-size: 12.8px; }
+.md th, .md td { padding: 7px 11px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+.md th { background: var(--panel-2); font-weight: 600; white-space: nowrap; }
+.md tr:last-child td { border-bottom: 0; }
+.md a.md-link { color: var(--accent); text-decoration: none; }
+.md a.md-link:hover { text-decoration: underline; }
+.md-link-icon { font-size: 10.5px; margin-right: 3px; opacity: .8; }
+.md input.md-task { margin-right: 5px; accent-color: var(--accent); }
+
+
+/* ── 模块 14/15 背景件（标签胶囊 / 分叉标） ── */
+.session.has-labels { flex-wrap: wrap; row-gap: 3px; }
+.session.has-labels .label-chips { flex: 1 0 100%; padding-left: 15px; }
+.session .label-chips { display: flex; flex-wrap: wrap; gap: 3px 4px; min-width: 0; }
+.label-chip { display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; max-width: 100%; height: 15px; padding: 0 5px; border-radius: 4px; border: 1px solid var(--border); background: var(--panel-2); font-family: var(--mono); font-size: 10px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.label-chip .k { color: var(--text-3); opacity: .75; }
+.label-chip .k::after { content: ":"; }
+.session .fork-badge { margin-left: 5px; font-family: var(--mono); font-size: 10px; font-weight: 400; color: var(--accent); background: var(--accent-soft); border-radius: 4px; padding: 0 4px; flex: 0 0 auto; }
+/* ── 模块 17 新件（待实现样式就是这个块） ── */
+.chip.cap-chip-top { font-family: var(--mono); font-size: 11px; color: var(--text-2); }
+.cap-chip { display: inline-flex; align-items: center; font-size: 10px; line-height: 1.5; padding: 0 5px; margin-left: 3px; border-radius: 4px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text-3); }
+.cap-chip.on { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
+.composer { position: relative; }
+.model-menu { position: absolute; left: 10px; right: 10px; bottom: calc(100% + 6px); margin: 0; z-index: 20; }
+.model-menu .menu-item { gap: 6px; }
+.model-menu .menu-item .nm { font-family: var(--mono); font-size: 12px; color: var(--text); }
+.model-menu .menu-item .tagm { font-size: 11px; color: var(--text-3); }
+.model-menu .menu-item .grow { flex: 1; }
+.att-tag.go { color: var(--green); background: color-mix(in srgb, var(--green) 12%, transparent); }
+.att-tag.warn { color: var(--amber); background: color-mix(in srgb, var(--amber) 14%, transparent); }
+.att-tag.ok { color: var(--green); background: color-mix(in srgb, var(--green) 12%, transparent); }
+.att .thumb { width: 22px; height: 22px; flex: 0 0 22px; border-radius: 4px; object-fit: cover; border: 1px solid var(--border); }
+.att-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.att-size { flex: 0 0 auto; font-family: var(--mono); font-size: 10px; color: var(--text-3); }
+.bubble-img { display: block; max-width: 300px; max-height: 210px; margin-top: 8px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel-2); }
+.user-bubble p { margin: 0 0 2px; }
+.req-meta { margin-left: 8px; color: var(--text-3); font-family: var(--mono); font-size: 10.5px; }
+.turn-meta { margin-top: 8px; color: var(--text-3); font-size: 11px; }
+.att-note { margin: 2px 2px 0; padding: 1px 2px; font-size: 11.5px; line-height: 1.6; color: var(--text-3); }
+.att-note code { font-family: var(--mono); font-size: 10.5px; background: var(--panel-2); border-radius: 3px; padding: 0 3px; }
+.picker-inline { position: relative; right: auto; top: auto; width: 100%; margin-top: 10px; }
+.picker-head .grow { flex: 1; }
+.picker-foot { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+.picker-foot .grow { flex: 1; }
+.picker .muted-mini, .cap-note { color: var(--text-3); font-size: 11px; }
+.cap-note b { color: var(--text-2); }
+.pick .grow { flex: 1; }
+.pick .tagm { color: var(--text-3); font-size: 11px; }
+.itypes { display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.itxt { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--text-2); }
+.itxt input { accent-color: var(--accent); margin: 0; }
+.model .grow { flex: 1; }
+.model .tagm .cap-chip { margin-left: 4px; }
+.model .mini { width: auto; padding: 0 9px; height: 24px; border-radius: 6px; font-size: 11.5px; color: var(--text-2); border: 1px solid var(--border); background: var(--panel); }
+.model .mini:hover { background: var(--panel-2); color: var(--text); }
+/* ── 画廊 ── */
+html, body { height: auto; overflow: auto; }
+.board { max-width: 1240px; margin: 0 auto; padding: 30px 26px 70px; }
+.board-head h1 { margin: 0 0 6px; font-size: 21px; }
+.board-head p { margin: 0 0 4px; color: var(--text-2); font-size: 13px; line-height: 1.6; }
+.board-head .meta { color: var(--text-3); font-size: 12px; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 24px; }
+.frame { margin: 0; border: 1px solid var(--border); border-radius: 16px; background: var(--panel); box-shadow: var(--shadow-sm); overflow: hidden; }
+.frame.wide { grid-column: 1 / -1; }
+.frame-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); font-size: 12.5px; font-weight: 620; }
+.frame-head .num { font-family: var(--mono); color: var(--text-3); font-weight: 400; }
+.frame-head .note { margin-left: auto; font-weight: 400; color: var(--text-3); font-size: 11px; }
+.canvas { position: relative; display: flex; height: 720px; background: var(--bg); overflow: hidden; }
+.canvas .sidebar { width: 272px; flex: 0 0 272px; height: 100%; }
+.canvas > .sidebar-wrap { width: 272px; flex: 0 0 272px; height: 100%; display: flex; }
+.canvas > .sidebar-wrap .sidebar { height: 100%; }
+.canvas > .main-wrap { position: relative; flex: 1; min-width: 0; }
+.canvas.wide { height: 780px; }
+.canvas.tall { height: 880px; }
+.canvas .wide-note { position: absolute; right: 10px; top: 56px; font-size: 10.5px; color: var(--text-3); background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px; }
+.main-mock { position: relative; height: 100%; display: flex; flex-direction: column; background: var(--panel); }
+.main-mock .thread { flex: 1; overflow: hidden; }
+.main-mock .thread-inner { padding: 20px 24px 8px; max-width: none; }
+.main-mock .turn { margin-bottom: 22px; }
+.main-mock .composer-wrap { flex: 0 0 auto; }
+.board.only { padding: 16px 20px 40px; }
+.board.only .grid { display: block; margin-top: 0; max-width: 100%; }
+.board.only .frame { width: 100%; margin-bottom: 16px; }
+.cap { padding: 10px 14px 12px; color: var(--text-3); font-size: 12px; line-height: 1.75; border-top: 1px solid var(--border); }
+.cap b { color: var(--text-2); font-weight: 600; }
+.cap code, .pg-foot code, .board-head code { font-family: var(--mono); font-size: 11px; background: var(--panel-2); border-radius: 4px; padding: 0 3px; }
+.pg-tag { display: inline-block; margin-left: 8px; font-size: 11px; font-weight: 500; border-radius: 999px; padding: 1px 8px; vertical-align: 2px; }
+.pg-tag.todo { color: var(--amber); background: var(--amber-soft); }
+.pg-foot { margin-top: 26px; border-top: 1px solid var(--border); padding-top: 16px; }
+.pg-foot h2 { font-size: 15px; margin: 0 0 8px; }
+.pg-foot p { margin: 0 0 6px; color: var(--text-2); font-size: 12.5px; line-height: 1.7; }
+.pg-foot .pg-q { color: var(--text-3); font-size: 11.5px; margin-top: 10px; }
+body[data-theme="dark"] { background: #0e0f11; }
+body[data-theme="dark"] .board { color: #ececee; }
+@media (max-width: 980px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="board">
+  <div class="board-head">
+    <h1>模块 17 · 多模态输入：图片真进请求 + 选模型时选输入类型<span class="pg-tag todo">待点头</span></h1>
+    <p>用户裁定两句：<b>「模型可以读呀，模型是多模态的」</b>、<b>「可以让用户在选模型的时候，选一下」</b>。所以这一片不是造能力，是<b>把已有的能力接到 Web</b>：
+    core 早就支持用户附图（<code>message/user.images</code> → <code>[text, image_url…]</code>，TUI 刀72 已在用），Web 只差三处——
+    <code>/chat</code> 收 <code>images</code>、输入卡把图并进 <code>images</code>（不只 @path）、设置里让用户勾模型输入类型。</p>
+    <div class="meta">真数据：当前配置 <code>exampleai</code>（<code>vision: true</code>）· 真 <code>/models</code> 158 个 · 真视觉调用 3.0s（帧 03 全文照抄）· 真降级调用 1.4s（帧 04）· 真 PNG 520×340 16.5 KB。
+    样式逐字取自 <code>app.css</code>；<code>?only=N</code> 逐帧、<code>?theme=dark</code> 暗色。</div>
+  </div>
+  <div class="grid">
+<figure class="frame wide">
+    <figcaption class="frame-head"><span class="num">01</span>设置 · 选择模型时勾「输入类型」<span class="note">每行两个勾：文本 / 图片</span></figcaption>
+    <div class="canvas wide tall">
+  <div class="main-wrap">
+    <div class="main-mock" style="background:var(--bg)">
+      <div class="settings">
+        <div class="set-nav">
+  <button class="back">← 回到会话</button>
+  <div class="gtitle">设置</div>
+  <button><span class="g">◐</span>外观</button>
+  <button class="on"><span class="g">◇</span>模型与提供方</button>
+  <button><span class="g">⛨</span>权限档</button>
+  <button><span class="g">▤</span>上下文与压缩</button>
+  <button><span class="g">⬡</span>插件</button>
+</div>
+        <div class="set-body">
+          <div class="set-title"><h2>模型与提供方</h2><span class="muted">可配多套，随时切换 · 密钥只显示末四位</span></div>
+          <div class="card">
+            <h3>提供方（2 套）</h3>
+            <div class="sub">当前使用 <b>exampleai</b> · <code>https://api.example.com/hub/v1</code> · 密钥已配置 …2JOR · <span class="cap-chip on">声明视觉</span></div>
+            <div class="models">
+              <div class="model on">
+                <div class="nm">deepseek-flash</div>
+                <div class="tagm">1M 窗口 · <span class="cap-chip on">文本</span><span class="cap-chip on">图片</span></div>
+                <span class="grow"></span>
+                <button class="mini">获取模型</button>
+              </div>
+              <div class="model">
+                <div class="nm">deepseek-v4-pro</div>
+                <div class="tagm">128k 窗口 · <span class="cap-chip on">文本</span><span class="cap-chip">图片</span></div>
+                <span class="grow"></span>
+              </div>
+            </div>
+            <div class="picker picker-inline">
+              <div class="picker-head"><b>选择模型</b><span>从提供方接口拉取 · 158 个</span><span class="grow"></span><span class="muted-mini">已选 2</span><button class="mini">清空</button></div>
+              <input class="picker-search" value="deepseek" readonly />
+              <div class="picker-list">
+                <div class="pick on">
+  <input type="checkbox" checked />
+  <span class="nm">deepseek-flash</span>
+  <span class="tagm">已添加</span>
+  <span class="grow"></span>
+  <span class="itypes"><span class="itxt">输入类型</span><label class="itxt"><input type="checkbox" checked /> 文本</label><label class="itxt"><input type="checkbox" checked /> 图片</label></span>
+</div>
+                <div class="pick on">
+  <input type="checkbox" checked />
+  <span class="nm">deepseek-v4-flash-vision-exp</span>
+  <span class="tagm">已添加</span>
+  <span class="grow"></span>
+  <span class="itypes"><span class="itxt">输入类型</span><label class="itxt"><input type="checkbox" checked /> 文本</label><label class="itxt"><input type="checkbox" checked /> 图片</label></span>
+</div>
+                <div class="pick on">
+  <input type="checkbox" />
+  <span class="nm">deepseek-v4-pro</span>
+  
+  <span class="grow"></span>
+  <span class="itypes"><span class="itxt">输入类型</span><label class="itxt"><input type="checkbox" checked /> 文本</label><label class="itxt"><input type="checkbox" /> 图片</label></span>
+</div>
+                <div class="pick on">
+  <input type="checkbox" />
+  <span class="nm">deepseek-v4-flash-prime</span>
+  
+  <span class="grow"></span>
+  <span class="itypes"><span class="itxt">输入类型</span><label class="itxt"><input type="checkbox" checked /> 文本</label><label class="itxt"><input type="checkbox" /> 图片</label></span>
+</div>
+                <div class="pick on">
+  <input type="checkbox" />
+  <span class="nm">deepseek-flash-prime</span>
+  
+  <span class="grow"></span>
+  <span class="itypes"><span class="itxt">输入类型</span><label class="itxt"><input type="checkbox" checked /> 文本</label><label class="itxt"><input type="checkbox" /> 图片</label></span>
+</div>
+              </div>
+              <div class="picker-foot"><span class="cap-note">图片默认<b>不勾</b>：没声明就不发图（core 的 fail-closed）</span><span class="grow"></span><button class="btn">取消</button><button class="btn primary">保存 2 个模型</button></div>
+            </div>
+          </div>
+          <div class="card" style="margin-top:14px">
+            <h3>新会话默认模型</h3>
+            <div class="sub">当前：deepseek-flash（exampleai）· 换模型即换能力位，已开会话各自记各自的</div>
+            <div class="field"><span class="k">deepseek-v4-pro</span><span class="v">api.deepseek.com · 128k · 文本</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="wide-note">选择模型弹窗 = 用户截图里那个位置的输入类型勾选</div>
+</div>
+    <div class="cap">用户截图里的形态落到 daluo 设置：<b>「选择模型」每一行带「输入类型：☑文本 ☑图片」</b>。它写的就是配置里已有的
+  <code>models[].vision</code>（CLI 拿它生成 <code>DALUO_LLM_VISION_MODELS</code>，core 的 <code>supportsVision</code> 按模型判定）——
+  <b>数据模型早就有，缺的是设置界面没让人勾</b>。<b>图片默认不勾</b>：没声明就不发图（fail-closed，宁可模型知道「这次没图」）。
+  已添加的模型行也显示能力胶囊，改完立即写配置（与既有保存条同一套）。</div>
+  </figure>
+<figure class="frame wide">
+    <figcaption class="frame-head"><span class="num">02</span>会话页 · 声明了图片的模型<span class="note">图片芯片「图片 · 模型可见」+ 模型菜单显示能力</span></figcaption>
+    <div class="canvas wide"><div class="sidebar-wrap"><aside class="sidebar">
+  <div class="brand"><div class="brand-mark">✦</div><div><div class="brand-name">大罗</div></div><div class="brand-sub">v0.1</div><button class="icon-btn" title="收起侧栏">▥</button></div>
+  <button class="new-chat"><span class="g">＋</span> 新会话<kbd>⌘N</kbd></button>
+  <div class="search"><span class="g">⌕</span><input placeholder="搜索会话…" /><kbd>⌘K</kbd></div>
+  <div class="sessions">
+    <div class="group" data-open="true">
+      <div class="group-label"><svg class="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6" /></svg><span class="g">▤</span><span class="dir">m16-demo</span><span class="here">当前</span><span class="recent">刚刚</span><span class="count">8</span></div>
+      <div class="group-items"><div class="row-menu"><div class="session active">
+  <span class="dot"></span><span class="title">轨迹页定稿 · 从第 6 轮重答</span>
+  
+  <span class="meta">09:21</span>
+  
+</div></div><div class="row-menu"><div class="session has-labels">
+  <span class="dot"></span><span class="title">轨迹页：真数据对拍 + 定稿</span>
+  
+  <span class="meta">09:08</span>
+  <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-142</span><span class="label-chip"><span class="k">branch</span>feat/web-trajectory</span></span>
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">Markdown 渲染对照（标题/列表/表格）</span>
+  
+  <span class="meta">09:08</span>
+  
+</div></div><div class="row-menu"><div class="session has-labels">
+  <span class="dot"></span><span class="title">`daluo usage` 现在只输出人类可读的文本。加一个 --json 开关</span>
+  
+  <span class="meta">09:08</span>
+  <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-138</span></span>
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">你好</span>
+  
+  <span class="meta">10-20</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">1</span>
+  
+  <span class="meta">10-19</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">只输出一个 ts 代码块（围栏标 ts），里面写 5 行 TypeScript：</span>
+  
+  <span class="meta">09-16</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">读一下 README.md 的前 5 行，再用一句话说它讲了什么。</span>
+  
+  <span class="meta">09-16</span>
+  
+</div></div></div>
+    </div>
+  </div>
+  <div class="sidebar-foot"><button class="foot-item"><span class="g" style="width:15px;text-align:center">⚙</span>设置<span class="spacer"></span><kbd>⌘,</kbd></button></div>
+</aside></div><div class="main-wrap"><div class="main-mock">
+  <div class="topbar"><div class="title">轨迹页定稿 · 从第 6 轮重答</div><span class="chip">就绪</span><span class="chip cap-chip-top">deepseek-flash · 文本+图片</span><div class="grow"></div><button class="icon-btn" title="轨迹">▤</button><button class="icon-btn" title="查找">⌕</button></div>
+  <div class="thread"><div class="thread-inner"><div class="turn user-turn"><div><div class="user-bubble">
+  <p>先不管附件：把「已归档」那块挪到底部再压扁一点。</p>
+  
+</div><div class="user-meta"><span>10:58</span></div></div></div><div class="turn"><div class="ai"><div class="ai-avatar g">●</div><div class="ai-body">
+  <div class="ai-head"><span class="ai-name">大罗</span><span class="ai-model">deepseek-flash</span><span class="ai-time">10:58</span></div>
+  <div class="md-text"><p>好，归档区挪到底部、压成一行；主列表不再被它压着。</p></div>
+  
+</div></div></div></div></div>
+  <div class="composer-wrap">
+  
+  <div class="composer has-att">
+    <div class="chips"><span class="att" title=".daluo/uploads/m16-send-check.txt">
+    <span class="g">▤</span>
+    <span class="att-name">m16-send-check.txt</span>
+    <span class="att-size">89 B</span>
+    <span class="att-tag ok">可读</span>
+    <button class="x" title="移除附件">✕</button>
+  </span><span class="att" title=".daluo/uploads/m17-vision-test.png">
+    <img class="thumb" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACwAAAAcCAIAAACVnMr7AAAAAXNSR0IArs4c6QAAAERlWElmTU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABAAEAAKACAAQAAAABAAAALKADAAQAAAABAAAAHAAAAABdT18lAAAFF0lEQVRIDb1XzW8bRRydrx2v7V17107qtCkVQSmpWmhVUYrEBfWIxIEDN/5GjkggcegJhFSppAeSlhQlqFGtJrG9Xn/E3p0Z3uw6cdxUJHFRRo4zO1/vzfv95s2aDvoRQaHUfl9+MQaYwuJSqvt9PR5Tyi6PhjFUCOZ7xBhLgnLeW39mkpS4Ek2XxCNVJlXho69MTgKoabvjffG58DzLiRAQseHJY4RRtprFC9WjymRMTvkomtnYvOmMbzNOoseP8x1n4QCG4LxYpK6r0jRJkqLrDobD0eEIXEqlkuu6/V7fEFMsFpVSQGKcM8Y0OGW0jNbjJEELRp4BftRtOCfCyZ8mJPCAnQJ/d3e3+bp59969ne2dzeebQsi7n36ysvLh+rP1UrF05UrjcDgYDAdhUPO8MoC1VsDe29tLE6WJvrW2Bh7n0sPqOykzmai1bjabr17tRp1OpVrBuoToSqWSpulgMGgsNTY2N15s/bW9/c/Lv1+2o04cx2/29g4OWpvPX1SCynA4bLVa7Cg0RxBn/58qgbEAqwW1pcbSOBkXCu615athEFarFYjke37cjRfqdUaZkE6n0+51e55fRvogQHdu3waDcsmrVqs2RhcsMyQgLIB932+32o50Pl69GdRCIQTWvbm6qo0ul5YdKTnnURSBKAIUhiFAgQ0NhCPK5fK5YjHLcoYE8JCMvX6/4LpCcKyIJI17PVfK+uICchDx6sYxNaToFsGAcnY4PJSO6HajIKhaulrPrn+upykJxHK/1d7aetloXMEuscV6rYYQHI5Hol6nCRJPQ6qdnR3GuO95jDNXFl43m0EYtA7a169fW1xcPBfmqUFTEujCwZMFiW+hBSUU4WeCu7TgCJGbGIWxCAcpAgaO4ygDWjisXEph5pFgQmdKAsc/DIOiuwYYnFfrA4JXfB9pBhNBLw41kuPGjQ8QFSklKOJ8lksl6UhM5AI85iQyJYFdQnD4BewK/ojTKZQajcdIwyEYcNHr9VBH1EHOMWaU2i7QiuIuYge15kjJXIopCfjxaDRCElhDzEqpVOxEEdINm4ZX9vt9iK+04lAG2mQFjchlz/NsyOYtJ2YaUygUWJVic/AbACPq2KLNABsZIRYX4NIUnYxIWbAXDDFSOLqipYMIUmh5YYvIeE9J2MUBJmxK2uWRAUoXHJnXAZ+nJNrRreDRQMQU5CXhKsWdkwrHEYzNwWNKAvtIlcJ1AAy7UI6WMT3XlzHIZXstXVyOKQmAwnYgwyjVrgNRqNbYKy6XCasTVLKWU4cSqszBAMtOSQC11Te/bsb7UdIInC9vVWq+m3Y3zOEuIfwEA1Q1cQJWvZ9LNu26uAb53GMSsET9w+/7v6y3hyNTdtlBnH7/aFm3f9NvfiasMEWyHFJavWNJzIs6s9qxEsiu11Hy09NOPFCc0f04/fFJ++sHSzXVUVCCzb6q6IS4S1mY3lptzsdjJez8NIVD2Bc5/CW5+xmGV1D7OVmoznLlZNN71ScvNfCGa6H85mEoGMGrjCvItw/DesXB9Q1uxKiZD0lwSN8LdnbyRAmdKq7Vdw+DlZpotsfLC/Kzj8o0GRHvAb/qva0EmLlXTZqQUwdkdvH/ejJKwW3yERMSvOx1n/4hXPe+0qljnB6lf7IIDojbxKy8YzEq6PaTd7SfvwmGVHTz00/tLzD8+Ilj+JTNBqxCT2Y9GmzbqQJbsZY2d8Fk+AqvVgGWKYEby/fZ/3TeLkALm85A/wW0SWjJ+ZJKGAAAAABJRU5ErkJggg==" alt="" />
+    <span class="att-name">m17-vision-test.png</span>
+    <span class="att-size">16.5 KB</span>
+    <span class="att-tag go">图片 · 模型可见</span>
+    <button class="x" title="移除附件">✕</button>
+  </span></div>
+    <div class="menu model-menu">
+  <div class="menu-head"><span>切换模型 · 能力位随模型走</span><span style="margin-left:auto">写 session/model-changed</span></div>
+  <button class="menu-item sel">
+  <span class="nm">deepseek-flash</span><span class="tagm">exampleai · 1M</span><span class="grow"></span>
+  <span class="cap-chip on">文本</span><span class="cap-chip on">图片</span>
+</button>
+  <button class="menu-item">
+  <span class="nm">deepseek-v4-pro</span><span class="tagm">api.deepseek.com · 128k</span><span class="grow"></span>
+  <span class="cap-chip on">文本</span><span class="cap-chip">图片</span>
+</button>
+</div>
+    <textarea rows="1" placeholder="说一句话就开始（Enter 提交，Shift+Enter 换行）">这张图里写了什么？</textarea>
+    
+    <div class="composer-bar">
+      <button class="tool-btn key" title="添加附件">+</button>
+      <button class="tool-btn key" title="引用文件 @">@</button>
+      <button class="tool-btn key" title="跑本机命令 !">!</button>
+      <button class="tool-btn key" title="技能与指令 /">/</button>
+      <span class="grow"></span>
+      <span class="model-chip"><span class="dot"></span>deepseek-flash<span class="g g-dim">▾</span></span>
+      <button class="send">↑</button>
+    </div>
+  </div>
+</div>
+</div></div><div class="wide-note">exampleai / deepseek-flash = 文本+图片</div></div>
+    <div class="cap">顶栏与会话模型菜单都带能力位：<code>deepseek-flash</code> 在 exampleai 下是<b>文本+图片</b>（配置 <code>vision: true</code>），
+  换到 <code>deepseek-v4-pro</code>（api.deepseek.com）就只剩文本。<b>能力位是模型属性，不是全局开关</b>：换模型即换能力，
+  已开会话各按自己日志里的模型算。图片芯片标「图片 · 模型可见」——因为发送时它真的会随请求发出去（帧 03）。</div>
+  </figure>
+<figure class="frame wide">
+    <figcaption class="frame-head"><span class="num">03</span>真 thread · 模型真读到了图<span class="note">真调用 3.0s · 237 + 457 tokens</span></figcaption>
+    <div class="canvas wide"><div class="sidebar-wrap"><aside class="sidebar">
+  <div class="brand"><div class="brand-mark">✦</div><div><div class="brand-name">大罗</div></div><div class="brand-sub">v0.1</div><button class="icon-btn" title="收起侧栏">▥</button></div>
+  <button class="new-chat"><span class="g">＋</span> 新会话<kbd>⌘N</kbd></button>
+  <div class="search"><span class="g">⌕</span><input placeholder="搜索会话…" /><kbd>⌘K</kbd></div>
+  <div class="sessions">
+    <div class="group" data-open="true">
+      <div class="group-label"><svg class="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6" /></svg><span class="g">▤</span><span class="dir">m16-demo</span><span class="here">当前</span><span class="recent">刚刚</span><span class="count">8</span></div>
+      <div class="group-items"><div class="row-menu"><div class="session active">
+  <span class="dot"></span><span class="title">轨迹页定稿 · 从第 6 轮重答</span>
+  
+  <span class="meta">09:21</span>
+  
+</div></div><div class="row-menu"><div class="session has-labels">
+  <span class="dot"></span><span class="title">轨迹页：真数据对拍 + 定稿</span>
+  
+  <span class="meta">09:08</span>
+  <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-142</span><span class="label-chip"><span class="k">branch</span>feat/web-trajectory</span></span>
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">Markdown 渲染对照（标题/列表/表格）</span>
+  
+  <span class="meta">09:08</span>
+  
+</div></div><div class="row-menu"><div class="session has-labels">
+  <span class="dot"></span><span class="title">`daluo usage` 现在只输出人类可读的文本。加一个 --json 开关</span>
+  
+  <span class="meta">09:08</span>
+  <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-138</span></span>
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">你好</span>
+  
+  <span class="meta">10-20</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">1</span>
+  
+  <span class="meta">10-19</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">只输出一个 ts 代码块（围栏标 ts），里面写 5 行 TypeScript：</span>
+  
+  <span class="meta">09-16</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">读一下 README.md 的前 5 行，再用一句话说它讲了什么。</span>
+  
+  <span class="meta">09-16</span>
+  
+</div></div></div>
+    </div>
+  </div>
+  <div class="sidebar-foot"><button class="foot-item"><span class="g" style="width:15px;text-align:center">⚙</span>设置<span class="spacer"></span><kbd>⌘,</kbd></button></div>
+</aside></div><div class="main-wrap"><div class="main-mock">
+  <div class="topbar"><div class="title">轨迹页定稿 · 从第 6 轮重答</div><span class="chip">就绪</span><span class="chip cap-chip-top">deepseek-flash · 文本+图片</span><div class="grow"></div><button class="icon-btn" title="轨迹">▤</button><button class="icon-btn" title="查找">⌕</button></div>
+  <div class="thread"><div class="thread-inner"><div class="turn user-turn"><div><div class="user-bubble">
+  <p>这张图里写了什么？</p>
+  <img class="bubble-img" src="data:image/png;base64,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" alt="m17-vision-test.png" />
+</div><div class="user-meta"><span>11:16</span><span class="req-meta">请求：text + image_url（PNG 16.5 KB）</span></div></div></div><div class="turn"><div class="ai"><div class="ai-avatar g">●</div><div class="ai-body">
+  <div class="ai-head"><span class="ai-name">大罗</span><span class="ai-model">deepseek-flash</span><span class="ai-time">11:16</span></div>
+  <div class="md-text"><p>根据图中内容，逐项简答如下：</p><p><b>1. 图中的文字：</b></p><p>*   大罗 DALUO</p><p>*   模块 17 · 图片进场</p><p>*   vision test 2026-11-05</p><p><b>2. 主要图形：</b></p><p>*   一个包含所有内容的红色长方形外边框。</p><p>*   一条水平的黑色直线（分隔线）。</p><p>*   左下方的一个圆形。</p><p>*   右下方的一个长方形。</p><p><b>3. 主要颜色：</b></p><p>*   <b>红色</b>（外边框）</p><p>*   <b>蓝色</b>（左下角的圆形）</p><p>*   <b>黄色</b>（右下角的长方形）</p><p>*   <b>黑色</b>（文字与分隔线）</p><p>*   <b>浅灰色/米白色</b>（背景）</p></div>
+  <div class="turn-meta">✓ 已完成 · 用时 3.0s · 237 + 457 tokens</div>
+</div></div></div></div></div>
+  <div class="composer-wrap">
+  
+  <div class="composer">
+    
+    
+    <textarea rows="1" placeholder="说一句话就开始（Enter 提交，Shift+Enter 换行）"></textarea>
+    
+    <div class="composer-bar">
+      <button class="tool-btn key" title="添加附件">+</button>
+      <button class="tool-btn key" title="引用文件 @">@</button>
+      <button class="tool-btn key" title="跑本机命令 !">!</button>
+      <button class="tool-btn key" title="技能与指令 /">/</button>
+      <span class="grow"></span>
+      <span class="model-chip"><span class="dot"></span>deepseek-flash<span class="g g-dim">▾</span></span>
+      <button class="send">↑</button>
+    </div>
+  </div>
+</div>
+</div></div><div class="wide-note">真调用：image/png · 520×340</div></div>
+    <div class="cap">发送后事件仍<b>只记引用</b>（<code>message/user.images</code>：路径 / mime / 字节 / 宽高），字节不搬进日志；
+  请求侧按 <code>supportsVision</code> 把引用变成 <code>[text, image_url…]</code>（<code>agent/to-llm.ts</code>）。
+  这一帧的助手回复是 <b>exampleai / deepseek-flash 的真实返回</b>：字（大罗 DALUO / 模块 17 · 图片进场 / vision test 2026-11-05）、
+  图形（红框 / 黑分隔线 / 蓝圆 / 黄矩形）、颜色全对——<b>模型确实能读图</b>。用户气泡里的缩略图是真 PNG。</div>
+  </figure>
+<figure class="frame wide">
+    <figcaption class="frame-head"><span class="num">04</span>未声明图片的模型 · 如实降级<span class="note">图仍落盘，但请求里只附一行说明</span></figcaption>
+    <div class="canvas wide"><div class="sidebar-wrap"><aside class="sidebar">
+  <div class="brand"><div class="brand-mark">✦</div><div><div class="brand-name">大罗</div></div><div class="brand-sub">v0.1</div><button class="icon-btn" title="收起侧栏">▥</button></div>
+  <button class="new-chat"><span class="g">＋</span> 新会话<kbd>⌘N</kbd></button>
+  <div class="search"><span class="g">⌕</span><input placeholder="搜索会话…" /><kbd>⌘K</kbd></div>
+  <div class="sessions">
+    <div class="group" data-open="true">
+      <div class="group-label"><svg class="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6" /></svg><span class="g">▤</span><span class="dir">m16-demo</span><span class="here">当前</span><span class="recent">刚刚</span><span class="count">8</span></div>
+      <div class="group-items"><div class="row-menu"><div class="session active">
+  <span class="dot"></span><span class="title">轨迹页定稿 · 从第 6 轮重答</span>
+  
+  <span class="meta">09:21</span>
+  
+</div></div><div class="row-menu"><div class="session has-labels">
+  <span class="dot"></span><span class="title">轨迹页：真数据对拍 + 定稿</span>
+  
+  <span class="meta">09:08</span>
+  <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-142</span><span class="label-chip"><span class="k">branch</span>feat/web-trajectory</span></span>
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">Markdown 渲染对照（标题/列表/表格）</span>
+  
+  <span class="meta">09:08</span>
+  
+</div></div><div class="row-menu"><div class="session has-labels">
+  <span class="dot"></span><span class="title">`daluo usage` 现在只输出人类可读的文本。加一个 --json 开关</span>
+  
+  <span class="meta">09:08</span>
+  <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-138</span></span>
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">你好</span>
+  
+  <span class="meta">10-20</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">1</span>
+  
+  <span class="meta">10-19</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">只输出一个 ts 代码块（围栏标 ts），里面写 5 行 TypeScript：</span>
+  
+  <span class="meta">09-16</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">读一下 README.md 的前 5 行，再用一句话说它讲了什么。</span>
+  
+  <span class="meta">09-16</span>
+  
+</div></div></div>
+    </div>
+  </div>
+  <div class="sidebar-foot"><button class="foot-item"><span class="g" style="width:15px;text-align:center">⚙</span>设置<span class="spacer"></span><kbd>⌘,</kbd></button></div>
+</aside></div><div class="main-wrap"><div class="main-mock">
+  <div class="topbar"><div class="title">轨迹页定稿 · 从第 6 轮重答</div><span class="chip">就绪</span><span class="chip cap-chip-top">deepseek-flash · 文本</span><div class="grow"></div><button class="icon-btn" title="轨迹">▤</button><button class="icon-btn" title="查找">⌕</button></div>
+  <div class="thread"><div class="thread-inner"><div class="turn user-turn"><div><div class="user-bubble">
+  <p>这张图里写了什么？</p>
+  <img class="bubble-img" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHgAAABOCAIAAABkJUU1AAAAAXNSR0IArs4c6QAAAERlWElmTU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABAAEAAKACAAQAAAABAAAAeKADAAQAAAABAAAATgAAAAAmgxjIAAAT5ElEQVR4Ae2caWxc13XH58282We4DXcOKWqlaDm2GEuiEm1e5XorUCdpgER1gTppYrkBgi5OkKIB+iFB+qktEqBFm6Be4qQB2oii5VpJY4mWZLeNLC8itZCULO7LiLNz9q2/O498Gg45HNlyxJHMB3LmvvPO3f733HPPOfe+kcIhv2b1+t0joP3dV7Fag0BgFeibJAfyEvVIS9BWSR8OgUw++2KgM1JaymgWMeZnXL1fFgEpX1oXAq3VpCPxyOClVZyXRbHYw0za2NKir6rMpNMq6wKgJa0uMeMe+u7fylWVWr2sucam8q8miiGg1URGxlq+9ZdVDz2YicVU7gVAC2o6pdFqW779nN5RlcmsKhAVqOtPSFf+6tuZeDwvwyKgNRpJq9U7KvU1tZocyc/LtnpbEAG0s0G/+OkSQMOUSWcQ7VwVszjnKmVpBAB6KU2wakcvDdfHTv3QQC+yW0ST8m2ZpSgfe9NvrQKXVh0F+5DJxBNJvT5fB6XSaVZOSZLUT40k6bQLRpHBQPurJcPJpd6SlyudsypotdrcWyV7LgUGlJtSBOm5ojKovWvFquWveOJDAE1nAsHg+XPnOzt3qBhpJcnt8YyOjRn0+ng8YTQYY/GYwaBPJFOOqkqn06lAA4ixeNzj9mDWALgsy3a73WwyKaCIp9Go1+evq61hhMA0mUx6/IGqqkpuwYiPRCIZCECpUiGbmZmxl5VRLxS/3x8OR2Cz2e1Wi0Vtnsq84ol5QbiOhoBAwOc/3N2t0+lUdtlg6O3r6+rqPnu27/kXXuwfHHzppy//32/fPn7seE/PG6rsM0gT4xM//NGPug4fgZm/np4TgdlZxomiwP2993v//h/+ccbjoXBJp/P4fC+9/DMxJlkGrVbnunr1Zz//RfZOVA6d26suF/xDQ8P/9eprXYcPH+rq/tXRX0NUilUbWQqJ4kAjksPDI0PZa2RsLDQbHh4epm9XrgyNjY2zwsZj8dY1LTs6d9jLynfu/EyNo7qj4+4779yCgCsw0U+A9vq8rumZxx59dP/DD23t6Dj15puvdB8BU3io4tjx426359TJN2UoGk0iHj/7fq8YhPkrGon2nu0FcYVAgX29fZFoLOAP/su//ng2HL5v397duz57+YMPnn/xp8lkSq16voAV/i6iOmhuIpE4frwnGosBweTUVN+580defY3xSaaFcmhtXdPc7LwyNHzmzJnRkeGurkNWuw3pjsfjbZs2plIptX9AA/+mTRsSibhO1jc21H3nr7/7+088Xl5RcfnyJc+M+5vf/Mbz//biE088bjToqddgNKh5SQiKYQGFW5PR8MbJEzw9+MzXGC142to2PXPwzy70X7z7rrvQP7klrGy6CNAoO/rzh1/4HIuOwWhEIfzPW//7wP33NTmbUskkixudad+8eePGjYMDg2+8cWr9+nWNDfWRcESr03V0bGWQcruHRgZ6xI2/5uZmo9E0OT1VXVv7+rGe9i3tHR33vPDCS2d7ezs7O3NzLZMG2b6+vs4dOxjFWNbfRWtv3LjpwrmL93z60yUFdHHVQWesNltZGYuM+YMrV/bu2/POO++xlJWVldmsVp5G47H+/v5f/+b19s2bQHZ4ZPxYzxuvHT2aZ3UswiuD1SBppGAgePLEyZbmFnRRY2Pj0deOqoo4NwuceY4AIUZqTybTOhn7RLU0MrIsJdPJXLWTW85KpYsDrbRMyM658y7X9Fe/8pVLly+99+670OkMaI6Njv3m9eN7du+6Y0v75rbN27Zts5hN+x/aj2LO7xUQMgtQtDp5dGQ0kUjV1zecOfN2cHb24sWLXYcORaPR3t6+6elpeKhRsGYv0iaLKZ5MhEIhcvMXiURYA0wm0/p1rX19F+KJuEIPBILDw2Pr1q1L5mit/GasxH0R1aE0iaVpcnKqu+vwAw882NjkfPjh/YcOHdbrDWvXrTUajQ6H46k/+nJlRSUL2o9/8pPGhoYmp7Ozc3tyod6gqGgkMjnp0mSSmIC/7OpGt5SVl79y5NUDB7706CO/F4/FDCbT97//dywJe/fsQRW4XC4CitmAgFRRXkEVJ0+eYiGlqPffe7+S+8rKvXv3nDj1g7fefGv9hvUY0KdPnzaZjFvv+lRJ6Q0aXARoZBZn5O133j1x4sSWLXfcu29PPBba2bkj4A/8/N9/cd+9+/bt22s2m8fHJ9Aq9I1069q1jz/2SO4yKEYrkzGbzCjnI0e6cSl8Xr+k1Tz99J94PTMASjlkNJpMGMWPPLL/2LGefXt2G42G7u5XkWyC42lN+nNPPvnUHx/4z//45dDwCK2adrmeOvBlWa93Njc/deBLrx397/rePir1+3xf/9OvWmy2xcMsmrFyVxGgmf7xaPRc37kH779/x85OVjGkBkX88MMP1dbUnH77zO7dKY/He/Tor/A+mte0sPrX1dXBkOcyYKJgnDx78JlEkuVRQuOvbW3FysYHefbg1ysqKpSBwVbp2NpRU10DUt949mAsQbARVDN6nYyWwJBodjpHRkaBq6WlubKqSkFz165dLMjQscdb17ZabdZSQ5kGS7nHDSRZF70ydPkvvrXxn35oqKlRo3eoSJ0s57Ve1svpFHZEBkHGr7Pa7Xp4WJty3OhcAaIQgFAo5AJZPiUtnroud5qLunQ6nlIjGM/xM7HEGMOPfhemtMieU1EOPYkPPp9vJb4laeBrB2s+/6TjsUfTywX+l2qbQHORwk0m5qxUeo7tTLeRx6Vyz9EoJM/a4wGgYCHk5hJ1Ze3fxTVm+dOMZC6/kqb2JemLOVeKssgw+EgNWWEh+khtvsmZiuno+eaIWTxv3yJ08+T8byY+JBiuk1+UKv7Fh3otWT4ci2tV8y6ZRS2wFBLFgaYzoXAYtxDjDEj0epkQXTgSxk7A7MXMxcJTe4IJgamM94wZmxCxDvEkl0HlVBI8J85HOVlOZZg0hN8IxVmsFqxm1kBUEzoH44cYgKKdcFaxpaPRGAobhx5vxWYTrlNe4SV1WwRo2o7uO3fufF1t3dDIMCBWVzs2bNzQ3z/Y1rbx0uXLetnQ0uK02WzIFD7G9JTL6/d1bL171ufD5ssqZWnr1rtUiRNgZMPWc0DrdK7JyfHxcbwPWdYZjeZUMrFt+7b+wYE72tv7+wda16zBJgF3t9sNmiMj4wRa1wrTwnZxYKCmunpiYiIcDn/2MzsRBbWWkoJYaUwxHa3FLAlfuNA/PDLi8fiIR09Nu/AsJiYnCLa5XO7x8bGBgUHkmuLwiPHfiO2BpsFgrK2tBaBIJKzKGvREKkUkRKUwNpFQRNbqvQT3PD5cSiGzmYzH7SU06A8EplzTrpmr2NSxKJVOjU+MjY6OX51xBwOB8bFxLB+fzy/LhlCY2VbSVxGgEeE4gXyjgflLON+YjZ+ZcC6MJpQrRhrONP0TksvMzWTKy8pNJjNGn9VqMZlN0Vh0x/Ztqh2GEeb3+i4O9CsDowCDhReJRSrKykT4TUvsQgT80DwMarm9zKg3ElRBI6GscGcoH7lGd9EA/omR4nyHwqGL/ZQpZkvJXkWABjss14b6+uqa6ng05vP7CHWGQyE0dSwSy6QyKYKlDgcSyi4WnWTyYiGTQIcSJAIX4FAXMR6ieRvrG1TolSxgBh2lj2HO+Inydbqmhga9QR9LxBgDnEZE3h8IOpub8EfgZQjR1LiX+OENdXU0EpkoWZRpWBEdjWxWVpRzccajtr5Wi8hpiVAnW5zO2XCofctmTAHUA1AqO4Y6rVRXX09cjT90bl1dLW6J2n8BtMVitVpVp4ZninSz6LHXBdA4gWyv1Dc2NDU7WQDZJ4NnNhAE33QqJaMsZD3BcZTJurWtZIGO68IGFg1QKyrBRBGgaTHzvaGhjpW9vqFB6ESP115mZzdvanKqprYGUZ6ammYYhEwjyLK8cdMGTVrIemvLGrFALYyiCZHPhT6Voij0EhJdXV3N/LDZkVhrZXlFKpGw220GvYwTiGi3t7Vh/DAV6mqraQbTCIl2z7irHQ6311vjcORVVGpYFwcaXFjWkBZF9JjhQl41mobGBiXhbGoUnni2Z8Bts1i4RdLBTqiSZXsMJ9MFu0KVRigiLUmIM4hzATQ8yCvhOhF3zuoIioVeye6tRlNeXoY0iEpL+CoOdLbXou/XepKdpCqGakLppsqWR18GBDhzQRLpBQQxXnOE7ICozHPUHHtxmVpW9tF1Aa00MbvgZftIKrvufYSmI3rkFWKbLSRraeRTRLFE/ZVjHmoiW5manacQxKAuHJIsVyl+FLM6RJezUiRJ2YMT9FSL9mTRJ8GNeKwk1N4JCAURgnikZJ9/ink3M+NGn4qE24NI+rzeGbcb5YtpTAKNIfRGMsn5AnBUE6I0iX2vwNWrM6yKWPEkkvGsWTlfeCl/F5NotgRjMQLH8Ug0OBvUycIJRklmA2wSOy+4yzgL4MXqD/Sjo2MEpssqyrEF0dHh4KxW1vl8PhjYeYknOH7tpkD2rmLRCMjh++B/49pFwxGf308JNosVe5kA3cjQiN1qw44cHhq222xmiwVrmvIJ9pOFFRjVzMqpn1MfpQyyaFsRoJFIfF+D3uD3B5ilIIJfxwZSJBqRvGJWs9WCcOGb1Nay8jsmJydZuDgHQ6ADZx2roLyy3Ov1gkZTYyPijakAyhjFVqsZx53TRo5qB+eMoHh8HkrweD3WuNgLxgJJJJPYzDgv/M0GZzH1GKr6hvpLly4LrZHJzM7OmrE3bgXtUQRoTDaDrB8YHHQ4qvCVMddwi1OpNLJMfN5ms4AyehZxYyTYcyGBFp+cmMD7IMyPiQ00Fqs5mUgpah1+swXH0sCYCaKkdV91MxuYNJSMNc4uF6ZFmd1GdgQB5YM9jiLGbEf6aQ9TCnPQXmGLxRJs7mARcYCs1OW5qETjblQ5qizjZpxDj9cr4nDs/lnMcrkdXxl5r6upIYSGRBOnh7m2ugaZb2xswgjDQBaH8BDtKocv4Ecb4Kmj3KEjy9ABDottfGKiorLcZrUl6hIoJRQCJh1ahZ1XvaxjFCsrqgC9zC7okxOTHE9wNjWhu3Dd8aVyncxShruIRAMrOLZtbgNinDfmKOqSNOtS9hxMAk+P9QrdiiCTqHJU2uJCPDknZmY71mQiOxESIhMggt7Y3NYGHPjQlIZK4EvACsVqoQJKsJXZEHO0QWNjA+WwNjY5G0ng01OprtmJWudMCRoMd4YjjaqTWcoo07ZiQMOC32w203MhzhoN4Ck6kc5rJEEHSqWTpFmp9ASeON+UDVoCBGnGAGgAGr8REYYZBavneFfW/r1GEQVKsLFNLipSwp6ZjJKgGC4GBqUEDwOjMCtVl/7ndQA9bzLTT9Gf+ZVH3Mynr/UzC4fKNpdlvgT4QVFhVrMvpswxqJzzCeiiwOytmlCYS/+zuB1d+n24JVpYXKLRjFy3RGdoZHZGzU2akmpzEaABODSLXRVDIZZUu5duTHbDgbWkBJEuAjT4RqLRYDDIycKl+1ZKVBHOZhvIZFL0eCk1rZjVwUzkbCF+Wkk1epnG4MuIdbL0rmISjQFIeGjegCu99ue3qDRRppXFgVbtsPw+rd5/GASKA62WxnKIc4aDBgWvAvu3JOeo2t7SSlwX0EAs67SxRGrSn/AExWspVXZ9TZlsMuiS4kBpXpcYEIq9QSuFQ9GEivKLzqvpFrotDjQijPy+ecF/6vzs6Ew0GBWdt5skZ7Vpd7utc5NdYZjvs6RJR9O+cwj9DWBNFTpt+RaNhNN/m2BdBGhA5BDAyyevvn424AsRR5rzodEhl6dj7w+Hzo9GDuyrMRrmX9chWJHwpUb+WZNa7gjv/KgU/pbNkvV7kqEUDbXCjV7uyXJAozE47v1Cj+vI275ILJXdfhZbeZSHmCWSaZc33n3aS3T06Qc4wqIYr5xXSmWiU5qMclh/uboLP8tokuyg38icKFz2Cj1Zzg1BL588HwDlcEyEnkWYcl7x8s0NRB4dOe093heA+VoXOEEkfujtBv5ECbfVVbg/kiYUTXWd9sxGU5w/KtRpHoVi6Vd+6w5F2C4pxLVKL/wDg0josCs2OB6VC6Os4AfDwGTsiqs45ycZ74ISzZs6H7ii4RhnvYrgA0M0nro8HRUHDVevAggUBJqlLxQVTkmBjAvIcM0yJAtoqzcLECgINIfcKqxo4OtCD+1SZZUXuy4Lqvpk3xQEGqNtfYPJainIkIubxaTdUG/Er8klrqZzESiIIz802OIwbl1jjSWKwAfDp9bY1tSwq51b8mp6AQIFgWYTlFdXv7DL4bDxHuuCPLk3PKq06b64m6MX4nz06lUIgYJA4/zxE4N3rbE892RThVUbSy4BI8Qyi/a5P2jsaOU4/hIMhWr9BNKXc8EV5LZvsP3NF5tf6rl6djgcT8y9wICZoddL96yzHLi3lsHAWc6BmckQ16RvzAUX8b+cIm/9kVkOaHoHoNgdd7ZYvvP5pvMjkfNj4TG3CJM6q/TtzZYtLeZyiwxDjhGY0WhN2srdRDxuCByt4XYK3QHFMkBzEE7YdsiVePnJqt+5Wb99k40fGRDZZPH7gTgo3Ij7a0ZgWjI65PV/Du1GLx0xUnFW+kbLucn5CzS4MNCsbfPmGgILmhjLQKu/5v4VftVeZ/4Yejc3TcQ43gbXYqClZDA48r0f8EL3baYlb9poRT+4sngiLvhhFIQ2FQz6e05yilBo3hyNcNNaeRtUxA+O2LdvN7c4eQVE7c5CoLNkcZjzNpmvajdvdoJIfZ6YLlYdvE84dwz3ZrfuNqpvcTBuCaAXM91GCKxYVwp7hivWpNuz4lWgb9K4/j8fjc/H3KnXmwAAAABJRU5ErkJggg==" alt="m17-vision-test.png" />
+</div><div class="user-meta"><span>11:18</span><span class="req-meta">请求：text + 一行说明（没有 image_url）</span></div></div></div><div class="turn"><div class="ai"><div class="ai-avatar g">●</div><div class="ai-body">
+  <div class="ai-head"><span class="ai-name">大罗</span><span class="ai-model">deepseek-flash</span><span class="ai-time">11:18</span></div>
+  <div class="md-text"><p>这张图我这边没有收到，所以无法识别里面写了什么。系统提示：当前模型未声明视觉输入；需要设置 <code>DALUO_LLM_VISION=1</code> 后重试，或把图片重新上传/粘贴文字内容。</p></div>
+  <div class="turn-meta">✓ 已完成 · 用时 1.4s · 82 + 101 tokens</div>
+</div></div></div></div></div>
+  <div class="composer-wrap">
+  
+  <div class="composer has-att">
+    <div class="chips"><span class="att" title=".daluo/uploads/m17-vision-test.png">
+    <img class="thumb" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACwAAAAcCAIAAACVnMr7AAAAAXNSR0IArs4c6QAAAERlWElmTU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABAAEAAKACAAQAAAABAAAALKADAAQAAAABAAAAHAAAAABdT18lAAAFF0lEQVRIDb1XzW8bRRydrx2v7V17107qtCkVQSmpWmhVUYrEBfWIxIEDN/5GjkggcegJhFSppAeSlhQlqFGtJrG9Xn/E3p0Z3uw6cdxUJHFRRo4zO1/vzfv95s2aDvoRQaHUfl9+MQaYwuJSqvt9PR5Tyi6PhjFUCOZ7xBhLgnLeW39mkpS4Ek2XxCNVJlXho69MTgKoabvjffG58DzLiRAQseHJY4RRtprFC9WjymRMTvkomtnYvOmMbzNOoseP8x1n4QCG4LxYpK6r0jRJkqLrDobD0eEIXEqlkuu6/V7fEFMsFpVSQGKcM8Y0OGW0jNbjJEELRp4BftRtOCfCyZ8mJPCAnQJ/d3e3+bp59969ne2dzeebQsi7n36ysvLh+rP1UrF05UrjcDgYDAdhUPO8MoC1VsDe29tLE6WJvrW2Bh7n0sPqOykzmai1bjabr17tRp1OpVrBuoToSqWSpulgMGgsNTY2N15s/bW9/c/Lv1+2o04cx2/29g4OWpvPX1SCynA4bLVa7Cg0RxBn/58qgbEAqwW1pcbSOBkXCu615athEFarFYjke37cjRfqdUaZkE6n0+51e55fRvogQHdu3waDcsmrVqs2RhcsMyQgLIB932+32o50Pl69GdRCIQTWvbm6qo0ul5YdKTnnURSBKAIUhiFAgQ0NhCPK5fK5YjHLcoYE8JCMvX6/4LpCcKyIJI17PVfK+uICchDx6sYxNaToFsGAcnY4PJSO6HajIKhaulrPrn+upykJxHK/1d7aetloXMEuscV6rYYQHI5Hol6nCRJPQ6qdnR3GuO95jDNXFl43m0EYtA7a169fW1xcPBfmqUFTEujCwZMFiW+hBSUU4WeCu7TgCJGbGIWxCAcpAgaO4ygDWjisXEph5pFgQmdKAsc/DIOiuwYYnFfrA4JXfB9pBhNBLw41kuPGjQ8QFSklKOJ8lksl6UhM5AI85iQyJYFdQnD4BewK/ojTKZQajcdIwyEYcNHr9VBH1EHOMWaU2i7QiuIuYge15kjJXIopCfjxaDRCElhDzEqpVOxEEdINm4ZX9vt9iK+04lAG2mQFjchlz/NsyOYtJ2YaUygUWJVic/AbACPq2KLNABsZIRYX4NIUnYxIWbAXDDFSOLqipYMIUmh5YYvIeE9J2MUBJmxK2uWRAUoXHJnXAZ+nJNrRreDRQMQU5CXhKsWdkwrHEYzNwWNKAvtIlcJ1AAy7UI6WMT3XlzHIZXstXVyOKQmAwnYgwyjVrgNRqNbYKy6XCasTVLKWU4cSqszBAMtOSQC11Te/bsb7UdIInC9vVWq+m3Y3zOEuIfwEA1Q1cQJWvZ9LNu26uAb53GMSsET9w+/7v6y3hyNTdtlBnH7/aFm3f9NvfiasMEWyHFJavWNJzIs6s9qxEsiu11Hy09NOPFCc0f04/fFJ++sHSzXVUVCCzb6q6IS4S1mY3lptzsdjJez8NIVD2Bc5/CW5+xmGV1D7OVmoznLlZNN71ScvNfCGa6H85mEoGMGrjCvItw/DesXB9Q1uxKiZD0lwSN8LdnbyRAmdKq7Vdw+DlZpotsfLC/Kzj8o0GRHvAb/qva0EmLlXTZqQUwdkdvH/ejJKwW3yERMSvOx1n/4hXPe+0qljnB6lf7IIDojbxKy8YzEq6PaTd7SfvwmGVHTz00/tLzD8+Ilj+JTNBqxCT2Y9GmzbqQJbsZY2d8Fk+AqvVgGWKYEby/fZ/3TeLkALm85A/wW0SWjJ+ZJKGAAAAABJRU5ErkJggg==" alt="" />
+    <span class="att-name">m17-vision-test.png</span>
+    <span class="att-size">16.5 KB</span>
+    <span class="att-tag warn">图片 · 不会随请求发送</span>
+    <button class="x" title="移除附件">✕</button>
+  </span></div>
+    
+    <textarea rows="1" placeholder="说一句话就开始（Enter 提交，Shift+Enter 换行）">这张图里写了什么？</textarea>
+    <div class="att-note">当前模型未声明图片输入（选择模型时「图片」没勾）：图仍在 <code>.daluo/uploads/</code>，但请求里只附一行说明——模型不会收到图。</div>
+    <div class="composer-bar">
+      <button class="tool-btn key" title="添加附件">+</button>
+      <button class="tool-btn key" title="引用文件 @">@</button>
+      <button class="tool-btn key" title="跑本机命令 !">!</button>
+      <button class="tool-btn key" title="技能与指令 /">/</button>
+      <span class="grow"></span>
+      <span class="model-chip"><span class="dot"></span>deepseek-flash<span class="g g-dim">▾</span></span>
+      <button class="send">↑</button>
+    </div>
+  </div>
+</div>
+</div></div><div class="wide-note">api.deepseek.com / deepseek-v4-pro = 仅文本</div></div>
+    <div class="cap">没声明视觉时<b>一张都不发、只留一行说明</b>（core 的 fail-closed，<code>tool-images.ts</code>）：请求里变成
+  <code>1 张用户附的图未随请求发送：当前模型未声明视觉输入（配 DALUO_LLM_VISION=1 后重试）</code>。这一帧助手回复也是<b>真实返回</b>——同一模型收到这行说明后回：
+  「这张图我这边没有收到…需要设置 <code>DALUO_LLM_VISION=1</code> 后重试」。<b>不静默丢图、也不假装看过</b>；
+  用户气泡里缩略图照样在（用户自己知道发过哪张）。要读图：去设置里勾「图片」或换声明了视觉的模型。</div>
+  </figure>
+<figure class="frame wide">
+    <figcaption class="frame-head"><span class="num">05</span>运行中 · 带图消息不入队<span class="note">不静默丢图；这轮结束再发</span></figcaption>
+    <div class="canvas wide"><div class="sidebar-wrap"><aside class="sidebar">
+  <div class="brand"><div class="brand-mark">✦</div><div><div class="brand-name">大罗</div></div><div class="brand-sub">v0.1</div><button class="icon-btn" title="收起侧栏">▥</button></div>
+  <button class="new-chat"><span class="g">＋</span> 新会话<kbd>⌘N</kbd></button>
+  <div class="search"><span class="g">⌕</span><input placeholder="搜索会话…" /><kbd>⌘K</kbd></div>
+  <div class="sessions">
+    <div class="group" data-open="true">
+      <div class="group-label"><svg class="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6" /></svg><span class="g">▤</span><span class="dir">m16-demo</span><span class="here">当前</span><span class="recent">刚刚</span><span class="count">8</span></div>
+      <div class="group-items"><div class="row-menu"><div class="session active">
+  <span class="dot"></span><span class="title">轨迹页定稿 · 从第 6 轮重答</span>
+  
+  <span class="meta">09:21</span>
+  
+</div></div><div class="row-menu"><div class="session has-labels">
+  <span class="dot"></span><span class="title">轨迹页：真数据对拍 + 定稿</span>
+  
+  <span class="meta">09:08</span>
+  <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-142</span><span class="label-chip"><span class="k">branch</span>feat/web-trajectory</span></span>
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">Markdown 渲染对照（标题/列表/表格）</span>
+  
+  <span class="meta">09:08</span>
+  
+</div></div><div class="row-menu"><div class="session has-labels">
+  <span class="dot"></span><span class="title">`daluo usage` 现在只输出人类可读的文本。加一个 --json 开关</span>
+  
+  <span class="meta">09:08</span>
+  <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-138</span></span>
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">你好</span>
+  
+  <span class="meta">10-20</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">1</span>
+  
+  <span class="meta">10-19</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">只输出一个 ts 代码块（围栏标 ts），里面写 5 行 TypeScript：</span>
+  
+  <span class="meta">09-16</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">读一下 README.md 的前 5 行，再用一句话说它讲了什么。</span>
+  
+  <span class="meta">09-16</span>
+  
+</div></div></div>
+    </div>
+  </div>
+  <div class="sidebar-foot"><button class="foot-item"><span class="g" style="width:15px;text-align:center">⚙</span>设置<span class="spacer"></span><kbd>⌘,</kbd></button></div>
+</aside></div><div class="main-wrap"><div class="main-mock">
+  <div class="topbar"><div class="title">轨迹页定稿 · 从第 6 轮重答</div><span class="chip">就绪</span><span class="chip cap-chip-top">deepseek-flash · 文本+图片</span><div class="grow"></div><button class="icon-btn" title="轨迹">▤</button><button class="icon-btn" title="查找">⌕</button></div>
+  <div class="thread"><div class="thread-inner"><div class="turn user-turn"><div><div class="user-bubble">
+  <p>这张图里写了什么？</p>
+  <img class="bubble-img" src="data:image/png;base64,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" alt="m17-vision-test.png" />
+</div><div class="user-meta"><span>11:18</span></div></div></div><div class="turn"><div class="ai"><div class="ai-avatar g">●</div><div class="ai-body">
+  <div class="ai-head"><span class="ai-name">大罗</span><span class="ai-model">deepseek-flash</span><span class="ai-time">11:18</span></div>
+  <div class="md-text"><p>正在看图……</p></div>
+  
+</div></div></div></div></div>
+  <div class="composer-wrap">
+  <div class="composer-status"><span class="g g-run">◌</span> 运行中 · 12s<span style="margin-left:auto">停止 ■</span></div>
+  <div class="composer has-att">
+    <div class="chips"><span class="att" title=".daluo/uploads/m17-vision-test.png">
+    <img class="thumb" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACwAAAAcCAIAAACVnMr7AAAAAXNSR0IArs4c6QAAAERlWElmTU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABAAEAAKACAAQAAAABAAAALKADAAQAAAABAAAAHAAAAABdT18lAAAFF0lEQVRIDb1XzW8bRRydrx2v7V17107qtCkVQSmpWmhVUYrEBfWIxIEDN/5GjkggcegJhFSppAeSlhQlqFGtJrG9Xn/E3p0Z3uw6cdxUJHFRRo4zO1/vzfv95s2aDvoRQaHUfl9+MQaYwuJSqvt9PR5Tyi6PhjFUCOZ7xBhLgnLeW39mkpS4Ek2XxCNVJlXho69MTgKoabvjffG58DzLiRAQseHJY4RRtprFC9WjymRMTvkomtnYvOmMbzNOoseP8x1n4QCG4LxYpK6r0jRJkqLrDobD0eEIXEqlkuu6/V7fEFMsFpVSQGKcM8Y0OGW0jNbjJEELRp4BftRtOCfCyZ8mJPCAnQJ/d3e3+bp59969ne2dzeebQsi7n36ysvLh+rP1UrF05UrjcDgYDAdhUPO8MoC1VsDe29tLE6WJvrW2Bh7n0sPqOykzmai1bjabr17tRp1OpVrBuoToSqWSpulgMGgsNTY2N15s/bW9/c/Lv1+2o04cx2/29g4OWpvPX1SCynA4bLVa7Cg0RxBn/58qgbEAqwW1pcbSOBkXCu615athEFarFYjke37cjRfqdUaZkE6n0+51e55fRvogQHdu3waDcsmrVqs2RhcsMyQgLIB932+32o50Pl69GdRCIQTWvbm6qo0ul5YdKTnnURSBKAIUhiFAgQ0NhCPK5fK5YjHLcoYE8JCMvX6/4LpCcKyIJI17PVfK+uICchDx6sYxNaToFsGAcnY4PJSO6HajIKhaulrPrn+upykJxHK/1d7aetloXMEuscV6rYYQHI5Hol6nCRJPQ6qdnR3GuO95jDNXFl43m0EYtA7a169fW1xcPBfmqUFTEujCwZMFiW+hBSUU4WeCu7TgCJGbGIWxCAcpAgaO4ygDWjisXEph5pFgQmdKAsc/DIOiuwYYnFfrA4JXfB9pBhNBLw41kuPGjQ8QFSklKOJ8lksl6UhM5AI85iQyJYFdQnD4BewK/ojTKZQajcdIwyEYcNHr9VBH1EHOMWaU2i7QiuIuYge15kjJXIopCfjxaDRCElhDzEqpVOxEEdINm4ZX9vt9iK+04lAG2mQFjchlz/NsyOYtJ2YaUygUWJVic/AbACPq2KLNABsZIRYX4NIUnYxIWbAXDDFSOLqipYMIUmh5YYvIeE9J2MUBJmxK2uWRAUoXHJnXAZ+nJNrRreDRQMQU5CXhKsWdkwrHEYzNwWNKAvtIlcJ1AAy7UI6WMT3XlzHIZXstXVyOKQmAwnYgwyjVrgNRqNbYKy6XCasTVLKWU4cSqszBAMtOSQC11Te/bsb7UdIInC9vVWq+m3Y3zOEuIfwEA1Q1cQJWvZ9LNu26uAb53GMSsET9w+/7v6y3hyNTdtlBnH7/aFm3f9NvfiasMEWyHFJavWNJzIs6s9qxEsiu11Hy09NOPFCc0f04/fFJ++sHSzXVUVCCzb6q6IS4S1mY3lptzsdjJez8NIVD2Bc5/CW5+xmGV1D7OVmoznLlZNN71ScvNfCGa6H85mEoGMGrjCvItw/DesXB9Q1uxKiZD0lwSN8LdnbyRAmdKq7Vdw+DlZpotsfLC/Kzj8o0GRHvAb/qva0EmLlXTZqQUwdkdvH/ejJKwW3yERMSvOx1n/4hXPe+0qljnB6lf7IIDojbxKy8YzEq6PaTd7SfvwmGVHTz00/tLzD8+Ilj+JTNBqxCT2Y9GmzbqQJbsZY2d8Fk+AqvVgGWKYEby/fZ/3TeLkALm85A/wW0SWjJ+ZJKGAAAAABJRU5ErkJggg==" alt="" />
+    <span class="att-name">m17-vision-test.png</span>
+    <span class="att-size">16.5 KB</span>
+    <span class="att-tag go">图片 · 模型可见</span>
+    <button class="x" title="移除附件">✕</button>
+  </span></div>
+    
+    <textarea rows="1" placeholder="说一句话就开始（Enter 提交，Shift+Enter 换行）">再读一遍第二行</textarea>
+    <div class="att-note">当前回合运行中：带图消息不能入队（<code>/queue</code> 的待发项只有文本，<code>images</code> 会丢）——等这轮结束再发，或把图先传上去等下一轮。</div>
+    <div class="composer-bar">
+      <button class="tool-btn key" title="添加附件">+</button>
+      <button class="tool-btn key" title="引用文件 @">@</button>
+      <button class="tool-btn key" title="跑本机命令 !">!</button>
+      <button class="tool-btn key" title="技能与指令 /">/</button>
+      <span class="grow"></span>
+      <span class="model-chip"><span class="dot"></span>deepseek-flash<span class="g g-dim">▾</span></span>
+      <button class="send" disabled>↑</button>
+    </div>
+  </div>
+</div>
+</div></div><div class="wide-note">本轮跑完再发；不把图丢进只有文本的队列</div></div>
+    <div class="cap">运行中按 Enter 本来会把文本入队（模块 15），但<b>待发项只存文本</b>。带图消息若也入队，图会被静默丢掉——
+  这正是「假进度」的一种。本帧的边界：<b>如实拒绝并说清原因</b>，等这轮结束再发。要支持「带图入队」得扩
+  <code>inbox/queued</code> 的载荷与 <code>/queue</code> 的契约，另议。</div>
+  </figure>
+<figure class="frame wide tall">
+    <figcaption class="frame-head"><span class="num">06</span>暗色<span class="note">同一套 token</span></figcaption>
+    <div class="canvas wide"><div class="sidebar-wrap"><aside class="sidebar">
+  <div class="brand"><div class="brand-mark">✦</div><div><div class="brand-name">大罗</div></div><div class="brand-sub">v0.1</div><button class="icon-btn" title="收起侧栏">▥</button></div>
+  <button class="new-chat"><span class="g">＋</span> 新会话<kbd>⌘N</kbd></button>
+  <div class="search"><span class="g">⌕</span><input placeholder="搜索会话…" /><kbd>⌘K</kbd></div>
+  <div class="sessions">
+    <div class="group" data-open="true">
+      <div class="group-label"><svg class="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6" /></svg><span class="g">▤</span><span class="dir">m16-demo</span><span class="here">当前</span><span class="recent">刚刚</span><span class="count">8</span></div>
+      <div class="group-items"><div class="row-menu"><div class="session active">
+  <span class="dot"></span><span class="title">轨迹页定稿 · 从第 6 轮重答</span>
+  
+  <span class="meta">09:21</span>
+  
+</div></div><div class="row-menu"><div class="session has-labels">
+  <span class="dot"></span><span class="title">轨迹页：真数据对拍 + 定稿</span>
+  
+  <span class="meta">09:08</span>
+  <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-142</span><span class="label-chip"><span class="k">branch</span>feat/web-trajectory</span></span>
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">Markdown 渲染对照（标题/列表/表格）</span>
+  
+  <span class="meta">09:08</span>
+  
+</div></div><div class="row-menu"><div class="session has-labels">
+  <span class="dot"></span><span class="title">`daluo usage` 现在只输出人类可读的文本。加一个 --json 开关</span>
+  
+  <span class="meta">09:08</span>
+  <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-138</span></span>
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">你好</span>
+  
+  <span class="meta">10-20</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">1</span>
+  
+  <span class="meta">10-19</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">只输出一个 ts 代码块（围栏标 ts），里面写 5 行 TypeScript：</span>
+  
+  <span class="meta">09-16</span>
+  
+</div></div><div class="row-menu"><div class="session">
+  <span class="dot"></span><span class="title">读一下 README.md 的前 5 行，再用一句话说它讲了什么。</span>
+  
+  <span class="meta">09-16</span>
+  
+</div></div></div>
+    </div>
+  </div>
+  <div class="sidebar-foot"><button class="foot-item"><span class="g" style="width:15px;text-align:center">⚙</span>设置<span class="spacer"></span><kbd>⌘,</kbd></button></div>
+</aside></div><div class="main-wrap"><div class="main-mock">
+  <div class="topbar"><div class="title">轨迹页定稿 · 从第 6 轮重答</div><span class="chip">就绪</span><span class="chip cap-chip-top">deepseek-flash · 文本+图片</span><div class="grow"></div><button class="icon-btn" title="轨迹">▤</button><button class="icon-btn" title="查找">⌕</button></div>
+  <div class="thread"><div class="thread-inner"><div class="turn user-turn"><div><div class="user-bubble">
+  <p>这张图里写了什么？</p>
+  <img class="bubble-img" src="data:image/png;base64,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" alt="m17-vision-test.png" />
+</div><div class="user-meta"><span>11:16</span></div></div></div><div class="turn"><div class="ai"><div class="ai-avatar g">●</div><div class="ai-body">
+  <div class="ai-head"><span class="ai-name">大罗</span><span class="ai-model">deepseek-flash</span><span class="ai-time">11:16</span></div>
+  <div class="md-text"><p>根据图中内容，逐项简答如下：</p><p><b>1. 图中的文字：</b></p><p>*   大罗 DALUO</p><p>*   模块 17 · 图片进场</p><p>*   vision test 2026-11-05</p><p><b>2. 主要图形：</b></p><p>*   一个包含所有内容的红色长方形外边框。</p><p>*   一条水平的黑色直线（分隔线）。</p><p>*   左下方的一个圆形。</p><p>*   右下方的一个长方形。</p><p><b>3. 主要颜色：</b></p><p>*   <b>红色</b>（外边框）</p><p>*   <b>蓝色</b>（左下角的圆形）</p><p>*   <b>黄色</b>（右下角的长方形）</p><p>*   <b>黑色</b>（文字与分隔线）</p><p>*   <b>浅灰色/米白色</b>（背景）</p></div>
+  <div class="turn-meta">✓ 已完成 · 用时 3.0s · 237 + 457 tokens</div>
+</div></div></div></div></div>
+  <div class="composer-wrap">
+  
+  <div class="composer has-att">
+    <div class="chips"><span class="att" title=".daluo/uploads/m17-vision-test.png">
+    <img class="thumb" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACwAAAAcCAIAAACVnMr7AAAAAXNSR0IArs4c6QAAAERlWElmTU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABAAEAAKACAAQAAAABAAAALKADAAQAAAABAAAAHAAAAABdT18lAAAFF0lEQVRIDb1XzW8bRRydrx2v7V17107qtCkVQSmpWmhVUYrEBfWIxIEDN/5GjkggcegJhFSppAeSlhQlqFGtJrG9Xn/E3p0Z3uw6cdxUJHFRRo4zO1/vzfv95s2aDvoRQaHUfl9+MQaYwuJSqvt9PR5Tyi6PhjFUCOZ7xBhLgnLeW39mkpS4Ek2XxCNVJlXho69MTgKoabvjffG58DzLiRAQseHJY4RRtprFC9WjymRMTvkomtnYvOmMbzNOoseP8x1n4QCG4LxYpK6r0jRJkqLrDobD0eEIXEqlkuu6/V7fEFMsFpVSQGKcM8Y0OGW0jNbjJEELRp4BftRtOCfCyZ8mJPCAnQJ/d3e3+bp59969ne2dzeebQsi7n36ysvLh+rP1UrF05UrjcDgYDAdhUPO8MoC1VsDe29tLE6WJvrW2Bh7n0sPqOykzmai1bjabr17tRp1OpVrBuoToSqWSpulgMGgsNTY2N15s/bW9/c/Lv1+2o04cx2/29g4OWpvPX1SCynA4bLVa7Cg0RxBn/58qgbEAqwW1pcbSOBkXCu615athEFarFYjke37cjRfqdUaZkE6n0+51e55fRvogQHdu3waDcsmrVqs2RhcsMyQgLIB932+32o50Pl69GdRCIQTWvbm6qo0ul5YdKTnnURSBKAIUhiFAgQ0NhCPK5fK5YjHLcoYE8JCMvX6/4LpCcKyIJI17PVfK+uICchDx6sYxNaToFsGAcnY4PJSO6HajIKhaulrPrn+upykJxHK/1d7aetloXMEuscV6rYYQHI5Hol6nCRJPQ6qdnR3GuO95jDNXFl43m0EYtA7a169fW1xcPBfmqUFTEujCwZMFiW+hBSUU4WeCu7TgCJGbGIWxCAcpAgaO4ygDWjisXEph5pFgQmdKAsc/DIOiuwYYnFfrA4JXfB9pBhNBLw41kuPGjQ8QFSklKOJ8lksl6UhM5AI85iQyJYFdQnD4BewK/ojTKZQajcdIwyEYcNHr9VBH1EHOMWaU2i7QiuIuYge15kjJXIopCfjxaDRCElhDzEqpVOxEEdINm4ZX9vt9iK+04lAG2mQFjchlz/NsyOYtJ2YaUygUWJVic/AbACPq2KLNABsZIRYX4NIUnYxIWbAXDDFSOLqipYMIUmh5YYvIeE9J2MUBJmxK2uWRAUoXHJnXAZ+nJNrRreDRQMQU5CXhKsWdkwrHEYzNwWNKAvtIlcJ1AAy7UI6WMT3XlzHIZXstXVyOKQmAwnYgwyjVrgNRqNbYKy6XCasTVLKWU4cSqszBAMtOSQC11Te/bsb7UdIInC9vVWq+m3Y3zOEuIfwEA1Q1cQJWvZ9LNu26uAb53GMSsET9w+/7v6y3hyNTdtlBnH7/aFm3f9NvfiasMEWyHFJavWNJzIs6s9qxEsiu11Hy09NOPFCc0f04/fFJ++sHSzXVUVCCzb6q6IS4S1mY3lptzsdjJez8NIVD2Bc5/CW5+xmGV1D7OVmoznLlZNN71ScvNfCGa6H85mEoGMGrjCvItw/DesXB9Q1uxKiZD0lwSN8LdnbyRAmdKq7Vdw+DlZpotsfLC/Kzj8o0GRHvAb/qva0EmLlXTZqQUwdkdvH/ejJKwW3yERMSvOx1n/4hXPe+0qljnB6lf7IIDojbxKy8YzEq6PaTd7SfvwmGVHTz00/tLzD8+Ilj+JTNBqxCT2Y9GmzbqQJbsZY2d8Fk+AqvVgGWKYEby/fZ/3TeLkALm85A/wW0SWjJ+ZJKGAAAAABJRU5ErkJggg==" alt="" />
+    <span class="att-name">m17-vision-test.png</span>
+    <span class="att-size">16.5 KB</span>
+    <span class="att-tag go">图片 · 模型可见</span>
+    <button class="x" title="移除附件">✕</button>
+  </span></div>
+    
+    <textarea rows="1" placeholder="说一句话就开始（Enter 提交，Shift+Enter 换行）">再读一遍第二行</textarea>
+    
+    <div class="composer-bar">
+      <button class="tool-btn key" title="添加附件">+</button>
+      <button class="tool-btn key" title="引用文件 @">@</button>
+      <button class="tool-btn key" title="跑本机命令 !">!</button>
+      <button class="tool-btn key" title="技能与指令 /">/</button>
+      <span class="grow"></span>
+      <span class="model-chip"><span class="dot"></span>deepseek-flash<span class="g g-dim">▾</span></span>
+      <button class="send">↑</button>
+    </div>
+  </div>
+</div>
+</div></div><div class="wide-note">?theme=dark 看这一帧</div></div>
+    <div class="cap">能力胶囊用 <code>--accent-soft</code>/<code>--accent</code>，「图片 · 模型可见」用 <code>--green</code> 底、降级用 <code>--amber</code>；
+  缩略图是真 PNG，不另画。</div>
+  </figure>
+  </div>
+  <div class="pg-foot">
+  <h2>定稿记录（2026-11-05）</h2>
+  <p>① <b>模型能读图，这是已存在的能力</b>：core 的 <code>UserImage</code> + <code>message/user.images</code> + <code>planUserImages</code> → <code>[text, image_url…]</code>；TUI 刀72 已在用。Web 模块 16 只做到「文件落盘 + 正文 @path」，所以不是模型读不到，是请求里根本没图。</p>
+  <p>② <b>选择模型时勾输入类型</b>：写 <code>models[].vision</code>，CLI 已据此生成 <code>DALUO_LLM_VISION_MODELS</code>；图片默认不勾（fail-closed）。</p>
+  <p>③ <b>请求侧按声明发图</b>：声明了 → <code>[text, image_url…]</code>；没声明 → 只发文本 + 一行「图未随请求发送」说明，绝不假装看过。</p>
+  <p>④ <b>事件只记引用</b>：路径 / mime / 字节 / 宽高进 <code>message/user.images</code>，字节留在磁盘（日志可分享、可回放）。</p>
+  <p>⑤ <b>Web 侧还差三处</b>：<code>/chat</code> 收 <code>images</code>（现在 <code>ChatRequest</code> 没有这个字段）；输入卡把图片附件并进 <code>images</code>（不只 @path）；用户气泡显示缩略图。</p>
+  <p class="pg-q">数据：真配置（https://api.example.com/hub/v1 · <code>vision: true</code>；https://api.deepseek.com/v1 未声明）· 真 <code>/models</code> 158 个 · 真视觉调用（3.0s，回答见帧 03）· 真降级调用（1.4s，帧 04）· 真 PNG 520×340 16.5 KB。样式逐字取自 <code>app.css</code>。</p>
+  <p class="pg-q">待拍板：① 输入类型只在「选择模型」弹窗勾，还是已添加模型行也常驻可改？（本原型两处都有）② 未声明图片时「可发但只附说明」还是前端直接拦？（本原型按 core 现语义：可发 + 如实说明）③ 运行中带图：拒绝入队（本原型）还是扩 <code>/queue</code> 收图？④ Web 图片上限沿用 <code>/upload</code> 的 1 MiB（TUI 是 4 MiB）——要统一吗？</p>
+</div>
+</div>
+<script>
+(() => {
+  const 参数 = new URLSearchParams(location.search)
+  const only = 参数.get('only')
+  if (only !== null) {
+    document.querySelector('.board').classList.add('only')
+    document.querySelectorAll('figure.frame').forEach((element, index) => {
+      if (String(index + 1) !== only) element.remove()
+    })
+  }
+  if (参数.get('theme') === 'dark') { document.documentElement.dataset.theme = 'dark'; document.body.dataset.theme = 'dark' }
+})()
+</script>
+</body>
+</html>
