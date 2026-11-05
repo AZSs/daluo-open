@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 
 import { archiveSession, deleteSession, fetchSessions, forkSession, interruptSession, renameSession, sendPrompt, setSessionLabels, setSessionOrder, switchWorkspace, type SessionGroupInfo, type SessionRow, type ThreadImageData } from './api.ts'
 import { 解析目标命令 } from './goalCommand.ts'
+import type { SearchHitData } from './searchApi.ts'
 import { 分叉锚在之前, 重试去向 } from './retrySend.ts'
 import { CommandPalette } from './components/CommandPalette.tsx'
 import { ConversationView } from './components/ConversationView.tsx'
@@ -24,6 +25,8 @@ const 初始视图: View = 查询.get('view') === 'settings'
   ? 'settings'
   : 查询.get('view') === 'trajectory' ? 'trajectory' : 查询.get('view') === 'empty' ? 'empty' : 'conv'
 const 初始会话 = 查询.get('session')
+/** 模块 22：搜索命中跳转带的 seq（滚到那条消息并高亮）。 */
+const 初始焦点 = (() => { const raw = 查询.get('seq'); const value = raw === null ? Number.NaN : Number(raw); return Number.isInteger(value) && value > 0 ? value : undefined })()
 
 /** 应用外壳：左栏（真实会话列表）+ 中列（真会话流 / 新建会话）+ 右栏。 */
 export function App() {
@@ -205,6 +208,20 @@ export function App() {
     })
   }
 
+  /** 模块 22：点开内容命中——本工作区直接带 seq 打开；别的工作区先切根再打开。 */
+  const 打开搜索命中 = (hit: SearchHitData): void => {
+    const url = `/?session=${encodeURIComponent(hit.file)}&seq=${String(hit.seq)}`
+    const group = groups.find((item) => item.root === hit.root)
+    if (group?.active === true) {
+      location.href = url
+      return
+    }
+    setSendError(null)
+    void switchWorkspace(hit.root)
+      .then(() => { location.href = url })
+      .catch((error: unknown) => { setSendError(error instanceof Error ? error.message : String(error)) })
+  }
+
   const send = async (text: string, images?: readonly { readonly path: string }[]): Promise<void> => {
     if (activeName === null) return
     setSendError(null)
@@ -356,6 +373,7 @@ export function App() {
         }}
         onOpenSettings={() => { setView('settings') }}
         onSelect={selectRow}
+        onOpenSearchHit={打开搜索命中}
       />
 
       <main className="main">
@@ -383,6 +401,7 @@ export function App() {
             onBack={newChat}
             onFork={forkFromMessage}
             onReanswer={reanswer}
+            focusSeq={初始焦点}
             onTrajectory={() => { setView('trajectory') }}
             onViewChanges={() => { setDockOpen(true); setChangesSignal((value) => value + 1) }}
           />

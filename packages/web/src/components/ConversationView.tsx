@@ -34,13 +34,15 @@ interface ConversationViewProps {
   readonly onFork?: (target: { readonly at: number; readonly quote: string; readonly round: number; readonly ts?: string; readonly kind: 'user' | 'assistant' }) => Promise<void>
   /** 模块 20：从这条用户消息之前分叉 + 重发同一 prompt（App 负责新会话与自动发送）。 */
   readonly onReanswer?: (target: { readonly seq: number; readonly text: string; readonly ts?: string; readonly images?: readonly ThreadImageData[] }) => Promise<void>
+  /** 模块 22：搜索命中跳转带的 seq（Thread 滚到那条并高亮）。 */
+  readonly focusSeq?: number
 }
 
 /** 历史分页的步长：一次多露 12 个回合（原型 02 的「载入更早的 40 条」按条数展示，这里按回合）。 */
 const 页大小 = 12
 
 /** 会话页：顶栏 + 真会话流（`/thread` 投影 + `/events` 跟随）+ 输入卡 + 断线/失败/载入态。 */
-export function ConversationView({ title, session, thread, onToggleTheme, onSend, onStop, onBack, onTrajectory, onViewChanges, onFork, onReanswer }: ConversationViewProps) {
+export function ConversationView({ title, session, thread, onToggleTheme, onSend, onStop, onBack, onTrajectory, onViewChanges, onFork, onReanswer, focusSeq }: ConversationViewProps) {
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   // 拖拽投递：整个会话页都是投递区；文件交给输入卡（附件状态只在那边存一份）。
@@ -52,6 +54,12 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
   const [seconds, setSeconds] = useState(0)
   const busy = sending || running
   const [visible, setVisible] = useState(页大小)
+  // 模块 22：搜索命中可能落在「还没加载的早期回合」——先把窗口放到全量，再让 Thread 滚过去。
+  useEffect(() => {
+    const 数据 = thread.view
+    if (focusSeq === undefined || 数据 === null) return
+    setVisible((current) => Math.max(current, 数据.turns.length))
+  }, [focusSeq, thread.view])
   // 409（来晚了/回合已结束）的确认留痕：用户定稿「过期卡留在消息流里可追溯」。
   const [expired, setExpired] = useState<readonly ExpiredAsk[]>([])
   const [profileError, setProfileError] = useState<string | null>(null)
@@ -301,6 +309,7 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
             onViewChanges={onViewChanges}
             onFork={onFork}
             onReanswer={onReanswer}
+            focusSeq={focusSeq}
           />
         </div>
       </div>

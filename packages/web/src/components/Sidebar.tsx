@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 
 import type { SessionGroupInfo, SessionRow } from '../api.ts'
 import { labelsToRows, rowsToLabels, type LabelRow } from '../sessionAdmin.ts'
+import { fetchAllWorkspaceSearch, type SearchHitData } from '../searchApi.ts'
 import { 存偏好, 读偏好, 整理会话, type 分组方式, type 排序方式, type 筛选方式, type 视图偏好 } from '../sidebarView.ts'
 import { groupRecent, rowTime } from '../time.ts'
 
@@ -23,6 +24,8 @@ interface SidebarProps {
   readonly onReload: () => void
   /** 打开设置页（整页视图，模块 7）。 */
   readonly onOpenSettings: () => void
+  /** 模块 22：点开内容命中（App 负责切根 + 带 seq 打开）。 */
+  readonly onOpenSearchHit?: (hit: SearchHitData) => void
 }
 
 /** 行身份：会话文件名只在单个工作目录内唯一，跨目录会重名（同一天两份拷贝就能撞）。 */
@@ -74,8 +77,12 @@ const 排序选项: readonly (readonly [排序方式, string])[] = [['manual', '
 const 筛选选项: readonly (readonly [筛选方式, string])[] = [['active', '隐藏已归档'], ['all', '全部对话（显示已归档）'], ['archived', '仅显示已归档']]
 
 /** 左栏：品牌 + 新会话 + 搜索 + 按工作目录分组 + 行操作（重命名 / 置顶 / 复制链接 / 标签 / 归档 / 删除）+ 已归档区。 */
-export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onSelect, onRename, onDelete, onPin, onArchive, onLabels, onReload, onOpenSettings }: SidebarProps) {
+export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onSelect, onRename, onDelete, onPin, onArchive, onLabels, onReload, onOpenSettings, onOpenSearchHit }: SidebarProps) {
   const [query, setQuery] = useState('')
+  /** 模块 22：跨工作区内容命中（标题过滤仍在本地；内容检索走 /search?all=1）。 */
+  const [contentHits, setContentHits] = useState<readonly SearchHitData[]>([])
+  const [contentLoading, setContentLoading] = useState(false)
+  const [contentError, setContentError] = useState<string | null>(null)
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const [menuFor, setMenuFor] = useState<RowKey | null>(null)
   const [renaming, setRenaming] = useState<RowKey | null>(null)
@@ -96,6 +103,38 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
   const [viewMenu, setViewMenu] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
   const viewMenuRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const 文本 = query.trim()
+    if (文本 === '') {
+      setContentHits([])
+      setContentLoading(false)
+      setContentError(null)
+      return
+    }
+    let 取消 = false
+    setContentLoading(true)
+    setContentError(null)
+    const id = window.setTimeout(() => {
+      void fetchAllWorkspaceSearch(文本)
+        .then((result) => {
+          if (取消) return
+          setContentHits(result.hits)
+        })
+        .catch((error: unknown) => {
+          if (取消) return
+          setContentHits([])
+          setContentError(error instanceof Error ? error.message : String(error))
+        })
+        .finally(() => {
+          if (!取消) setContentLoading(false)
+        })
+    }, 250)
+    return () => {
+      取消 = true
+      window.clearTimeout(id)
+    }
+  }, [query])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -220,9 +259,8 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
           <div className="brand-name">大罗</div>
         </div>
         <div className="brand-sub">{(() => {
-          // 模块 20 合并：宿主版本由服务端启动脚本注入；不注入就空着（不报一个错的数）。
-          const 版本 = (window as unknown as { __DALUO_VERSION_LABEL__?: string }).__DALUO_VERSION_LABEL__
-          return 版本 ?? ''
+          // 模块 20 合并：宿主版本由服务端注入 `<meta name="daluo-version-label">`；不注入就空着。
+          return document.querySelector('meta[name="daluo-version-label"]')?.getAttribute('content') ?? ''
         })()}</div>
         <button className="icon-btn" title="收起侧栏" aria-label="收起侧栏">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
@@ -310,7 +348,33 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
       </div>
 
       <div className="sessions">
-        {query !== '' ? <div className="result-meta">{total} 个结果 · Esc 清空</div> : null}
+        {query !== '' ? <div className="result-meta">{total} 个标题结果 · Esc 清空</div> : null}
+        {query === '' || onOpenSearchHit === undefined ? null : (
+          <div className="content-hits">
+            <div className="content-hits-head">
+              内容命中
+              {contentLoading ? ' · 检索中…' : contentHits.length === 0 ? ' · 无' : ` · ${String(contentHits.length)}`}
+            </div>
+            {contentError === null ? null : <div className="content-hit-err">{contentError}</div>}
+            {contentHits.map((hit) => (
+              <button
+                className="search-hit"
+                key={`${hit.root}/${hit.file}/${String(hit.seq)}`}
+                type="button"
+                title={`${hit.workspace} · ${hit.file} · seq ${String(hit.seq)}`}
+                onClick={() => { onOpenSearchHit(hit) }}
+              >
+                <div className="search-hit-meta">
+                  <span className="ws">{hit.workspace}</span>
+                  <span className="role">{hit.role === 'user' ? '你' : '大罗'}</span>
+                  <span className="seq">#{String(hit.seq)}</span>
+                  <span className="ts">{new Date(hit.ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span>
+                </div>
+                <div className="search-hit-snippet">{hit.snippet}</div>
+              </button>
+            ))}
+          </div>
+        )}
 
         {loading && groups.length === 0 ? <div className="sessions-state">读取会话列表…</div> : null}
         {loadError === null ? null : (

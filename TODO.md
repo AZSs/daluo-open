@@ -1515,6 +1515,18 @@
       控制台零错误。spec `spec/web-ui.md` 模块 21（重新立项）节同步。
       **边界**：树只两级；「全部对话」保留底部折叠归档区（不内联混排）；偏好只存本机 localStorage；
       内容全文搜索仍按活动根。
+    - [x] **模块 22：会话内容搜索（跨工作区）+ 点开跳到命中消息（2026-11-05；用户「这个应该不需要原型吧，但你想做就做呗」）**：
+      侧栏标题搜索已跨区，但 `/search` 内容检索只搜活动根、Web 未接入。**落地**：① server `/search` 新增 `all=1`
+      （实现抽到 `packages/server/src/search-route.ts`，server.ts 只留调用）：当前根 + 工作区登记根逐根扫，
+      命中带 `{workspace,root}`；默认口径形状/索引路径不变。② Web 新增 `searchApi.ts`；`Sidebar` 250ms 防抖
+      调跨区检索，结果区「内容命中 · N」+ 工作区/角色/seq/时间/两行 snippet；失败原话。③ 点命中：本区直接
+      `?session=&seq=`，跨区先 `POST /workspace` 再打开；App 读 `seq`，`ConversationView` 把窗口放到全量、
+      `Thread` 按 `data-seq`/`data-seq-list` 滚动 + `.msg-flash` 2.2s 高亮（找不到安静不动）。
+      **验证**：server `search.test.ts` 6/6（新增跨区 all=1：两条会话都命中且带 workspace/root；默认仍只搜
+      活动根、响应不含绝对路径）；`npm run typecheck` 0；web build 通过；活体 CDP（真 serve + 真会话）：
+      搜「模块 19」⇒ 内容命中 2 条；点第一条 ⇒ `?session=...&seq=58` 滚到含 58 的块并高亮；控制台零错误。
+      **边界**：跨区只扫盘不用索引；`all=1` 响应带 root（与 `/sessions?grouped=1` 同口径）；只搜 user/assistant
+      正文；跳转是整页刷新。
     - [x] **模块 12：回合文件改动卡（Codex 式）**（2026-11-04；用户定稿四答：「按服务端算，只允许最后一轮，
       放回合末尾，默认展开」）。
       用户在会话流里指着 Codex 的「已编辑 12 个文件 +310 −18」卡问「为什么这里不展示文件有修改的文件呢，类似codex」。

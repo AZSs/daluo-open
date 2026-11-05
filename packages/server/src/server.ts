@@ -77,6 +77,7 @@ import {
 import { pluginPageRoutes } from './plugin-page.ts'
 import { pluginManagementRoutes } from './plugin-management.ts'
 import { goalRoutes } from './goal-routes.ts'
+import { 搜索响应 } from './search-route.ts'
 import { webRoutes, webShell, type WebServerOptions } from './web.ts'
 import { isWithinDir, liveWriterPid, probeProvider, readRepairs, writerBusyMessage } from '@daluo/core/internal'
 import { 是会话日志名 } from '@daluo/core/internal'
@@ -489,8 +490,6 @@ function looksLikeText(bytes: Buffer): boolean {
 }
 
 /** 会话检索：一页的缺省与上限（判据：超上限**拒绝**而不是静默截断——与文件读面同一条口径）。 */
-const DEFAULT_SEARCH_LIMIT = 20
-const MAX_SEARCH_LIMIT = 100
 
 /**
  * 读 body 的**字节**：二进制安全。
@@ -1674,25 +1673,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
       // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
       auth: 'any',
-      run: async (request, ctx) => {
-        const { url, method } = ctx
-        const query = (url.searchParams.get('q') ?? '').trim()
-        // 空查询**拒绝**（不是空结果）：空结果看起来像「搜过了、确实没有」
-        if (query === '') return json(400, { error: '缺 q（非空查询串）', code: 'bad-request' })
-        const rawLimit = url.searchParams.get('limit')
-        const limit = rawLimit === null ? DEFAULT_SEARCH_LIMIT : Number(rawLimit)
-        if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_SEARCH_LIMIT) {
-          return json(400, { error: `limit 必须是 1..${MAX_SEARCH_LIMIT} 的整数`, code: 'bad-request' })
-        }
-        const { sessionIndex } = await buildTools()
-        const { hits, filesScanned, skipped } = await searchSessions({
-          dir: sessionsDirOf(activeRoot),
-          query,
-          limit,
-          ...(sessionIndex ? { index: sessionIndex } : {}),
-        })
-        return json(200, { hits, filesScanned, skipped }, NOSNIFF)
-      },
+      run: async (request, ctx) => 搜索响应({ url: ctx.url, activeRoot, configDir: configDir(), buildTools }),
     },
     {
       method: 'POST',

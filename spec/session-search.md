@@ -317,3 +317,13 @@ IDF 的教科书前提（词是独立的语义单位）在这里只有一半成�
 
 **重估条件**（在上一条的重估条件之外补一条）：要动排序，先得有一个**能判断「罕见词命中是否相关」的
 标注方法**（人工标注一批 query×命中），否则换公式只是把一种噪声换成另一种。光有「它更符合 BM25」不够。
+
+## 演进（2026-11-05）：HTTP `/search` 的跨工作区口径（模块 22）
+
+Web 侧栏要支持「直接搜索，然后点开」——标题过滤本来就跨工作区，但内容检索此前只搜活动根。为保持默认契约不变、又让 Web 能跨区搜：
+
+- `GET /search` 新增可选 `all=1`：搜索 **当前根 + 工作区登记表里的根**，逐根调 `searchSessions`（索引是按根建的，跨根**不混用索引**，走扫盘 fail-soft），合并后按 score 降序取 `limit`。
+- `all=1` 的命中额外带 `{workspace, root}`（默认口径的命中形状**一个字没改**，仍不暴露绝对路径）；`filesScanned` 是各根之和，`skipped` 是各根文件名并集。
+- 默认口径（无 `all=1`）行为/形状/索引路径完全不变；`GET /search` 端点、参数校验、401 行为不变。
+- 消费方：`packages/web/src/searchApi.ts`（`fetchAllWorkspaceSearch`）+ `Sidebar` 内容命中区；点击命中由 App 用既有 `POST /workspace` 切根（跨区）后打开 `?session=&seq=`，`Thread` 按 seq 滚动并高亮。
+- 边界：跨区模式不查派生索引（只扫盘；`filesScanned` 如实回报）；`skipped` 只回文件名（跨根同名不区分）；`all=1` 响应含 `root` 绝对路径（与 `/sessions?grouped=1` 的 groups.root 同口径），默认响应不含。
