@@ -122,6 +122,8 @@ export { FROM_ASYNC_AGENT, FROM_BACKGROUND, FROM_MEMBER_RUN, TASK_STATUS_LABEL, 
 export type { TaskKind, TaskStatus } from './agent/task-status.ts'
 // 团队协作态（spec/agent-team.md）：服务端 /team 端点要读花名册/任务板、/team/claim 要复用同一套 CAS 语义。
 export { LEAD_ID, LEAD_NAME, TEAM_DEFAULTS, TeamError, TeamService } from './agent/team/service.ts'
+// 模块 19（Web 子智能体对话）：成员 → 子会话文件的路径解析（temp 在 tmpdir / seat 在项目 .daluo/seats）。
+export { peerLogFileIn, seatLogFileIn, projectKeyOf } from './agent/team/peer.ts'
 export type { MemberLifecycleStatus, MemberView, TaskQuery, TaskQueryResult, TaskView, TeamServiceOptions, WriteScopeWarning } from './agent/team/service.ts'
 export { isNormalizedWriteScope, normalizeWriteScope, normalizeWriteScopes, scopesOverlap } from './session/team-write-scope.ts'
 export * from './agent/budget.ts'

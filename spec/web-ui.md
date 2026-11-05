@@ -4046,3 +4046,19 @@ web 全套 119 条全绿；`npm run typecheck` 0；`npm run build -w @daluo/web`
 **活体 CDP**（真 serve + 工作区 `/tmp/m18-impl-demo`，1440×1000）：打开真会话 → 输入 `/goal 用一句话说明 daluo 工作区内容，不改文件` 发送 ⇒ 不跑模型、目标条出现 + toast「目标已设定」、`GET /thread` 的 goal = active；点 ⏸ ⇒ 状态「已暂停」、thread goal=paused；点 ▶ ⇒ 回「进行中」、active；点 ◐ ⇒ chip `plan-toggle on`、thread planMode=true；再点 ⇒ false；点 ✕ ⇒ 目标条消失、thread goal=null（日志里留 `goal/cleared` 墓碑）。全程控制台零错误。
 
 **边界（如实记）**：① 目标仍是**单会话单目标**（upsert），不引入多目标；② 「阻塞」仍由模型声明（用户不手动标）；③ `/goal` 只在 Web 客户端拦截——其他客户端要写目标走 `POST /goal`（API 面已具备）；④ 目标条操作在跑中禁用（409），不排队等下一轮。
+
+**模块 19：子智能体对话 —— 查看成员子会话 + 发消息 / 唤醒（2026-11-05 实现；用户「先做子智能体对话吧」）**
+
+此前模块 13 的团队/子智能体面板只有**只读汇总**（花名册、状态、输出尾、停止）；看不到成员自己的子会话，也不能发消息。这一片补「成员 → 子会话（只读 thread）→ 发消息」——消息走 core 既有的 `team/message/queued`；空闲成员发送走 `wake_member`（未读并入）。**不做 live 打断**。
+
+| 面 | 落地 |
+|---|---|
+| 服务端读面 | 新 `GET /team/member?session=&name=`（`team-panel.ts`）：成员视图（`buildTeamPanel` 同源）+ 它收到的消息（`team/message` 投影，`delivered` 来自投递确认）+ **子会话**。子会话路径由 core 的 `peerLogFileIn(projectDir,name)`（temp，tmpdir 按项目分桶）与 `seatLogFileIn(projectDir,name)`（seat，项目 `.daluo/seats/`）给出；文件不存在/读不出 ⇒ `readable:false`（**不画假 thread**）。返回 `parentRunning` 与 `canWake`（父会话进程内还有 TeamService 且成员 idle） |
+| 服务端写面 | `POST /team/message {session,to,content}`：父会话在跑就复用它在跑那只 `TeamService`（同一串行器），空闲时用只读服务 `createClaimService`（只 append、不 spawn）；回执 `status:'queued'` + `targetRunning`——**`queued` ≠ 已送达**。`POST /team/wake {session,to,prompt}`：只有 `deps.service(file)` 存在（父会话进程内握着 TeamService）才可唤醒；否则 **409「父会话没在跑：无法唤醒成员（可以投递消息，等下次唤醒读取）」**。`TeamError` → 404（未知成员）/409 busy（收件箱满 / 正在运行）/400（已释放不可唤醒） |
+| Web 入口 | 团队浮层成员行新增「对话」按钮（`TaskPanels.tsx`，失败/启动中置灰），`ConversationView` 打开右侧 `TeammateChat` 抽屉 |
+| 抽屉 | 新 `components/TeammateChat.tsx`：成员身份/状态/未读/待投递 + 「我发给它的消息」列表（`queued`/`delivered`）+ **只读子会话 thread**（复用主会话 `Thread` 组件，同一套消息/工具卡渲染）+ 发消息框。每 3s 静默刷新（成员可能被别处唤醒） |
+| 发送策略 | 新纯函数 `teammateChat.ts` 的 `发送策略(status, canWake)`：`wake`（idle 且有 TeamService）/ `queue`（运行中、启动中、父会话空闲）/ `disabled`（failed/released）。`wake` 调用失败且错误含「父会话没在跑」⇒ **如实降级为投递**并提示「已入队（未送达）」 |
+| 边界 | ① **空闲父会话不能唤醒**——那需要服务端新起 peer run 装配（复用 runner 的 peer 装配：`tools: input.tools` + env/skills/askUser/askPermission/sessionGrants/autoRecall 等继承，见 `runner.ts:807` 的成员装配），本模块不做；② 临时成员会话在 tmpdir（`spec/agent-team.md` 不承诺跨进程持久），读不到就如实空态；③ 子会话**只读**，不在子会话里放输入卡；④ 消息无 live steer：运行中发消息只是 durable 入队，目标下次读收件箱才收到 |
+
+**测试**：server `team-chat.test.ts` 3 条（seat 成员子会话真读出 `buildThread` / temp 无文件 `readable:false`；投递落 `team/message/queued` 且 `delivered:false`；空闲父会话唤醒 409 原话；空 content/未知成员/空 prompt 零落盘）；web `teammateChat.test.ts` 3 条（wake/queue/disabled 三种策略 + 父会话空闲降级）。
+**活体 CDP**（真 serve + 工作区 `/tmp/m19-impl-demo`，seed 父会话 `s-chat.jsonl` + seat 子会话 `.daluo/seats/worker.jsonl`）：打开团队浮层 → 成员行「对话」→ 抽屉读出子会话 thread（只读）；发一条消息 ⇒ toast「已入队：等它读取（未送达）」、`GET /team/member` 的 messages 多一条 `delivered:false`；打开无子会话的 temp 成员 ⇒ 空态「读不到 ghost 的子会话」+ 发送框禁用。控制台零错误。

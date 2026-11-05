@@ -1415,6 +1415,27 @@
       spec `spec/web-ui.md` 模块 18 + `spec/goal-ops.md` 决策 2/测试/Out of Scope + `spec/goal.md` 演进 +
       `spec/session-event.md` 枚举 + `spec/plan-mode.md` 用户开关演进同步；原型 `module18-goal-plan.html`
       与 `prototype/README.md` 行改「已落地」。
+    - [x] **模块 19：子智能体对话 —— 查看成员子会话 + 发消息 / 唤醒（2026-11-05；用户「先做子智能体对话吧」）**：
+      背景：模块 13 的团队/子智能体面板只有只读汇总（花名册/状态/输出尾/停止），看不到子会话、不能发消息；
+      core 早有 `TeamService.sendMessage`（`team/message/queued`）、`wakeMember`、`team/message/*` 事件与
+      子会话路径 helper（`peerLogFileIn` / `seatLogFileIn`）。
+      **落地**：① server `team-panel.ts` 新增 `GET /team/member`（成员 + 收到的消息 + 子会话只读 thread；
+      读不到 `readable:false`；`parentRunning` / `canWake`）、`POST /team/message`（复用在跑 TeamService，
+      空闲用只写服务；回执 `queued` + `targetRunning`，不谎报送达）、`POST /team/wake`（只有父会话进程内
+      有 TeamService 才可唤醒，否则 409「父会话没在跑」）；`TeamError` → 404/409 busy/400；
+      ② web 新增 `teamChatApi.ts` + `teammateChat.ts`（`发送策略`：wake/queue/disabled）+ `TeammateChat.tsx`
+      抽屉（成员信息 + 消息投递状态 + 只读子会话 thread 复用主会话 `Thread` + 发消息；每 3s 刷新；
+      `wake` 失败含「父会话没在跑」⇒ 如实降级为投递）；`TaskPanels.tsx` 成员行「对话」入口；
+      `ConversationView` 接线；③ 子会话路径走 core helper，不在服务端另拼；临时成员 tmpdir 读不到如实空态。
+      **验证**：server `team-chat.test.ts` 3/3（seat 子会话真读出 buildThread / temp 无文件 readable=false /
+      投递 queued + delivered=false / 空闲父会话唤醒 409 原话 / 空参数零落盘）；web `teammateChat.test.ts` 3/3；
+      `npm run typecheck` 0；`npm run build -w @daluo/web`；`npm run check` 全绿。
+      **活体 CDP**（真 serve + `/tmp/m19-impl-demo`，seed 父会话 + seat 子会话）：团队浮层 → 成员「对话」→
+      抽屉读出只读子会话；发消息 ⇒ toast「已入队（未送达）」+ `/team/member` 多一条 delivered:false；
+      无子会话 temp 成员 ⇒ 空态「读不到 ghost 的子会话」+ 发送禁用；控制台零错误。
+      spec `spec/web-ui.md` 模块 19 + `spec/agent-team.md`「Web 成员对话」演进同步；原型
+      `module19-subagent-chat.html` 与 `prototype/README.md` 行改「已落地」。
+      **边界**：父会话空闲不能唤醒（需服务端新起 peer run 装配，另一档）；消息无 live steer；子会话只读。
     - [x] **模块 12：回合文件改动卡（Codex 式）**（2026-11-04；用户定稿四答：「按服务端算，只允许最后一轮，
       放回合末尾，默认展开」）。
       用户在会话流里指着 Codex 的「已编辑 12 个文件 +310 −18」卡问「为什么这里不展示文件有修改的文件呢，类似codex」。

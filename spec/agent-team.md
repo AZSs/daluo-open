@@ -578,3 +578,12 @@ B1–B5 的串行化修复（决策见上文）一度把**成员执行**也串�
 | `G5-50` 审查模型与施工模型分离（避免同一个模型既写又审自己） | **半在**：**机制已在** —— 子代理角色可声明 `model`（`subagentRoles[].model`）、议会**每席位可声明 model**（`seats[].model`），所以「让审查方跑在另一个模型上」是现成能力（判据 `subagent-roles-wiring.test.ts`：角色声明的 model 真的换了）。**未做**：`verify_work` 那条**独立验证**不换模型（它继承会话模型，有 `verifyBudget` 但无 model 旋钮）。**触发条件**：真出现「同一模型自验放过了一个它自己也看不出的错」的实例 ⇒ 给验证者加 model 旋钮（装配面已有「角色 model」的先例，加的是一个参数，不是一套机制） |
 | `G5-54` 委派时用 git worktree 做文件系统隔离 | **一半已在（同 `G5-07`，重复记录）**：**子代理委派**那半已落 —— `subagent({ isolation: 'worktree' })`（工具层覆盖 cwd + `env.cwd` 同时成立；干净自动删 / 有改动保留并回传路径；隔离不了 **fail loud**；判据 7、变异 5）。**团队成员**那半没有（`spawn_teammate` 无隔离参数——成员是**长期并行**的执行体，worktree 生命周期要连「谁在什么时候回收」一起设计）。**触发条件**：真出现「两个成员改同一片文件」的实测（今天有 `writeScopes` 重叠告警挡在前面）⇒ 那时把隔离做成成员的一等参数 |
 
+
+## 演进（2026-11-05）：Web 成员对话（模块 19）
+
+Web 不再只能“看”团队：团队浮层成员行可打开**子会话抽屉**（只读 thread + 发消息）。
+
+- **读**：`GET /team/member` 复用 fold 投影；子会话路径走 core 的 `peerLogFileIn` / `seatLogFileIn`（拆文件不等于拆真相：temp 仍 tmpdir、seat 仍项目 `.daluo/seats/`）。读不到就 `readable:false`，不画假 thread。
+- **写**：`POST /team/message` 是 `TeamService.sendMessage` 的薄壳（`team/message/queued`），回执 `queued` + `targetRunning`，**不是送达**；`POST /team/wake` 只有父会话进程内还握着 TeamService 时可用（否则 409 原话），避免在载体里重造一套 peer run 装配。
+- **为什么空闲父会话不能唤醒**：`wake_member` 需要的 `TeamService` 由 runner 的 `onTeamService` 在本 run 内注入；父会话空闲 = 没有实例。要在空闲时唤醒，必须由服务端新起一次完整 peer 装配（`tools`/env/skills/权限通道逐项继承，见 `runner.ts:807` 附近，`spec` 决策 15「成员能力面与 Lead 一致」）——那是另一档，本演进不做，UI/服务端都如实降级为投递。
+- **工具面**：成员 peer 的工具面与 Lead 一致（同一 `input.tools` + env/skills/ask 通道继承）；刻意差异只有 `spawn_teammate` 深度上限、`requireGoalCompletion:false`、`autoExtract` 不继承。子会话 thread 因此用与主会话同一套工具卡渲染。

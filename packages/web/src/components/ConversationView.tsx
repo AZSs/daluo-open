@@ -15,6 +15,7 @@ import { AttachmentDropOverlay, useFileDrop } from './AttachmentDrop.tsx'
 import { QueueDock } from './QueueDock.tsx'
 import { Thread } from './Thread.tsx'
 import { TopBar } from './TopBar.tsx'
+import { TeammateChat } from './TeammateChat.tsx'
 
 interface ConversationViewProps {
   readonly title: string
@@ -54,6 +55,8 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
   const [profileError, setProfileError] = useState<string | null>(null)
   // 队列操作失败的服务端原话（卡片里就地显示，不换通用文案）。
   const [queueError, setQueueError] = useState<string | null>(null)
+  /** 模块 19：正在对话的团队成员名（null = 抽屉关着）。 */
+  const [teammate, setTeammate] = useState<string | null>(null)
   /** 目标 / 计划模式的瞬时回执（设定、暂停、恢复、清除、失败原话）。 */
   const [toast, setToast] = useState<string | null>(null)
   /** 上一次 toast 的定时器：不清掉旧 timer，后一个 toast 会被前一个提前收走。 */
@@ -262,7 +265,13 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
         }
       />
       {panel === null || session === null ? null : (
-        <TaskPanelPopover kind={panel} panel={panels} session={session} onClose={() => { setPanel(null) }} />
+        <TaskPanelPopover
+          kind={panel}
+          panel={panels}
+          session={session}
+          onClose={() => { setPanel(null) }}
+          onOpenMember={(name) => { setTeammate(name); setPanel(null) }}
+        />
       )}
 
       <div className="thread" ref={threadRef}>
@@ -351,6 +360,9 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
         />
       </div>
       {drop.dragging ? <AttachmentDropOverlay /> : null}
+      {teammate === null || session === null ? null : (
+        <TeammateChat session={session} name={teammate} onClose={() => { setTeammate(null) }} />
+      )}
     </div>
   )
 }

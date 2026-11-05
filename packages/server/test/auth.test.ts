@@ -271,7 +271,7 @@ describe('接缝：产品 verifier 认出来的身份驱动四档与 roles（R5 
       // 77 = 75（P6 删掉 `/ui.js` 后的 70 − 1 + 模块 10 的 /file/raw + 模块 12 的 /turn-changes、/turn-undo
       // + spec/plugin-page.md 的 /plugin-assets、/plugin-data 两条 + P6 之后的 `/assets/:file`）
       // + **模块 11 的 /plugins、/plugins/toggle 两条**（插件管理页）；与 routes.test.ts 同源
-      expect(h.routes.length, '内建 84（75 + 模块 11 插件管理 2 + 模块 13 团队/子智能体/后台任务 5 + 模块 18 目标/计划 2）+ 注入 4').toBe(88)
+      expect(h.routes.length, '内建 87（75 + 模块 11 插件管理 2 + 模块 13 团队/子智能体/后台任务 5 + 模块 18 目标/计划 2 + 模块 19 成员对话 3）+ 注入 4').toBe(91)
       const 位次 = h.routes.findIndex((x) => x.path === '/provider' && x.run.toString().includes('产品自己的'))
       const 内建位次 = h.routes.findIndex((x) => x.path === '/provider' && !x.run.toString().includes('产品自己的'))
       expect(位次, '注入那条在前').toBeLessThan(内建位次)
