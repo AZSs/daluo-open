@@ -2006,3 +2006,14 @@ body.dock-resizing { cursor: col-resize; user-select: none; }
 .tm-empty-sub code { font-family: var(--mono); font-size: 10.5px; background: var(--panel-2); border-radius: 3px; padding: 0 3px; }
 .tm-toast { position: absolute; left: 50%; bottom: 150px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 9px; border: 1px solid var(--border); background: var(--panel); box-shadow: var(--shadow-md); font-size: 12px; color: var(--text-2); white-space: nowrap; }
 .tm-toast span { color: var(--green); }
+
+/* ── 模块 20：复制回答 / 重答 / 失败重试 ── */
+.msg-tool.primary { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); color: var(--accent); }
+.msg-tool.primary .g { color: var(--accent); }
+.ai-actions .msg-tool.icon-only { padding: 0 6px; }
+.ai-actions .msg-tool.icon-only svg { width: 14px; height: 14px; display: block; }
+.copy-hint { font-size: 11px; color: var(--text-3); }
+.copy-hint.ok { color: var(--green); }
+.copy-hint.err { color: var(--red); }
+.conn-banner.ok { border-color: color-mix(in srgb, var(--green) 45%, var(--border)); background: color-mix(in srgb, var(--green) 6%, var(--panel)); }
+.conn-banner.ok .ok { color: var(--green); }

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { fetchForkAnchors, fetchTurnChanges, type AnswerBody, type AskData, type ThreadData, type ThreadToolCallData, type ThreadTurnData, type TurnChangesData, type TurnChangeTurnData } from '../api.ts'
+import { fetchForkAnchors, fetchTurnChanges, type AnswerBody, type AskData, type ThreadData, type ThreadImageData, type ThreadToolCallData, type ThreadTurnData, type TurnChangesData, type TurnChangeTurnData } from '../api.ts'
 import { splitMentions } from '../composerMentions.ts'
+import { 复制文本 } from '../clipboard.ts'
 import { renderMarkdown } from '../markdown.tsx'
 import { assistantAnchor, canFork } from '../sessionAdmin.ts'
 import { 分块, 回合收尾 } from '../threadGroups.ts'
@@ -32,6 +33,8 @@ interface ThreadProps {
    * （弹窗里引用）、`round` = 第几轮。抛错 ⇒ 本组件把服务端原话挂在被点的那条消息下面。
    */
   readonly onFork?: (target: { readonly at: number; readonly quote: string; readonly round: number; readonly ts?: string; readonly kind: 'user' | 'assistant' }) => Promise<void>
+  /** 模块 20：从这条用户消息**之前**分叉 + 自动重发同一 prompt（新会话重跑，不原地改写）。 */
+  readonly onReanswer?: (target: { readonly seq: number; readonly text: string; readonly ts?: string; readonly images?: readonly ThreadImageData[] }) => Promise<void>
 }
 
 /** 执行中的进度行：每秒自增，结束后整行消失（参考形态：「思考中，用时 N 秒…」）。 */
@@ -173,6 +176,12 @@ function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewCh
   readonly forkError?: string | null
 }) {
   const 首条 = parts[0]
+  const [复制态, set复制态] = useState<'ok' | 'err' | null>(null)
+  const 复制回答 = async (): Promise<void> => {
+    const 原文 = parts.map((part) => part.text).join('')
+    set复制态((await 复制文本(原文)) ? 'ok' : 'err')
+    window.setTimeout(() => { set复制态(null) }, 2000)
+  }
   return (
     <div className="turn">
       <div className="ai">
@@ -207,8 +216,11 @@ function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewCh
               onUndone={() => undefined}
             />
           ) : null}
-          {分叉 === null || 分叉 === undefined || onFork === undefined ? null : (
-            <div className="ai-actions">
+          <div className="ai-actions">
+            <button className="msg-tool icon-only" title="复制回答（markdown 原文）" aria-label="复制回答" onClick={() => { void 复制回答() }}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2.5" /><path d="M5 15V5.5A2.5 2.5 0 0 1 7.5 3H17" /></svg>
+            </button>
+            {分叉 === null || 分叉 === undefined || onFork === undefined ? null : (
               <button
                 className="msg-tool fork"
                 title="新会话保留到这条回答为止，源会话只读"
@@ -218,8 +230,9 @@ function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewCh
               >
                 <span className="g">⑂</span> 从这条回答分叉
               </button>
-            </div>
-          )}
+            )}
+            {复制态 === null ? null : <span className={复制态 === 'ok' ? 'copy-hint ok' : 'copy-hint err'}>{复制态 === 'ok' ? '已复制' : '复制失败'}</span>}
+          </div>
           {forkError === null || forkError === undefined ? null : <div className="msg-error">{forkError}</div>}
         </div>
       </div>
@@ -228,7 +241,7 @@ function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewCh
 }
 
 /** 会话流：真 thread（`/thread` 投影）+ 流式文本 + 历史分页 + 载入/失败/空态。 */
-export function Thread({ view, loading, error, liveText, visible, onLoadEarlier, onRetry, onBack, questions, expired, onAnswer, busy, onViewChanges, onFork }: ThreadProps) {
+export function Thread({ view, loading, error, liveText, visible, onLoadEarlier, onRetry, onBack, questions, expired, onAnswer, busy, onViewChanges, onFork, onReanswer }: ThreadProps) {
   // 每一轮的文件改动（服务端真快照 diff）：只在**不忙**时取——跑着取到的是半截数字，
   // 且每落一条助手消息都重取会把服务端 git 打爆。收尾后 busy 翻 false 再取，正好是整轮的终值。
   const 会话名 = view?.session
@@ -256,6 +269,7 @@ export function Thread({ view, loading, error, liveText, visible, onLoadEarlier,
   const [锚点, set锚点] = useState<ReadonlySet<number> | null>(null)
   const [分叉中, set分叉中] = useState<number | null>(null)
   const [分叉错误, set分叉错误] = useState<{ readonly seq: number; readonly message: string } | null>(null)
+  const [重答错误, set重答错误] = useState<{ readonly seq: number; readonly message: string } | null>(null)
   useEffect(() => {
     if (会话名 === undefined || 会话名 === '') {
       set锚点(null)
@@ -396,20 +410,46 @@ export function Thread({ view, loading, error, liveText, visible, onLoadEarlier,
             const 锚 = block.turn.seq
             return (
               <div className="turn user-turn" key={`${String(block.turn.seq)}-${String(index)}`}>
-                {onFork === undefined || !canFork(锚点, 锚) ? null : (
-                  <div className="msg-tools">
-                    <button
-                      className="msg-tool fork"
-                      title="新会话保留到这句为止，让它重新答；源会话只读"
-                      disabled={分叉中 !== null}
-                      onClick={() => {
-                        void 发起分叉({ at: 锚, quote: block.turn.text, round: 本轮, ts: block.turn.ts, kind: 'user' })
-                      }}
-                    >
-                      <span className="g">⑂</span> 从这句分叉
-                    </button>
-                  </div>
-                )}
+                {(() => {
+                  const 可分叉 = onFork !== undefined && canFork(锚点, 锚)
+                  const 可重答 = onReanswer !== undefined && block.turn.source !== 'context' && block.turn.text.trim() !== ''
+                  if (!可分叉 && !可重答) return null
+                  return (
+                    <div className="msg-tools">
+                      {可分叉 ? (
+                        <button
+                          className="msg-tool fork"
+                          title="新会话保留到这句为止，让它重新答；源会话只读"
+                          disabled={分叉中 !== null}
+                          onClick={() => {
+                            void 发起分叉({ at: 锚, quote: block.turn.text, round: 本轮, ts: block.turn.ts, kind: 'user' })
+                          }}
+                        >
+                          <span className="g">⑂</span> 从这句分叉
+                        </button>
+                      ) : null}
+                      {可重答 ? (
+                        <button
+                          className="msg-tool primary"
+                          title="从这句问题之前分叉，自动重发同一句话（新会话重跑，源会话保留）"
+                          onClick={() => {
+                            set重答错误(null)
+                            void onReanswer!({
+                              seq: block.turn.seq,
+                              text: block.turn.text,
+                              ...(block.turn.ts === undefined ? {} : { ts: block.turn.ts }),
+                              ...(block.turn.images === undefined ? {} : { images: block.turn.images }),
+                            }).catch((cause: unknown) => {
+                              set重答错误({ seq: 锚, message: cause instanceof Error ? cause.message : String(cause) })
+                            })
+                          }}
+                        >
+                          <span className="g">↻</span> 重答
+                        </button>
+                      ) : null}
+                    </div>
+                  )
+                })()}
                 <div>
                   {block.turn.images === undefined || block.turn.images.length === 0 ? null : (
                     <div className="user-images">
@@ -438,6 +478,7 @@ export function Thread({ view, loading, error, liveText, visible, onLoadEarlier,
                     {block.turn.ts === undefined ? null : <span>{new Date(block.turn.ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span>}
                   </div>
                   {分叉错误 !== null && 分叉错误.seq === 锚 ? <div className="msg-error">{分叉错误.message}</div> : null}
+                  {重答错误 !== null && 重答错误.seq === 锚 ? <div className="msg-error">{重答错误.message}</div> : null}
                 </div>
               </div>
             )

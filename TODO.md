@@ -1436,6 +1436,23 @@
       spec `spec/web-ui.md` 模块 19 + `spec/agent-team.md`「Web 成员对话」演进同步；原型
       `module19-subagent-chat.html` 与 `prototype/README.md` 行改「已落地」。
       **边界**：父会话空闲不能唤醒（需服务端新起 peer run 装配，另一档）；消息无 live steer；子会话只读。
+    - [x] **模块 20：消息动作（复制 / 重答）+ 失败重试（2026-11-05；用户「做这个吧，模块20」）**：
+      三件小事、消费方都真：复制回答（剪贴板）、失败重试（重发同一 payload）、重答（从这条问题之前分叉 +
+      重发，真产生新回答）。**零新端点、零事件变更**；append-only 不做原地改写。
+      **落地**：① `Thread.tsx` 助手动作行加复制图标（`clipboard.ts`：navigator.clipboard → 隐藏 textarea +
+      `execCommand('copy')` 兜底，失败如实「复制失败」；复制正文 markdown 原文）；② 用户消息 hover 加「重答」：
+       `onReanswer({seq,text,ts,images})` → `App.reanswer`（`分叉锚在之前` → `/sessions/fork` → 新会话 →
+       `sendPrompt` 同一 payload，图按路径重发）→ 顶部横幅「已重答：新会话 …（源会话保留）」，源会话原回答不动；
+       ③ `App` 失败时保留 `{text,images}`，横幅加「重试」；`retrySend.ts` 纯函数 `重试去向` 判定：最后一条真实
+       user 是本 prompt 且其后无 assistant ⇒ 改走重答（避免同一问题两条），否则直接重发；新会话页失败也能重试。
+       **验证**：web `retrySend.test.ts` 4/4（重答/重发判定、context 不算 user、分叉锚边界）；`npm run typecheck` 0；
+       `npm run build -w @daluo/web`；`npm run check` 全绿（526 文件 / 6014 passed / 7 skipped）。
+       **活体 CDP**（真 serve + `/tmp/m20-demo`，真模型）：点第一条用户消息「重答」⇒ 新会话创建、URL 切过去、
+       横幅「已重答：新会话 …（源会话保留）」；`/thread` 新会话 = 同一问题 + 新回答，源会话仍有原 3 条 assistant；
+       复制在 headless 下被剪贴板策略拒（显示「复制失败」），代码有 execCommand 兜底，真浏览器用户手势可用——
+       **复制成功未在活体证明，如实记**。
+       spec `spec/web-ui.md` 模块 20 同步；原型 `module20-message-actions.html` 与 `prototype/README.md` 行改「已落地」。
+      **边界**：重答 = 新会话 + 真跑一次模型；重试 payload 只在内存（刷新丢）；半截失败只认最后一条 user 且后无 assistant。
     - [x] **模块 12：回合文件改动卡（Codex 式）**（2026-11-04；用户定稿四答：「按服务端算，只允许最后一轮，
       放回合末尾，默认展开」）。
       用户在会话流里指着 Codex 的「已编辑 12 个文件 +310 −18」卡问「为什么这里不展示文件有修改的文件呢，类似codex」。
