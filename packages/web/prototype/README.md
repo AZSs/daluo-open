@@ -31,5 +31,7 @@
 
 | `module20-message-actions.html` | 模块 20：消息动作（复制 / 重答）+ 失败重试 —— 助手动作行**复制图标**（markdown 原文 → 剪贴板，hover 浮出，沿用模块 18 图标化口径）/ 用户消息 hover「重答」= 从这条问题**之前**分叉 + 自动重发同一 prompt（复用 `/sessions/fork` + `/chat`，新会话标明「重答自 <源会话>」，不做原地改写）/ 重答执行中与完成态 / `/chat` 失败横幅 + 「重试」（保留 payload 重发同一 prompt+images）/ 边界：失败时已落 user 消息 ⇒ 重试前读 `/thread` 自动改走「重答」，不重复发问 / 暗色；父会话 thread 取真会话 `s-1789534717731`，新回答用同会话后段真回答文本，错误原话用真实异常文本 `fetch failed`（`?only=N` 逐帧看、`?theme=dark` 暗色） | **已落地**（2026-11-05；用户「做这个吧，模块20」。实现 `Thread` 复制/重答动作 + `App` 重试/重答逻辑 + `clipboard.ts`/`retrySend.ts`，见 `spec/web-ui.md` 模块 20；零新端点、零事件变更） |
 
+| `module21-workspaces.html` | 模块 21：多工作区（切换 / 浏览目录 / 登记簿）—— 侧栏工作区 chip + 菜单（当前工作区、已登记工作区、目录不存在如实标出、切换/移除登记）/ 「浏览目录…」选择器（`GET /fs-dirs` 真实子目录、进入目录、选当前 = `POST /workspace` 登记 + 切根 + 重载）/ 侧栏别的工作区分组头 hover「切换」/ 切根后侧栏分组、会话、环境条目录一起换 / 跑中切换 409 原话 / 空态环境条目录接 `GET /workspace`（不再写死）/ 暗色；数据取自真 serve（工作区 `/tmp/m21-demo`）的 `/workspace`、`/workspaces`（3 项，changxi `exists:false`）、`/fs-dirs`、`/sessions?grouped=1`，会话 thread 取真会话 `s-1789534717731`（`?only=N` 逐帧看、`?theme=dark` 暗色） | **待评审**（2026-11-05；服务端五条工作区端点早已存在，重建后的 React 缺整块入口。零新端点、零事件变更；顺带修空态环境条目录写死问题） |
+
 约定：字形沿用 TUI（`❯ ● ✻ ◌ ✓ ◆`，来源 `packages/cli/src/tui/layout.ts` 的 `GLYPH`）；目录/分支在输入卡下方的环境条；
 尺寸口径：侧栏 272 / 中列内容 812 / 右栏 320；输入卡圆角 24、发送键 32；亮暗两档一致。
