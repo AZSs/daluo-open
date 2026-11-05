@@ -2076,7 +2076,7 @@ body[data-theme="dark"] .board { color: #ececee; }
 <body>
 <div class="board">
   <div class="board-head">
-    <h1>模块 20 · 消息动作（复制 / 重答）+ 失败重试<span class="pg-tag todo">待评审</span></h1>
+    <h1>模块 20 · 消息动作（复制 / 重答）+ 失败重试<span class="pg-tag todo">已定稿 · 已落地</span></h1>
     <p>三件小事，消费方都是真的：<b>复制回答</b>（剪贴板）、<b>失败重试</b>（重发同一 payload，真拿到回答）、<b>重答</b>（从这条问题之前分叉 + 重发，真产生新回答）。<b>零新端点、零事件变更</b>：重答复用 <code>/sessions/fork</code> + <code>/chat</code>；重试复用 <code>/chat</code>。<b>不做原地改写日志</b>——append-only 的诚实等价物是新会话重跑。</p>
     <div class="meta">数据：父会话 thread 取真会话 <code>s-1789534717731</code>，新回答用同会话后段真回答文本；错误原话用真实异常文本 <code>fetch failed</code>。样式逐字取自 <code>app.css</code>，模块 20 新增段在末尾；<code>?only=N</code> 逐帧、<code>?theme=dark</code> 暗色。</div>
   </div>
@@ -2151,7 +2151,7 @@ body[data-theme="dark"] .board { color: #ececee; }
   <div class="composer-bar"><button class="tool-btn key">+</button><button class="tool-btn key">@</button><button class="tool-btn key">!</button><button class="tool-btn key">/</button><span class="grow"></span><span class="model-chip"><span class="dot"></span>deepseek-flash<span class="g g-dim">▾</span></span><button class="send" disabled>↑</button></div>
 </div></div>
 </div></div><div class="wide-note">重答 = 从这条问题之前分叉 + 重发同一 prompt</div></div>
-    <div class="cap"><b>重答与分叉不是一回事</b>：「从这句分叉」= 带着这句话及其之前的上下文开新会话，用户接着聊；「重答」= 从这句用户消息**之前**分叉（问题不在前缀里），再把同一 prompt 自动发一遍，让模型重新回答这个问题。<br />为什么不做「原地重写」：事件日志 append-only——删掉旧回答就是改写历史。新会话重跑是**诚实的等价物**，且不污染原会话（原回答仍在，可对照）。</div>
+    <div class="cap"><b>重答与分叉不是一回事</b>：「从这句分叉」= 带着这句话及其之前的上下文开新会话，用户接着聊；「重答」= 从这句用户消息<b>之前</b>分叉（问题不在前缀里），再把同一 prompt 自动发一遍，让模型重新回答这个问题。<br />为什么不做「原地重写」：事件日志 append-only——删掉旧回答就是改写历史。新会话重跑是<b>诚实的等价物</b>，且不污染原会话（原回答仍在，可对照）。</div>
   </figure>
 <figure class="frame wide">
     <figcaption class="frame-head"><span class="num">03</span>重答执行中<span class="note">切到新会话 + 自动重发同一条 prompt</span></figcaption>
@@ -2364,12 +2364,12 @@ body[data-theme="dark"] .board { color: #ececee; }
   </figure>
   </div>
   <div class="pg-foot">
-  <h2>定稿记录（待评审 · 2026-11-05）</h2>
+  <h2>定稿记录（已定稿 · 已落地 · 2026-11-05）</h2>
   <p>① <b>复制回答</b>：动作行里加一个复制图标（markdown 原文 → 剪贴板），与分叉/反馈共用 <code>.ai-actions</code>；成功/失败都如实回执。</p>
-  <p>② <b>重答</b>：用户消息 hover 的第二个动作 = 从这条问题**之前**分叉 + 自动重发同一 <code>prompt</code>（+ 图片）——append-only 不能原地改写，新会话重跑是诚实等价物；新会话标明「重答自 &lt;源会话&gt;」，原回答保留。复用 <code>/sessions/fork</code> + <code>/chat</code>，<b>零新端点、零事件变更</b>。</p>
+  <p>② <b>重答</b>：用户消息 hover 的第二个动作 = 从这条问题<b>之前</b>分叉 + 自动重发同一 <code>prompt</code>（+ 图片）——append-only 不能原地改写，新会话重跑是诚实等价物；新会话标明「重答自 &lt;源会话&gt;」，原回答保留。复用 <code>/sessions/fork</code> + <code>/chat</code>，<b>零新端点、零事件变更</b>。</p>
   <p>③ <b>失败重试</b>：<code>/chat</code> 失败横幅加「重试」并保留本次 <code>prompt</code>/<code>images</code>；重试走同一条 <code>/chat</code>。边界：若失败前已落了 user 消息，重试前读 <code>/thread</code> 发现「最后一条是本 prompt 且无回答」⇒ 自动改走「重答」，避免同一问题两条，并在横幅里写明。</p>
   <p class="pg-q">数据：父会话 thread 取真会话 <code>s-1789534717731</code>；新回答用同会话后段的真回答文本；错误原话用真实异常文本 <code>fetch failed</code>（实际值随上游/网络变，横幅永远照转服务端原话）。样式逐字取自 <code>app.css</code>，模块 20 新增段在末尾。</p>
-  <p class="pg-q">定稿（2026-11-05）：① 复制**只用图标**（沿用模块 18 的图标化口径，不写「复制回答」文字）；② 重答要不要先弹确认（会开新会话 + 真跑一次模型）？③ 失败重试是否也要在「新会话页（没有 logFile）」可用？④ 「重答」要不要同时允许从**助手回答**那条发起（= 重答这条回答）？</p>
+  <p class="pg-q">定稿（2026-11-05）：① 复制<b>只用图标</b>（沿用模块 18 图标化口径）；② 重答<b>不弹确认</b>（点击即开新会话 + 真跑一次模型，横幅事后告知「已重答：新会话 …（源会话保留）」）；③ 失败重试<b>也覆盖新会话页</b>（<code>App</code> 统一保留 payload）；④ 重答入口只给用户消息，助手回答不加。实现见 <code>spec/web-ui.md</code> 模块 20。</p>
 </div>
 </div>
 <script>

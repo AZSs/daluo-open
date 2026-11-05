@@ -4062,3 +4062,20 @@ web 全套 119 条全绿；`npm run typecheck` 0；`npm run build -w @daluo/web`
 
 **测试**：server `team-chat.test.ts` 3 条（seat 成员子会话真读出 `buildThread` / temp 无文件 `readable:false`；投递落 `team/message/queued` 且 `delivered:false`；空闲父会话唤醒 409 原话；空 content/未知成员/空 prompt 零落盘）；web `teammateChat.test.ts` 3 条（wake/queue/disabled 三种策略 + 父会话空闲降级）。
 **活体 CDP**（真 serve + 工作区 `/tmp/m19-impl-demo`，seed 父会话 `s-chat.jsonl` + seat 子会话 `.daluo/seats/worker.jsonl`）：打开团队浮层 → 成员行「对话」→ 抽屉读出子会话 thread（只读）；发一条消息 ⇒ toast「已入队：等它读取（未送达）」、`GET /team/member` 的 messages 多一条 `delivered:false`；打开无子会话的 temp 成员 ⇒ 空态「读不到 ghost 的子会话」+ 发送框禁用。控制台零错误。
+
+**模块 20：消息动作（复制 / 重答）+ 失败重试（2026-11-05 实现；用户「做这个吧，模块20」）**
+
+三件小事，消费方都在本地：复制回答（剪贴板）、失败重试（重发同一 payload，真拿到回答）、重答（从这条问题之前分叉 + 重发，真产生新回答）。**零新端点、零事件变更**：重答复用 `/sessions/fork` + `/chat`；重试复用 `/chat`；append-only 不做原地改写日志。
+
+| 面 | 落地 |
+|---|---|
+| 复制回答 | `Thread.tsx` 助手块 `.ai-actions` 加**复制图标**（`clipboard.ts` 的 `复制文本`：`navigator.clipboard` 优先，失败落隐藏 textarea + `execCommand('copy')` 兜底；两者都失败显示「复制失败」）。复制的是助手正文的 markdown 原文（`parts` 的 text 拼接，不含思考）。成功/失败用 2s 的 `copy-hint` 回执，不新造常驻按钮 |
+| 重答 | 用户消息 hover 动作行加「重答」（类 `.msg-tool.primary`）：`Thread.onReanswer({seq,text,ts?,images?})` → `App.reanswer`：`分叉锚在之前(turns, seq)`（最近一条更早事件；没有就从 `session/created`=1 起）→ `POST /sessions/fork {at}` → 新会话 → `sendPrompt(text, 新logFile, undefined, images)`（**同一 payload**，图按路径重发）。成功后在顶部横幅提示「已重答：新会话 <name>（源会话 <source> 保留）」；源会话原回答保留（append-only） |
+| 失败重试 | `App` 在 `send`/`sendFromEmpty` 失败时把 `{text, images}` 留在内存（`retry`），横幅显示服务端原话 + 「重试」；`retrySend` 对 active 会话先调 `重试去向(turns, text)`（`retrySend.ts`）：最后一条真实 user 就是本 prompt 且其后无 assistant ⇒ `reanswer`（避免同一问题两条 user 消息），否则 `send` 重发。成功/取消清 `retry`；重试也失败则保留并更新原话 |
+| 入口/回执 | 失败横幅与「已重答」提示共用一个位置（`.conn-banner`，成功态 `.ok`）；「知道了」清除；复制回执在动作行内 2s；重试中按钮显示「重试中…」并禁用 |
+| 不做的 | 不做原地改写日志/删旧回答；不在助手回答上加重答（入口只在用户消息）；不做重试队列（重试期间用户又发新消息 ⇒ 以新消息为准、旧 payload 丢弃）；复制只复制正文原文，不复制渲染后的 DOM |
+
+**测试**：web `retrySend.test.ts` 4 条（最后一条 user 是本 prompt 且无回答 ⇒ 重答；已有回答/不是本 prompt/没有 user ⇒ 重发；`context` 注入不算真实 user；分叉锚取更早最近事件、没有则 1）。`npm run check` 全绿（526 文件 / 6014 passed / 7 skipped）。
+**活体 CDP**（真 serve + 工作区 `/tmp/m20-demo`，真模型）：点第一条用户消息「重答」⇒ 新会话 `s-1793863750755.jsonl` 被创建、URL 切到新会话、顶部横幅「已重答：新会话 …（源会话 s-1789534717731.jsonl 保留）」；`GET /thread` 新会话 = 同一问题 + 新回答；源会话仍有原 3 条 assistant（未被改写）。复制在 headless Chrome 下被浏览器剪贴板策略拒（显示「复制失败」）——代码路径有 `execCommand` 兜底，真浏览器用户手势下可用；这一条**未在活体里证明成功**，如实记。
+
+**边界（如实记）**：① 重答 = 新会话 + 真跑一次模型（有成本），不是免费重渲染；② 「失败前已落 user 消息」的判定只认最后一条真实 user 且其后无 assistant（更复杂的半截现场不猜）；③ 重试保留的 payload 只在内存，刷新页面丢失（不落日志、不进真相）；④ 复制能力依赖浏览器剪贴板权限。

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 
-import { archiveSession, deleteSession, fetchSessions, forkSession, interruptSession, renameSession, sendPrompt, setSessionLabels, setSessionOrder, type SessionGroupInfo, type SessionRow } from './api.ts'
+import { archiveSession, deleteSession, fetchSessions, forkSession, interruptSession, renameSession, sendPrompt, setSessionLabels, setSessionOrder, type SessionGroupInfo, type SessionRow, type ThreadImageData } from './api.ts'
 import { 解析目标命令 } from './goalCommand.ts'
+import { 分叉锚在之前, 重试去向 } from './retrySend.ts'
 import { CommandPalette } from './components/CommandPalette.tsx'
 import { ConversationView } from './components/ConversationView.tsx'
 import { Dock } from './components/Dock.tsx'
@@ -37,6 +38,11 @@ export function App() {
   // 回合改动卡「查看变更」：自增一次 = 打开右栏并切到「改动」tab（Dock 监听这个信号）
   const [changesSignal, setChangesSignal] = useState(0)
   const [sendError, setSendError] = useState<string | null>(null)
+  /** 模块 20：最近一次失败的发送 payload（只存内存；成功/取消后清掉）。 */
+  const [retry, setRetry] = useState<{ readonly text: string; readonly images?: readonly { readonly path: string }[] } | null>(null)
+  const [retrying, setRetrying] = useState(false)
+  /** 模块 20：一次性提示（重答成功等）；与错误横幅共用一个位置。 */
+  const [notice, setNotice] = useState<string | null>(null)
   const [palette, setPalette] = useState(false)
   // 分叉完成的落点/来源（模块 14）：切到新会话后弹一次说明；「回到源会话」要能跳回去。
   const [forkDone, setForkDone] = useState<ForkDoneInfo | null>(null)
@@ -184,8 +190,11 @@ export function App() {
     setSendError(null)
     try {
       await sendPrompt(text, activeName, thread.view?.sessionId, images)
+      setRetry(null)
+      setNotice(null)
     } catch (error) {
       setSendError(error instanceof Error ? error.message : String(error))
+      setRetry({ text, ...(images === undefined ? {} : { images }) })
     } finally {
       await thread.reload()
       await reload()
@@ -201,10 +210,67 @@ export function App() {
     setSendError(null)
     try {
       const result = await sendPrompt(text, undefined, undefined, images)
+      setRetry(null)
       openSession(result.logFile, text.length > 24 ? `${text.slice(0, 24)}…` : text)
       await reload()
     } catch (error) {
       setSendError(error instanceof Error ? error.message : String(error))
+      setRetry({ text, ...(images === undefined ? {} : { images }) })
+    }
+  }
+
+  /** 分叉锚点：这条用户消息**之前**最近一条事件的 seq（没有更早的就从 session/created=1 起）。 */
+  /**
+   * 模块 20「重答」：从这条用户消息之前分叉 → 新会话 → 自动重发同一 prompt（+图片）。
+   * append-only 不能原地改写，所以源会话原样保留；新会话如实标「重答自 <源会话>」。
+   */
+  const reanswer = async (target: { readonly seq: number; readonly text: string; readonly ts?: string; readonly images?: readonly ThreadImageData[] }): Promise<void> => {
+    if (activeName === null) return
+    const source = activeName
+    const at = 分叉锚在之前(thread.view?.turns ?? [], target.seq)
+    const result = await forkSession(source, at)
+    openSession(result.session)
+    await reload()
+    const 图 = target.images?.map((image) => ({ path: image.path }))
+    setSendError(null)
+    setRetry(null)
+    try {
+      await sendPrompt(target.text, result.session, undefined, 图)
+      setNotice(`已重答：新会话 ${result.session}（源会话 ${source} 保留）`)
+    } catch (error) {
+      setSendError(error instanceof Error ? error.message : String(error))
+      setRetry({ text: target.text, ...(图 === undefined ? {} : { images: 图 }) })
+    } finally {
+      await thread.reload()
+      await reload()
+    }
+  }
+
+  /**
+   * 模块 20「重试」：重发最近一次失败的 payload。
+   * 若失败前已经落了 user 消息（最后一条 user 就是本 prompt 且后面没有回答），改走「重答」——
+   * 直接重发会得到同一问题两条 user 消息。
+   */
+  const retrySend = async (): Promise<void> => {
+    const payload = retry
+    if (payload === null) return
+    setRetrying(true)
+    setSendError(null)
+    setNotice(null)
+    try {
+      if (activeName === null) {
+        await sendFromEmpty(payload.text, payload.images)
+        return
+      }
+      const turns = thread.view?.turns ?? []
+      const lastUser = [...turns].reverse().find((turn) => turn.role === 'user' && turn.source !== 'context' && turn.text.trim() !== '')
+      if (重试去向(turns, payload.text) === 'reanswer' && lastUser !== undefined) {
+        await reanswer({ seq: lastUser.seq, text: lastUser.text, ...(lastUser.images === undefined ? {} : { images: lastUser.images }) })
+        return
+      }
+      await send(payload.text, payload.images)
+    } finally {
+      setRetrying(false)
     }
   }
 
@@ -273,11 +339,14 @@ export function App() {
       />
 
       <main className="main">
-        {sendError === null ? null : (
-          <div className="conn-banner" style={{ margin: '10px auto 0', maxWidth: '812px' }}>
-            <span className="warn">⚠</span>
-            <span>{sendError}</span>
-            <button className="btn" onClick={() => { setSendError(null) }}>知道了</button>
+        {sendError === null && retry === null && notice === null ? null : (
+          <div className={`conn-banner${sendError === null ? ' ok' : ''}`} style={{ margin: '10px auto 0', maxWidth: '812px' }}>
+            <span className={sendError === null ? 'ok' : 'warn'}>{sendError === null ? '✓' : '⚠'}</span>
+            <span>{sendError ?? notice ?? '上一次发送失败：可以直接重试。'}</span>
+            {retry === null ? null : (
+              <button className="btn" disabled={retrying} onClick={() => { void retrySend() }}>{retrying ? '重试中…' : '重试'}</button>
+            )}
+            <button className="btn" onClick={() => { setSendError(null); setRetry(null); setNotice(null) }}>知道了</button>
           </div>
         )}
         {view === 'conv' ? (
@@ -293,6 +362,7 @@ export function App() {
             }}
             onBack={newChat}
             onFork={forkFromMessage}
+            onReanswer={reanswer}
             onTrajectory={() => { setView('trajectory') }}
             onViewChanges={() => { setDockOpen(true); setChangesSignal((value) => value + 1) }}
           />

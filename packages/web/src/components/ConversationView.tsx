@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { answerAsk, fetchRunning, setSessionProfile, type AnswerBody } from '../api.ts'
+import { answerAsk, fetchRunning, setSessionProfile, type AnswerBody, type ThreadImageData } from '../api.ts'
 import { goalAction, setPlanMode } from '../goalApi.ts'
 import { 解析目标命令 } from '../goalCommand.ts'
 import { editQueued, enqueueInput, removeQueued, steerQueued } from '../sessionInput.ts'
@@ -32,13 +32,15 @@ interface ConversationViewProps {
   readonly onViewChanges?: () => void
   /** 消息级分叉（模块 14）：App 负责调服务端、切会话、弹「已分叉」弹窗。 */
   readonly onFork?: (target: { readonly at: number; readonly quote: string; readonly round: number; readonly ts?: string; readonly kind: 'user' | 'assistant' }) => Promise<void>
+  /** 模块 20：从这条用户消息之前分叉 + 重发同一 prompt（App 负责新会话与自动发送）。 */
+  readonly onReanswer?: (target: { readonly seq: number; readonly text: string; readonly ts?: string; readonly images?: readonly ThreadImageData[] }) => Promise<void>
 }
 
 /** 历史分页的步长：一次多露 12 个回合（原型 02 的「载入更早的 40 条」按条数展示，这里按回合）。 */
 const 页大小 = 12
 
 /** 会话页：顶栏 + 真会话流（`/thread` 投影 + `/events` 跟随）+ 输入卡 + 断线/失败/载入态。 */
-export function ConversationView({ title, session, thread, onToggleTheme, onSend, onStop, onBack, onTrajectory, onViewChanges, onFork }: ConversationViewProps) {
+export function ConversationView({ title, session, thread, onToggleTheme, onSend, onStop, onBack, onTrajectory, onViewChanges, onFork, onReanswer }: ConversationViewProps) {
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   // 拖拽投递：整个会话页都是投递区；文件交给输入卡（附件状态只在那边存一份）。
@@ -298,6 +300,7 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
             busy={busy}
             onViewChanges={onViewChanges}
             onFork={onFork}
+            onReanswer={onReanswer}
           />
         </div>
       </div>
