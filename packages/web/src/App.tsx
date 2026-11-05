@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import { archiveSession, deleteSession, fetchSessions, forkSession, interruptSession, renameSession, sendPrompt, setSessionLabels, setSessionOrder, type SessionGroupInfo, type SessionRow } from './api.ts'
+import { 解析目标命令 } from './goalCommand.ts'
 import { CommandPalette } from './components/CommandPalette.tsx'
 import { ConversationView } from './components/ConversationView.tsx'
 import { Dock } from './components/Dock.tsx'
@@ -192,6 +193,11 @@ export function App() {
   }
 
   const sendFromEmpty = async (text: string, images?: readonly { readonly path: string }[]): Promise<void> => {
+    // `/goal` 是客户端拦截的命令：还没有会话就没有日志可写，先明说，不把它当聊天发出去。
+    if (解析目标命令(text) !== null) {
+      setSendError('还没有会话：先发一句话建会话，再设目标。')
+      return
+    }
     setSendError(null)
     try {
       const result = await sendPrompt(text, undefined, undefined, images)

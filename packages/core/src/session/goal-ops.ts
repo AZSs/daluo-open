@@ -5,12 +5,12 @@
  * `@Remote`（给宿主/UI 的 RPC），不是「给模型加 6 个工具」的理由——工具越少，模型的选择越稳。
  * 两边共用同一份状态与校验（这里）。
  *
- * **不接 pause/resume（如实记，不假装对齐）**：dsh 的语义是
- * "Pause an active goal and **disarm automatic continuation**" / "**arm** a stopped goal …
- * while its round budget still has capacity"（`packages/goal/goal/src/index.ts:328,351`）——
- * 它们是 dsh **轮次驱动器**的开关，而 daluo 的 goal **刻意不是驱动器**
- * （`agent/tools/goal.ts` 头注：「不跑 round-driver/CAS（不推翻 A2）」）。
- * 只搬动词而没有那个机制就是空壳；「显式说明不再推进」已由 `blocked` 承载（完成门也认它）。
+ * **pause/resume（2026-11-05 用户裁定接入）**：dsh 的 pause/resume 是它轮次驱动器的
+ * arm/disarm；daluo 的 goal 刻意不是驱动器（`agent/tools/goal.ts` 头注：不跑 round-driver/CAS）。
+ * 这里接的是**用户侧语义**：`paused` = 用户主动把目标挂起——目标仍可见，但 completion-guard
+ * 只认 `active`，所以暂停期间不再要求「完成必须显式表态」；恢复写回 `active`。
+ * 与 `blocked` 的区别：blocked 是「声明不再推进」（模型/用户给出的终态），paused 是
+ * 「暂时搁置、随时恢复」。**不是** dsh 的「arm 自动续跑」——daluo 本来就没有自动续跑。
  */
 import { LifecycleUserError, nextSeq, requireSessionId } from './lifecycle.ts'
 import type { EventLog } from './event-log.ts'
@@ -21,7 +21,7 @@ export function getGoal(log: EventLog): Goal | undefined {
   return log.state.goal
 }
 
-/** 状态集合（与 `GoalSchema.status` 同源；没有 paused——见文件头）。 */
+/** 状态集合（与 `GoalSchema.status` 同源；paused = 用户挂起，completion-guard 只认 active）。 */
 export type GoalStatus = Goal['status']
 
 async function setGoal(log: EventLog, goal: Goal, who: string): Promise<void> {
@@ -90,6 +90,15 @@ export const completeGoal = (log: EventLog): Promise<void> => setGoalStatus(log,
 
 /** 声明受阻（= `setGoalStatus('blocked')`）：显式表态「不再推进」，完成门认它。 */
 export const blockGoal = (log: EventLog): Promise<void> => setGoalStatus(log, 'blocked')
+
+/**
+ * 暂停（用户动作）：目标挂起但保留——completion-guard 只认 `active`，暂停期间不再
+ * 逼模型显式表态完成；恢复用 `resumeGoal` 写回 `active`（同 goalId）。
+ */
+export const pauseGoal = (log: EventLog): Promise<void> => setGoalStatus(log, 'paused')
+
+/** 恢复（用户动作）：把挂起的目标写回 `active`（已是 active 则幂等）。 */
+export const resumeGoal = (log: EventLog): Promise<void> => setGoalStatus(log, 'active')
 
 /**
  * 清空当前目标（**留墓碑与历史**；对齐 dsh `clear` 的 "retaining a durable tombstone and history"）。

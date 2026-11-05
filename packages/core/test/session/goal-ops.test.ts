@@ -7,13 +7,13 @@ import { EventLog } from '../../src/session/event-log.ts'
 import { foldSession } from '../../src/session/fold.ts'
 import { goalUnconfirmed } from '../../src/session/scheduler/steps/completion-guard.ts'
 import {
-  blockGoal, clearGoal, completeGoal, createGoal, editGoal, getGoal, setGoalStatus,
+  blockGoal, clearGoal, completeGoal, createGoal, editGoal, getGoal, pauseGoal, resumeGoal, setGoalStatus,
 } from '../../src/session/goal-ops.ts'
 import type { SessionEvent } from '../../src/session/event/schema.ts'
 
 /**
  * 目标的分操作面（spec/goal-ops.md）：宿主侧的按操作入口，与模型面的单工具共用同一份状态与校验。
- * **不接 pause/resume**（dsh 那两条是它轮次驱动器的 arm/disarm，我们没有那个机制——只搬动词是空壳）。
+ * pause/resume 是**用户语义**（2026-11-05 用户裁定）：挂起目标后完成门不再逼表态，恢复写回 active。
  */
 
 const dirs: string[] = []
@@ -62,6 +62,23 @@ describe('goal-ops：分操作（唯一校验源）', () => {
     expect(log.snapshot().length).toBe(before)
     await completeGoal(log)
     expect(getGoal(log)!.status).toBe('completed')
+  })
+
+  it('★ pauseGoal / resumeGoal：挂起仍可见、恢复回 active；同状态幂等', async () => {
+    const log = await seedLog(await tempDir())
+    await createGoal(log, { objective: '先挂起' })
+    await pauseGoal(log)
+    expect(getGoal(log)).toMatchObject({ objective: '先挂起', status: 'paused' })
+    expect(goalUnconfirmed(getGoal(log), false)).toBe(false) // 挂起期间不逼表态
+    const before = log.snapshot().length
+    await pauseGoal(log) // 已暂停 ⇒ 幂等
+    expect(log.snapshot().length).toBe(before)
+    await resumeGoal(log)
+    expect(getGoal(log)!.status).toBe('active')
+    expect(goalUnconfirmed(getGoal(log), false)).toBe(true) // 恢复后完成门重新生效
+    const empty = await seedLog(await tempDir())
+    await expect(pauseGoal(empty)).rejects.toThrow(/当前没有目标/)
+    await expect(resumeGoal(empty)).rejects.toThrow(/当前没有目标/)
   })
 
   it('★ clearGoal：不再有当前目标，但**墓碑与历史都在日志里**', async () => {

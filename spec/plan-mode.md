@@ -507,3 +507,23 @@ opencode / sirius 同结构（`## Plan File Info` + 唯一例外）。对照我�
 **条目附注同款过时**：那条说「要不要给个 CLI `--plan` 强制入口是产品决策，现行 spec 列为 Out of Scope」
 —— `--plan` 早在 2026-09-14 就落地了（本文件「演进：`--plan` 显式入口」节，实测 3/3 进入 + 3/3 提交），
 上面的复测正是**用它**跑的。
+
+## 演进（2026-11-05）：用户手动开关（Web 模块 18）
+
+此前 `plan/mode` 的两条写入口都是**模型工具**（`enter_plan_mode` / `exit_plan_mode`），用户侧只能靠
+`--plan` 在开跑前定档。Web 模块 18 补的是**运行中会话的用户开关**：
+
+- core：`setPlanMode(log, active)`（`session/lifecycle.ts`）——append 一条 `plan/mode`，与模型工具
+  **同一事件**（两条写入口、一个投影）；`requireSessionId` 保证空日志先有身份（同 `/rename` 先例）。
+- server：`POST /plan-mode { session, active }`（`packages/server/src/goal-routes.ts`），是 core 的薄壳；
+  会话在跑 ⇒ **409 busy**（同一份日志不能两个写者）。
+- Web：输入卡右侧「◐ 计划模式」chip（`Composer` 的 `planMode/planDisabled/onTogglePlan`），
+  `disabled = busy`。
+
+**为什么跑中禁用（用户 2026-11-05 确认）**：`plan/mode` 是**每次请求装配时读一次**的状态
+（`request-step.ts` 的动态上下文块 + `tool-dispatch`/`policy` 的 `exec.mode`）。一轮跑到一半切它，
+会让同一个 run 的前半段按旧档、后半段按新档执行——工具权限还可能在半途翻转。所以开关只在
+**空闲时**可点：不是「跑中切、下一轮生效」，而是等这一轮结束再切。
+
+**边界**：该开关不是安全边界（`spec/plan-mode.md` 决策 2 的护栏声明不变）；计划文件窄例外
+（`.daluo/plans/*.md`）照旧是 plan 模式下唯一可写位置。

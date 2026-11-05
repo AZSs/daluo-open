@@ -194,7 +194,7 @@ const VerifyVerdictSchema = BaseEventSchema.extend({
 const PlanModeSchema = BaseEventSchema.extend({ type: z.literal('plan/mode'), active: z.boolean() })
 const GoalSetSchema = BaseEventSchema.extend({
   type: z.literal('goal/set'), goalId: z.string(), objective: z.string(),
-  status: z.enum(['active', 'completed', 'blocked']), criteria: z.string().optional(),
+  status: z.enum(['active', 'paused', 'completed', 'blocked']), criteria: z.string().optional(),
 })
 ```
 

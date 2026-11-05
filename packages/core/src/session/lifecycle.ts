@@ -55,6 +55,22 @@ export async function ensureSession(log: EventLog, sessionId: string): Promise<s
 }
 
 /**
+ * 用户手动开/关计划模式（spec/plan-mode.md 演进节 2026-11-05：Web 模块 18）：append `plan/mode`。
+ *
+ * 与模型工具 `enter_plan_mode` / `exit_plan_mode` 共用**同一条事件**（两条写入口，一个投影）。
+ * 载体负责「跑中不许切」：该事件在下一次请求装配时才被读，跑中切会让同一 run 前后判据不一致。
+ */
+export async function setPlanMode(log: EventLog, active: boolean): Promise<void> {
+  await log.append({
+    sessionId: requireSessionId(log, 'setPlanMode'),
+    seq: nextSeq(log),
+    ts: new Date().toISOString(),
+    type: 'plan/mode',
+    active,
+  })
+}
+
+/**
  * 改名：append 一条 `session/renamed`（title 非空——空 title 是用户错误，fail loud 不静默，
  * 否则「改名失败但命令成功退出」会骗过调用方）。
  */

@@ -420,7 +420,7 @@ export const PolicyProfileSchema = BaseEventSchema.extend({
 export const GoalSchema = z.object({
   goalId: z.string(),
   objective: z.string(),
-  status: z.enum(['active', 'completed', 'blocked']),
+  status: z.enum(['active', 'paused', 'completed', 'blocked']),
   criteria: z.string().optional(),
 })
 
@@ -433,7 +433,7 @@ export const GoalSetSchema = BaseEventSchema.extend({
   type: z.literal('goal/set'),
   goalId: z.string(),
   objective: z.string(),
-  status: z.enum(['active', 'completed', 'blocked']),
+  status: z.enum(['active', 'paused', 'completed', 'blocked']),
   criteria: z.string().optional(),
 })
 

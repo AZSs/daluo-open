@@ -19,13 +19,18 @@ UI 要「改目标」「标完成」「清掉」各自一个动作，而不是�
 **为什么模型面不跟着拆成 6 个工具**：dsh 那 6 个是给宿主/UI 的 RPC，不是「给模型加 6 个工具」的理由——
 工具越少，模型的选择越稳（本仓已有同款判断：`tool-registry` 的收窄面）。两面共用同一份状态与校验。
 
-### 决策 2：**不接 `pause` / `resume`**（如实记，不假装对齐）
+### 决策 2：`pause` / `resume` 用**用户挂起**语义（2026-11-05 用户裁定接入）
 
-dsh 的语义是 "Pause an active goal and **disarm automatic continuation**" / "**arm** a stopped goal …
-while its round budget still has capacity"（`:328`/`:351`）——它们是 dsh **轮次驱动器**的开关。
-daluo 的 goal **刻意不是驱动器**（`tools/goal.ts` 头注：「不跑 round-driver/CAS（不推翻 A2）」），
-**只搬动词而没有那个机制就是空壳**（`spec/roadmap.md:18`/`CLAUDE.md:12` 的红线）。
-「显式说明不再推进」已由 `blocked` 承载，且完成门认它（判据 8）。
+原决定「不接 pause/resume」已由用户明确要求推翻（Web 模块 18：「需要暂停和恢复」）。接入的是
+**用户语义**，不是 dsh 的轮次驱动器 arm/disarm：
+
+- `Goal.status` 增加 `paused`（唯一契约变更，`schema.ts` + `spec/session-event.md` 同改）；
+- 暂停 = 写 `goal/set status='paused'`（同 goalId）：目标在投影里仍可见，但 `completion-guard`
+  只认 `status==='active'`，所以暂停期间不再把「完成」退回请求；恢复写回 `active`；
+- 与 `blocked` 的区别：`blocked` 是「声明不再推进」的终态（完成门也认它），`paused` 是
+  「暂时搁置、随时恢复」；
+- **模型面的 `goal` 工具仍只有 active/completed/blocked**——暂停/恢复是用户动作
+  （避免模型自己把目标挂起绕过完成门）。
 
 ### 决策 3：`clear` 用**墓碑事件**（dsh 同语义）
 
@@ -40,7 +45,8 @@ fold 只在与**当前** `goalId` 一致时置空（**不静默清错目标**；
 
 1. `createGoal` → 目标在（`active`）；**再 create → 抛**（唯一目标；改内容用 `editGoal`，重立先 `clearGoal`）。
 2. `editGoal` 改内容/判据 → **状态不变**；两者都不给 → 抛；无目标 → 抛。
-3. `setGoalStatus`：`completed`/`blocked` 生效；**同状态幂等**（不写冗余事件）。
+3. `setGoalStatus`：`completed`/`blocked` 生效；**同状态幂等**（不写冗余事件）；
+   `pauseGoal`/`resumeGoal` 写 `paused`/`active`，暂停期间 `goalUnconfirmed` 为 false、恢复后为 true。
 4. `clearGoal` → `getGoal` 变 `undefined`，且**墓碑在日志里**（`goal/cleared`）+ 历史 `goal/set` 仍在。
 5. `clearGoal` 无目标 → 抛（不写空墓碑）。
 6. **fold 的防错**：手写一条 `goalId` 与当前目标**不一致**的 `goal/cleared` → **状态不动**（不静默清错目标）。
@@ -54,7 +60,7 @@ fold 只在与**当前** `goalId` 一致时置空（**不静默清错目标**；
 
 ## Out of Scope（本文不排，附理由）
 
-1. **`pause`/`resume`**：见决策 2（没有可 arm 的机制）。
-2. **HTTP 端点**（`POST /goal` 等）：与 UI 批次同做（M1-2/M1-3/M2-1 同款结论）。
+1. **HTTP 端点**（`POST /goal`、`POST /plan-mode`）：**已落**（2026-11-05，Web 模块 18）——
+   端点在 `packages/server/src/goal-routes.ts`，是 core 分操作面的薄壳（跑中 409）。
 3. **目标的分步驱动 / round cap**：那是 dsh 驱动器那一层，daluo 的 A2 决策明确不引入。
 4. **多目标**：会话目标唯一（既有契约，`spec/goal.md`）。

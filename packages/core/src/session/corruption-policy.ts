@@ -264,6 +264,13 @@ export const TRUTH_READ_PATHS: readonly TruthReadPath[] = [
     why: '**原语本体**：中间行损坏 / 末行 schema 非法 / 超版本头一律抛；只容忍末行物理残行（并经信号说出）。',
   },
   {
+    file: 'packages/server/src/goal-routes.ts',
+    entry: 'EventLog.restore',
+    policy: 'tolerate-last-line',
+    notice: 'repairs-ledger',
+    why: '模块 18 的目标 / 计划写入口（`POST /goal`、`POST /plan-mode`）读-判-写：restore → core 分操作面校验 → append；末行残行容忍、修复动作落账（与 `server.ts` / `team-panel.ts` 同款 `onTruncated: () => undefined`，单响应面不带标记）。**为什么单列一条**：路由体从 `server.ts` 拆到本模块（源码预算），读点跟着文件走——拆文件不等于拆掉登记。',
+  },
+  {
     file: 'packages/server/src/server.ts',
     entry: 'EventLog.restore',
     policy: 'tolerate-last-line',

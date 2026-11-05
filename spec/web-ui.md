@@ -4024,3 +4024,25 @@ web 全套 119 条全绿；`npm run typecheck` 0；`npm run build -w @daluo/web`
 3. **模型没声明 vision 时不会偷偷降级成功**：core 记「N 张…未随请求发送」，Web 闸先拦。切换模型后能力位随 `/models.currentVision` 变（模块 16 补丁的规则）。
 4. **`/thread` 只给相对路径**：工作区外的图（日志来自别的目录）直接不显示——宁可没有图，也不把本机绝对路径透给浏览器。
 5. **不做「图 + 文本」以外的新形态**：不接 PDF/视频/音频（`sniffImageMediaType` 只认四种图）。
+
+**模块 18：目标（`/goal`）+ 计划模式开关（2026-11-05 实现；用户五条裁定：`/goal` 命令 / 目标条放输入卡上方 / 需要暂停恢复 / 长目标 hover / 清除直接消失）**
+
+背景：目标与计划模式**都已有真实消费方**——目标模式进 `completion-guard`（`agent/runner.ts:580`，`active` 时完成必须显式表态），计划模式进 `policy` 只读护栏（`policy.ts:399-468`）与 `request-step` 上下文块（`request-step.ts:289-305`）。Web 此前只能只读显示（`Thread.tsx` 的 goal strip / 计划提示行），服务端也没有写入口。
+
+| 面 | 落地 |
+|---|---|
+| 目标契约 | `Goal.status` 扩为 `active | paused | completed | blocked`（**唯一契约变更**；`schema.ts` + `spec/session-event.md` + `spec/goal.md` 同改）。`paused` = 用户挂起：目标仍可见，但 completion-guard 只认 `active`，暂停期间不再要求完成表态；恢复写回 `active`（同一 goalId）。模型面 `goal` 工具仍只有 active/completed/blocked（暂停/恢复是用户动作） |
+| core 分操作面 | `session/goal-ops.ts`：新增 `pauseGoal` / `resumeGoal`（`setGoalStatus` 薄封装）；`session/lifecycle.ts`：新增 `setPlanMode(log, active)`（append `plan/mode`，与模型工具同一事件） |
+| 服务端写入口 | 新文件 `packages/server/src/goal-routes.ts`：`POST /goal { session, op: set|pause|resume|clear, objective? }` 与 `POST /plan-mode { session, active }`。set = 建/改目标（objective 即用户那句话，**不设 criteria**；已有目标 → edit + 回 active，再 set 覆盖）；pause/resume/clear 走 core 分操作面。所有失败走 400/404；**会话在跑 ⇒ 409 busy**（本进程 run 注册表 + 跨进程写者锁，与 `/sessions/rename` 同一条） |
+| Web `/goal` 拦截 | 新文件 `src/goalCommand.ts`：`解析目标命令(text)` —— 恰好 `/goal` ⇒ usage（只回用法、**不写事件**）；`/goal <目标>` ⇒ set；`/goals` 等形状不对 ⇒ 当普通聊天。`ConversationView.submit` 与 `App.sendFromEmpty` 各自拦截（后者没有会话 ⇒ 明说「先发一句话建会话」）。**不跑模型回合** |
+| 目标条 | 新组件 `GoalBar.tsx`：在**输入卡上方**（`composer-wrap` 内），一行 = `◆ 目标` + 目标原文（省略）+ 状态（进行中/已暂停/✓已完成/⊘已阻塞）+ ⏸/▶ + ✕。长目标 `title` 显示全文（hover 可看）。状态只来自 `GET /thread` 的 `goal`（fold 投影），每次操作后重取——不在前端留影子状态 |
+| 暂停/恢复/清除 | ⏸ → `POST /goal {op:'pause'}`、▶ → `resume`、✕ → `clear`（写 `goal/cleared` 墓碑，**直接消失、不二次确认**）；回执 toast 在输入卡上方 |
+| 计划模式开关 | `Composer` 输入卡右侧「◐ 计划模式」chip（`planMode` / `planDisabled` / `onTogglePlan`）：开启 → `POST /plan-mode {active:true}` + 重取 thread（thread 顶部出现「计划模式：只读分析中，不会改文件」）；**`disabled = busy`**（跑中禁用） |
+| 跑中禁用语义 | `plan/mode` 每次请求装配时读一次；跑中切会让同一 run 前后判据不一致（工具权限半途翻转）。所以不是「跑中切、下一轮生效」，而是**等这一轮结束**再切。目标写入口同理 409 |
+| 边界 | 计划模式不是安全边界（`spec/plan-mode.md` 不变）；「完成/阻塞」仍由模型 `goal` 工具声明，用户只有 `/goal`、⏸/▶、✕；`/goal` 是**客户端拦截**（TUI 仍没有 `/goal` 命令；宿主/HTTP 面已具备，后续可复用 `POST /goal`） |
+
+**测试**：core `goal-ops.test.ts` +1（pause/resume 写 `paused`/`active`、暂停期间 `goalUnconfirmed=false`、恢复后 true、同状态幂等、无目标抛）；server `goal-routes.test.ts` 3 条（set→pause→resume→再 set 覆盖→clear 墓碑 + `/thread` 投影；空 objective/非法 op/无目标 pause/未知会话；`/plan-mode` true/false 进 fold、非布尔 400）；web `goalCommand.test.ts` 3 条（`/goal <目标>`、空参数 usage、`/goals` 等不误判）。
+
+**活体 CDP**（真 serve + 工作区 `/tmp/m18-impl-demo`，1440×1000）：打开真会话 → 输入 `/goal 用一句话说明 daluo 工作区内容，不改文件` 发送 ⇒ 不跑模型、目标条出现 + toast「目标已设定」、`GET /thread` 的 goal = active；点 ⏸ ⇒ 状态「已暂停」、thread goal=paused；点 ▶ ⇒ 回「进行中」、active；点 ◐ ⇒ chip `plan-toggle on`、thread planMode=true；再点 ⇒ false；点 ✕ ⇒ 目标条消失、thread goal=null（日志里留 `goal/cleared` 墓碑）。全程控制台零错误。
+
+**边界（如实记）**：① 目标仍是**单会话单目标**（upsert），不引入多目标；② 「阻塞」仍由模型声明（用户不手动标）；③ `/goal` 只在 Web 客户端拦截——其他客户端要写目标走 `POST /goal`（API 面已具备）；④ 目标条操作在跑中禁用（409），不排队等下一轮。
