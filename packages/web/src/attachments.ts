@@ -4,9 +4,11 @@
  * 口径 `spec/attachments.md`（服务端那侧早已落地，Web 只是接上）：
  * - 落 `<工作区>/.daluo/uploads/`，**永不覆盖**（重名加后缀），所以写面不需要逐次审批；
  * - 上限与请求体**同源**（1 MiB），超限 413 原话交给页面显示；
- * - 响应 `textLike` 区分两种结局：**文本**能读；**非文本**（图片等）只落盘——读面 `/file` 只回文本，
- *   模型拿不到内容（不造「看着能传图其实读不了」的假象）；
- * - 进对话靠 `@path` 纯文本提及（零契约变更）：真相仍只是那条 `message/user`，模型自己 `read_file`。
+ * - 响应 `textLike` 区分两种结局：**文本**能读；**非文本**（图片等）只落盘（读面 `/file` 只回文本，
+ *   所以本模块里图不会变正文——`spec/web-ui.md` 模块 16 的边界）；
+ * - 进对话靠 `@path` 纯文本提及（零契约变更）：真相仍只是那条 `message/user`，模型自己 `read_file`；
+ * - 图片附件另有一道发送闸（2026-11-05 用户裁定）：当前模型没声明图片输入时，发送那一刻直接提示
+ *   「本模型不支持图片」，不把图静默丢掉、也不假装发过。
  */
 import { 请求 } from './apiHttp.ts'
 import type { MentionRef } from './composerMentions.ts'
@@ -29,6 +31,8 @@ export interface 附件项 {
   readonly state: 附件状态
   readonly result?: 上传结果
   readonly error?: string
+  /** 浏览器给的 MIME（`File.type`）——图片闸用它判「这次到底有没有图」；上传响应里没有这个字段。 */
+  readonly mediaType?: string
 }
 
 let 附件序号 = 0
@@ -82,4 +86,26 @@ export function 附件引用(附件: readonly 附件项[]): readonly MentionRef[
 export function 可以发送(draft: string, refs: readonly MentionRef[], 附件: readonly 附件项[]): boolean {
   if (附件.some((item) => item.state !== 'ok')) return false
   return draft.trim() !== '' || refs.length > 0 || 附件.length > 0
+}
+
+/** 这个附件是不是图片（`File.type` 优先；粘贴的截图也带 `image/*`。识别不了就看扩展名兜底）。 */
+const 图片扩展名 = /\.(?:png|jpe?g|gif|webp|avif|bmp|heic|heif)$/iu
+export function 是图片附件(item: 附件项): boolean {
+  const 类型 = item.mediaType?.trim().toLowerCase() ?? ''
+  if (类型 !== '') return 类型.startsWith('image/')
+  return 图片扩展名.test(item.name)
+}
+
+/** 本次输入里有没有图片（发送前的提示只看这个，不看 `textLike`——二进制不都是图）。 */
+export function 有图片附件(附件: readonly 附件项[]): boolean {
+  return 附件.some(是图片附件)
+}
+
+/**
+ * 图片发送闸：**只有明确「当前模型没声明图片输入」才拦**（`null` = 能力未知/还在加载，不拦——
+ * 拦错比漏提示更糟：用户会看到一个没有依据的拒绝）。拦下时返回要显示的那句话。
+ */
+export function 图片发送提示(附件: readonly 附件项[], 当前模型支持图片: boolean | null): string | null {
+  if (当前模型支持图片 !== false) return null
+  return 有图片附件(附件) ? '本模型不支持图片' : null
 }

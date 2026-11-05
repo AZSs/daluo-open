@@ -3,7 +3,8 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 're
 import { modelOptions, slashCommands } from '../data.ts'
 import { fetchRefs, type RefCandidate } from '../sessionInput.ts'
 import { composePrompt, refLabel, type MentionRef } from '../composerMentions.ts'
-import { 上传附件, 可以发送, 格式化字节, 粘贴文件名, 新附件ID, 附件引用, type 附件项 } from '../attachments.ts'
+import { fetchModels } from '../api.ts'
+import { 上传附件, 可以发送, 图片发送提示, 是图片附件, 格式化字节, 粘贴文件名, 新附件ID, 附件引用, type 附件项 } from '../attachments.ts'
 
 interface ComposerProps {
   readonly value: string
@@ -23,6 +24,8 @@ interface ComposerProps {
   readonly profile?: 'read-only' | 'workspace' | 'danger-full'
   /** 切档：由页面写 `policy/profile`（危险档的二次确认在输入卡里做）。 */
   readonly onProfile?: (profile: 'read-only' | 'workspace' | 'danger-full') => void
+  /** 会话日志名：`/models?session=` 用它取当前模型的图片输入能力（新会话不传 = 取默认模型）。 */
+  readonly session?: string | undefined
 }
 
 /** 输入卡暴露给视图的投递入口：拖拽/粘贴都从这进（附件状态只在输入卡里，视图不另存一份）。 */
@@ -36,7 +39,7 @@ type Menu =
 
 /** 输入卡：多行自适应 + 附件/引用 chips + `@`/`/` 菜单 + 模型选择 + 发送/停止。 */
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-  { value, onChange, onSend, contextLabel, empty = false, busy = false, onStop, onQueue, onInterjectAll, profile, onProfile },
+  { value, onChange, onSend, contextLabel, empty = false, busy = false, onStop, onQueue, onInterjectAll, profile, onProfile, session },
   ref,
 ) {
   const [profileMenu, setProfileMenu] = useState(false)
@@ -54,6 +57,28 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [refsLoading, setRefsLoading] = useState(false)
   const [model, setModel] = useState('deepseek-v4')
   const [modelMenu, setModelMenu] = useState(false)
+  /** 当前模型的图片输入能力（undefined = 还没取到/取失败：不拦，避免没依据的拒绝）。 */
+  const [图片能力, set图片能力] = useState<{ readonly name: string; readonly vision: boolean } | undefined>(undefined)
+  /** 发送时被图片闸拦下的一句话（`本模型不支持图片`）；下一次发送/移除图片即清。 */
+  const [图片提示, set图片提示] = useState<string | null>(null)
+
+  useEffect(() => {
+    let 取消 = false
+    fetchModels(session)
+      .then((models) => {
+        if (!取消) set图片能力({ name: models.current, vision: models.currentVision })
+      })
+      .catch(() => {
+        if (!取消) set图片能力(undefined)
+      })
+    return () => {
+      取消 = true
+    }
+  }, [session])
+
+  useEffect(() => {
+    if (图片发送提示(附件, 图片能力?.vision ?? null) === null) set图片提示(null)
+  }, [附件, 图片能力])
 
   const focus = (): void => {
     textarea.current?.focus()
@@ -63,7 +88,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const 添加文件 = (files: readonly File[]): void => {
     for (const file of files) {
       const id = 新附件ID()
-      set附件((current) => [...current, { id, name: file.name, state: 'uploading' }])
+      set附件((current) => [...current, { id, name: file.name, state: 'uploading', mediaType: file.type }])
       void 上传附件(file)
         .then((result) => {
           set附件((current) => current.map((item) => (item.id === id ? { ...item, name: result.name, state: 'ok', result } : item)))
@@ -150,7 +175,16 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     setMenu(null)
   }
 
+  /** 图片闸（2026-11-05 用户裁定）：当前模型没声明图片输入 ⇒ 发送那一刻直接提示，不发、也不清掉草稿。 */
+  const 图片被拦 = (): boolean => {
+    const 提示 = 图片发送提示(附件, 图片能力?.vision ?? null)
+    if (提示 === null) return false
+    set图片提示(提示)
+    return true
+  }
+
   const 发送 = (): void => {
+    if (图片被拦()) return
     onSend(composePrompt(value, [...refs, ...附件引用(附件)]))
     setRefs([])
     set附件([])
@@ -195,6 +229,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
       if (busy) {
+        if (图片被拦()) return
         if (value.trim() !== '' || refs.length > 0 || 附件.length > 0) {
           onQueue?.(composePrompt(value, [...refs, ...附件引用(附件)]))
           setRefs([])
@@ -244,8 +279,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                   <span className="att-tag bad">失败</span>
                 ) : 是文本 ? (
                   <span className="att-tag ok">可读</span>
+                ) : 是图片附件(item) ? (
+                  <span className="att-tag muted">图片</span>
                 ) : (
-                  <span className="att-tag warn">非文本 · 模型读不到</span>
+                  <span className="att-tag warn">非文本 · 只落盘</span>
                 )}
                 {item.state === 'uploading' ? <span className="spinner" /> : null}
                 <button
@@ -344,6 +381,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           添加文件(图片.map((file, index) => new File([file], 粘贴文件名(now, index), { type: file.type })))
         }}
       />
+
+      {图片提示 === null ? null : (
+        <div className="att-error">
+          <div className="att-error-title">
+            <b>{图片提示}</b>
+          </div>
+          <div className="att-error-line dim">换一个声明了图片输入的模型，或先把图片移除。</div>
+        </div>
+      )}
 
       {失败附件.length === 0 ? null : (
         <div className="att-error">

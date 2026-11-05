@@ -3966,14 +3966,14 @@ web 全套 119 条全绿；`npm run typecheck` 0；`npm run build -w @daluo/web`
 | 上传入口（`+`） | 打开原生文件选择器（`multiple`），选中的文件以**原始字节** `POST /upload?name=<basename>`；服务端落 `<工作区>/.daluo/uploads/`（不覆盖、重名加后缀、不逐次审批）。成功后才拿到真路径，之前发送键置灰——不编造路径、不编进度条（`fetch` 无上传进度事件，收件箱上限只有 1 MiB） |
 | 拖拽 | **整个中列**都是投递区（`.view` 上挂 `dragenter/over/dragleave/drop`，深度计数防子元素抖动）；悬停出「松开上传到 `.daluo/uploads/`」遮罩；drop 后每个 `DataTransferItem` 走同一个 `/upload`——三条入口共用一套校验/命名/落盘 |
 | 粘贴截图 | 输入卡 `paste` 里取 `image/*`，命名 `粘贴图片-HHMMSS.png`（同一时刻多张加 `-N`，服务端再兜重名后缀），走同一个 `/upload`；非图片粘贴不拦（照常插文本） |
-| 芯片（两结局如实） | `textLike:true` ⇒ `▤` + 名字 + 字节 + 「可读」；`textLike:false` ⇒ 真缩略图（`GET /file/raw?path=`）+ 名字 + 字节 + 「非文本 · 模型读不到」。`uploading` 转圈且发送键置灰；失败芯片留原地（不静默丢）并标「失败」 |
+| 芯片（两结局如实） | `textLike:true` ⇒ `▤` + 名字 + 字节 + 「可读」；`textLike:false` ⇒ 真缩略图（`GET /file/raw?path=`）+ 名字 + 字节；图片标「图片」，其他非文本标「非文本 · 只落盘」（2026-11-05 补丁：不再说「模型读不到」）。`uploading` 转圈且发送键置灰；失败芯片留原地（不静默丢）并标「失败」 |
 | 发送 | 发送那一刻 `composePrompt(value, [...refs, ...附件引用(附件)])`：`ok` 附件按 `path` 去重后并成 `@.daluo/uploads/…`（只发附件、没打字时正文就是那行提及）；发送后芯片清空；气泡里由 `splitMentions` 高亮。运行中 Enter 入队同样先并正文，不丢附件引用 |
 | 失败 | 413 / 400 / 401 / 409 / 网络错误**照转服务端原话**（不是「上传失败」）：芯片标「失败」，输入卡内 `.att-error` 列第一条原话 + 其余逐条，并写另一条真路「大文件请直接放进工作区再用 `@` 引用（cp 一次，没有中间层）；空文件不上传」；有失败/上传中附件时不能发送 |
 | 移除 | `✕` 只去掉本次输入里的引用，**不删磁盘文件**（`.daluo/uploads/` 里的文件仍在；删除是工作区写面，要走审批，本模块不做），`title` 里写明 |
 | 深浅色 | 芯片/标签/错误条/拖拽遮罩全部走既有 token（`--panel-2/--border/--green/--amber/--red/--accent-soft`），暗色不另配一套 |
 
 **边界（如实记）**：
-1. **非文本的模型可见不做**：图片只是工作区文件（可缩略/预览），`/file` 对它是真 415（`… 不是 UTF-8 文本`），模型 `read_file` 拿不到内容；要让它「看见」得改 `message/user` 的 `content: z.string()` 契约，单列（`spec/attachments.md` Out of Scope 第 1 条）。
+1. **非文本随请求发送不做**：图片只是工作区文件（可缩略/预览），`/file` 对它是真 415（`… 不是 UTF-8 文本`），本模块只发 `@path`——**不是模型读不了图**（core/TUI 的 `message/user.images` + `planUserImages` 已支持，模型是多模态的），是 Web 这条链路没把字节并进请求。要接得改 `ChatRequest` + 发送链路，单列（`spec/attachments.md` Out of Scope 第 1 条）。
 2. **上限与请求体同源（1 MiB）**：413 原话 + `cp` 另一条路，不给 `/upload` 开大 body 特例。
 3. **删除不做**：上传是「只能往收件箱添新、永不覆盖」的窄写面，所以不逐次审批；删除已上传文件是改工作区写面，要走审批。
 4. **粘贴入口**：`spec/attachments.md` 原把「拖拽之外的入口」列为 Out of Scope，本模块按用户审批接上「粘贴截图」这一条（仍是同一个 `/upload`）；摄像头等其他入口仍不做。
@@ -3981,5 +3981,20 @@ web 全套 119 条全绿；`npm run typecheck` 0；`npm run build -w @daluo/web`
 6. **拖拽整目录不支持**：`DataTransfer` 只给目录项、没有字节；拖进来的目录会被浏览器忽略（不报假成功）。
 
 **判据**：web `attachments.test.ts` 8 条（`格式化字节` B/KB/MB；`粘贴文件名` 时间戳+序号；`附件引用` 只算 ok、去重、uploading/failed 不算；`可以发送` 正文/引用/附件任一 + 上传中/失败拦截；`上传附件` URL 编码 + method/body 原样 + 413 服务端原话透传）；web 全套 127 条全绿；`npm run typecheck` 0；`npm run build -w @daluo/web`；`npm run check` 全绿。
-**活体 CDP**（真 serve + 真工作区 `/tmp/m16-demo`，1440×900）：`+` 传 89 B 文本 → 芯片「可读」；传真 PNG → 芯片「非文本 · 模型读不到」且缩略图 `naturalWidth > 0`（真 `/file/raw`）；传 1.2 MB → 芯片「失败」+ 输入卡内 413 原话 + 发送键置灰；拖拽悬停出遮罩、drop 后 `m16-dropped.txt` 真落盘；粘贴截图 → `粘贴图片-110040.png` 真上传；发送后 `message/user` 文本 = `只回一个字：好\n\n@.daluo/uploads/m16-send-check.txt`，气泡 `.mention` 高亮，模型真 `read_file` 后回「好」；只发图片（不打字）后 `message/user` = `@.daluo/uploads/m16-only-image.png`，模型回复原话「read_file 拒绝二进制，我也没有能看图的工具，所以不能说『看过了』」——「非文本·模型读不到」这条不是 UI 文案，是模型侧事实；暗色芯片/遮罩正常、控制台零错误。
+**活体 CDP**（真 serve + 真工作区 `/tmp/m16-demo`，1440×900）：`+` 传 89 B 文本 → 芯片「可读」；传真 PNG → 芯片「非文本 · 模型读不到」且缩略图 `naturalWidth > 0`（真 `/file/raw`）；传 1.2 MB → 芯片「失败」+ 输入卡内 413 原话 + 发送键置灰；拖拽悬停出遮罩、drop 后 `m16-dropped.txt` 真落盘；粘贴截图 → `粘贴图片-110040.png` 真上传；发送后 `message/user` 文本 = `只回一个字：好\n\n@.daluo/uploads/m16-send-check.txt`，气泡 `.mention` 高亮，模型真 `read_file` 后回「好」；只发图片（不打字）后 `message/user` = `@.daluo/uploads/m16-only-image.png`，模型回复原话「read_file 拒绝二进制…不能说『看过了』」——那是**请求里没有图**的结果，不是模型没有视觉能力（2026-11-05 补丁已把「模型读不到」的措辞改掉）；暗色芯片/遮罩正常、控制台零错误。
+
+**模块 16 补丁（2026-11-05 用户裁定）：「本模型不支持图片」发送提示**
+
+用户口径原文：「不用，发送消息的时候，直接提示，本模型不支持图片就行，不需要其他的东西」（否掉了整片「多模态输入 + 选择模型勾输入类型」的设计；只保留发送前这一道提示，图片发送链路不扩）。此前模块 16 的「非文本 · 模型读不到」是**错误归因**：模型是多模态的、core/TUI 早已支持用户附图（`UserImage` + `message/user.images` + `planUserImages` → `[text, image_url…]`，TUI 刀72 已用），断点在 Web 没把图并进请求。
+
+| 面 | 落地 |
+|---|---|
+| 能力来源 | `GET /models` 新增 `currentVision: boolean`：规则落在 core 的 `visionForModel(当前提供方, 当前模型)`（`session/user-config.ts`，与 `windowTokensForModel` 同处）——**当前提供方下该模型的 `vision` > 当前提供方的 `vision` > `false`（fail-closed）**；用户配置为空时退回运行连接的 `llmRef.supportsVision`。**为什么是「当前提供方」**：换模型 = 在同一个连接上换 `model`（`/session-model` 换提供方是另一次显式选择），连接还是那一条，能力位就该在那条里找；与 CLI 生成 `DALUO_LLM_VISION` / `DALUO_LLM_VISION_MODELS` 同口径 |
+| 发送闸 | Web 输入卡在**发送那一刻**（Enter、发送键、运行中 Enter 入队）检查：本次输入含图片附件（`File.type` 为 `image/*`；缺省看扩展名 png/jpe?g/gif/webp/avif/bmp/heic/heif）且 `currentVision === false` ⇒ **不发**、草稿与附件原样保留，输入卡内显示红条「本模型不支持图片」+「换一个声明了图片输入的模型，或先把图片移除。」 |
+| 未知不拦 | `currentVision` 取不到（`/models` 失败/未加载）⇒ **不拦**：不拿「未知」当拒绝，提示必须有依据 |
+| 芯片文案 | 「可读」不变；图片 ⇒ 「图片」；其他非文本 ⇒ 「非文本 · 只落盘」——去掉「模型读不到」的能力断言 |
+| 测试 | core `vision-for-model.test.ts` 6 条（模型级压提供方级两个方向 / 未声明随提供方 / 清单外随提供方兜底 / 关掉的条目不算 / 无提供方 = undefined）；server `model-vision.test.ts` 3 条（模型级 true / 模型级 false / 换提供方后提供方级兜底）；web `attachments.test.ts` +5 条（图片识别 2 / 发送闸 3：不支持且带图 ⇒ 提示；支持或未知 ⇒ 不拦；无图 ⇒ 不拦） |
+| 活体 CDP | 非 vision 配置真 serve：粘贴截图 → 芯片「图片」；点发送 ⇒ 不新建会话、红条「本模型不支持图片」、草稿与附件保留；vision 配置同样操作 ⇒ 无提示（发送链路仍是模块 16 的 `@path`） |
+
+**边界（补丁同样如实记）**：这道闸只管「模型没声明图片输入」这一种情况；**声明了图片输入的模型，本次仍不会收到图字节**（发送链路还是 `@path`）——要让图真进请求得改 `ChatRequest`/`RunInput.images`，是另一片（用户本次明确「不需要其他的东西」）。
 **同 commit 修一个模块 15 遗留**：`EmptyView` 的 `onSend` 忽略 `Composer` 已合成的正文（`send()` 用 `draft.trim()` 覆盖），空态发 `@` 引用/附件时提及被丢掉；改成收到什么发什么（`send(text)`），真活体验证见上。

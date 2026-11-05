@@ -172,6 +172,27 @@ export function charsPerTokenForModel(provider: ProviderEntry | undefined, model
   return provider.charsPerToken
 }
 
+/**
+ * 这个模型声明了图片输入没有（2026-11-05 用户裁定「本模型不支持图片」的发送闸用的就是它）。
+ *
+ * 口径：**当前提供方下该模型的 `vision` > 当前提供方的 `vision` > false（fail-closed）**——
+ * 与 CLI 生成 `DALUO_LLM_VISION_MODELS` / `DALUO_LLM_VISION` 同源（`cli/user-config.ts`），
+ * 也与「换模型 = 在同一个连接上换 model」这条实际发送语义一致：连接还是当前提供方那条，
+ * 能力位就该在当前提供方里找。**模型级优先**的理由和窗口一样：视觉是模型属性，同一家可以一个能看、一个不能。
+ * `undefined` 只用于「用户配置里一个提供方都没有」——交给调用方退回运行连接自己的能力位。
+ * 只认**启用**的条目：关掉的模型不该还能凭它影响提示。
+ */
+export function visionForModel(provider: ProviderEntry | undefined, model: string | undefined): boolean | undefined {
+  if (provider === undefined) return undefined
+  const name = (model ?? '').trim()
+  if (name !== '') {
+    const hit = (provider.models ?? []).find((m) => m.name === name && m.enabled !== false)
+    if (hit?.vision !== undefined) return hit.vision === true
+  }
+  if (provider.vision !== undefined) return provider.vision === true
+  return false
+}
+
 /** 当前提供方（**唯一规则**：activeProviderId 指的那条；缺省/悬空时取第一条）。 */
 export function activeProvider(config: UserConfig): ProviderEntry | undefined {
   const list = config.providers ?? []
