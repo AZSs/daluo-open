@@ -730,7 +730,7 @@ body[data-theme="dark"] .board { color: #ececee; }
 <body>
 <div class="board">
   <div class="board-head">
-    <h1>模块 16 · 附件真上传：文件 / 拖拽 / 粘贴<span class="pg-tag todo">待点头</span></h1>
+    <h1>模块 16 · 附件真上传：文件 / 拖拽 / 粘贴<span class="pg-tag done">已定稿 · 已落地</span></h1>
     <p>输入卡的 <code>+</code> 现在还是<b>假的</b>：点一下从 <code>data.ts</code> 里拿一个写死的文件名塞进 chips，发送时丢掉。这一片把它接到服务端已有的 <code>POST /upload</code>：<b>原样字节落盘</b>到 <code>&lt;工作区&gt;/.daluo/uploads/</code>，发送时变成正文里的 <code>@path</code> 提及——<b>零契约变更</b>，模型自己 <code>read_file</code>（日志里留痕）。</p>
     <div class="meta">服务端端点已齐：<code>POST /upload?name=</code>（body = 原始字节；1 MiB 与请求体上限同源；不覆盖、重名加后缀；响应带 <code>textLike</code>）/ <code>GET /file</code>（只回文本，非文本 415）/ <code>GET /file/raw</code>（真字节，图片可预览）。数据取自真 serve（工作区 <code>/tmp/m16-demo</code>）的四次真上传 + 真 <code>/chat</code> 一轮后的 <code>/thread</code>；样式逐字取自 <code>app.css</code>。<code>?only=N</code> 逐帧、<code>?theme=dark</code> 暗色。</div>
   </div>
