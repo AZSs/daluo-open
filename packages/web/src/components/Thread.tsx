@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { fetchForkAnchors, fetchTurnChanges, type AnswerBody, type AskData, type ThreadData, type ThreadToolCallData, type ThreadTurnData, type TurnChangesData, type TurnChangeTurnData } from '../api.ts'
+import { splitMentions } from '../composerMentions.ts'
 import { renderMarkdown } from '../markdown.tsx'
 import { assistantAnchor, canFork } from '../sessionAdmin.ts'
 import { 分块, 回合收尾 } from '../threadGroups.ts'
@@ -407,7 +408,15 @@ export function Thread({ view, loading, error, liveText, visible, onLoadEarlier,
                   </div>
                 )}
                 <div>
-                  <div className="user-bubble">{block.turn.text}</div>
+                  <div className="user-bubble">
+                    {splitMentions(block.turn.text).map((segment, segmentIndex) =>
+                      segment.mention ? (
+                        <span className="mention" key={`m-${String(segmentIndex)}`}>{segment.text}</span>
+                      ) : (
+                        <span key={`t-${String(segmentIndex)}`}>{segment.text}</span>
+                      ),
+                    )}
+                  </div>
                   <div className="user-meta">
                     {block.turn.ts === undefined ? null : <span>{new Date(block.turn.ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span>}
                   </div>
@@ -466,16 +475,6 @@ export function Thread({ view, loading, error, liveText, visible, onLoadEarlier,
       {questions.map((ask) => <QuestionCard ask={ask} key={ask.id} onAnswer={onAnswer} />)}
       {expired.map((record) => <ExpiredAskCard record={record} key={`${record.id}-${String(record.atMs)}`} />)}
 
-      {view.inbox.pending.length === 0 ? null : (
-        <div className="statusline">
-          {view.inbox.pending.map((item) => (
-            <span className="queue" key={item.id}>
-              <span className="g">≡</span>
-              {item.content.length > 24 ? `${item.content.slice(0, 24)}…` : item.content}
-            </span>
-          ))}
-        </div>
-      )}
     </>
   )
 }

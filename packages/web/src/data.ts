@@ -70,21 +70,6 @@ export const fileTree: readonly FileNode[] = [
   { name: 'tech-stack.md', kind: 'file', depth: 1 },
 ]
 
-/** 输入卡 `@` 候选（样例：工作区文件索引 + 最近文件 + 编辑器选区）。 */
-export interface MentionCandidate {
-  readonly icon: string
-  readonly name: string
-  readonly tag: string
-  readonly kind: 'file' | 'selection'
-}
-
-export const mentionCandidates: readonly MentionCandidate[] = [
-  { icon: '▤', name: 'packages/web/src/App.tsx', tag: '最近', kind: 'file' },
-  { icon: '▤', name: 'packages/web/src/components/Composer.tsx', tag: 'src', kind: 'file' },
-  { icon: '▤', name: 'spec/web-ui.md', tag: 'spec', kind: 'file' },
-  { icon: '◻', name: '选中文本 · 3 行（来自编辑器）', tag: '选区', kind: 'selection' },
-]
-
 /** 输入卡 `/` 命令表（与 TUI 键位表 / 帮助同源，接运行时后由同一份表驱动）。 */
 export interface SlashCommand {
   readonly name: string

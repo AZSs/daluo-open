@@ -21,5 +21,7 @@
 
 | `module14-session-admin.html` | 模块 14：会话管理 + 侧栏深化 —— 行菜单收敛（重命名 / 置顶 / 复制链接 ｜ 标签… / 归档 ｜ 删除）/ 标签行内胶囊 + 编辑弹层 / 已归档折叠区（取消归档）/ 归档二次确认（中性·可恢复）/ **消息级分叉**（hover 浮现：用户气泡上方「从这句分叉」+ 助手动作行末尾「从这条回答分叉」，锚点 = 消息 seq）/ 分叉完成（切到新会话 + 「已分叉」弹窗：原话 + 轮次 / seq / 时间 / 源会话）/ 分叉失败（真 400 原话挂在消息下）/ 暗色；数据取自真 serve（`/tmp/m14-demo`，9 份真实会话拷贝）跑真 `rename / archive / labels / fork` 后抓的 `/sessions` + `/thread` + `/sessions/anchors`（255 锚点）快照，样式逐字取自 `app.css`（`?only=N` 逐帧看、`?theme=dark` 暗色） | **已落地**（2026-11-05；用户定稿：分叉做到消息上、导出不做、归档与标签按原型、完成后切新会话 + 弹窗；按钮位置采纳「两边 hover 浮现」+ 两种前缀语义。实现与 spec 同 commit，见 `spec/web-ui.md` 模块 14） |
 
+| `module15-mentions-queue.html` | 模块 15：输入区补全（**已落地**）—— `@` 引用真候选（`GET /refs?query=`：空查询先目录、20 条/50k 截断如实报 / 输入过滤真排名 / 空候选与错误照写）/ 引用芯片（目录尾斜杠、超长省略、可移除）/ 发送时引用写回正文（`@path` 留在 `message/user`，用户气泡等宽高亮）/ 输入队列卡片（头部「N 条排队消息」+ 折叠、行 = 编号 + 内容 + 编辑·删除·↑、行内编辑、底部 `⌘/Ctrl+Enter 插话发送全部排队消息`、`steering` 项标「插话」）/ 展开 / 折叠与空态 / 边界（空候选 + `remove` 未知 id 真 400）/ 暗色；数据取自真 serve 抓的 `/refs` 五组候选 + 真 `POST /queue` 两条（queued + steering），样式逐字取自 `app.css`（`?only=N` 逐帧看、`?theme=dark` 暗色） | **已落地**（2026-11-05；用户回图定队列样式「队列做成这样就行了」；实现 `Composer.tsx` + `QueueDock.tsx` + `composerMentions.ts` + `ConversationView.tsx`，见 `spec/web-ui.md` 模块 15） |
+
 约定：字形沿用 TUI（`❯ ● ✻ ◌ ✓ ◆`，来源 `packages/cli/src/tui/layout.ts` 的 `GLYPH`）；目录/分支在输入卡下方的环境条；
 尺寸口径：侧栏 272 / 中列内容 812 / 右栏 320；输入卡圆角 24、发送键 32；亮暗两档一致。

@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { answerAsk, fetchRunning, setSessionProfile, type AnswerBody } from '../api.ts'
+import { editQueued, enqueueInput, removeQueued, steerQueued } from '../sessionInput.ts'
 import { useTaskPanels } from '../useTaskPanels.ts'
 import type { PanelKind } from '../taskPanels.ts'
 import type { ThreadState } from '../useThread.ts'
 import { PermissionBar, type ExpiredAsk } from './AskCards.tsx'
 import { PanelChips, TaskPanelPopover } from './TaskPanels.tsx'
 import { Composer } from './Composer.tsx'
+import { QueueDock } from './QueueDock.tsx'
 import { Thread } from './Thread.tsx'
 import { TopBar } from './TopBar.tsx'
 
@@ -43,6 +45,8 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
   // 409（来晚了/回合已结束）的确认留痕：用户定稿「过期卡留在消息流里可追溯」。
   const [expired, setExpired] = useState<readonly ExpiredAsk[]>([])
   const [profileError, setProfileError] = useState<string | null>(null)
+  // 队列操作失败的服务端原话（卡片里就地显示，不换通用文案）。
+  const [queueError, setQueueError] = useState<string | null>(null)
   // 模块 13：顶栏三个读数 + 弹层（团队 / 子智能体 / 后台任务）。数据轮询在 hook 里（4s）。
   const panels = useTaskPanels(session)
   const [panel, setPanel] = useState<PanelKind | null>(null)
@@ -99,14 +103,48 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
     }
   }, [session])
 
-  const submit = (): void => {
-    const text = draft.trim()
-    if (text === '') return
+  const submit = (text: string): void => {
+    const trimmed = text.trim()
+    if (trimmed === '') return
     setDraft('')
     setSeconds(0)
     setSending(true)
-    void onSend(text).finally(() => {
+    void onSend(trimmed).finally(() => {
       setSending(false)
+    })
+  }
+
+  /** 队列操作统一收口：失败把服务端原话留在卡片里；成功后重取 fold 投影（不维护影子队列）。 */
+  const 队列 = async (run: () => Promise<void>): Promise<void> => {
+    setQueueError(null)
+    try {
+      await run()
+      await thread.reload()
+    } catch (error) {
+      setQueueError(error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  /** 运行中 Enter：草稿入队（缺省 `queued`），清空输入卡。 */
+  const 入队 = (text: string): void => {
+    if (session === null) return
+    const content = text.trim()
+    if (content === '') return
+    setDraft('')
+    void 队列(async () => {
+      await enqueueInput(session, content)
+    })
+  }
+
+  /** ⌘/Ctrl+Enter：把排队项全部改档为插话发送（`steering`，下一轮 request 前逐条投递）。 */
+  const 插话全部 = (): void => {
+    if (session === null) return
+    const pending = thread.view?.inbox.pending ?? []
+    if (pending.length === 0) return
+    void 队列(async () => {
+      for (const item of pending) {
+        if (item.placement !== 'steering') await steerQueued(session, item.id, 'steering')
+      }
     })
   }
 
@@ -197,6 +235,17 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
           <PermissionBar ask={permission} count={permissions.length} onAnswer={应答} />
         )}
 
+        {session === null ? null : (
+          <QueueDock
+            pending={thread.view?.inbox.pending ?? []}
+            onEdit={async (id, content) => { await 队列(async () => { await editQueued(session, id, content) }) }}
+            onRemove={async (id) => { await 队列(async () => { await removeQueued(session, id) }) }}
+            onSteer={async (id) => { await 队列(async () => { await steerQueued(session, id, 'steering') }) }}
+          />
+        )}
+        {/* 队列操作的失败原话：独立于卡片（待发项被清空时卡片会消失，错误不能跟着消失） */}
+        {queueError === null ? null : <div className="q-error standalone">{queueError}</div>}
+
         {busy ? (
           <div className="composer-status">
             <span className="g g-run">◌</span> 运行中 · {seconds}s
@@ -215,6 +264,8 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
           onProfile={切档}
           busy={busy}
           onSend={submit}
+          onQueue={入队}
+          onInterjectAll={插话全部}
           onStop={() => {
             setSending(false)
             onStop()

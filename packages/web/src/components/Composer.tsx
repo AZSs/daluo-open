@@ -1,17 +1,23 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { demoAttachments, mentionCandidates, modelOptions, slashCommands } from '../data.ts'
+import { demoAttachments, modelOptions, slashCommands } from '../data.ts'
+import { fetchRefs, type RefCandidate } from '../sessionInput.ts'
+import { composePrompt, refLabel, type MentionRef } from '../composerMentions.ts'
 
 interface ComposerProps {
   readonly value: string
   readonly onChange: (value: string) => void
-  readonly onSend: () => void
+  /** 发送（正文已把引用并进去；`composePrompt` 保证 `@path` 留在消息里）。 */
+  readonly onSend: (text: string) => void
   readonly contextLabel: string
   readonly empty?: boolean
   /** 运行中：发送键变 ■ 停止，Enter 改为入队。 */
   readonly busy?: boolean
   readonly onStop?: () => void
-  readonly onQueue?: () => void
+  /** 运行中 Enter：把当前草稿入队（`op:'add'`，默认 queued）。 */
+  readonly onQueue?: (text: string) => void
+  /** 运行中 ⌘/Ctrl+Enter：把排队项全部改档为插话发送（`op:'steer'`）。 */
+  readonly onInterjectAll?: () => void
   /** 会话权限档（undefined = 跟随缺省档）；传了才显示切换 chip。 */
   readonly profile?: 'read-only' | 'workspace' | 'danger-full'
   /** 切档：由页面写 `policy/profile`（危险档的二次确认在输入卡里做）。 */
@@ -23,14 +29,19 @@ type Menu =
   | { readonly kind: 'slash'; readonly query: string }
 
 /** 输入卡：多行自适应 + 附件/引用 chips + `@`/`/` 菜单 + 模型选择 + 发送/停止。 */
-export function Composer({ value, onChange, onSend, contextLabel, empty = false, busy = false, onStop, onQueue, profile, onProfile }: ComposerProps) {
+export function Composer({ value, onChange, onSend, contextLabel, empty = false, busy = false, onStop, onQueue, onInterjectAll, profile, onProfile }: ComposerProps) {
   const [profileMenu, setProfileMenu] = useState(false)
   const [确认危险, set确认危险] = useState(false)
   const textarea = useRef<HTMLTextAreaElement>(null)
   const [attachments, setAttachments] = useState<readonly string[]>([])
-  const [refs, setRefs] = useState<readonly string[]>([])
+  const [refs, setRefs] = useState<readonly MentionRef[]>([])
   const [menu, setMenu] = useState<Menu | null>(null)
   const [menuIndex, setMenuIndex] = useState(0)
+  // `@` 候选来自服务端 `GET /refs?query=`（真遍历工作区，不再用 data.ts 的演示数据）。
+  const [candidates, setCandidates] = useState<readonly RefCandidate[]>([])
+  const [refsTruncated, setRefsTruncated] = useState(false)
+  const [refsError, setRefsError] = useState<string | null>(null)
+  const [refsLoading, setRefsLoading] = useState(false)
   const [model, setModel] = useState('deepseek-v4')
   const [modelMenu, setModelMenu] = useState(false)
 
@@ -45,12 +56,43 @@ export function Composer({ value, onChange, onSend, contextLabel, empty = false,
     el.style.height = `${String(Math.min(el.scrollHeight, 220))}px`
   }, [value])
 
-  const mentionList = menu?.kind === 'mention' ? mentionCandidates.filter((item) => item.name.includes(menu.query)) : []
+  const mentionList = menu?.kind === 'mention' ? candidates : []
   const slashList = menu?.kind === 'slash' ? slashCommands.filter((item) => item.name.includes(menu.query)) : []
   const canSend = value.trim() !== '' || refs.length > 0
 
-  const insertMention = (name: string): void => {
-    setRefs((current) => (current.includes(name) ? current : [...current, name]))
+  // 菜单打开期间按输入串查候选：120ms 防抖 + 只认最后一次（过期的响应直接丢）。
+  useEffect(() => {
+    if (menu?.kind !== 'mention') return
+    const query = menu.query
+    let alive = true
+    setRefsLoading(true)
+    const timer = setTimeout(() => {
+      void fetchRefs(query)
+        .then((data) => {
+          if (!alive) return
+          setCandidates(data.candidates)
+          setRefsTruncated(data.truncated)
+          setRefsError(null)
+        })
+        .catch((error: unknown) => {
+          if (!alive) return
+          setCandidates([])
+          setRefsTruncated(false)
+          setRefsError(error instanceof Error ? error.message : String(error))
+        })
+        .finally(() => {
+          if (alive) setRefsLoading(false)
+        })
+    }, 120)
+    return () => {
+      alive = false
+      clearTimeout(timer)
+    }
+  }, [menu])
+
+  const insertMention = (candidate: RefCandidate): void => {
+    const ref: MentionRef = { path: candidate.path, kind: candidate.kind }
+    setRefs((current) => (current.some((item) => item.path === ref.path) ? current : [...current, ref]))
     onChange(value.replace(/@([^\s@]*)$/, ''))
     setMenu(null)
     focus()
@@ -64,10 +106,6 @@ export function Composer({ value, onChange, onSend, contextLabel, empty = false,
 
   const handleChange = (next: string): void => {
     onChange(next)
-    if (busy) {
-      setMenu(null)
-      return
-    }
     const mention = /@([^\s@]*)$/.exec(next)
     if (mention !== null) {
       setMenu({ kind: 'mention', query: mention[1] ?? '' })
@@ -80,6 +118,12 @@ export function Composer({ value, onChange, onSend, contextLabel, empty = false,
       return
     }
     setMenu(null)
+  }
+
+  const 发送 = (): void => {
+    onSend(composePrompt(value, refs))
+    setRefs([])
+    setAttachments([])
   }
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>): void => {
@@ -103,20 +147,28 @@ export function Composer({ value, onChange, onSend, contextLabel, empty = false,
       if (event.key === 'Enter' || (event.key === 'Tab' && menu.kind === 'slash')) {
         if (list.length === 0) return
         event.preventDefault()
-        const picked = list[menuIndex] ?? list[0]
-        if (picked === undefined) return
-        if (menu.kind === 'mention') insertMention(picked.name)
-        else insertSlash(picked.name)
+        if (menu.kind === 'mention') {
+          const picked = mentionList[menuIndex] ?? mentionList[0]
+          if (picked !== undefined) insertMention(picked)
+        } else {
+          const picked = slashList[menuIndex] ?? slashList[0]
+          if (picked !== undefined) insertSlash(picked.name)
+        }
         return
       }
+    }
+    if (event.key === 'Enter' && !event.shiftKey && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault()
+      onInterjectAll?.()
+      return
     }
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
       if (busy) {
-        if (value.trim() !== '') onQueue?.()
+        if (value.trim() !== '') onQueue?.(value)
         return
       }
-      if (canSend) onSend()
+      if (canSend) 发送()
     }
   }
 
@@ -124,15 +176,15 @@ export function Composer({ value, onChange, onSend, contextLabel, empty = false,
     <div className={empty ? 'composer empty-composer' : 'composer'}>
       {refs.length > 0 || attachments.length > 0 ? (
         <div className="chips">
-          {refs.map((name) => (
-            <span className="att" key={`ref-${name}`}>
+          {refs.map((ref) => (
+            <span className="att" key={`ref-${ref.path}`}>
               <span className="g">@</span>
-              {name}
+              <span className="att-path">{refLabel(ref)}</span>
               <button
                 className="x"
                 title="移除引用"
                 onClick={() => {
-                  setRefs((current) => current.filter((item) => item !== name))
+                  setRefs((current) => current.filter((item) => item.path !== ref.path))
                 }}
               >
                 ✕
@@ -166,18 +218,21 @@ export function Composer({ value, onChange, onSend, contextLabel, empty = false,
           {mentionList.map((candidate, index) => (
             <button
               className={index === menuIndex ? 'menu-item sel' : 'menu-item'}
-              key={candidate.name}
+              key={`${candidate.kind}-${candidate.path}`}
               onMouseDown={(event) => {
                 event.preventDefault()
-                insertMention(candidate.name)
+                insertMention(candidate)
               }}
             >
-              <span className="g">{candidate.icon}</span>
-              {candidate.name}
-              <span className="key">{candidate.tag}</span>
+              <span className="g">{candidate.kind === 'directory' ? '◻' : '▤'}</span>
+              <span className="path">{refLabel(candidate)}</span>
+              {candidate.kind === 'directory' ? <span className="key">目录</span> : null}
             </button>
           ))}
-          {mentionList.length === 0 ? <div className="menu-item">没有匹配的文件</div> : null}
+          {refsError !== null ? <div className="menu-item empty">候选取不到：{refsError}</div> : null}
+          {refsError === null && mentionList.length === 0 && !refsLoading ? <div className="menu-item empty">没有匹配的路径</div> : null}
+          {refsLoading ? <div className="menu-item empty">查工作区…</div> : null}
+          {refsTruncated ? <div className="menu-foot">结果可能被截断（遍历到 5 万条上限就停）——先打几个字符收窄</div> : null}
         </div>
       ) : null}
 
@@ -343,7 +398,7 @@ export function Composer({ value, onChange, onSend, contextLabel, empty = false,
             ■
           </button>
         ) : (
-          <button className="send" title="发送" aria-label="发送" disabled={!canSend} onClick={onSend}>
+          <button className="send" title="发送" aria-label="发送" disabled={!canSend} onClick={发送}>
             <span className="g" style={{ fontSize: '16px' }}>
               ↵
             </span>
