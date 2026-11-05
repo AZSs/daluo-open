@@ -34,7 +34,7 @@ describe('run：--resume 缺值 fail loud（接线）', () => {
 describe('run：全部 usage 出口都走 CliUsageError（不留绕开分类器的缝）', () => {
   const src = readFileSync(join(cliSrc, 'run.ts'), 'utf8')
 
-  it('★ 五处用法错逐一对上「抛 CliUsageError」（少一处就退回 stderr-only）', () => {
+  it('★ 六处用法错逐一对上「抛 CliUsageError」（少一处就退回 stderr-only）', () => {
     // 出口清单（2026-10-22 取证：grep -n 'CliUsageError(' src/run.ts）——
     // 新增用法错请同步这张表，并让源码形态保持「直接 throw」。
     const 出口: readonly [string, string][] = [
@@ -42,6 +42,7 @@ describe('run：全部 usage 出口都走 CliUsageError（不留绕开分类器�
       ['--output-format 缺值', 'if (formatMissing !== undefined) throw new CliUsageError(formatMissing)'],
       ['--output-format 非法值', 'throw new CliUsageError(error instanceof Error ? error.message : String(error))'],
       ['--resume 缺值', 'if (resumeMissing !== undefined) throw new CliUsageError(resumeMissing)'],
+      ['--persona 缺值', 'if (personaMissing !== undefined) throw new CliUsageError(personaMissing)'],
       ['serve --cwd 缺值', "throw new CliUsageError('`daluo serve --cwd` 后面要给一个目录')"],
     ]
     // 计数先钉住：新增出口而不进表时这条会红（防止「表追不上代码」）

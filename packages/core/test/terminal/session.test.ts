@@ -65,6 +65,9 @@ describe('终端启动规格与受控环境（纯函数）', () => {
   it('★ 真 PTY：会话在 PTY 上跑（isatty=yes、真行列、job control 是真的）；rc 里不再要那两套 hack', async () => {
     const pty = loadPty()
     if (pty === null) return // 没装 node-pty（CI 干净容器）：这条跳过，管道档另有用例
+    // Windows 的 ConPTY 需要附着控制台：无 TTY 的作业里 spawn 会让它的 console-list 助手
+    // `AttachConsole failed` 崩掉并拖死 worker（POSIX 不看这条）。
+    if (process.platform === 'win32' && process.stdout.isTTY !== true) return
     const t = await session({ shell: '/bin/zsh', env: { SHELL: '/bin/zsh' }, cols: 100, rows: 24 })
     try {
       expect(t.usesPty, '真 PTY 起来了').toBe(true)
@@ -101,14 +104,14 @@ describe('终端启动规格与受控环境（纯函数）', () => {
 
   it('★ rc 拼装：**先 source 他自己的 rc**，再挂就绪标记，最后合并两条流（一条命令都不注入）', () => {
     const bash = rcContent({ dialect: 'bash', home: '/tmp/home' })
-    expect(bash).toContain('. "/tmp/home/.bashrc"')
+    expect(bash).toContain(`. "${join('/tmp/home', '.bashrc')}"`)
     expect(bash).toContain('PROMPT_COMMAND="set +m; printf')
     expect(bash, '关 job control 要**每轮都做一次**（只在 rc 里关不够：交互式 shell 会把 monitor 弄回来，'
       + '前台命令就自己开进程组、组信号打不到它——实测 sleep 照样跑满 30s）').toContain('set +m')
     expect(bash.trimEnd().endsWith('exec 2>&1'), '两条流并成一条（真终端就只有一条）').toBe(true)
     const zsh = rcContent({ dialect: 'zsh', home: '/tmp/home' })
     expect(zsh, 'zsh 那条同理，钩子函数里也要关').toContain('unsetopt monitor 2>/dev/null; printf')
-    expect(zsh).toContain('. "/tmp/home/.zshrc"')
+    expect(zsh).toContain(`. "${join('/tmp/home', '.zshrc')}"`)
     expect(zsh).toContain('precmd_functions+=(__daluo_mark)')
     expect(zsh, 'zsh 那套“输出结尾标记”要关掉').toContain('unsetopt prompt_sp prompt_cr')
     expect(zsh).toContain('unsetopt monitor')

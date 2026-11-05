@@ -352,6 +352,14 @@ Windows 上 `/bin/bash` 硬编码、Linux 沙箱的 userns 限制。**这些现�
 
 **本地闸不受影响**：`pre-commit` 仍跑完整 `npm run check`（这是撤 CI 之后唯一的自动闸）。
 
+**2026-11-01 补记（撤 CI 的代价现形）**：在 Windows 开发机上真跑 `npm run check` 才发现它**起不来** ——
+`scripts/typecheck.ts` 用 `spawn('npx')`，Windows 只有 `npx.cmd`，Node 20+ 无 shell 拒绝 `.cmd` ⇒ ENOENT；
+绕过之后全量 vitest 81 条红（33 文件），其中 4 条是产品缺陷（JSONL 回滚在 win32 静默失败 / external hook
+硬编码 `/bin/sh` / `listWorktrees` 正斜杠前缀比较 / ConPTY 无控制台崩 worker），另 4 道结构闸在 Windows 上
+报 200 条假红或从未执行。**结论**：没有 CI 时，「唯一闸」必须**至少在两个平台上真跑过一次**才算存在；
+这次把启动器改成 `process.execPath` + 仓内 tsc 绝对路径，并用 `.gitattributes`（`* text=auto eol=lf`）
+把检出换行钉住。详见 `postmortem/0003-windows-parity.md`。
+
 ## 为什么 fork cordis 而不自研 / 不 npm 依赖
 
 三个候选对比：

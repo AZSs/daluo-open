@@ -280,7 +280,7 @@ describe('压缩后重注文件附件（P0-2）', () => {
     const restored = await EventLog.restore(file)
     const text = JSON.stringify(restored.state.messages)
     expect(text).toContain('SECRET-CONFIG-CONTENT') // ★ 正文回来
-    expect(text).toContain(target) // 路径也在（模型知道是哪个文件）
+    expect(text).toContain(JSON.stringify(target).slice(1, -1)) // 路径也在（JSON 里反斜杠双写；POSIX 恒等）
     // 仍在**摘要那个消息**里（不新增 source、不改 messages 形态）
     expect(restored.state.messages[0]?.role).toBe('assistant')
   })

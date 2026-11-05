@@ -133,8 +133,8 @@ describe('跨进程写者（spec/session-lifecycle.md 演进）：有人在写�
 })
 
 function resolveResolveTargetSafe(name: string, cwd: string): string {
-  const target = resolveResumeTarget(name, cwd)
-  return target.startsWith('/') ? target : resolve(cwd, name)
+  // `resolveResumeTarget` 已经给出落盘路径；`resolve` 只是把它归一成平台形状（POSIX 上恒等）。
+  return resolve(resolveResumeTarget(name, cwd))
 }
 
 async function claimWriterLockFileDirect(file: string): Promise<void> {

@@ -1,14 +1,14 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { Context } from '@daluo/cordis'
 import { createPolicy } from '../../src/agent/policy.ts'
 import { ToolRegistry } from '../../src/agent/tool-registry.ts'
 import { bashTool } from '../../src/agent/tools/bash.ts'
 import { executeCall } from '../../src/agent/tool-dispatch.ts'
-import { setSandboxProbe } from '../../src/agent/tools/sandbox.ts'
+import { setSandboxChains, setSandboxProbe } from '../../src/agent/tools/sandbox.ts'
 import { EventLog } from '../../src/session/event-log.ts'
 import { createAskChannel, type AskChannel } from '../../src/session/ask-channel.ts'
 import type { ToolPreExecution } from '../../src/hooks/decision-points.ts'
@@ -35,7 +35,20 @@ afterEach(async () => {
   dirs.length = 0
 })
 
-const cwd = '/home/user/work'
+/**
+ * 平台链覆盖：真实 `SANDBOX_CHAINS.win32` 是**空链**（Windows 无 OS 沙箱后端），链为空时
+ * `selectSandboxBackend` 根本不问探针 ⇒ `setSandboxProbe(() => true)` 在 Windows 上驱不动
+ * 「有后端」分支。本文件测的是**策略语义**（同一触发只差「有没有后端」一个布尔），
+ * 故给每个平台一条假链；生产链不受影响（此 seam 仅供测试，见 `sandbox.ts` 的 `setSandboxChains`）。
+ */
+beforeEach(() => {
+  setSandboxChains({ win32: ['bwrap'], linux: ['bwrap'], darwin: ['seatbelt'] })
+})
+afterEach(() => {
+  setSandboxChains(undefined)
+})
+
+const cwd = resolve('/home/user/work')
 
 /** 与 policy.test.ts 同一张 meta 表（policy 读 meta 判分支，不读 toolName）。 */
 function metaOf(toolName: string): ToolMetadata | undefined {

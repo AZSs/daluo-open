@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { 有POSIX权限位 } from '../../helpers/posix-shell.ts'
+
 import { atomicWriteFile, cleanupAtomicTempFiles } from '../../../src/session/storage/atomic-file.ts'
 
 /** 整文件覆盖写的原子落盘（G3-08）：配置/设置这类单 JSON 快照，崩溃不留半截。 */
@@ -22,7 +24,7 @@ async function tmpFiles(dir: string): Promise<string[]> {
   return (await readdir(dir)).filter((name) => /\.tmp$/.test(name))
 }
 
-describe('atomicWriteFile', () => {
+describe.skipIf(!有POSIX权限位) ('atomicWriteFile', () => {
   it('覆盖已有文件：内容替换、0600、不留 tmp', async () => {
     const dir = await tempDir()
     const file = join(dir, 'settings.json')
@@ -110,7 +112,7 @@ describe('atomicWriteFile', () => {
   })
 })
 
-describe('saveUserConfig / saveSettings 走原子写（接线）', () => {
+describe.skipIf(!有POSIX权限位) ('saveUserConfig / saveSettings 走原子写（接线）', () => {
   it('保存后目标文件 0600、可读回，且目录无 tmp', async () => {
     const { saveUserConfig, loadUserConfig } = await import('../../../src/session/user-config.ts')
     const dir = await tempDir()

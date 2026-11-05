@@ -8,6 +8,7 @@ import { LlmClient } from '@daluo/core'
 import { isToolCallPart } from '@daluo/core/internal'
 import { loadEvents } from '@daluo/core/internal'
 import { createDaluoServer } from '../src/server.ts'
+import { 有可用POSIX壳 } from '../../core/test/helpers/posix-shell.ts'
 
 /**
  * 页面侧插件行（`spec/plugin-ui.md`）：端点 + **跨层**判据。
@@ -182,7 +183,7 @@ describe('POST /plugin-ui（服务端为准）', () => {
     }
   })
 
-  it('★ 跨层：页面里打开开关 ⇒ 同一个进程跑的真会话里 bash 被插件拒（关掉则放行）', async () => {
+  it.skipIf(!有可用POSIX壳())('★ 跨层：页面里打开开关 ⇒ 同一个进程跑的真会话里 bash 被插件拒（关掉则放行）', async () => {
     await usePlugins([{ id: 'bash-guard-switch', name: FIXTURE }])
     const root = await tempDir()
     const h = await startServer(root, bashFirstLlm())

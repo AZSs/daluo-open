@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import { 有可用POSIX壳 } from '../helpers/posix-shell.ts'
+
 import { Context } from '@daluo/cordis'
 import { createPolicy } from '../../src/agent/policy.ts'
 import { ToolRegistry } from '../../src/agent/tool-registry.ts'
@@ -69,7 +71,7 @@ describe('改后批准（modify）：吃透「改写后的输入」这条边界'
     expect(JSON.stringify(out)).toContain('rm')
   })
 
-  it('★ 重检**仍是 ask** ⇒ 再问一轮（不是「改了就放」）；最终用**改写后的命令**真执行', async () => {
+  it.skipIf(!有可用POSIX壳()) ('★ 重检**仍是 ask** ⇒ 再问一轮（不是「改了就放」）；最终用**改写后的命令**真执行', async () => {
     const c = 通道((_, 轮) => (轮 === 0
       ? { kind: 'modify', input: { command: 'echo 第二' } } // 改写后仍命中 ask（两条都在 ask.commands 里）
       : { kind: 'allow' }))

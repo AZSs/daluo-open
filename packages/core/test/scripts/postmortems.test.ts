@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
@@ -15,7 +16,7 @@ import { evaluatePostmortems, 六段, 抽标记, 复盘目录, 取节, type 违�
  * 注意：`evaluatePostmortems(仓根)` 的第一条判据跑在**真仓**上 —— 真 0001 引的是真提交，
  * 所以「提交可机验」那条路径由它正控（临时样本仓不是 git 仓，只用来造坏样本）。
  */
-const 仓根 = new URL('../../../../', import.meta.url).pathname
+const 仓根 = fileURLToPath(new URL('../../../../', import.meta.url))
 
 const 临时: string[] = []
 afterEach(() => {

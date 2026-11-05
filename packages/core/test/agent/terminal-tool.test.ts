@@ -1,5 +1,6 @@
 import { readFile, readdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import { createPolicy } from '../../src/agent/policy.ts'
@@ -22,6 +23,12 @@ import { loadPty } from '../../src/terminal/pty.ts'
  */
 
 const POSIX = process.platform === 'darwin' || process.platform === 'linux'
+/** Windows 的 node-pty 走 ConPTY；没有附着的控制台（后台作业 / 无 TTY）时它的 console-list 助手会
+ * `AttachConsole failed` 崩掉、把 worker 拖死（实测全量跑到中途就 `Channel closed`）。
+ * 判据：win32 要求 stdout 是 TTY；POSIX 不看这条（行为不变）。 */
+const 有控制台 = process.platform === 'win32' ? process.stdout.isTTY === true : true
+/** 真 PTY 判据：原生模块装上了，且（win32）有控制台可附着。 */
+const PTY可用 = loadPty() !== null && 有控制台
 const SHELL = process.platform === 'win32' ? 'bash.exe' : '/bin/bash'
 const CWD = POSIX ? '/tmp' : process.cwd()
 
@@ -124,7 +131,9 @@ describe('终端工具与 bash 共用同一扇门（spec/policy.md 演进节）'
   it('★ 结构门：沙箱只有一处缝隙（不许长出第二条 spawn 路径）', async () => {
     // `sandboxLaunch` 的调用点集合就是「谁被围栏」的清单：只允许 bash 与终端会话这两处。
     // Tianshu 的 `git.ts` 正是「第二个 spawn 面漏了围栏」的活反例（见 TODO）。
-    const root = new URL('../../src', import.meta.url).pathname
+    const root = fileURLToPath(new URL('../../src', import.meta.url))
+    // 名单里的路径一律用 `/`（POSIX 与 Windows 同一口径；`sep` 在 POSIX 就是 `/`，行为不变）
+    const 相对 = (full: string): string => full.slice(root.length + 1).split(sep).join('/')
     const hits: string[] = []
     const walk = async (dir: string): Promise<void> => {
       for (const entry of await readdir(dir, { withFileTypes: true })) {
@@ -133,9 +142,9 @@ describe('终端工具与 bash 共用同一扇门（spec/policy.md 演进节）'
         if (!entry.name.endsWith('.ts')) continue
         const text = await readFile(full, 'utf8')
         // 只看**调用点**：注释里的 `sandboxLaunch`（含 {@link}）不算；定义处（sandbox.ts 自己）也不算
-        if (full.endsWith('agent/tools/sandbox.ts')) continue
+        if (相对(full) === 'agent/tools/sandbox.ts') continue
         const calls = text.split('\n').filter((line) => /\bsandboxLaunch\s*\(/.test(line) && !/^\s*(\*|\/\/|\/\*)/.test(line) && !line.includes('{@link'))
-        if (calls.length > 0) hits.push(full.slice(root.length + 1))
+        if (calls.length > 0) hits.push(相对(full))
       }
     }
     await walk(root)
@@ -154,7 +163,7 @@ describe('终端工具与 bash 共用同一扇门（spec/policy.md 演进节）'
   })
 })
 
-describe.skipIf(loadPty() === null)('终端工具（真 PTY）', () => {
+describe.skipIf(!PTY可用)('终端工具（真 PTY）', () => {
   const tool = () => createTerminalTool({ cwd: CWD, shell: SHELL, shellArgs: ['--noprofile', '--norc', '-i'] })
   /** 调一次工具（把 policy 注入的字段显式喂进去，模拟真 dispatcher 的注入）。 */
   const call = (t: ReturnType<typeof createTerminalTool>, input: Record<string, unknown>, injected: Record<string, unknown> = {}) =>

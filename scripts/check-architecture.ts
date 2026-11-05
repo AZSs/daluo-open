@@ -30,7 +30,7 @@
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { join, relative, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { extractFile } from './code-graph.ts'
@@ -117,7 +117,7 @@ export function 列源文件(仓根: string): string[] {
           if (SKIP_DIRS.has(e.name)) continue
           走(p)
         } else if (e.name.endsWith('.ts') && !e.name.endsWith('.d.ts')) {
-          出.push(relative(仓根, p))
+          出.push(relative(仓根, p).split(sep).join('/'))
         }
       }
     }

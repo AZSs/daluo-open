@@ -83,7 +83,7 @@ describe('resolveResumeAcrossWorktrees（G3-20）', () => {
     // `git worktree list` 报的是**规范路径**（macOS 上 `/var` → `/private/var` 是符号链接），故按 realpath 比
     const 主 = realpathSync(main)
     expect(r.file).toBe(join(主, '.daluo', 'sessions', 's.jsonl'))
-    expect(r.note).toContain(主)
+    expect(r.note?.split('\\').join('/')).toContain(主.split('\\').join('/'))
     expect(r.note).toContain('另一个检出')
     // 反方向同样成立（在主检出里续 worktree 里的会话）
     const 反 = await resolveResumeAcrossWorktrees('s.jsonl', main)

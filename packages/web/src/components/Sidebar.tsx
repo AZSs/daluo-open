@@ -219,7 +219,11 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
         <div>
           <div className="brand-name">大罗</div>
         </div>
-        <div className="brand-sub">v0.1</div>
+        <div className="brand-sub">{(() => {
+          // 模块 20 合并：宿主版本由服务端启动脚本注入；不注入就空着（不报一个错的数）。
+          const 版本 = (window as unknown as { __DALUO_VERSION_LABEL__?: string }).__DALUO_VERSION_LABEL__
+          return 版本 ?? ''
+        })()}</div>
         <button className="icon-btn" title="收起侧栏" aria-label="收起侧栏">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
             <rect x="3" y="4" width="18" height="16" rx="2" />

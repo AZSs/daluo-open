@@ -64,6 +64,8 @@ async function withServer(fn: (h: 集成方) => Promise<void>): Promise<void> {
   const home = join(dir, 'home')
   await mkdir(home, { recursive: true })
   process.env.HOME = home
+  // Windows 上 `os.homedir()` 读 USERPROFILE（不读 HOME）—— 只设 HOME 等于没隔离（同 project.test 的注释）
+  if (process.platform === 'win32') process.env.USERPROFILE = home
   await assertIsolatedHome(home)
   const cwd = join(dir, 'ws')
   await mkdir(cwd, { recursive: true })

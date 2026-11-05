@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { 有可用POSIX壳 } from '../helpers/posix-shell.ts'
+
 import { bashTool } from '../../src/agent/tools/bash.ts'
 import { interpretNonZeroExit } from '../../src/agent/command-semantics.ts'
 
@@ -26,7 +28,7 @@ afterEach(async () => {
   dirs.length = 0
 })
 
-describe('bash 退出码语义（G2-20）', () => {
+describe.skipIf(!有可用POSIX壳()) ('bash 退出码语义（G2-20）', () => {
   it('★ grep 无匹配（exit 1）→ 成功结果 + 语义信封（不是工具故障）', async () => {
     const dir = await tempDir()
     await writeFile(join(dir, 'f.txt'), 'alpha\nbeta\n')

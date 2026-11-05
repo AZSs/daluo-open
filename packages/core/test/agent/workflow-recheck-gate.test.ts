@@ -28,6 +28,7 @@ import { LlmClient } from '../../src/llm/client.ts'
 import { daluoTools } from '../../src/agent/tools/index.ts'
 import { recheckNodeDelivery } from '../../src/agent/workflow/recheck-gate.ts'
 import type { NodeEvidence } from '../../src/agent/workflow/evidence-gate.ts'
+import { 能跑真verify命令 } from '../helpers/real-verify-env.ts'
 
 interface NodeSpec {
   id: string
@@ -198,7 +199,7 @@ const 次数 = (f: Fixture): number => (existsSync(f.count) ? readFileSync(f.cou
 /** 取某个 node 在 `workflow/end` 里的结果。 */
 const 结果 = (end: { results: NodeResult[] }, id: string): NodeResult | undefined => end.results.find((r) => r.nodeId === id)
 
-describe('workflow node 交付复现门（真 AgentRunner + 真 bash 工具）', () => {
+describe.skipIf(!能跑真verify命令())('workflow node 交付复现门（真 AgentRunner + 真 bash 工具）', () => {
   it('★①worker 自报的通过不可复现 ⇒ 本 node failed + 下游级联 skipped，理由点名那条命令', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'daluo-rc-fail-'))
     try {

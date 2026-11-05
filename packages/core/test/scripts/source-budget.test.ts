@@ -160,7 +160,7 @@ describe('闸：源码预算棘轮', () => {
     const 根 = scanRoots(root)
     expect(根.some((r) => r.includes('cordis')), 'vendor fork 不在面内').toBe(false)
     expect(根.some((r) => r.includes('cosmokit'))).toBe(false)
-    const 面 = collectSources(根).map((f) => f.slice(root.length + 1)).sort()
+    const 面 = collectSources(根).map((f) => f.slice(root.length + 1).replace(/\\/g, '/')).sort()
     expect(面).toEqual(['packages/core/src/keep.ts', 'scripts/tool.ts'])
   })
 

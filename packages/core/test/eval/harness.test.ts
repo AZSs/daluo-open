@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { 有可用POSIX壳 } from '../helpers/posix-shell.ts'
+
 import { 读用例集, type 用例 } from '../../src/eval/case.ts'
 import { 跑用例, 跑用例集 } from '../../src/eval/harness.ts'
 
@@ -44,7 +46,9 @@ function 基用例(over: Partial<用例> = {}): 用例 {
 }
 
 describe('内置评测用例集（真跑会话）', () => {
-  it(
+  // 这条真跑内置套件，其中 03-boundary-deny 要用 bash 跑 `node -e` 打当前目录；Windows 的 `bash.exe`
+  // 若是 WSL，里面没有 node ⇒ 断言「日志里出现工作目录真身」不成立。macOS/Linux 恒跑。
+  it.skipIf(!有可用POSIX壳())(
     '★ 三条用例全过（回归基线：transcript + usage + 落盘文件 + 越界被拒）',
     async () => {
       const 报告 = await 跑用例集(内置套件)

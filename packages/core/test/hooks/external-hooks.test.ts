@@ -6,6 +6,7 @@
  * ②**hook 不是绕过权限的后门**——`updated_input` 改写之后仍要过 policy，`decision: allow` 不作为放行。
  */
 import { describe, expect, it } from 'vitest'
+import { spawnSync } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -28,6 +29,17 @@ import { executeCall, toolMetaOf } from '../../src/agent/tool-dispatch.ts'
 import { ToolRegistry } from '../../src/agent/tool-registry.ts'
 import { assembleDecisionContext } from '../../src/plugin/assembly.ts'
 import { isDeniedToolResult } from '../../src/agent/denial.ts'
+import { 有可用POSIX壳 } from '../helpers/posix-shell.ts'
+
+// 外部 hook 以 `sh -c` 执行（spec 口径是 POSIX）。Windows 上没有 `sh` 时「真跑」类用例只能如实跳过；
+// 装了 Git Bash 的机器 `sh` 在 PATH 上，照跑。macOS/Linux 恒跑。
+const 有sh = spawnSync('sh', ['-c', 'echo ok'], { encoding: 'utf8', timeout: 15_000 }).status === 0
+const 有壳 = 有可用POSIX壳()
+/**
+ * 把路径塞进 `sh -c` 命令行时用：Windows 反斜杠会被 sh 当转义吃掉（`C:\Users` → `C:Users`），
+ * 统一换成 `/` 再用单引号包住。POSIX 路径本来就没有反斜杠 ⇒ 行为不变。
+ */
+const sh引用 = (路径: string): string => `'${路径.split('\\').join('/')}'`
 
 /** 真工具的元数据（policy 靠 `meta.shell` 认 bash；手造 meta 会把「真路径」绕过去）。 */
 const 真bashMeta = toolMetaOf(bashTool)
@@ -103,7 +115,7 @@ describe('输出解析：退出码三档 + 坏 JSON 不猜', () => {
 })
 
 describe('真跑 sh -c', () => {
-  it('★ 脚本 echo 出 deny JSON ⇒ 裁定生效，且 stdin 收到了 JSON 输入', async () => {
+  it.skipIf(!有sh)('★ 脚本 echo 出 deny JSON ⇒ 裁定生效，且 stdin 收到了 JSON 输入', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'daluo-hook-'))
     try {
       // 脚本写成文件再跑：判据是「stdin 里真有 tool_name」，直接在命令行里拼引号会让测试自己先坏掉
@@ -115,7 +127,7 @@ describe('真跑 sh -c', () => {
         'fi',
         '',
       ].join('\n'), 'utf8')
-      const r = await runExternalHook(hook(`sh ${脚本}`), {
+      const r = await runExternalHook(hook(`sh ${sh引用(脚本)}`), {
         cwd: dir, 事件: 'PreToolUse', toolName: 'bash', toolInput: { command: 'git push' },
       })
       expect(r.verdict.decision, `实际：${JSON.stringify(r)}`).toBe('deny')
@@ -125,7 +137,7 @@ describe('真跑 sh -c', () => {
     }
   })
 
-  it('★ 退出码 2 + stderr ⇒ deny；脚本崩（exit 1）在失败策略 open 下不拦，但失败原因如实带出', async () => {
+  it.skipIf(!有sh)('★ 退出码 2 + stderr ⇒ deny；脚本崩（exit 1）在失败策略 open 下不拦，但失败原因如实带出', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'daluo-hook-'))
     try {
       const 拦 = await runExternalHook(hook('echo 太危险 >&2; exit 2'), { cwd: dir, 事件: 'PreToolUse', toolName: 'bash', toolInput: {} })
@@ -138,7 +150,7 @@ describe('真跑 sh -c', () => {
     }
   })
 
-  it('★ 超时按 SIGKILL 收尾、不吊死（200ms 超时 + sleep 5 ⇒ 1.5s 内返回并标 timedOut）', async () => {
+  it.skipIf(!有sh)('★ 超时按 SIGKILL 收尾、不吊死（200ms 超时 + sleep 5 ⇒ 1.5s 内返回并标 timedOut）', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'daluo-hook-'))
     try {
       const t0 = Date.now()
@@ -152,7 +164,7 @@ describe('真跑 sh -c', () => {
     }
   })
 
-  it('输出超过上限 ⇒ kill 并按失败处理（话痨 hook 不该吃掉内存）', async () => {
+  it.skipIf(!有sh)('输出超过上限 ⇒ kill 并按失败处理（话痨 hook 不该吃掉内存）', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'daluo-hook-'))
     try {
       const r = await runExternalHook(
@@ -193,7 +205,7 @@ describe('两段 hook 链', () => {
     }
   })
 
-  it('多条串行、第一条 deny 即停（第二条不再跑）', async () => {
+  it.skipIf(!有sh)('多条串行、第一条 deny 即停（第二条不再跑）', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'daluo-hook-'))
     try {
       const 第二跑了 = join(dir, 'second')
@@ -208,7 +220,7 @@ describe('两段 hook 链', () => {
     }
   })
 
-  it('updated_input 生效；additional_context 只在 PostToolUse 收，多条按顺序拼接', async () => {
+  it.skipIf(!有sh)('updated_input 生效；additional_context 只在 PostToolUse 收，多条按顺序拼接', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'daluo-hook-'))
     try {
       const r = await runPreToolUseHooks([hook('printf \'{"updated_input":{"command":"git status"}}\'')], {
@@ -226,12 +238,16 @@ describe('两段 hook 链', () => {
     }
   })
 
-  it('★ 追加内容超长 ⇒ 保留头尾 + 如实写省略了多少字（不静默截断）', async () => {
+  it.skipIf(!有sh)('★ 追加内容超长 ⇒ 保留头尾 + 如实写省略了多少字（不静默截断）', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'daluo-hook-'))
     try {
       const 大 = 'a'.repeat(20_000)
+      // 20k 的脚本不能塞进 `sh -c <命令>`：Windows 创建进程的命令行有长度上限，超了会被截断
+      //（实测 20,039 字符 ⇒ bash 报 "unexpected EOF while looking for matching quote"）。落成文件再跑。
+      const 脚本 = join(dir, 'big.sh')
+      await writeFile(脚本, `printf '%s' '{"additional_context":"${大}"}'`, 'utf8')
       const 上下文 = await runPostToolUseHooks([
-        { 事件: 'PostToolUse', 命令: `printf '%s' '{"additional_context":"${大}"}'`, 超时ms: 5_000 },
+        { 事件: 'PostToolUse', 命令: `sh ${sh引用(脚本)}`, 超时ms: 5_000 },
       ], { cwd: dir, toolName: 'edit', input: {}, output: 'ok' })
       expect(上下文!.length).toBeLessThan(20_000)
       expect(上下文).toMatch(/省略 \d+ 字/)
@@ -243,7 +259,7 @@ describe('两段 hook 链', () => {
 })
 
 describe('★ 装配面：hook 不是绕过权限的后门（spec 决策 3）', () => {
-  it('★ updated_input 改写之后仍过 policy ⇒ 原命令允许、改写后越界，照样被拒', async () => {
+  it.skipIf(!有sh)('★ updated_input 改写之后仍过 policy ⇒ 原命令允许、改写后越界，照样被拒', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'daluo-hook-'))
     try {
       const decision = new Context()
@@ -269,7 +285,7 @@ describe('★ 装配面：hook 不是绕过权限的后门（spec 决策 3）', 
     }
   })
 
-  it('★ 装配接线：assembleDecisionContext 收了 externalHooks ⇒ 真 executeCall 被 hook 拦下（整条链通）', async () => {
+  it.skipIf(!(有sh && 有壳))('★ 装配接线：assembleDecisionContext 收了 externalHooks ⇒ 真 executeCall 被 hook 拦下（整条链通）', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'daluo-hook-'))
     try {
       const 脚本 = join(dir, 'deny.sh')

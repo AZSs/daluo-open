@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 
@@ -316,20 +316,28 @@ describe('工作区登记的卫生（自动登记不收临时目录 + 能移除�
   it('★ shouldAutoRegister：临时目录不收（含边界：/tmp 自己、同名前缀不误伤、非临时放行）', async () => {
     const { shouldAutoRegister, tempRoots } = await import('../src/server.ts')
     // 入参是**一组**临时根（`$TMPDIR` 与 `/tmp` 是两个不同的目录，见 tempRoots 的注释）
-    expect(shouldAutoRegister('/tmp/x', ['/tmp'])).toBe(false)
-    expect(shouldAutoRegister('/tmp', ['/tmp'])).toBe(false)
-    expect(shouldAutoRegister('/private/var/folders/zz/T/daluo-status-abc', ['/private/var/folders/zz/T'])).toBe(false)
+    // 断言用平台形状：判据是「分隔符之隔即另一个目录」，不是「字符串以 / 开头」
+    const 临时根 = resolve('/tmp')
+    expect(shouldAutoRegister(join(临时根, 'x'), [临时根])).toBe(false)
+    expect(shouldAutoRegister(临时根, [临时根])).toBe(false)
+    const mac张 = resolve('/private/var/folders/zz/T')
+    expect(shouldAutoRegister(join(mac张, 'daluo-status-abc'), [mac张])).toBe(false)
     // **2026-09-18 的缺口**：`$TMPDIR` 之下要拦，`/tmp` 之下也要拦（macOS 上这是两个目录）
-    expect(shouldAutoRegister('/private/tmp/daluo-dock-ws', ['/private/var/folders/zz/T', '/private/tmp']), '两个临时根都得拦').toBe(false)
+    const mac私 = resolve('/private/tmp')
+    expect(shouldAutoRegister(join(mac私, 'daluo-dock-ws'), [mac张, mac私]), '两个临时根都得拦').toBe(false)
     // **不许按前缀子串判**：/tmpfoo 不在 /tmp 里（差一个分隔符就是另一个目录）
-    expect(shouldAutoRegister('/tmpfoo/x', ['/tmp'])).toBe(true)
-    expect(shouldAutoRegister('/home/me/proj', ['/tmp'])).toBe(true)
+    expect(shouldAutoRegister(join(resolve('/tmpfoo'), 'x'), [临时根])).toBe(true)
+    expect(shouldAutoRegister(join(resolve('/home/me'), 'proj'), [临时根])).toBe(true)
     // tmpRoots 取不到（realpath 失败）→ 放行：这条是**防污染**的便利，不该反过来拦住功能
     expect(shouldAutoRegister('/anywhere', undefined)).toBe(true)
-    // 真取一遍：本机真实临时目录里必须**同时**有 $TMPDIR 与 /tmp（否则上面那条只是喂进去的假形状）
+    // 真取一遍：本机真实临时目录必须在内（否则上面那条只是喂进去的假形状）
     const real = await tempRoots()
     expect(real, 'tempRoots 必须真取到目录（空数组 = 整条规则静默失效）').not.toHaveLength(0)
-    expect(real.some((r) => r === '/private/tmp' || r === '/tmp'), 'macOS 的 /tmp（realpath 后 /private/tmp）必须在内').toBe(true)
+    const 本机临时根 = (await realpath(tmpdir())).toLowerCase()
+    expect(
+      real.some((r) => r === '/tmp' || r === '/private/tmp' || r.toLowerCase() === 本机临时根),
+      '平台的系统临时目录（$TMPDIR / macOS 的 /tmp）必须在内',
+    ).toBe(true)
   })
 
   it('★ 真跑：/tmp 下的 cwd ⇒ **不登记**（2026-09-18 补：事故样本只用过 mkdtemp/$TMPDIR，这里补上 /tmp 这个形状）', async () => {

@@ -8,6 +8,7 @@ import { taskStopTool } from '../../src/agent/tools/task.ts'
 import type { Tool } from '../../src/agent/tool.ts'
 import { createTaskListTool } from '../../src/agent/tools/task-list.ts'
 import { backgroundRegistry } from '../../src/agent/background.ts'
+import { 有可用POSIX壳 } from '../helpers/posix-shell.ts'
 import { resetBackgroundRegistry } from '../../src/agent/background.ts'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { EventLog } from '../../src/session/event-log.ts'
@@ -74,7 +75,7 @@ describe('★ 后台任务的退出码语义（G2-20）——前台修好的语�
       expect(listText, '列表行也要能看懂（含 exit 与标签）').toContain('exit 1')
       expect(listText).toContain('无匹配')
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 })
     }
   })
 
@@ -95,7 +96,7 @@ describe('bash run_in_background + task_list/task_stop（工具级）', () => {
     expect(out).toContain('已启动后台任务')
   })
 
-  it('task_list（bash 明细）：运行中 → 运行中；完成后 → 已完成 + 全量输出 + exit 0', async () => {
+  it.skipIf(!有可用POSIX壳())('task_list（bash 明细）：运行中 → 运行中；完成后 → 已完成 + 全量输出 + exit 0', async () => {
     const bg = await bashTool.run({ command: 'sleep 0.3 && echo done', run_in_background: true })
     const taskId = taskIdOf(String(bg.kind === 'success' ? bg.output : ''))
     const q0 = await mkTaskList().run({ task: `bash:${taskId}` })

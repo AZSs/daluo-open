@@ -66,7 +66,8 @@ import { SUBAGENT_CHILD_PROMPT } from './system-prompt.ts'
 import { createTurnHeartbeat, type TurnHeartbeatConfig } from './turn-heartbeat.ts'
 import { RepeatCallTracker, describeRepeatStop, type RepeatStop } from './repeat-reminder.ts'
 import { countRepoFiles, shouldAutoPlan } from './auto-plan.ts'
-import type { MemoryLog } from '../memory/memory.ts'
+import type { MemoryLog, MemoryType, PersonaFilter } from '../memory/memory.ts'
+import { personaVisible } from '../memory/memory.ts'
 import { TeamService, LEAD_NAME } from './team/service.ts'
 import { createTeamTools } from './team/tools.ts'
 import { createRunPeer, peerLogFileIn, seatLogFileIn } from './team/peer.ts'
@@ -242,6 +243,21 @@ export interface RunInput {
   /** 本次会话附加系统指令（per-run，如角色/约束；经 system-prompt 组装 task 段）。 */
   extraSystem?: string
   /**
+   * **人格核心**（人格 Agent，spec/system-prompt.md 人格节）：给一份完整身份文本 ⇒ system 首段
+   * 用它替换缺省的 `CORE_SYSTEM`（「你是编程 agent」）；缺省不传 ⇒ 既有身份逐字不变。
+   * 与 `extraSystem` 分工：这个进**静态 system**（身份），后者进 user turn 前（会话级约束，
+   * 不进 system——静态前缀须字节稳定，见 `assembleSystemPrompt` 注）。
+   * **子运行按同一份继承**（与 projectDocs 同款）：人格 agent 派的子代理/成员仍是同一个人格。
+   */
+  coreSystem?: string
+  /**
+   * **人格标识**（人格记忆隔离）：`--persona <file>` 的 basename（去 `.md`），如 `xiaoluo`。
+   * 与 `coreSystem` 分工：那个是身份**文本**（进 system 首段），这个是记忆**归属键**（写进
+   * memory.jsonl 的 `persona` 字段、召回时按它过滤）。缺省不传 ⇒ 缺省编程 agent：只读写公共记忆。
+   * **子运行按同一份继承**：人格 agent 派的子代理/成员是同一个人格，记忆口径必须一致。
+   */
+  personaId?: string
+  /**
    * 显式完成契约（spec/a2-plan-goal.md A2b）：会话有**活跃目标**（`state.goal.status === 'active'`）
    * 时，「LLM 不再调工具」不再等于完成——request 文本出口改走 `completion-guard`，由它回归
    * request 要求模型显式 `goal update status=completed`（或 `blocked`）后才结束；提醒有上限，
@@ -279,7 +295,15 @@ export interface RunInput {
   env?: { date?: string; cwd?: string; gitStatus?: string }
   /** 自动相关记忆（动态 context kind=memory）：装配方注入项目记忆 store；request 以当前提问为 query 取 top-N。 */
   autoRecall?: {
-    store: { recallRanked(query: string): readonly { key: string; content: string }[] }
+    store: {
+      /** 第 4 参是人格过滤（`PersonaFilter`）——人格会话只召回公共 + 自己的记忆。 */
+      recallRanked(
+        query: string,
+        memoryType?: MemoryType,
+        includeHistory?: boolean,
+        personaFilter?: PersonaFilter,
+      ): readonly { key: string; content: string }[]
+    }
     /** 每轮注入条数上限（缺省 5）。 */
     limit?: number
     /** 会话级去重/预算状态（chat 传同一对象实现跨轮去重与累计预算；缺省每 run 新建）。 */
@@ -626,6 +650,10 @@ export class AgentRunner {
         ...(input.cacheBreakpoints ? { cacheBreakpoints: true } : {}),
         ...(input.invariants ? { invariants: true } : {}), // 请求不变式检查继承（同 toolResultsDir）
         ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 子运行继承项目规范（同 toolResultsDir）
+        // 人格核心继承（同 projectDocs）：人格 agent 派的子代理仍是同一个人格，而不是退回编程 agent。
+        ...(input.coreSystem ? { coreSystem: input.coreSystem } : {}),
+        // 记忆归属继承（同人格口径）：子代理写的记忆仍归这个人格，而不是公共记忆。
+        ...(input.personaId !== undefined ? { personaId: input.personaId } : {}),
         // 进度转发（对齐 peer，`G5-15`）**组合**：子代理自己要看进度（看门狗当「有进展」信号），父级显示也**带着归属**。
         //
         // `静默` = **后台**子代理（刀73）：它可能在父 run 收尾之后还在跑，那时再往父通道推事件，屏上就会在
@@ -739,6 +767,10 @@ export class AgentRunner {
             ...(input.cacheBreakpoints ? { cacheBreakpoints: true } : {}),
             ...(input.invariants ? { invariants: true } : {}), // 请求不变式检查继承（同 toolResultsDir）
             ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 子运行继承项目规范（同 toolResultsDir）
+            // 人格核心继承（同 projectDocs）：验证者看到的是同一个人格，不是缺省编程 agent。
+            ...(input.coreSystem ? { coreSystem: input.coreSystem } : {}),
+            // 记忆归属继承（同人格口径）。
+            ...(input.personaId !== undefined ? { personaId: input.personaId } : {}),
             // 进度转发：验证者常跑十几分钟（实测 16–37 分钟），不转发等于父级全程黑屏。
             // 但**必须带归属**（刀73）：不加就是「主代理莫名其妙在跑测试」——验证者是另一个会话。
             ...(input.onToolCall
@@ -851,6 +883,10 @@ export class AgentRunner {
               ...(input.cacheBreakpoints ? { cacheBreakpoints: true } : {}),
               ...(input.invariants ? { invariants: true } : {}), // 请求不变式检查继承（同 toolResultsDir）
               ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 子运行继承项目规范（同 toolResultsDir）
+              // 人格核心继承（同 projectDocs）：成员与 Lead 是同一个人格（能力面一致，spec 决策 15）。
+              ...(input.coreSystem ? { coreSystem: input.coreSystem } : {}),
+              // 人格记忆归属继承：成员写的记忆带同一个人格签名，否则成员与 Lead 的记忆互相不可见。
+              ...(input.personaId !== undefined ? { personaId: input.personaId } : {}),
               // 成员执行对 UI 可见（不静默）——**带归属**（刀73）：成员是与 Lead 并行的另一个会话，
               // 不加归属时屏上就是「Lead 自己在跑一堆命令」。
               ...(input.onToolCall
@@ -985,7 +1021,8 @@ export class AgentRunner {
       ? (query: string): readonly { key: string; content: string }[] => {
           // 撤销后自动读也要停：否则工具/自动写入被拒，注入仍照常发生。
           if (input.autoRecall!.authorization?.('projects').allowed === false) return []
-          return input.autoRecall!.store.recallRanked(query)
+          // **人格记忆隔离**：缺省人格（personaId undefined）只召回公共记忆；人格会话召回公共 + 自己的。
+          return input.autoRecall!.store.recallRanked(query, undefined, false, { persona: input.personaId })
         }
       : undefined
     const autoRecallLimit = input.autoRecall?.limit ?? MAX_AUTO_MEMORY_TURN_FACTS
@@ -1097,6 +1134,8 @@ export class AgentRunner {
       // 来源（S-06）：子运行的权限请求带上「谁在问、哪次调用派的」——主 run 不传 ⇒ 不带
       ...(input.permissionOrigin ? { permissionOrigin: input.permissionOrigin } : {}),
       ...(input.extraSystem ? { extraSystem: input.extraSystem } : {}),
+      // 人格核心（static system 首段）：装配方给了整份身份 ⇒ request step 用它替换缺省编程 agent 身份
+      ...(input.coreSystem ? { coreSystem: input.coreSystem } : {}),
       ...(input.stream ? { useStream: true, onModelDelta: input.onModelDelta } : {}),
       ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),
       ...(input.cacheBreakpoints ? { cacheBreakpoints: true } : {}),
@@ -1137,7 +1176,9 @@ export class AgentRunner {
           const 提取结果 = await extractMemories({
             llm: input.autoExtract.llm ?? input.llm,
             messages: log.state.messages,
-            existingFacts: [...input.autoExtract.store.state.facts.values()],
+            // **人格记忆隔离**：给 LLM 看的「已有事实」同样按人格过滤——否则人格会话会看到别人格的
+            // 记忆、据此写重复/冲突条目（且提取结果可能反过来覆盖公共记忆）。
+            existingFacts: [...input.autoExtract.store.state.facts.values()].filter((f) => personaVisible(f, { persona: input.personaId })),
             ...(signal ? { signal } : {}),
           })
           // **知识准入闸**（G4-01）：LLM 的 `admit` 只是**意见**，过闸才写（答不出「可迁移到哪」的降级为 reject）；
@@ -1167,10 +1208,12 @@ export class AgentRunner {
               key: m.key, content: m.content, memoryType: m.memoryType as never, confidence: m.confidence,
               source: 'auto',
               origin: 来源,
+              // **人格归属**：人格会话自动提取的记忆带该人格签名；缺省会话不带（公共记忆）。
+              ...(input.personaId !== undefined ? { persona: input.personaId } : {}),
             })
             // 取代：把被取代的旧条目**封口**（正文保留、可审计）。旧 key 不存在时跳过（LLM 可能记错 key）。
             if (m.action === 'supersede' && m.supersedesKey !== undefined && input.autoExtract.store.state.facts.get(m.supersedesKey) !== undefined) {
-              await input.autoExtract.store.forget({ key: m.supersedesKey, reason: 'resolved', supersededBy: m.key })
+              await input.autoExtract.store.forget({ key: m.supersedesKey, reason: 'resolved', supersededBy: m.key, ...(input.personaId !== undefined ? { persona: input.personaId } : {}) })
             }
           }
         } catch (error) {

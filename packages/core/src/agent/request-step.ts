@@ -166,6 +166,8 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
       // 会话级指令不进 system（前缀字节稳定）。env 只放会话内不变项（cwd/platform/model/是否 git）；
       // date 会变 → 仍走动态 context 块。hasTool 让「工具选择偏好」按实际在场工具渲染（对齐 dsh）。
       const systemContent = assembleSystemPrompt({
+        // 人格核心（人格 Agent）：装配方给了整份身份就替换缺省编程 agent 身份；缺省逐字不变。
+        ...(ctx.coreSystem ? { coreSystem: ctx.coreSystem } : {}),
         memory: hasMemory, todo: hasTodo, goal: hasGoal, workingDirectory: hasWorkingDirectory,
         plan: hasPlan, subagent: hasSubagent,
         workflow: hasWorkflow, computerUse: hasComputerUse, sessionSearch: hasSessionSearch, skill: hasSkill, team: hasTeam, verify: hasVerify,

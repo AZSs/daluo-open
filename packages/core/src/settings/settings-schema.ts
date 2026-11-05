@@ -35,6 +35,13 @@ export interface 设置项 {
  * 顺序按命名空间排（好看、diff 稳定）。
  */
 export const 设置项们: readonly 设置项[] = [
+  // ---- agent ----
+  {
+    键: 'agent.personaFile',
+    类型: 'string',
+    说明:
+      '默认人格文件（`--persona` 的常驻默认；`--persona <file>` 按次覆盖。人格文本整份进 system，故**不进项目级白名单**；相对路径按 cwd 解析——spec/system-prompt.md 决策 9）',
+  },
   // ---- workspace ----
   { 键: 'workspace.activeRoot', 类型: 'string', 说明: '上次的活动工作区根（启动时的起点）' },
   { 键: 'workspace.pickerRoots', 类型: 'string[]', 说明: '工作区选择器里列出的根目录' },

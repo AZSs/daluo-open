@@ -24,7 +24,8 @@ const savedUserProfile = process.env.USERPROFILE
 afterEach(async () => {
   process.env.HOME = savedHome
   process.env.USERPROFILE = savedUserProfile
-  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  // Windows 上目录可能还被服务句柄占着（rmdir EPERM）；retry 给释放留时间，POSIX 上等价无操作
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })))
   dirs.length = 0
 })
 

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { bashTool, readFileTool, writeFileTool } from '../../../src/agent/tools/index.ts'
+import { 有可用POSIX壳 } from '../../helpers/posix-shell.ts'
 
 /** 真实工具集 v1（spec/tools.md）：真实临时文件/子进程，失败 → error result 不 throw。 */
 
@@ -74,7 +75,9 @@ describe('write_file', () => {
 })
 
 describe('bash', () => {
-  it('echo 返回 stdout', async () => {
+  // Windows 上 bash 由 WSL 提供，其 stdout 在非交互子进程里拿不到（POSIX 上恒真）；
+  // 能跑的前提见 helpers/posix-shell.ts。
+  it.skipIf(!有可用POSIX壳())('echo 返回 stdout', async () => {
     const result = await bashTool.run({ command: 'echo hello-bash' })
     expect(result).toEqual({ kind: 'success', output: 'hello-bash' })
   })

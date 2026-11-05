@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { entriesFromFile, PLUGINS_ENV, PLUGINS_FILE_ENV, resolvePluginConfig } from '../../src/plugin/config.ts'
@@ -24,6 +25,9 @@ async function fakeHome(): Promise<string> {
   homes.push(dir)
   return dir
 }
+/** 目录 → `file://` 基址：与产品**同一实现**（`config.ts` 的 `pathToFileURL(join(dir, '/')).href`），
+ *  手拼 `file://${dir}/` 在 Windows 上会把 `C:\…` 写进 URL 主机段，POSIX 上只是恰好对。 */
+const 文件基址 = (dir: string): string => pathToFileURL(join(dir, '/')).href
 afterEach(async () => {
   while (homes.length > 0) await rm(homes.pop()!, { recursive: true, force: true })
 })
@@ -41,7 +45,7 @@ describe('插件配置来源', () => {
     const project = await fakeHome() // 故意当 cwd
     await writeFile(join(home, 'daluo.plugins.ts'), "export default [{ id: 'a', name: './a.ts' }]\n")
     const cfg = await resolvePluginConfig({ cwd: project, home, env: { [PLUGINS_FILE_ENV]: join(home, 'daluo.plugins.ts') } })
-    expect(cfg.baseUrl).toBe(`file://${home}/`)
+    expect(cfg.baseUrl).toBe(文件基址(home))
     expect(cfg.entries).toEqual([{ id: 'a', name: './a.ts' }])
   })
 
@@ -57,7 +61,7 @@ describe('插件配置来源', () => {
     await writeFile(join(cwd, 'daluo.plugins.ts'), "export default [{ id: 'ws', name: './ws.ts' }]\n")
     const cfg = await resolvePluginConfig({ cwd, home, env: {} })
     expect(cfg.entries).toEqual([{ id: 'ws', name: './ws.ts' }])
-    expect(cfg.baseUrl).toBe(`file://${cwd}/`)
+    expect(cfg.baseUrl).toBe(文件基址(cwd))
   })
 
   it(`${PLUGINS_ENV} 追加在文件之后；id 用 spec 本身（审计要能指回那一行 env）`, async () => {
@@ -81,7 +85,7 @@ describe('插件配置来源', () => {
     const home = await fakeHome()
     const cwd = await fakeHome()
     const cfg = await resolvePluginConfig({ cwd, home, env: { [PLUGINS_ENV]: './x.ts' } })
-    expect(cfg.baseUrl).toBe(`file://${cwd}/`)
+    expect(cfg.baseUrl).toBe(文件基址(cwd))
     expect(cfg.sources).toEqual([`${PLUGINS_ENV}=./x.ts`])
   })
 

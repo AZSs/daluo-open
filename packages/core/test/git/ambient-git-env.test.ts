@@ -87,7 +87,8 @@ describe('git 面不吃上层 git 传来的定位变量', () => {
     const 乙 = await repo('b.txt')
     const facts = await withAmbientEnv({ GIT_DIR: join(乙, '.git') }, () => readGitFacts(甲))
     expect(路径集(facts), '读到的必须是甲仓库的变更').toEqual(['a.txt'])
-    expect(facts.root, '仓库根也必须是甲').toBe(甲)
+    // git 的 --show-toplevel 在 Windows 报正斜杠，realpath 给反斜杠：比较前统一（POSIX 恒等）。
+    expect(facts.root?.split('\\').join('/'), '仓库根也必须是甲').toBe(甲.split('\\').join('/'))
     expect(facts.changed[0]?.index, '甲这边 a.txt 是已暂存的新文件').toBe('A')
   })
 

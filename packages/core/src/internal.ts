@@ -79,6 +79,8 @@ export * from './session/search.ts'
 // 教训挖掘（刀75）：`/lessons` 的只读派生——cli 从内部门取（策展面不摊这个，它不是 SDK 契约）
 export * from './session/lessons.ts'
 export * from './session/project-paths.ts'
+// 人格预设的目录/文件层（`--persona` / `daluo persona` / Web 设置共用；spec/system-prompt.md 决策 9）
+export * from './session/personas.ts'
 export * from './settings/settings.ts'
 // 设置键**注册表**（`设置项们`）：屏上「去哪儿改」那句话点名的键要拿它当尺子（判据侧从内部门取）
 export * from './settings/settings-schema.ts'

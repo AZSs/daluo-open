@@ -5,8 +5,25 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`daluo --version` / `-V`**：打印 `daluo <version>` 后 exit 0，不触发凭证引导。此前
+  `daluo --version` 落「未知命令 · --version」exit 42——装完没法核对版本号（0.1.4 真实安装实测）。
+- **`daluo --help` / `-h`**：把用法打到 **stdout** 后 exit 0（显式求助不是错误；此前 `--help`
+  也是未知命令 exit 42，`daluo --help | less` 会直接断）。无参数 / 未知命令仍是 stderr + 42。
+
 ### Fixed
 
+- **Windows 上全量测试从 33 文件 / 81 条红 → 全绿**（`489 passed | 9 skipped`、`5789 tests`），
+  过程中揪出 4 处真产品缺陷：typecheck 启动器 `spawn('npx')`（Windows 只有 `npx.cmd`，pre-commit
+  唯一闸直接起不来）；JSONL 写失败回滚时追加模式句柄 `ftruncate` 报 EPERM 被静默吞掉（残留半行）；
+  external hooks 硬编码 `/bin/sh`；`worktree list` 用 `root + '/'` 判前缀，Windows 反斜杠下看不见
+  已建的 worktree。另有 4 道结构闸（架构 / 源码预算 / 结构化契约 / 盲区登记）把 `relative()`
+  的反斜杠当键，属假红。
+- **`.gitattributes`（`* text=auto eol=lf`）**：`core.autocrlf=true` 的检出把 10+ 条文本断言钉红，
+  也解释了「同一份代码在 CI 与本地表现不同」。新增 `packages/core/test/helpers/{posix-shell,real-verify-env}.ts`，
+  41 条依赖 POSIX shell / 权限位 / 软链 / make 的用例改成**已登记**的条件跳过
+  （`scripts/blind-spot-registry.ts`，`check-blind-spots` 双向穷尽）。
 - **容器瘦装的文档纠错：`-g` 会忽略 `--omit=optional`**（GitHub issue #11）：`npm i -g @daluo/cli
   --omit=optional` 在 npm 11 的全局模式下**不生效**——`node-pty` 照装（实测 cli 167M vs 本地瘦装 51M），
   linux 上照样要编译链；本地模式（`--prefix`）才生效。README 与 `spec/tech-stack.md` 一律改成

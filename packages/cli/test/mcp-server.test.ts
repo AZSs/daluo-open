@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { McpStdioClient } from '@daluo/core'
+import { 有可用POSIX壳 } from '../../core/test/helpers/posix-shell.ts'
 
 /**
  * `daluo mcp` 的端到端验收（能力差距审计 B2）：**用本仓自己的 MCP client 打自己的 server**
@@ -136,7 +137,8 @@ describe('daluo mcp（MCP server 侧，本仓 client 当对手方）', () => {
     })
   })
 
-  it('--all-tools 才放开收窄：bash 真能跑（显式选择，不是默认）', async () => {
+  // 真跑 bash 收 stdout：Windows 缺 POSIX 壳（WSL 的 bash.exe 收不到输出）时跳过，POSIX 恒不触发
+  it.skipIf(!有可用POSIX壳())('--all-tools 才放开收窄：bash 真能跑（显式选择，不是默认）', async () => {
     const dir = await tempDir()
     await withServer(['--all-tools'], dir, async (client) => {
       const names = (await client.listTools()).map((t) => t.name)

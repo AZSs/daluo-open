@@ -22,6 +22,7 @@ import {
 import { 压缩设置读数, type 压缩设置来源 } from './compact-settings.ts'
 import { loadDotEnv, parseProfileEnv } from './cli-shared.ts'
 import { resolveLlmEnv } from './user-config.ts'
+import { cliVersion } from './version.ts'
 
 /** 缺省端口（与 b3-server 的 `DALUO_PORT` 约定一致）。 */
 export const DEFAULT_SERVE_PORT = 3000
@@ -162,6 +163,7 @@ export async function startServeServer(
   const server = createDaluoServer({
     llm: input.llm,
     cwd: input.cwd, // = 工作区根（`--cwd` 显式给了才有；没给就交给服务端按设置/缺省决定）
+    version: cliVersion(), // 页脚版本 = 用户装的 `daluo` 命令版本（不是 server 包自己的）
     profile: parseProfileEnv(input.env ?? {}),
     planMode: parsePlanModeEnv(input.env ?? {}),
     ...(input.compact ? { compact: input.compact } : {}),

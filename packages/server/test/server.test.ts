@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -68,7 +68,7 @@ async function withServer(
   llm: LlmClient,
   cwd: string,
   fn: (af: (path: string, init?: RequestInit) => Promise<Response>, base: string) => Promise<void>,
-  extra: { tools?: readonly Tool[]; maxTurns?: number } = {},
+  extra: { tools?: readonly Tool[]; maxTurns?: number; version?: string } = {},
 ): Promise<void> {
   const server = createDaluoServer({ llm, cwd, ...extra, webDir: 判据外壳目录 })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
@@ -130,6 +130,21 @@ describe('newLogFile：同毫秒不许撞名', () => {
 })
 
 describe('server HTTP 壳', () => {
+  it('★ 页脚版本：宿主注入的版本进页面；不注入不显示（server 包版本不是用户跑的版本）', async () => {
+    const { llm } = mockLlm(['x'])
+    await withServer(llm, await tempDir(), async (af) => {
+      expect(await (await af('/')).text(), '不注入 ⇒ 空着，不报一个错的数').not.toContain('daluo v')
+    })
+    await withServer(
+      llm,
+      await tempDir(),
+      async (af) => {
+        expect(await (await af('/')).text()).toContain('daluo v9.9.9')
+      },
+      { version: '9.9.9' },
+    )
+  })
+
   it('GET /health → 200 ok', async () => {
     const { llm } = mockLlm(['x'])
     await withServer(llm, await tempDir(), async (af) => {
@@ -354,12 +369,12 @@ describe('server HTTP 壳', () => {
         af('/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       // 缺省值：没写过也能读（全归一化到安全缺省）
       const first = (await (await af('/settings')).json()) as { values: Record<string, unknown>; profile: string | null; file: string }
-      expect(first.values).toEqual({ theme: 'system', fontSize: 14, scale: 'auto', sendWhileBusy: 'queued', processDisplay: 'fold', modelDefault: null, goalMode: 'off' })
+      expect(first.values).toEqual({ theme: 'system', fontSize: 14, scale: 'auto', sendWhileBusy: 'queued', processDisplay: 'fold', modelDefault: null, goalMode: 'off', personaFile: null })
       expect(first.file).toBe(settingsFile)
       expect(first.profile, '权限档只读回显（本进程没设 → null）').toBe(null)
       // 写：白名单里的键生效，且**越界值被归一化**（999 → 上限；乱写 theme → system）
       const after = (await (await post({ theme: 'dark', fontSize: 999, sendWhileBusy: '乱写', processDisplay: 'expand' })).json()) as { values: Record<string, unknown> }
-      expect(after.values).toEqual({ theme: 'dark', fontSize: 18, scale: 'auto', sendWhileBusy: 'queued', processDisplay: 'expand', modelDefault: null, goalMode: 'off' })
+      expect(after.values).toEqual({ theme: 'dark', fontSize: 18, scale: 'auto', sendWhileBusy: 'queued', processDisplay: 'expand', modelDefault: null, goalMode: 'off', personaFile: null })
       // 界面缩放（spec/web-ui.md 决策 62）：白名单里要有它，且**只认档位内的数**——
       // 乱写 3 或 0.5 一律回 'auto'（一个手滑的值能把整页放大 3 倍/缩到一半）
       expect(((await (await post({ scale: 1.5 })).json()) as { values: Record<string, unknown> }).values['scale']).toBe(1.5)
@@ -391,6 +406,115 @@ describe('server HTTP 壳', () => {
       process.env.USERPROFILE = realUserProfile // Windows 上 homedir() 只认它（只还原 HOME 会把它留在临时目录）
     }
   })
+
+  it('★ /settings 人格：列已装预设、设默认先校验可读、null 清空', async () => {
+    // spec/system-prompt.md 决策 9（人格可替换）+ Web 人格页。
+    // 判据：①GET 列出用户级/项目级预设，`current` 按**真实路径**比对（不是 id——同一个 id 可能两处都有）；
+    // ②POST 有效文件 → 200，落命名空间键 `agent.personaFile`；③POST 不可读文件 → 400 且**不写坏设置**
+    // （存一个坏路径会让下一次启动才炸，失败点离用户操作很远）；④POST null → 清空回到缺省编程 agent。
+    const dir = await tempDir()
+    const { llm } = mockLlm(['ok'])
+    // 同既有设置判据：隔离 HOME（Windows 上 homedir() 只认 USERPROFILE）
+    const realHome = process.env.HOME
+    const realUserProfile = process.env.USERPROFILE
+    const fakeHome = join(dir, 'home')
+    process.env.HOME = fakeHome
+    process.env.USERPROFILE = fakeHome
+    await assertIsolatedHome(fakeHome)
+    try {
+    await withServer(llm, dir, async (af) => {
+      const settingsFile = join(fakeHome, '.config', 'daluo', 'settings.json')
+      await mkdir(join(fakeHome, '.config', 'daluo'), { recursive: true })
+      // 用户级：<configHome>/personas（configHome = ~/.config/daluo）；项目级：<cwd>/.daluo/personas
+      const 用户级 = join(fakeHome, '.config', 'daluo', 'personas', 'xiaoluo.md')
+      const 项目级 = join(dir, '.daluo', 'personas', 'explainer.md')
+      await mkdir(dirname(用户级), { recursive: true })
+      await mkdir(dirname(项目级), { recursive: true })
+      await writeFile(用户级, '# 身份\n\n你是小罗。\n')
+      await writeFile(项目级, '# 身份\n\n你是解释者。\n')
+      const get = async (): Promise<{
+        values: { personaFile: string | null }
+        personas: { id: string; file: string; scope: 'user' | 'project'; current: boolean }[]
+      }> => (await (await af('/settings')).json()) as never
+      const post = (body: Record<string, unknown>): Promise<Response> =>
+        af('/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      // ① 两条预设都列出来，还没有 current
+      const first = await get()
+      expect(first.values.personaFile).toBe(null)
+      expect(first.personas.map((p) => [p.id, p.scope])).toEqual([['xiaoluo', 'user'], ['explainer', 'project']])
+      expect(first.personas.some((p) => p.current)).toBe(false)
+      // ② 设默认：200，values.personaFile 指向真实路径，current 按路径命中
+      const 设 = (await (await post({ personaFile: 用户级 })).json()) as { values: { personaFile: string | null } }
+      expect(设.values.personaFile).toBe(用户级)
+      expect((await get()).personas.find((p) => p.current)?.id).toBe('xiaoluo')
+      const raw = JSON.parse(await readFile(settingsFile, 'utf8')) as { values: Record<string, unknown> }
+      expect(raw.values['agent.personaFile'], '落盘用命名空间键').toBe(用户级)
+      // ③ 不可读文件 → 400，且坏路径不落盘（设置保持上一次的好值）
+      const 坏 = await post({ personaFile: join(dir, 'nope.md') })
+      expect(坏.status).toBe(400)
+      expect(((await 坏.json()) as { error: string }).error).toContain('人格文件不存在')
+      expect((await get()).values.personaFile, '坏路径不许写进设置').toBe(用户级)
+      // ④ null → 清空（回到缺省编程 agent）
+      await post({ personaFile: null })
+      expect((await get()).values.personaFile).toBe(null)
+      expect((await get()).personas.some((p) => p.current)).toBe(false)
+    })
+    } finally {
+      process.env.HOME = realHome
+      process.env.USERPROFILE = realUserProfile
+    }
+  }, 60_000)
+
+  it('★ /personas 新建人格：页面内造一份（与 CLI 同目录），非法 id / 空正文 / 已存在都拒绝', async () => {
+    // spec/system-prompt.md 决策 9：Web 设置「新建人格」= 写文件，与 CLI `daluo persona install`
+    // 落同一个目录。判据：①用户级写 `<configHome>/personas/<id>.md`，GET /settings 立刻能列出来；
+    // ②项目级写 `<cwd>/.daluo/personas/`；③非法 id（..、大写、空、带空格）、空正文、同名已存在都 400
+    // 且**不落文件 / 不覆盖**；④setDefault 顺带写 `agent.personaFile`（新会话生效）。
+    const dir = await tempDir()
+    const { llm } = mockLlm(['ok'])
+    const realHome = process.env.HOME
+    const realUserProfile = process.env.USERPROFILE
+    const fakeHome = join(dir, 'home')
+    process.env.HOME = fakeHome
+    process.env.USERPROFILE = fakeHome
+    await assertIsolatedHome(fakeHome)
+    try {
+    await withServer(llm, dir, async (af) => {
+      const post = (body: Record<string, unknown>): Promise<Response> =>
+        af('/personas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      const 列 = async (): Promise<{ id: string; file: string; scope: string }[]> =>
+        ((await (await af('/settings')).json()) as { personas: { id: string; file: string; scope: string }[] }).personas
+      // ① 用户级新建
+      const 用户级文件 = join(fakeHome, '.config', 'daluo', 'personas', 'night-owl.md')
+      const 建 = await post({ id: 'night-owl', content: '# 身份\n\n你是夜猫子。\n', scope: 'user' })
+      expect(建.status).toBe(200)
+      const 回 = (await 建.json()) as { id: string; file: string; scope: string }
+      expect(回.file).toBe(用户级文件)
+      expect(await readFile(用户级文件, 'utf8')).toContain('夜猫子')
+      expect((await 列()).map((p) => [p.id, p.scope])).toContainEqual(['night-owl', 'user'])
+      // ② 项目级新建
+      const 项目级文件 = join(dir, '.daluo', 'personas', 'socratic.md')
+      expect((await post({ id: 'socratic', content: '# 身份\n\n你是提问者。\n', scope: 'project' })).status).toBe(200)
+      expect(await readFile(项目级文件, 'utf8')).toContain('提问者')
+      // ③ 拒绝：非法 id / 空正文 / 已存在（新建不覆盖）
+      for (const id of ['../evil', 'A', '', 'has space']) {
+        expect((await post({ id, content: '# 身份\n\nx\n' })).status, `id=${JSON.stringify(id)} 应拒绝`).toBe(400)
+      }
+      expect((await post({ id: 'empty', content: '  \n ' })).status, '空正文').toBe(400)
+      expect((await post({ id: 'night-owl', content: '# 身份\n\n换一份。\n' })).status, '同名已存在 → 400').toBe(400)
+      expect(await readFile(用户级文件, 'utf8'), '原文件不被覆盖').toContain('夜猫子')
+      // ④ setDefault 顺带写默认
+      const 建2 = await post({ id: 'owl2', content: '# 身份\n\n你是猫头鹰。\n', setDefault: true })
+      expect(建2.status).toBe(200)
+      const 设 = (await (await af('/settings')).json()) as { values: { personaFile: string | null }; personas: { id: string; current: boolean }[] }
+      expect(设.values.personaFile).toBe(join(fakeHome, '.config', 'daluo', 'personas', 'owl2.md'))
+      expect(设.personas.find((p) => p.current)?.id).toBe('owl2')
+    })
+    } finally {
+      process.env.HOME = realHome
+      process.env.USERPROFILE = realUserProfile
+    }
+  }, 60_000)
 
   it('★ 会话行操作端点：改名 / 归档（缺省列表排除）/ 取回 / 删除（两步确认的第二步才真删）', async () => {
     // spec/session-lifecycle.md 决策 4 + 演进：改名=用户起的名字（真相）、归档=从列表收起（文件不动）、
