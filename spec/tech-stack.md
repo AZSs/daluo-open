@@ -233,6 +233,9 @@ core 在 `loadPty` 里 best-effort 补执行位；**补不上（只读安装）�
 > `packages/computer-use/package.json`（core 不再声明它）；`scripts/build.ts` 的 `externalDeps()`
 > 包清单同步加了 `computer-use`，union 语义不变。cli 的 `optionalDependencies` 仍由构建写回。
 
+> 演进（同日第 3 刀）：`node-pty` 的声明家随终端能力包搬进 `packages/terminal/package.json`，
+> union 清单同步加 `terminal`——同一条防洗漏的道理。
+
 - `node-pty@1.1.0` 的 `prebuilds/` 只有 `darwin-*` 与 `win32-*`（win32-arm64 28M + win32-x64 30M），
   **linux 一个都没有** ⇒ linux 上装它必然落到 `node-gyp`（要 python + 编译链）。宿主在容器里
   `npm i -g @daluo/cli` 卡住的就是这一步，而那个容器**根本用不到 PTY**。

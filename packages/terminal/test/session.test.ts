@@ -6,15 +6,15 @@ import { join } from 'node:path'
 import {
   CONTROLLED_PROMPT,
   PROMPT_MARKER_PREFIX,
-} from '../../src/terminal/sanitize.ts'
-import { loadPty } from '../../src/terminal/pty.ts'
-import { rcContent } from '../../src/terminal/rc.ts'
+} from '../src/sanitize.ts'
+import { loadPty } from '../src/pty.ts'
+import { rcContent } from '../src/rc.ts'
 import {
   TERMINAL_DEFAULTS,
   TerminalSession,
   controlledTerminalEnv,
   terminalLaunchSpec,
-} from '../../src/terminal/session.ts'
+} from '../src/session.ts'
 
 /**
  * 终端会话（spec/web-terminal.md；对齐 dsh `terminal-bash`）。

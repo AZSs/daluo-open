@@ -9,7 +9,7 @@
   1531  packages/core/src/agent/team/service.ts
   1230  packages/core/src/agent/runner.ts
   1067  packages/core/src/session/event/schema.ts
-   819  packages/core/src/terminal/session.ts
+   819  packages/terminal/src/session.ts
 ```
 
 后果不是「不好看」，是三件事同时变差：**review 面**（一个 diff 落在 4000 行文件的哪一段要靠猜）、

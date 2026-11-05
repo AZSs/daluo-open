@@ -42,6 +42,8 @@ import type {
 } from '@daluo/core'
 // computer use 能力包（2026-11-05 拆出 core）：CUA 工具 + 同意对象由载体（这里与 server / mcp）装配。
 import { createComputerUseForWorkspace, type CuaConsent } from '@daluo/computer-use'
+// terminal 能力包（2026-11-05 拆出 core，第 3 刀）：模型侧常驻 shell 工具由载体装配。
+import { createTerminalTool } from '@daluo/terminal'
 
 /** 从 .env 读配置（极简 dotenv——core 不依赖 dotenv 包）。 */
 export function loadDotEnv(file: string): Record<string, string> {
@@ -409,15 +411,16 @@ export async function setupSession(input: {
   const getProfile = (): PolicyProfile => (dangerOn ? 'danger-full' : (esc?.escalation.profile ?? profile))
 
   const memory = await restoreMemoryStores(cwd)
-  // 内核工具装配（computer use 已拆出 core —— 2026-11-05 内核边界收敛第 2 刀）：CUA 是可选能力包
-  // （@daluo/computer-use），载体自己接线。这里在 core 产物上**就地扩一层**：tools 追加、close 合并、
+  // 内核工具装配（computer use / terminal 已拆出 core —— 2026-11-05 内核边界收敛第 2、3 刀）：
+  // 两者都是能力包，载体自己接线。这里在 core 产物上**就地扩一层**：tools 追加、close 合并、
   // cuaConsent 透出（TUI 的 `s.assembly.cuaConsent?.setAsk` 与 assemblyClose 两处消费不用改）。
-  // env 门在能力包里（缺省 off，DALUO_COMPUTER_USE=cua-driver 才挂），行为与拆前逐字一致。
+  // CUA 的 env 门在能力包里（缺省 off，DALUO_COMPUTER_USE=cua-driver 才挂）；terminal 常驻
+  // （`bash` 记不住 `cd`，但缺 PTY 时工具 open 如实报错指路 bash——不静默换档）。
   const 内核assembly = await assembleTools({ cwd, env, memory })
   const cua = await createComputerUseForWorkspace({ cwd, env, ...(input.cuaAsk === undefined ? {} : { ask: input.cuaAsk }) })
   const assembly: ToolAssembly & { cuaConsent?: CuaConsent } = {
     ...内核assembly,
-    tools: [...内核assembly.tools, ...(cua?.tools ?? [])],
+    tools: [...内核assembly.tools, createTerminalTool({ cwd }), ...(cua?.tools ?? [])],
     ...(cua ? { cuaConsent: cua.consent } : {}),
     close: async () => {
       await 内核assembly.close()

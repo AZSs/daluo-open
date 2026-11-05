@@ -20,7 +20,7 @@
  * ⑥ `rows`/`cols` 没有 PTY 可设：改成导出的 `COLUMNS`/`LINES`（advisory，程序愿意读就读）。
  */
 import { spawn, type ChildProcess } from 'node:child_process'
-import { type SandboxKind, sandboxLaunch } from '../agent/tools/sandbox.ts'
+import { type SandboxKind, sandboxLaunch } from '@daluo/core/internal'
 
 import { PTY_TERM_NAME, loadPty, ptyShellArgs, type PtyProcess } from './pty.ts'
 import { TerminalScreen, type ScreenView } from './screen.ts'

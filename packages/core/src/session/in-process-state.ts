@@ -164,13 +164,13 @@ export const IN_PROCESS_STATE: readonly InProcessStateEntry[] = [
     why: '沙箱可用性探测结果缓存：同一形状只探一次；进程死即灭，重探代价可接受。',
   },
   {
-    file: 'packages/core/src/terminal/pty.ts',
+    file: 'packages/terminal/src/pty.ts',
     symbol: 'cached',
     kind: 'cache',
     why: 'PtyModule 惰性加载缓存：原生模块按需加载一次，进程内复用；丢失即重新加载。',
   },
   {
-    file: 'packages/core/src/terminal/screen.ts',
+    file: 'packages/terminal/src/screen.ts',
     symbol: 'cachedCtor',
     kind: 'cache',
     why: 'xterm 构造器惰性加载缓存：同 pty 的豁免语义，纯加载优化、不承载会话真相。',

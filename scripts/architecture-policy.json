@@ -5,6 +5,7 @@
     "cordis",
     "core",
     "computer-use",
+    "terminal",
     "server",
     "cli",
     "plugin-boot-animation",
@@ -26,6 +27,10 @@
     {
       "date": "2026-11-05",
       "note": "新增能力包 @daluo/computer-use（内核边界收敛第 2 刀：CUA 适配器从 packages/core/src/computer-use/ 拆出）。层序插在 core 与 server 之间：它运行时依赖 core（Tool 类型 / 原子写 / 工具名常量，经 @daluo/core 与 @daluo/core/internal），而 server 与 cli 都要装配它（下行合法）。core 的 assembleTools 不再引 CUA——三个载体（cli-shared setupSession / server buildTools / cli mcp.ts）各自装配，行为与拆前一致（env 门 DALUO_COMPUTER_USE 缺省 off）。@trycua/cua-driver 的 optionalDependencies 语义随包迁移（瘦安装 fail-soft 不变）。"
+    },
+    {
+      "date": "2026-11-05",
+      "change": "第 3 刀（内核边界收敛，TODO.md）：terminal（1985 行会话机制 + 231 行模型侧工具）拆出 core 成 @daluo/terminal。形态是能力包而非 plugin：server 的网页面板直接消费 TerminalRegistry（HTTP 载体不走 plugin 机制），模型工具与面板会话共用同一份会话机制。契约跟着搬（用户拍板）：core 公开面不再导出终端符号（快照 diff 见 api-surface.json），唯一 SDK 消费者 server.ts 同 commit 改 import。core 反向依赖经 internal 面两条显名导出（defaultShell / 删目录并核实）。"
     }
   ]
 }

@@ -86,7 +86,10 @@ import { buildThread, buildTrajectory, createAskChannel, createSessionGrants, es
 import { computeTurnChanges, undoLastTurn } from './turn-changes.ts'
 import { themeStyleTag } from './theme.ts'
 import { homedir } from 'node:os'
-import { TerminalRegistry, readGitDiff, readGitFacts, type TerminalSignal } from '@daluo/core'
+import { readGitDiff, readGitFacts } from '@daluo/core'
+// terminal 能力包（2026-11-05 拆出 core，第 3 刀）：契约跟着搬——网页面板的终端注册表与信号类型
+// 从能力包导出面拿（core 公开面不再有终端符号，快照 diff 见 api-surface.json 本次提交）。
+import { TerminalRegistry, type TerminalSignal } from '@daluo/terminal'
 import type { PolicyProfile } from '@daluo/core'
 import type { AskQuestion } from '@daluo/core/internal'
 import { HEARTBEAT_FRAME, HEARTBEAT_MS, RESET_FRAME, followSession, resolveSessionFile } from './events.ts'
@@ -108,6 +111,7 @@ import type { LlmClient, Tool, MemoryStores, ToolAssembly } from '@daluo/core'
 // computer use 能力包（2026-11-05 拆出 core）：CUA 工具由载体自己装配（env 门在能力包里，
 // 缺省 off；server 无交互入口 ⇒ 不传 ask，只剩允许列表——与拆前行为一致）。
 import { createComputerUseForWorkspace, type ComputerUseAssembly } from '@daluo/computer-use'
+import { createTerminalTool } from '@daluo/terminal'
 import type { SessionIndex } from '@daluo/core'
 import type { DecisionAssembly } from '@daluo/core'
 import { PluginUiNotFoundError, PluginUiValueError } from '@daluo/core'
@@ -895,8 +899,9 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     })
     cuaAssembly ??= createComputerUseForWorkspace({ cwd: activeRoot, env: process.env })
     const [assembly, cua] = await Promise.all([toolsAssembly, cuaAssembly])
+    // terminal 工具已拆出 core（第 3 刀）：agent 面常驻，这里同 cli 的 setupSession 一样补上。
     return {
-      tools: [...assembly.tools, ...(cua?.tools ?? [])],
+      tools: [...assembly.tools, createTerminalTool({ cwd: activeRoot }), ...(cua?.tools ?? [])],
       ...(assembly.memory ? { memory: assembly.memory } : {}),
       ...(assembly.probe ? { probe: assembly.probe } : {}),
       ...(assembly.sessionIndex ? { sessionIndex: assembly.sessionIndex } : {}),

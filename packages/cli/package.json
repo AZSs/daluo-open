@@ -50,6 +50,7 @@
     "@daluo/cordis": "*",
     "@daluo/core": "*",
     "@daluo/server": "*",
+    "@daluo/terminal": "*",
     "@types/react": "^19.3.0"
   },
   "optionalDependencies": {

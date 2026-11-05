@@ -2,12 +2,12 @@ import { readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-import { createPolicy } from '../../src/agent/policy.ts'
-import type { PolicyProfile } from '../../src/agent/policy.ts'
-import type { ToolPreExecution } from '../../src/hooks/decision-points.ts'
-import { setSandboxChains, setSandboxProbe, sandboxLaunch, platformSandboxKind } from '../../src/agent/tools/sandbox.ts'
-import { createTerminalTool, SHELL_TIER_WIDTH } from '../../src/agent/tools/terminal.ts'
-import { loadPty } from '../../src/terminal/pty.ts'
+import { createPolicy } from '@daluo/core/internal'
+import type { PolicyProfile } from '@daluo/core/internal'
+import type { ToolPreExecution } from '@daluo/core/internal'
+import { setSandboxChains, setSandboxProbe, sandboxLaunch, platformSandboxKind } from '@daluo/core/internal'
+import { createTerminalTool, SHELL_TIER_WIDTH } from '../src/tool.ts'
+import { loadPty } from '../src/pty.ts'
 
 /**
  * 终端工具（模型侧，spec/policy.md 演进节）：**门的形状**是这一片的主角。
@@ -121,10 +121,11 @@ describe('终端工具与 bash 共用同一扇门（spec/policy.md 演进节）'
     expect(bare.args.at(-1), '不传 inner 时内层仍是 /bin/bash（bash 工具的老行为）').toBe('/bin/bash')
   })
 
-  it('★ 结构门：沙箱只有一处缝隙（不许长出第二条 spawn 路径）', async () => {
-    // `sandboxLaunch` 的调用点集合就是「谁被围栏」的清单：只允许 bash 与终端会话这两处。
-    // Tianshu 的 `git.ts` 正是「第二个 spawn 面漏了围栏」的活反例（见 TODO）。
-    const root = new URL('../../src', import.meta.url).pathname
+  it('★ 包内结构门：会话只经 sandboxLaunch 一条缝（包里不许长出自己的 spawn 面）', async () => {
+    // 全仓版的结构门在 core 的 sandbox-cloud.test.ts（它扫 core src + 全部能力包的 src——
+    // 「不许长出第二条 spawn 路径」是仓级判据，不是本包私事）。本条只钉**包内**：session.ts
+    // 是包里唯一的 sandboxLaunch 消费者；工具（tool.ts）只经 registry → session，不自己 spawn。
+    const root = new URL('../src', import.meta.url).pathname
     const hits: string[] = []
     const walk = async (dir: string): Promise<void> => {
       for (const entry of await readdir(dir, { withFileTypes: true })) {
@@ -132,24 +133,14 @@ describe('终端工具与 bash 共用同一扇门（spec/policy.md 演进节）'
         if (entry.isDirectory()) { await walk(full); continue }
         if (!entry.name.endsWith('.ts')) continue
         const text = await readFile(full, 'utf8')
-        // 只看**调用点**：注释里的 `sandboxLaunch`（含 {@link}）不算；定义处（sandbox.ts 自己）也不算
-        if (full.endsWith('agent/tools/sandbox.ts')) continue
+        if (full.endsWith('sandbox.ts')) continue
         const calls = text.split('\n').filter((line) => /\bsandboxLaunch\s*\(/.test(line) && !/^\s*(\*|\/\/|\/\*)/.test(line) && !line.includes('{@link'))
         if (calls.length > 0) hits.push(full.slice(root.length + 1))
       }
     }
     await walk(root)
-    // 名单 = 「谁**真的**把围栏接上了」。新增一条 <b>不是禁止</b>，而是要求它确实包了沙箱
-    // （git-commit 就是后来加的第三个：它把 git 自己包进 sandboxLaunch 的 inner）。
-    // 真正要拦的是「新执行面**没**接围栏」——Tianshu 的 `git.ts` 正是那样漏的。
-    expect(hits.sort(), '沙箱缝隙的消费者名单（每条都必须真的应用围栏）').toEqual([
-      'agent/tools/bash.ts',
-      'agent/tools/git-commit.ts',
-      'agent/tools/grep-glob.ts',
-      'terminal/session.ts',
-    ])
-    // 模型侧终端工具**自己不 spawn**：它只经 registry → session（同一缝隙）；直接 spawn 就是第二条路
-    const tool = await readFile(join(root, 'agent/tools/terminal.ts'), 'utf8')
+    expect(hits.sort(), '包内沙箱缝隙的消费者名单').toEqual(['session.ts'])
+    const tool = await readFile(join(root, 'tool.ts'), 'utf8')
     expect(tool, '不许直接 spawn/execFile').not.toMatch(/\.spawn\(|execFile|child_process/)
   })
 })
@@ -211,7 +202,7 @@ describe.skipIf(loadPty() === null)('终端工具（真 PTY）', () => {
   }, 60_000)
 
   it('★ 归属是构造性的：别处（网页面板）开的会话，模型够不到', async () => {
-    const { TerminalRegistry } = await import('../../src/terminal/registry.ts')
+    const { TerminalRegistry } = await import('../src/registry.ts')
     const panel = new TerminalRegistry()
     const panelSession = await panel.open({ cwd: CWD, shell: SHELL, shellArgs: ['--noprofile', '--norc', '-i'] })
     try {
@@ -231,7 +222,7 @@ describe.skipIf(loadPty() === null)('终端工具（真 PTY）', () => {
 
 describe('接线：工具的声明必须真的进到执行元数据（活体抓到的那条链）', () => {
   it('★ 声明 interactiveShell → toolMetaOf 必须带出来（漏了 = 门在真跑里静默失效）', async () => {
-    const { toolMetaOf } = await import('../../src/agent/tool-dispatch.ts')
+    const { toolMetaOf } = await import('@daluo/core/internal')
     const tool = createTerminalTool({ cwd: CWD })
     const meta = toolMetaOf(tool)
     // 这条判据的由来：2026-09-18 活体真跑，终端在危险档下**没有围栏**——`toolMetaOf` 是**显式字段清单**，

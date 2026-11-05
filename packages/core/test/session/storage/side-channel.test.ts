@@ -27,7 +27,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const 仓根 = resolve(here, '..', '..', '..', '..', '..')
 
 /** 第一方面（与 `G3-38` 的守卫同一口径）。 */
-const 第一方面 = ['packages/core/src', 'packages/server/src', 'packages/cli/src', 'packages/protocol/src']
+const 第一方面 = ['packages/core/src', 'packages/computer-use/src', 'packages/terminal/src', 'packages/server/src', 'packages/cli/src', 'packages/protocol/src']
 
 type 读源码 = (相对路径: string) => string
 

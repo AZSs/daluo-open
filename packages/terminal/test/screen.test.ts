@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { TerminalScreen, loadXterm } from '../../src/terminal/screen.ts'
+import { TerminalScreen, loadXterm } from '../src/screen.ts'
 
 /** 判据自己拿构造器（产品路径是惰性 import；这里显式取，好断言）。 */
 const CTOR = (await loadXterm())!

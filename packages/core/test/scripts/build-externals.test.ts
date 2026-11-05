@@ -30,15 +30,15 @@ describe('构建期外部依赖分组（node-pty / @trycua 是 optional）', () 
     expect(键(组.dependencies)).not.toContain('@trycua/cua-driver')
   })
 
-  it('★ 版本号来自声明它的 manifest（core 的 node-pty / computer-use 的 @trycua），不是另写的常量', async () => {
+  it('★ 版本号来自声明它的 manifest（terminal 的 node-pty / computer-use 的 @trycua），不是另写的常量', async () => {
     const 组 = await externalDeps()
-    const core = 读manifest('packages/core/package.json') as {
+    const terminal = 读manifest('packages/terminal/package.json') as {
       optionalDependencies?: Record<string, string>
     }
     const computerUse = 读manifest('packages/computer-use/package.json') as {
       optionalDependencies?: Record<string, string>
     }
-    expect(组.optionalDependencies['node-pty']).toBe(core.optionalDependencies?.['node-pty'])
+    expect(组.optionalDependencies['node-pty']).toBe(terminal.optionalDependencies?.['node-pty'])
     expect(组.optionalDependencies['@trycua/cua-driver']).toBe(computerUse.optionalDependencies?.['@trycua/cua-driver'])
   })
 
