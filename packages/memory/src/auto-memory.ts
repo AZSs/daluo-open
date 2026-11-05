@@ -5,12 +5,12 @@
  */
 import { z } from 'zod'
 
-import type { LlmClient, LlmUsage } from '../llm/client.ts'
-import { parseStructured } from '../llm/structured.ts'
-import type { SessionMessage } from '../session/fold.ts'
-import type { EventLog } from '../session/event-log.ts'
-import type { MemoryFact, MemoryType } from '../memory/memory.ts'
-import { MEMORY_TYPES } from '../memory/memory.ts'
+import type { LlmClient, LlmUsage } from '@daluo/core/internal'
+import { parseStructured } from '@daluo/core/internal'
+import type { SessionMessage } from '@daluo/core/internal'
+import type { EventLog } from '@daluo/core/internal'
+import type { MemoryFact, MemoryType } from './memory.ts'
+import { MEMORY_TYPES } from './memory.ts'
 
 export interface ExtractedMemory {
   key: string

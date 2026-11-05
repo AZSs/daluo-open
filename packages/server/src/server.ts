@@ -107,11 +107,13 @@ import {
   switchableRoots,
 } from './project.ts'
 import { REFERENCE_PROMPT, listCandidates } from './refs.ts'
-import type { LlmClient, Tool, MemoryStores, ToolAssembly } from '@daluo/core'
+import type { LlmClient, Tool, ToolAssembly } from '@daluo/core'
 // computer use 能力包（2026-11-05 拆出 core）：CUA 工具由载体自己装配（env 门在能力包里，
 // 缺省 off；server 无交互入口 ⇒ 不传 ask，只剩允许列表——与拆前行为一致）。
 import { createComputerUseForWorkspace, type ComputerUseAssembly } from '@daluo/computer-use'
 import { createTerminalTool } from '@daluo/terminal'
+// memory 能力包（2026-11-05 拆出 core，第 5 刀）：store 恢复、三工具与引擎边界段由载体装配。
+import { autoExtractBoundary, forgetTool, recallTool, rememberTool, restoreMemoryStores, type MemoryStores } from '@daluo/memory'
 import type { SessionIndex } from '@daluo/core'
 import type { DecisionAssembly } from '@daluo/core'
 import { PluginUiNotFoundError, PluginUiValueError } from '@daluo/core'
@@ -894,15 +896,22 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     toolsAssembly ??= assembleTools({
       cwd: activeRoot,
       env: process.env, // DALUO_LSP_SERVERS / DALUO_MCP_SERVERS / DALUO_SEARCH_INDEX 与 CLI 同约定
-      enableMemory,
       enableSessionIndex: enableIndex,
     })
     cuaAssembly ??= createComputerUseForWorkspace({ cwd: activeRoot, env: process.env })
-    const [assembly, cua] = await Promise.all([toolsAssembly, cuaAssembly])
+    // memory（第 5 刀拆出 core）：store 在这里恢复（projects + global 两个 scope——HTTP 入口
+    // 曾漏 global 导致 recall 少一半，这条教训跟着搬）。enableMemory=false ⇒ 不挂不透出。
+    const memoryPromise = enableMemory ? restoreMemoryStores(activeRoot) : undefined
+    const [assembly, cua, memory] = await Promise.all([toolsAssembly, cuaAssembly, memoryPromise])
     // terminal 工具已拆出 core（第 3 刀）：agent 面常驻，这里同 cli 的 setupSession 一样补上。
     return {
-      tools: [...assembly.tools, createTerminalTool({ cwd: activeRoot }), ...(cua?.tools ?? [])],
-      ...(assembly.memory ? { memory: assembly.memory } : {}),
+      tools: [
+        ...assembly.tools,
+        ...(memory ? [rememberTool(memory), recallTool(memory), forgetTool(memory)] : []),
+        createTerminalTool({ cwd: activeRoot }),
+        ...(cua?.tools ?? []),
+      ],
+      ...(memory ? { memory } : {}),
       ...(assembly.probe ? { probe: assembly.probe } : {}),
       ...(assembly.sessionIndex ? { sessionIndex: assembly.sessionIndex } : {}),
     }
@@ -1501,7 +1510,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
               channels.set(chatLogFile!, runningChannel)
             },
             ...(memory
-              ? { autoRecall: { store: memory.projects, limit: 5, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, autoExtract: { store: memory.projects, ...(memory.authorization ? { authorization: memory.authorization } : {}) } }
+              ? { autoRecall: { store: memory.projects, limit: 5, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, autoExtract: autoExtractBoundary({ store: memory.projects, ...(memory.authorization ? { authorization: memory.authorization } : {}) }) }
               : {}),
           })
           // wire 形态：logFile 字段返回**会话文件名**（basename）而非绝对路径——续跑原样传回即可，

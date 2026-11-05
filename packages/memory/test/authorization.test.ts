@@ -13,8 +13,8 @@ import {
   setMemoryAuthorization,
   legacyMemoryLedger,
   type MemoryGrantTarget,
-} from '../../src/memory/authorization.ts'
-import { AUTHORIZATION_SETTING_KEY, normalizeAuthorizationLedger } from '../../src/authorization/ledger.ts'
+} from '../src/authorization.ts'
+import { AUTHORIZATION_SETTING_KEY, normalizeAuthorizationLedger } from '@daluo/core/internal'
 
 /**
  * 记忆是**可授权对象**且**可撤销**（spec/a4-memory.md 演进，G4-04 后半 / A§3.2）。
@@ -118,8 +118,8 @@ describe('工具面强制（撤销后三个工具一律拒，且不碰 store）'
   const 撤 = { authorization: (scope: 'projects' | 'global') => (scope === 'projects' ? { allowed: false, reason: '已拒绝：项目 /w 的记忆已被撤销授权（恢复：设置里重新授权）' } : { allowed: true }) }
 
   it('★ remember / recall / forget 都被拒，且原因原样回灌给模型', async () => {
-    const { rememberTool, recallTool, forgetTool } = await import('../../src/agent/tools/memory.ts')
-    const { MemoryLog } = await import('../../src/memory/memory.ts')
+    const { rememberTool, recallTool, forgetTool } = await import('../src/tools.ts')
+    const { MemoryLog } = await import('../src/memory.ts')
     const dir = await mkdtemp(join(tmpdir(), 'daluo-mem-auth-'))
     dirs.push(dir)
     const store = await MemoryLog.restore(join(dir, 'memory.jsonl'))
@@ -135,8 +135,8 @@ describe('工具面强制（撤销后三个工具一律拒，且不碰 store）'
   })
 
   it('★ 撤销是**按对象**的：projects 被撤、global 不受影响', async () => {
-    const { rememberTool } = await import('../../src/agent/tools/memory.ts')
-    const { MemoryLog } = await import('../../src/memory/memory.ts')
+    const { rememberTool } = await import('../src/tools.ts')
+    const { MemoryLog } = await import('../src/memory.ts')
     const dir = await mkdtemp(join(tmpdir(), 'daluo-mem-auth2-'))
     dirs.push(dir)
     const globalStore = await MemoryLog.restore(join(dir, 'global.jsonl'))
@@ -147,8 +147,8 @@ describe('工具面强制（撤销后三个工具一律拒，且不碰 store）'
   })
 
   it('不注 authorization（库内既有调用方）⇒ 不设闸，行为与从前一致', async () => {
-    const { rememberTool } = await import('../../src/agent/tools/memory.ts')
-    const { MemoryLog } = await import('../../src/memory/memory.ts')
+    const { rememberTool } = await import('../src/tools.ts')
+    const { MemoryLog } = await import('../src/memory.ts')
     const dir = await mkdtemp(join(tmpdir(), 'daluo-mem-auth3-'))
     dirs.push(dir)
     const store = await MemoryLog.restore(join(dir, 'memory.jsonl'))
@@ -172,8 +172,9 @@ describe('装配点接线（restoreMemoryStores 读用户设置里的授权账�
     process.env.XDG_CONFIG_HOME = join(dir, 'config')
     try {
       const { writeFile, mkdir } = await import('node:fs/promises')
-      const { globalSettingsFile, restoreMemoryStores } = await import('../../src/session/project-paths.ts')
-      const { rememberTool } = await import('../../src/agent/tools/memory.ts')
+      const { globalSettingsFile } = await import('@daluo/core/internal')
+      const { restoreMemoryStores } = await import('../src/restore.ts')
+      const { rememberTool } = await import('../src/tools.ts')
       const settingsFile = globalSettingsFile()
       // **守卫**：写到临时目录之外就当场炸（这条判据防的正是上面那类事故复发）
       expect(settingsFile.startsWith(dir), `设置文件必须落在临时目录里，实际：${settingsFile}`).toBe(true)
@@ -207,8 +208,9 @@ describe('装配点接线（restoreMemoryStores 读用户设置里的授权账�
     process.env.XDG_CONFIG_HOME = join(dir, 'config')
     try {
       const { writeFile, mkdir } = await import('node:fs/promises')
-      const { globalSettingsFile, restoreMemoryStores } = await import('../../src/session/project-paths.ts')
-      const { rememberTool } = await import('../../src/agent/tools/memory.ts')
+      const { globalSettingsFile } = await import('@daluo/core/internal')
+      const { restoreMemoryStores } = await import('../src/restore.ts')
+      const { rememberTool } = await import('../src/tools.ts')
       const settingsFile = globalSettingsFile()
       expect(settingsFile.startsWith(dir)).toBe(true)
       await mkdir(join(dir, 'config'), { recursive: true })

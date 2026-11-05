@@ -10,7 +10,7 @@ import {
   LlmClient, loadLlmConfig, SkillRegistry, FileSystemSkillProvider, skillRootsFromEnv,
   // 项目布局约定 + MCP 装配已移入 core：这里 import 供本文件内部使用，并在下方转出
   daluoDirOf, sessionsDirOf, sessionIndexFileOf, resolveSessionIndex, makeNewSessionLogFile,
-  projectMemoryFile, globalMemoryFile, restoreMemoryStores, toolResultsDirOf, mcpAssemblyFromEnv,
+  projectMemoryFile, globalMemoryFile, toolResultsDirOf, mcpAssemblyFromEnv,
   assembleTools, sessionBudgetFromEnv, sessionCompactBudget, verifyBudgetFromEnv, parsePlanModeEnv,
   loadSettingsForProject, loadSettingsSync, SETTING_PERMISSION_READ_ROOTS, SETTING_PERMISSION_RULES,
   SETTING_PERMISSION_READ_ONLY_PROGRAMS, 外部Hook配置, SETTING_PLUGINS_DISABLED,
@@ -22,7 +22,7 @@ import type { PricingTable, ProjectDocs } from '@daluo/core/internal'
 // 内部实现面（管道件）——不是 SDK 契约，故走 `@daluo/core/internal`（spec/sdk-surface.md）
 import {
   createEscalationTool,
-  rememberTool, recallTool, createSessionSearchTool, ProfileEscalation, globalSettingsFile,
+  createSessionSearchTool, ProfileEscalation, globalSettingsFile,
   // `/allow-dir`（刀64）要持久化只读根：读写设置是**管道件**，故走 internal（同 `auth.ts` 的 `authorizations`）
   saveSettings, setSetting, stringListSetting, 顶层错位提示,
   // 会话授权账本（刀67）：`allow-session` 的写门（读门在 dispatch，两处指向同一实例）
@@ -38,12 +38,14 @@ import type { ReadRootEntry, ReadRootSource, RemoveReadRootResult } from './read
 import { Context } from '@daluo/cordis'
 import { 收孤儿 } from '@daluo/core/internal'
 import type {
-  Tool, McpEnvServer, McpServerHandle, MemoryStores, PolicyProfile, ToolAssembly, RunBudget, LlmConfig,
+  Tool, McpEnvServer, McpServerHandle, PolicyProfile, ToolAssembly, RunBudget, LlmConfig,
 } from '@daluo/core'
 // computer use 能力包（2026-11-05 拆出 core）：CUA 工具 + 同意对象由载体（这里与 server / mcp）装配。
 import { createComputerUseForWorkspace, type CuaConsent } from '@daluo/computer-use'
 // terminal 能力包（2026-11-05 拆出 core，第 3 刀）：模型侧常驻 shell 工具由载体装配。
 import { createTerminalTool } from '@daluo/terminal'
+// memory 能力包（2026-11-05 拆出 core，第 5 刀）：三工具由载体装配（引擎与 SDK 记忆面都在能力包）。
+import { forgetTool, recallTool, rememberTool, restoreMemoryStores, type MemoryStores } from '@daluo/memory'
 
 /** 从 .env 读配置（极简 dotenv——core 不依赖 dotenv 包）。 */
 export function loadDotEnv(file: string): Record<string, string> {
@@ -63,8 +65,11 @@ export function loadDotEnv(file: string): Record<string, string> {
  */
 export {
   daluoDirOf, sessionsDirOf, sessionIndexFileOf, resolveSessionIndex, makeNewSessionLogFile,
-  projectMemoryFile, globalMemoryFile, restoreMemoryStores, toolResultsDirOf,
+  projectMemoryFile, globalMemoryFile, toolResultsDirOf,
 }
+// 记忆引擎（2026-11-05 拆出 core，第 5 刀）：restoreMemoryStores 转出改从能力包来——
+// 路径约定仍在 core（上面那行），引擎对象（MemoryStores/MemoryLog）在 @daluo/memory。
+export { restoreMemoryStores } from '@daluo/memory'
 
 /**
  * 插件加载超时（`G9-07`）：`DALUO_PLUGIN_LOAD_TIMEOUT_MS` —— 缺省 10s、上限 300s、`0` = 关闭。
@@ -411,16 +416,21 @@ export async function setupSession(input: {
   const getProfile = (): PolicyProfile => (dangerOn ? 'danger-full' : (esc?.escalation.profile ?? profile))
 
   const memory = await restoreMemoryStores(cwd)
-  // 内核工具装配（computer use / terminal 已拆出 core —— 2026-11-05 内核边界收敛第 2、3 刀）：
+  // 内核工具装配（computer use / terminal / memory 已拆出 core —— 2026-11-05 内核边界收敛第 2、3、5 刀）：
   // 两者都是能力包，载体自己接线。这里在 core 产物上**就地扩一层**：tools 追加、close 合并、
   // cuaConsent 透出（TUI 的 `s.assembly.cuaConsent?.setAsk` 与 assemblyClose 两处消费不用改）。
   // CUA 的 env 门在能力包里（缺省 off，DALUO_COMPUTER_USE=cua-driver 才挂）；terminal 常驻
   // （`bash` 记不住 `cd`，但缺 PTY 时工具 open 如实报错指路 bash——不静默换档）。
-  const 内核assembly = await assembleTools({ cwd, env, memory })
+  const 内核assembly = await assembleTools({ cwd, env })
   const cua = await createComputerUseForWorkspace({ cwd, env, ...(input.cuaAsk === undefined ? {} : { ask: input.cuaAsk }) })
   const assembly: ToolAssembly & { cuaConsent?: CuaConsent } = {
     ...内核assembly,
-    tools: [...内核assembly.tools, createTerminalTool({ cwd }), ...(cua?.tools ?? [])],
+    tools: [
+      ...内核assembly.tools,
+      rememberTool(memory), recallTool(memory), forgetTool(memory),
+      createTerminalTool({ cwd }),
+      ...(cua?.tools ?? []),
+    ],
     ...(cua ? { cuaConsent: cua.consent } : {}),
     close: async () => {
       await 内核assembly.close()

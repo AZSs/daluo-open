@@ -22,6 +22,7 @@ import { assembleTools, parseProfileEnv, restoreMemoryStores } from './cli-share
 // agent（CLI setupSession）装配了 CUA，这里同样装配（env 门在能力包里，缺省 off）。
 import { createComputerUseForWorkspace } from '@daluo/computer-use'
 import { createTerminalTool } from '@daluo/terminal'
+import { forgetTool, recallTool, rememberTool } from '@daluo/memory'
 import { RUN_AGENT, createRunAgentTool } from './mcp-agent.ts'
 import { cliVersion } from './version.ts'
 
@@ -38,12 +39,22 @@ export interface McpCommandInput {
 export async function runMcpCommand(cmd: McpCommandInput): Promise<void> {
   const memory = await restoreMemoryStores(cmd.cwd)
   const [内核assembly, cua] = await Promise.all([
-    assembleTools({ cwd: cmd.cwd, env: cmd.env, memory }),
+    assembleTools({ cwd: cmd.cwd, env: cmd.env }),
     createComputerUseForWorkspace({ cwd: cmd.cwd, env: cmd.env }),
   ])
   // terminal 工具与 CUA 同款道理（暴露面同源）：agent 面常驻 terminal，MCP 面就也得有——
   // 否则「MCP 声称有 X，agent 拿不到 X」反向成了「agent 有 X，MCP 缺 X」。
-  const assembly = { ...内核assembly, tools: [...内核assembly.tools, createTerminalTool({ cwd: cmd.cwd }), ...(cua?.tools ?? [])] }
+  // memory（第 5 刀拆出 core）：三工具与 terminal 同款就地扩层——暴露面同源（agent 面有 memory
+  // 工具，MCP 面就也有）。
+  const assembly = {
+    ...内核assembly,
+    tools: [
+      ...内核assembly.tools,
+      rememberTool(memory), recallTool(memory), forgetTool(memory),
+      createTerminalTool({ cwd: cmd.cwd }),
+      ...(cua?.tools ?? []),
+    ],
+  }
   // 决策点装配（spec/plugin-system.md 决策 6）：与 CLI/server **同一份**（MCP 无 LLM/无 LSP ⇒
   // 只出 policy 一条；用户插件在这里同样生效）。
   const plugins = await assembleDecisionContext({

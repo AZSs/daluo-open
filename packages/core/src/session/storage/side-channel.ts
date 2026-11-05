@@ -105,7 +105,7 @@ export const WRITE_SITES: readonly WriteSite[] = [
     why: '写的是沙箱自身的 profile 内部件（seatbelt 的一次性配置），既不是用户文件也不是会话真相；失败由该工具的 dispatch 结果表达。',
   },
   {
-    file: 'packages/core/src/memory/memory.ts',
+    file: 'packages/memory/src/memory.ts',
     role: 'truth',
     sites: 1,
     why: '这一处写的是**跨进程写入锁**的持有者标记（`<memory.jsonl>.lock` 里的一行 pid，评审 P1「跨进程并发没有文件锁」）。它虽然不是记忆真相，但**失败语义属于 truth 那一类**：锁文件写不进 / 抢不到 ⇒ 这次写入必须 fail loud（`MemoryLog` 直接抛错），绝不能静默降级成「不带锁地写」——那正是要防的 seq 撞号。故**不许**经 `safeSideChannel`（它会把失败洗成静默成功）。',

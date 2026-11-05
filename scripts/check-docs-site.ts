@@ -336,11 +336,46 @@ function readAtCommit(commit: string, path: string): string[] | null {
   return out
 }
 
+/**
+ * 文件搬迁登记表（2026-11-05 加，内核边界收敛①-⑤ 的正规军机制）：老路径 → 新路径。
+ *
+ * **为什么需要它**：docs 章节页基于历史 commit 写成（页脚声明基准），仓库整目录搬家后
+ * 页面引用的老路径在**基准里还在**、在**工作树里没了**——不登记的话闸不知道「这两条是
+ * 同一个文件」，要么误报「引用不在基准」，要么把行号核对落到不存在的文件上。
+ * **登记是显式的**：每次 git mv 整目录/整文件跨包，同 commit 在这里加一行——
+ * 搬了不登记 ⇒ 闸红；登记了但老路径在工作树还在（搬了个寂寞）⇒ 自测红。
+ */
+const RENAMES: Readonly<Record<string, string>> = {
+  'packages/core/src/eval/harness.ts': 'scripts/eval/harness.ts',
+  'packages/core/src/eval/case.ts': 'scripts/eval/case.ts',
+  'packages/core/src/computer-use/cua-driver.ts': 'packages/computer-use/src/cua-driver.ts',
+  'packages/core/src/terminal/': 'packages/terminal/src/',
+  'packages/core/src/agent/tools/terminal.ts': 'packages/terminal/src/tool.ts',
+  'packages/core/src/memory/': 'packages/memory/src/',
+  'packages/core/src/agent/auto-memory.ts': 'packages/memory/src/auto-memory.ts',
+  'packages/core/src/agent/tools/memory.ts': 'packages/memory/src/tools.ts',
+  'packages/core/test/memory/': 'packages/memory/test/',
+  'packages/core/test/agent/memory-tools.test.ts': 'packages/memory/test/memory-tools.test.ts',
+  'packages/core/test/agent/auto-memory.test.ts': 'packages/memory/test/auto-memory.test.ts',
+}
+
+/** 引用路径按搬迁表归一：老路径（基准时代的）→ 当前工作树路径。前缀条目（目录搬）也认。 */
+function 归一搬迁(rel: string): string {
+  for (const [old, now] of Object.entries(RENAMES)) {
+    if (rel === old || rel.startsWith(old)) return now + rel.slice(old.length)
+  }
+  return rel
+}
+
 /** 读源文件内容：有可解析基准就查那版，否则查工作树。**纯读，不报错**。 */
 function sourceLines(rel: string): string[] {
   if (pageCommit) {
     const atCommit = readAtCommit(pageCommit, rel)
     if (atCommit) return atCommit
+    // 搬迁归一（2026-11-05）：老路径在基准里、工作树里已搬走——按新路径读工作树；
+    // 「引用不在基准」的裁决仍走老路径（`在基准里` 判的是页面写的那串），不因搬迁而洗掉。
+    const moved = 归一搬迁(rel)
+    if (moved !== rel) return readFileSync(resolve(process.cwd(), moved), 'utf8').split('\n')
     // 第三种情形（2026-09-15 补）：**文件不在声明的基准里**（基准之后新增的源文件）。
     // 此前静默退回工作树——页面自称「基于 X」却引用 X 之后才有的文件，被洗成「引用真实」，
     // 与本文件头的策略（只有副本无 .git 才退工作树）不符。⇒ 这里退回工作树，**报警交给
@@ -391,21 +426,53 @@ function declaredBaseline(html: string): string | undefined {
 function sources(): Map<string, string[]> {
   if (sourceIndex) return sourceIndex
   const byBase = new Map<string, string[]>()
+  const add = (absPath: string): void => {
+    const rel = relative(process.cwd(), absPath).replaceAll('\\', '/')
+    const base = rel.split('/').pop() ?? rel
+    byBase.set(base, [...(byBase.get(base) ?? []), rel])
+  }
   const walkDir = (dir: string): void => {
     if (!existsSync(dir)) return
     for (const name of readdirSync(dir)) {
       if (name === 'node_modules' || name === 'dist') continue
       const p = join(dir, name)
       if (statSync(p).isDirectory()) walkDir(p)
-      else if (name.endsWith('.ts')) {
-        const rel = relative(process.cwd(), p).replaceAll('\\', '/')
-        byBase.set(name, [...(byBase.get(name) ?? []), rel])
-      }
+      else if (name.endsWith('.ts')) add(p)
     }
   }
   // 扫**整个** packages/：页面也会引用 `packages/core/test/*.ts` 这类路径，只扫 src 会误报
   walkDir('packages')
   walkDir('scripts')
+  // 搬迁老路径也进候选池（2026-11-05，内核边界收敛①-⑤）：docs 页面基于历史 commit 写成，
+  // 引用的是老路径——工作树里文件已搬走（候选池原本抓不到），页面立刻被扣「引用不实/不在基准」。
+  // 老路径作为**别名**入池（物理读经 `sourceLines` 的归一指向新路径）；登记了但老路径在工作树
+  // 还在 ⇒ 自测红（搬了个寂寞）。
+  const 投别名 = (oldRel: string): void => {
+    if (existsSync(resolve(process.cwd(), oldRel))) return // 老路径还在 = 没搬，别投
+    const base = oldRel.split('/').pop() ?? oldRel
+    if (!(byBase.get(base) ?? []).includes(oldRel)) byBase.set(base, [...(byBase.get(base) ?? []), oldRel])
+  }
+  for (const [old, now] of Object.entries(RENAMES)) {
+    if (old.endsWith('.ts')) {
+      if (existsSync(resolve(process.cwd(), now))) 投别名(old)
+      continue
+    }
+    // 目录条目：枚举新目录里的 .ts，老前缀 + 相对路径 = 老路径（页面引用裸 basename 时靠它们命中）
+    const walkNew = (dir: string): string[] => {
+      if (!existsSync(dir)) return []
+      const out: string[] = []
+      for (const name of readdirSync(dir)) {
+        const p = join(dir, name)
+        if (statSync(p).isDirectory()) out.push(...walkNew(p))
+        else if (name.endsWith('.ts')) out.push(p)
+      }
+      return out
+    }
+    const nowAbs = resolve(process.cwd(), now)
+    for (const abs of walkNew(nowAbs)) {
+      投别名(old + relative(nowAbs, abs).replaceAll('\\', '/'))
+    }
+  }
   sourceIndex = byBase
   return byBase
 }

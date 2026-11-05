@@ -49,6 +49,7 @@
     "@daluo/computer-use": "*",
     "@daluo/cordis": "*",
     "@daluo/core": "*",
+    "@daluo/memory": "*",
     "@daluo/server": "*",
     "@daluo/terminal": "*",
     "@types/react": "^19.3.0"

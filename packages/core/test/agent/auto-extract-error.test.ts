@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient } from '../../src/llm/client.ts'
-import { MemoryLog } from '../../src/memory/memory.ts'
+import { autoExtractBoundary, MemoryLog } from '@daluo/memory'
 import { EventLog } from '../../src/session/event-log.ts'
 
 const dirs: string[] = []
@@ -44,7 +44,7 @@ describe('自动提取失败留痕（memory/extract.error）', () => {
     const decision = new Context()
     const runner = new AgentRunner()
 
-    await expect(runner.run({ prompt: '聊点东西', sessionId: 's1', logFile, llm, decision, autoExtract: { store } }))
+    await expect(runner.run({ prompt: '聊点东西', sessionId: 's1', logFile, llm, decision, autoExtract: autoExtractBoundary({ store }) }))
       .resolves.toBeDefined() // run 本身仍成功（旁路增强不阻断主循环）
     // 主循环一次 + 提取一次（客户端对 5xx 有重试，所以只断言「不止主循环那一次」）
     expect(calls()).toBeGreaterThanOrEqual(2)
@@ -79,7 +79,7 @@ describe('自动提取失败留痕（memory/extract.error）', () => {
     const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
     const logFile = join(dir, 's.jsonl')
     const decision = new Context()
-    await new AgentRunner().run({ prompt: '聊点东西', sessionId: 's1', logFile, llm, decision, autoExtract: { store } })
+    await new AgentRunner().run({ prompt: '聊点东西', sessionId: 's1', logFile, llm, decision, autoExtract: autoExtractBoundary({ store }) })
 
     const log = await EventLog.restore(logFile)
     const 提取 = log.snapshot().filter((e) => e.type === 'memory/extract') as { error?: string }[]

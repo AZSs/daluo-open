@@ -11,8 +11,9 @@ import { render } from 'ink'
 import { Context } from '@daluo/cordis'
 import {
   AgentRunner, EventLog, LlmClient, TokenEstimator, executeCall, loadLlmConfig, readGitFacts, SETTING_UI_THEME, SETTING_UI_VIM, ToolRegistry,
-  type IgnoredEventInfo, type LlmConfig, type MemoryStores, type ModelDelta,
+  type IgnoredEventInfo, type LlmConfig, type ModelDelta,
 } from '@daluo/core'
+import type { MemoryStores } from '@daluo/memory'
 import {
   BASH, ensureSession, globalSettingsFile, interruptedCallsReport, loadSettingsSync, normalizeTheme, normalizeVim, planRevert, 项目级忽略提示, 顶层错位提示,
   mineLessons, planRevertAnchors, renameSession, saveSettings, sessionCompactBudget, setSetting, setSessionModel, stringSetting,

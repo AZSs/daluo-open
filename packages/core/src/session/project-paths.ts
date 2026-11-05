@@ -14,9 +14,7 @@ import { basename, isAbsolute, join } from 'node:path'
 import { userConfigDir } from './user-config.ts'
 
 import { loadSettingsSync } from '../settings/settings.ts'
-import { AUTHORIZATION_SETTING_KEY, MEMORY_GRANTS_SETTING_KEY, memoryAccessFrom } from '../memory/authorization.ts'
-import { MemoryLog } from '../memory/memory.ts'
-import type { MemoryStores } from '../agent/tools/memory.ts'
+import { AUTHORIZATION_SETTING_KEY, MEMORY_GRANTS_SETTING_KEY } from '../authorization/ledger.ts'
 import { SessionIndex } from './search-index.ts'
 
 /** daluo 工作目录（cwd/.daluo——session 日志 + 项目记忆）。缺省确保存在（`PathOpts.create:false` 只算路径）。 */
@@ -57,13 +55,6 @@ export function globalMemoryFile(dir: string = userConfigDir(), opts: PathOpts =
 
 /**
  * 恢复记忆存储（projects + global 两个 memory log，对齐 sirius scope）。
- *
- * **授权**（G4-04 后半，spec/a4-memory.md 演进）：这里顺带把**用户设置里的授权账本**读出来，
- * 包成 `MemoryStores.authorization` 注给工具——记忆是**可授权对象**，撤销后三个记忆工具一律拒。
- * 为什么在**装配点**读、而不是让工具自己去读设置：工具只有 input（无路径/无环境），
- * 而「用户级决定」的读取路径规则（`globalSettingsFile`）就在本文件——单一来源，不散到工具里。
- * **生效时机**：装配时读一次 ⇒ 撤销在**下一次运行**生效（拒绝原因里写明了这一点）。
- */
 /**
  * 读用户设置里的授权账本——**三态**（fail-closed 的关键）：
  * `missing`（文件不存在＝没设过＝缺省授权）/ `ok`（读到了；**新键与旧键都带出来**，S-01 迁移）/
@@ -71,6 +62,8 @@ export function globalMemoryFile(dir: string = userConfigDir(), opts: PathOpts =
  *
  * 为什么不复用 `loadSettingsSync`：它把「坏 JSON」吞成空设置（对 UI 设置是对的——坏一份配置不该让 CLI 不可用），
  * 但对**授权**是错的：授权状态「读不到」必须与「没设过」区分，否则一次配置损坏就是一次静默放行。
+ * **留在内核**（2026-11-05 第 5 刀）：env-passthrough 与 @daluo/memory 的 restoreMemoryStores
+ * 都读这份账本——三态语义是内核契约，不是引擎私事。
  */
 export function readAuthorizationFile(
   file: string,
@@ -89,27 +82,12 @@ export function readAuthorizationFile(
   }
 }
 
-export async function restoreMemoryStores(cwd: string): Promise<MemoryStores> {
-  const 读 = readAuthorizationFile(globalSettingsFile())
-  const 授权源 = 读.kind === 'ok' ? { authorizations: 读.authorizations, memoryGrants: 读.memoryGrants } : {}
-  return {
-    projects: await MemoryLog.restore(projectMemoryFile(cwd)),
-    global: await MemoryLog.restore(globalMemoryFile()),
-    authorization: (scope) => {
-      // **fail-closed**（2026-09-22 自审中项）：设置文件**存在但读不出来**（坏 JSON/权限）时**拒**——
-      // 若按「读不到＝缺省授权」放行，一次「设置被写坏/复位」就把已撤销的项目悄悄放回来
-      // （而这种事当天刚真实发生过一次）。文件**不存在**才是「没设过」＝缺省授权。
-      if (读.kind === 'unreadable') {
-        const 谁 = scope === 'global' ? '全局记忆' : `项目 ${cwd} 的记忆`
-        return {
-          allowed: false,
-          reason: `已拒绝：无法确认${谁}的授权状态（用户设置文件读不出来：${读.file}）——fail-closed；修好或删掉该文件即可恢复。`,
-        }
-      }
-      return memoryAccessFrom(授权源, scope === 'global' ? { scope: 'global' } : { scope: 'project', project: cwd })
-    },
-  }
-}
+/**
+ * 恢复记忆存储（projects + global）**已随 memory 引擎拆出 core**（2026-11-05，内核边界收敛
+ * 第 5 刀）：它构造的是引擎对象（MemoryStores），现在住在 `@daluo/memory` 的入口
+ * （`restoreMemoryStores`）。路径约定（projectMemoryFile/globalMemoryFile）与授权账本
+ * 读取（readAuthorizationFile——env-passthrough 也用）仍是内核件，留在本文件。
+ */
 
 /**
  * 工作区注册表文件路径（`~/.config/daluo/workspaces.jsonl`，spec/workspace.md）。

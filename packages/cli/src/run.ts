@@ -9,6 +9,7 @@
  * 用法：daluo run "<prompt>"  /  daluo chat [--resume <log>]  /  daluo ls  /  daluo mcp
  */
 import { existsSync } from 'node:fs'
+import { autoExtractBoundary } from '@daluo/memory'
 import { AgentRunner } from '@daluo/core'
 import type { SessionEvent } from '@daluo/core'
 // 事件行的编码器（`stream-json`）：`serializeEvent` 就是会话日志落盘那一个 ⇒ 流与日志逐字相同。
@@ -402,7 +403,7 @@ async function main() {
       // 项目规范（AGENTS.md / CLAUDE.md）：会话建立时已读好，进静态 system（spec/system-prompt.md 决策 6）
       ...(s.projectDocs ? { projectDocs: s.projectDocs } : {}),
       autoRecall: { store: memory.projects, limit: 5, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, // 自动相关记忆注入（动态 context，项目 scope）
-      autoExtract: { store: memory.projects, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, // 自动记忆提取（run 结束后 LLM 提取四类，spec/a4-memory.md Phase 4/5）
+      autoExtract: autoExtractBoundary({ store: memory.projects, ...(memory.authorization ? { authorization: memory.authorization } : {}) }), // 引擎边界段（@daluo/memory，第 5 刀）：内核保「何时」、引擎管「怎么做」
       env: { cwd: process.cwd() }, // date 由 runner 自动锚定会话起点
     })
 

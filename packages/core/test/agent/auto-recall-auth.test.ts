@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient } from '../../src/llm/client.ts'
-import { MemoryLog, USER_ORIGIN } from '../../src/memory/memory.ts'
+import { autoExtractBoundary, MemoryLog, USER_ORIGIN } from '@daluo/memory'
 import { EventLog } from '../../src/session/event-log.ts'
 
 /** 自动记忆的授权闭环：撤销 projects 后 autoRecall 不注入、autoExtract 不发起提取调用。 */
@@ -119,7 +119,7 @@ describe('autoExtract 授权闸', () => {
 
     await runner.run({
       prompt: '聊点东西', sessionId: 's1', logFile, llm, decision,
-      autoExtract: { store, authorization: 撤销projects },
+      autoExtract: autoExtractBoundary({ store, authorization: 撤销projects }),
     })
 
     expect(calls(), '只有主循环一次调用').toBe(1)
@@ -141,7 +141,7 @@ describe('autoExtract 授权闸', () => {
     const decision = new Context()
     const runner = new AgentRunner()
 
-    await runner.run({ prompt: '聊点东西', sessionId: 's1', logFile, llm, decision, autoExtract: { store } })
+    await runner.run({ prompt: '聊点东西', sessionId: 's1', logFile, llm, decision, autoExtract: autoExtractBoundary({ store }) })
 
     expect(calls()).toBe(2)
     expect(store.state.facts.get('auto-key')?.content).toBe('自动提取的记忆')

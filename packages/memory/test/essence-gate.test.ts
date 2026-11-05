@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { applyEssenceGate, type MemoryCandidate } from '../../src/memory/essence-gate.ts'
+import { applyEssenceGate, type MemoryCandidate } from '../src/essence-gate.ts'
 
 /**
  * 知识准入闸（spec/a4-memory.md 演进「essence gate」，G4-01 / E§2#8）。

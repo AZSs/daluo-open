@@ -12,8 +12,11 @@
 import { join } from 'node:path'
 import {
   AgentRunner, EventLog, LlmClient, TokenEstimator,
-  type Context, type IgnoredEventInfo, type LlmConfig, type MemoryStores,
+  type Context, type IgnoredEventInfo, type LlmConfig,
 } from '@daluo/core'
+import type { MemoryStores } from '@daluo/memory'
+// 引擎边界段（@daluo/memory，第 5 刀）：自动记忆提取的「怎么做」注入。
+import { autoExtractBoundary } from '@daluo/memory'
 import { interruptedCallsReport, type CloseInterruptedTurnResult } from '@daluo/core/internal'
 import { setupSession, createConfirmChannel, charsPerTokenOf } from '../cli-shared.ts'
 // 可读根的来源（刀71）：类型只在这里过一手，文案与结构在 `read-roots.ts`
@@ -246,7 +249,7 @@ export function runOpts(s: Session, memorySession: Session['memorySession']) {
     // 工作区 cwd：动态上下文块（date/workspace）与**文件变更前自动打点**（spec/workspace-rewind.md）都用它。
     // 此前 tui 不传 ⇒ 这两件在 TUI 里静默不生效（判据查不到那种「跑了但没接」）。
     env: { cwd: s.cwd },
-    autoExtract: { store: s.memory.projects, ...(s.memory.authorization ? { authorization: s.memory.authorization } : {}) }, // 自动记忆提取（run 结束后 LLM 提取四类）
+    autoExtract: autoExtractBoundary({ store: s.memory.projects, ...(s.memory.authorization ? { authorization: s.memory.authorization } : {}) }), // 引擎边界段（@daluo/memory，第 5 刀）：内核保「何时」、引擎管「怎么做」
     tokenEstimator: s.tokenEstimator,
     toolResultsDir: join(s.cwd, '.daluo', 'tool-results'),
     invariants: s.invariants, // 请求不变式检查（缺省关，DALUO_INVARIANTS=1 开）

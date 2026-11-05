@@ -10,7 +10,6 @@ import { ensureSession } from '../session/lifecycle.ts'
 import type { IgnoredEventInfo, TornTailInfo } from '../session/storage/jsonl.ts'
 import { TokenEstimator } from '../session/token-estimator.ts'
 import { 当前工作目录 } from '../session/working-directory.ts'
-import { applyEssenceGate } from '../memory/essence-gate.ts'
 import { 取会话文件态 } from './file-gate.ts'
 import { measureSync } from '../perf/slow.ts'
 import type { ProjectDocs } from './project-docs.ts'
@@ -61,12 +60,10 @@ import { MAX_AUTO_MEMORY_TURN_FACTS } from './context-block.ts'
 import type { LlmClient } from '../llm/client.ts'
 import type { Context } from '@daluo/cordis'
 import type { Tool } from './tool.ts'
-import { extractFlags, extractMemories, recordExtractFailure } from './auto-memory.ts'
 import { SUBAGENT_CHILD_PROMPT } from './system-prompt.ts'
 import { createTurnHeartbeat, type TurnHeartbeatConfig } from './turn-heartbeat.ts'
 import { RepeatCallTracker, describeRepeatStop, type RepeatStop } from './repeat-reminder.ts'
 import { countRepoFiles, shouldAutoPlan } from './auto-plan.ts'
-import type { MemoryLog } from '../memory/memory.ts'
 import { TeamService, LEAD_NAME } from './team/service.ts'
 import { createTeamTools } from './team/tools.ts'
 import { createRunPeer, peerLogFileIn, seatLogFileIn } from './team/peer.ts'
@@ -385,14 +382,15 @@ export interface RunInput {
     onSilent?: (info: { silentMs: number }) => void
     onHardStall?: (info: { hardStallMs: number }) => void
   }
+  /**
+   * 自动记忆提取（spec/a4-memory.md Phase 4/5）——**引擎边界段**（2026-11-05 memory 拆出 core，
+   * 内核边界收敛第 5 刀后的接缝形状）：内核保「何时」（run 结束、心跳看护、已中断跳过），
+   * 「怎么做」（提取 → 精华闸 → 写 `memory/extract` 事件 → 写 store，含授权前置与失败留痕）
+   * 由 `@daluo/memory` 的 `autoExtractBoundary` 装配注入。事件 schema 是内核契约
+   * （词汇表冻结，`vocabulary-freeze.test.ts`）；引擎闭包**保证不抛**（失败自己留痕）。
+   */
   autoExtract?: {
-    store: MemoryLog
-    llm?: LlmClient
-    /**
-     * **授权判定**（G4-04 后半）：`MemoryStores.authorization` 由装配方一并传进来——自动提取**也要过闸**
-     * （2026-09-22 自审严重项：此前闸只包住三个记忆工具，撤销后自动写入照旧，「撤销的是通路」不成立）。
-     */
-    authorization?: (scope: 'projects' | 'global') => { allowed: boolean; reason?: string }
+    run: (ctx: { log: EventLog; llm: LlmClient; signal?: AbortSignal; sessionId: string }) => Promise<void>
   }
   /**
    * 装配 Agent Teams 工具面（spec/agent-team.md）：对等协作 6 工具 + peer 执行器。默认 false。
@@ -1125,56 +1123,16 @@ export class AgentRunner {
      * 抽成函数是为了让它跑在**心跳**的看护下（`P0-03` 第四件）——这一段是非协作 await。
      */
     const 边界段 = async (log: EventLog, signal: AbortSignal | undefined): Promise<void> => {
-      // 自动记忆提取（spec/a4-memory.md Phase 4/5）：run 结束后 LLM 提取四类记忆写入 store。
-      // 静默：LLM/解析/写入失败不阻断 run（自动提取是旁路增强，非主循环真相）。
       // **已中断就跳过**（2026-09-16 真跑查实）：旁路增强不该在用户按下「停止」之后再花一次
       // LLM 调用——既花 token，又把界面吊在"运行中"（服务端会等它跑完才回 /chat）。
       if (input.autoExtract && signal?.aborted !== true) {
-        // **授权闸前置**（2026-10-19）：撤销后连提取的 LLM 调用都不该发生——此前检查在提取之后，
-        // 仍会烧一次调用并把会话内容发出去。撤销时也不落 `memory/extract`（那次提取根本没发生）。
-        if (input.autoExtract.authorization?.('projects').allowed === false) return
+        // 引擎边界段（@daluo/memory 注入，spec/a4-memory.md Phase 4/5）：授权前置、LLM 提取、
+        // 精华闸、写 `memory/extract` 事件、写 store、失败留痕全在引擎闭包里（**保证不抛**）。
+        // 静默：引擎失败不阻断 run（自动提取是旁路增强，非主循环真相）。
         try {
-          const 提取结果 = await extractMemories({
-            llm: input.autoExtract.llm ?? input.llm,
-            messages: log.state.messages,
-            existingFacts: [...input.autoExtract.store.state.facts.values()],
-            ...(signal ? { signal } : {}),
-          })
-          // **知识准入闸**（G4-01）：LLM 的 `admit` 只是**意见**，过闸才写（答不出「可迁移到哪」的降级为 reject）；
-          // `supersede` 走 `forget(supersededBy)`——旧条目**封口不删**。**fail-closed**：解析失败 ⇒ 一条都不写，绝不回退原始产出。
-          const { admitted, rejected } = applyEssenceGate(提取结果.memories)
-          // **闸的裁决留痕**（G4-01 自审中项）：拒绝理由此前只在内存里，产物里看不出「为什么没记住」。
-          // `ignorable: true`（纯诊断，不进 fold）；**空的三种成因各记各的**（2026-10-23，`extractFlags` 是唯一映射）。
-          // **usage/model（`P1-39` 步一）**：提取是旁路 LLM 调用，此前它的账不在任何日志里 ⇒ `daluo usage` 系统性少算它。
-          await log.append({
-            sessionId,
-            seq: log.nextSeq(),
-            ts: new Date().toISOString(),
-            type: 'memory/extract',
-            ignorable: true,
-            admitted: admitted.map((m) => m.key),
-            rejected: rejected.map((r) => ({ key: r.key, reason: r.reason })),
-            ...(admitted.some((m) => m.action === 'supersede') ? { superseded: admitted.filter((m) => m.action === 'supersede').map((m) => m.supersedesKey ?? '') } : {}),
-            ...extractFlags(提取结果.形状),
-            ...(提取结果.usage === undefined ? {} : { usage: 提取结果.usage }), ...(提取结果.model === undefined ? {} : { model: 提取结果.model }),
-          })
-          // 出处 = **提取那一刻的最后一条事件**（不是 run 开头算一次的数：那样新会话恒为 1、续跑是上轮末条）
-          const 来源 = { kind: 'session' as const, sessionId, seq: log.snapshot().at(-1)?.seq ?? 1 }
-          for (const m of admitted) {
-            // **来源**（G4-19）：自动提取是 `auto` 渠道 ⇒ 必须指向会话证据（会话 id + 提取时的游标位）。
-            // 闸在 `remember` 里：给它一个 `{kind:'user'}` 会被拒（模型自己总结的东西不能借用户的名义过关）。
-            await input.autoExtract.store.remember({
-              key: m.key, content: m.content, memoryType: m.memoryType as never, confidence: m.confidence,
-              source: 'auto',
-              origin: 来源,
-            })
-            // 取代：把被取代的旧条目**封口**（正文保留、可审计）。旧 key 不存在时跳过（LLM 可能记错 key）。
-            if (m.action === 'supersede' && m.supersedesKey !== undefined && input.autoExtract.store.state.facts.get(m.supersedesKey) !== undefined) {
-              await input.autoExtract.store.forget({ key: m.supersedesKey, reason: 'resolved', supersededBy: m.key })
-            }
-          }
-        } catch (error) {
-          await recordExtractFailure(log, sessionId, error) // 静默不阻断，但**不留零痕迹**（评审 P2）
+          await input.autoExtract.run({ log, llm: input.llm, ...(signal ? { signal } : {}), sessionId })
+        } catch {
+          /* 兜底静默：引擎契约是不抛；真抛了也不该让 run 失败（旁路增强非真相） */
         }
       }
     }

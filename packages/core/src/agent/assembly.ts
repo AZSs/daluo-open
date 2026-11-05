@@ -15,7 +15,6 @@ import { join } from 'node:path'
 
 import type { Tool } from './tool.ts'
 import { daluoTools } from './tools/index.ts'
-import { forgetTool, recallTool, rememberTool, type MemoryStores } from './tools/memory.ts'
 import { createLspAssembly } from '../lsp/manager.ts'
 import { lspDetectEnabled, parseLspServersEnv } from '../lsp/env.ts'
 import { 合并lsp配置, 探测lsp服务 } from '../lsp/detect.ts'
@@ -28,13 +27,13 @@ import { createGitCommitTool } from './tools/git-commit.ts'
 // core 不再装配它——CLI（setupSession）/ server（buildTools）/ MCP（runMcpCommand）三个载体各自
 // 调 createComputerUseForWorkspace 接线（env 门 / 目录约定在能力包里，行为与拆前逐字一致）。
 import { createRepoGraphTool } from './tools/repo-graph.ts'
-import { resolveSessionIndex, restoreMemoryStores, sessionsDirOf, toolResultsDirOf } from '../session/project-paths.ts'
+import { resolveSessionIndex, sessionsDirOf, toolResultsDirOf } from '../session/project-paths.ts'
 import { installEnvPassthroughFromSettings } from '../authorization/env-passthrough.ts'
 
 export interface ToolAssembly {
   tools: Tool[]
-  /** 记忆 store（projects + global）；`enableMemory: false` 时 undefined。调用方还要拿它做 autoRecall。 */
-  memory?: MemoryStores
+  // memory（projects + global 记忆 store）**已随引擎拆出 core**（2026-11-05 第 5 刀）：三工具与
+  // restoreMemoryStores 在 @daluo/memory，载体（cli/server/mcp）自己装配——内核不再恢复记忆。
   /** write/edit 后置诊断 probe（未配 LSP → undefined）。 */
   probe?: DiagnosticsProbeFn
   /**
@@ -51,9 +50,6 @@ export interface AssembleToolsInput {
   cwd: string
   env: NodeJS.ProcessEnv | Record<string, string | undefined>
   /** 记忆 store；缺省按项目约定 restore（projects + global）。 */
-  memory?: MemoryStores
-  /** 是否挂记忆工具（缺省 true）。false → 不挂、`memory` 返回 undefined。 */
-  enableMemory?: boolean
   /** 是否按 env 挂 LSP 工具（缺省 true——env 没配就自然不挂）。 */
   enableLsp?: boolean
   /** 是否按 env 挂 MCP 工具（缺省 true）。 */
@@ -64,10 +60,6 @@ export interface AssembleToolsInput {
 
 export async function assembleTools(input: AssembleToolsInput): Promise<ToolAssembly> {
   const { cwd, env } = input
-  const enableMemory = input.enableMemory ?? true
-  // 记忆（spec/a4-memory.md）：projects + global 两个 scope——**别只 restore projects**
-  // （HTTP 入口曾漏 global，导致那边 recall 少一半）
-  const memory = enableMemory ? input.memory ?? (await restoreMemoryStores(cwd)) : undefined
 
   // 授权面（S-01，spec/authorization.md）：把「被显式放行的敏感环境变量」接到子进程环境那条路上。
   // **单点装配**：所有产品入口（CLI run/chat、MCP、HTTP 服务、库调用）都经过本函数；不在这里装，
@@ -103,7 +95,6 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
     ...daluoTools,
     ...(lsp ? [lsp.tool] : []),
     ...(mcp?.tools ?? []),
-    ...(memory ? [rememberTool(memory), recallTool(memory), forgetTool(memory)] : []),
     // 跨会话检索（只读派生，目录注入；有索引走索引，不可用自动回落扫描）
     createSessionSearchTool(sessionsDirOf(cwd), sessionIndex ? { index: sessionIndex } : {}),
     // 终端工具已拆出 core（2026-11-05，第 3 刀）：@daluo/terminal 的 createTerminalTool
@@ -116,7 +107,6 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
   ]
   return {
     tools,
-    ...(memory ? { memory } : {}),
     ...(lsp ? { probe: lsp.probe } : {}),
     ...(sessionIndex ? { sessionIndex } : {}),
     close: async () => {

@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { MemoryLog, MAX_MEMORY_CONTENT_CHARS, USER_ORIGIN } from '../../src/memory/memory.ts'
+import { MemoryLog, MAX_MEMORY_CONTENT_CHARS, USER_ORIGIN } from '../src/memory.ts'
 
 const dirs: string[] = []
 afterEach(async () => {
