@@ -730,6 +730,18 @@ export function fetchTeam(session: string, filter: TeamTaskFilter = {}): Promise
 }
 
 /** 认领一张就绪任务（本模块**唯一**写操作；CAS 带 revision——过期 → 409 `stale`）。 */
+/** 切换活动工作区根（`POST /workspace {path}`）：服务端登记 + 写 active root + 切根；成功后页面重载。 */
+export interface WorkspaceSwitchData {
+  readonly root: string
+  readonly name: string
+  readonly workspaceId: string
+  readonly registered: boolean
+}
+
+export function switchWorkspace(path: string): Promise<WorkspaceSwitchData> {
+  return 请求<WorkspaceSwitchData>('/workspace', JSON_POST({ path }))
+}
+
 export function claimTeamTask(session: string, taskId: string, expectedRevision: number): Promise<{ readonly ok: true; readonly task: TeamTaskData }> {
   return 请求('/team/claim', JSON_POST({ session, taskId, expectedRevision }))
 }

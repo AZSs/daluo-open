@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 
-import { archiveSession, deleteSession, fetchSessions, forkSession, interruptSession, renameSession, sendPrompt, setSessionLabels, setSessionOrder, type SessionGroupInfo, type SessionRow, type ThreadImageData } from './api.ts'
+import { archiveSession, deleteSession, fetchSessions, forkSession, interruptSession, renameSession, sendPrompt, setSessionLabels, setSessionOrder, switchWorkspace, type SessionGroupInfo, type SessionRow, type ThreadImageData } from './api.ts'
 import { 解析目标命令 } from './goalCommand.ts'
 import { 分叉锚在之前, 重试去向 } from './retrySend.ts'
 import { CommandPalette } from './components/CommandPalette.tsx'
@@ -141,6 +141,26 @@ export function App() {
 
   const select = (row: SessionRow): void => {
     openSession(row.name, row.title ?? row.name)
+  }
+
+  /**
+   * 点开会话（跨工作区自动切根）：本工作区直接开；别的工作区的行 = 先 POST /workspace 切根，
+   * 成功后重载到 ?session=（服务端 /thread 只认活动根，不切根就 404）。
+   * 跑中切根服务端 409（拆资源）——照转原话，不悄悄排队。
+   */
+  const selectRow = (row: SessionRow, group: SessionGroupInfo): void => {
+    if (group.active) {
+      select(row)
+      return
+    }
+    setSendError(null)
+    void switchWorkspace(group.root)
+      .then(() => {
+        location.href = `/?session=${encodeURIComponent(row.name)}`
+      })
+      .catch((error: unknown) => {
+        setSendError(error instanceof Error ? error.message : String(error))
+      })
   }
 
   // 命令面板条目：动作在前（全局命令），会话按侧栏顺序在后；不做拼音/模糊，够用即止。
@@ -308,7 +328,6 @@ export function App() {
         loading={loading}
         loadError={loadError}
         onNewChat={newChat}
-        onSelect={select}
         onRename={async (row, nextTitle) => {
           await renameSession(row.name, nextTitle)
           if (activeName === row.name) setTitle(nextTitle)
@@ -336,6 +355,7 @@ export function App() {
           await reload()
         }}
         onOpenSettings={() => { setView('settings') }}
+        onSelect={selectRow}
       />
 
       <main className="main">
