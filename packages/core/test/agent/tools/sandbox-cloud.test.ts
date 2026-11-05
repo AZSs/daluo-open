@@ -19,7 +19,7 @@ import {
   setBwrapRun,
   setSandboxProbe,
 } from '../../../src/agent/tools/sandbox.ts'
-import { createTerminalTool } from '../../../src/agent/tools/terminal.ts'
+import { createTerminalTool } from '@daluo/terminal'
 
 /**
  * 云端容器的 bwrap 失败（spec/sandbox.md 演进节，2026-09-20）：四轮公网诊断确证
@@ -251,6 +251,51 @@ describe('DALUO_REQUIRE_SANDBOX：fail-closed 门（缺省关）', () => {
     const eff = await sandboxEffectiveKind('/tmp', { readOnly: true })
     expect(eff.kind).toBe('none')
     expect(sandboxRefusal(eff)).toContain('已拒绝执行')
+  })
+})
+
+describe('★ 结构门（仓级）：沙箱只有一处缝隙（不许长出第二条 spawn 路径）', () => {
+  // 原 `terminal-tool.test.ts` 的全仓巡检（terminal 拆出 core 时移入，2026-11-05 内核边界收敛第 3 刀）：
+  // 「全仓不许长出第二条 spawn 面」是**仓级**判据，守卫留在 core（它要看得见所有第一方包）。
+  // `sandboxLaunch` 的调用点集合就是「谁被围栏」的清单；Tianshu 的 `git.ts` 正是
+  // 「第二个 spawn 面漏了围栏」的活反例（见 TODO）。
+  it('★ 消费者名单逐条对账（每条都必须真的应用围栏）', async () => {
+    const { readdir, readFile: readAsync } = await import('node:fs/promises')
+    const { join } = await import('node:path')
+    const root = new URL('../../../../../', import.meta.url).pathname
+    const hits: string[] = []
+    const walk = async (dir: string): Promise<void> => {
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name)
+        if (entry.isDirectory()) {
+          if (entry.name === 'node_modules' || entry.name === 'dist') continue
+          await walk(full)
+          continue
+        }
+        if (!entry.name.endsWith('.ts')) continue
+        const text = await readAsync(full, 'utf8')
+        // 只看**调用点**：注释里的 `sandboxLaunch`（含 {@link}）不算；定义处（sandbox.ts 自己）也不算
+        if (full.endsWith('agent/tools/sandbox.ts')) continue
+        const calls = text.split('\n').filter((line) => /\bsandboxLaunch\s*\(/.test(line) && !/^\s*(\*|\/\/|\/\*)/.test(line) && !line.includes('{@link'))
+        if (calls.length > 0) hits.push(full.slice(root.length))
+      }
+    }
+    // 射程 = 全部第一方包源码面（与 side-channel / in-process-state 的扫描面同口径）。
+    for (const pkg of ['core', 'computer-use', 'terminal', 'server', 'cli', 'protocol']) {
+      await walk(join(root, 'packages', pkg, 'src'))
+    }
+    // 名单 = 「谁**真的**把围栏接上了」。新增一条 <b>不是禁止</b>，而是要求它确实包了沙箱
+    // （git-commit 就是后来加的第三个：它把 git 自己包进 sandboxLaunch 的 inner）。
+    // 真正要拦的是「新执行面**没**接围栏」——Tianshu 的 `git.ts` 正是那样漏的。
+    expect(hits.sort(), '沙箱缝隙的消费者名单（每条都必须真的应用围栏）').toEqual([
+      'packages/core/src/agent/tools/bash.ts',
+      'packages/core/src/agent/tools/git-commit.ts',
+      'packages/core/src/agent/tools/grep-glob.ts',
+      'packages/terminal/src/session.ts',
+    ])
+    // 模型侧终端工具**自己不 spawn**：它只经 registry → session（同一缝隙）；直接 spawn 就是第二条路
+    const tool = await readAsync(join(root, 'packages/terminal/src/tool.ts'), 'utf8')
+    expect(tool, '不许直接 spawn/execFile').not.toMatch(/\.spawn\(|execFile|child_process/)
   })
 })
 

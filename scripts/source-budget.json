@@ -1,13 +1,13 @@
 {
   "redline": 800,
   "files": {
-    "packages/server/src/server.ts": 4649,
+    "packages/server/src/server.ts": 4654,
     "packages/core/src/agent/team/service.ts": 1530,
     "packages/core/src/agent/runner.ts": 1301,
     "packages/core/src/session/event/schema.ts": 1085,
-    "packages/core/src/terminal/session.ts": 868,
     "packages/core/src/session/storage/jsonl.ts": 809,
-    "packages/plugin-boot-animation/src/client/boot-screen.js": 1072
+    "packages/plugin-boot-animation/src/client/boot-screen.js": 1072,
+    "packages/terminal/src/session.ts": 868
   },
   "notes": [
     {
@@ -475,6 +475,20 @@
       "from": 4632,
       "to": 4649,
       "reason": "computer use 拆成能力包后的载体接线（内核边界收敛第 2 刀，TODO.md + spec/mcp-client.md 演进节）：+17 行 = import 与说明 3 + `cuaAssembly` 按根 promise 缓存声明 2 + `buildTools` 里并行装配与 tools 合并 2 + `switchRoot` 的旧装配失效与静默 close 7 + 服务 close 收口 2。**已先治本**：CUA 适配器实现（687 行）整体搬出 core 成 `@daluo/computer-use`，env 门（缺省 off）与目录约定（cua-images / cua-apps.json）都收口在 `createComputerUseForWorkspace` 里，server.ts 不复述。**为什么必须在 server.ts**：按活动根缓存的装配生命周期（promise 缓存、switchRoot 失效、close 收口）是载体事实——core 不知道服务端如何装配，与 toolsAssembly/decisionAssembly 同一条理由（见插件装配那条 note）。**治本路径与触发条件**：出现第三件按根缓存的装配时，把「promise 缓存 + 按根失效 + 静默 close」抽成 keyed-assembly helper，本 ceiling 调回实测值。"
+    },
+    {
+      "date": "2026-11-05",
+      "file": "packages/server/src/server.ts",
+      "from": 4649,
+      "to": 4654,
+      "reason": "terminal 拆出 core 后的载体接线（内核边界收敛第 3 刀，spec/web-terminal.md 演进节）：+5 行 = import 换包两行（TerminalRegistry/TerminalSignal 改从 @daluo/terminal 拿）+ buildTools 里 createTerminalTool({ cwd: activeRoot }) 与一行注释。**已先治本**：终端会话机制 1985 行 + 模型侧工具 231 行整体在 @daluo/terminal，server.ts 只留接线（agent 面常驻 terminal——与 cli setupSession 同款）。网页面板的 TerminalRegistry 实例（terminals 变量）本就在 server.ts，拆前拆后行数不变。**治本路径**：与 computer-use 接线合并抽 keyed-assembly helper 时一起收（触发条件同那条 note：第三件按根装配）。"
+    },
+    {
+      "date": "2026-11-05",
+      "file": "packages/terminal/src/session.ts",
+      "from": 868,
+      "to": 868,
+      "reason": "改址入账（非放宽）：原 `packages/core/src/terminal/session.ts`（ceiling 868，spec/source-budget.md 那张表）随 terminal 能力包整体搬到 `packages/terminal/src/session.ts`（内核边界收敛第 3 刀）。文件内容只改了一行 import（sandboxLaunch 改从 @daluo/core/internal 拿），行数不变。搬走后 core 少了终端目录，这笔账跟着迁。"
     }
   ]
 }

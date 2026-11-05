@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { ansiLines, hasSgr } from '../../src/terminal/ansi.ts'
+import { ansiLines, hasSgr } from '../src/ansi.ts'
 
 /**
  * 终端文本 → 带颜色的行（spec/web-terminal.md 的「真终端」那一片；结构取源 dsh `ui-primitives/src/ansi.ts`）。

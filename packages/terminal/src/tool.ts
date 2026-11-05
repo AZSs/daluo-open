@@ -17,11 +17,11 @@
  * 管道档是给页面渲染用的行式契约，与「模型可用的终端」不是同一个东西（行编辑/信号/TUI 都不同），
  * 静默换档等于悄悄换语义。
  */
-import type { Tool, ToolOutcome } from '../tool.ts'
-import { TerminalRegistry } from '../../terminal/registry.ts'
-import type { TerminalSession, TerminalSignal } from '../../terminal/session.ts'
-import { loadPty } from '../../terminal/pty.ts'
-import { sandboxEffectiveKind, sandboxRefusal } from './sandbox.ts'
+import type { Tool, ToolOutcome } from '@daluo/core/internal'
+import { TerminalRegistry } from './registry.ts'
+import type { TerminalSession, TerminalSignal } from './session.ts'
+import { loadPty } from './pty.ts'
+import { sandboxEffectiveKind, sandboxRefusal } from '@daluo/core/internal'
 
 /** 单次结果字节上限（dsh `maxResultBytes` 262144 是同一个量级；这里取 32KB——终端输出多为行式）。 */
 export const TERMINAL_TOOL_MAX_RESULT_CHARS = 32 * 1024

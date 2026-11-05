@@ -21,6 +21,7 @@ import { assembleTools, parseProfileEnv, restoreMemoryStores } from './cli-share
 // computer use 能力包（2026-11-05 拆出 core）：**暴露面同源**不变式要求 MCP 面与 agent 面一致——
 // agent（CLI setupSession）装配了 CUA，这里同样装配（env 门在能力包里，缺省 off）。
 import { createComputerUseForWorkspace } from '@daluo/computer-use'
+import { createTerminalTool } from '@daluo/terminal'
 import { RUN_AGENT, createRunAgentTool } from './mcp-agent.ts'
 import { cliVersion } from './version.ts'
 
@@ -40,7 +41,9 @@ export async function runMcpCommand(cmd: McpCommandInput): Promise<void> {
     assembleTools({ cwd: cmd.cwd, env: cmd.env, memory }),
     createComputerUseForWorkspace({ cwd: cmd.cwd, env: cmd.env }),
   ])
-  const assembly = { ...内核assembly, tools: [...内核assembly.tools, ...(cua?.tools ?? [])] }
+  // terminal 工具与 CUA 同款道理（暴露面同源）：agent 面常驻 terminal，MCP 面就也得有——
+  // 否则「MCP 声称有 X，agent 拿不到 X」反向成了「agent 有 X，MCP 缺 X」。
+  const assembly = { ...内核assembly, tools: [...内核assembly.tools, createTerminalTool({ cwd: cmd.cwd }), ...(cua?.tools ?? [])] }
   // 决策点装配（spec/plugin-system.md 决策 6）：与 CLI/server **同一份**（MCP 无 LLM/无 LSP ⇒
   // 只出 policy 一条；用户插件在这里同样生效）。
   const plugins = await assembleDecisionContext({

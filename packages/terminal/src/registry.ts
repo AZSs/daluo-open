@@ -7,7 +7,7 @@
  * 面板还能读回滚、还能看到退出码）。收尾只有三条路：显式 `close`、注册表整体 `closeAll`（服务关时）、
  * 或者进程自己退出（留在表里，等 close 清账）。
  */
-import { defaultShell } from '../agent/tools/shell.ts'
+import { defaultShell } from '@daluo/core/internal'
 
 import { TerminalSession, type TerminalSessionStatus } from './session.ts'
 

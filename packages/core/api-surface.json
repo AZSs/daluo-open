@@ -2,7 +2,7 @@
   "schema": 1,
   "package": "@daluo/core",
   "note": "契约快照（2026-09-13 起公开面已策展）：覆盖**策展入口** index.ts——显式列举、不许 export *；内部实现走 @daluo/core/internal（无兼容承诺）。任何变化都必须更新本文件，让 diff 可评审。npm run api:surface 重新生成。",
-  "count": 401,
+  "count": 375,
   "exports": [
     {
       "name": "AgentRunner",
@@ -10,18 +10,6 @@
     },
     {
       "name": "AgentSession",
-      "kind": "type"
-    },
-    {
-      "name": "AnsiLine",
-      "kind": "type"
-    },
-    {
-      "name": "AnsiSpan",
-      "kind": "type"
-    },
-    {
-      "name": "AnsiStyle",
       "kind": "type"
     },
     {
@@ -777,14 +765,6 @@
       "kind": "type"
     },
     {
-      "name": "ShellDialect",
-      "kind": "type"
-    },
-    {
-      "name": "ShellLaunch",
-      "kind": "type"
-    },
-    {
       "name": "SkillCandidate",
       "kind": "type"
     },
@@ -853,10 +833,6 @@
       "kind": "type"
     },
     {
-      "name": "TERMINAL_DEFAULTS",
-      "kind": "value"
-    },
-    {
       "name": "TITLE_MAX_BYTES",
       "kind": "value"
     },
@@ -894,54 +870,6 @@
     },
     {
       "name": "TeamTaskUpdate",
-      "kind": "type"
-    },
-    {
-      "name": "TerminalLaunchSpec",
-      "kind": "type"
-    },
-    {
-      "name": "TerminalOpenOptions",
-      "kind": "type"
-    },
-    {
-      "name": "TerminalReadResult",
-      "kind": "type"
-    },
-    {
-      "name": "TerminalRegistry",
-      "kind": "both"
-    },
-    {
-      "name": "TerminalSendOperation",
-      "kind": "type"
-    },
-    {
-      "name": "TerminalSendResult",
-      "kind": "type"
-    },
-    {
-      "name": "TerminalSession",
-      "kind": "both"
-    },
-    {
-      "name": "TerminalSessionOptions",
-      "kind": "type"
-    },
-    {
-      "name": "TerminalSessionStatus",
-      "kind": "type"
-    },
-    {
-      "name": "TerminalSignal",
-      "kind": "type"
-    },
-    {
-      "name": "TerminalSnapshot",
-      "kind": "type"
-    },
-    {
-      "name": "TerminalWaitReason",
       "kind": "type"
     },
     {
@@ -1089,10 +1017,6 @@
       "kind": "value"
     },
     {
-      "name": "ansiLines",
-      "kind": "value"
-    },
-    {
       "name": "assembleDecisionContext",
       "kind": "value"
     },
@@ -1129,10 +1053,6 @@
       "kind": "value"
     },
     {
-      "name": "cleanupShellLaunch",
-      "kind": "value"
-    },
-    {
       "name": "compactBudgetForModel",
       "kind": "value"
     },
@@ -1150,10 +1070,6 @@
     },
     {
       "name": "contextThresholdTokens",
-      "kind": "value"
-    },
-    {
-      "name": "controlledTerminalEnv",
       "kind": "value"
     },
     {
@@ -1301,10 +1217,6 @@
       "kind": "value"
     },
     {
-      "name": "hasSgr",
-      "kind": "value"
-    },
-    {
       "name": "htmlToText",
       "kind": "value"
     },
@@ -1354,10 +1266,6 @@
     },
     {
       "name": "makeNewSessionLogFile",
-      "kind": "value"
-    },
-    {
-      "name": "markerSnippet",
       "kind": "value"
     },
     {
@@ -1457,15 +1365,7 @@
       "kind": "value"
     },
     {
-      "name": "prepareShellLaunch",
-      "kind": "value"
-    },
-    {
       "name": "projectMemoryFile",
-      "kind": "value"
-    },
-    {
-      "name": "rcContent",
       "kind": "value"
     },
     {
@@ -1574,10 +1474,6 @@
     },
     {
       "name": "stripJsonFence",
-      "kind": "value"
-    },
-    {
-      "name": "terminalLaunchSpec",
       "kind": "value"
     },
     {

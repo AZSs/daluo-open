@@ -5,7 +5,7 @@ import {
   PROMPT_MARKER_PREFIX,
   TerminalSanitizer,
   normalizeTerminalText,
-} from '../../src/terminal/sanitize.ts'
+} from '../src/sanitize.ts'
 
 /**
  * 终端输出净化器（spec/web-terminal.md；逐字移植 dsh `terminal-bash/src/sanitize.ts`）。

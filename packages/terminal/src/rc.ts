@@ -18,7 +18,7 @@
  * - 认不出/没有 `$SHELL`：回退 `/bin/bash`（同 bash 那条路）。
  */
 import { mkdtemp, writeFile } from 'node:fs/promises'
-import { 删目录并核实 } from '../workspace/delete.ts'
+import { 删目录并核实 } from '@daluo/core/internal'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 

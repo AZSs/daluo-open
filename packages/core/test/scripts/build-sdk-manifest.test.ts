@@ -25,10 +25,13 @@ const 源 = 读manifest('packages/core/package.json')
 const 源可选 = (源.optionalDependencies ?? {}) as Record<string, string>
 
 describe('SDK 发布 manifest（dist/package.json 的唯一真相）', () => {
-  it('★ 可选依赖逐字抄进发布物（漏了 ⇒ 消费者装不到 node-pty，终端静默降级）', () => {
+  it('★ 可选依赖逐字抄进发布物（源有什么抄什么——core 的可选面 2026-11-05 起为空）', () => {
     const 出 = 发布manifestOf({ pkg: 源, dependencies: externalDepsOfCore(), optionalDependencies: optionalDepsOfCore() })
-    expect(源可选['node-pty']).toBeDefined() // 前置：源里真的有（否则下面的断言没有信息量）
-    expect(出.optionalDependencies).toEqual(源可选) // ★ 同一份清单，不是手抄的第二份
+    // 内核边界收敛第 2、3 刀后，core 自身不再声明可选原生依赖（node-pty 随 @daluo/terminal、
+    // @trycua/cua-driver 随 @daluo/computer-use 各自发布）。SDK 的 core 发布物 optional 面为空
+    // ⇒ dist manifest 不写这个字段（下面的阴性对照钉同一条）；「漏抄 ⇒ 消费者装不到」的守卫
+    // 转为：清单与源逐字同源（有则同有、无则同无），而不是点名某个包。
+    expect(出.optionalDependencies ?? {}).toEqual(源可选) // ★ 同一份清单，不是手抄的第二份
   })
 
   it('★ 阴性对照：源里没有可选依赖 ⇒ 发布物不写这个字段（不留空对象）', () => {

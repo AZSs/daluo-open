@@ -22,10 +22,6 @@ export * from './agent/command-stream.ts'
 export * from './agent/orphan-reaper.ts'
 export * from './agent/ports.ts'
 export * from './agent/proc-info.ts'
-export * from './terminal/session.ts'
-export * from './terminal/ansi.ts'
-export * from './terminal/rc.ts'
-export * from './terminal/registry.ts'
 export * from './session/event-log.ts'
 export * from './session/writer-lock.ts'
 export * from './session/log-ref.ts'
@@ -177,6 +173,11 @@ export * from './agent/policy.ts'
 // 已经由 mcp/client.ts 再导出进本面，显名遮蔽星号导出，避免二义名。
 export { 原子写文件, 串行写 } from './agent/tools/atomic-write.ts'
 export { describeBlocks, type McpContentBlock } from './mcp/blocks.ts'
+// terminal 能力包（2026-11-05 拆出 core）运行时要用的两个件：会话 spawn 的缺省 shell 探测
+// （registry/session 共用）与 rc 临时目录的清理（rc.ts 卸载 shell 启动现场）。显具名列出
+// （不 export *）：这两个文件其余导出不属于「能力包运行时」这一层，别顺手放大面。
+export { defaultShell } from './agent/tools/shell.ts'
+export { 删目录并核实 } from './workspace/delete.ts'
 export * from './mcp/client.ts'
 export * from './mcp/server.ts'
 export * from './mcp/tools.ts'

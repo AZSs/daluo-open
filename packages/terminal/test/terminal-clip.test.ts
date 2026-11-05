@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { clipTerminalOutput, TERMINAL_TOOL_MAX_RESULT_CHARS } from '../../src/agent/tools/terminal.ts'
+import { clipTerminalOutput, TERMINAL_TOOL_MAX_RESULT_CHARS } from '../src/tool.ts'
 
 /**
  * 终端输出的裁剪口径（`G2-67`，spec/result-budget.md 的「首尾已保留」）。

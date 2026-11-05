@@ -812,6 +812,30 @@
     `[undeclared-package]` 两条红（来源包/目标包各一），恢复后 exit 0。行为不变承诺：env 门、
     目录约定、瘦安装语义（optional + 缺包 fail loud 指路）逐字保留；MCP 暴露面与 agent 面同源
     （`daluo mcp` 与 run/chat 共用同款装配——声称有 X 就真拿得到 X）。
+- [x] **内核边界收敛③：terminal 拆成能力包**（2026-11-05，架构审计第 3 刀）—— **已落**。
+  - **判据**：同①——terminal 删了照跑（`bash` 记不住 `cd`，但一轮 agent 照样能完），终端是偏好
+    不是正确性。形态是能力包而非 plugin：server 的网页面板直接消费 `TerminalRegistry`（HTTP
+    载体不走 plugin 机制），模型侧工具与面板会话共用同一份会话机制 ⇒ 层序
+    `core → computer-use → terminal → server/cli`。
+  - **契约跟搬**（用户拍板）：core 公开面 26 个终端符号（TerminalRegistry / TerminalSession /
+    ansi 四件 / rc 四件 + 全部类型）整体迁至 `@daluo/terminal`，**不留垫片**——api-surface.json
+    快照 diff 401→375（纯删除）；唯一 SDK 消费者 `server.ts` 同 commit 改 import。
+  - **落法**：`packages/core/src/terminal/`（七文件 1985 行）→ `packages/terminal/src/`，
+    `agent/tools/terminal.ts`（231 行）→ `packages/terminal/src/tool.ts`（git mv ×14 含六份判据）；
+    core `internal.ts` 摘 4 行 `export *`、补 2 条显名导出（`defaultShell` / `删目录并核实`）；
+    三载体接线（cli setupSession / cli mcp 暴露面同源 / server buildTools——agent 面常驻）；
+    node-pty 与 `@xterm/headless` 的声明跟包走（core 依赖面只剩 cordis+zod）；
+    `externalDeps()` union 清单加 terminal、cli manifest 的 `@daluo/terminal` 落 devDependencies；
+    **全仓结构门**（「沙箱只有一处缝隙」）从 terminal-tool.test.ts 移入 core 的
+    sandbox-cloud.test.ts 并扩射程到六包 src（仓级判据留在 core），包内另立包内版
+    （session.ts 是包里唯一 sandboxLaunch 消费者）；三张注册表扫描面补 computer-use + terminal
+    （第 2 刀的盲区一并补上）；spec 侧 web-terminal.md 演进节 + tech-stack.md + source-budget 改址。
+  - **验证**：`npm run check` 全绿（527 文件 / 6025 条）；P0 层序闸红证——摘 layerOrder 里
+    terminal ⇒ `[undeclared-package]` 两条红，恢复后 exit 0。自然触发红证四条：预算棘轮 2
+    （server.ts +5 接线、session.ts 改址需注记）、模块卫生 1（@xterm/headless 幽灵依赖——
+    原先蹭 core 声明）、build-externals / build-sdk-manifest 3（node-pty 版本真源搬家 + SDK
+    optional 面为空的新事实），全部按口径修后转绿。行为不变：terminal 工具仍常驻装配（agent
+    面、MCP 面、server 面三处同有）；PTY 缺失时 fail loud 指路 bash 的语义逐字保留。
 - [x] **dispatch 层 schema 校验**：tools.md 承诺「tool-loop 接入后收敛 run 内 typeof 校验到 dispatch 层」——zod 从 tool.parameters 生成校验器，删工具 run 内校验
   - tool-schema.ts：parametersToZod（JSON schema→zod，宽松）；tool-dispatch 执行前校验，缺参/错型 → error result
   - 删三工具 run 内 typeof 校验，commit `903868b`

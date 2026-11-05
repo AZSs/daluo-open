@@ -302,3 +302,24 @@ server `terminal.test.ts` +1（`raw=1` 的 SSE 快照带清屏序列，`/termina
 刷新后分屏与 0.71 都恢复。
 
 **边界**：只支持上下两块、不能再嵌套；比例夹在 25%–75%；不记忆「下屏是哪个 terminal id」（每轮会话 id 本来就变）。
+
+
+## 演进：terminal 拆成能力包（2026-11-05，内核边界收敛第 3 刀）
+
+`packages/core/src/terminal/`（七文件，1985 行——ansi/pty/rc/registry/sanitize/screen/session）与
+模型侧工具 `agent/tools/terminal.ts`（231 行）整体迁至独立包 **`@daluo/terminal`**。判据：
+「删掉它，agent 还能不能跑完一轮」——terminal 删了照跑（`bash` 记不住 `cd`，但一轮照样能完）。
+形态是**能力包**而非 plugin：server 的网页面板直接消费 `TerminalRegistry`（HTTP 载体，不走
+plugin 机制），模型侧工具与面板侧会话共用同一份会话机制。
+
+**契约跟着搬**（用户拍板）：core 公开面的终端导出（TerminalRegistry / TerminalSession / ansi
+四件 / rc 四件与全部终端类型，共 26 个符号）迁至 `@daluo/terminal` 导出面，core 不留垫片——
+快照 diff 见 `api-surface.json`（401→375）。唯一 SDK 消费者 `server.ts` 同 commit 改 import。
+core 对本包的反向依赖收敛为 `@daluo/core/internal` 两条显名导出（`defaultShell` /
+`删目录并核实`）；node-pty 的 optional 声明跟包走（`spec/tech-stack.md` 可选依赖节）。
+
+**判据迁移**：六份测试随包走（ansi/sanitize/screen/session/terminal-clip/terminal-tool）；
+`terminal-tool.test.ts` 原有的**全仓**结构门（「沙箱只有一处缝隙」）移入 core 的
+`sandbox-cloud.test.ts` 并扩射程到全部第一方包 src（仓级判据留在 core），包内另立包内版
+（session.ts 是包里唯一 sandboxLaunch 消费者）。三载体接线同第 2 刀：cli `setupSession` /
+cli `mcp`（暴露面同源）/ server `buildTools`——agent 面常驻 terminal，MCP 面同有。
