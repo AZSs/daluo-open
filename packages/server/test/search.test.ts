@@ -1,11 +1,12 @@
 import { existsSync } from 'node:fs'
-import { appendFile, mkdtemp, readFile, rm, unlink } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { LlmClient } from '@daluo/core'
+import { WorkspaceLog, globalWorkspaceRegistryFile } from '@daluo/core/internal'
 import { createDaluoServer } from '../src/server.ts'
 
 /**
@@ -29,7 +30,7 @@ async function startServer(cwd: string): Promise<{ base: string; cookie: string;
   const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, (async () =>
     new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好，我记下了。' } }] }),
       { status: 200, headers: { 'Content-Type': 'application/json' } })) as unknown as typeof fetch)
-  const server = createDaluoServer({ llm, cwd, guardian: false })
+  const server = createDaluoServer({ llm, cwd, configHome: cwd, guardian: false })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   const auth = await fetch(`${base}/auth`, {
@@ -132,6 +133,40 @@ describe('会话全文检索（spec/session-search.md）', () => {
       await h.close()
     }
   }, 60_000)
+
+  it('★ 模块 22：`all=1` 跨已登记工作区检索（带 workspace/root）；默认仍只搜活动根', async () => {
+    const dirA = await tempDir()
+    const dirB = await tempDir()
+    const h = await startServer(dirA)
+    try {
+      // 两份工作区各写一条会话（手写日志：本用例只测检索，不跑模型）
+      for (const [dir, file, text] of [
+        [dirA, 's-a.jsonl', '甲工作区的独门标记词：山药排骨汤'],
+        [dirB, 's-b.jsonl', '乙工作区的独门标记词：山药排骨汤'],
+      ] as const) {
+        await mkdir(join(dir, '.daluo', 'sessions'), { recursive: true })
+        await writeFile(join(dir, '.daluo', 'sessions', file), [
+          JSON.stringify({ $daluoFormat: 1 }),
+          JSON.stringify({ sessionId: file.replace(/\.jsonl$/u, ''), seq: 1, ts: '2026-11-05T00:00:00.000Z', type: 'session/created' }),
+          JSON.stringify({ sessionId: file.replace(/\.jsonl$/u, ''), seq: 2, ts: '2026-11-05T00:00:01.000Z', type: 'message/user', content: text }),
+        ].join('\n') + '\n')
+      }
+      // 把 dirB 登记进工作区注册表（configHome 已注入 dirA，不碰用户真实注册表）
+      const registry = await WorkspaceLog.restore(globalWorkspaceRegistryFile(dirA))
+      await registry.create({ root: dirB })
+      const 跨根 = await search(h, '山药排骨汤', '&all=1')
+      expect(跨根.status).toBe(200)
+      const hits = (跨根.body.hits ?? []) as (Hit & { workspace?: string; root?: string })[]
+      expect(hits.map((x) => x.file).sort()).toEqual(['s-a.jsonl', 's-b.jsonl']) // 两条都搜到
+      expect(hits.every((x) => typeof x.workspace === 'string' && typeof x.root === 'string')).toBe(true)
+      // 默认口径不变：只搜活动根
+      const 默认 = await search(h, '山药排骨汤')
+      expect((默认.body.hits ?? []).map((x) => x.file)).toEqual(['s-a.jsonl'])
+      expect(JSON.stringify(默认.body)).not.toContain(dirA) // 默认响应仍不带绝对路径
+    } finally {
+      await h.close()
+    }
+  }, 30_000)
 
   it('★ 判据 4：空查询与越界 limit 都**拒绝**（不是空结果），无 cookie 401', async () => {
     const dir = await tempDir()

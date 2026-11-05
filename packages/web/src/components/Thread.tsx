@@ -35,6 +35,8 @@ interface ThreadProps {
   readonly onFork?: (target: { readonly at: number; readonly quote: string; readonly round: number; readonly ts?: string; readonly kind: 'user' | 'assistant' }) => Promise<void>
   /** 模块 20：从这条用户消息**之前**分叉 + 自动重发同一 prompt（新会话重跑，不原地改写）。 */
   readonly onReanswer?: (target: { readonly seq: number; readonly text: string; readonly ts?: string; readonly images?: readonly ThreadImageData[] }) => Promise<void>
+  /** 模块 22：搜索命中 seq——滚到这条消息并闪一下。 */
+  readonly focusSeq?: number
 }
 
 /** 执行中的进度行：每秒自增，结束后整行消失（参考形态：「思考中，用时 N 秒…」）。 */
@@ -183,7 +185,7 @@ function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewCh
     window.setTimeout(() => { set复制态(null) }, 2000)
   }
   return (
-    <div className="turn">
+    <div className="turn" data-seq={首条?.seq} data-seq-list={parts.map((part) => String(part.seq)).join(' ')}>
       <div className="ai">
         <div className="ai-avatar g">●</div>
         <div className="ai-body">
@@ -241,7 +243,7 @@ function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewCh
 }
 
 /** 会话流：真 thread（`/thread` 投影）+ 流式文本 + 历史分页 + 载入/失败/空态。 */
-export function Thread({ view, loading, error, liveText, visible, onLoadEarlier, onRetry, onBack, questions, expired, onAnswer, busy, onViewChanges, onFork, onReanswer }: ThreadProps) {
+export function Thread({ view, loading, error, liveText, visible, onLoadEarlier, onRetry, onBack, questions, expired, onAnswer, busy, onViewChanges, onFork, onReanswer, focusSeq }: ThreadProps) {
   // 每一轮的文件改动（服务端真快照 diff）：只在**不忙**时取——跑着取到的是半截数字，
   // 且每落一条助手消息都重取会把服务端 git 打爆。收尾后 busy 翻 false 再取，正好是整轮的终值。
   const 会话名 = view?.session
@@ -303,6 +305,20 @@ export function Thread({ view, loading, error, liveText, visible, onLoadEarlier,
       set分叉中(null)
     }
   }
+
+  // 模块 22：搜索命中跳转——滚到那条消息并闪一下（seq 来自 URL；找不到就安静不报错）。
+  useEffect(() => {
+    if (focusSeq === undefined) return
+    const 目标 = String(focusSeq)
+    const 元素 = [...document.querySelectorAll('[data-seq]')].find((item) =>
+      item.getAttribute('data-seq') === 目标 || (item.getAttribute('data-seq-list') ?? '').split(' ').includes(目标),
+    )
+    if (!(元素 instanceof HTMLElement)) return
+    元素.scrollIntoView({ block: 'center' })
+    元素.classList.add('msg-flash')
+    const id = window.setTimeout(() => { 元素.classList.remove('msg-flash') }, 2200)
+    return () => { window.clearTimeout(id) }
+  }, [focusSeq, view, visible])
 
   if (loading && view === null) {
     return (
@@ -409,7 +425,7 @@ export function Thread({ view, loading, error, liveText, visible, onLoadEarlier,
             const 本轮 = 轮
             const 锚 = block.turn.seq
             return (
-              <div className="turn user-turn" key={`${String(block.turn.seq)}-${String(index)}`}>
+              <div className="turn user-turn" data-seq={block.turn.seq} key={`${String(block.turn.seq)}-${String(index)}`}>
                 {(() => {
                   const 可分叉 = onFork !== undefined && canFork(锚点, 锚)
                   const 可重答 = onReanswer !== undefined && block.turn.source !== 'context' && block.turn.text.trim() !== ''

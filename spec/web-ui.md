@@ -4149,3 +4149,20 @@ web 全套 119 条全绿；`npm run typecheck` 0；`npm run build -w @daluo/web`
 - 判据（`packages/server/test/ui.test.ts`）：「★ 设置面板逐字对 dsh」（setnavtitle/setgrouphead/四个 navcell/SVG ≥4/set-title/settings-open-config/`SET_TITLES`）与「★ 人格页是卡片网格」（persona-grid/persona-section/persona-newcard/persona-actions/卡片渲染字符串）。
 
 **文案口径（2026-11-01，同日，`348e6100`）**：页面文案不写**设置键名**（`agent.personaFile`）、**CLI 命令**（`daluo persona install` / `daluo config set`）、**环境变量名**（`DALUO_PROFILE`）、**目录结构**与 mode 值（`mode 0600`）——那些是给维护者看的实现细节，写进界面等于把内部结构外露。用户该看到的只有「做什么、怎么生效、边界在哪」（例：人格页写「人格对**新会话**生效；已经开始的会话不变」，不写键名）。判据：`ui.test.ts` 断言 HTML 不含 `agent.personaFile` / `daluo persona install`；`ui-dsh-metrics.test.ts` / `model-catalog.test.ts` / `session-model.test.ts` 同步断言新话术。
+
+**模块 22：会话内容搜索（跨工作区）+ 点开跳到命中消息（2026-11-05 实现；用户「这个应该不需要原型吧，但你想做就做呗」）**
+
+侧栏标题搜索早已跨工作区，但服务端 `/search`（内容检索）此前只搜活动根，且 Web 一次都没调用过。这一片把它接到侧栏：输入查询 → 本地标题过滤 + 跨区内容命中；点命中 = 切根（跨区时）+ 打开会话 + 滚到那条消息并闪一下。
+
+| 面 | 落地 |
+|---|---|
+| 服务端 | `GET /search` 新增 `all=1`（实现抽到 `packages/server/src/search-route.ts`，server.ts 只留一行调用）：当前根 + `WorkspaceLog` 登记根，逐根 `searchSessions`（跨根**不走索引**，扫盘 fail-soft），命中带 `{workspace, root}`；默认口径形状不变 |
+| Web 检索 | 新 `packages/web/src/searchApi.ts`（`fetchAllWorkspaceSearch`）；`Sidebar` 搜索 250ms 防抖，结果区「内容命中 · N」+ 每条（工作区 / 角色 / seq / 时间 / 两行 snippet）；失败横幅原话；无命中有「· 无」 |
+| 点开命中 | `Sidebar.onOpenSearchHit` → `App.打开搜索命中`：本工作区 `location.href=/?session=<file>&seq=<seq>`；跨区先 `POST /workspace`（既有切根补丁）再打开；失败走现有错误横幅 |
+| 跳转定位 | App 读 URL `seq`；`ConversationView` 把 `visible` 放到全量（命中可能落在未加载的早期回合），`Thread` 按 `data-seq`/`data-seq-list` 找元素 `scrollIntoView` + `.msg-flash` 2.2s 高亮；找不到就安静不动 |
+| 版本注入（合并适配） | 合并 origin/master 时补：`GET /` 注 `<meta name="daluo-version-label" content="daluo vX">`（**不用内联 `<script>`**：CSP `script-src 'self'` 会拦，真跑白屏暴露），Sidebar 读 meta 显示版本 |
+| 不做的 | 不做搜索历史/筛选语法；不做内容搜索的派生索引跨根合并（扫盘如实）；不做「在结果里预览上下文」弹层 |
+
+**测试**：server `search.test.ts` 新增 1 条（`all=1` 跨已登记工作区：两条会话都命中、命中带 workspace/root；默认仍只搜活动根且响应不含绝对路径）；既有 5 条原样全绿。
+**活体 CDP**（真 serve + 真会话）：侧栏输入「模块 19」⇒ `内容命中 · 2`（工作区/角色/#seq/时间/snippet 正常）；点第一条 ⇒ URL `?session=s-1793689243823.jsonl&seq=58`，页面滚到含该 seq 的块并 `msg-flash` 高亮（26 个 `[data-seq]` 块，目标块 `data-seq-list` 含 58）；控制台零错误；版本 meta 显示「daluo v0.1.4」。
+**边界（如实记）**：① 跨区内容检索只扫盘、不用索引（慢一点但不会混根）；② `all=1` 响应带 root 绝对路径（与 `/sessions?grouped=1` 同口径）；③ 命中仍只覆盖 user/assistant 正文（工具输出/思维链不搜）；④ 跳转是整页刷新（不是 SPA 内滚动）。

@@ -183,9 +183,11 @@ export function webHtml(options: WebHtmlOptions): string {
   const 脚本 = options.pageScripts.map((src) => `<script src="${escapeAttr(src)}"></script>`).join('')
   // 版本由宿主注入（`daluo serve` 的 cliVersion）；React 页面是客户端渲染，服务端只能把读数放进
   // 启动脚本，Sidebar 启动时读它显示（不注入 ⇒ 两个全局都不存在，页面不报版本）。
+  // 注入用 `<meta>` 而不是内联 `<script>`：CSP 是 `script-src 'self'`（没有 unsafe-inline），
+  // 内联脚本会被浏览器拦掉（真跑暴露：页面白屏）。meta 不含可执行内容，XSS 面也不变。
   const 版本 = options.version === undefined || options.version === ''
     ? ''
-    : `<script>window.__DALUO_VERSION__=${JSON.stringify(options.version)};window.__DALUO_VERSION_LABEL__=${JSON.stringify(`daluo v${options.version}`)}</script>`
+    : `<meta name="daluo-version" content="${escapeAttr(options.version)}" /><meta name="daluo-version-label" content="${escapeAttr(`daluo v${options.version}`)}" />`
   const 主题 = `<style id="user-theme">${escapeHtml(options.themeCss)}</style>`
   const 脚本锚 = html.indexOf(MODULE_SCRIPT)
   if (脚本锚 < 0) {
