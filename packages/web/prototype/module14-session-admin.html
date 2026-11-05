@@ -1,0 +1,1750 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>模块 14 · 会话管理 + 侧栏深化（原型）</title>
+<style>
+:root {
+    --bg: #f6f6f7;
+    --panel: #ffffff;
+    --panel-2: #fbfbfc;
+    --border: #e6e6e9;
+    --border-strong: #d9d9de;
+    --text: #16171a;
+    --text-2: #5c5f66;
+    --text-3: #8e929b;
+    --accent: #4c6ef5;
+    --accent-soft: #eef1ff;
+    --green: #12a150;
+    --amber: #b7791f;
+    --red: #d64545;
+    --shadow-sm: 0 1px 2px rgba(16,16,18,.04);
+    --shadow-md: 0 8px 24px rgba(16,16,18,.06), 0 1px 2px rgba(16,16,18,.04);
+    --shadow-lg: 0 16px 48px rgba(16,16,18,.10), 0 2px 6px rgba(16,16,18,.05);
+    --radius-sm: 8px;
+    --radius: 12px;
+    --radius-lg: 18px;
+    --radius-xl: 24px;
+    --sidebar: 272px;
+    --dock: 320px;
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+    --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  
+[data-theme="dark"] {
+    --bg: #0e0f11;
+    --panel: #16171a;
+    --panel-2: #1b1c20;
+    --border: #26282d;
+    --border-strong: #33363c;
+    --text: #ececee;
+    --text-2: #9a9ea6;
+    --text-3: #6f747d;
+    --accent: #7c8cf8;
+    --accent-soft: #20233a;
+    --green: #3ecf73;
+    --amber: #e0a94f;
+    --red: #f07171;
+    --shadow-sm: 0 1px 2px rgba(0,0,0,.4);
+    --shadow-md: 0 8px 24px rgba(0,0,0,.35), 0 1px 2px rgba(0,0,0,.3);
+    --shadow-lg: 0 16px 48px rgba(0,0,0,.5), 0 2px 6px rgba(0,0,0,.3);
+  }
+  
+* { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 14px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  svg { display: block; }
+
+  
+/* ── shell ─────────────────────────────────────────────── */
+  .app { display: flex; height: 100vh; }
+  .sidebar {
+    width: var(--sidebar); flex: 0 0 var(--sidebar);
+    background: var(--panel); border-right: 1px solid var(--border);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  /* 会话区用 --panel：与侧栏/右侧窗口/卡片同一底色（2026-11-04 用户反馈：会话区需要白色，和其他几个窗口一致） */
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--panel); }
+  .dock {
+    width: var(--dock); flex: 0 0 var(--dock);
+    background: var(--panel); border-left: 1px solid var(--border);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+
+  
+  .btn {
+    padding: 6px 13px; border-radius: 8px; font-size: 12.5px; font-weight: 550;
+    border: 1px solid var(--border); background: var(--panel); color: var(--text);
+  }
+  .btn:hover { border-color: var(--border-strong); }
+  .btn.primary { background: var(--text); color: var(--panel); border-color: var(--text); }
+  .btn.primary:hover { opacity: .9; }
+  .btn.danger { color: var(--red); border-color: color-mix(in srgb, var(--red) 35%, var(--border)); }
+.brand {
+    display: flex; align-items: center; gap: 10px;
+    padding: 16px 16px 12px 18px;
+  }
+  .brand-mark {
+    width: 28px; height: 28px; border-radius: 9px;
+    background: linear-gradient(145deg, #2b2d33, #545862);
+    color: #fff; display: grid; place-items: center;
+    font-family: var(--mono); font-size: 14px;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.18);
+  }
+  .g { font-family: var(--mono); font-weight: 400; }
+  .g-accent { color: var(--accent); }
+  .g-ok { color: var(--green); }
+  .g-run { color: var(--accent); }
+  .g-dim { color: var(--text-3); }
+  .g-warn { color: var(--amber); }
+  .brand-name { font-weight: 620; font-size: 15px; letter-spacing: .2px; }
+  .brand-sub { font-size: 11px; color: var(--text-3); margin-left: auto; }
+  .icon-btn {
+    width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center;
+    color: var(--text-3); transition: background .15s, color .15s;
+  }
+  .icon-btn:hover { background: var(--panel-2); color: var(--text); }
+
+  .new-chat {
+    margin: 2px 14px 10px;
+    display: flex; align-items: center; gap: 8px;
+    padding: 9px 12px; border-radius: var(--radius);
+    border: 1px solid var(--border); background: var(--panel);
+    color: var(--text); font-weight: 550; box-shadow: var(--shadow-sm);
+    transition: border-color .15s, transform .05s;
+  }
+  .new-chat:hover { border-color: var(--border-strong); }
+  .new-chat:active { transform: scale(.995); }
+  .new-chat kbd { margin-left: auto; }
+
+  .search {
+    margin: 0 14px 12px; display: flex; align-items: center; gap: 8px;
+    padding: 7px 10px; border-radius: 10px; background: var(--panel-2);
+    border: 1px solid transparent; color: var(--text-3); font-size: 13px;
+  }
+  .search:hover { border-color: var(--border); }
+
+  kbd {
+    font-family: var(--font); font-size: 10.5px; color: var(--text-3);
+    border: 1px solid var(--border); background: var(--panel-2);
+    border-radius: 5px; padding: 1px 4px;
+  }
+  .sessions { flex: 1; overflow: auto; padding: 0 8px 8px; min-height: 0; }
+  .sessions::-webkit-scrollbar { width: 8px; }
+  .sessions::-webkit-scrollbar-thumb { background: var(--border); border-radius: 8px; }
+  .group-label {
+    display: flex; align-items: center; gap: 7px;
+    padding: 12px 10px 4px; font-size: 11px; font-weight: 600;
+    letter-spacing: .4px; color: var(--text-3); cursor: pointer;
+    border-radius: 8px; user-select: none;
+  }
+  .group-label:hover { color: var(--text-2); }
+  .group-label .chev { transition: transform .12s ease; flex: 0 0 auto; }
+  .group[data-open="false"] .group-label .chev { transform: rotate(-90deg); }
+  .group[data-open="false"] .group-items { display: none; }
+  .group-label .dir { color: var(--text-2); letter-spacing: 0; font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .group-label .here {
+    font-size: 10px; font-weight: 500; letter-spacing: 0; color: var(--accent);
+    background: var(--accent-soft); border-radius: 5px; padding: 1px 5px; flex: 0 0 auto;
+  }
+  .group-label .recent { font-size: 10px; font-weight: 500; letter-spacing: 0; color: var(--text-3); }
+  .group-label .count { margin-left: auto; font-weight: 500; }
+  .session {
+    display: flex; align-items: center; gap: 9px;
+    padding: 8px 10px; border-radius: 9px; color: var(--text-2);
+    cursor: pointer; min-width: 0;
+  }
+  .session:hover { background: var(--panel-2); color: var(--text); }
+  .session.active { background: var(--accent-soft); color: var(--text); }
+  .session.active .dot { background: var(--accent); }
+  .dot {
+    width: 6px; height: 6px; border-radius: 50%; flex: 0 0 6px;
+    background: var(--border-strong);
+  }
+  .session .title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+  .session .meta { font-size: 11px; color: var(--text-3); }
+  .session .running { color: var(--green); }
+
+  .sidebar-foot {
+    border-top: 1px solid var(--border); padding: 10px 10px;
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .foot-item {
+    display: flex; align-items: center; gap: 9px; padding: 8px 10px;
+    border-radius: 9px; color: var(--text-2); font-size: 13px;
+  }
+  .foot-item:hover { background: var(--panel-2); color: var(--text); }
+  .foot-item .spacer { flex: 1; }
+
+/* ── main header ───────────────────────────────────────── */
+  .topbar {
+    height: 52px; flex: 0 0 52px;
+    display: flex; align-items: center; gap: 10px;
+    padding: 0 14px 0 18px; border-bottom: 1px solid var(--border);
+    /* 顶栏与会话区同为 --panel（原先混了 --bg 的灰，独立成一条"灰带"） */
+    background: var(--panel);
+    backdrop-filter: blur(8px);
+  }
+  .topbar .title { font-weight: 600; font-size: 14px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 11.5px; color: var(--text-2);
+    border: 1px solid var(--border); background: var(--panel);
+    padding: 2px 8px; border-radius: 999px;
+  }
+  .chip.live { color: var(--green); border-color: color-mix(in srgb, var(--green) 30%, var(--border)); }
+  .chip .pulse { width: 6px; height: 6px; border-radius: 50%; background: var(--green); animation: pulse 1.6s infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+  .topbar .grow { flex: 1; }
+  .topbar .icon-btn { width: 30px; height: 30px; }
+
+  /* ── conversation ──────────────────────────────────────── */
+  .thread { flex: 1; overflow: auto; min-height: 0; scroll-behavior: smooth; }
+  .thread::-webkit-scrollbar { width: 10px; }
+  .thread::-webkit-scrollbar-thumb { background: var(--border); border-radius: 10px; }
+  .thread-inner { max-width: 812px; margin: 0 auto; padding: 30px 28px 140px; }
+
+  .turn { margin-bottom: 26px; }
+  .user-turn { display: flex; justify-content: flex-end; }
+  /* 宽度上限放在**外层**：气泡自己的 `max-width:%` 在 shrink-to-fit 的 flex 项里会解析成很窄的值
+     （长 ASCII 串时整条气泡缩成一条竖排）——`__TOOL_ACCEPT__` 验收时踩到 */
+  .user-turn > div { max-width: 78%; min-width: 0; }
+  .user-bubble {
+    max-width: 100%; background: var(--panel); border: 1px solid var(--border);
+    border-radius: var(--radius-lg) var(--radius-lg) 6px var(--radius-lg);
+    padding: 11px 15px; box-shadow: var(--shadow-sm); font-size: 14px;
+    /* 用户原文可能是长 ASCII 串（`__TOOL_ACCEPT__`）——必须换行，不能把气泡挤成一条 */
+    overflow-wrap: anywhere; word-break: break-word; min-width: 0;
+  }
+  .user-meta { display: flex; justify-content: flex-end; gap: 8px; color: var(--text-3); font-size: 11.5px; margin-top: 6px; }
+
+  .ai { display: flex; gap: 11px; }
+  .ai-avatar {
+    width: 26px; height: 26px; flex: 0 0 26px;
+    display: grid; place-items: center; font-family: var(--mono);
+    font-size: 15px; color: var(--text-2); margin-top: 1px;
+  }
+  .icon-btn.g { font-size: 14px; }
+  .ai-body { flex: 1; min-width: 0; }
+  .ai-head { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; }
+  .ai-name { font-weight: 620; font-size: 13.5px; }
+  .ai-model { font-size: 11.5px; color: var(--text-3); }
+  .ai-time { font-size: 11.5px; color: var(--text-3); margin-left: auto; }
+
+  .disclosure {
+    display: flex; align-items: center; gap: 8px; width: 100%;
+    padding: 7px 10px; margin: 2px 0 10px;
+    border-radius: 9px; background: var(--panel-2); border: 1px solid transparent;
+    color: var(--text-2); font-size: 12.5px; text-align: left;
+  }
+  .disclosure:hover { border-color: var(--border); color: var(--text); }
+  .disclosure .chev { margin-left: auto; color: var(--text-3); transition: transform .18s; }
+  .disclosure[aria-expanded="true"] .chev { transform: rotate(90deg); }
+  .disclosure-body {
+    margin: -4px 0 12px; padding: 10px 12px 12px 14px;
+    border-left: 2px solid var(--border); color: var(--text-2);
+    font-size: 12.8px; display: none;
+  }
+  .disclosure-body.open { display: block; }
+  .disclosure-body p { margin: 0 0 8px; }
+  .disclosure-body p:last-child { margin: 0; }
+
+  .prose { font-size: 14px; color: var(--text); }
+  .prose p { margin: 0 0 12px; }
+  .prose p:last-child { margin-bottom: 0; }
+  .prose strong { font-weight: 620; }
+  .prose code {
+    font-family: var(--mono); font-size: 12px; background: var(--panel-2);
+    border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px;
+  }
+
+  /* plan card */
+  .plan {
+    margin: 14px 0; border: 1px solid var(--border); border-radius: var(--radius);
+    background: var(--panel); box-shadow: var(--shadow-sm); overflow: hidden;
+  }
+  .plan-head {
+    display: flex; align-items: center; gap: 8px; padding: 10px 13px;
+    border-bottom: 1px solid var(--border); font-weight: 600; font-size: 12.5px;
+  }
+  .plan-head .badge { margin-left: auto; }
+  .plan-list { list-style: none; margin: 0; padding: 6px 8px; }
+  .plan-list li {
+    display: flex; align-items: flex-start; gap: 9px; padding: 7px 6px;
+    border-radius: 7px; font-size: 13px; color: var(--text-2);
+  }
+  .plan-list li.done { color: var(--text-3); text-decoration: line-through; }
+  .plan-list li.done .tick { background: var(--green); border-color: var(--green); color: #fff; }
+  .plan-list li.doing .tick { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
+  .tick {
+    width: 16px; height: 16px; flex: 0 0 16px; border-radius: 50%;
+    border: 1.5px solid var(--border-strong); margin-top: 2px;
+    display: grid; place-items: center; font-size: 9px; color: transparent;
+  }
+  .plan-list .step-note { margin-left: auto; font-size: 11px; color: var(--text-3); white-space: nowrap; }
+
+  /* tool rows */
+  .tool-row {
+    display: flex; align-items: center; gap: 9px;
+    padding: 8px 12px; margin: 6px 0;
+    border: 1px solid var(--border); border-radius: 9px;
+    background: var(--panel); font-size: 12.8px; color: var(--text-2);
+    box-shadow: var(--shadow-sm);
+  }
+  .tool-row .ic {
+    width: 18px; flex: 0 0 18px; text-align: center;
+    font-family: var(--mono); font-size: 13px; color: var(--text-3);
+  }
+  .tool-row .name { font-family: var(--mono); font-size: 12px; color: var(--text); white-space: nowrap; flex: 0 0 auto; }
+  .tool-row .target { color: var(--text-2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+  .tool-row .state { margin-left: auto; font-size: 11.5px; color: var(--text-3); display: flex; align-items: center; gap: 5px; white-space: nowrap; flex: 0 0 auto; }
+  .tool-row .state.ok { color: var(--green); }
+  .tool-row .state.run { color: var(--accent); }
+  .spinner {
+    width: 10px; height: 10px; border-radius: 50%;
+    border: 1.5px solid color-mix(in srgb, var(--accent) 30%, transparent);
+    border-top-color: var(--accent); animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .terminal {
+    margin: 10px 0; border: 1px solid var(--border); border-radius: 10px;
+    background: var(--panel-2); overflow: hidden; box-shadow: var(--shadow-sm);
+  }
+  .terminal .bar {
+    display: flex; align-items: center; gap: 6px; padding: 8px 11px;
+    border-bottom: 1px solid var(--border); font-size: 11.5px; color: var(--text-3);
+    font-family: var(--mono);
+  }
+  .terminal pre {
+    margin: 0; padding: 10px 14px; font-family: var(--mono); font-size: 12px;
+    line-height: 1.65; overflow: auto; max-height: 260px; color: var(--text-2);
+  }
+  .terminal pre .ok { color: var(--green); }
+  .terminal pre .dim { color: var(--text-3); }
+
+  /* approval */
+  .approval {
+    margin: 14px 0; border: 1px solid color-mix(in srgb, var(--amber) 45%, var(--border));
+    border-radius: var(--radius); background: color-mix(in srgb, var(--amber) 7%, var(--panel));
+    padding: 13px 14px; box-shadow: var(--shadow-sm);
+  }
+  .approval .row1 { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; }
+  .approval .warn { color: var(--amber); }
+  .approval p { margin: 7px 0 11px; font-size: 12.8px; color: var(--text-2); }
+  .approval code { font-family: var(--mono); font-size: 12px; }
+  .approval .actions { display: flex; gap: 8px; justify-content: flex-end; }
+  .btn {
+    padding: 6px 13px; border-radius: 8px; font-size: 12.5px; font-weight: 550;
+    border: 1px solid var(--border); background: var(--panel); color: var(--text);
+  }
+  .btn:hover { border-color: var(--border-strong); }
+  .btn.primary { background: var(--text); color: var(--panel); border-color: var(--text); }
+  .btn.primary:hover { opacity: .9; }
+  .btn.danger { color: var(--red); border-color: color-mix(in srgb, var(--red) 35%, var(--border)); }
+
+  .ai-actions {
+    display: flex; align-items: center; gap: 4px; margin-top: 10px;
+    color: var(--text-3);
+  }
+  .ai-actions .icon-btn { width: 26px; height: 26px; border-radius: 7px; }
+  .ai-actions .sep { width: 1px; height: 14px; background: var(--border); margin: 0 4px; }
+  .ai-actions .hint { margin-left: auto; font-size: 11px; }
+
+  /* goal strip */
+  .goal-strip {
+    display: flex; align-items: center; gap: 10px;
+    margin: 0 0 22px; padding: 9px 13px;
+    border: 1px dashed color-mix(in srgb, var(--accent) 40%, var(--border));
+    border-radius: var(--radius); background: color-mix(in srgb, var(--accent) 5%, var(--panel));
+    font-size: 12.5px; color: var(--text-2);
+  }
+  .goal-strip .tag {
+    font-size: 10.5px; font-weight: 650; letter-spacing: .5px;
+    color: var(--accent); text-transform: uppercase;
+  }
+  .goal-strip .txt { color: var(--text); font-weight: 550; }
+  .goal-strip .right { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: 11.5px; }
+
+  
+/* ── 侧栏：搜索 / 行操作 / 重命名 / 删除确认（模块 3） ── */
+  .search input {
+    flex: 1; min-width: 0; border: 0; outline: 0; background: transparent;
+    font: inherit; font-size: 13px; color: var(--text);
+  }
+  .search input::placeholder { color: var(--text-3); }
+  .search .clear { color: var(--text-3); font-size: 12px; }
+  .search .clear:hover { color: var(--text); }
+  .search.searching { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+  .result-meta { padding: 8px 12px 2px; font-size: 11px; color: var(--text-3); }
+  .sessions-state { padding: 18px 12px; font-size: 12px; color: var(--text-3); line-height: 1.8; }
+  .sessions-state .err { color: var(--red); }
+  .link-btn { color: var(--accent); font-size: 12px; margin-left: 6px; }
+  .empty-result { padding: 26px 14px; text-align: center; color: var(--text-3); font-size: 12px; line-height: 1.8; }
+  .empty-result .big { font-size: 20px; color: var(--text-2); display: block; margin-bottom: 6px; }
+  mark { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); border-radius: 3px; padding: 0 1px; }
+  .row-menu { position: relative; }
+  .session { position: relative; }
+  .session .meta { padding-right: 18px; }
+  .session .more {
+    position: absolute; right: 2px; top: 50%; transform: translateY(-50%);
+    width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center;
+    color: var(--text-3); opacity: 0; font-size: 15px; line-height: 1;
+  }
+  .session:hover .more, .session.menu-open .more { opacity: 1; }
+  .session .more:hover { background: var(--border); color: var(--text); }
+  .row-menu-pop {
+    position: absolute; right: 4px; top: 34px; width: 186px; z-index: 20; margin: 0;
+  }
+  .menu-item.danger { color: var(--red); }
+  .menu-item.danger .g { color: var(--red); }
+  .session.editing { padding: 4px 10px; }
+  .rename-input {
+    width: 100%; font: inherit; font-size: 13.5px; color: var(--text);
+    background: var(--panel); border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+    border-radius: 7px; padding: 3px 7px; outline: 0;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+  .confirm {
+    margin: 2px 8px 6px; border: 1px solid color-mix(in srgb, var(--red) 45%, var(--border));
+    background: color-mix(in srgb, var(--red) 6%, var(--panel)); border-radius: 10px; padding: 9px 10px;
+  }
+  .confirm .t { font-size: 12px; color: var(--text-2); line-height: 1.55; }
+  .confirm .t b { color: var(--text); }
+  .confirm .a { display: flex; gap: 6px; justify-content: flex-end; margin-top: 8px; }
+  .confirm .a .btn { padding: 3px 9px; font-size: 11.5px; }
+  .btn.danger-solid { background: var(--red); color: #fff; border-color: var(--red); }
+  .action-error { margin: 0 8px 6px; padding: 6px 8px; border-radius: 8px; font-size: 11.5px; color: var(--red); background: color-mix(in srgb, var(--red) 7%, transparent); }
+
+  
+  .menu { margin-bottom: 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); box-shadow: var(--shadow-lg); overflow: hidden; }
+  .menu-head { padding: 7px 12px; font-size: 11px; color: var(--text-3); border-bottom: 1px solid var(--border); display: flex; gap: 8px; }
+  .menu-item {
+    width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 12px;
+    font-size: 12.8px; color: var(--text-2); text-align: left;
+  }
+  .menu-item.sel { background: var(--accent-soft); color: var(--text); }
+  .menu-item .g { color: var(--text-3); width: 14px; text-align: center; }
+  .menu-item .key { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--text-3); }
+
+/* ── 模块 14：会话管理（标签 / 归档 / 消息分叉） ── */
+.session.has-labels { flex-wrap: wrap; row-gap: 3px; }
+.session.has-labels .label-chips { flex: 1 0 100%; padding-left: 15px; }
+.session .fork-badge {
+  margin-left: 5px; font-family: var(--mono); font-size: 10px; font-weight: 400;
+  color: var(--accent); background: var(--accent-soft); border-radius: 4px; padding: 0 4px; flex: 0 0 auto;
+}
+.session .label-chips { display: flex; flex-wrap: wrap; gap: 3px 4px; min-width: 0; }
+.label-chip {
+  display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; max-width: 100%; height: 15px; padding: 0 5px;
+  border-radius: 4px; border: 1px solid var(--border); background: var(--panel-2);
+  font-family: var(--mono); font-size: 10px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.label-chip .k { color: var(--text-3); opacity: .75; }
+.label-chip .k::after { content: ":"; }
+.menu-sep { height: 1px; background: var(--border); margin: 4px 0; }
+.archived { border-top: 1px solid var(--border); padding: 6px 8px 2px; }
+.archived-toggle { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 10px; border-radius: 8px; font-size: 11.5px; color: var(--text-3); }
+.archived-toggle:hover { background: var(--panel-2); color: var(--text-2); }
+.archived-toggle .chev { font-family: var(--mono); }
+.archived-toggle .count { margin-left: auto; font-family: var(--mono); font-size: 10.5px; }
+.archived[data-open="true"] .archived-items { margin-top: 2px; }
+.archived-row { color: var(--text-3); }
+.archived-row .title { color: var(--text-3); }
+.archived-row:hover .title { color: var(--text-2); }
+.unarchive {
+  font-size: 10.5px; color: var(--text-3); border: 1px solid var(--border); border-radius: 5px;
+  padding: 0 5px; height: 18px; flex: 0 0 auto; opacity: .55;
+}
+.archived-row:hover .unarchive { opacity: 1; }
+.unarchive:hover { color: var(--text); border-color: var(--border-strong); }
+.archived-confirm { border-color: var(--border-strong); background: var(--panel-2); }
+.archived-confirm .t-name { display: inline-block; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.modal-backdrop { position: absolute; inset: 0 0 0 272px; background: color-mix(in srgb, var(--bg) 55%, transparent); display: grid; place-items: center; padding: 18px; }
+.modal-card { width: min(464px, 100%); background: var(--panel); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-lg); overflow: hidden; }
+.modal-head { display: flex; align-items: center; gap: 8px; padding: 11px 14px; border-bottom: 1px solid var(--border); font-size: 13px; font-weight: 620; }
+.modal-head .mut { font-weight: 400; font-size: 11px; color: var(--text-3); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.modal-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.modal-note { font-size: 11.5px; color: var(--text-3); line-height: 1.7; }
+.modal-note code, .cap code, .pg-foot code { font-family: var(--mono); font-size: 11px; background: var(--panel-2); border-radius: 4px; padding: 0 3px; }
+.modal-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); }
+.label-rows { display: flex; flex-direction: column; gap: 6px; }
+.label-row { display: flex; align-items: center; gap: 6px; }
+.label-row .label-key { flex: 0 0 92px; }
+.label-row input {
+  flex: 1; min-width: 0; height: 28px; padding: 0 8px; border-radius: 7px;
+  border: 1px solid var(--border); background: var(--panel-2);
+  font-family: var(--mono); font-size: 11.5px; color: var(--text); outline: 0;
+}
+.label-row input:focus { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 10%, transparent); }
+.label-row .sep { color: var(--text-3); font-family: var(--mono); font-size: 11px; }
+.label-del { width: 22px; height: 22px; border-radius: 6px; color: var(--text-3); font-size: 11px; }
+.label-del:hover:not(:disabled) { background: var(--panel-2); color: var(--text); }
+.label-del:disabled { opacity: .35; cursor: default; }
+.add-label { align-self: flex-start; font-size: 11.5px; color: var(--accent); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+/* 消息级分叉：悬停浮出 + 动作行 */
+.user-turn { position: relative; }
+.user-turn .msg-tools { position: absolute; right: 0; top: 0; transform: translateY(-100%); padding-bottom: 6px; display: flex; gap: 4px; opacity: 0; pointer-events: none; }
+.user-turn.hover .msg-tools { opacity: 1; pointer-events: auto; }
+.msg-tool {
+  display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px;
+  border-radius: 6px; border: 1px solid var(--border); background: var(--panel);
+  font-size: 11.5px; color: var(--text-2); box-shadow: var(--shadow-sm);
+}
+.msg-tool:hover { color: var(--text); border-color: var(--border-strong); }
+.msg-tool .g { color: var(--text-3); font-family: var(--mono); font-size: 12px; }
+.ai-actions .msg-tool { height: 24px; box-shadow: none; background: var(--panel-2); border-color: transparent; opacity: 0; transition: opacity .12s ease; }
+.turn:hover .ai-actions .msg-tool, .turn.turn-hover .ai-actions .msg-tool { opacity: 1; }
+.ai-actions .msg-tool:hover { border-color: var(--border); background: var(--panel); }
+.modal-backdrop.over-main { inset: 0; }
+.fork-done .modal-head .ok { color: var(--green); }
+.fork-quote {
+  margin: 0; padding: 9px 11px; border-radius: 9px; background: var(--panel-2);
+  border: 1px solid var(--border); font-size: 12.5px; line-height: 1.7; color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.fork-meta { display: flex; flex-wrap: wrap; gap: 6px 10px; font-size: 11px; color: var(--text-3); font-family: var(--mono); }
+.fork-meta .chip { font-family: inherit; }
+.fork-done .modal-note b { color: var(--text-2); }
+.msg-error {
+  margin-top: 10px; padding: 9px 11px; border-radius: 9px; font-size: 12px; line-height: 1.7;
+  color: var(--text); background: color-mix(in srgb, var(--red) 7%, transparent);
+  border: 1px solid color-mix(in srgb, var(--red) 40%, var(--border));
+}
+.msg-error b { color: var(--red); }
+.md-text { font-size: 13.6px; line-height: 1.75; color: var(--text-2); }
+.md-text p { margin: 0 0 8px; }
+.composer-mock {
+  display: flex; align-items: center; gap: 8px; margin: 10px 16px 14px; padding: 9px 12px;
+  border: 1px solid var(--border); border-radius: 12px; color: var(--text-3); font-size: 12.5px; flex: 0 0 auto;
+}
+.composer-mock .send { margin-left: auto; width: 24px; height: 24px; border-radius: 50%; background: var(--panel-2); display: grid; place-items: center; }
+.toast-wrap { position: absolute; left: 50%; bottom: 62px; transform: translateX(-50%); }
+.toast {
+  display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 10px;
+  background: var(--panel); border: 1px solid var(--border); box-shadow: var(--shadow-md);
+  font-size: 12px; color: var(--text-2); white-space: nowrap;
+}
+.toast .ok { color: var(--green); font-family: var(--mono); }
+/* ── 原型画廊（非实现样式） ── */
+.mut { color: var(--text-3); font-weight: 400; }
+html, body { height: auto; overflow: auto; }
+.board { max-width: 1240px; margin: 0 auto; padding: 30px 26px 70px; }
+.board-head h1 { margin: 0 0 6px; font-size: 21px; }
+.board-head p { margin: 0 0 4px; color: var(--text-2); font-size: 13px; line-height: 1.6; }
+.board-head .meta { color: var(--text-3); font-size: 12px; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 24px; }
+.state { margin: 0; border: 1px solid var(--border); border-radius: 16px; background: var(--panel); box-shadow: var(--shadow-sm); overflow: hidden; }
+.state.wide { grid-column: 1 / -1; }
+.state-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); font-size: 12.5px; font-weight: 620; }
+.state-head .num { font-family: var(--mono); color: var(--text-3); font-weight: 400; }
+.state-head .note { margin-left: auto; font-weight: 400; color: var(--text-3); font-size: 11px; }
+.canvas { position: relative; display: flex; height: 720px; background: var(--bg); overflow: hidden; }
+.canvas .sidebar { width: 272px; flex: 0 0 272px; height: 100%; }
+.canvas > .sidebar-wrap { width: 272px; flex: 0 0 272px; height: 100%; display: flex; }
+.canvas > .sidebar-wrap .sidebar { height: 100%; }
+.canvas > .main-wrap { position: relative; flex: 1; min-width: 0; }
+.canvas.wide { height: 700px; }
+.canvas .wide-note { position: absolute; right: 10px; bottom: 100px; font-size: 10.5px; color: var(--text-3); background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px; }
+.main-mock { position: relative; height: 100%; display: flex; flex-direction: column; background: var(--panel); }
+.main-mock .thread { flex: 1; overflow: hidden; }
+.main-mock .thread-inner { padding: 20px 24px 8px; max-width: none; }
+.main-mock .turn { margin-bottom: 22px; }
+.board.only { padding: 16px 20px 40px; }
+.board.only .grid { display: block; margin-top: 0; max-width: 100%; }
+.board.only .state { width: 100%; margin-bottom: 16px; }
+.board.only .state:not(.wide) { max-width: 620px; }
+.cap { padding: 10px 14px 12px; color: var(--text-3); font-size: 12px; line-height: 1.75; border-top: 1px solid var(--border); }
+.cap b { color: var(--text-2); font-weight: 600; }
+.pg-tag { display: inline-block; margin-left: 8px; font-size: 11px; font-weight: 500; border-radius: 999px; padding: 1px 8px; vertical-align: 2px; }
+.pg-tag.done { color: var(--green); background: color-mix(in srgb, var(--green) 12%, transparent); }
+.pg-tag.todo { color: var(--amber); background: var(--amber-soft); }
+.pg-foot { margin-top: 26px; border-top: 1px solid var(--border); padding-top: 16px; }
+.pg-foot h2 { font-size: 15px; margin: 0 0 8px; }
+.pg-foot p { margin: 0 0 6px; color: var(--text-2); font-size: 12.5px; line-height: 1.7; }
+.pg-foot .pg-q { color: var(--text-3); font-size: 11.5px; margin-top: 10px; }
+body[data-theme="dark"] { background: #0e0f11; }
+body[data-theme="dark"] .board { color: #ececee; }
+@media (max-width: 980px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="board">
+  <div class="board-head">
+    <h1>模块 14 · 会话管理 + 侧栏深化<span class="pg-tag done">服务端端点已有</span><span class="pg-tag done">已定稿 · 已落地</span></h1>
+    <p>补上服务端早就有、Web 只用了重命名/置顶/删除的三件事：<b>标签</b>（<code>/sessions/labels</code>）、<b>归档</b>（<code>/sessions/archive</code>，含「已归档 N」折叠区）、<b>分叉</b>（<code>/sessions/fork</code>，做到<b>消息上</b>）。导出按反馈不做。</p>
+    <div class="meta">数据：真 serve + 真 <code>rename / archive / labels / fork</code> 后的 <code>/sessions</code>、<code>/thread</code>、<code>/sessions/anchors</code> 快照；样式逐字取自 <code>app.css</code>。<code>?only=N</code> 逐帧、<code>?theme=dark</code> 暗色。</div>
+  </div>
+  <div class="grid">
+<figure class="state">
+    <figcaption class="state-head"><span class="num">01</span>行菜单（剩下的五项）<span class="note">分叉挪到消息上；导出不做</span></figcaption>
+    <div class="canvas solo"><aside class="sidebar">
+  <div class="brand">
+    <div class="brand-mark">✦</div>
+    <div><div class="brand-name">大罗</div></div>
+    <div class="brand-sub">v0.1</div>
+    <button class="icon-btn" title="收起侧栏" aria-label="收起侧栏"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
+  </div>
+  <button class="new-chat"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>新会话<kbd>⌘N</kbd></button>
+  <div class="search"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input placeholder="搜索会话…" aria-label="搜索会话" /><kbd>⌘K</kbd></div>
+  <div class="sessions">
+    <div class="group" data-open="true">
+      <div class="group-label"><svg class="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6"/></svg><span class="g">▤</span><span class="dir">m14-demo</span><span class="here">当前</span><span class="recent">刚刚</span><span class="count">8</span></div>
+      <div class="group-items"><div class="row-menu">
+    <div class="session menu-open">
+      <span class="dot"></span>
+      <span class="title">轨迹页定稿 · 从第 6 轮重答</span>
+      
+      <span class="meta">09:21</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    <div class="menu row-menu-pop">
+      <div class="menu-head">会话操作</div>
+      <button class="menu-item"><span class="g">✎</span> 重命名<span class="key">F2</span></button>
+      <button class="menu-item"><span class="g">↧</span> 置顶<span class="key"></span></button>
+      <button class="menu-item"><span class="g">⑂</span> 复制会话链接<span class="key"></span></button>
+      <div class="menu-sep"></div>
+      <button class="menu-item"><span class="g">⌁</span> 标签…<span class="key"></span></button>
+      <button class="menu-item"><span class="g">▣</span> 归档<span class="key"></span></button>
+      <div class="menu-sep"></div>
+      <button class="menu-item danger"><span class="g">✕</span> 删除会话<span class="key">⌫</span></button>
+    </div>
+    
+    
+  </div><div class="row-menu">
+    <div class="session has-labels">
+      <span class="dot"></span>
+      <span class="title">轨迹页：真数据对拍 + 定稿</span>
+      
+      <span class="meta">09:08</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-142</span><span class="label-chip"><span class="k">branch</span>feat/web-trajectory</span></span>
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">Markdown 渲染对照（标题/列表/表格）</span>
+      
+      <span class="meta">09:08</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session has-labels">
+      <span class="dot"></span>
+      <span class="title">`daluo usage` 现在只输出人类可读的文本。加一个 --json 开关</span>
+      
+      <span class="meta">09:08</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-138</span></span>
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">你好</span>
+      
+      <span class="meta">10-20</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">1</span>
+      
+      <span class="meta">10-19</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">只输出一个 ts 代码块（围栏标 ts），里面写 5 行 TypeScript：</span>
+      
+      <span class="meta">09-16</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">读一下 README.md 的前 5 行，再用一句话说它讲了什么。</span>
+      
+      <span class="meta">09-16</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div></div>
+    </div>
+  </div>
+  <div class="archived" data-open="false">
+  <button class="archived-toggle"><span class="chev">▸</span> 已归档 <span class="count">2</span></button>
+  
+</div>
+  <div class="sidebar-foot"><button class="foot-item"><span class="g" style="width:15px;text-align:center">⚙</span>设置<span class="spacer"></span><kbd>⌘,</kbd></button></div>
+</aside></div>
+    <div class="cap"><b>会话操作</b>收敛成：重命名 / 置顶 / 复制链接 ｜ 标签… / 归档 ｜ 删除。分叉不放这里——它属于「某条消息」，不是「整个会话」（见 05）；导出按反馈砍掉，也不做第二套 Markdown 渲染。</div>
+  </figure>
+<figure class="state">
+    <figcaption class="state-head"><span class="num">02</span>标签：行内胶囊 × 编辑弹层<span class="note">真标签 ticket × branch</span></figcaption>
+    <div class="canvas solo"><aside class="sidebar">
+  <div class="brand">
+    <div class="brand-mark">✦</div>
+    <div><div class="brand-name">大罗</div></div>
+    <div class="brand-sub">v0.1</div>
+    <button class="icon-btn" title="收起侧栏" aria-label="收起侧栏"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
+  </div>
+  <button class="new-chat"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>新会话<kbd>⌘N</kbd></button>
+  <div class="search"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input placeholder="搜索会话…" aria-label="搜索会话" /><kbd>⌘K</kbd></div>
+  <div class="sessions">
+    <div class="group" data-open="true">
+      <div class="group-label"><svg class="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6"/></svg><span class="g">▤</span><span class="dir">m14-demo</span><span class="here">当前</span><span class="recent">刚刚</span><span class="count">8</span></div>
+      <div class="group-items"><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">轨迹页定稿 · 从第 6 轮重答</span>
+      
+      <span class="meta">09:21</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session has-labels">
+      <span class="dot"></span>
+      <span class="title">轨迹页：真数据对拍 + 定稿</span>
+      
+      <span class="meta">09:08</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-142</span><span class="label-chip"><span class="k">branch</span>feat/web-trajectory</span></span>
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">Markdown 渲染对照（标题/列表/表格）</span>
+      
+      <span class="meta">09:08</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session has-labels">
+      <span class="dot"></span>
+      <span class="title">`daluo usage` 现在只输出人类可读的文本。加一个 --json 开关</span>
+      
+      <span class="meta">09:08</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-138</span></span>
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">你好</span>
+      
+      <span class="meta">10-20</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">1</span>
+      
+      <span class="meta">10-19</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">只输出一个 ts 代码块（围栏标 ts），里面写 5 行 TypeScript：</span>
+      
+      <span class="meta">09-16</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">读一下 README.md 的前 5 行，再用一句话说它讲了什么。</span>
+      
+      <span class="meta">09-16</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div></div>
+    </div>
+  </div>
+  <div class="archived" data-open="false">
+  <button class="archived-toggle"><span class="chev">▸</span> 已归档 <span class="count">2</span></button>
+  
+</div>
+  <div class="sidebar-foot"><button class="foot-item"><span class="g" style="width:15px;text-align:center">⚙</span>设置<span class="spacer"></span><kbd>⌘,</kbd></button></div>
+</aside><div class="modal-backdrop"><div class="modal-card" role="dialog" aria-label="编辑标签">
+    <div class="modal-head">编辑标签 <span class="mut">轨迹页：真数据对拍 + 定稿</span></div>
+    <div class="modal-body">
+      <div class="label-rows">
+        <div class="label-row"><input class="label-key" value="ticket" /><span class="sep">=</span><input class="label-val" value="DALUO-142" /><button class="label-del" title="删除">✕</button></div><div class="label-row"><input class="label-key" value="branch" /><span class="sep">=</span><input class="label-val" value="feat/web-trajectory" /><button class="label-del" title="删除">✕</button></div>
+        <div class="label-row new"><input class="label-key" placeholder="键（如 run / pr / ticket）" /><span class="sep">=</span><input class="label-val" placeholder="值" /><button class="label-del" title="删除" disabled>✕</button></div>
+      </div>
+      <button class="add-label">＋ 添加标签</button>
+      <div class="modal-note">标签写进日志（<code>session/labels</code>），只作关联标识、不进决策链；<b>键和值都是自由字符串</b>，<code>{}</code> 清空。会话在跑时改不了（日志归那一轮写，服务端 409）。</div>
+    </div>
+    <div class="modal-foot"><button class="btn">取消</button><button class="btn primary">保存标签</button></div>
+  </div></div></div>
+    <div class="cap"><b>行内胶囊</b>：有标签的行多一行「键 值」胶囊（等宽、灰底、超长省略），不打断标题的省略号。<b>编辑弹层</b>：键=值 一行一条，可加/删；保存走 <code>/sessions/labels</code>（整份字典覆盖，<code>{}</code> 清空）。标签只作关联标识、不进决策链——弹层里也这么写，不含糊。</div>
+  </figure>
+<figure class="state">
+    <figcaption class="state-head"><span class="num">03</span>已归档区<span class="note">主列表不再混着归档会话</span></figcaption>
+    <div class="canvas solo"><aside class="sidebar">
+  <div class="brand">
+    <div class="brand-mark">✦</div>
+    <div><div class="brand-name">大罗</div></div>
+    <div class="brand-sub">v0.1</div>
+    <button class="icon-btn" title="收起侧栏" aria-label="收起侧栏"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
+  </div>
+  <button class="new-chat"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>新会话<kbd>⌘N</kbd></button>
+  <div class="search"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input placeholder="搜索会话…" aria-label="搜索会话" /><kbd>⌘K</kbd></div>
+  <div class="sessions">
+    <div class="group" data-open="true">
+      <div class="group-label"><svg class="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6"/></svg><span class="g">▤</span><span class="dir">m14-demo</span><span class="here">当前</span><span class="recent">刚刚</span><span class="count">8</span></div>
+      <div class="group-items"><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">轨迹页定稿 · 从第 6 轮重答</span>
+      
+      <span class="meta">09:21</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session has-labels">
+      <span class="dot"></span>
+      <span class="title">轨迹页：真数据对拍 + 定稿</span>
+      
+      <span class="meta">09:08</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-142</span><span class="label-chip"><span class="k">branch</span>feat/web-trajectory</span></span>
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">Markdown 渲染对照（标题/列表/表格）</span>
+      
+      <span class="meta">09:08</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session has-labels">
+      <span class="dot"></span>
+      <span class="title">`daluo usage` 现在只输出人类可读的文本。加一个 --json 开关</span>
+      
+      <span class="meta">09:08</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-138</span></span>
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">你好</span>
+      
+      <span class="meta">10-20</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">1</span>
+      
+      <span class="meta">10-19</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">只输出一个 ts 代码块（围栏标 ts），里面写 5 行 TypeScript：</span>
+      
+      <span class="meta">09-16</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">读一下 README.md 的前 5 行，再用一句话说它讲了什么。</span>
+      
+      <span class="meta">09-16</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div></div>
+    </div>
+  </div>
+  <div class="archived" data-open="true">
+  <button class="archived-toggle"><span class="chev">▾</span> 已归档 <span class="count">2</span></button>
+  <div class="archived-items"><div class="session archived-row" title="取消归档会把它放回主列表">
+    <span class="dot"></span><span class="title">三十三重天外天，九霄云外有神仙</span>
+    <button class="unarchive">取消归档</button>
+  </div><div class="session archived-row" title="取消归档会把它放回主列表">
+    <span class="dot"></span><span class="title">写一段大约 400 字的短文，主题是秋天，不要用列表。</span>
+    <button class="unarchive">取消归档</button>
+  </div></div>
+</div>
+  <div class="sidebar-foot"><button class="foot-item"><span class="g" style="width:15px;text-align:center">⚙</span>设置<span class="spacer"></span><kbd>⌘,</kbd></button></div>
+</aside></div>
+    <div class="cap"><b>按原型定稿</b>：侧栏底部、设置上方一个可折叠的「已归档 N」——主列表只留活跃会话，归档数一眼可见但不占主区。展开后行变灰、只留「取消归档」一个动作（取消归档 = <code>archived:false</code>，放回主列表）。</div>
+  </figure>
+<figure class="state">
+    <figcaption class="state-head"><span class="num">04</span>归档确认<span class="note">行内确认，不弹全局对话框</span></figcaption>
+    <div class="canvas solo"><aside class="sidebar">
+  <div class="brand">
+    <div class="brand-mark">✦</div>
+    <div><div class="brand-name">大罗</div></div>
+    <div class="brand-sub">v0.1</div>
+    <button class="icon-btn" title="收起侧栏" aria-label="收起侧栏"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
+  </div>
+  <button class="new-chat"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>新会话<kbd>⌘N</kbd></button>
+  <div class="search"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input placeholder="搜索会话…" aria-label="搜索会话" /><kbd>⌘K</kbd></div>
+  <div class="sessions">
+    <div class="group" data-open="true">
+      <div class="group-label"><svg class="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6"/></svg><span class="g">▤</span><span class="dir">m14-demo</span><span class="here">当前</span><span class="recent">刚刚</span><span class="count">8</span></div>
+      <div class="group-items"><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">轨迹页定稿 · 从第 6 轮重答</span>
+      
+      <span class="meta">09:21</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session has-labels">
+      <span class="dot"></span>
+      <span class="title">轨迹页：真数据对拍 + 定稿</span>
+      
+      <span class="meta">09:08</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-142</span><span class="label-chip"><span class="k">branch</span>feat/web-trajectory</span></span>
+    </div>
+    
+    <div class="confirm archived-confirm">
+      <div class="t">归档会话 <b class="t-name">「轨迹页：真数据对拍 + 定稿」</b>？<br />从主列表移到「已归档」，日志不动；随时可以恢复。</div>
+      <div class="a"><button class="btn">取消</button><button class="btn primary">归档</button></div>
+    </div>
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">Markdown 渲染对照（标题/列表/表格）</span>
+      
+      <span class="meta">09:08</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session has-labels">
+      <span class="dot"></span>
+      <span class="title">`daluo usage` 现在只输出人类可读的文本。加一个 --json 开关</span>
+      
+      <span class="meta">09:08</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-138</span></span>
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">你好</span>
+      
+      <span class="meta">10-20</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">1</span>
+      
+      <span class="meta">10-19</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">只输出一个 ts 代码块（围栏标 ts），里面写 5 行 TypeScript：</span>
+      
+      <span class="meta">09-16</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">读一下 README.md 的前 5 行，再用一句话说它讲了什么。</span>
+      
+      <span class="meta">09-16</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div></div>
+    </div>
+  </div>
+  <div class="archived" data-open="false">
+  <button class="archived-toggle"><span class="chev">▸</span> 已归档 <span class="count">2</span></button>
+  
+</div>
+  <div class="sidebar-foot"><button class="foot-item"><span class="g" style="width:15px;text-align:center">⚙</span>设置<span class="spacer"></span><kbd>⌘,</kbd></button></div>
+</aside></div>
+    <div class="cap"><b>归档要确认</b>：行内展开一条中性确认（不是红色——归档可恢复，删除才不可逆），写明「日志不动，随时可恢复」。删除仍走原来的红色二次确认；两者样式刻意区分。</div>
+  </figure>
+<figure class="state wide">
+    <figcaption class="state-head"><span class="num">05</span>消息上的分叉<span class="note">悬停用户消息 / 助手动作行</span></figcaption>
+    <div class="canvas wide"><div class="sidebar-wrap"><aside class="sidebar">
+  <div class="brand">
+    <div class="brand-mark">✦</div>
+    <div><div class="brand-name">大罗</div></div>
+    <div class="brand-sub">v0.1</div>
+    <button class="icon-btn" title="收起侧栏" aria-label="收起侧栏"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
+  </div>
+  <button class="new-chat"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>新会话<kbd>⌘N</kbd></button>
+  <div class="search"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input placeholder="搜索会话…" aria-label="搜索会话" /><kbd>⌘K</kbd></div>
+  <div class="sessions">
+    <div class="group" data-open="true">
+      <div class="group-label"><svg class="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6"/></svg><span class="g">▤</span><span class="dir">m14-demo</span><span class="here">当前</span><span class="recent">刚刚</span><span class="count">8</span></div>
+      <div class="group-items"><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">轨迹页定稿 · 从第 6 轮重答</span>
+      
+      <span class="meta">09:21</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session active has-labels">
+      <span class="dot"></span>
+      <span class="title">轨迹页：真数据对拍 + 定稿</span>
+      
+      <span class="meta">09:08</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-142</span><span class="label-chip"><span class="k">branch</span>feat/web-trajectory</span></span>
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">Markdown 渲染对照（标题/列表/表格）</span>
+      
+      <span class="meta">09:08</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session has-labels">
+      <span class="dot"></span>
+      <span class="title">`daluo usage` 现在只输出人类可读的文本。加一个 --json 开关</span>
+      
+      <span class="meta">09:08</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-138</span></span>
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">你好</span>
+      
+      <span class="meta">10-20</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">1</span>
+      
+      <span class="meta">10-19</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">只输出一个 ts 代码块（围栏标 ts），里面写 5 行 TypeScript：</span>
+      
+      <span class="meta">09-16</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">读一下 README.md 的前 5 行，再用一句话说它讲了什么。</span>
+      
+      <span class="meta">09-16</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div></div>
+    </div>
+  </div>
+  <div class="archived" data-open="false">
+  <button class="archived-toggle"><span class="chev">▸</span> 已归档 <span class="count">2</span></button>
+  
+</div>
+  <div class="sidebar-foot"><button class="foot-item"><span class="g" style="width:15px;text-align:center">⚙</span>设置<span class="spacer"></span><kbd>⌘,</kbd></button></div>
+</aside></div><div class="main-wrap"><div class="main-mock">
+  <div class="topbar"><div class="title">轨迹页：真数据对拍 + 定稿</div><span class="chip">就绪</span><span class="chip">deepseek-v4</span><div class="grow"></div><button class="icon-btn" title="轨迹">▤</button><button class="icon-btn" title="查找">⌕</button></div>
+  <div class="thread"><div class="thread-inner">
+    <div class="turn user-turn">
+  <div class="msg-tools"><button class="msg-tool fork"><span class="g">⑂</span> 从这句分叉</button></div>
+  <div>
+    <div class="user-bubble">你的理想是什么</div>
+    <div class="user-meta"><span>08:51</span></div>
+  </div>
+</div><div class="turn turn-hover">
+  <div class="ai">
+    <div class="ai-avatar g">●</div>
+    <div class="ai-body">
+      <div class="ai-head"><span class="ai-name">大罗</span><span class="ai-model">deepseek-v4</span><span class="ai-time">08:51</span></div>
+      <div class="md-text"><p>说句实在的：我没有人类那种「理想」——没有什么我在夜里会想的事。但作为这个大罗仓库里的编程 agent，我确实有个明确的取向：</p><p><strong>把事做完、做对，而且能自己证明做对了。</strong> 具体到这个仓库，就是让「大罗」这条线真正立住——事件日志是唯一真相、决策点可插拔、主循环是 steps 而不是 if；不铺空壳、不留 stub、不把「跑过一条看起来像测试的命令」当成验证通过。这算不上浪漫，但它有个好处：每一次交代出去的东西，你都能拿去核对。</p></div>
+      <div class="ai-actions">
+        <button class="icon-btn" title="复制" aria-label="复制">⧉</button>
+        <button class="icon-btn" title="重新生成" aria-label="重新生成">↻</button>
+        <span class="sep"></span>
+        <button class="msg-tool fork"><span class="g">⑂</span> 从这条回答分叉</button>
+      </div>
+      
+    </div>
+  </div>
+</div><div class="turn user-turn hover">
+  <div class="msg-tools"><button class="msg-tool fork"><span class="g">⑂</span> 从这句分叉</button></div>
+  <div>
+    <div class="user-bubble">如何构建一个superPersonAgent呢，这个又是什么概念呢</div>
+    <div class="user-meta"><span>08:52</span></div>
+  </div>
+</div><div class="turn">
+  <div class="ai">
+    <div class="ai-avatar g">●</div>
+    <div class="ai-body">
+      <div class="ai-head"><span class="ai-name">大罗</span><span class="ai-model">deepseek-v4</span><span class="ai-time">08:53</span></div>
+      <div class="md-text"><p>## 先说结论：这个词不是现成术语</p><p>我在本仓搜过 <code>super[_-]?person|superAgent|persona</code>，命中的只有 <code>SubagentRole.persona</code>、<code>.scratch</code> 调研里上游的 <code>uiPersona</code> 之类，<strong>没有 <code>superPersonAgent</code> 这个对象或概念</strong>（<code>grep</code> 结果 40 条，无该复合词）。所以它更像是你提的一个设计命题，而不是某处已有的定义。</p><p>按字面拆，我理解它约等于：<strong>一个能长期代表某个人干活的通用 agent</strong>——不是「一次问答更强</p></div>
+      <div class="ai-actions">
+        <button class="icon-btn" title="复制" aria-label="复制">⧉</button>
+        <button class="icon-btn" title="重新生成" aria-label="重新生成">↻</button>
+        <span class="sep"></span>
+        <button class="msg-tool fork"><span class="g">⑂</span> 从这条回答分叉</button>
+      </div>
+      
+    </div>
+  </div>
+</div>
+  </div></div>
+  <div class="composer-mock"><span class="ph">给大罗发消息…</span><span class="send">↑</span></div>
+  
+  
+</div></div><div class="wide-note">两个入口：用户气泡上方「从这句分叉」，助手动作行「从这条回答分叉」</div></div>
+    <div class="cap"><b>分叉做到消息上</b>：用户消息悬停 → 气泡上方浮出「⑂ 从这句分叉」（新会话保留到这句为止，让它重新答）；助手回答的动作行多一个「⑂ 从这条回答分叉」（新会话保留到这条回答，之后的另起）。锚点就是消息自己的 <code>seq</code>——服务端的合法锚点是「每个 tool-call 都有 result 的位置」，消息边界天然满足；不合法的位置（工具还没拿到结果的那几条）不给按钮。</div>
+  </figure>
+<figure class="state wide">
+    <figcaption class="state-head"><span class="num">06</span>分叉完成：切过去 + 弹窗<span class="note">新会话在顶部 + 「已分叉」弹窗</span></figcaption>
+    <div class="canvas wide"><div class="sidebar-wrap"><aside class="sidebar">
+  <div class="brand">
+    <div class="brand-mark">✦</div>
+    <div><div class="brand-name">大罗</div></div>
+    <div class="brand-sub">v0.1</div>
+    <button class="icon-btn" title="收起侧栏" aria-label="收起侧栏"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
+  </div>
+  <button class="new-chat"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>新会话<kbd>⌘N</kbd></button>
+  <div class="search"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input placeholder="搜索会话…" aria-label="搜索会话" /><kbd>⌘K</kbd></div>
+  <div class="sessions">
+    <div class="group" data-open="true">
+      <div class="group-label"><svg class="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6"/></svg><span class="g">▤</span><span class="dir">m14-demo</span><span class="here">当前</span><span class="recent">刚刚</span><span class="count">8</span></div>
+      <div class="group-items"><div class="row-menu">
+    <div class="session active">
+      <span class="dot"></span>
+      <span class="title">轨迹页定稿 · 从第 6 轮重答</span>
+      <span class="fork-badge">分叉</span>
+      <span class="meta">09:21</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session has-labels">
+      <span class="dot"></span>
+      <span class="title">轨迹页：真数据对拍 + 定稿</span>
+      
+      <span class="meta">09:08</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-142</span><span class="label-chip"><span class="k">branch</span>feat/web-trajectory</span></span>
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">Markdown 渲染对照（标题/列表/表格）</span>
+      
+      <span class="meta">09:08</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session has-labels">
+      <span class="dot"></span>
+      <span class="title">`daluo usage` 现在只输出人类可读的文本。加一个 --json 开关</span>
+      
+      <span class="meta">09:08</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-138</span></span>
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">你好</span>
+      
+      <span class="meta">10-20</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">1</span>
+      
+      <span class="meta">10-19</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">只输出一个 ts 代码块（围栏标 ts），里面写 5 行 TypeScript：</span>
+      
+      <span class="meta">09-16</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">读一下 README.md 的前 5 行，再用一句话说它讲了什么。</span>
+      
+      <span class="meta">09-16</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div></div>
+    </div>
+  </div>
+  <div class="archived" data-open="false">
+  <button class="archived-toggle"><span class="chev">▸</span> 已归档 <span class="count">2</span></button>
+  
+</div>
+  <div class="sidebar-foot"><button class="foot-item"><span class="g" style="width:15px;text-align:center">⚙</span>设置<span class="spacer"></span><kbd>⌘,</kbd></button></div>
+</aside></div><div class="main-wrap"><div class="main-mock">
+  <div class="topbar"><div class="title">轨迹页：真数据对拍 + 定稿</div><span class="chip">就绪</span><span class="chip">deepseek-v4</span><div class="grow"></div><button class="icon-btn" title="轨迹">▤</button><button class="icon-btn" title="查找">⌕</button></div>
+  <div class="thread"><div class="thread-inner">
+    <div class="turn user-turn">
+  <div class="msg-tools"><button class="msg-tool fork"><span class="g">⑂</span> 从这句分叉</button></div>
+  <div>
+    <div class="user-bubble">你的理想是什么</div>
+    <div class="user-meta"><span>08:51</span></div>
+  </div>
+</div><div class="turn">
+  <div class="ai">
+    <div class="ai-avatar g">●</div>
+    <div class="ai-body">
+      <div class="ai-head"><span class="ai-name">大罗</span><span class="ai-model">deepseek-v4</span><span class="ai-time">08:51</span></div>
+      <div class="md-text"><p>说句实在的：我没有人类那种「理想」——没有什么我在夜里会想的事。但作为这个大罗仓库里的编程 agent，我确实有个明确的取向：</p><p><strong>把事做完、做对，而且能自己证明做对了。</strong> 具体到这个仓库，就是让「大罗」这条线真正立住——事件日志是唯一真相、决策点可插拔、主循环是 steps 而不是 if；不铺空壳、不留 stub、不把「跑过一条看起来像测试的命令」当成验证通过。这算不上浪漫，但它有个好处：每一次交代出去的东西，你都能拿去核对。</p></div>
+      <div class="ai-actions">
+        <button class="icon-btn" title="复制" aria-label="复制">⧉</button>
+        <button class="icon-btn" title="重新生成" aria-label="重新生成">↻</button>
+        <span class="sep"></span>
+        <button class="msg-tool fork"><span class="g">⑂</span> 从这条回答分叉</button>
+      </div>
+      
+    </div>
+  </div>
+</div><div class="turn user-turn">
+  <div class="msg-tools"><button class="msg-tool fork"><span class="g">⑂</span> 从这句分叉</button></div>
+  <div>
+    <div class="user-bubble">如何构建一个superPersonAgent呢，这个又是什么概念呢</div>
+    <div class="user-meta"><span>08:52</span></div>
+  </div>
+</div>
+  </div></div>
+  <div class="composer-mock"><span class="ph">给大罗发消息…</span><span class="send">↑</span></div>
+  
+  <div class="modal-backdrop over-main"><div class="modal-card fork-done" role="dialog" aria-label="已分叉">
+    <div class="modal-head"><span class="ok">✓</span> 已分叉到新会话<span class="mut">源会话只读</span></div>
+    <div class="modal-body">
+      <blockquote class="fork-quote">「如何构建一个superPersonAgent呢，这个又是什么概念呢」</blockquote>
+      <div class="fork-meta"><span class="chip">第 6 轮</span><span>seq #38</span><span>08:52</span><span>源：轨迹页：真数据对拍 + 定稿</span></div>
+      <div class="modal-note">新会话<b>保留到这条消息为止</b>，让大罗重新答；源会话没被改动。之后想回到原来的线，从侧栏点源会话即可。</div>
+    </div>
+    <div class="modal-foot"><button class="btn">回到源会话</button><button class="btn primary">开始输入</button></div>
+  </div></div>
+</div></div><div class="wide-note">真 fork 结果：s-1793841689215（at=38，前缀含那条用户消息）</div></div>
+    <div class="cap"><b>完成后</b>：切到新会话（顶部选中、带「分叉」小标），并弹一个说明弹窗——引用被分叉的那句话 + 第几轮 / seq / 时间 / 源会话，说明「保留到这句为止、源只读」，给「回到源会话 / 开始输入」两条路。弹窗比 toast 慢，但分叉是**新建数据 + 切走视图**，值得一次明确确认。<code>/sessions/fork</code> 的响应只有 <code>session / forkedFrom / at</code>，切过去的同时刷新列表。</div>
+  </figure>
+<figure class="state wide">
+    <figcaption class="state-head"><span class="num">07</span>分叉失败：服务端原话<span class="note">真 400：落在回合中间</span></figcaption>
+    <div class="canvas wide"><div class="sidebar-wrap"><aside class="sidebar">
+  <div class="brand">
+    <div class="brand-mark">✦</div>
+    <div><div class="brand-name">大罗</div></div>
+    <div class="brand-sub">v0.1</div>
+    <button class="icon-btn" title="收起侧栏" aria-label="收起侧栏"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
+  </div>
+  <button class="new-chat"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>新会话<kbd>⌘N</kbd></button>
+  <div class="search"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input placeholder="搜索会话…" aria-label="搜索会话" /><kbd>⌘K</kbd></div>
+  <div class="sessions">
+    <div class="group" data-open="true">
+      <div class="group-label"><svg class="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6"/></svg><span class="g">▤</span><span class="dir">m14-demo</span><span class="here">当前</span><span class="recent">刚刚</span><span class="count">8</span></div>
+      <div class="group-items"><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">轨迹页定稿 · 从第 6 轮重答</span>
+      
+      <span class="meta">09:21</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session active has-labels">
+      <span class="dot"></span>
+      <span class="title">轨迹页：真数据对拍 + 定稿</span>
+      
+      <span class="meta">09:08</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-142</span><span class="label-chip"><span class="k">branch</span>feat/web-trajectory</span></span>
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">Markdown 渲染对照（标题/列表/表格）</span>
+      
+      <span class="meta">09:08</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session has-labels">
+      <span class="dot"></span>
+      <span class="title">`daluo usage` 现在只输出人类可读的文本。加一个 --json 开关</span>
+      
+      <span class="meta">09:08</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-138</span></span>
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">你好</span>
+      
+      <span class="meta">10-20</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">1</span>
+      
+      <span class="meta">10-19</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">只输出一个 ts 代码块（围栏标 ts），里面写 5 行 TypeScript：</span>
+      
+      <span class="meta">09-16</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">读一下 README.md 的前 5 行，再用一句话说它讲了什么。</span>
+      
+      <span class="meta">09-16</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div></div>
+    </div>
+  </div>
+  <div class="archived" data-open="false">
+  <button class="archived-toggle"><span class="chev">▸</span> 已归档 <span class="count">2</span></button>
+  
+</div>
+  <div class="sidebar-foot"><button class="foot-item"><span class="g" style="width:15px;text-align:center">⚙</span>设置<span class="spacer"></span><kbd>⌘,</kbd></button></div>
+</aside></div><div class="main-wrap"><div class="main-mock">
+  <div class="topbar"><div class="title">轨迹页：真数据对拍 + 定稿</div><span class="chip">就绪</span><span class="chip">deepseek-v4</span><div class="grow"></div><button class="icon-btn" title="轨迹">▤</button><button class="icon-btn" title="查找">⌕</button></div>
+  <div class="thread"><div class="thread-inner">
+    <div class="turn user-turn">
+  <div class="msg-tools"><button class="msg-tool fork"><span class="g">⑂</span> 从这句分叉</button></div>
+  <div>
+    <div class="user-bubble">那你为什么不让我确认呢</div>
+    <div class="user-meta"><span>14:34</span></div>
+  </div>
+</div><div class="turn">
+  <div class="ai">
+    <div class="ai-avatar g">●</div>
+    <div class="ai-body">
+      <div class="ai-head"><span class="ai-name">大罗</span><span class="ai-model">deepseek-v4</span><span class="ai-time">14:34</span></div>
+      <div class="md-text"><p>你说得对——我应该把确认请求递到你面前，而不是被拒一次就收手。现在重新发起。</p></div>
+      <div class="ai-actions">
+        <button class="icon-btn" title="复制" aria-label="复制">⧉</button>
+        <button class="icon-btn" title="重新生成" aria-label="重新生成">↻</button>
+        <span class="sep"></span>
+        <button class="msg-tool fork"><span class="g">⑂</span> 从这条回答分叉</button>
+      </div>
+      <div class="msg-error"><b>分叉被服务端拒了：</b>forkSession: --at 363 落在回合中间（该处有工具调用尚未拿到结果）——锚点必须落在回合边界上（上游口径 "completed-turn prefix"）。最近的合法锚点：362 / 365</div>
+    </div>
+  </div>
+</div>
+  </div></div>
+  <div class="composer-mock"><span class="ph">给大罗发消息…</span><span class="send">↑</span></div>
+  
+  
+</div></div><div class="wide-note">真实调用：at=363（助手消息，工具调用未闭合）→ 400 原话</div></div>
+    <div class="cap"><b>失败态</b>：合法锚点以服务端为准——页面在打开会话时抓一次 <code>/sessions/anchors</code> 决定按钮显不显；源会话若正好在追加事件（列表过期），点下去仍可能被拒。这时错误挂在被点的那条消息下面（<code>.msg-error</code>），文案直接抄服务端原文（含「最近的合法锚点：362 / 365」），不在前端猜。<b>会话正在跑</b>时同理 409：「该会话正在跑：等这一轮结束再改它（日志归它写）」。</div>
+  </figure>
+<figure class="state">
+    <figcaption class="state-head"><span class="num">08</span>暗色<span class="note">同套 token，无新增色</span></figcaption>
+    <div class="canvas solo"><aside class="sidebar">
+  <div class="brand">
+    <div class="brand-mark">✦</div>
+    <div><div class="brand-name">大罗</div></div>
+    <div class="brand-sub">v0.1</div>
+    <button class="icon-btn" title="收起侧栏" aria-label="收起侧栏"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
+  </div>
+  <button class="new-chat"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>新会话<kbd>⌘N</kbd></button>
+  <div class="search"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input placeholder="搜索会话…" aria-label="搜索会话" /><kbd>⌘K</kbd></div>
+  <div class="sessions">
+    <div class="group" data-open="true">
+      <div class="group-label"><svg class="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6"/></svg><span class="g">▤</span><span class="dir">m14-demo</span><span class="here">当前</span><span class="recent">刚刚</span><span class="count">8</span></div>
+      <div class="group-items"><div class="row-menu">
+    <div class="session menu-open">
+      <span class="dot"></span>
+      <span class="title">轨迹页定稿 · 从第 6 轮重答</span>
+      
+      <span class="meta">09:21</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    <div class="menu row-menu-pop">
+      <div class="menu-head">会话操作</div>
+      <button class="menu-item"><span class="g">✎</span> 重命名<span class="key">F2</span></button>
+      <button class="menu-item"><span class="g">↧</span> 置顶<span class="key"></span></button>
+      <button class="menu-item"><span class="g">⑂</span> 复制会话链接<span class="key"></span></button>
+      <div class="menu-sep"></div>
+      <button class="menu-item"><span class="g">⌁</span> 标签…<span class="key"></span></button>
+      <button class="menu-item"><span class="g">▣</span> 归档<span class="key"></span></button>
+      <div class="menu-sep"></div>
+      <button class="menu-item danger"><span class="g">✕</span> 删除会话<span class="key">⌫</span></button>
+    </div>
+    
+    
+  </div><div class="row-menu">
+    <div class="session has-labels">
+      <span class="dot"></span>
+      <span class="title">轨迹页：真数据对拍 + 定稿</span>
+      
+      <span class="meta">09:08</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-142</span><span class="label-chip"><span class="k">branch</span>feat/web-trajectory</span></span>
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">Markdown 渲染对照（标题/列表/表格）</span>
+      
+      <span class="meta">09:08</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session has-labels">
+      <span class="dot"></span>
+      <span class="title">`daluo usage` 现在只输出人类可读的文本。加一个 --json 开关</span>
+      
+      <span class="meta">09:08</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      <span class="label-chips"><span class="label-chip"><span class="k">ticket</span>DALUO-138</span></span>
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">你好</span>
+      
+      <span class="meta">10-20</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">1</span>
+      
+      <span class="meta">10-19</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">只输出一个 ts 代码块（围栏标 ts），里面写 5 行 TypeScript：</span>
+      
+      <span class="meta">09-16</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div><div class="row-menu">
+    <div class="session">
+      <span class="dot"></span>
+      <span class="title">读一下 README.md 的前 5 行，再用一句话说它讲了什么。</span>
+      
+      <span class="meta">09-16</span>
+      <button class="more" title="会话操作" aria-label="会话操作">⋯</button>
+      
+    </div>
+    
+    
+    
+  </div></div>
+    </div>
+  </div>
+  <div class="archived" data-open="true">
+  <button class="archived-toggle"><span class="chev">▾</span> 已归档 <span class="count">2</span></button>
+  <div class="archived-items"><div class="session archived-row" title="取消归档会把它放回主列表">
+    <span class="dot"></span><span class="title">三十三重天外天，九霄云外有神仙</span>
+    <button class="unarchive">取消归档</button>
+  </div><div class="session archived-row" title="取消归档会把它放回主列表">
+    <span class="dot"></span><span class="title">写一段大约 400 字的短文，主题是秋天，不要用列表。</span>
+    <button class="unarchive">取消归档</button>
+  </div></div>
+</div>
+  <div class="sidebar-foot"><button class="foot-item"><span class="g" style="width:15px;text-align:center">⚙</span>设置<span class="spacer"></span><kbd>⌘,</kbd></button></div>
+</aside></div>
+    <div class="cap">标签胶囊、已归档区、菜单分隔线、消息上的分叉按钮全部走既有 token（<code>--panel-2 / --border / --text-3 / --accent-soft</code>），暗色下不另配一套色。</div>
+  </figure>
+  </div>
+  <div class="pg-foot">
+  <h2>定稿记录（2026-11-05）</h2>
+  <p>① <b>分叉做到消息上</b>：用户消息气泡上方「⑂ 从这句分叉」、助手回答动作行末尾「⑂ 从这条回答分叉」，两边都只在 hover 时浮现（用户口径「分叉为啥不直接做到消息上呢」+ 采纳建议）。</p>
+  <p>② <b>切到新会话 + 弹窗</b>：分叉后直接切过去，弹窗引用被分叉的原话 + 第几轮 / seq / 时间 / 源会话，说明「保留到这句为止、源只读」，给「回到源会话 / 开始输入」。</p>
+  <p>③ <b>导出不做</b>（用户口径「导出其实不是很必要」）；<b>归档、标签按原型</b>。</p>
+  <p class="pg-q">已落地：Web 侧栏行菜单 / 标签胶囊 + 弹层 / 已归档区 / 消息级分叉 / 分叉完成弹窗；服务端无新路由（/sessions 行补 forkedFrom，出生记录本来就在 fold 里）。数据：真 serve（<code>/tmp/m14-demo</code>）跑真 <code>rename / archive / labels / fork</code> 后抓的 <code>/sessions</code>、<code>/thread</code>、<code>/sessions/anchors</code>（255 个合法锚点）快照；失败文案是 <code>at:363</code> 那次服务端真原话。样式逐字取自 <code>app.css</code>。</p>
+</div>
+</div>
+<script>
+(() => {
+  const 参数 = new URLSearchParams(location.search)
+  const only = 参数.get('only')
+  if (only !== null) {
+    document.querySelector('.board').classList.add('only')
+    document.querySelectorAll('.state').forEach((element, index) => {
+      if (String(index + 1) !== only) element.remove()
+    })
+  }
+  if (参数.get('theme') === 'dark') { document.documentElement.dataset.theme = 'dark'; document.body.dataset.theme = 'dark' }
+})()
+</script>
+</body>
+</html>
