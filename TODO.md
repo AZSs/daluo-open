@@ -1453,6 +1453,15 @@
        **复制成功未在活体证明，如实记**。
        spec `spec/web-ui.md` 模块 20 同步；原型 `module20-message-actions.html` 与 `prototype/README.md` 行改「已落地」。
       **边界**：重答 = 新会话 + 真跑一次模型；重试 payload 只在内存（刷新丢）；半截失败只认最后一条 user 且后无 assistant。
+    - [x] **跨工作区会话「点开即打开」（模块 21 撤回后的补丁，2026-11-05 用户裁定）**：
+      用户原话「我想看图，我直接搜索，然后点开不好吗」——显式工作区模块没必要：侧栏分组/标题搜索
+      本来就跨工作区，缺的只是点开别的工作区的行会 404（`/thread` 只认活动根）。**落地**：`Sidebar.onSelect(row, group)`
+      把所在分组交给 `App.selectRow`：本组 `active` ⇒ 直接开；否则 `POST /workspace {path: group.root}` 切根 →
+      `location.href=/?session=<name>` 重载打开；失败照转服务端原话（409 跑中/400 越界/404 不存在）。
+      **撤回**：`module21-workspaces.html` 原型与 README 行同 commit 删除（不立项，拒绝记录写进 `spec/web-ui.md`）。
+      验证：`npm run typecheck` 0；`npm run build -w @daluo/web`；`npm run check` 全绿；真服务上从
+      `/tmp/m21-demo` 工作区点开 daluo 分组的会话 ⇒ 切根 + 重载后打开该会话（真 thread）。
+      **边界**：切根会重载页面（不是只读预览）；跑中切根 409；跨区全文搜索仍不做（`/search` 按活动根）。
     - [x] **模块 12：回合文件改动卡（Codex 式）**（2026-11-04；用户定稿四答：「按服务端算，只允许最后一轮，
       放回合末尾，默认展开」）。
       用户在会话流里指着 Codex 的「已编辑 12 个文件 +310 −18」卡问「为什么这里不展示文件有修改的文件呢，类似codex」。

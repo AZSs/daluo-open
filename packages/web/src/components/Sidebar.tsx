@@ -10,7 +10,8 @@ interface SidebarProps {
   readonly loading: boolean
   readonly loadError: string | null
   readonly onNewChat: () => void
-  readonly onSelect: (row: SessionRow) => void
+  /** 模块 20 补丁：跨工作区的会话点开时，把所在分组一并交给 App（自动切根再打开）。 */
+  readonly onSelect: (row: SessionRow, group: SessionGroupInfo) => void
   readonly onRename: (row: SessionRow, title: string) => Promise<void>
   readonly onDelete: (row: SessionRow) => Promise<void>
   readonly onPin: (row: SessionRow) => Promise<void>
@@ -352,7 +353,7 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
                       <div
                         className={`session${row.name === activeName && group.active ? ' active' : ''}${same(menuFor, key) ? ' menu-open' : ''}${有标签 ? ' has-labels' : ''}`}
                         onClick={() => {
-                          onSelect(row)
+                          onSelect(row, group)
                         }}
                       >
                         <span className="dot" />
@@ -527,7 +528,7 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
                       className="session archived-row"
                       title="点开查看；取消归档会把它放回主列表"
                       onClick={() => {
-                        onSelect(row)
+                        onSelect(row, group)
                       }}
                     >
                       <span className="dot" />
