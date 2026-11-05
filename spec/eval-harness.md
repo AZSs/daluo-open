@@ -52,9 +52,17 @@
 
 闸（`gate-registry`）是对**源码**的静态/半静态判定，夹具是「铺文件 + 注入违规」；本片要**真跑会话**
 （每条上百毫秒、要临时盘、要真 runner），形态不同。它的回归覆盖由判据提供
-（`packages/core/test/eval/harness.test.ts`，随 `npm test` 进 `check` 链），人看的报告走 `npm run eval`
+（`packages/core/test/scripts/eval-harness.test.ts`，随 `npm test` 进 `check` 链），人看的报告走 `npm run eval`
 （`scripts/run-evals.ts`，`--json` 出机器可读报告；退出码 0/1/2 与闸同约定）。**判据里有一条「内置用例集全过」** ——
 行为回归会让它红；另外九条钉住「断言自己会红」（否则 harness 就是橡皮图章）。
+
+> **演进（2026-11-05 搬家）**：harness 与用例装载（`harness.ts` / `case.ts`）从 `packages/core/src/eval/`
+> 搬到 `scripts/eval/`。理由：内核边界判据「删掉它，agent 还不能跑完一轮？」——eval 删了照跑，
+> 它是**仓级工具**（唯一消费者 `scripts/run-evals.ts`），不是 core 的运行时件；core 契约面
+> （`index.ts` / `internal.ts` / `api-surface.json`）对它零引用。连带：写盘注册表（side-channel）与
+> 读真相注册表（corruption-policy）的 eval 条目**摘除**——两份 spec 的扫描面都是「第一方包 src」，
+> 搬进 scripts/ 后与其它仓级脚本（如 record-session-fixture.ts）同分类，不入面；eval 自身的落盘
+> fail-loud 与末行容忍行为由 harness 判据自己钉（「断言真的会红」族）。
 
 ## 已知覆盖不到的地方（如实记）
 

@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { 读用例集, type 用例 } from '../../src/eval/case.ts'
-import { 跑用例, 跑用例集 } from '../../src/eval/harness.ts'
+import { 读用例集, type 用例 } from '../../../../scripts/eval/case.ts'
+import { 跑用例, 跑用例集 } from '../../../../scripts/eval/harness.ts'
 
 /**
  * 评测 harness（`G8-16`，spec/eval-harness.md）。
