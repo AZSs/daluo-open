@@ -46,6 +46,17 @@ export function projectMemoryFile(cwd: string, opts: PathOpts = {}): string {
   return join(daluoDirOf(cwd, opts), 'memory.jsonl')
 }
 
+/**
+ * 项目级流程注册表文件路径（cwd/.daluo/workflows.jsonl，`spec/workflow.md` 演进「流程注册表」）。
+ *
+ * **为什么是项目级而不是全局**：流程里写的 prompt 几乎总是绑定这个项目的目录结构/命令
+ * （「跑本仓的 check」），跨项目复用会把错误上下文带过去；v1 只做项目级，全局留给真需求出现时。
+ * 与 memory.jsonl 同族（独立真相日志，**不是**会话日志的一部分——它要跨会话）。
+ */
+export function projectWorkflowsFile(cwd: string, opts: PathOpts = {}): string {
+  return join(daluoDirOf(cwd, opts), 'workflows.jsonl')
+}
+
 /** 全局记忆文件路径（<用户级目录>/memory.jsonl——跨项目共享的全局知识，对齐 sirius global scope）。 */
 export function globalMemoryFile(dir: string = userConfigDir(), opts: PathOpts = {}): string {
   // `dir` 与另两个同族（**用户级状态一个入口**，测试整套换根）；缺省仍是**唯一规则**：XDG 优先。

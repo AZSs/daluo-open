@@ -44,6 +44,7 @@ import { DETECT_TEXT_LOOP_STEP_ID, detectTextLoopStep } from '../session/schedul
 import { recoverTextLoopStep } from '../session/scheduler/steps/recover-text-loop.ts'
 import { createSubagentTool, resolveSubagentRoles, type EventBody } from './tools/subagent.ts'
 import { createWorkflowTool } from './tools/workflow.ts'
+import { projectWorkflowsFile } from '../session/project-paths.ts'
 import { subagentStopTool } from './tools/agent-query.ts'
 import { createTaskListTool } from './tools/task-list.ts'
 import { backgroundRegistry } from './background.ts'
@@ -839,6 +840,9 @@ export class AgentRunner {
         subagentTools: input.tools,
         runSubagent,
         ...(装配的bash === undefined ? {} : { runCommand: (command: string) => 装配的bash.run({ command }) }),
+        // 项目级流程注册表（spec/workflow.md 演进节）：路径是 run 级事实（env.cwd 可被运行中改写，
+        // 但 workflow 装配在 run 开头一次完成），按装配时刻的 cwd 定。
+        definitionsFile: projectWorkflowsFile(input.env?.cwd ?? process.cwd()),
       }))
     }
     // Agent Teams 装配（spec/agent-team.md）：对等协作 6 工具 + peer 执行器。

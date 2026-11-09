@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url'
 
 import {
   globalMemoryFile, globalSettingsFile, globalWorkspaceRegistryFile,
-  projectMemoryFile, sandboxAvailability, sessionsDirOf, userConfigDir,
+  projectMemoryFile, projectWorkflowsFile, sandboxAvailability, sessionsDirOf, userConfigDir,
 } from '@daluo/core/internal'
 import { 是会话日志名 } from '@daluo/core/internal'
 import type { SandboxAvailability } from '@daluo/core/internal'
@@ -56,7 +56,7 @@ export interface DoctorCheck {
  * **覆盖守卫**在 `test/doctor.test.ts`：注册表里每多一种 kind，本清单就得补一行。
  */
 export interface LogLocation {
-  kind: 'session' | 'memory' | 'workspace' | 'settings'
+  kind: 'session' | 'memory' | 'workspace' | 'workflow' | 'settings'
   label: string
   path: string
   exists: boolean
@@ -330,7 +330,8 @@ function 能解析(名: string): boolean {
 
 /**
  * 日志落点清单 = **真相日志注册表**（`JSONL_LOGS`，`session/storage/log-io.ts:181`）「在哪」的投影：
- * `session` / `memory`（项目 + 全局两份）/ `workspace` 三种真相日志 + `settings` 状态文件。
+ * `session` / `memory`（项目 + 全局两份）/ `workspace` / `workflow`（项目级流程注册表）四种真相日志
+ * + `settings` 状态文件。
  * `{ create: false }` 是**本片的核心纪律**（见文件头注释）——一个落点都不许被我们自己建出来。
  */
 export function collectLogLocations(ctx: DoctorContext): LogLocation[] {
@@ -339,6 +340,7 @@ export function collectLogLocations(ctx: DoctorContext): LogLocation[] {
     { kind: 'memory', label: 'memory/project', path: projectMemoryFile(ctx.cwd, { create: false }) },
     { kind: 'memory', label: 'memory/global', path: globalMemoryFile(ctx.configHome, { create: false }) },
     { kind: 'workspace', label: 'workspace', path: globalWorkspaceRegistryFile(ctx.configHome, { create: false }) },
+    { kind: 'workflow', label: 'workflow-defs', path: projectWorkflowsFile(ctx.cwd, { create: false }) },
     { kind: 'settings', label: 'settings', path: globalSettingsFile(ctx.configHome, { create: false }) },
   ]
   return 表.map((l) => ({ ...l, exists: existsSync(l.path) }))
