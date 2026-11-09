@@ -2,6 +2,7 @@
   "name": "@daluo/web",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "大罗 Web 前端（React + Vite）：按 .scratch/web-prototype 的主页面原型复刻",
   "type": "module",
   "exports": {
