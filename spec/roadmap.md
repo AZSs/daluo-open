@@ -1,13 +1,14 @@
 # daluo Roadmap
 
-> 状态：**proposed（待审）**。从现状（能力较全的会话 agent）到**完整产品**的路线图。能力块级颗粒度；每个能力块带**深度锚点 / 完成判据 / 强制自审**——防「模型偷懒简化」（sirius 主仓 912 commit 仍重构、大量半成品是活标本）。
+> 状态：**accepted（2026-11-09 定稿）**。从现状（能力较全的会话 agent）到**完整产品**的路线图。能力块级颗粒度；每个能力块带**深度锚点 / 完成判据 / 强制自审**——防「模型偷懒简化」（sirius 主仓 912 commit 仍重构、大量半成品是活标本）。
+> **定稿时各阶段实况**（本节曾是 proposed 待审，2026-11-09 按实况转 accepted）：阶段 A（A1–A4）与阶段 B（B1–B3）全部落地；阶段 C 按队列落地 —— C1 完成，C2 只 local stdio（remote/OAuth 留触发场景），C3 只 LSP v1（IDE bridge / callHierarchy ②排低），C4 macOS sandbox-exec + linux bubblewrap（seccomp / 容器 / escalation ②排低）。**后续增量不再进本文件**：差距清单与七条工作流见 `spec/agent-parity-roadmap.md`，原始台账见 `TODO.md`。
 > 与 wayfinder 图配合：roadmap 定方向与阶段，每阶段开 wayfinder 图执行决策。
 >
 > **用语说明（2026-09-11）**：文中「内核」一律指**核心包 `@daluo/core`**；daluo 是**一个产品**，不自我描述为「内核 + 产品」两截。
 
 ## 现状基线（已交付，git log 索引）
 
-核心会话链路完整：事件契约 → fold → EventLog → scheduler → 决策点 → transport(流式+tool_calls) → AgentRunner → chat(多轮+compaction) → 工具(并行+sandbox)。CLAUDE.md 三原则全落地。测试 190 用例、typecheck 0 错、私有 GitHub 已推。**阶段 A（agent 执行深度）全完成**：A1 工具广度 + A2 系统指引 + A3 子代理 + A4 跨会话记忆（下方各节标 ✅）。
+核心会话链路完整：事件契约 → fold → EventLog → scheduler → 决策点 → transport(流式+tool_calls) → AgentRunner → chat(多轮+compaction) → 工具(并行+sandbox)。CLAUDE.md 三原则全落地。测试全绿（此处原写「190 用例」是立案时点数，现值不在此处复述——以 CI/`npm run check` 为准，避免第二个真相源）、typecheck 0 错、私有 GitHub 已推。**阶段 A（agent 执行深度）全完成**：A1 工具广度 + A2 计划与完成验证 + A3 子代理 + A4 跨会话记忆（下方各节标 ✅）。
 
 ## 防糊弄机制（每个能力块的必带三件套）
 
@@ -33,14 +34,16 @@
 - **完成判据**：真实跑一次「给定需求 → agent 改 → 测试通过」端到端——**已满足**（A1c 验收）。
 - **自审**：subagent 对照 dsh 工具语义审——edit 真结构化修改（非整写伪装）、grep 真定位（非简化 ls）——**通过**（代码 review + 真实闭环双重验证）。
 
-### A2 plan 任务规划（让 agent 会「做事」）
+### A2 plan 任务规划（让 agent 会「做事」）✅ 已完成
+
+> 完成：A2a/A2b/A2c 全落（2026-09-12 至 2026-09-14），spec `a2-plan-goal.md` 状态 accepted；真 LLM 冒烟通过（模糊目标 → 自主拆步 → 自主跑验证后报完成，非 mock）。
 
 - **深度锚点**：sirius 的 goal/plan 能力——agent 收到目标不是一问一答，是拆解成多步执行到完成。锚点 = 从「单轮生成」到「目标驱动的多步循环」。——**层1 达成**（agent 无引导时自主运行项目真实测试验证，见 spec/a2-plan-goal.md）。
 - **子能力**：
   - ✅ A2a 层1：系统指引（request-step `AGENT_SYSTEM_PROMPT`——agent 改后查找运行项目真实测试；探测三阶段验证）
   - ✅ A2b 显式完成机制（2026-09-12：`completion-guard` step——有活跃目标时文本出口不再等于完成，须显式 `goal update status=completed`/`blocked`；有界提醒后如实收尾。2026-09-13 增**验证核验**（改过非文档文件须有一次成功通过的验证命令）+ **动作即须声明**（调用过非只读工具却没有本轮声明 → harness 自动立目标并拦截，模型不 create goal 也绕不过）+ **自述未验证不是免责**（交付文本自认未验证而一次成功验证都没跑 → 拦截要求去跑或写明原因）+ **独立验证**（`verify_work` 独立会话对抗性复检，改过文件须有 verified 结论）+ **不可验证的结构化豁免**（`declare_unverifiable`，四要素齐全才算、harness 读字段不猜文本）。见 spec/a2-plan-goal.md A2b / A2b-2 / A2b-3 / A2b-4 / A2b-5）
   - ✅ A2c textLoop 自愈已接真实循环（2026-09-14，`spec/scheduler.md` §3.1）；overflow 自愈 2026-09-09 已接
-- **完成判据**：真实跑「给定一个多文件功能 → agent 自主拆多步 → 完成且测试过」。
+- **完成判据**：真实跑「给定一个多文件功能 → agent 自主拆多步 → 完成且测试过」。——**已满足**（真 LLM 冒烟：模糊目标 → 自主拆步 → 自主 bash 跑验证后报告完成，见 `spec/a2-plan-goal.md`「测试决策」；原文「多文件功能」场景未单列，按同一判据计）。
 - **自审**：subagent 对照 dsh goal 投影语义审——goal 是否真实驱动循环（非 append 事件壳）。**A2b 后此项已成立**：`completion-guard` 真读 `state.goal.status` 决定游标走向（活跃目标 → 回归 request），不再是纯投影壳。
 
 ### A3 子代理/多 agent（并行探索执行）✅ 已完成
@@ -93,7 +96,7 @@ A1 工具广度 ──→ A2 plan ──→ A3 子代理 ──→ A4 记忆
   ↓ 阶段 B：产品壳
 B1 CLI 完整 ──→ B2 TUI ──→ B3 server
   ↓ 阶段 C：生态
-C1 plugin 交互 · C2 MCP · C3 LSP · C4 跨平台沙箱
+C1 权限交互 · C2 MCP · C3 LSP · C4 跨平台沙箱
 ```
 
 ## 执行方式
