@@ -165,7 +165,7 @@ export interface JsonlLogDiscipline {
 }
 
 export interface JsonlLog {
-  readonly kind: 'session' | 'memory' | 'workspace'
+  readonly kind: 'session' | 'memory' | 'workspace' | 'workflow' | 'workflow'
   /** 入口模块（仓根相对路径）。 */
   readonly file: string
   /** 该日志的路径来源（`project-paths.ts` 里的导出名）。 */
@@ -225,6 +225,24 @@ export const JSONL_LOGS: readonly JsonlLog[] = [
       closeOnAnyFailure: true,
       identityCheck: '无：工作区注册表的写者同记忆日志（一次性命令进程，无长驻内存态可比对）',
       sizeLimit: '无：注册表事件由 WorkspaceEvent 的 zod schema 天然有界',
+    },
+  },
+  {
+    kind: 'workflow',
+    // 读写入口都在本文件（`appendEventLine` / `loadEventLines`，与 memory / workspace 同一条）；
+    // 领域词汇表（`WorkflowDefEvent`）与 fold（`foldWorkflowDefinitions`）在 `agent/workflow/registry.ts`。
+    file: 'packages/core/src/session/storage/log-io.ts',
+    pathSources: ['projectWorkflowsFile'],
+    writeEntries: ['appendEventLine'],
+    readEntries: ['loadEventLines'],
+    disciplines: {
+      headerInSameWrite: true,
+      singleWritePerAppend: true,
+      tailSeparatorInSameWrite: true,
+      rollbackOnFailure: true,
+      closeOnAnyFailure: true,
+      identityCheck: '无：流程注册表的写者同记忆日志（workflow 工具调用内读-判-写，无常驻内存态可比对）',
+      sizeLimit: '无：流程定义由 WorkflowDefinitionSchema 的 zod schema 天然有界（node 数另有 WORKFLOW_MAX_NODES 上限）',
     },
   },
 ]

@@ -262,3 +262,33 @@ roadmap B1 列「配置管理」——v1 落成**错误分类的 config 分支**
 - **判据**：`packages/cli/test/version-flag.test.ts`（真起子进程：版本输出、help 走 stdout、
   无参数仍 42、多余参数仍 42、不触发凭证引导）。
 
+---
+
+## 演进：`daluo run --workflow <流程名>`（2026-11-09）
+
+`spec/workflow.md` 的「项目级流程注册表」有了注册/增删改，但它的消费面此前只有**模型**（让 agent
+自己调 `workflow` 工具按名跑）。固定编排（一条 check / 发布 / 文档批量产出）交给模型跑的代价是：
+每轮都要「读注册表 → 选名字 → 调工具」，主控 token 白烧，且不保证照做。本片给出一条**不经模型**的入口。
+
+- **语义**：`--workflow <流程名>` 直跑一条**已注册**的项目级流程（`cwd/.daluo/workflows.jsonl`）。
+  主控**不发任何 LLM 请求**；node 内部仍是真子会话（子代理的活一点没少，只是主控不再是模型）。
+- **flag 语义**（§3 同档）：带值选项，**缺值 exit 42**；与 prompt **互斥**（直跑没有模型能读的 prompt，
+  同给即 42，既不猜也不静默丢一个）；名字**未注册 exit 42** —— 且校验在 `setupSession` **之前**，
+  不建会话、不碰凭证。
+- **退出码**：node 完成 ⇒ `0`；有 node 失败 ⇒ `1`（`EXIT.error`）。判定读**日志真相**
+  （最后一条 `workflow/end` 的 `results` 里有 `status: 'failed'`），**不解析回复正文** —— 正文会过结果
+  预算、是给人/模型看的；退出码要挂在不会被改写的事实上。
+- **日志形状**：直跑的会话日志是**编排轨迹本身**（`workflow/start` → `subagent/*` → `workflow/end`），
+  **没有** `message/user` / `message/assistant`（没有模型回合，就没有那两条）。与模型自己调工具时逐字同形
+  ⇒ 回放器不需要认得第二种形状。
+- **接缝**：`RunInput.runWorkflow`（core），执行体在 `packages/core/src/agent/workflow/direct-run.ts`
+  （复用 run 内装配好的 `runSubagent` 闭包 —— 在 CLI 另起一套就变成第二条派活路径）。`enableWorkflow`
+  不为 true 时**装配期抛**（不静默落到「空 prompt 发一次请求」）。
+- **边界（如实记）**：直跑**不参与**计划模式 / 目标模式 / 完成契约（没有模型回合可收敛，`planMode` 恒 `off`）；
+  「有 node 失败」只给退出码，不新增 `RunStopReason`（那会扩散到 TUI / server / 结构化输出的文案面）；
+  直跑不读 `--resume` 之外的会话状态（等同于新起一份只含编排轨迹的日志）。
+- **判据**：`packages/cli/test/workflow-cli-e2e.test.ts`（真子进程 + mock LLM：真跑 exit 0 且 stdout 是
+  node 汇总；日志含 `workflow/start`/`workflow/end` 且**不含** `message/user`；mock 收到的请求数
+  **= node 数**（1）而不是 1+主控那轮；未注册 / 互斥 / 缺值三条 42）+
+  `packages/core/test/agent/workflow-direct-run.test.ts`（成功透传、工具 error 必抛、中断信号透传）。
+

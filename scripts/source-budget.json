@@ -2,7 +2,7 @@
   "redline": 800,
   "files": {
     "packages/server/src/server.ts": 4745,
-    "packages/core/src/agent/runner.ts": 1282,
+    "packages/core/src/agent/runner.ts": 1313,
     "packages/core/src/session/event/schema.ts": 1085,
     "packages/core/src/session/storage/jsonl.ts": 809,
     "packages/plugin-boot-animation/src/client/boot-screen.js": 1072,
@@ -571,6 +571,20 @@
       "from": 807,
       "to": 831,
       "reason": "内核边界收敛第 7 刀：RENAMES 补 team/council 20 条单文件条目（src 4+council 4+test 12）+ 注释 4 行。不用目录映射：core/test/agent 是部分搬迁（留守文件会被错改写）、council 是改名搬迁（basename 对不上）。治本同前：docs 站按当前 HEAD 重出基准时删 RENAMES 表。"
+    },
+    {
+      "date": "2026-11-09",
+      "file": "packages/core/src/agent/runner.ts",
+      "from": 1282,
+      "to": 1286,
+      "reason": "项目级流程注册表（spec/workflow.md 演进「流程注册表」）：+4 行 = projectWorkflowsFile import 1 + createWorkflowTool 的 definitionsFile 装配 1 + 注释 2（为什么按装配时刻的 cwd 定路径——env.cwd 运行中可被改写，而工具装配在 run 开头一次完成）。这 4 行必须落在 runner.ts：注册表的落点是「项目」，只在 run 的装配层能同时拿到 env.cwd 与 createWorkflowTool 的 deps；把路径包成默认值塞进工具里会让工具隐式读 cwd（装配面变成隐式全局）。"
+    },
+    {
+      "date": "2026-11-09",
+      "file": "packages/core/src/agent/runner.ts",
+      "from": 1286,
+      "to": 1313,
+      "reason": "同一片的第二半：`daluo run --workflow <name>` 直跑注册流程（RunInput.runWorkflow）。+27 行 = 输入字段与注释 6 + `message/user` 的跳过分支 9（含为什么直跑不落 prompt 的注释）+ workflow 装配处捕获工具句柄与直跑返回 8（执行体本身已搬去 `agent/workflow/direct-run.ts`，这里只留接线）+ enableWorkflow=false 时 fail loud 4。为什么必须在 runner.ts：`runSubagent` 是 run() 内的闭包（llm/decision/log/装配继承/权限通道只有这一层同时拿得到），直跑要复用**同一个**子会话执行器——在 CLI 另起一套就变成第二条派活路径。**治本方向**（下一片，未做）：把 runSubagent 闭包抽成 `agent/subagent-runner.ts` 的工厂（它现在 ~80 行、参数表已是一整屏），runner 只保留装配调用；那一片能回收 60-80 行。"
     }
   ]
 }
