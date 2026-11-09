@@ -11,11 +11,11 @@
  * **深度闸是结构性的**（spec 决策 7）：`canSpawnTeam(depth)` 为假时 `spawn_teammate`
  * **根本不注册**——模型看不到该工具，而非调用后被拒。
  */
-import type { Tool } from '../tool.ts'
+import type { Tool } from '@daluo/core'
 import type { TeamService } from './service.ts'
 import { TeamError, TASK_QUERY_DEFAULT_LIMIT, unmetObligations, type WriteScopeWarning } from './service.ts'
 import { canSpawnTeam } from './peer.ts'
-import { memberRunProse } from '../task-status.ts'
+import { memberRunProse } from '@daluo/core/internal'
 import {
   DISMISS_MEMBER,
   LIST_AGENTS,
@@ -31,7 +31,7 @@ import {
   WAIT_AGENT,
   INTERRUPT_AGENT,
 } from './names.ts'
-import { TASK_LIST } from '../tools/names.ts'
+import { TASK_LIST } from '@daluo/core/internal'
 
 export interface TeamToolDeps {
   /** 团队服务（真相来源；工具不持状态）。 */

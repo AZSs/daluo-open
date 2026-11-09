@@ -35,7 +35,7 @@ import { 结构化角色登记 } from '../packages/core/src/llm/structured.ts'
 
 /** 扫描面（单一来源；改名 ⇒ 扫不到任何调用点 ⇒ 下限直接红）：core + 能力包（memory 的
  * auto-memory 提取是结构化调用方——2026-11-05 第 5 刀搬出后补；下一包出现结构化输出时同样要加）。 */
-export const 扫描目录们 = ['packages/core/src', 'packages/memory/src']
+export const 扫描目录们 = ['packages/core/src', 'packages/memory/src', 'packages/team/src']
 
 /** 共用实现自己所在文件（唯一允许「自己实现围栏剥除」的地方）。**仓库根相对路径**（多扫描根后
  * 口径统一：core 的文件不再裸写 `llm/structured.ts`，而是带 `packages/<pkg>/src/` 前缀）。 */

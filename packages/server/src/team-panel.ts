@@ -20,9 +20,6 @@ import {
   EventLog,
   FROM_ASYNC_AGENT,
   FROM_BACKGROUND,
-  LEAD_NAME,
-  TeamError,
-  TeamService,
   asyncAgentRegistry,
   backgroundRegistry,
   buildThread,
@@ -31,11 +28,10 @@ import {
   scopesOverlap,
   seatLogFileIn,
   statusLabel,
-  type MemberView,
-  type TaskQueryResult,
-  type TaskView,
-  type WriteScopeWarning,
 } from '@daluo/core/internal'
+// 团队协作态已拆出 core（第 7 刀，@daluo/team）：服务/类型面从能力包拿；
+// 路径约定与 write-scope 仍在 core（磁盘契约 + fold 低层依赖）。
+import { LEAD_NAME, TeamError, TeamService, type MemberView, type TaskQueryResult, type TaskView, type WriteScopeWarning } from '@daluo/team'
 import { withErrorCode } from './error-codes.ts'
 import { resolveSessionFile } from './events.ts'
 import type { RouteDef } from './routes.ts'

@@ -3,11 +3,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { EventLog } from '../../src/session/event-log.ts'
-import { makeAnnotator } from '../../src/agent/runner.ts'
-import { LEAD_NAME, TeamService } from '../../src/agent/team/service.ts'
-import { createTeamTools } from '../../src/agent/team/tools.ts'
-import { createTaskListTool } from '../../src/agent/tools/task-list.ts'
+import { EventLog } from '@daluo/core/internal'
+import { makeAnnotator } from '@daluo/core/internal'
+import { LEAD_NAME, TeamService } from '../src/service.ts'
+import { createTeamTools } from '../src/tools.ts'
+import { createTaskListTool } from '@daluo/core/internal'
 
 /**
  * 团队工具集（spec/agent-team.md「工具（核心闭环 6 个）」）：TeamService 的 LLM 面。

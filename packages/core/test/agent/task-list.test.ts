@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest'
 import { createTaskListTool } from '../../src/agent/tools/task-list.ts'
 import type { BackgroundTask, BackgroundTaskStatus } from '../../src/agent/background.ts'
 import type { AsyncAgentTask, AsyncAgentStatus } from '../../src/agent/async-agent.ts'
-import type { MemberRunStatus } from '../../src/agent/team/service.ts'
+// MemberRunStatus 已随 @daluo/team 拆出 core（第 7 刀）；core 侧测试用本地结构声明——
+// 结构即契约：两边漂移时 task-list 的赋值点先红（见 task-status.ts 的同名本地声明）。
+type MemberRunStatus = 'running' | 'completed' | 'failed' | 'interrupted'
 
 /**
  * `task_list`：**异步任务的唯一查询入口**（spec/tool-registry.md「归一查询」）。

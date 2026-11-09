@@ -5,11 +5,12 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { Context } from '@daluo/cordis'
-import { AgentRunner } from '../../src/agent/runner.ts'
-import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
-import { EventLog } from '../../src/session/event-log.ts'
-import { peerLogFileIn, setPeersDir } from '../../src/agent/team/peer.ts'
-import type { Tool } from '../../src/agent/tool.ts'
+import { AgentRunner } from '@daluo/core/internal'
+import { createTeamAssembly } from '../src/index.ts'
+import { LlmClient, type LlmToolCall } from '@daluo/core/internal'
+import { EventLog } from '@daluo/core/internal'
+import { peerLogFileIn, setPeersDir } from '@daluo/core/internal'
+import type { Tool } from '@daluo/core/internal'
 
 /**
  * Agent Teams E2E（spec/agent-team.md「Testing 判据」末条）：
@@ -89,7 +90,7 @@ describe('Agent Teams E2E（真 AgentRunner，LLM mock）', () => {
       logFile: join(dir, 'lead.jsonl'),
       llm,
       decision: new Context(),
-      enableTeam: true,
+      teamAssembly: createTeamAssembly(),
       requireGoalCompletion: false,
       // 成员会话按项目分桶（peerLogFileIn(projectDir, …)）⇒ cwd 必须是这个临时目录，否则落到真实仓里
       env: { cwd: dir },
@@ -141,7 +142,7 @@ describe('Agent Teams E2E（真 AgentRunner，LLM mock）', () => {
       logFile,
       llm,
       decision,
-      enableTeam: true,
+      teamAssembly: createTeamAssembly(),
       // 本用例测「共享 Root 日志」语义（派活/任务板/认领）；目标模式有自己的 E2E
       // （goal-completion.test.ts）——Lead 派完成员也要显式表态完成，那是另一条判据，会改变调用数。
       requireGoalCompletion: false,
@@ -182,7 +183,7 @@ describe('Agent Teams E2E（真 AgentRunner，LLM mock）', () => {
 
     const decision = new Context()
     await new AgentRunner().run({
-      prompt: '派个成员', sessionId: 'lead_2', logFile, llm, decision, enableTeam: true,
+      prompt: '派个成员', sessionId: 'lead_2', logFile, llm, decision, teamAssembly: createTeamAssembly(),
       env: { cwd: dir }, // 项目落点（决策 29 的分桶键由此来）
     })
 
@@ -213,7 +214,7 @@ describe('Agent Teams E2E（真 AgentRunner，LLM mock）', () => {
       const decision = new Context()
       await new AgentRunner().run({
         prompt: '派个成员', sessionId, logFile: join(cwd, `${sessionId}.jsonl`), llm, decision,
-        enableTeam: true, env: { cwd },
+        teamAssembly: createTeamAssembly(), env: { cwd },
       })
       await decision.fiber.dispose()
     }
@@ -253,7 +254,7 @@ describe('Agent Teams E2E（真 AgentRunner，LLM mock）', () => {
 
     const decision = new Context()
     const result = await new AgentRunner().run({
-      prompt: '派个成员', sessionId: 'lead_3', logFile, llm, decision, enableTeam: true,
+      prompt: '派个成员', sessionId: 'lead_3', logFile, llm, decision, teamAssembly: createTeamAssembly(),
     })
 
     expect(result.reply).toContain('扁平花名册')
@@ -279,7 +280,7 @@ describe('Agent Teams E2E（真 AgentRunner，LLM mock）', () => {
 
     const decision = new Context()
     await new AgentRunner().run({
-      prompt: '派个成员', sessionId: 'lead_4', logFile, llm, decision, enableTeam: true,
+      prompt: '派个成员', sessionId: 'lead_4', logFile, llm, decision, teamAssembly: createTeamAssembly(),
     })
 
     const log = await EventLog.restore(logFile)
@@ -317,7 +318,7 @@ describe('成员独立模型 E2E（spec 决策 9：异构议事会）', () => {
 
     const decision = new Context()
     await new AgentRunner().run({
-      prompt: '组队审查', sessionId: 'lead_m', logFile, llm: spyLlm, decision, enableTeam: true,
+      prompt: '组队审查', sessionId: 'lead_m', logFile, llm: spyLlm, decision, teamAssembly: createTeamAssembly(),
     })
 
     // Lead 用会话模型；auditor 用指定模型（异构议事会生效）
@@ -343,7 +344,7 @@ describe('peer 装配继承（审计 A6：成员能力应与 Lead 一致）', ()
     ])
     const decision = new Context()
     await new AgentRunner().run({
-      prompt: '派个成员', sessionId: 'lead_sig', logFile, llm, decision, enableTeam: true,
+      prompt: '派个成员', sessionId: 'lead_sig', logFile, llm, decision, teamAssembly: createTeamAssembly(),
       signal: controller.signal,
       onToolCall: () => { peerSawAbort = true }, // 只要能观察到 peer 的工具调用即说明有传递链
     })
@@ -377,7 +378,7 @@ describe('peer 装配继承（审计 A6：成员能力应与 Lead 一致）', ()
     )
     const decision = new Context()
     await new AgentRunner().run({
-      prompt: '派个成员', sessionId: 'lead_env', logFile, llm: spyLlm, decision, enableTeam: true,
+      prompt: '派个成员', sessionId: 'lead_env', logFile, llm: spyLlm, decision, teamAssembly: createTeamAssembly(),
       env: { cwd: '/tmp/peer-env-probe', gitStatus: 'clean' },
     })
     // Lead 与 peer 的 system 都应含工作目录（成员环境认知不残缺）
@@ -404,7 +405,7 @@ describe('peer 装配继承（审计 A6：成员能力应与 Lead 一致）', ()
     ])
     const decision = new Context()
     await new AgentRunner().run({
-      prompt: '派个成员', sessionId: 'lead_sk', logFile, llm, decision, enableTeam: true,
+      prompt: '派个成员', sessionId: 'lead_sk', logFile, llm, decision, teamAssembly: createTeamAssembly(),
       skills: registry as never,
     })
     // 无候选技能时不注册 skill 工具（既有行为），此处只验证不崩 + registry 被调用过
@@ -439,7 +440,7 @@ describe('peer 装配的**刻意不继承**项（判断，非疏漏）', () => {
 
     const decision = new Context()
     await new AgentRunner().run({
-      prompt: '派个成员', sessionId: 'lead_ae', logFile, llm: spyLlm, decision, enableTeam: true,
+      prompt: '派个成员', sessionId: 'lead_ae', logFile, llm: spyLlm, decision, teamAssembly: createTeamAssembly(),
       autoExtract: autoExtractBoundary({ store: store as never }),
       // 本用例用 LLM 调用次数区分「是否继承 autoExtract」——完成契约会引入额外轮次，故关闭
       //（它的行为由 goal-completion.test.ts 覆盖）。
@@ -500,8 +501,7 @@ describe('成员运行预算 E2E（spec/budget.md）：成员跑飞被截断，�
       llm,
       decision,
       tools: [ping],
-      enableTeam: true,
-      teamConfig: { memberBudget: { maxTurns: 2 } }, // 成员最多 2 次 request
+      teamAssembly: createTeamAssembly({ config: { memberBudget: { maxTurns: 2 } } }), // 成员最多 2 次 request
     })
 
     // 成员被预算截断：spawn_teammate 的 tool/result 里能看到终止说明（回包即产出）

@@ -10,14 +10,14 @@
  * 平衡柱唯一（合成是一个算子，不是投票）。
  */
 import { z } from 'zod'
-import type { Tool } from '../tool.ts'
-import type { TeamService } from '../team/service.ts'
-import { CONVENE_COUNCIL, COUNCIL_COMPILE_PLAN, COUNCIL_RECONVENE } from './names.ts'
-import { LEAD_NAME, TeamError } from '../team/service.ts'
-import { resolveCouncilSeats } from './limits.ts'
-import { EventLog } from '../../session/event-log.ts'
-import { COUNCIL_KEEP_MESSAGES, compactOnce } from '../../session/compaction-policy.ts'
-import { parseStructured } from '../../llm/structured.ts'
+import type { Tool } from '@daluo/core'
+import type { TeamService } from './service.ts'
+import { CONVENE_COUNCIL, COUNCIL_COMPILE_PLAN, COUNCIL_RECONVENE } from './council-names.ts'
+import { LEAD_NAME, TeamError } from './service.ts'
+import { resolveCouncilSeats } from './council-limits.ts'
+import { EventLog } from '@daluo/core/internal'
+import { COUNCIL_KEEP_MESSAGES, compactOnce } from '@daluo/core/internal'
+import { parseStructured } from '@daluo/core/internal'
 import {
   aggregateCouncil,
   buildRebuttalPrompt,
@@ -30,7 +30,7 @@ import {
   type CouncilDraft,
   type SeatContribution,
   type SeatRebuttal,
-} from './plan.ts'
+} from './council-plan.ts'
 
 /** 柱归属（spec 决策 3）。 */
 export type CouncilPillar = 'expansion' | 'constraint' | 'balance'

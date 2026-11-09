@@ -113,13 +113,16 @@ export * from './agent/run-registry.ts'
 // 其余（registry 那只带 stop/send/spawn 的手）留在内部门——策展面 ⊆ 内部面这条闸要求这里也能拿到。
 export * from './agent/async-agent.ts'
 // 统一执行态（运行中/已完成/失败/已停止）与四个来源的穷尽映射——页面/服务端不得各写一份文案。
-export { FROM_ASYNC_AGENT, FROM_BACKGROUND, FROM_MEMBER_RUN, TASK_STATUS_LABEL, isTerminal, statusLabel } from './agent/task-status.ts'
+export { FROM_ASYNC_AGENT, FROM_BACKGROUND, FROM_MEMBER_RUN, TASK_STATUS_LABEL, isTerminal, memberRunProse, statusLabel } from './agent/task-status.ts'
 export type { TaskKind, TaskStatus } from './agent/task-status.ts'
-// 团队协作态（spec/agent-team.md）：服务端 /team 端点要读花名册/任务板、/team/claim 要复用同一套 CAS 语义。
-export { LEAD_ID, LEAD_NAME, TEAM_DEFAULTS, TeamError, TeamService } from './agent/team/service.ts'
-// 模块 19（Web 子智能体对话）：成员 → 子会话文件的路径解析（temp 在 tmpdir / seat 在项目 .daluo/seats）。
-export { peerLogFileIn, seatLogFileIn, projectKeyOf } from './agent/team/peer.ts'
-export type { MemberLifecycleStatus, MemberView, TaskQuery, TaskQueryResult, TaskView, TeamServiceOptions, WriteScopeWarning } from './agent/team/service.ts'
+// 团队协作态（spec/agent-team.md）已拆出 core（2026-11-05 第 7 刀，@daluo/team 能力包）：
+// TeamService/LEAD_*/TEAM_DEFAULTS/TeamError 与类型面整体迁包（契约跟搬，不留垫片）——
+// 服务端 /team 端点改从 '@daluo/team' import；内核 runner 只认 RunInput.teamAssembly 注入面。
+// 留在 core 的：team/* 事件 schema（词汇表冻结④）、fold 的 team 投影、team-write-scope（下条，
+// fold 的低层依赖——放 agent/team 就层序倒挂）、路径约定（team-paths，下下条）。
+// 模块 19（Web 子智能体对话）与内核 verifyPromptPersisted 都要成员 → 子会话文件的路径解析
+// （temp 在 tmpdir / seat 在项目 .daluo/seats）——路径是磁盘布局契约，不跟引擎走。
+export { peerLogFile, peerLogFileIn, projectKeyOf, seatLogFileIn, seatsDirOf, setPeersDir, tempPeersDirIn } from './session/team-paths.ts'
 export { isNormalizedWriteScope, normalizeWriteScope, normalizeWriteScopes, scopesOverlap } from './session/team-write-scope.ts'
 export * from './agent/budget.ts'
 export * from './agent/auto-plan.ts'

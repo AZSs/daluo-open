@@ -94,7 +94,8 @@ import type { PolicyProfile } from '@daluo/core'
 import type { AskQuestion } from '@daluo/core/internal'
 import { HEARTBEAT_FRAME, HEARTBEAT_MS, RESET_FRAME, followSession, resolveSessionFile } from './events.ts'
 import { FileApiError, fileErrorStatus, listWorkspace, rawContentType, readWorkspaceBytes, readWorkspaceText, resolveWorkspacePath, statWorkspaceVersion } from './files.ts'
-import { backgroundRegistry, type TeamService } from '@daluo/core/internal'
+import { backgroundRegistry } from '@daluo/core/internal'
+import { createTeamAssembly, type TeamService } from '@daluo/team'
 import { mapBackgroundTask, teamRoutes } from './team-panel.ts'
 import { feedbackEntries, recordFeedback, retractFeedback } from '@daluo/core/internal'
 import { activeProvider, configFilePath, loadUserConfig, normalizeProviderModels, providerNameOf, saveUserConfig, userConfigDir, visionForModel, type UserImage } from '@daluo/core/internal'
@@ -1443,13 +1444,14 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             // env（DALUO_GOAL=1）作为进程级兜底。缺省关：普通问答/只读探查不再被套目标语义。
             requireGoalCompletion: goalModeFromEnv(process.env) || normalizeGoalMode((await loadSettings(globalSettingsFile(configDir()))).values[SETTING_UI_GOAL_MODE]) === 'on',
             enableSubagent: true,
-            onTeamService: (service) => { teamServices.set(logFile, service) },
             // R9：**具名角色**（spec/subagent-roles.md）——产品声明它的角色（persona + 工具白名单 +
             // 可选 model），模型只能按名选。不声明 ⇒ 零改动（模型仍可自己填 `tools` 子集）。
             // 白名单里的名字必须在装配目录（工具集）里存在，否则**这一轮装配就抛**（fail loud）。
             ...(opts.subagentRoles !== undefined ? { subagentRoles: opts.subagentRoles } : {}),
             enableWorkflow: true,
-            enableTeam: true,
+            // Agent Teams（第 7 刀：引擎在 @daluo/team，经注入面装配）。服务回调对齐旧 onTeamService：
+            // Root 建服务时 set 一次（peer 复用注入实例不回调）——/team 的「运行中」只能来自它。
+            teamAssembly: createTeamAssembly({ onService: (service) => { teamServices.set(logFile, service) } }),
             toolResultsDir: toolResultsDirOf(activeRoot),
             // 请求不变式检查（spec/llm-transport.md 演进3）：**缺省关**——一次检查 = 一次全量 JSONL IO/每
             // 请求，属诊断开关不是产品缺省。页面/客户端要查「这轮请求能不能从日志重建」时，进程 env 开。

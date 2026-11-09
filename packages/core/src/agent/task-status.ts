@@ -21,7 +21,13 @@
  */
 import type { BackgroundTaskStatus } from './background.ts'
 import type { AsyncAgentStatus } from './async-agent.ts'
-import type { MemberRunStatus } from './team/service.ts'
+
+/**
+ * 成员运行态（team 引擎 2026-11-05 第 7 刀拆出后本地声明——不 import @daluo/team 防内核反向
+ * 依赖能力包）。**结构即契约**：与 @daluo/team 的 `MemberRunStatus` 是同一份字面量联合
+ * （`service.ts` 原文），两边任一方漂移 ⇒ 类型不匹配当场红（taskSources.members 的赋值点）。
+ */
+type MemberRunStatus = 'running' | 'completed' | 'failed' | 'interrupted'
 
 /** 统一**执行态**（只有四个：四个来源的词表都能无损映射进来）。 */
 export type TaskStatus = 'running' | 'completed' | 'failed' | 'cancelled'

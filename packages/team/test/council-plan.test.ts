@@ -6,7 +6,7 @@ import {
   stableConflictKey,
   type CouncilDraft,
   type SeatContribution,
-} from '../../src/agent/council/plan.ts'
+} from '../src/council-plan.ts'
 
 /**
  * 议会裁决内核（spec/council.md 决策 3-6）：**纯函数**——零 I/O、零 Date、

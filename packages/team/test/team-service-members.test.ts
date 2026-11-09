@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { TeamService } from '../../src/agent/team/service.ts'
-import { makeAnnotator } from '../../src/agent/runner.ts'
-import { peerLogFile, setPeersDir } from '../../src/agent/team/peer.ts'
+import { TeamService } from '../src/service.ts'
+import { makeAnnotator } from '@daluo/core/internal'
+import { peerLogFile, setPeersDir } from '@daluo/core/internal'
 
 import { createTeamHarness } from './team-harness.ts'
 

@@ -4,13 +4,14 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { Context } from '@daluo/cordis'
-import { AgentRunner } from '../../src/agent/runner.ts'
-import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
+import { AgentRunner } from '@daluo/core/internal'
+import { createTeamAssembly } from '../src/index.ts'
+import { LlmClient, type LlmToolCall } from '@daluo/core/internal'
 import { existsSync } from 'node:fs'
 
-import { EventLog } from '../../src/session/event-log.ts'
-import { seatLogFileIn } from '../../src/agent/team/peer.ts'
-import { setPeersDir } from '../../src/agent/team/peer.ts'
+import { EventLog } from '@daluo/core/internal'
+import { seatLogFileIn } from '@daluo/core/internal'
+import { setPeersDir } from '@daluo/core/internal'
 
 /**
  * 议会 E2E（spec/council.md Testing 判据末条）：**真 AgentRunner + 真 team**，仅 LLM mock。
@@ -93,7 +94,7 @@ describe('议会 E2E（真 AgentRunner + 真 team，LLM mock）', () => {
       logFile,
       llm,
       decision,
-      enableTeam: true,
+      teamAssembly: createTeamAssembly(),
       env: { cwd: dir }, // 席位于项目 .daluo/seats（决策 28）——隔离到临时目录，别写进仓库
     })
 
@@ -153,7 +154,7 @@ describe('议会 E2E（真 AgentRunner + 真 team，LLM mock）', () => {
 
     const decision = new Context()
     await new AgentRunner().run({
-      prompt: '审一下', sessionId: 'lead_veto', logFile, llm, decision, enableTeam: true,
+      prompt: '审一下', sessionId: 'lead_veto', logFile, llm, decision, teamAssembly: createTeamAssembly(),
       env: { cwd: dir }, // 同上：席位隔离到临时项目目录
     })
 

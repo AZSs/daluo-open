@@ -6,7 +6,7 @@ import {
   buildRebuttalPrompt,
   type CouncilAggregate,
   type SeatContribution,
-} from '../../src/agent/council/plan.ts'
+} from '../src/council-plan.ts'
 
 /**
  * 两阶段扇出（spec/council.md 决策 5）：r1 全员盲出 → **仅当有冲突且轮数允许**才扇 r2；

@@ -114,14 +114,14 @@ export const 结构化角色登记: readonly {
   },
   {
     角色: 'council 席位产出',
-    文件: 'packages/core/src/agent/council/tools.ts',
+    文件: 'packages/team/src/council-tools.ts',
     契约: 'SeatContributionSchema',
     候选: '含围栏',
     失败策略: '单席重试一次；仍失败记「产出不可解析」并列进裁决面',
   },
   {
     角色: 'council r2 复议表态',
-    文件: 'packages/core/src/agent/council/tools.ts',
+    文件: 'packages/team/src/council-tools.ts',
     契约: 'RebuttalsSchema',
     候选: '含围栏',
     失败策略: '按「无表态」处理（该冲突退回 r1 裁定）',

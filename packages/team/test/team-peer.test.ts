@@ -4,18 +4,9 @@ import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-import {
-  canSpawnTeam,
-  createRunPeer,
-  peerLogFile,
-  peerLogFileIn,
-  projectKeyOf,
-  seatLogFileIn,
-  setPeersDir,
-  TEAM_MAX_DEPTH,
-  tempPeersDirIn,
-} from '../../src/agent/team/peer.ts'
-import type { TeamServiceOptions } from '../../src/agent/team/service.ts'
+import { canSpawnTeam, createRunPeer, TEAM_MAX_DEPTH } from '../src/peer.ts'
+import { peerLogFile, peerLogFileIn, projectKeyOf, seatLogFileIn, setPeersDir, tempPeersDirIn } from '@daluo/core/internal'
+import type { TeamServiceOptions } from '../src/service.ts'
 
 /** 本文件专属的 peer 基目录——createRunPeer 会 mkdirSync，隔离到临时目录才不碰全局 PEERS_DIR。 */
 const base = join(tmpdir(), 'daluo-team-peer-test')

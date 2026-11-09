@@ -898,11 +898,33 @@
     build union 加 lsp。契约跟搬：api-surface 358→355（−4 跟搬 +1 新注入面类型）。
     `npm run check` 全绿（13 闸 + 529 文件 / 6035+ 用例）。spec/c3-lsp.md 补「引擎拆出 core」
     演进节（形态论证/拆分线/落法/闸同步/判据全记录）。
-- [ ] **内核边界收敛⑦：team+council 下沉**（架构审计第 7 刀，最后做，未动）。
-  - **判据**：team（审计时 2485 行）/council（1189 行）删了照跑 ⇒ 该下沉；但
-    `runner.ts` 直连 import 绕过 plugin 的 `ctx.pluginTools` 机制，且 council「长在
-    team 之上」有真实耦合——**前置：runner.ts 的装配接缝先抽成正式接口**（同⑤的
-    autoExtract 边界段形状），再谈搬去哪。
+- [x] **内核边界收敛⑦：team+council 下沉**（2026-11-05，架构审计第 7 刀）—— **已落**。
+  - **判据与形态**（用户三问拍板：一包/留核线/注入面）：team+council 删了照跑 ⇒ 下沉；
+    council 长在 team 之上（席位即成员，council-tools 直接 import TeamService）⇒ **一包**
+    `@daluo/team`（能力包非 plugin——runPeer 要拿内核的 this.run，plugin 的 ctx.pluginTools
+    给不了这条通道）。**四样留 core**：team/* 事件 schema（词汇表冻结④，fold 投影的输入
+    契约）、fold 的 `state.team` 投影（/team 面板读数）、team-write-scope（fold 低层依赖，
+    放 agent/team 层序倒挂）、路径约定（`session/team-paths.ts`——磁盘布局契约，内核/
+    服务端/引擎三方消费，同⑤ memory 先例）。
+  - **接缝反转**：`enableTeam`/`teamConfig`/`teamService`/`onTeamService` →
+    `teamAssembly?: TeamAssembly{service, createFor}` 注入面。内核保 runPeer 闭包（peer 的
+    嵌套 this.run + 装配继承——引擎无法复制 this.run）、verifyPromptPersisted（路径门禁在
+    内核侧配路径函数）、taskSources.members 回填；包的 `createTeamAssembly({config?,
+    service?, onService?})` 产出注入面（TeamService 构造 + 六工具 + 三议会工具；
+    onService 在构造处回调，对齐「Root 建服务才回调一次」旧语义）。
+  - **契约跟搬**：core/internal 团队协作态导出整体迁包（TeamService/LEAD_*/TEAM_DEFAULTS/
+    TeamError + 类型面）+ 13 工具名常量（core 侧零消费）；服务端 team-panel 改 @daluo/team；
+    五载体接线（chat/run/tui/mcp-agent/server）；core 侧 task-status/task-list 的
+    MemberRunStatus 改本地结构声明（结构即契约，漂移 ⇒ 赋值点红）。公开面 355 不变
+    （团队符号原本只在 internal 面）。
+  - **闸同步（红证过）**：layerOrder +team（摘 ⇒ 6 红）；docs RENAMES **20 条单文件**条目
+    （部分搬迁 + 改名搬迁不能用目录映射——红证：目录前缀条目 walkNew 不认非目录 ⇒ 别名
+    没投 ⇒ 25 红）；结构化契约闸扫描面 +team + 登记表两条改址（摘 ⇒ 「扫描面低于下限
+    2 < 4」）；corruption-policy 登记改址 + 测试扫描面 +team（摘 ⇒ 「声明 EventLog.restore
+    实测 []」2 红）；in-process-state 的 peersDirOverride 条目随路径函数改指 team-paths.ts；
+    预算三笔（service.ts 换址 1530 / server.ts 4668→4670 接线 / check-docs-site.ts
+    807→831 RENAMES）；build union +team；模块卫生（cli devDeps + server deps + team 包
+    自声明）。spec/agent-team.md + spec/council.md 各补演进节。
 - [x] **dispatch 层 schema 校验**：tools.md 承诺「tool-loop 接入后收敛 run 内 typeof 校验到 dispatch 层」——zod 从 tool.parameters 生成校验器，删工具 run 内校验
   - tool-schema.ts：parametersToZod（JSON schema→zod，宽松）；tool-dispatch 执行前校验，缺参/错型 → error result
   - 删三工具 run 内 typeof 校验，commit `903868b`

@@ -4,12 +4,13 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { Context } from '@daluo/cordis'
-import { AgentRunner } from '../../src/agent/runner.ts'
-import { daluoTools } from '../../src/agent/tools/index.ts'
-import { LlmClient } from '../../src/llm/client.ts'
-import { loadLlmConfig } from '../../src/llm/env.ts'
-import { EventLog } from '../../src/session/event-log.ts'
-import { setPeersDir } from '../../src/agent/team/peer.ts'
+import { AgentRunner } from '@daluo/core/internal'
+import { createTeamAssembly } from '../src/index.ts'
+import { daluoTools } from '@daluo/core/internal'
+import { LlmClient } from '@daluo/core/internal'
+import { loadLlmConfig } from '@daluo/core/internal'
+import { EventLog } from '@daluo/core/internal'
+import { setPeersDir } from '@daluo/core/internal'
 
 /**
  * Agent Teams 真实冒烟（spec/agent-team.md）：真 LLM Lead 自主 spawn 成员 + 建共享任务。
@@ -54,7 +55,7 @@ describe.skipIf(!hasKey)('Team 真实冒烟（Lead 自主组队）', () => {
       llm,
       decision,
       tools: daluoTools,
-      enableTeam: true, // 主会话 = 隐式 Lead（spec 决策 1）
+      teamAssembly: createTeamAssembly(), // 主会话 = 隐式 Lead（spec 决策 1）
     })
 
     // ★ 真实落盘：三件套进 Root Session 日志（非「工具在但模型不用」）
