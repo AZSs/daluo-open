@@ -21,6 +21,7 @@ import { validateWorkflow, runWorkflow, type WorkflowSpec, type WorkflowResults 
 import { inspectNodeEvidence, nodeDeliveryVerdict } from '../workflow/evidence-gate.ts'
 import { evaluateWaveGate, formatWaveGate, type WaveGateRecord } from '../workflow/wave-gate.ts'
 import { recheckNodeDelivery, formatRechecks, type RecheckRecord } from '../workflow/recheck-gate.ts'
+import { defineWorkflow, readWorkflowDefinitions, removeWorkflow, workflowNameRefusal, type WorkflowDefinition } from '../workflow/registry.ts'
 import { EventLog } from '../../session/event-log.ts'
 import { WORKFLOW } from './names.ts'
 
@@ -31,6 +32,9 @@ export interface WorkflowDeps {
   /** 主控侧**所有真跑命令的门共用的一份执行器**（spec/workflow.md 演进「波间门」+「复现门」）：
    *  装配方传**既有 bash 工具**的 run。缺省 ⇒ 两门都不跑（不拦）——不是静默放行：没配执行器时本就不该有门。 */
   runCommand?: (command: string) => Promise<ToolOutcome>
+  /** 项目级流程注册表文件（`.daluo/workflows.jsonl`，spec/workflow.md 演进「流程注册表」）。
+   *  装配方传 `projectWorkflowsFile(cwd)`；缺省 ⇒ 按名跑/define/remove/list 返回明确错误（不静默假装有）。 */
+  definitionsFile?: string
 }
 
 /** 从工具 input 解析 WorkflowSpec（dispatch 层 schema 已校验结构，这里做语义校验）。 */
@@ -111,6 +115,21 @@ function renderResults(results: WorkflowResults): string {
   return lines.join('\n') || '(空 workflow)'
 }
 
+/** 注册表列表回显（模型据此挑名字跑；边用 `a→b` 紧凑表达，名字与规模足够选型）。 */
+function renderDefinitions(defs: Map<string, WorkflowDefinition>): string {
+  if (defs.size === 0) {
+    return '注册表为空——先用 action:define 注册一条流程（name + nodes + dependsOn），之后可跨会话用 action:run + name 复跑'
+  }
+  const lines = [...defs.values()].map((d) => {
+    const 边 = Object.entries(d.dependsOn).flatMap(([to, froms]) => froms.map((from) => `${from}→${to}`))
+    return `- ${d.name}（${d.nodes.length} 个 node${边.length > 0 ? `；依赖边 ${边.join('、')}` : ''}）`
+  })
+  return `已注册流程（${defs.size}）：\n${lines.join('\n')}`
+}
+
+/** 注册表文件缺失装配时的统一错误（不静默假装有注册表）。 */
+const 注册表未装配 = 'workflow: 本载体未装配流程注册表（definitionsFile 缺失）——内联 nodes 仍可用'
+
 export function createWorkflowTool(deps: WorkflowDeps): Tool {
   return {
     name: WORKFLOW,
@@ -120,10 +139,21 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
     // （`spec/permission-provenance.md` 决策 3；dispatch 注入 `input.toolCallId`）。
     toolCallScoped: true,
     description:
-      '声明式 DAG 编排：并行跑多个子代理任务（node），支持依赖边（dependsOn）与失败传播（上游失败 → 下游跳过）。适合「多个独立探索 + 依赖汇总」的任务，比逐个调 subagent 更确定、更省往返。',
+      '声明式 DAG 编排：并行跑多个子代理任务（node），支持依赖边（dependsOn）与失败传播（上游失败 → 下游跳过）。适合「多个独立探索 + 依赖汇总」的任务，比逐个调 subagent 更确定、更省往返。'
+      + '同一工具还管**项目级流程注册表**（跨会话复用的 DAG 模板）：action=define 把 DAG 存为命名流程、action=run+name 复跑、action=list 查看、action=remove 移除。',
     parameters: {
       type: 'object',
       properties: {
+        action: {
+          type: 'string',
+          enum: ['run', 'list', 'define', 'remove'],
+          description:
+            '动作（缺省 run）：run=执行编排（内联 nodes+dependsOn，或按 name 跑注册的流程）；list=列出已注册流程；define=把 DAG 注册为项目级可复用流程（name+nodes+dependsOn，同名覆盖）；remove=移除注册的流程（name）',
+        },
+        name: {
+          type: 'string',
+          description: '流程名：run 时按名跑注册流程（与 nodes 互斥）；define / remove 时为操作对象',
+        },
         nodes: {
           type: 'array',
           description: 'DAG 节点（每个 node = 一个子代理任务，独立 session 并行执行）',
@@ -148,7 +178,8 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
           additionalProperties: { type: 'array', items: { type: 'string' } },
         },
       },
-      required: ['nodes'],
+      // 无必填：run 可由 name 触发；list 无参；define/remove 只要求 name（语义校验在 run 内逐动作做）。
+      required: [],
     },
     /**
      * `signal` 是**中断传播**（`G5-21`）：编排是最长的那一类工具调用（几个子 run 串起来），
@@ -156,7 +187,51 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
      * 现在把同一个 signal 透给每个 node 的子 run（子 run 自己就会停），编排随之收尾。
      */
     async run(input, signal) {
-      const parsed = parseSpec(input)
+      // 动作分派（spec/workflow.md 演进「流程注册表」）：注册表管理与编排执行**同一个工具面**——
+      // 工具数不膨胀（终端工具的多动作先例）；`run` 是缺省 ⇒ 既有调用方零改动。
+      const action = typeof input.action === 'string' && input.action !== '' ? input.action : 'run'
+      if (action === 'list') {
+        if (deps.definitionsFile === undefined) return { kind: 'error', message: 注册表未装配 }
+        return { kind: 'success', output: renderDefinitions(await readWorkflowDefinitions(deps.definitionsFile)) }
+      }
+      if (action === 'define') {
+        if (deps.definitionsFile === undefined) return { kind: 'error', message: 注册表未装配 }
+        const name = typeof input.name === 'string' ? input.name : ''
+        const refusal = workflowNameRefusal(name)
+        if (refusal !== undefined) return { kind: 'error', message: `workflow: ${refusal}` }
+        const defined = await defineWorkflow(deps.definitionsFile, { name, nodes: input.nodes, dependsOn: input.dependsOn })
+        if (!defined.ok) return { kind: 'error', message: `workflow: ${defined.error}` }
+        const 规模 = Array.isArray(input.nodes) ? input.nodes.length : 0
+        return {
+          kind: 'success',
+          output: defined.replaced
+            ? `✓ 已更新流程 '${name}'（覆盖了同名旧定义；${规模} 个 node）`
+            : `✓ 已注册流程 '${name}'（${规模} 个 node）——之后可 action:run + name 跨会话复跑`,
+        }
+      }
+      if (action === 'remove') {
+        if (deps.definitionsFile === undefined) return { kind: 'error', message: 注册表未装配 }
+        const name = typeof input.name === 'string' ? input.name.trim() : ''
+        const removed = await removeWorkflow(deps.definitionsFile, name)
+        if (!removed.ok) return { kind: 'error', message: `workflow: ${removed.error}` }
+        return { kind: 'success', output: `✓ 已移除流程 '${name}'` }
+      }
+      // action === 'run'：内联 DAG（nodes+dependsOn）或按名跑注册流程（name，二者互斥）。
+      let parsed: WorkflowSpec | { error: string }
+      if (typeof input.name === 'string' && input.name.trim() !== '') {
+        if (input.nodes !== undefined) {
+          return { kind: 'error', message: 'workflow: name 与 nodes 互斥——按名跑注册的流程，或内联给 DAG' }
+        }
+        if (deps.definitionsFile === undefined) return { kind: 'error', message: 注册表未装配 }
+        const name = input.name.trim()
+        const def = (await readWorkflowDefinitions(deps.definitionsFile)).get(name)
+        if (def === undefined) {
+          return { kind: 'error', message: `workflow: 流程 '${name}' 未注册——action:list 查看已注册的流程，或先 action:define 注册` }
+        }
+        parsed = { nodes: def.nodes, dependsOn: def.dependsOn }
+      } else {
+        parsed = parseSpec(input)
+      }
       if ('error' in parsed) return { kind: 'error', message: parsed.error }
       const validation = validateWorkflow(parsed)
       if (!validation.ok) return { kind: 'error', message: validation.error }

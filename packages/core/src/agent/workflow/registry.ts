@@ -1,0 +1,140 @@
+/**
+ * 项目级流程注册表（`spec/workflow.md` 演进节「流程注册表」）：跨会话复用的 DAG 模板。
+ *
+ * **判据**：「删掉它，agent 还能不能跑完一轮」——`enableWorkflow=false` / 不注册任何流程就是这个
+ * 状态的持续验证：注册表是**旁路增强**（编排能力已在 workflow 工具里），不是内核责任。
+ *
+ * **形状仿 MemoryLog**（同一套 `log-io.ts` 纪律）：定义是**事件**（defined / removed），
+ * 当前态由全量重放 fold 算出——重启水合零额外机制、不存第二份「当前状态」、可回放审计。
+ * 与 mastra `workflowDefinitions` 的 storage domain 不同，本仓单机、无多后端：一个
+ * `.daluo/workflows.jsonl` 就是全部（照抄 store 适配层会造出 ownerless abstraction）。
+ *
+ * **为什么是独立领域日志而不是会话事件**：注册表要**跨会话**复用；会话日志是每会话一份，
+ * 放进去就复用了不了。与 memory 的划法一致（`memory.jsonl` 的 MemoryEvent 从不是 SessionEvent），
+ * 事件词汇表（45 type 双向棘轮）零影响。
+ *
+ * **校验**（define 时前置，fail loud）：结构（zod）→ 语义（复用 orchestrator 的
+ * `validateWorkflow`：重复 id / 上限 / 依赖存在 / 环 + 工具层的 parseSpec 同名口径）。
+ */
+import { z } from 'zod'
+
+import { WorkflowNodeSchema } from '../../session/event/schema.ts'
+import { appendEventLine, loadEventLines } from '../../session/storage/log-io.ts'
+import { validateWorkflow, WORKFLOW_MAX_NODES, type WorkflowSpec } from './orchestrator.ts'
+
+/** 流程名长度上限（模型可见的标识；过长名字在回显与列表里不可读）。 */
+export const WORKFLOW_DEF_NAME_MAX = 64
+
+/** 注册表条目上限（防单文件无限增长；远超实际需要——一个项目不会有 200 条可复用流程）。 */
+export const WORKFLOW_DEF_MAX = 200
+
+/**
+ * 注册用的 node schema：事件的 `WorkflowNodeSchema` **收窄**。
+ *
+ * 事件词汇表只管「形状对」（id/task 是字符串即可——回放历史事件不能被新校验拦住）；
+ * 注册表要管「**可用**」：空 id/task 的 DAG 存进去，之后每次 run 都派不出任务。
+ * 内联路径的 `parseSpec` 本来就 trim 后判非空——两条路径必须同一判据，否则「注册能过、内联不过」。
+ * `.trim()` 同时让落盘值干净（注册表是模型手写名字的地方，前后空白最容易混进来）。
+ */
+const RegisteredNodeSchema = WorkflowNodeSchema.extend({
+  id: z.string().trim().min(1),
+  task: z.string().trim().min(1),
+})
+
+/** 一条注册定义：名字 + DAG 纯数据（node 复用事件词汇表的同一份 schema 再收窄——类型单一来源）。 */
+export const WorkflowDefinitionSchema = z.object({
+  name: z.string().min(1).max(WORKFLOW_DEF_NAME_MAX),
+  nodes: z.array(RegisteredNodeSchema),
+  dependsOn: z.record(z.string(), z.array(z.string())),
+})
+export type WorkflowDefinition = z.infer<typeof WorkflowDefinitionSchema>
+
+/**
+ * 注册表事件（独立于 SessionEvent 的领域词汇表）。
+ *
+ * **演进法则**（同 `spec/a4-memory.md` 的 MemoryEvent）：加新事件 = ①加 schema
+ * ②并进本 union ③fold 里处理——三件事同一 commit，缺一不可（fold 不认的事件是静默黑洞）。
+ */
+export const WorkflowDefEvent = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('workflow-def/defined'), definition: WorkflowDefinitionSchema }),
+  z.object({ type: z.literal('workflow-def/removed'), name: z.string() }),
+])
+export type WorkflowDefEventType = z.infer<typeof WorkflowDefEvent>
+
+/**
+ * fold：事件序即版本序——同名 `defined` **后写者胜**（覆盖 = 新事件，不是原地改写）；
+ * `removed` 从投影里删掉（墓碑语义：删除也是事件，「删过什么」可审计）。
+ */
+export function foldWorkflowDefinitions(events: readonly WorkflowDefEventType[]): Map<string, WorkflowDefinition> {
+  const definitions = new Map<string, WorkflowDefinition>()
+  for (const event of events) {
+    if (event.type === 'workflow-def/defined') definitions.set(event.definition.name, event.definition)
+    else definitions.delete(event.name)
+  }
+  return definitions
+}
+
+/** 读注册表（ENOENT → 空；坏行策略沿用 log-io：中间坏行 throw、末行 torn tail 容忍）。 */
+export async function readWorkflowDefinitions(file: string): Promise<Map<string, WorkflowDefinition>> {
+  const events = await loadEventLines(file, (raw) => WorkflowDefEvent.parse(raw), { label: 'workflow-defs' })
+  return foldWorkflowDefinitions(events)
+}
+
+/** 名字合法性（读写两侧同一口径；空白/超长在写入前拒——脏名字会让 `workflow({name})` 永远找不到）。 */
+export function workflowNameRefusal(name: string): string | undefined {
+  const trimmed = name.trim()
+  if (trimmed === '') return '流程名不能为空'
+  if (trimmed.length > WORKFLOW_DEF_NAME_MAX) return `流程名超长（${trimmed.length} > ${WORKFLOW_DEF_NAME_MAX}）`
+  if (trimmed !== name) return '流程名首尾不能有空白'
+  return undefined
+}
+
+/**
+ * 注册（或覆盖）一条流程定义。
+ *
+ * **覆盖是显式语义**：同名已存在 ⇒ 新事件，fold 后旧定义被替换（事件日志保留旧版本可审计）。
+ * 返回 `replaced` 让调用方能如实回告「覆盖了」而不是「新建了」。
+ */
+export async function defineWorkflow(
+  file: string,
+  input: { name: string; nodes: unknown; dependsOn?: unknown },
+): Promise<{ ok: true; replaced: boolean } | { ok: false; error: string }> {
+  const nameRefusal = workflowNameRefusal(input.name)
+  if (nameRefusal !== undefined) return { ok: false, error: nameRefusal }
+  // 结构校验在写入前（脏定义落盘 = 之后每次读都 throw，等于把注册表整体废掉）。
+  const parsed = WorkflowDefinitionSchema.safeParse({
+    name: input.name,
+    nodes: input.nodes,
+    dependsOn: input.dependsOn ?? {},
+  })
+  if (!parsed.success) {
+    const 第一 = parsed.error.issues[0]
+    return { ok: false, error: `流程定义结构非法：${第一 === undefined ? parsed.error.message : `${第一.path.join('.')}: ${第一.message}`}` }
+  }
+  const definition = parsed.data
+  if (definition.nodes.length === 0) return { ok: false, error: 'workflow_defs: nodes 须为非空数组' }
+  if (definition.nodes.length > WORKFLOW_MAX_NODES) {
+    return { ok: false, error: `node 数 ${definition.nodes.length} 超上限 ${WORKFLOW_MAX_NODES}` }
+  }
+  // 语义校验复用编排器同一份（重复 id / 依赖存在 / 环）——注册与内联执行不该有两套判据。
+  const validation = validateWorkflow(definition as WorkflowSpec)
+  if (!validation.ok) return { ok: false, error: validation.error }
+
+  const 现有 = await readWorkflowDefinitions(file)
+  if (!现有.has(definition.name) && 现有.size >= WORKFLOW_DEF_MAX) {
+    return { ok: false, error: `注册表已达上限 ${WORKFLOW_DEF_MAX} 条——先移除不再使用的流程（action:remove）` }
+  }
+  const replaced = 现有.has(definition.name)
+  await appendEventLine(file, JSON.stringify({ type: 'workflow-def/defined', definition }))
+  return { ok: true, replaced }
+}
+
+/** 移除一条流程。不存在 ⇒ 报错（暴露「记错名字」，比幂等静默更能自我纠正）。 */
+export async function removeWorkflow(file: string, name: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const 现有 = await readWorkflowDefinitions(file)
+  if (!现有.has(name)) {
+    return { ok: false, error: `流程 '${name}' 未注册（action:list 查看已注册的流程）` }
+  }
+  await appendEventLine(file, JSON.stringify({ type: 'workflow-def/removed', name }))
+  return { ok: true }
+}
