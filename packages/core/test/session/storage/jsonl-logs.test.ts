@@ -85,13 +85,13 @@ describe('★ 纪律点逐条表态（不做必须带理由）', () => {
 })
 
 describe('★ 防塌陷自证（表/扫描面/闭集都不能是空的）', () => {
-  it('扫描面 ≥ 2 模块、实测入口 ≥ 6、条目 = 3、kind 是闭集', () => {
+  it('扫描面 ≥ 2 模块、实测入口 ≥ 6、条目 = 4、kind 是闭集', () => {
     const 实测 = 存储层.flatMap((f) => 提取入口(读源码(f)))
     expect(存储层.length).toBeGreaterThanOrEqual(2)
     expect(实测.length).toBeGreaterThanOrEqual(6)
-    expect(JSONL_LOGS.length).toBe(3)
+    expect(JSONL_LOGS.length).toBe(4)
     const 种类 = JSONL_LOGS.map((l) => l.kind).sort()
-    expect(种类).toEqual(['memory', 'session', 'workspace'])
+    expect(种类).toEqual(['memory', 'session', 'workflow', 'workspace'])
   })
 })
 

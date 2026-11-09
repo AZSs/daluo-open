@@ -476,3 +476,73 @@ fail loud、node 数上限 100 fail loud（编排错误 fatal）；**drain 的�
   从日志读该 id 的 `subagent/report` 当已完成产出 —— **不做自动匹配**。
 - **`P1-55`**：出现 **≥1 次**「机械门判 `__evidence_missing__` / `__verify_not_reproduced__`
   但人工核查其实是真绿」。届时也只加**复核**（原判定保留、复核结论并列），不替换机械判定。
+
+---
+
+## 演进：项目级流程注册表（`workflow-defs`，2026-11-09）
+
+### Problem Statement
+
+`workflow` 工具的 DAG 是**单次 run 内的入参**：`workflow/start` 已把完整定义写进会话日志（持久化这层其实具备），
+但下一次会话要跑同一套编排，**只能模型重新写一遍 nodes + dependsOn** —— 没有任何入口把「这套编排」存下来、
+增删改、按名字复跑。缺的不是「动态定义」（那早已有），而是**复用边界**：编排没有成为可寻址的资产。
+
+对照：mastra 的 Dynamic workflows 走「JSON 定义 → 校验 → 持久化到 `workflowDefinitions` 域 → 重启水合 →
+同一执行 API」。取它的**三段式**，不取它的形状。
+
+### Solution
+
+**判据**：「删掉它，agent 还能不能跑完一轮」—— `enableWorkflow=false` / 一条流程都不注册就是这个状态的持续验证。
+注册表是**旁路增强**，不是内核责任。
+
+**形状仿 MemoryLog（不是 storage domain）**：
+
+- `cwd/.daluo/workflows.jsonl` 是**独立领域日志**（append-only 事件 `workflow-def/defined` / `workflow-def/removed`），
+  当前态由**全量重放 fold** 算出 —— 重启水合零额外机制、不存第二份「当前状态」、可回放审计。
+- **独立日志而非会话事件**：注册表要**跨会话**复用，会话日志每会话一份，放进去就复用不了。与记忆日志同一划法
+  （`MemoryEvent` 从不是 `SessionEvent`）⇒ 事件词汇表（45 type 双向棘轮）**零影响**。
+- **不照抄 mastra 的 `workflowDefinitions` 域**：那层的存在理由是 6 个 store 适配器（mongo/pg/mysql/libsql/spanner/mssql）
+  与 sdk 的 CRUD 消费面。本仓单机、无多后端 —— 造 domain 抽象会得到一个 ownerless abstraction。
+  `MemoryLog.restore(file)` 就是本仓既有先例：一个文件即全部。
+
+**三段式在本仓的映射**：
+
+| mastra | 本仓 |
+|---|---|
+| JSON 定义 | `workflow({ action: 'define', name, nodes, dependsOn })` |
+| 校验 | 结构（`WorkflowDefinitionSchema`，node 复用 `WorkflowNodeSchema` 并收窄为 trim 后非空）→ 名字（非空 / ≤64 / 无首尾空白）→ 语义（复用编排器 `validateWorkflow`：重复 id / `WORKFLOW_MAX_NODES` / 依赖存在 / 环） |
+| 持久化 | `appendEventLine`（`log-io.ts` 同一套纪律：版本头 + 单次 write + fsync + 失败回滚 + torn tail 隔离） |
+| 重启水合 | `readWorkflowDefinitions(file)` = `loadEventLines` + fold（无缓存、无迁移） |
+| 同一执行 API | `workflow({ name })` 读到定义后走**与内联完全相同**的 `validateWorkflow` + `runWorkflow` |
+
+**工具面不膨胀**：注册表 CRUD 并入既有 `workflow` 工具，`action` 分派（`run` 缺省 ⇒ 既有调用方零改动）。
+`name` 与 `nodes` **互斥**：按名跑注册流程 vs 内联给 DAG，二选一（同给即报错，不猜）。
+
+**装配面**：`WorkflowDeps.definitionsFile`（runner 传 `projectWorkflowsFile(cwd)`）。缺省 ⇒ 四个注册表动作
+返回明确错误「未装配」，**内联 nodes 不受影响**（不静默假装有注册表）。
+
+### 边界（如实记未覆盖）
+
+- **只有项目级**，没有全局注册表：流程定义绑定项目的检查/发布命令等，跨项目复用价值未取证；
+  重估条件是出现「同一套编排在多个项目里重复注册」的现场。
+- **覆盖是显式语义**：同名 define = 新事件（旧版本留盘可审计），返回 `replaced` 让回告区分「更新」与「注册」。
+  **不做**原地改写、不做 revision 字段 —— 事件序即版本序。
+- **删除是墓碑**：`workflow-def/removed` 也是事件，「删过什么」可审计；`remove` 未知名字报错（暴露记错名字，
+  不幂等静默）。
+- **条目上限 200**（`WORKFLOW_DEF_MAX`）：新名字超限即拒；**覆盖已有名字不受限**（上限不挡更新）。
+- **不引入参数化 / 变量插值 / 条件分支 / 循环**：沿用本文件既有 Out of Scope；注册表只沉淀**纯 DAG**。
+  需要按场景变化的编排，仍由模型每次给内联 nodes。
+- 读侧坏行沿用 `log-io.ts`：中间坏行 throw（逻辑脏数据必须暴露）、末行 torn tail 容忍丢弃。
+- 注册表**不参与**会话回放：它是装配期旁路数据，`workflow/start` 仍记录当次实际执行的 DAG（run-by-name
+  也记展开后的定义）⇒ 回放不依赖注册表当前内容。
+
+### Testing Decisions
+
+- `packages/core/test/agent/workflow-registry.test.ts`（10 例）：fold 后写者胜 / 墓碑 / 复活；define → 重读等价
+  （水合零机制）；append-only 行数（覆盖不清旧事件）；结构非法**不落盘**；语义校验三条（重复 id / 缺依赖 / 环）；
+  名字校验四态；上限（满额拒新名字、覆盖豁免）；remove 墓碑与未注册报错；中间坏行 throw + 末行残行容忍。
+- `packages/core/test/agent/workflow-defs-tool.test.ts`（8 例）：`list` 空表引导；define 落盘 → 另一实例（= 新会话）
+  `run + name` 真跑注册那份 DAG（断言 `workflow/start` 的 nodes/dependsOn）；同名「已更新」；名字非法不落盘；
+  未注册报错；`name`+`nodes` 互斥；`remove` 后跑不到；未装配 `definitionsFile` 四动作全报错且内联不受影响。
+- 守卫生效面：`log-io.ts` 的 `JSONL_LOGS` 登记第 4 条（kind `workflow`，七条纪律逐条表态），
+  `jsonl-logs.test.ts` 的穷尽守卫会因漏登记而红；CLI `doctor` 的 `collectLogLocations` 同步新增落点。
