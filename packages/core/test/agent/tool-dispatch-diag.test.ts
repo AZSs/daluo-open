@@ -8,7 +8,7 @@ import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
 import { editTool, readFileTool, writeFileTool } from '../../src/agent/tools/index.ts'
-import { applyPostExecuteDiag } from '../../src/lsp/diagnostics.ts'
+import { applyPostExecuteDiag } from '../../src/plugin/post-edit-diag.ts'
 
 /** dispatch 后置诊断注入（spec/c3-lsp.md 演进）：write/edit 成功 → post-execute 诊断并入 tool/result.output（fake probe，真 AgentRunner + mock LLM）。 */
 

@@ -1,0 +1,14 @@
+{
+  "name": "@daluo/memory",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@daluo/core": "*",
+    "zod": "^4.0.0"
+  }
+}

@@ -81,13 +81,9 @@ export const TRUTH_READ_PATHS: readonly TruthReadPath[] = [
     notice: 'repairs-ledger',
     why: '停止异步子代理时读**子会话**日志，只为「尽力交回部分产出」：末行残行由 restore 截断并落修复账（`daluo log --repairs` 可查）；中间行损坏/解析失败 ⇒ 这次读取返回失败，停止回执里点名「部分产出不可用」+原因（`agent/tools/agent-query.ts`），绝不让停止本身失败、也绝不静默。',
   },
-  {
-    file: 'packages/core/src/eval/harness.ts',
-    entry: 'EventLog.restore',
-    policy: 'tolerate-last-line',
-    notice: 'onTruncated',
-    why: '评测读的是**自己刚跑完**的那份日志（`G8-16`）：末行残行说明这次运行不完整 ⇒ 转成**用例失败**（不是静默容忍 —— 在残缺证据上判过/判不过都是假的）。',
-  },
+  // eval harness（2026-11-05 起在 scripts/eval/）曾在此注册（EventLog.restore / tolerate-last-line /
+  // onTruncated）：它搬出第一方包 src 后与其它仓级脚本同分类，不入本表（扫描面 = 第一方包，
+  // spec/corruption-policy.md）；「末行残行 ⇒ 用例失败」的行为由 harness 判据自己钉。
   {
     file: 'packages/cli/src/chat.ts',
     entry: 'EventLog.restore',
@@ -173,7 +169,7 @@ export const TRUTH_READ_PATHS: readonly TruthReadPath[] = [
     why: '用量表：`throw` 类损坏标 `corrupt`（整份账不可信）；末行残行标本片新增的 `truncated`（用量照算但让使用者知道漏了尾）。',
   },
   {
-    file: 'packages/core/src/agent/council/tools.ts',
+    file: 'packages/team/src/council-tools.ts',
     entry: 'EventLog.restore',
     policy: 'tolerate-last-line',
     notice: 'repairs-ledger',

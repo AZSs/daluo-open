@@ -286,3 +286,67 @@ waiter 继续等；**推送没带版本**（老/简易 server）⇒ 不按版本
 **判据**（`core/test/lsp/lsp.test.ts` 新增 1 条，真 spawn 一个「回超大帧头」的 stdio server）：
 请求 reject、`健康.kind === '死了'`、日志含 `坏帧.*上限`。改动前该条超时红（3s 等不到任何响应）；
 变异（删掉上限判断）⇒ 1 红后还原。
+
+# 演进（2026-11-05）：引擎拆出 core —— 内核边界收敛第 6 刀
+
+**判据**：「删掉它，agent 还能不能跑完一轮」——LSP 删了照跑（没配 env 就是不挂，编辑照常），诊断/符号
+是能力增强不是正确性。**形态是能力包 `@daluo/lsp` 而非 plugin**（用户拍板）：
+
+- **plugin 通道装不下**：`ctx.pluginTools` 只有「注册工具」一条通道。而 LSP 有三个**宿主面消费点**——
+  ①probe 要透出（`ToolAssembly.probe` → `decisionEntries.afterEditDiag`）；②manager close 的生命周期
+  归 `ToolAssembly.close()`（run finally / chat 会话级 / server 退出，三载体拍子不同，塞进 plugin
+  就绑到 fiber dispose——TUI 的 unmount 已知绕过 dispose）；③doctor 直连配置解析 + 探测 + PATH 查找。
+- **参考项目佐证**（myproject 9 仓实测）：claudecode LSP 在 `services/lsp/`（宿主内核，插件只供
+  `.lsp.json` 配置）；wave-agent `lspManager` 是 SDK 内核（插件只供 lspConfig）；opencode 把 LSP
+  client 整个删了；sirius 在主包内。**没有一家把 client 做成 plugin**——plugin 化的只是配置
+  （对应本仓的 `DALUO_LSP_SERVERS` + 探测表，那本来就是数据不是代码）。
+- **opencode 警示**：LSP client 维护成本高（server 兼容坑多），它 2026-07 整包删除。拆成能力包后
+  不配 env 零成本——不想要这个能力的载体不背它（留内核则每个载体都背着）。
+
+## 拆分线（留内核的三样，各有理由）
+
+1. **`DiagnosticsProbeFn` + `applyPostExecuteDiag` + `formatDiagnosticsBlock`**（新文件
+   `core/src/plugin/post-edit-diag.ts`）：决策点接线与 probe 契约随 **plugin 面**走——它们的全部
+   职责是「把 probe 挂上 `tools/post-execute`」，一样 LSP 的东西都没有（probe 从哪来是装配方的事：
+   LSP、未来的 linter 都能喂）。core 的 plugin/builtins、agent/assembly、server 都要这个类型。
+2. **`assembleTools` 注入面 `LspAssemblyInput`**：内核管「怎么合并」（tool 进 tools、probe 透出、
+   close 收口），引擎管「怎么起」（env 解析 + 探测 + 单 manager）——同第 5 刀的接缝反转。
+3. **`ToolAssembly.probe` 字段**：宿主面契约（cli-shared/server 喂 decisionEntries），类型引用
+   plugin 面的 `DiagnosticsProbeFn`。
+
+## 落法
+
+- `packages/lsp/`：client/manager/tools/diagnostics/env/detect 六文件（1227 行）+ 12 测试随包走
+  （git mv 保历史）；`diagnostics.ts` 瘦身为「用 manager 造 probe」，类型与接线件 re-export 自
+  core plugin 面。包 exports 另开 `./test/demo-server.ts` 一条显式通道（core 侧 E2E 需要 demo server）。
+- `createLspAssemblyForEnv(cwd, env)`（包内 `assembly-env.ts`）：原 core assembleTools 的 LSP 段
+  **整体搬来，行为逐字一致**（坏 env 同一句 warn、探测不 spawn、`DALUO_LSP_DETECT=0` 关探测）。
+- **产品装配收口**：cli-shared 新增 `assembleProductTools`（= 内核 `assembleTools` + LSP 注入），
+  `daluo mcp` / `daluo tools` 与判据共用——修掉搬家暴露的真缺口：MCP 暴露面曾漏 LSP 工具
+  （`mcp.ts` 裸调 core 版不注入，反向违背它自己注释里的「暴露面同源」）。chat/tui 走 setupSession
+  （内部同款接线）。server 在 buildTools 内直注（`toolsAssembly` 同缓存同失效，切根随 close 走）。
+- `enableLsp` 老开关随引擎走（不注入 = 不挂，语义与「env 没配 ⇒ 不挂」一致——仓库内无消费者）。
+- doctor 改 import `@daluo/lsp`（配置解析 + 探测 + `命令在路径` 三件与引擎同包）。
+
+## 契约跟搬（同③⑤口径）
+
+core 公开面 4 个 LSP 符号（`LspServerConfig`/`parseLspServersEnv`/`createLspAssembly`/`LspAssembly`）
+整体迁 `@daluo/lsp`，不留垫片——api-surface.json 358→355（−4 跟搬 +1 新注入面类型
+`LspAssemblyInput`）。SDK 消费者升级口径：从 `@daluo/lsp` import。
+
+## 闸的同步（每条都红过）
+
+- **P0 层序闸**：layerOrder 插 `lsp`（core 之上）——红证：摘条目 ⇒ 12 条红（来源包/目标包各若干）。
+- **模块卫生**：cli 补 devDeps、server 补 deps、lsp 包摘僵尸 cordis 依赖（诊断 probe 构造不用 cordis）。
+- **build union**：`externalDeps()` 清单加 `lsp`（漏 ⇒ 写回洗掉 optionalDependencies 语义）。
+- **docs 站闸**：RENAMES 补 `packages/core/src/lsp/ → packages/lsp/src/` 等两条——红证：摘登记
+  ⇒ 13 条红（引用不在基准/越界/摘录不符）。
+- **预算**：server.ts 4663→4668（+5 注入面接线入账，治本触发=第三件能力包时抽装配清单 helper）；
+  check-docs-site.ts 805→807（RENAMES 两条入账，治本=docs 重出基准时删表）。
+
+## 判据
+
+引擎行为不因搬家改变（12 个测试随包走全绿）；core 侧接线判据（lsp-edit-loop / tool-dispatch-diag）
+改从 `@daluo/lsp` 拿引擎件、从 core plugin 面拿接线件；产品装配判据（lsp-assembly.test 五条）钉
+「配了挂/没配不挂/坏 env warn/探测兜底/探测开关」——搬家后**多验了一层**：MCP 暴露面与 agent 面
+同源（这是第 2-6 刀「一处接线」纪律的实证收益：搬家逼出 MCP 漏装 LSP 的存量缺口并当场修掉）。

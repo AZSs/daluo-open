@@ -192,6 +192,11 @@
 
 ## 演进
 
+- **2026-11-05（eval harness 搬家，摘一条）**：eval harness 从 `packages/core/src/eval/` 搬到 `scripts/eval/`
+  （内核边界收敛：它是仓级工具，唯一消费者 `scripts/run-evals.ts`）⇒ 注册表 **19 → 18 文件**。
+  摘除依据：扫描面 = 第一方包 src（本片 Problem Statement 的口径），搬进 scripts/ 后与其它仓级脚本
+  同分类；「末行残行 ⇒ 用例失败」的行为由 harness 判据自己钉（`spec/eval-harness.md` 决策 1）。
+
 - **2026-10-13（`G3-06` 连带登记）**：外部会话导入新增一处读真相的路径（`session/external-import.ts` 读**目标**会话做
   resync；源是外部格式，不走本仓读入口）⇒ 注册表 **18 → 19 文件**（守卫的双向穷尽当场抓到，正路登记）。
 

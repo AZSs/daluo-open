@@ -46,9 +46,14 @@
     "zod": "^4.0.0"
   },
   "devDependencies": {
-    "@daluo/core": "*",
+    "@daluo/computer-use": "*",
     "@daluo/cordis": "*",
+    "@daluo/core": "*",
+    "@daluo/lsp": "*",
+    "@daluo/memory": "*",
     "@daluo/server": "*",
+    "@daluo/team": "*",
+    "@daluo/terminal": "*",
     "@types/react": "^19.3.0"
   },
   "optionalDependencies": {

@@ -8,7 +8,7 @@
  *
  * 与 `daluo doctor` / `daluo ports` 同档：**本地只读、不需要 LLM 凭证**。`--json` 给脚本/文档站用。
  */
-import { assembleTools } from '@daluo/core/internal'
+import { assembleProductTools } from './cli-shared.ts'
 
 export interface ToolsIo {
   out: (line: string) => void
@@ -46,7 +46,7 @@ export async function runToolsCommand(args: readonly string[], io: ToolsIo, opts
   // **真实 boot**：env 用 process.env（与 CLI 其它入口一致 —— DALUO_MCP_SERVERS / DALUO_LSP_SERVERS 都按它装）。
   // LSP/MCP 的**进程**都是按需 spawn（装配只建 manager），所以列目录不会顺手起一堆语言服务器；
   // 结束照旧 `close()` 收干净。
-  const asm = await assembleTools({ cwd: opts.cwd, env: process.env })
+  const asm = await assembleProductTools({ cwd: opts.cwd, env: process.env })
   try {
     const 目录 = 目录自工具们(asm.tools).sort((a, b) => (a.名字 < b.名字 ? -1 : a.名字 > b.名字 ? 1 : 0))
     if (要JSON) {

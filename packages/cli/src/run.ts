@@ -9,6 +9,8 @@
  * 用法：daluo run "<prompt>"  /  daluo chat [--resume <log>]  /  daluo ls  /  daluo mcp
  */
 import { existsSync } from 'node:fs'
+import { autoExtractBoundary } from '@daluo/memory'
+import { createTeamAssembly } from '@daluo/team'
 import { AgentRunner } from '@daluo/core'
 import type { SessionEvent } from '@daluo/core'
 // 事件行的编码器（`stream-json`）：`serializeEvent` 就是会话日志落盘那一个 ⇒ 流与日志逐字相同。
@@ -447,7 +449,7 @@ async function main() {
       onInterruptedTurn: (info) => console.error(interruptedCallsReport(info.calls)),
       enableSubagent: true,
       enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md），同 subagent 主会话开启
-      enableTeam: true, // Agent Teams 对等协作（spec/agent-team.md）——主会话是隐式 Lead
+      teamAssembly: createTeamAssembly(), // Agent Teams 对等协作（spec/agent-team.md）——主会话是隐式 Lead（第 7 刀：引擎在 @daluo/team）
       toolResultsDir: toolResultsDirOf(process.cwd()), // 工具结果溢出产物根（spec/result-budget.md）
       invariants: s.invariants, // 请求不变式检查（缺省关，DALUO_INVARIANTS=1 开）
       cacheBreakpoints: s.cacheBreakpoints, // 显式缓存断点（缺省关，DALUO_LLM_CACHE_BREAKPOINTS=1 开）
@@ -455,7 +457,7 @@ async function main() {
       ...(s.projectDocs ? { projectDocs: s.projectDocs } : {}),
       ...(s.persona !== undefined ? { coreSystem: s.persona.text, personaId: s.persona.id } : {}), // 人格核心 + 记忆归属（--persona 或设置默认人格）
       autoRecall: { store: memory.projects, limit: 5, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, // 自动相关记忆注入（动态 context，项目 scope）
-      autoExtract: { store: memory.projects, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, // 自动记忆提取（run 结束后 LLM 提取四类，spec/a4-memory.md Phase 4/5）
+      autoExtract: autoExtractBoundary({ store: memory.projects, ...(memory.authorization ? { authorization: memory.authorization } : {}) }), // 引擎边界段（@daluo/memory，第 5 刀）：内核保「何时」、引擎管「怎么做」
       env: { cwd: process.cwd() }, // date 由 runner 自动锚定会话起点
     })
 

@@ -41,7 +41,11 @@ export async function externalDeps(): Promise<{
 }> {
   const versions = new Map<string, string>()
   const optional = new Map<string, string>()
-  for (const pkgName of ['cli', 'core', 'cordis', 'cosmokit', 'server']) {
+  // computer-use（2026-11-05 拆出 core 的能力包）：`@trycua/cua-driver` 的 optional 声明跟着它搬了家，
+  // 不进这张清单 ⇒ union 里就没有这条 ⇒ 写回会把 cli 的 optionalDependencies 洗掉（瘦安装语义破坏）。
+  // terminal（2026-11-05 拆出 core 的能力包）：node-pty 的 optional 声明跟着它搬了家，
+  // 与上面 computer-use 那条同款道理——漏了它 union 就缺 node-pty，写回会把瘦安装语义洗掉。
+  for (const pkgName of ['cli', 'computer-use', 'core', 'cordis', 'cosmokit', 'lsp', 'memory', 'server', 'team', 'terminal']) {
     const pkg = JSON.parse(await readFile(join(root, 'packages', pkgName, 'package.json'), 'utf8')) as {
       dependencies?: Record<string, string>
       optionalDependencies?: Record<string, string>

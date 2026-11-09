@@ -22,10 +22,6 @@ export * from './agent/command-stream.ts'
 export * from './agent/orphan-reaper.ts'
 export * from './agent/ports.ts'
 export * from './agent/proc-info.ts'
-export * from './terminal/session.ts'
-export * from './terminal/ansi.ts'
-export * from './terminal/rc.ts'
-export * from './terminal/registry.ts'
 export * from './session/event-log.ts'
 export * from './session/writer-lock.ts'
 export * from './session/log-ref.ts'
@@ -68,6 +64,7 @@ export * from './session/shared-snapshot.ts'
 export * from './plugin/loader.ts'
 export * from './plugin/config.ts'
 export * from './plugin/builtins.ts'
+export * from './plugin/post-edit-diag.ts'
 export * from './plugin/assembly.ts'
 export * from './plugin/ui.ts'
 export * from './plugin/page.ts'
@@ -104,8 +101,6 @@ export * from './session/scheduler/steps/overflow.ts'
 export * from './llm/env.ts'
 export * from './llm/client.ts'
 export * from './llm/error-classify.ts'
-// LSP 自动探测（G2-59：`env.ts` / `manager.ts` 下面那一段已经导出了，这里只补探测表）
-export * from './lsp/detect.ts'
 // 结构化输出（R12）：策展面（index.ts）只挑了三件套；这里按「internal 是超集」的约定整块带上
 // （sdk-surface 那道闸钉着「策展面 ⊆ 内部面」——策展面里有的符号，在这里也必须拿得到）
 export * from './llm/structured.ts'
@@ -120,18 +115,20 @@ export * from './agent/run-registry.ts'
 // 其余（registry 那只带 stop/send/spawn 的手）留在内部门——策展面 ⊆ 内部面这条闸要求这里也能拿到。
 export * from './agent/async-agent.ts'
 // 统一执行态（运行中/已完成/失败/已停止）与四个来源的穷尽映射——页面/服务端不得各写一份文案。
-export { FROM_ASYNC_AGENT, FROM_BACKGROUND, FROM_MEMBER_RUN, TASK_STATUS_LABEL, isTerminal, statusLabel } from './agent/task-status.ts'
+export { FROM_ASYNC_AGENT, FROM_BACKGROUND, FROM_MEMBER_RUN, TASK_STATUS_LABEL, isTerminal, memberRunProse, statusLabel } from './agent/task-status.ts'
 export type { TaskKind, TaskStatus } from './agent/task-status.ts'
-// 团队协作态（spec/agent-team.md）：服务端 /team 端点要读花名册/任务板、/team/claim 要复用同一套 CAS 语义。
-export { LEAD_ID, LEAD_NAME, TEAM_DEFAULTS, TeamError, TeamService } from './agent/team/service.ts'
-// 模块 19（Web 子智能体对话）：成员 → 子会话文件的路径解析（temp 在 tmpdir / seat 在项目 .daluo/seats）。
-export { peerLogFileIn, seatLogFileIn, projectKeyOf } from './agent/team/peer.ts'
-export type { MemberLifecycleStatus, MemberView, TaskQuery, TaskQueryResult, TaskView, TeamServiceOptions, WriteScopeWarning } from './agent/team/service.ts'
+// 团队协作态（spec/agent-team.md）已拆出 core（2026-11-05 第 7 刀，@daluo/team 能力包）：
+// TeamService/LEAD_*/TEAM_DEFAULTS/TeamError 与类型面整体迁包（契约跟搬，不留垫片）——
+// 服务端 /team 端点改从 '@daluo/team' import；内核 runner 只认 RunInput.teamAssembly 注入面。
+// 留在 core 的：team/* 事件 schema（词汇表冻结④）、fold 的 team 投影、team-write-scope（下条，
+// fold 的低层依赖——放 agent/team 就层序倒挂）、路径约定（team-paths，下下条）。
+// 模块 19（Web 子智能体对话）与内核 verifyPromptPersisted 都要成员 → 子会话文件的路径解析
+// （temp 在 tmpdir / seat 在项目 .daluo/seats）——路径是磁盘布局契约，不跟引擎走。
+export { peerLogFile, peerLogFileIn, projectKeyOf, seatLogFileIn, seatsDirOf, setPeersDir, tempPeersDirIn } from './session/team-paths.ts'
 export { isNormalizedWriteScope, normalizeWriteScope, normalizeWriteScopes, scopesOverlap } from './session/team-write-scope.ts'
 export * from './agent/budget.ts'
 export * from './agent/auto-plan.ts'
 export * from './agent/assembly.ts'
-export * from './agent/auto-memory.ts'
 export * from './agent/guardian.ts'
 export * from './agent/escalation.ts'
 export * from './agent/env-scrub.ts'
@@ -152,7 +149,6 @@ export * from './agent/tools/plan.ts'
 export * from './agent/tools/goal.ts'
 export * from './agent/tools/working-directory.ts'
 export * from './agent/tools/subagent.ts'
-export * from './agent/tools/memory.ts'
 export * from './agent/tools/todo.ts'
 export * from './agent/tools/ask-user-question.ts'
 export * from './agent/tools/skill.ts'
@@ -165,7 +161,6 @@ export * from './agent/tools/declare-unverifiable.ts'
 export * from './net/ssrf.ts'
 export * from './net/fetch.ts'
 export * from './net/html.ts'
-export * from './memory/memory.ts'
 export * from './agent/to-llm.ts'
 // 附图上限与计划（刀72：TUI 侧要按**同一份**上限拒绝超大图，不能在壳里再抄一套常量）
 export * from './agent/tool-images.ts'
@@ -174,19 +169,31 @@ export * from './agent/project-docs.ts'
 export * from './agent/request-step.ts'
 export * from './agent/tool-dispatch.ts'
 export * from './agent/policy.ts'
+// computer-use 能力包（2026-11-05 拆出 core）运行时要用的两个件：原子写（cua-apps.json 落盘）与
+// MCP 内容块渲染（CUA 工具结果的图片/文本混排）。显具名列出（不 export *）：McpContentBlock
+// 已经由 mcp/client.ts 再导出进本面，显名遮蔽星号导出，避免二义名。
+export { 原子写文件, 串行写 } from './agent/tools/atomic-write.ts'
+export { describeBlocks, type McpContentBlock } from './mcp/blocks.ts'
+// terminal 能力包（2026-11-05 拆出 core）运行时要用的两个件：会话 spawn 的缺省 shell 探测
+// （registry/session 共用）与 rc 临时目录的清理（rc.ts 卸载 shell 启动现场）。显具名列出
+// （不 export *）：这两个文件其余导出不属于「能力包运行时」这一层，别顺手放大面。
+export { defaultShell } from './agent/tools/shell.ts'
+// memory 能力包（2026-11-05 拆出 core）要用的件：拆词元（session 检索与 memory 召回共用
+// 同一份打分口径——口径分家 = 同一查询两处召回不同）。定义在 session/search-terms.ts（内核）。
+export { splitQueryTerms } from './session/search-terms.ts'
+// memory 能力包（2026-11-05 拆出 core）装配要用的件：授权账本文件读取（restoreMemoryStores
+// 与 env-passthrough 共用——三态 fail-closed 的关键就在这个函数）。
+export { readAuthorizationFile } from './session/project-paths.ts'
+export { 删目录并核实 } from './workspace/delete.ts'
 export * from './mcp/client.ts'
 export * from './mcp/server.ts'
 export * from './mcp/tools.ts'
 export * from './mcp/http.ts'
 export * from './mcp/env.ts'
 export * from './mcp/assembly.ts'
-export * from './lsp/client.ts'
-export * from './lsp/tools.ts'
-export * from './lsp/manager.ts'
-export * from './lsp/env.ts'
-export * from './lsp/diagnostics.ts'
+// LSP 引擎已拆出 core（2026-11-05 第 6 刀，@daluo/lsp 能力包）：client/manager/tools/env/diagnostics
+// 随包走；探测表（detect）与 DiagnosticsProbeFn（plugin/post-edit-diag.ts）见上面各自条目。
 export * from './agent/style-drift.ts'
-export * from './memory/authorization.ts'
 export * from './authorization/ledger.ts'
 export * from './authorization/env-passthrough.ts'
 export * from './authorization/session-grants.ts'

@@ -9,8 +9,8 @@ import { closeInterruptedTurn, type CloseInterruptedTurnResult } from '../sessio
 import { ensureSession } from '../session/lifecycle.ts'
 import type { IgnoredEventInfo, TornTailInfo } from '../session/storage/jsonl.ts'
 import { TokenEstimator } from '../session/token-estimator.ts'
+import { peerLogFileIn, seatLogFileIn } from '../session/team-paths.ts'
 import { 当前工作目录 } from '../session/working-directory.ts'
-import { applyEssenceGate } from '../memory/essence-gate.ts'
 import { 取会话文件态 } from './file-gate.ts'
 import { measureSync } from '../perf/slow.ts'
 import type { ProjectDocs } from './project-docs.ts'
@@ -61,23 +61,15 @@ import { MAX_AUTO_MEMORY_TURN_FACTS } from './context-block.ts'
 import type { LlmClient } from '../llm/client.ts'
 import type { Context } from '@daluo/cordis'
 import type { Tool } from './tool.ts'
-import { extractFlags, extractMemories, recordExtractFailure } from './auto-memory.ts'
 import { SUBAGENT_CHILD_PROMPT } from './system-prompt.ts'
 import { createTurnHeartbeat, type TurnHeartbeatConfig } from './turn-heartbeat.ts'
 import { RepeatCallTracker, describeRepeatStop, type RepeatStop } from './repeat-reminder.ts'
 import { countRepoFiles, shouldAutoPlan } from './auto-plan.ts'
-import type { MemoryLog, MemoryType, PersonaFilter } from '../memory/memory.ts'
-import { personaVisible } from '../memory/memory.ts'
-import { TeamService, LEAD_NAME } from './team/service.ts'
-import { createTeamTools } from './team/tools.ts'
-import { createRunPeer, peerLogFileIn, seatLogFileIn } from './team/peer.ts'
 import { formatGitStatus, readGitFacts } from '../git/facts.ts'
-import { CONVENE_COUNCIL } from './council/names.ts'
 import { BASH, DECLARE_UNVERIFIABLE, EDIT, EXIT_PLAN_MODE, MULTIEDIT, VERIFY_WORK, WRITE_FILE } from './tools/names.ts'
 import { buildVerifierPrompt, createVerifyWorkTool } from './tools/verify.ts'
 import { createDeclareUnverifiableTool } from './tools/declare-unverifiable.ts'
 import { SUBAGENTS_DIR } from './async-agent.ts'
-import { createCouncilCompileTool, createCouncilReconveneTool, createCouncilTool, type CouncilVerdict } from './council/tools.ts'
 
 /** 单次 run 内消费的 queued 回合上限（spec/input-queue.md 决策 2）：没有它，一个持续入队的宿主能让 run 永不返回。 */
 export const MAX_QUEUED_TURNS_PER_RUN = 16
@@ -165,7 +157,6 @@ export interface RunInput {
    * 团队配置覆盖（spec/agent-team.md 约束表）：装配方调成员配额/成员预算等
    * （如 `{ memberBudget: { maxTurns: 50 } }`）。缺省用 TEAM_DEFAULTS。
    */
-  teamConfig?: Partial<import('./team/service.ts').TeamConfig>
   /**
    * 装配 subagent 工具（spec/a3-subagent.md）：主代理可派子代理（独立 session）。默认 false——
    * 子代理 run（subagent 工具内部发起）不设此位 → 子代理无 subagent 工具 → 天然单层防递归。
@@ -296,12 +287,16 @@ export interface RunInput {
   /** 自动相关记忆（动态 context kind=memory）：装配方注入项目记忆 store；request 以当前提问为 query 取 top-N。 */
   autoRecall?: {
     store: {
-      /** 第 4 参是人格过滤（`PersonaFilter`）——人格会话只召回公共 + 自己的记忆。 */
+      /**
+       * 第 4 参是人格过滤——人格会话只召回公共 + 自己的记忆。类型**结构化**：实现在
+       * @daluo/memory 的 `PersonaFilter`（第 5 刀上移），core 按层序不 import 它——
+       * 结构即契约，两边漂移时这里先红（同 MemberRunStatus 的口径）。
+       */
       recallRanked(
         query: string,
-        memoryType?: MemoryType,
+        memoryType?: 'user' | 'feedback' | 'project' | 'reference',
         includeHistory?: boolean,
-        personaFilter?: PersonaFilter,
+        personaFilter?: { persona?: string },
       ): readonly { key: string; content: string }[]
     }
     /** 每轮注入条数上限（缺省 5）。 */
@@ -409,35 +404,76 @@ export interface RunInput {
     onSilent?: (info: { silentMs: number }) => void
     onHardStall?: (info: { hardStallMs: number }) => void
   }
+  /**
+   * 自动记忆提取（spec/a4-memory.md Phase 4/5）——**引擎边界段**（2026-11-05 memory 拆出 core，
+   * 内核边界收敛第 5 刀后的接缝形状）：内核保「何时」（run 结束、心跳看护、已中断跳过），
+   * 「怎么做」（提取 → 精华闸 → 写 `memory/extract` 事件 → 写 store，含授权前置与失败留痕）
+   * 由 `@daluo/memory` 的 `autoExtractBoundary` 装配注入。事件 schema 是内核契约
+   * （词汇表冻结，`vocabulary-freeze.test.ts`）；引擎闭包**保证不抛**（失败自己留痕）。
+   */
   autoExtract?: {
-    store: MemoryLog
-    llm?: LlmClient
     /**
-     * **授权判定**（G4-04 后半）：`MemoryStores.authorization` 由装配方一并传进来——自动提取**也要过闸**
-     * （2026-09-22 自审严重项：此前闸只包住三个记忆工具，撤销后自动写入照旧，「撤销的是通路」不成立）。
+     * `personaId`（人格记忆隔离，master 线汇入）：引擎按它过滤 existingFacts、给写入签名——
+     * 缺省人格（undefined）= 公共记忆口径；来源同 autoRecall 的过滤（RunInput.personaId）。
      */
-    authorization?: (scope: 'projects' | 'global') => { allowed: boolean; reason?: string }
+    run: (ctx: { log: EventLog; llm: LlmClient; signal?: AbortSignal; sessionId: string; personaId?: string }) => Promise<void>
   }
   /**
-   * 装配 Agent Teams 工具面（spec/agent-team.md）：对等协作 6 工具 + peer 执行器。默认 false。
+   * **团队与议会装配**（**注入面**，2026-11-05 第 7 刀拆出 core——引擎在 @daluo/team 能力包）。
    *
    * 与 subagent 的「子 run 不 enable」单层防线不同——peer 必须**保留**团队工具面，故
    * 防递归改由 `teamDepth` 承担（超限时 spawn_teammate 不注册）。
+   *
+   * 接缝分工（同⑤⑥的形状）：内核管「工具面何时挂、taskSources 怎么回填、同实例怎么复用」；
+   * 包管「怎么建 TeamService / runPeer 闭包 / 六工具 + 三议会工具」。peer 的嵌套 run 仍是
+   * **本 runner 的 this.run**——包在装配闭包里拿到它（`TeamAssemblyInput.createFor` 的入参），
+   * 所以 peer 继承能力面、深度 +1、同 Root 日志这些语义一个字不变。
+   *
+   * `enableTeam` / `teamConfig` / `teamService` / `onTeamService` 老入参随引擎走了：
+   * 载体改传 `teamAssembly`（`createTeamAssembly(...)` 产出，@daluo/team）；peer 场景的
+   * 实例复用由 `assembly.service` 表达（同 `teamService` 语义）。`teamDepth` / `teamName`
+   * 是 run 级事实（防递归 + caller 身份），留内核。
    */
-  enableTeam?: boolean
-  /** 组队深度（缺省 0=Root/Lead；peer=1）。≥ TEAM_MAX_DEPTH 时 spawn_teammate 不注册。 */
+  teamAssembly?: TeamAssembly
+  /** 组队深度（缺省 0=Root/Lead；peer=1）。≥ 上限时 spawn_teammate 不注册（上限值在 @daluo/team）。 */
   teamDepth?: number
   /** 当前成员在团队中的名字（缺省 lead）——作工具调用的 caller（授权判据）。 */
   teamName?: string
-  /**
-   * 复用的团队服务（peer 场景由 Root 注入）。
-   *
-   * **为何必须复用**：团队三件套落 **Root Session 日志**（对齐 dsh）——所有成员须绑同一份
-   * Root log，否则 A 建的任务 B 看不到，「共享任务板」名存实亡。Root 自己不传（用本会话 log 自建）。
-   */
-  teamService?: TeamService
-  /** Root 自建 TeamService 后回调一次（peer 复用注入实例，不回调）：`/team` 的「运行中」只能来自它。 */
-  onTeamService?: (service: TeamService) => void
+}
+
+/**
+ * 团队装配注入面（@daluo/team 的 `TeamAssembly` 结构同构——内核只认这份合同，不 import 引擎）。
+ * `createFor` 由包实现：拿到 runner 的 this.run（peer 嵌套）与事件注记器后，产出要挂的工具面。
+ * `service` 是包侧的可变槽——Root 的 createFor 构造后才有值；peer 复用注入实例（不再构造）。
+ * 载体的服务回调（旧 `onTeamService`）不在这份合同上：包的 `createTeamAssembly({ onService })`
+ * 在构造处自己回调（对齐旧语义「Root 建服务才回调一次，peer 不回调」）。
+ */
+export interface TeamAssembly {
+  /** 团队服务实例（createFor 构造后可读；`/team` 面板与 taskSources 都从它读）。 */
+  service: unknown
+  /** 在 run 装配期调用：返回要注册的工具面（六 team 工具 + 三议会工具）。 */
+  createFor: (ctx: TeamAssemblyContext) => Tool[]
+}
+
+/** createFor 的入参——内核递给引擎的 run 级事实。 */
+export interface TeamAssemblyContext {
+  /** 本 run 的会话日志（TeamService 的真相源 + 议会裁决的读取点）。 */
+  log: EventLog
+  /** peer 的嵌套执行器（this.run 的薄包装——引擎按需下传深度/继承面）。 */
+  runPeer: (input: {
+    name: string; prompt: string; logFile: string; model?: string; signal?: AbortSignal
+    depth: number; kind: 'temp' | 'seat'; parentToolCallId?: string
+  }) => Promise<string>
+  /** 串行事件注记器（团队事件走同一条链，防并行 tool-call 撞 seq）。 */
+  appendEvent: (event: unknown) => Promise<void>
+  /** 从磁盘重读 peer 会话验证初始 prompt 落盘（不信任内存态；缺 kind 按临时成员路径读）。 */
+  verifyPromptPersisted: (name: string, prompt: string, kind?: 'temp' | 'seat') => Promise<boolean>
+  /** caller 身份（授权判据）与当前深度。 */
+  caller: string
+  depth: number
+  /** 席位/临时成员会话路径解析（路径约定在内核 team-paths；项目根是 run 级事实）。 */
+  seatLogFile: (authority: string) => string
+  tempLogFile: (name: string) => string
 }
 
 // 对外产物与结束原因搬到了 `run-output.ts`（纯声明，刀50 顺手把 runner 从预算 ceiling 上挪下来）：
@@ -809,154 +845,98 @@ export class AgentRunner {
     // peer 与 subagent 的关键差别——peer **保留**团队工具面（否则 mailbox/taskboard 无消费者，
     // Teams 退化成 subagent），故防递归不靠「子 run 不 enable」，而靠 teamDepth
     // （超限时 spawn_teammate 不注册，见 team/tools.ts）。
-    if (input.enableTeam) {
+    // 团队与议会（第 7 刀拆出 core）：引擎在 @daluo/team——内核只认注入面（工具面何时挂、
+    // taskSources 怎么回填、同实例复用怎么表达）。runPeer 闭包（peer 的嵌套 this.run + 装配
+    // 继承 80 行）与 TeamService 构造、六工具 + 三议会工具全在包的 createFor 里。
+    if (input.teamAssembly) {
       const depth = input.teamDepth ?? 0
-      const teamName = input.teamName ?? LEAD_NAME
-      // 席位会话的项目级落点（决策 28）：跨进程持久——常设编制不该每重启一次忘光。
-      // 临时成员留在 tmpdir（用完散伙，不往项目里攒垃圾），但**按项目分桶**（决策 29）：
-      // peer 按名寻址，共用一个全局目录会让两个项目里的同名成员读写同一份会话（上下文泄漏）。
+      const caller = input.teamName ?? 'lead'
+      // 席位/临时成员会话路径（决策 28/29）：项目级持久 / tmpdir 按项目分桶——路径约定在
+      // 内核（session/team-paths.ts），项目根是 run 级事实，由这里递给引擎。
       const projectDir = input.env?.cwd ?? process.cwd()
       const seatLogFile = (authority: string): string => seatLogFileIn(projectDir, authority)
       const tempLogFile = (name: string): string => peerLogFileIn(projectDir, name)
-      let bound = input.teamService
-      if (!bound) {
-        // 延迟绑定：runPeer 闭包引用 service，而 service 的构造又需要 spawnPeer——互为依赖。
-        // 但 spawnPeer 只在工具被真正调用后才执行，那时 bound 必已赋值（下述 throw 表达该不变量）。
-        const runPeer = createRunPeer({
-          depth,
-          seatLogFile,
-          tempLogFile,
-          run: async ({ name, prompt, depth: peerDepth, logFile, model, signal, kind, parentToolCallId }) => {
-            const service = bound
-            if (!service) throw new Error('team: runPeer 在 TeamService 就绪前被调用（不可达）')
-            const result = await this.run({
-              prompt,
-              sessionId: `peer-${name}`,
-              logFile,
-              // 异构议事会（spec 决策 9）：成员可跑在与会话不同的模型上（同模型自审等于没审）。
-              llm: model ? input.llm.withModel(model) : input.llm,
-              decision: input.decision,
-              tools: input.tools,
-              // 成员运行预算（spec/budget.md）：防成员跑飞（实测 24 分钟/213 次工具调用）
-              budget: service.memberBudget,
-              // 成员专属中断信号（spec 决策 19 interrupt_agent）：成员可被单独叫停，
-              // 而非只能靠 Lead 的 signal 连带取消。
-              ...(signal ? { signal } : {}),
-              enableTeam: true, // peer 保留团队工具面
-              teamDepth: peerDepth, // = 上一级 +1，超限则 spawn_teammate 不注册
-              teamName: name,
-              // 成员是**嵌套运行**：它的产出回给 Lead，完成声明由 Lead 负责（同子代理）。
-              // 验证核验仍继承——成员改过代码同样必须有成功通过的验证（这正是「成员敷衍」的堵口）。
-              requireGoalCompletion: false,
-              teamService: service, // ★ 同一实例 → 同一 Root 日志（共享花名册/任务板）
-              // ── 装配继承（spec 决策 15 / 审计 A6）──
-              // 成员是**对等协作者**，能力面应与 Lead 一致；缺一项都会造成「同一产品内
-              // 成员与 Lead 行为不一致」——例如没有 env 就不知道自己工作目录（系统提示残缺），
-              // 没有 askUser 就永远无法请求权限确认（只能失败）。
-              ...(input.env ? { env: input.env } : {}),
-              ...(input.skills ? { skills: input.skills } : {}),
-              ...(input.askUser ? { askUser: input.askUser } : {}),
-              // 结构化权限确认同样继承（成员与 Lead 能力面应当一致）：否则成员永远只能走布尔旧路，
-              // 「改后批准」与「本会话总是允许」在主代理可用、在成员身上消失。
-              ...(input.askPermission ? { askPermission: input.askPermission } : {}),
-              ...(input.sessionGrants ? { sessionGrants: input.sessionGrants } : {}),
-              // 来源（S-06；`spec/permission-provenance.md` 决策 2）：成员与子代理**同一形状**、只换 kind
-              // （对等协作者不是从属执行体——闭集三态正是为此）。成员名即身份，`peer-<name>` 是它的会话 id。
-              // `parentToolCallId` 由派它的那次 `spawn_teammate` / `wake_member` 调用注入，拿不到就不带。
-              permissionOrigin: {
-                kind: 'teammate',
-                agentId: name,
-                childSessionId: `peer-${name}`,
-                parentSessionId: input.sessionId,
-                ...(parentToolCallId ? { parentToolCallId } : {}),
-              },
-              ...(input.askQuestion ? { askQuestion: input.askQuestion } : {}),
-              // autoRecall 继承（成员应能召回项目约定，否则看不到项目记忆）；
-              // autoExtract **刻意不继承**：成员是「被派活的执行体」不是会话终结点——
-              // 若继承，3 个成员 = 3 次额外 LLM 提取，且写入的是半成品上下文提取的记忆
-              // （与 Lead 的提取重复/冲突）。记忆提取由 Lead 在 run 末尾统一做。
-              ...(input.autoRecall ? { autoRecall: input.autoRecall } : {}),
-              ...(input.extraSystem ? { extraSystem: input.extraSystem } : {}),
-              // G5-57：成员/席位换了模型 ⇒ 同样按**子模型的窗口**重算压缩预算
-              ...((() => { const c = childCompactBudget(input.compact, model, input.compactForModel); return c !== undefined ? { compact: c } : {} })()),
-              ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),
-              ...(input.cacheBreakpoints ? { cacheBreakpoints: true } : {}),
-              ...(input.invariants ? { invariants: true } : {}), // 请求不变式检查继承（同 toolResultsDir）
-              ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 子运行继承项目规范（同 toolResultsDir）
-              // 人格核心继承（同 projectDocs）：成员与 Lead 是同一个人格（能力面一致，spec 决策 15）。
-              ...(input.coreSystem ? { coreSystem: input.coreSystem } : {}),
-              // 人格记忆归属继承：成员写的记忆带同一个人格签名，否则成员与 Lead 的记忆互相不可见。
-              ...(input.personaId !== undefined ? { personaId: input.personaId } : {}),
-              // 成员执行对 UI 可见（不静默）——**带归属**（刀73）：成员是与 Lead 并行的另一个会话，
-              // 不加归属时屏上就是「Lead 自己在跑一堆命令」。
-              ...(input.onToolCall
-                ? { onToolCall: (e: { toolCallId: string; toolName: string; summary: string }) => input.onToolCall?.({ ...e, agent: { kind: 'teammate' as const, id: name, label: name } }) }
-                : {}),
-              ...(input.onToolResult
-                ? { onToolResult: (e: { toolCallId: string; toolName: string; ok: boolean; summary: string; preview: string }) => input.onToolResult?.({ ...e, agent: { kind: 'teammate' as const, id: name, label: name } }) }
-                : {}),
-              ...(input.onTruncated ? { onTruncated: input.onTruncated } : {}),
-              // 「比代码新」的条目被跳过也告知（成员会话同样是真会话，G3-19）
-              ...(input.onIgnored ? { onIgnored: input.onIgnored } : {}),
-              // 成员会话同样可能有上一轮没跑完的调用（`G3-16`）
-              ...(input.onInterruptedTurn ? { onInterruptedTurn: input.onInterruptedTurn } : {}),
-              ...(input.tokenEstimator ? { tokenEstimator: input.tokenEstimator } : {}),
-            })
-            return result.reply // 成员产出回流 Lead（spawn_teammate 工具回显）
-          },
-        })
-        bound = new TeamService(log, {
-          ...input.teamConfig,
-          spawnPeer: runPeer,
-          // 团队事件走**同一条**串行链（annotator）——否则与主会话其它写入方并发撞 seq。
-          appendEvent: (event) => annotator(event as EventBody),
-          // 落 active 前的门禁（对齐 dsh checkpointInitialPrompt）：**从磁盘重读** peer 会话，
-          // 确认初始 prompt 真在里面——不信任内存态，防「说 active 了但 prompt 没落盘」。
-          verifyPromptPersisted: async (name, prompt, kind) => {
-            // 席位与临时成员会话落点不同（决策 28/29）——探针须按 kind 去对应路径读
-            const peerLog = await EventLog.restore(kind === 'seat' ? seatLogFile(name) : tempLogFile(name))
-            return peerLog.snapshot().some((e) => e.type === 'message/user' && e.content === prompt)
-          },
-        })
-        input.onTeamService?.(bound)
-      }
-      registry.registerMany(createTeamTools({ service: bound, caller: teamName, depth }))
-      taskSources.members = bound // task_list 的成员来源（enableTeam 才有）
-      // 议会审议（spec/council.md）：**长在 team 之上**——席位就是成员，
-      // 故仅在 enableTeam 时装配（否则 convened 的席位无从 spawn）。
-      registry.register(
-        createCouncilTool({
-          service: bound,
-          caller: teamName,
-          seatLogFile, // 场末压缩用（席位会话路径——项目级持久，决策 28）
-        }),
-      )
-      // 执行失败复议（决策 14）：把失败回执喂回议会重审——只读编排，不改任务板
-      registry.register(
-        createCouncilReconveneTool({
-          service: bound,
-          caller: teamName,
-          seatLogFile,
-        }),
-      )
-      // 议会裁决 → 任务板（spec/council.md 决策 12）：**显式**编译动作，不藏在评审工具里。
-      // 裁决从**会话日志**读（它就是 convene_council 的 tool/result 输出）——不为已记录的事实再造事件。
-      registry.register(
-        createCouncilCompileTool({
-          service: bound,
-          caller: teamName,
-          lastVerdict: () => {
-            const calls = [...log.state.toolCalls.values()]
-            for (let i = calls.length - 1; i >= 0; i -= 1) {
-              const c = calls[i]!
-              if (c.toolName !== CONVENE_COUNCIL) continue
-              const out = c.output as { verdict?: CouncilVerdict } | undefined
-              if (out !== undefined && out !== null && typeof out === 'object' && out.verdict !== undefined) return out.verdict
-            }
-            return undefined
-          },
-        }),
-      )
+      const assemblyTools = input.teamAssembly.createFor({
+        log,
+        caller,
+        depth,
+        seatLogFile,
+        tempLogFile,
+        appendEvent: (event) => annotator(event as EventBody),
+        verifyPromptPersisted: async (name, prompt, kind) => {
+          const peerLog = await EventLog.restore(kind === 'seat' ? seatLogFile(name) : tempLogFile(name))
+          return peerLog.snapshot().some((e) => e.type === 'message/user' && e.content === prompt)
+        },
+        runPeer: async ({ name, prompt, logFile, model, signal, depth: peerDepth, kind, parentToolCallId }) => {
+          // peer 的嵌套 run：this.run 在内核——引擎经此闭包复用它（peer 保留团队工具面、
+          // 深度 +1、同实例复用、装配继承全在下面这段，行为与拆前逐字一致）。
+          const service = input.teamAssembly?.service
+          if (service === undefined || service === null) throw new Error('team: runPeer 在 TeamService 就绪前被调用（不可达）')
+          const result = await this.run({
+            prompt,
+            sessionId: `peer-${name}`,
+            logFile,
+            // 异构议事会（spec 决策 9）：成员可跑在与会话不同的模型上（同模型自审等于没审）。
+            llm: model ? input.llm.withModel(model) : input.llm,
+            decision: input.decision,
+            tools: input.tools,
+            // 成员运行预算（spec/budget.md）：防成员跑飞（实测 24 分钟/213 次工具调用）
+            budget: (service as { memberBudget: import('./budget.ts').RunBudget }).memberBudget,
+            // 成员专属中断信号（spec 决策 19 interrupt_agent）：成员可被单独叫停。
+            ...(signal ? { signal } : {}),
+            teamAssembly: input.teamAssembly, // peer 保留团队工具面（引擎按 depth 判防递归）
+            teamDepth: peerDepth, // = 上一级 +1，超限则 spawn_teammate 不注册
+            teamName: name,
+            // 成员是**嵌套运行**：产出回给 Lead，完成声明由 Lead 负责（同子代理）。
+            requireGoalCompletion: false,
+            // ── 装配继承（spec 决策 15 / 审计 A6）──成员与 Lead 能力面一致：
+            ...(input.env ? { env: input.env } : {}),
+            ...(input.skills ? { skills: input.skills } : {}),
+            ...(input.askUser ? { askUser: input.askUser } : {}),
+            ...(input.askPermission ? { askPermission: input.askPermission } : {}),
+            ...(input.sessionGrants ? { sessionGrants: input.sessionGrants } : {}),
+            // 来源（S-06）：成员名即身份，`peer-<name>` 是它的会话 id。
+            permissionOrigin: {
+              kind: 'teammate',
+              agentId: name,
+              childSessionId: `peer-${name}`,
+              parentSessionId: input.sessionId,
+              ...(parentToolCallId ? { parentToolCallId } : {}),
+            },
+            ...(input.askQuestion ? { askQuestion: input.askQuestion } : {}),
+            // autoRecall 继承；autoExtract **刻意不继承**（成员是执行体不是会话终结点——
+            // 3 成员 = 3 次重复提取，记忆提取由 Lead 在 run 末尾统一做）。
+            ...(input.autoRecall ? { autoRecall: input.autoRecall } : {}),
+            ...(input.extraSystem ? { extraSystem: input.extraSystem } : {}),
+            // G5-57：成员/席位换了模型 ⇒ 按子模型的窗口重算压缩预算
+            ...((() => { const c = childCompactBudget(input.compact, model, input.compactForModel); return c !== undefined ? { compact: c } : {} })()),
+            ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}),
+            ...(input.cacheBreakpoints ? { cacheBreakpoints: true } : {}),
+            ...(input.invariants ? { invariants: true } : {}),
+            ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}),
+            // 人格核心继承（同 projectDocs，master 人格线）：成员与 Lead 是同一个人格（能力面一致，spec 决策 15）。
+            ...(input.coreSystem ? { coreSystem: input.coreSystem } : {}),
+            // 人格记忆归属继承：成员写的记忆带同一个人格签名，否则成员与 Lead 的记忆互相不可见。
+            ...(input.personaId !== undefined ? { personaId: input.personaId } : {}),
+            // 成员执行对 UI 可见（不静默）——带归属（刀73）。
+            ...(input.onToolCall
+              ? { onToolCall: (e: { toolCallId: string; toolName: string; summary: string }) => input.onToolCall?.({ ...e, agent: { kind: 'teammate' as const, id: name, label: name } }) }
+              : {}),
+            ...(input.onToolResult
+              ? { onToolResult: (e: { toolCallId: string; toolName: string; ok: boolean; summary: string; preview: string }) => input.onToolResult?.({ ...e, agent: { kind: 'teammate' as const, id: name, label: name } }) }
+              : {}),
+            ...(input.onTruncated ? { onTruncated: input.onTruncated } : {}),
+            ...(input.onIgnored ? { onIgnored: input.onIgnored } : {}),
+            ...(input.onInterruptedTurn ? { onInterruptedTurn: input.onInterruptedTurn } : {}),
+            ...(input.tokenEstimator ? { tokenEstimator: input.tokenEstimator } : {}),
+          })
+          return result.reply // 成员产出回流 Lead（spawn_teammate 工具回显）
+        },
+      })
+      registry.registerMany(assemblyTools)
+      // task_list 的成员来源（有团队装配才有）：listBackgroundMembers 的形状由 task-list 的
+      // 结构类型钉住（与 @daluo/team 的同名方法结构兼容）。
+      taskSources.members = input.teamAssembly.service as { listBackgroundMembers(): { name: string; status: 'running' | 'completed' | 'failed' | 'interrupted'; reply?: string }[] }
     }
     // skill 工具（spec/skill.md）：有候选才装配（无技能 = 模型看不到，免空转）。
     // 只依赖 registry，来源（文件系统/远程/MCP）对 runner 透明。
@@ -1164,60 +1144,18 @@ export class AgentRunner {
      * 抽成函数是为了让它跑在**心跳**的看护下（`P0-03` 第四件）——这一段是非协作 await。
      */
     const 边界段 = async (log: EventLog, signal: AbortSignal | undefined): Promise<void> => {
-      // 自动记忆提取（spec/a4-memory.md Phase 4/5）：run 结束后 LLM 提取四类记忆写入 store。
-      // 静默：LLM/解析/写入失败不阻断 run（自动提取是旁路增强，非主循环真相）。
       // **已中断就跳过**（2026-09-16 真跑查实）：旁路增强不该在用户按下「停止」之后再花一次
       // LLM 调用——既花 token，又把界面吊在"运行中"（服务端会等它跑完才回 /chat）。
       if (input.autoExtract && signal?.aborted !== true) {
-        // **授权闸前置**（2026-10-19）：撤销后连提取的 LLM 调用都不该发生——此前检查在提取之后，
-        // 仍会烧一次调用并把会话内容发出去。撤销时也不落 `memory/extract`（那次提取根本没发生）。
-        if (input.autoExtract.authorization?.('projects').allowed === false) return
+        // 引擎边界段（@daluo/memory 注入，spec/a4-memory.md Phase 4/5）：授权前置、LLM 提取、
+        // 精华闸、写 `memory/extract` 事件、写 store、失败留痕全在引擎闭包里（**保证不抛**）。
+        // 静默：引擎失败不阻断 run（自动提取是旁路增强，非主循环真相）。
         try {
-          const 提取结果 = await extractMemories({
-            llm: input.autoExtract.llm ?? input.llm,
-            messages: log.state.messages,
-            // **人格记忆隔离**：给 LLM 看的「已有事实」同样按人格过滤——否则人格会话会看到别人格的
-            // 记忆、据此写重复/冲突条目（且提取结果可能反过来覆盖公共记忆）。
-            existingFacts: [...input.autoExtract.store.state.facts.values()].filter((f) => personaVisible(f, { persona: input.personaId })),
-            ...(signal ? { signal } : {}),
-          })
-          // **知识准入闸**（G4-01）：LLM 的 `admit` 只是**意见**，过闸才写（答不出「可迁移到哪」的降级为 reject）；
-          // `supersede` 走 `forget(supersededBy)`——旧条目**封口不删**。**fail-closed**：解析失败 ⇒ 一条都不写，绝不回退原始产出。
-          const { admitted, rejected } = applyEssenceGate(提取结果.memories)
-          // **闸的裁决留痕**（G4-01 自审中项）：拒绝理由此前只在内存里，产物里看不出「为什么没记住」。
-          // `ignorable: true`（纯诊断，不进 fold）；**空的三种成因各记各的**（2026-10-23，`extractFlags` 是唯一映射）。
-          // **usage/model（`P1-39` 步一）**：提取是旁路 LLM 调用，此前它的账不在任何日志里 ⇒ `daluo usage` 系统性少算它。
-          await log.append({
-            sessionId,
-            seq: log.nextSeq(),
-            ts: new Date().toISOString(),
-            type: 'memory/extract',
-            ignorable: true,
-            admitted: admitted.map((m) => m.key),
-            rejected: rejected.map((r) => ({ key: r.key, reason: r.reason })),
-            ...(admitted.some((m) => m.action === 'supersede') ? { superseded: admitted.filter((m) => m.action === 'supersede').map((m) => m.supersedesKey ?? '') } : {}),
-            ...extractFlags(提取结果.形状),
-            ...(提取结果.usage === undefined ? {} : { usage: 提取结果.usage }), ...(提取结果.model === undefined ? {} : { model: 提取结果.model }),
-          })
-          // 出处 = **提取那一刻的最后一条事件**（不是 run 开头算一次的数：那样新会话恒为 1、续跑是上轮末条）
-          const 来源 = { kind: 'session' as const, sessionId, seq: log.snapshot().at(-1)?.seq ?? 1 }
-          for (const m of admitted) {
-            // **来源**（G4-19）：自动提取是 `auto` 渠道 ⇒ 必须指向会话证据（会话 id + 提取时的游标位）。
-            // 闸在 `remember` 里：给它一个 `{kind:'user'}` 会被拒（模型自己总结的东西不能借用户的名义过关）。
-            await input.autoExtract.store.remember({
-              key: m.key, content: m.content, memoryType: m.memoryType as never, confidence: m.confidence,
-              source: 'auto',
-              origin: 来源,
-              // **人格归属**：人格会话自动提取的记忆带该人格签名；缺省会话不带（公共记忆）。
-              ...(input.personaId !== undefined ? { persona: input.personaId } : {}),
-            })
-            // 取代：把被取代的旧条目**封口**（正文保留、可审计）。旧 key 不存在时跳过（LLM 可能记错 key）。
-            if (m.action === 'supersede' && m.supersedesKey !== undefined && input.autoExtract.store.state.facts.get(m.supersedesKey) !== undefined) {
-              await input.autoExtract.store.forget({ key: m.supersedesKey, reason: 'resolved', supersededBy: m.key, ...(input.personaId !== undefined ? { persona: input.personaId } : {}) })
-            }
-          }
-        } catch (error) {
-          await recordExtractFailure(log, sessionId, error) // 静默不阻断，但**不留零痕迹**（评审 P2）
+          // personaId 递给引擎：existingFacts 过滤 + 写入签名都在引擎闭包里（人格记忆隔离，
+          // spec/a4-memory.md 演进节）——master 的过滤逻辑随⑤的接缝反转进了 @daluo/memory。
+          await input.autoExtract.run({ log, llm: input.llm, sessionId, ...(input.personaId !== undefined ? { personaId: input.personaId } : {}), ...(signal ? { signal } : {}) })
+        } catch {
+          /* 兜底静默：引擎契约是不抛；真抛了也不该让 run 失败（旁路增强非真相） */
         }
       }
     }

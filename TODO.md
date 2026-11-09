@@ -821,6 +821,148 @@
 
 ## 待办（重构欠账——代码质量收敛）
 
+- [x] **内核边界收敛①：eval harness 搬出 core**（2026-11-05，架构审计第 1 刀）—— **已落**。
+  - **判据**：「删掉它，agent 还能不能跑完一轮」——eval 删了照跑，是仓级工具（唯一消费者 `scripts/run-evals.ts`）；
+    core 契约面（`index.ts` / `internal.ts` / `api-surface.json`）对它零引用（审计时逐项核实）。
+  - **落法**：`packages/core/src/eval/{harness,case}.ts` → `scripts/eval/`（git mv）；判据随迁
+    `packages/core/test/eval/harness.test.ts` → `packages/core/test/scripts/eval-harness.test.ts`
+    （与 module-hygiene.test.ts 同款的 scripts 判据位）；`run-evals.ts` 改引 `./eval/harness.ts`；
+    side-channel / corruption-policy 两注册表**摘除** eval 条目（扫描面 = 第一方包 src，搬进 scripts/
+    后与 record-session-fixture.ts 等仓级脚本同分类），spec 侧 `eval-harness.md` 补演进、
+    `corruption-policy.md`（19→18 文件）与 `side-channel-fail-safe.md` 各补演进。
+  - **验证**：`npm run check` 全绿（typecheck + 全套闸 + vitest 6000+ 条）；eval 判据 12 条全过 +
+    `npm run eval` 三条用例全过（提示规模 1921/1807/2046，均在基线上界内；与 spec 旧记 1926/1811/2051
+    差 ~5 token 是 worktree 路径更短所致——cwd 嵌进系统提示，非回归）。
+- [x] **内核边界收敛②：computer-use 拆成能力包**（2026-11-05，架构审计第 2 刀）—— **已落**。
+  - **判据**：同①——CUA 删了照跑（env 门 `DALUO_COMPUTER_USE` 缺省 off ⇒ 装配返回 undefined），
+    桌面控制是**偏好**不是正确性。拆成 plugin 不成立（TUI 消费 `cuaConsent.setAsk`、server 也要
+    装配）⇒ 形态是 core 与 server 之间的**能力包**：层序 `core → computer-use → server/cli`。
+  - **落法**：`packages/core/src/computer-use/cua-driver.ts` → `packages/computer-use/`（git mv，
+    687 行）；新入口 `createComputerUseForWorkspace` 收口目录约定（cua-images / cua-apps.json）；
+    core `internal.ts` 补两条**显名**导出（原子写 + describeBlocks/McpContentBlock——显名遮蔽
+    mcp/client.ts 已再导出的二义名）；三载体接线（cli-shared setupSession / cli mcp / server
+    buildTools+switchRoot+close）；`@trycua/cua-driver` 的 optional 声明**跟包走**（`scripts/build.ts`
+    的 union 清单加 computer-use——漏了它构建写回会把 cli 的 optionalDependencies 洗掉，
+    `build-externals.test.ts` 两条红证抓到后补）；架构闸 layerOrder 插入 + notes 登记第 2 刀；
+    spec 侧 `mcp-client.md` 补演进节、`tech-stack.md` 可选依赖节补声明家搬迁、
+    `source-budget.json` server.ts 入账（4632→4649，按根缓存装配的载体接线）。
+  - **验证**：`npm run check` 全绿（6024 条）；P0 层序闸红证——临时摘 layerOrder 声明 ⇒
+    `[undeclared-package]` 两条红（来源包/目标包各一），恢复后 exit 0。行为不变承诺：env 门、
+    目录约定、瘦安装语义（optional + 缺包 fail loud 指路）逐字保留；MCP 暴露面与 agent 面同源
+    （`daluo mcp` 与 run/chat 共用同款装配——声称有 X 就真拿得到 X）。
+- [x] **内核边界收敛③：terminal 拆成能力包**（2026-11-05，架构审计第 3 刀）—— **已落**。
+  - **判据**：同①——terminal 删了照跑（`bash` 记不住 `cd`，但一轮 agent 照样能完），终端是偏好
+    不是正确性。形态是能力包而非 plugin：server 的网页面板直接消费 `TerminalRegistry`（HTTP
+    载体不走 plugin 机制），模型侧工具与面板会话共用同一份会话机制 ⇒ 层序
+    `core → computer-use → terminal → server/cli`。
+  - **契约跟搬**（用户拍板）：core 公开面 26 个终端符号（TerminalRegistry / TerminalSession /
+    ansi 四件 / rc 四件 + 全部类型）整体迁至 `@daluo/terminal`，**不留垫片**——api-surface.json
+    快照 diff 401→375（纯删除）；唯一 SDK 消费者 `server.ts` 同 commit 改 import。
+  - **落法**：`packages/core/src/terminal/`（七文件 1985 行）→ `packages/terminal/src/`，
+    `agent/tools/terminal.ts`（231 行）→ `packages/terminal/src/tool.ts`（git mv ×14 含六份判据）；
+    core `internal.ts` 摘 4 行 `export *`、补 2 条显名导出（`defaultShell` / `删目录并核实`）；
+    三载体接线（cli setupSession / cli mcp 暴露面同源 / server buildTools——agent 面常驻）；
+    node-pty 与 `@xterm/headless` 的声明跟包走（core 依赖面只剩 cordis+zod）；
+    `externalDeps()` union 清单加 terminal、cli manifest 的 `@daluo/terminal` 落 devDependencies；
+    **全仓结构门**（「沙箱只有一处缝隙」）从 terminal-tool.test.ts 移入 core 的
+    sandbox-cloud.test.ts 并扩射程到六包 src（仓级判据留在 core），包内另立包内版
+    （session.ts 是包里唯一 sandboxLaunch 消费者）；三张注册表扫描面补 computer-use + terminal
+    （第 2 刀的盲区一并补上）；spec 侧 web-terminal.md 演进节 + tech-stack.md + source-budget 改址。
+  - **验证**：`npm run check` 全绿（527 文件 / 6025 条）；P0 层序闸红证——摘 layerOrder 里
+    terminal ⇒ `[undeclared-package]` 两条红，恢复后 exit 0。自然触发红证四条：预算棘轮 2
+    （server.ts +5 接线、session.ts 改址需注记）、模块卫生 1（@xterm/headless 幽灵依赖——
+    原先蹭 core 声明）、build-externals / build-sdk-manifest 3（node-pty 版本真源搬家 + SDK
+    optional 面为空的新事实），全部按口径修后转绿。行为不变：terminal 工具仍常驻装配（agent
+    面、MCP 面、server 面三处同有）；PTY 缺失时 fail loud 指路 bash 的语义逐字保留。
+- [x] **内核边界收敛④：事件词汇表冻结**（2026-11-05，架构审计第 4 刀）—— **已落**。
+  - **判据**：SessionEvent 的 type 集合是内核契约的收口点——第 ⑤ 刀要拆 memory 引擎
+    （`memory/extract` 事件留内核、引擎下沉），词汇表先冻结再动引擎，拆的时候才不会顺手漂移
+    （漏事件 = fold 缺账；多事件 = 契约膨胀，每个 type 都是读侧永远的债）。
+  - **落法**：`packages/core/test/session/event/vocabulary-freeze.test.ts`——**双向集合冻结**
+    （非只数数：多一条红「契约膨胀」、少一条红「旧日志读不回」，防静默换词）；基线 45 条
+    2026-11-05 冻结时点从 `SESSION_EVENT_TYPES`（union 派生，单一来源）逐字誊抄；
+    第三条用例钉基线自身健全（45 条/无重复/已排序——表塌了或抄错了比对就是假绿）；
+    变更账随行（动表必须同 commit 留 why）。新事件入表三步：spec 演进节 + 基线更新 +
+    变更账；退役要先给迁移/兼容故事。
+  - **验证**：红证双向（规则必红过）——联合塞 `zzz/gate-proof` ⇒ 红「冒出了基线外的 type」；
+    静默删 `command/done` ⇒ 红「少了基线里的 type…旧日志读不回」；恢复后 3/3 绿。
+    `npm run check` 全绿。spec/session-event.md 补「事件词汇表冻结」演进节。
+- [x] **内核边界收敛⑤：memory 引擎拆成能力包**（2026-11-05，架构审计第 5 刀）—— **已落**。
+  - **判据**：「删掉它 agent 还能不能跑完一轮」——memory 整个删掉照跑（`enableMemory=false` /
+    不注入 `autoExtract` 即此状态的持续验证），记忆是旁路增强不是正确性 ⇒ 引擎整体下沉
+    `@daluo/memory`（与②③不同：非 plugin，server 网页面板直连消费，形态是 core↔server
+    之间的能力包，同第 2 刀口径）。
+  - **落法**：**拆分线四样留内核**——①`memory/extract` 事件 schema（SessionEvent 词汇表，
+    ④已冻结）；②`splitQueryTerms`（session 检索与 memory 召回共用打分口径，分家 = 同一查询
+    两处召回不同，`core/src/session/search-terms.ts`）；③设置键名 + 授权账本读取
+    （`MEMORY_GRANTS_SETTING_KEY` 归 `authorization/ledger.ts`——键 = 设置文件格式 = 内核契约；
+    判定逻辑 `memoryAccessFrom` 归引擎）；④路径约定（projectMemoryFile/globalMemoryFile 留
+    project-paths）。**接缝反转**：`RunInput.autoExtract` 改引擎边界段
+    `{ run(ctx) => Promise<void> }`（`autoExtractBoundary` 闭包注入，全程 catch 保证不抛）——
+    内核保「何时」（run 结束/心跳看护/中断跳过），引擎管「怎么做」。**契约跟搬**（同③口径）：
+    core 公开面记忆导出整体迁 `@daluo/memory`，不留垫片（api-surface 375→358，17 符号纯删除）；
+    cli/server/tui/mcp 六载体同 commit 改 import。引擎 9 文件 + 9 测试随包走。
+  - **验证**：红证七组（规则必红过）——P0 layerOrder 摘条目 ⇒ 2 红；side-channel 扫面缺
+    memory ⇒ 红；预算 ×3（server.ts 4654→4663 接线入账、check-docs-site.ts 805 新巨石入账
+    含治本触发）；模块卫生（cli 补 devDeps、server 补 deps）；docs 站闸 RENAMES 搬迁登记表
+    （摘 memory 登记 ⇒ 4 红；治本 = docs 按新基准重出时删表）；**结构化契约闸扫描面**——
+    auto-memory 搬出后调用点 4→3 触发闸自身失效检测（「扫描面低于下限…闸门失效，不是
+    没有问题」），修法：`扫描目录们` 单目录改多目录 + 路径口径统一为仓库根相对（两包都可能
+    长 `agent/x.ts`，裸名撞）+ 登记表 `文件` 列同口径改写 + gate-registry 夹具按登记表路径
+    直落（天然覆盖双根）；红证：摘 memory 出扫描目录们 ⇒ exit 2（3 < 4），恢复 ⇒ 绿。
+    `npm run check` 全绿。spec/a4-memory.md 补「引擎拆出 core」演进节（拆分线/接缝反转/
+    契约跟搬/闸同步全记录）。
+- [x] **内核边界收敛⑥：LSP 引擎拆成能力包**（2026-11-05，架构审计第 6 刀）—— **已落**。
+  - **判据**：「删掉它 agent 还能不能跑完一轮」——LSP 删了照跑（没配 env 就是不挂），诊断/符号是
+    能力增强不是正确性 ⇒ 引擎整体下沉 `@daluo/lsp`。**形态是能力包而非 plugin**（用户拍板）：
+    plugin 的 `ctx.pluginTools` 只有注册工具一条通道，而 LSP 有三个宿主面消费点——probe 透出
+    （`ToolAssembly.probe` → `decisionEntries.afterEditDiag`）、manager close 归 `ToolAssembly.close()`
+    （三载体拍子不同，绑 fiber dispose 会踩 TUI unmount 已知坑）、doctor 直连探测函数。参考项目
+    实测（myproject 9 仓）：claudecode/wave-agent 的 LSP 都是宿主内核（插件只供配置）、opencode
+    干脆删了 LSP client——没有一家把 client 做成 plugin。mcp 按审计建议留 core 不动。
+  - **落法**：**先抽接口**（审计前置）：`DiagnosticsProbeFn`/`applyPostExecuteDiag`/
+    `formatDiagnosticsBlock` 收进 `core/src/plugin/post-edit-diag.ts`（决策点接线与 probe 契约随
+    plugin 面走——它们不依赖 LSP，linter 也能喂）。六文件 1227 行 + 12 测试 git mv 随包走；
+    `createLspAssemblyForEnv`（原 assembleTools 的 LSP 段整体搬来，行为逐字一致）；
+    `assembleTools` 注入面 `input.lsp?: LspAssemblyInput`（内核管合并与 close 收口）；**产品装配
+    收口** `assembleProductTools`（cli-shared：内核版 + LSP 注入）供 `daluo mcp`/`daluo tools`/
+    判据共用，chat/tui 走 setupSession、server 在 buildTools 直注（同缓存同失效）。
+    **搬家逼出存量缺口当场修**：`mcp.ts` 裸调 core 版不注入 LSP——MCP 暴露面曾漏 LSP 工具，
+    反向违背自身注释的「暴露面同源」。doctor 改 import @daluo/lsp。`enableLsp` 老开关随引擎走
+    （不注入=不挂，仓库内无消费者）。
+  - **验证**：红证五组（规则必红过）——P0 layerOrder 摘 lsp ⇒ 12 红；docs 站闸摘 RENAMES 的
+    lsp 登记 ⇒ 13 红；预算 ×2（server.ts 4663→4668 注入面接线入账、check-docs-site.ts 805→807
+    RENAMES 两条入账，均留治本触发）；模块卫生三处（cli devDeps/server deps/lsp 摘僵尸 cordis）；
+    build union 加 lsp。契约跟搬：api-surface 358→355（−4 跟搬 +1 新注入面类型）。
+    `npm run check` 全绿（13 闸 + 529 文件 / 6035+ 用例）。spec/c3-lsp.md 补「引擎拆出 core」
+    演进节（形态论证/拆分线/落法/闸同步/判据全记录）。
+- [x] **内核边界收敛⑦：team+council 下沉**（2026-11-05，架构审计第 7 刀）—— **已落**。
+  - **判据与形态**（用户三问拍板：一包/留核线/注入面）：team+council 删了照跑 ⇒ 下沉；
+    council 长在 team 之上（席位即成员，council-tools 直接 import TeamService）⇒ **一包**
+    `@daluo/team`（能力包非 plugin——runPeer 要拿内核的 this.run，plugin 的 ctx.pluginTools
+    给不了这条通道）。**四样留 core**：team/* 事件 schema（词汇表冻结④，fold 投影的输入
+    契约）、fold 的 `state.team` 投影（/team 面板读数）、team-write-scope（fold 低层依赖，
+    放 agent/team 层序倒挂）、路径约定（`session/team-paths.ts`——磁盘布局契约，内核/
+    服务端/引擎三方消费，同⑤ memory 先例）。
+  - **接缝反转**：`enableTeam`/`teamConfig`/`teamService`/`onTeamService` →
+    `teamAssembly?: TeamAssembly{service, createFor}` 注入面。内核保 runPeer 闭包（peer 的
+    嵌套 this.run + 装配继承——引擎无法复制 this.run）、verifyPromptPersisted（路径门禁在
+    内核侧配路径函数）、taskSources.members 回填；包的 `createTeamAssembly({config?,
+    service?, onService?})` 产出注入面（TeamService 构造 + 六工具 + 三议会工具；
+    onService 在构造处回调，对齐「Root 建服务才回调一次」旧语义）。
+  - **契约跟搬**：core/internal 团队协作态导出整体迁包（TeamService/LEAD_*/TEAM_DEFAULTS/
+    TeamError + 类型面）+ 13 工具名常量（core 侧零消费）；服务端 team-panel 改 @daluo/team；
+    五载体接线（chat/run/tui/mcp-agent/server）；core 侧 task-status/task-list 的
+    MemberRunStatus 改本地结构声明（结构即契约，漂移 ⇒ 赋值点红）。公开面 355 不变
+    （团队符号原本只在 internal 面）。
+  - **闸同步（红证过）**：layerOrder +team（摘 ⇒ 6 红）；docs RENAMES **20 条单文件**条目
+    （部分搬迁 + 改名搬迁不能用目录映射——红证：目录前缀条目 walkNew 不认非目录 ⇒ 别名
+    没投 ⇒ 25 红）；结构化契约闸扫描面 +team + 登记表两条改址（摘 ⇒ 「扫描面低于下限
+    2 < 4」）；corruption-policy 登记改址 + 测试扫描面 +team（摘 ⇒ 「声明 EventLog.restore
+    实测 []」2 红）；in-process-state 的 peersDirOverride 条目随路径函数改指 team-paths.ts；
+    预算三笔（service.ts 换址 1530 / server.ts 4668→4670 接线 / check-docs-site.ts
+    807→831 RENAMES）；build union +team；模块卫生（cli devDeps + server deps + team 包
+    自声明）。spec/agent-team.md + spec/council.md 各补演进节。
 - [x] **dispatch 层 schema 校验**：tools.md 承诺「tool-loop 接入后收敛 run 内 typeof 校验到 dispatch 层」——zod 从 tool.parameters 生成校验器，删工具 run 内校验
   - tool-schema.ts：parametersToZod（JSON schema→zod，宽松）；tool-dispatch 执行前校验，缺参/错型 → error result
   - 删三工具 run 内 typeof 校验，commit `903868b`
@@ -2637,9 +2779,9 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [x] **G8-11 包自有的运行时不变量注册表（每包从伴生入口注册；空 checker/只查存在性被判非法）** —— ✅ **已收口（2026-10-13 第 25 批：按关注点注册，非按包）**：本仓的注册表**按关注点**：`IN_PROCESS_STATE`（`packages/core/src/session/in-process-state.ts`，20 条逐条写「为什么不进日志」，守卫 `core/test/session/in-process-state.test.ts` 双向核对）+ 损坏行策略（`core/test/session/corruption-policy.test.ts`）+ 没有第二真相（`core/test/no-second-truth.test.ts`）+ `JSONL_LOGS` 落盘点（`core/test/session/storage/jsonl-logs.test.ts`）+ 旁路写点（`core/test/session/storage/side-channel.test.ts`）；「**空 checker / 只查存在性被判非法**」在本仓的等价物是**每条闸的扫描面下限**（塌陷 ⇒ `exit 2`，不是「通过」：`check-gates` 的 G4、`check-config` 的 200/30、`check-blind-spots` 的 200/20） —— 现状（2026-10-13 勘察收窄）：**本仓的答法是「按关注点 + 可自证」，不是「按包」** —— 五张注册表（`in-process-state` / `corruption-policy` / `WRITE_SITES` / `JSONL_LOGS` / 新增 `config-registry`）各自带**双向穷尽守卫**；「空 checker / 只查存在性非法」的机械版 = 各闸的**受检面下限**（低于下限 `exit 2`，空集上的零违规不算通过）。缺的只是「每包一个伴生入口」那种**形态**。原述： —— 现状：无；来源：F§2G33、F§3#22、2
 - [x] **G8-12 遥测默认关闭与隐私档位（PII 分档、企业数据保留控制）** —— **已收口（2026-10-14 第 124 批：不适用，但纪律记下来）**：本仓**没有遥测** ⇒「默认关闭」在**事实上**成立 —— 但那是**偶然**不是设计：真引入遥测时**必须**显式 default-off + PII 分档 + 企业保留控制（那时的判据要先定「什么算 PII、谁能开」）。**触发条件**：同 `G8-01`；— 现状（2026-10-13 勘察改写）：**不是「无」，是已登记的「② 优先级排低（不是不做）」**（`spec/compat-sirius.md:9/79/89` 的三态登记表：Telemetry/Eval 一族**排在完整 agent 之后**，且有明文「不得把 ② 记成 ③」）。原文的「无」既没识别、也没说清它的档位。原述：无。**触发条件（2026-10-14 勘察补，替换掉已到期的「等完整 agent」）**：**任何对外上报之前**（这条是前置门：先定 PII 分档与保留策略，再开出口）；来源：F§2G32；C§2.9、2
 - [x] **G8-13 评测体系 / 基准脚本（文档层面）** —— **已收口（2026-10-14 第 65 批：由 `G8-16` 的 `spec/eval-harness.md` 覆盖，且已超出「文档层面」）**：本仓现在有**写下来的评测体系**（判据来源 = 盘上的日志；断言八种；覆盖矩阵写明三条用例各钉什么）+ **可重跑的基准脚本**（`npm run eval` / `scripts/run-evals.ts`，含 `--json` 与退出码约定）+ **引数字的纪律**（凡规模/开销类数字必须指得出重跑命令）。原文的缺口是「上游全站无 benchmark 字样、量化声明没配套方法」——那一条在本仓至此不成立。**广度如实划**：多任务集/对比报告归 `G8-15`、对外能力数字归 `G8-14`、标注复用归 `G8-18`。 —— 现状（2026-10-13 勘察改写）：**不是「无」，是已登记的「② 优先级排低（不是不做）」**（`spec/compat-sirius.md:9/79/89` 的三态登记表：Telemetry/Eval 一族**排在完整 agent 之后**，且有明文「不得把 ② 记成 ③」）。原文的「无」既没识别、也没说清它的档位。原述：无（A 全站无 benchmark 字样，列路线图）。**触发条件（2026-10-14 勘察补，替换掉已到期的「等完整 agent」）**：出现**第一次「改动前后效果说不清」**的现场（需要一条回归基线），或发布前必须有基线数字时；来源：A§9.3、A§12.4、0
-- [x] **G8-14 SWE-bench 评测工具链（脚本/worker 已入库，但无落盘结果）** —— **已收口（2026-10-14 第 124 批：形态不同，骨架已在）**：`spec/eval-harness.md` + `core/test/eval/harness.test.ts`（**内置用例集真跑会话**：transcript + usage + 落盘文件 + 越界被拒）—— 有「可跑、可断言、会红」的骨架；**没有** SWE-bench 的大语料与容器 worker（语料不进仓、要真跑要下载镜像）。**触发条件**：真需要「与外部榜单可比」⇒ 先定「语料从哪来、跑在哪、结果存哪」；— 现状（2026-10-13 勘察改写）：**不是「无」，是已登记的「② 优先级排低（不是不做）」**（`spec/compat-sirius.md:9/79/89` 的三态登记表：Telemetry/Eval 一族**排在完整 agent 之后**，且有明文「不得把 ② 记成 ③」）。原文的「无」既没识别、也没说清它的档位。原述：不确定。**触发条件（2026-10-14 勘察补，替换掉已到期的「等完整 agent」）**：要对外**宣称能力数字**时（内部对比用 `G8-16` 就够，不必上 SWE-bench 全套）；来源：B 主张6(c)、1
+- [x] **G8-14 SWE-bench 评测工具链（脚本/worker 已入库，但无落盘结果）** —— **已收口（2026-10-14 第 124 批：形态不同，骨架已在）**：`spec/eval-harness.md` + `packages/core/test/scripts/eval-harness.test.ts`（**内置用例集真跑会话**：transcript + usage + 落盘文件 + 越界被拒）—— 有「可跑、可断言、会红」的骨架；**没有** SWE-bench 的大语料与容器 worker（语料不进仓、要真跑要下载镜像）。**触发条件**：真需要「与外部榜单可比」⇒ 先定「语料从哪来、跑在哪、结果存哪」；— 现状（2026-10-13 勘察改写）：**不是「无」，是已登记的「② 优先级排低（不是不做）」**（`spec/compat-sirius.md:9/79/89` 的三态登记表：Telemetry/Eval 一族**排在完整 agent 之后**，且有明文「不得把 ② 记成 ③」）。原文的「无」既没识别、也没说清它的档位。原述：不确定。**触发条件（2026-10-14 勘察补，替换掉已到期的「等完整 agent」）**：要对外**宣称能力数字**时（内部对比用 `G8-16` 就够，不必上 SWE-bench 全套）；来源：B 主张6(c)、1
 - [x] **G8-15 benchmark 基建（executor/report/task-suite，仅 2 个冒烟任务集）** —— **已收口（2026-10-14 第 124 批：形态不同）**：同 `G8-14`（骨架在、语料与规模不在）。**触发条件**：同 `G8-14`；— 现状（2026-10-13 勘察改写）：**不是「无」，是已登记的「② 优先级排低（不是不做）」**（`spec/compat-sirius.md:9/79/89` 的三态登记表：Telemetry/Eval 一族**排在完整 agent 之后**，且有明文「不得把 ② 记成 ③」）。原文的「无」既没识别、也没说清它的档位。原述：不确定。**触发条件（2026-10-14 勘察补，替换掉已到期的「等完整 agent」）**：第 **3** 个任务集出现时（现在是 2 个冒烟集；第 3 个一到，收成基建才划算）；来源：B 主张6(d)、1
-- [x] **G8-16 eval harness 跑真实 agent 会话并断言 transcript + usage** —— **已落（2026-10-14，本片：`spec/eval-harness.md`）**：新 `packages/core/src/eval/`（用例 schema（**未知键一律报错**）+ harness：真 runner / 真工具 / 真日志 / 真策略，**模型脚本化**=离线可复现）+ `eval/suites/core` 三条用例（读写闭环 / 一轮批内并行 / 越界不生效）+ `scripts/run-evals.ts`（`npm run eval`，`--json`，退出码 0/1/2）+ `packages/core/test/eval/harness.test.ts`。断言**全部从盘上的日志与工作目录现算**（`EventLog.restore` + `sumUsage` + `measureSessionTokens`）：工具调用序列（有序子序列）/ 工具结果数 / 末条文本含 / 全文含+全文不含 / 落盘文件 / usage 聚合 / **提示规模上限**（本仓自量，真回归基线：实测 978/1008/1194 token，上界 1500）。**边界如实记**：脚本化 usage 证明的是**管道**不是模型开销；真 provider 数字归 `G8-13`/`G8-14`；多任务集/评分聚合归 `G8-15`；不做标注复用（`G8-18`）与失败样本落盘（`G8-19`）；越界**绝对路径参数**本来就放行（真边界是 OS 沙箱）故不在用例里。判据 12 条、**变异 9/9 真红**。 —— 现状（2026-10-13 勘察改写）：**不是「无」，是已登记的「② 优先级排低（不是不做）」**（`spec/compat-sirius.md:9/79/89` 的三态登记表：Telemetry/Eval 一族**排在完整 agent 之后**，且有明文「不得把 ② 记成 ③」）。原文的「无」既没识别、也没说清它的档位。原述：无。**触发条件（2026-10-14 勘察补，替换掉已到期的「等完整 agent」）**：本仓出现「**必须证明某次改动不劣化**」的连续改动时（= 回归压力真的来了）；来源：H#26、H§2.1#5、1
+- [x] **G8-16 eval harness 跑真实 agent 会话并断言 transcript + usage** —— **已落（2026-10-14，本片：`spec/eval-harness.md`）**：新 `packages/core/src/eval/`（用例 schema（**未知键一律报错**）+ harness：真 runner / 真工具 / 真日志 / 真策略，**模型脚本化**=离线可复现）+ `eval/suites/core` 三条用例（读写闭环 / 一轮批内并行 / 越界不生效）+ `scripts/run-evals.ts`（`npm run eval`，`--json`，退出码 0/1/2）+ `packages/packages/core/test/scripts/eval-harness.test.ts`。断言**全部从盘上的日志与工作目录现算**（`EventLog.restore` + `sumUsage` + `measureSessionTokens`）：工具调用序列（有序子序列）/ 工具结果数 / 末条文本含 / 全文含+全文不含 / 落盘文件 / usage 聚合 / **提示规模上限**（本仓自量，真回归基线：实测 978/1008/1194 token，上界 1500）。**边界如实记**：脚本化 usage 证明的是**管道**不是模型开销；真 provider 数字归 `G8-13`/`G8-14`；多任务集/评分聚合归 `G8-15`；不做标注复用（`G8-18`）与失败样本落盘（`G8-19`）；越界**绝对路径参数**本来就放行（真边界是 OS 沙箱）故不在用例里。判据 12 条、**变异 9/9 真红**。 —— 现状（2026-10-13 勘察改写）：**不是「无」，是已登记的「② 优先级排低（不是不做）」**（`spec/compat-sirius.md:9/79/89` 的三态登记表：Telemetry/Eval 一族**排在完整 agent 之后**，且有明文「不得把 ② 记成 ③」）。原文的「无」既没识别、也没说清它的档位。原述：无。**触发条件（2026-10-14 勘察补，替换掉已到期的「等完整 agent」）**：本仓出现「**必须证明某次改动不劣化**」的连续改动时（= 回归压力真的来了）；来源：H#26、H§2.1#5、1
 - [x] **G8-17 把不变量跑成测试（中文测试名即业务规约、纯函数先 TDD、避免 mock）** —— ✅ **已收口（2026-10-13 只读审计第 2 批；见 `TODO-archive/2026-10.md` 的 D-8）**：「把不变量跑成测试」已是既有形态：`request-invariant.test.ts`（可重建断言）、`no-second-truth.test.ts`、`in-process-state`/`corruption-policy`/`WRITE_SITES`/`JSONL_LOGS` 的**双向穷尽守卫**；中文测试名 + 纯函数优先（模块头声明零 I/O 零 Date）也是本仓纪律。 —— 现状：有（浅）D§20 确定性套件强，但多域只有 mock；来源：H#25、H§2.3、1
 - [x] **G8-18 标注即测试集（同一批标注既当 few-shot 也当 test case，产出 pass_rate）** —— **已收口（2026-10-14 第 124 批：同 `G4-44` 的第二次记录）**：不做 —— 「标注 → prompt → 回归测试」三合一的产品工作流；本仓已有**可复现的评测骨架**。**触发条件**：真出现「用户愿意手工标几十条来校准」的实例；— 现状（2026-10-13 勘察改写）：**不是「无」，是已登记的「② 优先级排低（不是不做）」**（`spec/compat-sirius.md:9/79/89` 的三态登记表：Telemetry/Eval 一族**排在完整 agent 之后**，且有明文「不得把 ② 记成 ③」）。原文的「无」既没识别、也没说清它的档位。原述：无。**触发条件（2026-10-14 勘察补，替换掉已到期的「等完整 agent」）**：`G8-13` 落地之后，且标注量超过手工 case 数时（否则标注集还不如手写用例）；来源：H#10、1
 - [x] **G8-19 失败样本落盘（7 文件 + 密钥脱敏；但语料本身不进公开仓）** —— **已收口（2026-10-14 第 124 批：不做）**：失败样本是**用户数据**，而「语料不进公开仓」是既定纪律；本仓的对应物是**会话日志**（用户自己机器上，天然带脱敏口径 `env-scrub`/`memory/scrub`）。**触发条件**：真做评测产品 ⇒ 定「从用户机器收集样本要不要显式同意」（不能默认上传）；— 注（2026-10-13 第 25 批：**归入 Eval 一族，与 `G8-13/14/15/16/18` 同档排低**）**：**脱敏能力在且有两个真消费方** —— `packages/core/src/agent/env-scrub.ts` 的键名分类（KEY/SECRET… 逐条带理由，被 `agent/tools/bash.ts` 的 `scrubbedParentEnv` 消费）+ `packages/core/src/memory/scrub.ts` 的 `scrubMemoryText`（记忆写入前，纯敏感 fail-closed，`memory.ts:372-385`）。但「**7 个失败样本文件 + 语料库**」是**上游 eval 基建的输入形态**（本仓的失败证据 = 事件日志 + 判据/变异记录 + 新落的 `postmortem/`），故与 Eval 一族**同档排低**（`spec/compat-sirius.md:79`），**不勾** —— 现状（2026-10-13 勘察收窄）：**脱敏能力在**（`agent/env-scrub.ts` 的键名分类**逐条带理由**：KEY / SECRET…），但「7 个失败样本文件」是**上游的产物形态**；本仓的失败证据走**事件日志 + 判据/变异记录**（可 `git show` 复核）。要收窄成「失败样本要不要落盘」这个具体问题。原述： —— 现状：无。**触发条件（2026-10-14 勘察补，替换掉已到期的「等完整 agent」）**：**语料要进仓/进回归集**时（脱敏能力与两个消费方已在；这一步只是「把语料纳入」）；来源：B§3.3；E§1.2(failures/sample.ts)、1

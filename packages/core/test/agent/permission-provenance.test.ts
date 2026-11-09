@@ -8,7 +8,8 @@ import { AgentRunner } from '../../src/agent/runner.ts'
 import { createPolicy } from '../../src/agent/policy.ts'
 import { bashTool } from '../../src/agent/tools/bash.ts'
 import { readFileTool } from '../../src/agent/tools/index.ts'
-import { setPeersDir } from '../../src/agent/team/peer.ts'
+import { setPeersDir } from '../../src/session/team-paths.ts'
+import { createTeamAssembly } from '@daluo/team'
 import { setSandboxProbe } from '../../src/agent/tools/sandbox.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
@@ -104,7 +105,7 @@ function 启动(opts: {
   sessionId: string
   enableSubagent?: boolean
   enableWorkflow?: boolean
-  enableTeam?: boolean
+  teamAssembly?: boolean
   env?: { cwd: string }
 }): 场景句柄 {
   let channel: AskChannel | undefined
@@ -128,7 +129,8 @@ function 启动(opts: {
     sessionGrants: grants,
     ...(opts.enableSubagent !== undefined ? { enableSubagent: opts.enableSubagent } : {}),
     ...(opts.enableWorkflow !== undefined ? { enableWorkflow: opts.enableWorkflow } : {}),
-    ...(opts.enableTeam !== undefined ? { enableTeam: opts.enableTeam } : {}),
+    // 第 7 刀后团队面经注入面装配（enableTeam 走了 @daluo/team 的 createTeamAssembly）。
+    ...(opts.teamAssembly !== undefined ? { teamAssembly: createTeamAssembly() } : {}),
     ...(opts.env !== undefined ? { env: opts.env } : {}),
     // 请求**经真通道**发出（落事件 + 挂等待者）——父与子共用同一个闭包，这正是本片要验的继承
     askPermission: (req) => {
@@ -285,7 +287,7 @@ describe('★ 三类子运行的 kind 各不相同（spec 决策 2 的闭集）'
       { content: 'Lead 汇总' },
     ])
     setPeersDir(join(dir, 'peers'))
-    const h = 启动({ logFile, llm, decision, prompt: '组队', sessionId: 'lead_1', enableTeam: true, env: { cwd: dir } })
+    const h = 启动({ logFile, llm, decision, prompt: '组队', sessionId: 'lead_1', teamAssembly: true, env: { cwd: dir } })
 
     const 待 = await 等到确认或结束(h, h.runP)
     expect(待?.origin?.kind).toBe('teammate')
@@ -307,7 +309,7 @@ describe('★ 三类子运行的 kind 各不相同（spec 决策 2 的闭集）'
       { content: 'Lead 汇总' },
     ])
     setPeersDir(join(dir, 'peers'))
-    const h = 启动({ logFile, llm, decision, prompt: '组队再唤醒', sessionId: 'lead_1', enableTeam: true, env: { cwd: dir } })
+    const h = 启动({ logFile, llm, decision, prompt: '组队再唤醒', sessionId: 'lead_1', teamAssembly: true, env: { cwd: dir } })
 
     const 待 = await 等到确认或结束(h, h.runP)
     expect(待?.origin?.kind).toBe('teammate')

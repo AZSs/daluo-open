@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { 删目录并核实 } from '../../src/workspace/delete.ts'
-import { cleanupShellLaunch } from '../../src/terminal/rc.ts'
+import { cleanupShellLaunch } from '@daluo/terminal'
 
 /**
  * 删完要核实（`G2-43`，spec/project-paths.md 演进节）。

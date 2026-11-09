@@ -20,7 +20,9 @@ import {
   AgentRunner, LlmClient, loadLlmConfig, makeNewSessionLogFile, sessionsDirOf, toolResultsDirOf,
   sessionBudgetFromEnv, verifyBudgetFromEnv, sessionCompactBudget, parsePlanModeEnv,
 } from '@daluo/core'
-import type { IgnoredEventInfo, McpCallContext, MemoryStores, Tool } from '@daluo/core'
+import type { IgnoredEventInfo, McpCallContext, Tool } from '@daluo/core'
+import type { MemoryStores } from '@daluo/memory'
+import { createTeamAssembly } from '@daluo/team'
 // 项目规范的读取是管道件 ⇒ 走内部面（spec/sdk-surface.md）
 import { globalSettingsFile, interruptedCallsReport, loadProjectDocs } from '@daluo/core/internal'
 import { 压缩设置读数, type 压缩设置来源 } from './compact-settings.ts'
@@ -152,7 +154,7 @@ export function createRunAgentTool(deps: RunAgentDeps): Tool {
         ...(abortSignal ? { signal: abortSignal } : {}),
         enableSubagent: true,
         enableWorkflow: true,
-        enableTeam: true,
+        teamAssembly: createTeamAssembly(), // Agent Teams（第 7 刀：引擎在 @daluo/team）
         toolResultsDir: toolResultsDirOf(deps.cwd),
         invariants: deps.env.DALUO_INVARIANTS === '1', // 请求不变式检查（缺省关）
         // 项目规范：MCP 进来的 agent 也是在这个仓里干活，规矩同一份（读一次，进静态 system）

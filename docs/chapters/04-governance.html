@@ -878,7 +878,7 @@ export function globalMemoryFile(): string {
   <p>
     <code>scope</code> 参数的 enum 是<strong>按实际装配生成</strong>的，而不是写死两个值：
     只有真的装了 global 日志，模型才在参数表里看到 <code>global</code> 这个选项
-    （<code>agent/tools/memory.ts:38-46</code>）。这与
+    （<code>packages/core/src/agent/tools/memory.ts:38-46</code>）。这与
     <code>ask_user_question</code>「无通道 = 模型不可见」是同一条原则——
     否则模型会选一个必然抛错的选项，而那个 throw 只是「内部误用防御」。
     用例 <code>packages/core/test/agent/memory-tools.test.ts:194</code>
@@ -1429,7 +1429,7 @@ export function globalMemoryFile(): string {
   </nav>
 
   <footer class="site-footer">
-    <p>本次解读基于 commit <code>3efdfa5</code>（任务书指定；本副本无 <code>.git</code>，未能本地核对）。</p>
+    <p>本次解读基于 commit <code>3efdfa5</code>（任务书指定）。<strong>演进（2026-11-05）</strong>：正文与摘录的引用保留老路径（对原基准核对成立）；工作树里这些文件已搬到 <code>packages/memory/src/</code>（内核边界收敛第 5 刀），由站点闸的 RENAMES 搬迁登记表（scripts/check-docs-site.ts）归一。</p>
     <p>由 daluo 自审产出 · 生成日期 2026-09-15 · 许可 MIT · 分析：daluo · 代码：本项目</p>
     <p>静态页：零 JS、零外部依赖、零 CDN。设计 token 与组件沿用总览页的 <code>assets/style.css</code>。</p>
   </footer>

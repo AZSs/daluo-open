@@ -17,7 +17,12 @@
 import { Context } from '@daluo/cordis'
 import { ToolRegistry, assembleDecisionContext, executeCall, mergeTools, serveMcpStdio } from '@daluo/core'
 import type { ToolOutcome } from '@daluo/core'
-import { assembleTools, parseProfileEnv, restoreMemoryStores } from './cli-shared.ts'
+import { assembleProductTools, parseProfileEnv, restoreMemoryStores } from './cli-shared.ts'
+// computer use 能力包（2026-11-05 拆出 core）：**暴露面同源**不变式要求 MCP 面与 agent 面一致——
+// agent（CLI setupSession）装配了 CUA，这里同样装配（env 门在能力包里，缺省 off）。
+import { createComputerUseForWorkspace } from '@daluo/computer-use'
+import { createTerminalTool } from '@daluo/terminal'
+import { forgetTool, recallTool, rememberTool } from '@daluo/memory'
 import { RUN_AGENT, createRunAgentTool } from './mcp-agent.ts'
 import { cliVersion } from './version.ts'
 
@@ -33,7 +38,24 @@ export interface McpCommandInput {
 
 export async function runMcpCommand(cmd: McpCommandInput): Promise<void> {
   const memory = await restoreMemoryStores(cmd.cwd)
-  const assembly = await assembleTools({ cwd: cmd.cwd, env: cmd.env, memory })
+  const [内核assembly, cua] = await Promise.all([
+    // 产品装配（第 6 刀）：LSP 注入在这里收口——MCP 暴露面与 agent 面同源（缺它就反向违背「暴露面同源」）
+    assembleProductTools({ cwd: cmd.cwd, env: cmd.env }),
+    createComputerUseForWorkspace({ cwd: cmd.cwd, env: cmd.env }),
+  ])
+  // terminal 工具与 CUA 同款道理（暴露面同源）：agent 面常驻 terminal，MCP 面就也得有——
+  // 否则「MCP 声称有 X，agent 拿不到 X」反向成了「agent 有 X，MCP 缺 X」。
+  // memory（第 5 刀拆出 core）：三工具与 terminal 同款就地扩层——暴露面同源（agent 面有 memory
+  // 工具，MCP 面就也有）。
+  const assembly = {
+    ...内核assembly,
+    tools: [
+      ...内核assembly.tools,
+      rememberTool(memory), recallTool(memory), forgetTool(memory),
+      createTerminalTool({ cwd: cmd.cwd }),
+      ...(cua?.tools ?? []),
+    ],
+  }
   // 决策点装配（spec/plugin-system.md 决策 6）：与 CLI/server **同一份**（MCP 无 LLM/无 LSP ⇒
   // 只出 policy 一条；用户插件在这里同样生效）。
   const plugins = await assembleDecisionContext({
@@ -89,8 +111,9 @@ export async function runMcpCommand(cmd: McpCommandInput): Promise<void> {
       cmd.output ?? process.stdout,
     )
   } finally {
-    // 关外部资源（LSP server / MCP client / 检索索引）——不关会留下孤儿子进程
+    // 关外部资源（LSP server / MCP client / 检索索引 / CUA）——不关会留下孤儿子进程
     registry.disposeAll()
     await assembly.close()
+    await cua?.close()
   }
 }

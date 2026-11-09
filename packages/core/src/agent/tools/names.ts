@@ -38,19 +38,5 @@ export const REPO_GRAPH = 'repo_graph'
 export const SKILL = 'skill'
 /** computer use（`@trycua/cua-driver` 原生提供方，spec/mcp-client.md 演进节）：工具名前缀。 */
 export const CUA_TOOL_PREFIX = 'cua_driver__'
-/** Agent Teams（spec/agent-team.md）：对等协作工具面（team/names.ts 就近定义，此处转出防散落）。 */
-export {
-  SPAWN_TEAMMATE,
-  SEND_MESSAGE,
-  READ_MESSAGES,
-  LIST_AGENTS,
-  WAKE_MEMBER,
-  WAIT_AGENT,
-  INTERRUPT_AGENT,
-  DISMISS_MEMBER,
-  TEAM_TASK_CREATE,
-  TEAM_TASK_LIST,
-  TEAM_TASK_GET,
-  TEAM_TASK_UPDATE,
-  TASK_REPORT,
-} from '../team/names.ts'
+// Agent Teams 的 13 个工具名常量已随引擎拆出（第 7 刀，@daluo/team 的 src/names.ts）——
+// core 侧零消费（policy/文件门只认 bash/edit 等内核工具名），契约跟搬不留垫印。

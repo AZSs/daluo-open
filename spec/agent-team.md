@@ -587,3 +587,43 @@ Web 不再只能“看”团队：团队浮层成员行可打开**子会话抽�
 - **写**：`POST /team/message` 是 `TeamService.sendMessage` 的薄壳（`team/message/queued`），回执 `queued` + `targetRunning`，**不是送达**；`POST /team/wake` 只有父会话进程内还握着 TeamService 时可用（否则 409 原话），避免在载体里重造一套 peer run 装配。
 - **为什么空闲父会话不能唤醒**：`wake_member` 需要的 `TeamService` 由 runner 的 `onTeamService` 在本 run 内注入；父会话空闲 = 没有实例。要在空闲时唤醒，必须由服务端新起一次完整 peer 装配（`tools`/env/skills/权限通道逐项继承，见 `runner.ts:807` 附近，`spec` 决策 15「成员能力面与 Lead 一致」）——那是另一档，本演进不做，UI/服务端都如实降级为投递。
 - **工具面**：成员 peer 的工具面与 Lead 一致（同一 `input.tools` + env/skills/ask 通道继承）；刻意差异只有 `spawn_teammate` 深度上限、`requireGoalCompletion:false`、`autoExtract` 不继承。子会话 thread 因此用与主会话同一套工具卡渲染。
+
+## 演进（2026-11-05）：第 7 刀——引擎拆出 core 成 @daluo/team 能力包
+
+**拆分线（用户拍板「schema+fold 留 core」）**——四样留内核：
+
+- `team/*` 事件 schema：词汇表已冻结（第 4 刀），是 fold 投影的输入契约；
+- fold 的 `state.team` 投影：会话检索的一部分（`/team` 面板读数来源）；
+- `team-write-scope`：fold 的低层依赖（放 `agent/team` 就层序倒挂）；
+- 路径约定（`core/src/session/team-paths.ts`）：磁盘布局契约——内核（verifyPromptPersisted）、
+  服务端（/team 面板）、引擎包（peer 执行器）三方消费，不跟引擎走（同第 5 刀 memory 先例）。
+
+**接缝反转（同⑤⑥的形状）**：`RunInput.enableTeam` / `teamConfig` / `teamService` /
+`onTeamService` → `teamAssembly?: TeamAssembly` 注入面。内核管「工具面何时挂、
+taskSources.members 怎么回填、peer 的嵌套 run」——runPeer 闭包（this.run + 装配继承）
+留在内核（引擎无法复制 this.run）；包管「TeamService 构造 + 六工具 + 三议会工具」。
+`createTeamAssembly({ config?, service?, onService? })` 是装配工厂（对齐旧三入参）；
+`onService` 在 createFor 构造处回调（Root 建服务才回调一次，peer 复用注入实例不回调）。
+
+**council 一包**（用户拍板「team+council 一包」）：council 长在 team 之上——席位就是
+成员，`council-tools` 直接 import TeamService。
+
+**契约跟搬**：`core/internal` 的团队协作态导出整体迁包（TeamService/LEAD_ID/LEAD_NAME/
+TEAM_DEFAULTS/TeamError 与 MemberView/TaskView 等类型面）+ 13 个工具名常量（core 侧
+零消费，policy/文件门只认内核工具名）。服务端 `team-panel.ts` 改 `@daluo/team` import；
+五载体（chat/run/tui/mcp-agent/server）接线注入面。
+
+**闸同步（全部红证过）**：layerOrder +team（摘掉 ⇒ 「来源包 team 不在 layerOrder」6 条红）；
+模块卫生（cli devDeps + server deps + team 包自声明 @daluo/core+zod）；build union +team；
+docs 站 RENAMES 20 条**单文件**条目（不用目录映射：`core/test/agent` 是部分搬迁、council
+是改名搬迁——目录映射会错改写留守文件/丢改名别名）；结构化契约闸扫描面 +team（council
+席位产出/r2 复议的 parseStructured 调用点随包走，登记表两条改址 `packages/team/src/council-tools.ts`）；
+corruption-policy 登记改址 + 测试扫描面 +team；in-process-state 的 peersDirOverride 条目
+随路径函数改指 `session/team-paths.ts`；预算（service.ts 换址入账 1530、server.ts +2 接线、
+check-docs-site.ts 807→831 RENAMES）。
+
+### 判据（team 包 12 个测试文件随包走）
+
+行为不因搬家改变：roster/mailbox/taskboard/CAS/blockedBy 判据全部随包（`packages/team/test/`，
+含 e2e 真 AgentRunner 注入面装配）；core 侧留 permission-provenance 的 teammate 来源判据
+（注入面形态）与 task-list 的 MemberRunStatus 本地结构声明（结构即契约，两边漂移 ⇒ 赋值点类型红）。

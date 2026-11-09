@@ -105,7 +105,7 @@ export const WRITE_SITES: readonly WriteSite[] = [
     why: '写的是沙箱自身的 profile 内部件（seatbelt 的一次性配置），既不是用户文件也不是会话真相；失败由该工具的 dispatch 结果表达。',
   },
   {
-    file: 'packages/core/src/memory/memory.ts',
+    file: 'packages/memory/src/memory.ts',
     role: 'truth',
     sites: 1,
     why: '这一处写的是**跨进程写入锁**的持有者标记（`<memory.jsonl>.lock` 里的一行 pid，评审 P1「跨进程并发没有文件锁」）。它虽然不是记忆真相，但**失败语义属于 truth 那一类**：锁文件写不进 / 抢不到 ⇒ 这次写入必须 fail loud（`MemoryLog` 直接抛错），绝不能静默降级成「不带锁地写」——那正是要防的 seq 撞号。故**不许**经 `safeSideChannel`（它会把失败洗成静默成功）。',
@@ -120,7 +120,7 @@ export const WRITE_SITES: readonly WriteSite[] = [
     why: '写的是**影子仓库自己的** `info/exclude`（一行 `.daluo/`，防止快照把影子目录收进去）。它只是让快照更干净的性能/自保优化，不是任何真相；写不进去顶多让 `.daluo` 落进快照（或依赖用户 .gitignore），快照本身照常工作 —— 故失败只吞掉、不让打点失败。',
   },
   {
-    file: 'packages/core/src/terminal/rc.ts',
+    file: 'packages/terminal/src/rc.ts',
     role: 'user-file',
     sites: 1,
     why: '写终端会话的 shell rc（用户可见的配置件）：失败该由终端会话如实报错，它不是可丢弃的旁路缓存。',
@@ -131,12 +131,8 @@ export const WRITE_SITES: readonly WriteSite[] = [
     sites: 1,
     why: '上传接口把用户上传的字节**原样落盘**到工作区：失败必须回 HTTP 错误，不许静默吞掉一次上传。',
   },
-  {
-    file: 'packages/core/src/eval/harness.ts',
-    role: 'user-file',
-    sites: 1,
-    why: '评测用例的**准备步**把用例声明的文件铺进临时工作目录（`G8-16`，`spec/eval-harness.md`）：铺不进去这次评测就不成立，必须 fail loud（静默少铺一个文件会让用例在错误的前提下跑）。',
-  },
+  // eval harness（2026-11-05 起在 scripts/eval/）曾在此注册：它搬出第一方包 src 后，
+  // 与其它仓级脚本同分类，不入本表（扫描面 = 第一方包，spec/side-channel-fail-safe.md）。
   {
     file: 'packages/core/src/agent/tools/atomic-write.ts',
     role: 'user-file',

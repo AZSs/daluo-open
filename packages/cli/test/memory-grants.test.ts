@@ -4,9 +4,10 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { renderMemoryGrants, renderMemoryShow, runMemoryGrantCommand } from '../src/memory-grants.ts'
-import { globalSettingsFile, readAuthorizationFile, restoreMemoryStores } from '@daluo/core/internal'
-import { forgetTool, rememberTool } from '@daluo/core/internal'
-import type { MemoryFact } from '@daluo/core/internal'
+import { globalSettingsFile, readAuthorizationFile } from '@daluo/core/internal'
+// memory 引擎件（2026-11-05 拆出 core，第 5 刀）：store 恢复、三工具、事实类型都在能力包。
+import { restoreMemoryStores, forgetTool, rememberTool } from '@daluo/memory'
+import type { MemoryFact } from '@daluo/memory'
 
 /** 造一条投影态事实（判据只关心渲染，不经过日志）。 */
 function 事实(部分: Partial<MemoryFact> & { key: string }): MemoryFact {

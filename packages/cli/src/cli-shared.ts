@@ -5,12 +5,12 @@ import { isAbsolute, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 
 import {
-  assembleDecisionContext, createLspAssembly, goalModeFromEnv, mergeTools, parseLspServersEnv,
+  assembleDecisionContext, goalModeFromEnv, mergeTools,
   daluoTools,
   LlmClient, loadLlmConfig, SkillRegistry, FileSystemSkillProvider, skillRootsFromEnv,
   // 项目布局约定 + MCP 装配已移入 core：这里 import 供本文件内部使用，并在下方转出
   daluoDirOf, sessionsDirOf, sessionIndexFileOf, resolveSessionIndex, makeNewSessionLogFile,
-  projectMemoryFile, globalMemoryFile, restoreMemoryStores, toolResultsDirOf, mcpAssemblyFromEnv,
+  projectMemoryFile, globalMemoryFile, toolResultsDirOf, mcpAssemblyFromEnv,
   assembleTools, sessionBudgetFromEnv, sessionCompactBudget, verifyBudgetFromEnv, parsePlanModeEnv,
   loadSettingsForProject, loadSettingsSync, SETTING_AGENT_PERSONA_FILE, SETTING_PERMISSION_READ_ROOTS, SETTING_PERMISSION_RULES,
   SETTING_PERMISSION_READ_ONLY_PROGRAMS, 外部Hook配置, SETTING_PLUGINS_DISABLED,
@@ -22,7 +22,7 @@ import type { PricingTable, ProjectDocs } from '@daluo/core/internal'
 // 内部实现面（管道件）——不是 SDK 契约，故走 `@daluo/core/internal`（spec/sdk-surface.md）
 import {
   createEscalationTool,
-  rememberTool, recallTool, createSessionSearchTool, ProfileEscalation, globalSettingsFile,
+  createSessionSearchTool, ProfileEscalation, globalSettingsFile,
   // `/allow-dir`（刀64）要持久化只读根：读写设置是**管道件**，故走 internal（同 `auth.ts` 的 `authorizations`）
   saveSettings, setSetting, stringListSetting, 顶层错位提示,
   // 会话授权账本（刀67）：`allow-session` 的写门（读门在 dispatch，两处指向同一实例）
@@ -39,8 +39,15 @@ import type { ReadRootEntry, ReadRootSource, RemoveReadRootResult } from './read
 import { Context } from '@daluo/cordis'
 import { 收孤儿 } from '@daluo/core/internal'
 import type {
-  Tool, McpEnvServer, McpServerHandle, MemoryStores, PolicyProfile, ToolAssembly, RunBudget, LlmConfig,
+  Tool, McpEnvServer, McpServerHandle, PolicyProfile, ToolAssembly, RunBudget, LlmConfig,
 } from '@daluo/core'
+// computer use 能力包（2026-11-05 拆出 core）：CUA 工具 + 同意对象由载体（这里与 server / mcp）装配。
+import { createComputerUseForWorkspace, type CuaConsent } from '@daluo/computer-use'
+// terminal 能力包（2026-11-05 拆出 core，第 3 刀）：模型侧常驻 shell 工具由载体装配。
+import { createTerminalTool } from '@daluo/terminal'
+// memory 能力包（2026-11-05 拆出 core，第 5 刀）：三工具由载体装配（引擎与 SDK 记忆面都在能力包）。
+import { forgetTool, recallTool, rememberTool, restoreMemoryStores, type MemoryStores } from '@daluo/memory'
+import { createLspAssemblyForEnv } from '@daluo/lsp'
 
 /** 从 .env 读配置（极简 dotenv——core 不依赖 dotenv 包）。 */
 export function loadDotEnv(file: string): Record<string, string> {
@@ -60,8 +67,11 @@ export function loadDotEnv(file: string): Record<string, string> {
  */
 export {
   daluoDirOf, sessionsDirOf, sessionIndexFileOf, resolveSessionIndex, makeNewSessionLogFile,
-  projectMemoryFile, globalMemoryFile, restoreMemoryStores, toolResultsDirOf,
+  projectMemoryFile, globalMemoryFile, toolResultsDirOf,
 }
+// 记忆引擎（2026-11-05 拆出 core，第 5 刀）：restoreMemoryStores 转出改从能力包来——
+// 路径约定仍在 core（上面那行），引擎对象（MemoryStores/MemoryLog）在 @daluo/memory。
+export { restoreMemoryStores } from '@daluo/memory'
 
 /**
  * 插件加载超时（`G9-07`）：`DALUO_PLUGIN_LOAD_TIMEOUT_MS` —— 缺省 10s、上限 300s、`0` = 关闭。
@@ -175,7 +185,8 @@ export interface SessionSetup {
    * 解析出的身份文本 + 记忆归属 id。缺省 undefined = 缺省编程 agent（入口不再各自读人格文件）。
    */
   persona?: { id: string; text: string }
-  assembly: ToolAssembly
+  /** 内核装配 + CUA 扩层（cuaConsent 由 CLI 侧装配补上——core 的 ToolAssembly 已无此字段）。 */
+  assembly: ToolAssembly & { cuaConsent?: CuaConsent }
   logFile: string
   sessionId: string
   /** 确认通道（无 tty 时 undefined）。调用方传给 runner 的 askUser。 */
@@ -353,6 +364,15 @@ export interface SessionSetup {
  * escalate 注册条件：低档 profile **且有确认通道**——无通道等于无人可审批，暴露给模型只会空转
  * （对齐 ask_user_question 的「无通道=模型不可见」先例）。
  */
+/**
+ * 产品工具装配（第 6 刀）：内核 `assembleTools` + LSP 注入——env 解析/探测/单 manager 在
+ * @daluo/lsp（`createLspAssemblyForEnv`），内核管合并与 close 收口。MCP 面与判据共用这一份
+ * （暴露面同源：agent 面有 LSP 工具，MCP 面就也有）；chat/tui 走 setupSession（内部同款）。
+ */
+export async function assembleProductTools(input: { cwd: string; env: Record<string, string | undefined> }): Promise<ToolAssembly> {
+  return assembleTools({ cwd: input.cwd, env: input.env, lsp: createLspAssemblyForEnv(input.cwd, input.env) })
+}
+
 export async function setupSession(input: {
   cwd: string
   /** 额外环境（覆盖 .env 与 process.env；测试注入用）。 */
@@ -430,8 +450,30 @@ export async function setupSession(input: {
   // **人格记忆隔离**：人格会话的 memory store 带 `persona` 签名——工具（remember/recall/forget）
   // 与装配方拿到的 `memory` 是同一份，口径必须一致，所以在这里一次给全。
   const restoredMemory = await restoreMemoryStores(cwd)
-  const memory = persona === undefined ? restoredMemory : { ...restoredMemory, persona: persona.id }
-  const assembly = await assembleTools({ cwd, env, memory, ...(input.cuaAsk === undefined ? {} : { cuaAsk: input.cuaAsk }) })
+  const memory: MemoryStores = persona === undefined ? restoredMemory : { ...restoredMemory, persona: persona.id }
+  // 内核工具装配（computer use / terminal / memory 已拆出 core —— 2026-11-05 内核边界收敛第 2、3、5 刀）：
+  // 两者都是能力包，载体自己接线。这里在 core 产物上**就地扩一层**：tools 追加、close 合并、
+  // cuaConsent 透出（TUI 的 `s.assembly.cuaConsent?.setAsk` 与 assemblyClose 两处消费不用改）。
+  // CUA 的 env 门在能力包里（缺省 off，DALUO_COMPUTER_USE=cua-driver 才挂）；terminal 常驻
+  // （`bash` 记不住 `cd`，但缺 PTY 时工具 open 如实报错指路 bash——不静默换档）。
+  // LSP（第 6 刀拆出 core）：env 解析 + 探测 + 单 manager 在 @daluo/lsp，装配产出注入内核
+  // assembleTools（内核管合并与 close 收口——行为与拆前逐字一致，含坏 env 的 warn 与懒起）。
+  const 内核assembly = await assembleProductTools({ cwd, env })
+  const cua = await createComputerUseForWorkspace({ cwd, env, ...(input.cuaAsk === undefined ? {} : { ask: input.cuaAsk }) })
+  const assembly: ToolAssembly & { cuaConsent?: CuaConsent } = {
+    ...内核assembly,
+    tools: [
+      ...内核assembly.tools,
+      rememberTool(memory), recallTool(memory), forgetTool(memory),
+      createTerminalTool({ cwd }),
+      ...(cua?.tools ?? []),
+    ],
+    ...(cua ? { cuaConsent: cua.consent } : {}),
+    close: async () => {
+      await 内核assembly.close()
+      await cua?.close()
+    },
+  }
   // 技能根（R15/R16）**先读**：下面两处都要用——决策点的只读白名单（R16）与技能注册表（R15）。
   const 技能根 = skillRootsFromEnv(env)
   /**
@@ -730,6 +772,8 @@ export async function setupSession(input: {
 /**
  * 工具装配**已移入 core**（`@daluo/core` 的 `assembleTools`）——CLI / HTTP server / MCP server
  * 三处共用同一份装配，装配面同源（此前各写一份，server 那份缺 LSP/MCP/global 记忆/索引开关）。
+ * 第 6 刀后 core 版是「内核合并器」：LSP 引擎在 @daluo/lsp，注入由这里收口——**产品装配**
+ * `assembleProductTools`（LSP 注入内核版）供 mcp/测试直调；setupSession 内部同款接线。
  */
 export { assembleTools }
 export type { ToolAssembly } from '@daluo/core'

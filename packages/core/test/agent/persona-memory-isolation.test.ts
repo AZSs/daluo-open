@@ -19,7 +19,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient } from '../../src/llm/client.ts'
-import { MemoryLog, USER_ORIGIN, personaVisible } from '../../src/memory/memory.ts'
+import { autoExtractBoundary, MemoryLog, USER_ORIGIN, personaVisible } from '@daluo/memory'
 
 const dirs: string[] = []
 afterEach(async () => {
@@ -124,7 +124,7 @@ describe('runner 集成：自动提取与自动召回都按人格口径', () => 
     await new AgentRunner().run({
       prompt: '记住这条', sessionId: 's1', logFile: join(dir, 's.jsonl'), llm, decision,
       personaId: 'xiaoluo',
-      autoExtract: { store },
+      autoExtract: autoExtractBoundary({ store }),
     })
 
     expect(store.state.facts.get('人格记忆')?.persona).toBe('xiaoluo')
@@ -142,7 +142,7 @@ describe('runner 集成：自动提取与自动召回都按人格口径', () => 
 
     await new AgentRunner().run({
       prompt: '记住构建命令', sessionId: 's1', logFile: join(dir, 's.jsonl'), llm, decision,
-      autoExtract: { store },
+      autoExtract: autoExtractBoundary({ store }),
     })
 
     expect(store.state.facts.get('公共记忆')?.persona).toBeUndefined()

@@ -7,10 +7,11 @@ import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
-import { createDiagnosticsProbeFromManager, applyPostExecuteDiag } from '../../src/lsp/diagnostics.ts'
-import { LspServerManager } from '../../src/lsp/manager.ts'
+import { createDiagnosticsProbeFromManager } from '@daluo/lsp'
+import { applyPostExecuteDiag } from '../../src/plugin/post-edit-diag.ts'
+import { LspServerManager } from '@daluo/lsp'
 import { editTool, readFileTool, writeFileTool } from '../../src/agent/tools/index.ts'
-import { DEMO_LSP_SERVER } from '../lsp/demo-server.ts'
+import { DEMO_LSP_SERVER } from '@daluo/lsp/test/demo-server.ts'
 
 /** write/edit 后置诊断 E2E 闭环（spec/c3-lsp.md 演进）：真 demo LSP server + 真 probe + mock LLM——
  *  write 含错文件 → tool/result 带诊断块；edit 修复后 → 诊断清空（块消失）→ 空 → '' 语义。 */

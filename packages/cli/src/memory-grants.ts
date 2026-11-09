@@ -12,14 +12,12 @@ import { stat } from 'node:fs/promises'
 import {
   authorizationView,
   evaluateAuthorization,
-  memoryGrantTargetFor,
   targetFromKey,
-  restoreMemoryStores,
-  isCurrentFact,
   globalMemoryFile,
   projectMemoryFile,
-  type MemoryFact,
 } from '@daluo/core/internal'
+// memory 引擎件（2026-11-05 拆出 core，第 5 刀）：账本键、store 恢复、事实判定都在能力包。
+import { memoryGrantTargetFor, restoreMemoryStores, isCurrentFact, type MemoryFact } from '@daluo/memory'
 import { loadSettingsSync } from '@daluo/core/internal'
 import { globalSettingsFile } from '@daluo/core/internal'
 import { normalizeAuthorizationLedger } from '@daluo/core/internal'
@@ -27,7 +25,7 @@ import { runAuthCommand, type AuthCommandResult } from './auth.ts'
 import { EXIT } from './exit-codes.ts'
 
 /** 记忆对象的账本键（`memory:project:/w` / `memory:global`）——判据与渲染共用一处。 */
-export { memoryGrantTargetFor as memoryLedgerKey } from '@daluo/core/internal'
+export { memoryGrantTargetFor as memoryLedgerKey } from '@daluo/memory'
 
 /** 渲染记忆授权总览（**纯函数**；只看记忆那两类对象）。**文案与 S-01 之前一字不差**（用户可见面不该因内部换账本而变）。 */
 export function renderMemoryGrants(ledger: unknown, opts: { cwd: string }): string {

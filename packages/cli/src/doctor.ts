@@ -22,14 +22,11 @@ import {
   globalMemoryFile, globalSettingsFile, globalWorkspaceRegistryFile,
   projectMemoryFile, sandboxAvailability, sessionsDirOf, userConfigDir,
 } from '@daluo/core/internal'
-import {
-  是会话日志名,
-  parseLspServersEnv,
-  lspDetectEnabled,
-  探测lsp服务,
-  命令在路径,
-} from '@daluo/core/internal'
+import { 是会话日志名 } from '@daluo/core/internal'
 import type { SandboxAvailability } from '@daluo/core/internal'
+// LSP 能力包（2026-11-05 第 6 刀拆出 core）：doctor 直连「配置解析 + 探测 + PATH 查找」三件，
+// 与引擎同包——从这里改 import，行为不变。
+import { parseLspServersEnv, lspDetectEnabled, 探测lsp服务, 命令在路径 } from '@daluo/lsp'
 
 import { parseCliArgs } from './args.ts'
 import { EXIT } from './exit-codes.ts'

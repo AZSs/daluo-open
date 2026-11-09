@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { MemoryLog } from '@daluo/core'
+import { MemoryLog } from '@daluo/memory'
 import type { Tool } from '@daluo/core'
 import { assembleTools, sessionIndexFileOf, resolveSessionIndex } from '../src/cli-shared.ts'
 
@@ -82,7 +82,7 @@ describe('resolveSessionIndex（env 开关，fail-soft）', () => {
 describe('assembleTools 装配（三件套）', () => {
   it('未配 env（缺省开启）→ session_search 在，且首次检索后生成索引文件', async () => {
     const cwd = await seedCwd()
-    const asm = await assembleTools({ cwd, env: {}, memory: await memStores(cwd) })
+    const asm = await assembleTools({ cwd, env: {} })
     try {
       const out = (await findSearch(asm.tools).run({ query: '部署' })) as { kind: string; output?: string }
       expect(out.kind).toBe('success')
@@ -96,7 +96,7 @@ describe('assembleTools 装配（三件套）', () => {
 
   it('DALUO_SEARCH_INDEX=off → 工具仍在且检索正常，但不生成索引文件', async () => {
     const cwd = await seedCwd()
-    const asm = await assembleTools({ cwd, env: { DALUO_SEARCH_INDEX: 'off' }, memory: await memStores(cwd) })
+    const asm = await assembleTools({ cwd, env: { DALUO_SEARCH_INDEX: 'off' } })
     try {
       const out = (await findSearch(asm.tools).run({ query: '部署' })) as { kind: string; output?: string }
       expect(out.kind).toBe('success')
@@ -112,7 +112,7 @@ describe('assembleTools 装配（三件套）', () => {
     await mkdir(join(cwd, '.daluo'), { recursive: true })
     await writeFile(join(cwd, '.daluo', 'index'), 'blocker', 'utf8') // 占住 index 路径 → 无法建库
 
-    const asm = await assembleTools({ cwd, env: {}, memory: await memStores(cwd) })
+    const asm = await assembleTools({ cwd, env: {} })
     try {
       const out = (await findSearch(asm.tools).run({ query: '部署' })) as { kind: string; output?: string }
       expect(out.kind).toBe('success')
@@ -124,7 +124,7 @@ describe('assembleTools 装配（三件套）', () => {
 
   it('close 幂等（含索引关闭）', async () => {
     const cwd = await seedCwd()
-    const asm = await assembleTools({ cwd, env: {}, memory: await memStores(cwd) })
+    const asm = await assembleTools({ cwd, env: {} })
     await findSearch(asm.tools).run({ query: '部署' })
     await asm.close()
     await asm.close()
@@ -132,11 +132,10 @@ describe('assembleTools 装配（三件套）', () => {
 
   it('走索引与走扫描的检索输出一致（用户可见零差异）', async () => {
     const cwd = await seedCwd()
-    const withIdx = await assembleTools({ cwd, env: {}, memory: await memStores(cwd, 'm1.jsonl') })
+    const withIdx = await assembleTools({ cwd, env: {} })
     const withoutIdx = await assembleTools({
       cwd,
       env: { DALUO_SEARCH_INDEX: 'off' },
-      memory: await memStores(cwd, 'm2.jsonl'),
     })
     try {
       const a = await findSearch(withIdx.tools).run({ query: '部署' })

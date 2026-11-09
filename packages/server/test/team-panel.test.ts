@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { EventLog, TeamError } from '@daluo/core/internal'
+import { EventLog } from '@daluo/core/internal'
+import { TeamError } from '@daluo/team'
 import {
   buildTeamPanel,
   claimTask,

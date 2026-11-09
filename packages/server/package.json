@@ -12,8 +12,13 @@
   ],
   "license": "MIT",
   "dependencies": {
-    "@daluo/core": "*",
+    "@daluo/computer-use": "*",
     "@daluo/cordis": "*",
-    "@daluo/protocol": "*"
+    "@daluo/core": "*",
+    "@daluo/lsp": "*",
+    "@daluo/memory": "*",
+    "@daluo/protocol": "*",
+    "@daluo/team": "*",
+    "@daluo/terminal": "*"
   }
 }
