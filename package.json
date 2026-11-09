@@ -2,6 +2,7 @@
   "name": "@daluo/daluo",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "大罗 — 自研 agent 产品（重做 sirius）",
   "type": "module",
   "engines": {
