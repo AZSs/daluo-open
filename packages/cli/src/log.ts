@@ -20,6 +20,7 @@ import type { RepairNote, SessionEvent } from '@daluo/core/internal'
 import { parseCliArgs, resolveResumeTarget, VALUE_OPTIONS } from './args.ts'
 import { sessionsDirOf } from './cli-shared.ts'
 import { EXIT } from './exit-codes.ts'
+import { 打印因果树 } from './log-tree.ts'
 
 export interface LogCommandIO {
   out: (line: string) => void
@@ -45,7 +46,9 @@ export function logUsage(): string {
     '      把该会话日志的**字节原样**写到 stdout（含首行格式头与行级校验和；与 HTTP /sessions/export 同语义，可重定向成备份）。\n' +
     '       daluo log [<会话文件>] --repairs\n' +
     '      看该会话的**修复账**（崩溃恢复时截掉过什么 —— spec/repair-observability.md；账本损坏 → 退出码 4）。\n' +
-    '       --repairs / --export / --lines 三者互斥（修复账 / 日志导出 / 事件尾部，只给一个）。\n'
+    '       daluo log [<会话文件>] --tree\n' +
+    '      把该会话投影成**因果树**（run → 工具批次 / 子代理 / 工作流 → 节点，含状态、时长与归属证据；spec/trace-tree.md）。\n' +
+    '       --repairs / --export / --tree / --lines 四者互斥（修复账 / 日志导出 / 因果树 / 事件尾部，只给一个）。\n'
   )
 }
 
@@ -130,12 +133,13 @@ export async function runLogCommand(argv: string[], io: LogCommandIO): Promise<n
     lines = Number(linesRaw)
   }
 
-  // `--repairs` / `--export` / `--lines` 语义互斥：静默取其一 = 脚本拿到「不是它要的那段」却无从察觉（本仓禁止）
+  // `--repairs` / `--export` / `--tree` / `--lines` 语义互斥：静默取其一 = 脚本拿到「不是它要的那段」却无从察觉（本仓禁止）
   const 看修复账 = parsed.flags.has('repairs')
   const 看导出 = parsed.flags.has('export')
-  const 互斥项 = (['repairs', 'export', 'lines'] as const).filter((k) => (k === 'lines' ? parsed.options.has('lines') : parsed.flags.has(k)))
+  const 看树 = parsed.flags.has('tree')
+  const 互斥项 = (['repairs', 'export', 'tree', 'lines'] as const).filter((k) => (k === 'lines' ? parsed.options.has('lines') : parsed.flags.has(k)))
   if (互斥项.length > 1) {
-    io.err(`daluo log: \`--${互斥项.join('` / `--')}\` 互斥（修复账 / 日志导出 / 事件尾部只能取一个）——只给一个`)
+    io.err(`daluo log: \`--${互斥项.join('` / `--')}\` 互斥（修复账 / 日志导出 / 因果树 / 事件尾部只能取一个）——只给一个`)
     return EXIT.input
   }
 
@@ -201,6 +205,12 @@ export async function runLogCommand(argv: string[], io: LogCommandIO): Promise<n
     }
     return EXIT.ok
   }
+
+  // 因果树出口（spec/trace-tree.md）：与 `--lines`（尾部 N 条）**读法不同**——树要全量，
+  // 因为一个 run 从它的 user 消息起到下一个真实 user 消息之前为止，裁掉头部那条就等于换了根。
+  // 实现在 `log-tree.ts`：**两种损坏策略**（`windowed` vs `tolerate-last-line`）各登记一条，
+  // 混在本文件里注册表就只能挑一个说得过去的（见该文件头）。
+  if (看树) return await 打印因果树(file, io)
 
   let events: readonly SessionEvent[]
   try {

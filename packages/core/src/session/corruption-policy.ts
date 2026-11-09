@@ -65,11 +65,13 @@ export interface TruthReadPath {
 }
 
 /**
- * 第一方包读真相的全部路径（**28 条 / 28 文件**，2026-10-14 第 64 批 +`G8-16`；2026-10-13 实测，探针见
+ * 第一方包读真相的全部路径（**30 条 / 30 文件**，2026-10-14 第 64 批 +`G8-16`；2026-10-13 实测，探针见
  * `.scratch/g3-38-2026-10-10/probe-truth-readers.mjs`；2026-10-16 TUI 刀16 +`cli/src/tui/tui.ts`，
  * 刀17b +`cli/src/tui/resume.ts`，刀17e +`cli/src/tui/compact.ts`，刀59 +`cli/src/tui/session.ts`
  * ——会话装配从 `tui.ts` 拆出去，那里的标题回读是一个新的读点，**拆文件不等于拆掉登记**；
- * 2026-10-23 TUI 刀93 +`cli/src/tui/feedback.ts`——`/feedback` 重开日志拿最新 seq 写一条元数据事件）。
+ * 2026-10-23 TUI 刀93 +`cli/src/tui/feedback.ts`——`/feedback` 重开日志拿最新 seq 写一条元数据事件；
+ * 2026-11-09 +`cli/src/log-tree.ts`——`daluo log --tree` 的因果树出口走全量读，与 `log.ts` 的尾部读
+ * **损坏策略相反**，故拆文件各自登记（同日把本行的条数从过时的 28 校正为 30）。
  *
  * 排序：按 `file` 字典序（与检测器输出同序，便于目视对账）。
  */
@@ -97,6 +99,13 @@ export const TRUTH_READ_PATHS: readonly TruthReadPath[] = [
     policy: 'windowed',
     notice: 'onTruncated',
     why: '只答「刚才发生了什么」：反向块读窗口，**窗口外**的损坏有意看不到（省下全量扫描）；窗口内的残行经 stderr ⚠ 说出。',
+  },
+  {
+    file: 'packages/cli/src/log-tree.ts',
+    entry: 'loadEvents',
+    policy: 'tolerate-last-line',
+    notice: 'onTruncated',
+    why: '`daluo log --tree` 的因果树出口（`spec/trace-tree.md`）：树要**全量**（一个 run 从它的 user 消息起到下一个真实 user 消息之前为止，裁掉头部就等于换了根）⇒ 末行物理残行容忍并经 stderr 说出，中间行损坏 / 超版本头仍抛（退出码 4）。**为什么单列一条**：与 `log.ts` 是同一命令的两种出口，但损坏策略相反（`windowed` vs 全量容忍）——注册表以文件为粒度，故拆文件而不是挑一个登记。',
   },
   {
     file: 'packages/cli/src/ls.ts',
