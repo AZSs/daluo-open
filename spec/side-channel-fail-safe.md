@@ -177,6 +177,12 @@ export async function safeSideChannel(what: string, fn: () => Promise<unknown>, 
 
 ## 演进
 
+- **2026-11-05（eval harness 搬家，摘一条）**：eval harness 从 `packages/core/src/eval/` 搬到 `scripts/eval/`
+  （内核边界收敛：仓级工具）⇒ WRITE_SITES 摘除其 `user-file` 条目。依据：检测器扫描面 = 第一方包 src
+  （决策与本片「扫第一方包全部 .ts」的口径一致），搬进 scripts/ 后与其它仓级脚本（如
+  record-session-fixture.ts，从未入面）同分类；其「铺不进文件 ⇒ 用例失败」的 fail-loud 由 harness
+  判据自己钉（`spec/eval-harness.md`）。防塌陷下限（写盘文件 ≥ 8、四种 role 都出现）不受影响。
+
 - **2026-10-10（本片）**：首落。「旁路写失败该怎样」从**三种写法并存（且两种是错的）**变成
   「**一条 seam + 一张分类表 + 每次 `npm test` 都跑的守卫**」。
   变异验证 10 条全部真红（`.scratch/g3-32-2026-10-10/mutation-run.txt` + kill matrix）。

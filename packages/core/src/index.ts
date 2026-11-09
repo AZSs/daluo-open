@@ -33,17 +33,10 @@ export type { AssistantDelta, CompactionSummary, ContentPart, Goal, GoalSet, Mes
 export { GIT_DIFF_MAX_BYTES, GIT_MAX_FILES, GIT_TIMEOUT_MS, formatGitStatus, parsePorcelainZ, readGitDiff, readGitFacts, safeGitPath, statusLabel } from './git/facts.ts'
 export type { GitChangedFile, GitFacts } from './git/facts.ts'
 
-// ── 终端（spec/web-terminal.md） ──
-// 宿主能力面：一个持久的行式 shell 会话（面板按它订增量/发命令；模型那一侧的工具将来同一份）。
-// 会话机制与注册表分两层（对齐 dsh terminal/terminal-bash 的分法），快照类型给消费者看状态。
-export { TerminalRegistry } from './terminal/registry.ts'
-export { TERMINAL_DEFAULTS, TerminalSession, controlledTerminalEnv, terminalLaunchSpec } from './terminal/session.ts'
-export { ansiLines, hasSgr } from './terminal/ansi.ts'
-export { cleanupShellLaunch, markerSnippet, prepareShellLaunch, rcContent } from './terminal/rc.ts'
-export type { TerminalLaunchSpec, TerminalReadResult, TerminalSendOperation, TerminalSendResult, TerminalSessionOptions, TerminalSessionStatus, TerminalSignal, TerminalWaitReason } from './terminal/session.ts'
-export type { TerminalOpenOptions, TerminalSnapshot } from './terminal/registry.ts'
-export type { AnsiLine, AnsiSpan, AnsiStyle } from './terminal/ansi.ts'
-export type { ShellDialect, ShellLaunch } from './terminal/rc.ts'
+// ── 终端 → @daluo/terminal（2026-11-05 拆出，内核边界收敛第 3 刀） ──
+// 契约跟着搬（不留垫片）：TerminalRegistry / TerminalSession / ansi 工具 / rc 四件与全部终端
+// 类型都从 `@daluo/terminal` 导出；core 内部对 terminal 零引用（审计逐项核实）。
+// 快照 diff 见 api-surface.json 本次提交。
 
 // ── 会话读态（fold：事件 → 当前态） ──
 // 封装的唯一读法；fold 的返回类型必须一起给，否则拿到的值没法标注类型。
@@ -69,7 +62,7 @@ export type { IgnoredEventInfo, LoadOptions, RepairNote, TornTailInfo } from './
 
 // ── 项目布局（`.daluo/` 下放什么） ──
 // 用户可见的数据落点，属契约（消费者要知道去哪读会话/记忆/产物）。
-export { daluoDirOf, globalMemoryFile, makeNewSessionLogFile, projectMemoryFile, resolveSessionIndex, restoreMemoryStores, sessionIndexFileOf, sessionsDirOf, toolResultsDirOf } from './session/project-paths.ts'
+export { daluoDirOf, globalMemoryFile, makeNewSessionLogFile, projectMemoryFile, resolveSessionIndex, sessionIndexFileOf, sessionsDirOf, toolResultsDirOf } from './session/project-paths.ts'
 
 // ── 文件时间线 / 快照（spec/workspace-rewind.md） ──
 // 宿主面只给**读**（GitHub issue #8）：列快照 + 报磁盘代价，供面板/状态栏显示「能回到哪、占了多少」。
@@ -134,7 +127,7 @@ export type { SessionLineage, SessionTreeNode } from './session/tree.ts'
 // ── 工具契约 ──
 // 注册自己的工具、看装配面、按装配面派生（MCP server 就是这么派生的）。
 export { assembleTools } from './agent/assembly.ts'
-export type { AssembleToolsInput, ToolAssembly } from './agent/assembly.ts'
+export type { AssembleToolsInput, LspAssemblyInput, ToolAssembly } from './agent/assembly.ts'
 export { foldToLlmMessages } from './agent/to-llm.ts'
 export { executeCall } from './agent/tool-dispatch.ts'
 export { ToolRegistry } from './agent/tool-registry.ts'
@@ -174,9 +167,12 @@ export { TokenEstimator } from './session/token-estimator.ts'
 
 // ── 记忆 ──
 // 记忆是 append-only 的独立日志，读写与折叠口径属契约。
-export type { MemoryStores } from './agent/tools/memory.ts'
-export { DEFAULT_MEMORY_SOURCE, DEFAULT_MEMORY_TYPE, MEMORY_SOURCES, MEMORY_TYPES, MemoryEvent, MemoryLog, emptyMemory, foldMemoryEvent, foldMemorySession } from './memory/memory.ts'
-export type { MemoryEventType, MemoryFact, MemoryInvalidationReason, MemorySource, MemoryState, MemoryType } from './memory/memory.ts'
+// ── 记忆引擎 → @daluo/memory（2026-11-05 拆出，内核边界收敛第 5 刀） ──
+// 契约跟搬：MemoryStores / MEMORY_TYPES / MemoryLog / foldMemory* 等全部记忆导出迁至
+// `@daluo/memory`（引擎 = 存储 + 精华闸 + 脱敏 + 授权判定 + 三工具 + LLM 提取）。
+// 留在 core 的：memory/extract 事件 schema（词汇表冻结）、splitQueryTerms（两族共用打分
+// 口径，session/search-terms.ts）、设置键名与授权账本读取、路径约定。快照 diff 见
+// api-surface.json 本次提交。
 
 // ── 技能 ──
 // 技能供给方是插件形态（自带 provider 注册进 registry）。
@@ -194,11 +190,9 @@ export { searchSessions } from './session/search.ts'
 export type { Doc, SessionSearchHit, SessionSearchOptions } from './session/search.ts'
 
 // ── LSP ──
-// 只公开装配入口与 server 配置；协议客户端与诊断渲染是实现细节。
-export type { LspServerConfig } from './lsp/client.ts'
-export { parseLspServersEnv } from './lsp/env.ts'
-export { createLspAssembly } from './lsp/manager.ts'
-export type { LspAssembly } from './lsp/manager.ts'
+// 引擎已拆出 core（2026-11-05 第 6 刀，@daluo/lsp 能力包，契约跟搬口径）：LspServerConfig /
+// parseLspServersEnv / createLspAssembly / LspAssembly 从 @daluo/lsp 导入；assembleTools 的
+// 注入面类型 LspAssemblyInput 在本面（agent/assembly.ts）。
 
 // ── MCP 两端 ──
 // daluo 既能消费别人的 MCP server，也能把自己暴露成 MCP server——两侧都是对外契约。

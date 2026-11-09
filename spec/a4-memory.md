@@ -835,3 +835,72 @@ Web 渲染器显式表态**不画行**（诊断事实，可见面在日志与查
   这是选择，不是 bug。
 - **公共记忆仍跨人格可见**（设计如此）：项目约定人人可用；要私密就写带人格签名的条目。
 - **`--resume` 不自动回灌 `personaId`**：与 `coreSystem` 同款装配期参数，续跑要重传 `--persona`。
+
+## 演进：引擎拆出 core —— 内核边界收敛第 5 刀（2026-11-05）
+
+**判据**：「删掉它，agent 还能不能跑完一轮」——memory 整个删掉照跑（`enableMemory=false` /
+不注入 `autoExtract` 就是这个状态的持续验证）：记忆是**旁路增强**，不是正确性。所以引擎整体
+下沉为能力包 `@daluo/memory`（存储 append→落盘→fold 闭环、精华闸、脱敏、授权判定、
+remember/recall/forget 三工具、LLM 自动提取）。与第 2/3 刀（computer-use、terminal）不同，
+memory **不是 plugin**——server 网页面板直接消费（HTTP 载体不走 plugin 机制），形态是
+core 与 server 之间的能力包，同第 2 刀。
+
+### 拆分线（四样留内核，各有理由）
+
+1. **`memory/extract` 事件 schema**：SessionEvent 词汇表的一部分（第 4 刀已冻结 45 type 棘轮，
+   `spec/session-event.md` 演进节）——事件契约是会话真相的地基，引擎搬走**不能**把事件定义带走。
+2. **`splitQueryTerms`**（`core/src/session/search-terms.ts`）：session 检索与 memory 召回
+   **共用同一份打分口径**——拆词逻辑分家 = 同一个查询在两处召回不同结果（漂移不可见）。
+3. **设置键名 + 授权账本读取**（`authorization/ledger.ts` 的 `MEMORY_GRANTS_SETTING_KEY`、
+   `project-paths.ts` 的 `readAuthorizationFile`）：授权键 = 设置文件格式 = 内核契约
+   （env-passthrough 与 restore 共读那份账本）；**判定**逻辑（`memoryAccessFrom` 等）归引擎。
+4. **路径约定**（`projectMemoryFile`/`globalMemoryFile`）：`.daluo/memory.jsonl` 的位置是
+   跨载体约定，不是引擎私有知识。
+
+### 接缝反转（runner 不再 import 引擎）
+
+拆前 `runner.ts` 直连 `import { extractMemories } …`（第 3 刀审计时点名的层序倒挂形状）。
+拆后**内核保「何时」，引擎注入「怎么做」**：
+
+- `RunInput.autoExtract` 从「散件包」（llm + memory + authorization）改成**引擎边界段**
+  `{ run(ctx: { log, llm, signal?, sessionId }) => Promise<void> }`——载体从
+  `@daluo/memory` 拿 `autoExtractBoundary(own)` 闭包注入（授权前置 → extractMemories →
+  精华闸 → 写 `memory/extract` 事件（extractFlags/usage/model）→ store 落盘 → 失败
+  `recordExtractFailure`，全程 `.catch` 兜底**保证不抛**——run 结尾不允许被旁路增强炸掉）。
+- 内核侧只剩：run 结束时调一次 `input.autoExtract.run(ctx)`、turn 心跳看护、已中断跳过。
+- `autoRecall` 本就是鸭子类型注入（`store.recallRanked`），无需改动。
+
+### 契约跟搬（同第 3 刀 terminal 口径）
+
+原 `@daluo/core` 公开面的记忆导出（`MemoryStores`/`MEMORY_TYPES`/`MemoryLog`/`foldMemory*`/
+`restoreMemoryStores`…）整体迁到 `@daluo/memory`，**core 不留垫片**——api-surface.json
+快照 375 → 358（17 个符号纯删除，diff 可评审）；cli/server/tui/mcp 六个载体文件同 commit
+改 import。SDK 消费者升级口径：从 `@daluo/memory` import，`@daluo/core` 不再导出。
+
+### 闸的同步（每条都红过）
+
+- **P0 层序闸**：`architecture-policy.json` layerOrder 加 `memory`（core 之上）——红证：
+  摘掉该条目，闸立刻报「包不在层序表」2 条红。
+- **结构化契约闸**（本次收尾）：`check-structured-contracts.ts` 扫描面单目录 → 多目录
+  （`扫描目录们 = [core, memory]`），路径口径统一为**仓库根相对**（两个包都可能长
+  `agent/x.ts`，裸名会撞）；`结构化角色登记` 的 `文件` 列同口径改写（auto-memory 条目
+  指向 `packages/memory/src/auto-memory.ts`）；`gate-registry.ts` 夹具改为按登记表路径
+  直落（天然覆盖双扫描根）。红证：摘 memory 出扫描目录们 ⇒ 「扫描面低于下限：3 < 4」
+  exit 2（闸自身失效检测，见该闸边界注记）。
+- **三注册表扫描面**（side-channel / corruption-policy / in-process-state）：第一方包
+  数组加 `@daluo/memory`（第 3 刀补的口径：扫描面 = 全部第一方包）。
+- **模块卫生**：cli 补 `@daluo/memory` 到 devDependencies（源码依赖落 devDeps，构建期
+  生成 dependencies 会洗掉手写的）；server 补 dependencies（无 devDeps 字段）。
+- **build union**：`scripts/build.ts` externalDeps 清单加 `memory`（漏 ⇒ 写回洗掉
+  optionalDependencies 语义）。
+- **预算**：server.ts 4654→4663（+9 接线入账）；check-docs-site.ts 805 巨石入账
+  （RENAMES 搬迁登记表 +39，治本 = docs 站按新基准重出时删表）。
+- **docs 站闸**：docs 章节页基于历史 commit 写成、引用老路径；搬家后老路径在工作树
+  候选池消失 ⇒ 闸加 RENAMES 搬迁登记表（11 条五刀路径映射 + sourceLines 归一读取 +
+  sources 别名投池）。红证：摘掉 memory 登记 ⇒ 4 条红。
+
+### 判据（memory 包 9 个测试文件 + core 侧接线测试）
+
+引擎行为不因搬家改变：fold/授权/精华闸/脱敏/提取判据全部随包走（`packages/memory/test/`），
+core 侧只留接缝判据（runner 边界段注入形态、心跳看护、中断跳过）。E2E 照跑：注入引擎
+边界段的 run 与拆前行为逐字一致（extract 事件字段、失败不抛）。

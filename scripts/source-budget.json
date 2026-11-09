@@ -1,15 +1,37 @@
 {
   "redline": 800,
   "files": {
-    "packages/server/src/server.ts": 4726,
-    "packages/core/src/agent/team/service.ts": 1530,
-    "packages/core/src/agent/runner.ts": 1344,
+    "packages/server/src/server.ts": 4745,
+    "packages/core/src/agent/runner.ts": 1282,
     "packages/core/src/session/event/schema.ts": 1085,
-    "packages/core/src/terminal/session.ts": 868,
     "packages/core/src/session/storage/jsonl.ts": 809,
-    "packages/plugin-boot-animation/src/client/boot-screen.js": 1072
+    "packages/plugin-boot-animation/src/client/boot-screen.js": 1072,
+    "packages/terminal/src/session.ts": 868,
+    "scripts/check-docs-site.ts": 831,
+    "packages/team/src/service.ts": 1530,
+    "packages/cli/src/cli-shared.ts": 808
   },
   "notes": [
+    {
+      "date": "2026-11-05",
+      "file": "packages/cli/src/cli-shared.ts",
+      "to": 808,
+      "reason": "合并 refactor/kernel-slim 时首次超红线入账：祖先 738 + master 人格系统 +26（persona 字段、人格记忆隔离的 MemoryStores 构造）+ 分支内核瘦身 +44（CUA 装配类型、assembleProductTools/createComputerUseForWorkspace 接线）= 808，两线正交全保留。**治本路径**：cli-shared 的「参数解析 → 装配」两段职责拆开（persona/CUA 装配各自抽 assembly 模块，触发条件：下次再往 cli-shared 加装配段）。"
+    },
+    {
+      "date": "2026-11-05",
+      "file": "packages/server/src/server.ts",
+      "from": 4726,
+      "to": 4745,
+      "reason": "合并 refactor/kernel-slim（内核边界收敛①-⑦）入账：master 侧 4726（人格系统）之上叠分支侧六刀的载体接线（memory/lsp/team 的 import 与装配段，净 +19——部分 import 与人格改动同块合并去重）。**已先治本**：六刀的引擎实现都在各自能力包（@daluo/memory、@daluo/lsp、@daluo/team），server.ts 只留 import 与装配接线。治本路径：既有「下次拆 server.ts」触发条件不变（把设置/人格路由搬 settings-routes.ts）。"
+    },
+    {
+      "date": "2026-11-05",
+      "file": "packages/core/src/agent/runner.ts",
+      "from": 1344,
+      "to": 1282,
+      "reason": "合并 refactor/kernel-slim（内核边界收敛①-⑦）入账（下调）：⑦把 team/council 引擎拆成 @daluo/team 后，runner 的内联 enableTeam/teamConfig/teamService 接线收缩成 teamAssembly 注入面；人格汇合只加回 runPeer 装配段的 coreSystem/personaId 继承（+6）与 personaFilter/memoryType 的结构化内联（不再 import @daluo/memory）。净 -62：拆刀减行大于人格汇合增行。"
+    },
     {
       "date": "2026-11-05",
       "file": "packages/server/src/server.ts",
@@ -482,6 +504,73 @@
       "from": 4600,
       "to": 4601,
       "reason": "模块 14（会话管理，spec/web-ui.md）：+1 行 = `/sessions` 行补 `forkedFrom`（fold 已有的出生记录，spec/session-tree.md 决策 1）。**为什么必须在这里**：出生记录是 session 列表投影的一部分，行只在 server.ts 的摘要快照里组装；Web 的「分叉」小标要它，否则前端只能编一个来源。**无新路由、无新状态**（只把已在 fold state 里的字段读出来），路由计数判据不动。治本路径：会话摘要的组装整体属于「载体投影」，下次拆 server.ts 时与 `/sessions` 路由一起抽成 `session-list.ts`（触发条件：摘要再长 ≥10 行）。"
+    },
+    {
+      "date": "2026-11-05",
+      "file": "packages/server/src/server.ts",
+      "from": 4632,
+      "to": 4649,
+      "reason": "computer use 拆成能力包后的载体接线（内核边界收敛第 2 刀，TODO.md + spec/mcp-client.md 演进节）：+17 行 = import 与说明 3 + `cuaAssembly` 按根 promise 缓存声明 2 + `buildTools` 里并行装配与 tools 合并 2 + `switchRoot` 的旧装配失效与静默 close 7 + 服务 close 收口 2。**已先治本**：CUA 适配器实现（687 行）整体搬出 core 成 `@daluo/computer-use`，env 门（缺省 off）与目录约定（cua-images / cua-apps.json）都收口在 `createComputerUseForWorkspace` 里，server.ts 不复述。**为什么必须在 server.ts**：按活动根缓存的装配生命周期（promise 缓存、switchRoot 失效、close 收口）是载体事实——core 不知道服务端如何装配，与 toolsAssembly/decisionAssembly 同一条理由（见插件装配那条 note）。**治本路径与触发条件**：出现第三件按根缓存的装配时，把「promise 缓存 + 按根失效 + 静默 close」抽成 keyed-assembly helper，本 ceiling 调回实测值。"
+    },
+    {
+      "date": "2026-11-05",
+      "file": "packages/server/src/server.ts",
+      "from": 4649,
+      "to": 4654,
+      "reason": "terminal 拆出 core 后的载体接线（内核边界收敛第 3 刀，spec/web-terminal.md 演进节）：+5 行 = import 换包两行（TerminalRegistry/TerminalSignal 改从 @daluo/terminal 拿）+ buildTools 里 createTerminalTool({ cwd: activeRoot }) 与一行注释。**已先治本**：终端会话机制 1985 行 + 模型侧工具 231 行整体在 @daluo/terminal，server.ts 只留接线（agent 面常驻 terminal——与 cli setupSession 同款）。网页面板的 TerminalRegistry 实例（terminals 变量）本就在 server.ts，拆前拆后行数不变。**治本路径**：与 computer-use 接线合并抽 keyed-assembly helper 时一起收（触发条件同那条 note：第三件按根装配）。"
+    },
+    {
+      "date": "2026-11-05",
+      "file": "packages/terminal/src/session.ts",
+      "from": 868,
+      "to": 868,
+      "reason": "改址入账（非放宽）：原 `packages/core/src/terminal/session.ts`（ceiling 868，spec/source-budget.md 那张表）随 terminal 能力包整体搬到 `packages/terminal/src/session.ts`（内核边界收敛第 3 刀）。文件内容只改了一行 import（sandboxLaunch 改从 @daluo/core/internal 拿），行数不变。搬走后 core 少了终端目录，这笔账跟着迁。"
+    },
+    {
+      "date": "2026-11-05",
+      "file": "packages/server/src/server.ts",
+      "from": 4654,
+      "to": 4663,
+      "reason": "memory 拆出 core 后的载体接线（内核边界收敛第 5 刀，spec/a4-memory.md 演进节）：+9 行 = import 换包与补装配 2 + buildTools 里 memoryPromise 恢复（enableMemory 门 + 注释）3 + tools 合并行扩三工具（remember/recall/forget）4。**已先治本**：记忆引擎 946+234+163 行整体在 @daluo/memory，server.ts 只留「恢复 store + 挂三工具 + 透出 memory」的接线。**治本路径**：与 computer-use/terminal 接线合并抽 keyed-assembly helper 时一起收（触发条件：第三件按根装配时——已在 notes 里挂账）。"
+    },
+    {
+      "date": "2026-11-05",
+      "file": "scripts/check-docs-site.ts",
+      "from": 766,
+      "to": 805,
+      "reason": "站点闸新增 RENAMES 搬迁登记表（内核边界收敛①-⑤ 的正规军机制）：docs 章节页基于历史 commit 写成、引用老路径，仓库整目录搬家后页面引用在工作树候选池里消失（误报「引用不实/不在基准」）。+39 行 = 登记表本体（11 条：eval/computer-use/terminal/memory 五刀的 git mv 路径）+ 归一搬迁函数 + sourceLines 搬迁分支 + sources() 别名投池（目录条目枚举新目录反推老路径）。**为什么必须在这**：闸自己就是「引用核对对着哪个文件」的裁判——登记表长在裁判里，搬迁才不会被误报洗掉；红证在案（摘掉 memory 那条登记 ⇒ 4 条红，恢复 ⇒ 通过）。**治本路径**：docs 站点整体按新基准 commit 重出时，老路径引用清零，登记表随之删除。"
+    },
+    {
+      "date": "2026-11-05",
+      "file": "packages/server/src/server.ts",
+      "reason": "内核边界收敛第 6 刀（LSP 拆出 core）：+5 行 = @daluo/lsp import 1 行 + buildTools 的 lsp 注入面 4 行（注释 3 + 参数 1，createLspAssemblyForEnv(activeRoot, process.env) 直接进 assembleTools 入参）。治本触发：buildTools 再接第三件能力包时，把「能力包装配产出 → assembleTools 注入」抽成装配清单 helper。",
+      "to": 4668
+    },
+    {
+      "date": "2026-11-05",
+      "file": "scripts/check-docs-site.ts",
+      "reason": "内核边界收敛第 6 刀：RENAMES 搬迁登记表补 lsp 两条目录映射（src/ 与 test/）。治本：docs 站按当前 HEAD 重出基准时删 RENAMES 表（第 5 刀已记同款触发条件）。",
+      "to": 807
+    },
+    {
+      "date": "2026-11-05",
+      "file": "packages/team/src/service.ts",
+      "reason": "内核边界收敛第 7 刀：git mv 自 packages/core/src/agent/team/service.ts（1530 行原样，TeamService 引擎本体随 @daluo/team 拆出）。files 键随路径改址。",
+      "to": 1530
+    },
+    {
+      "date": "2026-11-05",
+      "file": "packages/server/src/server.ts",
+      "from": 4668,
+      "to": 4670,
+      "reason": "内核边界收敛第 7 刀（team+council 拆出 core）：+2 行 = @daluo/team import 1 + run 输入的 teamAssembly 注入 1（含 onService 回调注释 2 行，抵掉删去的 onTeamService/enableTeam 两行）。旧 enableTeam/onTeamService 走 createTeamAssembly({ onService })。"
+    },
+    {
+      "date": "2026-11-05",
+      "file": "scripts/check-docs-site.ts",
+      "from": 807,
+      "to": 831,
+      "reason": "内核边界收敛第 7 刀：RENAMES 补 team/council 20 条单文件条目（src 4+council 4+test 12）+ 注释 4 行。不用目录映射：core/test/agent 是部分搬迁（留守文件会被错改写）、council 是改名搬迁（basename 对不上）。治本同前：docs 站按当前 HEAD 重出基准时删 RENAMES 表。"
     }
   ]
 }

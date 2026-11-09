@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient } from '../../src/llm/client.ts'
-import { MemoryLog, USER_ORIGIN } from '../../src/memory/memory.ts'
+import { MemoryLog, USER_ORIGIN } from '@daluo/memory'
 
 const dirs: string[] = []
 afterEach(async () => {

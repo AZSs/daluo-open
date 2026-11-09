@@ -14,7 +14,7 @@ import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { 跑用例集 } from '../packages/core/src/eval/harness.ts'
+import { 跑用例集 } from './eval/harness.ts'
 
 const 参数s = process.argv.slice(2)
 const 取值 = (名: string): string | undefined => {

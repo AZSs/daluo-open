@@ -423,3 +423,20 @@ interface CouncilVerdict {
 没写清「什么时候该开议会」）。今天没有任何证据能把两者分开 —— 要分开得做一次对照实验（拿一个真评审
 任务，看模型在有/无提示词引导下会不会选议会）。在拿到那个证据前**不改工具描述**：改描述是产品承诺，
 不能靠猜测。
+
+## 演进（2026-11-05）：第 7 刀——随 team 拆出 core 成 @daluo/team
+
+议会与 team 同包（用户拍板「team+council 一包」）：席位就是成员，`council-tools` 直接
+import TeamService——拆两包只会造一条假边界。四文件改名搬至 `packages/team/src/`
+（`plan.ts→council-plan.ts`、`names.ts→council-names.ts`、`limits.ts→council-limits.ts`、
+`tools.ts→council-tools.ts`）。
+
+接线不变式：议会三工具仍只在有团队装配时挂（`createTeamAssembly` 的 createFor 里，
+convene/reconvene/compile 与六 team 工具同一批产出）；场末压缩的 `seatLogFile` 仍是
+createFor 入参（路径约定在内核 `session/team-paths.ts`，第 7 刀拆分线）；裁决读取
+（`lastVerdict` 从会话日志读 tool/result）随包走，**不为已记录的事实再造事件**的口径不变。
+
+结构化出口登记改址：`council 席位产出`（SeatContributionSchema）与 `council r2 复议表态`
+（RebuttalsSchema）两条的 `文件` 列指向 `packages/team/src/council-tools.ts`——结构化契约
+闸扫描面同步加 `packages/team/src`（摘掉 ⇒ 「扫描面低于下限」红）。corruption-policy 的
+`EventLog.restore` 条目同址改写（席会读所在会话日志当上下文，容忍末行残行 + 落修复账）。

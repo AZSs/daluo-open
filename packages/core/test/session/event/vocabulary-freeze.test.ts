@@ -1,0 +1,117 @@
+/**
+ * 事件词汇表冻结（TODO.md 重构欠账 ④，2026-11-05 冻结；spec/session-event.md 演进节）。
+ *
+ * **为什么冻结**：SessionEvent 联合是 append-only JSONL 的唯一真相契约——每加一个 type，
+ * fold 投影、读侧容错、schema 校验、外部导入全都要认得它。内核边界收敛（①eval ②computer-use
+ * ③terminal）之后，第 ⑤ 刀要拆 memory 引擎：memory/extract 是词汇表的一员、引擎要下沉而
+ * **事件留内核**——词汇表先冻结，拆的时候才不会顺手漂移（漏事件 = fold 缺账；多事件 =
+ * 契约膨胀，每个 type 都是读侧永远的债）。
+ *
+ * **判据（谁该进词汇表）**：删掉这个事件，fold 还能不能算对会话当前态？不能 ⇒ 它是内核
+ * 契约（留）；能 ⇒ 它是实现细节，该走派生索引/旁路账本，不该进 SessionEvent。
+ *
+ * **冻结名单 ≠ 永久禁止**：新增不是不许，是不许**悄悄**。要动这张表：①spec/session-event.md
+ * 同 commit 补演进节（为什么这个事件过得了上面的判据）；②本表同 commit 更新；
+ * ③变更账留一条。三步缺一，本闸红。
+ */
+import { describe, expect, it } from 'vitest'
+
+import { SESSION_EVENT_TYPES } from '../../../src/session/event/schema.ts'
+
+/**
+ * 冻结基线：45 个 type（2026-11-05 冻结时点从 `SESSION_EVENT_TYPES` 逐字誊抄，
+ * 断言先取源——基线抄错了下面的比对就是假绿，所以第三条用例先钉基线自身的健全性）。
+ */
+const 冻结词汇表: readonly string[] = [
+  'ask/answered',
+  'ask/requested',
+  'assistant/delta',
+  'command/done',
+  'command/run',
+  'compaction/reclaim',
+  'compaction/summary',
+  'context/injected',
+  'context/report',
+  'feedback/recorded',
+  'feedback/retracted',
+  'goal/cleared',
+  'goal/set',
+  'inbox/edited',
+  'inbox/queued',
+  'inbox/removed',
+  'inbox/requeued',
+  'memory/extract',
+  'message/assistant',
+  'message/user',
+  'plan/mode',
+  'policy/profile',
+  'prompt/cache-break',
+  'prompt/system',
+  'session/archived',
+  'session/branch-summary',
+  'session/created',
+  'session/imported',
+  'session/labels',
+  'session/model-changed',
+  'session/renamed',
+  'subagent/report',
+  'subagent/start',
+  'team/member',
+  'team/message/delivered',
+  'team/message/queued',
+  'team/task',
+  'team/task/result',
+  'todo/update',
+  'tool/batch',
+  'tool/result',
+  'verify/verdict',
+  'workflow/end',
+  'workflow/start',
+  'working-directory/change',
+]
+
+/** 变更账：动上面那张表，必须同 commit 在这里留一条（日期 / 动作 / 为什么 / spec 出处）。 */
+const 变更账: readonly { date: string; action: string; why: string }[] = [
+  {
+    date: '2026-11-05',
+    action: 'freeze',
+    why: '冻结于 45 type（内核边界收敛第 ④ 刀，memory 引擎拆分的前置）：词汇表是内核契约的'
+      + '收口点，先钉死再动引擎。冻结时点清单逐字来自 SESSION_EVENT_TYPES。',
+  },
+]
+
+describe('事件词汇表冻结（45 type 封顶棘轮）', () => {
+  it('★ 双向冻结：联合的 type 集合与基线逐字一致（多一条 = 契约膨胀，少一条 = 旧日志读不回）', () => {
+    const live = [...SESSION_EVENT_TYPES].sort()
+    const added = live.filter((t) => !冻结词汇表.includes(t))
+    const removed = 冻结词汇表.filter((t) => !SESSION_EVENT_TYPES.has(t))
+    expect(
+      added,
+      `词汇表冒出了基线外的 type：${added.join('、')}。新事件要过判据（删掉它 fold 还能不能算对当前态？）——`
+        + '过了就 spec/session-event.md 补演进节 + 本表同 commit 更新 + 变更账留一条；过不了它是实现细节，'
+        + '走派生索引/旁路账本，别进 SessionEvent（每个 type 都是读侧永远的债）。',
+    ).toEqual([])
+    expect(
+      removed,
+      `词汇表少了基线里的 type：${removed.join('、')}。旧日志里有它——从联合里删掉等于那些会话读不回`
+        + '（jsonl 读循环按 type 校验，schema 五道闸之一）。要退役先给迁移/兼容故事（spec 演进节），'
+        + '不是从联合里静默消失。',
+    ).toEqual([])
+  })
+
+  it('★ 基线自身健全：45 条、无重复、已排序（表塌了或抄错了，上面的比对就是假绿）', () => {
+    expect(冻结词汇表.length, '基线条数 = 冻结时点的 45').toBe(45)
+    expect(new Set(冻结词汇表).size, '无重复').toBe(45)
+    expect([...冻结词汇表], '已排序（新增插对位置，别破坏这条）').toEqual([...冻结词汇表].sort())
+    expect(SESSION_EVENT_TYPES.size, '活集合与基线同数（上面那条红了会先给出更准的方向）').toBe(45)
+  })
+
+  it('★ 变更账非空且每条带出处形状（账本空了 = 表被改过但没交代）', () => {
+    expect(变更账.length, '至少有冻结那一条').toBeGreaterThan(0)
+    for (const 条 of 变更账) {
+      expect(typeof 条.date, '日期').toBe('string')
+      expect(typeof 条.action, '动作（add/remove/freeze）').toBe('string')
+      expect(条.why.length, '为什么——没有 why 的账是走过场').toBeGreaterThan(10)
+    }
+  })
+})

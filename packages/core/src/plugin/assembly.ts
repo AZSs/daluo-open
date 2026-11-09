@@ -25,7 +25,7 @@
  * 两者都从各自的 env/配置来源取，都在 core 里，都不允许各入口手写一份（漂移在本仓真实发生过）。
  */
 import { Context } from '@daluo/cordis'
-import type { DiagnosticsProbeFn } from '../lsp/diagnostics.ts'
+import type { DiagnosticsProbeFn } from './post-edit-diag.ts'
 import type { LlmClient } from '../llm/client.ts'
 import type { PolicyConfig } from '../agent/policy.ts'
 import { resolvePluginConfig, type ResolvePluginConfigInput } from './config.ts'

@@ -4,6 +4,11 @@
     "protocol",
     "cordis",
     "core",
+    "computer-use",
+    "lsp",
+    "memory",
+    "team",
+    "terminal",
     "server",
     "cli",
     "plugin-boot-animation",
@@ -21,6 +26,26 @@
     {
       "date": "2026-11-02",
       "note": "新增两个**产品插件包** `plugin-boot-animation` / `plugin-codewave-gateway`：它们是依赖 core/cordis 的上层包（不是基座），排在 `cli` 之后。两者 `src` 均**零 `@daluo/*` 运行时依赖**（boot-animation 用自定结构类型避免幽灵依赖，gateway 只用 `node:`）；仍显式登记层，避免「来源包不在 layerOrder」这类提示与将来真加类型依赖时静默跳过。测试文件里的 `@daluo/core/internal` 是 test-only import，不进本闸的边统计。"
+    },
+    {
+      "date": "2026-11-05",
+      "note": "新增能力包 @daluo/computer-use（内核边界收敛第 2 刀：CUA 适配器从 packages/core/src/computer-use/ 拆出）。层序插在 core 与 server 之间：它运行时依赖 core（Tool 类型 / 原子写 / 工具名常量，经 @daluo/core 与 @daluo/core/internal），而 server 与 cli 都要装配它（下行合法）。core 的 assembleTools 不再引 CUA——三个载体（cli-shared setupSession / server buildTools / cli mcp.ts）各自装配，行为与拆前一致（env 门 DALUO_COMPUTER_USE 缺省 off）。@trycua/cua-driver 的 optionalDependencies 语义随包迁移（瘦安装 fail-soft 不变）。"
+    },
+    {
+      "date": "2026-11-05",
+      "change": "第 3 刀（内核边界收敛，TODO.md）：terminal（1985 行会话机制 + 231 行模型侧工具）拆出 core 成 @daluo/terminal。形态是能力包而非 plugin：server 的网页面板直接消费 TerminalRegistry（HTTP 载体不走 plugin 机制），模型工具与面板会话共用同一份会话机制。契约跟着搬（用户拍板）：core 公开面不再导出终端符号（快照 diff 见 api-surface.json），唯一 SDK 消费者 server.ts 同 commit 改 import。core 反向依赖经 internal 面两条显名导出（defaultShell / 删目录并核实）。"
+    },
+    {
+      "date": "2026-11-05",
+      "change": "第 5 刀（内核边界收敛，TODO.md）：memory 引擎（946 行存储 + 闸 + 脱敏 + 授权判定 + 三工具 + 234 行 LLM 提取）拆出 core 成 @daluo/memory。接缝反转：runner 的 RunInput.autoExtract 变引擎边界段注入（autoExtractBoundary——内核保「何时」，引擎管「怎么做」）。留在 core：memory/extract 事件 schema（词汇表冻结）、splitQueryTerms（session 检索与 memory 召回共用打分口径，session/search-terms.ts）、设置键名与 readAuthorizationFile（env-passthrough 共用）、路径约定。契约跟搬：core 公开面的记忆导出整体迁至能力包（快照 diff 见 api-surface.json）。"
+    },
+    {
+      "date": "2026-11-05",
+      "change": "第 6 刀（内核边界收敛，TODO.md）：LSP 引擎（client/manager/tools/diagnostics/env/detect 六文件 1227 行 + 12 测试）拆出 core 成 @daluo/lsp。形态是能力包而非 plugin（用户拍板）：probe 要透出宿主面、manager close 归 ToolAssembly 生命周期、doctor 直连探测函数——plugin 的 ctx.pluginTools 只有注册工具一条通道。留在 core：DiagnosticsProbeFn/applyPostExecuteDiag/formatDiagnosticsBlock（plugin/post-edit-diag.ts——决策点接线与 probe 契约随 plugin 面走）与 assembleTools 注入面 LspAssemblyInput（内核管合并与 close 收口，引擎管 env 解析+探测+单 manager）。契约跟搬：core 公开面 4 个 LSP 符号迁至能力包（快照 diff 见 api-surface.json）。"
+    },
+    {
+      "date": "2026-11-05",
+      "change": "第 7 刀（内核边界收敛，TODO.md）：team+council 引擎（TeamService 六工具 + 议会三工具 + peer 执行器，8 src + 12 test）拆出 core 成 @daluo/team。形态是能力包（用户拍板 team+council 一包——council 长在 team 之上，council-tools 直接 import TeamService）。留在 core：team/* 事件 schema（词汇表冻结④）、fold 的 team 投影（/team 面板读数来源）、team-write-scope（fold 低层依赖）、路径约定（session/team-paths.ts——磁盘布局契约，内核 verifyPromptPersisted 与服务端面板三方消费）。接缝反转（同⑤⑥）：RunInput.enableTeam/onTeamService → teamAssembly 注入面（TeamAssembly{service,createFor}），runPeer 闭包与装配继承留在内核；包的 createTeamAssembly 产出注入面，五载体（chat/run/tui/mcp-agent/server）接线。契约跟搬：core/internal 的团队协作态导出整体迁包（TeamService/LEAD_*/TEAM_DEFAULTS/TeamError 与类型面），服务端 team-panel 改 @daluo/team import。"
     }
   ]
 }

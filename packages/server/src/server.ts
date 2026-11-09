@@ -87,12 +87,16 @@ import { buildThread, buildTrajectory, createAskChannel, createSessionGrants, es
 import { computeTurnChanges, undoLastTurn } from './turn-changes.ts'
 import { themeStyleTag } from './theme.ts'
 import { homedir } from 'node:os'
-import { TerminalRegistry, readGitDiff, readGitFacts, type TerminalSignal } from '@daluo/core'
+import { readGitDiff, readGitFacts } from '@daluo/core'
+// terminal 能力包（2026-11-05 拆出 core，第 3 刀）：契约跟着搬——网页面板的终端注册表与信号类型
+// 从能力包导出面拿（core 公开面不再有终端符号，快照 diff 见 api-surface.json 本次提交）。
+import { TerminalRegistry, type TerminalSignal } from '@daluo/terminal'
 import type { PolicyProfile } from '@daluo/core'
 import type { AskQuestion } from '@daluo/core/internal'
 import { HEARTBEAT_FRAME, HEARTBEAT_MS, RESET_FRAME, followSession, resolveSessionFile } from './events.ts'
 import { FileApiError, fileErrorStatus, listWorkspace, rawContentType, readWorkspaceBytes, readWorkspaceText, resolveWorkspacePath, statWorkspaceVersion } from './files.ts'
-import { backgroundRegistry, type TeamService } from '@daluo/core/internal'
+import { backgroundRegistry } from '@daluo/core/internal'
+import { createTeamAssembly, type TeamService } from '@daluo/team'
 import { mapBackgroundTask, teamRoutes } from './team-panel.ts'
 import { feedbackEntries, recordFeedback, retractFeedback } from '@daluo/core/internal'
 import { activeProvider, configFilePath, loadUserConfig, normalizeProviderModels, providerNameOf, saveUserConfig, userConfigDir, visionForModel, type UserImage } from '@daluo/core/internal'
@@ -105,7 +109,14 @@ import {
   switchableRoots,
 } from './project.ts'
 import { REFERENCE_PROMPT, listCandidates } from './refs.ts'
-import type { LlmClient, Tool, MemoryStores, ToolAssembly } from '@daluo/core'
+import type { LlmClient, Tool, ToolAssembly } from '@daluo/core'
+// computer use 能力包（2026-11-05 拆出 core）：CUA 工具由载体自己装配（env 门在能力包里，
+// 缺省 off；server 无交互入口 ⇒ 不传 ask，只剩允许列表——与拆前行为一致）。
+import { createComputerUseForWorkspace, type ComputerUseAssembly } from '@daluo/computer-use'
+import { createTerminalTool } from '@daluo/terminal'
+// memory 能力包（2026-11-05 拆出 core，第 5 刀）：store 恢复、三工具与引擎边界段由载体装配。
+import { autoExtractBoundary, forgetTool, recallTool, rememberTool, restoreMemoryStores, type MemoryStores } from '@daluo/memory'
+import { createLspAssemblyForEnv } from '@daluo/lsp'
 import type { SessionIndex } from '@daluo/core'
 import type { DecisionAssembly } from '@daluo/core'
 import { PluginUiNotFoundError, PluginUiValueError } from '@daluo/core'
@@ -228,7 +239,8 @@ export interface DaluoServerOptions extends WebServerOptions {
   tools?: readonly Tool[]
   /**
    * write/edit 后置诊断 probe（spec/c3-lsp.md 演进）：注入接缝——库不读 env，宿主用
-   * createLspAssembly(configs).probe 生成后传入。生命周期归调用方（建议 server 'close' 时关）。
+   * `createLspAssemblyForEnv(cwd, env).probe`（@daluo/lsp，第 6 刀拆出后）生成后传入。
+   * 生命周期归调用方（建议 server 'close' 时关）。
    */
   afterEditDiag?: (path: string) => Promise<string>
   /**
@@ -885,6 +897,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
    * （只有后写进变量的那个会被 close 释放）。赋 promise 是同步完成的，并发下天然只装配一次。
    */
   let toolsAssembly: Promise<ToolAssembly> | undefined
+  /** CUA 装配（同款 promise 缓存 + 按根失效；缺省 off ⇒ undefined promise 也缓存，防重复探测）。 */
+  let cuaAssembly: Promise<ComputerUseAssembly | undefined> | undefined
   /**
    * 决策点装配（含页面侧插件行注册表）**按活动根缓存**，而不是每条 `/chat` 建一份：
    * ①`GET/POST /plugin-ui` 必须与 `/chat` 用的是**同一份**注册表——两份的话，页面改的开关
@@ -897,13 +911,25 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     toolsAssembly ??= assembleTools({
       cwd: activeRoot,
       env: process.env, // DALUO_LSP_SERVERS / DALUO_MCP_SERVERS / DALUO_SEARCH_INDEX 与 CLI 同约定
-      enableMemory,
       enableSessionIndex: enableIndex,
+      // LSP（第 6 刀拆出 core）：env 解析 + 探测 + 单 manager 在 @daluo/lsp；装配产出注入
+      // 内核（管理合并与 close 收口）。注意与 toolsAssembly 同缓存同失效——切根时随 close 一起走。
+      lsp: createLspAssemblyForEnv(activeRoot, process.env),
     })
-    const assembly = await toolsAssembly
+    cuaAssembly ??= createComputerUseForWorkspace({ cwd: activeRoot, env: process.env })
+    // memory（第 5 刀拆出 core）：store 在这里恢复（projects + global 两个 scope——HTTP 入口
+    // 曾漏 global 导致 recall 少一半，这条教训跟着搬）。enableMemory=false ⇒ 不挂不透出。
+    const memoryPromise = enableMemory ? restoreMemoryStores(activeRoot) : undefined
+    const [assembly, cua, memory] = await Promise.all([toolsAssembly, cuaAssembly, memoryPromise])
+    // terminal 工具已拆出 core（第 3 刀）：agent 面常驻，这里同 cli 的 setupSession 一样补上。
     return {
-      tools: assembly.tools,
-      ...(assembly.memory ? { memory: assembly.memory } : {}),
+      tools: [
+        ...assembly.tools,
+        ...(memory ? [rememberTool(memory), recallTool(memory), forgetTool(memory)] : []),
+        createTerminalTool({ cwd: activeRoot }),
+        ...(cua?.tools ?? []),
+      ],
+      ...(memory ? { memory } : {}),
       ...(assembly.probe ? { probe: assembly.probe } : {}),
       ...(assembly.sessionIndex ? { sessionIndex: assembly.sessionIndex } : {}),
     }
@@ -1103,12 +1129,21 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     if (next === activeRoot) return
     activeRoot = next
     const stale = toolsAssembly
+    const staleCua = cuaAssembly
     toolsAssembly = undefined
+    cuaAssembly = undefined
     if (stale !== undefined) {
       try {
         await (await stale).close()
       } catch {
         /* 关不掉不该拦住切换：新装配照样能建 */
+      }
+    }
+    if (staleCua !== undefined) {
+      try {
+        await (await staleCua)?.close()
+      } catch {
+        /* 同上：CUA 关不掉不拦切换 */
       }
     }
     // 决策点装配与根绑定（policy 的 cwd 白名单、插件行注册表都随根变），一起弃掉旧的
@@ -1421,13 +1456,14 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
             // env（DALUO_GOAL=1）作为进程级兜底。缺省关：普通问答/只读探查不再被套目标语义。
             requireGoalCompletion: goalModeFromEnv(process.env) || normalizeGoalMode((await loadSettings(globalSettingsFile(configDir()))).values[SETTING_UI_GOAL_MODE]) === 'on',
             enableSubagent: true,
-            onTeamService: (service) => { teamServices.set(logFile, service) },
             // R9：**具名角色**（spec/subagent-roles.md）——产品声明它的角色（persona + 工具白名单 +
             // 可选 model），模型只能按名选。不声明 ⇒ 零改动（模型仍可自己填 `tools` 子集）。
             // 白名单里的名字必须在装配目录（工具集）里存在，否则**这一轮装配就抛**（fail loud）。
             ...(opts.subagentRoles !== undefined ? { subagentRoles: opts.subagentRoles } : {}),
             enableWorkflow: true,
-            enableTeam: true,
+            // Agent Teams（第 7 刀：引擎在 @daluo/team，经注入面装配）。服务回调对齐旧 onTeamService：
+            // Root 建服务时 set 一次（peer 复用注入实例不回调）——/team 的「运行中」只能来自它。
+            teamAssembly: createTeamAssembly({ onService: (service) => { teamServices.set(logFile, service) } }),
             toolResultsDir: toolResultsDirOf(activeRoot),
             // 请求不变式检查（spec/llm-transport.md 演进3）：**缺省关**——一次检查 = 一次全量 JSONL IO/每
             // 请求，属诊断开关不是产品缺省。页面/客户端要查「这轮请求能不能从日志重建」时，进程 env 开。
@@ -1493,7 +1529,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
               channels.set(chatLogFile!, runningChannel)
             },
             ...(memory
-              ? { autoRecall: { store: memory.projects, limit: 5, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, autoExtract: { store: memory.projects, ...(memory.authorization ? { authorization: memory.authorization } : {}) } }
+              ? { autoRecall: { store: memory.projects, limit: 5, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, autoExtract: autoExtractBoundary({ store: memory.projects, ...(memory.authorization ? { authorization: memory.authorization } : {}) }) }
               : {}),
           })
           // wire 形态：logFile 字段返回**会话文件名**（basename）而非绝对路径——续跑原样传回即可，
@@ -4567,6 +4603,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       // 装配失败的 promise 直接吞掉：半路抛错时资源未建成（或已由调用方善后），close 不该再抛。
       const assembly = await toolsAssembly?.catch(() => undefined)
       await assembly?.close()
+      const cua = await cuaAssembly?.catch(() => undefined)
+      await cua?.close()
       // **插件装配也是进程级资源**（`ctx.effect` 里可能 spawn 子进程、开监听、挂 watcher）：
       // 服务关了不 dispose 就是孤儿进程/泄漏句柄（2026-11-02 由 CodeWave 网关插件真跑暴露：
       // 服务关掉后代理子进程还在 18999 上监听）。按根缓存的决策装配同上，吞掉装配失败。

@@ -2,7 +2,7 @@
   "schema": 1,
   "package": "@daluo/core",
   "note": "契约快照（2026-09-13 起公开面已策展）：覆盖**策展入口** index.ts——显式列举、不许 export *；内部实现走 @daluo/core/internal（无兼容承诺）。任何变化都必须更新本文件，让 diff 可评审。npm run api:surface 重新生成。",
-  "count": 402,
+  "count": 356,
   "exports": [
     {
       "name": "AgentRunner",
@@ -10,18 +10,6 @@
     },
     {
       "name": "AgentSession",
-      "kind": "type"
-    },
-    {
-      "name": "AnsiLine",
-      "kind": "type"
-    },
-    {
-      "name": "AnsiSpan",
-      "kind": "type"
-    },
-    {
-      "name": "AnsiStyle",
       "kind": "type"
     },
     {
@@ -134,14 +122,6 @@
     },
     {
       "name": "DEFAULT_MAX_TURNS",
-      "kind": "value"
-    },
-    {
-      "name": "DEFAULT_MEMORY_SOURCE",
-      "kind": "value"
-    },
-    {
-      "name": "DEFAULT_MEMORY_TYPE",
       "kind": "value"
     },
     {
@@ -321,11 +301,7 @@
       "kind": "type"
     },
     {
-      "name": "LspAssembly",
-      "kind": "type"
-    },
-    {
-      "name": "LspServerConfig",
+      "name": "LspAssemblyInput",
       "kind": "type"
     },
     {
@@ -346,14 +322,6 @@
     },
     {
       "name": "MEMORY_LOG_PREFIX",
-      "kind": "value"
-    },
-    {
-      "name": "MEMORY_SOURCES",
-      "kind": "value"
-    },
-    {
-      "name": "MEMORY_TYPES",
       "kind": "value"
     },
     {
@@ -406,42 +374,6 @@
     },
     {
       "name": "McpToolServerOptions",
-      "kind": "type"
-    },
-    {
-      "name": "MemoryEvent",
-      "kind": "value"
-    },
-    {
-      "name": "MemoryEventType",
-      "kind": "type"
-    },
-    {
-      "name": "MemoryFact",
-      "kind": "type"
-    },
-    {
-      "name": "MemoryInvalidationReason",
-      "kind": "type"
-    },
-    {
-      "name": "MemoryLog",
-      "kind": "both"
-    },
-    {
-      "name": "MemorySource",
-      "kind": "type"
-    },
-    {
-      "name": "MemoryState",
-      "kind": "type"
-    },
-    {
-      "name": "MemoryStores",
-      "kind": "type"
-    },
-    {
-      "name": "MemoryType",
       "kind": "type"
     },
     {
@@ -781,14 +713,6 @@
       "kind": "type"
     },
     {
-      "name": "ShellDialect",
-      "kind": "type"
-    },
-    {
-      "name": "ShellLaunch",
-      "kind": "type"
-    },
-    {
       "name": "SkillCandidate",
       "kind": "type"
     },
@@ -857,10 +781,6 @@
       "kind": "type"
     },
     {
-      "name": "TERMINAL_DEFAULTS",
-      "kind": "value"
-    },
-    {
       "name": "TITLE_MAX_BYTES",
       "kind": "value"
     },
@@ -898,54 +818,6 @@
     },
     {
       "name": "TeamTaskUpdate",
-      "kind": "type"
-    },
-    {
-      "name": "TerminalLaunchSpec",
-      "kind": "type"
-    },
-    {
-      "name": "TerminalOpenOptions",
-      "kind": "type"
-    },
-    {
-      "name": "TerminalReadResult",
-      "kind": "type"
-    },
-    {
-      "name": "TerminalRegistry",
-      "kind": "both"
-    },
-    {
-      "name": "TerminalSendOperation",
-      "kind": "type"
-    },
-    {
-      "name": "TerminalSendResult",
-      "kind": "type"
-    },
-    {
-      "name": "TerminalSession",
-      "kind": "both"
-    },
-    {
-      "name": "TerminalSessionOptions",
-      "kind": "type"
-    },
-    {
-      "name": "TerminalSessionStatus",
-      "kind": "type"
-    },
-    {
-      "name": "TerminalSignal",
-      "kind": "type"
-    },
-    {
-      "name": "TerminalSnapshot",
-      "kind": "type"
-    },
-    {
-      "name": "TerminalWaitReason",
       "kind": "type"
     },
     {
@@ -1093,10 +965,6 @@
       "kind": "value"
     },
     {
-      "name": "ansiLines",
-      "kind": "value"
-    },
-    {
       "name": "assembleDecisionContext",
       "kind": "value"
     },
@@ -1133,10 +1001,6 @@
       "kind": "value"
     },
     {
-      "name": "cleanupShellLaunch",
-      "kind": "value"
-    },
-    {
       "name": "compactBudgetForModel",
       "kind": "value"
     },
@@ -1157,10 +1021,6 @@
       "kind": "value"
     },
     {
-      "name": "controlledTerminalEnv",
-      "kind": "value"
-    },
-    {
       "name": "createAgentSession",
       "kind": "value"
     },
@@ -1170,10 +1030,6 @@
     },
     {
       "name": "createCompletionGuardStep",
-      "kind": "value"
-    },
-    {
-      "name": "createLspAssembly",
       "kind": "value"
     },
     {
@@ -1225,10 +1081,6 @@
       "kind": "value"
     },
     {
-      "name": "emptyMemory",
-      "kind": "value"
-    },
-    {
       "name": "emptySession",
       "kind": "value"
     },
@@ -1269,14 +1121,6 @@
       "kind": "value"
     },
     {
-      "name": "foldMemoryEvent",
-      "kind": "value"
-    },
-    {
-      "name": "foldMemorySession",
-      "kind": "value"
-    },
-    {
       "name": "foldSession",
       "kind": "value"
     },
@@ -1302,10 +1146,6 @@
     },
     {
       "name": "handleMcpMessage",
-      "kind": "value"
-    },
-    {
-      "name": "hasSgr",
       "kind": "value"
     },
     {
@@ -1358,10 +1198,6 @@
     },
     {
       "name": "makeNewSessionLogFile",
-      "kind": "value"
-    },
-    {
-      "name": "markerSnippet",
       "kind": "value"
     },
     {
@@ -1421,10 +1257,6 @@
       "kind": "value"
     },
     {
-      "name": "parseLspServersEnv",
-      "kind": "value"
-    },
-    {
       "name": "parseMcpServersEnv",
       "kind": "value"
     },
@@ -1461,15 +1293,7 @@
       "kind": "value"
     },
     {
-      "name": "prepareShellLaunch",
-      "kind": "value"
-    },
-    {
       "name": "projectMemoryFile",
-      "kind": "value"
-    },
-    {
-      "name": "rcContent",
       "kind": "value"
     },
     {
@@ -1510,10 +1334,6 @@
     },
     {
       "name": "resolveSubagentRoles",
-      "kind": "value"
-    },
-    {
-      "name": "restoreMemoryStores",
       "kind": "value"
     },
     {
@@ -1578,10 +1398,6 @@
     },
     {
       "name": "stripJsonFence",
-      "kind": "value"
-    },
-    {
-      "name": "terminalLaunchSpec",
       "kind": "value"
     },
     {
