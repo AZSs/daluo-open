@@ -521,6 +521,11 @@ fail loud、node 数上限 100 fail loud（编排错误 fatal）；**drain 的�
 **装配面**：`WorkflowDeps.definitionsFile`（runner 传 `projectWorkflowsFile(cwd)`）。缺省 ⇒ 四个注册表动作
 返回明确错误「未装配」，**内联 nodes 不受影响**（不静默假装有注册表）。
 
+**CLI 消费面**（`daluo run --workflow <name>`，细节见 `spec/b1-cli.md` 的同名演进节）：直跑注册流程，
+**不经模型** —— `RunInput.runWorkflow` → runner 装配好工具后直接执行（`workflow/direct-run.ts`），
+不进 scheduler。日志里只有编排轨迹（`workflow/start` → `subagent/*` → `workflow/end`），没有 `message/user`；
+node 失败按日志真相（`workflow/end.results`）给非 0 退出码。
+
 ### 边界（如实记未覆盖）
 
 - **只有项目级**，没有全局注册表：流程定义绑定项目的检查/发布命令等，跨项目复用价值未取证；
@@ -546,3 +551,6 @@ fail loud、node 数上限 100 fail loud（编排错误 fatal）；**drain 的�
   未注册报错；`name`+`nodes` 互斥；`remove` 后跑不到；未装配 `definitionsFile` 四动作全报错且内联不受影响。
 - 守卫生效面：`log-io.ts` 的 `JSONL_LOGS` 登记第 4 条（kind `workflow`，七条纪律逐条表态），
   `jsonl-logs.test.ts` 的穷尽守卫会因漏登记而红；CLI `doctor` 的 `collectLogLocations` 同步新增落点。
+- CLI 直跑（`daluo run --workflow <name>`）：`packages/cli/test/workflow-cli-e2e.test.ts` 4 例 —— 真跑
+  （日志形状 + **主控 0 次请求**）、未注册 42、与 prompt 互斥 42、缺值 42；
+  `packages/core/test/agent/workflow-direct-run.test.ts` 3 例（成功透传 / 工具 error 必抛 / 信号透传）。

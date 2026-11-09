@@ -76,6 +76,9 @@ export * from './session/search.ts'
 // 教训挖掘（刀75）：`/lessons` 的只读派生——cli 从内部门取（策展面不摊这个，它不是 SDK 契约）
 export * from './session/lessons.ts'
 export * from './session/project-paths.ts'
+// 项目级流程注册表的**读入口**（`daluo run --workflow <name>` 的装配期 preflight：名字没注册就 fail loud，
+// 不等到 run 内才发现）。只导这一个纯读函数——工具面与 fold 仍属实现细节。
+export { readWorkflowDefinitions } from './agent/workflow/registry.ts'
 // 人格预设的目录/文件层（`--persona` / `daluo persona` / Web 设置共用；spec/system-prompt.md 决策 9）
 export * from './session/personas.ts'
 export * from './settings/settings.ts'
