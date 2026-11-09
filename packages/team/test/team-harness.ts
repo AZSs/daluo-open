@@ -12,10 +12,10 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { EventLog } from '../../src/session/event-log.ts'
-import { makeAnnotator } from '../../src/agent/runner.ts'
-import { TeamService } from '../../src/agent/team/service.ts'
-import type { TeamServiceOptions } from '../../src/agent/team/service.ts'
+import { EventLog } from '@daluo/core/internal'
+import { makeAnnotator } from '@daluo/core/internal'
+import { TeamService } from '../src/service.ts'
+import type { TeamServiceOptions } from '../src/service.ts'
 
 export interface TeamHarness {
   /** 建一条会话日志（含 `session/created`，seq 1）；目录由 `cleanup` 统一收拾。 */

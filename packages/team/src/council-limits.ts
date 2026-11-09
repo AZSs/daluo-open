@@ -15,7 +15,7 @@
  * 并发钉在 ≤9，与 dispatch 的 10、后台子代理的 20 同档。**重估条件**：真出现「9 席并发
  * 打爆端点/本地资源」的现场，再按那次的实测数字定池的大小。
  */
-import { TeamError } from '../team/service.ts'
+import { TeamError } from './service.ts'
 
 /**
  * 取本轮席位表（含上限闸）。`input` 是模型给的 `seats`（非数组 ⇒ 用 `fallback` 缺省席位）；

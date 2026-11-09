@@ -1,14 +1,14 @@
 {
   "redline": 800,
   "files": {
-    "packages/server/src/server.ts": 4668,
-    "packages/core/src/agent/team/service.ts": 1530,
+    "packages/server/src/server.ts": 4670,
     "packages/core/src/agent/runner.ts": 1301,
     "packages/core/src/session/event/schema.ts": 1085,
     "packages/core/src/session/storage/jsonl.ts": 809,
     "packages/plugin-boot-animation/src/client/boot-screen.js": 1072,
     "packages/terminal/src/session.ts": 868,
-    "scripts/check-docs-site.ts": 807
+    "scripts/check-docs-site.ts": 831,
+    "packages/team/src/service.ts": 1530
   },
   "notes": [
     {
@@ -516,6 +516,26 @@
       "file": "scripts/check-docs-site.ts",
       "reason": "内核边界收敛第 6 刀：RENAMES 搬迁登记表补 lsp 两条目录映射（src/ 与 test/）。治本：docs 站按当前 HEAD 重出基准时删 RENAMES 表（第 5 刀已记同款触发条件）。",
       "to": 807
+    },
+    {
+      "date": "2026-11-05",
+      "file": "packages/team/src/service.ts",
+      "reason": "内核边界收敛第 7 刀：git mv 自 packages/core/src/agent/team/service.ts（1530 行原样，TeamService 引擎本体随 @daluo/team 拆出）。files 键随路径改址。",
+      "to": 1530
+    },
+    {
+      "date": "2026-11-05",
+      "file": "packages/server/src/server.ts",
+      "from": 4668,
+      "to": 4670,
+      "reason": "内核边界收敛第 7 刀（team+council 拆出 core）：+2 行 = @daluo/team import 1 + run 输入的 teamAssembly 注入 1（含 onService 回调注释 2 行，抵掉删去的 onTeamService/enableTeam 两行）。旧 enableTeam/onTeamService 走 createTeamAssembly({ onService })。"
+    },
+    {
+      "date": "2026-11-05",
+      "file": "scripts/check-docs-site.ts",
+      "from": 807,
+      "to": 831,
+      "reason": "内核边界收敛第 7 刀：RENAMES 补 team/council 20 条单文件条目（src 4+council 4+test 12）+ 注释 4 行。不用目录映射：core/test/agent 是部分搬迁（留守文件会被错改写）、council 是改名搬迁（basename 对不上）。治本同前：docs 站按当前 HEAD 重出基准时删 RENAMES 表。"
     }
   ]
 }

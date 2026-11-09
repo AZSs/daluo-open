@@ -10,6 +10,7 @@
  */
 import { existsSync } from 'node:fs'
 import { autoExtractBoundary } from '@daluo/memory'
+import { createTeamAssembly } from '@daluo/team'
 import { AgentRunner } from '@daluo/core'
 import type { SessionEvent } from '@daluo/core'
 // 事件行的编码器（`stream-json`）：`serializeEvent` 就是会话日志落盘那一个 ⇒ 流与日志逐字相同。
@@ -396,7 +397,7 @@ async function main() {
       onInterruptedTurn: (info) => console.error(interruptedCallsReport(info.calls)),
       enableSubagent: true,
       enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md），同 subagent 主会话开启
-      enableTeam: true, // Agent Teams 对等协作（spec/agent-team.md）——主会话是隐式 Lead
+      teamAssembly: createTeamAssembly(), // Agent Teams 对等协作（spec/agent-team.md）——主会话是隐式 Lead（第 7 刀：引擎在 @daluo/team）
       toolResultsDir: toolResultsDirOf(process.cwd()), // 工具结果溢出产物根（spec/result-budget.md）
       invariants: s.invariants, // 请求不变式检查（缺省关，DALUO_INVARIANTS=1 开）
       cacheBreakpoints: s.cacheBreakpoints, // 显式缓存断点（缺省关，DALUO_LLM_CACHE_BREAKPOINTS=1 开）

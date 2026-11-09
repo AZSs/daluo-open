@@ -17,6 +17,7 @@ import {
 import type { MemoryStores } from '@daluo/memory'
 // 引擎边界段（@daluo/memory，第 5 刀）：自动记忆提取的「怎么做」注入。
 import { autoExtractBoundary } from '@daluo/memory'
+import { createTeamAssembly } from '@daluo/team'
 import { interruptedCallsReport, type CloseInterruptedTurnResult } from '@daluo/core/internal'
 import { setupSession, createConfirmChannel, charsPerTokenOf } from '../cli-shared.ts'
 // 可读根的来源（刀71）：类型只在这里过一手，文案与结构在 `read-roots.ts`
@@ -236,7 +237,7 @@ export function runOpts(s: Session, memorySession: Session['memorySession']) {
     planMode: s.planMode, // 计划模式档（spec/plan-mode.md 演进节）
     enableSubagent: true,
     enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md）
-    enableTeam: true, // Agent Teams 对等协作（spec/agent-team.md）
+    teamAssembly: createTeamAssembly(), // Agent Teams 对等协作（spec/agent-team.md；第 7 刀：引擎在 @daluo/team）
     ...(s.confirm ? { askUser: s.confirm } : {}), // 权限 ask 确认通道（G4——此前 tui 完全没有）
     // 结构化权限（刀67）：有它时 dispatch 走**选项表**而不是布尔（`askPermission` 优先于 `askUser`）。
     ...(s.askPermission ? { askPermission: s.askPermission } : {}),

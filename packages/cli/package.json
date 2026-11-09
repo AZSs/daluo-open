@@ -52,6 +52,7 @@
     "@daluo/lsp": "*",
     "@daluo/memory": "*",
     "@daluo/server": "*",
+    "@daluo/team": "*",
     "@daluo/terminal": "*",
     "@types/react": "^19.3.0"
   },

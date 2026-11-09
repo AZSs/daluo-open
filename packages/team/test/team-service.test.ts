@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { EventLog } from '../../src/session/event-log.ts'
-import { TEAM_DEFAULTS } from '../../src/agent/team/service.ts'
-import { TeamService } from '../../src/agent/team/service.ts'
-import { makeAnnotator } from '../../src/agent/runner.ts'
+import { EventLog } from '@daluo/core/internal'
+import { TEAM_DEFAULTS } from '../src/service.ts'
+import { TeamService } from '../src/service.ts'
+import { makeAnnotator } from '@daluo/core/internal'
 
 import { createTeamHarness } from './team-harness.ts'
 

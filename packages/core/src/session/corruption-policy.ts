@@ -169,7 +169,7 @@ export const TRUTH_READ_PATHS: readonly TruthReadPath[] = [
     why: '用量表：`throw` 类损坏标 `corrupt`（整份账不可信）；末行残行标本片新增的 `truncated`（用量照算但让使用者知道漏了尾）。',
   },
   {
-    file: 'packages/core/src/agent/council/tools.ts',
+    file: 'packages/team/src/council-tools.ts',
     entry: 'EventLog.restore',
     policy: 'tolerate-last-line',
     notice: 'repairs-ledger',

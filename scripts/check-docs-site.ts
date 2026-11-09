@@ -359,6 +359,30 @@ const RENAMES: Readonly<Record<string, string>> = {
   'packages/core/test/agent/auto-memory.test.ts': 'packages/memory/test/auto-memory.test.ts',
   'packages/core/src/lsp/': 'packages/lsp/src/',
   'packages/core/test/lsp/': 'packages/lsp/test/',
+  // 第 7 刀（team+council 拆出 core → @daluo/team）——**全部单文件条目**，不用目录映射：
+  // ① `core/test/agent/` 是**部分搬迁**（task-list/permission-provenance 等测试留守 core），
+  //    目录映射会把留守文件的引用也改写到 team 包（读错文件）；② council 四文件是
+  //    **改名搬迁**（plan.ts → council-plan.ts），目录映射投出的别名 basename 对不上页面引用。
+  'packages/core/src/agent/team/service.ts': 'packages/team/src/service.ts',
+  'packages/core/src/agent/team/tools.ts': 'packages/team/src/tools.ts',
+  'packages/core/src/agent/team/peer.ts': 'packages/team/src/peer.ts',
+  'packages/core/src/agent/team/names.ts': 'packages/team/src/names.ts',
+  'packages/core/src/agent/council/plan.ts': 'packages/team/src/council-plan.ts',
+  'packages/core/src/agent/council/names.ts': 'packages/team/src/council-names.ts',
+  'packages/core/src/agent/council/limits.ts': 'packages/team/src/council-limits.ts',
+  'packages/core/src/agent/council/tools.ts': 'packages/team/src/council-tools.ts',
+  'packages/core/test/agent/team-e2e.test.ts': 'packages/team/test/team-e2e.test.ts',
+  'packages/core/test/agent/team.smoke.test.ts': 'packages/team/test/team.smoke.test.ts',
+  'packages/core/test/agent/team-harness.ts': 'packages/team/test/team-harness.ts',
+  'packages/core/test/agent/team-peer.test.ts': 'packages/team/test/team-peer.test.ts',
+  'packages/core/test/agent/team-service.test.ts': 'packages/team/test/team-service.test.ts',
+  'packages/core/test/agent/team-service-members.test.ts': 'packages/team/test/team-service-members.test.ts',
+  'packages/core/test/agent/team-service-tasks.test.ts': 'packages/team/test/team-service-tasks.test.ts',
+  'packages/core/test/agent/team-tools.test.ts': 'packages/team/test/team-tools.test.ts',
+  'packages/core/test/agent/council-debate.test.ts': 'packages/team/test/council-debate.test.ts',
+  'packages/core/test/agent/council-e2e.test.ts': 'packages/team/test/council-e2e.test.ts',
+  'packages/core/test/agent/council-plan.test.ts': 'packages/team/test/council-plan.test.ts',
+  'packages/core/test/agent/council-tools.test.ts': 'packages/team/test/council-tools.test.ts',
 }
 
 /** 引用路径按搬迁表归一：老路径（基准时代的）→ 当前工作树路径。前缀条目（目录搬）也认。 */

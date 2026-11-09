@@ -3,13 +3,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { EventLog } from '../../src/session/event-log.ts'
-import { makeAnnotator } from '../../src/agent/runner.ts'
-import { TeamService } from '../../src/agent/team/service.ts'
-import { createCouncilCompileTool, createCouncilReconveneTool, createCouncilTool, DEFAULT_COUNCIL_SEATS } from '../../src/agent/council/tools.ts'
-import type { SeatContribution } from '../../src/agent/council/plan.ts'
-import type { CouncilVerdict } from '../../src/agent/council/tools.ts'
-import { peerLogFile, setPeersDir } from '../../src/agent/team/peer.ts'
+import { EventLog } from '@daluo/core/internal'
+import { makeAnnotator } from '@daluo/core/internal'
+import { TeamService } from '../src/service.ts'
+import { createCouncilCompileTool, createCouncilReconveneTool, createCouncilTool, DEFAULT_COUNCIL_SEATS } from '../src/council-tools.ts'
+import type { SeatContribution } from '../src/council-plan.ts'
+import type { CouncilVerdict } from '../src/council-tools.ts'
+import { peerLogFile, setPeersDir } from '@daluo/core/internal'
 
 /**
  * 议会编排（spec/council.md 决策 1）：**长在 team 之上**——席位就是成员，

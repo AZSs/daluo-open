@@ -18,7 +18,8 @@ import type { Tool } from '../tool.ts'
 import { FROM_ASYNC_AGENT, FROM_BACKGROUND, FROM_MEMBER_RUN, statusLabel, TASK_STATUS_LABEL, memberRunProse } from '../task-status.ts'
 import type { AsyncAgentTask } from '../async-agent.ts'
 import type { BackgroundTask } from '../background.ts'
-import type { MemberRunStatus } from '../team/service.ts'
+/** 成员运行态（第 7 刀后本地结构声明，同 task-status.ts 的口径——见那里的注记）。 */
+type MemberRunStatus = 'running' | 'completed' | 'failed' | 'interrupted'
 import { renderTask } from './task.ts'
 import { TASK_LIST } from './names.ts'
 

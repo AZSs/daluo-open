@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { TeamService } from '../../src/agent/team/service.ts'
+import { TeamService } from '../src/service.ts'
 
 import { createTeamHarness } from './team-harness.ts'
 

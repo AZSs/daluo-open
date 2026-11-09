@@ -92,7 +92,7 @@ export const IN_PROCESS_STATE: readonly InProcessStateEntry[] = [
     why: '授权面注入缝：宿主接了授权面就用它，没接时退回环境变量逃生门（S-07 的既有口径）。',
   },
   {
-    file: 'packages/core/src/agent/team/peer.ts',
+    file: 'packages/core/src/session/team-paths.ts',
     symbol: 'peersDirOverride',
     kind: 'seam',
     why: 'peer 基目录覆盖：只给测试隔离用；生产恒为 PEERS_DIR，不承载任何协作真相。',

@@ -18,6 +18,7 @@
     "@daluo/lsp": "*",
     "@daluo/memory": "*",
     "@daluo/protocol": "*",
+    "@daluo/team": "*",
     "@daluo/terminal": "*"
   }
 }

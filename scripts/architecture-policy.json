@@ -7,6 +7,7 @@
     "computer-use",
     "lsp",
     "memory",
+    "team",
     "terminal",
     "server",
     "cli",
@@ -41,6 +42,10 @@
     {
       "date": "2026-11-05",
       "change": "第 6 刀（内核边界收敛，TODO.md）：LSP 引擎（client/manager/tools/diagnostics/env/detect 六文件 1227 行 + 12 测试）拆出 core 成 @daluo/lsp。形态是能力包而非 plugin（用户拍板）：probe 要透出宿主面、manager close 归 ToolAssembly 生命周期、doctor 直连探测函数——plugin 的 ctx.pluginTools 只有注册工具一条通道。留在 core：DiagnosticsProbeFn/applyPostExecuteDiag/formatDiagnosticsBlock（plugin/post-edit-diag.ts——决策点接线与 probe 契约随 plugin 面走）与 assembleTools 注入面 LspAssemblyInput（内核管合并与 close 收口，引擎管 env 解析+探测+单 manager）。契约跟搬：core 公开面 4 个 LSP 符号迁至能力包（快照 diff 见 api-surface.json）。"
+    },
+    {
+      "date": "2026-11-05",
+      "change": "第 7 刀（内核边界收敛，TODO.md）：team+council 引擎（TeamService 六工具 + 议会三工具 + peer 执行器，8 src + 12 test）拆出 core 成 @daluo/team。形态是能力包（用户拍板 team+council 一包——council 长在 team 之上，council-tools 直接 import TeamService）。留在 core：team/* 事件 schema（词汇表冻结④）、fold 的 team 投影（/team 面板读数来源）、team-write-scope（fold 低层依赖）、路径约定（session/team-paths.ts——磁盘布局契约，内核 verifyPromptPersisted 与服务端面板三方消费）。接缝反转（同⑤⑥）：RunInput.enableTeam/onTeamService → teamAssembly 注入面（TeamAssembly{service,createFor}），runPeer 闭包与装配继承留在内核；包的 createTeamAssembly 产出注入面，五载体（chat/run/tui/mcp-agent/server）接线。契约跟搬：core/internal 的团队协作态导出整体迁包（TeamService/LEAD_*/TEAM_DEFAULTS/TeamError 与类型面），服务端 team-panel 改 @daluo/team import。"
     }
   ]
 }

@@ -11,10 +11,10 @@
  * 对齐上游：dsh（三件套均进 Root Session 日志、CAS `TEAM_TASK_STALE_REVISION`、
  * failed 成员永久占名、`TEAM_SELF_MESSAGE`）+ claudecode（扁平花名册「roster is flat」）。
  */
-import type { EventLog } from '../../session/event-log.ts'
-import type { SessionEvent, TeamMessage, TeamTaskResult } from '../../session/event/schema.ts'
-import { normalizeWriteScopes, scopesOverlap } from '../../session/team-write-scope.ts'
-import { DEFAULT_SUBAGENT_BUDGET, type RunBudget } from '../budget.ts'
+import type { EventLog } from '@daluo/core/internal'
+import type { SessionEvent, TeamMessage, TeamTaskResult } from '@daluo/core/internal'
+import { normalizeWriteScopes, scopesOverlap } from '@daluo/core/internal'
+import { DEFAULT_SUBAGENT_BUDGET, type RunBudget } from '@daluo/core/internal'
 
 /** 团队配置（对齐 dsh Config 缺省）。 */
 export interface TeamConfig {
