@@ -15,7 +15,7 @@ import { AgentRunner } from '@daluo/core'
 import type { SessionEvent } from '@daluo/core'
 // 事件行的编码器（`stream-json`）：`serializeEvent` 就是会话日志落盘那一个 ⇒ 流与日志逐字相同。
 // 走 `internal` 而不是策展面：它不是 SDK 契约（与 `errors.ts` 引 `@daluo/core/internal` 同例）。
-import { EventLog, globalSettingsFile, interruptedCallsReport, maybeAutoTitle, serializeEvent } from '@daluo/core/internal'
+import { EventLog, globalSettingsFile, interruptedCallsReport, maybeAutoTitle, projectWorkflowsFile, readWorkflowDefinitions, serializeEvent } from '@daluo/core/internal'
 import { sessionsDirOf, sessionIndexFileOf, toolResultsDirOf, setupSession, createConfirmChannel, 设置错位出声 } from './cli-shared.ts'
 import { parseCliArgs, missingValueError, resolveResumeTarget, VALUE_OPTIONS } from './args.ts'
 import { buildErrorPayload, buildResultPayload, isStructuredFormat, ndjsonLine, parseOutputFormat, type OutputFormat } from './output.ts'
@@ -41,6 +41,8 @@ function 用法(): string {
     '      daluo run "<prompt>" [--resume <会话文件>] [--stream] [--plan|--no-plan] [--persona <人格文件>]\n' +
     '                                 [--debug]  把模型 / token / 缓存断裂等诊断逐行写 stderr（缺省关）\n' +
     '                                 [--output-format text|json|stream-json]  stdout 编码（缺省 text）\n' +
+    '                                 --workflow <流程名>  直跑一条**已注册**的项目级流程（.daluo/workflows.jsonl；\n' +
+    '                                                 不经过模型、不接收 prompt；与 prompt 互斥）\n' +
     '                                 --plan: 只要计划（只读探索→提交计划即收尾，不改码）\n' +
     '                                 --no-plan: 本次不自动进计划模式（缺省 auto：改动型+大工作区才进）\n' +
     '      daluo chat [--resume <会话文件>] [--no-stream] [--debug] [--persona <人格文件>]\n' +
@@ -68,6 +70,18 @@ function 用法(): string {
     '\n      DALUO_DANGER=1             危险模式：不挂 Guardian 审查 + 权限档固定 danger-full ' +
     '\n                                 （policy 硬墙与工具校验仍在；开启时启动行会明说）'
   )
+}
+
+/**
+ * 直跑流程里失败的 node（读**日志真相**：最后一条 `workflow/end` 的 results 里 status=failed 的 id）。
+ *
+ * 为什么读日志而不是解析工具返回的正文：正文是给人/模型看的（带 ✓/✗ 与摘要，还会过结果预算），
+ * 退出码要挂在**不会被改写的事实**上——这正是 `workflow/end` 事件存在的理由。
+ */
+function 直跑失败节点(events: readonly SessionEvent[]): string[] {
+  const 末 = [...events].reverse().find((e) => e.type === 'workflow/end')
+  if (末 === undefined || 末.type !== 'workflow/end') return []
+  return 末.results.filter((r) => r.status === 'failed').map((r) => r.nodeId)
 }
 
 async function main() {
@@ -316,14 +330,25 @@ async function main() {
 
   // run：显式解析（G5/G6）——此前 `args[1]` 假设位置参数必在第二位，加选项后失效。
   // `--output-format` 是 run 自己的带值选项（G9-02）：增量注册给同一个解析器（不抄第二套）。
-  const parsed = parseCliArgs(args, { valueOptions: [...VALUE_OPTIONS, 'output-format'] })
+  // `--workflow <流程名>` 同路注册（spec/workflow.md 演进「流程注册表」的 CLI 入口）。
+  const parsed = parseCliArgs(args, { valueOptions: [...VALUE_OPTIONS, 'output-format', 'workflow'] })
+  const workflowName = parsed.options.get('workflow')
   const prompt = parsed.positional[0]
-  if (command !== 'run' || !prompt) {
+  if (command !== 'run' || (!prompt && workflowName === undefined)) {
     console.error(用法())
     // 冲突解决：persona 分支的内联用法文本已合并进 用法() 函数（daluo persona 行 + run/chat 的 --persona）
     // 帮助已经打在 stderr；再抛一句**短**说明，让顶层 catch 统一走 usage 档
     // （`spec/cli-structured-output.md` §6：结构化档下所有失败都要有一行可判别错误）。
-    throw new CliUsageError(command !== 'run' ? `未知命令 ${command}（用法见上方）` : '缺少 prompt（用法见上方）')
+    throw new CliUsageError(
+      command !== 'run'
+        ? `未知命令 ${command}（用法见上方）`
+        : '缺少 prompt（或用 --workflow <流程名> 直跑注册流程；用法见上方）',
+    )
+  }
+  // `--workflow` 与 prompt **互斥**：直跑不经过模型，没有谁能读那句 prompt —— 同给即报错
+  // （既不去猜「用哪个」，也不静默丢掉其中一个）。
+  if (command === 'run' && workflowName !== undefined && prompt !== undefined) {
+    throw new CliUsageError('--workflow 与 prompt 互斥：直跑注册流程不经过模型（要带 prompt 就别加 --workflow）')
   }
 
   // 结构化输出档（G9-02，spec/cli-structured-output.md §1/§4）：先 fail loud —— 缺值与非法值都走
@@ -359,6 +384,18 @@ async function main() {
   // 放在 setupSession 之前：缺值不许等到「会话已建好」才报。
   const personaMissing = missingValueError(parsed, 'persona')
   if (personaMissing !== undefined) throw new CliUsageError(personaMissing)
+  // `--workflow` 缺值 fail loud（与 --persona 同档），且**在 setupSession 之前**先核对名字已注册：
+  // 名字写错不该等到「会话已建好、日志已开」才报（`spec/workflow.md` 演进「流程注册表」）。
+  const workflowMissing = missingValueError(parsed, 'workflow')
+  if (workflowMissing !== undefined) throw new CliUsageError(workflowMissing)
+  if (workflowName !== undefined) {
+    const 注册表 = await readWorkflowDefinitions(projectWorkflowsFile(process.cwd(), { create: false }))
+    if (!注册表.has(workflowName)) {
+      throw new CliUsageError(
+        `流程 '${workflowName}' 未注册（先让 agent 用 workflow 工具的 action:define 注册；action:list 可查看已有流程）`,
+      )
+    }
+  }
   const personaFile = parsed.options.get('persona')
   const resumeRaw = parsed.options.get('resume')
   // 跨 worktree / 跨项目寻址（G3-20）：本地优先，别处找到就**直接续**或给 cd 指路（提示走 stderr）。
@@ -407,15 +444,21 @@ async function main() {
   try {
     // enableSubagent：daluo run 是主会话，可派子代理（spec/a3-subagent.md）
     const result = await runner.run({
-      prompt, sessionId, logFile, llm, decision, tools: s.tools, // 内置 + 插件（spec/plugin-tools.md）
+      // 直跑（`--workflow`）没有模型能读的 prompt：传空串（runner 据此跳过 `message/user`），
+      // 入口已保证它与 prompt 互斥 —— 这里不做「空 prompt 也照发一次请求」的静默降级。
+      prompt: prompt ?? '',
+      sessionId, logFile, llm, decision, tools: s.tools, // 内置 + 插件（spec/plugin-tools.md）
       requireGoalCompletion: s.goalMode, // 目标模式（缺省关，DALUO_GOAL=1 开）
       skills: s.skills, // 技能注册表（spec/skill.md）
       budget: s.budget, // 运行预算（spec/budget.md）：主会话缺省 maxTurns 200，DALUO_SESSION_MAX_TURNS 可覆盖
       ...(s.pricing !== undefined ? { pricing: s.pricing } : {}), // 成本预算要用的定价表（spec/pricing.md，G7-31）
       verifyBudget: s.verifyBudget, // 验证者预算（A2b-6）：缺省 60 轮/10 分，DALUO_VERIFY_MAX_* 可放宽
       // 计划模式档（spec/plan-mode.md 演进节）：`--plan` = 只出计划（无条件进 + exit 即收尾）；
-      // `--no-plan` = 本次不进；否则用 env 缺省（DALUO_PLAN_MODE，缺省 auto）
-      planMode: parsed.flags.has('plan') ? 'always' : parsed.flags.has('no-plan') ? 'off' : s.planMode,
+      // `--no-plan` = 本次不进；否则用 env 缺省（DALUO_PLAN_MODE，缺省 auto）。
+      // 直跑（`--workflow`）恒为 `off`：没有模型回合可收敛（计划模式管的是模型的探索相位）。
+      planMode: workflowName !== undefined
+        ? 'off'
+        : parsed.flags.has('plan') ? 'always' : parsed.flags.has('no-plan') ? 'off' : s.planMode,
       ...(parsed.flags.has('plan') ? { planOnly: true } : {}),
       compact: s.compact, // 长会话压缩预算（spec/compaction.md 演进节）：此前 run 完全没有，跑大项目只能撞溢出恢复
       signal, // 主会话可中断（G1）
@@ -449,6 +492,8 @@ async function main() {
       onInterruptedTurn: (info) => console.error(interruptedCallsReport(info.calls)),
       enableSubagent: true,
       enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md），同 subagent 主会话开启
+      // 直跑注册流程（spec/workflow.md 演进「流程注册表」）：不进 scheduler，node 内仍是真子会话。
+      ...(workflowName === undefined ? {} : { runWorkflow: workflowName }),
       teamAssembly: createTeamAssembly(), // Agent Teams 对等协作（spec/agent-team.md）——主会话是隐式 Lead（第 7 刀：引擎在 @daluo/team）
       toolResultsDir: toolResultsDirOf(process.cwd()), // 工具结果溢出产物根（spec/result-budget.md）
       invariants: s.invariants, // 请求不变式检查（缺省关，DALUO_INVARIANTS=1 开）
@@ -496,6 +541,18 @@ async function main() {
     if (code !== 0) {
       console.error(`daluo: 本次 run 未完成（${result.stopReason}）——退出码 ${code}；原因已附在上面回复里`)
       process.exitCode = code
+    }
+    // 直跑注册流程的**编排结果**退出码（spec/workflow.md 演进「流程注册表」）：node 失败是编排的
+    // **结果**而非异常（工具照常返回汇总），脚本却要靠退出码分支 ⇒ 从**日志真相**机械判：
+    // 读最后一条 `workflow/end` 的 results，有 failed 即非 0。不解析回复正文（正文是给人/模型看的）。
+    if (workflowName !== undefined && code === 0) {
+      const 失败节点 = 直跑失败节点((await EventLog.restore(result.logFile)).snapshot())
+      if (失败节点.length > 0) {
+        console.error(
+          `daluo: 流程 '${workflowName}' 有 ${失败节点.length} 个 node 未完成（${失败节点.join('、')}）——退出码 ${EXIT.error}`,
+        )
+        process.exitCode = EXIT.error
+      }
     }
     // 自动标题（`G3-41`）：**会话跑完之后**（用户已拿到回复），且只在「还没落过任何标题事件」时做一次。
     // 缺省关（多一次 LLM 调用）；失败只 debug、**绝不影响本次运行的退出码**。产物走 **stderr**（stdout 卫生）。

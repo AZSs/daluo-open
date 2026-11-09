@@ -44,6 +44,7 @@ import { DETECT_TEXT_LOOP_STEP_ID, detectTextLoopStep } from '../session/schedul
 import { recoverTextLoopStep } from '../session/scheduler/steps/recover-text-loop.ts'
 import { createSubagentTool, resolveSubagentRoles, type EventBody } from './tools/subagent.ts'
 import { createWorkflowTool } from './tools/workflow.ts'
+import { runRegisteredWorkflow } from './workflow/direct-run.ts'
 import { projectWorkflowsFile } from '../session/project-paths.ts'
 import { subagentStopTool } from './tools/agent-query.ts'
 import { createTaskListTool } from './tools/task-list.ts'
@@ -175,6 +176,13 @@ export interface RunInput {
    * 子代理 run（workflow 内部 node 发起）不设此位 → 子代理无 workflow 工具 → 单层防递归（同 subagent 防线）。
    */
   enableWorkflow?: boolean
+  /**
+   * **直跑一条注册流程**（`daluo run --workflow <name>`；`spec/workflow.md` 演进「流程注册表」的 CLI 入口）：
+   * 装配好 workflow 工具后**直接执行**它，不进 scheduler——没有模型回合、没有 `message/user`（日志里是
+   * 编排轨迹本身，与模型自己调工具逐字同形）。为什么要这条接缝：否则「跑一套固定编排」每轮都要模型
+   * 读注册表→选名字→调工具，白烧主控 token 且不保证照做。要求 `enableWorkflow=true`（否则装配期抛）。
+   */
+  runWorkflow?: string
   /**
    * 权限确认通道（spec/c1-permission-ask.md）：ask 命中 → 问用户 allow/deny。
    * 缺省不传 = fail-safe deny（ask 命中动作在无交互环境直接拒，不悄悄放行）。chat 装配 readline 确认。
@@ -612,18 +620,21 @@ export class AgentRunner {
     // 本轮 run 边界（在 append 用户 prompt **之前**取）：完成契约只看本轮事件——
     // 含本轮 prompt（guard 据它代建目标）、不含历史轮次（旧账不重算）。
     const runStartSeq = log.snapshot().length
-    // 每轮 append user（seq 续历史末尾）
-    await log.append({
-      sessionId,
-      seq: log.nextSeq(),
-      ts: new Date().toISOString(),
-      type: 'message/user',
-      content: input.prompt,
-      // 图与那句话**同一条事件**：拆开会让「这张图」与「这句话」在日志里对错位
-      ...(input.images === undefined || input.images.length === 0 ? {} : { images: input.images }),
-      // 本轮 prompt 若来自队列待发项，带回首执（spec/input-queue.md）——投递与内容同一条事件，不可能不一致
-      ...(input.promptInboxId !== undefined ? { inboxId: input.promptInboxId } : {}),
-    })
+    // 每轮 append user（seq 续历史末尾）。**直跑注册流程时跳过**（`runWorkflow`）：那一轮没有模型能读的
+    // prompt，日志里是编排轨迹本身——造一条「用户说了句不存在的 prompt」才是假的。
+    if (input.runWorkflow === undefined) {
+      await log.append({
+        sessionId,
+        seq: log.nextSeq(),
+        ts: new Date().toISOString(),
+        type: 'message/user',
+        content: input.prompt,
+        // 图与那句话**同一条事件**：拆开会让「这张图」与「这句话」在日志里对错位
+        ...(input.images === undefined || input.images.length === 0 ? {} : { images: input.images }),
+        // 本轮 prompt 若来自队列待发项，带回首执（spec/input-queue.md）——投递与内容同一条事件，不可能不一致
+        ...(input.promptInboxId !== undefined ? { inboxId: input.promptInboxId } : {}),
+      })
+    }
     // 宿主接缝：此刻 log 已就绪（同一实例），宿主可入队（mid-turn steer）或读取投影
     input.onSessionLog?.(log)
 
@@ -835,7 +846,7 @@ export class AgentRunner {
       // 波间门（spec/workflow.md 演进「波间门」）：门由**主控自己**跑命令——用调用方装配的**那份 bash 工具**
       // 真跑（不新造第二套命令执行策略）。没装配 bash 工具 ⇒ 门不跑（不拦；命令行仍留痕于工具汇总）。
       const 装配的bash = (input.tools ?? []).find((t) => t.name === BASH)
-      registry.register(createWorkflowTool({
+      const workflowTool = createWorkflowTool({
         annotate: annotator,
         subagentTools: input.tools,
         runSubagent,
@@ -843,7 +854,23 @@ export class AgentRunner {
         // 项目级流程注册表（spec/workflow.md 演进节）：路径是 run 级事实（env.cwd 可被运行中改写，
         // 但 workflow 装配在 run 开头一次完成），按装配时刻的 cwd 定。
         definitionsFile: projectWorkflowsFile(input.env?.cwd ?? process.cwd()),
-      }))
+      })
+      registry.register(workflowTool)
+      // 直跑注册流程（`daluo run --workflow <name>`，spec/workflow.md 演进「流程注册表」）：
+      // 工具装配好就执行并返回——不进 scheduler，没有模型回合（日志里只有编排轨迹，无 message/user）。
+      // 执行体在 workflow/direct-run.ts（runner 顶在源码预算 ceiling 上，能搬的就搬出去）。
+      if (input.runWorkflow !== undefined) {
+        return await runRegisteredWorkflow({
+          tool: workflowTool,
+          name: input.runWorkflow,
+          logFile: input.logFile,
+          sessionId,
+          ...(input.signal === undefined ? {} : { signal: input.signal }),
+        })
+      }
+    } else if (input.runWorkflow !== undefined) {
+      // 直跑必须有 workflow 工具：否则会静默落到「空 prompt 发一次请求」那条路上（本仓最忌讳的形态）。
+      throw new Error('run: runWorkflow 需要 enableWorkflow=true —— 直跑注册流程先要有 workflow 工具')
     }
     // Agent Teams 装配（spec/agent-team.md）：对等协作 6 工具 + peer 执行器。
     // peer 与 subagent 的关键差别——peer **保留**团队工具面（否则 mailbox/taskboard 无消费者，
