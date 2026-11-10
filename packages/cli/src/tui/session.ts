@@ -18,7 +18,7 @@ import type { MemoryStores } from '@daluo/memory'
 // 引擎边界段（@daluo/memory，第 5 刀）：自动记忆提取的「怎么做」注入。
 import { autoExtractBoundary } from '@daluo/memory'
 import { createTeamAssembly } from '@daluo/team'
-import { interruptedCallsReport, type CloseInterruptedTurnResult } from '@daluo/core/internal'
+import { interruptedCallsReport, 自动召回开着, type CloseInterruptedTurnResult } from '@daluo/core/internal'
 import { setupSession, createConfirmChannel, charsPerTokenOf } from '../cli-shared.ts'
 // 可读根的来源（刀71）：类型只在这里过一手，文案与结构在 `read-roots.ts`
 import type { ReadRootEntry, RemoveReadRootResult } from '../read-roots.ts'
@@ -107,6 +107,8 @@ export interface Session {
   planMode: import('@daluo/core').PlanModeChoice
   /** 请求不变式检查（spec/llm-transport.md 演进3）：缺省关，`DALUO_INVARIANTS=1` 开。 */
   invariants: boolean
+  /** 自动召回（`[context:memory]`）开不开：`--no-auto-recall` 或 `DALUO_AUTO_RECALL=0` 关（`G4-55`；`G4-54` 消融实验的前置）。 */
+  自动召回: boolean
   /**
    * 危险模式的**运行中开关**（刀62，`/danger`）：改本进程的档位 + Guardian 的审查开关（**不写设置**）。
    * 装配时的初值仍由 `DALUO_DANGER` 决定（`isDanger()` 是当下值，不是快照）。
@@ -151,7 +153,7 @@ export async function 落实持久应答(
   return { kind: 'allow' }
 }
 
-export async function buildSession(cwd: string, resumeLog?: string, 提问?: PromptBridge): Promise<Session> {
+export async function buildSession(cwd: string, resumeLog?: string, 提问?: PromptBridge, 命令行关自动召回 = false): Promise<Session> {
   // 会话装配（G4 收口）：policy + guardian + escalation + 工具 + 确认通道一处装配，三入口共用
   //
   // 确认通道两种来源（刀58）：交互面板用**自己那块 UI 的桥**（`ask.ts`）——readline 与
@@ -219,6 +221,7 @@ export async function buildSession(cwd: string, resumeLog?: string, 提问?: Pro
     projectSettings: s.projectSettings,
     planMode: s.planMode,
     invariants: s.invariants,
+    自动召回: 自动召回开着(process.env, { 命令行关: 命令行关自动召回 }),
     setDanger: s.setDanger,
     isDanger: s.isDanger,
     readRoots: s.readRoots,
@@ -252,7 +255,7 @@ export function runOpts(s: Session, memorySession: Session['memorySession']) {
     // 模型提问（`ask_user_question`，刀58）：与权限确认**同一条 UI**，但决策类型不同
     // （无通道时那边 fail-safe 拒、这边工具根本不注册——`spec/ask-user-question.md` 决策 1）。
     ...(s.问答 ? { askQuestion: s.问答 } : {}),
-    autoRecall: { store: s.memory.projects, limit: 5, session: memorySession, ...(s.memory.authorization ? { authorization: s.memory.authorization } : {}) },
+    ...(s.自动召回 ? { autoRecall: { store: s.memory.projects, limit: 5, session: memorySession, ...(s.memory.authorization ? { authorization: s.memory.authorization } : {}) } } : {}),
     // 工作区 cwd：动态上下文块（date/workspace）与**文件变更前自动打点**（spec/workspace-rewind.md）都用它。
     // 此前 tui 不传 ⇒ 这两件在 TUI 里静默不生效（判据查不到那种「跑了但没接」）。
     env: { cwd: s.cwd },

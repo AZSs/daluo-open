@@ -17,7 +17,7 @@ import {
 import { autoExtractBoundary } from '@daluo/memory'
 import { createTeamAssembly } from '@daluo/team'
 import type { Tool } from '@daluo/core'
-import { interruptedCallsReport, maybeAutoTitle, renameSession, setArchived } from '@daluo/core/internal'
+import { interruptedCallsReport, maybeAutoTitle, renameSession, setArchived, 自动召回开着 } from '@daluo/core/internal'
 import { makeNewSessionLogFile, toolResultsDirOf, setupSession, charsPerTokenOf, 设置错位出声 } from './cli-shared.ts'
 import { parseCliArgs, missingValueError, resolveResumeTarget } from './args.ts'
 import { InterruptController } from './interrupt.ts'
@@ -412,7 +412,8 @@ export async function chatMain(argv: string[]): Promise<void> {
       invariants: s.invariants, // 请求不变式检查（缺省关，DALUO_INVARIANTS=1 开）
       ...(s.projectDocs ? { projectDocs: s.projectDocs } : {}), // 项目规范（AGENTS.md/CLAUDE.md）进静态 system
       ...(s.persona !== undefined ? { coreSystem: s.persona.text, personaId: s.persona.id } : {}), // 人格核心 + 记忆归属（--persona 或设置默认人格）
-      autoRecall: { store: memory.projects, limit: 5, session: memorySession, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, // 自动相关记忆注入（动态 context，项目 scope）
+      // 自动相关记忆注入（动态 context，项目 scope）。开关见 `自动召回开着`（`--no-auto-recall` / `DALUO_AUTO_RECALL=0`）
+      ...(自动召回开着(process.env, { 命令行关: parsedChat.flags.has('no-auto-recall') }) ? { autoRecall: { store: memory.projects, limit: 5, session: memorySession, ...(memory.authorization ? { authorization: memory.authorization } : {}) } } : {}),
       autoExtract: autoExtractBoundary({ store: memory.projects, ...(memory.authorization ? { authorization: memory.authorization } : {}) }), // 引擎边界段（@daluo/memory，第 5 刀）：内核保「何时」、引擎管「怎么做」
       tokenEstimator, // 压缩阈值自校准
       env: { cwd }, // date 由 runner 自动锚定会话起点

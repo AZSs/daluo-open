@@ -194,6 +194,9 @@ export { readAuthorizationFile } from './session/project-paths.ts'
 // 注入侧（agent/request-step）与检索侧（memory 包的 recall 工具）必须同一份——memory 依赖 core，
 // 反向不行，所以内核持有、能力包取用。
 export { 语义时间, formatMemoryAge, 记忆年龄后缀, type RecalledFact } from './session/memory-facts.ts'
+// 自动召回的**开关判定**（`G4-54` 消融实验的前置旋钮）：CLI 五个装配点与 server 必须同一份判定
+// （各写一遍就会「有的入口关了、有的没关」—— 那比没有旋钮更糟：对照实验的对照组是脏的）。
+export { 自动召回开着, 自动召回旋钮 } from './agent/auto-recall-knob.ts'
 export { 删目录并核实 } from './workspace/delete.ts'
 export * from './mcp/client.ts'
 export * from './mcp/server.ts'

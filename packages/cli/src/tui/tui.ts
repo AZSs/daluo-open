@@ -54,8 +54,8 @@ import { cliVersion } from '../version.ts'
 
 
 /** 一次性 headless：跑一轮并输出纯行（无 tty 依赖）。 */
-export async function tuiOnce(prompt: string, cwd: string): Promise<{ reply: string; output: string }> {
-  const s = await buildSession(cwd)
+export async function tuiOnce(prompt: string, cwd: string, 命令行关自动召回 = false): Promise<{ reply: string; output: string }> {
+  const s = await buildSession(cwd, undefined, undefined, 命令行关自动召回)
   try {
     let model = emptyTui(`daluo TUI · model ${s.llm.model} · ${s.sessionId}`)
     const result = await s.runner.run({
@@ -90,7 +90,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
   if (resolved?.note !== undefined) process.stderr.write(`${resolved.note}\n`)
   const resumeLog = resolved?.file
   if (oncePrompt) {
-    const { output } = await tuiOnce(oncePrompt, cwd)
+    const { output } = await tuiOnce(oncePrompt, cwd, parsed.flags.has('no-auto-recall'))
     process.stdout.write(`${output}\n`)
     return
   }
@@ -100,7 +100,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
   // 提问/确认那一层的桥（刀58）：**在装配之前造**——`setupSession` 要把 `confirm` 接给
   // policy 的 ask 与 Guardian 的 `review`（两者都在工具执行时才会调，那时面板早已挂载）。
   const 提问 = createPromptBridge({ 可用: true })
-  const s = await buildSession(cwd, resumeLog, 提问)
+  const s = await buildSession(cwd, resumeLog, 提问, parsed.flags.has('no-auto-recall'))
   /**
    * **壳这一侧的会话身份**（刀17b `/new` `/resume`）：`buildSession` 之后它是可变的一份——换会话就是
    * 换这三个字符串 + 换一份记忆注入账。
