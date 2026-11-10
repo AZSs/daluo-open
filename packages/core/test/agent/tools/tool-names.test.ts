@@ -127,6 +127,18 @@ function scanLiterals(src: string): { code: string; text: string; dollars: strin
   return out
 }
 
+/**
+ * 判据② 的单段匹配：**按「完整片段」判**，不按 `\b`。
+ *
+ * `\b` 会把 kebab-case 的 CLI flag 名切出词边界 —— `'--no-auto-recall'` 里的 `recall` 前一个字符是
+ * `-`（非词字符）⇒ `\brecall\b` 命中，于是「给自动召回加个开关」被判成「硬编码工具名」。
+ * 真实的违规形态是工具名**自成一段**（`'recall'` / `"recall"` / `recall)`），故两侧都不许是
+ * 字母数字或 `-`。收紧只针对「片段边界」，不放宽名字集合。
+ */
+function 字面量判定(n: string): RegExp {
+  return new RegExp(`(?<![\\w-])${n}(?![\\w-])`)
+}
+
 describe('结构门：工具名单一来源（names.ts）', () => {
   it('★ 判据①：工具名位置不得出现字面量；判据②：无歧义工具名不得作字面量', async () => {
     const names = await allToolNames()
@@ -153,13 +165,24 @@ describe('结构门：工具名单一来源（names.ts）', () => {
         // ② 字面量类：无歧义名（模板串正文里出现即算；跳过 import/export 说明符）
         if (!line.isSpecifier) {
           for (const n of UNAMBIGUOUS) {
-            if (new RegExp(`\\b${n}\\b`).test(line.text)) violations.push(`${rel}:${idx + 1} [字面量] ${n}`)
+            if (字面量判定(n).test(line.text)) violations.push(`${rel}:${idx + 1} [字面量] ${n}`)
           }
         }
       })
     }
     expect(violations, `硬编码工具名 ${violations.length} 处：\n${violations.join('\n')}`).toEqual([])
   }, 30_000)
+
+  it('★ 自检：判据② 收紧后仍抓真字面量（只放过 kebab-case flag 名，不放宽名字集合）', () => {
+    // 真违规：工具名自成一段
+    expect(字面量判定('recall').test("toolName === 'recall'")).toBe(true)
+    expect(字面量判定('recall').test('= "recall"')).toBe(true)
+    expect(字面量判定('recall').test("'recall:'")).toBe(true)
+    // 不违规：kebab-case flag / 更长的标识符里出现同名词
+    expect(字面量判定('recall').test("parsed.flags.has('no-auto-recall')")).toBe(false)
+    expect(字面量判定('recall').test("'auto-recall-knob'")).toBe(false)
+    expect(字面量判定('recall').test("'auto_recall'")).toBe(false)
+  })
 
   it('★ 渲染后不得残留未求值插值（守住「改了常量但插值没生效 → 模型看到 ${BASH}」这一失败模式）', () => {
     const rendered = [

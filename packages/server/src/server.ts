@@ -57,7 +57,7 @@ import { LifecycleUserError, editInput, enqueueInput, forkSession, makeNewSessio
 
   loadProjectDocs, // 项目规范（AGENTS.md / CLAUDE.md）——网页侧起的会话也要按这个仓的规矩干
   共享快照, fileHash, repairLedgerPathOf, } from '@daluo/core/internal'
-import { 文件订阅集, 缺省忽略 } from '@daluo/core/internal'
+import { 文件订阅集, 缺省忽略, 自动召回开着 } from '@daluo/core/internal'
 import { 命令流 } from '@daluo/core/internal'
 import { createRouteTable, resolveMaxBodyBytes, type RouteDef } from './routes.ts'
 // R3：错误码词表（spec/web-errors.md）——`json()` 的漏斗用它补码，产品从包入口拿它穷尽 switch
@@ -1528,7 +1528,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
               runningLogs.set(chatLogFile!, sessionLog)
               channels.set(chatLogFile!, runningChannel)
             },
-            ...(memory
+            ...(memory && 自动召回开着(process.env)
               ? { autoRecall: { store: memory.projects, limit: 5, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, autoExtract: autoExtractBoundary({ store: memory.projects, ...(memory.authorization ? { authorization: memory.authorization } : {}) }) }
               : {}),
           })

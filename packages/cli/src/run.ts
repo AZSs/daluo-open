@@ -21,7 +21,7 @@ import { parseCliArgs, missingValueError, resolveResumeTarget, VALUE_OPTIONS } f
 import { buildErrorPayload, buildResultPayload, isStructuredFormat, ndjsonLine, parseOutputFormat, type OutputFormat } from './output.ts'
 import { installStdoutGuard } from './stdout-guard.ts'
 import { DEBUG_PREFIX, debugLine, enableSlowProbe } from './debug-channel.ts'
-import { maybeAutoGc, 命令流 } from '@daluo/core/internal'
+import { maybeAutoGc, 命令流, 自动召回开着 } from '@daluo/core/internal'
 import { resolveResumeAcrossWorktrees } from './resume.ts'
 import { InterruptController } from './interrupt.ts'
 import { listSessions, printSessions } from './ls.ts'
@@ -39,6 +39,7 @@ function 用法(): string {
   return (
     '用法: daluo <命令>\n' +
     '      daluo run "<prompt>" [--resume <会话文件>] [--stream] [--plan|--no-plan] [--persona <人格文件>]\n' +
+    '                                 [--no-auto-recall]  本次不注入项目记忆（关掉自动召回；也可 DALUO_AUTO_RECALL=0）\n' +
     '                                 [--debug]  把模型 / token / 缓存断裂等诊断逐行写 stderr（缺省关）\n' +
     '                                 [--output-format text|json|stream-json]  stdout 编码（缺省 text）\n' +
     '                                 --workflow <流程名>  直跑一条**已注册**的项目级流程（.daluo/workflows.jsonl；\n' +
@@ -501,7 +502,8 @@ async function main() {
       // 项目规范（AGENTS.md / CLAUDE.md）：会话建立时已读好，进静态 system（spec/system-prompt.md 决策 6）
       ...(s.projectDocs ? { projectDocs: s.projectDocs } : {}),
       ...(s.persona !== undefined ? { coreSystem: s.persona.text, personaId: s.persona.id } : {}), // 人格核心 + 记忆归属（--persona 或设置默认人格）
-      autoRecall: { store: memory.projects, limit: 5, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, // 自动相关记忆注入（动态 context，项目 scope）
+      // 自动相关记忆注入（动态 context，项目 scope）。开关见 `自动召回开着`：`--no-auto-recall` / `DALUO_AUTO_RECALL=0`
+      ...(自动召回开着(process.env, { 命令行关: parsed.flags.has('no-auto-recall') }) ? { autoRecall: { store: memory.projects, limit: 5, ...(memory.authorization ? { authorization: memory.authorization } : {}) } } : {}),
       autoExtract: autoExtractBoundary({ store: memory.projects, ...(memory.authorization ? { authorization: memory.authorization } : {}) }), // 引擎边界段（@daluo/memory，第 5 刀）：内核保「何时」、引擎管「怎么做」
       env: { cwd: process.cwd() }, // date 由 runner 自动锚定会话起点
     })
