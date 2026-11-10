@@ -219,10 +219,17 @@ engines / 绕开第一道闸）各自都红。
 `prebuilds/<平台>-<架构>/spawn-helper` 是 **644**（`npm pack node-pty@1.1.0` 实测），靠它自己的
 `postinstall` 补 `+x`；而 **npm 11 起 allow-scripts 默认不跑 install 脚本**（`npm i` 只打一行 warn）。
 于是「装完能 import」离「装完能用」还差这一步——首次 `pty.spawn` 就是 `posix_spawnp failed`。
-core 在 `loadPty` 里 best-effort 补执行位；**补不上（只读安装）就当作没有 PTY**，让会话降到管道档
-（能力如实少三项），而不是把内部报错抛给用户。`verify-sdk` 的真 PTY 探针钉这条：装完
-`TerminalSession.create` 必须落到 **PTY 档**且命令真有输出（变异「去掉 chmod」⇒ 探针报「落到管道档」，
-而不是崩在 `posix_spawnp failed`）。
+`@daluo/terminal` 的 `loadPty` 里 best-effort 补执行位；**补不上（只读安装）就当作没有 PTY**，让会话
+降到管道档（能力如实少三项），而不是把内部报错抛给用户。
+
+**探针归属改过（2026-11-10）**：终端能力随内核边界收敛拆出 core 之后（`TerminalSession` 不在公开面、
+`@daluo/core` 也不再声明 `node-pty`），原先 `verify-sdk` 上那条「`TerminalSession.create` 必须落到 PTY 档」
+的探针**失去被测对象**——0.2.0 发布时它当场报 `Cannot read properties of undefined (reading 'create')`。
+现在拆成两面，各自钉**存在**的契约：`verify-install` 对 **cli** 的发布 manifest 断言「真声明了两个原生
+可选依赖」（issue #10 的根因是 manifest 与 esbuild external 两份清单漏抄）；`verify-sdk` 反向断言
+**core 不再声明**它们（否则客户白装 40M 而拿不到对应能力）。真 spawn（含 chmod 自愈）由 cli 的 TUI e2e
+与客户真跑覆盖——**发布物侧的 PTY 闸是已知缺口**，如实登记：宁可少一条判据，也不留一条调用已消失符号的
+过期探针。
 
 **可选依赖：原生依赖不进必需安装面（2026-10-23，GitHub issue #10）**
 

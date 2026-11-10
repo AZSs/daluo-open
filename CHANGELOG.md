@@ -5,8 +5,31 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-10
+
+**这不是补丁版：公开面净删 47 个符号。** 0.1.4 之后 core 收了一轮内核边界——终端、记忆、LSP 三族
+搬去独立能力包（见 `Removed`）。`import { MemoryLog } from '@daluo/core'` 这类写法在本版**编译失败**，
+按 `0.1.5` 发会让人以为无痛升级，所以 minor 位进位（0.x 的 minor 位即 breaking）。
+
+> ⚠️ **升级前必读**：`@daluo/terminal` / `@daluo/memory` / `@daluo/lsp` 目前仍是 `private`，
+> 本次**不上架**。直接用了这三族的代码请先留在 0.1.4——替代包会在真有外部需求时单独发。
+> 只用会话 / 工具 / 事件 / LSP 注入面（`LspAssemblyInput`）的话，本版可直接升级。
+
 ### Added
 
+- **外部 hooks：宿主可以把 shell 命令接到 agent 生命周期上**（新增 `EXTERNAL_HOOKS_SERVICE` /
+  `ExternalHookConfig` / `ExternalHookEvent` / `SETTING_HOOKS_COMMANDS` / `外部Hook配置`）。事件词汇与
+  内置 hook 共用一份（不是第二套编码），命令经 `policy` 的同一套判定，不是绕开权限的第二条路。
+- **`buildThread`：事件流 → 回合视图**（新增 `buildThread` / `ThreadView` / `ThreadTurn` /
+  `ThreadToolCall` / `ThreadInboxItem`）。与 `foldSession` 互补：`fold` 给「当前态」，`thread` 给
+  「界面上那一列」。Web 会话页与任何要渲染对话的宿主都消费它。
+- **`daluo log --tree`：把一段会话读成因果树**（新增 `buildTraceTree` / `TraceTree` / `TraceSpan` /
+  `TraceSpanKind` / `TraceStatus` / `TraceEvidence`）。`run → 工具批次 / 子代理 / 工作流`，每条边标
+  `evidence`（`data` = 事件自带 / `seq` = 按顺序推断），未闭合的 span 标 `unfinished` 而不是 `failed`。
+  纯函数、不改输入。
+- **Web 控制台（`daluo serve`）从骨架补到 22 个模块**：会话流接真数据、右栏 dock（文件预览 / 真 diff /
+  xterm 终端 / 图片与 PDF 边界）、命令面板、设置整页（多提供方）、审批与提问接真数据、目标与计划模式、
+  子智能体对话、插件管理、智能体团队、附件上传与图片入模、跨工作区会话搜索。产品侧能力，不进 core 契约。
 - **`createAgentSession({ cwd })`：会话的工作目录只有一个来源**。`env.cwd` 在 runner 里有 10+ 个
   消费点（git 事实、workflow 注册表、技能发现、子代理隔离工作树、权限边界根、系统提示词「工作目录」
   行），宿主漏传一次就有一半能力悄悄跑在 `process.cwd()` 上。现在工厂给一次，`run()` 自动透传；
@@ -31,6 +54,14 @@
 
 ### Fixed
 
+- **发版闸里两条过期判据**（0.2.0 发布时撞出来的，都属「被测对象已经搬走、判据还指着旧址」）：
+  `verify-install` 仍按 2026-09-21 的单文件形态找 `dist/page.js` / `page.css`，而页面早已是
+  `dist/ui-web/index.html` + `assets/*.js|css`（带 hash）⇒ 发版卡在「tarball 缺页面资源」；
+  `verify-sdk` 的真 PTY 探针仍调 `TerminalSession.create`，而终端三族已拆出 core（符号不在公开面、
+  `node-pty` 也不再声明）⇒ `undefined (reading 'create')`。现在页面判据按新形态钉「入口 + 带 hash 的
+  js/css + 外壳真引用 `/assets/`」；PTY 闸拆成两面：`verify-install` 断言 cli 的发布 manifest **真声明**
+  两个原生可选依赖（issue #10 的根因），`verify-sdk` 反向断言 core **不再声明**它们。发布物侧的
+  「真 spawn」如实登记为已知缺口（见 `spec/tech-stack.md` 的探针归属一段）。
 - **Windows 上全量测试从 33 文件 / 81 条红 → 全绿**（`489 passed | 9 skipped`、`5789 tests`），
   过程中揪出 4 处真产品缺陷：typecheck 启动器 `spawn('npx')`（Windows 只有 `npx.cmd`，pre-commit
   唯一闸直接起不来）；JSONL 写失败回滚时追加模式句柄 `ftruncate` 报 EPERM 被静默吞掉（残留半行）；
@@ -46,6 +77,33 @@
   linux 上照样要编译链；本地模式（`--prefix`）才生效。README 与 `spec/tech-stack.md` 一律改成
   `npm install --prefix <dir> @daluo/cli --omit=optional` + 软链，`verify:install` 补两条硬判据：
   「瘦装必须真瘦」（`node-pty` / `@trycua` 不许出现在安装结果里）与「README 那条容器命令真成立」。
+
+### Changed
+
+- **内核边界收敛**：`@daluo/core` 只留内核（LLM 客户端 / 调度 / 工具契约 / 事件真相 / 权限 / 插件基座）。
+  终端、记忆、LSP 三族拆成独立能力包，契约跟着搬、不留垫片 ⇒ 策展面 **390 → 367**
+  （`packages/core/api-surface.json` 的 diff 可逐条评审）。LSP 以**注入面**留在内核：core 管
+  「怎么合并」，引擎（`@daluo/lsp`）管「怎么起」——`AssembleToolsInput.lsp` 收 `LspAssemblyInput`。
+- **`daluo run --workflow <名字>`**：注册过的流程有了不经模型的直跑入口。不进 scheduler、没有模型回合，
+  日志里只有编排轨迹（`workflow/start` → `workflow/end`）。
+- **`daluo serve` 本机默认免 token**：直接打开 `localhost` 就能用（绑定非回环地址时仍需 token）。
+
+### Removed
+
+公开面撤出 47 个符号（替代包见上方升级提示，均未上架）：
+
+- **terminal 族**：`TerminalRegistry` / `TerminalSession` / `TerminalSessionOptions` /
+  `TerminalSessionStatus` / `TerminalSignal` / `TerminalSnapshot` / `TerminalWaitReason` /
+  `TerminalLaunchSpec` / `TerminalOpenOptions` / `TerminalReadResult` / `TerminalSendOperation` /
+  `TerminalSendResult` / `TERMINAL_DEFAULTS` / `AnsiLine` / `AnsiSpan` / `AnsiStyle` / `ansiLines` /
+  `hasSgr` / `markerSnippet`，以及 shell 启动三件（`ShellDialect` / `ShellLaunch` /
+  `cleanupShellLaunch` / `controlledTerminalEnv` / `prepareShellLaunch` / `terminalLaunchSpec` / `rcContent`）。
+- **memory 族**：`MemoryLog` / `MemoryStores` / `MemoryState` / `MemoryEvent` / `MemoryEventType` /
+  `MemoryFact` / `MemorySource` / `MemoryType` / `MemoryInvalidationReason` / `MEMORY_SOURCES` /
+  `MEMORY_TYPES` / `DEFAULT_MEMORY_SOURCE` / `DEFAULT_MEMORY_TYPE` / `emptyMemory` /
+  `foldMemoryEvent` / `foldMemorySession` / `restoreMemoryStores`。
+- **lsp 族**（4）：`LspAssembly` / `LspServerConfig` / `createLspAssembly` / `parseLspServersEnv`；
+  只保留注入面 `LspAssemblyInput`（`AssembleToolsInput.lsp` 的类型）。
 
 ## [0.1.4] - 2026-10-23
 
