@@ -19,6 +19,7 @@ import { execFileSync } from 'node:child_process'
 import { cleanEnv, runNpm } from './npm-run.ts'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { builtinModules } from 'node:module'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -146,6 +147,45 @@ function main(): void {
       throw new Error(`.d.ts 里有 ${badSpecifiers.length} 处 .ts 说明符（消费者无法解析）：\n  ${badSpecifiers.slice(0, 5).join('\n  ')}`)
     }
 
+    /**
+     * ④b **裸说明符必须解析得到**（2026-11-10 加，0.2.0 发布后验收抓的）：
+     * `@daluo/core` 把 `@daluo/cordis` / `@daluo/cosmokit` 的**运行时**内联进 `index.js`，
+     * 而 `.d.ts` 里原样留了 `from '@daluo/cordis'`——那两个包 npm 上根本不存在
+     * （cordis 是源码直发的 workspace 包），消费者一 `tsc`（默认 `skipLibCheck: false`）
+     * 就是 12 条 `TS2307`。这条闸比 ⑦ 更早、更直接：**声明树里出现的每个包名，
+     * 要么是发布 manifest 声明的依赖，要么是 `node:` 内置**。vendored 包必须先内联声明
+     * 再改写成相对路径（`build-sdk.ts` 的 `rewriteVendoredSpecifiers`）。
+     */
+    const 声明依赖 = new Set([
+      ...Object.keys((manifest.dependencies ?? {}) as Record<string, string>),
+      ...Object.keys((manifest.optionalDependencies ?? {}) as Record<string, string>),
+      ...Object.keys((manifest.peerDependencies ?? {}) as Record<string, string>),
+      // Node 内置模块可省略 `node:` 前缀（`import("fs/promises").FileHandle` 就是这种写法）
+      ...builtinModules,
+    ])
+    const 包名 = (说明符: string): string => {
+      const 段 = 说明符.split('/')
+      return 说明符.startsWith('@') ? 段.slice(0, 2).join('/') : (段[0] as string)
+    }
+    // 注释里的示例 import（`import('/abs/x.ts')`）不是真说明符，先剥掉再扫
+    const 去注释 = (text: string): string => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+    const bareRe = /(?:from\s+|import\()\s*['"]([^'"]+)['"]/g
+    const 未声明 = new Map<string, string[]>()
+    for (const file of files.filter((f) => f.endsWith('.d.ts'))) {
+      const text = 去注释(readFileSync(join(pkgRoot, file), 'utf8'))
+      for (const match of text.matchAll(bareRe)) {
+        const specifier = match[1] as string
+        if (specifier.startsWith('.') || specifier.startsWith('node:')) continue
+        const name = 包名(specifier)
+        if (声明依赖.has(name)) continue
+        未声明.set(specifier, [...(未声明.get(specifier) ?? []), file])
+      }
+    }
+    if (未声明.size > 0) {
+      const 明细 = [...未声明].slice(0, 6).map(([s, fs]) => `${s} ← ${fs.slice(0, 2).join('、')}${fs.length > 2 ? ` 等 ${fs.length} 处` : ''}`)
+      throw new Error(`.d.ts 引用了未声明的包（消费者装不到、也没内联声明）：\n  ${明细.join('\n  ')}`)
+    }
+
     // ⑤ 仓库外一次性 consumer
     mkdirSync(join(consumerDir, 'node_modules'), { recursive: true })
     writeFileSync(
@@ -214,24 +254,35 @@ console.log('瘦安装：能 import，导出面 ' + 数 + ' 个（与普通装�
     }).trim()}`)
 
     // ⑦ 类型：consumer 侧 tsc 解析公开类型（声明树必须自洽）
+    //    **不开 `--skipLibCheck`**（2026-11-10 改）：这个开关会把「`.d.ts` 内部解析失败」全咽掉，
+    //    于是 ④b 抓的那种裸说明符缺陷在 ⑦ 里永远是绿的——原来那条闸只验了我手写的 `use.ts`，
+    //    没验声明树本身。cordis 缺陷（12 条 TS2307）从第一版活到 0.2.0，就是它漏的。
     writeFileSync(
       join(consumerDir, 'use.ts'),
-      `import { AgentRunner, EventLog, assembleTools, type RunInput, type SessionEvent } from '${manifest.name}'
+      `import { AgentRunner, EventLog, assembleTools, Context, Service, type RunInput, type SessionEvent } from '${manifest.name}'
 const names: string[] = [AgentRunner.name, EventLog.name, assembleTools.name]
+const ctx = null as unknown as Context
+const svc = null as unknown as typeof Service
 const input = null as unknown as RunInput
 const event = null as unknown as SessionEvent
-export { names, input, event }
+export { names, ctx, svc, input, event }
 `,
     )
-    // consumer 需要 @types/node（core 的公开类型引用 node 类型）——从本仓复制，免得依赖网络
+    // consumer 需要 @types/node（core 的公开类型引用 node 类型）——从本仓复制，免得依赖网络。
+    // **它的传递依赖也要带**（2026-11-10 踩的）：`@types/node` 自己 `import ... from 'undici-types'`，
+    // 只拷一个目录的话，`--skipLibCheck` 一关就是 5 条 TS2307——那是夹具缺件，不是 core 的缺陷。
     mkdirSync(join(consumerDir, 'node_modules', '@types'), { recursive: true })
     cpSync(join(root, 'node_modules', '@types', 'node'), join(consumerDir, 'node_modules', '@types', 'node'), { recursive: true })
+    const nodeTypesDeps = Object.keys((JSON.parse(readFileSync(join(root, 'node_modules', '@types', 'node', 'package.json'), 'utf8')) as { dependencies?: Record<string, string> }).dependencies ?? {})
+    for (const dep of nodeTypesDeps) {
+      cpSync(join(root, 'node_modules', dep), join(consumerDir, 'node_modules', dep), { recursive: true })
+    }
     try {
       execFileSync(
         process.execPath,
         [
           join(root, 'node_modules', 'typescript', 'bin', 'tsc'),
-          '--noEmit', '--strict', '--skipLibCheck', '--types', 'node',
+          '--noEmit', '--strict', '--types', 'node',
           '--module', 'nodenext', '--moduleResolution', 'nodenext', '--target', 'esnext',
           'use.ts',
         ],
