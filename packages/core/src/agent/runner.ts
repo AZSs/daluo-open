@@ -59,7 +59,7 @@ import { createAskUserQuestionTool, type AskQuestion } from './tools/ask-user-qu
 import { createSkillTool, renderSkillListing } from './tools/skill.ts'
 import type { SkillRegistry } from '../skill/registry.ts'
 import { ToolRegistry } from './tool-registry.ts'
-import { MAX_AUTO_MEMORY_TURN_FACTS } from './context-block.ts'
+import { MAX_AUTO_MEMORY_TURN_FACTS, type RecalledFact } from './context-block.ts'
 import type { LlmClient } from '../llm/client.ts'
 import type { Context } from '@daluo/cordis'
 import type { Tool } from './tool.ts'
@@ -306,7 +306,7 @@ export interface RunInput {
         memoryType?: 'user' | 'feedback' | 'project' | 'reference',
         includeHistory?: boolean,
         personaFilter?: { persona?: string },
-      ): readonly { key: string; content: string }[]
+      ): readonly RecalledFact[]
     }
     /** 每轮注入条数上限（缺省 5）。 */
     limit?: number

@@ -68,7 +68,8 @@ describe('remember/recall 工具（工厂注入 MemoryLog 单例）', () => {
     expect(w).toEqual({ kind: 'success', output: expect.stringContaining('test-cmd') })
 
     const r = await recall.run({ query: 'test' })
-    expect(r).toEqual({ kind: 'success', output: '- test-cmd: npm test' })
+    // 刚写的条目 ⇒ 年龄是「今天」（`G4-53`：检索输出必须带年龄，模型不擅长日期算术）
+    expect(r).toEqual({ kind: 'success', output: '- test-cmd: npm test（今天记录）' })
     // 真的落进 store（不是假成功）
     expect(store.state.facts.get('test-cmd')?.content).toBe('npm test')
   })
@@ -78,6 +79,21 @@ describe('remember/recall 工具（工厂注入 MemoryLog 单例）', () => {
     const out = await rememberTool({ projects: store }).run({ key: 'k', content: '' })
     expect(out.kind).toBe('error')
     if (out.kind === 'error') expect(out.message).toContain('缺 key/content')
+  })
+
+  /**
+   * 年龄（`G4-53`）：模型**不擅长日期算术**——给 `validFrom: 2026-09-24` 它得先减今天才知道这条旧了；
+   * 给 `（47 天前记录）` 它能直接比大小。用 `validFrom` 造年龄而不是等 47 天（同一口径也证明
+   * 语义时间优先于 `ts`：这条的 `ts` 是**现在**，年龄却是 47 天）。
+   */
+  it('★ 检索输出带年龄（语义时间优先于落盘时刻）', async () => {
+    const store = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
+    await store.remember({
+      key: 'old-cmd', content: '这个项目的测试用 npm run check', origin: USER_ORIGIN,
+      validFrom: Date.now() - 47 * 86_400_000,
+    })
+    const out = await recallTool({ projects: store }).run({ query: '测试' })
+    expect(String(out.kind === 'success' ? out.output : '')).toContain('（47 天前记录）')
   })
 
   it('recall 无匹配 → 无相关记忆', async () => {
@@ -166,7 +182,7 @@ describe('跨会话 E2E（mock LLM）', () => {
     // 决定性断言：会话 B 的 recall 工具真实读到了会话 A 写入的约定（tool/result 落 B 会话 log）
     const bEvents = (await EventLog.restore(bLog)).snapshot()
     const recallResult = bEvents.find((e) => e.type === 'tool/result')
-    expect(recallResult?.type === 'tool/result' ? recallResult.output : null).toBe('- test-cmd: npm test')
+    expect(recallResult?.type === 'tool/result' ? recallResult.output : null).toBe('- test-cmd: npm test（今天记录）')
   })
 })
 

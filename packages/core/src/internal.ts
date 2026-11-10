@@ -190,6 +190,10 @@ export { splitQueryTerms } from './session/search-terms.ts'
 // memory 能力包（2026-11-05 拆出 core）装配要用的件：授权账本文件读取（restoreMemoryStores
 // 与 env-passthrough 共用——三态 fail-closed 的关键就在这个函数）。
 export { readAuthorizationFile } from './session/project-paths.ts'
+// 记忆事实的**时间口径**（`G4-53`）：语义时间（`validFrom ?? ts`）与年龄后缀。放在 core 是因为
+// 注入侧（agent/request-step）与检索侧（memory 包的 recall 工具）必须同一份——memory 依赖 core，
+// 反向不行，所以内核持有、能力包取用。
+export { 语义时间, formatMemoryAge, 记忆年龄后缀, type RecalledFact } from './session/memory-facts.ts'
 export { 删目录并核实 } from './workspace/delete.ts'
 export * from './mcp/client.ts'
 export * from './mcp/server.ts'

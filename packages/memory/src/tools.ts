@@ -5,7 +5,7 @@
 import type { Tool } from '@daluo/core/internal'
 import type { MemoryInvalidationReason, MemoryLog, MemoryType } from './memory.ts'
 import { isCurrentFact, MEMORY_TYPES, EXTERNAL_ORIGIN, type MemoryOrigin } from './memory.ts'
-import { FORGET, RECALL, REMEMBER, SESSION_SEARCH } from '@daluo/core/internal'
+import { FORGET, RECALL, REMEMBER, SESSION_SEARCH, 记忆年龄后缀 } from '@daluo/core/internal'
 
 /** 注入的**会话出处**（G4-19；dispatch 按 `Tool.provenanceScoped` 注入，见 `tool.ts`）。 */
 export interface MemoryProvenance {
@@ -189,7 +189,9 @@ export function recallTool(stores: MemoryStores): Tool {
           // **来源冲突要看得见**（G4-19）：同一 key 被不同来源各写过一遍 ⇒ 当前这条只是**赢家**，
           // 另外一种说法存在过。不提示的话模型会把这条当唯一事实用（而这正是「幻觉混进长期记忆」的入口）。
           const 冲突 = h.conflictingOrigins === undefined ? '' : `（另有来源：${h.conflictingOrigins.join('、')}）`
-          return `- ${h.key}: ${truncateRecallContent(h.content)}${mark}${冲突}`
+          // 年龄（`G4-53`）：调用方是模型，它**不擅长日期算术**——给「2026-09-24」还得先减今天。
+          // 与自动注入同源（core 的 `session/memory-facts.ts`），两处读数必须一致。
+          return `- ${h.key}: ${truncateRecallContent(h.content)}${记忆年龄后缀(h)}${mark}${冲突}`
         })
         .join('\n')
       const extra = ranked.length > shown.length ? `\n…另有 ${ranked.length - shown.length} 条未显示（收窄 query 缩小范围）。` : ''

@@ -43,6 +43,7 @@ import {
   buildContextBlock, contextNotePart, shouldInjectContext, truncateAutoRecallFact, MAX_AUTO_MEMORY_SESSION_FACTS, MAX_AUTO_MEMORY_TURN_FACTS, type ContextPart,
 } from './context-block.ts'
 import { autoRecallQuery } from './auto-recall-query.ts'
+import { 记忆年龄后缀 } from '../session/memory-facts.ts'
 import { BASH, EDIT, EXIT_PLAN_MODE, GLOB, GREP, LSP, READ_FILE, VERIFY_WORK, WRITE_FILE } from './tools/names.ts'
 import { 目录还在, 当前工作目录 } from '../session/working-directory.ts'
 
@@ -283,7 +284,9 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
                 ctx.memorySession.used += 1
               }
               // 按条截断（不是只靠整块 4000 从尾部砍）：一条超长记忆不该把同块的其它条挤掉。
-              parts.push({ kind: 'memory', text: fresh.map((f) => `- ${f.key}: ${truncateAutoRecallFact(f.content)}`).join('\n') })
+              // 年龄后缀（`G4-53`）：打分里时间不参与，只给 `key: content` 时「三个月的约定」和「昨天的」
+              // 在模型眼里一样新；粒度到天（会话内同 key 只注入一次 ⇒ 块文本恒定，不新增 context/injected）。
+              parts.push({ kind: 'memory', text: fresh.map((f) => `- ${f.key}: ${truncateAutoRecallFact(f.content)}${记忆年龄后缀(f)}`).join('\n') })
             }
           }
         }

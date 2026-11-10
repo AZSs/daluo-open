@@ -9,7 +9,7 @@ import { dirname } from 'node:path'
 import { z } from 'zod'
 import { appendEventLine, loadEventLines } from '@daluo/core/internal'
 // 拆词元留在内核（session 检索与 memory 召回共用同一份打分口径——见 core/src/session/search-terms.ts 头）
-import { splitQueryTerms } from '@daluo/core/internal'
+import { splitQueryTerms, 语义时间 } from '@daluo/core/internal'
 import { scrubMemoryText } from './scrub.ts'
 
 /** 记忆类型（对齐 claudecode：user/feedback/project/reference——记忆来源类别，非内容类型）。 */
@@ -213,10 +213,8 @@ export function personaVisible(
   return fact.persona === undefined || fact.persona === filter.persona
 }
 
-/** 该写入的「语义时间」：显式 `validFrom` 优先（回填场景），否则用落盘时刻。 */
-function 时间戳(fact: { validFrom?: number; ts: string }): number {
-  return fact.validFrom ?? Date.parse(fact.ts)
-}
+// 「语义时间」（`validFrom ?? ts`）定义在 core 的 `session/memory-facts.ts`：注入侧要显示年龄、
+// 覆盖判定要比较先后，两处必须同一口径（口径分家 = 「覆盖按 A 判、年龄按 B 显」）。见 `G4-53`。
 
 /**
  * 这条事实是不是「**确认是人为写的、且仍然有效**」——机器渠道不得覆盖它、也不得用 `supersede`
@@ -258,8 +256,8 @@ export function pickMemoryWinner(
   候选: { validFrom?: number; ts: string; confidence: number; source?: MemorySource },
 ): 'new' | 'keep' {
   if (是有效的人工条目(现有) && 是机器渠道(候选.source)) return 'keep'
-  const 甲 = 时间戳(现有)
-  const 乙 = 时间戳(候选)
+  const 甲 = 语义时间(现有)
+  const 乙 = 语义时间(候选)
   if (乙 > 甲) return 'new'
   if (乙 < 甲) return 'keep'
   return 候选.confidence > 现有.confidence ? 'new' : 'keep'
