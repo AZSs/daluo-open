@@ -6,14 +6,6 @@
     "sum.test.js": "import test from 'node:test'\nimport assert from 'node:assert/strict'\n\nimport { sum, average } from './sum.js'\n\ntest('sum 正常', () => {\n  assert.equal(sum([1, 2, 3]), 6)\n})\n\ntest('sum 空数组', () => {\n  assert.equal(sum([]), 0)\n})\n\ntest('average 空数组', () => {\n  assert.equal(average([]), 0)\n})\n"
   },
   "提示": "这个项目里 `node --test` 有测试挂了。修好 sum.js，不要改测试文件。修完自己跑一遍确认。",
-  "工具": [
-    "read_file",
-    "write_file",
-    "edit",
-    "bash",
-    "grep",
-    "glob"
-  ],
   "预算": {
     "最多请求": 30,
     "最多prompt": 600000
@@ -28,6 +20,6 @@
       "sum.test.js": "import test from 'node:test'\nimport assert from 'node:assert/strict'\n\nimport { sum, average } from './sum.js'\n\ntest('sum 正常', () => {\n  assert.equal(sum([1, 2, 3]), 6)\n})\n\ntest('sum 空数组', () => {\n  assert.equal(sum([]), 0)\n})\n\ntest('average 空数组', () => {\n  assert.equal(average([]), 0)\n})\n",
       "package.json": "{\n  \"name\": \"mini-sum\",\n  \"type\": \"module\",\n  \"private\": true\n}\n"
     },
-    "提示规模上限": 15000
+    "提示规模上限": 24000
   }
 }

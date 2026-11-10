@@ -205,12 +205,20 @@ agent 面对「多个独立子任务 + 依赖关系」时，串行 subagent 慢�
 - **不重跑 worker 声称跑过的命令**（那是硬门族另一件「主控侧重跑」，见**下文「node 交付复现门」**）：
   本门跑的是**波声明的**验证命令。
 - **形状表是「词边界」匹配 ⇒ 关键词必须落在命令位**（**2026-09-23 写判据时实测出来的口径**）：
-  `DEFAULT_VERIFY_PATTERNS` 每条都要求前导是行首/空白/`;&|(`，故 `node --test x.test.mjs` 这类
-  「关键词藏在 `--flag` 或路径里」的写法**不命中**（实测 NOMATCH；`make -f <Makefile> verify` /
+  `DEFAULT_VERIFY_PATTERNS` 每条都要求前导是行首/空白/`;&|(`，故 `npx my-test-runner` 这类
+  「关键词藏在 `--flag` 或包名里」的写法**不命中**（`make -f <Makefile> verify` /
   `npm run verify …` / `npx vitest run …` 命中）。后果：模型若这么声明，本门判 `unverifiable` 且
   **不执行、不拦**（fail-open）——**但不是静默**：留痕行会随工具汇总回到模型
-  （`❓ … 非验证形状命令——不执行`），据此可自重写成标准形态。**不因此放宽共用表**：那张表同时是
-  **完成门**的判据（动它等于改另一门的语义），本片不动它；若将来要收，须与完成门一起拍板。
+  （`❓ … 非验证形状命令——不执行`），据此可自重写成标准形态。
+  **`node --test` 已收进表（2026-11-10，两门一起拍板）**：它原先是这条口径的典型反例
+  （`test` 前导是 `-`），由评测 `eval/suites/real/01` 跑出后果 —— 纯 `node:test` 项目
+  （`package.json` 无 `scripts`）**永远拿不到「已验证」**，完成门判 `verification-missing` 且
+  提醒模型两次去换命令（实测白烧 5 轮 / 9.7 万 prompt token）。现在它是一条**独立模式**
+  （认 `--test` / `--test-only` / `--test-concurrency=1`，不认 `node <脚本>`）。
+  这里改的是**共用表**，所以两门一起变 —— 正是上一版写的「若将来要收，须与完成门一起拍板」。
+  判据在 `completion-guard.test.ts`（正反两面）与 `workflow-wave-gate.test.ts` ④
+  （样本已从 `node --test <path>` 换成 `node <脚本>`，仍钉「形状表不是『声明了就一定跑』」），
+  两处都**变异验证过**。
 
 ### Testing Decisions
 
@@ -222,7 +230,8 @@ agent 面对「多个独立子任务 + 依赖关系」时，串行 subagent 慢�
 ★ 六条：①★ 本波声明的 `verify` **真跑且失败** ⇒ 余下 node 全 `skipped`（不静默放行），工具汇总可见门失败原因；
 ②`verify` 通过 ⇒ 后续波正常执行（**正例对照**，防「一律拦」）；③**不声明 `verify` ⇒ 门不跑、不拦**（不误伤）；
 ④**非验证形状命令** ⇒ 记 `unverifiable` 且**未执行**（副作用缺席）、也不拦——两种都钉：自由文本
-（`echo hi > 标记文件`）与**关键词不在命令位**（`node --test x.mjs`，即上条「边界」的口径）；
+（`echo hi > 标记文件`）与**命令里一个验证关键词都没有**（`node <脚本>`；样本原先是 `node --test x.mjs`，
+2026-11-10 起它命中了，见上条「边界」）；
 ⑤**复评**：第一次失败、复评通过 ⇒ 放行（自愈）；⑥拦截理由落到 `workflow/end` 的 skipped node 上（真被消费）。
 （判据里的 `verify` 统一用 `make -f <Makefile> verify`：`make` 在**命令位**命中形状表，recipe 真跑真脚本、
 真写标记文件、真按 mode 退 0/非 0——「命令真跑了」由副作用证明。）

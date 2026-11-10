@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { 有可用POSIX壳 } from '../helpers/posix-shell.ts'
 
 import { 读用例集, type 用例 } from '../../../../scripts/eval/case.ts'
+import type { 执行器 } from '../../../../scripts/eval/executor.ts'
 import { 跑用例, 跑用例集 } from '../../../../scripts/eval/harness.ts'
 
 /**
@@ -143,11 +144,28 @@ describe('验命令：任务自带的判据', () => {
 })
 
 /**
- * 两种模式的互斥校验。**这三条必须在发请求**之前**就红** —— 真模式下「没声明预算」的用例
+ * 两种模式的互斥校验。**这几条必须在发请求之前就红** —— 真模式下「没声明预算」的用例
  * 一旦跑起来就是开账单，校验漏了不会有人察觉，只会有人付钱。
+ *
+ * 判据是「假执行器**没被调用**」，不是「跑完报了错」：早先这组测试塞了一个 `*.invalid`
+ * 的 baseUrl，红是红了，但红在 fetch 失败上 —— 真配了 key 的机器上那条会**真花钱**再红。
+ * 现在执行器是个桩，`跑过: true` 就说明校验漏了、请求已经出去了。
  */
 describe('模式互斥：脚本模式 vs 真模式', () => {
-  const 假配置 = { baseUrl: 'https://eval.invalid/v1', apiKey: 'eval', model: 'eval-never-called' }
+  const 桩 = (): { 执行器: 执行器; 状态: { 跑过: boolean; 收到的提示: string | undefined } } => {
+    const 状态: { 跑过: boolean; 收到的提示: string | undefined } = { 跑过: false, 收到的提示: undefined }
+    return {
+      状态,
+      执行器: {
+        名称: '桩执行器',
+        async 跑(_目录, 提示) {
+          状态.跑过 = true
+          状态.收到的提示 = 提示
+          return { 退出码: 0, 输出: '' }
+        },
+      },
+    }
+  }
 
   it('★ 脚本模式缺「脚本」⇒ 失败并指路 --real', async () => {
     const r = await 跑用例({ ...基用例(), 脚本: undefined })
@@ -156,16 +174,34 @@ describe('模式互斥：脚本模式 vs 真模式', () => {
     expect(r.失败.join('；')).toContain('--real')
   })
 
-  it('★ 真模式下写「脚本」⇒ 失败（脚本模式的东西在真跑里不生效，写它就是骗自己）', async () => {
-    const r = await 跑用例(基用例({ 预算: { 最多请求: 5 } }), { 真配置: 假配置 })
+  it('★ 真模式下写「脚本」⇒ 失败，且执行器一次都没被调用', async () => {
+    const { 执行器: e, 状态 } = 桩()
+    const r = await 跑用例(基用例({ 预算: { 最多请求: 5 } }), { 执行器: e })
     expect(r.ok).toBe(false)
     expect(r.失败.join('；')).toContain('声明了「脚本」')
+    expect(状态.跑过, '校验失败却已经 spawn 了 daluo —— 真实环境下这一刀已经在花钱').toBe(false)
   })
 
-  it('★ 真模式没写「预算」⇒ 失败（没有上界的真跑就是开账单）', async () => {
-    const r = await 跑用例({ ...基用例(), 脚本: undefined }, { 真配置: 假配置 })
+  it('★ 真模式没写「预算」⇒ 失败，且执行器一次都没被调用', async () => {
+    const { 执行器: e, 状态 } = 桩()
+    const r = await 跑用例({ ...基用例(), 脚本: undefined }, { 执行器: e })
     expect(r.ok).toBe(false)
     expect(r.失败.join('；')).toContain('必须声明「预算」')
+    expect(状态.跑过).toBe(false)
+  })
+
+  it('★ 真模式写了「工具」⇒ 失败（真模式跑产品全套工具面，点名的选不出来，写了不生效）', async () => {
+    const { 执行器: e, 状态 } = 桩()
+    const r = await 跑用例({ ...基用例(), 脚本: undefined, 预算: { 最多请求: 5 } }, { 执行器: e })
+    expect(r.ok).toBe(false)
+    expect(r.失败.join('；')).toContain('全套产品工具面')
+    expect(状态.跑过).toBe(false)
+  })
+
+  it('★ 脚本模式没点名「工具」⇒ 失败（装全套 = 在测用例没打算测的东西）', async () => {
+    const r = await 跑用例(基用例({ 工具: [] }))
+    expect(r.ok).toBe(false)
+    expect(r.失败.join('；')).toContain('必须点名「工具」')
   })
 
   it('★ 脚本模式写了「预算」⇒ 失败（写了永不生效 = 本仓最危险的失败形态）', async () => {

@@ -123,6 +123,31 @@ describe('isVerificationCommand（验证命令识别：词边界，不解析语�
     }
   })
 
+  /**
+   * `node --test` 是 Node 自带的测试运行器（18+），**纯 `node:test` 项目唯一能跑的验证方式**
+   * （`package.json` 可以完全没有 `scripts`）。缺口由评测 `eval/suites/real/01` 跑出来：
+   * 模型改对了代码、三条 `node --test` 全过，完成门却判 `verification-missing` —— 因为其余
+   * 模式的词边界都要求 `test` 前面是空白/`;`/`&`/`|`/`(`，而 `--test` 里它前面是 `-`。
+   */
+  it('★ `node --test` 命中（Node 内置测试运行器；此前漏了 ⇒ 完成门永远判 verification-missing）', () => {
+    for (const cmd of [
+      'node --test',
+      'node --test sum.test.js',
+      'cd /tmp/x && node --test; echo "EXIT_CODE=$?"',
+      'node --test-only',
+      'node --test-concurrency=1 --test',
+      'node --experimental-strip-types --test',
+    ]) {
+      expect(isVerificationCommand(cmd), cmd).toBe(true)
+    }
+  })
+
+  it('★ 但 `node` 带别的参数不算（`--test` 是判据，不是文件名里有 test）', () => {
+    for (const cmd of ['node -e "console.log(1)"', 'node scripts/mytest.js', 'node app.js', 'node --version']) {
+      expect(isVerificationCommand(cmd), cmd).toBe(false)
+    }
+  })
+
   it('非验证命令不命中（含易混的 checkout / 字符串里的词）', () => {
     for (const cmd of ['git checkout main', 'git status', 'ls -la', 'echo "hello tests"', 'cat src/a.ts']) {
       expect(isVerificationCommand(cmd), cmd).toBe(false)
