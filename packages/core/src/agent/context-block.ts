@@ -27,6 +27,12 @@ export function truncateAutoRecallFact(content: string): string {
     : content
 }
 
+/**
+ * 召回结果的结构契约（注入侧视角）：时间字段可选——没有就不显示年龄，**不编造**。
+ * 定义在 `session/memory-facts.ts`（与年龄/语义时间同源，`G4-53`），这里转出给 agent 层用。
+ */
+export type { RecalledFact } from '../session/memory-facts.ts'
+
 /** 一个动态上下文条目（扩展点：后续加记忆/文档 = push 新 kind）。 */
 export interface ContextPart {
   kind: string

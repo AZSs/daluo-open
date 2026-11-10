@@ -5,6 +5,8 @@
  */
 import type { InboxMessage } from '../inbox.ts'
 import type { EventLog } from '../event-log.ts'
+// 召回结果的结构契约与年龄口径同源（`session/memory-facts.ts`）：注入侧要显示年龄，这里只声明形状。
+import type { RecalledFact } from '../memory-facts.ts'
 
 export type StepId = string
 
@@ -78,7 +80,7 @@ export interface StepContext {
    */
   workspace?: { cwd?: string; gitStatus?: string }
   /** 自动相关记忆查询（装配方注入 store.recallRanked；request 以当前提问为 query，动态注入 kind=memory）。返回全量（去重 + limit 在 request-step）。 */
-  autoRecall?: (query: string) => readonly { key: string; content: string }[]
+  autoRecall?: (query: string) => readonly RecalledFact[]
   /** 每轮自动记忆注入条数上限（去重后 slice；缺省 MAX_AUTO_MEMORY_TURN_FACTS）。 */
   autoRecallLimit?: number
   /** 自动记忆会话状态（跨轮去重 + 累计预算；chat 装配共享同一对象，compaction 后重置）。 */
