@@ -26,6 +26,7 @@
     "release:pack": "npm run release:verify && mkdir -p release && npm pack ./packages/cli --pack-destination release && npm pack ./packages/core/dist --pack-destination release",
     "api:surface": "node scripts/api-surface.ts --write",
     "tool:usage": "node scripts/tool-usage.ts",
+    "memory:recall": "node scripts/memory-recall.ts",
     "check:site": "node scripts/check-docs-site.ts",
     "check:completeness": "node scripts/check-completeness.ts",
     "check:budget": "node scripts/check-source-budget.ts",
