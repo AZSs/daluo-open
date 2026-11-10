@@ -61,6 +61,19 @@ export const DEFAULT_VERIFY_PATTERNS: readonly RegExp[] = [
   /(^|[\s;&|(])(build|compile|make|check|verif\w*)([\s;&|)"'.:/]|$)/i,
   /npm\s+run\s+[\w:-]*(test|check|lint|build|verify|typecheck)[\w:-]*/i,
   /(cargo|go|dotnet)\s+test\b/i,
+  /**
+   * `node --test`：Node 自带测试运行器（18+ 稳定），**纯 `node:test` 项目（package.json 可以
+   * 完全没有 `scripts`）唯一能被跑的验证方式**。
+   *
+   * 缺口是评测跑出来的（`eval/suites/real/01`，2026-11-10）：模型改对了 `sum.js`、`node --test`
+   * 三条全过，完成门却判 `verification-missing`（退 1），因为上面五条的词边界都要求 `test`
+   * 前面是空白/`;`/`&`/`|`/`(` —— 而 `node --test` 里它前面是 `-`。于是这类项目**永远拿不到
+   * 「已验证」**，模型还会被提醒两次去换命令（白烧 token）。
+   *
+   * 只认 `--test`（及 `--test-only` / `--test-concurrency` 这类同族开关），不认 `node xxx.js`：
+   * 后者跟前几条一样是「命令名里有 test 才算」，不能靠文件名猜。
+   */
+  /(^|[\s;&|(])node\s+(?:--?[\w-]+\s+)*--test(?:-[\w-]+)?\b/i,
 ]
 
 /** 活跃目标：存在且尚未终态（completed/blocked 都算已表态，放行）。 */

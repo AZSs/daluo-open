@@ -1,19 +1,21 @@
 /**
  * 评测 harness（`G8-16`，spec/eval-harness.md）：**跑真会话、断言 transcript + usage**。
  *
- * 两种模式（同一套断言，只有模型来源不同）：
+ * 两种模式（同一套断言，只有**谁在跑 agent**不同）：
  * - **脚本模式**（缺省，`脚本` 数组回放）：真 `AgentRunner`、真工具、真日志、真策略，**模型假**。
  *   量的是**本仓的行为**（工具编排、拒绝、落盘、账）—— 离线、不要 key、可复现。
- * - **真模式**（`--real`）：把那个假 fetch 换成真 provider，其余一字不改。它量的是**模型能力**
- *   （真任务做完没有、做对没有），所以用例的判据只能落在**任务自己的产物**上（文件内容、
- *   验证命令退出码）—— 不发明评分表，那个表会成为第二个真相源。
+ * - **真模式**（`--real`）：**进程外** spawn `daluo run`（本地或 SSH，见 `executor.ts`）。
+ *   早先是在进程内把假 fetch 换成真 provider —— 那套装配只装用例点名的几个工具，
+ *   与用户摸到的全套产品工具面差一大截（实测 56 秒 / 15.9 万 vs 100.5 秒 / 21.5 万 token）。
+ *   它量的是**模型能力**（真任务做完没有、做对没有），所以用例的判据只能落在**任务自己的产物**上
+ *   （文件内容、验证命令退出码）—— 不发明评分表，那个表会成为第二个真相源。
  *
  * 断言**全部从运行后的会话日志与工作目录现算**（`EventLog.restore` 读盘 + `sumUsage` 重算），
  * 不读 runner 的内存态：「跑完自己说成功」不是证据。
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { exec } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 
@@ -22,7 +24,6 @@ import { AgentRunner } from '../../packages/core/src/agent/runner.ts'
 import { createPolicy } from '../../packages/core/src/agent/policy.ts'
 import { daluoTools } from '../../packages/core/src/agent/tools/index.ts'
 import { LlmClient, type LlmToolCall } from '../../packages/core/src/llm/client.ts'
-import type { LlmConfig } from '../../packages/core/src/llm/env.ts'
 import { EventLog } from '../../packages/core/src/session/event-log.ts'
 import { measureSessionTokens } from '../../packages/core/src/session/token-meter.ts'
 import { sumUsage, type UsageTotals } from '../../packages/core/src/session/usage.ts'
@@ -30,6 +31,7 @@ import { estimateTokens } from '../../packages/core/src/session/context-budget.t
 import type { SessionEvent } from '../../packages/core/src/session/event/schema.ts'
 import type { Tool } from '../../packages/core/src/agent/tool.ts'
 import { 读用例集, type 用例, type 脚本回应 } from './case.ts'
+import type { 执行器 } from './executor.ts'
 
 /**
  * **运行器自己装配**（不在 `daluoTools` 里）的工具名 —— 用例可以点名它们。
@@ -46,6 +48,15 @@ export interface 用例结果 {
   usage: UsageTotals
   /** 本仓自己量出来的提示规模（token；`measureSessionTokens` + 缺省估算表）。 */
   提示规模: number
+  /**
+   * 真模式下 `daluo run` 自己的退出码（脚本模式 undefined）。
+   *
+   * **不参与判过**：评测量的是**模型能力**（任务做完没有），产品自评「本次算不算完成」
+   * 是产品的事 —— 实测它会把 `node --test` 全过判成 `verification-missing`（退 1），
+   * 那是产品的判定缺陷，不该把「模型做对了」的用例记成模型失败。
+   * 但**执行器起不来**要判红（那是这条评测根本没跑成，见 `启动失败`）。
+   */
+  退出码?: number
 }
 
 export interface 评测报告 {
@@ -82,30 +93,26 @@ function 脚本化Llm(脚本: readonly 脚本回应[]): LlmClient {
 }
 
 /**
- * 真 provider：真 `fetch` + **预算闸**。
+ * 找出本轮真跑落下的会话日志。
  *
- * 闸为什么包在 fetch 上：脚本模式的轮数由 `脚本` 长度**定死**；真模式下轮数是模型自己决定的，
- * 等到跑完再看账，钱已经花出去了。所以 `最多请求` 必须在**发第 N+1 个请求之前**抛。
- *
- * `超了()` 单独返回：抛出的异常在 runner 那边会被包成「运行失败」，原文可能被折成一句
- * 「fetch failed」—— 真正的原因（超了哪条上界）要能原样报给用户。
+ * 真模式下日志由 `daluo run` 自己按时间戳命名（`<cwd>/.daluo/sessions/<session>.jsonl`），
+ * harness 事先不知道文件名 —— 只能跑完再挑**最新的**那条。多条时取 mtime 最大的：
+ * 同一工作目录只跑一轮，所以「最新」就是「本轮」。
  */
-function 真Llm(
-  配置: LlmConfig,
-  预算: 用例['预算'] | undefined,
-): { llm: LlmClient; 超了: () => string | undefined } {
-  const 上界 = 预算?.最多请求
-  let 请求数 = 0
-  let 超: string | undefined
-  const doFetch = (async (...args: Parameters<typeof fetch>) => {
-    请求数 += 1
-    if (上界 !== undefined && 请求数 > 上界) {
-      超 = `预算超了：第 ${请求数} 次请求超过「最多请求 ${上界}」（模型没有在这条上界内收手）`
-      throw new Error(超)
+async function 找最新日志(工作目录: string): Promise<string | undefined> {
+  const 目录 = join(工作目录, '.daluo', 'sessions')
+  if (!existsSync(目录)) return undefined
+  const 候选 = (await readdir(目录)).filter((f) => f.endsWith('.jsonl'))
+  let 最新: string | undefined
+  let 最新时 = -1
+  for (const f of 候选) {
+    const s = await stat(join(目录, f))
+    if (s.mtimeMs > 最新时) {
+      最新时 = s.mtimeMs
+      最新 = join(目录, f)
     }
-    return fetch(...args)
-  }) as typeof fetch
-  return { llm: new LlmClient(配置, doFetch), 超了: () => 超 }
+  }
+  return 最新
 }
 
 /** 一条验命令的实测结果（退出码 + 合并输出，失败时把输出尾巴报给人）。 */
@@ -198,10 +205,15 @@ function 末条文本(事件s: readonly SessionEvent[]): string {
 export interface 跑用例选项 {
   工具面?: readonly Tool[]
   /**
-   * 真 provider 配置：给了就按**真模式**跑。每条用例单独建 client —— 预算是逐条声明的，
-   * 而闸包在 client 的 `fetch` 上。不给 = 脚本模式（缺省，离线、不要 key、可复现）。
+   * 执行器：给了就按**真模式**跑 —— spawn `daluo run`（本地或 SSH，见 `executor.ts`）。
+   *
+   * 为什么不在进程内 `new AgentRunner().run(...)` 了：那套装配只装用例点名的几个工具，
+   * 而用户摸到的 `daluo run` 装全套 16 个 —— 实测同一任务 56 秒 vs 100.5 秒、15.9 万 vs
+   * 21.5 万 prompt token。**评测评的不是用户摸到的东西**，这比任何窗口统计都严重。
+   *
+   * 不给 = 脚本模式（缺省，离线、不要 key、可复现）。
    */
-  真配置?: LlmConfig
+  执行器?: 执行器
 }
 
 /**
@@ -214,22 +226,29 @@ export async function 跑用例(
 ): Promise<用例结果> {
   const 空账: UsageTotals = { requests: 0, withUsage: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0 }
   /**
-   * 模式互斥校验。schema 判不了（模式是运行期才知道的），所以在这儿判；四条都是**用例写错了**：
+   * 模式互斥校验。schema 判不了（模式是运行期才知道的），所以在这儿判；每条都是**用例写错了**：
    * 缺 `脚本` 的脚本模式跑不动、带 `脚本` 的真模式在骗自己、没有预算的真模式是开账单、
    * 脚本模式写了预算则**永不生效**（本仓最危险的失败形态就是「写了却不生效」）。
+   *
+   * `工具` 同理，两个方向都不生效：真模式穿的是产品全套工具面（用例点名也选不出来），
+   * 脚本模式则必须点名（否则装全套 = 用例在测自己没打算测的东西）。
    */
-  const 真模式 = opts.真配置 !== undefined
+  const 真模式 = opts.执行器 !== undefined
   const 模式错 = !真模式
     ? 用例.脚本 === undefined
       ? '用例没有声明「脚本」：脚本模式（缺省）必须给回放脚本；要跑真模型请用 --real'
       : 用例.预算 !== undefined
         ? '用例声明了「预算」，但本次是脚本模式 —— 预算只在真模式下有意义，写了永不生效，删掉它'
-        : undefined
+        : 用例.工具.length === 0
+          ? '脚本模式用例必须点名「工具」：装全套工具面等于在测用例没打算测的东西'
+          : undefined
     : 用例.脚本 !== undefined
       ? '用例声明了「脚本」，但本次是真模式（--real）—— 脚本模式的东西在这儿不生效，删掉它'
       : 用例.预算 === undefined
         ? '真模式用例必须声明「预算」：没有上界的真跑就是开账单'
-        : undefined
+        : 用例.工具.length > 0
+          ? '用例声明了「工具」，但本次是真模式 —— 真模式跑的是 `daluo run` 的全套产品工具面，用例点名的工具选不出来，删掉它'
+          : undefined
   if (模式错 !== undefined) {
     return { name: 用例.name, ok: false, 失败: [模式错], usage: 空账, 提示规模: 0 }
   }
@@ -240,6 +259,7 @@ export async function 跑用例(
   const 失败: string[] = []
   let usage: UsageTotals = 空账
   let 提示规模 = 0
+  let 退出码: number | undefined
   try {
     for (const [相对, 内容] of Object.entries(用例.工作目录文件 ?? {})) {
       const 目标 = resolve(工作目录, 相对)
@@ -250,37 +270,44 @@ export async function 跑用例(
       await mkdir(dirname(目标), { recursive: true })
       await writeFile(目标, 内容, 'utf8')
     }
-    const decision = new Context()
-    // 沙箱在评测里关掉：用例要的是**编排/权限判据**的确定性，不是各平台的沙箱后端差异。
-    decision.on('tools/pre-execute', createPolicy({ cwd: 工作目录, forbiddenCommands: [], enableBashSandbox: false }))
-    const 日志 = join(工作目录, '.daluo', 'sessions', 'eval.jsonl')
     let 运行失败: string | undefined
-    // 真模式下预算闸会抛（fetch 层），抛出的原文常被 runner 折成「fetch failed」—— 单独留住。
-    let 预算闸: (() => string | undefined) | undefined
-    let llm: LlmClient
-    if (opts.真配置 !== undefined) {
-      const r = 真Llm(opts.真配置, 用例.预算)
-      llm = r.llm
-      预算闸 = r.超了
-    } else if (用例.脚本 !== undefined) {
-      llm = 脚本化Llm(用例.脚本)
-    } else {
-      // 上面已校验过，这条不可达；留着是为了让类型收窄，而不是靠 `!`。
-      throw new Error('eval: 内部错误 —— 脚本模式走到这里说明模式校验漏了')
-    }
-    try {
-      await new AgentRunner().run({
-        prompt: 用例.提示,
-        sessionId: 'eval',
-        logFile: 日志,
-        llm,
-        decision,
-        tools: 选用工具(用例.工具, opts.工具面 ?? daluoTools),
-        env: { cwd: 工作目录 },
-        requireGoalCompletion: false,
+    let 日志: string
+    if (opts.执行器 !== undefined) {
+      // 真模式：交给执行器（本地 spawn `daluo run`，或 SSH 远端跑完拉回来）。
+      // 预算交给**产品自己的闸**（`DALUO_SESSION_MAX_TURNS`）：harness 碰不到子进程的 fetch，
+      // 从外面包一层只会造出「评测里有、产品里没有」的第二套上界。
+      const r = await opts.执行器.跑(工作目录, 用例.提示, {
+        ...(用例.预算?.最多请求 !== undefined ? { 最多轮数: 用例.预算.最多请求 } : {}),
       })
-    } catch (error) {
-      运行失败 = error instanceof Error ? error.message : String(error)
+      退出码 = r.退出码
+      // 起不来 ⇒ 这条评测根本没跑成，必须红（跟「跑完了但产品自评没做完」是两回事）。
+      if (r.启动失败 !== undefined) 失败.push(`执行器起不来：${r.启动失败}`)
+      // 日志由 `daluo run` 自己按时间戳命名（harness 事先不知道文件名）。
+      // 找不到就退回一个不存在的路径 —— 下面的 `有日志` 判据会把它当成「没有证据」。
+      日志 = (await 找最新日志(工作目录)) ?? join(工作目录, '.daluo', 'sessions', 'eval.jsonl')
+    } else {
+      if (用例.脚本 === undefined) {
+        // 上面已校验过，这条不可达；留着是为了让类型收窄，而不是靠 `!`。
+        throw new Error('eval: 内部错误 —— 脚本模式走到这里说明模式校验漏了')
+      }
+      日志 = join(工作目录, '.daluo', 'sessions', 'eval.jsonl')
+      const decision = new Context()
+      // 沙箱在评测里关掉：用例要的是**编排/权限判据**的确定性，不是各平台的沙箱后端差异。
+      decision.on('tools/pre-execute', createPolicy({ cwd: 工作目录, forbiddenCommands: [], enableBashSandbox: false }))
+      try {
+        await new AgentRunner().run({
+          prompt: 用例.提示,
+          sessionId: 'eval',
+          logFile: 日志,
+          llm: 脚本化Llm(用例.脚本),
+          decision,
+          tools: 选用工具(用例.工具, opts.工具面 ?? daluoTools),
+          env: { cwd: 工作目录 },
+          requireGoalCompletion: false,
+        })
+      } catch (error) {
+        运行失败 = error instanceof Error ? error.message : String(error)
+      }
     }
     // 断言一律对着**盘上的日志**（不是 runner 的返回值）：运行失败也照评 —— 已落下的那部分仍是事实。
     // 日志可能压根没建起来（如装配阶段就抛）：那时按**空日志**评，失败原因由 `运行失败` 那条给。
@@ -293,9 +320,6 @@ export async function 跑用例(
     const 原始文本 = 有日志 ? await readFile(日志, 'utf8') : ''
     usage = sumUsage(事件s)
     提示规模 = measureSessionTokens(事件s, estimateTokens).totalTokens
-    // 预算闸的原因要**先**报：它是「为什么停的」，比被折叠过的 fetch 报错有用得多。
-    const 闸原因 = 预算闸?.()
-    if (闸原因 !== undefined) 失败.push(`预算：${闸原因}`)
     if (运行失败 !== undefined) 失败.push(`运行失败：${运行失败}`)
     // 事后闸：prompt token 从盘上日志重算（不信 runner 的内存账），超了报**实际值**才好据此改上界。
     const prompt上界 = 用例.预算?.最多prompt
@@ -315,7 +339,7 @@ export async function 跑用例(
       await rm(界外, { recursive: true, force: true })
     }
   }
-  return { name: 用例.name, ok: 失败.length === 0, 失败, usage, 提示规模 }
+  return { name: 用例.name, ok: 失败.length === 0, 失败, usage, 提示规模, ...(退出码 !== undefined ? { 退出码 } : {}) }
 }
 
 /** 逐条断言（每条失败给一句「期望 vs 实际」；不抛）。 */
@@ -404,7 +428,7 @@ export async function 跑用例集(
   const 集 = 读用例集(目录)
   const 传给用例: 跑用例选项 = {}
   if (opts.工具面 !== undefined) 传给用例.工具面 = opts.工具面
-  if (opts.真配置 !== undefined) 传给用例.真配置 = opts.真配置
+  if (opts.执行器 !== undefined) 传给用例.执行器 = opts.执行器
   const 结果s: 用例结果[] = []
   for (const 用例 of 集.用例s) {
     const r = await 跑用例(用例, 传给用例)

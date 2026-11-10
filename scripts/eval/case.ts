@@ -74,7 +74,13 @@ const 断言Schema = z.strictObject({
  * 所以真用例必须声明上界，**不声明就是装载期的事**（见 harness 的互斥校验）。
  */
 const 预算Schema = z.strictObject({
-  /** 请求轮数的**实时**闸：在注入的 fetch 上数，超了当场抛（不等跑完）。 */
+  /**
+   * 主会话轮数的**产品侧**闸：映射到 `DALUO_SESSION_MAX_TURNS`（spec/budget.md 的缺省 200 轮）。
+   *
+   * 早先是 harness 在注入的 `fetch` 上现数的实时闸 —— 真模式改成 spawn `daluo run` 之后
+   * harness 碰不到那个 fetch 了，而**产品本来就有这条上界**。用产品的闸，量到的才是用户真会
+   * 撞到的那条；从外面再包一层只会造出「评测里有、产品里没有」的第二套。
+   */
   最多请求: z.number().int().positive().optional(),
   /** prompt token 的**事后**闸：从落盘日志 `sumUsage` 重算，超了判红并报实际值。 */
   最多prompt: z.number().int().positive().optional(),
@@ -85,8 +91,13 @@ export const 用例Schema = z.strictObject({
   /** 运行前铺进工作目录的文件（相对路径 → 内容）。目录会自动建。 */
   工作目录文件: z.record(z.string(), z.string()).optional(),
   提示: z.string().min(1),
-  /** 从内置工具面里按**名字**取（取不到即装载失败 —— 名字打错必须当场红）。 */
-  工具: z.array(z.string().min(1)).min(1),
+  /**
+   * 从内置工具面里按**名字**取（取不到即装载失败 —— 名字打错必须当场红）。
+   *
+   * **只在脚本模式生效**：真模式跑的是 `daluo run` 的全套产品工具面（16 个），点名选不出来，
+   * 所以真用例写了它就是写错（互斥校验会报）。缺省空数组 = 真用例的形态。
+   */
+  工具: z.array(z.string().min(1)).default([]),
   /**
    * 脚本化回应（脚本模式）。**真模式下必须不写**、脚本模式下必须写 —— 这条互斥校验在
    * harness 里做（模式是运行期才知道的，schema 判不了）。

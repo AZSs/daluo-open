@@ -7,10 +7,15 @@
  * ——「命令真跑了」用**可同步观测的副作用**证明，而不是"日志里有一行"。
  *
  * ⚠️ **声明的验证命令必须把关键词放在「命令位」**：本仓形状表（`DEFAULT_VERIFY_PATTERNS`，
- * `completion-guard.ts:58-64`）是**词边界**匹配（前导须是行首/空白/`;&|(`），所以
- * `node --test x.test.mjs` 这类「关键词藏在 `--flag`/路径里」的写法**不命中**（实测 NOMATCH）
+ * `completion-guard.ts:58-80`）是**词边界**匹配（前导须是行首/空白/`;&|(`），所以
+ * `npx my-test-runner` 这类「关键词藏在 `--flag`/包名里」的写法**不命中**
  * ⇒ 门如实判 `unverifiable` 且**不执行**（见 ④）。本文件统一用 `make -f <Makefile> verify`
  * （`make` 在命令位，命中）。这不是测试将就，而是**表的口径本身**——已如实写进 spec 的「边界」。
+ *
+ * **`node --test` 是例外（2026-11-10 起命中）**：它原本也落在上面那条口径外（`test` 前导是 `-`），
+ * 由评测 `eval/suites/real/01` 跑出来——纯 `node:test` 项目（`package.json` 无 `scripts`）
+ * 永远判 `verification-missing`、模型被提醒两次去换命令。已给它加**独立一条**模式
+ * （认 `--test` / `--test-only`，不认 `node <脚本>`），两门共用同一张表所以一起生效。
  */
 import { describe, expect, it, vi } from 'vitest'
 import { existsSync } from 'node:fs'
@@ -213,28 +218,32 @@ describe('workflow 波间门（真 AgentRunner + 真 bash 工具）', () => {
   it('④非验证形状的命令 ⇒ 记 unverifiable 且**不执行**（副作用缺席），也不拦', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'daluo-wfg-shape-'))
     try {
-      // 两条都不命中形状表，但理由不同：①自由文本（`echo … >`）②**关键词不在命令位**
-      // （`node --test <path>`：`test` 前导是 `-` 或 `.`）——后者是本仓表的真实边界，钉住它，
-      // 免得后人以为「声明了 node --test 就该跑」。两条都属于「不是把它当验证」⇒ 不执行、不拦，
-      // 但**在工具汇总里留痕**（❓ 行），所以不是静默。
+      // 两条都不命中形状表，但理由不同：①自由文本（`echo … >`）②**命令里一个验证关键词都没有**
+      // （`node <脚本>`：既不是 `--test`，文件名也不叫 test）。
+      //
+      // ⚠️ 后者的样本**原先是 `node --test <path>`**，2026-11-10 起它**命中**了 —— 那张表补了
+      // Node 内置测试运行器（评测 `eval/suites/real/01` 跑出来的缺口：纯 `node:test` 项目永远
+      // 判 verification-missing）。所以换成 `node <脚本>`：它仍是要钉的那条边界（**形状**表不是
+      // 「声明了就一定跑」），而且**真能执行、真会写标记**，判据才有分辨力（换成一条不存在的
+      // 命令也能让标记缺席，那是假绿）。
       const markerFree = join(dir, 'free.marker')
-      const markerNodeTest = join(dir, 'nodetest.marker')
-      const nodeTestFile = join(dir, 'plausible.check.mjs')
-      await writeFile(nodeTestFile, `import { writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(markerNodeTest)}, '1')\n`)
+      const markerPlainNode = join(dir, 'plainnode.marker')
+      const plainNodeFile = join(dir, 'plausible.app.mjs')
+      await writeFile(plainNodeFile, `import { writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(markerPlainNode)}, '1')\n`)
 
       const { end, summary } = await runOnce(
         dir,
         [
           { id: 'w1', task: '改代码', verify: `echo hi > ${markerFree}` },
-          { id: 'w2', task: '改代码', verify: `node --test ${nodeTestFile}` },
+          { id: 'w2', task: '改代码', verify: `node ${plainNodeFile}` },
           { id: 'w3', task: '后续依赖活' },
         ],
         { w3: ['w1', 'w2'] },
       )
 
-      // 自由文本 / 关键词不在命令位 —— 两种都不许被当 shell 跑
+      // 自由文本 / 命令里没有验证关键词 —— 两种都不许被当 shell 跑
       expect(existsSync(markerFree)).toBe(false)
-      expect(existsSync(markerNodeTest)).toBe(false)
+      expect(existsSync(markerPlainNode)).toBe(false)
       // 它们是「没把它当验证」而不是「验证没过」⇒ 不拦
       expect(end.results.find((r) => r.nodeId === 'w3')?.status).toBe('completed')
       // 但要**可见**（不是静默丢弃）

@@ -1,0 +1,165 @@
+/**
+ * 评测执行器：**在哪儿跑这一轮 agent**。
+ *
+ * 为什么要有这层（而上一版没有）：上一版真模式在进程内 `new AgentRunner().run(...)`，只装了
+ * `createPolicy` + 用例点名的几个工具 —— 而用户摸到的 `daluo run` 装的是**全套产品工具面 16 个**
+ * + 预算 + 验证者 + 子代理 + 计划模式。实测同一任务：进程内 56 秒 / 15.9 万 prompt token，
+ * CLI 100.5 秒 / 21.5 万 —— **评测评的不是用户摸到的东西**，这个差距比任何窗口统计都大。
+ *
+ * 所以真模式改成 spawn `daluo run`：不 import cli 包（scripts 不依赖壳），本地与远端只差命令前缀。
+ *
+ * 接口只有**一个方法**，这是故意的：执行器的职责就是「让这个目录变成『跑完之后的状态』」，
+ * 准备/传输/清理都是这一个动作的内部细节。两个实现（本地 / SSH）摆在下面。
+ */
+import { spawn } from 'node:child_process'
+import { join, resolve } from 'node:path'
+
+/** 跑一轮的结果。非 0 退出码是**结果**不是异常（模型没做完、撞预算、配错凭证都是要报的事实）。 */
+export interface 执行结果 {
+  退出码: number
+  /** stdout + stderr 原文（失败时的诊断全靠它）。 */
+  输出: string
+  /**
+   * 执行器**自己**起不来（二进制不存在、ssh 连不上）—— 与「子进程跑完退非 0」是两回事。
+   * 后者是产品的判定结果（可能只是它自评没完成），前者是这条评测根本没跑成。
+   */
+  启动失败?: string
+}
+
+export interface 执行选项 {
+  /**
+   * 主会话轮数上限，映射到产品自己的 `DALUO_SESSION_MAX_TURNS`。
+   *
+   * 为什么用产品的闸而不是在外面包 fetch（上一版的做法）：真模式跑起来之后 harness 碰不到
+   * 子进程的 fetch，而**产品本来就有轮数预算**（spec/budget.md）—— 用它的闸，量到的才是用户
+   * 真会遇到的那条上界；从外面包一层反而造出「评测里有个、产品里没有」的第二套。
+   */
+  最多轮数?: number
+}
+
+export interface 执行器 {
+  /** 报告里显示的来源（让人知道这次跑在哪台机器上）。 */
+  readonly 名称: string
+  /**
+   * 在工作目录里跑一轮。**返回时工作目录必须已经是「跑完之后的状态」**——
+   * 远端实现要把产物拉回来（断言一律在本地评，判据不上远端）。
+   */
+  跑(工作目录: string, 提示: string, opts?: 执行选项): Promise<执行结果>
+}
+
+/** `daluo run` 的固定参数：非交互、跳过确认、机器可读档。 */
+function 运行参数(提示: string): string[] {
+  // `--output-format json` 让 stdout 是结构化结果（tools 统计 / usage 都在里面），
+  // stderr 仍是人读进度 —— 失败时两边都要收，所以下面合并。
+  return ['run', 提示, '--trust', '--output-format', 'json']
+}
+
+function 带预算的env(基: NodeJS.ProcessEnv, opts?: 执行选项): NodeJS.ProcessEnv {
+  if (opts?.最多轮数 === undefined) return 基
+  return { ...基, DALUO_SESSION_MAX_TURNS: String(opts.最多轮数) }
+}
+
+/** 跑一个子进程，合并 stdout/stderr，返回退出码（**不抛**：退出码是结果）。 */
+function 跑进程(文件: string, 参数s: readonly string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}): Promise<执行结果> {
+  return new Promise((完成) => {
+    const 子 = spawn(文件, [...参数s], {
+      ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
+      env: opts.env ?? process.env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let 输出 = ''
+    子.stdout.on('data', (d: Buffer) => { 输出 += d.toString() })
+    子.stderr.on('data', (d: Buffer) => { 输出 += d.toString() })
+    子.on('error', (e) => 完成({ 退出码: 127, 输出: `${输出}\n[执行器] 起不来：${e.message}`, 启动失败: `${文件}：${e.message}` }))
+    子.on('close', (码) => 完成({ 退出码: 码 ?? 128, 输出 }))
+  })
+}
+
+/**
+ * 本地命令行执行器：直接 spawn `daluo run`。
+ *
+ * `命令` 缺省用**已构建的** `packages/cli/dist/run.js`（= 用户真会跑到的那个产物），
+ * 不是 `src/run.ts` —— 评测不该评一份开发态的东西。
+ */
+export function 本地执行器(opts: { 命令?: readonly string[] } = {}): 执行器 {
+  const 仓根 = resolve(import.meta.dirname, '..', '..')
+  const 命令 = opts.命令 ?? [process.execPath, join(仓根, 'packages', 'cli', 'dist', 'run.js')]
+  const 头 = 命令[0]
+  // 空命令会让 spawn 抛在**每条用例**里（错误信息还是底层的），所以装载期就判掉。
+  if (头 === undefined || 头 === '') throw new Error('eval: 本地执行器的命令不能为空')
+  return {
+    名称: `本地命令行（${命令.join(' ')}）`,
+    async 跑(工作目录, 提示, o) {
+      return 跑进程(头, [...命令.slice(1), ...运行参数(提示)], {
+        cwd: 工作目录,
+        env: 带预算的env(process.env, o),
+      })
+    },
+  }
+}
+
+/**
+ * SSH 执行器：本地铺盘 → rsync 上去 → 远端跑 → 拉回来。
+ *
+ * **判据不上远端**：`eval/suites/*.json`（含断言）永远留在本地，远端只有工作目录的副本。
+ * 所以模型在远端 `find /` 翻不到判据 —— 这是同机方案做不到的（同机它能改 harness 自己）。
+ *
+ * `环境文件`：远端要 LLM 凭证，而 `~/.config/daluo/config.json` 在本地。调用方给一个
+ * `KEY=VALUE` 文件的**本地路径**，本执行器 scp 上去、跑完删掉（不写进远端 shell 历史）。
+ */
+export function SSH执行器(opts: {
+  主机: string
+  二进制: string
+  环境文件: string
+  /** 远端工作根（每条用例在其下建独立子目录）。 */
+  远端根?: string
+}): 执行器 {
+  const 远端根 = opts.远端根 ?? '~/daluo-eval'
+  return {
+    名称: `SSH（${opts.主机}）`,
+    async 跑(工作目录, 提示, o) {
+      // 远端目录名用本地目录的 basename（含时间戳，天然不重名）。
+      const 远端目录 = `${远端根}/${工作目录.replace(/[\\/]+$/, '').split(/[\\/]/).pop() as string}`
+      const 远端env = `${远端目录}/.eval-env`
+      // 清理远端（凭证 + 工作副本都删）。本地目录保留 —— 断言还要读它。
+      // 每条失败路径都要调它：否则凭证会留在远端。
+      const 清远端 = async (): Promise<void> => { await 跑进程('ssh', [opts.主机, `rm -rf ${远端目录}`]) }
+
+      const 前置 = await 跑进程('ssh', [opts.主机, `mkdir -p ${远端目录}`])
+      if (前置.退出码 !== 0) {
+        return { 退出码: 前置.退出码, 输出: `ssh 建目录失败：${前置.输出}`, 启动失败: `ssh ${opts.主机} 连不上：${前置.输出.trim()}` }
+      }
+      // 工作目录内容上去（--delete：本地是权威，免得上一轮的残留污染本轮）。
+      const 上去 = await 跑进程('rsync', ['-az', '--delete', `${工作目录}/`, `${opts.主机}:${远端目录}/`])
+      if (上去.退出码 !== 0) {
+        await 清远端()
+        return { 退出码: 上去.退出码, 输出: `工作目录上去失败：${上去.输出}`, 启动失败: `rsync 上去失败：${上去.输出.trim()}` }
+      }
+      // 凭证：单独传，chmod 600，不进命令行。
+      const 传凭证 = await 跑进程('scp', ['-q', opts.环境文件, `${opts.主机}:${远端env}`])
+      if (传凭证.退出码 !== 0) {
+        await 清远端()
+        return { 退出码: 传凭证.退出码, 输出: `凭证传上去失败：${传凭证.输出}`, 启动失败: `scp 凭证失败：${传凭证.输出.trim()}` }
+      }
+      await 跑进程('ssh', [opts.主机, `chmod 600 ${远端env}`])
+
+      const 预算env = o?.最多轮数 !== undefined ? `DALUO_SESSION_MAX_TURNS=${o.最多轮数} ` : ''
+      const 引 = (s: string): string => `"${s.replace(/(["\\$`])/g, '\\$1')}"`
+      const 远端命令 = `set -a; . ${远端env}; set +a; cd ${远端目录} && ${预算env}${opts.二进制} ${运行参数(提示).map(引).join(' ')}`
+      const 跑 = await 跑进程('ssh', [opts.主机, 远端命令])
+      // **无论成败**都要把产物拉回来：失败现场（模型改了一半的树、日志）正是要评的东西。
+      const 拉回 = await 跑进程('rsync', ['-az', `${opts.主机}:${远端目录}/`, `${工作目录}/`])
+      await 清远端()
+      if (拉回.退出码 !== 0) {
+        // 拉不回来 ⇒ 本地目录是**中途状态**，此时评断言等于拿半截数据当证据（假绿/假红都可能）。
+        // 必须判「这条评测没跑成」，不能只把退出码往下传。
+        return {
+          退出码: 跑.退出码,
+          输出: `${跑.输出}\n[执行器] 产物拉回失败：${拉回.输出}`,
+          启动失败: `rsync 拉回失败（本地目录是中途状态，断言不可信）：${拉回.输出.trim()}`,
+        }
+      }
+      return { 退出码: 跑.退出码, 输出: 跑.输出 }
+    },
+  }
+}

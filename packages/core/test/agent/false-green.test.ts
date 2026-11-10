@@ -34,11 +34,11 @@ import type { SessionEvent } from '../../src/session/event/schema.ts'
 const TS = '2026-09-13T00:00:00.000Z'
 const TOOLS: VerificationTools = { mutationTools: ['write_file', 'edit', 'multiedit'], bashTool: 'bash' }
 /**
- * daluo 自家用 vitest，`DEFAULT_VERIFY_PATTERNS` 里**没有** `node --test`（不镀金）。
- * 这条判据要验的性质是「**不带零用例声明的真通过会被认**」——所以注入一条模式把 `node --test`
- * 纳入候选验证命令；假绿那条判据走**缺省表**（`npx vitest run …` 本来就在表内）。
+ * 早先这里注入一条模式把 `node --test` 纳入候选（理由是「daluo 自家用 vitest，缺省表里没有它
+ * ⇒ 不镀金」）。**2026-11-10 起缺省表里有了**（评测 `eval/suites/real/01` 跑出来的缺口：
+ * 纯 `node:test` 项目永远判 `verification-missing`），所以这层注入删掉了 —— 现在直接走
+ * **缺省表**，判据更强：它同时钉住「缺省表真的认 `node --test`」。
  */
-const TOOLS_NODE_TEST: VerificationTools = { ...TOOLS, patterns: [/\bnode\s+--test\b/] }
 
 const dirs: string[] = []
 async function tempDir(): Promise<string> {
@@ -180,7 +180,7 @@ describe.skipIf(!有可用POSIX壳())('★ 真跑：假绿证据来自真命令�
     expect(String(outcome.output)).toContain('pass 1')
     expect(outcome.falseGreen, '真通过不得被误判成假绿').toBeUndefined()
 
-    const v = inspectVerification(log.snapshot(), TOOLS_NODE_TEST)
+    const v = inspectVerification(log.snapshot(), TOOLS)
     expect(v.verifiedBy, '真通过的法子要认').toBe(command)
     expect(v.falseGreenRuns).toBeUndefined()
   }, 60_000)
