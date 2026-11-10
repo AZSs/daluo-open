@@ -101,7 +101,20 @@ export function scanRoots(repoRoot: string): string[] {
   return roots
 }
 
-/** 递归收集受检文件（`.ts`/`.js`，排除 `.d.ts` 与 `node_modules`/`dist`/`test` 三种目录）。 */
+/**
+ * 受检后缀（2026-11-10 扩面）。
+ *
+ * 为什么加了 `.tsx`/`.css`：本闸 2026-10-09 建面时前端还是单页 `page.js`，所以只扫 `.ts`/`.js`。
+ * P6（2026-11-02）迁 React/Vite 之后，前端主力变成 `.tsx` 与 `.css` —— **受检面没跟着扩**，
+ * 结果是 32 个新文件整体落在红线之外：实测 `packages/web/src/styles/app.css` **2052 行**
+ * （红线 800，2.5 倍）、`components/Sidebar.tsx` 769 行（差 31 行就到线），而 `check:budget` 报全绿。
+ * 闸的受检面与代码形态漂移，比任何单个大文件都值钱 —— 它决定后面所有新增前端文件有没有阻力。
+ *
+ * `.d.ts` 仍是声明产物、不是手写源码，排除。
+ */
+const 受检后缀: readonly string[] = ['.ts', '.tsx', '.js', '.css']
+
+/** 递归收集受检文件（见 `受检后缀`；排除 `.d.ts` 与 `node_modules`/`dist`/`test` 三种目录）。 */
 export function collectSources(roots: readonly string[]): string[] {
   const out: string[] = []
   const walk = (dir: string): void => {
@@ -110,7 +123,7 @@ export function collectSources(roots: readonly string[]): string[] {
       if (entry.isDirectory()) {
         if (SKIP_DIRS.has(entry.name)) continue
         walk(path)
-      } else if ((entry.name.endsWith('.ts') && !entry.name.endsWith('.d.ts')) || entry.name.endsWith('.js')) {
+      } else if (!entry.name.endsWith('.d.ts') && 受检后缀.some((suffix) => entry.name.endsWith(suffix))) {
         out.push(path)
       }
     }

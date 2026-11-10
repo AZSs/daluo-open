@@ -164,6 +164,47 @@ describe('闸：源码预算棘轮', () => {
     expect(面).toEqual(['packages/core/src/keep.ts', 'scripts/tool.ts'])
   })
 
+  /**
+   * ★ 受检后缀含 `.tsx` / `.css`（2026-11-10 扩面）。
+   *
+   * 为什么这条必须有：闸的受检面 2026-10-09 写死成 `.ts`/`.js`（那时前端还是单页 `page.js`）。
+   * P6 迁 React/Vite 之后前端体量全在 `.tsx`/`.css` 上，而**没有任何东西会提醒你受检面漏了后缀**——
+   * 实测 `packages/web/src/styles/app.css` 2052 行（红线 800）连扫都没被扫到，闸一直报绿。
+   * 判据落在纯函数上，是为了让「收集面」和「判定」两件事各自可测。
+   */
+  it('★ 受检后缀含 .tsx / .css；.d.ts 仍排除', async () => {
+    const root = await 造树({
+      'packages/web/src/App.tsx': 行(10),
+      'packages/web/src/styles/app.css': 行(10),
+      'packages/web/src/types.d.ts': 行(10),
+      'packages/core/src/keep.ts': 行(10),
+    })
+    const 面 = collectSources(scanRoots(root)).map((f) => f.slice(root.length + 1).replace(/\\/g, '/')).sort()
+    expect(面).toEqual([
+      'packages/core/src/keep.ts',
+      'packages/web/src/App.tsx',
+      'packages/web/src/styles/app.css',
+    ])
+  })
+
+  /**
+   * ★ 端到端：`.css` 超红线 ⇒ 闸真红。
+   *
+   * 上面那条只证明「收集到了」。这条证明「收集到的文件真的进了判定」——两条缺一不可：
+   * 只改收集函数而忘了接线，纯函数判据会绿着骗人（本仓最忌讳的假绿形态）。
+   */
+  it('★ .css 超红线 ⇒ 闸红并点名（不是只改了收集函数）', async () => {
+    const root = await 造树({
+      ...足量源文件(),
+      'scripts/source-budget.json': `${JSON.stringify(账本(), null, 2)}\n`,
+      'packages/web/src/styles/app.css': 行(900),
+    })
+    const r = runGate([], root)
+    expect(r.code).toBe(1)
+    expect(r.out).toContain('styles/app.css')
+    expect(r.out).toContain('new-boulder')
+  })
+
   it('★ 扫描面塌陷 ⇒ exit 2（不是「检查通过」）', async () => {
     const 稀疏 = await 造树({ 'packages/core/src/only.ts': '// x\n', 'scripts/source-budget.json': '{"redline":800,"files":{},"notes":[]}\n' })
     const r = runGate([], 稀疏)
