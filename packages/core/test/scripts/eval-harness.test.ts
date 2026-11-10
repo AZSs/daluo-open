@@ -111,6 +111,70 @@ describe('harness 自己：断言必须真会红', () => {
   })
 })
 
+/**
+ * `断言.命令`（真模式的主判据）：验命令由 **harness 自己跑**，不经模型 ——
+ * 「模型说测试通过了」不是证据，盘上的退出码才是。
+ */
+describe('验命令：任务自带的判据', () => {
+  const 跑 = (运行: string, 退出码?: number): Promise<Awaited<ReturnType<typeof 跑用例>>> =>
+    跑用例(基用例({ 断言: { 命令: [{ 运行, ...(退出码 !== undefined ? { 退出码 } : {}) }] } }))
+
+  it('★ 退出码 0（缺省期望）⇒ 过', async () => {
+    const r = await 跑('node -e "process.exit(0)"')
+    expect(r.失败.join('；')).toBe('')
+    expect(r.ok).toBe(true)
+  })
+
+  it('★ 退出码非 0 ⇒ 失败，并带出输出尾巴（「为什么不过」的唯一线索）', async () => {
+    const r = await 跑('node -e "console.error(123);process.exit(3)"')
+    expect(r.ok).toBe(false)
+    const 失败 = r.失败.join('；')
+    expect(失败).toContain('期望退出码 0')
+    expect(失败).toContain('实际 3')
+    // 输出尾巴要在：真模型失败时几乎全靠这几行定位
+    expect(失败).toContain('123')
+  })
+
+  it('★ 期望退出码可以不是 0（字段真被读了，不是恒判 0）', async () => {
+    const r = await 跑('node -e "console.error(123);process.exit(3)"', 3)
+    expect(r.失败.join('；')).toBe('')
+    expect(r.ok).toBe(true)
+  })
+})
+
+/**
+ * 两种模式的互斥校验。**这三条必须在发请求**之前**就红** —— 真模式下「没声明预算」的用例
+ * 一旦跑起来就是开账单，校验漏了不会有人察觉，只会有人付钱。
+ */
+describe('模式互斥：脚本模式 vs 真模式', () => {
+  const 假配置 = { baseUrl: 'https://eval.invalid/v1', apiKey: 'eval', model: 'eval-never-called' }
+
+  it('★ 脚本模式缺「脚本」⇒ 失败并指路 --real', async () => {
+    const r = await 跑用例({ ...基用例(), 脚本: undefined })
+    expect(r.ok).toBe(false)
+    expect(r.失败.join('；')).toContain('没有声明「脚本」')
+    expect(r.失败.join('；')).toContain('--real')
+  })
+
+  it('★ 真模式下写「脚本」⇒ 失败（脚本模式的东西在真跑里不生效，写它就是骗自己）', async () => {
+    const r = await 跑用例(基用例({ 预算: { 最多请求: 5 } }), { 真配置: 假配置 })
+    expect(r.ok).toBe(false)
+    expect(r.失败.join('；')).toContain('声明了「脚本」')
+  })
+
+  it('★ 真模式没写「预算」⇒ 失败（没有上界的真跑就是开账单）', async () => {
+    const r = await 跑用例({ ...基用例(), 脚本: undefined }, { 真配置: 假配置 })
+    expect(r.ok).toBe(false)
+    expect(r.失败.join('；')).toContain('必须声明「预算」')
+  })
+
+  it('★ 脚本模式写了「预算」⇒ 失败（写了永不生效 = 本仓最危险的失败形态）', async () => {
+    const r = await 跑用例(基用例({ 预算: { 最多请求: 5 } }))
+    expect(r.ok).toBe(false)
+    expect(r.失败.join('；')).toContain('永不生效')
+  })
+})
+
 describe('harness 自己：装载与接缝', () => {
   it('★ 未知断言键 ⇒ 装载就报错（写了却不生效的断言是本模块最危险的失败形态）', () => {
     const 目录 = 临时目录()

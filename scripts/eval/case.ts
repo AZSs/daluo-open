@@ -42,6 +42,19 @@ const 断言Schema = z.strictObject({
   全文含: z.array(z.string()).optional(),
   /** 运行结束后工作目录里这些文件的**内容逐字相等**（证明工具真动了盘，不是只写在回复里）。 */
   文件: z.record(z.string(), z.string()).optional(),
+  /**
+   * 运行结束后在工作目录里跑这些命令，看**退出码**（缺省 0）。
+   *
+   * 为什么这条是真模式的**主判据**：真模型的产物不可能逐字对上某个期望文件（措辞、缩进、注释都会变），
+   * 而「测试过不过」是任务自己带的判据 —— 评测者不比字，只按项目自己的验证命令验收。
+   * 这也是「不发明评分表」的落地形态：命令来自任务，不来自评测者。
+   */
+  命令: z.array(z.strictObject({
+    /** 在工作目录里执行（`shell` 解析，跨平台靠 `node`/`npm` 这类可执行名，别写 bash 专有语法）。 */
+    运行: z.string().min(1),
+    /** 期望退出码，缺省 0。 */
+    退出码: z.number().int().optional(),
+  })).optional(),
   /** 脚本声明 usage 的聚合值（管道判据；`withUsage` 应等于带回 usage 的轮数）。 */
   usage: z.strictObject({
     requests: z.number().int().nonnegative().optional(),
@@ -53,6 +66,20 @@ const 断言Schema = z.strictObject({
   提示规模上限: z.number().int().positive().optional(),
 })
 
+/**
+ * 真模式（`--real`）的预算闸。
+ *
+ * 为什么需要：脚本模式的轮数由 `脚本` 数组长度**定死**（用完还请求就抛）；真模式下轮数是
+ * 模型自己决定的 —— 没有上界，一次跑飞就是 N 倍的账单，而且没人会在跑之前知道自己被跑了多久。
+ * 所以真用例必须声明上界，**不声明就是装载期的事**（见 harness 的互斥校验）。
+ */
+const 预算Schema = z.strictObject({
+  /** 请求轮数的**实时**闸：在注入的 fetch 上数，超了当场抛（不等跑完）。 */
+  最多请求: z.number().int().positive().optional(),
+  /** prompt token 的**事后**闸：从落盘日志 `sumUsage` 重算，超了判红并报实际值。 */
+  最多prompt: z.number().int().positive().optional(),
+})
+
 export const 用例Schema = z.strictObject({
   name: z.string().min(1),
   /** 运行前铺进工作目录的文件（相对路径 → 内容）。目录会自动建。 */
@@ -60,7 +87,13 @@ export const 用例Schema = z.strictObject({
   提示: z.string().min(1),
   /** 从内置工具面里按**名字**取（取不到即装载失败 —— 名字打错必须当场红）。 */
   工具: z.array(z.string().min(1)).min(1),
-  脚本: z.array(回应Schema).min(1),
+  /**
+   * 脚本化回应（脚本模式）。**真模式下必须不写**、脚本模式下必须写 —— 这条互斥校验在
+   * harness 里做（模式是运行期才知道的，schema 判不了）。
+   */
+  脚本: z.array(回应Schema).min(1).optional(),
+  /** 真模式预算（只在 `--real` 下有意义；脚本模式写了也不生效，属于写错）。 */
+  预算: 预算Schema.optional(),
   断言: 断言Schema,
 })
 
