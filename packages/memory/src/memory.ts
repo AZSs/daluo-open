@@ -74,6 +74,11 @@ export function describeOrigin(origin: MemoryOrigin | undefined): string {
 /** 哪些渠道算「机器产生的」——它们**必须**指向会话证据（用户要求不能当它们的来源）。 */
 const 机器渠道: readonly MemorySource[] = ['auto', 'dream', 'consolidation']
 
+/** 这条记忆是不是机器渠道写的（缺省 `source` = `manual`，见 `DEFAULT_MEMORY_SOURCE`）。 */
+function 是机器渠道(source: MemorySource | undefined): boolean {
+  return source !== undefined && 机器渠道.includes(source)
+}
+
 /**
  * 准入闸（fail-closed）：返回**拒绝原因**（无 = 放行）。原因要**能回灌给调用方/模型**说清缺什么。
  *
@@ -90,7 +95,7 @@ export function memoryAdmissionRefusal(input: { origin?: MemoryOrigin; source: M
   if (input.origin.kind === 'session' && (input.origin.sessionId.trim() === '' || !Number.isInteger(input.origin.seq) || input.origin.seq < 1)) {
     return `拒绝写入：来源不合法（会话 ${JSON.stringify(input.origin)}）——需要非空 sessionId 与正整数 seq`
   }
-  if (机器渠道.includes(input.source) && input.origin.kind !== 'session') {
+  if (是机器渠道(input.source) && input.origin.kind !== 'session') {
     return `拒绝写入：${input.source} 产生的记忆必须指向会话证据（sessionId+seq）——「用户当面要求」不能当它的来源`
   }
   return undefined
@@ -214,15 +219,45 @@ function 时间戳(fact: { validFrom?: number; ts: string }): number {
 }
 
 /**
+ * 这条事实是不是「**确认是人为写的、且仍然有效**」——机器渠道不得覆盖它、也不得用 `supersede`
+ * 把它封口（`G4-52`；唯一判据，`pickMemoryWinner` 与自动提取边界段共用，防两处各写一份）。
+ *
+ * 三个条件缺一不可：① 渠道不是机器产生的；② **有 `origin`**（老条目缺这个，见 `pickMemoryWinner`
+ * 的说明：不知道是谁写的不该获得权威）；③ 未失效（用户 `forget` 过 = 已撤回，机器重新提取是合法复活）。
+ */
+export function 是有效的人工条目(fact: {
+  source?: MemorySource
+  origin?: MemoryOrigin
+  invalidatedAt?: number
+}): boolean {
+  return !是机器渠道(fact.source) && fact.origin !== undefined && fact.invalidatedAt === undefined
+}
+
+/**
  * 同 key 冲突裁决（纯函数，可直测）：**取新**（语义时间大者），相同则**取高置信**。
  *
  * 为什么不按落盘顺序覆盖：`validFrom` 允许**回填**历史证据（事后补记一段旧事实）——那种写入 `ts` 很新、
  * 语义时间很旧，按落盘顺序覆盖就把更晚的事实抹了。
+ *
+ * **渠道优先级高于时间**（`G4-52`）：机器渠道（`auto` 后台提取 / `dream` / `consolidation`）**不得覆盖
+ * 用户主动记的同 key 条目**，哪怕它的事件更新。此前没有这条规则：自动提取写 `remember` 时**不传
+ * `validFrom`** ⇒ `ts = now` ⇒ 几乎总在时间上赢 ⇒ 用户亲口说的「这个项目的 API 一律用 v2」会被几轮后
+ * 后台提取的一句总结**静默顶掉**，原话只剩在 JSONL 里，没有任何读面。机器总结与用户口述不是「新旧」
+ * 关系，是**权威**关系，故判在前。
+ *
+ * 两个边界：① 现有条目**已失效**（用户 `forget` 过）时不拦——那次口述已被撤回，机器重新提取出来是
+ * 合法复活；② 反方向不拦（`manual` 覆盖 `auto` 走正常时间比较），用户显式改口永远算数。
+ *
+ * **为什么还要求现有条目有 `origin`**：`fold` 把旧事件的缺失 `source` 填成 `manual`
+ * （`DEFAULT_MEMORY_SOURCE`，零迁移），于是「G4-19 之前的老条目」也长得像人工写入——把它们的
+ * 权威一并抬高等于**冻住全部存量记忆**（后台永远改不动，且我们其实不知道当初是谁写的）。
+ * `origin` 是 G4-19 之后的写入必填项，用它区分「确认是人为写的」与「来源未知」。
  */
 export function pickMemoryWinner(
-  现有: { validFrom?: number; ts: string; confidence: number },
-  候选: { validFrom?: number; ts: string; confidence: number },
+  现有: { validFrom?: number; ts: string; confidence: number; source?: MemorySource; invalidatedAt?: number; origin?: MemoryOrigin },
+  候选: { validFrom?: number; ts: string; confidence: number; source?: MemorySource },
 ): 'new' | 'keep' {
+  if (是有效的人工条目(现有) && 是机器渠道(候选.source)) return 'keep'
   const 甲 = 时间戳(现有)
   const 乙 = 时间戳(候选)
   if (乙 > 甲) return 'new'

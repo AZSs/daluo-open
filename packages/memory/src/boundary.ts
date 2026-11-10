@@ -14,7 +14,7 @@ import type { EventLog, LlmClient } from '@daluo/core/internal'
 
 import { extractFlags, extractMemories, recordExtractFailure } from './auto-memory.ts'
 import { applyEssenceGate } from './essence-gate.ts'
-import { personaVisible, type MemoryLog } from './memory.ts'
+import { 是有效的人工条目, personaVisible, type MemoryLog } from './memory.ts'
 
 /**
  * 边界段的运行上下文（runner 注入：会话日志、缺省 LLM、中断信号、会话 id）。
@@ -87,8 +87,15 @@ export function autoExtractBoundary(own: {
             ...(personaId !== undefined ? { persona: personaId } : {}),
           })
           // 取代：把被取代的旧条目**封口**（正文保留、可审计）。旧 key 不存在时跳过（LLM 可能记错 key）。
-          if (m.action === 'supersede' && m.supersedesKey !== undefined && own.store.state.facts.get(m.supersedesKey) !== undefined) {
-            await own.store.forget({ key: m.supersedesKey, reason: 'resolved', supersededBy: m.key, ...(personaId !== undefined ? { persona: personaId } : {}) })
+          //
+          // **但不许封用户亲口记的条目**（`G4-52` 的第二形态）：同 key 覆盖已经被 `pickMemoryWinner`
+          // 拦住了，可 LLM 还能换个 key 再加一句 `supersede` 把用户的原话**封口**——正文没被改，
+          // 但它不再是 current，效果与覆盖相同。用户说过的话只能由用户自己撤回（`forget` 工具）。
+          // 新 key 那条照写（它是自己独立的机器记忆，不违反「不覆盖」），于是两条并存、都可见。
+          const 取代键 = m.action === 'supersede' ? m.supersedesKey : undefined
+          const 被取代 = 取代键 === undefined ? undefined : own.store.state.facts.get(取代键)
+          if (取代键 !== undefined && 被取代 !== undefined && !是有效的人工条目(被取代)) {
+            await own.store.forget({ key: 取代键, reason: 'resolved', supersededBy: m.key, ...(personaId !== undefined ? { persona: personaId } : {}) })
           }
         }
       } catch (error) {

@@ -8,7 +8,7 @@ import { extractMemories } from '../src/auto-memory.ts'
 import { autoExtractBoundary } from '../src/boundary.ts'
 import { AgentRunner } from '@daluo/core/internal'
 import { LlmClient } from '@daluo/core/internal'
-import { MemoryLog } from '../src/memory.ts'
+import { MemoryLog, USER_ORIGIN } from '../src/memory.ts'
 import { EventLog } from '@daluo/core/internal'
 
 /** 自动记忆提取（spec/a4-memory.md Phase 4/5）：turn-end LLM 提取四类，写入 store。 */
@@ -410,5 +410,63 @@ describe('提取那次 LLM 调用的账落进日志（P1-39 步一）', () => {
     expect(提取).toHaveLength(1)
     expect(提取[0]!.usage, '伪造 {0,0} 会让账单看起来"这笔不要钱"').toBeUndefined()
     await decision.fiber.dispose()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 自动提取不得**撤销**用户亲口记的条目（`G4-52` 的第二形态）
+//
+// 缺陷对象：同 key 覆盖已经被 `pickMemoryWinner` 的渠道优先级拦住，但 LLM 还能换个 key、
+// 再加一句 `action: 'supersede'` + `supersedesKey` 把用户的原话**封口**——正文一个字没改，
+// 但它不再是 current，效果与覆盖相同。用户说过的话只能由用户自己撤回（`forget` 工具）。
+//
+// 变异口径：把 `boundary.ts` 里 `!是有效的人工条目(被取代)` 换回 `被取代 !== undefined`
+// 的原形状 ⇒ ①必须红，②必须仍绿。
+// ---------------------------------------------------------------------------
+
+describe('自动提取不得撤销用户亲口记的条目（G4-52 第二形态）', () => {
+  /** 造一个最小会话日志（提取要读 `log.state.messages`）。 */
+  async function 造日志(dir: string): Promise<EventLog> {
+    const log = await EventLog.create(join(dir, 's.jsonl'))
+    const ts = new Date().toISOString()
+    await log.append({ sessionId: 's1', seq: 1, ts, type: 'session/created' } as never)
+    await log.append({ sessionId: 's1', seq: 2, ts, type: 'message/user', content: '这个项目的 API 一律用 v2，记住了' } as never)
+    return log
+  }
+
+  it('★ supersede 一个「确认是人为写的」key ⇒ 不封口（用户原话仍是 current）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-auto-supersede-'))
+    dirs.push(dir)
+    const store = await MemoryLog.restore(join(dir, 'memory.jsonl'))
+    await store.remember({ key: 'api.version', content: '这个项目的 API 一律用 v2', origin: USER_ORIGIN, validFrom: Date.now() - 60_000 })
+    const log = await 造日志(dir)
+    const llm = mockLlm(JSON.stringify([{
+      key: 'api.version.v1', content: '看起来这个项目用的是 v1', memoryType: 'project', confidence: 0.9,
+      action: 'supersede', supersedesKey: 'api.version', transferableTo: ['同类项目的接口约定'],
+    }]))
+    await autoExtractBoundary({ store }).run({ log, llm, sessionId: 's1' })
+
+    const 原话 = store.state.facts.get('api.version')!
+    expect(原话.invalidatedAt, '用户说的话不该被机器"封口"——那是换 key 版的静默覆盖').toBeUndefined()
+    expect(原话.content).toBe('这个项目的 API 一律用 v2')
+    expect(store.state.facts.get('api.version.v1')?.content, '新 key 照写（它没违反「不覆盖」，两条并存）').toBe('看起来这个项目用的是 v1')
+  })
+
+  it('★ 边界：机器自己早先记的条目**可以**被 supersede（这条规则不保护机器记忆）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-auto-supersede-auto-'))
+    dirs.push(dir)
+    const store = await MemoryLog.restore(join(dir, 'memory.jsonl'))
+    await store.remember({
+      key: 'api.version', content: '机器早先记的 v1', source: 'auto',
+      origin: { kind: 'session', sessionId: 's0', seq: 1 }, validFrom: Date.now() - 60_000,
+    })
+    const log = await 造日志(dir)
+    const llm = mockLlm(JSON.stringify([{
+      key: 'api.version.v2', content: '现在看起来是 v2', memoryType: 'project', confidence: 0.9,
+      action: 'supersede', supersedesKey: 'api.version', transferableTo: ['同类项目的接口约定'],
+    }]))
+    await autoExtractBoundary({ store }).run({ log, llm, sessionId: 's1' })
+
+    expect(store.state.facts.get('api.version')?.invalidatedAt, '机器记忆之间该能正常更新').toBeDefined()
   })
 })
