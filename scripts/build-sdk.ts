@@ -13,11 +13,18 @@
  *    （各版本行为不一致），发布/校验口径由我们自己写死。
  * 2. **workspace 包内联、外部依赖外置**：`@daluo/cordis`/`@daluo/cosmokit` 打进产物
  *    （它们不单独发布），`zod` 等公共依赖留给 npm 安装（避免同一依赖在宿主出现两份实例）。
+ * 3. **内联必须连声明一起内联**（2026-11-10，0.2.0 发布后验收抓的）：只把 `.js` 打进去、`.d.ts`
+ *    里留裸说明符，消费者一 `tsc`（默认 `skipLibCheck: false`）就是 12 条
+ *    `TS2307: Cannot find module '@daluo/cordis'`——那三个包在 npm 上根本不存在。
+ *    所以 `tsconfig.vendor.json` 把 cordis/cosmokit 的声明一起 emit 到 `dist/vendor/`，
+ *    再把裸说明符改写成相对路径（见 `rewriteVendoredSpecifiers`）。
+ *    **为什么不改成「发布 cordis 并声明成 dependency」**：运行时那份已经 inline 在 `index.js` 里，
+ *    再装一份就是两个 `Context` 类 ⇒ `instanceof` 失效、插件注册表分叉。内联必须两面对齐。
  */
 import { build } from 'esbuild'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -66,6 +73,48 @@ export function rewriteDeclarationSpecifiers(dir: string): number {
       const after = before.replace(/(["'])(\.\.?\/[^"']*?)\.ts(["'])/g, (_all, open: string, path: string, close: string) => {
         count += 1
         return `${open}${path}.js${close}`
+      })
+      if (after !== before) writeFileSync(full, after, 'utf8')
+    }
+  }
+  walk(dir)
+  return count
+}
+
+/**
+ * vendored 内部包 → `dist/` 内的声明入口（相对 `dist`）。
+ *
+ * 三个包都不在 npm 上：`@daluo/cordis`、`@daluo/cosmokit` 是 workspace 包（源码直发），
+ * `@standard-schema/spec` 只有 cordis 的两处 `import type` 在用（运行时零需求，不值得让客户多装一个包）。
+ * 它们的**运行时**早已被 esbuild 内联进 `index.js`，这里补齐**声明**那一半。
+ */
+const VENDORED_DECLARATIONS: Record<string, string> = {
+  '@daluo/cordis': 'vendor/cordis/src/index.js',
+  '@daluo/cosmokit': 'vendor/cosmokit/src/index.js',
+  '@standard-schema/spec': 'vendor/standard-schema-spec/index.js',
+}
+
+/**
+ * 把 `.d.ts` 里的 vendored 裸说明符改写成**指向 `dist/vendor/` 的相对路径**。
+ *
+ * 与 `rewriteDeclarationSpecifiers` 是同一件事的两半：那边管「相对 `.ts` → `.js`」，
+ * 这边管「bare → 相对」。两条都做完，声明树才是自洽的（消费者不需要任何额外安装）。
+ * @returns 改写的说明符数量（0 表示无需改写）
+ */
+export function rewriteVendoredSpecifiers(dir: string): number {
+  const pattern = new RegExp(`(["'])(${Object.keys(VENDORED_DECLARATIONS).map((n) => n.replace('/', '\\/')).join('|')})(["'])`, 'g')
+  let count = 0
+  const walk = (current: string): void => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const full = join(current, entry.name)
+      if (entry.isDirectory()) { walk(full); continue }
+      if (!entry.name.endsWith('.d.ts')) continue
+      const before = readFileSync(full, 'utf8')
+      const after = before.replace(pattern, (_all, open: string, specifier: string, close: string) => {
+        count += 1
+        const target = join(dir, VENDORED_DECLARATIONS[specifier] as string)
+        const rel = relative(dirname(full), target).replaceAll('\\', '/')
+        return `${open}${rel.startsWith('.') ? rel : `./${rel}`}${close}`
       })
       if (after !== before) writeFileSync(full, after, 'utf8')
     }
@@ -157,11 +206,28 @@ async function main(): Promise<void> {
     { cwd: root, stdio: ['ignore', 'inherit', 'inherit'] },
   )
 
-  // ②b 说明符后处理：本次 TS 5.9 的 `rewriteRelativeImportExtensions` 在 `emitDeclarationOnly`
-  //     下**没有改写** `.d.ts` 里的相对说明符（三种 module 组合都实测过），留着 `./x.ts`
-  //     消费者解析不了。自己改：只动相对路径且以 `.ts` 结尾的说明符 → `.js`。
+  // ②b **vendored 内部包的声明**（cordis / cosmokit）：它们的 `.js` 被 ① 内联进 index.js 了，
+  //     声明必须跟着进来，否则消费者解析 `dist/index.d.ts` 的 `from '@daluo/cordis'` 直接失败
+  //     ——那三个包在 npm 上不存在，装不到、也没法声明成依赖（两份 Context ⇒ instanceof 失效）。
+  execFileSync(
+    process.execPath,
+    [join(root, 'node_modules', 'typescript', 'bin', 'tsc'), '-p', join(coreDir, 'tsconfig.vendor.json')],
+    { cwd: root, stdio: ['ignore', 'inherit', 'inherit'] },
+  )
+
+  // ②c `@standard-schema/spec` 只被 cordis 的两处 `import type` 用到（运行时零需求，
+  //     不值得让客户多装一个包）：它是单文件声明、内部零 import，直接抄进 vendor。
+  const specDts = join(root, 'node_modules', '@standard-schema', 'spec', 'dist', 'index.d.ts')
+  if (!existsSync(specDts)) throw new Error('找不到 @standard-schema/spec 的声明：vendored 声明树会缺一环')
+  mkdirSync(join(outDir, 'vendor', 'standard-schema-spec'), { recursive: true })
+  copyFileSync(specDts, join(outDir, 'vendor', 'standard-schema-spec', 'index.d.ts'))
+
+  // ②d 说明符后处理：相对 `.ts` → `.js`，再把 vendored 的裸说明符改写成指向 `dist/vendor/` 的相对路径。
+  //     两条都做完，声明树才自洽（消费者不需要任何额外安装）。
   const rewritten = rewriteDeclarationSpecifiers(outDir)
   if (rewritten > 0) console.log(`  说明符改写：${rewritten} 处 .ts → .js（.d.ts 树）`)
+  const vendored = rewriteVendoredSpecifiers(outDir)
+  if (vendored > 0) console.log(`  说明符改写：${vendored} 处 bare → dist/vendor/（cordis / cosmokit / standard-schema）`)
 
   // ③ 发布 manifest（只含入口；消费者拿到的就是 .js + .d.ts）
   writeFileSync(

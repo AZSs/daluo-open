@@ -388,7 +388,7 @@ Windows 上 `/bin/bash` 硬编码、Linux 沙箱的 userns 限制。**这些现�
 
 - `packages/cordis/`：完整 9 文件 2693 行（context/events/fiber/logger/reflect/registry/service/utils/index）
 - `packages/cosmokit/`：完整 6 文件 477 行（array/misc/string/time/types/index）
-- cordis 运行时依赖仅 `@standard-schema/spec`（npm 真包，可装）+ `@daluo/cosmokit`（改名后，workspace 版本号匹配链接）
+- cordis 运行时依赖仅 `@standard-schema/spec`（npm 真包，可装）+ `@daluo/cosmokit`（改名后，workspace 版本号匹配链接）；**core 的发布物两者都不声明**——运行时已内联，声明走 vendor（见下节「vendor 的运行时内联了，声明也必须内联」）
 - 不 fork：loader/schemastery/include/hmr/timer/group/logger-console（cordis 的插件生态，`@daluo/cordis` 核心用不到，等需要再按需 fork）
 
 ### fork 后已完成适配（skeleton commit，见 engineering-skeleton.md）
@@ -396,6 +396,44 @@ Windows 上 `/bin/bash` 硬编码、Linux 沙箱的 userns 限制。**这些现�
 1. ✅ 包名改名：`@deepseek-ai/cordis` → `@daluo/cordis`、`@deepseek-ai/cosmokit` → `@daluo/cosmokit`（含 src 内 import 批量 sed）
 2. ✅ vendor 严格度：15 个 fork 源码文件头部 `// @ts-nocheck`（daluo 严格 tsconfig 下豁免，运行时 smoke 兜底）；单一根 `tsconfig.base.json` 一管到底
 3. ✅ 源码直跑：各包 package.json `exports` 指向 `./src/index.ts`，bundler moduleResolution + `allowImportingTsExtensions`，不预构建 lib
+
+### 发布物：vendor 的**运行时**内联了，**声明**也必须内联（2026-11-10）
+
+**症状**（0.2.0 发布后、仓库外用默认 tsconfig 验收时抓到）：消费者 `import { AgentRunner } from '@daluo/core'`
+直接编译失败——
+
+```
+node_modules/@daluo/core/index.d.ts(17,34): error TS2307: Cannot find module '@daluo/cordis'
+… 共 12 条（agent/ hooks/ plugin/ session/ 各处）
+```
+
+**根因是两半只做了一半**：`build-sdk.ts` 的 `externalDepsOfCore()` 把 `@daluo/*` 从 external 里剔掉，
+esbuild 于是把 cordis / cosmokit 的**代码**打进 `index.js`（正确：那两个包 npm 上不存在，源码直发）；
+但 `tsc --emitDeclarationOnly` 产出的 `.d.ts` 里，`from '@daluo/cordis'` **原样保留**，
+`src/index.ts:20` 的 `export { Context, Service } from '@daluo/cordis'` 就在其中。
+
+**为什么不改成「发布 cordis 并声明成 dependency」**：运行时那份已经 inline 在 `index.js` 里了，
+再让消费者装一份就是两个 `Context` 类 ⇒ `instanceof` 失效、插件注册表分叉。
+内联必须**两面对齐**：实现内联 ⇒ 声明也内联。
+
+**修法**：
+- `packages/core/tsconfig.vendor.json`：从 `packages/cordis/src` + `packages/cosmokit/src` emit 声明到
+  `dist/vendor/{cordis,cosmokit}/src/`（`rootDir` 上提到 `packages/`，两层一次编完）。
+- `@standard-schema/spec` 只被 cordis 的两处 `import type` 用到（运行时零需求，不值得让客户多装一个包）：
+  它是单文件声明、内部零 import，直接抄进 `dist/vendor/standard-schema-spec/`。
+- `build-sdk.ts` 的 `rewriteVendoredSpecifiers()`：把 `.d.ts` 里的 vendored 裸说明符改写成指向
+  `dist/vendor/` 的**相对路径**（按文件深度算，根 / 子目录 / vendor 内部三层各自不同）。
+  与既有的 `rewriteDeclarationSpecifiers()`（相对 `.ts` → `.js`）合起来，声明树才自洽。
+
+**为什么活了三个月没被发现**：`verify-sdk` 第 ⑦ 步的 tsc 带 `--skipLibCheck`，而那个开关恰好把
+「`.d.ts` 内部解析失败」全咽掉——它只验证了手写的 `use.ts`，没验声明树本身。0.1.4 同样有 11 条
+（实测），**这个缺陷从第一版就在**。判据已翻面：⑦ 去掉 `--skipLibCheck`，另加 ④b
+「`.d.ts` 里的每个裸说明符必须是发布 manifest 声明的依赖、或 node 内置、或相对路径」——
+比端到端 tsc 更早、更快地拦同类问题。两条都做过变异验证（关掉改写 ⇒ ④b 与 ⑦ 各自转红）。
+
+**已知边界**：TypeScript 7（`tsgo`）对 `@types` 的自动包含与 5.x 不同——同样的消费者配置下
+（装了 `@types/node`、tsconfig 不写 `types`），TS 5.9 全绿、TS 7.0.2 仍报 17 条 `NodeJS` 命名空间错误。
+那是消费者的 `types: ["node"]` 配置责任，不是本次内联的问题，但升级到 TS 7 时要复核。
 
 ## 参考（学设计，不搬代码）
 

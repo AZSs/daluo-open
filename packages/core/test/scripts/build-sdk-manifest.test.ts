@@ -1,10 +1,11 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
-import { externalDepsOfCore, optionalDepsOfCore, 发布manifestOf } from '../../../../scripts/build-sdk.ts'
+import { externalDepsOfCore, optionalDepsOfCore, rewriteVendoredSpecifiers, 发布manifestOf } from '../../../../scripts/build-sdk.ts'
 
 /**
  * `scripts/build-sdk.ts` 的**发布 manifest**（`spec/tech-stack.md`「可选依赖」节，GitHub issue #10 的回归）。
@@ -50,5 +51,53 @@ describe('SDK 发布 manifest（dist/package.json 的唯一真相）', () => {
     expect(出.engines).toEqual(源.engines)
     expect(出.main).toBe('./index.js')
     expect((出.exports as Record<string, unknown>)['./package.json']).toBe('./package.json')
+  })
+})
+
+/**
+ * 声明树里的 vendored 说明符改写（`spec/tech-stack.md`「vendor 的运行时内联了、声明没内联」）。
+ *
+ * **这条闸是补出来的**（2026-11-10，0.2.0 发布后验收）：`@daluo/cordis` / `@daluo/cosmokit` 的
+ * **运行时**被 esbuild 内联进 `index.js`，`.d.ts` 里却留着裸说明符——那两个包 npm 上不存在，
+ * 消费者默认 `tsc`（`skipLibCheck: false`）就是 12 条 `TS2307`。`verify:sdk` 是端到端慢判据，
+ * 本文件锁纯函数本身：**每层目录都要算出正确的相对深度**（dist 根 / 子目录 / vendor 内部）。
+ */
+describe('rewriteVendoredSpecifiers（bare → dist/vendor 的相对路径）', () => {
+  const 建树 = (files: Record<string, string>): string => {
+    const 根 = mkdtempSync(join(tmpdir(), 'daluo-vendor-'))
+    for (const [相对, 内容] of Object.entries(files)) {
+      mkdirSync(dirname(join(根, 相对)), { recursive: true })
+      writeFileSync(join(根, 相对), 内容)
+    }
+    return 根
+  }
+
+  it('★ 三层深度各自算对（根 / 子目录 / vendor 内部）', () => {
+    const 根 = 建树({
+      'index.d.ts': "export { Context, Service } from '@daluo/cordis'\n",
+      'agent/runner.d.ts': "import type { Context } from '@daluo/cordis'\n",
+      'vendor/cordis/src/fiber.d.ts': "import type { Awaitable } from '@daluo/cosmokit'\nimport type { StandardSchemaV1 } from '@standard-schema/spec'\n",
+    })
+    try {
+      expect(rewriteVendoredSpecifiers(根)).toBe(4)
+      expect(readFileSync(join(根, 'index.d.ts'), 'utf8')).toContain("from './vendor/cordis/src/index.js'")
+      expect(readFileSync(join(根, 'agent/runner.d.ts'), 'utf8')).toContain("from '../vendor/cordis/src/index.js'")
+      const fiber = readFileSync(join(根, 'vendor/cordis/src/fiber.d.ts'), 'utf8')
+      expect(fiber).toContain("from '../../cosmokit/src/index.js'")
+      expect(fiber).toContain("from '../../standard-schema-spec/index.js'")
+    } finally {
+      rmSync(根, { recursive: true, force: true })
+    }
+  })
+
+  it('★ 阴性对照：外部依赖与 node 内置一个都不动（它们本来就该裸着）', () => {
+    const 根 = 建树({ 'index.d.ts': "import { z } from 'zod'\nimport { readFileSync } from 'node:fs'\n" })
+    try {
+      expect(rewriteVendoredSpecifiers(根)).toBe(0)
+      expect(readFileSync(join(根, 'index.d.ts'), 'utf8')).toContain("from 'zod'")
+      expect(readFileSync(join(根, 'index.d.ts'), 'utf8')).toContain("from 'node:fs'")
+    } finally {
+      rmSync(根, { recursive: true, force: true })
+    }
   })
 })

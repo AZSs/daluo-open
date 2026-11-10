@@ -5,6 +5,18 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **发布物的声明树引用了不存在的包：消费者用默认 `tsconfig` 编译 `@daluo/core` 直接失败**
+  （0.2.0 发布后、仓库外验收时抓到，0.1.x 全部受影响）。`@daluo/cordis` / `@daluo/cosmokit` 的
+  **运行时**一直被 esbuild 内联进 `index.js`（对的，它们不单独发布），但 `tsc` 产出的 `.d.ts` 里
+  留着 `from '@daluo/cordis'`——那两个包 npm 上不存在，于是 `import { AgentRunner } from '@daluo/core'`
+  报 12 条 `TS2307`（`Context`/`Service` 等公开类型全被波及）。`skipLibCheck: true` 的工程不受影响，
+  但那是默认关闭的开关。现在 vendor 的声明随实现一起进 `dist/vendor/`，裸说明符改写成相对路径；
+  `@standard-schema/spec`（只有 `import type` 用到）的单文件声明一并带上，客户不需要多装任何包。
+  发版闸同步翻面：`verify:sdk` 的 tsc 去掉 `--skipLibCheck`（它把这个缺陷咽了三个月），
+  并新增一条静态判据「`.d.ts` 里的裸说明符必须是已声明依赖 / node 内置 / 相对路径」。
+
 ## [0.2.0] - 2026-11-10
 
 **这不是补丁版：公开面净删 47 个符号。** 0.1.4 之后 core 收了一轮内核边界——终端、记忆、LSP 三族
