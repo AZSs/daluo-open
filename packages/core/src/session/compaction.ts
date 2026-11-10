@@ -216,6 +216,46 @@ export interface CompactVerdict {
 export const RULE_SUMMARY_MAX_CHARS = 800
 
 /**
+ * 规则摘要里**单条消息**的字符上限（`G-2`）。
+ *
+ * 此前「首尾各半」只作用在**拼完之后**，于是一条 700 字的长消息会被整体腰斩：头 399 只覆盖它
+ * 的前半，而那条消息里「后来才说清的关键信息」落在后半 ⇒ **单条内部**就丢了（2026-11-03 的
+ * 演示：暗号埋在第一轮 720 字提问的末尾，压完摘要里没有）。现在先把每条压到 240 字（首尾各半），
+ * 再拼、再按需整体截断 —— 中后段信息因此能在第一层活下来。
+ *
+ * 为什么不提高总预算：多留一个字就是拿保留窗口的 token 换召回率，那是另一笔账（`spec/compaction.md`）。
+ */
+export const RULE_SUMMARY_PER_MESSAGE_CHARS = 240
+
+/**
+ * 条数超过此值时，摘要改**均匀采样**而不是「头尾各半」（`G-2`）。
+ *
+ * 「头尾各半」的盲区在两头：它保住的开头和结尾，中间那几十条**整条消失**（不是被截短，是完全
+ * 不可见）。消息条数一多，摘要就退化成「最早的几句 + 最近的几句」，中间聊过什么无声无息。
+ * 采样让每条都有名额，代价是每条更短 —— 这正是「主题级线索」要的：宁可每条只留一句，也要知道
+ * 中间聊过哪些事。阈值 8 取自「800 字 ÷ 每条 ~100 字」，再少就退化成原来的头尾截断。
+ */
+export const RULE_SUMMARY_SAMPLE_WHEN_MORE_THAN = 8
+
+/** 单条压条：超上限取首尾各半（关键信息常在开头点题、末尾收口）。 */
+function 压单条(文本: string, 上限: number): string {
+  if (文本.length <= 上限) return 文本
+  const 半 = Math.floor((上限 - 1) / 2)
+  return `${文本.slice(0, 半)}…${文本.slice(-半)}`
+}
+
+/** 在 `parts` 上均匀取 `目标条数` 个下标（含首尾），保持原顺序。 */
+function 均匀取样(parts: readonly string[], 目标条数: number): string[] {
+  const M = parts.length
+  if (M <= 目标条数) return [...parts]
+  const 取 = new Set<number>()
+  for (let i = 0; i < 目标条数; i += 1) {
+    取.add(Math.round((i * (M - 1)) / (目标条数 - 1)))
+  }
+  return [...取].sort((a, b) => a - b).map((i) => parts[i] as string)
+}
+
+/**
  * 规则摘要：把**真人对话**压成一段确定性的短文本（不依赖 LLM）。
  *
  * **2026-10-21 修掉三个叠加缺陷** —— 真实会话里 6/6 次压缩全部产出噪音（`summarySource: 'rule'`），
@@ -270,8 +310,20 @@ export function ruleSummary(
   const 新 = parts.join(' | ')
   const 全 = [...旧摘要, ...(新 === '' ? [] : [新])].join(' | ')
   if (全.length <= RULE_SUMMARY_MAX_CHARS) return 全
+  // ② 单条先压：拼完再整体截会把一条长消息腰斩，关键信息落在它后半就丢了（`G-2`）
+  const 压过 = parts.map((p) => 压单条(p, RULE_SUMMARY_PER_MESSAGE_CHARS))
+  const 压后 = [...旧摘要, ...压过].join(' | ')
+  if (压后.length <= RULE_SUMMARY_MAX_CHARS) return 压后
+  // `G-2` 条数过多时「头尾各半」只保得住两端，中间那些**整条**消失 ⇒ 改均匀采样，每条都留名额
+  if (压过.length > RULE_SUMMARY_SAMPLE_WHEN_MORE_THAN) {
+    const 每条 =
+      Math.floor(RULE_SUMMARY_MAX_CHARS / RULE_SUMMARY_SAMPLE_WHEN_MORE_THAN) - ' | '.length
+    return 均匀取样(压过, RULE_SUMMARY_SAMPLE_WHEN_MORE_THAN)
+      .map((p) => 压单条(p, 每条))
+      .join(' | ')
+  }
   const 半 = Math.floor((RULE_SUMMARY_MAX_CHARS - 1) / 2)
-  return `${全.slice(0, 半)}…${全.slice(-半)}…` // ②
+  return `${压后.slice(0, 半)}…${压后.slice(-半)}…` // ②
 }
 
 /**

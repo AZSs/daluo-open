@@ -470,6 +470,51 @@ describe('ruleSummary 取的是真对话，不是 context 块（P1-31 的「200 
     expect(s, '中间那段才是被省掉的').not.toContain(`${'A'.repeat(300)}${'A'.repeat(50)}B`)
   })
 
+  // -------------------------------------------------------------------------
+  // `G-2`：摘要是 800 字，但「拼完再整体截」有两个盲区，各一条判据。
+  // -------------------------------------------------------------------------
+
+  it('★ 单条长消息不再腰斩：关键信息落在它的中后段也要活下来（`G-2`）', () => {
+    // 复刻 2026-11-03 的演示：一条 929 字的长提问，暗号埋在「铺垫 × 100」之后。
+    // 三条约束都是变异逼出来的（前三版都假绿，每次原因不同）：
+    //  ① 总量必须 > 800，否则整体截断压根不触发；
+    //  ② 后续长度必须 > 399，否则 `slice(-399)` 仍会捞到第一条的尾巴；
+    //  ③ **条数必须 ≤ 8**，否则会走「均匀采样」分支 —— 采样本身就会把第一条捞回来，
+    //     这条判据就变成在测采样、而不是测单条压条了。
+    const 铺垫 = '这是第一轮的铺垫背景，'.repeat(100) // 900 字
+    const 后续 = { role: 'assistant', content: [{ type: 'text', text: `${'第二轮的长回答，'.repeat(60)}结束` }] }
+    const s = ruleSummary([
+      { role: 'user', content: `${铺垫}请记住暗号是【紫电青霜】，后面我会考你。` },
+      后续,
+    ])
+    expect(s, '整体截断只保得住这条消息的前 399 字，而暗号在第 720 字之后').toContain('紫电青霜')
+    expect(s.length).toBeLessThanOrEqual(820)
+  })
+
+  it('★ 条数很多时中段不能整条消失：改成均匀采样，每条都留名额（`G-2`）', () => {
+    // 120 条、每条 89 字 ⇒ 总量远超上限。旧行为只保得住首尾两段，中间几十条完全不可见。
+    const msgs = Array.from({ length: 120 }, (_, i) => ({
+      role: 'user',
+      content: `第${i + 1}条：${'过程说明'.repeat(20)}`,
+    }))
+    const s = ruleSummary(msgs)
+    const 命中 = msgs.map((m, i) => (s.includes(`第${i + 1}条：`) ? i : -1)).filter((i) => i >= 0)
+    expect(命中.length, '至少得留下几个代表').toBeGreaterThan(3)
+    expect(命中[0], '第一条不能丢').toBe(0)
+    expect(命中[命中.length - 1], '最后一条不能丢').toBe(msgs.length - 1)
+    // 「头尾各半」的形态是两段连续命中 + 中间一个大空洞；采样后相邻命中的间隔应远小于总条数
+    const 最大间隔 = Math.max(...命中.slice(1).map((v, i) => v - (命中[i] as number)))
+    expect(最大间隔, '中段整条消失会留下一个巨大的空洞').toBeLessThan(msgs.length / 3)
+  })
+
+  it('短会话一字不改：没超上限时两刀都不生效（只在上限之上才动）', () => {
+    const 入 = [
+      { role: 'user' as const, content: '你好' },
+      { role: 'assistant' as const, content: [{ type: 'text', text: '你好，我是 daluo' }] },
+    ]
+    expect(ruleSummary(入)).toBe('user: 你好 | assistant: 你好，我是 daluo')
+  })
+
   it('★ 上一条摘要不再嵌套：剥掉 `[前文摘要]` 并入，摘要里不该再出现该前缀', () => {
     const s = ruleSummary([
       { role: 'assistant', content: [{ type: 'text', text: '[前文摘要] 早先聊过 A' }] },
