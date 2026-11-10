@@ -28,6 +28,15 @@ const assistant = (seq: number, ...calls: { id: string; name: string }[]): Sessi
     ],
   })
 
+describe('策展面可用性（宿主从 `@daluo/core` 直接拿，不必走 /internal）', () => {
+  it('★ index.ts 导出的是同一个实现引用（不是拷贝/垫片）', async () => {
+    const curated = await import('../../src/index.ts')
+    // 引用相等：策展面若另起一份实现，宿主的 RCA 结果会和 cli `daluo log --tree` 分叉
+    expect(curated.buildTraceTree).toBe(buildTraceTree)
+    expect(curated.buildTraceTree([user(1), assistant(2)]).runs).toHaveLength(1)
+  })
+})
+
 describe('buildTraceTree：run 是根', () => {
   it('空输入 ⇒ 没有 run、没有 preamble（空转不许绿也得是空）', () => {
     expect(buildTraceTree([])).toEqual({ runs: [], preamble: [] })
