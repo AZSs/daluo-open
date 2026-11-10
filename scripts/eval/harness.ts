@@ -1,14 +1,18 @@
 /**
  * 评测 harness（`G8-16`，spec/eval-harness.md）：**跑真会话、断言 transcript + usage**。
  *
- * 「真」指什么（如实划界）：真 `AgentRunner`、真工具、真事件日志、真权限策略；**模型是脚本化的**
- * （离线、不要 key、可复现）。所以它量的是**本仓的行为**（工具编排、拒绝、落盘、账），
- * 不是模型能力 —— 后者要真 provider 与 SWE-bench 那套（`G8-13`/`G8-14`）。
+ * 两种模式（同一套断言，只有模型来源不同）：
+ * - **脚本模式**（缺省，`脚本` 数组回放）：真 `AgentRunner`、真工具、真日志、真策略，**模型假**。
+ *   量的是**本仓的行为**（工具编排、拒绝、落盘、账）—— 离线、不要 key、可复现。
+ * - **真模式**（`--real`）：把那个假 fetch 换成真 provider，其余一字不改。它量的是**模型能力**
+ *   （真任务做完没有、做对没有），所以用例的判据只能落在**任务自己的产物**上（文件内容、
+ *   验证命令退出码）—— 不发明评分表，那个表会成为第二个真相源。
  *
  * 断言**全部从运行后的会话日志与工作目录现算**（`EventLog.restore` 读盘 + `sumUsage` 重算），
  * 不读 runner 的内存态：「跑完自己说成功」不是证据。
  */
 import { existsSync, readFileSync } from 'node:fs'
+import { exec } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
@@ -18,6 +22,7 @@ import { AgentRunner } from '../../packages/core/src/agent/runner.ts'
 import { createPolicy } from '../../packages/core/src/agent/policy.ts'
 import { daluoTools } from '../../packages/core/src/agent/tools/index.ts'
 import { LlmClient, type LlmToolCall } from '../../packages/core/src/llm/client.ts'
+import type { LlmConfig } from '../../packages/core/src/llm/env.ts'
 import { EventLog } from '../../packages/core/src/session/event-log.ts'
 import { measureSessionTokens } from '../../packages/core/src/session/token-meter.ts'
 import { sumUsage, type UsageTotals } from '../../packages/core/src/session/usage.ts'
@@ -76,6 +81,64 @@ function 脚本化Llm(脚本: readonly 脚本回应[]): LlmClient {
   return new LlmClient({ baseUrl: 'https://eval.invalid/v1', apiKey: 'eval', model: 'eval-scripted' }, fetchMock)
 }
 
+/**
+ * 真 provider：真 `fetch` + **预算闸**。
+ *
+ * 闸为什么包在 fetch 上：脚本模式的轮数由 `脚本` 长度**定死**；真模式下轮数是模型自己决定的，
+ * 等到跑完再看账，钱已经花出去了。所以 `最多请求` 必须在**发第 N+1 个请求之前**抛。
+ *
+ * `超了()` 单独返回：抛出的异常在 runner 那边会被包成「运行失败」，原文可能被折成一句
+ * 「fetch failed」—— 真正的原因（超了哪条上界）要能原样报给用户。
+ */
+function 真Llm(
+  配置: LlmConfig,
+  预算: 用例['预算'] | undefined,
+): { llm: LlmClient; 超了: () => string | undefined } {
+  const 上界 = 预算?.最多请求
+  let 请求数 = 0
+  let 超: string | undefined
+  const doFetch = (async (...args: Parameters<typeof fetch>) => {
+    请求数 += 1
+    if (上界 !== undefined && 请求数 > 上界) {
+      超 = `预算超了：第 ${请求数} 次请求超过「最多请求 ${上界}」（模型没有在这条上界内收手）`
+      throw new Error(超)
+    }
+    return fetch(...args)
+  }) as typeof fetch
+  return { llm: new LlmClient(配置, doFetch), 超了: () => 超 }
+}
+
+/** 一条验命令的实测结果（退出码 + 合并输出，失败时把输出尾巴报给人）。 */
+interface 命令结果 {
+  运行: string
+  退出码: number
+  输出: string
+}
+
+/**
+ * 跑用例声明的验命令（**评测者自己跑**，不经模型 —— 模型说「测试通过了」不是证据）。
+ *
+ * 逐条串行：这些命令通常要读同一份工作目录，并行会让「谁污染了谁」变成新的不确定性。
+ * 超时给 120s：默认 1s 会把 `npm test` 这种直接判死，而判死会被误读成「模型没做完」。
+ */
+async function 跑验命令s(
+  命令s: readonly { 运行: string; 退出码?: number }[],
+  cwd: string,
+): Promise<命令结果[]> {
+  const 结果s: 命令结果[] = []
+  for (const c of 命令s) {
+    const r = await new Promise<命令结果>((完成) => {
+      exec(c.运行, { cwd, timeout: 120_000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
+        // 非 0 退出码时 err 非 null，但 `code` 才是退出码；超时/被杀的 code 是字符串（如 'ETIMEDOUT'）。
+        const 码 = err === null ? 0 : typeof (err as { code?: unknown }).code === 'number' ? (err as { code: number }).code : 1
+        完成({ 运行: c.运行, 退出码: 码, 输出: `${stdout}${stderr}` })
+      })
+    })
+    结果s.push(r)
+  }
+  return 结果s
+}
+
 /** 按名字取工具：`daluoTools` 里有就用它；运行器装配的那两个名字跳过（运行器会注册）；其余**抛**。 */
 function 选用工具(名字s: readonly string[], 全量: readonly Tool[]): Tool[] {
   return 名字s.flatMap((名字) => {
@@ -132,20 +195,50 @@ function 末条文本(事件s: readonly SessionEvent[]): string {
   return ''
 }
 
+export interface 跑用例选项 {
+  工具面?: readonly Tool[]
+  /**
+   * 真 provider 配置：给了就按**真模式**跑。每条用例单独建 client —— 预算是逐条声明的，
+   * 而闸包在 client 的 `fetch` 上。不给 = 脚本模式（缺省，离线、不要 key、可复现）。
+   */
+  真配置?: LlmConfig
+}
+
 /**
  * 跑一条用例：铺工作目录 → 真 runner → 读回日志与文件 → 逐条断言。
  * 失败**不抛**（收集成人话返回）——跑完整套才看得出「坏了几条」，抛第一个会掩盖后面。
  */
 export async function 跑用例(
   用例: 用例,
-  opts: { 工具面?: readonly Tool[] } = {},
+  opts: 跑用例选项 = {},
 ): Promise<用例结果> {
+  const 空账: UsageTotals = { requests: 0, withUsage: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0 }
+  /**
+   * 模式互斥校验。schema 判不了（模式是运行期才知道的），所以在这儿判；四条都是**用例写错了**：
+   * 缺 `脚本` 的脚本模式跑不动、带 `脚本` 的真模式在骗自己、没有预算的真模式是开账单、
+   * 脚本模式写了预算则**永不生效**（本仓最危险的失败形态就是「写了却不生效」）。
+   */
+  const 真模式 = opts.真配置 !== undefined
+  const 模式错 = !真模式
+    ? 用例.脚本 === undefined
+      ? '用例没有声明「脚本」：脚本模式（缺省）必须给回放脚本；要跑真模型请用 --real'
+      : 用例.预算 !== undefined
+        ? '用例声明了「预算」，但本次是脚本模式 —— 预算只在真模式下有意义，写了永不生效，删掉它'
+        : undefined
+    : 用例.脚本 !== undefined
+      ? '用例声明了「脚本」，但本次是真模式（--real）—— 脚本模式的东西在这儿不生效，删掉它'
+      : 用例.预算 === undefined
+        ? '真模式用例必须声明「预算」：没有上界的真跑就是开账单'
+        : undefined
+  if (模式错 !== undefined) {
+    return { name: 用例.name, ok: false, 失败: [模式错], usage: 空账, 提示规模: 0 }
+  }
   const 工作目录 = await mkdtemp(join(tmpdir(), 'daluo-eval-'))
   // 界外目录（用例要试「切出去 / 读外面」时用 `{{界外}}` 指它）：与工作目录**平级**，保证真在界外。
   const 界外 = await mkdtemp(join(tmpdir(), 'daluo-eval-outside-'))
   用例 = 替换占位(用例, { 工作目录, 真身: await realpath(工作目录), 界外 })
   const 失败: string[] = []
-  let usage: UsageTotals = { requests: 0, withUsage: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0 }
+  let usage: UsageTotals = 空账
   let 提示规模 = 0
   try {
     for (const [相对, 内容] of Object.entries(用例.工作目录文件 ?? {})) {
@@ -162,12 +255,25 @@ export async function 跑用例(
     decision.on('tools/pre-execute', createPolicy({ cwd: 工作目录, forbiddenCommands: [], enableBashSandbox: false }))
     const 日志 = join(工作目录, '.daluo', 'sessions', 'eval.jsonl')
     let 运行失败: string | undefined
+    // 真模式下预算闸会抛（fetch 层），抛出的原文常被 runner 折成「fetch failed」—— 单独留住。
+    let 预算闸: (() => string | undefined) | undefined
+    let llm: LlmClient
+    if (opts.真配置 !== undefined) {
+      const r = 真Llm(opts.真配置, 用例.预算)
+      llm = r.llm
+      预算闸 = r.超了
+    } else if (用例.脚本 !== undefined) {
+      llm = 脚本化Llm(用例.脚本)
+    } else {
+      // 上面已校验过，这条不可达；留着是为了让类型收窄，而不是靠 `!`。
+      throw new Error('eval: 内部错误 —— 脚本模式走到这里说明模式校验漏了')
+    }
     try {
       await new AgentRunner().run({
         prompt: 用例.提示,
         sessionId: 'eval',
         logFile: 日志,
-        llm: 脚本化Llm(用例.脚本),
+        llm,
         decision,
         tools: 选用工具(用例.工具, opts.工具面 ?? daluoTools),
         env: { cwd: 工作目录 },
@@ -187,11 +293,27 @@ export async function 跑用例(
     const 原始文本 = 有日志 ? await readFile(日志, 'utf8') : ''
     usage = sumUsage(事件s)
     提示规模 = measureSessionTokens(事件s, estimateTokens).totalTokens
+    // 预算闸的原因要**先**报：它是「为什么停的」，比被折叠过的 fetch 报错有用得多。
+    const 闸原因 = 预算闸?.()
+    if (闸原因 !== undefined) 失败.push(`预算：${闸原因}`)
     if (运行失败 !== undefined) 失败.push(`运行失败：${运行失败}`)
-    for (const f of 评断言(用例, { 事件s, 原始文本, 工作目录, usage, 提示规模 })) 失败.push(f)
+    // 事后闸：prompt token 从盘上日志重算（不信 runner 的内存账），超了报**实际值**才好据此改上界。
+    const prompt上界 = 用例.预算?.最多prompt
+    if (prompt上界 !== undefined && usage.promptTokens > prompt上界) {
+      失败.push(`预算：prompt ${usage.promptTokens} token 超过「最多prompt ${prompt上界}」（实测值写在这里，据此调上界）`)
+    }
+    // 验命令要在清理工作目录前、由 harness 自己跑（模型的话不算证据）。
+    const 命令结果s = await 跑验命令s(用例.断言.命令 ?? [], 工作目录)
+    for (const f of 评断言(用例, { 事件s, 原始文本, 工作目录, usage, 提示规模, 命令结果s })) 失败.push(f)
   } finally {
-    await rm(工作目录, { recursive: true, force: true })
-    await rm(界外, { recursive: true, force: true })
+    // 排查用逃生门：真跑红了你得看盘上的日志和产物，而清理会把证据一起删掉。
+    // 只在**显式**设了 `DALUO_EVAL_KEEP=1` 时保留（缺省仍然清理，免得临时目录堆积成垃圾）。
+    if (process.env.DALUO_EVAL_KEEP === '1') {
+      process.stderr.write(`\n[eval] 保留工作目录（DALUO_EVAL_KEEP=1）：${工作目录}\n      界外目录：${界外}\n`)
+    } else {
+      await rm(工作目录, { recursive: true, force: true })
+      await rm(界外, { recursive: true, force: true })
+    }
   }
   return { name: 用例.name, ok: 失败.length === 0, 失败, usage, 提示规模 }
 }
@@ -199,7 +321,14 @@ export async function 跑用例(
 /** 逐条断言（每条失败给一句「期望 vs 实际」；不抛）。 */
 function 评断言(
   用例: 用例,
-  ctx: { 事件s: readonly SessionEvent[]; 原始文本: string; 工作目录: string; usage: UsageTotals; 提示规模: number },
+  ctx: {
+    事件s: readonly SessionEvent[]
+    原始文本: string
+    工作目录: string
+    usage: UsageTotals
+    提示规模: number
+    命令结果s: readonly 命令结果[]
+  },
 ): string[] {
   const 失败: string[] = []
   const 断言 = 用例.断言
@@ -252,18 +381,33 @@ function 评断言(
   if (断言.提示规模上限 !== undefined && ctx.提示规模 > 断言.提示规模上限) {
     失败.push(`提示规模：本仓自量 ${ctx.提示规模} token，超过上界 ${断言.提示规模上限}（提示或工具面变胖了）`)
   }
+  if (断言.命令 !== undefined) {
+    for (const [i, 期望] of 断言.命令.entries()) {
+      const 实际 = ctx.命令结果s[i]
+      const 要 = 期望.退出码 ?? 0
+      if (实际 === undefined) {
+        失败.push(`命令：第 ${i + 1} 条「${期望.运行}」没跑到（harness 少跑了一条，属实现缺陷）`)
+      } else if (实际.退出码 !== 要) {
+        // 输出尾巴是「为什么不过」的唯一线索（真模型失败时几乎总是这几行有用）。
+        失败.push(`命令：\`${期望.运行}\` 期望退出码 ${要}，实际 ${实际.退出码}；输出尾部：\n${实际.输出.slice(-600)}`)
+      }
+    }
+  }
   return 失败
 }
 
 /** 跑一整个用例集（串行：每条都跑真会话，抢 CPU 只会让超时判据变噪音）。 */
 export async function 跑用例集(
   目录: string,
-  opts: { 工具面?: readonly Tool[]; on结果?: (r: 用例结果) => void } = {},
+  opts: 跑用例选项 & { on结果?: (r: 用例结果) => void } = {},
 ): Promise<评测报告> {
   const 集 = 读用例集(目录)
+  const 传给用例: 跑用例选项 = {}
+  if (opts.工具面 !== undefined) 传给用例.工具面 = opts.工具面
+  if (opts.真配置 !== undefined) 传给用例.真配置 = opts.真配置
   const 结果s: 用例结果[] = []
   for (const 用例 of 集.用例s) {
-    const r = await 跑用例(用例, opts.工具面 !== undefined ? { 工具面: opts.工具面 } : {})
+    const r = await 跑用例(用例, 传给用例)
     结果s.push(r)
     opts.on结果?.(r)
   }
