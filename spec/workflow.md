@@ -554,3 +554,53 @@ node 失败按日志真相（`workflow/end.results`）给非 0 退出码。
 - CLI 直跑（`daluo run --workflow <name>`）：`packages/cli/test/workflow-cli-e2e.test.ts` 4 例 —— 真跑
   （日志形状 + **主控 0 次请求**）、未注册 42、与 prompt 互斥 42、缺值 42；
   `packages/core/test/agent/workflow-direct-run.test.ts` 3 例（成功透传 / 工具 error 必抛 / 信号透传）。
+
+## 演进：注册表进策展面 —— 宿主侧的 `createWorkflowRegistry`（2026-11-10）
+
+### Problem Statement
+
+上面那节把注册表做成了「可跨会话复用的资产」，但它对**宿主**不可见：`defineWorkflow` /
+`removeWorkflow` / `readWorkflowDefinitions` 三个函数在 `internal.ts`（无兼容承诺），
+裸签名又是以 `file` 为第一参数——那是本仓的路径约定（`<cwd>/.daluo/workflows.jsonl`）。
+于是嵌入 daluo 的宿主只有三条路：①让模型调工具（不确定，它是 LLM）；②自己拼那个路径
+（**第二份口径**，还跳过全部校验）；③fork CLI 子进程（丢掉 SDK 的意义）。
+
+`spec/sdk-surface.md` 的策展判据①是「嵌入 daluo 绕不开的」——「自己管理流程资产」正落在这条上：
+SDK 的目的是省掉复杂编程，而不是把确定性编排的能力留给模型碰运气。
+
+### Solution
+
+策展面新增一个入口，形状是**按 cwd 拿对象**，不是摊裸函数：
+
+| 导出 | kind | 理由 |
+|---|---|---|
+| `createWorkflowRegistry(opts?: { cwd? })` | value | 唯一入口：路径是它的实现细节（`WorkflowRegistry.file` 只读暴露用于排查） |
+| `WorkflowRegistry` | type | `define` / `remove` / `list` / `get` 四个方法 |
+| `WorkflowDefinition` | type | 宿主读写定义的类型 |
+| `WORKFLOW_DEF_MAX` / `WORKFLOW_DEF_NAME_MAX` | value | 上限是宿主该知道的（凑满 200 条时它要能自己清理） |
+
+**不复制任何判据**：四个方法全部委托 `defineWorkflow` / `removeWorkflow` / `readWorkflowDefinitions`
+——校验（zod → 语义 → 上限）、fold、覆盖语义、落盘纪律只有一份实现。`list` 按名字排序（宿主做
+diff/渲染要稳定），`get` 未注册回 `undefined`（与 `list` 一致：读不到不是错误）。
+
+**不做执行**（如实划界）：这里只管资产。跑一套流程要么让会话里的模型调 `workflow({ name })`
+（走完整装配：工具面 + 子代理 + 事件记账），要么用 CLI `daluo run --workflow <name>`。
+在此处加 `run()` 就要连带背上子代理装配与事件记账，那是**产品装配**（`setupSession` 的职责），
+不是契约——同 `spec/embedding-sdk.md` 的 Out of Scope。
+
+**cwd 口径（已知裂缝，如实记）**：注册表位置由 `createWorkflowRegistry({ cwd })` 定，会话侧
+`workflow` 工具的位置由 `RunInput.env.cwd` 定（`runner.ts` 装配时刻算，缺省都是 `process.cwd()`）。
+两者**必须一致**，否则宿主会「注册了、模型却说找不到」。`env` 经 `SessionRunOptions` 透传
+（`Omit` 列表里没有它），所以宿主可以 `run(prompt, { env: { cwd } })` 对齐；未做的是让
+`createAgentSession` 自己持有 cwd 并自动传导——那要动 `CreateAgentSessionOptions`，
+等出现第二个需要它的场景再说。
+
+### Testing Decisions
+
+- `workflow-registry.test.ts` 追加 2 例：①按 cwd 定位文件（`file` 断言即「宿主不自己拼路径」的判据）
+  + define/list 排序/get/覆盖 `replaced`/remove + **与底层读函数同源**（封装层没有自己的投影）；
+  ②校验不因换入口而松：成环定义 `ok:false` 且**不落盘**。
+- 变异：把 `projectWorkflowsFile(cwd)` 换成 `${cwd}/workflows.jsonl` ⇒ 第①例红（路径口径有分辨力），
+  还原后 12/12 绿。
+- 结构门沿用：`sdk-surface.test.ts` 第③条（策展面 ⊆ 内部面）要求 `internal.ts` 由「只导纯读函数」
+  改成 `export * from registry.ts`；`api-surface.json` 快照 356 → 361（可评审 diff）。

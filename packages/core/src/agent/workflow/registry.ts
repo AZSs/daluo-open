@@ -18,7 +18,8 @@
  */
 import { z } from 'zod'
 
-import { WorkflowNodeSchema } from '../../session/event/schema.ts'
+import { WorkflowNodeSchema, type WorkflowNode } from '../../session/event/schema.ts'
+import { projectWorkflowsFile } from '../../session/project-paths.ts'
 import { appendEventLine, loadEventLines } from '../../session/storage/log-io.ts'
 import { validateWorkflow, WORKFLOW_MAX_NODES, type WorkflowSpec } from './orchestrator.ts'
 
@@ -137,4 +138,52 @@ export async function removeWorkflow(file: string, name: string): Promise<{ ok: 
   }
   await appendEventLine(file, JSON.stringify({ type: 'workflow-def/removed', name }))
   return { ok: true }
+}
+
+/**
+ * 宿主侧的流程资产入口（`spec/sdk-surface.md` 策展判据①：嵌入 daluo 绕不开的能力）。
+ *
+ * **为什么要有这一层**：上面四个函数都以 `file` 为第一参数——那是本仓内部的路径约定
+ * （`<cwd>/.daluo/workflows.jsonl`）。把裸函数摊给宿主，等于要求宿主自己算这个路径，
+ * 而路径一旦改了就是 breaking；宿主若自己拼 `.daluo/workflows.jsonl` 又成了**第二份口径**。
+ * 所以对外的形状是「按 cwd 拿到一个注册表对象」，路径是它的实现细节（只读暴露用于排查）。
+ *
+ * **不做的事（如实划界）**：这里只管**资产**（定义/移除/查），不管**执行**。跑一套流程要么让
+ * 会话里的模型调 `workflow({name})`（走完整装配：工具面 + 子代理 + 事件），要么用 CLI 的
+ * `daluo run --workflow <name>`。在此处加一个 `run()` 就要连带背上子代理装配与事件记账，
+ * 那是产品装配（`setupSession` 的职责），不是契约（同 `spec/embedding-sdk.md` 的 Out of Scope）。
+ *
+ * **不复制任何判据**：四个方法全部委托上面既有函数——校验、fold、覆盖语义、上限、落盘纪律
+ * 只有一份实现（`EVIDENCE`：本文件内无人重写一遍 zod/环检测）。
+ */
+export interface WorkflowRegistry {
+  /** 落盘文件（排查用）。**别自己往里写**：格式是内部事件日志，绕过 `define` 会跳掉全部校验。 */
+  readonly file: string
+  /** 注册或覆盖一条定义。`replaced` 如实区分「覆盖」与「新建」（同 `defineWorkflow`）。 */
+  define(input: {
+    name: string
+    nodes: readonly WorkflowNode[]
+    dependsOn?: Readonly<Record<string, readonly string[]>>
+  }): Promise<{ ok: true; replaced: boolean } | { ok: false; error: string }>
+  /** 移除一条。名字不存在 ⇒ `{ ok: false }`，不幂等静默（同 `removeWorkflow`）。 */
+  remove(name: string): Promise<{ ok: true } | { ok: false; error: string }>
+  /** 当前全部定义，**按名字排序**（宿主做 diff / 渲染列表时顺序稳定）。 */
+  list(): Promise<WorkflowDefinition[]>
+  /** 取一条；未注册 ⇒ `undefined`（读不到不是错误，与 `list` 一致）。 */
+  get(name: string): Promise<WorkflowDefinition | undefined>
+}
+
+/**
+ * 按 `cwd` 造一个注册表对象（缺省 `process.cwd()`，与 runner 装配 workflow 工具时的口径一致：
+ * 注册表是**项目级**资产，跟着工作目录走）。
+ */
+export function createWorkflowRegistry(opts: { cwd?: string } = {}): WorkflowRegistry {
+  const file = projectWorkflowsFile(opts.cwd ?? process.cwd())
+  return {
+    file,
+    define: (input) => defineWorkflow(file, { name: input.name, nodes: input.nodes, dependsOn: input.dependsOn }),
+    remove: (name) => removeWorkflow(file, name),
+    list: async () => [...(await readWorkflowDefinitions(file)).values()].sort((a, b) => a.name.localeCompare(b.name)),
+    get: async (name) => (await readWorkflowDefinitions(file)).get(name),
+  }
 }
