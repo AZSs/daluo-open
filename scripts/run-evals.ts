@@ -10,20 +10,31 @@
  *   node scripts/run-evals.ts --suite eval/suites/core --json
  *   node scripts/run-evals.ts --suite eval/suites/real --real          # 真模型（本地 spawn `daluo run`）
  *   node scripts/run-evals.ts --suite eval/suites/real --real --ssh ubuntu@1.2.3.4 --env-file ~/.eval.env
+ *   node scripts/run-evals.ts --suite eval/suites/memory --real --ablate  # 消融：同一批任务跑两遍，只差自动召回
  *
  * `--real` 是**进程外**真跑：spawn `daluo run`（本地）或 SSH 到另一台机器（`--ssh`）——
  * 与用户摸到的产品同一个装配。判据（`eval/suites/*.json`）永远留在本地，远端只有工作目录的副本。
  *
- * 退出码：`0` 全过 / `1` 有用例失败 / `2` 闸门自身失效（用例集读不出来 / 一条用例都没有 /
- * `--real` 却连不上 provider —— 显式要真跑却跑不成，不能算通过）。
+ * `--ablate`（`G4-56`）把每条用例跑两遍（`DALUO_AUTO_RECALL=1` / `=0`），按「开过关不过」判
+ * 这条任务对「注入有没有用」有没有分辨力。**必须配 `--real`**：脚本模式的 runner 由 harness
+ * 自己装配、不装 `autoRecall`，在那里关开关是关一个不存在的东西（见 `eval/harness.ts`）。
+ *
+ * 退出码：`0` 全过 / `1` 有用例失败（消融下：有用例坏或有反向）/ `2` 闸门自身失效（用例集读不出来 /
+ * 一条用例都没有 / `--real` 却连不上 provider；消融下：**一条有分辨力的都没有** ——
+ * 那不是「差异为零」，是这台仪器测不出东西）。
  */
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { 跑用例集 } from './eval/harness.ts'
+import { 跑用例集, 跑用例, type 用例结果 } from './eval/harness.ts'
 import { 本地执行器, SSH执行器, type 执行器 } from './eval/executor.ts'
+import { 读用例集 } from './eval/case.ts'
+import { 判分辨力, 汇总消融, 结论, type 判定 } from './eval/ablate.ts'
+// 旋钮名从**产品那份**取（不在这里写死字符串）：名字改了消融要跟着红，而不是静默地
+// 设一个产品已经不认的变量、两组跑出一样的结果。
+import { 自动召回旋钮 } from '../packages/core/src/agent/auto-recall-knob.ts'
 
 const 参数s = process.argv.slice(2)
 const 取值 = (名: string): string | undefined => {
@@ -41,6 +52,66 @@ const 真模式必需键 = ['DALUO_LLM_BASE_URL', 'DALUO_LLM_API_KEY', 'DALUO_LL
 function 本地配置就绪(): boolean {
   if (真模式必需键.every((k) => (process.env[k] ?? '') !== '')) return true
   return existsSync(join(homedir(), '.config', 'daluo', 'config.json'))
+}
+
+/**
+ * 消融：每条用例跑两遍（自动召回 开 / 关），只比这条任务**自己的**判据过不过（`G4-56`）。
+ *
+ * 两处刻意的选择：
+ * - **按用例交替**（同一条任务先开后关），而不是「整套跑两遍」：后者会让先跑的那组独占
+ *   机器回暖 / provider 缓存的状态，而那个偏差与开关无关。交替把它压进一条任务内部。
+ * - A 组**显式**设 `=1` 而不是留空：留空就把「缺省是开」这个事实藏进代码，哪天默认翻面，
+ *   两组会静默变成都关 —— 而报告上看起来仍是一次成功的消融。
+ *
+ * 未抵消的偏差（如实写在报告里）：所有用例都是「先开后关」，所以「后跑占便宜 / 吃亏」
+ * 这类漂移会系统性地算进「关」那一组。要抵消得跑反向一遍，成本翻倍 —— 先不做，但要说出来。
+ */
+async function 跑消融(套件目录: string, 执行器实例: 执行器, 要JSON: boolean): Promise<void> {
+  let 集
+  try {
+    集 = 读用例集(套件目录)
+  } catch (error) {
+    console.error(`✗ eval --ablate：用例集读不出来 —— ${error instanceof Error ? error.message : String(error)}`)
+    process.exit(2)
+  }
+  const 条s: { name: string; 开: 用例结果; 关: 用例结果; 判定: 判定 }[] = []
+  for (const 用例 of 集.用例s) {
+    if (!要JSON) process.stderr.write(`  … ${用例.name}（开 / 关 各一遍）\n`)
+    const 开 = await 跑用例(用例, { 执行器: 执行器实例, 额外env: { [自动召回旋钮]: '1' } })
+    const 关 = await 跑用例(用例, { 执行器: 执行器实例, 额外env: { [自动召回旋钮]: '0' } })
+    const 判定 = 判分辨力(开.ok, 关.ok, 关.读过的记忆文件 === true)
+    条s.push({ name: 用例.name, 开, 关, 判定 })
+    if (!要JSON) process.stderr.write(`    ${开.ok ? '✓' : '✗'} 开 / ${关.ok ? '✓' : '✗'} 关 ⇒ ${判定.分辨力}\n`)
+  }
+  const 汇 = 汇总消融(条s.map((x) => x.判定.分辨力))
+  if (要JSON) {
+    console.log(JSON.stringify({
+      suite: 集.name,
+      模式: 'ablate',
+      执行器: 执行器实例.名称,
+      开关: `${自动召回旋钮}=1 / =0`,
+      汇总: 汇,
+      用例: 条s.map((x) => ({
+        name: x.name, 开: x.开.ok, 关: x.关.ok, 分辨力: x.判定.分辨力, 说明: x.判定.说明,
+        关组读过记忆: x.关.读过的记忆文件 === true,
+        失败: { 开: x.开.失败, 关: x.关.失败 },
+      })),
+    }, null, 2))
+  } else {
+    console.log(`消融用例集：${集.name}（${条s.length} 条 × 2 组）`)
+    console.log(`执行器：${执行器实例.名称}`)
+    console.log(`开关：${自动召回旋钮}=1 / =0（同一条任务先跑开、再跑关；顺序未反向抵消，见脚本头）`)
+    console.log('')
+    for (const x of 条s) {
+      console.log(`- 开${x.开.ok ? '过' : '失败'} / 关${x.关.ok ? '过' : '失败'} ⇒ ${x.判定.分辨力}  ${x.name}`)
+      console.log(`      ${x.判定.说明}`)
+      for (const f of x.开.失败) console.log(`      开组✗ ${f}`)
+      for (const f of x.关.失败) console.log(`      关组✗ ${f}`)
+    }
+    console.log('')
+    console.log(结论(汇))
+  }
+  process.exit(汇.退出码)
 }
 
 async function main(): Promise<void> {
@@ -80,6 +151,19 @@ async function main(): Promise<void> {
     }
   }
   let 报告
+  if (参数s.includes('--ablate')) {
+    /**
+     * 脚本模式下 `--ablate` 是**关一个不存在的东西**：脚本模式的 runner 由 harness 自己装配，
+     * 它压根不装 `autoRecall`（那是 CLI/server 的装配点），所以两组必然一模一样 ——
+     * 然后被读成「注入没用」。这种「写了却不生效」是本仓最贵的失败形态，所以在入口就红。
+     */
+    if (执行器 === undefined) {
+      console.error('✗ eval --ablate：消融比的是「自动召回开 / 关」，而脚本模式的 runner 由 harness 自己装配、不装 autoRecall —— 在那里关它等于关一个不存在的东西。请加 --real。')
+      process.exit(2)
+    }
+    await 跑消融(套件目录, 执行器, 要JSON)
+    return
+  }
   try {
     报告 = await 跑用例集(套件目录, {
       ...(执行器 !== undefined ? { 执行器 } : {}),
