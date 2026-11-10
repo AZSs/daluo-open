@@ -20,7 +20,14 @@ export interface WorkflowNodeResult {
 
 export type WorkflowResults = Record<string, WorkflowNodeResult>
 
-/** 硬闸（codex 三重硬闸启示）：node 数上限 + 波内并发上限，超限 fail loud（对齐 dsh「编排错误 fatal」）。 */
+/**
+ * 硬闸（codex 三重硬闸启示，口径见 `spec/workflow.md` 的「硬闸」一条）。**三件的失败形态不同，别混成一句**：
+ *
+ * - `WORKFLOW_MAX_NODES`：`validateWorkflow` 里真判（注册表 `defineWorkflow` 复用同一份校验），超限 **fail loud**（编排错误 fatal）；
+ * - `WORKFLOW_MAX_CONCURRENCY`：**软节流**（`runWorkflow` 的缺省值 + 滑动窗口排队，**不是**校验闸）——
+ *   调用方传更大的数就照它跑，本仓没有「超 8 报错」这条判据；
+ * - `maxConcurrency < 1`：`runWorkflow` 里 fail loud。
+ */
 export const WORKFLOW_MAX_NODES = 100
 export const WORKFLOW_MAX_CONCURRENCY = 8
 
