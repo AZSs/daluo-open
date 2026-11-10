@@ -35,6 +35,18 @@ export interface 执行选项 {
    * 真会遇到的那条上界；从外面包一层反而造出「评测里有个、产品里没有」的第二套。
    */
   最多轮数?: number
+  /**
+   * 本轮**额外**的环境变量，叠在 `process.env` 之上（同名覆盖）。
+   *
+   * 为什么需要（`G4-56` 消融实验）：要比「自动召回开 / 关」的差，就得让**同一个任务**跑两遍、
+   * 只差一个开关。而 `DALUO_AUTO_RECALL` 这类旋钮只有**环境面**（MCP 与 serve 根本没有 argv），
+   * 所以实验条件只能从 env 进。放在执行器这一层而不是让用例写 shell 前缀：用例是数据，
+   * 不该带宿主 shell 语法；而且 SSH 执行器要把同样的差别搬到远端，那种前缀写在数据里就搬不过去。
+   *
+   * 只对 `DALUO_*` 这类产品旋钮有意义 —— 凭证不该走这里（SSH 有专门的 `环境文件` 通道，
+   * 且那条是 chmod 600 且跑完删掉；从这里过会进命令行，`ps` 可见）。
+   */
+  额外env?: Readonly<Record<string, string>>
 }
 
 export interface 执行器 {
@@ -54,9 +66,27 @@ function 运行参数(提示: string): string[] {
   return ['run', 提示, '--trust', '--output-format', 'json']
 }
 
+/**
+ * 额外 env 的键名守卫：只认 `KEY` 那种标识符形态。
+ *
+ * 为什么**本地模式也判**：只有 SSH 会把 env 拼进命令行（坏键名直接把命令拼坏），本地是给
+ * `spawn` 传对象、坏键最多是无效变量。但同一份实验条件在两种模式下必须给出**同一个答案**——
+ * 本地放过、远端报错，等于「同一个实验在不同机器上不是同一件事」。
+ */
+function 校验额外env(额外: Readonly<Record<string, string>> | undefined): string | undefined {
+  for (const k of Object.keys(额外 ?? {})) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) {
+      return `额外env 的键名不合法：${JSON.stringify(k)}（要形如 DALUO_XXX）`
+    }
+  }
+  return undefined
+}
+
 function 带预算的env(基: NodeJS.ProcessEnv, opts?: 执行选项): NodeJS.ProcessEnv {
-  if (opts?.最多轮数 === undefined) return 基
-  return { ...基, DALUO_SESSION_MAX_TURNS: String(opts.最多轮数) }
+  // 额外 env 先叠、预算后叠：两者撞名时**轮数闸赢** —— 那是防跑飞的硬上界，不该被实验条件盖掉。
+  const 叠: NodeJS.ProcessEnv = { ...基, ...opts?.额外env }
+  if (opts?.最多轮数 === undefined) return 叠
+  return { ...叠, DALUO_SESSION_MAX_TURNS: String(opts.最多轮数) }
 }
 
 /** 跑一个子进程，合并 stdout/stderr，返回退出码（**不抛**：退出码是结果）。 */
@@ -90,6 +120,8 @@ export function 本地执行器(opts: { 命令?: readonly string[] } = {}): 执�
   return {
     名称: `本地命令行（${命令.join(' ')}）`,
     async 跑(工作目录, 提示, o) {
+      const 坏键 = 校验额外env(o?.额外env)
+      if (坏键 !== undefined) return { 退出码: 2, 输出: 坏键, 启动失败: 坏键 }
       return 跑进程(头, [...命令.slice(1), ...运行参数(提示)], {
         cwd: 工作目录,
         env: 带预算的env(process.env, o),
@@ -118,6 +150,8 @@ export function SSH执行器(opts: {
   return {
     名称: `SSH（${opts.主机}）`,
     async 跑(工作目录, 提示, o) {
+      const 坏键 = 校验额外env(o?.额外env)
+      if (坏键 !== undefined) return { 退出码: 2, 输出: 坏键, 启动失败: 坏键 }
       // 远端目录名用本地目录的 basename（含时间戳，天然不重名）。
       const 远端目录 = `${远端根}/${工作目录.replace(/[\\/]+$/, '').split(/[\\/]/).pop() as string}`
       const 远端env = `${远端目录}/.eval-env`
@@ -184,7 +218,14 @@ export function SSH执行器(opts: {
 
       const 预算env = o?.最多轮数 !== undefined ? `DALUO_SESSION_MAX_TURNS=${o.最多轮数} ` : ''
       const 引 = (s: string): string => `"${s.replace(/(["\\$`])/g, '\\$1')}"`
-      const 远端命令 = `set -a; . ${远端env}; set +a; cd ${远端目录} && ${预算env}TMPDIR=${远端tmp} ${opts.二进制} ${运行参数(提示).map(引).join(' ')}`
+      /**
+       * 额外 env 拼在**产品命令之前、凭证之后**（与本地执行器叠 `process.env` 的位置一致）——
+       * 这样「本地怎么叠，远端就怎么叠」，两边只差一个 ssh 前缀。
+       * 值走 `引`（与提示同一个转义）：实验条件里可能有必须引起来的东西，命令拼坏会变成
+       * 一个**静默不生效**的开关，那比报错贵得多。
+       */
+      const 额外 = Object.entries(o?.额外env ?? {}).map(([k, v]) => `${k}=${引(v)} `).join('')
+      const 远端命令 = `set -a; . ${远端env}; set +a; cd ${远端目录} && ${预算env}${额外}TMPDIR=${远端tmp} ${opts.二进制} ${运行参数(提示).map(引).join(' ')}`
       const 跑 = await 跑进程('ssh', [opts.主机, 远端命令])
       // **无论成败**都要把产物拉回来：失败现场（模型改了一半的树、日志）正是要评的东西。
       // 两个 exclude 都是**不该出现在产物面**的东西：

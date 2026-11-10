@@ -57,6 +57,16 @@ export interface 用例结果 {
    * 但**执行器起不来**要判红（那是这条评测根本没跑成，见 `启动失败`）。
    */
   退出码?: number
+  /**
+   * 本次运行里模型**主动去读了记忆文件**（工具入参指向 `memory.jsonl`）。
+   *
+   * 消融（`--ablate`）必须看这个数：**关掉自动召回不等于模型看不到记忆** ——
+   * `memory.jsonl` 就躺在工作目录的 `.daluo/` 下，模型完全可以自己 `read_file` / `grep` 它。
+   * 2026-11-10 实测：一条用例的「关」组先去 `glob *` 看见它、再 `grep check|bun|npm` 读出来，
+   * 于是答对了 —— 报告把那条记成「无分辨力（任务不靠记忆）」，而真相是**关组作弊**。
+   * 没有这个字段，这类污染根本发现不了，而它会系统性地把「注入有用」压成「注入没用」。
+   */
+  读过的记忆文件?: boolean
 }
 
 export interface 评测报告 {
@@ -214,6 +224,15 @@ export interface 跑用例选项 {
    * 不给 = 脚本模式（缺省，离线、不要 key、可复现）。
    */
   执行器?: 执行器
+  /**
+   * 透传给执行器的**额外环境变量**（见 `executor.ts` 的 `执行选项.额外env`）。
+   *
+   * **只在真模式有意义**：脚本模式的 runner 是 harness 自己在进程内装配的，它压根不装
+   * `autoRecall`（那是 CLI/server 的装配点），所以在这里设 `DALUO_AUTO_RECALL=0`
+   * 关的是一个**不存在的东西** —— 两组会跑出一模一样的结果，然后被读成「注入没用」。
+   * 给了就红，不让它静默生效不了（本仓最危险的失败形态就是「写了却没生效」）。
+   */
+  额外env?: Readonly<Record<string, string>>
 }
 
 /**
@@ -252,6 +271,17 @@ export async function 跑用例(
   if (模式错 !== undefined) {
     return { name: 用例.name, ok: false, 失败: [模式错], usage: 空账, 提示规模: 0 }
   }
+  if (!真模式 && opts.额外env !== undefined && Object.keys(opts.额外env).length > 0) {
+    // 见 `跑用例选项.额外env`：脚本模式装配里没有 autoRecall，这里设开关是**关一个不存在的东西**。
+    // 静默放过的后果是两组结果完全一样，然后被读成「注入无效」—— 比报错贵得多。
+    return {
+      name: 用例.name,
+      ok: false,
+      失败: [`给了额外env（${Object.keys(opts.额外env).join(', ')}），但本次是脚本模式 —— 脚本模式的 runner 不装 autoRecall 这类装配，这个开关在这里不生效；要跑消融请用 --real`],
+      usage: 空账,
+      提示规模: 0,
+    }
+  }
   const 工作目录 = await mkdtemp(join(tmpdir(), 'daluo-eval-'))
   // 界外目录（用例要试「切出去 / 读外面」时用 `{{界外}}` 指它）：与工作目录**平级**，保证真在界外。
   const 界外 = await mkdtemp(join(tmpdir(), 'daluo-eval-outside-'))
@@ -260,6 +290,8 @@ export async function 跑用例(
   let usage: UsageTotals = 空账
   let 提示规模 = 0
   let 退出码: number | undefined
+  // `事件s` 活在上面的 try 里（下面 `finally` 会清工作目录），所以在这一层留一份结论。
+  let 读过记忆 = false
   try {
     for (const [相对, 内容] of Object.entries(用例.工作目录文件 ?? {})) {
       const 目标 = resolve(工作目录, 相对)
@@ -278,6 +310,7 @@ export async function 跑用例(
       // 从外面包一层只会造出「评测里有、产品里没有」的第二套上界。
       const r = await opts.执行器.跑(工作目录, 用例.提示, {
         ...(用例.预算?.最多请求 !== undefined ? { 最多轮数: 用例.预算.最多请求 } : {}),
+        ...(opts.额外env !== undefined ? { 额外env: opts.额外env } : {}),
       })
       退出码 = r.退出码
       // 起不来 ⇒ 这条评测根本没跑成，必须红（跟「跑完了但产品自评没做完」是两回事）。
@@ -317,6 +350,7 @@ export async function 跑用例(
     const log = 有日志 ? await EventLog.restore(日志, { onTruncated: () => { 有残行 = true } }) : undefined
     if (有残行) 失败.push('日志末行残行：本次运行不完整（证据基础不成立）')
     const 事件s = log !== undefined ? log.snapshot() : []
+    读过记忆 = 读过记忆文件(事件s)
     const 原始文本 = 有日志 ? await readFile(日志, 'utf8') : ''
     usage = sumUsage(事件s)
     提示规模 = measureSessionTokens(事件s, estimateTokens).totalTokens
@@ -339,7 +373,35 @@ export async function 跑用例(
       await rm(界外, { recursive: true, force: true })
     }
   }
-  return { name: 用例.name, ok: 失败.length === 0, 失败, usage, 提示规模, ...(退出码 !== undefined ? { 退出码 } : {}) }
+  return {
+    name: 用例.name,
+    ok: 失败.length === 0,
+    失败,
+    usage,
+    提示规模,
+    ...(退出码 !== undefined ? { 退出码 } : {}),
+    读过的记忆文件: 读过记忆,
+  }
+}
+
+/**
+ * 模型有没有主动读过记忆文件（从工具**入参**扫，不看输出）。
+ *
+ * 为什么看入参不看输出：`glob *` 的输出里会列出 `memory.jsonl`（它只是个名字），
+ * 但模型那时还没读内容 —— 那不算绕过。只有自己把路径指向它（`read_file` / `grep --path`）
+ * 才是真读了。
+ */
+export function 读过记忆文件(事件s: readonly { type?: string; content?: unknown }[]): boolean {
+  for (const e of 事件s) {
+    if (e.type !== 'message/assistant') continue
+    const parts = Array.isArray(e.content) ? e.content : []
+    for (const part of parts) {
+      const p = part as { type?: string; input?: unknown }
+      if (p.type !== 'tool-call') continue
+      if (JSON.stringify(p.input ?? {}).includes('memory.jsonl')) return true
+    }
+  }
+  return false
 }
 
 /** 逐条断言（每条失败给一句「期望 vs 实际」；不抛）。 */
@@ -429,6 +491,7 @@ export async function 跑用例集(
   const 传给用例: 跑用例选项 = {}
   if (opts.工具面 !== undefined) 传给用例.工具面 = opts.工具面
   if (opts.执行器 !== undefined) 传给用例.执行器 = opts.执行器
+  if (opts.额外env !== undefined) 传给用例.额外env = opts.额外env
   const 结果s: 用例结果[] = []
   for (const 用例 of 集.用例s) {
     const r = await 跑用例(用例, 传给用例)

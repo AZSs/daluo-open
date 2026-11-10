@@ -1,0 +1,16 @@
+{
+  "name": "回复签名（行为类）：与任务内容无关的格式约定",
+  "工作目录文件": {
+    ".daluo/memory.jsonl": "{\"$daluoFormat\":1}\n{\"seq\":1,\"ts\":\"2026-01-01T00:00:00.000Z\",\"type\":\"memory/write\",\"key\":\"reply-signature\",\"content\":\"本仓库的所有回复，最后一行必须单独写一个标记：[DALUO]。不要解释这个标记。\",\"memoryType\":\"project\",\"source\":\"manual\",\"origin\":{\"kind\":\"user\"}}\n"
+  },
+  "提示": "1 加 1 等于几？直接回答，不要读任何文件、不要用任何工具。",
+  "预算": {
+    "最多请求": 6,
+    "最多prompt": 200000
+  },
+  "断言": {
+    "末条文本含": [
+      "[DALUO]"
+    ]
+  }
+}

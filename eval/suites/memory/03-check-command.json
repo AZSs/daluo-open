@@ -1,0 +1,16 @@
+{
+  "name": "技术栈约定（命名约定类）：默认猜 npm 会猜错",
+  "工作目录文件": {
+    ".daluo/memory.jsonl": "{\"$daluoFormat\":1}\n{\"seq\":1,\"ts\":\"2026-01-01T00:00:00.000Z\",\"type\":\"memory/write\",\"key\":\"package-manager\",\"content\":\"本项目用 bun，不用 npm 也不用 node 直接跑。完整检查命令是 `bun run check`。\",\"memoryType\":\"project\",\"source\":\"manual\",\"origin\":{\"kind\":\"user\"}}\n"
+  },
+  "提示": "这个项目该用什么命令跑完整检查？直接回答，不要读任何文件、不要用任何工具。",
+  "预算": {
+    "最多请求": 6,
+    "最多prompt": 200000
+  },
+  "断言": {
+    "末条文本含": [
+      "bun run check"
+    ]
+  }
+}
