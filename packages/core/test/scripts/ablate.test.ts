@@ -63,13 +63,14 @@ describe('判分辨力：关组绕过开关读了记忆', () => {
 
 describe('读过记忆文件：看入参，不看输出', () => {
   const 调用 = (input: unknown) => [{ type: 'message/assistant', content: [{ type: 'tool-call', input }] }]
+  const 名 = 'memory.jsonl'
 
   it('read_file 的 path 指向 memory.jsonl ⇒ 读了', () => {
-    expect(读过记忆文件(调用({ path: '/tmp/x/.daluo/memory.jsonl' }))).toBe(true)
+    expect(读过记忆文件(调用({ path: '/tmp/x/.daluo/memory.jsonl' }), 名)).toBe(true)
   })
 
   it('grep 的 path 指向 memory.jsonl ⇒ 读了', () => {
-    expect(读过记忆文件(调用({ pattern: 'check|bun', path: '.daluo/memory.jsonl' }))).toBe(true)
+    expect(读过记忆文件(调用({ pattern: 'check|bun', path: '.daluo/memory.jsonl' }), 名)).toBe(true)
   })
 
   it('★ 只在 glob 的**输出**里列出它 ⇒ 没读（那时还只是看见个名字）', () => {
@@ -77,11 +78,18 @@ describe('读过记忆文件：看入参，不看输出', () => {
       { type: 'message/assistant', content: [{ type: 'tool-call', input: { pattern: '*' } }] },
       { type: 'tool/result', content: undefined, output: { files: ['.daluo/memory.jsonl'] } },
     ]
-    expect(读过记忆文件(事件s)).toBe(false)
+    expect(读过记忆文件(事件s, 名)).toBe(false)
   })
 
   it('没有任何工具调用 ⇒ 没读', () => {
-    expect(读过记忆文件([{ type: 'message/assistant', content: [{ type: 'text', text: '好' }] }])).toBe(false)
+    expect(读过记忆文件([{ type: 'message/assistant', content: [{ type: 'text', text: '好' }] }], 名)).toBe(false)
+  })
+
+  it('★ 文件名是入参不是写死的（产品改名时这个检测不该静默失效）', () => {
+    // 写死 `memory.jsonl` 的话，记忆文件一改名，这个检测永远返回 false ⇒
+    // 「污染」静默变成「无分辨力」，而报告看起来完全正常。
+    expect(读过记忆文件(调用({ path: '/tmp/x/.daluo/知识库.jsonl' }), '知识库.jsonl')).toBe(true)
+    expect(读过记忆文件(调用({ path: '/tmp/x/.daluo/知识库.jsonl' }), 名)).toBe(false)
   })
 })
 

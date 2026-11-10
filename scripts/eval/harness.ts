@@ -17,7 +17,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { exec } from 'node:child_process'
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve, basename } from 'node:path'
 
 import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../packages/core/src/agent/runner.ts'
@@ -25,6 +25,7 @@ import { createPolicy } from '../../packages/core/src/agent/policy.ts'
 import { daluoTools } from '../../packages/core/src/agent/tools/index.ts'
 import { LlmClient, type LlmToolCall } from '../../packages/core/src/llm/client.ts'
 import { EventLog } from '../../packages/core/src/session/event-log.ts'
+import { projectMemoryFile } from '../../packages/core/src/session/project-paths.ts'
 import { measureSessionTokens } from '../../packages/core/src/session/token-meter.ts'
 import { sumUsage, type UsageTotals } from '../../packages/core/src/session/usage.ts'
 import { estimateTokens } from '../../packages/core/src/session/context-budget.ts'
@@ -350,7 +351,7 @@ export async function 跑用例(
     const log = 有日志 ? await EventLog.restore(日志, { onTruncated: () => { 有残行 = true } }) : undefined
     if (有残行) 失败.push('日志末行残行：本次运行不完整（证据基础不成立）')
     const 事件s = log !== undefined ? log.snapshot() : []
-    读过记忆 = 读过记忆文件(事件s)
+    读过记忆 = 读过记忆文件(事件s, basename(projectMemoryFile(工作目录, { create: false })))
     const 原始文本 = 有日志 ? await readFile(日志, 'utf8') : ''
     usage = sumUsage(事件s)
     提示规模 = measureSessionTokens(事件s, estimateTokens).totalTokens
@@ -390,15 +391,22 @@ export async function 跑用例(
  * 为什么看入参不看输出：`glob *` 的输出里会列出 `memory.jsonl`（它只是个名字），
  * 但模型那时还没读内容 —— 那不算绕过。只有自己把路径指向它（`read_file` / `grep --path`）
  * 才是真读了。
+ *
+ * `记忆文件名` **必须由调用方从产品那份算**（`projectMemoryFile`），不在这里写死：记忆文件
+ * 哪天改名，写死的那份会让这个检测永远返回 `false` —— 于是「污染」静默变成「无分辨力」，
+ * 而报告看起来完全正常。这是本仓「同一概念不许有第二份表达式」的直接后果。
  */
-export function 读过记忆文件(事件s: readonly { type?: string; content?: unknown }[]): boolean {
+export function 读过记忆文件(
+  事件s: readonly { type?: string; content?: unknown }[],
+  记忆文件名: string,
+): boolean {
   for (const e of 事件s) {
     if (e.type !== 'message/assistant') continue
     const parts = Array.isArray(e.content) ? e.content : []
     for (const part of parts) {
       const p = part as { type?: string; input?: unknown }
       if (p.type !== 'tool-call') continue
-      if (JSON.stringify(p.input ?? {}).includes('memory.jsonl')) return true
+      if (JSON.stringify(p.input ?? {}).includes(记忆文件名)) return true
     }
   }
   return false
