@@ -121,14 +121,31 @@ export function SSH执行器(opts: {
       // 远端目录名用本地目录的 basename（含时间戳，天然不重名）。
       const 远端目录 = `${远端根}/${工作目录.replace(/[\\/]+$/, '').split(/[\\/]/).pop() as string}`
       const 远端env = `${远端目录}/.eval-env`
-      // 清理远端（凭证 + 工作副本都删）。本地目录保留 —— 断言还要读它。
-      // 每条失败路径都要调它：否则凭证会留在远端。
-      const 清远端 = async (): Promise<void> => { await 跑进程('ssh', [opts.主机, `rm -rf ${远端目录}`]) }
-
       const 前置 = await 跑进程('ssh', [opts.主机, `mkdir -p ${远端目录}`])
       if (前置.退出码 !== 0) {
         return { 退出码: 前置.退出码, 输出: `ssh 建目录失败：${前置.输出}`, 启动失败: `ssh ${opts.主机} 连不上：${前置.输出.trim()}` }
       }
+      /**
+       * `daluo run --trust` 会往远端 `~/.config/daluo/config.json` 写 `trustedDirs`（指向本轮的
+       * 临时目录）。跑完那份配置就指向一个已删的路径 —— 每跑一条用例攒一条，脏。
+       *
+       * 但**不能无脑删**：远端可能本来就有一份用户的配置。所以跑前记一次「本来有没有」，
+       * 跑完只在**本来没有**时把它还原成没有（删掉我们造的那一个文件 + 空目录）。
+       */
+      const 本有配置 = (await 跑进程('ssh', [opts.主机, 'test -f ~/.config/daluo/config.json && echo yes || echo no']))
+        .输出.includes('yes')
+      // 清理远端：凭证 + 工作副本 + 本轮造的配置 + 空的工作根。
+      // **每条失败路径都要调它**，否则凭证会留在远端。
+      const 清远端 = async (): Promise<void> => {
+        const 步 = [
+          ...(本有配置 ? [] : ['rm -f ~/.config/daluo/config.json', 'rmdir ~/.config/daluo 2>/dev/null || true']),
+          `rm -rf ${远端目录}`,
+          `rmdir ${远端根} 2>/dev/null || true`,
+          'true',
+        ]
+        await 跑进程('ssh', [opts.主机, 步.join('; ')])
+      }
+
       // 工作目录内容上去（--delete：本地是权威，免得上一轮的残留污染本轮）。
       const 上去 = await 跑进程('rsync', ['-az', '--delete', `${工作目录}/`, `${opts.主机}:${远端目录}/`])
       if (上去.退出码 !== 0) {
