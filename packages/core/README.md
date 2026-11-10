@@ -111,6 +111,29 @@ off()
 
 订一次、跨多次 `run()` 都收得到；事件与落盘日志那一行**同源**（不是第二套编码）。
 
+## 读因果树：一次 run 里到底发生了什么
+
+日志是平的（append-only），`buildTraceTree` 把它派生成 `run → 工具批次 / 子代理 / 工作流` 的树：
+
+```js
+import { buildTraceTree, loadEvents } from '@daluo/core'
+
+const events = await loadEvents(logFile)     // SessionEvent[]
+const tree = buildTraceTree(events)
+
+for (const run of tree.runs) {
+  console.log(run.fromSeq, '→', run.toSeq, run.status)   // 首条 user 消息开一 run
+  for (const child of run.children) {
+    console.log(' ', child.kind, child.name, child.status, child.evidence)
+  }
+}
+```
+
+- 每条边带 `evidence`：`data` = 事件里真有引用字段，`seq` = 只能按 append 顺序推断。
+  **把这两种分开呈现**——别把推断说成实测。
+- 没有收尾事件的 span 是 `unfinished`，不是 `failed`：不拿「下一条同类事件」当收尾。
+- 与 CLI 的 `daluo log --tree` 是**同一份实现**（不是两套推导）。
+
 ## 配置
 
 `loadLlmConfig(env)` 从环境变量解析，缺项直接抛错（不猜）：

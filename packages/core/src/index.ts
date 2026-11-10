@@ -47,6 +47,13 @@ export type { FoldedAssistantMessage, FoldedSession, FoldedTeam, FoldedUserMessa
 export { buildThread } from './session/thread.ts'
 export type { ThreadInboxItem, ThreadToolCall, ThreadTurn, ThreadView } from './session/thread.ts'
 
+// ── 因果树（事件 → span 树；RCA / 可视化消费） ──
+// 与 fold/thread 同一批事件的第三种派生。判据①：宿主拿 `loadEvents` + 子代理/工具事件做根因分析
+// 绕不开它——不给这层，嵌入方只能自己重写一份上游追踪（第二份口径、与 cli `daluo log --tree` 打架）。
+// `TraceEvidence`（`data` 事件自带 / `seq` 由序号推断）必须一起给：宿主得能把「实测」与「推断」分开呈现。
+export { buildTraceTree } from './session/trace-tree.ts'
+export type { TraceEvidence, TraceSpan, TraceSpanKind, TraceStatus, TraceTree } from './session/trace-tree.ts'
+
 // ── 会话存储（append-only JSONL） ──
 // 写走 EventLog、读走 loadEvents；格式版本与 torn-tail 信息是消费者必须能看到的。
 // ── 宿主斜杠命令（spec/commands.md）──

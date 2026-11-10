@@ -12,6 +12,12 @@
   宿主想「存一套编排、下次会话按名字复用」只能靠模型调工具、或自己拼那个文件（绕过校验）。现在
   `define` / `remove` / `list` / `get` 四个方法直接可用，校验与 fold 与内部面**同一份实现**。
   执行不在这一层：跑流程仍走会话里的模型或 `daluo run --workflow <name>`。
+- **`buildTraceTree` 进策展面：宿主可以直接读因果树**（新增 6 个策展符号）。它此前只在
+  `@daluo/core/internal`——而 `internal` 不进发布物（`build-sdk.ts` 只打 `index.ts` 一个入口，
+  dist 里没有 `internal.js`，`exports` 也不登记它），所以 npm 装出来的包里根本 import 不到。
+  现在 `loadEvents` / `foldSession` / `buildTraceTree` 三件同一批事件上的派生都在策展面，
+  宿主做 RCA / 会话可视化不必自己重写一份上游追踪。`TraceEvidence`（`data` 事件自带 /
+  `seq` 由序号推断）一起给，消费方能把「实测」与「推断」分开呈现。
 - **`daluo --version` / `-V`**：打印 `daluo <version>` 后 exit 0，不触发凭证引导。此前
   `daluo --version` 落「未知命令 · --version」exit 42——装完没法核对版本号（0.1.4 真实安装实测）。
 - **`daluo --help` / `-h`**：把用法打到 **stdout** 后 exit 0（显式求助不是错误；此前 `--help`
