@@ -1,6 +1,16 @@
 # 大罗（daluo）
 
-自研 agent 产品：事件溯源内核 + 完整 CLI。
+一个跑在终端里的编程 agent。内核**事件溯源**——一次会话就是一条 append-only 的 JSONL 事件流，
+可恢复、可续跑、崩溃不丢；同一内核既驱动 CLI/TUI，也以 SDK 形式发布。
+
+## 为什么
+
+大多数 agent 把会话存在内存里，进程一退上下文就没了。daluo 把会话的每一步（用户输入、模型回复、
+工具调用与结果、权限决策、预算扣减）都写成事件落盘，于是：
+
+- **可续跑**：`--resume` 接上任意历史会话，断线、换机器、隔天继续都不丢上下文。
+- **可审计**：盘上的事件流就是唯一真相，事后能逐条回答「它在什么时候读了哪个文件、跑了哪条命令、被哪条规则拦下」。
+- **可重放**：评测与回归跑的是同一份事件流，不靠模型的自我汇报。
 
 ## 安装
 
@@ -11,41 +21,24 @@ npx @daluo/cli         # 或者不装，直接用
 
 需要 **Node.js ≥ 22.18**。
 
-"> 首次安装可能看到 `npm warn allow-scripts` —— 那是 npm 11 的默认安全策略（不自动跑依赖的安装脚本）。终端的真 PTY 会在首次使用时自己补 `spawn-helper` 执行位；只读安装下会降级成管道档，不会崩。
+> 首次安装可能看到 `npm warn allow-scripts`——那是 npm 11 的默认安全策略（不自动跑依赖的安装脚本）。
+> 终端的真 PTY 会在首次使用时自己补 `spawn-helper` 执行位；只读安装下会降级成管道档，不会崩。
 
 **容器 / CI 里跑（不装原生依赖）**：
 
 ```bash
-# 不要写 `npm i -g @daluo/cli --omit=optional`：npm 11 的**全局模式会忽略 --omit**
+# 不要写 `npm i -g @daluo/cli --omit=optional`：npm 11 的全局模式会忽略 --omit
 #（实测 11.17.0：node-pty 照样装进来，仍要编译链）。用 --prefix 走本地安装 + 软链：
 npm install --prefix /opt/daluo @daluo/cli --omit=optional --no-fund --no-audit
 ln -s /opt/daluo/node_modules/.bin/daluo /usr/local/bin/daluo
 ```
 
-`node-pty`（真 PTY）与 `@trycua/cua-driver`（computer-use）是**可选依赖**：前者在 linux 上没有预编译包，
-装它必然要走 node-gyp（python + 编译链）。上面这条装出来约 51M（全局不带 omit 是 167M），这两项缺席的代价
-只是终端面板降级成管道档、computer-use 不可用，其余功能照常。两条要一起记住：**npm 默认会装
-optionalDependencies**，而 **`-g` 会忽略 `--omit=optional`** —— 想瘦就必须用 `--prefix`；
-`daluo doctor` 的第 ⑧ 项会如实报告它们在不在（缺失是 `⚠` 不是故障）。
+`node-pty`（真 PTY）与 `@trycua/cua-driver`（computer-use）是可选依赖：前者在 linux 上没有预编译包，
+装它必然要走 node-gyp（python + 编译链）。上面这条装出来约 51M（全局不带 omit 是 167M），
+两项缺席的代价只是终端面板降级成管道档、computer-use 不可用，其余功能照常。
 
-## 作为 SDK 使用
-
-```bash
-npm i @daluo/core
-```
-
-`@daluo/core` 是同一个内核的库形态 —— 会话工厂 + 工具装配 + 事件订阅，三行起跑：
-
-```js
-import { Context, createAgentSession, LlmClient, loadLlmConfig } from '@daluo/core'
-
-const llm = new LlmClient(loadLlmConfig(process.env))
-const session = createAgentSession({ llm, decision: new Context() })
-const out = await session.run('用一句话介绍你自己')
-console.log(out.reply)
-```
-
-完整用法（带工具、文件会话、事件订阅）见 [`packages/core/README.md`](packages/core/README.md)。
+两条要一起记住：**npm 默认会装 optionalDependencies**，而 **`-g` 会忽略 `--omit=optional`**——
+想瘦就必须用 `--prefix`。`daluo doctor` 的第 ⑧ 项会如实报告它们在不在（缺失是 `⚠` 不是故障）。
 
 ## 快速开始
 
@@ -53,10 +46,12 @@ console.log(out.reply)
 daluo config              # 配置 LLM 凭证（首次运行也会自动引导）
 daluo run "写一个快排"     # 单次执行
 daluo chat                # 交互式会话（可续跑）
+daluo tui                 # 终端面板
 daluo ls                  # 列出历史会话
 ```
 
-首次运行 `run` / `chat` / `tui` 时，若还没配凭证，daluo 会**引导你填三项**并写入用户级配置——配一次，之后所有项目通用。
+首次运行 `run` / `chat` / `tui` 时，若还没配凭证，daluo 会引导你填三项并写入用户级配置——
+配一次，之后所有项目通用。
 
 ## 配置
 
@@ -65,7 +60,7 @@ daluo ls                  # 列出历史会话
 | 优先级 | 位置 | 用途 |
 |---|---|---|
 | 1 | 环境变量 | CI / 临时覆盖 |
-| 2 | `~/.config/daluo/config.json`（`daluo config` 写入） | **配一次，到处能用** |
+| 2 | `~/.config/daluo/config.json`（`daluo config` 写入） | 配一次，到处能用 |
 | 3 | 项目根 `.env` | 项目专属配置 |
 
 需要三项：
@@ -91,19 +86,43 @@ DALUO_LLM_MODEL=deepseek-chat
 
 ## 命令
 
+**日常**
+
 ```
 daluo run "<prompt>"              单次执行
       [--resume <会话文件>]        续跑既有会话
       [--stream]                  流式输出
-daluo chat                        交互式会话
-      [--resume <会话文件>]        续跑
-      [--no-stream]               关闭流式（默认开）
+      [--trust]                   信任当前目录、跳过确认（CI 用）
+      [--plan]                    只要计划：只读探索后提交计划即收尾，不改码
+      [--output-format text|json|stream-json]
+daluo chat                        交互式会话（--resume 续跑）
 daluo tui ["<prompt>"]            终端面板（无 prompt 则进交互面板）
-daluo ls                          列出历史会话（输出可直接喂 --resume）
+daluo ls [--archived]             列出历史会话（输出可直接喂 --resume）
 daluo config                      配置 LLM 凭证
+daluo doctor                      环境健康检查（只读、无需凭证）
 ```
 
-会话中按 **Ctrl-C** 中断当前回合（再按一次退出）。
+**检视与运维**
+
+```
+daluo log [<会话>]                会话日志尾部检视 / 原样导出 / 修复账
+daluo usage [<会话>]              token 用量
+daluo session <rename|fork|summarize|revert|import|archive|unarchive>
+daluo rewind [ls|to <hash>]       文件快照列表 / 回退
+daluo gc [--apply]                回收 .daluo/ 里的派生物（缺省只看不动）
+daluo worktree <ls|create|reset|remove>   并行隔离的工作树
+```
+
+**集成**
+
+```
+daluo mcp                         作为 MCP server 暴露工具面（stdio）
+daluo serve [port]                起本机 HTTP 服务（只绑 loopback）
+daluo tools [--json]              工具目录导出（真实装配面）
+daluo auth <ls|grant|revoke|clear>   授权总览与逐项撤销
+```
+
+完整列表见 `daluo --help`。会话中按 **Ctrl-C** 中断当前回合（再按一次退出）。
 
 ## 能力
 
@@ -115,16 +134,38 @@ daluo config                      配置 LLM 凭证
 - **权限**：profile 三档 + bash 规则 DSL + OS 沙箱 + Guardian LLM 审查 + 运行时升级
 - **会话**：JSONL append-only 事件日志（可恢复、可续跑、崩溃容忍）
 
+## 作为 SDK
+
+```bash
+npm i @daluo/core
+```
+
+`@daluo/core` 是同一个内核的库形态——会话工厂 + 工具装配 + 事件订阅，三行起跑：
+
+```js
+import { Context, createAgentSession, LlmClient, loadLlmConfig } from '@daluo/core'
+
+const llm = new LlmClient(loadLlmConfig(process.env))
+const session = createAgentSession({ llm, decision: new Context() })
+const out = await session.run('用一句话介绍你自己')
+console.log(out.reply)
+```
+
+完整用法（带工具、文件会话、事件订阅）见 [`packages/core/README.md`](packages/core/README.md)。
+
 ## 开发
 
 ```bash
 npm install            # 安装依赖
 npm run build          # 构建 CLI（产出 packages/cli/dist/run.js）
 npm link packages/cli  # 本地全局可用 `daluo`
-npm run check          # typecheck + 可擦除语法 + 嵌入模板反引号 + 文档站 + 全量测试
-npm test               # 仅测试
-npm run build          # 构建 CLI
+npm test               # 测试
+npm run check          # typecheck + 语法 + 文档站 + 全量测试（提交前必跑）
 npm run verify:install # 验证发布包真装真跑
 ```
 
-设计与决策记录见 `spec/`（`spec/tech-stack.md` 是选型总览，`spec/roadmap.md` 是路线图）。
+设计与决策记录在 `spec/`：`spec/tech-stack.md` 是选型总览，`spec/roadmap.md` 是路线图。
+
+## 许可证
+
+MIT，见 [LICENSE](LICENSE)。
