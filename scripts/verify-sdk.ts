@@ -176,65 +176,22 @@ console.log('导出数=' + Object.keys(m).length + ' engines=' + meta.engines.no
     })
     console.log(`  运行时 import 通过（${runtimeOut.trim()}，抽查 ${REQUIRED_EXPORTS.length} 个具名导出）`)
 
-    // ⑥b 真 PTY：客户装完，**终端还能不能起**（2026-10-21 补）。
-    // 背景：node-pty 上游 tarball 里 `spawn-helper` 就是 644，靠它自己的 postinstall 补 +x；
-    // 而 npm 11 的 allow-scripts **默认不跑 install 脚本**（`npm i` 只打印一行 warn）。不自己补执行位，
-    // 首次 `pty.spawn` 就是 `posix_spawnp failed`——「能 import」离「能用」差的就是这一步。
-    // core 在 `loadPty` 里自己做 best-effort chmod；**这条判据就是钉它真生效**。
-    // 判据要求落到 **PTY 档**（不是管道档）：临时 consumer 目录可写，自愈应当成功；只读安装
-    // （全局 npm 等）退化成管道是设计行为，不在本闸覆盖范围。
-    if (process.platform === 'win32') {
-      console.log('  真 PTY 探针：win32 跳过（node-pty 走 conpty，无 spawn-helper 执行位这档事；本仓无 Windows CI 证据）')
-    } else {
-      writeFileSync(
-        join(consumerDir, 'pty-probe.mjs'),
-        `const { createRequire } = await import('node:module')
-const { TerminalSession } = await import('${manifest.name}')
-const s = await TerminalSession.create({ id: 'probe', shell: '/bin/bash', cols: 80, rows: 24 })
-const pty = s.screenView() !== null
-let hit = false
-try {
-  s.write('echo PROBE-PTY-OK\\n')
-  const t0 = Date.now()
-  while (Date.now() - t0 < 15000) {
-    if (s.read({ count: 50 }).text.includes('PROBE-PTY-OK')) { hit = true; break }
-    await new Promise((r) => setTimeout(r, 200))
-  }
-} finally { await s.dispose() }
-if (!pty) {
-  // 两种原因分开报（2026-10-23）：'执行位没补上' 与 '模块根本没装' 的下一步动作完全不同
-  // （前者重装/自查 chmod，后者是**发布物 manifest 少声明**——issue #10 那次就是把 node-pty
-  // 挪进 optionalDependencies 而 dist manifest 没抄，探针只说'执行位'，把排查带偏了一轮）。
-  let 装了 = true
-  try { createRequire(import.meta.url).resolve('node-pty') } catch { 装了 = false }
-  console.error(装了
-    ? '落到管道档（PTY 没起来：spawn-helper 执行位没补上）'
-    : '落到管道档（node-pty 不在：发布 manifest 的 optionalDependencies 漏抄了？见 build-sdk 的 发布manifestOf）')
-  process.exit(6)
-}
-if (!hit) { console.error('PTY 起来了但命令没有输出'); process.exit(7) }
-console.log('真 PTY 起来且命令有输出')`,
-      )
-      try {
-        const ptyOut = execFileSync(process.execPath, [join(consumerDir, 'pty-probe.mjs')], {
-          cwd: consumerDir,
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'pipe'],
-          // cleanEnv 会摘掉 HOME/PATH：交互式 bash 两样都要（没有 HOME 时它会抱怨且提示符异常）
-          env: { ...cleanEnv(), PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: consumerDir, SHELL: '/bin/bash' },
-          timeout: 120_000,
-        })
-        console.log(`  ${ptyOut.trim()}`)
-      } catch (error) {
-        const e = error as { stderr?: unknown; stdout?: unknown }
-        throw new Error(`真 PTY 探针失败（客户装完终端用不了）：\n${String(e.stderr ?? '')}\n${String(e.stdout ?? '')}`.slice(0, 1500))
+    // ⑥b 终端真 PTY 探针已**移出本闸**（2026-11-10）：终端能力随内核边界收敛搬到 `@daluo/terminal`
+    // （`private`），`@daluo/core` 的发布物不再声明 node-pty，公开面也没有 `TerminalSession`。
+    // PTY 的客户侧验证归 `@daluo/cli`——verify-install 断言发布 manifest **真声明**了两个原生可选
+    // 依赖（issue #10 的根因：manifest 与 esbuild external 两份清单漏抄 ⇒ 客户静默降级），
+    // 真 spawn 由 TUI e2e 覆盖。这里只钉住反方向：**core 别再声明终端依赖**——
+    // 否则客户会白装 40M，而核心包里一个对应能力都拿不到。
+    for (const 不该有 of ['node-pty', '@trycua/cua-driver']) {
+      if (((manifest.optionalDependencies ?? {}) as Record<string, string>)[不该有] !== undefined) {
+        throw new Error(`@daluo/core 又声明了 ${不该有}：终端能力已拆到 @daluo/terminal，客户装了也没有对应用法`)
       }
     }
 
     /**
-     * ⑥c **瘦安装**（`--omit=optional`）：issue #10 的立身之本——没有原生依赖也**能装能跑**，
-     * 降的只是能力（终端退成管道档），不是「装不上」或「一用就崩」。
-     * 与 ⑥b 是一对：那边钉「普通客户终端起来」，这边钉「瘦装客户不会崩」。
+     * ⑥c **瘦安装**（`--omit=optional`）：core 已没有 optional 依赖（终端/computer-use 都拆走了），
+     * 瘦装与普通装应当等价——这条钉住「瘦装也真的能 import、导出面不缩水」。
+     * issue #10 那条「终端降级但不崩」的原意已随终端能力迁到 `@daluo/cli`（见 ⑥b 的说明）。
      */
     const 瘦consumer = mkdtempSync(join(tmpdir(), 'daluo-sdk-slim-'))
     mkdirSync(join(瘦consumer, 'node_modules'), { recursive: true })
@@ -245,12 +202,11 @@ console.log('真 PTY 起来且命令有输出')`,
     runNpm(['install', '--no-audit', '--no-fund', '--package-lock=false', '--omit=optional'], 瘦consumer)
     writeFileSync(
       join(瘦consumer, 'slim-probe.mjs'),
-      `const { TerminalSession } = await import('${manifest.name}')
-const s = await TerminalSession.create({ id: 'slim', shell: '/bin/bash', cols: 80, rows: 24 })
-const pty = s.screenView() !== null
-await s.dispose()
-if (pty) { console.error('瘦安装竟然起了 PTY：--omit=optional 没生效？'); process.exit(8) }
-console.log('瘦安装：能 import 且终端如实降级到管道档（不抛）')`,
+      `const m = await import('${manifest.name}')
+const 数 = Object.keys(m).length
+if (typeof m.AgentRunner !== 'function') { console.error('瘦安装后 AgentRunner 不可用'); process.exit(8) }
+if (数 < 100) { console.error('瘦安装后导出面缩水：' + 数); process.exit(8) }
+console.log('瘦安装：能 import，导出面 ' + 数 + ' 个（与普通装一致）')`,
     )
     console.log(`  ${execFileSync(process.execPath, [join(瘦consumer, 'slim-probe.mjs')], {
       cwd: 瘦consumer, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],

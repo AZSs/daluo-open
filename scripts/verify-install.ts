@@ -38,7 +38,12 @@ function main(): void {
 
     // ② 从 tarball 内部读 manifest（不是读 checkout）
     const manifestRaw = tarIn(['-xOzf', tarball, 'package/package.json'])
-    const manifest = JSON.parse(manifestRaw) as { name: string; version: string; bin?: Record<string, string> }
+    const manifest = JSON.parse(manifestRaw) as {
+      name: string
+      version: string
+      bin?: Record<string, string>
+      optionalDependencies?: Record<string, string>
+    }
     const binPath = manifest.bin?.daluo
     if (!binPath) throw new Error('tarball 的 package.json 缺 bin.daluo')
 
@@ -56,15 +61,24 @@ function main(): void {
     // README 是 npm 包页的第一屏：缺了客户看到的是一片空白（2026-10-21 才知道 core 那份一直是空的）。
     if (!files.includes('package/README.md')) throw new Error('tarball 缺 README.md（npm 包页会是空白）')
 
-    // ④ 页面资源必须在包里（2026-09-21 起 dist 不再自足：serve 的页面与 run.js **同级**读它们
-    // ——bundle 会把目录拍平，别写成 dist/ui/）。
-    // 漏拷不会让构建失败、也不会让 `ls` 那条真跑失败——只让页面白屏，所以在这里钉住。
-    const 资源 = ['page.css', 'page.js'].map((n) => `package/dist/${n}`)
-    const 缺的 = 资源.filter((a) => !files.includes(a))
-    if (缺的.length > 0) throw new Error(`tarball 缺页面资源（serve 的页面会起不来）：\n  ${缺的.join('\n  ')}`)
-
-    // ④ 前端产物检查已移除（2026-11-03：Web 前端源码删除，转入 dsh 源码重构）。
-    // 重构落地后按原口径恢复：`dist/ui-web/index.html` + `assets/*.js` 必须进 tarball，且外壳引用 `/assets/`。
+    // ④ Web 页面资源必须在包里。**形态按 2026-11-10 的实况**（`598717c9` 之后页面由
+    // `dist/ui-web/` 承载：`run.js` 同级的 `ui-web/`，静态资源在 `assets/` 下带 hash）。
+    // 旧口径 `dist/page.js` / `page.css`（2026-09-21 的单文件形态）已不存在——它会让发版卡在
+    // 「tarball 缺页面资源」，而真实产物三件都在。漏拷的症状是 `daluo serve` 白屏、构建期看不出来，
+    // 所以钉住「入口 + 带 hash 的 js/css + 外壳真引用 /assets/」三件。
+    const 页面 = files.filter((f) => f.startsWith('package/dist/ui-web/'))
+    if (!页面.includes('package/dist/ui-web/index.html')) {
+      throw new Error(`tarball 缺 Web 入口页（dist/ui-web/index.html）——daluo serve 会 404`)
+    }
+    for (const 后缀 of ['.js', '.css'] as const) {
+      if (!页面.some((f) => f.startsWith('package/dist/ui-web/assets/') && f.endsWith(后缀))) {
+        throw new Error(`tarball 缺 dist/ui-web/assets/*${后缀}（页面会白屏）`)
+      }
+    }
+    const 外壳 = tarIn(['-xOzf', tarball, 'package/dist/ui-web/index.html'])
+    if (!外壳.includes('/assets/')) {
+      throw new Error('dist/ui-web/index.html 没有引用 /assets/：打包态的静态路由与它不同源，页面一定 404')
+    }
     // ⑤ 仓库外一次性 consumer：用 file: 指向本地 tarball（其余依赖走 registry）
     mkdirSync(join(consumerDir, 'node_modules'), { recursive: true })
     writeFileSync(
@@ -80,6 +94,17 @@ function main(): void {
      * 不看文件在不在，「装包验证通过」会一直绿着骗人。
      */
     const 原生可选依赖 = ['node-pty', '@trycua/cua-driver'] as const
+    /**
+     * ⑤a 反面的那条：普通装必须**装得到**这两个（GitHub issue #10）。它们只在
+     * `optionalDependencies` 里，而发布 manifest 与 esbuild 的 external 是两份清单——任何一份漏抄，
+     * 客户装完终端就**静默**降级到管道档（装得上、跑得动、只是能力少三样）。
+     * 直接对 tarball 内的 manifest 断言，不额外装一遍 130M。
+     */
+    const 声明了 = (manifest.optionalDependencies ?? {}) as Record<string, string>
+    const 缺声明 = 原生可选依赖.filter((名) => 声明了[名] === undefined)
+    if (缺声明.length > 0) {
+      throw new Error(`发布 manifest 没声明原生可选依赖（${缺声明.join('、')}）：客户装完终端会静默降级到管道档`)
+    }
     const 漏进来的 = 原生可选依赖.filter((名) =>
       [join(consumerDir, 'node_modules', 名), join(consumerDir, 'node_modules', '@daluo', 'cli', 'node_modules', 名)].some((处) => existsSync(处)),
     )
