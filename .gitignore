@@ -27,6 +27,10 @@ dist/
 # 与上面同一条教训：整仓克隆动辄数千文件，必须整目录隔离，否则 `git add -A` 会把它吞进本仓提交
 .scratch/dsh-latest/
 
+# archify skill 的图表产物（本机工具生成，每次一个新时间戳目录，不是本仓内容）——2026-11-10
+# 同理于下面的 .workbuddy / .codemap：不堵入口，下次跑技能又会堆回一堆 `??`
+.archify/
+
 # ZCode 客户端的 plan 模式产物（本机工具生成，不是本仓内容）——2026-09-15
 .zcode/
 .codemap/
