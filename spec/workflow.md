@@ -588,12 +588,25 @@ diff/渲染要稳定），`get` 未注册回 `undefined`（与 `list` 一致：�
 在此处加 `run()` 就要连带背上子代理装配与事件记账，那是**产品装配**（`setupSession` 的职责），
 不是契约——同 `spec/embedding-sdk.md` 的 Out of Scope。
 
-**cwd 口径（已知裂缝，如实记）**：注册表位置由 `createWorkflowRegistry({ cwd })` 定，会话侧
-`workflow` 工具的位置由 `RunInput.env.cwd` 定（`runner.ts` 装配时刻算，缺省都是 `process.cwd()`）。
-两者**必须一致**，否则宿主会「注册了、模型却说找不到」。`env` 经 `SessionRunOptions` 透传
-（`Omit` 列表里没有它），所以宿主可以 `run(prompt, { env: { cwd } })` 对齐；未做的是让
-`createAgentSession` 自己持有 cwd 并自动传导——那要动 `CreateAgentSessionOptions`，
-等出现第二个需要它的场景再说。
+**cwd 口径（裂缝已闭合，2026-11-10）**：注册表位置由 `createWorkflowRegistry({ cwd })` 定，会话侧
+`workflow` 工具的位置由 `RunInput.env.cwd` 定（`runner.ts` 装配时刻算）。两者**必须一致**，否则宿主会
+「注册了、模型却说找不到」。原先只有「宿主自己记住 `run({ env: { cwd } })`」一条路——正是
+「别让客户做复杂编程」要消掉的那件事。
+
+现在 `CreateAgentSessionOptions` 有了 `cwd`（缺省 `process.cwd()`）：
+
+- 工厂算一次 ⇒ 会话只读字段 `AgentSession.cwd` ⇒ 每次 `run()` 自动作为 `env.cwd` 透传；
+- 宿主把它同一个值交给注册表：`createWorkflowRegistry({ cwd: session.cwd })`，两处无从漂开；
+- `env` 是**逐键合并**（`{ ...opts.run.env, ...runOpts.env }`）：`run({ env: { date } })` 不会吞掉
+  工厂级 `gitStatus`，更不会吞掉 cwd；
+- 显式 `env.cwd` 仍**逐 run 优先**（运行中换目录是既有能力，`working-directory/change` 在边界根内
+  切执行基点）；会话字段只是缺省值，不夺走覆盖权；
+- 老路仍认：`run: { env: { cwd } }` 的会话会被反向采纳为 `session.cwd`（`opts.cwd` 未给时）。
+
+**为什么是「一个来源」而不是「两处都支持」**：`env.cwd` 在 runner 里有 10+ 个消费点（仓库文件计数、
+git 事实、workflow 注册表、技能发现、子代理隔离工作树、权限边界根、系统提示词「工作目录」行、
+工具根解析）。宿主漏传一次，就会有一半能力悄悄跑在 `process.cwd()` 上——这种「少了一个参数、产品
+照跑」的形态正是本仓最忌讳的。把它收进工厂，宿主只需知道一件事。
 
 ### Testing Decisions
 
@@ -604,3 +617,24 @@ diff/渲染要稳定），`get` 未注册回 `undefined`（与 `list` 一致：�
   还原后 12/12 绿。
 - 结构门沿用：`sdk-surface.test.ts` 第③条（策展面 ⊆ 内部面）要求 `internal.ts` 由「只导纯读函数」
   改成 `export * from registry.ts`；`api-surface.json` 快照 356 → 361（可评审 diff）。
+
+### Testing Decisions（cwd 收口，2026-11-10）
+
+`agent-session.test.ts` 加 4 例，判据都在**真实路径**上：
+
+1. **端到端**：`createWorkflowRegistry({ cwd: dir })` 注册一条流程 → `createAgentSession({ cwd: dir })`
+   → 模型调 `workflow({ action: 'list' })` → 从 `tool/result` 的文本里读到「已注册流程（1）」。这是
+   「cwd 真到了 `env.cwd`」的行为判据，不是「有没有传」的浅断言。
+2. **逐键合并**：工厂 `run: { env: { gitStatus } }` + `run('问', { env: { date } })` ⇒ 入参 env 三键俱全。
+3. **显式优先**：`run({ env: { cwd: other } })` ⇒ 用 `other`，且 `session.cwd` 不被改写。
+4. **旧行为不变**：不给 cwd ⇒ `process.cwd()`；`run: { env: { cwd } }` 老路仍被采纳。
+
+变异（三处，各自只红对应那条）：
+
+- 去掉 `run()` 里的 cwd 填充 ⇒ 第 1 条红，且实际读到的是「注册表为空」——正是这条裂缝的真实形态；
+- `env` 改成整块替换（`runOpts.env ?? opts.run?.env`）⇒ 第 2 条红（`gitStatus` 被吞）；
+- cwd 改成无条件覆盖 ⇒ 第 3 条红。
+
+**第一版判据是假的**（如实记）：第 2 条原本只断言 `{ date, cwd }`，把合并改成整块替换仍然绿——
+因为 cwd 的填充是独立一步，整块替换后又补回来了。加上 `gitStatus` 这个只存在于工厂 env 的键才有
+分辨力。这就是「变异不红先怀疑判据没有增量」的那一类。
