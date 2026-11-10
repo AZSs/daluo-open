@@ -1,6 +1,6 @@
 /**
  * 项目记忆（spec/a4-memory.md）：跨会话项目级记忆——agent 记项目约定/知识，后续会话检索复用。
- * 三原则①自洽延伸：项目记忆真相 = 项目级 append-only JSONL（<cwd>/.daluo/memory.jsonl，memory log）
+ * 三原则①自洽延伸：项目记忆真相 = 项目级 append-only JSONL（<项目根>/.daluo/memory.jsonl，memory log）
  * 的 fold 投影 key→latest——不是会话日志（无 sessionId），同是「JSONL append-only 唯一真相 + fold 推导」。
  * 契约独立于 SessionEvent（项目级语义与会话真相分离，会话契约防线不动）。
  */

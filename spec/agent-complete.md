@@ -137,7 +137,7 @@
 
 | 能力 | 落法 |
 |---|---|
-| 记忆 | 记忆工具 + `autoRecall`/`autoExtract`；路径 `cwd/.daluo/memory.jsonl` **与 CLI 同约定** → **HTTP 与 CLI 共享同一份项目记忆** |
+| 记忆 | 记忆工具 + `autoRecall`/`autoExtract`；路径 `<项目根>/.daluo/memory.jsonl`（项目根 = git canonical 根，同一仓库的 worktree 共用） **与 CLI 同约定** → **HTTP 与 CLI 共享同一份项目记忆** |
 | session_search | 目录注入 + 复用 `SessionIndex`（进程级复用，跨请求不重建连接） |
 | guardian | **缺省开启**（对齐 CLI）；`guardian: false` 关，或传自定义审查 llm |
 | compact | 缺省同 chat（64k / keep 8），可经 `opts.compact` 覆盖 |

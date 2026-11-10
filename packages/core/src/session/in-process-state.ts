@@ -25,11 +25,11 @@ export interface InProcessStateEntry {
 /**
  * 全仓模块级可变进程内状态（逐条声明豁免）。
  *
- * 基线 **31 条**（2026-10-22 按本表**实际条目数**重算；判据不认这个数，它是纯散文，所以历史上有过漂
+ * 基线 **32 条**（2026-10-22 按本表**实际条目数**重算；判据不认这个数，它是纯散文，所以历史上有过漂
  * ——2026-10-15 那次实测 27 条时本行还写着「26 条」，2026-10-22 又实测到本行写着 29、实际 30 条，本刀入册后 31）。历史：
  * 2026-10-10 实测 19 条；2026-10-12 `G3-13` 的按键串行链入册；2026-10-15 TUI 刀2/刀6 的 markdown 渲染
  * 缓存入册；2026-10-20 TUI 刀70 的两级行缓存入册；2026-10-22 read-first 凭据按会话存活（`file-gate.ts`
- * 的 `会话文件态表`）入册。
+ * 的 `会话文件态表`）入册；2026-11-10 `G4-21` 的 `项目根缓存`（`project-paths.ts`）入册。
  * 判定口径见 `spec/in-process-state.md` 决策 3：
  * **模块级**（行首零缩进）的 `let`，或被同文件改写的 `Map`/`Set`/数组 —— 不可变常量查表**不算**
  * （它们不是状态）。类 / 实例字段不在本表射程（见 spec「边界」）。
@@ -96,6 +96,14 @@ export const IN_PROCESS_STATE: readonly InProcessStateEntry[] = [
     symbol: 'peersDirOverride',
     kind: 'seam',
     why: 'peer 基目录覆盖：只给测试隔离用；生产恒为 PEERS_DIR，不承载任何协作真相。',
+  },
+  {
+    file: 'packages/core/src/session/project-paths.ts',
+    symbol: '项目根缓存',
+    kind: 'cache',
+    why: 'cwd → 项目 canonical 根（`G4-21`）的记忆化：每次派生项目记忆/流程路径都要跑一次 `git rev-parse`，'
+      + '而 `memory-grants` 会**逐个已授权项目**循环取路径。值是纯函数结果（同一 cwd 在进程存活期内根不变），'
+      + '进程死即灭、可从 cwd 重建，不承载任何真相。',
   },
   {
     file: 'packages/core/src/agent/tools/grep-glob.ts',
