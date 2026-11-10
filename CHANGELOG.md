@@ -7,6 +7,11 @@
 
 ### Added
 
+- **`createWorkflowRegistry({ cwd })`：宿主可以自己管理流程资产**（新增 5 个策展符号）。项目级
+  流程注册表（`<cwd>/.daluo/workflows.jsonl`）此前只对模型可见——`workflow` 工具按 cwd 自动装配，
+  宿主想「存一套编排、下次会话按名字复用」只能靠模型调工具、或自己拼那个文件（绕过校验）。现在
+  `define` / `remove` / `list` / `get` 四个方法直接可用，校验与 fold 与内部面**同一份实现**。
+  执行不在这一层：跑流程仍走会话里的模型或 `daluo run --workflow <name>`。
 - **`daluo --version` / `-V`**：打印 `daluo <version>` 后 exit 0，不触发凭证引导。此前
   `daluo --version` 落「未知命令 · --version」exit 42——装完没法核对版本号（0.1.4 真实安装实测）。
 - **`daluo --help` / `-h`**：把用法打到 **stdout** 后 exit 0（显式求助不是错误；此前 `--help`

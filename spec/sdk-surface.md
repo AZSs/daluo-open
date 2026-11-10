@@ -66,3 +66,24 @@
 - **多包切分**（dsh 的 protocol/client/server 三包）：daluo 一个包 + 两个入口已够；切成多包是发布/依赖管理问题，等有第二个发布物再谈。
 - **收紧 `internal` 的可见性**（比如只在 workspace 内可解析）：`exports` 是包级声明，无法按消费者区分；靠文档与命名自律（`internal` 这个名字就是信号）。
 - **自动重导出生成器**：策展是**手写决策**，不自动化——能自动生成的东西就不会有人想「它该不该是契约」。
+
+## 演进：流程资产进策展面（2026-11-10）
+
+**新增 5 个符号**（`api-surface.json` 356 → 361）：`createWorkflowRegistry`、`WorkflowRegistry`、
+`WorkflowDefinition`、`WORKFLOW_DEF_MAX`、`WORKFLOW_DEF_NAME_MAX`。
+
+判据①「嵌入 daluo 绕不开的」的补票：项目级流程注册表（`spec/workflow.md` 演进「流程注册表」）
+此前只对**模型**可见（`workflow` 工具按 cwd 自动装配），宿主想自己管理流程资产没有编程入口——
+只剩「靠模型调工具」「自己拼 `.daluo/workflows.jsonl`（第二份口径、绕过全部校验）」「fork CLI」
+三条烂路。SDK 的用途是省掉复杂编程，把确定性编排能力留给模型碰运气说不通。
+
+**形状选择**：只摊 `createWorkflowRegistry({ cwd })` 一个工厂，不摊
+`defineWorkflow(file, …)` 那三个裸函数——它们的 `file` 参数是本仓路径约定，摊出去等于让宿主
+自己算路径，改一次路径就是 breaking。路径仍是实现细节（`WorkflowRegistry.file` 只读暴露用于排查）。
+
+**执行不进来**：`run()` 会连带背上子代理装配与事件记账，那是产品装配（同本文件
+Out of Scope 的「batteries-included 工厂」）。宿主跑流程走会话里的模型或
+`daluo run --workflow`。缺口与 cwd 口径的裂缝记在 `spec/workflow.md` 的对应演进节。
+
+**连带改动**：`internal.ts` 里该模块从「只导 `readWorkflowDefinitions`」改成 `export *`
+（结构门第③条要求策展面 ⊆ 内部面）；`packages/core/README.md` 补一节用法。

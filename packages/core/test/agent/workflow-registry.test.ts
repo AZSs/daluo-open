@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   WORKFLOW_DEF_MAX,
   WORKFLOW_DEF_NAME_MAX,
+  createWorkflowRegistry,
   defineWorkflow,
   foldWorkflowDefinitions,
   readWorkflowDefinitions,
@@ -160,5 +161,55 @@ describe('读侧坏行策略（沿用 log-io 纪律）', () => {
     const 末行残 = join(dir, 'tail.jsonl')
     await writeFile(末行残, `${good}\n{"type":"workflow-def/defined","defi`, 'utf8')
     expect((await readWorkflowDefinitions(末行残)).get('a')).toBeDefined()
+  })
+})
+
+/**
+ * 宿主侧入口（2026-11-10 进策展面，`spec/sdk-surface.md` 判据①）。
+ *
+ * 判据钉的是**这一层的价值本身**：宿主给 `cwd` 就能拿到注册表，不必知道
+ * `.daluo/workflows.jsonl` 长什么样（路径是实现细节）；四个方法必须是底层那套的**同一份**
+ * 校验与 fold，不能在封装层长出第二套口径。
+ */
+describe('宿主侧入口 createWorkflowRegistry（SDK 公开面）', () => {
+  it('★ 按 cwd 定位落盘文件，define/list/get/remove 全链路走同一份实现', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-wf-sdk-'))
+    dirs.push(dir)
+    const registry = createWorkflowRegistry({ cwd: dir })
+
+    // 路径是实现细节：宿主只给 cwd，文件名由 core 定（这条断言就是「不自己拼路径」的判据）
+    expect(registry.file).toBe(join(dir, '.daluo', 'workflows.jsonl'))
+    expect(await registry.list()).toEqual([])
+
+    // 注册两条，顺序打乱给 ⇒ list 必须按名字排序（宿主渲染/diff 要稳定）
+    expect(await registry.define({ name: 'b', nodes: [{ id: 'n1', task: 't' }] })).toEqual({ ok: true, replaced: false })
+    expect(await registry.define({ name: 'a', nodes: [{ id: 'n1', task: 't' }, { id: 'n2', task: 't' }], dependsOn: { n2: ['n1'] } })).toEqual({ ok: true, replaced: false })
+    expect((await registry.list()).map((d) => d.name)).toEqual(['a', 'b'])
+
+    expect((await registry.get('a'))?.nodes.map((n) => n.id)).toEqual(['n1', 'n2'])
+    expect(await registry.get('nope')).toBeUndefined()
+
+    // 覆盖是显式语义（replaced 如实区分），与裸函数同一份定义
+    expect(await registry.define({ name: 'b', nodes: [{ id: 'n9', task: 't2' }] })).toEqual({ ok: true, replaced: true })
+    expect((await registry.get('b'))?.nodes[0]?.task).toBe('t2')
+
+    expect(await registry.remove('a')).toEqual({ ok: true })
+    expect(await registry.get('a')).toBeUndefined()
+    // 与底层读函数同源：封装层没有自己的投影
+    expect([...(await readWorkflowDefinitions(registry.file)).keys()]).toEqual(['b'])
+  })
+
+  it('★ 校验不因为换了入口就松：成环的定义进不来，且不落盘', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-wf-sdk-'))
+    dirs.push(dir)
+    const registry = createWorkflowRegistry({ cwd: dir })
+
+    const 环 = await registry.define({
+      name: 'loop', nodes: [{ id: 'a', task: 't' }, { id: 'b', task: 't' }], dependsOn: { a: ['b'], b: ['a'] },
+    })
+    expect(环.ok).toBe(false)
+    if (!环.ok) expect(环.error).toContain('环')
+    // 脏定义一条都不许进去（否则之后每次读都 throw，整张表废掉）
+    expect(await registry.list()).toEqual([])
   })
 })

@@ -157,6 +157,17 @@ export type { RunResult, Step, StepContext, StepId, StepOutcome } from './sessio
 export { COMPLETION_GUARD_STEP_ID, DEFAULT_COMPLETION_NUDGES, DEFAULT_UNVERIFIED_CLAIM_PATTERNS, DEFAULT_VERIFY_PATTERNS, createCompletionGuardStep } from './session/scheduler/steps/completion-guard.ts'
 export type { CompletionGuardConfig, VerificationInspection, VerificationTools } from './session/scheduler/steps/completion-guard.ts'
 
+// ── 流程资产：项目级注册表（spec/workflow.md 演进「流程注册表」，2026-11-10） ──
+// 判据①「嵌入 daluo 绕不开的」：宿主做确定性编排要能**自己管理流程资产**（存/删/查）——
+// 否则只剩三条烂路：靠模型调工具（不确定）、自己拼 `.daluo/workflows.jsonl`（第二份口径、
+// 跳过全部校验）、或 fork CLI 子进程（丢掉 SDK 的意义）。
+// 只给 `createWorkflowRegistry({ cwd })` 一个入口：路径是它的实现细节，宿主不必知道文件名。
+// **执行不在这**：跑一套流程要么让会话里的模型调 `workflow({ name })`（走完整装配：工具面 +
+// 子代理 + 事件记账），要么用 CLI `daluo run --workflow <name>`——子代理装配属产品装配，
+// 不是契约（同 `spec/embedding-sdk.md` 的 Out of Scope）。
+export { createWorkflowRegistry, WORKFLOW_DEF_MAX, WORKFLOW_DEF_NAME_MAX } from './agent/workflow/registry.ts'
+export type { WorkflowDefinition, WorkflowRegistry } from './agent/workflow/registry.ts'
+
 // ── 上下文治理（压缩与预算） ──
 // 长会话是嵌入方绕不开的账；压缩入口与阈值口径公开，内部排序/摘要细节不公开。
 export { compactSession } from './session/compaction.ts'

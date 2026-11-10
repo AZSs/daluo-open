@@ -61,6 +61,43 @@ try {
 
 权限档位、OS 沙箱、插件、技能、记忆沉淀这些**产品级装配**属于 CLI（`@daluo/cli`），本库不替你做决定 —— 你需要哪层就自己往 `decision`（cordis `Context`）上挂。
 
+## 流程资产：把一套编排存成名字，跨会话复用
+
+会话里的模型可以用 `workflow` 工具临时编一套 DAG。想跨会话复用，就把它注册进**项目级注册表**
+（落盘在 `<cwd>/.daluo/workflows.jsonl`，由 core 管理，你不用碰这个文件）：
+
+```js
+import { Context, assembleTools, createAgentSession, createWorkflowRegistry, LlmClient, loadLlmConfig } from '@daluo/core'
+
+const cwd = process.cwd()   // 注册表跟着会话的工作目录走（见下）
+const flows = createWorkflowRegistry({ cwd })
+
+await flows.define({
+  name: 'review-changes',
+  nodes: [{ id: 'scan', task: '扫一遍改动' }, { id: 'report', task: '汇总风险' }],
+  dependsOn: { report: ['scan'] },
+})
+
+console.log(await flows.list())          // 按名字排序
+console.log((await flows.get('review-changes'))?.nodes)
+
+const llm = new LlmClient(loadLlmConfig(process.env))
+const { tools, close } = await assembleTools({ cwd, env: process.env })
+// `env.cwd` 要与注册表同一个：workflow 工具在**装配时刻**按它算注册表路径
+const session = createAgentSession({ llm, decision: new Context(), tools, run: { env: { cwd } } })
+await session.run('用 review-changes 这套流程过一遍改动')
+await close()
+```
+
+注册好之后，同一个工作目录里任何会话的模型都能 `workflow({ name: 'review-changes' })` 直接跑；
+CLI 里是 `daluo run --workflow review-changes`。
+
+**执行不在这**：`define` / `remove` / `list` / `get` 只管资产。跑一套流程要么交给会话里的模型
+（走完整装配：工具面 + 子代理 + 事件记账），要么用 CLI——子代理装配属于产品装配，不是本库的契约。
+
+**cwd 要一致**：注册表的位置由 `createWorkflowRegistry({ cwd })` 定，会话侧的 `workflow` 工具由
+`run()` 的 `env.cwd` 定（缺省都是 `process.cwd()`）。两者不一致时，你会「注册了但模型说找不到」。
+
 ## 订阅会话事件
 
 ```js
