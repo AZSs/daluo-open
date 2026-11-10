@@ -160,12 +160,40 @@ export function SSH执行器(opts: {
       }
       await 跑进程('ssh', [opts.主机, `chmod 600 ${远端env}`])
 
+      /**
+       * **把产品的 TMPDIR 挪进远端目录**（`远端目录/.eval-tmp`）。
+       *
+       * 为什么必须这么做：`daluo run` 有多个东西写 `os.tmpdir()`，其中**验证者子会话是独立会话**——
+       * `runner.ts` 的 `runVerifier` 给每个 verifier 建独立 sessionId + 独立日志
+       * （`SUBAGENTS_DIR/<verify-uuid>.jsonl`，`SUBAGENTS_DIR = join(tmpdir(), 'daluo-subagents')`），
+       * 子代理/后台代理/`daluo-diff-*.index` 同理。这些都在**工作目录之外**：
+       * `清远端` 删不到（从没进过 `远端目录`），rsync 也拉不回来。
+       * 实测代价：一次 `--real` 在远端 `/tmp/daluo-subagents/` 留下 4 份含模型输出的日志，
+       * 而且**上一版压根没发现**——清理复查只查了 `~/daluo-eval/*` 与 `~/.config/daluo`。
+       *
+       * 改法不是「跑完再去 /tmp 找增量删」（那要靠差集猜、还可能误删别人的文件），
+       * 而是让产品**一开始就写在我们自己的目录里** —— 清理回到「删一个目录」这个单一动作。
+       */
+      const 远端tmp = `${远端目录}/.eval-tmp`
+      // 目录得先存在：`TMPDIR` 指向不存在的目录时 node 会静默回退到 /tmp，隔离就白设了。
+      const 建tmp = await 跑进程('ssh', [opts.主机, `mkdir -p ${远端tmp}`])
+      if (建tmp.退出码 !== 0) {
+        await 清远端()
+        return { 退出码: 建tmp.退出码, 输出: `建远端临时区失败：${建tmp.输出}`, 启动失败: `ssh ${opts.主机} 建临时区失败：${建tmp.输出.trim()}` }
+      }
+
       const 预算env = o?.最多轮数 !== undefined ? `DALUO_SESSION_MAX_TURNS=${o.最多轮数} ` : ''
       const 引 = (s: string): string => `"${s.replace(/(["\\$`])/g, '\\$1')}"`
-      const 远端命令 = `set -a; . ${远端env}; set +a; cd ${远端目录} && ${预算env}${opts.二进制} ${运行参数(提示).map(引).join(' ')}`
+      const 远端命令 = `set -a; . ${远端env}; set +a; cd ${远端目录} && ${预算env}TMPDIR=${远端tmp} ${opts.二进制} ${运行参数(提示).map(引).join(' ')}`
       const 跑 = await 跑进程('ssh', [opts.主机, 远端命令])
       // **无论成败**都要把产物拉回来：失败现场（模型改了一半的树、日志）正是要评的东西。
-      const 拉回 = await 跑进程('rsync', ['-az', `${opts.主机}:${远端目录}/`, `${工作目录}/`])
+      // 两个 exclude 都是**不该出现在产物面**的东西：
+      //   `.eval-env` 是明文凭证（拉回来就落进本地磁盘，`DALUO_EVAL_KEEP=1` 时更会留下来）；
+      //   `.eval-tmp` 是本轮临时区（子会话日志等），留着只会污染工作目录，且它随 `清远端` 一起消亡。
+      const 拉回 = await 跑进程('rsync', [
+        '-az', '--exclude=.eval-env', '--exclude=.eval-tmp',
+        `${opts.主机}:${远端目录}/`, `${工作目录}/`,
+      ])
       await 清远端()
       if (拉回.退出码 !== 0) {
         // 拉不回来 ⇒ 本地目录是**中途状态**，此时评断言等于拿半截数据当证据（假绿/假红都可能）。
