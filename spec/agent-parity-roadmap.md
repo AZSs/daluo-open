@@ -65,7 +65,7 @@
   - `G10-06`/`G10-37` 文档索引校验 / 索引与内容脱节 —— `scripts/check-docs-site.ts`（738 行：本地链接存在性、`X.ts:NN` 引用真实性、**摘录与出处相符**、图内文字几何）。
   - `G10-27` 「模型可见 ⟺ 已记录」+ 运行时不变量断言 —— `agent/request-invariant.ts` 的 `assertRequestRebuildable` + `DALUO_INVARIANTS=1` 三入口接线（缺省关）。
 - **已证实「有意不做」（不是待办，是被裁定掉的）**：
-  - `G10-03` CI 工作流 —— `.github/workflows/` 只有 `pages.yml`，且 TODO 原文自述「**CI 已撤销（用户决定）**」⇒ 挂成待办是误导。
+  - `G10-03` CI 工作流 —— `.github/` 已于 2026-11-10 删除（最后剩的 `pages.yml` 在私有仓库 + 免费 plan 下必然 422），且 TODO 原文自述「**CI 已撤销（用户决定）**」⇒ 挂成待办是误导。
   - `G10-14` lint 配置钉定 —— 全仓**没有** lint 配置/脚本（不是「有脚本没配置」那个上游形态）；本仓以 typecheck + 6 道闸 + erasable 检查替代。
 - **`G3-40` 已落（2026-10-13，纯文档契约）**：真缺口是「**没说清谁对什么负责**」——上游要的是免责声明，而 daluo 早有**向前兼容承诺**（`session-event.md:87-88`）。补法不是抄免责，而是写清**对内**向前兼容 + **对外不承诺第三方直接解析 JSONL**（对外契约走 SDK / CLI 结构化输出 / HTTP API 三处）。
 - **`G10-07` 已收窄并已落（2026-10-13，`spec/config-guard.md`）**：按「路线不同（**不是**「无」）」的定论收窄成**配置合法性门**并落地 —— `scripts/config-registry.ts`（40 个旋钮登记）+ `scripts/check-config.ts`（双向穷尽 + 排除表守卫 + 落点存在 + 内建自检 + 扫描面下限；字面量与 `env.X` 两种读法都抓），已进闸的闸（现 **7** 条，逐条真跑红）；**规模路线维持不追 60 个**。原定论摘要：：daluo 有 **8 个 `check:*` + 2 个 `verify:*`**，且**每条闸必须自证会红**（`check:gates`/`G10-13`）——上游「60 个」是**数量**指标。逐类别映射后**真没覆盖的只剩「配置合法性门」**（settings/env 坏值只有运行时 fail loud）；JSDoc/目录新鲜度已拆到 `G7-30`；i18n N/A。
@@ -560,7 +560,7 @@
 | 条目 | 现状 |
 |---|---|
 | P1-73 桌面端机制面 | `server/src/ui/` 只有三个文件（单页 Web UI）；多会话标签 / Cockpit / SideChat / Rewind / 语音整块不存在 |
-| P1-83 CI | `.github/workflows/` 只有 `pages.yml`；唯一自动闸是 `.husky/pre-commit`（CI 撤销是用户决定，非代码问题） |
+| P1-83 CI | `.github/` 已于 2026-11-10 删除；唯一自动闸是 `.husky/pre-commit`（CI 撤销是用户决定，非代码问题） |
 
 ### 待人工判断（0 条 + 1 条横切说明）
 

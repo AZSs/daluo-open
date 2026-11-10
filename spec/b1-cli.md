@@ -227,7 +227,7 @@ roadmap B1 列「配置管理」——v1 落成**错误分类的 config 分支**
 |---|---|
 | `G9-01` 非交互 / 脚本入口（`-p`、`exec`、`run`、`-x`、`--message`） | **已在（入口名不同）**：`daluo run`（一次性、非交互是**缺省**）+ `daluo chat`（交互）+ `--output-format text|json|stream-json` 结构化档；**没有** `-p`/`-x`/`--message` 这些上游别名（多一个别名就多一条「它和谁等价」的说明）。判据：`cli/test/run-args.test.ts` + `structured-output-e2e.test.ts` |
 | `G9-04` 非交互下的程序化凭据（API key 环境变量；主动拒绝短命 session token） | **已在（形态不同）**：凭据链 = **`process.env` > 用户配置 > 项目 `.env`**（`resolveLlmEnv`），`DALUO_LLM_API_KEY` 是程序化入口；「短命 session token」在上游是**用会话令牌冒充 API key** 的形态 —— 本仓的 `launchToken` 只用于**网页侧**鉴权（与 LLM 凭据是两套，互不相干）⇒ 不存在那种混用 |
-| `G9-05` CI 集成与 GitHub Actions 专门文档 | **不做**：`.github/workflows/` 只有 `pages.yml`，而 **CI 已按用户决定撤销**（`spec/product-v1.md` 记过）；专门文档要配一套**真跑过**的流水线，否则就是「文档里有的流程没人跑」。**触发条件**：真恢复 CI（或用户要一份可复制的流水线模板）时 ⇒ 先跑通一条最小流水线再写文档 |
+| `G9-05` CI 集成与 GitHub Actions 专门文档 | **不做**：`.github/` 已于 2026-11-10 删除（最后剩的 `pages.yml` 在私有仓库 + 免费 plan 下必然 422），**CI 更早就按用户决定撤销**（`spec/product-v1.md` 记过）；专门文档要配一套**真跑过**的流水线，否则就是「文档里有的流程没人跑」。**触发条件**：真恢复 CI（或用户要一份可复制的流水线模板）时 ⇒ 先跑通一条最小流水线再写文档 |
 | `G9-07` 插件加载与回合启动的竞态开关（默认 10s、上限 300、0 关闭） | **已落（本片真改动）**：见 `spec/plugin-system.md` 第 123 批（`loadPlugins` 的 `deadlineMs` + `DALUO_PLUGIN_LOAD_TIMEOUT_MS`（10s / 300s 上限 / 0 关）+ 登记 + 判据 + 变异 3/3 真红） |
 | `G9-08` 重定向 stdout 即自动进入非交互模式 | **形态不同**：本仓由**命令**决定形态（`run` 非交互、`chat`/`tui` 交互），不按「stdout 是不是 TTY」猜 —— 猜错的两个方向都糟（管道里冒出交互 UI / 终端里少画界面）。判据：`stdout-guard.test.ts`（`daluo run` 的 stdout 只有结果与 `日志:` 两行） |
 | `G9-09` 失败时不输出格式良好 JSON 的明确承诺 | **已在（有判据）**：`--output-format json` 下**失败不留半成品** —— 缺凭证 ⇒ `exit 3` 且 **stdout 一个字节都没有**（判据「失败不留半成品：缺凭证 ⇒ exit 3 且 stdout 一个字节都没有」）；轮数超限 ⇒ 仍给一个 `result`（`is_error=true` + `stop_reason`）且退出码非 0。**承诺的原文**就在 `spec/cli-structured-output.md` |
