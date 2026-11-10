@@ -17,7 +17,7 @@ agent 每次 `daluo chat`/`daluo run` 都是独立 session（独立 EventLog）�
 ## Solution
 
 **最小落地**（非大架构）：
-1. **项目 memory log**：`<cwd>/.daluo/memory.jsonl`（append-only JSONL，版本头同 storage 层）→ fold 成 `Map<key, latest>`（项目知识键值，同 key 覆盖更新，全历史事件可审计可重放）。
+1. **项目 memory log**：`<项目根>/.daluo/memory.jsonl`（项目根 = git canonical 根，见「演进：项目记忆按 git common dir 归集」）（append-only JSONL，版本头同 storage 层）→ fold 成 `Map<key, latest>`（项目知识键值，同 key 覆盖更新，全历史事件可审计可重放）。
 2. **两个工具**：
    - `remember(key, content)`：append `memory/write` → 持久化项目约定。
    - `recall(query)`：fold memory log → 匹配 key/content → 返回相关条目（新会话开头检索复用）。
@@ -64,7 +64,7 @@ memory/write: { seq, ts, key, content }   // key: 语义键（如 'test-cmd'）�
 
 ### 4. 装配
 
-- CLI（run/chat）：`projectMemoryFile(cwd)` = `cwd/.daluo/memory.jsonl`（cli-shared helper）；`MemoryLog.restore` 建单例；tools = `[...daluoTools, rememberTool(store), recallTool(store)]`。chat 循环复用同一 tools 数组 → MemoryLog 单例跨轮。
+- CLI（run/chat）：`projectMemoryFile(cwd)` = `<项目根>/.daluo/memory.jsonl`（cli-shared helper）；`MemoryLog.restore` 建单例；tools = `[...daluoTools, rememberTool(store), recallTool(store)]`。chat 循环复用同一 tools 数组 → MemoryLog 单例跨轮。
 - **request-step 指引拼接**：tools 含 remember/recall 时 `AGENT_SYSTEM_PROMPT` 追加 `MEMORY_PROMPT`（「新会话开工前先 recall 复用旧知识；获知稳定约定用 remember 持久化」）——真冒烟依赖 agent 自主 remember/recall，行为基线引导（A2 教训防糊弄）。
 
 ### 5. 跨会话判据的达成
@@ -85,7 +85,7 @@ memory log 在 `<cwd>/.daluo/`（项目级，跨所有 sessions）——会话1 
 - 记忆自动总结（会话结束把关键信息自动落记忆——v1 agent 自主 remember）。
 - forget/update 语义（v1 同 key 覆盖即 update；删除后续）。
 - 检索升级（embedding/向量/模糊——v1 子串匹配够过判据）。
-- 记忆作用域分层（项目/全局——v1 项目级 `<cwd>/.daluo/memory.jsonl`）。
+- 记忆作用域分层（项目/全局——v1 项目级 `<项目根>/.daluo/memory.jsonl`（同一仓库的 worktree 共用））。
 - 记忆版本迁移。
 
 ## Further Notes
@@ -193,7 +193,7 @@ fold 投影、`isCurrentFact`、`recall`/`recallRanked` 默认只返回 current 
 
 - `rememberTool`/`recallTool` 工厂签名 `store: MemoryLog` → `stores: MemoryStores`（`{ projects, global? }`）+ `scope` 参数（`projects` 缺省 / `global`）。
 - `resolveStore` 路由 scope → 对应 MemoryLog；`scope=global` 未装配 → throw fail loud。
-- CLI `restoreMemoryStores(cwd)`：project（`<cwd>/.daluo/memory.jsonl`）+ global（`~/.config/daluo/memory.jsonl`）双 memory log；autoRecall 用 `memory.projects`（项目 scope）。
+- CLI `restoreMemoryStores(cwd)`：project（`<项目根>/.daluo/memory.jsonl`）+ global（`~/.config/daluo/memory.jsonl`）双 memory log；autoRecall 用 `memory.projects`（项目 scope）。
 - **sessions scope** 由 `session_search` 工具承担（历史会话检索，EventLog 真相）——不再单独建 session memory log。
 
 ## 演进（Phase 3：检索打分 + drift + citation，commit 见 TODO）
@@ -968,3 +968,81 @@ core 侧只留接缝判据（runner 边界段注入形态、心跳看护、中�
   会破既有判据，等真有人问「这条为什么没更新」再做。
 - **不阻止 auto 写新 key**：它没违反「不覆盖」，且可能是独立有效的新知识。
 - **不动 `forget` 工具本身**：用户自己的撤回路径，与渠道无关。
+
+## 演进：项目记忆按 **git common dir** 归集（`G4-21` 兑现，2026-11-10）
+
+**缺陷对象**（实测，不是推演）：项目记忆锚 `cwd` ⇒ **worktree 里的项目记忆是空的**。
+
+```
+主仓    /Users/.../daluo/.daluo/memory.jsonl        147,215 字节
+worktree /Users/.../.wave/worktrees/clever-broad-lion/.daluo/
+        只有 sessions/、processes.jsonl、tool-results/ —— 没有 memory.jsonl
+```
+
+同一个仓库的另一个检出，跑一整天，agent 读不到这个项目的任何记忆。`git worktree` 不是「另一个项目」，
+它只是同一个项目的另一个工作区。
+
+Claude Code 的处理是 `findCanonicalGitRoot()`：`<base>/projects/<canonical git root>/memory/`，同一仓库
+的所有 worktree 共用一份。
+
+### 为什么当初判「不做」，而现在要做
+
+`G4-21` 在 2026-10-14 被裁定「不做，触发条件」，理由写的是「worktree 是**有意隔离**，并行子代理不该
+互相污染」。那个理由**站不住**：子代理跑在同一进程、同一 cwd，本来就用同一个 `MemoryLog` 单例 ——
+worktree 之间的隔离**从来没有**阻止过子代理污染，它只阻止了「你自己在 worktree 里跑的会话」。
+
+触发条件里写的那条（「真出现在 worktree 里跑长任务、抱怨失忆」）在 2026-11-10 满足：本仓日常开发就是
+在 worktree 里跑长会话。
+
+### 落法
+
+`projectRootOf(cwd)`（`project-paths.ts`）：
+
+```ts
+const 共用 = git rev-parse --path-format=absolute --git-common-dir
+if (basename(共用) === '.git') return dirname(共用)
+return git rev-parse --show-toplevel || cwd
+```
+
+- 普通仓库：`<根>/.git` ⇒ 父目录 = `<根>`。
+- worktree：**主仓**的 `.git` ⇒ 父目录 = 主仓根。
+- 兜底退回 cwd：不是 git / git 不可用 / submodule（common-dir 落在 `.git/modules/<name>`，父目录不是
+  工作树根）/ `--separate-git-dir` 的非常规布局。宁可少共享，也不指到别处去。
+
+**为什么不是「向上找 `.git`」**：worktree 的 `.git` 是**文件**（`gitdir:` 指向主仓的
+`worktrees/<name>`），向上找只能停在 worktree 自己身上 —— 等于没解决。这条被变异②钉住。
+
+### 分界（`G4-21` 要求的「一次说清」）
+
+| 落点 | 锚 | 为什么 |
+|---|---|---|
+| `<项目根>/.daluo/memory.jsonl` | **仓库** | 项目知识，同一仓库的 worktree 共用 |
+| `<项目根>/.daluo/workflows.jsonl` | **仓库** | 同上（同族，流程绑定项目而非工作区） |
+| `<cwd>/.daluo/sessions/` | **工作区** | 这是「这个工作区发生过什么」，不是「这个项目是什么」 |
+| `<cwd>/.daluo/index/` | **工作区** | 派生自 sessions，跟着它走 |
+| `~/.config/daluo/memory.jsonl` | 用户 | 全局记忆，跨项目 |
+
+**零迁移**：主仓的 cwd 本来就等于它的 canonical 根 ⇒ 既有 `memory.jsonl` 一行不用搬。
+
+### 判据（`packages/core/test/session/project-paths.test.ts`，5 条，真 git 不 mock）
+
+1. ★ worktree 与主仓**指同一个** `memory.jsonl`（比**逐字相同**，不是「都存在」）
+2. ★ 仓库子目录也指同一个（在 `src/` 里跑不该另立一份）
+3. ★ 项目根落在仓库根（路径真的长在根下）
+4. ★ 边界：非 git ⇒ 退回 cwd
+5. ★ 不该变的那半：`sessionsDirOf(worktree) ≠ sessionsDirOf(主仓)`
+
+**变异 2/2 真红**：退回 cwd 锚 ⇒ 红 2 条（worktree + 子目录）；改成「向上找 `.git`」⇒ **只红 worktree
+那一条** —— 正好证明 `--git-common-dir` 不是风格偏好。
+
+**顺带被闸抓到的**：`项目根缓存` 是模块级可变状态，`in-process-state` 闸当场红（未登记）⇒ 按 `kind: 'cache'`
+入册，基线 31 → 32。
+
+### 仍不做 / 已知边界
+
+- **不迁移「已经落在子目录里的旧记忆」**：以前在 `repo/src/` 里跑过的会话会有一份
+  `repo/src/.daluo/memory.jsonl`，改动后读不到。本仓纪律是零迁移优先；真出现这种存量数据，再补一次性
+  合并（合并是 key 冲突，不是简单拼接）。
+- **不共享会话日志**：worktree 的会话历史**不该**并进主仓 —— 那是两个工作区各自的轨迹。
+- **不给 `--git-common-dir` 加配置开关**：锚点只有两个正确答案（仓库 or 工作区），多一个旋钮就多一个
+  让人选错的地方。

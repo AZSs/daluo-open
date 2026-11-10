@@ -7,9 +7,10 @@
  * 于是 HTTP 下的 recall 少一半；索引也没认 `DALUO_SEARCH_INDEX` 开关）。
  * 本模块由 `packages/cli/src/cli-shared.ts` 转出以兼容既有调用方。
  */
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
-import { basename, isAbsolute, join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 
 import { userConfigDir } from './user-config.ts'
 
@@ -22,6 +23,46 @@ export function daluoDirOf(cwd: string, opts: PathOpts = {}): string {
   const dir = join(cwd, '.daluo')
   if (opts.create !== false) mkdirSync(dir, { recursive: true })
   return dir
+}
+
+/**
+ * **项目根**（`G4-21`）：git 仓库的 **canonical 根** —— worktree 解析回**主仓**，不是 cwd。
+ *
+ * **为什么不能锚 cwd**：`.daluo/memory.jsonl` 是「这个项目的知识」，而 worktree 只是同一个项目的
+ * 另一个检出。按 cwd 锚 ⇒ `daluo` 在 worktree 里跑时项目记忆**是空的**（2026-11-10 实测：主仓
+ * `memory.jsonl` 147KB，worktree 的 `.daluo/` 里只有 sessions/ 与 tool-results/，压根没有那个文件）。
+ * Claude Code 正是用这一条（`findCanonicalGitRoot`）让同一仓库的所有 worktree 共用一份项目记忆。
+ *
+ * **为什么用 `--git-common-dir` 而不是向上找 `.git`**：worktree 的 `.git` 是**文件**（`gitdir:` 指向
+ * 主仓的 `worktrees/<name>`），向上找只能停在 worktree 自己身上，等于没解决。`--git-common-dir`
+ * 对普通仓库返回 `<根>/.git`、对 worktree 返回**主仓**的 `.git`，两者取父目录都对。
+ *
+ * 兜底（都退回 cwd，宁可少共享也不指到别处）：不是 git 仓库 / git 不可用 / submodule（common-dir
+ * 落在 `.git/modules/<name>`，父目录不是工作树根）/ `--separate-git-dir` 的非常规布局。
+ *
+ * **零迁移**：主仓的 cwd 本来就等于它的 canonical 根 ⇒ 既有 `memory.jsonl` 一行不用搬。
+ */
+const 项目根缓存 = new Map<string, string>()
+
+export function projectRootOf(cwd: string): string {
+  const 命中 = 项目根缓存.get(cwd)
+  if (命中 !== undefined) return 命中
+  const 根 = 探测项目根(cwd)
+  项目根缓存.set(cwd, 根)
+  return 根
+}
+
+function 探测项目根(cwd: string): string {
+  try {
+    const 执行 = (args: readonly string[]): string =>
+      execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+    // worktree 的共用 git 目录 = 主仓的 `.git`；普通仓库也是 `<根>/.git` ⇒ 取父目录即项目根。
+    const 共用 = 执行(['rev-parse', '--path-format=absolute', '--git-common-dir'])
+    if (basename(共用) === '.git') return dirname(共用)
+    return 执行(['rev-parse', '--show-toplevel']) || cwd
+  } catch {
+    return cwd
+  }
 }
 
 /** 会话日志目录（.daluo/sessions）。 */
@@ -41,20 +82,32 @@ export function makeNewSessionLogFile(cwd: string, ts: number): string {
   return join(sessionsDir, `s-${ts}.jsonl`)
 }
 
-/** 项目记忆文件路径（cwd/.daluo/memory.jsonl——跨会话共享的项目知识真相日志）。 */
+/**
+ * **项目根**下的 `.daluo` 目录（`G4-21`：项目级真相日志的落点）。
+ *
+ * 与会话日志/索引分家：那些是**这个工作区**的（`.daluo/sessions`、`.daluo/index`），项目知识是
+ * **这个仓库**的 —— 同一仓库的多个 worktree 共用一份。这是两件不同的事，故两个函数。
+ */
+function 项目目录Of(cwd: string, opts: PathOpts = {}): string {
+  const dir = join(projectRootOf(cwd), '.daluo')
+  if (opts.create !== false) mkdirSync(dir, { recursive: true })
+  return dir
+}
+
+/** 项目记忆文件路径（`<项目根>/.daluo/memory.jsonl`——跨会话**且跨 worktree** 共享的项目知识真相日志）。 */
 export function projectMemoryFile(cwd: string, opts: PathOpts = {}): string {
-  return join(daluoDirOf(cwd, opts), 'memory.jsonl')
+  return join(项目目录Of(cwd, opts), 'memory.jsonl')
 }
 
 /**
- * 项目级流程注册表文件路径（cwd/.daluo/workflows.jsonl，`spec/workflow.md` 演进「流程注册表」）。
+ * 项目级流程注册表文件路径（`<项目根>/.daluo/workflows.jsonl`，`spec/workflow.md` 演进「流程注册表」）。
  *
  * **为什么是项目级而不是全局**：流程里写的 prompt 几乎总是绑定这个项目的目录结构/命令
  * （「跑本仓的 check」），跨项目复用会把错误上下文带过去；v1 只做项目级，全局留给真需求出现时。
- * 与 memory.jsonl 同族（独立真相日志，**不是**会话日志的一部分——它要跨会话）。
+ * 与 memory.jsonl 同族（独立真相日志，**不是**会话日志的一部分——它要跨会话），故同锚项目根。
  */
 export function projectWorkflowsFile(cwd: string, opts: PathOpts = {}): string {
-  return join(daluoDirOf(cwd, opts), 'workflows.jsonl')
+  return join(项目目录Of(cwd, opts), 'workflows.jsonl')
 }
 
 /** 全局记忆文件路径（<用户级目录>/memory.jsonl——跨项目共享的全局知识，对齐 sirius global scope）。 */

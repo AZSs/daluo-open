@@ -36,7 +36,7 @@
 
 | scope | 路径 | 装配 |
 |---|---|---|
-| projects | `<cwd>/.daluo/memory.jsonl` | `projectMemoryFile`（`packages/core/src/session/project-paths.ts:46`） |
+| projects | `<项目根>/.daluo/memory.jsonl` | `projectMemoryFile`（`packages/core/src/session/project-paths.ts:46`） |
 | global | `<userConfigDir>/memory.jsonl` | `globalMemoryFile`（`packages/core/src/session/project-paths.ts:51`） |
 
 两份日志在 `restoreMemoryStores` 里分别恢复（`project-paths.ts:95-96`），互不覆盖。sessions scope 不另建 memory log，由 `session_search` 承担。
