@@ -594,7 +594,7 @@ describe('消息区按宽折行（screen，刀30）', () => {
     expect(极窄.filter((l) => l.startsWith(mark(GLYPH.system))).length, '三条短句各一行').toBe(3)
 
     // 中屏（46，e2e 的窄档）：**单栏卡片**——六段各一行，上下边框都在；没有图形（放不下）
-    const 中 = 起手提示(46, 'yunxinapi/deepseek-flash · ~/…/daluo · v0.1.0')
+    const 中 = 起手提示(46, 'exampleai/deepseek-flash · ~/…/daluo · v0.1.0')
     每行不超(中, 46)
     expect(中[0]!.startsWith('╭'), '顶边').toBe(true)
     expect(中.at(-1)!.startsWith('╰'), '底边').toBe(true)
@@ -629,12 +629,12 @@ describe('消息区按宽折行（screen，刀30）', () => {
    * 这两种都只能靠 `displayWidth` 的判据抓（真帧里一格之差肉眼看不出来）。
    */
   it('★ 首屏：宽屏画品牌图形、窄屏不画；落款按宽度从尾部丢段（模型永远留着）', () => {
-    const 身份 = 'yunxinapi/deepseek-flash · ~/…/daluo · v0.1.0'
+    const 身份 = 'exampleai/deepseek-flash · ~/…/daluo · v0.1.0'
     const 宽 = 起手提示(120, 身份)
     const 全文 = 宽.join('\n')
     expect(全文, '★ 图形画出来了（层天：三层 + 顶上一个星点）').toContain('╭───────╮')
     expect(全文, '图形里的星点（强调色的那一行靠它认）').toMatch(/[✦◆]/u)
-    expect(全文, '★ 落款三段齐全：模型 · 路径 · 版本').toContain('yunxinapi/deepseek-flash')
+    expect(全文, '★ 落款三段齐全：模型 · 路径 · 版本').toContain('exampleai/deepseek-flash')
     expect(全文).toContain('~/…/daluo')
     expect(全文).toContain('v0.1.0')
     // 落款是**底边之上最后一条内容行**（`底边` 前面还留一空行——落款不能贴着框线）
@@ -645,12 +645,12 @@ describe('消息区按宽折行（screen，刀30）', () => {
     // 46 列：图形放不下（不画）、落款丢掉版本那一段——**丢的是整段**，不是截半句
     const 窄 = 起手提示(46, 身份)
     expect(窄.join('\n'), '窄屏不画图形').not.toContain('╭───────╮')
-    const 窄落款 = 窄.filter((l) => l.includes('yunxinapi')).at(0)!
-    expect(窄落款, '留下的段是完整的（模型 + 路径都在）').toContain('yunxinapi/deepseek-flash · ~/…/daluo')
+    const 窄落款 = 窄.filter((l) => l.includes('exampleai')).at(0)!
+    expect(窄落款, '留下的段是完整的（模型 + 路径都在）').toContain('exampleai/deepseek-flash · ~/…/daluo')
     expect(窄落款, '装不下的段整段丢').not.toContain('v0.1.0')
     // 再窄（40 = 画盒的下限，内宽 38）：模型 + 路径正好塞满，版本照旧丢掉
-    const 更窄 = 起手提示(40, 身份).filter((l) => l.includes('yunxinapi')).at(0)!
-    expect(更窄, '模型与路径还在（38 列内容塞进 38 列内宽）').toContain('yunxinapi/deepseek-flash · ~/…/daluo')
+    const 更窄 = 起手提示(40, 身份).filter((l) => l.includes('exampleai')).at(0)!
+    expect(更窄, '模型与路径还在（38 列内容塞进 38 列内宽）').toContain('exampleai/deepseek-flash · ~/…/daluo')
     expect(更窄, '版本仍在尾部丢掉，不留「· v0.1.0」半截').not.toMatch(/v0\.1\.0|·$/)
     // 再往下（< 40）整块换成三行提示——落款这件事在那里根本不画（不截、不缩）
 
@@ -670,7 +670,7 @@ describe('消息区按宽折行（screen，刀30）', () => {
    * 没人为了让反例过而把图形换成纯 ASCII 折线。
    */
   it('★ 刀55（终端档）：卡片里不出现盲文点阵/块字符（终端档是独立几何，不是位图栅格化）', () => {
-    const 卡 = 起手提示(120, 'yunxinapi/deepseek-flash · ~/…/daluo · v0.1.0').join('\n')
+    const 卡 = 起手提示(120, 'exampleai/deepseek-flash · ~/…/daluo · v0.1.0').join('\n')
     expect(卡, '不许出现盲文点阵（U+2800–U+28FF）').not.toMatch(/[\u2800-\u28FF]/u)
     expect(卡, '不许出现块字符（▀▄█ 那一族）').not.toMatch(/[\u2580-\u259F]/u)
     expect(卡, '图形还在（换了字符族也要认得出是层天：星点 + 明珠）').toContain('✦')

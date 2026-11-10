@@ -48,7 +48,7 @@ export interface ToolResultEvent extends ToolCallEvent { ok: boolean; preview: s
  * 壳不猜模型能装多少，也不另存一份副本。
  */
 export interface TuiMeta {
-  /** 本会话在用的那个**（带提供方，刀53）**：状态栏/表头显示成 `yunxinapi/deepseek-flash`。 */
+  /** 本会话在用的那个**（带提供方，刀53）**：状态栏/表头显示成 `exampleai/deepseek-flash`。 */
   model: ModelChoice
   plan: string
   /**
