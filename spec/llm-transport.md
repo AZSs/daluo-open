@@ -1,7 +1,7 @@
 # LLM transport v1（环境配置 + 非流式 chat.completions）
 
 > 状态：**accepted（已实现，typecheck 0 错 + env/client 单测 11 用例全绿 + smoke 文件落盘真跑通过）**。tech-stack 定案：自研 transport（fetch + 手动解析，不引 AI SDK）。真实协议判据的验证点。
-> 目标端点（已实测确认）：`https://api.example.com/hub/v1/chat/completions`（OpenAI 兼容，Authorization: Bearer，model `deepseek-v4-flash`，HTTP 200 + 标准 chat.completion 返回）。
+> 目标端点（已实测确认）：被测网关的 `POST /v1/chat/completions`（OpenAI 兼容，Authorization: Bearer，model `deepseek-v4-flash`，HTTP 200 + 标准 chat.completion 返回）。
 > 实现落 `packages/core/src/llm/`。真实冒烟（2026-09-07 用 .env 真实 key 打 hub）：content + reasoning_content + finishReason + usage 全解析成功；`llm.smoke.test.ts` 已落盘，无 key 环境 skipIf 自动跳过。
 
 
@@ -49,7 +49,7 @@ _Avoid_: 把 sessionId/seq 知识塞进 transport（那是 EventLog/调度层的
 
 `.env`（根，gitignore 排除——key 是真实凭证，绝不进 commit）：
 ```
-DALUO_LLM_BASE_URL=https://api.example.com/hub/v1
+DALUO_LLM_BASE_URL=https://api.example.com/v1
 DALUO_LLM_API_KEY=sk-...
 DALUO_LLM_MODEL=deepseek-v4-flash
 ```
@@ -180,7 +180,7 @@ export class LlmClient {
 （dsh `core/agent-loop/README.md:158-160` 的 KV Cache 规则、`tests/request-cache.e2e.ts` 拿真 key 断言
 「第一条之后每次请求 `cacheReadTokens > 0`」；codex 走另一条路，见下）。
 
-**本仓实测**（2026-09-21，`api.example.com/hub/v1` → `deepseek-v4-flash`；探针脚本见 TODO）：
+**本仓实测**（2026-09-21，被测网关 `/v1` → `deepseek-v4-flash`；探针脚本见 TODO）：
 
 | 场景 | prompt | cached |
 |---|---|---|
@@ -960,7 +960,7 @@ tool_result）、双 TTL 桶、保活 ping、以及「缓存已冷就别做缓�
 
 但「只有一种」不等于「缺一种」：
 
-- 本仓的落点是**兼容面网关**（实测环境走 `exampleai` 的 `/hub/v1`，官方端点也开 OpenAI 兼容面），
+- 本仓的落点是**兼容面网关**（实测环境走某兼容面网关的 `/hub/v1`，官方端点也开 OpenAI 兼容面），
   也就是说「要接的模型」绝大部分都能从这一个协议面够到；
 - 兼容面漏掉的那些**线协议差异**已经按需处理了，不是没看见：`reasoning_content`
   （deepseek 思维链）在传输层解析并**不进事件日志**（`LlmResult.reasoning` 的注释写明「非会话真相」）；
@@ -983,7 +983,7 @@ tool_result）、双 TTL 桶、保活 ping、以及「缓存已冷就别做缓�
 
 ### 为什么默认关（不是保守，是量过）
 
-用真凭证（`exampleai` 网关 + `deepseek-flash` + 真工具 schema）跑了 **24 次**请求：
+用真凭证（兼容面网关 + `deepseek-flash` + 真工具 schema）跑了 **24 次**请求：
 不带 / 带 `response_format` 各 12 次。结果 **tool_calls 缺失 0 次、参数坏 0 次、`content` 全空**。
 
 也就是说：**baseline 上零破坏，收益也测不出来**。既然量不到改善，默认开就是拿「有已知副作用」

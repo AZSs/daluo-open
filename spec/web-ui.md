@@ -2777,7 +2777,7 @@ core 与页面两份档位表同值 / root 三变量 + `zoom` / **全表不许�
 早上那次是同一类的另一面（「插件」那颗钮会开面板却被当成外面，靠 `stopPropagation` 躲过）。
 两条守卫都写进判据了。
 
-**活体**（2560×1271）：左栏两条提供方（用户自己那条 `api.example.com` 标「当前」）、
+**活体**（2560×1271）：左栏两条提供方（用户自己那条网关标「当前」）、
 选中「本地 codemaker」后右栏读出 `名称=本地 codemaker`、`Base URL=http://127.0.0.1:15721`、
 `接口格式=OpenAI 兼容（chat/completions）`、密钥框 `type=password` 且 placeholder 如实写「还没配」、
 模型行徽章 `1M` / `128K`（title 写着「会话用这个模型时按它算压缩阈值」）、开关 3 枚（提供方 1 + 模型 2）；
@@ -3450,7 +3450,7 @@ codegen（Hono + OpenAPI + 生成客户端）解决；本仓取**便宜形态**�
 | 关于 | 服务地址 / 模式 / 设置文件 / 提供方配置 / 运行中的 baseURL 与模型 / 环境变量覆盖 |
 
 **验证**：`npm run typecheck` 0；`vite build`；无 token serve + CDP（读的是这台机器真实的 `~/.config/daluo/config.json`）——
-提供方节渲染 **2 套**真实配置（`api.deepseek.com` 2 个模型 / `exampleai` 1 个模型，当前= exampleai，密钥各自末四位不同）、
+提供方节渲染 **2 套**真实配置（`api.deepseek.com` 2 个模型 / 另一个网关 1 个模型，当前=后者，密钥各自末四位不同）、
 按钮与表单齐全；默认模型节按分组列出真实目录（含 claude/… 各组）；权限档「当前：完全放开（缺省档 danger-full）」，
 三档**全部 disabled**（只升不降）✓；关于节显示真实文件路径与运行中连接；
 「获取模型」对真实 `api.deepseek.com` 拉取成功（返回 2 个模型 `deepseek-flash` / `deepseek-v4-pro`，
@@ -3465,13 +3465,13 @@ codegen（Hono + OpenAPI + 生成客户端）解决；本仓取**便宜形态**�
 此前是**内联面板**（spec 上一版就是「内联选择面板」，当时已定稿）：点获取模型后，158 个模型把页面撑开一大块、
 且不在「按钮旁边」，读起来仍像「一段输出」而不是「一个选择器」。改成浮层选择器：`position:absolute; right:8px; top:calc(100%+6px)`
 锚在那一行按钮下方（`.picker`），宽度 `min(520px, 100vw-56px)`，列表 260px 滚动，筛选框自动聚焦；`Esc`/点外面/取消关闭。
-判据（真机 CDP，1440×900）：点 `exampleai` 行「获取模型」→ `.picker` 计算样式 `position=absolute`、
+判据（真机 CDP，1440×900）：点那个网关行「获取模型」→ `.picker` 计算样式 `position=absolute`、
 `top=264` 紧贴行底（`rowBottom=259`，+5px 间距）、宽 520；筛选框 `activeElement`；输入 `claude-opus` ⇒ 列表 **158 → 12**；
 输入 `zzz-nope` ⇒ 显示 `没有匹配的模型`；`Esc` ⇒ 面板关闭。截图 `/tmp/provider-picker-popover.png`。
 边界：仍用同一端点、同一保存契约（整表替换 + 窗口值保留），没改数据面；只改呈现与关闭交互。
 
 **模块 7 演进（2026-11-04）：测试连通 ≠ 获取模型**。用户真机点「测试」后行内铺出几百个模型名（`api.deepseek.com` 那行/
-`exampleai` 那行都出现），问「我点的是测试，那就应该是测试是否联通，而不是获取模型」。真因不是多调了接口，而是**文案把数组当数字**：
+网关那行都出现），问「我点的是测试，那就应该是测试是否联通，而不是获取模型」。真因不是多调了接口，而是**文案把数组当数字**：
 `ProviderTestResult.models` 是 `string[]`，旧代码写 `` `${String(result.models ?? 0)} 个模型` `` ⇒ 数组被 `String()` 拼成逗号清单。
 修法：抽纯函数 `测试文案(r)`（`packages/web/src/providerTestText.ts`）——首判定 = `completionOk`（最小补全真出话才算连通，
 `spec/provider-probe.md` 的结论）；清单只在**没拉到**时附注一句，拉到了不报、更不铺名字；按钮改名「测试连通」。
@@ -4016,7 +4016,7 @@ web 全套 119 条全绿；`npm run typecheck` 0；`npm run build -w @daluo/web`
 | 不做的 | 不加上传输入类型选择器/多模态设置（用户明确否掉）；不给 `/upload` 开大 body（1 MiB 仍是上传上限——Web 侧图 >1 MiB 走 `/upload` 会 413，如实转原话）；不做图片编辑/删除（同模块 16 边界 3）；不做流式图片增量（本轮请求前一次性发） |
 | 测试 | core `image-bytes.test.ts` 5 条（四类型认头 / PDF·文本·空字节不认 / 白名单判定 / 四类型尺寸 / 头截断不编尺寸）+ `thread.test.ts` +1 条（用户图原样带出）；server `chat-images.test.ts` 4 条（真 `image_url` 分片发给假上游且前缀 `data:image/png;base64,` / 事件绝对路径 + `/thread` 相对路径 + 真尺寸 / 文本冒充图 ⇒ 400 / 不存在·越界·超张数 ⇒ 404·400·400）；web `attachments.test.ts` +3 条（图片引用只算 ok 图并去重 / 正文排除图片 / 占位文本）；CLI `tui-paste-image.test.ts` 23 条原样绿（实现改由 core 提供） |
 | 失败语义 | 上传失败图根本进不了芯片（模块 16 的失败态）；图文件在发送前被删 ⇒ 404 服务端原话进 `.att-error`（`sendError` 横幅）；非图/越界/超张数 ⇒ 400 原话，不静默丢；队列带图 ⇒ 输入卡内红条明确拒绝 |
-| 活体 CDP | 真 serve + 真 `exampleai/deepseek-flash`（用户配置 `vision:true`，临时 HOME `/tmp/m17-home-img`），工作区 `/tmp/m17-image-demo`：新会话 → `+` 传 `验证图.png`（480×240，3024 B）→ **只点发送、不打字** ⇒ 请求体 `{"prompt":"[图片 #1]","images":[{"path":".daluo/uploads/验证图-4.png"}]}`；`GET /thread` 的 user 回合 `images[0] = {path:".daluo/uploads/验证图-4.png", mediaType:"image/png", bytes:3024, width:480, height:240}`（相对路径）；气泡出缩略图（`/file/raw` 真字节，`naturalWidth=480`），占位 `[图片 #1]` 不显示；模型回答原话「黑色：`DALUO-173` / 蓝色：`MODULE 17` / 左侧红色实心圆…画面 480×240」——**真读了图**（不是模块 16 当时那种「read_file 拒绝二进制」）。JSONL 里 `message/user.images[0].path` 是绝对路径 `/private/tmp/m17-image-demo/.daluo/uploads/验证图-4.png`；控制台零错误。文本文件冒充图/越界/超张数的 400·404 由 server `chat-images.test.ts` 覆盖 |
+| 活体 CDP | 真 serve + 真网关的 `deepseek-flash`（用户配置 `vision:true`，临时 HOME `/tmp/m17-home-img`），工作区 `/tmp/m17-image-demo`：新会话 → `+` 传 `验证图.png`（480×240，3024 B）→ **只点发送、不打字** ⇒ 请求体 `{"prompt":"[图片 #1]","images":[{"path":".daluo/uploads/验证图-4.png"}]}`；`GET /thread` 的 user 回合 `images[0] = {path:".daluo/uploads/验证图-4.png", mediaType:"image/png", bytes:3024, width:480, height:240}`（相对路径）；气泡出缩略图（`/file/raw` 真字节，`naturalWidth=480`），占位 `[图片 #1]` 不显示；模型回答原话「黑色：`DALUO-173` / 蓝色：`MODULE 17` / 左侧红色实心圆…画面 480×240」——**真读了图**（不是模块 16 当时那种「read_file 拒绝二进制」）。JSONL 里 `message/user.images[0].path` 是绝对路径 `/private/tmp/m17-image-demo/.daluo/uploads/验证图-4.png`；控制台零错误。文本文件冒充图/越界/超张数的 400·404 由 server `chat-images.test.ts` 覆盖 |
 
 **边界（模块 17 同样如实记）**：
 1. **图只从 `/upload` 收件箱来**：`images[].path` 走与 `/file` 同一道路径门（相对工作区、无 `..`、符号链接不越界），所以 API 调用方也能发工作区里任意图片文件（不只 `.daluo/uploads/`）——这是路径门允许的既有写面/读面语义，不是新开的口子。

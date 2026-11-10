@@ -735,7 +735,7 @@ Web 渲染器显式表态**不画行**（诊断事实，可见面在日志与查
 | **`failedClosed: true`**（号称「解析失败」） | **17（23%）** |
 | `error`（那次 LLM 调用自己抛错） | 3 |
 
-**取证**（`.scratch/extract-failedclosed/probe.ts`，真端点 exampleai / deepseek-flash，跑两轮共 14 次
+**取证**（`.scratch/extract-failedclosed/probe.ts`，真网关 / deepseek-flash，跑两轮共 14 次
 真调用、复用含 `failedClosed` 的真会话当输入）：**0 次解析失败**——8 次 `[]`（合法空数组）、
 5 次 1 条、1 次 2 条；同一会话两轮还会在「空 ↔ 1 条」之间翻转。也就是说那 17 次里**没有一次是解析失败**。
 

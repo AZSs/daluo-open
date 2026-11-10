@@ -228,7 +228,7 @@ daluo/node_modules/.bin/vitest run --root daluo \
 → Test Files 1 failed | 5 passed，Tests 1 failed | 88 passed
 ```
 
-唯一失败是 `team.smoke.test.ts`（真实 LLM 冒烟），原因是本机网络不可达 `getaddrinfo ENOTFOUND api.example.com` —— **环境问题，非团队实现问题**（该文件设计上在无 key 时 skip，本机有 `.env` 所以尝试发网）。`team-e2e.test.ts`（4 例）全绿。
+唯一失败是 `team.smoke.test.ts`（真实 LLM 冒烟），原因是本机网络不可达 `getaddrinfo ENOTFOUND <网关域名>`（域名已脱敏） —— **环境问题，非团队实现问题**（该文件设计上在无 key 时 skip，本机有 `.env` 所以尝试发网）。`team-e2e.test.ts`（4 例）全绿。
 
 **新增探针（全部放在 `.scratch/team-review/`，不改产品代码）**
 

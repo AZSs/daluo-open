@@ -11,7 +11,7 @@ import type { ChatMessage } from '../llm/client.ts'
  * 指令）。旧写法（新 system + 把历史拍平成文本的新 user）**必然 0 命中**，等于在最贵的那一刻按全价
  * 再买一遍上下文。
  *
- * 本仓实测（exampleai → deepseek-v4-flash，见 TODO.md 缓存那节）：同前缀 + 尾部追加 ⇒ 命中 **67%**；
+ * 本仓实测（被测网关 → deepseek-v4-flash，见 TODO.md 缓存那节）：同前缀 + 尾部追加 ⇒ 命中 **67%**；
  * 工具循环的第二轮 ⇒ 命中 **98.6%**；而**前缀中间改一个词** ⇒ 命中 **0**。
  *
  * **调用方必须照传与主请求相同的 `tools`**：工具 schema 在 token 流的前部，一旦不同就从那里起全部失效

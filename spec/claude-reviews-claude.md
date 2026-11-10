@@ -105,7 +105,7 @@
 | pi | 未找到 | — | — |
 | **daluo** | **无** | — | — |
 
-**daluo 的实测（决定性）**：当前 LLM endpoint（`api.example.com/hub/v1`）`/models` 无任何 search/plugin 条目；带 `tools:[{type:'web_search'}]` 请求被**静默忽略**（响应无 `annotations`/`web_search`/`citations`）。即**模式 2（复用已有 key、零新增依赖）在它上面不成立**——要做得 BYO 第三方 key，而真实使用证据为零（300 次真实调用里「搜索类需求」只有 registry 查询，且已用 `web_fetch` 解决）。
+**daluo 的实测（决定性）**：当前 LLM endpoint（被测网关的 `/v1`）`/models` 无任何 search/plugin 条目；带 `tools:[{type:'web_search'}]` 请求被**静默忽略**（响应无 `annotations`/`web_search`/`citations`）。即**模式 2（复用已有 key、零新增依赖）在它上面不成立**——要做得 BYO 第三方 key，而真实使用证据为零（300 次真实调用里「搜索类需求」只有 registry 查询，且已用 `web_fetch` 解决）。
 
 **结论**：维持「不做」；若将来要上，按「搜索只回 URL+片段、读取仍走 `web_fetch` 那条 SSRF 闸门、结果在完成契约里显式标为**非证据**、配了才注册（`EXA_API_KEY`/`TAVILY_API_KEY` 式）、真机用例进 `test:smoke`」的形态做。
 

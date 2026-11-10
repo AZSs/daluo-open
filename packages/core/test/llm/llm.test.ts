@@ -6,7 +6,7 @@ import type { LlmConfig } from '../../src/llm/env.ts'
 /** LlmClient 非流式 chat.completions（spec/llm-transport.md 决策 2：纯网络层，fetch 注入）。 */
 
 const config: LlmConfig = {
-  baseUrl: 'https://api.example.com/hub/v1',
+  baseUrl: 'https://api.example.com/v1',
   apiKey: 'sk-test',
   model: 'deepseek-v4-flash',
 }
@@ -82,7 +82,7 @@ describe('LlmClient.complete', () => {
     // 请求构造正确
     const call = (fetchMock as ReturnType<typeof vi.fn>).mock.calls[0]!
     const [url, init] = call as [string, RequestInit]
-    expect(url).toBe('https://api.example.com/hub/v1/chat/completions')
+    expect(url).toBe('https://api.example.com/v1/chat/completions')
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer sk-test')
     const body = JSON.parse(init.body as string)
     expect(body.model).toBe('deepseek-v4-flash')

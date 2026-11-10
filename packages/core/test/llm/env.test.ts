@@ -5,7 +5,7 @@ import { charsPerTokenOf, DEFAULT_CHARS_PER_TOKEN, loadLlmConfig } from '../../s
 /** LLM 环境配置解析（spec/llm-transport.md 决策 1：zod 单一来源，收 env 对象注入）。 */
 
 const validEnv = {
-  DALUO_LLM_BASE_URL: 'https://api.example.com/hub/v1',
+  DALUO_LLM_BASE_URL: 'https://api.example.com/v1',
   DALUO_LLM_API_KEY: 'sk-test',
   DALUO_LLM_MODEL: 'deepseek-v4-flash',
 }
@@ -13,7 +13,7 @@ const validEnv = {
 describe('loadLlmConfig', () => {
   it('合法 env → LlmConfig', () => {
     expect(loadLlmConfig(validEnv)).toEqual({
-      baseUrl: 'https://api.example.com/hub/v1',
+      baseUrl: 'https://api.example.com/v1',
       apiKey: 'sk-test',
       model: 'deepseek-v4-flash',
     })

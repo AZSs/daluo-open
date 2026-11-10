@@ -17,7 +17,7 @@ import { EventLog } from '../../src/session/event-log.ts'
  * `cacheReadTokens > 0`」），而 daluo 此前**一条判据都没有**——架构上是对的（消息由纯函数从
  * append-only 事件日志 fold 出来），但没人钉住，任何「就地改历史」的改动都能悄悄把它弄坏。
  *
- * 本仓实测（exampleai → deepseek-v4-flash）：
+ * 本仓实测（被测网关 → deepseek-v4-flash）：
  * - 同前缀 + 尾部追加 ⇒ 命中 67%（768 prompt / 512 cached）
  * - 工具循环第二轮 ⇒ 命中 98.6%（15055 / 14848）
  * - **前缀中间改一个词** ⇒ 命中 **0**（就地改前缀 = 全失效，正是 dsh 那条规则）

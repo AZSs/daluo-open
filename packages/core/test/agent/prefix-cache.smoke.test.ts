@@ -19,7 +19,7 @@ import { readFileTool } from '../../src/agent/tools/index.ts'
  * 或「网关不认这套消息形状」时都会绿，而真实收益是 0。dsh 把这条放在 key-gated 的 E2E 里，
  * 我们放在冒烟档（`npm run test:smoke`；无 key 自动 skip，不进 pre-commit）。
  *
- * 实测参考（2026-09-21，exampleai → deepseek-v4-flash）：一次工具往返的第二轮
+ * 实测参考（2026-09-21，被测网关 → deepseek-v4-flash）：一次工具往返的第二轮
  * `prompt=15055 / cached=14848`（98.6%）；前缀中间改一个词 ⇒ `cached=0`。
  */
 const hasKey =
