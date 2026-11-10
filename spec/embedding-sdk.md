@@ -97,6 +97,7 @@ memoryLogRef(id): string
 export interface CreateAgentSessionOptions {
   logFile?: string        // 省略 ⇒ 内存会话（memoryLogRef(sessionId)）；给了 ⇒ 文件会话（可续跑）
   sessionId?: string      // 省略 ⇒ 自动生成（s-<uuid>）
+  cwd?: string            // 起始工作目录 = 边界根；缺省 process.cwd()（2026-11-10 加，见下）
   llm: LlmClient
   decision: Context       // cordis Context（装配见下「不复制装配」）
   tools?: readonly Tool[]
@@ -106,6 +107,7 @@ export interface CreateAgentSessionOptions {
 export interface AgentSession {
   readonly sessionId: string
   readonly logFile: string
+  readonly cwd: string    // 起始工作目录（同上，运行中切目录不改本值）
   run(prompt: string, opts?: SessionRunOptions): Promise<RunOutput>
   /** 订「本次进程新写入」的会话事件（跨多次 run）；回退订函数。 */
   subscribe(listener: (event: SessionEvent) => void): () => void
@@ -113,6 +115,12 @@ export interface AgentSession {
 
 export function createAgentSession(opts: CreateAgentSessionOptions): AgentSession
 ```
+
+`cwd`（2026-11-10）：一个值，三处同源（工厂选项 → `AgentSession.cwd` → 每次 `run()` 的 `env.cwd`）。
+`env.cwd` 在 runner 里有 10+ 个消费点（git 事实、workflow 注册表、技能发现、子代理隔离工作树、权限
+边界根、系统提示词「工作目录」行…），宿主漏传一次就有一半能力悄悄跑在 `process.cwd()` 上。收进工厂
+之后，宿主只需知道一件事；`createWorkflowRegistry({ cwd: session.cwd })` 与它无从漂开。
+细节与判据见 `spec/workflow.md` 演进节的「cwd 口径」。
 
 - `run()` = `new AgentRunner().run({ prompt, sessionId, logFile, llm, decision, tools, ...opts, onEvent: 扇出 })`
   —— **复用 `G9-02` 已经落好的 `onEvent` 接缝**，所以订阅拿到的事件与日志那一行**逐字同源**，

@@ -69,9 +69,18 @@ try {
 ```js
 import { Context, assembleTools, createAgentSession, createWorkflowRegistry, LlmClient, loadLlmConfig } from '@daluo/core'
 
-const cwd = process.cwd()   // 注册表跟着会话的工作目录走（见下）
-const flows = createWorkflowRegistry({ cwd })
+const cwd = process.cwd()
+const assembled = await assembleTools({ cwd, env: process.env })
+// 一个值，两处用：注册表和会话拿同一个 cwd，不会「注册了但模型说找不到」。
+const session = createAgentSession({
+  cwd,                                   // 缺省 process.cwd()；run() 自动透传成 env.cwd
+  llm: new LlmClient(loadLlmConfig(process.env)),
+  decision: new Context(),
+  tools: assembled.tools,
+  run: { enableWorkflow: true },         // workflow 工具要显式开
+})
 
+const flows = createWorkflowRegistry({ cwd: session.cwd })
 await flows.define({
   name: 'review-changes',
   nodes: [{ id: 'scan', task: '扫一遍改动' }, { id: 'report', task: '汇总风险' }],
@@ -79,14 +88,8 @@ await flows.define({
 })
 
 console.log(await flows.list())          // 按名字排序
-console.log((await flows.get('review-changes'))?.nodes)
-
-const llm = new LlmClient(loadLlmConfig(process.env))
-const { tools, close } = await assembleTools({ cwd, env: process.env })
-// `env.cwd` 要与注册表同一个：workflow 工具在**装配时刻**按它算注册表路径
-const session = createAgentSession({ llm, decision: new Context(), tools, run: { env: { cwd } } })
 await session.run('用 review-changes 这套流程过一遍改动')
-await close()
+await assembled.close()
 ```
 
 注册好之后，同一个工作目录里任何会话的模型都能 `workflow({ name: 'review-changes' })` 直接跑；
@@ -95,8 +98,8 @@ CLI 里是 `daluo run --workflow review-changes`。
 **执行不在这**：`define` / `remove` / `list` / `get` 只管资产。跑一套流程要么交给会话里的模型
 （走完整装配：工具面 + 子代理 + 事件记账），要么用 CLI——子代理装配属于产品装配，不是本库的契约。
 
-**cwd 要一致**：注册表的位置由 `createWorkflowRegistry({ cwd })` 定，会话侧的 `workflow` 工具由
-`run()` 的 `env.cwd` 定（缺省都是 `process.cwd()`）。两者不一致时，你会「注册了但模型说找不到」。
+**cwd 只有一个来源**：`createAgentSession({ cwd })` 决定会话的一切「按项目落点」的能力——
+workflow 注册表、技能发现、子代理隔离工作树、git 事实、权限边界根、系统提示词里那行「工作目录」。
 
 ## 订阅会话事件
 

@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { Context } from '@daluo/cordis'
+import { AgentRunner } from '../../src/agent/runner.ts'
+import { createWorkflowRegistry } from '../../src/index.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { createAgentSession } from '../../src/session/agent-session.ts'
 import { loadEvents } from '../../src/session/storage/jsonl.ts'
@@ -169,6 +171,95 @@ describe('会话级订阅', () => {
     await session.run('第二问')
     expect(afterFirst).toBeGreaterThan(0)
     expect(seen.length).toBe(afterFirst)
+  })
+})
+
+describe('会话工作目录（`cwd` 一个来源，五处跟随）', () => {
+  const 一条流程 = {
+    name: '日报',
+    nodes: [{ id: 'a', task: '统计今天的改动' }],
+    dependsOn: {},
+  } as const
+
+  it('★ 工厂给的 cwd 真的到了 `env.cwd`：workflow 工具按它读注册表，不是 process.cwd()', async () => {
+    const dir = await tempDir()
+    // 宿主侧的真实用法：同一个 cwd 交给注册表与会话。
+    const registry = createWorkflowRegistry({ cwd: dir })
+    expect(await registry.define(一条流程)).toEqual({ ok: true, replaced: false })
+
+    const session = createAgentSession({
+      sessionId: 's1',
+      cwd: dir,
+      // workflow 工具要显式开（`RunInput.enableWorkflow`，缺省关）——本刀只验证 cwd 透传，不改变这个开关。
+      run: { enableWorkflow: true },
+      llm: llmWith([
+        { toolCalls: [{ id: 'c1', type: 'function', name: 'workflow', arguments: JSON.stringify({ action: 'list' }) }] },
+        { content: '看到了' },
+      ]),
+      decision: newDecision(),
+    })
+    const seen: SessionEvent[] = []
+    session.subscribe((e) => seen.push(e))
+    await session.run('看看有哪些流程')
+
+    expect(session.cwd).toBe(dir)
+    const result = seen.find((e) => e.type === 'tool/result' && e.toolCallId === 'c1')
+    // 事件里的 `output` 已是模型看到的文本（`[耗时 …]\n已注册流程（1）：…`）。
+    const output = result?.type === 'tool/result' && typeof result.output === 'string' ? result.output : ''
+    // 变异：把 `run()` 里的 cwd 透传去掉 ⇒ 注册表落到 process.cwd() ⇒ 这里读到「注册表为空」
+    expect(output).toContain('已注册流程（1）')
+    expect(output).toContain('日报')
+  })
+
+  it('★ `run()` 的 env 逐键合并：只给 `date` 不许把工厂的 `gitStatus` 和 cwd 一起吞掉', async () => {
+    const dir = await tempDir()
+    const session = createAgentSession({
+      sessionId: 's1',
+      cwd: dir,
+      run: { env: { gitStatus: 'M a.ts' } }, // 工厂级 env：run 时只补 date，这个键不许丢
+      llm: llmWith([{ content: '答' }]),
+      decision: newDecision(),
+    })
+    const spy = vi.spyOn(AgentRunner.prototype, 'run')
+    try {
+      await session.run('问', { env: { date: '2026-11-10' } })
+      expect(spy.mock.calls.at(-1)?.[0]?.env).toEqual({ gitStatus: 'M a.ts', date: '2026-11-10', cwd: dir })
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('显式 `env.cwd` 仍逐 run 优先（运行中换目录是既有能力，字段只是缺省值）', async () => {
+    const dir = await tempDir()
+    const other = await tempDir()
+    const session = createAgentSession({
+      sessionId: 's1',
+      cwd: dir,
+      llm: llmWith([{ content: '答' }]),
+      decision: newDecision(),
+    })
+    const spy = vi.spyOn(AgentRunner.prototype, 'run')
+    try {
+      await session.run('问', { env: { cwd: other } })
+      expect(spy.mock.calls.at(-1)?.[0]?.env?.cwd).toBe(other)
+      expect(session.cwd).toBe(dir) // 会话字段不被改写
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('不给 cwd ⇒ 落到 process.cwd()（旧行为不变，`opts.run.env.cwd` 这条老路仍认）', async () => {
+    const dir = await tempDir()
+    const 缺省 = createAgentSession({ sessionId: 's1', llm: llmWith([{ content: '答' }]), decision: newDecision() })
+    expect(缺省.cwd).toBe(process.cwd())
+
+    const 老路 = createAgentSession({
+      sessionId: 's2',
+      run: { env: { cwd: dir } },
+      llm: llmWith([{ content: '答' }]),
+      decision: newDecision(),
+    })
+    expect(老路.cwd).toBe(dir)
   })
 })
 

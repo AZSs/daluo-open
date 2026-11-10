@@ -42,6 +42,17 @@ export interface CreateAgentSessionOptions {
   logFile?: string
   /** 会话 id；省略 ⇒ `s-<uuid>`（同时用作缺省内存标签）。 */
   sessionId?: string
+  /**
+   * **起始工作目录 = 边界根**（缺省 `process.cwd()`）。`run()` 会自动透传成 `env.cwd`，
+   * 于是「按项目落点」的能力全部跟着它：`workflow` 工具的流程注册表
+   * （`<cwd>/.daluo/workflows.jsonl`）、技能发现、子代理隔离工作树、git 事实、
+   * 权限/沙箱的边界根、系统提示词里那行「工作目录」。
+   *
+   * **为什么收在这里**：注册表是宿主用 `createWorkflowRegistry({ cwd })` 建的。两边各传一次，
+   * 就是「我注册了、模型说找不到」的全部来源。工厂给一次，宿主不必再记住 `run({ env: { cwd } })`。
+   * 运行中的 `working-directory/change` 只在这个根**之内**换执行基点，不改变本值。
+   */
+  cwd?: string
   llm: LlmClient
   /** 决策点基座（cordis context）：插件/hook 挂在这上面。装配由调用方负责（见文件头）。 */
   decision: Context
@@ -55,6 +66,12 @@ export interface AgentSession {
   readonly sessionId: string
   /** 生产会话时用的日志引用；内存会话下它是**标签**（`memory:<id>`）不是路径，别拿它去 `readFile`。 */
   readonly logFile: string
+  /**
+   * 起始工作目录（边界根），= `CreateAgentSessionOptions.cwd` 或 `process.cwd()`。
+   * 宿主把它**同一个值**交给 `createWorkflowRegistry({ cwd })` 等按项目落点的能力，两处就不会漂。
+   * 运行中切目录不改本值（那是 `working-directory/change` 事件里的事）。
+   */
+  readonly cwd: string
   /** 跑一轮（同一会话可反复调用：内存会话共享 seq，文件会话续历史）。 */
   run(prompt: string, opts?: SessionRunOptions): Promise<RunOutput>
   /** 订「本次进程新写入」的会话事件（跨多次 run）；返回退订函数。 */
@@ -68,6 +85,9 @@ export interface AgentSession {
 export function createAgentSession(opts: CreateAgentSessionOptions): AgentSession {
   const sessionId = opts.sessionId ?? `s-${randomUUID()}`
   const logFile = opts.logFile ?? memoryLogRef(sessionId)
+  // 一个 cwd 值，三处同源：工厂选项 → 会话只读字段 → 每次 run 的 `env.cwd`。
+  // 退路保留 `opts.run.env.cwd`（先有此路、后有本字段），最后才落到 `process.cwd()`。
+  const cwd = opts.cwd ?? opts.run?.env?.cwd ?? process.cwd()
   const listeners = new Set<(event: SessionEvent) => void>()
 
   /**
@@ -100,11 +120,17 @@ export function createAgentSession(opts: CreateAgentSessionOptions): AgentSessio
   return {
     sessionId,
     logFile,
+    cwd,
     async run(prompt: string, runOpts: SessionRunOptions = {}): Promise<RunOutput> {
       await bindMemoryLog()
+      // `env` **逐键合并**（不是整块替换）：`run()` 只给 `date` 之类时，会话的 cwd 不许被吞掉。
+      // 显式 `env.cwd` 仍优先——运行中换目录是既有能力（`working-directory/change` 在界内切基点），
+      // 会话字段只是缺省值，不夺走逐 run 覆盖权。
+      const env = { ...opts.run?.env, ...runOpts.env }
       return new AgentRunner().run({
         ...(opts.run ?? {}),
         ...runOpts,
+        env: env.cwd === undefined ? { ...env, cwd } : env,
         // 会话固定的那几项放在展开之后：调用方覆盖不了它们（`SessionRunOptions` 里也已剔除）。
         prompt,
         sessionId,

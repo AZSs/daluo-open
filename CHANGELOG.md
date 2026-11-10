@@ -7,6 +7,12 @@
 
 ### Added
 
+- **`createAgentSession({ cwd })`：会话的工作目录只有一个来源**。`env.cwd` 在 runner 里有 10+ 个
+  消费点（git 事实、workflow 注册表、技能发现、子代理隔离工作树、权限边界根、系统提示词「工作目录」
+  行），宿主漏传一次就有一半能力悄悄跑在 `process.cwd()` 上。现在工厂给一次，`run()` 自动透传；
+  会话只读字段 `AgentSession.cwd` 可直接交给 `createWorkflowRegistry({ cwd: session.cwd })`，
+  不必再记住 `run({ env: { cwd } })` 来对齐——那条「注册了但模型说找不到」的裂缝就此闭合。
+  `env` 仍是**逐键合并**（`run({ env: { date } })` 不会吞掉工厂级键），显式 `env.cwd` 仍逐 run 优先。
 - **`createWorkflowRegistry({ cwd })`：宿主可以自己管理流程资产**（新增 5 个策展符号）。项目级
   流程注册表（`<cwd>/.daluo/workflows.jsonl`）此前只对模型可见——`workflow` 工具按 cwd 自动装配，
   宿主想「存一套编排、下次会话按名字复用」只能靠模型调工具、或自己拼那个文件（绕过校验）。现在
