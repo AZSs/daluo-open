@@ -1,7 +1,7 @@
 {
   "redline": 800,
   "files": {
-    "packages/server/src/server.ts": 4455,
+    "packages/server/src/server.ts": 3993,
     "packages/core/src/agent/runner.ts": 1313,
     "packages/core/src/session/event/schema.ts": 1085,
     "packages/core/src/session/storage/jsonl.ts": 806,
@@ -603,6 +603,12 @@
       "file": "packages/server/src/server.ts",
       "from": 4713,
       "to": 4455
+    },
+    {
+      "date": "2026-11-11",
+      "file": "packages/server/src/server.ts",
+      "from": 4455,
+      "to": 3993
     }
   ]
 }
