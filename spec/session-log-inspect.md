@@ -164,7 +164,4 @@ daluo log --lines 5            最近 5 条
 
 ## 演进
 
-- **2026-10-08 ~ 09（本片，落地 `7537e34`）**：`G3-10` + 同源 `P0-28` 落地 —— 反向扫描原语 `readTailEvents`
-  （`jsonl.ts`，追加在文件末尾，既有 `file:line` 引用零位移）+ 真消费方 `daluo log`
-  （`packages/cli/src/log.ts`，无凭证、`--lines` fail loud）。判据与变异记录见 `TODO-archive/2026-09.md`
-  的对应节。
+> 这一节已迁出（2026-11）：正文见 `session-log-inspect-history.md`（同名小节）。

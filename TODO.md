@@ -511,7 +511,7 @@
 - [x] **字段改名 `provider` → `context`**（消除与「模型供应商」的撞义）
   - 动机：原 `provider: 'fresh'|'fork'` 实为「**上下文来源**」而非模型供应商——名字借用上游 subagent 术语。**一旦引入议会模式，Tianshu council 的 `provider`（真·模型供应商）会与之并存**，两者含义相反，必然误导（我自己就被误导过一次）
   - 现在歧义消除：**模型用 `model`，上下文来源用 `context`**
-  - 触及事件契约（重命名既有字段），按 `spec/session-event.md:85` 的演进法则本属破坏性变更 → **但该法则以「已有沉淀日志」为前提，项目未上线故不适用**
+  - 触及事件契约（重命名既有字段），按 `spec/session-event.md:86` 的演进法则本属破坏性变更 → **但该法则以「已有沉淀日志」为前提，项目未上线故不适用**
   - **同时补了 spec 的漏洞**：法则原文没写适用前提，我这次一度为此设计了兼容层（属对法则的误读）。已补「适用前提：该事件已有沉淀日志；上线前不适用」+ 本次反例
   - 2 用例锁定新字段形态（旧名 `provider` 必须被拒 + model 不进契约）；防回退
 
@@ -2180,8 +2180,8 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 
 #### P3-C 本仓既有 spec 已记 Out of Scope、按同口径降为 P3（4 条，触发条件原样保留）
 
-- [ ] **孤儿进程清理** —— `spec/bash-background.md:34`（「父进程退出时 OS 层」）；触发条件 = 真做常驻服务端（见 P2-12）
-- [ ] **workflow 崩溃 resume / 嵌套 / 写集冲突检测** —— `spec/workflow.md:33`（v1 foreground await）；触发条件 = 出现真需要跨进程续跑的 workflow
+- [ ] **孤儿进程清理** —— `spec/bash-background-history.md:15`（「父进程退出时 OS 层」）；触发条件 = 真做常驻服务端（见 P2-12）
+- [ ] **workflow 崩溃 resume / 嵌套 / 写集冲突检测** —— `spec/workflow.md:34`（v1 foreground await）；触发条件 = 出现真需要跨进程续跑的 workflow
 - [ ] **技能市场 / 远程分发 / 内置打包技能 / 技能 hooks** —— `spec/skill.md:97`；触发条件 = 出现多项目/团队分发诉求
 - [ ] **插件分层与补丁 / 热重载 / 组与隔离域** —— `spec/plugin-system.md:188-193`；触发条件 = 重启不再是可接受答案
 

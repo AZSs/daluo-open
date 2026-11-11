@@ -196,8 +196,4 @@ export function createAgentSession(opts: CreateAgentSessionOptions): AgentSessio
 
 ## 演进
 
-- **2026-10-08（本片）**：`log-ref`（3 符号）+ `EventLog.createInMemory` / `adoptInMemoryLog` +
-  `createAgentSession` / `AgentSession.subscribe` 落地；`agent/runner.ts` **零改动**。
-  策展面新增 7 个符号（`createAgentSession`、`AgentSession`、`CreateAgentSessionOptions`、
-  `SessionRunOptions`、`MEMORY_LOG_PREFIX`、`isMemoryLogRef`、`memoryLogRef`），
-  `packages/core/api-surface.json` 快照随之更新。
+> 这一节已迁出（2026-11）：正文见 `embedding-sdk-history.md`（同名小节）。

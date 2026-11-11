@@ -687,7 +687,7 @@ default-src 'none'; img-src data:; script-src 'self'; style-src 'unsafe-inline';
   `renderRow(row)`，不要为每个插件写组件。
 - **并发改动（盘点期间实时发生）**：`server.ts`/`html.ts`/`static.ts`/`plugin-page.ts` 正被另一个写者改（页面侧插件脚本 +
   `/plugin-assets`/`/plugin-data` 静态面），`spec/plugin-page.md` 在我盘点过程中**刚落盘**（2026-11-02，191 行）。
-  它的「演进 §2」（`spec/plugin-page.md:180-185`）明确写「迁移**不改变**本接缝」——冲突面**不在接口**
+  它的「演进 §2」（`spec/plugin-page-history.md:26-185`）明确写「迁移**不改变**本接缝」——冲突面**不在接口**
   （script / assets / json 三面与渲染框架无关），而在：① `/` 的 `<script>` 注入顺序（插件脚本在 `/ui.js` **之前**）
   在 Vite 产物下要重新定义「谁是页面脚本」；② 该 spec 禁止 HMR / slot / bundle ⇒ Vite **只能出生产构建**、
   不能用 dev server 验收（见 §7.3）。

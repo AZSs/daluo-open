@@ -114,7 +114,4 @@ daluo auth grant|revoke|clear <对象> [--reason]   # 逐项：授权 / 撤销 /
 
 ## 演进
 
-- **2026-09-22（S-01 第一片）**：账本 + 三条语义 + 存量迁移 + `daluo auth`。
-- **2026-09-22（S-01 第二片，同日落）**：**会话内档位提升成为账本对象**——`ProfileEscalation` 的每次提升
-  落一条 `profile:<档>` 的 `session` 授权（`source.kind = 'runtime'`，带批准来源与时刻），并新增
-  **`revoke`**：撤销即回落（此前只能等进程结束）。判据见 `core/test/agent/escalation-ledger.test.ts`。
+> 这一节已迁出（2026-11）：正文见 `authorization-history.md`（同名小节）。

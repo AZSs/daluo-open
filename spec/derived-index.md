@@ -16,7 +16,7 @@ CLAUDE.md 红线原文（吸取 sirius-base 债）：
 
 - `spec/session-search.md:28`「持久化索引（SQLite/FTS 索引文件——**红线禁止**）」
 - `spec/compat-sirius.md:24`「不建索引——**红线**」、`:32`「不引 SQLite FTS——**红线**」
-- `spec/a4-memory.md:99`「不引 SQLite FTS」
+- `spec/a4-memory-history.md:15`「不引 SQLite FTS」
 - `TODO.md`「不建索引（**红线**）」
 
 **这个误读比红线更严，且没有依据**——红线原文后半句「搜索/索引只读派生」恰恰**允许**派生索引存在，只要求它「不存真相」。把「可选实现」说成「红线禁止」，会让未来需要索引时误以为越界。

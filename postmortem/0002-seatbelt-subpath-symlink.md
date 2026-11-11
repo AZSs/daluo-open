@@ -28,7 +28,7 @@ macOS seatbelt 的写黑名单里，`/etc` 与 `/var` 两条**从来没生效过
 - 2026-10-14 修法三处：规则一律走 `解析路径()`、空转的两条删掉、`$TMPDIR` 必须豁免 [证据: file packages/core/src/agent/tools/sandbox.ts:572]
 - 2026-10-14 `$TMPDIR` 豁免（它 = `/private/var/folders/<u>/.../T`，落在 `deny /private/var` 之内） [证据: file packages/core/src/agent/tools/sandbox.ts:575]
 - 2026-10-14 **改的人自己又踩了一次**：第一版豁免写的是 `tmpdir()` 的**未解析**形态 ⇒ 豁免自身空转、`$TMPDIR` 仍被拒（判据当场红） [证据: file packages/core/test/agent/tools/sandbox.test.ts:157]
-- 2026-10-14 变异复核：`/private/var` 改回 `/var` ⇒ 3 红；去掉 `$TMPDIR` 豁免 ⇒ 2 红 [证据: file spec/sandbox.md:685]
+- 2026-10-14 变异复核：`/private/var` 改回 `/var` ⇒ 3 红；去掉 `$TMPDIR` 豁免 ⇒ 2 红 [证据: file spec/sandbox-history.md:512]
 
 ## Root cause
 
@@ -45,7 +45,7 @@ macOS seatbelt 的写黑名单里，`/etc` 与 `/var` 两条**从来没生效过
   三处插值 —— 新增规则没有别的写法可走 [证据: file packages/core/src/agent/tools/sandbox.ts:576]
 - **判据换成「只有沙箱能挡」的位置**：世界可写的 `/var/tmp` 必须被拒 + `$TMPDIR` 必须放行（正控） [证据: file packages/core/test/agent/tools/sandbox.test.ts:151]
 - **不留空转条目**：未解析的 `/etc`、`/var` 两条**删掉**（留着会给人「覆盖了两处」的错觉），并用纯函数判据钉住「解析后形态在、空转形态不在」 [证据: file packages/core/test/agent/tools/sandbox.test.ts:117]
-- 契约同步：`spec/sandbox.md` 的 profile 示例与口径按实测改写（含 `$TMPDIR` 豁免的必要性） [证据: file spec/sandbox.md:654]
+- 契约同步：`spec/sandbox.md` 的 profile 示例与口径按实测改写（含 `$TMPDIR` 豁免的必要性） [证据: file spec/sandbox-history.md:499]
 
 ## Lessons
 

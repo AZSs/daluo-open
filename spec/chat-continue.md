@@ -88,10 +88,4 @@ daluo chat --resume <log> # 续跑指定会话
 
 ## 演进（B2 流式渲染基础，commit 见 TODO）
 
-- request step 支持流式路径：`ctx.useStream` → completeStream 逐块聚合 + `onAssistantText` 实时外发 assistant 文本增量；
-  返回同形 LlmResponse（含 tool_calls 聚合），事件落盘与非流式一致（测试证明无碎片）。
-- runner RunInput.stream / onAssistantText；chatLoop stream/writeDelta；`daluo chat --stream` 开启流式实时打印。
-- 范围说明：这是「流式渲染真实工作（消费 completeStream）」的基础闭环；完整 TUI 交互面板（布局/历史回卷/滚动）**②排低**（产品换壳）。
-
-> **续跑的会话寻址**：裸文件名先补 `<cwd>/.daluo/sessions/`；**跨 worktree / 跨项目**的扩展见
-> `spec/workspace-worktree.md` 的「演进：跨 worktree 的会话寻址」（`G3-20`，实现落 `packages/cli/src/resume.ts`）。
+> 这一节已迁出（2026-11）：正文见 `chat-continue-history.md`（同名小节）。

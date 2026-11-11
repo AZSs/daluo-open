@@ -24,7 +24,7 @@
 - `autoExtract` 也过授权门；
 - 但 `autoRecall` 直接调 `store.recallRanked`，没有授权检查（`packages/core/src/agent/runner.ts:972-975`、`packages/core/src/agent/request-step.ts:238-249`）。
 
-于是用户执行 `daluo memory revoke` 后，工具会拒、自动写入会停，**自动注入仍可能把该项目记忆放进模型上下文**。这与「撤销的是通路」的产品承诺不一致。spec 的自审节已经记录了这条严重项，但当初落地只修了 `autoExtract` 那一半（`spec/a4-memory.md:334-335`）。**P0 已修（2026-10-19）**：autoRecall 加授权闸、五处装配补齐、autoExtract 的检查前移到提取调用之前。
+于是用户执行 `daluo memory revoke` 后，工具会拒、自动写入会停，**自动注入仍可能把该项目记忆放进模型上下文**。这与「撤销的是通路」的产品承诺不一致。spec 的自审节已经记录了这条严重项，但当初落地只修了 `autoExtract` 那一半（`spec/a4-memory-history.md:261-335`）。**P0 已修（2026-10-19）**：autoRecall 加授权闸、五处装配补齐、autoExtract 的检查前移到提取调用之前。
 
 除此之外，多数问题是**有意的取舍**（词法召回、无向量、global 不自动注入、日志不自动 GC），不是设计错误；应按触发条件再动，而不是现在重写。
 
@@ -200,7 +200,7 @@
 - `runner.ts:972-975`：`autoRecall` 只做 `store.recallRanked(query)`，没有 `authorization` 参数。
 - `request-step.ts:238-249`：调用 `ctx.autoRecall(q)` 前没有授权检查。
 - 对比 `autoExtract`：`runner.ts:1135` 明确检查 `input.autoExtract.authorization?.('projects').allowed === false`；但该检查在 `extractMemories` **之后**（`runner.ts:1138`），撤销后仍会烧一次 LLM 调用并把会话内容发出去——「整段跳过」当时的说法不准确。
-- spec 自审节已经点名这条严重项，但只写了 `autoExtract` 的修法（`spec/a4-memory.md:334-335`）；`autoRecall` 没有被接进授权判定。
+- spec 自审节已经点名这条严重项，但只写了 `autoExtract` 的修法（`spec/a4-memory-history.md:261-335`）；`autoRecall` 没有被接进授权判定。
 
 **影响**
 

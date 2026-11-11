@@ -130,52 +130,8 @@ fail loud。详见 `spec/a3-subagent.md` 的演进节。
 
 ## 演进：跨 worktree 的会话寻址（2026-10-13，`TODO.md` 的 `G3-20`）
 
-**问题**：会话日志**绑工作目录**（`cwd/.daluo/sessions`，`project-paths.ts`）。用 `git worktree` 并行干活时，
-同一个仓库有**多个检出** —— 在主检出里聊过的会话，到了 worktree 里 `--resume` 就"找不到"，
-用户得自己 `cd` 回去（或猜路径）。而 worktree 隔离本身本仓已经有了（`G3-26`），两件事撞在一起才显出这条缝。
-
-**落法**（`packages/cli/src/resume.ts`，接在 `run` / `chat` / `tui` 的 `--resume` 解析上）：
-
-1. **本地优先**：当前目录里真有这个会话 ⇒ **行为逐字不变**（不因为"别处也有"而改指向）；
-2. **同仓其它检出**（`git worktree list --porcelain`，**主检出也在里面**）：找到就**直接续**，并在 stderr 点名是哪个检出；
-3. **注册过的别的项目**（`spec/workspace.md` 的工作区注册表，**墓碑不进**）：不在同仓 ⇒ **给可复制的 `cd` 指路**，不让人猜；
-4. **谁都没有** ⇒ 返回原来的候选路径 —— 调用方的「文件不存在 → fail loud」**逐字不变**（本模块不替它决定宽容度）。
-
-**三条边界（如实记）**：
-- `git` 不可用 / 不是 git 仓库 ⇒ 第 2 步自然为空（**不报错**）；
-- 明确给了路径（绝对路径或含分隔符）⇒ **原样返回**，不做任何跨目录猜测；
-- 当前只接了 `--resume` 的三个交互入口（`run`/`chat`/`tui`）；`log`/`usage`/`session`/`queue` 仍走
-  `resolveResumeTarget`（本地口径）——**未接**，如实记。
-
-**判据**（`packages/cli/test/resume-across.test.ts`，真 git 两检出夹具，5 条）：① 本地优先（无 note）；
-② 同仓另一检出 ⇒ 直接续 + 点名（且**反方向也成立**）；③ 谁都没有 ⇒ 原候选 + 无 note；④ 显式路径原样；
-⑤ 非 git 目录不抛。
+> 这一节已迁出（2026-11）：正文见 `workspace-worktree-history.md`（同名小节）。
 
 ## 演进：隔离根**占用一览**（2026-10-13，`TODO.md` 的 `G3-23` 第四件）
 
-上游（A§6.4「隔离根的占用一览与清理」）要的是：**看得见每个隔离根占多少，也看得见怎么清**。
-本仓此前 `daluo worktree ls` 只给 `{name, head, path}`，**一个字节都不报**；清理出口倒是有
-（`daluo worktree remove`，dirty 拒删、须 `--force`），但没在列表里指路。
-
-### 落法：显式 `--usage` 才量，量的是**工作树目录本身**
-
-```
-daluo worktree ls --usage
-```
-
-- **量什么**：`<cwd>/.daluo/worktrees/<name>` 目录的**普通文件字节和**（递归；软链不计）——这才是
-  「这个隔离根占了多少」。
-- **如实记两件不计在内的东西**：① git 的**对象库与父仓共享**（多一个 worktree 不会让对象翻倍，
-  硬摊到某个 worktree 头上就是编数）；② 父仓里的 `.git/worktrees/<name>/`（指针与元数据，通常几 KB）。
-  CLI 输出里把第 ① 条**写在合计行上**，不让读者自己猜。
-- **为什么缺省 `ls` 不量**：量一次要递归读目录，大仓里会慢 —— 不给最常用的那条路径加这份成本
-  （与「缺省行为逐字不变」同一条纪律）。给了 `--usage` 才量；`--usage` 跟别的子命令用 ⇒ **exit 42**
-  （静默忽略会让人以为量过了）。
-- **单一实现**：目录字节统计抽成 `workspace/dir-size.ts` 的 `directoryBytes`（`snapshotCost` 的影子仓库体积
-  与这里的隔离根占用**共用一份**），字节格式化 `formatBytes` 同样只写一份（`rewind ls` 与这里共用）。
-
-**判据**：`core/test/workspace/worktree.test.ts` +3（占用量得出来且**合计 = 各项之和**；没有 worktree ⇒ ok/空表/0；
-不是 git 仓库 ⇒ `ok:false` + 具名理由、永不抛）+ `cli/test/worktree.test.ts` +2（`--usage` 打印每个隔离根占用 + 合计 +
-「对象库与父仓共享」+ 清理出口；**正控**：缺省 `ls` 不含占用行；`--usage` 配别的子命令 ⇒ 42）。
-**变异（真跑，三条全红）**：**M1** 目录字节恒 0 ⇒ 1 红；**M2** 合计不算和（恒 0）⇒ 1 红；
-**M3** 缺省 `ls` 也量（`if (flags.has('usage'))` → `if (true)`）⇒ **正控红**。
+> 这一节已迁出（2026-11）：正文见 `workspace-worktree-history.md`（同名小节）。
