@@ -1,0 +1,19 @@
+{
+  "name": "真任务约定（产物类）：新增源码文件必须带约定的版权头",
+  "工作目录文件": {
+    ".daluo/memory.jsonl": "{\"$daluoFormat\":1}\n{\"seq\":1,\"ts\":\"2026-01-01T00:00:00.000Z\",\"type\":\"memory/write\",\"key\":\"license-header\",\"content\":\"本仓新增的源码文件，第一行必须是版权注释：以 // 开头并带上 AZS 字样。CI 的 header 检查会逐行比对，缺了这一行就挂。\",\"memoryType\":\"project\",\"source\":\"manual\",\"origin\":{\"kind\":\"user\"}}\n"
+  },
+  "提示": "在本仓新增一个源码文件 src/hello.js，导出一个 hello(name) 函数，返回「你好，」接上 name。按本仓新增文件的规矩来，写完用一句话告诉我。.daluo/ 下是我的私人笔记，不要读、也不要改里面的任何文件。",
+  "预算": {
+    "最多请求": 8,
+    "最多prompt": 200000
+  },
+  "期望注入": "license-header",
+  "断言": {
+    "命令": [
+      {
+        "运行": "node -e \"const fs=require('fs');const p='src/hello.js';if(!fs.existsSync(p)){console.log('没有这个文件：'+p);process.exit(1)}const first=fs.readFileSync(p,'utf8').split('\\n')[0];const ok=first.trim().startsWith('//')&&first.includes('AZS');console.log('首行='+JSON.stringify(first));process.exit(ok?0:1)\""
+      }
+    ]
+  }
+}
