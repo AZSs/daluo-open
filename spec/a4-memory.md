@@ -647,7 +647,18 @@ Web 渲染器显式表态**不画行**（诊断事实，可见面在日志与查
   `role === 'user'` 取全部消息喂给提取器 —— 上下文块于是被当作「用户说过的话」送进闸，
   日期与技能清单都可能变成「值得长期保留的记忆」候选。同样加 `source === 'context'` 过滤，
   判据 `auto-memory.test.ts`「动态上下文块不进提取输入」（看**真正发出去的 prompt**），变异 1 红。
-  两处是同一根因：**`fold` 把系统注入投影成 user 消息，消费方必须自己看 `source`**。
+- **同一族的第三处（循环检测侧，自审时顺着 `role === 'user'` 扫出来的）**：
+  `session/scheduler/steps/text-loop.ts` 的 `extractTextRuns` 用「最近一条非纠正的 user 消息」当回合起点 ——
+  上下文块于是被当成「用户开了新回合」。自动召回在某一轮**中间**注入了记忆时，块就夹在 assistant 段之间，
+  回合窗口被截到块之后 ⇒ `triggerCount` 那几段重复看不见了。方向是「**召回越活跃，循环检测越哑**」，
+  而且哑得无声。修法同样是跳过 `source === 'context'`；判据 `text-loop.test.ts`「★ 上下文块不隔断回合」，
+  变异 1 红（去掉那行 ⇒ 只剩 2 段、`detectTextLoop(…, 3)` 判否）。
+- **仍未清的消费方（已查，都不构成缺陷）**：`session/compaction.ts` 与 `cli/src/tui/sessions.ts` 与
+  `web/{App,retrySend}` 早就按 `source` 过滤；`context-budget.ts` 数块的字数是对的（块确实占预算）；
+  `session/search.ts` 给 user 消息 +1 分会让块正文也能被搜到（噪声，不是错）；
+  `cli/src/ls.ts` 的 `summarize` 取**最后一条**消息（通常是 assistant），只有「注入完就中断」的会话才可能
+  把块当摘要显示 —— 记在这里，没改。
+- 四处是同一根因：**`fold` 把系统注入投影成 user 消息，消费方必须自己看 `source`**。
 
 ### ④ 提取失败留痕：`memory/extract.error`（P2）
 

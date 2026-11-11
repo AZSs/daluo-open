@@ -48,12 +48,20 @@ export function detectTextLoop(runs: readonly FoldedTextRun[], triggerCount: num
  * （它正是用来打破循环的），不算用户开新回合——否则「用户提问 → 纠正 → 纠正」这条链上每段
  * 各成一回合，textLoop 永远看不到连续重复，恰好漏掉它要管的那一种。
  * 反过来，真正的用户消息是**重复许可**：同一问题问两遍、逐字同样的答复是合法的。
+ *
+ * **动态上下文块（`source === 'context'`）不算用户消息**（2026-11-11，与 `auto-recall-query.ts`
+ * 同一根因）：`fold` 把 `context/injected` 也投影成 `role: 'user'` 的字符串消息。自动召回在某一轮
+ * 的**中间**注入一条记忆时，块就夹在 assistant 段之间；把它当成「用户开了新回合」，回合窗口就被
+ * 截到块之后 —— 块之前那几段重复看不见了，`triggerCount` 越大越不可能命中。也就是说：
+ * **召回越活跃，循环检测越哑**，而且哑得毫无声息。
  */
 export function extractTextRuns(messages: readonly SessionMessage[]): FoldedTextRun[] {
   let turnStart = 0
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i]!
-    if (message.role === 'user' && !message.content.startsWith(CORRECTION_PREFIX)) {
+    if (message.role !== 'user') continue
+    if (message.source === 'context') continue // 系统注入的块，不是人说的话
+    if (!message.content.startsWith(CORRECTION_PREFIX)) {
       turnStart = i + 1
       break
     }
