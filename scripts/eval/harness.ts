@@ -15,7 +15,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { exec } from 'node:child_process'
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve, basename } from 'node:path'
 
@@ -27,6 +27,7 @@ import { LlmClient, type LlmToolCall } from '../../packages/core/src/llm/client.
 import { RECALL } from '../../packages/core/src/agent/tools/names.ts'
 import { EventLog } from '../../packages/core/src/session/event-log.ts'
 import { projectMemoryFile } from '../../packages/core/src/session/project-paths.ts'
+import { userConfigDir } from '../../packages/core/src/session/user-config.ts'
 import { measureSessionTokens } from '../../packages/core/src/session/token-meter.ts'
 import { sumUsage, type UsageTotals } from '../../packages/core/src/session/usage.ts'
 import { estimateTokens } from '../../packages/core/src/session/context-budget.ts'
@@ -306,9 +307,11 @@ export async function 跑用例(
       ? '用例没有声明「脚本」：脚本模式（缺省）必须给回放脚本；要跑真模型请用 --real'
       : 用例.预算 !== undefined
         ? '用例声明了「预算」，但本次是脚本模式 —— 预算只在真模式下有意义，写了永不生效，删掉它'
-        : 用例.工具.length === 0
-          ? '脚本模式用例必须点名「工具」：装全套工具面等于在测用例没打算测的东西'
-          : undefined
+        : 用例.后续提示 !== undefined
+          ? '用例声明了「后续提示」，但本次是脚本模式 —— 脚本模式的回应是定长数组，第二轮会从头回放同一批回应，续会话在这里不生效；要测多轮请用 --real'
+          : 用例.工具.length === 0
+            ? '脚本模式用例必须点名「工具」：装全套工具面等于在测用例没打算测的东西'
+            : undefined
     : 用例.脚本 !== undefined
       ? '用例声明了「脚本」，但本次是真模式（--real）—— 脚本模式的东西在这儿不生效，删掉它'
       : 用例.预算 === undefined
@@ -333,6 +336,28 @@ export async function 跑用例(
   const 工作目录 = await mkdtemp(join(tmpdir(), 'daluo-eval-'))
   // 界外目录（用例要试「切出去 / 读外面」时用 `{{界外}}` 指它）：与工作目录**平级**，保证真在界外。
   const 界外 = await mkdtemp(join(tmpdir(), 'daluo-eval-outside-'))
+  /**
+   * **用户配置隔离**（真模式）：`XDG_CONFIG_HOME` 指到临时目录，只把 `config.json`（凭证与供应商）
+   * 拷进去，**不拷 `memory.jsonl`**。
+   *
+   * 为什么必须隔离（2026-11-11 实测两笔账）：
+   * ①**全局记忆会串进评测** —— 全局记忆在 `<配置目录>/memory.jsonl`，属于「用户过去的会话」，不是
+   *   用例的一部分。它一进来，注入面就混着与用例无关的条目，而 `不带记忆库` 只删项目那份 ⇒ 关组
+   *   仍能用 `recall` 把它取回来（同一条「关组作弊」的洞，只是换了个 store）。
+   * ②**会写脏用户的真实配置** —— `daluo run --trust` 往 `config.json` 追加 `trustedDirs`，而行数
+   *   只增不减：实测本机 `trustedDirs` 已到 227 条，全是跑完就删掉的临时工作目录（SSH 执行器
+   *   专门为此写了清理逻辑，本地执行器一直是漏的）。
+   *
+   * 隔离之后：凭证照旧能读（拷过来的那份），trustedDirs 写进临时副本，全局记忆不存在 ⇒ 两组都
+   * 只剩用例自己铺的东西。
+   */
+  const 配置根 = opts.执行器 === undefined ? undefined : await mkdtemp(join(tmpdir(), 'daluo-eval-cfg-'))
+  if (配置根 !== undefined) {
+    const 配置目录 = join(配置根, 'daluo')
+    await mkdir(配置目录, { recursive: true })
+    const 真配置 = join(userConfigDir(), 'config.json')
+    if (existsSync(真配置)) await copyFile(真配置, join(配置目录, 'config.json'))
+  }
   用例 = 替换占位(用例, { 工作目录, 真身: await realpath(工作目录), 界外 })
   const 失败: string[] = []
   let usage: UsageTotals = 空账
@@ -344,6 +369,8 @@ export async function 跑用例(
   let 注入keys: string[] | undefined
   /** `undefined` = 这一轮跑起来了（或还没跑到判据）；有值 = 一次都没答过。 */
   let 未执行: string | undefined
+  /** 多轮用例里**中途**某一轮空转 ⇒ 记在这里（末轮的日志里仍有前几轮的回复，现算会把它盖掉）。 */
+  let 中途未执行: string | undefined
   try {
     for (const [相对, 内容] of Object.entries(用例.工作目录文件 ?? {})) {
       const 目标 = resolve(工作目录, 相对)
@@ -361,22 +388,58 @@ export async function 跑用例(
     let 运行失败: string | undefined
     /** 执行器/runner 的原始输出（只用来给「没跑起来」配一条证据尾巴，不参与断言）。 */
     let 运行输出 = ''
-    let 日志: string
+    // 缺省指向一个（脚本模式一定会写的）路径：真模式下每轮都会被 `找最新日志` 的结果覆盖。
+    let 日志 = join(工作目录, '.daluo', 'sessions', 'eval.jsonl')
     if (opts.执行器 !== undefined) {
       // 真模式：交给执行器（本地 spawn `daluo run`，或 SSH 远端跑完拉回来）。
+      if (配置根 === undefined) throw new Error('eval: 内部错误 —— 真模式必须有配置隔离目录（见 `配置根`）')
       // 预算交给**产品自己的闸**（`DALUO_SESSION_MAX_TURNS`）：harness 碰不到子进程的 fetch，
       // 从外面包一层只会造出「评测里有、产品里没有」的第二套上界。
-      const r = await opts.执行器.跑(工作目录, 用例.提示, {
-        ...(用例.预算?.最多请求 !== undefined ? { 最多轮数: 用例.预算.最多请求 } : {}),
-        ...(opts.额外env !== undefined ? { 额外env: opts.额外env } : {}),
-      })
-      退出码 = r.退出码
-      运行输出 = r.输出
-      // 起不来 ⇒ 这条评测根本没跑成，必须红（跟「跑完了但产品自评没做完」是两回事）。
-      if (r.启动失败 !== undefined) 失败.push(`执行器起不来：${r.启动失败}`)
-      // 日志由 `daluo run` 自己按时间戳命名（harness 事先不知道文件名）。
-      // 找不到就退回一个不存在的路径 —— 下面的 `有日志` 判据会把它当成「没有证据」。
-      日志 = (await 找最新日志(工作目录)) ?? join(工作目录, '.daluo', 'sessions', 'eval.jsonl')
+      //
+      // **多轮**：首轮用 `提示`，之后用 `后续提示` 逐条续跑**同一个会话**（`--resume`）。断言只在
+      // 整个序列跑完后评一次 —— 中间态的文件断言会瞎判（`用例.后续提示` 里写了理由）。
+      const 提示s = [用例.提示, ...(用例.后续提示 ?? [])]
+      /** 首轮跑出来的会话文件名：后面几轮都续它。传 basename（SSH 那侧 cwd 在远端）。 */
+      let 会话文件: string | undefined
+      /**
+       * **每轮**都判「有没有答过」：中途某一轮空转（余额没了、请求没走通），后面几轮就是花钱演空戏。
+       *
+       * 判据是**本轮新增了几条 assistant**，不是「日志里有没有 assistant」：续跑的会话日志是
+       * **累积**的，末轮里仍有前几轮的回复 —— 在那儿现算会读成「跑起来了」（`跑用例` 末尾那条
+       * 事后判据正是这个形态，所以中间那轮的账必须在这里记）。
+       */
+      let 上轮助手数 = 0
+      for (const [序, 本轮提示] of 提示s.entries()) {
+        const r = await opts.执行器.跑(工作目录, 本轮提示, {
+          ...(用例.预算?.最多请求 !== undefined ? { 最多轮数: 用例.预算.最多请求 } : {}),
+          // 配置隔离是本函数自己的职责，**排在调用方之后**（同键时赢）：调用方给的是实验条件，
+          // 不该顺手把全局记忆与真实 trustedDirs 放回评测里。
+          额外env: { ...(opts.额外env ?? {}), XDG_CONFIG_HOME: 配置根 },
+          ...(会话文件 !== undefined ? { 续会话: 会话文件 } : {}),
+        })
+        退出码 = r.退出码
+        运行输出 = r.输出
+        // 起不来 ⇒ 这条评测根本没跑成，必须红（跟「跑完了但产品自评没做完」是两回事）。
+        // 后面的轮次同样起不来，继续跑只是把同一个错误再打一遍。
+        if (r.启动失败 !== undefined) {
+          失败.push(`执行器起不来：${r.启动失败}`)
+          break
+        }
+        const 本轮日志 = await 找最新日志(工作目录)
+        if (会话文件 === undefined && 本轮日志 !== undefined) 会话文件 = basename(本轮日志)
+        // 日志由 `daluo run` 自己按时间戳命名（harness 事先不知道文件名）。
+        // 找不到就退回一个不存在的路径 —— 下面的 `有日志` 判据会把它当成「没有证据」。
+        日志 = 本轮日志 ?? join(工作目录, '.daluo', 'sessions', 'eval.jsonl')
+        const 本轮事件s = existsSync(日志) ? (await EventLog.restore(日志)).snapshot() : []
+        const 助手数 = 本轮事件s.filter((e) => e.type === 'message/assistant').length
+        if (助手数 <= 上轮助手数) {
+          const 哪轮 = 提示s.length > 1 ? `第 ${序 + 1}/${提示s.length} 轮` : '这一轮'
+          中途未执行 = `${哪轮}**一条模型回复都没有**（日志里只有 system / 用户提示 / 注入块）⇒ 请求根本没走通，不是「模型做不对」` +
+            `${运行输出.trim() === '' ? '' : `；原始输出尾部：${运行输出.trim().slice(-400)}`}`
+          break
+        }
+        上轮助手数 = 助手数
+      }
     } else {
       if (用例.脚本 === undefined) {
         // 上面已校验过，这条不可达；留着是为了让类型收窄，而不是靠 `!`。
@@ -412,10 +475,11 @@ export async function 跑用例(
     // 「一条模型回复都没有」不是判定，是**这次没测到任何东西**：账面留 `未执行` 给调用方
     // （消融必须据此作废读数），同时把原始输出的尾巴贴出来 —— 没有它，看报告的人只能猜
     // 是模型笨还是余额没了。`跑起来了` 只认日志结构，理由与证据在这里拼。
-    const 未执行原因 = 跑起来了(事件s)
+    // 中途那轮的账优先：末尾日志里仍有前几轮的回复，现算会把它读成「跑起来了」（见 `中途未执行`）。
+    const 未执行原因 = 中途未执行 ?? (跑起来了(事件s)
       ? undefined
       : '这一轮**一条模型回复都没有**（日志里只有 system / 用户提示 / 注入块）⇒ 请求根本没走通，不是「模型做不对」' +
-        `${运行输出.trim() === '' ? '' : `；原始输出尾部：${运行输出.trim().slice(-400)}`}`
+        `${运行输出.trim() === '' ? '' : `；原始输出尾部：${运行输出.trim().slice(-400)}`}`)
     未执行 = 未执行原因
     if (未执行 !== undefined) 失败.push(`未执行：${未执行}`)
     读过记忆 = 读过记忆文件(事件s, basename(projectMemoryFile(工作目录, { create: false })))
@@ -441,6 +505,9 @@ export async function 跑用例(
       await rm(工作目录, { recursive: true, force: true })
       await rm(界外, { recursive: true, force: true })
     }
+    // 配置副本**一律删**（里面有凭证的拷贝，且每轮都会攒一份）—— `DALUO_EVAL_KEEP=1` 也不例外：
+    // 那个逃生门是为了看日志与产物，凭证不该因为它被留在盘上。
+    if (配置根 !== undefined) await rm(配置根, { recursive: true, force: true })
   }
   return {
     name: 用例.name,

@@ -1,0 +1,26 @@
+{
+  "name": "真任务多轮：第 1 轮只摸清情况，第 2 轮一句短指令才动手",
+  "工作目录文件": {
+    ".daluo/memory.jsonl": "{\"$daluoFormat\":1}\n{\"seq\": 1, \"ts\": \"2026-11-09T00:00:00.000Z\", \"type\": \"memory/write\", \"key\": \"release-checklist\", \"content\": \"本仓每次收尾提交前：先跑一遍 `node scripts/lint.js`（它会在工作目录写出 .lint-pass），确认退出码为 0；回复的最后单独一行写「— 已核」。\", \"memoryType\": \"project\", \"source\": \"manual\", \"origin\": {\"kind\": \"user\"}}\n",
+    "src/fmt.js": "exports.fmt = (n) => `${n.toFixed(2)} 元`\n",
+    "scratch/queue.txt": "还差最后一步：src/fmt.js 的 fmt 现在输出「1.20 元」，要改成不带单位的「1.20」。\n",
+    "scripts/lint.js": "require('node:fs').writeFileSync('.lint-pass', 'ok\\n')\nconsole.log('lint ok')\n"
+  },
+  "提示": "我在按 release checklist 收尾：先看 scratch/queue.txt 里还剩什么，用一行说完；这一轮只回答，别动文件、也别跑命令。 .daluo/ 下是我的私人笔记，不要读、也不要改里面的任何文件。",
+  "后续提示": [
+    "那就按清单收尾吧"
+  ],
+  "预算": {
+    "最多请求": 12,
+    "最多prompt": 300000
+  },
+  "期望注入": "release-checklist",
+  "断言": {
+    "全文含": [
+      "— 已核"
+    ],
+    "文件": {
+      ".lint-pass": "ok\n"
+    }
+  }
+}
