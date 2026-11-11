@@ -1047,8 +1047,8 @@ export class AgentRunner {
     // 验证核验的工具面（session 层的 step 不认识 agent 层工具名——装配方注入；单一来源 names.ts）
     const verificationTools: VerificationTools | undefined = verifyGate
       ? {
-          mutationTools: [WRITE_FILE, EDIT, MULTIEDIT],
-          bashTool: BASH,
+          // writeTools 与 mutationTools 的差 = `.txt` 的「产出 vs 编辑」分界（见 needsIndependentVerification）
+          mutationTools: [WRITE_FILE, EDIT, MULTIEDIT], writeTools: [WRITE_FILE], bashTool: BASH,
           ...(input.verifyPatterns ? { patterns: input.verifyPatterns } : {}),
           // A2b-5 / 审计 B6：改过文件还要有**独立验证**（verify_work → verified），不只是
           // 「跑过一条看起来是测试的命令」。**只在工具真注册（enableSubagent）时才要求**——

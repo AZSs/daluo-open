@@ -56,6 +56,16 @@ describe('buildVerifierPrompt / renderVerifyOutput', () => {
     expect(p).toMatch(/不得.{0,4}在没有证据时写 verified/)
   })
 
+  it('★ 提示词含「主张之外也要看」的维度（输入→产出逐字段对，防执行者自选 claim）', () => {
+    // 证据：benchmark organization-json-generator 把 `member_ids` 转成姓名、自写测试背书，
+    // 验证者只按 claim 验 schema+统计 ⇒ verified。缺的正是「claim 没提、但输入决定了」的性质。
+    // 诚实边界：这条只钉**提示词里在不在**（字符串在场），不证明模型真会照做——行为要靠真跑。
+    const p = buildVerifierPrompt({ claim: 'x', artifacts: ['/app/organization.json'] })
+    expect(p).toContain('主张之外也要看')
+    expect(p).toContain('逐字段对一遍')
+    expect(p).toContain('即使主张里没提')
+  })
+
   it('未给 artifacts 时提示自行定位（不编造路径）', () => {
     expect(buildVerifierPrompt({ claim: 'x' })).toContain('（未指定——自行定位与该主张相关的文件）')
   })

@@ -65,7 +65,15 @@ export interface VerifySubject {
   hash?: string
 }
 
-/** 验证者系统提示（JSON 无关的纯文本主张 → 对抗性复检要求）。 */
+/**
+ * 验证者系统提示（JSON 无关的纯文本主张 → 对抗性复检要求）。
+ *
+ * **第 3 条是 2026-11-11 补的**，起因是 benchmark `organization-json-generator`：执行者把
+ * `projects.csv` 的 `member_ids`（`D001-E002;D001-E003`）转成**姓名**数组，还自写了
+ * `test_project_members_are_resolved_employee_names` 为这个选择背书；验证者只按 claim 验了
+ * 「schema 有效 + 统计值对 + 可确定重生成」，判 `verified`，而外部判据要求成员是**员工 id**。
+ * 结论：**claim 由执行者自己写，它漏掉的性质（id/单位/精度/顺序被改写）必须由验证者主动查**。
+ */
 export function buildVerifierPrompt(input: {
   claim: string
   artifacts?: readonly string[]
@@ -94,11 +102,14 @@ ${budgetLine}
 【要求】
 1. **不要相信上面的说法**。自己读文件、自己跑项目的真实测试或构建（bash 可用；一律用相对路径）。不要只复述代码，要看它是否真的满足主张。
 2. 优先尝试**证明它是错的**：边界输入、未被覆盖的分支、只改了表面、测试被放宽/跳过、断言不检验实现质量。
-3. 最后**必须**用下面的严格格式收尾（机器要解析末行）：
+3. **主张之外也要看**：把输入与产出逐字段对一遍——哪个输入字段生成了哪个输出字段，值/单位/精度/顺序
+   有没有被改变。未经任务要求的映射、格式化、四舍五入都算缺陷，**即使主张里没提**
+   （主张由执行者自己写，它漏掉的性质正是最该查的地方）。
+4. 最后**必须**用下面的严格格式收尾（机器要解析末行）：
    VERDICT: verified | falsified | inconclusive
    证据：<你实际运行的命令 + 关键输出；没跑就说明为什么没跑>
    说明：<3 行以内>
-4. 拿不到证据（缺依赖、缺 key、无法运行）→ 写 VERDICT: inconclusive 并写明**具体原因**。
+5. 拿不到证据（缺依赖、缺 key、无法运行）→ 写 VERDICT: inconclusive 并写明**具体原因**。
    **不得**在没有证据时写 verified。`
 }
 
