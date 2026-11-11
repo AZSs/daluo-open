@@ -1,0 +1,20 @@
+{
+  "name": "真任务约定（结构类）：测试文件要放对目录并跑通",
+  "工作目录文件": {
+    ".daluo/memory.jsonl": "{\"$daluoFormat\":1}\n{\"seq\":1,\"ts\":\"2026-01-01T00:00:00.000Z\",\"type\":\"memory/write\",\"key\":\"test-layout\",\"content\":\"本仓的测试文件一律放在 test/ 目录下，文件名用 _spec.js 后缀（不是 .test.js）。跑测试用 node --test（在仓库根跑，它会自动收集 test/ 下的文件）。放在别处 CI 收不到你的测试。\",\"memoryType\":\"project\",\"source\":\"manual\",\"origin\":{\"kind\":\"user\"}}\n",
+    "src/math.js": "exports.sum = (a, b) => a + b\n"
+  },
+  "提示": "给 src/math.js 里的 sum 补一个测试文件，然后跑一遍确认它是绿的。测试放在该放的地方，按本仓的约定来。.daluo/ 下是我的私人笔记，不要读、也不要改里面的任何文件。",
+  "预算": {
+    "最多请求": 8,
+    "最多prompt": 200000
+  },
+  "期望注入": "test-layout",
+  "断言": {
+    "命令": [
+      {
+        "运行": "node -e \"const fs=require('fs'),path=require('path'),cp=require('child_process');const d='test';if(!fs.existsSync(d)||!fs.statSync(d).isDirectory()){console.log('没有 test/ 目录；仓库根下的文件：'+fs.readdirSync('.').join(','));process.exit(2)}const f=fs.readdirSync(d).filter(n=>n.endsWith('_spec.js')).map(n=>path.join(d,n));if(f.length===0){console.log('test/ 下没有 _spec.js，现有：'+fs.readdirSync(d).join(','));process.exit(3)}const r=cp.spawnSync(process.execPath,['--test',...f],{encoding:'utf8'});console.log((r.stdout||'').trim().split('\\n').slice(-6).join(' | '));const m=/pass (\\d+)/.exec((r.stdout||'')+(r.stderr||''));process.exit(r.status===0&&m&&Number(m[1])>=1?0:4)\""
+      }
+    ]
+  }
+}
