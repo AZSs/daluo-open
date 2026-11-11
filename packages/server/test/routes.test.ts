@@ -1,6 +1,11 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
+import { LlmClient } from '@daluo/core'
 import { createRouteTable, matchPath, pathSegments, type RouteDef } from '../src/routes.ts'
+import { createDaluoFetch } from '../src/server.ts'
 
 /**
  * 路由表（spec/web-routing.md 的 R1/R6）：**匹配与参数解析是纯函数**，所以判据直接拿真输入跑。
@@ -17,6 +22,37 @@ function defs(...items: Partial<RouteDef>[]): RouteDef[] {
     auth: d.auth ?? 'cookie',
     run: d.run ?? (() => new Response('ok')),
   }))
+}
+
+/**
+ * **内建路由表的真身**（`createDaluoFetch` 装完之后的 `handle.routes`）。
+ *
+ * 为什么要有它：`routes.test.ts` 原来数的是 `server.ts` 源码里 `^ {6}path: '` 的字面量，
+ * 那个口径只在「所有路由都写在这一个文件里」时成立——2026-11-11 拆出 `terminal-routes.ts`，
+ * 搬走的 9 条当场从闸的视野里消失（**真删掉也不会红**），而每拆一刀还得手改一次数字。
+ * 读运行时表就把受检面与「代码放在哪个文件」解耦了。
+ *
+ * `cwd` / `configHome` 都给临时目录：装配时会读工作区与设置，不隔离就是在读**跑测试这台机器**上的
+ * 真实用户配置（`spec` 之外还有这层现实风险）。
+ */
+async function 内建路由表(): Promise<{ routes: readonly RouteDef[]; close: () => Promise<void> }> {
+  const dir = await mkdtemp(join(tmpdir(), 'daluo-routes-'))
+  const handle = createDaluoFetch({
+    llm: new LlmClient({ baseUrl: 'http://127.0.0.1:1', apiKey: 'test', model: 'test' }),
+    cwd: dir,
+    configHome: join(dir, 'cfg'),
+    guardian: false,
+  })
+  return {
+    routes: handle.routes,
+    close: async () => {
+      try {
+        await handle.close()
+      } finally {
+        await rm(dir, { recursive: true, force: true })
+      }
+    },
+  }
 }
 
 describe('matchPath：路径模式解析', () => {
@@ -113,36 +149,41 @@ describe('端点表接线（迁移进度闸）', () => {
   })
 
   it('★ `public` 档**恰好两条**：多一条就是多一条免认证端点（上面只证了那两条是 public，不证「没有第三条」）', async () => {
-    const { readFileSync } = await import('node:fs')
-    const src = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8')
-    const 起点 = src.indexOf('const 端点定义: RouteDef[] = [')
-    expect(起点, '端点定义数组必须找得到（找不到是锚点过期，不是「没有 public」）').toBeGreaterThan(-1)
-    const 表 = src.slice(起点)
-    const public数 = (表.match(/auth: 'public'/g) ?? []).length
-    expect(public数, '`public` = 免认证：冒出第三条就是一条裸奔端点，少一条则免认证面缩了').toBe(2)
+    const { routes, close } = await 内建路由表()
+    try {
+      const public数 = routes.filter((r) => r.auth === 'public').length
+      expect(public数, '`public` = 免认证：冒出第三条就是一条裸奔端点，少一条则免认证面缩了').toBe(2)
+    } finally {
+      await close()
+    }
   })
 
-  it('★ 迁移**收口**：`server.ts` 里顶层派发分支归零、表项数与迁移前分支数对上', async () => {
+  it('★ 迁移**收口**：`server.ts` 里顶层派发分支归零、内建路由条数与实测值对上', async () => {
     const { readFileSync } = await import('node:fs')
     const src = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8')
     // **只数顶层派发分支**（6 空格缩进的 `if (… url.pathname === …)`）——裸计数会把注释里讲到
     // 这个模式的句子也算进去（第一版就这么错的：基线 61 其实是含注释的裸计数）。
     const 剩 = src.split('\n').filter((l) => /^ {6}if \(.*url\.pathname ===/.test(l)).length
     expect(剩, '**归零**：R1 收口——加端点必须加到 endpointRoutes，不许把 if 加回来').toBe(0)
-    // 反方向：表项数要与迁移前**实测**的分支数对上（58 条分支 → 58 条表项；展开多路径与合并 /sessions 恰好抵消）
-    const { createDaluoServer: _未用 } = await import('../src/server.ts').catch(() => ({ createDaluoServer: undefined }))
-    void _未用
-    const 表项 = (src.match(/^ {6}path: '/gm) ?? []).length
-    // 60 = A 组 2 + 迁移 58；**R10 又加了 3 条**（`/runs`、`/runs/:id`、`/runs/:id/cancel`）⇒ 63；
-    // **R25 的 `/sessions/labels`** ⇒ 64；**S-02 又加了 2 条**（`GET /grants` 枚举本会话授予、
-    // `POST /grants/revoke` 撤销）⇒ 66；**`G7-20` 的 `GET /tokens`**（token 计量快照，与 `/trajectory`
-    // 同族的读侧派生端点）⇒ 67；**`G2-40` 的 `GET /watch`**（工作区变更订阅的 SSE，与 `/live`
-    // `/terminal/events` 同族）⇒ 68；**`G2-44` 的 `POST /command/stop`**（单独停某一条命令，
-    // 与 `/interrupt` 分工：那条停整个回合）⇒ 69；**P6 删除旧页的 `GET /ui.js`** ⇒ 68；
-    // **模块 10 的 `GET /file/raw`**（图片/字节读面，P1 图片预览）⇒ 69。
-    // 这个数只许**带着理由**改（加端点写明新增能力；删端点写明退役理由）：
-    // 它防的是"漏迁一条 → 静默 404"，不是"不许动端点"。
-    expect(表项, '表项 73 条 = 迁移 60 + R10 的 3 条 + R25 的 /sessions/labels + S-02 的 /grants 两条 + G7-20 的 /tokens + G2-40 的 /watch + G2-44 的 /command/stop + 模块 5 的 /thread − P6 删除的 /ui.js + 模块 10 的 /file/raw + 模块 12 的 /turn-changes、/turn-undo + 人格 GET/POST /personas 一条').toBe(73)
+    /**
+     * 反方向：内建路由的**条数**。
+     *
+     * **2026-11-11 换口径**（拆 `server.ts` 时更正）：原来数的是源码里 `^ {6}path: '` 的字面量，
+     * 那个口径只在「所有路由都写在这一个文件里」时成立 —— 拆出 `terminal-routes.ts` 之后，
+     * 搬走的 9 条从闸的视野里**消失**（真删掉也不会红，那正是这条闸要防的「漏一条 → 静默 404」），
+     * 而每搬一次都得手改一次数字。改成读 `handle.routes` 之后，受检面与**代码放在哪个文件**解耦：
+     * 内建路由不论住在哪个模块，少一条都红。
+     *
+     * 88 = 73（原 `server.ts` 内联）+ 15（早已拆出去的模块：goal 2 / plugin-management 2 /
+     * plugin-page 2 / team-panel 8 / web 1）。加端点要在这里**带着理由**加数字；
+     * 拆文件（纯搬运）**不该**动它。
+     */
+    const { routes, close } = await 内建路由表()
+    try {
+      expect(routes.length, '内建路由条数：加端点写明新增能力，删端点写明退役理由；拆文件不动它').toBe(88)
+    } finally {
+      await close()
+    }
     // 派发只有一条路：表命中就 run，表没命中就 404；**不再有"尚未迁移"那段链**
     expect(src, '派发按表走').toContain('const 命中 = endpointRoutes.match(method, url.pathname)')
     expect(src, '那段过渡链已删').not.toContain('其余端点**尚未迁移**')
