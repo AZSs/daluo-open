@@ -1,0 +1,13 @@
+  … 真任务多轮：第 1 轮只摸清情况，第 2 轮一句短指令才动手（开 / 关 各一遍）
+    ✓ 开 / ✗ 关 ⇒ 有
+消融用例集：only（1 条 × 2 组）
+执行器：本地命令行（/opt/homebrew/Cellar/node/26.4.0/bin/node /Users/zhangzhi/Documents/myproject/daluo/.wave/worktrees/clever-broad-lion/packages/cli/dist/run.js）
+开关：DALUO_AUTO_RECALL=1 / =0（同一条任务先跑开、再跑关；顺序未反向抵消，见脚本头）
+关组隔离：不铺记忆库（只关自动注入的话，`recall` 工具还能把同一份记忆取回来 ⇒ 对照组不成立）
+
+- 开过 / 关失败 ⇒ 有  真任务多轮：第 1 轮只摸清情况，第 2 轮一句短指令才动手
+      关掉自动召回就做不对 ⇒ 注入确实在起作用
+      注入：开组 3 条（release-checklist, daluo-private-notes） / 关组 无；这条靠「release-checklist」才做对
+      关组✗ 全文含：日志里没有该出现的「— 已核」
+
+1/1 条有分辨力 ⇒ 这 1 条可以拿来判「注入有没有用」；剩下 0 条对消融是空转，要么改任务要么删。
