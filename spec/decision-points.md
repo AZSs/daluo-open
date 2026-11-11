@@ -101,17 +101,4 @@ v1 定义三个决策点**存在**（before/request、before/tool、on/error 的
 
 ## 演进：工具执行生命周期三阶段（2026-09-10，spec/tool-registry.md 批E）
 
-`before/tool` 升级为三阶段 cordis waterfall（对齐 dsh tools/pre-execute·execute·post-execute）：
-
-- **`tools/pre-execute`**（同步）：policy 挂这，返回 `PreExecuteOutcome`——`{allow,input}`（放行可改 input）/`{deny,reason}`/`{ask,question,input?}`（允许后 input 含 cwd/sandbox 注入）/`{complete,output}`（短路带结果，如文件门 dedupe stub）。**替代 `__policyDenied/__policyAsk` 哨兵**（哨兵契约删除）。
-- **`tools/execute`**（async around）：innermost = schema 校验 + tool.run；listener 可 around 拦截。
-- **`tools/post-execute`**（async around）：innermost = accept 原 output；后置诊断（LSP diag）挂这，检查 `meta.fileAccess.op ∈ {write,edit}` 追加诊断块。**替代 ctx.afterEditDiag 注入**。
-
-`before/request`、`on/error` 不变。waterfall 改值靠 return（非 next 传参），next() 是继续链/短路哨兵。
-
-### 3. 与观察面的二分（2026-10-08，`spec/extension-surface.md`）
-
-本文件管的是扩展面的**执行半边**（可改）；另外半边是**事件的只读观察**（`EventLog.snapshot()` /
-`onAppend` / `AgentSession.subscribe` / SSE）—— 两者**是两个不相交的面**，且观察面不得改变任何行为
-（总契约见 `spec/extension-surface.md`，`G9-16`）。本文件的所有决策点仍然是**唯一可变缝**：要改执行只能经
-`ctx.waterfall`。
+> 这一节已迁出（2026-11）：正文见 `decision-points-history.md`（同名小节）。

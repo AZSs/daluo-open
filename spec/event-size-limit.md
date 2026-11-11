@@ -2,7 +2,7 @@
 
 > TODO `G3-34` + 同源 `P0-29`（**同一件事**，`TODO.md` 记了两遍）⇒ 本片合并收口：
 > 只造一份实现、成事就两条一起勾。
-> 参考语义 = `spec/agent-parity.md:670`「JSONL 崩溃安全的四个细节」之**第 ④ 条**；
+> 参考语义 = `spec/agent-parity.md:671`「JSONL 崩溃安全的四个细节」之**第 ④ 条**；
 > 判据面见同文 `:626`「日志里看不到超长 payload（**有断言：单条日志体积上限**）」。
 
 ## Problem Statement
@@ -40,7 +40,7 @@ grep -rnE 'MAX_EVENT_BYTES|eventByte|体积上限|payloadLimit' packages scripts
 
 ## 参考语义
 
-- `spec/agent-parity.md:670`：第 ④ 条 = 「**单事件体积上限（按类型可覆盖）+ 事件入队前 JSON 快照**」。
+- `spec/agent-parity.md:671`：第 ④ 条 = 「**单事件体积上限（按类型可覆盖）+ 事件入队前 JSON 快照**」。
 - `spec/agent-parity.md:667-669`：同组另三条里，本仓已落「header 与首事件同次 append」与「以分片为真相」
   （`jsonl.ts:179`、`log-io.ts:39+45`）；「记录器不抛」= `G3-32`/`P0-27`，**不在本片**。
 - `TODO.md` 两条记录（`G3-34`、`P0-29`）+ 参考实现 `session-log.ts:186-206,329-362`（I#32）。
@@ -157,8 +157,4 @@ export function assertEventSize(event: SessionEventType): SessionEventType   // 
 
 ## 演进
 
-- **2026-10-09（本片）**：首落。`G3-34` + 同源 `P0-29` 合并收口 —— `jsonl.ts` 末尾追加
-  `DEFAULT_EVENT_MAX_BYTES` / `PAYLOAD_EVENT_MAX_BYTES` / `EVENT_MAX_BYTES_BY_TYPE` / `eventMaxBytes` /
-  `EventTooLargeError` / `assertEventSize`（**零位移**：既有 `file:line` 引用全部不动）；
-  两个入队面各 **1 行换 1 行**接上（`event-log.ts:127`、`jsonl.ts:139`）；`index.ts:63` **行内加名**导出。
-  判据与变异记录见 `TODO-archive/2026-09.md` 的对应节。
+> 这一节已迁出（2026-11）：正文见 `event-size-limit-history.md`（同名小节）。

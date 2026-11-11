@@ -33,7 +33,7 @@ JSONL 写失败回滚在 Windows 上被静默吞掉（残留半行）、external
 
 ## Root cause
 
-**共因：CI 撤除后（2026-09-21，见 `spec/tech-stack.md:311-351`），「唯一闸 = 本地 pre-commit」，而闸本身、
+**共因：CI 撤除后（2026-09-21，见 `spec/tech-stack.md:312-351`），「唯一闸 = 本地 pre-commit」，而闸本身、
 测试与结构检查都只在 POSIX 上写过、只在 POSIX 上跑过。** 具体四类：
 
 1. **启动器把平台当常量**：`scripts/typecheck.ts` 用 `npx`；`packages/core/src/hooks/external.ts` 硬编码

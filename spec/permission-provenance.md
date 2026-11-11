@@ -135,6 +135,4 @@ origin: {
 
 ## 演进
 
-- 2026-09-24 立案 / 2026-09-28 落（`S-06`，`41783b7`）：本片。实测确认了「子代理无通道」这一条**此前没有被任何测试或 spec 钉过**
-  （仓内只有**主运行**无通道时的 fail-safe 判据：`denial.test.ts:115` / `permission-modify.test.ts:110` /
-  `permission-ask.test.ts:107`）—— 子代理那份是**未经审视的缺省**，不是有意的决策。
+> 这一节已迁出（2026-11）：正文见 `permission-provenance-history.md`（同名小节）。

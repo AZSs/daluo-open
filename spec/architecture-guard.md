@@ -30,7 +30,7 @@ subpath 全在目标包 `exports` 里** ⇒ **性质已经成立，缺的是判�
   `:203` 内建自检（塞违规样本必须红）、`:243` 扫描面塌陷当闸门失效（`exit 2`）、
   判定逻辑做成**导出的纯函数**（`evaluateBudget` / `evaluateRatchet` / `tightenLedger`）、
   `:297` 只在**被直接执行**时跑闸（判据要 `import` 本模块拿纯函数）。
-- **棘轮的语义** —— `spec/source-budget.md:82-84`：「账本是一份**可以被编辑的文件**。『只降不升』若只靠
+- **棘轮的语义** —— `spec/source-budget.md:83-84`：「账本是一份**可以被编辑的文件**。『只降不升』若只靠
   人守，它就不是闸。对照 `HEAD` 里的账本，判的正是『这次提交相对上一次提交，有没有偷偷放宽』。」
 - **闸的判据形态** —— `packages/core/test/scripts/source-budget.test.ts`：跑**真脚本**断言**真退出码**
   + 动态 `import` 断言**纯函数**行为 + 专门一条 `exit 2` 的用例 + 一条**真 git fixture** 钉棘轮的接线。
@@ -128,7 +128,7 @@ subpath 全在目标包 `exports` 里** ⇒ **性质已经成立，缺的是判�
    看着像违规，**其实不是**：`scripts/build.ts` 把 `@daluo/*` workspace 包**inline 进单文件**
    （该文件头部「外部化策略」节逐字写明），运行时不从 npm 装它们。据此判违规会**假报** ⇒ 不做。
 5. **不扫 `test/`**：测试可以自由跨包取材（`packages/core/test` 里 import `@daluo/core` 是常态），
-   架构规则管的是**产物面** `src/`。与 `spec/source-budget.md:88-89` 不扫 `test/` 同一取向。
+   架构规则管的是**产物面** `src/`。与 `spec/source-budget.md:89-89` 不扫 `test/` 同一取向。
 6. **不改任何既有源文件**：本片**零源码位移** —— 只新增 3 个文件 + 在 `package.json` 的 `scripts` 里加一行。
 
 ## Testing Decisions
@@ -175,8 +175,4 @@ subpath 全在目标包 `exports` 里** ⇒ **性质已经成立，缺的是判�
 
 ## 演进
 
-- **2026-10-12（本片）**：`G10-04` + `G10-12` 合成一片落地 —— `scripts/architecture-policy.json`
-  （层序 + 禁用依赖 + 松动流水）+ `scripts/check-architecture.ts`（P0–P5 + 退出码 0/1/2 + 内建自检
-  + 扫描面下限 + 对照 `HEAD` 的棘轮），接进 `npm run check` 的 `check:architecture`。
-  **跨包依赖方向**这件事第一次有闸（此前 `spec/no-second-truth.md:166` 明确把它排除在外）。
-  **零源码改动**：只新增文件 + `package.json` 一行。判据与变异记录见 `TODO-archive/2026-09.md` 的对应节。
+> 这一节已迁出（2026-11）：正文见 `architecture-guard-history.md`（同名小节）。

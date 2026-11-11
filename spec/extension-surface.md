@@ -114,7 +114,4 @@ dispatch**。新文件 `packages/core/test/session/extension-surface.test.ts`，
 
 ## 演进
 
-- **2026-10-08（本片）**：`G9-16` 落地 —— 新增 `spec/extension-surface.md`（本文件）；
-  `session/event-log.ts` 三处行内改动 + 末尾私有 `deepFreeze`；新判据
-  `packages/core/test/session/extension-surface.test.ts`。**策展面 / `api-surface.json` 不变**（无新导出）。
-  `spec/embedding-sdk.md` 的 Out of Scope 更正：`G9-16`（以及上一片已落的 `G9-17`）从「不做」改为**指路已落**。
+> 这一节已迁出（2026-11）：正文见 `extension-surface-history.md`（同名小节）。

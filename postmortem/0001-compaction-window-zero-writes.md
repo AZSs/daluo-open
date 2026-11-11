@@ -23,10 +23,10 @@
 
 - 2026-09-15 站内自审真跑：`read_file` 158 次、只涉 15 个文件（91% 重复读）、200 轮跑满预算、写文件 0 次 [证据: file spec/code-graph.md:11]
 - 同一批真跑的另一半：压缩 0 次后能写完，但 169 轮里大头仍是逐条 `grep/sed` 拼 `file:line` [证据: file spec/code-graph.md:12]
-- 根因定位：触发阈值 = 窗口 − 预留 20k − buffer 13k；旧缺省窗口 64k ⇒ **阈值只有 31k tokens** [证据: file spec/compaction.md:135]
-- 实测下界：向同一 hub 发 **480,030 prompt tokens** 的请求被正常接受 ⇒ 旧缺省至少小了 7.5 倍 [证据: file spec/compaction.md:141]
-- 2026-09-15 裁定：窗口**不再由产品猜默认值**，改由客户声明 [证据: file spec/compaction.md:146]
-- 修法落地：阈值随之 = 128k − 20k − 13k = **95k**（旧缺省只有 31k） [证据: file spec/compaction.md:154]
+- 根因定位：触发阈值 = 窗口 − 预留 20k − buffer 13k；旧缺省窗口 64k ⇒ **阈值只有 31k tokens** [证据: file spec/compaction-history.md:66]
+- 实测下界：向同一 hub 发 **480,030 prompt tokens** 的请求被正常接受 ⇒ 旧缺省至少小了 7.5 倍 [证据: file spec/compaction-history.md:72]
+- 2026-09-15 裁定：窗口**不再由产品猜默认值**，改由客户声明 [证据: file spec/compaction-history.md:77]
+- 修法落地：阈值随之 = 128k − 20k − 13k = **95k**（旧缺省只有 31k） [证据: file spec/compaction-history.md:85]
 - 同批修背板与打转：`MAX_STEPS` 1000 → **5000** + 产品缺省预算 200 轮 + `repeat-guard` 熔断 [证据: commit f028d16]
 - 补结构查询这条路：`repo_graph` 查询工具落地（只读、零依赖、错误可行动） [证据: commit 7d6d8a6]
 
@@ -40,7 +40,7 @@
 
 ## Guardrails added
 
-- **窗口由客户声明 + 非法值 fail loud**（不再产品猜默认值）：`DALUO_SESSION_KEEP_MESSAGES` 另管子（[证据: file spec/compaction.md:161]）。
+- **窗口由客户声明 + 非法值 fail loud**（不再产品猜默认值）：`DALUO_SESSION_KEEP_MESSAGES` 另管子（[证据: file spec/compaction-history.md:92]）。
 - **产品缺省预算 200 轮 + `repeat-guard` 熔断 + `MAX_STEPS` 远超业务闸**（[证据: commit f028d16]）。
 - **结构查询 `repo_graph` + 指引层**：让 agent 有「先建图再查」这条路，而不是逐文件重读（[证据: commit 839f2f5]）。
 - **两次真跑的缺口与修后数据都写进契约**（`spec/code-graph.md` 的 Problem Statement）（[证据: file spec/code-graph.md:11]）。

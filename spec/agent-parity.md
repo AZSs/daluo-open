@@ -15,16 +15,16 @@
 | 被剔除的 J 条目 | J 的判定 | 反证据（本机复核，2026-09-21） |
 |---|---|---|
 | P0-19 durable inbox | 「daluo 的输入队列是进程内运行态」 | **已实现**：`spec/input-queue.md:27`「队列是**日志里的事实**，不是内存结构」；事件在 `packages/core/src/session/event/schema.ts:617-637`（`inbox/queued`/`edited`/`removed`/`requeued`） |
-| P0-08 压缩连续失败熔断 | 「daluo 的 compaction 无熔断」 | **已实现**：`spec/compaction.md:90`「breaker 上限 3（防连续压缩死循环）」；代码 `packages/core/src/session/scheduler/steps/overflow.ts:69`（注释点名 claudecode `MAX_CONSECUTIVE_AUTOCOMPACT_FAILURES = 3` 与 sirius `MAX_COMPACTION_FAILURES = 3`）+ `packages/core/src/agent/request-step.ts:255` |
+| P0-08 压缩连续失败熔断 | 「daluo 的 compaction 无熔断」 | **已实现**：`spec/compaction-history.md:19`「breaker 上限 3（防连续压缩死循环）」；代码 `packages/core/src/session/scheduler/steps/overflow.ts:69`（注释点名 claudecode `MAX_CONSECUTIVE_AUTOCOMPACT_FAILURES = 3` 与 sirius `MAX_COMPACTION_FAILURES = 3`）+ `packages/core/src/agent/request-step.ts:255` |
 | P0-24 / P1-14 两级工具结果预算 | 「缺单消息聚合」 | **已实现**：`spec/result-budget.md:34,51`（`MAX_BATCH_RESULTS_CHARS = 200_000` 每批聚合 + 「逐个落盘最大的直到落在限额内」= 最大块优先）。真缺口只剩「系统级硬顶与工具声明取 min 的显式规则」 |
 | P0-24 溢出精确省略元数据（部分） | 「无 retention 抽象」 | **部分已实现**：`spec/result-budget.md:18,82` 的 persisted-output stub 已区分「输出过大」与「未落盘」；`truncated` 与权限失败是否分离**未核实** |
 | P1-76 服务端队列语义（部分） | 「busy 入队 / abort 两级」 | **部分已实现**：`spec/input-queue.md:27` + `spec/web-transport.md:377`（`/events` 先按 seq 重放再跟随追加）；「在跑 vs 在队列」的 abort 两级语义**未核实** |
-| P2-11 doom_loop 死循环检测 | 「不确定」 | **已有等价物**：`spec/policy.md:72`「拒绝熔断（denial-loop）」+ `packages/core/src/agent/denial.ts:19`（`DEFAULT_MAX_CONSECUTIVE_DENIALS = 3`）；`repeat-reminder` 阈值 [3,5,8]（`spec/policy.md:75-76`） |
+| P2-11 doom_loop 死循环检测 | 「不确定」 | **已有等价物**：`spec/policy.md:72`「拒绝熔断（denial-loop）」+ `packages/core/src/agent/denial.ts:19`（`DEFAULT_MAX_CONSECUTIVE_DENIALS = 3`）；`repeat-reminder` 阈值 [3,5,8]（`spec/policy.md:76-76`） |
 | G2-13/P1-02 `apply_patch` | 「无」 | **已记 Out of Scope（按同口径降 P3，见第 3 部分）**：`spec/edit-tool.md:16,80`、`spec/compat-sirius.md:15`「apply_patch/notebook 不做（claudecode 亦无 MultiEdit，Edit replace_all 覆盖）」 |
-| G2-46 孤儿进程清理 | 「不确定」 | **已记 Out of Scope（按同口径降 P3）**：`spec/bash-background.md:34`「孤儿进程清理（父进程退出时 OS 层）」 |
+| G2-46 孤儿进程清理 | 「不确定」 | **已记 Out of Scope（按同口径降 P3）**：`spec/bash-background-history.md:15`「孤儿进程清理（父进程退出时 OS 层）」 |
 
 另有 2 条**并入 P3 最低优先级**（不排除，只排最后）：`spec/skill.md:97`（技能市场/远程分发/内置打包技能）、
-`spec/workflow.md:33`（workflow 崩溃 resume / 嵌套 / 写集冲突检测明确 Out of Scope）。
+`spec/workflow.md:34`（workflow 崩溃 resume / 嵌套 / 写集冲突检测明确 Out of Scope）。
 
 ---
 
@@ -75,7 +75,7 @@
   - **解决什么问题**：daluo 的 subagent 是单一实现，无法「委派给别的 agent 产品」或换成外部进程，
     且与 `CLAUDE.md`「决策点可插拔」同源的能力面缺一个实例。
   - **daluo 现状**：J `P2-80/P2-81`；`spec/a3-subagent.md:96` 的 Out of Scope 含「子代理专门配置」，
-    但**未含「多 provider」**；`spec/async-subagent.md:36` Out of Scope 只排「推送/并发上限」。
+    但**未含「多 provider」**；`spec/async-subagent.md:37` Out of Scope 只排「推送/并发上限」。
     即：这条不是被决策排除，而是从未立项；另有对照物 `context: 'fork'` 是**模型可见的诱饵参数**
     （D§17.1「最像半成品的 10 个点」#5：schema 暴露 enum，实际等价 fresh）。
   - **参考实现**：dsh `packages/subagent/`（F§2E22）+ `tool-subagent` 的装载期 config（F§1.1）
@@ -119,7 +119,7 @@
     **已平衡日志返回空数组（幂等）**。
   - **解决什么问题**：Ctrl+C / 崩溃 / 超时后，daluo 现在只能做**字节级** torn-tail 容错，
     读出来的会话里留着「半截工具调用」，续跑时的前提是错的（J `P0-02`）。
-  - **daluo 现状**：J `G3-04` 判 `无`；本机复核 `spec/jsonl-store.md:80` 把「torn tail 物理截断修复」列为 Out of Scope
+  - **daluo 现状**：J `G3-04` 判 `无`；本机复核 `spec/jsonl-store.md:81` 把「torn tail 物理截断修复」列为 Out of Scope
     （属**计划内未做**，非决策不做）；相邻能力是 `session/event-log.ts:125-147` 的**孤儿 tool/result 拒收**
     —— 是「拒绝」而不是「闭合」，且没有 `TOOL_OUTCOME_UNKNOWN` 这种「不知道」的语义档（D§19）。
   - **参考实现**：sirius-base `packages/sdk/src/event/interrupted-turn.ts:20`（F§2A4、F§3#19）
@@ -138,7 +138,7 @@
 - [x] （**已具备，无需立项**）**压缩连续失败熔断**
   - **学什么**：连续失败达阈值后跳过后续注定失败的 compaction LLM 调用；成功一次清零；
     key 用 `${sessionID}:${agentID}`；用 `Math.max(1, cfg ?? 3)` 做**防御性下限**（防 `max=0` 退化）。
-  - **daluo 现状**：**已实现**：`spec/compaction.md:90`「breaker 上限 3（防连续压缩死循环）」，
+  - **daluo 现状**：**已实现**：`spec/compaction-history.md:19`「breaker 上限 3（防连续压缩死循环）」，
     代码在 `packages/core/src/session/scheduler/steps/overflow.ts:69`（注释点名两家上游常量）
     与 `packages/core/src/agent/request-step.ts:255`。J `P0-08` 判 `无` 与本机实现**冲突**。
   - **参考实现**：sirius `packages/sirius/src/session/compaction-breaker.ts:33`、`:20`（F§2B9、F§3#15）
@@ -240,7 +240,7 @@
   判据里要写明「自审发现的 P0 必须修完并复跑」，而不是「自审已跑过」。
 - **规格里的数字会腐坏**：`A39 S0` 专门写评估报告去修正「3945 → 53 无 OS exec」的陈旧口径，
   逐符号重估出 7S+2M+1L 真缺口（F§4.3#8）。daluo 同类证据（D「与自我认知一致性核对」）：
-  **4 处注释/spec 与实现脱节**，其中 `spec/a4-memory.md:107,114,134` 把「有效性窗口 + invalidate-don't-delete」
+  **4 处注释/spec 与实现脱节**，其中 `spec/a4-memory-history.md:23,114,134` 把「有效性窗口 + invalidate-don't-delete」
   列为已实现，而两个写入者都不设置字段、全仓无 forget 工具（D§7.1、「最像半成品」#1）
   → 直接产出下面第 2 部分 P0 的一条。
 
@@ -270,7 +270,7 @@
     hash 与工具名列表，与上一次请求 diff，把「哪个工具的 description 变了」落盘成 `cache-break-<rand>.diff`。
   - **解决什么问题**：daluo 有 67%/98.6% 的命中率数字，但**答不出「这次为什么没命中」**——
     归因能力缺失（J `G1-04`、`P1-32`）。
-  - **daluo 现状**：J `G1-04` 判 `无`；本机复核 `spec/llm-transport.md:339-345` 的 Out of Scope 未含此项，
+  - **daluo 现状**：J `G1-04` 判 `无`；本机复核 `spec/llm-transport-history.md:212-345` 的 Out of Scope 未含此项，
     `TODO.md` 末节那份「命中率 87% → 98%」的实测是**人工探针**，不是产品内建归因 → 真缺口。
   - **参考实现**：claudecode `services/api/promptCacheBreakDetection.ts:30-70`（G#3、G§3#9）
   - **判据**：连发两次请求、人工改动一个 tool description → 归因输出精确指出「字段 X 从 A 变 B」并落盘；
@@ -345,7 +345,7 @@
     提供 `execpolicy check` 预检；文档显式声明当前只覆盖 prefix-rule 子集。
   - **解决什么问题**：daluo 的 bash 规则是 token 前缀 DSL（`spec/policy.md`），
     规则**无法自证**（改了不知道会不会误伤）、**无法解释**（为什么不许）——J `P1-04`。
-  - **daluo 现状**：J `G6-16` 判 `有（浅）`；本机复核 `spec/policy.md:66-70` 的 Out of Scope 含
+  - **daluo 现状**：J `G6-16` 判 `有（浅）`；本机复核 `spec/policy.md:67-70` 的 Out of Scope 含
     「多策略组合框架」，但未含 justification/自测/预检 → 属可补的缺口。
   - **参考实现**：codex `execpolicy/README.md:6`（子集声明）、`G#18`、`C§2.3`、`C§2.10#1`、`C§11.3`
   - **判据**：规则文件里 `match/not_match` 不成立 → **载入即失败**（附「塞违规样本 → 变红」记录）；
@@ -476,7 +476,7 @@
   - **解决什么问题**：单一记忆文件随时间线性膨胀并被截断（daluo 现有 recall 上限硬编码 8 条 / 单条 400 字符，
     `spec/a4-memory.md`「recall 相关性排序 + 预算滤噪」节）——即现在的解法是**砍召回面**，
     而这条的思路是**分层**。
-  - **daluo 现状**：J `G4-15`、`P1-38` 判 `无`；**但 `spec/a4-memory.md:101` 明确「亦不引 .md 文件形态」**
+  - **daluo 现状**：J `G4-15`、`P1-38` 判 `无`；**但 `spec/a4-memory-history.md:17` 明确「亦不引 .md 文件形态」**
     → 结构（索引 + 正文分离）可借，**形态（md 文件）与既有决策冲突**，故不入第 2 部分队列。
     可考虑的中间形态：索引 = 一条 `MemoryEvent`（key + 一行 hook），正文 = 另一条事件（类型化），两者用 id 关联。
   - **参考实现**：wave-agent `packages/agent-sdk/src/prompts/autoMemoryExtraction.ts:99`、
@@ -517,10 +517,10 @@
   - **判据**：进入/退出 plan mode 前后，**system prompt 逐字节不变**（一条直接断言）；
     模式切换只新增一条消息。
 
-- [ ] **（P3 最低优先级，触发条件见 `spec/workflow.md:33`）workflow journal 精确 resume**
+- [ ] **（P3 最低优先级，触发条件见 `spec/workflow.md:34`）workflow journal 精确 resume**
   - **学什么**：每个子 agent 的 prompt+opts+result 追加进 JSONL；resume 时按 `agentIndex` 直接返回缓存
     ——**标为 failed 的节点一律不返回缓存**（不把半成品当成功）。
-  - **daluo 现状**：`spec/workflow.md:33` 明确把「异步续轮 / 进程崩溃 resume」列为 Out of Scope
+  - **daluo 现状**：`spec/workflow.md:34` 明确把「异步续轮 / 进程崩溃 resume」列为 Out of Scope
     （理由：v1 foreground await）；J `G5-19`、`P1-49` 判 `有（浅）`。→ 有 spec、有理由，**不列为待办**；
     若将来重启，上游的「失败节点不缓存」是最值得照抄的一条。
   - **参考实现**：wave-agent `workflow/journal.ts:29,33-40`、`workflowApis.ts:83`；sirius `workflow/runtime.ts`（F§2E24）
@@ -661,7 +661,7 @@
   - **学什么**：宿主被 SIGKILL 时 finally 不执行 → 下次启动**先收尸**，判定**三重保守**
     （PPID=1 + 命令行特征 + cwd 归属），**绝不按端口盲杀**；Windows 走 CIM 而非 `ps`（`ps` 会抛错被吞 → 静默不回收）；
     另加 tree-kill（`spawn(shell:true)` 的孙进程用 `child.kill()` 杀不掉）。
-  - **daluo 现状**：`spec/bash-background.md:34` 明确 Out of Scope「孤儿进程清理（父进程退出时 OS 层）」
+  - **daluo 现状**：`spec/bash-background-history.md:15` 明确 Out of Scope「孤儿进程清理（父进程退出时 OS 层）」
     → **有 spec、有理由，不列为待办**。真机数据（3 天 39 个孤儿）说明上游为何要做，
     但 daluo 的后台任务本就是「进程死即灭」的豁免语义（`spec/bash-background.md:1-2`），命题不成立。
   - **参考实现**：`standalone/specs/spec-reap.ts:1-30,84-120,178-200` + `bin/standalone.ts:57-70`；
@@ -700,7 +700,7 @@
 | P0-4 | **中段截断（head+tail）+ 截断自证** ✅ **已落（2026-09-21，`544ecc9`）** | 日志类输出尾部才是关键；模型必须知道自己丢了什么（当前只有头截断 + 预览，`spec/result-budget.md:18`） | codex | `utils/output-truncation/src/lib.rs:14-24`；`core/src/unified_exec/head_tail_buffer.rs:3-45` | 尾部报错必须在返回内容里；截断头含原始规模；省略字节数准确 |
 | P0-5 | **撕裂 turn 的 synthetic closer + 中断语义显式化** ✅ **已落（2026-09-21，`e67de10`）** | 崩溃/中断后续跑的前提是错的；daluo 现在只有字节级 torn-tail 与「拒收孤儿」 | sirius-base（+codex 的中断注入） | `packages/sdk/src/event/interrupted-turn.ts:20`；`codex/codex-rs/core/src/context/turn_aborted.rs:10-11` | 悬空 tool-call 闭合为 `tool-outcome-unknown` 且幂等；闭合后每个 tool-call 都有响应；restore 重放同态；中断提示含三条要点 |
 | P0-6 | **事件格式代际 + 未知类型方向感知拒绝（`ignorable` 信封）** ✅ **方向感知那半已落（2026-09-21，`8b14294`）**；代际迁移链未做（只 v1，触发条件见 spec） | 「日志比代码新」这一维现在完全没有处理，是会**静默丢数据**的方向 | dsh | `session-persistence/src/storage-contract.ts:75`；`session-persistence-jsonl/src/generation.ts:2` | 未知类型无标明 → 具名方向感知拒绝；标 `ignorable` → 跳过且如实报告、不进 fold；seq 空档不撞号 |
-| P0-7 | **记忆失效写入口（forget / invalidate 工具）** ✅ **已落（2026-09-21，`a763d62`）** | 直接修一处 **spec 声称已实现、实现没有** 的脱节（`spec/a4-memory.md:107,114,134` vs D§7.1）；现状语义是「永远无法失效」 | 天枢语义（J `P0-16`）+ dsh `unified-memory` 的 supersede/invalidate | `packages/core/src/memory/memory.ts:28,74-80`（已有 fold 判据，缺写入口）；上游 `E§1.2(unified-memory.ts supersede/invalidate)` | ✅ 判据 +13 条 + 变异 3 条（M-A 6 红 / M-B 2 红 / M-C 2 红，退出码均 1）——`spec/a4-memory.md` 演进 Phase 1.5 |
+| P0-7 | **记忆失效写入口（forget / invalidate 工具）** ✅ **已落（2026-09-21，`a763d62`）** | 直接修一处 **spec 声称已实现、实现没有** 的脱节（`spec/a4-memory-history.md:23,114,134` vs D§7.1）；现状语义是「永远无法失效」 | 天枢语义（J `P0-16`）+ dsh `unified-memory` 的 supersede/invalidate | `packages/core/src/memory/memory.ts:28,74-80`（已有 fold 判据，缺写入口）；上游 `E§1.2(unified-memory.ts supersede/invalidate)` | ✅ 判据 +13 条 + 变异 3 条（M-A 6 红 / M-B 2 红 / M-C 2 红，退出码均 1）——`spec/a4-memory.md` 演进 Phase 1.5 |
 | P0-8 | **文件态快照 / rewind（影子 git：独立 `--git-dir` + scoped 路径 + 体积上限 + 选择性 restore）** ✅ **已落（2026-09-21；`f6eafb8` + `9eef9b1` + `648d022`）** | daluo 有对话时间线、**没有文件时间线**；出错只能人肉 git（7 家在做，`spec/` 全目录 `rewind` 0 命中） | sirius（+opencode 参数面 / claudecode fileHistory） | `sirius/src/snapshot/index.ts:60`、`session/revert.ts`；`opencode/packages/core/src/snapshot.ts:97-140,175-190` | 不污染用户 `.git`；变更前自动打点；`daluo rewind ls|to`；选择性 restore；>2MB 跳过且如实列出 |
 
 ### P1（16 条）
@@ -733,7 +733,7 @@
 | P2-3 | postmortem 体例（固定六段 + seq 作证据 + 归档冻结） | 缺「失败叙事」这一种可查文体 | dsh |
 | P2-4 | 架构护栏测试（剥注释扫字面量 / 依赖方向 / 唯一构造点） | 架构红线现在只有评审没有断言 | sirius-base |
 | P2-5 | mode/状态指令走消息通道（`<system-reminder>`） | 与缓存条目同源；plan 指令落点**未核实** | wave-agent |
-| P2-6 | 记忆「索引 + 主题文件」两层（**需先改 `spec/a4-memory.md:101` 的形态决策**） | 注入成本与记忆总量解耦 | wave-agent |
+| P2-6 | 记忆「索引 + 主题文件」两层（**需先改 `spec/a4-memory-history.md:17` 的形态决策**） | 注入成本与记忆总量解耦 | wave-agent |
 | P2-7 | 压缩尾部边界编码（`tail_start_id` 可寻址 + 倒挂处理） | 现在尾巴不可寻址，重排只能按条数猜 | opencode |
 | P2-8 | Context Epoch（基线冻结 + 只在安全边界采样增量） | daluo 已有去重与持久化，缺「边界」概念 | opencode |
 | P2-9 | 漂移量化指标（零 LLM 特征 → 归一化 → 1−余弦 → 阈值告警） | 把「风格/行为不一致」从主观感觉变成可告警数字 | spica |
@@ -775,8 +775,8 @@
   ——这条是**判据**不是能力，写进不做清单以防被当成「重构成果」。
 - **用「shadow 只观测」的遥测计为「已拦截」**（J `X-13`，B 主张3(d)）：本仓纪律是「不静默降级 / 如实标注」。
 - **公开不可达的「实证/可复现」背书**（J `X-14`，A§13.2、B§6）：daluo 走「给不出证据就写未核实」。
-- **孤儿进程清理**（`spec/bash-background.md:34`：「父进程退出时 OS 层」）——除非真做常驻服务端（见 P2-12）。
-- **workflow 崩溃 resume / 嵌套 / 写集冲突检测**（`spec/workflow.md:33`：v1 foreground await）。
+- **孤儿进程清理**（`spec/bash-background-history.md:15`：「父进程退出时 OS 层」）——除非真做常驻服务端（见 P2-12）。
+- **workflow 崩溃 resume / 嵌套 / 写集冲突检测**（`spec/workflow.md:34`：v1 foreground await）。
 - **技能市场 / 远程分发 / 内置打包技能 / 技能 hooks**（`spec/skill.md:97`：无对应分发形态）。
 - **插件分层与补丁 / 热重载 / 组与隔离域**（`spec/plugin-system.md:188-193`：一份配置文件改就是了；重启是 v1 答案）。
 - **天枢查表式巨石（把复杂度堆进单文件 + 一张巨型表）**：J `G10-29` 记其账本化（`app.ts` 7,895 行、
@@ -801,7 +801,7 @@
 - **C-06（daluo 侧一致性盲区）**：`docs/` 站点与 `spec/`（90 份）只抽读了约 15 份。
   → 影响 **P1-15（完整度门）** 与「spec 与实现一致性核对」的**范围**。
   补调研：全量比对 90 份 spec 的「状态行 + Out of Scope」与实际代码（本稿已确认其中 1 处：
-  `spec/a4-memory.md:107,114,134` vs 无 forget 工具）。
+  `spec/a4-memory-history.md:23,114,134` vs 无 forget 工具）。
 - **C-01 / C-02 / C-03**：codemap 图统计不可用（用文件数/LOC 替代）；真 key 冒烟未跑；
   cua-driver 真 SDK 未跑通（D 未核实项 #1/#2/#3）。→ 影响 **「关键域补真闭环」** 类条目
   （guardian / council / computer-use / skills-fs / auto-memory / TUI / plan-mode，D§20）能否立项：
