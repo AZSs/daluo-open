@@ -1,0 +1,393 @@
+/**
+ * 会话生命周期（拆 `server.ts` 第 22 刀）：`POST /chat` —— **建 run 句柄 → 装工具/技能/决策点 →
+ * 跑一轮 → 收尾（通道/日志/团队服务/done 帧/run 状态）**。
+ *
+ * **搬运动机**：这是「一次真实对话」的全部生命周期，与端点表、工具装配是两件事。
+ * 载体只持有那几张**跨请求共享的表**（运行中的日志、应答通道、团队服务、run 注册表），
+ * 这里收的是它们的**引用**——写在别处的实例上会让跑着的那一轮看不见（单写者，见 `runningLogs` 头注）。
+ *
+ * **五条纪律**（每条都有判据钉着，搬的时候逐字保留）：
+ * 1. **单写者**：通道必须挂在 run 内部建的那份 `EventLog` 上（`onSessionLog` 里 `createAskChannel(sessionLog)`）。
+ *    另开一份会撞 `已被外部改动` → 500。
+ * 2. **signal 每 run 换新**：AbortSignal 一旦 aborted 永不复位，跨 run 复用会让下一次 run 一开始就空跑
+ *    （那是"点了停止之后再也跑不动"）。
+ * 3. **被取消的那条不算 failed**：catch 里先看 `signal.aborted`，再按错误收尾（`finish` 幂等，
+ *    finally 里那条 `cancelled` 救不回来）。
+ * 4. **finally 的三件清理**：通道/日志条目/团队服务都要按 `chatLogFile` 删，并给页面发 `done` 帧
+ *    （带 `dropped` 丢帧数：页面据此提示"以最终消息为准"）。
+ * 5. **决策点 ctx 不在这里 dispose**：它是装配级的（按根缓存），收了会让第二个请求遇到死掉的 ctx。
+ */
+import { basename } from 'node:path'
+import {
+  AgentRunner,
+  assertLabelsOk,
+  compactBudgetForModel,
+  DEFAULT_SESSION_BUDGET,
+  EventLog,
+  labelsOf,
+  normalizeGoalMode,
+  RunRegistry,
+  SessionLabelError,
+  SETTING_UI_GOAL_MODE,
+  SkillRegistry,
+  toolResultsDirOf,
+  type DecisionAssembly,
+  type LlmClient,
+  type PolicyProfile,
+  type RunHandle,
+  type Tool,
+} from '@daluo/core'
+import {
+  createAskChannel,
+  globalSettingsFile,
+  goalModeFromEnv,
+  interruptedCallsReport,
+  loadProjectDocs,
+  loadSettings,
+  type AskChannel,
+  type DiagnosticsProbeFn,
+  type SessionGrants,
+  type UserImage,
+} from '@daluo/core/internal'
+import { 自动召回开着 } from '@daluo/core/internal'
+import { autoExtractBoundary, type MemoryStores } from '@daluo/memory'
+import { createTeamAssembly, type TeamService } from '@daluo/team'
+import { resolveChatImages } from './chat-images.ts'
+import { resolveSessionFile } from './events.ts'
+import { FileApiError, fileErrorStatus } from './files.ts'
+import { json } from './http-primitives.ts'
+import type { LiveHub } from './live-hub.ts'
+import { REFERENCE_PROMPT } from './refs.ts'
+import type { RouteDef } from './routes.ts'
+import { sessionsDirOf } from './session-summaries.ts'
+import type { ChatRequest } from './server-types.ts'
+import type { DaluoServerOptions } from './server.ts'
+
+export interface ChatRoutesDeps {
+  /** 当前活动根（切根会变，只收 getter）。 */
+  readonly root: () => string
+  readonly configDir: () => string
+  /** `/chat` 用到的宿主选项子集（其余选项不归这条路由）。 */
+  readonly opts: Pick<
+    DaluoServerOptions,
+    'maxTurns' | 'planMode' | 'subagentRoles' | 'askUser' | 'askQuestion' | 'askPermission' | 'askTimeoutMs'
+  >
+  readonly runner: AgentRunner
+  readonly runs: RunRegistry
+  /** **运行中的活日志**（按会话文件）：通道与队列必须写进**这条**实例（单写者）。 */
+  readonly runningLogs: Map<string, EventLog>
+  /** 应答通道（每 run 一个临时件）：`/answer` 从同一张表取。 */
+  readonly channels: Map<string, AskChannel>
+  /** 运行中的 TeamService（按会话文件；`/team` 的「运行中」只能来自它）。 */
+  readonly teamServices: Map<string, TeamService>
+  readonly live: LiveHub
+  /** 本会话的授予账本（读门与通道**同一个实例**：「批了就不再问」靠这条）。 */
+  readonly grantsFor: (logFile: string) => SessionGrants
+  /** 当前连接（`applyActive` 会整条换掉它，按值传等于给模块一个旧连接的快照）。 */
+  readonly llm: () => LlmClient
+  /**
+   * 本 run 的审批/提问通道：run 开始后才存在（要挂在它内部建的 EventLog 上），
+   * 所以由载体持有「当前那一个」，模块只按 get/set 访问。
+   */
+  readonly runningChannel: { get(): AskChannel | undefined; set(value: AskChannel | undefined): void }
+  /** 会话内权限档（按这个请求的日志 fold 出来，设置面板也读它）。 */
+  readonly effectiveProfile: { set(value: PolicyProfile | undefined): void }
+  /** 工具装配（懒建一次、进程级复用）：走 core 的 `assembleTools`，与 CLI/MCP 同一个入口。 */
+  readonly buildTools: () => Promise<{ tools: readonly Tool[]; memory?: MemoryStores; probe?: DiagnosticsProbeFn }>
+  /** 技能注册表：**每 run 建一次**，因为发现根要跟着当前工作区走。 */
+  readonly buildSkills: () => SkillRegistry | undefined
+  /** 决策点装配（spec/plugin-system.md 决策 6）：按根缓存，与页面侧同一份。 */
+  readonly decisionFor: (probe: DiagnosticsProbeFn | undefined, builtinTools: readonly Tool[]) => Promise<DecisionAssembly>
+  /** 会话生效模型：日志里的 model-changed ?? 设置默认 ?? 客户端自带。 */
+  readonly modelFor: (logFile: string | undefined) => Promise<{ model: string; source: 'session' | 'settings' | 'client' }>
+  /** 用户配置里当前那条提供方（带 `models` 清单）：每模型窗口要用它（决策 64）。 */
+  readonly activeProviderCfg: () => Promise<Parameters<typeof compactBudgetForModel>[0]>
+  /** 压缩预算基线（设置面板可改；每模型窗口在这之上按 `chosenModel` 重算）。 */
+  readonly compact: Parameters<typeof compactBudgetForModel>[2]
+  /** 新会话文件名（`s-<毫秒>.jsonl`，同毫秒不撞名）：占号在载体侧的那个模块级集合里。 */
+  readonly newLogFile: (root: string, ts: number) => string
+  /** 子运行的按模型预算（`G5-57`）：角色/成员/席位换了模型时窗口要跟着换。 */
+  readonly compactForModelResolver: (
+    provider: Parameters<typeof compactBudgetForModel>[0],
+    compact: Parameters<typeof compactBudgetForModel>[2],
+    env: Record<string, string | undefined>,
+  ) => (model: string) => Parameters<typeof compactBudgetForModel>[2]
+}
+
+export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
+  return [
+    {
+      method: 'POST',
+      path: '/chat',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
+        let chatLogFile: string | undefined // finally 里要按它删通道（声明在 try 外）
+        let streamed = false // finally 里要按它决定发不发 done 帧（同 chatLogFile：声明在 try 外）
+        // R10：run 句柄也要在 try 外（`const` 若声明在 try 块里，catch/finally 看不见它——它们是平级的不同块）
+        let 本run: RunHandle | undefined
+        // 决策点 ctx 与页面侧注册表都是**装配级**的（按根缓存，见 decisionAssembly 的注释）：
+        // 不再"每请求建一份、finally 收一份"——收了会把插件与服务一起收掉。
+        try {
+          const raw = await request.text()
+          // **按字节**（`raw.length` 是字符数：40 万汉字只有 40 万字符却约 1.2MB——二次自审实测
+          // seam 路径曾因此放行 ~3–4MB）。适配器侧同口径，两处 413 文案一致。
+          if (Buffer.byteLength(raw, 'utf8') > ctx.maxBodyBytes) {
+            return json(413, { error: `请求体超过 ${ctx.maxBodyBytes} 字节上限（R4：这条路由的上限）` })
+          }
+          let body: unknown
+          try {
+            body = JSON.parse(raw)
+          } catch {
+            return json(400, { error: 'body 非 JSON' })
+          }
+          const chat = (typeof body === 'object' && body !== null ? body : {}) as Partial<ChatRequest>
+          if (typeof chat.prompt !== 'string' || chat.prompt.trim() === '') {
+            return json(400, { error: '缺 prompt（非空字符串）' })
+          }
+          // 用户附图（模块 17）：请求里只有路径，真伪由服务端读字节判定（见 `chat-images.ts`）。
+          let 用户图: UserImage[] = []
+          try {
+            用户图 = await resolveChatImages(deps.root(), chat.images)
+          } catch (error) {
+            if (!(error instanceof FileApiError)) throw error
+            const 映射 = fileErrorStatus(error)
+            return json(映射.status, 映射.body)
+          }
+          // R14：`meta` 的形状与会话标签**同一套口径**（决策 5）——先给人话，再交给 `assertLabelsOk` 的
+          // 上限（32 条 / 键 64 / 值 256）。**不做宽容转换**：值不是字符串就 400，不 `String(v)` 吞下去。
+          if (chat.meta !== undefined) {
+            if (typeof chat.meta !== 'object' || chat.meta === null || Array.isArray(chat.meta)) {
+              return json(400, { error: 'meta 要是对象（字符串字典）', code: 'bad-request' })
+            }
+            for (const [k, v] of Object.entries(chat.meta)) {
+              if (typeof v !== 'string') return json(400, { error: `meta 值必须是字符串：${k}`, code: 'bad-request' })
+            }
+            try {
+              assertLabelsOk(chat.meta)
+            } catch (error) {
+              if (error instanceof SessionLabelError) return json(400, { error: error.message, code: 'bad-request' })
+              throw error
+            }
+          }
+          streamed = chat.stream === true
+          const ts = Date.now()
+          const sessionId = chat.sessionId ?? `s-${ts}`
+          // logFile 门与 /events 的 session 同构（spec/b3-server.md）：用户可控的文件名必须走
+          // resolveSessionFile 三道门（basename / isWithinDir / realpath 后判包含），越界/含路径
+          // 分隔符/非 .jsonl → 400——此前未校验直接落盘 = 任意路径创建/追加。
+          let logFile: string
+          try {
+            logFile = chat.logFile !== undefined
+              ? resolveSessionFile(sessionsDirOf(deps.root()), chat.logFile)
+              : deps.newLogFile(deps.root(), ts)
+          } catch (error) {
+            return json(400, { error: error instanceof Error ? error.message : String(error) })
+          }
+          // 会话内权限档（spec/policy.md 决策 9）：**按这个请求的日志**取（fold 的 profile），
+          // 没有就落回启动环境那一档。放在这里是因为"谁在跑决定用哪档"，
+          // 而不是进程里某个全局状态（与 llmRef 同款的用时才读）。
+          // R14：顺手在这一趟里取**开跑那一刻的会话标签**（`labelsOf` 是独立投影，不碰 fold）——
+          // run 的 meta 缺省快照它。多读一次日志只为取标签是不必要的 IO，两者共用这一次 restore。
+          let 会话标签: Readonly<Record<string, string>> = {}
+          try {
+            const 恢复 = await EventLog.restore(logFile, { onTruncated: () => undefined })
+            deps.effectiveProfile.set(恢复.state.profile)
+            会话标签 = labelsOf(恢复.snapshot())
+          } catch {
+            deps.effectiveProfile.set(undefined) // 日志读不出来 → 用缺省档（不在权限面上"猜一个更低档"）
+          }
+          const { tools, memory, probe } = await deps.buildTools()
+          /**
+           * **技能（R15）**：每 run 建一次，因为发现根要跟着**当前工作区**（`deps.root()`）走——
+           * provider 的根在构造时就定死（`fs-provider.ts` 的构造函数），装配时建一次的话，
+           * 用户切了工作区技能还留在旧根上（那是"技能忽然没更新"最难查的一类）。
+           * 构造只是记几个字符串 + 一个空 Map，不碰 IO；真正的扫描在 `list()`（懒）。
+           */
+          const runSkills = deps.buildSkills()
+          // 决策点装配（spec/plugin-system.md 决策 6）：与 CLI/MCP **同一份**入口——页面侧注册表
+          // → 用户插件 → 内置 policy/guardian/after-edit-diag（顺序即语义）。按根缓存，见决策点装配声明。
+          const plugins = await deps.decisionFor(probe, tools)
+          const decision = plugins.ctx
+          // 工具面：**已经是内置 + 插件的合并结果**（R24；`spec/plugin-tools.md` 决策 4'）
+          const allTools = plugins.tools
+          const { model: chosenModel } = await deps.modelFor(logFile)
+          // 当前连接（`applyActive` 会整条换掉它）：取一次，别在同一个表达式里读三遍（那是两个时刻的快照）
+          const 本连接 = deps.llm()
+          /**
+           * **每模型窗口真的驱动压缩**（spec/web-ui.md 决策 64）：这里是「知道会话最后用哪个模型」的
+           * 唯一一处（`chosenModel`），窗口又是模型属性——所以这一轮的压缩预算在这里按它算。
+           *
+           * 改前：`compact` 在**服务进程装配时**算一次就定死了（`serveCompactBudget`），于是两个后果——
+           * ①界面里改窗口要重启才生效；②同一端点下 1M 与 128k 两个模型共用提供方那一个数
+           * （按 128k 压一个 1M 窗口的模型 = 每轮白压；反过来 = 撞 400）。两条都在这行之后不成立。
+           */
+          const 提供方 = await deps.activeProviderCfg() // G5-57：也给子运行解预算（同一张表、同一套回落）
+          const 本run预算 = compactBudgetForModel(提供方, chosenModel, deps.compact, process.env)
+          const 子run预算 = deps.compactForModelResolver(提供方, deps.compact, process.env)
+          // 中断控制器（spec/web-ui.md 决策 13）：**signal 每 run 换新**（AbortSignal 一旦 aborted
+          // 永不复位，跨 run 复用会让下一次 run 一开始就 aborted、直接空跑——那是"点了停止之后再也跑不动"）。
+          // R10：登记进 run 注册表 —— 中断器由它持有，`/interrupt`、`/runs/:id/cancel` 都从同一处取。
+          // R14：关联标签。**显式 `meta` 优先**（产品为这一次 run 命名），缺省才快照会话标签；
+          // 两者都空时**不写这个字段**（与"显式 `{}`"分得开：后者是产品说了"这条 run 与实体无关"）。
+          const runMeta: Readonly<Record<string, string>> | undefined =
+            chat.meta !== undefined ? chat.meta : Object.keys(会话标签).length > 0 ? 会话标签 : undefined
+          本run = deps.runs.start({
+            sessionId,
+            logFile,
+            ...(ctx.principal !== undefined ? { principalId: ctx.principal.id } : {}),
+            ...(runMeta !== undefined ? { meta: runMeta } : {}),
+          })
+          const abort = 本run.abort
+          chatLogFile = logFile // 先占位：下面的注册与 finally 的清理都按它
+          const result = await deps.runner.run({
+            prompt: chat.prompt,
+            // 图与那句话**同一条事件**（core 的 user images 通道，刀72 已接）：字节在磁盘，事件只记引用
+            ...(用户图.length === 0 ? {} : { images: 用户图 }),
+            sessionId,
+            logFile: (chatLogFile = logFile),
+            // 会话内模型（spec/session-model.md 决策 4）：**下一个请求**生效——开跑时按
+            // 「会话日志里的模型 ?? 设置默认 ?? 客户端自带」选客户端（withModel 复用同一 endpoint/fetch/重试）
+            llm: chosenModel === 本连接.model ? 本连接 : 本连接.withModel(chosenModel),
+            signal: abort.signal, // 可中断（G1）：网页上的「停止」走这条
+            decision,
+            tools: allTools,
+            // R15：技能接口（此前服务端**一个都不传** ⇒ HTTP 会话里技能工具压根不注册）
+            ...(runSkills === undefined ? {} : { skills: runSkills }),
+            budget: { maxTurns: deps.opts.maxTurns ?? DEFAULT_SESSION_BUDGET.maxTurns },
+            planMode: deps.opts.planMode ?? 'auto',
+            // 续跑一致性告知（G3-19）：本版本不认识的条目被跳过时出声。服务端没有终端通知位，
+            // 走 `console.warn`（与既有的「skills/skillRoots 冲突」同一出口），绝不静默丢一段链。
+            // 上一回合没跑完的调用（G3-16）：服务端没有终端通知位，走 console.warn（与既有出口同一档）
+            onInterruptedTurn: (info) => console.warn(interruptedCallsReport(info.calls)),
+            onIgnored: (info) => console.warn(
+              `[daluo] 会话日志含本版本不认识的事件（${info.type}，第 ${info.line} 行）——已跳过（它来自更新的版本）`,
+            ),
+            // 工作区 cwd：动态上下文块 + **文件变更前自动打点**（spec/workspace-rewind.md）——
+            // 与 `toolResultsDir: toolResultsDirOf(deps.root())` 同一份根（此前这里不传 ⇒ 网页侧静默不打点）。
+            env: { cwd: deps.root() },
+            // 目标模式（spec/a2-plan-goal.md 演进）：**用户显式开启**——设置面板那行为准，
+            // env（DALUO_GOAL=1）作为进程级兜底。缺省关：普通问答/只读探查不再被套目标语义。
+            requireGoalCompletion: goalModeFromEnv(process.env) || normalizeGoalMode((await loadSettings(globalSettingsFile(deps.configDir()))).values[SETTING_UI_GOAL_MODE]) === 'on',
+            enableSubagent: true,
+            // R9：**具名角色**（spec/subagent-roles.md）——产品声明它的角色（persona + 工具白名单 +
+            // 可选 model），模型只能按名选。不声明 ⇒ 零改动（模型仍可自己填 `tools` 子集）。
+            // 白名单里的名字必须在装配目录（工具集）里存在，否则**这一轮装配就抛**（fail loud）。
+            ...(deps.opts.subagentRoles !== undefined ? { subagentRoles: deps.opts.subagentRoles } : {}),
+            enableWorkflow: true,
+            // Agent Teams（第 7 刀：引擎在 @daluo/team，经注入面装配）。服务回调对齐旧 onTeamService：
+            // Root 建服务时 set 一次（peer 复用注入实例不回调）——/team 的「运行中」只能来自它。
+            teamAssembly: createTeamAssembly({ onService: (service) => { deps.teamServices.set(logFile, service) } }),
+            toolResultsDir: toolResultsDirOf(deps.root()),
+            // 请求不变式检查（spec/llm-transport.md 演进3）：**缺省关**——一次检查 = 一次全量 JSONL IO/每
+            // 请求，属诊断开关不是产品缺省。页面/客户端要查「这轮请求能不能从日志重建」时，进程 env 开。
+            invariants: process.env.DALUO_INVARIANTS === '1',
+            // 项目规范（AGENTS.md / CLAUDE.md / 用户级 ~/.claude/CLAUDE.md）进静态 system
+            // （spec/system-prompt.md 决策 6）。**每个 run 现读一次**：文件改了下一轮就生效——
+            // 规范是「用户正在写的东西」，比「进程启动那一刻的快照」更符合预期（代价是每次 ≤3 次文件读）。
+            ...(() => {
+              const docs = loadProjectDocs({ cwd: deps.root(), env: process.env })
+              return docs ? { projectDocs: docs } : {}
+            })(),
+            // 按**本次会话用的那个模型**算出来的预算（决策 64；没声明就回落到装配时那份）
+            compact: 本run预算,
+            compactForModel: 子run预算, // G5-57：子运行换模型（角色声明的 model）时按子模型窗口重算
+            // `@` 引用指引（spec/file-reference.md 决策 4）：**常驻**一段固定文本——
+            // 与上游同款（它按 agent 注册一次常驻），且**每次请求完全相同** ⇒ 对提示词缓存友好。
+            // 为什么不按「检测到 @ 才加」：那要在服务端再写一份提及语法，与客户端那套（光标语法）
+            // 必然漂移——两条不同的活（服务端只需知道「有没有像提及的东西」）不值得合成一份四不像。
+            extraSystem: REFERENCE_PROMPT,
+            // 审批/提问通道（spec/ask-channel.md 决策 3）：**缺省接管**——问题落成事件（UI 经 /events 可见）
+            // + 进程内等待者，`/answer` 应答即放行。`deps.opts.askUser/askQuestion` 显式传入则覆盖（显式优先）。
+            // 用「当前通道」间接引用：通道要挂在 run 内部建的 EventLog 上（单写者），而它在 run 开始后才存在。
+            askUser: deps.opts.askUser ?? ((question: string) => deps.runningChannel.get()?.askUser(question) ?? Promise.resolve(false)),
+            // 结构化权限确认（spec/permission-response.md）：**优先于** askUser —— 它带请求方给的选项
+            // （允许一次 / 本会话总是允许 / 改后批准 / 拒绝）与「改后批准」；UI 经 `/answer` 回 `optionId`。
+            // **但显式注入的 `askUser` 不许被内建通道顶掉**：那条接缝（嵌入方与既有判据在用）一旦被内建的
+            // 结构化通道覆盖，`askUser` 就再不会被调用，询问退化成「等内建通道超时」（默认 5 分钟）。
+            // 实测踩到：`server-assembly.test.ts` 的 askUser 接缝用例从断言失败变成 30s 超时。
+            // 「显式传入则覆盖（显式优先）」这条既有约定必须逐字遵守，覆盖不了就**不装**。
+            // 通道尚未就绪（理论上工具执行前一定就绪）⇒ deny：fail-safe 偏拒，不放行。
+            ...(deps.opts.askPermission !== undefined
+              ? { askPermission: deps.opts.askPermission }
+              : deps.opts.askUser === undefined
+                ? {
+                    askPermission: (req: import('@daluo/core/internal').PermissionRequest) =>
+                      deps.runningChannel.get()?.askPermission(req) ?? Promise.resolve({ kind: 'deny' as const }),
+                  }
+                : {}),
+            // 授予的**读门**：与本会话通道同一个账本（写门在通道）——「批了就不再问」靠这一行兑现
+            sessionGrants: deps.grantsFor(logFile),
+            askQuestion: deps.opts.askQuestion ?? ((question) => deps.runningChannel.get()?.askQuestion(question) ?? Promise.resolve({ answer: '' })),
+            // 流式（spec/streaming.md 演进节）：**由入口选择**（`stream: true`），增量经临时通道 /live 出、
+            // **不落日志**（用户拍板过的既决：增量是渲染过程态）。
+            // **为什么不把缺省改成流式**（我第一版那么做了，被 5 条既有装配判据当场拦下）：缺省一变，
+            // 所有 API 调用方的行为跟着变（非 SSE 的 provider/桩会得到空回答）——那是替调用方做决定。
+            // 页面显式发 stream:true；CLI 有自己的缺省（`--no-stream` 可关）。
+            ...(streamed ? { stream: true } : {}),
+            ...(chat.stream === true
+              ? {
+                  // 正文与思维链同一条通道进来，**按 kind 分帧**：页面据此把「它在想什么」单独画一块。
+                  // 思维链仍**不落日志**（spec/llm-transport.md 决策 Q1）——它只活在这条可丢的临时通道上。
+                  onModelDelta: (d: { kind: 'text' | 'reasoning'; text: string }) =>
+                    deps.live.broadcast(chatLogFile ?? '', d.kind === 'reasoning' ? { reasoning: d.text } : { delta: d.text }),
+                }
+              : {}),
+            onSessionLog: (sessionLog) => {
+              deps.runningChannel.set(createAskChannel(sessionLog, {
+                ...(deps.opts.askTimeoutMs !== undefined ? { timeoutMs: deps.opts.askTimeoutMs } : {}),
+                // 与 `sessionGrants`（下面喂给 dispatch 的读门）**同一个实例**：批了就生效
+                grants: deps.grantsFor(logFile),
+              }))
+              deps.runningLogs.set(chatLogFile!, sessionLog)
+              deps.channels.set(chatLogFile!, deps.runningChannel.get()!)
+            },
+            ...(memory && 自动召回开着(process.env)
+              ? { autoRecall: { store: memory.projects, limit: 5, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, autoExtract: autoExtractBoundary({ store: memory.projects, ...(memory.authorization ? { authorization: memory.authorization } : {}) }) }
+              : {}),
+          })
+          // wire 形态：logFile 字段返回**会话文件名**（basename）而非绝对路径——续跑原样传回即可，
+          // 顺带让响应不再泄漏服务端目录布局（绝对路径本来也过不了上面的门）。
+          // 被中断时**如实说**（探针可证：abort 不会抛，`runner.run` 正常返回、reply 为空——
+          // 不标一下的话页面只会看到一个空回复，像"模型什么都没说"）
+          return json(200, {
+            reply: result.reply,
+            logFile: basename(result.logFile),
+            ...(abort.signal.aborted ? { interrupted: true } : {}),
+          })
+        } catch (error) {
+          // R10：失败的收尾。**被取消的那条不算 failed**——abort 会让在飞的 fetch 抛错，
+          // 若这里一律标 failed，那个 run 的终止原因就永远显示"出错"（`finish` 幂等，finally 里
+          // 那条 `cancelled` 也救不回来）。所以先看信号，再按错误收尾。
+          if (本run !== undefined) {
+            deps.runs.finish(
+              本run.id,
+              本run.abort.signal.aborted
+                ? { status: 'cancelled' }
+                : { status: 'failed', error: error instanceof Error ? error.message : String(error) },
+            )
+          }
+          throw error
+        } finally {
+          if (chatLogFile !== undefined) {
+            deps.channels.delete(chatLogFile) // 残留通道只会让 /answer 白等
+            deps.runningLogs.delete(chatLogFile)
+            deps.teamServices.delete(chatLogFile)
+            // done 帧：页面据此收掉「进行中」气泡（丢帧数如实回报——页面可提示「以最终消息为准」）
+            const dropped = deps.live.dropped.get(chatLogFile) ?? 0
+            deps.live.dropped.delete(chatLogFile)
+            if (streamed) deps.live.broadcast(chatLogFile, { done: true, ...(dropped > 0 ? { dropped } : {}) })
+          }
+          deps.runningChannel.set(undefined)
+          // R10：正常/被取消的收尾（取消不特殊，它只是另一个终止原因）
+          if (本run !== undefined) deps.runs.finish(本run.id, { status: 本run.abort.signal.aborted ? 'cancelled' : 'done' })
+          // 注意：**不在这里 dispose 决策点 ctx**——它是装配级的（插件与其注册表都挂在上面），
+          // 按根缓存复用；收在此处会让第二个请求遇到一个已经死掉的 ctx。根切换时才弃旧的。
+        }
+      },
+    },
+  ]
+}

@@ -1,0 +1,140 @@
+/**
+ * HTTP 装配（拆 `server.ts` 第 21 刀）：**信任围栏 → 授权 → 路由表 → 静态挂载 → 404**。
+ *
+ * 这段顺序是**判据钉过的语义**，不是随手排的（`server.test.ts`「未授权优先于 404（不泄漏有哪些路径）」）：
+ * - 关一：`evaluateTrust` 每个请求都过（spec/web-transport.md §2），缺 Host 直接拒；
+ * - 关二：**授权先于「这个路径存不存在」**——先查表再验授权的话，未带凭证的探测者拿到的
+ *   401/404 之差就暴露了「哪些路径存在」。所以：①命中且 `public` ⇒ 直接跑；②其余（含**表里没有的路径**）
+ *   先验凭证，不过就 401；③验过了再看表：命中就跑、没命中才 404；
+ * - 关三：静态挂载**在这条链的末尾**（先表后静态）。反过来的话挂在 `/` 的产品 SPA 会把 `/sessions`
+ *   全吃掉，页面正常而 API 全 404，是最难查的一类故障；且凭证仍先于「路径存不存在」。
+ *
+ * 三条纪律：
+ * 1. **验证器抛异常按「没认出来」处理**（spec/auth-principal.md 决策 4）：跑在请求路径上的东西抛出去
+ *    会把「伪造凭证」变成 500，而 500 比 401 多告诉攻击者一件事。
+ * 2. **只认 header，不从 URL 兜底**（2026-09-15 独立自审证伪的旧实现：兜底会把「缺 Host」变成
+ *    loopback 而永远放行）。
+ * 3. **上限只解析一次**：`maxBodyBytesFor` 与处理器 `ctx.maxBodyBytes` 走同一个 `resolveMaxBodyBytes`——
+ *    两边不一致就会出现「匹配得到却按别的上限读」。
+ */
+import { decideAuth, type Principal, type RequestVerifier, type Verified } from './auth.ts'
+import { json } from './http-primitives.ts'
+import { resolveMaxBodyBytes, type RouteTable } from './routes.ts'
+import { DEFAULT_STATIC_AUTH, matchStaticMount, type StaticMount } from './static.ts'
+import { evaluateTrust, type PublicTrustPolicy } from './trust.ts'
+
+export interface FetchHandlerDeps {
+  /** 已按优先级排好的端点表（内建 + 注入）。 */
+  readonly routes: RouteTable
+  readonly staticMounts: readonly StaticMount[]
+  /** 身份验证器（缺省是本机 launch token 那个，由载体决定并注入）。 */
+  readonly verifier: RequestVerifier
+  /** 信任围栏策略（`opts.trust`）。 */
+  readonly trust?: PublicTrustPolicy
+  /** 全局请求体上限（三级优先级的末级兜底，路由级可覆盖）。 */
+  readonly maxBodyBytes?: number
+  /** 静态挂载的读取器（`webDir` / 产物目录属于载体）。 */
+  readonly serveStatic: (mount: StaticMount, subPath: string, method: string, pathname: string) => Promise<Response>
+}
+
+export interface FetchHandler {
+  /** Fetch 形态的派发入口（`node:http` 适配器与测试都经它）。 */
+  readonly fetch: (request: Request) => Promise<Response>
+  /** R4：适配器在**读 body 之前**问上限（body 是在派发/匹配之前读进来的）。 */
+  readonly maxBodyBytesFor: (method: string, pathname: string) => number
+}
+
+export function createFetchHandler(deps: FetchHandlerDeps): FetchHandler {
+  /**
+   * **请求体上限**（R4）：`resolveMaxBodyBytes` 是唯一解析点，两个消费方都走它——
+   * 适配器（读 body 前，经 `handle.maxBodyBytesFor`）与处理器（`ctx.maxBodyBytes`）。
+   * 这一行同时是**全局值的装配期校验**（不是正整数就抛，不等第一个请求）。
+   */
+  const maxBodyBytesFor = (method: string, pathname: string): number =>
+    resolveMaxBodyBytes(deps.routes.match(method, pathname)?.route.maxBodyBytes, deps.maxBodyBytes)
+  void resolveMaxBodyBytes(undefined, deps.maxBodyBytes) // 装配期 fail loud（值本身不缓存：路由级可能覆盖它）
+
+  const handle = async (request: Request): Promise<Response> => {
+    const url = new URL(request.url)
+    const method = request.method
+    try {
+      // 关一：信任围栏（每个请求都过；spec/web-transport.md §2）
+      const trust = evaluateTrust({
+        // 只用 header，**不从 URL 兜底**（2026-09-15 独立自审证伪的旧实现：兜底会把「缺 Host」
+        // 变成 loopback 而永远放行——spec §2「缺 Host 直接拒」曾因此不可达）。
+        // 载体约定：调用方必须给出 authority（HTTP 适配器传 Host header；自定义载体自行决定）。
+        host: request.headers.get('host') ?? undefined,
+        origin: request.headers.get('origin') ?? undefined,
+        secFetchSite: request.headers.get('sec-fetch-site') ?? undefined,
+      }, deps.trust)
+      if (!trust.ok) return json(trust.status, { error: trust.reason })
+
+      /**
+       * **授权先于"这个路径存不存在"**（spec/web-routing.md；R6 四档 auth）。
+       *
+       * 顺序是有意的，而且**判据钉着它**（`server.test.ts`「未授权优先于 404（不泄漏有哪些路径）」）：
+       * 先查表再验授权的话，未带凭证的探测者拿到的 401/404 之差就暴露了「哪些路径存在」。
+       * 所以：①命中且 `public` ⇒ 直接跑；②其余（含**表里没有的路径**）先验凭证，不过就 401；
+       * ③验过了再看表：命中就跑、没命中才 404。
+       *
+       * 四档语义（`public | cookie | bearer | any`）：cookie = 本机 launch token 换来的那枚；
+       * bearer = `Authorization: Bearer <launchToken>`（API 调用方）；`any` = 任一有效即可。
+       * **"是谁"与"够不够权限"由 `auth.ts` 判**（R5 + R6 后半，spec/auth-principal.md）：
+       * 验证器可插拔（`opts.verifier`，缺省 = 本机 launch token 那个，与 R1 落的现状逐字等价），
+       * 判定是纯函数 `decideAuth`（没身份 ⇒ 401；有身份但缺角色 ⇒ 403）。
+       * 表里没有的路径要求 **`any`**（两条通道任一有效即可）：反泄漏只需要"**没有**有效凭证 ⇒ 401"，
+       * 而既然 65 条端点都已认 Bearer（表项 67 − 2 条 public），miss 分支只认 cookie 的话，拿**有效 Bearer** 的 API 调用方
+       * 查错了路径会收到 401 + 一句"去换 cookie"，把"路径不存在"报成"没授权"——两条通道对
+       * 同一个不存在的路径应当同样回 404（活体实测过这个不一致）。
+       *
+       * **静态挂载插在这条链的末尾（spec/web-static.md 决策 1/2）**：先表后静态（API 优先——反过来的话
+       * 挂在 `/` 的产品 SPA 会把 `/sessions` 全吃掉，页面正常而 API 全 404，是最难查的一类故障），
+       * 且**凭证仍先于"路径存不存在"**（未授权探测者拿不到 200/401 之差去枚举文件是否存在）。
+       */
+      const 命中 = deps.routes.match(method, url.pathname)
+      // 静态只认 GET/HEAD：其余方法对静态路径就是"没有这条路"（与表同口径——不造 405）
+      const 静态 =
+        命中 === null && (method === 'GET' || method === 'HEAD') ? matchStaticMount(deps.staticMounts, url.pathname) : undefined
+      // 免认证只有两种声明：表里那条路由写了 `public`，或静态挂载写了 `public`（**不默认 public**）
+      const 免认证 = 命中 !== null ? 命中.route.auth === 'public' : 静态?.mount.auth === 'public'
+      let 身份: Principal | undefined
+      if (!免认证) {
+        // 走到这里两个来源都不可能是 `public`（那是上面那条分支）——断言给 TS 看，不是兜底
+        const 需要: 'cookie' | 'bearer' | 'any' =
+          命中 !== null
+            ? (命中.route.auth as 'cookie' | 'bearer' | 'any')
+            : ((静态?.mount.auth ?? DEFAULT_STATIC_AUTH) as 'cookie' | 'bearer' | 'any')
+        // **验证器抛异常按"没认出来"处理**（spec/auth-principal.md 决策 4）：跑在请求路径上的东西
+        // 抛出去会把「伪造凭证」变成 500，而 500 比 401 多告诉攻击者一件事。
+        let 认过: Verified | undefined
+        try {
+          认过 = await deps.verifier(request)
+        } catch {
+          认过 = undefined
+        }
+        const 判 = decideAuth({ auth: 需要, roles: 命中?.route.roles, verified: 认过 })
+        if (!判.ok) return json(判.status, { error: 判.reason, code: 判.status === 403 ? 'forbidden' : 'unauthorized' })
+        身份 = 判.principal
+      }
+      // R4：把**解析好的**上限一并交给处理器（处理器别再引用常量——适配器问的是同一个函数）
+      if (命中 !== null) {
+        return await 命中.route.run(request, {
+          params: 命中.params,
+          url,
+          method,
+          maxBodyBytes: resolveMaxBodyBytes(命中.route.maxBodyBytes, deps.maxBodyBytes),
+          ...(身份 === undefined ? {} : { principal: 身份 }),
+        })
+      }
+      if (静态 !== undefined) return await deps.serveStatic(静态.mount, 静态.subPath, method, url.pathname)
+
+      // 表里没有这个 (方法, 路径) —— **404 是表说了算**（不是"没被任何 if 接住"）。
+      // 如实写清方法+路径，便于调用方自查（拼错路径/用错方法都会走到这里）。
+      return json(404, { error: `not found: ${method} ${url.pathname}`, code: 'not-found' })
+
+    } catch (error) {
+      return json(500, { error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+  return { fetch: handle, maxBodyBytesFor }
+}

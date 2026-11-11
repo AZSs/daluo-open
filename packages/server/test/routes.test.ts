@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { LlmClient } from '@daluo/core'
 import { createRouteTable, matchPath, pathSegments, type RouteDef } from '../src/routes.ts'
 import { createDaluoFetch } from '../src/server.ts'
+import { 载体实现源 } from './carrier-source.ts'
 
 /**
  * 路由表（spec/web-routing.md 的 R1/R6）：**匹配与参数解析是纯函数**，所以判据直接拿真输入跑。
@@ -128,14 +129,15 @@ describe('createRouteTable：优先级与方法语义', () => {
  */
 describe('端点表接线（迁移进度闸）', () => {
   it('★ 免认证两条（`/health`、`/auth`）在表里**只有一条路**，且声明为 `public`', async () => {
-    const { readFileSync } = await import('node:fs')
-    const src = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8')
+    // 受检面 = 载体 + 拆分出去的实现模块（纯搬运不该让判据变红，见 `carrier-source.ts` 头注）
+    const src = 载体实现源()
     // R2 起：端点定义与建表分开了（`端点定义: RouteDef[]` + `createRouteTable(uiEnabled ? … : 过滤后)`）
     // ——因为 `ui: false` 要把内建 UI 那两条**摘掉**再建表。锚点跟着改，但钉的还是同一件事：
     // 表由 `createRouteTable` 建、派发走 `endpointRoutes.match`。
     expect(src, '端点定义数组在').toContain('const 端点定义: RouteDef[] = [')
     expect(src, '端点表真的建了').toContain('const endpointRoutes = createRouteTable(')
-    expect(src, '派发按表走').toContain('const 命中 = endpointRoutes.match(method, url.pathname)')
+    // 派发按表走：表在载体、派发在 `server-handle.ts`（第 21 刀），两种形态都算
+    expect(src, '派发按表走').toMatch(/const 命中 = (?:endpointRoutes|deps\.routes)\.match\(method, url\.pathname\)/)
     // 表里各出现**恰好一次**（不在表里 = 迁漏了；两次 = 留了双路）——
     // 这条原本写的是「老 if 已删」，链归零后那写法**恒真**（假绿），改成钉声明本身才还能红。
     for (const p of ['/health', '/auth']) {
@@ -159,8 +161,7 @@ describe('端点表接线（迁移进度闸）', () => {
   })
 
   it('★ 迁移**收口**：`server.ts` 里顶层派发分支归零、内建路由条数与实测值对上', async () => {
-    const { readFileSync } = await import('node:fs')
-    const src = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8')
+    const src = 载体实现源()
     // **只数顶层派发分支**（6 空格缩进的 `if (… url.pathname === …)`）——裸计数会把注释里讲到
     // 这个模式的句子也算进去（第一版就这么错的：基线 61 其实是含注释的裸计数）。
     const 剩 = src.split('\n').filter((l) => /^ {6}if \(.*url\.pathname ===/.test(l)).length
@@ -188,7 +189,7 @@ describe('端点表接线（迁移进度闸）', () => {
       await close()
     }
     // 派发只有一条路：表命中就 run，表没命中就 404；**不再有"尚未迁移"那段链**
-    expect(src, '派发按表走').toContain('const 命中 = endpointRoutes.match(method, url.pathname)')
+    expect(src, '派发按表走').toMatch(/const 命中 = (?:endpointRoutes|deps\.routes)\.match\(method, url\.pathname\)/)
     expect(src, '那段过渡链已删').not.toContain('其余端点**尚未迁移**')
     expect(src, '表未命中 ⇒ 404 带 code').toContain("code: 'not-found' })")
   })

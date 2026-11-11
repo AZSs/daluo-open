@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { FileSystemSkillProvider, LlmClient, SkillRegistry, parseSkillMd, skillRootsFromEnv } from '@daluo/core'
 import { createDaluoServer } from '../src/server.ts'
+import { 载体实现源 } from './carrier-source.ts'
 
 /**
  * 技能资产可移植（spec/skills-portability.md）：**R15 目录可配** + **R17 frontmatter**。
@@ -149,10 +150,10 @@ describe('R15：技能目录可配（含 HTTP 那条路）', () => {
     // 这条**必须**是结构断言：`skills` 是传给 `runner.run` 的**内部入参**，从 HTTP 面上看不见
     // （没有"列出我有哪些技能"的端点，本片也不为此新开端点）。钉住的是那两行接线本身——
     // 谁把它删了，判据立刻红（变异验证见 .scratch/web-skills/mutate-skills-gates.mjs）。
-    const src = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8')
+    const src = 载体实现源()
     expect(src, 'buildSkills 建了注册表').toContain('const buildSkills = (): SkillRegistry | undefined => {')
-    expect(src, 'skillRoots 变成 provider 的额外根').toContain('extraRoots: opts.skillRoots,')
-    expect(src, '每 run 建一次（发现根要跟着当前工作区走）').toContain('const runSkills = buildSkills()')
+    expect(src, 'skillRoots 变成 provider 的额外根').toMatch(/extraRoots: (?:opts|deps\.opts)\.skillRoots,/)
+    expect(src, '每 run 建一次（发现根要跟着当前工作区走）').toMatch(/const runSkills = (?:deps\.)?buildSkills\(\)/)
     expect(src, '**真的传进 run**').toContain('...(runSkills === undefined ? {} : { skills: runSkills }),')
     // 反方向：不配就该**不传**（缺省行为与改动前逐字相同——不去偷偷扫用户的 home）
     const h = await startServer()
