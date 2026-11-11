@@ -6,6 +6,8 @@ import type { SessionMessage } from '../../../src/session/fold.ts'
 /** textLoop 检测纯函数（spec/scheduler.md 决策 4：不靠真 LLM，读 fold 态判重复）。 */
 
 const user = (content: string): SessionMessage => ({ role: 'user', content })
+/** `fold` 对 `context/injected` 的投影：role 仍是 user，只多一个 `source` 标记。 */
+const 上下文块 = (content: string): SessionMessage => ({ role: 'user', content, source: 'context' })
 const assistant = (text: string): SessionMessage => ({ role: 'assistant', content: [{ type: 'text', text }] })
 
 describe('detectTextLoop', () => {
@@ -97,6 +99,21 @@ describe('extractTextRuns 的回合边界', () => {
     const runs = extractTextRuns(messages)
     expect(runs).toHaveLength(1)
     expect(detectTextLoop(runs, 3)).toBe(false)
+  })
+
+  it('★ 上下文块不隔断回合：块夹在中间时，块之前的重复还数得到', () => {
+    // 自动召回在**同一轮中间**注入记忆时，块就落在 assistant 段之间（`fold` 把它投影成 role:'user'）。
+    // 把它当「用户开了新回合」⇒ 回合窗口被截到块之后 ⇒ 只剩 2 段，triggerCount=3 永远不命中。
+    const messages: SessionMessage[] = [
+      user('把这个功能做完'),
+      assistant('已经完成了。'),
+      上下文块('当前日期：2026-11-11；本机技能：…'),
+      assistant('已经完成了。'),
+      assistant('已经完成了。'),
+    ]
+    const runs = extractTextRuns(messages)
+    expect(runs).toHaveLength(3)
+    expect(detectTextLoop(runs, 3), '召回注入不该把循环检测弄哑').toBe(true)
   })
 
   it('空文本段不进 runs（只有 tool-call 的 assistant 消息）', () => {
