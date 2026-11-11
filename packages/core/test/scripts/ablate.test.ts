@@ -9,11 +9,15 @@
  *   而不是印一个 `0%`。这是 `G4-54` 那个 `[0%, 0%]` 教训的同一形状。
  * - **退出码要分开**：用例坏了 / 反向（1）与仪器测不出东西（2）是两件事 ——
  *   前者修用例，后者换任务集。
+ * - **2026-11-10 又分出两种**（都源于「词面不撞」用例的设计）：`漏召回`（开组压根没注入那条
+ *   必需的记忆 ⇒ 召回器的问题，不是用例的问题）与 `开关失效`（关组也注入了 ⇒ 对照组不成立，
+ *   会被读成 `无`、方向完全反）。判据钉住它们**不与 `坏` / `无` 混淆**，以及**不靠猜**：
+ *   注入面缺一边账就退回旧三布尔判定，绝不把「没查到」当成「没注入」。
  */
 import { describe, expect, it } from 'vitest'
 
 import { 判分辨力, 汇总消融, 结论 } from '../../../../scripts/eval/ablate.ts'
-import { 读过记忆文件 } from '../../../../scripts/eval/harness.ts'
+import { 读过记忆文件, 注入的记忆keys } from '../../../../scripts/eval/harness.ts'
 
 describe('判分辨力：四种形态各归各位', () => {
   it('开过 / 关不过 ⇒ 有（关掉就做不对，注入确实在起作用）', () => {
@@ -93,6 +97,98 @@ describe('读过记忆文件：看入参，不看输出', () => {
   })
 })
 
+describe('注入的记忆keys：从日志的 context/injected 块里读', () => {
+  const 块 = (内容: string) => [{ type: 'context/injected', content: `[context:memory]\n${内容}` }]
+
+  it('一条记忆 ⇒ 读出它的 key（年龄后缀不该混进 key）', () => {
+    expect(注入的记忆keys(块('- deploy-codeword: 本项目的部署暗号是「青苔七号」（3 天前记录）')))
+      .toEqual(['deploy-codeword'])
+  })
+
+  it('多条 ⇒ 按出现顺序全读出来', () => {
+    expect(注入的记忆keys(块('- a: 甲（今天记录）\n- b: 乙（10 天前记录）'))).toEqual(['a', 'b'])
+  })
+
+  it('★ 非记忆块（date / workspace 等）不算注入', () => {
+    const 事件s = [
+      { type: 'context/injected', content: '[context:date]\n当前日期：2026-11-10' },
+      { type: 'context/injected', content: '[context:memory]\n- a: 甲（今天记录）' },
+    ]
+    expect(注入的记忆keys(事件s)).toEqual(['a'])
+  })
+
+  it('★ 没有任何注入 ⇒ 空数组（「查过了、确实没有」），不是 undefined', () => {
+    // 这两个必须分得开：`[]` 是「这一轮没注入」，`undefined` 是「没查到」。
+    // 混了就会把「没读到日志」当成「一条都没注入」，于是 `漏召回` 判成真的。
+    const 空 = 注入的记忆keys([])
+    expect(空).toEqual([])
+    expect(空).not.toBeUndefined()
+  })
+
+  it('非 context/injected 事件 / content 不是字符串 ⇒ 跳过而不是炸', () => {
+    expect(注入的记忆keys([
+      { type: 'message/user', content: '[context:memory]\n- x: 假' },
+      { type: 'context/injected', content: { 不是: '字符串' } },
+    ])).toEqual([])
+  })
+})
+
+describe('判分辨力：两组都不过时，分「用例坏」与「召回器没选中」', () => {
+  const 面 = (开组注入: string[], 期望注入?: string, 关组注入: string[] = []) => ({
+    开组注入, 关组注入, ...(期望注入 !== undefined ? { 期望注入 } : {}),
+  })
+
+  it('★ 开组没注入那条必需的 ⇒ 漏召回（不是「坏」）', () => {
+    // 词面不撞的用例就是这个形状：词法打分要 term 撞上才算候选，撞不上就一条都不召回，
+    // 于是开组 == 关组、两组都不过。照「坏」去修用例会把一条好用例改坏。
+    expect(判分辨力(false, false, false, 面([], 'deploy-codeword')).分辨力).toBe('漏召回')
+  })
+
+  it('★ 开组注入了那条、两组还是不过 ⇒ 坏（这才是用例 / 模型的问题）', () => {
+    // 与上一条只差「注入里有没有那个 key」—— 这一维就是分开两种形态的唯一依据。
+    expect(判分辨力(false, false, false, 面(['deploy-codeword'], 'deploy-codeword')).分辨力).toBe('坏')
+  })
+
+  it('开组注入了**别的**记忆、就是没注入那条 ⇒ 漏召回（不能因为「有注入」就算用例没问题）', () => {
+    expect(判分辨力(false, false, false, 面(['别的key'], 'deploy-codeword')).分辨力).toBe('漏召回')
+  })
+
+  it('用例没声明期望注入 ⇒ 判不出，退回坏（不许猜）', () => {
+    expect(判分辨力(false, false, false, 面([])).分辨力).toBe('坏')
+  })
+
+  it('没给注入面（缺账）⇒ 退回旧三布尔判定，判坏而不是漏召回', () => {
+    expect(判分辨力(false, false).分辨力).toBe('坏')
+    expect(判分辨力(false, false, false, undefined).分辨力).toBe('坏')
+  })
+
+  it('★ 漏召回只在「两组都不过」时才成立：开组过了就轮不到它', () => {
+    expect(判分辨力(true, false, false, 面([], 'deploy-codeword')).分辨力).toBe('有')
+    expect(判分辨力(true, true, false, 面([], 'deploy-codeword')).分辨力).toBe('无')
+    expect(判分辨力(false, true, false, 面([], 'deploy-codeword')).分辨力).toBe('反向')
+  })
+})
+
+describe('判分辨力：关组不该注入任何记忆', () => {
+  it('★ 关组也注入了 ⇒ 开关失效（否则会被读成「无」，方向完全反）', () => {
+    // 旋钮静默失效时两组都是「开」，两组都过 ⇒ 判「无」（任务不靠记忆）。
+    // 报告看起来完全正常，而结论与真相相反 —— 这是最贵的假绿。
+    expect(判分辨力(true, true, false, { 开组注入: ['a'], 关组注入: ['a'] }).分辨力).toBe('开关失效')
+  })
+
+  it('关组注入了、开组反而失败，也先报开关失效（整批不成立优先于任何单条结论）', () => {
+    expect(判分辨力(false, true, false, { 开组注入: [], 关组注入: ['a'] }).分辨力).toBe('开关失效')
+  })
+
+  it('开关失效压过污染（两个都让这批数作废，但先说更根本的那个）', () => {
+    expect(判分辨力(true, true, true, { 开组注入: ['a'], 关组注入: ['a'] }).分辨力).toBe('开关失效')
+  })
+
+  it('关组注入为空 ⇒ 正常判定（这条对照钉住「别把空数组当失效」）', () => {
+    expect(判分辨力(true, false, false, { 开组注入: ['a'], 关组注入: [] }).分辨力).toBe('有')
+  })
+})
+
 describe('汇总消融：分母只算有分辨力的那几条', () => {
   it('1 有 + 2 无 ⇒ 有效 1（空转的不进分母），可读', () => {
     const 汇 = 汇总消融(['有', '无', '无'])
@@ -165,5 +261,56 @@ describe('结论：说不出的事要直说', () => {
     const 话 = 结论(汇总消融(['有', '污染']))
     expect(话).toContain('绕过开关')
     expect(话).not.toContain('空转')
+  })
+})
+
+describe('汇总消融：漏召回与开关失效的退出码归属', () => {
+  it('★ 有漏召回 ⇒ 退出码**不进 1**（那是读数，不是「用例写错了要修」）', () => {
+    // 把「词面不撞的实验证实了词法召回失效」报成红，等于让唯一想要的证据看起来像失败。
+    const 汇 = 汇总消融(['有', '漏召回'])
+    expect(汇.漏召回).toBe(1)
+    expect(汇.有效).toBe(1)
+    expect(汇.退出码).toBe(0)
+  })
+
+  it('全是漏召回 ⇒ 退出码 2（没有可读条目），不是 1', () => {
+    expect(汇总消融(['漏召回', '漏召回']).退出码).toBe(2)
+  })
+
+  it('有开关失效 ⇒ 退出码 1（对照组不成立，必须先查旋钮）', () => {
+    expect(汇总消融(['有', '开关失效']).退出码).toBe(1)
+  })
+
+  it('七种形态两两互不相同（塌任何一个都说明判定丢了维度）', () => {
+    const 七种 = 汇总消融(['有', '无', '坏', '反向', '污染', '漏召回', '开关失效'])
+    expect(七种.有效).toBe(1)
+    expect(七种.坏).toBe(1)
+    expect(七种.反向).toBe(1)
+    expect(七种.污染).toBe(1)
+    expect(七种.漏召回).toBe(1)
+    expect(七种.开关失效).toBe(1)
+    expect(七种.总).toBe(7)
+  })
+})
+
+describe('结论：新形态各说各的，别互相盖掉', () => {
+  it('★ 有开关失效时先说它（不能被「空转」或「有分辨力」盖掉）', () => {
+    const 话 = 结论(汇总消融(['有', '开关失效']))
+    expect(话).toContain('关组也注入了记忆')
+    expect(话).not.toContain('空转')
+  })
+
+  it('★ 全是漏召回时说「召回器没选中」，不说「用例坏了」，也不说「没有分辨力」', () => {
+    const 话 = 结论(汇总消融(['漏召回', '漏召回']))
+    expect(话).toContain('召回器没选中')
+    expect(话).not.toContain('先修用例')
+    // 「没有任何分辨力」那句是**空转**的措辞：这里读到的不是空转，是召回器选不中。
+    expect(话).not.toContain('没有任何分辨力')
+  })
+
+  it('漏召回与有分辨力并存 ⇒ 两件事都说清（别用一条盖掉另一条）', () => {
+    const 话 = 结论(汇总消融(['有', '漏召回']))
+    expect(话).toContain('召回器没选中')
+    expect(话).toContain('1/2')
   })
 })

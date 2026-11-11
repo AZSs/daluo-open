@@ -19,9 +19,12 @@
  * 这条任务对「注入有没有用」有没有分辨力。**必须配 `--real`**：脚本模式的 runner 由 harness
  * 自己装配、不装 `autoRecall`，在那里关开关是关一个不存在的东西（见 `eval/harness.ts`）。
  *
- * 退出码：`0` 全过 / `1` 有用例失败（消融下：有用例坏或有反向）/ `2` 闸门自身失效（用例集读不出来 /
- * 一条用例都没有 / `--real` 却连不上 provider；消融下：**一条有分辨力的都没有** ——
+ * 退出码：`0` 全过 / `1` 有用例失败（消融下：有用例坏、反向、污染或开关失效）/ `2` 闸门自身失效
+ * （用例集读不出来 / 一条用例都没有 / `--real` 却连不上 provider；消融下：**一条有分辨力的都没有** ——
  * 那不是「差异为零」，是这台仪器测不出东西）。
+ *
+ * 消融下 `漏召回` **不算失败**（不进 `1`）：它是一条读数（召回器没选中那条记忆），不是「用例写错了」。
+ * 见 `eval/ablate.ts` 的 `分辨力` 说明。
  */
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -31,7 +34,7 @@ import { pathToFileURL } from 'node:url'
 import { 跑用例集, 跑用例, type 用例结果 } from './eval/harness.ts'
 import { 本地执行器, SSH执行器, type 执行器 } from './eval/executor.ts'
 import { 读用例集 } from './eval/case.ts'
-import { 判分辨力, 汇总消融, 结论, type 判定 } from './eval/ablate.ts'
+import { 判分辨力, 汇总消融, 结论, type 判定, type 注入面 } from './eval/ablate.ts'
 // 旋钮名从**产品那份**取（不在这里写死字符串）：名字改了消融要跟着红，而不是静默地
 // 设一个产品已经不认的变量、两组跑出一样的结果。
 import { 自动召回旋钮 } from '../packages/core/src/agent/auto-recall-knob.ts'
@@ -74,13 +77,22 @@ async function 跑消融(套件目录: string, 执行器实例: 执行器, 要JS
     console.error(`✗ eval --ablate：用例集读不出来 —— ${error instanceof Error ? error.message : String(error)}`)
     process.exit(2)
   }
-  const 条s: { name: string; 开: 用例结果; 关: 用例结果; 判定: 判定 }[] = []
+  const 条s: { name: string; 开: 用例结果; 关: 用例结果; 注入面?: 注入面; 判定: 判定 }[] = []
   for (const 用例 of 集.用例s) {
     if (!要JSON) process.stderr.write(`  … ${用例.name}（开 / 关 各一遍）\n`)
     const 开 = await 跑用例(用例, { 执行器: 执行器实例, 额外env: { [自动召回旋钮]: '1' } })
     const 关 = await 跑用例(用例, { 执行器: 执行器实例, 额外env: { [自动召回旋钮]: '0' } })
-    const 判定 = 判分辨力(开.ok, 关.ok, 关.读过的记忆文件 === true)
-    条s.push({ name: 用例.name, 开, 关, 判定 })
+    // 两边都读到日志才算「有账」；缺一边就退回旧的三布尔判定，不拿缺账当「没注入」。
+    const 注入读数 =
+      开.注入的记忆 !== undefined && 关.注入的记忆 !== undefined
+        ? {
+            开组注入: 开.注入的记忆,
+            关组注入: 关.注入的记忆,
+            ...(用例.期望注入 !== undefined ? { 期望注入: 用例.期望注入 } : {}),
+          }
+        : undefined
+    const 判定 = 判分辨力(开.ok, 关.ok, 关.读过的记忆文件 === true, 注入读数)
+    条s.push({ name: 用例.name, 开, 关, ...(注入读数 !== undefined ? { 注入面: 注入读数 } : {}), 判定 })
     if (!要JSON) process.stderr.write(`    ${开.ok ? '✓' : '✗'} 开 / ${关.ok ? '✓' : '✗'} 关 ⇒ ${判定.分辨力}\n`)
   }
   const 汇 = 汇总消融(条s.map((x) => x.判定.分辨力))
@@ -94,10 +106,14 @@ async function 跑消融(套件目录: string, 执行器实例: 执行器, 要JS
       用例: 条s.map((x) => ({
         name: x.name, 开: x.开.ok, 关: x.关.ok, 分辨力: x.判定.分辨力, 说明: x.判定.说明,
         关组读过记忆: x.关.读过的记忆文件 === true,
+        注入: x.注入面 ?? null,
         失败: { 开: x.开.失败, 关: x.关.失败 },
       })),
     }, null, 2))
   } else {
+    // 注入面是这一批新加的读数：`无` 和 `开关失效` 在报告上长得一样（都注入了），只有这行能分开。
+    const 描述注入 = (keys: readonly string[]): string =>
+      keys.length === 0 ? '无' : `${keys.length} 条（${[...new Set(keys)].join(', ')}）`
     console.log(`消融用例集：${集.name}（${条s.length} 条 × 2 组）`)
     console.log(`执行器：${执行器实例.名称}`)
     console.log(`开关：${自动召回旋钮}=1 / =0（同一条任务先跑开、再跑关；顺序未反向抵消，见脚本头）`)
@@ -105,6 +121,12 @@ async function 跑消融(套件目录: string, 执行器实例: 执行器, 要JS
     for (const x of 条s) {
       console.log(`- 开${x.开.ok ? '过' : '失败'} / 关${x.关.ok ? '过' : '失败'} ⇒ ${x.判定.分辨力}  ${x.name}`)
       console.log(`      ${x.判定.说明}`)
+      if (x.注入面 !== undefined) {
+        console.log(`      注入：开组 ${描述注入(x.注入面.开组注入)} / 关组 ${描述注入(x.注入面.关组注入)}` +
+          `${x.注入面.期望注入 !== undefined ? `；这条靠「${x.注入面.期望注入}」才做对` : ''}`)
+      } else {
+        console.log('      注入：这一轮没读到日志（缺账，判定已退回「只看过不过」）')
+      }
       for (const f of x.开.失败) console.log(`      开组✗ ${f}`)
       for (const f of x.关.失败) console.log(`      关组✗ ${f}`)
     }

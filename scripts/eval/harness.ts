@@ -32,6 +32,7 @@ import { estimateTokens } from '../../packages/core/src/session/context-budget.t
 import type { SessionEvent } from '../../packages/core/src/session/event/schema.ts'
 import type { Tool } from '../../packages/core/src/agent/tool.ts'
 import { 读用例集, type 用例, type 脚本回应 } from './case.ts'
+import { 解析记忆条 } from '../memory-recall.ts'
 import type { 执行器 } from './executor.ts'
 
 /**
@@ -68,6 +69,17 @@ export interface 用例结果 {
    * 没有这个字段，这类污染根本发现不了，而它会系统性地把「注入有用」压成「注入没用」。
    */
   读过的记忆文件?: boolean
+  /**
+   * 这一轮**实际注入**了哪些记忆 key（从日志的 `context/injected` 块里读，按出现顺序）。
+   *
+   * 消融（`--ablate`）靠它把两种会读反的情况分开：
+   * - 开组没注入那条必需的记忆 ⇒ `漏召回`（召回器没选中），不是 `坏`（用例写错了）；
+   * - 关组**也**注入了 ⇒ `开关失效`（旋钮没生效），不是 `无`（任务不靠记忆）。
+   *
+   * 空数组是**一条都没注入**这个事实（查过了、确实没有），`undefined` 是**没查到**
+   * （运行没走到读日志那一步）—— 两者不能混：混了就是拿缺账当测得零。
+   */
+  注入的记忆?: readonly string[]
 }
 
 export interface 评测报告 {
@@ -293,6 +305,8 @@ export async function 跑用例(
   let 退出码: number | undefined
   // `事件s` 活在上面的 try 里（下面 `finally` 会清工作目录），所以在这一层留一份结论。
   let 读过记忆 = false
+  /** `undefined` = 没走到读日志那一步（不是「没注入」—— 那个是空数组）。 */
+  let 注入keys: string[] | undefined
   try {
     for (const [相对, 内容] of Object.entries(用例.工作目录文件 ?? {})) {
       const 目标 = resolve(工作目录, 相对)
@@ -352,6 +366,7 @@ export async function 跑用例(
     if (有残行) 失败.push('日志末行残行：本次运行不完整（证据基础不成立）')
     const 事件s = log !== undefined ? log.snapshot() : []
     读过记忆 = 读过记忆文件(事件s, basename(projectMemoryFile(工作目录, { create: false })))
+    注入keys = 注入的记忆keys(事件s)
     const 原始文本 = 有日志 ? await readFile(日志, 'utf8') : ''
     usage = sumUsage(事件s)
     提示规模 = measureSessionTokens(事件s, estimateTokens).totalTokens
@@ -382,6 +397,7 @@ export async function 跑用例(
     提示规模,
     ...(退出码 !== undefined ? { 退出码 } : {}),
     读过的记忆文件: 读过记忆,
+    ...(注入keys !== undefined ? { 注入的记忆: 注入keys } : {}),
   }
 }
 
@@ -410,6 +426,26 @@ export function 读过记忆文件(
     }
   }
   return false
+}
+
+/**
+ * 这一轮**实际注入**了哪些记忆（从 `context/injected` 块里读 key，按出现顺序）。
+ *
+ * 为什么不去「按 query 重算一遍召回」：那量的是打分函数，不是**这一轮真发生了什么**。
+ * 日志里逐字存着模型看到的那一段（`context/injected.content`，schema 注释就是「逐字存」），
+ * 读它就是读事实。
+ *
+ * 解析走 `memory-recall.ts` 的 `解析记忆条`：那是记忆块格式的**唯一**解析处（`G4-54` 在用它
+ * 统计注入规模）。在这里另写一份正则的后果很具体 —— 格式一改，这份会静默返回空数组，
+ * 而空数组的样子正好是「一条都没注入」，于是 `漏召回` 被当成真的、`开关失效` 检测不到。
+ */
+export function 注入的记忆keys(事件s: readonly { type?: string; content?: unknown }[]): string[] {
+  const keys: string[] = []
+  for (const e of 事件s) {
+    if (e.type !== 'context/injected' || typeof e.content !== 'string') continue
+    for (const f of 解析记忆条(e.content)) keys.push(f.key)
+  }
+  return keys
 }
 
 /** 逐条断言（每条失败给一句「期望 vs 实际」；不抛）。 */
