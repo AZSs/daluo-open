@@ -266,6 +266,66 @@ describe('终端端点（spec/web-terminal.md）', () => {
     }
   })
 
+  /**
+   * `/terminal/screen` 与 `/terminal/resize` 的判据（2026-11-11 补）。
+   *
+   * **为什么补**：拆分 `server.ts` 前做覆盖取证，把 `screen` 的响应体换成 `{}`、把 `resize` 整句删掉，
+   * 414 个用例**全绿** —— 这两条路由此前一条判据都没有（`grep terminal/screen|terminal/resize test/` = 0 命中）。
+   * 纯搬运最怕的正是这种「搬错也没人知道」的块。
+   *
+   * 断言刻意选**有分辨力**的输入：默认尺寸是 160×40（`TERMINAL_DEFAULTS`），这里改成 100×30 ——
+   * 拿缺省值当期望会假绿（改了没改一个样）。
+   */
+  it('★ 屏幕视图 / 改尺寸：resize 真的换掉了屏幕的 cols/rows（不是记个 200 就算）', async () => {
+    const s = await startServer()
+    try {
+      const created = (await (
+        await fetch(`${s.base}/terminal`, { method: 'POST', headers: { cookie: s.cookie }, body: '{}' })
+      ).json()) as { id: string; pty: boolean }
+
+      // 未知 id：两条路由走同一道 404 门
+      expect((await fetch(`${s.base}/terminal/screen?id=nope`, { headers: { cookie: s.cookie } })).status).toBe(404)
+
+      const resized = await fetch(`${s.base}/terminal/resize`, {
+        method: 'POST',
+        headers: { cookie: s.cookie },
+        body: JSON.stringify({ id: created.id, cols: 100, rows: 30 }),
+      })
+      expect(resized.status).toBe(200)
+      expect((await resized.json()) as { ok: boolean }, 'resize 回执只有 ok（pty 位如实带）').toMatchObject({ ok: true })
+
+      const screen = await fetch(`${s.base}/terminal/screen?id=${created.id}`, { headers: { cookie: s.cookie } })
+      if (created.pty) {
+        expect(screen.status).toBe(200)
+        const view = (await screen.json()) as { cols: number; rows: number; lines: unknown[]; modes: Record<string, unknown> }
+        expect({ cols: view.cols, rows: view.rows }, 'resize 打到了屏幕模型（缺省 160×40，这里必须是 100×30）')
+          .toEqual({ cols: 100, rows: 30 })
+        expect(Array.isArray(view.lines)).toBe(true)
+        expect(typeof view.modes).toBe('object')
+      } else {
+        // 管道档没有屏幕：同一道门按「没有这个东西」如实回 501，不是 200 空对象
+        expect(screen.status).toBe(501)
+      }
+
+      // 缺 cols/rows → 400；未知 id → 404（两条各自的门，别混成一个）
+      const noArgs = await fetch(`${s.base}/terminal/resize`, {
+        method: 'POST',
+        headers: { cookie: s.cookie },
+        body: JSON.stringify({ id: created.id }),
+      })
+      expect(noArgs.status).toBe(400)
+      expect(((await noArgs.json()) as { code: string }).code).toBe('bad-request')
+      const ghost = await fetch(`${s.base}/terminal/resize`, {
+        method: 'POST',
+        headers: { cookie: s.cookie },
+        body: JSON.stringify({ id: 'nope', cols: 80, rows: 24 }),
+      })
+      expect(ghost.status, '未知 id 先于缺参判（门在参数校验之前）').toBe(404)
+    } finally {
+      await s.close()
+    }
+  })
+
   it('★ 边界：cwd 越界 400、未知 id 404、缺 text 400、写太大 413', async () => {
     const s = await startServer()
     try {

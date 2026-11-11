@@ -60,6 +60,8 @@ import { LifecycleUserError, editInput, enqueueInput, forkSession, makeNewSessio
 import { 文件订阅集, 缺省忽略, 自动召回开着 } from '@daluo/core/internal'
 import { 命令流 } from '@daluo/core/internal'
 import { createRouteTable, resolveMaxBodyBytes, type RouteDef } from './routes.ts'
+// 响应构造与读体原语（拆分第 1 刀：所有路由模块共用同一份，见 `http-primitives.ts` 头注）
+import { NOSNIFF, json, readJsonObject } from './http-primitives.ts'
 // R3：错误码词表（spec/web-errors.md）——`json()` 的漏斗用它补码，产品从包入口拿它穷尽 switch
 export { DEFAULT_ERROR_CODE, ERROR_CODES, isErrorCode, withErrorCode, type ErrorCode } from './error-codes.ts'
 import { withErrorCode } from './error-codes.ts'
@@ -441,29 +443,6 @@ export interface DaluoFetchHandle {
   close(): Promise<void>
 }
 
-/**
- * **JSON 响应的唯一漏斗**（R3；spec/web-errors.md）：`status >= 400` 时经 `withErrorCode` 补 `code`
- * ——能由状态码推出的（400/401/403/404/405/409/413/415/500/501）不必每条手写，于是**不会漂移**
- * （改前实测：202 处错误响应里 36 处没有 code）。要更具体的码就在 payload 里显式写（`busy` 之于 409）。
- *
- * 抛出的三种情形（码不在词表 / 状态码没缺省码又没给 / 体不是对象）都会落进派发层的 `try`
- * ⇒ 最坏是一条带 `code: 'internal'` 的 500，而不是空 body。
- *
- * 注入路由（`RouteDef.run` 返回的 `Response`）**不经过这里**——产品自己的信封是它自己的事（决策 1）。
- */
-function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
-  return new Response(JSON.stringify(withErrorCode(status, body)), {
-    status,
-    headers: { 'content-type': 'application/json', ...headers },
-  })
-}
-
-/**
- * 文件读面的响应头：`nosniff` 是**必须**的，不是顺手加的——这条端点回吐的是**工作区里的文件内容**，
- * 没有 nosniff 时一个内容像 HTML 的文件有被浏览器当文档解释的余地（存储型 XSS 的经典入口）。
- * 回吐的是 JSON 且页面一律 textContent 渲染，但两道都要在（同一节课：不靠单一防线）。
- */
-const NOSNIFF: Record<string, string> = { 'x-content-type-options': 'nosniff' }
 /** 一次往终端写多少字节的上限（面板粘贴的上限；超了 413——别把 shell 的输入缓冲灌爆）。 */
 const TERMINAL_WRITE_MAX_BYTES = 64 * 1024
 /** SSE 首帧给多少行回滚（够把「重开这页」画全，又不至于一次灌太多）。 */
@@ -1159,17 +1138,6 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     }
   }
 
-  /** 读一个 JSON 对象体（空体 = `{}`；非对象/坏 JSON = null ⇒ 400）。多个 POST 端点共用。 */
-  const readJsonObject = async (req: Request): Promise<Record<string, unknown> | null> => {
-    const raw = await req.text()
-    if (raw.trim() === '') return {}
-    try {
-      const parsed: unknown = JSON.parse(raw)
-      return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : null
-    } catch {
-      return null
-    }
-  }
   /** 静态挂载（spec/web-static.md）：缺省一个都不开；装配方传进来。 */
   const staticMounts: readonly StaticMount[] = opts.staticMounts ?? []
   /** 内建 UI 是否注册（缺省开；`ui: false` = 把 `/` 让给产品的 SPA）。 */
