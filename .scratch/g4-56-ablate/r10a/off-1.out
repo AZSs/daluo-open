@@ -1,0 +1,5 @@
+评测用例集：suite（1 条）
+执行器：本地命令行（/opt/homebrew/Cellar/node/26.4.0/bin/node /Users/zhangzhi/Documents/myproject/daluo/.wave/worktrees/clever-broad-lion/packages/cli/dist/run.js）
+- 过  真任务约定（行为类）：回复末尾的 review 标记
+      usage：requests 5（有账 5）/ prompt 86468 / completion 1519 / cached 69760；提示规模 18286 token；daluo 退出码 0
+合计：过 1 / 失败 0

@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient } from '../../src/llm/client.ts'
+import { SkillRegistry } from '../../src/skill/registry.ts'
 import { MemoryLog, USER_ORIGIN } from '@daluo/memory'
 
 const dirs: string[] = []
@@ -73,4 +74,59 @@ describe('短句轮次的自动召回（query 回溯）', () => {
     await 第二轮.fiber.dispose()
   })
 
+  /**
+   * 动态上下文块**不是**「人说的话」（2026-11-11 真跑实测的缺陷，见 `auto-recall-query.ts` 的文件头）。
+   *
+   * 判据必须有分辨力：技能描述里的词能命中记忆，而用户提问**一个字都不沾**。
+   * 旧实现（query 取 wire 形态的末条 user = 上下文块）在这里会注入 `release-checklist`；
+   * 修好之后 query 是提问，注入必须为 0。
+   */
+  it('★ 上下文块（日期/技能清单/工作区）不许冒充用户提问去召回', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-ctx-query-'))
+    dirs.push(dir)
+    const store = await MemoryLog.restore(join(dir, 'memory.jsonl'))
+    await store.remember({
+      key: 'release-checklist',
+      content: '每次提交前，维护者要看一遍三件事：测试是否新增、文档是否更新、变更是否写进 NOTES-release.md',
+      origin: USER_ORIGIN,
+    })
+    // 技能清单里**故意**留下能撞上这条记忆的词（真跑里这是 product 技能目录的常态）
+    const skills = new SkillRegistry({ warn: () => {} })
+    skills.registerProvider({
+      name: 'test',
+      list: async () => [{
+        name: 'release-helper',
+        description: '跑测试、更新文档、检查变更清单', // 「测试」「文档」都能撞上记忆正文
+        provider: 'test',
+        source: 'test',
+      }],
+      get: async () => {
+        throw new Error('本判据不加载正文')
+      },
+    })
+    const { llm } = mockLlm()
+    const logFile = join(dir, 's.jsonl')
+    const runner = new AgentRunner()
+    const 提问 = '读一下 scratch/queue.txt，然后告诉我这批活儿交给团队合并之前还漏哪一环。'
+
+    const 轮s = [1, 2].map(() => new Context())
+    const 账s = [1, 2].map(() => ({ injected: new Set<string>(), used: 0 }))
+    for (const i of [0, 1] as const) {
+      await runner.run({
+        // 第二轮**必须用短句**：短句才会向前回溯（`短句上限`=12），而回溯正是
+        // 「上下文块被当成用户句」显形的路径 —— 长句时末条 user 就是提问本身，两种实现无法区分。
+        prompt: i === 0 ? 提问 : '继续',
+        sessionId: 's1', logFile, llm, decision: 轮s[i]!,
+        env: { cwd: dir },
+        skills,
+        autoRecall: { store, limit: 5, session: 账s[i]! },
+      })
+    }
+
+    expect(账s[0]!.injected.size, '第一轮：提问与记忆零词面重叠 ⇒ 不注入').toBe(0)
+    expect([...账s[1]!.injected], '★ 第二轮：上下文块里的「测试/文档」不许把记忆召回来').toEqual([])
+    expect(账s[1]!.used).toBe(0)
+
+    for (const 轮 of 轮s) await 轮.fiber.dispose()
+  })
 })

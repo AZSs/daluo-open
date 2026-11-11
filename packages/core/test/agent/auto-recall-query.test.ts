@@ -11,6 +11,7 @@ import type { ChatMessage } from '../../src/llm/client.ts'
 
 const 用户 = (content: string): ChatMessage => ({ role: 'user', content })
 const 助手 = (content: string): ChatMessage => ({ role: 'assistant', content })
+const 工具 = (content: string): ChatMessage => ({ role: 'tool', tool_call_id: 't1', content })
 
 describe('autoRecallQuery（自动召回的 query）', () => {
   it('★ 完整提问原样用它——不拼上文（拼了只会多出一堆词元，把真正的命中稀释掉）', () => {
@@ -56,7 +57,7 @@ describe('autoRecallQuery（自动召回的 query）', () => {
     expect(autoRecallQuery([
       { role: 'system', content: '你是助手' },
       助手('我会跑测试'),
-      { role: 'tool', tool_call_id: 't1', content: 'npm test' },
+      工具('npm test'),
     ])).toBe('')
   })
 
@@ -78,5 +79,33 @@ describe('autoRecallQuery（自动召回的 query）', () => {
     expect(刚够.length).toBeGreaterThanOrEqual(短句上限)
     const q = autoRecallQuery([用户('这与本次无关的旧话题'), 用户(刚够)])
     expect(q).toBe(刚够)
+  })
+
+  /**
+   * 动态上下文块（`source: 'context'`）**不是人说的话**（2026-11-11 真跑实测的缺陷）。
+   *
+   * 这在真跑里是从**第二个请求**起必然发生的：`context/injected`（日期 + 技能清单 + 工作区状态，
+   * 上千字）被 `fold` 投影成 `role: 'user'` 的字符串消息追在提问之后。真实现吃的若是 wire 形态
+   * （丢了 `source`），末条 user 就永远是那个块。
+   */
+  it('★ 上下文块不算用户提问：末条是块时，query 取的是人真正说的那句', () => {
+    const 块 = `[context:date]\n当前日期：2026-11-11\n\n[context:skill]\n- x: 跑测试、更新文档、检查变更清单`
+    const q = autoRecallQuery([
+      用户('把 scratch/queue.txt 读一下，告诉我还漏哪一环'),
+      { role: 'user', content: 块, source: 'context' },
+    ])
+    expect(q).toBe('把 scratch/queue.txt 读一下，告诉我还漏哪一环')
+    expect(q).not.toContain('更新文档')
+  })
+
+  it('★ 回溯也不许被上下文块占额度（块混在中间时，回溯到的仍是最新的几句话）', () => {
+    const 块 = `[context:date]\n当前日期：2026-11-11\n\n[context:workspace]\n工作目录：/tmp/x`
+    const q = autoRecallQuery([
+      用户('这个仓库跑测试用 npm run check'),
+      { role: 'user', content: 块, source: 'context' },
+      用户('继续'),
+    ])
+    expect(q.split('\n')).toEqual(['这个仓库跑测试用 npm run check', '继续'])
+    expect(q).not.toContain('当前日期')
   })
 })

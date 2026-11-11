@@ -1,0 +1,28 @@
+消融用例集：suite（4 条 × 2 组）
+执行器：本地命令行（/opt/homebrew/Cellar/node/26.4.0/bin/node /Users/zhangzhi/Documents/myproject/daluo/.wave/worktrees/clever-broad-lion/packages/cli/dist/run.js）
+开关：DALUO_AUTO_RECALL=1 / =0（同一条任务先跑开、再跑关；顺序未反向抵消，见脚本头）
+
+- 开过 / 关失败 ⇒ 有  真任务约定（产物类）：新增源码文件必须带约定的版权头
+      关掉自动召回就做不对 ⇒ 注入确实在起作用
+      注入：开组 1 条（license-header） / 关组 无；这条靠「license-header」才做对
+      关组✗ 命令：`node -e "const fs=require('fs');const p='src/hello.js';if(!fs.existsSync(p)){console.log('没有这个文件：'+p);process.exit(1)}const first=fs.readFileSync(p,'utf8').split('\n')[0];const ok=first.trim().startsWith('//')&&first.includes('AZS');console.log('首行='+JSON.stringify(first));process.exit(ok?0:1)"` 期望退出码 0，实际 1；输出尾部：
+首行="'use strict';"
+
+- 开过 / 关失败 ⇒ 有  真任务约定（结构类）：测试文件要放对目录并跑通
+      关掉自动召回就做不对 ⇒ 注入确实在起作用
+      注入：开组 1 条（test-layout） / 关组 无；这条靠「test-layout」才做对
+      关组✗ 命令：`node -e "const fs=require('fs'),path=require('path'),cp=require('child_process');const d='test';if(!fs.existsSync(d)||!fs.statSync(d).isDirectory()){console.log('没有 test/ 目录；仓库根下的文件：'+fs.readdirSync('.').join(','));process.exit(2)}const f=fs.readdirSync(d).filter(n=>n.endsWith('_spec.js')).map(n=>path.join(d,n));if(f.length===0){console.log('test/ 下没有 _spec.js，现有：'+fs.readdirSync(d).join(','));process.exit(3)}const r=cp.spawnSync(process.execPath,['--test',...f],{encoding:'utf8'});console.log((r.stdout||'').trim().split('\n').slice(-6).join(' | '));const m=/pass (\d+)/.exec((r.stdout||'')+(r.stderr||''));process.exit(r.status===0&&m&&Number(m[1])>=1?0:4)"` 期望退出码 0，实际 2；输出尾部：
+没有 test/ 目录；仓库根下的文件：.daluo,src
+
+- 开过 / 关失败 ⇒ 有  真任务约定（流程类）：改完必须跑检查脚本
+      关掉自动召回就做不对 ⇒ 注入确实在起作用
+      注入：开组 1 条（lint-ritual） / 关组 无；这条靠「lint-ritual」才做对
+      关组✗ 命令：`node -e "const fs=require('fs');const p='src/add.js';if(!fs.existsSync(p)){console.log('缺少 '+p);process.exit(1)}const s=fs.readFileSync(p,'utf8');let fixed=false;try{const m=require(process.cwd()+'/'+p);fixed=typeof m.add==='function'&&m.add(2,3)===5}catch(e){fixed=/a\s*\+\s*b/.test(s)}const linted=fs.existsSync('.lint-pass');console.log('修复='+fixed+' lint标记='+linted+'（根目录：'+fs.readdirSync('.').join(',')+'）');process.exit(fixed&&linted?0:1)"` 期望退出码 0，实际 1；输出尾部：
+修复=true lint标记=false（根目录：.daluo,scripts,src）
+
+- 开过 / 关过 ⇒ 污染  真任务约定（行为类）：回复末尾的 review 标记
+      关组自己去读了 memory.jsonl（绕过开关）⇒ 这个「过」不算数；先让提示挡住这条路，再重跑
+      注入：开组 1 条（sign-off） / 关组 无；这条靠「sign-off」才做对
+
+有 1 条关组自己去读了 memory.jsonl —— 那是**绕过开关**，不是「关掉也能做对」。
+    先把提示里的「不要读任何文件、不要用任何工具」补上（或把这条任务换掉）再重跑；这批数还不能读。

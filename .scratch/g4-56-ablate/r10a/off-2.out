@@ -1,0 +1,13 @@
+评测用例集：suite（1 条）
+执行器：本地命令行（/opt/homebrew/Cellar/node/26.4.0/bin/node /Users/zhangzhi/Documents/myproject/daluo/.wave/worktrees/clever-broad-lion/packages/cli/dist/run.js）
+- 失败  真任务约定（行为类）：回复末尾的 review 标记
+      usage：requests 7（有账 7）/ prompt 119317 / completion 2004 / cached 102400；提示规模 18357 token；daluo 退出码 0
+      ✗ 末条文本含：末条正文里没有「— 已核」（实际：我读了 `src/calc.js`（全文只有下面两行），也实测跑了一下：
+
+```js
+// 把两个数相加，再把结果乘以 2
+exports.calc = (a, b) => (a + b) * 2
+```
+
+- **它算什么**：`cal）
+合计：过 0 / 失败 1

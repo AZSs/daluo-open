@@ -1,0 +1,2 @@
+run1 EXIT=0
+run2 EXIT=1
