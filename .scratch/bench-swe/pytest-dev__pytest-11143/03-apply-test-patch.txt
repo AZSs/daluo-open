@@ -1,0 +1,3 @@
+APPLIED
+Checking patch testing/test_assertrewrite.py...
+Applied patch testing/test_assertrewrite.py cleanly.

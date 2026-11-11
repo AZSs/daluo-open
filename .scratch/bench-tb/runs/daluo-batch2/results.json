@@ -1,0 +1,82 @@
+{
+    "id": "64f68ec1-e339-4ada-b9d6-5a99c95d325d",
+    "results": [
+        {
+            "id": "7c982db1-d108-4bec-a056-d8644c93221f",
+            "trial_name": "fix-pandas-version.1-of-1.daluo-batch2",
+            "task_id": "fix-pandas-version",
+            "instruction": "You are working on a data analysis project that processes customer\ntransaction data. The project's test suite is failing with the following error:\n\nInput:\npython -m src.data_processor\n\nOutput:\nTypeError: read_csv() got an\\\n\\ unexpected keyword argument 'dtype_backend'\n\nPlease fix to environment to\\\n\\ support the features used in the code. \n\"",
+            "is_resolved": true,
+            "failure_mode": "unset",
+            "parser_results": {
+                "test_pandas_version": "passed",
+                "test_load_and_process_data": "passed",
+                "test_analyze_customer_segments": "passed"
+            },
+            "recording_path": "daluo-batch2/fix-pandas-version/fix-pandas-version.1-of-1.daluo-batch2/sessions/agent.cast",
+            "total_input_tokens": 817392,
+            "total_output_tokens": 15264,
+            "trial_started_at": "2026-11-11T08:08:40.421684+00:00",
+            "trial_ended_at": "2026-11-11T08:17:34.219232+00:00",
+            "agent_started_at": "2026-11-11T08:09:56.521806+00:00",
+            "agent_ended_at": "2026-11-11T08:17:19.202724+00:00",
+            "test_started_at": "2026-11-11T08:17:22.439394+00:00",
+            "test_ended_at": "2026-11-11T08:17:23.161188+00:00"
+        },
+        {
+            "id": "c885187a-647a-430b-a554-e69637055246",
+            "trial_name": "csv-to-parquet.1-of-1.daluo-batch2",
+            "task_id": "csv-to-parquet",
+            "instruction": "Convert the file '/app/data.csv' into a Parquet file named '/app/data.parquet'. The CSV file contains sample data with headers.",
+            "is_resolved": true,
+            "failure_mode": "unknown_agent_error",
+            "parser_results": {
+                "test_parquet_exists": "passed",
+                "test_data_matches": "passed"
+            },
+            "recording_path": "daluo-batch2/csv-to-parquet/csv-to-parquet.1-of-1.daluo-batch2/sessions/agent.cast",
+            "total_input_tokens": 1384135,
+            "total_output_tokens": 26980,
+            "trial_started_at": "2026-11-11T08:17:34.231081+00:00",
+            "trial_ended_at": "2026-11-11T08:32:22.993825+00:00",
+            "agent_started_at": "2026-11-11T08:17:39.751820+00:00",
+            "agent_ended_at": "2026-11-11T08:30:57.501905+00:00",
+            "test_started_at": "2026-11-11T08:31:00.780103+00:00",
+            "test_ended_at": "2026-11-11T08:32:11.859305+00:00"
+        },
+        {
+            "id": "ee71f2dd-4bc9-4312-b53e-e3fe7511639d",
+            "trial_name": "organization-json-generator.1-of-1.daluo-batch2",
+            "task_id": "organization-json-generator",
+            "instruction": "Create a JSON processor that transforms CSV data into a structured JSON file following the schema defined in schema.json. Requirements: 1. Use the provided CSV files (departments.csv, employees.csv, projects.csv) as input data 2. Generate a file called 'organization.json' that follows the schema defined. 3. The output must include: Organization metadata, Department information with employees and projects, Statistical calculations",
+            "is_resolved": false,
+            "failure_mode": "unset",
+            "parser_results": {
+                "test_json_file_exists": "passed",
+                "test_organization_structure": "passed",
+                "test_statistics_calculations": "passed",
+                "test_relationships_integrity": "failed"
+            },
+            "recording_path": "daluo-batch2/organization-json-generator/organization-json-generator.1-of-1.daluo-batch2/sessions/agent.cast",
+            "total_input_tokens": 276592,
+            "total_output_tokens": 8489,
+            "trial_started_at": "2026-11-11T08:32:23.004743+00:00",
+            "trial_ended_at": "2026-11-11T08:38:03.035656+00:00",
+            "agent_started_at": "2026-11-11T08:32:32.705925+00:00",
+            "agent_ended_at": "2026-11-11T08:37:33.607600+00:00",
+            "test_started_at": "2026-11-11T08:37:36.854414+00:00",
+            "test_ended_at": "2026-11-11T08:37:52.098294+00:00"
+        }
+    ],
+    "pass_at_k": {},
+    "n_resolved": 2,
+    "n_unresolved": 1,
+    "resolved_ids": [
+        "fix-pandas-version",
+        "csv-to-parquet"
+    ],
+    "unresolved_ids": [
+        "organization-json-generator"
+    ],
+    "accuracy": 0.6666666666666666
+}

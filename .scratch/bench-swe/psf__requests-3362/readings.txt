@@ -1,0 +1,14 @@
+{
+  "instance_id": "psf__requests-3362",
+  "repo": "psf/requests",
+  "verdict": "环境不通",
+  "evidence": "基线不达标（F2P 红 0/1，P2P 绿 0/75）",
+  "baseline": {
+    "files_sent": 1,
+    "f2p_total": 1,
+    "f2p_failed": 0,
+    "p2p_total": 75,
+    "p2p_passed": 0
+  },
+  "elapsed_sec": 43.2
+}

@@ -1,0 +1,12 @@
+task: organization-json-generator
+run: daluo-batch2
+trial: organization-json-generator.1-of-1.daluo-batch2
+resolved: False
+failure_mode: unset
+turns: 13
+agent_elapsed_sec: 278.9
+tokens_in: 276592
+tokens_out: 8489
+daluo_subtype: success
+parser_results: {"test_json_file_exists": "passed", "test_organization_structure": "passed", "test_statistics_calculations": "passed", "test_relationships_integrity": "failed"}
+trial_dir: .scratch/bench-tb/runs/daluo-batch2/organization-json-generator/organization-json-generator.1-of-1.daluo-batch2

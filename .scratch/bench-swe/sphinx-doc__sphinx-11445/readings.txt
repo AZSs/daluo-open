@@ -1,0 +1,28 @@
+{
+  "instance_id": "sphinx-doc__sphinx-11445",
+  "repo": "sphinx-doc/sphinx",
+  "verdict": "改对",
+  "evidence": "F2P 全绿（2/2），P2P 无回归",
+  "baseline": {
+    "files_sent": 1,
+    "f2p_total": 2,
+    "f2p_failed": 2,
+    "p2p_total": 8,
+    "p2p_passed": 8
+  },
+  "usage": {
+    "promptTokens": 708064,
+    "completionTokens": 9879,
+    "cachedTokens": 694912,
+    "reasoningTokens": 5710
+  },
+  "turns": 25,
+  "agent_duration_ms": 239710,
+  "after": {
+    "f2p_passed": 2,
+    "f2p_total": 2,
+    "p2p_failed": 0,
+    "p2p_total": 8
+  },
+  "elapsed_sec": 354.9
+}

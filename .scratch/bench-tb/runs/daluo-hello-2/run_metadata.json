@@ -1,0 +1,30 @@
+{
+    "run_id": "daluo-hello-2",
+    "uuid": "c440547f-cc0b-44ce-ad0c-6768ce04f5e4",
+    "dataset_path": "/tmp/tb-dataset",
+    "dataset_name": null,
+    "dataset_version": null,
+    "output_path": "/Users/zhangzhi/Documents/myproject/daluo/.scratch/bench-tb/runs",
+    "agent_name": "daluo",
+    "no_rebuild": false,
+    "cleanup": false,
+    "log_level": 20,
+    "task_ids": [
+        "hello-world"
+    ],
+    "exclude_task_ids": null,
+    "n_tasks": null,
+    "n_concurrent_trials": 1,
+    "n_attempts": 1,
+    "dataset_size": 1,
+    "accuracy": 1.0,
+    "model_name": "deepseek-flash",
+    "start_time": "2026-11-11T07:47:16.725227+00:00",
+    "end_time": "2026-11-11T07:48:18.151379+00:00",
+    "commit_hash": "b96747df96efebfbfa9234e4f9f4e37f4be6950a",
+    "username": "AZSs",
+    "s3_bucket": null,
+    "agent_kwargs": null,
+    "pass_at_k": {},
+    "resumed_at": null
+}

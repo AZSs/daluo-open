@@ -1,0 +1,20 @@
+{
+  "exit_code": 1,
+  "elapsed_sec": 777.5,
+  "has_result_json": true,
+  "cli_version": "0.2.1",
+  "model": "deepseek-flash",
+  "result": {
+    "subtype": "verification-missing",
+    "is_error": true,
+    "turns": 44,
+    "duration_ms": 777160,
+    "usage": {
+      "promptTokens": 1384135,
+      "completionTokens": 26980,
+      "cachedTokens": 1369216,
+      "reasoningTokens": 12104
+    }
+  },
+  "session_log_copied": true
+}

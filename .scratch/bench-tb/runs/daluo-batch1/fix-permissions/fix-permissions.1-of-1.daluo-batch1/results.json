@@ -1,0 +1,20 @@
+{
+    "id": "57951871-8739-43c4-b261-f430da33ce39",
+    "trial_name": "fix-permissions.1-of-1.daluo-batch1",
+    "task_id": "fix-permissions",
+    "instruction": "A script called 'process_data.sh' in the current directory won't run. Figure out what's wrong and fix it so the script can run successfully.",
+    "is_resolved": true,
+    "failure_mode": "unset",
+    "parser_results": {
+        "test_script_permissions": "passed"
+    },
+    "recording_path": "daluo-batch1/fix-permissions/fix-permissions.1-of-1.daluo-batch1/sessions/agent.cast",
+    "total_input_tokens": 228992,
+    "total_output_tokens": 3855,
+    "trial_started_at": "2026-11-11T08:01:07.359753+00:00",
+    "trial_ended_at": "2026-11-11T08:05:19.071498+00:00",
+    "agent_started_at": "2026-11-11T08:01:15.643102+00:00",
+    "agent_ended_at": "2026-11-11T08:04:05.309815+00:00",
+    "test_started_at": "2026-11-11T08:04:08.576373+00:00",
+    "test_ended_at": "2026-11-11T08:05:07.980929+00:00"
+}

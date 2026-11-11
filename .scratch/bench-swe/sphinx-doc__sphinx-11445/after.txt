@@ -1,0 +1,86 @@
+n_files=1
+PYTEST_EXIT=0
+..........                                                               [100%]
+==================================== PASSES ====================================
+--------------------------- Captured stdout teardown ---------------------------
+# testroot: root
+# builder: html
+# srcdir: /tmp/pytest-of-root/pytest-9/root
+# outdir: /tmp/pytest-of-root/pytest-9/root/_build/html
+# status: 
+[01mRunning Sphinx v7.1.0+/71db08c05[39;49;00m
+
+# warning: 
+
+--------------------------- Captured stdout teardown ---------------------------
+# testroot: root
+# builder: html
+# srcdir: /tmp/pytest-of-root/pytest-9/root
+# outdir: /tmp/pytest-of-root/pytest-9/root/_build/html
+# status: 
+[01mRunning Sphinx v7.1.0+/71db08c05[39;49;00m
+
+# warning: 
+
+--------------------------- Captured stdout teardown ---------------------------
+# testroot: root
+# builder: html
+# srcdir: /tmp/pytest-of-root/pytest-9/root
+# outdir: /tmp/pytest-of-root/pytest-9/root/_build/html
+# status: 
+[01mRunning Sphinx v7.1.0+/71db08c05[39;49;00m
+
+# warning: 
+
+--------------------------- Captured stdout teardown ---------------------------
+# testroot: root
+# builder: html
+# srcdir: /tmp/pytest-of-root/pytest-9/root
+# outdir: /tmp/pytest-of-root/pytest-9/root/_build/html
+# status: 
+[01mRunning Sphinx v7.1.0+/71db08c05[39;49;00m
+
+# warning: 
+
+--------------------------- Captured stdout teardown ---------------------------
+# testroot: root
+# builder: html
+# srcdir: /tmp/pytest-of-root/pytest-9/root
+# outdir: /tmp/pytest-of-root/pytest-9/root/_build/html
+# status: 
+[01mRunning Sphinx v7.1.0+/71db08c05[39;49;00m
+
+# warning: 
+
+--------------------------- Captured stdout teardown ---------------------------
+# testroot: root
+# builder: html
+# srcdir: /tmp/pytest-of-root/pytest-9/root
+# outdir: /tmp/pytest-of-root/pytest-9/root/_build/html
+# status: 
+[01mRunning Sphinx v7.1.0+/71db08c05[39;49;00m
+
+# warning: 
+
+--------------------------- Captured stdout teardown ---------------------------
+# testroot: root
+# builder: html
+# srcdir: /tmp/pytest-of-root/pytest-9/root
+# outdir: /tmp/pytest-of-root/pytest-9/root/_build/html
+# status: 
+[01mRunning Sphinx v7.1.0+/71db08c05[39;49;00m
+
+# warning: 
+
+=========================== short test summary info ============================
+PASSED tests/test_util_rst.py::test_escape
+PASSED tests/test_util_rst.py::test_append_epilog
+PASSED tests/test_util_rst.py::test_prepend_prolog
+PASSED tests/test_util_rst.py::test_prepend_prolog_with_CR
+PASSED tests/test_util_rst.py::test_prepend_prolog_without_CR
+PASSED tests/test_util_rst.py::test_prepend_prolog_with_roles_in_sections
+PASSED tests/test_util_rst.py::test_prepend_prolog_with_roles_in_sections_with_newline
+PASSED tests/test_util_rst.py::test_prepend_prolog_with_roles_in_sections_without_newline
+PASSED tests/test_util_rst.py::test_textwidth
+PASSED tests/test_util_rst.py::test_heading
+10 passed in 0.33s

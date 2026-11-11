@@ -1,0 +1,12 @@
+task: fix-pandas-version
+run: daluo-batch2
+trial: fix-pandas-version.1-of-1.daluo-batch2
+resolved: True
+failure_mode: unset
+turns: 32
+agent_elapsed_sec: 422.7
+tokens_in: 817392
+tokens_out: 15264
+daluo_subtype: success
+parser_results: {"test_pandas_version": "passed", "test_load_and_process_data": "passed", "test_analyze_customer_segments": "passed"}
+trial_dir: .scratch/bench-tb/runs/daluo-batch2/fix-pandas-version/fix-pandas-version.1-of-1.daluo-batch2

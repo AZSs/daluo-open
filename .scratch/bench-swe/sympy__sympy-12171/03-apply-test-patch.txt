@@ -1,0 +1,3 @@
+APPLIED
+Checking patch sympy/printing/tests/test_mathematica.py...
+Applied patch sympy/printing/tests/test_mathematica.py cleanly.
