@@ -97,6 +97,8 @@ import { TerminalRegistry } from '@daluo/terminal'
 import { terminalRoutes } from './terminal-routes.ts'
 // 模型与提供方设置页四条路由（拆分第 3 刀）：目录/切换/清单/探测只依赖配置目录，不碰载体那坨状态
 import { providerRoutes } from './provider-routes.ts'
+// 工作区面五条路由（拆分第 4 刀）：只在「当前根 + 配置目录 + 切根动作」这条线上
+import { workspaceRoutes } from './workspace-routes.ts'
 import type { PolicyProfile } from '@daluo/core'
 import type { AskQuestion } from '@daluo/core/internal'
 import { HEARTBEAT_FRAME, HEARTBEAT_MS, RESET_FRAME, followSession, resolveSessionFile } from './events.ts'
@@ -1997,162 +1999,15 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       runningOf,
       channels,
     }),
-    {
-      method: 'GET',
-      path: '/workspace',
-      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
-      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
-      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
-      auth: 'any',
-      run: async (request, ctx) => {
-        const { url, method } = ctx
-        const settings = await loadSettings(globalSettingsFile(configDir()))
-        const roots = await pickerRoots(stringListSetting(settings, SETTING_PICKER_ROOTS))
-        const real = await realpathOrUndefined(activeRoot)
-        const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile(configDir()))
-        return json(200, {
-          root: activeRoot,
-          name: projectNameOf(activeRoot),
-          roots,
-          lastActive: stringSetting(settings, SETTING_ACTIVE_WORKSPACE_ROOT) ?? null,
-          registered: real !== undefined && findWorkspaceByRoot(log.state, real) !== undefined,
-        }, NOSNIFF)
-      },
-    },
-    {
-      method: 'GET',
-      path: '/workspaces',
-      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
-      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
-      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
-      auth: 'any',
-      run: async (request, ctx) => {
-        const { url, method } = ctx
-        await ensureActiveRootRegistered(activeRoot, configDir())
-        const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile(configDir()))
-        const real = await realpathOrUndefined(activeRoot)
-        // `workspaceId` **必须回**：菜单里「移除登记」要靠它（`workspace/unregistered` 按 id 认人）。
-        // 活动根合成的那个条目不是登记项（id 用 'active' 占位）⇒ 页面对它**不给**移除动作。
-        const 已登记 = log.state.workspaces.map((w) => ({ workspaceId: w.workspaceId, name: w.title, root: w.root }))
-        // **把活动根并进来**（启动时用 `cwd`/设置的那个根不一定会被登记）：菜单里否则连「当前」都不出现，
-        // 而它是用户最该看到的一项。列表语义 = 「可切换的根」= 已登记 ∪ 当前。
-        const 合并 = real === undefined || 已登记.some((w) => w.root === real)
-          ? 已登记
-          : [{ workspaceId: 'active', name: projectNameOf(activeRoot), root: real }, ...已登记] // 用**规范路径**（登记表里存的也是它，比较才一致）
-        return json(200, {
-          active: activeRoot,
-          workspaces: 合并.map((w) => ({
-            workspaceId: w.workspaceId,
-            name: w.name,
-            root: w.root,
-            active: real !== undefined && w.root === real,
-            exists: existsSync(w.root), // 目录可能被删/被移走：菜单里如实标出来，别点了才发现
-          })),
-        }, NOSNIFF)
-      },
-    },
-    {
-      method: 'GET',
-      path: '/fs-dirs',
-      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
-      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
-      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
-      auth: 'any',
-      run: async (request, ctx) => {
-        const { url, method } = ctx
-        const settings = await loadSettings(globalSettingsFile(configDir()))
-        const roots = await pickerRoots(stringListSetting(settings, SETTING_PICKER_ROOTS))
-        try {
-          return json(200, await listChildDirs(roots, url.searchParams.get('path') ?? ''), NOSNIFF)
-        } catch (error) {
-          const { status, body } = fileErrorStatus(error)
-          return json(status, body, NOSNIFF)
-        }
-      },
-    },
-    {
-      method: 'POST',
-      path: '/workspace',
-      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
-      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
-      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
-      auth: 'any',
-      run: async (request, ctx) => {
-        const { url, method } = ctx
-        const raw = await request.text()
-        let body: unknown
-        try {
-          body = JSON.parse(raw)
-        } catch {
-          return json(400, { error: 'body 非 JSON', code: 'bad-request' })
-        }
-        const wanted = (typeof body === 'object' && body !== null ? body : {}) as { path?: unknown }
-        if (typeof wanted.path !== 'string') return json(400, { error: '缺 path（要切换到的目录）', code: 'bad-request' })
-        // 有会话在跑就**明拒**：切根会关掉它正在用的外部资源（LSP/MCP/索引），
-        // 与其把它拆一半，不如让用户知道「等它结束再切」（上游那条「不近似」的同一种态度）。
-        // **判据含注册表**（R10）：`channels` 要等 `onSessionLog` 才置位，只认它就有"刚 /chat 就切项目"
-        // 这段窗口——而 `/running` 已经是注册表口径，两边必须同一份事实。
-        if (channels.size > 0 || runs.list({ status: 'running' }).length > 0) {
-          return json(409, { error: '有会话在跑：切项目会拆掉它正在用的资源，等它结束再切', code: 'busy' })
-        }
-        const settingsFile = globalSettingsFile(configDir())
-        const settings = await loadSettings(settingsFile)
-        const roots = await pickerRoots(stringListSetting(settings, SETTING_PICKER_ROOTS))
-        // 登记过的工作区**一律可切**（菜单里摆着的就必须能点——见 `switchableRoots` 的由来；
-        // 浏览仍只认 pickerRoots）。注意注册表要在这里**再读一次**（下面登记时也会读），
-        // 因为「可切集合」依赖它，读一次就够。
-        const registry = await WorkspaceLog.restore(globalWorkspaceRegistryFile(configDir()))
-        let target: string
-        try {
-          target = await resolvePickableDir(switchableRoots(roots, registry.state.workspaces.map((w) => w.root)), wanted.path)
-        } catch (error) {
-          const { status, body: errBody } = fileErrorStatus(error)
-          return json(status, errBody, NOSNIFF)
-        }
-        // 顺序有讲究：**先登记、再写设置、最后切换**——任何一步失败都不会留下「记住了但没登记」的半截状态
-        const log = registry
-        const created = await log.create({ root: target, title: projectNameOf(target) })
-        await saveSettings(settingsFile, setSetting(settings, SETTING_ACTIVE_WORKSPACE_ROOT, target))
-        await switchRoot(target)
-        return json(200, {
-          root: activeRoot,
-          name: projectNameOf(activeRoot),
-          workspaceId: created.workspaceId,
-          registered: true,
-        }, NOSNIFF)
-      },
-    },
-    {
-      method: 'POST',
-      path: '/workspaces/unregister',
-      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
-      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
-      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
-      auth: 'any',
-      run: async (request, ctx) => {
-        const { url, method } = ctx
-        const raw = await request.text()
-        let body: unknown
-        try {
-          body = JSON.parse(raw)
-        } catch {
-          return json(400, { error: 'body 非 JSON', code: 'bad-request' })
-        }
-        const wanted = (typeof body === 'object' && body !== null ? body : {}) as { workspaceId?: unknown }
-        if (typeof wanted.workspaceId !== 'string' || wanted.workspaceId === '') {
-          return json(400, { error: '缺 workspaceId（要注销的登记项，见 GET /workspaces）', code: 'bad-request' })
-        }
-        const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile(configDir()))
-        const entry = log.state.workspaces.find((w) => w.workspaceId === wanted.workspaceId)
-        if (entry === undefined) return json(404, { error: '没有这条登记（可能已经注销过）', code: 'not-found' })
-        const real = await realpathOrUndefined(activeRoot)
-        if (real !== undefined && entry.root === real) {
-          return json(409, { error: '这是当前工作区：先切到别处再注销', code: 'busy' })
-        }
-        await log.unregister(entry.workspaceId)
-        return json(200, { workspaceId: entry.workspaceId, root: entry.root }, NOSNIFF)
-      },
-    },
+    // 工作区面五条路由（拆分第 4 刀）：`/workspace`(GET/POST)、`/workspaces`、`/workspaces/unregister`、`/fs-dirs`
+    ...workspaceRoutes({
+      root: () => activeRoot,
+      configDir,
+      switchRoot,
+      ensureRegistered: (r) => ensureActiveRootRegistered(r, configDir()),
+      runningCount: () => runs.list({ status: 'running' }).length,
+      pendingAsks: () => channels.size,
+    }),
     {
       method: 'GET',
       path: '/commands',
