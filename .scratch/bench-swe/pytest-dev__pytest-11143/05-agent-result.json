@@ -1,0 +1,18 @@
+{
+  "type": "result",
+  "subtype": "success",
+  "is_error": false,
+  "session_id": "s-1794386329023",
+  "log_file": "/repo/.daluo/sessions/s-1794386329031.jsonl",
+  "result": "独立验证已通过（verified）。\n\n## 修复内容\n\n- `src/_pytest/assertion/rewrite.py:673-678`：模块开头扫描 docstring 的条件加入 `and isinstance(item.value.value, str)`，非字符串常量（如 `0`）不再被当作 docstring 传给 `is_rewrite_disabled`（原处 `\"PYTEST_DONT_REWRITE\" in 0` → TypeError）。\n- 新增 `changelog/11140.bugfix.rst`。\n- 回归测试沿用工作区已有的 `testing/test_assertrewrite.py:2047` `TestIssue11140::test_constant_not_picked_as_module_docstring`。\n\n## 独立验证结论（verify_work，独立会话，任务为证伪）\n\n- `testing/test_assertrewrite.py -q`：**116 passed**\n- `-k TestIssue11140`：**1 passed**\n- 用 HEAD 版 rewrite.py 副本跑同一测试：**1 failed**，报 `TypeError: argument of type 'int' is not iterable`（rewrite.py:681）→ 证明测试确实捕获原 bug\n- 额外验证：首语句为 `0` 且断言失败时重写生效（输出 `At index 1 diff: 2 != 3`）；`bytes`/`None`/`True` 首语句均正常；`PYTEST_DONT_REWRITE` 仍生效\n\n## 遗留\n\n验证者在 `/repo/.verify_prefix/` 留下了临时副本（untracked）；我尝试 `rm -rf` 被策略拒绝，需要你手动清理，或保留不影响任何东西。未做 git commit。",
+  "duration_ms": 259611,
+  "turns": 32,
+  "usage": {
+    "promptTokens": 986011,
+    "completionTokens": 12178,
+    "cachedTokens": 969600,
+    "reasoningTokens": 6915
+  },
+  "context_tokens": 41138,
+  "context_window": 128000
+}

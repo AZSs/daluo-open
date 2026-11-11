@@ -1,0 +1,135 @@
+n_files=1
+PYTEST_EXIT=1
+......FF..                                                               [100%]
+=================================== FAILURES ===================================
+___________ test_prepend_prolog_with_roles_in_sections_with_newline ____________
+
+app = <SphinxTestApp buildername='html'>
+
+    def test_prepend_prolog_with_roles_in_sections_with_newline(app):
+        # prologue with trailing line break
+        prolog = 'this is rst_prolog\nhello reST!\n'
+        content = StringList([':mod:`foo`', '-' * 10, '', 'hello'], 'dummy.rst')
+        prepend_prolog(content, prolog)
+    
+>       assert list(content.xitems()) == [('<rst_prolog>', 0, 'this is rst_prolog'),
+                                          ('<rst_prolog>', 1, 'hello reST!'),
+                                          ('<generated>', 0, ''),
+                                          ('dummy.rst', 0, ':mod:`foo`'),
+                                          ('dummy.rst', 1, '----------'),
+                                          ('dummy.rst', 2, ''),
+                                          ('dummy.rst', 3, 'hello')]
+E       AssertionError: assert [('dummy.rst'...------'), ...] == [('<rst_prolo..., 2, ''), ...]
+E         
+E         At index 0 diff: ('dummy.rst', 0, ':mod:`foo`') != ('<rst_prolog>', 0, 'this is rst_prolog')
+E         Left contains one more item: ('dummy.rst', 3, 'hello')
+E         Use -v to get more diff
+
+tests/test_util_rst.py:112: AssertionError
+--------------------------- Captured stdout teardown ---------------------------
+# testroot: root
+# builder: html
+# srcdir: /tmp/pytest-of-root/pytest-0/root
+# outdir: /tmp/pytest-of-root/pytest-0/root/_build/html
+# status: 
+[01mRunning Sphinx v7.1.0+/71db08c05[39;49;00m
+
+# warning: 
+
+__________ test_prepend_prolog_with_roles_in_sections_without_newline __________
+
+app = <SphinxTestApp buildername='html'>
+
+    def test_prepend_prolog_with_roles_in_sections_without_newline(app):
+        # prologue with no trailing line break
+        prolog = 'this is rst_prolog\nhello reST!'
+        content = StringList([':mod:`foo`', '-' * 10, '', 'hello'], 'dummy.rst')
+        prepend_prolog(content, prolog)
+    
+>       assert list(content.xitems()) == [('<rst_prolog>', 0, 'this is rst_prolog'),
+                                          ('<rst_prolog>', 1, 'hello reST!'),
+                                          ('<generated>', 0, ''),
+                                          ('dummy.rst', 0, ':mod:`foo`'),
+                                          ('dummy.rst', 1, '----------'),
+                                          ('dummy.rst', 2, ''),
+                                          ('dummy.rst', 3, 'hello')]
+E       AssertionError: assert [('dummy.rst'...------'), ...] == [('<rst_prolo..., 2, ''), ...]
+E         
+E         At index 0 diff: ('dummy.rst', 0, ':mod:`foo`') != ('<rst_prolog>', 0, 'this is rst_prolog')
+E         Left contains one more item: ('dummy.rst', 3, 'hello')
+E         Use -v to get more diff
+
+tests/test_util_rst.py:127: AssertionError
+--------------------------- Captured stdout teardown ---------------------------
+# testroot: root
+# builder: html
+# srcdir: /tmp/pytest-of-root/pytest-0/root
+# outdir: /tmp/pytest-of-root/pytest-0/root/_build/html
+# status: 
+[01mRunning Sphinx v7.1.0+/71db08c05[39;49;00m
+
+# warning: 
+
+==================================== PASSES ====================================
+--------------------------- Captured stdout teardown ---------------------------
+# testroot: root
+# builder: html
+# srcdir: /tmp/pytest-of-root/pytest-0/root
+# outdir: /tmp/pytest-of-root/pytest-0/root/_build/html
+# status: 
+[01mRunning Sphinx v7.1.0+/71db08c05[39;49;00m
+
+# warning: 
+
+--------------------------- Captured stdout teardown ---------------------------
+# testroot: root
+# builder: html
+# srcdir: /tmp/pytest-of-root/pytest-0/root
+# outdir: /tmp/pytest-of-root/pytest-0/root/_build/html
+# status: 
+[01mRunning Sphinx v7.1.0+/71db08c05[39;49;00m
+
+# warning: 
+
+--------------------------- Captured stdout teardown ---------------------------
+# testroot: root
+# builder: html
+# srcdir: /tmp/pytest-of-root/pytest-0/root
+# outdir: /tmp/pytest-of-root/pytest-0/root/_build/html
+# status: 
+[01mRunning Sphinx v7.1.0+/71db08c05[39;49;00m
+
+# warning: 
+
+--------------------------- Captured stdout teardown ---------------------------
+# testroot: root
+# builder: html
+# srcdir: /tmp/pytest-of-root/pytest-0/root
+# outdir: /tmp/pytest-of-root/pytest-0/root/_build/html
+# status: 
+[01mRunning Sphinx v7.1.0+/71db08c05[39;49;00m
+
+# warning: 
+
+--------------------------- Captured stdout teardown ---------------------------
+# testroot: root
+# builder: html
+# srcdir: /tmp/pytest-of-root/pytest-0/root
+# outdir: /tmp/pytest-of-root/pytest-0/root/_build/html
+# status: 
+[01mRunning Sphinx v7.1.0+/71db08c05[39;49;00m
+
+# warning: 
+
+=========================== short test summary info ============================
+PASSED tests/test_util_rst.py::test_escape
+PASSED tests/test_util_rst.py::test_append_epilog
+PASSED tests/test_util_rst.py::test_prepend_prolog
+PASSED tests/test_util_rst.py::test_prepend_prolog_with_CR
+PASSED tests/test_util_rst.py::test_prepend_prolog_without_CR
+PASSED tests/test_util_rst.py::test_prepend_prolog_with_roles_in_sections
+PASSED tests/test_util_rst.py::test_textwidth
+PASSED tests/test_util_rst.py::test_heading
+FAILED tests/test_util_rst.py::test_prepend_prolog_with_roles_in_sections_with_newline
+FAILED tests/test_util_rst.py::test_prepend_prolog_with_roles_in_sections_without_newline
+2 failed, 8 passed in 0.47s

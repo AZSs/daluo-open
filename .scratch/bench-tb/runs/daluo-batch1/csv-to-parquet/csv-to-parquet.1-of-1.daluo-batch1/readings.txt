@@ -1,0 +1,12 @@
+task: csv-to-parquet
+run: daluo-batch1
+trial: csv-to-parquet.1-of-1.daluo-batch1
+resolved: None
+failure_mode: parse_error
+turns: 45
+agent_elapsed_sec: 526.3
+tokens_in: 未知
+tokens_out: 未知
+daluo_subtype: verification-missing
+parser_results: null
+trial_dir: .scratch/bench-tb/runs/daluo-batch1/csv-to-parquet/csv-to-parquet.1-of-1.daluo-batch1

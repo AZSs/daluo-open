@@ -1,0 +1,2 @@
+aarch64
+Python 3.11.18

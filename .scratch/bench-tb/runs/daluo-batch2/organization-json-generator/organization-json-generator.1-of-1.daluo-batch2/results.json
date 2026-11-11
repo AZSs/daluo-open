@@ -1,0 +1,23 @@
+{
+    "id": "ee71f2dd-4bc9-4312-b53e-e3fe7511639d",
+    "trial_name": "organization-json-generator.1-of-1.daluo-batch2",
+    "task_id": "organization-json-generator",
+    "instruction": "Create a JSON processor that transforms CSV data into a structured JSON file following the schema defined in schema.json. Requirements: 1. Use the provided CSV files (departments.csv, employees.csv, projects.csv) as input data 2. Generate a file called 'organization.json' that follows the schema defined. 3. The output must include: Organization metadata, Department information with employees and projects, Statistical calculations",
+    "is_resolved": false,
+    "failure_mode": "unset",
+    "parser_results": {
+        "test_json_file_exists": "passed",
+        "test_organization_structure": "passed",
+        "test_statistics_calculations": "passed",
+        "test_relationships_integrity": "failed"
+    },
+    "recording_path": "daluo-batch2/organization-json-generator/organization-json-generator.1-of-1.daluo-batch2/sessions/agent.cast",
+    "total_input_tokens": 276592,
+    "total_output_tokens": 8489,
+    "trial_started_at": "2026-11-11T08:32:23.004743+00:00",
+    "trial_ended_at": "2026-11-11T08:38:03.035656+00:00",
+    "agent_started_at": "2026-11-11T08:32:32.705925+00:00",
+    "agent_ended_at": "2026-11-11T08:37:33.607600+00:00",
+    "test_started_at": "2026-11-11T08:37:36.854414+00:00",
+    "test_ended_at": "2026-11-11T08:37:52.098294+00:00"
+}

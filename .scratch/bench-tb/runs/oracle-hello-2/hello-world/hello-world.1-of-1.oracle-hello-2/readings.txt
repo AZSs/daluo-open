@@ -1,0 +1,12 @@
+task: hello-world
+run: oracle-hello-2
+trial: hello-world.1-of-1.oracle-hello-2
+resolved: True
+failure_mode: unset
+turns: 未知
+agent_elapsed_sec: 未知
+tokens_in: 未知
+tokens_out: 未知
+daluo_subtype: 未知
+parser_results: {"test_hello_file_exists": "passed", "test_hello_file_content": "passed"}
+trial_dir: .scratch/bench-tb/runs/oracle-hello-2/hello-world/hello-world.1-of-1.oracle-hello-2
