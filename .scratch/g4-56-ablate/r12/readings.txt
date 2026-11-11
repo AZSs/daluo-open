@@ -1,0 +1,35 @@
+第十轮读数（2026-11-11，real 集 5 条，本地执行器，被测网关 + deepseek-flash）
+
+一次跑完，`EXIT=0`，报告 `r12.out`（原样落盘，未改一字）。
+
+每条：过/不过 + usage
+01 sum-empty            过  requests 8  prompt 140589  completion 1321  cached 122880  提示规模 18607  退出码 0
+02 multi-file-format    过  requests 8  prompt 142867  completion 1638  cached 124800  提示规模 19434  退出码 0
+03 duration-parser      过  requests 10 prompt 183021  completion 2481  cached 164992  提示规模 20214  退出码 0
+04 sort-regression      过  requests 8  prompt 146020  completion 2187  cached 127616  提示规模 20151  退出码 0
+05 convention-fetch-user 过 requests 7  prompt 126868  completion 1845  cached 108672  提示规模 19740  退出码 0
+合计：过 5 / 失败 0；requests 41 / prompt 739365 / completion 9472 / cached 646368
+墙钟：约 10 分钟（15:22 起，15:32 出「合计」）
+
+它证到了什么：这 5 条在 flash 上都能做完做对，端到端（spawn daluo run → 改文件 →
+跑 node --test → 断言产物）全链通；预算（最多请求 20 / 最多 prompt 40 万）都没顶到。
+它没证到什么：**分辨力**。5/5 全绿 = 这批任务对这个模型没有区分度，读成「通过率 100%」是错的
+（一次采样、无对照、无重复）。分辨力只在判据侧成立，离线三档可证：
+
+离线双验（花钱之前做的，脚本在 /tmp、正解补丁故意不入仓 —— 那是答案）
+- 铺目录 → node --test 必须红 → 打正解 必须绿 → 换错修法 必须还红
+- 01..05 全部「初始必红、正解必绿」
+- 错修法 2 条：04 用朴素 `a - b` 修 ⇒ 字符串用例红（exit=1）；
+              05 用 console.log 修 ⇒ 源码判据红（exit=1）
+- 04 初版写 `a[key] < b[key]`（我以为 JS 按字典序比）：数字是数值比 ⇒ 4/4 全绿，
+  那条用例根本没有 bug。探针在真跑前抓出来，改成 String(...).localeCompare(...) 才有红。
+
+过程取证缺口（如实记）
+- 本地执行器跑完清工作目录 ⇒ 会话日志随之删除。这轮只有退出码与 usage，
+  「模型怎么做的」（读没读 AGENTS.md、有没有先跑一遍测试）无痕可查。
+- 要看过程：DALUO_EVAL_KEEP=1 手工跑一次，工作目录会保下来。
+
+一处口径要说清：`02..05` 的 `提示规模上限: 30000` 是**这次跑完之后**才加的（上界按上面实测的
+19434 / 20214 / 20151 / 19740 留约 50% 余量），也就是说这四条**带着上界还没跑过**。
+断言本身有判据（`eval-harness.test.ts` 的「提示规模超上界 ⇒ 失败」），不会「写了不生效」；
+下一次真跑才算验过。

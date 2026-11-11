@@ -1,0 +1,19 @@
+  ✓ 修 bug：sum([]) 返回 undefined，跑通 node --test 且不动测试
+  ✓ 真任务：金额格式统一到两位小数（第二处调用点自己拼了一遍）
+  ✓ 真任务：时长解析要支持 1h30m / 45s 组合，非法输入返回 null
+  ✓ 真任务：排序要同时支持数值与字符串（顺手改比较器会打坏另一个）
+  ✓ 真任务：按仓库约定实现 fetchUser（日志走 log.js、失败返回 Result 不抛）
+评测用例集：real（5 条）
+执行器：本地命令行（/opt/homebrew/Cellar/node/26.4.0/bin/node /Users/zhangzhi/Documents/myproject/daluo/.wave/worktrees/clever-broad-lion/packages/cli/dist/run.js）
+- 过  修 bug：sum([]) 返回 undefined，跑通 node --test 且不动测试
+      usage：requests 8（有账 8）/ prompt 140589 / completion 1321 / cached 122880；提示规模 18607 token；daluo 退出码 0
+- 过  真任务：金额格式统一到两位小数（第二处调用点自己拼了一遍）
+      usage：requests 8（有账 8）/ prompt 142867 / completion 1638 / cached 124800；提示规模 19434 token；daluo 退出码 0
+- 过  真任务：时长解析要支持 1h30m / 45s 组合，非法输入返回 null
+      usage：requests 10（有账 10）/ prompt 183021 / completion 2481 / cached 164992；提示规模 20214 token；daluo 退出码 0
+- 过  真任务：排序要同时支持数值与字符串（顺手改比较器会打坏另一个）
+      usage：requests 8（有账 8）/ prompt 146020 / completion 2187 / cached 127616；提示规模 20151 token；daluo 退出码 0
+- 过  真任务：按仓库约定实现 fetchUser（日志走 log.js、失败返回 Result 不抛）
+      usage：requests 7（有账 7）/ prompt 126868 / completion 1845 / cached 108672；提示规模 19740 token；daluo 退出码 0
+合计：过 5 / 失败 0
+EXIT=0

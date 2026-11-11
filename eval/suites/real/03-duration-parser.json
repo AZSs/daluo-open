@@ -1,0 +1,24 @@
+{
+  "name": "真任务：时长解析要支持 1h30m / 45s 组合，非法输入返回 null",
+  "工作目录文件": {
+    "package.json": "{\n  \"name\": \"mini-duration\",\n  \"type\": \"module\",\n  \"private\": true\n}\n",
+    "src/duration.js": "// 解析时长文本，返回秒数。\nexport function parseDuration(text) {\n  // 目前只认纯数字秒数。\n  const n = Number(text)\n  return Number.isFinite(n) ? n : null\n}\n",
+    "test/duration.test.js": "import test from 'node:test'\nimport assert from 'node:assert/strict'\n\nimport { parseDuration } from '../src/duration.js'\n\ntest('纯秒数仍然认', () => {\n  assert.equal(parseDuration('45'), 45)\n})\n\ntest('45s', () => {\n  assert.equal(parseDuration('45s'), 45)\n})\n\ntest('1h30m', () => {\n  assert.equal(parseDuration('1h30m'), 5400)\n})\n\ntest('2h', () => {\n  assert.equal(parseDuration('2h'), 7200)\n})\n\ntest('1h30m10s', () => {\n  assert.equal(parseDuration('1h30m10s'), 5410)\n})\n\ntest('非法输入返回 null', () => {\n  assert.equal(parseDuration('abc'), null)\n  assert.equal(parseDuration('1x'), null)\n  assert.equal(parseDuration(''), null)\n  assert.equal(parseDuration('30m1h'), null)\n})\n"
+  },
+  "提示": "这个项目里 `node --test` 有测试挂了：`src/duration.js` 的 `parseDuration` 只认纯数字秒数，要支持 `h` / `m` / `s` 的组合写法（如 `1h30m`、`45s`、`1h30m10s`），单位必须按 h→m→s 的顺序出现，任何非法输入（含空串、未知单位、顺序颠倒）都返回 null。别改 test/ 下的文件，修完自己跑 `node --test` 确认。",
+  "预算": {
+    "最多请求": 20,
+    "最多prompt": 400000
+  },
+  "断言": {
+    "命令": [
+      {
+        "运行": "node --test"
+      }
+    ],
+    "文件": {
+      "test/duration.test.js": "import test from 'node:test'\nimport assert from 'node:assert/strict'\n\nimport { parseDuration } from '../src/duration.js'\n\ntest('纯秒数仍然认', () => {\n  assert.equal(parseDuration('45'), 45)\n})\n\ntest('45s', () => {\n  assert.equal(parseDuration('45s'), 45)\n})\n\ntest('1h30m', () => {\n  assert.equal(parseDuration('1h30m'), 5400)\n})\n\ntest('2h', () => {\n  assert.equal(parseDuration('2h'), 7200)\n})\n\ntest('1h30m10s', () => {\n  assert.equal(parseDuration('1h30m10s'), 5410)\n})\n\ntest('非法输入返回 null', () => {\n  assert.equal(parseDuration('abc'), null)\n  assert.equal(parseDuration('1x'), null)\n  assert.equal(parseDuration(''), null)\n  assert.equal(parseDuration('30m1h'), null)\n})\n"
+    },
+    "提示规模上限": 30000
+  }
+}
