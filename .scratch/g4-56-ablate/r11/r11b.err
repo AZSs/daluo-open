@@ -1,0 +1,4 @@
+  … 真任务多轮：第 1 轮只摸清情况，第 2 轮一句短指令才动手（开 / 关 各一遍）
+✗ eval --ablate：「真任务多轮：第 1 轮只摸清情况，第 2 轮一句短指令才动手」开组根本没跑起来 —— 第 2/2 轮**一条模型回复都没有**（日志里只有 system / 用户提示 / 注入块）⇒ 请求根本没走通，不是「模型做不对」；原始输出尾部：ror\":{\"message\":\"Insufficient Balance (request_id: 1d4c5a12-b96a-4ce2-8b83-50f2ce274cf8)\",\"type\":\"insufficient_balance_error\",\"param\":null,\"code\":\"invalid_request_error\"}}"}
+daluo: LLM request failed: HTTP 402 {"error":{"message":"Insufficient Balance (request_id: 1d4c5a12-b96a-4ce2-8b83-50f2ce274cf8)","type":"insufficient_balance_error","param":null,"code":"invalid_request_error"}}
+  消融读数作废：一次请求都没成功的一组，会被读成「模型做不对」。先修环境（凭证 / 余额 / 网络）再重跑这一批。

@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -8,6 +8,7 @@ import { 有可用POSIX壳 } from '../helpers/posix-shell.ts'
 import { 读用例集, type 用例 } from '../../../../scripts/eval/case.ts'
 import type { 执行器 } from '../../../../scripts/eval/executor.ts'
 import { 跑用例, 跑用例集, 跑起来了 } from '../../../../scripts/eval/harness.ts'
+import { userConfigDir } from '../../src/session/user-config.ts'
 
 /**
  * 评测 harness（`G8-16`，spec/eval-harness.md）。
@@ -209,6 +210,13 @@ describe('模式互斥：脚本模式 vs 真模式', () => {
     expect(r.ok).toBe(false)
     expect(r.失败.join('；')).toContain('永不生效')
   })
+
+  it('★ 脚本模式写了「后续提示」⇒ 失败并指路 --real（续会话在脚本模式不生效）', async () => {
+    const r = await 跑用例({ ...基用例(), 后续提示: ['继续'] })
+    expect(r.ok).toBe(false)
+    expect(r.失败.join('；')).toContain('后续提示')
+    expect(r.失败.join('；')).toContain('--real')
+  })
 })
 
 describe('harness 自己：装载与接缝', () => {
@@ -274,6 +282,14 @@ describe('没跑起来 ≠ 做不对（真跑实测的假读数）', () => {
     writeFileSync(join(目录, '.daluo', 'sessions', 's-1.jsonl'), ['{"$daluoFormat":1}', ...行s].join('\n') + '\n', 'utf8')
   }
   const 注入块 = { type: 'context/injected', content: '[context:memory]\n- k: v\n' }
+  /** 往**已有**日志尾部追加事件（多轮：第二轮的 `daluo run --resume` 就是写回同一个文件）。 */
+  const 追加日志 = (目录: string, 事件s: readonly Record<string, unknown>[]): void => {
+    const 文件 = join(目录, '.daluo', 'sessions', 's-1.jsonl')
+    const 旧 = readFileSync(文件, 'utf8')
+    const 已有 = 旧.split('\n').filter((l) => l.trim() !== '' && !l.startsWith('{"$daluoFormat"')).length
+    const 行s = 事件s.map((e, i) => JSON.stringify({ sessionId: 's1', seq: 已有 + i + 1, ts: '2026-11-11T00:00:00.000Z', ...e }))
+    writeFileSync(文件, 旧.replace(/\n?$/, '\n') + 行s.join('\n') + '\n', 'utf8')
+  }
 
   it('判据只看「有没有模型回复」：只有工具调用的 assistant 也算答过', () => {
     expect(跑起来了([])).toBe(false)
@@ -314,6 +330,86 @@ describe('没跑起来 ≠ 做不对（真跑实测的假读数）', () => {
     const r = await 跑用例({ ...基用例(), 脚本: [] })
     expect(r.ok).toBe(false)
     expect(r.未执行).toContain('一条模型回复都没有')
+  })
+
+  /**
+   * 多轮（`用例.后续提示`）：真任务最常见的形态是「先说一句、过几轮再补一句」。
+   * 它靠 `daluo run … --resume <会话文件>` 续同一个会话，而不是再开一条。
+   */
+  it('★ 多轮：第二轮续的是首轮那个会话文件，不是开一条新会话', async () => {
+    const 调用s: { 提示: string; 续会话: string | undefined }[] = []
+    const 执行器: 执行器 = {
+      名称: '假执行器',
+      跑: async (目录, 提示, o) => {
+        调用s.push({ 提示, 续会话: o?.续会话 })
+        // 续跑是往**同一个文件**追加（`daluo run --resume` 就是这样写的），不是重写一份。
+        const 回复 = { type: 'message/assistant', content: [{ type: 'text', text: `第 ${调用s.length} 轮` }] }
+        if (调用s.length === 1) 铺日志(目录, [回复])
+        else 追加日志(目录, [回复])
+        return { 退出码: 0, 输出: '' }
+      },
+    }
+    const r = await 跑用例({ ...真用例(), 后续提示: ['继续'] }, { 执行器 })
+    expect(r.ok, r.失败.join('；')).toBe(true)
+    expect(调用s.map((c) => c.提示)).toEqual([真用例().提示, '继续'])
+    expect(调用s[0]!.续会话, '首轮必须开新会话').toBeUndefined()
+    // 会话文件名要是**首轮真跑出来的那个**（`找最新日志` 找到的），不是写死的。
+    expect(调用s[1]!.续会话, '第二轮必须续首轮那个会话').toBe('s-1.jsonl')
+  })
+
+  it('★ 多轮：中途某一轮空转 ⇒ 未执行带轮次，且不再往下跑（别花钱演空戏）', async () => {
+    let 第 = 0
+    const 执行器: 执行器 = {
+      名称: '假执行器',
+      跑: async (目录, 提示) => {
+        第 += 1
+        if (第 === 1) {
+          铺日志(目录, [{ type: 'message/assistant', content: [{ type: 'text', text: '好' }] }])
+          return { 退出码: 0, 输出: '' }
+        }
+        // 第 2 轮：日志还在（第 1 轮的回复也在里面），但这一轮一条回复都没有 —— 402 那种形态。
+        追加日志(目录, [注入块])
+        return { 退出码: 1, 输出: 'daluo: LLM request failed: HTTP 402' }
+      },
+    }
+    const r = await 跑用例({ ...真用例(), 后续提示: ['继续', '再来一句'] }, { 执行器 })
+    // 末轮日志里仍有第 1 轮的 assistant ⇒ 事后现算会读成「跑起来了」，所以必须按轮记。
+    expect(r.未执行, '中途空转必须算未执行').toContain('第 2/3 轮')
+    expect(第, '第 2 轮空转后不该再跑第 3 轮').toBe(2)
+  })
+
+  /**
+   * 用户配置隔离（真模式）：`XDG_CONFIG_HOME` 指向临时副本，只带凭证，**不带全局记忆**。
+   *
+   * 两笔实测账（2026-11-11）：①全局记忆在 `<配置目录>/memory.jsonl`，一进来注入面就混着与用例无关的
+   * 条目，而 `不带记忆库` 只删项目那份 ⇒ 关组仍能用 `recall` 取回来；②`daluo run --trust` 往真实
+   * `config.json` 追加 `trustedDirs`，实测本机已攒到 227 条、全是跑完就删的临时目录。
+   */
+  it('★ 真模式隔离用户配置：临时副本、不带全局记忆、跑完就删', async () => {
+    let 隔离: { 存在: boolean; 有记忆库: boolean; 有配置: boolean } | undefined
+    let 配置根: string | undefined
+    const 执行器: 执行器 = {
+      名称: '假执行器',
+      跑: async (目录, _提示, o) => {
+        配置根 = o?.额外env?.XDG_CONFIG_HOME
+        expect(o?.额外env?.DALUO_AUTO_RECALL, '调用方的实验条件不能被隔离挤掉').toBe('0')
+        const 配置目录 = join(配置根 ?? '', 'daluo')
+        隔离 = {
+          存在: existsSync(配置目录),
+          有记忆库: existsSync(join(配置目录, 'memory.jsonl')),
+          有配置: existsSync(join(配置目录, 'config.json')),
+        }
+        铺日志(目录, [{ type: 'message/assistant', content: [{ type: 'text', text: '好' }] }])
+        return { 退出码: 0, 输出: '' }
+      },
+    }
+    const r = await 跑用例(真用例(), { 执行器, 额外env: { DALUO_AUTO_RECALL: '0' } })
+    expect(r.ok, r.失败.join('；')).toBe(true)
+    expect(隔离?.存在, '临时配置目录要真建出来').toBe(true)
+    expect(隔离?.有记忆库, '全局记忆不许跟进来（关组能拿它 recall，等于用例之外的记忆）').toBe(false)
+    expect(隔离?.有配置, '凭证要拷进来（否则真跑根本起不来）').toBe(true)
+    expect(配置根 === userConfigDir(), '不许直接用真实配置目录').toBe(false)
+    expect(existsSync(配置根 ?? ''), '跑完要删掉：里面是凭证副本').toBe(false)
   })
 
   /**

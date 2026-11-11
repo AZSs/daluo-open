@@ -47,6 +47,13 @@ export interface 执行选项 {
    * 且那条是 chmod 600 且跑完删掉；从这里过会进命令行，`ps` 可见）。
    */
   额外env?: Readonly<Record<string, string>>
+  /**
+   * 续跑**同一个会话**（`daluo run … --resume <会话文件>`）；不传就是开新会话。
+   *
+   * 只给 `用例.后续提示` 用（多轮真任务）。传**会话文件名**而不是绝对路径：SSH 那侧 cwd 在远端，
+   * 绝对路径在那边指不到（`--resume` 会 fail loud，但那已经是「评测没跑成」而不是产品事实）。
+   */
+  续会话?: string
 }
 
 export interface 执行器 {
@@ -60,10 +67,15 @@ export interface 执行器 {
 }
 
 /** `daluo run` 的固定参数：非交互、跳过确认、机器可读档。 */
-function 运行参数(提示: string): string[] {
+function 运行参数(提示: string, 续会话?: string): string[] {
   // `--output-format json` 让 stdout 是结构化结果（tools 统计 / usage 都在里面），
   // stderr 仍是人读进度 —— 失败时两边都要收，所以下面合并。
-  return ['run', 提示, '--trust', '--output-format', 'json']
+  return [
+    'run', 提示, '--trust', '--output-format', 'json',
+    // 多轮用例（`用例.后续提示`）：续**同一个会话文件**。传 basename 而不是绝对路径 ——
+    // SSH 执行器的 cwd 在远端（`远端目录`），绝对路径在那边指不到，正好落进「--resume 文件不存在」。
+    ...(续会话 !== undefined ? ['--resume', 续会话] : []),
+  ]
 }
 
 /**
@@ -122,7 +134,7 @@ export function 本地执行器(opts: { 命令?: readonly string[] } = {}): 执�
     async 跑(工作目录, 提示, o) {
       const 坏键 = 校验额外env(o?.额外env)
       if (坏键 !== undefined) return { 退出码: 2, 输出: 坏键, 启动失败: 坏键 }
-      return 跑进程(头, [...命令.slice(1), ...运行参数(提示)], {
+      return 跑进程(头, [...命令.slice(1), ...运行参数(提示, o?.续会话)], {
         cwd: 工作目录,
         env: 带预算的env(process.env, o),
       })
@@ -225,7 +237,7 @@ export function SSH执行器(opts: {
        * 一个**静默不生效**的开关，那比报错贵得多。
        */
       const 额外 = Object.entries(o?.额外env ?? {}).map(([k, v]) => `${k}=${引(v)} `).join('')
-      const 远端命令 = `set -a; . ${远端env}; set +a; cd ${远端目录} && ${预算env}${额外}TMPDIR=${远端tmp} ${opts.二进制} ${运行参数(提示).map(引).join(' ')}`
+      const 远端命令 = `set -a; . ${远端env}; set +a; cd ${远端目录} && ${预算env}${额外}TMPDIR=${远端tmp} ${opts.二进制} ${运行参数(提示, o?.续会话).map(引).join(' ')}`
       const 跑 = await 跑进程('ssh', [opts.主机, 远端命令])
       // **无论成败**都要把产物拉回来：失败现场（模型改了一半的树、日志）正是要评的东西。
       // 两个 exclude 都是**不该出现在产物面**的东西：
