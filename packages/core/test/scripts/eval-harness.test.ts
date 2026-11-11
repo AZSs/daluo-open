@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { 有可用POSIX壳 } from '../helpers/posix-shell.ts'
 
 import { 读用例集, type 用例 } from '../../../../scripts/eval/case.ts'
-import type { 执行器 } from '../../../../scripts/eval/executor.ts'
+import { SSH执行器, 本地执行器, type 执行器 } from '../../../../scripts/eval/executor.ts'
 import { 跑用例, 跑用例集, 跑起来了 } from '../../../../scripts/eval/harness.ts'
 import { userConfigDir } from '../../src/session/user-config.ts'
 
@@ -379,37 +379,61 @@ describe('没跑起来 ≠ 做不对（真跑实测的假读数）', () => {
   })
 
   /**
-   * 用户配置隔离（真模式）：`XDG_CONFIG_HOME` 指向临时副本，只带凭证，**不带全局记忆**。
+   * 用户配置隔离（真模式）：由**执行器**交出临时配置目录，只带凭证、**不带全局记忆**，跑完必清。
    *
    * 两笔实测账（2026-11-11）：①全局记忆在 `<配置目录>/memory.jsonl`，一进来注入面就混着与用例无关的
    * 条目，而 `不带记忆库` 只删项目那份 ⇒ 关组仍能用 `recall` 取回来；②`daluo run --trust` 往真实
    * `config.json` 追加 `trustedDirs`，实测本机已攒到 227 条、全是跑完就删的临时目录。
    */
-  it('★ 真模式隔离用户配置：临时副本、不带全局记忆、跑完就删', async () => {
-    let 隔离: { 存在: boolean; 有记忆库: boolean; 有配置: boolean } | undefined
-    let 配置根: string | undefined
+  it('★ 本地执行器的配置隔离：只拷 config.json、不带全局记忆、清掉就没了', async () => {
+    const 隔离 = await 本地执行器().隔离用户配置!()
+    const 根 = 隔离.env.XDG_CONFIG_HOME
+    expect(根, '必须给 XDG_CONFIG_HOME（产品的配置根旋钮就是它）').toBeTruthy()
+    expect(根 === userConfigDir(), '不许直接用真实配置目录 —— 那就没隔离').toBe(false)
+    // 配置副本的父目录要真建出来：`XDG_CONFIG_HOME` 指向不存在的目录时，产品拿到的是一份空配置。
+    expect(existsSync(join(根 ?? '', 'daluo')), '`<根>/daluo` 要真建出来').toBe(true)
+    // 有真配置才该有副本（「拷过去了」与「本来就没有」是两件事，不能用同一个断言糊过去）。
+    const 本机有配置 = existsSync(join(userConfigDir(), 'config.json'))
+    expect(existsSync(join(根 ?? '', 'daluo', 'config.json')), '凭证那份要跟过来').toBe(本机有配置)
+    expect(existsSync(join(根 ?? '', 'daluo', 'memory.jsonl')), '全局记忆不许跟进来').toBe(false)
+    await 隔离.清()
+    expect(existsSync(根 ?? ''), '里面是凭证副本，跑完必须删').toBe(false)
+  })
+
+  /**
+   * SSH 执行器**不许**实现隔离 —— 它会把 env 拼进远端命令行，本机的 `mkdtemp` 路径在远端不存在，
+   * 真跑会因为读不到配置整批崩掉（第一版就是这样，自审时撤掉）。它自己的 trustedDirs 清理逻辑
+   * 一直在（`本有配置`），这里的判据是「别再把本地路径塞进远端 env」。
+   */
+  it('★ SSH 执行器不实现隔离：本地路径不许被塞进远端 env', () => {
+    const 远端 = SSH执行器({ 主机: 'nobody@example.invalid', 二进制: 'daluo', 环境文件: '/tmp/x' })
+    expect(远端.隔离用户配置).toBeUndefined()
+  })
+
+  it('★ 隔离 env 由执行器给、由 harness 叠：实验条件不被挤掉，跑完（哪怕用例红）也必调清', async () => {
+    let 见到的env: Record<string, string> | undefined
+    let 清过 = 0
     const 执行器: 执行器 = {
       名称: '假执行器',
+      隔离用户配置: async () => ({
+        env: { XDG_CONFIG_HOME: '/tmp/假配置根' },
+        清: async () => { 清过 += 1 },
+      }),
       跑: async (目录, _提示, o) => {
-        配置根 = o?.额外env?.XDG_CONFIG_HOME
-        expect(o?.额外env?.DALUO_AUTO_RECALL, '调用方的实验条件不能被隔离挤掉').toBe('0')
-        const 配置目录 = join(配置根 ?? '', 'daluo')
-        隔离 = {
-          存在: existsSync(配置目录),
-          有记忆库: existsSync(join(配置目录, 'memory.jsonl')),
-          有配置: existsSync(join(配置目录, 'config.json')),
-        }
-        铺日志(目录, [{ type: 'message/assistant', content: [{ type: 'text', text: '好' }] }])
+        见到的env = o?.额外env
+        铺日志(目录, [{ type: 'message/assistant', content: [{ type: 'text', text: '答完了' }] }])
         return { 退出码: 0, 输出: '' }
       },
     }
-    const r = await 跑用例(真用例(), { 执行器, 额外env: { DALUO_AUTO_RECALL: '0' } })
-    expect(r.ok, r.失败.join('；')).toBe(true)
-    expect(隔离?.存在, '临时配置目录要真建出来').toBe(true)
-    expect(隔离?.有记忆库, '全局记忆不许跟进来（关组能拿它 recall，等于用例之外的记忆）').toBe(false)
-    expect(隔离?.有配置, '凭证要拷进来（否则真跑根本起不来）').toBe(true)
-    expect(配置根 === userConfigDir(), '不许直接用真实配置目录').toBe(false)
-    expect(existsSync(配置根 ?? ''), '跑完要删掉：里面是凭证副本').toBe(false)
+    // 断言故意写错 ⇒ 用例红；`清` 仍然必须发生（凭证不许因为判据红就留在盘上）。
+    const r = await 跑用例({ ...真用例(), 断言: { 全文含: ['这句话不会出现'] } }, {
+      执行器,
+      额外env: { DALUO_AUTO_RECALL: '0' },
+    })
+    expect(r.ok, '断言写错必须红（否则这条判据测不到 finally）').toBe(false)
+    expect(见到的env?.XDG_CONFIG_HOME, '执行器给的隔离 env 要下发').toBe('/tmp/假配置根')
+    expect(见到的env?.DALUO_AUTO_RECALL, '调用方的实验条件不能被隔离挤掉').toBe('0')
+    expect(清过, '跑完必须调清').toBe(1)
   })
 
   /**
