@@ -1,0 +1,5 @@
+ M sphinx/util/rst.py
+?? .daluo/
+ sphinx/util/rst.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+13 /tmp/model.diff

@@ -1,0 +1,10 @@
+ M src/_pytest/assertion/rewrite.py
+?? .daluo/
+?? .verify_prefix/
+?? changelog/11140.bugfix.rst
+ .verify_prefix/src/pytest/__main__.py             |    5 +
+ .verify_prefix/src/pytest/py.typed                |    0
+ changelog/11140.bugfix.rst                        |    1 +
+ src/_pytest/assertion/rewrite.py                  |    1 +
+ 84 files changed, 33738 insertions(+)
+34238 /tmp/model.diff

@@ -1,0 +1,28 @@
+{
+  "instance_id": "pytest-dev__pytest-11143",
+  "repo": "pytest-dev/pytest",
+  "verdict": "改对",
+  "evidence": "F2P 全绿（1/1），P2P 无回归",
+  "baseline": {
+    "files_sent": 1,
+    "f2p_total": 1,
+    "f2p_failed": 1,
+    "p2p_total": 114,
+    "p2p_passed": 114
+  },
+  "usage": {
+    "promptTokens": 986011,
+    "completionTokens": 12178,
+    "cachedTokens": 969600,
+    "reasoningTokens": 6915
+  },
+  "turns": 32,
+  "agent_duration_ms": 259611,
+  "after": {
+    "f2p_passed": 1,
+    "f2p_total": 1,
+    "p2p_failed": 0,
+    "p2p_total": 114
+  },
+  "elapsed_sec": 327.6
+}

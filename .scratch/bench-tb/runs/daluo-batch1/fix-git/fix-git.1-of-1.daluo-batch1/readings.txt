@@ -1,0 +1,12 @@
+task: fix-git
+run: daluo-batch1
+trial: fix-git.1-of-1.daluo-batch1
+resolved: None
+failure_mode: unknown_agent_error
+turns: 未知
+agent_elapsed_sec: 未知
+tokens_in: 未知
+tokens_out: 未知
+daluo_subtype: 未知
+parser_results: null
+trial_dir: .scratch/bench-tb/runs/daluo-batch1/fix-git/fix-git.1-of-1.daluo-batch1

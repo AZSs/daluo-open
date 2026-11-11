@@ -1,0 +1,12 @@
+task: hello-world
+run: daluo-hello-2
+trial: hello-world.1-of-1.daluo-hello-2
+resolved: True
+failure_mode: unset
+turns: 4
+agent_elapsed_sec: 12.3
+tokens_in: 58479
+tokens_out: 539
+daluo_subtype: success
+parser_results: {"test_hello_file_exists": "passed", "test_hello_file_content": "passed"}
+trial_dir: .scratch/bench-tb/runs/daluo-hello-2/hello-world/hello-world.1-of-1.daluo-hello-2

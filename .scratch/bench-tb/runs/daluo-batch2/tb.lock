@@ -1,0 +1,79 @@
+{
+    "lockfile_version": "1.0",
+    "created_at": "2026-11-11T16:08:40.417624+08:00",
+    "invocation": {
+        "command": "tb",
+        "args": [
+            "run",
+            "--dataset-path",
+            "/tmp/tb-dataset",
+            "-t",
+            "csv-to-parquet",
+            "-t",
+            "fix-pandas-version",
+            "-t",
+            "organization-json-generator",
+            "--agent-import-path",
+            "daluo_agent:DaluoAgent",
+            "-k",
+            "env_file=/tmp/daluo-eval.env",
+            "-m",
+            "deepseek-flash",
+            "--global-agent-timeout-sec",
+            "900",
+            "--global-test-timeout-sec",
+            "600",
+            "--output-path",
+            ".scratch/bench-tb/runs",
+            "--run-id",
+            "daluo-batch2",
+            "--no-cleanup",
+            "--no-livestream",
+            "--n-concurrent",
+            "1"
+        ]
+    },
+    "harness": {
+        "package": "terminal-bench",
+        "version": "0.2.18",
+        "is_editable_installation": false
+    },
+    "agent": {
+        "name": "daluo",
+        "import_path": "daluo_agent:DaluoAgent",
+        "model_name": "deepseek-flash",
+        "extra_kwargs": {
+            "no_rebuild": false,
+            "env_file": "/tmp/daluo-eval.env",
+            "model_name": "deepseek-flash"
+        }
+    },
+    "run_config": {
+        "log_level": "info",
+        "livestream": false,
+        "n_concurrent_trials": 1,
+        "n_attempts": 1,
+        "no_rebuild": false,
+        "cleanup": false,
+        "global_timeout_multiplier": 1.0,
+        "global_agent_timeout_sec": 900.0,
+        "global_test_timeout_sec": 600.0
+    },
+    "dataset": {
+        "name": null,
+        "version": null,
+        "local_path": "/tmp/tb-dataset",
+        "task_ids": [
+            "fix-pandas-version",
+            "csv-to-parquet",
+            "organization-json-generator"
+        ],
+        "registry_url": null,
+        "local_registry_path": null
+    },
+    "local_config": {
+        "output_path": ".scratch/bench-tb/runs",
+        "run_id": "daluo-batch2",
+        "upload_results": false
+    }
+}

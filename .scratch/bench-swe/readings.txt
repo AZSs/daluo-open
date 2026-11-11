@@ -1,0 +1,16 @@
+SWE-bench Lite 读数汇总（2026-11-11 16:56）
+
+instance                        verdict   baseline(F2P红/P2P绿)     after(F2P绿/P2P红)       turns agent_s
+------------------------------------------------------------------------------------------------------
+pallets__flask-5063             改对        2/2 · 54/54             2/2 · 0                   23   263.4
+psf__requests-3362              环境不通      0/1 · 0/75              -                          -     0.0
+pytest-dev__pytest-11143        改对        1/1 · 114/114           1/1 · 0                   32   259.6
+sphinx-doc__sphinx-11445        改对        2/2 · 8/8               2/2 · 0                   25   239.7
+sympy__sympy-12171              环境不通      0/1 · 0/8               -                          -     0.0
+
+依据：
+- pallets__flask-5063: F2P 全绿（2/2），P2P 无回归（耗时 345.5s）
+- psf__requests-3362: 基线不达标（F2P 红 0/1，P2P 绿 0/75）（耗时 43.2s）
+- pytest-dev__pytest-11143: F2P 全绿（1/1），P2P 无回归（耗时 327.6s）
+- sphinx-doc__sphinx-11445: F2P 全绿（2/2），P2P 无回归（耗时 354.9s）
+- sympy__sympy-12171: 基线不达标（F2P 红 0/1，P2P 绿 0/8）（耗时 113.9s）

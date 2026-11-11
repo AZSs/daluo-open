@@ -1,0 +1,12 @@
+n_files=1
+PYTEST_EXIT=4
+ImportError while loading conftest '/repo/tests/conftest.py'.
+tests/__init__.py:12: in <module>
+    from requests.packages import urllib3 as urllib3_bundle
+requests/__init__.py:64: in <module>
+    from . import utils
+requests/utils.py:28: in <module>
+    from .cookies import RequestsCookieJar, cookiejar_from_dict
+requests/cookies.py:164: in <module>
+    class RequestsCookieJar(cookielib.CookieJar, collections.MutableMapping):
+E   AttributeError: module 'collections' has no attribute 'MutableMapping'

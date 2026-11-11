@@ -1,0 +1,12 @@
+task: heterogeneous-dates
+run: daluo-batch1
+trial: heterogeneous-dates.1-of-1.daluo-batch1
+resolved: False
+failure_mode: unset
+turns: 6
+agent_elapsed_sec: 34.3
+tokens_in: 97391
+tokens_out: 3408
+daluo_subtype: success
+parser_results: {"test_avg_temp_file_exists": "passed", "test_avg_temp_file_format": "passed", "test_avg_temp_value": "failed"}
+trial_dir: .scratch/bench-tb/runs/daluo-batch1/heterogeneous-dates/heterogeneous-dates.1-of-1.daluo-batch1

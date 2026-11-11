@@ -92,6 +92,34 @@ interface 执行器 {
 |---|---|---|---|
 | 回归基线 | `本地执行器` | 同机（模型理论上可读） | 改完一件事，看同一任务的表现有没有变（可比性优先） |
 | 能力声明 | `SSH执行器` | **只在本地**，远端只有工作目录副本 | 「这个模型能做完这类任务」——要对得起这句话时用 |
+| 能力声明（第三档） | **容器化 benchmark** | 宿主侧；**容器里没有判据文件** | 同上，且这条路上「模型 cat 判据」的洞天然不存在（见下） |
+
+**第三档：容器化 benchmark（2026-11-11 实测通了）**。Terminal-Bench 与 SWE-bench 这两类 benchmark 的
+形态本身就是「任务在容器里跑、判据在容器外评」，比上面两档在**泄漏**这一点上更硬：容器里只有任务仓，
+`eval/suites/*.json`、`spec/`、`TODO.md` 都不在里面 —— 模型仍能 `find /`，但找到的是容器文件系统。
+
+- Terminal-Bench 0.2.18 + `terminal-bench-core==0.1.1`（80 任务），适配器与取证在 `.scratch/bench-tb/`；
+- SWE-bench Lite，每实例一个 `python:3.11-slim` 容器，执行器与取证在 `.scratch/bench-swe/`；
+- 凭证**不进容器磁盘**：宿主侧解析后作为 `exec_run(environment=...)` 传入，证据写盘前对网关主机名与
+  密钥做替换（实测复核：证据里 0 处供应商主机名、与网关 IP 无交集、无 `.env`）。
+
+**读数（如实，样本极小，不报通过率）**：
+- Terminal-Bench：7 条可读 ⇒ **4 解出 / 2 未解**（`heterogeneous-dates` 值算错、`organization-json-generator`
+  关系完整性失败）/ 1 安装失败（第一次 `agent_installation_failed`，修好复跑解出）；另 `fix-git` 是镜像
+  `setup.sh` 退出 128（环境不通，不计）。
+- SWE-bench Lite：5 个实例 ⇒ **3 改对**（flask / pytest / sphinx，F2P 全绿且 P2P 零回归）、2 环境不通
+  （`requests` 2.10 用 `collections.MutableMapping`，3.11 镜像 import 不了；`sympy` 基线 F2P 就没红）。
+
+**两处口径必须一起看，否则读反**：
+1. `csv-to-parquet` 是 `is_resolved=True` **且** `failure_mode=unknown_agent_error`（44 轮 / 777s / 138 万
+   prompt）⇒ 产物面判据全过、agent 进程报错。记「改对但有异常」，既不写成「环境不通」也不当作干净通过；
+   原因未查（那是 agent 侧异常，不是判据问题）。
+2. 超时口径两套**不可混用**：batch1 走任务自带 360s，同一条 `csv-to-parquet` 因此 parse_error；
+   batch2 显式 900s / 测试 600s 才 resolved。要横向比较先固定这套口径。
+
+**触发条件**（现在什么都不做）：①要报**通过率** ⇒ 先钉死超时口径 + 每任务重复 ≥3 次；
+②要做 `requests` 那种老依赖实例 ⇒ 加 py3.9 镜像；③要当**对外数字** ⇒ 换一台不共享本机磁盘的机器
+（容器已隔离进程与文件系统，但数据集与凭证仍在本机）。
 
 远端流程：`mkdir` → `rsync -az --delete` 上去 → `scp` 一份凭证（chmod 600）→ `mkdir` 临时区 →
 `ssh` 跑（**`TMPDIR` 指向临时区**）→ **无论成败** `rsync` 拉回（`--exclude` 凭证与临时区）→

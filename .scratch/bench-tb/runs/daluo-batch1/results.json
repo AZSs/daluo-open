@@ -1,0 +1,95 @@
+{
+    "id": "2a59c470-ba9f-493d-b2a1-0b56e5f0bcf5",
+    "results": [
+        {
+            "id": "5ff916ef-ee52-4bd7-8ef3-d93a9f21ff83",
+            "trial_name": "csv-to-parquet.1-of-1.daluo-batch1",
+            "task_id": "csv-to-parquet",
+            "instruction": "Convert the file '/app/data.csv' into a Parquet file named '/app/data.parquet'. The CSV file contains sample data with headers.",
+            "is_resolved": null,
+            "failure_mode": "parse_error",
+            "parser_results": null,
+            "recording_path": "daluo-batch1/csv-to-parquet/csv-to-parquet.1-of-1.daluo-batch1/sessions/agent.cast",
+            "total_input_tokens": 0,
+            "total_output_tokens": 0,
+            "trial_started_at": "2026-11-11T07:48:34.135424+00:00",
+            "trial_ended_at": "2026-11-11T08:01:07.275294+00:00",
+            "agent_started_at": "2026-11-11T07:50:45.641742+00:00",
+            "agent_ended_at": "2026-11-11T07:59:51.754671+00:00",
+            "test_started_at": "2026-11-11T07:59:55.136807+00:00",
+            "test_ended_at": "2026-11-11T08:00:55.433792+00:00"
+        },
+        {
+            "id": "57951871-8739-43c4-b261-f430da33ce39",
+            "trial_name": "fix-permissions.1-of-1.daluo-batch1",
+            "task_id": "fix-permissions",
+            "instruction": "A script called 'process_data.sh' in the current directory won't run. Figure out what's wrong and fix it so the script can run successfully.",
+            "is_resolved": true,
+            "failure_mode": "unset",
+            "parser_results": {
+                "test_script_permissions": "passed"
+            },
+            "recording_path": "daluo-batch1/fix-permissions/fix-permissions.1-of-1.daluo-batch1/sessions/agent.cast",
+            "total_input_tokens": 228992,
+            "total_output_tokens": 3855,
+            "trial_started_at": "2026-11-11T08:01:07.359753+00:00",
+            "trial_ended_at": "2026-11-11T08:05:19.071498+00:00",
+            "agent_started_at": "2026-11-11T08:01:15.643102+00:00",
+            "agent_ended_at": "2026-11-11T08:04:05.309815+00:00",
+            "test_started_at": "2026-11-11T08:04:08.576373+00:00",
+            "test_ended_at": "2026-11-11T08:05:07.980929+00:00"
+        },
+        {
+            "id": "fb021ab0-aae4-4650-9ea2-fb66261fbf16",
+            "trial_name": "heterogeneous-dates.1-of-1.daluo-batch1",
+            "task_id": "heterogeneous-dates",
+            "instruction": "I'm headed to San Francisco and need to know how much the temperature changes each day. \n\nUse the files `daily_temp_sf_high.csv` and `daily_temp_sf_low.csv` to calculate the average\ndifference between the daily high and daily low temperatures. Save this number in a \nfile called `avg_temp.txt`. This file should only contain the number you calculate.",
+            "is_resolved": false,
+            "failure_mode": "unset",
+            "parser_results": {
+                "test_avg_temp_file_exists": "passed",
+                "test_avg_temp_file_format": "passed",
+                "test_avg_temp_value": "failed"
+            },
+            "recording_path": "daluo-batch1/heterogeneous-dates/heterogeneous-dates.1-of-1.daluo-batch1/sessions/agent.cast",
+            "total_input_tokens": 97391,
+            "total_output_tokens": 3408,
+            "trial_started_at": "2026-11-11T08:05:19.077358+00:00",
+            "trial_ended_at": "2026-11-11T08:07:25.671634+00:00",
+            "agent_started_at": "2026-11-11T08:06:02.359928+00:00",
+            "agent_ended_at": "2026-11-11T08:06:55.447559+00:00",
+            "test_started_at": "2026-11-11T08:06:58.648919+00:00",
+            "test_ended_at": "2026-11-11T08:07:14.811638+00:00"
+        },
+        {
+            "id": "46449917-7a66-4e3d-89fd-ed55a711834b",
+            "trial_name": "fix-git.1-of-1.daluo-batch1",
+            "task_id": "fix-git",
+            "instruction": "I just made some changes to my personal site and checked out master, but now I can't find those changes. Please help me find them and merge them into master.",
+            "is_resolved": null,
+            "failure_mode": "unknown_agent_error",
+            "parser_results": null,
+            "recording_path": null,
+            "total_input_tokens": null,
+            "total_output_tokens": null,
+            "trial_started_at": null,
+            "trial_ended_at": null,
+            "agent_started_at": null,
+            "agent_ended_at": null,
+            "test_started_at": null,
+            "test_ended_at": null
+        }
+    ],
+    "pass_at_k": {},
+    "n_resolved": 1,
+    "n_unresolved": 3,
+    "resolved_ids": [
+        "fix-permissions"
+    ],
+    "unresolved_ids": [
+        "csv-to-parquet",
+        "heterogeneous-dates",
+        "fix-git"
+    ],
+    "accuracy": 0.25
+}

@@ -1,0 +1,28 @@
+{
+  "instance_id": "pallets__flask-5063",
+  "repo": "pallets/flask",
+  "verdict": "改对",
+  "evidence": "F2P 全绿（2/2），P2P 无回归",
+  "baseline": {
+    "files_sent": 1,
+    "f2p_total": 2,
+    "f2p_failed": 2,
+    "p2p_total": 54,
+    "p2p_passed": 54
+  },
+  "usage": {
+    "promptTokens": 785660,
+    "completionTokens": 18054,
+    "cachedTokens": 767744,
+    "reasoningTokens": 11481
+  },
+  "turns": 23,
+  "agent_duration_ms": 263450,
+  "after": {
+    "f2p_passed": 2,
+    "f2p_total": 2,
+    "p2p_failed": 0,
+    "p2p_total": 54
+  },
+  "elapsed_sec": 345.5
+}
