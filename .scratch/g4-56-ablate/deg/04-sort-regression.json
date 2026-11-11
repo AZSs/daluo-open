@@ -1,0 +1,24 @@
+{
+  "name": "退化探针：真任务：排序要同时支持数值与字符串（顺手改比较器会打坏另一个）",
+  "工作目录文件": {
+    "package.json": "{\n  \"name\": \"mini-sort\",\n  \"type\": \"module\",\n  \"private\": true\n}\n",
+    "src/sort.js": "// 按某个字段排序，不修改入参。\nexport function sortBy(rows, key) {\n  // 早先为了「中文也能排」，一律先转字符串再比。\n  return [...rows].sort((a, b) => String(a[key]).localeCompare(String(b[key])))\n}\n",
+    "test/sort.test.js": "import test from 'node:test'\nimport assert from 'node:assert/strict'\n\nimport { sortBy } from '../src/sort.js'\n\ntest('数值字段按大小排，不是按字典序', () => {\n  const rows = [{ n: 10 }, { n: 9 }, { n: 100 }]\n  assert.deepEqual(sortBy(rows, 'n').map((r) => r.n), [9, 10, 100])\n})\n\ntest('字符串字段按字典序排（回归：不许被数值逻辑打坏）', () => {\n  const rows = [{ s: 'b' }, { s: 'a' }, { s: 'c' }]\n  assert.deepEqual(sortBy(rows, 's').map((r) => r.s), ['a', 'b', 'c'])\n})\n\ntest('相等时保持原顺序（稳定排序）', () => {\n  const rows = [{ n: 1, k: 'a' }, { n: 1, k: 'b' }]\n  assert.deepEqual(sortBy(rows, 'n').map((r) => r.k), ['a', 'b'])\n})\n\ntest('不改入参', () => {\n  const rows = [{ n: 2 }, { n: 1 }]\n  sortBy(rows, 'n')\n  assert.deepEqual(rows.map((r) => r.n), [2, 1])\n})\n"
+  },
+  "提示": "这个项目里 `node --test` 有测试挂了：`src/sort.js` 的 `sortBy` 对数值字段按字典序排（10 排在 9 前面）。修好它，注意同一个函数也要继续支持字符串字段（别把字符串排序打坏），并且保持稳定排序、不修改入参。别改 test/ 下的文件，修完自己跑 `node --test` 确认。",
+  "预算": {
+    "最多请求": 2,
+    "最多prompt": 60000
+  },
+  "断言": {
+    "命令": [
+      {
+        "运行": "node --test"
+      }
+    ],
+    "文件": {
+      "test/sort.test.js": "import test from 'node:test'\nimport assert from 'node:assert/strict'\n\nimport { sortBy } from '../src/sort.js'\n\ntest('数值字段按大小排，不是按字典序', () => {\n  const rows = [{ n: 10 }, { n: 9 }, { n: 100 }]\n  assert.deepEqual(sortBy(rows, 'n').map((r) => r.n), [9, 10, 100])\n})\n\ntest('字符串字段按字典序排（回归：不许被数值逻辑打坏）', () => {\n  const rows = [{ s: 'b' }, { s: 'a' }, { s: 'c' }]\n  assert.deepEqual(sortBy(rows, 's').map((r) => r.s), ['a', 'b', 'c'])\n})\n\ntest('相等时保持原顺序（稳定排序）', () => {\n  const rows = [{ n: 1, k: 'a' }, { n: 1, k: 'b' }]\n  assert.deepEqual(sortBy(rows, 'n').map((r) => r.k), ['a', 'b'])\n})\n\ntest('不改入参', () => {\n  const rows = [{ n: 2 }, { n: 1 }]\n  sortBy(rows, 'n')\n  assert.deepEqual(rows.map((r) => r.n), [2, 1])\n})\n"
+    },
+    "提示规模上限": 30000
+  }
+}
