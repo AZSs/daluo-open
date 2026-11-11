@@ -34,7 +34,7 @@ import { pathToFileURL } from 'node:url'
 import { 跑用例集, 跑用例, type 用例结果 } from './eval/harness.ts'
 import { 本地执行器, SSH执行器, type 执行器 } from './eval/executor.ts'
 import { 读用例集 } from './eval/case.ts'
-import { 判分辨力, 汇总消融, 结论, type 判定, type 注入面 } from './eval/ablate.ts'
+import { 判分辨力, 汇总消融, 结论, 拼注入面, type 判定, type 注入面 } from './eval/ablate.ts'
 // 旋钮名从**产品那份**取（不在这里写死字符串）：名字改了消融要跟着红，而不是静默地
 // 设一个产品已经不认的变量、两组跑出一样的结果。
 import { 自动召回旋钮 } from '../packages/core/src/agent/auto-recall-knob.ts'
@@ -83,14 +83,7 @@ async function 跑消融(套件目录: string, 执行器实例: 执行器, 要JS
     const 开 = await 跑用例(用例, { 执行器: 执行器实例, 额外env: { [自动召回旋钮]: '1' } })
     const 关 = await 跑用例(用例, { 执行器: 执行器实例, 额外env: { [自动召回旋钮]: '0' } })
     // 两边都读到日志才算「有账」；缺一边就退回旧的三布尔判定，不拿缺账当「没注入」。
-    const 注入读数 =
-      开.注入的记忆 !== undefined && 关.注入的记忆 !== undefined
-        ? {
-            开组注入: 开.注入的记忆,
-            关组注入: 关.注入的记忆,
-            ...(用例.期望注入 !== undefined ? { 期望注入: 用例.期望注入 } : {}),
-          }
-        : undefined
+    const 注入读数 = 拼注入面(开, 关, 用例)
     const 判定 = 判分辨力(开.ok, 关.ok, 关.读过的记忆文件 === true, 注入读数)
     条s.push({ name: 用例.name, 开, 关, ...(注入读数 !== undefined ? { 注入面: 注入读数 } : {}), 判定 })
     if (!要JSON) process.stderr.write(`    ${开.ok ? '✓' : '✗'} 开 / ${关.ok ? '✓' : '✗'} 关 ⇒ ${判定.分辨力}\n`)
