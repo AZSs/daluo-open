@@ -1,0 +1,12 @@
+task: csv-to-parquet
+run: daluo-batch2
+trial: csv-to-parquet.1-of-1.daluo-batch2
+resolved: True
+failure_mode: unknown_agent_error
+turns: 44
+agent_elapsed_sec: 777.5
+tokens_in: 1384135
+tokens_out: 26980
+daluo_subtype: verification-missing
+parser_results: {"test_parquet_exists": "passed", "test_data_matches": "passed"}
+trial_dir: .scratch/bench-tb/runs/daluo-batch2/csv-to-parquet/csv-to-parquet.1-of-1.daluo-batch2

@@ -1,0 +1,3 @@
+APPLIED
+Checking patch tests/test_requests.py...
+Applied patch tests/test_requests.py cleanly.

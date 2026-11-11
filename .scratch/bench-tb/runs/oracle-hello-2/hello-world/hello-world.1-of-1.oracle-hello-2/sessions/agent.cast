@@ -1,0 +1,11 @@
+{"version": 2, "width": 160, "height": 40, "timestamp": 1794382936, "env": {"SHELL": "/bin/bash", "TERM": "tmux-256color"}}
+[0.003476, "o", "\u001b[?2004hroot@7e30b7162628:/app# "]
+[3.004288, "i", "clear\r"]
+[3.005584, "o", "clear\r\n\u001b[?2004l\r"]
+[3.006555, "o", "\u001b[H\u001b[J\u001b[3J"]
+[3.007645, "o", "\u001b[?2004hroot@7e30b7162628:/app# "]
+[3.327404, "i", "bash /oracle/solution.sh; tmux wait -S done\r"]
+[3.327872, "o", "bash /oracle/solution.sh; tmux wait -S done\r\n\u001b[?2004l\r"]
+[3.333155, "o", "\u001b[?2004hroot@7e30b7162628:/app# "]
+[26.617138, "i", "\u0004"]
+[26.617621, "o", "\u001b[?2004l\r\r\nexit\r\n"]

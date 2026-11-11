@@ -1,0 +1,26 @@
+Terminal-Bench 读数汇总（2026-11-11 16:49）
+
+任务                            run           resolved  failure_mode             turns agent_s   in_tok out_tok
+-------------------------------------------------------------------------------------------------------------
+hello-world                   daluo-hello   False     agent_installation_failed     -       -        0       0
+hello-world                   daluo-hello-2 True      unset                        4    12.3    58479     539
+hello-world                   oracle-hello-2True      unset                        -       -        0       0
+fix-permissions               daluo-batch1  True      unset                       14   147.5   228992    3855
+heterogeneous-dates           daluo-batch1  False     unset                        6    34.3    97391    3408
+csv-to-parquet                daluo-batch1  -         parse_error                 45   526.3        0       0
+csv-to-parquet                daluo-batch2  True      unknown_agent_error         44   777.5  1384135   26980
+fix-pandas-version            daluo-batch2  True      unset                       32   422.7   817392   15264
+organization-json-generator   daluo-batch2  False     unset                       13   278.9   276592    8489
+fix-git                       daluo-batch1  -         unknown_agent_error          -       -        0       0
+
+逐条解析器结果（task: passed/failed）：
+- hello-world [daluo-hello]: {"test_hello_file_exists": "failed", "test_hello_file_content": "failed"}
+- hello-world [daluo-hello-2]: {"test_hello_file_exists": "passed", "test_hello_file_content": "passed"}
+- hello-world [oracle-hello-2]: {"test_hello_file_exists": "passed", "test_hello_file_content": "passed"}
+- fix-permissions [daluo-batch1]: {"test_script_permissions": "passed"}
+- heterogeneous-dates [daluo-batch1]: {"test_avg_temp_file_exists": "passed", "test_avg_temp_file_format": "passed", "test_avg_temp_value": "failed"}
+- csv-to-parquet [daluo-batch1]: null
+- csv-to-parquet [daluo-batch2]: {"test_parquet_exists": "passed", "test_data_matches": "passed"}
+- fix-pandas-version [daluo-batch2]: {"test_pandas_version": "passed", "test_load_and_process_data": "passed", "test_analyze_customer_segments": "passed"}
+- organization-json-generator [daluo-batch2]: {"test_json_file_exists": "passed", "test_organization_structure": "passed", "test_statistics_calculations": "passed", "test_relationships_integrity": "failed"}
+- fix-git [daluo-batch1]: null

@@ -1,0 +1,3 @@
+APPLIED
+Checking patch tests/test_util_rst.py...
+Applied patch tests/test_util_rst.py cleanly.

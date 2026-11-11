@@ -1,0 +1,7 @@
+ M CHANGES.rst
+ M src/flask/cli.py
+?? .daluo/
+ CHANGES.rst      |  2 ++
+ src/flask/cli.py | 65 +++++++++++++++++++++++++++++++++-----------------------
+ 2 files changed, 41 insertions(+), 26 deletions(-)
+114 /tmp/model.diff

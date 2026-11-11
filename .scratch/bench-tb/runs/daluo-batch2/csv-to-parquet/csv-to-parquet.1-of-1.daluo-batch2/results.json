@@ -1,0 +1,21 @@
+{
+    "id": "c885187a-647a-430b-a554-e69637055246",
+    "trial_name": "csv-to-parquet.1-of-1.daluo-batch2",
+    "task_id": "csv-to-parquet",
+    "instruction": "Convert the file '/app/data.csv' into a Parquet file named '/app/data.parquet'. The CSV file contains sample data with headers.",
+    "is_resolved": true,
+    "failure_mode": "unknown_agent_error",
+    "parser_results": {
+        "test_parquet_exists": "passed",
+        "test_data_matches": "passed"
+    },
+    "recording_path": "daluo-batch2/csv-to-parquet/csv-to-parquet.1-of-1.daluo-batch2/sessions/agent.cast",
+    "total_input_tokens": 1384135,
+    "total_output_tokens": 26980,
+    "trial_started_at": "2026-11-11T08:17:34.231081+00:00",
+    "trial_ended_at": "2026-11-11T08:32:22.993825+00:00",
+    "agent_started_at": "2026-11-11T08:17:39.751820+00:00",
+    "agent_ended_at": "2026-11-11T08:30:57.501905+00:00",
+    "test_started_at": "2026-11-11T08:31:00.780103+00:00",
+    "test_ended_at": "2026-11-11T08:32:11.859305+00:00"
+}

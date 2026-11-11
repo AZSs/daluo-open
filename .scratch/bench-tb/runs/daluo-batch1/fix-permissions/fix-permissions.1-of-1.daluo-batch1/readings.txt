@@ -1,0 +1,12 @@
+task: fix-permissions
+run: daluo-batch1
+trial: fix-permissions.1-of-1.daluo-batch1
+resolved: True
+failure_mode: unset
+turns: 14
+agent_elapsed_sec: 147.5
+tokens_in: 228992
+tokens_out: 3855
+daluo_subtype: success
+parser_results: {"test_script_permissions": "passed"}
+trial_dir: .scratch/bench-tb/runs/daluo-batch1/fix-permissions/fix-permissions.1-of-1.daluo-batch1

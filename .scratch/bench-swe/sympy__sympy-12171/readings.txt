@@ -1,0 +1,14 @@
+{
+  "instance_id": "sympy__sympy-12171",
+  "repo": "sympy/sympy",
+  "verdict": "环境不通",
+  "evidence": "基线不达标（F2P 红 0/1，P2P 绿 0/8）",
+  "baseline": {
+    "files_sent": 9,
+    "f2p_total": 1,
+    "f2p_failed": 0,
+    "p2p_total": 8,
+    "p2p_passed": 0
+  },
+  "elapsed_sec": 113.9
+}

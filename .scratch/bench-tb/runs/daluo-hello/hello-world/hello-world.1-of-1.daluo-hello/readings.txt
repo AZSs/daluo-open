@@ -1,0 +1,12 @@
+task: hello-world
+run: daluo-hello
+trial: hello-world.1-of-1.daluo-hello
+resolved: False
+failure_mode: agent_installation_failed
+turns: 未知
+agent_elapsed_sec: 未知
+tokens_in: 未知
+tokens_out: 未知
+daluo_subtype: 未知
+parser_results: {"test_hello_file_exists": "failed", "test_hello_file_content": "failed"}
+trial_dir: .scratch/bench-tb/runs/daluo-hello/hello-world/hello-world.1-of-1.daluo-hello
