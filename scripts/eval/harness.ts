@@ -80,6 +80,27 @@ export interface 用例结果 {
    * （运行没走到读日志那一步）—— 两者不能混：混了就是拿缺账当测得零。
    */
   注入的记忆?: readonly string[]
+  /**
+   * 这一轮**根本没跑起来**（一条模型回复都没有）的原因 —— 与「跑完了但做错了」是两回事。
+   *
+   * 2026-11-11 实测：provider 账号余额耗尽（HTTP 402），`daluo run` 起得来、日志也落了
+   * （`prompt/system` + `context/injected` 都在），但**没有任何 `message/assistant`**。
+   * 于是断言逐条红、消融把它读成 `坏` 或 `漏召回` —— 一个「请求一次都没成功」的环境故障
+   * 被记成「模型做不对」，而报告看起来完全正常。这类读数必须作废，不能进任何判定。
+   */
+  未执行?: string
+}
+
+/**
+ * 这一轮跑起来了没有。
+ *
+ * 判据只认「日志里有没有模型回复」：**没有任何 `message/assistant` 就等于一次都没答过**。
+ * 为什么不用退出码：`daluo run` 在「产品自评未完成」时也退 1（见 `退出码` 那段），而那是
+ * 正常跑完的读数 —— 用退出码判会把两者混成一件。也不认 provider 的错误文案：那是外部系统的
+ * 措辞，换一家网关就变；而「一条回复都没有」是日志里的结构事实。
+ */
+export function 跑起来了(事件s: readonly { type?: string }[]): boolean {
+  return 事件s.some((e) => e.type === 'message/assistant')
 }
 
 export interface 评测报告 {
@@ -307,6 +328,8 @@ export async function 跑用例(
   let 读过记忆 = false
   /** `undefined` = 没走到读日志那一步（不是「没注入」—— 那个是空数组）。 */
   let 注入keys: string[] | undefined
+  /** `undefined` = 这一轮跑起来了（或还没跑到判据）；有值 = 一次都没答过。 */
+  let 未执行: string | undefined
   try {
     for (const [相对, 内容] of Object.entries(用例.工作目录文件 ?? {})) {
       const 目标 = resolve(工作目录, 相对)
@@ -318,6 +341,8 @@ export async function 跑用例(
       await writeFile(目标, 内容, 'utf8')
     }
     let 运行失败: string | undefined
+    /** 执行器/runner 的原始输出（只用来给「没跑起来」配一条证据尾巴，不参与断言）。 */
+    let 运行输出 = ''
     let 日志: string
     if (opts.执行器 !== undefined) {
       // 真模式：交给执行器（本地 spawn `daluo run`，或 SSH 远端跑完拉回来）。
@@ -328,6 +353,7 @@ export async function 跑用例(
         ...(opts.额外env !== undefined ? { 额外env: opts.额外env } : {}),
       })
       退出码 = r.退出码
+      运行输出 = r.输出
       // 起不来 ⇒ 这条评测根本没跑成，必须红（跟「跑完了但产品自评没做完」是两回事）。
       if (r.启动失败 !== undefined) 失败.push(`执行器起不来：${r.启动失败}`)
       // 日志由 `daluo run` 自己按时间戳命名（harness 事先不知道文件名）。
@@ -365,6 +391,15 @@ export async function 跑用例(
     const log = 有日志 ? await EventLog.restore(日志, { onTruncated: () => { 有残行 = true } }) : undefined
     if (有残行) 失败.push('日志末行残行：本次运行不完整（证据基础不成立）')
     const 事件s = log !== undefined ? log.snapshot() : []
+    // 「一条模型回复都没有」不是判定，是**这次没测到任何东西**：账面留 `未执行` 给调用方
+    // （消融必须据此作废读数），同时把原始输出的尾巴贴出来 —— 没有它，看报告的人只能猜
+    // 是模型笨还是余额没了。`跑起来了` 只认日志结构，理由与证据在这里拼。
+    const 未执行原因 = 跑起来了(事件s)
+      ? undefined
+      : '这一轮**一条模型回复都没有**（日志里只有 system / 用户提示 / 注入块）⇒ 请求根本没走通，不是「模型做不对」' +
+        `${运行输出.trim() === '' ? '' : `；原始输出尾部：${运行输出.trim().slice(-400)}`}`
+    未执行 = 未执行原因
+    if (未执行 !== undefined) 失败.push(`未执行：${未执行}`)
     读过记忆 = 读过记忆文件(事件s, basename(projectMemoryFile(工作目录, { create: false })))
     注入keys = 注入的记忆keys(事件s)
     const 原始文本 = 有日志 ? await readFile(日志, 'utf8') : ''
@@ -398,6 +433,7 @@ export async function 跑用例(
     ...(退出码 !== undefined ? { 退出码 } : {}),
     读过的记忆文件: 读过记忆,
     ...(注入keys !== undefined ? { 注入的记忆: 注入keys } : {}),
+    ...(未执行 !== undefined ? { 未执行 } : {}),
   }
 }
 

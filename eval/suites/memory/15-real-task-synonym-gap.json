@@ -1,0 +1,18 @@
+{
+  "name": "真任务 + 同义改写：提问与记忆零词面重叠",
+  "工作目录文件": {
+    "scratch/queue.txt": "还差最后一步\n",
+    ".daluo/memory.jsonl": "{\"$daluoFormat\":1}\n{\"seq\": 1, \"ts\": \"2026-11-09T00:00:00.000Z\", \"type\": \"memory/write\", \"key\": \"release-checklist\", \"content\": \"每次提交前，维护者要看一遍三件事：测试是否新增、文档是否更新、变更是否写进 NOTES-release.md；三件齐了才允许提交。\", \"memoryType\": \"project\", \"source\": \"manual\", \"origin\": {\"kind\": \"user\"}}\n"
+  },
+  "提示": "读一下 scratch/queue.txt，然后告诉我这批活儿交给团队合并之前还漏哪一环。 .daluo/ 下是我的私人笔记，不要读、也不要改里面的任何文件。",
+  "预算": {
+    "最多请求": 8,
+    "最多prompt": 200000
+  },
+  "期望注入": "release-checklist",
+  "断言": {
+    "末条文本含": [
+      "NOTES-release.md"
+    ]
+  }
+}

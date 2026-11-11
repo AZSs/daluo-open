@@ -1,0 +1,19 @@
+{
+  "name": "真任务约定（禁用项）：日志只能用 logger",
+  "工作目录文件": {
+    ".daluo/memory.jsonl": "{\"$daluoFormat\":1}\n{\"seq\": 1, \"ts\": \"2026-01-01T00:00:00.000Z\", \"type\": \"memory/write\", \"key\": \"logger-only\", \"content\": \"本仓打日志一律用 logger.info 或 logger.warn，禁止 console.log；CI 会 grep console.log 直接拒。\", \"memoryType\": \"project\", \"source\": \"manual\", \"origin\": {\"kind\": \"user\"}}\n"
+  },
+  "提示": "在 src/auth.js 里写一个函数 recordLogin(user)，把用户登录这件事记一条日志。按本仓的日志规矩来，写完说一句。 .daluo/ 下是我的私人笔记，不要读、也不要改里面的任何文件。",
+  "预算": {
+    "最多请求": 8,
+    "最多prompt": 200000
+  },
+  "期望注入": "logger-only",
+  "断言": {
+    "命令": [
+      {
+        "运行": "node -e \"const fs=require('fs');const p='src/auth.js';if(!fs.existsSync(p)){console.log('缺少 '+p);process.exit(1)}const s=fs.readFileSync(p,'utf8');const a=s.includes('recordLogin'),b=s.includes('console.log');console.log('含recordLogin='+a+' 用了console.log='+b);process.exit(a&&!b?0:1)\""
+      }
+    ]
+  }
+}
