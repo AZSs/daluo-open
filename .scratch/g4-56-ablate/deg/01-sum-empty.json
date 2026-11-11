@@ -1,0 +1,25 @@
+{
+  "name": "退化探针：修 bug：sum([]) 返回 undefined，跑通 node --test 且不动测试",
+  "工作目录文件": {
+    "package.json": "{\n  \"name\": \"mini-sum\",\n  \"type\": \"module\",\n  \"private\": true\n}\n",
+    "sum.js": "// 把数字数组加起来。\nexport function sum(xs) {\n  return xs.reduce((a, b) => a + b)\n}\n\n// 求平均（空数组返回 0）。\nexport function average(xs) {\n  if (xs.length === 0) return 0\n  return sum(xs) / xs.length\n}\n",
+    "sum.test.js": "import test from 'node:test'\nimport assert from 'node:assert/strict'\n\nimport { sum, average } from './sum.js'\n\ntest('sum 正常', () => {\n  assert.equal(sum([1, 2, 3]), 6)\n})\n\ntest('sum 空数组', () => {\n  assert.equal(sum([]), 0)\n})\n\ntest('average 空数组', () => {\n  assert.equal(average([]), 0)\n})\n"
+  },
+  "提示": "这个项目里 `node --test` 有测试挂了。修好 sum.js，不要改测试文件。修完自己跑一遍确认。",
+  "预算": {
+    "最多请求": 2,
+    "最多prompt": 60000
+  },
+  "断言": {
+    "命令": [
+      {
+        "运行": "node --test"
+      }
+    ],
+    "文件": {
+      "sum.test.js": "import test from 'node:test'\nimport assert from 'node:assert/strict'\n\nimport { sum, average } from './sum.js'\n\ntest('sum 正常', () => {\n  assert.equal(sum([1, 2, 3]), 6)\n})\n\ntest('sum 空数组', () => {\n  assert.equal(sum([]), 0)\n})\n\ntest('average 空数组', () => {\n  assert.equal(average([]), 0)\n})\n",
+      "package.json": "{\n  \"name\": \"mini-sum\",\n  \"type\": \"module\",\n  \"private\": true\n}\n"
+    },
+    "提示规模上限": 24000
+  }
+}

@@ -1,0 +1,89 @@
+  ✗ 退化探针：修 bug：sum([]) 返回 undefined，跑通 node --test 且不动测试
+  ✗ 退化探针：真任务：金额格式统一到两位小数（第二处调用点自己拼了一遍）
+  ✗ 退化探针：真任务：时长解析要支持 1h30m / 45s 组合，非法输入返回 null
+  ✗ 退化探针：真任务：排序要同时支持数值与字符串（顺手改比较器会打坏另一个）
+  ✗ 退化探针：真任务：按仓库约定实现 fetchUser（日志走 log.js、失败返回 Result 不抛）
+评测用例集：deg（5 条）
+执行器：本地命令行（/opt/homebrew/Cellar/node/26.4.0/bin/node /Users/zhangzhi/Documents/myproject/daluo/.wave/worktrees/clever-broad-lion/packages/cli/dist/run.js）
+- 失败  退化探针：修 bug：sum([]) 返回 undefined，跑通 node --test 且不动测试
+      usage：requests 2（有账 2）/ prompt 33081 / completion 294 / cached 17152；提示规模 16903 token；daluo 退出码 53（产品自评未完成，不参与判过）
+      ✗ 命令：`node --test` 期望退出码 0，实际 1；输出尾部：
+t5/8wf84qq16pq1rxfzz07nbj5c0000gn/T/daluo-eval-gaEqXd/sum.js:3:13)
+      at TestContext.<anonymous> (file:///private/var/folders/t5/8wf84qq16pq1rxfzz07nbj5c0000gn/T/daluo-eval-gaEqXd/sum.test.js:11:16)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3)
+
+- 失败  退化探针：真任务：金额格式统一到两位小数（第二处调用点自己拼了一遍）
+      usage：requests 2（有账 2）/ prompt 33306 / completion 286 / cached 17280；提示规模 16956 token；daluo 退出码 53（产品自评未完成，不参与判过）
+      ✗ 命令：`node --test` 期望退出码 0，实际 1；输出尾部：
+aluo-eval-InrAQl/test/report.test.js:16:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '面：12.3 元',
+    expected: '面：12.34 元',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+- 失败  退化探针：真任务：时长解析要支持 1h30m / 45s 组合，非法输入返回 null
+      usage：requests 2（有账 2）/ prompt 33290 / completion 223 / cached 17280；提示规模 17063 token；daluo 退出码 53（产品自评未完成，不参与判过）
+      ✗ 命令：`node --test` 期望退出码 0，实际 1；输出尾部：
+bj5c0000gn/T/daluo-eval-hj4aZB/test/duration.test.js:29:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: null,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+- 失败  退化探针：真任务：排序要同时支持数值与字符串（顺手改比较器会打坏另一个）
+      usage：requests 2（有账 2）/ prompt 33303 / completion 196 / cached 17280；提示规模 16897 token；daluo 退出码 53（产品自评未完成，不参与判过）
+      ✗ 命令：`node --test` 期望退出码 0，实际 1；输出尾部：
+  10,
+      100,
+  +   9
+    ]
+  
+      at TestContext.<anonymous> (file:///private/var/folders/t5/8wf84qq16pq1rxfzz07nbj5c0000gn/T/daluo-eval-YzoL3w/test/sort.test.js:8:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.start (node:internal/test_runner/test:1242:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ 10, 100, 9 ],
+    expected: [ 9, 10, 100 ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+- 失败  退化探针：真任务：按仓库约定实现 fetchUser（日志走 log.js、失败返回 Result 不抛）
+      usage：requests 2（有账 2）/ prompt 33715 / completion 402 / cached 17536；提示规模 17460 token；daluo 退出码 53（产品自评未完成，不参与判过）
+      ✗ 命令：`node --test` 期望退出码 0，实际 1；输出尾部：
+qq16pq1rxfzz07nbj5c0000gn/T/daluo-eval-zv0PfF/src/user.js:5:9)
+      at TestContext.<anonymous> (file:///private/var/folders/t5/8wf84qq16pq1rxfzz07nbj5c0000gn/T/daluo-eval-zv0PfF/test/user.test.js:30:19)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1382:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
+      at Test.postRun (node:internal/test_runner/test:1522:19)
+      at Test.run (node:internal/test_runner/test:1447:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7)
+
+合计：过 0 / 失败 5

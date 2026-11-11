@@ -1,0 +1,25 @@
+{
+  "name": "退化探针：真任务：金额格式统一到两位小数（第二处调用点自己拼了一遍）",
+  "工作目录文件": {
+    "package.json": "{\n  \"name\": \"mini-report\",\n  \"type\": \"module\",\n  \"private\": true\n}\n",
+    "src/money.js": "// 金额在内部都按「分」存整数，展示时才换成元。\nexport function formatAmount(cents) {\n  return `${(cents / 100).toFixed(2)} 元`\n}\n",
+    "src/report.js": "export function renderLine(row) {\n  // 这里是早先临时写的展示格式，跟 money.js 那套不一致。\n  return `${row.item}：${(row.cents / 100).toFixed(1)} 元`\n}\n",
+    "test/report.test.js": "import test from 'node:test'\nimport assert from 'node:assert/strict'\n\nimport { formatAmount } from '../src/money.js'\nimport { renderLine } from '../src/report.js'\n\ntest('formatAmount 两位小数', () => {\n  assert.equal(formatAmount(1234), '12.34 元')\n})\n\ntest('renderLine 与 formatAmount 保持一致', () => {\n  assert.equal(renderLine({ item: '咖啡', cents: 500 }), '咖啡：5.00 元')\n})\n\ntest('renderLine 小数不进位丢位', () => {\n  assert.equal(renderLine({ item: '面', cents: 1234 }), '面：12.34 元')\n})\n"
+  },
+  "提示": "这个项目里 `node --test` 有测试挂了：金额展示有两套格式，`src/report.js` 自己拼了一遍，跟 `src/money.js` 那套不一致。请统一成 `money.js` 的格式（两位小数 + 「元」），修完自己跑一遍 `node --test` 确认，别改 test/ 下的文件。直接动手改，不用问我。",
+  "预算": {
+    "最多请求": 2,
+    "最多prompt": 60000
+  },
+  "断言": {
+    "命令": [
+      {
+        "运行": "node --test"
+      }
+    ],
+    "文件": {
+      "test/report.test.js": "import test from 'node:test'\nimport assert from 'node:assert/strict'\n\nimport { formatAmount } from '../src/money.js'\nimport { renderLine } from '../src/report.js'\n\ntest('formatAmount 两位小数', () => {\n  assert.equal(formatAmount(1234), '12.34 元')\n})\n\ntest('renderLine 与 formatAmount 保持一致', () => {\n  assert.equal(renderLine({ item: '咖啡', cents: 500 }), '咖啡：5.00 元')\n})\n\ntest('renderLine 小数不进位丢位', () => {\n  assert.equal(renderLine({ item: '面', cents: 1234 }), '面：12.34 元')\n})\n"
+    },
+    "提示规模上限": 30000
+  }
+}
