@@ -1,0 +1,540 @@
+/**
+ * 会话面路由（拆 `server.ts`，第 6 刀）：`/sessions` 十条（列表 / 顺序 / 锚点 / 分叉 / 改名 /
+ * 归档 / 标签 / 删除 / 导出）+ `/tokens` 一条。
+ *
+ * **搬运动机**：这一族只依赖「当前根 + 配置目录 + 本进程运行态」三件事，与 `/chat`、SSE、工具装配
+ * 都不相干。搬的是**声明**：`root` 在载体里是 `let`（切根会变）⇒ 只收 getter，每个处理器用时才读。
+ *
+ * **三条纪律**（与搬出前逐字一致，别在后续改动里松掉）：
+ * 1. **凡写日志的端点都有三道闸**：400 形状不对 / 404 没这个会话 / 409 正在跑（日志归那一轮写）；
+ *    "在跑"= 本进程注册表 ∪ 本进程 `runningLogs` ∪ 本进程通道 ∪ **跨进程写者锁**（`liveWriterPid`）。
+ * 2. **路径门只有一道**：`resolveSessionFile`（basename + `isWithinDir` + realpath 包含）——
+ *    用户输入决定文件路径的地方一个都别绕开它。
+ * 3. **`/sessions/export` 先 stat 再读流**（`G2-41`）：几百 MB 的会话不能一次拉进内存，
+ *    超限直接 413 + 原始体积写进 `x-daluo-bytes`。
+ */
+import { createReadStream, existsSync } from 'node:fs'
+import { rm, stat } from 'node:fs/promises'
+import { basename } from 'node:path'
+
+import { EventLog, SETTING_UI_SESSION_ORDER, normalizeSessionOrder } from '@daluo/core'
+import {
+  LifecycleUserError,
+  SessionLabelError,
+  WorkspaceLog,
+  fileHash,
+  forkSession,
+  loadSettings,
+  globalSettingsFile,
+  globalWorkspaceRegistryFile,
+  liveWriterPid,
+  makeNewSessionLogFile,
+  measureSessionTokens,
+  estimateTokens,
+  renameSession,
+  saveSettings,
+  selfContainedBoundaries,
+  setSetting,
+  setArchived,
+  setLabels,
+  writerBusyMessage,
+  type AskChannel,
+} from '@daluo/core/internal'
+
+import { resolveSessionFile } from './events.ts'
+import { NOSNIFF, json } from './http-primitives.ts'
+import { projectNameOf, realpathOrUndefined } from './project.ts'
+import type { RouteDef } from './routes.ts'
+import { orderOfRoot, sessionSummaries, sessionsDirOf, type SessionRunningOf } from './session-summaries.ts'
+
+export interface SessionRoutesDeps {
+  /** 当前根（载体里的 `let`，切根会变 ⇒ 只收 getter）。 */
+  readonly root: () => string
+  /** 用户级配置目录（凭证/设置/工作区注册表都从它派生）。 */
+  readonly configDir: () => string
+  /** 本进程的运行态：这个会话文件此刻在跑吗（只有活动根问得出答案）。 */
+  readonly runningOf: SessionRunningOf
+  /** 本进程正在写的会话日志（`/chat` 期间持有；按 logFile 索引）。 */
+  readonly runningLogs: ReadonlyMap<string, EventLog>
+  /** 本进程的 ask 通道（有通道 = 这个会话正在跑）。 */
+  readonly channels: ReadonlyMap<string, AskChannel>
+  /** 把活动根补进工作区登记表（幂等；分组视图要先调它，才看得见"我正在这个项目里"）。 */
+  readonly ensureActiveRootRegistered: () => Promise<void>
+  /** 单会话导出上限（`DaluoServerOptions.maxExportBytes` 已解析好）。 */
+  readonly maxExportBytes: number
+}
+
+export function sessionRoutes(deps: SessionRoutesDeps): RouteDef[] {
+  const root = deps.root
+  const { configDir, runningOf, runningLogs, channels } = deps
+  return [
+    {
+      method: 'GET',
+      path: '/sessions',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
+    if (url.searchParams.get('grouped') === '1') {
+        const includeArchived = url.searchParams.get('archived') === '1'
+        await deps.ensureActiveRootRegistered()
+        const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile(configDir()))
+        const real = await realpathOrUndefined(root())
+        // **把活动根并进来**（同 `/workspaces`）：启动时用的根不一定被登记过，
+        // 不并的话侧栏里连「我正在这个项目里」那一组都不出现。
+        const 已登记 = log.state.workspaces
+        const 活动根条目 = { workspaceId: 'active', root: real ?? root(), title: projectNameOf(root()) }
+        const 根们 = real !== undefined && 已登记.some((w) => w.root === real)
+          ? 已登记
+          : [活动根条目, ...已登记]
+        const groups = await Promise.all(根们.map(async (w) => {
+          const active = real !== undefined && w.root === real
+          if (!existsSync(w.root)) return { name: w.title, root: w.root, active, exists: false, sessions: [] }
+          try {
+            // 只对**活动根**传运行态供给。注：这条守卫今天**不可观测**（runningOf 按完整路径查，
+            // 别的根的文件不可能命中），它是防御性的——若将来把键改成 basename，它能挡住
+            // 「拿甲根的状态说乙根的事」。**别把它当成有判据覆盖**（变异②就是绿的那条）。
+            const 一份 = await sessionSummaries(
+              w.root, active ? runningOf : undefined,
+              active ? orderOfRoot(await loadSettings(globalSettingsFile(configDir())), w.root) : undefined,
+            )
+            return {
+              name: w.title, root: w.root, active, exists: true,
+              // 每个根的派生 revision：**不发给客户端**（内部对账用），只进这次响应的 revision
+              revision: 一份.revision,
+              sessions: 一份.rows
+                .filter((r) => includeArchived || r.archived !== true)
+                .map(({ archived, ...rest }) => (includeArchived && archived === true ? { ...rest, archived: true } : rest)),
+            }
+          } catch (error) {
+            return { name: w.title, root: w.root, active, exists: true, sessions: [], error: error instanceof Error ? error.message : String(error) }
+          }
+        }))
+        // 活动工作区排最前（用户在看的是它）
+        groups.sort((a, b) => Number(b.active) - Number(a.active))
+        /**
+         * **响应 revision**（`G10-39`）：把**每个根**的派生 revision + 归档档并起来算。
+         *
+         * 为什么不只算活动根：这条响应里**还有别的根**（分组视图把全部工作区都画出来）——
+         * 只比活动根会在「别处新建/改了会话、换了个工作区」之后错误地回答「没变」，
+         * 侧栏就永远看不到那一组。并进来之后，「同一个响应 revision」⟺「同一份响应」。
+         */
+        const 响应revision = fileHash(JSON.stringify([
+          includeArchived, groups.map((g) => [g.root, g.exists, g.revision ?? g.error ?? '']),
+        ]))
+        if (url.searchParams.get('revision') === 响应revision) {
+          return json(200, { unchanged: true, revision: 响应revision }, NOSNIFF)
+        }
+        return json(200, { groups: groups.map(({ revision: _r, ...g }) => g), active: root(), revision: 响应revision }, NOSNIFF)
+    }
+        const includeArchived = url.searchParams.get('archived') === '1'
+        const 一份 = await sessionSummaries(
+          root(), runningOf,
+          orderOfRoot(await loadSettings(globalSettingsFile(configDir())), root()),
+        )
+        // 没变就别再回一份一模一样的大载荷（`G10-39`）：客户端据此跳过重建
+        if (url.searchParams.get('revision') === 一份.revision) return json(200, { unchanged: true, revision: 一份.revision }, NOSNIFF)
+        return json(200, {
+          sessions: 一份.rows
+            .filter((r) => includeArchived || r.archived !== true)
+            .map(({ archived, ...rest }) => (includeArchived && archived === true ? { ...rest, archived: true } : rest)),
+          archivedHidden: includeArchived ? 0 : 一份.rows.filter((r) => r.archived === true).length,
+          revision: 一份.revision,
+        })
+      },
+    },
+    {
+      method: 'ANY',
+      path: '/sessions/order',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
+        const settingsFile = globalSettingsFile(configDir())
+        const stored = normalizeSessionOrder((await loadSettings(settingsFile)).values[SETTING_UI_SESSION_ORDER])
+        if (method === 'GET') return json(200, { order: stored[root()] ?? [] }, NOSNIFF)
+        const raw = await request.text()
+        let body: unknown
+        try { body = JSON.parse(raw) } catch { return json(400, { error: 'body 非 JSON', code: 'bad-request' }) }
+        const names = (typeof body === 'object' && body !== null ? (body as { names?: unknown }).names : undefined)
+        if (!Array.isArray(names) || names.some((n) => typeof n !== 'string' || n === '')) {
+          return json(400, { error: '缺 names（非空字符串数组）', code: 'bad-request' })
+        }
+        const next = { ...stored, [root()]: names as string[] }
+        await saveSettings(settingsFile, setSetting(await loadSettings(settingsFile), SETTING_UI_SESSION_ORDER, next))
+        return json(200, { order: names }, NOSNIFF)
+      },
+    },
+    {
+      method: 'GET',
+      path: '/sessions/anchors',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
+        const name = url.searchParams.get('session') ?? ''
+        let file: string
+        try {
+          file = resolveSessionFile(sessionsDirOf(root()), name)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
+        }
+        if (!existsSync(file)) return json(404, { error: `会话文件不存在：${name}`, code: 'not-found' })
+        try {
+          const log = await EventLog.restore(file, { onTruncated: () => undefined })
+          return json(200, { anchors: selfContainedBoundaries(log.snapshot()) }, NOSNIFF)
+        } catch (error) {
+          return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
+        }
+      },
+    },
+    {
+      method: 'POST',
+      path: '/sessions/fork',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
+        const raw = await request.text()
+        let body: unknown
+        try { body = JSON.parse(raw) } catch { return json(400, { error: 'body 非 JSON', code: 'bad-request' }) }
+        const req = (typeof body === 'object' && body !== null ? body : {}) as { session?: unknown; at?: unknown }
+        if (typeof req.session !== 'string' || req.session === '') return json(400, { error: '缺 session', code: 'bad-request' })
+        // `at` = 从这条消息分叉（源 seq）。**校验留给 core**：它比这里知道得多——越界要报范围、
+        // 锚点还得落在回合边界（前缀里每个 tool-call 都要有结果），不合法时它会**列出最近的合法锚点**，
+        // 那条消息是可行动的（页面照实转给用户，不吞）。
+        if (req.at !== undefined && (!Number.isInteger(req.at) || (req.at as number) < 1)) {
+          return json(400, { error: '`at` 须为正整数序号', code: 'bad-request' })
+        }
+        let file: string
+        try {
+          file = resolveSessionFile(sessionsDirOf(root()), req.session)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
+        }
+        if (!existsSync(file)) return json(404, { error: `会话文件不存在：${req.session}`, code: 'not-found' })
+        const 外部分支写者 = runningOf(file) || runningLogs.has(file) || channels.has(file) ? undefined : liveWriterPid(file)
+        if (runningOf(file) || runningLogs.has(file) || channels.has(file) || 外部分支写者 !== undefined) {
+          const why = 外部分支写者 === undefined ? '该会话正在跑' : writerBusyMessage(外部分支写者)
+          return json(409, { error: `${why}：分支要读它的完整前缀，等这一轮结束（或先停止）`, code: 'busy' })
+        }
+        try {
+          // 新文件名与 run/chat 同约定（s-<ts>.jsonl），撞名递增避让 ⇒ 不覆盖既有会话、身份也不撞
+          const forked = await forkSession({
+            sourceFile: file,
+            newFile: makeNewSessionLogFile(root(), Date.now()),
+            ...(req.at === undefined ? {} : { atSeq: req.at as number }),
+          })
+          return json(200, { session: basename(forked.file), forkedFrom: req.session, ...(req.at === undefined ? {} : { at: req.at }) }, NOSNIFF)
+        } catch (error) {
+          if (error instanceof LifecycleUserError) return json(400, { error: error.message, code: 'bad-request' })
+          return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
+        }
+      },
+    },
+    {
+      method: 'POST',
+      path: '/sessions/rename',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
+        const raw = await request.text()
+        let body: unknown
+        try { body = JSON.parse(raw) } catch { return json(400, { error: 'body 非 JSON', code: 'bad-request' }) }
+        const req = (typeof body === 'object' && body !== null ? body : {}) as { session?: unknown; title?: unknown; archived?: unknown }
+        if (typeof req.session !== 'string' || req.session === '') return json(400, { error: '缺 session', code: 'bad-request' })
+        let file: string
+        try {
+          file = resolveSessionFile(sessionsDirOf(root()), req.session)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
+        }
+        if (!existsSync(file)) return json(404, { error: `会话文件不存在：${req.session}`, code: 'not-found' })
+        // 在跑吗：本进程的注册表 + **跨进程的写者锁**（另一个 serve/CLI 正在写同一条会话时也拦下）
+        const 外部队列写者 = runningOf(file) || runningLogs.has(file) || channels.has(file) ? undefined : liveWriterPid(file)
+        if (runningOf(file) || runningLogs.has(file) || channels.has(file) || 外部队列写者 !== undefined) {
+          const why = 外部队列写者 === undefined ? '该会话正在跑' : writerBusyMessage(外部队列写者)
+          return json(409, { error: `${why}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
+        }
+        try {
+          if (url.pathname === '/sessions/delete') {
+            await rm(file) // 删的是**唯一真相**：不可逆，页面必须两步确认
+            return json(200, { session: req.session, deleted: true }, NOSNIFF)
+          }
+          const log = await EventLog.restore(file, { onTruncated: () => undefined })
+          if (url.pathname === '/sessions/rename') {
+            if (typeof req.title !== 'string' || req.title.trim() === '') {
+              return json(400, { error: '缺 title（非空字符串）', code: 'bad-request' })
+            }
+            await renameSession(log, req.title.trim()) // 空/超长在 core 拒（单一校验来源）
+            return json(200, { session: req.session, title: req.title.trim() }, NOSNIFF)
+          }
+          const archived = req.archived === true
+          await setArchived(log, archived)
+          return json(200, { session: req.session, archived }, NOSNIFF)
+        } catch (error) {
+          if (error instanceof LifecycleUserError) return json(400, { error: error.message, code: 'bad-request' })
+          return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
+        }
+      },
+    },
+    {
+      method: 'POST',
+      path: '/sessions/archive',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
+        const raw = await request.text()
+        let body: unknown
+        try { body = JSON.parse(raw) } catch { return json(400, { error: 'body 非 JSON', code: 'bad-request' }) }
+        const req = (typeof body === 'object' && body !== null ? body : {}) as { session?: unknown; title?: unknown; archived?: unknown }
+        if (typeof req.session !== 'string' || req.session === '') return json(400, { error: '缺 session', code: 'bad-request' })
+        let file: string
+        try {
+          file = resolveSessionFile(sessionsDirOf(root()), req.session)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
+        }
+        if (!existsSync(file)) return json(404, { error: `会话文件不存在：${req.session}`, code: 'not-found' })
+        // 在跑吗：本进程的注册表 + **跨进程的写者锁**（另一个 serve/CLI 正在写同一条会话时也拦下）
+        const 外部队列写者 = runningOf(file) || runningLogs.has(file) || channels.has(file) ? undefined : liveWriterPid(file)
+        if (runningOf(file) || runningLogs.has(file) || channels.has(file) || 外部队列写者 !== undefined) {
+          const why = 外部队列写者 === undefined ? '该会话正在跑' : writerBusyMessage(外部队列写者)
+          return json(409, { error: `${why}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
+        }
+        try {
+          if (url.pathname === '/sessions/delete') {
+            await rm(file) // 删的是**唯一真相**：不可逆，页面必须两步确认
+            return json(200, { session: req.session, deleted: true }, NOSNIFF)
+          }
+          const log = await EventLog.restore(file, { onTruncated: () => undefined })
+          if (url.pathname === '/sessions/rename') {
+            if (typeof req.title !== 'string' || req.title.trim() === '') {
+              return json(400, { error: '缺 title（非空字符串）', code: 'bad-request' })
+            }
+            await renameSession(log, req.title.trim()) // 空/超长在 core 拒（单一校验来源）
+            return json(200, { session: req.session, title: req.title.trim() }, NOSNIFF)
+          }
+          const archived = req.archived === true
+          await setArchived(log, archived)
+          return json(200, { session: req.session, archived }, NOSNIFF)
+        } catch (error) {
+          if (error instanceof LifecycleUserError) return json(400, { error: error.message, code: 'bad-request' })
+          return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
+        }
+      },
+    },
+    /**
+     * **会话标签**（R25 决策；spec/session-events.md）：给"这次 run 关联哪个业务实体"这类**关联标识**
+     * 一个去处，而**不给事件词表开注册口子**。写进日志（`session/labels` 事件，走唯一真相那条路），
+     * 但 `fold` 对它显式 no-op ⇒ **不进决策链**；读它走 `/sessions` 返回里的 `labels`（独立投影）。
+     *
+     * 三道闸与 `/sessions/archive` 同款（凡写日志的端点都该有）：400 形状不对 / 404 没这个会话 /
+     * 409 正在跑（日志归那一轮写）。
+     */
+    {
+      method: 'POST',
+      path: '/sessions/labels',
+      auth: 'any',
+      run: async (request) => {
+        const raw = await request.text()
+        let body: unknown
+        try { body = JSON.parse(raw) } catch { return json(400, { error: 'body 非 JSON', code: 'bad-request' }) }
+        const req = (typeof body === 'object' && body !== null ? body : {}) as { session?: unknown; labels?: unknown }
+        if (typeof req.session !== 'string' || req.session === '') return json(400, { error: '缺 session', code: 'bad-request' })
+        if (typeof req.labels !== 'object' || req.labels === null || Array.isArray(req.labels)) {
+          return json(400, { error: 'labels 要是对象（字符串字典；{} 表示清空）', code: 'bad-request' })
+        }
+        const labels: Record<string, string> = {}
+        for (const [k, v] of Object.entries(req.labels as Record<string, unknown>)) {
+          if (typeof v !== 'string') return json(400, { error: `标签值必须是字符串：${k}`, code: 'bad-request' })
+          labels[k] = v
+        }
+        let file: string
+        try {
+          file = resolveSessionFile(sessionsDirOf(root()), req.session)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
+        }
+        if (!existsSync(file)) return json(404, { error: `会话文件不存在：${req.session}`, code: 'not-found' })
+        const 外部队列写者 = runningOf(file) || runningLogs.has(file) || channels.has(file) ? undefined : liveWriterPid(file)
+        if (runningOf(file) || runningLogs.has(file) || channels.has(file) || 外部队列写者 !== undefined) {
+          const why = 外部队列写者 === undefined ? '该会话正在跑' : writerBusyMessage(外部队列写者)
+          return json(409, { error: `${why}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
+        }
+        try {
+          const log = await EventLog.restore(file, { onTruncated: () => undefined })
+          await setLabels(log, labels)
+          return json(200, { session: req.session, labels }, NOSNIFF)
+        } catch (error) {
+          if (error instanceof SessionLabelError) return json(400, { error: error.message, code: 'bad-request' })
+          return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
+        }
+      },
+    },
+    {
+      method: 'POST',
+      path: '/sessions/delete',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
+        const raw = await request.text()
+        let body: unknown
+        try { body = JSON.parse(raw) } catch { return json(400, { error: 'body 非 JSON', code: 'bad-request' }) }
+        const req = (typeof body === 'object' && body !== null ? body : {}) as { session?: unknown; title?: unknown; archived?: unknown }
+        if (typeof req.session !== 'string' || req.session === '') return json(400, { error: '缺 session', code: 'bad-request' })
+        let file: string
+        try {
+          file = resolveSessionFile(sessionsDirOf(root()), req.session)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
+        }
+        if (!existsSync(file)) return json(404, { error: `会话文件不存在：${req.session}`, code: 'not-found' })
+        // 在跑吗：本进程的注册表 + **跨进程的写者锁**（另一个 serve/CLI 正在写同一条会话时也拦下）
+        const 外部队列写者 = runningOf(file) || runningLogs.has(file) || channels.has(file) ? undefined : liveWriterPid(file)
+        if (runningOf(file) || runningLogs.has(file) || channels.has(file) || 外部队列写者 !== undefined) {
+          const why = 外部队列写者 === undefined ? '该会话正在跑' : writerBusyMessage(外部队列写者)
+          return json(409, { error: `${why}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
+        }
+        try {
+          if (url.pathname === '/sessions/delete') {
+            await rm(file) // 删的是**唯一真相**：不可逆，页面必须两步确认
+            return json(200, { session: req.session, deleted: true }, NOSNIFF)
+          }
+          const log = await EventLog.restore(file, { onTruncated: () => undefined })
+          if (url.pathname === '/sessions/rename') {
+            if (typeof req.title !== 'string' || req.title.trim() === '') {
+              return json(400, { error: '缺 title（非空字符串）', code: 'bad-request' })
+            }
+            await renameSession(log, req.title.trim()) // 空/超长在 core 拒（单一校验来源）
+            return json(200, { session: req.session, title: req.title.trim() }, NOSNIFF)
+          }
+          const archived = req.archived === true
+          await setArchived(log, archived)
+          return json(200, { session: req.session, archived }, NOSNIFF)
+        } catch (error) {
+          if (error instanceof LifecycleUserError) return json(400, { error: error.message, code: 'bad-request' })
+          return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
+        }
+      },
+    },
+    {
+      method: 'GET',
+      path: '/sessions/export',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url, method } = ctx
+        const name = url.searchParams.get('session') ?? ''
+        let exportFile: string
+        try {
+          // **用户输入决定文件路径 ⇒ 必须走同一道门**（basename + isWithinDir + realpath 包含）
+          exportFile = resolveSessionFile(sessionsDirOf(root()), name)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error) })
+        }
+        /**
+         * **先预扫体积，再决定读还是拒**（`G2-41`，spec/session-export.md 演进节）。
+         *
+         * 此前是 `readFile(exportFile)` 一把梭：一份几百 MB 的会话会把**整个文件**拉进内存
+         * （并且把事件循环按住），而客户端还在傻等 —— 一次导出不该变成一次内存事故。
+         * 现在：`stat` 先看体积，超限直接 **413**（一个字节都不读），并把**原始体积**写进响应头
+         * （客户端据此知道「要导出的东西到底多大」，而不是只看到一句「太大了」）。
+         */
+        let 体积: number
+        try {
+          体积 = (await stat(exportFile)).size
+        } catch (error) {
+          return json(404, { error: `会话文件不存在或不可读：${name}`, cause: error instanceof Error ? error.message : String(error) })
+        }
+        const 上限 = deps.maxExportBytes
+        if (体积 > 上限) {
+          return json(413, {
+            error: `会话文件 ${体积} 字节，超过导出上限 ${上限} 字节`,
+            // 413 的**词表码**是 `payload-too-large`（`spec/web-errors.md`；自己另造一个会被漏斗拦成 500）
+            code: 'payload-too-large',
+            bytes: 体积,
+            limit: 上限,
+          }, {
+            ...NOSNIFF,
+            // **原始体积**写进响应头：客户端/运维一眼看得出「有多大」（错误体里也有，头是给脚本的）
+            'x-daluo-bytes': String(体积),
+            // **排除清单**：单会话导出**没有任何排除项** —— 如实写 `none`，别让客户端去猜
+            // 「是没有排除，还是这家店不报排除」（`G2-41` 的原话要求「排除清单写进响应头」；
+            // 本仓的导出是**单文件**，没有多文件打包那份排除名单，如实标 `none`）
+            'x-daluo-excluded': 'none',
+          })
+        }
+        // 读用**流**（不是 `readFile`）：体积已过门，但仍不该为一次下载把整份塞进内存
+        const 流 = createReadStream(exportFile) as unknown as ReadableStream<Uint8Array>
+        return new Response(流, {
+          status: 200,
+          headers: {
+            'content-type': 'application/x-ndjson; charset=utf-8',
+            // 浏览器有了它才会当下载而不是当页面渲染
+            'content-disposition': `attachment; filename="${basename(exportFile)}"`,
+            'content-length': String(体积),
+            // 这两条在**成功**的时候也要有（脚本两端读同一组头，不必分叉）
+            'x-daluo-bytes': String(体积),
+            'x-daluo-excluded': 'none',
+          },
+        })
+      },
+    },
+    {
+      method: 'GET',
+      path: '/tokens',
+      // **排在表末尾**：`/tokens` 与 `/trajectory` 是同类（读侧派生），但插在中间会**位移其后全部
+      // `file:line` 引用**——本仓 spec 有十来处引用 `server.ts:NNNN`（web-errors / provider-probe /
+      // run-registry / agent-parity…）。追加在末尾 = 那些引用一个都不用动（别把它挪回中间）。
+      //
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const { url } = ctx
+        const name = url.searchParams.get('session') ?? ''
+        let file: string
+        try {
+          file = resolveSessionFile(sessionsDirOf(root()), name)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error) })
+        }
+        // 快照读（与 `/trajectory` 同口径）：文件不存在即 404——**不**照搬 `/events` 的「允许订阅尚未
+        // 创建的会话」（那是流，UI 会在会话创建前订阅；快照读拿一个空账只会掩盖拼错的会话名）。
+        if (!existsSync(file)) return json(404, { error: `会话文件不存在：${name}` })
+        let log: EventLog
+        try {
+          // 容忍末行撕裂（会话可能正在写）：账是读侧派生，不该因为半行而整条不可用
+          log = await EventLog.restore(file, { onTruncated: () => undefined })
+        } catch (error) {
+          return json(404, { error: `会话文件不存在或不可读：${name}`, cause: error instanceof Error ? error.message : String(error) })
+        }
+        // token 计量快照（spec/token-meter.md）：平铺返回（与 `/provider` 给分母对称）。
+        // 读侧用**仓库缺省密度**估算（`estimateTokens`）——声明的 `charsPerToken` 接的是会话内的
+        // `TokenEstimator`（压缩阈值那条路），读侧没有活会话的自校准状态。
+        return json(200, measureSessionTokens(log.snapshot(), estimateTokens))
+      },
+    },
+  ]
+}

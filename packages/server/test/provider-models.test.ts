@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { LlmClient } from '@daluo/core'
 import { configFilePath, saveUserConfig } from '@daluo/core/internal'
 import { createDaluoServer } from '../src/server.ts'
+import { 载体实现源 } from './carrier-source.ts'
 
 /**
  * 模型设置页的服务端面（spec/web-ui.md 决策 64，2026-09-19 用户指定参考图）。
@@ -252,14 +253,14 @@ describe('每模型窗口真的驱动压缩（本片最承重的一条）', () =
 
   it('★ 接线：run 装配处用**它**算预算（不是装配时那份常量）', async () => {
     // 纯函数对了，还得真的接在跑的那条路上——否则「模型级窗口」只是个算得出来却没人用的数。
-    const src = await readFile(join(import.meta.dirname, '..', 'src', 'server.ts'), 'utf8')
+    const src = 载体实现源()
     // 形状（供方配置先取一次、再按**会话当前模型**算）在 2026-10-14 的 `G5-57` 里改过一处：
     // 那次把 `await activeProviderCfg()` 提成局部 `提供方`（子运行也要用同一份），**判据的意图不变** ——
     // 仍然钉「算预算用的是会话当前模型，而不是装配期那份常量」。
-    expect(src, '按模型算预算').toMatch(/compactBudgetForModel\([^)]*chosenModel, compact, process\.env\)/)
+    expect(src, '按模型算预算').toMatch(/compactBudgetForModel\([^)]*chosenModel, (?:deps\.)?compact, process\.env\)/)
     // 且这个结果**真的喂给了 runner**（改前是那个装配期常量 compact）
     expect(src, '喂给 runner 的是按模型算出来的那份').toContain('compact: 本run预算,')
-    expect(src, '会话当前模型就在同一处解析（两行之内）').toMatch(/const \{ model: chosenModel \} = await modelFor\(logFile\)[\s\S]{0,600}compactBudgetForModel/)
+    expect(src, '会话当前模型就在同一处解析（两行之内）').toMatch(/const \{ model: chosenModel \} = await (?:deps\.)?modelFor\(logFile\)[\s\S]{0,600}compactBudgetForModel/)
   })
 
   it('★ 落盘：模型级与提供方级各存各的（互不覆盖）', async () => {

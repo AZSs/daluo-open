@@ -126,10 +126,10 @@ export const WRITE_SITES: readonly WriteSite[] = [
     why: '写终端会话的 shell rc（用户可见的配置件）：失败该由终端会话如实报错，它不是可丢弃的旁路缓存。',
   },
   {
-    file: 'packages/server/src/server.ts',
+    file: 'packages/server/src/input-routes.ts',
     role: 'user-file',
     sites: 1,
-    why: '上传接口把用户上传的字节**原样落盘**到工作区：失败必须回 HTTP 错误，不许静默吞掉一次上传。',
+    why: '上传接口（`POST /upload`）把用户上传的字节**原样落盘**到工作区：失败必须回 HTTP 错误，不许静默吞掉一次上传。**为什么落在这个文件名下**：输入面六条路由从 `server.ts` 拆到本模块（源码预算），写盘点跟着文件走——拆文件不等于拆掉登记。',
   },
   // eval harness（2026-11-05 起在 scripts/eval/）曾在此注册：它搬出第一方包 src 后，
   // 与其它仓级脚本同分类，不入本表（扫描面 = 第一方包，spec/side-channel-fail-safe.md）。

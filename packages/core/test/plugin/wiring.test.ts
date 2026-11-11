@@ -14,13 +14,18 @@ import { describe, expect, it } from 'vitest'
  */
 
 const ROOT = process.cwd()
-const CARRIERS = ['packages/cli/src/cli-shared.ts', 'packages/cli/src/mcp.ts', 'packages/server/src/server.ts']
+/**
+ * **2026-11 拆 `server.ts` 第 23 刀**：web 载体的决策点装配整体搬进了 `tool-assembly.ts`
+ * （纯搬运）。受检面跟着实现走——只读 `server.ts` 的话，这段装配搬走就变成假绿
+ * （那里再也不会出现这些特征串），所以钉的是**实现搬去的那份文件**。
+ */
+const CARRIERS = ['packages/cli/src/cli-shared.ts', 'packages/cli/src/mcp.ts', 'packages/server/src/tool-assembly.ts']
 
 /**
  * 工具面的合并同样只该有一份判定（`spec/plugin-tools.md` 决策 4）：撞名检查靠 `mergeTools`，
  * 载体不许自己拼工具表（自己拼就会漏掉撞名判定 ⇒ 插件工具悄悄覆盖内置工具 = 绕过安全面的正门）。
  */
-const TOOL_CARRIERS = ['packages/cli/src/cli-shared.ts', 'packages/cli/src/mcp.ts', 'packages/server/src/server.ts']
+const TOOL_CARRIERS = ['packages/cli/src/cli-shared.ts', 'packages/cli/src/mcp.ts', 'packages/server/src/tool-assembly.ts']
 
 /** 手写挂载的**特征串**：出现即说明这个入口又自己接了一遍决策点面。 */
 const HAND_WIRING = ['createPolicy(', 'createGuardianListener(', 'applyPostExecuteDiag(', 'applyDefaultPolicy(']

@@ -29,7 +29,9 @@ const ENTRIES: { name: string; files: string[] }[] = [
   { name: 'tui', files: [join(cliSrc, 'tui', 'tui.ts'), join(cliSrc, 'tui', 'session.ts')] },
   { name: 'chat', files: [join(cliSrc, 'chat.ts')] },
   { name: 'mcp-agent', files: [join(cliSrc, 'mcp-agent.ts')] },
-  { name: 'server', files: [join(serverSrc, 'server.ts')] },
+  // **2026-11 拆 `server.ts` 第 22 刀**：`/chat` 的 run 装配（`onIgnored` / `onInterruptedTurn` /
+  // `planMode` 的消费处）搬去了 `chat-routes.ts` —— 纯搬运，受检面跟着加到这两份。
+  { name: 'server', files: [join(serverSrc, 'server.ts'), join(serverSrc, 'chat-routes.ts')] },
 ]
 
 /** 一个入口的全部源码（多文件拼起来看）。 */
@@ -76,7 +78,7 @@ describe('产品入口：计划模式档不得缺席', () => {
       const code = readFileSync(join(cliSrc, f), 'utf8')
       expect(code, `${f} 未接线 planMode`).toMatch(/planMode/)
     }
-    const server = readFileSync(join(serverSrc, 'server.ts'), 'utf8')
+    const server = 入口源码([join(serverSrc, 'server.ts'), join(serverSrc, 'chat-routes.ts')])
     expect(server).toMatch(/planMode/)
   })
 

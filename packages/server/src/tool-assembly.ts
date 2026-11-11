@@ -1,0 +1,422 @@
+/**
+ * 工具桥（拆 `server.ts` 第 23 刀）：**工具装配 / 模型选择 / 决策点装配 / 技能 / 静态响应**。
+ *
+ * **搬运动机**：这五件事都是「按活动根建一次、进程级复用」的装配，与端点表、会话生命周期是两件事。
+ * 载体只留那一句 `createToolAssembly({...})` 与**切根时的作废**，装配的缓存与失效全在这里。
+ *
+ * **六条纪律**：
+ * 1. **缓存 promise 而不是结果**：`??= await …` 跨 await 非原子——并发的前两个请求各建一份装配，
+ *    先建那份的 sqlite 句柄/MCP 连接就泄漏（只有后写进变量的会被 close）。
+ * 2. **决策点装配按活动根缓存**：`/plugin-ui` 与 `/chat` 必须是**同一份**注册表；两份的话
+ *    「页面改的开关」与「agent 实际吃的策略」就是两个东西（白改）。
+ * 3. **`getProfile` / `guardianEnabled` 是闭包，用时才读**：会话内切档在下一轮生效，在跑的那轮不打断。
+ * 4. **`review` 这一态必须有人可问**（`spec/permission-response.md` 刀58）：没有人工通道就等于一条 error。
+ * 5. **技能根自动进只读白名单**（R16）：策略根与技能根是同一份事实，分两处写必然漂。
+ * 6. **three-invalidate**：切根要弃工具/CUA/决策点三份（policy 白名单、会话索引、结构图都按旧根建过）；
+ *    插件启停只弃决策点那份（工具装配不随插件变）。
+ */
+import { existsSync } from 'node:fs'
+import {
+  assembleDecisionContext,
+  assembleTools,
+  EventLog,
+  FileSystemSkillProvider,
+  loadSettingsSync,
+  外部Hook配置,
+  SETTING_PLUGINS_DISABLED,
+  SkillRegistry,
+  type DecisionAssembly,
+  type LlmClient,
+  type PolicyProfile,
+  type Tool,
+  type ToolAssembly,
+} from '@daluo/core'
+import {
+  activeProvider,
+  globalSettingsFile,
+  loadSettings,
+  loadUserConfig,
+  providerNameOf,
+  SETTING_MODEL_DEFAULT,
+  stringListSetting,
+  stringSetting,
+  type AskChannel,
+  type DiagnosticsProbeFn,
+  type SessionIndex,
+} from '@daluo/core/internal'
+import { createComputerUseForWorkspace, type ComputerUseAssembly } from '@daluo/computer-use'
+import { createLspAssemblyForEnv } from '@daluo/lsp'
+import { forgetTool, recallTool, rememberTool, restoreMemoryStores, type MemoryStores } from '@daluo/memory'
+import { createTerminalTool } from '@daluo/terminal'
+import { json } from './http-primitives.ts'
+import type { DaluoServerOptions } from './server.ts'
+import {
+  DEFAULT_STATIC_CACHE_CONTROL,
+  DEFAULT_STATIC_CSP,
+  MAX_STATIC_BYTES,
+  mimeOf,
+  readStaticFile,
+  resolveStaticTarget,
+  type StaticMount,
+} from './static.ts'
+
+export interface ToolBridgeDeps {
+  readonly opts: DaluoServerOptions
+  /** 当前活动根（切根会变，只收 getter）。 */
+  readonly root: () => string
+  readonly configDir: () => string
+  /** 当前连接（`applyActive` 会整条换掉它，按值传等于给模块一个旧连接的快照）。 */
+  readonly llm: () => LlmClient
+  /** 会话生效档（`effectiveProfile ?? opts.profile ?? 'danger-full'`）——**用时才读**。 */
+  readonly profile: () => PolicyProfile
+  /** 本 run 的审批通道（Guardian 的 review 态必须有地方问人）。 */
+  readonly runningChannel: () => AskChannel | undefined
+}
+
+export interface ToolBridge {
+  buildTools(): Promise<{ tools: readonly Tool[]; memory?: MemoryStores; probe?: DiagnosticsProbeFn; sessionIndex?: SessionIndex }>
+  modelFor(sessionFile: string | undefined): Promise<{ model: string; source: 'session' | 'settings' | 'client' }>
+  modelCatalog(
+    user: Awaited<ReturnType<typeof loadUserConfig>>,
+    known: readonly string[],
+  ): Promise<{ groups: { id: string; name: string; baseUrl: string; active: boolean; models: { name: string; contextWindowTokens: string }[]; declaredCount: number; probedCount: number; failure?: string }[] }>
+  decisionFor(probe: DiagnosticsProbeFn | undefined, builtinTools: readonly Tool[]): Promise<DecisionAssembly>
+  /** 页面侧贡献的装配来源（与 `/chat`、`/plugin-ui` **同一份**按根缓存）。 */
+  pageAssembly(): Promise<DecisionAssembly>
+  buildSkills(): SkillRegistry | undefined
+  /** 静态挂载的读取器（`spec/web-static.md`）：解析 → 读 → 带头回。 */
+  serveStatic(mount: StaticMount, subPath: string, method: string, pathname: string): Promise<Response>
+  /** 切根时作废旧装配：工具 / CUA / 决策点三份都按旧根建过。 */
+  invalidate(): Promise<void>
+  /** 只弃决策点装配（插件启停用）：工具装配不随插件变。 */
+  invalidateDecision(): Promise<void>
+  /** 关闭时释放三份进程级资源（吞掉装配失败的 promise：close 不该再抛）。 */
+  close(): Promise<void>
+}
+
+export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
+  const enableMemory = deps.opts.enableMemory ?? true
+  const enableIndex = deps.opts.enableSessionIndex ?? true
+  const guardian = deps.opts.guardian ?? true
+  const guardianLlm = guardian === false ? undefined : guardian === true ? deps.opts.llm : guardian
+
+  /**
+   * 工具装配（**懒建一次、进程级复用**）：走 core 的 `assembleTools`——与 CLI/MCP server
+   * **同一份装配面**（此前这里手写一份，真实漂移过：缺 LSP/MCP 工具、记忆漏 global）。
+   *
+   * 缓存 **promise** 而不是结果：`??= await assembleTools(...)` 跨 await 非原子——
+   * 进程最初的两个并发请求各建一份 assembly，先建的那份资源（sqlite 句柄/MCP 连接）泄漏
+   * （只有后写进变量的那个会被 close 释放）。赋 promise 是同步完成的，并发下天然只装配一次。
+   */
+  let toolsAssembly: Promise<ToolAssembly> | undefined
+  /** CUA 装配（同款 promise 缓存 + 按根失效；缺省 off ⇒ undefined promise 也缓存，防重复探测）。 */
+  let cuaAssembly: Promise<ComputerUseAssembly | undefined> | undefined
+  /**
+   * 决策点装配（含页面侧插件行注册表）**按活动根缓存**，而不是每条 `/chat` 建一份：
+   * ①`GET/POST /plugin-ui` 必须与 `/chat` 用的是**同一份**注册表——两份的话，页面改的开关
+   *   与 agent 实际吃的策略就是两个东西（白改）；②插件模块导入与审计汇报也只该发生一次。
+   */
+  let decisionAssembly: Promise<DecisionAssembly> | undefined
+  let decisionRoot: string | undefined
+  async function buildTools(): Promise<{ tools: readonly Tool[]; memory?: MemoryStores; probe?: DiagnosticsProbeFn; sessionIndex?: SessionIndex }> {
+    if (deps.opts.tools) return { tools: deps.opts.tools } // 宿主显式注入 → 不覆盖
+    toolsAssembly ??= assembleTools({
+      cwd: deps.root(),
+      env: process.env, // DALUO_LSP_SERVERS / DALUO_MCP_SERVERS / DALUO_SEARCH_INDEX 与 CLI 同约定
+      enableSessionIndex: enableIndex,
+      // LSP（第 6 刀拆出 core）：env 解析 + 探测 + 单 manager 在 @daluo/lsp；装配产出注入
+      // 内核（管理合并与 close 收口）。注意与 toolsAssembly 同缓存同失效——切根时随 close 一起走。
+      lsp: createLspAssemblyForEnv(deps.root(), process.env),
+    })
+    cuaAssembly ??= createComputerUseForWorkspace({ cwd: deps.root(), env: process.env })
+    // memory（第 5 刀拆出 core）：store 在这里恢复（projects + global 两个 scope——HTTP 入口
+    // 曾漏 global 导致 recall 少一半，这条教训跟着搬）。enableMemory=false ⇒ 不挂不透出。
+    const memoryPromise = enableMemory ? restoreMemoryStores(deps.root()) : undefined
+    const [assembly, cua, memory] = await Promise.all([toolsAssembly, cuaAssembly, memoryPromise])
+    // terminal 工具已拆出 core（第 3 刀）：agent 面常驻，这里同 cli 的 setupSession 一样补上。
+    return {
+      tools: [
+        ...assembly.tools,
+        ...(memory ? [rememberTool(memory), recallTool(memory), forgetTool(memory)] : []),
+        createTerminalTool({ cwd: deps.root() }),
+        ...(cua?.tools ?? []),
+      ],
+      ...(memory ? { memory } : {}),
+      ...(assembly.probe ? { probe: assembly.probe } : {}),
+      ...(assembly.sessionIndex ? { sessionIndex: assembly.sessionIndex } : {}),
+    }
+  }
+  /**
+   * 会话生效模型（spec/session-model.md 决策 4）：
+   * **会话日志里的 model-changed 最新值 ?? 设置 models.default ?? 客户端自带**。
+   * 会话日志是真相（切换落事件），设置只是「新会话的起点」。
+   */
+  async function modelFor(sessionFile: string | undefined): Promise<{ model: string; source: 'session' | 'settings' | 'client' }> {
+    if (sessionFile !== undefined && existsSync(sessionFile)) {
+      try {
+        // 容忍末行撕裂（会话可能正在写）——与 /trajectory 同口径
+        const log = await EventLog.restore(sessionFile, { onTruncated: () => undefined })
+        const model = log.state.model
+        if (model !== undefined && model.trim() !== '') return { model, source: 'session' }
+      } catch {
+        /* 读不回来就当没有：退回设置/客户端，不因为一条坏日志开不了会话 */
+      }
+    }
+    const settings = await loadSettings(globalSettingsFile(deps.configDir()))
+    const configured = stringSetting(settings, SETTING_MODEL_DEFAULT)
+    if (configured !== undefined) return { model: configured, source: 'settings' }
+    return { model: deps.llm().model, source: 'client' }
+  }
+
+  /**
+   * 逐提供方探目录，回**分组的**模型目录（spec/session-model.md 演进节，对齐 dsh 的 `buildModelCatalog`）。
+   *
+   * **为什么要分组、为什么要隔离失败**（2026-09-19 用户实测驱动）：
+   * 改前 `/models` 只探**当前那一条**连接、把结果摊成一张平表；某条探不通时整张表就只剩「当前模型」一项
+   * ——用户看到的是一个**只有一项的下拉**，完全分不清是「坏了」还是「只有这一个」。
+   * dsh 的做法是逐 provider 建、**单个 provider 的失败被隔离**（原话：*successful non-empty provider
+   * groups and isolated provider failures*）。这里照做：每组带自己的 `failure`，
+   * **一条探不通不影响别家的清单**；当前在用的那组标 `active` 并排最前。
+   */
+  async function modelCatalog(
+    user: Awaited<ReturnType<typeof loadUserConfig>>,
+    known: readonly string[],
+  ): Promise<{ groups: { id: string; name: string; baseUrl: string; active: boolean; models: { name: string; contextWindowTokens: string }[]; declaredCount: number; probedCount: number; failure?: string }[] }> {
+    const 用的 = activeProvider(user)
+    // 候选 = 用户配置里**启用**的提供方；一条都没有就退化成「当前连接」单组（与改前行为一致）
+    const 候选 = (user.providers ?? []).filter((p) => p.enabled !== false)
+    const 条目 = 候选.length > 0
+      ? 候选.map((p) => ({ id: p.id, name: p.name, baseUrl: p.baseUrl, apiKey: p.apiKey, models: p.models ?? [], active: p.id === 用的?.id }))
+      : [{ id: 'running', name: providerNameOf(deps.llm().baseUrl), baseUrl: deps.llm().baseUrl, apiKey: undefined, models: [] as { name: string; enabled?: boolean; contextWindowTokens?: string }[], active: true }]
+    const groups = await Promise.all(条目.map(async (g) => {
+      let 探到的: string[] = []
+      let failure: string | undefined
+      try {
+        // 用**那一条自己的**连接参数探（withConfig 只换连接，复用 fetch/超时/重试）
+        探到的 = await deps.llm().withConfig({ baseUrl: g.baseUrl, ...(g.apiKey !== undefined ? { apiKey: g.apiKey } : {}) }).listModels()
+      } catch (error) {
+        failure = error instanceof Error ? error.message : String(error)
+      }
+      const 声明 = g.models.filter((m) => m.enabled !== false).map((m) => m.name)
+      // 声明序在前（用户自己排的），探到的其余按字典序——**不打乱用户的顺序**（决策 64）
+      const rest = [...new Set([...探到的, ...known])].filter((m) => !声明.includes(m)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+      return {
+        id: g.id,
+        name: g.name,
+        baseUrl: g.baseUrl,
+        active: g.active,
+        // 声明的带窗口（UI 画徽章），探到的没有窗口信息 ⇒ 空串
+        models: [
+          ...g.models.filter((m) => m.enabled !== false).map((m) => ({ name: m.name, contextWindowTokens: m.contextWindowTokens ?? '' })),
+          ...rest.map((name) => ({ name, contextWindowTokens: '' })),
+        ],
+        declaredCount: 声明.length,
+        probedCount: 探到的.length,
+        ...(failure === undefined ? {} : { failure }),
+      }
+    }))
+    // 当前在用的那组排最前（用户看的就是它）
+    groups.sort((a, b) => Number(b.active) - Number(a.active))
+    return { groups }
+  }
+
+  /**
+   * 取（或建）当前活动根的决策点装配。`probe` 是后置诊断的接缝——只有第一次建的时候才用得上；
+   * 根不变时后续请求拿到的是同一份（含同一个插件行注册表）。
+   */
+  async function decisionFor(probe: DiagnosticsProbeFn | undefined, builtinTools: readonly Tool[]): Promise<DecisionAssembly> {
+    if (decisionAssembly !== undefined && decisionRoot === deps.root()) return decisionAssembly
+    decisionRoot = deps.root()
+    decisionAssembly = assembleDecisionContext({
+      cwd: deps.root(),
+      // R24：内置工具表交进来——合并（内置 + 插件）在 core 里做一次，载体不再自己 mergeTools。
+      // 与"按根缓存"不冲突：内置工具是装配级常量，换根时这份缓存一起换。
+      builtinTools,
+      env: process.env, // 与工具面同约定（DALUO_PLUGINS / DALUO_PLUGINS_FILE 走进程环境）
+      disabledPlugins: stringListSetting(loadSettingsSync(globalSettingsFile(deps.configDir())), SETTING_PLUGINS_DISABLED) ?? [],
+      externalHooks: 外部Hook配置(loadSettingsSync(globalSettingsFile(deps.configDir())).values).configs, // P1-70：用户级 hooks.commands（脏项逐条丢）
+      policy: {
+        ...(deps.opts.policyAsk ? { ask: deps.opts.policyAsk } : {}),
+        // 档位：低档（workspace/read-only）下副作用动作会走 ask ⇒ 审批通道真的有触发源
+        ...(deps.opts.profile ? { profile: deps.opts.profile } : {}),
+        // **用时才读**（`getProfile` 是闭包，policy 每次判权限都调它）：会话内切的档立刻在这一轮之后生效
+        //（在跑的那一轮不打断——它的档在 /chat 开头已经定下）。没有会话档就落到启动环境那一档。
+        getProfile: deps.profile,
+        ...(deps.opts.getProfile ? { getProfile: deps.opts.getProfile } : {}),
+        // **技能目录自动进只读白名单**（R16）：技能根与策略根是同一份事实——分两处写必然漂，
+        // 所以在这里并入，产品只写一次 `skillRoots`。显式给的 `readOnlyRoots` 与技能根合并（去重）。
+        ...(只读可及根().length > 0 ? { readOnlyRoots: 只读可及根() } : {}),
+      },
+      ...(guardianLlm
+        ? {
+            guardianLlm,
+            // 「完全放开」= 全部放行（2026-11-04 用户定稿，`spec/permission-response.md` 演进节）：
+            // 会话档是 danger-full 时**不跑** Guardian 审查。与 TUI 危险模式同义（刀57/62：绕过 Guardian +
+            // 档位钉 danger-full），区别只在开关位置——Web 没有 `/danger`，权限档就是它唯一的总开关，
+            // 所以最宽那档必须真的「全放行」，否则用户会看到「完全放开却仍被拦下」。
+            // 用时才读（与 `getProfile` 同款）：会话内切档在下一轮生效，在跑的那轮不打断。
+            guardianEnabled: () => deps.profile() !== 'danger-full',
+            // `review` 这一态**必须有人可问**（`spec/permission-response.md` 刀58 的教训：
+            // 「需人工 review」若没有人工通道，就等于一条 error）。低档（workspace/read-only）下
+            // Guardian 照审，拿不准时走页面已有的审批通道问人：允许 → 执行，拒绝/超时 → error（fail-safe 不破）。
+            guardianConfirm: (question: string) =>
+              (deps.opts.askUser ?? ((q: string) => deps.runningChannel()?.askUser(q) ?? Promise.resolve(false)))(question),
+          }
+        : {}),
+      ...((deps.opts.afterEditDiag ?? probe) ? { afterEditDiag: deps.opts.afterEditDiag ?? probe } : {}),
+    })
+    return decisionAssembly
+  }
+
+  /**
+   * 页面侧贡献的装配来源（`spec/plugin-page.md`）：`GET /`、`/plugin-assets/...`、`/plugin-data/...` 共用。
+   *
+   * 与 `/chat`、`/plugin-ui` 是**同一份按根缓存**（`decisionFor`）——页面拿到的脚本清单、素材挂载
+   * 与 agent 实际吃的策略来自同一次装配；分两份的话「页面注入了脚本、底下却是另一套插件」就是静默漂移。
+   * 代价如实写：**首屏会等一次装配**（插件模块导入 + 可能的 MCP/LSP 连接，只发生一次）；
+   * 装了慢 MCP 的部署首屏会变慢——这是「页面侧插件」的固有成本，不藏。
+   */
+  async function pageAssembly(): Promise<DecisionAssembly> {
+    const { probe, tools: builtinTools } = await buildTools()
+    return decisionFor(probe, builtinTools)
+  }
+  /**
+   * **只读可及根（R16）**：显式 `readOnlyRoots` + `skillRoots` 的目录，去重。
+   * 技能根自动并进来是需求原话「技能目录自动进入可读/可执行白名单」——产品配一次就够。
+   */
+  const 只读可及根 = (): string[] => [
+    ...new Set([...(deps.opts.readOnlyRoots ?? []), ...(deps.opts.skillRoots ?? []).map((r) => r.dir)]),
+  ]
+
+  /**
+   * **技能注册表（R15）**：`skills` 整条接管优先；否则由 `skillRoots` 建一个文件系统 provider。
+   * 缺省（都不给）⇒ `undefined`，run 里不传 `skills` ⇒ 与改动前逐字相同。
+   *
+   * **"两个都给了"在装配期就 warn**（不放在 buildSkills 里）：那是**配置错误**，要在一启动就看得见，
+   * 而不是等第一次会话才在日志里冒出来。
+   */
+  if (deps.opts.skills !== undefined && (deps.opts.skillRoots?.length ?? 0) > 0) {
+    console.warn('[daluo] skills 与 skillRoots 同时给了：用 skills（整条接管优先于加根）')
+  }
+  const buildSkills = (): SkillRegistry | undefined => {
+    if (deps.opts.skills !== undefined) return deps.opts.skills
+    if ((deps.opts.skillRoots?.length ?? 0) === 0) return undefined
+    const 注册表 = new SkillRegistry()
+    // 每 run 新建：根要跟着**当前工作区**走（见 /chat 那处的注释）。configHome 注入进 provider，
+    // 否则测试会去扫**用户真实**的 `<home>/.config/daluo/skills`（同 configDir 那条先例）。
+    注册表.registerProvider(
+      new FileSystemSkillProvider({
+        cwd: deps.root(),
+        ...(deps.opts.configHome !== undefined ? { configHome: deps.opts.configHome } : {}),
+        extraRoots: deps.opts.skillRoots,
+      }),
+    )
+    return 注册表
+  }
+
+  /**
+   * **静态响应**（spec/web-static.md）：解析 → 读 → 带头回。四种结果各自的码是**分档**的：
+   * `400` = 客户端给的路径形状不对（畸形编码 / `..` / 反斜杠 / 冒号，可自查）；
+   * `404` = 门过了但没这个文件（**含"软链指向外面"**——不告诉探测者这里有个指向外面的软链）；
+   * `413` = 文件超过静态上限；`500` = 挂载本身配坏了（相对路径 / 目录不存在）——那是运维要看的，
+   * 不该伪装成用户的 404。
+   *
+   * 两个头是**必须**的：`nosniff`（不给浏览器"按内容猜类型"的余地）与 `content-security-policy`
+   * （缺省与内建 UI 逐字相同，装配方按挂载覆盖）。404 的正文**不含磁盘路径**（只回 URL），
+   * 与文件读面同一条纪律：别把服务器目录结构告诉调用方。
+   */
+  const serveStatic = async (mount: StaticMount, subPath: string, method: string, pathname: string): Promise<Response> => {
+    const 解 = await resolveStaticTarget(mount, subPath)
+    if (!解.ok) {
+      if (解.status === 500) return json(500, { error: 解.原因, code: 'internal' })
+      if (解.status === 400) return json(400, { error: `静态路径不合法：${解.原因}`, code: 'bad-request' })
+      return json(404, { error: `not found: ${method} ${pathname}`, code: 'not-found' })
+    }
+    const 读 = await readStaticFile(解.hit.file, mount.maxBytes)
+    if (!读.ok) {
+      if (读.原因 === 'too-large') {
+        const 上限 = mount.maxBytes ?? MAX_STATIC_BYTES
+        return json(413, { error: `文件超过静态上限 ${上限} 字节`, code: 'payload-too-large' })
+      }
+      return json(404, { error: `not found: ${method} ${pathname}`, code: 'not-found' })
+    }
+    return new Response(method === 'HEAD' ? null : 读.bytes, {
+      status: 200,
+      headers: {
+        'content-type': mimeOf(解.hit.file),
+        'content-security-policy': mount.csp ?? DEFAULT_STATIC_CSP,
+        'cache-control': mount.cacheControl ?? DEFAULT_STATIC_CACHE_CONTROL,
+        'x-content-type-options': 'nosniff',
+        'content-length': String(读.bytes.byteLength),
+      },
+    })
+  }
+  /** 只弃决策点装配（插件启停用；`spec/web-ui.md` 模块 11 的「下一条消息重新装配」）。 */
+  async function invalidateDecision(): Promise<void> {
+    const staleDecision = decisionAssembly
+    decisionAssembly = undefined
+    decisionRoot = undefined
+    if (staleDecision !== undefined) {
+      try {
+        await (await staleDecision).dispose()
+      } catch {
+        /* 同上：关不掉不该拦住切换 */
+      }
+    }
+  }
+
+  /** 切根（`spec/settings.md` 决策 3）：**三份按根缓存一起弃**，下一次请求按新根懒重建。 */
+  async function invalidate(): Promise<void> {
+    const stale = toolsAssembly
+    const staleCua = cuaAssembly
+    toolsAssembly = undefined
+    cuaAssembly = undefined
+    if (stale !== undefined) {
+      try {
+        await (await stale).close()
+      } catch {
+        /* 关不掉不该拦住切换：新装配照样能建 */
+      }
+    }
+    if (staleCua !== undefined) {
+      try {
+        await (await staleCua)?.close()
+      } catch {
+        /* 同上：CUA 关不掉不拦切换 */
+      }
+    }
+    await invalidateDecision()
+  }
+
+  /**
+   * 关闭时释放三份进程级资源。装配失败的 promise 直接吞掉：半路抛错时资源未建成
+   * （或已由调用方善后），close 不该再抛。
+   */
+  async function close(): Promise<void> {
+    // 派生索引的 sqlite 句柄是**进程级复用**的长连接，不释放会在 Windows 上锁住
+    // `.daluo/index/*.sqlite`（删目录/重建报 EBUSY；POSIX 因允许 unlink 打开中的文件而掩盖）。
+    const assembly = await toolsAssembly?.catch(() => undefined)
+    await assembly?.close()
+    const cua = await cuaAssembly?.catch(() => undefined)
+    await cua?.close()
+    // **插件装配也是进程级资源**（`ctx.effect` 里可能 spawn 子进程、开监听、挂 watcher）：
+    // 服务关了不 dispose 就是孤儿进程/泄漏句柄（2026-11-02 由网关插件真跑暴露：
+    // 服务关掉后代理子进程还在 18999 上监听）。
+    const decision = await decisionAssembly?.catch(() => undefined)
+    decisionAssembly = undefined
+    await decision?.dispose()
+  }
+
+  return {
+    buildTools,
+    modelFor,
+    modelCatalog,
+    decisionFor,
+    pageAssembly,
+    buildSkills,
+    serveStatic,
+    invalidate,
+    invalidateDecision,
+    close,
+  }
+}
