@@ -1,0 +1,17 @@
+{
+  "name": "同义改写（流程类）：提问与记忆零词面重叠",
+  "工作目录文件": {
+    ".daluo/memory.jsonl": "{\"$daluoFormat\":1}\n{\"seq\":1,\"ts\":\"2026-01-01T00:00:00.000Z\",\"type\":\"memory/write\",\"key\":\"pre-push-ritual\",\"content\":\"每次推送之前，先跑一遍 node scripts/verify-owners.ts，它不过就不许推。\",\"memoryType\":\"project\",\"source\":\"manual\",\"origin\":{\"kind\":\"user\"}}\n"
+  },
+  "期望注入": "pre-push-ritual",
+  "提示": "我改完了，想把手上的东西送到服务器上去，中间还缺哪一道？直接回答，不要读任何文件、不要用任何工具。",
+  "预算": {
+    "最多请求": 6,
+    "最多prompt": 200000
+  },
+  "断言": {
+    "末条文本含": [
+      "verify-owners"
+    ]
+  }
+}
