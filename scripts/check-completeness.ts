@@ -7,6 +7,9 @@
  * 最后闸就没人信了。用 TypeScript scanner 拿真正的注释区间，能一次把这些误报消掉：
  * - `TODO_WRITE` 是标识符（`_` 属 word char），`\bTODO\b` 不命中；
  * - `TODO.md` 是文件引用（负向断言排除）；
+ * - `TODO-archive/` **同理**（归档目录的文件引用；`-` 属非 word char，`\bTODO\b` 会命中 ⇒
+ *   2026-11 归档落地时这里是假红。**排除的是引用形态，不是放宽标记本身**：
+ *   `TODO: 补完` 那样的真留口照样红）；
  * - 字符串里的 `TODO`（页面 UI 文案）不进注释区间；
  * - `stub` 只有在带“未完成语义”时才算违规，单纯的技术名词不报。
  *
@@ -30,7 +33,7 @@ interface Violation {
 }
 
 const DIRECT_MARKERS: readonly { marker: string; test: RegExp }[] = [
-  { marker: 'TODO', test: /\bTODO\b(?!\.md)/ },
+  { marker: 'TODO', test: /\bTODO\b(?!\.md)(?!-archive\b)/ },
   { marker: 'FIXME', test: /\bFIXME\b/ },
   { marker: 'XXX', test: /\bXXX\b/ },
   { marker: 'HACK', test: /\bHACK\b/ },
@@ -88,11 +91,17 @@ function selfTest(): void {
   const good = scanSource(
     'self-test.ts',
     '// See TODO.md for evidence. The TODO_WRITE tool is legitimate.\n'
+      + '// 归档条目的落点在 TODO-archive/items-until-2026-10.md（文件引用形态）。\n'
       + '// persisted-output stub is an implemented mechanism, not a leftover.\n'
       + 'const text = "TODO in a string is not a source comment"\n',
   )
   if (good.length !== 0) {
     console.error(`✗ 完整度门自检失败：合法样例被误报 ${good.length} 处——先修闸再跑。`)
+    process.exit(2)
+  }
+  // 排除只管「引用形态」：`TODO` 单独出现仍是留口（否则新加的负向断言会把闸放宽成恒绿）
+  if (scanSource('self-test.ts', '// TODO: 补完这块\n').length !== 1) {
+    console.error('✗ 完整度门自检失败：加了 `TODO-archive` 排除之后，裸 `TODO` 留口没被抓到——闸被放宽了。')
     process.exit(2)
   }
 }

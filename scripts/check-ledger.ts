@@ -1,5 +1,5 @@
 /**
- * **账本自洽闸**（`G10-42`）：盯着 `TODO.md` 的条目清单与 `spec/agent-parity-roadmap.md` 的基线三处声明一致。
+ * **账本自洽闸**（`G10-42`）：盯着 `TODO.md`（+ `归档条目文件`，见下）的条目清单与 `spec/agent-parity-roadmap.md` 的基线三处声明一致。
  *
  * **为什么要它**：本仓对每个**注册表**都有双向穷尽守卫（旋钮 / 写盘点 / 盲区 / 闸自己…），
  * 唯独**账本本身没有闸** —— 而账本恰恰是最容易漂的东西。实测两次同类事故：
@@ -28,10 +28,23 @@ import { pathToFileURL } from 'node:url'
 const TODO = 'TODO.md'
 const ROADMAP = 'spec/agent-parity-roadmap.md'
 
+/**
+ * **归档条目文件**（受检面 = 活跃账本 + 这些文件）。
+ *
+ * 为什么要扩：`TODO.md` 已把 2026-10 及更早的已完成条目搬进归档（974KB → 445KB）。归档**不是删除**——
+ * 总条目数、各族条数、勾选数必须和搬之前逐字段相等。若闸只扫 `TODO.md`，搬走的条目就从受检面里消失，
+ * 「少了一条」与「搬走了」在计数上无法区分（这正是 `P1` 唯一性判据最怕的形态：受检面缩小后恒绿）。
+ *
+ * **必须是显式清单，不许用 `TODO-archive/*.md` 通配**：那个目录里还有叙述式落地记录
+ * （`2026-09.md` / `2026-10.md` / `2026-11.md`），它们正文里也散落着 `- [x] **G…` 的行，
+ * glob 进来会重复计数并触发 P1 唯一性假红。只有「条目清单」文体的文件才登记在这里。
+ */
+const 归档条目文件 = ['TODO-archive/items-until-2026-10.md'] as const
+
 /** 条目行：`- [ ] **<ID> …` / `- [x] **<ID> …`（id = `**` 之后到第一个空白）。 */
 const 条目行 = /^- \[([ x])\] \*\*([A-Za-z0-9]+-[A-Za-z0-9]+)\b/u
 
-/** 扫描面下限（实测：G 族 500+ 条、S 批 7 条）。 */
+/** 扫描面下限（实测：G 族 500+ 条、S 批 7 条）。**口径是全量（活跃 `TODO.md` + 归档条目文件）**。 */
 export const MIN_条目 = 400
 export const MIN_勾选 = 100
 
@@ -287,7 +300,9 @@ function main(): void {
   const 根 = process.cwd()
   const todo = readFileSync(join(根, TODO), 'utf8')
   const 路线图 = readFileSync(join(根, ROADMAP), 'utf8')
-  const 计数 = 重算账本(todo)
+  // 受检面 = 活跃账本 + 归档条目文件（见 `归档条目文件` 的注释：归档不是删除，计数必须对得上）
+  const 账本文本 = [todo, ...归档条目文件.map((f) => readFileSync(join(根, f), 'utf8'))].join('\n')
+  const 计数 = 重算账本(账本文本)
   const 条目总数 = Object.values(计数.族).reduce((a, b) => a + b, 0) + 计数.S
   const 勾选总数 = Object.values(计数.族勾选).reduce((a, b) => a + b, 0) + 计数.S勾选 + 计数.P0勾选
   if (条目总数 < MIN_条目 || 勾选总数 < MIN_勾选) {

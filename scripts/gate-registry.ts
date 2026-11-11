@@ -241,9 +241,15 @@ export const 闸们: readonly 闸记载[] = [
     造夹具(根, 注入违规) {
       // 合法侧：一份**自洽**的账本，且喂饱闸的扫描面下限（400 条 / 100 勾选）。
       // 注入违规：把 roadmap 的「总条目」改错 1 —— 正是「只有照法重算才会现形」的那种漂。
-      const 条目 = Array.from({ length: 400 }, (_, i) =>
-        `- [${i < 150 ? 'x' : ' '}] **G1-${String(i + 1).padStart(3, '0')} 条目${i + 1}**`)
-      写文件(根, 'TODO.md', `${条目.join('\n')}\n`)
+      //
+      // **两个文件都要铺**：受检面 = 活跃账本 + 归档条目文件（`TODO-archive/items-until-2026-10.md`）。
+      // 只写 `TODO.md` 时闸读不到归档会 ENOENT ⇒ 被闸的闸判成「合法样本却红」（2026-11 归档落地时
+      // 就是这么红了一次）。**这同时是受检面的判据**：400 条故意拆成「300 活跃 + 100 归档」，
+      // 若闸哪天退化成只扫 `TODO.md`，300 < 下限 400 ⇒ exit 2，闸的闸当场抓出来。
+      const 造 = (起: number, 数: number, 勾到: number): string[] => Array.from({ length: 数 }, (_, i) =>
+        `- [${起 + i < 勾到 ? 'x' : ' '}] **G1-${String(起 + i + 1).padStart(3, '0')} 条目${起 + i + 1}**`)
+      写文件(根, 'TODO.md', `${造(0, 300, 150).join('\n')}\n`)
+      写文件(根, 'TODO-archive/items-until-2026-10.md', `${造(300, 100, 150).join('\n')}\n`)
       const 表 = (号: string, 数: number, 组成: string): string => `| ${号} x | ${数} | ${组成} |`
       写文件(根, 'spec/agent-parity-roadmap.md',
         `- 总条目：**${注入违规 ? 401 : 400}**\n- 已完成：**150**\n`
