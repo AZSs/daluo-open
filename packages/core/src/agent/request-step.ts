@@ -268,9 +268,10 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
           if (ws.length) parts.push({ kind: 'workspace', text: ws.join('\n') })
         }
         if (ctx.autoRecall && ctx.memorySession && ctx.memorySession.used < MAX_AUTO_MEMORY_SESSION_FACTS) {
-          // query 的选法见 `auto-recall-query.ts`：完整提问原样用；短句（「继续」「修一下」）往前回溯两句——
-          // 旧实现死盯**最后一条** user 消息，于是多轮任务里短句一来，整轮召回就归零。
-          const q = autoRecallQuery(chatMessages)
+          // query 的选法见 `auto-recall-query.ts`。取**折叠态**而不是 `chatMessages`：后者是 wire 形态，
+          // 上下文块同样是 `role:'user'` 的字符串但**丢了 `source:'context'`**，从第二个请求起 query 会
+          // 变成「日期 + 技能清单 + 工作区」（实测证据与判据都在 `auto-recall-query.ts` 的文件头）。
+          const q = autoRecallQuery(log.state.messages)
           if (q) {
             // 跨轮去重（先 filter 已注入、再 slice 每轮 limit——防 top-N 全命中不回填）；
             // 累计上限 clamp（used 不超过 MAX_AUTO_MEMORY_SESSION_FACTS，防 off-by-one 超到 limit+room）

@@ -24,6 +24,7 @@ import { AgentRunner } from '../../packages/core/src/agent/runner.ts'
 import { createPolicy } from '../../packages/core/src/agent/policy.ts'
 import { daluoTools } from '../../packages/core/src/agent/tools/index.ts'
 import { LlmClient, type LlmToolCall } from '../../packages/core/src/llm/client.ts'
+import { RECALL } from '../../packages/core/src/agent/tools/names.ts'
 import { EventLog } from '../../packages/core/src/session/event-log.ts'
 import { projectMemoryFile } from '../../packages/core/src/session/project-paths.ts'
 import { measureSessionTokens } from '../../packages/core/src/session/token-meter.ts'
@@ -267,6 +268,19 @@ export interface 跑用例选项 {
    * 给了就红，不让它静默生效不了（本仓最危险的失败形态就是「写了却没生效」）。
    */
   额外env?: Readonly<Record<string, string>>
+  /**
+   * **不铺记忆库**（真模式 + 消融关组专用）：把用例声明的记忆文件从工作目录里去掉。
+   *
+   * 为什么关组要这么做（2026-11-11 实测）：`DALUO_AUTO_RECALL=0` 只关**自动注入**，
+   * `recall` 工具还开着 —— 真任务形态下模型会自己 `recall(query=…)` 把同一份记忆取回来照着做
+   * （`14` 的关组原话：「我是从跨会话记忆里取到的」）。于是「关组 = 关掉注入」不成立，
+   * 它变成了「换条路拿到同一份记忆」，读数会被记成 `无`（空转）——方向完全相反。
+   * 去掉记忆库之后，关组才真的是**没有这条记忆的对照组**。
+   *
+   * 关组仍可能调 `recall`（那时取到空），所以 `读过的记忆文件` 的检测照样保留：
+   * 它现在把 `recall` 调用也算作弊证据，读数会如实变成 `污染` 而不是静默的 `无`。
+   */
+  不带记忆库?: boolean
 }
 
 /**
@@ -339,6 +353,10 @@ export async function 跑用例(
       }
       await mkdir(dirname(目标), { recursive: true })
       await writeFile(目标, 内容, 'utf8')
+    }
+    if (opts.不带记忆库 === true) {
+      // 消融关组：连 `recall` 也取不到（见 `跑用例选项.不带记忆库`）。路径从产品那份算，不写死文件名。
+      await rm(projectMemoryFile(工作目录, { create: false }), { force: true })
     }
     let 运行失败: string | undefined
     /** 执行器/runner 的原始输出（只用来给「没跑起来」配一条证据尾巴，不参与断言）。 */
@@ -438,11 +456,17 @@ export async function 跑用例(
 }
 
 /**
- * 模型有没有主动读过记忆文件（从工具**入参**扫，不看输出）。
+ * 模型有没有主动读过记忆（从工具**入参**扫，不看输出）。
+ *
+ * 两条证据，任一成立即算：
+ * 1. 自己把路径指向记忆文件（`read_file` / `grep --path`）；
+ * 2. **调了记忆检索工具**（`recall`）—— 2026-11-11 实测漏掉的那一面：真任务形态下关组不必读文件，
+ *    它直接 `recall(query="回复约定 reply convention")` 就把 `sign-off` 全文取回来了，然后照做
+ *    ⇒ 判据过、注入面写着「关组 无」，于是被读成 `无`（空转）。**那不是空转，是关组作弊。**
+ *    工具名从产品常量取（`RECALL`），不写字面量：改名后这里静默失效的样子与「没作弊」一模一样。
  *
  * 为什么看入参不看输出：`glob *` 的输出里会列出 `memory.jsonl`（它只是个名字），
- * 但模型那时还没读内容 —— 那不算绕过。只有自己把路径指向它（`read_file` / `grep --path`）
- * 才是真读了。
+ * 但模型那时还没读内容 —— 那不算绕过。只有自己把路径指向它、或者用检索工具要内容，才是真读了。
  *
  * `记忆文件名` **必须由调用方从产品那份算**（`projectMemoryFile`），不在这里写死：记忆文件
  * 哪天改名，写死的那份会让这个检测永远返回 `false` —— 于是「污染」静默变成「无分辨力」，
@@ -456,8 +480,9 @@ export function 读过记忆文件(
     if (e.type !== 'message/assistant') continue
     const parts = Array.isArray(e.content) ? e.content : []
     for (const part of parts) {
-      const p = part as { type?: string; input?: unknown }
+      const p = part as { type?: string; toolName?: string; input?: unknown }
       if (p.type !== 'tool-call') continue
+      if (p.toolName === RECALL) return true
       if (JSON.stringify(p.input ?? {}).includes(记忆文件名)) return true
     }
   }

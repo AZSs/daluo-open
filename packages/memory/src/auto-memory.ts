@@ -64,11 +64,20 @@ export interface ExtractOutcome {
   model?: string
 }
 
-/** 会话消息 → 文本（user/assistant 逐行）。 */
+/**
+ * 会话消息 → 文本（user/assistant 逐行）。
+ *
+ * **动态上下文块不算「用户说过的话」**（`source === 'context'`）：`fold` 把 `context/injected`
+ * （日期 + 技能清单 + 工作区状态，每轮上千字）投影成 `role: 'user'` 的消息。不过滤的话，
+ * 提取器会把它当成用户发言去打标——「今天是 2026-11-11」「本机有 150 个技能」这类东西
+ * 就会被当成值得长期保留的记忆候选送进闸。同一族缺陷在自动召回的 query 上已经踩过一次
+ * （`spec/a4-memory.md` 演进 ③-b），那里是「召回读错了输入」，这里是「学习读错了输入」。
+ */
 function messagesToText(messages: readonly SessionMessage[]): string {
   const lines: string[] = []
   for (const m of messages) {
     if (m.role === 'user') {
+      if (m.source === 'context') continue
       lines.push(`user: ${m.content}`)
     } else {
       const text = m.content

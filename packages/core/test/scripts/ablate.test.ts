@@ -95,6 +95,21 @@ describe('读过记忆文件：看入参，不看输出', () => {
     expect(读过记忆文件(调用({ path: '/tmp/x/.daluo/知识库.jsonl' }), '知识库.jsonl')).toBe(true)
     expect(读过记忆文件(调用({ path: '/tmp/x/.daluo/知识库.jsonl' }), 名)).toBe(false)
   })
+
+  /**
+   * 2026-11-11 实测漏掉的一面：真任务形态下关组**不必读文件**，
+   * 直接 `recall(query=…)` 就把记忆取回来了（`14` 的关组原话：「我是从跨会话记忆里取到的」）。
+   * 那时注入面写着「关组 无」⇒ 被读成 `无`（空转），而真相是关组自己拿到了记忆。
+   */
+  it('★ 调 `recall` 工具 ⇒ 也算读了记忆（不看它问什么）', () => {
+    const 事件s = [{ type: 'message/assistant', content: [{ type: 'tool-call', toolName: 'recall', input: { query: '回复约定 reply convention' } }] }]
+    expect(读过记忆文件(事件s, 名)).toBe(true)
+  })
+
+  it('工具名取自产品常量：换成别的工具不算（`recall` 是唯一记忆检索入口）', () => {
+    const 事件s = [{ type: 'message/assistant', content: [{ type: 'tool-call', toolName: 'session_search', input: { query: '回复约定' } }] }]
+    expect(读过记忆文件(事件s, 名)).toBe(false)
+  })
 })
 
 describe('注入的记忆keys：从日志的 context/injected 块里读', () => {

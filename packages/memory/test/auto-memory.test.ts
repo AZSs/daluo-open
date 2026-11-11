@@ -89,6 +89,36 @@ describe('extractMemories（单次 LLM 提取四类）', () => {
     const out = await extractMemories({ llm: mockLlm('[]'), messages: [], existingFacts: [] })
     expect(out.usage).toBeUndefined()
   })
+
+  /**
+   * 动态上下文块（`source: 'context'`）是**系统的**，不是用户说的（2026-11-11）。
+   *
+   * `fold` 把 `context/injected`（日期 + 技能清单 + 工作区状态）投影成 `role: 'user'` 的消息；
+   * 不过滤就会被提取器当成用户发言送进闸。判据看**真正发出去的 prompt**——那是学习看到的全部输入。
+   */
+  it('★ 动态上下文块不进提取输入（学的只能是用户与助手说过的话）', async () => {
+    let 发出的 = ''
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string) as { messages: { content: string }[] }
+      发出的 = body.messages.map((m) => m.content).join('\n')
+      return new Response(JSON.stringify({
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '[]' } }],
+      }), { status: 200 })
+    }) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+    await extractMemories({
+      llm,
+      messages: [
+        { role: 'user', content: '记住了：这个仓库跑测试用 npm run check' },
+        { role: 'user', content: '[context:date]\n当前日期：2026-11-11\n\n[context:skill]\n- demo: 跑测试、更新文档', source: 'context' },
+        { role: 'assistant', content: [{ type: 'text', text: '好' }] },
+      ],
+      existingFacts: [],
+    })
+    expect(发出的).toContain('npm run check')
+    expect(发出的, '日期不算用户说的话').not.toContain('当前日期')
+    expect(发出的, '技能清单也不算').not.toContain('更新文档')
+  })
 })
 
 describe('run + autoExtract 集成（提取写入 store，静默不阻断）', () => {

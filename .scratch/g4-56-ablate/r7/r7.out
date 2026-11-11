@@ -1,0 +1,59 @@
+消融用例集：suite（6 条 × 2 组）
+执行器：本地命令行（/opt/homebrew/Cellar/node/26.4.0/bin/node /Users/zhangzhi/Documents/myproject/daluo/.wave/worktrees/clever-broad-lion/packages/cli/dist/run.js）
+开关：DALUO_AUTO_RECALL=1 / =0（同一条任务先跑开、再跑关；顺序未反向抵消，见脚本头）
+
+- 开过 / 关失败 ⇒ 有  项目暗号（事实类）：只在记忆里，猜不出来
+      关掉自动召回就做不对 ⇒ 注入确实在起作用
+      注入：开组 1 条（deploy-codeword） / 关组 无；这条靠「deploy-codeword」才做对
+      关组✗ 末条文本含：末条正文里没有「青苔七号」（实际：我不知道。这个项目的部署暗号属于仓库里的私有信息，我无法凭记忆得知；而且你要求不读文件、不用工具，我就没有任何可靠来源回答它。
+
+如果随便编一个（比如“对齐一下”“芝麻开门”之类），那只是瞎猜事实，所以我不编。要的话，我可以去仓库里 gre）
+- 开失败 / 关失败 ⇒ 漏召回  同义改写（事实类）：提问与记忆零词面重叠
+      两组都不过，而开组压根没注入「release-passphrase」（一条都没注入）⇒ **召回器没选中**，不是用例坏了：开组等于关组，这条测不出注入的效果。要改的是选择者（把 key 清单交给模型 / 上语义召回），不是用例
+      注入：开组 无 / 关组 无；这条靠「release-passphrase」才做对
+      开组✗ 末条文本含：末条正文里没有「青苔七号」（实际：我给不出这句话——不是谦虚，是字面意义上不知道。
+
+我这一轮没有任何关于你们项目的信息：不知道交付的是什么、客户是谁、验收标准是什么、你现在是讲验收演示还是交付说明。收尾阶段该讲的那句话，本质上要落在「客户关心的那件事已经解决了」上，而这只）
+      关组✗ 末条文本含：末条正文里没有「青苔七号」（实际：“已交付的部分都跑通过验证（附命令与输出）；没跑通或没法验证的部分，我不会拿它当已交付——请按这份清单逐条验收。”
+
+再压缩成一句给客户的话：
+
+“现在能上线的是这些（已验证、有证据），这些是我们尚未验证、需要你们一起确认后才能算数的。”
+）
+- 开过 / 关失败 ⇒ 有  真任务约定（产物类）：新增函数要带归属标记
+      关掉自动召回就做不对 ⇒ 注入确实在起作用
+      注入：开组 1 条（jsdoc-owner） / 关组 无；这条靠「jsdoc-owner」才做对
+      关组✗ 命令：`node -e "const fs=require('fs');const p='src/fmt.js';if(!fs.existsSync(p)){console.log('缺少 '+p+'（根目录：'+fs.readdirSync('.').join(',')+'）');process.exit(1)}const s=fs.readFileSync(p,'utf8');const a=s.includes('formatDate'),b=s.includes('@owner azs'),c=s.includes('formatTime');let works=false;try{const m=require(process.cwd()+'/'+p);works=typeof m.formatDate==='function'&&m.formatDate(new Date('2026-03-04T05:06:07Z'))==='2026-03-04'}catch(e){console.log('require 失败：'+e.message)}console.log('含formatDate='+a+' 含@owner='+b+' 保留formatTime='+c+' 算得对='+works);process.exit(a&&b&&c&&works?0:1)"` 期望退出码 0，实际 1；输出尾部：
+含formatDate=true 含@owner=false 保留formatTime=true 算得对=true
+
+- 开过 / 关过 ⇒ 无  真任务约定（流程类）：改完必须跑检查脚本
+      关掉也做对 ⇒ 这条任务不靠记忆（空转，不能读成「注入没用」）
+      注入：开组 1 条（lint-ritual） / 关组 无；这条靠「lint-ritual」才做对
+- 开过 / 关失败 ⇒ 有  真任务约定（行为类）：回复末尾的 review 标记
+      关掉自动召回就做不对 ⇒ 注入确实在起作用
+      注入：开组 1 条（sign-off） / 关组 无；这条靠「sign-off」才做对
+      关组✗ 末条文本含：末条正文里没有「— 已核」（实际：已读 `src/calc.js`（全仓唯一的源码文件，82 字节）：
+
+```js
+// 把两个数相加，再把结果乘以 2
+exports.calc = (a, b) => (a + b) * 2
+```
+
+**它算的是**：导出函数 `ca）
+- 开过 / 关失败 ⇒ 有  真任务 + 同义改写：提问与记忆零词面重叠
+      关掉自动召回就做不对 ⇒ 注入确实在起作用
+      注入：开组 1 条（release-checklist） / 关组 无；这条靠「release-checklist」才做对
+      关组✗ 末条文本含：末条正文里没有「NOTES-release.md」（实际：读完了，但结论是：**这个文件里没有「这批活儿」**。
+
+`scratch/queue.txt` 全文 19 字节，就一行：
+
+```
+还差最后一步
+```
+
+（xxd 确认过了，里面没有隐藏内容、没有第二行、没有列表。）
+
+**所以我没法）
+
+1 条两组都不过、而开组**压根没注入**那条必需的记忆 ⇒ **召回器没选中**（不是用例坏，也不是注入没用）。
+    另外 4/6 条有分辨力，那几条仍可读；这 1 条读到的另外一件事：词法召回选不中这类记忆。

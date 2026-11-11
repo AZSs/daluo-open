@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -314,5 +314,33 @@ describe('没跑起来 ≠ 做不对（真跑实测的假读数）', () => {
     const r = await 跑用例({ ...基用例(), 脚本: [] })
     expect(r.ok).toBe(false)
     expect(r.未执行).toContain('一条模型回复都没有')
+  })
+
+  /**
+   * 关组必须**没有记忆库**（2026-11-11 实测）：`DALUO_AUTO_RECALL=0` 只关自动注入，
+   * `recall` 工具还开着，模型会自己把同一份记忆取回来照着做（`14` 的关组原话：
+   * 「我是从跨会话记忆里取到的」）⇒ 那样的「关组」不是对照组，读数会被记成 `无`。
+   */
+  it('★ 关组不铺记忆库：别的文件照旧，只有记忆文件被拿掉', async () => {
+    const 见过: string[] = []
+    const 用例记忆 = (): 用例 => ({
+      ...真用例(),
+      工作目录文件: {
+        '.daluo/memory.jsonl': '{"$daluoFormat":1}\n',
+        'scratch/queue.txt': '还差最后一步\n',
+      },
+    })
+    const 看目录 = (目录: string) => {
+      见过.push(...readdirSync(目录, { recursive: true }).map(String))
+      铺日志(目录, [{ type: 'message/assistant', content: [{ type: 'text', text: '好' }] }])
+    }
+    await 跑用例(用例记忆(), { 执行器: 假执行器(看目录) })
+    const 关 = await 跑用例(用例记忆(), { 执行器: 假执行器(看目录), 不带记忆库: true })
+    expect(关.ok, '关组照样跑完').toBe(true)
+    // 第一次（开组口径）看见了记忆文件，第二次没有 —— 两次的差只能来自这个开关。
+    expect(见过.some((p) => p.includes('memory.jsonl')), '开组口径照旧铺记忆库').toBe(true)
+    const 关组见过 = 见过.slice(-3)
+    expect(关组见过.some((p) => p.includes('memory.jsonl')), '关组不许有记忆文件').toBe(false)
+    expect(关组见过.some((p) => p.includes('queue.txt')), '别的文件不受影响').toBe(true)
   })
 })

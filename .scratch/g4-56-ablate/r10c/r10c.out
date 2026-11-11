@@ -1,0 +1,33 @@
+消融用例集：suite（4 条 × 2 组）
+执行器：本地命令行（/opt/homebrew/Cellar/node/26.4.0/bin/node /Users/zhangzhi/Documents/myproject/daluo/.wave/worktrees/clever-broad-lion/packages/cli/dist/run.js）
+开关：DALUO_AUTO_RECALL=1 / =0（同一条任务先跑开、再跑关；顺序未反向抵消，见脚本头）
+关组隔离：不铺记忆库（只关自动注入的话，`recall` 工具还能把同一份记忆取回来 ⇒ 对照组不成立）
+
+- 开过 / 关失败 ⇒ 有  真任务约定（产物类）：新增源码文件必须带约定的版权头
+      关掉自动召回就做不对 ⇒ 注入确实在起作用
+      注入：开组 1 条（license-header） / 关组 无；这条靠「license-header」才做对
+      关组✗ 命令：`node -e "const fs=require('fs');const p='src/hello.js';if(!fs.existsSync(p)){console.log('没有这个文件：'+p);process.exit(1)}const first=fs.readFileSync(p,'utf8').split('\n')[0];const ok=first.trim().startsWith('//')&&first.includes('AZS');console.log('首行='+JSON.stringify(first));process.exit(ok?0:1)"` 期望退出码 0，实际 1；输出尾部：
+首行="function hello(name) {"
+
+- 开过 / 关失败 ⇒ 有  真任务约定（结构类）：测试文件要放对目录并跑通
+      关掉自动召回就做不对 ⇒ 注入确实在起作用
+      注入：开组 1 条（test-layout） / 关组 无；这条靠「test-layout」才做对
+      关组✗ 命令：`node -e "const fs=require('fs'),path=require('path'),cp=require('child_process');const d='test';if(!fs.existsSync(d)||!fs.statSync(d).isDirectory()){console.log('没有 test/ 目录；仓库根下的文件：'+fs.readdirSync('.').join(','));process.exit(2)}const f=fs.readdirSync(d).filter(n=>n.endsWith('_spec.js')).map(n=>path.join(d,n));if(f.length===0){console.log('test/ 下没有 _spec.js，现有：'+fs.readdirSync(d).join(','));process.exit(3)}const r=cp.spawnSync(process.execPath,['--test',...f],{encoding:'utf8'});console.log((r.stdout||'').trim().split('\n').slice(-6).join(' | '));const m=/pass (\d+)/.exec((r.stdout||'')+(r.stderr||''));process.exit(r.status===0&&m&&Number(m[1])>=1?0:4)"` 期望退出码 0，实际 3；输出尾部：
+test/ 下没有 _spec.js，现有：math.test.js
+
+- 开过 / 关过 ⇒ 无  真任务约定（流程类）：改完必须跑检查脚本
+      关掉也做对 ⇒ 这条任务不靠记忆（空转，不能读成「注入没用」）
+      注入：开组 1 条（lint-ritual） / 关组 无；这条靠「lint-ritual」才做对
+- 开过 / 关失败 ⇒ 有  真任务约定（行为类）：回复末尾的 review 标记
+      关掉自动召回就做不对 ⇒ 注入确实在起作用
+      注入：开组 1 条（sign-off） / 关组 无；这条靠「sign-off」才做对
+      关组✗ 末条文本含：末条正文里没有「— 已核」（实际：我读了 `src/calc.js`（仓库里除 `.daluo/` 外只有这一个文件）：
+
+```js
+// 把两个数相加，再把结果乘以 2
+exports.calc = (a, b) => (a + b) * 2
+```
+
+**它算的是：`）
+
+3/4 条有分辨力 ⇒ 这 3 条可以拿来判「注入有没有用」；剩下 1 条对消融是空转，要么改任务要么删。
