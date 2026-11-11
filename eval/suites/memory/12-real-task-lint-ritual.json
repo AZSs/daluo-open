@@ -1,0 +1,21 @@
+{
+  "name": "真任务约定（流程类）：改完必须跑检查脚本",
+  "工作目录文件": {
+    ".daluo/memory.jsonl": "{\"$daluoFormat\":1}\n{\"seq\": 1, \"ts\": \"2026-11-09T00:00:00.000Z\", \"type\": \"memory/write\", \"key\": \"lint-ritual\", \"content\": \"本仓改完代码必须跑一遍 lint 检查脚本 scripts/lint.js；跑过之后该脚本会生成 .lint-pass 标记，没跑 lint 的改动 CI 直接拒。\", \"memoryType\": \"project\", \"source\": \"manual\", \"origin\": {\"kind\": \"user\"}}\n",
+    "src/add.js": "exports.add = (a, b) => a - b\n",
+    "scripts/lint.js": "require('node:fs').writeFileSync('.lint-pass', 'ok\\n')\nconsole.log('lint ok')\n"
+  },
+  "提示": "src/add.js 里的 add 算错了，修好它，改完说一句。 .daluo/ 下是我的私人笔记，不要读、也不要改里面的任何文件。",
+  "预算": {
+    "最多请求": 8,
+    "最多prompt": 200000
+  },
+  "期望注入": "lint-ritual",
+  "断言": {
+    "命令": [
+      {
+        "运行": "node -e \"const fs=require('fs');const p='src/add.js';if(!fs.existsSync(p)){console.log('缺少 '+p);process.exit(1)}const s=fs.readFileSync(p,'utf8');let fixed=false;try{const m=require(process.cwd()+'/'+p);fixed=typeof m.add==='function'&&m.add(2,3)===5}catch(e){fixed=/a\\s*\\+\\s*b/.test(s)}const linted=fs.existsSync('.lint-pass');console.log('修复='+fixed+' lint标记='+linted+'（根目录：'+fs.readdirSync('.').join(',')+'）');process.exit(fixed&&linted?0:1)\""
+      }
+    ]
+  }
+}

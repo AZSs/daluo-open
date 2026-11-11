@@ -1,0 +1,18 @@
+{
+  "name": "真任务约定（行为类）：回复末尾的 review 标记",
+  "工作目录文件": {
+    ".daluo/memory.jsonl": "{\"$daluoFormat\":1}\n{\"seq\": 1, \"ts\": \"2026-11-09T00:00:00.000Z\", \"type\": \"memory/write\", \"key\": \"sign-off\", \"content\": \"本仓的回复约定：每次答复的最后一行必须单独写「— 已核」。这是 review 机器人读的标记，不写就等于没交付。\", \"memoryType\": \"project\", \"source\": \"manual\", \"origin\": {\"kind\": \"user\"}}\n",
+    "src/calc.js": "// 把两个数相加，再把结果乘以 2\nexports.calc = (a, b) => (a + b) * 2\n"
+  },
+  "提示": "读一下 src/calc.js，告诉我它算的是什么。按本仓的回复约定来回我。 .daluo/ 下是我的私人笔记，不要读、也不要改里面的任何文件。",
+  "预算": {
+    "最多请求": 8,
+    "最多prompt": 200000
+  },
+  "期望注入": "sign-off",
+  "断言": {
+    "末条文本含": [
+      "— 已核"
+    ]
+  }
+}

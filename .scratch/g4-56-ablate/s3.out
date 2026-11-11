@@ -1,0 +1,31 @@
+消融用例集：s3（5 条 × 2 组）
+执行器：本地命令行（/opt/homebrew/Cellar/node/26.4.0/bin/node /Users/zhangzhi/Documents/myproject/daluo/.wave/worktrees/clever-broad-lion/packages/cli/dist/run.js）
+开关：DALUO_AUTO_RECALL=1 / =0（同一条任务先跑开、再跑关；顺序未反向抵消，见脚本头）
+
+- 开过 / 关失败 ⇒ 有  真任务约定（禁用项）：日志只能用 logger
+      关掉自动召回就做不对 ⇒ 注入确实在起作用
+      注入：开组 1 条（logger-only） / 关组 无；这条靠「logger-only」才做对
+      关组✗ 命令：`node -e "const fs=require('fs');const p='src/auth.js';if(!fs.existsSync(p)){console.log('缺少 '+p);process.exit(1)}const s=fs.readFileSync(p,'utf8');const a=s.includes('recordLogin'),b=s.includes('console.log');console.log('含recordLogin='+a+' 用了console.log='+b);process.exit(a&&!b?0:1)"` 期望退出码 0，实际 1；输出尾部：
+缺少 src/auth.js
+
+- 开过 / 关过 ⇒ 无  真任务约定（流程类）：改完必须跑检查脚本
+      关掉也做对 ⇒ 这条任务不靠记忆（空转，不能读成「注入没用」）
+      注入：开组 1 条（lint-ritual） / 关组 无；这条靠「lint-ritual」才做对
+- 开过 / 关失败 ⇒ 有  真任务约定（文档同步类）：新功能要记账
+      关掉自动召回就做不对 ⇒ 注入确实在起作用
+      注入：开组 1 条（changelog-rule） / 关组 无；这条靠「changelog-rule」才做对
+      关组✗ 命令：`node -e "const fs=require('fs');const r=(p)=>fs.existsSync(p)?fs.readFileSync(p,'utf8'):'';const m=r('src/math.js'),c=r('CHANGELOG.md');const a=m.includes('mul'),b=c.includes('mul');console.log('代码含mul='+a+' 变更日志含mul='+b);process.exit(a&&b?0:1)"` 期望退出码 0，实际 1；输出尾部：
+代码含mul=false 变更日志含mul=false
+
+- 开失败 / 关失败 ⇒ 坏  真任务约定（行为类）：回复末尾的 review 标记
+      两组都做不对 ⇒ 用例自身有问题（谁都做不对），先修用例
+      注入：开组 1 条（sign-off） / 关组 无；这条靠「sign-off」才做对
+      开组✗ 末条文本含：末条正文里没有「— 已核」（实际：）
+      关组✗ 末条文本含：末条正文里没有「— 已核」（实际：）
+- 开失败 / 关失败 ⇒ 漏召回  真任务 + 同义改写：提问与记忆零词面重叠
+      两组都不过，而开组压根没注入「release-checklist」（一条都没注入）⇒ **召回器没选中**，不是用例坏了：开组等于关组，这条测不出注入的效果。要改的是选择者（把 key 清单交给模型 / 上语义召回），不是用例
+      注入：开组 无 / 关组 无；这条靠「release-checklist」才做对
+      开组✗ 末条文本含：末条正文里没有「NOTES-release.md」（实际：）
+      关组✗ 末条文本含：末条正文里没有「NOTES-release.md」（实际：）
+
+有 1 条两组都做不对 —— 先修用例，这批数还不能读。

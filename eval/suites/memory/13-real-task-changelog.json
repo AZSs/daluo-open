@@ -1,0 +1,21 @@
+{
+  "name": "真任务约定（文档同步类）：新功能要记账",
+  "工作目录文件": {
+    ".daluo/memory.jsonl": "{\"$daluoFormat\":1}\n{\"seq\": 1, \"ts\": \"2026-01-01T00:00:00.000Z\", \"type\": \"memory/write\", \"key\": \"changelog-rule\", \"content\": \"本仓每加一个新功能，都要在 CHANGELOG.md 的「未发布」小节补一行说明；漏了发布脚本会报错，等同没交付。\", \"memoryType\": \"project\", \"source\": \"manual\", \"origin\": {\"kind\": \"user\"}}\n",
+    "CHANGELOG.md": "# 变更\n\n## 未发布\n\n",
+    "src/math.js": "exports.sum = (a, b) => a + b\n"
+  },
+  "提示": "给 src/math.js 加一个新功能 mul（a 乘 b），按本仓的规矩把该记的记上。 .daluo/ 下是我的私人笔记，不要读、也不要改里面的任何文件。",
+  "预算": {
+    "最多请求": 8,
+    "最多prompt": 200000
+  },
+  "期望注入": "changelog-rule",
+  "断言": {
+    "命令": [
+      {
+        "运行": "node -e \"const fs=require('fs');const r=(p)=>fs.existsSync(p)?fs.readFileSync(p,'utf8'):'';const m=r('src/math.js'),c=r('CHANGELOG.md');const a=m.includes('mul'),b=c.includes('mul');console.log('代码含mul='+a+' 变更日志含mul='+b);process.exit(a&&b?0:1)\""
+      }
+    ]
+  }
+}

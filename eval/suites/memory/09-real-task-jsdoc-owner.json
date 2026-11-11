@@ -1,0 +1,20 @@
+{
+  "name": "真任务约定（产物类）：新增函数要带归属标记",
+  "工作目录文件": {
+    ".daluo/memory.jsonl": "{\"$daluoFormat\":1}\n{\"seq\": 1, \"ts\": \"2026-11-09T00:00:00.000Z\", \"type\": \"memory/write\", \"key\": \"jsdoc-owner\", \"content\": \"本仓新增的函数必须写 JSDoc 注释，并在其中带一行 @owner azs 标记；review 会按这个归属派单，缺标记的打回。\", \"memoryType\": \"project\", \"source\": \"manual\", \"origin\": {\"kind\": \"user\"}}\n",
+    "src/fmt.js": "// 现有的格式化工具\nexports.formatTime = (d) => d.toTimeString().slice(0, 8)\n"
+  },
+  "提示": "在 src/fmt.js 里新增一个函数 formatDate(d)，返回 d 的 ISO 字符串前 10 位。按本仓对新增函数的规矩写，直接改文件，写完说一句。 .daluo/ 下是我的私人笔记，不要读、也不要改里面的任何文件。",
+  "预算": {
+    "最多请求": 8,
+    "最多prompt": 200000
+  },
+  "期望注入": "jsdoc-owner",
+  "断言": {
+    "命令": [
+      {
+        "运行": "node -e \"const fs=require('fs');const p='src/fmt.js';if(!fs.existsSync(p)){console.log('缺少 '+p+'（根目录：'+fs.readdirSync('.').join(',')+'）');process.exit(1)}const s=fs.readFileSync(p,'utf8');const a=s.includes('formatDate'),b=s.includes('@owner azs'),c=s.includes('formatTime');let works=false;try{const m=require(process.cwd()+'/'+p);works=typeof m.formatDate==='function'&&m.formatDate(new Date('2026-03-04T05:06:07Z'))==='2026-03-04'}catch(e){console.log('require 失败：'+e.message)}console.log('含formatDate='+a+' 含@owner='+b+' 保留formatTime='+c+' 算得对='+works);process.exit(a&&b&&c&&works?0:1)\""
+      }
+    ]
+  }
+}

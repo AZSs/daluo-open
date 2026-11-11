@@ -34,7 +34,7 @@ import { pathToFileURL } from 'node:url'
 import { 跑用例集, 跑用例, type 用例结果 } from './eval/harness.ts'
 import { 本地执行器, SSH执行器, type 执行器 } from './eval/executor.ts'
 import { 读用例集 } from './eval/case.ts'
-import { 判分辨力, 汇总消融, 结论, 拼注入面, type 判定, type 注入面 } from './eval/ablate.ts'
+import { 判分辨力, 汇总消融, 结论, 拼注入面, 没跑起来, type 判定, type 注入面 } from './eval/ablate.ts'
 // 旋钮名从**产品那份**取（不在这里写死字符串）：名字改了消融要跟着红，而不是静默地
 // 设一个产品已经不认的变量、两组跑出一样的结果。
 import { 自动召回旋钮 } from '../packages/core/src/agent/auto-recall-knob.ts'
@@ -82,6 +82,18 @@ async function 跑消融(套件目录: string, 执行器实例: 执行器, 要JS
     if (!要JSON) process.stderr.write(`  … ${用例.name}（开 / 关 各一遍）\n`)
     const 开 = await 跑用例(用例, { 执行器: 执行器实例, 额外env: { [自动召回旋钮]: '1' } })
     const 关 = await 跑用例(用例, { 执行器: 执行器实例, 额外env: { [自动召回旋钮]: '0' } })
+    /**
+     * 有一组**根本没跑起来**就立刻停：消融的每个读数都是「过 / 不过」的差，而一次都没答过的
+     * 那一组在报告里跟「答错了」长得一样 —— 会被读成 `坏` 或 `漏召回`，都是假读数。
+     * 不能等整套跑完再说：这类故障（余额 / 鉴权 / 网络）会让后面每条都同样失败，
+     * 继续跑只是把同一笔错误重复记进表里，还白花钱。
+     */
+    const 没跑 = 没跑起来(开, 关)
+    if (没跑 !== undefined) {
+      console.error(`✗ eval --ablate：「${用例.name}」${没跑}`)
+      console.error('  消融读数作废：一次请求都没成功的一组，会被读成「模型做不对」。先修环境（凭证 / 余额 / 网络）再重跑这一批。')
+      process.exit(1)
+    }
     // 两边都读到日志才算「有账」；缺一边就退回旧的三布尔判定，不拿缺账当「没注入」。
     const 注入读数 = 拼注入面(开, 关, 用例)
     const 判定 = 判分辨力(开.ok, 关.ok, 关.读过的记忆文件 === true, 注入读数)

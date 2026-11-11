@@ -7,7 +7,7 @@ import { 有可用POSIX壳 } from '../helpers/posix-shell.ts'
 
 import { 读用例集, type 用例 } from '../../../../scripts/eval/case.ts'
 import type { 执行器 } from '../../../../scripts/eval/executor.ts'
-import { 跑用例, 跑用例集 } from '../../../../scripts/eval/harness.ts'
+import { 跑用例, 跑用例集, 跑起来了 } from '../../../../scripts/eval/harness.ts'
 
 /**
  * 评测 harness（`G8-16`，spec/eval-harness.md）。
@@ -236,5 +236,83 @@ describe('harness 自己：装载与接缝', () => {
     mkdirSync(join(目录, 'empty'))
     expect(() => 读用例集(join(目录, 'empty'))).toThrow(/没有 \*\.json/)
     expect(() => 读用例集(join(目录, 'nope'))).toThrow()
+  })
+})
+
+/**
+ * 「没跑起来」与「做不对」必须分得开 —— `G4-56` 第六轮真跑撞出来的现实故障。
+ *
+ * 2026-11-11：provider 余额耗尽（HTTP 402）。`daluo run` 起得来、日志也落了（`prompt/system` +
+ * `context/injected` 都在，所以「注入面」读起来完全正常），但**一条 `message/assistant` 都没有**。
+ * 断言于是逐条红，消融把它读成 `坏` / `漏召回` —— 一个「请求一次都没成功」的环境故障，
+ * 记成了「模型做不对」，而报告看起来毫无异常。这组钉住两件事：
+ * ①判据只认日志结构（有没有模型回复），不认退出码、不认 provider 的错误文案；
+ * ②这个判断真的接到了 `跑用例` 的出口上（不是只写了个没人调的函数）。
+ */
+describe('没跑起来 ≠ 做不对（真跑实测的假读数）', () => {
+  const 目录s: string[] = []
+  afterEach(() => {
+    for (const d of 目录s) rmSync(d, { recursive: true, force: true })
+    目录s.length = 0
+  })
+
+  /** 真模式用例：[工具] 必须为空、[脚本] 必须缺、[预算] 必须有。 */
+  const 真用例 = (): 用例 => ({ ...基用例(), 脚本: undefined, 工具: [], 预算: { 最多请求: 5 }, 断言: {} })
+
+  const 假执行器 = (写日志?: (目录: string) => void): 执行器 => ({
+    名称: '假执行器',
+    跑: async (目录) => {
+      写日志?.(目录)
+      return { 退出码: 1, 输出: 'daluo: LLM request failed: HTTP 402 {"error":{"message":"Insufficient Balance"}}' }
+    },
+  })
+
+  /** 铺一份真日志（字段照 `EventLog` 的：sessionId / seq / ts / type）。 */
+  const 铺日志 = (目录: string, 事件s: readonly Record<string, unknown>[]): void => {
+    mkdirSync(join(目录, '.daluo', 'sessions'), { recursive: true })
+    const 行s = 事件s.map((e, i) => JSON.stringify({ sessionId: 's1', seq: i + 1, ts: '2026-11-11T00:00:00.000Z', ...e }))
+    writeFileSync(join(目录, '.daluo', 'sessions', 's-1.jsonl'), ['{"$daluoFormat":1}', ...行s].join('\n') + '\n', 'utf8')
+  }
+  const 注入块 = { type: 'context/injected', content: '[context:memory]\n- k: v\n' }
+
+  it('判据只看「有没有模型回复」：只有工具调用的 assistant 也算答过', () => {
+    expect(跑起来了([])).toBe(false)
+    expect(跑起来了([{ type: 'session/created' }, { type: 'prompt/system' }, { type: 'context/injected' }])).toBe(false)
+    expect(跑起来了([{ type: 'message/assistant' }])).toBe(true)
+  })
+
+  it('★ 日志全空（402 那种：注入块在、模型一条没回）⇒ 未执行，且把原始输出尾巴贴出来', async () => {
+    const r = await 跑用例(真用例(), { 执行器: 假执行器() })
+    expect(r.ok).toBe(false)
+    expect(r.未执行).toBeDefined()
+    expect(r.未执行).toContain('一条模型回复都没有')
+    // 没有这条尾巴，看报告的人只能猜「模型笨还是余额没了」。
+    expect(r.未执行).toContain('Insufficient Balance')
+    expect(r.失败.join('；')).toContain('未执行')
+  })
+
+  it('★ 日志落了但只有 system / 注入块 ⇒ 仍是未执行（这种形态最像「跑过」）', async () => {
+    const r = await 跑用例(真用例(), {
+      执行器: 假执行器((目录) => 铺日志(目录, [{ type: 'prompt/system', content: 'sys' }, 注入块])),
+    })
+    expect(r.未执行).toBeDefined()
+    // 注入读数照样读得到 —— 正因如此，「没跑起来」才不会自己露出来，必须单独判。
+    expect(r.注入的记忆).toEqual(['k'])
+  })
+
+  it('有模型回复 ⇒ 不判未执行（做错就是做错，别拿环境当挡箭牌）', async () => {
+    const r = await 跑用例(真用例(), {
+      执行器: 假执行器((目录) => 铺日志(目录, [
+        { type: 'message/assistant', content: [{ type: 'text', text: '我做不到' }] },
+      ])),
+    })
+    expect(r.未执行).toBeUndefined()
+  })
+
+  it('脚本模式同一套判据（脚本一轮都不给 ⇒ 也没答过）', async () => {
+    // 脚本模式的 runner 会抛「脚本用完」，因此只有失败、没有 assistant 事件。
+    const r = await 跑用例({ ...基用例(), 脚本: [] })
+    expect(r.ok).toBe(false)
+    expect(r.未执行).toContain('一条模型回复都没有')
   })
 })
