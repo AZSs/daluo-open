@@ -12,7 +12,12 @@
  * 准备/传输/清理都是这一个动作的内部细节。两个实现（本地 / SSH）摆在下面。
  */
 import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+
+import { userConfigDir } from '../../packages/core/src/session/user-config.ts'
 
 /** 跑一轮的结果。非 0 退出码是**结果**不是异常（模型没做完、撞预算、配错凭证都是要报的事实）。 */
 export interface 执行结果 {
@@ -56,9 +61,33 @@ export interface 执行选项 {
   续会话?: string
 }
 
+/**
+ * 用户配置隔离：执行器交出「这一轮该用的配置目录」以及跑完怎么收。
+ *
+ * 为什么由执行器出，而不是 harness 统一设 `XDG_CONFIG_HOME`（第一版就是那么写的，然后被自己的
+ * 代码打回来）：`额外env` 在 SSH 执行器里是**拼进远端命令行**的，harness 在本机 `mkdtemp` 出来的
+ * `/var/folders/…` 到远端指向一个不存在的目录 ⇒ 远端读不到凭证、整批真跑全崩。只有执行器知道
+ * 「我这一侧的文件系统长什么样」，所以隔离也得由它出。
+ */
+export interface 配置隔离 {
+  /** 叠在每轮 env 最上面的变量（本地执行器给的是 `XDG_CONFIG_HOME`）。 */
+  readonly env: Readonly<Record<string, string>>
+  /** 跑完（无论成败）调用：里面是凭证副本，不许留。 */
+  清: () => Promise<void>
+}
+
 export interface 执行器 {
   /** 报告里显示的来源（让人知道这次跑在哪台机器上）。 */
   readonly 名称: string
+  /**
+   * 让这一轮**别碰用户真实配置**；不实现 = 这个执行器不需要（或已另有清理）。
+   *
+   * 两笔账（2026-11-11 实测）：①全局记忆在 `<配置目录>/memory.jsonl`，一进评测就混进注入面，而
+   * `不带记忆库` 只删项目那份 ⇒ 关组仍能用 `recall` 取回来（又一处「关组作弊」）；②`daluo run
+   * --trust` 往 `config.json` 追加 `trustedDirs`，只增不减 —— 本机实测攒到 227 条，全是跑完就删的
+   * 临时目录（SSH 那侧早有清理逻辑，本地一直是漏的）。
+   */
+  隔离用户配置?(): Promise<配置隔离>
   /**
    * 在工作目录里跑一轮。**返回时工作目录必须已经是「跑完之后的状态」**——
    * 远端实现要把产物拉回来（断言一律在本地评，判据不上远端）。
@@ -131,6 +160,24 @@ export function 本地执行器(opts: { 命令?: readonly string[] } = {}): 执�
   if (头 === undefined || 头 === '') throw new Error('eval: 本地执行器的命令不能为空')
   return {
     名称: `本地命令行（${命令.join(' ')}）`,
+    /**
+     * 把产品的配置目录指到临时副本：**只拷 `config.json`**（凭证与供应商），**不拷 `memory.jsonl`**。
+     *
+     * `XDG_CONFIG_HOME` 是产品文档化的那个旋钮（`userConfigDir()` = `join(XDG_CONFIG_HOME ?? ~/.config, 'daluo')`），
+     * 所以这里指的是它的**父目录**，产品自己往后拼一层 `daluo`。
+     */
+    async 隔离用户配置() {
+      const 根 = await mkdtemp(join(tmpdir(), 'daluo-eval-cfg-'))
+      const 配置目录 = join(根, 'daluo')
+      await mkdir(配置目录, { recursive: true })
+      const 真配置 = join(userConfigDir(), 'config.json')
+      // 本机没有配置也照跑：那种情况本来就起不来（真跑会报凭证错误），不该在这里假装成功。
+      if (existsSync(真配置)) await copyFile(真配置, join(配置目录, 'config.json'))
+      return {
+        env: { XDG_CONFIG_HOME: 根 },
+        清: async () => { await rm(根, { recursive: true, force: true }) },
+      }
+    },
     async 跑(工作目录, 提示, o) {
       const 坏键 = 校验额外env(o?.额外env)
       if (坏键 !== undefined) return { 退出码: 2, 输出: 坏键, 启动失败: 坏键 }

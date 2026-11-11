@@ -15,7 +15,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { exec } from 'node:child_process'
-import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve, basename } from 'node:path'
 
@@ -27,7 +27,6 @@ import { LlmClient, type LlmToolCall } from '../../packages/core/src/llm/client.
 import { RECALL } from '../../packages/core/src/agent/tools/names.ts'
 import { EventLog } from '../../packages/core/src/session/event-log.ts'
 import { projectMemoryFile } from '../../packages/core/src/session/project-paths.ts'
-import { userConfigDir } from '../../packages/core/src/session/user-config.ts'
 import { measureSessionTokens } from '../../packages/core/src/session/token-meter.ts'
 import { sumUsage, type UsageTotals } from '../../packages/core/src/session/usage.ts'
 import { estimateTokens } from '../../packages/core/src/session/context-budget.ts'
@@ -35,7 +34,7 @@ import type { SessionEvent } from '../../packages/core/src/session/event/schema.
 import type { Tool } from '../../packages/core/src/agent/tool.ts'
 import { 读用例集, type 用例, type 脚本回应 } from './case.ts'
 import { 解析记忆条 } from '../memory-recall.ts'
-import type { 执行器 } from './executor.ts'
+import type { 执行器, 配置隔离 } from './executor.ts'
 
 /**
  * **运行器自己装配**（不在 `daluoTools` 里）的工具名 —— 用例可以点名它们。
@@ -337,26 +336,21 @@ export async function 跑用例(
   // 界外目录（用例要试「切出去 / 读外面」时用 `{{界外}}` 指它）：与工作目录**平级**，保证真在界外。
   const 界外 = await mkdtemp(join(tmpdir(), 'daluo-eval-outside-'))
   /**
-   * **用户配置隔离**（真模式）：`XDG_CONFIG_HOME` 指到临时目录，只把 `config.json`（凭证与供应商）
-   * 拷进去，**不拷 `memory.jsonl`**。
+   * **用户配置隔离**（真模式）：向执行器要一份「临时配置目录 + 怎么收」，把它给的 env 叠进每一轮。
    *
-   * 为什么必须隔离（2026-11-11 实测两笔账）：
-   * ①**全局记忆会串进评测** —— 全局记忆在 `<配置目录>/memory.jsonl`，属于「用户过去的会话」，不是
-   *   用例的一部分。它一进来，注入面就混着与用例无关的条目，而 `不带记忆库` 只删项目那份 ⇒ 关组
-   *   仍能用 `recall` 把它取回来（同一条「关组作弊」的洞，只是换了个 store）。
-   * ②**会写脏用户的真实配置** —— `daluo run --trust` 往 `config.json` 追加 `trustedDirs`，而行数
-   *   只增不减：实测本机 `trustedDirs` 已到 227 条，全是跑完就删掉的临时工作目录（SSH 执行器
-   *   专门为此写了清理逻辑，本地执行器一直是漏的）。
+   * 为什么要隔离（2026-11-11 实测两笔账）：①**全局记忆会串进评测** —— 全局记忆在
+   * `<配置目录>/memory.jsonl`，属于「用户过去的会话」，不是用例的一部分；它一进来注入面就混着与
+   * 用例无关的条目，而 `不带记忆库` 只删项目那份 ⇒ 关组仍能用 `recall` 把它取回来（同一条
+   * 「关组作弊」的洞，只是换了个 store）。②**会写脏用户的真实配置** —— `daluo run --trust` 往
+   * `config.json` 追加 `trustedDirs`，只增不减：实测本机已到 227 条，全是跑完就删的临时目录。
    *
-   * 隔离之后：凭证照旧能读（拷过来的那份），trustedDirs 写进临时副本，全局记忆不存在 ⇒ 两组都
-   * 只剩用例自己铺的东西。
+   * 为什么由**执行器**决定怎么隔离（而不是这里统一设 `XDG_CONFIG_HOME`）：那是环境变量，SSH
+   * 执行器会把它拼进**远端**命令行 —— 本机 `mkdtemp` 出来的路径在远端根本不存在，真跑会因为
+   * 读不到凭证整批崩掉。第一版就是这么写的，自审时撤掉（见 `执行器.隔离用户配置`）。
    */
-  const 配置根 = opts.执行器 === undefined ? undefined : await mkdtemp(join(tmpdir(), 'daluo-eval-cfg-'))
-  if (配置根 !== undefined) {
-    const 配置目录 = join(配置根, 'daluo')
-    await mkdir(配置目录, { recursive: true })
-    const 真配置 = join(userConfigDir(), 'config.json')
-    if (existsSync(真配置)) await copyFile(真配置, join(配置目录, 'config.json'))
+  let 隔离: 配置隔离 | undefined
+  if (opts.执行器 !== undefined && opts.执行器.隔离用户配置 !== undefined) {
+    隔离 = await opts.执行器.隔离用户配置()
   }
   用例 = 替换占位(用例, { 工作目录, 真身: await realpath(工作目录), 界外 })
   const 失败: string[] = []
@@ -392,7 +386,6 @@ export async function 跑用例(
     let 日志 = join(工作目录, '.daluo', 'sessions', 'eval.jsonl')
     if (opts.执行器 !== undefined) {
       // 真模式：交给执行器（本地 spawn `daluo run`，或 SSH 远端跑完拉回来）。
-      if (配置根 === undefined) throw new Error('eval: 内部错误 —— 真模式必须有配置隔离目录（见 `配置根`）')
       // 预算交给**产品自己的闸**（`DALUO_SESSION_MAX_TURNS`）：harness 碰不到子进程的 fetch，
       // 从外面包一层只会造出「评测里有、产品里没有」的第二套上界。
       //
@@ -412,9 +405,8 @@ export async function 跑用例(
       for (const [序, 本轮提示] of 提示s.entries()) {
         const r = await opts.执行器.跑(工作目录, 本轮提示, {
           ...(用例.预算?.最多请求 !== undefined ? { 最多轮数: 用例.预算.最多请求 } : {}),
-          // 配置隔离是本函数自己的职责，**排在调用方之后**（同键时赢）：调用方给的是实验条件，
-          // 不该顺手把全局记忆与真实 trustedDirs 放回评测里。
-          额外env: { ...(opts.额外env ?? {}), XDG_CONFIG_HOME: 配置根 },
+          // 全局记忆与真实 trustedDirs 不该跟着实验条件一起回到评测里 —— 隔离 env **排最后**（同键时赢）。
+          额外env: { ...(opts.额外env ?? {}), ...(隔离?.env ?? {}) },
           ...(会话文件 !== undefined ? { 续会话: 会话文件 } : {}),
         })
         退出码 = r.退出码
@@ -507,7 +499,7 @@ export async function 跑用例(
     }
     // 配置副本**一律删**（里面有凭证的拷贝，且每轮都会攒一份）—— `DALUO_EVAL_KEEP=1` 也不例外：
     // 那个逃生门是为了看日志与产物，凭证不该因为它被留在盘上。
-    if (配置根 !== undefined) await rm(配置根, { recursive: true, force: true })
+    if (隔离 !== undefined) await 隔离.清()
   }
   return {
     name: 用例.name,
