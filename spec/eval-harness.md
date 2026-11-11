@@ -572,3 +572,82 @@ real 必须写 `预算` + 必须带「命令」判据）—— 数据写错要�
 5 个都是隐式的（`claude code` 源码里有字面注释 `// Only add exit code if it's actually an error`），
 只有 codex 显式印，而且是整块结构化输出而非一行补丁 —— 它不构成「产品缺陷」，本片不改。
 真正逼模型反复验证的是上面那个 `verification-missing`。
+
+### 第十一轮（2026-11-11）：容器化 benchmark 的失败逐条归因 —— 三条产品缺陷，其中一条是**我们的门把做对的判成失败**
+
+Terminal-Bench 7 条可读 + SWE-bench Lite 5 条的真实跑完后，逐条查了会话日志 / 容器内测试输出 /
+验证裁决 / 适配器映射。**结论是「哪条归谁」，不是「通过率」**（样本 12 条，不够报率）。
+
+| 任务 | 外部读数 | 归到谁 | 依据 |
+|---|---|---|---|
+| `csv-to-parquet`（两批） | `resolved=True` + `failure_mode=unknown_agent_error` | **产品假失败** | 产物两个断言都过，`stopReason=verification-missing`、`exit 1` |
+| `organization-json-generator` | 3 过 1 败 | **模型解释错 + 验证自证** | 把 `member_ids` 转成姓名，自写测试为它背书，验证者判 verified |
+| `heterogeneous-dates` | 值错 | **模型改精度 + 门的盲区** | 算出 11.428571 写成 `11.43`；唯一改动是 `.txt` ⇒ 门整体不触发 |
+| `fix-git` / hello 首跑 / SWE 两条 | 环境不通 / 安装 / 依赖 | **不是产品** | 镜像 `setup.sh` 退 128；适配器装完 `daluo: command not found` 重跑即过；`requests` 2.10 在 py3.11 import 不了 |
+
+#### 缺陷 1：没有测试框架的任务永远拿不到「已验证」（假失败）
+
+`csv-to-parquet` 的容器里没有测试框架，模型只能把验证写成 `node -e '…'` / `node /app/.verify/verify.mjs`，
+全都不命中 `DEFAULT_VERIFY_PATTERNS`；完成门提醒两次（`seq 143`/`159`，而文案建议的是
+`npm test / npx vitest run / tsc`，对数据转换任务是**无解建议**）后按 error 收尾。
+我们的 TB 适配器再把 `is_error` 一律映射成 `UNKNOWN_AGENT_ERROR`（`daluo_agent.py:241-244`），
+于是「门拒绝宣称完成」在读数里变成了「agent 出错」。**同一条任务在两批里各复现一次。**
+
+修法：`VerificationTools` 之外多一条**显式标记**——bash 的 `verify: true`（`isVerificationCandidate`）。
+它**只放宽「怎么认」，不放宽「是否真跑通」**：仍要 `isGenuinePass`、后台不算、假绿不算。
+判据 4 条（标记成功算 / 不标记不算 / 失败与后台不算 / 标了但假绿不算且如实计数），
+**变异验证过**：删掉 `rec.verify === true` ⇒ 只那条转红。纠正文案同时改成任务无关，并补回系统提示
+第 13 行里那第四条免责（**项目无可执行验证手段**）——两处文本此前不一致。
+
+#### 缺陷 2：`.txt` 整体豁免 ⇒ 「产物是文本数据」的任务整体免检
+
+`heterogeneous-dates` 唯一被改的文件是 `avg_temp.txt`，`.txt` 在 `DOC_EXTENSIONS` 里 ⇒ `mutated=false`
+⇒ 完成门一声不响、`verify_work` 一次没调（`subagent/start` = 0）。值错（`11.43` vs `11.429`）就这么交付了。
+
+修法**不是**把 `.txt` 移出豁免——试过两版都不成立，两次都是自家判据当场撞红：
+
+1. **整体移出豁免**（`.txt` 与代码同待遇）⇒ `revert-message.test.ts` 红：一轮 `edit a.txt` 后多出提醒事件，
+   夹具的 `toSeq` 取到提醒而不是那条 user 消息。
+2. **被 `write_file` 写出时要求可执行验证**（产出=交付物、编辑=散文）⇒ `eval/suites/core/01-read-write`
+   红：「把 a.txt 改成 v2」这条用例里模型写完 `a.txt` 就被要求再来一轮，而脚本只有 3 轮（`脚本用完`）。
+   这条反证比缺口本身更有信息量：**扩展名分不出「交付的数据产物」与「散文」**，按 `.txt` 要一条测试
+   只会把成功的散文任务判成没干完——正是第三轮（`csv-to-parquet`）那类假失败的另一种形状。
+
+最终落成**两条腿分开判**（`needsExecutableVerification` / `needsIndependentVerification`）：
+`.txt` **不上「命令证据」这条腿**（散文/数据共用扩展名，要测试没道理）；但**被写作工具产出的 `.txt`
+要过独立验证者**（数据产物是「验值对不对」的事，命令形态帮不上忙），编辑既有 `.txt` 仍按散文。
+「产出 vs 编辑」的分界靠装配方注入 `writeTools: [WRITE_FILE]`（`runner.ts` 与 `evidence-gate.ts` 两处同源），
+没注入时按最严（`.txt` 一律算产出）。`VerificationInspection` 相应多一个 `verifierNeeded`，
+`independentMissing` 改由它驱动。
+
+判据 3 条（写 `.txt` 不上命令腿 / 写出来的 `.txt` 要过验证者 / 编辑 `.txt` 仍按散文 + 未注入时最严），
+**三条变异各只红对应那条**：`.txt` 也算命令腿 ⇒ 前两条红；`.txt` 一律不上验证者腿 ⇒ 后两条红；
+忽略 `writeTools`（一律视 `mutationTools` 为产出）⇒ 只第三条红。
+
+#### 缺陷 3：独立验证在验「执行者自己选的 claim」
+
+`organization-json-generator` 的 `projects.csv` 列名字面就是 `member_ids`，模型转成姓名数组，还自写了
+`test_project_members_are_resolved_employee_names`；验证者的 claim 是「schema 有效 + 统计对 + 可重生成」，
+判 `verified`，而外部判据要的是**员工 id**。缺口不在验证者偷懒（同一批 `csv-to-parquet` 第一次就给了
+`falsified`），在**验的对象由被验方指定**。
+
+修法：验证者提示（`verify.ts`）加**第 3 条通用维度**——「主张之外也要看：输入→产出逐字段对一遍，
+值/单位/精度/顺序有没有被改变；未经任务要求的映射、格式化、四舍五入都算缺陷，即使主张里没提」。
+**主系统提示词一个字没加**：那是每次请求的静态前缀，而这两条是从 12 条样本反推的字面规则，
+跨任务不成立、也无法证伪（加规则还会诱发「在答复里写一句就满足」的清单化）。
+
+#### 明确不改的一项：容器里的沙箱降级尾注
+
+每条 bash 结果都追加 `[未在 OS 沙箱内执行——…unshare: Operation not permitted]`（实测 24–28 次/跑、
+约 2.4KB）。看着像噪声，但它是 2026-09-21 自审修正的产物（三支共用，`sandbox-cloud.test.ts` 钉着
+「缺口可见才可能被决定」）。改成「开机一次性告知」会把这层保证退回去，而噪声成本相对
+50 万–140 万 prompt token 可忽略 ⇒ **不改**，只记录。
+
+#### 判据强度（如实）
+
+- 「标记算验证」「`.txt` 两条腿」是**纯函数**判据，变异真红（标记 1 条；`.txt` 三条变异各红对应判据）。
+- 「验证者维度」只钉**提示词里在不在**（字符串在场），**不证明模型真会照做** —— 行为证据要真跑，
+  n=1 只能算方向。
+- 这一轮**没有**给 `csv-to-parquet` 形态补真用例（要再花钱），所以「标记能救回那条假失败」目前是
+  **机制层闭环 + 单测**，不是端到端读数。触发条件：下次真跑 benchmark 或 `eval/suites/real` 时带一条
+  无测试框架任务。

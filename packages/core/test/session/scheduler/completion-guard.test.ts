@@ -30,7 +30,7 @@ import type { Goal, SessionEvent } from '../../../src/session/event/schema.ts'
  */
 
 const TS = '2026-09-13T00:00:00.000Z'
-const TOOLS: VerificationTools = { mutationTools: ['write_file', 'edit', 'multiedit'], bashTool: 'bash' }
+const TOOLS: VerificationTools = { mutationTools: ['write_file', 'edit', 'multiedit'], writeTools: ['write_file'], bashTool: 'bash' }
 
 const dirs: string[] = []
 async function tempFile(): Promise<string> {
@@ -59,8 +59,8 @@ function appenderFor(log: EventLog) {
       push({ type: 'message/assistant', content: [{ type: 'text', text: content }] }),
     toolCall: (toolCallId: string, toolName: string, input: unknown) =>
       push({ type: 'message/assistant', content: [{ type: 'tool-call', toolCallId, toolName, input }] }),
-    toolResult: (toolCallId: string, output: unknown, exitSemantics?: { code: number; label: string }) =>
-      push({ type: 'tool/result', toolCallId, output, ...(exitSemantics === undefined ? {} : { exitSemantics }) }),
+    toolResult: (toolCallId: string, output: unknown, exitSemantics?: { code: number; label: string }, extra: Record<string, unknown> = {}) =>
+      push({ type: 'tool/result', toolCallId, output, ...(exitSemantics === undefined ? {} : { exitSemantics }), ...extra }),
     /** 一次成功/失败的文件改动 + 其结果。 */
     mutation: async (id: string, toolName: string, input: unknown, failed = false) => {
       await push({ type: 'message/assistant', content: [{ type: 'tool-call', toolCallId: id, toolName, input }] })
@@ -168,7 +168,7 @@ describe('inspectVerification（本轮证据核验）', () => {
   it('无改动 → 不要求验证', async () => {
     const { log, a } = await makeLog()
     await a.bash('c1', 'npm test')
-    expect(inspectVerification(log.snapshot(), TOOLS)).toEqual({ mutated: false, blocked: false })
+    expect(inspectVerification(log.snapshot(), TOOLS)).toEqual({ mutated: false, verifierNeeded: false, blocked: false })
   })
 
   it('★ 改动后成功跑验证 → verifiedBy 记命令', async () => {
@@ -220,6 +220,48 @@ describe('inspectVerification（本轮证据核验）', () => {
     expect(inspectVerification(log.snapshot(), TOOLS).mutated).toBe(false)
   })
 
+  it('★ 写 `.txt` 不上**命令**这条腿：扩展名分不出「交付的数据产物」与「散文」', async () => {
+    // 两面证据：
+    // ① 缺口（.scratch/bench-tb，heterogeneous-dates）：11.428571 被写成 `11.43` 落进 avg_temp.txt，
+    //    `.txt` 整体在豁免里 ⇒ 完成门一声不响、verify_work 一次没调；
+    // ② 反证（本仓 eval/suites/core/01-read-write，提示「把 a.txt 改成 v2」）：把 `.txt` 移出豁免后
+    //    那条用例当场红 —— 完成门要求再来一轮验证，而脚本里没有第四条命令（`脚本用完`）。
+    // ⇒ 靠扩展名要一条可执行验证只会误伤散文；数据产物的核验挂到验证者那条腿上（下一条）。
+    const { log, a } = await makeLog()
+    await a.mutation('c1', 'write_file', { path: '/app/avg_temp.txt', content: '11.43' })
+    expect(inspectVerification(log.snapshot(), TOOLS).mutated).toBe(false)
+  })
+
+  it('★ 写出来的 `.txt` 要过**独立验证者**（数据产物的值对不对，命令形态帮不上忙）', async () => {
+    const { log, a } = await makeLog()
+    await a.mutation('c1', 'write_file', { path: '/app/avg_temp.txt', content: '11.43' })
+    const INDEP: VerificationTools = { ...TOOLS, verifyTool: 'verify_work', requireIndependent: true }
+    const v = inspectVerification(log.snapshot(), INDEP)
+    expect(v.mutated).toBe(false) // 命令那条腿不要求
+    expect(v.verifierNeeded).toBe(true) // 验证者这条腿要求
+    expect(independentVerificationPassed(log.snapshot(), INDEP)).toBe(false)
+    // 验证者在改动之后给出 verified（结构化事件）才算过
+    await a.verifyVerdict('verified')
+    expect(independentVerificationPassed(log.snapshot(), INDEP)).toBe(true)
+    // 对照：散文文档两条腿都不上（`.md`）
+    const doc = await makeLog()
+    await doc.a.mutation('c1', 'write_file', { path: '/app/NOTES.md', content: '# 笔记' })
+    expect(inspectVerification(doc.log.snapshot(), TOOLS).verifierNeeded).toBe(false)
+  })
+
+  it('★ `.txt` 的验证者分界：**编辑**既有 `.txt` 仍按散文（否则「改一下措辞」也要起验证者）', async () => {
+    const { log, a } = await makeLog()
+    await a.mutation('c1', 'edit', { path: '/p/README.txt' })
+    expect(inspectVerification(log.snapshot(), TOOLS).verifierNeeded).toBe(false)
+    const 多 = await makeLog()
+    await 多.a.mutation('c1', 'multiedit', { edits: [{ path: '/p/notes.txt' }] })
+    expect(inspectVerification(多.log.snapshot(), TOOLS).verifierNeeded).toBe(false)
+    // 但**没注入 `writeTools`** 时按最严：`.txt` 一律算产出（宁可多验一次，也别让产物免检）
+    const 最严 = await makeLog()
+    await 最严.a.mutation('c1', 'edit', { path: '/p/a.txt' })
+    expect(inspectVerification(最严.log.snapshot(), { mutationTools: ['write_file', 'edit', 'multiedit'], bashTool: 'bash' }).verifierNeeded).toBe(true)
+  })
+
   it('multiedit 按 edits[].path 逐条判定（任一非文档即需验证）', async () => {
     const { log, a } = await makeLog()
     await a.mutation('c1', 'multiedit', { edits: [{ path: '/p/README.md' }, { path: '/p/src/b.ts' }] })
@@ -234,6 +276,58 @@ describe('inspectVerification（本轮证据核验）', () => {
     expect(v).toMatchObject({ mutated: true, blocked: true })
     expect(inspectCompletion({ events: log.snapshot(), goal: log.state.goal, planMode: false, verification: TOOLS }))
       .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: false, falseGreenVerification: 0, unverifiedClaimed: false, independentMissing: false })
+  })
+})
+
+/**
+ * 显式标记（bash 的 `verify: true`）——**v3，2026-11-11**。
+ *
+ * 事实来源：benchmark `csv-to-parquet`（取证 `.scratch/bench-tb`）。那条任务所在的容器里没有
+ * 测试框架，模型的验证全写成 `node -e '…'` / `node /app/.verify/verify.mjs`；产物是对的
+ * （容器内测试两个断言全过）、独立验证者判 `verified`，完成门却因「没有成功通过的验证命令」
+ * 提醒两次后按 error 收尾（`exit 1` / `verification-missing`）。标记这条路**只放宽「怎么认」**，
+ * 不放宽「是否真跑通」：失败、后台、假绿一律不算。
+ */
+describe('★ 显式标记 verify: true（无测试框架任务的验证证据）', () => {
+  it('★ 标记 `node -e` 成功 ⇒ 算验证证据（此前只能干等一个命中模式的命令）', async () => {
+    const { log, a } = await makeLog()
+    await a.mutation('c1', 'write_file', { path: '/app/data.parquet', content: 'PAR1' })
+    await a.toolCall('c2', 'bash', { command: "node -e 'console.log(1)'", verify: true })
+    await a.toolResult('c2', 'ok')
+    expect(inspectVerification(log.snapshot(), TOOLS).verifiedBy).toBe("node -e 'console.log(1)'")
+  })
+
+  it('对照：不标记的同一条命令仍不算（只放宽被显式声明的那一次）', async () => {
+    const { log, a } = await makeLog()
+    await a.mutation('c1', 'write_file', { path: '/app/data.parquet', content: 'PAR1' })
+    await a.toolCall('c2', 'bash', { command: "node -e 'console.log(1)'" })
+    await a.toolResult('c2', 'ok')
+    expect(inspectVerification(log.snapshot(), TOOLS).verifiedBy).toBeUndefined()
+  })
+
+  it('标了但失败 ⇒ 不算；标了但跑在后台 ⇒ 不算', async () => {
+    const 失败 = await makeLog()
+    await 失败.a.mutation('c1', 'edit', { path: '/app/x.ts' })
+    await 失败.a.toolCall('c2', 'bash', { command: 'node check.mjs', verify: true })
+    await 失败.a.toolResult('c2', { error: 'exit code: 1' })
+    expect(inspectVerification(失败.log.snapshot(), TOOLS).verifiedBy).toBeUndefined()
+
+    const 后台 = await makeLog()
+    await 后台.a.mutation('c1', 'edit', { path: '/app/x.ts' })
+    await 后台.a.toolCall('c2', 'bash', { command: 'node check.mjs', verify: true, run_in_background: true })
+    await 后台.a.toolResult('c2', '已启动后台任务 bash:1')
+    expect(inspectVerification(后台.log.snapshot(), TOOLS).verifiedBy).toBeUndefined()
+  })
+
+  it('标了却被判定假绿（exit 0 但自称零用例）⇒ 不算通过，且如实计入假绿条数', async () => {
+    const { log, a } = await makeLog()
+    await a.mutation('c1', 'edit', { path: '/app/x.ts' })
+    await a.toolCall('c2', 'bash', { command: 'node check.mjs', verify: true })
+    // 假绿由 bash 在源头算好挂事件级字段（schema: falseGreen）
+    await a.toolResult('c2', 'no tests found', undefined, { falseGreen: { declaration: 'no tests found', sample: 'no tests found' } })
+    const v = inspectVerification(log.snapshot(), TOOLS)
+    expect(v.verifiedBy).toBeUndefined()
+    expect(v.falseGreenRuns).toBe(1)
   })
 })
 

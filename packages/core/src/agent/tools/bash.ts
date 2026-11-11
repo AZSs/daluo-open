@@ -58,6 +58,13 @@ export const bashTool: Tool = {
       timeoutMs: { type: 'number', description: `超时毫秒（默认 ${BASH_DEFAULT_TIMEOUT_MS / 1000}s，上限 ${BASH_MAX_TIMEOUT_MS / 1000}s）`, minimum: 100, maximum: BASH_MAX_TIMEOUT_MS },
       cwd: { type: 'string', description: '执行目录（默认进程 cwd；policy 可注入工作目录）' },
       run_in_background: { type: 'boolean', description: `后台运行（不阻塞，立即返回 taskId；用 ${TASK_LIST} task=bash:<taskId> 查输出、${TASK_STOP} 停止）` },
+      verify: {
+        type: 'boolean',
+        description: '把这次运行标记为**对本次改动的验证**（命令必须真跑并通过）。'
+          + '项目有测试框架时无需标记（`npm test` / `pytest` / `node --test` 之类会被自动识别）；'
+          + '没有测试框架（数据转换、一次性产物、脚本类任务）时用它能被完成门认可——'
+          + '标了却失败、跑在后台、或自称「零用例」，都不算验证。',
+      },
     },
     required: ['command'],
   },

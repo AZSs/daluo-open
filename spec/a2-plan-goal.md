@@ -106,7 +106,7 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
 | 豁免 | 本轮显式 `goal update status=blocked`（显式承认没干完——没有「完成」被声称） | 不要求验证 |
 | 超限（默认提醒 2 次） | — | 如实结束：`stopReason: 'verification-missing'` + 返回文本写明「完成未被确认」 |
 
-- **验证命令判定**（`inspectVerification`，纯函数，只读事件）：`bash` 工具 + 执行**真通过** + 命令匹配验证模式（`DEFAULT_VERIFY_PATTERNS`：`test|vitest|jest|pytest|tsc|typecheck|lint|build|check|verif*` 等，**词边界**匹配且先剥引号内容防 `echo "…tests"` 误命中；可经 `RunInput.verifyPatterns` 覆盖/补充）。
+- **验证命令判定**（`inspectVerification`，纯函数，只读事件）：`bash` 工具 + 执行**真通过** + 命令匹配验证模式（`DEFAULT_VERIFY_PATTERNS`：`test|vitest|jest|pytest|tsc|typecheck|lint|build|check|verif*`、`node --test` 等，**词边界**匹配且先剥引号内容防 `echo "…tests"` 误命中；可经 `RunInput.verifyPatterns` 覆盖/补充。**模式之外还有一条显式标记**：`bash` 的 `verify: true`（2026-11-11，`isVerificationCandidate`）——没有测试框架的任务（数据转换/一次性产物）不存在命中模式的命令；标记只放宽「怎么认」，不放宽「是否真跑通」（见 `spec/eval-harness.md` 第十一轮）。
 - **「真通过」的收紧（2026-09-21，G2-20）**：bash 现在把表内命令的**否定退出码**（`grep` 无匹配 / `diff` 有差异 / `test` 条件为假）报成**成功结果**（`agent/command-semantics.ts`，见 `spec/tools.md` Further Notes）。于是此处**不能**再等于「不是 error」——那样一条什么都没找到的 `grep -c foo tests/` 会**假通过**（验证门比缺口本身更糟：把「什么都没验」记成「验过了」）。故 `isGenuinePass`：否定退出码**既不算失败也不算通过**，判据读**事件字段** `exitSemantics`（不过结果预算；不做文本匹配，也不读正文形状——正文超限会被换成 stub，挂在形状上的标记会被冲掉 ⇒ 假通过会从预算那条管线回来）。
 - **「之后」是关键**：新改动让此前的验证失效——核验必须覆盖最新状态（改完 → 跑过测试才算数；先跑测试再改代码不算）。
 - **后台 bash 不算**（`run_in_background` 立即返回，没有结果可言）。
@@ -196,7 +196,7 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
 | 判定 | 三值 `verified / falsified / inconclusive`，**严格解析 `VERDICT` 行** | 认不出即 `inconclusive`——绝不默认通过（与议会「不存在 merged」同构） |
 | 递归 | 验证者不继承 `enableSubagent` | 拿不到 subagent/verify_work（天然防递归） |
 
-**接进完成契约**（`unverifiedClaimed` 之后的第五条判据 `independentMissing`）：**改过非文档文件**时，除「跑过一条成功通过的验证命令」外，还要有 `verify_work` 的 `verified` 结论（且必须是**最后一次改动之后**的结论）。**只在工具真注册（`enableSubagent`）时才要求**——不要求 harness 提供不了的手段。缺省开，`RunInput.requireIndependentVerification: false` 关（代价：每个改文件的轮次多一次子代理运行，受成员预算约束）。
+**接进完成契约**（`unverifiedClaimed` 之后的第五条判据 `independentMissing`）：**改过需独立验证的文件**（代码/配置，或被写作工具产出的 `.txt`——数据产物；散文 `.txt` 的编辑不算，见 `spec/eval-harness.md` 第十一轮）时，除「跑过一条成功通过的验证命令」外，还要有 `verify_work` 的 `verified` 结论（且必须是**最后一次改动之后**的结论）。**只在工具真注册（`enableSubagent`）时才要求**——不要求 harness 提供不了的手段。缺省开，`RunInput.requireIndependentVerification: false` 关（代价：每个改文件的轮次多一次子代理运行，受成员预算约束）。
 
 **测试**：`verify-tool.test.ts` 14 例（严格解析 / 认不出即 inconclusive / falsified 是结果不是错误 / 非法输入不启动验证者 / 抛错成 error / 渲染判定行）+ `completion-guard.test.ts` 5 例（改动前后的结论时效、未注入不判、自验证通过但缺独立验证、step 放行/提醒）+ 2 例 E2E（改文件 → 自验证 → 缺独立验证被拦 → `verify_work` verified 后放行）。**变异验证**：关掉 `independentMissing` → 2 条转红。
 

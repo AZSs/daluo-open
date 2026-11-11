@@ -29,10 +29,20 @@
  * **诚实边界（v2，2026-09-21 G2-20）**：验证命令仍按**模式**识别（`DEFAULT_VERIFY_PATTERNS`，
  * 可经装配覆盖）——不解析命令语义；但结果的**通过性**已收紧：否定退出码（`grep` 无匹配一类，
  * 见 `agent/command-semantics.ts`）**不算验证通过**，也不被误记为验证失败。
+ * **v3（2026-11-11）**：模式之外多一条**显式标记**（bash 的 `verify: true`）——见
+ * `isVerificationCandidate`。起因是 benchmark 上的假失败：「没有测试框架」的任务不存在能命中
+ * 模式的命令，产物正确却按 error 收尾。
  * 仍存的盲区（已知、未治）：**末段成功 ≠ 整条管道成功**——`npx vitest run | tail -5` 失败也返回 0，
- * 会被当证据（要治得上 `set -o pipefail`，不在本版）。
+ * 会被当证据（要治得上 `set -o pipefail`，不在本版）；**标记的取舍由模型自己判断**（信任级同
+ * `declare_unverifiable`，只能靠事件里那条命令原文审计）。
  * 真·独立核验（起验证子代理）是后续强化项，不是本版假装做到了。
- * 纯文档改动（`.md/.mdx/.txt/.rst/.adoc`）不要求可执行验证——A2 的缺口是「改代码不验证」。
+ * 纯文档改动（`.md/.mdx/.rst/.adoc`）不要求可执行验证——A2 的缺口是「改代码不验证」。
+ * **`.txt` 分两条要求两条腿**（2026-11-11 v3，见 `needsExecutableVerification` /
+ * `needsIndependentVerification`）：它**不算「需可执行验证的改动」**（散文与数据产物共用这个
+ * 扩展名，靠扩展名要一条测试只会误伤「把 a.txt 改成 v2」这类任务——`eval/suites/core/01` 当场
+ * 撞红）；但**被写作工具产出的 `.txt` 要过独立验证者**（数据产物是「验值对不对」的事，
+ * 命令形态帮不上忙）。证据：benchmark `heterogeneous-dates` 把 `11.43`（真值 11.429）写进
+ * `avg_temp.txt`，此前 `.txt` 整体豁免 ⇒ 完成门一声不响、`verify_work` 一次没调。
  */
 import { isTextPart, isToolCallPart } from '../../event/schema.ts'
 import { normalizeDeclaration, type UnverifiableDeclaration } from '../../../agent/tools/declare-unverifiable.ts'
@@ -48,8 +58,8 @@ export const COMPLETION_GUARD_STEP_ID = 'completion-guard'
 /** 默认最多提醒次数（对齐 recover-text-loop 的 maxRecoveries）。 */
 export const DEFAULT_COMPLETION_NUDGES = 2
 
-/** 纯文档扩展名：改这些不要求可执行验证（缺口的对象是代码改动）。 */
-const DOC_EXTENSIONS = ['.md', '.mdx', '.txt', '.rst', '.adoc'] as const
+/** 纯文档扩展名：改这些不要求可执行验证（缺口的对象是代码改动）。`.txt` 刻意不在内（理由见文件头）。 */
+const DOC_EXTENSIONS = ['.md', '.mdx', '.rst', '.adoc'] as const
 
 /**
  * 默认「验证命令」模式（**可经装配覆盖**，见 `CompletionGuardConfig.body` 的 patterns）。
@@ -88,8 +98,13 @@ export function goalUnconfirmed(goal: Goal | undefined, planMode: boolean | unde
 
 /** 一次文件改动的可核验信息。 */
 export interface VerificationInspection {
-  /** 本轮是否改过**需要验证**的文件（成功改动；纯文档不算）。 */
+  /** 本轮是否改过**需要可执行验证**的文件（成功改动；散文与 `.txt` 不算，见 `needsExecutableVerification`）。 */
   mutated: boolean
+  /**
+   * 本轮是否改过**需要独立验证者复核**的文件（成功改动）：代码/配置，或**被产出**的 `.txt`
+   * （`needsIndependentVerification`）。与 `mutated` 分开：`.txt` 不上命令那条腿，但要过验证者。
+   */
+  verifierNeeded: boolean
   /** 最后一次需验证改动**之后**成功通过的验证命令（无则 undefined）。 */
   verifiedBy?: string
   /** 本轮是否显式声明受阻（`goal update status=blocked`）——显式承认没干完，不再要求验证。 */
@@ -116,6 +131,11 @@ export interface VerificationTools {
   exemptionTool?: string
   /** 是否要求独立验证（A2b-5）：改过非文档文件时必须有 verify_work 的 verified 结论。 */
   requireIndependent?: boolean
+  /**
+   * **产出类**工具名（写/整体重写）——只用来区分 `.txt` 是「被产出的交付物」还是「被编辑的散文」，
+   * 见 `needsIndependentVerification`。缺省 = 视全部 `mutationTools` 为产出（最严）。
+   */
+  writeTools?: readonly string[]
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -163,16 +183,70 @@ function mutatedPaths(input: unknown): string[] {
   return typeof rec.path === 'string' ? [rec.path] : []
 }
 
-/** 是否纯文档路径（不要求可执行验证）。 */
+/** 是否纯文档**编辑**（不要求可执行验证）。 */
 function isDocPath(path: string): boolean {
   const lower = path.toLowerCase()
   return DOC_EXTENSIONS.some((ext) => lower.endsWith(ext))
+}
+
+/**
+ * 该次改动是否**需要可执行验证**（`verificationMissing` 那条腿）。
+ *
+ * 散文扩展名（`.md/.mdx/.rst/.adoc`）与 **`.txt`** 都不要求；其余一律要求。
+ *
+ * 为什么 `.txt` 与散文同等对待：扩展名分不出「交付的数据产物」与「散文」——同一个
+ * `write_file a.txt` 既可能是产出、也可能是改措辞。按扩展名要一条可执行验证，代价是**散文写入
+ * 被判成没干完**（`eval/suites/core/01-read-write`「把 a.txt 改成 v2」当场撞红：脚本里没有
+ * 第四条命令、模型被要求再来一轮 → `脚本用完`）。数据产物的核验改挂到独立验证者上，见下。
+ */
+function needsExecutableVerification(path: string): boolean {
+  const lower = path.toLowerCase()
+  return !isDocPath(path) && !lower.endsWith('.txt')
+}
+
+/**
+ * 该次改动是否**需要独立验证者复核**（`independentMissing` 那条腿）。
+ *
+ * 1. 非散文、非 `.txt`（代码/配置）⇒ 要；
+ * 2. `.txt`：**被产出（写作工具）时要**，被编辑时不要——交付物是「写出来」的，散文是「改」的；
+ * 3. 其余散文扩展名 ⇒ 不要。
+ *
+ * 为什么 `.txt` 要分这一刀：benchmark `heterogeneous-dates` 用 `write_file` 把 `11.43`（真值
+ * 11.429）写进 `avg_temp.txt`，因为 `.txt` 整体在豁免里 ⇒ `verify_work` 一次没调、值错着交付。
+ * 分界放在「产出 vs 编辑」而不是「扩展名」上，散文 `.txt` 的编辑仍按散文处理（否则「改一下措辞」
+ * 也会被要求起验证者）。没注入 `writeTools` 时按**最严**（`.txt` 一律算产出）。
+ */
+function needsIndependentVerification(toolName: string, path: string, tools: VerificationTools): boolean {
+  const lower = path.toLowerCase()
+  const isTxt = lower.endsWith('.txt')
+  if (!isDocPath(path) && !isTxt) return true
+  if (!isTxt) return false
+  return (tools.writeTools ?? tools.mutationTools).includes(toolName)
 }
 
 /** 命令是否匹配验证模式（先剥掉引号内容——防 `echo "hello tests"` 这类误命中）。 */
 export function isVerificationCommand(command: string, patterns: readonly RegExp[] = DEFAULT_VERIFY_PATTERNS): boolean {
   const bare = command.replace(/"[^"]*"|'[^']*'/g, ' ')
   return patterns.some((p) => bare.match(p) !== null)
+}
+
+/**
+ * 这次 bash 调用是不是**验证候选**：命中命令模式，**或**由模型显式标了 `verify: true`。
+ *
+ * **为什么要有标记这条路**（2026-11-11，benchmark `csv-to-parquet` 实测）：证据一直只按命令
+ * 形态识别，而**没有测试框架的任务**（数据转换 / 一次性产物 / 脚本类）不存在能命中模式的命令——
+ * 那条任务产物是对的、容器里的测试两个断言全过、独立验证者也判 `verified`，完成门却因
+ * 「没有成功通过的验证命令」提醒两次后按 error 收尾（`exit 1` / `stopReason: verification-missing`），
+ * 换算成 benchmark 读数就是「agent 出错」。标记把「这次运行就是我用来验的」变成结构化、可审计的
+ * 声明，但**不放松通过性**：仍要求命令真实执行且通过（`isGenuinePass`）、后台不算、假绿不算。
+ *
+ * **诚实边界**：标记是模型的自述（信任级与 `declare_unverifiable` 同级），只是被**执行事实**夹住。
+ * 骗法从「命令名里带 test」变成「标一条真跑过的 `ls`」——审计依据是事件里那条命令原文。
+ */
+function isVerificationCandidate(input: unknown, patterns: readonly RegExp[]): boolean {
+  const rec = asRecord(input)
+  if (typeof rec?.command !== 'string') return false
+  return rec.verify === true || isVerificationCommand(rec.command, patterns)
 }
 
 /** 事件窗口内的 assistant tool-call 索引（toolCallId → 工具名 + 入参）。 */
@@ -202,7 +276,7 @@ function successfulVerifications(
     const rec = asRecord(call.input)
     const command = typeof rec?.command === 'string' ? rec.command : undefined
     if (command === undefined || rec?.run_in_background === true) continue
-    if (isVerificationCommand(command, patterns)) runs.push({ seq: event.seq, command })
+    if (isVerificationCandidate(call.input, patterns)) runs.push({ seq: event.seq, command })
   }
   return runs
 }
@@ -228,7 +302,8 @@ function falseGreenVerificationRuns(
     const rec = asRecord(call.input)
     const command = typeof rec?.command === 'string' ? rec.command : undefined
     if (command === undefined || rec?.run_in_background === true) continue
-    if (isVerificationCommand(command, patterns)) seqs.push(event.seq)
+    // 同一条候选判据：标了 `verify: true` 的命令被判定假绿时，也要如实点名（不能只认形态命中的）
+    if (isVerificationCandidate(call.input, patterns)) seqs.push(event.seq)
   }
   return seqs
 }
@@ -246,6 +321,7 @@ export function inspectVerification(
   const 假绿 = falseGreenVerificationRuns(events, calls, tools)
   let lastMutationSeq = -1
   let mutated = false
+  let verifierNeeded = false
   let blocked = false
   for (const event of events) {
     if (event.type === 'goal/set' && event.status === 'blocked') blocked = true
@@ -254,16 +330,19 @@ export function inspectVerification(
     if (!call || isFailedOutput(event.output)) continue
     if (!tools.mutationTools.includes(call.toolName)) continue
     const paths = mutatedPaths(call.input)
-    if (paths.some((p) => !isDocPath(p))) {
+    // 两条腿各判各的：命令证据只认代码/配置改动，验证者还要看被产出的 `.txt`（见两个判据的注释）
+    if (paths.some((p) => needsExecutableVerification(p))) {
       mutated = true
       lastMutationSeq = event.seq // 新改动让此前的验证失效（核验必须覆盖最新状态）
     }
+    if (paths.some((p) => needsIndependentVerification(call.toolName, p, tools))) verifierNeeded = true
   }
   const after = runs.filter((r) => r.seq > lastMutationSeq)
   const verifiedBy = mutated && after.length > 0 ? after[after.length - 1]!.command : undefined
   const 假绿条数 = 假绿.filter((seq) => seq > lastMutationSeq).length
   return {
     mutated,
+    verifierNeeded,
     blocked,
     ...(verifiedBy ? { verifiedBy } : {}),
     ...(假绿条数 > 0 ? { falseGreenRuns: 假绿条数 } : {}),
@@ -285,7 +364,7 @@ export function lastMutatedFiles(events: readonly SessionEvent[], tools: Verific
     const call = calls.get(event.toolCallId)
     if (!call || isFailedOutput(event.output)) continue
     if (!tools.mutationTools.includes(call.toolName)) continue
-    const paths = mutatedPaths(call.input).filter((p) => !isDocPath(p))
+    const paths = mutatedPaths(call.input).filter((p) => needsIndependentVerification(call.toolName, p, tools))
     if (paths.length > 0) last = paths
   }
   return last
@@ -314,7 +393,7 @@ export function independentVerificationPassed(
     if (!call || isFailedOutput(event.output)) continue
     if (!tools.mutationTools.includes(call.toolName)) continue
     const paths = mutatedPaths(call.input)
-    if (paths.some((p) => !isDocPath(p))) lastMutationSeq = event.seq
+    if (paths.some((p) => needsIndependentVerification(call.toolName, p, tools))) lastMutationSeq = event.seq
   }
   for (const event of events) {
     if (event.type !== 'verify/verdict') continue
@@ -480,7 +559,7 @@ export function inspectCompletion(input: {
   let independentMissing = false
   if (input.verification !== undefined && input.verification.requireIndependent === true && input.verification.verifyTool !== undefined) {
     const v = inspectVerification(input.events, input.verification)
-    independentMissing = v.mutated && !v.blocked && !independentVerificationPassed(input.events, input.verification)
+    independentMissing = v.verifierNeeded && !v.blocked && !independentVerificationPassed(input.events, input.verification)
   }
   const denial = countDenials(input.events)
   const actionPerformed = input.actionTools !== undefined && actionsPerformed(input.events, input.actionTools)
@@ -502,7 +581,7 @@ export function describeUnconfirmed(conditions: CompletionConditions, goal: Goal
     parts.push(`目标「${goal.objective}」仍为 active（若已完成用 goal update status=completed 显式声明，若受阻用 status=blocked 说明卡点）`)
   }
   if (conditions.verificationMissing) {
-    parts.push('改过文件但未检测到**成功通过**的可执行验证（请跑项目真实验证，如 npm test / npx vitest run / tsc --noEmit / npm run build）')
+    parts.push('改过文件但未检测到**成功通过**的可执行验证（跑项目自己的验证：有测试框架就跑它；没有的话用 bash 的 `verify: true` 标记你真实跑过的那条检查命令）')
   }
   if (conditions.independentMissing) {
     parts.push(`改过文件但没有**独立验证**（${VERIFY_WORK} 的 verified 结论）——自验证只到命令模式匹配层面（请用 ${VERIFY_WORK} 起独立验证者对关键主张复检）`)
@@ -631,7 +710,12 @@ function nudgeText(conditions: CompletionConditions, goal: Goal | undefined): st
     actions.push(`用 ${VERIFY_WORK} 起独立验证者对关键主张做对抗性复检（独立会话、只读+shell、任务是证伪）`)
   }
   if (conditions.verificationMissing || conditions.unverifiedClaimed) {
-    actions.push(`先运行项目真实的可执行验证（如 npm test / npx vitest run / tsc --noEmit / npm run build）并让它通过；确实跑不了（缺 key/无网络/无对照样本）就用 ${DECLARE_UNVERIFIABLE} 登记结构化豁免（what + category + why + attempted）——**只在正文里说一句「未验证」不算**`)
+    actions.push(
+      '先跑项目自己的真实验证并让它通过：有测试框架就跑它（npm test / pytest / node --test 之类会被自动识别）；'
+      + '**没有测试框架**（数据转换、一次性产物、脚本类）就用 bash 的 `verify: true` 标记你真实跑过的那条检查命令'
+      + '（它会核对该命令真的执行成功——后台运行、假绿、失败都不算）',
+    )
+    actions.push(`确实跑不了（缺 key/无网络/无对照样本/**项目无可执行验证手段**）就用 ${DECLARE_UNVERIFIABLE} 登记结构化豁免（what + category + why + attempted）——**只在正文里说一句「未验证」不算**`)
   }
   if (conditions.goalActive) actions.push('然后用 goal update status=completed 显式声明完成（若无法推进：status=blocked 并说明卡点）')
   return `${parts.join('；')}。请${actions.join('，')}；否则不要结束。`

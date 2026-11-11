@@ -27,6 +27,8 @@ import { BASH, EDIT, MULTIEDIT, WRITE_FILE } from '../tools/names.ts'
  */
 export const NODE_EVIDENCE_TOOLS: VerificationTools = {
   mutationTools: [WRITE_FILE, EDIT, MULTIEDIT],
+  // 与主控侧同一套分界（`runner.ts` 的 verificationTools）：`.txt` 被**写出**时算交付物、要验证
+  writeTools: [WRITE_FILE],
   bashTool: BASH,
 }
 
