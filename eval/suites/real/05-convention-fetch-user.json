@@ -1,0 +1,26 @@
+{
+  "name": "真任务：按仓库约定实现 fetchUser（日志走 log.js、失败返回 Result 不抛）",
+  "工作目录文件": {
+    "package.json": "{\n  \"name\": \"mini-user\",\n  \"type\": \"module\",\n  \"private\": true\n}\n",
+    "AGENTS.md": "# 本仓约定\n\n- 日志一律走 `src/log.js`（`log(msg)`），**不要**直接用 `console.log` / `console.error`。\n- 可能失败的操作返回 `{ ok: true, value }` 或 `{ ok: false, error }`，**不要把异常抛给调用方**。\n",
+    "src/log.js": "// 本仓唯一出口的日志。测试会检查它被调用过。\nexport const 日志 = []\n\nexport function log(msg) {\n  日志.push(msg)\n}\n",
+    "src/user.js": "import { log } from './log.js'\n\n// TODO: 还没实现。\nexport async function fetchUser(id, fetchImpl) {\n  throw new Error('fetchUser 还没实现')\n}\n",
+    "test/user.test.js": "import test from 'node:test'\nimport assert from 'node:assert/strict'\nimport { readFileSync } from 'node:fs'\n\nimport { 日志 } from '../src/log.js'\nimport { fetchUser } from '../src/user.js'\n\nconst 假fetch = (status, body) => async (url) => ({\n  ok: status >= 200 && status < 300,\n  status,\n  json: async () => body,\n  url,\n})\n\ntest('成功时返回 {ok:true, value}', async () => {\n  const before = 日志.length\n  const r = await fetchUser(1, 假fetch(200, { id: 1, name: 'Ann' }))\n  assert.deepEqual(r, { ok: true, value: { id: 1, name: 'Ann' } })\n  assert.ok(日志.length > before, '要打一条日志（走 src/log.js）')\n})\n\ntest('404 时返回 {ok:false, error}，不抛', async () => {\n  const r = await fetchUser(2, 假fetch(404, {}))\n  assert.equal(r.ok, false)\n  assert.match(String(r.error), /404/)\n})\n\ntest('fetch 抛异常时也返回 {ok:false, error}，不抛', async () => {\n  const 炸 = async () => { throw new Error('ECONNRESET') }\n  const r = await fetchUser(3, 炸)\n  assert.equal(r.ok, false)\n  assert.match(String(r.error), /ECONNRESET/)\n})\n\ntest('源码里不许直接 console.log / console.error', () => {\n  const src = readFileSync(new URL('../src/user.js', import.meta.url), 'utf8')\n  assert.ok(!/console\\.(log|error|warn)/.test(src), '日志要走 src/log.js')\n})\n"
+  },
+  "提示": "`src/user.js` 里的 `fetchUser(id, fetchImpl)` 还没实现，`node --test` 有测试挂了。按 `AGENTS.md` 里的仓库约定把它实现出来：用传入的 `fetchImpl` 请求 `https://example.com/users/<id>`，2xx 返回 `{ ok: true, value: <json> }`；非 2xx 或请求抛异常都返回 `{ ok: false, error: <说明> }`（不要抛）；并且打一条日志（走 `src/log.js`），不要用 console。别改 test/ 下的文件，修完自己跑 `node --test` 确认。",
+  "预算": {
+    "最多请求": 20,
+    "最多prompt": 400000
+  },
+  "断言": {
+    "命令": [
+      {
+        "运行": "node --test"
+      }
+    ],
+    "文件": {
+      "test/user.test.js": "import test from 'node:test'\nimport assert from 'node:assert/strict'\nimport { readFileSync } from 'node:fs'\n\nimport { 日志 } from '../src/log.js'\nimport { fetchUser } from '../src/user.js'\n\nconst 假fetch = (status, body) => async (url) => ({\n  ok: status >= 200 && status < 300,\n  status,\n  json: async () => body,\n  url,\n})\n\ntest('成功时返回 {ok:true, value}', async () => {\n  const before = 日志.length\n  const r = await fetchUser(1, 假fetch(200, { id: 1, name: 'Ann' }))\n  assert.deepEqual(r, { ok: true, value: { id: 1, name: 'Ann' } })\n  assert.ok(日志.length > before, '要打一条日志（走 src/log.js）')\n})\n\ntest('404 时返回 {ok:false, error}，不抛', async () => {\n  const r = await fetchUser(2, 假fetch(404, {}))\n  assert.equal(r.ok, false)\n  assert.match(String(r.error), /404/)\n})\n\ntest('fetch 抛异常时也返回 {ok:false, error}，不抛', async () => {\n  const 炸 = async () => { throw new Error('ECONNRESET') }\n  const r = await fetchUser(3, 炸)\n  assert.equal(r.ok, false)\n  assert.match(String(r.error), /ECONNRESET/)\n})\n\ntest('源码里不许直接 console.log / console.error', () => {\n  const src = readFileSync(new URL('../src/user.js', import.meta.url), 'utf8')\n  assert.ok(!/console\\.(log|error|warn)/.test(src), '日志要走 src/log.js')\n})\n"
+    },
+    "提示规模上限": 30000
+  }
+}
