@@ -125,6 +125,64 @@ export const 用例Schema = z.strictObject({
 export type 用例 = z.infer<typeof 用例Schema>
 export type 脚本回应 = z.infer<typeof 回应Schema>
 
+/**
+ * 用例**自己铺进去的**记忆都声明了哪些 key（key → 铺在哪个文件里）。
+ *
+ * 扫**所有**工作目录文件、不认死 `.daluo/memory.jsonl`：记忆文件名一改，写死的检测会静默
+ * 变空 —— `读过记忆文件` 那条判据踩的正是这个形状。非 JSONL 的行（README、源码）逐行
+ * parse 失败就跳过：它们本来就不是事件。
+ */
+export function 铺进去的记忆key(工作目录文件: Record<string, string> | undefined): Map<string, string> {
+  const 结果 = new Map<string, string>()
+  for (const [名, 内容] of Object.entries(工作目录文件 ?? {})) {
+    for (const 行 of 内容.split('\n')) {
+      const 文本 = 行.trim()
+      if (!文本.startsWith('{')) continue
+      let 事件: unknown
+      try {
+        事件 = JSON.parse(文本)
+      } catch {
+        continue
+      }
+      if (typeof 事件 !== 'object' || 事件 === null) continue
+      const 条 = 事件 as { type?: unknown; key?: unknown }
+      if (条.type !== 'memory/write' || typeof 条.key !== 'string') continue
+      if (!结果.has(条.key)) 结果.set(条.key, 名)
+    }
+  }
+  return 结果
+}
+
+/**
+ * `期望注入` 指向的 key 必须真在用例自己铺的记忆里 —— 写错一个字母就会**静默改判**。
+ *
+ * 为什么这条要 fail loud（2026-11-10 自审）：`期望注入` 是消融的比对标尺，只比「开组有没有
+ * 送进这条记忆」。schema 只能挡住**字段名**拼错（`strictObject`），挡不住**值**写错：
+ * 声明 `release-passphrases`（多一个 s）时照样装载通过，真跑时开组明明注入了
+ * `release-passphrase`，`includes` 却是 false ⇒ 判成 `漏召回`。而 `漏召回` 按设计
+ * **不进退出码 1** ⇒ 报告全绿、读数全错，方向还是把「有分辨力」说成「召回器选不中」。
+ * 两个方向都是假读数，所以只能在装载时挡掉。
+ *
+ * 没声明就**不管**（可选字段）：普通用例不需要它，没有记忆的用例更不该被这条绊住。
+ *
+ * 返回 `undefined` = 没问题；否则返回一句给人看的错（由 `读用例集` 拼上文件路径抛出）。
+ */
+export function 校验期望注入(用例: 用例): string | undefined {
+  const 期望 = 用例.期望注入
+  if (期望 === undefined) return undefined
+  const keys = 铺进去的记忆key(用例.工作目录文件)
+  if (keys.has(期望)) return undefined
+  const 有 = [...keys.keys()]
+  if (有.length === 0) {
+    return `期望注入「${期望}」找不到来源：这条用例的工作目录文件里**没有任何 memory/write 记录**`
+      + '（那条记忆根本没铺进去，消融会把它读成「召回器没选中」）'
+  }
+  const 近 = 有.find((k) => k.startsWith(期望) || 期望.startsWith(k))
+  return `期望注入「${期望}」不在它自己铺的记忆里（铺的是 ${有.map((k) => `「${k}」`).join(' / ')}）`
+    + `${近 !== undefined ? `，是不是想写「${近}」？` : ''}`
+    + '—— 会静默判成「漏召回」（不进退出码，报告仍是绿的）'
+}
+
 export interface 用例集 {
   name: string
   用例s: 用例[]
@@ -147,6 +205,9 @@ export function 读用例集(目录: string): 用例集 {
       const 明细 = 解.error.issues.map((i) => `${i.path.join('.') || '(根)'}：${i.message}`).join('；')
       throw new Error(`eval: 用例 ${路径} 不合规：${明细}`)
     }
+    // 装载时就查「标尺有没有来源」：等到真跑才发现，那份报告已经是绿的假读数了。
+    const 错 = 校验期望注入(解.data)
+    if (错 !== undefined) throw new Error(`eval: 用例 ${路径}：${错}`)
     return 解.data
   })
   return { name: 目录.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? 目录, 用例s }
