@@ -174,13 +174,16 @@ describe('端点表接线（迁移进度闸）', () => {
      * 而每搬一次都得手改一次数字。改成读 `handle.routes` 之后，受检面与**代码放在哪个文件**解耦：
      * 内建路由不论住在哪个模块，少一条都红。
      *
-     * 88 = 73（原 `server.ts` 内联）+ 15（早已拆出去的模块：goal 2 / plugin-management 2 /
+     * 90 = 75（原 `server.ts` 内联）+ 15（早已拆出去的模块：goal 2 / plugin-management 2 /
      * plugin-page 2 / team-panel 8 / web 1）。加端点要在这里**带着理由**加数字；
      * 拆文件（纯搬运）**不该**动它。
+     *
+     * **2026-11 +2**：工作区实体面第 1 刀 —— `POST /workspace/select`（按 id 切根）与
+     * `POST /workspaces/rename`（改显示名）。加的是宿主能力，退役端点无。
      */
     const { routes, close } = await 内建路由表()
     try {
-      expect(routes.length, '内建路由条数：加端点写明新增能力，删端点写明退役理由；拆文件不动它').toBe(88)
+      expect(routes.length, '内建路由条数：加端点写明新增能力，删端点写明退役理由；拆文件不动它').toBe(90)
     } finally {
       await close()
     }
