@@ -46,7 +46,7 @@
 
 | 功能 | dsh 证据 | daluo 现状 | 归属 |
 |---|---|---|---|
-| 多工作区管理（建/改名/删/排序/归档会话） | `packages/api/workspace-controller/src/index.ts:57`（`@Remote('create')`） | 缺 | **宿主**：workspace 事件 + 投影 |
+| 多工作区管理（建/改名/删/排序/归档会话） | `packages/api/workspace-controller/src/index.ts:57`（`@Remote('create')`） | **部分**（2026-11：实体面 5 件已齐 —— 建 `POST /workspace`、删 `/workspaces/unregister`、改名 `/workspaces/rename`、列 `/workspaces`、**按 id 切** `/workspace/select`；排序 `reorder` 实体已在、无消费方不接；归档会话走 `/sessions?archived=1`） | **宿主**：workspace 事件 + 投影（`WorkspaceLog` 已是事件账本 + fold 投影） |
 | 会话改名 | `packages/api/session-controller/src/index.ts:325`（`@Remote('rename')`） | 缺 | **宿主** |
 | 会话分叉（从某条消息 fork） | 同文件 `:335`（`@Remote('fork')`）、`:388`（`page`） | 缺 | **宿主**：fork 事件须记源会话与源 seq，重放等价 |
 | 会话分页与流式跟随 | 同文件 `:388`（`page`）、`:400`（`mode: 'stream'` 的 follow） | 缺（server 无流式） | **宿主**：SSE 事件流 + 分页 |

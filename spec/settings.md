@@ -67,7 +67,32 @@
   **边界**：只有**切换**放宽——`/fs-dirs`（浏览）仍只认 `pickerRoots`：
   「回到用过的项目」与「拿 cookie 就能枚举整个文件系统」是两件事，决策 2 那条安全理由一个字没变。
   实现是纯函数 `switchableRoots(roots, registered)`（顺序稳定、去重），判据 8 + 变异（退回只看 roots 即红）。
-- 认 cookie（与其它端点同一道信任围栏）。
+- **认 cookie**（与其它端点同一道信任围栏）。
+
+#### 决策 3 的补丁（2026-11，工作区实体面第 1 刀）
+
+实体层（`WorkspaceLog` 的 `create`/`rename`/`reorder`/`unregister`）早就齐了，缺的是「按 id 认人」的宿主 API。
+补两条，都不新增实体能力：
+
+| 端点 | 语义 | 失败路径 |
+|---|---|---|
+| `POST /workspace/select {workspaceId}` | 按**列表里的那一项**切根（与按路径切等价地走 `resolvePickableDir` + 写设置 + `switchRoot`） | id 不存在 ⇒ `404`；目录已被删/移走 ⇒ `404`（复用同一条解析路径，**不放松任何包含判定**）；有会话在跑 ⇒ `409 busy` |
+| `POST /workspaces/rename {workspaceId, title}` | 改显示名（落 `workspace/renamed` 事件） | id 不存在 ⇒ `404`；空名 ⇒ `400`；**重名 ⇒ `409 conflict`** 且注册表一个字不动 |
+
+- **为什么按 id 切不是「按路径切」的糖**：菜单点的是列表项，不是一条路径。三种情形不等价：注册表存
+  realpath 而用户手里可能是符号链接写法；root 已删的死条目（按路径说「没有这个目录」，按 id 才能说
+  「这一项的工作区没了」）；`GET /workspaces` 合成的 `'active'` 占位条目根本不对应路径。
+- **`'active'` 可点**：它切到当前根并直接回现状（**不重建资源**）——菜单里摆着就必须能点（同「假 affordance」那条）。
+- **重名为什么在路由层先判一次**：`log.rename` 的重名拒绝是**抛 `Error`**，穿到端点就成了 `500 internal`
+  （界面只能说「保存失败」）。路由层按注册表现状先判只为**让状态码说真话**；语义裁决仍归 `foldWorkspaceEvent`
+  （自查漏掉的拒因会以异常露出 = fail loud，不静默通过）。
+- **切根前先登记旧根**（本次顺带修的真缺陷）：`POST /workspace` 此前只 `create(target)`，旧根只在
+  「恰好先调过 `GET /workspaces`」时才登记 ⇒ 从别的入口切走会让旧根从菜单里消失（「切走就再也切不回来」）。
+  现在切之前在 `ensureRegistered(root())`，并在其后**重新 `restore` 注册表**——`ensureRegistered` 另起一个
+  `WorkspaceLog` 实例写同一份账本，手里的实例 seq 当场过期（`append` 的串行化只保护同一实例）。
+- **排序（`reorder`）仍未做**：菜单暂无排序 UI，实体能力已在账本里、无消费方 §不接（同一刀不铺空面）。
+- 判据：`packages/server/test/workspace-lifecycle.test.ts` 8 条（真 e2e 主线 + 三条失败路径 + `'active'` 可点
+  + 空名/缺字段 + 改成自己名字幂等），变异 6/6 真红。
 
 ### 决策 4：呈现（下一笔提交）——头部项目名可点，弹层浏览 + 「选中此目录」
 

@@ -1,11 +1,13 @@
 /**
  * 工作区面的服务端路由（spec/web-ui.md 的工作区菜单 / 目录选择器；拆分第 4 刀）。
  *
- * 五条：
+ * 七条：
  * - `GET /workspace` —— 当前根 + 可选浏览根 + 上次活动的根；
  * - `GET /workspaces` —— 可切换的根 = **已登记 ∪ 当前**（当前那个不在登记表里也要出现）；
  * - `GET /fs-dirs` —— 目录选择器逐层浏览（只认 `pickerRoots`）；
- * - `POST /workspace` —— 切根（**先登记、再写设置、最后切换**，任一步失败不留半截状态）；
+ * - `POST /workspace` —— 切根（按**路径**；先登记、再写设置、最后切换，任一步失败不留半截状态）；
+ * - `POST /workspace/select` —— 切根（按 **workspaceId**；实体面第 1 刀，见下）；
+ * - `POST /workspaces/rename` —— 改工作区显示名（实体面第 1 刀）；
  * - `POST /workspaces/unregister` —— 注销一条登记（**当前**那条不许注销）。
  *
  * **搬运动机**（拆 `server.ts`）：宿主能力（工作区生命周期 / 会话 fork-archive / 流式分页）
@@ -15,6 +17,19 @@
  *
  * **一条纪律**：`GET /workspaces` 里的 `workspaceId` 必须回——菜单的「移除登记」按 id 认人；
  * 活动根合成的那个条目 id 用 `'active'` 占位，页面对它不给移除动作。
+ *
+ * ## 实体面第 1 刀：为什么要有 `select` / `rename`
+ *
+ * 上游 `workspace-controller` 的「多工作区管理」= 建 / 改名 / 删 / 排序，本仓的**实体层**早就齐了
+ * （`WorkspaceLog` 的 `create` / `rename` / `reorder` / `unregister`，校验统一由 `foldWorkspaceEvent`
+ * 裁决——重名、空名、悬空 id 全在那里拒）。缺的是**宿主 API 面**：改名与排序没有路由，
+ * 而「切根」只有**按路径**一条（`POST /workspace`）。
+ *
+ * 按路径切有个菜单做不到的事：**用户点的是列表里的那一项**，不是一条路径。两者不等价的三种情形：
+ * ① 注册表存的是 realpath，菜单上显示的可能是它，用户手里也可能是符号链接写法；
+ * ② root 已不存在的死条目——按路径切会说「没有这个目录」，按 id 切才能说「这一项的工作区没了」；
+ * ③ 菜单里的 `'active'` 占位条目根本不对应一条路径。
+ * ⇒ `select` 的入参是 **id**，越界判定仍复用 `resolvePickableDir`（只按 id 认人、不放松任何一条包含判定）。
  */
 import { existsSync } from 'node:fs'
 
@@ -168,7 +183,17 @@ export function workspaceRoutes(deps: WorkspaceRoutesDeps): RouteDef[] {
           return json(status, errBody, NOSNIFF)
         }
         // 顺序有讲究：**先登记、再写设置、最后切换**——任何一步失败都不会留下「记住了但没登记」的半截状态
-        const log = registry
+        //
+        // **切之前先登记「正要离开的那个根」**（2026-11 补的真缺陷）：此前只 `create(target)`，
+        // 于是旧根只在「恰好先调过 `GET /workspaces`」时才被登记。菜单正常流程会是那个顺序，
+        // 但任何别的入口（脚本、直接 POST、界面刷新时机不同）都能让旧根**从列表里消失**——
+        // 用户切过去就再也切不回来，且列表上看不出「你刚才还在那儿」。这正是 `ensureRegistered`
+        // 存在的理由（它自己的注释写着「不登记就切走之后再也回不去」），只是切根路径没调它。
+        await ensureRegistered(root())
+        // `ensureRegistered` 会**另起一个** `WorkspaceLog` 实例写同一份账本 ⇒ 上面那份 `registry`
+        // 的 state 与 seq 当场过期（`append` 的串行化只保护**同一个实例**）。必须重新 restore，
+        // 否则下一步 `create` 会按旧 seq 写一条同号事件（账本被写坏，且 fold 不做序号查重）。
+        const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile(configDir()))
         const created = await log.create({ root: target, title: projectNameOf(target) })
         await saveSettings(settingsFile, setSetting(settings, SETTING_ACTIVE_WORKSPACE_ROOT, target))
         await switchRoot(target)
@@ -178,6 +203,108 @@ export function workspaceRoutes(deps: WorkspaceRoutesDeps): RouteDef[] {
           workspaceId: created.workspaceId,
           registered: true,
         }, NOSNIFF)
+      },
+    },
+    {
+      method: 'POST',
+      path: '/workspace/select',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const raw = await request.text()
+        let body: unknown
+        try {
+          body = JSON.parse(raw)
+        } catch {
+          return json(400, { error: 'body 非 JSON', code: 'bad-request' })
+        }
+        const wanted = (typeof body === 'object' && body !== null ? body : {}) as { workspaceId?: unknown }
+        if (typeof wanted.workspaceId !== 'string' || wanted.workspaceId === '') {
+          return json(400, { error: '缺 workspaceId（要切换到的那一项，见 GET /workspaces）', code: 'bad-request' })
+        }
+        // `'active'` 是 `GET /workspaces` 给「当前根未登记」合成的占位 id。菜单里摆着就必须能点
+        // （与 `switchableRoots` 那条「不许有假 affordance」同一个态度）：它切到**当前根**，
+        // 已经在那儿 ⇒ 直接回现状，**不重建资源**（重建会白白关掉 LSP/MCP 再连一次）。
+        if (wanted.workspaceId === 'active') {
+          return json(200, {
+            root: root(), name: projectNameOf(root()), workspaceId: 'active', registered: false,
+          }, NOSNIFF)
+        }
+        const settingsFile = globalSettingsFile(configDir())
+        const settings = await loadSettings(settingsFile)
+        const registry = await WorkspaceLog.restore(globalWorkspaceRegistryFile(configDir()))
+        const entry = registry.state.workspaces.find((w) => w.workspaceId === wanted.workspaceId)
+        // **404 而不是 400**：id 的取值域由 `GET /workspaces` 给出，来路不明的 id 是「没有这一项」，
+        // 与 `unregister` 同口径（那条也是 404）。已注销的 id 同样落在 404——`state.workspaces` 不含量。
+        if (entry === undefined) {
+          return json(404, { error: '没有这条工作区（可能已注销；见 GET /workspaces）', code: 'not-found' })
+        }
+        // 与按路径切**同一条**忙碌守卫（顺序也一致：先判忙碌再看目录，免得给「先等它跑完」的人
+        // 一个「目录没了」的误导）。**判据含注册表**（R10）：`channels` 要等 `onSessionLog` 才置位。
+        if (pendingAsks() > 0 || runningCount() > 0) {
+          return json(409, { error: '有会话在跑：切项目会拆掉它正在用的资源，等它结束再切', code: 'busy' })
+        }
+        const roots = await pickerRoots(stringListSetting(settings, SETTING_PICKER_ROOTS))
+        // 越界判定**复用**同一条解析路径（`switchableRoots` = 浏览根 ∪ 登记根 ⇒ 登记过的一律可切）。
+        // 这里最容易走偏的做法是「既然 id 可信就直接切」——那会让「目录已被删/被移走」的死条目
+        // 切进一个不存在的根，之后每个端点都在半坏状态里。宁可 404 明拒。
+        let target: string
+        try {
+          target = await resolvePickableDir(switchableRoots(roots, registry.state.workspaces.map((w) => w.root)), entry.root)
+        } catch (error) {
+          const { status, body: errBody } = fileErrorStatus(error)
+          return json(status, errBody, NOSNIFF)
+        }
+        // 顺序与按路径切一致：**先写设置、最后切换**（登记已经存在，不必再 create）
+        await saveSettings(settingsFile, setSetting(settings, SETTING_ACTIVE_WORKSPACE_ROOT, target))
+        await switchRoot(target)
+        return json(200, {
+          root: root(), name: projectNameOf(root()), workspaceId: entry.workspaceId, registered: true,
+        }, NOSNIFF)
+      },
+    },
+    {
+      method: 'POST',
+      path: '/workspaces/rename',
+      // R6：cookie 或 Bearer **任一**有效——浏览器走 cookie，API 调用方走 `Authorization: Bearer`；
+      // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
+      // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
+      auth: 'any',
+      run: async (request, ctx) => {
+        const raw = await request.text()
+        let body: unknown
+        try {
+          body = JSON.parse(raw)
+        } catch {
+          return json(400, { error: 'body 非 JSON', code: 'bad-request' })
+        }
+        const wanted = (typeof body === 'object' && body !== null ? body : {}) as { workspaceId?: unknown; title?: unknown }
+        if (typeof wanted.workspaceId !== 'string' || wanted.workspaceId === '') {
+          return json(400, { error: '缺 workspaceId（要改名的那一项，见 GET /workspaces）', code: 'bad-request' })
+        }
+        if (typeof wanted.title !== 'string') return json(400, { error: '缺 title（新的显示名）', code: 'bad-request' })
+        const title = wanted.title.trim()
+        // 空名在这里就拒（不靠 `rename` 抛异常变成 500）：**前端得到的是「名字不能为空」，不是内部错误**
+        if (title === '') return json(400, { error: 'title 不能为空', code: 'bad-request' })
+        const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile(configDir()))
+        const entry = log.state.workspaces.find((w) => w.workspaceId === wanted.workspaceId)
+        if (entry === undefined) return json(404, { error: '没有这条工作区（可能已注销；见 GET /workspaces）', code: 'not-found' })
+        /**
+         * **重名 ⇒ 409，而且必须在调用前判**（`G10-25` 的纪律：边界用可表达的类型写出来）。
+         *
+         * `log.rename` 已经会拒重名（`foldWorkspaceEvent` 那一条），但它是**抛 `Error`**——
+         * 直接穿到端点层就成了 500「internal」：界面只能说「保存失败」，说不出「这名字被占了」。
+         * 所以这里按注册表现状先判一次，**只为了让状态码说真话**；语义裁决仍归 fold
+         * （自查漏掉的拒因会以异常露出 = fail loud，不会静默通过）。
+         */
+        const 冲突 = log.state.workspaces.find((w) => w.workspaceId !== wanted.workspaceId && w.title === title)
+        if (冲突 !== undefined) {
+          return json(409, { error: `这个名字已被占用：${title}（另一项是 ${冲突.root}）`, code: 'conflict' })
+        }
+        await log.rename(entry.workspaceId, title)
+        return json(200, { workspaceId: entry.workspaceId, name: title }, NOSNIFF)
       },
     },
     {
