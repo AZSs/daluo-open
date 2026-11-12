@@ -307,6 +307,28 @@ Origin 比 `http:` + 端口 80）⇒ **所有请求 403**。两处都不是「�
   设计，不是缺陷）；②像 `FIX_ACCESS_TOKEN` 这种命中 `*TOKEN*` 但业务确实要的，得在**进程 env**
   里同时给 `DALUO_BASH_ENV_PASSTHROUGH=FIX_ACCESS_TOKEN`（或走授权面），否则被摘掉。
   在托管平台上这正好等于既有的部署事实：值由启动包装脚本在 `import` 之前写进 `process.env`。
+- **配置面归属边界：有些东西压根不该在 serve 有落点**（2026-11-12，**与上面两条成对读**）：上面
+  两条是同一个方向——**能生效的都要生效**（`DALUO_SKILL_ROOTS`、配置面 env 那一族）。这一条是反方向
+  的：**不属于「通用服务参数」的东西，不给它落点**。只写前一条、不写这一条，后者一定会被当成前一条
+  的遗漏去补——`DALUO_SKILL_ROOTS` 那次补得对（它确实是部署参数），`subagentRoles` 若照同样的手法
+  补，serve 就开始变成产品启动器。所以「到此为止」必须能枚举出「此」是什么：serve 的配置面是
+  **闭合的三段**：
+
+  | 来源 | 项 |
+  |---|---|
+  | env（merged） | `DALUO_PROFILE` / `DALUO_PLAN_MODE` / `DALUO_SKILL_ROOTS` / `DALUO_PORT` / `DALUO_SERVE_HOST` / `DALUO_SERVE_PUBLIC_ORIGIN` / `DALUO_SERVE_TOKEN` / `DALUO_SERVE_TRUST_HOST_SUFFIX`（CLI 侧就地解析，再经 `opts` 交给服务端） |
+  | 服务端经 `opts.env` 读 | `DALUO_MCP_SERVERS` / `DALUO_PLUGINS(_FILE)` / `DALUO_LSP_SERVERS` / `DALUO_SEARCH_INDEX` / `DALUO_AUTO_RECALL` / `DALUO_GOAL` / `DALUO_INVARIANTS` / 压缩预算那几项（只列族，全表以 `scripts/config-registry.ts` 为准） |
+  | 只能代码传（**不做落点**） | `skills`（整条接管）/ `verifier` / `subagentRoles` |
+
+  **判据是「部署形态的参数」还是「产品的定义」**：第三行三个都是后者——`subagentRoles` 的 5 个
+  gatherer 各自带 persona / tools / model，配套还有三百多行写死的 gatherer 指令（迁移来源那个产品里
+  是 `agent_builder.py` 的 `_build_gatherer_agents()` 与 `PIPELINE_SOURCE_GATHERER_INSTRUCTION`），
+  那是**代码里的产品定义**，不是用户旋钮。给它们加 env 落点，配置面就**按产品数线性膨胀**，而 serve
+  的定位是「一个部署形态、一份通用参数」。产品宿主想要这些参数，正确路径是自己
+  `startServeServer` / `createDaluoServer({ subagentRoles, ... })`，而不是让 serve 长出第 N 个旋钮。
+  **闸已经现成，不用新增代码**：`scripts/check-config.ts` 的 `unregistered-knob` 规则是「源码读了
+  `DALUO_*` 就必须登记在 `scripts/config-registry.ts`，否则 check 红」。所以谁给第三行加 env 读点，
+  第一步就会被挡去登记——这一条的作用是让他在**登记那一刻**知道该拒绝它，不是造一个新的红点。
 - **工具的 OS 沙箱不动**：`enableBashSandbox` 缺省 true（`plugin/builtins.ts:89`），
   且**与档位无关**地注入（`policy.ts:303`）。Linux 后端是 bwrap（白名单挂载 + `--unshare-net`，
   完备度 `full`）；**探针不通过就没有后端**（`sandbox.ts` 头部），此时 `sandboxLaunch` 回落裸跑、
