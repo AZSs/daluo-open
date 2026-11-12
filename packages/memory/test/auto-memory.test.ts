@@ -34,7 +34,8 @@ describe('extractMemories（单次 LLM 提取四类）', () => {
       { key: 'test-cmd', content: 'npm test', memoryType: 'project', confidence: 0.9, action: 'admit' },
       { key: 'user-bg', content: '用户是数据科学家', memoryType: 'user', confidence: 0.8, action: 'admit' },
     ]))
-    const out = await extractMemories({ llm, messages: [{ role: 'user', content: '测试用 npm test' }], existingFacts: [] })
+    // messages 里要放进候选的**用户依据**（2026-11-12 起的「用户依据」闸：与用户发言零词汇重合的候选会被摘掉）
+    const out = await extractMemories({ llm, messages: [{ role: 'user', content: '测试用 npm test，用户是数据科学家' }], existingFacts: [] })
     expect(out.memories).toEqual([
       { key: 'test-cmd', content: 'npm test', memoryType: 'project', confidence: 0.9, action: 'admit' },
       { key: 'user-bg', content: '用户是数据科学家', memoryType: 'user', confidence: 0.8, action: 'admit' },
@@ -69,7 +70,7 @@ describe('extractMemories（单次 LLM 提取四类）', () => {
 
   it('markdown 代码块包裹 → 仍解析；缺 key/content/非法 memoryType → 过滤', async () => {
     const llm = mockLlm('```json\n[{"key":"ok","content":"合法","memoryType":"feedback","confidence":0.5},{"content":"缺 key"},{"key":"bad-type","content":"x","memoryType":"nope"}]\n```')
-    const out = await extractMemories({ llm, messages: [], existingFacts: [] })
+    const out = await extractMemories({ llm, messages: [{ role: 'user', content: '这条合法' }], existingFacts: [] })
     expect(out.memories).toEqual([{ key: 'ok', content: '合法', memoryType: 'feedback', confidence: 0.5, action: 'admit' }])
     expect(out.形状, '有 1 条能用就是 parsed，坏项不影响形态').toBe('parsed')
   })
@@ -176,7 +177,9 @@ describe('run + autoExtract 集成（提取写入 store，静默不阻断）', (
     }) as unknown as typeof fetch
     const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
 
-    await new AgentRunner().run({ prompt: '聊点东西', sessionId: 's1', logFile, llm, decision, autoExtract: autoExtractBoundary({ store }) })
+    // prompt 里塞进三条候选各自的依据词：2026-11-12 起「与用户发言零词汇重合」的候选会被
+    // 「用户依据」闸就地摘掉（见 `auto-memory-user-basis.test.ts`），那会把这里要测的**准入闸**短路。
+    await new AgentRunner().run({ prompt: '闲聊一下：约定提交前跑 npm run check，这次改了 src/a.ts', sessionId: 's1', logFile, llm, decision, autoExtract: autoExtractBoundary({ store }) })
 
     const keys = [...store.state.facts.keys()]
     expect(keys).toEqual(['good'])
@@ -215,7 +218,9 @@ describe('run + autoExtract 集成（提取写入 store，静默不阻断）', (
     }) as unknown as typeof fetch
     const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
 
-    await new AgentRunner().run({ prompt: '聊点东西', sessionId: 's1', logFile, llm, decision, autoExtract: autoExtractBoundary({ store }) })
+    // 同上一例：prompt 要给三条候选都留下依据词，否则「用户依据」闸会先把它们摘掉、
+    // 这两条断言就变成在测另一道闸（`admitted`/`rejected` 的内容都会变）。
+    await new AgentRunner().run({ prompt: '闲聊一下：约定提交前跑 check，这次改了 src/a.ts', sessionId: 's1', logFile, llm, decision, autoExtract: autoExtractBoundary({ store }) })
 
     const log = await EventLog.restore(logFile)
     const ev = log.snapshot().find((e) => e.type === 'memory/extract')

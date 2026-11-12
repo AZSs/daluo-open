@@ -58,7 +58,9 @@ export function autoExtractBoundary(own: {
         })
         // **知识准入闸**（G4-01）：LLM 的 `admit` 只是**意见**，过闸才写（答不出「可迁移到哪」的降级为 reject）；
         // `supersede` 走 `forget(supersededBy)`——旧条目**封口不删**。**fail-closed**：解析失败 ⇒ 一条都不写，绝不回退原始产出。
+        // 无用户依据的候选在 `extractMemories` 里已被摘掉（自我强化回路兜底），这里并进同一份裁决留痕。
         const { admitted, rejected } = applyEssenceGate(提取结果.memories)
+        const 全拒 = [...rejected.map((r) => ({ key: r.key, reason: r.reason })), ...(提取结果.dropped ?? [])]
         // **闸的裁决留痕**（G4-01 自审中项）：拒绝理由此前只在内存里，产物里看不出「为什么没记住」。
         // `ignorable: true`（纯诊断，不进 fold）；**空的三种成因各记各的**（2026-10-23，`extractFlags` 是唯一映射）。
         // **usage/model（`P1-39` 步一）**：提取是旁路 LLM 调用，此前它的账不在任何日志里 ⇒ `daluo usage` 系统性少算它。
@@ -69,7 +71,7 @@ export function autoExtractBoundary(own: {
           type: 'memory/extract',
           ignorable: true,
           admitted: admitted.map((m) => m.key),
-          rejected: rejected.map((r) => ({ key: r.key, reason: r.reason })),
+          rejected: 全拒,
           ...(admitted.some((m) => m.action === 'supersede') ? { superseded: admitted.filter((m) => m.action === 'supersede').map((m) => m.supersedesKey ?? '') } : {}),
           ...extractFlags(提取结果.形状),
           ...(提取结果.usage === undefined ? {} : { usage: 提取结果.usage }), ...(提取结果.model === undefined ? {} : { model: 提取结果.model }),

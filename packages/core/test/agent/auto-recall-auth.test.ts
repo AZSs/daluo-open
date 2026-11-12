@@ -141,7 +141,8 @@ describe('autoExtract 授权闸', () => {
     const decision = new Context()
     const runner = new AgentRunner()
 
-    await runner.run({ prompt: '聊点东西', sessionId: 's1', logFile, llm, decision, autoExtract: autoExtractBoundary({ store }) })
+    // prompt 里要有候选的依据词（「用户依据」闸会摘掉与用户发言零重合的候选）
+    await runner.run({ prompt: '聊点东西：记下自动提取的记忆', sessionId: 's1', logFile, llm, decision, autoExtract: autoExtractBoundary({ store }) })
 
     expect(calls()).toBe(2)
     expect(store.state.facts.get('auto-key')?.content).toBe('自动提取的记忆')

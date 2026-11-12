@@ -83,6 +83,13 @@ export interface StepContext {
   autoRecall?: (query: string) => readonly RecalledFact[]
   /** 每轮自动记忆注入条数上限（去重后 slice；缺省 MAX_AUTO_MEMORY_TURN_FACTS）。 */
   autoRecallLimit?: number
+  /**
+   * 记忆**索引**（常驻目录，kind=memory-index）：返回全库一行一条的文本，空串 = 空库。
+   *
+   * 与 `autoRecall` 并列而不是合并：那个要 query、给命中正文；这个不要 query、给「库里有什么」。
+   * 块按逐字去重 ⇒ 条目不变就不重复注入（一个会话通常只注入一次）。
+   */
+  memoryIndex?: () => string
   /** 自动记忆会话状态（跨轮去重 + 累计预算；chat 装配共享同一对象，compaction 后重置）。 */
   memorySession?: { injected: Set<string>; used: number }
   /** 自适应 token 估算器（usage 自校准；chat 可共享同一单例跨 run 累积比值）。 */

@@ -307,7 +307,15 @@ describe('extraSystem → 动态 context 块（不进 system，**进日志**）'
     }) as unknown as typeof fetch
     const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
     const runner = new AgentRunner()
-    const memBlock = (): string => captured.filter((m) => m.role === 'user' && String(m.content).includes('[context:memory]')).map((m) => String(m.content)).join('\n')
+    // 同一条 user 消息里并排两个块（`memory-index` 在前、`memory` 在后），要按标记取段：
+    // 直接 `includes('[context:memory]')` 会把**整条**消息算进来，索引里的 k3 于是伪装成「正文注入了」。
+    const 段 = (c: string, kind: string): string => {
+      const 片 = c.split(/\[context:([a-z-]+)\]\n/)
+      const out: string[] = []
+      for (let i = 1; i + 1 < 片.length; i += 2) if (片[i] === kind) out.push(片[i + 1]!)
+      return out.join('\n')
+    }
+    const memBlock = (): string => captured.filter((m) => m.role === 'user').map((m) => 段(String(m.content), 'memory')).join('\n')
 
     // 第一轮：query 命中 3 条，limit=2 → 注入 top-2（k1,k2）
     await runner.run({ prompt: '约定', sessionId: 's1', logFile, llm, decision, autoRecall: { store: memory, limit: 2, session: memorySession }, tools: [bashTool] })
