@@ -12,8 +12,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
 import { createReadStream, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
-import { readFile, stat, writeFile } from 'node:fs/promises'
+import { readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join, basename, sep, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -57,8 +56,7 @@ import { LifecycleUserError, editInput, enqueueInput, forkSession, makeNewSessio
 
   loadProjectDocs, // 项目规范（AGENTS.md / CLAUDE.md）——网页侧起的会话也要按这个仓的规矩干
   共享快照, fileHash, repairLedgerPathOf, } from '@daluo/core/internal'
-import { 文件订阅集, 缺省忽略, 自动召回开着 } from '@daluo/core/internal'
-import { 命令流 } from '@daluo/core/internal'
+import { 文件订阅集, 缺省忽略, 自动召回开着, 命令流 } from '@daluo/core/internal'
 import { createRouteTable, resolveMaxBodyBytes, type RouteDef } from './routes.ts'
 // 响应构造与读体原语（拆分第 1 刀：所有路由模块共用同一份，见 `http-primitives.ts` 头注）
 import { NOSNIFF, json, readJsonObject } from './http-primitives.ts'
@@ -533,6 +531,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       resolveSession: (name) => resolveSessionFile(sessionsDirOf(activeRoot), name),
       configDir,
       projectRoot: () => opts.cwd ?? process.cwd(),
+      // 页面「env 覆盖了哪些键」要与跑着的那一份同源（serve 下凭证在 `.env` 里）
+      env: opts.env ?? process.env,
       // getter：`applyActive` 会整条换掉它，按值传等于给模块一个旧连接的快照
       llmRef: () => llmRef,
       modelFor,

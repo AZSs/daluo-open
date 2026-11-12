@@ -63,6 +63,15 @@ export interface ProviderRoutesDeps {
   /** 工程根：`/provider` 用它报「有没有 `.env`」。 */
   readonly projectRoot: () => string
   /**
+   * **配置面 env**（宿主合成的那份；缺省 `process.env`）。
+   *
+   * `/provider` 的 `envOverride` 是「**跑着的这一份**里哪些键来自环境」——判断必须用同一个来源，
+   * 否则页面会说谎：serve 部署下凭证来自 `.env`（经 merged 生效），而 `process.env.DALUO_LLM_API_KEY`
+   * 是空的 ⇒ 页面报「环境变量覆盖：无」，用户据此以为改 UI 能生效，下一轮读的还是 `.env` 那份。
+   * 页面上还有 `projectDotenv`（`.env` 在不在）——两处说的必须是同一件事。
+   */
+  readonly env: Record<string, string | undefined>
+  /**
    * 进程里这条连接——探目录、探连通都从它 `withConfig` 派生（复用 fetch/超时/重试，不新开网络面）。
    *
    * **必须是 getter**：`applyActive` 会把它整条**换掉**（`llmRef = llmRef.withConfig(...)`）。
@@ -83,7 +92,7 @@ export interface ProviderRoutesDeps {
 }
 
 export function providerRoutes(deps: ProviderRoutesDeps): RouteDef[] {
-  const { resolveSession, configDir, projectRoot, llmRef, modelFor, modelCatalog, applyActive, runningOf, channels } = deps
+  const { resolveSession, configDir, projectRoot, env, llmRef, modelFor, modelCatalog, applyActive, runningOf, channels } = deps
   return [
     {
       method: 'GET',
@@ -283,7 +292,7 @@ export function providerRoutes(deps: ProviderRoutesDeps): RouteDef[] {
           // 跑着的这个进程实际在用什么（env 优先、且解析发生在启动/热替换时）
           runningBaseUrl: llmRef().baseUrl,
           runningModel: llmRef().model,
-          envOverride: ['DALUO_LLM_BASE_URL', 'DALUO_LLM_API_KEY', 'DALUO_LLM_MODEL'].filter((k) => (process.env[k] ?? '') !== ''),
+          envOverride: ['DALUO_LLM_BASE_URL', 'DALUO_LLM_API_KEY', 'DALUO_LLM_MODEL'].filter((k) => (env[k] ?? '') !== ''),
           userConfigEmpty: (user.providers ?? []).length === 0,
           projectDotenv: existsSync(join(projectRoot(), '.env')),
         })
@@ -438,7 +447,7 @@ export function providerRoutes(deps: ProviderRoutesDeps): RouteDef[] {
           // 跑着的这个进程实际在用什么（env 优先、且解析发生在启动/热替换时）
           runningBaseUrl: llmRef().baseUrl,
           runningModel: llmRef().model,
-          envOverride: ['DALUO_LLM_BASE_URL', 'DALUO_LLM_API_KEY', 'DALUO_LLM_MODEL'].filter((k) => (process.env[k] ?? '') !== ''),
+          envOverride: ['DALUO_LLM_BASE_URL', 'DALUO_LLM_API_KEY', 'DALUO_LLM_MODEL'].filter((k) => (env[k] ?? '') !== ''),
           userConfigEmpty: (user.providers ?? []).length === 0,
           projectDotenv: existsSync(join(projectRoot(), '.env')),
         })
