@@ -107,6 +107,14 @@ export const 默认关闭的面: readonly OptIn记载[] = [
     触发条件: '同 `DALUO_PLUGINS`（同一个子系统的两个入口）',
   },
   {
+    面: 'DALUO_SEMANTIC_RECALL',
+    开了才有什么: '语义召回：用本地 ollama 的 embedding 给记忆候选排序，替换词法打分（不可用即静默降级回词法）',
+    消费方: '本机装了 ollama 的使用者（本仓无生产消费方）',
+    证据: '只有测试证据',
+    落点: 'spec/a4-memory.md',
+    触发条件: '首个真在 ollama 上跑过语义召回的生产会话之后（另需先确认 8b 在真实 122 条库上的延迟与噪声可接受）',
+  },
+  {
     面: 'daluo mcp',
     开了才有什么: '把工具面作为 MCP server 暴露出去（stdio；缺省只读收窄）',
     消费方: '外部 MCP 宿主（本仓只在测试里用自带 client 当对手方）',
