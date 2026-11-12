@@ -14,14 +14,38 @@ import { globalMemoryFile, globalSettingsFile, projectMemoryFile, readAuthorizat
 
 import { memoryAccessFrom } from './authorization.ts'
 import { MemoryLog } from './memory.ts'
+import { createOllamaEmbedder } from './ollama-embedder.ts'
+import { createSemanticRecall } from './semantic-recall.ts'
+import type { SemanticRecallLayer } from './semantic-recall.ts'
 import type { MemoryStores } from './tools.ts'
+
+/**
+ * 语义召回层（第 3 刀）：**缺省关**，`DALUO_SEMANTIC_RECALL=1` 才开。
+ *
+ * 为什么缺省关：它要去连本机 ollama（模型名/端口/在不在都不归产品管），缺省开会让每个
+ * 没装 ollama 的用户每轮多付一次连接失败——哪怕有冷却，也仍是把「默认体验」赌在外部进程上。
+ * 开了之后不可用也只是**静默降级回词法**（`rank()` 返回 undefined），不是故障。
+ *
+ * **project 与 global 各一份**：索引按 key 存，两个库的 key 空间独立（同名不同库很常见），共用一层
+ * 会互相覆盖向量。
+ */
+function 语义召回层(): SemanticRecallLayer | undefined {
+  if (process.env.DALUO_SEMANTIC_RECALL !== '1') return undefined
+  return createSemanticRecall({ embed: createOllamaEmbedder() })
+}
 
 export async function restoreMemoryStores(cwd: string): Promise<MemoryStores> {
   const 读 = readAuthorizationFile(globalSettingsFile())
   const 授权源 = 读.kind === 'ok' ? { authorizations: 读.authorizations, memoryGrants: 读.memoryGrants } : {}
+  const projects = await MemoryLog.restore(projectMemoryFile(cwd))
+  const global = await MemoryLog.restore(globalMemoryFile())
+  // 语义召回在这里挂：`MemoryStores.projects/global` 是 5 处 autoRecall 装配点拿到的同一个对象，
+  // 所以装配点一行都不用改（它们只认 `store.recallRanked` 这个形状）。
+  projects.attachSemanticRecall(语义召回层())
+  global.attachSemanticRecall(语义召回层())
   return {
-    projects: await MemoryLog.restore(projectMemoryFile(cwd)),
-    global: await MemoryLog.restore(globalMemoryFile()),
+    projects,
+    global,
     authorization: (scope) => {
       // **fail-closed**（2026-09-22 自审中项）：设置文件**存在但读不出来**（坏 JSON/权限）时**拒**——
       // 若按「读不到＝缺省授权」放行，一次「设置被写坏/复位」就把已撤销的项目悄悄放回来

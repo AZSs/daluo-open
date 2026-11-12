@@ -1187,3 +1187,63 @@ npm run memory:recall -- --sessions <日志目录> --memory <memory.jsonl>
 - **源码预算**：`request-step.ts` 触到 800 行红线 ⇒ 注释压到 799；`runner.ts` 的 ceiling 1313 不允许
   增加，新类型并进既有的 `context-block` 导入行（一行不增），`RecalledFact` 由 `context-block` 转出给
   agent 层。
+
+## 演进：语义召回（第 3 刀：向量排序 + 词法兜底，2026-11-12）
+
+**动机是一组零召回**。消融用例里 `04-synonym-passphrase` / `05-synonym-branch-name` /
+`06-synonym-push-ritual` / `15-real-task-synonym-gap` 四条，提问与记忆正文**词面完全不重叠**
+（「把东西送到服务器上去，中间还缺哪一道」vs「推送前先跑 verify-owners.ts」）——
+`splitQueryTerms` 的任何乘子都救不了，词法天花板就在那里。
+
+**模型容量是这里的决定性变量**（同一探针、同一合并池、注入上限 5）：
+
+| embedding 模型 | 参数 | 进注入面 |
+|---|---|---|
+| 词法基线（无向量） | — | 10/16 |
+| `bge-m3` | 0.57B | 10/16（换了批错，零召回归零但挤掉 09/12/13/14） |
+| `qwen3-embedding:4b` | 4B | 14/16 |
+| **`qwen3-embedding:8b`** | 8B | **16/16** |
+
+`06` 的轨迹最能说明问题：词法 ❌ → bge 第 13 → 4b 第 9 → 8b **第 1**。所以缺省模型定 8b，
+别为省几百 MB 降规格——那不是「够用」，是换一批用例失败。
+
+**没有绝对阈值，这是实测结论不是偷懒**。无关提问对记忆池的余弦首位可达 0.64
+（「我要写一个新功能」→ `changelog-rule` 0.637），而真实同义改写的命中只有 0.35
+（`02-reply-signature` 0.352）——两个分布在余弦空间**重叠**，「不相关就别注入」判不出来。
+因此本层只负责排序，节流交给注入上限（缺省 5 条）。**后来者别再回来加阈值。**
+
+**架构：同步 `rank` + 异步 `prefetch`**。`recallRanked` 被四处同步路径调用（runner 两处、
+cli chat、记忆工具），签名一改就牵动四个装配点。所以 `semantic-recall.ts` 对外只有同步的
+`rank()`：**算得出来就出序，算不出来返回 `undefined`**，调用方原样退回词法。网络往返全在
+`prefetch()` 里——由 `AgentRunner.runInner` 在进 scheduler 前按当前 query 触发（用户提交到
+首个 request 装配之间正好是预取窗口）。
+
+**降级是默认路径**：模型没装、ollama 没起、首轮索引没建好，都只是 `rank()` 返回 `undefined`；
+失败后进 60s 冷却（否则每轮都付一次连接超时）。旋钮 `DALUO_SEMANTIC_RECALL=1` 才开
+（缺省关：缺省体验不该赌在一个外部进程上），模型名走 `DALUO_EMBED_MODEL`。
+
+**过滤语义的单一来源**：新抽的 `MemoryLog.recallCandidates(memoryType, includeHistory, personaFilter)`
+是候选池的唯一出处，词法打分与语义排序都从它取——否则「语义通道看得到 history、词法通道看不到」
+这类漂移会在换通道时静默改变注入内容。判据 `packages/memory/test/semantic-recall.test.ts` 6 例，
+两处变异真红（`recallCandidates` 去掉 `isCurrentFact` ⇒ 2 红；`recallRanked` 绕过语义层 ⇒
+产品探针从 16/16 掉回 10/16，正好等于词法基线）。
+
+**判据走真实现**：`.scratch/memory-recall-baseline/probe-product.ts` 不复制任何打分逻辑
+（`MemoryLog.restore` → `attachSemanticRecall` → `prefetchRecall` → `recallRanked`），
+8b 下 16/16。
+
+**源码预算**：runner.ts 原本顶在 ceiling 1313，这一刀要往 `autoRecall` 加 `prefetchRecall` ⇒
+把整个 `autoRecall` 注入面（纯类型，零运行时逻辑）搬进 `core/src/agent/auto-recall-input.ts`，
+runner 降到 1299 并**收紧 ceiling 1313 → 1299**（只降不升）。
+
+**已知边界（如实记）**：
+
+- **server 面不生效**：`packages/server/src/tool-assembly.ts:134` 每次 `buildTools()` 都
+  `restoreMemoryStores()` 重建 store（toolsAssembly/cuaAssembly 有缓存，memory 没有），
+  于是语义层每请求从零开始建索引 ⇒ 服务端**永远走词法**。CLI / TUI（启动时装配一次）不受影响。
+  要修得先决定 MemoryLog 是否按 root 缓存——那会改变「跨进程新鲜度」语义（现在每请求重建等于
+  自动追平），不是这一刀能顺手做的。
+- **池子 15 条 vs 真实库 122 条**：这批读数只支持方向，不支持幅度；8b 在真实库上的延迟
+  （稳态 141–145ms，冷加载 262ms）与噪声比例要另行量。
+- **无关提问会注入 5 条不相关记忆**：无阈值的直接代价。计入每轮 prompt，量级为几条短正文。
+  是否可接受要等真实会话的「注入了但没用上」读数，光看离线相似度判不了。

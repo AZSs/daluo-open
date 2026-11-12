@@ -40,3 +40,7 @@ export { memoryAccessFrom, memoryGrantTargetFor, memoryTarget, memoryAccess, set
 // —— 装配入口（载体用）——
 export { restoreMemoryStores } from './restore.ts'
 export { autoExtractBoundary, type AutoExtractContext } from './boundary.ts'
+
+// —— 语义召回（第 3 刀；缺省关，`DALUO_SEMANTIC_RECALL=1` 由 restore 挂上）——
+export { createSemanticRecall, type SemanticRecallLayer, type SemanticRecallOptions, type SemanticRecallStatus, type Vectorizer } from './semantic-recall.ts'
+export { createOllamaEmbedder, DEFAULT_EMBED_MODEL, DEFAULT_EMBED_TIMEOUT_MS, DEFAULT_OLLAMA_ENDPOINT, type OllamaEmbedderOptions } from './ollama-embedder.ts'

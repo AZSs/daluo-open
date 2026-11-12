@@ -28,6 +28,7 @@ import { describeCompactionStop, type CompactionStop } from '../session/schedule
 import { fileHash } from './content-hash.ts'
 import { readFileSync } from 'node:fs'
 import { sumUsage } from '../session/usage.ts'
+import { autoRecallQuery } from './auto-recall-query.ts'
 import { createRequestStep } from './request-step.ts'
 import { nextPendingInput, type InboxMessage } from '../session/inbox.ts'
 import { createToolDispatchStep } from './tool-dispatch.ts'
@@ -60,6 +61,7 @@ import { createSkillTool, renderSkillListing } from './tools/skill.ts'
 import type { SkillRegistry } from '../skill/registry.ts'
 import { ToolRegistry } from './tool-registry.ts'
 import { MAX_AUTO_MEMORY_TURN_FACTS, type RecalledFact } from './context-block.ts'
+import type { AutoRecallInput } from './auto-recall-input.ts'
 import type { LlmClient } from '../llm/client.ts'
 import type { Context } from '@daluo/cordis'
 import type { Tool } from './tool.ts'
@@ -293,28 +295,8 @@ export interface RunInput {
   verifyBudget?: RunBudget
   /** 环境/工作区快照（动态 context 注入）：date 锚定 + cwd + gitStatus。 */
   env?: { date?: string; cwd?: string; gitStatus?: string }
-  /** 自动相关记忆（动态 context kind=memory）：装配方注入项目记忆 store；request 以当前提问为 query 取 top-N。 */
-  autoRecall?: {
-    store: {
-      /**
-       * 第 4 参是人格过滤——人格会话只召回公共 + 自己的记忆。类型**结构化**：实现在
-       * @daluo/memory 的 `PersonaFilter`（第 5 刀上移），core 按层序不 import 它——
-       * 结构即契约，两边漂移时这里先红（同 MemberRunStatus 的口径）。
-       */
-      recallRanked(
-        query: string,
-        memoryType?: 'user' | 'feedback' | 'project' | 'reference',
-        includeHistory?: boolean,
-        personaFilter?: { persona?: string },
-      ): readonly RecalledFact[]
-    }
-    /** 每轮注入条数上限（缺省 5）。 */
-    limit?: number
-    /** 会话级去重/预算状态（chat 传同一对象实现跨轮去重与累计预算；缺省每 run 新建）。 */
-    session?: { injected: Set<string>; used: number }
-    /** 授权判定（与 autoExtract 同形）：撤销 projects ⇒ 自动注入整段跳过；缺省 = 不设闸（零回归）。 */
-    authorization?: (scope: 'projects' | 'global') => { allowed: boolean; reason?: string }
-  }
+  /** 自动相关记忆（动态 context kind=memory）：注入面见 `auto-recall-input.ts`（搬出去是预算棘轮所致）。 */
+  autoRecall?: AutoRecallInput
   /** 自适应 token 估算器（usage 自校准，压缩阈值用；chat 传共享单例跨 run 累积，缺省每 run 新建）。 */
   tokenEstimator?: import('../session/token-estimator.ts').TokenEstimator
   /**
@@ -637,6 +619,10 @@ export class AgentRunner {
     }
     // 宿主接缝：此刻 log 已就绪（同一实例），宿主可入队（mid-turn steer）或读取投影
     input.onSessionLog?.(log)
+    // **语义召回预取**（第 3 刀）：`recallRanked` 是同步的、发不出网络请求，只能在进 scheduler 之前
+    // 按这一轮的 query 先把向量备好——request 装配时就能直接用上。可选方法：不实现即无操作，
+    // core 因此不必知道向量化怎么做的（同 `recallRanked` 的结构化口径，见 autoRecall 的声明）。
+    input.autoRecall?.store.prefetchRecall?.(autoRecallQuery(log.state.messages))
 
     // scheduler：request → (tool-dispatch → request)* → end（tool 循环=游标回归，受 MAX_STEPS 护栏）
     // 工具注册表（spec/tool-registry.md）：主层 register input.tools + 工厂工具。
