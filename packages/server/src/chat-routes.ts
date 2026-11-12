@@ -70,7 +70,7 @@ export interface ChatRoutesDeps {
   /** `/chat` 用到的宿主选项子集（其余选项不归这条路由）。 */
   readonly opts: Pick<
     DaluoServerOptions,
-    'maxTurns' | 'planMode' | 'subagentRoles' | 'askUser' | 'askQuestion' | 'askPermission' | 'askTimeoutMs'
+    'maxTurns' | 'planMode' | 'subagentRoles' | 'askUser' | 'askQuestion' | 'askPermission' | 'askTimeoutMs' | 'env'
   >
   readonly runner: AgentRunner
   readonly runs: RunRegistry
@@ -214,6 +214,13 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
           const decision = plugins.ctx
           // 工具面：**已经是内置 + 插件的合并结果**（R24；`spec/plugin-tools.md` 决策 4'）
           const allTools = plugins.tools
+          /**
+           * **配置面 env 的唯一来源**（`opts.env ?? process.env`）：宿主合成的那份（`daluo serve` 交的是
+           * `.env < process.env < 用户配置 < 显式` 的 merged）。这一轮里五处配置读取（压缩预算的窗口覆盖、
+           * `DALUO_GOAL` / `DALUO_INVARIANTS` / 项目规范 / `DALUO_AUTO_RECALL`）此前都硬读 `process.env`
+           * ⇒ 只落在 `.env` 或用户配置里的值在 HTTP 面**静默无效**。缺省仍是 `process.env`，行为逐字不变。
+           */
+          const 配置env = deps.opts.env ?? process.env
           const { model: chosenModel } = await deps.modelFor(logFile)
           // 当前连接（`applyActive` 会整条换掉它）：取一次，别在同一个表达式里读三遍（那是两个时刻的快照）
           const 本连接 = deps.llm()
@@ -226,8 +233,8 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
            * （按 128k 压一个 1M 窗口的模型 = 每轮白压；反过来 = 撞 400）。两条都在这行之后不成立。
            */
           const 提供方 = await deps.activeProviderCfg() // G5-57：也给子运行解预算（同一张表、同一套回落）
-          const 本run预算 = compactBudgetForModel(提供方, chosenModel, deps.compact, process.env)
-          const 子run预算 = deps.compactForModelResolver(提供方, deps.compact, process.env)
+          const 本run预算 = compactBudgetForModel(提供方, chosenModel, deps.compact, 配置env)
+          const 子run预算 = deps.compactForModelResolver(提供方, deps.compact, 配置env)
           // 中断控制器（spec/web-ui.md 决策 13）：**signal 每 run 换新**（AbortSignal 一旦 aborted
           // 永不复位，跨 run 复用会让下一次 run 一开始就 aborted、直接空跑——那是"点了停止之后再也跑不动"）。
           // R10：登记进 run 注册表 —— 中断器由它持有，`/interrupt`、`/runs/:id/cancel` 都从同一处取。
@@ -271,7 +278,7 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             env: { cwd: deps.root() },
             // 目标模式（spec/a2-plan-goal.md 演进）：**用户显式开启**——设置面板那行为准，
             // env（DALUO_GOAL=1）作为进程级兜底。缺省关：普通问答/只读探查不再被套目标语义。
-            requireGoalCompletion: goalModeFromEnv(process.env) || normalizeGoalMode((await loadSettings(globalSettingsFile(deps.configDir()))).values[SETTING_UI_GOAL_MODE]) === 'on',
+            requireGoalCompletion: goalModeFromEnv(配置env) || normalizeGoalMode((await loadSettings(globalSettingsFile(deps.configDir()))).values[SETTING_UI_GOAL_MODE]) === 'on',
             enableSubagent: true,
             // R9：**具名角色**（spec/subagent-roles.md）——产品声明它的角色（persona + 工具白名单 +
             // 可选 model），模型只能按名选。不声明 ⇒ 零改动（模型仍可自己填 `tools` 子集）。
@@ -284,12 +291,12 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             toolResultsDir: toolResultsDirOf(deps.root()),
             // 请求不变式检查（spec/llm-transport.md 演进3）：**缺省关**——一次检查 = 一次全量 JSONL IO/每
             // 请求，属诊断开关不是产品缺省。页面/客户端要查「这轮请求能不能从日志重建」时，进程 env 开。
-            invariants: process.env.DALUO_INVARIANTS === '1',
+            invariants: 配置env.DALUO_INVARIANTS === '1',
             // 项目规范（AGENTS.md / CLAUDE.md / 用户级 ~/.claude/CLAUDE.md）进静态 system
             // （spec/system-prompt.md 决策 6）。**每个 run 现读一次**：文件改了下一轮就生效——
             // 规范是「用户正在写的东西」，比「进程启动那一刻的快照」更符合预期（代价是每次 ≤3 次文件读）。
             ...(() => {
-              const docs = loadProjectDocs({ cwd: deps.root(), env: process.env })
+              const docs = loadProjectDocs({ cwd: deps.root(), env: 配置env })
               return docs ? { projectDocs: docs } : {}
             })(),
             // 按**本次会话用的那个模型**算出来的预算（决策 64；没声明就回落到装配时那份）
@@ -345,7 +352,7 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
               deps.runningLogs.set(chatLogFile!, sessionLog)
               deps.channels.set(chatLogFile!, deps.runningChannel.get()!)
             },
-            ...(memory && 自动召回开着(process.env)
+            ...(memory && 自动召回开着(配置env)
               ? { autoRecall: { store: memory.projects, limit: 5, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, autoExtract: autoExtractBoundary({ store: memory.projects, ...(memory.authorization ? { authorization: memory.authorization } : {}) }) }
               : {}),
           })

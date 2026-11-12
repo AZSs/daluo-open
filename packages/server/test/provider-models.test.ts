@@ -257,7 +257,10 @@ describe('每模型窗口真的驱动压缩（本片最承重的一条）', () =
     // 形状（供方配置先取一次、再按**会话当前模型**算）在 2026-10-14 的 `G5-57` 里改过一处：
     // 那次把 `await activeProviderCfg()` 提成局部 `提供方`（子运行也要用同一份），**判据的意图不变** ——
     // 仍然钉「算预算用的是会话当前模型，而不是装配期那份常量」。
-    expect(src, '按模型算预算').toMatch(/compactBudgetForModel\([^)]*chosenModel, (?:deps\.)?compact, process\.env\)/)
+    // 2026-11-12 又改了一处：env 那一槽从字面 `process.env` 换成本地 `配置env`（`opts.env ?? process.env`，
+    // 配置面 env 走宿主那份——见 `spec/web-transport.md` §8）。所以那一槽只判「是个标识符」，
+    // 判据钉住的仍是「同一行里 chosenModel 与 compact 一起算」这层意图，而不是某个字面量。
+    expect(src, '按模型算预算').toMatch(/compactBudgetForModel\([^)]*chosenModel, (?:deps\.)?compact, [^,)]+\)/)
     // 且这个结果**真的喂给了 runner**（改前是那个装配期常量 compact）
     expect(src, '喂给 runner 的是按模型算出来的那份').toContain('compact: 本run预算,')
     expect(src, '会话当前模型就在同一处解析（两行之内）').toMatch(/const \{ model: chosenModel \} = await (?:deps\.)?modelFor\(logFile\)[\s\S]{0,600}compactBudgetForModel/)

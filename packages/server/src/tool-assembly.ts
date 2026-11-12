@@ -118,17 +118,26 @@ export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
    */
   let decisionAssembly: Promise<DecisionAssembly> | undefined
   let decisionRoot: string | undefined
+  /**
+   * **配置面 env 的唯一来源**（`opts.env ?? process.env`）：宿主合成的那份（`daluo serve` 交的是
+   * `.env < process.env < 用户配置 < 显式` 的 merged）。此前这里硬读 `process.env` ⇒ 只会落在
+   * `.env`/用户配置里的 `DALUO_MCP_SERVERS` / `DALUO_PLUGINS_FILE` 在 HTTP 面静默无效
+   * （`DALUO_PLAN_MODE` / `DALUO_SKILL_ROOTS` 之后同形状第三次）。
+   *
+   * 集中在函数顶上一个常量而不是每处 `?? process.env`：四处各写一份迟早漂（一处改了另一处忘）。
+   */
+  const 配置env = deps.opts.env ?? process.env
   async function buildTools(): Promise<{ tools: readonly Tool[]; memory?: MemoryStores; probe?: DiagnosticsProbeFn; sessionIndex?: SessionIndex }> {
     if (deps.opts.tools) return { tools: deps.opts.tools } // 宿主显式注入 → 不覆盖
     toolsAssembly ??= assembleTools({
       cwd: deps.root(),
-      env: process.env, // DALUO_LSP_SERVERS / DALUO_MCP_SERVERS / DALUO_SEARCH_INDEX 与 CLI 同约定
+      env: 配置env, // DALUO_LSP_SERVERS / DALUO_MCP_SERVERS / DALUO_SEARCH_INDEX 与 CLI 同约定
       enableSessionIndex: enableIndex,
       // LSP（第 6 刀拆出 core）：env 解析 + 探测 + 单 manager 在 @daluo/lsp；装配产出注入
       // 内核（管理合并与 close 收口）。注意与 toolsAssembly 同缓存同失效——切根时随 close 一起走。
-      lsp: createLspAssemblyForEnv(deps.root(), process.env),
+      lsp: createLspAssemblyForEnv(deps.root(), 配置env),
     })
-    cuaAssembly ??= createComputerUseForWorkspace({ cwd: deps.root(), env: process.env })
+    cuaAssembly ??= createComputerUseForWorkspace({ cwd: deps.root(), env: 配置env })
     // memory（第 5 刀拆出 core）：store 在这里恢复（projects + global 两个 scope——HTTP 入口
     // 曾漏 global 导致 recall 少一半，这条教训跟着搬）。enableMemory=false ⇒ 不挂不透出。
     const memoryPromise = enableMemory ? restoreMemoryStores(deps.root()) : undefined
@@ -232,7 +241,7 @@ export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
       // R24：内置工具表交进来——合并（内置 + 插件）在 core 里做一次，载体不再自己 mergeTools。
       // 与"按根缓存"不冲突：内置工具是装配级常量，换根时这份缓存一起换。
       builtinTools,
-      env: process.env, // 与工具面同约定（DALUO_PLUGINS / DALUO_PLUGINS_FILE 走进程环境）
+      env: 配置env, // 与工具面同约定（DALUO_PLUGINS / DALUO_PLUGINS_FILE 走宿主合成的那份 env）
       disabledPlugins: stringListSetting(loadSettingsSync(globalSettingsFile(deps.configDir())), SETTING_PLUGINS_DISABLED) ?? [],
       externalHooks: 外部Hook配置(loadSettingsSync(globalSettingsFile(deps.configDir())).values).configs, // P1-70：用户级 hooks.commands（脏项逐条丢）
       policy: {
