@@ -20,6 +20,7 @@ import { SCHEMA_PATH, 序列化 as 序列化设置Schema } from './export-settin
 import { 认领形态, 盲区们 } from './blind-spot-registry.ts'
 import { 域们 } from './real-path-registry.ts'
 import { MIN_命令片段, typecheck脚本 } from './check-entry-commands.ts'
+import { MIN_受检行, 受检目录 } from './check-spec-symbols.ts'
 import { MIN_描述节点, 扫描目录 as 工具目录 } from './check-tool-definitions.ts'
 import { MIN_调用点 } from './check-structured-contracts.ts'
 import { 结构化角色登记 } from '../packages/core/src/llm/structured.ts'
@@ -277,6 +278,23 @@ export const 闸们: readonly 闸记载[] = [
           + (注入违规 ? '- 或者直接 `npx tsc --noEmit`\n' : ''))
       写文件(根, 'package.json', `${JSON.stringify({ scripts: { typecheck: `node ${typecheck脚本}` } }, null, 2)}\n`)
       写文件(根, typecheck脚本, "await 带锁运行('/x.lock', () => run(['tsc', '--tsBuildInfoFile', 构建信息]))\n")
+      return { cwd: 根, 参数: [] }
+    },
+  },
+  {
+    脚本: 'scripts/check-spec-symbols.ts',
+    npm脚本: 'check:spec-symbols',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(根, 注入违规) {
+      // 受检面 = `spec/` 里「同一行既点了真源码文件、又点了符号」的行（撑过下限）。
+      // 合法侧：`MIN_受检行` 行点名的 `inspectVerification` 真在 `packages/core/src/index.ts`（词表也就有它）；
+      // 注入违规：一行写了个改了名的符号 —— 正是「代码改了名、spec 没跟上」的形状。
+      写文件(根, 'packages/core/src/index.ts', 'export function inspectVerification(): void {}\n')
+      const 行们 = Array.from({ length: MIN_受检行 }, (_, i) =>
+        `- 第 ${i + 1} 条：\`packages/core/src/index.ts\` 的 \`inspectVerification\``)
+      const 漂 = 注入违规 ? '- 漂了：`packages/core/src/index.ts` 的 `needsVerificationFake`\n' : ''
+      写文件(根, `${受检目录}/a.md`, `${行们.join('\n')}\n${漂}`)
       return { cwd: 根, 参数: [] }
     },
   },
