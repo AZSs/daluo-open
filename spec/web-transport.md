@@ -279,6 +279,10 @@ Origin 比 `http:` + 端口 80）⇒ **所有请求 403**。两处都不是「�
   只认 `process.env` 那一份）。**但 `.env` 在托管平台上其实用不上**——实测：平台上传时排除点文件
   （`.env` 不在，`.env.example` 在）。所以那些值实际由**启动包装脚本**在 `import` 产物之前写进
   `process.env`。这是部署形态的事实，写在这里免得下次再从「为什么读不到」开始查。
+- **技能根也在这条链上**（2026-11-12）：`DALUO_SKILL_ROOTS` 由 `runServeCommand` 从同一份 merged
+  解析后转成 `ServerOptions.skillRoots`（服务包本身不读 env，见 `spec/skill.md` §5）。改前 serve
+  一个技能都不传 ⇒ 同一个环境变量 `run`/`chat`/`tui` 生效、`serve` 静默无效（与 `DALUO_PLAN_MODE`
+  漏传同形；判据看模型请求体里有没有 `skill` 工具，`packages/cli/test/serve.test.ts`）。
 - **工具的 OS 沙箱不动**：`enableBashSandbox` 缺省 true（`plugin/builtins.ts:89`），
   且**与档位无关**地注入（`policy.ts:303`）。Linux 后端是 bwrap（白名单挂载 + `--unshare-net`，
   完备度 `full`）；**探针不通过就没有后端**（`sandbox.ts` 头部），此时 `sandboxLaunch` 回落裸跑、
