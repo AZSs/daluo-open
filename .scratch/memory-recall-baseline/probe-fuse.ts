@@ -26,7 +26,7 @@ const 注入上限 = 5
 const RRF_K = 60
 /** D 方案每路取几条（交错后前 5 人大约是 3+2 或 3+3）。 */
 const 每路配额 = 3
-const 模型 = process.env.EMBED_MODEL ?? 'bge-m3'
+const 模型 = process.env.EMBED_MODEL ?? 'qwen3-embedding:8b'
 const 端点 = process.env.OLLAMA_URL ?? 'http://127.0.0.1:11434'
 
 interface 用例 {

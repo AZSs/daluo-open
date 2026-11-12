@@ -13,7 +13,7 @@
  * 用法（只读用例、只调本机 ollama）：
  *   node .scratch/memory-recall-baseline/probe-product.ts
  *   node .scratch/memory-recall-baseline/probe-product.ts --strip
- *   DALUO_EMBED_MODEL=qwen3-embedding:4b node .scratch/memory-recall-baseline/probe-product.ts
+ *   DALUO_EMBED_MODEL=qwen3-embedding:8b node .scratch/memory-recall-baseline/probe-product.ts
  */
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

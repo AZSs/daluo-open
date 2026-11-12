@@ -1,5 +1,5 @@
 /**
- * 离线召回对账 · **向量口径**（第 3 刀的前置验证）：本地 ollama `bge-m3` 把
+ * 离线召回对账 · **向量口径**（第 3 刀的前置验证）：本地 ollama 的 embedding 模型把
  * 「用例提示」与「记忆正文」都 embed 成向量，按 cosine 排名，与词法口径同表对比。
  *
  * **为什么先验再做**：04/05/06/15 四条用例词面完全不重叠（池=0，任何词法乘子都无用）。
@@ -16,7 +16,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 const 注入上限 = 5
-const 模型 = process.env.EMBED_MODEL ?? 'bge-m3'
+const 模型 = process.env.EMBED_MODEL ?? 'qwen3-embedding:8b'
 const 端点 = process.env.OLLAMA_URL ?? 'http://127.0.0.1:11434'
 
 interface 用例 {
