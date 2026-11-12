@@ -37,11 +37,13 @@ async function tempDir(): Promise<string> {
 }
 
 interface Handle { base: string; cookie: string; close: () => Promise<void> }
-async function startServer(cwd: string, configHome: string): Promise<Handle> {
+async function startServer(cwd: string, configHome: string, env?: Record<string, string | undefined>): Promise<Handle> {
   const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, (async () =>
     new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }] }),
       { status: 200, headers: { 'Content-Type': 'application/json' } })) as unknown as typeof fetch)
-  const server = createDaluoServer({ llm, cwd, guardian: false, configHome })
+  // `env` = 宿主合成的那份（`daluo serve` 交 merged；缺省 process.env）。判据要能把「只写在 .env 里」
+  // 的值喂进来——那正是 `envOverride` 之前说错话的场景。
+  const server = createDaluoServer({ llm, cwd, guardian: false, configHome, ...(env === undefined ? {} : { env }) })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   const auth = await fetch(`${base}/auth`, {
@@ -264,6 +266,39 @@ describe('每模型窗口真的驱动压缩（本片最承重的一条）', () =
     // 且这个结果**真的喂给了 runner**（改前是那个装配期常量 compact）
     expect(src, '喂给 runner 的是按模型算出来的那份').toContain('compact: 本run预算,')
     expect(src, '会话当前模型就在同一处解析（两行之内）').toMatch(/const \{ model: chosenModel \} = await (?:deps\.)?modelFor\(logFile\)[\s\S]{0,600}compactBudgetForModel/)
+  })
+
+  it('★ envOverride 报的是宿主那份 env（serve 下凭证来自 .env，页面不许说「无覆盖」）', async () => {
+    // 页面把它渲染成「环境变量覆盖：无/xxx」（`SettingsPage.tsx` 两处消费）。改前这里读 `process.env`：
+    // serve 部署下凭证来自 `.env`（经 merged 生效），`process.env.DALUO_LLM_API_KEY` 是空的
+    // ⇒ 页面报「无覆盖」，用户据此以为改 UI 能生效，下一轮读的还是 `.env` 那份。
+    // 同一段代码里已经有 `projectDotenv`（`.env` 在不在）——两处说的必须是同一件事。
+    const dir = await tempDir()
+    const cfg = join(dir, 'home')
+    await mkdir(cfg, { recursive: true })
+    const 原 = process.env.DALUO_LLM_API_KEY
+    delete process.env.DALUO_LLM_API_KEY
+    try {
+      const 有 = await startServer(dir, cfg, { DALUO_LLM_API_KEY: 'sk-from-dotenv-abcdef' })
+      try {
+        expect(
+          (await provider(有)).body.envOverride,
+          '宿主 env 里有这个键 ⇒ 页面必须说「环境变量覆盖：DALUO_LLM_API_KEY」',
+        ).toContain('DALUO_LLM_API_KEY')
+      } finally {
+        await 有.close()
+      }
+      // 阴性对照：宿主 env 里没有 ⇒ 空（否则上面那条可能只是「每轮都报」的恒真）
+      const 无 = await startServer(dir, cfg, {})
+      try {
+        expect((await provider(无)).body.envOverride, '不配就在，说明读的不是宿主那份').toEqual([])
+      } finally {
+        await 无.close()
+      }
+    } finally {
+      if (原 === undefined) delete process.env.DALUO_LLM_API_KEY
+      else process.env.DALUO_LLM_API_KEY = 原
+    }
   })
 
   it('★ 落盘：模型级与提供方级各存各的（互不覆盖）', async () => {

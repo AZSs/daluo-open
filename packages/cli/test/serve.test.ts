@@ -1,8 +1,8 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { SKILL_TOOL_NAME } from '../../core/src/agent/tools/skill.ts'
@@ -50,6 +50,16 @@ function mockLlm(): LlmClient {
  * 为什么读工具名而不是断言参数：工具面是「装配真的生效了」唯一可观测的面——参数传下去了但装配
  * 建在另一份 env/根上时，工具名不会出现，而参数断言照样绿（本仓记过的「判据全绿、行为是死的」）。
  */
+/** 递归列一个目录下的 `.ts`（源码守卫用）。 */
+function 所有源文件(dir: string, out: string[] = []): string[] {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, entry.name)
+    if (entry.isDirectory()) 所有源文件(p, out)
+    else if (entry.name.endsWith('.ts')) out.push(p)
+  }
+  return out
+}
+
 async function 跑一轮真会话(
   cwd: string,
   输入: { env?: Record<string, string | undefined>; skillRoots?: readonly SkillRoot[] },
@@ -550,14 +560,27 @@ describe('配置面 env 走宿主那份：serve 交的 merged 要真的到读点
     }
   }, 60_000)
 
-  it('★ server 包的配置面 env 只许从 opts.env 来（点位守卫：直读会再漏第四次）', () => {
-    // 行为判据只覆盖「我挑的那两个旋钮」；守卫兜住同一形状的其余读点。
-    // 允许的唯一形态是合并缺省表达式（`opts.env ?? process.env`）——它本身就是「宿主那份优先」。
+  it('★ 整个 server 包的配置面 env 只许从 opts.env 来（第五处就是这么漏的：扫面只覆盖了两个文件）', () => {
+    // 上一版只扫 `tool-assembly.ts` / `chat-routes.ts`——`provider-routes.ts` 的 `envOverride`
+    // 正好在扫面外，于是它继续读 `process.env` 并让**页面说谎**（第五处：serve 下凭证来自 `.env`，
+    // 页面报「环境变量覆盖：无」，用户据此改 UI，下一轮读的还是 `.env`）。
+    // 所以扫面是**整个包**，规则是「零直读，除非登记在豁免表里（带理由）」。
+    //
+    // 豁免表（每条必须写清「为什么进程 env 就是正确答案」）：
+    // - `userConfigDir(process.env)`：用户级配置目录由**进程**决定（XDG/HOME），不是产品旋钮，
+    //   也不该被项目 `.env` 里的 `HOME` 改写；
+    // - `scrubbedEnv(parent = process.env)`：子进程的脱敏父环境**本来就该**是进程那份
+    //   （`.env` 里的变量根本不在进程 env 里，见 `spec/web-transport.md` §8 的部署约定）。
+    const 豁免: readonly { 文件: string; 含: string; 理由: string }[] = [
+      { 文件: 'server.ts', 含: 'userConfigDir(process.env)', 理由: '用户级配置目录由进程决定，不由项目 .env 改写' },
+      { 文件: 'open-external.ts', 含: '= process.env)', 理由: '子进程脱敏的父环境就是进程那份' },
+    ]
+    const 命中 = new Map(豁免.map((e) => [`${e.文件} ${e.含}`, 0]))
     const 违规: string[] = []
     let 合规点 = 0
-    for (const rel of ['tool-assembly.ts', 'chat-routes.ts']) {
-      const 行 = readFileSync(resolve(import.meta.dirname, '../../server/src', rel), 'utf8').split('\n')
-      行.forEach((line, i) => {
+    for (const file of 所有源文件(resolve(import.meta.dirname, '../../server/src'))) {
+      const rel = basename(file)
+      readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
         const t = line.trim()
         if (t.startsWith('*') || t.startsWith('//') || t.startsWith('/*')) return // 注释里的说明不算读点
         if (!line.includes('process.env')) return
@@ -565,11 +588,22 @@ describe('配置面 env 走宿主那份：serve 交的 merged 要真的到读点
           合规点++
           return
         }
+        const e = 豁免.find((x) => x.文件 === rel && line.includes(x.含))
+        if (e !== undefined) {
+          const k = `${e.文件} ${e.含}`
+          命中.set(k, 命中.get(k)! + 1)
+          return
+        }
         违规.push(`${rel}:${i + 1}: ${t}`)
       })
     }
     // 扫面塌陷 = 闸失效（一处合规点都没有时，上面的「零违规」是空集上的真命题）
-    expect(合规点, '两个文件各应有且只有一处 `opts.env ?? process.env`（配置面的唯一来源）').toBeGreaterThanOrEqual(2)
+    expect(合规点, '三处 `opts.env ?? process.env`（tool-assembly / chat-routes / server 的 providerRoutes）都该在').toBeGreaterThanOrEqual(3)
+    // 僵尸豁免：登记了却一处都没命中 ⇒ 代码已变、这条理由没人用了（留着就是给下一次漏传开一扇门）
+    expect(
+      [...命中].filter(([, n]) => n === 0).map(([k]) => k),
+      '豁免条目必须至少命中一次（否则删掉它）',
+    ).toEqual([])
     expect(违规).toEqual([])
   })
 })

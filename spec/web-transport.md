@@ -288,11 +288,19 @@ Origin 比 `http:` + 端口 80）⇒ **所有请求 403**。两处都不是「�
   （`DALUO_MCP_SERVERS` / `DALUO_PLUGINS_FILE` / `DALUO_LSP_SERVERS` / `DALUO_SEARCH_INDEX`、
   CUA）与每轮 `RunInput`（`DALUO_GOAL` / `DALUO_INVARIANTS` / 项目规范 / `DALUO_AUTO_RECALL`）
   ⇒ 只落在 `.env` 或用户配置里的值在 HTTP 面**静默无效**。现在读点统一写成 `opts.env ?? process.env`
-  （`tool-assembly.ts` / `chat-routes.ts` 各一处常量），判据两层：工具名与坏值报错的行为面 +
-  「server 包内不许再直读 `process.env`」的点位守卫（防第四次）。
-  **边界（如实记）**：两处仍读进程 env——`userConfigDir`（配置目录由进程决定，不该被 `.env` 里的
-  `HOME` 改写）与 provider 页「env 覆盖了哪些键」的提示（行为已由 `loadLlmConfig(merged)` 生效，
-  只有提示口径偏保守）。
+  （`tool-assembly.ts` / `chat-routes.ts` 各一处常量，`server.ts` 组装 `providerRoutes` 时一处），
+  判据两层：工具名与坏值报错的行为面 + 「server 包内不许再直读 `process.env`」的**整包守卫**
+  （扫 `packages/server/src` 全部 `.ts`，规则是「零直读，除非登记在豁免表里并写明理由」，另查
+  「僵尸豁免」——登记了却一处都没命中 ⇒ 代码已变，留着就是给下一次漏传开门）。
+  **第五处（同日复核补）**：`provider-routes.ts` 的 `envOverride` 也在扫面外过——页面把它渲染成
+  「环境变量覆盖：无/xxx」（`SettingsPage.tsx` 两处消费）。serve 下凭证来自 `.env`，
+  `process.env.DALUO_LLM_API_KEY` 是空的 ⇒ 页面说「无覆盖」，用户据此去改 UI，下一轮读的还是
+  `.env` 那份（改了不生效，而页面刚说可以改）。现在它也读 `deps.env`。
+  **豁免只有两条**：`userConfigDir(process.env)`（用户级配置目录由**进程**决定，XDG/HOME，不是产品
+  旋钮，也不该被项目 `.env` 里的 `HOME` 改写）与 `scrubbedEnv(parent = process.env)`（子进程脱敏的
+  父环境本来就该是进程那份）。`provider-routes` 那条不在这两类里，所以它必须被闸抓出来。
+  **收口口径**：进程 env 只允许出现在两类地方——「由进程决定、本来不是配置」的输入（配置目录），
+  与「本来就要进程那份」的透传起点（脱敏父环境）；其余一律走宿主那条。
 - **传给子进程的变量必须进进程 env，不是 `.env`**（部署约定，同一次复核）：`bash` / 后台命令 /
   MCP server 的子进程环境来自 `scrubbedParentEnv()`（父环境 = `process.env`，摘掉
   `*KEY*|*SECRET*|*TOKEN*|*PASSWORD*` 四类）。于是 ①`.env` 里的变量到不了子进程（这是脱敏的
