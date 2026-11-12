@@ -122,7 +122,8 @@ describe('runner 集成：自动提取与自动召回都按人格口径', () => 
     const decision = new Context()
 
     await new AgentRunner().run({
-      prompt: '记住这条', sessionId: 's1', logFile: join(dir, 's.jsonl'), llm, decision,
+      // prompt 里要有候选的依据词（2026-11-12 起「用户依据」闸会摘掉与用户发言零重合的候选）
+      prompt: '记住这条：回答要简洁', sessionId: 's1', logFile: join(dir, 's.jsonl'), llm, decision,
       personaId: 'xiaoluo',
       autoExtract: autoExtractBoundary({ store }),
     })

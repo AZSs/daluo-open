@@ -2,7 +2,7 @@
   "redline": 800,
   "files": {
     "packages/server/src/server.ts": 750,
-    "packages/core/src/agent/runner.ts": 1299,
+    "packages/core/src/agent/runner.ts": 1285,
     "packages/core/src/session/event/schema.ts": 1085,
     "packages/core/src/session/storage/jsonl.ts": 806,
     "packages/plugin-boot-animation/src/client/boot-screen.js": 1072,
@@ -627,6 +627,18 @@
       "file": "packages/core/src/agent/runner.ts",
       "from": 1313,
       "to": 1299
+    },
+    {
+      "date": "2026-11-12",
+      "file": "packages/core/src/agent/runner.ts",
+      "from": 1299,
+      "to": 1294
+    },
+    {
+      "date": "2026-11-12",
+      "file": "packages/core/src/agent/runner.ts",
+      "from": 1294,
+      "to": 1285
     }
   ]
 }

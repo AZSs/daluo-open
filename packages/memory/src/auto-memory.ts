@@ -6,7 +6,7 @@
 import { z } from 'zod'
 
 import type { LlmClient, LlmUsage } from '@daluo/core/internal'
-import { parseStructured } from '@daluo/core/internal'
+import { parseStructured, splitQueryTerms } from '@daluo/core/internal'
 import type { SessionMessage } from '@daluo/core/internal'
 import type { EventLog } from '@daluo/core/internal'
 import type { MemoryFact, MemoryType } from './memory.ts'
@@ -58,6 +58,8 @@ export interface ExtractOutcome {
   memories: ExtractedMemory[]
   /** 这次输出是什么形态（`parsed` = 至少解析出 1 条可用候选；过没过闸是下一步的事）。 */
   形状: ExtractShape
+  /** 提取器输出里**没有用户依据**、被就地摘掉的候选（见 `无用户依据`；调用方并进 `rejected` 留痕）。 */
+  dropped?: { key: string; reason: string }[]
   /** provider 未回 ⇒ 不写（「没拿到」与「用了 0」是两回事）。 */
   usage?: LlmUsage
   /** 这次提取实际用的模型（可以是独立的 `autoExtract.llm`）。 */
@@ -72,6 +74,11 @@ export interface ExtractOutcome {
  * 提取器会把它当成用户发言去打标——「今天是 2026-11-11」「本机有 150 个技能」这类东西
  * 就会被当成值得长期保留的记忆候选送进闸。同一族缺陷在自动召回的 query 上已经踩过一次
  * （`spec/a4-memory.md` 演进 ③-b），那里是「召回读错了输入」，这里是「学习读错了输入」。
+ *
+ * **assistant 行带「不是依据」的标签**（2026-11-12）：助手的话留在输入里只作**上下文**
+ * （这轮到底发生了什么），不能当记忆的依据。此前的形态下 `source:auto` 把模型自己的回答
+ * 抽成了记忆（`release-verification-caveat`，`origin:{kind:'session', seq:7}`），下一轮又
+ * 召回它、模型再复述——自我强化回路。结构性兜底在 `无用户依据`（提示词只是软的）。
  */
 function messagesToText(messages: readonly SessionMessage[]): string {
   const lines: string[] = []
@@ -84,7 +91,7 @@ function messagesToText(messages: readonly SessionMessage[]): string {
         .filter((p) => p.type === 'text')
         .map((p) => p.text)
         .join('')
-      if (text.trim()) lines.push(`assistant: ${text}`)
+      if (text.trim()) lines.push(`assistant（助手自己说的，不是记忆依据）: ${text}`)
     }
   }
   return lines.join('\n')
@@ -105,6 +112,9 @@ function buildExtractPrompt(messages: readonly SessionMessage[], existingFacts: 
     '```',
     messagesToText(messages),
     '```',
+    '',
+    '**只有 `user:` 行是用户说过的话**；`assistant:` 行是助手自己的陈述/总结，只能当上下文，',
+    '不能当记忆的依据——只由助手的话支撑的候选请 action=reject（否则等于把助手的推测写成长期记忆）。',
     '',
     '## 现有记忆（检查后更新而非重复新增）',
     '```',
@@ -128,6 +138,32 @@ function buildExtractPrompt(messages: readonly SessionMessage[], existingFacts: 
     '拍脑袋的总结）请直接 action=reject 并写 reason——闸会把没有 transferableTo 的 admit 降级为拒绝。',
     '与既有条目冲突时用 action=supersede + supersedesKey（不要另起一个 key 并排写）。没有值得记住的就输出 []。',
   ].join('\n')
+}
+
+/**
+ * 候选**有没有用户依据**（纯函数）：正文的词元得在「用户真正说过的话」里出现过。
+ *
+ * 为什么需要这道**结构性**闸，而不是只靠 prompt 里一句「不要用助手的话」：提示词是软的，
+ * 而这条回路的代价是**自我强化**——模型自己的推测被抽成记忆，下一轮自动召回它，模型于是
+ * 把它当既有事实复述，再被抽一次。真实日志里已经这么长出来过一条
+ * （`release-verification-caveat`，`source:auto`）。所以判据落在输出上：与用户发言
+ * **零词汇重合**的候选，不论模型觉得多值得记，都拿不出「用户说过」的证据。
+ *
+ * 拆词元口径与召回打分同一份（`splitQueryTerms`：latin 词 ≥2 字母、CJK 整段 + 双字 bigram），
+ * 不产单字 ⇒ 「的/了」这类虚词不会把闸混过去。
+ */
+export function 无用户依据(content: string, userText: string): boolean {
+  const 用户 = userText.toLowerCase()
+  if (用户.trim() === '') return true // 用户一句实质的话都没有 ⇒ 抽出来的都不算「用户的记忆」
+  return !splitQueryTerms(content.toLowerCase()).some((t) => 用户.includes(t))
+}
+
+/** 只取用户真正说过的话（与 `messagesToText` 同一口径：排除动态上下文块）。 */
+function userTextOf(messages: readonly SessionMessage[]): string {
+  return messages
+    .filter((m) => m.role === 'user' && m.source !== 'context')
+    .map((m) => m.content)
+    .join('\n')
 }
 
 /**
@@ -207,9 +243,19 @@ export async function extractMemories(input: {
     responseFormat: 'json_object',
   })
   const 解析 = parseExtracted(res.content)
+  // **用户依据闸**（自我强化回路的兜底，见 `无用户依据`）：过不去的就地摘掉，但**留痕**
+  // ——`dropped` 由调用方并进 `memory/extract` 的 `rejected`，「为什么没记住」事后要能答。
+  const 用户说过 = userTextOf(input.messages)
+  const dropped: { key: string; reason: string }[] = []
+  const 有依据: ExtractedMemory[] = []
+  for (const m of 解析.memories) {
+    if (无用户依据(m.content, 用户说过)) dropped.push({ key: m.key, reason: '用户没说过（只由助手自己的话支撑，记下来会变成自我复述）' })
+    else 有依据.push(m)
+  }
   return {
-    memories: 解析.memories,
+    memories: 有依据,
     形状: 解析.形状,
+    ...(dropped.length > 0 ? { dropped } : {}),
     ...(res.usage === undefined ? {} : { usage: res.usage }),
     ...(typeof input.llm.model === 'string' && input.llm.model !== '' ? { model: input.llm.model } : {}),
   }

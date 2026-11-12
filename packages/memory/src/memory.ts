@@ -11,7 +11,7 @@ import { appendEventLine, loadEventLines } from '@daluo/core/internal'
 // 拆词元留在内核（session 检索与 memory 召回共用同一份打分口径——见 core/src/session/search-terms.ts 头）
 import { splitQueryTerms, 语义时间 } from '@daluo/core/internal'
 import { scrubMemoryText } from './scrub.ts'
-import type { SemanticRecallLayer } from './semantic-recall.ts'
+import { renderMemoryIndex, type MemoryIndexOptions } from './memory-index.ts'
 
 /** 记忆类型（对齐 claudecode：user/feedback/project/reference——记忆来源类别，非内容类型）。 */
 export type MemoryType = 'user' | 'feedback' | 'project' | 'reference'
@@ -463,9 +463,6 @@ export class MemoryLog {
    */
   private 已知字节 = 0
 
-  /** 语义召回层（可选；缺省 undefined = 纯词法）。装配见 `attachSemanticRecall`。 */
-  private 语义召回?: SemanticRecallLayer
-
   private constructor(file: string, events: MemoryEventType[], current: MemoryState) {
     this.file = file
     this.events = events
@@ -709,23 +706,14 @@ export class MemoryLog {
    * 返回按分降序 + seq 稳定序的全部命中（上限/截断由调用方做）；personaFilter 见 `PersonaFilter`。
    */
   recallRanked(query: string, memoryType?: MemoryType, includeHistory = false, personaFilter?: PersonaFilter): MemoryFact[] {
-    const 原query = query.trim()
-    const q = 原query.toLowerCase()
+    const q = query.trim().toLowerCase()
     if (!q) return []
-    const 候选 = this.recallCandidates(memoryType, includeHistory, personaFilter)
-    // **语义层**（第 3 刀）：算出序就用它的序，`undefined` 就往下走词法。
-    // 之所以排在词法之前：同义改写的提问词面与记忆零重叠（词法给 0 条），只有语义捞得到。
-    const 序 = this.语义召回?.rank(原query, 候选)
-    if (序 !== undefined) {
-      const 按key = new Map(候选.map((f) => [f.key, f]))
-      return 序.flatMap((k) => {
-        const f = 按key.get(k)
-        return f === undefined ? [] : [f]
-      })
-    }
     const terms = splitQueryTerms(q)
     const scored: { f: MemoryFact; score: number }[] = []
-    for (const f of 候选) {
+    for (const f of this.current.facts.values()) {
+      if (memoryType !== undefined && f.memoryType !== memoryType) continue // 类型过滤
+      if (!includeHistory && !isCurrentFact(f)) continue // 默认只返回 current 叶子
+      if (!personaVisible(f, personaFilter)) continue // 人格记忆隔离
       const k = f.key.toLowerCase()
       const c = f.content.toLowerCase()
       let score = 0
@@ -743,40 +731,13 @@ export class MemoryLog {
   }
 
   /**
-   * 召回候选池：**过滤语义的单一来源**（类型 / current 叶子 / 人格可见性）。
+   * 记忆**索引**文本（自动注入的常驻目录，见 `memory-index.ts`）：全量 current 叶子渲染成一行一条。
    *
-   * 词法打分与语义排序都从这里取候选，不各写一份——否则「语义通道看得到 history、
-   * 词法通道看不到」这类漂移会在换通道时静默改变注入内容。
+   * 与 `recallRanked` 的分工：那个要 query、返回命中；这个**不要 query**，返回「库里有什么」——
+   * 词法召回的盲区（换个词就零命中）只能靠让模型看见目录来补。
    */
-  recallCandidates(memoryType?: MemoryType, includeHistory = false, personaFilter?: PersonaFilter): MemoryFact[] {
-    const out: MemoryFact[] = []
-    for (const f of this.current.facts.values()) {
-      if (memoryType !== undefined && f.memoryType !== memoryType) continue // 类型过滤
-      if (!includeHistory && !isCurrentFact(f)) continue // 默认只返回 current 叶子
-      if (!personaVisible(f, personaFilter)) continue // 人格记忆隔离
-      out.push(f)
-    }
-    return out
-  }
-
-  /**
-   * 装/换语义召回层（可选）。**不装 = 纯词法**，与第 3 刀之前逐字一致。
-   *
-   * 装配方在 `restoreMemoryStores` 里注入一次，因此 5 处 autoRecall 装配点（cli chat / mcp-agent /
-   * run / tui session / server chat-routes）全部零改动——它们只认 `store.recallRanked` 这个形状。
-   */
-  attachSemanticRecall(layer: SemanticRecallLayer | undefined): void {
-    this.语义召回 = layer
-  }
-
-  /**
-   * 预取当前 query 的向量（**同步返回，网络在后台**）。
-   *
-   * `recallRanked` 是同步的，发不了请求——只能提前备。调用点放在 run 入口（用户刚提交、
-   * 模型还在装配 system prompt 的这几百毫秒里正好够 embed 一条 query）。
-   */
-  prefetchRecall(query: string): void {
-    this.语义召回?.prefetch(query, this.recallCandidates())
+  indexText(opts: Omit<MemoryIndexOptions, 'personaFilter'> & { personaFilter?: PersonaFilter } = {}): string {
+    return renderMemoryIndex([...this.current.facts.values()], opts)
   }
 }
 

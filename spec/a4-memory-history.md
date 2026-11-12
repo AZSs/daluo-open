@@ -1188,99 +1188,78 @@ npm run memory:recall -- --sessions <日志目录> --memory <memory.jsonl>
   增加，新类型并进既有的 `context-block` 导入行（一行不增），`RecalledFact` 由 `context-block` 转出给
   agent 层。
 
-## 演进：语义召回（第 3 刀：向量排序 + 词法兜底，2026-11-12）
+## 演进：语义召回已撤回，改索引常驻（2026-11-12）
 
-**动机是一组零召回**。消融用例里 `04-synonym-passphrase` / `05-synonym-branch-name` /
-`06-synonym-push-ritual` / `15-real-task-synonym-gap` 四条，提问与记忆正文**词面完全不重叠**
-（「把东西送到服务器上去，中间还缺哪一道」vs「推送前先跑 verify-owners.ts」）——
-`splitQueryTerms` 的任何乘子都救不了，词法天花板就在那里。
+**结论先行**：向量召回整条线（第 3 刀 + 第 4 刀）已从代码里删除，`recallRanked` 回到纯词法。
+不是「效果不够好」，是**这条路在「每轮自动注入」这个形状里不成立**。
 
-**模型容量是这里的决定性变量**（同一探针、同一合并池、注入上限 5）：
+### 为什么撤回
 
-| embedding 模型 | 参数 | 进注入面 |
+| 读数（2026-11-12 实测） | 值 |
+|---|---|
+| 真实库规模 | 项目库 134 条写入事件；全局库 2 条 |
+| 冷启动建索引 | 107 条 **89.3 秒**；4.7GB 模型冷加载，3 秒上限内 `indexed:0` |
+| 热模型后的首轮 | 429ms 就绪（要把上限放到 15000ms 才等到） |
+| 排序质量 | 两条候选里，把**模型自己上轮编的话**排在用户真记忆前面 |
+
+三件事叠起来：
+
+1. **同步路径 + 异步索引是这个形状的固有矛盾**。自动注入要求「请求发出前已经有序」，
+   于是被迫引入持久化缓存、有界等待、外部服务依赖、失败静默降级 —— 全是为它付的代价。
+   更糟的是降级无声：ollama 没起时整批消融读数被污染，而报告看起来完全正常。
+2. **行业参照（同日横扫 8 个项目）**：**没有任何一家在「每轮自动注入」的同步路径上用向量**。
+   唯一用向量的 Tianshu-harness 把它放在**模型主动调 `recall` 工具**的路径上（BM25×recency
+   → 向量 RRF）；其余是「索引/摘要常驻 + 模型自己读」（wave-agent 的 `MEMORY.md`、codex 的
+   2500 token 摘要 + grep、ZCode 的索引分支、claude code 的 Sonnet selector）；
+   deepseek-harness / opencode / kimi-code / pi 没有持久记忆。
+3. **问题在更上游**：`source: auto` 把模型自己的回答抽成了记忆，下一轮召回它、模型再复述 ——
+   自我强化回路。语义相似度会把这种「听起来像」的条目排到「用户真说的」前面，
+   而余弦分不清「听起来像」与「就是它」。
+
+### 替代方向（已落地，2026-11-12）
+
+自动注入改成**索引常驻**（wave-agent 的形状）：记忆渲染成一行一条的 key 索引，作为
+`context:memory-index` 块注入；正文仍走词法 top-5 自动注入与 `recall` 工具。选择者是模型
+（读索引自己判断要不要查），不是余弦。
+
+实现与口径：
+
+| 件 | 落点 | 关键判据 |
 |---|---|---|
-| 词法基线（无向量） | — | 10/16 |
-| `bge-m3` | 0.57B | 10/16（换了批错，零召回归零但挤掉 09/12/13/14） |
-| `qwen3-embedding:4b` | 4B | 14/16 |
-| **`qwen3-embedding:8b`** | 8B | **16/16** |
+| 索引渲染（纯函数） | `packages/memory/src/memory-index.ts` | 失效/被取代的条目**不列**；语义时间倒序；`validFrom` 参与排序（回填的旧事实不算新） |
+| store 侧入口 | `MemoryLog.indexText()` | 全量 current 叶子 + 人格过滤，与 `recallRanked` 同口径 |
+| 注入面装配 | `packages/core/src/agent/auto-recall-input.ts` 的 `buildAutoRecall` | 授权撤销 ⇒ 索引返回空串（工具面停了注入面不能照旧） |
+| 块组装 | `packages/core/src/agent/memory-context-parts.ts` | **索引在正文之前**（见下） |
 
-`06` 的轨迹最能说明问题：词法 ❌ → bge 第 13 → 4b 第 9 → 8b **第 1**。所以缺省模型定 8b，
-别为省几百 MB 降规格——那不是「够用」，是换一批用例失败。
+三条设计约束，都是踩出来的：
 
-**没有绝对阈值，这是实测结论不是偷懒**。无关提问对记忆池的余弦首位可达 0.64
-（「我要写一个新功能」→ `changelog-rule` 0.637），而真实同义改写的命中只有 0.35
-（`02-reply-signature` 0.352）——两个分布在余弦空间**重叠**，「不相关就别注入」判不出来。
-因此本层只负责排序，节流交给注入上限（缺省 5 条）。**后来者别再回来加阈值。**
+1. **索引必须在正文之前**。块去重是「新块是旧块的前缀 ⇒ 不追加」；正文每轮都在变
+   （本轮可能一条不命中），索引放在正文之后时新块会少掉尾部、变成非前缀 ⇒ 每轮白追加一条
+   `context/injected` 并炸掉前缀缓存。`prompt.test.ts` 的跨轮去重判据当场红了。
+2. **只列 key、不列正文**（`MEMORY_INDEX_SUMMARY_CHARS = 0`）。134 条带摘要约 12KB，光预算
+   就吃掉三倍；而 daluo 的 key 天生描述性（`release-verification-caveat`），够模型判断。
+3. **字符预算（3000）主控、行数（200）只兜底**，超了写「还有 N 条更早的未列出」——不静默丢。
+   为什么不是按行数限：key 长度差异很大，按行数限在长 key 的库上会直接撞整块的
+   `MAX_CONTEXT_BLOCK_CHARS = 4000` 截断，而那个截断**砍在「还有 N 条」之前**，
+   模型只看到「块被截断了」、不知道少了什么。
 
-**架构：同步 `rank` + 异步 `prefetch`**。`recallRanked` 被四处同步路径调用（runner 两处、
-cli chat、记忆工具），签名一改就牵动四个装配点。所以 `semantic-recall.ts` 对外只有同步的
-`rank()`：**算得出来就出序，算不出来返回 `undefined`**，调用方原样退回词法。网络往返全在
-`prefetch()` 里——由 `AgentRunner.runInner` 在进 scheduler 前按当前 query 触发（用户提交到
-首个 request 装配之间正好是预取窗口）。
+### 同一轮的第二个口子：`source:auto` 抄自己的答案
 
-**降级是默认路径**：模型没装、ollama 没起、首轮索引没建好，都只是 `rank()` 返回 `undefined`；
-失败后进 60s 冷却（否则每轮都付一次连接超时）。旋钮 `DALUO_SEMANTIC_RECALL=1` 才开
-（缺省关：缺省体验不该赌在一个外部进程上），模型名走 `DALUO_EMBED_MODEL`。
+语义召回撤了不能只撤排序——「模型自己的话被抽成记忆、下轮又注入回去复述」这条回路是更上游的
+问题（它甚至不需要向量就能成立）。两处堵：
 
-**过滤语义的单一来源**：新抽的 `MemoryLog.recallCandidates(memoryType, includeHistory, personaFilter)`
-是候选池的唯一出处，词法打分与语义排序都从它取——否则「语义通道看得到 history、词法通道看不到」
-这类漂移会在换通道时静默改变注入内容。判据 `packages/memory/test/semantic-recall.test.ts` 6 例，
-两处变异真红（`recallCandidates` 去掉 `isCurrentFact` ⇒ 2 红；`recallRanked` 绕过语义层 ⇒
-产品探针从 16/16 掉回 10/16，正好等于词法基线）。
+- `messagesToText` 把 assistant 行标成「助手自己说的，不是记忆依据」，提取 prompt 写明
+  「只由 assistant 行支撑的候选请 reject」；
+- **结构性兜底** `无用户依据`（`auto-memory.ts`）：候选正文的拆词元与「用户真正说过的话」
+  零重合 ⇒ 就地摘掉，理由并进 `memory/extract` 的 `rejected`（拒绝要留痕）。
+  拆词元口径与召回打分同一份（`splitQueryTerms`，不产单字 ⇒ 虚词混不过去）。
 
-**判据走真实现**：`.scratch/memory-recall-baseline/probe-product.ts` 不复制任何打分逻辑
-（`MemoryLog.restore` → `attachSemanticRecall` → `prefetchRecall` → `recallRanked`），
-8b 下 16/16。
+索引里同时给机器渠道加来源标（`[auto]` / `[dream]` / `[consolidation]`，`manual` 不打），
+借 dsh `session-reference` 的「不可信背景」思路：至少让模型看得见「这条不是用户说的」。
 
-**源码预算**：runner.ts 原本顶在 ceiling 1313，这一刀要往 `autoRecall` 加 `prefetchRecall` ⇒
-把整个 `autoRecall` 注入面（纯类型，零运行时逻辑）搬进 `core/src/agent/auto-recall-input.ts`，
-runner 降到 1299 并**收紧 ceiling 1313 → 1299**（只降不升）。
+### 撤回时删掉的东西（不用去猜）
 
-**已知边界（如实记）**：
-
-- ~~server 面不生效~~ —— **已修，见下一节**（同一个提交里补齐；留在这里是因为它先以「已知边界」
-  的身份入过账，删掉会让后来者以为从没出过这个问题）。
-- **池子 15 条 vs 真实库 122 条**：这批读数只支持方向，不支持幅度；8b 在真实库上的延迟
-  （稳态 141–145ms，冷加载 262ms）与噪声比例要另行量。
-- **无关提问会注入 5 条不相关记忆**：无阈值的直接代价。计入每轮 prompt，量级为几条短正文。
-  是否可接受要等真实会话的「注入了但没用上」读数，光看离线相似度判不了。
-
-### 补刀：server 面的索引寿命（参考实现对照后改判）
-
-初版把「server 每请求重建 store ⇒ 语义层永远建不完索引」记成了已知边界，理由是「要修就得连
-MemoryLog 一起缓存，那会动跨进程新鲜度与授权时效」。**这个推论是错的**——它把两样东西捆在了一起：
-
-| 组件 | 能否跨请求缓存 | 为什么 |
-|---|---|---|
-| `MemoryLog`（fold 后的记忆态） | **不能** | 别的进程写的记忆要靠重建追平；CLI 侧「启动一次」是可接受的，server 侧每请求重建正好白送新鲜度 |
-| 授权账本 | **不能** | 撤销要立刻生效（`a4-memory.md`：装配时读一次 ⇒ 对 server 就是每请求一次） |
-| 向量索引 | **能** | 只按**内容**寻址（key → 正文 → 向量），与 root、与权限都无关；正文变了 `缺哪些()` 会逐条重建 |
-
-**参考实现横扫（2026-11-12）——没有一个「每请求重建带索引的 store」**：
-
-- **Claude Code**（`src/memdir/memoryScan.ts`）：`scanMemoryFiles` **每轮重扫目录**（readdir + 读每个
-  文件前 30 行 frontmatter），再用 Sonnet 从 manifest 选 ≤5。它**没有常驻索引** —— 正文靠模型自己读
-  文件，所以「重扫」很便宜，不存在索引失效问题。
-- **codex**（`codex-rs/core/src/agents_md_manager.rs`）：长驻 `AgentsMdManager` + `Arc<LoadedAgentsMd>`
-  快照缓存，**只在 request boundary `refresh()`**；失效判据是「工作区选择 / 信任档 / 预算变了」，
-  **不是文件变了**（同一会话里 AGENTS.md 改了也不重读）。刷新用 `Semaphore(1)` 串行化，
-  调 provider 时不持 state 锁。
-- **Tianshu**（`src/context/project-memory-loader.ts`）：每次 `loadProjectMemory(cwd)` 同步重读整个
-  `memory.jsonl`。同文件里 `gitStatusCache` / `readRivetMdOnce` **有**缓存 —— 缓存的是「进程内不变的」，
-  每次都读的是「便宜的」。
-
-三条合起来的判据：**贵的才缓存，安全相关的绝不缓存**。我们原先的写法（索引每请求重建）是三条里
-唯一「又贵又重建」的组合。
-
-**修法**：`restoreMemoryStores(cwd, semanticRecall?: SemanticRecallProvider)` 接受一个按 scope 建层的
-提供方；`server/src/tool-assembly.ts` 传入按进程缓存两份层的闭包（`projects` / `global` key 空间独立）。
-MemoryLog 与授权账本**照旧每次重建**，语义层是唯一被缓存的部件。
-
-**为什么 provider 不是「按 root 缓存」**：索引按内容寻址，切根后正文变了会逐条重建，不需要整体丢弃；
-这与 `toolsAssembly` / `cuaAssembly` 那类「切根必弃」的资源不同类，因此不进 `invalidate()` 的弃置清单。
-
-**判据**（`packages/memory/test/semantic-recall.test.ts` 第 7 例，变异真红）：
-同一 provider 下两次 `restoreMemoryStores` —— ①拿到的是**不同**的 `MemoryLog`（store 每次重建）；
-②第二次**不需要预取**就能直接出语义序（索引活过了请求边界；无视 provider 时这里退回词法、
-「问」与两条正文零重叠 ⇒ 空数组，变异当场红）；③两次之间写进设置文件的撤销在第二次立刻生效
-（证明授权账本没被缓存）。第 ③ 条是「不能连 MemoryLog 一起缓存」的可执行版本。
+`packages/memory/src/{semantic-recall,ollama-embedder,vector-cache}.ts`、
+`packages/core/src/agent/auto-recall-prefetch.ts` 与 `MemoryLog` 上的语义字段/`prefetchRecall`、
+`DALUO_SEMANTIC_RECALL` / `DALUO_SEMANTIC_WAIT_MS` / `DALUO_EMBED_MODEL` 三个旋钮、
+消融的 `semantic-recall` 维度、`.scratch/memory-recall-baseline/` 全部探针。

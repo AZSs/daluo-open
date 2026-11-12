@@ -16,7 +16,8 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { 判分辨力, 汇总消融, 结论, 拼注入面, 没跑起来 } from '../../../../scripts/eval/ablate.ts'
+import { 判分辨力, 汇总消融, 结论, 拼注入面, 没跑起来, 取消融维度 } from '../../../../scripts/eval/ablate.ts'
+import { 自动召回旋钮 } from '@daluo/core/internal'
 import { 读过记忆文件, 注入的记忆keys } from '../../../../scripts/eval/harness.ts'
 
 describe('判分辨力：四种形态各归各位', () => {
@@ -409,5 +410,26 @@ describe('没跑起来：一次都没答过的那一组不许进判定', () => {
     // 这条是抽成纯函数的全部理由：缺了它，余额耗尽的那一条会在报告里变成「先修用例」。
     expect(没跑起来({ 未执行: 'x' }, { 未执行: 'x' })).toBeDefined()
     expect(判分辨力(false, false, false, 拼注入面({ 注入的记忆: [] }, { 注入的记忆: [] }, {})).分辨力).toBe('坏')
+  })
+})
+
+/**
+ * 消融维度的**关组形态**。
+ *
+ * 判的不是「有没有某个字段」，而是关组必须不铺记忆库：只关自动注入的话，`recall` 工具还能
+ * 把同一份记忆取回来 ⇒ 那不是一个对照组。
+ */
+describe('消融维度：关组形态', () => {
+  it('★ 关组不铺记忆库（否则 recall 工具会绕过开关）', () => {
+    expect(取消融维度('auto-recall')?.关组不铺记忆库).toBe(true)
+  })
+
+  it('★ 开关名必须来自产品那份常量', () => {
+    expect(Object.keys(取消融维度('auto-recall')?.开 ?? {})).toEqual([自动召回旋钮])
+  })
+
+  it('不认识的名字返回 undefined（拼错的维度会让两组跑出一样的结果）', () => {
+    expect(取消融维度('semantic-recall')).toBeUndefined() // 看起来像参数但不是注册过的维度
+    expect(取消融维度('')).toBeUndefined()
   })
 })

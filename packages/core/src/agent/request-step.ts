@@ -39,11 +39,8 @@ import { DEFAULT_PLAN_MAX_TURNS, planTurnsSinceEnter } from '../session/schedule
 import type { ChatMessage, LlmToolDef } from '../llm/client.ts'
 import type { Tool } from './tool.ts'
 import { assembleSystemPrompt } from './system-prompt.ts'
-import {
-  buildContextBlock, contextNotePart, shouldInjectContext, truncateAutoRecallFact, MAX_AUTO_MEMORY_SESSION_FACTS, MAX_AUTO_MEMORY_TURN_FACTS, type ContextPart,
-} from './context-block.ts'
-import { autoRecallQuery } from './auto-recall-query.ts'
-import { 记忆年龄后缀 } from '../session/memory-facts.ts'
+import { buildContextBlock, contextNotePart, shouldInjectContext, type ContextPart } from './context-block.ts'
+import { memoryContextParts } from './memory-context-parts.ts'
 import { BASH, EDIT, EXIT_PLAN_MODE, GLOB, GREP, LSP, READ_FILE, VERIFY_WORK, WRITE_FILE } from './tools/names.ts'
 import { 目录还在, 当前工作目录 } from '../session/working-directory.ts'
 
@@ -267,30 +264,9 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
           if (ctx.workspace.gitStatus) ws.push(ctx.workspace.gitStatus)
           if (ws.length) parts.push({ kind: 'workspace', text: ws.join('\n') })
         }
-        if (ctx.autoRecall && ctx.memorySession && ctx.memorySession.used < MAX_AUTO_MEMORY_SESSION_FACTS) {
-          // query 的选法见 `auto-recall-query.ts`。取**折叠态**而不是 `chatMessages`：后者是 wire 形态，
-          // 上下文块同样是 `role:'user'` 的字符串但**丢了 `source:'context'`**，从第二个请求起 query 会
-          // 变成「日期 + 技能清单 + 工作区」（实测证据与判据都在 `auto-recall-query.ts` 的文件头）。
-          const q = autoRecallQuery(log.state.messages)
-          if (q) {
-            // 跨轮去重（先 filter 已注入、再 slice 每轮 limit——防 top-N 全命中不回填）；
-            // 累计上限 clamp（used 不超过 MAX_AUTO_MEMORY_SESSION_FACTS，防 off-by-one 超到 limit+room）
-            const room = MAX_AUTO_MEMORY_SESSION_FACTS - ctx.memorySession.used
-            const fresh = ctx.autoRecall(q)
-              .filter((f) => !ctx.memorySession!.injected.has(f.key))
-              .slice(0, Math.min(ctx.autoRecallLimit ?? MAX_AUTO_MEMORY_TURN_FACTS, room))
-            if (fresh.length > 0) {
-              for (const f of fresh) {
-                ctx.memorySession.injected.add(f.key)
-                ctx.memorySession.used += 1
-              }
-              // 按条截断（不是只靠整块 4000 从尾部砍）：一条超长记忆不该把同块的其它条挤掉。
-              // 年龄后缀（`G4-53`）：打分里时间不参与，只给 `key: content` 时「三个月的约定」和「昨天的」
-              // 在模型眼里一样新；粒度到天（会话内同 key 只注入一次 ⇒ 块文本恒定，不新增 context/injected）。
-              parts.push({ kind: 'memory', text: fresh.map((f) => `- ${f.key}: ${truncateAutoRecallFact(f.content)}${记忆年龄后缀(f)}`).join('\n') })
-            }
-          }
-        }
+        // 记忆块（正文 top-N + 常驻索引）整段在 `memory-context-parts.ts`——request-step 顶在 800 行硬线上，
+        // 而「这一轮给模型看哪些记忆」本来就是一个内聚单元。重入安全由 `memorySession.injected` 去重保证。
+        parts.push(...memoryContextParts(ctx, log.state.messages))
         if (ctx.extraSystem && ctx.extraSystem.trim() !== '') parts.push(contextNotePart(ctx.extraSystem))
         // 计划模式 + 目标（spec/plan-mode.md + spec/goal.md）：走动态 context 块，不进静态 system（前缀字节稳定）
 if (log.state.planMode) {

@@ -28,7 +28,6 @@ import { describeCompactionStop, type CompactionStop } from '../session/schedule
 import { fileHash } from './content-hash.ts'
 import { readFileSync } from 'node:fs'
 import { sumUsage } from '../session/usage.ts'
-import { autoRecallQuery } from './auto-recall-query.ts'
 import { createRequestStep } from './request-step.ts'
 import { nextPendingInput, type InboxMessage } from '../session/inbox.ts'
 import { createToolDispatchStep } from './tool-dispatch.ts'
@@ -61,7 +60,7 @@ import { createSkillTool, renderSkillListing } from './tools/skill.ts'
 import type { SkillRegistry } from '../skill/registry.ts'
 import { ToolRegistry } from './tool-registry.ts'
 import { MAX_AUTO_MEMORY_TURN_FACTS, type RecalledFact } from './context-block.ts'
-import type { AutoRecallInput } from './auto-recall-input.ts'
+import { buildAutoRecall, type AutoRecallInput } from './auto-recall-input.ts'
 import type { LlmClient } from '../llm/client.ts'
 import type { Context } from '@daluo/cordis'
 import type { Tool } from './tool.ts'
@@ -619,10 +618,6 @@ export class AgentRunner {
     }
     // 宿主接缝：此刻 log 已就绪（同一实例），宿主可入队（mid-turn steer）或读取投影
     input.onSessionLog?.(log)
-    // **语义召回预取**（第 3 刀）：`recallRanked` 是同步的、发不出网络请求，只能在进 scheduler 之前
-    // 按这一轮的 query 先把向量备好——request 装配时就能直接用上。可选方法：不实现即无操作，
-    // core 因此不必知道向量化怎么做的（同 `recallRanked` 的结构化口径，见 autoRecall 的声明）。
-    input.autoRecall?.store.prefetchRecall?.(autoRecallQuery(log.state.messages))
 
     // scheduler：request → (tool-dispatch → request)* → end（tool 循环=游标回归，受 MAX_STEPS 护栏）
     // 工具注册表（spec/tool-registry.md）：主层 register input.tools + 工厂工具。
@@ -1013,17 +1008,8 @@ export class AgentRunner {
         起点根,
       }))
     }
-    // 返回全量——去重（filter injected）与 limit 都在 request-step 做（先 filter 后 slice，防 top-N 全命中不回填）
-    const autoRecall = input.autoRecall
-      ? (query: string): readonly { key: string; content: string }[] => {
-          // 撤销后自动读也要停：否则工具/自动写入被拒，注入仍照常发生。
-          if (input.autoRecall!.authorization?.('projects').allowed === false) return []
-          // **人格记忆隔离**：缺省人格（personaId undefined）只召回公共记忆；人格会话召回公共 + 自己的。
-          return input.autoRecall!.store.recallRanked(query, undefined, false, { persona: input.personaId })
-        }
-      : undefined
-    const autoRecallLimit = input.autoRecall?.limit ?? MAX_AUTO_MEMORY_TURN_FACTS
-    const memorySession = input.autoRecall?.session ?? { injected: new Set<string>(), used: 0 }
+    // 记忆注入面（召回闭包 / 每轮上限 / 会话态 / 常驻索引）整体在 `auto-recall-input.ts` 装配
+    const autoRecall = buildAutoRecall(input.autoRecall, input.personaId)
     const tokenEstimator = input.tokenEstimator ?? new TokenEstimator()
     // 主链：request → (tool-dispatch → request)* → end（tool 循环=游标回归，受 MAX_STEPS 护栏）。
     // 溢出恢复（spec/scheduler.md 决策 3 演进）：request catch context-length 400 → detect-overflow →
@@ -1122,7 +1108,7 @@ export class AgentRunner {
       date,
       workspace,
       tokenEstimator,
-      ...(autoRecall ? { autoRecall, autoRecallLimit, memorySession } : {}),
+      ...(autoRecall ?? {}),
       ...(input.compact ? { compactBudget: input.compact } : {}),
       ...(input.askUser ? { askUser: input.askUser } : {}),
       // 结构化权限确认（spec/permission-response.md）：与 askUser 并存、优先级更高（dispatch 那一侧定）

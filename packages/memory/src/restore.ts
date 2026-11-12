@@ -14,50 +14,13 @@ import { globalMemoryFile, globalSettingsFile, projectMemoryFile, readAuthorizat
 
 import { memoryAccessFrom } from './authorization.ts'
 import { MemoryLog } from './memory.ts'
-import { createOllamaEmbedder } from './ollama-embedder.ts'
-import { createSemanticRecall } from './semantic-recall.ts'
-import type { SemanticRecallLayer } from './semantic-recall.ts'
 import type { MemoryStores } from './tools.ts'
 
-/**
- * 语义召回层的**提供方**：给每个 store 建一层（project / global 各一份）。
- *
- * 为什么做成可注入：向量索引是**贵的**（122 条要 8 次 embed 往返、约 1–2 秒），而
- * `restoreMemoryStores` 在每个请求边界都被调一次（server 侧尤其）。缺省实现每次新建 ⇒
- * 索引永远来不及建好 ⇒ 该面永远走词法。长驻的调用方（server）传一个按进程缓存的实现进来，
- * 就能让索引跨请求存活。
- *
- * **但只缓存索引，不缓存 MemoryLog 与授权账本**：那两样必须每请求重读——授权撤销要立刻生效
- * （`a4-memory.md` 的「装配时读一次」对 server 而言就是每请求一次），记忆的新鲜度也靠重建追平
- * 别的进程。索引只按**内容**寻址（key → 正文 → 向量），与 root 无关，切开缓存是安全的。
- */
-export type SemanticRecallProvider = (scope: 'projects' | 'global') => SemanticRecallLayer | undefined
-
-/**
- * 缺省实现：每次新建一层。**缺省关**，`DALUO_SEMANTIC_RECALL=1` 才开。
- *
- * 为什么缺省关：它要去连本机 ollama（模型名/端口/在不在都不归产品管），缺省开会让每个
- * 没装 ollama 的用户每轮多付一次连接失败——哪怕有冷却，也仍是把「默认体验」赌在外部进程上。
- * 开了之后不可用也只是**静默降级回词法**（`rank()` 返回 undefined），不是故障。
- */
-function 每次新建语义层(): SemanticRecallLayer | undefined {
-  if (process.env.DALUO_SEMANTIC_RECALL !== '1') return undefined
-  return createSemanticRecall({ embed: createOllamaEmbedder() })
-}
-
-export async function restoreMemoryStores(
-  cwd: string,
-  semanticRecall: SemanticRecallProvider = 每次新建语义层,
-): Promise<MemoryStores> {
+export async function restoreMemoryStores(cwd: string): Promise<MemoryStores> {
   const 读 = readAuthorizationFile(globalSettingsFile())
   const 授权源 = 读.kind === 'ok' ? { authorizations: 读.authorizations, memoryGrants: 读.memoryGrants } : {}
   const projects = await MemoryLog.restore(projectMemoryFile(cwd))
   const global = await MemoryLog.restore(globalMemoryFile())
-  // 语义召回在这里挂：`MemoryStores.projects/global` 是 5 处 autoRecall 装配点拿到的同一个对象，
-  // 所以装配点一行都不用改（它们只认 `store.recallRanked` 这个形状）。
-  // **project 与 global 各要一层**：索引按 key 存，两个库的 key 空间独立（同名不同库很常见）。
-  projects.attachSemanticRecall(semanticRecall('projects'))
-  global.attachSemanticRecall(semanticRecall('global'))
   return {
     projects,
     global,
