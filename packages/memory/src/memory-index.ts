@@ -14,7 +14,7 @@
  * 哪种来源要打标」。所以这里出**成品文本**，core 只负责「什么时候把这段推进 context 块」。
  */
 import { formatMemoryAge, 语义时间 } from '@daluo/core/internal'
-import { isCurrentFact, personaVisible, type MemoryFact, type PersonaFilter } from './memory.ts'
+import { isCurrentFact, personaVisible, type MemoryFact, type MemoryType, type PersonaFilter } from './memory.ts'
 
 /**
  * 索引最多列几行（超出写「还有 N 条」——**不静默丢**，模型至少要能判断规模）。
@@ -28,6 +28,19 @@ export const MEMORY_INDEX_MAX_LINES = 200
 export const MEMORY_INDEX_MAX_CHARS = 3000
 /** 每行 key 后面附多少正文字符（0 = 只列 key；留给调用方按预算调）。 */
 export const MEMORY_INDEX_SUMMARY_CHARS = 0
+
+/**
+ * 类型分层的次序：**跨任务适用的排前面**。
+ *
+ * 为什么不是纯时间倒序（2026-11-12 真实库读数推翻的朴素假设）：107 条只列得下 42 条（39%），
+ * 而 **`user` 类型 29 条只列到 7 条（24%）** —— 被挤掉的 22 条全是「不管问什么都该遵守」的
+ * 偏好（中文简洁、输出格式、闲聊怎么接、设计分歧先讨论）。它们恰恰是词法召回**也**拿不到的
+ * 那一类：用户的提问里不会出现「简洁」「表格」「散文」这些词 ⇒ 索引是它们唯一的入口。
+ * 而 `project`/`reference` 多半是随任务过期的实现细节，模型问到时还能靠正文召回或 `recall` 取。
+ *
+ * 组内仍按时间倒序：偏好变了会写一条**新的** `user` 记忆，新的自然排前面（不破坏「最近改过」）。
+ */
+const 类型序: Record<MemoryType, number> = { user: 0, feedback: 1, project: 2, reference: 3 }
 
 export interface MemoryIndexOptions {
   /** 最多列几行（缺省 `MEMORY_INDEX_MAX_LINES`）。 */
@@ -45,18 +58,20 @@ export interface MemoryIndexOptions {
 /**
  * 把事实库渲染成索引文本（**纯函数**）。空库 → `''`（调用方据此不推空块）。
  *
- * 排序 = **语义时间倒序**（新的在前）。这是「最近改过的更可能相关」这个朴素假设，不是打分——
- * 打分要 query，而索引的意义恰恰是 query 不知道的东西。
+ * 排序 = **类型分层**（`user` → `feedback` → `project` → `reference`），组内按语义时间倒序。
+ * 为什么不是纯时间倒序：见 `类型序` 的说明 —— 那是 2026-11-12 真实库读数推翻的朴素假设。
  */
 export function renderMemoryIndex(facts: readonly MemoryFact[], opts: MemoryIndexOptions = {}): string {
   const 活 = facts.filter((f) => isCurrentFact(f) && personaVisible(f, opts.personaFilter))
   if (活.length === 0) return ''
-  const 序 = [...活].sort((a, b) => 语义时间(b) - 语义时间(a) || b.seq - a.seq)
+  const 序 = [...活].sort(
+    (a, b) => (类型序[a.memoryType] ?? 9) - (类型序[b.memoryType] ?? 9) || 语义时间(b) - 语义时间(a) || b.seq - a.seq,
+  )
   const 最多 = opts.最多行 ?? MEMORY_INDEX_MAX_LINES
   const 摘要 = opts.摘要字数 ?? MEMORY_INDEX_SUMMARY_CHARS
   const 预算 = opts.字符预算 ?? MEMORY_INDEX_MAX_CHARS
   const now = opts.now ?? Date.now()
-  const 行 = [`记忆索引（共 ${序.length} 条，最近的在前；正文用记忆检索工具按关键词查）：`]
+  const 行 = [`记忆索引（共 ${序.length} 条，偏好优先、同类最近的在前；正文用记忆检索工具按关键词查）：`]
   let 已用 = 行[0]!.length
   余下: for (const f of 序) {
     if (行.length - 1 >= 最多) break
