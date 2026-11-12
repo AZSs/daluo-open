@@ -10,7 +10,7 @@
  */
 import type { Server } from 'node:http'
 
-import { LlmClient, loadLlmConfig, parsePlanModeEnv, sessionCompactBudget, 项目级忽略提示 } from '@daluo/core'
+import { LlmClient, loadLlmConfig, parsePlanModeEnv, sessionCompactBudget, skillRootsFromEnv, 项目级忽略提示, type SkillRoot } from '@daluo/core'
 import {
   createDaluoServer,
   LOCAL_PRINCIPAL,
@@ -118,6 +118,17 @@ export interface StartServeInput {
   /** 固定 launch token（对外模式从 env 注入；不传 = 进程内随机生成）。 */
   launchToken?: string
   /**
+   * 额外技能发现根（`R15`）。**不传 = HTTP 会话里一个技能都没有**——这是 server 的既定口径
+   * （`server-options.ts`：缺省什么都不传 = 现状，不去偷偷扫用户的 home）。
+   *
+   * 由 `runServeCommand` 从 `DALUO_SKILL_ROOTS` 解析出来传下去，与 `run` / `chat` / `tui`
+   * 同一条取值链。此前 serve **压根不传**（全文件没有 `skill` 这个词）⇒ 同一个 env 在
+   * `daluo run` 生效、在 `daluo serve` 静默无效，同一类配置两个入口两套待遇 ——
+   * 与 planMode 那次是同一个形状（见 `startServeServer` 里的注释）。
+   * 技能根会自动并入 `readOnlyRoots`（`R16`），不必单独给。
+   */
+  skillRoots?: readonly SkillRoot[]
+  /**
    * 本机免 token（本机 loopback 且未声明 `DALUO_SERVE_TOKEN` 时的缺省形态）：
    * 验证器直接给 `LOCAL_PRINCIPAL`（`via: 'local'`），不再要求 `/auth` 换 cookie。
    *
@@ -167,6 +178,9 @@ export async function startServeServer(
     profile: parseProfileEnv(input.env ?? {}),
     planMode: parsePlanModeEnv(input.env ?? {}),
     ...(input.compact ? { compact: input.compact } : {}),
+    // 技能根（R15）：`DALUO_SKILL_ROOTS` 由 `runServeCommand` 解析后传进来。不给 = 不装技能，
+    // 与 server 的既定口径一致（它不会自己去扫用户 home）。
+    ...(input.skillRoots && input.skillRoots.length > 0 ? { skillRoots: input.skillRoots } : {}),
     // 对外模式（spec/web-transport.md §8）——两条都是**显式声明才生效**的，不传即本机形态
     ...(input.trust ? { trust: input.trust } : {}),
     ...(input.launchToken ? { launchToken: input.launchToken } : {}),
@@ -260,6 +274,9 @@ export async function runServeCommand(input: ServeCommandInput): Promise<void> {
   const 压缩忽略 = 项目级忽略提示(压缩设置.被忽略)
   if (压缩忽略 !== undefined) process.stderr.write(`daluo serve: ${压缩忽略}\n`)
   const compact = serveCompactBudget(merged, { cwd: input.workspaceRoot })
+  // 技能根（`R15`）：与 run/chat/tui 同一个 env、同一份解析（`skillRootsFromEnv` 只认绝对路径）。
+  // 读 `merged` 而不是 `process.env`：托管平台没有 env 传参入口，`.env` 是唯一能声明的落点。
+  const 技能根 = skillRootsFromEnv(merged)
 
   // `env: merged` —— 档位（DALUO_PROFILE）与凭证同一条取值链（.env < process.env < 用户配置 < 显式），
   // 与 chat/run 一致；少传它就到不了 policy，审批通道没有触发源（见 server 的 profile 选项注释）
@@ -270,6 +287,7 @@ export async function runServeCommand(input: ServeCommandInput): Promise<void> {
     host,
     compact,
     env: merged,
+    ...(技能根.length > 0 ? { skillRoots: 技能根 } : {}),
     ...(trust ? { trust } : {}),
     ...(launchToken ? { launchToken } : {}),
     ...(localOpen ? { localOpen } : {}),
