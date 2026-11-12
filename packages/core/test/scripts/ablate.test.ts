@@ -429,7 +429,7 @@ describe('消融维度：关组形态', () => {
   })
 
   it('不认识的名字返回 undefined（拼错的维度会让两组跑出一样的结果）', () => {
-    expect(取消融维度('semantic-recall')).toBeUndefined() // 看起来像参数但不是注册过的维度
+    expect(取消融维度('semantic-recall')).toBeUndefined() // **已撤回**的维度名（向量召回整条线删了）
     expect(取消融维度('')).toBeUndefined()
   })
 })

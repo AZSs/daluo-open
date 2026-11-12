@@ -80,9 +80,10 @@ function 格式化字节(n: number): string {
  * 「里面现在有什么」——只能靠召回（记忆检索工具）一个个词试。而「模型到底看到了什么」这件事，最该被核对。
  *
  * **这句话要说清（本函数的一半价值在尾巴）**：这里列的是**记忆里现在有什么**（= 记忆检索默认能返回的
- * 那份：只列**当前有效**的叶子）；某一轮模型**实际看到**的是那一轮按提问召回的注入块
- * （每轮 ≤5 条、会话累计 ≤20 条）—— 要核对具体哪一轮，去看那条会话日志里的 `context/injected`
- * （`kind=memory`）。两件事分开说，免得把「库里有」当成「模型看过」。
+ * 那份：只列**当前有效**的叶子）；某一轮模型**实际看到**的是两段 —— 按提问召回的注入块
+ * （每轮 ≤5 条、会话累计 ≤20 条）与**常驻索引**（一行一条 key，不受那个配额约束）。要核对具体哪一轮，
+ * 去看那条会话日志里的 `context/injected`（`kind=memory` / `kind=memory-index`）。
+ * 两件事分开说，免得把「库里有」当成「模型看过」。
  */
 export function renderMemoryShow(scopes: readonly MemoryShowScope[], opts: { includeHistory: boolean }): string {
   const 行: string[] = [
@@ -110,8 +111,9 @@ export function renderMemoryShow(scopes: readonly MemoryShowScope[], opts: { inc
     if (条目.length === 0) 行.push('    （这个作用域还没有记忆）')
   }
   行.push(
-    '说明：上面是**记忆里现在有什么**；模型某一轮**实际看到**的是那一轮按提问召回的注入块'
-      + '（每轮 ≤5 条、会话累计 ≤20 条）——核对具体哪一轮看那条会话日志里的 `context/injected`（kind=memory）。',
+    '说明：上面是**记忆里现在有什么**；模型某一轮**实际看到**的是两段 —— 按提问召回的注入块'
+      + '（每轮 ≤5 条、会话累计 ≤20 条）与**常驻索引**（一行一条 key，不受那个配额约束）'
+      + '——核对具体哪一轮看那条会话日志里的 `context/injected`（kind=memory / kind=memory-index）。',
   )
   return `${行.join('\n')}\n`
 }

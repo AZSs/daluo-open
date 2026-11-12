@@ -39,7 +39,7 @@ function 用法(): string {
   return (
     '用法: daluo <命令>\n' +
     '      daluo run "<prompt>" [--resume <会话文件>] [--stream] [--plan|--no-plan] [--persona <人格文件>]\n' +
-    '                                 [--no-auto-recall]  本次不注入项目记忆（关掉自动召回；也可 DALUO_AUTO_RECALL=0）\n' +
+    '                                 [--no-auto-recall]  本次不注入项目记忆（正文块与索引块一起关；也可 DALUO_AUTO_RECALL=0）\n' +
     '                                 [--debug]  把模型 / token / 缓存断裂等诊断逐行写 stderr（缺省关）\n' +
     '                                 [--output-format text|json|stream-json]  stdout 编码（缺省 text）\n' +
     '                                 --workflow <流程名>  直跑一条**已注册**的项目级流程（.daluo/workflows.jsonl；\n' +
