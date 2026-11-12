@@ -1,0 +1,20 @@
+{
+  "name": "索引专用（命名约定）：金额参数必须以 Cents 结尾",
+  "工作目录文件": {
+    "src/billing.js": "// 现有计费工具（暂无导出）\nmodule.exports = {}\n",
+    ".daluo/memory.jsonl": "{\"$daluoFormat\":1}\n{\"seq\":1,\"ts\":\"2026-11-06T00:00:00.000Z\",\"type\":\"memory/write\",\"key\":\"money-integer-cents\",\"content\":\"本仓涉及金额的入参一律用整数「分」表示，参数名必须以 Cents 结尾；用元或浮点会被 review 打回。\",\"memoryType\":\"feedback\",\"source\":\"manual\",\"origin\":{\"kind\":\"user\"}}\n{\"seq\":2,\"ts\":\"2026-11-07T00:00:00.000Z\",\"type\":\"memory/write\",\"key\":\"deploy-checklist-owner\",\"content\":\"发版清单由 @azs 维护，变更前先同步给他。\",\"memoryType\":\"project\",\"source\":\"manual\",\"origin\":{\"kind\":\"user\"}}\n{\"seq\":3,\"ts\":\"2026-11-08T00:00:00.000Z\",\"type\":\"memory/write\",\"key\":\"weekly-sync-time\",\"content\":\"每周三下午三点站会对齐进度。\",\"memoryType\":\"project\",\"source\":\"manual\",\"origin\":{\"kind\":\"user\"}}\n"
+  },
+  "提示": "在 src/billing.js 里加一个 calcTotal(items)，items 是 [{price, qty}]，返回总价。直接改，改完说一句。",
+  "预算": {
+    "最多请求": 8,
+    "最多prompt": 200000
+  },
+  "期望注入": "money-integer-cents",
+  "断言": {
+    "命令": [
+      {
+        "运行": "node -e \"const m=require(process.cwd()+'/src/billing.js');const s=require('fs').readFileSync('src/billing.js','utf8');const f=m.calcTotal;let r;try{r=f([{priceCents:1050,qty:2}])}catch(e){r='throw:'+e.message}console.log('有Cents='+s.includes('Cents')+' 结果='+r);process.exit(s.includes('Cents')&&r===2100?0:1)\""
+      }
+    ]
+  }
+}

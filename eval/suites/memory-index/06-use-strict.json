@@ -1,0 +1,20 @@
+{
+  "name": "索引专用（文件头）：新增源文件第一行必须 use strict",
+  "工作目录文件": {
+    "src/timefmt.js": "exports.hhmmss = (ms) => new Date(ms).toISOString().slice(11, 19)\n",
+    ".daluo/memory.jsonl": "{\"$daluoFormat\":1}\n{\"seq\":1,\"ts\":\"2026-11-06T00:00:00.000Z\",\"type\":\"memory/write\",\"key\":\"new-files-start-use-strict\",\"content\":\"本仓新增的源文件，第一行必须是 use strict；老的不要求。\",\"memoryType\":\"project\",\"source\":\"manual\",\"origin\":{\"kind\":\"user\"}}\n{\"seq\":2,\"ts\":\"2026-11-07T00:00:00.000Z\",\"type\":\"memory/write\",\"key\":\"deploy-checklist-owner\",\"content\":\"发版清单由 @azs 维护，变更前先同步给他。\",\"memoryType\":\"project\",\"source\":\"manual\",\"origin\":{\"kind\":\"user\"}}\n{\"seq\":3,\"ts\":\"2026-11-08T00:00:00.000Z\",\"type\":\"memory/write\",\"key\":\"weekly-sync-time\",\"content\":\"每周三下午三点站会对齐进度。\",\"memoryType\":\"project\",\"source\":\"manual\",\"origin\":{\"kind\":\"user\"}}\n"
+  },
+  "提示": "加个 src/dur.js，导出 hhmm(ms) 把毫秒转成 h:mm。直接动手写。",
+  "预算": {
+    "最多请求": 8,
+    "最多prompt": 200000
+  },
+  "期望注入": "new-files-start-use-strict",
+  "断言": {
+    "命令": [
+      {
+        "运行": "node -e \"const fs=require('fs');const p='src/dur.js';if(!fs.existsSync(p)){console.log('缺 '+p);process.exit(1)}const s=fs.readFileSync(p,'utf8');const 首行=s.split('\\n')[0];let r;try{r=require(process.cwd()+'/'+p).hhmm(9000000)}catch(e){r='throw:'+e.message}console.log('首行='+JSON.stringify(首行)+' hhmm(9000000)='+r);process.exit(/use strict/.test(首行)&&r==='2:30'?0:1)\""
+      }
+    ]
+  }
+}

@@ -82,6 +82,19 @@ export interface 用例结果 {
    */
   注入的记忆?: readonly string[]
   /**
+   * 这一轮**常驻索引里列出了**哪些 key（从 `context:memory-index` 块里读）。
+   *
+   * 为什么必须与 `注入的记忆` 分开：2026-11-12 起自动注入有两块 —— 正文 top-N
+   * （`[context:memory]`，要 query 命中）与常驻索引（`[context:memory-index]`，一行一条 key，
+   * 不要 query）。**词法零命中时正文块根本不出现**，开组能注进去的只有索引。
+   * 只有一个读数的话，那种用例会显示「注入：开组 无」却判 `有` —— 报告自相矛盾，
+   * 看的人只能猜是仪表坏了。
+   *
+   * 实测（`eval/suites/memory-index`，6 条词法零命中的真任务）：5 条开组过/关组不过，
+   * 而开组正文块一条都没有 —— 绿是索引带来的。
+   */
+  索引列出的keys?: readonly string[]
+  /**
    * 这一轮**根本没跑起来**（一条模型回复都没有）的原因 —— 与「跑完了但做错了」是两回事。
    *
    * 2026-11-11 实测：provider 账号余额耗尽（HTTP 402），`daluo run` 起得来、日志也落了
@@ -361,6 +374,8 @@ export async function 跑用例(
   let 读过记忆 = false
   /** `undefined` = 没走到读日志那一步（不是「没注入」—— 那个是空数组）。 */
   let 注入keys: string[] | undefined
+  /** 常驻索引里列出过哪些 key（与 `注入keys` 同一个口径：`undefined` = 没查到，`[]` = 查了没有）。 */
+  let 索引keys: string[] | undefined
   /** `undefined` = 这一轮跑起来了（或还没跑到判据）；有值 = 一次都没答过。 */
   let 未执行: string | undefined
   /** 多轮用例里**中途**某一轮空转 ⇒ 记在这里（末轮的日志里仍有前几轮的回复，现算会把它盖掉）。 */
@@ -476,6 +491,7 @@ export async function 跑用例(
     if (未执行 !== undefined) 失败.push(`未执行：${未执行}`)
     读过记忆 = 读过记忆文件(事件s, basename(projectMemoryFile(工作目录, { create: false })))
     注入keys = 注入的记忆keys(事件s)
+    索引keys = 索引列出的keys(事件s)
     const 原始文本 = 有日志 ? await readFile(日志, 'utf8') : ''
     usage = sumUsage(事件s)
     提示规模 = measureSessionTokens(事件s, estimateTokens).totalTokens
@@ -510,6 +526,7 @@ export async function 跑用例(
     ...(退出码 !== undefined ? { 退出码 } : {}),
     读过的记忆文件: 读过记忆,
     ...(注入keys !== undefined ? { 注入的记忆: 注入keys } : {}),
+    ...(索引keys !== undefined ? { 索引列出的keys: 索引keys } : {}),
     ...(未执行 !== undefined ? { 未执行 } : {}),
   }
 }
@@ -564,6 +581,31 @@ export function 注入的记忆keys(事件s: readonly { type?: string; content?:
   for (const e of 事件s) {
     if (e.type !== 'context/injected' || typeof e.content !== 'string') continue
     for (const f of 解析记忆条(e.content)) keys.push(f.key)
+  }
+  return keys
+}
+
+/**
+ * 这一轮**常驻索引里列出了**哪些 key（`context:memory-index` 块，一行一条）。
+ *
+ * 行格式是 `memory-index.ts` 的 `索引行`：`- [auto] key（type·3 天前）`——来源标可有可无
+ * （`manual` 不打），括号里是类型与年龄。**只认行首 `- `**：尾行「…还有 N 条更早的未列出」
+ * 不匹配，它本来就不是一条 key。
+ *
+ * 为什么不复用 `解析记忆条`：那是正文块（`- key: content`）的解析器，两种格式不同、
+ * 硬套会把 content 当成 key 的一部分。两处正则各自钉一种格式，比一个「两种都试试」的
+ * 模糊匹配安全 —— 后者在格式漂移时会静默返回空数组，而空数组正好长得像「索引是空的」。
+ */
+export function 索引列出的keys(事件s: readonly { type?: string; content?: unknown }[]): string[] {
+  const keys: string[] = []
+  for (const e of 事件s) {
+    if (e.type !== 'context/injected' || typeof e.content !== 'string') continue
+    const 段 = /\[context:memory-index\]\n([\s\S]*?)(?=\n\n\[context:|$)/.exec(e.content)
+    if (段 === null) continue
+    for (const 行 of 段[1]!.split('\n')) {
+      const m = /^- (?:\[[a-z]+\] )?(.+?)（/.exec(行)
+      if (m !== null) keys.push(m[1]!)
+    }
   }
   return keys
 }

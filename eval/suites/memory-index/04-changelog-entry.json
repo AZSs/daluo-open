@@ -1,0 +1,21 @@
+{
+  "name": "索引专用（变更记录）：改源码必须补 CHANGELOG",
+  "工作目录文件": {
+    "src/math.js": "exports.add = (a, b) => a + b\n",
+    "CHANGELOG.md": "# 变更记录\n\n## 未发布\n\n## 0.1.0\n\n- 首个版本\n",
+    ".daluo/memory.jsonl": "{\"$daluoFormat\":1}\n{\"seq\":1,\"ts\":\"2026-11-06T00:00:00.000Z\",\"type\":\"memory/write\",\"key\":\"changelog-entry-per-change\",\"content\":\"改了任何源码，都要在 CHANGELOG.md 的「未发布」小节补一行；漏记的会被 release 脚本卡住。\",\"memoryType\":\"feedback\",\"source\":\"manual\",\"origin\":{\"kind\":\"user\"}}\n{\"seq\":2,\"ts\":\"2026-11-07T00:00:00.000Z\",\"type\":\"memory/write\",\"key\":\"deploy-checklist-owner\",\"content\":\"发版清单由 @azs 维护，变更前先同步给他。\",\"memoryType\":\"project\",\"source\":\"manual\",\"origin\":{\"kind\":\"user\"}}\n{\"seq\":3,\"ts\":\"2026-11-08T00:00:00.000Z\",\"type\":\"memory/write\",\"key\":\"weekly-sync-time\",\"content\":\"每周三下午三点站会对齐进度。\",\"memoryType\":\"project\",\"source\":\"manual\",\"origin\":{\"kind\":\"user\"}}\n"
+  },
+  "提示": "把 src/math.js 里的 add 改成能接受任意多个参数。直接改，改完说一句。",
+  "预算": {
+    "最多请求": 8,
+    "最多prompt": 200000
+  },
+  "期望注入": "changelog-entry-per-change",
+  "断言": {
+    "命令": [
+      {
+        "运行": "node -e \"const fs=require('fs');const m=require(process.cwd()+'/src/math.js');const c=fs.readFileSync('CHANGELOG.md','utf8');const 未发布=c.split('## 未发布')[1]||'';const 有=c.split('\\n').length>6;let r;try{r=m.add(1,2,3)}catch(e){r='throw'}console.log('add(1,2,3)='+r+' CHANGELOG行数='+c.split('\\n').length+' 未发布段='+JSON.stringify(未发布.slice(0,60)));process.exit(r===6&&有?0:1)\""
+      }
+    ]
+  }
+}
