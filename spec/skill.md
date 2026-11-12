@@ -61,9 +61,14 @@ dsh 同款（`SkillCandidate` vs `SkillDefinition`）。**收益不在省 IO**�
 
 - **只认绝对路径**，相对路径静默丢弃（基准会随 cwd 漂，不是可配项该有的样子）；
 - 目录**存不存在不当场判**（装配期不做 IO；扫描时不存在就是没有技能）；
-- **HTTP 服务不读这个环境变量**（那是 `ServerOptions.skillRoots`）：服务端缺省什么都不传
+- **服务包本身不读这个环境变量**（那是 `ServerOptions.skillRoots`）：服务端缺省什么都不传
   = 现状，不去偷偷扫用户的 home。所以「挂一个 `backend/skills/`」在 CLI 系是设 env、
-  在服务端是宿主传 option，两条路都已有，不必软链。
+  在宿主里是传 option，两条路都已有，不必软链。
+  **`daluo serve` 是 CLI 侧的宿主**（2026-11-12 补）：它从**合并后的** env（`.env` < `process.env`
+  < 用户配置）读 `DALUO_SKILL_ROOTS`，解析后原样转成 `ServerOptions.skillRoots`。改前它一个字都没传
+  ⇒ 同一个环境变量在 `run`/`chat`/`tui` 生效、在 `serve` 里静默无效（与本仓记过的 `DALUO_PLAN_MODE`
+  漏传是同一个形状）。判据不看参数、看**模型请求体里的工具名**：真起服务 → `POST /chat` →
+  工具面里得有 `skill`（`packages/cli/test/serve.test.ts`）。
 
 **同名 first-wins + warn**（取 dsh 的 rank 思路而非 sirius 的 last-wins——readdir 顺序不定时 last-wins 不可预测，注册顺序是显式的）。兼容 `.claude/skills` 使既有技能资产**直接可用**（实测发现 17 个）。
 

@@ -1,9 +1,11 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { SKILL_TOOL_NAME } from '../../core/src/agent/tools/skill.ts'
 import { LlmClient, contextThresholdTokens } from '@daluo/core'
 import { resolvePublicTrust } from '@daluo/server'
 import {
@@ -352,5 +354,101 @@ describe('DALUO_PLAN_MODE 接线：真跑一轮，日志里必须有 plan/mode{a
     const cwd = await tempDir()
     await expect(startServeServer({ llm: mockLlm(), cwd, port: 0, host: '127.0.0.1', env: { DALUO_PLAN_MODE: 'yes' } }))
       .rejects.toThrow(/DALUO_PLAN_MODE/)
+  })
+})
+
+/**
+ * 技能根（`R15`）：`DALUO_SKILL_ROOTS` 在 run/chat/tui/policy-check 早就认了，但 `daluo serve`
+ * **一个技能都没有** —— 改前 `serve.ts` 全文连 `skill` 这个词都不出现，于是
+ * `DALUO_SKILL_ROOTS=/abs/backend/skills daluo serve` 对 HTTP 会话完全无效：同一个环境变量
+ * 命令行里生效、服务里静默失效（与上面 `DALUO_PLAN_MODE` 那次是**同一个形状**——装配点少传一个字段）。
+ *
+ * 判据看**模型请求体里的工具名**，不看「参数传没传」：技能工具只在**有候选**时装配
+ * （`runner.ts`：`skillCandidates.length > 0`），所以这一条同时钉住「根到了 provider」与「目录真被扫到」。
+ * 字符串匹配看不见「值传下去但没生效」这类断线（判据全绿、行为是死的）。
+ */
+describe('DALUO_SKILL_ROOTS 接线：serve 的技能根要真的到模型面前（R15）', () => {
+  it('★ 传了根 ⇒ 请求体里出现 skill 工具；不传 ⇒ 没有（阳性 + 阴性对照）', async () => {
+    const cwd = await tempDir()
+    const 技能根 = await tempDir()
+    await mkdir(join(技能根, 'demo'), { recursive: true })
+    // 形态是 `<root>/<name>/SKILL.md`（`fs-provider.ts`）；frontmatter 缺 name/description 会被跳过，
+    // 那样这条判据就退化成「没有技能 ⇒ 没有工具」的恒真——自检靠下面 seen 的阳性断言兜。
+    await writeFile(
+      join(技能根, 'demo', 'SKILL.md'),
+      '---\nname: demo\ndescription: 演示技能（serve 技能根接线判据）\n---\n\n按 demo 的步骤做。\n',
+      'utf8',
+    )
+    /** 跑一轮真会话，返回**每次**模型请求带去的工具名。 */
+    const 跑一轮 = async (opts: { skillRoots?: readonly { dir: string; source: string }[] }, logFile: string): Promise<string[][]> => {
+      const seen: string[][] = []
+      const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { tools?: { function: { name: string } }[] }
+        seen.push((body.tools ?? []).map((t) => t.function.name))
+        return new Response(JSON.stringify({
+          choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'ok' } }],
+        }), { status: 200 })
+      })
+      const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock as unknown as typeof fetch)
+      const { server, url, token } = await startServeServer({
+        llm, cwd, port: 0, host: '127.0.0.1', env: {},
+        ...(opts.skillRoots ? { skillRoots: opts.skillRoots } : {}),
+      })
+      try {
+        const auth = await fetch(`${url}/auth?token=${token}`, { redirect: 'manual' })
+        const cookie = (auth.headers.get('set-cookie') ?? '').split(';')[0]!
+        const res = await fetch(`${url}/chat`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', cookie },
+          body: JSON.stringify({ prompt: '只回一个字：好', logFile }),
+        })
+        expect(res.status, `POST /chat 应 2xx（得到 ${res.status}）`).toBeLessThan(300)
+        await res.text() // 等这条流结束 = 一轮跑完
+      } finally {
+        await stopServeServer(server)
+      }
+      return seen
+    }
+
+    const 有根 = await 跑一轮({ skillRoots: [{ dir: 技能根, source: 'env' }] }, 'skill-on.jsonl')
+    expect(有根.length, '自检：至少要真发出一次模型请求（否则下面的断言是空集上恒真）').toBeGreaterThan(0)
+    expect(
+      有根.some((names) => names.includes(SKILL_TOOL_NAME)),
+      `给了技能根、根里有 demo/SKILL.md ⇒ 请求体工具面应当含 \`${SKILL_TOOL_NAME}\`（实际：${JSON.stringify(有根)}）`,
+    ).toBe(true)
+
+    // 阴性对照：不给根 ⇒ 不该有。少了这条，「每轮都装着 skill 工具」会让上面那条恒真。
+    const 无根 = await 跑一轮({}, 'skill-off.jsonl')
+    expect(无根.length).toBeGreaterThan(0)
+    expect(
+      无根.some((names) => names.includes(SKILL_TOOL_NAME)),
+      `不给技能根 ⇒ 不该装 \`${SKILL_TOOL_NAME}\`（缺省 = 一个技能都没有，server 不会去扫用户 home）`,
+    ).toBe(false)
+  }, 60_000)
+
+  it('★ env → 传参那两跳都在（按点位判，不许同文件别处背书）', () => {
+    // 上面那条覆盖的是「`startServeServer` 收到 `skillRoots` 之后真往下传」；
+    // **env → `startServeServer`** 这一跳测试直连不到（`runServeCommand` 起完服务就等信号），
+    // 只能看源码形态。两跳都要判：只判「文件里出现过 skillRoots」的话，任意一处都能给漏接处背书。
+    const 源 = readFileSync(resolve(import.meta.dirname, '../src/serve.ts'), 'utf8').split('\n')
+    const 窗口们 = (名: string, 行数: number): string[] =>
+      源.flatMap((line, i) =>
+        line.includes(`${名}(`) && !line.includes('function ')
+          ? [源.slice(i, i + 行数).join('\n')]
+          : [])
+
+    // 扫面塌陷 = 闸失效（空集上的「零违规」是真命题，不是通过）
+    const 装配点 = 窗口们('createDaluoServer', 20)
+    expect(装配点.length, 'serve.ts 里应当只有一个 createDaluoServer 装配点').toBeGreaterThan(0)
+    for (const 块 of 装配点) expect(块).toContain('skillRoots')
+
+    const 起服务点 = 窗口们('startServeServer', 20)
+    expect(起服务点.length, 'runServeCommand 里应当真调 startServeServer').toBeGreaterThan(0)
+    for (const 块 of 起服务点) expect(块).toContain('skillRoots')
+
+    // 读 `merged` 而不是 `process.env`：托管平台没有 env 传参入口，`.env` 是唯一能声明的落点。
+    expect(
+      源.filter((line) => line.includes('skillRootsFromEnv(merged)')).length,
+      'runServeCommand 必须从合并后的 env 解析技能根（`skillRootsFromEnv(merged)`）',
+    ).toBeGreaterThan(0)
   })
 })

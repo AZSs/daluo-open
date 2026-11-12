@@ -70,7 +70,11 @@ skills?: SkillRegistry              // 整条接管：来源不止文件系统�
   装配期 warn 一句"两个都传了，用 skills"。
 - **CLI 也认一个环境变量** `DALUO_SKILL_ROOTS`（路径分隔符分隔）：与既有 `DALUO_PLUGINS` /
   `DALUO_PLUGINS_FILE` 同款先例——**不写代码也能用时**才是真的可配（`daluo serve` / `daluo chat`）。
+  接法分两跳、都由 CLI 侧做：`run`/`chat`/`tui`/`policy-check` 直接把根并进装配（`cli-shared.ts`）；
+  `serve` 解析后转成 `ServerOptions.skillRoots`（服务包本身不读 env，见 `spec/skill.md` §5）。
 - **HTTP 那条路必须真的接上**：`server.ts` 把 `skills` 传进 run（这是 R15 的实质缺口，不是加根）。
+  2026-11-12 复核：两跳俱在——`chat-routes.ts` 每 run `buildSkills()` 进 run 输入；
+  `daluo serve` 从合并后的 env 读出根交给 `createDaluoServer`（判据在 `packages/cli/test/serve.test.ts`）。
 
 ### R17：块标量 + 简单列表（不上完整 YAML）
 
@@ -139,6 +143,8 @@ readOnlyRoots?: readonly string[]   // 额外**只读**可及根（技能目录�
   不给根时参数逐字相同 / seatbelt 的 deny **排在 allow workspace 之后** / 不给根时 profile 逐字相同。
 - `packages/core/test/agent/bash-escape.test.ts`（+3 条）：给白名单认程序与 `cd` 目标 / 不给时照旧逃逸 /
   白名单只覆盖它自己（`/repo/skills-x` 不算）。
+- `packages/cli/test/serve.test.ts`（+2 条，2026-11-12 补）：`daluo serve` 那两跳——真起服务 + `POST /chat`，
+  看**模型请求体里的工具名**有没有 `skill`（阳性 + 阴性对照）；env → 传参的点位守卫（含「读 `merged`」）。
 
 **变异 17 处，全部真红**（`.scratch/web-skills/mutate-skills-gates.mjs`）：块标量不认 / 折叠与字面搞反 /
 去尾标志忽略 / 内联列表不解析 / 块式列表不解析 / 续行缩进判据去掉 / metadata 不送到候选 /
