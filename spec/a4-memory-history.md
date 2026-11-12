@@ -1238,12 +1238,49 @@ runner 降到 1299 并**收紧 ceiling 1313 → 1299**（只降不升）。
 
 **已知边界（如实记）**：
 
-- **server 面不生效**：`packages/server/src/tool-assembly.ts:134` 每次 `buildTools()` 都
-  `restoreMemoryStores()` 重建 store（toolsAssembly/cuaAssembly 有缓存，memory 没有），
-  于是语义层每请求从零开始建索引 ⇒ 服务端**永远走词法**。CLI / TUI（启动时装配一次）不受影响。
-  要修得先决定 MemoryLog 是否按 root 缓存——那会改变「跨进程新鲜度」语义（现在每请求重建等于
-  自动追平），不是这一刀能顺手做的。
+- ~~server 面不生效~~ —— **已修，见下一节**（同一个提交里补齐；留在这里是因为它先以「已知边界」
+  的身份入过账，删掉会让后来者以为从没出过这个问题）。
 - **池子 15 条 vs 真实库 122 条**：这批读数只支持方向，不支持幅度；8b 在真实库上的延迟
   （稳态 141–145ms，冷加载 262ms）与噪声比例要另行量。
 - **无关提问会注入 5 条不相关记忆**：无阈值的直接代价。计入每轮 prompt，量级为几条短正文。
   是否可接受要等真实会话的「注入了但没用上」读数，光看离线相似度判不了。
+
+### 补刀：server 面的索引寿命（参考实现对照后改判）
+
+初版把「server 每请求重建 store ⇒ 语义层永远建不完索引」记成了已知边界，理由是「要修就得连
+MemoryLog 一起缓存，那会动跨进程新鲜度与授权时效」。**这个推论是错的**——它把两样东西捆在了一起：
+
+| 组件 | 能否跨请求缓存 | 为什么 |
+|---|---|---|
+| `MemoryLog`（fold 后的记忆态） | **不能** | 别的进程写的记忆要靠重建追平；CLI 侧「启动一次」是可接受的，server 侧每请求重建正好白送新鲜度 |
+| 授权账本 | **不能** | 撤销要立刻生效（`a4-memory.md`：装配时读一次 ⇒ 对 server 就是每请求一次） |
+| 向量索引 | **能** | 只按**内容**寻址（key → 正文 → 向量），与 root、与权限都无关；正文变了 `缺哪些()` 会逐条重建 |
+
+**参考实现横扫（2026-11-12）——没有一个「每请求重建带索引的 store」**：
+
+- **Claude Code**（`src/memdir/memoryScan.ts`）：`scanMemoryFiles` **每轮重扫目录**（readdir + 读每个
+  文件前 30 行 frontmatter），再用 Sonnet 从 manifest 选 ≤5。它**没有常驻索引** —— 正文靠模型自己读
+  文件，所以「重扫」很便宜，不存在索引失效问题。
+- **codex**（`codex-rs/core/src/agents_md_manager.rs`）：长驻 `AgentsMdManager` + `Arc<LoadedAgentsMd>`
+  快照缓存，**只在 request boundary `refresh()`**；失效判据是「工作区选择 / 信任档 / 预算变了」，
+  **不是文件变了**（同一会话里 AGENTS.md 改了也不重读）。刷新用 `Semaphore(1)` 串行化，
+  调 provider 时不持 state 锁。
+- **Tianshu**（`src/context/project-memory-loader.ts`）：每次 `loadProjectMemory(cwd)` 同步重读整个
+  `memory.jsonl`。同文件里 `gitStatusCache` / `readRivetMdOnce` **有**缓存 —— 缓存的是「进程内不变的」，
+  每次都读的是「便宜的」。
+
+三条合起来的判据：**贵的才缓存，安全相关的绝不缓存**。我们原先的写法（索引每请求重建）是三条里
+唯一「又贵又重建」的组合。
+
+**修法**：`restoreMemoryStores(cwd, semanticRecall?: SemanticRecallProvider)` 接受一个按 scope 建层的
+提供方；`server/src/tool-assembly.ts` 传入按进程缓存两份层的闭包（`projects` / `global` key 空间独立）。
+MemoryLog 与授权账本**照旧每次重建**，语义层是唯一被缓存的部件。
+
+**为什么 provider 不是「按 root 缓存」**：索引按内容寻址，切根后正文变了会逐条重建，不需要整体丢弃；
+这与 `toolsAssembly` / `cuaAssembly` 那类「切根必弃」的资源不同类，因此不进 `invalidate()` 的弃置清单。
+
+**判据**（`packages/memory/test/semantic-recall.test.ts` 第 7 例，变异真红）：
+同一 provider 下两次 `restoreMemoryStores` —— ①拿到的是**不同**的 `MemoryLog`（store 每次重建）；
+②第二次**不需要预取**就能直接出语义序（索引活过了请求边界；无视 provider 时这里退回词法、
+「问」与两条正文零重叠 ⇒ 空数组，变异当场红）；③两次之间写进设置文件的撤销在第二次立刻生效
+（证明授权账本没被缓存）。第 ③ 条是「不能连 MemoryLog 一起缓存」的可执行版本。
