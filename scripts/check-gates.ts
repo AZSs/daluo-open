@@ -31,10 +31,11 @@ import { promisify } from 'node:util'
 import { 仓根 as 默认仓根, 闸们, type 闸记载 } from './gate-registry.ts'
 
 /** 注册表下限：低于它就是闸门失效（空集上的「三向一致」是真命题）。 */
-export const MIN_注册表 = 13 // 棘轮：每加一道闸就抬一档；**只在闸退役时下调**（2026-10-21 加 check:structured 14 → 15；
+export const MIN_注册表 = 14 // 棘轮：每加一道闸就抬一档；**只在闸退役时下调**（2026-10-21 加 check:structured 14 → 15；
 // 2026-11-02 P6 退役 check:templates 15 → 14：靶文件 `ui/html.ts` 已删，闸没有受检面，退役理由见 `spec/web-ui.md` 末节；
 // 2026-11-03 退役 check:web-endpoints 14 → 13：受检面 `packages/web/src` 已随前端源码删除，重构落地后
-// 前后端一体重建该闸并抬回 14——理由见 `spec/web-ui.md` 决策「删除 Web 前端」）
+// 前后端一体重建该闸并抬回 14——理由见 `spec/web-ui.md` 决策「删除 Web 前端」；
+// 2026-11-11 加 check:spec-symbols 13 → 14：治「符号改名/删除后 spec 仍按旧名字指路」，见 `scripts/check-spec-symbols.ts` 头注释）
 /** 跑真闸的超时（毫秒）。超时既不是「通过」也不是「违规」——那是闸门自己坏了。 */
 const 跑闸超时 = 120_000
 /** 同时最多几个子进程（别在负载高的机器上自己制造假红；本机 12 核 ⇒ 取一半留余量）。 */

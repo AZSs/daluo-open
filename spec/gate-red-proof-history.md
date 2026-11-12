@@ -17,6 +17,19 @@
 > `check-gates.ts:MIN_注册表` 为准**（2026-10-21 时：注册表 14 条、下限 14）。本节此前有两个同名
 > `## 演进` 标题、且新旧顺序颠倒，已合并为一个倒序节。
 
+- **2026-11-11：注册表 13 → 14 条**（`check:web-endpoints` 退役后回到 13，本次再抬到 14；新增
+  `scripts/check-spec-symbols.ts`，`check:spec-symbols`，治「spec 文档与代码漂移」）。判据：
+  `spec/*.md` 与 `CLAUDE.md` 里，**同一行既点了本仓真实存在的源码文件、又点了某个形状独特的
+  符号**时，该符号必须在代码里真的存在（词表含 `packages/*/src`、`packages/*/test`、`scripts`、
+  仓根配置文件）。夹具 = `MIN_受检行` 行合法点名（`inspectVerification` 真在
+  `packages/core/src/index.ts`）；注入违规 = 一行改了名的符号。**注册表下限同步 13 → 14**。
+  > 受检面是**实测调出来的**，不是拍的：全库符号存在性 619 条误报、近似匹配 10 条、段落级 83 条，
+  > 行级（行内必须有真路径）598 受检行 1 条而最终 0 条 ⇒ 只取行级（合进 master 后实测 695 行、0 违规）。
+  > 局限如实记在脚本头注释：判不了「符号存在但描述与实现不符」，也判不了「这一行没点文件路径」的漂。
+  > 同批次还改了写作规约（`CLAUDE.md`「枚举/清单不复述」）：扩展名表、验证命令模式表这类常量
+  > spec 只点符号名（`DOC_EXTENSIONS` / `DEFAULT_VERIFY_PATTERNS`），清单以代码为准——那半边是
+  > **清单型漂移**，本闸管不了，只能靠规约。
+
 - **2026-10-21：注册表 13 → 14 条**（新增 `scripts/check-tool-definitions.ts`，`check:tool-defs`，
   `spec/tool-registry.md` 的「工具定义的字节稳定」演进节）。**工具定义静态闸**：`description`
   （工具级与参数级）里一旦掺进 `process.cwd()` / `Date.now()` / `os.homedir()` 之类环境量，
