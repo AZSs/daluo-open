@@ -35,14 +35,15 @@ export interface MemoryPartCtx {
  */
 export function memoryContextParts(ctx: MemoryPartCtx, messages: readonly 候选消息[]): ContextPart[] {
   const parts: ContextPart[] = []
-  // query 的选法见 `auto-recall-query.ts`。取**折叠态**而不是 `chatMessages`：后者是 wire 形态，
-  // 上下文块同样是 `role:'user'` 的字符串但**丢了 `source:'context'`**，从第二个请求起 query 会
-  // 变成「日期 + 技能清单 + 工作区」（实测证据与判据都在 `auto-recall-query.ts` 的文件头）。
-  // 索引**先**推（顺序理由见文件头：块去重靠前缀关系）
+  // 索引**先**推（顺序理由见文件头：块去重靠前缀关系）。它**不占 `memorySession.used` 配额**：
+  // 那个上限是「一个会话最多让模型读几条正文」，索引是目录、不是正文，混进去会让长会话提前断供。
   const 索引 = ctx.memoryIndex?.() ?? ''
   if (索引 !== '') parts.push({ kind: 'memory-index', text: 索引 })
   const { autoRecall, memorySession } = ctx
   if (autoRecall && memorySession && memorySession.used < MAX_AUTO_MEMORY_SESSION_FACTS) {
+    // query 的选法见 `auto-recall-query.ts`。取**折叠态**而不是 `chatMessages`：后者是 wire 形态，
+    // 上下文块同样是 `role:'user'` 的字符串但**丢了 `source:'context'`**，从第二个请求起 query 会
+    // 变成「日期 + 技能清单 + 工作区」（实测证据与判据都在 `auto-recall-query.ts` 的文件头）。
     const q = autoRecallQuery(messages)
     if (q) {
       // 跨轮去重（先 filter 已注入、再 slice 每轮 limit——防 top-N 全命中不回填）；

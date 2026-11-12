@@ -107,7 +107,7 @@ export interface Session {
   planMode: import('@daluo/core').PlanModeChoice
   /** 请求不变式检查（spec/llm-transport.md 演进3）：缺省关，`DALUO_INVARIANTS=1` 开。 */
   invariants: boolean
-  /** 自动召回（`[context:memory]`）开不开：`--no-auto-recall` 或 `DALUO_AUTO_RECALL=0` 关（`G4-55`；`G4-54` 消融实验的前置）。 */
+  /** 自动召回（`[context:memory]` 正文 + `[context:memory-index]` 常驻索引）开不开：`--no-auto-recall` 或 `DALUO_AUTO_RECALL=0` 关（`G4-55`；`G4-54` 消融实验的前置）。 */
   自动召回: boolean
   /**
    * 危险模式的**运行中开关**（刀62，`/danger`）：改本进程的档位 + Guardian 的审查开关（**不写设置**）。

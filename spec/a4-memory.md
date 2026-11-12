@@ -84,7 +84,8 @@ memory log 在 `<cwd>/.daluo/`（项目级，跨所有 sessions）——会话1 
 
 - 记忆自动总结（会话结束把关键信息自动落记忆——v1 agent 自主 remember）。
 - forget/update 语义（v1 同 key 覆盖即 update；删除后续）。
-- 检索升级（embedding/向量/模糊——v1 子串匹配够过判据）。
+- 检索升级（embedding/向量/模糊——v1 子串匹配够过判据；**常驻索引不算检索升级**：它只把 key
+  列出来让模型自己判断，不做任何匹配，见下方演进节）。
 - 记忆作用域分层（项目/全局——v1 项目级 `<项目根>/.daluo/memory.jsonl`（同一仓库的 worktree 共用））。
 - 记忆版本迁移。
 
