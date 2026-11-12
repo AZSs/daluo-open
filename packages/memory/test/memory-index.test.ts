@@ -54,6 +54,45 @@ describe('renderMemoryIndex（纯函数）', () => {
     expect(序[2], '★ 落盘很新但语义时间最老 ⇒ 排最后').toContain('回填的旧事')
   })
 
+  /**
+   * 类型分层（2026-11-12，真实库读数逼出来的）。
+   *
+   * 真实库 107 条只列得下 42 条，纯时间倒序下 **`user` 29 条只列到 7 条** —— 被挤掉的 22 条
+   * 全是「不管问什么都该遵守」的偏好，而它们的提问里永远不会出现「简洁」「表格」「散文」
+   * 这些词 ⇒ 词法召回也拿不到，索引是唯一入口。反过来被挤掉的 `project` 32 条里绝大多数是
+   * 「10 月某天的工作区状态」这类**会过期的快照**。所以常驻预算该给偏好。
+   */
+  it('★ 用户偏好排在更晚的 project 前面（分层压过时间倒序）', () => {
+    const 出 = renderMemoryIndex([
+      事实({ key: 'project-新的', seq: 9, ts: new Date(今天 - 86400_000).toISOString() }),
+      事实({ key: 'user-老的', seq: 1, memoryType: 'user', ts: new Date(今天 - 90 * 86400_000).toISOString() }),
+    ], { now: 今天 })
+    const 序 = 出.split('\n').filter((l) => l.startsWith('- '))
+    expect(序[0]).toContain('user-老的')
+    expect(序[1]).toContain('project-新的')
+  })
+
+  it('同类内仍时间倒序（分层不破坏「最近改过」）', () => {
+    const 出 = renderMemoryIndex([
+      事实({ key: '旧偏好', memoryType: 'user', ts: new Date(今天 - 90 * 86400_000).toISOString() }),
+      事实({ key: '新偏好', seq: 2, memoryType: 'user', ts: new Date(今天 - 86400_000).toISOString() }),
+    ], { now: 今天 })
+    expect(出.split('\n').filter((l) => l.startsWith('- '))[0]).toContain('新偏好')
+  })
+
+  it('★ 预算紧时挤掉的是 project、不是 user（分层真正起作用的地方）', () => {
+    // 只测顺序不够：预算充足时顺序无关紧要。真实库常态是**预算不够**，那时分层决定
+    // 「哪些条目彻底看不见」。这条把预算压到只装得下几条。
+    const 库 = [
+      ...Array.from({ length: 20 }, (_, i) => 事实({ key: `project-${i}`, seq: 100 + i })),
+      ...Array.from({ length: 5 }, (_, i) => 事实({ key: `pref-${i}`, seq: i + 1, memoryType: 'user' as const })),
+    ]
+    const 出 = renderMemoryIndex(库, { now: 今天, 字符预算: 400 })
+    for (let i = 0; i < 5; i++) expect(出, `pref-${i} 该保住（偏好在预算内优先）`).toContain(`pref-${i}`)
+    expect(出, '项目细节先被挤掉').not.toContain('project-0')
+    expect(出).toMatch(/…还有 \d+ 条更早的未列出/)
+  })
+
   it('★ 机器渠道打来源标，用户自己写的不打（自我强化回路至少要让模型看见）', () => {
     const 出 = renderMemoryIndex([
       事实({ key: '用户口述', source: 'manual' }),
