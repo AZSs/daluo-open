@@ -49,10 +49,21 @@ dsh 同款（`SkillCandidate` vs `SkillDefinition`）。**收益不在省 IO**�
 
 | 顺序 | 路径 | source |
 |---|---|---|
+| 0 | `DALUO_SKILL_ROOTS`（路径分隔符分隔的**绝对**路径）或装配方给的 `extraRoots` | `env` / 调用方自定 |
 | 1 | `<cwd>/.daluo/skills` | `project` |
 | 2 | `<configHome>/skills`（`~/.config/daluo`） | `user` |
 | 3 | `<cwd>/.claude/skills` | `claude-project` |
 | 4 | `<home>/.claude/skills` | `claude-user` |
+
+**第 0 行不是「第五个默认根」，是任意目录的入口**（`R15`，详解见 `spec/skills-portability.md`）：
+把它排在四个默认根**之前**而不是并进去看谁先扫到 —— 产品仓的 `skills/` 是「我的核心资产」，
+同名技能该由它说了算，顺序定死才一眼看得出。三条约束：
+
+- **只认绝对路径**，相对路径静默丢弃（基准会随 cwd 漂，不是可配项该有的样子）；
+- 目录**存不存在不当场判**（装配期不做 IO；扫描时不存在就是没有技能）；
+- **HTTP 服务不读这个环境变量**（那是 `ServerOptions.skillRoots`）：服务端缺省什么都不传
+  = 现状，不去偷偷扫用户的 home。所以「挂一个 `backend/skills/`」在 CLI 系是设 env、
+  在服务端是宿主传 option，两条路都已有，不必软链。
 
 **同名 first-wins + warn**（取 dsh 的 rank 思路而非 sirius 的 last-wins——readdir 顺序不定时 last-wins 不可预测，注册顺序是显式的）。兼容 `.claude/skills` 使既有技能资产**直接可用**（实测发现 17 个）。
 
