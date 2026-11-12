@@ -63,6 +63,20 @@ export interface DaluoServerOptions extends WebServerOptions {
    */
   platform?: NodeJS.Platform
   /**
+   * **宿主合成的环境**（缺省 `process.env`，与本次改动前逐字相同）。
+   *
+   * 为什么要这个缝：本包有一批「配置面」读取——`DALUO_MCP_SERVERS` / `DALUO_PLUGINS_FILE` /
+   * `DALUO_LSP_SERVERS` / `DALUO_SEARCH_INDEX`（工具与插件装配）、`DALUO_GOAL` / `DALUO_INVARIANTS` /
+   * `DALUO_AUTO_RECALL`（每轮 RunInput）。它们此前**硬读 `process.env`**，而 `daluo serve` 的
+   * 取值链是 `.env < process.env < 用户配置 < 显式`（`spec/web-transport.md` §8）⇒ 只会落到
+   * `.env` 或用户配置的那些值在 HTTP 面**静默无效**，同一个变量 `run`/`chat`/`tui` 生效、
+   * `serve` 不生效（`DALUO_PLAN_MODE` / `DALUO_SKILL_ROOTS` 之后同形状第三次）。
+   *
+   * **不做成「本包自己读 .env」**：库仍然不主动找配置文件——宿主算出这一份、显式交进来，
+   * 与 `trust` 同一条纪律（影响行为的入口必须是写下来的一行）。`daluo serve` 交的是那份 merged。
+   */
+  env?: Record<string, string | undefined>
+  /**
    * 权限确认通道（spec/c1-permission-ask.md）：ask 命中 → 问用户 allow/deny。
    * **缺省接管**（spec/ask-channel.md 决策 3）：内建通道把问题落成 `ask/requested` 事件
    * （UI 经 `/events` 即可见）并等 `/answer`；显式传入则覆盖。

@@ -283,6 +283,22 @@ Origin 比 `http:` + 端口 80）⇒ **所有请求 403**。两处都不是「�
   解析后转成 `ServerOptions.skillRoots`（服务包本身不读 env，见 `spec/skill.md` §5）。改前 serve
   一个技能都不传 ⇒ 同一个环境变量 `run`/`chat`/`tui` 生效、`serve` 静默无效（与 `DALUO_PLAN_MODE`
   漏传同形；判据看模型请求体里有没有 `skill` 工具，`packages/cli/test/serve.test.ts`）。
+- **配置面 env 同样走这条链**（2026-11-12，同形状第三次）：`DaluoServerOptions.env`（缺省
+  `process.env`），`daluo serve` 交 merged。此前 `@daluo/server` 在装配期硬读 `process.env`
+  （`DALUO_MCP_SERVERS` / `DALUO_PLUGINS_FILE` / `DALUO_LSP_SERVERS` / `DALUO_SEARCH_INDEX`、
+  CUA）与每轮 `RunInput`（`DALUO_GOAL` / `DALUO_INVARIANTS` / 项目规范 / `DALUO_AUTO_RECALL`）
+  ⇒ 只落在 `.env` 或用户配置里的值在 HTTP 面**静默无效**。现在读点统一写成 `opts.env ?? process.env`
+  （`tool-assembly.ts` / `chat-routes.ts` 各一处常量），判据两层：工具名与坏值报错的行为面 +
+  「server 包内不许再直读 `process.env`」的点位守卫（防第四次）。
+  **边界（如实记）**：两处仍读进程 env——`userConfigDir`（配置目录由进程决定，不该被 `.env` 里的
+  `HOME` 改写）与 provider 页「env 覆盖了哪些键」的提示（行为已由 `loadLlmConfig(merged)` 生效，
+  只有提示口径偏保守）。
+- **传给子进程的变量必须进进程 env，不是 `.env`**（部署约定，同一次复核）：`bash` / 后台命令 /
+  MCP server 的子进程环境来自 `scrubbedParentEnv()`（父环境 = `process.env`，摘掉
+  `*KEY*|*SECRET*|*TOKEN*|*PASSWORD*` 四类）。于是 ①`.env` 里的变量到不了子进程（这是脱敏的
+  设计，不是缺陷）；②像 `FIX_ACCESS_TOKEN` 这种命中 `*TOKEN*` 但业务确实要的，得在**进程 env**
+  里同时给 `DALUO_BASH_ENV_PASSTHROUGH=FIX_ACCESS_TOKEN`（或走授权面），否则被摘掉。
+  在托管平台上这正好等于既有的部署事实：值由启动包装脚本在 `import` 之前写进 `process.env`。
 - **工具的 OS 沙箱不动**：`enableBashSandbox` 缺省 true（`plugin/builtins.ts:89`），
   且**与档位无关**地注入（`policy.ts:303`）。Linux 后端是 bwrap（白名单挂载 + `--unshare-net`，
   完备度 `full`）；**探针不通过就没有后端**（`sandbox.ts` 头部），此时 `sandboxLaunch` 回落裸跑、

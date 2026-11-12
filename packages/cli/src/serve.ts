@@ -108,7 +108,15 @@ export interface StartServeInput {
   host: string
   /** 长会话压缩预算（spec/compaction.md「窗口改由客户声明」）：缺省由 server 侧兜底 128k。 */
   compact?: { contextWindowTokens: number; keepMessages: number }
-  /** 环境（供 `DALUO_PROFILE` 权限档 / `DALUO_PLAN_MODE` 计划模式档解析：与 chat/run 同源；缺省 danger-full + auto）。 */
+  /**
+   * 宿主合成的环境（`.env < process.env < 用户配置 < 显式`，`runServeCommand` 算好传进来）。
+   *
+   * 两类用途：①档位（`DALUO_PROFILE` 权限档 / `DALUO_PLAN_MODE` 计划模式档）在这里就地解析；
+   * ②**整份透传给 `createDaluoServer` 的 `env`** —— 工具/插件/CUA/LSP/检索索引（`DALUO_MCP_SERVERS` /
+   * `DALUO_PLUGINS_FILE` / `DALUO_LSP_SERVERS` / `DALUO_SEARCH_INDEX`）、目标模式、不变量、自动召回
+   * 都从那一份读。不传 = `process.env`（与改动前逐字相同；但那意味着只写在 `.env` / 用户配置里的
+   * 值在 HTTP 面静默无效，见 `spec/web-transport.md` §8）。
+   */
   env?: Record<string, string | undefined>
   /**
    * 信任围栏策略（spec/web-transport.md §8 对外模式）：不传 = 本机（缺省行为逐字不变）。
@@ -177,6 +185,11 @@ export async function startServeServer(
     version: cliVersion(), // 页脚版本 = 用户装的 `daluo` 命令版本（不是 server 包自己的）
     profile: parseProfileEnv(input.env ?? {}),
     planMode: parsePlanModeEnv(input.env ?? {}),
+    // **配置面 env**（2026-11-12）：工具/插件/CUA/LSP/检索索引、目标模式、不变量、自动召回都从这份读。
+    // 与端口/host/token 同一条链（`.env < process.env < 用户配置 < 显式`）——不传它的话，只写在 `.env`
+    // 里的 `DALUO_MCP_SERVERS` / `DALUO_PLUGINS_FILE` 在 `daluo serve` 下**静默无效**
+    // （server 侧此前硬读 process.env；`DALUO_PLAN_MODE` / `DALUO_SKILL_ROOTS` 之后同形状第三次）。
+    ...(input.env !== undefined ? { env: input.env } : {}),
     ...(input.compact ? { compact: input.compact } : {}),
     // 技能根（R15）：`DALUO_SKILL_ROOTS` 由 `runServeCommand` 解析后传进来。不给 = 不装技能，
     // 与 server 的既定口径一致（它不会自己去扫用户 home）。

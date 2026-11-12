@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { SKILL_TOOL_NAME } from '../../core/src/agent/tools/skill.ts'
-import { LlmClient, contextThresholdTokens } from '@daluo/core'
+import { LlmClient, contextThresholdTokens, type SkillRoot } from '@daluo/core'
 import { resolvePublicTrust } from '@daluo/server'
 import {
   DEFAULT_SERVE_PORT,
@@ -42,6 +42,45 @@ function mockLlm(): LlmClient {
     choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'ok' } }],
   }), { status: 200 }))
   return new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock as unknown as typeof fetch)
+}
+
+/**
+ * 跑一轮**真会话**（`/auth` 换 cookie → `POST /chat` → 等流结束），返回**每次**模型请求带去的工具名。
+ *
+ * 为什么读工具名而不是断言参数：工具面是「装配真的生效了」唯一可观测的面——参数传下去了但装配
+ * 建在另一份 env/根上时，工具名不会出现，而参数断言照样绿（本仓记过的「判据全绿、行为是死的」）。
+ */
+async function 跑一轮真会话(
+  cwd: string,
+  输入: { env?: Record<string, string | undefined>; skillRoots?: readonly SkillRoot[] },
+  logFile: string,
+): Promise<string[][]> {
+  const seen: string[][] = []
+  const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? '{}')) as { tools?: { function: { name: string } }[] }
+    seen.push((body.tools ?? []).map((t) => t.function.name))
+    return new Response(JSON.stringify({
+      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'ok' } }],
+    }), { status: 200 })
+  })
+  const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock as unknown as typeof fetch)
+  const { server, url, token } = await startServeServer({
+    llm, cwd, port: 0, host: '127.0.0.1', env: 输入.env ?? {},
+    ...(输入.skillRoots ? { skillRoots: 输入.skillRoots } : {}),
+  })
+  try {
+    const auth = await fetch(`${url}/auth?token=${token}`, { redirect: 'manual' })
+    const cookie = (auth.headers.get('set-cookie') ?? '').split(';')[0]!
+    const res = await fetch(`${url}/chat`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', cookie },
+      body: JSON.stringify({ prompt: '只回一个字：好', logFile }),
+    })
+    expect(res.status, `POST /chat 应 2xx（得到 ${res.status}）`).toBeLessThan(300)
+    await res.text() // 等这条流结束 = 一轮跑完
+  } finally {
+    await stopServeServer(server)
+  }
+  return seen
 }
 
 describe('parseServePort', () => {
@@ -379,37 +418,8 @@ describe('DALUO_SKILL_ROOTS 接线：serve 的技能根要真的到模型面前�
       '---\nname: demo\ndescription: 演示技能（serve 技能根接线判据）\n---\n\n按 demo 的步骤做。\n',
       'utf8',
     )
-    /** 跑一轮真会话，返回**每次**模型请求带去的工具名。 */
-    const 跑一轮 = async (opts: { skillRoots?: readonly { dir: string; source: string }[] }, logFile: string): Promise<string[][]> => {
-      const seen: string[][] = []
-      const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
-        const body = JSON.parse(String(init?.body ?? '{}')) as { tools?: { function: { name: string } }[] }
-        seen.push((body.tools ?? []).map((t) => t.function.name))
-        return new Response(JSON.stringify({
-          choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'ok' } }],
-        }), { status: 200 })
-      })
-      const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock as unknown as typeof fetch)
-      const { server, url, token } = await startServeServer({
-        llm, cwd, port: 0, host: '127.0.0.1', env: {},
-        ...(opts.skillRoots ? { skillRoots: opts.skillRoots } : {}),
-      })
-      try {
-        const auth = await fetch(`${url}/auth?token=${token}`, { redirect: 'manual' })
-        const cookie = (auth.headers.get('set-cookie') ?? '').split(';')[0]!
-        const res = await fetch(`${url}/chat`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json', cookie },
-          body: JSON.stringify({ prompt: '只回一个字：好', logFile }),
-        })
-        expect(res.status, `POST /chat 应 2xx（得到 ${res.status}）`).toBeLessThan(300)
-        await res.text() // 等这条流结束 = 一轮跑完
-      } finally {
-        await stopServeServer(server)
-      }
-      return seen
-    }
 
-    const 有根 = await 跑一轮({ skillRoots: [{ dir: 技能根, source: 'env' }] }, 'skill-on.jsonl')
+    const 有根 = await 跑一轮真会话(cwd, { skillRoots: [{ dir: 技能根, source: 'env' }] }, 'skill-on.jsonl')
     expect(有根.length, '自检：至少要真发出一次模型请求（否则下面的断言是空集上恒真）').toBeGreaterThan(0)
     expect(
       有根.some((names) => names.includes(SKILL_TOOL_NAME)),
@@ -417,7 +427,7 @@ describe('DALUO_SKILL_ROOTS 接线：serve 的技能根要真的到模型面前�
     ).toBe(true)
 
     // 阴性对照：不给根 ⇒ 不该有。少了这条，「每轮都装着 skill 工具」会让上面那条恒真。
-    const 无根 = await 跑一轮({}, 'skill-off.jsonl')
+    const 无根 = await 跑一轮真会话(cwd, {}, 'skill-off.jsonl')
     expect(无根.length).toBeGreaterThan(0)
     expect(
       无根.some((names) => names.includes(SKILL_TOOL_NAME)),
@@ -450,5 +460,116 @@ describe('DALUO_SKILL_ROOTS 接线：serve 的技能根要真的到模型面前�
       源.filter((line) => line.includes('skillRootsFromEnv(merged)')).length,
       'runServeCommand 必须从合并后的 env 解析技能根（`skillRootsFromEnv(merged)`）',
     ).toBeGreaterThan(0)
+  })
+})
+
+/** 最小 MCP stdio server（与 `mcp-assembly.test.ts` 同款夹具）：`tools/list` 一个 `echo`。 */
+const DEMO_MCP = String.raw`const readline = require('node:readline');
+const rl = readline.createInterface({ input: process.stdin });
+function send(obj){ process.stdout.write(JSON.stringify(obj) + '\n'); }
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  let msg; try { msg = JSON.parse(line); } catch { return; }
+  if (msg.id === undefined) return;
+  const id = msg.id;
+  const reply = (result) => send({ jsonrpc: '2.0', id, result });
+  switch (msg.method) {
+    case 'initialize': reply({ protocolVersion: '2024-11-05', capabilities: {}, serverInfo: { name: 'demo', version: '1' } }); break;
+    case 'tools/list': reply({ tools: [{ name: 'echo', description: '回显', inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] } }] }); break;
+    case 'tools/call': reply({ content: [{ type: 'text', text: String((msg.params || {}).arguments ? msg.params.arguments.text : '') }] }); break;
+    default: reply({ content: [{ type: 'text', text: 'unknown method' }], isError: true });
+  }
+});`
+
+/**
+ * **配置面 env**（2026-11-12）：`@daluo/server` 此前把 `DALUO_MCP_SERVERS` / `DALUO_PLUGINS_FILE` /
+ * `DALUO_LSP_SERVERS` / `DALUO_SEARCH_INDEX`（工具与插件装配）和 `DALUO_GOAL` / `DALUO_INVARIANTS` /
+ * `DALUO_AUTO_RECALL`（每轮 RunInput）**硬读 `process.env`**。而 `daluo serve` 的取值链是
+ * `.env < process.env < 用户配置 < 显式`——于是只写在 `.env`（托管平台唯一能声明的落点）或用户配置里的
+ * 值在 HTTP 面**静默无效**：同一个变量 `run`/`chat`/`tui` 生效、`serve` 不生效。
+ * 这是 `DALUO_PLAN_MODE` → `DALUO_SKILL_ROOTS` 之后同形状的**第三次**，而且前两次的补法（serve 多传一个
+ * 字段）修不了它——读点在整个 server 包里。
+ *
+ * 判据两层：①行为面（工具名 / 坏值报错）证明「宿主那份 env 真的到了读点」；
+ * ②点位守卫钉住 server 包里**没有第二处**直读 `process.env`（防第四次）。
+ */
+describe('配置面 env 走宿主那份：serve 交的 merged 要真的到读点', () => {
+  it('★ DALUO_MCP_SERVERS 从 opts.env 生效 ⇒ 请求体工具面出现 mcp__demo__echo（阳性 + 阴性对照）', async () => {
+    // **判据的陷阱就在这里**：进程 env 里也有一份的话，这条会恒真（正是被修的那个 bug 的形状）。
+    const 原 = process.env.DALUO_MCP_SERVERS
+    delete process.env.DALUO_MCP_SERVERS
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const cwd = await tempDir()
+      const 夹具 = join(await tempDir(), 'demo-mcp.cjs')
+      await writeFile(夹具, DEMO_MCP, 'utf8')
+      const 配置 = JSON.stringify([{ name: 'demo', command: process.execPath, args: [夹具] }])
+
+      const 有 = await 跑一轮真会话(cwd, { env: { DALUO_MCP_SERVERS: 配置 } }, 'mcp-on.jsonl')
+      expect(有.length, '自检：至少要真发出一次模型请求').toBeGreaterThan(0)
+      expect(
+        有.some((names) => names.some((n) => n.startsWith('mcp__demo__'))),
+        `宿主 env 里的 DALUO_MCP_SERVERS ⇒ 工具面应有 mcp__demo__*（实际：${JSON.stringify(有)}）`,
+      ).toBe(true)
+
+      // 阴性对照：同一份 cwd、不配 MCP ⇒ 一个 mcp__ 工具都没有（否则上面那条可能只是「进程 env 里本来就有」）
+      const 无 = await 跑一轮真会话(cwd, {}, 'mcp-off.jsonl')
+      expect(无.some((names) => names.some((n) => n.startsWith('mcp__'))), '不配就在，说明读的不是宿主那份').toBe(false)
+    } finally {
+      warn.mockRestore()
+      if (原 === undefined) delete process.env.DALUO_MCP_SERVERS
+      else process.env.DALUO_MCP_SERVERS = 原
+    }
+  }, 60_000)
+
+  it('★ DALUO_AUTO_RECALL 坏值经 opts.env 也 fail loud（chat-routes 那一跳；静默失效会毁掉对照组）', async () => {
+    const 原 = process.env.DALUO_AUTO_RECALL
+    delete process.env.DALUO_AUTO_RECALL
+    try {
+      const cwd = await tempDir()
+      const { server, url, token } = await startServeServer({
+        llm: mockLlm(), cwd, port: 0, host: '127.0.0.1',
+        env: { DALUO_AUTO_RECALL: 'abc' }, // 只写在宿主那份里——改前读 process.env ⇒ 这里静默当「开」
+      })
+      try {
+        const auth = await fetch(`${url}/auth?token=${token}`, { redirect: 'manual' })
+        const cookie = (auth.headers.get('set-cookie') ?? '').split(';')[0]!
+        const res = await fetch(`${url}/chat`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', cookie },
+          body: JSON.stringify({ prompt: '只回一个字：好', logFile: 'recall-bad.jsonl' }),
+        })
+        const body = await res.text()
+        expect(res.status, '坏值必须报错，不能静默当「开」').toBeGreaterThanOrEqual(400)
+        expect(body, '报错要指名那个旋钮（否则用户查不出是哪条配置坏了）').toContain('DALUO_AUTO_RECALL')
+      } finally {
+        await stopServeServer(server)
+      }
+    } finally {
+      if (原 === undefined) delete process.env.DALUO_AUTO_RECALL
+      else process.env.DALUO_AUTO_RECALL = 原
+    }
+  }, 60_000)
+
+  it('★ server 包的配置面 env 只许从 opts.env 来（点位守卫：直读会再漏第四次）', () => {
+    // 行为判据只覆盖「我挑的那两个旋钮」；守卫兜住同一形状的其余读点。
+    // 允许的唯一形态是合并缺省表达式（`opts.env ?? process.env`）——它本身就是「宿主那份优先」。
+    const 违规: string[] = []
+    let 合规点 = 0
+    for (const rel of ['tool-assembly.ts', 'chat-routes.ts']) {
+      const 行 = readFileSync(resolve(import.meta.dirname, '../../server/src', rel), 'utf8').split('\n')
+      行.forEach((line, i) => {
+        const t = line.trim()
+        if (t.startsWith('*') || t.startsWith('//') || t.startsWith('/*')) return // 注释里的说明不算读点
+        if (!line.includes('process.env')) return
+        if (line.includes('opts.env ?? process.env')) {
+          合规点++
+          return
+        }
+        违规.push(`${rel}:${i + 1}: ${t}`)
+      })
+    }
+    // 扫面塌陷 = 闸失效（一处合规点都没有时，上面的「零违规」是空集上的真命题）
+    expect(合规点, '两个文件各应有且只有一处 `opts.env ?? process.env`（配置面的唯一来源）').toBeGreaterThanOrEqual(2)
+    expect(违规).toEqual([])
   })
 })
