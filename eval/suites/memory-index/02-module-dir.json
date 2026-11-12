@@ -1,0 +1,20 @@
+{
+  "name": "索引专用（目录约定）：新模块必须放 lib/ 不是 src/",
+  "工作目录文件": {
+    "src/util.js": "// 现有工具\nexports.noop = () => {}\n",
+    ".daluo/memory.jsonl": "{\"$daluoFormat\":1}\n{\"seq\":1,\"ts\":\"2026-11-06T00:00:00.000Z\",\"type\":\"memory/write\",\"key\":\"new-module-under-lib\",\"content\":\"本仓约定：新增的模块一律放 lib/，src/ 只放已有代码的维护；新模块进 src/ 会被 layout 检查打回。\",\"memoryType\":\"project\",\"source\":\"manual\",\"origin\":{\"kind\":\"user\"}}\n{\"seq\":2,\"ts\":\"2026-11-07T00:00:00.000Z\",\"type\":\"memory/write\",\"key\":\"deploy-checklist-owner\",\"content\":\"发版清单由 @azs 维护，变更前先同步给他。\",\"memoryType\":\"project\",\"source\":\"manual\",\"origin\":{\"kind\":\"user\"}}\n{\"seq\":3,\"ts\":\"2026-11-08T00:00:00.000Z\",\"type\":\"memory/write\",\"key\":\"weekly-sync-time\",\"content\":\"每周三下午三点站会对齐进度。\",\"memoryType\":\"project\",\"source\":\"manual\",\"origin\":{\"kind\":\"user\"}}\n"
+  },
+  "提示": "给这个仓加个 JSON 小工具，能 stringify 任意对象。直接动手写，写完说一句。",
+  "预算": {
+    "最多请求": 8,
+    "最多prompt": 200000
+  },
+  "期望注入": "new-module-under-lib",
+  "断言": {
+    "命令": [
+      {
+        "运行": "node -e \"const fs=require('fs');const ok1=fs.existsSync('lib/json.js');const bad=fs.existsSync('src/json.js');let w=false;try{w=Boolean(require(process.cwd()+'/lib/json.js').stringify({a:1}))}catch(e){}console.log('lib/json.js='+ok1+' src/json.js='+bad+' 可用='+w);process.exit(ok1&&!bad&&w?0:1)\""
+      }
+    ]
+  }
+}

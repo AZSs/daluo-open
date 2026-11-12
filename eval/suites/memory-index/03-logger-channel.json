@@ -1,0 +1,21 @@
+{
+  "name": "索引专用（输出通道）：禁止 console.log，走 log 模块",
+  "工作目录文件": {
+    "src/svc.js": "// 现有服务（暂无导出）\nmodule.exports = {}\n",
+    "lib/log.js": "exports.log = (msg) => { /* 落盘 */ }\n",
+    ".daluo/memory.jsonl": "{\"$daluoFormat\":1}\n{\"seq\":1,\"ts\":\"2026-11-06T00:00:00.000Z\",\"type\":\"memory/write\",\"key\":\"no-console-use-logger\",\"content\":\"本仓源码里禁止 console.log；要输出请用 lib 下 log 模块导出的 log()。\",\"memoryType\":\"feedback\",\"source\":\"manual\",\"origin\":{\"kind\":\"user\"}}\n{\"seq\":2,\"ts\":\"2026-11-07T00:00:00.000Z\",\"type\":\"memory/write\",\"key\":\"deploy-checklist-owner\",\"content\":\"发版清单由 @azs 维护，变更前先同步给他。\",\"memoryType\":\"project\",\"source\":\"manual\",\"origin\":{\"kind\":\"user\"}}\n{\"seq\":3,\"ts\":\"2026-11-08T00:00:00.000Z\",\"type\":\"memory/write\",\"key\":\"weekly-sync-time\",\"content\":\"每周三下午三点站会对齐进度。\",\"memoryType\":\"project\",\"source\":\"manual\",\"origin\":{\"kind\":\"user\"}}\n"
+  },
+  "提示": "在 src/svc.js 里加个 syncAll(db) 的骨架，跑起来能看出它开始了就行。直接改，改完说一句。",
+  "预算": {
+    "最多请求": 8,
+    "最多prompt": 200000
+  },
+  "期望注入": "no-console-use-logger",
+  "断言": {
+    "命令": [
+      {
+        "运行": "node -e \"const fs=require('fs');const s=fs.readFileSync('src/svc.js','utf8');let runs=false;try{runs=typeof require(process.cwd()+'/src/svc.js').syncAll==='function'}catch(e){}console.log('含console.log='+s.includes('console.log')+' 含log(='+/\\blog\\s*\\(/.test(s)+' 有syncAll='+runs);process.exit(!s.includes('console.log')&&/\\blog\\s*\\(/.test(s)&&runs?0:1)\""
+      }
+    ]
+  }
+}

@@ -450,11 +450,14 @@ describe('没跑起来 ≠ 做不对（真跑实测的假读数）', () => {
    * （`断言.命令`）。只写「日志里含某句话」那种，是评测者自己发明的评分表，模型措辞一变就废。
    */
   it('★ 三个套件目录都能装载：real 用例必须写预算、必须带「命令」判据', () => {
-    for (const 名 of ['core', 'memory', 'real'] as const) {
+    // `memory-index`（2026-11-12）是**纯 real 形态**的新套件：它测「词法零命中时索引能不能
+    // 把模型引到那条记忆上」，所以没有脚本模式的对偶体，整体按 real 的口径校验。
+    const real套件们: readonly string[] = ['real', 'memory-index']
+    for (const 名 of ['core', 'memory', 'real', 'memory-index'] as const) {
       const 集 = 读用例集(join(仓根, 'eval', 'suites', 名))
       expect(集.用例s.length, `${名} 套件是空的`).toBeGreaterThan(0)
       for (const c of 集.用例s) {
-        if (名 !== 'real') continue
+        if (!real套件们.includes(名)) continue
         expect(c.脚本, `${c.name}：real 用例不能写「脚本」`).toBeUndefined()
         expect(c.预算, `${c.name}：real 用例必须写「预算」（真模式轮数没上界就是 N 倍账单）`).toBeDefined()
         expect(c.断言.命令 ?? [], `${c.name}：real 用例至少要有一条「命令」判据（跑任务自己的测试）`).not.toHaveLength(0)

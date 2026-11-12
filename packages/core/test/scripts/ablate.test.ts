@@ -18,7 +18,9 @@ import { describe, expect, it } from 'vitest'
 
 import { 判分辨力, 汇总消融, 结论, 拼注入面, 没跑起来, 取消融维度 } from '../../../../scripts/eval/ablate.ts'
 import { 自动召回旋钮 } from '@daluo/core/internal'
-import { 读过记忆文件, 注入的记忆keys } from '../../../../scripts/eval/harness.ts'
+import { 读过记忆文件, 注入的记忆keys, 索引列出的keys } from '../../../../scripts/eval/harness.ts'
+import { renderMemoryIndex } from '@daluo/memory'
+import type { MemoryFact } from '@daluo/memory'
 
 describe('判分辨力：四种形态各归各位', () => {
   it('开过 / 关不过 ⇒ 有（关掉就做不对，注入确实在起作用）', () => {
@@ -149,6 +151,65 @@ describe('注入的记忆keys：从日志的 context/injected 块里读', () => 
   })
 })
 
+/**
+ * 索引读数（`context:memory-index` 块）。
+ *
+ * 为什么必须与 `注入的记忆keys` 分开测：两种块的**行格式不同**（正文 `- key: content`，
+ * 索引 `- [auto] key（type·年龄）`）。共用一个解析器的话，格式一漂就静默返回空数组，
+ * 而空数组正好长得像「索引是空的」⇒ 「靠索引」的分支永远不成立，报告继续自相矛盾。
+ * 所以这里最后一条直接喂**真渲染器的输出**：格式改了这条会红，而不是悄悄失去分辨力。
+ */
+describe('索引列出的keys：从 context/injected 的索引块里读', () => {
+  const 索引块 = (内容: string) => [{ type: 'context/injected', content: `[context:memory-index]\n${内容}` }]
+
+  it('带来源标与类型·年龄的常规行 ⇒ 只取 key', () => {
+    expect(索引列出的keys(索引块('- [auto] use-strict（project·3 天前）\n- [model] 别的（user）')))
+      .toEqual(['use-strict', '别的'])
+  })
+
+  it('manual 不打来源标 ⇒ 也认（`- key（project）`）', () => {
+    expect(索引列出的keys(索引块('- release-passphrase（project）'))).toEqual(['release-passphrase'])
+  })
+
+  it('★ 首行「记忆索引（共 N 条…）」与尾行「…还有 N 条…」都不是 key', () => {
+    // 尾行确实是 `…还有 12 条更早的未列出（用记忆检索工具按关键词查）`：括号、数字都有，
+    // 只有「行首必须是 `- `」这一条能把它挡掉。挡不住的话期望注入 会被一个假 key 顶掉。
+    expect(索引列出的keys(索引块('记忆索引（共 2 条，最近的在前）：\n- a（project）\n…还有 12 条更早的未列出（用记忆检索工具按关键词查）')))
+      .toEqual(['a'])
+  })
+
+  it('★ 只读索引块：同一个 content 里的正文块（`[context:memory]`）不算进来', () => {
+    // 两种块同属 `context/injected`，段落切分错了就会把正文行读成索引 key。
+    // 顺序取**真实现的那个**：`memory-context-parts.ts` 先推索引、后推正文（块去重靠前缀关系），
+    // 所以索引块后面跟着正文块 —— 段边界写错（贪婪到末尾）时这条才红。
+    const 事件s = [{
+      type: 'context/injected',
+      content: '[context:memory-index]\n- use-strict（project）\n\n[context:memory]\n- deploy-codeword: 暗号是青苔七号（3 天前记录）',
+    }]
+    expect(索引列出的keys(事件s)).toEqual(['use-strict'])
+    // 反向也要成立：正文解析器不能把索引行当正文（两条正则各钉一种格式）。
+    expect(注入的记忆keys(事件s)).toEqual(['deploy-codeword'])
+  })
+
+  it('没有索引块 ⇒ 空数组（不是 undefined：这一轮查过了，索引是空的）', () => {
+    expect(索引列出的keys([{ type: 'context/injected', content: '[context:date]\n当前日期：2026-11-12' }])).toEqual([])
+    expect(索引列出的keys([])).toEqual([])
+  })
+
+  it('★ 真渲染器的输出能读全（格式一漂这条就红）', () => {
+    // 直接喂 `renderMemoryIndex` 的产出，而不是手写行：这是唯一能钉住「渲染格式与解析器同源」的判据。
+    // 两条来源各一：`manual` 不打来源标、`auto` 打 `[auto] ` —— 两条分支都得认。
+    const 今天 = Date.parse('2026-11-12T00:00:00.000Z')
+    const 事实 = (key: string, source: string): MemoryFact => ({
+      key, content: `${key} 的正文`, seq: 1, ts: new Date(今天 - 3 * 86400_000).toISOString(),
+      memoryType: 'project', confidence: 0.9, source,
+    }) as MemoryFact
+    const 文本 = renderMemoryIndex([事实('a', 'manual'), 事实('b', 'auto')], { now: 今天 })
+    expect(文本).toContain('- [auto] ')
+    expect(索引列出的keys(索引块(文本))).toEqual(['a', 'b'])
+  })
+})
+
 describe('判分辨力：两组都不过时，分「用例坏」与「召回器没选中」', () => {
   const 面 = (开组注入: string[], 期望注入?: string, 关组注入: string[] = []) => ({
     开组注入, 关组注入, ...(期望注入 !== undefined ? { 期望注入 } : {}),
@@ -202,6 +263,51 @@ describe('判分辨力：关组不该注入任何记忆', () => {
 
   it('关组注入为空 ⇒ 正常判定（这条对照钉住「别把空数组当失效」）', () => {
     expect(判分辨力(true, false, false, { 开组注入: ['a'], 关组注入: [] }).分辨力).toBe('有')
+  })
+})
+
+/**
+ * 「靠索引」与「索引给了但没取用」—— 2026-11-12 实测逼出来的两种读数。
+ *
+ * 起因是 `eval/suites/memory-index` 那批用例：词法零命中 ⇒ 正文块根本不 push，开组能注进去的
+ * 只有常驻索引。于是报告会出现「开过 / 关失败 ⇒ 有」+「注入：开组 无」+「注入确实在起作用」
+ * 三行自相矛盾；而真·两组都不过那时被记成 `漏召回`（处置「换选择者」），可**索引本身就是选择者**。
+ */
+describe('判分辨力：常驻索引算不算「起作用」要分开读', () => {
+  const 面 = (开组注入: string[], 期望注入?: string, 开组索引?: string[]) => ({
+    开组注入,
+    关组注入: [],
+    ...(开组索引 !== undefined ? { 开组索引 } : {}),
+    ...(期望注入 !== undefined ? { 期望注入 } : {}),
+  })
+
+  it('★ 正文一条没注入、索引里列着那条 ⇒ 仍然「有」，但说明要指向索引', () => {
+    const 判 = 判分辨力(true, false, false, 面([], 'use-strict', ['use-strict', '别的']))
+    expect(判.分辨力).toBe('有')
+    expect(判.说明).toContain('索引')
+    // 「注入确实在起作用」是**正文块**的说法；这里正文一条都没有，套那句就是假账。
+    expect(判.说明).not.toContain('注入确实在起作用')
+  })
+
+  it('对照：正文注入了同一条 ⇒ 说明回到「注入确实在起作用」（不能都归给索引）', () => {
+    const 判 = 判分辨力(true, false, false, 面(['use-strict'], 'use-strict', ['use-strict']))
+    expect(判.分辨力).toBe('有')
+    expect(判.说明).toContain('注入确实在起作用')
+  })
+
+  it('★ 索引里列着、两组都不过 ⇒ 未取用（不是漏召回：选择者已经给了 key 清单）', () => {
+    const 判 = 判分辨力(false, false, false, 面([], 'use-strict', ['use-strict']))
+    expect(判.分辨力).toBe('未取用')
+    expect(判.说明).toContain('索引')
+    expect(判.说明).not.toContain('召回器没选中')
+  })
+
+  it('★ 索引里**没有**那条 ⇒ 仍判漏召回（不能因为「有索引字段」就推给模型）', () => {
+    expect(判分辨力(false, false, false, 面([], 'use-strict', ['别的key'])).分辨力).toBe('漏召回')
+  })
+
+  it('索引读数缺省（老日志没有 memory-index 块）⇒ 退回旧说明，不当成「索引是空的」', () => {
+    expect(判分辨力(true, false, false, 面([], 'use-strict')).说明).toContain('注入确实在起作用')
   })
 })
 
@@ -297,15 +403,23 @@ describe('汇总消融：漏召回与开关失效的退出码归属', () => {
     expect(汇总消融(['有', '开关失效']).退出码).toBe(1)
   })
 
-  it('七种形态两两互不相同（塌任何一个都说明判定丢了维度）', () => {
-    const 七种 = 汇总消融(['有', '无', '坏', '反向', '污染', '漏召回', '开关失效'])
-    expect(七种.有效).toBe(1)
-    expect(七种.坏).toBe(1)
-    expect(七种.反向).toBe(1)
-    expect(七种.污染).toBe(1)
-    expect(七种.漏召回).toBe(1)
-    expect(七种.开关失效).toBe(1)
-    expect(七种.总).toBe(7)
+  it('★ 有未取用 ⇒ 退出码**不进 1**（同漏召回：是读数，不是「用例要修」）', () => {
+    const 汇 = 汇总消融(['有', '未取用'])
+    expect(汇.未取用).toBe(1)
+    expect(汇.有效).toBe(1)
+    expect(汇.退出码).toBe(0)
+  })
+
+  it('八种形态两两互不相同（塌任何一个都说明判定丢了维度）', () => {
+    const 八种 = 汇总消融(['有', '无', '坏', '反向', '污染', '漏召回', '未取用', '开关失效'])
+    expect(八种.有效).toBe(1)
+    expect(八种.坏).toBe(1)
+    expect(八种.反向).toBe(1)
+    expect(八种.污染).toBe(1)
+    expect(八种.漏召回).toBe(1)
+    expect(八种.未取用).toBe(1)
+    expect(八种.开关失效).toBe(1)
+    expect(八种.总).toBe(8)
   })
 })
 
@@ -328,6 +442,20 @@ describe('结论：新形态各说各的，别互相盖掉', () => {
     const 话 = 结论(汇总消融(['有', '漏召回']))
     expect(话).toContain('召回器没选中')
     expect(话).toContain('1/2')
+  })
+
+  it('★ 全是未取用 ⇒ 说「模型没顺着目录走」，不说「召回器没选中」，也不说「先修用例」', () => {
+    const 话 = 结论(汇总消融(['未取用', '未取用']))
+    expect(话).toContain('索引')
+    expect(话).toContain('没顺着目录')
+    expect(话).not.toContain('召回器没选中')
+    expect(话).not.toContain('先修用例')
+  })
+
+  it('★ 漏召回与未取用同批出现 ⇒ 两句话都在（处置方向相反，不许合成一条）', () => {
+    const 话 = 结论(汇总消融(['漏召回', '未取用']))
+    expect(话).toContain('召回器没选中')
+    expect(话).toContain('没顺着目录')
   })
 })
 
@@ -378,6 +506,36 @@ describe('拼注入面：缺账不许冒充「一条都没注入」', () => {
     expect(判分辨力(false, false, false, 拼注入面(有账([]), 有账([]), { 期望注入: 'release-passphrase' })).分辨力)
       .toBe('漏召回')
     expect(判分辨力(false, false, false, 拼注入面(有账([]), 有账([]), {})).分辨力).toBe('坏')
+  })
+
+  it('★ 索引读数接上 ⇒ 同一条用例从「漏召回」改判「未取用」（处置方向整个反过来）', () => {
+    // 同一批数据（两组都不过、正文一条没注入、期望 key = use-strict），唯一的差别是
+    // **日志里有没有读到索引**。索引里列着它 ⇒ 选择者已经给了 key 清单，处置是「查模型为什么没去取」；
+    // 没读到索引（老日志）⇒ 只能按「召回器没选中」说。
+    const 带索引 = 拼注入面({ 注入的记忆: [], 索引列出的keys: ['use-strict'] }, 有账([]), { 期望注入: 'use-strict' })
+    expect(判分辨力(false, false, false, 带索引).分辨力).toBe('未取用')
+    const 无索引 = 拼注入面(有账([]), 有账([]), { 期望注入: 'use-strict' })
+    expect(判分辨力(false, false, false, 无索引).分辨力).toBe('漏召回')
+  })
+})
+
+describe('拼注入面：索引读数（常驻目录）', () => {
+  it('给了就带上，保持原顺序', () => {
+    expect(拼注入面({ 注入的记忆: [], 索引列出的keys: ['a', 'b'] }, { 注入的记忆: [] }, {}))
+      .toEqual({ 开组注入: [], 关组注入: [], 开组索引: ['a', 'b'] })
+  })
+
+  it('★ 没给就**不带这个字段**（老日志 / 没读到 ⇒ 判定退回旧说明，不冒充「索引是空的」）', () => {
+    expect('开组索引' in 拼注入面({ 注入的记忆: [] }, { 注入的记忆: [] }, {})!).toBe(false)
+  })
+
+  it('空数组 ≠ undefined：查过了、索引里一条都没有，要照实传', () => {
+    expect(拼注入面({ 注入的记忆: [], 索引列出的keys: [] }, { 注入的记忆: [] }, {}))
+      .toEqual({ 开组注入: [], 关组注入: [], 开组索引: [] })
+  })
+
+  it('★ 开组没账 ⇒ 整块 undefined（索引再全也不救：判定要的是两组都有账）', () => {
+    expect(拼注入面({ 索引列出的keys: ['a'] }, { 注入的记忆: [] }, {})).toBeUndefined()
   })
 })
 
