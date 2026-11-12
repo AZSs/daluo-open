@@ -63,7 +63,7 @@
 ## 开发规范
 
 - **TDD**：测试先行，先写测试后写实现。
-- **spec 先行 + 同 commit 同步**：改架构/选型前先落 `spec/`，改完**同一次 commit** 更新 spec——不许 spec 与代码分叉（sirius-base 教训：spec 行数标注失真，spec 与代码分头提交）。
+- **spec 先行 + 同 commit 同步**：改架构/选型前先落 `spec/`，改完**同一次 commit** 更新 spec——不许 spec 与代码分叉（sirius-base 教训：spec 行数标注失真，spec 与代码分头提交）。**枚举/清单不复述**：扩展名表、验证命令模式表这类常量，spec 只点符号名（`DOC_EXTENSIONS` / `DEFAULT_VERIFY_PATTERNS`），清单以代码为准——复述过的枚举必然漂（2026-11-11 实测：`a2-plan-goal.md` 的模式表漏了 `node --test` 与 `verify: true`，没有任何闸能抓到）。
 - **typecheck 零容忍**：`npm run typecheck` 必须 0 错误。**它是唯一入口**（→ `scripts/typecheck.ts`：跨进程锁 + 共享 `node_modules/.cache/tsbuildinfo`）——手敲 `tsc` 绕过锁，两条并发会把 buildinfo 交错写坏（下一轮增量反而更慢），而没有任何一层会报。`check:entries` 闸盯着这句话别写回去。
 - **test 全绿才提交**：vitest 全绿才允许 commit。
 - **pre-commit 强制**：`npm run check`（typecheck + 全套静态闸 + vitest）用 git pre-commit hook 强制执行——不许像 sirius-base 靠手动（手动会失守）。
