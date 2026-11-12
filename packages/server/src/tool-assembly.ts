@@ -46,7 +46,7 @@ import {
 } from '@daluo/core/internal'
 import { createComputerUseForWorkspace, type ComputerUseAssembly } from '@daluo/computer-use'
 import { createLspAssemblyForEnv } from '@daluo/lsp'
-import { forgetTool, recallTool, rememberTool, restoreMemoryStores, type MemoryStores } from '@daluo/memory'
+import { createOllamaEmbedder, createSemanticRecall, forgetTool, recallTool, rememberTool, restoreMemoryStores, type MemoryStores, type SemanticRecallLayer, type SemanticRecallProvider } from '@daluo/memory'
 import { createTerminalTool } from '@daluo/terminal'
 import { json } from './http-primitives.ts'
 import type { DaluoServerOptions } from './server.ts'
@@ -118,6 +118,28 @@ export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
    */
   let decisionAssembly: Promise<DecisionAssembly> | undefined
   let decisionRoot: string | undefined
+  /**
+   * 语义召回层（第 3 刀）的**进程级缓存**。
+   *
+   * 为什么需要它：`buildTools()` 每请求调一次 ⇒ `restoreMemoryStores()` 每请求重建 store。
+   * MemoryLog 与授权账本**必须**每次重读（撤销要立刻生效、记忆要追平别的进程），但向量索引
+   * 是**贵的**（122 条约 8 次 embed 往返）：每请求从零建 ⇒ 索引永远建不完 ⇒ 这个面永远走词法。
+   *
+   * 只缓存索引是安全的：它按**内容**寻址（key → 正文 → 向量），与 root 无关，切根时正文变了
+   * `缺哪些()` 会逐条重建，不需要整体丢弃（与 `toolsAssembly` 那种「切根必弃」的资源不同类）。
+   *
+   * 对齐参考实现：codex 的 `AgentsMdManager` 也是长驻快照 + 只在边界 refresh；CC 与 Tianshu
+   * 每轮重读是因为它们**没有索引**（重读的是 md/jsonl，便宜）。
+   */
+  const 语义层们: { projects?: SemanticRecallLayer; global?: SemanticRecallLayer } = {}
+  const semanticRecallProvider: SemanticRecallProvider = (scope) => {
+    if (process.env.DALUO_SEMANTIC_RECALL !== '1') return undefined
+    const 已有 = 语义层们[scope]
+    if (已有 !== undefined) return 已有
+    const 新 = createSemanticRecall({ embed: createOllamaEmbedder() })
+    语义层们[scope] = 新
+    return 新
+  }
   async function buildTools(): Promise<{ tools: readonly Tool[]; memory?: MemoryStores; probe?: DiagnosticsProbeFn; sessionIndex?: SessionIndex }> {
     if (deps.opts.tools) return { tools: deps.opts.tools } // 宿主显式注入 → 不覆盖
     toolsAssembly ??= assembleTools({
@@ -131,7 +153,7 @@ export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
     cuaAssembly ??= createComputerUseForWorkspace({ cwd: deps.root(), env: process.env })
     // memory（第 5 刀拆出 core）：store 在这里恢复（projects + global 两个 scope——HTTP 入口
     // 曾漏 global 导致 recall 少一半，这条教训跟着搬）。enableMemory=false ⇒ 不挂不透出。
-    const memoryPromise = enableMemory ? restoreMemoryStores(deps.root()) : undefined
+    const memoryPromise = enableMemory ? restoreMemoryStores(deps.root(), semanticRecallProvider) : undefined
     const [assembly, cua, memory] = await Promise.all([toolsAssembly, cuaAssembly, memoryPromise])
     // terminal 工具已拆出 core（第 3 刀）：agent 面常驻，这里同 cli 的 setupSession 一样补上。
     return {

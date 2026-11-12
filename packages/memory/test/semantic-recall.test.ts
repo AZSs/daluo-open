@@ -1,11 +1,14 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { AUTHORIZATION_SETTING_KEY, globalSettingsFile } from '@daluo/core/internal'
+
 import { MemoryLog, USER_ORIGIN } from '../src/memory.ts'
+import { restoreMemoryStores, type SemanticRecallProvider } from '../src/restore.ts'
 import { createSemanticRecall } from '../src/semantic-recall.ts'
-import type { Vectorizer } from '../src/semantic-recall.ts'
+import type { SemanticRecallLayer, Vectorizer } from '../src/semantic-recall.ts'
 
 /**
  * 语义召回层（第 3 刀）：同步 `rank` + 异步 `prefetch` 的分工、失败冷却、索引重建，
@@ -144,5 +147,59 @@ describe('接进 MemoryLog：过滤语义不漂移', () => {
     expect(log.recallRanked('乙').map((f) => f.key)).not.toContain('b')
     // 显式 includeHistory 才看得到历史
     expect(log.recallRanked('乙', undefined, true).map((f) => f.key)).toContain('b')
+  })
+})
+
+describe('装配点：只缓存索引、不缓存 store（server 面修复的边界判据）', () => {
+  it('★ 同一个 provider ⇒ 索引跨请求存活；但授权账本每次重读（撤销立刻生效）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-semantic-wire-'))
+    dirs.push(dir)
+    const 旧 = process.env.XDG_CONFIG_HOME
+    process.env.XDG_CONFIG_HOME = join(dir, 'config')
+    try {
+      await mkdir(join(dir, 'config'), { recursive: true })
+      const settingsFile = globalSettingsFile()
+      // 守卫：写到临时目录之外就当场炸（沿用 authorization.test.ts 那条防事故的断言）
+      expect(settingsFile.startsWith(dir), `设置文件必须落在临时目录里，实际：${settingsFile}`).toBe(true)
+
+      // 模拟 server 侧的「按进程缓存一层」——这就是 tool-assembly.ts 里那份 provider 的形状
+      const 层池: { projects?: SemanticRecallLayer; global?: SemanticRecallLayer } = {}
+      const provider: SemanticRecallProvider = (scope) => {
+        const 已有 = 层池[scope]
+        if (已有 !== undefined) return 已有
+        const 新 = createSemanticRecall({ embed: 假向量器({ 甲记忆: [1, 0], 乙记忆: [0, 1], 问: [0.9, 0.1] }) })
+        层池[scope] = 新
+        return 新
+      }
+
+      // 第一个请求
+      const 一 = await restoreMemoryStores(dir, provider)
+      await 一.projects.remember({ key: 'a', content: '甲记忆', origin: USER_ORIGIN })
+      await 一.projects.remember({ key: 'b', content: '乙记忆', origin: USER_ORIGIN })
+      一.projects.prefetchRecall('问')
+      await 等(() => 层池.projects?.status().ready === true, '索引就绪')
+
+      // 第二个请求：新 MemoryLog，同一份索引
+      const 二 = await restoreMemoryStores(dir, provider)
+      expect(二.projects).not.toBe(一.projects) // store 每次都重建（新鲜度靠它）
+      // 没有重新预取就能直接出语义序 ⇒ 索引真的活过了请求边界。
+      // 若 provider 每次新建层（= 修复前的行为），这里会退回词法，「问」与两条正文零重叠 ⇒ []
+      expect(二.projects.recallRanked('问').map((f) => f.key)).toEqual(['a', 'b'])
+
+      // 授权必须**每次重读**：这是「不能连 MemoryLog 一起缓存」的理由的可执行版本
+      await writeFile(settingsFile, JSON.stringify({
+        version: 1,
+        values: {
+          [AUTHORIZATION_SETTING_KEY]: {
+            [`memory:project:${dir}`]: { decision: 'deny', at: '2026-11-12T00:00:00.000Z', scope: 'persistent', source: { kind: 'cli' }, reason: '撤销' },
+          },
+        },
+      }))
+      const 三 = await restoreMemoryStores(dir, provider)
+      expect(三.authorization?.('projects').allowed).toBe(false)
+    } finally {
+      if (旧 === undefined) delete process.env.XDG_CONFIG_HOME
+      else process.env.XDG_CONFIG_HOME = 旧
+    }
   })
 })

@@ -38,7 +38,7 @@ export type { PersonaFilter } from './memory.ts'
 export { memoryAccessFrom, memoryGrantTargetFor, memoryTarget, memoryAccess, setMemoryAuthorization, legacyMemoryLedger, MEMORY_GRANTS_SETTING_KEY, type MemoryGrantTarget, type MemoryAccess } from './authorization.ts'
 
 // —— 装配入口（载体用）——
-export { restoreMemoryStores } from './restore.ts'
+export { restoreMemoryStores, type SemanticRecallProvider } from './restore.ts'
 export { autoExtractBoundary, type AutoExtractContext } from './boundary.ts'
 
 // —— 语义召回（第 3 刀；缺省关，`DALUO_SEMANTIC_RECALL=1` 由 restore 挂上）——
