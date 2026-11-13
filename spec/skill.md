@@ -51,6 +51,11 @@ dsh 同款（`SkillCandidate` vs `SkillDefinition`）。**收益不在省 IO**�
 `pmf-*` / `popo-*` / `web-search-codemaker` 静默消失，看上去还像「按相关性筛过了」。
 留 400 的余量给块前缀、换行与尾巴那句。11 个技能 ≈ 2312 字符 ⇒ 余量约 1600（再 5–6 个就撞线）。
 
+**真撞线的正确方向是收窄发现面，不是抬预算**（抬了就是拿「模型能不能看全」换「每轮多付 token」）。
+两个收窄口：进程级 `DALUO_SKILL_USER=0`（摘掉用户级根）、请求级档声明 `skills: [a]`
+（`spec/agent-profiles.md` 的「技能面必须三个出口一起收」——listing / 工具 description / 加载面
+一起收，只收 listing 是假绿）。
+
 ### 4. 目录形态与 frontmatter 解析
 
 - **单一形态** `<name>/SKILL.md`，不递归（claudecode 只认大写 `SKILL.md`；dsh 另支持扁平 `.md`；sirius 递归任意深度——daluo 取最窄，形态多则歧义多）。

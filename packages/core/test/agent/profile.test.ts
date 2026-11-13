@@ -12,7 +12,8 @@ import {
   profileSubagentRoles,
   resolveAgentProfile,
 } from '../../src/agent/profile.ts'
-import { narrowMcpTools, narrowTools } from '../../src/agent/profile-tools.ts'
+import { narrowMcpTools, narrowSkills, narrowTools } from '../../src/agent/profile-tools.ts'
+import type { SkillCandidate } from '../../src/skill/provider.ts'
 import { agentProfileRoots, 用户级档目录开着, type AgentProfileRoot } from '../../src/agent/profile-roots.ts'
 
 /**
@@ -67,15 +68,17 @@ describe('parseAgentProfile（纯函数）', () => {
     expect(() => parseAgentProfile('x', 档文本('', 'x'.repeat(70 * 1024)))).toThrow(/字节上限/)
   })
 
-  it('★ `subagents: []` / `mcp: []` 是**合法**的「显式挑零个」（与 `tools: []` 不同：后者是写错）', () => {
-    // 省略 ⇒ 字段不存在（调用方继承进程级 / 全挂）
+  it('★ `subagents: []` / `mcp: []` / `skills: []` 是**合法**的「显式挑零个」（与 `tools: []` 不同：后者是写错）', () => {
+    // 省略 ⇒ 字段不存在（调用方继承进程级 / 全挂 / 全量技能）
     const 省略 = parseAgentProfile('x', 档文本('tools: [read]', 'x'))
     expect(省略.subagents).toBeUndefined()
     expect(省略.mcp).toBeUndefined()
+    expect('skills' in 省略, '技能面：省略 = 不收窄').toBe(false)
     // [] ⇒ 字段存在且为空（调用方按「清空」处理；不许被当成「没声明」而回落）
-    const 清空 = parseAgentProfile('x', 档文本('tools: [read]\nsubagents: []\nmcp: []', 'x'))
+    const 清空 = parseAgentProfile('x', 档文本('tools: [read]\nsubagents: []\nmcp: []\nskills: []', 'x'))
     expect(清空.subagents).toEqual([])
     expect(清空.mcp, '「一个 MCP 工具都不挂」是最省的一档，不是写错').toEqual([])
+    expect(清空.skills, '「这个档没有技能面」同理').toEqual([])
     // tools 的 [] 仍然是错：空工具面对一个 agent 没有意义
     expect(() => parseAgentProfile('x', 档文本('tools: []'))).toThrow(/tools 声明了但没有有效值/)
   })
@@ -223,6 +226,34 @@ describe('narrowMcpTools（MCP server 子集）', () => {
   it('要的 server 没在 env 声明 ⇒ 抛（并列出已声明的）', () => {
     expect(() => narrowMcpTools(parseAgentProfile('x', 档文本('mcp: [ghost]')), 目录, serverNames))
       .toThrow(/没有在 DALUO_MCP_SERVERS 声明的 server：ghost（已声明：a、a__b、c）/)
+  })
+})
+
+describe('narrowSkills（技能发现面）', () => {
+  const 候选 = (...names: string[]): SkillCandidate[] =>
+    names.map((name) => ({ name, description: `${name} 的描述`, provider: 'p', source: 's' }))
+
+  it('★ 三态：省略 ⇒ 原样；`[]` ⇒ 空（这个档没有技能面）；数组 ⇒ 只留名单内（顺序按发现结果，不按档里写的顺序）', () => {
+    const 全部 = 候选('a', 'b', 'c')
+    expect(narrowSkills(parseAgentProfile('x', 档文本('tools: [read]')), 全部).map((c) => c.name))
+      .toEqual(['a', 'b', 'c'])
+    expect(narrowSkills(parseAgentProfile('x', 档文本('skills: []')), 全部)).toEqual([])
+    expect(narrowSkills(parseAgentProfile('x', 档文本('skills: [c, a]')), 全部).map((c) => c.name))
+      .toEqual(['a', 'c'])
+  })
+
+  it('★ 点名了发现不到的技能 ⇒ 抛，且把**两种成因**都说出来（名字写错 / 那个根这次没读）', () => {
+    expect(() => narrowSkills(parseAgentProfile('triage', 档文本('skills: [a, ghost]')), 候选('a', 'b')))
+      .toThrow(/agent 档 triage 的 skills 里有本次发现不到的技能：ghost（发现到：a、b）/)
+    expect(() => narrowSkills(parseAgentProfile('triage', 档文本('skills: [a, ghost]')), 候选('a', 'b')))
+      .toThrow(/DALUO_SKILL_USER=0/)
+  })
+
+  it('一个技能都没发现时：点名与 `[]` 是两件事（前者是配置矛盾，后者是「就是不要」）', () => {
+    expect(() => narrowSkills(parseAgentProfile('triage', 档文本('skills: [a]')), []))
+      .toThrow(/发现到：无 —— 这个服务没有配置任何技能根/)
+    expect(narrowSkills(parseAgentProfile('triage', 档文本('skills: []')), []), '显式挑零个不算错').toEqual([])
+    expect(narrowSkills(parseAgentProfile('triage', 档文本('tools: [read]')), []), '省略也不报错').toEqual([])
   })
 })
 

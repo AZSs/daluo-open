@@ -35,7 +35,7 @@ interface Handle {
   readonly cookie: string
   readonly dir: string
   /** 每次 LLM 调用的请求体（按调用顺序）。 */
-  readonly 请求体: { model?: string; messages?: { role: string; content: unknown }[]; tools?: { function?: { name?: string; parameters?: unknown } }[] }[]
+  readonly 请求体: { model?: string; messages?: { role: string; content: unknown }[]; tools?: { function?: { name?: string; description?: string; parameters?: unknown } }[] }[]
   readonly close: () => Promise<void>
   /** 这一轮用过的工具名（第 i 次调用）。 */
   readonly 工具名: (i: number) => string[]
@@ -51,6 +51,14 @@ interface 起服务选项 {
   readonly cwd?: string
   /** 临时 HOME（缺省 = 工作根）：用户级档/全局设置都落在这里，不隔离就会读到真实机器上的档。 */
   readonly home?: string
+  /**
+   * 技能根里的技能名（在 `<cwd>/skills-extra` 下按 `<name>/SKILL.md` 建）。
+   *
+   * 走 `skillRoots`（**额外根，排在四个默认根之前**）而不是项目内的 `.daluo/skills`：判据要看的是
+   * 「档能不能把发现面收窄」，发现根是哪一条不影响语义，但显式根让 `DALUO_SKILL_USER` 之类的
+   * 家目录默认根一条都进不来（临时 HOME 里本来也没有）。
+   */
+  readonly 技能名?: readonly string[]
 }
 
 async function 起服务(opts: 起服务选项 = {}): Promise<Handle> {
@@ -83,11 +91,19 @@ async function 起服务(opts: 起服务选项 = {}): Promise<Handle> {
     )
   }) as unknown as typeof fetch
   const llm = new LlmClient({ baseUrl: 'https://gw.test/v1', apiKey: 'sk-host', model: 'm-host' }, fetchImpl)
+  const 技能根 = join(dir, 'skills-extra')
+  if (opts.技能名 !== undefined) {
+    for (const name of opts.技能名) {
+      await mkdir(join(技能根, name), { recursive: true })
+      await writeFile(join(技能根, name, 'SKILL.md'), `---\nname: ${name}\ndescription: ${name} 的描述\n---\n${name} 正文\n`)
+    }
+  }
   const server = createDaluoServer({
     llm,
     cwd: dir,
     configHome: join(dir, 'cfg'),
     guardian: false,
+    ...(opts.技能名 !== undefined ? { skillRoots: [{ dir: 技能根, source: 'test' }] } : {}),
     ...(opts.subagentRoles !== undefined ? { subagentRoles: opts.subagentRoles } : {}),
     ...(opts.env !== undefined ? { env: opts.env } : {}),
   })
@@ -129,6 +145,36 @@ async function 请求(h: Handle, path: string, body: unknown): Promise<{ status:
 }
 
 const 全文 = (i: number, h: Handle): string => JSON.stringify(h.请求体[i]?.messages ?? [])
+
+/**
+ * `[context:skill]` 块里列出的技能名（**listing 的观测面**）。
+ *
+ * 按行找：块头之后每一行形如 `- <name>: <描述>`。收到第一条不符合的为止（不跨块扫——否则会把
+ * 别的 context 块里的 `- ` 行也算进来）。
+ */
+const 技能清单 = (i: number, h: Handle): string[] => {
+  const 行 = 全文(i, h).split('\\n')
+  const 起 = 行.findIndex((l) => l.includes('[context:skill]'))
+  if (起 < 0) return []
+  const out: string[] = []
+  for (const l of 行.slice(起 + 1)) {
+    const m = /^- ([A-Za-z0-9_.-]+): /.exec(l)
+    if (m !== null) {
+      out.push(m[1]!)
+      continue
+    }
+    if (out.length > 0) break
+  }
+  return out
+}
+
+/** `skill` 工具 **description** 里「可用技能：…」那一串（技能面的第二个出口）。 */
+const 技能描述名 = (i: number, h: Handle): string[] => {
+  const t = (h.请求体[i]?.tools ?? []).find((x) => x.function?.name === 'skill')
+  const d = String(t?.function?.description ?? '')
+  const m = /可用技能：([^。]*)。/.exec(d)
+  return m === null ? [] : m[1]!.split(',').map((s) => s.trim()).filter((s) => s !== '')
+}
 
 /** 数**真进程**（不看日志/不看装配实例数）：命令行里含这个唯一标记的进程有几条。 */
 function 数进程(标记: string): number {
@@ -453,6 +499,79 @@ describe('/chat 的 agentProfile', () => {
       expect(超错).toContain('字节上限')
       expect(超错).not.toContain(h.dir)
       expect(h.请求体.length, '坏档不该付一次 LLM 调用').toBe(0)
+    } finally {
+      await h.close()
+    }
+  })
+
+  /**
+   * **档的技能白名单**（`spec/agent-profiles.md` 的 `skills`，2026-11-13 补）。
+   *
+   * 三个出口各有判据、互相替代不了：listing（`[context:skill]` 条数**精确等于**名单长度，不是 ≤）、
+   * 工具 description（集合精确等于名单）、加载面（名单外 ⇒ 工具报错；这一面靠 core 单测，见
+   * `core/test/agent/skill-tool.test.ts`——让模型真去调太绕）。
+   */
+  it('★ 档的 skills 收技能面：listing 条数与工具 description 集合都精确等于名单（省略时逐个都在）', async () => {
+    const h = await 起服务({
+      技能名: ['sk-a', 'sk-b', 'sk-c'],
+      档文件: [
+        // 同时收窄工具面与技能面——这是真实形态（「只读 + 只认一个技能」），也钉住 `skill` 是
+        // 工厂工具这件事：`tools` 白名单会挡掉它，除非按档声明的技能面放行。
+        档('tools: [read_file]\nskills: [sk-a]', '只认一个', 'narrow'),
+        档('', '全量', 'wide'),
+      ],
+    })
+    try {
+      // 阳性前提：不声明 skills 的档看见全部三个（否则下面「只看见一个」可能只是技能压根没被发现）
+      await 请求(h, '/chat', { prompt: 'a', agentProfile: 'wide' })
+      expect(技能清单(0, h), '省略 = 全量，三条都要在').toEqual(['sk-a', 'sk-b', 'sk-c'])
+      expect(技能描述名(0, h), '技能面的 description 与 listing 同源').toEqual(['sk-a', 'sk-b', 'sk-c'])
+
+      const 收窄前 = h.请求体.length
+      await 请求(h, '/chat', { prompt: 'b', agentProfile: 'narrow' })
+      expect(h.工具名(收窄前), '工具面收窄到 read_file，但 skill 仍要在（否则 skills 白名单静默作废）')
+        .toEqual(['read_file', 'skill'])
+      expect(技能清单(收窄前, h), 'listing 只列名单内，**精确等于**（不是"最多一个"）').toEqual(['sk-a'])
+      expect(技能描述名(收窄前, h), '工具 description 也收（只收 listing 会是假绿）').toEqual(['sk-a'])
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('★ `skills: []` ⇒ 这一轮**没有 skill 工具**（对齐 `mcp: []` 的「资源在、模型面为空」）', async () => {
+    const h = await 起服务({
+      技能名: ['sk-a', 'sk-b'],
+      档文件: [
+        档('tools: [read_file]\nskills: []', '不要技能面', 'none'),
+        档('', '全量', 'wide'),
+      ],
+    })
+    try {
+      await 请求(h, '/chat', { prompt: 'a', agentProfile: 'wide' })
+      expect(h.工具名(0), '阳性前提：不声明时 skill 工具在').toContain('skill')
+      const 前 = h.请求体.length
+      await 请求(h, '/chat', { prompt: 'b', agentProfile: 'none' })
+      expect(h.工具名(前), '`skills: []` ⇒ 工具不注册（也不按档放行）').not.toContain('skill')
+      expect(技能清单(前, h), 'listing 也不注入').toEqual([])
+      expect(全文(前, h), '整个块都不该出现').not.toContain('[context:skill]')
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('★ 档里 skills 点了发现不到的技能 ⇒ 400 且**零 LLM 调用**（消息说清两种成因）', async () => {
+    const h = await 起服务({
+      技能名: ['sk-a'],
+      档文件: [档('tools: [read_file]\nskills: [sk-a, sk-ghost]', 'x', 'typo')],
+    })
+    try {
+      const res = await 请求(h, '/chat', { prompt: 'a', agentProfile: 'typo' })
+      expect(res.status, res.text).toBe(400)
+      const 错 = String(res.json.error)
+      expect(错, '要点名写错的那个').toContain('sk-ghost')
+      expect(错, '要给出实际发现到的（否则只能靠猜）').toContain('发现到：sk-a')
+      expect(错, '还要提示"根没读"这种成因——它和名字写错表现一样').toContain('DALUO_SKILL_USER=0')
+      expect(h.请求体.length, '拒在装配前，不付一次 LLM 调用').toBe(0)
     } finally {
       await h.close()
     }

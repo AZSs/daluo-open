@@ -26,6 +26,7 @@
  * model: deepseek-flash
  * tools: [read, grep, bash]      # 或 `[a, b]` / 逗号分隔 / 块式列表
  * mcp: [codegraph]               # 只按名引用 env 里已声明的 server，不内联配置
+ * skills: [analyse-codegen-bug]  # 只按名引用**已发现**的技能（配 `[]` = 这个档没有技能面）
  * subagents: [evidence-log, evidence-spec]
  * ---
  * 你是根因分析 agent。先取证再下结论……
@@ -37,8 +38,8 @@
  * **未知 frontmatter 键一律抛**（与技能那边「未知键忽略」**有意不同**）：档影响工具面，
  * 把 `tools:` 拼成 `tool:` 就会静默地「不收窄」——那是安全面失效，必须响。
  *
- * 这里只管「档文件长什么样、从哪来」；**按档收窄工具面**（`narrowTools` / `narrowMcpTools`）在
- * `profile-tools.ts`——那是消费档的一步，与解析/加载是两件事。
+ * 这里只管「档文件长什么样、从哪来」；**按档收窄工具面/技能面**（`narrowTools` / `narrowMcpTools` /
+ * `narrowSkills`）在 `profile-tools.ts`——那是消费档的一步，与解析/加载是两件事。
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -51,7 +52,7 @@ import { splitFrontmatter, type FrontmatterValue } from '../skill/fs-provider.ts
 export const MAX_AGENT_PROFILE_BYTES = 64 * 1024
 
 /** 认识的 frontmatter 键（其余**抛**，见文件头「未知键」注）。 */
-const 已知键 = ['description', 'model', 'tools', 'mcp', 'subagents'] as const
+const 已知键 = ['description', 'model', 'tools', 'mcp', 'skills', 'subagents'] as const
 
 export interface AgentProfile {
   /** 档名 = 文件名去 `.md`（请求里 `agentProfile` 用的就是它）。 */
@@ -73,6 +74,22 @@ export interface AgentProfile {
    * 但这个档的模型面里没有任何 `mcp__*` 工具）。「不挂任何 MCP」是最省的一档，不是写错。
    */
   mcp?: readonly string[]
+  /**
+   * 本档**可见的技能**（引用**已发现**的技能名；发现是每 run 一次、跟着工作区走）。
+   *
+   * 三态与 `subagents` 同形：**省略 = 全量**（逐字等同改动前）；**`[]` = 一个都不要**
+   * （skill 工具不注册、listing 不注入——对齐 `mcp: []` 的「资源在、模型面为空」）；
+   * **数组 = 只认这几个**。
+   *
+   * 为什么它属于档：「这个 agent 该知道哪些领域指令」和「它能用哪些工具」是同一层的事。
+   * 下游的真实形态就是每档 1–2 个技能（如测试 agent 复用分析 agent 的沙箱脚本），
+   * 而发现面是全量 11 个——不收窄就等于把它已有的白名单作废。
+   *
+   * **点名了不存在的技能 ⇒ 抛**（不静默取交集）：那种情况最常见的原因是「该技能的根这次没读」
+   * （`DALUO_SKILL_USER=0` 摘掉了用户级根、`DALUO_SKILL_ROOTS` 没配），静默取交集会让
+   * 「档少给了一个技能」永远查不出来。
+   */
+  skills?: readonly string[]
   /**
    * 本档可派的子代理角色（引用**其它档**的名字）：给「5 个取证子 agent」这类形态留的口。
    *
@@ -112,8 +129,8 @@ function listOf(
     .map((s) => s.trim())
     .filter((s) => s !== '')
   if (项.length === 0) {
-    // `subagents: []` / `mcp: []` 与 `tools: []` **不是一回事**：前两者是「显式挑零个」
-    // （不继承进程级角色 / 一个 MCP 工具都不挂），后者是写错了（空工具面没有意义）。
+    // `subagents: []` / `mcp: []` / `skills: []` 与 `tools: []` **不是一回事**：前三者是「显式挑零个」
+    // （不继承进程级角色 / 一个 MCP 工具都不挂 / 这个档没有技能面），后者是写错了（空工具面没有意义）。
     if (opts.允许空 === true) return []
     throw new Error(`agent 档 ${name}：${key} 声明了但没有有效值（空列表等于写错了，不是「没有」）`)
   }
@@ -140,6 +157,7 @@ export function parseAgentProfile(name: string, text: string, source = `<${name}
   const description = typeof data.description === 'string' ? data.description.trim() : undefined
   const tools = listOf(name, 'tools', data.tools)
   const mcp = listOf(name, 'mcp', data.mcp, { 允许空: true })
+  const skills = listOf(name, 'skills', data.skills, { 允许空: true })
   const subagents = listOf(name, 'subagents', data.subagents, { 允许空: true })
   return {
     name,
@@ -147,6 +165,7 @@ export function parseAgentProfile(name: string, text: string, source = `<${name}
     ...(model !== undefined ? { model } : {}),
     ...(tools !== undefined ? { tools } : {}),
     ...(mcp !== undefined ? { mcp } : {}),
+    ...(skills !== undefined ? { skills } : {}),
     ...(subagents !== undefined ? { subagents } : {}),
     prompt: body,
     source,

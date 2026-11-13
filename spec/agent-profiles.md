@@ -1,7 +1,7 @@
 # agent 装配档：请求只点名字，档内容由目录提供
 
 > 来源：外部产品接入清单第 2 条「请求级的 agent 装配选择」（2026-11-13）。用户裁定走
-> **A 方案**：请求里只带**档名**，档内容（persona / 模型 / 工具 / MCP 子集）放在项目目录的
+> **A 方案**：请求里只带**档名**，档内容（persona / 模型 / 工具 / MCP 子集 / 技能子集）放在项目目录的
 > 文件里。理由：产品侧接入方（如缺陷分析器）要的是「按 agent 类型走不同装配」，而不是
 > 把一套装配 JSON 从每个请求里塞进来——装配是产品资产，该跟项目一起版本化。
 >
@@ -30,6 +30,7 @@ description: 从缺陷单到根因（只读）
 model: cheap-classifier
 tools: [read_file, grep, bash]
 mcp: [jira]
+skills: [analyse-codegen-bug]
 subagents: [log-digger]
 ---
 你是根因分析 agent。只读，不改产物；每条结论要挂证据。
@@ -54,9 +55,9 @@ subagents: [log-digger]
   **`scope` 不许从 `source` 反推**：`dirname(source) === join(configDir, 'agents')` 依赖三个没写进
   任何契约的前提（拼接结果逐字相同、无尾斜杠差异、无 symlink / 大小写差异），任一处不成立就静默
   判成 `project`——而那正是「看起来正常」的值，判错了没人会发现。能结构性给出的信息不靠字符串反推。
-- **frontmatter 键**（只有这五个，拼错/多写**抛**，因为拼错的表现是「静默不生效」）：
+- **frontmatter 键**（只有这六个，拼错/多写**抛**，因为拼错的表现是「静默不生效」）：
   `description`（人对人）、`model`（本档的模型）、`tools`（白名单名字）、`mcp`（MCP server 子集）、
-  `subagents`（可派的具名子代理角色）。
+  `skills`（技能发现面子集）、`subagents`（可派的具名子代理角色）。
   - 列表三种写法都认：块式 `- a`、内联 `[a, b]`、逗号分隔。
   - 空档 / 超过 64KB 一律抛；`tools: []` 也抛（空工具面没有意义，几乎总是漏写）。
   - **`subagents` 三态**（对齐 `meta` 的先例）：**省略 = 继承**进程级的 `subagentRoles`；
@@ -64,10 +65,12 @@ subagents: [log-digger]
   - **`mcp` 两态**：**省略 = 全挂**；**`[]` = 一个 MCP 工具都不挂**。后者是最省的一档（内置工具与
     技能照常），不是写错——尤其在「档只能筛 MCP、不能重装配」的架构下，「挑零个」是唯一能表达
     「这个 agent 不碰任何 MCP」的方式。
+  - **`skills` 三态**（与 `mcp` 同形，见下一节「技能面」）：省略 = 全量；`[]` = 这个档没有技能面
+    （skill 工具不注册）；数组 = 只认这几个。点名了**发现不到**的技能 ⇒ 抛。
 - **body 进 `extraSystem`**（per-run 附加指令），**不替换** `coreSystem`：档是「这次任务的职责」，
   不是「换一个人格」（人格系统走 `personaId` 那条独立的路）。
 
-### 四样能力，一样比一样靠下
+### 档里的字段，一样比一样靠下
 
 | 档里写的 | 生效处 | 边界 |
 |---|---|---|
@@ -75,6 +78,7 @@ subagents: [log-digger]
 | `model` | `RunInput` 里这一轮的模型 | 优先级 **会话内显式切换 > 档 > 设置缺省 > 客户端自带** |
 | `tools` | `RunInput.tools` + `RunInput.toolAllowlist` | 缺名 ⇒ 400（不静默少给） |
 | `mcp` | `narrowMcpTools` | 只收窄**工具面**；server 仍会连（见 v1 边界）。`[]` = 一个都不挂 |
+| `skills` | `narrowSkills` → `RunInput.skillAllowlist` | 三态（省略/`[]`/数组）；三个出口一起收，缺名 ⇒ 400 |
 | `subagents` | `RunInput.subagentRoles` | 三态（省略/`[]`/数组）；每个角色的 persona/工具/模型来自同名档 |
 
 **`model` 为什么档压不过会话**：`/session-model` 是人对**这条会话**的当下意图（「这个活儿太大，换强的」），
@@ -113,6 +117,36 @@ subagents: [log-digger]
 内部注册，装配目录里没有它们，所以 `tools` 里直接写会命中「工具点不着」。为此 `narrowTools` 接受一份
 **允许点名**清单，chat-routes 只在**这一轮的最终角色非空**时给它这三个名字。
 
+### 技能面必须**三个出口一起收**（2026-11-13 补）
+
+技能面有三个独立的出口，都从 registry 直接读、彼此不通气：
+
+| 出口 | 位置 | 收窄方式 |
+|---|---|---|
+| listing | `runner` 的 `skillCandidates` → `renderSkillListing` | 过滤候选（`skillAllowlist`） |
+| 工具 description | `skill.ts` 的 `可用技能：…` | `SkillToolOptions.allowed` |
+| 加载面 | `skill.ts` 的 `registry.get(name)` | 同上——名单外 ⇒ `kind: 'error'` |
+
+**只收 listing 是假绿**：显示面变了、行为没变。模型从 description 或历史里知道那个名字，照样
+`registry.get` 到正文。所以 `allowed` 同时喂 description 与 run，三处同源于「过滤后的候选」
+（`runner` 传 `skillCandidates.map(c => c.name)`），不是各自去 `registry.names()`。
+
+**`skills` 非空 ⇒ 自动放行 `skill` 工具**：它是 runner 内部注册的工厂工具，而 `tools` 白名单会挡掉
+一切不在里面的工具。档写 `tools: [read_file]` + `skills: [a]`（最常见的形态：只读 + 只认一个技能）
+时若不放行，结果是**技能工具被挡、`skills` 白名单静默作废**。与 `subagent` 那一组同一条纪律：
+按档真实声明的内容放行，`skills: []` 与省略都不放行。
+
+**校验在装配方，不在 runner**：`narrowSkills` 在 chat-routes 里跑（`deps.buildSkills()` 已经建好，
+多了 `list()` 一次），错误走 `400` + `零 LLM 调用`，与工具白名单/MCP 子集完全一致。放 runner 里抛
+的话，那时 SSE 头可能已经发出——用户只看到一条 failed run 加断流，看不出「档里写错一个技能名」。
+代价如实记：声明了 `skills` 的档会扫两次发现面（校验一次、runner 开跑一次）；省略 `skills` 的档
+一次都不多。
+
+**点名了发现不到的技能必须抛**（`narrowSkills`），不能静默取交集。两种成因表现一样、修法完全不同：
+①名字写错；②**那个技能的根这次没读**——`DALUO_SKILL_USER=0` 摘掉了用户级根，或 `DALUO_SKILL_ROOTS`
+没配上。错误消息两部分都要说（「发现到：…」+ 提示 `DALUO_SKILL_USER=0`），否则「这个档少给了
+几个技能」这件事没有任何观测面——模型只是不知道那个技能存在。
+
 ### 权限逃逸面：`subagents: []` × 点名 `subagent` ⇒ 400（独立一条 ★）
 
 纯结构判定，**不是**对自然语言 prompt 做角色名匹配：`tools` 含 `subagent` **且** `subagents === []`。
@@ -128,8 +162,9 @@ subagents: [log-digger]
 
 ### 错误一律 400，且发生在**装配之前**
 
-未知档名、档里点名了不存在的工具 / 不存在的 MCP server：`json(400, { code: 'bad-request' })`，
-**一次 LLM 调用都不发生**。这些是「请求点名的档有问题」，让模型跑一轮再报错只会白烧一次调用。
+未知档名、档里点名了不存在的工具 / 不存在的 MCP server / **发现不到的技能**：
+`json(400, { code: 'bad-request' })`，**一次 LLM 调用都不发生**。这些是「请求点名的档有问题」，
+让模型跑一轮再报错只会白烧一次调用。
 
 **400 的正文不回服务器绝对路径**（同 `spec/web-static.md` 的 404：别把服务器目录结构告诉调用方）。
 `loadAgentProfile` 把真实文件路径作为 `source` 传给 `parseAgentProfile`（报错要能定位到文件），
@@ -149,21 +184,28 @@ subagents: [log-digger]
 > 写这一节的判据时先守一条通用约定：**阴性断言必须配对阳性前提**（断言「不存在 / 未发生」时，
 > 同一例内先证明「流程真的走完了」）——见 `spec/gate-red-proof.md` 的同名演进节。
 
-- `packages/core/test/agent/profile.test.ts`（19 例）：解析（三种列表写法 / 未知键 / 空值 / 超长 /
-  `subagents: []` 与 `mcp: []` 是「显式挑零个」而 `tools: []` 仍抛）、目录先者胜、`narrowTools` 缺名抛
-  （含**允许点名**的放行）、`narrowMcpTools` **最长前缀**匹配（`mcp__a__b` 与 `mcp__a` 并存时）、
-  `profileSubagentRoles` 转换；`loadAgentProfile` 四条（**坏档不连坐**：`bug-analysis.md` 写坏了，
-  `bug-fix` 照读，同一目录下 `loadAgentProfiles` 对照着抛；同名先者胜且 `source` 指过去；
-  找不到时报的「可用：…」不受坏档影响；档名带路径抛；`scope` 跟着命中的那一层）、
+- `packages/core/test/agent/profile.test.ts`（22 例）：解析（三种列表写法 / 未知键 / 空值 / 超长 /
+  `subagents: []`、`mcp: []`、`skills: []` 是「显式挑零个」而 `tools: []` 仍抛）、目录先者胜、
+  `narrowTools` 缺名抛（含**允许点名**的放行）、`narrowMcpTools` **最长前缀**匹配（`mcp__a__b` 与
+  `mcp__a` 并存时）、`narrowSkills` 三条（三态 / 缺名抛且点出两种成因 / 一个技能都没有时「点名」与
+  `[]` 是两件事）、`profileSubagentRoles` 转换；`loadAgentProfile` 四条（**坏档不连坐**：
+  `bug-analysis.md` 写坏了，`bug-fix` 照读，同一目录下 `loadAgentProfiles` 对照着抛；同名先者胜且
+  `source` 指过去；找不到时报的「可用：…」不受坏档影响；档名带路径抛；`scope` 跟着命中的那一层）、
   `agentProfileRoots` 两条（缺省两级 / `DALUO_AGENT_PROFILE_USER=0` 只项目级且 scope 仍是
   `project` / 坏值 fail loud）。
+- `packages/core/test/agent/skill-tool.test.ts`（15 例，其中 4 条是技能白名单）：listing 的
+  单条/总预算与按行截断；`装配技能面` 三态（**`[]` ⇒ 一条候选都没有、不造工具、listing 也不注入**，
+  这条钉住「`[]` 不许被 `allowlist?.length > 0` 抹成省略」）+ 无注册表 ⇒ 空面；`allowed` 收
+  description（**带阳性前提**：不给它时两个技能都在）、`allowed` 挡加载面（名单外 ⇒ `error`、
+  registry 里**确实有**那个技能以保证拒绝来自白名单、「可用：」段只列名单内）。
 - `packages/core/test/agent/tool-allowlist.test.ts`：模型面收窄 + **派发面调不动**（模型硬调被挡的名字
   ⇒ 「未注册工具」）+ goal / verify_work 两处联动（**带对照**：不传白名单时那两条判据必须红——
-  否则绿是空判据）。
+  否则绿是空判据）。判定本体已搬到 `agent/tool-allowlist.ts` 的 `工具面闸门`，这四条判据跑的是
+  同一条路的端到端行为（抽出去不改语义的反证）。
 - `packages/server/test/redact-paths.test.ts`（4 例）：前缀换掉但后半段保留 / **`configDir` 在 `root`
   之内时长的先换**（否则 `<config>` 永远出不来）/ **前缀必须有路径边界**（`/Users/z/code` 不吃
   `/Users/z/codegen`，带正向对照）/ 极端前缀不动手（`root === '/'`、尾斜杠、缺项）。
-- `packages/server/test/chat-agent-profile.test.ts`（端到端，14 例，★ = 安全面 / 架构约束）：
+- `packages/server/test/chat-agent-profile.test.ts`（端到端，17 例，★ = 安全面 / 架构约束）：
   ①四样生效 ②不带档逐字不变 ③未知档名 400 且零调用（消息带可用档名）④档里工具点不着 400 且零调用
   ⑤会话内切过的模型压过档 ⑥**档每 run 读**（改文件下一轮立刻生效）⑦`subagents` 三态
   **★ ⑧权限逃逸面**（`tools: [read_file, subagent]` + `subagents: []` ⇒ 400，独立一条）
@@ -171,7 +213,12 @@ subagents: [log-digger]
   **★ ⑩档不放大资源**：两个不同档并发跑，`ps` 里 MCP 子进程**只有 1 个**
   ⑪切根后读**新根**的档（B 根没有同名档 ⇒ 400，切回 A 又读到 A 的）
   **★ ⑫别的档写坏了不影响本档**  **⑬响应说清用了哪一份档**（`agentProfile.scope` = `project` / `user`）
-  **★ ⑭400 不回绝对路径**（空档与超限档两类，断言不含 `root` / `configDir` 子串，**但含档名**）。
+  **★ ⑭400 不回绝对路径**（空档与超限档两类，断言不含 `root` / `configDir` 子串，**但含档名**）
+  **★ ⑮`skills` 收技能面**：`[context:skill]` 条数与 `skill` 工具的 `可用技能：` 集合**都精确等于**
+  名单（不是 ≤）；同一例里带工具白名单 `[read_file]` ⇒ 工具面是 `read_file + skill`（钉住「技能面
+  非空时放行 `skill` 工具」，否则 `skills` 白名单静默作废）
+  **★ ⑯`skills: []`** ⇒ 这一轮**没有 `skill` 工具**、listing 不注入（带阳性前提：不声明时有）
+  **★ ⑰`skills` 点名发现不到的技能 ⇒ 400 且零调用**（消息含「发现到：…」与 `DALUO_SKILL_USER=0` 提示）。
 - 变异验证（每条判据都要能真红）：把档解析结果缓存成进程级一份 ⇒ ⑥⑪红；`档可提名` 改成恒继承 ⇒
   ⑦⑧红；runner 侧 `subagentRoles` 强制继承 ⇒ ⑦红；装配缓存去掉 `??=`（每请求一份装配）⇒ ⑩红
   （`expected 2 to be 1`）；`mcp` 的 `listOf` 去掉「允许空」⇒ `mcp: []` 在解析层就 400，⑨红
@@ -180,6 +227,13 @@ subagents: [log-digger]
   `redactServerPaths` ⇒ ⑭红；`redactServerPaths` 改成短前缀先换 ⇒ 纯函数那条红；`档可提名` 恒放行 ⇒ ⑧红（`expected 200 to be 400`）。
   ——**⑨那条变异暴露过一个假绿**：`mcp: []` 在解析层抛时请求直接 400、请求体为空，「没有 MCP 工具」
   自动成立，判据绿得毫无意义；所以 ⑨ 先断言 `status < 300`。
+- **技能白名单的变异（六条，每条只红在对应那条）**：①description 恒用 `registry.names()`
+  （`allowed` 只收 listing）⇒ ⑮红在 description 段、`skill-tool` 的 `allowed 收 description` 红；
+  ②`run` 里去掉名单拦截 ⇒ 只红 `allowed 挡加载面`（其余 12 例绿）；③`narrowSkills` 不抛（静默取交集）
+  ⇒ core 两条 + ⑰红；④`装配技能面` 把 `[]` 当省略（`allowlist?.length > 0`）⇒ `装配技能面` 三态
+  那条红 + ⑯红；⑤chat-routes 不把 `skillAllowlist` 传进 runner ⇒ ⑮⑯红；⑥技能面非空时不放行
+  `skill` 工具 ⇒ 只红 ⑮（工具面少了 `skill`）——第 ⑥ 条正是「安全面之外的活缺陷」：它不报错、
+  不告警，只表现为「档写了 `skills` 却一个技能都加载不了」。
 
 ## v1 边界（如实记）
 
@@ -205,7 +259,6 @@ subagents: [log-digger]
 - **`disallowedTools` 黑名单**：同上参考实现有它；本仓立场是「硬编码的黑板单正是要消灭的形态」
   （白名单之外一律不可见，不需要第二份否定清单）。
 - **档改权限档**（`spec/permission-*.md`）：权限是「谁能做什么」的横切事实，不该被请求体点名改写。
-- **按档换技能白名单**：技能发现是每次 run 一份（跟着工作区走），暂不做档级过滤。
 
 ## 参考实现（对照，2026-11-13 读）
 
