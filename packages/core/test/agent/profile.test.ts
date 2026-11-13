@@ -8,13 +8,12 @@ import {
   listAgentProfileNames,
   loadAgentProfile,
   loadAgentProfiles,
-  narrowMcpTools,
-  narrowTools,
   parseAgentProfile,
   profileSubagentRoles,
   resolveAgentProfile,
 } from '../../src/agent/profile.ts'
-import { agentProfileDirs, 用户级档目录开着 } from '../../src/agent/profile-roots.ts'
+import { narrowMcpTools, narrowTools } from '../../src/agent/profile-tools.ts'
+import { agentProfileRoots, 用户级档目录开着, type AgentProfileRoot } from '../../src/agent/profile-roots.ts'
 
 /**
  * Agent 装配档（`spec/agent-profiles.md`）。
@@ -24,6 +23,10 @@ import { agentProfileDirs, 用户级档目录开着 } from '../../src/agent/prof
  */
 
 const 工具 = (name: string): Tool => ({ name }) as unknown as Tool
+
+/** 目录 + 它属于哪一级（`scope` 由 `agentProfileRoots` 给出，加载时随结果带回）。 */
+const 用户级根 = (dir: string): AgentProfileRoot => ({ dir, scope: 'user' })
+const 项目级根 = (dir: string): AgentProfileRoot => ({ dir, scope: 'project' })
 
 const dirs: string[] = []
 afterEach(async () => {
@@ -90,12 +93,12 @@ describe('loadAgentProfiles / resolveAgentProfile（目录）', () => {
     await writeFile(join(项目级, 'analyst.md'), 档文本('description: 项目级那份', '项目级的正文'))
     await writeFile(join(项目级, 'coder.md'), 档文本('tools: [read]', '编码'))
 
-    const 表 = loadAgentProfiles([用户级, 项目级, join(dir, '不存在的目录')])
+    const 表 = loadAgentProfiles([用户级根(用户级), 项目级根(项目级), 项目级根(join(dir, '不存在的目录'))])
     expect([...表.keys()].sort()).toEqual(['analyst', 'coder'])
     expect(表.get('analyst')?.prompt, '先者胜').toBe('用户级的正文')
 
     await writeFile(join(项目级, 'broken.md'), 档文本('tool: [read]'))
-    expect(() => loadAgentProfiles([用户级, 项目级]), '一个坏档不该被静默忽略').toThrow(/不认识的键：tool/)
+    expect(() => loadAgentProfiles([用户级根(用户级), 项目级根(项目级)]), '一个坏档不该被静默忽略').toThrow(/不认识的键：tool/)
   })
 
   it('未知档名 ⇒ 抛，且带上可用清单（否则只能翻目录猜自己写错了哪个字）', () => {
@@ -123,10 +126,11 @@ describe('loadAgentProfile（每 run 按名直读，不扫全目录）', () => {
     await writeFile(join(项目级, 'broken.md'), 档文本('tool: [read]')) // 拼错的键
 
     // 对照：全量扫会炸（这就是改成按名直读的原因）
-    expect(() => loadAgentProfiles([项目级]), '全量扫被坏档拖死').toThrow(/不认识的键：tool/)
+    expect(() => loadAgentProfiles([项目级根(项目级)]), '全量扫被坏档拖死').toThrow(/不认识的键：tool/)
     // 按名直读不受影响，且 source 是**真实文件路径**（能说清「用了哪一份」）
-    const 档 = loadAgentProfile('bug-fix', [项目级])
+    const 档 = loadAgentProfile('bug-fix', [项目级根(项目级)])
     expect(档.prompt).toBe('根因分析')
+    expect(档.scope, '命中的是哪一级由加载循环给出，不靠路径反推').toBe('project')
     expect(档.source).toBe(join(项目级, 'bug-fix.md'))
   })
 
@@ -134,33 +138,41 @@ describe('loadAgentProfile（每 run 按名直读，不扫全目录）', () => {
     const { 用户级, 项目级 } = await 造目录()
     await writeFile(join(用户级, 'bug-fix.md'), 档文本('', '用户级那份'))
     await writeFile(join(项目级, 'bug-fix.md'), 档文本('', '项目级那份'))
-    const 档 = loadAgentProfile('bug-fix', [用户级, 项目级])
+    const 档 = loadAgentProfile('bug-fix', [用户级根(用户级), 项目级根(项目级)])
     expect(档.prompt).toBe('用户级那份')
     expect(档.source).toBe(join(用户级, 'bug-fix.md'))
-    // 不读用户级 ⇒ 项目级生效（`DALUO_AGENT_PROFILE_USER=0` 走的就是这条，见 agentProfileDirs）
-    expect(loadAgentProfile('bug-fix', [项目级]).prompt).toBe('项目级那份')
+    expect(档.scope, '来源层级跟着命中的那一层').toBe('user')
+    // 不读用户级 ⇒ 项目级生效（`DALUO_AGENT_PROFILE_USER=0` 走的就是这条，见 agentProfileRoots）
+    const 项目档 = loadAgentProfile('bug-fix', [项目级根(项目级)])
+    expect(项目档.prompt).toBe('项目级那份')
+    expect(项目档.scope).toBe('project')
   })
 
   it('找不到 ⇒ 抛且带可用清单；清单**不受坏档影响**（报错不该被第二个错误盖掉）', async () => {
     const { 项目级 } = await 造目录()
     await writeFile(join(项目级, 'good.md'), 档文本('', 'ok'))
     await writeFile(join(项目级, 'broken.md'), 档文本('tool: [read]'))
-    expect(() => loadAgentProfile('nope', [项目级])).toThrow(/未知的 agent 档：nope（可用：broken、good）/)
-    expect(listAgentProfileNames([项目级, join(项目级, '缺')]), '只 readdir，不 parse').toEqual(['broken', 'good'])
+    expect(() => loadAgentProfile('nope', [项目级根(项目级)])).toThrow(/未知的 agent 档：nope（可用：broken、good）/)
+    expect(listAgentProfileNames([项目级根(项目级), 项目级根(join(项目级, '缺'))]), '只 readdir，不 parse').toEqual(['broken', 'good'])
   })
 
   it('档名带路径 ⇒ 抛（名字就是文件名，不许拿 `../` 去读别的文件）', async () => {
     const { 项目级 } = await 造目录()
     for (const 坏名 of ['../evil', 'a/b', '', '  ']) {
-      expect(() => loadAgentProfile(坏名, [项目级]), 坏名).toThrow(/档名不合法/)
+      expect(() => loadAgentProfile(坏名, [项目级根(项目级)]), 坏名).toThrow(/档名不合法/)
     }
   })
 })
 
-describe('agentProfileDirs（用户级目录要不要读）', () => {
+describe('agentProfileRoots（用户级目录要不要读）', () => {
   it('缺省读两级（用户级在前 = 先者胜）；`DALUO_AGENT_PROFILE_USER=0` ⇒ 只读项目级', () => {
-    expect(agentProfileDirs('/w', '/cfg', {})).toEqual([join('/cfg', 'agents'), join('/w', '.daluo', 'agents')])
-    expect(agentProfileDirs('/w', '/cfg', { DALUO_AGENT_PROFILE_USER: '0' })).toEqual([join('/w', '.daluo', 'agents')])
+    expect(agentProfileRoots('/w', '/cfg', {})).toEqual([
+      { dir: join('/cfg', 'agents'), scope: 'user' },
+      { dir: join('/w', '.daluo', 'agents'), scope: 'project' },
+    ])
+    expect(agentProfileRoots('/w', '/cfg', { DALUO_AGENT_PROFILE_USER: '0' }), '项目独占：只剩一条且 scope 仍是 project').toEqual([
+      { dir: join('/w', '.daluo', 'agents'), scope: 'project' },
+    ])
     expect(用户级档目录开着({ DALUO_AGENT_PROFILE_USER: 'off' })).toBe(false)
     expect(用户级档目录开着({})).toBe(true)
   })

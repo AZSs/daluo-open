@@ -27,16 +27,30 @@ export function 用户级档目录开着(env: Record<string, string | undefined>
 }
 
 /**
+ * 一个档目录 + 它属于哪一级。
+ *
+ * **`scope` 必须由这里给出，不能事后从路径反推**：曾用
+ * `dirname(profile.source) === join(configDir, 'agents')` 判「用户级还是项目级」，那依赖三个没写进
+ * 任何契约的前提（`agentProfileDirs` 的拼接结果与 `configDir` 逐字相同、没有尾斜杠差异、没有
+ * symlink / 大小写差异）。任一处不成立就静默判成 `project`——而「project」正是看起来正常的那个值，
+ * 判错了没人会发现。命中的是第几个目录，`loadAgentProfile` 在循环里**本来就知道**。
+ */
+export interface AgentProfileRoot {
+  dir: string
+  scope: 'user' | 'project'
+}
+
+/**
  * 这一轮该去哪几个目录找档（**顺序即优先级，先者胜**）。
  *
  * 判定只有这一处：装配点各写一遍「要不要加用户级目录」迟早漂（一处读了、一处没读，
- * 同一台机器上两个入口的装配就是两件事）。
+ * 同一台机器上两个入口的装配就是两件事）。`scope` 也在这里定，顺着同一个顺序传下去。
  */
-export function agentProfileDirs(
+export function agentProfileRoots(
   projectRoot: string,
   configDir: string,
   env: Record<string, string | undefined>,
-): string[] {
-  const 项目级 = join(projectRoot, '.daluo', 'agents')
-  return 用户级档目录开着(env) ? [join(configDir, 'agents'), 项目级] : [项目级]
+): AgentProfileRoot[] {
+  const 项目级: AgentProfileRoot = { dir: join(projectRoot, '.daluo', 'agents'), scope: 'project' }
+  return 用户级档目录开着(env) ? [{ dir: join(configDir, 'agents'), scope: 'user' }, 项目级] : [项目级]
 }
