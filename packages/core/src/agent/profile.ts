@@ -9,7 +9,14 @@
  *
  * **边界（与 `spec/web-transport.md` §8 的「配置面归属」一致）**：daluo 只提供**机制**
  * （目录扫描 + 校验 + 收窄），档的**内容**由项目提供（`.daluo/agents/<name>.md` 跟仓库走）。
- * 所以这里没有一个 `DALUO_AGENT_*` 旋钮 —— 装配档不是配置项，是项目自己写的文件。
+ * 所以这里没有一个「档内容」类的旋钮。唯一的例外是 `DALUO_AGENT_PROFILE_USER`（`profile-roots.ts`）：
+ * 它不管档内容，只管**读不读用户级目录**——让「本项目独占这套 agent」成为部署可声明的事实，
+ * 而不是靠「家目录恰好干净」。没有它时，家目录里一份同名调试档会**静默**顶掉项目里的那份。
+ *
+ * **加载策略（`spec/agent-profiles.md` 判据）**：每 run **按名直读**这一档（+ 它声明的子档），
+ * 不扫全目录。`loadAgentProfiles` 是「目录里有什么」（能力盘点/报可用清单）用的；
+ * 「这一轮要哪个」用 `loadAgentProfile`——目录里任何一个 `.md` 拼错键，都不该让**别的** agent 的
+ * 请求 400（9 个 agent 是彼此独立的工作流，一个档写错不该让另外八个拒绝服务）。
  *
  * 文件形态（frontmatter 与技能共用同一份解析，见 `skill/fs-provider.ts` 的 `splitFrontmatter`）：
  *
@@ -56,7 +63,12 @@ export interface AgentProfile {
   model?: string
   /** 工具白名单（**名字**）。未声明 = 不收窄（整份装配目录）。 */
   tools?: readonly string[]
-  /** 要挂的 MCP server 名（**只引用** `DALUO_MCP_SERVERS` 里已声明的，不在这里内联配置）。 */
+  /**
+   * 要挂的 MCP server 名（**只引用** `DALUO_MCP_SERVERS` 里已声明的，不在这里内联配置）。
+   *
+   * 两态：**省略 = 全都挂**；**`[]` = 一个都不挂**（显式挑零个——装配仍会连那些 server，
+   * 但这个档的模型面里没有任何 `mcp__*` 工具）。「不挂任何 MCP」是最省的一档，不是写错。
+   */
   mcp?: readonly string[]
   /**
    * 本档可派的子代理角色（引用**其它档**的名字）：给「5 个取证子 agent」这类形态留的口。
@@ -67,6 +79,14 @@ export interface AgentProfile {
   subagents?: readonly string[]
   /** 正文：这个档的职责与纪律，进 `extraSystem`。 */
   prompt: string
+  /**
+   * 档来自哪个文件（绝对路径；`parseAgentProfile` 的 source 参数原样存下）。
+   *
+   * 为什么要有它：同名档可能在**两个**目录里都有（用户级覆盖项目级），而生效的是哪一个从
+   * `name` 上看不出来——「本机能跑、容器里行为不同」这类事故没有这个字段就只能靠猜。
+   * 判据与审计据此说「用的是哪份」，`/chat` 响应里的 `agentProfile.scope` 也从它派生。
+   */
+  source?: string
 }
 
 /** frontmatter 值 → 字符串列表（三种写法都认：块式列表 / 内联 `[a, b]` / 逗号分隔标量）。 */
@@ -81,8 +101,8 @@ function listOf(
     .map((s) => s.trim())
     .filter((s) => s !== '')
   if (项.length === 0) {
-    // `subagents: []` 与 `tools: []` **不是一回事**：前者是「显式清空」——这个档不继承进程级的
-    // 子代理角色（对齐 `meta` 的「省略 / [] / 数组」三态）；后者是写错了（空工具面没有意义）。
+    // `subagents: []` / `mcp: []` 与 `tools: []` **不是一回事**：前两者是「显式挑零个」
+    // （不继承进程级角色 / 一个 MCP 工具都不挂），后者是写错了（空工具面没有意义）。
     if (opts.允许空 === true) return []
     throw new Error(`agent 档 ${name}：${key} 声明了但没有有效值（空列表等于写错了，不是「没有」）`)
   }
@@ -91,7 +111,7 @@ function listOf(
 
 /**
  * 解析一份档（纯函数，判据直测）。
- * @param source - 只用于报错定位（真实文件路径或 `<name>.md`）。
+ * @param source - 报错定位**并写进 `AgentProfile.source`**（真实文件路径或 `<name>.md>`）。
  */
 export function parseAgentProfile(name: string, text: string, source = `<${name}.md>`): AgentProfile {
   if (name.trim() === '') throw new Error('agent 档名不得为空（档名就是请求里 agentProfile 的值）')
@@ -108,7 +128,7 @@ export function parseAgentProfile(name: string, text: string, source = `<${name}
   if (model !== undefined && model === '') throw new Error(`agent 档 ${name}：model 不得为空串（不要就整行删掉）`)
   const description = typeof data.description === 'string' ? data.description.trim() : undefined
   const tools = listOf(name, 'tools', data.tools)
-  const mcp = listOf(name, 'mcp', data.mcp)
+  const mcp = listOf(name, 'mcp', data.mcp, { 允许空: true })
   const subagents = listOf(name, 'subagents', data.subagents, { 允许空: true })
   return {
     name,
@@ -118,6 +138,7 @@ export function parseAgentProfile(name: string, text: string, source = `<${name}
     ...(mcp !== undefined ? { mcp } : {}),
     ...(subagents !== undefined ? { subagents } : {}),
     prompt: body,
+    source,
   }
 }
 
@@ -155,6 +176,58 @@ export function resolveAgentProfile(name: string, profiles: ReadonlyMap<string, 
     throw new Error(`未知的 agent 档：${name}（可用：${可用.length === 0 ? '无 —— 先写 .daluo/agents/<name>.md' : 可用.join('、')}）`)
   }
   return 档
+}
+
+/**
+ * 目录里有哪些档名——**只 `readdir`、不 parse**。
+ *
+ * 这是 `loadAgentProfile` 失败路径与能力盘点用的：报「可用：…」时不该因为**别的**档写坏了而拿不到清单
+ * （那会把「档名写错」和「另一个档有语法错」混成同一条错误）。
+ */
+export function listAgentProfileNames(dirs: readonly string[]): string[] {
+  const out = new Set<string>()
+  for (const dir of dirs) {
+    try {
+      if (!statSync(dir).isDirectory()) continue
+      for (const file of readdirSync(dir)) {
+        if (!file.toLowerCase().endsWith('.md')) continue
+        const name = file.slice(0, -'.md'.length)
+        if (name !== '') out.add(name)
+      }
+    } catch {
+      continue
+    }
+  }
+  return [...out].sort()
+}
+
+/**
+ * 按名取**这一个**档（每 run 只读它，不扫全目录）。
+ *
+ * 与 `loadAgentProfiles` 的分工：「目录里有什么」（能力盘点）vs「这一轮要哪个」（请求点名的）。
+ * 分成两个入口的直接原因是**爆炸半径**：全量扫会 parse 目录里每一个 `.md`，而「单个文件坏 ⇒ 抛」
+ * ⇒ 别的 agent 的档拼错一个键，这个 agent 的请求也 400。9 个 agent 是彼此独立的工作流，
+ * 不该互相拒绝服务。
+ *
+ * 顺序即优先级（先者胜，与 `loadAgentProfiles` 同口径由调用方给目录顺序）。
+ * 找不到时才回头用 `listAgentProfileNames` 报「可用：…」——那一步只读文件名，便宜且不会因坏档失败。
+ */
+export function loadAgentProfile(name: string, dirs: readonly string[]): AgentProfile {
+  if (name.trim() === '' || name.includes('/') || name.includes('\\') || name === '.' || name === '..') {
+    throw new Error(`agent 档名不合法：${JSON.stringify(name)}（就是文件名去掉 .md，不许带路径）`)
+  }
+  for (const dir of dirs) {
+    const path = join(dir, `${name}.md`)
+    try {
+      return parseAgentProfile(name, readFileSync(path, 'utf8'), path)
+    } catch (error) {
+      // 只有「这一层没有这个文件」才继续找下一层。**文件在、但解析坏了 ⇒ 立刻抛**：
+      // 那是请求点名的档，跳过它等于静默换了一套装配。
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+  }
+  const 可用 = listAgentProfileNames(dirs)
+  throw new Error(`未知的 agent 档：${name}（可用：${可用.length === 0 ? '无 —— 先写 .daluo/agents/<name>.md' : 可用.join('、')}）`)
 }
 
 /**

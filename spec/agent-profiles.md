@@ -37,17 +37,30 @@ subagents: [log-digger]
 
 - **目录顺序**：用户级 `<configDir>/agents` 先，项目级 `<root>/.daluo/agents` 后；**同名先者胜**
   （用户能覆盖项目里的档，与技能发现同一口径）。目录不存在不算错（没有档 = 没有这个能力）。
-- **每 run 读一次**，不缓存（不做 mtime 失效）：档是几十行的 prompt 文件，一次 `readdir` + 几个 `read`
-  的 IO 相对一次 LLM 调用可忽略；换来的是「改 prompt → 下一轮立刻生效，不用重启服务」。
+- **目录组成可声明**：`DALUO_AGENT_PROFILE_USER=0` ⇒ **只读项目级**（本项目独占这套 agent）。
+  为什么需要它：先者胜意味着家目录里一份同名调试档会**静默**顶掉项目里那份——开发者本机能跑、
+  容器里是另一套工具面/模型/提示词，而成本归因（`feature-phase-name`）跟着漂、没有一处说清用了哪份。
+  判定只有一处（`agentProfileDirs`），坏值 fail loud。
+- **每 run 读一次**，不缓存（不做 mtime 失效）：档是几十行的 prompt 文件，`read` 的 IO 相对一次
+  LLM 调用可忽略；换来的是「改 prompt → 下一轮立刻生效，不用重启服务」。
   切根（`invalidate()`）因此天然正确：路径每一轮都从 `deps.root()` 现算。
+- **按名直读，不扫全目录**（`loadAgentProfile`）：每 run 只 parse 这一档（+ 它声明的子档）。
+  `loadAgentProfiles`（扫全目录 + parse 每一个）只用于**能力盘点与报「可用：…」**，且那一步用
+  `listAgentProfileNames`（只 `readdir`、不 parse）。理由是**爆炸半径**：9 个 agent 是彼此独立的
+  工作流，`bug-analysis.md` 里拼错一个键不该让 `bug-fix` 的请求也 400。
+- **能说清「用了哪一份」**：`AgentProfile.source` 是命中的真实文件路径；`/chat` 响应里的
+  `agentProfile: { name, scope }`（`scope` = `user` / `project`）从它派生——只回档名与层级，
+  不回绝对路径（同 `logFile` 的理由：不泄漏服务端目录布局）。
 - **frontmatter 键**（只有这五个，拼错/多写**抛**，因为拼错的表现是「静默不生效」）：
   `description`（人对人）、`model`（本档的模型）、`tools`（白名单名字）、`mcp`（MCP server 子集）、
   `subagents`（可派的具名子代理角色）。
   - 列表三种写法都认：块式 `- a`、内联 `[a, b]`、逗号分隔。
-  - 空档 / 超过 64KB 一律抛；`tools`/`mcp` 的空列表也抛（空工具面没有意义，几乎总是漏写）。
-  - **`subagents` 是唯一有三态的键**（对齐 `meta` 的先例）：**省略 = 继承**进程级的 `subagentRoles`；
-    **`[]` = 显式清空**（这个档不许派任何角色）；**数组 = 覆盖**。`[]` 合法，因为「我明确不要」
-    与「我没说」是两件事。
+  - 空档 / 超过 64KB 一律抛；`tools: []` 也抛（空工具面没有意义，几乎总是漏写）。
+  - **`subagents` 三态**（对齐 `meta` 的先例）：**省略 = 继承**进程级的 `subagentRoles`；
+    **`[]` = 显式清空**（这个档不许派任何角色）；**数组 = 覆盖**。「我明确不要」与「我没说」是两件事。
+  - **`mcp` 两态**：**省略 = 全挂**；**`[]` = 一个 MCP 工具都不挂**。后者是最省的一档（内置工具与
+    技能照常），不是写错——尤其在「档只能筛 MCP、不能重装配」的架构下，「挑零个」是唯一能表达
+    「这个 agent 不碰任何 MCP」的方式。
 - **body 进 `extraSystem`**（per-run 附加指令），**不替换** `coreSystem`：档是「这次任务的职责」，
   不是「换一个人格」（人格系统走 `personaId` 那条独立的路）。
 
@@ -58,7 +71,7 @@ subagents: [log-digger]
 | body | `RunInput.extraSystem` | 与参考指令拼接，不替换身份 |
 | `model` | `RunInput` 里这一轮的模型 | 优先级 **会话内显式切换 > 档 > 设置缺省 > 客户端自带** |
 | `tools` | `RunInput.tools` + `RunInput.toolAllowlist` | 缺名 ⇒ 400（不静默少给） |
-| `mcp` | `narrowMcpTools` | 只收窄**工具面**；server 仍会连（见 v1 边界） |
+| `mcp` | `narrowMcpTools` | 只收窄**工具面**；server 仍会连（见 v1 边界）。`[]` = 一个都不挂 |
 | `subagents` | `RunInput.subagentRoles` | 三态（省略/`[]`/数组）；每个角色的 persona/工具/模型来自同名档 |
 
 **`model` 为什么档压不过会话**：`/session-model` 是人对**这条会话**的当下意图（「这个活儿太大，换强的」），
@@ -95,12 +108,20 @@ subagents: [log-digger]
 
 **工厂工具可点名的范围（只在真有角色时放行）**：`subagent` / `subagent_send` / `subagent_stop` 由 runner
 内部注册，装配目录里没有它们，所以 `tools` 里直接写会命中「工具点不着」。为此 `narrowTools` 接受一份
-**允许点名**清单，chat-routes 只在**这一轮的最终角色非空**时给它这三个名字：
+**允许点名**清单，chat-routes 只在**这一轮的最终角色非空**时给它这三个名字。
+
+### 权限逃逸面：`subagents: []` × 点名 `subagent` ⇒ 400（独立一条 ★）
+
+纯结构判定，**不是**对自然语言 prompt 做角色名匹配：`tools` 含 `subagent` **且** `subagents === []`。
 
 - 角色非空（档 `subagents` 或继承来的进程级角色）⇒ 放行，`subagents: [x]` 的档才能真的派 `x`。
 - 角色为空（`subagents: []`）⇒ **不放行**：否则 runner 会注册一个没有角色白名单的 `subagent`
   （`role` 参数退化成自由字符串），「只读档」就能派一个子代理去跑 `bash`——白名单就白写了。
   这时档若仍写了 `tools: [subagent]` ⇒ 400（fail loud，而不是悄悄少给）。
+
+**为什么它必须是一条独立判据**：曾把它埋进「`subagents` 三态」那一例当子断言。那样实现坏了可能是
+「可选角色」那条先红，**定性就糊了**——看起来像语义问题（角色没继承），实际是权限面塌了一个口子。
+独立成例后变异才做得干净：去掉这条检查 ⇒ 断言「role 枚举无约束」时红，红的理由直指逃逸面。
 
 ### 错误一律 400，且发生在**装配之前**
 
@@ -109,20 +130,31 @@ subagents: [log-digger]
 
 ## 判据
 
-- `packages/core/test/agent/profile.test.ts`：解析（三种列表写法 / 未知键 / 空值 / 超长 / `subagents: []`
-  是「显式清空」而 `tools: []` 仍抛）、目录先者胜、`narrowTools` 缺名抛（含**允许点名**的放行）、
-  `narrowMcpTools` **最长前缀**匹配（`mcp__a__b` 与 `mcp__a` 并存时）、`profileSubagentRoles` 转换。
+- `packages/core/test/agent/profile.test.ts`（19 例）：解析（三种列表写法 / 未知键 / 空值 / 超长 /
+  `subagents: []` 与 `mcp: []` 是「显式挑零个」而 `tools: []` 仍抛）、目录先者胜、`narrowTools` 缺名抛
+  （含**允许点名**的放行）、`narrowMcpTools` **最长前缀**匹配（`mcp__a__b` 与 `mcp__a` 并存时）、
+  `profileSubagentRoles` 转换；`loadAgentProfile` 四条（**坏档不连坐**：`bug-analysis.md` 写坏了，
+  `bug-fix` 照读，同一目录下 `loadAgentProfiles` 对照着抛；同名先者胜且 `source` 指过去；
+  找不到时报的「可用：…」不受坏档影响；档名带路径抛）、`agentProfileDirs` 两条（缺省两级 /
+  `DALUO_AGENT_PROFILE_USER=0` 只项目级 / 坏值 fail loud）。
 - `packages/core/test/agent/tool-allowlist.test.ts`：模型面收窄 + **派发面调不动**（模型硬调被挡的名字
   ⇒ 「未注册工具」）+ goal / verify_work 两处联动（**带对照**：不传白名单时那两条判据必须红——
   否则绿是空判据）。
-- `packages/server/test/chat-agent-profile.test.ts`（端到端，9 例）：
+- `packages/server/test/chat-agent-profile.test.ts`（端到端，13 例，★ = 安全面 / 架构约束）：
   ①四样生效 ②不带档逐字不变 ③未知档名 400 且零调用（消息带可用档名）④档里工具点不着 400 且零调用
-  ⑤会话内切过的模型压过档 ⑥**档每 run 读**（改文件下一轮立刻生效）⑦`subagents` 三态（含
-  「角色清空却点名 `subagent` ⇒ 400」）⑧**档不放大资源**：两个不同档并发跑，`ps` 里 MCP 子进程**只有 1 个**
-  ⑨切根后读**新根**的档（B 根没有同名档 ⇒ 400，切回 A 又读到 A 的）。
-- 变异验证（每条判据都要能真红）：把档解析结果缓存成进程级一份 ⇒ ⑥⑨红；`档可提名` 改成恒继承 ⇒
-  ⑦红；runner 侧 `subagentRoles` 强制继承 ⇒ ⑦红；装配缓存去掉 `??=`（每请求一份装配）⇒ ⑧红
-  （`expected 2 to be 1`）。
+  ⑤会话内切过的模型压过档 ⑥**档每 run 读**（改文件下一轮立刻生效）⑦`subagents` 三态
+  **★ ⑧权限逃逸面**（`tools: [read_file, subagent]` + `subagents: []` ⇒ 400，独立一条）
+  **★ ⑨`mcp: []`**（⇒ 200、这一轮零 `mcp__*` 工具、内置工具照常在）
+  **★ ⑩档不放大资源**：两个不同档并发跑，`ps` 里 MCP 子进程**只有 1 个**
+  ⑪切根后读**新根**的档（B 根没有同名档 ⇒ 400，切回 A 又读到 A 的）
+  **★ ⑫别的档写坏了不影响本档**  **⑬响应说清用了哪一份档**（`agentProfile.scope` = `project` / `user`）。
+- 变异验证（每条判据都要能真红）：把档解析结果缓存成进程级一份 ⇒ ⑥⑪红；`档可提名` 改成恒继承 ⇒
+  ⑦⑧红；runner 侧 `subagentRoles` 强制继承 ⇒ ⑦红；装配缓存去掉 `??=`（每请求一份装配）⇒ ⑩红
+  （`expected 2 to be 1`）；`mcp` 的 `listOf` 去掉「允许空」⇒ `mcp: []` 在解析层就 400，⑨红
+  （core + server 双红）；`loadAgentProfile` 退回全量扫 ⇒ ⑫红；`agentProfileDirs` 忽略
+  `DALUO_AGENT_PROFILE_USER` ⇒ ⑬红；`档可提名` 恒放行 ⇒ ⑧红（`expected 200 to be 400`）。
+  ——**⑨那条变异暴露过一个假绿**：`mcp: []` 在解析层抛时请求直接 400、请求体为空，「没有 MCP 工具」
+  自动成立，判据绿得毫无意义；所以 ⑨ 先断言 `status < 300`。
 
 ## v1 边界（如实记）
 
@@ -132,8 +164,11 @@ subagents: [log-digger]
   子代理（工厂工具由 runner 内部注册，装配目录里看不见）。想让「5 个取证子 agent」的档工作，
   就在 `tools` 里写 `subagent` **并**给出非空 `subagents`。
 - **档名只到「项目目录」这一层**：没有 managed/插件级档，也没有档继承/叠加。
-- **不新增 env 旋钮**：档的选择是**请求级事实**（这一次调用是哪个 agent），写在请求体里；
+- **档名不来自 env 旋钮**：档的选择是**请求级事实**（这一次调用是哪个 agent），写在请求体里；
   `DALUO_AGENT_PROFILE` 之类进程级默认值会让「同一进程里两种 agent 混跑」这件事失去表达方式。
+  唯一的旋钮是 `DALUO_AGENT_PROFILE_USER`，它管**读不读用户级目录**（装配面），不碰档内容、不选档。
+- **每 run 只读 1 份档**：`loadAgentProfile` 命中即返回，只有请求的档 + 它声明的子档被 parse；
+  全量扫（`loadAgentProfiles`）不再出现在每 run 路径上。
 
 ## Out of Scope
 

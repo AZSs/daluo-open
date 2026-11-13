@@ -43,6 +43,8 @@ interface Handle {
 
 interface 起服务选项 {
   readonly 档文件?: readonly { name: string; text: string }[]
+  /** 用户级目录（`<configDir>/agents`）里的档。 */
+  readonly 用户级档文件?: readonly { name: string; text: string }[]
   readonly subagentRoles?: readonly SubagentRole[]
   readonly env?: Record<string, string | undefined>
   /** 服务的工作根（缺省 = 新建临时目录并当作 HOME）。切根类判据自己给。 */
@@ -66,6 +68,11 @@ async function 起服务(opts: 起服务选项 = {}): Promise<Handle> {
   if (opts.档文件 !== undefined) {
     await mkdir(join(dir, '.daluo', 'agents'), { recursive: true })
     for (const f of opts.档文件) await writeFile(join(dir, '.daluo', 'agents', `${f.name}.md`), f.text)
+  }
+  // 用户级目录（`<configDir>/agents`）：与项目目录**同名**时它先者胜 —— 判据要能看见这件事
+  if (opts.用户级档文件 !== undefined) {
+    await mkdir(join(dir, 'cfg', 'agents'), { recursive: true })
+    for (const f of opts.用户级档文件) await writeFile(join(dir, 'cfg', 'agents', `${f.name}.md`), f.text)
   }
   const 请求体: Handle['请求体'] = []
   const fetchImpl = (async (_input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
@@ -277,23 +284,118 @@ describe('/chat 的 agentProfile', () => {
       await b.close()
     }
 
-    // ②b 角色被清空 ⇒ 档**不许**在 `tools` 里点名 subagent：否则 runner 会注册一个没有角色白名单的
-    // subagent 工具（role 参数退化成自由字符串），「只读档」就能派子代理去跑 bash。fail loud 才是对的。
-    const b2 = await 起服务({ 档文件: [档('tools: [read_file, subagent]\nsubagents: []', '主档')], subagentRoles: 进程级 })
-    try {
-      const res = await 请求(b2, '/chat', { prompt: 'a', agentProfile: 'bug-fix' })
-      expect(res.status, '没有角色却点名 subagent ⇒ 400').toBe(400)
-      expect(res.text).toContain('subagent')
-      expect(b2.请求体.length, '没发请求').toBe(0)
-    } finally {
-      await b2.close()
-    }
+    // ②b 见下面那条**独立**判据（那是权限逃逸面，不该当语义面里的一个子断言）
 
     // ③ 数组 ⇒ 覆盖（取档里声明的那个角色档）
     const c = await 起服务({ 档文件: [主档('[digger]'), 角色档], subagentRoles: 进程级 })
     try {
       await 请求(c, '/chat', { prompt: 'a', agentProfile: 'bug-fix' })
       expect(可选角色(0, c), '档声明了就只给档里的角色').toEqual(['digger'])
+    } finally {
+      await c.close()
+    }
+  })
+
+  it('★ 权限逃逸面：`subagents: []` 却点名 `subagent` ⇒ 400（否则 role 参数退化成自由字符串）', async () => {
+    /**
+     * 这不是「配置一致性」，是**越权路径**：`subagent` 由 runner 内部注册，角色列表来自
+     * `RunInput.subagentRoles`。角色被清空而工具仍放行 ⇒ `createSubagentTool` 拿不到 roles ⇒
+     * 模型的 `role` 参数变成自由字符串 ⇒ 它能自己编一个角色、走默认装配、**跑 bash**。
+     * 于是一个「只读档」凭一行 `tools` 就能开出可写的子会话。
+     *
+     * 判据必须单独一条：埋在「三态」里时，实现坏了可能是「可选角色不存在」那条先红，
+     * 定性就糊成「三态没实现」，而不是「越权面破了」。
+     */
+    const 进程级: SubagentRole[] = [{ name: 'proc-role', persona: '进程级角色', tools: ['read_file'] }]
+    const h = await 起服务({
+      档文件: [档('tools: [read_file, subagent]\nsubagents: []', '只读档')],
+      subagentRoles: 进程级,
+    })
+    try {
+      const res = await 请求(h, '/chat', { prompt: 'a', agentProfile: 'bug-fix' })
+      expect(res.status, '没有角色却点名 subagent ⇒ 拒在装配前').toBe(400)
+      expect(res.text).toContain('subagent')
+      expect(h.请求体.length, '一次 LLM 调用都没发生').toBe(0)
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('★ `mcp: []` 是「一个 MCP 工具都不挂」：内置工具照常，`mcp__*` 一个都没有', async () => {
+    const 夹具目录 = await mkdtemp(join(tmpdir(), 'daluo-ap-nomcp-'))
+    dirs.push(夹具目录)
+    const 夹具 = join(夹具目录, 'demo-mcp.cjs')
+    await writeFile(夹具, DEMO_STDIO, 'utf8')
+    const h = await 起服务({
+      // 对照在下一次请求里：同样的服务，不声明 mcp 的档能看见 MCP 工具
+      档文件: [档('tools: [read_file]\nmcp: []', '不挂 MCP'), 档('tools: [read_file, mcp__demo__echo]', '挂 MCP', 'reader')],
+      env: { ...process.env, DALUO_MCP_SERVERS: JSON.stringify([{ name: 'demo', command: process.execPath, args: [夹具] }]) },
+    })
+    try {
+      const 本轮工具 = (起: number): string[] =>
+        h.请求体.slice(起).flatMap((r) => (r.tools ?? []).map((t) => t.function?.name ?? ''))
+      const 正 = await 请求(h, '/chat', { prompt: 'a', agentProfile: 'bug-fix' })
+      expect(正.status, 正.text).toBeLessThan(300)
+      const 首轮 = 本轮工具(0)
+      expect(首轮.filter((n) => n.startsWith('mcp__')), 'mcp: [] ⇒ 零个 MCP 工具').toEqual([])
+      expect(首轮, '内置工具照常（`[]` 不等于空工具面）').toContain('read_file')
+      // 对照：同一台服务上，另一档照旧能看见 MCP 工具（否则「零个」可能只是 MCP 没连上）
+      const 第二轮起 = h.请求体.length
+      await 请求(h, '/chat', { prompt: 'b', agentProfile: 'reader' })
+      expect(本轮工具(第二轮起), 'MCP 真的连着').toContain('mcp__demo__echo')
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('★ 别的档写坏了，这一档照旧能跑（9 个 agent 是独立工作流，不许互相拒绝服务）', async () => {
+    const h = await 起服务({
+      档文件: [档('tools: [read_file]', '能用的档'), 档('tool: [read_file]', '拼错键的档', 'broken')],
+    })
+    try {
+      const 好 = await 请求(h, '/chat', { prompt: 'a', agentProfile: 'bug-fix' })
+      expect(好.status, `好档不该被坏档拖死：${好.text}`).toBeLessThan(300)
+      // 对照：请求**坏的那一档**本身仍然 400，且错误点名原因（不是"未知档名"）
+      const 坏 = await 请求(h, '/chat', { prompt: 'b', agentProfile: 'broken' })
+      expect(坏.status).toBe(400)
+      expect(坏.text).toContain('不认识的键')
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('★ 响应说清「用了哪一份档」：用户级同名档先者胜 ⇒ scope=user；关掉用户级 ⇒ project', async () => {
+    const 同名 = (正文: string): { name: string; text: string } => 档('tools: [read_file]', 正文)
+    const 都放 = { 档文件: [同名('项目级 ROLE_PROJECT')], 用户级档文件: [同名('用户级 ROLE_USER')] }
+
+    const a = await 起服务(都放)
+    try {
+      const res = await 请求(a, '/chat', { prompt: 'a', agentProfile: 'bug-fix' })
+      expect(res.status, res.text).toBeLessThan(300)
+      expect(res.json.agentProfile, '生效的是哪一份必须能看见').toEqual({ name: 'bug-fix', scope: 'user' })
+      expect(全文(0, a), '正文确实是用户级那份').toContain('ROLE_USER')
+      expect(全文(0, a)).not.toContain('ROLE_PROJECT')
+    } finally {
+      await a.close()
+    }
+
+    // `DALUO_AGENT_PROFILE_USER=0` ⇒ 只读项目级：这是「本项目独占这套 agent」的部署声明
+    const b = await 起服务({ ...都放, env: { ...process.env, DALUO_AGENT_PROFILE_USER: '0' } })
+    try {
+      const res = await 请求(b, '/chat', { prompt: 'a', agentProfile: 'bug-fix' })
+      expect(res.status, res.text).toBeLessThan(300)
+      expect(res.json.agentProfile).toEqual({ name: 'bug-fix', scope: 'project' })
+      expect(全文(0, b)).toContain('ROLE_PROJECT')
+    } finally {
+      await b.close()
+    }
+
+    // 只存在于用户级的档 + 关掉用户级 ⇒ 400（不是静默退回缺省装配）
+    const c = await 起服务({ 用户级档文件: [档('tools: [read_file]', '只在用户级', 'user-only')], env: { ...process.env, DALUO_AGENT_PROFILE_USER: '0' } })
+    try {
+      const res = await 请求(c, '/chat', { prompt: 'a', agentProfile: 'user-only' })
+      expect(res.status, '关掉用户级后这个档不存在了').toBe(400)
+      expect(c.请求体.length).toBe(0)
     } finally {
       await c.close()
     }
