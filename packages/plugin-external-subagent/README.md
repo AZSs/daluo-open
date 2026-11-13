@@ -124,18 +124,46 @@ codex exec <task> --json --skip-git-repo-check --color never --ephemeral -C <cwd
    URL 与请求 id）。救法：用 `args` 逃生口，或者先把产品自己配通。
 7. **版本下限只声明实测过的**：Claude Code 2.0.0、Codex 0.168.0。低于下限时报 `too-old` 并说清，
    而不是带着缺参数的神秘失败跑下去。
+8. **Windows 上不支持 `.cmd`/`.bat` 形态。** npm 全局装的产品在 Windows 上只留一个 `.cmd` shim，
+   而 Node 不能直接启动批处理；经 `shell: true` 启动等于把**任务文本**当命令行解析（一个 `&` 就是
+   命令注入）。所以探测面就不列这类候选，真跑前也会明确拒。**救法**：用原生安装的 `.exe`，或走 WSL。
+
+## 进程生命周期（三条，都是被真缺陷逼出来的）
+
+1. **杀整棵树，不只杀直接子进程。** 产品会派生 MCP server / bash 工具 / hooks 一类子孙进程。spawn 时
+   `detached: true` 建立独立进程组，超时与取消用 `process.kill(-pid, sig)` 清整组；否则孤儿会继续
+   跑命令、写文件、出网。
+2. **结算挂 `'exit'`，有界 drain（500ms），不迷信 `'close'`。** `'close'` 要求进程退出**且两条 stdio
+   都关**；孙进程若继承了写端还活着，`'close'` 永远不来 ⇒ Promise 永不 settle ⇒ **工具调用永久挂住**。
+   挂死比报错严重得多，所以进程退出后再给管道一个有界窗口，到点照样结算。
+3. **终态优先于超时。** 已经收到终态说明产品这一步真的做完了，只是收尾慢才被墙钟杀掉。把到手的答案
+   丢掉、报「超过墙钟上限」是误判失败。只有取消（`aborted`）能盖过终态——用户主动放弃时答案不该交回去。
 
 ## 验证边界
 
 | 项 | 状态 |
 |---|---|
-| 判据（`test/external-subagent.test.ts`） | 全绿，含真子进程边界（逐行、切片、取消、超时、无终态退出） |
-| 真 `claude` 一次委派 | **已验**（2026-11-13，Claude Code 2.1.220）：`收到` 正常返回；同时证实产品会继承宿主 MCP/hooks |
+| 判据（`test/external-subagent.test.ts`） | 42 条全绿，含真子进程边界（逐行、切片、取消、超时、无终态退出、孙进程占管道、整树击杀） |
+| 四个进程缺陷的回归判据 | 4 条用例，**每条都变异验证过**：见下方「变异」 |
+| 真 `claude` 一次委派 | **已验**（2026-11-13，Claude Code 2.1.220）：`收到` 正常返回；同时证实产品会继承宿主 MCP/hooks。缺陷修完之后**又跑了一次**（6.9s，`收到`），确认生命周期改动没伤正常路径 |
 | 按路径装配（`daluo.plugins.ts` 带 config） | **已验**：`assembleDecisionContext` 后工具面出现 `subagent_claude_code`，`readOnly:false` / `external:true` / `cwdScoped:true` |
 | 按 env 装配（`DALUO_PLUGINS`，无 config） | **已验**：同上（这条正是「没配置 ⇒ 两个都启用」的来源） |
 | 真 `codex` 一次委派（成功路径） | **已验**（2026-11-13，codex-cli 0.168.0）：`收到` 正常返回。本机网关不提供 `/responses`，故经 `args` 走 `--oss --local-provider ollama` |
 | 真 `codex` 一次委派（失败路径） | **已验**：经产品自己配的端点 ⇒ `turn.failed` ⇒ `product-error`，退出码 1，原文未进模型文本 |
 | HTTP server 下 `opts.cwd` ≠ 进程 cwd | 靠 `Tool.cwdScoped` 注入，**未跑端到端** |
+| Windows 上的 `.cmd` 降级 | 只有单测（`usableCandidates('codex','win32')` + 启动前拒绝），**没有真 Windows 机实测** |
+
+**变异**（拆掉修法，对应判据必须红；实测全部只红一条、且是预期那条）：
+
+| 拆掉什么 | 哪条判据红 |
+|---|---|
+| 把 `timeout` 判定挪回终态之前 | 「已收到终态但进程卡在收尾 ⇒ 报成功」 |
+| 删掉 `'exit'` 兜底结算 | 「孙进程占着 stdout ⇒ 有界结算」——**挂到 30s 墙钟才结算**，正是原缺陷 |
+| `killTree` 退回 `child.kill` | 「超时杀掉整棵进程树」 |
+| spawn 去掉 `detached: true` | 同上（负 pid 不是组长 ⇒ 退化成单杀） |
+| 删掉启动前 `.cmd` 拒绝 | 「`.cmd` 形态在 spawn 前就明确拒」 |
+| `usableCandidates` 去掉 win32 过滤 | 「win32 上不列 .cmd/.bat」 |
+
 
 ## 开发
 

@@ -62,11 +62,28 @@ export type RunExternalResult =
 /** 杀进程的宽限（先 SIGTERM，给产品自己收尾的机会，再 SIGKILL）。 */
 const KILL_GRACE_MS = 3_000
 
+/** 进程退出后等管道关的上限。见 `child.on('exit')` 那段：`'close'` 可能永远不来。 */
+const DRAIN_GRACE_MS = 500
+
+const POSIX = process.platform !== 'win32'
+
 /**
  * 跑一次，返回终态或类别化失败。**永不 throw**——工具错误是结果不是崩溃（`tool.ts:2` 的口径）。
  */
 export async function runExternal(spec: RunExternalSpec): Promise<RunExternalResult> {
   if (spec.signal?.aborted === true) return { ok: false, category: 'aborted', detail: '调用在启动前已被取消' }
+
+  // `.cmd`/`.bat` **没有安全启动方式**：Node 直接 spawn 会被拒（EINVAL），而经 `shell: true`
+  // 启动等于把任务文本当命令行解析——任务里一个 `&` 就是命令注入。所以明确拒，不"尽力而为"。
+  // 判断**按扩展名而不按平台**：`.cmd` 在哪个平台都起不来，而且这样这条分支在 mac/Linux 上也能被测到。
+  // （探测侧已不列这类候选，这里再兜一道。）
+  if (/\.(cmd|bat)$/i.test(spec.bin)) {
+    return {
+      ok: false,
+      category: 'not-installed',
+      detail: '不支持 .cmd/.bat 形态（Node 不能直接启动它，经 shell 启动会把任务文本当命令行解析）——请用原生安装的 .exe，或改用 WSL',
+    }
+  }
 
   // stdin 是 `'ignore'`（不是 pipe）⇒ 按 stdio 形状取类型，别用 `ChildProcessWithoutNullStreams`
   // （那个要求 stdin 可写，`'ignore'` 下它是 null，TS2322）。
@@ -77,6 +94,12 @@ export async function runExternal(spec: RunExternalSpec): Promise<RunExternalRes
       env: spec.env,
       // stdin 关掉：这些产品在非交互模式下从不读 stdin，留着它只会在某些版本上挂住。
       stdio: ['ignore', 'pipe', 'pipe'],
+      /**
+       * **独立进程组**：产品会派生子孙进程（MCP server、bash 工具、hooks）。超时/取消时必须能
+       * 杀**整棵树**——只杀直接子进程的话，孤儿会继续跑命令、写文件、出网；而且它们继承着
+       * stdout/stderr 的写端，会让 `'close'` 永远不来（见下面的 exit 兜底）。
+       */
+      ...(POSIX ? { detached: true } : {}),
       ...(process.platform === 'win32' ? { windowsHide: true } : {}),
     })
   } catch (error) {
@@ -126,12 +149,33 @@ export async function runExternal(spec: RunExternalSpec): Promise<RunExternalRes
       terminate()
     }
 
+    /**
+     * 杀**整棵进程树**。产品会派生 MCP server / bash 工具 / hooks 一类子孙进程，
+     * `child.kill()` 只杀直接子进程 ⇒ 孤儿继续跑命令、写文件、出网（且它们持着 stdout 写端）。
+     * spawn 时加了 `detached: true`，所以直接子进程的 pid 就是新进程组的组长，负 pid 即整组。
+     */
+    const killTree = (signal: NodeJS.Signals): void => {
+      if (POSIX && child.pid !== undefined) {
+        try {
+          process.kill(-child.pid, signal)
+          return
+        } catch {
+          // 进程组已经没了（或 pid 不可用）⇒ 退回单杀，别让清理本身抛出去。
+        }
+      }
+      child.kill(signal)
+    }
+
     const terminate = (): void => {
-      if (child.exitCode !== null || child.signalCode !== null) return
-      child.kill('SIGTERM')
+      if (child.exitCode !== null || child.signalCode !== null) {
+        // 直接子进程已经退了——但子孙可能还在（孤儿）。仍要清一遍组，别把它们漏下。
+        killTree('SIGKILL')
+        return
+      }
+      killTree('SIGTERM')
       // 产品可能无视 SIGTERM（或卡在自己的清理里）；宽限后强杀，不让工具调用永远挂着。
       setTimeout(() => {
-        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+        killTree('SIGKILL')
       }, KILL_GRACE_MS).unref()
     }
 
@@ -167,21 +211,46 @@ export async function runExternal(spec: RunExternalSpec): Promise<RunExternalRes
       settle({ ok: false, category: 'not-installed', detail: `子进程出错（${errorCode(error)}）` })
     })
 
+    /** 最后一行可能没有换行结尾 ⇒ 退出前把它当完整一行解析掉。 */
+    const flushPending = (): void => {
+      if (pending === '') return
+      const rest = pending
+      pending = ''
+      handleLine(rest)
+    }
+
     child.on('close', (code, signal) => {
       exitCode = code
       exitSignal = signal
-      // 最后一行可能没有换行结尾。
-      if (pending !== '') {
-        handleLine(pending)
-        pending = ''
-      }
+      flushPending()
       settle(classify())
     })
 
-    function classify(): RunExternalResult {
-      if (killedFor === 'aborted') return { ok: false, category: 'aborted', detail: '调用已取消' }
-      if (killedFor === 'timeout') return { ok: false, category: 'timeout', detail: `超过墙钟上限 ${Math.round(spec.timeoutMs / 1000)}s，已终止` }
+    /**
+     * **兜底结算**。`'close'` 要求进程退出**且两条 stdio 都关**；子孙进程若继承了写端还活着
+     * （产品自己 setsid 出去的子进程，`killTree` 也够不着），`'close'` 就永远不来
+     * ⇒ Promise 永不 settle ⇒ 工具调用**永久挂住**。挂死比报错严重得多，所以这里在 `'exit'`
+     * 之后给管道一个有界的 drain 窗口，到点无论 `'close'` 来没来都结算。
+     */
+    child.on('exit', (code, signal) => {
+      exitCode = code
+      exitSignal = signal
+      setTimeout(() => {
+        if (settled) return
+        flushPending()
+        settle(classify())
+      }, DRAIN_GRACE_MS).unref()
+    })
 
+    function classify(): RunExternalResult {
+      // **取消优先于一切**：用户主动放弃，答案就算在手里也不该交回去。
+      if (killedFor === 'aborted') return { ok: false, category: 'aborted', detail: '调用已取消' }
+
+      /**
+       * **终态优先于超时**。已经收到终态说明产品这一步真的做完了，只是收尾慢（或卡在自己清理里）
+       * 才被墙钟杀掉——把到手的答案丢掉、报「超过墙钟上限」是**误判失败**（昂贵的委派跑完了
+       * 却被说成没跑完）。与 `codex.ts` 头注释的「唯一判据是终态事件」保持一致。
+       */
       if (terminal !== undefined) {
         if (!terminal.ok) {
           const category = terminal.failure?.category ?? 'product-error'
@@ -194,6 +263,8 @@ export async function runExternal(spec: RunExternalSpec): Promise<RunExternalRes
         }
         return { ok: true, reply }
       }
+
+      if (killedFor === 'timeout') return { ok: false, category: 'timeout', detail: `超过墙钟上限 ${Math.round(spec.timeoutMs / 1000)}s，已终止` }
 
       // 没有终态行：进程怎么死的才是事实。
       const how = exitSignal !== null ? `被信号 ${exitSignal} 终止` : `退出码 ${exitCode ?? '未知'}`
