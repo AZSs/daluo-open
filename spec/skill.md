@@ -119,12 +119,14 @@ dsh 同款（`SkillCandidate` vs `SkillDefinition`）。**收益不在省 IO**�
 ```
 [技能：<name>]
 技能目录：<dir>
-（正文中出现的相对路径均相对该目录）
+（工具参数里的相对路径按工作目录解析，不是按上面这个目录——要读这里的脚本/模板，请把上面这个路径与文件拼成绝对路径）
 
 <正文>
 ```
 
-对齐 claudecode 的 `Base directory for this skill: <dir>`——模型据此**按相对路径读技能目录里的脚本/模板**（正是 `popo-*` 类 skill 带 `scripts/xxx.py` 的工作方式）。
+对齐 claudecode 的 `Base directory for this skill: <dir>`：它给的是**位置**，不是「相对路径的基点」——
+本 harness 不复制技能内容，工具参数里的相对路径按执行基点（工作目录）解析。这句措辞曾写成
+「正文中出现的相对路径均相对该目录」，是错的；原委与实测读数见演进节（2026-11-13）。
 
 ### 7. provider 失败隔离
 
@@ -253,3 +255,34 @@ serve 改成 `process.env` ⇒ ⑥ 红。三条都还原后全绿。
 尾巴报出精确的未列条数；②11 条 ⇒ 不出现「另有」，且整块 `buildContextBlock` 不再触发
 `附加上下文已截断`（端到端：外层兜底不再对技能块生效）。**变异**：去掉总预算（退回一次性 join）⇒ ①红；
 尾巴只说「…」不报条数 ⇒ ①红。
+
+# 演进（2026-11-13）：`resourceBase` 头的措辞纠正 —— 相对路径的基点是工作目录
+
+**改了什么**：`skill` 工具返回值头里那句从「（正文中出现的相对路径均相对该目录）」改成「（工具参数里
+的相对路径按工作目录解析，不是按上面这个目录——要读这里的脚本/模板，请把上面这个路径与文件拼成绝对路径）」。
+
+**为什么**：旧措辞假设「技能内容被复制进工作目录」或「执行基点就是技能目录」，本 harness 两条都不成立——
+原地读（`resourceBase` 是技能根下的真实目录），而 `执行基点()` 只接受**边界根内**的候选
+（越界 fail-closed 落回 cwd，`spec/session-working-directory.md`），技能目录当不了执行基点。于是照抄正文
+里的相对路径会落到工作目录下。
+
+**怎么发现的**（下游客服单的「本仓侧确认项」逼出来的）：`analyse-e2e-execution/SKILL.md:32` 写
+`node ../analyse-codegen-bug/download-sandbox-logs.mjs`（引兄弟技能目录里的脚本）——上游 Python 侧把两个
+技能都 provision 进 workspace，这条才成立。迁到本 harness 时「路径可达」这一半是**真的**，「照抄能用」
+这一半是假的。
+
+**实测读数**（`createPolicy` 直测，`readOnlyRoots` = 技能根，`cwd` = 工作目录）：
+
+| 形态 | 判定 |
+|---|---|
+| `read_file` 拼好的绝对路径（`<技能根>/analyse-codegen-bug/download-sandbox-logs.mjs`） | `allow` |
+| `read_file` 纯相对 `../analyse-codegen-bug/download-sandbox-logs.mjs` | `ask` —— 解析成 `<工作目录>/../analyse-codegen-bug/…`，**到不了文件** |
+| `read_file` 同上，但技能根只配了**单个技能目录** | `ask`（跨根读是问一句，不是拒——刀60） |
+| `bash` `cd <技能目录> && node ../analyse-codegen-bug/download-sandbox-logs.mjs` | `allow` |
+| `bash` `node <绝对路径>` | `allow`（逃逸判只看程序本身与 `cd` 目标，不看普通参数） |
+
+结论：**路径可达、拼法不可照抄**——缺的是「拼成绝对路径」这一步，不是权限；所以修的是措辞，不是解析基点
+（把技能目录设成执行基点等于让它越过边界根）。
+
+**判据**（`skill-tool.test.ts` 15 例内那条头断言）：头里必须出现 `按工作目录解析`（阳性前提：`技能目录：`），
+且**不再**出现 `均相对该目录`。**变异**：措辞改回旧文案 ⇒ 只红那一条（其余 14 绿）。
