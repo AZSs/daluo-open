@@ -21,18 +21,43 @@ export const SKILL_TOOL_NAME = SKILL
 const MAX_LISTING_DESC_CHARS = 200
 
 /**
+ * listing 的**总**字符预算（比上下文块预算 `MAX_CONTEXT_BLOCK_CHARS = 4000` 小 400：块前缀、
+ * 换行、以及末尾那句「另有 N 个未列出」都要在这个数里）。
+ *
+ * 为什么需要有自己的一层（2026-11-13，用户在他的实机上核出）：整块兜底那个截断是**按字符硬切**，
+ * 切点落在某一行的中间 ⇒ 最后那个技能的 name 可能是半截（模型会去调一个不存在的名字），而丢掉
+ * 几条**没人说**。30 个技能实测被切到 21 条、`pmf-*` / `popo-*` / `web-search-codemaker` 全部消失，
+ * 看上去却像「按相关性筛过了」——典型的静默变短。所以这里改成**逐行装、装不下就停**，并在尾巴
+ * 上说清还剩几条。11 个技能 ≈ 2312 字符时余量还有 1600 上下（约 5–6 个技能就会撞线）。
+ */
+export const MAX_SKILL_LISTING_CHARS = 3600
+
+/**
  * 渲染技能目录（listing；阶段一）。返回 undefined = 无技能可列（不注入空块）。
  * **只含 name + description**——正文不进 listing（省上下文，用时才加载）。
+ *
+ * 超预算时**按行边界截断**并报出未列条数（见 `MAX_SKILL_LISTING_CHARS` 的注释：半截名字比
+ * 少列几个更坏，而「少列了几个」必须说出来，否则模型以为这就是全部、人也不会去查）。
  */
 export function renderSkillListing(candidates: readonly SkillCandidate[]): string | undefined {
   if (candidates.length === 0) return undefined
-  const lines = candidates.map((s) => {
+  const 头 = '可用技能（用 skill 工具按名调用，加载其完整指令）：'
+  const 行 = candidates.map((s) => {
     const d = s.description.length > MAX_LISTING_DESC_CHARS
       ? `${s.description.slice(0, MAX_LISTING_DESC_CHARS)}…`
       : s.description
     return `- ${s.name}: ${d}`
   })
-  return `可用技能（用 skill 工具按名调用，加载其完整指令）：\n${lines.join('\n')}`
+  const 全部 = (): string => `${头}\n${行.join('\n')}`
+  const 截到 = (取: number): string =>
+    `${头}\n${行.slice(0, 取).join('\n')}\n…另有 ${行.length - 取} 个技能未列出（超出清单预算 ${MAX_SKILL_LISTING_CHARS} 字符）`
+
+  const 全文 = 全部()
+  if (全文.length <= MAX_SKILL_LISTING_CHARS) return 全文
+  // 从「差一条」往回收：尾巴那行也要在预算内（极端长的单条名字可能一路收到 0 条）
+  let 取 = 行.length - 1
+  while (取 > 0 && 截到(取).length > MAX_SKILL_LISTING_CHARS) 取--
+  return 截到(取)
 }
 
 export interface SkillToolOptions {

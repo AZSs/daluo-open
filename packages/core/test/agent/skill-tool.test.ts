@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { createSkillTool, renderSkillListing, SKILL_TOOL_NAME } from '../../src/agent/tools/skill.ts'
+import { buildContextBlock } from '../../src/agent/context-block.ts'
+import { createSkillTool, MAX_SKILL_LISTING_CHARS, renderSkillListing, SKILL_TOOL_NAME } from '../../src/agent/tools/skill.ts'
 import { SkillRegistry } from '../../src/skill/registry.ts'
 import { FileSystemSkillProvider } from '../../src/skill/fs-provider.ts'
 import type { SkillCandidate } from '../../src/skill/provider.ts'
@@ -51,6 +52,33 @@ describe('renderSkillListing（阶段一）', () => {
     const text = renderSkillListing([candidate('x', 'a'.repeat(500))])!
     expect(text.length).toBeLessThan(400)
     expect(text).toContain('…')
+  })
+
+  it('★ 超总预算 ⇒ **按行**截断并报出未列条数（半截名字比少列几个更坏）', () => {
+    // 30 条 × 约 220 字符 ≫ 3600：真实场景（用户开发机 30 个技能）的最小复现
+    const 三十 = Array.from({ length: 30 }, (_, i) => candidate(`sk-${String(i).padStart(2, '0')}`, '描述'.repeat(100)))
+    const text = renderSkillListing(三十)!
+    expect(text.length).toBeLessThanOrEqual(MAX_SKILL_LISTING_CHARS)
+    // 每一行要么是完整的技能行，要么是那句尾巴——不许出现被切掉一半的 `- sk-1`
+    for (const line of text.split('\n').slice(1)) {
+      expect(line === '…' || line.startsWith('- sk-') || line.startsWith('…另有 '), line).toBe(true)
+      if (line.startsWith('- sk-')) expect(line, '技能行必须带完整 name 与冒号').toMatch(/^- sk-\d\d: /)
+    }
+    // 说清丢了几条（不说 = 模型以为这就是全部）
+    const 列出 = text.split('\n').filter((l) => l.startsWith('- sk-')).length
+    expect(text).toContain(`…另有 ${30 - 列出} 个技能未列出`)
+    expect(列出).toBeGreaterThan(0)
+    expect(列出).toBeLessThan(30)
+  })
+
+  it('★ 预算够时一个字不多（11 条真实规模不出现「另有」）；块级 4000 兜底不再对技能块生效', () => {
+    const 十一 = Array.from({ length: 11 }, (_, i) => candidate(`sk-${i}`, '一句话描述'))
+    const text = renderSkillListing(十一)!
+    expect(text).not.toContain('另有')
+    // 端到端：这份 listing 进 `[context:skill]` 块后**不触发**整块硬切（那是会切在半行上的那层）
+    const 块 = buildContextBlock([{ kind: 'skill', text }])!
+    expect(块).not.toContain('附加上下文已截断')
+    expect(块).toContain('sk-10')
   })
 })
 

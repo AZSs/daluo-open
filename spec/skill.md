@@ -39,6 +39,18 @@ dsh 同款（`SkillCandidate` vs `SkillDefinition`）。**收益不在省 IO**�
 
 阶段一走**动态 context 块而非静态 system**：技能随文件变化，而 daluo 的静态前缀须**字节稳定**（`system-prompt.ts:82`）。这也与 claudecode（`system-reminder` 附件）、dsh（sourced user message）一致——sirius 把 listing 放 system prompt 是少数派做法，会破坏前缀稳定。
 
+**listing 有两层预算，外层不是给技能用的**（2026-11-13）：
+
+| 层 | 上限 | 超了怎么砍 |
+|---|---|---|
+| `renderSkillListing` 自己的 | `MAX_SKILL_LISTING_CHARS = 3600`（每条描述仍截 200） | **按行**装、装不下就停，尾巴写 `…另有 N 个技能未列出（超出清单预算 3600 字符）` |
+| `[context:skill]` 块（`buildContextBlock`） | `MAX_CONTEXT_BLOCK_CHARS = 4000` | 按**字符**硬切 + `…[附加上下文已截断]` |
+
+为什么必须有第一层：整块那层切点落在**行中间** ⇒ 最后一个技能的 name 可能是半截（模型会去调一个
+不存在的名字），而丢掉几条没人说。用户在 30 个技能的实机上核出过一次：被切到 21 条，
+`pmf-*` / `popo-*` / `web-search-codemaker` 静默消失，看上去还像「按相关性筛过了」。
+留 400 的余量给块前缀、换行与尾巴那句。11 个技能 ≈ 2312 字符 ⇒ 余量约 1600（再 5–6 个就撞线）。
+
 ### 4. 目录形态与 frontmatter 解析
 
 - **单一形态** `<name>/SKILL.md`，不递归（claudecode 只认大写 `SKILL.md`；dsh 另支持扁平 `.md`；sirius 递归任意深度——daluo 取最窄，形态多则歧义多）。
@@ -139,13 +151,15 @@ dsh 同款（`SkillCandidate` vs `SkillDefinition`）。**收益不在省 IO**�
 
 ## Testing 判据
 
-`test/skill/skill.test.ts`（27 例）+ `test/agent/skill-tool.test.ts`（9 例）+ `cli/test/skill-user-roots.test.ts`（3 例，接线守卫）：
+`test/skill/skill.test.ts`（27 例）+ `test/agent/skill-tool.test.ts`（11 例）+ `cli/test/skill-user-roots.test.ts`（3 例，接线守卫）：
 
 - **契约层**：内存 provider 与文件系统 provider 共存合并（验证可插拔性）；`list` 候选不含正文；`get` 加载正文；文件删除后 `get` → undefined
 - **Registry**：多 provider merge；同名 first-wins + warn；懒加载（未 list 则 get 不到）；provider 抛错隔离；候选 provider 字段不符 → 跳过；重名 provider 注册 → 抛；结果稳定排序
 - **fs provider**：自有优先（`.daluo` 胜 `.claude`）；非目录形态/无 SKILL.md → 跳过
 - **用户级根门**（`DALUO_SKILL_USER`）：关掉 ⇒ 两个用户级根的**异名**技能不出现（阳性对照：同一夹具开门时两者都在）；同名时项目级赢、关掉后用户级那份**连候选都不是**；门三态（缺省读 / `0`、`off` 关 / 坏值 fail loud）；**接线守卫**——两处 `FileSystemSkillProvider` 装配点都必须传 `includeUserRoots`，serve 侧必须读 `配置env`（不是 `process.env`）
 - **frontmatter**：完整解析；description 含冒号不截断；name/description 缺失回退链；空内容 → undefined
+- **listing 总预算**：30 条（约 220 字符/条）⇒ 输出 ≤ 3600 且**每行完整**（没有半截 name）、尾巴报出未列条数；
+  11 条（真实规模）⇒ 一个字不多（不出现「另有」），进 `[context:skill]` 块后**不触发**整块硬切
 - **工具层**：加载正文；返回值含 resourceBase；未知技能名 → error；缺 name → error；元数据（readOnly/capability）；description 列可用技能
 
 ---
@@ -211,3 +225,26 @@ serve 侧必须是 `配置env` 而不是 `process.env`；扫描面 ≥ 2 个装�
 
 **变异**：provider 忽略 `includeUserRoots`（恒 `true`）⇒ ①② 红；CLI 装配点删掉那一行 ⇒ ⑤⑦ 红；
 serve 改成 `process.env` ⇒ ⑥ 红。三条都还原后全绿。
+
+# 演进（2026-11-13）：listing 的**总预算**与按行截断（用户实机核出）
+
+**缺陷**：listing 只有「单条描述截 200 字符」，**没有总预算**；唯一的兜底是 `[context:skill]` 块的
+`MAX_CONTEXT_BLOCK_CHARS = 4000`，而它按**字符**硬切。两个后果叠在一起：①切点落在行中间 ⇒ 最后那个
+技能的 name 是半截的，模型照着调只会得到一个「未知技能」；②丢掉几条**没人说**（块的尾巴只有一句
+通用的「附加上下文已截断」）。用户在 30 个技能的实机上撞到过：listing 只列到 21 条，
+`pmf-*` / `popo-*` / `web-search-codemaker` 按字母序从尾部消失——他一度把它误读成「按语义相关性筛过了」，
+这正是静默变短最坏的样子：看起来像功能，实际是丢数据。
+
+**落法**（`agent/tools/skill.ts`）：`MAX_SKILL_LISTING_CHARS = 3600`（比块预算少 400：块前缀、换行、
+尾巴那句的余量）。逐行装、装不下就停（**切点只在行边界**），尾巴写
+`…另有 N 个技能未列出（超出清单预算 3600 字符）`。极端长的单名可以一路收到 0 条——那时标签照样说出
+「另有 N 个」，不假装列全。
+
+**边界的量级（给运维的读数）**：11 条 ≈ 2312 字符 ⇒ 余量约 1600，**再加 5–6 个技能就撞线**；
+真撞线时的方向是「收窄发现面」（`DALUO_SKILL_USER=0` / `DALUO_SKILL_ROOTS` 只留要用的），
+而不是把预算往上抬——抬了就是把「模型能不能看全」换成「每轮多付 token」。
+
+**判据**（`core/test/agent/skill-tool.test.ts` 9 → 11）：①30 条 ⇒ ≤3600、每行都是完整技能行或尾巴那句、
+尾巴报出精确的未列条数；②11 条 ⇒ 不出现「另有」，且整块 `buildContextBlock` 不再触发
+`附加上下文已截断`（端到端：外层兜底不再对技能块生效）。**变异**：去掉总预算（退回一次性 join）⇒ ①红；
+尾巴只说「…」不报条数 ⇒ ①红。
