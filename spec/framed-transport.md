@@ -170,6 +170,29 @@ node:http（`server.ts:4069` 的 `createDaluoServer`）只是这个 seam 的**�
   `hello_error`」与「载体回一个自己版本的 `hello`、由客户端发现不符」**都让 `ready()` reject**，
   所以只测「reject」会漏掉「明确拒绝」这条（把载体的版本判断整个删掉，那一格依然绿）。
 
+## 今天的接入状态（2026-11-12 复核，**别当成缺口**）
+
+本片的交付是「seam + 一个载体 + 客户端」，**生产代码零接入点**——这是设计如此，不是没做完。
+实测读数（可复核）：
+
+| 项 | 读数 |
+|---|---|
+| 实现 | `packages/protocol/src/` 五个模块（`framing` / `messages` / `client` / `carrier` / `transport`）齐全 |
+| 契约 | 冻结快照 + 只增不改棘轮（`scripts/protocol-surface.ts`，`G3-33`） |
+| 生产调用点 | **0**：`attachFramedCarrier` / `createClient` 只出现在 `packages/protocol/test/client.test.ts` 与 `packages/server/test/framed-carrier.test.ts` |
+| `@daluo/server` 的耦合 | 只有 `package.json` 一条**测试用**依赖（源码一字未改） |
+| 发布物 | **不进**（`release:pack` 只打 `cli` 与 `core`）⇒ 仓外拿不到这个包 |
+
+**今天真正可用的在线通道只有 HTTP**：`POST /chat` 发一轮；`GET /live?session=`（实时广播）与
+`GET /events?session=&since=`（从日志偏移跟读）两条 SSE 收流，两条都声明 `auth: 'any'` ⇒
+`Authorization: Bearer` 直连、不必模拟浏览器 cookie。**这条通道已经够跨语言**——任何能发 HTTP
+、能读 `text/event-stream` 的运行时都能驱动 daluo，这也是当前唯一的跨语言接入面。
+
+所以「帧协议没接进 server」既不是遗漏也不是缺陷：它等的是**一个真载体适配器**（`--stdio`、
+unix-socket、桌面自定义协议），由那个消费方按证据加（`ByteTransportFactory` 就是为它们留的口，
+见 Out of Scope）。在那之前，跨语言接入走 HTTP+SSE；要让帧通道变成「能用」的，判据不是「包里有
+实现」，而是「线上有一条通道跑着它」。
+
 ## Out of Scope
 
 - **CBOR 载荷编码**：见「边界」（编码与分帧正交，等有消费方）。
