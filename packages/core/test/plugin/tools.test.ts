@@ -226,4 +226,48 @@ describe('插件工具不是后门（继承既有决策面）', () => {
     expect(inPlan.kind).toBe('deny')
     expect(String((inPlan as { reason: string }).reason)).toContain('plugin_echo')
   })
+
+  /**
+   * 安全面单列（spec/gate-red-proof.md 的口径：安全判据不埋进语义用例，否则坏了先红在别的断言上、定性糊掉）。
+   *
+   * `external: true` 是「plan 期间外部工具一律拒」**唯一**的依据。这条用例专门钉它：
+   * 断言必须落在**外部世界那条拒的具体理由**上——只断 `kind === 'deny'` 会被下面那条
+   * 「有副作用，已拒绝」兜住（同一个 deny、不同分支），删掉 external 分支照样绿，那是假绿。
+   */
+  it('★ 插件工具声明 external:true ⇒ plan 期间走到「外部世界」那条拒，并给出下一步', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-plugin-tools-'))
+    dirs.push(dir)
+    const plugin = join(dir, 'remote.ts')
+    await writeFile(
+      plugin,
+      `export default {
+        name: 'remoter', inject: ['pluginTools'],
+        apply(ctx) {
+          ctx.pluginTools.register({
+            name: 'plugin_remote', description: '出网干活', readOnly: false, external: true,
+            parameters: { type: 'object', properties: { task: { type: 'string' } } },
+            run: async () => ({ kind: 'success', output: 'ok' }),
+          })
+        },
+      }
+`,
+    )
+    const cfg = join(dir, 'plugins.ts')
+    await writeFile(cfg, `export default [{ id: 'remoter', name: ${JSON.stringify(plugin)} }]\n`)
+    const asm = await assembleDecisionContext({ builtinTools: [], cwd: '/ws', env: { DALUO_PLUGINS_FILE: cfg }, home: dir, quiet: true })
+    assemblies.push(asm)
+
+    const remote = asm.tools.find((t) => t.name === 'plugin_remote')!
+    const meta: ToolMetadata = { readOnly: remote.readOnly, pathScoped: remote.pathScoped, fileAccess: remote.fileAccess, shell: remote.shell, capability: remote.capability, external: remote.external, maxResultSizeChars: remote.maxResultSizeChars }
+    const call = { toolCallId: 'c', toolName: remote.name, input: { task: 'hi' }, meta }
+
+    // **阳性前提**：正常模式下它是放行的。没有这一句，下面的 deny 可能来自任何别的原因（路径、档位、规则）。
+    expect((await dispatchPreExecute(asm.ctx, call)).kind).toBe('allow')
+
+    const inPlan = await dispatchPreExecute(asm.ctx, { ...call, mode: 'plan' })
+    expect(inPlan.kind).toBe('deny')
+    const reason = String((inPlan as { reason: string }).reason)
+    expect(reason, '这是 external 那条的判据；落到「有副作用」说明护栏换了分支，external 声明已经不是依据').toContain('外部世界')
+    expect(reason, '拒绝理由要给出下一步，否则模型只会重试同一次调用').toContain('exit_plan_mode')
+  })
 })

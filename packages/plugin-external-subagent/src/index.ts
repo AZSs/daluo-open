@@ -168,10 +168,15 @@ function descriptionOf(product: ExternalProduct, toolName: string): string {
     '什么时候用：这件事需要**该产品自己的模型、工具与权限模型**（例如它已登录的订阅、它自己的 MCP 与规则），',
     '或者你想拿一份独立视角的产物。要同一套大罗能力、需要中途改方向或续接对话，用内置 `subagent` 工具。',
     '',
+    '**想要一份独立视角的计划**（任务跨多个文件、你先想听听另一个模型怎么看）时：**先派它、再进计划模式**——',
+    'task 里写清「只出计划、不改任何文件」，让它给出改哪些文件、分几步、每步怎么验证。',
+    '',
     '边界（都是设计如此，不是缺陷）：',
     `- **一次性**：每次调用一个全新进程、一个轮次，不能去它那里续接、追加输入或恢复对话；要接着做就再派一次并交代上下文。`,
     `- **只回最终答案**：它的推理、工具活动、终端输出都不进本会话——你看不到它中间做了什么。`,
     `- **原生设置是权威**：它用用户自己的 ${label} 配置与登录态，本会话的权限规则不约束它内部（本会话只决定"要不要派它"）。`,
+    `- **计划模式下派不了**：plan 期间只做只读探索，而本工具会把内容发到外部（数据出网），调用会被直接拒绝。`,
+    `  顺序错了不用绕：要么先派完再进计划模式，要么先提交计划（退出计划模式）、恢复正常后再派。`,
     `- 失败会给出固定类别（${'limit/access-policy/service/transport/product-error/invalid-result/process/timeout/aborted'}），不暴露产品内部细节。`,
     `- 工具名：${toolName}。`,
   ].join('\n')
@@ -191,6 +196,38 @@ const PARAMETERS: Record<string, unknown> = {
   required: ['task'],
 }
 
+/**
+ * 工具的**声明面**（与运行无关的那几个字段）。
+ *
+ * **为什么单独提出来**：`external: true` 不是装饰——plan 模式下「external 工具一律拒」这条护栏
+ * （`packages/core/src/agent/policy.ts:402-404`）**只认这个字段**。有人为了「计划模式里也能派」
+ * 把它改成 `false`，护栏会**静默消失**（没有任何报错，模型照常派、数据照常出网）。
+ * 提成纯函数才能用判据钉住它，而不必真去 spawn 一个产品来探测。
+ */
+export function toolDefinition(product: ExternalProduct, toolName: string): {
+  name: string
+  description: string
+  parameters: Record<string, unknown>
+  readOnly: false
+  external: true
+  cwdScoped: true
+} {
+  return {
+    name: toolName,
+    description: descriptionOf(product, toolName),
+    parameters: PARAMETERS,
+    /** 它会写文件、跑命令 —— 绝不可能是只读。 */
+    readOnly: false,
+    /**
+     * 它必然出网（要走产品自己的模型服务）。插件工具这个字段必填，理由见 `toolProblem`。
+     * **不许为了绕过 plan 模式改成 false**：那是在删护栏，不是在加能力。
+     */
+    external: true,
+    /** 工作目录由 dispatch 注入（`Tool.cwdScoped`）——模型不能指定在哪儿跑。 */
+    cwdScoped: true,
+  }
+}
+
 /** 造一个插件工具的完整 `Tool` 对象（`packages/core/src/plugin/tools.ts:49-56` 的必填面全给齐）。 */
 function createTool(
   resolved: ResolvedTool,
@@ -200,15 +237,7 @@ function createTool(
   const { product, toolName, bin, version, config } = resolved
   const label = PRODUCT_LABEL[product]
   return {
-    name: toolName,
-    description: descriptionOf(product, toolName),
-    parameters: PARAMETERS,
-    /** 它会写文件、跑命令 —— 绝不可能是只读。 */
-    readOnly: false,
-    /** 它必然出网（要走产品自己的模型服务）。插件工具这个字段必填，理由见 `toolProblem`。 */
-    external: true,
-    /** 工作目录由 dispatch 注入（`Tool.cwdScoped`）——模型不能指定在哪儿跑。 */
-    cwdScoped: true as const,
+    ...toolDefinition(product, toolName),
     async run(input: Record<string, unknown>, signal?: AbortSignal) {
       const task = typeof input.task === 'string' ? input.task.trim() : ''
       if (task === '') return { kind: 'error' as const, message: `${toolName}：缺少 task（要它做的事要完整写进 task，它看不到本会话上下文）` }
