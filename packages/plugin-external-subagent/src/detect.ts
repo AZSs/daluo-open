@@ -23,8 +23,11 @@ export const MINIMUM_VERSIONS: Record<ExternalProduct, string> = {
   // `--output-format stream-json` + `--permission-mode dontAsk` 是 2.x 的面；
   // 实际验过的版本见 README「验证边界」。
   'claude-code': '2.0.0',
-  // 对齐 DSH 声明的 minimum（README.zh.md：Codex 0.144.0），它的 app-server 协议从这一版稳定。
-  codex: '0.144.0',
+  // 本包用到的 `--ephemeral` 只在较新版本有（`--json` / `--skip-git-repo-check` 老就有）。
+  // 最初照抄 DSH 的 0.144.0（那是它 app-server 协议稳定的版本，与本包走的 `exec` 无关），
+  // 但 0.144 有没有 `--ephemeral` 我们**没实测过**——不假装支持没验过的版本，宁可明确报 too-old。
+  // 0.168.0 是本机实测版本（见 README「验证边界」）。
+  codex: '0.168.0',
 }
 
 /** 每个产品在 PATH 上的候选名（Windows 的 `.cmd` 不能省略：npm 全局装的就是它）。 */
