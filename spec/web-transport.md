@@ -329,6 +329,18 @@ Origin 比 `http:` + 端口 80）⇒ **所有请求 403**。两处都不是「�
   **闸已经现成，不用新增代码**：`scripts/check-config.ts` 的 `unregistered-knob` 规则是「源码读了
   `DALUO_*` 就必须登记在 `scripts/config-registry.ts`，否则 check 红」。所以谁给第三行加 env 读点，
   第一步就会被挡去登记——这一条的作用是让他在**登记那一刻**知道该拒绝它，不是造一个新的红点。
+- **接入面同样闭合：三类宿主、两条路**（2026-11-12，紧接上一条）：上一段管「参数能不能落进来」，
+  这一段管「谁在什么位置进来」——
+
+  | 宿主形态 | 走哪条 | 能拿到什么 |
+  |---|---|---|
+  | JS/TS 同进程（产品宿主、桌面端） | `startServeServer` / `createDaluoServer` / `createDaluoFetch` | 全部 `DaluoServerOptions`，含 `skills` / `verifier` / `subagentRoles` 三个只能代码传的接缝 |
+  | 跨语言 / 跨进程（Python、Go…） | `POST /chat` + `GET /live?session=`（实时）/ `GET /events?session=&since=`（跟读） | 只有**部署参数**那一半；两条 SSE 都是 `auth: 'any'`，带 `Authorization: Bearer` 就能用，不必模拟 cookie |
+  | 帧协议（分帧双向字节流） | `@daluo/protocol` | **今天没有第三条路**：实现完整、契约冻结，但生产零接入点、不进发布物（`spec/framed-transport.md` 的「今天的接入状态」） |
+
+  跨语言这条路**已经够用**——HTTP + `text/event-stream` 是任何运行时都有的两件东西，不需要客户端库。
+  凡「跨语言宿主缺 X」的问题，先确认 X 是不是本就在上表第三行（产品定义）里：是，那答案就是
+  「换 JS 宿主或让它留在产品那边」，不是给 HTTP 面加参数。
 - **工具的 OS 沙箱不动**：`enableBashSandbox` 缺省 true（`plugin/builtins.ts:89`），
   且**与档位无关**地注入（`policy.ts:303`）。Linux 后端是 bwrap（白名单挂载 + `--unshare-net`，
   完备度 `full`）；**探针不通过就没有后端**（`sandbox.ts` 头部），此时 `sandboxLaunch` 回落裸跑、
