@@ -1351,3 +1351,37 @@ npm run memory:recall -- --sessions <日志目录> --memory <memory.jsonl>
 同批实测还纠了一条判据假红：05 号首版判据写 `good.value.a === '1'`，而记忆只约定
 「失败时的形状」，模型用了 `data` ⇒ 判据假红被记成 `漏召回`，报告方向完全反。
 **约定只说失败侧时，判据不许对成功侧发明第二份形状**
+
+## 演进：记忆面总闸 `DALUO_MEMORY`（2026-11-13）
+
+外部产品接入清单第 1.5 条：`daluo serve` 的产品侧走 HTTP，够不到 `DaluoServerOptions` 的
+`enableMemory`——没有 env 门，「不碰记忆」这件事只能改代码。
+
+**`DALUO_AUTO_RECALL=0` 只是半扇门**（这是这一条真正的由来）。收尾那段的条件是两项与：
+
+- `enableMemory`（记忆面在不在：restore 两个 scope 的 sqlite、挂 `remember`/`recall`/`forget`
+  三个带 schema 的工具——每轮都进 prompt）；
+- `自动召回开着(env)`（自动注入与自动抽取在不在）。
+
+`DALUO_AUTO_RECALL=0` 只关第二项。于是「关掉了记忆」的产品侧仍然在：建 `.daluo/` 下的两个
+memory 库、每轮为三个工具的 schema 付 token、模型还能主动 `recall` 一个没人消费的库。
+
+**两层各管一摊**：
+
+- **env 门管装配**（`deps.opts.enableMemory ?? 记忆面开着(配置env)`，落点
+  `packages/server/src/tool-assembly.ts`）：不设 = 开；`0`/`false`/`off`/`no` = 关。
+- **召回旋钮管行为**（`DALUO_AUTO_RECALL`）：记忆面开着、但不自动注入与自动抽取。
+
+**坏值 fail loud**（`DALUO_MEMORY=abc` 抛）：与 `DALUO_AUTO_RECALL` 同形状。写成 `abc` 却当开，
+产品会以为关掉了、实际每轮还在付那三个 schema 的钱——静默按缺省走是「配置没生效而没人知道」。
+
+**判据**（`packages/server/test/memory-knob.test.ts`，4 例）：
+
+- `DALUO_MEMORY=0` ⇒ 三工具都不在模型面，且 `.daluo/` 下的 memory 文件**不存在**；
+- 不设 ⇒ 三工具在，且文件真落盘（假 provider 第一轮发 `remember`——`MemoryLog.restore` 是懒创建，
+  不写就不落盘，所以阴性例必须真写一次，否则「关掉 ⇒ 文件不存在」是空判据）；
+- `DALUO_AUTO_RECALL=0` ⇒ 工具与库**都还在**（两层不许串成一个开关）；
+- 坏值 ⇒ `createDaluoServer` 抛且消息含 `DALUO_MEMORY`。
+
+它对「请求级 agent 装配」也有利（`spec/agent-profiles.md`）：档只在 `enableMemory` 这道闸之内筛工具，
+不引入第二层开关。

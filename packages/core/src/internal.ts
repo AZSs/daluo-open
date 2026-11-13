@@ -200,6 +200,9 @@ export { 语义时间, formatMemoryAge, 记忆年龄后缀, type RecalledFact } 
 // 自动召回的**开关判定**（`G4-54` 消融实验的前置旋钮）：CLI 五个装配点与 server 必须同一份判定
 // （各写一遍就会「有的入口关了、有的没关」—— 那比没有旋钮更糟：对照实验的对照组是脏的）。
 export { 自动召回开着, 自动召回旋钮 } from './agent/auto-recall-knob.ts'
+// 记忆面**总闸**（`DALUO_MEMORY`）：召回旋钮只管「挂上了注不注」，这条管「建不建库、挂不挂工具」——
+// 两层都关才是真的不碰记忆（同形状的判定也放这里，理由同上：装配点不许各写一遍）。
+export { 记忆面开着, 记忆面旋钮 } from './agent/memory-knob.ts'
 export { 删目录并核实 } from './workspace/delete.ts'
 export * from './mcp/client.ts'
 export * from './mcp/server.ts'
