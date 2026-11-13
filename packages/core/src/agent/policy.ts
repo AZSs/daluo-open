@@ -399,8 +399,10 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
     if (exec.mode === 'plan') {
       // 触达外部世界的工具：plan 期间一律拒（**即使**它自称只读——「不改状态」不等于「不暴露数据」，
       // 抓一个 URL 就能把数据编码进去带出来；plan 的性质是只读探索，外网访问不在其中）。
+      // 理由里给出**下一步**：这条拒是模型能读到的，只说「已拒绝」它会重试同一次调用；
+      // 说清「先提交计划」它才知道顺序反了（典型场景：想先让外部 agent 出计划，再进计划模式）。
       if (exec.meta?.external === true) {
-        return { kind: 'deny', reason: `plan 模式只读：${exec.toolName} 会直接访问外部世界，已拒绝` }
+        return { kind: 'deny', reason: `plan 模式只读：${exec.toolName} 会直接访问外部世界，已拒绝（先 ${EXIT_PLAN_MODE} 提交计划，再调用）` }
       }
       if (exec.meta?.readOnly) {
         // 只读工具 plan 期间照常放行；有后端则顺手注入 ro 围栏（grep/glob 消费——spec/sandbox.md 演进）。

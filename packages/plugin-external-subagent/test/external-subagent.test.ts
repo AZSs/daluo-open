@@ -28,6 +28,7 @@ import {
   parseVersion,
   resolveConfig,
   runExternal,
+  toolDefinition,
   usableCandidates,
   versionAtLeast,
 } from '../src/index.ts'
@@ -500,5 +501,35 @@ describe('Windows 候选名', () => {
         list.indexOf(`${product === 'codex' ? 'codex' : 'claude'}.cmd`),
       )
     }
+  })
+})
+
+/**
+ * 声明面。**这两条不是形式主义**：
+ * `external: true` 是 plan 模式那条「外部工具一律拒」（`core/src/agent/policy.ts:402-404`）的**唯一依据**，
+ * 改成 `false` 会让护栏静默消失——没有报错，模型照常派，数据照常出网。
+ */
+describe('工具声明面', () => {
+  it('★ 两个产品的工具都声明 readOnly:false + external:true + cwdScoped:true', () => {
+    for (const product of ['claude-code', 'codex'] as const) {
+      const def = toolDefinition(product, 'subagent_x')
+      expect(def.readOnly, `${product}: 它会写文件、跑命令`).toBe(false)
+      expect(def.external, `${product}: 它必然出网（走产品自己的模型服务）`).toBe(true)
+      expect(def.cwdScoped, `${product}: 工作目录必须由 dispatch 注入`).toBe(true)
+      expect(def.name).toBe('subagent_x')
+    }
+  })
+
+  it('描述里写清「先派再进计划模式」与「plan 期间会被拒」（模型只看得到描述）', () => {
+    const text = toolDefinition('claude-code', 'subagent_claude_code').description
+    // 触发引导：什么时候该为了「一份独立视角的计划」去派它
+    expect(text).toContain('独立视角的计划')
+    // 顺序纠正：plan 模式下派不了，先说清正确顺序，别让模型反复撞同一次拒绝
+    expect(text).toContain('先派它、再进计划模式')
+    expect(text).toContain('计划模式下派不了')
+    // **不写工具名字面量**：工具名单一来源（`core` 的 `names.ts`），插件零依赖引不到常量，
+    // 所以描述里说「退出计划模式」这件**事**，不复制那个**名字**（`tool-names.test.ts` 会红）。
+    expect(text, '拒绝理由里要给出下一步，否则模型只会重试').toContain('退出计划模式')
+    expect(text).not.toContain('exit_plan_mode')
   })
 })
