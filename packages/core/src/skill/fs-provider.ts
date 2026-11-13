@@ -231,7 +231,8 @@ export interface FileSystemSkillProviderOptions {
 
 /**
  * 文件系统 provider：`<root>/<name>/SKILL.md`。
- * 候选含 `resourceBase`（技能目录）——正文相对路径的落点，模型据此读附带脚本/模板。
+ * 候选含 `resourceBase`（技能目录的**绝对路径**）——模型据此把正文里的脚本/模板拼成绝对路径；
+ * 工具参数里的相对路径按工作目录解析，不是按它（`spec/skill.md` 演进节 2026-11-13）。
  */
 export class FileSystemSkillProvider implements SkillProvider {
   readonly name = 'filesystem'

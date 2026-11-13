@@ -8,7 +8,8 @@
  * 加新来源只需实现 Provider 并注册，工具层不必改（对齐 dsh `dsh-tool-skill` 只依赖 `ctx.skills`）。
  *
  * 正文渲染带 **base dir**（对齐 claudecode `Base directory for this skill: <dir>`）——
- * 模型据此按相对路径读技能目录里的脚本/模板。
+ * 但它给的是**位置**，不是「相对路径的基点」：工具的参数相对路径按工作目录解析，模型要拿它拼绝对路径
+ * （原委见 `spec/skill.md` 演进节 2026-11-13）。
  */
 import type { Tool } from '../tool.ts'
 import type { SkillRegistry } from '../../skill/registry.ts'
