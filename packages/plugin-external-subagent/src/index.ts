@@ -112,8 +112,21 @@ interface ResolvedTool {
 /**
  * 校验插件配置。**坏配置一律抛**（装配期就报，不留到第一次委派）。
  */
+/**
+ * 归一化配置。
+ *
+ * **没有配置（`undefined` / `null`）= 两个产品都启用**：插件的装载方式有两种，
+ * `daluo.plugins.ts` 能带 `config`、`DALUO_PLUGINS` 这条 env 不能（loader 给的条目只有
+ * `{id, name}`）。如果"没配置"等于"什么都不装"，那么用 env 装插件的人会看到「已装载」
+ * 而工具面空着——**最坏的一种**：审计说装上了，实际一个工具都没有。所以缺省按「装了哪个
+ * 产品就用哪个」来（探测不到的那个仍然不注册，见 `detectAgent`）。
+ *
+ * **给了对象就逐键认**：写了的才算启用，没写的**不装**（想只装 codex 就写
+ * `{ codex: {}, claudeCode: false }` 或干脆只写 `codex`）；`false` 显式关掉。
+ * 空对象 `{}` = 一个都不要（warn 会说清）。
+ */
 export function resolveConfig(raw: unknown): ExternalSubagentConfig {
-  if (raw === undefined || raw === null) return {}
+  if (raw === undefined || raw === null) return { claudeCode: {}, codex: {} }
   if (typeof raw !== 'object') throw new Error(`${PLUGIN_NAME}：配置必须是对象`)
   const config = raw as Record<string, unknown>
   const out: ExternalSubagentConfig = {}

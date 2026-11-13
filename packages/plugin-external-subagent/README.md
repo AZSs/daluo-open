@@ -28,7 +28,7 @@ export default [
     id: 'external-subagent',
     name: '/绝对路径/packages/plugin-external-subagent/src/index.ts',
     config: {
-      // 给出某个产品即注册它的工具；省略 = 那一个不装
+      // 只装一个产品就写它；写 `false` 显式关掉
       claudeCode: {},
       // codex: { model: 'gpt-5-codex' },
       timeoutMs: 20 * 60_000,
@@ -37,11 +37,14 @@ export default [
 ]
 ```
 
-等价的 env 写法（不带配置项，只用缺省）：
+用 env 装（**不带配置 ⇒ 两个产品都启用**，装了哪个就注册哪个）：
 
 ```sh
 DALUO_PLUGINS=/绝对路径/packages/plugin-external-subagent/src/index.ts
 ```
+
+两者**不能同时写**：同一个包装两次 ⇒ 工具撞名，装配期直接抛（这是 loader 的撞名闸，
+不是本插件的行为）。
 
 **PATH 上没有的产品不会被注册**，原因打一行 warn。工具面保持干净——不注册一个"一调就报未安装"
 的假工具。
@@ -50,7 +53,8 @@ DALUO_PLUGINS=/绝对路径/packages/plugin-external-subagent/src/index.ts
 
 | 字段 | 缺省 | 含义 |
 |---|---|---|
-| `claudeCode` / `codex` | 省略 = 不装 | 产品配置对象，或 `false` |
+| 整个 config | 不写 = 两个产品都启用 | `DALUO_PLUGINS` 那条 env 装不了 config，所以「不写」必须是「都能用」 |
+| `claudeCode` / `codex` | 写了的才装 | 产品配置对象，或 `false` 显式关掉；给了对象之后没写的那个**不装** |
 | `<产品>.toolName` | `subagent_claude_code` / `subagent_codex` | 工具名；与内置工具撞名会在装配期抛 |
 | `<产品>.model` | 用用户自己的产品设置 | 产品**原生**模型名，原样传 |
 | `<产品>.args` | `[]` | 追加在产品固定参数之后（逃生口，例如 `["--strict-mcp-config"]`） |
@@ -106,6 +110,8 @@ codex exec --json [-m X] <task>
 |---|---|
 | 判据（`test/external-subagent.test.ts`） | 全绿，含真子进程边界（逐行、切片、取消、超时、无终态退出） |
 | 真 `claude` 一次委派 | **已验**（2026-11-13，Claude Code 2.1.220）：`收到` 正常返回；同时证实产品会继承宿主 MCP/hooks |
+| 按路径装配（`daluo.plugins.ts` 带 config） | **已验**：`assembleDecisionContext` 后工具面出现 `subagent_claude_code`，`readOnly:false` / `external:true` / `cwdScoped:true` |
+| 按 env 装配（`DALUO_PLUGINS`，无 config） | **已验**：同上（这条正是「没配置 ⇒ 两个都启用」的来源） |
 | 真 `codex` 一次委派 | **未验**——开发机上没有 `codex`。只验了"找不到 ⇒ `not-found` + 不注册"这条路径 |
 | HTTP server 下 `opts.cwd` ≠ 进程 cwd | 靠 `Tool.cwdScoped` 注入，**未跑端到端** |
 
