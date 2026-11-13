@@ -194,3 +194,11 @@ memory log 在 `<cwd>/.daluo/`（项目级，跨所有 sessions）——会话1 
 > 索引常驻的实现落点与两条踩出来的约束、以及 `source:auto` 抄自己答案的口子怎么堵。
 > 一句话：向量召回整条线已从代码删除，自动注入回到纯词法 + **常驻索引**（`context:memory-index`，
 > 一行一条 key，正文仍走词法 top-5 与 `recall` 工具）；检索升级仍在本文件 Out of Scope 里。
+
+## 演进：记忆面总闸 `DALUO_MEMORY`（2026-11-13）
+
+> 正文见 `a4-memory-history.md`（同名小节）：为什么 `DALUO_AUTO_RECALL=0` 只是半扇门（库还在建、
+> 三个带 schema 的工具每轮进 prompt、模型还能主动 recall 一个没人消费的库）、两层各管一摊、
+> 坏值为什么必须 fail loud、落点与四条判据。
+> 一句话：`opts.enableMemory ?? 记忆面开着(env)`——不设 = 开，`0/false/off/no` = 关
+> （不建库、不挂 `remember`/`recall`/`forget`，自动抽取随之消失）。

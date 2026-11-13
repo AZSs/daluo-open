@@ -40,6 +40,7 @@ import {
   SETTING_MODEL_DEFAULT,
   stringListSetting,
   stringSetting,
+  记忆面开着,
   type AskChannel,
   type DiagnosticsProbeFn,
   type SessionIndex,
@@ -95,7 +96,6 @@ export interface ToolBridge {
 }
 
 export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
-  const enableMemory = deps.opts.enableMemory ?? true
   const enableIndex = deps.opts.enableSessionIndex ?? true
   const guardian = deps.opts.guardian ?? true
   const guardianLlm = guardian === false ? undefined : guardian === true ? deps.opts.llm : guardian
@@ -127,6 +127,15 @@ export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
    * 集中在函数顶上一个常量而不是每处 `?? process.env`：四处各写一份迟早漂（一处改了另一处忘）。
    */
   const 配置env = deps.opts.env ?? process.env
+  /**
+   * **记忆面总闸**（`spec/a4-memory.md` 演进「env 门」，2026-11-13）：显式 `opts.enableMemory` 优先，
+   * `DALUO_MEMORY` 作进程级兜底（与 `requireGoalCompletion: goalModeFromEnv(...) || 设置` 同一口径）。
+   *
+   * 为什么要有 env 门：`daluo serve` 的产品侧走 HTTP，够不到 `DaluoServerOptions`——没有这个门，
+   * 「不碰记忆」这件事只能改代码。坏值当场抛：写成 `DALUO_MEMORY=abc` 却当开，产品会以为关掉了、
+   * 实际每轮还在为 `remember`/`recall`/`forget` 三个工具的 schema 付钱。
+   */
+  const enableMemory = deps.opts.enableMemory ?? 记忆面开着(配置env)
   async function buildTools(): Promise<{ tools: readonly Tool[]; memory?: MemoryStores; probe?: DiagnosticsProbeFn; sessionIndex?: SessionIndex }> {
     if (deps.opts.tools) return { tools: deps.opts.tools } // 宿主显式注入 → 不覆盖
     toolsAssembly ??= assembleTools({
