@@ -105,6 +105,25 @@ const EnvSchema = z.object({
    * ③它有已知副作用（空 `content` 概率、正文变 JSON），必须由知道代价的人开。
    */
   DALUO_LLM_RESPONSE_FORMAT: z.enum(['off', 'structured', 'always']).optional(),
+  /**
+   * **厂商自定义请求头**（静态那部分）：JSON 对象，如 `{"x-ide-version":"1.2.3"}`。
+   *
+   * 为什么需要：网关侧的**按调用方归因**（phase / ide-version / 调用方标识）只能靠请求头传，
+   * 而此前请求头被写死成 `Content-Type` + `Authorization` 两个（`packages/core/src/llm/client.ts`
+   * 的 `completeStream` / `listModels`）⇒ 用 daluo 当后端的产品**没法告诉网关这一轮是谁在问**，
+   * 所有调用在成本报表里塌成同一个来源。
+   *
+   * **先动的那一半是静态的**（每个进程固定，如 ide-version）；**每次请求都变的**（如某个
+   * per-record 归因 id）走请求级 `withHeaders()`（`LlmClient`）或 HTTP 面 `/chat` 的 `llmHeaders`——
+   * 静态表放在这里是因为它属于「连接配置」，不该每轮重算。
+   *
+   * 安全面（fail loud，不做宽容解析）：
+   * - 键必须是 RFC 7230 token，值不许含 CR/LF（否则一个配置能注入第二个头）；
+   * - `authorization` / `cookie`（身份）与 `host` / `content-length` / `transfer-encoding` / `connection`
+   *   （传输层事实）**不许覆盖**——前者等于让一个头决定用谁的凭证，后者会造出自相矛盾的请求
+   *   （见 `RESERVED_EXTRA_HEADERS`）。
+   */
+  DALUO_LLM_EXTRA_HEADERS: z.string().optional(),
 }).transform((env) => {
   const out: {
     baseUrl: string
@@ -126,6 +145,11 @@ const EnvSchema = z.object({
      * ——配置面上放它等于铺一个没人设的空壳。
      */
     generation?: Pick<LlmGenerationParams, 'maxTokens' | 'temperature'>
+    /**
+     * **厂商自定义请求头（静态）**：见上面 `DALUO_LLM_EXTRA_HEADERS` 的注释。缺省不出现这个键
+     * ⇒ 既有请求逐字不变（与 `generation` / `responseFormatMode` 同一条「只把设过的键放进去」纪律）。
+     */
+    extraHeaders?: Record<string, string>
     /**
      * 结构化输出档（`DALUO_LLM_RESPONSE_FORMAT`）。**缺省不出现这个键** ⇒ 与改动前逐字等价，
      * 既有 `toEqual` 三键判据不破。`off` 与「不设」在行为上等价，但**设了 `off` 会写进来**——
@@ -155,6 +179,8 @@ const EnvSchema = z.object({
   if (Object.keys(generation).length > 0) out.generation = generation
   // 结构化输出档：设过就写（含显式 `off`——「显式关」与「没设过」要分得开，见类型注释）
   if (env.DALUO_LLM_RESPONSE_FORMAT !== undefined) out.responseFormatMode = env.DALUO_LLM_RESPONSE_FORMAT
+  // 厂商自定义头（静态）：只有设过才出现这个键
+  if (env.DALUO_LLM_EXTRA_HEADERS !== undefined) out.extraHeaders = parseExtraHeadersJson(env.DALUO_LLM_EXTRA_HEADERS)
   const fallback = (env.DALUO_LLM_FALLBACK_MODELS ?? '')
     .split(',')
     .map((s) => s.trim())
@@ -162,6 +188,89 @@ const EnvSchema = z.object({
   if (fallback.length > 0) out.fallbackModels = fallback
   return out
 })
+
+/**
+ * **不许由「自定义头」覆盖的几个头**（`env` 静态表与 HTTP 面 `llmHeaders` 共用同一张清单）：
+ * - `authorization` / `cookie`：**身份**。允许覆盖等于让一个旋钮决定用谁的凭证——BYOK 不是这版范围，
+ *   而静默改写凭证会让「这次调用为什么算在别人账上」无从追查。
+ * - `host` / `content-length` / `transfer-encoding` / `connection`：**传输层事实**，由 fetch 与载体决定；
+ *   硬塞一个与实际字节不符的 `content-length` 只会让请求在网关侧被拒。
+ */
+export const RESERVED_EXTRA_HEADERS: readonly string[] = [
+  'authorization', 'cookie', 'host', 'content-length', 'transfer-encoding', 'connection',
+]
+
+/** HTTP header 名（RFC 7230 token）。名字里出现别的东西 = 这条配置写错了，不宽容。 */
+const HEADER_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
+/** 单值上限：头是**元数据**不是载荷——防「把整段 prompt 塞进 header」把请求撑爆。 */
+const MAX_EXTRA_HEADER_VALUE = 8192
+const MAX_EXTRA_HEADERS = 32
+
+/**
+ * 校验并规范化一张自定义头表——**抛**，且错误信息点名那个键（同 `parseVisionModels` 的 fail loud 纪律）。
+ * `env` 的静态表与 HTTP 面的 `llmHeaders` 共用它：两个入口的**规则必须是一份**，否则「env 里能设、
+ * 请求里不行为」这种半通的状态没有任何判据能说清。返回新对象，键名保持调用方大小写
+ * （HTTP 头名大小写不敏感，但日志里原样更好认）。
+ */
+export function assertExtraHeaders(input: Record<string, unknown>): Record<string, string> {
+  const keys = Object.keys(input)
+  if (keys.length > MAX_EXTRA_HEADERS) {
+    throw new Error(`自定义请求头最多 ${MAX_EXTRA_HEADERS} 条（得到 ${keys.length}）`)
+  }
+  const out: Record<string, string> = {}
+  for (const key of keys) {
+    const lower = key.toLowerCase()
+    if (!HEADER_TOKEN.test(key)) {
+      throw new Error(`自定义请求头名字非法：${JSON.stringify(key)}（只能是 RFC 7230 token 字符）`)
+    }
+    if (RESERVED_EXTRA_HEADERS.includes(lower)) {
+      throw new Error(`自定义请求头不许覆盖 ${lower}（身份与传输层由客户端/载体决定）`)
+    }
+    const value = input[key]
+    if (typeof value !== 'string') throw new Error(`自定义请求头的值必须是字符串：${key}`)
+    // CR/LF 能在值里**注入第二个头**（header 走私的最小形态）——这条不是洁癖
+    if (/[\r\n]/.test(value)) throw new Error(`自定义请求头的值不许含换行：${key}`)
+    if (value.length > MAX_EXTRA_HEADER_VALUE) {
+      throw new Error(`自定义请求头的值超长（上限 ${MAX_EXTRA_HEADER_VALUE}）：${key}`)
+    }
+    out[key] = value
+  }
+  return out
+}
+
+/**
+ * 把自定义头整理成能直接 spread 进请求的一层——**两条纪律，都在这一处**（规则与 `assertExtraHeaders` 同源）：
+ *
+ * 1. **按 HTTP 语义大小写不敏感地归并**（后给的覆盖先给的）。不归并的话，静态表里的 `X-A` 与请求级的
+ *    `x-a` 会**两个都发出去**（对象键大小写敏感），网关收到两个同名头——归因字段出现两种值。
+ * 2. **保留头一律丢弃**（`RESERVED_EXTRA_HEADERS`）。`assertExtraHeaders` 已在入口（env / `/chat`）拒过；
+ *    这里是**第二道**，防的是代码级 `withHeaders` 直接塞进一个 `authorization`——那种情况下凭证会被
+ *    静默改写，而「这次调用为什么算在别人账上」几乎无法从日志反查。
+ */
+export function sendableExtraHeaders(table: Record<string, string> | undefined): Record<string, string> {
+  if (table === undefined) return {}
+  const byLower = new Map<string, [string, string]>()
+  for (const [key, value] of Object.entries(table)) {
+    const lower = key.toLowerCase()
+    if (RESERVED_EXTRA_HEADERS.includes(lower)) continue
+    byLower.set(lower, [key, value])
+  }
+  return Object.fromEntries(byLower.values())
+}
+
+/** 解析 `DALUO_LLM_EXTRA_HEADERS`（JSON 对象）。坏 JSON / 非对象 → throw（fail loud）。 */
+function parseExtraHeadersJson(raw: string): Record<string, string> {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    throw new Error(`DALUO_LLM_EXTRA_HEADERS 要是 JSON 对象，如 {"x-ide-version":"1.2.3"}（得到 ${JSON.stringify(raw)}）`)
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error('DALUO_LLM_EXTRA_HEADERS 要是 JSON 对象（不是数组/字符串/数字）')
+  }
+  return assertExtraHeaders(parsed as Record<string, unknown>)
+}
 
 /** 解析 `模型=1|0,模型=0,…`；整串空白 = 未设置（空表）；坏条目 throw（fail loud——见 env 键注释）。 */
 function parseVisionModels(raw: string): Record<string, boolean> {

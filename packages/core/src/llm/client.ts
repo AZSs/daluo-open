@@ -2,12 +2,15 @@
  * LlmClient 非流式 chat.completions + 流式 SSE（spec/llm-transport.md + streaming.md）。
  * 纯网络层：只发请求收响应，不碰 EventLog/step/session。fetch 注入便于测试。
  * （spec/llm-transport.md 演进）：retry/退避/jitter/Retry-After（llm/retry.ts withRetry）+
- * 流式 idle watchdog + 模型 fallback（capacity 529/429 逐模型重发）+ 流式 usage 累计。fetch 注入便于测试。
+ * 流式 idle watchdog + 模型 fallback（capacity 529/429 逐模型重发；判定在 `fallback.ts`）+ 流式 usage 累计。
+ * fetch 注入便于测试。
  */
-import type { LlmConfig, LlmGenerationParams } from './env.ts'
+import { sendableExtraHeaders, type LlmConfig, type LlmGenerationParams } from './env.ts'
 import { withRetry, type WithRetryOptions } from './retry.ts'
+import { modelChainOf } from './fallback.ts'
 import {
-  classifyLlmError, isRetryableError, LlmHttpError, LlmResponseFormatError, LlmStreamError, LlmTimeoutError,
+  classifyLlmError, isCapacityError, isRetryableError, LlmHttpError, LlmResponseFormatError, LlmStreamError,
+  LlmTimeoutError,
 } from './error-classify.ts'
 
 // 错误类定义在 `error-classify.ts`（分类词汇表与表同址），这里只 re-export 保持既有导入面不变。
@@ -235,23 +238,6 @@ export function parseRetryAfterMs(
   return undefined
 }
 
-/** capacity 错（529 负载/429 限流）——模型 fallback 切换触发条件（对齐上游 529 fallback）。 */
-function isCapacityError(err: unknown): boolean {
-  // 判定源 = 分类表（spec/llm-errors.md 决策 2）：429 限流 / 529 负载
-  return classifyLlmError(err).capacity
-}
-
-/**
- * 主模型 chain 的**唯一构造点**（`primary` + `fallbackModels` 去重，顺序即切换顺序）。
- *
- * 两处用同一份：① `withModelFallback` 真的按它逐模型重发；② `LlmClient.modelChain` 让装配期
- * 知道「这份 client 可能用哪些模型」。各写一份就会漂 —— 装配期校验链、运行期却走另一条链时，
- * 校验看着绿、账照样错。
- */
-function modelChainOf(primary: string, fallbackModels: readonly string[]): readonly string[] {
-  return [primary, ...fallbackModels].filter((m, i, arr) => arr.indexOf(m) === i)
-}
-
 export class LlmClient {
   private readonly config: LlmConfig
   private readonly doFetch: typeof fetch
@@ -330,13 +316,22 @@ export class LlmClient {
   }
 
   /**
-   * 派生一个**只换连接参数**的客户端（baseUrl / apiKey / model）：其余全复用
+   * 派生一个**带上厂商自定义请求头**的客户端（`spec/llm-transport.md` 演进「自定义请求头」）。
+   * 派生而非改 this：头里有一类**每请求都变**（网关的归因 id），长事务实例不该被改。
+   * 合并语义**新值覆盖旧值**；合法性由调用方把握（`env` 入口走 `assertExtraHeaders`）。
+   */
+  withHeaders(headers: Record<string, string>): LlmClient {
+    return this.withConfig({ extraHeaders: { ...(this.config.extraHeaders ?? {}), ...headers } })
+  }
+
+  /**
+   * 派生一个**只换连接参数**的客户端（baseUrl / apiKey / model / extraHeaders）：其余全复用
    * （doFetch、超时、重试、退避、fallback、流空闲上限）——**这是「设置页改完立刻生效」的落点**
    * （spec/web-ui.md 决策 43）：换连接不该顺带把传输层参数换成另一套。
    * @param patch - 要覆盖的连接字段（未给的保持原值）。
    * @returns 新客户端；原实例不变（在跑的那一轮继续用它，会话是长事务）。
    */
-  withConfig(patch: { baseUrl?: string; apiKey?: string; model?: string }): LlmClient {
+  withConfig(patch: { baseUrl?: string; apiKey?: string; model?: string; extraHeaders?: Record<string, string> }): LlmClient {
     return new LlmClient({ ...this.config, ...patch }, this.doFetch, this.timeoutMs, {
       maxRetries: this.maxRetries,
       baseDelayMs: this.baseDelayMs,
@@ -378,7 +373,9 @@ export class LlmClient {
     const url = `${this.config.baseUrl.replace(/\/+$/, '')}/models`
     const response = await this.doFetch(url, {
       method: 'GET',
-      headers: { Authorization: `Bearer ${this.config.apiKey}` },
+      // 自定义头在**前**，`Authorization` 在**后**：即便静态表里混进了同名键，凭证也不会被它改写
+      // （`assertExtraHeaders` 已在入口拒掉 authorization；这里是第二道，防的是代码级 `withHeaders`）
+      headers: { ...sendableExtraHeaders(this.config.extraHeaders), Authorization: `Bearer ${this.config.apiKey}` },
       ...(signal ? { signal } : {}),
     })
     if (!response.ok) {
@@ -741,6 +738,8 @@ export class LlmClient {
       const response = await this.doFetch(url, {
         method: 'POST',
         headers: {
+          // 同上：自定义头在前，`Content-Type` / `Authorization` 在后（这两个不许被覆盖）
+          ...sendableExtraHeaders(this.config.extraHeaders),
           'Content-Type': 'application/json',
           Authorization: `Bearer ${this.config.apiKey}`,
         },

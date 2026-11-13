@@ -335,7 +335,7 @@ Origin 比 `http:` + 端口 80）⇒ **所有请求 403**。两处都不是「�
   | 宿主形态 | 走哪条 | 能拿到什么 |
   |---|---|---|
   | JS/TS 同进程（产品宿主、桌面端） | `startServeServer` / `createDaluoServer` / `createDaluoFetch` | 全部 `DaluoServerOptions`，含 `skills` / `verifier` / `subagentRoles` 三个只能代码传的接缝 |
-  | 跨语言 / 跨进程（Python、Go…） | `POST /chat` + `GET /live?session=`（实时）/ `GET /events?session=&since=`（跟读） | 只有**部署参数**那一半；两条 SSE 都是 `auth: 'any'`，带 `Authorization: Bearer` 就能用，不必模拟 cookie |
+  | 跨语言 / 跨进程（Python、Go…） | `POST /chat` + `GET /live?session=`（实时）/ `GET /events?session=&since=`（跟读） | 只有**部署参数**那一半；另加 `llmHeaders`（按请求给网关的归因头，见 `spec/llm-transport.md` 演进4）。两条 SSE 都是 `auth: 'any'`，带 `Authorization: Bearer` 就能用，不必模拟 cookie |
   | 帧协议（分帧双向字节流） | `@daluo/protocol` | **今天没有第三条路**：实现完整、契约冻结，但生产零接入点、不进发布物（`spec/framed-transport.md` 的「今天的接入状态」） |
 
   跨语言这条路**已经够用**——HTTP + `text/event-stream` 是任何运行时都有的两件东西，不需要客户端库。
