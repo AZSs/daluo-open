@@ -140,8 +140,14 @@ subagents: [log-digger]
 一处管全部、将来加新错误类型自动覆盖，core 也不必知道谁是 workspace / configDir。把 `<root>` /
 `<configDir>` 前缀换成 `<workspace>` / `<config>`（**长的先换**——configDir 可能落在 root 之内），
 **保留相对后半段**：可定位性不能一起脱掉，否则「哪个档写坏了」又得靠猜。
+替换按**路径边界**做（前缀后必须紧跟分隔符或结尾），不是纯子串：`/Users/z/code` 不许吃
+`/Users/z/codegen/x.md`（那会得到 `<workspace>gen/x.md`——失真，不是脱敏）。本调用点触发不了
+（错误里的路径都来自 `join(dir, name + '.md')`），但它是导出函数，边界语义该由替换器负责。
 
 ## 判据
+
+> 写这一节的判据时先守一条通用约定：**阴性断言必须配对阳性前提**（断言「不存在 / 未发生」时，
+> 同一例内先证明「流程真的走完了」）——见 `spec/gate-red-proof.md` 的同名演进节。
 
 - `packages/core/test/agent/profile.test.ts`（19 例）：解析（三种列表写法 / 未知键 / 空值 / 超长 /
   `subagents: []` 与 `mcp: []` 是「显式挑零个」而 `tools: []` 仍抛）、目录先者胜、`narrowTools` 缺名抛
@@ -154,8 +160,9 @@ subagents: [log-digger]
 - `packages/core/test/agent/tool-allowlist.test.ts`：模型面收窄 + **派发面调不动**（模型硬调被挡的名字
   ⇒ 「未注册工具」）+ goal / verify_work 两处联动（**带对照**：不传白名单时那两条判据必须红——
   否则绿是空判据）。
-- `packages/server/test/redact-paths.test.ts`（3 例）：前缀换掉但后半段保留 / **`configDir` 在 `root`
-  之内时长的先换**（否则 `<config>` 永远出不来）/ 极端前缀不动手（`root === '/'`、尾斜杠、缺项）。
+- `packages/server/test/redact-paths.test.ts`（4 例）：前缀换掉但后半段保留 / **`configDir` 在 `root`
+  之内时长的先换**（否则 `<config>` 永远出不来）/ **前缀必须有路径边界**（`/Users/z/code` 不吃
+  `/Users/z/codegen`，带正向对照）/ 极端前缀不动手（`root === '/'`、尾斜杠、缺项）。
 - `packages/server/test/chat-agent-profile.test.ts`（端到端，14 例，★ = 安全面 / 架构约束）：
   ①四样生效 ②不带档逐字不变 ③未知档名 400 且零调用（消息带可用档名）④档里工具点不着 400 且零调用
   ⑤会话内切过的模型压过档 ⑥**档每 run 读**（改文件下一轮立刻生效）⑦`subagents` 三态
