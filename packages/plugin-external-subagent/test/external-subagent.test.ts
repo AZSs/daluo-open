@@ -9,6 +9,10 @@
  * **没有一条用例碰真的 `claude`**：判据要在任何机器上可重放（CI 上没有登录态、也会花钱）。
  * 真产品的一次实测记在 README「验证边界」里，不进闸。
  */
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -24,6 +28,7 @@ import {
   parseVersion,
   resolveConfig,
   runExternal,
+  usableCandidates,
   versionAtLeast,
 } from '../src/index.ts'
 
@@ -375,6 +380,125 @@ describe('真子进程边界', () => {
       expect(result.category).toBe('limit')
       // detail 会原文进模型可见文本 ⇒ 只许是人话，不许带产品原话（URL / 请求 id / 路径）
       expect(result.detail).not.toMatch(/https?:|req_|429/)
+    }
+  })
+})
+
+/**
+ * 缺陷回归：这四条对应 Claude Code 审出来的四个真缺陷（2026-11-13，见 spec「演进」）。
+ * **每条在修之前都真的红**，修完才绿 —— 不是补个绿灯装样子。
+ */
+describe('进程边界的四个缺陷回归', () => {
+  it('★ 已收到终态但进程卡在收尾 ⇒ 报成功，不报 timeout（把到手的答案丢掉是误判失败）', async () => {
+    const script = `
+      process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: '答案已给出' }) + '\\n')
+      // 收尾卡住，永不自己退出 ⇒ 墙钟到点会杀它。答案在杀之前就已经到手了。
+      setInterval(() => {}, 1000)
+    `
+    const result = await runFake(script, { timeoutMs: 300 })
+    expect(result).toEqual({ ok: true, reply: '答案已给出' })
+  })
+
+  it('★ 孙进程占着 stdout ⇒ 有界结算，不永久挂住（挂死比报错严重得多）', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'daluo-ext-'))
+    const pidFile = join(dir, 'grandchild.pid')
+    /**
+     * 直接子进程给了终态、然后把一个**继承 stdout** 的孙进程留下、自己退出。
+     * 写端还在孙进程手里 ⇒ `'close'`（要求两条 stdio 都关）永不来。
+     * 修之前：Promise 永不 settle，工具调用永久挂住（vitest 直接超时红）。
+     */
+    const script = `
+      const { spawn } = require('node:child_process')
+      const fs = require('node:fs')
+      process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: '先给了答案' }) + '\\n')
+      const g = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: ['ignore', 'inherit', 'inherit'] })
+      fs.writeFileSync(${JSON.stringify(pidFile)}, String(g.pid))
+      setTimeout(() => process.exit(0), 50)
+    `
+    try {
+      const started = Date.now()
+      const result = await runFake(script, { timeoutMs: 30_000 })
+      expect(result).toEqual({ ok: true, reply: '先给了答案' })
+      // 关键读数：既没等孙进程死（60 秒），也没等到墙钟上限（30 秒），而是有界的 drain 窗口。
+      expect(Date.now() - started).toBeLessThan(5_000)
+    } finally {
+      try {
+        process.kill(Number(readFileSync(pidFile, 'utf8')), 'SIGKILL')
+      } catch {
+        // 已经不在了（或文件没写成）——收尾本身不许让用例变红。
+      }
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('★ 超时杀掉整棵进程树（孙进程不留下继续跑命令）', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'daluo-ext-'))
+    const beatFile = join(dir, 'beat.txt')
+    /**
+     * 直接子进程派生一个**心跳型**孙进程（每 50ms 往文件追加一个 x），自己只吐日志不退出。
+     * 修之前 `child.kill()` 只杀直接子进程 ⇒ 孙进程变孤儿，继续写文件（真实场景里是继续跑命令）。
+     * 用 `stdio: 'ignore'` 让孙进程不占管道，好让这条只考「有没有杀整棵树」这一件事。
+     */
+    const script = `
+      const { spawn } = require('node:child_process')
+      spawn(process.execPath, [
+        '-e',
+        'const fs = require("node:fs"); setInterval(() => fs.appendFileSync(process.argv[1], "x"), 50)',
+        ${JSON.stringify(beatFile)},
+      ], { stdio: 'ignore' })
+      setInterval(() => process.stdout.write('还在跑\\n'), 50)
+    `
+    try {
+      const result = await runFake(script, { timeoutMs: 400 })
+      expect(result.ok).toBe(false)
+      if (!result.ok) expect(result.category).toBe('timeout')
+
+      const before = statSync(beatFile).size
+      expect(before, '孙进程得先真跑起来写过心跳，否则这条什么都没考').toBeGreaterThan(0)
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      expect(statSync(beatFile).size, '孙进程还在写 ⇒ 只杀了直接子进程，孤儿漏了').toBe(before)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('★ `.cmd` 形态在 spawn 前就明确拒（不"尽力而为"地去 shell 启动）', async () => {
+    const result = await runExternal({
+      bin: 'claude.cmd',
+      argv: ['-p', '任务'],
+      cwd: process.cwd(),
+      env: externalAgentEnv(),
+      timeoutMs: 5_000,
+      parseTerminal: parseClaudeLine,
+    })
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.category).toBe('not-installed')
+      expect(result.detail).toContain('.cmd')
+    }
+  })
+})
+
+describe('Windows 候选名', () => {
+  it('win32 上不列 .cmd/.bat（探测能过、真跑每次失败是最坏的形态）', () => {
+    for (const product of ['claude-code', 'codex'] as const) {
+      const win = usableCandidates(product, 'win32')
+      expect(win.some((bin) => /\.(cmd|bat)$/i.test(bin)), `${product} 的 win32 候选里还有 .cmd`).toBe(false)
+      expect(win.length).toBeGreaterThan(0)
+    }
+  })
+
+  it('非 win32 不动候选表（过滤是按平台分档，不是全局删项）', () => {
+    expect(usableCandidates('codex', 'darwin')).toContain('codex.cmd')
+    expect(usableCandidates('claude-code', 'linux')).toEqual(['claude', 'claude.exe', 'claude.cmd'])
+  })
+
+  it('`.exe` 排在 `.cmd` 之前（原生安装优先于 npm shim）', () => {
+    for (const product of ['claude-code', 'codex'] as const) {
+      const list = usableCandidates(product, 'darwin')
+      expect(list.indexOf(`${product === 'codex' ? 'codex' : 'claude'}.exe`)).toBeLessThan(
+        list.indexOf(`${product === 'codex' ? 'codex' : 'claude'}.cmd`),
+      )
     }
   })
 })
