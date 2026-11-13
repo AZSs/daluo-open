@@ -31,6 +31,17 @@ export function redactServerPaths(text: string, roots: RedactRoots): string {
   // 长的先换：`configDir` 可能落在 `root` 之内（把家目录当工作区的极端装法）
   对.sort((a, b) => b[0].length - a[0].length)
   let out = text
-  for (const [前缀, 占位] of 对) out = out.split(前缀).join(占位)
+  for (const [前缀, 占位] of 对) {
+    // **前缀后必须紧跟分隔符或字符串结尾**：纯子串替换会把 `/Users/z/codegen/x.md` 当成
+    // `/Users/z/code` 的子路径，替换成 `<workspace>gen/x.md`——那是失真，不是脱敏。
+    // 本调用点触发不了（错误里的路径都来自 `join(dir, name + '.md')`），但它是导出函数，
+    // 接在别的错误出口就会踩；边界语义本来就该由替换器负责。
+    out = out.replace(new RegExp(`${转义(前缀)}(?![^/\\\\])`, 'g'), 占位)
+  }
   return out
+}
+
+/** 前缀是用户给的路径：特殊字符要转义，否则 `(` / `+` 这类会让正则抛或匹配错。 */
+function 转义(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }

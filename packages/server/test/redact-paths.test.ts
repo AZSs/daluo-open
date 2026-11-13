@@ -23,6 +23,16 @@ describe('redactServerPaths', () => {
       .toBe('<config>/agents/x.md 与 <workspace>/proj/.daluo/agents/y.md')
   })
 
+  it('★ 前缀必须有**路径边界**：`/Users/z/code` 不吃 `/Users/z/codegen`（纯子串替换会失真）', () => {
+    // 替换器是导出函数：本调用点的路径都是 `join(dir, name + '.md')`，触发不了；接在别的错误出口就会踩。
+    // 方向上是安全的（泄漏被换掉了），但 `<workspace>gen/x.md` 是**失真**，不是脱敏。
+    expect(redactServerPaths('/Users/z/codegen/x.md', { root: '/Users/z/code' })).toBe('/Users/z/codegen/x.md')
+    expect(redactServerPaths('/app/x.md 与 /a', { root: '/a' }), '结尾处仍算命中').toBe('/app/x.md 与 <workspace>')
+    // 正向对照：真子路径照换（否则「不换」可能只是整个函数没生效）
+    expect(redactServerPaths('/Users/z/code/x.md', { root: '/Users/z/code' })).toBe('<workspace>/x.md')
+    expect(redactServerPaths('读 /a/x.md', { root: '/a' })).toBe('读 <workspace>/x.md')
+  })
+
   it('极端前缀不动手：root 是 `/`、尾斜杠、缺项 —— 都不许把整段文字撕碎', () => {
     const text = '路径 /a/b.md 与 /c/d.md'
     expect(redactServerPaths(text, { root: '/' }), 'root=/ 换掉会把每个斜杠都变成占位符').toBe(text)
