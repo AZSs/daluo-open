@@ -51,9 +51,9 @@ dsh 同款（`SkillCandidate` vs `SkillDefinition`）。**收益不在省 IO**�
 |---|---|---|
 | 0 | `DALUO_SKILL_ROOTS`（路径分隔符分隔的**绝对**路径）或装配方给的 `extraRoots` | `env` / 调用方自定 |
 | 1 | `<cwd>/.daluo/skills` | `project` |
-| 2 | `<configHome>/skills`（`~/.config/daluo`） | `user` |
+| 2 | `<configHome>/skills`（`~/.config/daluo`） | `user` —— **可整块关掉**（`DALUO_SKILL_USER=0`） |
 | 3 | `<cwd>/.claude/skills` | `claude-project` |
-| 4 | `<home>/.claude/skills` | `claude-user` |
+| 4 | `<home>/.claude/skills` | `claude-user` —— **可整块关掉**（`DALUO_SKILL_USER=0`） |
 
 **第 0 行不是「第五个默认根」，是任意目录的入口**（`R15`，详解见 `spec/skills-portability.md`）：
 把它排在四个默认根**之前**而不是并进去看谁先扫到 —— 产品仓的 `skills/` 是「我的核心资产」，
@@ -71,6 +71,29 @@ dsh 同款（`SkillCandidate` vs `SkillDefinition`）。**收益不在省 IO**�
   工具面里得有 `skill`（`packages/cli/test/serve.test.ts`）。
 
 **同名 first-wins + warn**（取 dsh 的 rank 思路而非 sirius 的 last-wins——readdir 顺序不定时 last-wins 不可预测，注册顺序是显式的）。兼容 `.claude/skills` 使既有技能资产**直接可用**（实测发现 17 个）。
+
+**用户级那两个根可整块关掉**（`DALUO_SKILL_USER`，2026-11-13）：
+
+| 值 | 行为 |
+|---|---|
+| 不设 / `1` / `true` / `on` / `yes` | 读（与改动前**逐字一致**） |
+| `0` / `false` / `off` / `no` | **不读**第 2、4 行；项目内两个根（第 1、3 行）照读 |
+| 其它 | fail loud（写成 `abc` 却当「读」，运维会以为已经项目独占） |
+
+**为什么需要它**（`DALUO_SKILL_ROOTS` 解决不了）：那个走 `extraRoots`，只把根**排到最前**、**不排除**默认根
+⇒ 设了它也挡不住 `~/.claude/skills`。后果三条，一条比一条难查：①**部署不一致**——开发机 30 个技能、
+容器里 11 个（没有 `~/.claude`），同一个请求两套行为；②**每轮白付 token**——技能名 + 描述全进 system
+（30 个量级实测 6000+ tokens）；③**选错技能**——语义相近的名字（`log-speckit-analysis` /
+`analyse-highcode-execution`）可能把「分析代码生成 bug」路由过去。
+
+**两个旋钮方向相反、不冲突**：`DALUO_SKILL_ROOTS` **加**根（产品仓资产排最前），`DALUO_SKILL_USER`
+**减**根（本项目独占）。所以上面「服务包不读 skill env」那条口径不变——服务端仍然**不自己发现技能根**
+（那是 `ServerOptions.skillRoots` / 宿主的事）；它读的只是一道「能不能读用户级根」的开关，与
+`DALUO_MEMORY` / `DALUO_AGENT_PROFILE_USER` 同形状：判定集中在一个函数、坏值 fail loud、经 `opts.env`
+（配置面的**唯一** env 来源）而不是 `process.env`。
+
+**`daluo serve` 侧的可观测边界（如实记）**：serve 只在拿到 `DALUO_SKILL_ROOTS`（⇒ `ServerOptions.skillRoots`）
+时才建技能注册表——一个根都没配时**一个技能都不装**（现状，不是这次引入的），那时这道门没有可摘的东西。
 
 ### 6. 正文带 resourceBase 头
 
@@ -116,11 +139,12 @@ dsh 同款（`SkillCandidate` vs `SkillDefinition`）。**收益不在省 IO**�
 
 ## Testing 判据
 
-`test/skill/skill.test.ts`（20 例）+ `test/agent/skill-tool.test.ts`（9 例）：
+`test/skill/skill.test.ts`（27 例）+ `test/agent/skill-tool.test.ts`（9 例）+ `cli/test/skill-user-roots.test.ts`（3 例，接线守卫）：
 
 - **契约层**：内存 provider 与文件系统 provider 共存合并（验证可插拔性）；`list` 候选不含正文；`get` 加载正文；文件删除后 `get` → undefined
 - **Registry**：多 provider merge；同名 first-wins + warn；懒加载（未 list 则 get 不到）；provider 抛错隔离；候选 provider 字段不符 → 跳过；重名 provider 注册 → 抛；结果稳定排序
 - **fs provider**：自有优先（`.daluo` 胜 `.claude`）；非目录形态/无 SKILL.md → 跳过
+- **用户级根门**（`DALUO_SKILL_USER`）：关掉 ⇒ 两个用户级根的**异名**技能不出现（阳性对照：同一夹具开门时两者都在）；同名时项目级赢、关掉后用户级那份**连候选都不是**；门三态（缺省读 / `0`、`off` 关 / 坏值 fail loud）；**接线守卫**——两处 `FileSystemSkillProvider` 装配点都必须传 `includeUserRoots`，serve 侧必须读 `配置env`（不是 `process.env`）
 - **frontmatter**：完整解析；description 含冒号不截断；name/description 缺失回退链；空内容 → undefined
 - **工具层**：加载正文；返回值含 resourceBase；未知技能名 → error；缺 name → error；元数据（readOnly/capability）；description 列可用技能
 
@@ -161,3 +185,29 @@ dsh 同款（`SkillCandidate` vs `SkillDefinition`）。**收益不在省 IO**�
 **判据**（`core/test/skill/skill.test.ts` 新增 3 条）：①坏根（ENOTDIR）+ 好根 ⇒ 结果为 observation、
 `complete:false`、好根技能仍在；②只有 ENOENT ⇒ 仍是数组（不误报）；③注册表对 incomplete 出声
 （warn 点名 provider 且含「不完整」）。改动前 2 红；变异（回退静默 `continue` + 删 warn）⇒ 2 红后还原。
+
+# 演进（2026-11-13）：技能发现面**可收窄**（`DALUO_SKILL_USER`）
+
+**缺陷**（用户实机核出）：`DALUO_SKILL_ROOTS` 走 `extraRoots`——按 §5 上文，它只把根**排到最前**、
+**不排除**默认根。所以「技能随我的代码仓走」这条既有能力**挡不住 `~/.claude/skills`**：开发机家目录里
+30 个技能全部进 system prompt（name + description 每轮都付），容器里没有 `~/.claude` 就只剩 11 个 ——
+同一个请求两套行为；且语义相近的名字会让「分析代码生成 bug」这类请求被路由到别的技能。
+
+**落法**（与 `DALUO_AGENT_PROFILE_USER` 同一个模式，`agent/profile-roots.ts` 是先例）：
+
+- `skill/roots-knob.ts`：`技能用户级根旋钮` + `技能用户级根开着(env)`——一处判定，坏值 fail loud；
+- `FileSystemSkillProviderOptions.includeUserRoots`（缺省 `true`，与改动前逐字一致）：构造根表时
+  **条件插入**第 2、4 行；`extraRoots` 与项目内两个根不动、相对顺序不变（先者胜的语义不能被这个门改变）；
+- 两个装配点各一句：`cli/src/cli-shared.ts`（run / chat / tui 共用，读本会话 `env`）与
+  `server/src/tool-assembly.ts`（读 `配置env = opts.env ?? process.env`）；
+- `scripts/config-registry.ts` 登记（落点本文件）。
+
+**判据**（`core/test/skill/skill.test.ts` 新增 4 条 + `cli/test/skill-user-roots.test.ts` 新增 3 条）：
+①关掉 ⇒ 两个用户级根的**异名**技能都不出现（**阳性对照**：同夹具开门时 `user-only` / `claude-only` 都在）；
+②同名时项目级赢，关掉后用户级那份**连候选都不是**（不是「读到了被盖住」）；③根不存在时两种状态同形
+（「没有用户级技能」与「门关着」不混淆）；④门三态（缺省读 / `0`·`off` 关 / `abc` 抛）；⑤⑥⑦接线守卫
+（扫 `cli/src` + `server/src` 的每一处 `new FileSystemSkillProvider(`，窗口内必须有 `includeUserRoots`；
+serve 侧必须是 `配置env` 而不是 `process.env`；扫描面 ≥ 2 个装配点）。
+
+**变异**：provider 忽略 `includeUserRoots`（恒 `true`）⇒ ①② 红；CLI 装配点删掉那一行 ⇒ ⑤⑦ 红；
+serve 改成 `process.env` ⇒ ⑥ 红。三条都还原后全绿。

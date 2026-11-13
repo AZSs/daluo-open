@@ -9,7 +9,7 @@
     "packages/terminal/src/session.ts": 868,
     "scripts/check-docs-site.ts": 831,
     "packages/team/src/service.ts": 1530,
-    "packages/cli/src/cli-shared.ts": 808
+    "packages/cli/src/cli-shared.ts": 800
   },
   "notes": [
     {
@@ -646,6 +646,13 @@
       "from": 1285,
       "to": 1304,
       "reason": "请求级 agent 装配档（spec/agent-profiles.md，+19 行）：RunInput 的 toolAllowlist 字段与三处消费（registry.restrict 谓词、goalMode 与 verifyTool 的「不要求提供不了的手段」联动）。为什么必须在 runner.ts：工厂工具（subagent/workflow/goal/skill/team）是本函数按开关注册的，装配方在 input.tools 里根本够不到它们——白名单若只在上游收窄，「这个 agent 只能读」的档仍拿得到派子代理与改文件的手段（安全面失效）。**已先压注释**（-3 行）。**治本路径**：把白名单装配（谓词构造 + goal/verify 两处判定）抽成 agent/tool-allowlist.ts，触发条件：下次再往 runner 加工具面收窄相关逻辑。"
+    },
+    {
+      "date": "2026-11-13",
+      "file": "packages/cli/src/cli-shared.ts",
+      "from": 808,
+      "to": 800,
+      "reason": "下调（**治本**，不是入账）：给技能装配加 `DALUO_SKILL_USER` 门时文件涨到 814（超 ceiling 6 行）。按账本里那条既有治本路径的触发条件（「下次再往 cli-shared 加装配段」）执行——把整段技能装配搬去 `cli/src/skill-assembly.ts`（R15 的根顺序 + 用户级根门，注释一并搬走），cli-shared 只剩一行调用，净 800。"
     }
   ]
 }

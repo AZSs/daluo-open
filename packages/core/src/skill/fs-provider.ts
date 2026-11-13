@@ -217,6 +217,16 @@ export interface FileSystemSkillProviderOptions {
    * 同名技能该由它说了算；first-wins 的语义要能被人一眼看出，所以顺序是定死的，不是"并进去看谁先扫到"。
    */
   extraRoots?: readonly SkillRoot[]
+  /**
+   * 读不读**用户级**发现根（`<configHome>/skills` 与 `<home>/.claude/skills`）。
+   *
+   * 缺省读（与改动前逐字一致）。写 `false` 的场合：产品要「本项目独占这套技能」
+   * （`DALUO_SKILL_USER=0`，见 `skill/roots-knob.ts`）——否则开发机家目录里的技能会跟着进 system，
+   * 容器里没有就少一截：同一请求两套行为，而技能名 + 描述每轮都占 prompt。
+   *
+   * **只排除这两个**：项目内的 `.daluo/skills` 与 `.claude/skills` 是跟仓库走的资产，照读。
+   */
+  includeUserRoots?: boolean
 }
 
 /**
@@ -233,13 +243,16 @@ export class FileSystemSkillProvider implements SkillProvider {
     const home = opts.home ?? homedir()
     // **唯一规则**（XDG 优先）：见 session/user-config.ts 的 userConfigDir——此前这里也写死 homedir
     const configHome = opts.configHome ?? userConfigDir(undefined, home)
+    // 用户级那两个根可整块摘掉（`DALUO_SKILL_USER=0`）：`DALUO_SKILL_ROOTS` 只往最前面**加**根，
+    // 挡不住家目录——「本项目独占」需要一个能**减**的口子（见 `skill/roots-knob.ts`）。
+    const 读用户级 = opts.includeUserRoots !== false
     this.roots = [
       // R15：附加根**排在最前**（先者胜 ⇒ 产品仓里的技能覆盖同名默认技能）
       ...(opts.extraRoots ?? []),
       { dir: join(opts.cwd, '.daluo', 'skills'), source: 'project' },
-      { dir: join(configHome, 'skills'), source: 'user' },
+      ...(读用户级 ? [{ dir: join(configHome, 'skills'), source: 'user' }] : []),
       { dir: join(opts.cwd, '.claude', 'skills'), source: 'claude-project' },
-      { dir: join(home, '.claude', 'skills'), source: 'claude-user' },
+      ...(读用户级 ? [{ dir: join(home, '.claude', 'skills'), source: 'claude-user' }] : []),
     ]
   }
 

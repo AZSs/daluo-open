@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { SkillRegistry } from '../../src/skill/registry.ts'
 import { FileSystemSkillProvider, parseSkillMd } from '../../src/skill/fs-provider.ts'
+import { 技能用户级根开着 } from '../../src/skill/roots-knob.ts'
 import type { SkillCandidate, SkillLookupOptions, SkillProvider, SkillProviderObservation } from '../../src/skill/provider.ts'
 
 /**
@@ -266,6 +267,76 @@ describe('SkillRegistry（merge + 懒加载 + 隔离）', () => {
       async get(c: SkillCandidate) { return { ...c, content: '部分' } },
     })
     expect((await reg.list({ cwd: '/x' })).map((c) => c.name)).toEqual(['s1'])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 用户级发现根开关（`DALUO_SKILL_USER`，2026-11-13）：`DALUO_SKILL_ROOTS` 走 `extraRoots` —— 它只把根
+// **排到最前**，**不排除**默认根 ⇒ 设了它也挡不住 `~/.claude/skills`。「本项目独占这套技能」需要一个
+// 能**减**根的口子，否则同一请求在开发机与容器里是两套行为（且技能名 + 描述每轮都占 prompt）。
+// ---------------------------------------------------------------------------
+
+describe('用户级发现根开关（DALUO_SKILL_USER）', () => {
+  /** 四层夹具：项目级 / user（`<configHome>/skills`）/ claude-user（`<home>/.claude/skills`）各一个异名技能。 */
+  async function 造四层(): Promise<{ cwd: string; home: string; configHome: string }> {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const configHome = join(cwd, 'cfg')
+    await writeSkill(join(configHome, 'skills'), 'user-only', '---\nname: user-only\ndescription: 用户级那份\n---\nA')
+    await writeSkill(join(home, '.claude', 'skills'), 'claude-only', '---\nname: claude-only\ndescription: claude 用户级\n---\nB')
+    await writeSkill(join(cwd, '.daluo', 'skills'), 'proj-only', '---\nname: proj-only\ndescription: 项目级\n---\nC')
+    return { cwd, home, configHome }
+  }
+
+  it('★ 关掉 ⇒ 两个用户级根都不读（异名技能不出现）；阳性对照：开着时两者都在', async () => {
+    const { cwd, home, configHome } = await 造四层()
+    const 关 = new FileSystemSkillProvider({ cwd, configHome, home, includeUserRoots: false })
+    expect((await 候选(关, cwd)).map((c) => c.name), '用户级异名技能一个都不该出现').toEqual(['proj-only'])
+
+    // 阳性前提：同一个夹具、同一个 provider，只把门打开 ⇒ 两个用户级技能都出现（否则上面那条可能只是「夹具没造对」）
+    const 开 = new FileSystemSkillProvider({ cwd, configHome, home })
+    expect((await 候选(开, cwd)).map((c) => `${c.name}:${c.source}`))
+      .toEqual(['proj-only:project', 'user-only:user', 'claude-only:claude-user'])
+  })
+
+  it('★ 同名时项目级赢；关掉后用户级那份从候选里彻底消失（不是"读到了被盖住"）', async () => {
+    const { cwd, home, configHome } = await 造四层()
+    await writeSkill(join(configHome, 'skills'), 'dup', '---\nname: dup\ndescription: user 的 dup\n---\nU')
+    await writeSkill(join(home, '.claude', 'skills'), 'dup', '---\nname: dup\ndescription: claude-user 的 dup\n---\nH')
+
+    // 项目级还没有 dup：开着 ⇒ 用户级那份在（且 `user` 排在 `claude-user` 之前 ⇒ first-wins 取 user）
+    const 开 = await 候选(new FileSystemSkillProvider({ cwd, configHome, home }), cwd)
+    expect(开.filter((c) => c.name === 'dup').map((c) => `${c.description}:${c.source}`))
+      .toEqual(['user 的 dup:user'])
+    // 关掉 ⇒ 它**连候选都不是**（阴性断言配阳性前提：上一条已证明同一夹具里它存在）
+    const 关 = await 候选(new FileSystemSkillProvider({ cwd, configHome, home, includeUserRoots: false }), cwd)
+    expect(关.map((c) => c.name)).not.toContain('dup')
+
+    // 再放一份项目级的 dup ⇒ 项目级赢（排在前），开关不改变这个结论
+    await writeSkill(join(cwd, '.daluo', 'skills'), 'dup', '---\nname: dup\ndescription: 项目级的 dup\n---\nP')
+    for (const 门 of [true, false] as const) {
+      const 表 = await 候选(new FileSystemSkillProvider({ cwd, configHome, home, includeUserRoots: 门 }), cwd)
+      expect(表.filter((c) => c.name === 'dup'), 门 ? '开着：项目级赢' : '关着：只有项目级').toEqual([
+        expect.objectContaining({ description: '项目级的 dup', source: 'project' }),
+      ])
+    }
+  })
+
+  it('根不存在 ⇒ 开关照样工作（关掉是"不读"，不是"读不到"）：项目级技能仍在', async () => {
+    // 家目录/配置目录整个不存在时，开着也不该多出技能——这条钉住「没有用户级技能」与「门关着」两种空白不会混淆
+    const cwd = await tempDir()
+    await writeSkill(join(cwd, '.daluo', 'skills'), 'only', '---\nname: only\ndescription: 项目级\n---\nX')
+    const 无用户级 = { cwd, configHome: join(cwd, '缺'), home: join(cwd, '也缺') }
+    expect((await 候选(new FileSystemSkillProvider(无用户级), cwd)).map((c) => c.name)).toEqual(['only'])
+    expect((await 候选(new FileSystemSkillProvider({ ...无用户级, includeUserRoots: false }), cwd)).map((c) => c.name))
+      .toEqual(['only'])
+  })
+
+  it('门本身：缺省读、写 0/off 关、坏值 fail loud（写成 abc 却当读 ⇒ 运维以为已项目独占）', () => {
+    expect(技能用户级根开着({})).toBe(true)
+    expect(技能用户级根开着({ DALUO_SKILL_USER: '0' })).toBe(false)
+    expect(技能用户级根开着({ DALUO_SKILL_USER: ' off ' })).toBe(false)
+    expect(() => 技能用户级根开着({ DALUO_SKILL_USER: 'abc' })).toThrow(/DALUO_SKILL_USER=abc 不认识/)
   })
 })
 
