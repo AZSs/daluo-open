@@ -30,6 +30,17 @@ export interface ChatRequest {
    * 缺省 = 纯文本；带图但当前模型没声明视觉输入时，core 会如实记一行「没随请求发送」。
    */
   images?: readonly { path: string }[]
+  /**
+   * **这一次 run 发给 LLM 的厂商自定义请求头**（`spec/llm-transport.md` 演进「自定义请求头」）。
+   *
+   * 为什么在请求级而不是只在 env：网关侧按调用方归因的头里有一类**每次请求都变**
+   * （如「这一轮属于哪条记录」的 id）——env 是进程级快照，放不下它。
+   * 规则的**唯一一份**在 `assertExtraHeaders`（core）：名字须是 RFC 7230 token、值不许含换行、
+   * `authorization` / `cookie` / `host` / `content-length` 这类身份与传输层头**不许覆盖**；
+   * 不合规回 **400**（不静默丢弃——静默丢头会让归因错得很安静）。
+   * 缺省不给 = 只带 `Content-Type` 与 `Authorization`（逐字同改动前）。
+   */
+  llmHeaders?: Record<string, string>
 }
 
 /** `/answer` 的请求体（spec/ask-channel.md 决策 3）：对一条 `ask/requested` 作答。 */

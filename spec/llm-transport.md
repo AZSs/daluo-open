@@ -147,6 +147,44 @@ export class LlmClient {
 
 > 这一节已迁出（2026-11）：正文见 `llm-transport-history.md`（同名小节）。
 
+## 演进4：厂商自定义请求头——静态表 + 请求级派生（2026-11-12）
+
+**问题**：请求头此前被写死成两个（`Content-Type` + `Authorization`，`packages/core/src/llm/client.ts`
+的 `completeStream` / `listModels`）。网关侧按调用方归因（phase / ide-version / 「哪条记录」）只能靠
+请求头传 ⇒ 拿 daluo 当后端的产品**没法告诉网关这一轮是谁在问**，所有调用在成本报表里塌成同一个来源。
+
+**两类需求，两个落点**（分开是因为生命周期不同）：
+
+| 生命周期 | 落点 | 例 |
+|---|---|---|
+| 进程级（每个请求都一样） | env `DALUO_LLM_EXTRA_HEADERS`（JSON 对象）→ `LlmConfig.extraHeaders` | `ide-version` |
+| 请求级（每轮变） | `LlmClient.withHeaders()` 派生；HTTP 面 `/chat` 的 `llmHeaders` | 按记录归因的 id |
+
+**为什么是派生而不是改实例**：一个客户端常常是长事务（会话跨轮复用），而「每轮一个不同的
+归因 id」不能改共享实例——与 `withModel` 同一条纪律（原实例不变，在跑的那一轮继续用它）。
+
+**安全面三条**（规则只有一份：`assertExtraHeaders`）：
+
+1. **保留头不许覆盖**：`authorization` / `cookie`（身份）、`host` / `content-length` /
+   `transfer-encoding` / `connection`（传输层事实）。允许覆盖身份头等于让一个旋钮决定用谁的凭证，
+   而静默改写凭证会让「这次调用为什么算在别人账上」无法从日志反查。
+2. **值不许含 CR/LF**：那是 header 注入的最小形态（往值里塞换行就能造出第二个头）。
+3. **按 HTTP 语义大小写不敏感地归并**：`X-A` 与 `x-a` 必须只发一条。**这条是实测出来的**——
+   第一版只断言 `headers.Authorization`，而静态表里混进的小写 `authorization` 在对象里与它**并存**
+   （对象键大小写敏感），两个都会被发出去、网关收到两个同名头；把「合并顺序」当唯一防线时，
+   那条判据**假绿**（变异存活），改成「发请求前按保留头过滤 + 按小写归并」后才真红。
+
+**HTTP 面的错误处理**：不合规一律 **400**，且**一次 LLM 调用都不发生**（拒在入口）。
+不静默丢头——静默丢会让归因错得很安静，正是这个能力要解决的问题本身。
+
+**判据**：core（`packages/core/test/llm/extra-headers.test.ts`）8 例——env 解析失败形态、
+保留头清单、大小写归并、两轮各带各的、原实例不变；server（`packages/server/test/chat-llm-headers.test.ts`）
+6 例——头真的到了 LLM 请求、两轮各带各的（**本轮每一跳**都带）、阴性、400 且没发请求。
+
+**不做**（有消费方再说）：响应头读取、按 provider 各带一张头表（配置面只有一份静态表）、
+把 `dimension` 这类**编码规则**（base64(user+recordId)）收进 core——那是调用方的产品知识，
+core 只提供「带上去」的通道。
+
 ## Out of Scope
 
 - 流式 SSE（streaming.md，后续增强）。

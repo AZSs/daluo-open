@@ -64,6 +64,7 @@ export const 旋钮们: readonly 旋钮记载[] = [
   { 名: 'DALUO_LLM_CACHE_BREAKPOINTS', 用途: '显式缓存断点（给最后一条有正文的消息挂 `cache_control`）', 缺省: '关（只对 Anthropic 系有收益）', 落点: 'spec/llm-transport.md', 默认关的子系统: true },
   { 名: 'DALUO_LLM_CONTEXT_WINDOW_TOKENS', 用途: '客户声明的上下文窗口（驱动压缩预算）', 缺省: '保守兜底 128k', 落点: 'spec/compaction.md' },
   { 名: 'DALUO_LLM_FALLBACK_MODELS', 用途: '容量类错误（529/429）时的逐模型重发链', 缺省: '空（不 fallback）', 落点: 'spec/llm-errors.md', 默认关的子系统: true },
+  { 名: 'DALUO_LLM_EXTRA_HEADERS', 用途: '发给 LLM 的厂商自定义请求头（静态那部分，JSON 对象）', 缺省: '空（只发 Content-Type 与 Authorization）', 落点: 'spec/llm-transport.md', 默认关的子系统: true },
   { 名: 'DALUO_LLM_MAX_RETRIES', 用途: 'LLM 请求重试次数', 缺省: '内置缺省', 落点: 'spec/llm-errors.md' },
   { 名: 'DALUO_LLM_MAX_TOKENS', 用途: '请求体 `max_tokens`', 缺省: '不设（只写设过的键）', 落点: 'spec/llm-transport.md' },
   { 名: 'DALUO_LLM_RESPONSE_FORMAT', 用途: '请求体 `response_format`（off / structured / always）', 缺省: 'off（不发这个键）', 落点: 'spec/llm-transport.md', 默认关的子系统: true },

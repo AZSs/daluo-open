@@ -20,6 +20,7 @@
 import { basename } from 'node:path'
 import {
   AgentRunner,
+  assertExtraHeaders,
   assertLabelsOk,
   compactBudgetForModel,
   DEFAULT_SESSION_BUDGET,
@@ -148,6 +149,22 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
           if (typeof chat.prompt !== 'string' || chat.prompt.trim() === '') {
             return json(400, { error: '缺 prompt（非空字符串）' })
           }
+          // 厂商自定义请求头（`spec/llm-transport.md` 演进「自定义请求头」）：`/chat` 是**不可信入口**，
+          // 所以用 core 的同一套规则（`assertExtraHeaders`）校验后回 400——规则只有一份，
+          // 否则会出现「env 里能设、请求里不行为」这种谁也说不清的状态。
+          let 自定义头: Record<string, string> | undefined
+          if (chat.llmHeaders !== undefined) {
+            if (typeof chat.llmHeaders !== 'object' || chat.llmHeaders === null || Array.isArray(chat.llmHeaders)) {
+              return json(400, { error: 'llmHeaders 要是对象（字符串字典）', code: 'bad-request' })
+            }
+            try {
+              自定义头 = assertExtraHeaders(chat.llmHeaders as Record<string, unknown>)
+            } catch (error) {
+              return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
+            }
+            // 显式空对象 = 与「没给」等价（不派生一个空表，避免每轮白建一个实例）
+            if (Object.keys(自定义头).length === 0) 自定义头 = undefined
+          }
           // 用户附图（模块 17）：请求里只有路径，真伪由服务端读字节判定（见 `chat-images.ts`）。
           let 用户图: UserImage[] = []
           try {
@@ -235,6 +252,9 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
           const 提供方 = await deps.activeProviderCfg() // G5-57：也给子运行解预算（同一张表、同一套回落）
           const 本run预算 = compactBudgetForModel(提供方, chosenModel, deps.compact, 配置env)
           const 子run预算 = deps.compactForModelResolver(提供方, deps.compact, 配置env)
+          // 厂商自定义请求头（`spec/llm-transport.md` 演进「自定义请求头」）：**每轮可能不同**
+          // （网关按「哪条记录」归因的那个 id），所以派生一个只带这一轮头的连接——不改共享实例。
+          const 本轮连接 = 自定义头 === undefined ? 本连接 : 本连接.withHeaders(自定义头)
           // 中断控制器（spec/web-ui.md 决策 13）：**signal 每 run 换新**（AbortSignal 一旦 aborted
           // 永不复位，跨 run 复用会让下一次 run 一开始就 aborted、直接空跑——那是"点了停止之后再也跑不动"）。
           // R10：登记进 run 注册表 —— 中断器由它持有，`/interrupt`、`/runs/:id/cancel` 都从同一处取。
@@ -258,7 +278,7 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             logFile: (chatLogFile = logFile),
             // 会话内模型（spec/session-model.md 决策 4）：**下一个请求**生效——开跑时按
             // 「会话日志里的模型 ?? 设置默认 ?? 客户端自带」选客户端（withModel 复用同一 endpoint/fetch/重试）
-            llm: chosenModel === 本连接.model ? 本连接 : 本连接.withModel(chosenModel),
+            llm: chosenModel === 本轮连接.model ? 本轮连接 : 本轮连接.withModel(chosenModel),
             signal: abort.signal, // 可中断（G1）：网页上的「停止」走这条
             decision,
             tools: allTools,

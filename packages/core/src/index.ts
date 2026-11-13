@@ -106,7 +106,7 @@ export { runningBackgroundSubagents } from './agent/async-agent.ts'
 export type { RunningSubagentReadout } from './agent/async-agent.ts'
 export { LlmClient } from './llm/client.ts'
 export type { ChatMessage, LlmClientRetryOpts, LlmResponse, LlmToolCall, LlmToolCallWire, LlmToolDef } from './llm/client.ts'
-export { loadLlmConfig } from './llm/env.ts'
+export { assertExtraHeaders, loadLlmConfig, RESERVED_EXTRA_HEADERS } from './llm/env.ts'
 export type { LlmConfig } from './llm/env.ts'
 /**
  * 结构化输出（R12；spec/llm-structured.md）：**产品最常用的那一件**——给模型一个 schema 拿回合法 JSON。
