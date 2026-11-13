@@ -37,11 +37,17 @@ subagents: [log-digger]
 
 - **目录顺序**：用户级 `<configDir>/agents` 先，项目级 `<root>/.daluo/agents` 后；**同名先者胜**
   （用户能覆盖项目里的档，与技能发现同一口径）。目录不存在不算错（没有档 = 没有这个能力）。
+- **每 run 读一次**，不缓存（不做 mtime 失效）：档是几十行的 prompt 文件，一次 `readdir` + 几个 `read`
+  的 IO 相对一次 LLM 调用可忽略；换来的是「改 prompt → 下一轮立刻生效，不用重启服务」。
+  切根（`invalidate()`）因此天然正确：路径每一轮都从 `deps.root()` 现算。
 - **frontmatter 键**（只有这五个，拼错/多写**抛**，因为拼错的表现是「静默不生效」）：
-  `description`（人对人）、`model`（压过会话模型）、`tools`（白名单名字）、`mcp`（MCP server 子集）、
+  `description`（人对人）、`model`（本档的模型）、`tools`（白名单名字）、`mcp`（MCP server 子集）、
   `subagents`（可派的具名子代理角色）。
   - 列表三种写法都认：块式 `- a`、内联 `[a, b]`、逗号分隔。
-  - 空列表 / 空档 / 超过 64KB 一律抛——空列表写成 `tools:` 几乎总是漏写内容。
+  - 空档 / 超过 64KB 一律抛；`tools`/`mcp` 的空列表也抛（空工具面没有意义，几乎总是漏写）。
+  - **`subagents` 是唯一有三态的键**（对齐 `meta` 的先例）：**省略 = 继承**进程级的 `subagentRoles`；
+    **`[]` = 显式清空**（这个档不许派任何角色）；**数组 = 覆盖**。`[]` 合法，因为「我明确不要」
+    与「我没说」是两件事。
 - **body 进 `extraSystem`**（per-run 附加指令），**不替换** `coreSystem`：档是「这次任务的职责」，
   不是「换一个人格」（人格系统走 `personaId` 那条独立的路）。
 
@@ -50,10 +56,26 @@ subagents: [log-digger]
 | 档里写的 | 生效处 | 边界 |
 |---|---|---|
 | body | `RunInput.extraSystem` | 与参考指令拼接，不替换身份 |
-| `model` | `RunInput.llm.withModel(...)` | **压过** `/session-model`：模型是该 agent 的固有属性，不是会话偏好 |
+| `model` | `RunInput` 里这一轮的模型 | 优先级 **会话内显式切换 > 档 > 设置缺省 > 客户端自带** |
 | `tools` | `RunInput.tools` + `RunInput.toolAllowlist` | 缺名 ⇒ 400（不静默少给） |
 | `mcp` | `narrowMcpTools` | 只收窄**工具面**；server 仍会连（见 v1 边界） |
-| `subagents` | `RunInput.subagentRoles` | 每个角色的 persona/工具/模型来自同名档 |
+| `subagents` | `RunInput.subagentRoles` | 三态（省略/`[]`/数组）；每个角色的 persona/工具/模型来自同名档 |
+
+**`model` 为什么档压不过会话**：`/session-model` 是人对**这条会话**的当下意图（「这个活儿太大，换强的」），
+档是产品写死的 agent 属性。档一律压回，用户刚切的模型下一轮就静默失效——他不会再切一次，只会以为坏了。
+反过来档压得过设置缺省与客户端自带：那两项不是针对这一轮的决定。
+
+### 硬约束：档只**筛工具**，不重新装配资源
+
+装配（`assembleTools`）是**进程级一份**：它 spawn MCP 子进程、起 LSP server、开 sqlite 索引。
+如果「每个档一份装配」，9 个档就是 9 组 MCP 子进程 + 9 个 sqlite 句柄——产品侧的 worker 槽位
+（`worker_slots.py` 的三层闸门）会形同虚设。
+
+所以档做的是**对同一份 `tools` 数组的过滤视图**：一份进程级 `ToolAssembly` 按档取子集，
+切档的成本是一次 `filter`。收益是 `assembleTools` 一行不用改、切档零连接开销。
+
+代价如实记：**档改不了 MCP server 集合，只能挑子集**（`mcp: [jira]` 保证模型看不见别的 server 的工具，
+但那些 server 仍被连着）。见 v1 边界与 Out of Scope 的「多份装配」。
 
 ### 白名单必须收两层（这一条是安全面，不是便利面）
 
@@ -71,6 +93,15 @@ subagents: [log-digger]
   拦死在门口——模型拿不到表态手段）。
 - 白名单挡掉 `verify_work` ⇒ 不要求「独立验证」；**命令级验证门照旧**（那条靠 `bash`，挡没挡得看白名单）。
 
+**工厂工具可点名的范围（只在真有角色时放行）**：`subagent` / `subagent_send` / `subagent_stop` 由 runner
+内部注册，装配目录里没有它们，所以 `tools` 里直接写会命中「工具点不着」。为此 `narrowTools` 接受一份
+**允许点名**清单，chat-routes 只在**这一轮的最终角色非空**时给它这三个名字：
+
+- 角色非空（档 `subagents` 或继承来的进程级角色）⇒ 放行，`subagents: [x]` 的档才能真的派 `x`。
+- 角色为空（`subagents: []`）⇒ **不放行**：否则 runner 会注册一个没有角色白名单的 `subagent`
+  （`role` 参数退化成自由字符串），「只读档」就能派一个子代理去跑 `bash`——白名单就白写了。
+  这时档若仍写了 `tools: [subagent]` ⇒ 400（fail loud，而不是悄悄少给）。
+
 ### 错误一律 400，且发生在**装配之前**
 
 未知档名、档里点名了不存在的工具 / 不存在的 MCP server：`json(400, { code: 'bad-request' })`，
@@ -78,27 +109,36 @@ subagents: [log-digger]
 
 ## 判据
 
-- `packages/core/test/agent/profile.test.ts`：解析（三种列表写法 / 未知键 / 空值 / 超长）、
-  目录先者胜、`narrowTools` 缺名抛、`narrowMcpTools` **最长前缀**匹配（`mcp__a__b` 与 `mcp__a` 并存时）、
-  `profileSubagentRoles` 转换。
+- `packages/core/test/agent/profile.test.ts`：解析（三种列表写法 / 未知键 / 空值 / 超长 / `subagents: []`
+  是「显式清空」而 `tools: []` 仍抛）、目录先者胜、`narrowTools` 缺名抛（含**允许点名**的放行）、
+  `narrowMcpTools` **最长前缀**匹配（`mcp__a__b` 与 `mcp__a` 并存时）、`profileSubagentRoles` 转换。
 - `packages/core/test/agent/tool-allowlist.test.ts`：模型面收窄 + **派发面调不动**（模型硬调被挡的名字
-  ⇒ 「未注册工具」，日志里零 `tool/call`）+ goal / verify_work 两处联动（**带对照**：不传白名单时那两条
-  判据必须红——否则绿是空判据）。
-- `packages/server/test/chat-agent-profile.test.ts`：端到端四样生效 / 不带档逐字不变 /
-  未知档名 400 且零调用 / 档里工具点不着 400 且零调用。
+  ⇒ 「未注册工具」）+ goal / verify_work 两处联动（**带对照**：不传白名单时那两条判据必须红——
+  否则绿是空判据）。
+- `packages/server/test/chat-agent-profile.test.ts`（端到端，9 例）：
+  ①四样生效 ②不带档逐字不变 ③未知档名 400 且零调用（消息带可用档名）④档里工具点不着 400 且零调用
+  ⑤会话内切过的模型压过档 ⑥**档每 run 读**（改文件下一轮立刻生效）⑦`subagents` 三态（含
+  「角色清空却点名 `subagent` ⇒ 400」）⑧**档不放大资源**：两个不同档并发跑，`ps` 里 MCP 子进程**只有 1 个**
+  ⑨切根后读**新根**的档（B 根没有同名档 ⇒ 400，切回 A 又读到 A 的）。
+- 变异验证（每条判据都要能真红）：把档解析结果缓存成进程级一份 ⇒ ⑥⑨红；`档可提名` 改成恒继承 ⇒
+  ⑦红；runner 侧 `subagentRoles` 强制继承 ⇒ ⑦红；装配缓存去掉 `??=`（每请求一份装配）⇒ ⑧红
+  （`expected 2 to be 1`）。
 
 ## v1 边界（如实记）
 
 - **MCP 仍全连**：档只保证「模型看不见别的 server 的工具」。按档不连要动装配缓存与 `close()` 收口
-  （装配是进程级一份），等真出现「账面上的 MCP 连接数」需求再改。
-- **声明了 `tools` 白名单 ⇒ 这一轮的 agent 派不了子代理**：`subagent` 不在装配目录里，白名单点不着它。
-  想保留子代理能力，就别在档里写 `tools`（只写 `subagents` 时子代理照旧可用）。
+  （装配是进程级一份，见上面的硬约束），等真出现「账面上的 MCP 连接数」需求再改。
+- **档要在 `tools` 里点名工厂工具才有派活入口**：`tools` 写了白名单却不含 `subagent`，这一轮就派不了
+  子代理（工厂工具由 runner 内部注册，装配目录里看不见）。想让「5 个取证子 agent」的档工作，
+  就在 `tools` 里写 `subagent` **并**给出非空 `subagents`。
 - **档名只到「项目目录」这一层**：没有 managed/插件级档，也没有档继承/叠加。
 - **不新增 env 旋钮**：档的选择是**请求级事实**（这一次调用是哪个 agent），写在请求体里；
   `DALUO_AGENT_PROFILE` 之类进程级默认值会让「同一进程里两种 agent 混跑」这件事失去表达方式。
 
 ## Out of Scope
 
+- **每个档一份独立装配**（`assembleTools` 按档跑）：能让「只连这个档要的 MCP server」成立，但代价是
+  每档一组 MCP 子进程 + 一个 sqlite 句柄，且 `close()` 要按档收口。**v1 明确不做**——档只筛工具视图。
 - **档内联 MCP server 配置**：参考项目 `claudecode` 的 `loadAgentsDir.ts` 允许 `mcpServers` 写内联配置
   （url/headers/凭据）。**有意不抄**：档是项目目录里的文件，跟着仓库走——内联凭据会随提交进 git，
   而 MCP 连接是装配面（`mcpAssemblyFromEnv`）的事，档只**选择**已声明的 server。

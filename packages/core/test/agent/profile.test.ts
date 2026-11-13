@@ -53,6 +53,13 @@ describe('parseAgentProfile（纯函数）', () => {
     expect(() => parseAgentProfile('x', '')).toThrow(/是空的/)
     expect(() => parseAgentProfile('x', 档文本('', 'x'.repeat(70 * 1024)))).toThrow(/字节上限/)
   })
+
+  it('★ `subagents: []` 是**合法**的「显式清空」（与 `tools: []` 不同：前者有三态语义，后者是写错）', () => {
+    // 省略 ⇒ 字段不存在（调用方继承进程级）
+    expect(parseAgentProfile('x', 档文本('tools: [read]', 'x')).subagents).toBeUndefined()
+    // [] ⇒ 字段存在且为空（调用方按「清空」处理；不许被当成「没声明」而回落继承）
+    expect(parseAgentProfile('x', 档文本('tools: [read]\nsubagents: []', 'x')).subagents).toEqual([])
+  })
 })
 
 describe('loadAgentProfiles / resolveAgentProfile（目录）', () => {

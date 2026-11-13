@@ -265,12 +265,17 @@ describe('每模型窗口真的驱动压缩（本片最承重的一条）', () =
     expect(src, '按模型算预算').toMatch(/compactBudgetForModel\([^)]*chosenModel, (?:deps\.)?compact, [^,)]+\)/)
     // 且这个结果**真的喂给了 runner**（改前是那个装配期常量 compact）
     expect(src, '喂给 runner 的是按模型算出来的那份').toContain('compact: 本run预算,')
-    // 2026-11-13 再改一处：agent 装配档（`spec/agent-profiles.md`）的 `model` 要**压过**会话模型，
-    // 于是「取会话模型」与「定这一轮用哪个模型」拆成了两行。判据的意图没变，而且更紧：
-    // ①会话模型的来源仍是那一次 `modelFor`；②**这一轮真正用的模型**由它派生（档优先）；
+    // 2026-11-13 再改一处：agent 装配档（`spec/agent-profiles.md`）的 `model`。判据的意图没变，而且更紧：
+    // ①会话模型 + **它的来源**（session / settings / client）由那一次 `modelFor` 给出；
+    // ②这一轮真正用的模型由它派生：**来源是 session 时压过档**（`/session-model` 不许被档静默作废），
+    //   否则档 > 会话（档 > 设置缺省 > 客户端自带）；
     // ③预算按「这一轮真正用的模型」算（`chosenModel` 就是那个最终值，不是会话模型本身）。
-    expect(src, '会话模型来自会话日志').toMatch(/const \{ model: 会话model \} = await (?:deps\.)?modelFor\(logFile\)/)
-    expect(src, '这一轮用的模型 = 档的 model ?? 会话模型').toMatch(/const chosenModel = 档\?\.model \?\? 会话model/)
+    expect(src, '会话模型与它的来源来自会话日志').toMatch(
+      /const \{ model: 会话model, source: 模型来源 \} = await (?:deps\.)?modelFor\(logFile\)/,
+    )
+    expect(src, '优先级：会话内显式切换 > 档（源的判断与取值同一行）').toMatch(
+      /const chosenModel = 模型来源 === 'session' \? 会话model : 档\?\.model \?\? 会话model/,
+    )
     expect(src, '预算与最终模型在同一处').toMatch(/const chosenModel = [^\n]*[\s\S]{0,600}compactBudgetForModel/)
   })
 

@@ -48,27 +48,44 @@ export interface AgentProfile {
   name: string
   description?: string
   /**
-   * 这个档固定跑的模型。**声明了就压过 `/session-model`** ——它是档的固有属性
-   * （分析用强模型、分类用便宜模型），不是会话偏好。
+   * 这个档固定跑的模型（把 agent 的固有属性——分析用强模型、分类用便宜模型——写进装配里）。
+   *
+   * 优先级 `会话内显式切换 > 档 > 设置缺省 > 客户端自带`：用户在这一轮里刚切过的模型**压得过档**
+   * （那是他对这条会话的当下意图，档一律压回等于让他刚做的操作静默失效）。
    */
   model?: string
   /** 工具白名单（**名字**）。未声明 = 不收窄（整份装配目录）。 */
   tools?: readonly string[]
   /** 要挂的 MCP server 名（**只引用** `DALUO_MCP_SERVERS` 里已声明的，不在这里内联配置）。 */
   mcp?: readonly string[]
-  /** 本档可派的子代理角色（引用**其它档**的名字）：给「5 个取证子 agent」这类形态留的口。 */
+  /**
+   * 本档可派的子代理角色（引用**其它档**的名字）：给「5 个取证子 agent」这类形态留的口。
+   *
+   * 三态：**省略 = 继承**进程级的 `subagentRoles`；**`[]` = 显式清空**（这个档不许派任何角色，
+   * 也不给派活入口）；**数组 = 覆盖**。
+   */
   subagents?: readonly string[]
   /** 正文：这个档的职责与纪律，进 `extraSystem`。 */
   prompt: string
 }
 
 /** frontmatter 值 → 字符串列表（三种写法都认：块式列表 / 内联 `[a, b]` / 逗号分隔标量）。 */
-function listOf(name: string, key: string, value: FrontmatterValue | undefined): readonly string[] | undefined {
+function listOf(
+  name: string,
+  key: string,
+  value: FrontmatterValue | undefined,
+  opts: { 允许空?: boolean } = {},
+): readonly string[] | undefined {
   if (value === undefined) return undefined
   const 项 = (Array.isArray(value) ? value : String(value).split(','))
     .map((s) => s.trim())
     .filter((s) => s !== '')
-  if (项.length === 0) throw new Error(`agent 档 ${name}：${key} 声明了但没有有效值（空列表等于写错了，不是「没有」）`)
+  if (项.length === 0) {
+    // `subagents: []` 与 `tools: []` **不是一回事**：前者是「显式清空」——这个档不继承进程级的
+    // 子代理角色（对齐 `meta` 的「省略 / [] / 数组」三态）；后者是写错了（空工具面没有意义）。
+    if (opts.允许空 === true) return []
+    throw new Error(`agent 档 ${name}：${key} 声明了但没有有效值（空列表等于写错了，不是「没有」）`)
+  }
   return 项
 }
 
@@ -92,7 +109,7 @@ export function parseAgentProfile(name: string, text: string, source = `<${name}
   const description = typeof data.description === 'string' ? data.description.trim() : undefined
   const tools = listOf(name, 'tools', data.tools)
   const mcp = listOf(name, 'mcp', data.mcp)
-  const subagents = listOf(name, 'subagents', data.subagents)
+  const subagents = listOf(name, 'subagents', data.subagents, { 允许空: true })
   return {
     name,
     ...(description !== undefined && description !== '' ? { description } : {}),
@@ -143,14 +160,23 @@ export function resolveAgentProfile(name: string, profiles: ReadonlyMap<string, 
 /**
  * 按档收窄工具面。白名单里有装配目录里没有的名字 ⇒ **抛**（与 `resolveSubagentRoles` 同一条纪律：
  * 静默丢一个名字，模型就少一个工具而没人知道为什么）。
+ *
+ * @param opts.允许点名 **可以点名但不在装配目录里的工具名**：工厂工具（`subagent` 等）由
+ *   `AgentRunner` 按开关内部注册，装配方拿不到 —— 档若点不了它们，「声明了子代理角色却没有派活入口」
+ *   就成了摆设。这些名字只过校验、不进返回值（真出现与否由 runner 的 `toolAllowlist` 决定）。
  */
-export function narrowTools(profile: AgentProfile, catalog: readonly Tool[]): readonly Tool[] {
+export function narrowTools(
+  profile: AgentProfile,
+  catalog: readonly Tool[],
+  opts: { 允许点名?: readonly string[] } = {},
+): readonly Tool[] {
   if (profile.tools === undefined) return catalog
   const 目录 = new Map(catalog.map((t) => [t.name, t]))
-  const 缺 = profile.tools.filter((n) => !目录.has(n))
+  const 可点名 = new Set(opts.允许点名 ?? [])
+  const 缺 = profile.tools.filter((n) => !目录.has(n) && !可点名.has(n))
   if (缺.length > 0) {
     throw new Error(
-      `agent 档 ${profile.name} 的 tools 白名单里有装配目录里没有的工具：${缺.join('、')}（可用：${[...目录.keys()].sort().join('、')}）`,
+      `agent 档 ${profile.name} 的 tools 白名单里有装配目录里没有的工具：${缺.join('、')}（可用：${[...目录.keys()].sort().join('、')}${可点名.size > 0 ? `；另可点名：${[...可点名].sort().join('、')}` : ''}）`,
     )
   }
   const 白名单 = new Set(profile.tools)

@@ -52,6 +52,9 @@ import {
   interruptedCallsReport,
   loadProjectDocs,
   loadSettings,
+  SUBAGENT,
+  SUBAGENT_SEND,
+  SUBAGENT_STOP,
   type AskChannel,
   type DiagnosticsProbeFn,
   type SessionGrants,
@@ -278,20 +281,33 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
            * 它们的工具；按档不连要动装配缓存与 close 收口，等有消费方再改。
            */
           let 本轮工具面: readonly Tool[] = allTools
+          /**
+           * 档**可以点名**但不在装配目录里的工具：子代理那一组由 runner 按 `enableSubagent` 内部注册。
+           *
+           * **只在真有角色时放行**（档声明的或继承来的）：没角色的「只读档」若能看见 `subagent`，
+           * 模型照样能派一个子代理去跑 bash —— 白名单就形同虚设。角色为空 ⇒ 这一组不给。
+           */
+          const 最终角色 = 档?.subagents !== undefined ? 档子代理 : deps.opts.subagentRoles ?? []
+          const 档可提名 = 最终角色.length > 0 ? [SUBAGENT, SUBAGENT_SEND, SUBAGENT_STOP] : []
           if (档 !== undefined) {
             try {
               const 已声明server = (parseMcpServersEnv(配置env)?.servers ?? [])
                 .map((s) => s.serverName)
                 .filter((n): n is string => typeof n === 'string' && n !== '')
-              本轮工具面 = narrowTools(档, narrowMcpTools(档, allTools, 已声明server))
+              本轮工具面 = narrowTools(档, narrowMcpTools(档, allTools, 已声明server), { 允许点名: 档可提名 })
             } catch (error) {
               return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
             }
           }
-          const { model: 会话model } = await deps.modelFor(logFile)
-          // 档声明了模型 ⇒ **压过会话模型**：那个模型是这个 agent 的固有属性（分类用便宜模型、
-          // 分析用强模型），不是会话偏好。没声明 ⇒ 会话模型（`/session-model` 照旧生效）。
-          const chosenModel = 档?.model ?? 会话model
+          const { model: 会话model, source: 模型来源 } = await deps.modelFor(logFile)
+          /**
+           * 优先级 **会话内显式切换（`source='session'`）> 档 > 设置缺省 > 客户端自带**。
+           *
+           * 档压不过会话：`/session-model` 是人对**这条会话**的当下意图（"这个活儿太大，换强的"），
+           * 档是产品写死的 agent 属性——若档一律压回，用户刚切的模型下一轮就静默失效（他不会再切一次，
+           * 只会以为坏了）。反过来，档压得过设置缺省与客户端自带：那两项不是针对这一轮的决定。
+           */
+          const chosenModel = 模型来源 === 'session' ? 会话model : 档?.model ?? 会话model
           // 当前连接（`applyActive` 会整条换掉它）：取一次，别在同一个表达式里读三遍（那是两个时刻的快照）
           const 本连接 = deps.llm()
           /**
@@ -338,7 +354,8 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             // 档的白名单**再往下收一层**（`spec/agent-profiles.md`）：工厂工具（subagent/workflow/goal/
             // skill/team）由 runner 按开关内部注册，上面那个 `本轮工具面` 收不到它们——只做上面那层，
             // 「这个 agent 只能读文件」的档仍然拿得到派子代理与改文件的手段。
-            ...(档?.tools !== undefined ? { toolAllowlist: 档.tools } : {}),
+            // 子代理那一组按名放行：档 `subagents` 的非空声明要有派活入口，否则角色是摆设。
+            ...(档?.tools !== undefined ? { toolAllowlist: [...档.tools, ...档可提名] } : {}),
             // R15：技能接口（此前服务端**一个都不传** ⇒ HTTP 会话里技能工具压根不注册）
             ...(runSkills === undefined ? {} : { skills: runSkills }),
             budget: { maxTurns: deps.opts.maxTurns ?? DEFAULT_SESSION_BUDGET.maxTurns },
@@ -358,10 +375,12 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             requireGoalCompletion: goalModeFromEnv(配置env) || normalizeGoalMode((await loadSettings(globalSettingsFile(deps.configDir()))).values[SETTING_UI_GOAL_MODE]) === 'on',
             enableSubagent: true,
             // R9：**具名角色**（spec/subagent-roles.md）——产品声明它的角色（persona + 工具白名单 +
-            // 可选 model），模型只能按名选。**档声明了 `subagents` 就用档的**（档是更具体的那层装配），
-            // 否则用进程级的 `opts.subagentRoles`。不声明 ⇒ 零改动（模型仍可自己填 `tools` 子集）。
+            // 可选 model），模型只能按名选。**三态**（对齐 `meta` 那套先例，不引入第二套语义）：
+            //   档没写 `subagents` ⇒ 继承进程级 `opts.subagentRoles`；
+            //   档写了 `subagents: []` ⇒ **显式清空**（这个 agent 不许派子代理角色）；
+            //   档写了数组 ⇒ 用它覆盖。
             // 白名单里的名字必须在装配目录（工具集）里存在，否则**这一轮装配就抛**（fail loud）。
-            ...(档子代理.length > 0
+            ...(档?.subagents !== undefined
               ? { subagentRoles: 档子代理 }
               : deps.opts.subagentRoles !== undefined ? { subagentRoles: deps.opts.subagentRoles } : {}),
             enableWorkflow: true,
