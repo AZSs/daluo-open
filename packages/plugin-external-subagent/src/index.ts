@@ -22,6 +22,7 @@
  * 走 policy 的档位 gate，低档会问用户）与**跑多久**（`signal` 取消 + 墙钟上限）。
  */
 import { claudeArgv, runClaudeCode } from './claude.ts'
+import { codexArgv, runCodexCode } from './codex.ts'
 import { detectAgent, type ExternalProduct } from './detect.ts'
 import { externalAgentEnv } from './env.ts'
 
@@ -217,7 +218,9 @@ function createTool(
       const started = Date.now()
       log(`${toolName}: 派给 ${label} ${version}（cwd=${cwd}，上限 ${Math.round(timeoutMs / 1000)}s）`)
       try {
-        const result = await runClaudeCode({
+        // 两个驱动同形（`ClaudeRunSpec` / `CodexRunSpec`），差别全在各自的 argv 构造与终态解析里。
+        const run = product === 'claude-code' ? runClaudeCode : runCodexCode
+        const result = await run({
           bin,
           prompt: task,
           cwd,
@@ -303,6 +306,7 @@ const plugin = {
 }
 
 export { claudeArgv, parseClaudeLine, runClaudeCode, type ClaudeRunSpec } from './claude.ts'
+export { classifyCodexFailure, codexArgv, createCodexTerminalParser, runCodexCode, type CodexRunSpec } from './codex.ts'
 export { detectAgent, parseVersion, versionAtLeast, MINIMUM_VERSIONS } from './detect.ts'
 export { externalAgentEnv } from './env.ts'
 export { failureText, runExternal, type ExternalFailure, type TerminalOutcome } from './run.ts'

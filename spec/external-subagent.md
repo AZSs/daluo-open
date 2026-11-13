@@ -1,6 +1,6 @@
 # 外部 agent 委派（Claude Code / Codex 当子代理）
 
-> 状态：**proposed（2026-11-13，刀 1 已落地，刀 2 未验）**。
+> 状态：**proposed（2026-11-13，刀 1 + 刀 2 均已落地并真验）**。
 > 缘起：用户 2026-11-13「我想让 daluo 也继承这种能力，能够调用 codex 和 claudecode」——
 > 参照 dsh 桌面端的两个实验插件（`dsh-subagent-codex` / `dsh-subagent-claude-code`）。
 
@@ -95,7 +95,7 @@ dsh 在宿主里做的是「洗掉已知敏感项」，大罗的插件拿不到 
 
 | 类别 | 触发 |
 |---|---|
-| `not-installed` / `too-old` | 探测面：PATH 上找不到 / 版本低于下限（Claude Code 2.0.0、Codex 0.144.0） |
+| `not-installed` / `too-old` | 探测面：PATH 上找不到 / 版本低于下限（Claude Code 2.0.0、Codex 0.168.0） |
 | `limit` | 额度/速率（HTTP 429、`max_turns`/`budget`） |
 | `access-policy` | 认证或权限被拒（HTTP 401/403、产品报 permission denied） |
 | `service` | 上游 5xx |
@@ -107,9 +107,17 @@ dsh 在宿主里做的是「洗掉已知敏感项」，大罗的插件拿不到 
 | `aborted` | 父会话取消（启动前就取消也走这条） |
 | `unknown` | 兜底 |
 
-**终态口径从严**：`type === 'result'` 且 `subtype === 'success'` 且 `is_error === false` 且
-`result` 非空白，四条全中才算成功。少一条都不算 —— 宽松判据会把「产品说我错了但答案是空的」
-报成成功。
+**终态口径从严**：两个产品的形状不同，各自按自己的契约判：
+
+- **Claude Code**：`type === 'result'` 且 `subtype === 'success'` 且 `is_error === false` 且 `result`
+  非空白，四条全中才算成功。少一条都不算 —— 宽松判据会把「产品说我错了但答案是空的」报成成功。
+- **Codex**：答案与终态**拆在两个事件里**（`item.completed{item:{type:'agent_message',text}}` 带文本、
+  `turn.completed{usage}` 只带用量），所以解析器是有状态的：攒最后一条 agent 消息，等
+  `turn.completed` 到了才判成功；没有 agent 消息 ⇒ `invalid-result`。
+  **`item.completed{type:'error'}` 不是失败证据** —— 实测 0.168.0 把「config.toml 里有废弃键」这种
+  **警告**也发成 error item，照它判失败会把能跑的运行判成失败。
+  **退出码不参与判定**：`turn.failed` 实测退出码是 1，但那是产品实现细节；判定只看终态事件
+  （判据里有一条真进程用例钉住「退出码 0 + `turn.failed` ⇒ 仍判失败」）。
 
 ## 已知边界（不假装覆盖）
 
@@ -120,20 +128,26 @@ dsh 在宿主里做的是「洗掉已知敏感项」，大罗的插件拿不到 
   （那会违背「原生设置是权威」）。
 - **任务经 argv 传递**：任务文本里不会含模型驱动的东西（大罗自己拼的），但极长的任务会撞 execve 上限。
 - **没有流式进度**：跑的过程中父会话只看到「工具还在跑」。
-- **不能续接**：第二次调用是另一个全新进程，上一次的上下文不存在。
+- **不能续接**：第二次调用是另一个全新进程，上一次的上下文不存在。Codex 那边多一件：
+  `--ephemeral` 让会话不落盘，所以用户在 Codex 里也续不上（否则契约就是假的）——代价是本包的最低
+  版本钉到 0.168.0（实测有该 flag 的版本），**没实测过的版本不假装支持**（原先抄 DSH 的 0.144.0 撤回）。
+- **产品自己跑不通，本包也跑不通**：例如 Codex 的 `model_providers.*.wire_api` 只认 `responses`，
+  自定义 `base_url` 若不提供 `/responses` 就会 404。这时本包给 `product-error`（原文丢弃），
+  要救就用 `args` 逃生口，或者把产品自己配好。
 
 ## 验证记录（2026-11-13）
 
 | 面 | 怎么验的 | 结果 |
 |---|---|---|
 | Claude Code 驱动 | 真产品 `claude` 2.1.220，`runClaudeCode({prompt:'只回复两个字：收到'})` | 4s、6 个活动行、`{ok:true, reply:'收到'}` |
+| Codex 驱动（成功路径） | 真产品 `codex-cli` 0.168.0，`runCodexCode(...)`（本机网关不提供 `/responses`，故用 `--oss --local-provider ollama` 经 extraArgs） | 6s、14 个活动行、`{ok:true, reply:'收到'}` |
+| Codex 驱动（失败路径） | 同一产品经其配置的端点 | `turn.failed` ⇒ `product-error`，退出码 1，原文（含 URL）未进模型文本 |
 | 装配（`daluo.plugins.ts` 带 config / `DALUO_PLUGINS` 无 config） | 真跑 `assembleDecisionContext`，两条装载路径各一次 | 都出现 `subagent_claude_code` 且 `readOnly:false`/`external:true`/`cwdScoped:true` |
-| 终态解析严口径 | 24 条单测（含 `success`+空答案 ⇒ `invalid-result`、非 result 行一律不是终态） | 24/24 |
+| 终态解析严口径 | Claude 24 条 + Codex 9 条单测（含 success+空答案 ⇒ `invalid-result`、多条 agent 消息取最后一条、error item 不判失败） | 全绿 |
 | `Tool.cwdScoped` 注入 | 4 条单测，**每条换一个自变量**（未声明不注入 / 无会话目录不注入 / 模型填的被覆盖） | 4/4 |
-| 判据有分辨力 | 变异：`dontAsk`→`bypassPermissions` 红 argv 那条；`DALUO_` 混进白名单红 env 那条；去掉 `cwdScoped` 条件红负例那条 | 三处各自精确命中 |
-| 全仓闸 | `npm run check` | 15 道闸全绿，561 文件 / 6452 用例 |
+| 判据有分辨力 | 变异：`dontAsk`→`bypassPermissions` 红 argv 那条；`DALUO_` 混进白名单红 env 那条；去掉 `cwdScoped` 条件红负例那条；只取第一条 agent 消息红「取最后一条」那条；argv 去掉 `--ephemeral` 红 argv 那条 | 五处各自精确命中 |
+| 全仓闸 | `npm run check` | 15 道闸全绿，561 文件 / 6453 用例 |
 | 包装形态 | `npm ci`（lock 同步）、根 `package-lock.json` 含新包 | 绿 |
-| **Codex 驱动** | **未验** —— 开发机没装 `codex`，只有探测与失败路径有判据 | 待装后补 |
 
 **注意**：`GET /` 那条 cli 测试在本 worktree 会红（500），因为 `packages/web/dist` 是 gitignored 构建产物、
 worktree 里没有；从主仓拷过来即绿。与本次改动无关。
@@ -146,5 +160,8 @@ fold，「会话工作目录」这个概念不存在，插件侧的 fallback 恰
 
 ## 演进
 
-- 2026-11-13：刀 1 落地（插件包 + Claude Code 驱动 + `Tool.cwdScoped`）。刀 2（Codex 驱动）待装产品后补，
-  契约与失败类别不变，只多一个 argv 构造函数与一个终态解析器。
+- 2026-11-13：刀 1 落地（插件包 + Claude Code 驱动 + `Tool.cwdScoped`）。
+- 2026-11-13：刀 2 落地（Codex 驱动）。契约与失败类别不变，多的三处都是 §「终态口径从严」里
+  那三条 Codex 特有的事实（事件拆两半 / error item 是警告 / 退出码不参与判定）。真验时撞到
+  **产品自己跑不通**这一档：它的 `wire_api = "responses"` 配到一个不提供 `/responses` 的
+  `base_url` 就 404——本包如实报 `product-error` 并丢弃原文，救法写进了 README。

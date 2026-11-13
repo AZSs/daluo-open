@@ -67,9 +67,11 @@ DALUO_PLUGINS=/绝对路径/packages/plugin-external-subagent/src/index.ts
 # Claude Code
 claude -p <task> --output-format stream-json --verbose --permission-mode dontAsk [--model X]
 
-# Codex（刀 2，尚未落地）
-codex exec --json [-m X] <task>
+# Codex
+codex exec <task> --json --skip-git-repo-check --color never --ephemeral -C <cwd> [-m X]
 ```
+
+**Claude Code**
 
 - **`--verbose` 不是可选的**：`--output-format stream-json` 在 `--print` 下不带它直接报错退出
   （实测 2.1.220）。
@@ -77,6 +79,20 @@ codex exec --json [-m X] <task>
 - 不传 `--dangerously-skip-permissions`：那件只能由用户在自己的设置里开，插件不替用户开。
 - `--output-format stream-json` 的**唯一终态**是 `type: "result"` 那一行；其余行（`system` /
   `assistant` / `user` / `stream_event`）含推理与工具活动，按纪律不进父会话。
+
+**Codex**
+
+- 任务走**位置参数**而不是 stdin（stdin 流式读入在某些版本上会挂住）。
+- `--skip-git-repo-check`：任务目录不保证是 git 仓库；`--color never`：颜色在 `auto` 下由 tty 决定，
+  而我们是管道，必须钉死，否则 ANSI 混进 JSONL 行。
+- `--ephemeral`：不落会话文件。理由不是洁癖——本插件的契约明写「不能续接」，会话若还留在
+  `~/.codex/sessions` 里，用户下次能在 Codex 里续上，那契约就是假的。该 flag 也把最低版本钉到
+  0.168.0。
+- **不传 `-s/--sandbox`**：沙箱策略与配置用用户自己的（`exec` 本来就非交互，不会挂在没人应答的
+  确认上，所以不像 Claude 那边需要强制关提示）。要收紧就写 `args: ["-s", "read-only"]`。
+- **退出码不参与判定**：只认终态事件 `turn.completed` / `turn.failed`。
+  `item.completed{type:"error"}` **不是失败**——实测 Codex 会把「config.toml 里有废弃键」这种
+  警告也发成 error item。
 
 ## 纪律（与 DSH 逐条对齐，不自创）
 
@@ -103,6 +119,11 @@ codex exec --json [-m X] <task>
 3. **任务文本走 argv。** 极长的任务（>100KB）可能撞命令行长度上限；这一版没做 stdin 通道。
 4. **不支持流式进度。** 工具调用要等它整个跑完才返回；期间只有停顿看门狗层面的 liveness。
 5. **没有续接。** 要接着做就再派一次，并把上一轮结果贴进新任务的上下文。
+6. **产品自己跑不通，本插件也跑不通。** 例如 Codex 的 `wire_api` 只认 `responses`，自定义
+   `base_url` 若不提供 `/responses` 就会 404 —— 这时本插件给 `product-error`（原文丢弃，因为里面有
+   URL 与请求 id）。救法：用 `args` 逃生口，或者先把产品自己配通。
+7. **版本下限只声明实测过的**：Claude Code 2.0.0、Codex 0.168.0。低于下限时报 `too-old` 并说清，
+   而不是带着缺参数的神秘失败跑下去。
 
 ## 验证边界
 
@@ -112,7 +133,8 @@ codex exec --json [-m X] <task>
 | 真 `claude` 一次委派 | **已验**（2026-11-13，Claude Code 2.1.220）：`收到` 正常返回；同时证实产品会继承宿主 MCP/hooks |
 | 按路径装配（`daluo.plugins.ts` 带 config） | **已验**：`assembleDecisionContext` 后工具面出现 `subagent_claude_code`，`readOnly:false` / `external:true` / `cwdScoped:true` |
 | 按 env 装配（`DALUO_PLUGINS`，无 config） | **已验**：同上（这条正是「没配置 ⇒ 两个都启用」的来源） |
-| 真 `codex` 一次委派 | **未验**——开发机上没有 `codex`。只验了"找不到 ⇒ `not-found` + 不注册"这条路径 |
+| 真 `codex` 一次委派（成功路径） | **已验**（2026-11-13，codex-cli 0.168.0）：`收到` 正常返回。本机网关不提供 `/responses`，故经 `args` 走 `--oss --local-provider ollama` |
+| 真 `codex` 一次委派（失败路径） | **已验**：经产品自己配的端点 ⇒ `turn.failed` ⇒ `product-error`，退出码 1，原文未进模型文本 |
 | HTTP server 下 `opts.cwd` ≠ 进程 cwd | 靠 `Tool.cwdScoped` 注入，**未跑端到端** |
 
 ## 开发

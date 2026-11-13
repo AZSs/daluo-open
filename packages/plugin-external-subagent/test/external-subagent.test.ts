@@ -14,6 +14,9 @@ import { describe, expect, it } from 'vitest'
 import {
   MINIMUM_VERSIONS,
   claudeArgv,
+  classifyCodexFailure,
+  codexArgv,
+  createCodexTerminalParser,
   detectAgent,
   externalAgentEnv,
   failureText,
@@ -163,6 +166,103 @@ describe('配置与 argv', () => {
   })
 })
 
+/**
+ * Codex 的终态与 Claude 完全不同：答案和终态**拆在两个事件里**
+ * （`item.completed{agent_message}` 带文本、`turn.completed{usage}` 只带用量），所以解析器是有状态的。
+ * 事件契约取自 codex-rs/exec/src/exec_events.rs（`ThreadEvent` / `ThreadItemDetails`）。
+ */
+describe('Codex 终态解析', () => {
+  /** 按顺序喂若干行，返回解析器给出的最后一个终态。 */
+  function feed(lines: string[]): ReturnType<ReturnType<typeof createCodexTerminalParser>> {
+    const parse = createCodexTerminalParser()
+    let out: ReturnType<typeof parse>
+    for (const line of lines) {
+      const r = parse(line)
+      if (r !== undefined) out = r
+    }
+    return out
+  }
+  const 消息 = (text: string) => JSON.stringify({ type: 'item.completed', item: { id: 'item_3', type: 'agent_message', text } })
+  const 完成 = JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } })
+
+  it('★ agent_message + turn.completed ⇒ 成功，答案是那条消息', () => {
+    expect(feed([JSON.stringify({ type: 'thread.started', thread_id: 't' }), 消息('收到'), 完成])).toEqual({
+      ok: true,
+      reply: '收到',
+    })
+  })
+
+  it('★ 多条 agent_message ⇒ 取**最后一条**（取第一条也"像"对，所以这条必须有）', () => {
+    // 实测 Codex 在多步任务里会分次发 agent_message；只有最后一条是这一轮的成品。
+    expect(feed([消息('先看看目录'), 消息('改好了，测试也过了'), 完成])).toEqual({ ok: true, reply: '改好了，测试也过了' })
+  })
+
+  it('★ `item.completed{type:"error"}` **不是失败**：产品把配置警告也发成 error item', () => {
+    // 实测 0.168.0：用户 config.toml 里一个废弃键就够产生这条。照它判失败会把能跑的运行判成失败。
+    const 警告 = JSON.stringify({
+      type: 'item.completed',
+      item: { id: 'item_0', type: 'error', message: 'Codex is ignoring 1 unrecognized configuration setting.' },
+    })
+    expect(feed([JSON.stringify({ type: 'thread.started', thread_id: 't' }), 警告, 警告, 消息('收到'), 完成])).toEqual({
+      ok: true,
+      reply: '收到',
+    })
+  })
+
+  it('★ 轮次完成但没有任何回答正文 ⇒ invalid-result（不是"原因不明"，也不是成功）', () => {
+    expect(feed([JSON.stringify({ type: 'turn.started' }), 完成])).toEqual({
+      ok: false,
+      failure: { category: 'invalid-result', detail: expect.stringContaining('没有任何回答正文') },
+    })
+  })
+
+  it('turn.failed ⇒ 按 error.message 分类，且 detail 里不带产品原文', () => {
+    const 失败行 = JSON.stringify({
+      type: 'turn.failed',
+      error: { message: 'unexpected status 404 Not Found: not found, url: https://example.com/hub/responses, request id: req_abc' },
+    })
+    const out = feed([失败行])
+    expect(out?.ok).toBe(false)
+    const detail = out?.ok === false ? out.failure?.detail : undefined
+    // 原文里有 URL 与请求 id —— 一个都不许出现在模型可见文本里
+    expect(detail).not.toMatch(/https?:|example\.com|req_/)
+  })
+
+  it('非 JSON 行、未知事件类型一律不是终态', () => {
+    expect(feed(['不是 JSON'])).toBeUndefined()
+    expect(feed([JSON.stringify({ type: 'item.updated', item: { type: 'reasoning', text: '想' } })])).toBeUndefined()
+  })
+
+  it('HTTP 状态映射到固定类别', () => {
+    expect(classifyCodexFailure('401 Unauthorized').category).toBe('access-policy')
+    expect(classifyCodexFailure('invalid api key').category).toBe('access-policy')
+    expect(classifyCodexFailure('429 Too Many Requests').category).toBe('limit')
+    expect(classifyCodexFailure('502 Bad Gateway').category).toBe('service')
+    expect(classifyCodexFailure('connect ECONNREFUSED 127.0.0.1:11434').category).toBe('transport')
+    expect(classifyCodexFailure('莫名其妙').category).toBe('product-error')
+    expect(classifyCodexFailure(undefined).category).toBe('product-error')
+  })
+})
+
+describe('Codex argv', () => {
+  it('★ 钉死：exec 子命令、任务在位置参数、json、跳过 git 检查、颜色 off、ephemeral、-C', () => {
+    const argv = codexArgv({ prompt: '做事', cwd: '/工作/目录' })
+    expect(argv[0]).toBe('exec')
+    expect(argv[1], '任务走位置参数，不走 stdin（流式读入会挂住）').toBe('做事')
+    expect(argv).toEqual(expect.arrayContaining(['--json', '--skip-git-repo-check', '--ephemeral']))
+    expect(argv[argv.indexOf('--color') + 1]).toBe('never')
+    expect(argv[argv.indexOf('-C') + 1], '-C 与 spawn 的 cwd 同值').toBe('/工作/目录')
+    expect(argv, '不替用户选沙箱策略（原生设置是权威）').not.toContain('--dangerously-bypass-approvals-and-sandbox')
+    expect(argv).not.toContain('-s')
+  })
+
+  it('model 与逃生参数按顺序追加', () => {
+    const argv = codexArgv({ prompt: 'x', cwd: '/d', model: 'gpt-5-codex', extraArgs: ['-s', 'read-only'] })
+    expect(argv[argv.indexOf('-m') + 1]).toBe('gpt-5-codex')
+    expect(argv.slice(-2)).toEqual(['-s', 'read-only'])
+  })
+})
+
 describe('探测（找不到必须是 not-found，不能抛）', () => {
   it('PATH 上没有的产品报 not-found 并说清试过什么', async () => {
     const result = await detectAgent('codex', 2_000)
@@ -177,7 +277,10 @@ describe('探测（找不到必须是 not-found，不能抛）', () => {
 })
 
 /** 用 node 自己当"假产品"：真 spawn、真管道、真退出码。 */
-async function runFake(argvScript: string, options: { timeoutMs?: number; signal?: AbortSignal } = {}) {
+async function runFake(
+  argvScript: string,
+  options: { timeoutMs?: number; signal?: AbortSignal; parseTerminal?: (line: string) => ReturnType<typeof parseClaudeLine> } = {},
+) {
   return await runExternal({
     bin: process.execPath,
     argv: ['-e', argvScript],
@@ -185,7 +288,7 @@ async function runFake(argvScript: string, options: { timeoutMs?: number; signal
     env: externalAgentEnv(),
     timeoutMs: options.timeoutMs ?? 10_000,
     signal: options.signal,
-    parseTerminal: parseClaudeLine,
+    parseTerminal: options.parseTerminal ?? parseClaudeLine,
   })
 }
 
@@ -254,5 +357,24 @@ describe('真子进程边界', () => {
     controller.abort()
     const result = await runFake(`process.stdout.write('不该跑到这里\\n')`, { signal: controller.signal })
     expect(result).toEqual({ ok: false, category: 'aborted', detail: '调用在启动前已被取消' })
+  })
+
+  it('★ Codex：退出码 0 但 `turn.failed` ⇒ 仍判失败（成败只看终态事件，不看退出码）', async () => {
+    // 实测 0.168.0 里 turn.failed 的退出码是 1，但那是产品的实现细节；本包的判据不许依赖它。
+    // 这条用真进程钉住：即便产品哪天改成 0 退出，失败也不会被读成成功。
+    const script = `
+      const 写 = (o) => process.stdout.write(JSON.stringify(o) + '\\n')
+      写({ type: 'thread.started', thread_id: 't' })
+      写({ type: 'turn.started' })
+      写({ type: 'turn.failed', error: { message: '429 Too Many Requests' } })
+      process.exitCode = 0
+    `
+    const result = await runFake(script, { parseTerminal: createCodexTerminalParser() })
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.category).toBe('limit')
+      // detail 会原文进模型可见文本 ⇒ 只许是人话，不许带产品原话（URL / 请求 id / 路径）
+      expect(result.detail).not.toMatch(/https?:|req_|429/)
+    }
   })
 })
