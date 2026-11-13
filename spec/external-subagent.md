@@ -76,7 +76,14 @@ dsh 在宿主里做的是「洗掉已知敏感项」，大罗的插件拿不到 
 ### 决策 6：探测不到就**不注册工具**
 
 不注册一个「一调就报未安装」的假工具（那会让工具面说谎、还会被模型试），改为装配期一条 warn
-说清试过哪些路径。配置里一个产品都没启用时同理。
+说清试过哪些路径。
+
+**没有配置 = 两个产品都启用**。这条是被真装配逼出来的：插件有两条装载路径，
+`daluo.plugins.ts` 能带 `config`、`DALUO_PLUGINS` 这条 env **不能**（loader 给的条目只有
+`{id, name}`）。第一版把「没配置」当「什么都不装」——真跑一遍 env 路径，审计说「已装载」而
+工具面是空的，**最坏的一种形态**：装上了但一个工具都没有，还只有一条 warn 说。所以缺省改成
+「装了哪个产品就用哪个」（探测不到的那个仍然不注册）。给了对象就逐键认：写了的才装，
+`false` 显式关掉。
 
 ### 决策 7：宿主 ctx 用**自定最小结构类型**，不 import `@daluo/cordis`
 
@@ -120,6 +127,7 @@ dsh 在宿主里做的是「洗掉已知敏感项」，大罗的插件拿不到 
 | 面 | 怎么验的 | 结果 |
 |---|---|---|
 | Claude Code 驱动 | 真产品 `claude` 2.1.220，`runClaudeCode({prompt:'只回复两个字：收到'})` | 4s、6 个活动行、`{ok:true, reply:'收到'}` |
+| 装配（`daluo.plugins.ts` 带 config / `DALUO_PLUGINS` 无 config） | 真跑 `assembleDecisionContext`，两条装载路径各一次 | 都出现 `subagent_claude_code` 且 `readOnly:false`/`external:true`/`cwdScoped:true` |
 | 终态解析严口径 | 24 条单测（含 `success`+空答案 ⇒ `invalid-result`、非 result 行一律不是终态） | 24/24 |
 | `Tool.cwdScoped` 注入 | 4 条单测，**每条换一个自变量**（未声明不注入 / 无会话目录不注入 / 模型填的被覆盖） | 4/4 |
 | 判据有分辨力 | 变异：`dontAsk`→`bypassPermissions` 红 argv 那条；`DALUO_` 混进白名单红 env 那条；去掉 `cwdScoped` 条件红负例那条 | 三处各自精确命中 |

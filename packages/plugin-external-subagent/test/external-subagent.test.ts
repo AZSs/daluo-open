@@ -128,9 +128,17 @@ describe('子进程环境白名单', () => {
 })
 
 describe('配置与 argv', () => {
-  it('没配任何产品 ⇒ 空配置（不抛）', () => {
-    expect(resolveConfig(undefined)).toEqual({})
+  it('★ 没有配置 ⇒ **两个产品都启用**（`DALUO_PLUGINS` 装不了 config，静默不装是最坏形态）', () => {
+    // 真装载方式有两种：`daluo.plugins.ts` 能带 config，env 那条不能（条目只有 {id, name}）。
+    // 若"没配置"= 什么都不装，用 env 装的人会看到「已装载」而工具面是空的。
+    expect(resolveConfig(undefined)).toEqual({ claudeCode: {}, codex: {} })
+    expect(resolveConfig(null)).toEqual({ claudeCode: {}, codex: {} })
+  })
+
+  it('给了对象就逐键认：写了的才算启用，`false` 显式关掉', () => {
     expect(resolveConfig({ claudeCode: false })).toEqual({})
+    expect(resolveConfig({ codex: {} })).toEqual({ codex: {} }) // 只装 codex，claudeCode 不装
+    expect(resolveConfig({})).toEqual({}) // 显式空对象 = 一个都不要（warn 会说清）
   })
 
   it('坏配置装配期就抛，不留到第一次委派', () => {
