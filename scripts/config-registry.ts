@@ -48,8 +48,9 @@ export const 非旋钮: readonly 非旋钮记载[] = [
   { 模式: 'DALUO_THEME', 理由: '**故意没有这个旋钮**（spec/tui.md 刀19 的取舍）：主题偏好走设置项 `ui.theme`（一个偏好一个落点，与网页端同一份）——源码里只出现在 `tui/theme.ts` 那段「为什么不加它」的注释里，没人读它' },
 ]
 
-/** 42 个真旋钮（按名字排序，便于对读）。 */
+/** 43 个真旋钮（按名字排序，便于对读）。 */
 export const 旋钮们: readonly 旋钮记载[] = [
+  { 名: 'DALUO_AGENT_PROFILE_USER', 用途: 'agent 档要不要读用户级目录（`<configDir>/agents`）；写 0 = 本项目独占（只读项目级）', 缺省: '读（不设 = 读；坏值 fail loud）', 落点: 'spec/agent-profiles.md' },
   { 名: 'DALUO_AUTO_RECALL', 用途: '自动召回开关（`[context:memory]` 正文 top-N + `[context:memory-index]` 常驻索引一起管）；写 0 关', 缺省: '开（不设 = 开；坏值 fail loud）', 落点: 'spec/a4-memory.md' },
   { 名: 'DALUO_BASH_ENV_PASSTHROUGH', 用途: 'bash 工具放行哪些父进程环境变量进子进程', 缺省: '只放行白名单那几项', 落点: 'spec/authorization.md' },
   { 名: 'DALUO_COMPUTER_USE', 用途: '计算机使用（cua）驱动开关', 缺省: '关', 落点: 'spec/mcp-client.md', 默认关的子系统: true },

@@ -120,6 +120,7 @@ export * from './agent/run-registry.ts'
 // agent 装配档（spec/agent-profiles.md）：解析/收窄那套既能被服务端直接用（策展面），
 // 也是 core 的机制件（内部门）——策展面 ⊆ 内部面这条闸要求这里也能拿到。
 export * from './agent/profile.ts'
+export * from './agent/profile-roots.ts'
 // 后台子代理的运行态（刀73b）：`runningBackgroundSubagents()` 是从**策展面**提到 index.ts 的唯一一件，
 // 其余（registry 那只带 stop/send/spawn 的手）留在内部门——策展面 ⊆ 内部面这条闸要求这里也能拿到。
 export * from './agent/async-agent.ts'

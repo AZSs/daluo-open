@@ -17,22 +17,22 @@
  *    （带 `dropped` 丢帧数：页面据此提示"以最终消息为准"）。
  * 5. **决策点 ctx 不在这里 dispose**：它是装配级的（按根缓存），收了会让第二个请求遇到死掉的 ctx。
  */
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import {
   AgentRunner,
+  agentProfileDirs,
   assertExtraHeaders,
   assertLabelsOk,
   compactBudgetForModel,
   DEFAULT_SESSION_BUDGET,
   EventLog,
   labelsOf,
-  loadAgentProfiles,
+  loadAgentProfile,
   narrowMcpTools,
   narrowTools,
   normalizeGoalMode,
   parseMcpServersEnv,
   profileSubagentRoles,
-  resolveAgentProfile,
   RunRegistry,
   SessionLabelError,
   SETTING_UI_GOAL_MODE,
@@ -215,23 +215,40 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             return json(400, { error: error instanceof Error ? error.message : String(error) })
           }
           /**
+           * **配置面 env 的唯一来源**（`opts.env ?? process.env`）：宿主合成的那份（`daluo serve` 交的是
+           * `.env < process.env < 用户配置 < 显式` 的 merged）。这一轮里五处配置读取（压缩预算的窗口覆盖、
+           * `DALUO_GOAL` / `DALUO_INVARIANTS` / 项目规范 / `DALUO_AUTO_RECALL`）此前都硬读 `process.env`
+           * ⇒ 只落在 `.env` 或用户配置里的值在 HTTP 面**静默无效**。缺省仍是 `process.env`，行为逐字不变。
+           *
+           * 声明点放在装配最前：档目录的组成（`DALUO_AGENT_PROFILE_USER`）也要读它。
+           */
+          const 配置env = deps.opts.env ?? process.env
+          /**
            * **本轮的 agent 装配档**（`spec/agent-profiles.md`）：名字 → `.daluo/agents/<name>.md`。
            *
-           * 放在装配之前：写错的档名不该先付一次工具装配（MCP/LSP 连接）。两个根的顺序即优先级——
+           * 放在装配之前：写错的档名不该先付一次工具装配（MCP/LSP 连接）。目录顺序即优先级——
            * 用户级 `<configDir>/agents` 在前、项目级 `<workspace>/.daluo/agents` 在后（与人格
-           * 「用户级覆盖项目级」一致）。**读盘只在这一步发生**：档是项目正在写的文件，
-           * 与项目规范同款「每个 run 现读一次」，改了下一轮就生效。
+           * 「用户级覆盖项目级」一致；`DALUO_AGENT_PROFILE_USER=0` ⇒ 只读项目级，让「本项目独占」可声明）。
+           *
+           * **按名直读，不扫全目录**：每 run 只 parse 这一档（+ 它声明的子档）。全量扫会让目录里
+           * **别的** agent 的一个拼错键把这一档的请求也变成 400——9 个 agent 是彼此独立的工作流。
+           * 读盘只在这一步，「每 run 现读一次」⇒ 改了下一轮就生效。
            *
            * 名字不存在 / 档写坏了 ⇒ **400**（带可用清单）：静默退回缺省装配会让「档没生效」
            * 变成「行为莫名其妙」。档内容错是项目配置错，但它是**这个请求点名触发的**，所以按请求错回。
            */
           let 档: AgentProfile | undefined
           let 档子代理: ReturnType<typeof profileSubagentRoles> = []
+          const 档目录们 = agentProfileDirs(deps.root(), deps.configDir(), 配置env)
           if (chat.agentProfile !== undefined) {
             try {
-              const 全部档 = loadAgentProfiles([join(deps.configDir(), 'agents'), join(deps.root(), '.daluo', 'agents')])
-              档 = resolveAgentProfile(chat.agentProfile, 全部档)
-              档子代理 = profileSubagentRoles(档, 全部档)
+              档 = loadAgentProfile(chat.agentProfile, 档目录们)
+              // 子代理角色引用的子档也**按名直读**（同样不扫全目录）：只解析这一档真用到的文件
+              const 表 = new Map<string, AgentProfile>([[档.name, 档]])
+              for (const 子名 of 档.subagents ?? []) {
+                if (!表.has(子名)) 表.set(子名, loadAgentProfile(子名, 档目录们))
+              }
+              档子代理 = profileSubagentRoles(档, 表)
             } catch (error) {
               return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
             }
@@ -263,13 +280,6 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
           const decision = plugins.ctx
           // 工具面：**已经是内置 + 插件的合并结果**（R24；`spec/plugin-tools.md` 决策 4'）
           const allTools = plugins.tools
-          /**
-           * **配置面 env 的唯一来源**（`opts.env ?? process.env`）：宿主合成的那份（`daluo serve` 交的是
-           * `.env < process.env < 用户配置 < 显式` 的 merged）。这一轮里五处配置读取（压缩预算的窗口覆盖、
-           * `DALUO_GOAL` / `DALUO_INVARIANTS` / 项目规范 / `DALUO_AUTO_RECALL`）此前都硬读 `process.env`
-           * ⇒ 只落在 `.env` 或用户配置里的值在 HTTP 面**静默无效**。缺省仍是 `process.env`，行为逐字不变。
-           */
-          const 配置env = deps.opts.env ?? process.env
           /**
            * **按档收窄工具面**（`spec/agent-profiles.md`）：MCP server 子集（`mcp`）+ 白名单（`tools`）。
            *
@@ -464,6 +474,12 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
           return json(200, {
             reply: result.reply,
             logFile: basename(result.logFile),
+            // **这一轮用的是哪一份档**（`spec/agent-profiles.md`）：同名档可能在用户级与项目级
+            // 目录里都有，生效的是哪一个从请求上完全看不出来——「本机能跑、容器里是另一套装配」
+            // 这类事故必须有地方说清。只回 `scope` 与档名（= 文件名），不回绝对路径（同 logFile 的理由）。
+            ...(档 !== undefined
+              ? { agentProfile: { name: 档.name, scope: 档.source !== undefined && dirname(档.source) === join(deps.configDir(), 'agents') ? 'user' : 'project' } }
+              : {}),
             ...(abort.signal.aborted ? { interrupted: true } : {}),
           })
         } catch (error) {
