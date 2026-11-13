@@ -158,7 +158,19 @@ export class LlmClient {
 | 生命周期 | 落点 | 例 |
 |---|---|---|
 | 进程级（每个请求都一样） | env `DALUO_LLM_EXTRA_HEADERS`（JSON 对象）→ `LlmConfig.extraHeaders` | `ide-version` |
-| 请求级（每轮变） | `LlmClient.withHeaders()` 派生；HTTP 面 `/chat` 的 `llmHeaders` | 按记录归因的 id |
+| 请求级（每轮变） | `LlmClient.withHeaders()` 派生；HTTP 面 `/chat` 的 `llmHeaders` | `feature-phase-name`（按 agent 类型，5 个值）、`dimension`（含每请求 recordId） |
+
+**划分的唯一判据是「这个值会不会逐请求变」，不是「它看起来像不像配置」。** 把会变的值放进静态表，
+形态是**生效了但账错了**：一条 `daluo serve` 上同时跑 9 个 agent，静态表把 `feature-phase-name`
+钉成 `bugAnalysis` ⇒ `bugFix` 的调用全部记到 `bugAnalysis` 名下，**不报错、不告警**，
+只有事后对账才发现——这比「不生效」更难查（不生效至少有零值/缺头可看）。
+所以凡按 agent / 按记录变的值，一律走 `/chat` 的 `llmHeaders`（daluo 侧这一半已证：同一进程两轮
+各带各的头，见下方 server 判据）；静态表只放真的不变的（`ide-version`）、以及部署形态固定时的
+`custom-model-name`（同一 serve 切模型时它也会变 ⇒ 也要请求级）。
+
+daluo 不替调用方判断「哪些头按请求变」（那是调用方的产品知识，见下文「不做」），
+所以防线在**调用方侧**：并发跑两个不同 phase 的 agent，断言网关收到的 `feature-phase-name` 是两个
+不同值——没有这条，错分是静默的。
 
 **为什么是派生而不是改实例**：一个客户端常常是长事务（会话跨轮复用），而「每轮一个不同的
 归因 id」不能改共享实例——与 `withModel` 同一条纪律（原实例不变，在跑的那一轮继续用它）。
