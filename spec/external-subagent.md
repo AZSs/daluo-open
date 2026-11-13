@@ -1,0 +1,142 @@
+# 外部 agent 委派（Claude Code / Codex 当子代理）
+
+> 状态：**proposed（2026-11-13，刀 1 已落地，刀 2 未验）**。
+> 缘起：用户 2026-11-13「我想让 daluo 也继承这种能力，能够调用 codex 和 claudecode」——
+> 参照 dsh 桌面端的两个实验插件（`dsh-subagent-codex` / `dsh-subagent-claude-code`）。
+
+## Problem Statement
+
+大罗只有自己接的那条模型链路。用户机器上装着 Claude Code 与 Codex，**各自有原生认证、原生设置、
+原生工具面**（MCP / hooks / skills / 子代理都配好了）。要复用的是那份能力，不是再配一遍。
+
+**不能顺手做的地方**：这两个产品的「能力」不在一个函数里，只有**进程边界**（`claude -p` / `codex exec`）
+或它们各自的私有协议（`codex app-server --stdio`、`@anthropic-ai/claude-agent-sdk`）能拿到。
+前者要大罗起子进程，后者要大罗持有它们的 SDK / app-server 会话状态。
+
+## Solution
+
+### 决策 1：形态是 **plugin 包**，不是能力包、不是新的 `subagent` 档
+
+判据用的是本仓自己 2026-11-05 拍下的那条（记录在 `packages/lsp/src/index.ts:9-12`）：
+**plugin 只适合「纯工具形态、无宿主面消费」的能力**。逐条对：
+
+| 子判据 | 本能力 |
+|---|---|
+| 要往宿主面透 probe（诊断/面板读数） | 不要 |
+| 有跨会话 manager 要 close | 没有（一次运行一个进程，跑完就没了） |
+| 有 doctor 要直连探测 | 没有（探测只在装配期一次） |
+
+所以它就是「给 agent 加一个工具」，`spec/plugin-tools.md` 的 `ctx.pluginTools.register` 正好够。
+**曾误判过**：一度打算挂在 `subagent` 角色轴上，被用户一句「daluo 不是也支持插件吗」纠正——
+`subagent` 轴管的是**内部**子运行（共享本会话的权限/工具/日志），外部产品这三样都不共享。
+
+### 决策 2：走 **CLI 子进程**，不走 SDK / app-server
+
+三条理由，按重要性：
+
+1. **插件包的发布形态是零 `@daluo/*` 运行时依赖**（`plugin-codewave-gateway` 与
+   `plugin-boot-animation` 都是），连类型也不引（见决策 7）。引 `@anthropic-ai/claude-agent-sdk`
+   是外部依赖，不在这个约束的例外里。
+2. **命令与用户手敲的那条逐字相同**：`claude -p ...` / `codex exec ...`，产品升级不需要大罗跟版本。
+3. dsh 用 app-server / SDK 是因为它要做**进程池**（多个子代理复用一条连接）。本片是一次性的，
+   池化收益为零而复杂度全在。
+
+代价（明写）：拿不到结构化的推理与工具活动、拿不到准确用量。**这恰好是决策 3 要的**。
+
+### 决策 3：一次性 = **一个全新进程、一个轮次**，只回最终答案
+
+契约照搬 dsh 两个 provider 包（`README.zh.md` 与 `lib/types/run.d.ts` 的公开面），不自创：
+
+- **不续接、不恢复、不池化**：`resume` / 会话 id 都不进契约。
+- **只回最终答案**：推理、工具调用、stderr、用量、diff 一律不进父会话。
+  stderr 只用来做一件本地的判定（见 `stderrHint`），**永不进模型可见文本**。
+- **原生设置与认证是权威**：不注入自己的模型配置、不接管产品的配置文件。
+- **刻意无人值守**：审批一律自动拒绝（`--permission-mode dontAsk`），不让子进程挂在一个没人能应答的
+  提示上 —— 挂住的症状是「工具调用永不到头」，比失败更难查。
+- **失败给固定类别**，细节可能是路径/命令/产品内部标识 ⇒ 一律不进模型可见文本。
+
+### 决策 4：`Tool.cwdScoped`（**core 的一处真缺口**）
+
+写插件时撞上的：`shell` 类由 policy 在 pre-execute 里改 input，`pathScoped` 类从自己的参数里取路径，
+**两者都不是的插件工具没有任何路能拿到会话工作目录**，只能退 `process.cwd()`。
+而 HTTP server 的 `opts.cwd` 与进程 cwd 可以不同 ⇒ 它会在**错的目录里干活且报错成功**（假绿：
+活干完了，只是干错了地方）。
+
+修法：`Tool.cwdScoped?: true` + dispatch 在 `executeCall` 里从**已存在**的那个 `工作目录` 参数注入
+（同一个 fold 值，policy 也用它当执行基点 —— 两处各取一次会把「在哪跑」变成两份真相）。
+**不给模型选**：`cwd` 不进 `parameters`，模型填了也被覆盖。
+
+### 决策 5：子进程环境走**白名单**，不走黑名单
+
+dsh 在宿主里做的是「洗掉已知敏感项」，大罗的插件拿不到 core 的 `scrubbedParentEnv`（零依赖），
+所以反过来做：只放行 `PATH` / `HOME` / 语言与终端 / 代理 + 产品自己的认证前缀（`ANTHROPIC_` /
+`CLAUDE_` / `OPENAI_` / `CODEX_`）。这样 `DALUO_*` 不是「被洗掉」而是**结构上到不了**——
+将来大罗新增任何密钥变量都不需要回来改这里。
+
+### 决策 6：探测不到就**不注册工具**
+
+不注册一个「一调就报未安装」的假工具（那会让工具面说谎、还会被模型试），改为装配期一条 warn
+说清试过哪些路径。配置里一个产品都没启用时同理。
+
+### 决策 7：宿主 ctx 用**自定最小结构类型**，不 import `@daluo/cordis`
+
+与 `plugin-boot-animation` 同一做法（`BootAnimationHostContext`）：类型也属依赖，
+引了就是幽灵依赖（`check:hygiene` 直接红，且消费者机器上能不能解析看侥幸）。
+只声明真正用到的三样：`pluginTools` / `effect` / `logger`。
+
+## 失败类别（固定集合，不许塞产品内部细节）
+
+| 类别 | 触发 |
+|---|---|
+| `not-installed` / `too-old` | 探测面：PATH 上找不到 / 版本低于下限（Claude Code 2.0.0、Codex 0.144.0） |
+| `limit` | 额度/速率（HTTP 429、`max_turns`/`budget`） |
+| `access-policy` | 认证或权限被拒（HTTP 401/403、产品报 permission denied） |
+| `service` | 上游 5xx |
+| `transport` | 网络层失败 |
+| `product-error` | 产品自己报的错（非以上） |
+| `invalid-result` | 终态行说成功但答案是空白 / 终态行解析失败 |
+| `process` | 没有终态就退出（含被信号杀死） |
+| `timeout` | 墙钟上限（`SIGTERM` → 3s → `SIGKILL`） |
+| `aborted` | 父会话取消（启动前就取消也走这条） |
+| `unknown` | 兜底 |
+
+**终态口径从严**：`type === 'result'` 且 `subtype === 'success'` 且 `is_error === false` 且
+`result` 非空白，四条全中才算成功。少一条都不算 —— 宽松判据会把「产品说我错了但答案是空的」
+报成成功。
+
+## 已知边界（不假装覆盖）
+
+- **外部 agent 跑起来之后，大罗管不了它内部做什么**。大罗能管的只有两下：要不要派（`readOnly: false`
+  + `external: true` 走 policy 档位）、跑多久（`signal` + 墙钟）。
+- **成本可能很高**：子进程**继承宿主全部 MCP / hooks / skills**。实测一次「只回复两个字」的调用
+  input_tokens 约 28 万（$1.4）。要隔离用 `args: ["--strict-mcp-config"]`，大罗不默认加
+  （那会违背「原生设置是权威」）。
+- **任务经 argv 传递**：任务文本里不会含模型驱动的东西（大罗自己拼的），但极长的任务会撞 execve 上限。
+- **没有流式进度**：跑的过程中父会话只看到「工具还在跑」。
+- **不能续接**：第二次调用是另一个全新进程，上一次的上下文不存在。
+
+## 验证记录（2026-11-13）
+
+| 面 | 怎么验的 | 结果 |
+|---|---|---|
+| Claude Code 驱动 | 真产品 `claude` 2.1.220，`runClaudeCode({prompt:'只回复两个字：收到'})` | 4s、6 个活动行、`{ok:true, reply:'收到'}` |
+| 终态解析严口径 | 24 条单测（含 `success`+空答案 ⇒ `invalid-result`、非 result 行一律不是终态） | 24/24 |
+| `Tool.cwdScoped` 注入 | 4 条单测，**每条换一个自变量**（未声明不注入 / 无会话目录不注入 / 模型填的被覆盖） | 4/4 |
+| 判据有分辨力 | 变异：`dontAsk`→`bypassPermissions` 红 argv 那条；`DALUO_` 混进白名单红 env 那条；去掉 `cwdScoped` 条件红负例那条 | 三处各自精确命中 |
+| 全仓闸 | `npm run check` | 15 道闸全绿，561 文件 / 6452 用例 |
+| 包装形态 | `npm ci`（lock 同步）、根 `package-lock.json` 含新包 | 绿 |
+| **Codex 驱动** | **未验** —— 开发机没装 `codex`，只有探测与失败路径有判据 | 待装后补 |
+
+**注意**：`GET /` 那条 cli 测试在本 worktree 会红（500），因为 `packages/web/dist` 是 gitignored 构建产物、
+worktree 里没有；从主仓拷过来即绿。与本次改动无关。
+
+**入口矩阵**（`executeCall` 的生产调用点三处，逐个查过）：主链路
+（`tool-dispatch.ts` 的批执行，run / chat / serve 都走它）与 TUI 直跑（`tui.ts` 的 `!` 前缀）都传了
+`工作目录`；`daluo mcp`（`mcp.ts`）没传 —— 但那里的 `cwd` 就取自 `process.cwd()`，一问一答没有会话
+fold，「会话工作目录」这个概念不存在，插件侧的 fallback 恰好是唯一正确答案。**不是漏检**，记在这里
+是因为下一眼看过去像漏了一处。
+
+## 演进
+
+- 2026-11-13：刀 1 落地（插件包 + Claude Code 驱动 + `Tool.cwdScoped`）。刀 2（Codex 驱动）待装产品后补，
+  契约与失败类别不变，只多一个 argv 构造函数与一个终态解析器。

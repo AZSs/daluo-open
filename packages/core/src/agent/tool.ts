@@ -61,6 +61,20 @@ export interface Tool {
    */
   toolCallScoped?: true
   /**
+   * **每次调用都要知道「在哪个目录跑」**：dispatch 会把**会话当前工作目录**注入进 `input.cwd`
+   * （会话里 `cd` 过就跟到 cd 之后的位置，不是 run 的起点根）。
+   *
+   * 消费：委派外部 agent 的插件工具（`@daluo/plugin-external-subagent`）——它要 spawn 的子进程
+   * 必须落在父会话的工作目录里。**为什么必须有这个字段**：今天 cwd 只有两条到达工具的路——
+   * `shell` 类由 policy 在 pre-execute 里注入、`pathScoped` 类从参数里取路径；一个两者都不是的
+   * 插件工具**没有任何办法**拿到它，只能退到 `process.cwd()`，而 HTTP server 的 `opts.cwd` 与进程
+   * cwd 可以不同 ⇒ 外部 agent 会在**错的目录**里干活，且不报错。
+   *
+   * 与 `provenanceScoped` / `toolCallScoped` 同款：dispatch 那一步同时握着会话状态与调用，
+   * 是唯一不需要新状态的地方。**不给模型选**：`cwd` 不进 `parameters`，模型填了也只会被覆盖。
+   */
+  cwdScoped?: true
+  /**
    * **交互式 shell 会话工具**（终端：open/send/read/signal/close，spec/policy.md 演进节）。
    *
    * 与 `shell` 的区别是**没有 `command` 字符串可判**（会话是长事务、输入是流）：所以它的门只看
