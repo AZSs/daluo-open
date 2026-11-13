@@ -177,9 +177,20 @@ export class LlmClient {
 **HTTP 面的错误处理**：不合规一律 **400**，且**一次 LLM 调用都不发生**（拒在入口）。
 不静默丢头——静默丢会让归因错得很安静，正是这个能力要解决的问题本身。
 
+**实测副产物（2026-11-12，真网关跑出来的）：200 里的业务错误必须带出来**。那家被测网关把
+「`feature-phase-name` 写错了」放在 **HTTP 200** 的 `{code, msg, result}` 里；而 client 当时只报
+`LLM response missing choices[0].message` ⇒ 上游原话整段丢掉，接入方只能靠 curl 重放才看得到
+`featurePhaseName 未找到对应配置: probe`。现在缺 `choices[0].message` 时把上游可诊断字段
+（`msg` / `message` / `error.message` / 字符串 `code`，压成一行、截 300）拼进消息
+（`describeUnexpectedBody`，`llm/error-classify.ts`）；取不到就**返回空串**，消息与改动前逐字一致。
+这条不是「顺手加的日志」：错误分类表只看状态码与错误类型，而这类网关的失败**在 200 里**，
+不把原话带出来，接入期的第一大故障（头名写错）就没有任何可自查的信号。
+
 **判据**：core（`packages/core/test/llm/extra-headers.test.ts`）8 例——env 解析失败形态、
 保留头清单、大小写归并、两轮各带各的、原实例不变；server（`packages/server/test/chat-llm-headers.test.ts`）
-6 例——头真的到了 LLM 请求、两轮各带各的（**本轮每一跳**都带）、阴性、400 且没发请求。
+6 例——头真的到了 LLM 请求、两轮各带各的（**本轮每一跳**都带）、阴性、400 且没发请求；
+`packages/core/test/llm/unexpected-body.test.ts` 5 例——三种原话形态、取不到就空串（消息逐字不变）、
+折行与截断、接线（真 `LlmClient` + 假 200/`{code,msg}`）；两个变异（不拼原话 / 只认 `msg`）均真红。
 
 **不做**（有消费方再说）：响应头读取、按 provider 各带一张头表（配置面只有一份静态表）、
 把 `dimension` 这类**编码规则**（base64(user+recordId)）收进 core——那是调用方的产品知识，
