@@ -1,0 +1,105 @@
+/**
+ * 探测外部 agent 产品：在不在、版本够不够。
+ *
+ * **判据照抄 dsh-tui 的 claude 后端**（`dsh-TUI/README.md:270` 附近）：
+ * 「every candidate has to launch and report a version」——**只找到文件不算**，必须能启动并吐出
+ * 版本号才算可用。理由：PATH 上挂着但装坏了（Node 脚本缺 shebang、`.cmd` 指向已删目录）是最常见的
+ * 假阳性，把它当成"可用"会让第一次委派以一条看不懂的产品错误收场。
+ *
+ * **探测结果只服务两件事**：①注册不注册这个工具；②不注册时报什么原因。它**不进 doctor**——
+ * 外部 agent 是纯工具形态（`packages/lsp/src/index.ts:9-12` 的判据三条全不命中），
+ * 探测不该搭宿主面的车。
+ */
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+
+const execFileAsync = promisify(execFile)
+
+/** 本包认识的产品。 */
+export type ExternalProduct = 'claude-code' | 'codex'
+
+/** 已验证过的版本下界。低于它不注册（宁可没有，也不要一个会以未知方式坏的能手）。 */
+export const MINIMUM_VERSIONS: Record<ExternalProduct, string> = {
+  // `--output-format stream-json` + `--permission-mode dontAsk` 是 2.x 的面；
+  // 实际验过的版本见 README「验证边界」。
+  'claude-code': '2.0.0',
+  // 对齐 DSH 声明的 minimum（README.zh.md：Codex 0.144.0），它的 app-server 协议从这一版稳定。
+  codex: '0.144.0',
+}
+
+/** 每个产品在 PATH 上的候选名（Windows 的 `.cmd` 不能省略：npm 全局装的就是它）。 */
+const CANDIDATES: Record<ExternalProduct, readonly string[]> = {
+  'claude-code': ['claude', 'claude.cmd', 'claude.exe'],
+  codex: ['codex', 'codex.cmd', 'codex.exe'],
+}
+
+export interface DetectedAgent {
+  /** 可执行的候选名（原样，交给 spawn）。 */
+  readonly bin: string
+  /** 从 `--version` 里读出的版本。 */
+  readonly version: string
+}
+
+export type DetectResult =
+  | { readonly ok: true; readonly agent: DetectedAgent }
+  | { readonly ok: false; readonly reason: 'not-found' | 'too-old'; readonly detail: string }
+
+/** 从版本输出里取第一个 `x.y.z`（`claude --version` → `2.1.220 (Claude Code)`）。 */
+export function parseVersion(output: string): string | undefined {
+  return /\d+\.\d+\.\d+/.exec(output)?.[0]
+}
+
+/** 语义化比较：`a >= b`。只认 `x.y.z`，认不出的按 0 兜底（保守：当成太旧）。 */
+export function versionAtLeast(actual: string, minimum: string): boolean {
+  const split = (v: string): [number, number, number] => {
+    const m = /^(\d+)\.(\d+)\.(\d+)/.exec(v)
+    return m === null ? [0, 0, 0] : [Number(m[1]), Number(m[2]), Number(m[3])]
+  }
+  const [a1, a2, a3] = split(actual)
+  const [b1, b2, b3] = split(minimum)
+  if (a1 !== b1) return a1 > b1
+  if (a2 !== b2) return a2 > b2
+  return a3 >= b3
+}
+
+/**
+ * 逐个候选跑 `--version`，第一个能启动并报出版本的赢。
+ *
+ * **不 spawn 任何东西之外的动作**：不登录、不读产品配置、不改任何文件（「原生认证是权威」）。
+ *
+ * @param product 要探测的产品
+ * @param timeoutMs 单个候选的启动预算（产品在慢机器上首次启动会慢，但探测不该等太久）
+ */
+export async function detectAgent(product: ExternalProduct, timeoutMs = 10_000): Promise<DetectResult> {
+  const minimum = MINIMUM_VERSIONS[product]
+  let lastError = ''
+  for (const bin of CANDIDATES[product]) {
+    let output: string
+    try {
+      const result = await execFileAsync(bin, ['--version'], {
+        timeout: timeoutMs,
+        // Windows 上 `.cmd` 只能经 cmd 启动（Node 不允许直接 exec 批处理）。参数与名字都是本包写死的常量，
+        // 没有用户输入经过这里。
+        ...(process.platform === 'win32' ? { shell: true } : {}),
+      })
+      output = `${result.stdout}${result.stderr}`
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error)
+      continue
+    }
+    const version = parseVersion(output)
+    if (version === undefined) {
+      lastError = `${bin} --version 没有报出版本号（输出：${output.trim().slice(0, 120)}）`
+      continue
+    }
+    if (!versionAtLeast(version, minimum)) {
+      return { ok: false, reason: 'too-old', detail: `${bin} 是 ${version}，需要 ≥ ${minimum}（升级后重启大罗）` }
+    }
+    return { ok: true, agent: { bin, version } }
+  }
+  return {
+    ok: false,
+    reason: 'not-found',
+    detail: `PATH 上找不到可用的 ${product}（试过 ${CANDIDATES[product].join('、')}）${lastError === '' ? '' : `：${lastError}`}`,
+  }
+}

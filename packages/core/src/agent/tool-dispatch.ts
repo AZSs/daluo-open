@@ -244,15 +244,26 @@ export async function executeCall(
   const 带调用号 = registered?.toolCallScoped === true
     ? { ...callInput, toolCallId: call.toolCallId }
     : callInput
+  /**
+   * **会话当前工作目录**（`Tool.cwdScoped`）：声明了它的工具拿到 `input.cwd`（取自 fold，与 policy
+   * 的执行基点是**同一个值**——两处各取一次会把「在哪跑」变成两份真相）。
+   *
+   * 为什么必须在这里注入：`shell` 类由 policy 在 pre-execute 里改 input、`pathScoped` 类从参数里取路径，
+   * 一个两者都不是的插件工具**没有任何路**能拿到 cwd，只能退到 `process.cwd()`——而 HTTP server 的
+   * `opts.cwd` 与进程 cwd 可以不同，那会让它在错的目录里干活且不报错。
+   */
+  const 带工作目录 = registered?.cwdScoped === true && 工作目录 !== undefined
+    ? { ...带调用号, cwd: 工作目录 }
+    : 带调用号
   const preExec: ToolPreExecution = {
-    toolCallId: call.toolCallId, toolName: call.toolName, input: 带调用号, meta,
+    toolCallId: call.toolCallId, toolName: call.toolName, input: 带工作目录, meta,
     mode: planMode ? 'plan' : 'normal',
     // 会话工作目录（`G3-43`）：与 `mode` 同款——取自 fold，交给 policy 当**执行基点**。
     // 缺席（无工作区）就不带这个字段 ⇒ policy 落回边界根（行为与加它之前逐字相同）。
     ...(工作目录 !== undefined ? { 工作目录 } : {}),
   }
   const pre = await dispatchPreExecute(decision, preExec)
-  let input: unknown = 带调用号
+  let input: unknown = 带工作目录
   if (pre.kind === 'deny') {
     // 前缀用共享常量（denial.ts）：拒绝计数靠它识别，两处各写字面量必然漂移
     return finish(asPolicyDenied(`${POLICY_DENY_PREFIX}${pre.reason}`, pre.reason)) // 结构 + 人读文案（G10-25）

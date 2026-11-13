@@ -12,7 +12,8 @@
     "server",
     "cli",
     "plugin-boot-animation",
-    "plugin-codewave-gateway"
+    "plugin-codewave-gateway",
+    "plugin-external-subagent"
   ],
   "forbiddenDeps": [
     "effect",
@@ -46,6 +47,10 @@
     {
       "date": "2026-11-05",
       "change": "第 7 刀（内核边界收敛，TODO.md）：team+council 引擎（TeamService 六工具 + 议会三工具 + peer 执行器，8 src + 12 test）拆出 core 成 @daluo/team。形态是能力包（用户拍板 team+council 一包——council 长在 team 之上，council-tools 直接 import TeamService）。留在 core：team/* 事件 schema（词汇表冻结④）、fold 的 team 投影（/team 面板读数来源）、team-write-scope（fold 低层依赖）、路径约定（session/team-paths.ts——磁盘布局契约，内核 verifyPromptPersisted 与服务端面板三方消费）。接缝反转（同⑤⑥）：RunInput.enableTeam/onTeamService → teamAssembly 注入面（TeamAssembly{service,createFor}），runPeer 闭包与装配继承留在内核；包的 createTeamAssembly 产出注入面，五载体（chat/run/tui/mcp-agent/server）接线。契约跟搬：core/internal 的团队协作态导出整体迁包（TeamService/LEAD_*/TEAM_DEFAULTS/TeamError 与类型面），服务端 team-panel 改 @daluo/team import。"
+    },
+    {
+      "date": "2026-11-13",
+      "note": "新增**产品插件包** `plugin-external-subagent`：把一次性任务派给外部 agent 产品（Claude Code / Codex），照搬 dsh 两个 provider 包的契约（一次运行=全新进程、只回最终答案、固定失败类别）。形态是 plugin 而非能力包，判据用的是本仓自己的那条（`packages/lsp/src/index.ts:9-12` 记录的 2026-11-05 拍板）：**plugin 只适合「纯工具形态、无宿主面消费」的能力**——委派外部 agent 正是这种（无 probe 要透出、无跨会话 manager 要 close、无 doctor 直连探测）。层序排在另外两个产品插件之后：它只经 `ctx.pluginTools` 注册工具，`src` 零 `@daluo/*` 运行时依赖（只用 `node:`，见包内 README「为什么是 plugin」）。为此在 core 补了一个注入字段 `Tool.cwdScoped`（插件工具拿不到会话工作目录，只能退 `process.cwd()`——HTTP server 的 `opts.cwd` 与进程 cwd 可以不同），它属于 core 自己的注入面，不构成对上层包的依赖。"
     }
   ]
 }
