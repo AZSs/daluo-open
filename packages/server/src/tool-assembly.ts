@@ -25,6 +25,7 @@ import {
   外部Hook配置,
   SETTING_PLUGINS_DISABLED,
   SkillRegistry,
+  技能用户级根开着,
   type DecisionAssembly,
   type LlmClient,
   type PolicyProfile,
@@ -327,6 +328,9 @@ export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
         cwd: deps.root(),
         ...(deps.opts.configHome !== undefined ? { configHome: deps.opts.configHome } : {}),
         extraRoots: deps.opts.skillRoots,
+        // 用户级那两个根可整块摘掉（`DALUO_SKILL_USER=0`）：`skillRoots` 只**加**根，挡不住家目录。
+        // 读 `配置env` 而不是 `process.env`——托管平台的 `.env` 是唯一能声明的落点（同上一条纪律）。
+        includeUserRoots: 技能用户级根开着(配置env),
       }),
     )
     return 注册表

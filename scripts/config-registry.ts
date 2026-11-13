@@ -48,7 +48,7 @@ export const 非旋钮: readonly 非旋钮记载[] = [
   { 模式: 'DALUO_THEME', 理由: '**故意没有这个旋钮**（spec/tui.md 刀19 的取舍）：主题偏好走设置项 `ui.theme`（一个偏好一个落点，与网页端同一份）——源码里只出现在 `tui/theme.ts` 那段「为什么不加它」的注释里，没人读它' },
 ]
 
-/** 43 个真旋钮（按名字排序，便于对读）。 */
+/** 58 个真旋钮（按名字排序，便于对读）。 */
 export const 旋钮们: readonly 旋钮记载[] = [
   { 名: 'DALUO_AGENT_PROFILE_USER', 用途: 'agent 档要不要读用户级目录（`<configDir>/agents`）；写 0 = 本项目独占（只读项目级）', 缺省: '读（不设 = 读；坏值 fail loud）', 落点: 'spec/agent-profiles.md' },
   { 名: 'DALUO_AUTO_RECALL', 用途: '自动召回开关（`[context:memory]` 正文 top-N + `[context:memory-index]` 常驻索引一起管）；写 0 关', 缺省: '开（不设 = 开；坏值 fail loud）', 落点: 'spec/a4-memory.md' },
@@ -102,6 +102,7 @@ export const 旋钮们: readonly 旋钮记载[] = [
   { 名: 'DALUO_SESSION_MAX_COST', 用途: '本次 run 的成本上限（币种同定价表）', 缺省: '不设', 落点: 'spec/budget.md' },
   { 名: 'DALUO_SESSION_MAX_TURNS', 用途: '本次 run 的轮次上限', 缺省: '200', 落点: 'spec/budget.md' },
   { 名: 'DALUO_SKILL_ROOTS', 用途: '技能根目录（路径分隔符分隔）', 缺省: 'cwd + `~/.daluo/skills`', 落点: 'spec/skill.md' },
+  { 名: 'DALUO_SKILL_USER', 用途: '技能要不要读用户级发现根（`<configHome>/skills` 与 `<home>/.claude/skills`）；写 0 = 本项目独占', 缺省: '读（不设 = 读；坏值 fail loud）', 落点: 'spec/skill.md' },
   { 名: 'DALUO_SLOW_OP_MS', 用途: '同步热路径「慢操作探针」的阈值（ms；只在 `--debug` 下被读）', 缺省: '100', 落点: 'spec/perf-probe.md', 默认关的子系统: true },
   { 名: 'DALUO_SNAPSHOT', 用途: '文件态快照（自动打点）开关', 缺省: '开（`off` 关）', 落点: 'spec/workspace-rewind.md' },
   { 名: 'DALUO_SNAPSHOT_DIR', 用途: '影子仓库（文件态快照）的落点；按 `<名>-<路径 hash>` 分子目录，相对路径按 cwd 解析。**只读进程环境，不读项目 `.env`**（落点是写盘位置，不该由仓库内容决定）', 缺省: '<cwd>/.daluo/snapshots', 落点: 'spec/workspace-rewind.md' },

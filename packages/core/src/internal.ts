@@ -166,6 +166,9 @@ export * from './agent/tools/skill.ts'
 export * from './skill/provider.ts'
 export * from './skill/registry.ts'
 export * from './skill/fs-provider.ts'
+// 用户级技能根门（`DALUO_SKILL_USER`）：判定只此一处，装配点（CLI 系与 serve）不许各写一遍。
+// 与 `agent/memory-knob.ts` / `agent/profile-roots.ts` 同形状；策展面也导出（宿主自建装配时要传 includeUserRoots）。
+export * from './skill/roots-knob.ts'
 export * from './agent/tools/web-fetch.ts'
 export * from './agent/tools/verify.ts'
 export * from './agent/tools/declare-unverifiable.ts'

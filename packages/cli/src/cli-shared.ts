@@ -7,7 +7,7 @@ import { createInterface } from 'node:readline/promises'
 import {
   assembleDecisionContext, goalModeFromEnv, mergeTools,
   daluoTools,
-  LlmClient, loadLlmConfig, SkillRegistry, FileSystemSkillProvider, skillRootsFromEnv,
+  LlmClient, loadLlmConfig, SkillRegistry, skillRootsFromEnv,
   // 项目布局约定 + MCP 装配已移入 core：这里 import 供本文件内部使用，并在下方转出
   daluoDirOf, sessionsDirOf, sessionIndexFileOf, resolveSessionIndex, makeNewSessionLogFile,
   projectMemoryFile, globalMemoryFile, toolResultsDirOf, mcpAssemblyFromEnv,
@@ -34,6 +34,7 @@ import {
 } from '@daluo/core/internal'
 import { resolveLlmEnv } from './user-config.ts'
 import { resolvePersona } from './persona.ts'
+import { 技能注册表 } from './skill-assembly.ts'
 // 可读根的**来源**（刀71）：装配层只产出数据，文案在 `read-roots.ts`（面板与回执共用一份）
 import type { ReadRootEntry, ReadRootSource, RemoveReadRootResult } from './read-roots.ts'
 import { Context } from '@daluo/cordis'
@@ -601,17 +602,8 @@ export async function setupSession(input: {
   const tools = [...plugins.tools]
   const goalMode = goalModeFromEnv(env)
   const ts = Date.now()
-  // 技能注册表（spec/skill.md + spec/skills-portability.md 的 R15）：文件系统 provider
-  // （**附加根优先** + `.daluo/skills` + 兼容 `.claude/skills`）。
-  // 分层：将来加 MCP/打包来源只需 registerProvider，工具与 runner 均不必改。
-  //
-  // `DALUO_SKILL_ROOTS`（路径分隔符分隔）让"技能随我的代码仓走"**不写代码就能生效**——
-  // 与 `DALUO_PLUGINS` / `DALUO_PLUGINS_FILE` 同款先例；产品自己装配 server 时走
-  // `skillRoots` / `skills` 选项（同一份语义，见 spec）。
-  const skills = new SkillRegistry()
-  skills.registerProvider(
-    new FileSystemSkillProvider({ cwd, ...(技能根.length > 0 ? { extraRoots: 技能根 } : {}) }),
-  )
+  // 技能注册表（spec/skill.md §5）：装配整块在 `skill-assembly.ts`（先者胜的根顺序 + `DALUO_SKILL_USER` 门）。
+  const skills = 技能注册表(cwd, 技能根, env)
   // 定价表（spec/pricing.md，G7-31）：成本预算要用它。坏配置 ⇒ 出声 + 不带——随后 runner 若发现
   // 「设了 maxCost 却没有可用定价」会明确报错（那才是用户该看到的答案，而不是成本恒 0 的静默失效）。
   let pricing: PricingTable | undefined
