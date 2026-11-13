@@ -1,0 +1,207 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1520 1108" width="1520" height="1108" role="img" aria-labelledby="t">
+<title id="t">大罗（daluo）架构总览：入口层、装配层、声明式主循环、决策点、能力面与事件真相层</title>
+<defs>
+  <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 0 0 L 10 5 L 0 10 z" class="ah"></path>
+  </marker>
+  <style>
+    :root {
+      --paper:#fcfcfb; --band:#f4f6f5; --box:#ffffff; --line:#e2e4e1; --ink:#16181d;
+      --muted:#6b7280; --accent:#1f6f6b; --soft:#eef5f4; --softline:#b7d6d2;
+      --guard:#fbfaf6; --guardline:#e3ddcd; --arrow:#7b8290;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --paper:#0f1115; --band:#141a1f; --box:#161a20; --line:#2a303a; --ink:#e6e8ec;
+        --muted:#99a2af; --accent:#6ec5bc; --soft:#14302e; --softline:#2f5d59;
+        --guard:#1a1c17; --guardline:#3c3a2c; --arrow:#7f8896;
+      }
+    }
+    .bg { fill: var(--paper); }
+    .band { fill: var(--band); stroke: var(--line); stroke-width: 1; }
+    .box { fill: var(--box); stroke: var(--line); stroke-width: 1; }
+    .group { fill: none; stroke: var(--line); stroke-width: 1; stroke-dasharray: 3 4; }
+    .decision { fill: var(--soft); stroke: var(--softline); stroke-width: 1; }
+    .truth { fill: var(--soft); stroke: var(--accent); stroke-width: 1.3; }
+    .guard { fill: var(--guard); stroke: var(--guardline); stroke-width: 1; }
+    .chip { fill: var(--box); stroke: var(--line); stroke-width: 1; }
+    .t { fill: var(--ink); font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; font-weight: 600; }
+    .s { fill: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "PingFang SC", monospace; }
+    .ttl { fill: var(--ink); font-family: system-ui, -apple-system, "PingFang SC", sans-serif; font-weight: 700; }
+    .sub { fill: var(--muted); font-family: system-ui, -apple-system, "PingFang SC", sans-serif; }
+    .bandlabel { fill: var(--accent); font-family: system-ui, -apple-system, "PingFang SC", sans-serif; font-weight: 600; }
+    .glabel { fill: var(--accent); font-family: system-ui, -apple-system, "PingFang SC", sans-serif; font-weight: 600; font-size: 12px; }
+    .note { fill: var(--muted); font-family: system-ui, -apple-system, "PingFang SC", sans-serif; }
+    .arrow { stroke: var(--arrow); stroke-width: 1.4; fill: none; }
+    .dashed { stroke-dasharray: 5 4; }
+    .ah { fill: var(--arrow); }
+  </style>
+</defs>
+<rect class="bg" x="0" y="0" width="1520" height="1108"></rect>
+<text class="ttl" x="32" y="46" font-size="23">大罗（daluo）架构总览</text>
+<text class="sub" x="330" y="46" font-size="12.5">事件唯一真相 · 决策点可插拔 · steps 声明式编排</text>
+<text class="note" x="1488" y="46" text-anchor="end" font-size="11">包分层：cosmokit → protocol → cordis → core → server → cli</text>
+<rect class="band" x="24" y="66" width="1472" height="120" rx="12"></rect>
+<text class="bandlabel" x="42" y="92" font-size="13">入口 / 产品壳</text>
+<text class="note" x="42" y="112" font-size="10.5">只做装配与呈现</text>
+<rect class="box" x="180" y="80" width="191" height="66" rx="8"></rect>
+<text class="t" x="192" y="104" font-size="12.8">daluo run / chat</text>
+<text class="s" x="192" y="124" font-size="11">packages/cli · run.ts</text>
+<rect class="box" x="385" y="80" width="191" height="66" rx="8"></rect>
+<text class="t" x="397" y="104" font-size="12.8">TUI（ink / react）</text>
+<text class="s" x="397" y="124" font-size="11">93 刀 · 全屏交互</text>
+<rect class="box" x="590" y="80" width="191" height="66" rx="8"></rect>
+<text class="t" x="602" y="104" font-size="12.8">daluo serve + Web UI</text>
+<text class="s" x="602" y="124" font-size="11">HTTP · SSE · 65 端点</text>
+<rect class="box" x="795" y="80" width="191" height="66" rx="8"></rect>
+<text class="t" x="807" y="104" font-size="12.8">MCP server</text>
+<text class="s" x="807" y="124" font-size="11">把工具面对外暴露</text>
+<rect class="box" x="1000" y="80" width="191" height="66" rx="8"></rect>
+<text class="t" x="1012" y="104" font-size="12.8">SDK 嵌入</text>
+<text class="s" x="1012" y="124" font-size="11">core: AgentSession</text>
+<rect class="box" x="1205" y="80" width="191" height="66" rx="8"></rect>
+<text class="t" x="1217" y="104" font-size="12.8">子代理 · 团队 · 工作流</text>
+<text class="s" x="1217" y="124" font-size="11">同一 runner 递归装配</text>
+<path class="arrow" d="M760 186 L760 206" marker-end="url(#ah)"></path>
+<text class="note" x="770" y="200" text-anchor="start" font-size="10.8">AgentRunner 统一入口</text>
+<rect class="band" x="24" y="208" width="1472" height="124" rx="12"></rect>
+<text class="bandlabel" x="42" y="234" font-size="13">装配层</text>
+<text class="note" x="1488" y="316" text-anchor="end" font-size="10.8">按 env / 设置决定挂什么</text>
+<rect class="box" x="180" y="222" width="292" height="76" rx="8"></rect>
+<text class="t" x="192" y="246" font-size="12.8">AgentRunner</text>
+<text class="s" x="192" y="264" font-size="10.8">创建日志 → append 用户消息</text>
+<text class="s" x="192" y="282" font-size="10.8">→ scheduler.run(steps)</text>
+<rect class="box" x="488" y="222" width="292" height="76" rx="8"></rect>
+<text class="t" x="500" y="246" font-size="12.8">setupSession / cli-shared</text>
+<text class="s" x="500" y="264" font-size="10.8">LLM · 工具 · 权限通道</text>
+<text class="s" x="500" y="282" font-size="10.8">压缩预算 · 技能根</text>
+<rect class="box" x="796" y="222" width="292" height="76" rx="8"></rect>
+<text class="t" x="808" y="246" font-size="12.8">ToolRegistry 装配</text>
+<text class="s" x="808" y="264" font-size="10.8">agent/assembly.ts</text>
+<text class="s" x="808" y="282" font-size="10.8">32 个工具 + 元数据</text>
+<rect class="box" x="1104" y="222" width="292" height="76" rx="8"></rect>
+<text class="t" x="1116" y="246" font-size="12.8">settings / env / 项目覆盖</text>
+<text class="s" x="1116" y="264" font-size="10.8">压缩 · 权限 · 外观白名单</text>
+<text class="s" x="1116" y="282" font-size="10.8">项目级 .daluo/settings</text>
+<path class="arrow" d="M760 332 L760 348" marker-end="url(#ah)"></path>
+<rect class="band" x="24" y="350" width="1472" height="300" rx="12"></rect>
+<text class="bandlabel" x="42" y="376" font-size="13">核心运行时</text>
+<text class="note" x="1488" y="376" text-anchor="end" font-size="10.8">声明式主循环：分支是 step，不是 if</text>
+<rect class="group" x="180" y="386" width="560" height="232" rx="10"></rect>
+<text class="glabel" x="194" y="408">主循环 = steps[] 游标</text>
+<rect class="box" x="196" y="418" width="528" height="46" rx="8"></rect>
+<text class="t" x="208" y="442" font-size="12.8">Scheduler</text>
+<text class="s" x="208" y="462" font-size="10.8">outcome 驱动游标 · 5000 步护栏</text>
+<rect class="box" x="196" y="486" width="240" height="62" rx="8"></rect>
+<text class="t" x="208" y="510" font-size="12.5">request step</text>
+<text class="s" x="208" y="528" font-size="10.8">fold → 组装请求</text>
+<text class="s" x="208" y="546" font-size="10.8">LLM → 追加 assistant</text>
+<rect class="box" x="452" y="486" width="240" height="62" rx="8"></rect>
+<text class="t" x="464" y="510" font-size="12.5">tool-dispatch step</text>
+<text class="s" x="464" y="528" font-size="10.8">校验 → 决策点 → 执行</text>
+<text class="s" x="464" y="546" font-size="10.8">→ 追加 tool/result</text>
+<path class="arrow" d="M316 464 L316 484" marker-end="url(#ah)"></path>
+<path class="arrow" d="M436 517 L450 517" marker-end="url(#ah)"></path>
+<path class="arrow" d="M572 548 L572 600 L316 600 L316 550" marker-end="url(#ah)"></path>
+<text class="note" x="444" y="592" text-anchor="middle" font-size="10.5">tool 循环</text>
+<text class="note" x="196" y="606" text-anchor="start" font-size="10.5">end / stopReason：正常结束或护栏判停</text>
+<rect class="group" x="760" y="386" width="300" height="232" rx="10"></rect>
+<text class="glabel" x="774" y="408">决策点（cordis ctx）</text>
+<rect class="decision" x="776" y="420" width="268" height="31" rx="7"></rect>
+<text class="s" x="786" y="439.5">before/request · 请求前改写</text>
+<rect class="decision" x="776" y="457" width="268" height="31" rx="7"></rect>
+<text class="s" x="786" y="476.5">tools/pre-execute · 权限判定</text>
+<rect class="decision" x="776" y="494" width="268" height="31" rx="7"></rect>
+<text class="s" x="786" y="513.5">tools/execute · 环绕执行</text>
+<rect class="decision" x="776" y="531" width="268" height="31" rx="7"></rect>
+<text class="s" x="786" y="550.5">tools/post-execute · 后置诊断</text>
+<rect class="decision" x="776" y="568" width="268" height="31" rx="7"></rect>
+<text class="s" x="786" y="587.5">on/error · 上抛或吞</text>
+<text class="note" x="910" y="604" text-anchor="middle" font-size="10.2">5 个 waterfall · 零自研分发器</text>
+<rect class="group" x="1084" y="386" width="312" height="232" rx="10"></rect>
+<text class="glabel" x="1098" y="408">护栏 = step，不是 if</text>
+<rect class="guard" x="1100" y="420" width="280" height="25" rx="7"></rect>
+<text class="s" x="1110" y="436.5">budget-guard · 轮数/token/成本</text>
+<rect class="guard" x="1100" y="449" width="280" height="25" rx="7"></rect>
+<text class="s" x="1110" y="465.5">plan-guard · 计划收敛</text>
+<rect class="guard" x="1100" y="478" width="280" height="25" rx="7"></rect>
+<text class="s" x="1110" y="494.5">denial-guard · 拒绝熔断</text>
+<rect class="guard" x="1100" y="507" width="280" height="25" rx="7"></rect>
+<text class="s" x="1110" y="523.5">repeat-guard · 重复提醒</text>
+<rect class="guard" x="1100" y="536" width="280" height="25" rx="7"></rect>
+<text class="s" x="1110" y="552.5">completion-guard · 完成门</text>
+<rect class="guard" x="1100" y="565" width="280" height="25" rx="7"></rect>
+<text class="s" x="1110" y="581.5">detect-overflow → compact</text>
+<rect class="guard" x="1100" y="594" width="280" height="25" rx="7"></rect>
+<text class="s" x="1110" y="610.5">text-loop 检测 / 恢复</text>
+<path class="arrow" d="M316 650 L316 664" marker-end="url(#ah)"></path>
+<path class="arrow" d="M572 650 L572 664" marker-end="url(#ah)"></path>
+<path class="arrow" d="M900 618 L900 640 L760 640 L760 664" marker-end="url(#ah)"></path>
+<text class="note" x="880" y="656" text-anchor="start" font-size="10.2">按需调用能力面</text>
+<rect class="band" x="24" y="666" width="1472" height="200" rx="12"></rect>
+<text class="bandlabel" x="42" y="692" font-size="13">能力面</text>
+<text class="note" x="1488" y="692" text-anchor="end" font-size="10.8">从核心向外挂载，不反向 import</text>
+<rect class="box" x="180" y="706" width="230" height="148" rx="8"></rect>
+<text class="t" x="192" y="730" font-size="12.5">LLM 接入</text>
+<text class="s" x="192" y="749" font-size="10.2">client · fetch + SSE</text>
+<text class="s" x="192" y="768" font-size="10.2">retry · error-classify</text>
+<text class="s" x="192" y="787" font-size="10.2">cache-breakpoint</text>
+<text class="s" x="192" y="806" font-size="10.2">structured · probe</text>
+<rect class="box" x="426" y="706" width="230" height="148" rx="8"></rect>
+<text class="t" x="438" y="730" font-size="12.5">上下文经济</text>
+<text class="s" x="438" y="749" font-size="10.2">compaction · context-budget</text>
+<text class="s" x="438" y="768" font-size="10.2">token-meter · pricing</text>
+<text class="s" x="438" y="787" font-size="10.2">result-budget · spill</text>
+<text class="s" x="438" y="806" font-size="10.2">cache-observability</text>
+<rect class="box" x="672" y="706" width="230" height="148" rx="8"></rect>
+<text class="t" x="684" y="730" font-size="12.5">工具与执行</text>
+<text class="s" x="684" y="749" font-size="10.2">tools ×32（read/edit/bash…）</text>
+<text class="s" x="684" y="768" font-size="10.2">terminal / PTY · 后台 bash</text>
+<text class="s" x="684" y="787" font-size="10.2">workspace · worktree · git</text>
+<text class="s" x="684" y="806" font-size="10.2">net / fetch（SSRF 闸）</text>
+<rect class="box" x="918" y="706" width="230" height="148" rx="8"></rect>
+<text class="t" x="930" y="730" font-size="12.5">安全与治理</text>
+<text class="s" x="930" y="749" font-size="10.2">policy DSL · 权限四态</text>
+<text class="s" x="930" y="768" font-size="10.2">guardian · denial 熔断</text>
+<text class="s" x="930" y="787" font-size="10.2">sandbox profile</text>
+<text class="s" x="930" y="806" font-size="10.2">authorization · hooks</text>
+<rect class="box" x="1164" y="706" width="230" height="148" rx="8"></rect>
+<text class="t" x="1176" y="730" font-size="12.5">记忆 / 检索 / 集成</text>
+<text class="s" x="1176" y="749" font-size="10.2">memory · essence-gate</text>
+<text class="s" x="1176" y="768" font-size="10.2">derived-index（FTS）</text>
+<text class="s" x="1176" y="787" font-size="10.2">session-search · repo_graph</text>
+<text class="s" x="1176" y="806" font-size="10.2">skill · MCP · LSP · plugin</text>
+<path class="arrow" d="M400 866 L400 916" marker-end="url(#ah)"></path>
+<text class="note" x="412" y="882" text-anchor="start" font-size="10.5">append 事件（先追加，后投影）</text>
+<rect class="band" x="24" y="886" width="1472" height="180" rx="12"></rect>
+<text class="bandlabel" x="42" y="908" font-size="13">真相层</text>
+<text class="note" x="1488" y="908" text-anchor="end" font-size="10.8">事件唯一真相；一切状态由 fold 重放得到</text>
+<rect class="truth" x="180" y="918" width="300" height="60" rx="8"></rect>
+<text class="t" x="192" y="942" font-size="12.8">EventLog（append-only）</text>
+<text class="s" x="192" y="958" font-size="10.4">JSONL · seq 连续 · sha256</text>
+<text class="s" x="192" y="974" font-size="10.4">唯一写入真相</text>
+<rect class="box" x="500" y="918" width="240" height="60" rx="8"></rect>
+<text class="t" x="512" y="942" font-size="12.8">fold 投影</text>
+<text class="s" x="512" y="958" font-size="10.4">纯函数重放</text>
+<text class="s" x="512" y="974" font-size="10.4">→ 会话读态</text>
+<rect class="box" x="760" y="918" width="300" height="60" rx="8"></rect>
+<text class="t" x="772" y="942" font-size="12.8">读出口</text>
+<text class="s" x="772" y="958" font-size="10.4">TUI · HTTP/SSE · CLI · SDK</text>
+<text class="s" x="772" y="974" font-size="10.4">全部读 fold，不读旁路</text>
+<rect class="box" x="180" y="994" width="480" height="52" rx="8"></rect>
+<text class="t" x="192" y="1018" font-size="12.4">恢复 / 续跑 / 分支</text>
+<text class="s" x="192" y="1034" font-size="10.2">recovery · replay · fork/branch · external-import</text>
+<rect class="truth" x="760" y="994" width="420" height="52" rx="8"></rect>
+<text class="t" x="772" y="1018" font-size="12.4">派生索引（可丢弃）</text>
+<text class="s" x="772" y="1034" font-size="10.2">SQLite FTS · 只读派生 · 删掉不丢信息</text>
+<path class="arrow" d="M480 946 L498 946" marker-end="url(#ah)"></path>
+<path class="arrow" d="M740 946 L758 946" marker-end="url(#ah)"></path>
+<path class="arrow dashed" d="M330 978 L330 992" marker-end="url(#ah)"></path>
+<path class="arrow dashed" d="M720 978 L720 1020 L758 1020" marker-end="url(#ah)"></path>
+<text class="note" x="42" y="1014" text-anchor="start" font-size="10.4">实线 = 装配 / 调用</text>
+<text class="note" x="42" y="1032" text-anchor="start" font-size="10.4">虚线 = 重放 / 派生</text>
+<text class="note" x="1236" y="1000" text-anchor="start" font-size="10.4">外部世界：LLM 供应商（OpenAI 兼容）</text>
+<text class="note" x="1236" y="1018" text-anchor="start" font-size="10.4">OS（bash / PTY / 沙箱）· 文件系统</text>
+<text class="note" x="1236" y="1036" text-anchor="start" font-size="10.4">MCP / LSP 服务器 · HTTP 网络</text>
+<text class="note" x="760" y="1086" text-anchor="middle" font-size="10.6">红线：唯一 DI（@daluo/cordis）· 无第二真相 · SQLite 只作只读派生 · 改事件契约先改 spec + 测试</text>
+</svg>
