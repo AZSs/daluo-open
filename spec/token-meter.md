@@ -267,7 +267,7 @@ var ctxSnap = null   // GET /tokens 的快照（含估算兜底与 baseline.kind
 
 | 层 | 本仓现状（证据） |
 |---|---|
-| 动态上下文块 | `agent/context-block.ts` 的 `MAX_CONTEXT_BLOCK_CHARS = 4000`：**每块独立**标记 + 超限截断并注明 `…[附加上下文已截断]`（不是静默截） |
+| 动态上下文块 | `agent/context-block.ts` 的 `MAX_CONTEXT_BLOCK_CHARS = 4000`：**每块独立**标记 + 超限截断并注明 `…[附加上下文已截断]`（不是静默截）。**注意它是按字符硬切**：块内容自己该有更紧的预算并**按行**截断——技能 listing 已这么做（`MAX_SKILL_LISTING_CHARS = 3600`，见 `spec/skill.md` §3），结构化内容（逐条/逐行）不要指望这层能切得好看 |
 | 工具结果 | `result-budget`（`G2-33`）：**统一字符预算** + 超限落盘换 `<persisted-output>` stub（绝对路径 + 头尾预览） |
 | 整体阈值 | `contextThresholdTokens = (window − reserve) − buffer(13k)`：超了走**压缩**（那是**全局**动作） |
 
