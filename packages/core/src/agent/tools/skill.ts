@@ -147,8 +147,18 @@ export function createSkillTool(opts: SkillToolOptions): Tool {
           message: `skill: 未知技能 '${name}'（可用：${可用清单()}）`,
         }
       }
-      // base dir 头：让模型能按相对路径 Read 技能目录里的脚本/模板（对齐 claudecode）
-      const dirNote = def.resourceBase ? `技能目录：${def.resourceBase}\n（正文中出现的相对路径均相对该目录）\n` : ''
+      // base dir 头：告诉模型这个技能的脚本/模板**在哪**。
+      //
+      // **不能写「正文里的相对路径均相对该目录」**（2026-11-13 实测纠正）：本 harness 不把技能
+      // 复制进工作目录，而工具参数里的相对路径按**执行基点**（工作目录）解析，见
+      // `spec/session-working-directory.md`；技能目录本身也当不了执行基点——`执行基点()` 只认
+      // 边界根内的候选（越界 fail-closed 落回 cwd）。所以照抄正文里的 `scripts/x.py`、
+      // `../兄弟技能/y.mjs`（真实现场：`analyse-e2e-execution/SKILL.md` 引用
+      // `../analyse-codegen-bug/download-sandbox-logs.mjs`）会落到工作目录下 → ENOENT。
+      // 给的路径本身可达（策略面上技能根在只读可及根里），缺的只是「拼成绝对路径」这一步。
+      const dirNote = def.resourceBase
+        ? `技能目录：${def.resourceBase}\n（工具参数里的相对路径按工作目录解析，不是按上面这个目录——要读这里的脚本/模板，请把上面这个路径与文件拼成绝对路径）\n`
+        : ''
       return { kind: 'success', output: `[技能：${def.name}]\n${dirNote}\n${def.content}` }
     },
   }

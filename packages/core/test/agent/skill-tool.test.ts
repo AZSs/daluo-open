@@ -135,7 +135,7 @@ describe('skill 工具（阶段二）', () => {
     expect(String(out.kind === 'success' ? out.output : '')).toContain('完整指令正文')
   })
 
-  it('返回值含技能目录（模型据此按相对路径读附带脚本）', async () => {
+  it('返回值含技能目录（模型据此读附带脚本）——且**不说**相对路径相对该目录', async () => {
     const cwd = await tempDir()
     const reg = await registryWith(cwd, 's', '---\nname: s\ndescription: d\n---\n跑 scripts/run.py')
     const tool = createSkillTool({ registry: reg, cwd })
@@ -143,6 +143,14 @@ describe('skill 工具（阶段二）', () => {
     const output = String((await tool.run({ name: 's' }) as { output: string }).output)
     expect(output).toContain(join(cwd, '.daluo', 'skills', 's')) // resourceBase
     expect(output).toContain('scripts/run.py')
+    // ★ 头里给的必须是**能用**的指引：本 harness 不复制技能内容，工具的相对路径按工作目录解析
+    // （`spec/session-working-directory.md`），所以「正文里的相对路径均相对该目录」是假话——
+    // 照抄正文的 `scripts/run.py` 会被解析成 `<cwd>/scripts/run.py`。（真实现场：
+    // `analyse-e2e-execution/SKILL.md` 写 `node ../analyse-codegen-bug/download-sandbox-logs.mjs`。）
+    const 头 = output.split('\n\n')[0] ?? ''
+    expect(头, '阳性前提：头里有技能目录').toContain('技能目录：')
+    expect(头, '要点明工具的相对路径按哪解析').toContain('按工作目录解析')
+    expect(头, '不许再宣称相对该目录').not.toContain('均相对该目录')
   })
 
   it('未知技能名 → error（不静默返回空）', async () => {
