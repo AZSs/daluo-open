@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { buildContextBlock } from '../../src/agent/context-block.ts'
+import { assembleSystemPrompt } from '../../src/agent/system-prompt.ts'
 import { 装配技能面, createSkillTool, MAX_SKILL_LISTING_CHARS, renderSkillListing, SKILL_TOOL_NAME } from '../../src/agent/tools/skill.ts'
 import { SkillRegistry } from '../../src/skill/registry.ts'
 import { FileSystemSkillProvider } from '../../src/skill/fs-provider.ts'
@@ -223,5 +224,35 @@ describe('skill 工具（阶段二）', () => {
     const 可用段 = 消息.slice(消息.indexOf('（可用：'))
     expect(可用段).toContain('可用：keep')
     expect(可用段, '「可用：」不许把名单外的名字列进去').not.toContain('ghost')
+  })
+})
+
+/**
+ * **两个口必须说同一件事**（2026-11-13，下游从真实请求体里抓出来的）。
+ *
+ * 静态前缀 `SKILL_PROMPT` 曾写「技能正文里的相对路径相对「技能目录」」，而 660d57ae 之后的返回头
+ * 说的是「按工作目录解析，不是按上面这个目录」——同一份上下文里两句话相反。杀伤力不对称：
+ * 静态前缀**每轮常驻、位置更靠前**，模型更信它，于是执行裸相对名（`node fetch-e2e-runs.mjs`）→
+ * ENOENT → 开始「找脚本」，正是把前端拖到 cancel 的那种死循环形态。
+ *
+ * 所以这条判据不测「文案好看」，只测**两处给出同一套拼法**；两端都要有阳性前提，
+ * 否则「不含某句」在提示词根本没装配时也是绿的（空判据）。
+ */
+describe('技能路径口径：静态提示与工具返回头一致', () => {
+  it('★ 两处都要求「拼成绝对路径」，且都不再说「相对技能目录」', async () => {
+    const system = assembleSystemPrompt({ skill: true })
+    // 阳性前提：静态提示真的装配进来了（`capability: 'skill'` 的那条路）
+    expect(system, '阳性前提：SKILL_PROMPT 已装配').toContain('skill 工具')
+
+    const cwd = await tempDir()
+    const reg = await registryWith(cwd, 's', '---\nname: s\ndescription: d\n---\n跑 fetch-e2e-runs.mjs')
+    const 头 = String((await createSkillTool({ registry: reg, cwd }).run({ name: 's' }) as { output: string }).output).split('\n\n')[0] ?? ''
+    expect(头, '阳性前提：返回头给出了技能目录').toContain('技能目录：')
+
+    for (const [口, 文本] of [['静态提示', system], ['工具返回头', 头]] as const) {
+      expect(文本, `${口}：要给出「拼成绝对路径」的办法`).toContain('绝对路径')
+      expect(文本, `${口}：相对路径的基点是工作目录`).toContain('按工作目录解析')
+      expect(文本, `${口}：不许再说相对「技能目录」`).not.toContain('相对「技能目录」')
+    }
   })
 })
