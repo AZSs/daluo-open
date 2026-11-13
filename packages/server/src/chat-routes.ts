@@ -17,7 +17,7 @@
  *    （带 `dropped` 丢帧数：页面据此提示"以最终消息为准"）。
  * 5. **决策点 ctx 不在这里 dispose**：它是装配级的（按根缓存），收了会让第二个请求遇到死掉的 ctx。
  */
-import { basename } from 'node:path'
+import { basename, join } from 'node:path'
 import {
   AgentRunner,
   assertExtraHeaders,
@@ -26,12 +26,19 @@ import {
   DEFAULT_SESSION_BUDGET,
   EventLog,
   labelsOf,
+  loadAgentProfiles,
+  narrowMcpTools,
+  narrowTools,
   normalizeGoalMode,
+  parseMcpServersEnv,
+  profileSubagentRoles,
+  resolveAgentProfile,
   RunRegistry,
   SessionLabelError,
   SETTING_UI_GOAL_MODE,
   SkillRegistry,
   toolResultsDirOf,
+  type AgentProfile,
   type DecisionAssembly,
   type LlmClient,
   type PolicyProfile,
@@ -204,6 +211,28 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
           } catch (error) {
             return json(400, { error: error instanceof Error ? error.message : String(error) })
           }
+          /**
+           * **本轮的 agent 装配档**（`spec/agent-profiles.md`）：名字 → `.daluo/agents/<name>.md`。
+           *
+           * 放在装配之前：写错的档名不该先付一次工具装配（MCP/LSP 连接）。两个根的顺序即优先级——
+           * 用户级 `<configDir>/agents` 在前、项目级 `<workspace>/.daluo/agents` 在后（与人格
+           * 「用户级覆盖项目级」一致）。**读盘只在这一步发生**：档是项目正在写的文件，
+           * 与项目规范同款「每个 run 现读一次」，改了下一轮就生效。
+           *
+           * 名字不存在 / 档写坏了 ⇒ **400**（带可用清单）：静默退回缺省装配会让「档没生效」
+           * 变成「行为莫名其妙」。档内容错是项目配置错，但它是**这个请求点名触发的**，所以按请求错回。
+           */
+          let 档: AgentProfile | undefined
+          let 档子代理: ReturnType<typeof profileSubagentRoles> = []
+          if (chat.agentProfile !== undefined) {
+            try {
+              const 全部档 = loadAgentProfiles([join(deps.configDir(), 'agents'), join(deps.root(), '.daluo', 'agents')])
+              档 = resolveAgentProfile(chat.agentProfile, 全部档)
+              档子代理 = profileSubagentRoles(档, 全部档)
+            } catch (error) {
+              return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
+            }
+          }
           // 会话内权限档（spec/policy.md 决策 9）：**按这个请求的日志**取（fold 的 profile），
           // 没有就落回启动环境那一档。放在这里是因为"谁在跑决定用哪档"，
           // 而不是进程里某个全局状态（与 llmRef 同款的用时才读）。
@@ -238,7 +267,31 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
            * ⇒ 只落在 `.env` 或用户配置里的值在 HTTP 面**静默无效**。缺省仍是 `process.env`，行为逐字不变。
            */
           const 配置env = deps.opts.env ?? process.env
-          const { model: chosenModel } = await deps.modelFor(logFile)
+          /**
+           * **按档收窄工具面**（`spec/agent-profiles.md`）：MCP server 子集（`mcp`）+ 白名单（`tools`）。
+           *
+           * 顺序是**先 MCP 再白名单**：白名单里可以点名某个具体 `mcp__<server>__<tool>`，而 MCP 那一层
+           * 管的是「这台 server 的工具在不在候选里」。两步都可能抛（名字不在装配目录/不在 env 声明里），
+           * 所以都按 400 回——那是请求点名的档带来的错误，用户要能一眼看见。
+           *
+           * 代价如实记：没被选中的 server 仍会被连上（装配是进程级一份），这里只保证**模型看不见**
+           * 它们的工具；按档不连要动装配缓存与 close 收口，等有消费方再改。
+           */
+          let 本轮工具面: readonly Tool[] = allTools
+          if (档 !== undefined) {
+            try {
+              const 已声明server = (parseMcpServersEnv(配置env)?.servers ?? [])
+                .map((s) => s.serverName)
+                .filter((n): n is string => typeof n === 'string' && n !== '')
+              本轮工具面 = narrowTools(档, narrowMcpTools(档, allTools, 已声明server))
+            } catch (error) {
+              return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
+            }
+          }
+          const { model: 会话model } = await deps.modelFor(logFile)
+          // 档声明了模型 ⇒ **压过会话模型**：那个模型是这个 agent 的固有属性（分类用便宜模型、
+          // 分析用强模型），不是会话偏好。没声明 ⇒ 会话模型（`/session-model` 照旧生效）。
+          const chosenModel = 档?.model ?? 会话model
           // 当前连接（`applyActive` 会整条换掉它）：取一次，别在同一个表达式里读三遍（那是两个时刻的快照）
           const 本连接 = deps.llm()
           /**
@@ -281,7 +334,11 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             llm: chosenModel === 本轮连接.model ? 本轮连接 : 本轮连接.withModel(chosenModel),
             signal: abort.signal, // 可中断（G1）：网页上的「停止」走这条
             decision,
-            tools: allTools,
+            tools: 本轮工具面,
+            // 档的白名单**再往下收一层**（`spec/agent-profiles.md`）：工厂工具（subagent/workflow/goal/
+            // skill/team）由 runner 按开关内部注册，上面那个 `本轮工具面` 收不到它们——只做上面那层，
+            // 「这个 agent 只能读文件」的档仍然拿得到派子代理与改文件的手段。
+            ...(档?.tools !== undefined ? { toolAllowlist: 档.tools } : {}),
             // R15：技能接口（此前服务端**一个都不传** ⇒ HTTP 会话里技能工具压根不注册）
             ...(runSkills === undefined ? {} : { skills: runSkills }),
             budget: { maxTurns: deps.opts.maxTurns ?? DEFAULT_SESSION_BUDGET.maxTurns },
@@ -301,9 +358,12 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             requireGoalCompletion: goalModeFromEnv(配置env) || normalizeGoalMode((await loadSettings(globalSettingsFile(deps.configDir()))).values[SETTING_UI_GOAL_MODE]) === 'on',
             enableSubagent: true,
             // R9：**具名角色**（spec/subagent-roles.md）——产品声明它的角色（persona + 工具白名单 +
-            // 可选 model），模型只能按名选。不声明 ⇒ 零改动（模型仍可自己填 `tools` 子集）。
+            // 可选 model），模型只能按名选。**档声明了 `subagents` 就用档的**（档是更具体的那层装配），
+            // 否则用进程级的 `opts.subagentRoles`。不声明 ⇒ 零改动（模型仍可自己填 `tools` 子集）。
             // 白名单里的名字必须在装配目录（工具集）里存在，否则**这一轮装配就抛**（fail loud）。
-            ...(deps.opts.subagentRoles !== undefined ? { subagentRoles: deps.opts.subagentRoles } : {}),
+            ...(档子代理.length > 0
+              ? { subagentRoles: 档子代理 }
+              : deps.opts.subagentRoles !== undefined ? { subagentRoles: deps.opts.subagentRoles } : {}),
             enableWorkflow: true,
             // Agent Teams（第 7 刀：引擎在 @daluo/team，经注入面装配）。服务回调对齐旧 onTeamService：
             // Root 建服务时 set 一次（peer 复用注入实例不回调）——/team 的「运行中」只能来自它。
@@ -326,7 +386,9 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             // 与上游同款（它按 agent 注册一次常驻），且**每次请求完全相同** ⇒ 对提示词缓存友好。
             // 为什么不按「检测到 @ 才加」：那要在服务端再写一份提及语法，与客户端那套（光标语法）
             // 必然漂移——两条不同的活（服务端只需知道「有没有像提及的东西」）不值得合成一份四不像。
-            extraSystem: REFERENCE_PROMPT,
+            // 档的正文（`spec/agent-profiles.md`）**在前**：它是这个 agent 的职责与纪律，
+            // REFERENCE_PROMPT 是普适的 `@` 用法指引——先立身份再讲语法。
+            extraSystem: 档?.prompt ? `${档.prompt}\n\n${REFERENCE_PROMPT}` : REFERENCE_PROMPT,
             // 审批/提问通道（spec/ask-channel.md 决策 3）：**缺省接管**——问题落成事件（UI 经 /events 可见）
             // + 进程内等待者，`/answer` 应答即放行。`deps.opts.askUser/askQuestion` 显式传入则覆盖（显式优先）。
             // 用「当前通道」间接引用：通道要挂在 run 内部建的 EventLog 上（单写者），而它在 run 开始后才存在。

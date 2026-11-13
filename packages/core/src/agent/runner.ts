@@ -69,7 +69,7 @@ import { createTurnHeartbeat, type TurnHeartbeatConfig } from './turn-heartbeat.
 import { RepeatCallTracker, describeRepeatStop, type RepeatStop } from './repeat-reminder.ts'
 import { countRepoFiles, shouldAutoPlan } from './auto-plan.ts'
 import { formatGitStatus, readGitFacts } from '../git/facts.ts'
-import { BASH, DECLARE_UNVERIFIABLE, EDIT, EXIT_PLAN_MODE, MULTIEDIT, VERIFY_WORK, WRITE_FILE } from './tools/names.ts'
+import { BASH, DECLARE_UNVERIFIABLE, EDIT, EXIT_PLAN_MODE, GOAL, MULTIEDIT, VERIFY_WORK, WRITE_FILE } from './tools/names.ts'
 import { buildVerifierPrompt, createVerifyWorkTool } from './tools/verify.ts'
 import { createDeclareUnverifiableTool } from './tools/declare-unverifiable.ts'
 import { SUBAGENTS_DIR } from './async-agent.ts'
@@ -172,6 +172,13 @@ export interface RunInput {
    * 白名单里的名字必须在 `tools`（装配目录）里真的存在，否则**装配期抛**（不静默少给一个工具）。
    */
   subagentRoles?: readonly import('./tools/subagent.ts').SubagentRole[]
+  /**
+   * **全量工具白名单**（`spec/agent-profiles.md`）：给了名单 ⇒ 模型面、派发面、完成门都只看名单里的。
+   * 与 `tools`（装配目录）的分工：`tools` 决定「注册什么」，这里决定「**已注册的也挡掉**」——
+   * 工厂工具（subagent / workflow / goal …）由 runner 内部按开关注册，装配方在 `tools` 里收窄不到。
+   * 缺省 `undefined` = 不过滤（改动前行为逐字不变）。
+   */
+  toolAllowlist?: readonly string[]
   /**
    * 装配 workflow 工具（spec/workflow.md）：声明式 DAG 编排。默认 false——
    * 子代理 run（workflow 内部 node 发起）不设此位 → 子代理无 workflow 工具 → 单层防递归（同 subagent 防线）。
@@ -630,11 +637,22 @@ export class AgentRunner {
      * - **验证核验**（`verifyGate`）：改过非文档文件就要有成功通过的验证命令；缺省开、与目标模式解耦。
      *   这条与 goal 无关（它判的是"改动有没有被证明"，不是"有没有表态"），关掉目标模式不该把它一起关掉。
      */
-    const goalMode = input.requireGoalCompletion === true
+    /**
+     * **全量工具白名单**（`spec/agent-profiles.md`）：给了名单 ⇒ 模型面、派发面、完成门都只看名单里的。
+     * 必须在**这一层**而不是让装配方只收窄 `input.tools`：工厂工具（subagent / workflow / goal / skill /
+     * team …）是本函数按开关随后注册的，装配方看不见它们 —— 只在上游收窄，「这个 agent 只能读」的档
+     * 仍然拿得到派子代理、改文件的手段，而那是安全面。
+     */
+    const 允许集 = input.toolAllowlist === undefined ? undefined : new Set(input.toolAllowlist)
+    const 可见 = (name: string): boolean => 允许集 === undefined || 允许集.has(name)
+    // 档没给 goal 工具 ⇒ 不要求表态（同下方 verifyTool 的「不能要求 harness 提供不了的手段」）
+    const goalMode = input.requireGoalCompletion === true && 可见(GOAL)
     const verifyGate = input.requireVerifiedCompletion !== false
     const completionGate = goalMode || verifyGate
 
     const registry = new ToolRegistry()
+    // 过滤装在注册**之前**：谓词作用于 `list()`/`get()`，随后注册的工厂工具一并受约束
+    if (允许集 !== undefined) registry.restrict((t) => 允许集.has(t.name))
     registry.registerMany(input.tools ?? [])
     // `task_list`（唯一查询入口）的来源：bash 始终可用；子代理/成员随后按开关补上
     // （成员源在团队分支里拿到 service 后回填——见下方 enabledTeam 分支）。
@@ -1026,7 +1044,8 @@ export class AgentRunner {
           // 「跑过一条看起来是测试的命令」。**只在工具真注册（enableSubagent）时才要求**——
           // 不能要求 harness 提供不了的手段（缺工具的开着门只会把人拦死在门口）。
           // 缺省开；requireIndependentVerification:false 关。
-          ...(input.enableSubagent && input.requireIndependentVerification !== false
+          // 同一条「不能要求 harness 提供不了的手段」：档的白名单把 verify_work 挡掉时不要求独立验证。
+          ...(input.enableSubagent && input.requireIndependentVerification !== false && 可见(VERIFY_WORK)
             ? { verifyTool: VERIFY_WORK, requireIndependent: true }
             : {}),
           // 结构化豁免通道：自述「未验证」时，harness 只认 declare_unverifiable 登记的声明

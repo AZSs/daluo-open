@@ -154,15 +154,26 @@ function scalarOf(fm: Record<string, FrontmatterValue>, key: string): string | u
   return typeof v === 'string' ? v : undefined
 }
 
+/**
+ * **拆 frontmatter 与正文**（`---\n...\n---`）——技能与 agent 装配档（`agent/profile.ts`）共用同一份。
+ * 单独导出是因为档文件要的是「正文字段」而不只是 name/description：解析器只该有一份
+ * （两份就必然在「块标量算不算正文」「尾随空行怎么算」这类细节上漂）。
+ */
+export function splitFrontmatter(content: string): { data: Record<string, FrontmatterValue>; body: string } {
+  const m = FRONTMATTER_RE.exec(content)
+  return {
+    data: m?.[1] !== undefined ? parseFrontmatter(m[1]) : {},
+    body: (m ? content.slice(m[0].length) : content).trim(),
+  }
+}
+
 /** 解析 SKILL.md 内容 → name/description/body + frontmatter 原样（R17）。全空 → undefined。 */
 export function parseSkillMd(
   content: string,
   dirName: string,
 ): { name: string; description: string; body: string; metadata: Record<string, FrontmatterValue> } | undefined {
   if (!content.trim()) return undefined
-  const m = FRONTMATTER_RE.exec(content)
-  const fm = m?.[1] !== undefined ? parseFrontmatter(m[1]) : {}
-  const body = (m ? content.slice(m[0].length) : content).trim()
+  const { data: fm, body } = splitFrontmatter(content)
   if (!body && Object.keys(fm).length === 0) return undefined
   const name = scalarOf(fm, 'name')?.trim() || dirName
   // description 回退链：frontmatter → 正文首行 → name（保证 listing 有条目，不因小疏漏丢技能）
