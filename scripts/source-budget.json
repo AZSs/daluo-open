@@ -2,7 +2,7 @@
   "redline": 800,
   "files": {
     "packages/server/src/server.ts": 750,
-    "packages/core/src/agent/runner.ts": 1304,
+    "packages/core/src/agent/runner.ts": 1297,
     "packages/core/src/session/event/schema.ts": 1085,
     "packages/core/src/session/storage/jsonl.ts": 806,
     "packages/plugin-boot-animation/src/client/boot-screen.js": 1072,
@@ -653,6 +653,13 @@
       "from": 808,
       "to": 800,
       "reason": "下调（**治本**，不是入账）：给技能装配加 `DALUO_SKILL_USER` 门时文件涨到 814（超 ceiling 6 行）。按账本里那条既有治本路径的触发条件（「下次再往 cli-shared 加装配段」）执行——把整段技能装配搬去 `cli/src/skill-assembly.ts`（R15 的根顺序 + 用户级根门，注释一并搬走），cli-shared 只剩一行调用，净 800。"
+    },
+    {
+      "date": "2026-11-13",
+      "file": "packages/core/src/agent/runner.ts",
+      "from": 1304,
+      "to": 1297,
+      "reason": "下调（**治本**，不是入账）：给 agent 档加技能面白名单（`skills`）时文件涨到 1324（超 ceiling 20 行）。正好命中上一条 notes 自己写的触发条件（「下次再往 runner 加工具面收窄相关逻辑」⇒ 抽 `agent/tool-allowlist.ts`），一并做两处搬运：①白名单判定（允许集 + 可见谓词 + goal/verify/完成门联动）搬去 `agent/tool-allowlist.ts` 的纯函数 `工具面闸门`；②技能面装配（发现 + 白名单过滤 + 造工具 + listing）搬去 `agent/tools/skill.ts` 的 `装配技能面`。runner 只剩两处调用，1324 → 1297。"
     }
   ]
 }

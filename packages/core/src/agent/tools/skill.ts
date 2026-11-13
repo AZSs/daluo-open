@@ -60,22 +60,67 @@ export function renderSkillListing(candidates: readonly SkillCandidate[]): strin
   return 截到(取)
 }
 
+/**
+ * **本次 run 的技能面**（发现 + 档白名单过滤 + 造工具），三个出口同源于这一份。
+ *
+ * 为什么整段搬到这里而不是留在 `runner.ts`：那个文件贴着源码预算上限，而这段是「技能面」自己的
+ * 装配逻辑，跟工具定义天然同处；`runner` 只留三行接线。
+ *
+ * **`[]` 与省略必须分开**：`[]` ⇒ 过滤成空 ⇒ 不造工具（这个档没有技能面，listing 也不注入）；
+ * 省略 ⇒ 全量（逐字同改动前）。写 `allowlist?.length > 0 ? filter : 全量` 就把两者抹平了，
+ * 而那正是「`mcp: []` 被当成没声明」那个坑的翻版。
+ *
+ * 「点名了发现不到的技能」**不在这里抛**：校验在装配方（chat-routes 换 400）。run 内抛的时候
+ * SSE 头可能已经发出，用户只看得到一条 failed run 加断流。
+ */
+export async function 装配技能面(
+  skills: SkillRegistry | undefined,
+  cwd: string,
+  allowlist: readonly string[] | undefined,
+): Promise<{ candidates: readonly SkillCandidate[]; tool?: Tool; listing?: string }> {
+  if (skills === undefined) return { candidates: [] }
+  const 全部 = await skills.list({ cwd })
+  const candidates = allowlist === undefined ? 全部 : 全部.filter((c) => allowlist.includes(c.name))
+  const listing = renderSkillListing(candidates)
+  if (candidates.length === 0 || listing === undefined) return { candidates }
+  return {
+    candidates,
+    listing,
+    tool: createSkillTool({
+      registry: skills,
+      cwd,
+      ...(allowlist === undefined ? {} : { allowed: candidates.map((c) => c.name) }),
+    }),
+  }
+}
+
 export interface SkillToolOptions {
   /** 技能注册表（唯一依赖——来源对工具透明）。 */
   registry: SkillRegistry
   /** 当前查询上下文（传给 registry.get）。 */
   cwd: string
+  /**
+   * **这个 agent 可见的技能名**（`spec/agent-profiles.md` 的 `skills` 白名单）。
+   *
+   * 给了一切以它为准：description 只列它、run 只加载它。缺省 = 全量（逐字同改动前）。
+   *
+   * 为什么要在这里再挡一次（而不是只过滤 listing）：技能面有**三个**出口——listing、
+   * 工具 description、`run` 里的 `registry.get`。只收 listing 会得到「显示面变了、行为没变」：
+   * 模型从 description 或历史里知道名字，照样能加载那个「不该存在」的技能。
+   */
+  allowed?: readonly string[]
 }
 
 export function createSkillTool(opts: SkillToolOptions): Tool {
-  const names = opts.registry.names()
+  const names = opts.allowed ?? opts.registry.names()
+  const 可用清单 = (): string => (names.length > 0 ? names.join(', ') : '无')
   return {
     name: SKILL,
     readOnly: true, // 只读：加载技能正文到上下文，无外部世界副作用
     capability: 'skill', // 装配行为指引（SKILL_PROMPT）
     description:
       '加载并执行一个技能（skill）——技能是预写的领域指令集，加载后按其中步骤行事。' +
-      (names.length > 0 ? `可用技能：${names.join(', ')}。` : '当前无可用技能。') +
+      (names.length > 0 ? `可用技能：${可用清单()}。` : '当前无可用技能。') +
       '仅当任务与某技能描述匹配时调用；不要猜测技能名。',
     parameters: {
       type: 'object',
@@ -88,12 +133,18 @@ export function createSkillTool(opts: SkillToolOptions): Tool {
     async run(input) {
       const name = typeof input.name === 'string' ? input.name.trim() : ''
       if (!name) return { kind: 'error', message: 'skill: 缺 name' }
-      const def = await opts.registry.get(name, { cwd: opts.cwd })
-      if (!def) {
-        const known = opts.registry.names()
+      // 名单外：**不抛**（工具错误走 kind: 'error'），但要说清「这个 agent 没有它」而不是「不存在」
+      if (opts.allowed !== undefined && !opts.allowed.includes(name)) {
         return {
           kind: 'error',
-          message: `skill: 未知技能 '${name}'（可用：${known.length > 0 ? known.join(', ') : '无'}）`,
+          message: `skill: 技能 '${name}' 不在这个 agent 的可用技能里（可用：${可用清单()}）`,
+        }
+      }
+      const def = await opts.registry.get(name, { cwd: opts.cwd })
+      if (!def) {
+        return {
+          kind: 'error',
+          message: `skill: 未知技能 '${name}'（可用：${可用清单()}）`,
         }
       }
       // base dir 头：让模型能按相对路径 Read 技能目录里的脚本/模板（对齐 claudecode）

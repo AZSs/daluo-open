@@ -29,6 +29,7 @@ import {
   labelsOf,
   loadAgentProfile,
   narrowMcpTools,
+  narrowSkills,
   narrowTools,
   normalizeGoalMode,
   parseMcpServersEnv,
@@ -56,6 +57,7 @@ import {
   SUBAGENT,
   SUBAGENT_SEND,
   SUBAGENT_STOP,
+  SKILL,
   type AskChannel,
   type DiagnosticsProbeFn,
   type SessionGrants,
@@ -311,13 +313,22 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
            */
           let 本轮工具面: readonly Tool[] = allTools
           /**
-           * 档**可以点名**但不在装配目录里的工具：子代理那一组由 runner 按 `enableSubagent` 内部注册。
+           * 档**可以点名**但不在装配目录里的工具：子代理那一组与 `skill` 由 runner 按开关内部注册。
            *
-           * **只在真有角色时放行**（档声明的或继承来的）：没角色的「只读档」若能看见 `subagent`，
-           * 模型照样能派一个子代理去跑 bash —— 白名单就形同虚设。角色为空 ⇒ 这一组不给。
+           * **子代理三个只在真有角色时放行**（档声明的或继承来的）：没角色的「只读档」若能看见
+           * `subagent`，模型照样能派一个子代理去跑 bash —— 白名单就形同虚设。角色为空 ⇒ 这一组不给。
+           *
+           * **`skill` 只在档真的点了技能时放行**（`skills` 非空）：`tools` 白名单会挡掉一切不在里面的
+           * 工具（`toolAllowlist`），而 skill 是 runner 内部注册的工厂工具——档写了 `skills: [a]` 却
+           * 把 `tools` 收窄到 `[read_file]` 时，最自然的读法是「工具面就这些 + 技能面就 a」，
+           * 结果会是**技能工具被挡掉、`skills` 白名单静默作废**。`skills: []` 或省略 ⇒ 不放行
+           * （那正是「这个档没有技能面」与「沿用既有行为」）。
            */
           const 最终角色 = 档?.subagents !== undefined ? 档子代理 : deps.opts.subagentRoles ?? []
-          const 档可提名 = 最终角色.length > 0 ? [SUBAGENT, SUBAGENT_SEND, SUBAGENT_STOP] : []
+          const 档可提名 = [
+            ...(最终角色.length > 0 ? [SUBAGENT, SUBAGENT_SEND, SUBAGENT_STOP] : []),
+            ...((档?.skills?.length ?? 0) > 0 ? [SKILL] : []),
+          ]
           if (档 !== undefined) {
             try {
               const 已声明server = (parseMcpServersEnv(配置env)?.servers ?? [])
@@ -327,6 +338,30 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             } catch (error) {
               return 档错误(error)
 
+            }
+            /**
+             * **档的技能白名单**（`skills`）在这里校验，不留给 runner：
+             *
+             * runner 里 `skillCandidates` 是 run 内**异步发现**的，那时 SSE 头可能已经发出——在那边抛
+             * 出来，用户只会看到一条 failed run 加断流，看不出「档里写错了一个技能名」。校验放这里，
+             * 与工具白名单 / MCP 子集**同一条纪律**：400、零 LLM 调用、消息带可用清单。
+             *
+             * 代价：档声明了 `skills` 时多一次 `list()`（读根下目录 + 每个 SKILL.md 的 frontmatter），
+             * 而 runner 开跑时还会自己 list 一次。相对一次 LLM 调用可忽略，而且这样档的错误码只有一处
+             * 来源；缺省不声明 `skills` 的档一次扫描都不多。
+             */
+            if (档.skills !== undefined) {
+              if (runSkills === undefined) {
+                return 档错误(new Error(
+                  `agent 档 ${档.name} 声明了 skills，但这个服务没有配置任何技能来源（skillRoots / skills）` +
+                  `—— 要按档收窄技能面，先让技能可被发现`,
+                ))
+              }
+              try {
+                narrowSkills(档, await runSkills.list({ cwd: deps.root() }))
+              } catch (error) {
+                return 档错误(error)
+              }
             }
           }
           const { model: 会话model, source: 模型来源 } = await deps.modelFor(logFile)
@@ -388,6 +423,9 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             ...(档?.tools !== undefined ? { toolAllowlist: [...档.tools, ...档可提名] } : {}),
             // R15：技能接口（此前服务端**一个都不传** ⇒ HTTP 会话里技能工具压根不注册）
             ...(runSkills === undefined ? {} : { skills: runSkills }),
+            // 档的技能白名单（`spec/agent-profiles.md`）：上面已用 `narrowSkills` 校验过（写错 ⇒ 400），
+            // 这里只把名单交给 runner 做**过滤**——listing / 工具 description / 加载面三处同源。
+            ...(档?.skills !== undefined ? { skillAllowlist: 档.skills } : {}),
             budget: { maxTurns: deps.opts.maxTurns ?? DEFAULT_SESSION_BUDGET.maxTurns },
             planMode: deps.opts.planMode ?? 'auto',
             // 续跑一致性告知（G3-19）：本版本不认识的条目被跳过时出声。服务端没有终端通知位，

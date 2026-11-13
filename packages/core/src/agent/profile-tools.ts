@@ -11,6 +11,38 @@
  */
 import type { AgentProfile } from './profile.ts'
 import type { Tool } from './tool.ts'
+import type { SkillCandidate } from '../skill/provider.ts'
+
+/**
+ * 按档收窄**技能发现面**（`skills` 声明）。三态：省略 ⇒ 原样；`[]` ⇒ 空（skill 工具不注册、
+ * listing 不注入）；数组 ⇒ 只留这几个。
+ *
+ * 点名了本次**发现不到**的技能 ⇒ **抛**，与 `narrowTools` / `narrowMcpTools` 同一条纪律。
+ * 这里要专门把两种成因说出来，因为它们表现一样、修法完全不同：
+ * ①名字写错（拼错/改名）；②**该技能的根这次没读**——`DALUO_SKILL_USER=0` 摘掉了用户级根，
+ * 或 `DALUO_SKILL_ROOTS` 没配上那个目录。静默取交集会让这两种都变成「这个档少给了几个技能」，
+ * 而那种缺陷没有任何观测面（模型只是不知道那个技能存在）。
+ *
+ * **只做选择，不重装配**：registry 仍全量发现、根不变、provider 不变——与 `mcp: []` 完全同构。
+ */
+export function narrowSkills(
+  profile: AgentProfile,
+  candidates: readonly SkillCandidate[],
+): readonly SkillCandidate[] {
+  if (profile.skills === undefined) return candidates
+  const 有 = new Set(candidates.map((c) => c.name))
+  const 缺 = profile.skills.filter((n) => !有.has(n))
+  if (缺.length > 0) {
+    const 可用 = [...有].sort()
+    throw new Error(
+      `agent 档 ${profile.name} 的 skills 里有本次发现不到的技能：${缺.join('、')}（发现到：${
+        可用.length > 0 ? 可用.join('、') : '无 —— 这个服务没有配置任何技能根'
+      }）—— 要么名字写错，要么那个技能的根这次没读（DALUO_SKILL_USER=0 会摘掉用户级根）`,
+    )
+  }
+  const 要 = new Set(profile.skills)
+  return candidates.filter((c) => 要.has(c.name))
+}
 
 /**
  * 按档收窄工具面。白名单里有装配目录里没有的名字 ⇒ **抛**（与 `resolveSubagentRoles` 同一条纪律：

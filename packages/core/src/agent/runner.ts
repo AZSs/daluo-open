@@ -12,6 +12,7 @@ import { TokenEstimator } from '../session/token-estimator.ts'
 import { peerLogFileIn, seatLogFileIn } from '../session/team-paths.ts'
 import { 当前工作目录 } from '../session/working-directory.ts'
 import { 取会话文件态 } from './file-gate.ts'
+import { 工具面闸门 } from './tool-allowlist.ts'
 import { measureSync } from '../perf/slow.ts'
 import type { ProjectDocs } from './project-docs.ts'
 import { randomUUID } from 'node:crypto'
@@ -56,7 +57,7 @@ import { createEnterPlanModeTool, createExitPlanModeTool } from './tools/plan.ts
 import { createGoalTool } from './tools/goal.ts'
 import { createWorkingDirectoryTool } from './tools/working-directory.ts'
 import { createAskUserQuestionTool, type AskQuestion } from './tools/ask-user-question.ts'
-import { createSkillTool, renderSkillListing } from './tools/skill.ts'
+import { 装配技能面 } from './tools/skill.ts'
 import type { SkillRegistry } from '../skill/registry.ts'
 import { ToolRegistry } from './tool-registry.ts'
 import { MAX_AUTO_MEMORY_TURN_FACTS, type RecalledFact } from './context-block.ts'
@@ -69,7 +70,7 @@ import { createTurnHeartbeat, type TurnHeartbeatConfig } from './turn-heartbeat.
 import { RepeatCallTracker, describeRepeatStop, type RepeatStop } from './repeat-reminder.ts'
 import { countRepoFiles, shouldAutoPlan } from './auto-plan.ts'
 import { formatGitStatus, readGitFacts } from '../git/facts.ts'
-import { BASH, DECLARE_UNVERIFIABLE, EDIT, EXIT_PLAN_MODE, GOAL, MULTIEDIT, VERIFY_WORK, WRITE_FILE } from './tools/names.ts'
+import { BASH, DECLARE_UNVERIFIABLE, EDIT, EXIT_PLAN_MODE, MULTIEDIT, VERIFY_WORK, WRITE_FILE } from './tools/names.ts'
 import { buildVerifierPrompt, createVerifyWorkTool } from './tools/verify.ts'
 import { createDeclareUnverifiableTool } from './tools/declare-unverifiable.ts'
 import { SUBAGENTS_DIR } from './async-agent.ts'
@@ -349,6 +350,15 @@ export interface RunInput {
    * 缺省不装配 skill 工具（无注册表 = 模型看不到，免空转）。来源对 runner 透明（分层）。
    */
   skills?: SkillRegistry
+  /**
+   * **本次 run 可见的技能名**（`spec/agent-profiles.md` 的档 `skills`）：给了就只留这几个
+   * （`[]` ⇒ 一个不留 ⇒ skill 工具不注册、listing 不注入）。缺省 = 全量（逐字同改动前）。
+   *
+   * 校验（「点名了发现不到的技能」抛）在**装配方**做（`narrowSkills`，chat-routes 拿它换 400）：
+   * 这里是 run 内，抛出去 SSE 头可能已经发出了，用户只会看到一条 failed run。所以这里的职责是
+   * **过滤**——三个出口（listing / 工具 description / 加载面）都从过滤后的这一份派生。
+   */
+  skillAllowlist?: readonly string[]
   /** 外部取消信号（子代理 stop 真 abort——spec/async-subagent.md）：request step 的 LLM 调用 abort。 */
   signal?: AbortSignal
   /**
@@ -629,26 +639,11 @@ export class AgentRunner {
     // scheduler：request → (tool-dispatch → request)* → end（tool 循环=游标回归，受 MAX_STEPS 护栏）
     // 工具注册表（spec/tool-registry.md）：主层 register input.tools + 工厂工具。
     /**
-     * 显式完成契约（spec/a2-plan-goal.md 演进，2026-09-16 改判）：拆成**两条独立的**，
-     * 因为它们的性质不同（上游实读：codex 的 goal 只在"明确要求"时才有、dsh 的续跑只在 goal armed 时才有）：
-     *
-     * - **目标模式**（`goalMode`）：有活跃目标就必须显式表态；**用户显式开启**，缺省关。
-     *   关掉时连 `goal` 工具都不注册（它的行为指引随工具一起下线）——普通问答与只读探查不再被套目标语义。
-     * - **验证核验**（`verifyGate`）：改过非文档文件就要有成功通过的验证命令；缺省开、与目标模式解耦。
-     *   这条与 goal 无关（它判的是"改动有没有被证明"，不是"有没有表态"），关掉目标模式不该把它一起关掉。
+     * 两条显式完成契约的性质不同（上游实读：codex 的 goal 只在"明确要求"时才有、dsh 的续跑只在 goal
+     * armed 时才有）：**目标模式**用户显式开启、缺省关；**验证核验**判「改动有没有被证明」、缺省开，
+     * 两条解耦（关掉目标模式不该把验证一起关掉）。白名单与这两处联动见 `tool-allowlist.ts`。
      */
-    /**
-     * **全量工具白名单**（`spec/agent-profiles.md`）：给了名单 ⇒ 模型面、派发面、完成门都只看名单里的。
-     * 必须在**这一层**而不是让装配方只收窄 `input.tools`：工厂工具（subagent / workflow / goal / skill /
-     * team …）是本函数按开关随后注册的，装配方看不见它们 —— 只在上游收窄，「这个 agent 只能读」的档
-     * 仍然拿得到派子代理、改文件的手段，而那是安全面。
-     */
-    const 允许集 = input.toolAllowlist === undefined ? undefined : new Set(input.toolAllowlist)
-    const 可见 = (name: string): boolean => 允许集 === undefined || 允许集.has(name)
-    // 档没给 goal 工具 ⇒ 不要求表态（同下方 verifyTool 的「不能要求 harness 提供不了的手段」）
-    const goalMode = input.requireGoalCompletion === true && 可见(GOAL)
-    const verifyGate = input.requireVerifiedCompletion !== false
-    const completionGate = goalMode || verifyGate
+    const { 允许集, 可见, goalMode, verifyGate, completionGate } = 工具面闸门(input)
 
     const registry = new ToolRegistry()
     // 过滤装在注册**之前**：谓词作用于 `list()`/`get()`，随后注册的工厂工具一并受约束
@@ -968,12 +963,10 @@ export class AgentRunner {
       // 结构类型钉住（与 @daluo/team 的同名方法结构兼容）。
       taskSources.members = input.teamAssembly.service as { listBackgroundMembers(): { name: string; status: 'running' | 'completed' | 'failed' | 'interrupted'; reply?: string }[] }
     }
-    // skill 工具（spec/skill.md）：有候选才装配（无技能 = 模型看不到，免空转）。
-    // 只依赖 registry，来源（文件系统/远程/MCP）对 runner 透明。
-    const skillCandidates = input.skills ? await input.skills.list({ cwd: input.env?.cwd ?? process.cwd() }) : []
-    if (input.skills && skillCandidates.length > 0) {
-      registry.register(createSkillTool({ registry: input.skills, cwd: input.env?.cwd ?? process.cwd() }))
-    }
+    // skill 工具（spec/skill.md）：发现 + 档白名单（`skillAllowlist`）+ 造工具都在 `装配技能面`——
+    // listing / description / 加载面同源于过滤后的那一份（只收 listing 是假绿）。
+    const 技能面 = await 装配技能面(input.skills, input.env?.cwd ?? process.cwd(), input.skillAllowlist)
+    if (技能面.tool !== undefined) registry.register(技能面.tool)
     // **异步任务的唯一查询入口**（spec/tool-registry.md「归一查询」，2026-09-13）：归一掉
     // 原先的 task_output / subagent_query / member_result 三个查询工具。按**可用来源**装配
     // （bash 始终可用；子代理/成员随特性开关），避免「注册了却查不到任何任务」的死工具。
@@ -1152,7 +1145,7 @@ export class AgentRunner {
       ...(input.onToolCall ? { onToolCall: input.onToolCall } : {}),
       ...(input.onToolResult ? { onToolResult: input.onToolResult } : {}),
       // 技能目录（阶段一）：listing 走动态 context 块（不进静态 system）
-      ...(skillCandidates.length > 0 ? { skillListing: renderSkillListing(skillCandidates) } : {}),
+      ...(技能面.listing !== undefined ? { skillListing: 技能面.listing } : {}),
       // `--plan`（只要计划）：exit_plan_mode 结束**整个 run**；否则只结束计划阶段、继续实现
       ...(input.planOnly ? { planOnly: true } : {}),
       // 重复工具调用提醒（spec/repeat-reminder，对齐 dsh）：每 run 新 tracker（用户介入即新 run → 链重置）

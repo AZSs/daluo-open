@@ -92,7 +92,7 @@ export type { ResolvedSubagentRole, SubagentRole } from './agent/tools/subagent.
 // Agent 装配档（spec/agent-profiles.md）：机制在 core（扫描/校验/收窄），档的内容由项目提供
 export { listAgentProfileNames, loadAgentProfile, loadAgentProfiles, MAX_AGENT_PROFILE_BYTES, parseAgentProfile, profileSubagentRoles, resolveAgentProfile } from './agent/profile.ts'
 export type { AgentProfile } from './agent/profile.ts'
-export { narrowMcpTools, narrowTools } from './agent/profile-tools.ts'
+export { narrowMcpTools, narrowSkills, narrowTools } from './agent/profile-tools.ts'
 // 档目录与「用户级要不要读」（spec/agent-profiles.md）：一处判定，装配点不许各写一遍
 export { agentProfileRoots, 用户级档目录开着, 用户级档目录旋钮 } from './agent/profile-roots.ts'
 export type { AgentProfileRoot } from './agent/profile-roots.ts'

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { buildContextBlock } from '../../src/agent/context-block.ts'
-import { createSkillTool, MAX_SKILL_LISTING_CHARS, renderSkillListing, SKILL_TOOL_NAME } from '../../src/agent/tools/skill.ts'
+import { 装配技能面, createSkillTool, MAX_SKILL_LISTING_CHARS, renderSkillListing, SKILL_TOOL_NAME } from '../../src/agent/tools/skill.ts'
 import { SkillRegistry } from '../../src/skill/registry.ts'
 import { FileSystemSkillProvider } from '../../src/skill/fs-provider.ts'
 import type { SkillCandidate } from '../../src/skill/provider.ts'
@@ -35,6 +35,21 @@ async function registryWith(cwd: string, name: string, content: string): Promise
 
 function candidate(name: string, description: string): SkillCandidate {
   return { name, description, provider: 'p', source: 's' }
+}
+
+/** 一个根下建多个技能（正文里带各自的名字，判据据此区分加载到的是哪一个）。 */
+async function registryWithMany(cwd: string, ...names: string[]): Promise<SkillRegistry> {
+  for (const name of names) {
+    await mkdir(join(cwd, '.daluo', 'skills', name), { recursive: true })
+    await writeFile(
+      join(cwd, '.daluo', 'skills', name, 'SKILL.md'),
+      `---\nname: ${name}\ndescription: ${name} 的描述\n---\n${name} 的正文\n`,
+    )
+  }
+  const reg = new SkillRegistry({ warn: () => undefined })
+  reg.registerProvider(new FileSystemSkillProvider({ cwd, configHome: join(cwd, 'nope'), home: join(cwd, 'nohome') }))
+  await reg.list({ cwd })
+  return reg
 }
 
 describe('renderSkillListing（阶段一）', () => {
@@ -79,6 +94,33 @@ describe('renderSkillListing（阶段一）', () => {
     const 块 = buildContextBlock([{ kind: 'skill', text }])!
     expect(块).not.toContain('附加上下文已截断')
     expect(块).toContain('sk-10')
+  })
+})
+
+describe('装配技能面（发现 + 档白名单 + 造工具，三个出口同源）', () => {
+  it('★ 三态：省略 ⇒ 全量且工具在；`[]` ⇒ 一条候选都没有、**不造工具**；数组 ⇒ 只留名单内', async () => {
+    const cwd = await tempDir()
+    const reg = await registryWithMany(cwd, 'a', 'b')
+
+    const 省略 = await 装配技能面(reg, cwd, undefined)
+    expect(省略.candidates.map((c) => c.name), '省略 = 全量').toEqual(['a', 'b'])
+    expect(省略.tool, '有候选 ⇒ 工具在').toBeDefined()
+    expect(省略.listing).toContain('- a:')
+
+    // `[]` 与省略必须分开：写成 `allowlist?.length > 0 ? filter : 全量` 就把两者抹平了
+    const 清空 = await 装配技能面(reg, cwd, [])
+    expect(清空.candidates, '`[]` = 这个档没有技能面').toEqual([])
+    expect(清空.tool, '`[]` ⇒ 不注册工具（模型看不到入口）').toBeUndefined()
+    expect(清空.listing, 'listing 也不注入').toBeUndefined()
+
+    const 收窄 = await 装配技能面(reg, cwd, ['b'])
+    expect(收窄.candidates.map((c) => c.name)).toEqual(['b'])
+    expect(收窄.tool?.description, 'description 跟着收（同源于过滤后的候选）').toContain('可用技能：b。')
+    expect(收窄.listing, 'listing 跟着收').not.toContain('- a:')
+  })
+
+  it('没有注册表 ⇒ 空技能面（不抛；宿主没配技能就是没有技能）', async () => {
+    expect(await 装配技能面(undefined, process.cwd(), undefined)).toEqual({ candidates: [] })
   })
 })
 
@@ -132,5 +174,46 @@ describe('skill 工具（阶段二）', () => {
     const cwd = await tempDir()
     const reg = await registryWith(cwd, 'alpha', '---\nname: alpha\ndescription: a\n---\n正文')
     expect(createSkillTool({ registry: reg, cwd }).description).toContain('alpha')
+  })
+
+  /**
+   * 档的技能白名单（`spec/agent-profiles.md` 的 `allowed`）。
+   *
+   * 技能面有**三个**出口，只收第一个会得到「显示面变了、行为没变」的假绿：模型从 description
+   * 或历史里知道名字，照样 `registry.get` 得到正文。所以这里三条一起钉，且**每条都带阳性前提**
+   * （该在的那个真的在：不只看「没有幽灵」）。
+   */
+  it('★ allowed 收 description（只列名单内，且名单内的真在）；不给 allowed 时逐字同改动前', async () => {
+    const cwd = await tempDir()
+    const reg = await registryWithMany(cwd, 'keep', 'ghost')
+    // 阳性前提：不给 allowed 时两个都在（否则下面「ghost 不在」是空判据）
+    const 全量 = createSkillTool({ registry: reg, cwd }).description
+    expect(全量).toContain('keep')
+    expect(全量).toContain('ghost')
+    const 收窄 = createSkillTool({ registry: reg, cwd, allowed: ['keep'] }).description
+    expect(收窄, '名单内的要真在').toContain('可用技能：keep。')
+    expect(收窄, '名单外的不许出现在 description').not.toContain('ghost')
+  })
+
+  it('★ allowed 挡加载面：名单外 ⇒ error（不是 success），且「可用：」只列名单内', async () => {
+    const cwd = await tempDir()
+    const reg = await registryWithMany(cwd, 'keep', 'ghost')
+    const tool = createSkillTool({ registry: reg, cwd, allowed: ['keep'] })
+
+    // 阳性前提：名单内真的能加载（否则「名单外被拒」可能只是工具整体坏掉）
+    const 内 = await tool.run({ name: 'keep' })
+    expect(内.kind).toBe('success')
+    expect(String(内.kind === 'success' ? 内.output : '')).toContain('keep 的正文')
+
+    // registry 里**有** ghost（上一步 list 到了）——拒绝必须来自 allowed，不是「本来就没有」
+    expect(reg.names()).toContain('ghost')
+    const 外 = await tool.run({ name: 'ghost' })
+    expect(外.kind, '名单外不许加载成功').toBe('error')
+    const 消息 = String((外 as { message: string }).message)
+    expect(消息).toContain('不在这个 agent 的可用技能里')
+    // 「可用：」之后的清单只列名单内（消息前半句当然会出现被拒的那个名字，那是它在说"拒绝了谁"）
+    const 可用段 = 消息.slice(消息.indexOf('（可用：'))
+    expect(可用段).toContain('可用：keep')
+    expect(可用段, '「可用：」不许把名单外的名字列进去').not.toContain('ghost')
   })
 })
