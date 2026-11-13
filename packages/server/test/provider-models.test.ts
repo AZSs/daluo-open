@@ -265,7 +265,13 @@ describe('每模型窗口真的驱动压缩（本片最承重的一条）', () =
     expect(src, '按模型算预算').toMatch(/compactBudgetForModel\([^)]*chosenModel, (?:deps\.)?compact, [^,)]+\)/)
     // 且这个结果**真的喂给了 runner**（改前是那个装配期常量 compact）
     expect(src, '喂给 runner 的是按模型算出来的那份').toContain('compact: 本run预算,')
-    expect(src, '会话当前模型就在同一处解析（两行之内）').toMatch(/const \{ model: chosenModel \} = await (?:deps\.)?modelFor\(logFile\)[\s\S]{0,600}compactBudgetForModel/)
+    // 2026-11-13 再改一处：agent 装配档（`spec/agent-profiles.md`）的 `model` 要**压过**会话模型，
+    // 于是「取会话模型」与「定这一轮用哪个模型」拆成了两行。判据的意图没变，而且更紧：
+    // ①会话模型的来源仍是那一次 `modelFor`；②**这一轮真正用的模型**由它派生（档优先）；
+    // ③预算按「这一轮真正用的模型」算（`chosenModel` 就是那个最终值，不是会话模型本身）。
+    expect(src, '会话模型来自会话日志').toMatch(/const \{ model: 会话model \} = await (?:deps\.)?modelFor\(logFile\)/)
+    expect(src, '这一轮用的模型 = 档的 model ?? 会话模型').toMatch(/const chosenModel = 档\?\.model \?\? 会话model/)
+    expect(src, '预算与最终模型在同一处').toMatch(/const chosenModel = [^\n]*[\s\S]{0,600}compactBudgetForModel/)
   })
 
   it('★ envOverride 报的是宿主那份 env（serve 下凭证来自 .env，页面不许说「无覆盖」）', async () => {

@@ -2,7 +2,7 @@
   "redline": 800,
   "files": {
     "packages/server/src/server.ts": 750,
-    "packages/core/src/agent/runner.ts": 1285,
+    "packages/core/src/agent/runner.ts": 1304,
     "packages/core/src/session/event/schema.ts": 1085,
     "packages/core/src/session/storage/jsonl.ts": 806,
     "packages/plugin-boot-animation/src/client/boot-screen.js": 1072,
@@ -639,6 +639,13 @@
       "file": "packages/core/src/agent/runner.ts",
       "from": 1294,
       "to": 1285
+    },
+    {
+      "date": "2026-11-13",
+      "file": "packages/core/src/agent/runner.ts",
+      "from": 1285,
+      "to": 1304,
+      "reason": "请求级 agent 装配档（spec/agent-profiles.md，+19 行）：RunInput 的 toolAllowlist 字段与三处消费（registry.restrict 谓词、goalMode 与 verifyTool 的「不要求提供不了的手段」联动）。为什么必须在 runner.ts：工厂工具（subagent/workflow/goal/skill/team）是本函数按开关注册的，装配方在 input.tools 里根本够不到它们——白名单若只在上游收窄，「这个 agent 只能读」的档仍拿得到派子代理与改文件的手段（安全面失效）。**已先压注释**（-3 行）。**治本路径**：把白名单装配（谓词构造 + goal/verify 两处判定）抽成 agent/tool-allowlist.ts，触发条件：下次再往 runner 加工具面收窄相关逻辑。"
     }
   ]
 }

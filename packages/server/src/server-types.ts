@@ -41,6 +41,18 @@ export interface ChatRequest {
    * 缺省不给 = 只带 `Content-Type` 与 `Authorization`（逐字同改动前）。
    */
   llmHeaders?: Record<string, string>
+  /**
+   * **本轮的 agent 装配档**（`spec/agent-profiles.md`）：`.daluo/agents/<name>.md` 的档名。
+   *
+   * 为什么要请求级：`/chat` 的装配此前全是进程级（技能注册表无参、工具面来自全局
+   * `assembleTools`、MCP 来自 `DALUO_MCP_SERVERS`、模型走 `/session-model`）⇒「主分析 / 取证 /
+   * 分类 / 检索 / 修复 / 对话」这类各有 prompt + 工具白名单 + 模型的 agent 只能靠起多个 serve。
+   *
+   * 档能改四样：**模型**（声明了即压过 `/session-model`）、**工具白名单**、**MCP server 子集**、
+   * **system 附加文本**。缺省不给 = 逐字同改动前。名字不存在 ⇒ **400**（带可用清单）——
+   * 静默退回缺省会让「档没生效」变成「行为莫名其妙」。
+   */
+  agentProfile?: string
 }
 
 /** `/answer` 的请求体（spec/ask-channel.md 决策 3）：对一条 `ask/requested` 作答。 */

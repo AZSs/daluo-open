@@ -2,8 +2,12 @@
   "schema": 1,
   "package": "@daluo/core",
   "note": "契约快照（2026-09-13 起公开面已策展）：覆盖**策展入口** index.ts——显式列举、不许 export *；内部实现走 @daluo/core/internal（无兼容承诺）。任何变化都必须更新本文件，让 diff 可评审。npm run api:surface 重新生成。",
-  "count": 369,
+  "count": 377,
   "exports": [
+    {
+      "name": "AgentProfile",
+      "kind": "type"
+    },
     {
       "name": "AgentRunner",
       "kind": "both"
@@ -303,6 +307,10 @@
     {
       "name": "LspAssemblyInput",
       "kind": "type"
+    },
+    {
+      "name": "MAX_AGENT_PROFILE_BYTES",
+      "kind": "value"
     },
     {
       "name": "MAX_LABELS",
@@ -1229,6 +1237,10 @@
       "kind": "value"
     },
     {
+      "name": "loadAgentProfiles",
+      "kind": "value"
+    },
+    {
       "name": "loadEvents",
       "kind": "value"
     },
@@ -1273,6 +1285,14 @@
       "kind": "value"
     },
     {
+      "name": "narrowMcpTools",
+      "kind": "value"
+    },
+    {
+      "name": "narrowTools",
+      "kind": "value"
+    },
+    {
       "name": "normalizeGoalMode",
       "kind": "value"
     },
@@ -1306,6 +1326,10 @@
     },
     {
       "name": "normalizeVim",
+      "kind": "value"
+    },
+    {
+      "name": "parseAgentProfile",
       "kind": "value"
     },
     {
@@ -1345,6 +1369,10 @@
       "kind": "value"
     },
     {
+      "name": "profileSubagentRoles",
+      "kind": "value"
+    },
+    {
       "name": "projectMemoryFile",
       "kind": "value"
     },
@@ -1362,6 +1390,10 @@
     },
     {
       "name": "repairLedgerPathOf",
+      "kind": "value"
+    },
+    {
+      "name": "resolveAgentProfile",
       "kind": "value"
     },
     {

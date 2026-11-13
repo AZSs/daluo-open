@@ -89,6 +89,9 @@ export type { ModelDelta, RunInput, RunOutput, RunStopReason } from './agent/run
 // R9 具名角色子代理（spec/subagent-roles.md）：装配方声明角色，模型只能按名选
 export { resolveSubagentRoles } from './agent/tools/subagent.ts'
 export type { ResolvedSubagentRole, SubagentRole } from './agent/tools/subagent.ts'
+// Agent 装配档（spec/agent-profiles.md）：机制在 core（扫描/校验/收窄），档的内容由项目提供
+export { loadAgentProfiles, MAX_AGENT_PROFILE_BYTES, narrowMcpTools, narrowTools, parseAgentProfile, profileSubagentRoles, resolveAgentProfile } from './agent/profile.ts'
+export type { AgentProfile } from './agent/profile.ts'
 // 运行预算（spec/budget.md）：嵌入方要能命名类型 + 复用产品缺省（主会话 maxTurns 200）与 env 覆盖。
 export { DEFAULT_MAX_TURNS, DEFAULT_SESSION_BUDGET, DEFAULT_VERIFY_BUDGET, SESSION_MAX_TURNS_ENV, VERIFY_MAX_MINUTES_ENV, VERIFY_MAX_TURNS_ENV, sessionBudgetFromEnv, verifyBudgetFromEnv } from './agent/budget.ts'
 export type { RunBudget } from './agent/budget.ts'
