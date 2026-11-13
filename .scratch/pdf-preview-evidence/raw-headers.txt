@@ -1,0 +1,20 @@
+# 实测证据（模块 10 P2 PDF 内嵌，2026-11-04）
+
+环境：macOS；Chrome 157.0.8103.38；serve http://127.0.0.1:5194（真页面 `/?session=s-1793689243823.jsonl`）；
+CDP：headful :9345 / headless=new :9346（Lead 的 :9338 未动）；测试 PDF = 手写 589 字节最小 PDF（已删）。
+
+## 1) /file/raw 响应头（curl）
+```
+HTTP/1.1 200 OK
+cache-control: no-store
+content-length: 589
+content-security-policy: default-src 'none'; style-src 'unsafe-inline'; sandbox
+content-type: application/pdf
+x-content-type-options: nosniff
+
+```
+
+## 2) 真页面 CSP（改后，curl）
+```
+content-security-policy: default-src 'none'; frame-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'
+```
