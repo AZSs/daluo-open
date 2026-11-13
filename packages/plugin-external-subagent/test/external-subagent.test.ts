@@ -520,16 +520,15 @@ describe('工具声明面', () => {
     }
   })
 
-  it('描述里写清「先派再进计划模式」与「plan 期间会被拒」（模型只看得到描述）', () => {
+  it('描述只写边界事实，**不写触发引导**（描述是每轮常驻前缀，引导等于长期替用户做决定）', () => {
     const text = toolDefinition('claude-code', 'subagent_claude_code').description
-    // 触发引导：什么时候该为了「一份独立视角的计划」去派它
-    expect(text).toContain('独立视角的计划')
-    // 顺序纠正：plan 模式下派不了，先说清正确顺序，别让模型反复撞同一次拒绝
-    expect(text).toContain('先派它、再进计划模式')
-    expect(text).toContain('计划模式下派不了')
+    // 边界事实必须留着：这是模型猜不出来、不知道就会反复撞的东西
+    expect(text, 'plan 期间会被拒——模型必须知道').toContain('计划模式下派不了')
     // **不写工具名字面量**：工具名单一来源（`core` 的 `names.ts`），插件零依赖引不到常量，
     // 所以描述里说「退出计划模式」这件**事**，不复制那个**名字**（`tool-names.test.ts` 会红）。
     expect(text, '拒绝理由里要给出下一步，否则模型只会重试').toContain('退出计划模式')
     expect(text).not.toContain('exit_plan_mode')
+    // 触发引导必须没有：它只在装了插件时出现，却摊在每一次请求的前缀上
+    expect(text, '不写「什么时候该派我」的引导——那是用户的开关，不是提示词的活').not.toContain('独立视角的计划')
   })
 })
