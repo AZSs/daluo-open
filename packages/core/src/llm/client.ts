@@ -9,8 +9,8 @@ import { sendableExtraHeaders, type LlmConfig, type LlmGenerationParams } from '
 import { withRetry, type WithRetryOptions } from './retry.ts'
 import { modelChainOf } from './fallback.ts'
 import {
-  classifyLlmError, isCapacityError, isRetryableError, LlmHttpError, LlmResponseFormatError, LlmStreamError,
-  LlmTimeoutError,
+  classifyLlmError, describeUnexpectedBody, isCapacityError, isRetryableError, LlmHttpError,
+  LlmResponseFormatError, LlmStreamError, LlmTimeoutError,
 } from './error-classify.ts'
 
 // 错误类定义在 `error-classify.ts`（分类词汇表与表同址），这里只 re-export 保持既有导入面不变。
@@ -423,7 +423,7 @@ export class LlmClient {
     const message = raw.choices?.[0]?.message
     // choices 缺失/空 = 上游异常（非正常完成），fail loud——不静默返回空成功（否则上层误当完成）。
     if (!message) {
-      throw new Error('LLM response missing choices[0].message')
+      throw new Error(`LLM response missing choices[0].message${describeUnexpectedBody(raw)}`)
     }
     const toolCalls = (message.tool_calls ?? [])
       .filter((tc) => tc.id !== undefined && tc.function?.name !== undefined)

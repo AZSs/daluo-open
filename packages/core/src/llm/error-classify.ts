@@ -288,3 +288,22 @@ export function isLlmError(err: unknown): boolean {
 export function isCapacityError(err: unknown): boolean {
   return classifyLlmError(err).capacity
 }
+
+/**
+ * **HTTP 200 但 body 里是业务错误**时的诊断尾巴（企业网关的常见形态：`{code, msg, result}`）。
+ *
+ * 为什么要有（2026-11-12 实测）：缺失 `choices[0].message` 时只报「missing choices」，
+ * 而那家网关把「`feature-phase-name` 写错」放在 200 的 `msg` 里 —— 整段被丢掉，接入方
+ * 只能靠 curl 重放才看得到「featurePhaseName 未找到对应配置: probe」。诊断面必须带上游原话。
+ * 只取诊断字段、限长 300（body 可能很大，也可能 echo 回提示词）；取不到就返回空串
+ * （消息与改动前逐字一致，不给「无信息也要加括号」的噪声）。
+ */
+export function describeUnexpectedBody(raw: unknown): string {
+  if (raw === null || typeof raw !== 'object') return ''
+  const rec = raw as Record<string, unknown>
+  const nested = rec.error as Record<string, unknown> | undefined
+  const 候选 = [rec.msg, rec.message, nested?.message, rec.code]
+    .filter((v): v is string => typeof v === 'string' && v.trim() !== '')
+  if (候选.length === 0) return ''
+  return `（上游原话：${候选.join(' / ').replace(/\s+/g, ' ').slice(0, 300)}）`
+}
