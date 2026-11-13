@@ -40,7 +40,7 @@ subagents: [log-digger]
 - **目录组成可声明**：`DALUO_AGENT_PROFILE_USER=0` ⇒ **只读项目级**（本项目独占这套 agent）。
   为什么需要它：先者胜意味着家目录里一份同名调试档会**静默**顶掉项目里那份——开发者本机能跑、
   容器里是另一套工具面/模型/提示词，而成本归因（`feature-phase-name`）跟着漂、没有一处说清用了哪份。
-  判定只有一处（`agentProfileDirs`），坏值 fail loud。
+  判定只有一处（`agentProfileRoots`），坏值 fail loud。
 - **每 run 读一次**，不缓存（不做 mtime 失效）：档是几十行的 prompt 文件，`read` 的 IO 相对一次
   LLM 调用可忽略；换来的是「改 prompt → 下一轮立刻生效，不用重启服务」。
   切根（`invalidate()`）因此天然正确：路径每一轮都从 `deps.root()` 现算。
@@ -48,9 +48,12 @@ subagents: [log-digger]
   `loadAgentProfiles`（扫全目录 + parse 每一个）只用于**能力盘点与报「可用：…」**，且那一步用
   `listAgentProfileNames`（只 `readdir`、不 parse）。理由是**爆炸半径**：9 个 agent 是彼此独立的
   工作流，`bug-analysis.md` 里拼错一个键不该让 `bug-fix` 的请求也 400。
-- **能说清「用了哪一份」**：`AgentProfile.source` 是命中的真实文件路径；`/chat` 响应里的
-  `agentProfile: { name, scope }`（`scope` = `user` / `project`）从它派生——只回档名与层级，
-  不回绝对路径（同 `logFile` 的理由：不泄漏服务端目录布局）。
+- **能说清「用了哪一份」**：`AgentProfile.source` 是命中的真实文件路径，`AgentProfile.scope`
+  （`user` / `project`）由 `agentProfileRoots` 给出、`loadAgentProfile` 在循环里**顺手带上**；
+  `/chat` 响应里的 `agentProfile: { name, scope }` 只回档名与层级，不回绝对路径（同 `logFile` 的理由）。
+  **`scope` 不许从 `source` 反推**：`dirname(source) === join(configDir, 'agents')` 依赖三个没写进
+  任何契约的前提（拼接结果逐字相同、无尾斜杠差异、无 symlink / 大小写差异），任一处不成立就静默
+  判成 `project`——而那正是「看起来正常」的值，判错了没人会发现。能结构性给出的信息不靠字符串反推。
 - **frontmatter 键**（只有这五个，拼错/多写**抛**，因为拼错的表现是「静默不生效」）：
   `description`（人对人）、`model`（本档的模型）、`tools`（白名单名字）、`mcp`（MCP server 子集）、
   `subagents`（可派的具名子代理角色）。
@@ -128,6 +131,16 @@ subagents: [log-digger]
 未知档名、档里点名了不存在的工具 / 不存在的 MCP server：`json(400, { code: 'bad-request' })`，
 **一次 LLM 调用都不发生**。这些是「请求点名的档有问题」，让模型跑一轮再报错只会白烧一次调用。
 
+**400 的正文不回服务器绝对路径**（同 `spec/web-static.md` 的 404：别把服务器目录结构告诉调用方）。
+`loadAgentProfile` 把真实文件路径作为 `source` 传给 `parseAgentProfile`（报错要能定位到文件），
+于是「超 64KB」「空档」两类错误的消息里带绝对路径，而「未知键」「未知档名」只带档名——**漏得还不一致**，
+自查时最容易漏掉的就是「只有两种错误漏」这种。
+
+修法在**出口一处**（`redactServerPaths`，`packages/server/src/redact-paths.ts`），不逐个 throw 点改：
+一处管全部、将来加新错误类型自动覆盖，core 也不必知道谁是 workspace / configDir。把 `<root>` /
+`<configDir>` 前缀换成 `<workspace>` / `<config>`（**长的先换**——configDir 可能落在 root 之内），
+**保留相对后半段**：可定位性不能一起脱掉，否则「哪个档写坏了」又得靠猜。
+
 ## 判据
 
 - `packages/core/test/agent/profile.test.ts`（19 例）：解析（三种列表写法 / 未知键 / 空值 / 超长 /
@@ -135,24 +148,29 @@ subagents: [log-digger]
   （含**允许点名**的放行）、`narrowMcpTools` **最长前缀**匹配（`mcp__a__b` 与 `mcp__a` 并存时）、
   `profileSubagentRoles` 转换；`loadAgentProfile` 四条（**坏档不连坐**：`bug-analysis.md` 写坏了，
   `bug-fix` 照读，同一目录下 `loadAgentProfiles` 对照着抛；同名先者胜且 `source` 指过去；
-  找不到时报的「可用：…」不受坏档影响；档名带路径抛）、`agentProfileDirs` 两条（缺省两级 /
-  `DALUO_AGENT_PROFILE_USER=0` 只项目级 / 坏值 fail loud）。
+  找不到时报的「可用：…」不受坏档影响；档名带路径抛；`scope` 跟着命中的那一层）、
+  `agentProfileRoots` 两条（缺省两级 / `DALUO_AGENT_PROFILE_USER=0` 只项目级且 scope 仍是
+  `project` / 坏值 fail loud）。
 - `packages/core/test/agent/tool-allowlist.test.ts`：模型面收窄 + **派发面调不动**（模型硬调被挡的名字
   ⇒ 「未注册工具」）+ goal / verify_work 两处联动（**带对照**：不传白名单时那两条判据必须红——
   否则绿是空判据）。
-- `packages/server/test/chat-agent-profile.test.ts`（端到端，13 例，★ = 安全面 / 架构约束）：
+- `packages/server/test/redact-paths.test.ts`（3 例）：前缀换掉但后半段保留 / **`configDir` 在 `root`
+  之内时长的先换**（否则 `<config>` 永远出不来）/ 极端前缀不动手（`root === '/'`、尾斜杠、缺项）。
+- `packages/server/test/chat-agent-profile.test.ts`（端到端，14 例，★ = 安全面 / 架构约束）：
   ①四样生效 ②不带档逐字不变 ③未知档名 400 且零调用（消息带可用档名）④档里工具点不着 400 且零调用
   ⑤会话内切过的模型压过档 ⑥**档每 run 读**（改文件下一轮立刻生效）⑦`subagents` 三态
   **★ ⑧权限逃逸面**（`tools: [read_file, subagent]` + `subagents: []` ⇒ 400，独立一条）
   **★ ⑨`mcp: []`**（⇒ 200、这一轮零 `mcp__*` 工具、内置工具照常在）
   **★ ⑩档不放大资源**：两个不同档并发跑，`ps` 里 MCP 子进程**只有 1 个**
   ⑪切根后读**新根**的档（B 根没有同名档 ⇒ 400，切回 A 又读到 A 的）
-  **★ ⑫别的档写坏了不影响本档**  **⑬响应说清用了哪一份档**（`agentProfile.scope` = `project` / `user`）。
+  **★ ⑫别的档写坏了不影响本档**  **⑬响应说清用了哪一份档**（`agentProfile.scope` = `project` / `user`）
+  **★ ⑭400 不回绝对路径**（空档与超限档两类，断言不含 `root` / `configDir` 子串，**但含档名**）。
 - 变异验证（每条判据都要能真红）：把档解析结果缓存成进程级一份 ⇒ ⑥⑪红；`档可提名` 改成恒继承 ⇒
   ⑦⑧红；runner 侧 `subagentRoles` 强制继承 ⇒ ⑦红；装配缓存去掉 `??=`（每请求一份装配）⇒ ⑩红
   （`expected 2 to be 1`）；`mcp` 的 `listOf` 去掉「允许空」⇒ `mcp: []` 在解析层就 400，⑨红
-  （core + server 双红）；`loadAgentProfile` 退回全量扫 ⇒ ⑫红；`agentProfileDirs` 忽略
-  `DALUO_AGENT_PROFILE_USER` ⇒ ⑬红；`档可提名` 恒放行 ⇒ ⑧红（`expected 200 to be 400`）。
+  （core + server 双红）；`loadAgentProfile` 退回全量扫 ⇒ ⑫红；`agentProfileRoots` 忽略
+  `DALUO_AGENT_PROFILE_USER` ⇒ ⑬红；`scope` 恒填 `project` ⇒ ⑬红；400 出口去掉
+  `redactServerPaths` ⇒ ⑭红；`redactServerPaths` 改成短前缀先换 ⇒ 纯函数那条红；`档可提名` 恒放行 ⇒ ⑧红（`expected 200 to be 400`）。
   ——**⑨那条变异暴露过一个假绿**：`mcp: []` 在解析层抛时请求直接 400、请求体为空，「没有 MCP 工具」
   自动成立，判据绿得毫无意义；所以 ⑨ 先断言 `status < 300`。
 

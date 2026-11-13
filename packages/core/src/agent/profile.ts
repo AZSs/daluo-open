@@ -36,11 +36,14 @@
  *
  * **未知 frontmatter 键一律抛**（与技能那边「未知键忽略」**有意不同**）：档影响工具面，
  * 把 `tools:` 拼成 `tool:` 就会静默地「不收窄」——那是安全面失效，必须响。
+ *
+ * 这里只管「档文件长什么样、从哪来」；**按档收窄工具面**（`narrowTools` / `narrowMcpTools`）在
+ * `profile-tools.ts`——那是消费档的一步，与解析/加载是两件事。
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
-import type { Tool } from './tool.ts'
+import type { AgentProfileRoot } from './profile-roots.ts'
 import type { SubagentRole } from './tools/subagent.ts'
 import { splitFrontmatter, type FrontmatterValue } from '../skill/fs-provider.ts'
 
@@ -84,9 +87,17 @@ export interface AgentProfile {
    *
    * 为什么要有它：同名档可能在**两个**目录里都有（用户级覆盖项目级），而生效的是哪一个从
    * `name` 上看不出来——「本机能跑、容器里行为不同」这类事故没有这个字段就只能靠猜。
-   * 判据与审计据此说「用的是哪份」，`/chat` 响应里的 `agentProfile.scope` 也从它派生。
+   * 判据与审计据此说「用的是哪份」。
    */
   source?: string
+  /**
+   * 这份档来自哪一级目录（只由 `loadAgentProfile` / `loadAgentProfiles` 填，`parseAgentProfile`
+   * 不知道目录所以留空）。
+   *
+   * **由加载循环直接给出，不从 `source` 反推**（`AgentProfileRoot.scope` 的注释里写了为什么）。
+   * `/chat` 响应的 `agentProfile.scope` 直接读它。
+   */
+  scope?: AgentProfileRoot['scope']
 }
 
 /** frontmatter 值 → 字符串列表（三种写法都认：块式列表 / 内联 `[a, b]` / 逗号分隔标量）。 */
@@ -148,9 +159,9 @@ export function parseAgentProfile(name: string, text: string, source = `<${name}
  * 目录不存在 / 不是目录 ⇒ 跳过（「没有档」是合法状态，与技能根同款）；**单个文件坏 ⇒ 抛**
  * （一个拼错的档不该在别的档都能用的时候被静默忽略）。
  */
-export function loadAgentProfiles(dirs: readonly string[]): Map<string, AgentProfile> {
+export function loadAgentProfiles(roots: readonly AgentProfileRoot[]): Map<string, AgentProfile> {
   const out = new Map<string, AgentProfile>()
-  for (const dir of dirs) {
+  for (const { dir, scope } of roots) {
     let 文件: string[]
     try {
       if (!statSync(dir).isDirectory()) continue
@@ -162,7 +173,7 @@ export function loadAgentProfiles(dirs: readonly string[]): Map<string, AgentPro
       const name = file.slice(0, -'.md'.length)
       if (name === '' || out.has(name)) continue
       const path = join(dir, file)
-      out.set(name, parseAgentProfile(name, readFileSync(path, 'utf8'), path))
+      out.set(name, { ...parseAgentProfile(name, readFileSync(path, 'utf8'), path), scope })
     }
   }
   return out
@@ -184,9 +195,9 @@ export function resolveAgentProfile(name: string, profiles: ReadonlyMap<string, 
  * 这是 `loadAgentProfile` 失败路径与能力盘点用的：报「可用：…」时不该因为**别的**档写坏了而拿不到清单
  * （那会把「档名写错」和「另一个档有语法错」混成同一条错误）。
  */
-export function listAgentProfileNames(dirs: readonly string[]): string[] {
+export function listAgentProfileNames(roots: readonly AgentProfileRoot[]): string[] {
   const out = new Set<string>()
-  for (const dir of dirs) {
+  for (const { dir } of roots) {
     try {
       if (!statSync(dir).isDirectory()) continue
       for (const file of readdirSync(dir)) {
@@ -211,49 +222,25 @@ export function listAgentProfileNames(dirs: readonly string[]): string[] {
  *
  * 顺序即优先级（先者胜，与 `loadAgentProfiles` 同口径由调用方给目录顺序）。
  * 找不到时才回头用 `listAgentProfileNames` 报「可用：…」——那一步只读文件名，便宜且不会因坏档失败。
+ *
+ * `scope` 由命中的那一层**直接带上**（不是从 `source` 反推）：循环里本来就知道命中第几个根。
  */
-export function loadAgentProfile(name: string, dirs: readonly string[]): AgentProfile {
+export function loadAgentProfile(name: string, roots: readonly AgentProfileRoot[]): AgentProfile {
   if (name.trim() === '' || name.includes('/') || name.includes('\\') || name === '.' || name === '..') {
     throw new Error(`agent 档名不合法：${JSON.stringify(name)}（就是文件名去掉 .md，不许带路径）`)
   }
-  for (const dir of dirs) {
+  for (const { dir, scope } of roots) {
     const path = join(dir, `${name}.md`)
     try {
-      return parseAgentProfile(name, readFileSync(path, 'utf8'), path)
+      return { ...parseAgentProfile(name, readFileSync(path, 'utf8'), path), scope }
     } catch (error) {
       // 只有「这一层没有这个文件」才继续找下一层。**文件在、但解析坏了 ⇒ 立刻抛**：
       // 那是请求点名的档，跳过它等于静默换了一套装配。
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
   }
-  const 可用 = listAgentProfileNames(dirs)
+  const 可用 = listAgentProfileNames(roots)
   throw new Error(`未知的 agent 档：${name}（可用：${可用.length === 0 ? '无 —— 先写 .daluo/agents/<name>.md' : 可用.join('、')}）`)
-}
-
-/**
- * 按档收窄工具面。白名单里有装配目录里没有的名字 ⇒ **抛**（与 `resolveSubagentRoles` 同一条纪律：
- * 静默丢一个名字，模型就少一个工具而没人知道为什么）。
- *
- * @param opts.允许点名 **可以点名但不在装配目录里的工具名**：工厂工具（`subagent` 等）由
- *   `AgentRunner` 按开关内部注册，装配方拿不到 —— 档若点不了它们，「声明了子代理角色却没有派活入口」
- *   就成了摆设。这些名字只过校验、不进返回值（真出现与否由 runner 的 `toolAllowlist` 决定）。
- */
-export function narrowTools(
-  profile: AgentProfile,
-  catalog: readonly Tool[],
-  opts: { 允许点名?: readonly string[] } = {},
-): readonly Tool[] {
-  if (profile.tools === undefined) return catalog
-  const 目录 = new Map(catalog.map((t) => [t.name, t]))
-  const 可点名 = new Set(opts.允许点名 ?? [])
-  const 缺 = profile.tools.filter((n) => !目录.has(n) && !可点名.has(n))
-  if (缺.length > 0) {
-    throw new Error(
-      `agent 档 ${profile.name} 的 tools 白名单里有装配目录里没有的工具：${缺.join('、')}（可用：${[...目录.keys()].sort().join('、')}${可点名.size > 0 ? `；另可点名：${[...可点名].sort().join('、')}` : ''}）`,
-    )
-  }
-  const 白名单 = new Set(profile.tools)
-  return catalog.filter((t) => 白名单.has(t.name))
 }
 
 /**
@@ -280,44 +267,3 @@ export function profileSubagentRoles(
   })
 }
 
-/** MCP 工具的命名空间前缀（`mcp__<server>__<tool>`，构造点唯一：`mcp/tools.ts` 的 `mcpTool`）。 */
-const MCP_PREFIX = 'mcp__'
-
-/**
- * 这个工具名属于哪个 MCP server（**最长匹配**）：`a` 与 `a__b` 同时声明时，`mcp__a__b__t`
- * 必须归 `a__b` 而不是 `a`——按书写顺序撞运气会在「server 名互为前缀」时把工具挂到错的档上。
- * 非 MCP 工具 → undefined。
- */
-function serverOfToolName(name: string, servers: readonly string[]): string | undefined {
-  let best: string | undefined
-  for (const s of servers) {
-    if (s !== '' && name.startsWith(`${MCP_PREFIX}${s}__`) && (best === undefined || s.length > best.length)) best = s
-  }
-  return best
-}
-
-/**
- * 按档收窄 **MCP 工具面**（`mcp` 声明）。只做「选择」——server 的连接配置仍只有 `DALUO_MCP_SERVERS` 一处。
- *
- * 如实记（v1 边界）：没被选中的 server **仍会被连上**（装配是进程级一份），这里只保证**模型看不见**
- * 它们的工具。按档不连（省进程与握手）要动装配缓存与 close 收口，等有消费方再改——不先铺一层空壳。
- */
-export function narrowMcpTools(
-  profile: AgentProfile,
-  catalog: readonly Tool[],
-  serverNames: readonly string[],
-): readonly Tool[] {
-  if (profile.mcp === undefined) return catalog
-  const 要 = new Set(profile.mcp)
-  const 已声明 = new Set(serverNames)
-  const 缺 = [...要].filter((s) => !已声明.has(s))
-  if (缺.length > 0) {
-    throw new Error(
-      `agent 档 ${profile.name} 的 mcp 里没有在 DALUO_MCP_SERVERS 声明的 server：${缺.join('、')}（已声明：${[...已声明].sort().join('、') || '无'}）`,
-    )
-  }
-  return catalog.filter((t) => {
-    const 所属 = serverOfToolName(t.name, serverNames)
-    return 所属 === undefined ? true : 要.has(所属)
-  })
-}

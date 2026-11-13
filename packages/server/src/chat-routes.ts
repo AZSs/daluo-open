@@ -17,10 +17,10 @@
  *    （带 `dropped` 丢帧数：页面据此提示"以最终消息为准"）。
  * 5. **决策点 ctx 不在这里 dispose**：它是装配级的（按根缓存），收了会让第二个请求遇到死掉的 ctx。
  */
-import { basename, dirname, join } from 'node:path'
+import { basename } from 'node:path'
 import {
   AgentRunner,
-  agentProfileDirs,
+  agentProfileRoots,
   assertExtraHeaders,
   assertLabelsOk,
   compactBudgetForModel,
@@ -45,6 +45,7 @@ import {
   type RunHandle,
   type Tool,
 } from '@daluo/core'
+import { redactServerPaths } from './redact-paths.ts'
 import {
   createAskChannel,
   globalSettingsFile,
@@ -237,9 +238,26 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
            * 名字不存在 / 档写坏了 ⇒ **400**（带可用清单）：静默退回缺省装配会让「档没生效」
            * 变成「行为莫名其妙」。档内容错是项目配置错，但它是**这个请求点名触发的**，所以按请求错回。
            */
+          /**
+           * 档相关的 400 **一律走这里**：`loadAgentProfile` 把真实文件路径作为 `source` 传给
+           * `parseAgentProfile`，所以「超 64KB」「空档」那两类错误的消息里带绝对路径，
+           * 另几类只带档名——漏得还不一致。脱敏放在**出口这一处**（不逐个 throw 点改）：
+           * 一处管全部、将来加新错误类型自动覆盖，core 也不必知道谁是 workspace / configDir。
+           * 与静态文件 404 同一条纪律：别把服务器目录结构告诉调用方；但保留相对后半段，
+           * 可定位性不能一起脱掉。
+           */
+          const 档错误 = (error: unknown) =>
+            json(400, {
+              error: redactServerPaths(error instanceof Error ? error.message : String(error), {
+                root: deps.root(),
+                configDir: deps.configDir(),
+              }),
+              code: 'bad-request',
+            })
+
           let 档: AgentProfile | undefined
           let 档子代理: ReturnType<typeof profileSubagentRoles> = []
-          const 档目录们 = agentProfileDirs(deps.root(), deps.configDir(), 配置env)
+          const 档目录们 = agentProfileRoots(deps.root(), deps.configDir(), 配置env)
           if (chat.agentProfile !== undefined) {
             try {
               档 = loadAgentProfile(chat.agentProfile, 档目录们)
@@ -250,7 +268,8 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
               }
               档子代理 = profileSubagentRoles(档, 表)
             } catch (error) {
-              return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
+              return 档错误(error)
+
             }
           }
           // 会话内权限档（spec/policy.md 决策 9）：**按这个请求的日志**取（fold 的 profile），
@@ -306,7 +325,8 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
                 .filter((n): n is string => typeof n === 'string' && n !== '')
               本轮工具面 = narrowTools(档, narrowMcpTools(档, allTools, 已声明server), { 允许点名: 档可提名 })
             } catch (error) {
-              return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
+              return 档错误(error)
+
             }
           }
           const { model: 会话model, source: 模型来源 } = await deps.modelFor(logFile)
@@ -478,7 +498,7 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             // 目录里都有，生效的是哪一个从请求上完全看不出来——「本机能跑、容器里是另一套装配」
             // 这类事故必须有地方说清。只回 `scope` 与档名（= 文件名），不回绝对路径（同 logFile 的理由）。
             ...(档 !== undefined
-              ? { agentProfile: { name: 档.name, scope: 档.source !== undefined && dirname(档.source) === join(deps.configDir(), 'agents') ? 'user' : 'project' } }
+              ? { agentProfile: { name: 档.name, scope: 档.scope } }
               : {}),
             ...(abort.signal.aborted ? { interrupted: true } : {}),
           })

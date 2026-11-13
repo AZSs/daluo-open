@@ -431,6 +431,33 @@ describe('/chat 的 agentProfile', () => {
     }
   })
 
+  it('★ 400 不回服务器绝对路径（但**可定位性还在**：档名与相对位置保留）', async () => {
+    // 两类错误的消息里带 `source`（真实路径）：超字节上限、空档。其余 throw 点只带档名 ——
+    // 「只有两种错误漏」最容易在自查时被漏掉，所以两类都测。
+    const h = await 起服务({
+      档文件: [{ name: 'empty-one', text: '' }, 档('tools: [read_file]', 'x'.repeat(70 * 1024), 'huge-one')],
+    })
+    try {
+      const 空 = await 请求(h, '/chat', { prompt: 'a', agentProfile: 'empty-one' })
+      expect(空.status, 空.text).toBe(400)
+      const 空错 = String(空.json.error)
+      expect(空错, '可定位性不能一起脱掉').toContain('empty-one')
+      expect(空错).toContain('<workspace>')
+      expect(空错, '服务器目录结构不给调用方').not.toContain(h.dir)
+      expect(空错).not.toContain(join(h.dir, 'cfg'))
+
+      const 超 = await 请求(h, '/chat', { prompt: 'b', agentProfile: 'huge-one' })
+      expect(超.status, 超.text).toBe(400)
+      const 超错 = String(超.json.error)
+      expect(超错).toContain('huge-one')
+      expect(超错).toContain('字节上限')
+      expect(超错).not.toContain(h.dir)
+      expect(h.请求体.length, '坏档不该付一次 LLM 调用').toBe(0)
+    } finally {
+      await h.close()
+    }
+  })
+
   it('★ 切根后读**新根**的档（档不是进程级一份，跟着活动根走）', async () => {
     const 家 = await realpath(await mkdtemp(join(tmpdir(), 'daluo-ap-home-')))
     dirs.push(家)
