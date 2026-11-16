@@ -70,4 +70,37 @@ describe('EventLog.restore 与修复账本', () => {
     await expect(stat(repairLedgerPathOf(file))).rejects.toThrow()
     await expect(readRepairs(file)).resolves.toEqual([])
   })
+
+  /**
+   * **残行带结尾换行**（issue #33）：同一个损坏，只因为多一个 `\n` 就从「可自动恢复」变成
+   * 「下一次 append 后永久不可读」。旧实现把「文件以换行结尾」当成「没有残行」，
+   * 于是这条既没截、也没留账；下一笔 append 追在它后面 ⇒ 它变成中间损坏行。
+   *
+   * 判据必须**两次 restore 都绿**：只测第一次会看到一个「被忽略并继续」的假修复。
+   */
+  it('★ 末行非法 JSON 但带结尾换行 ⇒ 同样截断 + 留账，后续 append 后仍可读（issue #33）', async () => {
+    const file = join(await tempDir(), 'nl.jsonl')
+    const 完好 = HEADER + created() + userMsg(2, '你好')
+    const 残行 = '{"sessionId":"s1","seq":3,\n'
+    await writeFile(file, 完好 + 残行, 'utf8')
+
+    const log = await EventLog.restore(file, { onTruncated: () => undefined })
+    expect(log.snapshot()).toHaveLength(2)
+    expect(await readFile(file, 'utf8'), '带换行的残行也必须真被截掉').toBe(完好)
+    const notes = await readRepairs(file)
+    expect(notes).toHaveLength(1)
+    expect(notes[0]).toMatchObject({ kind: 'torn-tail-repaired', line: 4 })
+
+    // 关键的后半段：修复之后这些写入照常落盘，下一次 restore 不能再判 corrupt
+    const 再写 = await EventLog.restore(file)
+    await 再写.append({
+      sessionId: 's1',
+      seq: 再写.nextSeq(),
+      ts: '2026-09-10T03:00:00.000Z',
+      type: 'message/user',
+      content: '继续',
+    })
+    const 第三次 = await EventLog.restore(file)
+    expect(第三次.snapshot()).toHaveLength(3)
+  })
 })

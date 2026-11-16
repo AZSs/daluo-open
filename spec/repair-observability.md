@@ -151,6 +151,10 @@ interface RepairNote {
   `jsonl.ts:401-405`），后者在本仓**不是损坏类** —— 版本头是**可选**的（老日志无头照读，格式向后兼容），
   故「首行非 header」不成立，如实不做。
 
+## 演进：带结尾换行的非法末行也要截断（2026-11-16，issue #33）
+
+> 这一节已迁出（2026-11）：正文见 `repair-observability-history.md`（同名小节）。
+
 ## 演进
 
 > 这一节已迁出（2026-11）：正文见 `repair-observability-history.md`（同名小节）。

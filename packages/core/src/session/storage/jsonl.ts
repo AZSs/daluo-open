@@ -350,25 +350,62 @@ export interface LoadOptions {
 }
 
 /**
- * 截掉文件末尾的 torn tail 残行（G3）：只保留到最后一个 `\n` 为止。
+ * 截掉文件末尾的 torn tail 残行（G3）：默认保留到最后一个 `\n` 为止。
+ *
  * 由 `EventLog.restore` 在检测到截断后调用——否则残行会在下次 append 时变成「中间损坏行」，
  * 使会话在下一次启动时彻底不可读（本次容忍反成陷阱）。
  *
- * 安全前提：调用方已确认末行是物理残行（JSON 解析失败且前面有完整事件）。
+ * **`残行行号`（1-based，含版本头）给了就按它截**（issue #33）：`lastNewline + 1` 只对「末字节不是
+ * 换行」的残行成立；残行**带结尾换行**（编辑器/同步脚本/手工 `echo >>` 写出）时，最后一个换行之后
+ * 什么都没有，于是旧实现什么都不截 —— 该行留在文件里，下一笔 append 追在它后面就把它变成中间损坏行。
+ * 判据改成「截到那个**不完整事件行的起始字节**」，两种残行走同一条修复路径。
+ *
+ * 安全前提：调用方已确认那一行是物理残行（JSON 解析失败且前面有完整事件）。
  */
-export async function repairTornTail(file: string): Promise<void> {
+export async function repairTornTail(file: string, 残行行号?: number): Promise<void> {
   const handle = await open(file, 'r+')
   try {
     const { size } = await handle.stat()
     if (size === 0) return
     const buf = Buffer.alloc(size)
     await handle.read(buf, 0, size, 0)
-    const lastNewline = buf.lastIndexOf(0x0a)
-    if (lastNewline === size - 1) return // 已以换行结尾，无残行
-    await handle.truncate(lastNewline + 1)
+    const 截到 = (残行行号 === undefined ? undefined : 残行起始(buf, 残行行号)) ?? buf.lastIndexOf(0x0a) + 1
+    if (截到 === size) return // 没有残行可截（干净文件零痕迹）
+    await handle.truncate(截到)
     await handle.sync()
   } finally {
     await handle.close()
+  }
+}
+
+/** `line`（1-based）那一行在 `buf` 里的**起始字节偏移**；行号越界 → `undefined`（调用方退回旧口径）。 */
+function 行起始字节(buf: Buffer, line: number): number | undefined {
+  if (line <= 1) return 0
+  let 已见 = 1
+  for (let i = 0; i < buf.length; i += 1) {
+    if (buf[i] !== 0x0a) continue
+    已见 += 1
+    if (已见 === line) return i + 1
+  }
+  return undefined
+}
+
+/** 那一行**确实是残行**（非空且 JSON 解析失败）时给它的起始字节；否则 `undefined`。
+ *
+ * 为什么在截断前还要复核一次：`repairTornTail` 是公开的低层原语，调用方传错行号（或文件已经
+ * 被别的进程修好）时**不能凭一个数字就删掉一行合法事件**。判据就是 torn tail 自己的定义
+ * （物理写一半 ⇒ JSON 解析失败），与 `loadEventsDetailed` 的容忍判据同一份。 */
+function 残行起始(buf: Buffer, line: number): number | undefined {
+  const 起 = 行起始字节(buf, line)
+  if (起 === undefined) return undefined
+  const 换行 = buf.indexOf(0x0a, 起)
+  const 文本 = buf.subarray(起, 换行 < 0 ? buf.length : 换行).toString('utf8')
+  if (文本.trim() === '') return undefined
+  try {
+    JSON.parse(文本)
+    return undefined // 合法事件行：不截
+  } catch {
+    return 起
   }
 }
 
@@ -701,7 +738,8 @@ export async function readRepairs(sessionFile: string): Promise<RepairNote[]> {
  * `at` 可注入（epoch ms，缺省 `Date.now()`），供判据做确定性断言。 */
 export async function repairTornTailRecorded(file: string, info: TornTailInfo, at?: number): Promise<void> {
   const before = await fileIdentity(file)
-  await repairTornTail(file)
+  // 按 `info.line` 截（不是按「最后一个换行」）：残行**带结尾换行**时两者才分得开（issue #33）
+  await repairTornTail(file, info.line)
   const after = await fileIdentity(file)
   if (before === undefined || after === undefined) return
   const droppedBytes = before.size - after.size
