@@ -16,7 +16,7 @@ import type { PermissionAnswer, PermissionRequest } from '../session/ask-channel
 import { sessionWrittenPaths } from './session-files.ts'
 import type { ToolPreExecution, ToolExecution, ToolPostResult } from '../hooks/decision-points.ts'
 import { parametersToZod } from './tool-schema.ts'
-import { budgetTurn, 结果展示预览 } from './tool-result-budget.ts'
+import { budgetTurn, resultLimitFromEnv, 结果展示预览 } from './tool-result-budget.ts'
 import { checkpointBeforeMutation } from '../workspace/mutation-checkpoint.ts'
 import { gateFileAccess, recordFileState, type FileState, type ReadSlice } from './file-gate.ts'
 import { BUDGET_GUARD_STEP_ID } from './budget.ts'
@@ -463,6 +463,11 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
       const sessionId = log.state.sessionId
       if (!sessionId) throw new Error('tool-dispatch: 日志无 sessionId')
 
+      // 单结果预算的全局上限（issue #42，`DALUO_TOOL_RESULT_MAX_CHARS`）：**任何工具执行之前**解析一次，
+      // 本批共用。坏值在这里 fail loud —— 静默退回 50_000 会让「我明明设了 8000」变成查不出的悬案。
+      // 只读进程环境（与 `DALUO_SNAPSHOT_DIR` 同款：这是预算参数，不该由仓库内容决定）。
+      const 结果上限 = resultLimitFromEnv(process.env)
+
       const calls = pendingCalls(log)
       if (calls.length === 0) {
         // 无待执行 tool-call（异常状态，fail loud——tool-dispatch 不应在无 call 时被调到）
@@ -578,7 +583,7 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
       const budgetDir = ctx.toolResultsDir
         ? join(ctx.toolResultsDir, sessionId.replace(/[^a-zA-Z0-9._-]/g, '_'))
         : undefined
-      const outputs = await budgetTurn(executions, budgetDir)
+      const outputs = await budgetTurn(executions, budgetDir, { maxResultChars: 结果上限 })
 
       /**
        * **`cat` 看过也算读过**（`G2-10`，spec/tools.md 演进节）：上面那一步之后才知道每条结果的**最终**形态，

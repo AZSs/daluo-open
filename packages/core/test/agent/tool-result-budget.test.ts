@@ -7,6 +7,7 @@ import { Context } from '@daluo/cordis'
 import {
   applySingleBudget, budgetTurn, buildPersistedStub, DEFAULT_MAX_RESULT_SIZE_CHARS,
   effectiveResultLimit, inlineElide, PREVIEW_CHARS, previewOf, resultContentLength, resultPersistText, truncateMiddle,
+  RESULT_LIMIT_ENV, resultLimitFromEnv,
   type ResultBudgetItem,
 } from '../../src/agent/tool-result-budget.ts'
 import { AgentRunner } from '../../src/agent/runner.ts'
@@ -572,4 +573,87 @@ describe('空产物归一化 → 写入边界（budgetTurn）', () => {
     expect(typeof out[0]).toBe('string')
     expect(String(out[0])).toContain('bash')
   })
+})
+
+// ---------------------------------------------------------------------------
+// 全局上限旋钮（issue #42，`DALUO_TOOL_RESULT_MAX_CHARS`）：50_000 此前写死在
+// `effectiveResultLimit` 里，小窗口模型 / 长会话没有任何旋钮。
+// 判据两半：**被真的读**（env=8000 时同一条 20k 输出变 stub，缺省下不变）+
+// **坏值 fail loud**（静默退回缺省会让「我明明设了 8000」变成查不出的悬案）。
+// ---------------------------------------------------------------------------
+
+describe('单结果预算的全局上限旋钮（resultLimitFromEnv）', () => {
+  it('缺省 50_000 / 合法值原样 / 坏值 fail loud（不是静默取缺省）', () => {
+    expect(resultLimitFromEnv({})).toBe(DEFAULT_MAX_RESULT_SIZE_CHARS)
+    expect(resultLimitFromEnv({ [RESULT_LIMIT_ENV]: '' })).toBe(DEFAULT_MAX_RESULT_SIZE_CHARS)
+    expect(resultLimitFromEnv({ [RESULT_LIMIT_ENV]: '8000' })).toBe(8000)
+    for (const bad of ['abc', '0', '-1', '1.5', '8k']) {
+      // 锚独有半句 = 旋钮名本身（通用 'invalid' 会让别的旋钮的报错也满足这条）
+      expect(() => resultLimitFromEnv({ [RESULT_LIMIT_ENV]: bad }), `坏值 ${bad}`).toThrow(RESULT_LIMIT_ENV)
+    }
+  })
+
+  it('effectiveResultLimit 第二参是**上限**：min(声明, 全局)；Infinity 仍是例外', () => {
+    expect(effectiveResultLimit(undefined, 8000)).toBe(8000)
+    expect(effectiveResultLimit(1_000_000, 8000)).toBe(8000)
+    expect(effectiveResultLimit(2_000, 8000)).toBe(2_000) // 工具声明更小仍优先
+    expect(effectiveResultLimit(Number.POSITIVE_INFINITY, 8000)).toBe(Number.POSITIVE_INFINITY)
+  })
+})
+
+describe.skipIf(!有可用POSIX壳())('dispatch 真的读这个旋钮（issue #42 端到端）', () => {
+  /** 跑一轮：模型调一次 bash，产 20_000 字符；返回 `tool/result` 事件上的 output。 */
+  async function 跑一轮20k(dir: string): Promise<string> {
+    let i = 0
+    const responses: { toolCalls?: LlmToolCall[]; content?: string }[] = [
+      { toolCalls: [{ id: 'call_20k', type: 'function' as const, name: 'bash', arguments: JSON.stringify({ command: `head -c 20000 < /dev/zero | tr '\\0' 'x'` }) }] },
+      { content: '收到' },
+    ]
+    const fetch = vi.fn(async () => {
+      const r = responses[Math.min(i, responses.length - 1)]!
+      i += 1
+      return new Response(JSON.stringify({
+        choices: [{ index: 0, finish_reason: r.toolCalls ? 'tool_calls' : 'stop', message: { role: 'assistant', content: r.content ?? null, ...(r.toolCalls ? { tool_calls: r.toolCalls.map((tc) => ({ id: tc.id, type: 'function', function: { name: tc.name, arguments: tc.arguments } })) } : {}) } }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    })
+    const decision = new Context()
+    const logFile = join(dir, 's.jsonl')
+    try {
+      await new AgentRunner().run({
+        prompt: '跑个 20k 输出',
+        sessionId: 's1', logFile, decision,
+        llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetch as unknown as typeof fetch),
+        tools: [bashTool],
+        toolResultsDir: join(dir, 'tool-results'),
+      })
+    } finally {
+      await decision.fiber.dispose()
+    }
+    const log = await EventLog.restore(logFile)
+    const e = log.snapshot().find((x) => x.type === 'tool/result')
+    return e?.type === 'tool/result' ? String(e.output) : ''
+  }
+
+  it('env=8000 ⇒ 20k 输出变 stub 且原文落盘；同一条命令在缺省 50_000 下原样留在正文', async () => {
+    const 宽 = await tempDir()
+    const 紧 = await tempDir()
+
+    // 阴性对照（缺了它，「8000 下变 stub」可能只是「20k 本来就超 50k」）
+    const 宽输出 = await 跑一轮20k(宽)
+    expect(宽输出, '缺省 50_000 下 20k 不该被裁').not.toContain('<persisted-output>')
+    expect(宽输出.length).toBeGreaterThanOrEqual(20_000)
+
+    process.env[RESULT_LIMIT_ENV] = '8000'
+    let 紧输出: string
+    try {
+      紧输出 = await 跑一轮20k(紧)
+    } finally {
+      delete process.env[RESULT_LIMIT_ENV]
+    }
+    expect(紧输出).toContain('<persisted-output>')
+    const m = 紧输出.match(/saved to: ([^\n]+)/)
+    expect(m, 'stub 必须给出可续读的产物路径').toBeTruthy()
+    const 全文 = await readFile(m![1]!.trim(), 'utf8')
+    expect(全文.length, '原文一字不少地落在产物文件里').toBeGreaterThanOrEqual(20_000)
+  }, 30_000)
 })

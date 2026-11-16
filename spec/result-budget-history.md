@@ -49,3 +49,29 @@
 ① 400 个 `😀` + limit 100 ⇒ 头 50 + 尾 50 码点、无孤立 surrogate、省略量 300；
 ② 6 个 `😀`（12 UTF-16）limit 10 ⇒ 原样返回；③ `inlineElide` 的规模/省略量同为码点，ASCII 行为逐字不变。
 改动前该 3 条**全红**；变异（把切分改回 UTF-16 下标）⇒ 3 条全红后还原。
+
+## 演进（2026-11-16，issue #42）：单结果预算的全局上限可配
+
+**缺陷**：`effectiveResultLimit` 把 `50_000` **写死**在分支里（`Math.min(声明, DEFAULT_MAX_RESULT_SIZE_CHARS)`），
+用户没有任何旋钮。对小上下文窗口的模型、或者想让它早点落盘的长会话，50k 太宽——一轮里塞进几个 50k
+结果就把窗口吃掉大半，而唯一的手段是改源码。
+
+**落法**：
+- `resultLimitFromEnv(env)`（`agent/tool-result-budget.ts`）= 读 `DALUO_TOOL_RESULT_MAX_CHARS`；
+  缺省/空串 → `DEFAULT_MAX_RESULT_SIZE_CHARS`；**坏值 fail loud**（口径同 `agent/budget.ts` 的
+  `sessionBudgetFromEnv`：静默退回 50_000 会让「我明明设了 8000」变成查不出的悬案）。
+- `effectiveResultLimit(declared, globalLimit = DEFAULT)`：第二参是**上限**，语义仍是 `min(声明, 全局)`；
+  `Infinity` 例外保持（read 永不落盘）。
+- 透传：`budgetTurn(results, dir, { maxResultChars })` → `applySingleBudget` / `applyBatchAggregate`。
+- 接线：`tool-dispatch` 的 `run` 在**任何工具执行之前**解析一次（本批共用），只读进程环境
+  （同 `DALUO_SNAPSHOT_DIR`：这是预算参数，不该由仓库内容决定）。旋钮已在 `scripts/config-registry.ts` 登记。
+
+**判据**（`core/test/agent/tool-result-budget.test.ts`，「单结果预算的全局上限旋钮」4 条）：
+① 缺省/空串 → 50_000，`'8000'` → 8000；`'abc' / '0' / '-1' / '1.5' / '8k'` 各自抛错且报错含旋钮名
+（锚独有半句：通用 `invalid` 会让别的旋钮的报错也满足这条）；② `effectiveResultLimit` 第二参是最小值而非覆盖
+（声明 2_000 仍优先、`Infinity` 原样）；③ **端到端**（真 runner + 真 bash）：`env=8000` 时一条 20_000 字符
+输出变 `<persisted-output>` stub 且原文完整落在产物文件里；④ **阴性对照**：同一条命令在缺省 50_000 下
+**不**变 stub（否则「8000 下变 stub」可能只是「20k 本来就超 50k」）。
+
+变异三处、各自真红：dispatch 不透传上限 → 端到端红；`run` 里写死 `50000` → 端到端红；
+坏值分支改 `return DEFAULT` 静默兜底 → 坏值那条红。

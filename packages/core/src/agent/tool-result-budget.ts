@@ -19,6 +19,8 @@ import { fileHash } from './content-hash.ts'
 
 /** 单结果限额（A 级，对齐上游 min(声明, 全局 50_000)）。 */
 export const DEFAULT_MAX_RESULT_SIZE_CHARS = 50_000
+/** 单结果限额的**全局上限**旋钮（issue #42）：`Math.min(工具声明, 本值)` 里的本值。 */
+export const RESULT_LIMIT_ENV = 'DALUO_TOOL_RESULT_MAX_CHARS'
 /** 每批（一轮 dispatch 并行结果）聚合限额（B 级，对齐上游单消息 200k）。 */
 export const MAX_BATCH_RESULTS_CHARS = 200_000
 /** stub 预览字符（对齐上游 2KB）。 */
@@ -63,10 +65,30 @@ export function normalizeToolResultOutput(output: unknown, toolName: string, has
 }
 
 /** 生效限额：缺省用全局默认；声明 Infinity = 永不落盘；声明更小取 min(声明, 全局)。 */
-export function effectiveResultLimit(declared: number | undefined): number {
-  if (declared === undefined) return DEFAULT_MAX_RESULT_SIZE_CHARS
+export function effectiveResultLimit(declared: number | undefined, globalLimit: number = DEFAULT_MAX_RESULT_SIZE_CHARS): number {
+  if (declared === undefined) return globalLimit
   if (declared === Number.POSITIVE_INFINITY) return Number.POSITIVE_INFINITY
-  return Math.min(declared, DEFAULT_MAX_RESULT_SIZE_CHARS)
+  return Math.min(declared, globalLimit)
+}
+
+/**
+ * 从进程环境读全局上限（`spec/result-budget.md` §1 演进，issue #42）。
+ *
+ * **为什么要有它**：50_000 是「对齐上游」的缺省值，但对小上下文窗口的模型（或只想让它早点落盘的
+ * 长会话）来说太宽——落到账上就是一轮里塞进十几个 50k 结果。此前它写死在 `effectiveResultLimit` 里，
+ * 用户没有任何旋钮。
+ *
+ * **坏值 fail loud**（口径同 `agent/budget.ts` 的 `sessionBudgetFromEnv`）：静默退回 50_000 会让
+ * 「我明明设了 8000」变成查不出的悬案——那比报错贵得多。
+ */
+export function resultLimitFromEnv(env: Record<string, string | undefined>): number {
+  const raw = env[RESULT_LIMIT_ENV]
+  if (raw === undefined || raw.trim() === '') return DEFAULT_MAX_RESULT_SIZE_CHARS
+  const n = Number(raw)
+  if (!Number.isInteger(n) || n < 1) {
+    throw new Error(`${RESULT_LIMIT_ENV} 非法：'${raw}' —— 须为正整数（单条工具结果超过它即落盘，单位字符）`)
+  }
+  return n
 }
 
 /** 预算尺寸 = 模型实际可见序列化长度：to-llm 对 output 一律 JSON.stringify（string 也带引号/转义）。 */
@@ -235,8 +257,12 @@ function isPersistedStub(output: unknown): boolean {
 }
 
 /** A 级单结果：内容 > 生效限额 → 落盘（有根）或内联省略（无根/失败）。变异 item。导出供 A 级语义单测。 */
-export async function applySingleBudget(it: ResultBudgetItem, dir: string | undefined): Promise<void> {
-  const limit = effectiveResultLimit(it.maxResultSizeChars)
+export async function applySingleBudget(
+  it: ResultBudgetItem,
+  dir: string | undefined,
+  globalLimit: number = DEFAULT_MAX_RESULT_SIZE_CHARS,
+): Promise<void> {
+  const limit = effectiveResultLimit(it.maxResultSizeChars, globalLimit)
   if (limit === Number.POSITIVE_INFINITY) {
     // Infinity（read）：dispatch 永不落盘/预算，由工具自身语义护栏限尺寸——rawLen null（不参与批聚合）
     it.rawLen = null
@@ -264,7 +290,11 @@ export async function applySingleBudget(it: ResultBudgetItem, dir: string | unde
 
 /** B 级每批聚合：仍驻留全量（rawLen 有值）的结果总长 > 批限额 → 从最大者起逐个落盘到限额内。
  *  落盘失败 → 该项内联省略（有界），继续压下一个——绝不静默放行超预算批次。 */
-async function applyBatchAggregate(items: ResultBudgetItem[], dir: string | undefined): Promise<void> {
+async function applyBatchAggregate(
+  items: ResultBudgetItem[],
+  dir: string | undefined,
+  globalLimit: number = DEFAULT_MAX_RESULT_SIZE_CHARS,
+): Promise<void> {
   if (!dir) return // 无产物根：仅 A 级各自主限（批聚合需落盘才能释放上下文——spec §7 诚实语义）
   for (;;) {
     const total = items.reduce((sum, it) => sum + (it.rawLen ?? 0), 0)
@@ -283,7 +313,7 @@ async function applyBatchAggregate(items: ResultBudgetItem[], dir: string | unde
     }
     if (bestIndex < 0) return // 无可压缩候选（如只剩 Infinity/read 大结果），接受超限（read 自身单次 ≤100k）
     const it = items[bestIndex]!
-    const limit = effectiveResultLimit(it.maxResultSizeChars)
+    const limit = effectiveResultLimit(it.maxResultSizeChars, globalLimit)
     const full = resultPersistText(it.output)
     const ok = await safeSideChannel('tool-result-offload', async () => {
       const path = join(dir, `${it.toolCallId}.txt`)
@@ -311,7 +341,10 @@ export async function budgetTurn(
     images?: readonly unknown[]
   }[],
   dir: string | undefined,
+  /** 全局上限（缺省 50_000；dispatch 从 `DALUO_TOOL_RESULT_MAX_CHARS` 解析后传进来）。 */
+  opts: { maxResultChars?: number } = {},
 ): Promise<unknown[]> {
+  const globalLimit = opts.maxResultChars ?? DEFAULT_MAX_RESULT_SIZE_CHARS
   let root = dir
   if (root !== undefined) {
     const target = root
@@ -325,7 +358,7 @@ export async function budgetTurn(
     output: normalizeToolResultOutput(r.output, r.toolName, (r.images?.length ?? 0) > 0),
     rawLen: null,
   }))
-  for (const it of items) await applySingleBudget(it, root)
-  await applyBatchAggregate(items, root)
+  for (const it of items) await applySingleBudget(it, root, globalLimit)
+  await applyBatchAggregate(items, root, globalLimit)
   return items.map((b) => b.output)
 }
