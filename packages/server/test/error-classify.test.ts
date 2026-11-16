@@ -265,6 +265,27 @@ describe('超大的用户输入：413 payload-too-large，且**真的**来自分
       await h.close()
     }
   })
+
+  /**
+   * #28 原表里这条是**第三种接缝**：`provider-routes` 的 `/session-model` 自己 `return json(500,
+   * { error: `写会话日志失败：…` })` ——错误被**拼进文案**而不是冒到兜底，所以只测兜底路径不会红。
+   */
+  it('★ 1MB model → POST /session-model 413（provider-routes 自己拼 500 那条接缝）', async () => {
+    const h = await 起服务()
+    try {
+      await 造会话(h.dir, 's-ok.jsonl', [出生(1), 用户(2)])
+      const res = await fetch(`${h.base}/session-model`, {
+        method: 'POST',
+        headers: { cookie: h.cookie, 'content-type': 'application/json' },
+        body: JSON.stringify({ session: 's-ok.jsonl', model: 大 }),
+      })
+      const body = (await res.json()) as { code?: string; error?: string }
+      expect([res.status, body.code]).toEqual([413, 'payload-too-large'])
+      expect(body.error, '还是那句：适配器的 413 不会说「事件体积超限」').toContain('事件体积超限')
+    } finally {
+      await h.close()
+    }
+  })
 })
 
 describe('写者忙：两个并发 /chat（issue #32 的真机复现）', () => {
