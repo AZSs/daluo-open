@@ -8,10 +8,12 @@
  *
  * 契约独立于 SessionEvent 与 MemoryEvent（工作区语义与它们分离，两条契约防线不动）。
  *
- * **并发边界（如实说明，自审修正措辞）**：串行化是**按实例**的——同一 `file` 必须共享**同一个** `WorkspaceLog`
- * 实例（`MemoryLog` 同款约定，见 `../memory/memory.ts` 的类注释）。两个实例各持一份 events 数组时，
- * 各自算 seq 会撞号（自审实测：两实例各 append 一次，磁盘上两条都是 `seq:1`）。
- * **跨进程**并发写同一注册表同样不做保证——与会话日志今天同一边界（同一 logFile 由同一进程写）。
+ * **并发边界**：串行化分两层——
+ * - **同进程**：同一 `file` 必须共享**同一个** `WorkspaceLog` 实例（`MemoryLog` 同款约定），实例内 `chain` 串行；
+ * - **跨进程**（issue #40）：`append` 整段（追平磁盘 → 算 seq → 落盘）在 `带锁运行` 的跨进程文件锁内跑。
+ *   此前只做了第一层：`daluo workspace add` 是**另一个进程可以并发调**的一次性命令，8 个并发 add 各自
+ *   `loadEventLines` 拿末条 seq 再加一，落出 `[1,2,3,4,4,4,5,6]` ——**没有一层报错**，而注册表是真相日志，
+ *   seq 单调唯一是「事件身份 = 文件 + seq」的前提。锁内先追平磁盘（重放别的进程刚写的事件）再算 seq。
  */
 import { randomBytes } from 'node:crypto'
 import { realpath, stat } from 'node:fs/promises'
@@ -19,6 +21,12 @@ import { basename } from 'node:path'
 
 import { z } from 'zod'
 import { appendEventLine, loadEventLines } from '../session/storage/log-io.ts'
+import { 带锁运行 } from './file-lock.ts'
+
+/** 跨进程写锁的文件后缀（与注册表同目录：`workspaces.jsonl.lock`）。 */
+const 锁后缀 = '.lock'
+/** 抢锁等多久算失败（注册表写入是毫秒级；等不到就**如实报错**，不落一条可能撞号的事件）。 */
+const 锁等待毫秒 = 5_000
 
 /**
  * 公共骨架。
@@ -221,13 +229,20 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
 
 /**
  * WorkspaceLog：注册表的 append→落盘→fold 闭环。
- * append 串行化（promise chain）：并发调用会并发算 seq 撞车——逐个落盘，与 MemoryLog 同款。
+ *
+ * 两层串行化：`chain` 管同实例并发；`带锁运行` 管跨进程（issue #40）。`append` 只在
+ * `在锁内` 里被调用——它依赖锁内刚做过的「追平磁盘」来确定 seq。
  */
 export class WorkspaceLog {
   readonly file: string
   private readonly events: WorkspaceEventType[]
   private current: WorkspaceRegistry
   private chain: Promise<void> = Promise.resolve()
+  /**
+   * 上一次「我们知道磁盘上」的字节数（写入后与 `restore` 后各更新一次）。
+   * 下次写前拿它跟真实 `stat` 比——不等就说明**别的进程写过**，要重放（`追平盘上`）。
+   */
+  private 已知字节 = 0
 
   private constructor(file: string, events: WorkspaceEventType[], current: WorkspaceRegistry) {
     this.file = file
@@ -238,7 +253,9 @@ export class WorkspaceLog {
   /** 从磁盘恢复（不存在 → 空注册表；存在 → 全量重放 fold）。 */
   static async restore(file: string): Promise<WorkspaceLog> {
     const events = await loadEventLines(file, (raw) => WorkspaceEvent.parse(raw), { label: 'workspace' })
-    return new WorkspaceLog(file, events, foldWorkspaceRegistry(events))
+    const log = new WorkspaceLog(file, events, foldWorkspaceRegistry(events))
+    log.已知字节 = (await stat(file).catch(() => undefined))?.size ?? 0
+    return log
   }
 
   /** 当前 fold 态（可丢弃；与全量重放等价——等价测试证明）。 */
@@ -263,51 +280,92 @@ export class WorkspaceLog {
 
   /** 登记（幂等）；`title` 缺省取 root 的 basename。目录不存在 → 抛（fail loud，不先登记后校验）。 */
   create(input: { root: string; title?: string }): Promise<WorkspaceCreateResult> {
-    const run = this.chain.then(async (): Promise<WorkspaceCreateResult> => {
+    const run = this.chain.then(() => this.在锁内(async (): Promise<WorkspaceCreateResult> => {
       const root = await resolveExistingDir(input.root)
+      // 幂等判定也在锁内（追平之后）：两个进程同时 add 同一个 root 否则会**双登记**
       const existing = findWorkspaceByRoot(this.current, root)
       if (existing) return { workspaceId: existing.workspaceId, root, title: existing.title, created: false }
       // title 缺省取 basename；空/重名的拒绝交给 append 的试折叠（校验只有一份）
       const title = (input.title ?? basename(root)).trim()
       const workspaceId = newWorkspaceId((id) => findWorkspaceById(this.current, id) !== undefined)
-      await this.append(this.nextEvent({ type: 'workspace/created', workspaceId, root, title }))
+      await this.append({ type: 'workspace/created', workspaceId, root, title })
       return { workspaceId, root, title, created: true }
-    })
+    }))
     this.chain = run.then(() => undefined, () => undefined)
     return run
   }
 
   rename(workspaceId: string, title: string): Promise<void> {
-    const run = this.chain.then(async () => {
+    const run = this.chain.then(() => this.在锁内(async () => {
       // 不在这里判空：空 title 由 fold 拒（append 的试折叠会抛）——校验只有一份实现（自审指出过三处漂移）
-      await this.append(this.nextEvent({ type: 'workspace/renamed', workspaceId, title: title.trim() }))
-    })
+      await this.append({ type: 'workspace/renamed', workspaceId, title: title.trim() })
+    }))
     this.chain = run.then(() => undefined, () => undefined)
     return run
   }
 
   unregister(workspaceId: string): Promise<void> {
-    const run = this.chain.then(async () => {
-      await this.append(this.nextEvent({ type: 'workspace/unregistered', workspaceId }))
-    })
+    const run = this.chain.then(() => this.在锁内(async () => {
+      await this.append({ type: 'workspace/unregistered', workspaceId })
+    }))
     this.chain = run.then(() => undefined, () => undefined)
     return run
   }
 
   reorder(workspaceId: string, before?: string): Promise<void> {
-    const run = this.chain.then(async () => {
-      await this.append(this.nextEvent({
+    const run = this.chain.then(() => this.在锁内(async () => {
+      await this.append({
         type: 'workspace/reordered',
         workspaceId,
         ...(before !== undefined ? { before } : {}),
-      }))
-    })
+      })
+    }))
     this.chain = run.then(() => undefined, () => undefined)
     return run
   }
 
   /**
-   * 补 seq/ts——`seq` 在 chain 内取，保证与落盘顺序一致且单调。
+   * 在**跨进程锁**内跑一段：先追平磁盘，再交给 `fn`（issue #40）。
+   *
+   * 锁是**等待型互斥**（`带锁运行`：`open('wx')` 独占创建 + pid 三态探活接管陈旧锁 + token 认主释放）。
+   * 等满 5s 还抢不到 ⇒ `锁占用错误` **抛出**：宁可让这次 add 失败并回灌原因，也不能落一条可能撞号的 seq。
+   * 只包住「读末条 → 算 seq → 追加 → fsync」这段（毫秒级），不包根目录 realpath 之外的耗时操作。
+   */
+  private 在锁内<T>(fn: () => Promise<T>): Promise<T> {
+    return 带锁运行(
+      `${this.file}${锁后缀}`,
+      async () => {
+        await this.追平盘上()
+        return fn()
+      },
+      { 等多久毫秒: 锁等待毫秒, 说明: 'workspace 注册表写入' },
+    )
+  }
+
+  /**
+   * 写前把内存态**追平磁盘**（别的进程可能已经写过）。
+   *
+   * 只在文件大小与上次已知值不同时才重读：单进程常态下只多一次 `stat`（不重放）；
+   * 并发写时才付一次全量重放的代价。不追平的话，本进程按**过期的**末条 seq 加一 ⇒ 撞号，
+   * 且 `findByRoot` 看不到别的进程刚登记的项（幂等判定失效）。
+   */
+  private async 追平盘上(): Promise<void> {
+    const st = await stat(this.file).catch(() => undefined)
+    if (st === undefined || st.size === this.已知字节) return
+    const events = await loadEventLines(this.file, (raw) => WorkspaceEvent.parse(raw), { label: 'workspace' })
+    this.events.length = 0
+    this.events.push(...events)
+    this.current = foldWorkspaceRegistry(events)
+    this.已知字节 = st.size
+  }
+
+  /** 写成功后对齐「已知字节」（`appendEventLine` 可能补版本头/补换行，所以重 stat 而不是自己加）。 */
+  private async 记下盘上大小(): Promise<void> {
+    this.已知字节 = (await stat(this.file).catch(() => undefined))?.size ?? this.已知字节
+  }
+
+  /**
+   * 补 seq/ts——`seq` 在**锁内**取（`在锁内` 已先追平磁盘），保证与落盘顺序一致且单调。
    * 用**末条 seq + 1** 而不是 `events.length + 1`：日志若被外部写坏留了跳号（1,2,4），
    * 后者会造出重复的 seq（自审实测：新事件 seq=4 与既有 4 撞号）。
    */
@@ -316,7 +374,9 @@ export class WorkspaceLog {
     return { seq: (last?.seq ?? 0) + 1, ts: new Date().toISOString(), ...body } as WorkspaceEventType
   }
 
-  private async append(event: WorkspaceEventType): Promise<void> {
+  /** **调用方必须已在 `在锁内`**——seq 的取值依赖锁内刚做过的追平。 */
+  private async append(body: DistributiveOmit<WorkspaceEventType, 'seq' | 'ts'>): Promise<void> {
+    const event = this.nextEvent(body)
     const parsed = WorkspaceEvent.safeParse(event)
     if (!parsed.success) {
       throw new Error(`WorkspaceLog: 事件 schema 校验失败：${parsed.error.issues.map((i) => i.message).join('; ')}`)
@@ -330,5 +390,6 @@ export class WorkspaceLog {
     await appendEventLine(this.file, JSON.stringify(event) + '\n')
     this.events.push(event)
     foldWorkspaceEvent(this.current, event)
+    await this.记下盘上大小()
   }
 }
