@@ -80,6 +80,12 @@ export function effectiveResultLimit(declared: number | undefined, globalLimit: 
  *
  * **坏值 fail loud**（口径同 `agent/budget.ts` 的 `sessionBudgetFromEnv`）：静默退回 50_000 会让
  * 「我明明设了 8000」变成查不出的悬案——那比报错贵得多。
+ *
+ * **写小 ≠ 省钱（实测，issue #44）**：调得越低，模型越会**转头去 `read_file` 补读**那份持久化文件
+ * （read 走 `Infinity` 例外，不受本预算约束）⇒ 上下文里又出现整份内容，只是多了往返。
+ * 外部评测平台在 SWE-bench Lite 上三组实测：50k → 590s、8k → 487s、**2k → 888s（+51% 时长，token 几乎不降）**。
+ * 故：**一般不要低于 8000**；真要压常驻体积，该动的是**调用次数**而不是单条上限
+ * （同批实测：收紧验证者轮次预算 ⇒ −41% 时长 / −57% token）。详见 `spec/result-budget.md` 演进的 #44 节。
  */
 export function resultLimitFromEnv(env: Record<string, string | undefined>): number {
   const raw = env[RESULT_LIMIT_ENV]
