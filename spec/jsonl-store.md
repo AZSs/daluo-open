@@ -60,7 +60,7 @@ loadEvents(file: string): Promise<SessionEvent[]>     // ENOENT → []
 - load：`fs.readFile`；按行 parse——空行跳过；每事件行 `SessionEvent.parse`（zod）。**中间行**任何失败 → throw；**末行**物理写一半且前面有完整事件 → 容忍截断（`tolerateTornTail`，缺省开；见演进节）。`repairTornTail` 物理截掉残行（由 `EventLog.restore` 调用）。
 - 版本头 > `DALUO_FORMAT_VERSION` → throw「需升级」。
 - 每条事件行写入时附带 `$sha256`（sha256 前 16 位十六进制）；load 遇到该字段就校验，不匹配 → **fail loud**（见演进节）。
-- seq 单调性/缺口**不校验**——append 层保证顺序，fold 不查 seq，存储层也不重复（与 fold spec 一致；缺口容忍属 compaction/恢复模块）。
+- seq **读侧校验**（见演进节「读侧四种塌陷」）：**首条必须是 1**，其后每条必须 === 前一条 + 1；跳过 `ignorable` 事件时按「见到过的最大 seq」比（它占着 seq，跳过之后仍有空档）。违反 → throw `corrupt session log … 首条事件 seq 必须是 1 / seq 非单调`。**「缺口」本身不另判**（`ignorable` 事件天然留空档，缺口容忍属 compaction/恢复模块）；fold 侧仍不查 seq（`spec/fold.md` 口径不变）。
 
 ### 3. 目录与命名
 
@@ -100,5 +100,9 @@ loadEvents(file: string): Promise<SessionEvent[]>     // ENOENT → []
 > 这一节已迁出（2026-11）：正文见 `jsonl-store-history.md`（同名小节）。
 
 ## 演进：行级校验和（2026-09-21，G3-07）
+
+> 这一节已迁出（2026-11）：正文见 `jsonl-store-history.md`（同名小节）。
+
+## 演进：读侧四种塌陷 + 按预算棘轮拆两个模块（2026-11-13）
 
 > 这一节已迁出（2026-11）：正文见 `jsonl-store-history.md`（同名小节）。

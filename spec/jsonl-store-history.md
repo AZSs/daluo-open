@@ -77,3 +77,55 @@ load 读到该字段就重算并比对，不匹配 → `corrupt session log ... 
 - **M-A** 写入时不带 `$sha256` ⇒ **4 红**（serialize、append、tamper、batch）；
 - **M-B** 读侧不校验 `$sha256` ⇒ **2 红**（tamper、badsum）；
 - **M-C** 校验和不匹配也放行 ⇒ **2 红**（同上）。三者 vitest 退出码均 **1**，还原后逐字节一致、27 全绿。
+
+## 演进：读侧四种塌陷 + 按预算棘轮拆两个模块（2026-11-13）
+
+**来源**：issue #15 / #16 / #21 / #26（2026-11-13 对抗探针对 12 条复现脚本逐条跑出来的，
+2026-11-14 在 master 上重跑仍全部复现）。四条的共同点不是「文件坏了」，而是**读侧把写出来的字节解释错了**：
+要么静默放行（造出一个错的会话），要么塌成 JS 内部错误（使用者以为代码有 bug）。
+
+**四个缺陷与实测**：
+
+- **#15 首条 seq≠1 静默通过**：`loadEventsDetailed` 的单调校验写作「上一条存在时」才比，
+  于是首条 seq=5 的**截头日志**照样 restore（实测 `snapshot = [5,6,7] next = 8`）——
+  读回来的会话少了前 4 条，续写还从 8 接着写，谁都看不出来。
+- **#16 版本头判据过宽**：原来只查 `typeof $daluoFormat === 'number'`，于是一条**合法事件**只要恰好带
+  `$daluoFormat` 字段就被当版本头吞掉（实测 `count = 1 seqs = [2]`）。**#15 + #16 组合起来 =
+  静默少一整轮**：首事件消失、剩下那条 seq=2 又因 #15 被放行。
+- **#21 合法 JSON 非对象行塌成 TypeError**：`JSON.parse('null')` 成功，下游按对象取字段 ⇒
+  `TypeError: Cannot read properties of null (reading '$sha256')`。那是**逻辑脏数据**、不是崩溃残行，
+  必须与其它损坏行走同一条具名文案。
+- **#26 UTF-8 BOM 让健康日志被判损坏**：Windows 编辑器 / PowerShell `>` 会写 `EF BB BF`，
+  `JSON.parse` 报 `Unexpected token '\uFEFF'`。fail loud 的方向对，但报告指错了责任方。
+
+**修法与落点**（顺带修掉 spec 正文那句反向表述——issue #22：原写「seq 单调性/缺口**不校验**」，
+与 `jsonl.ts` 明确校验的实现相反，照着文档改就会把防线删掉）：
+
+- 新增 `jsonl-lines.ts`：**行级基础**——格式版本常量、`parseVersionHeader`（判据改成「有整数
+  `$daluoFormat` 且没有 `type`」：`type` 是事件的必有标记，两个判据不重叠）、`requireRecord`
+  （非对象行 → 具名 `corrupt` 错误）、`stripBOM`（只剥文件首行的一个 BOM，载荷正文里的 U+FEFF 不碰）、
+  `verifyEventChecksum`。会话日志（`jsonl.ts`）与记忆/工作区日志（`log-io.ts`）**从此共用一份判据**
+  ——这三条缺陷此前在两个读入口各有一套、也就各有一份。
+- 新增 `jsonl-tail.ts`：`readTailEvents` 整段搬出（`取尾部事件` / `切成行` / `TAIL_READ_CHUNK_BYTES`），
+  同样接上剥 BOM 与非对象守卫。
+- `loadEventsDetailed` 加「首条 seq 必须是 1」（`断言首条seq`，`ignorable` 分支同样过它）。
+- torn tail 的容忍面**收窄**：只有 `SyntaxError`（= JSON 解析失败 = 物理写一半）才进容忍分支；
+  非对象行是能完整写出来的字节序列，一律 fail loud。
+
+**为什么要拆**（不是顺手重构）：`jsonl.ts` 在预算账本里 pin 在 806 行，入账理由写死了触发条件
+「下一次为本文件新增能力前先拆（候选切法 = 把 `readTailEvents` 那一段独立成模块）」。加这四条守卫后
+824 行 ⇒ 正好命中，于是按它执行：806 → **582**（`jsonl-tail.ts` 224 行 / `jsonl-lines.ts` 129 行），
+ceiling 条目随之移出账本（582 < 红线 800，已不是历史包袱）。公开面不变：`jsonl.ts` 按原名再导出，
+`packages/core/src/internal.ts` 仍是 `export *`。
+
+**判据**：`packages/core/test/session/storage/jsonl-read-guards.test.ts`（14 条），每组都配阴性断言的
+**前提**——先证合法形态读得通，再证坏形态红。变异验证（每条改回旧形态，跑该文件）：
+`#16` 判据退回 3 红、`#26` 不剥 BOM 3 红、`#21` 不查形状 6 红、`#15` 不查首条 1 红，还原后 14 全绿。
+
+**如实记的边界**：
+
+- 尾部读（`readTailEvents`）**不做首条 seq 校验**——窗口本来就可能从日志中间开始，「首条」对它没有意义；
+  它承诺的是「尾部这几行彼此一致」，那条边界没变。
+- 剥 BOM 只发生在**文件首行**；某个事件的载荷里带 U+FEFF 是合法数据，不动。
+- 这四条都是「读侧把坏输入解释错」。**写侧**同类问题（`appendEvents` 批量入口不校验、写者锁最后写入者胜、
+  并发 append 重复 seq）属 issue #14 / #23 / #24 / #25，本次**未**处理。

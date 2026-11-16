@@ -4,7 +4,6 @@
     "packages/server/src/server.ts": 750,
     "packages/core/src/agent/runner.ts": 1297,
     "packages/core/src/session/event/schema.ts": 1085,
-    "packages/core/src/session/storage/jsonl.ts": 806,
     "packages/plugin-boot-animation/src/client/boot-screen.js": 1072,
     "packages/terminal/src/session.ts": 868,
     "scripts/check-docs-site.ts": 831,
@@ -12,6 +11,13 @@
     "packages/cli/src/cli-shared.ts": 800
   },
   "notes": [
+    {
+      "date": "2026-11-14",
+      "file": "packages/core/src/session/storage/jsonl.ts",
+      "from": 806,
+      "to": 582,
+      "reason": "下调（**治本**，不是入账）⇒ 移出本账本（582 < 红线 800，已不是历史包袱）。给读侧四种塌陷加守卫（issue #15/#16/#21/#26）时文件涨到 824，正好命中 2026-10-15 那条入账理由里写死的触发条件（「下一次为本文件新增能力前先拆，候选切法 = 把 `readTailEvents` 那一段独立成模块」），按它执行：①`readTailEvents`/`取尾部事件`/`切成行`/`TAIL_READ_CHUNK_BYTES` 搬去 `jsonl-tail.ts`（224 行，自包含、原有 `jsonl-tail.test.ts` 判据不动）；②行级基础（格式版本常量、版本头判定、行形状守卫、校验和）搬去 `jsonl-lines.ts`（129 行），会话日志与记忆/工作区日志两个读入口从此共用一份判据。公开面不变：`jsonl.ts` 按原名再导出，`internal.ts` 仍是 `export *`。"
+    },
     {
       "date": "2026-11-05",
       "file": "packages/cli/src/cli-shared.ts",
