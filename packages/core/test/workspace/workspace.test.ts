@@ -312,4 +312,26 @@ describe('存储层：版本头 / 缺失 / 损坏 / 并发', () => {
     const replayed = await WorkspaceLog.restore(log.file)
     expect(replayed.state).toEqual(log.state)
   })
+
+  /**
+   * issue #40：`daluo workspace add` 是**另一个进程可以并发调**的一次性命令。
+   * 同进程内的 `chain` 管不住它 —— 每个进程各持一个 `WorkspaceLog` 实例、各自 `restore` 拿末条 seq
+   * 再加一，得到 `[1,2,3,4,4,4,5,6]` 这样的重复 seq，而**没有一层报错**。
+   *
+   * 判据用「8 个独立实例」造出跨进程的形状（实例之间唯一的共享物就是磁盘上的文件，与真实现场同构）：
+   * 只留进程内 `chain` 时这条会红（改前实测同一形状落出重复 seq）。
+   */
+  it('★ 跨实例（=跨进程形状）8 个并发 add：注册表 seq 严格 1..8 无重复，ls 列出全部 8 条', async () => {
+    const dir = await tempDir()
+    const file = logFileOf(dir)
+    const roots = await Promise.all(['d0', 'd1', 'd2', 'd3', 'd4', 'd5', 'd6', 'd7'].map((n) => projectDir(n)))
+    // 先各自 restore（模拟 8 个进程启动时都读到空注册表），再同时写
+    const logs = await Promise.all(roots.map(() => WorkspaceLog.restore(file)))
+    await Promise.all(logs.map((log, i) => log.create({ root: roots[i]! })))
+
+    const 磁盘 = await WorkspaceLog.restore(file)
+    expect(磁盘.snapshot().map((e) => e.seq), '跨进程并发下 seq 必须单调唯一（改前会出重复）').toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+    expect(磁盘.list()).toHaveLength(8)
+    expect(磁盘.state.failures).toEqual([])
+  })
 })
