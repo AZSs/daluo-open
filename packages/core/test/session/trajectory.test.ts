@@ -315,6 +315,16 @@ describe('轨迹：系统/上下文行与行摘要（2026-11-04，对齐 dsh 的
     expect(labels).toContain('记忆抽取：入账 1 条 / 拒绝 1 条')
   })
 
+  it('★ 带 historyTokens 时并列写出来（issue #43：读者别拿整请求数去比阈值）', () => {
+    const traj = buildTrajectory([
+      ev(1, { type: 'session/created' }),
+      ev(2, { type: 'message/user', content: '问一句' }),
+      ev(3, { type: 'context/report', tokens: 57_474, historyTokens: 20_229, window: 64_000, threshold: 31_000 }),
+    ])
+    const labels = traj.turns[0]!.cells.map((c) => c.label)
+    expect(labels).toContain('上下文水位 57,474 / 历史 20,229 tok（窗口 64,000）')
+  })
+
   it('★ 助手格时长优先取请求实测 durationMs（老日志才退回 ts 差）', () => {
     const 实测 = buildTrajectory([
       ev(1, { type: 'session/created' }),

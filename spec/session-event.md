@@ -238,6 +238,10 @@ _Avoid_: 全局时间戳排序（墙钟不可作序）。
 
 > 这一节已迁出（2026-11）：正文见 `session-event-history.md`（同名小节）。
 
+## 演进（2026-11-16，issue #43）：`context/report` 加 `historyTokens`（两把尺子分开）
+
+> 这一节已迁出（2026-11）：正文见 `session-event-history.md`（同名小节）。
+
 ## 演进：事件词汇表冻结（2026-11-05，内核边界收敛第 ④ 刀）
 
 > 这一节已迁出（2026-11）：正文见 `session-event-history.md`（同名小节）。

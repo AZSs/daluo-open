@@ -858,3 +858,28 @@ type…旧日志里有它」。恢复后 3/3 绿。
   允许不完整：name/arguments 渐次到达）。流式聚合侧本来就会过滤掉空 id/name 的调用
   （`finishStream` 的 `filter(tc => tc.id && tc.name)`），非流式那条路的空 id 现在会在写日志那一步
   以「不符合契约」的名义停下——比此前「带着空 `tool_call_id` 发请求」更早、更可读。
+
+## 演进（2026-11-16，issue #43）：`context/report` 加 `historyTokens`（两把尺子分开）
+
+**缺陷（读数误读，不是压缩不生效）**：`context/report` 的 `tokens` 是 provider 回的**整请求**
+`promptTokens`（含静态 system + 工具定义），而同一行里的 `threshold` 判的是**历史**
+（`measureContextTokens` 只算 `messages.slice(1)`）。两者常年差一个静态开销（真机实测 6k–30k），
+但在事件里并排出现 ⇒ 读者以为它们是同一把尺子。外部评测平台据此判「水位 57,474 已超阈值 31,000，
+为什么没压缩」，查了一整轮才发现是口径不同（真机上那次历史只有 20–30k，**没**越阈值）。
+
+**落法**：事件加可选 `historyTokens` = 发送前 `measureContextTokens` 的账，**与 `threshold` 同源同刻**
+（压缩/预警注入都落定之后的最后一次重算）。`tokens` 保留（provider 实测，是有价值的独立读数）。
+未配压缩预算 ⇒ 两个字段一起缺省（没有阈值可比，不编一个口径出来）。`tokens` / `threshold` 的
+schema 注释同步写清各自粒度；读侧（`trajectory` 的一行摘要）在带 `historyTokens` 时并列写出
+`上下文水位 57,474 / 历史 20,229 tok（窗口 64,000）`（没有该字段的老日志，输出逐字不变）。
+
+**判据**（`core/test/agent/context-report.test.ts` 3 条 + `session/trajectory.test.ts` 1 条）：
+① 静态开销大的场景（历史几十字符、mock 整请求 12_000）⇒ `historyTokens < 1_000` 且 `≠ tokens`
+（把 `historyTokens` 写成 `promptTokens` 的值这条立刻红）；② 真压缩场景（窗口 100k / 阈值 100k、
+历史 500k 字符 ≈125k、mock 整请求恒 200_000）⇒ 报告里 `historyTokens = 125,033 ≠ 200,000`，
+`historyTokens > threshold` ⇒ **必有** `compaction/reclaim`；且被拒那一支（`no-reclaim`）下
+`historyTokens` 与裁决里的 `beforeTokens` **逐字相等**（同源自证）；③ 无预算 ⇒ `historyTokens` 与
+`threshold` 一起缺省；④ 轨迹行摘要并列写出（带/不带该字段两种形态都钉住）。
+
+变异两处各自真红：`historyTokens` 取 `response.usage.promptTokens` → 3 条红；
+删掉 `历史tokens = account.tokens` 赋值 → 2 条红。
