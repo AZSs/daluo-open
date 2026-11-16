@@ -106,7 +106,8 @@ interface StreamChunk {
 - `delta.content` → text delta（聚合 content + onDelta {kind:'text'}）
 - `delta.reasoning_content` → reasoning delta（聚合 reasoning + onDelta {kind:'reasoning'}）
 - finish_reason 记录
-- **tool_calls 流式聚合**：stream chunk 里 `delta.tool_calls[]`（OpenAI 流式工具调用）按 `index` 关联聚合——首块带 `id`+`type`+`function.name`+`arguments`，后续块只带 `function.arguments` 增量，按 index 跨 chunk 拼接完整 JSON。流结束聚合出 `LlmResponse.tool_calls`（与非流式 complete 同形，见 spec/tool-loop.md），上层可驱动 tool 循环。若流式无 tool_calls 但 finish_reason='tool_calls'（异常）→ fail loud（防误判）。
+- **tool_calls 流式聚合**：stream chunk 里 `delta.tool_calls[]`（OpenAI 流式工具调用）聚合——首块带 `id`+`type`+`function.name`+`arguments`，后续块只带 `function.arguments` 增量，跨 chunk 拼接完整 JSON。流结束聚合出 `LlmResponse.tool_calls`（与非流式 complete 同形，见 spec/tool-loop.md），上层可驱动 tool 循环。若流式无 tool_calls 但 finish_reason='tool_calls'（异常）→ fail loud（防误判）。
+- **谁算「同一次调用」**（2026-11-14，GitHub issue #20）：`id` 是调用身份，`index` 只是上游给的槽号。规则三条——①带 `index` 就进该槽；②不带 `index` 但带 `id` ⇒ 见过的 id 回原槽、新 id 开新槽（**兼容不带 index 的上游**，不再一律落 0 号槽）；③都不带 ⇒ 落「当前槽」（纯 arguments 续片）。`index` 与 `id` 互相矛盾、或同一槽出现两个不同 id ⇒ **fail loud**（不替上游挑一个）；收尾若某槽的 arguments 呈「完整 JSON 值 + 余料」（两个调用被拼在一起）⇒ fail loud，**不把坏参数往下传**。截断前缀（`{"path":`）不算拼接——那是模型/`max_tokens` 的事，归因在下游 `LlmToolArgsError`。
 
 ### 4. 消费方（诚实声明）
 
@@ -136,3 +137,7 @@ interface StreamChunk {
 ## 演进2：思维链（reasoning）也走 `/live`，但**永不落日志**（2026-09-16）
 
 > 这一节已迁出（2026-11）：正文见 `streaming-history.md`（同名小节）。
+
+## 演进3：tool_calls 的身份是 `id` 不是 `index`（2026-11-14，GitHub issue #20）
+
+> 契约文本见上面 §3 的「谁算「同一次调用」」；事故、矛盾判定与 13 条判据正文见 `streaming-history.md`（同名小节）。
