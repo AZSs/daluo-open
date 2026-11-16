@@ -305,6 +305,24 @@ function scanToolCalls(state: FoldedSession, content: ContentPart[]): void {
 }
 
 /**
+ * 从一批**保留下来**的消息重新推导「还活着的 tool-call id」。
+ *
+ * 为什么要从消息推导（issue #19）：`compaction/summary` 事件里的 `shadowedToolCallIds` 是**写入方自报**
+ * 的清单，schema 管不了它是否真的覆盖了被折叠的消息。旧实现在投影里直接信它 ⇒ 清单漏列时留下一个
+ * 已经从 `messages` 里消失的悬空调用，下一次 `closeInterruptedTurn` 就为它 **append 一条 `tool/result`**
+ * ——为模型已经看不见的调用伪造了结果（若它是 `bash` 这类危险操作，中断提示还会诱导重跑）。
+ * 投影的真相是「模型现在看得见什么」，那就该由看得见的消息说了算。
+ */
+function 存活toolCallIds(messages: readonly SessionMessage[]): Set<string> {
+  const ids = new Set<string>()
+  for (const message of messages) {
+    if (message.role !== 'assistant') continue // 只有 assistant 消息带 tool-call 块
+    for (const part of message.content) if (isToolCallPart(part)) ids.add(part.toolCallId)
+  }
+  return ids
+}
+
+/**
  * 把单个事件折叠进投影（原地变异 state）。未知 type / result 先于 call → throw。
  * 注意：调用方必须从 `emptySession()`（或上次 fold 结果）起步，勿对同一 state 折叠两次。
  */
@@ -481,7 +499,10 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       }
       const kept = event.keepMessages === 0 ? [] : state.messages.slice(-event.keepMessages)
       state.messages = [summaryMessage, ...kept]
-      for (const id of event.shadowedToolCallIds) state.toolCalls.delete(id)
+      // 保留的 tool-call **从 kept 重新推导**，不信事件自报的 `shadowedToolCallIds`（issue #19）。
+      // 自报清单仍留在事件里：读侧要比对、诊断写入方 bug 时它是证据——但**投影不依赖它**。
+      const 存活 = 存活toolCallIds(kept)
+      for (const id of [...state.toolCalls.keys()]) if (!存活.has(id)) state.toolCalls.delete(id)
       return state
     }
     case 'prompt/system':

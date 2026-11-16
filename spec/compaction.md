@@ -46,7 +46,7 @@ const CompactionSummarySchema = BaseEventSchema.extend({
 fold.ts foldEvent 加 case：
 - messages = [摘要消息] + 原 messages 保留最近 keepMessages 条。
 - 摘要消息：`{ role: 'assistant', content: [{ type: 'text', text: '[前文摘要] ' + summary }] }`。
-- 删 shadowedToolCallIds 的 toolCalls（旧轮结果不再存在 → foldToLlmMessages 不回 LLM）。
+- toolCalls **按保留的 messages 重新推导**：只有还出现在保留消息里的 tool-call 存活，其余一律删（旧轮结果不再存在 → foldToLlmMessages 不回 LLM）。`shadowedToolCallIds` 是写入方**自报**的清单，投影**不依赖它**——漏列时信它就会留下一个模型已看不见的悬空调用，下一次 `closeInterruptedTurn` 会为它伪造一条 `tool/result`（见演进节「ghost tool-call」）。
 - 摘要消息自身 append 时当作普通 assistant？——不，摘要消息是 fold 投影产物非事件（事件是 compaction/summary）。fold 生成摘要消息入 messages，但**不 append 对应 assistant 事件**（真相是 compaction/summary 事件）。
 
 ### 3. 触发——已实现（原语 + AgentRunner 自动接入）
@@ -150,5 +150,9 @@ foldToLlmMessages 已消费 log.state.messages——compaction 后 messages 是�
 > 这一节已迁出（2026-11）：正文见 `compaction-history.md`（同名小节）。
 
 ## 演进：设置面 **三个入口同源**（`P1-29` 收官，2026-10-23）
+
+> 这一节已迁出（2026-11）：正文见 `compaction-history.md`（同名小节）。
+
+## 演进：折叠不再信自报清单，ghost tool-call 不再伪造结果（2026-11-13，issue #19）
 
 > 这一节已迁出（2026-11）：正文见 `compaction-history.md`（同名小节）。

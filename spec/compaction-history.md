@@ -852,3 +852,32 @@ LLM 路的事）。`P1-30` 的「尾巴可寻址」也没在本片做——它�
 ⇒ **一个摘要请求都不发**、`compaction/summary.summarySource === 'rule-degraded'`、warn 含「摘要降级」。
 改动前：纯函数 4 红 + 夹紧 E2E 红。变异验证 2/2：①`摘要maxTokens` 恒返回 `undefined`（等于回退旧行为）
 ⇒ 4 红；②去掉 < 256 的 `0` 档（照发）⇒ 2 红（skip 两条）。均已还原。
+
+## 演进：折叠不再信自报清单，ghost tool-call 不再伪造结果（2026-11-13，issue #19）
+
+**问题**：`compaction/summary` 的 `shadowedToolCallIds` 是写入方**自报**的清单，schema 与 fold 都不校验
+它是否真覆盖了被折叠消息里的全部 tool-call。旧实现直接按这份清单 `delete`，于是清单漏列时——
+（旧版/第三方/手改日志/写入 bug 都能造出来）——fold 会保留一个**已经从 `messages` 里消失**的 tool-call。
+下一次 `closeInterruptedTurn` 把它当成「上一回合被中断的悬空调用」，append 一条 `tool/result`
+（`tool-outcome-unknown`）+ 一条中断提示：**为模型已经看不见的调用伪造了结果**。若那个 ghost 是
+`bash` 这类危险操作，中断提示还会让模型以为它「可能已部分执行」，诱导重跑或误判。
+
+实测（issue 里的复现脚本）：`shadowedToolCallIds: []` + 一条 `rm -rf /tmp/x` 的 tool-call ⇒
+压缩后 `toolCalls = ['ghost']`，`closeInterruptedTurn` 返回 `closed = ['ghost']`，
+日志尾部多出 `tool/result` 与 `context/injected` 两条本不该存在的事实。
+
+**修法**：`fold.ts` 的 compaction 分支改成「从 `kept` 消息重新推导存活集合」
+（`存活toolCallIds`），不在集合里的 `toolCalls` 条目一律删——**投影的真相是「模型现在看得见什么」，
+那就由看得见的消息说了算**。`shadowedToolCallIds` 仍留在事件里：读侧要比对、诊断写入方 bug 时它是证据，
+但投影不依赖它。顺带覆盖了反方向的写入方 bug（把仍在保留窗口里的 call 列进遮蔽名单）——
+旧实现会把它删掉，现在它以消息为准不删。
+
+**判据**：`packages/core/test/session/compaction-ghost-toolcall.test.ts`（4 条），每条都配对照：
+①清单漏列 ⇒ 不留悬空、不写 `tool/result`；②同一份日志**不压缩**时照常收尾（证明不是 close 坏了）；
+③保留窗口内的调用不被误删，且自报清单「多列」也删不掉它；④窗口外的一律删干净（不只看清单里的那几个）。
+**变异**：把分支改回「按自报清单删」⇒ **3 红**（①②③ 里的①③④三条），还原后 4 全绿。
+
+**如实记的边界**：本修不校验、也不改写历史事件里的 `shadowedToolCallIds`——它是不一致的证据，
+不是可修的东西。写侧应当继续把它算全（`compaction.ts` 的 `shadowedToolIds` 已算全，主路径本来就没问题）；
+真要防「第三方日志自报不准」，下一步是把「自报清单 vs 实际折叠集」做成读侧诊断（`session doctor` 一类），
+那需要新的报告通道，不在本修范围。
