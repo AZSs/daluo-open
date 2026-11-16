@@ -23,6 +23,7 @@ import {
   type TornTailInfo,
   versionHeaderLine,
 } from './jsonl.ts'
+import { requireRecord, stripBOM } from './jsonl-lines.ts'
 import { truncateForRollback } from './rollback.ts'
 
 /** append 一行 JSONL（空文件先写版本头；fsync 后返回；写失败回滚到写前大小，不留半行）。
@@ -80,7 +81,8 @@ export async function loadEventLines<T>(
 ): Promise<T[]> {
   let text: string
   try {
-    text = await readFile(file, 'utf8')
+    // 剥首行 BOM（issue #26）：记忆/工作区日志与会话日志同一格式，同一类塌陷。
+    text = stripBOM(await readFile(file, 'utf8'))
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
     throw error
@@ -115,9 +117,11 @@ export async function loadEventLines<T>(
     if (line === undefined || line.trim() === '') continue
     let raw: Record<string, unknown>
     try {
-      raw = JSON.parse(line) as Record<string, unknown>
+      // 非对象行（`null` / `[]` / `123`）是逻辑脏数据、不是崩溃残行（issue #21：此前塌成 TypeError）。
+      raw = requireRecord(JSON.parse(line), `corrupt ${options.label} log at ${file}:${i + 1}`)
     } catch (error) {
-      // JSON 解析失败 = 物理写一半。仅**末行**且**前面已有成功解析的事件**（崩溃锚点）才容忍——
+      if (!(error instanceof SyntaxError)) throw error
+      // 仅**末行**且**前面已有成功解析的事件**（崩溃锚点）才容忍——
       // 崩溃残行必然追加在完整日志之后；整个文件都不是 JSON（如 `not-json`）是真损坏，必须暴露。
       if (tolerate && i === lastContentIdx && events.length > 0) {
         options.onTruncated?.({

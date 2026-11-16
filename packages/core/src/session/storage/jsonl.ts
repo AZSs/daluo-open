@@ -4,31 +4,39 @@
  * 纯文件读写：事件 ↔ JSONL 文件，不管理 session 目录/不 mkdir/不写批。
  */
 import { appendFile, mkdir, open, readFile } from 'node:fs/promises'
-import { createHash } from 'node:crypto'
 import { dirname } from 'node:path'
 
 import { SessionEvent, SESSION_EVENT_TYPES, type SessionEvent as SessionEventType } from '../event/schema.ts'
 import { 读会话文本, 是压缩会话 } from '../compress.ts'
 import { safeSideChannel } from './side-channel.ts'
 import { truncateForRollback } from './rollback.ts'
+import {
+  DALUO_FORMAT_VERSION,
+  SessionFormatUnsupportedError,
+  checksumOf,
+  parseVersionHeader,
+  requireRecord,
+  stripBOM,
+  verifyEventChecksum,
+  type IgnoredEventInfo,
+  type TornTailInfo,
+} from './jsonl-lines.ts'
 
-/** 当前 JSONL 文件格式版本。 */
-export const DALUO_FORMAT_VERSION = 1
+/** 行级基础（格式版本 / 版本头 / 校验和 / 行形状）在 `jsonl-lines.ts`——两种真相日志共用一份判据。
+ * 反向读尾部在 `jsonl-tail.ts`（预算棘轮的理由里写死的那次拆分）。这里只**再导出**公开面，
+ * 调用方（`packages/core/src/internal.ts` 是 `export *`）看到的符号一个不少。 */
+export {
+  DALUO_FORMAT_VERSION,
+  SessionFormatUnsupportedError,
+  parseVersionHeader,
+  type IgnoredEventInfo,
+  type TornTailInfo,
+} from './jsonl-lines.ts'
+export { TAIL_READ_CHUNK_BYTES, readTailEvents, type TailReadOptions } from './jsonl-tail.ts'
 
 /** 版本头行（首行）：{ "$daluoFormat": N }，非事件。**三种真相日志共用这一份**——别在别处再写一份。 */
 export function versionHeaderLine(): string {
   return JSON.stringify({ $daluoFormat: DALUO_FORMAT_VERSION }) + '\n'
-}
-
-/** 试解析首行为版本头；非版本头返回 undefined。导出供 memory 存储层复用（同一格式版本契约）。 */
-export function parseVersionHeader(line: string): number | undefined {
-  try {
-    const raw = JSON.parse(line) as { $daluoFormat?: unknown }
-    if (typeof raw.$daluoFormat === 'number') return raw.$daluoFormat
-  } catch {
-    // 非 JSON，不是版本头
-  }
-  return undefined
 }
 
 /** 把事件序列化成一行 JSONL（末尾带换行）。 */
@@ -36,33 +44,9 @@ export function serializeEvent(event: SessionEventType): string {
   return JSON.stringify({ ...event, $sha256: eventChecksum(event) }) + '\n'
 }
 
-/**
- * 事件行校验和（sha256 前 16 位十六进制）。
- *
- * **为什么不用 CRC32**：CRC 只防随机位翻转，防不了「合法 JSON 的有意/工具性改写」（重新排版、
- * 字段顺序调整、语义替换后仍可能碰撞）；sha256-64 足以把这类改动判成不同。
- * 取前 16 位十六进制（64 bit）是为了控制日志体积：每事件固定 +27 字节，碰撞概率对本仓
- * 的「读侧防篡改/防工具静默改写」足够；它不是密码学签名，不防有能力的攻击者重算。
- */
+/** 事件行校验和（为什么是 sha256 前 16 位：见 `jsonl-lines.ts` 的 `checksumOf`）。 */
 export function eventChecksum(event: SessionEventType): string {
-  return createHash('sha256').update(JSON.stringify(event), 'utf8').digest('hex').slice(0, 16)
-}
-
-/** 校验已解析的原始事件行（老日志无 `$sha256` → 通过；有则必须匹配）。 */
-function verifyEventChecksum(raw: Record<string, unknown>, file: string, line: number): void {
-  const checksum = raw['$sha256']
-  if (checksum === undefined) return
-  if (typeof checksum !== 'string') {
-    throw new Error(`corrupt session log at ${file}:${line}: $sha256 不是字符串`)
-  }
-  const { $sha256: _ignored, ...event } = raw
-  const expected = createHash('sha256').update(JSON.stringify(event), 'utf8').digest('hex').slice(0, 16)
-  if (checksum !== expected) {
-    throw new Error(
-      `corrupt session log at ${file}:${line}: 事件校验和不匹配（记录 ${checksum}，实际 ${expected}）——` +
-        `该行 JSON 合法但内容与写入时不一致`,
-    )
-  }
+  return checksumOf(event)
 }
 
 /**
@@ -216,14 +200,6 @@ async function appendLines(
   }
 }
 
-/** 截断通知（spec/agent-complete.md G3）：末行物理写一半被容忍时的信号——不静默吞。 */
-export interface TornTailInfo {
-  file: string
-  /** 1-based 行号（含版本头行）。 */
-  line: number
-  reason: string
-}
-
 export interface LoadOptions {
   /**
    * 末行 torn tail（进程被强杀/断电写一半）→ 截断容忍，保留其前已落盘的事件。
@@ -240,31 +216,6 @@ export interface LoadOptions {
    * 跳过的事实同时进 `loadEventsDetailed` 的返回值（`ignored`），所以「调用方忘了传回调」不再等于静默丢。
    */
   onIgnored?: (info: IgnoredEventInfo) => void
-}
-
-/** 被跳过的未知事件（P0-6）：它是**更新版本**写的、且声明了「可以安全跳过」。 */
-export interface IgnoredEventInfo {
-  file: string
-  /** 1-based 行号（含版本头行）。 */
-  line: number
-  /** 那条事件的 type（非字符串时给占位说明）。 */
-  type: string
-  /** 那条事件的 seq（拿得到就给——seq 空档要靠它保持连续，见 EventLog.lastSeq）。 */
-  seq?: number
-}
-
-/**
- * 未知事件类型（很可能来自**更新的 harness**）——**具名错误**，与「文件损坏」区分开（P0-6）。
- *
- * 为什么要单独一个类：此前未知类型会落到 `SessionEvent.parse` 失败 → 被包成 `corrupt session log`。
- * 那是最误导的诊断——**文件没坏，是比代码新**；使用者会去"修"一份健康的日志。
- * 对齐 dsh `SessionFormatUnsupportedError`（`session-persistence/src/storage-contract.ts:66-78`）。
- */
-export class SessionFormatUnsupportedError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'SessionFormatUnsupportedError'
-  }
 }
 
 /**
@@ -316,7 +267,8 @@ export async function loadEventsDetailed(
   let text: string
   try {
     // 压缩件按后缀解压（`G3-42`）：编码与格式正交 —— 下面这套「格式」解析一个字不用改。
-    text = await 读会话文本(file)
+    // 剥首行 BOM（issue #26）：Windows 侧写的 `\uFEFF` 会让 `JSON.parse` 把**健康**日志判成损坏。
+    text = stripBOM(await 读会话文本(file))
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { events: [], lastSeenSeq: 0, records: [], ignored: [] }
     throw error
@@ -355,14 +307,30 @@ export async function loadEventsDetailed(
   const records: Record<string, unknown>[] = []
   // 「见到过」的最大 seq（含被跳过的 ignorable 事件）——下一个 seq 由它推，不由数组长度推（见函数头注释）。
   let lastSeenSeq = 0
+  // **首条 seq 必须是 1**（issue #15）：此前 `lastSeenSeq > 0` 这个前置条件让「截头日志」静默通过 ——
+  // 首条 seq=5 的日志 restore 出来是个「少了前 4 条」的会话，谁也看不出来，续写还从 8 接着写。
+  // 和版本头判据（`jsonl-lines.ts` 的 `parseVersionHeader`，#16）组合起来就是**静默少一整轮**：
+  // 首事件被当版本头吞掉，剩下那条 seq=2 又因本项缺失被放行。两条都得堵。
+  const 断言首条seq = (seq: number, 行号: number): void => {
+    if (lastSeenSeq !== 0 || seq === 1) return
+    throw new Error(
+      `corrupt session log at ${file}:${行号}: 首条事件 seq 必须是 1（收到 ${seq}）——` +
+        `日志被截头了：前 ${seq - 1} 条已丢失，在空洞上续写会造出看不见的缺口`,
+    )
+  }
   for (let i = startIdx; i < lines.length; i++) {
     const line = lines[i]
     if (line === undefined || line.trim() === '') continue
     let raw: Record<string, unknown>
     try {
-      raw = JSON.parse(line) as Record<string, unknown>
+      // `null` / `123` / `[]` 都能被 `JSON.parse` **成功**解析出来，而下游按对象取字段 ⇒ 曾经塌成
+      // `TypeError: Cannot read properties of null`（issue #21）。非对象 = 逻辑脏数据，不是崩溃残行。
+      raw = requireRecord(JSON.parse(line), `corrupt session log at ${file}:${i + 1}`)
     } catch (error) {
-      // JSON 解析失败 = 物理写一半。仅**末行**且**前面已有成功解析的事件**才容忍——
+      // 只有 **JSON 解析失败**（SyntaxError）才是「物理写一半」。上面那条非对象错误要原样抛出去，
+      // 不能落进「末行容忍」——`null` 是能完整写出来的字节序列，它坏在形状不在截断。
+      if (!(error instanceof SyntaxError)) throw error
+      // 仅**末行**且**前面已有成功解析的事件**才容忍——
       // 崩溃残行必然追加在完整日志之后；整个文件都不是 JSON（如 `not-json`）是真损坏，必须暴露。
       if (tolerate && i === lastContentIdx && events.length > 0) {
         opts.onTruncated?.({
@@ -392,7 +360,10 @@ export async function loadEventsDetailed(
         const 项 = { file, line: i + 1, type: rawType, ...(seq !== undefined ? { seq } : {}) }
         ignored.push(项)
         opts.onIgnored?.(项)
-        if (seq !== undefined && seq > lastSeenSeq) lastSeenSeq = seq
+        if (seq !== undefined) {
+          断言首条seq(seq, i + 1)
+          if (seq > lastSeenSeq) lastSeenSeq = seq
+        }
         continue
       }
       throw new SessionFormatUnsupportedError(
@@ -415,6 +386,7 @@ export async function loadEventsDetailed(
     // 且故障延后到下一次交互才爆。故在读取时 fail loud。
     // seq 单调校验按「见到过」的 seq 比（不是数组末条）：跳过 ignorable 事件后仍有空档，
     // 按末条比会把**合法日志**误判成损坏（空档是设计允许的）。
+    断言首条seq(parsed.seq, i + 1)
     if (lastSeenSeq > 0 && parsed.seq !== lastSeenSeq + 1) {
       throw new Error(
         `corrupt session log at ${file}:${i + 1}: seq 非单调（上一条 ${lastSeenSeq}，本条 ${parsed.seq}，须 === ${lastSeenSeq + 1}）`,
@@ -439,202 +411,6 @@ export async function loadRawRecords(file: string, opts: LoadOptions = {}): Prom
  */
 export async function loadEvents(file: string, opts: LoadOptions = {}): Promise<SessionEventType[]> {
   return (await loadEventsDetailed(file, opts)).events
-}
-
-/** `readTailEvents` 的选项（见 `spec/session-log-inspect.md`）。 */
-export interface TailReadOptions {
-  /** 末行物理写一半（torn tail）被丢弃时的告知——与 `LoadOptions.onTruncated` 同形。 */
-  onTruncated?: (info: TornTailInfo) => void
-  /** 未知但标了 `ignorable` 的事件被跳过时的告知——**只经回调**（返回纯事件数组）；主干读入口不靠它（`EventLog.ignored` / `ReplayResult.ignored` 恒有）。当前生产零调用点（只有测试），将来有时先做成返回 `ignored`。 */
-  onIgnored?: (info: IgnoredEventInfo) => void
-}
-
-/** 反向读的块大小（先读最后一块，数够 N 条即停；不够再往前扩）。 */
-export const TAIL_READ_CHUNK_BYTES = 64 * 1024
-
-/** 一轮「按已读字节切行 + 从后往前取事件」的产物。回调在**循环结束后**统一发，避免多轮重复。 */
-interface 尾部窗口 {
-  events: SessionEventType[]
-  truncated?: TornTailInfo
-  ignored: IgnoredEventInfo[]
-}
-
-/** 把一段连续字节切成行（不含 `\n`）。末尾那个元素是「无 `\n` 收尾的残段」，空串表示正好以 `\n` 收尾。 */
-function 切成行(buf: Buffer): string[] {
-  const 行s: string[] = []
-  let 段起 = 0
-  for (let i = 0; i < buf.length; i += 1) {
-    if (buf[i] === 0x0a) {
-      行s.push(buf.subarray(段起, i).toString('utf8'))
-      段起 = i + 1
-    }
-  }
-  行s.push(buf.subarray(段起).toString('utf8'))
-  return 行s
-}
-
-/**
- * 从窗口末尾往前逐行取事件（纯逻辑，只收集、不发回调）。
- *
- * `含首行` = 本窗口是否从文件的**第 0 字节**开始。为假时窗口首段可能是被块边界切断的半行 ⇒ 丢弃它
- * （只可能让窗口少一条，不会让「最后 n 条」少——不够时上层会继续往前读）。
- *
- * **行号取舍（如实记）**：`TornTailInfo.line` / `IgnoredEventInfo.line` 给的是**本窗口内**的 1-based
- * 行号。窗口含文件首行（文件 ≤ 一块）时它等于文件绝对行号；更大的文件里要拿到绝对行号就得数完前面
- * 所有行——那正是本函数要省掉的开销。这两个字段是给「尾部被跳过/被忽略」用的提示，不是审计定位。
- */
-function 取尾部事件(行s: readonly string[], 含首行: boolean, file: string): 尾部窗口 {
-  const 起 = 含首行 ? 0 : 1
-  const events: SessionEventType[] = []
-  const ignored: IgnoredEventInfo[] = []
-  let truncated: TornTailInfo | undefined
-  let 已见seq = 0
-  let 首次非空 = true
-  let 残行行号 = -1
-  let 残因 = ''
-  for (let i = 行s.length - 1; i >= 起; i -= 1) {
-    const line = 行s[i]!
-    if (line.trim() === '') continue
-    let raw: Record<string, unknown>
-    try {
-      raw = JSON.parse(line) as Record<string, unknown>
-    } catch (error) {
-      const 原因 = error instanceof Error ? error.message : String(error)
-      // 反向读的第一条非空行 = 文件的**最后一个有内容行**：它若解析不了就是崩溃残行（torn tail）。
-      // 「它前面有没有完整事件」要等这一轮走完才知道 ⇒ 先记账，最后定夺（见本轮末尾）。
-      if (首次非空) {
-        首次非空 = false
-        残行行号 = i + 1
-        残因 = 原因
-        continue
-      }
-      throw new Error(`corrupt session log at ${file}:${i + 1}: ${原因}`)
-    }
-    首次非空 = false
-    // 版本头只可能在文件首行（`jsonl-store.md` 决策 1）：它不是事件，且高于当前版本要**具名拒绝**。
-    if (含首行 && i === 0) {
-      const 版本 = parseVersionHeader(line)
-      if (版本 !== undefined) {
-        if (版本 > DALUO_FORMAT_VERSION) {
-          throw new Error(
-            `session log "${file}" has format version ${版本}, but this build supports up to ${DALUO_FORMAT_VERSION} — 需升级以读取该文件`,
-          )
-        }
-        continue
-      }
-    }
-    verifyEventChecksum(raw, file, i + 1)
-    // 未知事件类型的方向感知（与 `loadEventsDetailed` 同一口径）：标了 `ignorable` 的跳过（**占 seq**），
-    // 没标的具名拒绝——「文件比代码新」与「脏数据」是两种病。
-    const rawType = raw['type']
-    if (typeof rawType === 'string' && !SESSION_EVENT_TYPES.has(rawType)) {
-      const rawSeq = raw['seq']
-      const seq = typeof rawSeq === 'number' && Number.isInteger(rawSeq) ? rawSeq : undefined
-      if (raw['ignorable'] === true) {
-        ignored.push({ file, line: i + 1, type: rawType, ...(seq !== undefined ? { seq } : {}) })
-        if (seq !== undefined && seq > 已见seq) 已见seq = seq
-        continue
-      }
-      throw new SessionFormatUnsupportedError(
-        `session log "${file}:${i + 1}" 含本版本不认识的事件类型 ${JSON.stringify(rawType)}（seq ${String(rawSeq)}）` +
-          `且未标 ignorable——拒读：它很可能由**更新的 harness** 写出，静默跳过可能重构出一个错的会话。` +
-          `请升级，或让写入方给该事件标 ignorable: true。`,
-      )
-    }
-    let parsed
-    try {
-      parsed = SessionEvent.parse(raw)
-    } catch (error) {
-      throw new Error(
-        `corrupt session log at ${file}:${i + 1}: ${error instanceof Error ? error.message : String(error)}`,
-      )
-    }
-    // seq **严格递增**（不是「+1」——窗口的第一条没有上一条可比；见 spec 的「边界」2）：
-    // 反向遍历 ⇒ 后遇到的那条在文件里更靠前，它的 seq 必须**更小**。
-    // 用「已见的最大 seq」比（含被跳过的 `ignorable` 的 seq），与 `loadEventsDetailed` 的 lastSeenSeq 同口径。
-    if (已见seq > 0 && parsed.seq >= 已见seq) {
-      throw new Error(
-        `corrupt session log at ${file}:${i + 1}: seq 非递增（文件中更靠后的那条是 ${已见seq}，本条 ${parsed.seq}）`,
-      )
-    }
-    已见seq = parsed.seq
-    events.push(parsed)
-  }
-  if (残行行号 !== -1) {
-    // 整个日志连一条完整事件都没有（如单行 `not-json`）⇒ 那是真损坏，不是崩溃残行。
-    if (events.length === 0) throw new Error(`corrupt session log at ${file}:${残行行号}: ${残因}`)
-    truncated = { file, line: 残行行号, reason: 残因 }
-  }
-  events.reverse() // 收集时是从后往前 ⇒ 还原成文件顺序（调用方要看「按发生顺序长什么样」）
-  return { events, ...(truncated !== undefined ? { truncated } : {}), ignored }
-}
-
-/**
- * 从文件尾部读**最近 n 条**事件（按文件顺序返回，最早的在前）。
- *
- * **开销与 n 成正比、与文件多大无关**：从 `size` 往前按块读，攒够 n 条有效事件即停。它**不承诺**
- * 「整文件无损坏」——窗口之外的中间损坏行看不到（这正是省下开销的来源）；要那个结论用 `loadEvents`
- * / `EventLog.restore`（全量）。要「尾部这几行彼此一致」是承诺的：版本头、行级校验和、torn tail、
- * 未知事件四条纪律一条不少（见 `spec/session-log-inspect.md`）。
- *
- * 撞上 torn tail 只**丢弃并告知**，不调 `repairTornTail`——读侧修文件是不可接受的副作用（那是写操作）。
- */
-export async function readTailEvents(
-  file: string,
-  n: number,
-  opts: TailReadOptions = {},
-): Promise<SessionEventType[]> {
-  if (!Number.isSafeInteger(n) || n < 1) {
-    throw new RangeError(`readTailEvents: n 必须是 ≥ 1 的整数（收到 ${String(n)}）`)
-  }
-  // 压缩件（`G3-42`）：随机访问读不了编码后的字节 ⇒ 整体解压后走同一条 `取尾部事件`（代价 O(全文)，如实记）。
-  if (是压缩会话(file)) {
-    let 全文: string
-    try {
-      全文 = await 读会话文本(file)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
-      throw error
-    }
-    const 窗口 = 取尾部事件(切成行(Buffer.from(全文, "utf8")), true, file)
-    if (窗口.truncated !== undefined) opts.onTruncated?.(窗口.truncated)
-    for (const 项 of 窗口.ignored) opts.onIgnored?.(项)
-    return 窗口.events.slice(-n)
-  }
-  let handle
-  try {
-    handle = await open(file, 'r')
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [] // 与 `loadEvents` 的「新会话」同口径
-    throw error
-  }
-  try {
-    const { size } = await handle.stat()
-    if (size === 0) return []
-    let 起点 = size
-    let buf = Buffer.alloc(0)
-    for (;;) {
-      const 新起点 = Math.max(0, 起点 - TAIL_READ_CHUNK_BYTES)
-      const 新块 = Buffer.alloc(起点 - 新起点)
-      if (新块.length > 0) {
-        const { bytesRead } = await handle.read(新块, 0, 新块.length, 新起点)
-        if (bytesRead !== 新块.length) {
-          throw new Error(`readTailEvents: 读 "${file}" 的 [${新起点}, ${起点}) 只拿到 ${bytesRead} 字节`)
-        }
-      }
-      buf = Buffer.concat([新块, buf])
-      起点 = 新起点
-      const 窗口 = 取尾部事件(切成行(buf), 起点 === 0, file)
-      if (窗口.events.length >= n || 起点 === 0) {
-        // 回调只在**窗口定稿**后发一次：多轮重跑同一批行不能让「告知」重复。
-        if (窗口.truncated !== undefined) opts.onTruncated?.(窗口.truncated)
-        for (const 项 of 窗口.ignored) opts.onIgnored?.(项)
-        return 窗口.events.slice(-n)
-      }
-    }
-  } finally {
-    await handle.close()
-  }
 }
 
 // ── 单事件体积上限（spec/event-size-limit.md，G3-34 + 同源 P0-29）──
