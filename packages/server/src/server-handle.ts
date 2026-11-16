@@ -18,6 +18,7 @@
  *    两边不一致就会出现「匹配得到却按别的上限读」。
  */
 import { decideAuth, type Principal, type RequestVerifier, type Verified } from './auth.ts'
+import { classifiedErrorResponse } from './error-classify.ts'
 import { json } from './http-primitives.ts'
 import { resolveMaxBodyBytes, type RouteTable } from './routes.ts'
 import { DEFAULT_STATIC_AUTH, matchStaticMount, type StaticMount } from './static.ts'
@@ -133,6 +134,16 @@ export function createFetchHandler(deps: FetchHandlerDeps): FetchHandler {
       return json(404, { error: `not found: ${method} ${url.pathname}`, code: 'not-found' })
 
     } catch (error) {
+      /**
+       * **兜底分类**（issue #28 / #32）：已知的领域状态不许冒充 `500 internal`。
+       *
+       * 这里能接住绝大多数端点（它们的写入口只 catch `LifecycleUserError` 然后 rethrow），
+       * 于是「写者忙 / 日志损坏 / 格式过新 / 事件过大」在**所有**端点上是同一个状态码，
+       * 而不是每条路由各写一遍（同一条策略抄 N 份正是这个仓反复踩过的坑）。
+       * 未命中的错误仍 500 `internal`——真 bug 不该被包成领域错误。
+       */
+      const 分类 = classifiedErrorResponse(error)
+      if (分类 !== undefined) return 分类
       return json(500, { error: error instanceof Error ? error.message : String(error) })
     }
   }

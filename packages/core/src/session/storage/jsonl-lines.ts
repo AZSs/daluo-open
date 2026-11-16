@@ -43,6 +43,21 @@ export function stripBOM(text: string): string {
 }
 
 /**
+ * **真相日志损坏**——具名类，供上层**按类**分类，而不是解析文案（issue #28）。
+ *
+ * 为什么加类：服务端此前把「会话日志坏了」与「服务端 bug」一起映射成 `500 internal`，产品要分支只能
+ * 去读 `error` 那句中文（正是 `spec/web-errors.md` R3 要消除的事）；文案是给人读的、会改，类名是给
+ * 机器认的。前缀仍由调用方给（`corrupt session log` / `corrupt memory log`）——本类只承担「这是哪一类
+ * 故障」，不承担「坏的是哪份日志」。
+ */
+export class CorruptLogError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'CorruptLogError'
+  }
+}
+
+/**
  * 把一行 `JSON.parse` 的结果断言成「对象」。
  *
  * 为什么要有（issue #21）：`JSON.parse` 对 `null` / `123` / `"x"` / `[]` / `true` 全都**成功**，
@@ -56,7 +71,7 @@ export function stripBOM(text: string): string {
 export function requireRecord(value: unknown, 前缀: string): Record<string, unknown> {
   if (value !== null && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>
   const 形状 = value === null ? 'null' : Array.isArray(value) ? '数组' : typeof value
-  throw new Error(`${前缀}: 该行是合法 JSON 但不是对象（${形状}）——日志行只能是事件对象或版本头`)
+  throw new CorruptLogError(`${前缀}: 该行是合法 JSON 但不是对象（${形状}）——日志行只能是事件对象或版本头`)
 }
 
 /**
@@ -116,12 +131,12 @@ export function verifyEventChecksum(raw: Record<string, unknown>, file: string, 
   const checksum = raw['$sha256']
   if (checksum === undefined) return
   if (typeof checksum !== 'string') {
-    throw new Error(`corrupt session log at ${file}:${line}: $sha256 不是字符串`)
+    throw new CorruptLogError(`corrupt session log at ${file}:${line}: $sha256 不是字符串`)
   }
   const { $sha256: _ignored, ...event } = raw
   const expected = checksumOf(event)
   if (checksum !== expected) {
-    throw new Error(
+    throw new CorruptLogError(
       `corrupt session log at ${file}:${line}: 事件校验和不匹配（记录 ${checksum}，实际 ${expected}）——` +
         `该行 JSON 合法但内容与写入时不一致`,
     )

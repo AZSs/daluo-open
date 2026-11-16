@@ -12,6 +12,7 @@ import { SessionEvent, SESSION_EVENT_TYPES, type SessionEvent as SessionEventTyp
 import { 读会话文本, 是压缩会话 } from '../compress.ts'
 import {
   DALUO_FORMAT_VERSION,
+  CorruptLogError,
   SessionFormatUnsupportedError,
   parseVersionHeader,
   requireRecord,
@@ -94,7 +95,7 @@ function 取尾部事件(行s: readonly string[], 含首行: boolean, file: stri
         残因 = 原因
         continue
       }
-      throw new Error(`corrupt session log at ${file}:${i + 1}: ${原因}`)
+      throw new CorruptLogError(`corrupt session log at ${file}:${i + 1}: ${原因}`)
     }
     首次非空 = false
     // 版本头只可能在文件首行（`jsonl-store.md` 决策 1）：它不是事件，且高于当前版本要**具名拒绝**。
@@ -102,7 +103,9 @@ function 取尾部事件(行s: readonly string[], 含首行: boolean, file: stri
       const 版本 = parseVersionHeader(line)
       if (版本 !== undefined) {
         if (版本 > DALUO_FORMAT_VERSION) {
-          throw new Error(
+          // 与 `jsonl.ts` 的 `loadEventsDetailed` 同一档：文件比代码新 ⇒ `SessionFormatUnsupportedError`
+          // （服务端映射 `409 unsupported-format`，issue #28）。文案不动——CLI 按那句原文认这一档。
+          throw new SessionFormatUnsupportedError(
             `session log "${file}" has format version ${版本}, but this build supports up to ${DALUO_FORMAT_VERSION} — 需升级以读取该文件`,
           )
         }
@@ -131,7 +134,7 @@ function 取尾部事件(行s: readonly string[], 含首行: boolean, file: stri
     try {
       parsed = SessionEvent.parse(raw)
     } catch (error) {
-      throw new Error(
+      throw new CorruptLogError(
         `corrupt session log at ${file}:${i + 1}: ${error instanceof Error ? error.message : String(error)}`,
       )
     }
@@ -139,7 +142,7 @@ function 取尾部事件(行s: readonly string[], 含首行: boolean, file: stri
     // 反向遍历 ⇒ 后遇到的那条在文件里更靠前，它的 seq 必须**更小**。
     // 用「已见的最大 seq」比（含被跳过的 `ignorable` 的 seq），与 `loadEventsDetailed` 的 lastSeenSeq 同口径。
     if (已见seq > 0 && parsed.seq >= 已见seq) {
-      throw new Error(
+      throw new CorruptLogError(
         `corrupt session log at ${file}:${i + 1}: seq 非递增（文件中更靠后的那条是 ${已见seq}，本条 ${parsed.seq}）`,
       )
     }
@@ -148,7 +151,7 @@ function 取尾部事件(行s: readonly string[], 含首行: boolean, file: stri
   }
   if (残行行号 !== -1) {
     // 整个日志连一条完整事件都没有（如单行 `not-json`）⇒ 那是真损坏，不是崩溃残行。
-    if (events.length === 0) throw new Error(`corrupt session log at ${file}:${残行行号}: ${残因}`)
+    if (events.length === 0) throw new CorruptLogError(`corrupt session log at ${file}:${残行行号}: ${残因}`)
     truncated = { file, line: 残行行号, reason: 残因 }
   }
   events.reverse() // 收集时是从后往前 ⇒ 还原成文件顺序（调用方要看「按发生顺序长什么样」）

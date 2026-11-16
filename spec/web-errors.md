@@ -54,12 +54,12 @@ export function withErrorCode(status: number, body: unknown): unknown  // 给 4x
 `server.ts:967-969`），在那里对 `status >= 400` 调一次 `withErrorCode`。转发与适配器那两处
 （node:http 的 413）也调同一个函数——**同一份形状，没有第二条路**。
 
-词表（21 个，一条不许少、一条不许多）：
+词表（23 个，一条不许少、一条不许多）：
 
 | 来源 | 码 |
 |---|---|
 | 状态码推出的通用码（同时也是 `DEFAULT_ERROR_CODE` 的值域） | `bad-request`(400) `unauthorized`(401) `forbidden`(403) `not-found`(404) `method-not-allowed`(405) `conflict`(409) `payload-too-large`(413) `unsupported-media-type`(415) `internal`(500) `not-implemented`(501) |
-| 领域特定的显式码（比状态码更具体，写在 payload 里） | `busy` `disabled` `unsupported` `unknown-command` `unknown-app` `outside-workspace` `not-directory` `not-regular-file` `not-text` `no-screen` `launch-failed` |
+| 领域特定的显式码（比状态码更具体，写在 payload 里） | `busy` `disabled` `unsupported` `unknown-command` `unknown-app` `outside-workspace` `not-directory` `not-regular-file` `not-text` `no-screen` `launch-failed` `corrupt-session` `unsupported-format` |
 
 > 后三个（`not-directory` / `not-regular-file` / `not-text`）是**补进去的**：它们由 `files.ts` 的
 > `FileApiError` 拼出来，第一版的取源只扫了 `server.ts` 的字面量，于是漏掉——上线即让那几条端点变 500
@@ -115,8 +115,43 @@ R3 是**错误**契约。给 200 也塞 `code: 'ok'` 是另一种契约（产品
 `409 busy` 是给用户的**可预期错误**，不是对并发的保证；保证在闸里——两条并发请求的结局是「都成、
 seq 连续」，而不是「一条被判 busy」。
 
-## 破坏性变更（逐条，用户口径要求记录）
+**决策 8：已知领域状态**统一分类**，按类认、不按文案认（2026-11-16，issue #28 / #32）。**
 
+这一片之前的状态：四类**用户可触发**的领域状态各自以不同方式变成 `500 { code: 'internal' }`——
+写者忙（`/chat`）、日志损坏/截头（`/page`、`/sessions/anchors`、`/queue`、`/sessions/{archive,fork,rename}`、
+`/goal`）、日志格式比本 build 新、用户输入大到单个事件超限（`/sessions/rename`、`/session-model`、`/goal`）。
+`500 internal` 的语义是「服务端 bug」，于是客户端会对**一份坏日志**无限重试，监控会把正常的并发保护
+记成服务端崩溃（真机证据在 issue 里，逐端点列了表）。
+
+分类**只有一个地方**：`packages/server/src/error-classify.ts` 的 `classifyRouteError`（纯函数）+ 
+`classifiedErrorResponse`（命中就给响应）。两个接缝：
+
+- **派发兜底**（`server-handle.ts` 的 `catch`）：接住所有「路由不自己 catch」的端点；
+- **路由自己的 500 分支**（`session-routes.ts` ×6 / `goal-routes.ts` ×2 / `input-routes.ts` / `provider-routes.ts`）：
+  这些 catch 里 `return json(500, …)`，不 rethrow —— 只改兜底接不住它们，所以每处在 500 之前插一行
+  `const 分类 = classifiedErrorResponse(error); if (分类 !== undefined) return 分类`。
+
+映射表：
+
+| core 的具名错误 | 状态 | 码 | 为什么是这个 |
+|---|---|---|---|
+| `WriterBusyError`（新增） | 409 | `busy` | 与 `/sessions/rename`、`/queue` 既有的「忙」同一个码；处置是「等这一轮结束」 |
+| `CorruptLogError`（新增） | 409 | `corrupt-session` | 日志坏了，**重试永远不会成功**；要用户去修/弃档 |
+| `SessionFormatUnsupportedError`（既有） | 409 | `unsupported-format` | 文件没坏，是比代码新——要升级，不是修文件（两者不许混成一个码） |
+| `EventTooLargeError`（既有） | 413 | `payload-too-large` | 与请求体超限同一处置（缩小输入），复用既有码而非再开一个 |
+
+未命中的错误**仍 500 `internal`**：真 bug 不该被包成领域错误。
+
+**为什么按类不按文案**：文案是给人读的、会改（本仓改过多次），而 `startsWith('corrupt session log')`
+这种判据正是 R3 要消灭的东西——我们不该自己先犯。为此在 core 里补了 `CorruptLogError`（`jsonl-lines.ts`，
+`requireRecord` 与 10 处 `corrupt session log` 抛出点改用它）与 `WriterBusyError`（`writer-lock.ts`），
+并把两处「格式版本过高」从匿名 `Error` 换成既有的 `SessionFormatUnsupportedError`（文案逐字未动——
+CLI 的 `errors.ts` 按那句原文认这一档）。
+
+**为什么 409 而不是 422**：与本仓既有的「资源状态与请求冲突」一致（`conflict`/`busy`/`disabled` 都在 409）；
+422 会在 `DEFAULT_ERROR_CODE` 里新开一个状态码，且产品的 `switch (code)` 已经以 409 为一族。
+
+## 破坏性变更（逐条，用户口径要求记录）
 1. **36 处此前没有 `code` 的错误响应现在有了**（客户端此前读到 `undefined`，现在读到枚举值）。
 2. **`too-large` → `payload-too-large`**（**4 处**：静态超限 `server.ts:988`、上传两处
    `server.ts:1368` / `:2893`、文件读面 `files.ts` 的 `FileApiError(413, …)`）：与 413 的缺省码统一。
@@ -128,6 +163,11 @@ seq 连续」，而不是「一条被判 busy」。
    （对齐本仓"名称常量 + 结构门禁"的既有做法，如 `tools/names.ts` 与 tool-names 那道闸）。
 5. **`FileApiError.code` 的类型从 `string` 收成 `ErrorCode`**：写错码由**编译器**拦（判据里那条 tsc 变异验过），
    运行时那句 `withErrorCode` 的抛只是第二道。
+6. **四类领域状态不再返回 500**（决策 8）：写者忙 → `409 busy`、日志损坏/截头 → `409 corrupt-session`、
+   格式过新 → `409 unsupported-format`、单事件超限 → `413 payload-too-large`。受影响端点逐条见 issue #28 / #32
+   的表；客户端若此前按 500 做重试，现在会拿到「别重试」的信号。
+7. **词表新增两个码**（`corrupt-session` / `unsupported-format`，均为 409 的显式码）——产品的穷尽 `switch`
+   需要跟着加两个分支。
 
 ## Out of Scope（本片不做）
 
@@ -136,6 +176,30 @@ seq 连续」，而不是「一条被判 busy」。
 - **R7 服务端会话与撤销 / R8 反代白名单**：各自单独一片。
 
 ## 判据与验证（全部实红过）
+
+**`packages/server/test/error-classify.test.ts`，12 条**（决策 8 的判据）：
+
+- **纯函数 5 条**：四类具名错误各自的状态/码（并断言 `busy` 的文案仍带 pid、坏日志与格式过新**不是**同一个码、
+  413 的文案含 core 的原话「事件体积超限」）；未命中不硬猜（普通 `Error` / 字符串 / 长得像但不是的鸭子对象
+  都返回 `undefined`）；`classifiedErrorResponse` 命中给响应且码在词表里、未命中给 `undefined`。
+- **接线 1 条**：注入五条路由各抛一类，逐条断言状态/码（普通错误仍 500 `internal`）。
+- **真会话 3 条**（`/page` = 兜底路径；`/sessions/anchors`、`/queue` = 路由自己 catch 的路径）：
+  含 `null` 行的会话 → 409 `corrupt-session`；截头（首条 seq=5）→ 409 `corrupt-session`；
+  `{"$daluoFormat":999}` → 409 `unsupported-format`。
+- **超大输入 2 条**：1MB title → `/sessions/rename`、1MB objective → `/goal`，都是 413 `payload-too-large`
+  **且** `error` 含「事件体积超限」。后半句是**防假绿的关键**：请求体适配器自己拦 1 MiB 时状态与码
+  **完全相同**（都是 413 `payload-too-large`），只看状态码的话分类器整段没生效也照样绿。
+- **写者忙 1 条**（issue #32 的真机复现）：慢 mock 下两个并发 `/chat`，第二个 409 `busy`、第一个 200、
+  日志 seq 连续可 `restore`。**前置**：先轮询到 `*.jsonl.writer` 真的出现再发第二个——否则「第二个 409」
+  可能只是撞上了别的错。
+
+**变异 4 处，全部真红**（改完即还原，逐字节核对）：
+
+1. 删掉派发兜底的分类 ⇒ 注入路由 + `/page` 损坏 + 格式过新 + 写者忙（4 条红）；
+2. 删掉各路由里那 9 处 `classifiedErrorResponse` 判定 ⇒ 截头 / 1MB title / 1MB objective / `/queue`（4 条红）；
+3. `claimWriterLockOrThrow` 退回 `throw new Error(writerBusyMessage(pid))` ⇒ 写者忙那条红（1 条红）；
+4. 把判据里的输入放大到 2 MB（改由请求体适配器拦）⇒ 两条超大输入红在**「事件体积超限」**那句断言上
+   （证明第 4 节的防假绿断言真的有效）。
 
 **`packages/server/test/error-contract.test.ts`，9 条**：
 

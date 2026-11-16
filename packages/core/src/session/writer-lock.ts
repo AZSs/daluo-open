@@ -121,6 +121,24 @@ export function writerBusyMessage(pid: number): string {
 }
 
 /**
+ * **写者忙**——具名错误，供上层**按类**翻译成 HTTP 状态（issue #32）。
+ *
+ * 为什么要有类：同一个领域状态（「这个会话正被另一个进程写」）此前在 `POST /chat` 被映射成
+ * `500 internal`，而 `/sessions/rename` / `/queue` 对同样的忙返回 `409 busy`。文案本来就带 pid
+ * （给人看），类名给机器认——服务端在派发兜底按类翻成 409，不必去解析那句中文
+ * （正是 `spec/web-errors.md` R3 要消除的事）。
+ */
+export class WriterBusyError extends Error {
+  /** 活着的持有者 pid（文案里那句 `pid N` 与它同源）。 */
+  readonly pid: number
+  constructor(pid: number) {
+    super(writerBusyMessage(pid))
+    this.name = 'WriterBusyError'
+    this.pid = pid
+  }
+}
+
+/**
  * `claimWriterLock` 的**抛错版**：拿不到就抛出 `writerBusyMessage`，拿到就只返回 `release`。
  *
  * 为什么还要这一层：会「拒绝」的调用方（`AgentRunner.run` 入口）拿 pid 只是为了拼那句话——
@@ -129,6 +147,6 @@ export function writerBusyMessage(pid: number): string {
  */
 export function claimWriterLockOrThrow(logFile: string, pid = process.pid): () => void {
   const 领取 = claimWriterLock(logFile, pid)
-  if (!领取.ok) throw new Error(writerBusyMessage(领取.pid))
+  if (!领取.ok) throw new WriterBusyError(领取.pid)
   return 领取.release
 }

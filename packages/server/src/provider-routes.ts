@@ -40,6 +40,7 @@ import {
   type UserConfig,
 } from '@daluo/core/internal'
 
+import { classifiedErrorResponse } from './error-classify.ts'
 import { NOSNIFF, json } from './http-primitives.ts'
 import type { RouteDef } from './routes.ts'
 import { withSessionLog } from './session-log.ts'
@@ -241,6 +242,11 @@ export function providerRoutes(deps: ProviderRoutesDeps): RouteDef[] {
               })
             })
           } catch (error) {
+            // 这一处自己拼了状态码，所以分类要在这里再走一次（其余端点由派发兜底统一分类）。
+            // 命中 = 这不是「写日志失败」而是**已知领域状态**（事件过大 / 写者忙 / 日志坏了）——
+            // 改前一律 500 internal，而 500 的语义是服务端 bug（issue #28）。
+            const 分类 = classifiedErrorResponse(error)
+            if (分类 !== undefined) return 分类
             return json(500, { error: `写会话日志失败：${error instanceof Error ? error.message : String(error)}`, code: 'internal' })
           }
         }

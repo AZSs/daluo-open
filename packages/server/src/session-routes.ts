@@ -42,6 +42,7 @@ import {
   type AskChannel,
 } from '@daluo/core/internal'
 
+import { classifiedErrorResponse } from './error-classify.ts'
 import { resolveSessionFile } from './events.ts'
 import { NOSNIFF, json } from './http-primitives.ts'
 import { projectNameOf, realpathOrUndefined } from './project.ts'
@@ -193,6 +194,8 @@ export function sessionRoutes(deps: SessionRoutesDeps): RouteDef[] {
           const log = await EventLog.restore(file, { onTruncated: () => undefined })
           return json(200, { anchors: selfContainedBoundaries(log.snapshot()) }, NOSNIFF)
         } catch (error) {
+          const 分类 = classifiedErrorResponse(error)
+          if (分类 !== undefined) return 分类
           return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
         }
       },
@@ -246,6 +249,8 @@ export function sessionRoutes(deps: SessionRoutesDeps): RouteDef[] {
           })
         } catch (error) {
           if (error instanceof LifecycleUserError) return json(400, { error: error.message, code: 'bad-request' })
+          const 分类 = classifiedErrorResponse(error)
+          if (分类 !== undefined) return 分类
           return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
         }
       },
@@ -303,6 +308,8 @@ export function sessionRoutes(deps: SessionRoutesDeps): RouteDef[] {
           }, runningLogs)
         } catch (error) {
           if (error instanceof LifecycleUserError) return json(400, { error: error.message, code: 'bad-request' })
+          const 分类 = classifiedErrorResponse(error)
+          if (分类 !== undefined) return 分类
           return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
         }
       },
@@ -360,6 +367,8 @@ export function sessionRoutes(deps: SessionRoutesDeps): RouteDef[] {
           }, runningLogs)
         } catch (error) {
           if (error instanceof LifecycleUserError) return json(400, { error: error.message, code: 'bad-request' })
+          const 分类 = classifiedErrorResponse(error)
+          if (分类 !== undefined) return 分类
           return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
         }
       },
@@ -410,6 +419,8 @@ export function sessionRoutes(deps: SessionRoutesDeps): RouteDef[] {
           }, runningLogs)
         } catch (error) {
           if (error instanceof SessionLabelError) return json(400, { error: error.message, code: 'bad-request' })
+          const 分类 = classifiedErrorResponse(error)
+          if (分类 !== undefined) return 分类
           return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
         }
       },
@@ -467,6 +478,8 @@ export function sessionRoutes(deps: SessionRoutesDeps): RouteDef[] {
           }, runningLogs)
         } catch (error) {
           if (error instanceof LifecycleUserError) return json(400, { error: error.message, code: 'bad-request' })
+          const 分类 = classifiedErrorResponse(error)
+          if (分类 !== undefined) return 分类
           return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
         }
       },

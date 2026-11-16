@@ -20,6 +20,7 @@ import { basename, join } from 'node:path'
 import { EventLog, RunRegistry, type SessionIndex } from '@daluo/core'
 import { LifecycleUserError, daluoDirOf, editInput, enqueueInput, isWithinDir, 命令流, pendingInputs, removeInput, requeueInput } from '@daluo/core/internal'
 
+import { classifiedErrorResponse } from './error-classify.ts'
 import { resolveSessionFile } from './events.ts'
 import { NOSNIFF, json } from './http-primitives.ts'
 import { MAX_UPLOAD_SUFFIX, UPLOADS_SUBDIR, looksLikeText, readCappedBytes, safeUploadName } from './request-body.ts'
@@ -279,6 +280,8 @@ export function inputRoutes(deps: InputRoutesDeps): RouteDef[] {
           if (error instanceof LifecycleUserError) {
             return json(400, { error: error.message, code: 'bad-request' })
           }
+          const 分类 = classifiedErrorResponse(error)
+          if (分类 !== undefined) return 分类
           return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
         }
       },

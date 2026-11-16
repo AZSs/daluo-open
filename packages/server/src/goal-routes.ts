@@ -25,6 +25,7 @@ import {
   type Goal,
 } from '@daluo/core/internal'
 
+import { classifiedErrorResponse } from './error-classify.ts'
 import type { RouteDef } from './routes.ts'
 import { withSessionLog } from './session-log.ts'
 
@@ -124,6 +125,8 @@ export function goalRoutes(deps: GoalRoutesDeps): readonly RouteDef[] {
           })
         } catch (error) {
           if (error instanceof LifecycleUserError) return json(400, { error: error.message, code: 'bad-request' })
+          const 分类 = classifiedErrorResponse(error)
+          if (分类 !== undefined) return 分类
           return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
         }
       },
@@ -149,6 +152,8 @@ export function goalRoutes(deps: GoalRoutesDeps): readonly RouteDef[] {
           })
         } catch (error) {
           if (error instanceof LifecycleUserError) return json(400, { error: error.message, code: 'bad-request' })
+          const 分类 = classifiedErrorResponse(error)
+          if (分类 !== undefined) return 分类
           return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
         }
       },
