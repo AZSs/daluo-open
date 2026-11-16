@@ -280,3 +280,23 @@ full / taiyi）」**。我们的勘察（`.scratch/agent-gap-research/A-docs.md`
 定义里掺进一个随环境变化的量（`process.cwd()` / `Date.now()` / `os.homedir()`），**每个新会话的第一次请求**
 就会带着与前一个会话不同的前缀 ⇒ 从第一个 token 起就没有命中。已有的 `agent/cache-break.ts`
 （`perToolHashes`）只能**事后**点名「哪个工具哪一半变了」，这条闸要的是**事前**保证。
+
+## 演进：`daluo tools` 走**真实装配面**（2026-11-16，issue #41）
+
+**现场**：`daluo run` 能看见插件注册的工具，`daluo tools` 看不见——12 个内置工具、`probe_tool`（插件）
+一个都没有。原因是两条装配路径各走各的：`run` 走 `assembleDecisionContext`（内置 + `pluginTools` 合并），
+`tools` 走 `assembleProductTools`（只有内置）。
+
+**修法**：`tools` 也走 `assembleDecisionContext`——`builtinTools` 传 `assembleProductTools` 的结果，
+`disabledPlugins` 读项目级设置（`SETTING_PLUGINS_DISABLED`），`pluginLoadDeadlineMs` 与 `serve`/`run`
+同一个 env 读数，`report` 写 stderr，**结束后 `dispose()`**（插件可能要回收句柄）。于是「`daluo tools`
+列出的」与「模型实际能调的」是同一份装配结果，而不是第二份近似。
+
+判据（`packages/cli/test/tools.test.ts`，2 条）：①写一个临时插件（`inject: ['pluginTools']` +
+`register({ name:'probe_tool', … , external: false })`）+ `plugins.ts` 清单，`HOME`/`XDG_CONFIG_HOME`/
+`DALUO_PLUGINS_FILE` 全指到临时根 ⇒ `--json` 目录含 `probe_tool`；②先跑一次空插件取内置首名，再用它做
+插件工具名 ⇒ `runToolsCommand` rejects（`assembleDecisionContext` 的 `mergeTools` 撞名抛错）。
+变异：把 `assembleDecisionContext` 换回 `assembleProductTools` ⇒ ①红。
+
+边界（如实记）：`tools` 是**只读目录**命令，`dispose` 放在 `finally` 里且 `report` 只写 stderr——
+插件的装载日志不该混进 `--json` 的 stdout（那会让消费方 parse 失败）。
