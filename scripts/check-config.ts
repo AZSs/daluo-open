@@ -12,11 +12,13 @@
  *   · **扫描面塌陷当闸门失效**（`exit 2`）——空集上的「零违规」是真命题，不是检查通过；
  *   · 只在**被直接执行**时跑闸（判据要 `import` 本模块拿纯函数，而本模块结尾会 `process.exit`）。
  *
- * 判定（双向穷尽 + 两条完整性）：
+ * 判定（双向穷尽 + 三条完整性）：
  *   · **P1 未登记**：源码里出现的旋钮不在 `旋钮们` 里（偷偷加的配置面）；
  *   · **P2 僵尸条目**：`旋钮们` 登记了但源码里根本没读（旋钮删了、账没销）；
  *   · **P3 排除表失效**：`非旋钮` 的某条在源码里已不存在（该条排的是空气 ⇒ 该删，防止排除表越长越宽）；
- *   · **P4 落点不存在**：登记的 `落点` spec 文件不在仓里（指针指向虚空）。
+ *   · **P4 落点不存在**：登记的 `落点` spec 文件不在仓里（指针指向虚空）；
+ *   · **P5 生成物漂移**：`schema/settings.schema.json` 与 `knob-names.generated.ts` 必须与注册表
+ *     逐字节一致（两份都是**生成物**，允许漂等于让运行时按过期契约走）。
  *
  * 退出码：`0` 通过 / `1` 违规 / `2` 闸门自身失效（自检没红，或扫描面低于下限）。
  */
@@ -26,6 +28,7 @@ import { dirname, join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { 非旋钮, 旋钮名, 旋钮们 } from './config-registry.ts'
+import { KNOB_NAMES_PATH, 序列化 as 序列化旋钮名单 } from './export-knob-names.ts'
 import { SCHEMA_PATH, 序列化 } from './export-settings-schema.ts'
 
 /** 受检面下限（塌陷即闸门失效）。真实值：~265 个源文件 / 40 个旋钮。 */
@@ -33,7 +36,13 @@ export const MIN_SOURCE_FILES = 200
 export const MIN_KNOBS = 30
 
 export interface 违规 {
-  kind: 'unregistered-knob' | 'stale-entry' | 'stale-exclusion' | 'missing-spec' | 'stale-settings-schema'
+  kind:
+    | 'unregistered-knob'
+    | 'stale-entry'
+    | 'stale-exclusion'
+    | 'missing-spec'
+    | 'stale-settings-schema'
+    | 'stale-knob-names'
   detail: string
 }
 
@@ -113,6 +122,10 @@ function 走(目录: string, 出: string[]): void {
   for (const e of readdirSync(目录, { withFileTypes: true })) {
     const p = join(目录, e.name)
     if (e.isDirectory()) { 走(p, 出); continue }
+    // **生成物不进受检面**（issue #45）：`knob-names.generated.ts` 把全部 59 个旋钮名逐字列了一遍，
+    // 收进来的话 P2（僵尸条目）就永远绿——即使某个旋钮的读取点被删光了，它仍「出现在源码里」。
+    // 这是判据受检面被自己产物背书（`feedback_scan_surface_drift` 的那个形状），必须排除。
+    if (e.name.endsWith('.generated.ts')) continue
     if (e.name.endsWith('.ts') || e.name.endsWith('.js')) 出.push(p)
   }
 }
@@ -140,7 +153,35 @@ function 自检(): string | undefined {
   } finally {
     rmSync(临时, { recursive: true, force: true })
   }
+  // 运行期旋钮名单（issue #45）同法自证：写错内容必须被抓、正确内容不许误报。
+  const 名单临时 = mkdtempSync(join(tmpdir(), 'daluo-knobs-selftest-'))
+  try {
+    mkdirSync(join(名单临时, dirname(KNOB_NAMES_PATH)), { recursive: true })
+    writeFileSync(join(名单临时, KNOB_NAMES_PATH), 'export const 已知旋钮名: readonly string[] = []\n')
+    if (旋钮名单违规(名单临时).length === 0) return '自检失败：漂了的旋钮名单没被抓到'
+    writeFileSync(join(名单临时, KNOB_NAMES_PATH), 序列化旋钮名单())
+    if (旋钮名单违规(名单临时).length > 0) return '自检失败：正确的旋钮名单被误报'
+  } finally {
+    rmSync(名单临时, { recursive: true, force: true })
+  }
   return undefined
+}
+
+/**
+ * 运行期认识的旋钮名单是否与注册表**逐字节一致**（issue #45，同 `G10-38` 范式）。
+ *
+ * 为什么必须逐字节：这份生成物是**运行期「未识别旋钮」告警的判据本身**——它漂了，告警就会
+ * 把真旋钮报成没生效（或反过来漏报），而这两种都表现为「启动时那一行没了/多了」，查起来极贵。
+ * 也不许「能 parse 就行」：内容对不上等于名单对不上。
+ */
+export function 旋钮名单违规(根: string): 违规[] {
+  const 文件 = join(根, KNOB_NAMES_PATH)
+  if (!existsSync(文件)) {
+    return [{ kind: 'stale-knob-names', detail: `${KNOB_NAMES_PATH} 不在仓里 —— 跑 \`npm run knobs:export\` 生成（运行期要拿它判「未识别的 DALUO_*」）` }]
+  }
+  return readFileSync(文件, 'utf8') === 序列化旋钮名单()
+    ? []
+    : [{ kind: 'stale-knob-names', detail: `${KNOB_NAMES_PATH} 与注册表生成的不一致 —— 改完旋钮后重跑 \`npm run knobs:export\`` }]
 }
 
 /**
@@ -185,11 +226,11 @@ async function main(): Promise<void> {
     process.exit(2)
   }
 
-  const 全部 = [...判定(名单, 旋钮名, 根, [...原始集].sort()), ...设置Schema违规(根)]
+  const 全部 = [...判定(名单, 旋钮名, 根, [...原始集].sort()), ...设置Schema违规(根), ...旋钮名单违规(根)]
   if (全部.length > 0) {
     console.error(`✗ 配置合法性闸失败：${全部.length} 处\n`)
     for (const v of 全部) console.error(`  [${v.kind}]  ${v.detail}`)
-    console.error('\n处理：新旋钮 → 在 scripts/config-registry.ts 登记（名 / 用途 / 缺省 / 落点）；删旋钮 → 把账也销掉；设置项变了 → 重跑 `npm run schema:export`。')
+    console.error('\n处理：新旋钮 → 在 scripts/config-registry.ts 登记（名 / 用途 / 缺省 / 落点）；删旋钮 → 把账也销掉；设置项变了 → 重跑 `npm run schema:export`；旋钮名变了 → 重跑 `npm run knobs:export`。')
     process.exit(1)
   }
 

@@ -39,6 +39,7 @@
     "check:ledger": "node scripts/check-ledger.ts",
     "eval": "node scripts/run-evals.ts --suite eval/suites/core",
     "schema:export": "node scripts/export-settings-schema.ts",
+    "knobs:export": "node scripts/export-knob-names.ts",
     "protocol:surface": "node scripts/protocol-surface.ts --write",
     "check:entries": "node scripts/check-entry-commands.ts",
     "check:spec-symbols": "node scripts/check-spec-symbols.ts",

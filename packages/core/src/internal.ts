@@ -29,6 +29,8 @@ export * from './session/agent-session.ts'
 export * from './workspace/snapshot.ts'
 export * from './workspace/worktree.ts'
 export * from './workspace/dir-size.ts'
+// 未识别的 `DALUO_*` 环境变量（issue #45）：CLI 四处入口用它出声，名单是注册表的生成物
+export * from './config/unknown-knobs.ts'
 export * from './session/compaction.ts'
 export * from './session/reclaim-gate.ts'
 // 压缩策略的单一来源 + 摘要尾部指令（2026-10-16 刀17e `/compact`）：CLI 是**第四个**调用方
