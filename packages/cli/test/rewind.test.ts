@@ -49,11 +49,12 @@ describe('daluo rewind（CLI 面）', () => {
     expect(runSource).not.toContain('daluo rewind [--to')
   })
 
-  it('没有快照 → exit 42 + 说清为什么（不是静默空列表）', async () => {
+  it('没有快照 ⇒ 正常空列表（exit 0，不把 git 的 fatal 原文当原因——issue #38）', async () => {
     const cwd = await tempDir()
     const c = collector(cwd)
-    expect(await runRewindCommand([], c.io)).toBe(42)
-    expect(c.err()).toContain('还没有快照')
+    expect(await runRewindCommand([], c.io)).toBe(0)
+    expect(c.out()).toContain('（还没有快照）')
+    expect(c.err(), '「还没有快照」是正常状态，不该印出 git 的「致命错误」').toBe('')
   })
 
   it('★ 列表 → 回退：改坏的文件回到快照内容（端到端走 CLI 面）', async () => {
@@ -201,14 +202,14 @@ describe('daluo rewind --json / --snapshot-dir', () => {
     expect(文本.out()).not.toContain('files')
   })
 
-  it('★ ls --json 无快照 ⇒ 单行 JSON {ok:false, reason, dir, snapshots:[]} + exit 42（码与文本档一致）', async () => {
+  it('★ ls --json 无快照 ⇒ 单行 JSON {ok:true, 空列表} + exit 0（空态不是故障——issue #38）', async () => {
     const cwd = await tempDir()
     const c = collector(cwd)
-    expect(await runRewindCommand(['ls', '--json'], c.io)).toBe(42)
-    const 载荷 = JSON.parse(c.out()) as { ok: boolean; reason: string; dir: string; snapshots: unknown[] }
-    expect(载荷.ok).toBe(false)
-    expect(载荷.reason).toBeTruthy()
+    expect(await runRewindCommand(['ls', '--json'], c.io)).toBe(0)
+    const 载荷 = JSON.parse(c.out()) as { ok: boolean; dir: string; snapshots: unknown[]; total: { checkpoints: number } }
+    expect(载荷.ok).toBe(true)
     expect(载荷.snapshots).toEqual([])
+    expect(载荷.total.checkpoints).toBe(0)
     expect(载荷.dir).toContain('shadow.git')
     expect(c.err()).toBe('') // ★ JSON 档不往 stderr 混人话（否则消费方要拼两路）
   })
@@ -228,9 +229,10 @@ describe('daluo rewind --json / --snapshot-dir', () => {
     const cp = await createCheckpoint({ cwd, label: '外部落点', env })
     expect(cp.ok).toBe(true)
 
-    // 不带 --snapshot-dir ⇒ 看不到（两个落点不串）
+    // 不带 --snapshot-dir ⇒ 看不到（两个落点不串）；空列表是正常态 ⇒ exit 0
     const 默认 = collector(cwd)
-    expect(await runRewindCommand(['ls'], 默认.io)).toBe(42)
+    expect(await runRewindCommand(['ls'], 默认.io)).toBe(0)
+    expect(默认.out()).toContain('（还没有快照）')
 
     const 外部 = collector(cwd)
     expect(await runRewindCommand(['ls', '--snapshot-dir', root], 外部.io)).toBe(0)

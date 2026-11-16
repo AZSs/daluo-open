@@ -156,3 +156,51 @@ usage 列出两选项）+ 1 条 label 同锚。
 两处都按「闸必红过」留了变异记录（见引入模块 12 的 commit message）。注意：`git diff --cached`
 在**无 HEAD** 时并不为空（实测：先 `git add -A -- a.txt` 再 `git diff --cached --name-only` 回 `a.txt`），
 所以不要为「首个快照」另加 HEAD 兜底——真正的坑是上面第 2 条。
+
+## 演进：symlink 别名让「界内文件」被静默剔除（2026-11-16，issue #37）
+
+**真机现场**：macOS 上 `mkdtemp()` 给的是 `/var/folders/…`，而 `process.cwd()` 给的是
+`/private/var/folders/…`（`/var` 是符号链接）。工具入参的绝对路径若是逻辑写法，`createCheckpoint`
+里那句字符串 `relative(cwd, p)` 会算出 `../../../var/folders/…`，于是**界内文件被当成界外静默剔除**：
+文件照常被改，`rewind` 里却没有可回退点——「用户以为能回退，其实回不去」的静默失败。
+
+**修法**：路径归一提到**第一次 git 调用之前**（`canonicalizePath`，`bash-escape.ts` 的单一来源——
+realpath 存在的部分 + 拼回不存在的尾段），交给 git 的一律是 workspace 相对路径（git 自己把 work-tree
+解析到物理路径，两种写法都对得上）。顺带修掉第二个错法：改前界外路径会先被
+`git ls-files -- /abs/path` 以 `fatal: … is outside repository` 拒掉，用户只看到一句 git 原文、
+连「工作区之外」这条诊断都走不到；现在**界外一律 fail loud**（`ok:false` + 「输入路径在工作区之外」），
+由 `mutation-checkpoint` 的 `sideChannelWarn` 如实告知。
+
+判据（`snapshot-diff.test.ts`，12 条）：自造 symlink（`symlink(物理, 逻辑)`），覆盖
+①cwd 物理 + path 逻辑 ②cwd 逻辑 + path 物理 ③`/etc/hosts` 必须 `ok:false` 且 reason 含「工作区之外」
+④`restoreCheckpoint({cwd: 物理, …})` 之后内容真的回到旧值。变异两处（路径侧不归一 / cwd 侧不归一）
+各自真红 4 条。
+
+边界（如实记）：`canonicalizePath` 在 `bash-escape.ts` 里，名字带 `Path` 是因为 `internal.ts` 是
+`export *`，而 `repeat-reminder.ts` 已有一个语义完全不同的 `canonicalize`（参数 key-sort 后 stringify）——
+同名会让整包类型检查报 TS2308。
+
+## 演进：**没有快照**是正常空态，不是故障（2026-11-16，issue #38）
+
+`listCheckpoints` / `snapshotCost` 改前在两种**正常**情形下都返回 `ok:false`，reason 是 git 的 stderr
+原文（中文环境里是「致命错误：不是 Git 仓库」）——新用户第一次 `daluo rewind` 就以为 rewind 坏了。
+两种情形：①影子仓库还没建（从未产生过快照）；②建了但还没有首个提交。
+
+**修法**：探测**不看 git 的文案**（随 locale 变，正是本仓反复吃亏的地方），只看三件结构事实
+（`影子仓库空态`）：目录不存在 ⇒ 正常空态；目录在但 `rev-parse --git-dir` 失败 ⇒ 真故障；
+仓库在但 `rev-parse --verify HEAD` 失败 ⇒ 还没有提交（正常空态）。正常空态返回
+`ok:true + checkpoints: []`（「读得出来，只是 0 条」），真故障仍 `ok:false + reason`。
+
+**消费方要跟着改**（这是这条演进最容易漏的一半）：`ok:true` 而表为空 ⇒ 对「算不算得出改动 / 能不能回文件」
+来说**等价于不可用**（没有 before 基线），但**原因与文案必须分开**：
+
+- `server/src/turn-changes.ts`：空表 ⇒ `ok:false` + 「还没有任何快照（这个项目还没打过点）」；
+  改前会落进「快照里没有会话位置（旧快照/手工打点）」那条分支并返回 `ok:true`——**原因说错了**。
+- `core/src/session/revert.ts`（两处）：空表 ⇒ `shadow-unavailable`，detail 说「还没有任何快照」
+  而不是「这一条之后没有工具改过文件」——后者在从没打过点时是**假话**。
+- `cli/src/rewind.ts`：空表 ⇒ 打印「（还没有快照）」+ exit 0；`ok:false` 才是真故障（exit 2）。
+
+判据：`snapshot.test.ts` 两条既有用例**跟着契约改**（空态 `ok:true` + 0 条 + 0 字节 + **没有** reason），
+并新增一条**阳性前提**用例（影子目录真的存在但不是 git 仓库 ⇒ `ok:false` + reason）——只断言空态那条，
+「把探测写成恒 `empty:true`」也会绿；`revert-plan.test.ts` 与 `turn-changes.test.ts` 的既有用例继续钉
+「没有快照 ⇒ 文件不动 + 如实说原因」。

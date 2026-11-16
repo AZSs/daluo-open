@@ -143,8 +143,16 @@ function 某一条(t: Awaited<ReturnType<typeof 计划素材>>, toSeq: number): 
       ...(before === undefined && after === undefined ? {} : { nearestAnchor: { ...(before === undefined ? {} : { before }), ...(after === undefined ? {} : { after }) } }),
     }
   }
-  if (!ok) {
-    return { toSeq, status: 'boundary', strategy: 'shadow-unavailable', detail: `影子快照不可用（${reason ?? '未知原因'}）——真回退时**文件不动**` }
+  if (!ok || checkpoints.length === 0) {
+    /**
+     * 「列表读不出来」与「读得出来但一条都没有」在**这一件事上等价**：都没有 before 基线，
+     * 真回退时文件动不了。但**原因不同、措辞必须不同**——`listCheckpoints` 把「还没有快照」
+     * 归成正常空态（issue #38：CLI 第一次 `rewind ls` 不该看到致命错误），于是这里不能再拿
+     * `!ok` 当唯一判据：空表落进 else 会说出「这一条之后没有工具改过文件」——那是一句**假话**
+     * （不是没改过，是根本没打过点）。
+     */
+    const 为何 = ok ? '还没有任何快照（这个项目还没打过点：带写工具跑一轮会自动打点）' : `影子快照不可用（${reason ?? '未知原因'}）`
+    return { toSeq, status: 'boundary', strategy: 'shadow-unavailable', detail: `${为何}——真回退时**文件不动**` }
   }
   const 目标快照 = 最早的后继快照(checkpoints, toSeq)
   if (目标快照 === undefined || 目标快照.seq === undefined) {
@@ -216,9 +224,12 @@ export async function revertToMessage(opts: RevertToMessageOptions): Promise<Rev
   const { ok, checkpoints, reason } = await listCheckpoints({ cwd: opts.cwd, ...(opts.env ? { env: opts.env } : {}) })
   let fileRestore: RevertToMessageResult['fileRestore']
   let fileRestoreSkipped: string | undefined
-  if (!ok) {
-    // 影子仓库不可用（git 缺失 / 还不是 git 仓库 / 从没打过点）：**如实说**，不假装恢复了文件
-    fileRestoreSkipped = `影子快照不可用（${reason ?? '未知原因'}）——文件未动`
+  if (!ok || checkpoints.length === 0) {
+    // 同 `某一条`：空表（还没有任何快照）与读不出来都等于「没有 before 基线」，文件不动；
+    // 但文案要区分——落进 else 那句「seq N 之后没有工具改过文件」在从没打过点时会骗人。
+    fileRestoreSkipped = ok
+      ? '还没有任何快照（这个项目还没打过点）——文件未动'
+      : `影子快照不可用（${reason ?? '未知原因'}）——文件未动`
   } else {
     const 目标快照 = 最早的后继快照(checkpoints, opts.toSeq)
     if (目标快照 === undefined || 目标快照.seq === undefined) {

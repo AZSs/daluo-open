@@ -46,12 +46,24 @@ async function userGit(cwd: string, args: string[]): Promise<string> {
 }
 
 describe('影子仓库的代价可见（G3-17 第三格）', () => {
-  it('★ 还没有打点 ⇒ ok:false + 条数 0 + 理由如实带出（不假装「没代价」）', async () => {
+  it('★ 还没有打点 ⇒ ok:true + 条数 0 + 0 字节 + **没有** reason（正常空态；issue #38）', async () => {
     const cwd = await tempRepo()
     const cost = await snapshotCost({ cwd })
-    expect(cost.ok).toBe(false)
+    // 空态的语义（issue #38）：**读得出来，只是 0 条**——0 个快照确实没占磁盘，说「有代价」才是假的。
+    // 改前这里是 `ok:false` + git 的 stderr（本地化后是「致命错误：不是 Git 仓库」），新用户第一次
+    // `rewind ls` 就以为 rewind 坏了。
+    expect(cost.ok).toBe(true)
     expect(cost.checkpoints).toBe(0)
     expect(cost.bytes).toBe(0)
+    expect(cost.reason).toBeUndefined()
+  })
+
+  it('★ 影子目录在、却不是 git 仓库 ⇒ ok:false + 理由（空态与真故障必须分得开）', async () => {
+    const cwd = await tempRepo()
+    // 阴性断言的**阳性前提**：这个目录真的存在（否则下面那条 ok:false 可能只是「目录不存在」）
+    await mkdir(shadowGitDirOf(cwd), { recursive: true })
+    const cost = await snapshotCost({ cwd })
+    expect(cost.ok).toBe(false)
     expect(cost.reason).toBeTruthy()
   })
 
@@ -196,9 +208,11 @@ describe('影子 git 快照（P0-8 第一片）', () => {
     expect(list.checkpoints[0]?.label).toBe('cp1')
   })
 
-  it('listCheckpoints 新→旧、带 label 与时间；未建过仓库 → ok:false（不抛）', async () => {
+  it('listCheckpoints 新→旧、带 label 与时间；未建过仓库 → ok:true + 空表（正常空态，不抛也不报错）', async () => {
     const cwd = await tempRepo()
-    expect((await listCheckpoints({ cwd })).ok).toBe(false) // 还没打点 ⇒ 没有影子仓库
+    const 空表 = await listCheckpoints({ cwd })
+    expect(空表.ok, '「还没有快照」不是故障（issue #38）').toBe(true)
+    expect(空表.checkpoints).toEqual([])
 
     await writeFile(join(cwd, 'a.txt'), '1', 'utf8')
     await createCheckpoint({ cwd, label: '第一笔' })
