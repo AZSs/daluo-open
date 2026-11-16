@@ -65,6 +65,10 @@ async append(event: SessionEvent): Promise<void>
 - **tool/result 的配对前置拒收**：`event.type === 'tool/result'` 时，`current.toolCalls.get(toolCallId)` 取不到 ⇒ throw「孤儿 result」（fold.ts 对找不到对应 tool-call 会 fail loud，这里前移到 append——O(1) 校验，保证 fold 永不拒已落盘事件）；取到但**已有 `output`** ⇒ throw（2026-11-14，issue #18：同一次调用只能有一条结果，报错里带上已有结果的 seq；覆盖不是本仓的语义，见 `session-event-history.md` 的同日演进节）。
 - **整体串行**（2026-11-14，issue #14）：上面每一步（含中间的 `await`）都排在本日志的**写入队**里跑，「读 `lastSeq` → 校验 → 落盘 → 推进」对同一份日志是原子的。同 seq 的并发 append 只能**一成一败**（后者抛「seq 不单调」）；不同 seq 的两条按提交顺序依次落盘。`nextSeq()` 是**同步快照**、等不了锁：并发取号仍会拿到同一个号，但撞号不再静默写进日志（细节与边界见 `event-log-history.md` 的同日演进节）。
   - 这条**不能**靠磁盘身份校验兜：`FileIdentity` 防的是**外部**改动（别的写者、删除、替换、截断），对同实例自己的续写恒等（并发时两边都在写入前 stat；串行时 `expected` 已被上一条更新）。没有写入队时，文件会话并发同 seq 会把日志写成 `restore` 拒读的 `seq 非单调`（2026-11-14 实测，见 history 的三形状表）。
+  - **闸按「规范化文件路径」分键，不按实例**（2026-11-14，issue #27）：文件会话取 `resolve(file)`（`./a.jsonl` 与 `/abs/a.jsonl` 是同一把闸），内存会话按标签原样。于是 `create` 出来的实例与另一份 `restore` 出来的实例指着**同一份文件**时共用一把闸——每个请求各 `restore` 一份实例的服务端形态因此也串行。
+  - **串行 ≠ 重新取号**：闸只保证不并发，实例的 `lastSeq` 仍是它自己那份快照。跨实例写同一个 seq 时，后者被**磁盘身份校验**拒（fail loud，不写坏日志）。要「读状态 → 算事件 → append」整段原子，用 `withLogLock(file, work)`（`@daluo/core` 导出）：在闸内重新 `restore` 再写——服务端的 `withSessionLog`（`packages/server/src/session-log.ts`）就是这个形状。
+  - **可重入**：闸内再调 `append`（同一个 key）就地执行，不会自己等自己（`AsyncLocalStorage` 记「当前异步上下文已持有哪些 key」）。没有这一步，把 `append` 包进 `withLogLock` 的端点会**永久挂住**而不是报错。
+  - **边界（如实记）**：键只做 `resolve`，**不解析符号链接**（append 路径上不引入同步 fs 调用）——不同拼写指向同一实体时退化成两把闸，后果是磁盘身份校验 fail loud，不会静默写坏。跨进程并发不在射程（写者锁 + 身份校验）。
 
 通过后（此时 fold 必成功）：
 1. `await appendEvent(this.file, event)`（落盘，fsync）——**先落盘后投影**（禁 result-sourced）。
@@ -113,3 +117,9 @@ async append(event: SessionEvent): Promise<void>
 
 > 契约文本见上面 §2 的「整体串行」一条；问题复现的**真实成因**、`createInMemory` 的标签守卫、
 > 5 条判据与 3 个变异见 `event-log-history.md`（同名小节）。
+
+## 演进：写入门按文件路径分键 + 服务端读改写原子化（2026-11-14，GitHub issue #27）
+
+> 契约文本见上面 §2 的「闸按规范化文件路径分键」「串行 ≠ 重新取号」「可重入」三条；
+> #14 按实例分键的裁定**已被本条取代**，成因、实测形状、判据与 4 个变异见
+> `event-log-history.md`（同名小节）。

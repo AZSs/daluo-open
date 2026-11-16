@@ -100,4 +100,43 @@ describe('按键串行 byKey（硬约束④的实现件）', () => {
     await 让一轮()
     expect(pendingKeys()).toBe(0) // ★ 不是「越用越长」
   })
+
+  /**
+   * 重入（issue #27）：任务里对**同一个 key** 再调 `byKey` ⇒ 就地执行。
+   *
+   * 为什么必须有：服务端每个写端点的形状是「进闸（byKey 路径键）→ 闸内 `log.append`」，而 `append`
+   * 自己也按同一个路径键排队 —— 没有重入检测就是「把自己排到自己后面」，症状是**请求永远挂着**
+   * 而不是报错。运行期认「当前异步上下文已持有这个 key」（`AsyncLocalStorage`），不由调用方传 token。
+   */
+  it('★ 任务里对同一个 key 再调 ⇒ 就地执行，不死锁（改前自己等自己，永远挂住）', async () => {
+    const 结果 = await byKey('重入', async () => {
+      const 内层 = await byKey('重入', async () => '内层跑到了')
+      return `外层拿到 ${内层}`
+    })
+    expect(结果).toBe('外层拿到 内层跑到了')
+  })
+
+  it('重入**只**对同一个 key 生效：内层换个 key 仍要排队（不能变成「谁在里面谁免排」）', async () => {
+    const 顺序: string[] = []
+    const 闸 = 闸门()
+    const 先跑的 = byKey('甲', async () => {
+      顺序.push('甲起')
+      await 闸.等()
+      顺序.push('甲完')
+    })
+    await 让一轮()
+    const 后跑的 = byKey('乙', async () => {
+      顺序.push('乙起')
+      // 内层对**另一个** key 排队：甲还没完，丙必须等 —— 证明内层没被当成本上下文已持有
+      await byKey('甲', async () => {
+        顺序.push('丙')
+      })
+      顺序.push('乙完')
+    })
+    await 让一轮()
+    expect(顺序, '丙被排在甲后面，还没轮到时不许跑').toEqual(['甲起', '乙起'])
+    闸.放()
+    await Promise.all([先跑的, 后跑的])
+    expect(顺序).toEqual(['甲起', '乙起', '甲完', '丙', '乙完'])
+  })
 })

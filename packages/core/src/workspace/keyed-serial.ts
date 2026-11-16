@@ -15,23 +15,52 @@
  * **为什么 key 用影子仓库路径**：粒度要对得上争用面。`git` 的争用发生在**一个影子仓库**内部，
  * 不同 workspace 各有各的影子仓库 ⇒ 按它分键，既不丢保护，也不让两个无关项目互相等。
  *
- * 边界（如实记）：锁是**进程内**的（`Map` 在模块作用域）。跨进程并发打点（两个 daluo 进程指同一
- * workspace）不在本模块射程 —— 那条路由影子仓库自己的 `index.lock` 兜（退化成 `ok:false + reason`，
- * 且由调用方**出声**，见 `workspace/mutation-checkpoint.ts`）。
+ * **第二个使用者：会话日志的写入闸**（`session/event-log.ts`，issue #27）。分键换成**规范化文件路径**
+ * （内存会话按标签）——争用面是「同一份日志文件」，而服务端每个请求各 `restore` 一个 `EventLog`
+ * 实例 ⇒ 按实例分键挡不住跨实例并发。同一个异步上下文对同一个 key 再排队会**就地执行**（见 `已持有`），
+ * 于是 `event-log` 可以把「读状态 → 算 seq → append」整段收进闸里而不会自己等自己。
+ *
+ * 边界（如实记）：锁是**进程内**的（`Map` / `AsyncLocalStorage` 都在模块作用域）。跨进程并发不在本模块
+ * 射程：影子仓库那条路由自己的 `index.lock` 兜（退化成 `ok:false + reason`，且由调用方**出声**，
+ * 见 `workspace/mutation-checkpoint.ts`）；会话日志那条路由 `session/writer-lock.ts` 的写者锁 + 磁盘
+ * 身份校验兜（会 fail loud，不会静默串写）。
  */
+
+import { AsyncLocalStorage } from 'node:async_hooks'
 
 /** key → 该 key 上「最后一个任务的尾巴」。尾巴**永不 reject**，所以前一个失败不阻断后一个。 */
 const 链 = new Map<string, Promise<unknown>>()
 
 /**
+ * 当前异步上下文**已经持有**的 key（重入检测）。
+ *
+ * 为什么需要：一个任务里再对**同一个 key** 排队，等于把自己排到自己后面——那段代码永远等不到执行
+ * （死锁，且症状是「请求卡住」而不是报错）。真事：会话日志的 `append` 用本模块分键排队后，
+ * 服务端要把「读状态 → 算 seq → append」整段收进闸里，`append` 就在闸内被再调一次（issue #27）。
+ * 持有所在的异步上下文用 `AsyncLocalStorage` 认，不用调用方传 token（token 能被乱传，也会漏传）。
+ *
+ * 语义：内层**就地执行**（外层已经持有这个 key 的闸），不再进队。
+ */
+const 已持有 = new AsyncLocalStorage<ReadonlySet<string>>()
+
+/**
  * 在 `key` 上串行跑 `任务`：同一个 key 的任务严格按提交顺序一个接一个，不同 key 互不阻塞。
- * 排队对调用方透明 —— 返回的就是 `任务` 自己的结果或异常。
+ * 排队对调用方透明 —— 返回的就是 `任务` 自己的结果或异常。**同一个异步上下文里对同一 key 再调**
+ * ⇒ 就地执行（见 `已持有`）。
  */
 export function byKey<T>(key: string, 任务: () => Promise<T>): Promise<T> {
+  const 持有 = 已持有.getStore()
+  if (持有?.has(key) === true) return 任务()
   const 前一个 = 链.get(key) ?? Promise.resolve()
-  // 链上存的是「尾巴」（已吞掉异常），所以 `前一个` 永不 reject；第二参仍是 `任务`，
+  const 上下文 = new Set(持有 ?? [])
+  上下文.add(key)
+  // 链上存的是「尾巴」（已吞掉异常），所以 `前一个` 永不 reject；第二参仍跑 `任务`，
   // 只是为了让「万一有人往链里塞了会 reject 的东西」也不传染给下一位。
-  const 本次 = 前一个.then(任务, 任务)
+  // 任务包在 `已持有.run` 里：任务内部（及其所有 await）才认得出「这个 key 我已经持有」。
+  const 本次 = 前一个.then(
+    () => 已持有.run(上下文, 任务),
+    () => 已持有.run(上下文, 任务),
+  )
   const 尾巴: Promise<void> = 本次.then(
     () => undefined,
     () => undefined,

@@ -65,7 +65,7 @@ export interface TruthReadPath {
 }
 
 /**
- * 第一方包读真相的全部路径（**40 条 / 40 文件**，2026-10-14 第 64 批 +`G8-16`；2026-10-13 实测，探针见
+ * 第一方包读真相的全部路径（**37 条 / 37 文件**，2026-10-14 第 64 批 +`G8-16`；2026-10-13 实测，探针见
  * `.scratch/g3-38-2026-10-10/probe-truth-readers.mjs`；2026-10-16 TUI 刀16 +`cli/src/tui/tui.ts`，
  * 刀17b +`cli/src/tui/resume.ts`，刀17e +`cli/src/tui/compact.ts`，刀59 +`cli/src/tui/session.ts`
  * ——会话装配从 `tui.ts` 拆出去，那里的标题回读是一个新的读点，**拆文件不等于拆掉登记**；
@@ -76,6 +76,10 @@ export interface TruthReadPath {
  * `command-routes` / `events-routes` / `external-routes` / `input-routes` / `repo-routes` /
  * `session-routes` / `session-summaries` / `tool-assembly` / `turn-routes` 十个文件，逐条按新落点登记；
  * `server.ts` 自己已无读点 ⇒ 删掉那条幽灵（注册表是**双向**穷尽的，留着会红）。条数顺带从过时的 30 校正为 40。
+ * 2026-11-14 issue #27（写入门按文件路径分键）：`command-routes` / `external-routes` / `goal-routes` /
+ * `provider-routes` 四个写端点不再自己 `restore`（改由 `session-log.ts` 的 `withSessionLog` 在闸内领取）
+ * ⇒ 那 4 条成了幽灵删掉，新增 `session-log.ts` 1 条，条数 **40 → 37**。**读点搬家不等于消失**：
+ * 写在闸内的重开仍然是「读真相」，损坏策略照旧要声明。
  *
  * 排序：按 `file` 字典序（与检测器输出同序，便于目视对账）。
  */
@@ -280,13 +284,6 @@ export const TRUTH_READ_PATHS: readonly TruthReadPath[] = [
     why: '`POST /chat` 建 run 前读一次会话日志（取会话标签与模型档）后把同一份交给 runner：末行残行容忍、一律 `onTruncated: () => undefined`（单响应面不带标记），但修复动作**确实落账** ⇒ notice 记 `repairs-ledger` 而非「无」。**为什么单列一条**：路由体从 `server.ts` 拆到本模块（源码预算），读点跟着文件走——拆文件不等于拆掉登记。',
   },
   {
-    file: 'packages/server/src/command-routes.ts',
-    entry: 'EventLog.restore',
-    policy: 'tolerate-last-line',
-    notice: 'repairs-ledger',
-    why: '`POST /command`（`/title` 这类内建命令）对已有会话读-判-写：跑着就写本进程的活日志实例，否则重开一次读最新 seq；末行残行容忍、一律 `onTruncated: () => undefined`（单响应面不带标记），但修复动作**确实落账** ⇒ notice 记 `repairs-ledger` 而非「无」。**为什么单列一条**：路由体从 `server.ts` 拆到本模块（源码预算），读点跟着文件走——拆文件不等于拆掉登记。',
-  },
-  {
     file: 'packages/server/src/events-routes.ts',
     entry: 'EventLog.restore',
     policy: 'tolerate-last-line',
@@ -294,32 +291,11 @@ export const TRUTH_READ_PATHS: readonly TruthReadPath[] = [
     why: '`GET /page` 的分页快照重开会话日志（与 `daluo ls` 同款，读侧分页不该因末行残尾拒掉整个会话）；`GET /events` 是 SSE 跟随、不在本模块全量读。末行残行容忍、一律 `onTruncated: () => undefined`（单响应面不带标记），但修复动作**确实落账** ⇒ notice 记 `repairs-ledger` 而非「无」。**为什么单列一条**：路由体从 `server.ts` 拆到本模块（源码预算），读点跟着文件走——拆文件不等于拆掉登记。',
   },
   {
-    file: 'packages/server/src/external-routes.ts',
-    entry: 'EventLog.restore',
-    policy: 'tolerate-last-line',
-    notice: 'repairs-ledger',
-    why: '`POST /session-profile` 的会话内切档读-判-写：restore → 校验档位 → append；跑着就用本进程的活日志实例。末行残行容忍、一律 `onTruncated: () => undefined`（单响应面不带标记），但修复动作**确实落账** ⇒ notice 记 `repairs-ledger` 而非「无」。**为什么单列一条**：路由体从 `server.ts` 拆到本模块（源码预算），读点跟着文件走——拆文件不等于拆掉登记。',
-  },
-  {
-    file: 'packages/server/src/goal-routes.ts',
-    entry: 'EventLog.restore',
-    policy: 'tolerate-last-line',
-    notice: 'repairs-ledger',
-    why: '模块 18 的目标 / 计划写入口（`POST /goal`、`POST /plan-mode`）读-判-写：restore → core 分操作面校验 → append；末行残行容忍、修复动作落账（与 `server.ts` / `team-panel.ts` 同款 `onTruncated: () => undefined`，单响应面不带标记）。**为什么单列一条**：路由体从 `server.ts` 拆到本模块（源码预算），读点跟着文件走——拆文件不等于拆掉登记。',
-  },
-  {
     file: 'packages/server/src/input-routes.ts',
     entry: 'EventLog.restore',
     policy: 'tolerate-last-line',
     notice: 'repairs-ledger',
-    why: '输入面的 `/queue`（增/改/删/改道）与 `/command/stop` 读会话日志：跑着就用本进程的活日志实例（缺省 messageInbox 读的是它的内存 fold 态），否则重开。末行残行容忍、一律 `onTruncated: () => undefined`（单响应面不带标记），但修复动作**确实落账** ⇒ notice 记 `repairs-ledger` 而非「无」。**为什么单列一条**：路由体从 `server.ts` 拆到本模块（源码预算），读点跟着文件走——拆文件不等于拆掉登记。',
-  },
-  {
-    file: 'packages/server/src/provider-routes.ts',
-    entry: 'EventLog.restore',
-    policy: 'tolerate-last-line',
-    notice: 'repairs-ledger',
-    why: '`POST /session-model` 的读-判-写（restore → 查单写者 → append `session/model-changed`）：末行残行容忍、修复动作落账（与 `server.ts` 同款 `onTruncated: () => undefined`，单响应面不带标记）。**为什么单列一条**：路由体从 `server.ts` 拆到本模块（源码预算），读点跟着文件走——拆文件不等于拆掉登记。',
+    why: '输入面的 `/queue`（增/改/删/改道）与 `/command/stop` 读会话日志：写面（`POST /queue`）整段在**按路径分键的写入门**内 `withSessionLog`（issue #27），这里剩的是 `GET /queue` 的只读投影（跑着就用本进程的活日志实例，缺省 messageInbox 读的是它的内存 fold 态）。末行残行容忍、一律 `onTruncated: () => undefined`（单响应面不带标记），但修复动作**确实落账** ⇒ notice 记 `repairs-ledger` 而非「无」。**为什么单列一条**：路由体从 `server.ts` 拆到本模块（源码预算），读点跟着文件走——拆文件不等于拆掉登记。',
   },
   {
     file: 'packages/server/src/repo-routes.ts',
@@ -334,6 +310,13 @@ export const TRUTH_READ_PATHS: readonly TruthReadPath[] = [
     policy: 'tolerate-last-line',
     notice: 'repairs-ledger',
     why: '`/sessions` 族十条的读-判-写（顺序/锚点/分叉/改名/归档/标签/删除/导出/摘要）都重开会话日志：末行残行容忍、一律 `onTruncated: () => undefined`（单响应面不带标记），但修复动作**确实落账** ⇒ notice 记 `repairs-ledger` 而非「无」。三道闸（400 形状 / 404 没这个会话 / 409 正在跑）与搬出前逐字一致。**为什么单列一条**：路由体从 `server.ts` 拆到本模块（源码预算），读点跟着文件走——拆文件不等于拆掉登记。',
+  },
+  {
+    file: 'packages/server/src/session-log.ts',
+    entry: 'EventLog.restore',
+    policy: 'tolerate-last-line',
+    notice: 'repairs-ledger',
+    why: '服务端**全部**用户写入口（`/queue`、`/command`、`/session-profile`、`/goal`、`/plan-mode`、`/session-model`、`/feedback`、`/sessions/{rename,archive,labels}`、`/team/{claim,message}`）的唯一领取点（`withSessionLog`／`withLogLock`，issue #27）：在**按文件路径分键**的写入门内重开日志再读改写，所以读点从各路由文件收敛到了这里（末行残行容忍、`onTruncated: () => undefined`，修复动作仍落账）。**为什么单列一条**：读点搬家不等于读点消失——它现在住在中继件里。',
   },
   {
     file: 'packages/server/src/session-summaries.ts',

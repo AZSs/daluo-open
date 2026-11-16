@@ -19,7 +19,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { EventLog, type LlmClient } from '@daluo/core'
+import { type LlmClient } from '@daluo/core'
 import {
   SETTING_MODEL_DEFAULT,
   SETTING_MODELS_KNOWN,
@@ -42,6 +42,7 @@ import {
 
 import { NOSNIFF, json } from './http-primitives.ts'
 import type { RouteDef } from './routes.ts'
+import { withSessionLog } from './session-log.ts'
 
 /** 分组目录里的一组（`modelCatalog` 的产物元素；`/models` 原样转给页面）。 */
 export interface ProviderCatalogGroup {
@@ -228,14 +229,16 @@ export function providerRoutes(deps: ProviderRoutesDeps): RouteDef[] {
             return json(404, { error: `会话文件不存在：${String(wanted.session)}`, code: 'not-found' })
           }
           try {
-            const log = await EventLog.restore(sessionFile, { onTruncated: () => undefined })
-            seq = log.nextSeq()
-            await log.append({
-              sessionId: log.state.sessionId ?? String(wanted.session).replace(/\.jsonl$/u, ''),
-              seq,
-              ts: new Date().toISOString(),
-              type: 'session/model-changed',
-              model,
+            // 读身份 → 取号 → append 是读改写，整段进写入闸（issue #27）：两条并发切档不能各写一条。
+            await withSessionLog(sessionFile, async (log) => {
+              seq = log.nextSeq()
+              await log.append({
+                sessionId: log.state.sessionId ?? String(wanted.session).replace(/\.jsonl$/u, ''),
+                seq,
+                ts: new Date().toISOString(),
+                type: 'session/model-changed',
+                model,
+              })
             })
           } catch (error) {
             return json(500, { error: `写会话日志失败：${error instanceof Error ? error.message : String(error)}`, code: 'internal' })

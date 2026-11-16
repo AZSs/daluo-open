@@ -7,7 +7,10 @@
  *
  * **三条纪律**（与搬出前逐字一致，别在后续改动里松掉）：
  * 1. **凡写日志的端点都有三道闸**：400 形状不对 / 404 没这个会话 / 409 正在跑（日志归那一轮写）；
- *    "在跑"= 本进程注册表 ∪ 本进程 `runningLogs` ∪ 本进程通道 ∪ **跨进程写者锁**（`liveWriterPid`）。
+ *    "在跑"= 本进程注册表 ∪ 本进程 `runningLogs` ∪ 本进程通道 ∪ **跨进程写者锁**（判定单一来源：
+ *    `writer-guard.ts` 的 `writerBusyReason`）。**读改写必须在写入门内**（`withSessionLog`，issue #27）：
+ *    409 只是「提前告知」，真正防并发的是按文件路径分键的那道闸 —— 判完到写之间那一轮可能刚好起来，
+ *    所以闸内还要再判一次。
  * 2. **路径门只有一道**：`resolveSessionFile`（basename + `isWithinDir` + realpath 包含）——
  *    用户输入决定文件路径的地方一个都别绕开它。
  * 3. **`/sessions/export` 先 stat 再读流**（`G2-41`）：几百 MB 的会话不能一次拉进内存，
@@ -17,7 +20,7 @@ import { createReadStream, existsSync } from 'node:fs'
 import { rm, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 
-import { EventLog, SETTING_UI_SESSION_ORDER, normalizeSessionOrder } from '@daluo/core'
+import { EventLog, SETTING_UI_SESSION_ORDER, normalizeSessionOrder, withLogLock } from '@daluo/core'
 import {
   LifecycleUserError,
   SessionLabelError,
@@ -27,7 +30,6 @@ import {
   loadSettings,
   globalSettingsFile,
   globalWorkspaceRegistryFile,
-  liveWriterPid,
   makeNewSessionLogFile,
   measureSessionTokens,
   estimateTokens,
@@ -37,7 +39,6 @@ import {
   setSetting,
   setArchived,
   setLabels,
-  writerBusyMessage,
   type AskChannel,
 } from '@daluo/core/internal'
 
@@ -46,6 +47,8 @@ import { NOSNIFF, json } from './http-primitives.ts'
 import { projectNameOf, realpathOrUndefined } from './project.ts'
 import type { RouteDef } from './routes.ts'
 import { orderOfRoot, sessionSummaries, sessionsDirOf, type SessionRunningOf } from './session-summaries.ts'
+import { withSessionLog } from './session-log.ts'
+import { writerBusyReason } from './writer-guard.ts'
 
 export interface SessionRoutesDeps {
   /** 当前根（载体里的 `let`，切根会变 ⇒ 只收 getter）。 */
@@ -221,19 +224,26 @@ export function sessionRoutes(deps: SessionRoutesDeps): RouteDef[] {
           return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
         }
         if (!existsSync(file)) return json(404, { error: `会话文件不存在：${req.session}`, code: 'not-found' })
-        const 外部分支写者 = runningOf(file) || runningLogs.has(file) || channels.has(file) ? undefined : liveWriterPid(file)
-        if (runningOf(file) || runningLogs.has(file) || channels.has(file) || 外部分支写者 !== undefined) {
-          const why = 外部分支写者 === undefined ? '该会话正在跑' : writerBusyMessage(外部分支写者)
-          return json(409, { error: `${why}：分支要读它的完整前缀，等这一轮结束（或先停止）`, code: 'busy' })
+        const 分支busy = writerBusyReason({ runningOf, runningLogs, channels }, file)
+        if (分支busy !== undefined) {
+          return json(409, { error: `${分支busy}：分支要读它的完整前缀，等这一轮结束（或先停止）`, code: 'busy' })
         }
         try {
-          // 新文件名与 run/chat 同约定（s-<ts>.jsonl），撞名递增避让 ⇒ 不覆盖既有会话、身份也不撞
-          const forked = await forkSession({
-            sourceFile: file,
-            newFile: makeNewSessionLogFile(root(), Date.now()),
-            ...(req.at === undefined ? {} : { atSeq: req.at as number }),
+          // 读源文件前缀这件事也要排队（issue #27）：不进闸就可能读到别人正写到一半的前缀。
+          // 这里只读源（新文件是新名字、没有竞争者）⇒ 用 `withLogLock`，不需要先 restore 源日志。
+          return await withLogLock(file, async () => {
+            const 仍忙 = writerBusyReason({ runningOf, runningLogs, channels }, file)
+            if (仍忙 !== undefined) {
+              return json(409, { error: `${仍忙}：分支要读它的完整前缀，等这一轮结束（或先停止）`, code: 'busy' })
+            }
+            // 新文件名与 run/chat 同约定（s-<ts>.jsonl），撞名递增避让 ⇒ 不覆盖既有会话、身份也不撞
+            const forked = await forkSession({
+              sourceFile: file,
+              newFile: makeNewSessionLogFile(root(), Date.now()),
+              ...(req.at === undefined ? {} : { atSeq: req.at as number }),
+            })
+            return json(200, { session: basename(forked.file), forkedFrom: req.session, ...(req.at === undefined ? {} : { at: req.at }) }, NOSNIFF)
           })
-          return json(200, { session: basename(forked.file), forkedFrom: req.session, ...(req.at === undefined ? {} : { at: req.at }) }, NOSNIFF)
         } catch (error) {
           if (error instanceof LifecycleUserError) return json(400, { error: error.message, code: 'bad-request' })
           return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
@@ -261,28 +271,36 @@ export function sessionRoutes(deps: SessionRoutesDeps): RouteDef[] {
           return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
         }
         if (!existsSync(file)) return json(404, { error: `会话文件不存在：${req.session}`, code: 'not-found' })
-        // 在跑吗：本进程的注册表 + **跨进程的写者锁**（另一个 serve/CLI 正在写同一条会话时也拦下）
-        const 外部队列写者 = runningOf(file) || runningLogs.has(file) || channels.has(file) ? undefined : liveWriterPid(file)
-        if (runningOf(file) || runningLogs.has(file) || channels.has(file) || 外部队列写者 !== undefined) {
-          const why = 外部队列写者 === undefined ? '该会话正在跑' : writerBusyMessage(外部队列写者)
-          return json(409, { error: `${why}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
-        }
+        // 在跑吗：本进程的注册表 + **跨进程的写者锁**（判定单一来源：`writer-guard.ts`）
+        const busy = writerBusyReason({ runningOf, runningLogs, channels }, file)
+        if (busy !== undefined) return json(409, { error: `${busy}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
         try {
           if (url.pathname === '/sessions/delete') {
-            await rm(file) // 删的是**唯一真相**：不可逆，页面必须两步确认
-            return json(200, { session: req.session, deleted: true }, NOSNIFF)
+            // 删除**不写日志** ⇒ 不进 `withSessionLog`（它要先 restore，corrupt 的会话就删不掉了）；
+            // 但路径闸还是要进：等正在写的那一次 append 落完，别删到半截（issue #27）。
+            return await withLogLock(file, async () => {
+              const 仍忙 = writerBusyReason({ runningOf, runningLogs, channels }, file)
+              if (仍忙 !== undefined) return json(409, { error: `${仍忙}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
+              await rm(file) // 删的是**唯一真相**：不可逆，页面必须两步确认
+              return json(200, { session: req.session, deleted: true }, NOSNIFF)
+            })
           }
-          const log = await EventLog.restore(file, { onTruncated: () => undefined })
-          if (url.pathname === '/sessions/rename') {
-            if (typeof req.title !== 'string' || req.title.trim() === '') {
-              return json(400, { error: '缺 title（非空字符串）', code: 'bad-request' })
+          // 「领取 + restore + append」整段在路径闸内跑（issue #27）；忙判定在闸内**再判一次**——
+          // 从上面那次判完到我真写之间，那一轮可能刚好起来（TOCTOU）。
+          return await withSessionLog(file, async (log) => {
+            const 仍忙 = writerBusyReason({ runningOf, runningLogs, channels }, file)
+            if (仍忙 !== undefined) return json(409, { error: `${仍忙}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
+            if (url.pathname === '/sessions/rename') {
+              if (typeof req.title !== 'string' || req.title.trim() === '') {
+                return json(400, { error: '缺 title（非空字符串）', code: 'bad-request' })
+              }
+              await renameSession(log, req.title.trim()) // 空/超长在 core 拒（单一校验来源）
+              return json(200, { session: req.session, title: req.title.trim() }, NOSNIFF)
             }
-            await renameSession(log, req.title.trim()) // 空/超长在 core 拒（单一校验来源）
-            return json(200, { session: req.session, title: req.title.trim() }, NOSNIFF)
-          }
-          const archived = req.archived === true
-          await setArchived(log, archived)
-          return json(200, { session: req.session, archived }, NOSNIFF)
+            const archived = req.archived === true
+            await setArchived(log, archived)
+            return json(200, { session: req.session, archived }, NOSNIFF)
+          }, runningLogs)
         } catch (error) {
           if (error instanceof LifecycleUserError) return json(400, { error: error.message, code: 'bad-request' })
           return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
@@ -310,28 +328,36 @@ export function sessionRoutes(deps: SessionRoutesDeps): RouteDef[] {
           return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
         }
         if (!existsSync(file)) return json(404, { error: `会话文件不存在：${req.session}`, code: 'not-found' })
-        // 在跑吗：本进程的注册表 + **跨进程的写者锁**（另一个 serve/CLI 正在写同一条会话时也拦下）
-        const 外部队列写者 = runningOf(file) || runningLogs.has(file) || channels.has(file) ? undefined : liveWriterPid(file)
-        if (runningOf(file) || runningLogs.has(file) || channels.has(file) || 外部队列写者 !== undefined) {
-          const why = 外部队列写者 === undefined ? '该会话正在跑' : writerBusyMessage(外部队列写者)
-          return json(409, { error: `${why}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
-        }
+        // 在跑吗：本进程的注册表 + **跨进程的写者锁**（判定单一来源：`writer-guard.ts`）
+        const busy = writerBusyReason({ runningOf, runningLogs, channels }, file)
+        if (busy !== undefined) return json(409, { error: `${busy}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
         try {
           if (url.pathname === '/sessions/delete') {
-            await rm(file) // 删的是**唯一真相**：不可逆，页面必须两步确认
-            return json(200, { session: req.session, deleted: true }, NOSNIFF)
+            // 删除**不写日志** ⇒ 不进 `withSessionLog`（它要先 restore，corrupt 的会话就删不掉了）；
+            // 但路径闸还是要进：等正在写的那一次 append 落完，别删到半截（issue #27）。
+            return await withLogLock(file, async () => {
+              const 仍忙 = writerBusyReason({ runningOf, runningLogs, channels }, file)
+              if (仍忙 !== undefined) return json(409, { error: `${仍忙}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
+              await rm(file) // 删的是**唯一真相**：不可逆，页面必须两步确认
+              return json(200, { session: req.session, deleted: true }, NOSNIFF)
+            })
           }
-          const log = await EventLog.restore(file, { onTruncated: () => undefined })
-          if (url.pathname === '/sessions/rename') {
-            if (typeof req.title !== 'string' || req.title.trim() === '') {
-              return json(400, { error: '缺 title（非空字符串）', code: 'bad-request' })
+          // 「领取 + restore + append」整段在路径闸内跑（issue #27）；忙判定在闸内**再判一次**——
+          // 从上面那次判完到我真写之间，那一轮可能刚好起来（TOCTOU）。
+          return await withSessionLog(file, async (log) => {
+            const 仍忙 = writerBusyReason({ runningOf, runningLogs, channels }, file)
+            if (仍忙 !== undefined) return json(409, { error: `${仍忙}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
+            if (url.pathname === '/sessions/rename') {
+              if (typeof req.title !== 'string' || req.title.trim() === '') {
+                return json(400, { error: '缺 title（非空字符串）', code: 'bad-request' })
+              }
+              await renameSession(log, req.title.trim()) // 空/超长在 core 拒（单一校验来源）
+              return json(200, { session: req.session, title: req.title.trim() }, NOSNIFF)
             }
-            await renameSession(log, req.title.trim()) // 空/超长在 core 拒（单一校验来源）
-            return json(200, { session: req.session, title: req.title.trim() }, NOSNIFF)
-          }
-          const archived = req.archived === true
-          await setArchived(log, archived)
-          return json(200, { session: req.session, archived }, NOSNIFF)
+            const archived = req.archived === true
+            await setArchived(log, archived)
+            return json(200, { session: req.session, archived }, NOSNIFF)
+          }, runningLogs)
         } catch (error) {
           if (error instanceof LifecycleUserError) return json(400, { error: error.message, code: 'bad-request' })
           return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
@@ -371,15 +397,17 @@ export function sessionRoutes(deps: SessionRoutesDeps): RouteDef[] {
           return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
         }
         if (!existsSync(file)) return json(404, { error: `会话文件不存在：${req.session}`, code: 'not-found' })
-        const 外部队列写者 = runningOf(file) || runningLogs.has(file) || channels.has(file) ? undefined : liveWriterPid(file)
-        if (runningOf(file) || runningLogs.has(file) || channels.has(file) || 外部队列写者 !== undefined) {
-          const why = 外部队列写者 === undefined ? '该会话正在跑' : writerBusyMessage(外部队列写者)
-          return json(409, { error: `${why}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
-        }
+        // 在跑吗：本进程的注册表 + **跨进程的写者锁**（判定单一来源：`writer-guard.ts`）
+        const busy = writerBusyReason({ runningOf, runningLogs, channels }, file)
+        if (busy !== undefined) return json(409, { error: `${busy}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
         try {
-          const log = await EventLog.restore(file, { onTruncated: () => undefined })
-          await setLabels(log, labels)
-          return json(200, { session: req.session, labels }, NOSNIFF)
+          // 「领取 + restore + append」整段在路径闸内跑（issue #27），忙判定在闸内再判一次
+          return await withSessionLog(file, async (log) => {
+            const 仍忙 = writerBusyReason({ runningOf, runningLogs, channels }, file)
+            if (仍忙 !== undefined) return json(409, { error: `${仍忙}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
+            await setLabels(log, labels)
+            return json(200, { session: req.session, labels }, NOSNIFF)
+          }, runningLogs)
         } catch (error) {
           if (error instanceof SessionLabelError) return json(400, { error: error.message, code: 'bad-request' })
           return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
@@ -407,28 +435,36 @@ export function sessionRoutes(deps: SessionRoutesDeps): RouteDef[] {
           return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
         }
         if (!existsSync(file)) return json(404, { error: `会话文件不存在：${req.session}`, code: 'not-found' })
-        // 在跑吗：本进程的注册表 + **跨进程的写者锁**（另一个 serve/CLI 正在写同一条会话时也拦下）
-        const 外部队列写者 = runningOf(file) || runningLogs.has(file) || channels.has(file) ? undefined : liveWriterPid(file)
-        if (runningOf(file) || runningLogs.has(file) || channels.has(file) || 外部队列写者 !== undefined) {
-          const why = 外部队列写者 === undefined ? '该会话正在跑' : writerBusyMessage(外部队列写者)
-          return json(409, { error: `${why}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
-        }
+        // 在跑吗：本进程的注册表 + **跨进程的写者锁**（判定单一来源：`writer-guard.ts`）
+        const busy = writerBusyReason({ runningOf, runningLogs, channels }, file)
+        if (busy !== undefined) return json(409, { error: `${busy}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
         try {
           if (url.pathname === '/sessions/delete') {
-            await rm(file) // 删的是**唯一真相**：不可逆，页面必须两步确认
-            return json(200, { session: req.session, deleted: true }, NOSNIFF)
+            // 删除**不写日志** ⇒ 不进 `withSessionLog`（它要先 restore，corrupt 的会话就删不掉了）；
+            // 但路径闸还是要进：等正在写的那一次 append 落完，别删到半截（issue #27）。
+            return await withLogLock(file, async () => {
+              const 仍忙 = writerBusyReason({ runningOf, runningLogs, channels }, file)
+              if (仍忙 !== undefined) return json(409, { error: `${仍忙}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
+              await rm(file) // 删的是**唯一真相**：不可逆，页面必须两步确认
+              return json(200, { session: req.session, deleted: true }, NOSNIFF)
+            })
           }
-          const log = await EventLog.restore(file, { onTruncated: () => undefined })
-          if (url.pathname === '/sessions/rename') {
-            if (typeof req.title !== 'string' || req.title.trim() === '') {
-              return json(400, { error: '缺 title（非空字符串）', code: 'bad-request' })
+          // 「领取 + restore + append」整段在路径闸内跑（issue #27）；忙判定在闸内**再判一次**——
+          // 从上面那次判完到我真写之间，那一轮可能刚好起来（TOCTOU）。
+          return await withSessionLog(file, async (log) => {
+            const 仍忙 = writerBusyReason({ runningOf, runningLogs, channels }, file)
+            if (仍忙 !== undefined) return json(409, { error: `${仍忙}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
+            if (url.pathname === '/sessions/rename') {
+              if (typeof req.title !== 'string' || req.title.trim() === '') {
+                return json(400, { error: '缺 title（非空字符串）', code: 'bad-request' })
+              }
+              await renameSession(log, req.title.trim()) // 空/超长在 core 拒（单一校验来源）
+              return json(200, { session: req.session, title: req.title.trim() }, NOSNIFF)
             }
-            await renameSession(log, req.title.trim()) // 空/超长在 core 拒（单一校验来源）
-            return json(200, { session: req.session, title: req.title.trim() }, NOSNIFF)
-          }
-          const archived = req.archived === true
-          await setArchived(log, archived)
-          return json(200, { session: req.session, archived }, NOSNIFF)
+            const archived = req.archived === true
+            await setArchived(log, archived)
+            return json(200, { session: req.session, archived }, NOSNIFF)
+          }, runningLogs)
         } catch (error) {
           if (error instanceof LifecycleUserError) return json(400, { error: error.message, code: 'bad-request' })
           return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })

@@ -149,6 +149,8 @@ console.log('seqs =', log.snapshot().map((x) => x.seq))        // [1, 1]
   不存在同实例排队问题。
 - 「一条日志被两个实例打开」（同进程内 `restore` 两次）仍按 #23/#25 的写者锁语义处理，
   排队只保证**单个实例**的写入原子性。
+  > **已被 #27 取代（同日）**：闸改成按**规范化文件路径**分键后，两个实例共用一把闸。见下面
+  > 「写入门按文件路径分键」一节。
 
 ### 另一处已知漂移（本片不修，如实记）
 
@@ -156,3 +158,78 @@ console.log('seqs =', log.snapshot().map((x) => x.seq))        // [1, 1]
 `spec/session-replay.md` 写 `restore` 在 `:79`，实物在本片之前就已经在 130 行上下）；本片把 `append`
 整体缩进一层、并在文件头加了写入闸，行号只会更不准。按**符号名**读（`append` / `restore` /
 `nextSeq` / `写闸`），别按行号读——这与 `spec/session-event.md` 里记的同一条教训一致。
+
+## 演进：写入门按文件路径分键 + 服务端读改写原子化（2026-11-14，GitHub issue #27）
+
+> 上一节（#14）把「一条日志被两个实例打开」判给了写者锁；**这一节推翻那个裁定**。
+> 契约文本见 `event-log.md` §2 的「闸按规范化文件路径分键」「串行 ≠ 重新取号」「可重入」三条。
+
+### 成因（#14 只修了一半）
+
+#14 的闸是 `WeakMap<EventLog, {尾}>`——**按实例**。服务端每个写端点却是「取会话文件 → 各请求各
+`restore` 一份实例 → 读 pending → 算 seq → append」，于是两条并发请求拿到**两个实例、各一把闸**，
+双双 200，盘上写下 `[1,2,3,3]`，随后 `EventLog.restore` 直接抛「seq 非单调」——会话在 `daluo ls`
+眼里变成 `[corrupt]`。真机形状（issue #27 报告，`daluo serve` + 两条并发 `POST /queue`）：
+
+```
+POST /queue ×2 并发 ⇒ 都 200
+会话日志 seq      ⇒ [1,2,3,3]
+daluo ls          ⇒ [corrupt]
+daluo log         ⇒ seq 非递增
+```
+
+（附注：`daluo log` 对**截头**日志显示 #5/#6 不算回归——那是 spec 明写的 windowed tail 读策略；
+全量读的 `daluo ls` 才是判据。这一条是 issue 报告方自己澄清的，记在这里免得下次又当缺陷查。）
+
+### 修法（三层，每层都能单独被变异打红）
+
+1. **原语层**：`workspace/keyed-serial.ts` 的 `byKey` 直接复用（不再新造闸），键 = `队列键(file)`
+   ——文件会话 `resolve`，内存会话按标签；`event-log.ts` 导出 `withLogLock(file, work)`。
+   同时给 `byKey` 补**重入**（`AsyncLocalStorage` 记「当前异步上下文已持有的 key」）：闸内再对
+   同一个 key 排队会就地执行，否则就是「自己等自己」，症状是**请求永远挂着**而不是报错。
+2. **服务端层**：`packages/server/src/session-log.ts` 的 `withSessionLog(file, work, running?)`
+   ——「领取实例 + 读改写 + append」整段在闸内；`/queue`、`/command`、`/profile`(policy)、`/goal`、
+   `/plan-mode`、`/feedback`、`/sessions/{rename,archive,labels,delete}`、`/sessions/{fork}`（只读源）、
+   `/team/{claim,message}` 全部改成这个形状。
+3. **判定层**：`packages/server/src/writer-guard.ts` 的 `writerBusyReason` —— 原来「在跑 / 外部写者」
+   这段判定在 `session-routes.ts` 里手抄 5 份、`server.ts` 又组装 1 份（`source-budget.json` 里
+   「再加第三处用户写入口就抽 helper」的触发条件在这里兑现）。**409 只是提前告知**：闸内还要再判一次，
+   否则「判完不忙 → 那一轮刚好起来 → 我照写」仍是 TOCTOU。
+
+### 判据（7 条）
+
+core（`packages/core/test/session/event-log.test.ts`，describe「跨实例并发」）：
+1. ★ `create` + `restore` 两个实例并发写同 seq ⇒ **至多一个成**，日志仍可 `restore`（连跑 5 轮：
+   窗口本身是时序，单轮偶然撞上不算证据）；
+2. ★ 两个 `restore` 实例并发写同 seq ⇒ 同上；
+3. ★ 相对路径 / 绝对路径指向同一文件 ⇒ 认出是同一把闸（键要 `resolve` 后再比）；
+4. ★ `withLogLock` 两条并发**读改写**（闸内领取实例）⇒ 都成、seq 连续 = 服务端 `withSessionLog`
+   的底层形状；
+5. 闸内可以再调 `append`（同一 key 重入不死锁）。
+
+core（`packages/core/test/workspace/keyed-serial.test.ts`）：
+6. ★ 任务里对同一个 key 再调 ⇒ 就地执行（改前自己等自己，永远挂住）；
+7. 重入**只**对同一个 key 生效：内层换个 key 仍要排队（不能变成「谁在里面谁免排」）。
+
+server（`packages/server/test/queue.test.ts`）：
+8. ★ 两条并发 `POST /queue` ⇒ 都 200、seq 从 1 连续、日志仍可 `restore`、两条都进了待发队列。
+   （日志首行是版本头、没有 seq ⇒ 判据只对事件行判 seq。）
+
+### 变异验证（4 个）
+
+| 变异 | 结果 |
+|---|---|
+| **M1** 闸键改回「按实例」（`队列键(file)` 前拼实例号），同实例仍串行 | 红 3：判据 1、2、3；判据 4、5 与 #14 的 5 条全绿 ⇒ 证明这次改的**只是跨实例**那一格 |
+| **M2** 去掉 `byKey` 的重入短路 | 红：判据 6 **超时 30s**；服务端判据 8 同样**超时 60s**（把 `append` 包进闸的端点全挂死）——症状形状与「请求卡住」的真事一致 |
+| **M3** 去掉 `/queue` 端点级写入门（回到各请求各 restore） | 红：判据 8 的两条状态变 `[500, 200]`（拿旧实例写 ⇒ 身份校验 / seq 不单调拒收） |
+| **M4** `队列键` 不做 `resolve`（相对/绝对各一把闸） | 红 1：判据 3（两条都成 ⇒ 盘上重复 seq）；其余跨实例判据仍绿 ⇒ 证明这条判据钉的正是规范化 |
+
+### 边界（如实记，与契约段同口径）
+
+- 键只 `resolve`、**不解析符号链接**：不同拼写指向同一实体时退化成两把闸，后果是身份校验
+  fail loud（不静默写坏）。要彻底收掉得在 append 路径上引入 `realpath`（同步 fs 调用），本刀不做。
+- **跨进程**仍不在射程：写者锁 + 磁盘身份校验兜（fail loud）。
+- `/sessions/{rename,archive,delete}` 三个端点共用**同一段 run 体**（历史形态，本刀没动结构），
+  所以那段闸内再判也被复制了三份——真正的单一来源是 `writerBusyReason`，复制的是调用点。
+- **删除不进 `withSessionLog`**（它要先 `restore`，corrupt 的会话就删不掉了）：删除只进
+  `withLogLock`，等正在写的 append 落完即可。
