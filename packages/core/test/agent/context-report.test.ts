@@ -143,6 +143,91 @@ describe('context/report：每次请求一行、报的是「此刻水位」而�
   })
 })
 
+describe('两把尺子（issue #43）：`tokens` 是整请求，`historyTokens` 才是与阈值比的那个', () => {
+  it('★ 静态开销大时两个数必须分开：historyTokens ≪ mock 回的整请求 tokens（不是同一个数换个名字）', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    // 历史只有几十个字符，而 mock 装作 provider 回了 12_000 的**整请求** prompt（= 静态 system + 工具的
+    // 开销很大）。若实现里 `historyTokens` 拿的是 `response.usage.promptTokens`，这条会**逐字相等**而红。
+    const fetchMock = vi.fn(async () => chatResponse({ promptTokens: 12_000 })) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+    try {
+      await new AgentRunner().run({
+        prompt: '问一句',
+        sessionId: 's1', logFile, llm, decision,
+        tools: [tool('bash')],
+        compact: 预算,
+      })
+      const e = (await EventLog.restore(logFile)).snapshot().find((x) => x.type === 'context/report')
+      if (e?.type !== 'context/report') throw new Error('unreachable')
+      expect(e.tokens, '整请求口径 = provider 实测').toBe(12_000)
+      expect(typeof e.historyTokens, '有预算 ⇒ 与 threshold 同源的那个数必须在').toBe('number')
+      expect(e.historyTokens!).toBeLessThan(1_000) // 历史只有几十字符 ⇒ 估算个位/十位 token
+      expect(e.historyTokens!, '两个数同值时这条就没有分辨力了').not.toBe(e.tokens)
+      expect(e.threshold).toBe(contextThresholdTokens(预算))
+    } finally {
+      await decision.fiber.dispose()
+    }
+  })
+
+  it('★ 真压缩场景：整请求读数远超阈值，historyTokens 仍按历史走（且确实问过 reclaim 闸）', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    // 窗口 100k / 阈值 100k：塞 500_000 字符（≈125k token）⇒ 历史真越阈值 ⇒ 闸一定会被问一次。
+    const 小预算 = { contextWindowTokens: 100_000, reserveOutputTokens: 0, bufferTokens: 0, keepMessages: 40 }
+    // provider 回的整请求读数**永远** 200_000（远超阈值）——若 historyTokens 取它，下面的断言全红
+    const fetchMock = vi.fn(async () => chatResponse({ promptTokens: 200_000 })) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+    try {
+      await new AgentRunner().run({
+        prompt: `长历史${'x'.repeat(500_000)}`,
+        sessionId: 's1', logFile, llm, decision,
+        tools: [tool('bash')],
+        compact: 小预算,
+      })
+      const log = await EventLog.restore(logFile)
+      const reports = log.snapshot().filter((e) => e.type === 'context/report')
+      const reclaims = log.snapshot().filter((e) => e.type === 'compaction/reclaim')
+      expect(reports.length).toBeGreaterThan(0)
+      for (const r of reports) {
+        if (r.type !== 'context/report') continue
+        expect(r.tokens).toBe(200_000)
+        expect(r.historyTokens, '历史口径不该等于 provider 的整请求数').not.toBe(200_000)
+        // 越过阈值 ⇒ 该轮必须问过 reclaim 闸（提交与否都留痕，spec/compaction.md 演进）
+        if (typeof r.historyTokens === 'number' && typeof r.threshold === 'number' && r.historyTokens > r.threshold) {
+          expect(reclaims.length, 'historyTokens > threshold ⇒ 必有 compaction/reclaim').toBeGreaterThan(0)
+        }
+      }
+      expect(reclaims.length, '历史越了阈值 ⇒ 闸至少被问过一次').toBeGreaterThan(0)
+      // **同源自证**（实测：本场景下压不掉，reason=no-reclaim，beforeTokens 与 report 的 historyTokens
+      // 逐字相同）：两个数出自同一次 `measureContextTokens`，不是两份各算一次的账。
+      const 第一条裁决 = reclaims[0]
+      const 首条报告 = reports[0]
+      if (第一条裁决?.type === 'compaction/reclaim' && 首条报告?.type === 'context/report' && 第一条裁决.committed === false) {
+        expect(首条报告.historyTokens, '被拒那一支：历史原样保留 ⇒ 两个数必须相等').toBe(第一条裁决.beforeTokens)
+      }
+    } finally {
+      await decision.fiber.dispose()
+    }
+  }, 30_000)
+
+  it('没配压缩预算 ⇒ 连 historyTokens 也不带（同 threshold：没有阈值可比就别编一个口径）', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    const fetchMock = vi.fn(async () => chatResponse({ promptTokens: 3_000 })) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+    try {
+      await new AgentRunner().run({ prompt: '问一句', sessionId: 's1', logFile, llm, decision, tools: [tool('bash')] })
+      const e = (await EventLog.restore(logFile)).snapshot().find((x) => x.type === 'context/report')
+      if (e?.type !== 'context/report') throw new Error('unreachable')
+      expect('historyTokens' in e).toBe(false)
+      expect('threshold' in e).toBe(false)
+    } finally {
+      await decision.fiber.dispose()
+    }
+  })
+})
+
 describe('压缩前临界预警：模型要知道「历史快被压缩了」', () => {
   it('★ 水位越过阈值 × CONTEXT_WARN_RATIO ⇒ 注入一条静态预警块（模型可见），且只注入一次', async () => {
     const logFile = await tempLogFile()

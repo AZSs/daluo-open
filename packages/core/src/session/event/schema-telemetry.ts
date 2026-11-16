@@ -62,14 +62,26 @@ export const PromptCacheBreakSchema = BaseEventSchema.extend({
  * `usage.promptTokens`（与 `result.context_tokens` 同源）；`window` = `contextWindowOf(预算)`；
  * `threshold` = `contextThresholdTokens(预算)`（报出去让宿主自己算「还剩多久要压」）。
  * **`ignorable: true`**：不进 fold、不参与会话语义（纯遥测）⇒ 旧版跳过即可，不必抬版本头。
+ *
+ * **两把尺子不同口径**（issue #43，2026-11-16）：`tokens` 是**整请求**（含静态 system + 工具定义），
+ * 而 `threshold` 判的是**历史**（`slice(1)`，压缩账只算历史）。两者相差一个静态开销（实测 6k–30k），
+ * 并在同一行里并排出现 ⇒ 外部评测平台据此判「水位 57k 已超阈值 31k 为什么没压缩」，走了一整轮弯路。
+ * 故补 `historyTokens`（与 `threshold` **同源同刻**：发送前 `measureContextTokens` 的账）。
+ * 读法：与 `threshold` 比的是 `historyTokens`；`tokens` 是「provider 这一请求实际算了我多少」。
  */
 export const ContextReportSchema = BaseEventSchema.extend({
   type: z.literal('context/report'),
-  /** 本次请求实测 prompt token（此刻水位，**不是**累加）。 */
+  /** 本次请求实测 prompt token（此刻水位，**不是**累加）。**整请求**口径：含静态 system 与工具定义。 */
   tokens: z.number().int().nonnegative(),
+  /**
+   * 同一时刻的**历史**口径 token（与 `threshold` 同源：压缩账 `measureContextTokens` 的结果，
+   * 不含静态 system 与工具定义）。**要判「离压缩还有多远」看这个，不是 `tokens`。**
+   * 来源分级（估算 / provider 锚点）沿用压缩那一套；未配压缩预算 ⇒ 缺省不带（那时也没有阈值可比）。
+   */
+  historyTokens: z.number().int().nonnegative().optional(),
   /** 生效的上下文窗口（与压缩阈值同源）。未配预算 ⇒ 缺省不带（不猜）。 */
   window: z.number().int().positive().optional(),
-  /** 压缩触发阈值（tokens > threshold ⇒ 下一次请求前会压）。未配预算 ⇒ 缺省不带。 */
+  /** 压缩触发阈值（**历史口径**：与 `historyTokens` 比，不与 `tokens` 比）。未配预算 ⇒ 缺省不带。 */
   threshold: z.number().int().nonnegative().optional(),
   /** 本次请求**之前**这一轮压了几次（>0 ⇒ 宿主知道历史刚被重写过，水位不能与上一行直接比）。 */
   compactions: z.number().int().positive().optional(),

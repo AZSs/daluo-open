@@ -336,6 +336,13 @@ if (log.state.planMode) {
       // 本轮（这次请求之前）压了几次——`context/report` 要如实报出去：压过的水位不能与上一行直接比
       // （历史刚被重写）。声明在 if 外就是为了让报告那段读得到。
       let 本轮压缩数 = 0
+      /**
+       * 发送前的**历史口径** token 数（issue #43）：`measureContextTokens` 的账，**与 `threshold` 同源同刻**。
+       * `context/report.tokens` 是 provider 的**整请求** `promptTokens`（含静态 system + 工具定义），
+       * 两者常年差一个静态开销（实测 6k–30k）——同一行里并排展示时读者会以为它们是同一把尺子。
+       * 声明在 if 外：报告那段（预算块之后）要读它；没有预算就没有账，那时也不带这个字段。
+       */
+      let 历史tokens: number | undefined
       if (budget && llm) {
         const threshold = contextThresholdTokens(budget)
         const estTokens = (chars: number): number =>
@@ -447,6 +454,8 @@ if (log.state.planMode) {
         // compaction 后重置自动记忆去重/会话预算（对齐 claudecode：压缩清场后可再 surface）
         if (compacted > 0) resetMemoryAfterCompaction(ctx.memorySession)
         本轮压缩数 = compacted
+        // 账的最终值 = **这次请求真正携带的历史**（压缩/预警注入都落定之后的最后一次重算）
+        历史tokens = account.tokens
       }
 
       // 动态上下文块**不在这一步就地注入**（旧写法「纯进程内、前置到当前 user turn」已随决策 7 撤掉）：
@@ -611,6 +620,7 @@ if (log.state.planMode) {
         // **每次请求报一行水位**（GitHub issue #2 后半，`spec/cli-structured-output.md`）：
         // 流式/结构化档下这一行就是宿主在 run 中途能拿到的唯一水位读数。三个数各有单一来源
         // （见 schema 上那段注释），这里**不做任何新计算**——`tokens` 直接用 provider 回的实测值。
+        // `historyTokens`（issue #43）是**另一把尺子**：与 `threshold` 同源的历史口径，见上面那个变量。
         if (response.usage !== undefined) {
           const 预算 = ctx.compactBudget
           await log.append({
@@ -621,6 +631,7 @@ if (log.state.planMode) {
             // 纯遥测（不进 fold）⇒ 旧版跳过即可，不必抬日志格式版本头
             ignorable: true,
             tokens: response.usage.promptTokens,
+            ...(历史tokens === undefined ? {} : { historyTokens: 历史tokens }),
             ...(预算 === undefined
               ? {}
               : { window: contextWindowOf(预算), threshold: contextThresholdTokens(预算) }),

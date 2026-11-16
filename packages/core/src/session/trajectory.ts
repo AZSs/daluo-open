@@ -225,11 +225,14 @@ export function buildTrajectory(events: readonly SessionEvent[]): Trajectory {
       const ids = Array.isArray(e.toolCallIds) ? e.toolCallIds.length : 0
       return shortLabel(`并发批次 ${String(ids)} 个调用`)
     }
-    // 上下文水位上报：一行说出「这一请求实测多少 tok、窗口多大」（测不到的字段不写）
+    // 上下文水位上报：一行说出「这一请求实测多少 tok、窗口多大」（测不到的字段不写）。
+    // **两个 token 数是两把尺子**（issue #43）：`tokens` 是整请求（含静态 system + 工具定义），
+    // `historyTokens` 才是与阈值比的那一个。只写前者会让读者拿它去比阈值 ⇒ 并排写、各自带标签。
     if (event.type === 'context/report') {
       const tokens = typeof e.tokens === 'number' ? e.tokens.toLocaleString('en-US') : '?'
+      const 历史 = typeof e.historyTokens === 'number' ? ` / 历史 ${e.historyTokens.toLocaleString('en-US')}` : ''
       const window = typeof e.window === 'number' ? `（窗口 ${e.window.toLocaleString('en-US')}）` : ''
-      return shortLabel(`上下文水位 ${tokens} tok${window}`)
+      return shortLabel(`上下文水位 ${tokens}${历史} tok${window}`)
     }
     // 记忆抽取：入账/拒绝各几条（拒绝理由在原始 JSON 里，账本只给计数）
     if (event.type === 'memory/extract') {
