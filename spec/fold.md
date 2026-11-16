@@ -62,6 +62,7 @@ sirius-base 用 `tool/call` 事件建 entry——**daluo 契约没有 tool/call 
 
 - `foldEvent` 的 `switch` 在 default 前收窄 `const _exhaustive: never = event`——契约加新事件而 fold 未跟进时，**typecheck 即红**（编译期穷尽检查，零容忍闸门提前拦）；default 分支的 `throw` 是运行时兜底（对类型断言/脏输入仍 fail loud）。区别于 sirius-base 的 default-break 忽略。
 - `tool/result` 找不到对应 toolCallId：**throw**（result 先于其 call 到达 = 契约顺序违反，fail loud）。sirius-base 用 `if (t)` 静默跳过，daluo 从严。
+- **配对身份与结果唯一同样 fail loud**（2026-11-14，issue #17 / #18）：同一条 assistant 消息里 `toolCallId` 重复 ⇒ throw（`Map.set` 会静默用后一条覆盖前一条，两份 `input` 只剩一份）；某次调用已有 `output` 又来一条 `tool/result` ⇒ throw（无条件覆盖会让第一条结果永久消失，第一条常是失败原因）。写侧（schema / `EventLog.append`）已经拒了这两类，fold 这一层是给**绕开 parse 直接调 `foldSession`/`foldEvent` 的 SDK 调用方**兜底——「静默覆盖」这个后果不该取决于谁喂的事件。
 - seq 顺序/连续性**不校验**——由 append 层保证，fold 不重复该职责（compacted 日志有 seq 缺口时不应误报）。
 
 ### 5. 增量事件语义

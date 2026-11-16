@@ -137,6 +137,74 @@ describe('SessionEvent.tool/result（顶层事实事件）', () => {
   })
 })
 
+/**
+ * tool-call 的**配对身份**（GitHub issue #17）：`toolCallId` / `toolName` 非空 + 同消息 id 唯一。
+ *
+ * 为什么这三条是契约而不是某处写入口的礼貌：结果与请求的 tool 消息**只按 id 配对**。空 id 在协议上
+ * 就是非法字段；同消息重复 id 下 `fold` 的 `Map.set` 静默用后一条覆盖前一条，而 `to-llm` 会发出两条
+ * 同 id 的 `tool_calls` 与两条同 id 的 tool 消息。放进 schema ⇒ `EventLog.append`、`appendEvents`
+ * 整批校验、读侧 `loadEventsDetailed` 三处判的是同一条判据（各写一处必然漏）。
+ *
+ * 每条判据都配**阳性前提**：合法形态必须先绿，否则「拒了」可能只是把这条分支写坏了。
+ */
+describe('SessionEvent tool-call 配对身份（issue #17）', () => {
+  const 底 = { sessionId: 's1', seq: 3, ts: '2026-09-07T00:00:02.000Z' } as const
+  const assistant = (content: unknown[]) => ({ ...底, type: 'message/assistant', content })
+
+  it('阳性前提：正常的两个不同 id 调用可 parse', () => {
+    expect(SessionEvent.safeParse(assistant([
+      { type: 'tool-call', toolCallId: 'call_1', toolName: 'read', input: {} },
+      { type: 'tool-call', toolCallId: 'call_2', toolName: 'read', input: {} },
+    ])).success).toBe(true)
+  })
+
+  it('空 toolCallId ⇒ 拒（结果只按 id 配对，空 id 的调用配不出唯一结果）', () => {
+    const 结果 = SessionEvent.safeParse(assistant([
+      { type: 'tool-call', toolCallId: '', toolName: 'read', input: {} },
+    ]))
+    expect(结果.success).toBe(false)
+    if (!结果.success) expect(结果.error.issues.some((i) => /toolCallId 不能为空/.test(i.message))).toBe(true)
+  })
+
+  it('空 toolName ⇒ 拒（派不出去、回放也认不出是哪把工具）', () => {
+    const 结果 = SessionEvent.safeParse(assistant([
+      { type: 'tool-call', toolCallId: 'call_1', toolName: '', input: {} },
+    ]))
+    expect(结果.success).toBe(false)
+    if (!结果.success) expect(结果.error.issues.some((i) => /toolName 不能为空/.test(i.message))).toBe(true)
+  })
+
+  it('★ 同一条消息里 id 重复 ⇒ 拒，且报的是**重复的那一条**（不是「少字段」之类）', () => {
+    const 结果 = SessionEvent.safeParse(assistant([
+      { type: 'tool-call', toolCallId: 'dup', toolName: 'read', input: { path: '/a' } },
+      { type: 'tool-call', toolCallId: 'dup', toolName: 'read', input: { path: '/b' } },
+    ]))
+    expect(结果.success).toBe(false)
+    if (!结果.success) {
+      const 重复 = 结果.error.issues.filter((i) => /tool-call id 重复/.test(i.message))
+      expect(重复).toHaveLength(1)
+      // 指到**第二条**：第一条是合法的那次声明（不是它的问题）
+      expect(重复[0]!.path).toEqual(['content', 1, 'toolCallId'])
+    }
+  })
+
+  it('跨消息重复 id **不判**（边界：正常路径上 id 由 provider 每次调用新生成）', () => {
+    const 两条: unknown[] = [
+      { ...底, seq: 3, type: 'message/assistant', content: [{ type: 'tool-call', toolCallId: 'x', toolName: 'read', input: {} }] },
+      { ...底, seq: 4, type: 'message/assistant', content: [{ type: 'tool-call', toolCallId: 'x', toolName: 'read', input: {} }] },
+    ]
+    for (const e of 两条) expect(SessionEvent.safeParse(e).success).toBe(true)
+  })
+
+  it('tool/result 的空 toolCallId 同样拒（与调用侧同一条判据）', () => {
+    const 结果 = SessionEvent.safeParse({
+      ...底, type: 'tool/result', toolCallId: '', output: 'ok',
+    })
+    expect(结果.success).toBe(false)
+    if (!结果.success) expect(结果.error.issues.some((i) => /toolCallId 不能为空/.test(i.message))).toBe(true)
+  })
+})
+
 describe('SessionEvent 坏路径（缺载荷字段 fail loud）', () => {
   const base = { sessionId: 's1', seq: 1, ts: '2026-09-07T00:00:00.000Z' }
 

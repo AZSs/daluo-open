@@ -22,16 +22,23 @@ Codex 的 `~/.codex/sessions/<年>/<月>/<日>/rollout-*.jsonl`。这些对话**
 
 | 源 | 映射成 | 跳过（并计数） |
 |---|---|---|
-| Claude `type=user/assistant` 的 `message.content` | `message/user`（文本）/ `message/assistant`（`text` / `tool_use` → tool-call） | 其它块（`unsupported-block`）、`thinking`（**思维链不进本仓日志**）、空内容（`empty`）、`isMeta`（`meta`） |
-| Claude `tool_result` 块（塞在 user 轮的 content 里） | `tool/result`（`tool_use_id` → toolCallId；`toolUseResult` 优先作 output） | **孤儿**结果（没有对应调用 ⇒ `orphan-tool-result`：写进日志会被 `EventLog.append` 拒收） |
+| Claude `type=user/assistant` 的 `message.content` | `message/user`（文本）/ `message/assistant`（`text` / `tool_use` → tool-call） | 其它块（`unsupported-block`）、`thinking`（**思维链不进本仓日志**）、空内容（`empty`）、`isMeta`（`meta`）、缺 id/name 的 `tool_use`（`incomplete-tool-call`）、同一条消息里重复 id 的 `tool_use`（`duplicate-tool-call`） |
+| Claude `tool_result` 块（塞在 user 轮的 content 里） | `tool/result`（`tool_use_id` → toolCallId；`toolUseResult` 优先作 output） | **孤儿**结果（没有对应调用 ⇒ `orphan-tool-result`：写进日志会被 `EventLog.append` 拒收）；同一调用的**第二条**结果（`duplicate-tool-result`） |
 | Claude 其余顶层 `type` | — | 按 **type 名**计数（`mode` / `attachment` / `file-history-*` / `system` / `ai-title` / `queue-operation` …） |
 | Codex `response_item.payload.type=message` | `message/user` / `message/assistant`（文本） | 非 user/assistant 的角色（`message/<role>`）、空内容 |
-| Codex `function_call` / `function_call_output` | tool-call / `tool/result`（`call_id`；`arguments` 能 parse 就 parse） | 孤儿结果（同上） |
+| Codex `function_call` / `function_call_output` | tool-call / `tool/result`（`call_id`；`arguments` 能 parse 就 parse） | 缺 `call_id`/`name` 的调用（`incomplete-tool-call`）、孤儿结果（同上）、同一调用的第二条结果（`duplicate-tool-result`） |
 | Codex 其余 | — | 按名计数（`reasoning`（思维链）/ `event_msg` / `world_state` / `turn_context` / `token_usage_record` / `compacted` / `session_meta` …） |
 
 **为什么「跳过」是设计而不是偷懒**：本仓没有的东西（思维链不进日志、附件字节、外部权限与快照记录）
 **不编假事件去凑**；而「导入成功」这句话**不该让人以为全都在里面了** ⇒ 跳过的东西必须**列出来**
 （CLI 输出一行 `跳过 N 条：<kind>×<count>…`）。同一格**不重复计数**（条目级 before/after 判定）。
+
+**三类「表达不了」的调用形状**（`incomplete-tool-call` / `duplicate-tool-call` / `duplicate-tool-result`，
+2026-11-14 随 issue #17 / #18 加入）：契约现在要求 `toolCallId`/`toolName` 非空、同消息 id 唯一、
+一次调用一条结果。外部源不受我们控制，照着映射的话 `appendEvents` 会把**整批**拒掉——
+一次脏块 = 一整份历史进不来。所以这三类逐条计数跳过（跳过之后它对应的结果自然落进
+`orphan-tool-result`，两笔账对得上）。**这不是可选的礼貌**：把去重关掉的那次实测里，导入「成功」了，
+但写出来的日志 `EventLog.restore` 当场抛「已有结果」——即决策 1 的「产物必须是合法会话」当场破。
 
 ### 决策 2：去重与 resync 靠**源身份 + 游标**，不靠猜内容
 

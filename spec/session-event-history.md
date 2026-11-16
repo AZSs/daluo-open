@@ -779,3 +779,82 @@ vocabulary-freeze.test.ts`，双向棘轮：多一条红、少一条也红）。
 **红证（规则必红过，2026-11-05）**：①联合里塞 `zzz/gate-proof` ⇒ 红「词汇表冒出了基线外
 的 type…每个 type 都是读侧永远的债」；②静默删 `command/done` ⇒ 红「词汇表少了基线里的
 type…旧日志里有它」。恢复后 3/3 绿。
+
+## 演进：tool-call 的**配对身份**与「一次调用一条结果」（2026-11-14，GitHub issue #17 / #18）
+
+**问题（两条都是「日志与投影静默分叉」，都由模型/上游输出决定，不是只有手工构造才可达）**：
+
+- **#17 配对身份不受约束**：`ToolCallPartSchema.toolCallId` / `toolName` 只是 `z.string()`（空串合法），
+  `append` 也不查同一条 assistant 消息内 id 是否唯一。实测探针（issue 原文，原样重放）：同 id 两个
+  `tool-call` 块 + 一条 `tool/result` ⇒ `fold.state.toolCalls.size = 1`（两条调用只投影成一个，
+  **后一条 `input` 静默覆盖前一条**），而 `foldToLlmMessages` 发出的却是**两条同 id 的 `tool_calls`**
+  加**两条同 id 的 tool 消息**（内容都取最后那条 result）。空 id 版本同样一路通到
+  `{ "role": "tool", "tool_call_id": "" }`——那是协议层非法字段。
+- **#18 第二条结果被静默覆盖**：`append` 只查 `toolCalls.has(id)`（存在即放行），不查「这次调用
+  是不是已经有结果了」；`fold` 的 `target.output = event.output` 无条件覆盖。实测：
+  `snapshot = 4`（真相里有两条结果）而 `fold output = {"second":true}`——**第一条结果永久读不到，
+  也没有任何报告**。第一条里常是失败原因，丢掉它，回放会看到一个「成功」的会话。
+
+**修法（三条判据各归其位，不写第二份口径）**：
+
+1. **身份进契约**（#17）：`ToolCallPartSchema.toolCallId` / `toolName` 加 `min(1)`，
+   `ToolResultSchema.toolCallId` 同样收紧；`MessageAssistantSchema` 加 `superRefine`——
+   同一条消息内 `toolCallId` 重复即拒（`path` 指到**重复的那一条**，第一条是合法声明）。
+   放 schema 而不是 `EventLog.append`：这样 `append`（单条）、`appendEvents`（fork/导入的批写，
+   它逐条跑 `SessionEvent.safeParse`）、读侧 `loadEventsDetailed`（`SessionEvent.parse`）**三处共用
+   同一条判据**——单写一处必然漏掉批写与读侧。
+2. **一条调用一条结果**（#18）：`EventLog.append` 把孤儿检查升级成状态检查——
+   `toolCalls.get(id)` 取不到 ⇒ 孤儿拒收（既有判据不动）；取到且 `'output' in target` ⇒ 拒，
+   报错里带上**已有结果的 seq**（从已 append 的事件里倒着找那条 `tool/result`，为此**没有**给投影的
+   `ToolCallState` 加字段：错误信息不值得让所有读侧多背一份元数据）。
+3. **fold 兜底**（#17 / #18 同一层）：`scanToolCalls` 遇到同消息重复 id ⇒ throw（不再 `Map.set`
+   静默覆盖）；`tool/result` 分支遇 `'output' in target` ⇒ throw。写侧已经拒了，这一层是给
+   **绕开 parse 直接调 `foldSession`/`foldEvent` 的 SDK 调用方**兜底——`foldEvent` / `foldSession`
+   在 `packages/core/src/index.ts` 的导出面上。
+4. **导入侧按原因记账**（外部源不受我们控制）：缺 id/name、同消息重复 id、同一调用的第二条结果，
+   这三类现在都会被契约拒 ⇒ 若照着映射，`appendEvents` 会把**整批**拒掉（一次脏块 = 一整份历史
+   进不来）。改为逐类计数跳过：`incomplete-tool-call` / `duplicate-tool-call` /
+   `duplicate-tool-result`（详见 `spec/external-import.md` 的映射表）。**这不是可选的礼貌**：
+   实测把去重关掉，导入仍「成功」，但写出来的日志 `EventLog.restore` 直接抛
+   「`fold: tool-call 't1' 已经有结果了`」——即纪律③（导入进来要真能用）当场破。
+
+**判据**（`schema.test.ts` 6 条 / `event-log.test.ts` 4 条 / `fold.test.ts` 3 条 /
+`external-import.test.ts` 2 条，共 15 条）。每条阴性断言都配**阳性前提**：
+
+- 契约层：正常两个不同 id 可 parse；空 `toolCallId` / 空 `toolName` / 同消息重复 id 各自拒，
+  且报的是**对应的**那条原因（不是「少字段」之类）；跨消息重复 id 明确**不判**（边界）。
+- 写入口：重复 id ⇒ append 抛**且旧字节一字不动**、`nextSeq` 不被吃掉；空 id 两条路径（call / result）
+  都拒；第二条结果拒且报出 `seq=3`、fold 里仍是第一条；孤儿 result 仍报「孤儿」而非「已有结果」。
+- fold：绕开 parse 的重复 id / 重复结果 ⇒ throw；两条不同调用各一条结果照常投影（这条分支没被判死）。
+- 导入：四类各自记账 + 目标会话可 restore（工具结果只剩第一条）；Codex 侧同款两条。
+
+**变异验证**（每条把判据改回旧形态，跑对应文件，还原后全绿）：
+
+| 变异 | 红在哪 |
+|---|---|
+| `toolCallId` 去掉 `min(1)` | schema 空 id 1 红 + event-log 空 id 1 红 |
+| `toolName` 去掉 `min(1)` | schema 空 name 1 红 |
+| 关掉 schema 的同消息唯一 refine | schema 重复 id 1 红 + event-log 重复 id 1 红 |
+| 关掉 `scanToolCalls` 的重复守卫 | fold 重复 id 1 红（只这一条） |
+| 关掉 fold 的「已有 output」守卫 | fold 重复结果 1 红（只这一条） |
+| 关掉 append 的「已有 output」守卫 | event-log 重复结果 1 红（只这一条） |
+| Claude 侧不做 `incomplete-tool-call` 跳过 | 导入判据 1 红（整批被 `appendEvents` 拒） |
+| Claude 侧不做 `duplicate-tool-result` 去重 | 导入判据 1 红（账目对不上；单跑探针则 `restore` 抛） |
+| Codex 侧同上两条 | 导入判据各 1 红 |
+
+**原 issue 探针重放（修后）**：#17 的探针在 `EventLog.append` 就抛
+「事件 schema 校验失败：同一条消息里 tool-call id 重复（'dup'）」；#18 的探针抛
+「tool-call 'x' 已经有结果（seq=3）」。两份探针原样可跑，没有改一个字符。
+
+**如实记的边界**：
+
+- **跨消息重复 id 不作判据**。契约层只保证「同一条消息内唯一」：正常路径上 id 由 provider 每次调用
+  新生成，跨轮重复意味着上游重放，而契约层没有「id 全局唯一」的保证可依。跨消息重复时
+  `state.toolCalls` 仍是后一条覆盖前一条——这条边界**没变**，只是现在同消息那半被堵了。
+- **收紧读侧等于收紧旧日志**：一份历史日志若真带空 id 或同消息重复 id，现在 `restore` 会
+  `corrupt session log ...` fail loud（此前是「照读，然后投影出错」）。方向上与本仓读侧四种塌陷的
+  处置一致（坏输入不许被静默解释），但它确实是**读侧行为变更**，如实记在这里。
+- `tool/batch.toolCallIds` 与 `assistant/delta` 的 `tool-call` 增量**未收紧**（前者是调度事实、后者
+  允许不完整：name/arguments 渐次到达）。流式聚合侧本来就会过滤掉空 id/name 的调用
+  （`finishStream` 的 `filter(tc => tc.id && tc.name)`），非流式那条路的空 id 现在会在写日志那一步
+  以「不符合契约」的名义停下——比此前「带着空 `tool_call_id` 发请求」更早、更可读。

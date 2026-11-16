@@ -21,10 +21,19 @@ const TextPartSchema = z.object({
   type: z.literal('text'),
   text: z.string(),
 })
+/**
+ * 工具调用块（GitHub issue #17：**id 与名字都非空**）。
+ *
+ * 为什么非空是契约而不是礼貌：`tool/result` 与请求里的 `tool` 消息**只按 `toolCallId` 配对**，
+ * 空 id 在协议层就是非法字段（OpenAI 兼容面上直接被拒），而在本仓会让「一条结果」与「一条空 id
+ * 调用」偶然配上——日志看起来合法，请求本身已经带着 `"tool_call_id": ""` 发出去。空名字同理：
+ * 派不出去，回放也认不出是哪把工具。写侧（`EventLog.append` / `appendEvents`）与读侧
+ * （`loadEventsDetailed`）都过这一条 schema ⇒ 一处收紧、三处同时生效，不各写一套判据。
+ */
 const ToolCallPartSchema = z.object({
   type: z.literal('tool-call'),
-  toolCallId: z.string(),
-  toolName: z.string(),
+  toolCallId: z.string().min(1, 'toolCallId 不能为空——tool/result 与请求的 tool 消息只按它配对'),
+  toolName: z.string().min(1, 'toolName 不能为空——空名字的调用派不出去，回放也认不出是哪把工具'),
   input: z.unknown(),
 })
 /**
@@ -118,5 +127,33 @@ export const MessageAssistantSchema = BaseEventSchema.extend({
    * 纯描述，不参与 fold、不进回传。
    */
   cacheUnattributed: z.literal(true).optional(),
+}).superRefine((event, ctx) => {
+  /**
+   * **同一条消息里 tool-call id 必须唯一**（GitHub issue #17）。
+   *
+   * 为什么放在 schema 而不是 `EventLog.append`：这条是**事件本身的合法性**，不是某一处写入口的
+   * 礼貌。放这里，三个入口（`append` / `appendEvents` 整批校验 / 读侧 `loadEventsDetailed`）判的是
+   * 同一条判据——单写一处，fork 与导入这两条批写路径就会漏判，读侧根本没人判。
+   *
+   * 为什么必须拒：结果与请求的 `tool` 消息只按 id 配对 ⇒ 重复 id 下 `fold` 的 `Map.set` 用后一条
+   * **静默覆盖**前一条（两个不同 `input` 只剩一个），而 `to-llm` 会发出两条同 id 的 `tool_calls`
+   * 与两条同 id 的 tool 消息（请求自带歧义）。模型回重复 id 是可达路径（provider 行为），不是
+   * 只有手工构造才碰得到。
+   *
+   * 边界（如实记）：只判**同一条消息内**。跨消息重复 id 不作判据——正常路径上 id 由 provider 每次
+   * 调用新生成，跨轮重复意味着上游重放，而契约层没有「id 全局唯一」的保证可依。
+   */
+  const 出现过 = new Set<string>()
+  event.content.forEach((part, i) => {
+    if (part.type !== 'tool-call') return
+    if (出现过.has(part.toolCallId)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['content', i, 'toolCallId'],
+        message: `同一条消息里 tool-call id 重复（'${part.toolCallId}'）——结果只按 id 配对，重复 id 会让后面的调用静默吞掉前一个`,
+      })
+    }
+    出现过.add(part.toolCallId)
+  })
 })
 

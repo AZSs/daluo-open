@@ -227,3 +227,79 @@ describe('导入进目标会话：真能用 + 去重 / resync', () => {
     expect(externalEntriesDigest(a)).not.toBe(externalEntriesDigest([{ type: 'message/user' as const, content: 'y' }]))
   })
 })
+
+/**
+ * 本仓**表达不了**的调用形状：按原因计数跳过，而不是让整份导入炸掉（issue #17 / #18）。
+ *
+ * 背景：`toolCallId` / `toolName` 非空、一条调用一条结果，这三条现在都在 schema 与写侧拦着。
+ * 外部源不受我们控制（可能有缺 id 的 `tool_use`、重复的结果块），若照着映射，`appendEvents` 会
+ * 把**整批**拒掉——一次脏块 = 一整份历史进不来。纪律①（映射不了就记账）在这里的落地就是：
+ * 跳过的**逐类计数**，且剩下的部分必须是**能 restore 的合法会话**（纪律③）。
+ */
+describe('导入：表达不了的调用形状按原因计数跳过（issue #17 / #18）', () => {
+  it('★ 缺 id / 缺 name / 同消息重复 id / 重复结果 —— 四类各自记账，导入的会话仍可 restore', async () => {
+    const 块 = (toolUseId: unknown, name: unknown) => ({ type: 'tool_use', id: toolUseId, name, input: {} })
+    const 结果块 = (id: string, content: string) => ({ type: 'tool_result', tool_use_id: id, content })
+    const lines = [
+      // 一条正常的调用（对照组），外加三种表达不了的调用形状
+      JSON.stringify({
+        type: 'assistant', sessionId: 'c', uuid: 'a1', timestamp: TS,
+        message: { role: 'assistant', content: [
+          块('toolu_1', 'Read'),
+          块(undefined, 'Read'),        // 缺 id
+          块('toolu_2', ''),            // 缺 name
+          块('toolu_1', 'Read'),        // 同一条消息里重复 id
+        ] },
+      }),
+      // 两条结果给同一个调用（第二条是重复）+ 一条给被跳过的调用（孤儿）
+      JSON.stringify({
+        type: 'user', sessionId: 'c', uuid: 'u1', timestamp: TS,
+        message: { role: 'user', content: [结果块('toolu_1', 'v1'), 结果块('toolu_1', 'v2'), 结果块('toolu_2', 'x')] },
+      }),
+    ]
+    const 解析 = parseExternalSession(lines.join('\n'))
+    expect(kindsOf(解析.skipped)).toEqual({
+      'incomplete-tool-call': 2, // 缺 id + 缺 name
+      'duplicate-tool-call': 1, // 同消息重复 id
+      'duplicate-tool-result': 1, // 第二条 v2
+      'orphan-tool-result': 1, // 给 toolu_2 的那条（它的调用被跳过）
+    })
+    // 阳性前提：正常那次调用与它的**第一条**结果都映射出来了
+    expect(解析.entries).toEqual([
+      { type: 'message/assistant', content: [{ type: 'tool-call', toolCallId: 'toolu_1', toolName: 'Read', input: {} }] },
+      { type: 'tool/result', toolCallId: 'toolu_1', output: 'v1' },
+    ])
+
+    // 纪律③：写出来的目标是**合法会话**——能 restore，且投影里就是第一条结果
+    // （先验这一组：若跳过的去重缺失，这里会直接红在 restore/fold，而不是红在账目对不上）
+    const dir = await tempDir()
+    const source = await writeSource(dir, 'c.jsonl', lines)
+    const target = join(dir, 's-import.jsonl')
+    const 导入 = await importExternalSession({ sourceFile: source, targetFile: target })
+    const log = await EventLog.restore(target)
+    expect(log.snapshot().filter((e) => e.type === 'tool/result')).toHaveLength(1)
+    expect(log.state.toolCalls.get('toolu_1')?.output).toBe('v1')
+    expect(log.state.importedFrom?.entries).toBe(2)
+    expect(kindsOf(导入.skipped), '跳过的事实要随**返回值**如实报出（`session/imported` 只落 entries/digest）')
+      .toEqual(kindsOf(解析.skipped))
+  })
+
+  it('Codex：缺 name 的 function_call 计数跳过；同调用第二条 output 也计数跳过', async () => {
+    const lines = [
+      JSON.stringify({ timestamp: TS, ordinal: 1, type: 'response_item', payload: { type: 'function_call', name: 'shell', arguments: '{}', call_id: 'call_1' } }),
+      JSON.stringify({ timestamp: TS, ordinal: 2, type: 'response_item', payload: { type: 'function_call', arguments: '{}', call_id: 'call_2' } }),
+      JSON.stringify({ timestamp: TS, ordinal: 3, type: 'response_item', payload: { type: 'function_call_output', call_id: 'call_1', output: 'v1' } }),
+      JSON.stringify({ timestamp: TS, ordinal: 4, type: 'response_item', payload: { type: 'function_call_output', call_id: 'call_1', output: 'v2' } }),
+    ]
+    const p = parseExternalSession(lines.join('\n'))
+    expect(kindsOf(p.skipped)).toEqual({
+      'incomplete-tool-call': 1,
+      // call_2 的调用被跳过 ⇒ 它没有结果块，这里没有孤儿；重复的是 call_1 的第二条 output
+      'duplicate-tool-result': 1,
+    })
+    expect(p.entries).toEqual([
+      { type: 'message/assistant', content: [{ type: 'tool-call', toolCallId: 'call_1', toolName: 'shell', input: {} }] },
+      { type: 'tool/result', toolCallId: 'call_1', output: 'v1' },
+    ])
+  })
+})

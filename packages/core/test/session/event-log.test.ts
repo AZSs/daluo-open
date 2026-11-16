@@ -339,3 +339,78 @@ describe('EventLog.onAppend：只对**本次进程新写入**的事件触发', (
     expect(log.snapshot()).toHaveLength(1)
   })
 })
+
+/**
+ * 写入口的两条**配对纪律**：tool-call 的 id 是身份、一次调用只有一条结果（issue #17 / #18）。
+ *
+ * 两条的共同形状：拒的时候**磁盘一个字节都不动**，且 `nextSeq` 不被吃掉——「拒收」不等于「写坏一半」。
+ * 每条都配阳性前提（同一份日志继续写合法事件照常走），否则「抛了」也可能只是这条路径整个坏了。
+ */
+describe('写入口拒收：tool-call 的身份与「一条调用一条结果」（issue #17 / #18）', () => {
+  const ts = (n: number): string => `2026-11-13T00:00:0${n}.000Z`
+  const 调用 = (toolCallId: string, toolName = 'read', path = '/a'): unknown =>
+    ({ type: 'tool-call', toolCallId, toolName, input: { path } })
+
+  it('★ 同一条消息里 id 重复 ⇒ append 抛，且旧字节一字不动（拒收不留半条日志）', async () => {
+    const file = await tempFile()
+    const log = await EventLog.create(file)
+    await log.append(createdEvent)
+    const 前 = await readFile(file, 'utf8')
+
+    await expect(log.append({
+      sessionId: 's1', seq: 2, ts: ts(2), type: 'message/assistant',
+      content: [调用('dup', 'read', '/a'), 调用('dup', 'read', '/b')] as never,
+    })).rejects.toThrow(/tool-call id 重复/)
+
+    expect(await readFile(file, 'utf8'), '被拒的事件不许留痕').toBe(前)
+    expect(log.nextSeq(), 'seq 不许被这次拒收吃掉').toBe(2)
+    // 阳性前提：同一份日志继续写**合法**的两次调用照常
+    await log.append({
+      sessionId: 's1', seq: 2, ts: ts(2), type: 'message/assistant',
+      content: [调用('call_1', 'read', '/a'), 调用('call_2', 'read', '/b')] as never,
+    })
+    await expect(loadEvents(file)).resolves.toHaveLength(2)
+  })
+
+  it('★ 空 toolCallId ⇒ append 抛（契约层拦，落盘之前），合法 id 的对照可写', async () => {
+    const file = await tempFile()
+    const log = await EventLog.create(file)
+    await log.append(createdEvent)
+
+    await expect(log.append({
+      sessionId: 's1', seq: 2, ts: ts(2), type: 'message/assistant', content: [调用('')] as never,
+    })).rejects.toThrow(/toolCallId 不能为空/)
+    await expect(log.append({
+      sessionId: 's1', seq: 2, ts: ts(2), type: 'tool/result', toolCallId: '', output: 'ok',
+    })).rejects.toThrow(/toolCallId 不能为空/)
+    await expect(loadEvents(file)).resolves.toHaveLength(1) // 阳性前提：只有 created 那条
+  })
+
+  it('★ 同一次调用的第二条 tool/result ⇒ 拒，报出**已有结果的 seq**，日志里只留第一条', async () => {
+    const file = await tempFile()
+    const log = await EventLog.create(file)
+    await log.append(createdEvent)
+    await log.append({
+      sessionId: 's1', seq: 2, ts: ts(2), type: 'message/assistant', content: [调用('x', 'bash')] as never,
+    })
+    await log.append({ sessionId: 's1', seq: 3, ts: ts(3), type: 'tool/result', toolCallId: 'x', output: { first: true } })
+
+    await expect(log.append({
+      sessionId: 's1', seq: 4, ts: ts(4), type: 'tool/result', toolCallId: 'x', output: { second: true },
+    })).rejects.toThrow(/已经有结果（seq=3）/)
+
+    // 阳性前提：第一条真的生效了，第二条没写进去
+    expect(log.state.toolCalls.get('x')?.output, 'fold 里仍是第一条').toEqual({ first: true })
+    const 事件 = await loadEvents(file)
+    expect(事件.filter((e) => e.type === 'tool/result')).toHaveLength(1)
+    expect(log.nextSeq(), 'seq 不许被这次拒收吃掉').toBe(4)
+  })
+
+  it('孤儿 result 的既有判据没被这条改写（找不到调用 ⇒ 仍报孤儿，不是「已有结果」）', async () => {
+    const log = await EventLog.create(await tempFile())
+    await log.append(createdEvent)
+    await expect(log.append({
+      sessionId: 's1', seq: 2, ts: ts(2), type: 'tool/result', toolCallId: 'never', output: 'x',
+    })).rejects.toThrow(/孤儿 result/)
+  })
+})

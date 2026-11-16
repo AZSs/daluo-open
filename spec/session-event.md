@@ -76,6 +76,7 @@ _Avoid_: 全局时间戳排序（墙钟不可作序）。
 
 - assistant 内容只能是 `text` / `tool-call` 块（**tool-result 不是 ContentPart 成员**——结果块不混入消息内容）。
 - `tool/result` **顶层独立事件**，携带 output，投影按 toolCallId 与 assistant 的 tool-call 块配对——不自研嵌套 result（事件不可变，结果晚于调用到达，嵌套就得改事件 = 违反 append-only）。
+- **配对身份是契约**（2026-11-14，issue #17 / #18）：`toolCallId` / `toolName` **非空**、同一条消息内 `toolCallId` **唯一**、一次调用**只有一条** `tool/result`。三条都落在契约层，不靠某一处写入口自觉：前两条在 schema（`ToolCallPartSchema` 的 `min(1)` + `MessageAssistantSchema` 的 refine），第三条在 `EventLog.append` 的状态检查与 `fold` 的「已有 output」检查。理由：结果与请求里的 `tool` 消息**只按 id 配对**——空 id 是协议层非法字段，重复 id 下投影会静默覆盖（两份 `input` 只剩一份）、请求里会出现两条同 id 的 `tool_calls`。
 
 ### 3a. assistant/delta 载荷（增量小 union）
 
@@ -238,5 +239,9 @@ _Avoid_: 全局时间戳排序（墙钟不可作序）。
 > 这一节已迁出（2026-11）：正文见 `session-event-history.md`（同名小节）。
 
 ## 演进：事件词汇表冻结（2026-11-05，内核边界收敛第 ④ 刀）
+
+> 这一节已迁出（2026-11）：正文见 `session-event-history.md`（同名小节）。
+
+## 演进：tool-call 的**配对身份**与「一次调用一条结果」（2026-11-14，GitHub issue #17 / #18）
 
 > 这一节已迁出（2026-11）：正文见 `session-event-history.md`（同名小节）。
