@@ -170,6 +170,39 @@ describe('LlmClient.completeStream', () => {
       { id: 'call_1', type: 'function', name: 'read_file', arguments: '{"path":"/tmp/a.txt"}' },
     ])
   })
+
+  /**
+   * 分片不带 `index`（GitHub issue #20）：OpenAI 兼容网关 / 本地推理常见。
+   * 改前 `tc.index ?? 0` 把所有分片塞进 0 号槽 ⇒ 一个调用消失、另一个的 arguments 拼成非法 JSON，
+   * 而 `finishStream` 只看 `id && name` ⇒ 把合并后的坏调用原样返回（工具拿到坏参数要么报错要么跑错命令）。
+   */
+  it('★ tool_calls 分片不带 index：两个不同 id ⇒ 仍是两个调用（改前合并成一个且 arguments 非法）', async () => {
+    const fetchMock = vi.fn(async () => sseResponse([
+      { choices: [{ delta: { tool_calls: [{ id: 'call_a', type: 'function', function: { name: 'read_file', arguments: '{"path":"/a"}' } }] } }] },
+      { choices: [{ delta: { tool_calls: [{ id: 'call_b', type: 'function', function: { name: 'bash', arguments: '{}' } }] } }] },
+      { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+    ])) as unknown as typeof fetch
+    const client = new LlmClient(config, fetchMock)
+
+    const result = await client.completeStream([{ role: 'user', content: 'hi' }])
+    expect(result.tool_calls).toEqual([
+      { id: 'call_a', type: 'function', name: 'read_file', arguments: '{"path":"/a"}' },
+      { id: 'call_b', type: 'function', name: 'bash', arguments: '{}' },
+    ])
+  })
+
+  it('★ tool_calls 分片 index 恒为 0 却给两个不同 id ⇒ fail loud（不静默挑一个、不拼坏参数）', async () => {
+    const fetchMock = vi.fn(async () => sseResponse([
+      { choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_a', function: { name: 'read_file', arguments: '{"path":"/a"}' } }] } }] },
+      { choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_b', function: { name: 'bash', arguments: '{}' } }] } }] },
+      { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+    ])) as unknown as typeof fetch
+    const client = new LlmClient(config, fetchMock)
+
+    // 断言按**成因**认：「同一个槽」这句两条错误文案都含（拼接痕迹那条也这么说），
+    // 只认它的话把「同槽两 id」的判定删掉，这条会因为另一条判据报错而假绿（实测过一次）。
+    await expect(client.completeStream([{ role: 'user', content: 'hi' }])).rejects.toThrow(/把两个不同的调用写进了同一个槽/)
+  })
 })
 
 /**

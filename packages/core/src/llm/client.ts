@@ -17,6 +17,9 @@ import {
 export { LlmResponseFormatError } from './error-classify.ts'
 // re-export 不把名字带进本作用域（与 `user-config.ts` 顶部同一坑）——`fetchOnce` 要直接调它们。
 import { generationBodyKeys, mergeGeneration, messagesMentionJson, resolveResponseFormat } from './generation.ts'
+import {
+  createToolCallAcc, finishToolCalls, pushToolCallDeltas, type ToolCallAcc, type ToolCallDelta,
+} from './stream-tool-calls.ts'
 
 /**
  * 用户消息的内容块（OpenAI 兼容的多模态形态）。**图像只能挂在 `user` 消息上**：
@@ -146,13 +149,8 @@ interface RawStreamChunk {
     delta?: {
       content?: string
       reasoning_content?: string
-      /** 流式 tool_calls delta：按 index 关联，首块带 id/name，arguments 跨块拼接。 */
-      tool_calls?: {
-        index?: number
-        id?: string
-        type?: string
-        function?: { name?: string; arguments?: string }
-      }[]
+      /** 流式 tool_calls delta：按 index 关联，首块带 id/name，arguments 跨块拼接（聚合规则见 `stream-tool-calls.ts`）。 */
+      tool_calls?: ToolCallDelta[]
     }
     finish_reason?: string
   }[]
@@ -508,8 +506,8 @@ export class LlmClient {
     let reasoning = ''
     let finishReason = ''
     let usage: LlmUsage | undefined
-    // tool_calls 流式聚合：按 index 关联（首块带 id/name，arguments 跨块拼接）
-    const toolCallsAcc = new Map<number, { id: string; type: string; name: string; arguments: string }>()
+    // tool_calls 流式聚合：身份规则（id 优先、缺 index 也能分开多调用）在 `stream-tool-calls.ts`
+    const toolCallsAcc = createToolCallAcc()
     const onDelta = options.onDelta
     // **预读过了就不能再取 reader**（`response.text()` 已经把 body 锁住——第一版把这一句写在上面，
     // 于是「头不是 SSE 但体是 SSE」那条路当场抛 `Invalid state: ReadableStream is locked`）。
@@ -559,16 +557,8 @@ export class LlmClient {
           reasoning += delta.reasoning_content
           onDelta?.({ kind: 'reasoning', text: delta.reasoning_content })
         }
-        // tool_calls delta 按 index 聚合（spec/streaming.md §3）
-        for (const tc of delta?.tool_calls ?? []) {
-          const i = tc.index ?? 0
-          const acc = toolCallsAcc.get(i) ?? { id: '', type: 'function', name: '', arguments: '' }
-          if (tc.id) acc.id = tc.id
-          if (tc.type) acc.type = tc.type
-          if (tc.function?.name) acc.name = tc.function.name
-          if (tc.function?.arguments) acc.arguments += tc.function.arguments
-          toolCallsAcc.set(i, acc)
-        }
+        // tool_calls delta 聚合（spec/streaming.md §3；身份规则与矛盾判定见 `stream-tool-calls.ts`）
+        pushToolCallDeltas(toolCallsAcc, delta?.tool_calls ?? [])
         if (choice?.finish_reason) {
           finishReason = choice.finish_reason
           见到完成标记 = true
@@ -626,14 +616,13 @@ export class LlmClient {
     content: string
     reasoning: string
     finishReason: string
-    toolCallsAcc: Map<number, { id: string; type: string; name: string; arguments: string }>
+    toolCallsAcc: ToolCallAcc
     usage?: LlmUsage
     /** 流里见到过完成标记（`finish_reason` 或 `[DONE]`）——见下面的截断判据。 */
     完成标记: boolean
   }): LlmResponse {
-    const toolCalls: LlmToolCall[] = [...r.toolCallsAcc.values()]
-      .filter((tc) => tc.id && tc.name)
-      .map((tc) => ({ id: tc.id, type: 'function' as const, name: tc.name, arguments: tc.arguments }))
+    // 收尾的「拼接痕迹」检查也在里面（issue #20）：拼错的 arguments 不往下游传
+    const toolCalls: LlmToolCall[] = finishToolCalls(r.toolCallsAcc).map((tc) => ({ ...tc, type: 'function' as const }))
     if (r.finishReason === 'tool_calls' && toolCalls.length === 0) {
       throw new Error('LLM streaming: finish_reason=tool_calls 但流式无 tool_calls delta（上游异常）')
     }
