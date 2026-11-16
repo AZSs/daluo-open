@@ -46,7 +46,7 @@ _Avoid_: 事件外另存 seq/time 信封（daluo seq/ts 已在事件内）。
 
 - 版本头不是事件（无 sessionId/seq），load 时跳过；仅作为格式版本声明。
 - 版本常量：`DALUO_FORMAT_VERSION = 1`（当前）。
-- 行分类：首行 `parseVersionHeader`（试 parse `{"$daluoFormat": number}`）→ 命中则记版本、从第 2 行起当事件；未命中（老文件/无头）→ 从第 1 行起当事件，版本视为 1（宽容回退，配合迁移）。
+- 行分类：首行 `parseVersionHeader`（整数 `$daluoFormat` ≥ 1 **且没有 `type` 键** → 是版本头；`type` 是事件的必有标记，两个判据不重叠，见演进节）→ 命中则记版本、从第 2 行起当事件；未命中（老文件/无头）→ 从第 1 行起当事件，版本视为 1（宽容回退，配合迁移）。
 
 ### 2. API（纯文件读写，无目录状态）
 
@@ -61,6 +61,7 @@ loadEvents(file: string): Promise<SessionEvent[]>     // ENOENT → []
 - 版本头 > `DALUO_FORMAT_VERSION` → throw「需升级」。
 - 每条事件行写入时附带 `$sha256`（sha256 前 16 位十六进制）；load 遇到该字段就校验，不匹配 → **fail loud**（见演进节）。
 - seq **读侧校验**（见演进节「读侧四种塌陷」）：**首条必须是 1**，其后每条必须 === 前一条 + 1；跳过 `ignorable` 事件时按「见到过的最大 seq」比（它占着 seq，跳过之后仍有空档）。违反 → throw `corrupt session log … 首条事件 seq 必须是 1 / seq 非单调`。**「缺口」本身不另判**（`ignorable` 事件天然留空档，缺口容忍属 compaction/恢复模块）；fold 侧仍不查 seq（`spec/fold.md` 口径不变）。
+- **写侧两条落盘前纪律**（2026-11-14，issue #23 / #24，见同名演进节）：①`appendEvents` 这一批在**写任何字节之前**整批校验——逐条 `SessionEvent.safeParse`、批内 seq 逐条 +1、首条 === 文件已有的 `lastSeenSeq + 1`（空/不存在 ⇒ 1）；任一条不合 ⇒ **整批拒收**（不是写一半再炸，也不是等到下次 `restore` 才炸）。②`appendEvent` / `appendLines` 的 `{ 新建: true }`（`EventLog.create` 的首笔）走 `wx+`（O_CREAT|O_EXCL）独占建，**路径上已有任何东西就拒**：非空 = 已有日志；0 字节 = 分不清「上次写失败留下的空壳」还是「另一个 create 刚建出来还没落版本头」，一律拒（0 字节的并发窗口实测能写出两个版本头）。
 
 ### 3. 目录与命名
 
@@ -104,5 +105,9 @@ loadEvents(file: string): Promise<SessionEvent[]>     // ENOENT → []
 > 这一节已迁出（2026-11）：正文见 `jsonl-store-history.md`（同名小节）。
 
 ## 演进：读侧四种塌陷 + 按预算棘轮拆两个模块（2026-11-13）
+
+> 这一节已迁出（2026-11）：正文见 `jsonl-store-history.md`（同名小节）。
+
+## 演进：写侧两处缺口——`create` 撞已有日志 / 批量入口不校验（2026-11-14，issue #23 / #24）
 
 > 这一节已迁出（2026-11）：正文见 `jsonl-store-history.md`（同名小节）。

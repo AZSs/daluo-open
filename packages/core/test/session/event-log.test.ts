@@ -1,9 +1,10 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { EventLog } from '../../src/session/event-log.ts'
+import { appendEvent, loadEvents } from '../../src/session/storage/jsonl.ts'
 import { foldSession } from '../../src/session/fold.ts'
 import { emptySession } from '../../src/session/fold.ts'
 import type { SessionEvent } from '../../src/session/event/schema.ts'
@@ -34,6 +35,62 @@ describe('EventLog.create 空态', () => {
     const log = await EventLog.create(await tempFile())
     expect(log.state).toEqual(emptySession())
     expect(log.snapshot()).toEqual([])
+  })
+})
+
+/**
+ * `create` 只用于**新建**（issue #23）。
+ *
+ * 修前：`create` 不碰磁盘、也不查 ⇒ 对一份健康日志 `create` + append 会把 seq 从 1 重写，
+ * 而调用方那侧一切「成功」；两个 create **并发**时两边都写一次版本头（磁盘上多出一行非事件记录，
+ * 读回来报的是 zod 错，而不是「文件被并发写」）。修法两面：`create` 早退查 + 首笔 `wx+` 独占建。
+ */
+describe('EventLog.create 只建新的日志（issue #23）', () => {
+  it('★ 已有健康日志 ⇒ create 抛，且那份日志一个字节都没动', async () => {
+    const file = await tempFile()
+    const 原 = await EventLog.create(file)
+    await 原.append(createdEvent)
+    const 前 = await readFile(file, 'utf8')
+    await expect(EventLog.create(file)).rejects.toThrow(/create 只用于/)
+    expect(await readFile(file, 'utf8'), '被拒的 create 不许留任何痕迹').toBe(前)
+    await expect(loadEvents(file)).resolves.toHaveLength(1)
+  })
+
+  it('★ 并发：检查那一刻路径还空着，但首笔落盘前被抢先建走 ⇒ 报「已存在」，不写第二个版本头', async () => {
+    const file = await tempFile()
+    const 我的 = await EventLog.create(file) // 这一刻路径上确实什么都没有
+    // 另一个 create 抢先在同一路径落了盘（就是 `wx+` 独占建要判的那一下）
+    await appendEvent(file, { sessionId: 's-别的', seq: 1, ts: '2026-09-07T00:00:00.000Z', type: 'session/created' })
+    await expect(我的.append(createdEvent)).rejects.toThrow(/已存在/)
+    const 文本 = await readFile(file, 'utf8')
+    expect(文本.split('\n').filter((l) => l.includes('$daluoFormat'))).toHaveLength(1)
+    await expect(loadEvents(file)).resolves.toHaveLength(1)
+  })
+
+  it('★ 并发：对方已 `wx+` 建出空文件但还没写完版本头 ⇒ 我拒（不许两边各写一次版本头）', async () => {
+    const file = await tempFile()
+    const 我的 = await EventLog.create(file) // 这一刻路径上什么都没有
+    await writeFile(file, '', 'utf8') // 另一个 create 刚刚独占建出来、还没落第一行的那一刻
+    await expect(我的.append(createdEvent)).rejects.toThrow(/0 字节空壳/)
+    expect(await readFile(file, 'utf8'), '被拒的一方不许往空壳里写').toBe('')
+  })
+
+  it('★ 0 字节空壳也拒（它和「另一个 create 刚建、还没写完」在磁盘上分不出来）', async () => {
+    const file = await tempFile()
+    await writeFile(file, '', 'utf8')
+    await expect(EventLog.create(file)).rejects.toThrow(/0 字节空壳/)
+    // 阳性前提：空壳不是死路——restore 照常读它，首次 append 补版本头（否则这条判据等于把人堵死）
+    const log = await EventLog.restore(file)
+    await log.append(createdEvent)
+    await expect(loadEvents(file)).resolves.toHaveLength(1)
+  })
+
+  it('阳性前提：真新建路径照常，第二笔走普通 append（独占建标记已清）', async () => {
+    const file = await tempFile()
+    const log = await EventLog.create(file)
+    await log.append(createdEvent)
+    await log.append({ sessionId: 's1', seq: 2, ts: '2026-09-07T00:00:01.000Z', type: 'message/user', content: '第二笔' })
+    await expect(loadEvents(file)).resolves.toHaveLength(2)
   })
 })
 

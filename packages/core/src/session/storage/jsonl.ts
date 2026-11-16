@@ -3,7 +3,7 @@
  * 三原则①的落盘侧：append-only JSONL 是唯一事件日志。
  * 纯文件读写：事件 ↔ JSONL 文件，不管理 session 目录/不 mkdir/不写批。
  */
-import { appendFile, mkdir, open, readFile } from 'node:fs/promises'
+import { appendFile, mkdir, open, readFile, stat, type FileHandle } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
 import { SessionEvent, SESSION_EVENT_TYPES, type SessionEvent as SessionEventType } from '../event/schema.ts'
@@ -106,17 +106,94 @@ export async function fileIdentity(file: string): Promise<FileIdentity | undefin
  */
 const FILE_MODE = 0o600
 
-export async function openForAppend(file: string) {
+/** `EventLog.create` 撞上已存在的非空日志时的**唯一**一句人话（两处判据共用，免得口径漂）。 */
+function 已存在日志(file: string, size: number): Error {
+  return new Error(
+    `EventLog.create: 日志 "${file}" 已存在（${size} 字节）——create 只用于**新建**；` +
+      `续写已有会话请用 EventLog.restore（create 会把 seq 从 1 重写，把一份健康日志写坏）`,
+  )
+}
+
+/**
+ * `EventLog.create` 撞上**0 字节**空壳时的文案。
+ *
+ * 为什么空壳也拒（不是省事，是必需）：空壳有两种来源——**上次写失败回滚留下的**，和
+ * **另一个 create 刚 `wx+` 建出来、还没把版本头写下去**。这两种在磁盘上**一模一样**，而放行第二种
+ * 的代价是实测到过的：两边都判 `size === 0` ⇒ 各写一次版本头 ⇒ 日志中间多出一行非事件记录，
+ * 读回报「corrupt」而不是「被并发写」。所以 create 只认「路径上什么都没有」这一种新建形态。
+ * （空壳不会因此变成死路：`EventLog.restore` 照常读它，首次 append 会补版本头。）
+ */
+function 空壳冲突(file: string): Error {
+  return new Error(
+    `EventLog.create: 日志 "${file}" 已存在（0 字节空壳：上次写失败留下的，或另一个 create 正在建）` +
+      `——create 只用于**新建**；这份路径请用 EventLog.restore 续写（空壳会在首次 append 时补写版本头），或删掉它再新建`,
+  )
+}
+
+/**
+ * `EventLog.create` 的**早退检查**（issue #23）：路径上已经有任何东西 ⇒ 立刻抛。
+ *
+ * 为什么早退和有 `wx+` 独占建（见 `openForAppend`）**两条都要**：早退管「一路顺风的错用」——
+ * `create` 撞上已有日志时，调用方往往在 `create` 之后就把内存态当空会话用、第一条 seq=1 才炸，
+ * 报错点离原因很远；独占建管**并发**——两个 create 同时过这道检查、同时想建，内核只会让一个赢。
+ */
+export async function assertFreshCreateTarget(file: string): Promise<void> {
+  let size: number
+  try {
+    size = (await stat(file)).size
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw error
+  }
+  throw size > 0 ? 已存在日志(file, size) : 空壳冲突(file)
+}
+
+/**
+ * 以 append 模式打开文件；`新建: true` 时用 **`wx+`（O_CREAT|O_EXCL）独占建**（issue #23）。
+ *
+ * 为什么要独占建：`EventLog.create` 此前不查磁盘 ⇒ 两个 create 并发 append 同一路径时**两个都成功**，
+ * 各自写一次版本头（磁盘上出现非事件行），读回报的是 zod 错而不是「文件被并发写」。
+ * 独占建把「谁是第一个」交给内核判：第二个拿到 `EEXIST`，进而报一条人话。
+ *
+ * `EEXIST` **一律拒**（非空 ⇒ 已有日志；0 字节 ⇒ 不知道是谁的空壳，见 `空壳冲突`）——半吊子的
+ * 「空壳就复用」正是上面那个竞态：实测两轮读数 `1/2` 与 `2/2`（2 个版本头）。
+ */
+export async function openForAppend(file: string, opts: { 新建?: boolean } = {}) {
   // **压缩件不可 append**（`G3-42`）：混排两种编码 ⇒ 读侧必坏。要续跑先解压。
   if (是压缩会话(file)) {
     throw new Error(`会话日志是压缩件（${file}）——不能往压缩文件里追加；先解压：daluo session decompress <文件>`)
   }
+  if (opts.新建 === true) return openExclusively(file)
   try {
     return await open(file, 'a+', FILE_MODE)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     await mkdir(dirname(file), { recursive: true })
     return await open(file, 'a+', FILE_MODE)
+  }
+}
+
+/** `openForAppend({ 新建: true })` 的实现：`wx+` 独占建，父目录缺失补建后重试一次。 */
+async function openExclusively(file: string, 重试 = 0): Promise<FileHandle> {
+  try {
+    return await open(file, 'wx+', FILE_MODE)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (重试 < 2 && code === 'ENOENT') {
+      // 父目录不存在（`restore` 对不存在的文件静默返回空会话，目录可能压根没建过）
+      await mkdir(dirname(file), { recursive: true })
+      return openExclusively(file, 重试 + 1)
+    }
+    if (code !== 'EEXIST') throw error
+    let 大小: number
+    try {
+      大小 = (await stat(file)).size
+    } catch (statError) {
+      // 刚被删掉（另一个进程的清理）：再抢一次，抢不到就如实报错
+      if (重试 < 2 && (statError as NodeJS.ErrnoException).code === 'ENOENT') return openExclusively(file, 重试 + 1)
+      throw statError
+    }
+    throw 大小 > 0 ? 已存在日志(file, 大小) : 空壳冲突(file)
   }
 }
 
@@ -137,7 +214,56 @@ export async function appendEvents(
   expected?: FileIdentity,
 ): Promise<FileIdentity | undefined> {
   if (events.length === 0) return fileIdentity(file) // 空批 no-op（连版本头都不写——没内容就没头）
-  return appendLines(file, events.map((e) => serializeEvent(assertEventSize(e))), expected) // 逐条过体积上限（G3-34）：批内任一条超限 ⇒ 整批 reject、一个字节都不写（不是绕过口）
+  // 逐条过体积上限（G3-34）：批内任一条超限 ⇒ 整批 reject、一个字节都不写（不是绕过口）。
+  // 顺序有意：**先过体积、再整批校验**——超限的夹具常常本身就不是完整事件，
+  // 先跑 schema 会把「这条太大」报成「这条不合契约」（错的归因，判据也会先红在别的断言上）。
+  const lines = events.map((e) => serializeEvent(assertEventSize(e)))
+  await 整批校验(file, events) // issue #24：schema / 批内连续 / 与文件衔接，全部在落盘之前
+  return appendLines(file, lines, expected)
+}
+
+/**
+ * 批量写的**写前校验**（issue #24）：批内任一条不合法 ⇒ 整批拒收，一个字节都不写。
+ *
+ * 为什么单条路径（`EventLog.append`）有校验、批量路径却曾经没有：`appendEvents` 是「成批已知合法」
+ * 的假设成立的快捷通道（fork / 摘要 / 导入），调用方是内部代码 ⇒ 只过了体积上限。但它是**公开的
+ * 落盘入口**（`@daluo/core/internal` 导出，`spec/jsonl-io-discipline.md` 的写面清单里有它）：
+ * 调用方给一批「seq 乱序 / 重复 / 从 3 起」的事件，此前会**原样写进日志**，然后在下次 `restore`
+ * 时才炸——那时代码早就离开了现场，日志已经坏了（要人工修）。
+ *
+ * 三条判据，都只读不写：
+ * ① 每条过 `SessionEvent.safeParse`（与 `EventLog.append` 同一条 zod 单一来源）；
+ * ② 批内 seq 逐条 +1；
+ * ③ 首条 seq === 文件的 `lastSeenSeq + 1`（空/不存在 → 1）。
+ * 判据③用的是**读侧那份** `loadEventsDetailed`：seq 的「真相」只在这里算一次，写侧不另写一套口径
+ * （否则两侧对「首条必须为 1」「torn tail 之后从哪接着写」会各说一套）。
+ */
+async function 整批校验(file: string, events: readonly SessionEventType[]): Promise<void> {
+  events.forEach((event, i) => {
+    const 结果 = SessionEvent.safeParse(event)
+    if (!结果.success) {
+      throw new Error(
+        `appendEvents: 第 ${i + 1} 条事件不合契约（${结果.error.issues.map((issue) => issue.message).join('; ')}）` +
+          `——整批拒收，一个字节都不写`,
+      )
+    }
+    const 前一条 = events[i - 1]
+    if (前一条 !== undefined && event.seq !== 前一条.seq + 1) {
+      throw new Error(
+        `appendEvents: 批内 seq 不连续（第 ${i} 条 seq=${前一条.seq}，第 ${i + 1} 条 seq=${event.seq}）` +
+          `——整批拒收，一个字节都不写`,
+      )
+    }
+  })
+  // 判据③要读文件：空批已在调用方返回，这里 lines 非空。
+  const { lastSeenSeq } = await loadEventsDetailed(file)
+  const 首条 = events[0]!
+  if (首条.seq !== lastSeenSeq + 1) {
+    throw new Error(
+      `appendEvents: 首条 seq=${首条.seq} 与文件 "${file}" 不衔接（已有最大 seq=${lastSeenSeq}，` +
+        `须从 ${lastSeenSeq + 1} 起）——整批拒收，一个字节都不写`,
+    )
+  }
 }
 
 /**
@@ -150,9 +276,11 @@ export async function appendEvent(
    * 防的是「文件被外部删除/替换后继续 append」导致的**内存态与磁盘态分叉**（见 FileIdentity）。
    */
   expected?: FileIdentity,
+  /** `新建: true` ⇒ 这次写必须**独占建**文件（`EventLog.create` 的首次 append，见 openForAppend）。 */
+  opts: { 新建?: boolean } = {},
 ): Promise<FileIdentity> {
   // 非空批保证有返回身份（appendLines 的返回即此）
-  return (await appendLines(file, [serializeEvent(event)], expected))!
+  return (await appendLines(file, [serializeEvent(event)], expected, opts))!
 }
 
 /** 把若干**已序列化**的行一次性追加到文件末尾（单次 write + 单次 fsync；`stat` 也在 try 里 ⇒ open 之后任何失败都会 close）。 */
@@ -160,9 +288,10 @@ async function appendLines(
   file: string,
   lines: readonly string[],
   expected?: FileIdentity,
+  opts: { 新建?: boolean } = {},
 ): Promise<FileIdentity | undefined> {
   if (lines.length === 0) return fileIdentity(file)
-  const handle = await openForAppend(file)
+  const handle = await openForAppend(file, opts)
   let 写前 = -1 // <0 = 还没决定写盘（没写就不回滚）
   let success = false
   try {

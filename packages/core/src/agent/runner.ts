@@ -4,7 +4,7 @@
  */
 import { Scheduler, type StepContext } from '../session/scheduler/scheduler.ts'
 import { EventLog } from '../session/event-log.ts'
-import { claimWriterLock } from '../session/writer-lock.ts'
+import { claimWriterLockOrThrow } from '../session/writer-lock.ts'
 import { closeInterruptedTurn, type CloseInterruptedTurnResult } from '../session/recovery.ts'
 import { ensureSession } from '../session/lifecycle.ts'
 import type { IgnoredEventInfo, TornTailInfo } from '../session/storage/jsonl.ts'
@@ -565,7 +565,7 @@ export class AgentRunner {
    * 为什么锁在**这一层**而不是更里面：递归续跑（queued 回合）复用同一个锁，不重复宣告。
    */
   async run(input: RunInput): Promise<RunOutput> {
-    const release = claimWriterLock(input.logFile)
+    const release = claimWriterLockOrThrow(input.logFile)
     try {
       return await this.runInner(input)
     } finally {

@@ -12,9 +12,16 @@
  * 有活着的写者就**如实拒绝**（而不是写下去把对方撞死）。这是**检测+拒绝**，不是互斥等待——
  * 会话是长事务，等它结束不是「再加一行」该干的事。
  *
+ * **领取是原子的、释放是认主的**（issue #25）：此前 `claimWriterLock` 只是 `writeFileSync`，
+ * 于是它其实是「最后写入者胜」——第二个写者直接覆盖第一个的锁，第一个释放时又无条件 `rmSync`，
+ * 把第二个的锁一起删掉（第三个进程于是看到「没有写者」，锁的语义彻底失效）。
+ * 现在：`open(..., 'wx')` 独占创建；已存在就判活——活着 ⇒ 返回 `ok: false`（带持有者 pid），
+ * 死了 ⇒ 清掉重试一次；锁里带随机 token，**释放只删 token 还是自己的那一份**。
+ *
  * 边界（如实记）：锁是**建议性**的（不阻止绕过的人），且**按 pid 判活**
  * （同机、非跨容器；pid 复用理论上会误判为活着——那也只是多拒绝一次，不会写坏日志）。
  */
+import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { isMemoryLogRef } from './log-ref.ts'
 
@@ -23,26 +30,59 @@ export function writerLockFile(logFile: string): string {
   return `${logFile}.writer`
 }
 
-/** 持有写者锁；释放用返回值（幂等）。 */
-export function claimWriterLock(logFile: string, pid = process.pid): () => void {
+/** 领取结果：`ok: false` 时带**活着的持有者 pid**——调用方翻成可读拒绝，不静默覆盖。 */
+export type WriterClaim = { ok: true; release: () => void } | { ok: false; pid: number }
+
+/**
+ * 领取写者锁（原子）。拿到 ⇒ `ok: true` + 幂等的 `release`；有活着的写者 ⇒ `ok: false` + 它的 pid。
+ *
+ * 落不了盘（权限/只读盘）**不拦住建日志**：锁是保护，不是依赖——真写冲突仍由 `EventLog` 的
+ * 身份校验兜底，而「因为锁坏了所以一条都写不进去」是更坏的失败方向。
+ */
+export function claimWriterLock(logFile: string, pid = process.pid): WriterClaim {
   // 内存会话（spec/embedding-sdk.md）：没有盘、也就没有跨进程写者——锁的意义为零（宣告了也没人能看见）。
-  if (isMemoryLogRef(logFile)) return () => undefined
+  if (isMemoryLogRef(logFile)) return { ok: true, release: () => undefined }
   const file = writerLockFile(logFile)
-  try {
-    writeFileSync(file, JSON.stringify({ pid, startedAt: new Date().toISOString() }), { mode: 0o600 })
-  } catch {
-    // 拿不到锁文件不该拦住建日志（锁是保护，不是依赖：真写冲突仍由 EventLog 的身份校验兜底）
-    return () => undefined
-  }
-  let released = false
-  return () => {
-    if (released) return
-    released = true
+  const token = randomUUID()
+  const 内容 = JSON.stringify({ pid, token, startedAt: new Date().toISOString() })
+  let 拿到 = false
+  for (let 试 = 0; 试 < 2 && !拿到; 试++) {
     try {
-      rmSync(file, { force: true })
-    } catch {
-      /* 已经没了 */
+      writeFileSync(file, 内容, { mode: 0o600, flag: 'wx' }) // 'wx' = O_CREAT|O_EXCL：已存在就 EEXIST，绝不覆盖
+      拿到 = true
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return { ok: true, release: () => undefined }
+      const 持有者 = liveWriterPid(logFile) // 顺手清掉死进程留下的锁
+      if (持有者 !== undefined) return { ok: false, pid: 持有者 }
+      // 走到这里：没有**活着的**持有者。`liveWriterPid` 会删「pid 已死」的锁，但**坏锁**
+      // （读不出 pid——比如上次崩在 `writeFileSync` 中间留下的半截文件）它不删，不删就等于
+      // 这份会话**永远**写不进去（每次 EEXIST，又判不出活人）。所以这里补一刀再重试。
+      // 边界（如实记）：这一 rm 有极小竞态窗口（刚好有人在这一刻建了锁）——锁是**保护**不是依赖，
+      // 真写冲突仍由 `EventLog` 的身份校验兜底；两次都没抢到就如实说「有人在写」，不硬闯。
+      try {
+        rmSync(file, { force: true })
+      } catch {
+        /* 已经没了 */
+      }
     }
+  }
+  if (!拿到) return { ok: false, pid } // 两轮都没抢到（极端竞态）：如实说「有人在写」，不硬闯
+  let released = false
+  return {
+    ok: true,
+    release: () => {
+      if (released) return
+      released = true
+      try {
+        const 现值 = JSON.parse(readFileSync(file, 'utf8')) as { token?: unknown; pid?: unknown }
+        // 认主：token 变了 = 锁已经被别人重新领取（我这份早已不存在），**不删别人的**。
+        // 没有 token 的老锁（本修之前留下的）按 pid 认——与上面「判活」同一口径。
+        const 是我的 = 现值.token === token || (现值.token === undefined && 现值.pid === pid)
+        if (是我的) rmSync(file, { force: true })
+      } catch {
+        /* 已经没了 / 坏锁文件：不删（那不是我写的） */
+      }
+    },
   }
 }
 
@@ -71,11 +111,24 @@ export function liveWriterPid(logFile: string): number | undefined {
     rmSync(file, { force: true }) // 陈旧锁：清掉，别让一次崩溃把会话锁死
     return undefined
   } catch {
-    return undefined // 坏锁文件当没有（宁可不拦，也不让一个坏文件挡住写入）
+    return undefined // 坏锁文件当没有（宁可不拦，也不让一个坏文件挡住写入；把它清掉的是 claimWriterLock）
   }
 }
 
 /** 给「写之前先看锁」的调用方用的可读拒绝文案（CLI 与服务端共用一句，免得两边口径漂）。 */
 export function writerBusyMessage(pid: number): string {
   return `这个会话正被另一个进程写（pid ${pid}，多半是 daluo serve / daluo run 在跑）：等它这一轮结束再写，或去那个界面里操作`
+}
+
+/**
+ * `claimWriterLock` 的**抛错版**：拿不到就抛出 `writerBusyMessage`，拿到就只返回 `release`。
+ *
+ * 为什么还要这一层：会「拒绝」的调用方（`AgentRunner.run` 入口）拿 pid 只是为了拼那句话——
+ * 每处都写一遍 `if (!ok) throw new Error(writerBusyMessage(pid))` 就是把同一条策略抄 N 份。
+ * 只关心 pid 的调用方（CLI 的 `queue add`、服务端的 409）仍用 `liveWriterPid` / `claimWriterLock`。
+ */
+export function claimWriterLockOrThrow(logFile: string, pid = process.pid): () => void {
+  const 领取 = claimWriterLock(logFile, pid)
+  if (!领取.ok) throw new Error(writerBusyMessage(领取.pid))
+  return 领取.release
 }

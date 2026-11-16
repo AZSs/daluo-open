@@ -123,7 +123,9 @@ describe('内存日志守既有不变式（只换存储，不换语义）', () =
 describe('写者锁对内存标签是 no-op', () => {
   it('★ claimWriterLock("memory:s1") 不在盘上落锁，且释放函数可调用', async () => {
     const dir = await tempDir()
-    const release = claimWriterLock(MEMORY_LABEL)
+    const 领取 = claimWriterLock(MEMORY_LABEL)
+    expect(领取.ok).toBe(true)
+    const release = 领取.ok ? 领取.release : () => undefined
     expect(existsSync(writerLockFile(MEMORY_LABEL))).toBe(false)
     expect(existsSync(join(dir, writerLockFile(MEMORY_LABEL)))).toBe(false)
     expect(() => release()).not.toThrow()

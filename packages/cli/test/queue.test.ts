@@ -107,7 +107,9 @@ describe('跨进程写者（spec/session-lifecycle.md 演进）：有人在写�
     const name = await seed(h)
     const file = resolve(resolveResolveTargetSafe(name, h.cwd))
     // 模拟「另一个进程正在写这个会话」（真实现里由 AgentRunner 在 run 期间持锁）
-    const 释放 = claimWriterLock(file, process.pid)
+    const 领取 = claimWriterLock(file, process.pid)
+    if (!领取.ok) throw new Error(`夹具没拿到锁：${String(领取.pid)}`)
+    const 释放 = 领取.release
     try {
       const 前 = await readFile(file, 'utf8')
       const 码 = await h.run(['add', name, '排队一句'])
