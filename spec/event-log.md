@@ -64,6 +64,7 @@ async append(event: SessionEvent): Promise<void>
 - 若已有事件（`events[0]` 存在），`event.sessionId === events[0].sessionId`（同会话内一致，防串 session）。
 - **tool/result 的配对前置拒收**：`event.type === 'tool/result'` 时，`current.toolCalls.get(toolCallId)` 取不到 ⇒ throw「孤儿 result」（fold.ts 对找不到对应 tool-call 会 fail loud，这里前移到 append——O(1) 校验，保证 fold 永不拒已落盘事件）；取到但**已有 `output`** ⇒ throw（2026-11-14，issue #18：同一次调用只能有一条结果，报错里带上已有结果的 seq；覆盖不是本仓的语义，见 `session-event-history.md` 的同日演进节）。
 - **整体串行**（2026-11-14，issue #14）：上面每一步（含中间的 `await`）都排在本日志的**写入队**里跑，「读 `lastSeq` → 校验 → 落盘 → 推进」对同一份日志是原子的。同 seq 的并发 append 只能**一成一败**（后者抛「seq 不单调」）；不同 seq 的两条按提交顺序依次落盘。`nextSeq()` 是**同步快照**、等不了锁：并发取号仍会拿到同一个号，但撞号不再静默写进日志（细节与边界见 `event-log-history.md` 的同日演进节）。
+  - 这条**不能**靠磁盘身份校验兜：`FileIdentity` 防的是**外部**改动（别的写者、删除、替换、截断），对同实例自己的续写恒等（并发时两边都在写入前 stat；串行时 `expected` 已被上一条更新）。没有写入队时，文件会话并发同 seq 会把日志写成 `restore` 拒读的 `seq 非单调`（2026-11-14 实测，见 history 的三形状表）。
 
 通过后（此时 fold 必成功）：
 1. `await appendEvent(this.file, event)`（落盘，fsync）——**先落盘后投影**（禁 result-sourced）。

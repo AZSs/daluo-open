@@ -436,13 +436,16 @@ describe('写入口的并发：同 seq 只成一个（issue #14）', () => {
     expect(log.snapshot().map((e) => e.seq)).toEqual([1])
   })
 
-  it('★ 文件会话：两条同 seq 并发 ⇒ 一成一败，磁盘日志仍可 restore（拒收不留半条）', async () => {
+  it('★ 文件会话：两条同 seq 并发 ⇒ 一成一败，磁盘日志仍可 restore（改前两条都成、磁盘 `[1,2,2]`、restore 抛 corrupt）', async () => {
     const file = await tempFile()
     const log = await EventLog.create(file)
     await log.append(createdEvent)
 
     const 结果 = await Promise.allSettled([log.append(事件(2)), log.append(事件(2))])
     expect(结果.map((r) => r.status)).toEqual(['fulfilled', 'rejected'])
+    // 拒因必须是「seq 不单调」⇒ 挡它的是**本实例的写入闸**，不是磁盘身份校验：后者在并发窗口里
+    // 两边都在任一写入前 stat、一律比中（改前就是这样放行的）。这条断言钉住「不许靠身份校验兜」。
+    expect(String((结果[1] as PromiseRejectedResult).reason)).toMatch(/seq 不单调/)
     const 回放 = await EventLog.restore(file)
     expect(回放.snapshot().map((e) => e.seq)).toEqual([1, 2])
   })
