@@ -113,7 +113,9 @@ export async function runRewindCommand(argv: string[], io: RewindCommandIO): Pro
         io.out(JSON.stringify({ ok: false, reason: listed.reason ?? '影子仓库不存在', dir: listed.dir, snapshots: [] }))
         return EXIT.input
       }
-      io.err(`daluo rewind: 还没有快照（${listed.reason ?? '影子仓库不存在'}）`)
+      // 走到这里是**真故障**（仓库不存在/还没有提交已经被 `listCheckpoints` 归成正常空态）：
+      // 文案不再说「还没有快照」，否则用户会以为「等有快照就好了」（issue #38）
+      io.err(`daluo rewind: 读快照失败（${listed.reason ?? '影子仓库不可用'}）`)
       return EXIT.input
     }
     if (json) {

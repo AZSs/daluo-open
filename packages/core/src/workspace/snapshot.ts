@@ -27,6 +27,7 @@ import { isAbsolute, join, relative, resolve } from 'node:path'
 
 import { resolveSnapshotDir, shadowGitDirOf } from '../session/project-paths.ts'
 import { safeSideChannel } from '../session/storage/side-channel.ts'
+import { canonicalizePath } from '../agent/bash-escape.ts'
 import { byKey } from './keyed-serial.ts'
 import { directoryBytes } from './dir-size.ts'
 
@@ -216,8 +217,39 @@ async function createCheckpointLocked(input: {
   if (repoProblem !== undefined) return { ok: false, reason: repoProblem }
 
   const skipped: { path: string; reason: string }[] = []
+  /**
+   * 路径归一 —— 放在**第一次 git 调用之前**（issue #37）。
+   *
+   * 工具入参可能是绝对路径，也可能是 **symlink 的另一种写法**：macOS 上 `/var/...` 与
+   * `/private/var/...` 是同一处，而 `process.cwd()` 给物理、入参常给逻辑（`mkdtemp` / 用户 prompt）。
+   * 只做字符串 `relative` 会算出 `../../../../var/...`，把**界内**路径当成界外静默剔除 ——
+   * 文件照常被改，`rewind` 里却没有可回退点。
+   *
+   * 为什么不是「先 git 再归一」：`git ls-files -- /abs/path` 对界外路径直接 fatal，
+   * 于是只剩一句 git 原文，连「界外」这条诊断都走不到。「归一后交给 git 的一律是相对路径」，
+   * git 自己把 work-tree 解析到物理路径，两种写法都对得上。
+   */
+  const 原始scope = input.paths === undefined || input.paths.length === 0 ? ['.'] : [...input.paths]
+  let scope = 原始scope
+  if (input.paths !== undefined && input.paths.length > 0) {
+    const 规范cwd = canonicalizePath(cwd) ?? resolve(cwd)
+    const 相对 = (p: string): string | undefined => {
+      const 绝对 = isAbsolute(p) ? p : resolve(cwd, p)
+      const 规范 = canonicalizePath(绝对) ?? 绝对
+      const rel = relative(规范cwd, 规范)
+      return rel === '' || rel.startsWith('..') || isAbsolute(rel) ? undefined : rel
+    }
+    /**
+     * 界外路径**必须出声**（`ok:false`）：这是「用户以为能回退、其实回不去」的静默失败，
+     * 由 `mutation-checkpoint` 的 sideChannelWarn 如实告知。不能靠「把界外也当界内」来消除。
+     */
+    const 界外 = 原始scope.filter((p) => 相对(p) === undefined)
+    if (界外.length > 0) {
+      return { ok: false, reason: `输入路径在工作区之外（不会被打点）：${界外.join(', ')}` }
+    }
+    scope = 原始scope.map((p) => 相对(p)!)
+  }
   // 先看这一批候选文件的大小（`ls-files -o -m` 拿未跟踪 + 已改；`--exclude-standard` 尊重用户 .gitignore）
-  const scope = input.paths === undefined || input.paths.length === 0 ? ['.'] : [...input.paths]
   const listed = await runGit(
     shadowArgs(cwd, env, ['ls-files', '-o', '-m', '-z', '--exclude-standard', '--', ...scope, ':(exclude).daluo']),
     { cwd, ...(env ? { env } : {}) },
@@ -246,15 +278,9 @@ async function createCheckpointLocked(input: {
   if (input.paths !== undefined && input.paths.length > 0) {
     const tracked = await runGit(shadowArgs(cwd, env, ['ls-files', '-z', '--', ...scope]), { cwd, ...(env ? { env } : {}) })
     const 已跟踪 = new Set(tracked.ok ? tracked.stdout.split('\0').filter((p) => p !== '') : [])
-    // 工具输入可能是绝对路径（真机 label 就是绝对路径）：先归一成 workspace 相对再判存在/已跟踪
-    const 相对 = (p: string): string | undefined => {
-      const rel = relative(cwd, isAbsolute(p) ? p : resolve(cwd, p))
-      return rel === '' || rel.startsWith('..') || isAbsolute(rel) ? undefined : rel
-    }
-    范围 = scope.filter((p) => {
-      const rel = 相对(p)
-      return rel !== undefined && (已跟踪.has(rel) || existsSync(join(cwd, rel)))
-    })
+    // 归一路径后「一个都不剩」= 这些路径**还不存在**（`write_file` 新建文件时打点在写之前）：
+    // 没有 before 内容可快照，这是正常的 `unchanged`（界外路径已在上面单独出声，不混进这里）。
+    范围 = scope.filter((rel) => 已跟踪.has(rel) || existsSync(join(cwd, rel)))
     if (范围.length === 0) return { ok: true, unchanged: true, files: 0, ...(skipped.length ? { skipped } : {}) }
   }
   const add = await runGit(shadowArgs(cwd, env, ['add', '-A', '--', ...范围, ...excludes]), { cwd, ...(env ? { env } : {}) })
@@ -307,11 +333,33 @@ export async function snapshotCost(input: { cwd: string; env?: NodeJS.ProcessEnv
   )
   const bytes = await directoryBytes(shadow)
   if (!count.ok) {
-    // 还没有提交（或 git 不可用）：条数记 0，理由如实带出——**不假装**「0 个快照所以没代价」
-    return { ok: false, checkpoints: 0, bytes, reason: count.stderr.trim() || '还没有快照（影子仓库不存在或没有提交）' }
+    // 同 `listCheckpoints`（issue #38）：没有提交 = 正常空态（0 个快照），不是「致命错误」。
+    const 空态 = await 影子仓库空态(cwd, env, shadow)
+    if (空态.empty) return { ok: true, checkpoints: 0, bytes }
+    // 仓库存在、有 HEAD 却读不出 history：这才是真故障，理由如实带出（**不假装**「0 个快照所以没代价」）
+    return { ok: false, checkpoints: 0, bytes, reason: 空态.reason ?? count.stderr.trim() ?? '影子仓库不可用' }
   }
   const checkpoints = Number.parseInt(count.stdout.trim(), 10)
   return { ok: true, checkpoints: Number.isInteger(checkpoints) ? checkpoints : 0, bytes }
+}
+
+/**
+ * 影子仓库当前是不是**正常空态**（不存在 / 存在但还没有首个提交）。
+ *
+ * 探测**不看 git 的文案**（它随 locale 变：中文环境里是「致命错误：不是 Git 仓库」）：
+ * ①目录不存在 ⇒ 从未建过影子仓库（正常）；②目录在但 `rev-parse --git-dir` 失败 ⇒ 真故障；
+ * ③仓库在、`rev-parse --verify HEAD` 失败 ⇒ 还没有提交（正常）。
+ */
+async function 影子仓库空态(
+  cwd: string,
+  env: NodeJS.ProcessEnv | undefined,
+  shadow: string,
+): Promise<{ empty: boolean; reason?: string }> {
+  if (!existsSync(shadow)) return { empty: true }
+  const probe = await runGit([`--git-dir=${shadow}`, 'rev-parse', '--git-dir'], { cwd, ...(env ? { env } : {}) })
+  if (!probe.ok) return { empty: false, reason: probe.stderr.trim() || `影子仓库不可用：${shadow}` }
+  const head = await runGit([`--git-dir=${shadow}`, 'rev-parse', '--verify', '--quiet', 'HEAD'], { cwd, ...(env ? { env } : {}) })
+  return head.ok ? { empty: false, reason: `快照列表读取失败（影子仓库有 HEAD 但 log 失败）：${shadow}` } : { empty: true }
 }
 
 /** 文件字节数（拿不到 = undefined，交给调用方按「不跳过」处理）。 */
@@ -354,7 +402,17 @@ export async function listCheckpoints(input: {
     ]),
     { cwd, ...(env ? { env } : {}) },
   )
-  if (!log.ok) return { ok: false, checkpoints: [], dir, reason: log.stderr.trim() || '无快照或 git 不可用' }
+  if (!log.ok) {
+    /**
+     * **「还没有快照」是正常空态，不是故障**（issue #38）：`git log` 在两种正常情形下都会失败——
+     * 影子仓库还没建（从未产生过快照）、或建了但还没有首个提交。此前直接把 git 的 stderr 原文
+     * （本地化后是「致命错误：…」）当 reason 抛给用户，新用户第一次 `rewind ls` 就以为 rewind 坏了。
+     * 这里显式探测，**不靠文案匹配**（git 输出随 locale 变）。
+     */
+    const 空态 = await 影子仓库空态(cwd, env, dir)
+    if (空态.empty) return { ok: true, checkpoints: [], dir }
+    return { ok: false, checkpoints: [], dir, reason: 空态.reason ?? log.stderr.trim() ?? '无快照或 git 不可用' }
+  }
   const checkpoints: CheckpointInfo[] = []
   for (const line of log.stdout.split('\n')) {
     if (line.trim() === '') continue

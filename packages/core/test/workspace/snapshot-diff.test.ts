@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { createCheckpoint, diffSnapshots } from '../../src/workspace/snapshot.ts'
+import { createCheckpoint, diffSnapshots, restoreCheckpoint } from '../../src/workspace/snapshot.ts'
 
 /**
  * 回合文件改动卡的**服务端统计口径**（`spec/web-turn-changes.md`）：
@@ -161,5 +161,47 @@ describe('createCheckpoint：paths 里有「还不存在」的新文件', () => 
     const second = await createCheckpoint({ cwd, label: 'before: 改 a.txt', paths: ['b.md'] })
     expect(second.ok).toBe(true)
     expect(second.files).toBe(1)
+  })
+})
+
+/**
+ * **symlink 别名**（issue #37）：macOS 的 `/var` → `/private/var` 是同一处的两种写法。
+ * 工具入参常给逻辑路径而 `process.cwd()` 给物理（或反之）——只做字符串 `relative` 会把路径判成
+ * 「界外」并**静默剔除**：文件照常被改，`rewind` 里却没有任何可回退点。
+ *
+ * 判据在任意平台都用**自造 symlink** 造出这组输入（不依赖 `/var` 的巧合），两种写法各验一遍；
+ * 同时验「真界外」仍要出声（不能靠把界外也当成界内来解决）。
+ */
+describe('createCheckpoint：路径经 symlink 别名（issue #37）', () => {
+  it('★ cwd 物理 + path 经别名 / cwd 经别名 + path 物理：两种写法都要真的打点，且都能回退', async () => {
+    const { mkdir, readFile, symlink } = await import('node:fs/promises')
+    const 物理 = await tempRepo()
+    const 别名根 = await tempRepo()
+    const 逻辑 = join(别名根, 'link')
+    await symlink(物理, 逻辑)
+    await mkdir(join(物理, 'sub'), { recursive: true })
+    await writeFile(join(物理, 'sub', 'a.txt'), 'v1')
+
+    // ① cwd 物理 + path 逻辑（issue 真机里的第一种）
+    const a = await createCheckpoint({ cwd: 物理, label: 'alias-a', paths: [join(逻辑, 'sub', 'a.txt')] })
+    expect(a.ok, a.reason).toBe(true)
+    expect(a.checkpoint, '经别名的路径必须真的打点').toBeTruthy()
+    expect(a.files).toBe(1)
+
+    // ② cwd 逻辑 + path 物理
+    await writeFile(join(物理, 'sub', 'a.txt'), 'v2')
+    const b = await createCheckpoint({ cwd: 逻辑, label: 'alias-b', paths: [join(物理, 'sub', 'a.txt')] })
+    expect(b.ok, b.reason).toBe(true)
+    expect(b.checkpoint).toBeTruthy()
+
+    // ③ 真的界外路径：必须 ok:false（不是静默 unchanged）
+    const 外 = await createCheckpoint({ cwd: 物理, label: 'outside', paths: ['/etc/hosts'] })
+    expect(外.ok, '界外路径丢掉会静默失去回退能力，必须出声').toBe(false)
+    expect(外.reason).toContain('工作区之外')
+
+    // ④ 回退到 ① 打的那个点，内容回到 v1（两端写法同一份影子仓库）
+    const back = await restoreCheckpoint({ cwd: 物理, checkpoint: a.checkpoint! })
+    expect(back.ok).toBe(true)
+    expect(await readFile(join(物理, 'sub', 'a.txt'), 'utf8')).toBe('v1')
   })
 })

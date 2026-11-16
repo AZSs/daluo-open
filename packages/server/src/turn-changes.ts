@@ -141,6 +141,15 @@ async function 内部计算(cwd: string, view: ThreadView): Promise<{ ok: boolea
   const lastKey = 回合们.length === 0 ? -1 : 回合们[回合们.length - 1]?.key ?? -1
   const 快照 = await listCheckpoints({ cwd, limit: 1000 })
   if (!快照.ok) return { ok: false, 改动们: [], lastKey, checkpointCount: 0, reason: 快照.reason ?? '没有文件快照（DALUO_SNAPSHOT=off，或快照目录写不进去）' }
+  /**
+   * **一条快照都没有 ⇒ 算不出改动**（不是「0 改动」）：净改动要拿 before 基线去 diff，
+   * 没有基线就没有数字。`listCheckpoints` 把「还没有快照」归成正常空态（issue #38，CLI 那面不报错），
+   * 所以这里必须自己判空——否则会落进下面的「快照里没有会话位置」分支，返回 `ok: true` 加一句
+   * 关于「旧快照/手工打点」的解释，而真实原因是「压根没打过点」。
+   */
+  if (快照.checkpoints.length === 0) {
+    return { ok: false, 改动们: [], lastKey, checkpointCount: 0, reason: '还没有任何快照（这个项目还没打过点：带写工具跑一轮会自动打点）' }
+  }
   const 带seq = 快照.checkpoints.filter((cp) => cp.seq !== undefined).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
   if (带seq.length === 0) return { ok: true, 改动们: [], lastKey, checkpointCount: 0, reason: '快照里没有会话位置（旧快照 / 手工打点），算不出属于哪一轮' }
 

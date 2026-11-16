@@ -42,8 +42,15 @@ function withinByString(base: string, abs: string): boolean {
 /**
  * 对**已存在的部分**取 realpath，再把不存在的尾段接回去。
  * 为什么不能直接 `realpathSync(p)`：write_file 的目标常常还不存在，realpath 会 throw。
+ *
+ * **导出是给 `workspace/snapshot.ts` 用的**（issue #37）：快照判定「路径在不在工作区内」与这里的
+ * 逃逸判定是**同一个问题**（同一套 symlink 别名口径），两处各写一份必然漂移——macOS 的
+ * `/var` → `/private/var` 就是这么漏掉的。
+ *
+ * 名字带 `Path`：`internal.ts` 是 `export *`，而 `repeat-reminder.ts` 已导出一个语义完全不同的
+ * `canonicalize`（参数 key-sort 后 stringify），同名会让整包类型检查报 TS2308。
  */
-function canonicalize(path: string): string | undefined {
+export function canonicalizePath(path: string): string | undefined {
   let head = resolve(path)
   const tail: string[] = []
   for (;;) {
@@ -77,8 +84,8 @@ function canonicalize(path: string): string | undefined {
 export function isWithinDir(dir: string, target: string): boolean {
   const base = resolve(dir)
   const abs = isAbsolute(target) ? resolve(target) : resolve(base, target)
-  const realBase = canonicalize(base)
-  const realAbs = canonicalize(abs)
+  const realBase = canonicalizePath(base)
+  const realAbs = canonicalizePath(abs)
   if (realBase !== undefined && realAbs !== undefined) return withinByString(realBase, realAbs)
   return withinByString(base, abs) // 真身取不到（不存在/权限）⇒ 退回字符串判定
 }
