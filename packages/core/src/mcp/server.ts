@@ -190,51 +190,68 @@ export async function serveMcpStdio(
     // 逐个串起来（前一个无论成败都要接着跑下一个，故 catch 后仍保持 resolved）
     chain = chain.then(fn).catch(() => undefined)
   }
+  /**
+   * 处理**一行**（行内循环与 EOF 后的最后一行走这一条路径）。
+   *
+   * 抽成函数的第二个理由（issue #34/#35）：两条边界洞都出在「循环体只此一份、EOF 后没有对应的一份」——
+   * 末行没有换行时此前直接随进程退出被丢弃；而 `null` 行在 `parsed.method` 上解引用抛 TypeError。
+   */
+  const 处理行 = async (raw: string): Promise<void> => {
+    const line = raw.trim()
+    if (line === '') return
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(line)
+    } catch {
+      // 坏行也入队：保住输出顺序（与合法请求的相对次序可预期），响应不丢
+      enqueue(async () => write(errorOf(undefined, -32700, 'JSON 解析失败')))
+      return
+    }
+    // **合法 JSON 但不是对象**（`null` / `123` / `"str"`）：这里只做「安全取值」，不另开分支——
+    // 交给 `handleMcpMessage` 统一判非对象/缺字段（它已回 -32600），于是 `null` 不再因
+    // `parsed.method` 解引用而抛 TypeError 把整个 stdio 服务挂死（issue #34）。
+    const 是对象 = typeof parsed === 'object' && parsed !== null
+    const method = 是对象 ? (parsed as { method?: unknown }).method : undefined
+    // 通知：不排队（排在一个跑几分钟的任务后面 = 取消形同虚设）
+    if (typeof method === 'string' && method.startsWith('notifications/')) {
+      await handleMcpMessage(opts, parsed, {
+        onCancelled: (requestId, reason) => {
+          const target = inflight.get(requestId)
+          if (target === undefined) return
+          notify('notifications/message', {
+            level: 'info',
+            data: `收到取消请求（${String(reason ?? '未给原因')}），正在中止`,
+          })
+          target.abort(reason)
+        },
+      })
+      return
+    }
+    const id = 是对象 ? (parsed as { id?: unknown }).id : undefined
+    const controller = new AbortController()
+    if (id !== undefined) inflight.set(id, controller)
+    enqueue(async () => {
+      try {
+        const response = await handleMcpMessage(opts, parsed, {
+          ctx: { signal: controller.signal, notify },
+        })
+        if (response !== undefined) write(response)
+      } finally {
+        if (id !== undefined) inflight.delete(id)
+      }
+    })
+  }
   for await (const chunk of input) {
     buffer += String(chunk)
     let idx: number
     while ((idx = buffer.indexOf('\n')) >= 0) {
-      const line = buffer.slice(0, idx).trim()
+      const line = buffer.slice(0, idx)
       buffer = buffer.slice(idx + 1)
-      if (line === '') continue
-      let parsed: unknown
-      try {
-        parsed = JSON.parse(line)
-      } catch {
-        // 坏行也入队：保住输出顺序（与合法请求的相对次序可预期），响应不丢
-        enqueue(async () => write(errorOf(undefined, -32700, 'JSON 解析失败')))
-        continue
-      }
-      const method = (parsed as { method?: unknown }).method
-      // 通知：不排队（排在一个跑几分钟的任务后面 = 取消形同虚设）
-      if (typeof method === 'string' && method.startsWith('notifications/')) {
-        await handleMcpMessage(opts, parsed, {
-          onCancelled: (requestId, reason) => {
-            const target = inflight.get(requestId)
-            if (target === undefined) return
-            notify('notifications/message', {
-              level: 'info',
-              data: `收到取消请求（${String(reason ?? '未给原因')}），正在中止`,
-            })
-            target.abort(reason)
-          },
-        })
-        continue
-      }
-      const id = (parsed as { id?: unknown }).id
-      const controller = new AbortController()
-      if (id !== undefined) inflight.set(id, controller)
-      enqueue(async () => {
-        try {
-          const response = await handleMcpMessage(opts, parsed, {
-            ctx: { signal: controller.signal, notify },
-          })
-          if (response !== undefined) write(response)
-        } finally {
-          if (id !== undefined) inflight.delete(id)
-        }
-      })
+      await 处理行(line)
     }
   }
+  // **EOF 时缓冲区里可能还剩最后一行（没有结尾换行）**：`printf '%s' "$REQ" | daluo mcp`、
+  // 按 EOF 关闭的客户端都会走这一档。它与带换行的行**走同一条处理路径**，不再被静默丢弃（issue #35）。
+  await 处理行(buffer)
   await chain // 输入结束 → 等在飞请求收尾
 }

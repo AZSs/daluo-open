@@ -138,6 +138,13 @@ export function parseClaudeSession(text: string): ParsedExternal {
       tally.add('unparsable-line')
       continue
     }
+    // **合法 JSON 但不是对象**（`null` / `123` / `"str"`）：`JSON.parse` 成功不代表能当对象取字段。
+    // 此前 `null` 在 `o['sessionId']` 上解引用 ⇒ 裸 TypeError（issue #31）；数组行本来就走
+    // `unknown-entry`，口径一致。
+    if (typeof o !== 'object' || o === null || Array.isArray(o)) {
+      tally.add('unknown-entry')
+      continue
+    }
     if (typeof o['sessionId'] === 'string' && sourceSessionId === undefined) sourceSessionId = o['sessionId']
     const type = o['type']
     if (type !== 'user' && type !== 'assistant') { tally.add(typeof type === 'string' ? type : 'unknown-entry'); continue }
@@ -209,6 +216,11 @@ export function parseCodexSession(text: string): ParsedExternal {
       o = JSON.parse(line) as Record<string, unknown>
     } catch {
       tally.add('unparsable-line')
+      continue
+    }
+    // 同 Claude 分支（issue #31）：`null` / 标量行取字段即裸 TypeError，按 `unknown-entry` 记账跳过。
+    if (typeof o !== 'object' || o === null || Array.isArray(o)) {
+      tally.add('unknown-entry')
       continue
     }
     const type = o['type']

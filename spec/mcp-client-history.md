@@ -358,3 +358,17 @@ CUA 适配器从 `packages/core/src/computer-use/` 拆出为独立能力包 `@da
 - core 的 `internal.ts` 显具名补两个运行时件（`原子写文件`/`串行写`、`describeBlocks`/
   `McpContentBlock`）——能力包经 `@daluo/core/internal` 引用；`McpContentBlock` 用显名
   遮蔽 `mcp/client.ts` 的星号再导出，避免二义名。
+
+## 演进：服务端吐合法 JSON 标量行不再崩命令（2026-11-16，issue #36）
+
+`handleLine` 把 `JSON.parse` 的结果直接当对象取 `msg.id`。第三方 MCP server 只要吐一行
+**合法 JSON `null`**（`123` / `"str"` 同理），客户端就在 `msg.id` 上解引用抛未捕获 `TypeError`—
+`onData` 没有 try/catch，异常从 socket data 事件冒到进程顶层，**整条 `daluo tools` / `daluo run` 崩**，
+既不是结构化工具错误，也没走到 `failAll`。同文件对「坏行」早有处置（记一条 `[坏行]` 后继续），
+缺的只是「合法 JSON 但不是对象」这一种。
+
+- 修法：判非对象（`typeof msg !== 'object' || msg === null`）⇒ 记 `[坏行]` 并丢弃这一行；
+  与「坏 JSON」同一条通道，不新开分支。
+- 判据：`core/test/mcp/protocol-boundaries.test.ts` 的「server 吐 null / 123 / "str" 后客户端不崩，
+  `tools/list` 仍正常」（12 条判据里的 1 条）。
+- 这与 #34（daluo 作为 MCP **server** 被 null 行打死）是同一类协议边界洞的两个方向，两处同修。

@@ -75,3 +75,7 @@ core 公开面 4 个 LSP 符号（`LspServerConfig`/`parseLspServersEnv`/`create
 改从 `@daluo/lsp` 拿引擎件、从 core plugin 面拿接线件；产品装配判据（lsp-assembly.test 五条）钉
 「配了挂/没配不挂/坏 env warn/探测兜底/探测开关」——搬家后**多验了一层**：MCP 暴露面与 agent 面
 同源（这是第 2-6 刀「一处接线」纪律的实证收益：搬家逼出 MCP 漏装 LSP 的存量缺口并当场修掉）。
+
+## 演进：正文为合法 JSON 标量的帧不再崩整个 run（2026-11-16，issue #39）
+
+> 这一节已迁出（2026-11）：正文见 `c3-lsp-history.md`（同名小节）。

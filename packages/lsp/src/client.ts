@@ -346,7 +346,13 @@ export class LspStdioClient {
       if (this.buf.length < start + len) return // 等完整正文（按**字节**判）
       const body = this.buf.subarray(start, start + len).toString('utf8')
       this.buf = this.buf.subarray(start + len)
-      this.handleBody(body)
+      // **单帧异常只丢这一帧**（issue #39）：`handleBody` 在 socket data 事件里跑，异常一旦冒出去
+      // 就是未捕获 TypeError + 整个 `daluo run` 崩（语言服务器是**外部代码**，协议层不能假设它守规矩）。
+      try {
+        this.handleBody(body)
+      } catch (error) {
+        this.log(`[坏消息] 处理失败（已忽略这一帧）：${error instanceof Error ? error.message : String(error)}`)
+      }
     }
   }
 
@@ -356,6 +362,13 @@ export class LspStdioClient {
       msg = JSON.parse(body) as JsonRpcMsg
     } catch {
       this.log('[坏消息] 非 JSON')
+      return
+    }
+    // **合法 JSON 但不是对象**（`null` / `123` / `"str"`）：`null` 也是合法 JSON-RPC 载荷的误发形态，
+    // 此前 `msg.id` 在 `null` 上解引用 ⇒ TypeError 崩进程（issue #39）。数组仍是对象，按既有逻辑走
+    //（`msg.id` 为 undefined ⇒ 当成通知，无副作用）。
+    if (typeof msg !== 'object' || msg === null) {
+      this.log(`[坏消息] 不是 JSON 对象：${body}`)
       return
     }
     if (msg.id !== undefined) {

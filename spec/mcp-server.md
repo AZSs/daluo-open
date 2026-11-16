@@ -66,3 +66,7 @@ daluo 一直是 MCP **client**（消费别人的 MCP server，`spec/mcp-client.m
 - **HTTP/SSE 传输**：v1 只做 stdio（编辑器嵌入的主形态）。
 - **鉴权**：stdio 由宿主进程边界隔离，不做额外鉴权；HTTP 传输时再说。
 - **`run_agent` 的 `--resume` 同源语义**：当前续跑靠显式传 `session_file`（客户端自己记），不做服务端会话列表/自动恢复——那要 server 侧持有会话注册表，等有真实需求再定。
+
+## 演进：stdin 里的合法 JSON 标量 + 末行无换行（2026-11-16，issue #34 / #35）
+
+> 这一节已迁出（2026-11）：正文见 `mcp-server-history.md`（同名小节）。

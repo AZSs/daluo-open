@@ -293,3 +293,19 @@ waiter 继续等；**推送没带版本**（老/简易 server）⇒ 不按版本
   （对应本仓的 `DALUO_LSP_SERVERS` + 探测表，那本来就是数据不是代码）。
 - **opencode 警示**：LSP client 维护成本高（server 兼容坑多），它 2026-07 整包删除。拆成能力包后
   不配 env 零成本——不想要这个能力的载体不背它（留内核则每个载体都背着）。
+
+## 演进：正文为合法 JSON 标量的帧不再崩整个 run（2026-11-16，issue #39）
+
+`handleBody` 把 `JSON.parse` 的结果直接当对象取 `msg.id`。语言服务器发一个**合法 LSP 帧、正文是
+JSON `null`**（`123` / `"str"` 同理）时，客户端在 `msg.id` 上解引用抛未捕获 `TypeError` ⇒ 整个
+`daluo run` exit 1（无 stdout、会话未落 assistant）。语言服务器是**外部代码**，tsls / rust-analyzer
+都属可触发面；同文件对「坏 JSON」已有处置（`[坏消息] 非 JSON` 后忽略继续）。
+
+两处修法各管一件事：
+- **判非对象** ⇒ 记 `[坏消息] 不是 JSON 对象` 并丢这一帧（`null` / 标量）；
+- **单帧异常只丢这一帧**（`handleBody` 外层 try/catch）⇒ 合法对象但内层抛错时（如
+  `params: null` 的诊断通知）也不冒到 socket data 事件的调用者。
+- 判据：`lsp/test/protocol-boundaries.test.ts`——恶意 server 在 `initialize` 应答前发三帧标量
+  与一帧 `params: null`，断言 ①握手成功且后续请求兑现 ②日志里「不是 JSON 对象」恰好 3 条
+  ③日志里有「处理失败（已忽略这一帧）」。**只断言「没崩」会假绿**：`try/catch` 单独在场时异常被兜住，
+  那三帧不是被**判非对象**而是靠抛错兜的。两条变异各自验过（删 guard ⇒ ②红；删 try/catch ⇒ ③红 + uncaught）。

@@ -95,3 +95,7 @@ daluo session import <源文件> [--from claude|codex] [--into <目标会话>]
 （`event_msg×2397`、`reasoning×700`、`token_usage_record×700`、`message/developer×7` …）；
 一份 Claude Code 会话 ⇒ 映射 **603** 条 / 跳过 **1262** 条（`attachment×566`、`thinking×255`、`ai-title×88` …），
 导入产物 1.0 MB、折出的请求 `{user:24, assistant:311, tool:268}` ⇒ **真样本上也是「能读、能续跑」的会话**。
+
+## 演进：源里的合法 JSON null 行按 `unknown-entry` 记账（2026-11-16，issue #31）
+
+> 这一节已迁出（2026-11）：正文见 `external-import-history.md`（同名小节）。
