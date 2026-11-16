@@ -30,15 +30,16 @@
 ### 1. 常量与工具声明
 
 ```ts
-export const DEFAULT_MAX_RESULT_SIZE_CHARS = 50_000   // 单结果限额（A 级，对齐上游 min(声明,50k)）
+export const DEFAULT_MAX_RESULT_SIZE_CHARS = 50_000   // 全局上限缺省值（A 级，min(声明, 本值)）
+export const RESULT_LIMIT_ENV = 'DALUO_TOOL_RESULT_MAX_CHARS'  // 全局上限旋钮（issue #42）
 export const MAX_BATCH_RESULTS_CHARS = 200_000         // 每批（一轮 dispatch 的并行结果）聚合限额（B 级）
 export const PREVIEW_CHARS = 2_000                      // stub 预览字符（对齐上游 2KB）
 export const RESULT_ELIDE_TAIL_CHARS = 300              // 内联省略尾注长度上限
 ```
 
 - `Tool` 接口加可选 **`maxResultSizeChars?: number`**：
-  - 缺省 → 生效限额 = `DEFAULT_MAX_RESULT_SIZE_CHARS`。
-  - 声明更小（如 grep 20_000，上游 Grep 小预算）→ 生效 = `min(声明, DEFAULT)`（上游 `min(声明,全局)`）。
+  - 缺省 → 生效限额 = 全局上限（缺省 `50_000`，可被 `DALUO_TOOL_RESULT_MAX_CHARS` 调小；见文末演进节）。
+  - 声明更小（如 grep 20_000，上游 Grep 小预算）→ 生效 = `min(声明, 全局上限)`（上游 `min(声明,全局)`）。
   - **`Infinity` = 该工具绝不走持久化预算**（只 read——内容即代码本体，落盘再让模型 Read 会「读→落盘→再读」成环；read 由自身语义护栏限尺寸，见下）。
   - 该字段是**执行旋钮，不喂 LLM**（不进 `parameters` schema、不进 description）。
 
@@ -189,5 +190,9 @@ Preview (head+tail of 2.0 KB chars; the middle is omitted):
 > 这一节已迁出（2026-11）：正文见 `result-budget-history.md`（同名小节）。
 
 ## 演进（2026-10-31）：中段截断按 **Unicode 码点**边界（P2 小加固，上游 kimi `eb1205c40`）
+
+> 这一节已迁出（2026-11）：正文见 `result-budget-history.md`（同名小节）。
+
+## 演进（2026-11-16，issue #42）：单结果预算的全局上限可配
 
 > 这一节已迁出（2026-11）：正文见 `result-budget-history.md`（同名小节）。
