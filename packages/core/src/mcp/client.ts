@@ -262,7 +262,13 @@ export class McpStdioClient implements McpRpcClient {
       const line = this.buf.slice(0, idx).trim()
       this.buf = this.buf.slice(idx + 1)
       if (!line) continue
-      this.handleLine(line)
+      // **单行异常只丢这一行**（issue #36）：`handleLine` 里任何解析/配对异常都不能从 socket data
+      // 事件冒到进程顶层——那会让整条 `daluo run` / `daluo tools` 崩掉，而不是回一个结构化错误。
+      try {
+        this.handleLine(line)
+      } catch (error) {
+        this.log(`[坏行] 处理失败（已忽略）：${error instanceof Error ? error.message : String(error)}`)
+      }
     }
   }
 
@@ -272,6 +278,12 @@ export class McpStdioClient implements McpRpcClient {
       msg = JSON.parse(line) as JsonRpcMessage
     } catch {
       this.log(`[坏行] ${line}`)
+      return
+    }
+    // **合法 JSON 但不是对象**（`null` / `123` / `"str"`）：server 是别人写的代码，协议层不能假设
+    // 它永远发对象。此前 `msg.id` 在 `null` 上解引用 ⇒ 未捕获 TypeError，整条命令崩（issue #36）。
+    if (typeof msg !== 'object' || msg === null) {
+      this.log(`[坏行] 不是 JSON 对象：${line}`)
       return
     }
     // 无 id = 通知/事件 → 忽略（v1 不做 server→client 请求）
