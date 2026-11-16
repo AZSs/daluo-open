@@ -745,3 +745,42 @@ Linux 走 `/etc/.../managed-settings.json`，外加远端来源与 drop-in 目�
 正是它现役的两类之一）。
 
 `G6-36`（组织级 deny 不可被用户 `Allow always` 覆盖）与 `G6-75` 同源，本次复核**不改变**它的裁定。
+
+## 演进：相对路径绕过确认闸 + bash 白名单读跨根凭据（2026-11-16，issue #29 / #30）
+
+两条都是**同一个主题**的两个出口：判据看的是「入参形状」，而真实攻击面是「实际会落到哪个文件」。
+
+### #29 相对路径不许绕过确认闸
+
+`pathToolAutoApprove(profile, false)` 那一段的判定链里，相对路径**先早退**了：
+`if (path 是相对) return { kind:'allow', input: {…path: resolve(基点, path)} }`——重写对了，早退错了。
+于是一条 `write_file {path: "inside.txt"}` 在 read-only 档位下**跳过了整个确认闸**
+（档位判定根本没跑），而同一件事用绝对路径写就会 ask。判据用的是同一份入参（只差相对/绝对），
+所以这不是「实现风格问题」，是闸上有个洞。
+
+**修法**：相对路径**只重写、不早退**——重写成绝对之后继续走原有判定链（plan 的 readOnly 沙箱合并、
+`readOnly !== false` 的 ask、`pathToolAutoApprove` 的自动放行）。`走线` 这个名字是为了让「被改写后的入参」
+显式流到下游（沙箱合并与响应里的 input 必须同一份）。
+
+判据：`policy.test.ts`「相对路径不许绕过确认闸」——read-only/workspace × write_file/edit 的相对路径必须
+ask（**配绝对路径阳性对照**，否则「整段判定被删掉 ⇒ 全都 ask」也绿）、multiedit ask、danger-full 对照 allow
+且 `inputOf(out).path` 被重写成 `resolve(cwd,'inside.txt')`。变异（去掉重写 / 恢复早退）各真红 4 条。
+
+### #30 bash 只读白名单不许读跨根凭据
+
+`bash` 的只读白名单只看**命令是否干净**（`cat` / `head` / `grep`），完全不看**参数指向哪**。于是
+`cat /home/user/.ssh/id_rsa` 在 read-only 档位下直接 allow——`read_file` 那条路径对凭据类路径是 deny
+（`凭据类路径` 短名单，跨根读也拒），而 bash 绕过去了一个字节都不少。
+
+**修法**：`bash凭据路径` 复用 `扫描命令` 的 argv（含 `层`/`内层`：包装链与 `bash -c` / `xargs` / `find -exec`
+递归进去），逐个 token 归一（`~` 展开、相对路径按 cwd 解析），命中 `凭据类路径` 且**落在可及根之外**
+（`config.cwd` ∪ `readOnlyRoots`）⇒ deny。plan 分支与普通 bash 分支**同一个判定**（plan 的只读护栏
+管写不管读，凭据 deny 必须在沙箱放行之前）。
+
+判据：`policy.test.ts`「bash 只读白名单不许读跨根凭据」——两种档位 × `cat`/`head -c 100`/`grep` 三条必须
+deny 且 reason 含「凭据类文件」；字面 `cat ~/.ssh/id_rsa` deny；`setSandboxProbe(() => true)` 下
+**plan 模式仍 deny**；阳性对照：cwd 内普通文件与界内 `.env` allow。
+
+**如实登记的既有边界**（这一刀没动它）：read-only 下**跨根的普通文件**用 `cat` 读仍然是 **allow**——
+bash 白名单不判参数路径范围。要不要收这一档是产品决定（收了会让「读兄弟仓的 README」也要审批）；
+本刀只收凭据那一类。判据里那条阳性对照就是这条边界的钉子——**改它就会红，提醒这是一次策略变更**。

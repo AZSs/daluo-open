@@ -5,6 +5,7 @@
  * 只读安全命令才自动放行，否则降级 ask。判别读工具元数据（shell/pathScoped/readOnly），非按名 if。
  */
 import { resolve, isAbsolute, join, sep, dirname } from 'node:path'
+import { homedir } from 'node:os'
 import type { ToolPreExecution, PreExecuteOutcome } from '../hooks/decision-points.ts'
 import { hasActiveSandbox, sandboxAvailability } from './tools/sandbox.ts'
 import { matchBashRules, tokenizeCommand, type BashRule } from './bash-rules.ts'
@@ -258,6 +259,51 @@ function 升一档(档: RiskLevel): RiskLevel {
 const 凭据类路径 =
   /(^|\/)(\.ssh|\.aws|\.gnupg2?|\.docker|\.kube|\.config\/gcloud)(\/|$)|(^|\/)(\.env(\.[^/]*)?|\.netrc|\.npmrc|\.pgpass|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|credentials(\.[^/]*)?|\.?secrets?(\.[^/]*)?)(\/|$)|[^/]*\.(pem|key|p12|pfx|keystore)$/iu
 
+/** 静态展开 `~` / `~/x`（argv 里的路径没经过 shell，`~` 还是字面量）。 */
+function 展开家目录(token: string): string | undefined {
+  if (token === '~') return homedir()
+  if (token.startsWith('~/')) return join(homedir(), token.slice(2))
+  return undefined
+}
+
+/**
+ * bash 参数里的**凭据类路径**（issue #30）：命中短名单**且跨出可及根** ⇒ 返回该绝对路径，调用方 deny。
+ *
+ * **为什么必须接在 bash 这扇门上**：`read_file` 早就有一道（跨根读凭据 direct deny），而 `bash` 的
+ * 只读白名单（`cat`/`head`/`grep`…）在档位 gate 里**更早**就 `return true` 了 —— 同一份策略、两条路径
+ * 两种结果：`bash cat <HOME>/.ssh/id_rsa` 把私钥原文直接送进模型上下文，`read_file` 同一路径却被拒。
+ *
+ * **两个边界都按路径工具的口径，不另立一套**：
+ * - **界内不拦**：项目自己的 `.env` / `*.key` 是正常开发对象（`read_file` 也读得到）；拦它只会让两扇门
+ *   不对称，而这种不对称正是本缺陷的成因。
+ * - **不看程序名**：这条命令既然会被自动放行，argv 里的路径就都过同一道判定 —— 按 `cat/head/grep`
+ *   列白名单会漏掉用户追加的只读程序（`jq`/`bat`/`fd`）与 `sed -n`/`awk` 这类同样能输出内容的写法。
+ *   非白名单程序本来就落在低档 ask（人看得见），不依赖这一道。
+ *
+ * 通配符 / 变量写法（`<HOME>/<任意层>/.ssh/id_rsa`、`$HOME/...`）在更前面就被逃逸门判成 ambiguous ⇒ ask，
+ * 走到这里的是**静态可判**的路径。
+ */
+function bash凭据路径(段s: readonly 命令段[], config: PolicyConfig, 基点: string): string | undefined {
+  const 可及根 = [config.cwd, ...(config.readOnlyRoots ?? [])]
+  const 走 = (列表: readonly 命令段[]): string | undefined => {
+    for (const s of 列表) {
+      for (const 层 of s.层) {
+        for (const token of 层) {
+          if (token === '' || token.startsWith('-')) continue
+          const 绝对 = 展开家目录(token) ?? (isAbsolute(token) ? token : resolve(基点, token))
+          if (!凭据类路径.test(绝对)) continue
+          if (可及根.some((根) => isWithinDir(根, 绝对))) continue
+          return 绝对
+        }
+      }
+      const 内 = 走(s.内层)
+      if (内 !== undefined) return 内
+    }
+    return undefined
+  }
+  return 走(段s)
+}
+
 /**
  * 逐段 / 逐层 / 递归地匹配规则（`spec/policy.md` 演进节「S-04」）。
  *
@@ -439,6 +485,15 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         if (escape.kind === 'ambiguous') {
           return 问(`plan 模式只读：bash 命令「${command}」的目录目标无法静态判定，需确认（${escape.detail}）`, bashInput(input, config, 基点), { 可会话记忆: false, 风险档: 'high', 受沙箱保护: true })
         }
+        /**
+         * 凭据短名单（issue #30）：**先于下面那条「有沙箱就连任意命令都放行」**——OS 沙箱管**写**，
+         * 读它不管；`cat <HOME>/.ssh/id_rsa` 在沙箱里照样把私钥交出去。所以这一道必须在沙箱放行之前。
+         */
+        const 段s = 扫描命令(command)
+        const 泄露 = bash凭据路径(段s, config, 基点)
+        if (泄露 !== undefined) {
+          return { kind: 'deny', reason: `plan 模式只读：bash 命令读凭据类文件 ${泄露}（跨出可及根，且命中敏感短名单——需要凭证请走环境变量）` }
+        }
         // ③ 有 OS 沙箱后端 → **放行任意命令**，但把沙箱切**只读档**（写被 OS 拒、读照跑）。
         //    见 spec/sandbox.md 演进节 + spec/plan-mode.md 演进节：把「plan 期间不许写」交给 OS 强制，
         //    而不是命令字符串判定（原白名单实测误伤 4–6 次/run；六家也无一用命令级只读白名单）。
@@ -451,9 +506,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
           }
         }
         // ④ 无后端平台（win32，空链）→ 回退现状严格判据（记档为缺口：无 OS 强制可用）
-        const tokens = tokenizeCommand(command)
-        const program = tokens.ok ? tokens.tokens[0] : undefined
-        if (program !== undefined && 只读集.has(program)) {
+        if (段s[0]?.program !== undefined && 只读集.has(段s[0].program)) {
           return { kind: 'allow', input: bashInput(input, config, 基点) }
         }
         return 问(`plan 模式只读：bash 命令「${command}」非只读安全命令，需确认`, bashInput(input, config, 基点), { 可会话记忆: false, 风险档: 'medium', 受沙箱保护: true })
@@ -481,10 +534,22 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       if (escape.kind === 'ambiguous') {
         return 问(`bash 命令「${command}」的目录目标无法静态判定，需确认（${escape.detail}）${bareRunCaveat(config)}`, bashInput(input, config, 基点), { 可会话记忆: true, 风险档: 'high', 受沙箱保护: true })
       }
+      /**
+       * 凭据短名单（issue #30）：放在规则 DSL 与档位 gate **之前** = `bash cat <HOME>/.ssh/id_rsa`
+       * 无论命中哪条 allow 规则、也无论档位多宽，都不放行。
+       *
+       * 为什么是 **deny 而不是 ask**：跨根读凭据是绝不该发生的事（agent 要凭证走 env），
+       * 而确认条在这种场景里只会被答「是」——问一句等于把它变成一次点击就能过。
+       * 这与路径工具③（凭据类短名单跨根读也 deny）是同一条口径，两扇门现在一致。
+       */
+      const 段s = 扫描命令(command)
+      const 泄露 = bash凭据路径(段s, config, 基点)
+      if (泄露 !== undefined) {
+        return { kind: 'deny', reason: `bash 命令读凭据类文件 ${泄露}（跨出工作区且命中敏感短名单——需要凭证请走环境变量）` }
+      }
       // 规则 DSL（token 前缀 first-match；**逐段 / 逐层 / 递归**——S-04：包装、复合、内层三种写法
       // 此前都因「program 取 tokens[0]」或「分词歧义即不命中」而绕过，见 spec/policy.md 演进节）。
       // 默认危险规则兜底恒生效（deny 优先于自定义 DSL）：DEFAULT_FORBIDDEN_RULES 在前、自定义 bashRules 追加在后。
-      const 段s = 扫描命令(command)
       const rules = [...DEFAULT_FORBIDDEN_RULES, ...(config.bashRules ?? [])]
       const 命中 = 匹配规则段(rules, 段s)
       if (命中 !== undefined) {
@@ -639,18 +704,20 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
           }
         }
       }
-      // 相对路径重写为 cwd 内绝对（仅单 path 工具；multiedit 多文件要求绝对路径，不重写）
+      /**
+       * 相对路径重写为基点内的绝对（仅单 path 工具；multiedit 多文件要求绝对路径，不重写）。
+       *
+       * **只重写、不早退**（issue #29）：此前这里是 `return { kind: 'allow', input: 重写后 }`，
+       * 发生在下面那道「副作用文件写降 ask」的闸**之前** —— 于是 `read-only` / `workspace` 档下
+       * `write_file {path:"inside.txt"}`（相对）直接落盘，同一操作换成绝对路径才会 ask。
+       * 同一策略两条路径两种结果，实际效果是**档位失效**（无 TTY/CI 时本应 fail-safe 拒的写被静默放行）。
+       * 现在重写结果只落到 `走线`，闸对两种写法一视同仁。
+       */
       const singlePath = typeof input.path === 'string' ? input.path : ''
-      if (singlePath && !isAbsolute(singlePath)) {
-        return {
-          kind: 'allow',
-          input: {
-            ...input,
-            path: resolve(基点, singlePath),
-            ...(exec.meta?.readOnly === true ? readOnlySandboxInput(config, 基点) : {}),
-          },
-        }
-      }
+      let 走线: Record<string, unknown> =
+        singlePath !== '' && !isAbsolute(singlePath) ? { ...input, path: resolve(基点, singlePath) } : input
+      // 只读路径工具放行时注入 cwd + ro 沙箱（grep/glob 消费）；写工具 input 不动
+      if (exec.meta?.readOnly === true) 走线 = { ...走线, ...readOnlySandboxInput(config, 基点) }
       /**
        * **改动说明**（`G2-12`，spec/edit-tool.md 演进节）：模型可以给一句话「这次改什么 / 为什么」——
        * 它唯一的作用就是**进权限确认的文案**（用户手上只有路径与工具名时，看不出自己在批什么）。
@@ -668,11 +735,10 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       // workspace/read-only profile 下有副作用路径工具（write/edit/multiedit）降 ask；只读（read_file/lsp）自动
       if (exec.meta?.readOnly === false) {
         if (!pathToolAutoApprove(getProfile(), false)) {
-          return 问(`${exec.toolName} 需用户确认（profile=${getProfile()} 文件写无沙箱保护）${说明段}`, input, { 可会话记忆: true, 风险档: 'medium' })
+          return 问(`${exec.toolName} 需用户确认（profile=${getProfile()} 文件写无沙箱保护）${说明段}`, 走线, { 可会话记忆: true, 风险档: 'medium' })
         }
       }
-      // 只读路径工具放行时注入 cwd + ro 沙箱（grep/glob 消费）；写工具 input 不动
-      return { kind: 'allow', input: exec.meta?.readOnly === true ? { ...input, ...readOnlySandboxInput(config, 基点) } : input }
+      return { kind: 'allow', input: 走线 }
     }
 
     return { kind: 'allow', input: exec.input } // 非路径工具放行
