@@ -36,8 +36,13 @@ function 已落结果seq(events: readonly SessionEventType[], toolCallId: string
  *
  * 为什么必须有：`append` 的检查是「读 `lastSeq` → 比 → 落盘 → 推进 `lastSeq`」，中间有 `await`。
  * 两个并发 append 都在 `await` 之前读到同一个 `lastSeq` ⇒ 两边都通过 `seq === lastSeq+1`
- * ⇒ 同一份日志里出现两条相同 seq（内存会话实测 `[1, 1]`）。文件会话此前**碰巧**被
- * `appendEvent` 的身份校验挡住，但那是「误报外部改动」的下游副作用，不是这里的不变量。
+ * ⇒ 同一份日志里出现两条相同 seq。
+ *
+ * **文件会话也没有兜底**（改前实测，别信「身份校验会挡住」）：`appendEvent` 的磁盘身份校验比的是
+ * 自己 `open` 之后 `stat` 到的 size，而两个并发写者都在**任一写入落盘之前** stat ⇒ 两边都比中。
+ * 于是一份正常文件会话（identity 已设）并发同 seq 两条 append ⇒ 两条都成功、磁盘成 `[1,2,2]`、
+ * 下次 `restore` 直接抛「corrupt session log … seq 非单调」——日志被写坏、会话打不开。这是本条
+ * 闸真正挡下的后果，不是「内存会话的小毛病」。
  *
  * 为什么放**模块级 WeakMap** 而不是实例字段或私有方法：`extension-surface.test.ts` 的结构闸钉着
  * `EventLog.prototype` 的成员恰好是 `{append, nextSeq, snapshot, state}`（TS 的 `private` 仍上原型）。
