@@ -21,6 +21,7 @@ import {
 } from '@daluo/server'
 import { 压缩设置读数, type 压缩设置来源 } from './compact-settings.ts'
 import { loadDotEnv, parseProfileEnv } from './cli-shared.ts'
+import { 未识别旋钮出声 } from './knob-notice.ts'
 import { resolveLlmEnv } from './user-config.ts'
 import { cliVersion } from './version.ts'
 
@@ -286,6 +287,9 @@ export async function runServeCommand(input: ServeCommandInput): Promise<void> {
   // 项目级写了但不许生效的键要**说出来**（不给一句「你以为设上了、其实没生效」）——与 TUI 起手告警同一条纪律
   const 压缩忽略 = 项目级忽略提示(压缩设置.被忽略)
   if (压缩忽略 !== undefined) process.stderr.write(`daluo serve: ${压缩忽略}\n`)
+  // 未识别的 `DALUO_*`（issue #45）：**读 merged 而不是 process.env** —— 与上面那些旋钮同一条取值链，
+  // `.env` 里写错的名字同样要报（托管平台没有 env 传参入口，`.env` 是唯一落点）。
+  未识别旋钮出声((line) => process.stderr.write(`daluo serve: ${line}\n`), merged)
   const compact = serveCompactBudget(merged, { cwd: input.workspaceRoot })
   // 技能根（`R15`）：与 run/chat/tui 同一个 env、同一份解析（`skillRootsFromEnv` 只认绝对路径）。
   // 读 `merged` 而不是 `process.env`：托管平台没有 env 传参入口，`.env` 是唯一能声明的落点。

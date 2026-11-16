@@ -21,6 +21,7 @@ import {
   type CloseInterruptedTurnResult, type FileStamp,
 } from '@daluo/core/internal'
 import { setupSession, createConfirmChannel, charsPerTokenOf, makeNewSessionLogFile, sessionIndexFileOf, sessionsDirOf } from '../cli-shared.ts'
+import { 未识别旋钮提示 } from '../knob-notice.ts'
 import { activeProvider, configFilePath, loadUserConfig, resolveLlmEnv, userConfigDir } from '../user-config.ts'
 import { parseCliArgs, resolveResumeTarget } from '../args.ts'
 import { InterruptController } from '../interrupt.ts'
@@ -721,17 +722,19 @@ export async function tuiChat(argv: string[]): Promise<void> {
   const { unmount } = render(
     createTuiApp({
       meta: { model: 会话选择, plan: s.planMode, compact: s.compact, version: cliVersion() },
-      // 起手要说出口的话（三条，判据都是「**你写的东西没生效**」）：
+      // 起手要说出口的话（四条，判据都是「**你写的东西没生效**」）：
       // ① 设置**写错层级**（`spec/settings.md` 演进「顶层错位」）：写在顶层的 permission.rules
       //    文件在、规则一条不生效，症状（配了却被拒）离原因隔着整条策略链——比②更彻底，故排第一；
       // ② 项目级设置里被忽略的键（`spec/settings.md` 作用域缺口段前置②）——不静默；
       // ③ 被别的规则整个覆盖的权限规则（`P1-08`）——「你写的这条 allow 永远不会生效」，
       //    此前屏上任何地方都不说（用户以为写好了、实际还在被问）。只报**完全遮蔽**那条：
-      //    部分遮蔽是「这个工具没全免问」，进面板看得到就行，不该每次启动都拦一句。
+      //    部分遮蔽是「这个工具没全免问」，进面板看得到就行，不该每次启动都拦一句；
+      // ④ 未识别的 `DALUO_*`（issue #45）——拼错名字/旧版本旋钮此前静默，TUI 不写 stderr 故走这里。
       bootNotices: [
         顶层错位提示(loadSettingsSync(settingsFile)),
         项目级忽略提示(s.projectSettings.被忽略),
         遮蔽提示(s.permissionShadows()),
+        未识别旋钮提示(),
       ].filter((x): x is string => x !== undefined),
       // `/status` 的诚实答案（刀9）：会话 id / 事件日志落点 / 工作区——壳不自己推算，装配方给。
       // `home`（刀18）只为表头把长路径写成 `~/…`（`/status` 里仍是完整路径）。

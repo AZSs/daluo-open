@@ -1,11 +1,13 @@
 import { execFileSync } from 'node:child_process'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { 判定, 抽旋钮 } from '../../../../scripts/check-config.ts'
+import { 判定, 相对文件, 抽旋钮, 旋钮名单违规 } from '../../../../scripts/check-config.ts'
 import { 非旋钮, 旋钮们, 旋钮名 } from '../../../../scripts/config-registry.ts'
+import { KNOB_NAMES_PATH, 序列化 as 序列化旋钮名单 } from '../../../../scripts/export-knob-names.ts'
 import { 闸们 } from '../../../../scripts/gate-registry.ts'
 
 /**
@@ -83,6 +85,25 @@ describe('配置合法性闸（check:config）', () => {
     const 违规 = runGate(记载!.造夹具(违规根, true).cwd)
     expect(违规.code).toBe(1)
     expect(违规.out).toContain('unregistered-knob')
+  })
+
+  it('★ 运行期旋钮名单（issue #45）：漂了 ⇒ 违规、缺文件 ⇒ 违规、与注册表一致 ⇒ 无', async () => {
+    const 根 = await tempDir()
+    mkdirSync(join(根, 'packages/core/src/config'), { recursive: true })
+    // 缺文件：运行期那句告警就没有判据了，必须红
+    expect(旋钮名单违规(根).map((v) => v.kind), '缺文件却没红').toEqual(['stale-knob-names'])
+    writeFileSync(join(根, KNOB_NAMES_PATH), 'export const 已知旋钮名: readonly string[] = []\n')
+    expect(旋钮名单违规(根).map((v) => v.kind), '空名单没被判漂移（空集上的「一致」是真命题）').toEqual(['stale-knob-names'])
+    writeFileSync(join(根, KNOB_NAMES_PATH), 序列化旋钮名单())
+    expect(旋钮名单违规(根), '正确内容被误报').toEqual([])
+  })
+
+  it('★ 生成物不许进受检面：`knob-names.generated.ts` 逐字列了全部旋钮名，收进来会让 P2（僵尸）永久绿', () => {
+    const 文件 = 相对文件(process.cwd())
+    // 阳性前提：受检面本身是满的（否则「不含生成物」是空集上的真命题）
+    expect(文件.length).toBeGreaterThanOrEqual(200)
+    expect(文件.some((f) => f.endsWith('packages/core/src/agent/tool-dispatch.ts'))).toBe(true)
+    expect(文件.filter((f) => f.endsWith('.generated.ts'))).toEqual([])
   })
 
   it('★ 扫描面塌陷 ⇒ 2（不是「检查通过」）', async () => {

@@ -82,3 +82,44 @@
 真正的「这份用户配置合法吗」由编辑器 / CI 用**标准**校验器按这份 schema 判（那正是导出它的目的）。
 `非旋钮` 环境变量（`DALUO_*`）**不进**这份 schema：它们的契约是 `scripts/config-registry.ts` 那张表 +
 `check:config` 的既有判定（`settings.json` 才是用户手写的那一份）。
+
+
+## 演进（2026-11-16，issue #45）：运行期同一条纪律——**未识别的 `DALUO_*`** 要出声
+
+**问题**：`check:config` 双向穷尽管的是**写代码的人**——新旋钮必须登记、僵尸条目必须销账。但
+**跑产品的人**那一侧原来完全无声：写错名字（`DALUO_SESSION_MAX_TURN`）、大小写写反
+（`daluo_session_max_turns`）、或者写了当前版本还不存在的旋钮（旧镜像里的 bundle 没有它），
+产品一律静默忽略。进程照常启动、照常跑完，唯一线索是「行为没变」。
+
+最贵的那种踩法是**归因错**：外部评测平台给三组 candidate 配了 `DALUO_TOOL_RESULT_MAX_CHARS=8000`，
+而镜像里是旧 bundle（不含该旋钮）⇒ 三组读数被归因给**一个从未生效的配置**，得出一批看似有结论、
+实际测的是缺省值的实验结果。
+
+**落法（复用既有两条纪律，不发明新形态）**：
+
+- **名单是生成物，不是第二张表**：`npm run knobs:export` 把 `scripts/config-registry.ts` 的 `旋钮们`
+  写成 `packages/core/src/config/knob-names.generated.ts`（运行期要它，而注册表是构建期脚本、不进 bundle）。
+  `check:config` 新增 P5 `stale-knob-names`，**逐字节**比对生成物与注册表（同 `settings.schema.json` 的
+  `G10-38` 范式）；漂了即红，提示「重跑 `npm run knobs:export`」。
+- **判定是一处纯函数**：`未识别的旋钮(env, 已知)` —— 大小写**不敏感**地认 `daluo_` 前缀
+  （POSIX 环境变量区分大小写，`daluo_x` 与拼错一样「设了但不生效」），**只回名字、绝不回值**
+  （`DALUO_LLM_API_KEY` 的值是凭证）。返回排序后的键名，同一份环境每次启动的文案一致。
+- **出声通道照「设置写错层级」那套分工**：`run` / `chat` / `serve` 走 stderr 一行（headless 宿主抓得到）；
+  TUI 走 `bootNotices` 首屏（进 alternate screen 后 stderr 会被清屏盖掉，等于没说）。`serve` 读的是
+  **合并后的 env**（`.env` 里写错的同样要报）。
+- **不抛、不阻塞**：坏名字的后果是「某项配置没生效」，不是「产品坏了」——与 `loadSettingsSync` 同一条纪律。
+
+**受检面被产物背书（本笔自己踩的漏检，记下来）**：生成物把 59 个旋钮名逐字列了一遍，而 `check:config`
+的受检面是「各包 `src` 下的全部 `.ts`」——收进来之后，**P2（僵尸条目）就永远绿**：某个旋钮的读取点
+全删光了，它仍然「出现在源码里」。故 `列源文件` 排除 `*.generated.ts`，并加一条判据钉住
+「受检面 ≥200 文件（阳性前提）+ 不含任何 `.generated.ts`」（`feedback_scan_surface_drift` 的那个形状）。
+
+**判据（9 + 7 条，变异 3/3 真红）**：core `config/unknown-knobs.test.ts` 8 条——名单下限（空集上的
+「一个都不报」是真命题，不是通过）· 认识的键不报（含 `DALUO_SESSION_MAX_TURNS` 与 schema 面读的
+`DALUO_LLM_*`）· 不认识的报（含空值）· 大小写错也报 · 前缀外的键不管 · **只回名字不回值** · 排序输出 ·
+可注入已知集合。CLI `unknown-knobs.test.ts` 9 条——文案（认出/点名/一行/不含值）+ 通道（认识时不写、
+不认识时恰好一行带 `daluo: ` 前缀）+ **四点接线守卫**（run/chat/serve 的调用点各在、`serve` 读 `merged`、
+TUI 的那条断言在 `bootNotices: [` … `].filter(` 区间内且有阴性对照 `顶层错位提示(`）。
+`config-gate.test.ts` 加 2 条：生成物漂移/缺失/空名单三种都必须红、受检面不含生成物。
+变异：删「认识的跳过」（core 3 红）· 删 TUI 接线（cli 1 红）· 去掉受检面的 `.generated.ts` 排除（闸判据 1 红）；
+端到端另验一次：把生成物删掉一行 ⇒ `check:config` exit 1 报 `stale-knob-names`，还原 ⇒ exit 0。

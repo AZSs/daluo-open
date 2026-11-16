@@ -225,6 +225,10 @@ env 是进程默认（部署 / CI 的粗调，也可只对一条命令生效）�
 | `run` / `chat` | stderr 一行（`设置错位出声`） | headless 宿主抓 stderr；stdout 契约（恰好一个 result / 流 ≡ 日志）一个字不动 |
 | TUI | `bootNotices` 首屏 | 进 alternate screen 后 stderr 会被清屏盖掉 = 等于没说 |
 
+同一套通道分工后来被**运行期的 env 旋钮**复用（`spec/config-guard.md` 演进「运行期同一条纪律」，
+issue #45）：未识别的 `DALUO_*` 也走 —— `run` / `chat` / `serve` 的 stderr 一行、TUI 的 `bootNotices`。
+判据 `/` 理由完全相同（headless 宿主抓 stderr；TUI 不写 stderr），故不再另起一张表。
+
 **判据与变异（4/4 真红）**：core 5 条（认得出 / values 下不算 / 顶层别的键不算 / 多个键排序稳定 /
 真文件路径）+ CLI 3 条（扁平出声 / 正确形状无声 / 没有文件无声）+ 真 pty 1 条（TUI 首屏真出现、点名那个键）。
 变异：恒返回空（core 3 + cli 1 红）/ 放宽成「顶层任何键都算」（core 1 红）/ TUI 不接（e2e 1 红）/

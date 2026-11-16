@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url'
 
 import { 非旋钮, 旋钮们 } from './config-registry.ts'
 import { MIN_测试文件 } from './check-blind-spots.ts'
+import { KNOB_NAMES_PATH, 序列化 as 序列化旋钮名单 } from './export-knob-names.ts'
 import { SCHEMA_PATH, 序列化 as 序列化设置Schema } from './export-settings-schema.ts'
 import { 认领形态, 盲区们 } from './blind-spot-registry.ts'
 import { 域们 } from './real-path-registry.ts'
@@ -168,6 +169,8 @@ export const 闸们: readonly 闸记载[] = [
       // `settings.json` 的机器可读 schema（G10-38）：合法侧必须与注册表生成的一致
       // （漂了 ⇒ P5 `stale-settings-schema`；那条规则由闸的自检用「故意漂了的样本」证）。
       写文件(根, SCHEMA_PATH, 序列化设置Schema())
+      // 运行期旋钮名单（issue #45）：合法侧同样必须与注册表一致（漂了 ⇒ P5 `stale-knob-names`）。
+      写文件(根, KNOB_NAMES_PATH, 序列化旋钮名单())
       if (注入违规) {
         // 一个**没登记**的旋钮：偷偷加的配置面 ⇒ P1 未登记。
         写文件(根, 'packages/core/src/偷偷加的.ts', 'const x = env.DALUO_UNREGISTERED_KNOB\n')
