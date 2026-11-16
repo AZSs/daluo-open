@@ -291,16 +291,31 @@ function hasTaskCycle(tasks: readonly { id: string; blockedBy: readonly string[]
   return false
 }
 
-/** 从 assistant 消息 content 的 tool-call 块建 toolCalls entry。 */
+/**
+ * 从 assistant 消息 content 的 tool-call 块建 toolCalls entry。
+ *
+ * **同一条消息里 id 重复 = throw**（issue #17）：`Map.set` 会**静默**用后一条覆盖前一条，而两条调用的
+ * `input` 是不同的（模型要干两件不同的事）⇒ 投影里只剩一个，`to-llm` 却按 content 逐块发两条同 id 的
+ * `tool_calls`。这条在 schema（`MessageAssistantSchema` 的 refine）已拒，写侧/读侧都过不去；这里再判一次
+ * 是给**绕开 parse 直接调 `foldSession`/`foldEvent` 的调用方**（SDK 面导出）兜底——「静默覆盖」这个
+ * 后果不该取决于谁喂的事件。
+ */
 function scanToolCalls(state: FoldedSession, content: ContentPart[]): void {
+  const 本消息 = new Set<string>()
   for (const part of content) {
-    if (isToolCallPart(part)) {
-      state.toolCalls.set(part.toolCallId, {
-        toolCallId: part.toolCallId,
-        toolName: part.toolName,
-        input: part.input,
-      })
+    if (!isToolCallPart(part)) continue
+    if (本消息.has(part.toolCallId)) {
+      throw new Error(
+        `fold: 同一条 assistant 消息里 tool-call id 重复 '${part.toolCallId}'——结果只按 id 配对，` +
+          `放过去会让后一条静默覆盖前一条（两份 input 只剩一份）`,
+      )
     }
+    本消息.add(part.toolCallId)
+    state.toolCalls.set(part.toolCallId, {
+      toolCallId: part.toolCallId,
+      toolName: part.toolName,
+      input: part.input,
+    })
   }
 }
 
@@ -472,6 +487,18 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       const target = state.toolCalls.get(event.toolCallId)
       if (!target) {
         throw new Error(`fold: tool/result 找不到对应 tool-call '${event.toolCallId}'`)
+      }
+      /**
+       * **同一次调用只补一次 output**（issue #18）：`target.output = event.output` 无条件覆盖时，
+       * 日志里的第一条结果被**静默**吞掉（第一条常是失败原因），审计/回放也看不出哪条生效。
+       * 写侧 `EventLog.append` 已拒收第二条；这里同样是给绕开 append 的调用方兜底，判据与写侧同一条：
+       * 「这个 tool-call 已经有 output 了」。
+       */
+      if ('output' in target) {
+        throw new Error(
+          `fold: tool-call '${event.toolCallId}' 已经有结果了——同一次调用只允许一条 tool/result，` +
+            `覆盖会让前一条结果永久消失（日志里有两条，说明写侧没拦住）`,
+        )
       }
       target.output = event.output
       if (event.images !== undefined) target.images = [...event.images]

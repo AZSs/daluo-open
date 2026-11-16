@@ -452,3 +452,59 @@ describe('foldSession：跨提供方切换（session/model-changed.provider）',
     expect(emptySession().provider).toBeUndefined()
   })
 })
+
+/**
+ * fold 自己的两条配对兜底（issue #17 / #18）。
+ *
+ * 为什么写侧/契约层已经拒了还要在 fold 判一次：`foldSession` / `foldEvent` 是**导出的 SDK 面**
+ * （`packages/core/src/index.ts`），调用方可以喂自己拼的事件数组——「静默覆盖」这个后果不该取决于
+ * 谁喂的事件。判据直接经 `foldSession` 主入口（与本文件其余用例同一个 seam），构造的事件用
+ * `as unknown as SessionEvent` 绕开解析：**要验的正是「没过 parse 的输入」**。
+ */
+describe('foldSession：tool-call 身份与结果唯一（issue #17 / #18）', () => {
+  const 底 = { sessionId: 's1', ts: '2026-11-13T00:00:00.000Z' } as const
+  const 事件 = (seq: number, rest: Record<string, unknown>): SessionEvent =>
+    ({ ...底, seq, ...rest }) as unknown as SessionEvent
+
+  it('★ 同一条消息里 id 重复 ⇒ 抛（不许 Map.set 静默覆盖，两份 input 只剩一份）', () => {
+    const events = [
+      事件(1, { type: 'session/created' }),
+      事件(2, {
+        type: 'message/assistant',
+        content: [
+          { type: 'tool-call', toolCallId: 'dup', toolName: 'read', input: { path: '/a' } },
+          { type: 'tool-call', toolCallId: 'dup', toolName: 'read', input: { path: '/b' } },
+        ],
+      }),
+    ]
+    expect(() => foldSession(events)).toThrow(/tool-call id 重复 'dup'/)
+  })
+
+  it('★ 同一次调用的第二条 tool/result ⇒ 抛（不许覆盖第一条结果）', () => {
+    const events = [
+      事件(1, { type: 'session/created' }),
+      事件(2, { type: 'message/assistant', content: [{ type: 'tool-call', toolCallId: 'x', toolName: 'bash', input: {} }] }),
+      事件(3, { type: 'tool/result', toolCallId: 'x', output: { first: true } }),
+      事件(4, { type: 'tool/result', toolCallId: 'x', output: { second: true } }),
+    ]
+    expect(() => foldSession(events)).toThrow(/已经有结果了/)
+  })
+
+  it('阳性前提：两条不同调用各一条结果照常投影（不是把这条分支判死了）', () => {
+    const r = foldSession([
+      事件(1, { type: 'session/created' }),
+      事件(2, {
+        type: 'message/assistant',
+        content: [
+          { type: 'tool-call', toolCallId: 'a', toolName: 'read', input: { path: '/a' } },
+          { type: 'tool-call', toolCallId: 'b', toolName: 'read', input: { path: '/b' } },
+        ],
+      }),
+      事件(3, { type: 'tool/result', toolCallId: 'a', output: 'A' }),
+      事件(4, { type: 'tool/result', toolCallId: 'b', output: 'B' }),
+    ])
+    expect(r.toolCalls.size).toBe(2)
+    expect(r.toolCalls.get('a')?.output).toBe('A')
+    expect(r.toolCalls.get('b')?.output).toBe('B')
+  })
+})

@@ -13,6 +13,24 @@ import type { SessionEvent as SessionEventType } from './event/schema.ts'
 import type { FoldedSession } from './fold.ts'
 import { isMemoryLogRef } from './log-ref.ts'
 
+/**
+ * 这条 tool-call 的**结果**已经在哪一条事件里（issue #18）：只给报错用，返回该 `tool/result` 的 seq。
+ *
+ * 为什么不把 seq 记进投影的 `ToolCallState`：那是公开的 fold 形状（`snapshot`/SDK 都看得见），
+ * 为一个错误信息加字段等于让所有读侧多背一份元数据；而这条只在**拒收路径**上跑一次（O(n) 无所谓），
+ * 从已 append 的事件里找第一条即可。找不到（内存态与事件数组不同步）时调用方只说「已在日志里」。
+ *
+ * 为什么是**模块级函数**而不是类里的私有方法：`extension-surface.test.ts` 的结构闸钉着
+ * `EventLog.prototype` 的成员**恰好**是 `{append, nextSeq, snapshot, state}`（「日志面只有追加 + 读」），
+ * 而 TS 的 `private` 只是编译期的——它照样出现在原型上。错误文案的辅助函数不该去动那条判据。
+ */
+function 已落结果seq(events: readonly SessionEventType[], toolCallId: string): number | undefined {
+  for (const event of events) {
+    if (event.type === 'tool/result' && event.toolCallId === toolCallId) return event.seq
+  }
+  return undefined
+}
+
 export class EventLog {
   readonly file: string
   private readonly events: SessionEventType[]
@@ -162,7 +180,9 @@ export class EventLog {
    * ① runtime schema 校验（SessionEvent.parse）——脏事件（类型断言绕过编译期、type 不在 union）
    *    先被拒，未落盘（自审补：原仅靠 fold 的编译期 never，脏 type 会落盘后 throw 分叉磁盘/内存）；
    * ② seq === lastSeq+1（单调）、sessionId 与首个事件一致（防串 session）；
-   * ③ 孤儿 tool/result 前置 O(1) 校验。保证 fold 永不拒已落盘事件，即 current === foldSession(events) 恒成立。
+   * ③ tool/result 的配对前置校验（O(1)）：既查「有没有这条调用」（孤儿拒收），也查「它是不是
+   *    已经有结果了」（同一次调用只允许一条结果，见 issue #18）。保证 fold 永不拒已落盘事件，
+   *    即 current === foldSession(events) 恒成立。
    * 通过后：先落盘（appendEvent fsync）后投影（增量 foldEvent）。
    */
   async append(event: SessionEventType): Promise<void> {
@@ -183,10 +203,27 @@ export class EventLog {
         `EventLog: sessionId 不一致（${first.sessionId} vs ${event.sessionId}）`,
       )
     }
-    if (event.type === 'tool/result' && !this.current.toolCalls.has(event.toolCallId)) {
-      throw new Error(
-        `EventLog: tool/result 找不到对应 tool-call '${event.toolCallId}'（孤儿 result 拒收）`,
-      )
+    if (event.type === 'tool/result') {
+      const target = this.current.toolCalls.get(event.toolCallId)
+      if (target === undefined) {
+        throw new Error(
+          `EventLog: tool/result 找不到对应 tool-call '${event.toolCallId}'（孤儿 result 拒收）`,
+        )
+      }
+      /**
+       * **同一次调用只允许一条结果**（issue #18）：`has(id)` 只证明调用存在，不证明**还没有结果**。
+       * 放行第二条的后果不是崩溃而是**静默**：日志里留两条（真相两条），`fold` 的
+       * `target.output = event.output` 用后一条覆盖前一条 ⇒ 前一条结果永远不会被任何模型/读侧看到，
+       * 也没有任何报告。第一条里常常正是失败原因（错误信息）——丢掉它，回放会看到一个「成功」的会话。
+       * 想覆盖就先自己解决：要么写到新的 toolCallId，要么另开会话重跑。
+       */
+      if ('output' in target) {
+        const 已有seq = 已落结果seq(this.events, event.toolCallId)
+        throw new Error(
+          `EventLog: tool-call '${event.toolCallId}' 已经有结果（${已有seq === undefined ? '已在日志里' : `seq=${已有seq}`}）` +
+            `——同一次调用只能有一条 tool/result，再写一条会让前一条永久读不到（覆盖不是本仓的语义）`,
+        )
+      }
     }
     // 先落盘后投影（禁 result-sourced）。
     // 传预期身份：文件被外部动过 → fail loud（不静默重建、不丢历史、不分叉）。

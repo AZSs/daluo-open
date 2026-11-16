@@ -62,7 +62,7 @@ async append(event: SessionEvent): Promise<void>
 - **runtime schema 校验**（首项）：`SessionEvent.safeParse(event)`——脏事件（类型断言绕过编译期、type 不在 union / 字段非法）先被 zod 拒，未落盘（自审补：原仅靠 fold 编译期 never，脏 type 会落盘后 throw 分叉磁盘/内存）。
 - `event.seq === this.lastSeq + 1`（seq 单调，lastSeq 初 0 → 首个必须 seq 1）。`lastSeq` 不另存字段，由 `events` 末事件 seq 推导（`events[events.length-1]?.seq ?? 0`），避免双写失同步。
 - 若已有事件（`events[0]` 存在），`event.sessionId === events[0].sessionId`（同会话内一致，防串 session）。
-- **孤儿 tool/result 前置拒收**：`event.type === 'tool/result'` 时，若 `current.toolCalls.has(event.toolCallId)` 为 false → throw（fold.ts 对找不到对应 tool-call 会 fail loud，这里前移到 append——O(1) 校验，保证 fold 永不拒已落盘事件）。
+- **tool/result 的配对前置拒收**：`event.type === 'tool/result'` 时，`current.toolCalls.get(toolCallId)` 取不到 ⇒ throw「孤儿 result」（fold.ts 对找不到对应 tool-call 会 fail loud，这里前移到 append——O(1) 校验，保证 fold 永不拒已落盘事件）；取到但**已有 `output`** ⇒ throw（2026-11-14，issue #18：同一次调用只能有一条结果，报错里带上已有结果的 seq；覆盖不是本仓的语义，见 `session-event-history.md` 的同日演进节）。
 
 通过后（此时 fold 必成功）：
 1. `await appendEvent(this.file, event)`（落盘，fsync）——**先落盘后投影**（禁 result-sourced）。
@@ -78,7 +78,7 @@ async append(event: SessionEvent): Promise<void>
 
 `current` 是内存增量 fold 结果，**不是**日志外的真相快照——它可由 `events[]`（= 磁盘日志全量）重放重建。豁免成立条件：`current === foldSession(events)`，用测试证明（见 Testing）。`events[]` 与磁盘文件保持一致（append 先落盘再 push）。
 
-**等价为何恒成立**：append 前置三道校验——runtime schema 校验（脏 type/字段非法先拒）、孤儿 tool/result O(1) 拒收、seq/sessionId 校验——因此**任何成功 append 的事件都是合法且 fold 消费得了的**，`current` 增量态与 `foldSession(events)` 永不分叉。脏 type 与孤儿反例均有测试锁死（拒收后文件/snapshot/state 均不变）。
+**等价为何恒成立**：append 前置三道校验——runtime schema 校验（脏 type/字段非法先拒；含 tool-call 的配对身份：非空 id/name + 同消息唯一）、tool/result 的状态拒收（孤儿 / 已有结果）、seq/sessionId 校验——因此**任何成功 append 的事件都是合法且 fold 消费得了的**，`current` 增量态与 `foldSession(events)` 永不分叉。脏 type、孤儿、重复结果三类反例均有测试锁死（拒收后文件/snapshot/state 均不变）。
 
 ### 5. 模块化边界
 

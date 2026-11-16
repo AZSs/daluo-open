@@ -79,24 +79,32 @@ function textOf(part: Record<string, unknown>): string | undefined {
   return typeof part['text'] === 'string' ? part['text'] : undefined
 }
 
-/** 把「一串外部块」映射成 daluo 的 ContentPart（只认文本与工具调用；别的交给调用方计数）。 */
+/**
+ * 把「一串外部块」映射成 daluo 的 ContentPart（只认文本与工具调用；别的交给调用方计数）。
+ *
+ * 两种**本仓表达不了**的调用块按原因计数跳过（纪律①：映射不了就记账，不编一条假事件去凑）：
+ * - 缺 id 或缺 name（issue #17 起的契约要求非空）——写进去会被 schema 拒收，整批导入当场失败；
+ * - 同一条消息内 id 重复（`MessageAssistantSchema` 的 refine 拒收）——只留第一条，第二条计数跳过。
+ * 被跳过的调用其 `tool_result` 随后自然落进 `orphan-tool-result`，两笔账对得上。
+ */
 function contentPartsOf(
   blocks: readonly unknown[],
   tally: SkipTally,
 ): ContentPart[] {
   const out: ContentPart[] = []
+  const 本消息id = new Set<string>()
   for (const b of blocks) {
     if (typeof b !== 'object' || b === null) { tally.add('unsupported-block'); continue }
     const part = b as Record<string, unknown>
     const text = textOf(part)
     if (text !== undefined) { out.push({ type: 'text', text }); continue }
     if (part['type'] === 'tool_use') {
-      out.push({
-        type: 'tool-call',
-        toolCallId: String(part['id'] ?? ''),
-        toolName: String(part['name'] ?? ''),
-        input: part['input'],
-      })
+      const toolCallId = String(part['id'] ?? '')
+      const toolName = String(part['name'] ?? '')
+      if (toolCallId === '' || toolName === '') { tally.add('incomplete-tool-call'); continue }
+      if (本消息id.has(toolCallId)) { tally.add('duplicate-tool-call'); continue }
+      本消息id.add(toolCallId)
+      out.push({ type: 'tool-call', toolCallId, toolName, input: part['input'] })
       continue
     }
     if (part['type'] === 'thinking' || part['type'] === 'reasoning') { tally.add('thinking'); continue }
@@ -117,6 +125,8 @@ export function parseClaudeSession(text: string): ParsedExternal {
   const tally = new SkipTally()
   const entries: ImportedBody[] = []
   const seenCalls = new Set<string>()
+  /** 已经映射过结果的 callId（第二条结果计数跳过——一次调用一条结果，issue #18）。 */
+  const seenResults = new Set<string>()
   let sourceSessionId: string | undefined
 
   for (const line of text.split('\n')) {
@@ -156,6 +166,9 @@ export function parseClaudeSession(text: string): ParsedExternal {
     for (const block of toolResults) {
       const callId = String(block['tool_use_id'] ?? '')
       if (!seenCalls.has(callId)) { tally.add('orphan-tool-result'); continue }
+      // 同一个 callId 的第二条结果（源里的重复块）：本仓「一次调用一条结果」（issue #18），记账跳过
+      if (seenResults.has(callId)) { tally.add('duplicate-tool-result'); continue }
+      seenResults.add(callId)
       const output = o['toolUseResult'] !== undefined ? o['toolUseResult'] : block['content']
       entries.push({ type: 'tool/result', toolCallId: callId, output })
       pushed += 1
@@ -185,6 +198,8 @@ export function parseCodexSession(text: string): ParsedExternal {
   const tally = new SkipTally()
   const entries: ImportedBody[] = []
   const seenCalls = new Set<string>()
+  /** 已经映射过结果的 callId（第二条结果计数跳过——一次调用一条结果，issue #18）。 */
+  const seenResults = new Set<string>()
   let sourceSessionId: string | undefined
 
   for (const line of text.split('\n')) {
@@ -209,13 +224,18 @@ export function parseCodexSession(text: string): ParsedExternal {
       let input: unknown = rawArgs
       if (typeof rawArgs === 'string') { try { input = JSON.parse(rawArgs) } catch { input = rawArgs } }
       const toolCallId = String(p['call_id'] ?? '')
+      const toolName = String(p['name'] ?? '')
+      // 缺 id / 缺 name 的调用本仓表达不了（issue #17 起 schema 拒收空值）⇒ 记账跳过，不写坏日志
+      if (toolCallId === '' || toolName === '') { tally.add('incomplete-tool-call'); continue }
       seenCalls.add(toolCallId)
-      entries.push({ type: 'message/assistant', content: [{ type: 'tool-call', toolCallId, toolName: String(p['name'] ?? ''), input }] })
+      entries.push({ type: 'message/assistant', content: [{ type: 'tool-call', toolCallId, toolName, input }] })
       continue
     }
     if (ptype === 'function_call_output') {
       const callId = String(p['call_id'] ?? '')
       if (!seenCalls.has(callId)) { tally.add('orphan-tool-result'); continue }
+      if (seenResults.has(callId)) { tally.add('duplicate-tool-result'); continue }
+      seenResults.add(callId)
       entries.push({ type: 'tool/result', toolCallId: callId, output: p['output'] })
       continue
     }

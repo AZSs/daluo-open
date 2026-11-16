@@ -144,7 +144,6 @@ export const ToolResultImageSchema = z.object({
 
 export type ToolResultImage = z.infer<typeof ToolResultImageSchema>
 
-/** 工具执行结果（顶层事实事件，按 toolCallId 与 assistant 的 tool-call 配对）。 */
 /**
  * tool/batch（`G8-30`，spec/parallel-tools.md 演进）：**一批并发调用的边界**。
  *
@@ -166,7 +165,8 @@ export const ToolBatchSchema = BaseEventSchema.extend({
 
 export const ToolResultSchema = BaseEventSchema.extend({
   type: z.literal('tool/result'),
-  toolCallId: z.string(),
+  /** 非空（issue #17）：结果**只按它**配对 assistant 的 tool-call 块；空 id 在请求里是非法字段。 */
+  toolCallId: z.string().min(1, 'toolCallId 不能为空——tool/result 只按它配对 tool-call'),
   output: z.unknown(),
   /**
    * 这次结果带回的图像（可选）。**与 `output` 分开**：`output` 会过预算那一步（超限换 stub/省略），
