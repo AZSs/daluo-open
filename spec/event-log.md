@@ -60,9 +60,10 @@ async append(event: SessionEvent): Promise<void>
 
 校验（任一失败 throw，**未落盘**）：
 - **runtime schema 校验**（首项）：`SessionEvent.safeParse(event)`——脏事件（类型断言绕过编译期、type 不在 union / 字段非法）先被 zod 拒，未落盘（自审补：原仅靠 fold 编译期 never，脏 type 会落盘后 throw 分叉磁盘/内存）。
-- `event.seq === this.lastSeq + 1`（seq 单调，lastSeq 初 0 → 首个必须 seq 1）。`lastSeq` 不另存字段，由 `events` 末事件 seq 推导（`events[events.length-1]?.seq ?? 0`），避免双写失同步。
+- `event.seq === this.lastSeq + 1`（seq 单调，lastSeq 初 0 → 首个必须 seq 1）。`lastSeq` 是**实例字段**（由恢复时的 `lastSeenSeq` 初始化、每次 append 后推进），**不能**按 `events` 末事件或长度推——被跳过的 `ignorable` 事件**占着 seq**（它在盘上，只是本版本不认），按长度推会造出重复 seq。
 - 若已有事件（`events[0]` 存在），`event.sessionId === events[0].sessionId`（同会话内一致，防串 session）。
 - **tool/result 的配对前置拒收**：`event.type === 'tool/result'` 时，`current.toolCalls.get(toolCallId)` 取不到 ⇒ throw「孤儿 result」（fold.ts 对找不到对应 tool-call 会 fail loud，这里前移到 append——O(1) 校验，保证 fold 永不拒已落盘事件）；取到但**已有 `output`** ⇒ throw（2026-11-14，issue #18：同一次调用只能有一条结果，报错里带上已有结果的 seq；覆盖不是本仓的语义，见 `session-event-history.md` 的同日演进节）。
+- **整体串行**（2026-11-14，issue #14）：上面每一步（含中间的 `await`）都排在本日志的**写入队**里跑，「读 `lastSeq` → 校验 → 落盘 → 推进」对同一份日志是原子的。同 seq 的并发 append 只能**一成一败**（后者抛「seq 不单调」）；不同 seq 的两条按提交顺序依次落盘。`nextSeq()` 是**同步快照**、等不了锁：并发取号仍会拿到同一个号，但撞号不再静默写进日志（细节与边界见 `event-log-history.md` 的同日演进节）。
 
 通过后（此时 fold 必成功）：
 1. `await appendEvent(this.file, event)`（落盘，fsync）——**先落盘后投影**（禁 result-sourced）。
@@ -106,3 +107,8 @@ async append(event: SessionEvent): Promise<void>
 ## 演进：append 观察缝 `onAppend`（2026-09-29，G9-02 / `C-competitors.md:70`、`:952`）
 
 > 这一节已迁出（2026-11）：正文见 `event-log-history.md`（同名小节）。
+
+## 演进：写入口的串行化与「同 seq 只能成一个」（2026-11-14，GitHub issue #14）
+
+> 契约文本见上面 §2 的「整体串行」一条；问题复现的**真实成因**、`createInMemory` 的标签守卫、
+> 5 条判据与 3 个变异见 `event-log-history.md`（同名小节）。

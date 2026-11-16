@@ -414,3 +414,66 @@ describe('写入口拒收：tool-call 的身份与「一条调用一条结果」
     })).rejects.toThrow(/孤儿 result/)
   })
 })
+
+/**
+ * 写入口的**并发**（issue #14）：`append` 的「读 `lastSeq` → 校验 → 落盘 → 推进 `lastSeq`」对同一份
+ * 日志是原子的。判据的形状是「**一成一败**」而不是「两条都写进去」：同 seq 的第二条必须被拒
+ * （seq 不单调）；不同 seq 的两条则都能写进去（改前第二条会被误判成「seq 不单调」，因为它比对的
+ * `lastSeq` 还停在前一条落盘之前）。
+ *
+ * 「两条同 seq 并发」正是**两个调用方并发取号**的产物：`nextSeq()` 是同步快照、等不了锁，
+ * 所以并发取号本身给不出两个不同的号——但撞号**不再静默写进日志**，这是这条判据钉的下限。
+ */
+describe('写入口的并发：同 seq 只成一个（issue #14）', () => {
+  const ts = (n: number): string => `2026-11-13T00:00:0${n}.000Z`
+  const 事件 = (seq: number): SessionEvent =>
+    ({ sessionId: 's1', seq, ts: ts(seq), type: 'message/user', content: `m${seq}` })
+
+  it('★ 内存会话：两条同 seq 并发 ⇒ 一成一败，日志里只有一条（改前 `[1, 1]`）', async () => {
+    const log = await EventLog.createInMemory('memory:cc-same-seq')
+    const 结果 = await Promise.allSettled([log.append(事件(1)), log.append(事件(1))])
+    expect(结果.map((r) => r.status)).toEqual(['fulfilled', 'rejected'])
+    expect(log.snapshot().map((e) => e.seq)).toEqual([1])
+  })
+
+  it('★ 文件会话：两条同 seq 并发 ⇒ 一成一败，磁盘日志仍可 restore（拒收不留半条）', async () => {
+    const file = await tempFile()
+    const log = await EventLog.create(file)
+    await log.append(createdEvent)
+
+    const 结果 = await Promise.allSettled([log.append(事件(2)), log.append(事件(2))])
+    expect(结果.map((r) => r.status)).toEqual(['fulfilled', 'rejected'])
+    const 回放 = await EventLog.restore(file)
+    expect(回放.snapshot().map((e) => e.seq)).toEqual([1, 2])
+  })
+
+  it('★ 文件会话：两条**不同** seq 并发 ⇒ 都成功、磁盘顺序正确（改前第二条被误判成不单调）', async () => {
+    const file = await tempFile()
+    const log = await EventLog.create(file)
+    await log.append(createdEvent)
+
+    await Promise.all([log.append(事件(2)), log.append(事件(3))])
+    expect(log.snapshot().map((e) => e.seq)).toEqual([1, 2, 3])
+    const 回放 = await EventLog.restore(file)
+    expect(回放.snapshot().map((e) => e.seq), '写进队列的顺序 = 落盘顺序').toEqual([1, 2, 3])
+  })
+
+  it('前一条被拒收**不毒化队列**：后续合法 append 照常成功', async () => {
+    const log = await EventLog.createInMemory('memory:cc-no-poison')
+    await log.append(事件(1))
+    await expect(log.append(事件(1))).rejects.toThrow(/seq 不单调/)
+    await log.append(事件(2))
+    expect(log.snapshot().map((e) => e.seq)).toEqual([1, 2])
+  })
+
+  it('★ createInMemory 收到**裸标签** ⇒ 抛，且一个字节都不落盘（改前会按路径悄悄写文件）', async () => {
+    const 路径 = await tempFile()
+    await expect(EventLog.createInMemory(路径)).rejects.toThrow(/必须是内存标签/)
+    await expect(readFile(路径, 'utf8'), '报错前不许建文件').rejects.toThrow()
+
+    // 阳性前提：同一个名字带上前缀就能正常用（拒绝的是「不是内存标签」，不是这个名字）
+    const log = await EventLog.createInMemory(`memory:${路径}`)
+    await log.append(事件(1))
+    expect(log.snapshot().map((e) => e.seq)).toEqual([1])
+  })
+})
