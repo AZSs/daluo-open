@@ -38,3 +38,102 @@
 ★`restore` 重放不触发、且 restore 之后的新 append 仍触发 / ★被拒收的那条（跳号 seq）不触发 / 不给 `onAppend` 时照旧（阴性对照）。
 
 **变异（退出码 1）**：**M9** 把 `onAppend` 挪到**校验之前**外发 ⇒ 真红（被拒收的事件也进流）。
+
+## 演进：写入口的串行化与「同 seq 只能成一个」（2026-11-14，GitHub issue #14）
+
+### 问题（issue 的探针能复现，但成因与 issue 写的不同）
+
+issue 的探针（原样重放）：
+
+```js
+const log = await EventLog.createInMemory('probe-concurrent')   // 注意：标签不带 memory: 前缀
+const e = (seq) => ({ sessionId: 's1', seq, ts: '…', type: 'session/created' })
+await Promise.all([log.append(e(1)), log.append(e(1))])
+console.log('seqs =', log.snapshot().map((x) => x.seq))        // [1, 1]
+```
+
+**但这条探针走的不是内存分支。** `createInMemory('probe-concurrent')` 的标签不是内存标签
+（`isMemoryLogRef` 要求 `memory:` 前缀 + id）⇒ `append` 里 `if (!isMemoryLogRef(this.file))` 为真
+⇒ 它去 `appendEvent('probe-concurrent', …)` —— 在当前工作目录里**真的写了一个文件**，
+而且这条实例的 `identity` 是 `undefined`（没有磁盘身份可比）⇒ 没有任何兜底。
+
+改前实测两种标签（同一段代码，只差前缀）：
+
+| 标签 | 结果 |
+|---|---|
+| `memory:probe-a`（真内存档） | `[fulfilled, rejected]`，seqs `[1]` —— **不会**产生重复 seq |
+| `probe-b`（裸标签 ⇒ 文件分支） | `[fulfilled, fulfilled]`，seqs `[1, 1]` —— 重复 seq |
+
+为什么真内存档不会重复：内存分支的 `append` body 里**没有 `await`**（落盘那一步是 no-op），
+两次调用是同步跑完的，第二次看到的 `lastSeq` 已经是 1。重复 seq 的**真成因**是
+「检查与落盘之间有一个 `await`」+「`identity === undefined` 时没有身份校验兜住」——
+文件分支同时具备这两条。
+
+⇒ 这条 issue 的症状是真的、修法也是对的，但「内存会话完全裸奔」这个归因要纠正：
+裸的是**被裸标签误导到文件分支**的那条路。
+
+### 修法两半
+
+1. **`append` 整体串行**（所有路径）：「读 `lastSeq` → 校验 → 落盘 → 推进」排进本日志的写入队。
+   同 seq 的并发只能一成一败；不同 seq 的两条按提交顺序依次落盘（改前第二条会被误判成
+   「seq 不单调」，因为它的比对基准停在前一条落盘之前）。
+   落点在 `event-log.ts` 的模块级 `写闸`（`WeakMap<EventLog, {尾}>`）+ `排队`：
+   **为什么不是实例字段/私有方法** —— `extension-surface.test.ts` 的结构闸钉着
+   `EventLog.prototype` 的成员恰好是 `{append, nextSeq, snapshot, state}`（TS 的 `private` 仍上原型）。
+   队尾只记「跑完了」不记成败：被拒收的那条不该让后面所有写入跟着挂（否则一次 `seq 不单调`
+   就把整份日志变成只读）。
+2. **`createInMemory` 的标签必须是内存标签**（否则抛）。这是探针打中文件分支的**根因**：
+   函数名写着 InMemory，传裸标签就悄悄写盘——「前缀写错 ⇒ 悄悄落盘、内存档其实没被测到」
+   本仓已经踩过一次（`test/session/storage/event-size.test.ts` 里那条判据的注释），
+   所以在 API 上 fail loud，不靠调用方记得。
+
+### `nextSeq()` 的边界（如实记）
+
+它是 `lastSeq + 1` 的**同步快照**，返回 `number`、等不了锁 ⇒ **取号不是预留**：两个并发调用方
+会拿到同一个号。本片**没有**让它预留（那会让「取了号但没 append」留下永久空洞，
+后续 append 全部撞「seq 不单调」）；撞号改成**落盘时 loud 失败**，并发写的正确用法是
+一次一条：`for (const e of 列表) await log.append({ ...e, seq: log.nextSeq() })`。
+这条已写进 `nextSeq()` 的 jsdoc。
+
+### 判据（5 条，`test/session/event-log.test.ts`）
+
+1. 「内存会话：两条同 seq 并发 ⇒ 一成一败，日志里只有一条」；
+2. ★「文件会话：两条同 seq 并发 ⇒ 一成一败，磁盘日志仍可 restore」；
+3. ★「文件会话：两条**不同** seq 并发 ⇒ 都成功、磁盘顺序 = 提交顺序」（改前第二条被误判不单调）；
+4. 「前一条被拒收不毒化队列」；
+5. ★「`createInMemory` 收裸标签 ⇒ 抛，且一个字节都不落盘」（阳性前提：同一路径加前缀即可用）。
+
+### 变异验证（3 个）
+
+| 变异 | 结果 |
+|---|---|
+| `排队` 变直通（等于没有串行化） | 红 2：判据 2、3 |
+| 队尾记成败（`闸.尾 = 本次`） | 红 2：判据 4 + 既有的一条 #17/#18 判据（它同样依赖「被拒收后还能继续写」） |
+| 去掉 `createInMemory` 的标签守卫 | 红 1：判据 5 |
+
+**判据 1 在变异下不变红，如实说明**：真内存档的 `append` body 没有 `await`，改前也是「一成一败」
+（见上表）。它是**契约判据**而不是变异判据——钉住「将来谁往 body 里加一个 `await`，
+这条立刻变回 `[1, 1]`」，所以留下。
+
+### 顺带修的一处 spec 漂移
+
+§2 原文写着「`lastSeq` 不另存字段，由 `events` 末事件 seq 推导」——这与同一段上方的
+`event.seq === this.lastSeq + 1` 自相矛盾，且早已不是事实（`lastSeq` 是实例字段，由
+`lastSeenSeq` 初始化；按长度推会在跳过 `ignorable` 事件后造出重复 seq，P0-6 就是修这个）。
+本刀把这一行改成事实。
+
+### 边界（不修）
+
+- **跨进程**并发不受本条影响：那是写者锁（`writer-lock.ts`）+ 磁盘身份校验的射程，
+  本片只管**同一实例**内的并发。
+- `appendEvents`（fork / 导入用的批量落盘）不走 `EventLog`，是存储层对**新目标文件**的一次批写，
+  不存在同实例排队问题。
+- 「一条日志被两个实例打开」（同进程内 `restore` 两次）仍按 #23/#25 的写者锁语义处理，
+  排队只保证**单个实例**的写入原子性。
+
+### 另一处已知漂移（本片不修，如实记）
+
+其他 spec 里指向 `event-log.ts` 的**行号**本就已漂（例如 `spec/embedding-sdk.md` /
+`spec/session-replay.md` 写 `restore` 在 `:79`，实物在本片之前就已经在 130 行上下）；本片把 `append`
+整体缩进一层、并在文件头加了写入闸，行号只会更不准。按**符号名**读（`append` / `restore` /
+`nextSeq` / `写闸`），别按行号读——这与 `spec/session-event.md` 里记的同一条教训一致。

@@ -65,8 +65,13 @@ memoryLogRef(id): string
 - `claimWriterLock(file)`（`session/writer-lock.ts:27`）：内存标签 ⇒ 返回 no-op 释放函数
   （内存日志没有跨进程写者，锁的意义为零）。
 
-`EventLog.createInMemory(label, opts)`（`session/event-log.ts:179`，**追加在类末尾**）：
+`EventLog.createInMemory(label, opts)`（`session/event-log.ts` 类末尾，**追加**）：
 **同一份 `EventLog`，只换存储** ——
+
+`label` **必须是内存标签**（`memory:` 前缀 + id），否则抛（2026-11-14，issue #14）：裸字符串会被当成
+**文件路径**，于是这个函数名里写着 InMemory 的东西会在当前工作目录悄悄落一个文件；而且那类实例没有
+磁盘身份（`identity` 为 `undefined`），并发 append 还会写进**重复 seq**。issue #14 的探针正是踩了这一条
+——`createInMemory('probe-concurrent')` 打的是文件分支，见 `event-log-history.md` 的同日演进节。
 
 | 性质 | 文件日志 | 内存日志 |
 |---|---|---|
@@ -159,6 +164,11 @@ export function createAgentSession(opts: CreateAgentSessionOptions): AgentSessio
   长期高频造会话的宿主若要回收，见演进。
 - **同标签 = 同一份**：显式给两个会话同一个内存标签属用法错误（同「拿同一个文件开两个会话」）。
   行为是确定的但各自成流：谁最后 `run()`，`restore(标签)` 就指谁。缺省标签带 uuid ⇒ 天然唯一。
+- **裸标签不是内存标签**：`createInMemory('s1')` **抛**（不猜你的意图、也不悄悄写盘）；
+  内存会话要么 `memoryLogRef(id)`，要么在工厂里省略 `logFile`（那时标签是自动生成的 `memory:<uuid>`）。
+- **并发 append**：`append` 对同一份日志是**串行**的——同 seq 的并发调用一成一败（后者报「seq 不单调」），
+  不同 seq 的按提交顺序落盘。`nextSeq()` 是同步快照、**取号不是预留**：并发写的正确形态是一次一条
+  （`await` 之后再取号），别把号跨 `await` 带出去（issue #14，见 `event-log-history.md`）。
 
 ## Testing Decisions
 

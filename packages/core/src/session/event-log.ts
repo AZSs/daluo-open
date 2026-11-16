@@ -11,7 +11,7 @@ import { emptySession, foldEvent, foldSession } from './fold.ts'
 import { SessionEvent } from './event/schema.ts'
 import type { SessionEvent as SessionEventType } from './event/schema.ts'
 import type { FoldedSession } from './fold.ts'
-import { isMemoryLogRef } from './log-ref.ts'
+import { isMemoryLogRef, MEMORY_LOG_PREFIX } from './log-ref.ts'
 
 /**
  * 这条 tool-call 的**结果**已经在哪一条事件里（issue #18）：只给报错用，返回该 `tool/result` 的 seq。
@@ -29,6 +29,35 @@ function 已落结果seq(events: readonly SessionEventType[], toolCallId: string
     if (event.type === 'tool/result' && event.toolCallId === toolCallId) return event.seq
   }
   return undefined
+}
+
+/**
+ * 每份日志一把**进程内的写入闸**（issue #14）：`append` 的全部检查与落盘都排在队里跑。
+ *
+ * 为什么必须有：`append` 的检查是「读 `lastSeq` → 比 → 落盘 → 推进 `lastSeq`」，中间有 `await`。
+ * 两个并发 append 都在 `await` 之前读到同一个 `lastSeq` ⇒ 两边都通过 `seq === lastSeq+1`
+ * ⇒ 同一份日志里出现两条相同 seq（内存会话实测 `[1, 1]`）。文件会话此前**碰巧**被
+ * `appendEvent` 的身份校验挡住，但那是「误报外部改动」的下游副作用，不是这里的不变量。
+ *
+ * 为什么放**模块级 WeakMap** 而不是实例字段或私有方法：`extension-surface.test.ts` 的结构闸钉着
+ * `EventLog.prototype` 的成员恰好是 `{append, nextSeq, snapshot, state}`（TS 的 `private` 仍上原型）。
+ * WeakMap 的键是实例 ⇒ 日志被回收时队列跟着回收，不留内存。
+ */
+const 写闸 = new WeakMap<EventLog, { 尾: Promise<unknown> }>()
+
+/**
+ * 把 `work` 排到这份日志写入队的队尾。前一次**失败**不阻塞后一次——被拒收的那条（seq 不单调、
+ * 孤儿 result、schema 不过）只该回给自己，不该让后面所有写入跟着拒；所以队尾只记「跑完了」。
+ */
+function 排队<T>(log: EventLog, work: () => Promise<T>): Promise<T> {
+  const 闸 = 写闸.get(log) ?? { 尾: Promise.resolve() }
+  写闸.set(log, 闸)
+  const 本次 = 闸.尾.then(work)
+  闸.尾 = 本次.then(
+    () => undefined,
+    () => undefined,
+  )
+  return 本次
 }
 
 export class EventLog {
@@ -115,7 +144,16 @@ export class EventLog {
     return new EventLog(file, [], emptySession(), 0, undefined, opts.onAppend, [], true)
   }
 
-  /** 下一个可用 seq（**唯一来源**——调用方别再算 `snapshot().length + 1`：跳过事件后那会撞号）。 */
+  /**
+   * 下一个可用 seq（**唯一来源**——调用方别再算 `snapshot().length + 1`：跳过事件后那会撞号）。
+   *
+   * **取号不是预留**（issue #14）：这个数字是 `lastSeq + 1` 的**同步快照**，方法本身无法等锁
+   * （它返回 `number`，不能 `await`）。所以并发调用方会**拿到同一个号**——但撞号不会再静默写进日志：
+   * `append` 已串行化，第二条到队里时 `lastSeq` 已推进，会当场抛「seq 不单调」。
+   *
+   * 并发写的正确用法是**一次一条**：`for (const e of 列表) await log.append({ ...e, seq: log.nextSeq() })`
+   * （`await` 之后取号，才看得到上一条推进的 `lastSeq`）。别把 `nextSeq()` 的结果跨 `await` 带出去。
+   */
   nextSeq(): number {
     return this.lastSeq + 1
   }
@@ -184,61 +222,67 @@ export class EventLog {
    *    已经有结果了」（同一次调用只允许一条结果，见 issue #18）。保证 fold 永不拒已落盘事件，
    *    即 current === foldSession(events) 恒成立。
    * 通过后：先落盘（appendEvent fsync）后投影（增量 foldEvent）。
+   *
+   * **整体串行**（issue #14）：下面所有步骤（含两次 `await`）都在本日志的写入队里跑，见 `排队`。
+   * 于是「读 `lastSeq` → 校验 → 推进」对同一份日志永远是原子的：并发 append 只能一个成一个败，
+   * 判据是「同 seq 的第二条必须抛」，不是「两条都写进去」。
    */
   async append(event: SessionEventType): Promise<void> {
-    // ① 单事件体积上限（G3-34）→ runtime schema 校验（zod 单一来源，运行时执行）
-    const parsed = SessionEvent.safeParse(assertEventSize(event))
-    if (!parsed.success) {
-      throw new Error(`EventLog: 事件 schema 校验失败：${parsed.error.issues.map((i) => i.message).join('; ')}`)
-    }
-    // 按 lastSeq（含被跳过的 ignorable 事件的 seq）比，不按数组末条——见字段注释。
-    if (event.seq !== this.lastSeq + 1) {
-      throw new Error(
-        `EventLog: seq 不单调（lastSeq=${this.lastSeq}，收到 ${event.seq}，须 === ${this.lastSeq + 1}）`,
-      )
-    }
-    const first = this.events[0]
-    if (first !== undefined && event.sessionId !== first.sessionId) {
-      throw new Error(
-        `EventLog: sessionId 不一致（${first.sessionId} vs ${event.sessionId}）`,
-      )
-    }
-    if (event.type === 'tool/result') {
-      const target = this.current.toolCalls.get(event.toolCallId)
-      if (target === undefined) {
+    return 排队(this, async () => {
+      // ① 单事件体积上限（G3-34）→ runtime schema 校验（zod 单一来源，运行时执行）
+      const parsed = SessionEvent.safeParse(assertEventSize(event))
+      if (!parsed.success) {
+        throw new Error(`EventLog: 事件 schema 校验失败：${parsed.error.issues.map((i) => i.message).join('; ')}`)
+      }
+      // 按 lastSeq（含被跳过的 ignorable 事件的 seq）比，不按数组末条——见字段注释。
+      if (event.seq !== this.lastSeq + 1) {
         throw new Error(
-          `EventLog: tool/result 找不到对应 tool-call '${event.toolCallId}'（孤儿 result 拒收）`,
+          `EventLog: seq 不单调（lastSeq=${this.lastSeq}，收到 ${event.seq}，须 === ${this.lastSeq + 1}）`,
         )
       }
-      /**
-       * **同一次调用只允许一条结果**（issue #18）：`has(id)` 只证明调用存在，不证明**还没有结果**。
-       * 放行第二条的后果不是崩溃而是**静默**：日志里留两条（真相两条），`fold` 的
-       * `target.output = event.output` 用后一条覆盖前一条 ⇒ 前一条结果永远不会被任何模型/读侧看到，
-       * 也没有任何报告。第一条里常常正是失败原因（错误信息）——丢掉它，回放会看到一个「成功」的会话。
-       * 想覆盖就先自己解决：要么写到新的 toolCallId，要么另开会话重跑。
-       */
-      if ('output' in target) {
-        const 已有seq = 已落结果seq(this.events, event.toolCallId)
+      const first = this.events[0]
+      if (first !== undefined && event.sessionId !== first.sessionId) {
         throw new Error(
-          `EventLog: tool-call '${event.toolCallId}' 已经有结果（${已有seq === undefined ? '已在日志里' : `seq=${已有seq}`}）` +
-            `——同一次调用只能有一条 tool/result，再写一条会让前一条永久读不到（覆盖不是本仓的语义）`,
+          `EventLog: sessionId 不一致（${first.sessionId} vs ${event.sessionId}）`,
         )
       }
-    }
-    // 先落盘后投影（禁 result-sourced）。
-    // 传预期身份：文件被外部动过 → fail loud（不静默重建、不丢历史、不分叉）。
-    // 内存会话（spec/embedding-sdk.md）：没有盘可落、也没有磁盘身份——**只有这一步**是 no-op。
-    if (!isMemoryLogRef(this.file)) {
-      // `create` 的第一笔走独占建（issue #23：并发 create 只有一个能落盘）；写成后清标记。
-      const 新建 = this.待建
-      this.identity = await appendEvent(this.file, event, this.identity, 新建 ? { 新建: true } : {})
-      this.待建 = false
-    }
-    this.events.push(deepFreeze(event))
-    this.lastSeq = event.seq
-    this.current = foldEvent(this.current, event)
-    // 落盘 + 投影都成了才外发（G9-02）：拒收/抛错的那条走到这之前就已返回，不会进流。
-    this.onAppend?.(event)
+      if (event.type === 'tool/result') {
+        const target = this.current.toolCalls.get(event.toolCallId)
+        if (target === undefined) {
+          throw new Error(
+            `EventLog: tool/result 找不到对应 tool-call '${event.toolCallId}'（孤儿 result 拒收）`,
+          )
+        }
+        /**
+         * **同一次调用只允许一条结果**（issue #18）：`has(id)` 只证明调用存在，不证明**还没有结果**。
+         * 放行第二条的后果不是崩溃而是**静默**：日志里留两条（真相两条），`fold` 的
+         * `target.output = event.output` 用后一条覆盖前一条 ⇒ 前一条结果永远不会被任何模型/读侧看到，
+         * 也没有任何报告。第一条里常常正是失败原因（错误信息）——丢掉它，回放会看到一个「成功」的会话。
+         * 想覆盖就先自己解决：要么写到新的 toolCallId，要么另开会话重跑。
+         */
+        if ('output' in target) {
+          const 已有seq = 已落结果seq(this.events, event.toolCallId)
+          throw new Error(
+            `EventLog: tool-call '${event.toolCallId}' 已经有结果（${已有seq === undefined ? '已在日志里' : `seq=${已有seq}`}）` +
+              `——同一次调用只能有一条 tool/result，再写一条会让前一条永久读不到（覆盖不是本仓的语义）`,
+          )
+        }
+      }
+      // 先落盘后投影（禁 result-sourced）。
+      // 传预期身份：文件被外部动过 → fail loud（不静默重建、不丢历史、不分叉）。
+      // 内存会话（spec/embedding-sdk.md）：没有盘可落、也没有磁盘身份——**只有这一步**是 no-op。
+      if (!isMemoryLogRef(this.file)) {
+        // `create` 的第一笔走独占建（issue #23：并发 create 只有一个能落盘）；写成后清标记。
+        const 新建 = this.待建
+        this.identity = await appendEvent(this.file, event, this.identity, 新建 ? { 新建: true } : {})
+        this.待建 = false
+      }
+      this.events.push(deepFreeze(event))
+      this.lastSeq = event.seq
+      this.current = foldEvent(this.current, event)
+      // 落盘 + 投影都成了才外发（G9-02）：拒收/抛错的那条走到这之前就已返回，不会进流。
+      this.onAppend?.(event)
+    })
   }
 
   /**
@@ -260,11 +304,23 @@ export class EventLog {
    *
    * **不登记**（调用方要的是「一份新的空会话」，`create` 的对偶）；要「同一标签同一份」用
    * `adoptInMemoryLog`，或直接 `restore(标签)`（登记过的标签会返回登记的那一份）。
+   *
+   * **标签必须是内存标签**（`memory:` 前缀，issue #14 顺带堵的路）：此前传裸标签不会报错——
+   * `isMemoryLogRef` 为假 ⇒ `append` 走**文件分支**，于是这个函数名里写着 InMemory 的东西
+   * 在当前工作目录里**悄悄落了一个文件**（而且因为没有磁盘身份，并发 append 还写进了重复 seq）。
+   * 「前缀写错 ⇒ 悄悄落盘、内存档其实没被测到」在本仓已经踩过一次（见
+   * `test/session/storage/event-size.test.ts` 里那条判据的注释），所以在 API 上 fail loud，不靠调用方记得。
    */
   static async createInMemory(
     label: string,
     opts: { onAppend?: (event: SessionEventType) => void } = {},
   ): Promise<EventLog> {
+    if (!isMemoryLogRef(label)) {
+      throw new Error(
+        `EventLog: createInMemory 的标签必须是内存标签（'${MEMORY_LOG_PREFIX}<id>'），收到 '${label}'` +
+          '——裸字符串会被当成**文件路径**写盘，那不是内存会话',
+      )
+    }
     return new EventLog(label, [], emptySession(), 0, undefined, opts.onAppend)
   }
 
