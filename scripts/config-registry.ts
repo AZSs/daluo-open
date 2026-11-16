@@ -106,7 +106,7 @@ export const 旋钮们: readonly 旋钮记载[] = [
   { 名: 'DALUO_SLOW_OP_MS', 用途: '同步热路径「慢操作探针」的阈值（ms；只在 `--debug` 下被读）', 缺省: '100', 落点: 'spec/perf-probe.md', 默认关的子系统: true },
   { 名: 'DALUO_SNAPSHOT', 用途: '文件态快照（自动打点）开关', 缺省: '开（`off` 关）', 落点: 'spec/workspace-rewind.md' },
   { 名: 'DALUO_SNAPSHOT_DIR', 用途: '影子仓库（文件态快照）的落点；按 `<名>-<路径 hash>` 分子目录，相对路径按 cwd 解析。**只读进程环境，不读项目 `.env`**（落点是写盘位置，不该由仓库内容决定）', 缺省: '<cwd>/.daluo/snapshots', 落点: 'spec/workspace-rewind.md' },
-  { 名: 'DALUO_TOOL_RESULT_MAX_CHARS', 用途: '单条工具结果的**全局上限**（字符）：内容超过它即落盘转 stub；工具自己声明的更小值仍优先（取 min）。坏值 fail loud', 缺省: '50000', 落点: 'spec/result-budget.md' },
+  { 名: 'DALUO_TOOL_RESULT_MAX_CHARS', 用途: '单条工具结果的**全局上限**（字符）：内容超过它即落盘转 stub；工具自己声明的更小值仍优先（取 min）。坏值 fail loud。**写小 ≠ 省钱**——低于 8k 时模型会改用 read_file 补读落盘文件（实测 +51% 时长），一般别低于 8000', 缺省: '50000', 落点: 'spec/result-budget.md' },
   { 名: 'DALUO_VERIFY_MAX_MINUTES', 用途: '验证者时长上限（分钟）', 缺省: '10', 落点: 'spec/a2-plan-goal.md' },
   { 名: 'DALUO_VERIFY_MAX_TURNS', 用途: '验证者轮次上限', 缺省: '60', 落点: 'spec/a2-plan-goal.md' },
 ]

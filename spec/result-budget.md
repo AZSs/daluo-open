@@ -196,3 +196,7 @@ Preview (head+tail of 2.0 KB chars; the middle is omitted):
 ## 演进（2026-11-16，issue #42）：单结果预算的全局上限可配
 
 > 这一节已迁出（2026-11）：正文见 `result-budget-history.md`（同名小节）。
+
+## 演进（2026-11-16，issue #44）：调小上限**不等于**省钱（实测评测读数）
+
+> 这一节已迁出（2026-11）：正文见 `result-budget-history.md`（同名小节）。
