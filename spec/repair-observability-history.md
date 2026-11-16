@@ -25,3 +25,21 @@
   `scripts/source-budget.json` 里把该 ceiling 显式上调到 **4124**，并留一条 `notes` 条目说明理由
   （不是静默上调 —— P3 判定当场验过：只把 note 的 `to` 写错就会报 `silent-raise` 并退出码 1）。
   **这是本仓第一次执行「棘轮的合法上调」这条路径**，可作为后续同类改动的样例。
+
+## 演进：带结尾换行的非法末行也要截断（2026-11-16，issue #33）
+
+`repairTornTail` 旧口径把「文件以换行结尾」当成「没有残行」（`lastNewline === size - 1 ⇒ return`）。
+但残行有两副面孔——**不带结尾换行**（典型崩溃残行）与**带结尾换行**（编辑器 / 同步脚本 / 手工
+`echo >>` 写出的非法行）。后者此前既不截断、也不写账：该行留在文件里，下一次 append 追在它后面就
+变成**中间损坏行**，下一次 `restore` / `daluo ls` / `daluo log` 直接判 `[corrupt]`——会话永久不可读。
+真机读数（`daluo run --resume`，同一份种子只差残行结尾）：无换行那条第一次 run 后就修好（9 行 +
+`.repairs` 一条账，第二次 run exit 0）；带换行那条第一次 run 也说「已忽略该残行继续」，实际 10 行、
+非法行仍在第 4 行，第二次 run exit 4。
+
+- 判据改成「截到那个**不完整事件行的起始字节**」：`loadEventsDetailed` 把残行行号（1-based，含版本头）
+  交给 `repairTornTail(file, 残行行号)`，两种残行走同一条修复路径。`残行起始` 在截断前**复核**那一行
+  确实非空且 JSON 解析失败——`repairTornTail` 是公开的低层原语，调用方传错行号时不能凭一个数字
+  删掉一行合法事件。
+- 于是 `repairTornTailRecorded` 的 `droppedBytes > 0` 在这条路上也成立，修复账照写（两种残行都留账）。
+- 判据：`event-log-repair.test.ts` 的「末行非法 JSON 但带结尾换行 ⇒ 同样截断 + 留账，后续 append 后
+  仍可读」。变异（把 `截到` 退回 `lastNewline + 1`）→ 恰好红这一条，另 4 条照绿。
