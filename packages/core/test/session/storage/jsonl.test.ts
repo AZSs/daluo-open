@@ -382,3 +382,57 @@ describe('appendEvents（批量）', () => {
     await expect(loadEvents(file)).resolves.toEqual([])
   })
 })
+
+/**
+ * 批量写的**写前校验**（issue #24）：批内任一条不合法 ⇒ 整批拒收，一个字节都不写。
+ *
+ * 为什么要有这组：`EventLog.append` 有 schema/seq 校验，而 `appendEvents` 是「成批已知合法」的快捷
+ * 通道，此前**只过体积上限**。于是「seq 乱序 / 跳号 / 从 0 起」的一批会原样落盘，坏在**下次 restore**——
+ * 那时代码早离开现场，日志已经坏了。每条判据都同时钉「拒了」和「磁盘没被碰」，
+ * 并配一条阳性（合法批照常写通），否则「永远 reject」也能让这组全绿。
+ */
+describe('appendEvents 写前校验：不合法的批一个字节都不写（issue #24）', () => {
+  const 用户 = (seq: number, content = 'x'): SessionEvent => ({
+    sessionId: 's1', seq, ts: '2026-09-07T00:00:01.000Z', type: 'message/user', content,
+  })
+
+  it('★ 批内 seq 不连续（跳号）⇒ 拒，文件从未创建', async () => {
+    const file = join(await tempDir(), 'gap.jsonl')
+    await expect(appendEvents(file, [createdEvent, 用户(3)])).rejects.toThrow(/批内 seq 不连续/)
+    await expect(stat(file)).rejects.toThrow() // 整批 reject ⇒ 一个字节都没写
+  })
+
+  it('★ 批内 seq 重复 ⇒ 拒（重复 seq 是最容易「看起来正常」的坏批）', async () => {
+    const file = join(await tempDir(), 'dup.jsonl')
+    await expect(appendEvents(file, [createdEvent, 用户(1)])).rejects.toThrow(/批内 seq 不连续/)
+    await expect(stat(file)).rejects.toThrow()
+  })
+
+  it('★ 空文件上首批不从 1 起 ⇒ 拒（先有空洞就会一直带下去）', async () => {
+    const file = join(await tempDir(), 'from3.jsonl')
+    await expect(appendEvents(file, [用户(3)])).rejects.toThrow(/须从 1 起/)
+    await expect(stat(file)).rejects.toThrow()
+  })
+
+  it('★ 与文件不衔接（已有日志到 seq 1，这批从 5 起）⇒ 拒，且**已有字节一个不动**', async () => {
+    const file = join(await tempDir(), 'join.jsonl')
+    await appendEvent(file, createdEvent)
+    const 前 = await readFile(file, 'utf8')
+    await expect(appendEvents(file, [用户(5)])).rejects.toThrow(/不衔接/)
+    expect(await readFile(file, 'utf8')).toBe(前)
+  })
+
+  it('★ 不合契约的事件（缺 sessionId）⇒ 拒，文件从未创建', async () => {
+    const file = join(await tempDir(), 'schema.jsonl')
+    const 缺字段 = { seq: 1, ts: '2026-09-07T00:00:00.000Z', type: 'session/created' } as unknown as SessionEvent
+    await expect(appendEvents(file, [缺字段])).rejects.toThrow(/不合契约/)
+    await expect(stat(file)).rejects.toThrow()
+  })
+
+  it('阳性前提：合法批照常写通，且**跨批**衔接（第二批从文件最大 seq + 1 起）', async () => {
+    const file = join(await tempDir(), 'ok.jsonl')
+    await appendEvents(file, [createdEvent, 用户(2)])
+    await appendEvents(file, [用户(3), 用户(4)])
+    await expect(loadEvents(file)).resolves.toHaveLength(4)
+  })
+})

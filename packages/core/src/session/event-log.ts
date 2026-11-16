@@ -4,7 +4,7 @@
  * 崩溃后 restore 全量重放回到同态。
  * 内存 current 是进程内运行态（CLAUDE.md 原则①豁免：可丢弃），但须与全量重放等价——测试证明。
  */
-import { appendEvent, assertEventSize, fileIdentity, loadEventsDetailed, repairTornTailRecorded, type IgnoredEventInfo } from './storage/jsonl.ts'
+import { appendEvent, assertEventSize, assertFreshCreateTarget, fileIdentity, loadEventsDetailed, repairTornTailRecorded, type IgnoredEventInfo } from './storage/jsonl.ts'
 import type { FileIdentity } from './storage/jsonl.ts'
 import type { TornTailInfo } from './storage/jsonl.ts'
 import { emptySession, foldEvent, foldSession } from './fold.ts'
@@ -34,6 +34,16 @@ export class EventLog {
   private lastSeq: number
 
   /**
+   * 「这份日志还没落过盘」——`create` 造出来的实例为 true，**首个事件写成后**置 false（issue #23）。
+   *
+   * 为什么不能只靠 `create` 那一刻查一次磁盘：两个进程同时 `create` 同一路径时**两边都会看到「不存在」**，
+   * 于是两边都往下写、各写一次版本头（磁盘上就多出一行非事件记录）。真正把并发判掉的是首次 append 的
+   * `wx+`（O_CREAT|O_EXCL，见 `storage/jsonl.ts` 的 `openForAppend`）：内核只会让一个赢，输的那个报
+   * 「已存在」。写成之后本标记清掉——文件已经在，后续走普通 append（否则第二次 append 又去独占建）。
+   */
+  private 待建: boolean
+
+  /**
    * **本次进程新写入**的事件的回调（`G9-02` 结构化输出的实时事件流接缝，`spec/cli-structured-output.md` §3）。
    *
    * 为什么挂在 `append` 上：它是**唯一**的落盘咽喉（所有 `log.append` 都汇到这里，包括各 scheduler step
@@ -61,6 +71,8 @@ export class EventLog {
     identity?: FileIdentity,
     onAppend?: (event: SessionEventType) => void,
     ignored: readonly IgnoredEventInfo[] = [],
+    /** `create` 出来、还**没落过盘**（见字段 `待建`）。`restore` 恒为 false。 */
+    待建 = false,
   ) {
     this.file = file
     this.events = events
@@ -69,11 +81,20 @@ export class EventLog {
     this.identity = identity
     this.onAppend = onAppend
     this.ignored = ignored
+    this.待建 = 待建
   }
 
-  /** 空会话（events=[], current=emptySession()）；首个 append 须 seq 1。 */
+  /**
+   * 空会话（events=[], current=emptySession()）：「**新建**一份日志」，首个 append 须 seq 1。
+   *
+   * `create` 撞上已有日志 ⇒ 抛（issue #23）。此前它不碰磁盘、也不查，于是
+   * 「对一个健康日志 `create` 再 append」会把 seq 从 1 重写——`restore` 读回来是「seq 从 1 重来」的
+   * 脏日志，而调用方那侧一切「成功」。两个 create **并发**的情况另有 `wx+` 独占建兜（见 `append`）。
+   */
   static async create(file: string, opts: { onAppend?: (event: SessionEventType) => void } = {}): Promise<EventLog> {
-    return new EventLog(file, [], emptySession(), 0, undefined, opts.onAppend)
+    // 内存会话没有盘可撞（`restore` 那侧同一条豁免）。
+    if (!isMemoryLogRef(file)) await assertFreshCreateTarget(file)
+    return new EventLog(file, [], emptySession(), 0, undefined, opts.onAppend, [], true)
   }
 
   /** 下一个可用 seq（**唯一来源**——调用方别再算 `snapshot().length + 1`：跳过事件后那会撞号）。 */
@@ -170,7 +191,12 @@ export class EventLog {
     // 先落盘后投影（禁 result-sourced）。
     // 传预期身份：文件被外部动过 → fail loud（不静默重建、不丢历史、不分叉）。
     // 内存会话（spec/embedding-sdk.md）：没有盘可落、也没有磁盘身份——**只有这一步**是 no-op。
-    if (!isMemoryLogRef(this.file)) this.identity = await appendEvent(this.file, event, this.identity)
+    if (!isMemoryLogRef(this.file)) {
+      // `create` 的第一笔走独占建（issue #23：并发 create 只有一个能落盘）；写成后清标记。
+      const 新建 = this.待建
+      this.identity = await appendEvent(this.file, event, this.identity, 新建 ? { 新建: true } : {})
+      this.待建 = false
+    }
     this.events.push(deepFreeze(event))
     this.lastSeq = event.seq
     this.current = foldEvent(this.current, event)
