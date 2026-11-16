@@ -473,6 +473,90 @@ describe('createPolicy workspace profile 文件写降 ask（spec/refactor-plan �
   })
 })
 
+/**
+ * issue #29：相对路径重写分支此前**提前 return allow**，跳过了后面「副作用文件写降 ask」那道闸 ——
+ * 于是同一策略两条路径两种结果：`write_file {path:"inside.txt"}` 在 read-only/workspace 下直接落盘，
+ * 换成绝对路径才 ask。判据必须**两种写法都断言**（只测一种的话，改回早退仍然绿）。
+ */
+describe('相对路径不许绕过确认闸（issue #29）', () => {
+  for (const profile of ['read-only', 'workspace'] as const) {
+    it(`★ ${profile} 下 write_file 相对路径也降 ask（改前：重写后直接 allow，文件被写入）`, () => {
+      const policy = createPolicy({ cwd, forbiddenCommands: [], profile })
+      const out = policy(call({ toolName: 'write_file', input: { path: 'inside.txt', content: 'X' } }))
+      expect(out.kind, '相对路径与绝对路径必须同一档').toBe('ask')
+      // 阳性对照：同一 profile、同一工具，绝对路径本来就是 ask（两条都红才说明闸真的在这）
+      expect(policy(call({ toolName: 'write_file', input: { path: resolve(cwd, 'inside.txt'), content: 'X' } })).kind).toBe('ask')
+    })
+
+    it(`★ ${profile} 下 edit 相对路径也降 ask`, () => {
+      const policy = createPolicy({ cwd, forbiddenCommands: [], profile })
+      expect(policy(call({ toolName: 'edit', input: { path: 'target.txt', old_string: 'a', new_string: 'b' } })).kind).toBe('ask')
+    })
+  }
+
+  it('multiedit（edits[].path，一直走不到早退分支）同样是 ask——同一张表一并钉住', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [], profile: 'read-only' })
+    const input = { edits: [{ path: 'a.txt', old_string: 'a', new_string: 'b' }] }
+    expect(policy(call({ toolName: 'multiedit', input })).kind).toBe('ask')
+  })
+
+  it('danger-full 对照：相对路径写仍自动放行，且 path 被重写成基点内绝对（重写本身没丢）', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [] })
+    const out = policy(call({ toolName: 'write_file', input: { path: 'inside.txt', content: 'x' } }))
+    expect(out.kind).toBe('allow')
+    expect(inputOf(out)).toMatchObject({ path: resolve(cwd, 'inside.txt') })
+  })
+})
+
+/**
+ * issue #30：`bash` 的只读白名单（cat/head/grep…）在档位 gate 里**先**放行，于是跨根凭据文件
+ * 直接进 tool result —— 而同一文件用 `read_file` 读是 deny。判据覆盖三种程序（证明不是 cat 单点）、
+ * 两层档位、`~` 字面量、plan 模式，另加两条阳性对照（别把整张白名单打死）。
+ */
+describe('bash 只读白名单不许读跨根凭据（issue #30）', () => {
+  afterEach(() => setSandboxProbe(undefined))
+  const 私钥 = resolve('/home/user/.ssh/id_rsa')
+
+  for (const profile of ['read-only', 'workspace'] as const) {
+    it(`★ ${profile} 下 cat/head/grep 跨根私钥一律 deny（且不给 ask——问也只会答是）`, () => {
+      const policy = createPolicy({ cwd, forbiddenCommands: [], profile })
+      for (const command of [`cat ${私钥}`, `head -c 100 ${私钥}`, `grep TOPSECRET ${私钥}`]) {
+        const out = policy(call({ toolName: 'bash', input: { command } }))
+        expect(out.kind, `${command} 必须被拒`).toBe('deny')
+        expect(out.kind === 'deny' && out.reason).toContain('凭据类文件')
+      }
+    })
+  }
+
+  it('★ 字面 `~/.ssh/id_rsa` 也 deny（argv 没经过 shell，`~` 不会被展开成"普通相对路径"）', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [], profile: 'read-only' })
+    const out = policy(call({ toolName: 'bash', input: { command: 'cat ~/.ssh/id_rsa' } }))
+    expect(out.kind).toBe('deny')
+  })
+
+  it('plan 模式 + 有沙箱后端：仍 deny（OS 沙箱管写不管读，放行分支不能盖住这一条）', () => {
+    setSandboxProbe(() => true)
+    const policy = createPolicy({ cwd, forbiddenCommands: [], profile: 'read-only' })
+    const out = policy(call({ toolName: 'bash', input: { command: `cat ${私钥}` }, mode: 'plan' }))
+    expect(out.kind).toBe('deny')
+    expect(out.kind === 'deny' && out.reason).toContain('凭据类文件')
+  })
+
+  it('阳性对照：跨根**普通**文件不受影响（只读白名单照旧放行——本刀只收凭据那一类）', () => {
+    // 如实记：`cat` 的跨根读本来就不受路径范围约束（逃逸门管的是 `cd` 与绝对路径**程序**，
+    // 不管参数；白名单只看「整条命令干净」）。那一档要不要收是产品决定，本 issue 只收凭据短名单 ——
+    // 若哪天要整档收，改这里会立刻红，提醒它是一次策略变更而不是顺手加严。
+    const policy = createPolicy({ cwd, forbiddenCommands: [], profile: 'read-only' })
+    expect(policy(call({ toolName: 'bash', input: { command: `cat ${resolve('/home/user/notes.txt')}` } })).kind).toBe('allow')
+  })
+
+  it('阳性对照：cwd 内的普通文件照旧自动放行；界内 `.env` 也不拦（与 read_file 同口径）', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [], profile: 'read-only' })
+    expect(policy(call({ toolName: 'bash', input: { command: `cat ${resolve(cwd, 'a.txt')}` } })).kind).toBe('allow')
+    expect(policy(call({ toolName: 'bash', input: { command: `cat ${resolve(cwd, '.env')}` } })).kind).toBe('allow')
+  })
+})
+
 describe('createPolicy 无沙箱裸跑的告知（bareRunCaveat，2026-09-13）', () => {
   afterEach(() => setSandboxProbe(undefined))
 

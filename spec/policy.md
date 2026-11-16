@@ -259,3 +259,7 @@ decision.on('before/tool', createPolicy({ cwd, forbiddenCommands }))
 ## 演进：企业级两条的 2026-10-23 复核 —— **审计**半边今天到底缺什么
 
 > 这一节已迁出（2026-11）：正文见 `policy-history.md`（同名小节）。
+
+## 演进：相对路径绕过确认闸 + bash 白名单读跨根凭据（2026-11-16，issue #29 / #30）
+
+> 这一节已迁出（2026-11）：正文见 `policy-history.md`（同名小节）。
