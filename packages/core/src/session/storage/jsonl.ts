@@ -12,6 +12,7 @@ import { safeSideChannel } from './side-channel.ts'
 import { truncateForRollback } from './rollback.ts'
 import {
   DALUO_FORMAT_VERSION,
+  CorruptLogError,
   SessionFormatUnsupportedError,
   checksumOf,
   parseVersionHeader,
@@ -27,6 +28,7 @@ import {
  * 调用方（`packages/core/src/internal.ts` 是 `export *`）看到的符号一个不少。 */
 export {
   DALUO_FORMAT_VERSION,
+  CorruptLogError,
   SessionFormatUnsupportedError,
   parseVersionHeader,
   type IgnoredEventInfo,
@@ -411,7 +413,10 @@ export async function loadEventsDetailed(
     const headerVersion = parseVersionHeader(firstLine)
     if (headerVersion !== undefined) {
       if (headerVersion > DALUO_FORMAT_VERSION) {
-        throw new Error(
+        // 版本比本 build 新 = 「文件没坏，是比代码新」——用 `SessionFormatUnsupportedError`（同未知事件类型），
+        // 服务端据此映射成 `409 unsupported-format`，而不是让人以为日志坏了（issue #28）。文案逐字不动：
+        // CLI 的 `errors.ts` 按 `/format version|需升级以读取/` 认这一档（判据依赖那句原文）。
+        throw new SessionFormatUnsupportedError(
           `session log "${file}" has format version ${headerVersion}, but this build supports up to ${DALUO_FORMAT_VERSION} — 需升级以读取该文件`,
         )
       }
@@ -442,7 +447,7 @@ export async function loadEventsDetailed(
   // 首事件被当版本头吞掉，剩下那条 seq=2 又因本项缺失被放行。两条都得堵。
   const 断言首条seq = (seq: number, 行号: number): void => {
     if (lastSeenSeq !== 0 || seq === 1) return
-    throw new Error(
+    throw new CorruptLogError(
       `corrupt session log at ${file}:${行号}: 首条事件 seq 必须是 1（收到 ${seq}）——` +
         `日志被截头了：前 ${seq - 1} 条已丢失，在空洞上续写会造出看不见的缺口`,
     )
@@ -469,7 +474,7 @@ export async function loadEventsDetailed(
         })
         break // 截断至此（其后不可能有完整事件）
       }
-      throw new Error(
+      throw new CorruptLogError(
         `corrupt session log at ${file}:${i + 1}: ${error instanceof Error ? error.message : String(error)}`,
       )
     }
@@ -506,7 +511,7 @@ export async function loadEventsDetailed(
       parsed = SessionEvent.parse(raw)
     } catch (error) {
       // JSON 合法但 schema 非法 = 逻辑脏数据（非崩溃残行）——末行也不容忍，必须暴露。
-      throw new Error(
+      throw new CorruptLogError(
         `corrupt session log at ${file}:${i + 1}: ${error instanceof Error ? error.message : String(error)}`,
       )
     }
@@ -517,7 +522,7 @@ export async function loadEventsDetailed(
     // 按末条比会把**合法日志**误判成损坏（空档是设计允许的）。
     断言首条seq(parsed.seq, i + 1)
     if (lastSeenSeq > 0 && parsed.seq !== lastSeenSeq + 1) {
-      throw new Error(
+      throw new CorruptLogError(
         `corrupt session log at ${file}:${i + 1}: seq 非单调（上一条 ${lastSeenSeq}，本条 ${parsed.seq}，须 === ${lastSeenSeq + 1}）`,
       )
     }

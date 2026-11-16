@@ -43,6 +43,8 @@ export const ERROR_CODES = [
   'not-text', // 415：不是文本（NUL 或非法 UTF-8）——与 not-regular-file 是两件事
   'no-screen', // 501：这个会话没有屏幕（管道档）
   'launch-failed', // 500：宿主动作（打开外部应用）真的失败了
+  'corrupt-session', // 409：会话日志损坏/截头（修不了、别重试——重试永远不会成功）
+  'unsupported-format', // 409：日志比本版本新（要升级 build，不是文件坏了）
 ] as const
 
 export type ErrorCode = (typeof ERROR_CODES)[number]
