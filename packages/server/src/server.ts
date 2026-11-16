@@ -99,6 +99,7 @@ import { settingsRoutes } from './settings-routes.ts'
 import { sessionRoutes } from './session-routes.ts'
 import { pluginManagementRoutes } from './plugin-management.ts'
 import { goalRoutes } from './goal-routes.ts'
+import { writerBusyReason } from './writer-guard.ts'
 import { 搜索响应 } from './search-route.ts'
 import { webRoutes, webShell, type WebServerOptions } from './web.ts'
 import { isWithinDir, liveWriterPid, readRepairs, writerBusyMessage } from '@daluo/core/internal'
@@ -572,11 +573,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     // 模块 18（spec/web-ui.md）：目标 / 计划模式的用户写入口（spec/goal-ops.md、spec/plan-mode.md）。
     ...goalRoutes({
       resolveSession: (name) => resolveSessionFile(sessionsDirOf(activeRoot), name),
-      busyReason: (file) => {
-        const 外部队列写者 = runningOf(file) || runningLogs.has(file) || channels.has(file) ? undefined : liveWriterPid(file)
-        if (!(runningOf(file) || runningLogs.has(file) || channels.has(file) || 外部队列写者 !== undefined)) return undefined
-        return 外部队列写者 === undefined ? '该会话正在跑' : writerBusyMessage(外部队列写者)
-      },
+      // 「在跑 / 外部写者」的判定单一来源是 `writer-guard.ts`（与 /sessions/* 同一份，别在这里手抄第二份）
+      busyReason: (file) => writerBusyReason({ runningOf, runningLogs, channels }, file),
     }),
     // 运行态四条（拆 `server.ts` 第 9 刀）：`/running` 与 `/runs*`（注册表由载体持有，这四条只读）。
     ...runRoutes({ root: () => activeRoot, runs, runningOf }),

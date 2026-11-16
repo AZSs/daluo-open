@@ -8,8 +8,9 @@
  * 载体只提供「当前根 + 跑着的那份活日志 + 通道表 + run 注册表」。
  *
  * **两条纪律**：
- * 1. **队列的写必须落在活日志实例上**（单写者）：跑到一半的会话另开一份 `EventLog` 会撞
- *    「已被外部改动」，也会让正在跑的那轮看不见这次改道。
+ * 1. **队列的写必须落在活日志实例上**（单写者）：跑到一半的会话另开一份 `EventLog`，正在跑的那轮
+ *    就看不见这次入队/改道（`onAppend` 订阅挂在那份活实例上）。issue #27 之后「另开一份会不会写坏文件」
+ *    已由按路径分键的写入闸挡住，但**看得见**这件事仍然只有活实例能给。
  * 2. **core 的用户错误如实转 400**（`LifecycleUserError`：空内容 / 待发项不在队列里），不吞成 500。
  */
 import { existsSync, mkdirSync } from 'node:fs'
@@ -23,6 +24,7 @@ import { resolveSessionFile } from './events.ts'
 import { NOSNIFF, json } from './http-primitives.ts'
 import { MAX_UPLOAD_SUFFIX, UPLOADS_SUBDIR, looksLikeText, readCappedBytes, safeUploadName } from './request-body.ts'
 import type { RouteDef } from './routes.ts'
+import { withSessionLog } from './session-log.ts'
 import { 搜索响应 } from './search-route.ts'
 import { sessionsDirOf, type SessionRunningOf } from './session-summaries.ts'
 import type { AskChannel } from '@daluo/core/internal'
@@ -246,26 +248,32 @@ export function inputRoutes(deps: InputRoutesDeps): RouteDef[] {
         const content = typeof req.content === 'string' ? req.content : ''
         const id = typeof req.id === 'string' ? req.id : ''
         const placement = req.placement === 'steering' ? 'steering' : req.placement === 'queued' ? 'queued' : undefined
-        // 同上：**跑着的那一轮**要能看见这次入队（它读的是活日志的内存 fold 态）
-        const log = runningLogs.get(file) ?? (await EventLog.restore(file, { onTruncated: () => undefined }))
+        // issue #27：四个 op 都是**读改写**（读 pending → 算事件 → append → 回投影）。整段进写入闸，
+        // 否则两条并发请求各读一次旧态、各自算 seq ⇒ 会话被写成 `[1,2,3,3]` 后 `[corrupt]`。
         try {
-          if (req.op === 'add') {
-            const newId = await enqueueInput(log, { content, ...(placement === undefined ? {} : { placement }) })
-            return json(200, { id: newId, op: 'add', pending: pendingInputs(log) }, NOSNIFF)
-          }
-          if (req.op === 'edit') {
-            await editInput(log, id, content)
-            return json(200, { id, op: 'edit', pending: pendingInputs(log) }, NOSNIFF)
-          }
-          if (req.op === 'remove') {
-            await removeInput(log, id)
-            return json(200, { id, op: 'remove', pending: pendingInputs(log) }, NOSNIFF)
-          }
-          if (req.op === 'steer') {
-            await requeueInput(log, id, placement ?? 'steering')
-            return json(200, { id, op: 'steer', pending: pendingInputs(log) }, NOSNIFF)
-          }
-          return json(400, { error: `未知 op：${String(req.op)}（add / edit / remove / steer）`, code: 'bad-request' })
+          return await withSessionLog(
+            file,
+            async (log) => {
+              if (req.op === 'add') {
+                const newId = await enqueueInput(log, { content, ...(placement === undefined ? {} : { placement }) })
+                return json(200, { id: newId, op: 'add', pending: pendingInputs(log) }, NOSNIFF)
+              }
+              if (req.op === 'edit') {
+                await editInput(log, id, content)
+                return json(200, { id, op: 'edit', pending: pendingInputs(log) }, NOSNIFF)
+              }
+              if (req.op === 'remove') {
+                await removeInput(log, id)
+                return json(200, { id, op: 'remove', pending: pendingInputs(log) }, NOSNIFF)
+              }
+              if (req.op === 'steer') {
+                await requeueInput(log, id, placement ?? 'steering')
+                return json(200, { id, op: 'steer', pending: pendingInputs(log) }, NOSNIFF)
+              }
+              return json(400, { error: `未知 op：${String(req.op)}（add / edit / remove / steer）`, code: 'bad-request' })
+            },
+            runningLogs,
+          )
         } catch (error) {
           // core 的用户级错误（空内容 / 待发项不在队列里）如实转成 400——**不吞**
           if (error instanceof LifecycleUserError) {

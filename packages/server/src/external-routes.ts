@@ -19,6 +19,7 @@ import { fileErrorStatus, resolveWorkspacePath } from './files.ts'
 import { NOSNIFF, json } from './http-primitives.ts'
 import { REFERENCE_PROMPT, listCandidates } from './refs.ts'
 import type { RouteDef } from './routes.ts'
+import { withSessionLog } from './session-log.ts'
 import { sessionsDirOf } from './session-summaries.ts'
 
 export interface ExternalRoutesDeps {
@@ -149,6 +150,8 @@ export function externalRoutes(deps: ExternalRoutesDeps): RouteDef[] {
         if (wanted.profile !== 'read-only' && wanted.profile !== 'workspace' && wanted.profile !== 'danger-full') {
           return json(400, { error: "profile 只能是 read-only / workspace / danger-full", code: 'bad-request' })
         }
+        // 收进 const：属性窄化活不过回调（TS 不保证闭包执行时它还是那个联合类型）
+        const profile = wanted.profile
         let file: string
         try {
           file = resolveSessionFile(sessionsDirOf(root()), typeof wanted.session === 'string' ? wanted.session : '')
@@ -156,16 +159,23 @@ export function externalRoutes(deps: ExternalRoutesDeps): RouteDef[] {
           return json(400, { error: error instanceof Error ? error.message : String(error) })
         }
         if (!existsSync(file)) return json(404, { error: '这个会话还没有日志（先发一条消息再切档）', code: 'not-found' })
-        const log = runningLogs.get(file) ?? (await EventLog.restore(file, { onTruncated: () => undefined }))
-        const sessionId = log.state.sessionId
-        if (sessionId === undefined) return json(409, { error: '会话还没有身份（缺 session/created）', code: 'conflict' })
-        await log.append({
-          sessionId, seq: log.nextSeq(), ts: new Date().toISOString(),
-          type: 'policy/profile', profile: wanted.profile, by: 'user',
-        })
-        // 生效档跟着更新（下一次 /chat 会再按日志确认一次——这里只是让"当前这轮之后"立刻对）
-        deps.effectiveProfile.set(wanted.profile)
-        return json(200, { ok: true, profile: wanted.profile, appliesTo: 'next-request' }, NOSNIFF)
+        // 整段进写入闸（issue #27）：读身份 → 取号 → append 是读改写，两条并发切档不能各写一条。
+        return await withSessionLog(
+          file,
+          async (log) => {
+            const sessionId = log.state.sessionId
+            if (sessionId === undefined) return json(409, { error: '会话还没有身份（缺 session/created）', code: 'conflict' })
+            await log.append({
+              sessionId, seq: log.nextSeq(), ts: new Date().toISOString(),
+              type: 'policy/profile', profile, by: 'user',
+            })
+            // 生效档跟着更新（下一次 /chat 会再按日志确认一次——这里只是让"当前这轮之后"立刻对）。
+            // 放在 append 之后：日志是真相，没落盘就不改生效档。
+            deps.effectiveProfile.set(profile)
+            return json(200, { ok: true, profile, appliesTo: 'next-request' }, NOSNIFF)
+          },
+          runningLogs,
+        )
       },
     },
     {

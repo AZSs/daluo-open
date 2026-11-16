@@ -28,6 +28,7 @@ import {
   scopesOverlap,
   seatLogFileIn,
   statusLabel,
+  withLogLock,
 } from '@daluo/core/internal'
 // 团队协作态已拆出 core（第 7 刀，@daluo/team）：服务/类型面从能力包拿；
 // 路径约定与 write-scope 仍在 core（磁盘契约 + fold 低层依赖）。
@@ -498,28 +499,37 @@ export function teamRoutes(deps: TeamRoutesDeps): readonly RouteDef[] {
         const file = resolved.file
         // **单一写者**：会话在跑时模型工具面正握着任务板，面板写进去会绕过 CAS 的「读-判-写」原子段。
         // 外部进程（CLI 等）同理——先拒绝，等这一轮结束再认领（spec/web-errors.md：busy）。
-        if (deps.running(file)) {
-          return 响应(409, { error: '会话还在跑：等这一轮结束再认领（团队任务板同时只许一个写者）', code: 'busy' })
-        }
-        const 外部写者 = deps.liveWriterPid(file)
-        if (外部写者 !== undefined) return 响应(409, { error: deps.writerBusyMessage(外部写者), code: 'busy' })
-        let log: EventLog
-        try {
-          log = await EventLog.restore(file, { onTruncated: () => undefined })
-        } catch (error) {
-          return 响应(404, { error: `会话文件不存在或不可读：${name}`, cause: error instanceof Error ? error.message : String(error) })
-        }
-        try {
-          const task = await claimTask(log, { taskId, expectedRevision })
-          return 响应(200, { ok: true, task })
-        } catch (error) {
-          // TeamError 是**语义拒绝**（revision 过期/非 pending/被前置阻塞/未知任务）——不是 500。
-          if (error instanceof TeamError) {
-            const mapped = claimErrorResponse(error)
-            return 响应(mapped.status, { error: error.message, code: mapped.code, ...(mapped.stale === true ? { stale: true } : {}) })
+        // 判定在**闸内再判一次**：从上面判完到我拿日志之间，那一轮可能刚好起来（issue #27 的 TOCTOU）。
+        const 忙响应 = (): Response | undefined => {
+          if (deps.running(file)) {
+            return 响应(409, { error: '会话还在跑：等这一轮结束再认领（团队任务板同时只许一个写者）', code: 'busy' })
           }
-          throw error
+          const 外部写者 = deps.liveWriterPid(file)
+          return 外部写者 === undefined ? undefined : 响应(409, { error: deps.writerBusyMessage(外部写者), code: 'busy' })
         }
+        return await withLogLock(file, async () => {
+          const 忙 = 忙响应()
+          if (忙 !== undefined) return 忙
+          let log: EventLog
+          try {
+            log = await EventLog.restore(file, { onTruncated: () => undefined })
+          } catch (error) {
+            return 响应(404, { error: `会话文件不存在或不可读：${name}`, cause: error instanceof Error ? error.message : String(error) })
+          }
+          try {
+            // 认领是**读改写**（读 revision → 判 pending → append）：两条并发认领各读一次旧态就会各写一条，
+            // 而这个日志文件没有第二个写者容得下两份 seq ⇒ 整段排在路径闸里（issue #27）。
+            const task = await claimTask(log, { taskId, expectedRevision })
+            return 响应(200, { ok: true, task })
+          } catch (error) {
+            // TeamError 是**语义拒绝**（revision 过期/非 pending/被前置阻塞/未知任务）——不是 500。
+            if (error instanceof TeamError) {
+              const mapped = claimErrorResponse(error)
+              return 响应(mapped.status, { error: error.message, code: mapped.code, ...(mapped.stale === true ? { stale: true } : {}) })
+            }
+            throw error
+          }
+        })
       },
     },
     {
@@ -576,31 +586,35 @@ export function teamRoutes(deps: TeamRoutesDeps): readonly RouteDef[] {
         if (name === '' || to === '' || content === '') return 响应(400, { error: '需要 session、to、content（非空）', code: 'bad-request' })
         const resolved = 会话文件(deps, name)
         if (!resolved.ok) return resolved.response
-        let log: EventLog
-        try {
-          log = await EventLog.restore(resolved.file, { onTruncated: () => undefined })
-        } catch (error) {
-          return 响应(404, { error: `会话文件不存在或不可读：${name}`, cause: error instanceof Error ? error.message : String(error) })
-        }
-        // 父会话在跑就复用它在跑那只服务（同一串行器）；空闲时用只写服务（不 spawn，只 append）。
-        const service = deps.service(resolved.file) ?? createClaimService(log)
-        try {
-          const result = await service.sendMessage({ caller: LEAD_NAME, target: to, content })
-          const member = service.listMemberViews().find((m) => m.name === to)
-          return 响应(200, {
-            ok: true,
-            status: result.status,
-            targetRunning: result.targetRunning,
-            messageId: result.id,
-            ...(member === undefined ? {} : { messages: 成员消息(log, member.id) }),
-          })
-        } catch (error) {
-          if (error instanceof TeamError) {
-            const mapped = 对话错误响应(error)
-            return 响应(mapped.status, { error: error.message, code: mapped.code })
+        // 落一条成员消息 = 取号 + append：同样要在路径闸里（issue #27）——两条并发投递各 restore 一份
+        // 就会各写一条同 seq，日志随即 fold 不出来。
+        return await withLogLock(resolved.file, async () => {
+          let log: EventLog
+          try {
+            log = await EventLog.restore(resolved.file, { onTruncated: () => undefined })
+          } catch (error) {
+            return 响应(404, { error: `会话文件不存在或不可读：${name}`, cause: error instanceof Error ? error.message : String(error) })
           }
-          throw error
-        }
+          // 父会话在跑就复用它在跑那只服务（同一串行器）；空闲时用只写服务（不 spawn，只 append）。
+          const service = deps.service(resolved.file) ?? createClaimService(log)
+          try {
+            const result = await service.sendMessage({ caller: LEAD_NAME, target: to, content })
+            const member = service.listMemberViews().find((m) => m.name === to)
+            return 响应(200, {
+              ok: true,
+              status: result.status,
+              targetRunning: result.targetRunning,
+              messageId: result.id,
+              ...(member === undefined ? {} : { messages: 成员消息(log, member.id) }),
+            })
+          } catch (error) {
+            if (error instanceof TeamError) {
+              const mapped = 对话错误响应(error)
+              return 响应(mapped.status, { error: error.message, code: mapped.code })
+            }
+            throw error
+          }
+        })
       },
     },
     {

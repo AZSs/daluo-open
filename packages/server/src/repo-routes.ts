@@ -17,6 +17,7 @@ import { backgroundRegistry, feedbackEntries, recordFeedback, retractFeedback } 
 import { resolveSessionFile } from './events.ts'
 import { NOSNIFF, json, readJsonObject } from './http-primitives.ts'
 import type { RouteDef } from './routes.ts'
+import { withSessionLog } from './session-log.ts'
 import { sessionsDirOf } from './session-summaries.ts'
 import { mapBackgroundTask } from './team-panel.ts'
 
@@ -119,23 +120,28 @@ export function repoRoutes(deps: RepoRoutesDeps): RouteDef[] {
           return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
         }
         if (!existsSync(file)) return json(404, { error: `会话文件不存在：${sessionName}`, code: 'not-found' })
-        // 跑着的那一轮要能看见这次反馈（它读的是活日志的内存 fold 态）——同 /queue 的口径
-        const log = runningLogs.get(file) ?? (await EventLog.restore(file, { onTruncated: () => undefined }))
-        if (method === 'GET') return json(200, { entries: feedbackEntries(log) }, NOSNIFF)
+        if (method === 'GET') {
+          // 只读：跑着的那一轮读的是活日志的内存 fold 态（同 /queue 的口径），不进闸
+          const log = runningLogs.get(file) ?? (await EventLog.restore(file, { onTruncated: () => undefined }))
+          return json(200, { entries: feedbackEntries(log) }, NOSNIFF)
+        }
         const req = body as { op?: unknown; kind?: unknown; rating?: unknown; messageSeq?: unknown; category?: unknown; note?: unknown; id?: unknown }
         try {
-          if (req.op === 'retract') {
-            await retractFeedback(log, String(req.id ?? ''))
-            return json(200, { op: 'retract', entries: feedbackEntries(log) }, NOSNIFF)
-          }
-          const id = await recordFeedback(log, {
-            kind: req.kind === 'session' ? 'session' : 'message',
-            ...(req.rating === 'positive' || req.rating === 'negative' ? { rating: req.rating } : {}),
-            ...(typeof req.messageSeq === 'number' ? { messageSeq: req.messageSeq } : {}),
-            ...(typeof req.category === 'string' ? { category: req.category } : {}),
-            ...(typeof req.note === 'string' ? { note: req.note } : {}),
-          })
-          return json(200, { op: 'record', id, entries: feedbackEntries(log) }, NOSNIFF)
+          // 读改写（读条目 → 算事件 → append → 回投影）整段进写入闸（issue #27）
+          return await withSessionLog(file, async (log) => {
+            if (req.op === 'retract') {
+              await retractFeedback(log, String(req.id ?? ''))
+              return json(200, { op: 'retract', entries: feedbackEntries(log) }, NOSNIFF)
+            }
+            const id = await recordFeedback(log, {
+              kind: req.kind === 'session' ? 'session' : 'message',
+              ...(req.rating === 'positive' || req.rating === 'negative' ? { rating: req.rating } : {}),
+              ...(typeof req.messageSeq === 'number' ? { messageSeq: req.messageSeq } : {}),
+              ...(typeof req.category === 'string' ? { category: req.category } : {}),
+              ...(typeof req.note === 'string' ? { note: req.note } : {}),
+            })
+            return json(200, { op: 'record', id, entries: feedbackEntries(log) }, NOSNIFF)
+          }, runningLogs)
         } catch (error) {
           // 不合规一律 400 + core 的原话（LifecycleUserError 是用户错误，不是 500）
           return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })

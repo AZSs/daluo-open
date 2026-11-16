@@ -16,6 +16,7 @@ import { EventLog, createBuiltinCommandRegistry } from '@daluo/core'
 import { resolveSessionFile } from './events.ts'
 import { NOSNIFF, json } from './http-primitives.ts'
 import type { RouteDef } from './routes.ts'
+import { withSessionLog } from './session-log.ts'
 import { sessionsDirOf } from './session-summaries.ts'
 
 export interface CommandRoutesDeps {
@@ -61,6 +62,8 @@ export function commandRoutes(deps: CommandRoutesDeps): RouteDef[] {
         if (typeof wanted.line !== 'string' || wanted.line.trim() === '') {
           return json(400, { error: '缺 line（要执行的命令行，形如 /title 新名）', code: 'bad-request' })
         }
+        // 收进 const：属性窄化活不过回调（TS 不保证闭包执行时它还是那个类型）
+        const line = wanted.line
         let file: string
         try {
           file = resolveSessionFile(sessionsDirOf(root()), typeof wanted.logFile === 'string' ? wanted.logFile : '')
@@ -71,14 +74,20 @@ export function commandRoutes(deps: CommandRoutesDeps): RouteDef[] {
         // 命令是「对已有会话做的事」，会话还不存在就该先在输入框里说话。
         if (!existsSync(file)) return json(404, { error: '这个会话还没有日志（先发一条消息再敲命令）', code: 'not-found' })
         // 跑着的会话：**写进同一个 EventLog 实例**（单写者，同 /answer 的口径）——
-        // 另开一份会让正在跑的那轮看不见这次改名/归档。
-        const log = runningLogs.get(file) ?? (await EventLog.restore(file, { onTruncated: () => undefined }))
-        const message = await createBuiltinCommandRegistry().execute(log, wanted.line)
-        if (message === undefined) {
-          // admission miss（名字没注册/形态不对）：core **不落任何事件**，这里如实回 400
-          return json(400, { error: `未知命令：${wanted.line.split(/\s+/)[0]}（GET /commands 看可用命令）`, code: 'unknown-command' })
-        }
-        return json(200, { ok: true, message }, NOSNIFF)
+        // 另开一份会让正在跑的那轮看不见这次改名/归档。整段（拿实例 → 执行命令 → 落事件）进写入闸：
+        // 命令是读改写（`/title` 看当前标题再追加），两条并发命令各读一次旧态就会各写一条（issue #27）。
+        return await withSessionLog(
+          file,
+          async (log) => {
+            const message = await createBuiltinCommandRegistry().execute(log, line)
+            if (message === undefined) {
+              // admission miss（名字没注册/形态不对）：core **不落任何事件**，这里如实回 400
+              return json(400, { error: `未知命令：${line.split(/\s+/)[0]}（GET /commands 看可用命令）`, code: 'unknown-command' })
+            }
+            return json(200, { ok: true, message }, NOSNIFF)
+          },
+          runningLogs,
+        )
       },
     },
   ]

@@ -4,6 +4,8 @@
  * 崩溃后 restore 全量重放回到同态。
  * 内存 current 是进程内运行态（CLAUDE.md 原则①豁免：可丢弃），但须与全量重放等价——测试证明。
  */
+import { resolve } from 'node:path'
+
 import { appendEvent, assertEventSize, assertFreshCreateTarget, fileIdentity, loadEventsDetailed, repairTornTailRecorded, type IgnoredEventInfo } from './storage/jsonl.ts'
 import type { FileIdentity } from './storage/jsonl.ts'
 import type { TornTailInfo } from './storage/jsonl.ts'
@@ -12,6 +14,7 @@ import { SessionEvent } from './event/schema.ts'
 import type { SessionEvent as SessionEventType } from './event/schema.ts'
 import type { FoldedSession } from './fold.ts'
 import { isMemoryLogRef, MEMORY_LOG_PREFIX } from './log-ref.ts'
+import { byKey } from '../workspace/keyed-serial.ts'
 
 /**
  * 这条 tool-call 的**结果**已经在哪一条事件里（issue #18）：只给报错用，返回该 `tool/result` 的 seq。
@@ -32,37 +35,45 @@ function 已落结果seq(events: readonly SessionEventType[], toolCallId: string
 }
 
 /**
- * 每份日志一把**进程内的写入闸**（issue #14）：`append` 的全部检查与落盘都排在队里跑。
+ * 会话日志的**写入闸**：`append` 的全部检查与落盘都在「这份日志」的队里跑。
  *
  * 为什么必须有：`append` 的检查是「读 `lastSeq` → 比 → 落盘 → 推进 `lastSeq`」，中间有 `await`。
  * 两个并发 append 都在 `await` 之前读到同一个 `lastSeq` ⇒ 两边都通过 `seq === lastSeq+1`
- * ⇒ 同一份日志里出现两条相同 seq。
+ * ⇒ 同一份日志里出现两条相同 seq（issue #14）。
  *
- * **文件会话也没有兜底**（改前实测，别信「身份校验会挡住」）：`appendEvent` 的磁盘身份校验比的是
+ * **文件会话也没有兜底**（实测，别信「身份校验会挡住」）：`appendEvent` 的磁盘身份校验比的是
  * 自己 `open` 之后 `stat` 到的 size，而两个并发写者都在**任一写入落盘之前** stat ⇒ 两边都比中。
  * 于是一份正常文件会话（identity 已设）并发同 seq 两条 append ⇒ 两条都成功、磁盘成 `[1,2,2]`、
- * 下次 `restore` 直接抛「corrupt session log … seq 非单调」——日志被写坏、会话打不开。这是本条
- * 闸真正挡下的后果，不是「内存会话的小毛病」。
+ * 下次 `restore` 直接抛「corrupt session log … seq 非单调」——日志被写坏、会话打不开。
  *
- * 为什么放**模块级 WeakMap** 而不是实例字段或私有方法：`extension-surface.test.ts` 的结构闸钉着
- * `EventLog.prototype` 的成员恰好是 `{append, nextSeq, snapshot, state}`（TS 的 `private` 仍上原型）。
- * WeakMap 的键是实例 ⇒ 日志被回收时队列跟着回收，不留内存。
+ * **分键是规范化路径，不是实例**（issue #27）：争用面是「同一份日志文件」，而同一个文件在**同一个
+ * 进程里可以被造出多个实例**——`EventLog.restore` 两次、`create` + `restore`、服务端每个请求各
+ * `restore` 一次（`runningLogs` 没命中时）。按实例分键挡不住这条：两个实例各自读盘、各自通过校验、
+ * 各自落盘 ⇒ 服务端两条并发 `POST /queue` 就把会话写成 `[1,2,3,3]` 然后 `[corrupt]`。
+ * 所以键取 `队列键(file)`（内存会话按标签，文件会话按 `resolve` 后的绝对路径），实现复用
+ * `workspace/keyed-serial.ts` 的 `byKey`（进程内、按 key 排队、空闲回收、**可重入**）。
+ *
+ * 为什么不能是实例字段或私有方法：`extension-surface.test.ts` 的结构闸钉着 `EventLog.prototype`
+ * 的成员恰好是 `{append, nextSeq, snapshot, state}`（TS 的 `private` 仍上原型）。
  */
-const 写闸 = new WeakMap<EventLog, { 尾: Promise<unknown> }>()
+function 队列键(file: string): string {
+  // 内存标签原样（它就是「会话身份」）；文件路径取绝对路径——`./a.jsonl` 与 `/abs/a.jsonl`
+  // 是同一份文件，键必须相同。符号链接不做解析（append 路径上不引入同步 fs 调用）：不同拼写
+  // 指向同一实体时退化成「两把闸」，但磁盘身份校验会 fail loud，不会静默写坏（边界，如实记）。
+  return isMemoryLogRef(file) ? file : resolve(file)
+}
 
 /**
- * 把 `work` 排到这份日志写入队的队尾。前一次**失败**不阻塞后一次——被拒收的那条（seq 不单调、
- * 孤儿 result、schema 不过）只该回给自己，不该让后面所有写入跟着拒；所以队尾只记「跑完了」。
+ * 在**这份日志**的写入闸里跑 `work`：与 `append` 共用同一把闸（按规范化路径分键，**跨实例共享**）。
+ *
+ * 用途：`append` 只保证「落盘那一步」原子，而「读状态 → 按状态算事件 → append」整段是**读改写**——
+ * 两个请求各读一次旧态，各自算出「该写什么」，seq 与投影都会打架。把整段包进来才是原子的。
+ * **可重入**：`work` 里再 `append` 会就地执行（见 `keyed-serial.ts` 的 `已持有`），不会自己等自己。
+ *
+ * 边界：进程内。跨进程并发由 `session/writer-lock.ts` 的写者锁 + 磁盘身份校验兜（fail loud）。
  */
-function 排队<T>(log: EventLog, work: () => Promise<T>): Promise<T> {
-  const 闸 = 写闸.get(log) ?? { 尾: Promise.resolve() }
-  写闸.set(log, 闸)
-  const 本次 = 闸.尾.then(work)
-  闸.尾 = 本次.then(
-    () => undefined,
-    () => undefined,
-  )
-  return 本次
+export function withLogLock<T>(file: string, work: () => Promise<T>): Promise<T> {
+  return byKey(队列键(file), work)
 }
 
 export class EventLog {
@@ -228,12 +239,15 @@ export class EventLog {
    *    即 current === foldSession(events) 恒成立。
    * 通过后：先落盘（appendEvent fsync）后投影（增量 foldEvent）。
    *
-   * **整体串行**（issue #14）：下面所有步骤（含两次 `await`）都在本日志的写入队里跑，见 `排队`。
-   * 于是「读 `lastSeq` → 校验 → 推进」对同一份日志永远是原子的：并发 append 只能一个成一个败，
-   * 判据是「同 seq 的第二条必须抛」，不是「两条都写进去」。
+   * **整体串行**（issue #14）：下面所有步骤（含两次 `await`）都排在这份日志的写入队里跑
+   * （见 `队列键` / `withLogLock`）。于是「读 `lastSeq` → 校验 → 推进」对同一份日志永远是原子的：
+   * 并发 append 只能一个成一个败，判据是「同 seq 的第二条必须抛」，不是「两条都写进去」。
+   *
+   * **跨实例也串行**（issue #27）：队按**规范化文件路径**分，不按实例——同一份文件被 `restore` 成两个
+   * 实例时，它们共用一把闸。要用「读状态 → 算事件 → append」的整段原子性，用 `withLogLock` 包起来。
    */
   async append(event: SessionEventType): Promise<void> {
-    return 排队(this, async () => {
+    return byKey(队列键(this.file), async () => {
       // ① 单事件体积上限（G3-34）→ runtime schema 校验（zod 单一来源，运行时执行）
       const parsed = SessionEvent.safeParse(assertEventSize(event))
       if (!parsed.success) {

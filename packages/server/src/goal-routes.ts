@@ -13,7 +13,6 @@
 import { existsSync } from 'node:fs'
 
 import {
-  EventLog,
   LifecycleUserError,
   clearGoal,
   createGoal,
@@ -27,6 +26,7 @@ import {
 } from '@daluo/core/internal'
 
 import type { RouteDef } from './routes.ts'
+import { withSessionLog } from './session-log.ts'
 
 export interface GoalRoutesDeps {
   /** 会话文件名 → 绝对路径（载体给；路径门与其它会话路由同源）。 */
@@ -55,11 +55,13 @@ async function 读请求(request: Request, maxBodyBytes: number): Promise<{ sess
   return { session: record.session, body: record }
 }
 
-/** 会话文件 + 忙碌闸 + 日志恢复；任何一步失败都返回现成响应（不把「不知道」当「可以写」）。 */
-async function 打开日志(
-  deps: GoalRoutesDeps,
-  session: string,
-): Promise<{ log: EventLog } | Response> {
+/**
+ * 会话文件（路径门 + 存在性）；任何一步失败都返回现成响应（不把「不知道」当「可以写」）。
+ *
+ * **忙碌闸不在这里**（issue #27）：它要和「拿实例 → 写事件」一起进写入闸，否则「判完不忙 → 那一轮
+ * 恰好起来了 → 我照写」还是 TOCTOU。调用点用 `withSessionLog` 把两者包在同一段临界区里。
+ */
+function 定位会话(deps: GoalRoutesDeps, session: string): { file: string } | Response {
   let file: string
   try {
     file = deps.resolveSession(session)
@@ -67,13 +69,13 @@ async function 打开日志(
     return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
   }
   if (!existsSync(file)) return json(404, { error: `会话文件不存在：${session}`, code: 'not-found' })
+  return { file }
+}
+
+/** 忙碌闸的响应（跑着 / 外部写者）：两条端点共用同一句话。 */
+function 忙么(deps: GoalRoutesDeps, file: string): Response | undefined {
   const busy = deps.busyReason(file)
-  if (busy !== undefined) return json(409, { error: `${busy}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
-  try {
-    return { log: await EventLog.restore(file, { onTruncated: () => undefined }) }
-  } catch (error) {
-    return json(404, { error: `会话文件不存在或不可读：${session}`, cause: error instanceof Error ? error.message : String(error) })
-  }
+  return busy === undefined ? undefined : json(409, { error: `${busy}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
 }
 
 const 回目标 = (goal: Goal | undefined): Response => json(200, { goal: goal ?? null })
@@ -87,35 +89,39 @@ export function goalRoutes(deps: GoalRoutesDeps): readonly RouteDef[] {
       run: async (request, ctx) => {
         const parsed = await 读请求(request, ctx.maxBodyBytes)
         if (parsed instanceof Response) return parsed
-        const opened = await 打开日志(deps, parsed.session)
+        const opened = 定位会话(deps, parsed.session)
         if (opened instanceof Response) return opened
-        const log = opened.log
         const op = parsed.body.op
         const objective = typeof parsed.body.objective === 'string' ? parsed.body.objective.trim() : ''
         try {
-          if (op === 'set') {
-            if (objective === '') return json(400, { error: 'op=set 需要非空 objective（就是你要做的那句话）', code: 'bad-request' })
-            if (getGoal(log) === undefined) {
-              await createGoal(log, { objective })
-            } else {
-              await editGoal(log, { objective })
-              if (getGoal(log)?.status !== 'active') await setGoalStatus(log, 'active')
+          // 忙碌闸 + 读改写整段进写入闸（issue #27）：goal 是「读当前目标 → 决定 set/edit/pause → append」
+          return await withSessionLog(opened.file, async (log) => {
+            const 忙 = 忙么(deps, opened.file)
+            if (忙 !== undefined) return 忙
+            if (op === 'set') {
+              if (objective === '') return json(400, { error: 'op=set 需要非空 objective（就是你要做的那句话）', code: 'bad-request' })
+              if (getGoal(log) === undefined) {
+                await createGoal(log, { objective })
+              } else {
+                await editGoal(log, { objective })
+                if (getGoal(log)?.status !== 'active') await setGoalStatus(log, 'active')
+              }
+              return 回目标(getGoal(log))
             }
-            return 回目标(getGoal(log))
-          }
-          if (op === 'pause') {
-            await pauseGoal(log)
-            return 回目标(getGoal(log))
-          }
-          if (op === 'resume') {
-            await resumeGoal(log)
-            return 回目标(getGoal(log))
-          }
-          if (op === 'clear') {
-            await clearGoal(log)
-            return 回目标(getGoal(log))
-          }
-          return json(400, { error: `op 只能是 set/pause/resume/clear（收到 ${String(op)}）`, code: 'bad-request' })
+            if (op === 'pause') {
+              await pauseGoal(log)
+              return 回目标(getGoal(log))
+            }
+            if (op === 'resume') {
+              await resumeGoal(log)
+              return 回目标(getGoal(log))
+            }
+            if (op === 'clear') {
+              await clearGoal(log)
+              return 回目标(getGoal(log))
+            }
+            return json(400, { error: `op 只能是 set/pause/resume/clear（收到 ${String(op)}）`, code: 'bad-request' })
+          })
         } catch (error) {
           if (error instanceof LifecycleUserError) return json(400, { error: error.message, code: 'bad-request' })
           return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
@@ -130,11 +136,17 @@ export function goalRoutes(deps: GoalRoutesDeps): readonly RouteDef[] {
         const parsed = await 读请求(request, ctx.maxBodyBytes)
         if (parsed instanceof Response) return parsed
         if (typeof parsed.body.active !== 'boolean') return json(400, { error: 'active 要是布尔值', code: 'bad-request' })
-        const opened = await 打开日志(deps, parsed.session)
+        // 收进 const：属性窄化活不过回调（TS 不保证闭包执行时它还是那个类型）
+        const active = parsed.body.active
+        const opened = 定位会话(deps, parsed.session)
         if (opened instanceof Response) return opened
         try {
-          await setPlanMode(opened.log, parsed.body.active)
-          return json(200, { planMode: opened.log.state.planMode })
+          return await withSessionLog(opened.file, async (log) => {
+            const 忙 = 忙么(deps, opened.file)
+            if (忙 !== undefined) return 忙
+            await setPlanMode(log, active)
+            return json(200, { planMode: log.state.planMode })
+          })
         } catch (error) {
           if (error instanceof LifecycleUserError) return json(400, { error: error.message, code: 'bad-request' })
           return json(500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })

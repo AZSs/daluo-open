@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { LlmClient } from '@daluo/core'
+import { EventLog, LlmClient } from '@daluo/core'
 import { createDaluoServer } from '../src/server.ts'
 
 /**
@@ -227,4 +227,37 @@ describe('输入队列宿主面（spec/input-queue.md 演进节）', () => {
       await h.close()
     }
   }, 90_000)
+
+  /**
+   * issue #27 的真机形状：**空闲**会话上两条并发 `POST /queue`。
+   *
+   * 改前（闸按 `EventLog` 实例分键）：每个请求各 `restore` 一份实例 ⇒ 两条都 200，盘上写下
+   * `[1,2,3,3]`，随后 `EventLog.restore` 直接抛「seq 非单调」——会话变成 `daluo ls` 眼里的 `[corrupt]`。
+   * 改后：端点整段进**按文件路径分键**的写入门，闸内重新领取实例 ⇒ seq 是**当前**的，两条都落得住。
+   */
+  it('★ 判据 5（并发，issue #27）：两条并发 /queue ⇒ 都 200、seq 连续、日志仍可 restore', async () => {
+    const root = await tempRoot()
+    const h = await startServer(root)
+    try {
+      await seedSession(h, 'q27.jsonl')
+      const [甲, 乙] = await Promise.all([
+        queueOp(h, { session: 'q27.jsonl', op: 'add', content: '并发第一条', placement: 'queued' }),
+        queueOp(h, { session: 'q27.jsonl', op: 'add', content: '并发第二条', placement: 'queued' }),
+      ])
+      expect([甲.status, 乙.status], '两条都该成（闸是排队，不是拒绝）').toEqual([200, 200])
+
+      const 盘上 = await eventsOf(root, 'q27.jsonl')
+      // 日志首行是版本头（不是事件、没有 seq）⇒ 只对事件行判 seq
+      const 事件的seq = 盘上.map((e) => e.seq).filter((n): n is number => typeof n === 'number')
+      expect(事件的seq, `seq 必须从 1 起连续——改前是 [1,2,3,3]（盘上原文 ${JSON.stringify(盘上.map((e) => [e.type, e.seq]))}）`)
+        .toEqual(事件的seq.map((_, i) => i + 1))
+      // 真机复现里这一步就是 `[corrupt]` 的来源：读回时 seq 非单调直接抛
+      const 回放 = await EventLog.restore(join(root, '.daluo', 'sessions', 'q27.jsonl'), { onTruncated: () => undefined })
+      expect(回放.snapshot().map((e) => e.seq)).toEqual(事件的seq)
+      // 两条都真的进了待发队列（不是「都 200 但只落了一条」）
+      expect((await listQueue(h, 'q27.jsonl')).map((p) => p.content).sort()).toEqual(['并发第一条', '并发第二条'])
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
 })

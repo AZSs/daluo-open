@@ -1,9 +1,9 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { EventLog } from '../../src/session/event-log.ts'
+import { EventLog, withLogLock } from '../../src/session/event-log.ts'
 import { appendEvent, loadEvents } from '../../src/session/storage/jsonl.ts'
 import { foldSession } from '../../src/session/fold.ts'
 import { emptySession } from '../../src/session/fold.ts'
@@ -478,5 +478,94 @@ describe('写入口的并发：同 seq 只成一个（issue #14）', () => {
     const log = await EventLog.createInMemory(`memory:${路径}`)
     await log.append(事件(1))
     expect(log.snapshot().map((e) => e.seq)).toEqual([1])
+  })
+})
+
+/**
+ * **跨实例**并发（issue #27）：写入闸按**规范化文件路径**分键，不按实例。
+ *
+ * issue #14 那一刀把闸放在实例上（`WeakMap<EventLog, …>`），于是「两个实例指着同一个文件」这条路上
+ * 闸形同虚设：服务端每个请求各 `EventLog.restore` 一份，两条并发 `POST /queue` 都 200，盘上写下
+ * `[1,2,3,3]`，随后整份日志 fold 不出来（真机复现见 issue #27）。
+ *
+ * 判据钉的是**结果**：同 seq 只许一个成；日志必须还能 `restore`。第二个失败的具体理由**不钉**——
+ * 串行之后它给出的拒因是磁盘身份校验（不是「seq 不单调」，因为它的内存 `lastSeq` 是旧的）；
+ * 这就是为什么服务端还必须在闸内**重新领取实例**（`withSessionLog`），见下面第三条判据。
+ */
+describe('跨实例并发：闸按文件路径共享（issue #27）', () => {
+  const ts = (n: number): string => `2026-11-14T00:00:0${n}.000Z`
+  const 事件 = (seq: number, content = `m${seq}`): SessionEvent =>
+    ({ sessionId: 's1', seq, ts: ts(seq), type: 'message/user', content })
+
+  it('★ `create` + `restore` 两个实例并发写同 seq ⇒ 至多一个成，日志仍可 restore（改前两条都成、盘上 `[1,2,2]`）', async () => {
+    // 连跑 5 轮：这条判据钉的是「并发窗口里不许写坏」——窗口本身是时序，单轮偶然撞上不算证据。
+    for (let 轮 = 1; 轮 <= 5; 轮 += 1) {
+      const file = await tempFile()
+      const 写 = await EventLog.create(file)
+      await 写.append(createdEvent)
+      const 另 = await EventLog.restore(file)
+
+      const 结果 = await Promise.allSettled([写.append(事件(2, '甲')), 另.append(事件(2, '乙'))])
+      const 成功 = 结果.filter((r) => r.status === 'fulfilled').length
+      expect(成功, `第 ${轮} 轮：两个实例各写一条同 seq，不许两条都成`).toBeLessThanOrEqual(1)
+
+      const 回放 = await EventLog.restore(file)
+      expect(回放.snapshot().map((e) => e.seq), `第 ${轮} 轮：盘上不许出现重复 seq`).toEqual(
+        [...回放.snapshot().keys()].map((i) => i + 1),
+      )
+    }
+  })
+
+  it('★ 两个 `restore` 实例并发写同 seq ⇒ 同上（改前两条都成）', async () => {
+    const file = await tempFile()
+    const 种子 = await EventLog.create(file)
+    await 种子.append(createdEvent)
+    const 甲 = await EventLog.restore(file)
+    const 乙 = await EventLog.restore(file)
+
+    const 结果 = await Promise.allSettled([甲.append(事件(2, '甲')), 乙.append(事件(2, '乙'))])
+    expect(结果.filter((r) => r.status === 'fulfilled').length).toBeLessThanOrEqual(1)
+    const 回放 = await EventLog.restore(file)
+    expect(回放.snapshot().map((e) => e.seq)).toEqual([1, 2])
+  })
+
+  it('★ 相对路径 / 绝对路径指向同一文件 ⇒ 认出是同一把闸（改前按字符串分键会退化成两把）', async () => {
+    const abs = await tempFile()
+    const 写 = await EventLog.create(abs)
+    await 写.append(createdEvent)
+    // 同一个文件的另一种写法：闸键要 `resolve` 之后再比，否则两条各排各的
+    const 另 = await EventLog.restore(relative(process.cwd(), abs))
+
+    const 结果 = await Promise.allSettled([写.append(事件(2, '甲')), 另.append(事件(2, '乙'))])
+    expect(结果.filter((r) => r.status === 'fulfilled').length).toBeLessThanOrEqual(1)
+    expect((await EventLog.restore(abs)).snapshot().map((e) => e.seq)).toEqual([1, 2])
+  })
+
+  it('★ `withLogLock`：两条并发**读改写**（闸内领取实例）⇒ 都成、seq 连续（服务端 `withSessionLog` 的底层形状）', async () => {
+    const file = await tempFile()
+    const 种子 = await EventLog.create(file)
+    await 种子.append(createdEvent)
+
+    // 这就是服务端每个写端点的形状：闸内 restore（拿到的 seq 是**当前**的）→ append
+    const 读改写 = (内容: string): Promise<void> =>
+      withLogLock(file, async () => {
+        const log = await EventLog.restore(file, { onTruncated: () => undefined })
+        await log.append(事件(log.nextSeq(), 内容))
+      })
+
+    await Promise.all([读改写('甲'), 读改写('乙')])
+    const 回放 = await EventLog.restore(file)
+    expect(回放.snapshot().map((e) => e.seq), '两条都成且不撞号').toEqual([1, 2, 3])
+    expect(回放.snapshot().map((e) => e.type === 'message/user' && e.content)).toEqual([false, '甲', '乙'])
+  })
+
+  it('闸内可以再调 `append`（同一 key 重入不死锁）——服务端把 append 包进 withLogLock 就是这个形状', async () => {
+    const file = await tempFile()
+    await (await EventLog.create(file)).append(createdEvent)
+    await withLogLock(file, async () => {
+      const log = await EventLog.restore(file, { onTruncated: () => undefined })
+      await log.append(事件(2, '闸内直写'))
+    })
+    expect((await EventLog.restore(file)).snapshot().map((e) => e.seq)).toEqual([1, 2])
   })
 })
