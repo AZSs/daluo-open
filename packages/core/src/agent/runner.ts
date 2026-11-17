@@ -20,7 +20,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { childCompactBudget, contextAnchorTokens, type ContextBudget } from '../session/context-budget.ts'
 import { isTextPart, type SessionEvent, type UserImage } from '../session/event/schema.ts'
-import { BUDGET_GUARD_STEP_ID, DEFAULT_SESSION_BUDGET, createBudgetGuardStep, DEFAULT_SUBAGENT_BUDGET, DEFAULT_VERIFY_BUDGET, assertCostBudgetPriced, describeBudgetStop, describeVerifyStop, type BudgetState, type RunBudget } from './budget.ts'
+import { BUDGET_GUARD_STEP_ID, DEFAULT_SESSION_BUDGET, createBudgetGuardStep, DEFAULT_SUBAGENT_BUDGET, DEFAULT_VERIFY_BUDGET, assertCostBudgetPriced, budgetOutputFields, describeBudgetStop, describeVerifyStop, type BudgetState, type RunBudget } from './budget.ts'
 import type { RunOutput, RunStopReason } from './run-output.ts'
 import { DENIAL_GUARD_STEP_ID, createDenialGuardStep } from '../session/scheduler/steps/denial-guard.ts'
 import { REPEAT_GUARD_STEP_ID, createRepeatGuardStep } from '../session/scheduler/steps/repeat-guard.ts'
@@ -1284,8 +1284,7 @@ export class AgentRunner {
       logFile: input.logFile,
       sessionId,
       ...(stopReason ? { stopReason } : {}),
-      // turns 只在配了预算时才有口径（budgetState 由 input.budget 决定存在）——不编造
-      ...(budgetState ? { turns: budgetState.turns } : {}),
+      ...budgetOutputFields(budgetState), // turns / budgetMs：有预算才有口径（issue #47，不编造）
       ...(usage ? { usage } : {}),
       ...(contextTokens !== undefined ? { contextTokens } : {}),
       // 成本（刀14）：与 `budgetState.cost` 同一份，没定价就没这个字段（不编造）

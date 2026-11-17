@@ -531,6 +531,8 @@ async function main() {
             // 不在这里另算一遍（否则「宿主算的剩余」和「运行时压不压」会是两个数）。
             ...(result.contextTokens !== undefined ? { contextTokens: result.contextTokens } : {}),
             contextWindow: s.compact.contextWindowTokens,
+            // 时长上限（issue #47）：宿主据 `duration_ms - budget_ms` 算超出量，不必猜我们设了多少
+            ...(result.budgetMs !== undefined ? { budgetMs: result.budgetMs } : {}),
           }),
         ),
       )

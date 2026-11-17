@@ -250,6 +250,67 @@ describe('runner 集成（真循环 + 预算）', () => {
 
     const log = await EventLog.restore(logFile)
     expect(log.snapshot().filter((e) => e.type === 'message/assistant').length, '一次请求都不该发').toBe(0)
+    // `budget_ms`（issue #47）：宿主据它与 `duration_ms` 算超出量 ⇒ 只在设了时长上限时出现，且等于生效值
+    expect(result.budgetMs, '本次生效的时长上限要外化给宿主').toBe(0)
+    await decision.fiber.dispose()
+  })
+
+  /**
+   * ★ **回合边界语义**（issue #47，`spec/budget.md` 决策 8）：检查点只在 `budget-guard`（发下一轮请求之前）
+   * ⇒ 撞线时刻落在**回合中途**时，已开跑的工具**跑完**才停，绝不在工具中途 abort。
+   *
+   * 为什么这条值得一条判据：它是「实际停止会晚于上限」的**成因**，而外部硬超时要是按上限等值设置就会
+   * SIGKILL（#46 白修）。数值取 1500ms / 工具 1600ms：工具必然越过上限，而「装配到第一回合」远小于
+   * 1500ms，所以不是靠运气卡时序；工具跑完是**确定**的（只有 abort 才会跑不完）。
+   */
+  it('★ 已开跑的工具不被打断：撞线发生在回合中途时，先跑完工具、下一边界才停', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    let 工具跑完了 = false
+    const slowTool: Tool = {
+      name: 'slow',
+      readOnly: true,
+      description: 'slow',
+      parameters: { type: 'object', properties: {}, required: [] },
+      async run() {
+        await new Promise((r) => setTimeout(r, 1600))
+        工具跑完了 = true
+        return { kind: 'success', output: 'done' }
+      },
+    }
+    let n = 0
+    const fetchMock = vi.fn(async () => {
+      n += 1
+      const first = n === 1
+      return new Response(JSON.stringify({
+        choices: [{
+          index: 0,
+          finish_reason: first ? 'tool_calls' : 'stop',
+          message: {
+            role: 'assistant',
+            content: first ? '先跑个慢工具' : '收工',
+            ...(first ? { tool_calls: [{ id: 'c1', type: 'function', function: { name: 'slow', arguments: '{}' } }] } : {}),
+          },
+        }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }) as unknown as typeof fetch
+    const result = await new AgentRunner().run({
+      prompt: '干点事',
+      sessionId: 's1',
+      logFile,
+      llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock),
+      decision,
+      tools: [slowTool],
+      // 轮次给得足够宽：停的原因只能是时长，不能是轮次顺带实现了这条判据
+      budget: { maxTurns: 50, maxDurationMs: 1500 },
+    })
+    expect(工具跑完了, '工具不该被预算中途 abort —— 那会让工作区停在一半').toBe(true)
+    expect(result.stopReason).toBe('budget-time')
+    // 工具的结果照常落盘（能复盘「停下时工作区是什么样」），且只发了 1 次请求
+    const log = await EventLog.restore(logFile)
+    expect(log.snapshot().filter((e) => e.type === 'tool/result').length).toBe(1)
+    expect(n).toBe(1)
+    expect(result.budgetMs).toBe(1500)
     await decision.fiber.dispose()
   })
 

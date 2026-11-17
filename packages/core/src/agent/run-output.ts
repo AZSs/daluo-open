@@ -33,6 +33,12 @@ export interface RunOutput {
    */
   cost?: { total: number; currency: string }
   /**
+   * 本次 run **生效的时长上限**（毫秒，来自 `budget.maxDurationMs`）——**没设就不出现**（不写 0、不写
+   * 「无限制」）。给宿主算「超了多少」用：`budget-time` 是**回合边界**判据（`spec/budget.md` 决策 8），
+   * 实际停止必然晚于它，宿主若把自己的硬超时设成「等于它」会撞上 SIGKILL，必须先知道我们内部设的是多少。
+   */
+  budgetMs?: number
+  /**
    * run 的结束原因（缺省 = 正常结束）：**预算耗尽**（spec/budget.md）或**目标未确认完成**
    * （spec/a2-plan-goal.md A2b）。调用方可据它判断「是干完了，还是被截断了」。
    */

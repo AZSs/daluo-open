@@ -98,6 +98,22 @@ describe('buildResultPayload：result 对象（spec §2）', () => {
     expect(exitCodeForStopReason('budget-time')).not.toBe(exitCodeForStopReason('budget-turns'))
   })
 
+  /**
+   * `budget_ms`（2026-11-16，issue #47）：`budget-time` 是**回合边界**判据，实际停止必然晚于上限
+   * ⇒ 宿主必须能拿到「我们内部设的是多少」才能算超出量（也就是设自己的硬超时时该留多少余量）。
+   *
+   * 两档都要断：只断「有」会让「恒写 0 / 恒写 undefined 键」的实现也绿（缺账不当 0 是既有口径）。
+   */
+  it('★ duration 上限外化成 budget_ms；没设时长上限时字段整块不出现（不写 0、不写 null）', () => {
+    const 有 = buildResultPayload({ ...base, stopReason: 'budget-time', durationMs: 1_717_500, budgetMs: 1_500_000 })
+    expect(有.budget_ms).toBe(1_500_000)
+    // 宿主算超出量的口径：duration_ms - budget_ms（这一条同时钉住「两个字段都在同一行载荷里」）
+    expect(有.duration_ms - 有.budget_ms!).toBe(217_500)
+
+    const 没设 = buildResultPayload(base)
+    expect('budget_ms' in 没设).toBe(false)
+  })
+
   it('turns / usage：有才带，不编造（对齐 run 的既有口径）', () => {
     expect('turns' in buildResultPayload(base)).toBe(false)
     expect('usage' in buildResultPayload(base)).toBe(false)
