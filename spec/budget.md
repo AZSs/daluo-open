@@ -44,7 +44,7 @@ interface RunBudget {
 |---|---|---|
 | `maxTurns` | 成员/子代理 **200** | **直接对齐** claudecode 子代理缺省（`forkSubagent.ts:65`） |
 | `maxTokens` | 不设 | sirius/codex 都把它当**可选**；上游无公认缺省值，daluo 不凭空定 |
-| `maxDurationMs` | 不设 | codex 只**记** `timeUsedSeconds`，未给缺省；daluo 不凭空定 |
+| `maxDurationMs` | 不设 | codex 只**记** `timeUsedSeconds`，未给缺省；daluo 不凭空定。判定在**回合边界**（决策 8），不是精确闹钟 |
 
 > **诚实标注**：`maxTokens`/`maxDurationMs` 的**缺省是我们选择不设**（而非某处抄来的值）。要限时/限 token 由装配方显式给（`teamConfig: { memberBudget: { maxDurationMs: … } }`）。理由：24 分钟那次事故是**有效工作**（它在做正经审查），一个拍脑袋的时长缺省会误伤正常长任务——上限该由使用场景决定。
 
@@ -146,6 +146,38 @@ mock LLM 永远回同一个 tool_call（同工具同参数）+ 只有 1 个非�
 截断说明**按 stopReason 分支**：budget 类（turns/time/tokens）各给对应维度的上限与旋钮；
 非预算类停因（如 repeat-loop）只说「验证者未跑完」——旋钮帮不上忙，带了只会误导。
 
+### 8. `maxDurationMs` 是**回合边界**判据，不是精确闹钟（2026-11-16，issue #47）
+
+**事实**：`budgetExceeded` 只由 `budget-guard` 在**发下一轮请求之前**调用（唯一的重入点是 `tool-dispatch`
+回归到它）。请求已发出、工具已开跑之后**没有任何检查点**，所以一次超限最多会「把当前这一回合跑完」。
+**这不是缺陷，是语义**：中途打断工具调用会让「改了一半的文件」处于不一致状态，而墙钟预算要保的恰恰
+是「停得下来 **且** 补丁完整」——两者取舍已经在 #46 的设计里定过（优雅停而不是 kill）。
+
+**实测**（issue #47：`DALUO_SESSION_MAX_MINUTES=25` ⇒ 1500s，SWE-bench `astropy__astropy-13398`，
+最后那段时间在跑两条 `timeout 120` / `timeout 150` 的 bash）：
+
+| 项 | 值 |
+|---|---|
+| 产品预算 | 1500s（25 分钟） |
+| 实际 agent 时长 | **1717.5s**（28.6 分钟） |
+| 超出 | **+217.5s（+14.5%）** |
+| 停止方式 / 退出码 | `budget-time`（优雅停，不是 kill）/ 1 |
+| 补丁 | 完整保留，`resolved=true` |
+
+**给装配方的硬要求**：**外部硬超时（平台 `timeoutSec` / CI job timeout / k8s `activeDeadlineSeconds`）
+不得设成等于产品预算** —— 等值必然 SIGKILL，本章的全部收益（保住补丁、落 `budget-time`、给出结论文本）
+当场作废，`#46` 白修。经验余量 **20–30%**：本次 14.5% 对应「两条 ≤150s 的命令」，单条工具的上限越长、
+占比越大，**按最长那一条估**（`bash` 的 `timeout 600` 就至少要按 600s 加余量）。反向也要留：平台超时设得
+过松，`budget-time` 就永远等不到（产品先停），那是另一种浪费。
+
+**可观测**：结构化输出带 `budget_ms`（本次**生效的**上限；没设 ⇒ 整块不出现，口径同 `turns`/`cost`
+「不编造」）与既有的 `duration_ms`（进程内墙钟），宿主 `duration_ms - budget_ms` 即超出量，不必自己记账。
+两者零点不完全相同（`duration_ms` 从进程入口起算、含装配；`budget_ms` 的零点是 run 内 `startedAt`），
+差额是装配耗时（秒级）——要精确值就按会话日志里 `budget-guard` 那条的时间戳算。
+
+**明确不做**：在工具执行层再判一次预算（issue #47 的建议 3）。那会退回「打断工具」，与本决策的取舍直接
+冲突；真要更细的粒度，得先改「不打断工具」这条口径，再谈判据。
+
 ## Out of Scope
 
 - **成本（USD）预算**：claudecode 有 `maxBudgetUsd`，但 daluo 的 LLM 层不记账价格（无定价表）。要做得先引入模型定价配置——**配置那半已落（2026-10-13，`G8-30`，见 `spec/pricing.md`）**；**按金额拦截**（花超就停）仍是独立议题，未做。
@@ -162,6 +194,10 @@ mock LLM 永远回同一个 tool_call（同工具同参数）+ 只有 1 个非�
 - **Step**：无预算直通 `request`；超限 → `end` + 置 `stop`；未超直通且不置 `stop`。
 - **runner 集成（真循环 + mock LLM）**：`maxTurns: 2` → 真的只发 2 次 request（日志 assistant 轮数 = 2）、`stopReason = 'budget-turns'`、`reply` 含终止说明；**无预算时不被截断**（自然结束、无 `stopReason`）。
 - **产品缺省（`sessionBudgetFromEnv`）**：缺省 = `{maxTurns:200}`；env 覆盖；非法值（0/负数/小数/非数）→ **throw**。
+- **时长是回合边界判据**（决策 8）：`maxDurationMs: 0` ⇒ 第一回合之前就 `budget-time`（一次 request 都不发）；
+  **已开跑的工具不被中断**（撞线时刻落在回合中途 ⇒ 该回合的 `tool/result` 照常落盘、下一边界才停）。
+- **结构化输出的 `budget_ms`**：设了 `maxDurationMs` ⇒ `result.budget_ms` 等于生效上限；没设 ⇒ 字段不出现
+  （不是 0、不是 `null`）。
 - **端到端优雅停**（决策 6 的回归）：打转的入口会话带缺省预算 → **不抛异常**、`reply` 含 `已达运行预算` + 限额、
   assistant 轮数正好等于上限；server 侧同（HTTP 200 而非 500）。
 - **步数护栏序**：缺省预算（200 轮）下变参打转 → 优雅 `budget-turns`，**不得**出现 Scheduler 步数护栏异常
@@ -178,3 +214,9 @@ mock LLM 永远回同一个 tool_call（同工具同参数）+ 只有 1 个非�
 > 但**没有任何产品入口设过它**（工具密集的任务里「轮数」不 bind，一轮能调上百次工具）⇒ 产品自己
 > 永远不会停，只能被外部 kill；新增 `DALUO_SESSION_MAX_MINUTES`（缺省**不设**，设了才 bind），
 > 并把 serve 那一路漏读的 `sessionBudgetFromEnv`（连 `DALUO_SESSION_MAX_TURNS` 都没生效）补上。
+
+## 演进：墙钟是**回合边界**判据（2026-11-16，issue #47）
+
+> 正文见 `budget-history.md` 的「回合边界」小节。一句话：`maxDurationMs` 的检查点在发请求之前，
+> 已开跑的工具不会被打断 ⇒ 实际停止**必然晚于上限**（实测 +14.5%，那段时间在跑两条长 bash）。
+> 语义是决策 8 写死的：外部硬超时**必须**留 20–30% 余量，等值设置等于 SIGKILL、白修 #46。

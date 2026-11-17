@@ -28,7 +28,15 @@ export interface RunBudget {
   maxTurns?: number
   /** 最多消耗多少 token（prompt+completion 累计，取 LLM 返回的真实 usage）。对齐 sirius/codex。 */
   maxTokens?: number
-  /** 最长运行时长（毫秒，从 run 开始算）。对齐 codex `timeUsedSeconds`。 */
+  /**
+   * 最长运行时长（毫秒，从 run 开始算）。对齐 codex `timeUsedSeconds`。
+   *
+   * ⚠️ **回合边界判据，不是精确闹钟**（issue #47）：检查只发生在 `budget-guard`（发下一轮请求之前），
+   * 所以**实际停止时刻会晚于上限**，晚多少 = 最后那一回合里最长的一串工具调用的耗时。这是**有意**的
+   * ——中途打断工具会让「改了一半的文件」处于不一致状态，与「停得下来但补丁保不住」正好相反。
+   * 实测：上限 1500s + 两条 `timeout 120/150` 的 bash ⇒ 实际 1717.5s（+14.5%）。外部硬超时因此
+   * **必须留余量**（工具密集任务经验值 20–30%，见 `spec/budget.md` 决策 8）。
+   */
   maxDurationMs?: number
   /**
    * 最多烧多少钱（**币种 = 定价表的 `pricing.currency`**，同币种比较；`spec/pricing.md` / `spec/budget.md` 演进）。
@@ -150,6 +158,11 @@ export const BUDGET_GUARD_STEP_ID = 'budget-guard'
  *
  * 检查顺序固定 turns → tokens → cost → time（同一次检查里可能多条同时超，取最先声明的——
  * 确定性优先，便于测试与复现）。
+ *
+ * **调用时机定了 `maxDurationMs` 的精度**（issue #47）：本函数只由 `budget-guard` 在**发下一轮请求之前**
+ * 调（`createBudgetGuardStep`）。请求已发出、工具已开跑时不再检查——`tool-dispatch` 回归 `budget-guard`
+ * 是唯一的重入点，所以「超了没」的粒度是**一回合**，不是毫秒。工具密集的一回合里可以塞下几百秒的
+ * bash，实际停止因此会晚于上限（实测 +14.5%）。改这里之前先读 `spec/budget.md` 决策 8。
  */
 export function budgetExceeded(state: BudgetState, now: number = Date.now()): BudgetStopReason | undefined {
   const { maxTurns, maxTokens, maxCost, maxDurationMs } = state.limits
@@ -283,4 +296,17 @@ export function describeVerifyStop(reason: string, budget: RunBudget): string {
     return `验证者未跑完：${reason}（${limit}）${tail}`
   }
   return `验证者未跑完：${reason}——没跑完的验证不当作通过。`
+}
+
+/**
+ * `RunOutput` 里「**有预算才有口径**」的那几个字段（不编造：无预算 ⇒ 没有 `turns`；没设时长 ⇒
+ * 没有 `budgetMs`，不写 0）。
+ *
+ * 为什么抽成函数：`runner.ts` 顶在源码预算 ceiling 上（`check:budget` 只降不升），而这三行原本是
+ * 返回对象里最长的一段「同口径」拼装——集中到这里既省行数，也让「哪些字段是预算产物」一眼可查。
+ */
+export function budgetOutputFields(state: BudgetState | undefined): { turns?: number; budgetMs?: number } {
+  if (state === undefined) return {}
+  const ms = state.limits.maxDurationMs
+  return { turns: state.turns, ...(ms === undefined ? {} : { budgetMs: ms }) }
 }

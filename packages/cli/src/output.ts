@@ -56,6 +56,8 @@ export interface ResultPayloadInput {
   contextTokens?: number
   /** 窗口（**分母**）——收缩时从 `SessionCompactBudget.contextWindowTokens` 取，与 `contextTokens` 成对出现。 */
   contextWindow?: number
+  /** 本次 run 生效的时长上限（`RunOutput.budgetMs`：没设 `maxDurationMs` 就没这个字段）。 */
+  budgetMs?: number
 }
 
 /**
@@ -80,6 +82,11 @@ export interface ResultPayload {
    */
   context_tokens?: number
   context_window?: number
+  /**
+   * 本次 run **生效的时长上限**（ms；issue #47）：`budget-time` 是**回合边界**判据，实际停止必然晚于它，
+   * 宿主拿 `duration_ms - budget_ms` 就能算出「超了多少」，不必自己记账；**没设 ⇒ 整块不出现**。
+   */
+  budget_ms?: number
 }
 
 export function buildResultPayload(input: ResultPayloadInput): ResultPayload {
@@ -97,6 +104,7 @@ export function buildResultPayload(input: ResultPayloadInput): ResultPayload {
     ...(input.stopReason !== undefined ? { stop_reason: input.stopReason } : {}),
     ...(input.contextTokens !== undefined ? { context_tokens: input.contextTokens } : {}),
     ...(input.contextWindow !== undefined ? { context_window: input.contextWindow } : {}),
+    ...(input.budgetMs !== undefined ? { budget_ms: input.budgetMs } : {}),
   }
 }
 
