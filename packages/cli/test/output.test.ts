@@ -9,6 +9,7 @@ import {
   ndjsonLine,
   parseOutputFormat,
 } from '../src/output.ts'
+import { exitCodeForStopReason } from '../src/errors.ts'
 
 /**
  * `--output-format` 的**纯函数面**（spec/cli-structured-output.md）。
@@ -78,6 +79,23 @@ describe('buildResultPayload：result 对象（spec §2）', () => {
     for (const r of ['goal-incomplete', 'repeat-loop', 'compaction-failed'] as const) {
       expect(buildResultPayload({ ...base, stopReason: r }).is_error).toBe(true)
     }
+  })
+
+  /**
+   * 墙钟耗尽要**在结构化输出里可区分**（`spec/budget.md` 演进「墙钟」，issue #46）。
+   *
+   * 为什么单独钉这一条：评测侧此前只看到 `exit=null`（被 SIGKILL），于是把「预算不够」记成
+   * 「模型不会做」——把 30 分钟烧掉 5.8M prompt token 的那次读成了能力问题。产品自己停下来的话，
+   * `subtype` / `stop_reason` 必须能指名 `budget-time`（与 `budget-turns` 同样是预算档，
+   * 但 `budget-turns` 单列退出码 53，时长档走通用失败 1）。
+   */
+  it('★ budget-time 在结构化输出里可区分（subtype / stop_reason 同为 budget-time，is_error=true）', () => {
+    const p = buildResultPayload({ ...base, stopReason: 'budget-time' })
+    expect(p.subtype).toBe('budget-time')
+    expect(p.stop_reason).toBe('budget-time')
+    expect(p.is_error).toBe(true)
+    // 与轮次档**不同**的退出码（53 是轮次专用）；这一条防「两个预算档在脚本眼里等价」
+    expect(exitCodeForStopReason('budget-time')).not.toBe(exitCodeForStopReason('budget-turns'))
   })
 
   it('turns / usage：有才带，不编造（对齐 run 的既有口径）', () => {

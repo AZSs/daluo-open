@@ -10,7 +10,7 @@
  *    都写明「判据必须注入」——它们是判据隔离的前提，不是可选项。
  * 2. 凡放宽安全面的项（`trust`）都写明「必须显式写下来的一行，不能由别的配置间接推出来」。
  */
-import type { LlmClient, PolicyProfile, SkillRegistry, SkillRoot, SubagentRole, Tool } from '@daluo/core'
+import type { LlmClient, PolicyProfile, RunBudget, SkillRegistry, SkillRoot, SubagentRole, Tool } from '@daluo/core'
 import type { AskQuestion, PermissionRequest } from '@daluo/core/internal'
 import type { RequestVerifier } from './auth.ts'
 import type { RouteDef } from './routes.ts'
@@ -124,6 +124,15 @@ export interface DaluoServerOptions extends WebServerOptions {
   compact?: { contextWindowTokens: number; keepMessages: number }
   /** 每次 /chat 的 LLM 轮次上限（spec/budget.md）：缺省 200——**不设就会崩**（打转只能撞步数护栏→500）。 */
   maxTurns?: number
+  /**
+   * **整份运行预算**（`spec/budget.md` 演进「墙钟」，issue #46）：给了就盖过 `maxTurns`，
+   * 三个维度（轮次 / 成本 / 墙钟）一起生效。
+   *
+   * 为什么载体要多这个入口：`maxTurns` 只能表达「跑几轮」，而工具密集的会话里一轮就能调上百次工具
+   * ⇒ 轮数根本不 bind。缺省现在由 `sessionBudgetFromEnv(opts.env ?? process.env)` 解析（与 CLI 同一
+   * 函数、同一份 env）；显式传 `budget` 则**整份覆盖**（嵌入方要自己算，比如从请求头拿配额）。
+   */
+  budget?: RunBudget
   /** 计划模式档（spec/plan-mode.md 演进节）：缺省 `'auto'`。 */
   planMode?: 'off' | 'auto' | 'always'
   /** launch token（缺省随机生成；bin 打印它、测试据此走 `/auth`——**不是**「关掉认证」的开关）。 */

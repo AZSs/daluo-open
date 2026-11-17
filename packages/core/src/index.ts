@@ -97,7 +97,7 @@ export { narrowMcpTools, narrowSkills, narrowTools } from './agent/profile-tools
 export { agentProfileRoots, 用户级档目录开着, 用户级档目录旋钮 } from './agent/profile-roots.ts'
 export type { AgentProfileRoot } from './agent/profile-roots.ts'
 // 运行预算（spec/budget.md）：嵌入方要能命名类型 + 复用产品缺省（主会话 maxTurns 200）与 env 覆盖。
-export { DEFAULT_MAX_TURNS, DEFAULT_SESSION_BUDGET, DEFAULT_VERIFY_BUDGET, SESSION_MAX_TURNS_ENV, VERIFY_MAX_MINUTES_ENV, VERIFY_MAX_TURNS_ENV, sessionBudgetFromEnv, verifyBudgetFromEnv } from './agent/budget.ts'
+export { DEFAULT_MAX_TURNS, DEFAULT_SESSION_BUDGET, DEFAULT_VERIFY_BUDGET, SESSION_MAX_MINUTES_ENV, SESSION_MAX_TURNS_ENV, VERIFY_MAX_MINUTES_ENV, VERIFY_MAX_TURNS_ENV, sessionBudgetFromEnv, verifyBudgetFromEnv } from './agent/budget.ts'
 export type { RunBudget } from './agent/budget.ts'
 // 计划模式档（spec/plan-mode.md 演进节）：产品入口要能命名它 + 复用 env 解析。
 export { PLAN_MODE_ENV, parsePlanModeEnv } from './agent/auto-plan.ts'

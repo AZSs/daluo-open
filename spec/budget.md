@@ -171,3 +171,10 @@ mock LLM 永远回同一个 tool_call（同工具同参数）+ 只有 1 个非�
 ## 演进
 
 > 这一节已迁出（2026-11）：正文见 `budget-history.md`（同名小节）。
+
+## 演进：**主会话墙钟预算**（2026-11-16，issue #46）
+
+> 正文见 `budget-history.md` 的「墙钟」小节。一句话：`maxDurationMs` / `budget-time` 在库层一直有，
+> 但**没有任何产品入口设过它**（工具密集的任务里「轮数」不 bind，一轮能调上百次工具）⇒ 产品自己
+> 永远不会停，只能被外部 kill；新增 `DALUO_SESSION_MAX_MINUTES`（缺省**不设**，设了才 bind），
+> 并把 serve 那一路漏读的 `sessionBudgetFromEnv`（连 `DALUO_SESSION_MAX_TURNS` 都没生效）补上。

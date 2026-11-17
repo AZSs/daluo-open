@@ -607,3 +607,66 @@ describe('配置面 env 走宿主那份：serve 交的 merged 要真的到读点
     expect(违规).toEqual([])
   })
 })
+
+/**
+ * **运行预算真的从 env 走到了 HTTP 会话**（`spec/budget.md` 演进「墙钟」，issue #46）。
+ *
+ * 缺陷形态：载体只认 `opts.maxTurns` 一个数，而 `daluo serve` 从来没传过它 ⇒
+ * `DALUO_SESSION_MAX_TURNS` 在这个入口**静默失效**（env 传进去了，没人读），墙钟更是连字段都没有。
+ * 判据用「模型被请求了几次」当读数：上限 1 且模型一直要调工具 ⇒ 只能请求 1 次；
+ * 若 env 没被读到（回落到缺省 200）⇒ 会一直循环到 mock 自己收手（这里给 3 轮）。
+ */
+describe('★ serve 的运行预算：env 旋钮要真的到 /chat 的 runner 手里（issue #46）', () => {
+  async function 跑打转会话(env: Record<string, string | undefined>): Promise<number> {
+    const cwd = await tempDir()
+    // 只数**正文请求**（带工具定义的那些）：同一份 llm 也会被自动标题之类的旁路调用，
+    // 混着数会让读数多 1，而多出来的那一次与预算毫无关系（本笔第一版就是这么假红的）。
+    let 正文请求 = 0
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { tools?: unknown[] }
+      const 是正文 = Array.isArray(body.tools) && body.tools.length > 0
+      if (是正文) 正文请求 += 1
+      const 还转 = 是正文 && 正文请求 <= 3
+      return new Response(JSON.stringify({
+        choices: [{
+          index: 0,
+          finish_reason: 还转 ? 'tool_calls' : 'stop',
+          message: {
+            role: 'assistant',
+            content: `第 ${正文请求} 轮`,
+            ...(还转 ? { tool_calls: [{ id: `c${正文请求}`, type: 'function', function: { name: 'read_file', arguments: '{}' } }] } : {}),
+          },
+        }],
+      }), { status: 200 })
+    })
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock as unknown as typeof fetch)
+    const { server, url, token } = await startServeServer({ llm, cwd, port: 0, host: '127.0.0.1', env })
+    try {
+      const auth = await fetch(`${url}/auth?token=${token}`, { redirect: 'manual' })
+      const cookie = (auth.headers.get('set-cookie') ?? '').split(';')[0]!
+      const res = await fetch(`${url}/chat`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', cookie },
+        body: JSON.stringify({ prompt: '一直干', logFile: 'budget.jsonl' }),
+      })
+      expect(res.status, `POST /chat 应 2xx（得到 ${res.status}）`).toBeLessThan(300)
+      await res.text()
+    } finally {
+      await stopServeServer(server)
+    }
+    return 正文请求
+  }
+
+  it('DALUO_SESSION_MAX_TURNS=1 ⇒ 只请求 1 次（此前 env 被忽略，会跑到 mock 自己收手）', async () => {
+    expect(await 跑打转会话({ DALUO_SESSION_MAX_TURNS: '1' })).toBe(1)
+  })
+
+  it('★ 阴性对照：不设旋钮 ⇒ 缺省 200 轮够不着，跑满 mock 的 3 轮 + 收手那一次（证明上一行读的是旋钮）', async () => {
+    expect(await 跑打转会话({})).toBe(4)
+  })
+
+  it('墙钟旋钮同样到达（`DALUO_SESSION_MAX_MINUTES` 设了就不该被当成未识别/未接线）', async () => {
+    // 1 分钟在本次测试里跑不到 ⇒ 只证明「解析通过、装配不报错」，真正的到点即停由 core 的
+    // `maxDurationMs` 判据（`budget.test.ts`，1ms 版）与 describeBudgetStop 覆盖。
+    expect(await 跑打转会话({ DALUO_SESSION_MAX_MINUTES: '1' })).toBe(4)
+  })
+})

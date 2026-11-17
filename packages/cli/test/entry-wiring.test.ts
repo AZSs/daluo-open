@@ -124,3 +124,34 @@ describe('产品入口：续跑跳过的「比代码新」条目必须出声', (
     })
   }
 })
+
+/**
+ * 产品入口：**运行预算**不得缺席（`spec/budget.md` 演进「墙钟」，issue #46）。
+ *
+ * 这条洞的形状值得单独记一次：`budgetExceeded` 早就认 `maxDurationMs`、`describeBudgetStop` 也早就
+ * 会说「时长上限」，**库层一应俱全**——但五个入口没有一个设过它，于是它在真实产品上等于不存在；
+ * 更糟的是 serve 那一路连 `DALUO_SESSION_MAX_TURNS` 都没被读过（载体只认 `opts.maxTurns` 一个数，
+ * 而 `daluo serve` 从来没传它）。**「库里有」与「产品真的走」是两件事**，这道门钉后者。
+ */
+describe('产品入口：运行预算不得缺席（轮次/成本/墙钟三个旋钮）', () => {
+  for (const { name, files } of ENTRIES) {
+    it(`★ ${name} 经 sessionBudgetFromEnv 解析预算（或经 setupSession 转出）`, () => {
+      const code = 入口源码(files)
+      const wired = /sessionBudgetFromEnv|setupSession/.test(code)
+      expect(wired, `${name} 没接运行预算——新入口必须与其它入口同一份 env 解析`).toBe(true)
+    })
+  }
+
+  it('★ setupSession 那一份确实解析了预算（run/tui/serve 三入口都靠它）', () => {
+    const code = readFileSync(join(cliSrc, 'cli-shared.ts'), 'utf8')
+    expect(code).toMatch(/budget:\s*sessionBudgetFromEnv\(/)
+  })
+
+  it('★ 载体（HTTP）同样解析 env：`opts.budget` 优先，其次 `opts.maxTurns`，再是 env', () => {
+    const code = 入口源码([join(serverSrc, 'chat-routes.ts')])
+    // 阳性前提：这三档都在（少任何一档都会让某类宿主静默拿到缺省值）
+    expect(code).toMatch(/budget:\s*deps\.opts\.budget \?\?/)
+    expect(code).toMatch(/sessionBudgetFromEnv\(配置env\)/)
+    expect(code).toMatch(/deps\.opts\.maxTurns === undefined/)
+  })
+})
