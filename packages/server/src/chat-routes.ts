@@ -24,7 +24,7 @@ import {
   assertExtraHeaders,
   assertLabelsOk,
   compactBudgetForModel,
-  DEFAULT_SESSION_BUDGET,
+  sessionBudgetFromEnv,
   EventLog,
   labelsOf,
   loadAgentProfile,
@@ -84,7 +84,8 @@ export interface ChatRoutesDeps {
   /** `/chat` 用到的宿主选项子集（其余选项不归这条路由）。 */
   readonly opts: Pick<
     DaluoServerOptions,
-    'maxTurns' | 'planMode' | 'subagentRoles' | 'askUser' | 'askQuestion' | 'askPermission' | 'askTimeoutMs' | 'env'
+    // `budget`（issue #46）：整份运行预算——宿主自己算（如按请求头配额）时传它，优先于 `maxTurns` 与 env。
+    'maxTurns' | 'budget' | 'planMode' | 'subagentRoles' | 'askUser' | 'askQuestion' | 'askPermission' | 'askTimeoutMs' | 'env'
   >
   readonly runner: AgentRunner
   readonly runs: RunRegistry
@@ -426,7 +427,15 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             // 档的技能白名单（`spec/agent-profiles.md`）：上面已用 `narrowSkills` 校验过（写错 ⇒ 400），
             // 这里只把名单交给 runner 做**过滤**——listing / 工具 description / 加载面三处同源。
             ...(档?.skills !== undefined ? { skillAllowlist: 档.skills } : {}),
-            budget: { maxTurns: deps.opts.maxTurns ?? DEFAULT_SESSION_BUDGET.maxTurns },
+            // 运行预算（`spec/budget.md` 演进「墙钟」，issue #46）：**与 CLI 同一个解析函数、同一份 env**
+            // （`配置env` = `opts.env ?? process.env`）。此前这里只认 `opts.maxTurns` 一个数，
+            // 而 `daluo serve` 从来没传过它 ⇒ `DALUO_SESSION_MAX_TURNS` 在这个入口静默失效，
+            // 墙钟更是连字段都没有（工具密集的会话里轮数根本不 bind，一轮能调上百次工具）。
+            // 优先级：显式 `opts.budget`（嵌入方定）> `opts.maxTurns`（更早的对外入口，保留兼容）> env > 缺省。
+            budget: deps.opts.budget ?? {
+              ...sessionBudgetFromEnv(配置env),
+              ...(deps.opts.maxTurns === undefined ? {} : { maxTurns: deps.opts.maxTurns }),
+            },
             planMode: deps.opts.planMode ?? 'auto',
             // 续跑一致性告知（G3-19）：本版本不认识的条目被跳过时出声。服务端没有终端通知位，
             // 走 `console.warn`（与既有的「skills/skillRoots 冲突」同一出口），绝不静默丢一段链。

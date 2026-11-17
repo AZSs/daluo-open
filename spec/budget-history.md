@@ -67,3 +67,56 @@
     真嫌贵时更靠得住的旋钮是 `maxRounds: 1`（`G5-28` 的单轮档，`council_compile_plan` 缺省就是 1）。
   - **重估条件（机械）**：日志里出现**真**议会调用（判据：`convene_council` 出现在 `prompt/system` **之外**的事件里），
     且其中至少一次被嫌贵/慢 ⇒ 那时先看单轮档够不够，再谈聚合上限。
+
+
+## 演进（2026-11-16，issue #46）：主会话**墙钟预算**——库里有，产品没走
+
+**缺陷形态（两层，第二层是查的时候才发现的）**：
+
+1. **`maxDurationMs` 有判定、无出口**：`budgetExceeded` 里 `budget-time` 那一支从加预算起就存在，
+   `describeBudgetStop` 也会说「时长上限」，但 `DEFAULT_SESSION_BUDGET = { maxTurns: 200 }`，
+   `sessionBudgetFromEnv` 只认轮次与成本 ⇒ **五个产品入口没有一个设过它**。
+2. **serve 那一路连轮次旋钮都没生效**：载体 `chat-routes.ts` 取的是
+   `opts.maxTurns ?? DEFAULT_SESSION_BUDGET.maxTurns`，而 `daluo serve` 从来没传过 `maxTurns`
+   ⇒ `DALUO_SESSION_MAX_TURNS` 在 HTTP 入口**静默失效**（env 传进去了，全链没人读它）。
+   这条与 issue 正文的观察同形（「产品五个入口都不传 maxDurationMs」），但更早一层。
+
+**为什么这条特别贵**：工具密集的循环里「轮数」根本不 bind —— 真机实测一次任务 **109 次工具调用
+只算 2 个 turn**，而外部平台给的墙钟是 1800s。于是唯一的约束是外部超时：**被 SIGKILL 时产品没有
+任何机会收尾**（不落「本次因预算停止」的事件、不给结论文本、日志里也没有 stopReason），
+评测侧只看到 `exit=null`，把「预算不够」记成「模型不会做」。
+
+**落法**：
+
+- **一个旋钮**：`DALUO_SESSION_MAX_MINUTES`（正整数分钟，内部换 ms），接入 `sessionBudgetFromEnv`，
+  与 `DALUO_SESSION_MAX_TURNS` / `DALUO_SESSION_MAX_COST` 同口径（**坏值 fail loud**：静默兜底会让
+  「我明明设了 5 分钟」变成查不出的悬案）。
+- **缺省仍不设**：`DEFAULT_SESSION_BUDGET` 一个字没改 —— 改缺省等于改所有既有用户的行为，而
+  「跑多久算太久」是部署方的事（评测平台有 30 分钟墙、本机交互可能希望更松）。既有判据
+  `sessionBudgetFromEnv({})` 仍逐字等于 `{ maxTurns: 200 }`，正好当「缺省不带时长」的守门。
+- **停的语义复用既有那一套**：`budget-guard` 在 step 边界检查（工具批次之后也会过），命中即
+  `next: 'end'` + `state.stop = 'budget-time'` → runner 的 `stopReason` / `describeBudgetStop` /
+  `--output-format json` 的 `subtype`+`stop_reason` / 退出码（`STOP_REASON_EXIT_CODES` 早已是穷尽表）
+  全部**已就位**。所以这一刀主要不是写新机制，而是**把已有的那半接上产品**。
+- **载体补 env 解析**：`chat-routes.ts` 改成
+  `opts.budget ?? { ...sessionBudgetFromEnv(opts.env ?? process.env), ...(opts.maxTurns 显式给才覆盖) }`
+  —— 三档优先级（嵌入方整份预算 > 单维 `maxTurns`（更早的对外入口，保留兼容）> env > 缺省）。
+  这样任何宿主传进来的 `opts.env` 都与 CLI 同一份解析，`daluo serve` 不必再单独传一份（少一处双份真相）。
+
+**判据（4 + 1 + 3 + 3 条，变异 1 真红）**：
+
+- `core/test/agent/budget.test.ts`：`DALUO_SESSION_MAX_MINUTES` 覆盖（1/30 分钟 → 60_000/1_800_000，
+  与另两个旋钮共存互不吃掉）· 坏值 `0 / -1 / abc / 1.5 / 30m / 空格` 逐个 fail loud（空串 = 没设）·
+  **`maxDurationMs: 0` 端到端真停**：真 `AgentRunner` + 会打转的 mock，`stopReason === 'budget-time'`、
+  `reply` 含「时长上限」与 `maxDurationMs=0`、日志里 `message/assistant` **0 条**（一次请求都不发）。
+- `cli/test/output.test.ts`：`budget-time` 在结构化输出里**可区分**（subtype/stop_reason 同值、
+  `is_error=true`），且退出码**与 `budget-turns` 不同**（防「两个预算档在脚本眼里等价」）。
+- `cli/test/serve.test.ts`：真起服务 + 打转 mock，`DALUO_SESSION_MAX_TURNS=1` ⇒ **只请求 1 次**；
+  阴性对照「不设 ⇒ 4 次」（跑到 mock 自己收手）；`DALUO_SESSION_MAX_MINUTES=1` 同样解析通过。
+  读数只数**带工具定义的请求**——同一份 llm 也会被自动标题之类的旁路调用，混着数会多 1
+  （第一版就是这么假红的，记在此）。
+- `cli/test/entry-wiring.test.ts`：五入口结构门（`sessionBudgetFromEnv|setupSession`）+
+  `setupSession` 里 `budget: sessionBudgetFromEnv(` + 载体的三档优先级各在。
+
+**变异**：把 `chat-routes.ts` 退回 `{ maxTurns: opts.maxTurns ?? 200 }` ⇒ serve 那条真红
+（期望 1 得 4），还原后绿。

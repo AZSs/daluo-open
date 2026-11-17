@@ -127,6 +127,26 @@ describe('产品缺省预算（sessionBudgetFromEnv）', () => {
     expect(() => sessionBudgetFromEnv({ DALUO_SESSION_MAX_TURNS: 'abc' })).toThrow(/DALUO_SESSION_MAX_TURNS/)
     expect(() => sessionBudgetFromEnv({ DALUO_SESSION_MAX_TURNS: '2.5' })).toThrow(/DALUO_SESSION_MAX_TURNS/)
   })
+
+  /**
+   * 墙钟旋钮（issue #46）：缺省**不设**（改缺省等于改所有既有用户的行为），设了才 bind。
+   * 上面那条 `toEqual({ maxTurns: 200 })` 就是「缺省不带时长」的判据——不设时多一个字段它就会红。
+   */
+  it('DALUO_SESSION_MAX_MINUTES 覆盖墙钟上限（分钟 → ms，与轮次共存）', () => {
+    expect(sessionBudgetFromEnv({ DALUO_SESSION_MAX_MINUTES: '1' })).toEqual({ maxTurns: 200, maxDurationMs: 60_000 })
+    expect(sessionBudgetFromEnv({ DALUO_SESSION_MAX_MINUTES: '30' })).toEqual({ maxTurns: 200, maxDurationMs: 1_800_000 })
+    // 与另外两个旋钮共存，谁也吃不掉谁
+    expect(sessionBudgetFromEnv({ DALUO_SESSION_MAX_TURNS: '5', DALUO_SESSION_MAX_MINUTES: '2', DALUO_SESSION_MAX_COST: '0.5' }))
+      .toEqual({ maxTurns: 5, maxCost: 0.5, maxDurationMs: 120_000 })
+  })
+
+  it('★ 墙钟的坏值也 fail loud（含 `30m` / `0` / `1.5`——静默兜底会让「我明明设了 5 分钟」变成悬案）', () => {
+    for (const bad of ['0', '-1', 'abc', '1.5', '30m', ' ']) {
+      expect(() => sessionBudgetFromEnv({ DALUO_SESSION_MAX_MINUTES: bad }), bad).toThrow(/DALUO_SESSION_MAX_MINUTES/)
+    }
+    // 空串 = 没设（与既有两个旋钮同规矩）
+    expect(sessionBudgetFromEnv({ DALUO_SESSION_MAX_MINUTES: '' })).toEqual({ maxTurns: 200 })
+  })
 })
 
 // ── runner 集成：真 AgentRunner + mock LLM（工具循环）──
@@ -200,6 +220,36 @@ describe('runner 集成（真循环 + 预算）', () => {
     const log = await EventLog.restore(logFile)
     const assistantTurns = log.snapshot().filter((e) => e.type === 'message/assistant').length
     expect(assistantTurns).toBe(2)
+    await decision.fiber.dispose()
+  })
+
+  /**
+   * ★ 墙钟真停（issue #46）：`maxDurationMs` 这条**库层一直有判定、产品层从没人设** ⇒ 此前
+   * 它在真实入口上等于不存在。这里用 1ms 让它在**第一轮之前**就超（确定性，不 sleep）——
+   * 判据要钉的是「它真的走同一条 stop 出口（stopReason + 终止说明 + 日志里那一轮都没发）」，
+   * 而不是「等 1 分钟看看」。
+   */
+  it('★ maxDurationMs 到点即停：与 maxTurns 同一条出口（stopReason=budget-time + 说明 + 一次请求都不发）', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    const result = await new AgentRunner().run({
+      prompt: '一直干',
+      sessionId: 's1',
+      logFile,
+      llm: loopingLlm(),
+      decision,
+      tools: [pingTool],
+      // 轮次给得足够宽：停的原因必须是**时长**，不能是轮次顺带实现了这条判据。
+      // 0 ms = 「一开始就已超」（判定是 `now - startedAt >= maxDurationMs`）——不 sleep，确定性。
+      budget: { maxTurns: 200, maxDurationMs: 0 },
+    })
+    expect(result.stopReason).toBe('budget-time')
+    expect(result.reply).toContain('已达运行预算')
+    expect(result.reply).toContain('时长上限')
+    expect(result.reply).toContain('maxDurationMs=0')
+
+    const log = await EventLog.restore(logFile)
+    expect(log.snapshot().filter((e) => e.type === 'message/assistant').length, '一次请求都不该发').toBe(0)
     await decision.fiber.dispose()
   })
 

@@ -92,9 +92,22 @@ export const DEFAULT_SESSION_BUDGET: RunBudget = { maxTurns: DEFAULT_MAX_TURNS }
 export const SESSION_MAX_TURNS_ENV = 'DALUO_SESSION_MAX_TURNS'
 /** 覆盖主会话**成本**上限的 env 键（`G7-31`；币种同定价表，须与 `pricing.models` 一起用）。 */
 export const SESSION_MAX_COST_ENV = 'DALUO_SESSION_MAX_COST'
+/**
+ * 覆盖主会话**墙钟**上限的 env 键（单位：分钟；`spec/budget.md` 演进，issue #46）。
+ *
+ * **为什么主会话需要它**：`budgetExceeded` 早就认 `maxDurationMs`（`budget-time`），但产品入口
+ * 从来没人设过它 ⇒ 工具密集的循环里「轮数」根本不 bind（一轮里能调上百次工具，实测 109 次工具调用
+ * 只算 2 个 turn），产品自己永远不会停，只能靠**外部 kill**。被 kill 时产品没有任何机会收尾、
+ * 日志里也不会留一条「预算耗尽」——评测侧只能看到 `exit=null`，把「预算不够」记成「模型不会做」。
+ *
+ * **缺省仍不设**（`DEFAULT_SESSION_BUDGET` 里没有它）：改了缺省等于改所有既有用户的行为，而
+ * 「跑多久算太久」是部署方的事（评测平台有 30 分钟墙、本机交互可能希望更松）。设了才 bind。
+ */
+export const SESSION_MAX_MINUTES_ENV = 'DALUO_SESSION_MAX_MINUTES'
 
 /**
- * 从 env 解析产品主会话预算：缺省 `DEFAULT_SESSION_BUDGET`；`DALUO_SESSION_MAX_TURNS` 覆盖。
+ * 从 env 解析产品主会话预算：缺省 `DEFAULT_SESSION_BUDGET`；三个旋钮各自覆盖
+ * （`DALUO_SESSION_MAX_TURNS` / `DALUO_SESSION_MAX_COST` / `DALUO_SESSION_MAX_MINUTES`）。
  * 非法值（非正整数）**fail loud**——静默兜底会让「我明明设了 500」变成查不出的悬案。
  */
 export function sessionBudgetFromEnv(env: Record<string, string | undefined>): RunBudget {
@@ -115,6 +128,16 @@ export function sessionBudgetFromEnv(env: Record<string, string | undefined>): R
       throw new Error(`${SESSION_MAX_COST_ENV} 非法：'${rawCost}' —— 须为正数（本次 run 的成本上限，币种同定价表）`)
     }
     budget.maxCost = cost
+  }
+  // 墙钟上限（issue #46）：单位是**分钟**（与 `DALUO_VERIFY_MAX_MINUTES` 同口径），内部换 ms。
+  // 同样 fail loud：静默兜底会让「我明明设了 5 分钟」变成查不出的悬案。
+  const rawMinutes = env[SESSION_MAX_MINUTES_ENV]
+  if (rawMinutes !== undefined && rawMinutes !== '') {
+    const minutes = Number(rawMinutes)
+    if (!Number.isInteger(minutes) || minutes < 1) {
+      throw new Error(`${SESSION_MAX_MINUTES_ENV} 非法：'${rawMinutes}' —— 须为正整数（本次 run 的墙钟上限，单位分钟）`)
+    }
+    budget.maxDurationMs = minutes * 60_000
   }
   return budget
 }
