@@ -13,6 +13,7 @@ import type { Tool, ToolMetadata, ToolOutcome } from '../agent/tool.ts'
 import type { PermissionOption, RiskLevel } from '../agent/permission-options.ts'
 import {
   EXTERNAL_HOOKS_SERVICE,
+  type HookReceipts,
   runPostToolUseHooks,
   runPreToolUseHooks,
   type ExternalHookConfig,
@@ -30,6 +31,10 @@ export interface ToolPreExecution {
   toolName: string
   input: unknown
   meta?: ToolMetadata
+  /** 会话 id（`P1-j` 回执身份的一部分；缺省 = 不写回执，旧行为）。 */
+  sessionId?: string
+  /** 幂等回执（`P1-j`）：同一次调用重检/重放时不再触发外部副作用。 */
+  receipts?: HookReceipts
   /** 计划模式（fold state.planMode 镜像）——plan 活跃时 policy 只读约束。 */
   mode?: 'plan' | 'normal'
   /**
@@ -113,7 +118,10 @@ export async function dispatchPreExecute(ctx: Context, exec: ToolPreExecution): 
   const 外部 = await runPreToolUseHooks(配置们, {
     cwd: exec.工作目录 ?? process.cwd(),
     toolName: exec.toolName,
+    toolCallId: exec.toolCallId,
     input: exec.input,
+    ...(exec.sessionId !== undefined ? { sessionId: exec.sessionId } : {}),
+    ...(exec.receipts !== undefined ? { receipts: exec.receipts } : {}),
   })
   if (外部?.kind === 'deny') return { kind: 'deny', reason: 外部.reason }
   const 入 = 外部?.kind === 'allow' ? 外部.input : exec.input
@@ -132,13 +140,20 @@ export function dispatchExecute(ctx: Context, exec: ToolExecution, next: () => P
  * 字符串时追加，别的形状不动——`lsp/diagnostics.ts` 的先例）。**不让 hook 改判成功/失败**：
  * 那是 `block` 的语义，属后置诊断，两套判据互相覆盖会比谁都没写好（`spec/external-hooks.md` 决策 4）。
  */
-export async function dispatchPostExecute(ctx: Context, result: ToolPostResult): Promise<PostExecuteOutcome> {
+export async function dispatchPostExecute(
+  ctx: Context,
+  result: ToolPostResult,
+  hookContext: { sessionId?: string; receipts?: HookReceipts } = {},
+): Promise<PostExecuteOutcome> {
   const 配置们 = ctx.get(EXTERNAL_HOOKS_SERVICE) as readonly ExternalHookConfig[] | undefined
   const 追加 = await runPostToolUseHooks(配置们, {
     cwd: process.cwd(),
     toolName: result.toolName,
+    toolCallId: result.toolCallId,
     input: result.input,
     output: result.output,
+    ...(hookContext.sessionId !== undefined ? { sessionId: hookContext.sessionId } : {}),
+    ...(hookContext.receipts !== undefined ? { receipts: hookContext.receipts } : {}),
   })
   const out = await ctx.waterfall('tools/post-execute', result, () => Promise.resolve({ kind: 'accept', output: result.output }))
   if (追加 === undefined) return out
