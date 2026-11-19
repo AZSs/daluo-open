@@ -71,17 +71,60 @@ const 包装表: Readonly<Record<string, 包装规格>> = {
 const 动态字符 = /[<>()*?`{}]/
 
 /**
- * shell 系程序：它们的 `-c <脚本>` 参数**本身是一条命令**。`cmd` 用 `/c`。
- * （`bash script.sh` 不带 `-c` 时没有内层——它跑的是文件，不是字符串。）
+ * multi-call 程序：`<程序> <applet> <args…>`，**applet 才是真程序**（容器/嵌入式里的 busybox）。
+ * 不展开的话 `{program:'rm'}` 永远看不到 `busybox rm -rf …`（issue #49，合并自 #75）。
  */
-const 脚本开关: Readonly<Record<string, readonly string[]>> = {
-  bash: ['-c'], sh: ['-c'], zsh: ['-c'], dash: ['-c'], ksh: ['-c'], fish: ['-c'], csh: ['-c'], tcsh: ['-c'],
-  pwsh: ['-c', '-Command'], powershell: ['-c', '-Command'],
-  cmd: ['/c', '/C', '/k', '/K'], 'cmd.exe': ['/c', '/C', '/k', '/K'],
+const 多合一 = new Set(['busybox', 'toybox'])
+
+/** shell 解释器的选项规格（issue #74）：`bash -ec` / `bash -euo pipefail` 的内层命令此前**看不见**。 */
+interface 解释器规格 {
+  /** 命令串开关：其后一个 token 是要执行的命令（`-c` / `/c` / `-Command`）。 */
+  命令: readonly string[]
+  /** 带值短选项字母：**簇内**出现也吃掉下一个 token（`-euo pipefail` 的 `o`）。 */
+  值短?: readonly string[]
+  /** 带值长选项（精确 token，吃一个值；`--rcfile /dev/null`）。 */
+  值长?: readonly string[]
+  /** 值本身就是命令串（`fish -C` 的预执行命令）。 */
+  附带命令?: readonly string[]
+  /** 值是 base64(UTF-16LE) 命令串（PowerShell `-EncodedCommand`）。 */
+  编码命令?: readonly string[]
+  /** 选项名大小写不敏感（PowerShell）。这类解释器**没有**短选项簇，不做簇解析。 */
+  不区分大小写?: boolean
+}
+
+/** PowerShell 的选项规格（pwsh / powershell 同一套；单横线长参数 + 大小写不敏感）。 */
+const powershell规格: 解释器规格 = {
+  命令: ['-c', '-Command'],
+  值长: [
+    '-File', '-WorkingDirectory', '-ConfigurationName', '-PSConsoleFile', '-Version', '-InputFormat',
+    '-OutputFormat', '-WindowStyle', '-ExecutionPolicy', '-EncodedArguments',
+  ],
+  编码命令: ['-EncodedCommand'],
+  不区分大小写: true,
+}
+
+/**
+ * shell 系解释器表。`cmd` 用 `/c`；`bash script.sh`（无 `-c`）跑的是文件，没有内层。
+ * **带值选项是必需的**：只拆短选项簇不够 —— `bash -o pipefail -c "…"` 里 `pipefail` 会被当成脚本文件，
+ * 后面的 `-c` 永远看不到（实测绕过）。`-o`/`-O` 在簇内也吃值（`bash -euo pipefail -c`）。
+ */
+const 解释器: Readonly<Record<string, 解释器规格>> = {
+  bash: { 命令: ['-c'], 值短: ['o', 'O'], 值长: ['--rcfile', '--init-file'] },
+  sh: { 命令: ['-c'], 值短: ['o'], 值长: ['--rcfile', '--init-file'] },
+  zsh: { 命令: ['-c'], 值短: ['o', 'O'], 值长: ['--emulate'] },
+  dash: { 命令: ['-c'], 值短: ['o'] },
+  ksh: { 命令: ['-c'], 值短: ['o'] },
+  fish: { 命令: ['-c'], 附带命令: ['-C', '--init-command'] },
+  csh: { 命令: ['-c'] },
+  tcsh: { 命令: ['-c'] },
+  pwsh: powershell规格,
+  powershell: powershell规格,
+  cmd: { 命令: ['/c', '/C', '/k', '/K'] },
+  'cmd.exe': { 命令: ['/c', '/C', '/k', '/K'] },
 }
 
 /** 参数是命令的程序：其参数里藏着**下一条命令**，危险判定必须递归进去。 */
-const 参数即命令 = new Set([...Object.keys(脚本开关), 'xargs', 'find', 'eval'])
+const 参数即命令 = new Set([...Object.keys(解释器), 'xargs', 'find', 'eval'])
 
 /** 内层命令的递归上限（对齐参考的 `wrapperDepth > 2 → undefined`）。 */
 const 内层最大深度 = 2
@@ -148,6 +191,13 @@ function 段分词(segment: string): string[] {
 function 剥一层(tokens: readonly string[]): { 剩余: string[]; 提权: boolean } | undefined {
   const 名 = tokens[0]
   if (名 === undefined) return undefined
+  if (多合一.has(名)) {
+    // `busybox [选项] <applet> <args…>`：跳过它自己的选项，applet 才是下一层程序。
+    let i = 1
+    while (i < tokens.length && tokens[i]!.startsWith('-')) i += 1
+    if (i >= tokens.length) return undefined // 只有 multi-call 程序、没有 applet
+    return { 剩余: tokens.slice(i), 提权: false }
+  }
   const 规格 = 包装表[名]
   if (规格 === undefined) return undefined
 
@@ -233,22 +283,135 @@ function xargs内层命令(tokens: readonly string[]): string | undefined {
   return i < tokens.length ? tokens.slice(i).join(' ') : undefined
 }
 
-/** 「参数是命令」的程序 → 其内层命令字符串（没有则 `undefined`）。 */
-function 取内层脚本(program: string, tokens: readonly string[]): string | undefined {
-  const 开关 = 脚本开关[program]
-  if (开关 !== undefined) {
-    for (let i = 1; i < tokens.length; i += 1) {
-      const t = tokens[i]!
-      if (开关.includes(t)) return tokens[i + 1] ?? (tokens.slice(i + 2).join(' ') || undefined)
-      if (!t.startsWith('-') && !t.startsWith('/')) break // `bash script.sh`：跑文件，不是字符串
+/**
+ * shell 解释器（`program`）参数里的**命令串**（可能有多个：`fish -C a -c b`）。
+ *
+ * 为什么不能只看精确 `-c`（issue #74）：复合短选项 `-ec` / `-lc` / `-xec` 此前整串不等于 `-c`，
+ * 于是「内层命令不可见」；而 `-o pipefail` 的取值 token 又会被当成脚本文件、后面的 `-c` 永远看不到。
+ * 解析按 POSIX 短选项簇 + 各实现的**带值选项**（见 `解释器` 表）。
+ */
+function 解释器内层脚本s(program: string, tokens: readonly string[]): string[] {
+  const 规格 = 解释器[program]
+  if (规格 === undefined) return []
+  const 同 = (a: string, b: string): boolean =>
+    规格.不区分大小写 === true ? a.toLowerCase() === b.toLowerCase() : a === b
+  const 有 = (列表: readonly string[] | undefined, t: string): boolean => 列表?.some((s) => 同(s, t)) === true
+  const 是命令串开关 = (t: string): boolean => 规格.命令.some((s) => 同(s, t))
+  const out: string[] = []
+  for (let i = 1; i < tokens.length; i += 1) {
+    const t = tokens[i]!
+    if (t === '--') break // POSIX：`--` 之后是脚本文件/位置参数，不是命令串
+    if (是命令串开关(t)) {
+      const 脚本 = tokens[i + 1]
+      if (脚本 !== undefined) out.push(脚本)
+      i += 1
+      continue
     }
-    return undefined
+    if (有(规格.附带命令, t)) {
+      const 脚本 = tokens[i + 1]
+      if (脚本 !== undefined) out.push(脚本)
+      i += 1
+      continue
+    }
+    if (有(规格.编码命令, t)) {
+      const 值 = tokens[i + 1]
+      if (值 !== undefined) {
+        const 解 = Buffer.from(值, 'base64').toString('utf16le')
+        if (解.trim() !== '') out.push(解)
+      }
+      i += 1
+      continue
+    }
+    if (有(规格.值长, t)) {
+      i += 1 // 值吃一个 token（`--rcfile /dev/null`）
+      continue
+    }
+    const 是选项 = program.startsWith('cmd') ? t.startsWith('/') : t.startsWith('-') || t.startsWith('+')
+    if (!是选项) break // 非选项 token：脚本文件/位置参数 ⇒ 没有命令串
+    if (规格.不区分大小写 === true) continue // PowerShell 没有短选项簇：未认出的开关当无值
+    if (t.startsWith('--')) continue // 长选项：已在 `值长` 认过带值的，其余不带值
+    // 短选项簇：`-ec`（c 是命令串开关）/ `-euo pipefail`（簇尾的 o，吃掉下一个 token）/
+    // `zsh -opipefail`（o 后面的字符是**附着的值**，不能再把下一个 token 当值吃掉——那会把 `-c` 吞掉）
+    let 吃值 = false
+    let 命中命令 = false
+    const 簇 = t.slice(1)
+    for (let k = 0; k < 簇.length; k += 1) {
+      const ch = 簇[k]!
+      if (是命令串开关(`-${ch}`)) {
+        命中命令 = true
+        break
+      }
+      if (规格.值短?.includes(ch) === true) {
+        吃值 = k === 簇.length - 1 // 值附着在本 token 里 ⇒ 不吃下一个 token
+        break
+      }
+    }
+    if (命中命令) {
+      const 脚本 = tokens[i + 1]
+      if (脚本 !== undefined) out.push(脚本)
+      i += 1
+      continue
+    }
+    if (吃值) i += 1
   }
-  if (program === 'xargs') return xargs内层命令(tokens)
-  if (program === 'find') return find内层命令(tokens)
+  return out
+}
+
+/**
+ * `env` 的 split-string（`-S` / `--split-string` / `--split-string=…`）：值是一条**会被执行的命令串**。
+ * 包装表把 `-S` 当带值选项吃掉（剥出真程序时必须这样），于是内层命令不可见 ——
+ * 从**外层 argv** 单独把它抠出来（自审 2026-11-19 补；与 `bash -c` 同一条「参数是命令」纪律）。
+ */
+function env拆分串(argv: readonly string[]): string[] {
+  if (argv[0] !== 'env') return []
+  /** 命令 = split-string 的值 + 其后**全部 token**（env 的语义：尾部 argv 追加到 split 结果之后）。 */
+  const 组装 = (值: string, 起点: number): string[] => {
+    const 全 = [值, ...argv.slice(起点)].join(' ').trim()
+    return 全 === '' ? [] : [全]
+  }
+  for (let i = 1; i < argv.length; i += 1) {
+    const t = argv[i]!
+    if (t === '--') return []
+    if (t.startsWith('--')) {
+      if (t === '--split-string') {
+        const 值 = argv[i + 1]
+        return 值 === undefined ? [] : 组装(值, i + 2)
+      }
+      if (t.startsWith('--split-string=')) return 组装(t.slice('--split-string='.length), i + 1)
+      // 其它带值长选项（`--unset NAME` / `--chdir DIR` / `--argv0 ZERO`）：跳过它们的值
+      if (t === '--unset' || t === '--chdir' || t === '--argv0') i += 1
+      continue
+    }
+    if (!t.startsWith('-')) return [] // 首个非选项：env 的赋值/命令，之后不会再有 `-S`
+    // 短选项簇（`-iS` / `-S` / `-Srm` / `-S'rm -rf /'`）：`S` 是 split-string，`u`/`C` 带值。
+    for (let k = 1; k < t.length; k += 1) {
+      const ch = t[k]!
+      if (ch === 'S') {
+        const 附着 = t.slice(k + 1)
+        if (附着 !== '') return 组装(附着, i + 1)
+        const 值 = argv[i + 1]
+        return 值 === undefined ? [] : 组装(值, i + 2)
+      }
+      if (ch === 'u' || ch === 'C') {
+        if (k === t.length - 1) i += 1 // `-u NAME` / `-C DIR`：值在下一个 token
+        break
+      }
+    }
+  }
+  return []
+}
+
+/** 「参数是命令」的程序 → 其内层命令字符串们（没有则空数组）。 */
+function 取内层脚本s(program: string, tokens: readonly string[]): string[] {
+  if (解释器[program] !== undefined) return 解释器内层脚本s(program, tokens)
+  if (program === 'xargs') return [xargs内层命令(tokens)].filter((s): s is string => s !== undefined)
+  if (program === 'find') return [find内层命令(tokens)].filter((s): s is string => s !== undefined)
   // `eval <脚本…>`：整串都是脚本（shell 内建，参数不再有 argv 结构）
-  if (program === 'eval') return tokens.slice(1).join(' ') || undefined
-  return undefined
+  if (program === 'eval') {
+    const 脚本 = tokens.slice(1).join(' ')
+    return 脚本.trim() === '' ? [] : [脚本]
+  }
+  return []
 }
 
 /**
@@ -384,8 +547,11 @@ export function 扫描命令(command: string, 深度 = 0): 命令段[] {
     const 末层 = 层[层.length - 1]!
     const program = 末层[0]
     const 内层 =
-      program !== undefined && 参数即命令.has(program) && 深度 < 内层最大深度
-        ? 扫描命令(取内层脚本(program, 末层) ?? '', 深度 + 1)
+      深度 < 内层最大深度
+        ? [
+            ...(program !== undefined && 参数即命令.has(program) ? 取内层脚本s(program, 末层) : []),
+            ...层.flatMap((argv) => env拆分串(argv)),
+          ].flatMap((脚本) => 扫描命令(脚本, 深度 + 1))
         : []
     // 命令替换（`$(…)`/反引号）里的命令：标 `子shell` ⇒ 判定侧只许它命中 deny（见字段注释）
     const 子shell内层 =

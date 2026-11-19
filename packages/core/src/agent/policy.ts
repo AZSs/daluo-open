@@ -89,17 +89,22 @@ export interface PolicyConfig {
 }
 
 /**
- * 危险命令 program 规则（token 前缀匹配，防参数重排）——DEFAULT_FORBIDDEN 里「带空格、参数可重排」
- * 危险项的规则化（spec/refactor-plan.md 回炉4：子串 `rm -rf /` 防不住 `rm -rf --no-preserve-root /`）。
- * 规则命中「任何递归强制删除 / 递归改权限」，不管目标与后续参数。
+ * 危险命令 program 规则（**参数集合**语义，防参数重排）——DEFAULT_FORBIDDEN 里「带空格、参数可重排」
+ * 危险项的规则化（spec/refactor-plan.md 回炉4；issue #49 起从「逐位」换成「集合」：
+ * 子串 `rm -rf /` 防不住 `rm -rf --no-preserve-root /`，逐位防不住 `rm -r -f /` / `rm -Rf /`）。
+ * 规则命中「任何递归强制删除 / 递归改权限」，不管目标与选项位置。
  */
 export const DEFAULT_FORBIDDEN_RULES: readonly BashRule[] = [
-  // rm 递归强制删除：命中 rm -rf /、rm -rf --no-preserve-root /、rm -rf ~；放行 rm file、rm -f file
-  { program: 'rm', args: [['-rf', '-fr']], action: 'deny', reason: '递归强制删除（rm -rf）——不可恢复，且不区分目标' },
-  // chmod 递归改权限：命中 chmod -R 777 /、chmod --recursive 777；放行 chmod 644 file
-  { program: 'chmod', args: [['-R', '-r', '--recursive']], action: 'deny', reason: '递归改权限（chmod -R）——可能让系统/工作区失控' },
+  // rm 递归强制删除：递归 AND 强制 ⇒ deny（选项顺序/写法无关：-rf、-r -f、-Rf、--recursive --force、
+  // --no-preserve-root -rf）。放行 rm file、rm -f file（只有强制、没有递归）。
+  { program: 'rm', 参数集合: [['-r', '-R', '--recursive'], ['-f', '--force']], action: 'deny', reason: '递归强制删除（rm -rf）——不可恢复，且不区分目标' },
+  // 只有递归没有强制（rm -r dir）：常规但删的是整棵目录，ask 一次（issue #49 的判据）。
+  { program: 'rm', 参数集合: [['-r', '-R', '--recursive']], action: 'ask', reason: '递归删除（rm -r）——目标是整棵目录，不可恢复' },
+  // chmod 递归改权限：chmod -R 777 /、chmod 777 -R /、chmod --recursive …；放行 chmod 644 file。
+  // **不认 `-r`**：`-r` 对 chmod 是「去掉读权限」，不是递归（此前被误当递归拒）。
+  { program: 'chmod', 参数集合: [['-R', '--recursive']], action: 'deny', reason: '递归改权限（chmod -R）——可能让系统/工作区失控' },
   // chown 递归改所有权（2026-11-19，若存对比吸收 P0-8）：与 chmod -R 同危险面，此前**完全没拦**
-  { program: 'chown', args: [['-R', '-r', '--recursive']], action: 'deny', reason: '递归改所有权（chown -R）——可能让文件归属错乱' },
+  { program: 'chown', 参数集合: [['-R', '--recursive']], action: 'deny', reason: '递归改所有权（chown -R）——可能让文件归属错乱' },
 ]
 
 /**
@@ -330,9 +335,11 @@ function 匹配规则段(rules: readonly BashRule[], 段s: readonly 命令段[])
   /**
    * 返回本子树里命中的第一条 **deny**（没有则 `undefined`），顺带记下第一条非 deny。
    *
-   * `仅deny`：这段（及其下）来自**命令替换**（`$(…)`/反引号，2026-10-31）。只许它命中 deny——
+   * `仅deny`：这段（及其下）来自**命令替换**（`$(…)`/反引号，2026-10-31）。**allow 不许借道**——
    * 拿它匹配 allow 等于放宽权限（`echo $(cat /etc/hosts)` 会因内层 `cat` 命中 allow 而整条放行）；
-   * 而 deny 必须看进去（`echo $(rm -rf /)` 不许绕过 `{program:'rm', deny}`）。
+   * deny 必须看进去（`echo $(rm -rf /)` 不许绕过 `{program:'rm', deny}`）；**ask 也看进去**
+   * （2026-11-19 补：`rm -r` 现在是 ask 规则，命令替换里的 `echo $(rm -r /)` 真会执行删除，
+   * 只 deny 就让它静默放行了——ask 只是多问一句，不放宽任何权限）。
    */
   const 走 = (列表: readonly 命令段[], 仅deny = false): { rule: BashRule; 段: 命令段 } | undefined => {
     for (const s of 列表) {
@@ -341,7 +348,8 @@ function 匹配规则段(rules: readonly BashRule[], 段s: readonly 命令段[])
         const rule = matchBashRules(rules, { ok: true, tokens })
         if (rule === undefined) continue
         if (rule.action === 'deny') return { rule, 段: s }
-        if (!本段仅deny && 首个 === undefined) 首个 = { rule, 段: s }
+        // 子 shell 里的 allow 规则不生效（会放宽权限）；deny/ask 照常（见函数头注释）。
+        if (!(本段仅deny && rule.action === 'allow') && 首个 === undefined) 首个 = { rule, 段: s }
       }
       const 内 = 走(s.内层, 本段仅deny)
       if (内 !== undefined) return 内

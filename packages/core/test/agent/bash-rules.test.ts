@@ -1,7 +1,8 @@
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-import { matchBashRules, tokenizeCommand, type BashRule } from '../../src/agent/bash-rules.ts'
+import { matchBashRules, tokenizeCommand, type BashRule, type BashRuleAction } from '../../src/agent/bash-rules.ts'
+import { tokenizeSegment } from '../../src/agent/bash-escape.ts'
 import { createPolicy } from '../../src/agent/policy.ts'
 import { hasActiveSandbox } from '../../src/agent/tools/sandbox.ts'
 import type { ToolMetadata } from '../../src/agent/tool.ts'
@@ -88,5 +89,99 @@ describe('Policy Profile 三档 + DSL 接入', () => {
     const git = p(callFor('bash', { command: 'git status' }))
     expect(git.kind).toBe('allow') // DSL allow 命中 → 不落 ask 子串
     expect(git.kind).not.toBe('deny')
+  })
+})
+
+/**
+ * `参数集合` 语义（issue #49）：与 `args` 的**逐位**前缀匹配互补 —— 选项在 argv 里怎么排、
+ * 用短选项簇（`-Rf`）还是长选项（`--recursive`），都按「集合里某一项出现过没有」判。
+ */
+describe('bash-rules 参数集合（与选项位置无关）', () => {
+  const 集合规则: BashRule[] = [
+    { program: 'rm', 参数集合: [['-r', '-R', '--recursive'], ['-f', '--force']], action: 'deny' },
+    { program: 'rm', 参数集合: [['-r', '-R', '--recursive']], action: 'ask' },
+  ]
+  const 判 = (command: string): BashRuleAction | undefined =>
+    matchBashRules(集合规则, tokenizeCommand(command))?.action
+
+  it.each([
+    'rm -rf ./x',
+    'rm -fr ./x',
+    'rm -r -f ./x',
+    'rm -f -r ./x',
+    'rm -Rf ./x',
+    'rm -fR ./x',
+    'rm --recursive --force ./x',
+    'rm --force --recursive ./x',
+    'rm --no-preserve-root -rf /x',
+    'rm -rf',
+  ])('★ %s → deny（递归 AND 强制，顺序/写法无关）', (command) => {
+    expect(判(command)).toBe('deny')
+  })
+
+  it.each(['rm -r ./x', 'rm -R ./x', 'rm --recursive ./x'])('%s → ask（只有递归）', (command) => {
+    expect(判(command)).toBe('ask')
+  })
+
+  it.each(['rm file', 'rm -f file', 'rm --force file', 'rm -v file'])('%s → 不命中（非递归）', (command) => {
+    expect(判(command)).toBeUndefined()
+  })
+
+  it('单条规则内多组是 AND：只命中一组不算命中', () => {
+    const 单组: BashRule[] = [{ program: 'rm', 参数集合: [['-r'], ['-f']], action: 'deny' }]
+    expect(matchBashRules(单组, tokenizeCommand('rm -r file'))).toBeUndefined()
+    expect(matchBashRules(单组, tokenizeCommand('rm -rf file'))?.action).toBe('deny')
+  })
+
+  it('参数集合与 args 位置规则可叠加（都满足才命中）', () => {
+    const 叠加: BashRule[] = [{ program: 'rm', args: ['-rf'], 参数集合: [['-f']], action: 'deny' }]
+    expect(matchBashRules(叠加, tokenizeCommand('rm -rf file'))?.action).toBe('deny')
+    expect(matchBashRules(叠加, tokenizeCommand('rm -f -r file'))).toBeUndefined() // args 位置不满足
+  })
+})
+
+/**
+ * ★ 差分不变式（issue #73）：同一批样本，两个分词器对**不含元字符**的输入必须给出相同的
+ * program/args —— 否则「规则匹配侧知道、段扫描侧不知道」的同语义漏判会再次出现。
+ * 含元字符/空引号时两边契约**不同**（`tokenizeCommand` 保守拒分词、`tokenizeSegment` 按段处理），
+ * 那是刻意差异，不在差分范围内。
+ */
+describe('★ 分词口径差分（issue #73）', () => {
+  const 样本 = [
+    'rm -rf /tmp/x',
+    'r\\m -rf /tmp/x',
+    '\\rm -rf /tmp/x',
+    'rm --no-preserve-root -rf /',
+    'echo "a b"',
+    "git commit -m 'msg'",
+    'cat a\\ b',
+    'env FOO=1 rm -rf /',
+    'bash -ec "rm -rf /"',
+    'busybox rm -rf /',
+    // 二轮复核补：续行 / ANSI-C / 本地化引用也属于「不含元字符、不含空引号 token」的差分范围
+    'r\\\nm -rf /tmp/x',
+    "bash -c $'rm -rf /'",
+    'echo $"a b"',
+  ]
+  it.each(样本)('%s：两边 tokens 相同', (command) => {
+    const 旧 = tokenizeCommand(command)
+    // 不设「旧分词器拒绝就跳过」的逃生口：样本集不含元字符，`ok:false` 本身就是漂移。
+    expect(旧.ok, '样本不含元字符，两边都必须能分词').toBe(true)
+    if (!旧.ok) return
+    expect(tokenizeSegment(command)).toEqual(旧.tokens)
+  })
+})
+
+/** 自审（2026-11-19）补：双引号内反斜杠的 POSIX 语义，以及两套分词器**如实钉住**的契约差异。 */
+describe('bash-rules 分词：双引号反斜杠 / 契约差异（自审补）', () => {
+  it('★ 双引号里只对 `$`/反引号/`"`/`\\` 转义：`"a\\"b"` 是一个 token `a"b`', () => {
+    expect(tokenizeCommand('echo "a\\"b"')).toEqual({ ok: true, tokens: ['echo', 'a"b'] })
+    expect(tokenizeCommand('echo "a\\zb"')).toEqual({ ok: true, tokens: ['echo', 'a\\zb'] })
+    expect(tokenizeCommand('echo "a\\\\b"')).toEqual({ ok: true, tokens: ['echo', 'a\\b'] })
+  })
+
+  it('契约差异（如实钉住）：空引号 token 只有段分词保留、保守分词丢弃（前缀匹配口径）', () => {
+    expect(tokenizeSegment('rm "" -rf x')).toEqual(['rm', '', '-rf', 'x'])
+    expect(tokenizeCommand('rm "" -rf x')).toEqual({ ok: true, tokens: ['rm', '-rf', 'x'] })
   })
 })
