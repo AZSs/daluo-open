@@ -43,7 +43,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 
-import { checkLocalLinks, checkReadmeLinked, checkSpecLinks, type Problem } from './docs-site-refs.ts'
+import { checkChapterTeaching, checkLocalLinks, checkReadmeLinked, checkSpecLinks, 自测章节检查, type Problem } from './docs-site-refs.ts'
 
 const EXPECTED_CHARTS = 5
 const MIN_PAGES = 1
@@ -706,6 +706,8 @@ function selfTest(): void {
   }
   problems.length = mark
 
+  // 章节教学闭环（`P1-p`）自检：合法样例过、三类违规各自被抓（缺要点/题不足/缺参考答案）。
+  if (自测章节检查().length > 0) { console.error('闸自测失败：章节教学闭环（缺要点 / 题不足 / 缺参考答案）'); process.exit(2) }
   // ---------- 闸缺口（2026-09-15 同批收口）：四条都要「会红」 ----------
   // ① 带属性的 <code class="…"> 同样要查漏转义（旧正则只匹配裸 <code>，属性形态整段漏检）
   checkCodeEscaping('<pre><code class="language-ts">const p: Promise<string> = f()</code></pre>', 'self-test')
@@ -810,6 +812,7 @@ if (pages.length < MIN_PAGES) {
 }
 for (const page of pages) checkPage(page, fontSizes, allowMissing)
 problems.push(...checkReadmeLinked())
+problems.push(...checkChapterTeaching(pages.map((file) => ({ file, html: readFileSync(file, 'utf8') }))))
 
 const charts = pages.filter((p) => p.replaceAll('\\', '/').includes('/chapters/')).length
 if (charts < EXPECTED_CHARTS) {

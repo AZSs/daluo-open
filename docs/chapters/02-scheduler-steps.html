@@ -33,6 +33,7 @@
     <li><a href="#traps">§5 反直觉与易踩坑清单</a></li>
     <li><a href="#edges">§6 边界条件与平台差异</a></li>
     <li><a href="#decisions">§7 关键设计决策</a></li>
+    <li><a href="#takeaways">带走要点与自测</a></li>
     <li><a href="#chapters">§8 章节导航</a></li>
   </ol>
 </aside>
@@ -1243,6 +1244,29 @@ const MAX_STEPS = 5000</code></pre>
       </dl>
     </li>
   </ol>
+
+  <section class="takeaways" id="takeaways">
+    <h2>带走要点与自测</h2>
+    <ul class="takeaways-list">
+      <li>主循环 = `steps[]` + 游标：每个 Step 返回 `next` 与 `reason`，分支是「选择下一个 step」，不是散在循环里的 `if`。</li>
+      <li>决策点经 `@daluo/cordis` 的原生 waterfall：请求前、工具前、工具后、错误四条接缝都可插拔，不引第二套 DI。</li>
+      <li>溢出恢复也是 step（`detect-overflow → compact → request`）：保留窗口逐次减半、紧急通道 `force`，压不动则如实停。</li>
+      <li>落盘按事件 seq **串行** append（真相有序）；并发只发生在工具执行内部（只读并行、副作用串行）。</li>
+    </ul>
+    <h3>自测三题（先自己想，再展开对照）</h3>
+    <details class="quiz">
+      <summary>为什么禁止在 loop 里硬编码 `if (overflow)` 分支？</summary>
+      <p>分支一旦散进循环，就没人能列出「这个循环有几种去向」，测试也只能撞运气覆盖。变成 Step 之后，去向是数据（`next`），可枚举、可单测、可插拔——这是三原则③。</p>
+    </details>
+    <details class="quiz">
+      <summary>装配期为什么坚持显式连线，而不是全局单例？</summary>
+      <p>隐式全局让「谁依赖谁」不可见，测试也无法隔离（同一进程两个会话会串状态）。显式连线把依赖摆在装配处，单测可注入替身（见 `spec/engineering-skeleton.md`）。</p>
+    </details>
+    <details class="quiz">
+      <summary>Step 的 `reason` 有什么用？</summary>
+      <p>它是可观测性的一部分：宿主与日志能回答「为什么这轮停在这里」（如 `budget-turns`、`context-overflow`），这比只返回一个「结束」状态可诊断得多（见 `spec/scheduler.md`）。</p>
+    </details>
+  </section>
 
   <h2 id="chapters">§8 章节导航</h2>
 

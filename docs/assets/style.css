@@ -678,3 +678,44 @@ ul.chapters .desc {
 .site-footer p {
   margin: 6px 0;
 }
+
+/* ── 教学闭环：带走要点 + 折叠自测（P1-p，spec/docs-site.md 演进） ── */
+
+.takeaways {
+  margin: 32px 0;
+  padding: 18px 22px;
+  border-left: 4px solid var(--accent);
+  background: var(--accent-soft);
+  border-radius: 6px;
+}
+
+.takeaways h2 {
+  margin-top: 0;
+}
+
+.takeaways-list {
+  margin: 10px 0 0;
+  padding-left: 22px;
+}
+
+.takeaways-list li {
+  margin: 8px 0;
+}
+
+details.quiz {
+  margin: 10px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+details.quiz summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+details.quiz p {
+  margin: 10px 0 2px;
+  color: var(--ink);
+}

@@ -34,6 +34,7 @@
     <li><a href="#traps">§6 反直觉与易踩坑清单</a></li>
     <li><a href="#edges">§7 边界条件与平台差异</a></li>
     <li><a href="#decisions">§8 关键设计决策</a></li>
+    <li><a href="#takeaways">带走要点与自测</a></li>
     <li><a href="#chapters">§9 章节导航</a></li>
   </ol>
 </aside>
@@ -2334,6 +2335,29 @@ export function defaultShell(): string {
     </li>
 
   </ol>
+
+  <section class="takeaways" id="takeaways">
+    <h2>带走要点与自测</h2>
+    <ul class="takeaways-list">
+      <li>工具契约 = `name / description / parameters / run` + 元数据（`readOnly`、`shell`、`pathScoped`…）——安全面由元数据驱动，不在各工具里手写第二套判定。</li>
+      <li>注册表 + 白名单（`restrict`）：工厂工具（subagent/workflow…）也受同一道收窄，角色档拿不到的工具就是拿不到。</li>
+      <li>批内调度：只读调用有界并行；副作用调用按序串行，且本批任一 shell 失败 ⇒ 后续副作用不再盲跑（`skipped-prior-failure`）。</li>
+      <li>四层闸顺序固定：外部 hook → policy → 权限确认 → 文件门；deny 只能收紧，过宽的 allow 规则会降级成 ask。</li>
+    </ul>
+    <h3>自测三题（先自己想，再展开对照）</h3>
+    <details class="quiz">
+      <summary>为什么副作用调用不能像只读一样并行？</summary>
+      <p>并发写不同文件时各自的「读-算-写」中间态互相不可见；两条命令同时改工作区也难以说清「谁基于谁的状态」。串行 + exec 失败屏障让失败可收场（见 `spec/parallel-tools.md` 演进）。</p>
+    </details>
+    <details class="quiz">
+      <summary>一条 `{allow, bash}`（不写 prefix）的规则为什么会被降级成 ask？</summary>
+      <p>它等于「bash 永久免问」——放的是整个能力面，而写规则的人往往想的是「我批过的那条命令」。判据是宽度检查：无 prefix / 只写解释器名 / `<pm> run` 等都算过宽，降 ask 并提示怎么改窄（见 `spec/permission-response.md` 演进）。</p>
+    </details>
+    <details class="quiz">
+      <summary>为什么外部 hook 的 `decision:"allow"` 不能当放行？</summary>
+      <p>hook 是用户脚本、可被改；若它能直接放行就等于绕过 policy/审批。所以 hook 只排在水位线最前、可改写 input，改后的 input 仍要过 policy——deny 只能收紧，allow 不作放行（见 `spec/external-hooks.md`）。</p>
+    </details>
+  </section>
 
   <h2 id="chapters">§9 章节导航</h2>
 
