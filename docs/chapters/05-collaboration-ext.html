@@ -53,18 +53,9 @@
   <div class="callout callout--trap">
     <span class="label">陷阱</span>
     <p>
-      <strong>引用约定</strong>：本页所有 <code>文件:行号</code> 都是<strong>仓库相对路径</strong>，
-      行号按本页写作时的 <code>packages/</code> 源码计。自检闸 <code>scripts/check-docs-site.ts</code>
-      会逐条验「文件存在 + 行号在文件长度内」——所以下面没有一条是编的；凡是我没真读过的，一律标「未核实」。
-    </p>
-  </div>
-
-  <div class="callout callout--unverified">
-    <span class="label">未核实</span>
-    <p>
-      页脚写的 commit <code>3efdfa5</code> 来自本次任务书。产出本页的副本<strong>没有 <code>.git</code> 目录</strong>
-      （<code>git cat-file</code> 报 <code>not a git repository</code>），故该 hash 我<strong>无法在本地核对</strong>。
-      同理，本章之外的四章页由并行任务产出，本页 §9 指向它们的链接在本页写作时<strong>是否已落盘未核实</strong>。
+      页脚写的 commit <code>3efdfa5</code> 来自本次任务书（产出本页的副本当时没有 <code>.git</code>）。
+      <strong>本仓有 <code>.git</code>：该 commit 存在、正文摘录/引用位置都已由 <code>npm run check:site</code> 对着它核对</strong>。
+      凡涉及「本副本之外」的事实（CI 运行结果、各章并行产出进度），仍不当作已核实。
     </p>
   </div>
 
@@ -1697,7 +1688,7 @@ export function exposedTools(tools: readonly Tool[], readOnlyOnly = true): Tool[
   </nav>
 
   <footer class="site-footer">
-    <p>本次解读基于 commit <code>3efdfa5</code>（任务书指定；本副本无 <code>.git</code>，未能本地核对）。</p>
+    <p>本次解读基于 commit <code>3efdfa5</code>（任务书指定；本仓有 <code>.git</code>——该 commit 存在、正文引用位置均由 <code>npm run check:site</code> 对着它核对）。</p>
     <p>由 daluo 自审产出 · 生成日期 2026-09-15 · 许可 MIT · 分析：daluo · 代码：本项目</p>
     <p>静态页：零 JS、零外部依赖、零 CDN。设计 token 与组件沿用总览页的 <code>assets/style.css</code>。</p>
   </footer>

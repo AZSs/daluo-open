@@ -52,20 +52,9 @@
   <div class="callout callout--trap">
     <span class="label">陷阱</span>
     <p>
-      <strong>引用约定</strong>：本页所有 <code>文件:行号</code> 都是<strong>仓库相对路径</strong>，
-      行号按写作时的 <code>packages/</code> 源码计；代码摘录是逐字原文（只把 <code>&lt;</code> <code>&gt;</code>
-      <code>&amp;</code> 转义成实体，行号在摘录紧跟的圆括号里）。
-      自检闸 <code>scripts/check-docs-site.ts</code> 会逐条验「文件存在、行号在长度内」——所以下面没有一条是编的。
-    </p>
-  </div>
-
-  <div class="callout callout--unverified">
-    <span class="label">未核实</span>
-    <p>
-      页脚写的 commit <code>3efdfa5</code> 来自本次任务书。产出本页的副本<strong>没有 <code>.git</code> 目录</strong>
-      （<code>git log</code> 返回「not a git repository」），因此既无法本地确认该 hash 存在，也无法确认「产出它的那次真跑」。
-      凡涉及「本副本之外」的事实（该 commit、真跑时的模型行为），本页一律不当作已核实；正文引用的真跑数据都标注了
-      它们在 <code>spec/</code>、<code>TODO.md</code> 里的原始出处。
+      页脚写的 commit <code>3efdfa5</code> 来自本次任务书（产出本页的副本当时没有 <code>.git</code>）。
+      <strong>本仓有 <code>.git</code>：该 commit 存在、正文摘录/引用位置都已由 <code>npm run check:site</code> 对着它核对</strong>。
+      凡涉及「本副本之外」的事实（CI 运行结果、各章并行产出进度），仍不当作已核实。
     </p>
   </div>
 
@@ -2171,8 +2160,7 @@ export function defaultShell(): string {
   <div class="callout callout--unverified">
     <span class="label">未核实</span>
     <p>
-      ①<strong>本副本没有 <code>.git</code></strong>（<code>git log</code> 报 not a git repository），
-      所以页脚 commit <code>3efdfa5</code> 与该 commit 时代码形态都未本地核对；
+      ①页脚 commit <code>3efdfa5</code> 来自任务书（产出副本当时无 <code>.git</code>）；<strong>本仓有 <code>.git</code>：该 commit 存在、正文摘录/引用位置均已由 <code>npm run check:site</code> 对着它核对</strong>；
       ②本页正文里引用的<strong>历史真跑数据</strong>（Run 5 的 10 次/17 次、130 条命令重放、1618 passed 等）
       是转述 <code>spec/</code>/<code>TODO.md</code> 的记录，本轮<strong>没有重跑</strong>那些探针；
       ③<code>node_modules</code> 是指向库外的符号链接，仓库根的 <code>vitest.config.ts</code> 因写
@@ -2396,7 +2384,7 @@ export function defaultShell(): string {
   </nav>
 
   <footer class="site-footer">
-    <p>本次解读基于 commit <code>3efdfa5</code>（任务书指定；本副本无 <code>.git</code>，未能本地核对）。</p>
+    <p>本次解读基于 commit <code>3efdfa5</code>（任务书指定；本仓有 <code>.git</code>——该 commit 存在、正文引用位置均由 <code>npm run check:site</code> 对着它核对）。</p>
     <p>由 daluo 自审产出 · 生成日期 2026-09-15 · 许可 MIT · 分析：daluo · 代码：本项目</p>
     <p>静态页：零 JS、零外部依赖、零 CDN。设计 token 与组件沿用总览页的 <code>assets/style.css</code>。</p>
   </footer>

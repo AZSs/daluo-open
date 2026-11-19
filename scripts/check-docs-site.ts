@@ -43,7 +43,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 
-import { checkChapterTeaching, checkLocalLinks, checkReadmeLinked, checkSpecLinks, 自测章节检查, type Problem } from './docs-site-refs.ts'
+import { checkChapterTeaching, checkLocalLinks, checkReadmeLinked, checkSpecLinks, checkStaleBaselineDisclaimer, 自测章节检查, type Problem } from './docs-site-refs.ts'
 
 const EXPECTED_CHARTS = 5
 const MIN_PAGES = 1
@@ -230,6 +230,7 @@ function checkPage(file: string, fontSizes: Map<string, number>, allowMissing: s
       pageCommit = declared
     }
   }
+  problems.push(...checkStaleBaselineDisclaimer(html, { baselineVerified: pageCommit !== undefined }))
 
   if (!/<html[^>]*\blang="/.test(html)) problems.push({ file: rel, kind: '缺 lang', detail: '<html> 上没有 lang 属性' })
   if (!/<\/html>\s*$/.test(html.trimEnd())) problems.push({ file: rel, kind: '截断', detail: '结尾没有 </html>（疑似写一半）' })
