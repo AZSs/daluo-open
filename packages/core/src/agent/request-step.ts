@@ -399,7 +399,7 @@ if (log.state.planMode) {
         // 不需要（也不该）靠一句手工作废——手工作废没有判据钉，而它「看起来」的效果还能被 reclaim 闸的
         // break 冒充（2026-09-21 自审实测：删掉那行，E2E 判据照样绿）。判据在 `context-budget` 的单测里。
         let 锚点 = contextAnchorTokens(log.snapshot())
-        // 开销字符 = 静态 system + 工具定义 JSON（`promptTokens` 含它们，而阈值只判历史）
+        // 开销字符 = 静态 system + 工具定义 JSON（`promptTokens` 含它们；`P1-d` 起阈值比的就是整请求估算）
         const 首条 = chatMessages[0]
         const systemChars = 首条?.role === 'system' && typeof 首条.content === 'string' ? 首条.content.length : 0
         const overheadChars = systemChars + 工具面字符数
@@ -416,7 +416,9 @@ if (log.state.planMode) {
         // 注入走既有 `context/injected` 通道（模型可见 + 落日志，spec/system-prompt.md 决策 7），
         // 并用 `shouldInjectContext` 去重（静态文案 ⇒ 一次 run 内只注入一次，压缩后历史被重写也仍去重，
         // 这是**有意**的保守：宁可少提醒一次，也不要把预警变成每轮重写前缀的噪声源）。
-        if (account.tokens > threshold * CONTEXT_WARN_RATIO) {
+        // **阈值比整请求估算**（`P1-d`）：历史 + 静态 system + 工具定义——窗口是模型的窗口，
+        // 静态开销同样吃它。（``account.promptTokens``；`account.tokens` 仍是历史口径，见 issue #43。）
+        if (account.promptTokens > threshold * CONTEXT_WARN_RATIO) {
           const 历史 = log.state.messages
             .filter((m) => m.role === 'user' && m.source === 'context')
             .map((m) => (m as { content: string }).content)
@@ -432,7 +434,7 @@ if (log.state.planMode) {
             account = 账()
           }
         }
-        while (compacted < MAX_COMPACTIONS && account.tokens > threshold) {
+        while (compacted < MAX_COMPACTIONS && account.promptTokens > threshold) {
           // reclaim 闸（G1-32）：候选回收不够时**不提交**（历史原样保留、等下个边界）——
           // 省几百 token 却炸掉热前缀是负收益。没提交就**别再压**：同一份历史再压一次只会得到同一结论，
           // 而每轮重复调用还会白烧摘要那次 LLM 调用。
