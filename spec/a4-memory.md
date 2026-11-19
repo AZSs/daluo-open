@@ -315,3 +315,35 @@ condition+evidence 随记忆入库且 restore 同态）、`essence-gate.test.ts`
 结论各自放行；上限 2 ⇒ 第 3 次起跳过且 detail 带上限；被跳过的不占额度；缺省上限 6）。
 既有 auto-memory / 用户依据 / 授权 / 心跳 / TUI 判据的 fixture 均补了「记住：」线索以继续覆盖
 「真发提取」的路径（成本闸不能顺带把正常学习关掉）。
+
+## 演进：命中计数与时效进召回排序（`P1-g`，2026-11-19）
+
+**缺陷对象**：`recallRanked` 的打分是「词法相关度 × 置信度」——**用没被用过**完全不参与排序。
+于是「三个月前写下、从没被召回」的低置信条目与「昨天刚被注入过」的高价值条目同分并列，
+长期记忆的召回面只会越来越平。若存有留存分与 `importance × 0.995^age` 的选择，但它的 `uses`
+只在合并时 +1（名字叫「命中」却不计命中）——本仓按事件模型做**真的命中计数**。
+
+**契约（`memory/hit`，记忆日志自己的事件，不动 `SessionEvent` 词表）**：
+`{ seq, ts, type:'memory/hit', keys: string[]（去重后 ≥1，≤64）, hitAt?: number }`。
+`MemoryFact` 增可选 `hits?: number` / `lastHitAt?: number`（旧日志 undefined ⇒ 当「从未命中」，零迁移）。
+fold 对**引用不到的 key 跳过不抛**：命中是纯遥测（不改正文/有效性），一次记账失败不该让投影读不出来。
+
+**写入口**（`MemoryLog.recordHits`，与 `remember/forget` 同一条 chain + 记忆锁，seq 按盘上末条 +1）：
+- `recall` 工具：模型**真看到**的那些（截断后的 `shown`）——不是「库里有」也不是「query 能匹配」；
+- 自动召回注入面：`MemoryPartCtx.recordMemoryHits` 在**真正注入 fresh 条目**后调用（跨轮去重后不重复计数）；
+  装配闭包（`buildAutoRecall`）转发 `AutoRecallStore.recordHits` 并**吞掉同步/异步失败**——记账是遥测，
+  绝不能把注入带崩。
+
+**排序**（`recall.ts` 的 `rankedFacts`）：`base(词法) × confidence × (1 + boost)`，
+`boost = log1p(hits) × 0.5 + exp(-ln2 × 距今天数 / 45) × 1`——「常被用到」饱和增长、「最近被用到」45 天折半。
+乘法叠加且 `base = 0` 不进结果：加成只调整**已相关**条目之间的次序，不会把不相关的老热门挤进来。
+`recallRanked(..., { now })` 供判据注入固定时钟；时间衰减只看 `lastHitAt`（最近被用到），
+与展示用的写入年龄（`语义时间`）不是同一件事。
+
+**边界（如实记）**：命中事件是**追加式遥测**，会随使用增长（每批一次事件，召回上限内一两条）；
+不为主观「重要度」单独建字段（需要时从 hits/时间派生）；进程内不另存计数器（判据：restore 后同值）。
+
+**测试**：`packages/memory/test/hits.test.ts` 7 例（recordHits/重放同值/幽灵 key 跳过/旧日志零迁移/
+判据「30 天未命中 + 低置信排在 7 天内命中后」/衰减单调与半衰期/recall 工具记账）；
+`packages/core/test/agent/memory-hits-injection.test.ts` 5 例（注入即记账、去重后不重复、记账抛错不影响注入、
+装配闭包转发与吞错、旧 store 不暴露）。

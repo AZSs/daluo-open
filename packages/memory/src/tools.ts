@@ -178,6 +178,11 @@ export function recallTool(stores: MemoryStores): Tool {
       if (ranked.length === 0) return { kind: 'success', output: '无相关记忆' }
       // 相关性排序 + 预算滤噪：取前 MAX_RECALL_HITS、单条截断（防命中一堆噪音全文灌给 LLM）
       const shown = ranked.slice(0, MAX_RECALL_HITS)
+      /**
+       * **命中记账**（`P1-g`）：模型**真看到**的这几条才算命中（不是「库里有」、也不是「query 能匹配」）。
+       * 失败不阻断检索——命中计数是排序用的遥测，读路径不该因它失败。
+       */
+      await store.recordHits(shown.map((h) => h.key)).catch(() => undefined)
       // includeHistory 时**逐条如实标出失效**——「失效 ≠ 删除」要在模型可见处成立，不能靠模型自己记得哪条废了
       const text = shown
         .map((h) => {

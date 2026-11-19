@@ -8,10 +8,15 @@ import { mkdir, open, stat, unlink } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { z } from 'zod'
 import { appendEventLine, loadEventLines } from '@daluo/core/internal'
-// 拆词元留在内核（session 检索与 memory 召回共用同一份打分口径——见 core/src/session/search-terms.ts 头）
-import { splitQueryTerms, 语义时间 } from '@daluo/core/internal'
+import { 语义时间 } from '@daluo/core/internal'
 import { scrubMemoryText } from './scrub.ts'
 import { renderMemoryIndex, type MemoryIndexOptions } from './memory-index.ts'
+// 召回/排序/命中加成与「事实是否有效」的判据在 `recall.ts`（`P1-g` 拆分：memory.ts 顶在 800 行红线）
+import { isCurrentFact, personaVisible, rankedFacts, recallFacts } from './recall.ts'
+// 来源/准入闸在 `admission.ts`（`P1-g` 拆分：memory.ts 顶在 800 行红线）
+import { describeOrigin, memoryAdmissionRefusal, 是机器渠道 } from './admission.ts'
+export { describeOrigin, memoryAdmissionRefusal, USER_ORIGIN, EXTERNAL_ORIGIN } from './admission.ts'
+export { isCurrentFact, personaVisible, MEMORY_HITS_WEIGHT, MEMORY_RECENCY_WEIGHT, MEMORY_RECENCY_HALF_LIFE_DAYS, memoryRecencyBoost, recallFacts, rankedFacts } from './recall.ts'
 
 /** 记忆类型（对齐 claudecode：user/feedback/project/reference——记忆来源类别，非内容类型）。 */
 export type MemoryType = 'user' | 'feedback' | 'project' | 'reference'
@@ -23,6 +28,9 @@ export const DEFAULT_MEMORY_TYPE: MemoryType = 'project'
 export type MemorySource = 'manual' | 'auto' | 'dream' | 'consolidation'
 export const MEMORY_SOURCES: readonly MemorySource[] = ['manual', 'auto', 'dream', 'consolidation'] as const
 export const DEFAULT_MEMORY_SOURCE: MemorySource = 'manual'
+
+/** 一条 `memory/hit` 最多记多少个 key（召回一次不会给模型几十条正文；超限是调用方出 bug，抛）。 */
+export const MAX_HITS_PER_EVENT = 64
 
 /**
  * 失效原因（对齐 Tianshu：resolved=问题已解决 / forgotten=用户主动遗忘）。
@@ -56,58 +64,13 @@ export type MemoryOrigin =
    */
   | { kind: 'external' }
 
-/** 用户当面要求的来源（显式常量，别在各调用点各写一个字面量）。 */
-export const USER_ORIGIN: MemoryOrigin = { kind: 'user' }
-
-/** 无会话上下文（外部客户端/MCP 转达）的来源——与「用户当面要求」**分开记**。 */
-export const EXTERNAL_ORIGIN: MemoryOrigin = { kind: 'external' }
-
-/** 无会话上下文（外部客户端/MCP 转达）的来源——类型在 `authorization.ts`，这里 re-export 方便工具取。 */
-
+/** 来源的 schema（`MemoryOrigin` 的类型定义在文件上方；schema 留在这里因为它被写入契约直接使用）。 */
 const MemoryOriginSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('session'), sessionId: z.string().min(1), seq: z.number().int().positive() }),
   z.object({ kind: z.literal('user') }),
   // 外部客户端转达（无会话上下文，如 MCP 入口）：**不是**「用户当面要求」，单独一种来源（自审修正）
   z.object({ kind: z.literal('external') }),
 ])
-
-/** 来源的人话（事件详情/冲突提示/拒绝原因共用一份，防两处各写一份文案）。 */
-export function describeOrigin(origin: MemoryOrigin | undefined): string {
-  if (origin === undefined) return '无来源'
-  if (origin.kind === 'user') return '用户当面要求'
-  if (origin.kind === 'external') return '外部客户端转达（无会话上下文）'
-  return `会话 ${origin.sessionId}#${origin.seq}`
-}
-
-/** 哪些渠道算「机器产生的」——它们**必须**指向会话证据（用户要求不能当它们的来源）。 */
-const 机器渠道: readonly MemorySource[] = ['auto', 'dream', 'consolidation']
-
-/** 这条记忆是不是机器渠道写的（缺省 `source` = `manual`，见 `DEFAULT_MEMORY_SOURCE`）。 */
-function 是机器渠道(source: MemorySource | undefined): boolean {
-  return source !== undefined && 机器渠道.includes(source)
-}
-
-/**
- * 准入闸（fail-closed）：返回**拒绝原因**（无 = 放行）。原因要**能回灌给调用方/模型**说清缺什么。
- *
- * 两条规则：
- * ①**无源不写入**——没有任何来源的写入被拒（vega 的「无溯源的字段不上画像」）；
- * ②**机器产生的记忆必须指向会话证据**——`auto|dream|consolidation` 配 `{kind:'user'}` 是**假溯源**
- *   （模型自己总结出来的东西，不能借用户的名义过关）。
- * 形状校验（空 sessionId / seq 非正整数）在 schema 层也有一道，这里是**写入路径**的闸（先拒、不落盘）。
- */
-export function memoryAdmissionRefusal(input: { origin?: MemoryOrigin; source: MemorySource }): string | undefined {
-  if (input.origin === undefined) {
-    return '拒绝写入：缺来源——每条记忆必须挂来源（会话 id+seq，或「用户当面要求」），无源不入长期记忆'
-  }
-  if (input.origin.kind === 'session' && (input.origin.sessionId.trim() === '' || !Number.isInteger(input.origin.seq) || input.origin.seq < 1)) {
-    return `拒绝写入：来源不合法（会话 ${JSON.stringify(input.origin)}）——需要非空 sessionId 与正整数 seq`
-  }
-  if (是机器渠道(input.source) && input.origin.kind !== 'session') {
-    return `拒绝写入：${input.source} 产生的记忆必须指向会话证据（sessionId+seq）——「用户当面要求」不能当它的来源`
-  }
-  return undefined
-}
 
 /**
  * memory/write：记一条项目记忆（key 语义键；content 正文）。
@@ -163,7 +126,24 @@ const MemoryInvalidateSchema = z.object({
   invalidatedAt: z.number(),
 })
 
-export const MemoryEvent = z.discriminatedUnion('type', [MemoryWriteSchema, MemoryInvalidateSchema])
+/**
+ * memory/hit：**一次召回/注入命中了哪些 key**（`P1-g`，spec/a4-memory.md 演进「命中与时效」）。
+ *
+ * 为什么是事件而不是进程内计数器：命中数只有落进真相、**重放同值**才可信（自审原则①）；
+ * 而且「这条记忆最近一次被用到是什么时候」是可解释排序的输入（久未命中降权）。
+ * 批量一条（`keys`）= 一次召回命中多条只写一个事件，别把热路径的日志写胖。
+ */
+const MemoryHitSchema = z.object({
+  seq: z.number().int().positive(),
+  ts: z.string(),
+  type: z.literal('memory/hit'),
+  /** 本次命中的 key（去重后 ≥1；引用不到的事实由 fold 跳过——纯遥测，不耽误真相）。 */
+  keys: z.array(z.string().min(1)).min(1),
+  /** 命中时刻（语义时间；缺省用 `ts`）。与 `invalidatedAt` 同款：落盘时刻与语义时刻可不同。 */
+  hitAt: z.number().optional(),
+})
+
+export const MemoryEvent = z.discriminatedUnion('type', [MemoryWriteSchema, MemoryInvalidateSchema, MemoryHitSchema])
 export type MemoryEventType = z.infer<typeof MemoryEvent>
 
 /** fold 投影出的事实（key → latest；同 key 覆盖更新，历史全事件保留可审计）。 */
@@ -181,6 +161,10 @@ export interface MemoryFact {
   condition?: string
   /** 证据引用（`P0-7`）；缺省 undefined（旧日志零迁移）。 */
   evidence?: readonly { id: string; quote: string }[]
+  /** **累计命中次数**（`P1-g`：从 `memory/hit` 事件重放，不是进程内计数器）。旧日志 undefined ⇒ 当 0。 */
+  hits?: number
+  /** **最近一次命中时刻**（ms；`P1-g`）：排序的时间衰减输入。从未命中 ⇒ undefined。 */
+  lastHitAt?: number
   supersededBy?: string
   invalidatedAt?: number
   invalidatedReason?: MemoryInvalidationReason
@@ -218,15 +202,6 @@ export interface MemoryFact {
 export interface PersonaFilter {
   /** 当前人格 id；undefined = 缺省（非人格）会话。 */
   persona?: string
-}
-
-/** 一条记忆对当前人格视图是否可见（口径见 `PersonaFilter`）。 */
-export function personaVisible(
-  fact: Pick<MemoryFact, 'persona'>,
-  filter: PersonaFilter | undefined,
-): boolean {
-  if (filter === undefined) return true
-  return fact.persona === undefined || fact.persona === filter.persona
 }
 
 // 「语义时间」（`validFrom ?? ts`）定义在 core 的 `session/memory-facts.ts`：注入侧要显示年龄、
@@ -298,17 +273,6 @@ function 同来源(甲: MemoryOrigin | undefined, 乙: MemoryOrigin | undefined)
 }
 
 /**
- * 事实当前是否有效（对齐 Tianshu isCurrentEntry）：未封口（validTo 未过期）、未被取代、未 invalidate。
- * 召回默认只返回 current 叶子；失效用封口不删除（invalidate-don't-delete）。
- */
-export function isCurrentFact(fact: MemoryFact, now = Date.now()): boolean {
-  if (fact.validTo !== undefined && fact.validTo <= now) return false
-  if (fact.supersededBy !== undefined) return false
-  if (fact.invalidatedAt !== undefined) return false
-  return true
-}
-
-/**
  * 把单个 memory 事件折叠进投影（原地变异 state）。
  *
  * **契约演进法则**（`spec/a4-memory.md`）：加新 `memory/*` 事件 = ①加 schema ②并进 `MemoryEvent` union
@@ -377,6 +341,24 @@ export function foldMemoryEvent(state: MemoryState, event: MemoryEventType): Mem
         invalidatedReason: event.reason,
         ...(event.supersededBy !== undefined ? { supersededBy: event.supersededBy } : {}),
       })
+      return state
+    }
+    case 'memory/hit': {
+      /**
+       * 命中是**纯遥测**：只给「还活着的事实」加计数，引用不到 key 时**跳过不抛**——
+       * 它不改变真相（正文/有效性一概不动），一次记账失败不该让整份投影读不出来。
+       * 同一 key 在一条事件里重复出现 ⇒ fold 层不去重（写入侧已去重），保持事件即事实。
+       */
+      const 命中时刻 = event.hitAt ?? Number.parseFloat(event.ts)
+      for (const key of event.keys) {
+        const 事实 = state.facts.get(key)
+        if (事实 === undefined) continue
+        state.facts.set(key, {
+          ...事实,
+          hits: (事实.hits ?? 0) + 1,
+          lastHitAt: Number.isFinite(命中时刻) ? 命中时刻 : Date.now(),
+        })
+      }
       return state
     }
     default: {
@@ -715,43 +697,56 @@ export class MemoryLog {
     return run
   }
 
-  /** recall 检索：key 或 content 含 query（大小写不敏感），可选 memoryType 过滤（不传 = 全类型）+ 默认只返回 current 叶子（includeHistory 含历史）→ 按 seq 稳定序；personaFilter 见 `PersonaFilter`。 */
+  /**
+   * **记一次命中**（`P1-g`）：把这次召回/注入实际用到的 key 追加成一条 `memory/hit`。
+   *
+   * 调用方：①`recall` 工具（模型主动检索，返回的就是它真看到的那些）；②自动召回的注入面
+   * （`MemoryPartCtx.recordMemoryHits`，只记**真正注入**的 fresh 条目，跨轮去重后不重复计数）。
+   * 纯遥测：不阻断读路径（调用方应吞错），但落盘失败仍抛给**直接调用**方（不静默成功）。
+   */
+  recordHits(keys: readonly string[]): Promise<void> {
+    const 去重 = [...new Set(keys.map((k) => k.trim()).filter((k) => k !== ''))]
+    if (去重.length === 0) return Promise.resolve()
+    if (去重.length > MAX_HITS_PER_EVENT) {
+      throw new Error(`MemoryLog: 一次命中记账 ${去重.length} 个 key，超过上限 ${MAX_HITS_PER_EVENT}——召回不该一次用这么多`)
+    }
+    const run = this.chain.then(async () => {
+      await 带记忆锁(this.file, async () => {
+        await this.追平盘上()
+        const seq = (this.events[this.events.length - 1]?.seq ?? 0) + 1
+        const ts = new Date().toISOString()
+        const event = { seq, ts, type: 'memory/hit' as const, keys: 去重, hitAt: Date.now() }
+        const parsed = MemoryEvent.safeParse(event)
+        if (!parsed.success) {
+          throw new Error(`MemoryLog: 事件 schema 校验失败：${parsed.error.issues.map((i) => i.message).join('; ')}`)
+        }
+        await appendEventLine(this.file, JSON.stringify(event) + '\n')
+        this.events.push(event)
+        this.current = foldMemoryEvent(this.current, event)
+        await this.记下盘上大小()
+      })
+    })
+    this.chain = run.then(() => undefined, () => undefined)
+    return run
+  }
+
+  /** recall 检索：key 或 content 含 query（大小写不敏感），可选 memoryType 过滤 + 默认只返回 current 叶子 → 按 seq 稳定序（实现在 `recall.ts`，`P1-g` 起同文件另带命中/时效排序）。 */
   recall(query: string, memoryType?: MemoryType, includeHistory = false, personaFilter?: PersonaFilter): MemoryFact[] {
-    const q = query.trim().toLowerCase()
-    if (!q) return []
-    return [...this.current.facts.values()]
-      .filter((f) => (memoryType === undefined || f.memoryType === memoryType) && (includeHistory || isCurrentFact(f)) && personaVisible(f, personaFilter) && (f.key.toLowerCase().includes(q) || f.content.toLowerCase().includes(q)))
-      .sort((a, b) => a.seq - b.seq)
+    return recallFacts(this.current, query, memoryType, includeHistory, personaFilter)
   }
 
   /**
-   * recall 相关性排序（演进）：key 精确 > 前缀 > 子串 > content 命中；再叠加**词元/中文 bigram 重叠**分——
-   * 真实提问常含多余词，整句子串难命中正文；拆成 latin 词元 + CJK bigram 后按「出现词元数」加分，重叠≥1 即候选。
-   * 返回按分降序 + seq 稳定序的全部命中（上限/截断由调用方做）；personaFilter 见 `PersonaFilter`。
+   * recall 相关性排序（key 精确 > 前缀 > 子串 > content；再叠加词元/bigram 重叠 × 置信度 × **命中/时效加成**）。
+   * `P1-g`：`opts.now` 注入固定时钟（判据用）；时间衰减只看 `lastHitAt`（最近被用到），不是写入年龄。
    */
-  recallRanked(query: string, memoryType?: MemoryType, includeHistory = false, personaFilter?: PersonaFilter): MemoryFact[] {
-    const q = query.trim().toLowerCase()
-    if (!q) return []
-    const terms = splitQueryTerms(q)
-    const scored: { f: MemoryFact; score: number }[] = []
-    for (const f of this.current.facts.values()) {
-      if (memoryType !== undefined && f.memoryType !== memoryType) continue // 类型过滤
-      if (!includeHistory && !isCurrentFact(f)) continue // 默认只返回 current 叶子
-      if (!personaVisible(f, personaFilter)) continue // 人格记忆隔离
-      const k = f.key.toLowerCase()
-      const c = f.content.toLowerCase()
-      let score = 0
-      if (k === q) score += 10
-      else if (k.startsWith(q)) score += 9
-      else if (k.includes(q)) score += 8
-      if (c.includes(q)) score += 3 // 整句直接命中 content
-      for (const t of terms) {
-        if (k.includes(t)) score += 2
-        else if (c.includes(t)) score += 1
-      }
-      if (score > 0) scored.push({ f, score: score * f.confidence }) // confidence 加权（对齐 Tianshu recall：低置信度排序靠后）
-    }
-    return scored.sort((a, b) => (b.score - a.score) || (a.f.seq - b.f.seq)).map((s) => s.f)
+  recallRanked(
+    query: string,
+    memoryType?: MemoryType,
+    includeHistory = false,
+    personaFilter?: PersonaFilter,
+    opts: { now?: number } = {},
+  ): MemoryFact[] {
+    return rankedFacts(this.current, query, memoryType, includeHistory, personaFilter, opts)
   }
 
   /**

@@ -25,6 +25,11 @@ export interface AutoRecallStore {
    * 只能靠让模型看见目录来补。返回 `''` = 空库，调用方据此不推空块。
    */
   indexText?(opts?: { personaFilter?: { persona?: string } }): string
+  /**
+   * **命中记账**（`P1-g`，可选）：把这次真正注入的 key 追加进记忆日志（`memory/hit`）。
+   * 缺省 = 不记（旧装配零回归）。实现方应吞错——记账是遥测，不该让读路径失败。
+   */
+  recordHits?(keys: readonly string[]): void | Promise<void>
 }
 
 /** `RunInput.autoRecall`：装配方注入记忆 store，request 以当前提问为 query 取 top-N。 */
@@ -59,6 +64,8 @@ export interface AutoRecallWiring {
   autoRecallLimit: number
   memorySession: { injected: Set<string>; used: number }
   memoryIndex?: () => string
+  /** 命中记账（`P1-g`）：`request-step` 的注入面在**真正注入**后调用；不阻断注入。 */
+  recordMemoryHits?: (keys: readonly string[]) => void
 }
 
 /**
@@ -72,6 +79,17 @@ export interface AutoRecallWiring {
 export function buildAutoRecall(input: AutoRecallInput | undefined, personaId: string | undefined): AutoRecallWiring | undefined {
   if (input === undefined) return undefined
   const memoryIndex = memoryIndexReader(input, personaId)
+  // 命中记账（P1-g）：包一层吞错——记账失败绝不能把注入带崩（遥测 vs 真相的边界）
+  const 记命中 = input.store.recordHits
+  const recordMemoryHits = 记命中 === undefined
+    ? undefined
+    : (keys: readonly string[]): void => {
+        try {
+          void Promise.resolve(记命中.call(input.store, keys)).catch(() => undefined)
+        } catch {
+          /* 吞：命中记账失败不影响注入 */
+        }
+      }
   return {
     // 返回全量——去重（filter injected）与 limit 都在 request-step 做（先 filter 后 slice，防 top-N 全命中不回填）
     autoRecall: (query: string): readonly RecalledFact[] => {
@@ -83,5 +101,6 @@ export function buildAutoRecall(input: AutoRecallInput | undefined, personaId: s
     autoRecallLimit: input.limit ?? MAX_AUTO_MEMORY_TURN_FACTS,
     memorySession: input.session ?? { injected: new Set<string>(), used: 0 },
     ...(memoryIndex ? { memoryIndex } : {}),
+    ...(recordMemoryHits !== undefined ? { recordMemoryHits } : {}),
   }
 }
