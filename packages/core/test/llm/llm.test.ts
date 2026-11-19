@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { LlmClient, parseRetryAfterMs } from '../../src/llm/client.ts'
+import { LlmTimeoutError } from '../../src/llm/error-classify.ts'
 import type { LlmConfig } from '../../src/llm/env.ts'
 
 /** LlmClient 非流式 chat.completions（spec/llm-transport.md 决策 2：纯网络层，fetch 注入）。 */
@@ -211,5 +212,34 @@ describe('parseUsage（usage 解析单一来源）', () => {
     const u = parseUsage({ prompt_tokens: 5, completion_tokens: 2 })
     expect(u).toEqual({ promptTokens: 5, completionTokens: 2 })
     expect(u?.cachedTokens).toBeUndefined()
+  })
+})
+
+/**
+ * issue #52：非流式超时只覆盖到「拿到 Response」，`fetchOnce` 在返回 Response 后立刻 clearTimeout ——
+ * provider 发完响应头再挂住 body 时 fetch 不返回、定时器已失效 ⇒ 本次 run 永久挂起。
+ */
+describe('非流式响应体超时（issue #52）', () => {
+  it('★ header 已到、body 挂住 ⇒ timeoutMs 后以 LlmTimeoutError 结束，不永久挂起', async () => {
+    const 挂住的body = new ReadableStream<Uint8Array>({
+      start() {
+        /* 永不 enqueue、永不 close：模拟 provider 发了头之后卡住 */
+      },
+    })
+    const fetchMock = vi.fn(async () => new Response(挂住的body, {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })) as unknown as typeof fetch
+
+    const llm = new LlmClient(config, fetchMock, 80)
+    const 开始 = Date.now()
+    await expect(llm.complete([{ role: 'user', content: 'hi' }])).rejects.toBeInstanceOf(LlmTimeoutError)
+    expect(Date.now() - 开始, '要在超时附近结束，不能等到 5s/永久').toBeLessThan(2_000)
+  })
+
+  it('对照：正常 body 照常返回（没有把正常路径变成超时）', async () => {
+    const fetchMock = mockFetchResponse({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'ok' } }] })
+    const llm = new LlmClient(config, fetchMock, 2_000)
+    await expect(llm.complete([{ role: 'user', content: 'hi' }])).resolves.toMatchObject({ content: 'ok' })
   })
 })
