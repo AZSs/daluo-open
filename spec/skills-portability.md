@@ -116,6 +116,8 @@ readOnlyRoots?: readonly string[]   // 额外**只读**可及根（技能目录�
 - **沙箱侧**（真正的墙）：bwrap 加 `--ro-bind <root> <root>`（只读绑定，不是 `--bind`）；
   seatbelt 对不在既有 deny 面上的根补 `(deny file-write* (subpath "<root>"))`——
   且**必须排在 allow workspace 之后**（SBPL 后写覆盖；`sandbox.ts:246` 那条实测教训同款）。
+  **2026-11-19（issue #56）**：这些根还必须进**沙箱输入**（`agent/sandbox-input.ts` 的 `沙箱规格`）——
+  只写在 `PolicyConfig` 里的话，策略允许了、bwrap 命名空间里却没有它（grep/glob 报「没有这个文件」）。
 - **不做**的：不给 `readOnlyRoots` 开任何写口子（不做"技能可写自己的目录"）；不改 `cwd` 的作用
   （工作区仍是唯一的读写根）。
 
