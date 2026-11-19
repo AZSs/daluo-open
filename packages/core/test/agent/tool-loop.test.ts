@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -132,11 +133,48 @@ describe('tool 循环', () => {
     // 2026-09-17 翻面：request 前先记 prompt/system（决策 49）
     // 2026-09-21 翻面：多一条 context/injected（决策 7：动态块落日志；**只在首轮**——块不变就不重复追加）
     // 2026-10-14 翻面：工具结果之前多一条 `tool/batch`（G8-33 批边界；记「哪些调用是一起跑的」）
-    expect(types).toEqual(['session/created', 'message/user', 'prompt/system', 'context/injected', 'message/assistant', 'tool/batch', 'tool/result', 'message/assistant'])
+    // 2026-11-19 翻面：工具执行前多一条 `tool/intent`（P0-1 执行意图；在批边界/结果之前）
+    expect(types).toEqual(['session/created', 'message/user', 'prompt/system', 'context/injected', 'message/assistant', 'tool/intent', 'tool/batch', 'tool/result', 'message/assistant'])
     // fold 态 toolCalls 有结果
     expect(log.state.toolCalls.get('call_1')?.output).toBe('SECRET_CONTENT')
     await decision.fiber.dispose()
   })
+
+  it('★ 执行意图先于执行与结果落盘（P0-1）：`tool/intent` 在 tool/batch / tool/result 之前，且只落参数摘要', async () => {
+    const dir = await tempDir()
+    const target = join(dir, 'data.txt')
+    await writeFile(target, 'X', 'utf8')
+    const { llm } = sequencedLlm([
+      { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: target }) }] },
+      { content: '看完了' },
+    ])
+    const decision = new Context()
+    const logFile = join(dir, 's.jsonl')
+    await new AgentRunner().run({ prompt: '读', sessionId: 's1', logFile, llm, decision, tools: [readFileTool] })
+
+    const log = await EventLog.restore(logFile)
+    const events = log.snapshot()
+    const 意图位 = events.findIndex((e) => e.type === 'tool/intent')
+    const 批位 = events.findIndex((e) => e.type === 'tool/batch')
+    const 结果位 = events.findIndex((e) => e.type === 'tool/result')
+    expect(意图位, '应当落 tool/intent').toBeGreaterThan(-1)
+    expect(意图位, '意图在批边界之前（批边界是执行完之后才落的）').toBeLessThan(批位)
+    expect(意图位, '意图在结果之前').toBeLessThan(结果位)
+
+    const 意图 = events[意图位]!
+    expect(意图.type).toBe('tool/intent')
+    if (意图.type === 'tool/intent') {
+      expect(意图.toolCallId).toBe('call_1')
+      expect(意图.toolName).toBe('read_file')
+      const 参数 = JSON.stringify({ path: target })
+      expect(意图.inputDigest, '摘要 = 参数 JSON 的 sha256（确定性）').toBe(createHash('sha256').update(参数, 'utf8').digest('hex'))
+      expect(意图.inputChars).toBe(参数.length)
+      expect(意图, '不落原参数（意图只回答「开始过没有」）').not.toHaveProperty('input')
+    }
+    // 投影侧也认得它（恢复判据读的是 fold 态，不是原始事件）
+    expect(log.state.toolCalls.get('call_1')?.intent?.inputChars).toBe(JSON.stringify({ path: target }).length)
+    await decision.fiber.dispose()
+  }, 60_000)
 
   it('工具失败 → tool/result 带 error → LLM 能继续给最终答复', async () => {
     const dir = await tempDir()

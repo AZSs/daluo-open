@@ -249,3 +249,37 @@ _Avoid_: 全局时间戳排序（墙钟不可作序）。
 ## 演进：tool-call 的**配对身份**与「一次调用一条结果」（2026-11-14，GitHub issue #17 / #18）
 
 > 这一节已迁出（2026-11）：正文见 `session-event-history.md`（同名小节）。
+
+## 演进加入：`tool/intent` 事件（2026-11-19，若存对比吸收 `P0-1`）
+
+**问题**：撕裂 turn 的闭合分辨不了「工具没开始」与「开始了但结果未知」——tool-call 只存在于
+`message/assistant` 的 content 块里，没有独立记录（`session/recovery.ts` 原头注释自己记着这个缺口）。
+后果不是文案含糊，而是**恢复策略选错**：没开始的可以安全重试，可能已部分执行的重试就是二次副作用。
+
+**判据（为什么它进词汇表）**：删掉 `tool/intent`，fold 还能不能算对会话当前态？不能——「这次调用执行过没有」
+是恢复决策的事实依据；没有它，`closeInterruptedTurn` 只能把两种情况合并成一个保守 code。
+（`packages/core/test/session/event/vocabulary-freeze.test.ts` 的变更账同 commit 记了一条。）
+
+**契约**（`ToolIntentSchema`，定义在 `schema-assistant.ts`，`schema.ts` 只做联合登记与 re-export）：
+
+| 字段 | 语义 |
+|---|---|
+| `toolCallId` | 与 assistant 的 tool-call 块配对（非空，同 `tool/result`） |
+| `toolName` | 执行的是哪把工具 |
+| `inputDigest` | 参数 JSON 的 **sha256 hex（64 位）**——只落摘要，不落原参数 |
+| `inputChars` | 参数 JSON 字符数（诊断用，不含参数内容） |
+
+**写点（契约的一部分）**：`tool-dispatch` 在 pre-execute / 权限确认 / 文件门**全部放行之后**、
+`tool.run` **之前** append（`agent/tool-dispatch.ts` 的 `executeCall` 的 `onIntent` 回调）。
+于是：被拒的调用不留意图；「有意图、无结果」恰好等于「执行已经开始」。
+**串行器**：意图与工具自身的 annotate（`goal/set`、`todo/update`、`subagent/start`）**共用同一条
+`makeAnnotator` 链**——两条各自 `log.nextSeq()` 的链会撞号（实测症状：`seq 不单调`）。
+
+**读侧语义**（`session/recovery.ts`）：闭合悬空调用时——
+- 有意图 ⇒ `tool-outcome-unknown`（措辞如实：「可能根本没执行，也可能已部分执行」）；
+- 无意图 ⇒ `tool-not-started`（措辞：「没有执行，可以安全重试」）；
+- **旧日志没有 `tool/intent`** ⇒ 一律按 `tool-not-started` 闭合：如实反映「那份日志里观测不到执行迹象」，
+  不凭空升级成「结果未知」。fold 投影把它挂到 `toolCalls.get(id).intent`（可选字段，零迁移）。
+
+**不做的事**：不落原参数（意图只回答「开始过没有」，原参数已在 assistant 消息里，多抄一份 = 日志多一个敏感面）；
+不在 `tool/result` 上加「是否有意图」字段（两码已经从结果 code 读得出，再加就是第二真相）。

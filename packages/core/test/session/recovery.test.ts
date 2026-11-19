@@ -5,7 +5,14 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { foldToLlmMessages } from '../../src/agent/to-llm.ts'
 import { EventLog } from '../../src/session/event-log.ts'
-import { closeInterruptedTurn, interruptedTurnNotice, TOOL_OUTCOME_UNKNOWN, TOOL_OUTCOME_UNKNOWN_MESSAGE } from '../../src/session/recovery.ts'
+import {
+  closeInterruptedTurn,
+  interruptedTurnNotice,
+  TOOL_NOT_STARTED,
+  TOOL_NOT_STARTED_MESSAGE,
+  TOOL_OUTCOME_UNKNOWN,
+  TOOL_OUTCOME_UNKNOWN_MESSAGE,
+} from '../../src/session/recovery.ts'
 import type { SessionEvent } from '../../src/session/event/schema.ts'
 
 /**
@@ -52,7 +59,23 @@ async function balancedLog(): Promise<EventLog> {
 const toolMessagesOf = (log: EventLog): { role: string; tool_call_id?: string; content?: unknown }[] =>
   foldToLlmMessages(log.state).filter((m) => m.role === 'tool') as { role: string; tool_call_id?: string; content?: unknown }[]
 
-describe('撕裂 turn 的语义级闭合（P0-5）', () => {
+/**
+ * 给撕裂日志补 `tool/intent`（`P0-1`）：有意图 = 执行真的开始过 ⇒ 闭合写 `tool-outcome-unknown`；
+ * 没意图 = 没开始 ⇒ `tool-not-started`。`ids` 只给部分调用时，另一条仍是「未开始」。
+ */
+async function withIntents(log: EventLog, ids: readonly string[]): Promise<EventLog> {
+  let seq = log.nextSeq()
+  for (const id of ids) {
+    await log.append({
+      sessionId: 's1', seq: seq++, ts: ISO, type: 'tool/intent',
+      toolCallId: id, toolName: id === 'c1' ? 'bash' : 'edit',
+      inputDigest: 'a'.repeat(64), inputChars: 10,
+    })
+  }
+  return log
+}
+
+describe('撕裂 turn 的语义级闭合（P0-5 / P0-1）', () => {
   it('★ 闭合前请求**非法**（有 tool_calls 却无 tool 响应）→ 闭合后每个调用都有响应', async () => {
     const log = await tornLog()
 
@@ -72,7 +95,8 @@ describe('撕裂 turn 的语义级闭合（P0-5）', () => {
 
     const after = toolMessagesOf(log)
     expect(after.map((m) => m.tool_call_id).sort()).toEqual(['c1', 'c2'])
-    for (const m of after) expect(String(m.content)).toContain(TOOL_OUTCOME_UNKNOWN)
+    // 没有 `tool/intent` ⇒ 观测不到执行迹象 ⇒ 按「未开始」闭合（`P0-1`；旧日志不凭空升级成结果未知）
+    for (const m of after) expect(String(m.content)).toContain(TOOL_NOT_STARTED)
   })
 
   it('幂等：第二次闭合是 no-op（一个事件都不追加）', async () => {
@@ -105,8 +129,8 @@ describe('撕裂 turn 的语义级闭合（P0-5）', () => {
 
     // 单一来源 = fold 的 toolCalls（不从日志文本再抽一遍），参数**原样**（重跑/修改都得靠它）
     expect(r.calls).toEqual([
-      { toolCallId: 'c1', toolName: 'bash', input: { command: 'rm -rf build' } },
-      { toolCallId: 'c2', toolName: 'edit', input: { path: '/tmp/a.txt' } },
+      { toolCallId: 'c1', toolName: 'bash', input: { command: 'rm -rf build' }, started: false },
+      { toolCallId: 'c2', toolName: 'edit', input: { path: '/tmp/a.txt' }, started: false },
     ])
     expect(r.closedToolCallIds).toEqual(['c1', 'c2'])
   })
@@ -120,9 +144,11 @@ describe('撕裂 turn 的语义级闭合（P0-5）', () => {
     const text = injected[0]!.type === 'context/injected' ? injected[0]!.content : ''
     expect(text).toContain('bash')
     expect(text).toContain('edit')
-    expect(text).toContain('可能已部分执行')
-    expect(text).toContain('可能仍在运行')
+    // 没有执行意图 ⇒ 明说「没有开始执行」（不再对所有情况一律说「可能已部分执行」）
+    expect(text).toContain('没有开始执行')
+    expect(text).toContain('可以安全重试')
     expect(text).toContain('自己查')
+    expect(text, '没开始过就不该声称已部分执行').not.toContain('可能已部分执行')
     // ★ 原参数（「重新提议」的依据）：两条调用的参数都要能看见，逐条对它自己的工具名
     expect(text).toContain('rm -rf build')
     expect(text).toContain('/tmp/a.txt')
@@ -154,18 +180,52 @@ describe('撕裂 turn 的语义级闭合（P0-5）', () => {
     expect(r.calls).toEqual([])
   })
 
-  it('闭合 payload **不假装知道**执行没执行（如实覆盖两种可能）', async () => {
+  it('★ 没有意图 ⇒ 写 `tool-not-started`，措辞明说「没有执行、可安全重试」', async () => {
     const log = await tornLog()
-    await closeInterruptedTurn(log)
+    const r = await closeInterruptedTurn(log)
 
     const results = log.snapshot().filter((e) => e.type === 'tool/result')
     expect(results).toHaveLength(2)
-    const out = results[0]!.type === 'tool/result' ? (results[0]!.output as { code?: string; error?: string }) : {}
-    expect(out.code).toBe(TOOL_OUTCOME_UNKNOWN)
-    expect(out.error).toBe(TOOL_OUTCOME_UNKNOWN_MESSAGE)
-    // 措辞如实：可能没执行，也可能已部分执行（本仓无法分辨——没有独立 tool/call 事件）
+    for (const e of results) {
+      const out = e.type === 'tool/result' ? (e.output as { code?: string; error?: string }) : {}
+      expect(out.code).toBe(TOOL_NOT_STARTED)
+      expect(out.error).toBe(TOOL_NOT_STARTED_MESSAGE)
+    }
+    expect(TOOL_NOT_STARTED_MESSAGE).toContain('没有执行')
+    expect(TOOL_NOT_STARTED_MESSAGE).toContain('可以安全重试')
+    expect(r.calls.every((c) => c.started === false), '调用结果带着「未开始」迹象').toBe(true)
+  })
+
+  it('★ 有意图 ⇒ 写 `tool-outcome-unknown`，措辞如实覆盖两种可能（不假装知道）', async () => {
+    const log = await withIntents(await tornLog(), ['c1', 'c2'])
+    const r = await closeInterruptedTurn(log)
+
+    const results = log.snapshot().filter((e) => e.type === 'tool/result')
+    expect(results).toHaveLength(2)
+    for (const e of results) {
+      const out = e.type === 'tool/result' ? (e.output as { code?: string; error?: string }) : {}
+      expect(out.code).toBe(TOOL_OUTCOME_UNKNOWN)
+      expect(out.error).toBe(TOOL_OUTCOME_UNKNOWN_MESSAGE)
+    }
     expect(TOOL_OUTCOME_UNKNOWN_MESSAGE).toContain('可能根本没执行')
     expect(TOOL_OUTCOME_UNKNOWN_MESSAGE).toContain('也可能已部分执行')
+    expect(r.calls.every((c) => c.started === true), '调用结果带着「已开始」迹象').toBe(true)
+  })
+
+  it('★ 混合：只有部分调用有意图 ⇒ 两码各归各（一条结果未知、一条未开始）', async () => {
+    const log = await withIntents(await tornLog(), ['c1'])
+    const r = await closeInterruptedTurn(log)
+
+    const byId = new Map<string, { code?: string }>()
+    for (const e of log.snapshot()) {
+      if (e.type === 'tool/result') byId.set(e.toolCallId, e.output as { code?: string })
+    }
+    expect(byId.get('c1')?.code, '有意图 ⇒ 结果未知').toBe(TOOL_OUTCOME_UNKNOWN)
+    expect(byId.get('c2')?.code, '没意图 ⇒ 未开始').toBe(TOOL_NOT_STARTED)
+    expect(r.calls).toEqual([
+      expect.objectContaining({ toolCallId: 'c1', started: true }),
+      expect.objectContaining({ toolCallId: 'c2', started: false }),
+    ])
   })
 
   it('闭合写进日志（不是只改内存）：restore 后重放同态', async () => {
