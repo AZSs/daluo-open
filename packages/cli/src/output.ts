@@ -58,6 +58,11 @@ export interface ResultPayloadInput {
   contextWindow?: number
   /** 本次 run 生效的时长上限（`RunOutput.budgetMs`：没设 `maxDurationMs` 就没这个字段）。 */
   budgetMs?: number
+  /**
+   * 收尾时**仍在跑**的后台任务数（issue #48）：宿主据此知道这次停止有没有留下尾巴。
+   * **0 不写**（没有尾巴时这个字段没有信息量；写 0 会让宿主以为要处理一个「0 号尾巴」）。
+   */
+  backgroundTasksPending?: number
 }
 
 /**
@@ -87,6 +92,11 @@ export interface ResultPayload {
    * 宿主拿 `duration_ms - budget_ms` 就能算出「超了多少」，不必自己记账；**没设 ⇒ 整块不出现**。
    */
   budget_ms?: number
+  /**
+   * 收尾时**仍在跑**的后台任务数（issue #48）：后台任务是进程内运行态（进程死即灭），
+   * 收尾会终止它们 —— 这个数说的是**终止前**还剩几个，让宿主知道这次停止留没留尾巴。**有才带。**
+   */
+  background_tasks_pending?: number
 }
 
 export function buildResultPayload(input: ResultPayloadInput): ResultPayload {
@@ -105,6 +115,9 @@ export function buildResultPayload(input: ResultPayloadInput): ResultPayload {
     ...(input.contextTokens !== undefined ? { context_tokens: input.contextTokens } : {}),
     ...(input.contextWindow !== undefined ? { context_window: input.contextWindow } : {}),
     ...(input.budgetMs !== undefined ? { budget_ms: input.budgetMs } : {}),
+    ...(input.backgroundTasksPending !== undefined && input.backgroundTasksPending > 0
+      ? { background_tasks_pending: input.backgroundTasksPending }
+      : {}),
   }
 }
 

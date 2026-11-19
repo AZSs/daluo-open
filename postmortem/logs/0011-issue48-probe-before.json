@@ -1,0 +1,23 @@
+{
+  "说明": "issue #48 探针：模型 bash run_in_background sleep 60；量进程墙钟 vs 产品自报 duration_ms",
+  "退出码": 0,
+  "总墙钟ms": 60388,
+  "duration_ms": 118,
+  "收尾后尾巴ms": 60270,
+  "结构化输出字段": [
+    "type",
+    "subtype",
+    "is_error",
+    "session_id",
+    "log_file",
+    "result",
+    "duration_ms",
+    "turns",
+    "usage",
+    "context_tokens",
+    "context_window"
+  ],
+  "后台pid": "76686",
+  "退出后后台进程还活着": false,
+  "stderr尾部": "插件：doom-loop 已装载\n插件：guardian 已装载\n插件：6 已装载 / 0 未就绪\n  ⚙ bash echo $$ > /var/folders/t5/8wf84qq16pq1rxfzz07nbj5c0000gn/T/daluo-i48-OKGjpL/bg.pid; exec sleep 60\n日志: /private/var/folders/t5/8wf84qq16pq1rxfzz07nbj5c0000gn/T/daluo-i48-OKGjpL/.daluo/sessions/s-1795056691095.jsonl\n"
+}

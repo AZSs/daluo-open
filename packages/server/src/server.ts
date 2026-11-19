@@ -658,6 +658,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       // `.daluo/index/*.sqlite`；插件 `ctx.effect` 里可能 spawn 子进程/开监听/挂 watcher。
       // 装配失败的 promise 直接吞掉：半路抛错时资源未建成（或已由调用方善后），close 不该再抛。
       await 工具.close()
+      // 后台 bash 任务同样是进程内运行态：服务关了还跑着，就是「进程被吊住」或「它成孤儿」（issue #48）
+      backgroundRegistry().shutdown()
       // 终端是本进程起的长驻 shell：**必须一起收**，否则服务关了、shell 还挂着（孤儿进程；
       // 上游 terminal 服务的 dispose 同理是 awaited 收尾）。注册表在这个闭包里，所以收在这里。
       await terminals.closeAll()

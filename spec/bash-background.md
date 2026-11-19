@@ -22,6 +22,19 @@ agent 需要启动长任务（npm install / 测试 / 构建，几十秒到分钟
 
 7. **主动引导**：`TOOL_PREFERENCE_SYSTEM` 加「长任务/耗时命令用 `run_in_background`」——bash 参数 description 只被动存在，system 引导让 agent 主动想起后台跑长任务（对齐 claudecode「For long-running commands use run_in_background」）。
 
+8. **收尾即终止：进程寿命不由后台命令决定**（2026-11-19，GitHub issue #48）：**进程退出前**（`run` / `chat` /
+   `daluo tui "<prompt>"` 的收尾、`daluo mcp` 的收尾、`serve` 的 `close()`、以及 `run` / `chat` 的 Ctrl-C 强退）
+   调 `BackgroundRegistry.shutdown()` —— 对每个运行中任务发 SIGTERM 收进程组（等价于逐个 `task_stop`，
+   同一段 `stop()`）、宽限期后补 SIGKILL，并 `unref()` 子进程与两条 stdio 管道。**为什么**：后台任务本就是
+   进程内运行态（决策 1）——既然不跨进程续跑，会话收尾后继续等它没有任何收益；而「等」的代价是
+   **进程寿命被任意一条后台命令的 timeout 决定**（实测：`duration_ms=118ms` 的 run 墙钟 **60388ms**，
+   尾巴就是后台 `sleep 60` 的剩余寿命；真机 SWE-bench 一次 **200.9s 会话 / 356s 容器墙钟**）。外部按预算
+   留余量的硬超时一旦 SIGKILL，收尾那一步（补丁导出 / 会话日志）被跳过 ⇒ 「停得下来」的收益当场作废。
+   **不设逃生门**（如 `--keep-background`）：后台任务可丢弃。结构化输出用 `background_tasks_pending` 把
+   「写出 `result` 那一刻」仍在跑的任务数外化给宿主（`spec/cli-structured-output.md` §2）；**日志里没有
+   「被收尾终止」事件**（决策 1/2：后台任务不进事件日志），事后审计看那一帧与 stderr 那一行。
+   长驻入口的请求之间**不**杀后台任务（`serve` 只在 `close()` 时收，`/tasks` 允许任务跨会话存活）。
+
 ## 契约影响
 
 **无新 SessionEvent**——后台任务豁免进日志（原则①豁免）；bash/task_output/task_stop 的调用真相经现有 `tool/result` 事件落日志（可重放，`fold` 无需改动）。
@@ -29,6 +42,8 @@ agent 需要启动长任务（npm install / 测试 / 构建，几十秒到分钟
 ## Testing 判据
 
 真进程 spawn：`run_in_background` 返回 taskId；`task_output` 运行中增量 / 退出全量 + exit code；`task_stop` kill 运行中任务；不存在 taskId → 提示；registry 豁免（EventLog snapshot 只有 tool/result，无后台任务事件）；prompt 引导词锁定（run_in_background）。
+
+**收尾终止**（决策 8，issue #48）：`packages/core/test/agent/background.test.ts` 的 `shutdown` 三条（运行中任务被终止且**进程真的没了**〔用命令自己写下的 pid 验〕／已结束的任务不被改写／幂等与空 registry 读数）+ `packages/cli/test/background-exit-e2e.test.ts` 三条（真起 `daluo run`：**墙钟 < `duration_ms` + 10s** 而后台命令 `sleep 60`、且那个后台进程真被终止 —— 覆盖 `run_in_background` 与**前台超时自动转后台**两条真机路径；**没有**后台任务时结构化输出 `background_tasks_pending` **整块不出现**）+ 接线各一条（`chatLoop` / `tuiOnce` / `serve` 的 `close()`：退出后 registry 里不再有 running）。
 
 ## 演进：退出码语义在后台同款（2026-09-21，G2-20）
 
@@ -46,4 +61,4 @@ agent 需要启动长任务（npm install / 测试 / 构建，几十秒到分钟
 
 ## Out of Scope
 
-PTY / terminal 六件；后台任务跨进程恢复（豁免语义——进程死即灭）；孤儿进程清理（父进程退出时 OS 层）；任务队列 / 并发上限；task_output 流式推送（v1 轮询）；会话级任务隔离（v1 进程级共享，taskId 全局唯一不串号）。
+PTY / terminal 六件；后台任务跨进程恢复（豁免语义——进程死即灭）；孤儿进程清理（父进程退出时 OS 层；自己**挂空 SIGTERM** 的后台子进程在宽限期前本进程已退出时也不会被补杀，成了孤儿，归 `G2-47` 下次启动收尸）；任务队列 / 并发上限；task_output 流式推送（v1 轮询）；会话级任务隔离（v1 进程级共享，taskId 全局唯一不串号）。

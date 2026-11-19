@@ -1,0 +1,13 @@
+
+ RUN  v3.2.7 /Users/zhangzhi/Documents/myproject/daluo/.agents/worktrees/fix-issue-48-background-exit
+
+ ✓ packages/cli/test/background-exit-e2e.test.ts (3 tests) 1929ms
+   ✓ run 收尾后的进程寿命（issue #48） > ★ 后台任务不再决定进程寿命：收尾后秒级退出，且真把它终止了（不是留成孤儿）  465ms
+   ✓ run 收尾后的进程寿命（issue #48） > ★ 前台超时**自动转后台**（`G2-18`）同一条纪律：收尾后同样秒级退出并终止它  997ms
+   ✓ run 收尾后的进程寿命（issue #48） > 没有后台任务 ⇒ `background_tasks_pending` 整块不出现（不写 0、不编造）  468ms
+
+ Test Files  1 passed (1)
+      Tests  3 passed (3)
+   Start at  11:13:11
+   Duration  2.12s (transform 25ms, setup 14ms, collect 21ms, tests 1.93s, environment 0ms, prepare 46ms)
+

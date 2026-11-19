@@ -17,12 +17,13 @@ import type { SessionEvent } from '@daluo/core'
 // 走 `internal` 而不是策展面：它不是 SDK 契约（与 `errors.ts` 引 `@daluo/core/internal` 同例）。
 import { EventLog, globalSettingsFile, interruptedCallsReport, maybeAutoTitle, projectWorkflowsFile, readWorkflowDefinitions, serializeEvent } from '@daluo/core/internal'
 import { sessionsDirOf, sessionIndexFileOf, toolResultsDirOf, setupSession, createConfirmChannel, 设置错位出声 } from './cli-shared.ts'
+import { 收尾后台任务 } from './background-teardown.ts'
 import { 未识别旋钮出声 } from './knob-notice.ts'
 import { parseCliArgs, missingValueError, resolveResumeTarget, VALUE_OPTIONS } from './args.ts'
 import { buildErrorPayload, buildResultPayload, isStructuredFormat, ndjsonLine, parseOutputFormat, type OutputFormat } from './output.ts'
 import { installStdoutGuard } from './stdout-guard.ts'
 import { DEBUG_PREFIX, debugLine, enableSlowProbe } from './debug-channel.ts'
-import { maybeAutoGc, 命令流, 自动召回开着 } from '@daluo/core/internal'
+import { backgroundRegistry, maybeAutoGc, 命令流, 自动召回开着 } from '@daluo/core/internal'
 import { resolveResumeAcrossWorktrees } from './resume.ts'
 import { InterruptController } from './interrupt.ts'
 import { listSessions, printSessions } from './ls.ts'
@@ -440,7 +441,12 @@ async function main() {
   // 中断（G1）：单发场景——Ctrl-C 中断当前回合（优雅收尾落日志），随后退出。
   // 单发没有「回提示符」概念，故中断与退出等价；用同一控制器保证语义与 chat 一致。
   const interrupt = new InterruptController({
-    exit: () => process.exit(0),
+    // 退出动作（Ctrl-C 两次 / 空闲时一次）同样先收掉进程内后台任务：`process.exit` 会跳过 `finally`，
+    // 不收它们就只是把「吊住进程」换成「留成孤儿」（issue #48 的同一条纪律，见 spec/bash-background.md 决策 8）。
+    exit: () => {
+      收尾后台任务()
+      process.exit(0)
+    },
     onInterrupt: () => console.error('\n[已中断，正在收尾…]'),
   })
   const detach = interrupt.attach()
@@ -517,6 +523,9 @@ async function main() {
 
     const durationMs = Date.now() - startedAt
     if (structured) {
+      // 收尾时仍在跑的后台任务数（issue #48）：宿主据此知道这次停止有没有留下尾巴。
+      // **>0 才外化**（同 budget_ms 的口径：没有就不出现，不写 0、不编造）——0 没有信息量。
+      const 后台在跑 = backgroundRegistry().runningCount()
       // 结构化档（spec §1/§4）：stdout 恰好一行 `result`（`stream-json` 的事件行已在 onEvent 里
       // 实时写出）。人读信息——**包括 `日志:` 那一行**——一律改走 stderr，stdout 只留机器可解析的。
       process.stdout.write(
@@ -536,6 +545,8 @@ async function main() {
             contextWindow: s.compact.contextWindowTokens,
             // 时长上限（issue #47）：宿主据 `duration_ms - budget_ms` 算超出量，不必猜我们设了多少
             ...(result.budgetMs !== undefined ? { budgetMs: result.budgetMs } : {}),
+            // 收尾时在跑的后台任务数（issue #48）：宿主据此知道这次停止有没有留下尾巴
+            ...(后台在跑 > 0 ? { backgroundTasksPending: 后台在跑 } : {}),
           }),
         ),
       )
@@ -580,6 +591,11 @@ async function main() {
       }
     }
   } finally {
+    // **收尾终止进程内后台任务**（GitHub issue #48，`spec/bash-background.md` 决策 8）。
+    // 后台任务是进程内运行态（进程死即灭、不跨进程续跑），没有理由让任意一条后台命令的 timeout
+    // 决定本进程的寿命——否则平台看到的墙钟 ≫ `duration_ms`，外部硬超时的 SIGKILL 还会跳过收尾
+    // （补丁导出 / 会话日志），把「停得下来」的收益作废。等价于逐个 `task_stop`（同一段 `stop()`）。
+    收尾后台任务()
     stdoutGuard?.uninstall() // 还原 stdout.write（并把它压着的半行 flush 到 stderr，不静默吞）
     退订命令流?.()
     interrupt.endTurn()

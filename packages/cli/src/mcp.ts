@@ -18,6 +18,7 @@ import { Context } from '@daluo/cordis'
 import { ToolRegistry, assembleDecisionContext, executeCall, mergeTools, serveMcpStdio } from '@daluo/core'
 import type { ToolOutcome } from '@daluo/core'
 import { assembleProductTools, parseProfileEnv, restoreMemoryStores } from './cli-shared.ts'
+import { 收尾后台任务 } from './background-teardown.ts'
 // computer use 能力包（2026-11-05 拆出 core）：**暴露面同源**不变式要求 MCP 面与 agent 面一致——
 // agent（CLI setupSession）装配了 CUA，这里同样装配（env 门在能力包里，缺省 off）。
 import { createComputerUseForWorkspace } from '@daluo/computer-use'
@@ -111,6 +112,8 @@ export async function runMcpCommand(cmd: McpCommandInput): Promise<void> {
       cmd.output ?? process.stdout,
     )
   } finally {
+    // `--all-tools` 下工具面含 `bash run_in_background`：客户端断开后进程不该被那条命令吊住（issue #48）
+    收尾后台任务()
     // 关外部资源（LSP server / MCP client / 检索索引 / CUA）——不关会留下孤儿子进程
     registry.disposeAll()
     await assembly.close()

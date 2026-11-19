@@ -114,6 +114,21 @@ describe('buildResultPayload：result 对象（spec §2）', () => {
     expect('budget_ms' in 没设).toBe(false)
   })
 
+  /**
+   * `background_tasks_pending`（2026-11-19，issue #48）：run 收尾时**仍在跑**的后台任务数。
+   *
+   * 宿主需要它来知道「这次停止有没有留下尾巴」——后台任务是进程内运行态（进程死即灭），
+   * 收尾会终止它们；这个数说的是「终止前还剩几个」。**有才带**（>0），0 不写成字段：
+   * 没尾巴时它没有信息量，写 0 只会让宿主以为要处理一个「0 号尾巴」。
+   */
+  it('★ 收尾时在跑的后台任务数外化成 background_tasks_pending；0 / 缺省都不写字段（不写 0、不写 null）', () => {
+    const 有 = buildResultPayload({ ...base, backgroundTasksPending: 2 })
+    expect(有.background_tasks_pending).toBe(2)
+    // 两档都要断：只断「有」会让「恒写 0」也绿（缺账不当 0 是本仓一以贯之的口径）
+    expect('background_tasks_pending' in buildResultPayload({ ...base, backgroundTasksPending: 0 })).toBe(false)
+    expect('background_tasks_pending' in buildResultPayload(base)).toBe(false)
+  })
+
   it('turns / usage：有才带，不编造（对齐 run 的既有口径）', () => {
     expect('turns' in buildResultPayload(base)).toBe(false)
     expect('usage' in buildResultPayload(base)).toBe(false)

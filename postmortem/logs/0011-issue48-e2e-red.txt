@@ -1,0 +1,42 @@
+
+ RUN  v3.2.7 /Users/zhangzhi/Documents/myproject/daluo/.agents/worktrees/fix-issue-48-background-exit
+
+ ❯ packages/cli/test/background-exit-e2e.test.ts (3 tests | 2 failed) 121825ms
+   × run 收尾后的进程寿命（issue #48） > ★ 后台任务不再决定进程寿命：收尾后秒级退出，且真把它终止了（不是留成孤儿） 60526ms
+     → 墙钟 60432ms 超过 duration_ms(127) + 10s：run 收尾后还在等后台任务: expected 60432 to be less than 10127
+   × run 收尾后的进程寿命（issue #48） > ★ 前台超时**自动转后台**（`G2-18`）同一条纪律：收尾后同样秒级退出并终止它 60828ms
+     → 墙钟 60747ms 超过 duration_ms(790) + 10s: expected 60747 to be less than 10790
+   ✓ run 收尾后的进程寿命（issue #48） > 没有后台任务 ⇒ `background_tasks_pending` 整块不出现（不写 0、不编造）  470ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  packages/cli/test/background-exit-e2e.test.ts > run 收尾后的进程寿命（issue #48） > ★ 后台任务不再决定进程寿命：收尾后秒级退出，且真把它终止了（不是留成孤儿）
+AssertionError: 墙钟 60432ms 超过 duration_ms(127) + 10s：run 收尾后还在等后台任务: expected 60432 to be less than 10127
+ ❯ packages/cli/test/background-exit-e2e.test.ts:163:10
+    161|       const 允许 = (result!.duration_ms as number) + 10_000
+    162|       expect(r.墙钟ms, `墙钟 ${r.墙钟ms}ms 超过 duration_ms(${result!.duration…
+    163|         .toBeLessThan(允许)
+       |          ^
+    164|       // ② 宿主可见的尾巴读数：收尾时仍有 1 个在跑（**跑了才有**，见下一条负控）
+    165|       expect(result!.background_tasks_pending, '收尾时在跑的后台任务数要外化给宿主').to…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  packages/cli/test/background-exit-e2e.test.ts > run 收尾后的进程寿命（issue #48） > ★ 前台超时**自动转后台**（`G2-18`）同一条纪律：收尾后同样秒级退出并终止它
+AssertionError: 墙钟 60747ms 超过 duration_ms(790) + 10s: expected 60747 to be less than 10790
+ ❯ packages/cli/test/background-exit-e2e.test.ts:195:85
+    193|       expect(result, `stdout 应有 result 一行；stdout:\n${r.stdout}`).toBeD…
+    194|       const 允许 = (result!.duration_ms as number) + 10_000
+    195|       expect(r.墙钟ms, `墙钟 ${r.墙钟ms}ms 超过 duration_ms(${result!.duration…
+       |                                                                                     ^
+    196|       expect(result!.background_tasks_pending, '转后台那条也要外化尾巴读数').toBe(1)
+    197|       const pid = await 读pid(pidFile)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  2 failed | 1 passed (3)
+   Start at  11:11:03
+   Duration  122.01s (transform 26ms, setup 11ms, collect 18ms, tests 121.83s, environment 0ms, prepare 32ms)
+
