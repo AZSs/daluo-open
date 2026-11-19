@@ -5,7 +5,7 @@
 
 ## Problem Statement
 
-工具已能真实执行（bash/read/write 无沙箱，spec/tools.md 明示 v1 真实执行凭 env key 授权）。多轮对话可反复调工具——真实风险点：agent 可能 `rm -rf`、读写任意路径。决策点 before/tool 已存在但零拦截。需要最小可用权限策略验证决策点能承载安全边界。
+工具已能真实执行（v1 时代无沙箱、凭 env key 授权；现缺省挂 OS 沙箱，见 `spec/sandbox.md`——本节的 policy 是策略层，与沙箱隔离层正交）。多轮对话可反复调工具——真实风险点：agent 可能 `rm -rf`、读写任意路径。决策点 before/tool 已存在但零拦截。需要最小可用权限策略验证决策点能承载安全边界。
 
 ## Solution
 
