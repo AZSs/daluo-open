@@ -5,12 +5,13 @@
  * 只读安全命令才自动放行，否则降级 ask。判别读工具元数据（shell/pathScoped/readOnly），非按名 if。
  */
 import { resolve, isAbsolute, join, sep, dirname } from 'node:path'
-import { homedir } from 'node:os'
 import type { ToolPreExecution, PreExecuteOutcome } from '../hooks/decision-points.ts'
 import { hasActiveSandbox, sandboxAvailability, type SandboxAvailability } from './tools/sandbox.ts'
 import { matchBashRules, tokenizeCommand, type BashRule } from './bash-rules.ts'
 import { inspectBashEscape, isWithinDir } from './bash-escape.ts'
 import { 扫描命令, 可自动放行段, type 命令段 } from './bash-command-scan.ts'
+import { 凭据类路径, 判定凭据路径 } from './credential-paths.ts'
+import { 沙箱规格 } from './sandbox-input.ts'
 import { 命中危险参数 } from './unsafe-flags.ts'
 import { 命中权限规则, 规则描述, 过宽放行原因, type PermissionRule, type 规则事实 } from './permission-rules.ts'
 import { 命中危险命令 } from './danger-patterns.ts'
@@ -231,9 +232,7 @@ function bashInput(
   return {
     ...input,
     cwd,
-    ...(config.enableBashSandbox
-      ? { sandbox: { workspace: config.cwd, ...(opts?.readOnly ? { readOnly: true } : {}) } }
-      : {}),
+    ...(config.enableBashSandbox ? { sandbox: 沙箱规格(config.cwd, config.readOnlyRoots, opts) } : {}),
   }
 }
 
@@ -246,7 +245,7 @@ function bashInput(
 function readOnlySandboxInput(config: PolicyConfig, cwd: string): Record<string, unknown> {
   return {
     cwd,
-    ...(config.enableBashSandbox ? { sandbox: { workspace: config.cwd, readOnly: true } } : {}),
+    ...(config.enableBashSandbox ? { sandbox: 沙箱规格(config.cwd, config.readOnlyRoots, { readOnly: true }) } : {}),
   }
 }
 
@@ -259,62 +258,6 @@ function 升一档(档: RiskLevel): RiskLevel {
   if (档 === 'low') return 'medium'
   if (档 === 'medium') return 'high'
   return 'critical'
-}
-
-/**
- * 凭据类路径的短名单（刀60）：**跨根读也拒**的那一类。
- *
- * 为什么单独一份而不是复用 `git-commit.ts` 的 `SENSITIVE_RE`：那边管的是「别把密钥提交进 git」
- * （所以它放行 `*.example` / `fixtures/`），这边管的是「别让模型把它读进上下文」——口径不同，
- * 混用会把 `fixtures/id_rsa` 这种测试样本也放出去。名单本身刻意保守（只列没有正当阅读理由的）：
- * 私钥族、云厂商/容器/K8s 凭证目录、`.env*`、`.netrc` / `.npmrc` / `.pgpass`、以及常见密钥扩展名。
- */
-const 凭据类路径 =
-  /(^|\/)(\.ssh|\.aws|\.gnupg2?|\.docker|\.kube|\.config\/gcloud)(\/|$)|(^|\/)(\.env(\.[^/]*)?|\.netrc|\.npmrc|\.pgpass|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|credentials(\.[^/]*)?|\.?secrets?(\.[^/]*)?)(\/|$)|[^/]*\.(pem|key|p12|pfx|keystore)$/iu
-
-/** 静态展开 `~` / `~/x`（argv 里的路径没经过 shell，`~` 还是字面量）。 */
-function 展开家目录(token: string): string | undefined {
-  if (token === '~') return homedir()
-  if (token.startsWith('~/')) return join(homedir(), token.slice(2))
-  return undefined
-}
-
-/**
- * bash 参数里的**凭据类路径**（issue #30）：命中短名单**且跨出可及根** ⇒ 返回该绝对路径，调用方 deny。
- *
- * **为什么必须接在 bash 这扇门上**：`read_file` 早就有一道（跨根读凭据 direct deny），而 `bash` 的
- * 只读白名单（`cat`/`head`/`grep`…）在档位 gate 里**更早**就 `return true` 了 —— 同一份策略、两条路径
- * 两种结果：`bash cat <HOME>/.ssh/id_rsa` 把私钥原文直接送进模型上下文，`read_file` 同一路径却被拒。
- *
- * **两个边界都按路径工具的口径，不另立一套**：
- * - **界内不拦**：项目自己的 `.env` / `*.key` 是正常开发对象（`read_file` 也读得到）；拦它只会让两扇门
- *   不对称，而这种不对称正是本缺陷的成因。
- * - **不看程序名**：这条命令既然会被自动放行，argv 里的路径就都过同一道判定 —— 按 `cat/head/grep`
- *   列白名单会漏掉用户追加的只读程序（`jq`/`bat`/`fd`）与 `sed -n`/`awk` 这类同样能输出内容的写法。
- *   非白名单程序本来就落在低档 ask（人看得见），不依赖这一道。
- *
- * 通配符 / 变量写法（`<HOME>/<任意层>/.ssh/id_rsa`、`$HOME/...`）在更前面就被逃逸门判成 ambiguous ⇒ ask，
- * 走到这里的是**静态可判**的路径。
- */
-function bash凭据路径(段s: readonly 命令段[], config: PolicyConfig, 基点: string): string | undefined {
-  const 可及根 = [config.cwd, ...(config.readOnlyRoots ?? [])]
-  const 走 = (列表: readonly 命令段[]): string | undefined => {
-    for (const s of 列表) {
-      for (const 层 of s.层) {
-        for (const token of 层) {
-          if (token === '' || token.startsWith('-')) continue
-          const 绝对 = 展开家目录(token) ?? (isAbsolute(token) ? token : resolve(基点, token))
-          if (!凭据类路径.test(绝对)) continue
-          if (可及根.some((根) => isWithinDir(根, 绝对))) continue
-          return 绝对
-        }
-      }
-      const 内 = 走(s.内层)
-      if (内 !== undefined) return 内
-    }
-    return undefined
-  }
-  return 走(段s)
 }
 
 /**
@@ -482,7 +425,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         // 与 bash ③ 同款**不经 enableBashSandbox**：plan 的只读保证不因调用方漏开开关而静默消失。
         return {
           kind: 'allow',
-          input: hasActiveSandbox() ? { ...input, cwd: 基点, sandbox: { workspace: config.cwd, readOnly: true } } : input,
+          input: hasActiveSandbox() ? { ...input, cwd: 基点, sandbox: 沙箱规格(config.cwd, config.readOnlyRoots, { readOnly: true }) } : input,
         }
       }
       /**
@@ -493,7 +436,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
        */
       if (exec.meta?.interactiveShell === true) {
         if (hasActiveSandbox()) {
-          return { kind: 'allow', input: { ...input, cwd: 基点, sandbox: { workspace: config.cwd, readOnly: true }, shellTier: 'read-only' } }
+          return { kind: 'allow', input: { ...input, cwd: 基点, sandbox: 沙箱规格(config.cwd, config.readOnlyRoots, { readOnly: true }), shellTier: 'read-only' } }
         }
         return 问(`plan 模式只读：终端会话不能按命令判只读，需确认${bareRunCaveat(config)}`, bashInput(input, config, 基点), { 可会话记忆: false, 风险档: 'high', 受沙箱保护: true })
       }
@@ -517,9 +460,12 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
          * 读它不管；`cat <HOME>/.ssh/id_rsa` 在沙箱里照样把私钥交出去。所以这一道必须在沙箱放行之前。
          */
         const 段s = 扫描命令(command)
-        const 泄露 = bash凭据路径(段s, config, 基点)
-        if (泄露 !== undefined) {
-          return { kind: 'deny', reason: `plan 模式只读：bash 命令读凭据类文件 ${泄露}（跨出可及根，且命中敏感短名单——需要凭证请走环境变量）` }
+        const 凭据 = 判定凭据路径(段s, [config.cwd, ...(config.readOnlyRoots ?? [])], 基点)
+        if (凭据?.kind === 'deny') {
+          return { kind: 'deny', reason: `plan 模式只读：bash 命令读凭据类文件 ${凭据.绝对}（跨出可及根，且命中敏感短名单——需要凭证请走环境变量）` }
+        }
+        if (凭据?.kind === 'ask') {
+          return 问(`plan 模式只读：bash 命令的凭据目标含静态不可判的变量（${凭据.token}），需确认`, bashInput(input, config, 基点), { 可会话记忆: false, 风险档: 'high', 受沙箱保护: true })
         }
         // ③ 有 OS 沙箱后端 → **放行任意命令**，但把沙箱切**只读档**（写被 OS 拒、读照跑）。
         //    见 spec/sandbox.md 演进节 + spec/plan-mode.md 演进节：把「plan 期间不许写」交给 OS 强制，
@@ -529,7 +475,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
           //（库调用方缺省不开；只有两个产品入口显式开了）。plan 放行 ⇒ sandbox.readOnly 必在。
           return {
             kind: 'allow',
-            input: { ...input, cwd: 基点, sandbox: { workspace: config.cwd, readOnly: true } },
+            input: { ...input, cwd: 基点, sandbox: 沙箱规格(config.cwd, config.readOnlyRoots, { readOnly: true }) },
           }
         }
         // ④ 无后端平台（win32，空链）→ 回退现状严格判据（记档为缺口：无 OS 强制可用）
@@ -570,9 +516,13 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
        * 这与路径工具③（凭据类短名单跨根读也 deny）是同一条口径，两扇门现在一致。
        */
       const 段s = 扫描命令(command)
-      const 泄露 = bash凭据路径(段s, config, 基点)
-      if (泄露 !== undefined) {
-        return { kind: 'deny', reason: `bash 命令读凭据类文件 ${泄露}（跨出工作区且命中敏感短名单——需要凭证请走环境变量）` }
+      const 凭据 = 判定凭据路径(段s, [config.cwd, ...(config.readOnlyRoots ?? [])], 基点)
+      if (凭据?.kind === 'deny') {
+        return { kind: 'deny', reason: `bash 命令读凭据类文件 ${凭据.绝对}（跨出工作区且命中敏感短名单——需要凭证请走环境变量）` }
+      }
+      // 静态判不了（`$SECRET_DIR/.ssh/id_rsa`）：形状像凭据 ⇒ fail-closed 问一句，不静默放行（issue #50）。
+      if (凭据?.kind === 'ask') {
+        return 问(`bash 命令的凭据目标含静态不可判的变量（${凭据.token}），需确认`, bashInput(input, config, 基点), { 可会话记忆: true, 风险档: 'high', 受沙箱保护: true })
       }
       // 规则 DSL（token 前缀 first-match；**逐段 / 逐层 / 递归**——S-04：包装、复合、内层三种写法
       // 此前都因「program 取 tokens[0]」或「分词歧义即不命中」而绕过，见 spec/policy.md 演进节）。
@@ -674,7 +624,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       // 沙箱规格与 `bashInput` 同款（同一处构造）：workspace 档自动放行时它必在（上面的判定保证）。
       return {
         kind: 'allow',
-        input: { ...input, cwd: 基点, ...(config.enableBashSandbox ? { sandbox: { workspace: config.cwd } } : {}), shellTier: profile },
+        input: { ...input, cwd: 基点, ...(config.enableBashSandbox ? { sandbox: 沙箱规格(config.cwd, config.readOnlyRoots) } : {}), shellTier: profile },
       }
     }
 
