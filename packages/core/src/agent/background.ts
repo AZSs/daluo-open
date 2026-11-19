@@ -78,6 +78,10 @@ export class BackgroundRegistry {
   private readonly tasks = new Map<string, BackgroundTask>()
   private readonly children = new Map<string, ChildProcess>()
   private seq = 0
+  /** stop 已请求、等进程退出（issue #57）：宽限期内状态仍是 running，exit 后落 stopped。 */
+  private readonly 停中 = new Set<string>()
+  /** TERM→KILL 的升级定时器（exit 先到则取消）。 */
+  private readonly 强杀表 = new Map<string, ReturnType<typeof setTimeout>>()
 
   /** 启动后台任务（同步返回 taskId，进程异步跑）。 */
   spawn(command: string, opts: { cwd?: string; launch?: BackgroundLaunch } = {}): { taskId: string } {
@@ -143,8 +147,17 @@ export class BackgroundRegistry {
     }
     child.stdout?.on('data', append)
     child.stderr?.on('data', append)
+    const 清Stop账 = (): boolean => {
+      const 定时 = this.强杀表.get(taskId)
+      if (定时 !== undefined) {
+        clearTimeout(定时)
+        this.强杀表.delete(taskId)
+      }
+      return this.停中.delete(taskId)
+    }
     child.on('error', (err) => {
       // spawn 失败（ENOENT 等）只发 error 不发 close——必须在此清理，否则 children/profile 泄漏。
+      清Stop账()
       if (task.status === 'running') {
         task.status = 'error'
         task.output += `\n[启动失败] ${err.message}`
@@ -153,16 +166,23 @@ export class BackgroundRegistry {
       if (opts.launch?.profilePath) void unlink(opts.launch.profilePath).catch(() => {})
     })
     child.on('close', (code, signal) => {
+      const 是stop杀的 = 清Stop账()
       if (task.status === 'running') {
-        // 自然退出（非 stop 打断）
-        // 退出码不是布尔（G2-20）：表内命令的 1 是「答案是否定」而非失败——**前台修好的语义
-        // 在后台必须同款**，否则同一个 `grep` 前台成功、后台报「失败」（同一笔里两套判据=漂移）。
-        const verdict =
-          code !== null && code !== 0 ? interpretNonZeroExit(opts.command, code) : ({ class: 'failure' } as const)
-        task.status = code === 0 || verdict.class === 'negative' ? 'completed' : 'error'
-        if (verdict.class === 'negative') task.exitLabel = verdict.label
-        task.exitCode = code ?? undefined
-        if (signal) task.output += `\n[信号退出 ${signal}]`
+        if (是stop杀的) {
+          // **进程真退出了才落 stopped**（issue #57）：这是 stop() 的唯一终态写入点。
+          task.status = 'stopped'
+          if (signal) task.output += `\n[信号退出 ${signal}]`
+        } else {
+          // 自然退出（非 stop 打断）
+          // 退出码不是布尔（G2-20）：表内命令的 1 是「答案是否定」而非失败——**前台修好的语义
+          // 在后台必须同款**，否则同一个 `grep` 前台成功、后台报「失败」（同一笔里两套判据=漂移）。
+          const verdict =
+            code !== null && code !== 0 ? interpretNonZeroExit(opts.command, code) : ({ class: 'failure' } as const)
+          task.status = code === 0 || verdict.class === 'negative' ? 'completed' : 'error'
+          if (verdict.class === 'negative') task.exitLabel = verdict.label
+          task.exitCode = code ?? undefined
+          if (signal) task.output += `\n[信号退出 ${signal}]`
+        }
       }
       this.children.delete(taskId)
       if (opts.launch?.profilePath) void unlink(opts.launch.profilePath).catch(() => {})
@@ -204,19 +224,31 @@ export class BackgroundRegistry {
     }
   }
 
-  /** 停止运行中任务（杀整个进程组，含孙进程）；非运行中/不存在 → stopped:false。 */
+  /**
+   * 停止运行中任务（杀整个进程组，含孙进程）；非运行中/不存在 → stopped:false。
+   *
+   * **不先置 stopped**（issue #57）：忽略/延迟 TERM 的进程还活着时 `task_list` 却显示「已停止」= 状态撒谎，
+   * 而后台槽位按 status 计数 ⇒ 可能出现「显示 0 个在跑、实际还在跑」。
+   * 对齐前台 `process-group.ts`：`SIGTERM` → 宽限（`进程组宽限毫秒`）→ `SIGKILL`；
+   * `stopped` 由退出事件（`close`）在确认进程真没了之后再落定。
+   */
   stop(taskId: string): { stopped: boolean } {
     const task = this.tasks.get(taskId)
     const child = this.children.get(taskId)
     if (!task || task.status !== 'running' || !child) return { stopped: false }
-    task.status = 'stopped'
-    if (child.pid !== undefined) {
-      try {
-        process.kill(-child.pid, 'SIGTERM') // 杀进程组（detached 组长 + 孙进程）
-      } catch {
-        child.kill('SIGTERM') // 进程组已不存在 → 退化直接杀
-      }
-    }
+    if (this.停中.has(taskId)) return { stopped: true } // 幂等：重复 stop 不重复排 KILL
+    this.停中.add(taskId)
+    const pid = child.pid
+    if (pid !== undefined) 杀进程组(pid, 'SIGTERM')
+    else child.kill('SIGTERM')
+    const 定时 = setTimeout(() => {
+      const 还活着 = this.children.get(taskId)
+      if (还活着 === undefined) return
+      if (pid !== undefined) 杀进程组(pid, 'SIGKILL')
+      else 还活着.kill('SIGKILL')
+    }, 进程组宽限毫秒)
+    定时.unref?.()
+    this.强杀表.set(taskId, 定时)
     return { stopped: true }
   }
 

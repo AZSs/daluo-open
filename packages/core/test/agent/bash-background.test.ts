@@ -110,9 +110,17 @@ describe('bash run_in_background + task_list/task_stop（工具级）', () => {
     const bg = await bashTool.run({ command: 'sleep 10', run_in_background: true })
     const taskId = taskIdOf(String(bg.kind === 'success' ? bg.output : ''))
     const stop = await taskStopTool.run({ task_id: taskId })
-    expect(String(stop.kind === 'success' ? stop.output : '')).toContain('已停止')
-    const q = await mkTaskList().run({ task: `bash:${taskId}` })
-    expect(String(q.kind === 'success' ? q.output : '')).toContain('已停止')
+    // issue #57：停止是**请求**——先 TERM、宽限后 KILL，状态等进程退出才落 stopped（不回执撒谎）。
+    expect(String(stop.kind === 'success' ? stop.output : '')).toContain('已请求停止')
+    // 等进程真退出（宽限后 KILL）再查 task_list：状态不先撒谎。
+    let 文本 = ''
+    for (let i = 0; i < 300; i += 1) {
+      const q = await mkTaskList().run({ task: `bash:${taskId}` })
+      文本 = String(q.kind === 'success' ? q.output : '')
+      if (文本.includes('已停止')) break
+      await new Promise((r) => setTimeout(r, 10))
+    }
+    expect(文本).toContain('已停止')
     const missing = await mkTaskList().run({ task: 'bash:task-999' })
     expect(String(missing.kind === 'success' ? missing.output : '')).toContain('不存在')
   })
