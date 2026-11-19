@@ -4220,32 +4220,31 @@ describe.skipIf(pty === null).concurrent('搜得到折叠起来的正文（刀87
 })
 
 describe.skipIf(pty === null).concurrent('并行工具报个数（刀89）', () => {
-  it('★ 模型一次回两个 tool_calls ⇒ 状态栏说「⏱ 2 个」（旧行为：只报一个名字，屏上分不出 1 个还是 3 个）', async () => {
+  it('★ 两个 bash 调用**按序串行**（P1-a）：状态栏始终只报一条、总耗时 = 两条之和', async () => {
     const cwd = await tempDir()
     const home = await tempDir()
-    // `tool-parallel`：一次回两个 tool_calls（`sleep 3` + `sleep 5`）。core 的工具当前**全并行**，
-    // 所以前 3 秒两条都在 running —— 这一段就是判据要抓的窗口。两条都真的慢，是因为
-    // 并行窗口太短的话 `waitFor` 抓不住（刀84 踩过「流式期间抓不住某一瞬」）。
+    // `tool-parallel`：一次回两个 `bash` 调用（`sleep 3` + `sleep 5`）。`P1-a` 起**副作用按序串行**，
+    // 所以两条不会同时 running——判据变成「①读数始终只报一条（不说个数）②总耗时 ≥ 两条之和」。
+    // （「多个并行时先报个数」的文案仍由 `tui-status-bar.test.ts` 的纯函数用例钉住。）
     const mock = await startMock('tool-parallel')
     const tui = startTui(cwd, home, mock.port, {}, 34, 120)
+    const 起 = Date.now()
     try {
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
       await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
 
       await tui.发命令('并行跑两条')
 
-      // ① 两条都在跑 ⇒ 状态栏把**个数**说出来（这是这刀唯一的新事实）
-      await tui.waitFor((s) => s.includes('⏱ 2 个'), 40_000, '★ 状态栏报出「2 个」')
-      const 并行中 = await tui.整屏()
-      expect(并行中, '★ 数量与耗时在同一段里').toMatch(/⏱ 2 个 · bash \d+(\.\d+s|ms)/u)
+      // ① 出现读数（第一条命令在跑）——且**不**说「2 个」（串行 ⇒ 同时最多一条）
+      await tui.waitFor((s) => /⏱ bash \d/u.test(s), 40_000, '★ 状态栏报出正在跑的工具')
+      expect(tui.screen(), '副作用串行 ⇒ 不该同时报两条').not.toContain('⏱ 2 个')
 
-      // ② 先起的那条（sleep 3）结束后只剩一条 ⇒ 个数回到不说「1 个」的老文案。
-      //    这一条同时钉住「计数是现算的」——写死成 2 的话它永远等不到。
-      await tui.waitFor((s) => /⏱ bash \d/u.test(s) && !s.includes('⏱ 2 个'), 40_000, '★ 只剩一条时不再说「2 个」')
-
-      // ③ 两条都跑完 ⇒ 读数整段消失（跑完还挂着耗时，用户会以为它还在跑）
+      // ② 两条都跑完 ⇒ 读数整段消失（跑完还挂着耗时，用户会以为它还在跑）
       await tui.waitFor((s) => s.includes('两条都跑完了'), 60_000, '回合收尾')
       await tui.waitFor((s) => !s.includes('⏱'), 15_000, '★ 跑完读数消失')
+
+      // ③ **串行的硬证据**：sleep 3 + sleep 5 串行 ⇒ 从发命令到收尾 ≥ 7s（并行会是 ~5s）
+      expect(Date.now() - 起, '两条 bash 应串行（≥7s；并行约 5s）').toBeGreaterThanOrEqual(7_000)
     } finally {
       tui.kill()
       mock.close()

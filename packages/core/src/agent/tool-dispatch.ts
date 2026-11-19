@@ -586,7 +586,8 @@ export function createToolDispatchStep(config: {
         return 意图尾巴
       }
       const 本批写过的 = new Set<string>()
-      const executions = await mapWithConcurrency(calls, maxConcurrency, (call) => {
+      /** 一条调用的执行体（含批内重复写拒）；只读并行 / 副作用串行两条调度路径共用。 */
+      const 执行一条 = (call: { toolCallId: string; toolName: string; input: unknown }): Promise<ToolCallResult> => {
         const 目标s = 本批写目标s(call, tools)
         const 重复 = 目标s.find((p) => 本批写过的.has(p))
         if (重复 !== undefined) {
@@ -611,7 +612,47 @@ export function createToolDispatchStep(config: {
         log.file,
         // 执行意图（`P0-1`）：所有闸放行后、tool.run 之前落 `tool/intent`。
         记执行意图)
+      }
+      /**
+       * **副作用串行 + exec 失败屏障**（`P1-a`，spec/parallel-tools.md 演进「副作用串行」）。
+       *
+       * 三条规则：①**只读调用照旧有界并行**（性能与判据都不动）；②**副作用**（`readOnly !== true`：
+       * 写/编辑/命令）**按 calls 顺序一条条跑**——并发写不同文件时各自的「读-算-写」中间态互相不可见，
+       * 两条命令同时改工作区时「谁基于谁的状态」也说不清；③本批**任一 shell 工具失败** ⇒ 后续副作用
+       * **不执行**（回一条 `skipped-prior-failure`）：命令失败 = 工作区状态未知（可能改了一半），
+       * 继续盲跑后面的写/命令只会把失败埋得更深。
+       *
+       * 屏障只由 **shell** 失败设立：写/编辑失败通常是「参数或目标不对」，不该连坐后面的独立写入。
+       */
+      const executions: ToolCallResult[] = new Array(calls.length)
+      const 下标 = new Map(calls.map((c, i) => [c.toolCallId, i]))
+      const 只读 = calls.filter((c) => tools.get(c.toolName)?.readOnly === true)
+      const 副作用 = calls.filter((c) => tools.get(c.toolName)?.readOnly !== true)
+      await mapWithConcurrency(只读, maxConcurrency, async (call) => {
+        executions[下标.get(call.toolCallId)!] = await 执行一条(call)
       })
+      let 失败屏障: { toolCallId: string; toolName: string } | undefined
+      const 跳过的 = new Set<string>()
+      for (const call of 副作用) {
+        const i = 下标.get(call.toolCallId)!
+        if (失败屏障 !== undefined) {
+          跳过的.add(call.toolCallId)
+          executions[i] = {
+            toolCallId: call.toolCallId,
+            toolName: call.toolName,
+            output: {
+              error: `未执行：同一批里前一个命令失败（${失败屏障.toolCallId} ${失败屏障.toolName}）——批内副作用按序串行，命令失败后工作区状态未知（可能改了一半），后续写/命令不再盲跑。先看那条失败原因，修好后单独重试这一步。`,
+              code: 'skipped-prior-failure',
+            },
+          }
+          continue
+        }
+        const r = await 执行一条(call)
+        executions[i] = r
+        if (tools.get(call.toolName)?.shell === true && toolResultFailed(r.output)) {
+          失败屏障 = { toolCallId: call.toolCallId, toolName: call.toolName }
+        }
+      }
 
       // **批边界落日志**（`G8-30`，`spec/parallel-tools.md` 演进）：`mapWithConcurrency` 的分组**只活在内存里**
       // （tool/result 是执行完**串行** append 的）⇒ 事后问「哪些调用是一起跑的」谁也答不上来。
@@ -627,6 +668,7 @@ export function createToolDispatchStep(config: {
         startedAt: 批开始,
         ok: executions.filter((e) => !toolResultFailed(e.output)).length,
         failed: executions.filter((e) => toolResultFailed(e.output)).length,
+        ...(跳过的.size > 0 ? { skipped: 跳过的.size } : {}),
       })
 
       // **等待自报回喂**（spec/repeat-reminder.md 决策 10）：`observe` 在执行**前**判「算不算重复」，
