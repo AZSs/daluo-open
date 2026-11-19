@@ -13,6 +13,7 @@ import { backgroundRegistry } from '../background.ts'
 import { interpretNonZeroExit } from '../command-semantics.ts'
 import { scrubbedParentEnv } from '../env-scrub.ts'
 import { detectFalseGreen } from '../false-green.ts'
+import { backupBeforeBash } from '../../workspace/bash-backup.ts'
 import { BASH, ESCALATE, TASK_LIST, TASK_STOP } from './names.ts'
 import type { 命令通道 } from '../command-stream.ts'
 
@@ -88,11 +89,13 @@ export const bashTool: Tool = {
       // fail-closed 门（spec/sandbox.md 演进节）：REQUIRE 开着而本次没有沙箱 ⇒ 拒（含「档位没要」那种）
       const refuse = sandboxRefusal(launch ?? { kind: 'none' })
       if (refuse !== undefined) return { kind: 'error', message: refuse }
+      // 破坏性命令的执行前数据库快照（`P1-k`）：后台同样要有——回执里点名备份路径
+      const 备份说明 = (await backupBeforeBash({ command, cwd: cwd ?? process.cwd() })).map((l) => `\n${l}`).join('')
       const { taskId } = backgroundRegistry().spawn(command, {
         ...(cwd ? { cwd } : {}),
         ...(launch ? { launch: { command: launch.command, args: launch.args, profilePath: launch.profilePath } } : {}),
       })
-      return { kind: 'success', output: `已启动后台任务 ${taskId}：${command}（${TASK_LIST} task=bash:${taskId} 查输出 / ${TASK_STOP} ${taskId} 停止）` }
+      return { kind: 'success', output: `已启动后台任务 ${taskId}：${command}（${TASK_LIST} task=bash:${taskId} 查输出 / ${TASK_STOP} ${taskId} 停止）${备份说明}` }
     }
 
     let profilePath: string | undefined
@@ -103,6 +106,8 @@ export const bashTool: Tool = {
     let 结局: { 退出码?: number; 停止?: '用户' | '超时' | '中断' | 'maxBuffer'; 备注?: string } = {}
     // 沙箱档位（成功/否定/失败三支的收尾都要用——见 sandboxNotes；放在 try 外，catch 也读得到）
     let launch: Awaited<ReturnType<typeof sandboxLaunch>> | undefined
+    /** 执行前快照的说明行（`P1-k`；catch 支也要拼进结果——命令失败时更需要知道有没有备份）。 */
+    let 备份说明 = ''
     try {
       // 按平台选沙箱（sandbox.ts C4）：darwin→seatbelt / linux→bwrap；无可用 OS 沙箱 → 原样 bash
       launch = useSandbox ? await sandboxLaunch(sandboxWs!, { readOnly: sandboxReadOnly, ...(sandboxRoots ? { readOnlyRoots: sandboxRoots } : {}) }) : { command: defaultShell(), args: [], kind: 'none' as const }
@@ -110,6 +115,8 @@ export const bashTool: Tool = {
       const refuse = sandboxRefusal(launch)
       if (refuse !== undefined) return { kind: 'error', message: refuse }
       profilePath = launch.profilePath
+      // 破坏性操作执行前的数据库快照（`P1-k`）：只对命令里真出现的 db 文件；失败**出声**不阻断
+      备份说明 = (await backupBeforeBash({ command, cwd: cwd ?? process.cwd() })).map((l) => `\n${l}`).join('')
       const execArgs = [...launch.args, '-c', command]
       // **前台执行走进程组纪律**（`G2-46`，spec/bash-background.md 演进节）：超时/中断时把**整组**收掉，
       // 而不是只杀这层 shell —— 否则命令自己起的孙子（`npm test` 的 worker、`cmd &`）会留成 PPID=1 的孤儿，
@@ -169,7 +176,7 @@ export const bashTool: Tool = {
             `已超过 ${Math.round(timeoutMs / 1000)}s 还没结束 ⇒ **转后台**：${已转后台.taskId}`,
             `（用 ${TASK_LIST} task=bash:${已转后台.taskId} 查最新输出 / ${TASK_STOP} ${已转后台.taskId} 停止；进程仍在跑）`,
             ...(已有 ? [`[超时前已收到的输出]\n${已有}`] : []),
-          ].join('\n'),
+          ].join('\n') + 备份说明,
         }
       }
       // **假绿检测**（G5-48 / P0-04）：退出码 0 不等于验过——`npx vitest run --passWithNoTests` 一条
@@ -180,7 +187,7 @@ export const bashTool: Tool = {
       结局 = { 退出码: 0 }
       return {
         kind: 'success',
-        output: 正文 + sandboxNotes(正文),
+        output: 正文 + sandboxNotes(正文) + 备份说明,
         ...(假绿 === undefined ? {} : { falseGreen: 假绿 }),
       }
     } catch (error) {
@@ -199,7 +206,7 @@ export const bashTool: Tool = {
             kind: 'success',
             // 正文保持「人话文本」形态（模型直接读得到），语义另走 event 级 `exitSemantics`——
             // 那份**不过结果预算**，超限换成 stub 也不丢（spec/session-event.md）。
-            output: `${正文}\n[exit ${e.code}：${verdict.label}]` + sandboxNotes(正文),
+            output: `${正文}\n[exit ${e.code}：${verdict.label}]` + sandboxNotes(正文) + 备份说明,
             exitSemantics: { code: e.code, label: verdict.label },
             ...(假绿 === undefined ? {} : { falseGreen: 假绿 }),
           }
@@ -220,7 +227,7 @@ export const bashTool: Tool = {
           : { ...(typeof e.code === 'number' ? { 退出码: e.code } : {}) }
       return {
         kind: 'error',
-        message: (detail || (error instanceof Error ? error.message : String(error))) + sandboxNotes(detail || (error instanceof Error ? error.message : String(error))),
+        message: (detail || (error instanceof Error ? error.message : String(error))) + sandboxNotes(detail || (error instanceof Error ? error.message : String(error))) + 备份说明,
       }
     } finally {
       if (profilePath) await unlink(profilePath).catch(() => {}) // 清理临时 profile
