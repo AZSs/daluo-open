@@ -19,8 +19,8 @@ import { describe, expect, it } from 'vitest'
 import { SESSION_EVENT_TYPES } from '../../../src/session/event/schema.ts'
 
 /**
- * 冻结基线：45 个 type（2026-11-05 冻结时点从 `SESSION_EVENT_TYPES` 逐字誊抄，
- * 断言先取源——基线抄错了下面的比对就是假绿，所以第三条用例先钉基线自身的健全性）。
+ * 冻结基线：46 个 type（2026-11-05 冻结时点从 `SESSION_EVENT_TYPES` 逐字誊抄；2026-11-19 加 `tool/intent`）。
+ * 断言先取源——基线抄错了下面的比对就是假绿，所以第三条用例先钉基线自身的健全性。
  */
 const 冻结词汇表: readonly string[] = [
   'ask/answered',
@@ -63,6 +63,7 @@ const 冻结词汇表: readonly string[] = [
   'team/task/result',
   'todo/update',
   'tool/batch',
+  'tool/intent',
   'tool/result',
   'verify/verdict',
   'workflow/end',
@@ -78,9 +79,17 @@ const 变更账: readonly { date: string; action: string; why: string }[] = [
     why: '冻结于 45 type（内核边界收敛第 ④ 刀，memory 引擎拆分的前置）：词汇表是内核契约的'
       + '收口点，先钉死再动引擎。冻结时点清单逐字来自 SESSION_EVENT_TYPES。',
   },
+  {
+    date: '2026-11-19',
+    action: 'add tool/intent',
+    why: '撕裂 turn 的「没开始 / 结果未知」此前分辨不了（recovery.ts 头注释记的缺口）：'
+      + 'tool-call 只活在 assistant 消息里，没有独立记录。加「工具开始执行」意图事件后，恢复能分两码；'
+      + '删掉它，「结果未知」就退化成对两种情况的保守合并 ⇒ fold 算不出真实的「开始过没有」，'
+      + '过得了词汇表判据。spec 出处：spec/session-event.md「演进加入：tool/intent」。',
+  },
 ]
 
-describe('事件词汇表冻结（45 type 封顶棘轮）', () => {
+describe('事件词汇表冻结（46 type 封顶棘轮）', () => {
   it('★ 双向冻结：联合的 type 集合与基线逐字一致（多一条 = 契约膨胀，少一条 = 旧日志读不回）', () => {
     const live = [...SESSION_EVENT_TYPES].sort()
     const added = live.filter((t) => !冻结词汇表.includes(t))
@@ -99,11 +108,11 @@ describe('事件词汇表冻结（45 type 封顶棘轮）', () => {
     ).toEqual([])
   })
 
-  it('★ 基线自身健全：45 条、无重复、已排序（表塌了或抄错了，上面的比对就是假绿）', () => {
-    expect(冻结词汇表.length, '基线条数 = 冻结时点的 45').toBe(45)
-    expect(new Set(冻结词汇表).size, '无重复').toBe(45)
+  it('★ 基线自身健全：46 条、无重复、已排序（表塌了或抄错了，上面的比对就是假绿）', () => {
+    expect(冻结词汇表.length, '基线条数 = 冻结时点的 46').toBe(46)
+    expect(new Set(冻结词汇表).size, '无重复').toBe(46)
     expect([...冻结词汇表], '已排序（新增插对位置，别破坏这条）').toEqual([...冻结词汇表].sort())
-    expect(SESSION_EVENT_TYPES.size, '活集合与基线同数（上面那条红了会先给出更准的方向）').toBe(45)
+    expect(SESSION_EVENT_TYPES.size, '活集合与基线同数（上面那条红了会先给出更准的方向）').toBe(46)
   })
 
   it('★ 变更账非空且每条带出处形状（账本空了 = 表被改过但没交代）', () => {

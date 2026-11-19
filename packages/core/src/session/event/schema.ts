@@ -11,11 +11,11 @@ import { ContextReportSchema, PromptCacheBreakSchema } from './schema-telemetry.
 
 // 2026-10-23 拆出（见 schema-assistant.ts 头注释）：content 块 / usage / assistant 三块自包含。
 // `import` 与 `export … from` **两条都要**：后者不进本文件作用域，而下面还有 `usage: LlmUsageSchema` 等内部使用。
-import { ContentPartSchema, LlmUsageSchema, MessageAssistantSchema, SideCallAccounting } from './schema-assistant.ts'
+import { ContentPartSchema, LlmUsageSchema, MessageAssistantSchema, SideCallAccounting, ToolIntentSchema } from './schema-assistant.ts'
 
 export { PermissionOptionSchema, PermissionRuleSchema } from './permission-schema.ts'
 export { ContextReportSchema, PromptCacheBreakSchema } from './schema-telemetry.ts'
-export { ContentPartSchema, LlmUsageSchema, MessageAssistantSchema, SideCallAccounting } from './schema-assistant.ts'
+export { ContentPartSchema, LlmUsageSchema, MessageAssistantSchema, SideCallAccounting, ToolIntentSchema } from './schema-assistant.ts'
 
 
 /**
@@ -739,7 +739,6 @@ export const SessionLabelsSchema = BaseEventSchema.extend({
     .refine((l) => Object.keys(l).length <= MAX_LABELS, { message: `标签最多 ${MAX_LABELS} 条` }),
 })
 
-
 /**
  * command/run（演进加入，spec/commands.md）：宿主斜杠命令开始执行——handler 调用**前** append。
  * log-only（fold no-op）：命令是宿主动作不是对话内容，事件的用途是审计与重放。
@@ -982,6 +981,7 @@ export const SessionEvent = z.discriminatedUnion('type', [
   MessageAssistantSchema,
   AssistantDeltaSchema,
   ToolBatchSchema,
+  ToolIntentSchema,
   ToolResultSchema,
   CompactionSummarySchema,
   PolicyProfileSchema,

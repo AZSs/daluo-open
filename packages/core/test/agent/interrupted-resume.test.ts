@@ -68,7 +68,7 @@ describe('续跑：上一回合没跑完的调用要摆到人类面前（G3-16�
 
     expect(info).toHaveLength(1)
     expect(info[0]!.calls).toEqual([
-      { toolCallId: 'c-edit', toolName: 'edit', input: { path: '/tmp/a.txt', old_string: 'v1', new_string: 'v2' } },
+      { toolCallId: 'c-edit', toolName: 'edit', input: { path: '/tmp/a.txt', old_string: 'v1', new_string: 'v2' }, started: false },
     ])
     // 三条出口的事实基础都在（调用名 + 参数）——至于怎么选由用户定
     expect(info[0]!.closedToolNames).toEqual(['edit'])

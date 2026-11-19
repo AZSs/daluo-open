@@ -158,3 +158,13 @@
 ## 演进：写者锁的**领取原子性**与**认主释放**（2026-11-14，issue #25）
 
 > 这一节已迁出（2026-11）：正文见 `session-lifecycle-history.md`（同名小节）。
+
+## 演进：执行意图让「没开始 / 结果未知」可分（`P0-1`，2026-11-19）
+
+P0-5 闭合撕裂 turn 时只有**一个** code（`tool-outcome-unknown`，措辞覆盖两种可能），原因写在
+`session-lifecycle-history.md` 那份演进里：「本仓没有独立的 tool/call 事件，分辨不了」。
+
+`tool/intent` 事件（见 `spec/session-event.md`「演进加入：tool/intent 事件」）把「开始执行」变成事实后，
+闭合分两码：**有意图 ⇒ `tool-outcome-unknown`**（可能已部分执行，先查再决定）；
+**无意图 ⇒ `tool-not-started`**（没执行过，可安全重试）。旧日志没有意图 ⇒ 按 `tool-not-started`，
+不凭空升级。人类面的报告与中断提示按两码分组给建议（`interruptedCallsReport` / `interruptedTurnNotice`）。

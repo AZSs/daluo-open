@@ -47,10 +47,10 @@
   - 落点：`README.md` 新增「源码解读（docs/）」段（站点入口 + 5 章 + `spec/` + 闸承诺）；`docs/index.html` 与 5 个章节页把所有 `spec/*.md` 从纯文本包成 `<a>`（占位示例 `spec/xxx.md` 豁免）；`scripts/check-docs-site.ts` 加第 7 类（`checkSpecLinks`）与第 8 类（`checkReadmeLinked`）+ 自检两条；`check:site` 夹具补拷 `spec/`（让 `../spec/…` 在夹具里可解析）；新增 `spec/docs-site.md` 记站点契约与发布边界。
   - 判据：删任一 spec ⇒ 第 3 类「链接不存在」红；README 去掉 `docs/index.html` ⇒ 第 8 类红；裸 `<code>spec/x.md</code>` ⇒ 第 7 类红。
 
-- [ ] **吸收-P0-1 副作用前落 `tool/intent` 事件，恢复时分两码**（M / **契约变更**：先 spec + 测试）
+- [x] **吸收-P0-1 副作用前落 `tool/intent` 事件，恢复时分两码**（M / **契约变更**）—— 2026-11-19 落地
   - 学：若存副作用工具先写 intent（脱敏参数摘要 + 审批引用 + policy 版本）再调 handler，恢复时 intent 有无即「未执行 / 已部分执行」——`RuoCun src/ruocun/tools/tool_batch.py:226`、`src/ruocun/session/recovery.py:66-70`。
-  - 落点：`packages/core/src/session/event/schema.ts`（新事件）+ `agent/tool-dispatch.ts`（executeCall 前 append）+ `session/recovery.ts`（两码闭合）+ `spec/session-event.md`。
-  - 判据：①有 tool-call 无 intent ⇒ 闭合 `tool-not-started`；②有 intent 无 result ⇒ `tool-outcome-unknown`；③二次闭合幂等；④「append 在工具执行之前」顺序断言。
+  - 落点：`ToolIntentSchema`（定义在 `session/event/schema-assistant.ts`，`schema.ts` 联合登记 + re-export；词汇表冻结 45→46）；`agent/tool-dispatch.ts` 的 `executeCall` 加 `onIntent`，在 pre-execute/权限/文件门之后、`tool.run` 之前写（与工具 annotate **共用同一条串行链**，防 seq 撞号）；`session/fold.ts` 投影 `toolCalls.get(id).intent`；`session/recovery.ts` 分 `tool-outcome-unknown` / `tool-not-started` 两码，报告与中断提示按两码分组；`spec/session-event.md` + `spec/session-lifecycle.md` 同 commit 同步。
+  - 验证：`recovery.test.ts` 13 例（无意图/有意图/混合/幂等/重放同态）+ `tool-loop.test.ts`「意图先于批边界与结果、摘要 = sha256、不落原参数」+ 词汇表冻结 46 例 + core 3687 例全绿；`plan.test.ts` 24 例（同批 goal+todo 并发 annotate 不撞 seq）；cli+server 2026 例全绿。
 
 - [ ] **吸收-P0-2 未知副作用未处置前拒推进**（M / 依赖 P0-1）
   - 学：若存结果未确认让会话 `blocked`，拒提交新上下文 / 拒新工具意图，把「要不要重试」交给人——`RuoCun src/ruocun/session/conversation.py:447-448`。

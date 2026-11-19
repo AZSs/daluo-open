@@ -88,6 +88,12 @@ export interface ToolCallState {
    * 请求侧按「模型声明视觉与否 + 上限」决定附不附上去。
    */
   images?: ToolResultImage[]
+  /**
+   * **执行意图**（`tool/intent`，`P0-1`）：有它 = 这次调用**真的开始执行过**（pre-execute / 权限 / 文件门
+   * 都过了，正在跑或曾跑过）。撕裂 turn 闭合据此分「结果未知」与「未开始」两码
+   * （`session/recovery.ts`）。旧日志没有它 ⇒ undefined（读侧按「未开始」处理，见 recovery）。
+   */
+  intent?: { inputDigest: string; inputChars: number }
 }
 
 /** 团队协作态（spec/agent-team.md）：roster + 消息 + 任务板——全部从 `team/*` 事件重放。 */
@@ -483,6 +489,14 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       state.messages.push({ role: 'assistant', content: event.content })
       scanToolCalls(state, event.content)
       return state
+    case 'tool/intent': {
+      const target = state.toolCalls.get(event.toolCallId)
+      if (target === undefined) {
+        throw new Error(`fold: tool/intent 找不到对应 tool-call '${event.toolCallId}'`)
+      }
+      target.intent = { inputDigest: event.inputDigest, inputChars: event.inputChars }
+      return state
+    }
     case 'tool/result': {
       const target = state.toolCalls.get(event.toolCallId)
       if (!target) {

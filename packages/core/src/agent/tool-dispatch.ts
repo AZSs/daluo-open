@@ -7,6 +7,7 @@
 import type { Step, StepContext } from '../session/scheduler/scheduler.ts'
 import type { EventLog } from '../session/event-log.ts'
 import { stat } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
 import { asPolicyDenied, POLICY_DENY_PREFIX } from './denial.ts'
 import { resolvePermissionAsk, 会话已授予 } from './permission-ask-flow.ts'
@@ -29,10 +30,25 @@ import { runToolWithDeadline } from './tool-deadline.ts'
 import type { ToolResultImage, AskOrigin } from '../session/event/schema.ts'
 import type { ExitSemantics } from './command-semantics.ts'
 import type { FalseGreenEvidence } from './false-green.ts'
+import type { EventBody } from './tools/subagent.ts'
 
 /** 待执行的 call = fold toolCalls 里无 output 的 entry（刚声明未执行；历史已执行的都有 output）。 */
 function pendingCalls(log: EventLog): { toolCallId: string; toolName: string; input: unknown }[] {
   return [...log.state.toolCalls.values()].filter((c) => !('output' in c))
+}
+
+/**
+ * 执行意图里的参数摘要（`P0-1`）：只算 `sha256` 与字符数，**不落原参数**——意图只需回答
+ * 「开始过没有」，原参数已经在 assistant 消息里（日志不再多一份敏感面，spec/session-event.md）。
+ */
+function 意图摘要(input: unknown): { inputDigest: string; inputChars: number } {
+  let text: string
+  try {
+    text = JSON.stringify(input) ?? String(input)
+  } catch {
+    text = String(input)
+  }
+  return { inputDigest: createHash('sha256').update(text, 'utf8').digest('hex'), inputChars: text.length }
 }
 
 /**
@@ -191,6 +207,11 @@ export async function executeCall(
    * 调用点（含判据）盯着，追加一位就是零破坏。
    */
   会话日志?: string,
+  /**
+   * **执行意图回调**（`P0-1`）：pre-execute / 权限确认 / 文件门**全部放行之后**、`tool.run` 之前调一次。
+   * dispatch 用它 append `tool/intent`（串行写由调用方负责）；不传 ⇒ 不记录意图（其它入口保持旧行为）。
+   */
+  onIntent?: (call: { toolCallId: string; toolName: string; input: unknown }) => Promise<void>,
 ): Promise<ToolCallResult> {
   const registered = tools.get(call.toolName)
   const meta = toolMetaOf(registered)
@@ -311,6 +332,10 @@ export async function executeCall(
       if (gate.action === 'dedupe') return finish(gate.output) // 跳过真读（单 path read）
     }
   }
+
+  // 段3 之前：**记录执行意图**（`P0-1`）。位置就是判据——在 pre-execute / ask / 文件门之后、
+  // `tool.run` 之前：被拒的调用不留意图；于是恢复时「有意图无结果」= 执行真的开始过。
+  if (onIntent !== undefined) await onIntent({ toolCallId: call.toolCallId, toolName: call.toolName, input })
 
   // 段3：execute waterfall（innermost = schema 校验 + tool.run；listener 可 around 拦截）
   const exec: ToolExecution = { toolCallId: call.toolCallId, toolName: call.toolName, input, meta }
@@ -447,7 +472,17 @@ interface ToolCallResult {
   unchanged?: true
 }
 
-export function createToolDispatchStep(config: { next?: string; maxConcurrency?: number } = {}): Step {
+export function createToolDispatchStep(config: {
+  next?: string
+  maxConcurrency?: number
+  /**
+   * **主会话的单一事件串行器**（`P0-1`；装配方注入 `makeAnnotator`）。执行意图 `tool/intent` 必须走它——
+   * 工具自身也会经同一个 annotator append 事件（`goal`/`todo`/`subagent`），两条独立 promise 链各自
+   * `log.nextSeq()` 会撞号（实测：同批 `goal` + `todo_write` ⇒ `seq 不单调`）。
+   * 不传 ⇒ 本步自己串行（只给直接构造 step 的测试/宿主用）。
+   */
+  annotate?: (event: EventBody) => Promise<void>
+} = {}): Step {
   // 出口可配：denial-guard 要插在「每批工具结果之后、回到 request 之前」（spec/policy.md 拒绝熔断）
   const next = config.next ?? BUDGET_GUARD_STEP_ID
   // 批内并发上限（spec/parallel-tools.md 演进）：默认 10；非法值在 mapWithConcurrency 里 fail loud
@@ -526,6 +561,30 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
        * 而**两边都报成功**。串行队列（`G2-39`）只保证不互相截断，结果仍是「一方覆盖另一方且两边都成功」；
        * 那种状态模型没法自查，所以这里**直接拒**后出现的那个（并点名是同一批的冲突）。
        */
+      /**
+       * **执行意图的写入口**（`P0-1`，spec/session-event.md）。
+       *
+       * **必须走装配方给的那条串行器**（`config.annotate`，与工具自身的 annotate 同一条链）：工具也会
+       * 在 `run` 里 append 事件（`goal/set`、`todo/update`、`subagent/start`），而 executeCall 的并行
+       * 工具与这里的意图是**同一批并发**——两条各自 `log.nextSeq()` 的链必然撞号（实测症状：
+       * `EventLog: seq 不单调`）。没装配 annotate 才退回本步自己的尾巴（只给直接构造 step 的测试）。
+       */
+      let 意图尾巴: Promise<void> = Promise.resolve()
+      const 记执行意图 = (意图: { toolCallId: string; toolName: string; input: unknown }): Promise<void> => {
+        const 摘要 = 意图摘要(意图.input)
+        const 事件: EventBody = {
+          type: 'tool/intent',
+          toolCallId: 意图.toolCallId,
+          toolName: 意图.toolName,
+          inputDigest: 摘要.inputDigest,
+          inputChars: 摘要.inputChars,
+        }
+        if (config.annotate !== undefined) return config.annotate(事件)
+        意图尾巴 = 意图尾巴.then(async () => {
+          await log.append({ sessionId, seq: log.nextSeq(), ts: new Date().toISOString(), ...事件 } as never)
+        })
+        return 意图尾巴
+      }
       const 本批写过的 = new Set<string>()
       const executions = await mapWithConcurrency(calls, maxConcurrency, (call) => {
         const 目标s = 本批写目标s(call, tools)
@@ -549,7 +608,9 @@ export function createToolDispatchStep(config: { next?: string; maxConcurrency?:
         // 切过目录之后它就过期了 —— 这里传的是「执行基点」，两者不是一回事（`G3-43`）。
         当前工作目录(log.state, ctx.workspace?.cwd),
         // 会话日志文件（`G2-44`）：命令过程帧按它分会话（与 `/live`、`/events` 同一个键）。
-        log.file)
+        log.file,
+        // 执行意图（`P0-1`）：所有闸放行后、tool.run 之前落 `tool/intent`。
+        记执行意图)
       })
 
       // **批边界落日志**（`G8-30`，`spec/parallel-tools.md` 演进）：`mapWithConcurrency` 的分组**只活在内存里**

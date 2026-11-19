@@ -19,8 +19,8 @@ import { closeInterruptedTurn } from '../../src/session/recovery.ts'
  * 硬信号，并给断头调用补一条**如实**的说明。
  *
  * **两层分工**（核对后的结论，如实记）：
- * - **主路早在**：`closeInterruptedTurn`（P0-5）在**每个 run 开始时**把悬空调用补成一条
- *   **真事件**（`tool/result`，内容「结果未知：上一回合在本次工具调用返回前被中断……」）
+ * - **主路早在**：`closeInterruptedTurn`（P0-5，`P0-1` 起分两码）在**每个 run 开始时**把悬空调用补成一条
+ *   **真事件**（`tool/result`：有 `tool/intent` ⇒ 「结果未知……」；没有 ⇒ 「未开始执行……」）
  *   —— 那是**日志层**的闭合，事件日志保持「真正发生了什么」。
  * - **本片补的是兜底 + 自证**：投影层（`to-llm.ts`）万一遇到没闭合过的悬空调用，也补一条**说明性**的
  *   tool 消息（**不写进日志** —— 往真相里写一条没发生过的结果才是造假）；再加一条**每请求都跑**的
@@ -89,7 +89,7 @@ describe('请求协议自证（纯函数）', () => {
 })
 
 describe('两层分工：日志层闭合是主路，投影层兜底保协议合法', () => {
-  it('★ 主路（P0-5）：`closeInterruptedTurn` 把悬空调用补成一条**真事件**（「结果未知」），投影用它', async () => {
+  it('★ 主路（P0-5）：`closeInterruptedTurn` 把悬空调用补成一条**真事件**（无执行意图 ⇒「未开始」），投影用它', async () => {
     const dir = await tempDir()
     const log = await tornLog(dir)
     const 恢复 = await closeInterruptedTurn(log)
@@ -97,11 +97,11 @@ describe('两层分工：日志层闭合是主路，投影层兜底保协议合�
     const 消息 = foldToLlmMessages(log.state)
     const 工具 = 消息.filter((m) => m.role === 'tool')
     expect(工具, '闭合之后有一条真结果').toHaveLength(1)
-    expect(String(工具[0]!.content)).toContain('结果未知')
-    // 闭合是**结构化**的（不是一句自由文本）：`{error, code: 'tool-outcome-unknown'}` —— 有自己的 code，
+    expect(String(工具[0]!.content)).toContain('未开始执行')
+    // 闭合是**结构化**的（不是一句自由文本）：`{error, code: 'tool-not-started'}` —— 有自己的 code，
     // 与「工具真报错」分得开（模型据此知道该重跑而不是去修参数）
-    expect(String(工具[0]!.content), '有自己的 code，不是普通失败').toContain('tool-outcome-unknown')
-    expect(String(工具[0]!.content)).toContain('可能根本没执行')
+    expect(String(工具[0]!.content), '有自己的 code，不是普通失败').toContain('tool-not-started')
+    expect(String(工具[0]!.content)).toContain('可以安全重试')
   })
 
   it('★ 兜底（本片）：没闭合过的悬空调用，投影层也补一条**如实说明**（且不写进日志）', async () => {

@@ -19,21 +19,33 @@
  *   still be running in the background. If any tools/commands were aborted, they may have partially
  *   executed."*）——**中断语义要显式告诉模型**，别让它以为工具干净地失败了。
  *
- * **本仓与 sirius-base 的一处有意不同（如实记）**：它靠 `tool/call` 事件与 assistant 消息里的
- * tool-call 块**两份记录**分辨「没开始」与「开始了但结果未知」；本仓的事件模型里没有独立的
- * `tool/call` 事件（tool-call 只在 assistant 消息里），**分辨不了**这两种情况。
- * ⇒ 本仓只发**一个** code：`tool-outcome-unknown`，并且措辞如实覆盖两种可能（「可能没执行、
- * 也可能已部分执行」）。**不发明一个我们观测不到的区别**。
+ * **演进（2026-11-19，`P0-1`）**：此前本仓的事件模型里没有独立的「工具开始执行」记录
+ * （tool-call 只活在 assistant 消息里）⇒ 分辨不了「没开始」与「开始了但结果未知」，只能发**一个**
+ * code：`tool-outcome-unknown`（措辞如实覆盖两种可能）。现在 `tool-dispatch` 在 `tool.run` **之前**
+ * append `tool/intent`（spec/session-event.md 演进），于是恢复能分两码：
+ * **有意图无结果** ⇒ `tool-outcome-unknown`（可能已部分执行）；**无意图无结果** ⇒ `tool-not-started`
+ * （执行没开始过，可安全重试）。旧日志没有 `tool/intent` ⇒ 一律按「未开始」闭合——如实反映
+ * 「那份日志里我们观测不到执行迹象」，不凭空升级成「结果未知」。
+ *
+ * 与 sirius-base 的对照：它靠 `tool/call` 事件与 assistant 的 tool-call 块两份记录分辨；本仓用
+ * `tool/intent` 达成同一判据（**一个**独立事件，不是两份投影）。
  */
 import type { EventLog } from './event-log.ts'
 import { closeStaleAsks } from './stale-asks.ts'
 
-/** 闭合时写进 tool 结果的 code（可 grep、可用于判据）。 */
+/** 闭合时写进 tool 结果的 code（可 grep、可用于判据）：**有执行意图**、但没有结果。 */
 export const TOOL_OUTCOME_UNKNOWN = 'tool-outcome-unknown'
 
 /** 闭合时写进 tool 结果的文案（**如实覆盖两种可能**，不假装知道）。 */
 export const TOOL_OUTCOME_UNKNOWN_MESSAGE =
   '结果未知：上一回合在本次工具调用返回前被中断（用户中断或进程崩溃）——它可能根本没执行，也可能已部分执行'
+
+/** 闭合时写进 tool 结果的 code：日志里**没有执行意图** ⇒ 执行没开始过（`P0-1`）。 */
+export const TOOL_NOT_STARTED = 'tool-not-started'
+
+/** not-started 的文案：**可以安全重试**（与「结果未知」的保守口径相反，因为这里有观测依据）。 */
+export const TOOL_NOT_STARTED_MESSAGE =
+  '未开始执行：上一回合在本次工具调用开始前被中断（用户中断或进程崩溃）——本次调用没有执行，可以安全重试'
 
 export interface CloseInterruptedTurnResult {
   /** 被闭合的 tool-call id（按日志出现序）。 */
@@ -60,6 +72,12 @@ export interface InterruptedCall {
   toolCallId: string
   toolName: string
   input: unknown
+  /**
+   * 执行**是否开始过**（`tool/intent` 存在与否，`P0-1`）：`true` ⇒ 结果未知（可能已部分执行）；
+   * `false` ⇒ 没开始，可安全重试。`undefined` = 调用方没有意图信息（如 `revert` 从 assistant 消息重建
+   * 的「重新提议」清单）——提示里不贴标签，也不据此给「可安全重试」的承诺。
+   */
+  started?: boolean
 }
 
 /**
@@ -75,7 +93,8 @@ export const INTERRUPTED_CALL_INPUT_MAX_CHARS = 240
  * （`interruptedCallsReport`）与回退侧的「原本要跑」共用这一处实现（各写一份必漂移）。
  */
 export function callDigestLine(call: InterruptedCall): string {
-  return `· ${call.toolCallId} ${call.toolName} ${inputDigest(call.input)}`
+  const 标签 = call.started === true ? '（结果未知）' : call.started === false ? '（未开始）' : ''
+  return `· ${call.toolCallId} ${call.toolName}${标签} ${inputDigest(call.input)}`
 }
 
 /** 参数摘要（确定性；**只给提示文本用**——`calls[].input` 永远原样）。 */
@@ -104,7 +123,14 @@ function inputDigest(input: unknown): string {
 export async function closeInterruptedTurn(log: EventLog): Promise<CloseInterruptedTurnResult> {
   const pending: InterruptedCall[] = []
   for (const call of log.state.toolCalls.values()) {
-    if (!('output' in call)) pending.push({ toolCallId: call.toolCallId, toolName: call.toolName, input: call.input })
+    if (!('output' in call)) {
+      pending.push({
+        toolCallId: call.toolCallId,
+        toolName: call.toolName,
+        input: call.input,
+        started: call.intent !== undefined,
+      })
+    }
   }
   /**
    * **遗留询问同批收尾**（`P1-59`，`stale-asks.ts`）：上一回合问了、发起它的进程随后结束（Ctrl+C /
@@ -127,7 +153,9 @@ export async function closeInterruptedTurn(log: EventLog): Promise<CloseInterrup
       ts: new Date().toISOString(),
       type: 'tool/result',
       toolCallId: p.toolCallId,
-      output: { error: TOOL_OUTCOME_UNKNOWN_MESSAGE, code: TOOL_OUTCOME_UNKNOWN },
+      output: p.started
+        ? { error: TOOL_OUTCOME_UNKNOWN_MESSAGE, code: TOOL_OUTCOME_UNKNOWN }
+        : { error: TOOL_NOT_STARTED_MESSAGE, code: TOOL_NOT_STARTED },
     })
     seq += 1
   }
@@ -158,9 +186,15 @@ export async function closeInterruptedTurn(log: EventLog): Promise<CloseInterrup
  */
 export function interruptedCallsReport(calls: readonly InterruptedCall[]): string {
   const 明细 = calls.map((c) => `  ${callDigestLine(c)}`).join('\n')
+  const 结果未知 = calls.filter((c) => c.started !== false).length
+  const 未开始 = calls.filter((c) => c.started === false).length
+  const 建议: string[] = []
+  if (结果未知 > 0) 建议.push('标「结果未知」的：可能已部分执行 —— 先查实际状态（文件 / 进程），再决定重跑或改参数')
+  if (未开始 > 0) 建议.push('标「未开始」的：执行没开始过，可以安全重试')
+  建议.push('**重跑** = 就在这轮说一声；**修改** = 给出新参数；**忽略** = 什么都不用做')
   return (
-    `  ⚠ 上一回合有 ${calls.length} 个工具调用**没跑完**（结果未知：可能根本没执行，也可能已部分执行）：\n${明细}\n` +
-    `  怎么办（由你定）：**重跑** = 就在这轮说一声；**修改** = 给出新参数；**忽略** = 已按「结果未知」登记，什么都不用做。`
+    `  ⚠ 上一回合有 ${calls.length} 个工具调用**没跑完**（执行迹象已按事件日志登记，见下方标签）：\n${明细}\n` +
+    `  怎么办（由你定）：\n${建议.map((s) => `  · ${s}`).join('\n')}`
   )
 }
 
@@ -169,21 +203,37 @@ export function interruptedCallsReport(calls: readonly InterruptedCall[]): strin
  * 走 `context/injected`（本仓既有的注入通道——与动态上下文块同一条路，故去重/重放语义都现成）。
  */
 export function interruptedTurnNotice(
-  calls: readonly { toolCallId?: string; toolName: string; input?: unknown }[],
+  calls: readonly { toolCallId?: string; toolName: string; input?: unknown; started?: boolean }[],
 ): string {
   const names = [...new Set(calls.map((c) => c.toolName))].join('、')
+  /**
+   * **按执行迹象分节**（`P0-1`）：有 `tool/intent` 的才是「可能已部分执行」；没有的可以明说「没开始」。
+   * `started === undefined`（调用方没给意图信息）按**保守**归入「可能已执行」——不凭空给「安全重试」承诺。
+   */
+  const 可能已执行 = calls.filter((c) => c.started !== false)
+  const 未开始 = calls.filter((c) => c.started === false)
   // 逐条摊出**原调用**（`G3-16`「重新提议」）：只报工具名的话，人得自己去日志里刨参数才谈得上
   // 「重跑 / 修改 / 忽略」。参数用**有界**摘要（`inputDigest`），`calls[].input` 仍是原样。
   const 明细 = calls
-    .map((c) => `· ${c.toolCallId !== undefined ? `${c.toolCallId} ` : ''}${c.toolName}` +
-      (c.input !== undefined ? ` ${inputDigest(c.input)}` : ''))
+    .map((c) => {
+      const 标签 = c.started === true ? '（结果未知）' : c.started === false ? '（未开始）' : ''
+      return `· ${c.toolCallId !== undefined ? `${c.toolCallId} ` : ''}${c.toolName}${标签}` +
+        (c.input !== undefined ? ` ${inputDigest(c.input)}` : '')
+    })
     .join('\n')
+  const 要点: string[] = []
+  if (可能已执行.length > 0) {
+    要点.push('这些调用**可能已部分执行**（写了一半的文件、跑了一半的命令）——**不要**假设它们没生效；')
+    要点.push('后台进程/命令**可能仍在运行**；')
+  }
+  if (未开始.length > 0) {
+    要点.push(`其中 ${未开始.length} 个调用**没有开始执行**（日志里没有执行意图）——可以安全重试；`)
+  }
+  要点.push('要判断当前实际状态请**自己查**（读文件 / 查任务列表），不要凭这段叙述推断。')
   return (
     `[上一回合被中断] 上一回合被打断（用户有意中断，或进程崩溃），其中 ${calls.length} 个工具调用没有结果（${names}）——` +
-    `已按「结果未知」登记。请按下面三条办：\n` +
-    `· 这些调用**可能已部分执行**（写了一半的文件、跑了一半的命令）——**不要**假设它们没生效；\n` +
-    `· 后台进程/命令**可能仍在运行**；\n` +
-    `· 要判断当前实际状态请**自己查**（读文件 / 查任务列表），不要凭这段叙述推断。\n` +
+    `已按事件日志里的执行迹象登记。请按下面几条办：\n` +
+    要点.map((s) => `· ${s}`).join('\n') + '\n' +
     `被中断的调用（重跑 / 改参数重来 / 忽略，都看这里）：\n${明细}`
   )
 }

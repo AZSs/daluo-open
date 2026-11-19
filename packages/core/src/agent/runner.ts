@@ -1060,7 +1060,7 @@ export class AgentRunner {
         createRequestStep({ textNext: DETECT_TEXT_LOOP_STEP_ID }),
         // 出口指向 repeat-guard：**每批工具结果之后**先查「无进展重复」（真跑事故：同工具同参数
         // 永远重复 + 无预算 → 250 次后撞步数护栏抛错；spec/repeat-reminder.md 熔断节）
-        createToolDispatchStep({ next: REPEAT_GUARD_STEP_ID }),
+        createToolDispatchStep({ next: REPEAT_GUARD_STEP_ID, annotate: annotator }),
         detectOverflowStep(),
         // 以下三个「回归 request」的 step 都**显式先过 budget-guard**（与 denial/repeat/plan-guard 同惯例）：
         // 直连 request 会绕过预算闸——超限后文本出口/恢复路径仍会多发 LLM 请求，

@@ -166,8 +166,9 @@ describe('AgentRunner enableSubagent E2E', () => {
       // 2026-09-17 翻面：request 前先记 prompt/system（决策 49）
       // 2026-09-21 翻面：多一条 context/injected（决策 7：动态块落日志；实测顺序在 prompt/system 之后）
       // 2026-10-14 翻面：工具结果之前多一条 `tool/batch`（G8-33 批边界）
+      // 2026-11-19 翻面：工具开始执行前多一条 `tool/intent`（P0-1 执行意图）
       'session/created', 'message/user', 'prompt/system', 'context/injected', 'message/assistant',
-      'subagent/start', 'subagent/report', 'tool/batch', 'tool/result', 'message/assistant',
+      'tool/intent', 'subagent/start', 'subagent/report', 'tool/batch', 'tool/result', 'message/assistant',
     ])
     const start = log.snapshot().find((e) => e.type === 'subagent/start')
     const report = log.snapshot().find((e) => e.type === 'subagent/report')

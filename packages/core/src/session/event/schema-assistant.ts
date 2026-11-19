@@ -157,3 +157,27 @@ export const MessageAssistantSchema = BaseEventSchema.extend({
   })
 })
 
+
+/**
+ * tool/intent（`P0-1`，spec/session-event.md 演进「副作用前落执行意图」）：**工具即将开始执行**的声明。
+ *
+ * 为什么需要它：撕裂 turn 的闭合此前分辨不了「没开始」与「开始了但结果未知」——tool-call 只存在于
+ * assistant 消息里，没有独立记录（`session/recovery.ts` 的头注释原话）。本事件把「开始」变成**事实**：
+ * 恢复时看得到意图 ⇒ 结果未知（保守按「可能已部分执行」）；看不到 ⇒ 未开始（可安全重试）。
+ *
+ * 位置语义（**契约的一部分**）：必须在 pre-execute / 权限确认 / 文件门**之后**、`tool.run` **之前** append
+ * —— 于是被拒的调用不会留下意图，而「有意图、无结果」恰好是「执行已经开始」。
+ *
+ * **不落原参数**：只落 `inputDigest`（sha256）+ 字符数。意图只需回答「开始过没有」；原参数已经在
+ * assistant 消息里，这里再抄一份 = 日志多一个敏感面、也违背「真相只有一份」。
+ */
+export const ToolIntentSchema = BaseEventSchema.extend({
+  type: z.literal('tool/intent'),
+  /** 非空（同 tool/result）：只按它配对 assistant 的 tool-call。 */
+  toolCallId: z.string().min(1, 'toolCallId 不能为空——tool/intent 只按它配对 tool-call'),
+  toolName: z.string().min(1, 'toolName 不能为空'),
+  /** 参数 JSON 的 sha256（hex，64 位）；用摘要而非原文：意图不需要重放参数。 */
+  inputDigest: z.string().regex(/^[0-9a-f]{64}$/, 'inputDigest 必须是 sha256 hex（64 位小写）'),
+  /** 参数 JSON 的字符数（诊断/复盘用；不含任何参数内容）。 */
+  inputChars: z.number().int().nonnegative(),
+})
