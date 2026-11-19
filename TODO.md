@@ -395,6 +395,10 @@
 - [x] **配置边界校验（V4）** — ✅ 已修：`positiveLimit`（构造时 fail loud，测试遍历 `[0,-1,1.5,NaN,MAX_SAFE_INTEGER+1]`）。**理由**：`0` 不是 undefined，`?? 默认值` 兜不住——坏配置会静默生效成「任何操作都撞上限」
 
 ### CLI / 产品
+- [x] **压缩重注的读权限边界**（2026-11-19，GitHub issue #51）—— **已落**：
+  `recentTouchedPaths` 只收成功结果（policy 拒绝/`{error}` 不算）；`buildCompactionAttachments` 按
+  `ctx.workspace.cwd` 可及根再判一次，缺省不重注（fail-closed）。
+  - 判据 / 落法 / 验证的原文 → `TODO-archive/2026-11.md` §「压缩重注的读权限边界」
 - [x] **server 并发审批通道 + web 流式死链路**（2026-11-19，GitHub issue #70 / #69）—— **已落**：
   #70 审批/提问通道按会话 logFile 取（`Map<logFile, AskChannel>`），A 结束不再清掉 B 的通道；
   Guardian 确认改接「唯一活动会话」接缝（并发时 fail-safe 偏拒）；
