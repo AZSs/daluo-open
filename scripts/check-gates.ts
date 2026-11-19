@@ -31,7 +31,8 @@ import { promisify } from 'node:util'
 import { 仓根 as 默认仓根, 闸们, type 闸记载 } from './gate-registry.ts'
 
 /** 注册表下限：低于它就是闸门失效（空集上的「三向一致」是真命题）。 */
-export const MIN_注册表 = 15 // 棘轮：每加一道闸就抬一档；**只在闸退役时下调**（2026-10-21 加 check:structured 14 → 15；
+export const MIN_注册表 = 16 // 棘轮：每加一道闸就抬一档；**只在闸退役时下调**（2026-10-21 加 check:structured 14 → 15；
+// 2026-11-19 加 check:lint 15 → 16：风格退化（var/any/死变量/行尾空白/tab/缺尾换行）此前零判据，见 `scripts/check-lint.ts`；
 // 2026-11-02 P6 退役 check:templates 15 → 14：靶文件 `ui/html.ts` 已删，闸没有受检面，退役理由见 `spec/web-ui.md` 末节；
 // 2026-11-03 退役 check:web-endpoints 14 → 13：受检面 `packages/web/src` 已随前端源码删除，重构落地后
 // 前后端一体重建该闸并抬回 14——理由见 `spec/web-ui.md` 决策「删除 Web 前端」；
