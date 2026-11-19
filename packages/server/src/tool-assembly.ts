@@ -72,7 +72,12 @@ export interface ToolBridgeDeps {
   /** 会话生效档（`effectiveProfile ?? opts.profile ?? 'danger-full'`）——**用时才读**。 */
   readonly profile: () => PolicyProfile
   /** 本 run 的审批通道（Guardian 的 review 态必须有地方问人）。 */
-  readonly runningChannel: () => AskChannel | undefined
+  /**
+   * **唯一活动会话的通道**（issue #70）：本装配**按根缓存**、不认会话，而通道是每会话的。
+   * 只在「恰好一个会话在跑」时给出那个通道；并发会话 ⇒ `undefined`（fail-safe 偏拒，不串台）。
+   * 用它的是 Guardian 的 review 确认这类装配级回调；/chat 的 ask 路径按会话 logFile 从 `channels` 取。
+   */
+  readonly singleActiveChannel: () => AskChannel | undefined
 }
 
 export interface ToolBridge {
@@ -279,7 +284,7 @@ export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
             // 「需人工 review」若没有人工通道，就等于一条 error）。低档（workspace/read-only）下
             // Guardian 照审，拿不准时走页面已有的审批通道问人：允许 → 执行，拒绝/超时 → error（fail-safe 不破）。
             guardianConfirm: (question: string) =>
-              (deps.opts.askUser ?? ((q: string) => deps.runningChannel()?.askUser(q) ?? Promise.resolve(false)))(question),
+              (deps.opts.askUser ?? ((q: string) => deps.singleActiveChannel()?.askUser(q) ?? Promise.resolve(false)))(question),
           }
         : {}),
       ...((deps.opts.afterEditDiag ?? probe) ? { afterEditDiag: deps.opts.afterEditDiag ?? probe } : {}),

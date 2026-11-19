@@ -100,11 +100,6 @@ export interface ChatRoutesDeps {
   readonly grantsFor: (logFile: string) => SessionGrants
   /** 当前连接（`applyActive` 会整条换掉它，按值传等于给模块一个旧连接的快照）。 */
   readonly llm: () => LlmClient
-  /**
-   * 本 run 的审批/提问通道：run 开始后才存在（要挂在它内部建的 EventLog 上），
-   * 所以由载体持有「当前那一个」，模块只按 get/set 访问。
-   */
-  readonly runningChannel: { get(): AskChannel | undefined; set(value: AskChannel | undefined): void }
   /** 会话内权限档（按这个请求的日志 fold 出来，设置面板也读它）。 */
   readonly effectiveProfile: { set(value: PolicyProfile | undefined): void }
   /** 工具装配（懒建一次、进程级复用）：走 core 的 `assembleTools`，与 CLI/MCP 同一个入口。 */
@@ -488,7 +483,9 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             // 审批/提问通道（spec/ask-channel.md 决策 3）：**缺省接管**——问题落成事件（UI 经 /events 可见）
             // + 进程内等待者，`/answer` 应答即放行。`deps.opts.askUser/askQuestion` 显式传入则覆盖（显式优先）。
             // 用「当前通道」间接引用：通道要挂在 run 内部建的 EventLog 上（单写者），而它在 run 开始后才存在。
-            askUser: deps.opts.askUser ?? ((question: string) => deps.runningChannel.get()?.askUser(question) ?? Promise.resolve(false)),
+            // **按本会话 logFile 取通道**（issue #70）：通道是每 run 一个的，不能用「当前那一个」——
+            // 并发会话会互相覆盖，且任一 run 收尾清空会掐断别人的询问。
+            askUser: deps.opts.askUser ?? ((question: string) => deps.channels.get(logFile)?.askUser(question) ?? Promise.resolve(false)),
             // 结构化权限确认（spec/permission-response.md）：**优先于** askUser —— 它带请求方给的选项
             // （允许一次 / 本会话总是允许 / 改后批准 / 拒绝）与「改后批准」；UI 经 `/answer` 回 `optionId`。
             // **但显式注入的 `askUser` 不许被内建通道顶掉**：那条接缝（嵌入方与既有判据在用）一旦被内建的
@@ -501,12 +498,12 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
               : deps.opts.askUser === undefined
                 ? {
                     askPermission: (req: import('@daluo/core/internal').PermissionRequest) =>
-                      deps.runningChannel.get()?.askPermission(req) ?? Promise.resolve({ kind: 'deny' as const }),
+                      deps.channels.get(logFile)?.askPermission(req) ?? Promise.resolve({ kind: 'deny' as const }),
                   }
                 : {}),
             // 授予的**读门**：与本会话通道同一个账本（写门在通道）——「批了就不再问」靠这一行兑现
             sessionGrants: deps.grantsFor(logFile),
-            askQuestion: deps.opts.askQuestion ?? ((question) => deps.runningChannel.get()?.askQuestion(question) ?? Promise.resolve({ answer: '' })),
+            askQuestion: deps.opts.askQuestion ?? ((question) => deps.channels.get(logFile)?.askQuestion(question) ?? Promise.resolve({ answer: '' })),
             // 流式（spec/streaming.md 演进节）：**由入口选择**（`stream: true`），增量经临时通道 /live 出、
             // **不落日志**（用户拍板过的既决：增量是渲染过程态）。
             // **为什么不把缺省改成流式**（我第一版那么做了，被 5 条既有装配判据当场拦下）：缺省一变，
@@ -522,15 +519,16 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
                 }
               : {}),
             onSessionLog: (sessionLog) => {
-              deps.runningChannel.set(createAskChannel(sessionLog, {
+              const 本会话通道 = createAskChannel(sessionLog, {
                 ...(deps.opts.askTimeoutMs !== undefined ? { timeoutMs: deps.opts.askTimeoutMs } : {}),
                 // 与 `sessionGrants`（下面喂给 dispatch 的读门）**同一个实例**：批了就生效
                 grants: deps.grantsFor(logFile),
                 // issue #60：提问没有 per-request 信号 ⇒ 通道级 run signal 兜底（中断后提问一个 tick 内收尾）
                 signal: abort.signal,
-              }))
+              })
+              // 按**本会话 logFile** 入表（issue #70）：并发会话各有一条，`/answer` 与 ask 路径都按它取。
+              deps.channels.set(logFile, 本会话通道)
               deps.runningLogs.set(chatLogFile!, sessionLog)
-              deps.channels.set(chatLogFile!, deps.runningChannel.get()!)
             },
             ...(memory && 自动召回开着(配置env)
               ? { autoRecall: { store: memory.projects, limit: 5, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, autoExtract: autoExtractBoundary({ store: memory.projects, ...(memory.authorization ? { authorization: memory.authorization } : {}) }) }
@@ -574,7 +572,6 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             deps.live.dropped.delete(chatLogFile)
             if (streamed) deps.live.broadcast(chatLogFile, { done: true, ...(dropped > 0 ? { dropped } : {}) })
           }
-          deps.runningChannel.set(undefined)
           // R10：正常/被取消的收尾（取消不特殊，它只是另一个终止原因）
           if (本run !== undefined) deps.runs.finish(本run.id, { status: 本run.abort.signal.aborted ? 'cancelled' : 'done' })
           // 注意：**不在这里 dispose 决策点 ctx**——它是装配级的（插件与其注册表都挂在上面），
