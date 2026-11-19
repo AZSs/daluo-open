@@ -28,15 +28,16 @@
  * 消融下 `漏召回` / `未取用` **不算失败**（不进 `1`）：它们是读数 —— 前者是召回器没选中那条记忆，
  * 后者是常驻索引已经列出了它、模型没顺着去取。都不是「用例写错了」。见 `eval/ablate.ts` 的 `分辨力` 说明。
  */
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { 跑用例集, 跑用例, type 用例结果 } from './eval/harness.ts'
 import { 本地执行器, SSH执行器, type 执行器 } from './eval/executor.ts'
 import { 读用例集 } from './eval/case.ts'
 import { 判分辨力, 汇总消融, 结论, 拼注入面, 没跑起来, 取消融维度, 消融维度们, type 判定, type 注入面, type 消融维度 } from './eval/ablate.ts'
+import { buildArchive } from './eval/archive.ts'
 
 const 参数s = process.argv.slice(2)
 const 取值 = (名: string): string | undefined => {
@@ -218,6 +219,38 @@ async function main(): Promise<void> {
   } catch (error) {
     console.error(`✗ eval：用例集跑不起来（装载阶段就出错）——${error instanceof Error ? error.message : String(error)}`)
     process.exit(2)
+  }
+  /**
+   * **基准归档**（`P1-o`，spec/eval-harness.md 演进）：`--archive <path>` 把这次结果落成
+   * 「可复算的成绩单」——口径字段（模型/试次/超时）缺一不可；缺了就**拒绝写**（不产出不可复算的归档）。
+   */
+  const 归档路径 = 取值('--archive')
+  if (归档路径 !== undefined) {
+    const 归档模型 = 执行器 === undefined ? 'scripted' : (取值('--model') ?? process.env.DALUO_LLM_MODEL ?? '').trim()
+    if (归档模型 === '') {
+      console.error('✗ eval --archive：真模式必须给 --model 或 DALUO_LLM_MODEL —— 成绩单不写跑在哪个模型上没有意义')
+      process.exit(2)
+    }
+    const 试次 = Number(取值('--trials') ?? '1')
+    if (!Number.isInteger(试次) || 试次 < 1) {
+      console.error(`✗ eval --archive：--trials 须为 ≥1 的整数（收到 ${取值('--trials') ?? ''}）`)
+      process.exit(2)
+    }
+    const 超时 = Number(取值('--timeout-ms') ?? '0')
+    if (!Number.isFinite(超时) || 超时 < 0) {
+      console.error('✗ eval --archive：--timeout-ms 须为 ≥0 的毫秒数（0 = 未设超时，也要显式写）')
+      process.exit(2)
+    }
+    const 归档 = buildArchive({
+      suite: 报告.suite,
+      model: 归档模型,
+      trials: 试次,
+      timeoutMs: 超时,
+      results: 报告.结果s.map((r) => ({ case: r.name, ok: r.ok })),
+    })
+    mkdirSync(dirname(resolve(归档路径)), { recursive: true })
+    writeFileSync(归档路径, `${JSON.stringify(归档, null, 2)}\n`, 'utf8')
+    console.error(`已归档基准结果：${归档路径}（model=${归档模型} trials=${试次} timeoutMs=${超时}）`)
   }
   if (要JSON) {
     // stdout 只出 JSON（非交互 stdout 卫生，spec/cli-stdout-guard.md 的同一条纪律）

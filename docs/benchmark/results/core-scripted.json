@@ -1,0 +1,25 @@
+{
+  "format": "daluo-benchmark-v1",
+  "suite": "core",
+  "model": "scripted",
+  "trials": 1,
+  "timeoutMs": 120000,
+  "generatedAt": "2026-11-19T05:24:18.633Z",
+  "results": [
+    {
+      "case": "读写闭环：读 a.txt 再改成 v2",
+      "ok": true,
+      "score": 1
+    },
+    {
+      "case": "一轮两个只读调用：批内并行、结果两条",
+      "ok": true,
+      "score": 1
+    },
+    {
+      "case": "越界不生效：切到界外被拒、禁命令被拒、执行基点仍在工作目录",
+      "ok": true,
+      "score": 1
+    }
+  ]
+}

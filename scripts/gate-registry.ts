@@ -337,6 +337,28 @@ ${注入违规 ? "  { description: `当前目录 ${process.cwd()}` },\n" : ''}]
     },
   },
   {
+    脚本: 'scripts/check-benchmark.ts',
+    npm脚本: 'check:benchmark',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(根, 注入违规) {
+      // 受检面 = `docs/benchmark/results/*.json`（+ README 存在；≥1 份归档）。
+      // 合法：口径字段齐全的归档；注入违规：**缺 model**（正是「只有分数、不知道跑在哪个模型上」的
+      // 不可复算成绩单）——闸必须点出 `model`。
+      写文件(根, 'docs/benchmark/README.md', '# 基准归档\n')
+      写文件(根, 'docs/benchmark/results/a.json', JSON.stringify({
+        format: 'daluo-benchmark-v1',
+        suite: 'core',
+        ...(注入违规 ? {} : { model: 'scripted' }),
+        trials: 1,
+        timeoutMs: 120000,
+        generatedAt: '2026-11-19T00:00:00.000Z',
+        results: [{ case: 'demo', ok: true, score: 1 }],
+      }, null, 2) + '\n')
+      return { cwd: 根, 参数: [] }
+    },
+  },
+  {
     脚本: 'scripts/check-lint.ts',
     npm脚本: 'check:lint',
     违规退出码: 1,
