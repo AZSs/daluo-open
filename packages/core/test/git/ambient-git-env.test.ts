@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -114,5 +114,48 @@ describe('git 面不吃上层 git 传来的定位变量', () => {
     expect(String(甲的头)).toContain('mine.ts')
     const { stdout: 乙的头 } = await exec('git', ['-C', 乙, 'log', '-1', '--pretty=%s'])
     expect(String(乙的头).trim(), '另一个仓库不许被写').toBe('init')
+  })
+})
+
+/**
+ * issue #61：git 子进程会执行仓库自己的 hooks（`.husky/pre-commit` 等）——不可信仓库的 hook
+ * 能直接读到父进程里的 `DALUO_LLM_API_KEY` 这类变量。bash 路径早已脱敏（`env-scrub.ts`），git 路径没有。
+ */
+describe('git 子进程环境脱敏（issue #61）', () => {
+  it('★ 纯函数：敏感变量被摘掉，其余照旧（GIT_* 定位变量仍摘）', () => {
+    const saved = new Map([['MY_SECRET', process.env.MY_SECRET], ['MY_API_KEY', process.env.MY_API_KEY], ['MY_TOKEN', process.env.MY_TOKEN], ['SAFE_VAR', process.env.SAFE_VAR]])
+    try {
+      Object.assign(process.env, { MY_SECRET: '1', MY_API_KEY: 'k', MY_TOKEN: 't', SAFE_VAR: 'ok' })
+      const env = gitSpawnEnv()
+      expect(env.MY_SECRET).toBeUndefined()
+      expect(env.MY_API_KEY).toBeUndefined()
+      expect(env.MY_TOKEN).toBeUndefined()
+      expect(env.SAFE_VAR, '非敏感变量不该被顺手摘').toBe('ok')
+      expect(env.GIT_DIR ?? '').toBe('')
+    } finally {
+      for (const [k, v] of saved) {
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      }
+    }
+  })
+
+  it('★ 真仓库真 hook：pre-commit hook 读不到父进程密钥', async () => {
+    const dir = await repo('secret-probe.txt')
+    const 证据 = join(dir, 'hook-env.txt')
+    const hook = join(dir, '.git', 'hooks', 'pre-commit')
+    await writeFile(hook, `#!/bin/sh
+{ echo "MY_SECRET=\${MY_SECRET:-}"; echo "MY_API_KEY=\${MY_API_KEY:-}"; echo "SAFE_VAR=\${SAFE_VAR:-}"; } > '${证据}'
+`)
+    await chmod(hook, 0o755)
+    const tool = createGitCommitTool({ cwd: dir })
+    const out = await withAmbientEnv({ MY_SECRET: '1', MY_API_KEY: 'k', SAFE_VAR: 'ok' }, () =>
+      tool.run({ cwd: dir, message: 'feat: hook env', paths: ['secret-probe.txt'], sessionWrittenPaths: ['secret-probe.txt'] }) as Promise<{ kind: string; message?: string }>,
+    )
+    expect(out.kind, `提交该成功：${out.message ?? ''}`).toBe('success')
+    const 读到 = await readFile(证据, 'utf8')
+    expect(读到).not.toContain('MY_SECRET=1')
+    expect(读到).not.toContain('MY_API_KEY=k')
+    expect(读到, '非敏感变量照旧传给 hook（别一刀切）').toContain('SAFE_VAR=ok')
   })
 })

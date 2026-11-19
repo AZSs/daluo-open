@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SUBAGENT_STOP, TASK_LIST } from './tools/names.ts'
 import type { SubagentIdentity } from './subagent-identity.ts'
+import type { Tool } from './tool.ts'
 
 /** 子代理持久 session 目录（resume 续写用——进程内持久可寻址，比 mkdtemp 临时目录可续写；进程死即灭由 OS 清理）。 */
 export const SUBAGENTS_DIR = join(tmpdir(), 'daluo-subagents')
@@ -100,6 +101,12 @@ export interface AsyncAgentTask {
    * 同进程内可用。旧任务没有它 ⇒ 比对跳过（零迁移，不把「不知道」当成「不匹配」）。
    */
   identity?: SubagentIdentity
+  /**
+   * **起它时用的工具集**（issue #68）：`subagent_send` 续跑时原样传回 `runSubagent`——
+   * 否则续跑那一轮工具面为空（模型看得到历史、却没有 read/edit/bash）。
+   * 进程内运行态（原则①豁免）：进程死即灭，续跑本来也只在同进程内可用。
+   */
+  tools?: readonly Tool[]
 }
 
 /** 执行器：跑一个子代理，返回结果。signal = 外部取消（stop abort）；logFile = 持久 session 路径（resume 续写）。 */
@@ -152,6 +159,8 @@ export class AsyncAgentRegistry {
     label?: string
     startedAt?: string
     identity?: SubagentIdentity
+    /** 起它时用的工具集（issue #68；交接后 `subagent_send` 续跑要用）。 */
+    tools?: readonly Tool[]
   }): void {
     const 超限 = this.capacityError()
     if (超限) throw 超限
@@ -164,6 +173,7 @@ export class AsyncAgentRegistry {
       startedAt: input.startedAt ?? new Date().toISOString(),
       ...(input.label !== undefined ? { label: input.label } : {}),
       ...(input.identity !== undefined ? { identity: input.identity } : {}),
+      ...(input.tools !== undefined ? { tools: input.tools } : {}),
     }
     this.tasks.set(input.agentId, task)
     this.controllers.set(input.agentId, input.controller)
@@ -197,7 +207,7 @@ export class AsyncAgentRegistry {
   }
 
   /** 启动异步子代理（同步返回 agentId，子代理异步跑）。agentId 可注入（subagent 工具传 subagentId 关联事件溯源）。 */
-  spawn(run: AsyncAgentRun, agentId?: string, label?: string, identity?: SubagentIdentity): { agentId: string } {
+  spawn(run: AsyncAgentRun, agentId?: string, label?: string, identity?: SubagentIdentity, tools?: readonly Tool[]): { agentId: string } {
     // 上限是**不变量**（G5-04）：工具层有更早、更友好的一次预检，但任何调用方都不该绕过它。
     const 超限 = this.capacityError()
     if (超限) throw 超限
@@ -212,6 +222,7 @@ export class AsyncAgentRegistry {
       startedAt: new Date().toISOString(),
       ...(label !== undefined ? { label } : {}),
       ...(identity !== undefined ? { identity } : {}),
+      ...(tools !== undefined ? { tools } : {}),
     }
     this.tasks.set(id, task)
     const controller = new AbortController()

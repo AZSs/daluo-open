@@ -64,8 +64,16 @@ describe('后台任务端点（spec/web-jobs.md）', () => {
         body: JSON.stringify({ taskId }),
       })
       expect((await stop.json()) as { stopped: boolean }).toEqual({ stopped: true })
-      const after = (await (await fetch(`${s.base}/tasks`, { headers: { cookie: s.cookie } })).json()) as { tasks: { status: string }[] }
-      expect(after.tasks[0]!.status).toBe('stopped')
+      // issue #57：stop 只**请求**停止，状态等进程真退出（TERM → 宽限 → KILL）才落 stopped ——
+      // 有界等它落定；同步断言会在负载下偶发看到 running（真进程还没退）。
+      let 状态 = ''
+      for (let i = 0; i < 150; i += 1) {
+        const after = (await (await fetch(`${s.base}/tasks`, { headers: { cookie: s.cookie } })).json()) as { tasks: { status: string }[] }
+        状态 = after.tasks[0]!.status
+        if (状态 !== 'running') break
+        await new Promise((r) => setTimeout(r, 50))
+      }
+      expect(状态).toBe('stopped')
       // 再停一次：stopped:false（不是 500）
       const again = await fetch(`${s.base}/task-stop`, { method: 'POST', headers: { cookie: s.cookie }, body: JSON.stringify({ taskId }) })
       expect((await again.json()) as { stopped: boolean }).toEqual({ stopped: false })
