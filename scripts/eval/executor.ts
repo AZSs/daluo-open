@@ -170,11 +170,28 @@ export function 本地执行器(opts: { 命令?: readonly string[] } = {}): 执�
       const 根 = await mkdtemp(join(tmpdir(), 'daluo-eval-cfg-'))
       const 配置目录 = join(根, 'daluo')
       await mkdir(配置目录, { recursive: true })
+      /**
+       * **完整合成 HOME**（`P1-m`，spec/engineering-skeleton.md 演进）：不只 `XDG_CONFIG_HOME`——
+       * `daluo run` 还会写 HOME 下的其它面（TMP、local/state 等），把 `HOME` 一起挪走才叫「用户配置
+       * 隔离」。凭证：真实 `config.json` **只读复制**进来（评测要能复用用户已配的 provider），
+       * 写回永远发生在合成目录里、跑完删掉。
+       */
+      const 家 = join(根, 'home')
+      const 配置 = join(家, '.config')
+      await mkdir(join(配置, 'daluo'), { recursive: true })
       const 真配置 = join(userConfigDir(), 'config.json')
       // 本机没有配置也照跑：那种情况本来就起不来（真跑会报凭证错误），不该在这里假装成功。
-      if (existsSync(真配置)) await copyFile(真配置, join(配置目录, 'config.json'))
+      if (existsSync(真配置)) await copyFile(真配置, join(配置, 'daluo', 'config.json'))
       return {
-        env: { XDG_CONFIG_HOME: 根 },
+        env: {
+          HOME: 家,
+          USERPROFILE: 家,
+          XDG_CONFIG_HOME: 配置,
+          XDG_DATA_HOME: join(家, '.local', 'share'),
+          XDG_CACHE_HOME: join(家, '.cache'),
+          XDG_STATE_HOME: join(家, '.local', 'state'),
+          TMPDIR: join(根, 'tmp'),
+        },
         清: async () => { await rm(根, { recursive: true, force: true }) },
       }
     },

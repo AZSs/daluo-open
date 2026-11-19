@@ -11,7 +11,8 @@
  * 时才退回带 shell 的 npm。
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 /** 净化环境：宿主 Node 钩子不得替缺失文件顶班（对齐 verify-install 的既有做法）。 */
@@ -48,4 +49,38 @@ export function runNpm(args: readonly string[], cwd: string): string {
     // 但这是「找不到 npm-cli.js」的最后退路，正常安装（含 CI）都走上面那条。
     ...(process.platform === 'win32' ? { shell: true } : {}),
   })
+}
+
+/**
+ * **工程命令环境**（`P1-m`，spec/engineering-skeleton.md 演进）：净化 + **合成 HOME / XDG**。
+ *
+ * 为什么：工程命令（装包验收、真模型评测……）会启动真正的产品，而产品会往**用户的**配置目录写东西
+ * （`daluo run --trust` 追加 `trustedDirs`、全局记忆、设置……）。在开发者机器上跑一次验收就改动
+ * `~/.config/daluo` 是不可接受的副作用——它让「跑测试」与「用产品」互相污染，也会把凭证/信任目录
+ * 带进本不该有的地方。若存的做法：每条工程命令都在合成 HOME 里跑（`tools/run.py`）。
+ *
+ * 口径：
+ * - `HOME` / `USERPROFILE`（Windows）与 `XDG_CONFIG_HOME` / `XDG_DATA_HOME` / `XDG_CACHE_HOME` /
+ *   `XDG_STATE_HOME` / `TMPDIR`·`TEMP`·`TMP` 全部指向**新建的临时根**；
+ * - 在 `cleanEnv()` 之上叠加（Node 钩子仍净化）；
+ * - **不**去动 `process.env`：返回一份新对象，调用方显式传给子进程（同进程的其它逻辑不受影响）。
+ *
+ * 边界：它只描述**环境**，不判断「哪些命令该用它」——调用方（`verify-install`、评测本地执行器的
+ * `隔离用户配置`）自己决定；`npm install` 这类**构建**命令仍走 `cleanEnv()`（要复用用户 npm 缓存）。
+ */
+export function engineeringEnv(opts: { home?: string } = {}): NodeJS.ProcessEnv {
+  const 家 = opts.home ?? mkdtempSync(join(tmpdir(), 'daluo-eng-home-'))
+  const env = cleanEnv()
+  env.HOME = 家
+  env.USERPROFILE = 家
+  env.XDG_CONFIG_HOME = join(家, '.config')
+  env.XDG_DATA_HOME = join(家, '.local', 'share')
+  env.XDG_CACHE_HOME = join(家, '.cache')
+  env.XDG_STATE_HOME = join(家, '.local', 'state')
+  const tmp = join(家, 'tmp')
+  mkdirSync(tmp, { recursive: true })
+  env.TMPDIR = tmp
+  env.TEMP = tmp
+  env.TMP = tmp
+  return env
 }
