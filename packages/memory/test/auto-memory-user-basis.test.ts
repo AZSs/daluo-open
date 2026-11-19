@@ -102,6 +102,9 @@ describe('端到端：无依据的候选进不了 store，也留得下理由', (
       key: '安装依赖走-pnpm',
       content: '装依赖一律用 pnpm，不要用 npm',
       memoryType: 'project', confidence: 0.8, action: 'admit', transferableTo: ['同类 Node 项目'],
+      // `P0-7`：结构字段（quote 逐字来自用户原话）
+      condition: '安装依赖时',
+      evidence: [{ id: 'u1', quote: '以后装依赖都走 pnpm' }],
     }]))
     const decision = new Context()
     try {

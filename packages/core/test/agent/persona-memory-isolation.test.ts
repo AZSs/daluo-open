@@ -118,7 +118,11 @@ describe('runner 集成：自动提取与自动召回都按人格口径', () => 
     const store = await MemoryLog.restore(join(dir, 'memory.jsonl'))
     const { llm } = 假llm((n) => n === 0
       ? '主循环回复'
-      : JSON.stringify([{ key: '人格记忆', content: '人格专属：回答要简洁', memoryType: 'user', confidence: 0.8, action: 'admit', transferableTo: ['同一人格的后续会话'] }]))
+      : JSON.stringify([{
+          key: '人格记忆', content: '人格专属：回答要简洁', memoryType: 'user', confidence: 0.8,
+          action: 'admit', transferableTo: ['同一人格的后续会话'],
+          condition: '同一人格的后续会话里', evidence: [{ id: 'u1', quote: '记住这条：回答要简洁' }],
+        }]))
     const decision = new Context()
 
     await new AgentRunner().run({
@@ -138,11 +142,15 @@ describe('runner 集成：自动提取与自动召回都按人格口径', () => 
     const store = await MemoryLog.restore(join(dir, 'memory.jsonl'))
     const { llm } = 假llm((n) => n === 0
       ? '主循环回复'
-      : JSON.stringify([{ key: '公共记忆', content: '公共：构建用 npm run build', memoryType: 'project', confidence: 0.8, action: 'admit', transferableTo: ['同类项目'] }]))
+      : JSON.stringify([{
+          key: '公共记忆', content: '公共：构建用 npm run build', memoryType: 'project', confidence: 0.8,
+          action: 'admit', transferableTo: ['同类项目'],
+          condition: '同类项目的构建步骤里', evidence: [{ id: 'u1', quote: '构建用 npm run build' }],
+        }]))
     const decision = new Context()
 
     await new AgentRunner().run({
-      prompt: '记住构建命令', sessionId: 's1', logFile: join(dir, 's.jsonl'), llm, decision,
+      prompt: '记住构建命令：构建用 npm run build', sessionId: 's1', logFile: join(dir, 's.jsonl'), llm, decision,
       autoExtract: autoExtractBoundary({ store }),
     })
 

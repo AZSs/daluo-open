@@ -19,6 +19,11 @@ afterEach(async () => {
   dirs.length = 0
 })
 
+/** `P0-7` 缺省结构：候选必须带 condition + 逐字证据引用（证据包第一项是第一条用户消息 `u1`）。 */
+function 带据<T extends Record<string, unknown>>(项: T, quote: string): T & { condition: string; evidence: { id: string; quote: string }[] } {
+  return { ...项, condition: '同类任务时', evidence: [{ id: 'u1', quote }] }
+}
+
 function mockLlm(content: string): LlmClient {
   const fetchMock = vi.fn(async () =>
     new Response(JSON.stringify({
@@ -30,16 +35,12 @@ function mockLlm(content: string): LlmClient {
 
 describe('extractMemories（单次 LLM 提取四类）', () => {
   it('LLM 返回 JSON 数组 → 解析为记忆列表', async () => {
-    const llm = mockLlm(JSON.stringify([
-      { key: 'test-cmd', content: 'npm test', memoryType: 'project', confidence: 0.9, action: 'admit' },
-      { key: 'user-bg', content: '用户是数据科学家', memoryType: 'user', confidence: 0.8, action: 'admit' },
-    ]))
+    const 首条 = 带据({ key: 'test-cmd', content: 'npm test', memoryType: 'project', confidence: 0.9, action: 'admit' }, 'npm test')
+    const 次条 = 带据({ key: 'user-bg', content: '用户是数据科学家', memoryType: 'user', confidence: 0.8, action: 'admit' }, '用户是数据科学家')
+    const llm = mockLlm(JSON.stringify([首条, 次条]))
     // messages 里要放进候选的**用户依据**（2026-11-12 起的「用户依据」闸：与用户发言零词汇重合的候选会被摘掉）
     const out = await extractMemories({ llm, messages: [{ role: 'user', content: '测试用 npm test，用户是数据科学家' }], existingFacts: [] })
-    expect(out.memories).toEqual([
-      { key: 'test-cmd', content: 'npm test', memoryType: 'project', confidence: 0.9, action: 'admit' },
-      { key: 'user-bg', content: '用户是数据科学家', memoryType: 'user', confidence: 0.8, action: 'admit' },
-    ])
+    expect(out.memories).toEqual([首条, 次条])
   })
 
   /**
@@ -69,9 +70,10 @@ describe('extractMemories（单次 LLM 提取四类）', () => {
   })
 
   it('markdown 代码块包裹 → 仍解析；缺 key/content/非法 memoryType → 过滤', async () => {
-    const llm = mockLlm('```json\n[{"key":"ok","content":"合法","memoryType":"feedback","confidence":0.5},{"content":"缺 key"},{"key":"bad-type","content":"x","memoryType":"nope"}]\n```')
-    const out = await extractMemories({ llm, messages: [{ role: 'user', content: '这条合法' }], existingFacts: [] })
-    expect(out.memories).toEqual([{ key: 'ok', content: '合法', memoryType: 'feedback', confidence: 0.5, action: 'admit' }])
+    const 合法 = 带据({ key: 'ok', content: '合法', memoryType: 'feedback', confidence: 0.5, action: 'admit' }, '提交前跑 check')
+    const llm = mockLlm('```json\n[' + JSON.stringify(合法) + ',{"content":"缺 key"},{"key":"bad-type","content":"x","memoryType":"nope"}]\n```')
+    const out = await extractMemories({ llm, messages: [{ role: 'user', content: '这条合法：提交前跑 check' }], existingFacts: [] })
+    expect(out.memories).toEqual([合法])
     expect(out.形状, '有 1 条能用就是 parsed，坏项不影响形态').toBe('parsed')
   })
 
@@ -135,7 +137,7 @@ describe('run + autoExtract 集成（提取写入 store，静默不阻断）', (
       const content = callCount === 0
         ? '主循环回复'
         // **必须带 transferableTo**（G4-01 结构性硬闸）：答不出「可迁移到哪」的候选会被降级为 reject
-        : JSON.stringify([{ key: 'auto-key', content: '自动提取的记忆', memoryType: 'project', confidence: 0.7, action: 'admit', transferableTo: ['同类项目的测试命令'] }])
+        : JSON.stringify([带据({ key: 'auto-key', content: '自动提取的记忆', memoryType: 'project', confidence: 0.7, action: 'admit', transferableTo: ['同类项目的测试命令'] }, '自动提取的记忆要留下来')])
       callCount += 1
       return new Response(JSON.stringify({
         choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }],
@@ -144,7 +146,7 @@ describe('run + autoExtract 集成（提取写入 store，静默不阻断）', (
     const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
 
     const runner = new AgentRunner()
-    await runner.run({ prompt: '记住自动提取', sessionId: 's1', logFile, llm, decision, autoExtract: autoExtractBoundary({ store }) })
+    await runner.run({ prompt: '记住这个：自动提取的记忆要留下来', sessionId: 's1', logFile, llm, decision, autoExtract: autoExtractBoundary({ store }) })
 
     expect(store.state.facts.get('auto-key')?.content).toBe('自动提取的记忆')
     expect(callCount).toBe(2) // 主循环 1 + 提取 1
@@ -166,8 +168,8 @@ describe('run + autoExtract 集成（提取写入 store，静默不阻断）', (
       const content = callCount === 0
         ? '主循环回复'
         : JSON.stringify([
-            { key: 'good', content: '约定：提交前跑 npm run check', memoryType: 'project', confidence: 0.8, action: 'admit', transferableTo: ['本仓所有改动'] },
-            { key: 'event-ish', content: '这次改了 src/a.ts', memoryType: 'project', confidence: 0.9, action: 'admit' },
+            带据({ key: 'good', content: '约定：提交前跑 npm run check', memoryType: 'project', confidence: 0.8, action: 'admit', transferableTo: ['本仓所有改动'] }, '约定提交前跑 npm run check'),
+            带据({ key: 'event-ish', content: '这次改了 src/a.ts', memoryType: 'project', confidence: 0.9, action: 'admit' }, '这次改了 src/a.ts'),
             { key: 'noisy', content: '闲聊', memoryType: 'user', confidence: 0.3, action: 'reject', reason: '与项目无关' },
           ])
       callCount += 1
@@ -184,7 +186,50 @@ describe('run + autoExtract 集成（提取写入 store，静默不阻断）', (
     const keys = [...store.state.facts.keys()]
     expect(keys).toEqual(['good'])
     expect(store.state.facts.get('good')?.origin, '来源仍指向会话（G4-19）').toMatchObject({ kind: 'session', sessionId: 's1' })
+    // `P0-7`：适用条件与证据引用**随记忆入库**（审计要能回答「凭什么记」），restore 后同态
+    expect(store.state.facts.get('good')?.condition).toBe('同类任务时')
+    expect(store.state.facts.get('good')?.evidence).toEqual([{ id: 'u1', quote: '约定提交前跑 npm run check' }])
+    const restored = await MemoryLog.restore(join(dir, 'memory.jsonl'))
+    expect(restored.state.facts.get('good')?.evidence, '事件是真相：重放同态').toEqual([{ id: 'u1', quote: '约定提交前跑 npm run check' }])
     await decision.fiber.dispose()
+  })
+
+  // —— `P0-7`：证据结构 + 引用校验（写前机器核对，伪造 quote 进不了库）——
+  it('★ 伪造 quote（不是证据原文的连续子串）⇒ 候选被摘掉，理由可回灌', async () => {
+    const llm = mockLlm(JSON.stringify([带据(
+      { key: 'fake', content: '以后装依赖都走 pnpm', memoryType: 'project', confidence: 0.9, action: 'admit', transferableTo: ['同类 Node 项目'] },
+      '这条原文里根本没有的句子',
+    )]))
+    // 先过「用户依据」闸（否则测的会是另一道闸）：用户确实说过这句，但引用的 quote 是伪造的
+    const out = await extractMemories({ llm, messages: [{ role: 'user', content: '以后装依赖都走 pnpm，记一下' }], existingFacts: [] })
+    expect(out.memories, '引用对不上证据的候选不许进库').toEqual([])
+    expect(out.dropped?.[0]?.reason, '理由要说清是哪一类引用问题').toContain('证据引用不通过：引用不是证据原文')
+  })
+
+  it('★ 缺「适用条件」⇒ 摘掉并留痕（说不清何时成立的不是知识）', async () => {
+    const llm = mockLlm(JSON.stringify([{
+      key: 'no-cond', content: '以后装依赖都走 pnpm', memoryType: 'project', confidence: 0.9,
+      action: 'admit', transferableTo: ['同类 Node 项目'], evidence: [{ id: 'u1', quote: '以后装依赖都走 pnpm' }],
+    }]))
+    const out = await extractMemories({ llm, messages: [{ role: 'user', content: '以后装依赖都走 pnpm' }], existingFacts: [] })
+    expect(out.memories).toEqual([])
+    expect(out.dropped?.[0]?.reason).toContain('缺「适用条件」')
+  })
+
+  it('★ 用户类候选只引工具输出 ⇒ 拒（不能只靠工具输出替用户说话）', async () => {
+    const llm = mockLlm(JSON.stringify([{
+      key: 'user-claim', content: '用户喜欢用 pnpm 装依赖', memoryType: 'user', confidence: 0.9,
+      action: 'admit', transferableTo: ['同一用户的其它项目'],
+      condition: '用户的项目里', evidence: [{ id: 't1', quote: 'pnpm install 成功' }],
+    }]))
+    const out = await extractMemories({
+      llm,
+      messages: [{ role: 'user', content: '用户喜欢用 pnpm 装依赖' }],
+      existingFacts: [],
+      toolResults: [{ toolCallId: 'c1', toolName: 'bash', text: 'pnpm install 成功' }],
+    })
+    expect(out.memories).toEqual([])
+    expect(out.dropped?.[0]?.reason).toContain('用户原话')
   })
 
   /**
@@ -207,8 +252,8 @@ describe('run + autoExtract 集成（提取写入 store，静默不阻断）', (
       const content = callCount === 0
         ? '主循环回复'
         : JSON.stringify([
-            { key: 'good', content: '约定：提交前跑 check', memoryType: 'project', confidence: 0.8, action: 'admit', transferableTo: ['本仓所有改动'] },
-            { key: 'event-ish', content: '这次改了 src/a.ts', memoryType: 'project', confidence: 0.9, action: 'admit' },
+            带据({ key: 'good', content: '约定：提交前跑 check', memoryType: 'project', confidence: 0.8, action: 'admit', transferableTo: ['本仓所有改动'] }, '约定提交前跑 check'),
+            带据({ key: 'event-ish', content: '这次改了 src/a.ts', memoryType: 'project', confidence: 0.9, action: 'admit' }, '这次改了 src/a.ts'),
             { key: 'noisy', content: '闲聊', memoryType: 'user', confidence: 0.3, action: 'reject', reason: '与项目无关' },
           ])
       callCount += 1
@@ -475,10 +520,10 @@ describe('自动提取不得撤销用户亲口记的条目（G4-52 第二形态�
     const store = await MemoryLog.restore(join(dir, 'memory.jsonl'))
     await store.remember({ key: 'api.version', content: '这个项目的 API 一律用 v2', origin: USER_ORIGIN, validFrom: Date.now() - 60_000 })
     const log = await 造日志(dir)
-    const llm = mockLlm(JSON.stringify([{
+    const llm = mockLlm(JSON.stringify([带据({
       key: 'api.version.v1', content: '看起来这个项目用的是 v1', memoryType: 'project', confidence: 0.9,
       action: 'supersede', supersedesKey: 'api.version', transferableTo: ['同类项目的接口约定'],
-    }]))
+    }, '一律用 v2，记住了')]))
     await autoExtractBoundary({ store }).run({ log, llm, sessionId: 's1' })
 
     const 原话 = store.state.facts.get('api.version')!
@@ -496,10 +541,10 @@ describe('自动提取不得撤销用户亲口记的条目（G4-52 第二形态�
       origin: { kind: 'session', sessionId: 's0', seq: 1 }, validFrom: Date.now() - 60_000,
     })
     const log = await 造日志(dir)
-    const llm = mockLlm(JSON.stringify([{
+    const llm = mockLlm(JSON.stringify([带据({
       key: 'api.version.v2', content: '现在看起来是 v2', memoryType: 'project', confidence: 0.9,
       action: 'supersede', supersedesKey: 'api.version', transferableTo: ['同类项目的接口约定'],
-    }]))
+    }, '一律用 v2，记住了')]))
     await autoExtractBoundary({ store }).run({ log, llm, sessionId: 's1' })
 
     expect(store.state.facts.get('api.version')?.invalidatedAt, '机器记忆之间该能正常更新').toBeDefined()

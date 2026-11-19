@@ -11,6 +11,7 @@ import type { SessionMessage } from '@daluo/core/internal'
 import type { EventLog } from '@daluo/core/internal'
 import type { MemoryFact, MemoryType } from './memory.ts'
 import { MEMORY_TYPES } from './memory.ts'
+import { buildEvidencePack, renderEvidencePack, verifyEvidence, type EvidenceItem, type EvidenceRef, type ToolEvidenceInput } from './evidence.ts'
 
 export interface ExtractedMemory {
   key: string
@@ -22,6 +23,12 @@ export interface ExtractedMemory {
   transferableTo?: readonly string[]
   supersedesKey?: string
   reason?: string
+  /**
+   * **适用条件**（`P0-7`）：这条经验在什么条件下成立/该被想起。结构性必填（`essence-gate` 会拒空）。
+   */
+  condition?: string
+  /** **证据引用**（`P0-7`）：`{id, quote}`，quote 必须逐字来自本场证据包（`evidence.ts` 机器校验）。 */
+  evidence?: readonly EvidenceRef[]
 }
 
 /**
@@ -103,18 +110,44 @@ function factsToManifest(facts: readonly MemoryFact[]): string {
   return facts.map((f) => `- ${f.key} [${f.memoryType}]: ${f.content}`).join('\n')
 }
 
-/** 提取 prompt（对齐 claudecode：opener + 四类 + WHAT_NOT_TO_SAVE + 结构化输出）。 */
-function buildExtractPrompt(messages: readonly SessionMessage[], existingFacts: readonly MemoryFact[]): string {
+/**
+ * 提取 prompt（对齐 claudecode：opener + 四类 + WHAT_NOT_TO_SAVE + 结构化输出）。
+ *
+ * `P0-7` 起证据是**编号的**（`[u1]`/`[t1]`）：模型必须按 id + 逐字 quote 引用，写前由
+ * `verifyEvidence` 机械核对（quote 必须是该条证据文本的连续子串）。助手的话仍只作上下文
+ * ——它是自我强化回路的入口，不是依据。
+ */
+function buildExtractPrompt(
+  messages: readonly SessionMessage[],
+  existingFacts: readonly MemoryFact[],
+  evidence: readonly EvidenceItem[],
+): string {
+  const 助手 = messages
+    .filter((m) => m.role === 'assistant')
+    .map((m) => (m.content as { type: string; text?: string }[]).filter((p) => p.type === 'text').map((p) => p.text ?? '').join(''))
+    .filter((t) => t.trim() !== '')
+    .map((t) => `assistant（只作上下文，不是记忆依据）: ${t}`)
+    .join('\n')
   return [
     '你是记忆提取器。分析下面最近的会话内容，提取值得长期保留的记忆（最多 4 条），输出 JSON 数组。',
     '',
-    '## 会话内容',
+    '## 证据（可引用的**全部**依据；引用必须逐字来自对应条目）',
     '```',
-    messagesToText(messages),
+    renderEvidencePack(evidence),
     '```',
     '',
-    '**只有 `user:` 行是用户说过的话**；`assistant:` 行是助手自己的陈述/总结，只能当上下文，',
-    '不能当记忆的依据——只由助手的话支撑的候选请 action=reject（否则等于把助手的推测写成长期记忆）。',
+    '**只有 `[uN]` 用户条目是用户说过的话**；`[tN]` 是工具输出（可作技术结论的依据）；',
+    '助手自己的陈述/总结只能当上下文，**不能当记忆的依据**——只由助手的话支撑的候选请 action=reject。',
+    '',
+    '## 助手发言（上下文）',
+    '```',
+    助手 === '' ? '（无）' : 助手,
+    '```',
+    '',
+    '## 证据引用规则（写前机器校验，引不对会被拒）',
+    '- 每条 admit/supersede 必须给 `condition`（适用条件，非空）与 `evidence`（1–3 条 `{id, quote}`）。',
+    '- `quote` 必须是该 id 证据文本的**连续子串**，8–240 字；不要改写、不要拼接两处。',
+    '- user / feedback 类必须引到至少一条 `[uN]`（不能只靠工具输出替用户说话）。',
     '',
     '## 现有记忆（检查后更新而非重复新增）',
     '```',
@@ -131,7 +164,9 @@ function buildExtractPrompt(messages: readonly SessionMessage[], existingFacts: 
     '代码模式、架构、文件结构、git 历史、调试配方、已在 CLAUDE.md 的约定、临时任务细节。',
     '',
     '只输出 JSON 数组（无 markdown 代码块），每项：',
-    '{"key":"语义键","content":"正文","memoryType":"user|feedback|project|reference","confidence":0-1,',
+    '{"key":"语义键","content":"正文（做法/结论）","memoryType":"user|feedback|project|reference","confidence":0-1,',
+    ' "condition":"适用条件（什么情况下这条成立/该被想起）",',
+    ' "evidence":[{"id":"u1","quote":"逐字抄自该证据的关键句"}],',
     ' "action":"admit|reject|supersede","transferableTo":["这条知识还能用在哪些别的任务/文件"],',
     ' "supersedesKey":"（仅 supersede）被取代的既有 key","reason":"（仅 reject/supersede）一句话理由"}。',
     '**action=admit 必须给出非空 transferableTo**：答不出「可迁移到哪」的（事件性描述、这次改了什么、',
@@ -185,6 +220,9 @@ const MEMORY_ITEM = z.object({
   transferableTo: z.array(z.string()).catch([]).optional(),
   supersedesKey: z.string().optional(),
   reason: z.string().optional(),
+  // `P0-7`：结构与引用字段（可选进 schema ⇒ 缺了走结构闸的**可读拒绝**，而不是在解析层静默丢掉）
+  condition: z.string().trim().min(1).optional(),
+  evidence: z.array(z.object({ id: z.string().trim().min(1), quote: z.string() })).optional(),
 })
 
 /**
@@ -208,6 +246,8 @@ function parseExtracted(text: string): { memories: ExtractedMemory[]; 形状: Ex
       ...(项.data.transferableTo !== undefined ? { transferableTo: 项.data.transferableTo } : {}),
       ...(项.data.supersedesKey !== undefined ? { supersedesKey: 项.data.supersedesKey } : {}),
       ...(项.data.reason !== undefined ? { reason: 项.data.reason } : {}),
+      ...(项.data.condition !== undefined ? { condition: 项.data.condition } : {}),
+      ...(项.data.evidence !== undefined ? { evidence: 项.data.evidence } : {}),
     })
   }
   // **空数组要分两种**（见 `ExtractShape`）：`[]` 是模型给的结论，`[{坏项}…]` 是输出废了。
@@ -232,9 +272,15 @@ export async function extractMemories(input: {
   llm: LlmClient
   messages: readonly SessionMessage[]
   existingFacts: readonly MemoryFact[]
+  /** 工具输出证据（`P0-7`）：边界从 fold 态取最近几条；直接调用方可不给（则只有用户原话证据）。 */
+  toolResults?: readonly ToolEvidenceInput[]
   signal?: AbortSignal
 }): Promise<ExtractOutcome> {
-  const prompt = buildExtractPrompt(input.messages, input.existingFacts)
+  const evidence = buildEvidencePack({
+    messages: input.messages,
+    ...(input.toolResults !== undefined ? { toolResults: input.toolResults } : {}),
+  })
+  const prompt = buildExtractPrompt(input.messages, input.existingFacts, evidence)
   // 调用级要结构化（`spec/llm-transport.md` 演进「response_format 开关」）：这次产物本来就只要那个
   // JSON 数组。发不发由配置的 `responseFormatMode` 定（`off` 压过这里）；prompt 里写着「输出 JSON 数组」
   // ⇒ 上游「必须含 json 字样」的前置天然满足。
@@ -249,8 +295,29 @@ export async function extractMemories(input: {
   const dropped: { key: string; reason: string }[] = []
   const 有依据: ExtractedMemory[] = []
   for (const m of 解析.memories) {
-    if (无用户依据(m.content, 用户说过)) dropped.push({ key: m.key, reason: '用户没说过（只由助手自己的话支撑，记下来会变成自我复述）' })
-    else 有依据.push(m)
+    // `reject` 候选不必过证据校验（它本来就不入库），理由已由 LLM 给
+    if (m.action === 'reject') {
+      有依据.push(m)
+      continue
+    }
+    if (无用户依据(m.content, 用户说过)) {
+      dropped.push({ key: m.key, reason: '用户没说过（只由助手自己的话支撑，记下来会变成自我复述）' })
+      continue
+    }
+    /**
+     * **引用校验**（`P0-7`）：`quote` 必须是证据原文的连续子串——这是「凭什么记」的机器判据。
+     * 不合格的候选**就地摘掉并留痕**（`dropped` 并进 `memory/extract.rejected`），不静默入库。
+     */
+    if (m.condition === undefined || m.condition.trim() === '') {
+      dropped.push({ key: m.key, reason: '证据引用不通过：缺「适用条件」（condition）——说不清何时成立的不是知识' })
+      continue
+    }
+    const 引用问题 = verifyEvidence(m.evidence, evidence, m.memoryType)
+    if (引用问题 !== undefined) {
+      dropped.push({ key: m.key, reason: `证据引用不通过：${引用问题}` })
+      continue
+    }
+    有依据.push(m)
   }
   return {
     memories: 有依据,
