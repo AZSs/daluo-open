@@ -76,7 +76,7 @@ describe('端到端：无依据的候选进不了 store，也留得下理由', (
     let log: EventLog | undefined
     try {
       await new AgentRunner().run({
-        prompt: '这个功能做完了吗？', sessionId: 's1', logFile: join(dir, 's.jsonl'), llm, decision,
+        prompt: '记住我上次问的问题：这个功能做完了吗？', sessionId: 's1', logFile: join(dir, 's.jsonl'), llm, decision,
         onSessionLog: (l) => { log = l },
         autoExtract: autoExtractBoundary({ store }),
       })
@@ -109,7 +109,7 @@ describe('端到端：无依据的候选进不了 store，也留得下理由', (
     const decision = new Context()
     try {
       await new AgentRunner().run({
-        prompt: '以后装依赖都走 pnpm，记住', sessionId: 's1', logFile: join(dir, 's.jsonl'), llm, decision,
+        prompt: '记住：以后装依赖都走 pnpm', sessionId: 's1', logFile: join(dir, 's.jsonl'), llm, decision,
         autoExtract: autoExtractBoundary({ store }),
       })
     } finally {

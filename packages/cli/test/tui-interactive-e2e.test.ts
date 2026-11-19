@@ -2129,7 +2129,9 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
 
       // ★ 硬判据：再真跑一轮，看**发给模型的上下文**里有没有上一轮 `!` 的输入与输出。
       // （屏上有、模型看不到，正是这一刀最容易搞错的地方——所以判据直接盯请求体，不盯屏。）
-      await tui.发命令('干活')
+      // `P1-f` 起自动记忆提取**先判有没有学习证据**（没有就不发提取调用）⇒ 这里用「记住：」给一条
+      // 纠错/偏好线索，让本场景仍覆盖「派生的记忆提取请求不许混进对话上下文」这条过滤判据。
+      await tui.发命令('记住：干活')
       await tui.waitFor((s) => s.includes('干完了。'), 25_000, '一轮回复')
       const 对话 = await 对话请求()
       expect(对话.length, '这一轮才该有对话请求').toBeGreaterThan(0)
@@ -2144,7 +2146,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       // 判据前先证「这条过滤是**有效**的」：本场景里记忆提取（异步尾巴）确实发过，
       // 而 `对话请求()` 里不许有它 —— 否则下面那条 `toBe` 会看运气的脸色
       // （2026-10-23 全量时就是这么飘的：尾巴落在快照前还是后，决定它红不红）。
-      expect(await 请求数(), '本场景至少有三发：guardian 审查 + 一轮对话 + 记忆提取').toBeGreaterThanOrEqual(3)
+      expect(await 请求数(), '本场景至少有三发：guardian 审查 + 一轮对话 + 记忆提取（有学习证据才发）').toBeGreaterThanOrEqual(3)
       expect(await 对话请求(), '派生请求（记忆提取）不许混进「对话上下文」这条判据').not.toContain('你是记忆提取器')
       expect(await 对话请求(), '空命令同样不进对话（对话请求一动不动）').toBe(一轮之后)
     } finally {

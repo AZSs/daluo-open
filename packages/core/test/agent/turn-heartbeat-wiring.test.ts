@@ -66,7 +66,7 @@ describe('★ turn 心跳接线（P0-03 第四件）', () => {
 
     const runner = new AgentRunner()
     const result = await runner.run({
-      prompt: '问一句',
+      prompt: '记住：问一句',
       sessionId: 's1',
       logFile,
       llm,
@@ -99,7 +99,7 @@ describe('★ turn 心跳接线（P0-03 第四件）', () => {
 
     const runner = new AgentRunner()
     const p = runner.run({
-      prompt: '问一句',
+      prompt: '记住：问一句',
       sessionId: 's1',
       logFile,
       llm,

@@ -274,6 +274,13 @@ export const MemoryExtractSchema = BaseEventSchema.extend({
   failedClosed: z.boolean().optional(),
   emptyResult: z.literal(true).optional(), // true = 模型**合法地**答了 `[]`（prompt 明写允许）——结论，不是故障；只为 true 时写
   error: z.string().optional(),
+  /**
+   * **成本闸的裁决**（`P1-f`，spec/a4-memory.md 演进「沉淀成本」）：这次**没有**做提取分析
+   * （零 LLM 调用）——`no-evidence`（本轮没有纠错/验证/工具失败等学习证据）或 `analysis-limit`
+   * （本进程已达沉淀次数上限）。可选 ⇒ 旧日志零迁移；带它时不会再写 `failedClosed`/`emptyResult`
+   * （那两种都表示「发了调用」，而这次根本没发）。
+   */
+  gate: z.object({ reason: z.enum(['no-evidence', 'analysis-limit']), detail: z.string() }).optional(),
   /** 提取那次 LLM 调用的**旁路账**（`P1-39` 步一）：缺省 = provider 未回（「没拿到」≠「用了 0」）。 */
   ...SideCallAccounting,
 })

@@ -324,3 +324,13 @@ failed 会让「这批失败了 N 条」读起来像「N 条真跑失败了」�
 - 可选 ⇒ 旧日志零迁移（没有它照旧可读，续跑比对跳过）；digest 固定 64 位（schema 校验长度，防「摘要写了个
   半截但看起来像摘要」）。
 - 它是**发起方的事实**（审计/回放面），不进 fold 投影；子会话自己的日志里没有它。
+
+## 演进：`memory/extract` 增可选 `gate`（2026-11-19，若存对比吸收 `P1-f`）
+
+沉淀前的成本闸（`spec/a4-memory.md` 演进「沉淀成本」）会产生一种**新的提取结果**：这次
+**根本没发 LLM 调用**（`no-evidence` / `analysis-limit`）。既有三种空结果（`emptyResult` /
+`failedClosed` / `error`）都表示「发了调用」，不能拿来复用（那会让「没发」被读成「发了但没用」）。
+
+所以 `memory/extract` 增可选字段 `gate: { reason: 'no-evidence' | 'analysis-limit', detail: string }`：
+- 带它时 `admitted`/`rejected` 均为空、无调用账（`usage`/`model` 不写）；
+- 可选 ⇒ 旧日志零迁移，老读侧跳过即可（本就是 `ignorable: true` 的纯诊断事件）。

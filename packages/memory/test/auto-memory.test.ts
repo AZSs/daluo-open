@@ -295,7 +295,7 @@ describe('run + autoExtract 集成（提取写入 store，静默不阻断）', (
     }) as unknown as typeof fetch
     const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
 
-    const result = await new AgentRunner().run({ prompt: '随便说', sessionId: 's1', logFile, llm, decision, autoExtract: autoExtractBoundary({ store }) })
+    const result = await new AgentRunner().run({ prompt: '记住：随便说', sessionId: 's1', logFile, llm, decision, autoExtract: autoExtractBoundary({ store }) })
 
     expect(store.state.facts.size).toBe(0)
     expect(store.snapshot()).toHaveLength(0)
@@ -327,7 +327,7 @@ describe('run + autoExtract 集成（提取写入 store，静默不阻断）', (
     }) as unknown as typeof fetch
     const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
 
-    await new AgentRunner().run({ prompt: '闲聊两句', sessionId: 's1', logFile, llm, decision, autoExtract: autoExtractBoundary({ store }) })
+    await new AgentRunner().run({ prompt: '记住：闲聊两句', sessionId: 's1', logFile, llm, decision, autoExtract: autoExtractBoundary({ store }) })
 
     const ev = (await EventLog.restore(logFile)).snapshot().find((e) => e.type === 'memory/extract')
     expect(ev, '要有留痕').toBeDefined()
@@ -362,7 +362,7 @@ describe('run + autoExtract 集成（提取写入 store，静默不阻断）', (
     const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
 
     const runner = new AgentRunner()
-    const runP = runner.run({ prompt: '随便', sessionId: 's1', logFile, llm, decision, autoExtract: autoExtractBoundary({ store }), signal: controller.signal })
+    const runP = runner.run({ prompt: '记住：随便', sessionId: 's1', logFile, llm, decision, autoExtract: autoExtractBoundary({ store }), signal: controller.signal })
     // 等主请求真的发出去，再中断
     for (let i = 0; i < 200 && calls === 0; i += 1) await new Promise((r) => setTimeout(r, 5))
     controller.abort('user-interrupt')
@@ -403,7 +403,7 @@ describe('run + autoExtract 集成（提取写入 store，静默不阻断）', (
     const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
 
     const runner = new AgentRunner()
-    const runP = runner.run({ prompt: '随便', sessionId: 's1', logFile, llm, decision, autoExtract: autoExtractBoundary({ store }), signal: controller.signal })
+    const runP = runner.run({ prompt: '记住：随便', sessionId: 's1', logFile, llm, decision, autoExtract: autoExtractBoundary({ store }), signal: controller.signal })
     await started // 提取真的在飞了
     controller.abort('user-interrupt')
     const t0 = Date.now()
@@ -430,7 +430,7 @@ describe('run + autoExtract 集成（提取写入 store，静默不阻断）', (
 
     const runner = new AgentRunner()
     // 用非法 JSON 模拟提取失败（LLM 返回非 JSON）——run 仍正常返回
-    const result = await runner.run({ prompt: 'x', sessionId: 's1', logFile, llm, decision, autoExtract: autoExtractBoundary({ store }) })
+    const result = await runner.run({ prompt: '记住：x', sessionId: 's1', logFile, llm, decision, autoExtract: autoExtractBoundary({ store }) })
     expect(result.reply).toBe('ok')
     expect(store.state.facts.size).toBe(0) // 提取失败无写入
     await decision.fiber.dispose()
@@ -466,7 +466,7 @@ describe('提取那次 LLM 调用的账落进日志（P1-39 步一）', () => {
     const logFile = join(dir, 's.jsonl')
     const decision = new Context()
     const { llm } = 带账的llm({ 带usage: true })
-    await new AgentRunner().run({ prompt: '聊点东西', sessionId: 's1', logFile, llm, decision, autoExtract: autoExtractBoundary({ store }) })
+    await new AgentRunner().run({ prompt: '记住：聊点东西', sessionId: 's1', logFile, llm, decision, autoExtract: autoExtractBoundary({ store }) })
     const log = await EventLog.restore(logFile)
     const 提取 = log.snapshot().filter((e) => e.type === 'memory/extract') as { usage?: { promptTokens: number; completionTokens: number; cachedTokens?: number }; model?: string }[]
     expect(提取, '提取确实发生了一次').toHaveLength(1)
@@ -484,7 +484,7 @@ describe('提取那次 LLM 调用的账落进日志（P1-39 步一）', () => {
     const logFile = join(dir, 's.jsonl')
     const decision = new Context()
     const { llm } = 带账的llm({ 带usage: false })
-    await new AgentRunner().run({ prompt: '聊点东西', sessionId: 's1', logFile, llm, decision, autoExtract: autoExtractBoundary({ store }) })
+    await new AgentRunner().run({ prompt: '记住：聊点东西', sessionId: 's1', logFile, llm, decision, autoExtract: autoExtractBoundary({ store }) })
     const log = await EventLog.restore(logFile)
     const 提取 = log.snapshot().filter((e) => e.type === 'memory/extract') as { usage?: unknown }[]
     expect(提取).toHaveLength(1)
