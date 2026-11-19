@@ -148,6 +148,22 @@ async function main(): Promise<void> {
     if (forbidden.length > 0) {
       throw new Error(`tarball 含不该发布的文件：\n  ${forbidden.slice(0, 5).join('\n  ')}`)
     }
+    /**
+     * **BUILD-STAMP 消费**（issue #71）：tarball 里的 `dist` 必须是**当前 HEAD** 构建出来的——
+     * 旧 commit 的 dist 被打包上去，功能看着正常却停在旧形态（本仓已三次踩到，见 build.ts 的注释）。
+     * 取不到 git（从导出目录发布）时跳过并出声，不假装验过。
+     */
+    try {
+      const stamp = tarIn(['-xOzf', tarball, 'package/dist/BUILD-STAMP']).trim()
+      const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
+      if (stamp !== head) {
+        throw new Error(`tarball 的 BUILD-STAMP（${stamp}）≠ 当前 HEAD（${head}）—— dist 是旧提交建的；先 npm run build 再打包`)
+      }
+      console.log(`  构建戳：与当前 HEAD 一致（${head.slice(0, 8)}）`)
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('BUILD-STAMP')) throw error
+      console.log('  · 取不到当前 HEAD（非 git 工作区？）—— 跳过构建戳核对（不假装验过）')
+    }
     const srcCount = files.filter((f) => f.endsWith('.ts') && !f.endsWith('.d.ts')).length
     if (srcCount > 0) throw new Error(`tarball 含 ${srcCount} 个 .ts 源文件（分发物应为 .js）`)
     // 许可证正文：npm 只自动带包根目录的 LICENSE（`files` 白名单不影响它），但**前提是那个文件真存在**。

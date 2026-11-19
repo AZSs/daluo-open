@@ -395,6 +395,11 @@
 - [x] **配置边界校验（V4）** — ✅ 已修：`positiveLimit`（构造时 fail loud，测试遍历 `[0,-1,1.5,NaN,MAX_SAFE_INTEGER+1]`）。**理由**：`0` 不是 undefined，`?? 默认值` 兜不住——坏配置会静默生效成「任何操作都撞上限」
 
 ### CLI / 产品
+- [x] **工程收尾：构建原子化 / CI / 文档漂移**（2026-11-19，GitHub issue #71 / #55 / #66）—— **已落**：
+  #71 构建原子化（dist.tmp 换名、manifest 成功后才原子写、包发现扫目录、BUILD-STAMP 进 verify-install）；
+  #55 `.github/workflows/check.yml`（npm ci → build → check）+ 同形守卫；
+  #66 三处自我声明更正（blind-spot「已发布」/ README「校验归档口径」/ assertTimeoutLadder 接进心跳装配）。
+  - 判据 / 落法 / 验证的原文 → `TODO-archive/2026-11.md` §「工程收尾：构建原子化 / CI / 文档漂移」
 - [x] **四类加固**（2026-11-19，GitHub issue #63 / #62 / #65 / #64）—— **已落**：
   #63 env 脱敏补 PAT/CREDENTIAL/AUTH 与「值里带 user:pass@ 的 URL」；#62 证据凭证探针扫 `.daluo/sessions`；
   #65 async registry `clearFinished()`（`/tasks/clear` 一起清）；#64 `daluo serve` 启动收一次孤儿。

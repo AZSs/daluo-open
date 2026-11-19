@@ -72,6 +72,7 @@ import type { Context } from '@daluo/cordis'
 import type { Tool } from './tool.ts'
 import { SUBAGENT_CHILD_PROMPT } from './system-prompt.ts'
 import { createTurnHeartbeat, type TurnHeartbeatConfig } from './turn-heartbeat.ts'
+import { assertTimeoutLadder, DEFAULT_GRACE_MS } from './timeout-ladder.ts'
 import { RepeatCallTracker, describeRepeatStop, type RepeatStop } from './repeat-reminder.ts'
 import { countRepoFiles, shouldAutoPlan } from './auto-plan.ts'
 import { formatGitStatus, readGitFacts } from '../git/facts.ts'
@@ -416,6 +417,8 @@ export interface RunInput {
   turnHeartbeat?: {
     silentMs?: number
     hardStallMs?: number
+    /** 阶梯校验的 grace（缺省 `DEFAULT_GRACE_MS`=30s）；判据用小阈值注入，生产别传。 */
+    graceMs?: number
     onSilent?: (info: { silentMs: number }) => void
     onHardStall?: (info: { hardStallMs: number }) => void
   }
@@ -1169,17 +1172,21 @@ export class AgentRunner {
       : input.signal === undefined
         ? 边界控制器.signal
         : AbortSignal.any([input.signal, 边界控制器.signal])
+    /** 心跳配置：silent 是内层、hardStall 是最外层（issue #66：装配期用 `assertTimeoutLadder` 校验次序）。 */
+    const 心跳配置: TurnHeartbeatConfig = {
+      silentMs: input.turnHeartbeat?.silentMs ?? 15_000,
+      hardStallMs: input.turnHeartbeat?.hardStallMs ?? 240_000,
+    }
+    if (边界控制器 !== undefined) {
+      assertTimeoutLadder([{
+        name: 'turn-heartbeat',
+        layers: [{ name: 'silent', ms: 心跳配置.silentMs }, { name: 'hardStall', ms: 心跳配置.hardStallMs }],
+      }], input.turnHeartbeat?.graceMs ?? DEFAULT_GRACE_MS)
+    }
     const 心跳 = 边界控制器 === undefined
       ? undefined
       : createTurnHeartbeat({
-        ...(input.turnHeartbeat?.silentMs !== undefined || input.turnHeartbeat?.hardStallMs !== undefined
-          ? {
-            config: {
-              silentMs: input.turnHeartbeat?.silentMs ?? 15_000,
-              hardStallMs: input.turnHeartbeat?.hardStallMs ?? 240_000,
-            } as TurnHeartbeatConfig,
-          }
-          : {}),
+        config: 心跳配置,
         onSilent: (info) => input.turnHeartbeat?.onSilent?.(info),
         onHardStall: (info) => {
           input.turnHeartbeat?.onHardStall?.(info)

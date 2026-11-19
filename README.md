@@ -158,7 +158,7 @@ README 里**带单位的数字声明**（体积、条数、章节数、百分比
 
 - 源码解读 **5 章**（复算：`ls docs/chapters/*.html | wc -l`）
 - 回放式事件类型 **48 种**（口径：`packages/core/test/session/event/vocabulary-freeze.test.ts:111`）
-- 内置评测基线 **3 条用例**（复算：`npm run check:benchmark`；口径文件：`docs/benchmark/results/core-scripted.json`）
+- 内置评测基线 **3 条用例**（校验归档口径：`npm run check:benchmark`；**不重跑、不复算分数**；口径文件：`docs/benchmark/results/core-scripted.json`）
 - `check` 链 **18 道**静态闸（复算：`npm run check:gates`）
 
 ## 能力
