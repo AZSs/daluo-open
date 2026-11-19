@@ -16,6 +16,7 @@ import {
 // 错误类定义在 `error-classify.ts`（分类词汇表与表同址），这里只 re-export 保持既有导入面不变。
 export { LlmResponseFormatError } from './error-classify.ts'
 // re-export 不把名字带进本作用域（与 `user-config.ts` 顶部同一坑）——`fetchOnce` 要直接调它们。
+import { 读响应体 } from './body-timeout.ts'
 import { generationBodyKeys, mergeGeneration, messagesMentionJson, resolveResponseFormat } from './generation.ts'
 import {
   createToolCallAcc, finishToolCalls, pushToolCallDeltas, type ToolCallAcc, type ToolCallDelta,
@@ -417,7 +418,7 @@ export class LlmClient {
     options: { model?: string; tools?: readonly LlmToolDef[]; signal?: AbortSignal } & LlmGenerationParams,
   ): Promise<LlmResponse> {
     const response = await this.fetchWithRetry(messages, { ...options, stream: false })
-    const raw = (await response.json()) as RawChatCompletion
+    const raw = await 读响应体<RawChatCompletion>(response, this.timeoutMs)
     const message = raw.choices?.[0]?.message
     // choices 缺失/空 = 上游异常（非正常完成），fail loud——不静默返回空成功（否则上层误当完成）。
     if (!message) {

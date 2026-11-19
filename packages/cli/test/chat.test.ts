@@ -538,6 +538,10 @@ describe('退出时收掉后台任务（issue #48）', () => {
       writeDebug: () => {},
     })
 
+    // issue #57：shutdown 只**请求**停止，状态等进程退出（宽限后 KILL）才落定——等它，不要求同步改字。
+    for (let i = 0; i < 300 && backgroundRegistry().get(taskId)!.status === 'running'; i += 1) {
+      await new Promise((r) => setTimeout(r, 10))
+    }
     expect(backgroundRegistry().get(taskId)!.status, '退出后不该还有 running').not.toBe('running')
     await decision.fiber.dispose()
   })
