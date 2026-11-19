@@ -1,5 +1,6 @@
 {
   "name": "@daluo/plugin-external-subagent",
+  "private": true,
   "version": "0.1.0",
   "description": "把外部 agent 产品（Codex / Claude Code）当作一次性子智能体派发：纯工具形态的 cordis 插件，用产品自己的原生认证与设置",
   "license": "MIT",

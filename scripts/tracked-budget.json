@@ -1,0 +1,17 @@
+{
+  "redline": {
+    "totalBytes": 78643200,
+    "原因": "issue #72：tracked 总量 69.71MB（2026-11-19 实测）⇒ 上限 75MB；`.scratch` 47.24MB 是主因。只降不升（向上放要显式改这里并留 note）。"
+  },
+  "scopes": {
+    ".scratch/": 54525952,
+    "spec/": 5242880,
+    "TODO-archive/": 3145728
+  },
+  "notes": [
+    {
+      "date": "2026-11-19",
+      "reason": "初始建账：实测 total 69.71MB / .scratch 47.24MB / spec 4.40MB / TODO-archive 2.09MB；上限各留 ~5MB（scratch）/ ~1MB（spec、TODO-archive）余量。收紧要 `--tighten`。"
+    }
+  ]
+}

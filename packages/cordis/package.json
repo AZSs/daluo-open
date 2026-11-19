@@ -1,5 +1,6 @@
 {
   "name": "@daluo/cordis",
+  "private": true,
   "description": "Meta-Framework for Modern JavaScript Applications (fork of @deepseek-ai/cordis@4.0.2)",
   "version": "0.1.0",
   "type": "module",

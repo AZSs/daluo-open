@@ -1,5 +1,6 @@
 {
   "name": "@daluo/server",
+  "private": true,
   "version": "0.1.0",
   "description": "大罗 server — 最小 HTTP 壳（外部可调 agent 会话，product-v1 换壳生长点）",
   "type": "module",
