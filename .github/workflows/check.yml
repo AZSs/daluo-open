@@ -1,0 +1,26 @@
+# 仓库级 CI（issue #55）：把本地 `npm run check` 原样搬上来。
+#
+# **为什么必须有**：本仓全部门禁（typecheck + 静态闸 + 全量 vitest）此前只在 `.husky/pre-commit` 触发，
+# 而 `git commit --no-verify` 一次就能绕过——服务端没有强制执行，「闸不靠自觉」这句在最后一道上是空的。
+#
+# **为什么先 build**：`check` 里有真起 serve 的判据会读 `packages/web/dist`（静态页）——干净 clone 没有它，
+# 不先构建会得到一条与改动无关的 500 假红（本机验证过）。
+name: check
+on:
+  push:
+    branches: [master]
+  pull_request:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      # web 产物是 serve 判据的依赖（同上注释）；build 同时产出 CLI bundle（release 链路也要它）
+      - run: npm run build
+      - run: npm run check

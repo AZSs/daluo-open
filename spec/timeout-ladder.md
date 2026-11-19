@@ -75,3 +75,11 @@
   （剥注释扫字面量一类），本片不做；触发条件 = 这三个常量真被改过而某处没跟着改。
 
 **验证**：`npm run check` 退出码 **0**，全量 **3259 passed / 7 skipped**（本笔 +10：本文件 8 条 + 阈值推导侧 1 条 + 接线 1 条）。
+
+## 接线更正：装配期校验接在 turn 心跳（issue #66，2026-11-19）
+
+`assertTimeoutLadder` 此前**生产零调用**（只活在测试里），与本文「供装配期用」的声明不符。
+现在 `AgentRunner` 装配 turn 心跳时校验 `[silent（内层）, hardStall（最外层）]` 这条真实嵌套链：
+配置把 hardStall 写到离 silent 不足 grace（默认 30s）时，**装配期 fail loud**，不等线上超时才暴露。
+判据：`runner.test.ts` 心跳一组（违规配置 ⇒ run rejects「超时开枪次序违规」；合规配置照常跑）。
+grace 缺省 30s；`RunInput.turnHeartbeat.graceMs` 是**判据用小阈值的注入缝**（生产别传）。

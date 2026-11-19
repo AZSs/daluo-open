@@ -79,7 +79,7 @@ describe('★ turn 心跳接线（P0-03 第四件）', () => {
           forget: async () => ({ ok: true }),
         } as never,
       }),
-      turnHeartbeat: { silentMs: 20, hardStallMs: 60, onSilent: (i) => silent.push(i.silentMs), onHardStall: (i) => hard.push(i.hardStallMs) },
+      turnHeartbeat: { silentMs: 20, hardStallMs: 60, graceMs: 10, onSilent: (i) => silent.push(i.silentMs), onHardStall: (i) => hard.push(i.hardStallMs) },
     })
     await decision.fiber.dispose()
 
