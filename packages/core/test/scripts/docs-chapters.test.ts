@@ -18,7 +18,7 @@ afterAll(() => {
   for (const d of 清理) rmSync(d, { recursive: true, force: true })
 })
 
-const 合格 = `<html><body><section class="takeaways" id="takeaways">
+const 合格 = `<html><body><section class="repro"><code>git cat-file -t 82cdc53</code><code>ls</code><code>npm run check:site</code></section><section class="takeaways" id="takeaways">
   <h2>带走要点与自测</h2>
   <ul><li>a</li><li>b</li><li>c</li></ul>
   <details class="quiz"><summary>q1</summary><p>a1</p></details>

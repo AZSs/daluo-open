@@ -58,6 +58,7 @@ export function checkChapterTeachingPage(page: ChapterPage): Problem[] {
       detail: `折叠自测题只有 ${题们.length} 道（下限 ${MIN_QUIZ_ITEMS}）——一章三问是「读完能自查」的最低线`,
     })
   }
+  出.push(...checkReproCommands(page.html))
   for (const [i, m] of 题们.entries()) {
     const 内 = m[2] ?? ''
     if (!/<summary\b/i.test(内)) {
@@ -80,6 +81,7 @@ export function 自测章节检查(): string[] {
   const 问题s: string[] = []
   const 样 = (块: string): string => `<html><body>${块}</body></html>`
   const 合格 = 样(`
+  <section class="repro"><code>git cat-file -t 82cdc53</code><code>ls</code><code>npm run check:site</code></section>
   <section class="takeaways" id="takeaways">
     <h2>带走要点与自测</h2>
     <ul><li>a</li><li>b</li><li>c</li></ul>
@@ -93,6 +95,12 @@ export function 自测章节检查(): string[] {
   if (!checkChapterTeachingPage({ file: 'docs/chapters/x.html', html: 少题 }).some((p) => p.kind === '自测题不足')) 问题s.push('自测题不足没被报出来')
   const 无答案 = 合格.replace('<summary>q1</summary><p>a1</p>', '<summary>q1</summary>')
   if (!checkChapterTeachingPage({ file: 'docs/chapters/x.html', html: 无答案 }).some((p) => p.kind === '自测题缺参考答案')) 问题s.push('自测题缺参考答案没被报出来')
+  const 无命令 = 合格.replace(/<section class="repro">[\s\S]*?<\/section>/, '')
+  if (!checkReproCommands(无命令).some((p) => p.kind === '章节缺可复现命令')) 问题s.push('缺可复现命令没被报出来')
+  const 少命令 = '<section class="repro"><code>git log --oneline -1</code><code>npm run check:site</code></section>'
+  if (!checkReproCommands(少命令).some((p) => p.kind === '可复现命令不足')) 问题s.push('可复现命令不足没被报出来')
+  const 危险 = '<section class="repro"><code>git log</code><code>ls</code><code>rm -rf /</code></section>'
+  if (!checkReproCommands(危险).some((p) => p.kind === '可复现命令不安全')) 问题s.push('危险命令没被报出来')
   return 问题s
 }
 
@@ -122,4 +130,53 @@ export function checkStaleBaselineDisclaimer(html: string, opts: { baselineVerif
     kind: '页脚基准自述过期',
     detail: '声明基准 commit 已被本地核对（仓库有 .git，站点闸对着它查过引用/摘录），但页面仍写「没有 .git / 无法核对」——改成核对结论（这是过期自述）',
   }]
+}
+
+/** 每章最少「可复现命令」条数（`P2`：用命令替代复制源码快照）。 */
+export const MIN_REPRO_COMMANDS = 3
+/** 允许出现在可复现命令里的程序（只读、本仓已具备；不引网络/安装/写操作）。 */
+export const 允许命令程序: readonly string[] = ['git', 'grep', 'ls', 'wc', 'node', 'npm', 'cat', 'sed', 'head', 'tail', 'find']
+/** 危险片段：写/删/装/联网/shell 注入——命中即红（课程页不该教这些）。 */
+export const 禁止命令片段: readonly RegExp[] = [
+  /\brm\b/, /\bmv\b/, /\bsudo\b/, /npm\s+(i|install|ci)\b/, /\bcurl\b/, /\bwget\b/,
+  />/, /\$\(/, /\|\s*(sh|bash|zsh)\b/, /chmod\s+[0-7]*7/,
+]
+
+function 去标签(html: string): string {
+  return html.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&').trim()
+}
+
+/** 抽出「可复现命令」段里的命令（`<section class="repro">` 内的 `<code>` 文本，按出现顺序）。 */
+export function 可复现命令(html: string): string[] {
+  const 段 = /<section[^>]*class="[^"]*\brepro\b[^"]*"[^>]*>([\s\S]*?)<\/section>/.exec(html)
+  if (段 === null) return []
+  return [...段[1]!.matchAll(/<code>([\s\S]*?)<\/code>/g)].map((m) => 去标签(m[1]!)).filter((c) => c !== '')
+}
+
+/**
+ * **可复现命令检查**（`P2`，spec/docs-site.md 演进「每章可复现命令替代源码快照」）：
+ * 每章必须有 1 个 `<section class="repro">`，里面 **≥ `MIN_REPRO_COMMANDS`(3) 条** `<code>` 命令；
+ * 每条命令必须以**只读程序**开头、且不含写/删/装/联网/shell 注入片段（课程页不该教危险操作）。
+ */
+export function checkReproCommands(html: string): Problem[] {
+  const 出: Problem[] = []
+  const 段存在 = /<section[^>]*class="[^"]*\brepro\b[^"]*"[^>]*>[\s\S]*?<\/section>/.test(html)
+  if (!段存在) {
+    出.push({ file: '(页面)', kind: '章节缺可复现命令', detail: '没有 <section class="repro">——读者无法在本仓现场复算结论（复制源码快照会成为第二真相源）' })
+    return 出
+  }
+  const 命令s = 可复现命令(html)
+  if (命令s.length < MIN_REPRO_COMMANDS) {
+    出.push({ file: '(页面)', kind: '可复现命令不足', detail: `可复现命令只有 ${命令s.length} 条（下限 ${MIN_REPRO_COMMANDS}）` })
+  }
+  for (const 命令 of 命令s) {
+    const 首 = 命令.split(/\s+/)[0] ?? ''
+    if (!允许命令程序.includes(首)) {
+      出.push({ file: '(页面)', kind: '可复现命令不合法', detail: `「${命令.slice(0, 60)}」不是允许的只读程序（可复现命令只允许安全程序）` })
+    }
+    if (禁止命令片段.some((re) => re.test(命令))) {
+      出.push({ file: '(页面)', kind: '可复现命令不安全', detail: `「${命令.slice(0, 60)}」含写/删/装/联网片段——课程页不该教危险操作` })
+    }
+  }
+  return 出
 }

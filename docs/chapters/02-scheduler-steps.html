@@ -34,6 +34,7 @@
     <li><a href="#edges">§6 边界条件与平台差异</a></li>
     <li><a href="#decisions">§7 关键设计决策</a></li>
     <li><a href="#takeaways">带走要点与自测</a></li>
+    <li><a href="#repro">可复现命令</a></li>
     <li><a href="#chapters">§8 章节导航</a></li>
   </ol>
 </aside>
@@ -1257,6 +1258,16 @@ const MAX_STEPS = 5000</code></pre>
       <summary>Step 的 `reason` 有什么用？</summary>
       <p>它是可观测性的一部分：宿主与日志能回答「为什么这轮停在这里」（如 `budget-turns`、`context-overflow`），这比只返回一个「结束」状态可诊断得多（见 `spec/scheduler.md`）。</p>
     </details>
+  </section>
+
+  <section class="repro" id="repro">
+    <h2>可复现命令（自己跑一遍）</h2>
+    <p class="muted">本章的结论都能在**本仓**现场复算；复制快照会变成第二真相源，所以这里只给命令。</p>
+    <ol class="repro-list">
+      <li><code>git cat-file -t 3efdfa5</code> —— 验证页脚基准 commit 在本仓历史里存在</li>
+      <li><code>ls packages/core/src/session/scheduler/steps/*.ts | wc -l</code> —— 数 steps 目录里的步骤文件（分支形态以代码为准）</li>
+      <li><code>npm run check:site</code> —— 重跑站点闸：本章引用对着基准 commit 校验</li>
+    </ol>
   </section>
 
   <h2 id="chapters">§8 章节导航</h2>

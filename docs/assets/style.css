@@ -719,3 +719,25 @@ details.quiz p {
   margin: 10px 0 2px;
   color: var(--ink);
 }
+
+/* ── 可复现命令（P2：不复制源码快照，给能现场复算的命令） ── */
+
+.repro {
+  margin: 32px 0;
+  padding: 18px 22px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.repro h2 {
+  margin-top: 0;
+}
+
+.repro-list li {
+  margin: 8px 0;
+}
+
+.repro-list code {
+  user-select: all;
+}

@@ -103,3 +103,29 @@ spec 名必须可点 / README 必须链站点）。**看 `scripts/check-docs-sit
 **测试**：`test/scripts/docs-baseline.test.ts` 3 例——纯函数三态（已核对+旧自述 ⇒ 过期；已核对+核对结论
 ⇒ 通过；无 git 不判）；**5 章页脚声明的 commit 用 `git cat-file -e` 独立复核真存在**；夹具把旧自述写回
 第 2 章 ⇒ `check:site` exit 1 并报「页脚基准自述过期」（红证明）。
+
+## 演进：每章「可复现命令」替代源码快照（`P2`，2026-11-19）
+
+**缺口（研究结论）**：若存把 60 个源码文件**复制**进课程目录当"锚点"（`docs/learning/source/course/`）——
+好处是引用不会因仓库演进而失效，代价是**第二真相源**：快照与真实代码没有一致性保证，读者看到的可能是
+过期/走样的版本。本仓的红线是不造第二真相源；但课程页此前的"现场证据"只有摘录+行号（对基准 commit 校验，
+见上一节），**没有一条命令让读者自己在当前仓里复算**。
+
+**做法**（不复制快照，改给命令）：
+- 5 章各加 `<section class="repro" id="repro">`「可复现命令（自己跑一遍）」，每章 **≥ `MIN_REPRO_COMMANDS`(3) 条**
+  `<code>` 命令 + 一句说明该命令验证什么；TOC 加入口；样式进 `docs/assets/style.css` 的 `.repro`；
+- 命令**只允许只读程序**（`允许命令程序`：git/grep/ls/wc/node/npm/cat/sed/head/tail/find），
+  且禁写/删/装/联网/shell 注入片段（`禁止命令片段`：`rm`/`mv`/`sudo`/`npm install`/`curl`/`wget`/`>`/`$(`/
+  `| sh` 等）——课程页不该教危险操作；
+- 站点闸新增第九类检查 `checkReproCommands`（`docs-site-chapters.ts`，逐章）：缺段 / 条数不足 /
+  程序不合法 / 含危险片段 ⇒ 错误；闸内自检覆盖这四态。
+
+**真跑证据（本提交）**：每章抽 1 条共 **5 条**在本仓真跑，全部退出码 0——
+①第 1 章 `git cat-file -t 82cdc53`；②第 2 章 `ls packages/core/src/session/scheduler/steps/*.ts | wc -l`；
+③第 3 章 `npm run check:tool-defs`；④第 4 章 `wc -l packages/core/src/session/compaction.ts`；
+⑤第 5 章 `ls packages/team/src/*.ts | wc -l`（由 `test/scripts/docs-repro.test.ts` 每次全量重跑）。
+红证明：夹具把一章命令删到 2 条 ⇒ `check:site` exit 1 并报「可复现命令不足」。
+
+**边界（如实记）**：①命令验证的是"读者能在本仓复算这条路"，不是"页面每句结论都被该命令验证"——
+引用真实性仍由摘录对照基准 commit 判；②命令只读且离线（不装包/不联网），因此不会复现"真跑模型/基准数字"
+（那些要凭证与成本，页面如实标为转述）；③命令依赖本仓环境（Node/git/npm 已就位）——这是文档站读者画像。

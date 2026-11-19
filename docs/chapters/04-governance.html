@@ -36,6 +36,7 @@
     <li><a href="#traps">§7 反直觉与易踩坑清单</a></li>
     <li><a href="#decisions">§8 关键设计决策</a></li>
     <li><a href="#takeaways">带走要点与自测</a></li>
+    <li><a href="#repro">可复现命令</a></li>
     <li><a href="#chapters">§9 章节导航</a></li>
   </ol>
 </aside>
@@ -1404,6 +1405,16 @@ export function globalMemoryFile(): string {
       <summary>记忆候选的 quote 校验为什么不用「相似度」而是逐字子串？</summary>
       <p>记忆是长期上下文，伪造/改写过的引用事后无法核。逐字连续子串是**机器可核**的下限：对不上就拒，并把人话理由写进 `memory/extract.rejected`（见 `spec/a4-memory.md` 演进）。</p>
     </details>
+  </section>
+
+  <section class="repro" id="repro">
+    <h2>可复现命令（自己跑一遍）</h2>
+    <p class="muted">本章的结论都能在**本仓**现场复算；复制快照会变成第二真相源，所以这里只给命令。</p>
+    <ol class="repro-list">
+      <li><code>git cat-file -t 3efdfa5</code> —— 验证页脚基准 commit 在本仓历史里存在</li>
+      <li><code>wc -l packages/core/src/session/compaction.ts</code> —— 看压缩实现规模（行为以 spec/compaction.md 为准）</li>
+      <li><code>npm run check:budget</code> —— 重跑源码预算闸：体积只降不升</li>
+    </ol>
   </section>
 
   <h2 id="chapters">§9 章节导航</h2>
