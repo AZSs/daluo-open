@@ -78,3 +78,17 @@ spawn 异步返回 agentId（不阻塞）；query 运行中 / 完成 + reply；s
 
 **测试**：`async-subagent.test.ts`（真 `AgentRunner` + 真 `read_file`：spawn 记录工具集 → 续跑那轮
 **真读到文件内容**；工具集为空时该断言会看到「未注册工具」的错误结果）。
+
+## 演进：终态子代理条目可回收（issue #65，2026-11-19）
+
+**问题**：`AsyncAgentRegistry` 的 `tasks` / `controllers` / `inbox` **永不回收**（对照：后台任务
+registry 有 `clearFinished()`）——长驻进程（TUI/serve）里 `task_list` 的历史子代理条目只增不减，
+`controllers` 还持着已结束任务的 AbortController。属进程内运行态的无界增长（原则①豁免不等于可以漏）。
+
+**做法**：补与 `BackgroundRegistry.clearFinished()` 对称的 `AsyncAgentRegistry.clearFinished()`：
+删除**终态**条目的 tasks/controllers/inbox，**运行中的不动**；`POST /tasks/clear` 同时清后台任务与
+终态子代理（`cleared` = 两者之和，页面那个「清空」才是全量）。
+
+**边界（如实记）**：清理只动进程内表，不写日志（运行态豁免）；跨进程续跑本就不支持（registry 进程死即灭）。
+
+**测试**：`async-agent.test.ts`（10 个终态 + 1 个运行中：清理后终态全消失、运行中保留）。
