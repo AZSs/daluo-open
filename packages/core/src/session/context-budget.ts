@@ -96,23 +96,24 @@ export const SESSION_RESERVE_OUTPUT_ENV = 'DALUO_SESSION_RESERVE_OUTPUT_TOKENS'
 export const SESSION_COMPACT_BUFFER_ENV = 'DALUO_SESSION_COMPACT_BUFFER_TOKENS'
 
 /**
- * 自动压缩的**摘要来源**旋钮（`G1-15` 的**产品入口**，2026-10-16 补）。
+ * 自动压缩的**摘要来源**旋钮（`G1-15` 的产品入口；2026-11-19 `P0-3` **改缺省为 LLM 摘要**）。
  *
- * 缺省 `false` ⇒ **规则摘要**（200 字截断）。这是 `spec/compaction.md` 一直写着的取舍，理由有两条：
- * ① 自动压缩是**每轮都可能触发**的路径，规则摘要零调用、零延迟；
- * ② 摘要那次 LLM 调用**不进成本账**（用量只认 `message/assistant.usage`，那次请求没有它）——
- * 缺省就该避免「悄悄多打一次用户看不见的调用」。
- * 显式 `=1` 才换成 LLM 摘要（多一次调用，命中暖前缀；被遮蔽的历史因此能被真正读懂）。
+ * 缺省 `true` ⇒ **LLM 语义摘要**（规则摘要退为**降级路径**：摘要调不动/返回空/超预算时回落，并出声）。
+ * 为什么改默认为 LLM（若存对比吸收 `P0-3`）：
+ * ① 规则摘要只是 800 字截断——压缩后模型「读不懂自己被压掉了什么」，长任务里会反复重读同一批文件；
+ * ② 那次摘要调用**已经进账**（`compaction/summary.usage` → `daluo usage` 的旁路口径），
+ *    不再是「用户看不见的调用」；
+ * ③ 兜底仍在：失败/空/放不下 ⇒ `rule-degraded` + `[压缩] 摘要降级` 出声，压缩不会成为新故障点。
  *
- * 只认 `'1'`（开）/ `'0'`（关，与不设等价——但部署里写出来比删掉更清楚）；**其它值 fail loud**，
- * 与 `DALUO_SESSION_KEEP_*` 同口径：旋钮写错了不该静默按另一个意思跑。
+ * 显式 `=0`（或设置 `compaction.llmSummary: off`）退回规则摘要——**逐轮压缩的部署想省这次调用**时用。
+ * 只认 `'1'`/`'0'`/不设；**其它值 fail loud**（旋钮写错不该静默按另一个意思跑）。
  */
 export const SESSION_LLM_SUMMARY_ENV = 'DALUO_SESSION_LLM_SUMMARY'
 
-/** `DALUO_SESSION_LLM_SUMMARY` → 布尔（只认 1/0/不设；见常量注释）。 */
+/** `DALUO_SESSION_LLM_SUMMARY` → 布尔（只认 1/0/不设，**不设 = 开**；见常量注释）。 */
 function llmSummaryFromEnv(env: Record<string, string | undefined>): boolean {
   const raw = env[SESSION_LLM_SUMMARY_ENV]
-  if (raw === undefined || raw === '') return false
+  if (raw === undefined || raw === '') return true
   if (raw === '1') return true
   if (raw === '0') return false
   throw new Error(`${SESSION_LLM_SUMMARY_ENV} 非法：'${raw}' —— 只认 '1'（LLM 摘要）/'0'（规则摘要）或不设`)
@@ -169,7 +170,7 @@ function requirePositiveInt(raw: string, name: string): number {
  * 组装产品压缩预算：**窗口取客户声明的 provider 值**（`LlmConfig.contextWindowTokens`），
  * 未声明则回落到保守兜底（`SESSION_COMPACT_BUDGET.contextWindowTokens` = 128k）；
  * 保留条数由 `DALUO_SESSION_KEEP_MESSAGES` 覆盖（策略旋钮，非法值 fail loud），
- * 摘要来源由 `DALUO_SESSION_LLM_SUMMARY` 覆盖（同上；缺省规则摘要）。
+ * 摘要来源由 `DALUO_SESSION_LLM_SUMMARY` 覆盖（同上；**缺省 LLM 摘要**，`=0`/设置 `off` 退回规则摘要）。
  *
  * **阈值公式的两笔扣减也在这里给出口**（`P1-29`，见 `SESSION_RESERVE_OUTPUT_ENV`）：
  * 返回 `reserveOutputTokens` / `bufferTokens`，于是 `contextThresholdTokens(该返回值)` 就是

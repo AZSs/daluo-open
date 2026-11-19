@@ -111,7 +111,7 @@ describe('run_agent：压缩预算随客户声明的窗口缩放', () => {
     expect(runAgentCompactBudget({ ...CRED, DALUO_LLM_CONTEXT_WINDOW_TOKENS: '1000000' }))
       .toEqual({
         contextWindowTokens: 1_000_000, reserveOutputTokens: 20_000, bufferTokens: 13_000,
-        keepMessages: 40, keepTokens: 20_000, enableLlmSummary: false,
+        keepMessages: 40, keepTokens: 20_000, enableLlmSummary: true,
       })
   })
 
@@ -122,7 +122,7 @@ describe('run_agent：压缩预算随客户声明的窗口缩放', () => {
       DALUO_SESSION_KEEP_MESSAGES: '12',
     })).toEqual({
       contextWindowTokens: 1_000_000, reserveOutputTokens: 20_000, bufferTokens: 13_000,
-      keepMessages: 12, keepTokens: 20_000, enableLlmSummary: false,
+      keepMessages: 12, keepTokens: 20_000, enableLlmSummary: true,
     })
   })
 
@@ -130,7 +130,7 @@ describe('run_agent：压缩预算随客户声明的窗口缩放', () => {
     expect(runAgentCompactBudget(CRED))
       .toEqual({
         contextWindowTokens: 128_000, reserveOutputTokens: 20_000, bufferTokens: 13_000,
-        keepMessages: 40, keepTokens: 20_000, enableLlmSummary: false,
+        keepMessages: 40, keepTokens: 20_000, enableLlmSummary: true,
       })
   })
 })

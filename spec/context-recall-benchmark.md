@@ -20,7 +20,7 @@
 | 压缩提示词可换 | Codex | `compact_prompt` / 文件加载 | `CompactOptions.summarize` 回调由调用方注入；`summary` 可显式覆盖；模板在 `packages/core/src/session/compact-prompt.ts` | already（形态不同） |
 | 压缩事件可观测 | CC `PreCompact`/`PostCompact`；Codex hook；Cursor `preCompact` | 手动 / 自动可区分；Cursor 额外暴露「压多少条」「是否首次」 | `compaction/summary` 事件（`summary` / `keepMessages` / `shadowedToolCallIds`）+ `compaction/reclaim` 裁决留痕；无外部 hook 事件面 | already（事件层）；外部 hook 面未核实 |
 | 压缩后逐机制生存表 | 仅 Claude Code | 逐条列明系统提示 / 规则文件 / auto memory / plan / 文件重读 / skill 正文 / 后台任务在压缩后还在不在 | `spec/compaction.md` 演进「压缩后重注的**显式清单**」（2026-09-21）已有 6 行表，逐项覆盖系统提示 / goal-plan-todos / 动态 context 块 / 最近读改文件 / skill 正文 / 后台任务；模型侧另有 `foldedNote`（`packages/core/src/session/summary-mark.ts`）说明折叠了多少、原文可检索 | already（**原判 gap 已撤销**：清单在 spec 层已有；若要再进模型提示词属增强，不是缺口） |
-| 摘要质量分层 | 全部 | 规则摘要 vs LLM 摘要 | 自动路径缺省规则摘要（`RULE_SUMMARY_MAX_CHARS = 800`，总长 800 字、取头 399 + 尾 399）；`DALUO_SESSION_LLM_SUMMARY` 可开；用户显式 `/compact` 必走 LLM（`spec/compaction.md`） | already，但见 G-2 |
+| 摘要质量分层 | 全部 | 规则摘要 vs LLM 摘要 | **自动路径缺省 LLM 语义摘要**（`P0-3`，2026-11-19 改判）；`DALUO_SESSION_LLM_SUMMARY=0` / 设置 `compaction.llmSummary: off` 退回规则摘要（`RULE_SUMMARY_MAX_CHARS = 800`）；摘要失败/空/放不下 ⇒ `rule-degraded` + 出声；用户显式 `/compact` 必走 LLM（`spec/compaction.md`） | already，但见 G-2 |
 | 降级主动披露 | 仅 Cline | 明说「回退到规则截断」 | `warnSummaryDegraded` + `summarySource: 'rule-degraded'`；回执写明原因（`spec/tui.md`） | already |
 | 反复压缩防抖 | CC thrashing 报错 | 数次尝试后停 | `MAX_COMPACTIONS = 3` 熔断 + reclaim 闸的 `cooling-down` / `below-reclaim-floor` 拒绝并说明原因 | already（更细） |
 | 大读取交给子代理 | CC 等 | 子代理读大文件只回摘要 | 子代理独立上下文、**不 fork 父对话**（`TODO.md` G5-05 收口记录）⇒ 父上下文不被撑大 | already |

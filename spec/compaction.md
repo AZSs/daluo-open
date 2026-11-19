@@ -190,3 +190,43 @@ foldToLlmMessages 已消费 log.state.messages——compaction 后 messages 是�
 **测试**：`test/session/compaction-prune.test.ts`（候选/保护/投影/重放/闸/force/与摘要先后）、
 `test/agent/continue.test.ts`「分级回收先于摘要」真跑 request 路径（请求里已裁、无 summary 事件）、
 `compaction.test.ts` 的 keepTokens E2E 改为「最近一轮巨结果 ⇒ 保留窗口压到 1 条」。
+
+## 演进：自动压缩**缺省走 LLM 语义摘要**，规则摘要退为降级（`P0-3`，2026-11-19）
+
+> 本节**取代**上文 v1 的「规则摘要」缺省口径（正文保留作历史语义：`ruleSummary` 仍是降级路径与
+> `/compact` 之外的兜底之一，但不再是产品缺省）。
+
+**问题**：规则摘要只是「role 前缀 + 800 字截断」。压缩后模型读不懂自己被压掉了什么——长任务里表现为
+反复重读同一批文件、丢任务书。若存的自动压缩**默认就走 LLM 语义摘要**（`RuoCun
+src/ruocun/agent/context_runtime.py` 的 `_summarize`），规则截断只作降级。
+
+**改判依据（三条，缺一不可）**：
+1. **质量**：语义摘要能保留「在做什么 / 卡在哪 / 结论是什么」，规则截断只有头尾字面；
+2. **成本可见**：摘要那次调用的账**已经记账**（`compaction/summary.usage` + `model` →
+   `daluo usage` 的旁路口径，2026-10-31），不再是「用户看不见的调用」；
+3. **频率有上界**：自动压缩每请求最多 `MAX_COMPACTIONS` 次，且 reclaim 闸（回收 < 地板不提交）+
+   跨轮冷却共同限流——不是「每轮无条件多打一次」。
+
+**做法**：
+- `sessionCompactBudget().enableLlmSummary` 缺省 **`true`**（`DALUO_SESSION_LLM_SUMMARY` 不设 = 开；
+  设置项 `compaction.llmSummary` 缺省 `on`）。显式 `=0` / 设置 `off` ⇒ 退回规则摘要（逐轮压缩想省
+  那次调用的部署）。
+- 摘要请求**复用暖前缀**：与主请求逐字节相同的 messages + tools、`toolChoice: 'none'`、
+  尾部追加 `SUMMARY_INSTRUCTION`（既有实现，本节不改）。
+- **降级路径（保持原样且必须出声）**：摘要回调抛错 / 返回空 / 剩余窗口放不下（`maxTokens === 0`）
+  ⇒ `summarySource: 'rule-degraded'` + `warnSummaryDegraded` 的 `[压缩] 摘要降级：…`。
+  摘要绝不能成为会话的新故障点。
+- **零迁移**：旧日志里 `summarySource` 为 `rule` 的事件照常重放；折叠语义与事件字段不变
+  （只是缺省值变了）。
+
+**边界（如实记）**：
+- 「LLM 摘要质量更好」是**设计判断**，不是本仓的量化结论——没有可复现的摘要质量评测
+  （`spec/context-recall-benchmark.md` 的 G-2 仍开着）。
+- 摘要**不设 max_tokens**（既有决策：截断会把它逼回规则摘要）；接近窗口时按剩余预算夹紧，
+  放不下就降级。
+- 手动 `/compact` 不受本旋钮管（它一直走 LLM）。
+
+**测试**：`test/session/context-budget.test.ts`（缺省开 / `=0` 退开 / 非法值 fail loud）、
+`test/agent/continue.test.ts`「摘要来源跟着产品旋钮走」真跑两遍（缺省 `llm`、`=0` ⇒ `rule`）、
+`test/session/compaction-summary-source.test.ts`（`llm`/`rule`/`rule-degraded` 三档）、
+`cli/test/session-setup.test.ts` + `serve`/`mcp-agent`/`compact-settings`（各入口缺省值逐字段钉住）。

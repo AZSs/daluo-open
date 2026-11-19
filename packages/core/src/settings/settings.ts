@@ -182,7 +182,7 @@ export const SETTING_COMPACTION_RESERVE_OUTPUT_TOKENS = 'compaction.reserveOutpu
 /** 阈值公式里的**压缩 buffer**（替代 `DALUO_SESSION_COMPACT_BUFFER_TOKENS`）。 */
 export const SETTING_COMPACTION_BUFFER_TOKENS = 'compaction.bufferTokens'
 
-/** 摘要来源（替代 `DALUO_SESSION_LLM_SUMMARY`）：`on` = LLM 摘要，缺省规则摘要。 */
+/** 摘要来源（替代 `DALUO_SESSION_LLM_SUMMARY`）：`on` = LLM 摘要（**缺省**），`off` = 规则摘要。 */
 export const SETTING_COMPACTION_LLM_SUMMARY = 'compaction.llmSummary'
 
 /**
