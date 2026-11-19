@@ -41,6 +41,7 @@ import { 落导出, 转写会话, type 导出素材, type 导出结果 } from '.
 import { 选复制文本, type 复制请求 } from './copy.ts'
 import { 写剪贴板文本 } from './clipboard.ts'
 import { 采纳教训 as 采纳教训动作, 会话目录Of } from './lessons-accept.ts'
+import { 写入教训记忆 } from './lessons-memory.ts'
 import { forkCurrent, rewindCurrent } from './branch.ts'
 import type { ModelSwitchResult, SwitchTarget, ThemeSwitchResult } from './panels.ts'
 import { 遮蔽提示 } from './permission-panel.ts'
@@ -65,8 +66,7 @@ export async function tuiOnce(prompt: string, cwd: string, 命令行关自动召
       logFile: s.logFile,
       ...runOpts(s, s.memorySession),
       onModelDelta: () => undefined,
-      // 工具进度（G2）：headless 这条路此前**不画工具行**（只有交互面板传了 onToolCall）——
-      // 一次性运行的输出就是「它在干什么」的全部证据，少了这两条只剩「等一会儿 → 突然有回复」。
+      // 工具进度（G2）：headless 这条路此前**不画工具行**（只有交互面板传了 onToolCall）—— 一次性运行的输出就是「它在干什么」的全部证据，少了这两条只剩「等一会儿 → 突然有回复」。
       // 推进**同一份模型**（`pushTool`），不往 stdout 侧写：输出仍然只从 `renderLines` 一处来。
       onToolCall: (e) => { model = pushToolCall(model, e) },
       onToolResult: (e) => { model = resolveTool(model, e.toolCallId, e.ok, e.preview) },
@@ -98,8 +98,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
   if (resumeLog && !existsSync(resumeLog)) {
     throw new Error(`daluo tui: --resume 文件不存在：${resumeLog}`)
   }
-  // 提问/确认那一层的桥（刀58）：**在装配之前造**——`setupSession` 要把 `confirm` 接给
-  // policy 的 ask 与 Guardian 的 `review`（两者都在工具执行时才会调，那时面板早已挂载）。
+  // 提问/确认那一层的桥（刀58）：**在装配之前造**——`setupSession` 要把 `confirm` 接给 policy 的 ask 与 Guardian 的 `review`（两者都在工具执行时才会调，那时面板早已挂载）。
   const 提问 = createPromptBridge({ 可用: true })
   const s = await buildSession(cwd, resumeLog, 提问, parsed.flags.has('no-auto-recall'), parsed.flags.has('resolve-unknown'))
   /**
@@ -318,6 +317,8 @@ export async function tuiChat(argv: string[]): Promise<void> {
       },
       cwd,
       sessionsDir: 会话目录Of(当前.logFile),
+      // 同一份采纳也写进长期记忆（`P2`）：跨会话/召回面可见；同一条教训按签名 key 不重复写
+      记进记忆: (条) => 写入教训记忆(s.memory.projects, 条, { sessionId: 当前.sessionId, ...(s.memory.persona !== undefined ? { persona: s.memory.persona } : {}) }),
     })
 
   /**
@@ -328,8 +329,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
    * 于是「导出文件名长什么样、回执里的时间是不是那一刻」在单测里可复现，不必等到某一天才发现。
    */
   const 导出会话 = async (路径?: string): Promise<导出结果> => {
-    // 损坏日志上 `readExportSource` 是 fail loud（`replayFile` 的策略，见 `corruption-policy`）——必须在这儿
-    // 兜住并**回一句原因**：面板那边是 `void … .then(…)`，抛出去就成了「按了没反应」（本仓禁止的失败静默）。
+    // 损坏日志上 `readExportSource` 是 fail loud（`replayFile` 的策略，见 `corruption-policy`）——必须在这儿 兜住并**回一句原因**：面板那边是 `void … .then(…)`，抛出去就成了「按了没反应」（本仓禁止的失败静默）。
     let src: Awaited<ReturnType<typeof readExportSource>>
     try {
       src = await readExportSource(当前.logFile)
