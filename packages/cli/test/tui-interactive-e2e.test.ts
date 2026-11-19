@@ -1892,7 +1892,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       // 刀92：阈值与摘要来源。阈值**手算**：128k − 30k（设置里抬过的输出预留）− 13k（buffer）= 85k。
       // 这里若还印 95k，说明设置没穿到壳里（或壳自己另算了一份）——两个都是本刀要防的。
       expect(tui.screen(), '压缩阈值跟着设置里的 reserveOutputTokens 走（85k = 128k − 30k − 13k）').toContain('85k token（窗口 − 输出预留 − buffer')
-      expect(tui.screen(), '摘要来源如实（没设 = 规则摘要）').toContain('规则摘要')
+      expect(tui.screen(), '摘要来源如实（没设 = LLM 摘要，P0-3）').toContain('LLM 摘要')
       // 这句话的全部用处就是「让用户去改」，所以它点名的键必须**真存在**、且一个不漏。
       // 旧版断言的是 `compaction.*`（通配）：它能过，但抄不进 `settings.json`，而且当时那句话写的是
       // 「上面四项」——实际五个键（阈值那两笔扣减是两个键）。现在拿注册表当尺子。

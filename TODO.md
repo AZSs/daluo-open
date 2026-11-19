@@ -62,10 +62,10 @@
   - 落点：新事件 `compaction/prune`（schema-assistant + 联合 + 词汇表 46→47）；`session/prune-tools.ts`（候选/保护最近一轮/`reclaim-gate` 地板/`force`）；`session/fold-prune.ts` 投影挂 `clipped`；`agent/to-llm.ts` `clipToolResultText`（头+尾+标记，原文不动）；`compactSession` 先裁剪、提交即本轮不摘要；`contextAnchorTokens` 遇 prune 作废锚点；spec/compaction.md + spec/session-event.md 同步。
   - 判据：30k 旧 tool result ⇒ summarize **零调用**、投影 token 显著降、reclaim 闸仍过；裁剪拒绝（回收 < 地板）**零事件**；旧日志零迁移（无 prune ⇒ 投影逐字不变）。
 
-- [ ] **吸收-P0-3 自动压缩缺省走语义摘要**（规则摘要退为降级）
-  - 学：若存缺省 LLM 摘要——`RuoCun src/ruocun/agent/context_runtime.py:271-287`；大罗现缺省 800 字规则、要 env 开 LLM（`compaction.ts:216`）。
-  - 落点：`packages/core/src/session/context-budget.ts:110-119` + `session/compaction.ts`。
-  - 判据：长会话自动压缩后摘要仍含「暗号」名词；`compaction/summary.usage` 非空且进账。
+- [x] **吸收-P0-3 自动压缩缺省走语义摘要**（规则摘要退为降级）—— 2026-11-19 落地
+  - 学：若存缺省 LLM 摘要（`RuoCun src/ruocun/agent/context_runtime.py` 的 `_summarize`）；大罗原先缺省 800 字规则、要 env 才开 LLM。
+  - 落点：`session/context-budget.ts` 的 `llmSummaryFromEnv` 缺省 true + 注释改判（三条依据：质量 / `compaction/summary.usage` 已进 side-call 账 / `MAX_COMPACTIONS`+reclaim 闸给频率上界）；`settings-schema.ts` 说明 + `schema/settings.schema.json` 重生成；`settings.ts`、`scripts/config-registry.ts`（去掉「默认关的子系统」标记）、`scripts/optin-registry.ts`（销账）同步；降级路径保持（失败/空/放不下 ⇒ `rule-degraded` + `[压缩] 摘要降级` 出声）；opt-out = `DALUO_SESSION_LLM_SUMMARY=0` 或设置 `compaction.llmSummary: off`；`spec/compaction.md` 演进节 + `spec/context-recall-benchmark.md` 行列同步。
+  - 验证：`context-budget.test.ts`（缺省开 / `=0` 退开 / 非法 fail loud）；`continue.test.ts`「摘要来源跟着产品旋钮走」真跑两遍（缺省 ⇒ `compaction/summary.summarySource='llm'`，`=0` ⇒ `rule`）；`session-setup`/`serve`/`mcp-agent`/`compact-settings` 各入口默认值逐字段钉住（全改判）；TUI `/context` 面板缺省显示「LLM 摘要」；core+cli+server+team+memory **6254** 例全绿；check:config / schema 生成物一致。
 
 - [ ] **吸收-P0-5 折叠区间可寻址回查**
   - 学：若存摘要/裁剪消息内嵌归档 ID，可按 ID 分页取回原文——`RuoCun src/ruocun/session/archive.py:344-400`、`src/ruocun/tools/archive_read.py:13-37`。

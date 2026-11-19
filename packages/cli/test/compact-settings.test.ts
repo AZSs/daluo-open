@@ -109,7 +109,7 @@ describe('serve 入口认设置（P1-29：此前只吃 env ⇒ 设置静默无�
     expect(serveCompactBudget({ ...CRED, DALUO_LLM_CONTEXT_WINDOW_TOKENS: '1000000' }, { settingsFile: f }))
       .toEqual({
         contextWindowTokens: 1_000_000, reserveOutputTokens: 20_000, bufferTokens: 13_000,
-        keepMessages: 40, keepTokens: 20_000, enableLlmSummary: false,
+        keepMessages: 40, keepTokens: 20_000, enableLlmSummary: true,
       })
   })
 })

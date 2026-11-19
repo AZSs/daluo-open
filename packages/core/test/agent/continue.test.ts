@@ -203,14 +203,14 @@ describe('AgentRunner 上下文预算压缩（token 驱动，长会话自愈）'
   })
 
   /**
-   * 刀28（`G1-15` 的产品入口）：**真跑**一次自动压缩，看摘要来源是不是跟着产品旋钮走。
+   * 刀28（产品入口）+ `P0-3` 改判：**真跑**一次自动压缩，看摘要来源是不是跟着产品旋钮走。
    *
    * 为什么要有这条（而不是只测 `sessionCompactBudget` 返回的那个布尔）：布尔对了只说明函数读到了 env；
    * 这条要证明的是**读到的值真的走到了压缩引擎**（预算对象 → runner → `request-step` 的自动压缩 →
    * `compaction/summary.summarySource`）。接线里任何一段断了它都红——这正是刀28 之前的状态
    * （core 认得 `enableLlmSummary`，可是没有产品入口能把它设成 true）。
    */
-  it('★ 刀28：自动压缩的摘要来源跟着产品旋钮走（缺省 rule；`DALUO_SESSION_LLM_SUMMARY=1` ⇒ llm）', async () => {
+  it('★ 刀28 + P0-3：自动压缩摘要来源跟着产品旋钮走（**缺省 llm**；`=0` ⇒ rule）', async () => {
     // 触发压缩的手段沿用上一条（provider 实测 120k 超阈值 95k）；两遍只差一个 env。
     const 跑一遍 = async (env: Record<string, string | undefined>): Promise<string | undefined> => {
       const logFile = await tempLogFile()
@@ -238,13 +238,13 @@ describe('AgentRunner 上下文预算压缩（token 驱动，长会话自愈）'
       await decision.fiber.dispose()
       return 摘要?.type === 'compaction/summary' ? 摘要.summarySource : undefined
     }
-    // ① **产品缺省**：不设旋钮 ⇒ 规则摘要（这一半才是「缺省是什么」的判据）
-    expect(await 跑一遍({ DALUO_SESSION_KEEP_MESSAGES: '3' }), '缺省走规则摘要').toBe('rule')
-    // ② 显式开 ⇒ LLM 写的摘要
+    // ① **产品缺省**（P0-3）：不设旋钮 ⇒ LLM 语义摘要（这一半才是「缺省是什么」的判据）
+    expect(await 跑一遍({ DALUO_SESSION_KEEP_MESSAGES: '3' }), '缺省走 LLM 摘要').toBe('llm')
+    // ② 显式退开 ⇒ 规则摘要（逐轮压缩想省那次调用的人）
     expect(
-      await 跑一遍({ DALUO_SESSION_KEEP_MESSAGES: '3', DALUO_SESSION_LLM_SUMMARY: '1' }),
-      '旋钮开了就该走 LLM——不通就说明某个入口没把预算传到压缩引擎',
-    ).toBe('llm')
+      await 跑一遍({ DALUO_SESSION_KEEP_MESSAGES: '3', DALUO_SESSION_LLM_SUMMARY: '0' }),
+      '=0 就该退回规则摘要——不通就说明某个入口没把预算传到压缩引擎',
+    ).toBe('rule')
   })
 
   it('★ 同一极小会话但 provider 不回 usage ⇒ 不压缩（对照：差别只来自实测锚点）', async () => {

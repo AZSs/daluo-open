@@ -224,9 +224,9 @@ describe('压缩预算：CLI 三入口经 setupSession 同源装配', () => {
     const s = await setupSession({ cwd: await tempDir(), sessionId: 's1', env: ENV, configHome: await tempDir() })
     // 具体数值由常量自身的测试负责（单源）；这里钉的是「三入口同源取它」这条契约。
     // （原先还硬写了一份 64_000/8 字面量——2026-09-15 活锁改判后它成了陈旧断言，删。）
-    // `enableLlmSummary` 不在常量里（它是 env 旋钮，缺省规则摘要）：一并钉住，
+    // `enableLlmSummary` 不在常量里（它是 env/设置旋钮，**缺省 LLM 摘要**，P0-3）：一并钉住，
     // 免得「产品缺省是什么」只活在实现里、判据看不见它。
-    expect(s.compact).toEqual({ ...SESSION_COMPACT_BUDGET, enableLlmSummary: false })
+    expect(s.compact).toEqual({ ...SESSION_COMPACT_BUDGET, enableLlmSummary: true })
     await s.assembly.close()
   })
 
@@ -242,25 +242,25 @@ describe('压缩预算：CLI 三入口经 setupSession 同源装配', () => {
     // 于是「阈值可配」只对库调用方成立、产品入口一律写死）
     expect(s.compact).toEqual({
       contextWindowTokens: 1_000_000, reserveOutputTokens: 20_000, bufferTokens: 13_000,
-      keepMessages: 12, keepTokens: 20_000, enableLlmSummary: false,
+      keepMessages: 12, keepTokens: 20_000, enableLlmSummary: true,
     })
     await s.assembly.close()
   })
 
-  it('★ DALUO_SESSION_LLM_SUMMARY=1 ⇒ 自动压缩改走 LLM 摘要（刀28 的产品入口；缺省规则摘要）', async () => {
+  it('★ 自动压缩缺省走 LLM 摘要（P0-3）；DALUO_SESSION_LLM_SUMMARY=0 才退回规则摘要', async () => {
     // 这条钉的是**入口真的接通了**：`enableLlmSummary` 原先 core 里就有、`request-step` 也认它，
     // 但没有任何产品入口设置它（spec/compaction.md 的 G1-15 缺口）⇒ 五个入口的自动压缩全走规则摘要。
-    const 关 = await setupSession({ cwd: await tempDir(), sessionId: 's1', env: ENV, configHome: await tempDir() })
-    expect(关.compact.enableLlmSummary, '缺省关：多一次不进成本账的 LLM 调用').toBe(false)
-    await 关.assembly.close()
-    const 开 = await setupSession({
+    const 缺省 = await setupSession({ cwd: await tempDir(), sessionId: 's1', env: ENV, configHome: await tempDir() })
+    expect(缺省.compact.enableLlmSummary, '缺省开（P0-3）').toBe(true)
+    const 关 = await setupSession({
       cwd: await tempDir(),
-      sessionId: 's2',
+      sessionId: 's0',
       configHome: await tempDir(),
-      env: { ...ENV, DALUO_SESSION_LLM_SUMMARY: '1' },
+      env: { ...ENV, DALUO_SESSION_LLM_SUMMARY: '0' },
     })
-    expect(开.compact.enableLlmSummary).toBe(true)
-    await 开.assembly.close()
+    expect(关.compact.enableLlmSummary, '=0 退回规则摘要').toBe(false)
+    await 关.assembly.close()
+    await 缺省.assembly.close()
     // 非法值 fail loud（与 KEEP_* 同口径）：写错了不许静默按「关」跑
     await expect(setupSession({
       cwd: await tempDir(),

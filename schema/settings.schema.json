@@ -124,7 +124,7 @@
           "minimum": 0
         },
         "compaction.llmSummary": {
-          "description": "自动压缩的摘要来源（缺省 `off` = 规则摘要；`on` = 多一次 LLM 调用换可读的摘要）",
+          "description": "自动压缩的摘要来源（缺省 `on` = LLM 语义摘要，规则摘要退为降级；`off` = 只走规则截断，省那次调用）",
           "enum": [
             "on",
             "off"

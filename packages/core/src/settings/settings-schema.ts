@@ -92,7 +92,7 @@ export const 设置项们: readonly 设置项[] = [
     键: 'compaction.llmSummary',
     类型: 'enum',
     枚举: ['on', 'off'],
-    说明: '自动压缩的摘要来源（缺省 `off` = 规则摘要；`on` = 多一次 LLM 调用换可读的摘要）',
+    说明: '自动压缩的摘要来源（缺省 `on` = LLM 语义摘要，规则摘要退为降级；`off` = 只走规则截断，省那次调用）',
   },
   // ---- LLM（spec/llm-transport.md 演进「response_format 开关」；**不进项目级白名单**）----
   {
