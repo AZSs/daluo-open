@@ -12,6 +12,7 @@ import { applyEssenceGate, type MemoryCandidate } from '../src/essence-gate.ts'
  * LLM 不可用/超时/输出不可解析 ⇒ **fail-closed**（不写，宁缺毋滥，**绝不回退正则直写**）。
  */
 
+/** 缺省候选：带齐 `P0-7` 的结构字段（condition + 证据引用）——本文件测的是**其余**结构规则。 */
 const 候选 = (over: Partial<MemoryCandidate> = {}): MemoryCandidate => ({
   key: 'k',
   content: '正文',
@@ -19,6 +20,8 @@ const 候选 = (over: Partial<MemoryCandidate> = {}): MemoryCandidate => ({
   confidence: 0.6,
   action: 'admit',
   transferableTo: ['其它项目'],
+  condition: '同类任务时',
+  evidence: [{ id: 'u1', quote: '这是一条证据原文的连续子串' }],
   ...over,
 })
 
@@ -78,6 +81,33 @@ describe('结构性硬闸（LLM 说了不算的那部分）', () => {
     ])
     expect(admitted.map((m) => m.key)).toEqual(['ok1', 'ok2'])
     expect(rejected.map((r) => r.key)).toEqual(['bad'])
+  })
+
+  // —— `P0-7`：证据结构是结构性硬闸（LLM 说了不算；逐字校验在 extractor 的 `verifyEvidence`）——
+  it('★ 缺「适用条件」⇒ 降级 reject（说不清何时成立的不是知识）', () => {
+    const { admitted, rejected } = applyEssenceGate([候选({ condition: undefined })])
+    expect(admitted).toHaveLength(0)
+    expect(rejected[0]!.reason).toContain('适用条件')
+  })
+
+  it('★ 没有证据引用 ⇒ reject；引用太短/太长 ⇒ reject', () => {
+    const 无 = applyEssenceGate([候选({ evidence: [] })])
+    expect(无.admitted).toHaveLength(0)
+    expect(无.rejected[0]!.reason).toContain('证据引用')
+    const 短 = applyEssenceGate([候选({ evidence: [{ id: 'u1', quote: '太短' }] })])
+    expect(短.rejected[0]!.reason).toContain('太短')
+    const 长 = applyEssenceGate([候选({ evidence: [{ id: 'u1', quote: 'x'.repeat(300) }] })])
+    expect(长.rejected[0]!.reason).toContain('太长')
+    const 多 = applyEssenceGate([候选({ evidence: Array.from({ length: 4 }, (_, i) => ({ id: `u${i + 1}`, quote: '这是一条证据原文的连续子串' })) })])
+    expect(多.rejected[0]!.reason).toContain('最多 3 条')
+  })
+
+  it('★ 过闸的 admit 把 condition/evidence 原样留下（写路径要一起入库，供审计复核）', () => {
+    const condition = '同类任务或同类改动时'
+    const evidence = [{ id: 'u1', quote: '这是一条证据原文的连续子串' }]
+    const { admitted } = applyEssenceGate([候选({ condition, evidence })])
+    expect(admitted[0]!.condition).toBe(condition)
+    expect(admitted[0]!.evidence).toEqual(evidence)
   })
 
   it('闸是纯函数：不改入参（判据直喂真形状）', () => {

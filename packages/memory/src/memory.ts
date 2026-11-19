@@ -125,6 +125,10 @@ const MemoryWriteSchema = z.object({
   source: z.enum(MEMORY_SOURCES).optional(),
   validFrom: z.number().optional(),
   validTo: z.number().optional(),
+  /** **适用条件**（`P0-7`，可选 ⇒ 旧日志/旧调用方零迁移；自动沉淀必填由 `essence-gate` 保证）。 */
+  condition: z.string().optional(),
+  /** **证据引用**（`P0-7`：`{id, quote}`；quote 在写入前已被机器校验为证据原文连续子串）。 */
+  evidence: z.array(z.object({ id: z.string().min(1), quote: z.string().min(1) })).optional(),
   supersededBy: z.string().optional(),
   invalidatedAt: z.number().optional(),
   invalidatedReason: z.enum(['resolved', 'forgotten']).optional(),
@@ -173,6 +177,10 @@ export interface MemoryFact {
   source: MemorySource
   validFrom?: number
   validTo?: number
+  /** 适用条件（`P0-7`）；缺省 undefined（旧记忆/手工写入没有这一层）。 */
+  condition?: string
+  /** 证据引用（`P0-7`）；缺省 undefined（旧日志零迁移）。 */
+  evidence?: readonly { id: string; quote: string }[]
   supersededBy?: string
   invalidatedAt?: number
   invalidatedReason?: MemoryInvalidationReason
@@ -321,6 +329,8 @@ export function foldMemoryEvent(state: MemoryState, event: MemoryEventType): Mem
           source: event.source ?? DEFAULT_MEMORY_SOURCE,
           validFrom: event.validFrom,
           validTo: event.validTo,
+          condition: event.condition,
+          evidence: event.evidence,
           supersededBy: event.supersededBy,
           invalidatedAt: event.invalidatedAt,
           invalidatedReason: event.invalidatedReason,
@@ -552,6 +562,10 @@ export class MemoryLog {
     origin: MemoryOrigin
     /** 语义生效时间（回填历史证据用；缺省用落盘时刻）——冲突裁决按它比新旧。 */
     validFrom?: number
+    /** **适用条件**（`P0-7`，自动沉淀必填；手工 `remember` 可不给）。 */
+    condition?: string
+    /** **证据引用**（`P0-7`；quote 写入前必须已被机器校验为证据原文）。 */
+    evidence?: readonly { id: string; quote: string }[]
     /**
      * **人格归属**（人格记忆隔离）：写入者的人格 id；缺省 = 公共记忆。
      * 同 key 若已属于另一个人格 ⇒ 拒写（否则人格 A 的记忆会被人格 B 静默覆盖）。
@@ -605,6 +619,9 @@ export class MemoryLog {
           ...(input.confidence !== undefined ? { confidence: input.confidence } : {}),
           source,
           ...(input.validFrom !== undefined ? { validFrom: input.validFrom } : {}),
+          // `P0-7` 证据结构：随事件落盘（审计能回答「凭什么记」）；手工调用可不给（可选 ⇒ 零迁移）
+          ...(input.condition !== undefined ? { condition: input.condition } : {}),
+          ...(input.evidence !== undefined ? { evidence: [...input.evidence] } : {}),
           // origin 逐字进事件（可审计）：形状由 schema 再校一遍
           origin: input.origin,
           ...(input.persona !== undefined ? { persona: input.persona } : {}),

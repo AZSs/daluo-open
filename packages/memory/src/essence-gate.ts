@@ -31,6 +31,10 @@ export interface MemoryCandidate {
   supersedesKey?: string
   /** 裁决理由（reject 时给调用方/审计看）。 */
   reason?: string
+  /** **适用条件**（`P0-7` 结构性必填）：说不清何时成立的不是知识。 */
+  condition?: string
+  /** **证据引用**（`P0-7` 结构性必填；逐字校验在 `evidence.ts`——那里有证据包）。 */
+  evidence?: readonly { id: string; quote: string }[]
 }
 
 export interface GatedMemory {
@@ -41,6 +45,9 @@ export interface GatedMemory {
   action: 'admit' | 'supersede'
   transferableTo: readonly string[]
   supersedesKey?: string
+  /** 过闸后**随记忆一起入库**的适用条件与证据（审计/复核要能回答「凭什么」）。 */
+  condition: string
+  evidence: readonly { id: string; quote: string }[]
 }
 
 export interface GatedRejection {
@@ -77,6 +84,8 @@ export function applyEssenceGate(candidates: readonly MemoryCandidate[]): {
       action: 候选.action === 'supersede' ? 'supersede' : 'admit',
       transferableTo: 候选.transferableTo!,
       ...(候选.action === 'supersede' ? { supersedesKey: 候选.supersedesKey! } : {}),
+      condition: 候选.condition!.trim(),
+      evidence: 候选.evidence!,
     })
   }
   return { admitted, rejected }
@@ -89,6 +98,21 @@ function 结构性拒绝(候选: MemoryCandidate): string | undefined {
   const 可迁移 = (候选.transferableTo ?? []).filter((s) => s.trim() !== '')
   if (可迁移.length === 0) {
     return '拒绝：答不出「可迁移到哪」——事件性描述与拍脑袋的总结不配长期占用上下文（结构性硬闸）'
+  }
+  // `P0-7`：**适用条件**与**证据引用**是结构性硬闸（LLM 说了不算；逐字校验在 extractor 里做）
+  if (候选.condition === undefined || 候选.condition.trim() === '') {
+    return '拒绝：缺「适用条件」（condition）——说不清「什么情况下成立」的不是可迁移的知识'
+  }
+  const 引用 = 候选.evidence ?? []
+  if (引用.length === 0) {
+    return '拒绝：没有证据引用——每条经验必须引 1–3 条证据原文（quote 必须逐字来自证据）'
+  }
+  if (引用.length > 3) return `拒绝：证据引用最多 3 条（收到 ${引用.length} 条）`
+  for (const ref of 引用) {
+    const quote = (ref.quote ?? '').trim()
+    if (ref.id.trim() === '') return '拒绝：证据引用缺 id（必须指向具体证据条目）'
+    if (quote.length < 8) return `拒绝：证据引用太短（${quote.length} 字 < 8）——短到无法核对`
+    if (quote.length > 240) return `拒绝：证据引用太长（${quote.length} 字 > 240）——请只摘关键句`
   }
   if (候选.action === 'supersede') {
     if (候选.supersedesKey === undefined || 候选.supersedesKey.trim() === '') {

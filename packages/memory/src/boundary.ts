@@ -48,9 +48,18 @@ export function autoExtractBoundary(own: {
       // 仍会烧一次调用并把会话内容发出去。撤销时也不落 `memory/extract`（那次提取根本没发生）。
       if (own.authorization?.('projects').allowed === false) return
       try {
+        /**
+         * **工具输出证据**（`P0-7`）：从 fold 态取最近几条已完成的工具结果，编号进证据包——
+         * 技术结论（「跑 check 用这条命令」）凭工具输出可核，不只凭用户一句话。
+         */
+        const toolResults = [...log.state.toolCalls.values()]
+          .filter((c) => 'output' in c)
+          .slice(-4)
+          .map((c) => ({ toolCallId: c.toolCallId, toolName: c.toolName, text: JSON.stringify(c.output) ?? String(c.output) }))
         const 提取结果 = await extractMemories({
           llm: own.llm ?? llm,
           messages: log.state.messages,
+          ...(toolResults.length > 0 ? { toolResults } : {}),
           // **人格记忆隔离**：给 LLM 看的「已有事实」按人格过滤——否则人格会话会看到别人格的
           // 记忆、据此写重复/冲突条目（且提取结果可能反过来覆盖公共记忆）。
           existingFacts: [...own.store.state.facts.values()].filter((f) => personaVisible(f, { persona: personaId })),
@@ -85,6 +94,9 @@ export function autoExtractBoundary(own: {
             key: m.key, content: m.content, memoryType: m.memoryType as never, confidence: m.confidence,
             source: 'auto',
             origin: 来源,
+            // `P0-7`：适用条件与证据引用随记忆入库（quote 已在 extractor 里机器校验过）
+            condition: m.condition,
+            evidence: m.evidence,
             // **人格归属**：人格会话自动提取的记忆带该人格签名；缺省会话不带（公共记忆）。
             ...(personaId !== undefined ? { persona: personaId } : {}),
           })

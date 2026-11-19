@@ -77,10 +77,10 @@
   - 落点：新增 `packages/memory/src/maintenance.ts`（纯规划 `planMemoryMaintenance` + 应用 `applyMemoryMaintenance`）：合并 = 同命名空间（key 第一段）的**机器记忆**折叠到语义时间最新一条（`forget(reason:'consolidated', supersededBy)`）；留存 GC = 机器记忆里「age ≥ 90 天 **且** confidence ≤ 0.5」（双门槛；留存分只解释不判阈）；**人工记忆永不被自动合并/清退**、只封口不删正文；契约 `MemoryInvalidationReason` 增 `consolidated`/`retention`（旧日志零迁移）。CLI 新 `daluo memory maintain [--apply] [--global|--project] [--min-age-days] [--max-confidence] [--json]`（缺省干跑）；`daluo gc` 只**报告**维护计划并指路（不借 `--apply` 改记忆）；`spec/a4-memory.md` + `spec/session-gc.md` + README 命令块同步。
   - 验证：memory `maintenance.test.ts` 13 例（命名空间/人工豁免/双判据/策略覆盖/确定性/幂等/重放同态/失败逐条收集）；CLI `memory-maintain.test.ts` 6 例（干跑**零字节写入** / `--apply` 只追加 2 条 invalidate 且正文可历史回看、重规划为空 / `--json` / 用法错 / `gc --apply` 不改记忆）；memory+cli+core 4529 例全绿；typecheck 0 错。
 
-- [ ] **吸收-P0-7 自动沉淀加证据结构 + 引用校验**
-  - 学：若存每条经验必须给「适用条件 / 做法 / 证据」、quote 必须是证据原文连续子串、写前绑定源码版本哈希——`RuoCun src/ruocun/agent/controlled_learning.py:306-357`。
-  - 落点：`packages/memory/src/auto-memory.ts`（证据包）+ `essence-gate.ts`（结构闸）+ `MemoryFact` 增可选 `condition/evidence`（可选 = 零迁移）。
-  - 判据：伪造 quote 被拒且 reject reason 落 `memory/extract`；无 condition 的 admit 降级 reject；既有记忆测试零回归。
+- [x] **吸收-P0-7 自动沉淀加证据结构 + 引用校验** —— 2026-11-19 落地
+  - 学：若存每条经验必须给「适用条件 / 做法 / 证据」、quote 必须是证据原文连续子串（`RuoCun src/ruocun/agent/controlled_learning.py:306-357`）；写前绑定源码版本哈希**本片不做**（边界与触发条件写进 spec）。
+  - 落点：新增 `packages/memory/src/evidence.ts`（`buildEvidencePack` 编号证据 = 用户原话 + 工具输出，排除动态上下文块/助手发言；`verifyEvidence` 逐字连续子串 + 8–240 字 + ≤3 条 + user/feedback 必须引用户）；`auto-memory.ts` prompt 给证据包并要求 `condition`+`evidence`，写前校验、不合格摘掉并进 `memory/extract.rejected`；`essence-gate.ts` 结构硬闸补 condition/证据；`memory/write` + `MemoryFact` 增可选 `condition/evidence`（零迁移）并经 boundary 入库；spec/a4-memory.md 演进节同步。
+  - 判据：伪造 quote 被拒且 reject reason 落 `memory/extract`；无 condition 的 admit 降级 reject；用户类只引工具输出被拒；condition/evidence 随记忆入库且 restore 同态；既有记忆测试零回归（fixture 全部改判为带结构字段）。
 
 #### P1（17 项，按维度；P0 全部完成后动）
 

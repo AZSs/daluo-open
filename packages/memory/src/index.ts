@@ -52,3 +52,15 @@ export {
   type MergeAction,
   type RetentionAction,
 } from './maintenance.ts'
+export {
+  buildEvidencePack,
+  renderEvidencePack,
+  verifyEvidence,
+  QUOTE_MIN_CHARS,
+  QUOTE_MAX_CHARS,
+  EVIDENCE_MAX_USER_ITEMS,
+  EVIDENCE_MAX_TOOL_ITEMS,
+  type EvidenceItem,
+  type EvidenceRef,
+  type ToolEvidenceInput,
+} from './evidence.ts'

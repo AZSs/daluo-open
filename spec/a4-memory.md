@@ -245,3 +245,39 @@ memory log 在 `<cwd>/.daluo/`（项目级，跨所有 sessions）——会话1 
 **测试**：`packages/memory/test/maintenance.test.ts`（分组/canonical/豁免/双判据/策略覆盖/幂等/
 重放同态/失败逐条收集）；`packages/cli/test/memory-maintain.test.ts`（干跑零写入 / `--apply` 只追加
 invalidate / `--json` / 用法错 / gc 只报告不执行）。
+
+## 演进：自动沉淀的**证据结构 + 引用校验**（`P0-7`，2026-11-19）
+
+**问题**：自动提取把 LLM 的产出直接写进长期记忆——「适用条件」与「凭什么」只活在 prompt 里，
+写进去的是一段自由文本。模型可以把自己的推测写成看似有据的结论，事后无从核；而记忆**写进去就永远在**
+（占的是未来每一次召回的上下文）。若存的做法是：每条经验必须给「适用条件 / 做法 / 证据」，且
+**quote 必须是证据原文的连续子串**——可机械核对，不靠自述。
+
+**做法**（`evidence.ts` / `auto-memory.ts` / `essence-gate.ts`，纯函数 + 写入前校验）：
+
+1. **证据包**（`buildEvidencePack`）：把能当依据的东西编号——`[u1]` 用户原话（排除 `source:'context'`
+   的动态上下文块：日期/技能清单是系统注入的，不是用户说的）、`[t1]` 工具输出（边界从 fold 态取最近
+   4 条）。单条上限 `EVIDENCE_ITEM_MAX_CHARS`，截断如实标注；**助手的话不进包**（自我强化回路，
+   与既有的 `无用户依据` 同一条纪律）。确定性：同输入同 id/同文本。
+2. **候选结构**：`{condition（适用条件，非空）, evidence: [{id, quote}]（1–3 条）}`。prompt 里写明
+   引用规则，并给出证据包编号。
+3. **引用校验**（`verifyEvidence`，写前机器判）：quote 必须 ①对应 id 在包里 ②是该条证据文本的
+   **连续子串**（改写/跨条拼接一律拒） ③长度 8–240 ④`user`/`feedback` 类必须引到用户原话
+   （不能只靠工具输出替用户说话）。不合格候选**就地摘掉并留痕**：理由进 `memory/extract.rejected`
+   （如「证据引用不通过：引用不是证据原文的连续子串」）。
+4. **结构性硬闸**（`applyEssenceGate`）：`condition` 空 / 无证据引用 / 引用条数或长度越界 ⇒ **降级 reject**
+   （LLM 的 `admit` 只是意见，与既有 `transferableTo` 硬闸同一形态）。过闸的 `condition/evidence`
+   **随记忆一起入库**（`memory/write` 增可选字段 ⇒ 旧日志/旧调用方零迁移），审计能回答「凭什么记」。
+
+**边界（如实记）**：
+- **文件版本哈希**（引用源码时绑定具体版本）不在本片——等真出现「记忆引用了源码、而源码已改」的现场再做
+  （触发条件）。证据目前只有「用户原话 + 工具输出」两类。
+- 引用校验是**精确子串**（不做空白/标点归一）：改写、拼接、引到被截断部分之外都会被拒——这是
+  「引用必须真实」的代价，宁可拒也不放宽。
+- 手工 `remember`/工具写入**不强制** condition/evidence（可选字段）；本闸只约束**自动沉淀**这条
+  机器产出路径（手工记忆的权威来自用户本人）。
+- 证据包每条截断到 2k 字符：超长工具输出只有前 2k 可被引用（prompt 里如实标注「已截断」）。
+
+**测试**：`packages/memory/test/evidence.test.ts`（包内容/确定性/伪造 quote/未知 id/长度/用户类规则）、
+`auto-memory.test.ts`（伪造 quote 被摘且理由可回灌 / 缺 condition / 用户类只引工具输出被拒 /
+condition+evidence 随记忆入库且 restore 同态）、`essence-gate.test.ts`（结构硬闸三档）。

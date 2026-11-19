@@ -135,6 +135,9 @@ describe('autoExtract 授权闸', () => {
     const extraction = JSON.stringify([{
       key: 'auto-key', content: '自动提取的记忆', memoryType: 'project', confidence: 0.7,
       action: 'admit', transferableTo: ['同类项目的测试命令'],
+      // `P0-7`：结构字段（quote 逐字来自用户原话）
+      condition: '同类项目需要沿用既有约定时',
+      evidence: [{ id: 'u1', quote: '记下自动提取的记忆' }],
     }])
     const { llm, calls } = mockLlm(['好', extraction])
     const logFile = join(dir, 's.jsonl')
