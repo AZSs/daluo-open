@@ -8,6 +8,7 @@
  * 命令面（三个动作 + 一次总览，全在**用户级设置**里落可审计的决定）：
  * - `daluo auth` / `daluo auth ls`：**聚合总览**（已知对象 ∪ 账本里出现过的键）
  * - `daluo auth grant|revoke|clear <对象> [--reason <文本>]`：授权 / 撤销 / **清除**（= 回落缺省，pi 的第三态）
+ * - `daluo auth stats [--limit N] [--json]`：**权限裁决统计**（`P1-l`，从会话事件纯派生询问率并排序）
  * - 对象选择：`--global`（全局记忆）/ `--project <路径>`（项目记忆，缺省 = 当前目录）/ `--env <名字>`
  *
  * 退出码：0 成功 / 2 用法错误（与 `daluo memory`/`workspace`/`queue` 同款）。
@@ -117,13 +118,18 @@ export async function runAuthCommand(input: {
 }): Promise<AuthCommandResult> {
   const settingsFile = input.settingsFile ?? globalSettingsFile()
   const 动作 = input.args[0] ?? 'ls'
+  // `daluo auth stats`（`P1-l`）：权限裁决统计——从会话事件纯派生，不需要凭证/设置写权限
+  if (动作 === 'stats') {
+    const { runAuthStatsCommand } = await import('./auth-stats.ts')
+    return runAuthStatsCommand({ args: input.args.slice(1), cwd: input.cwd })
+  }
   if (动作 === 'ls') {
     if (input.args.length > 1) return { exitCode: EXIT.input, out: 'daluo auth ls: 不接受额外参数\n' }
     const ledger = normalizeAuthorizationLedger(loadSettingsSync(settingsFile).values[AUTHORIZATION_SETTING_KEY])
     return { exitCode: 0, out: renderAuthorizationOverview(authorizationView(ledger), { cwd: input.cwd, ...(input.env !== undefined ? { env: input.env } : {}) }) }
   }
   if (动作 !== 'grant' && 动作 !== 'revoke' && 动作 !== 'clear') {
-    return { exitCode: EXIT.input, out: `daluo auth: 未知动作 ${动作}（ls | grant | revoke | clear）\n` }
+    return { exitCode: EXIT.input, out: `daluo auth: 未知动作 ${动作}（ls | stats | grant | revoke | clear）\n` }
   }
   const 目标 = 解析对象(input.args.slice(1), input.cwd)
   if (目标 === undefined) {

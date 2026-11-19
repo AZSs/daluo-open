@@ -139,6 +139,7 @@ daluo mcp                         作为 MCP server 暴露工具面（stdio）
 daluo serve [port]                起本机 HTTP 服务（只绑 loopback）
 daluo tools [--json]              工具目录导出（真实装配面）
 daluo auth <ls|grant|revoke|clear>   授权总览与逐项撤销
+daluo auth stats [--limit N] [--json]  权限裁决统计（询问率排序 + 建议；纯派生自会话日志）
 ```
 
 完整列表见 `daluo --help`。会话中按 **Ctrl-C** 中断当前回合（再按一次退出）。

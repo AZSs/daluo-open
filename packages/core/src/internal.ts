@@ -234,3 +234,4 @@ export * from './session/corruption-policy.ts'
 // **策展面不变**（`test/api-surface.test.ts` 的快照不动；`sdk-surface` 那道「策展面 ⊆ 内部面」只会更宽）。
 export * from './session/storage/log-io.ts'
 export * from './agent/tools/sandbox.ts'
+export { permissionStats, permissionSuggestion, renderPermissionStats, type ToolPermissionStat } from './session/permission-stats.ts'

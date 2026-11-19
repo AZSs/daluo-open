@@ -720,3 +720,30 @@ UI 同步（`packages/web/src/components/Composer.tsx`）：切「完全放开�
 **测试**：`permission-rules.test.ts` 的「过宽 allow 规则识别」四例（无 prefix/程序名单/绝对路径/
 解释器选项/写工具/deny 不判）；`policy.test.ts` 的「过宽 allow 规则降 ask」三例（无 prefix ⇒ ask 且
 文案含过宽与改窄指引；`prefix:'npm'` ⇒ ask；`prefix:'npm test'` ⇒ 真放行；deny 仍拒）。
+
+## 演进：权限裁决统计——询问率排序（`P1-l`，2026-11-19）
+
+**缺陷对象**：本仓权限事件（`ask/requested` / `ask/answered`）早就落盘，但**没有任何地方汇总**
+——用户想收窄/放宽规则只能凭印象（「bash 是不是老要问？」答不上来）。若存把每次裁决写
+`perm-trace.jsonl` 并按**询问率**给建议。本仓事件日志已是真相，**不建第二份账**，只做纯派生。
+
+**做法**（`session/permission-stats.ts` + `daluo auth stats`）：
+- 从事件流纯派生每工具四个数，口径写死：
+  - `calls` = assistant 消息里的 `tool-call` 块数（**发起**数——被 policy 硬拒的也算「模型想调」）；
+  - `asks` = `ask/requested` 且 `kind==='permission'` 且带 `toolName`（提问类不算权限询问；
+    没有 `toolName` 的旧事件无法归属，**不猜**）；
+  - `denies` = 同一 ask id 的 `ask/answered` 里 `allow===false` / 回的是 deny 按钮 /
+    `reason` 为 `timeout`·`abandoned`（**fail-safe 收尾按拒绝算**——那也是「没被批准」）；
+  - `askRate = asks / calls`（calls=0 时为 0；不把 ask 算进分母）。
+- 排序：**询问率降序 → 询问数降序 → 工具名**；对 `denies>0` 与「asks≥3 且 askRate≥30%」各给一条
+  可行动建议（看规则是否过严 / 把常用调用写进 `permission.rules` 的 allow 且前缀写窄）。
+- CLI：`daluo auth stats [--limit N] [--project <路径>] [--json]`——扫 `.daluo/sessions/` 最近 N 份
+  （缺省 50）日志聚合；**只读派生、不写任何状态**；目录不存在/单份损坏如实跳过。
+
+**边界（如实记）**：统计窗口 = 最近 N 份日志（不是全会话历史，宿主可调 `--limit`）；policy 的
+**硬拒绝**（禁命令/逃逸）不产生 ask，故不在 `denies` 里——那是另一条轴（拒绝计数由 `denial.ts`
+的统计口径管），本命令只回答「**人工确认**被问了多少、拒了多少」。旧日志缺 `toolName` 的询问不归属。
+
+**测试**：`session/permission-stats.test.ts` 4 例（5 ask/1 deny 口径与排序、deny 按钮/timeout/abandoned
+都算拒绝、无 toolName 与 kind=question 不进统计、空流）；`cli/test/auth-stats.test.ts` 3 例
+（文本档含询问率与建议、`--json` 结构、坏参数 exit 42 / 无日志如实说没有）。
