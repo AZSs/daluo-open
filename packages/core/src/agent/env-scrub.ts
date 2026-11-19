@@ -22,12 +22,31 @@ export interface SensitiveEnvPattern {
   reason: string
 }
 
-/** 四类敏感变量名（对齐 dsh：`*KEY*` / `*SECRET*` / `*TOKEN*` / `*PASSWORD*`，大小写不敏感）。 */
+/** 敏感变量名模式（对齐 dsh 四类 + issue #63 补的常见漏网形态；大小写不敏感）。 */
 export const SENSITIVE_ENV_PATTERNS: readonly SensitiveEnvPattern[] = [
   { name: 'key', test: (n) => /KEY/i.test(n), reason: 'API/SSH/签名密钥（DALUO_LLM_API_KEY 等）' },
   { name: 'secret', test: (n) => /SECRET/i.test(n), reason: '客户端密钥/共享密钥' },
   { name: 'token', test: (n) => /TOKEN/i.test(n), reason: '访问令牌（GH_TOKEN/GITHUB_TOKEN 等）' },
   { name: 'password', test: (n) => /PASSWORD/i.test(n), reason: '口令（DB_PASSWORD 等）' },
+  // issue #63：`*KEY*/*SECRET*/*TOKEN*/*PASSWORD*` 漏掉的常见凭据名。
+  // **PAT 的边界**：`(^|_)PAT(_|$)` —— 裸 `PAT` 子串会误伤 `PATH`（每个子进程都要用）；
+  // `GITHUB_PAT`/`GH_PAT` 命中，`PATH`/`AUTHORIZED_KEYS_PATH` 不命中。
+  { name: 'pat', test: (n) => /(^|_)PAT(_|$)/i.test(n), reason: '个人访问令牌（GITHUB_PAT/GH_PAT 等）' },
+  { name: 'credential', test: (n) => /CREDENTIAL/i.test(n), reason: '凭据包/凭据 JSON（AWS_CREDENTIALS 等）' },
+  // `AUTH` 只认 `_AUTH` / `AUTH_` 两种边界：`AUTHORIZED_KEYS_PATH` 这类合法配置不许被误摘。
+  { name: 'auth', test: (n) => /(^|_)AUTH(_|$)/i.test(n), reason: '平台/仓库认证（NPM_CONFIG__AUTH、BASIC_AUTH 等）' },
+]
+
+/**
+ * **值形状**敏感模式（issue #63）：名字完全不带敏感词、但值里就写着凭据——典型是
+ * `DATABASE_URL=postgres://user:pass@host/db`。按名字扫永远扫不到，只能看值。
+ */
+export const SENSITIVE_VALUE_PATTERNS: readonly { name: string; test: (值: string) => boolean; reason: string }[] = [
+  {
+    name: 'url-credentials',
+    test: (值) => /[a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:[^/\s@]+@/i.test(值),
+    reason: 'URL 里带 user:pass@（DATABASE_URL / REDIS_URI 等连接串）',
+  },
 ]
 
 /** 显式放行清单（`DALUO_BASH_ENV_PASSTHROUGH=A,B`）：名字命中敏感模式但**确实需要**传给子进程时用。 */
@@ -72,6 +91,8 @@ export function scrubbedParentEnv(
       continue
     }
     if (SENSITIVE_ENV_PATTERNS.some((p) => p.test(name))) continue
+    // 名字干净但值是「带凭据的 URL」也摘（issue #63；值可能 undefined，只对字符串判）
+    if (typeof value === 'string' && SENSITIVE_VALUE_PATTERNS.some((p) => p.test(value))) continue
     out[name] = value
   }
   return out

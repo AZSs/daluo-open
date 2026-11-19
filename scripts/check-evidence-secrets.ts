@@ -24,8 +24,12 @@ import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-/** 扫描面（仓根相对）。`.scratch/` 只扫 `.md`（那里还会放仓外大目录的符号链接，直接跳过）。 */
-export const 扫描根: readonly string[] = ['TODO.md', 'TODO-archive', 'postmortem', '.scratch']
+/**
+ * 扫描面（仓根相对）。`.scratch/` 只扫 `.md`（那里还会放仓外大目录的符号链接，直接跳过）。
+ * issue #62：会话日志（`.daluo/sessions/*.jsonl`）原样落工具输出（`cat .env` / `env` / 密钥回显），
+ * 只扫证据文档等于对「跑出来的真实凭证」视而不见——扩进扫描面，命中只**报告**、不改文件（重放语义不动）。
+ */
+export const 扫描根: readonly string[] = ['TODO.md', 'TODO-archive', 'postmortem', '.scratch', '.daluo/sessions']
 
 /** `.scratch/` 下只认这些后缀（其余是 probe 夹具 / 临时产物，不是证据）。 */
 const 草稿后缀 = ['.md'] as const
@@ -52,6 +56,8 @@ export const 敏感模式: readonly 敏感模式[] = [
   { id: 'github-token', 说明: 'GitHub token (ghp_/github_pat_)', 正则: /\b(?:ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})\b/g },
   { id: 'slack-token', 说明: 'Slack token (xox…)', 正则: /\bxox[baprs]-[A-Za-z0-9-]{10,}/g },
   { id: 'google-api-key', 说明: 'Google API key (AIza…)', 正则: /\bAIza[0-9A-Za-z_-]{30,}/g },
+  // issue #62：工具输出里常见的「明文赋值」形态（`env` / `cat .env` 的回显）。
+  { id: 'password-assignment', 说明: 'password=/passwd=/secret= 明文赋值', 正则: /\b(?:password|passwd|secret)\s*[:=]\s*["']?[^\s"',}]{6,}/gi },
 ]
 
 /**
@@ -137,7 +143,11 @@ export function 收集文件(根: string): string[] {
       出.push(绝对)
       continue
     }
-    走(绝对, (路径) => (项 === '.scratch' ? 草稿后缀.some((后缀) => 路径.endsWith(后缀)) : true))
+    走(绝对, (路径) => {
+      if (项 === '.scratch') return 草稿后缀.some((后缀) => 路径.endsWith(后缀))
+      if (项 === '.daluo/sessions') return 路径.endsWith('.jsonl')
+      return true
+    })
   }
   return 出.sort()
 }
