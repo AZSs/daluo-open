@@ -409,7 +409,8 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
               reply: (error instanceof Error ? error.message : String(error)) + note + 看门狗后缀(后台.watchdog, 看门狗提示),
             }
           }
-        }, subagentId, agentType ?? task, 子身份) // registry 用 subagentId 作为 agentId + 生成持久 logFile（resume 续写用）；
+        }, subagentId, agentType ?? task, 子身份, 隔离工具) // registry 用 subagentId 作为 agentId + 生成持久 logFile（resume 续写用）；
+        // 第五个参数 = 起它的工具集（issue #68）：subagent_send 续跑要把它原样传回 runSubagent
         // 第三个参数是**屏上的名字**（刀73b）：状态栏/`/status` 要认出「在跑的是哪个」，角色名优先，否则派活那句话
         return { kind: 'success', output: `已启动异步子代理 ${subagentId}（${TASK_LIST} task=subagent:${subagentId} 查结果 / ${SUBAGENT_STOP} ${subagentId} 停止 / ${SUBAGENT_SEND} ${subagentId} 续写）${隔离启动说明}` }
       }
@@ -489,6 +490,7 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
                 run: 收完,
                 startedAt: 起跑,
                 identity: 子身份,
+                tools: 隔离工具,
                 ...(agentType !== undefined ? { label: agentType } : { label: task }),
               })
               return {

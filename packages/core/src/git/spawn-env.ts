@@ -12,6 +12,8 @@
  * 见 `packages/core/test/vitest-setup.ts`）；产品侧同样中招：daluo 从钩子/子模块里被拉起时，
  * 它的 git 面会去读另一个仓库。
  */
+import { scrubbedParentEnv } from '../agent/env-scrub.ts'
+
 export const GIT_LOCATION_ENV = [
   'GIT_DIR',
   'GIT_WORK_TREE',
@@ -28,7 +30,10 @@ export const GIT_LOCATION_ENV = [
  * 不摘 `GIT_AUTHOR_*`/`GIT_EDITOR`/`GIT_CONFIG_*` 之类：它们不决定「去哪个仓库」，而且可能正是调用方想要的。
  */
 export function gitSpawnEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env }
+  // **先走与 bash 同一份脱敏**（issue #61）：git 会执行仓库自己的 hooks（`.husky/pre-commit`、
+  // `.git/hooks/*`），不可信仓库的 hook 能直接读父进程环境 ⇒ `DALUO_LLM_API_KEY` 等必须在交给
+  // git 之前摘掉。`DALUO_BASH_ENV_PASSTHROUGH` 的显式放行语义由 `scrubbedParentEnv` 原样保留。
+  const env = scrubbedParentEnv()
   for (const name of GIT_LOCATION_ENV) delete env[name]
   return { ...env, ...extra }
 }

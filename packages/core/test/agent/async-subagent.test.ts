@@ -368,3 +368,81 @@ describe('subagent_stop 交出部分产出（2026-10-31）', () => {
     expect(String(stop.kind === 'success' ? stop.output : '')).toBe('(子代理 agent-不存在 不存在或已非运行中)')
   })
 })
+
+/**
+ * issue #68：`subagent_send` 续跑时没把**原来的工具集**传回 `runSubagent` ⇒ 续跑那一轮工具面为空
+ * （模型看得到历史，却没有 read_file/edit/bash）。判据用**真 AgentRunner + 真 read_file**：
+ * 续跑那轮真的执行了读文件并把内容带回。
+ */
+describe('subagent_send 续跑带原工具集（issue #68，真 runner）', () => {
+  const 读文件Llm = (文本: string, 文件: string): LlmClient => {
+    let i = 0
+    const fetchMock = vi.fn(async () => {
+      i += 1
+      return new Response(JSON.stringify(i === 1
+        ? {
+            choices: [{ index: 0, finish_reason: 'tool_calls', message: {
+              role: 'assistant', content: null,
+              tool_calls: [{ id: 'call-read-1', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: 文件 }) } }],
+            } }],
+          }
+        : { choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 文本 } }] }), { status: 200 })
+    })
+    return new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock as unknown as typeof fetch)
+  }
+
+  it('★ spawn 存的工具集在续跑时传回去：续跑那轮真读到文件内容', async () => {
+    const { mkdtemp, writeFile } = await import('node:fs/promises')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const { Context } = await import('@daluo/cordis')
+    const { readFileTool } = await import('../../src/agent/tools/index.ts')
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-send-tools-'))
+    await writeFile(join(dir, 'a.txt'), '内容-A\n', 'utf8')
+    const 工具集 = [readFileTool]
+
+    const registry = asyncAgentRegistry()
+    const 首跑 = registry.spawn(
+      async (_signal, logFile) => {
+        const r = new AgentRunner().run({
+          prompt: '读 a.txt',
+          sessionId: 'sub-tools-1',
+          logFile,
+          tools: 工具集,
+          llm: 读文件Llm('首跑完成', join(dir, 'a.txt')),
+          decision: new Context(),
+        })
+        const out = await r
+        return { status: 'completed' as const, reply: out.reply }
+      },
+      'sub-tools-1',
+      '读文件子代理',
+      undefined,
+      工具集,
+    )
+
+    // 等首跑完成
+    for (let i = 0; i < 300 && registry.get(首跑.agentId)?.status === 'running'; i += 1) await new Promise((r) => setTimeout(r, 10))
+    expect(registry.get(首跑.agentId)?.status).toBe('completed')
+
+    // 续跑：send tool 的 runSubagent 会拿到 task.tools（修好后非空）——用真 runner 跑，断言真读到文件
+    const sendTool = createSendMessageTool((input) =>
+      new AgentRunner().run({
+        prompt: input.prompt,
+        sessionId: 首跑.agentId,
+        logFile: input.logFile,
+        ...(input.tools !== undefined ? { tools: input.tools } : {}),
+        llm: 读文件Llm('续跑完成', join(dir, 'a.txt')),
+        decision: new Context(),
+      }),
+    )
+    const sent = await sendTool.run({ agent_id: 首跑.agentId, message: '再读一次 a.txt 并报告内容' })
+    expect(sent.kind, `续跑该成功：${sent.kind === 'error' ? sent.message : ''}`).toBe('success')
+    // 续跑子会话日志里应有 read_file 的**成功**结果（真读到内容；工具面为空时这里会是「未注册工具」错误）
+    const 子日志 = await EventLog.restore(join((await import('../../src/agent/async-agent.ts')).SUBAGENTS_DIR, `${首跑.agentId}.jsonl`))
+    const 结果s = 子日志.snapshot().filter((e) => e.type === 'tool/result')
+    const 文本 = JSON.stringify(结果s)
+    expect(文本, '续跑那轮真的执行了 read_file').toContain('read_file')
+    expect(文本, '并且真读到文件内容').toContain('内容-A')
+  })
+})
