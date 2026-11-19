@@ -21,7 +21,7 @@
  * - **账本（S-01）管的是「决定」，规则表管的是「模式」**：账本按对象记账（记忆/环境变量/档位/工具），
  *   规则表是**匹配器**。把模式塞进账本会增加一层「从键反解模式」的脆弱，本刀不做（见 spec 的 Out of Scope）。
  */
-import { isAbsolute, resolve } from 'node:path'
+import { basename, isAbsolute, resolve } from 'node:path'
 
 import { isWithinDir } from './bash-escape.ts'
 import { tokenizeCommand } from './bash-rules.ts'
@@ -179,6 +179,67 @@ export function 命中权限规则(
     for (const rule of rules) {
       if (rule.action === action && 单条命中(rule, 事实)) return rule
     }
+  }
+  return undefined
+}
+
+/**
+ * **过宽放行程序的名单**（`P1-i`，spec/permission-response.md 演进）。
+ *
+ * 为什么这类 `allow` 前缀等于「整个能力免问」：它们是**解释器 / 包管理器 / 提权包装 / shell**——
+ * `prefix:'npm'` 放的不止一条命令，而是 `npm test`、`npm install <任意包>`、`npm run <任意脚本>`；
+ * `prefix:'python'` 直接是任意代码执行。若存同样把 `* / python / node / bash / npm run / sudo` 这批
+ * 识别成「过宽」并在自动放行前降级成 ask；本仓照这条判据做，名单只列**确定任意执行**的。
+ */
+export const 过宽放行程序: ReadonlySet<string> = new Set([
+  // shell / 命令解释器
+  'bash', 'sh', 'zsh', 'dash', 'fish', 'cmd', 'cmd.exe', 'powershell', 'pwsh',
+  // 语言运行时（等于任意代码执行）
+  'python', 'python3', 'node', 'deno', 'bun', 'ruby', 'perl', 'php', 'jshell',
+  // 提权 / 环境注入 / 间接执行
+  'sudo', 'su', 'doas', 'env', 'xargs', 'eval', 'exec', 'source',
+  // 构建 / 包管理（脚本与依赖内容任意）
+  'make', 'npm', 'npx', 'yarn', 'pnpm', 'corepack', 'pip', 'pip3', 'uv', 'uvx', 'poetry',
+  'cargo', 'rustc', 'go', 'java', 'dotnet', 'gradle', 'mvn', 'docker', 'podman',
+])
+
+/** 路径类工具里「写」的那几个：allow 规则不写 prefix = 整个写工具免问（同样是过宽）。 */
+const 过宽无前缀工具: ReadonlySet<string> = new Set(['write_file', 'edit', 'multiedit'])
+
+/**
+ * **这条 allow 规则是不是过宽**（`P1-i`）：返回原因（undefined = 宽度可接受）。
+ *
+ * 只判 `allow` 规则（deny 越宽越安全，不算问题）。两条判据：
+ * ① **shell / 终端 / 写工具不写 `prefix`** ⇒ 「这个工具永久免问」——shell 那条等于放开任意命令；
+ * ② **shell 的prefix 首词命中 `过宽放行程序`**（`npm`、`python`、`bash`、`sudo`…）——
+ *    token 前缀语义下它放的是「这个程序的一切用法」，而不止用户以为的那条。
+ *
+ * 判据故意**保守**（只列确定任意执行的）：判宽了只是多问一句，判窄了才是把一条误写当安全边界。
+ */
+export function 过宽放行原因(rule: PermissionRule, 事实: 规则事实): string | undefined {
+  if (rule.action !== 'allow') return undefined
+  const shellish = 事实.meta?.shell === true || 事实.meta?.interactiveShell === true
+  if (rule.prefix === undefined) {
+    if (shellish) return '没写 prefix ⇒ 这个 shell 工具的所有命令都免问（连 sudo/删库也不用确认）'
+    if (过宽无前缀工具.has(rule.tool)) return '没写 prefix ⇒ 整个写工具免问（任意路径/任意内容）'
+    return undefined
+  }
+  if (!shellish) return undefined
+  const 段 = rule.prefix.trim().split(/\s+/).filter(Boolean)
+  const 首词 = basename(段[0] ?? '')
+  if (!过宽放行程序.has(首词)) return undefined
+  // ①**只写了程序名**（单 token）⇒ 这个程序的一切用法都免问
+  if (段.length === 1) {
+    return `prefix 只写了「${首词}」（解释器/包管理器/提权包装）⇒ 放的是这个程序的**一切用法**，不止你以为的那条`
+  }
+  // ②点名了子命令（`npm test` / `node server.js`）⇒ 用户说的是具体那条，不算过宽；
+  //    但 `<包管理器> run/exec/dlx` 与**带选项的解释器**（`bash -c`、`python -c`）仍是任意执行。
+  const 包管理器 = new Set(['npm', 'pnpm', 'yarn', 'bun', 'uv', 'uvx', 'poetry', 'cargo', 'corepack'])
+  if (包管理器.has(首词) && ['run', 'exec', 'dlx', 'execx'].includes(段[1] ?? '')) {
+    return `prefix「${rule.prefix}」放的是「任意脚本」——请写到具体脚本名（如「${首词} run test」）`
+  }
+  if ((段[1] ?? '').startsWith('-')) {
+    return `prefix「${rule.prefix}」带的是解释器选项（如 -c/-e）⇒ 仍是任意代码执行`
   }
   return undefined
 }

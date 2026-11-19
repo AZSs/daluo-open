@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { 命中权限规则, 解析权限规则, 自证概览, 规则描述, 校验规则自证, type PermissionRule } from '../../src/agent/permission-rules.ts'
+import { 命中权限规则, 解析权限规则, 自证概览, 规则描述, 过宽放行原因, 校验规则自证, type PermissionRule } from '../../src/agent/permission-rules.ts'
 import type { ToolMetadata } from '../../src/agent/tool.ts'
 
 /**
@@ -263,5 +263,40 @@ describe('规则自证（P1-04）：样例真跑一遍匹配器，判不了就�
   it('解析：样例两边都空 ⇒ 不留空壳（下游少一个「有没有内容」的分支）', () => {
     const [r] = 解析权限规则([{ action: 'allow', tool: 'bash', examples: { match: [], notMatch: ['  '] } }])
     expect(r!.examples).toBeUndefined()
+  })
+})
+
+
+describe('过宽 allow 规则识别（P1-i）', () => {
+  const 事实 = (toolName: string, input: unknown, meta?: ToolMetadata): Parameters<typeof 过宽放行原因>[1] => ({
+    toolName, input, ...(meta !== undefined ? { meta } : {}), 基点: cwd,
+  })
+
+  it('★ shell 不写 prefix ⇒ 过宽（整个工具免问）；写窄命令 ⇒ 可接受', () => {
+    expect(过宽放行原因({ action: 'allow', tool: 'bash' }, 事实('bash', { command: 'npm test' }, shell))).toContain('没写 prefix')
+    expect(过宽放行原因({ action: 'allow', tool: 'bash', prefix: 'npm test' }, 事实('bash', { command: 'npm test' }, shell))).toBeUndefined()
+  })
+
+  it('★ 解释器/包管理器/提权包装作首词 ⇒ 过宽（放的是这个程序的一切用法）', () => {
+    for (const p of ['npm', 'pnpm', 'python', 'python3', 'node', 'bash', 'sudo', 'env', 'xargs']) {
+      const r = 过宽放行原因({ action: 'allow', tool: 'bash', prefix: p }, 事实('bash', { command: `${p} x` }, shell))
+      expect(r, `应判过宽：${p}`).toContain('一切用法')
+    }
+    // 绝对路径的同一程序也算（`/usr/bin/python3`）
+    expect(过宽放行原因({ action: 'allow', tool: 'bash', prefix: '/usr/bin/python3' }, 事实('bash', {}, shell))).toContain('python3')
+    // 带解释器选项（-c/-e）= 任意代码执行
+    expect(过宽放行原因({ action: 'allow', tool: 'bash', prefix: 'bash -c' }, 事实('bash', {}, shell))).toContain('任意代码')
+    // `<pm> run` = 任意脚本，即便清单里已含 npm，这条对 cargo/uv 这类无前缀清单的也成立
+    expect(过宽放行原因({ action: 'allow', tool: 'bash', prefix: 'cargo run test' }, 事实('bash', {}, shell))).toContain('任意脚本')
+  })
+
+  it('★ 写工具不写 prefix ⇒ 过宽；只读工具不写 prefix ⇒ 不算（放行只读没有放大风险）', () => {
+    expect(过宽放行原因({ action: 'allow', tool: 'write_file' }, 事实('write_file', {}, readTool))).toContain('写工具免问')
+    expect(过宽放行原因({ action: 'allow', tool: 'edit' }, 事实('edit', {}, { readOnly: false, pathScoped: true }))).toContain('写工具免问')
+    expect(过宽放行原因({ action: 'allow', tool: 'read_file' }, 事实('read_file', {}, readTool))).toBeUndefined()
+  })
+
+  it('deny 规则不判宽度（越宽越安全）', () => {
+    expect(过宽放行原因({ action: 'deny', tool: 'bash' }, 事实('bash', {}, shell))).toBeUndefined()
   })
 })
