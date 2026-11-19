@@ -62,7 +62,14 @@ export function createSendMessageTool(
         if (不一致 !== undefined) return { kind: 'error', message: `${SUBAGENT_SEND}: ${不一致}` }
       }
       // 续跑：同 logFile（restore 已有 session + append user + 继续）——子代理上下文保留。
-      const result = await runSubagent({ prompt: message, logFile: task.logFile, sessionId: agentId })
+      // **工具集也要带回去**（issue #68）：不带的话续跑那轮工具面为空（只剩自动注册的 session_read/task_list），
+      // 「在它的上下文上继续」变成「让它空口回答」。
+      const result = await runSubagent({
+        prompt: message,
+        logFile: task.logFile,
+        sessionId: agentId,
+        ...(task.tools !== undefined ? { tools: task.tools } : {}),
+      })
       task.reply = result.reply
       task.status = 'completed'
       return { kind: 'success', output: result.reply }

@@ -166,7 +166,9 @@ describe('run 收尾后的进程寿命（issue #48）', () => {
       // ③ 「退出快」不许靠把尾巴变成孤儿换：后台进程必须真没了
       const pid = await 读pid(pidFile)
       let 等 = 0
-      while (活着(pid) && 等 < 50) {
+      // 窗口 15s（原 5s）：全量 vitest 并行 + 嵌套真进程时，shutdown/信号投递会被 load 拉长；
+      // 本机单跑/仅 cli 套件一直是 <1s。这里放宽的是**等待窗口**，判据（最终必须死）不变。
+      while (活着(pid) && 等 < 150) {
         await new Promise((r) => setTimeout(r, 100))
         等 += 1
       }
@@ -196,7 +198,7 @@ describe('run 收尾后的进程寿命（issue #48）', () => {
       expect(result!.background_tasks_pending, '转后台那条也要外化尾巴读数').toBe(1)
       const pid = await 读pid(pidFile)
       let 等 = 0
-      while (活着(pid) && 等 < 50) {
+      while (活着(pid) && 等 < 150) {
         await new Promise((r) => setTimeout(r, 100))
         等 += 1
       }

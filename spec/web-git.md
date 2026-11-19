@@ -80,3 +80,19 @@ del 红 `rgb(236,19,19)`、add 绿 `rgb(34,197,94)`）。截图 `shots/56`。
 ## 演进：git 面不吃**上层 git 传下来的**定位变量（2026-09-20）
 
 > 这一节已迁出（2026-11）：正文见 `web-git-history.md`（同名小节）。
+
+## 演进：git 子进程环境也走脱敏（issue #61，2026-11-19）
+
+**问题**：`gitSpawnEnv()` 只摘 `GIT_*` 仓库定位变量、**其余原样继承**父环境；而 `git commit` 会执行仓库
+自己的 hooks（`.husky/pre-commit`、`.git/hooks/*`）——不可信仓库的 hook 进程能直接读到
+`DALUO_LLM_API_KEY` 等密钥。bash 路径早已走 `env-scrub.ts` 的 `SENSITIVE_ENV_PATTERNS` 摘掉
+`*KEY*/*SECRET*/*TOKEN*/*PASSWORD*`，git 路径没有 ⇒ 同一个威胁面两套策略。
+
+**做法**：`gitSpawnEnv()` 先调 `scrubbedParentEnv()`（与 bash 同一份实现、同一份模式表与
+`DALUO_BASH_ENV_PASSTHROUGH` 显式放行语义），再摘 `GIT_LOCATION_ENV`。git 本身不需要这些密钥，纯收益。
+
+**边界（如实记）**：脱敏按**变量名**判（命中四类模式），值里嵌着密钥的变量（`*_JSON` 等）不在本刀；
+与 bash 的既有边界完全一致（同一份模式表，不另立第二套）。
+
+**测试**：`git/ambient-git-env.test.ts`（纯函数：敏感变量摘、非敏感照旧、`GIT_*` 仍摘；真仓库真
+`pre-commit` hook：hook 里读不到 `MY_SECRET`/`MY_API_KEY`，`SAFE_VAR` 照旧传得到）。

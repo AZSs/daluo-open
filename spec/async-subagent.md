@@ -59,3 +59,22 @@ spawn 异步返回 agentId（不阻塞）；query 运行中 / 完成 + reply；s
   `controllers` ⇒ `subagent_stop` 能打断它；③完成语义与 `spawn` 共用同一段「挂完成」（只在仍 running
   时写终态——被 stop 过保持 stopped）。
 - 与 `spawn` 的共用：完成回调抽成私有 `挂完成`，两条入口行为不漂。
+
+## 演进：`subagent_send` 续跑带回原工具集（issue #68，2026-11-19）
+
+**问题**：后台 spawn 时把跑子代理用的工具集传给 `runSubagent`，但**没有存到任务上**；
+`subagent_send` 续跑只传 `{ prompt, logFile, sessionId }` ⇒ `AgentRunner.run` 的
+`registry.registerMany(input.tools ?? [])` 拿到空表，只剩自动注册的 `session_read`/`task_list`。
+后果：续跑那轮模型看得到历史，却**没有 read/edit/bash**——「在它的上下文上继续」变成「让它空口回答」。
+（`subagent_send` 的 identity 校验只防「cwd/工具集变了还硬续」，不提供工具本身。）
+
+**做法**：`AsyncAgentTask` 增进程内字段 `tools`（原则①豁免：进程死即灭，续跑本来也只在同进程可用）；
+`AsyncAgentRegistry.spawn(..., tools?)` 与 `adoptInFlight({ tools? })` 都记录起它时的工具集
+（交接转后台也带上），`subagent_send` 续跑时原样传回 `runSubagent`。旧任务没有 `tools` ⇒ 不传
+（行为与改动前一致，不假装）。
+
+**边界（如实记）**：工具集是**进程内运行态**，不落日志；跨进程续跑（进程重启后）本来就不支持。
+身份校验仍按**当前装配**比对（工具面变了照旧拒绝），与本字段互补：一个防错配、一个保证能力面不丢。
+
+**测试**：`async-subagent.test.ts`（真 `AgentRunner` + 真 `read_file`：spawn 记录工具集 → 续跑那轮
+**真读到文件内容**；工具集为空时该断言会看到「未注册工具」的错误结果）。
