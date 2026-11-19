@@ -2,7 +2,8 @@
 
 > 状态：**accepted（已实现，typecheck 0 错 + 工具单测 11 用例全绿）**。让 agent 能真实做事的最小工具集（tech-stack 定案：最小集起步，按需长）。
 > **工具放 core 内 `packages/core/src/agent/tools/`，与核心同仓同版、不独立发版**——发版考量：工具与核心当前强耦合（Tool 接口/契约/循环互相拉扯），独立包发版协调成本 > 收益；等接口稳定、确有第三方自写工具/产品选装工具集需求时再评估拆包（届时 Tool 接口已在 core 稳定，拆是顺手）。
-> 真实执行不沙箱（用户拍板 v1）——本地个人用凭 env key 授权；沙箱/权限经 before/tool 决策点后续接。
+> **执行隔离（2026-11-19 补正）**：v1 时「真实执行不沙箱、凭 env key 授权」；现缺省已挂 OS 沙箱（`spec/sandbox.md`），
+> 权限策略走 before/tool 决策点（`spec/policy.md`）。两层的边界：policy 判「允许与否」，sandbox 管「执行怎么受限」。
 
 ## Problem Statement
 

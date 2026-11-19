@@ -61,7 +61,8 @@ export class AgentRunner {
 ```
 
 - `run`：EventLog.create(logFile) → append session/created(seq1) + message/user(seq2, prompt) → 用 scheduler（request step）+ ctx 跑 → 取 fold 态最后 assistant 文本作 reply → 返回。
-- **不做**多轮/tool/overflow 编排——v1 单轮，scheduler 机制已就位，多轮是后续 agent 流程（新增 step）。
+- **v1 单轮**：当时不做多轮/tool/overflow 编排，scheduler 机制已就位、留作后续 step。
+  **2026-11-19 补正**：多轮 / tool 循环 / overflow 恢复均已落地，正文见 `spec/tool-loop.md`、`spec/scheduler.md`；本节保留 v1 语态，不复述后续实现。
 
 ### 3. request step（真实，落文件）
 
@@ -103,7 +104,7 @@ const requestStep: Step = {
 ## Out of Scope
 
 - CLI 包（`@daluo/cli`，薄壳读 env + 调 runner 打印——本实现配套建最小，或另 spec）。
-- tool 执行 / 多轮续跑 / overflow 恢复编排（transport 无 function calling，后续）。
+- ~~tool 执行 / 多轮续跑 / overflow 恢复编排~~（v1 时 transport 无 function calling；**均已落地**，见上条补正）。
 - on/error 决策点接入真实错误路径（后续）。
 - session 目录管理（沿用：调用方传 logFile）。
 
