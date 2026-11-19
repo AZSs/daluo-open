@@ -319,3 +319,24 @@ _Avoid_: 把 sandbox 规则硬编码进 policy（policy 是 plugin 可插拔的�
 `policy.test.ts`（`bareRunCaveat` 喂 win32 availability ⇒ ask 文案含「无 OS 隔离/Windows/无约束」；
 没请求沙箱 ⇒ 不打扰）；`sandbox-cloud.test.ts` 的 `DALUO_REQUIRE_SANDBOX` 六例（bash/terminal 拒绝、
 缺省不拦、裸跑说明三支可见）；`doctor.test.ts`（sandbox none ⇒ warn）。
+
+## 演进：`readOnlyRoots` 接进沙箱输入（issue #56，2026-11-19）
+
+**问题**：`readOnlyRoots`（技能目录）参与了 policy 的**可及根判定**，却从没进过**沙箱输入**——
+`tools/bash.ts` 会读 `input.sandbox.readOnlyRoots`，但全仓没有生产代码写这个字段。而 bwrap 是白名单式
+（只绑 workspace），技能目录在命名空间里**根本不存在** ⇒ 策略说「可读」、grep/glob 报「没有这个文件」。
+这是「策略允许、执行读不到」的第二种形态（第一种是 readOnlyRoots 之前的 read_file/read_roots 不对称）。
+
+**做法**：
+- 新增 `agent/sandbox-input.ts` 的 `沙箱规格(workspace, readOnlyRoots, { readOnly })` 作**单一构造点**：
+  `readOnly` 只在显式 true 时出现；`readOnlyRoots` **只在有根时**出现（不配置时形状与改动前逐字相同）。
+- `policy.ts` 的 6 处内联 sandbox 字面量（`bashInput` / `readOnlySandboxInput` / plan 三处 /
+  交互式 shell）全部改走它 ⇒ 以后加字段只改一份，不会再出现「策略认了、执行层拿不到」。
+- 执行层消费方不变：bwrap `--ro-bind`、seatbelt 的 deny 行由 `tools/bash.ts` 传参（既有实现与测试）。
+
+**边界（如实记）**：seatbelt 的只读档本来就「读不限、写全拒」，`readOnlyRoots` 只是多一条冗余 deny；
+真正的缺口在 bwrap（白名单式）。本机 darwin 无法真跑 bwrap，判据用**纯函数参数**（`buildBwrapProfileArgs`）
++ **policy 输入形状**两层钉住，静态证据不冒充真跑。
+
+**测试**：`policy.test.ts`（bash 放行 / 只读工具放行的 sandbox 都带 `readOnlyRoots`；不配置时形状逐字不变）；
+`sandbox-c4.test.ts`（bwrap `--ro-bind`、seatbelt deny 顺序，既有）。

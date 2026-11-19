@@ -780,3 +780,78 @@ describe('createPolicy 危险命令模式表（若存对比吸收 P0-8，spec/po
     expect(chown.kind === 'deny' ? chown.reason : '').toContain('递归改所有权')
   })
 })
+
+/**
+ * issue #50：凭据短名单此前只展开 `~`，`$HOME` / `${HOME}` 写法原样当相对路径 ⇒ 在 workspace 档放行。
+ * 判据：已知变量（HOME/PWD）展开后再判；未知变量 + 凭据形状 ⇒ fail-closed ask（不静默放行）。
+ */
+describe('bash 凭据短名单：变量写法（issue #50）', () => {
+  it('★ `$HOME` / `${HOME}` / 引号写法都 deny（与 `~` 同判）', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [], profile: 'workspace' })
+    for (const command of [
+      'cat $HOME/.ssh/id_rsa',
+      'cat ${HOME}/.ssh/id_rsa',
+      'cat "$HOME/.ssh/id_rsa"',
+      'head -c 100 $HOME/.ssh/id_rsa',
+      'grep TOPSECRET "$HOME/.ssh/id_rsa"',
+    ]) {
+      const out = policy(call({ toolName: 'bash', input: { command } }))
+      expect(out.kind, command).toBe('deny')
+    }
+  })
+
+  it('★ `$PWD` 展开后按「界内不拦」口径（项目自己的凭据文件是正常开发对象）', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [], profile: 'read-only' })
+    // 变量本身是「动态词」⇒ 不会自动放行（既有口径），这里只钉**不 deny**。
+    expect(policy(call({ toolName: 'bash', input: { command: 'cat $PWD/.env' } })).kind).not.toBe('deny')
+  })
+
+  it('★ 未知变量 + 凭据形状 ⇒ ask（静态判不了，不静默放行）', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [], profile: 'workspace' })
+    const out = policy(call({ toolName: 'bash', input: { command: 'cat $SECRET_DIR/.ssh/id_rsa' } }))
+    expect(out.kind).toBe('ask')
+  })
+
+  it('阳性对照：`$HOME` 下的普通文件不受影响、其它变量也不误伤', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [], profile: 'read-only' })
+    expect(policy(call({ toolName: 'bash', input: { command: 'cat $HOME/notes.txt' } })).kind).not.toBe('deny')
+    expect(policy(call({ toolName: 'bash', input: { command: 'cat $SOME_DIR/notes.txt' } })).kind).not.toBe('deny')
+    // 无变量的普通文件照旧自动放行（证明上面不是「一律不 deny」的空断言）
+    expect(policy(call({ toolName: 'bash', input: { command: 'cat notes.txt' } })).kind).toBe('allow')
+  })
+})
+
+/**
+ * issue #56：`readOnlyRoots` 参与了可及根判定，却没进**沙箱输入** ⇒ bwrap（白名单式）里技能目录
+ * 根本不存在：策略说可读、grep/glob 报「没有这个文件」。判据钉「策略把根交给了执行层」。
+ */
+describe('沙箱输入带 readOnlyRoots（issue #56）', () => {
+  afterEach(() => setSandboxProbe(undefined))
+  const 技能根 = resolve('/opt/skills')
+
+  it('★ bash 放行时 sandbox 带 readOnlyRoots（与可及根同源）', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [], profile: 'danger-full', enableBashSandbox: true, readOnlyRoots: [技能根] })
+    const out = policy(call({ toolName: 'bash', input: { command: 'echo hi' } }))
+    expect(out.kind).toBe('allow')
+    expect((inputOf(out) as { sandbox?: unknown }).sandbox).toMatchObject({ workspace: cwd, readOnlyRoots: [技能根] })
+  })
+
+  it('★ 只读工具放行时 sandbox 带 readOnlyRoots（grep 技能目录读得到的前提）', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [], profile: 'read-only', enableBashSandbox: true, readOnlyRoots: [技能根] })
+    const out = policy(call({
+      toolName: 'grep',
+      input: { pattern: 'x', path: cwd },
+      meta: { readOnly: true, pathScoped: true } as ToolMetadata,
+    }))
+    expect(out.kind).toBe('allow')
+    expect((inputOf(out) as { sandbox?: unknown }).sandbox).toMatchObject({ workspace: cwd, readOnly: true, readOnlyRoots: [技能根] })
+  })
+
+  it('★ 不配 readOnlyRoots ⇒ sandbox 形状与改动前逐字相同（不多出字段）', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [], profile: 'danger-full', enableBashSandbox: true })
+    const out = policy(call({ toolName: 'bash', input: { command: 'echo hi' } }))
+    const sandbox = (inputOf(out) as { sandbox?: Record<string, unknown> }).sandbox
+    expect(sandbox).toEqual({ workspace: cwd })
+    expect(sandbox !== undefined && 'readOnlyRoots' in sandbox, '不配置时不许出现该字段').toBe(false)
+  })
+})

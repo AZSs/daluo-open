@@ -20,7 +20,8 @@ import {
   type Verified,
 } from '@daluo/server'
 import { 压缩设置读数, type 压缩设置来源 } from './compact-settings.ts'
-import { loadDotEnv, parseProfileEnv } from './cli-shared.ts'
+import { parseProfileEnv } from './cli-shared.ts'
+import { 读项目env } from './project-env.ts'
 import { 未识别旋钮出声 } from './knob-notice.ts'
 import { resolveLlmEnv } from './user-config.ts'
 import { cliVersion } from './version.ts'
@@ -259,8 +260,11 @@ export interface ServeCommandInput {
 export async function runServeCommand(input: ServeCommandInput): Promise<void> {
   // 凭证链（spec：首次体验批次2）：项目 .env < process.env < 用户配置。与 cli-shared 同源取法。
   const llmEnv = await resolveLlmEnv({ cwd: input.cwd, processEnv: { ...process.env, ...input.env } })
+  // 项目 .env 不许开危险模式（issue #54）——serve 是长驻进程入口，与 setupSession 同一条信任边界。
+  const 项目env = 读项目env(`${input.cwd}/.env`, (l) => process.stderr.write(`${l}
+`))
   const merged: Record<string, string | undefined> = {
-    ...loadDotEnv(`${input.cwd}/.env`),
+    ...项目env.env,
     ...process.env,
     ...llmEnv,
     ...input.env,

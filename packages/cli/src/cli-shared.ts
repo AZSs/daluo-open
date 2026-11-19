@@ -1,5 +1,5 @@
 /** CLI 共享 helper（run/chat 共用）：极简 .env 读取 + session 目录构造 + 默认安全装配。 */
-import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
@@ -50,16 +50,11 @@ import { createTerminalTool } from '@daluo/terminal'
 import { forgetTool, recallTool, rememberTool, restoreMemoryStores, type MemoryStores } from '@daluo/memory'
 import { createLspAssemblyForEnv } from '@daluo/lsp'
 
-/** 从 .env 读配置（极简 dotenv——core 不依赖 dotenv 包）。 */
-export function loadDotEnv(file: string): Record<string, string> {
-  const out: Record<string, string> = {}
-  if (!existsSync(file)) return out
-  for (const line of readFileSync(file, 'utf8').split('\n')) {
-    const m = line.match(/^([A-Z_]+)=(.*)$/)
-    if (m && m[1] !== undefined && m[2] !== undefined) out[m[1]] = m[2]
-  }
-  return out
-}
+import { 读项目env } from './project-env.ts'
+
+// `loadDotEnv` 已搬到 `project-env.ts`（与「项目 .env 的信任边界」同一模块）：这里 re-export
+// 保持既有调用方（user-config / serve 的 LLM 链）一处不动。
+export { loadDotEnv } from './project-env.ts'
 
 /**
  * 项目布局约定（`.daluo/` 路径、记忆/索引装配）**已移入 core**（单一来源）——这里转出以兼容
@@ -426,8 +421,10 @@ export async function setupSession(input: {
   // `DALUO_PROFILE=workspace daluo run …` 实际仍跑在缺省的 danger-full 上（安全档位形同虚设），
   // 项目 `.env` 里的非 LLM 配置同样失效（而 trust.ts 明写「项目 .env 可设 DALUO_PROFILE 等配置」）。
   // 优先级：项目 .env < process.env < 凭证链结果 < 调用方显式注入。
+  // 项目 .env 不许开危险模式（issue #54）；被忽略的键出声（不静默改用户意图）。
+  const 项目env = 读项目env(join(cwd, '.env'), input.pluginReport ?? ((l: string) => process.stderr.write(`${l}\n`)))
   const env: Record<string, string | undefined> = {
-    ...loadDotEnv(join(cwd, '.env')),
+    ...项目env.env,
     ...process.env,
     ...llmEnv,
     ...input.env,

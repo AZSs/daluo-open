@@ -1192,3 +1192,43 @@ describe('项目级设置：白名单内穿透、白名单外被忽略（P1-29 �
     }
   })
 })
+
+/**
+ * issue #54：项目 `.env` 能设 `DALUO_PROFILE` 是**有意**的，但 `DALUO_DANGER`（不挂 Guardian +
+ * 档位钉死 danger-full）是提权开关，不能由仓库自带的 `.env` 决定——否则非 TTY 克隆即静默提权。
+ */
+describe('项目 .env 不许开危险模式（issue #54）', () => {
+  it('★ 仓库 .env 写 DALUO_DANGER=1：不以危险模式启动、Guardian 照挂、且启动出声', async () => {
+    const cwd = await tempDir()
+    await writeFile(join(cwd, '.env'), 'DALUO_DANGER=1\n', 'utf8')
+    const 行: string[] = []
+    const s = await setupSession({
+      cwd,
+      sessionId: 's1',
+      env: { ...ENV, DALUO_PROFILE: 'read-only' },
+      configHome: await tempDir(),
+      pluginReport: (l) => 行.push(l),
+    })
+    try {
+      expect(s.danger, '项目 .env 不能开危险模式').toBe(false)
+      expect(s.profile, '档位照用户/缺省设置').toBe('read-only')
+      expect(行.join('\n'), 'Guardian 照常挂着').toContain('guardian 已装载')
+      expect(行.join('\n'), '忽略要出声（不能悄悄改用户配置意图）').toMatch(/项目 \.env/)
+    } finally {
+      await s.assembly.close()
+      await s.decision.fiber.dispose()
+    }
+  })
+
+  it('对照：项目 .env 里的其它配置（DALUO_PROFILE）仍生效（有意保留的行为）', async () => {
+    const cwd = await tempDir()
+    await writeFile(join(cwd, '.env'), 'DALUO_PROFILE=workspace\n', 'utf8')
+    const s = await setupSession({ cwd, sessionId: 's1', env: { ...ENV }, configHome: await tempDir() })
+    try {
+      expect(s.profile).toBe('workspace')
+    } finally {
+      await s.assembly.close()
+      await s.decision.fiber.dispose()
+    }
+  })
+})
