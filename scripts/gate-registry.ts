@@ -337,6 +337,20 @@ ${注入违规 ? "  { description: `当前目录 ${process.cwd()}` },\n" : ''}]
     },
   },
   {
+    脚本: 'scripts/check-lint.ts',
+    npm脚本: 'check:lint',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(根, 注入违规) {
+      // 受检面 = 各包 `src/**` + `scripts/**`，且有「受检文件数下限」（MIN_文件=400）——夹具必须撑过它。
+      // 合法侧：400 个 `export const`（导出声明不算未使用）；注入违规：`var x: any` + 未使用的局部变量
+      // —— 正是「风格退化悄悄混进来」的形状（var / any / 死变量三类一起塞）。
+      for (let i = 0; i < 400; i += 1) 写文件(根, `packages/core/src/f${i}.ts`, `export const v${i} = ${i}\n`)
+      if (注入违规) 写文件(根, 'packages/core/src/bad.ts', 'var x: any\nconst unused = 1\n')
+      return { cwd: 根, 参数: [] }
+    },
+  },
+  {
     脚本: 'scripts/check-structured-contracts.ts',
     npm脚本: 'check:structured',
     违规退出码: 1,
