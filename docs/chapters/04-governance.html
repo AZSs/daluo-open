@@ -92,7 +92,7 @@
   <p>
     与之相对，<strong>进程内一次性运行态刻意不落事件</strong>：预算的 <code>turns</code>/<code>tokens</code> 计数、
     防重复熔断的命中记录、溢出恢复的压缩次数，都是 per-run 的，进程死即灭、且能由日志重算。
-    这条划界写在 <code>spec/repeat-reminder.md</code>「契约影响」节：提醒是动态 context 块、
+    这条划界写在 <a href="../../spec/repeat-reminder.md"><code>spec/repeat-reminder.md</code></a>「契约影响」节：提醒是动态 context 块、
     熔断记录是 <code>ctx.repeatStop</code>，<strong>无新 SessionEvent</strong>。
   </p>
 
@@ -236,7 +236,7 @@
     <strong>失败模式（真实事故，非推演）</strong>：产品五个入口此前<strong>一个都不传 budget</strong>，
     打转的模型于是只能撞 <code>scheduler.MAX_STEPS</code>，而那里是 <strong>throw</strong>——
     调用方拿不到 <code>stopReason</code>、用户看不到原因，CLI/HTTP 直接崩或 500。
-    <code>spec/budget.md</code>「产品入口缺省」节记了复现输出：
+    <a href="../../spec/budget.md"><code>spec/budget.md</code></a>「产品入口缺省」节记了复现输出：
     <code>llmCalls=250 … thrown=Scheduler: 超过 1000 步仍未结束（疑似死循环）</code>。
     回归用例锁在 <code>packages/core/test/agent/repeat-guard.test.ts:424-440</code>：
     缺省预算下打转必须是 <code>budget-turns</code>，<strong>不得</strong>出现步数护栏异常。
@@ -265,14 +265,14 @@
     这条 fail loud 有明确理由（<code>agent/budget.ts:78</code> 注释）：静默兜底会让「我明明设了 500」变成查不出的悬案；
     用例在 <code>packages/core/test/agent/budget.test.ts:102-106</code>（<code>0</code> / <code>-3</code> / <code>abc</code> / <code>2.5</code> 全抛）。
     装配侧：CLI 三入口经 <code>cli-shared.ts:221</code> 一处接上 <code>sessionBudgetFromEnv</code>——
-    这本身是防漂移措施，因为「各写一份 → 漏一处」在本仓真实发生过（<code>spec/budget.md</code> 决策 6 逐处列了五行证据）。
+    这本身是防漂移措施，因为「各写一份 → 漏一处」在本仓真实发生过（<a href="../../spec/budget.md"><code>spec/budget.md</code></a> 决策 6 逐处列了五行证据）。
   </p>
 
   <h3>2.4 为什么不是另一种写法</h3>
 
   <p>
     <strong>为什么不做成 loop 里的 <code>if</code>：</strong>主循环的形态约定是「分支即 step」
-    （<code>spec/scheduler.md</code> 的声明式编排）。写成 <code>if</code> 有两个具体代价：
+    （<a href="../../spec/scheduler.md"><code>spec/scheduler.md</code></a> 的声明式编排）。写成 <code>if</code> 有两个具体代价：
     一是「超没超」不再是一个可单测的 outcome（现在可以是，用例就在
     <code>packages/core/test/agent/budget.test.ts:61-80</code>）；
     二是无预算时的行为会与「有预算」分叉成两条代码路径，而现在的写法是<strong>无条件装配 + 直通</strong>——
@@ -294,7 +294,7 @@
     <code>turns</code> 是本进程自计的，可靠；<code>tokens</code> 不是——任何字符级估算都会漂。
     所以 token 预算只认真实回包：<code>agent/request-step.ts:255-258</code> 在
     <code>response.usage</code> 存在时累加 <code>promptTokens + completionTokens</code>，
-    <code>spec/budget.md</code> 决策 4 把它写成「与 token 估算器同源，不额外发明估算」。
+    <a href="../../spec/budget.md"><code>spec/budget.md</code></a> 决策 4 把它写成「与 token 估算器同源，不额外发明估算」。
     同一个 <code>usage</code> 还被喂给压缩阈值的估算器做自校准
     （<code>agent/request-step.ts:259-262</code> → <code>session/token-estimator.ts:25</code> 的 <code>observe</code>），
     这是本页下一节要讲的那条链的前半段。
@@ -333,7 +333,7 @@
           <td>工具内自限</td>
           <td>各工具自身语义护栏（read 的 offset/limit、二进制预检等）</td>
           <td>与上下文预算无关，保留</td>
-          <td><code>spec/result-budget.md</code> §2 表</td>
+          <td><a href="../../spec/result-budget.md"><code>spec/result-budget.md</code></a> §2 表</td>
         </tr>
       </tbody>
     </table>
@@ -439,7 +439,7 @@
     这是本节最容易被误读的一条：<strong>落盘的那份全文不是事实来源</strong>。
     事实是事件里那个 stub（模型当时看到的就是它，可重放）；<code>.daluo/tool-results/</code> 下的文件只是
     为了让模型还能 <code>read_file</code> 续读而留的一份拷贝，删掉它不丢任何可重放的信息——
-    <code>spec/result-budget.md</code>「三原则 reconcile」节把它明确写成「可丢弃派生缓存，不进 fold/snapshot/compaction/to-llm」。
+    <a href="../../spec/result-budget.md"><code>spec/result-budget.md</code></a>「三原则 reconcile」节把它明确写成「可丢弃派生缓存，不进 fold/snapshot/compaction/to-llm」。
     所以此处的正确读法是：stub 是真相，文件是缓存。
   </p>
 
@@ -523,7 +523,7 @@
     三处细节都是有意为之。其一，<strong><code>slice(1)</code> 排除 system 前缀</strong>：
     system 里是每轮字节稳定的指引，拿它参与预算会让「指引变长」误触发压缩。
     其二，循环上限 <strong>3</strong>：防连续压缩死循环（与溢出恢复那条路的熔断同值，
-    上游三家对齐见 <code>spec/compaction.md</code> 演进节）。
+    上游三家对齐见 <a href="../../spec/compaction.md"><code>spec/compaction.md</code></a> 演进节）。
     其三，每压一次都<strong>重建消息</strong>再重新估算，而不是按算出来的差值一次压到位。
   </p>
 
@@ -683,7 +683,7 @@
   <p>
     <strong>为什么不是另一种写法</strong>：压缩最自然的替代是「就地改写内存里的 messages」或「物理截断日志文件」。
     前者让压缩结果变成日志之外的第二个真相（进程死即丢、与重放分叉）；后者直接违背 append-only——
-    <code>spec/compaction.md</code> 的领域语言把「物理截断日志文件」明确列为 <em>Avoid</em>。
+    <a href="../../spec/compaction.md"><code>spec/compaction.md</code></a> 的领域语言把「物理截断日志文件」明确列为 <em>Avoid</em>。
     daluo 为这个选择付的代价也如实记着：<strong>fold 不因此加速</strong>，每次重放仍要走过全部旧行。
   </p>
 
@@ -751,7 +751,7 @@
     会话真相是「事件日志 + fold」；<strong>跨会话记忆沿用同一套形状，只是换了域</strong>：
     它是一份<strong>项目级</strong>的 append-only JSONL（<code>&lt;cwd&gt;/.daluo/memory.jsonl</code>），
     fold 出 <code>Map&lt;key, latest&gt;</code>（同 key 覆盖更新，历史事件全保留可审计）。
-    这条设计不是顺手为之——<code>spec/a4-memory.md</code> 的「与三原则的关系」节写明了理由：
+    这条设计不是顺手为之——<a href="../../spec/a4-memory.md"><code>spec/a4-memory.md</code></a> 的「与三原则的关系」节写明了理由：
     记忆必须持久化，因此不能走「进程内运行态」那条豁免，只能同样是
     「JSONL append-only 唯一真相 + fold 推导」，否则就是日志之外另存了一份真相快照。
   </p>
@@ -889,7 +889,7 @@ export function globalMemoryFile(): string {
     <strong>为什么不是另一种写法</strong>：最省事的替代是「把记忆塞进会话日志」。
     但会话日志带 <code>sessionId</code>、按会话隔离；要跨会话检索就得扫全部 <code>sessions/</code>，
     而且「一条被遗忘的约定」会散在几十份日志里。
-    另一条替代是「用一段对话历史当记忆」——那正是 <code>spec/a4-memory.md</code> 领域语言里的
+    另一条替代是「用一段对话历史当记忆」——那正是 <a href="../../spec/a4-memory.md"><code>spec/a4-memory.md</code></a> 领域语言里的
     <em>Avoid</em>：「记忆 = 聊天历史重放（那是 EventLog 已有能力）」。
     第三条替代（SQLite 表当真相）更直接踩红线，答案同样在那份 spec 里：记忆 log 之外无第二真相。
   </p>
@@ -1052,7 +1052,7 @@ export function globalMemoryFile(): string {
   <h3>6.3 中文检索没有照搬 FTS5 的 unicode61</h3>
 
   <p>
-    <code>spec/derived-index.md</code> 的 C7 指出 dsh 的已知限制：
+    <a href="../../spec/derived-index.md"><code>spec/derived-index.md</code></a> 的 C7 指出 dsh 的已知限制：
     分词器用 <code>unicode61</code> 会把连续中文视作单个 token，「搜索」命不中「会话搜索功能」，
     而它按 token 边界匹配，<code>test</code> 也命不中 <code>vitest</code>。
     daluo 的解法是把文本切成相邻二元组、用 FTS5 的<strong>短语查询</strong>换出子串语义：
@@ -1108,7 +1108,7 @@ export function globalMemoryFile(): string {
 
   <p>
     <strong>为什么不是另一种写法</strong>：上游 dsh 主张「默认不交付索引」（逐部署配置才启用），
-    <code>spec/derived-index.md</code> 的附节逐条对照后明确不采纳，理由有三：
+    <a href="../../spec/derived-index.md"><code>spec/derived-index.md</code></a> 的附节逐条对照后明确不采纳，理由有三：
     daluo 的库落在被 <code>.gitignore</code> 覆盖的 <code>.daluo/</code> 内、不随包交付；
     C1 保证可丢弃；不可用时零降级（自动回落扫描，结果不变）。
     反过来，<strong>记忆检索刻意没做索引</strong>：<code>recallRanked</code> 遍历的是已在内存的 fold 态，
@@ -1205,7 +1205,7 @@ export function globalMemoryFile(): string {
         CLI/HTTP 直接崩或 500、<code>stopReason</code> 都拿不到。
         修法是产品给缺省、库仍不设——「产品有产品语义，库没有」是两层而非矛盾。
       </p>
-      <span class="anchor">证据：<code>agent/budget.ts:58-71</code>；<code>spec/budget.md</code> 决策 6；<code>packages/core/test/agent/repeat-guard.test.ts:424</code></span>
+      <span class="anchor">证据：<code>agent/budget.ts:58-71</code>；<a href="../../spec/budget.md"><code>spec/budget.md</code></a> 决策 6；<code>packages/core/test/agent/repeat-guard.test.ts:424</code></span>
     </li>
 
     <li>
@@ -1275,7 +1275,7 @@ export function globalMemoryFile(): string {
         <dt>证据</dt>
         <dd><code>agent/budget.ts:122-135</code>、<code>agent/runner.ts:617-648</code>、<code>packages/core/test/agent/budget.test.ts:61-80</code></dd>
         <dt>spec</dt>
-        <dd><code>spec/budget.md</code> 决策 3（形式：一个 Step）、<code>spec/scheduler.md</code></dd>
+        <dd><a href="../../spec/budget.md"><code>spec/budget.md</code></a> 决策 3（形式：一个 Step）、<a href="../../spec/scheduler.md"><code>spec/scheduler.md</code></a></dd>
       </dl>
     </li>
 
@@ -1289,9 +1289,9 @@ export function globalMemoryFile(): string {
           一个凭感觉的时长缺省会误伤正常长任务。
         </dd>
         <dt>证据</dt>
-        <dd><code>agent/budget.ts:25-57</code>、<code>spec/budget.md</code>「三维度」表及诚实标注</dd>
+        <dd><code>agent/budget.ts:25-57</code>、<a href="../../spec/budget.md"><code>spec/budget.md</code></a>「三维度」表及诚实标注</dd>
         <dt>spec</dt>
-        <dd><code>spec/budget.md</code> 决策 1、决策 5</dd>
+        <dd><a href="../../spec/budget.md"><code>spec/budget.md</code></a> 决策 1、决策 5</dd>
       </dl>
     </li>
 
@@ -1307,7 +1307,7 @@ export function globalMemoryFile(): string {
         <dt>证据</dt>
         <dd><code>agent/budget.ts:71-88</code>、<code>packages/cli/src/cli-shared.ts:221</code>、<code>packages/core/test/agent/budget.test.ts:92-106</code></dd>
         <dt>spec</dt>
-        <dd><code>spec/budget.md</code> 决策 6</dd>
+        <dd><a href="../../spec/budget.md"><code>spec/budget.md</code></a> 决策 6</dd>
       </dl>
     </li>
 
@@ -1323,7 +1323,7 @@ export function globalMemoryFile(): string {
         <dt>证据</dt>
         <dd><code>agent/tool-result-budget.ts:86-112</code>、<code>agent/tool-dispatch.ts:308-314</code>、<code>packages/core/test/agent/tool-result-budget.test.ts:102</code></dd>
         <dt>spec</dt>
-        <dd><code>spec/result-budget.md</code> §2 三级护栏、Further Notes</dd>
+        <dd><a href="../../spec/result-budget.md"><code>spec/result-budget.md</code></a> §2 三级护栏、Further Notes</dd>
       </dl>
     </li>
 
@@ -1338,7 +1338,7 @@ export function globalMemoryFile(): string {
         <dt>证据</dt>
         <dd><code>session/compaction.ts:69-77</code>、<code>session/fold.ts:182-193</code>、<code>packages/core/test/session/compaction.test.ts:38</code></dd>
         <dt>spec</dt>
-        <dd><code>spec/compaction.md</code>（领域语言 <em>Avoid</em>：物理截断日志文件）</dd>
+        <dd><a href="../../spec/compaction.md"><code>spec/compaction.md</code></a>（领域语言 <em>Avoid</em>：物理截断日志文件）</dd>
       </dl>
     </li>
 
@@ -1354,7 +1354,7 @@ export function globalMemoryFile(): string {
         <dt>证据</dt>
         <dd><code>session/context-budget.ts:62-65</code>、<code>:81-98</code>、<code>llm/env.ts:25</code>、<code>packages/core/test/session/context-budget.test.ts:111-131</code></dd>
         <dt>spec</dt>
-        <dd><code>spec/compaction.md</code>「活锁改判」节</dd>
+        <dd><a href="../../spec/compaction.md"><code>spec/compaction.md</code></a>「活锁改判」节</dd>
       </dl>
     </li>
 
@@ -1370,7 +1370,7 @@ export function globalMemoryFile(): string {
         <dt>证据</dt>
         <dd><code>session/scheduler/steps/overflow.ts:84-94</code>、<code>agent/runner.ts:733-741</code>、<code>packages/core/test/agent/runner-overflow.test.ts:56</code></dd>
         <dt>spec</dt>
-        <dd><code>spec/compaction.md</code>「关联决策」节、<code>TODO.md:164</code></dd>
+        <dd><a href="../../spec/compaction.md"><code>spec/compaction.md</code></a>「关联决策」节、<code>TODO.md:164</code></dd>
       </dl>
     </li>
 
@@ -1386,7 +1386,7 @@ export function globalMemoryFile(): string {
         <dt>证据</dt>
         <dd><code>search/derived-index.ts:84-101</code>、<code>:117-129</code>、<code>packages/core/test/search/derived-index.test.ts:165</code>、<code>:225</code></dd>
         <dt>spec</dt>
-        <dd><code>spec/derived-index.md</code> C1–C7、附节（默认开关的取舍）</dd>
+        <dd><a href="../../spec/derived-index.md"><code>spec/derived-index.md</code></a> C1–C7、附节（默认开关的取舍）</dd>
       </dl>
     </li>
 

@@ -42,10 +42,10 @@
   - 验证：`node scripts/verify-install.ts --smoke` 真跑通过（打包→仓库外装→版本/doctor/脚本化会话/日志落盘）；新增闸红/绿/失效三档实测 1/0/2；`check:gates` 已核 15 个闸（新闸夹具注入违规 ⇒ 1、不注入 ⇒ 0）；`release-verify-chain.test.ts` 3 例绿；`spec/engineering-skeleton.md` + `spec/gate-red-proof.md` 同 commit 同步。
   - 顺带修：`check:completeness` 的 TS scanner 在模板字面量 `${…}` 后失步（闭合反引号被当新模板 ⇒ 后面整段源码被吞、注释扫描失效）；补 `reScanTemplateToken` + 两条自检，红证明见 commit。
 
-- [ ] **吸收-P0-10 文档可发现性 + 引用闸**
+- [x] **吸收-P0-10 文档可发现性 + 引用闸** —— 2026-11-19 落地
   - 学：若存 README 首屏 7 徽章全链口径；大罗自查 README 0 次提 docs、docs↔spec 零链接（`.scratch/ruocun-research/06-course-docs.md`）。
-  - 落点：`README.md` 加文档站入口段；`docs/index.html` 的 extend 块把 `spec/*.md` 变真链接；`scripts/check-docs-site.ts` 加第 7 类「spec 名必须是真实链接」。
-  - 判据：删任一 spec ⇒ `check:site` 退出码 1；README 必须链 `docs/index.html`（同闸）。
+  - 落点：`README.md` 新增「源码解读（docs/）」段（站点入口 + 5 章 + `spec/` + 闸承诺）；`docs/index.html` 与 5 个章节页把所有 `spec/*.md` 从纯文本包成 `<a>`（占位示例 `spec/xxx.md` 豁免）；`scripts/check-docs-site.ts` 加第 7 类（`checkSpecLinks`）与第 8 类（`checkReadmeLinked`）+ 自检两条；`check:site` 夹具补拷 `spec/`（让 `../spec/…` 在夹具里可解析）；新增 `spec/docs-site.md` 记站点契约与发布边界。
+  - 判据：删任一 spec ⇒ 第 3 类「链接不存在」红；README 去掉 `docs/index.html` ⇒ 第 8 类红；裸 `<code>spec/x.md</code>` ⇒ 第 7 类红。
 
 - [ ] **吸收-P0-1 副作用前落 `tool/intent` 事件，恢复时分两码**（M / **契约变更**：先 spec + 测试）
   - 学：若存副作用工具先写 intent（脱敏参数摘要 + 审批引用 + policy 版本）再调 handler，恢复时 intent 有无即「未执行 / 已部分执行」——`RuoCun src/ruocun/tools/tool_batch.py:226`、`src/ruocun/session/recovery.py:66-70`。

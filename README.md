@@ -12,6 +12,23 @@
 - **可审计**：盘上的事件流就是唯一真相，事后能逐条回答「它在什么时候读了哪个文件、跑了哪条命令、被哪条规则拦下」。
 - **可重放**：评测与回归跑的是同一份事件流，不靠模型的自我汇报。
 
+## 源码解读（docs/）
+
+[`docs/index.html`](docs/index.html) 是一份**零构建**的源码解读站：一张总览地图（怎么读 / 能力速览 /
+分层依赖 / 数据流 / 仓库地图 / 机制 / 易踩坑 / 决策索引 / 可迁移模式 …）+ 5 章深潜：
+
+- [第 1 章 · 真相层：事件日志与 fold](docs/chapters/01-event-log-fold.html)
+- [第 2 章 · 声明式 steps 调度器](docs/chapters/02-scheduler-steps.html)
+- [第 3 章 · 工具与决策点](docs/chapters/03-tools-decision-points.html)
+- [第 4 章 · 治理：预算 / 权限 / 压缩 / 目标](docs/chapters/04-governance.html)
+- [第 5 章 · 协作与扩展：subagent / team / workflow / 插件](docs/chapters/05-collaboration-ext.html)
+
+页面里的源码引用（`文件:行号`、摘录正文）**由闸逐条校验**：`npm run check:site` 会核对
+「文件在、行号在界内、摘录与出处相符」，并把正文里的 `spec/*.md` 钉成可点链接——
+[`spec/`](spec/) 是设计决策记录（路线图见 [`spec/roadmap.md`](spec/roadmap.md)）。
+
+站点与 README 的入口互链由同一道闸守着，所以上面这些链接不会悄悄腐坏。
+
 ## 安装
 
 ```bash

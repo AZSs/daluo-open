@@ -106,6 +106,9 @@ export const 闸们: readonly 闸记载[] = [
       // 本闸要求与源码同 checkout（引用真实性要读 `packages/*/src`）⇒ 留在真仓里跑，
       // 用既有的 `--root=` 把站点指到夹具。站点文件从真站复制，保证合法侧真的干净。
       cpSync(join(仓根, 'docs'), join(根, 'docs'), { recursive: true })
+      // 页面里的 `spec/*.md` 已包成相对链接（第 7 类）⇒ 夹具也要有 `spec/`，否则合法侧会被
+      // 「链接不存在」误红（`../spec/…` 从夹具的 docs/ 解析正好落到这里）。
+      cpSync(join(仓根, 'spec'), join(根, 'spec'), { recursive: true })
       if (注入违规) {
         写文件(
           根,

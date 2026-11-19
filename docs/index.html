@@ -114,13 +114,13 @@
     <p>
       参考件 <code>https://openedclaude.github.io/claude-reviews-claude/zh-CN/overview</code> <strong>本轮未能打开</strong>：
       本机 DNS 解析被禁（<code>curl: (6) Could not resolve host</code>）。其结构与「两处不照抄」的结论来自仓库内既有实读记档
-      <code>spec/claude-reviews-claude.md</code>（17 章逐条核对表），不是本轮直读原文。
+      <a href="../spec/claude-reviews-claude.md"><code>spec/claude-reviews-claude.md</code></a>（17 章逐条核对表），不是本轮直读原文。
     </p>
   </div>
 
   <ul class="extend">
     <li>深潜：<a href="chapters/05-collaboration-ext.html">第五章 · 协作与扩展</a>——对上游 claudecode 的逐条差异在那章展开。</li>
-    <li>spec：<code>spec/claude-reviews-claude.md</code>（参照实读记档，含「不把门控当默认」这条教训）。</li>
+    <li>spec：<a href="../spec/claude-reviews-claude.md"><code>spec/claude-reviews-claude.md</code></a>（参照实读记档，含「不把门控当默认」这条教训）。</li>
   </ul>
 
   <h2 id="glance">§2 能力与机制速览</h2>
@@ -192,7 +192,7 @@
 
   <ul class="extend">
     <li>深潜：<a href="chapters/03-tools-decision-points.html">第三章 · 工具与决策点</a></li>
-    <li>spec：<code>spec/tech-stack.md</code>、<code>spec/roadmap.md</code>（能力面与阶段划分）。</li>
+    <li>spec：<a href="../spec/tech-stack.md"><code>spec/tech-stack.md</code></a>、<a href="../spec/roadmap.md"><code>spec/roadmap.md</code></a>（能力面与阶段划分）。</li>
   </ul>
 
   <h2 id="layers">§3 分层依赖</h2>
@@ -277,7 +277,7 @@
 
   <ul class="extend">
     <li>深潜：<a href="chapters/01-event-log-fold.html">第一章 · 真相层</a>（分层底部的两个盒子在那里展开）。</li>
-    <li>spec：<code>spec/engineering-skeleton.md</code>（monorepo 与包边界）、<code>spec/sdk-surface.md</code>（策展入口）。</li>
+    <li>spec：<a href="../spec/engineering-skeleton.md"><code>spec/engineering-skeleton.md</code></a>（monorepo 与包边界）、<a href="../spec/sdk-surface.md"><code>spec/sdk-surface.md</code></a>（策展入口）。</li>
   </ul>
 
   <h2 id="flow">§4 一次会话的数据流</h2>
@@ -367,7 +367,7 @@
 
   <ul class="extend">
     <li>深潜：<a href="chapters/03-tools-decision-points.html">第三章 · 工具与决策点</a></li>
-    <li>spec：<code>spec/tool-loop.md</code>、<code>spec/streaming.md</code>、<code>spec/decision-points.md</code>。</li>
+    <li>spec：<a href="../spec/tool-loop.md"><code>spec/tool-loop.md</code></a>、<a href="../spec/streaming.md"><code>spec/streaming.md</code></a>、<a href="../spec/decision-points.md"><code>spec/decision-points.md</code></a>。</li>
   </ul>
 
   <h2 id="modules">§5 仓库地图：每个包 / 模块一行</h2>
@@ -694,7 +694,7 @@
 
   <ul class="extend">
     <li>深潜：<a href="chapters/01-event-log-fold.html">第一章 · 真相层</a>（<code>session/</code> 的真相与读态）、<a href="chapters/04-governance.html">第四章 · 会话治理</a>（预算、压缩、记忆、检索四块）。</li>
-    <li>spec：<code>spec/engineering-skeleton.md</code>（monorepo 与包边界）、<code>spec/derived-index.md</code>（派生 vs 真相的判别标准）、<code>spec/sdk-surface.md</code>（策展入口判据）。</li>
+    <li>spec：<a href="../spec/engineering-skeleton.md"><code>spec/engineering-skeleton.md</code></a>（monorepo 与包边界）、<a href="../spec/derived-index.md"><code>spec/derived-index.md</code></a>（派生 vs 真相的判别标准）、<a href="../spec/sdk-surface.md"><code>spec/sdk-surface.md</code></a>（策展入口判据）。</li>
   </ul>
 
   <p class="part">第二部分 · 四个机制</p>
@@ -799,7 +799,7 @@
 
   <ul class="extend">
     <li>深潜：<a href="chapters/01-event-log-fold.html">第一章 · 真相层：事件日志与 fold</a></li>
-    <li>spec：<code>spec/event-log.md</code>、<code>spec/jsonl-store.md</code>、<code>spec/session-event.md</code>。</li>
+    <li>spec：<a href="../spec/event-log.md"><code>spec/event-log.md</code></a>、<a href="../spec/jsonl-store.md"><code>spec/jsonl-store.md</code></a>、<a href="../spec/session-event.md"><code>spec/session-event.md</code></a>。</li>
   </ul>
 
   <h2 id="fold">§7 投影是读法，不是真相：fold</h2>
@@ -843,7 +843,7 @@
 
   <h3>重放口径。</h3>
   <p> fold 不校验 seq 连续性——压缩后的日志本来就有 seq 缺口，重复校验会误报
-    （<code>spec/fold.md</code> 决策 4）。但遇到不认识的事件类型必须报错：用 <code>const _exhaustive: never</code>
+    （<a href="../spec/fold.md"><code>spec/fold.md</code></a> 决策 4）。但遇到不认识的事件类型必须报错：用 <code>const _exhaustive: never</code>
     把编译期穷尽检查钉死，运行时兜底再抛一次。
   </p>
 
@@ -868,7 +868,7 @@
 
   <h3>为什么不是另一种写法。</h3>
   <p> 上游 sirius-base 的做法是 <code>if (t)</code> 静默跳过找不到的 tool-call
-    （<code>spec/fold.md</code> 决策 4 记的对比）；daluo 从严 fail loud，理由是「result 先于 call 到达 = 契约顺序违反」，
+    （<a href="../spec/fold.md"><code>spec/fold.md</code></a> 决策 4 记的对比）；daluo 从严 fail loud，理由是「result 先于 call 到达 = 契约顺序违反」，
     静默跳过会让契约违反永远不可见。另一处：<code>case 'todo/update'</code> 之所以要把 todos 做成 fold 自有字段，
     是因为压缩会删 tool-call、替换 messages——从 tool-call 入参反推 todo 的写法在压缩后会丢，只有显式投影字段跨压缩存活
     （<code>session/fold.ts:200</code> 起的注释）。
@@ -876,7 +876,7 @@
 
   <ul class="extend">
     <li>深潜：<a href="chapters/01-event-log-fold.html">第一章 · 真相层</a></li>
-    <li>spec：<code>spec/fold.md</code>（含决策 4/5 与「模块化节奏」原则）。</li>
+    <li>spec：<a href="../spec/fold.md"><code>spec/fold.md</code></a>（含决策 4/5 与「模块化节奏」原则）。</li>
   </ul>
 
   <h2 id="loop">§8 主循环是声明式编排：Scheduler 与 11 个 step</h2>
@@ -1086,7 +1086,7 @@
 
   <ul class="extend">
     <li>深潜：<a href="chapters/02-scheduler-steps.html">第二章 · 主循环：Scheduler 与 steps</a></li>
-    <li>spec：<code>spec/scheduler.md</code>（含 §3.1 textLoop 改判的完整论证）。</li>
+    <li>spec：<a href="../spec/scheduler.md"><code>spec/scheduler.md</code></a>（含 §3.1 textLoop 改判的完整论证）。</li>
   </ul>
 
   <h2 id="guard">§9 完成度契约与护栏</h2>
@@ -1314,7 +1314,7 @@
 
   <ul class="extend">
     <li>深潜：<a href="chapters/02-scheduler-steps.html">第二章</a>与<a href="chapters/04-governance.html">第四章</a></li>
-    <li>spec：<code>spec/a2-plan-goal.md</code>（A2b 完成契约全节）、<code>spec/policy.md</code>（拒绝熔断）、<code>spec/repeat-reminder.md</code>、<code>spec/budget.md</code>。</li>
+    <li>spec：<a href="../spec/a2-plan-goal.md"><code>spec/a2-plan-goal.md</code></a>（A2b 完成契约全节）、<a href="../spec/policy.md"><code>spec/policy.md</code></a>（拒绝熔断）、<a href="../spec/repeat-reminder.md"><code>spec/repeat-reminder.md</code></a>、<a href="../spec/budget.md"><code>spec/budget.md</code></a>。</li>
   </ul>
 
   <p class="part">第三部分 · 取舍</p>
@@ -1415,7 +1415,7 @@
 
   <ul class="extend">
     <li>深潜：<a href="chapters/04-governance.html">第四章 · 会话治理</a>（第 6 条的完整事故复盘在那里）。</li>
-    <li>spec：<code>spec/compaction.md</code>（活锁改判节）、<code>spec/jsonl-store.md</code>（演进节）。</li>
+    <li>spec：<a href="../spec/compaction.md"><code>spec/compaction.md</code></a>（活锁改判节）、<a href="../spec/jsonl-store.md"><code>spec/jsonl-store.md</code></a>（演进节）。</li>
   </ul>
 
   <h2 id="decisions">§11 关键设计决策索引</h2>
@@ -1438,7 +1438,7 @@
         <dt>证据</dt>
         <dd><code>session/event-log.ts:101</code>（先落盘后投影）、<code>session/storage/jsonl.ts:13</code>（格式版本）</dd>
         <dt>spec</dt>
-        <dd><code>spec/event-log.md</code>、<code>spec/jsonl-store.md</code></dd>
+        <dd><a href="../spec/event-log.md"><code>spec/event-log.md</code></a>、<a href="../spec/jsonl-store.md"><code>spec/jsonl-store.md</code></a></dd>
       </dl>
     </li>
 
@@ -1453,7 +1453,7 @@
         <dt>证据</dt>
         <dd><code>session/fold.ts:151</code>、<code>:350</code>；<code>packages/core/test/session/event-log.test.ts:167</code></dd>
         <dt>spec</dt>
-        <dd><code>spec/fold.md</code></dd>
+        <dd><a href="../spec/fold.md"><code>spec/fold.md</code></a></dd>
       </dl>
     </li>
 
@@ -1469,7 +1469,7 @@
         <dt>证据</dt>
         <dd><code>session/scheduler/scheduler.ts:149</code>、<code>session/scheduler/steps/</code> 8 个文件</dd>
         <dt>spec</dt>
-        <dd><code>spec/scheduler.md</code>（§166 的 grep 验收判据）</dd>
+        <dd><a href="../spec/scheduler.md"><code>spec/scheduler.md</code></a>（§166 的 grep 验收判据）</dd>
       </dl>
     </li>
 
@@ -1484,7 +1484,7 @@
         <dt>证据</dt>
         <dd><code>agent/runner.ts:617</code>（装配）、<code>session/scheduler/scheduler.ts:181</code></dd>
         <dt>spec</dt>
-        <dd><code>spec/scheduler.md</code>（领域语言：游标回归）</dd>
+        <dd><a href="../spec/scheduler.md"><code>spec/scheduler.md</code></a>（领域语言：游标回归）</dd>
       </dl>
     </li>
 
@@ -1514,7 +1514,7 @@
         <dt>证据</dt>
         <dd><code>session/scheduler/steps/denial-guard.ts:53</code>；<code>agent/denial.ts:19</code>、<code>:21</code></dd>
         <dt>spec</dt>
-        <dd><code>spec/policy.md</code>（拒绝熔断节）</dd>
+        <dd><a href="../spec/policy.md"><code>spec/policy.md</code></a>（拒绝熔断节）</dd>
       </dl>
     </li>
 
@@ -1529,7 +1529,7 @@
         <dt>证据</dt>
         <dd><code>session/scheduler/steps/completion-guard.ts:476</code>、<code>session/scheduler/steps/completion-guard.ts:186</code>（新改动让旧验证失效）</dd>
         <dt>spec</dt>
-        <dd><code>spec/a2-plan-goal.md</code>（A2b 节）</dd>
+        <dd><a href="../spec/a2-plan-goal.md"><code>spec/a2-plan-goal.md</code></a>（A2b 节）</dd>
       </dl>
     </li>
 
@@ -1544,7 +1544,7 @@
         <dt>证据</dt>
         <dd><code>session/scheduler/steps/completion-guard.ts:232</code>（复核）、<code>:377</code>（豁免只作用于自述）</dd>
         <dt>spec</dt>
-        <dd><code>spec/a2-plan-goal.md</code>（A2b-4 结论变更）</dd>
+        <dd><a href="../spec/a2-plan-goal.md"><code>spec/a2-plan-goal.md</code></a>（A2b-4 结论变更）</dd>
       </dl>
     </li>
 
@@ -1559,7 +1559,7 @@
         <dt>证据</dt>
         <dd><code>session/storage/jsonl.ts:241</code>、<code>:170</code>、<code>:122</code></dd>
         <dt>spec</dt>
-        <dd><code>spec/jsonl-store.md</code>（演进节）</dd>
+        <dd><a href="../spec/jsonl-store.md"><code>spec/jsonl-store.md</code></a>（演进节）</dd>
       </dl>
     </li>
 
@@ -1590,7 +1590,7 @@
         <dt>证据</dt>
         <dd><code>session/fold.ts:103</code>、<code>:333</code>；<code>packages/core/test/session/fold.test.ts</code></dd>
         <dt>spec</dt>
-        <dd><code>spec/agent-team.md</code>（投影层校验与「不静默」原则）</dd>
+        <dd><a href="../spec/agent-team.md"><code>spec/agent-team.md</code></a>（投影层校验与「不静默」原则）</dd>
       </dl>
     </li>
 
@@ -1605,7 +1605,7 @@
         <dt>证据</dt>
         <dd><code>hooks/decision-points.ts:80</code>、<code>:85</code>、<code>:90</code>、<code>:95</code>、<code>:100</code></dd>
         <dt>spec</dt>
-        <dd><code>spec/decision-points.md</code>（红线：不引第二套 DI）</dd>
+        <dd><a href="../spec/decision-points.md"><code>spec/decision-points.md</code></a>（红线：不引第二套 DI）</dd>
       </dl>
     </li>
 
@@ -1620,7 +1620,7 @@
         <dt>证据</dt>
         <dd><code>search/derived-index.ts:69</code>、<code>:62</code>（越界即抛的边界错误）</dd>
         <dt>spec</dt>
-        <dd><code>spec/derived-index.md</code>（判别标准节）</dd>
+        <dd><a href="../spec/derived-index.md"><code>spec/derived-index.md</code></a>（判别标准节）</dd>
       </dl>
     </li>
 
@@ -1635,7 +1635,7 @@
         <dt>证据</dt>
         <dd><code>agent/runner.ts:111</code>、<code>:116</code>；<code>agent/runner.ts:365</code>（子 run 不继承这两面）</dd>
         <dt>spec</dt>
-        <dd><code>spec/agent-team.md:133</code>（结构性防线）、<code>spec/a3-subagent.md</code></dd>
+        <dd><code>spec/agent-team.md:133</code>（结构性防线）、<a href="../spec/a3-subagent.md"><code>spec/a3-subagent.md</code></a></dd>
       </dl>
     </li>
 
@@ -1643,7 +1643,7 @@
 
   <ul class="extend">
     <li>深潜：每条决策的展开分散在五章，索引见 <a href="#chapters">§13 章节导航</a></li>
-    <li>spec：<code>spec/decision-points.md</code>（分派器与红线）、<code>spec/sdk-surface.md</code>（策展入口判据）。</li>
+    <li>spec：<a href="../spec/decision-points.md"><code>spec/decision-points.md</code></a>（分派器与红线）、<a href="../spec/sdk-surface.md"><code>spec/sdk-surface.md</code></a>（策展入口判据）。</li>
   </ul>
 
   <h2 id="patterns">§12 可迁移的设计模式</h2>
@@ -1683,7 +1683,7 @@
 
   <ul class="extend">
     <li>深潜：<a href="chapters/05-collaboration-ext.html">第五章 · 协作与扩展</a></li>
-    <li>spec：<code>spec/a2-plan-goal.md</code>（「闸必须能失败」的实践）、<code>spec/system-prompt.md</code>（静态/动态分层）。</li>
+    <li>spec：<a href="../spec/a2-plan-goal.md"><code>spec/a2-plan-goal.md</code></a>（「闸必须能失败」的实践）、<a href="../spec/system-prompt.md"><code>spec/system-prompt.md</code></a>（静态/动态分层）。</li>
   </ul>
 
   <h2 id="chapters">§13 章节导航</h2>

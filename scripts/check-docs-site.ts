@@ -5,7 +5,7 @@
  * 图里的居中注记比它所在空档还宽，压住了两侧盒子的文字（肉眼扫过去不容易发现，
  * 但拿几何一量就现形）。所以把「会出错的东西」变成可判定的检查，而不是靠人再看一遍。
  *
- * 四类检查：
+ * 八类检查：
  *  1. **结构**（精确）：`<html lang>`、`</html>` 收尾、`<svg>` 数量下限、`<figure>/<figcaption>` 配对。
  *  2. **SVG 良构**（精确）：对每个 `<svg>` 做标签配对扫描（未闭合/错配即报错）；
  *     文本里出现裸 `&`（不是合法实体）也算错——页面里那是真的会渲染错。
@@ -20,6 +20,11 @@
  *  6. **摘录正文与出处相符**（精确，2026-09-15 补）：`.code-src` 指的那几行必须**就是**页面上
  *     摘录的那段（首行落在起始行、其余按序在内）。补它的原因：老检查只验「文件在、行号在界内」，
  *     抓不到「**正文对、位置错**」——真跑产出的第 1 章就有一条出处偏 3 行、四个检查全绿。
+ *  7. **spec 名必须可点**（精确，2026-11-19 补，若存对比吸收 `P0-10`）：页面里的 `<code>spec/x.md</code>`
+ *     必须包在 `<a href="…">` 里（读者能从正文点进设计记录）；唯一例外是 `spec/xxx.md`（讲解
+ *     「仓库相对路径」写法的占位示例，不是真文件）。
+ *  8. **README 必须链文档站**（精确，2026-11-19 补）：根 `README.md` 里必须出现 `docs/index.html`
+ *     —— 否则 8000 行站点 + 254 份 spec 从首屏走不到（研究里实测 README 0 次提 docs）。
  *
  * **基准感知**：第 5/6 类对着**页面声明的基准 commit**（页脚「commit X」——取页面**最后一次**声明，
  * 正文先提到的别的 commit 不劫持）判，不是对着工作树——页面承诺的是「基于 X 的解读」，代码后来
@@ -38,12 +43,13 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 
+import { checkLocalLinks, checkReadmeLinked, checkSpecLinks, type Problem } from './docs-site-refs.ts'
+
 const EXPECTED_CHARTS = 5
 const MIN_PAGES = 1
 /** 图内文字几何的保守阈值：两个方向都超过它才算重叠（像素，估算量） */
 const CLEARANCE = 2
 
-type Problem = { file: string; kind: string; detail: string }
 
 const problems: Problem[] = []
 const warnings: string[] = []
@@ -241,43 +247,16 @@ function checkPage(file: string, fontSizes: Map<string, number>, allowMissing: s
   checkSourceCitations(html.replace(/<[^>]+>/g, ' '), rel)
   checkExcerptBodies(html, rel)
   checkCodeEscaping(html, rel)
+  problems.push(...checkSpecLinks(html, rel))
   svgs.forEach((svg, i) => {
     const label = `svg#${i + 1}`
     checkWellFormed(svg.slice(svg.indexOf('>') + 1, svg.lastIndexOf('</svg>')), rel, label)
     checkSvgGeometry(svg, rel, label, fontSizes)
   })
 
-  // 本地链接/资源必须真实存在。
-  // 例外只有一条、且是**页面自己声明**的：所在条目里写着「编写中」（尚未产出的章节页，形如
-  // `<li><a href="…">第一章…</a><span class="upcoming">编写中</span></li>`）→ 降级为提醒。
-  // 不用 CLI 白名单，是因为那种开关会留在 CI 里没人摘；页面文字改了，检查就自动收紧。
-  const declaredRanges: Array<[number, number]> = []
-  for (const m of html.matchAll(/<li\b[^>]*>[\s\S]*?<\/li>/g)) {
-    if (/编写中/.test(m[0])) declaredRanges.push([m.index, m.index + m[0].length])
-  }
-  const declaredAt = (i: number) => declaredRanges.some(([a, b]) => i >= a && i < b)
-
-  const targets: Array<{ target: string; declared: boolean }> = []
-  for (const m of html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)) {
-    const target = /href="([^"]+)"/.exec(m[1] ?? '')?.[1]
-    if (target) targets.push({ target, declared: declaredAt(m.index) })
-  }
-  for (const m of html.matchAll(/<(?:img|script|link|source)\b[^>]*\bsrc="([^"]+)"/g)) {
-    targets.push({ target: m[1] ?? '', declared: false })
-  }
-  for (const { target, declared } of targets) {
-    if (/^(?:[a-z]+:|#|\/\/)/i.test(target)) continue
-    if (allowMissing.some((s) => target.includes(s))) continue
-    const path = target.split('#')[0] ?? ''
-    if (!path) continue
-    const abs = resolve(dirname(file), path)
-    if (existsSync(abs)) continue
-    if (declared) {
-      warnings.push(`${rel}: 链接 ${target} 尚未产出，但页面已标注「编写中」——按提醒处理`)
-      continue
-    }
-    problems.push({ file: rel, kind: '链接不存在', detail: `${target} → 磁盘上没有这个文件` })
-  }
+  const 链接 = checkLocalLinks(html, rel, allowMissing)
+  problems.push(...链接.problems)
+  warnings.push(...链接.warnings)
   if (verbose) console.log(`  扫过 ${rel}：svg ${svgs.length}、figure ${figures}`)
 }
 
@@ -713,6 +692,20 @@ function selfTest(): void {
   }
   problems.length = mark
 
+  // spec 名必须可点（P0-10）：裸文本必报；包成链接不报（占位示例 spec/xxx.md 豁免）。
+  problems.push(...checkSpecLinks('<p>spec：<code>spec/scheduler.md</code></p>', 'self-test'))
+  if (!problems.slice(mark).some((p) => p.kind === 'spec 名不可点')) {
+    console.error('闸自测失败：纯文本 spec 名没被报出来（读者点不进设计记录，这闸是假的）')
+    process.exit(2)
+  }
+  problems.length = mark
+  problems.push(...checkSpecLinks('<p>spec：<a href="../spec/scheduler.md"><code>spec/scheduler.md</code></a>、<code>spec/xxx.md</code></p>', 'self-test'))
+  if (problems.length !== mark) {
+    console.error('闸自测失败：已链接的 spec 名 / 占位示例被误报 ——', problems.slice(mark).map((p) => p.detail).join(' / '))
+    process.exit(2)
+  }
+  problems.length = mark
+
   // ---------- 闸缺口（2026-09-15 同批收口）：四条都要「会红」 ----------
   // ① 带属性的 <code class="…"> 同样要查漏转义（旧正则只匹配裸 <code>，属性形态整段漏检）
   checkCodeEscaping('<pre><code class="language-ts">const p: Promise<string> = f()</code></pre>', 'self-test')
@@ -786,7 +779,7 @@ function selfTest(): void {
       }
     }
   }
-  console.log('闸自测通过：干净样例不报；重叠 / 未闭合 / 虚构引用 / 越界行号 / 摘录与出处不符 / code 内漏转义（含带属性）/ 摘录块配不上 / 引用不在基准 必报 / 裸 basename 重名不误报')
+  console.log('闸自测通过：干净样例不报；重叠 / 未闭合 / 虚构引用 / 越界行号 / 摘录与出处不符 / code 内漏转义（含带属性）/ 摘录块配不上 / 引用不在基准 / spec 名纯文本 必报 / 裸 basename 重名与已链接 spec 名不误报')
 }
 
 // ---------------------------------------------------------------- main
@@ -816,6 +809,7 @@ if (pages.length < MIN_PAGES) {
   process.exit(2)
 }
 for (const page of pages) checkPage(page, fontSizes, allowMissing)
+problems.push(...checkReadmeLinked())
 
 const charts = pages.filter((p) => p.replaceAll('\\', '/').includes('/chapters/')).length
 if (charts < EXPECTED_CHARTS) {
