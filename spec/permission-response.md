@@ -747,3 +747,25 @@ UI 同步（`packages/web/src/components/Composer.tsx`）：切「完全放开�
 **测试**：`session/permission-stats.test.ts` 4 例（5 ask/1 deny 口径与排序、deny 按钮/timeout/abandoned
 都算拒绝、无 toolName 与 kind=question 不进统计、空流）；`cli/test/auth-stats.test.ts` 3 例
 （文本档含询问率与建议、`--json` 结构、坏参数 exit 42 / 无日志如实说没有）。
+
+## 演进：危险模式不许由项目 `.env` 开启（issue #54，2026-11-19）
+
+**问题（信任边界）**：`DALUO_DANGER=1` 不是普通配置，而是**提权开关**（不挂 Guardian 执行前审查 +
+权限档钉死 `danger-full`）。而环境合并顺序 `项目 .env < process.env < 凭证链 < 调用方` 允许**仓库自带的
+`.env`** 设置它；非 TTY 下 `ensureTrust` 又直接放行信任检查（CI / 管道不弹窗）。合起来：CI 里克隆一个
+不可信仓库并 `daluo run` ⇒ 信任检查自动过 + 仓库 `.env` 静默关掉审查、拉满档位，整条链没有一步需要人确认。
+
+**做法**（`cli/src/project-env.ts`）：
+- 新增 `项目ENV禁设 = ['DALUO_DANGER']`；`读项目env` 在返回前剔除这些键，并把被忽略的键**出声**汇报
+  （`⚠ 项目 .env 里的 DALUO_DANGER 已被忽略：危险模式只能由进程环境/用户设置开启…`）。
+- 三个读项目 `.env` 的入口全部改走它：`setupSession`（run/chat/tui）、`daluo serve`、
+  `user-config` 的 LLM 凭证链仍用原值 `loadDotEnv`（它只取 5 个 LLM 键，不受影响）。
+- `DALUO_PROFILE` 等项目配置**仍可**由项目 `.env` 设置（有意保留的 portable 约定，且它不关审查）——
+  本笔只把「关审查这一档」排除出仓库可写范围。
+
+**边界（如实记）**：只挡 `DALUO_DANGER`；其它「行为开关」（如 `DALUO_REQUIRE_SANDBOX`）不在本笔的
+信任边界内（它们只会更严或更可见，不关审查）；用户级设置与进程环境仍可开危险模式（那是用户自己的决定）。
+
+**测试**：`cli/test/project-env.test.ts`（过滤/其余键保留/验收：喂给 `dangerModeFromEnv` 不开危险模式、
+`parseProfileEnv` 档位照用户设置）；`cli/test/session-setup.test.ts`（真装配：项目 `.env` 写
+`DALUO_DANGER=1` ⇒ `s.danger=false`、Guardian 照挂、启动出声；对照 `.env` 的 `DALUO_PROFILE` 仍生效）。
