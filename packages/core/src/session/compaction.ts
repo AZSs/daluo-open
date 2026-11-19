@@ -416,6 +416,18 @@ export async function compactSession(log: EventLog, options: CompactOptions): Pr
    */
   const 裁剪 = await pruneLongToolResults(log, { ...(options.force === true ? { force: true } : {}) })
   if (裁剪.committed) return { committed: true, reason: 裁剪.reason, estimate: 裁剪.estimate }
+  /**
+   * **保留窗口里的超长结果也裁**（`P1-e`，spec/compaction.md 演进）。第一轮保护了最近一条 assistant
+   * 的调用（当前这一步要完整），可压缩后的保留窗口往往正是这一步——一条 40k 的 `read_file` 留在窗口里，
+   * 摘要压完投影仍然巨大（`保留条数` 的「单条就超预算时保留的就是它」会把它原样留下）。
+   * 第二轮允许裁最近一步的长结果（头 + 尾 + 可回查标记，tool-call / result 配对不变 ⇒ 协议自证仍过）；
+   * 够用就不发摘要（与第一轮同一条纪律）。零 LLM 成本，没裁成也一个事件都不写。
+   */
+  const 窗口裁剪 = await pruneLongToolResults(log, {
+    ...(options.force === true ? { force: true } : {}),
+    protectLatest: false,
+  })
+  if (窗口裁剪.committed) return { committed: true, reason: 窗口裁剪.reason, estimate: 窗口裁剪.estimate }
 
   const beforeMessages = foldToLlmMessages(log.state)
   const beforeTokens = estimateMessagesTokens(beforeMessages)

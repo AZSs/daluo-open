@@ -75,10 +75,20 @@ describe('裁剪候选（挑得对）', () => {
     ])
   })
 
-  it('★ 保护「当前这一步」：最近一条 assistant 消息里的调用不裁', async () => {
+  it('★ 保护「当前这一步」：最近一条 assistant 消息里的调用默认不裁', async () => {
     const log = await makeLog()
     // 最后一条就是 tool-call 消息（没有后续 assistant）⇒ c1 属于最近一条 ⇒ 不裁
     await seedToolResult(log, 30_000, { 最后一条assistant带调用: true })
+    expect(pruneCandidates(log)).toEqual([])
+  })
+
+  it('★ `protectLatest:false`（保留窗口也裁，P1-e）：同一场景下 c1 进候选', async () => {
+    const log = await makeLog()
+    await seedToolResult(log, 30_000, { 最后一条assistant带调用: true })
+    expect(pruneCandidates(log, { protectLatest: false })).toEqual([
+      { toolCallId: 'c1', headChars: PRUNE_HEAD_CHARS, tailChars: PRUNE_TAIL_CHARS, originalChars: 30_000 + 2 },
+    ])
+    // 默认仍保护（两档不能互相污染）
     expect(pruneCandidates(log)).toEqual([])
   })
 
@@ -143,6 +153,64 @@ describe('裁剪 = 投影有损视图（原文不动、可重放）', () => {
     expect(r.committed).toBe(false)
     expect(r.reason).toBe('no-reclaim')
     expect(log.snapshot().length).toBe(前)
+  })
+})
+
+describe('保留窗口里的超长结果也裁（`P1-e`）', () => {
+  it('★ 40k 结果就在「当前这一步」里：compactSession 第二阶段裁掉它、投影降 ≥30k、不发摘要', async () => {
+    const log = await makeLog()
+    // 最后一条 assistant 带着 tool-call（无后续文本）⇒ 第一阶段（保护当前这一步）无候选
+    await seedToolResult(log, 40_000, { 最后一条assistant带调用: true })
+    const 裁前投影 = foldToLlmMessages(log.state)
+    const summarize = vi.fn(async () => '摘要正文')
+
+    const verdict = await compactSession(log, { keepMessages: 40, summarize })
+
+    expect(verdict.committed, '第二阶段（protectLatest:false）提交').toBe(true)
+    expect(summarize, '裁够用就不摘要（零 LLM 成本优先）').not.toHaveBeenCalled()
+    const types = log.snapshot().map((e) => e.type)
+    expect(types).toContain('compaction/prune')
+    expect(types, '没有摘要').not.toContain('compaction/summary')
+    const 裁后投影 = foldToLlmMessages(log.state)
+    const 字符数 = (ms: readonly { content: unknown }[]): number => JSON.stringify(ms).length
+    expect(字符数(裁前投影) - 字符数(裁后投影), '投影降 ≥30k 字符').toBeGreaterThanOrEqual(30_000)
+    expect(工具内容(log)).toContain('已裁剪')
+    // 协议完整性：tool-call 与 tool 消息的配对没被拆（配对变了会在这里直接发现）
+    const 工具消息s = 裁后投影.filter((m) => m.role === 'tool')
+    expect(工具消息s).toHaveLength(1)
+    const 调用消息 = 裁后投影.find((m) => m.role === 'assistant' && Array.isArray((m as { tool_calls?: unknown[] }).tool_calls) && (m as { tool_calls?: unknown[] }).tool_calls!.length > 0)
+    expect(调用消息?.role, 'tool-call 那条 assistant 仍在（配对没被拆）').toBe('assistant')
+  })
+
+  it('★ 真跑一轮（request-step 协议自证）：保留窗口含 40k 结果也不会把请求形状弄坏', async () => {
+    const { AgentRunner } = await import('../../src/agent/runner.ts')
+    const { LlmClient } = await import('../../src/llm/client.ts')
+    const { Context } = await import('@daluo/cordis')
+    const log = await makeLog()
+    await seedToolResult(log, 40_000, { 最后一条assistant带调用: true })
+    const decision = new Context()
+    // 带 usage：`context/report` 只在 provider 回了实测 usage 时才写（下面用它证明真跑过一轮）
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '收到了' } }],
+      usage: { prompt_tokens: 100, completion_tokens: 5 },
+    }), { status: 200 })) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
+    try {
+      const out = await new AgentRunner().run({
+        prompt: '继续',
+        sessionId: SID, logFile: log.file, llm, decision,
+        tools: [],
+        // 窗口大、预留大 ⇒ 阈值 2_500：历史（40k 字符 ≈10k token）+ 静态开销必然越阈值
+        compact: { contextWindowTokens: 20_000, reserveOutputTokens: 17_500, bufferTokens: 0, keepMessages: 40, enableLlmSummary: false },
+      })
+      expect(out.reply).toBe('收到了')
+    } finally {
+      await decision.fiber.dispose()
+    }
+    const restored = await EventLog.restore(log.file)
+    expect(restored.snapshot().some((e) => e.type === 'compaction/prune'), '保留了窗口裁剪').toBe(true)
+    // 真跑过 ⇒ 请求协议自证（request-step 内每请求都跑）已经过了，否则上面会抛
+    expect(restored.snapshot().some((e) => e.type === 'context/report')).toBe(true)
   })
 })
 
