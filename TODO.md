@@ -36,10 +36,11 @@
   - 落点：新增 `packages/core/src/agent/danger-patterns.ts`（19 条模式表 + 纯函数）；`policy.ts` 在 DSL deny 之后、其余处置之前接线；`DEFAULT_FORBIDDEN_RULES` 补 `chown -R` 硬拒 + 三条规则补 `reason`（`BashRule.reason` 可选字段，零迁移）；`spec/policy.md` 演进节。
   - 验证：`packages/core/test/agent/danger-patterns.test.ts` 29 例（表双向穷尽 / 每条 1 正例 1 反例 / 包装链·`bash -c`·`$( )`·引号不误伤）、`policy.test.ts` 89 例（含「allow 规则撬不动危险模式」与 critical 选项断言）全绿；`spec/policy.md` 已同 commit 同步。
 
-- [ ] **吸收-P0-9 装包 e2e + 证据凭证探针**
-  - 学：若存测「装出来的 wheel」，且工程命令输出出现父进程凭证即 exit 90 且不落盘——`RuoCun docs/development.md:23-30`、`tools/run.py:68-87`。
-  - 落点：`scripts/verify-install.ts` 加 `--smoke`（`daluo --version` / `daluo doctor` / 一条脚本化会话）；新增凭证扫描（`scripts/check-evidence-secrets.ts` 或 vitest setup reporter）扫测试产物与 `postmortem/logs/`。
-  - 判据：`bin` 指错路径 ⇒ 闸红；注入假 key 被打印 ⇒ 闸红；干净树全绿（红证明写 commit message）。
+- [x] **吸收-P0-9 装包 e2e + 证据凭证探针** —— 2026-11-19 落地
+  - 学：若存测「装出来的 wheel」，且工程命令输出出现父进程凭证即 exit 90 且不落盘（`RuoCun docs/development.md:23-30`、`tools/run.py:68-87`）。
+  - 落点：`scripts/verify-install.ts` 加 `--smoke`（`--version` 对 tarball 版本 / 隔离 HOME 下 `doctor` / 脚本化会话：真 CLI + mock LLM 独立进程 + 断言日志含 `message/user|assistant`）；`verify:install` 传 `--smoke`（`release:verify` 已串）；新增 `scripts/check-evidence-secrets.ts`（扫 TODO/归档/postmortem/.scratch 的凭证，含环境真实 key 逐字匹配、输出打码、exit 0/1/2），注册进 `gate-registry` + `check` 链（`MIN_注册表` 14→15）；新增 `release-verify-chain.test.ts` 钉链。
+  - 验证：`node scripts/verify-install.ts --smoke` 真跑通过（打包→仓库外装→版本/doctor/脚本化会话/日志落盘）；新增闸红/绿/失效三档实测 1/0/2；`check:gates` 已核 15 个闸（新闸夹具注入违规 ⇒ 1、不注入 ⇒ 0）；`release-verify-chain.test.ts` 3 例绿；`spec/engineering-skeleton.md` + `spec/gate-red-proof.md` 同 commit 同步。
+  - 顺带修：`check:completeness` 的 TS scanner 在模板字面量 `${…}` 后失步（闭合反引号被当新模板 ⇒ 后面整段源码被吞、注释扫描失效）；补 `reScanTemplateToken` + 两条自检，红证明见 commit。
 
 - [ ] **吸收-P0-10 文档可发现性 + 引用闸**
   - 学：若存 README 首屏 7 徽章全链口径；大罗自查 README 0 次提 docs、docs↔spec 零链接（`.scratch/ruocun-research/06-course-docs.md`）。

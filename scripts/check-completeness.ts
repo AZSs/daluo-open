@@ -56,12 +56,37 @@ function lineAt(source: string, offset: number): number {
   return source.slice(0, offset).split('\n').length
 }
 
-/** 扫一段源码的注释区间；导出给自检用（不是产品 API）。 */
+/**
+ * 扫一段源码的注释区间；导出给自检用（不是产品 API）。
+ *
+ * **模板字面量必须 `reScanTemplateToken`**（2026-11-19 修，若存对比吸收 P0-9 顺带暴露）：
+ * TS scanner 是**无上下文**的——扫到 `${…}` 的 `}` 之后，它不知道要回到模板模式；下一次
+ * `scan()` 会把**闭合反引号**当成「新模板开始」，于是后面整段源码被吞成模板正文（注释不再是
+ * 注释、字符串不再被排除）。症状：真实留口扫不到 / 反引号后面的普通代码被误当注释。
+ * 修法：按层记模板嵌套与 `${}` 内花括号，`}` 回到模板层时调 `reScanTemplateToken()`。
+ */
 export function scanSource(file: string, source: string): Violation[] {
   const violations: Violation[] = []
   const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.Standard, source)
+  /** 每层模板模板内 `${}` 的花括号深度（栈顶 = 当前替换表达式）。 */
+  const 模板栈: number[] = []
   let token = scanner.scan()
   while (token !== ts.SyntaxKind.EndOfFileToken) {
+    if (token === ts.SyntaxKind.TemplateHead) {
+      模板栈.push(0)
+    } else if (token === ts.SyntaxKind.OpenBraceToken) {
+      const 顶 = 模板栈.length - 1
+      if (顶 >= 0) 模板栈[顶] = 模板栈[顶]! + 1
+    } else if (token === ts.SyntaxKind.CloseBraceToken && 模板栈.length > 0) {
+      const 顶 = 模板栈.length - 1
+      if (模板栈[顶]! > 0) {
+        模板栈[顶] = 模板栈[顶]! - 1
+      } else {
+        // 回到模板层：让 scanner 重新按模板扫（TemplateMiddle 继续表达式 / TemplateTail 收尾）。
+        token = scanner.reScanTemplateToken()
+        if (token === ts.SyntaxKind.TemplateTail) 模板栈.pop()
+      }
+    }
     if (token === ts.SyntaxKind.SingleLineCommentTrivia || token === ts.SyntaxKind.MultiLineCommentTrivia) {
       const text = scanner.getTokenText()
       for (const { marker, test } of DIRECT_MARKERS) {
@@ -102,6 +127,16 @@ function selfTest(): void {
   // 排除只管「引用形态」：`TODO` 单独出现仍是留口（否则新加的负向断言会把闸放宽成恒绿）
   if (scanSource('self-test.ts', '// TODO: 补完这块\n').length !== 1) {
     console.error('✗ 完整度门自检失败：加了 `TODO-archive` 排除之后，裸 `TODO` 留口没被抓到——闸被放宽了。')
+    process.exit(2)
+  }
+  // 模板字面量回归（2026-11-19）：`${…}` 之后 scanner 若不 reScanTemplateToken，闭合反引号被当成
+  // 新模板开始、后面整段源码被吞 —— 真留口扫不到（下面第一条）。模板**字面量里**的 TODO 是字符串，不许报（第二条）。
+  if (scanSource('self-test.ts', 'const s = `a${x}b`\n// TODO: 模板后的真注释\n').length !== 1) {
+    console.error('✗ 完整度门自检失败：模板字面量之后的真 TODO 注释没被抓到——scanner 在模板模式失步了。')
+    process.exit(2)
+  }
+  if (scanSource('self-test.ts', 'const s = `// TODO 只是模板字符串里的文本`\nconst ok = 1\n').length !== 0) {
+    console.error('✗ 完整度门自检失败：模板字符串里的 TODO 文本被当成注释了。')
     process.exit(2)
   }
 }

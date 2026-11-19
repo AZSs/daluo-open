@@ -15,11 +15,11 @@
     "test": "vitest run",
     "test:smoke": "vitest run --config vitest.smoke.config.ts",
     "typecheck": "node scripts/typecheck.ts",
-    "check": "npm run typecheck && npm run check:erasable && npm run check:completeness && npm run check:site && npm run check:budget && npm run check:architecture && npm run check:config && npm run check:blind-spots && npm run check:real-paths && npm run check:hygiene && npm run check:ledger && npm run check:entries && npm run check:spec-symbols && npm run check:tool-defs && npm run check:structured && npm run check:gates && npm test",
+    "check": "npm run typecheck && npm run check:erasable && npm run check:completeness && npm run check:site && npm run check:budget && npm run check:architecture && npm run check:config && npm run check:blind-spots && npm run check:real-paths && npm run check:hygiene && npm run check:ledger && npm run check:entries && npm run check:spec-symbols && npm run check:tool-defs && npm run check:structured && npm run check:evidence-secrets && npm run check:gates && npm test",
     "prepare": "husky",
     "check:erasable": "node scripts/check-erasable.ts",
     "build": "node scripts/build.ts",
-    "verify:install": "node scripts/verify-install.ts",
+    "verify:install": "node scripts/verify-install.ts --smoke",
     "build:sdk": "node scripts/build-sdk.ts",
     "verify:sdk": "node scripts/verify-sdk.ts",
     "release:verify": "npm run build && npm run build:sdk && npm run verify:install && npm run verify:sdk",
@@ -44,7 +44,8 @@
     "check:entries": "node scripts/check-entry-commands.ts",
     "check:spec-symbols": "node scripts/check-spec-symbols.ts",
     "check:tool-defs": "node scripts/check-tool-definitions.ts",
-    "check:structured": "node scripts/check-structured-contracts.ts"
+    "check:structured": "node scripts/check-structured-contracts.ts",
+    "check:evidence-secrets": "node scripts/check-evidence-secrets.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

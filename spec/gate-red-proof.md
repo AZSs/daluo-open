@@ -181,3 +181,26 @@ G2 正控（决策 3）与 `selfTest` 第二条缝的注入点。
 `⑧ 权限逃逸面` 断 `请求体.length === 0`），但它们此前散在各处；这条把它变成**写判据时的第一问**。
 
 **怎么自查**：写完一条阴性断言，问「如果这一步整个没执行，这条还绿吗」。绿 ⇒ 补阳性前提。
+
+## 演进：新增证据凭证探针（`check:evidence-secrets`，若存对比吸收 `P0-9`，2026-11-19）
+
+**问题**：真实冒烟 / 评测 / 排障会把模型输出、错误体、命令回显写进 `TODO.md`、`TODO-archive/`、
+`postmortem/logs/`、`.scratch/`；`vitest.config.ts` 会 `loadEnvFile('.env')`，冒烟一旦把 key 打进
+错误信息，它会静静躺在证据文件里（并且随 git / 发布说明出去）。若存的工程命令包装器把
+「父进程凭证出现在子进程输出里」做成退出码 90 的硬判据（`RuoCun tools/run.py:68-87`）；本仓此前**没有对应物**。
+
+**做法**：`scripts/check-evidence-secrets.ts` —— 扫**证据白名单**（`TODO.md` / `TODO-archive/` /
+`postmortem/` / `.scratch/` 的 `.md`），两条判据任一命中即违规：
+① 常见凭证形态（`敏感模式` 表：`sk-…`、PEM 私钥块、AWS/GitHub/Slack/Google）；
+② 当前环境里真实配置的 key（`DALUO_LLM_API_KEY` / `DEEPSEEK_API_KEY` / `OPENAI_API_KEY` /
+`ANTHROPIC_API_KEY`，≥12 字符）**逐字**出现在证据里——这条是「你手上这把真的漏了」。
+输出只给打码摘录（前 4 位 + 长度），**不打印完整值**（打印完整值就是第二次泄露）。
+
+**不误报的两条**：明显占位（`REDACTED` / `sk-xxxx` / `sk-test` / `example` / 示例…）跳过；
+只扫证据面、不扫 `src/`、`spec/`、`.env*`（那些地方讲用法会写样例 key）。
+
+**退出码**：`0` 通过 / `1` 发现凭证 / `2` 闸门自身失效（内建自检没红，或扫描面低于 `MIN_扫描文件`）。
+
+**红证明**：注册进 `scripts/gate-registry.ts`，夹具往 `postmortem/logs/run.log` 注入一行带 `sk-` 的
+Authorization ⇒ 该闸必须退出 1；同一夹具不注入 ⇒ 必须退出 0。由 `check:gates` 每次 `npm run check`
+真跑。注册表下限 `MIN_注册表` 随之 14 → 15（棘轮只升不降）。

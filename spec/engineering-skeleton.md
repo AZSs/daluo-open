@@ -40,3 +40,18 @@
 镜像任一）⇒ 那时按「**先跑通一次手工发布，再把那次步骤固化成脚本**」的顺序做（并把 `.gitignore`/`files`
 白名单、版本号来源、发布前必跑 `npm run check` 三条一起定）。
 
+
+
+## 演进：装包验收的 `--smoke`（若存对比吸收 `P0-9`，2026-11-19）
+
+`verify-install.ts` 此前只证明「包能装、bin 能 `ls`」；它证明不了**装出来的东西能跑完一轮会话**。
+若存把「测已安装的 wheel」做成默认（`RuoCun docs/development.md:23-30`）；本仓对应物补在验收链上：
+
+- `scripts/verify-install.ts --smoke` 在真装之后加三件：① `--version` 与 tarball manifest 版本一致
+  （防「装的是别的版本」）；② `doctor` 在**隔离 HOME** 下退出 0（只读、无需凭证）；③ 一条**脚本化会话**
+  ——真 CLI + `packages/cli/test/fixtures/mock-llm.mjs`（独立进程，`execFileSync` 会阻塞本进程事件循环）
+  + 真落盘：断言回复非空、会话日志含 `message/user` / `message/assistant`。
+- `npm run verify:install` 传 `--smoke`，`release:verify` 已串它 ⇒ **发布前必跑**。
+- 为什么**不**进 `npm run check`：冒烟要联网 `npm pack` + 装依赖（几十秒，且依赖 registry 可用性）。
+  「链还在」用 `packages/core/test/scripts/release-verify-chain.test.ts` 每次提交判（`verify:install` 含
+  `--smoke`、三件冒烟没被删）；「真能跑」由 `release:verify` 判。两层分工，与「真实冒烟与提交分离」同口径。
