@@ -381,8 +381,9 @@ function lastAssistantIndex(messages: readonly ChatMessage[]): number | undefine
 export function contextAnchorTokens(events: readonly SessionEvent[]): number | undefined {
   let 锚点: number | undefined
   for (const e of events) {
-    if (e.type === 'compaction/summary') {
-      锚点 = undefined // 压缩一发生，此前记下的锚点即作废（只认它**之后**那些 usage）
+    if (e.type === 'compaction/summary' || e.type === 'compaction/prune') {
+      // 压缩/裁剪一发生，此前记下的锚点即作废（只认它**之后**那些 usage）——两者都会改投影体积
+      锚点 = undefined
       continue
     }
     if (e.type === 'message/assistant' && e.usage !== undefined) 锚点 = e.usage.promptTokens

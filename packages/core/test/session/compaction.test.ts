@@ -53,7 +53,7 @@ describe('G1-53 保留窗口的 token 预算（叠加在条数之上）', () => 
     expect(保留条数([], 5, 1_000), '空历史 ⇒ 0').toBe(0)
   })
 
-  it('★ E2E：一条巨大的 tool result 顶满保留窗口 ⇒ 它被推出窗口（落进摘要），压缩真的变小', async () => {
+  it('★ E2E：巨大 tool result 在**最近一轮**（分级回收不碰它）⇒ token 预算把保留窗口压到 1 条', async () => {
     const logFile = await tempLogFile()
     const log = await EventLog.create(logFile)
     const sessionId = 's1'
@@ -62,21 +62,27 @@ describe('G1-53 保留窗口的 token 预算（叠加在条数之上）', () => 
       await log.append({ sessionId, seq: seq++, ts: '2026-09-07T00:00:00.000Z', ...e } as never)
     }
     await 追加({ type: 'session/created' })
-    // 一条 40k 字符的 tool result（≈10k token）夹在中间 + 后面几轮小消息
+    // 先来很多小轮（这些会被摘要折掉）
+    for (let i = 0; i < 10; i += 1) for (const e of round(sessionId, seq, `小${i}`)) { seq += 1; await log.append(e) }
+    // **最近一轮**是一条 40k 字符的 tool result（≈10k token）：它在「当前这一步」，分级回收（P0-4）**不碰**
+    // 最近一条 assistant 消息里的调用 ⇒ 这里走的确实是 keepTokens 的保留窗口逻辑。
     await 追加({ type: 'message/user', content: '跑个大命令' })
     await 追加({ type: 'message/assistant', content: [{ type: 'tool-call', toolCallId: 'c_big', toolName: 'bash', input: { command: 'big' } }] })
     await 追加({ type: 'tool/result', toolCallId: 'c_big', output: 'y'.repeat(40_000) })
-    // 后面还跟着**很多小消息**（这样预算走的路径是「先装下这些小的，再遇到那条巨的 ⇒ 停」）
-    for (let i = 0; i < 10; i += 1) for (const e of round(sessionId, seq, `小${i}`)) { seq += 1; await log.append(e) }
+    const 投影前 = foldToLlmMessages(foldSession(log.snapshot()))
 
-    await compactSession(log, { keepMessages: 40, keepTokens: 2_000, force: true })
+    const verdict = await compactSession(log, { keepMessages: 40, keepTokens: 2_000, force: true })
+    expect(verdict.committed, '压缩真的提交了').toBe(true)
     const ev = log.snapshot().find((e) => e.type === 'compaction/summary')
-    expect(ev, '压缩真的提交了').toBeDefined()
+    expect(ev, '这是摘要路径（不是裁剪）').toBeDefined()
     if (ev?.type !== 'compaction/summary') throw new Error('unreachable')
-    expect(ev.keepMessages, 'token 预算把保留条数压到条数上限以下').toBeLessThan(40)
-    expect(ev.shadowedToolCallIds, '那条巨大的 tool result 被遮蔽（它的内容仍在摘要里）').toContain('c_big')
+    expect(ev.keepMessages, 'token 预算把保留条数压到条数上限以下（巨大结果顶满窗口 ⇒ 只剩 1 条）').toBeLessThan(40)
+    expect(ev.shadowedToolCallIds, '最近一轮的 c_big 不该被遮蔽（它在保留窗口里）').not.toContain('c_big')
     const 投影 = foldToLlmMessages(foldSession(log.snapshot()))
-    expect(JSON.stringify(投影), '投影里不再有那 40k 字符').not.toContain('yyyyyyyyyyyyyyyyyyyy')
+    expect(JSON.stringify(投影), '投影仍保留那条巨结果（它在当前这一步）').toContain('yyyyyyyyyyyyyyyyyyyy')
+    // 更早的轮次被折成摘要（摘要正文里会带它们的 user 文本，所以用「折叠坐标」而不是「文本消失」来判）
+    expect(JSON.stringify(投影)).toContain('本次折叠了')
+    expect(JSON.stringify(投影).length, '投影确实变小了').toBeLessThan(JSON.stringify(投影前).length)
   })
 })
 

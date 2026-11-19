@@ -11,11 +11,11 @@ import { ContextReportSchema, PromptCacheBreakSchema } from './schema-telemetry.
 
 // 2026-10-23 拆出（见 schema-assistant.ts 头注释）：content 块 / usage / assistant 三块自包含。
 // `import` 与 `export … from` **两条都要**：后者不进本文件作用域，而下面还有 `usage: LlmUsageSchema` 等内部使用。
-import { ContentPartSchema, LlmUsageSchema, MessageAssistantSchema, SideCallAccounting, ToolIntentSchema } from './schema-assistant.ts'
+import { CompactionPruneSchema, ContentPartSchema, LlmUsageSchema, MessageAssistantSchema, SideCallAccounting, ToolIntentSchema } from './schema-assistant.ts'
 
 export { PermissionOptionSchema, PermissionRuleSchema } from './permission-schema.ts'
 export { ContextReportSchema, PromptCacheBreakSchema } from './schema-telemetry.ts'
-export { ContentPartSchema, LlmUsageSchema, MessageAssistantSchema, SideCallAccounting, ToolIntentSchema } from './schema-assistant.ts'
+export { CompactionPruneSchema, ContentPartSchema, LlmUsageSchema, MessageAssistantSchema, SideCallAccounting, ToolIntentSchema } from './schema-assistant.ts'
 
 
 /**
@@ -983,7 +983,7 @@ export const SessionEvent = z.discriminatedUnion('type', [
   ToolBatchSchema,
   ToolIntentSchema,
   ToolResultSchema,
-  CompactionSummarySchema,
+  CompactionSummarySchema, CompactionPruneSchema,
   PolicyProfileSchema,
   PromptSystemSchema,
   PromptCacheBreakSchema,

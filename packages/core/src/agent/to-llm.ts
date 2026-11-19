@@ -62,11 +62,36 @@ function jsonStringify(value: unknown): string | undefined {
  * 为真 ⇒ 不兜就会发出 `content: undefined` 的 tool 消息，`JSON.stringify` 再把 `content` 整个丢掉
  * ⇒ 协议层不合法。投影是日志的函数，**改不了历史**，但能保证从任何历史折出来的请求都合法。
  */
-function toolResultContent(output: unknown, toolName: string, images?: readonly ToolResultImage[]): string {
+/**
+ * 给序列化后的工具结果应用**投影裁剪**（`compaction/prune`，`P0-4`）：头 + 尾 + 裁剪标记。
+ *
+ * 只影响「喂给模型的那份」；`tool/result` 事件原文不动（真相不丢，读侧/事后审计仍拿得到全文）。
+ * 标记如实说「原文还在日志里」——不承诺本仓今天没有的检索能力（`session_search` 目前不索引
+ * tool result，那是 `P0-5` 的活）。
+ */
+export function clipToolResultText(
+  serialized: string,
+  clipped: { headChars: number; tailChars: number },
+): string {
+  const 头 = serialized.slice(0, clipped.headChars)
+  const 尾 = clipped.tailChars > 0 ? serialized.slice(-clipped.tailChars) : ''
+  const 裁掉 = serialized.length - 头.length - 尾.length
+  return `${头}\n…[已裁剪 ${裁掉} 字符：原文仍完整保留在会话日志里]\n${尾}`
+}
+
+function toolResultContent(
+  output: unknown,
+  toolName: string,
+  images?: readonly ToolResultImage[],
+  clipped?: { headChars: number; tailChars: number },
+): string {
   const serialized = jsonStringify(normalizeToolResultOutput(output, toolName, (images?.length ?? 0) > 0))
   // 归一化已覆盖 undefined/null/纯空白；serialized 仍可能是 undefined（函数/symbol 类产物）或空白，
   // 故这条是**真守卫**而非形式检查——不满足就退到带工具名的占位文案。
   if (serialized === undefined || serialized.trim() === '') return jsonStringify(emptyToolResultText(toolName)) ?? '""'
+  if (clipped !== undefined && serialized.length > clipped.headChars + clipped.tailChars) {
+    return clipToolResultText(serialized, clipped)
+  }
   return serialized
 }
 
@@ -142,7 +167,7 @@ export function foldToLlmMessages(
         out.push({
           role: 'tool',
           tool_call_id: tc.toolCallId,
-          content: toolResultContent(callState.output, tc.toolName, callState.images),
+          content: toolResultContent(callState.output, tc.toolName, callState.images, callState.clipped),
         })
         continue
       }

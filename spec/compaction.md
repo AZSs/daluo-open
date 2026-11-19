@@ -156,3 +156,37 @@ foldToLlmMessages 已消费 log.state.messages——compaction 后 messages 是�
 ## 演进：折叠不再信自报清单，ghost tool-call 不再伪造结果（2026-11-13，issue #19）
 
 > 这一节已迁出（2026-11）：正文见 `compaction-history.md`（同名小节）。
+
+## 演进：分级回收——先裁旧巨型工具结果，够用就不摘要（`P0-4`，2026-11-19）
+
+**问题**：长会话撑爆窗口的往往不是「话多」，而是**几条旧的巨型工具输出**（构建日志、grep 全量、
+`du` 输出）。直接摘要要么调一次模型（钱 + 延迟），要么规则把细节压成 800 字（丢信息）——
+而这类输出模型通常**只需要认出「这是哪次跑、结论在哪」**。
+
+**做法**（若存 `agent/compact.py` 分级思路，按本仓事件模型重写）：
+
+- 新事件 `compaction/prune`（见 `spec/session-event.md` 演进）：列出被裁的 `toolCallId` +
+  `headChars/tailChars/originalChars`。**原文不动**——`tool/result` 事件仍完整；fold 把裁剪信息挂到
+  `toolCalls.get(id).clipped`，`to-llm` 渲染时应用（头 + 尾 + 「已裁剪 N 字符」标记）。
+- 实现落 `session/prune-tools.ts`（候选 + 一次裁剪尝试）、`session/fold-prune.ts`（投影应用）、
+  `agent/to-llm.ts` 的 `clipToolResultText`。阈值是**符号**（`PRUNE_MIN_CHARS` / `PRUNE_HEAD_CHARS` /
+  `PRUNE_TAIL_CHARS`），本 spec 不复述数值。
+- **顺序**：`compactSession` 一进来先做一次裁剪尝试；**提交了就本轮不摘要**（调用方重建投影；
+  若仍超阈值，下一轮进来时候选已空，自然走摘要）。
+- **保护「当前这一步」**：候选排除**最近一条 assistant 消息**里的 tool-call —— 那批结果是模型正在用的，
+  裁它会让它立刻重读、多一轮。
+- **闸**：裁剪同样改历史头（炸热前缀缓存），所以复用 `reclaim-gate` 的地板；`force`（撞窗口 400 /
+  溢出恢复）放行地板。与摘要不同，裁剪**零 LLM 成本**，因此拒绝时**不留裁决事件**——
+  摘要那边的 `compaction/reclaim` 要承担跨轮冷却，混用会把冷却判据污染掉。
+- **旧日志零迁移**：没有 `compaction/prune` 事件 ⇒ fold 不挂 `clipped` ⇒ 投影与改动前逐字一致。
+
+**边界（如实记）**：
+- 裁剪是**有损视图**：模型看到的是头尾，中间需要细节得自己重读文件/重跑命令。标记如实说「原文仍在
+  会话日志里」——**不承诺本仓今天没有的检索能力**（`session_search` 尚不索引 tool result；
+  让折叠区间可寻址是 `P0-5`）。
+- 不等同于「保留窗口裁剪」：保留窗口里（最近一轮）的超长结果**不裁**，那是上游 `P1-e` 的事。
+- 不按 token 精确裁剪：本仓无 tokenizer，按字符阈值裁（与重注附件的口径一致）。
+
+**测试**：`test/session/compaction-prune.test.ts`（候选/保护/投影/重放/闸/force/与摘要先后）、
+`test/agent/continue.test.ts`「分级回收先于摘要」真跑 request 路径（请求里已裁、无 summary 事件）、
+`compaction.test.ts` 的 keepTokens E2E 改为「最近一轮巨结果 ⇒ 保留窗口压到 1 条」。
