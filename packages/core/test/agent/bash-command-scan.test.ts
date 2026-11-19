@@ -70,10 +70,11 @@ describe('扫描命令（纯函数：段 / 层 / 提权 / 动态）', () => {
   })
 
   it('动态词：重定向 / 变量 / 通配 / 命令替换都算，纯参数不算', () => {
-    for (const command of ['cat a > b', 'cat a >> b', 'cat $F', 'cat *.txt', 'cat $(pwd)', 'cat a\\ b']) {
+    for (const command of ['cat a > b', 'cat a >> b', 'cat $F', 'cat *.txt', 'cat $(pwd)', 'cat \\*']) {
       expect(扫描命令(command)[0]!.动态, command).toBe(true)
     }
     expect(扫描命令('cat a.txt')[0]!.动态).toBe(false)
+    expect(扫描命令('cat a\\ b')[0]!.动态, '转义空格是字面量，不是动态词（issue #73 起解转义）').toBe(false)
     expect(扫描命令('env FOO=1 grep x f')[0]!.动态, 'env 的赋值不是"变量展开"').toBe(false)
   })
 })
@@ -307,3 +308,199 @@ describe('★ 命令替换：deny 看进去，allow 不许借道（2026-10-31）
   })
 })
 
+
+describe('扫描命令：multi-call binary（busybox/toybox，issue #49）', () => {
+  it('★ applet 才是真程序，外层 argv 仍保留一层（自定义规则还能命中 busybox 本身）', () => {
+    for (const command of ['busybox rm -rf /', 'toybox rm -rf /']) {
+      const [段] = 扫描命令(command)
+      expect(段!.program, command).toBe('rm')
+      expect(段!.层.map((l) => l[0]), command).toEqual([command.split(' ')[0], 'rm'])
+    }
+  })
+
+  it('★ 内层仍是「参数即命令」时继续展开（busybox sh -c …）', () => {
+    const [段] = 扫描命令('busybox sh -c "rm -rf /"')
+    expect(段!.program).toBe('sh')
+    expect(段!.内层.map((s) => s.program)).toEqual(['rm'])
+  })
+
+  it('只有 multi-call 程序、没有 applet ⇒ 不假装剥出了命令', () => {
+    expect(扫描命令('busybox')[0]!.program).toBe('busybox')
+    expect(扫描命令('busybox --list')[0]!.program).toBe('busybox')
+  })
+})
+
+describe('扫描命令：shell 解释器的选项解析（issue #74）', () => {
+  it('★ 短选项簇里的 `-c` 也能看见内层命令（`-ec` / `-lc` / `-xec`）', () => {
+    for (const command of ['bash -ec "rm -rf /"', 'bash -lc "rm -rf /"', 'sh -xec "rm -rf /"', 'dash -ec "rm -rf /"']) {
+      expect(扫描命令(command)[0]!.内层.map((s) => s.program), command).toEqual(['rm'])
+    }
+  })
+
+  it('★ 带值选项不能把值当成脚本文件（`-o pipefail` / `-O extglob` / `--rcfile`）', () => {
+    for (const command of [
+      'bash -o pipefail -c "rm -rf /"',
+      'bash -O extglob -c "rm -rf /"',
+      'bash -euo pipefail -c "rm -rf /"',
+      'bash --rcfile /dev/null -c "rm -rf /"',
+      'sh -o pipefail -c "rm -rf /"',
+    ]) {
+      expect(扫描命令(command)[0]!.内层.map((s) => s.program), command).toEqual(['rm'])
+    }
+  })
+
+  it('不带 `-c` 的 shell 调用没有内层（`bash -l` / `bash script.sh` / `bash -o pipefail script.sh`）', () => {
+    for (const command of ['bash -l', 'bash script.sh', 'bash -o pipefail script.sh']) {
+      expect(扫描命令(command)[0]!.内层, command).toEqual([])
+    }
+  })
+
+  it('PowerShell 的 `-Command`/`-EncodedCommand`（大小写不敏感 + base64 UTF-16LE）', () => {
+    expect(扫描命令('pwsh -Command "rm -rf /"')[0]!.内层.map((s) => s.program)).toEqual(['rm'])
+    expect(扫描命令('pwsh -command "rm -rf /"')[0]!.内层.map((s) => s.program)).toEqual(['rm'])
+    const 编码 = Buffer.from('rm -rf /', 'utf16le').toString('base64')
+    expect(扫描命令(`powershell -EncodedCommand ${编码}`)[0]!.内层.map((s) => s.program)).toEqual(['rm'])
+  })
+})
+
+describe('★ policy：门禁绕过的三种写法必须同判（issue #73 / #74 / #49）', () => {
+  const 同义 = [
+    // issue #73：反斜杠转义
+    'r\\m -rf /',
+    '\\rm -rf /',
+    // issue #74：复合短选项 / 带值选项
+    'bash -ec "rm -rf /"',
+    'bash -lc "rm -rf /"',
+    'sh -xec "rm -rf /"',
+    'bash -o pipefail -c "rm -rf /"',
+    'bash -O extglob -c "rm -rf /"',
+    'bash --rcfile /dev/null -c "rm -rf /"',
+    // issue #49：参数集合 + multi-call
+    'rm -r -f /',
+    'rm -f -r /',
+    'rm -Rf /',
+    'rm --recursive --force /',
+    'rm --no-preserve-root -rf /',
+    'chmod 777 -R /',
+    'chown a -R /',
+    'busybox rm -rf /',
+    'toybox rm -rf /',
+    'busybox sh -c "rm -rf /"',
+  ]
+  it.each(同义)('%s → deny', (command) => {
+    expect(判(command).kind).toBe('deny')
+  })
+
+  it('rm -r dir（只有递归，没有强制）→ ask（issue #49 的判据）', () => {
+    expect(判('rm -r dir').kind).toBe('ask')
+  })
+
+  it('chmod -r 644 f 不再被当「递归」误拒（`-r` 对 chmod 是去读权限）', () => {
+    expect(判('chmod -r 644 f').kind).not.toBe('deny')
+  })
+
+  it('前两条 issue 的对照命令行为不变（`bash -c` / `rm -f` / `rm file`）', () => {
+    expect(判('bash -c "rm -rf /"').kind).toBe('deny')
+    expect(判('rm -f file').kind).not.toBe('deny')
+    expect(判('rm file').kind).not.toBe('deny')
+    expect(判('bash -l').kind).not.toBe('deny')
+    expect(判('busybox ls').kind).not.toBe('deny')
+  })
+})
+
+/** 自审（2026-11-19）补：三个 high/medium 洞 + 两个同族内层不可见写法。 */
+describe('★ policy：自审补的同族绕过（续行 / zsh 取值 / env -S / ANSI-C / `--` 边界）', () => {
+  it('★ 续行把程序名/选项拆开也照样 deny（`r\\<换行>m` 与 `rm \\<换行>-rf`）', () => {
+    expect(判('r\\\nm -rf /').kind).toBe('deny')
+    expect(判('rm \\\n-rf /').kind).toBe('deny')
+  })
+
+  it('★ 续行不能绕过逃逸门（`cd \\<换行>/tmp`）', () => {
+    expect(判('cd \\\n/tmp').kind).toBe('deny')
+  })
+
+  it('★ zsh 的带值长选项 `--emulate`（`zsh --emulate sh -c "rm -rf /"`）', () => {
+    expect(判('zsh --emulate sh -c "rm -rf /"').kind).toBe('deny')
+    expect(扫描命令('zsh --emulate sh -c "rm -rf /"')[0]!.内层.map((s) => s.program)).toEqual(['rm'])
+  })
+
+  it('★ env 的 split-string（`env -S "rm -rf /"` / `--split-string=…`）', () => {
+    expect(判('env -S "rm -rf /"').kind).toBe('deny')
+    expect(判('env --split-string "rm -rf /"').kind).toBe('deny')
+    expect(判('env --split-string="rm -rf /"').kind).toBe('deny')
+    expect(扫描命令('env -S "rm -rf /"')[0]!.内层.map((s) => s.program)).toContain('rm')
+    expect(判('env -S "ls -la"').kind).not.toBe('deny')
+  })
+
+  it('★ ANSI-C 引用（`bash -c $\'rm -rf /\'`）也要看进内层', () => {
+    expect(判("bash -c $'rm -rf /'").kind).toBe('deny')
+    expect(扫描命令("bash -c $'rm -rf /'")[0]!.内层.map((s) => s.program)).toEqual(['rm'])
+  })
+
+  it('★ 参数集合不越过 `--`（`--` 之后是文件名，不是选项）', () => {
+    for (const command of ['rm -- -rf', 'rm -f -- -r', 'chmod 644 -- -R', 'chown a -- -R']) {
+      expect(判(command).kind, command).not.toBe('deny')
+    }
+    // `--` 之前真带递归/强制：照旧
+    expect(判('rm -rf -- -x').kind).toBe('deny')
+    expect(判('rm -r -- -f').kind).toBe('ask')
+  })
+
+  it('★ 命令替换里的 ask 也要生效（`echo $(rm -r /)`：只 deny 不再够——新增的 rm -r 是 ask）', () => {
+    expect(判('echo $(rm -r /)').kind).toBe('ask')
+    expect(判('echo $(rm -rf /)').kind).toBe('deny')
+    // allow 仍然不许借道（子 shell 里的 allow 规则不生效）
+    expect(判('echo $(cat /etc/hosts)', { profile: 'workspace', bashRules: [{ program: 'cat', action: 'allow' }] }).kind).not.toBe('allow')
+  })
+
+  it('行为变化（如实钉住）：多 call 展开后只读档按 applet 自动放行（与 `env ls` 同口径）', () => {
+    const 只读 = { profile: 'read-only' as const }
+    expect(判('busybox ls', 只读).kind).toBe('allow')
+    expect(判('busybox cat f', 只读).kind).toBe('allow')
+    expect(判('busybox rm -f f', 只读).kind).toBe('ask') // applet 本身有副作用 → 不自动
+  })
+})
+
+/**
+ * 二轮独立复核（2026-11-19）抓到的同族绕过：附着取值（zsh `-o<value>`）、env split-string 的
+ * 全部真实写法（值附着 / 尾部 argv 追加 / 簇内 `S`）、ANSI-C 数值转义。
+ * 其中 zsh 附着取值是**本提交第一版引入的 deny 回退**（旧实现把 `-opipefail` 当未知开关，`-c` 仍可见）。
+ */
+describe('★ policy：二轮复核补 —— 附着取值 / env 全写法 / ANSI-C 数值转义', () => {
+  it('★ zsh 的 `-o<value>` 附着写法不能把后面的 `-c` 当值吞掉', () => {
+    for (const command of [
+      'zsh -opipefail -c "rm -rf /"',
+      'zsh -onoclobber -c "rm -rf /"',
+      'zsh -o pipefail -c "rm -rf /"',
+      'zsh -euo pipefail -c "rm -rf /"',
+    ]) {
+      expect(判(command).kind, command).toBe('deny')
+    }
+    expect(扫描命令('zsh -opipefail -c "rm -rf /"')[0]!.内层.map((s) => s.program)).toEqual(['rm'])
+  })
+
+  it('★ env split-string 的四种真实写法（值附着 / 尾部 argv 追加 / 簇内 S）', () => {
+    for (const command of [
+      'env -S rm -rf /',
+      "env -S'rm -rf /'",
+      'env -Srm -rf /',
+      'env -iS rm -rf /',
+      'env --split-string=rm -rf /',
+      'env -S "rm" -rf /',
+    ]) {
+      expect(判(command).kind, command).toBe('deny')
+    }
+    expect(判('env -S "ls -la"').kind).not.toBe('deny')
+  })
+
+  it('★ ANSI-C 数值转义（`\\xHH` / 八进制）也解码后再判', () => {
+    for (const command of [
+      "bash -c $'\\x72\\x6d -rf /'",
+      "bash -c $'\\162m -rf /'",
+      "bash -c $'rm\\x20-rf\\x20/'",
+    ]) {
+      expect(判(command).kind, command).toBe('deny')
+    }
+    expect(扫描命令("bash -c $'\\x72\\x6d -rf /'")[0]!.内层.map((s) => s.program)).toEqual(['rm'])
+  })
+})

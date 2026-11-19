@@ -1,7 +1,7 @@
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { inspectBashEscape, isWithinDir, normalizeBashPath } from '../../src/agent/bash-escape.ts'
+import { inspectBashEscape, isWithinDir, normalizeBashPath, tokenizeSegment } from '../../src/agent/bash-escape.ts'
 
 /**
  * bash 逃逸判定（spec/policy.md）：旧实现是 `command.includes('cd /')` 子串——两个方向都错
@@ -268,5 +268,54 @@ describe('inspectBashEscape：额外只读可及根（R16）', () => {
     expect(inspectBashEscape('/tmp/evil.sh', cwd, [技能根]).kind).toBe('escape')
     // 前缀相近但不是它（`/repo/skills-x`）
     expect(inspectBashEscape('cd /repo/skills-x && ls', cwd, [技能根]).kind).toBe('escape')
+  })
+})
+
+/**
+ * 段内分词的 POSIX 转义语义（issue #73）：`tokenizeCommand`（bash-rules）会解反斜杠，
+ * `tokenizeSegment` 此前不会 ⇒ `r\m` 在规则匹配侧是 `rm`、在扫描侧是 `r\m`，同一个仓两种口径。
+ * 这里把段内分词的语义钉成 POSIX：引号外 `\x` → `x`；双引号里只对 `$` `` ` `` `"` `\` 与换行生效。
+ */
+describe('tokenizeSegment：POSIX 反斜杠/引号语义（issue #73）', () => {
+  it('★ 引号外反斜杠转义下一个字符（程序名/参数写法）', () => {
+    expect(tokenizeSegment('r\\m -rf ./x')).toEqual(['rm', '-rf', './x'])
+    expect(tokenizeSegment('\\rm -rf ./x')).toEqual(['rm', '-rf', './x'])
+    expect(tokenizeSegment('a\\ b')).toEqual(['a b'])
+    expect(tokenizeSegment('a\\tb')).toEqual(['atb'])
+  })
+
+  it('★ 双引号里只对 `$`/反引号/`"`/`\\` 与换行转义，其余反斜杠原样保留', () => {
+    expect(tokenizeSegment('echo "a\\zb"')).toEqual(['echo', 'a\\zb'])
+    expect(tokenizeSegment('echo "a\\"b"')).toEqual(['echo', 'a"b'])
+    expect(tokenizeSegment('echo "a\\\\b"')).toEqual(['echo', 'a\\b'])
+    expect(tokenizeSegment('echo "a\\$b"')).toEqual(['echo', 'a$b'])
+  })
+
+  it('单引号里一切都是字面量（不转义）', () => {
+    expect(tokenizeSegment("echo 'r\\m'")).toEqual(['echo', 'r\\m'])
+  })
+
+  it('空白分隔与引号组词的既有语义不变', () => {
+    expect(tokenizeSegment('cat "a b" c')).toEqual(['cat', 'a b', 'c'])
+    expect(tokenizeSegment('echo "" x')).toEqual(['echo', '', 'x'])
+  })
+})
+
+/** 自审（2026-11-19）补：续行与 ANSI-C/本地化引用——`bash -c $'rm -rf /'` 与 `r\<换行>m` 同属分词语义。 */
+describe('tokenizeSegment：续行 / ANSI-C 引用（自审补）', () => {
+  it('★ 引号外与双引号里的续行都整体消失（反斜杠 + 换行都不进 token）', () => {
+    expect(tokenizeSegment('echo a\\\nb')).toEqual(['echo', 'ab'])
+    expect(tokenizeSegment('r\\\nm -rf /')).toEqual(['rm', '-rf', '/'])
+    expect(tokenizeSegment('echo "a\\\nb"')).toEqual(['echo', 'ab'])
+  })
+
+  it('★ ANSI-C 引用 `$\'…\'`：按 C 转义解码成普通 token（`bash -c $\'rm -rf /\'` 的取值）', () => {
+    expect(tokenizeSegment("bash -c $'rm -rf /'")).toEqual(['bash', '-c', 'rm -rf /'])
+    expect(tokenizeSegment("echo $'a b'")).toEqual(['echo', 'a b'])
+    expect(tokenizeSegment("echo $'a\\'b'")).toEqual(['echo', "a'b"])
+  })
+
+  it('本地化引用 `$"…"` 与双引号同语义', () => {
+    expect(tokenizeSegment('echo $"a b"')).toEqual(['echo', 'a b'])
   })
 })
