@@ -13,6 +13,7 @@
 import type { EventLog, LlmClient } from '@daluo/core/internal'
 
 import { extractFlags, extractMemories, recordExtractFailure } from './auto-memory.ts'
+import { DEFAULT_MAX_ANALYSES_PER_PROCESS, detectLearningSignal } from './learning-signal.ts'
 import { applyEssenceGate } from './essence-gate.ts'
 import { 是有效的人工条目, personaVisible, type MemoryLog } from './memory.ts'
 
@@ -41,13 +42,51 @@ export function autoExtractBoundary(own: {
   store: MemoryLog
   llm?: LlmClient
   authorization?: (scope: 'projects' | 'global') => { allowed: boolean; reason?: string }
+  /**
+   * **每进程沉淀分析上限**（`P1-f`，缺省 6）：上限收在闭包里 ⇒ CLI / server / TUI 共用同一份语义，
+   * 不散落在各装配点（否则「同一个进程两个入口两套上限」）。只约束**真发 LLM 的分析**——
+   * 被成本闸跳过的不占额度（没花钱的不算「分析」）。
+   */
+  maxAnalysesPerProcess?: number
 }): { run: (ctx: AutoExtractContext) => Promise<void> } {
+  /** 本进程（本闭包实例）已真发过几次提取分析（进程内运行态，豁免进日志：进程死即灭）。 */
+  let 已分析 = 0
+  const 上限 = own.maxAnalysesPerProcess ?? DEFAULT_MAX_ANALYSES_PER_PROCESS
+  /** 成本闸跳过也留痕（可复盘「这轮为什么没学」）——不写调用账（这次根本没发）。 */
+  const 记跳过 = async (log: EventLog, sessionId: string, reason: 'no-evidence' | 'analysis-limit', detail: string): Promise<void> => {
+    await log.append({
+      sessionId,
+      seq: log.nextSeq(),
+      ts: new Date().toISOString(),
+      type: 'memory/extract',
+      ignorable: true,
+      admitted: [],
+      rejected: [],
+      gate: { reason, detail },
+    })
+  }
   return {
     run: async ({ log, llm, signal, sessionId, personaId }) => {
       // **授权闸前置**（2026-10-19）：撤销后连提取的 LLM 调用都不该发生——此前检查在提取之后，
       // 仍会烧一次调用并把会话内容发出去。撤销时也不落 `memory/extract`（那次提取根本没发生）。
       if (own.authorization?.('projects').allowed === false) return
       try {
+        /**
+         * **沉淀前的成本闸 + 每进程上限**（`P1-f`，spec/a4-memory.md 演进「沉淀成本」）。
+         * 提取是**每个 run 一次旁路 LLM 调用**，而多数 run 没有任何值得学的证据（闲聊/顺做/只读探索）。
+         * 先判证据（纠错线索 / 验证结论 / 工具失败）再决定发不发；上限则给成本一个可预测的边界
+         * （对齐若存每启动 6 次）。两者都**零 LLM 成本**，跳过时写一条 `gate` 留痕。
+         */
+        const 学证据 = detectLearningSignal({ messages: log.state.messages, events: log.snapshot() })
+        if (学证据 === undefined) {
+          await 记跳过(log, sessionId, 'no-evidence', '本轮没有纠错/验证/工具失败等学习证据——不发提取调用')
+          return
+        }
+        if (已分析 >= 上限) {
+          await 记跳过(log, sessionId, 'analysis-limit', `本进程已完成 ${已分析} 次沉淀分析（上限 ${上限}）——本次跳过；重启进程或换会话不再受限`)
+          return
+        }
+        已分析 += 1
         /**
          * **工具输出证据**（`P0-7`）：从 fold 态取最近几条已完成的工具结果，编号进证据包——
          * 技术结论（「跑 check 用这条命令」）凭工具输出可核，不只凭用户一句话。

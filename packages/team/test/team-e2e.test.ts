@@ -440,7 +440,9 @@ describe('peer 装配的**刻意不继承**项（判断，非疏漏）', () => {
 
     const decision = new Context()
     await new AgentRunner().run({
-      prompt: '派个成员', sessionId: 'lead_ae', logFile, llm: spyLlm, decision, teamAssembly: createTeamAssembly(),
+      // `P1-f` 起自动提取先判学习证据（没有就不发提取调用）⇒ 这里给「记住」线索，让 Lead 仍真发一次提取，
+      // 本用例才继续用 LLM 调用次数区分「成员有没有继承 autoExtract」。
+      prompt: '派个成员，记住要验收', sessionId: 'lead_ae', logFile, llm: spyLlm, decision, teamAssembly: createTeamAssembly(),
       autoExtract: autoExtractBoundary({ store: store as never }),
       // 本用例用 LLM 调用次数区分「是否继承 autoExtract」——完成契约会引入额外轮次，故关闭
       //（它的行为由 goal-completion.test.ts 覆盖）。

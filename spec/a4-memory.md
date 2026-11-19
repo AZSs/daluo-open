@@ -281,3 +281,37 @@ invalidate / `--json` / 用法错 / gc 只报告不执行）。
 **测试**：`packages/memory/test/evidence.test.ts`（包内容/确定性/伪造 quote/未知 id/长度/用户类规则）、
 `auto-memory.test.ts`（伪造 quote 被摘且理由可回灌 / 缺 condition / 用户类只引工具输出被拒 /
 condition+evidence 随记忆入库且 restore 同态）、`essence-gate.test.ts`（结构硬闸三档）。
+
+## 演进：沉淀成本——证据预判 + 每进程分析上限（`P1-f`，2026-11-19）
+
+**缺陷对象**：自动提取是**每个 run 一次旁路 LLM 调用**，而多数 run 没有任何「值得学」的证据
+（闲聊、顺做、只读探索），提取器只能回 `[]`——花钱、把整段会话发出去，却几乎不产出记忆。
+此前的唯一前置闸是**授权**（撤销后不调用），不是成本闸。若存的做法：先判「本轮有没有值得学的证据」
+再决定发不发，并给每次启动一个硬上限（6 次）。
+
+**做法**：
+- **证据预判**（`learning-signal.ts` 的 `detectLearningSignal`，纯函数、确定性）：三类证据——
+  `correction`（用户这轮说了「记住/以后/不要/应该…」等纠错/偏好线索）、`verification`（本轮有
+  `verify/verdict`：verified/falsified 都算）、`tool-failure`（失败的 tool result：`{error}` 或
+  `exitSemantics.code ≠ 0`）。**动态上下文块与助手发言不算证据**（与「用户依据」闸同一条纪律）。
+  优先级固定（correction > verification > tool-failure），同输入同结论。
+- **零成本跳过留痕**：没有证据 ⇒ **不发提取 LLM 调用**，写一条 `memory/extract` 带
+  `gate: {reason:'no-evidence', detail}`（契约见 `spec/session-event.md` 演进）。不写调用账
+  （这次根本没发）。
+- **每进程分析上限**：`autoExtractBoundary({ maxAnalysesPerProcess })` 缺省
+  `DEFAULT_MAX_ANALYSES_PER_PROCESS = 6`。计数器在**装配闭包**里（进程内运行态，豁免进日志：
+  进程死即灭），CLI / server / TUI 共用同一份语义。只计**真发过 LLM 的分析**——被成本闸跳过的
+  不占额度（没花钱的不算一次分析）。超限写 `gate: {reason:'analysis-limit', detail}`。
+
+**边界（如实记）**：
+- 这是**成本优化**，不是安全门：线索表取宽（判宽了只是回到旧成本；判窄了才丢学习机会），
+  命中理由写进 `gate.detail` 供事后调参。
+- 证据只看**本轮这棵日志树的事件**（续跑时含历史轮次——那是可接受的放宽）。
+- 上限是**每进程闭包**而非全局配额：多个进程各 6 次（与「进程内运行态」一致）；要全局配额得另立
+  持久账本，未做（触发条件：真出现多进程长驻把成本打爆的现场）。
+
+**测试**：`packages/memory/test/learning-gate.test.ts` 9 例——纯函数（线索/上下文块与助手不算/验证/
+工具失败/优先级）；边界（无证据 ⇒ 0 次调用 + gate 留痕；纠错线索 ⇒ 真发一次并写入；工具失败与验证
+结论各自放行；上限 2 ⇒ 第 3 次起跳过且 detail 带上限；被跳过的不占额度；缺省上限 6）。
+既有 auto-memory / 用户依据 / 授权 / 心跳 / TUI 判据的 fixture 均补了「记住：」线索以继续覆盖
+「真发提取」的路径（成本闸不能顺带把正常学习关掉）。

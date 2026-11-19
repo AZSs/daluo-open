@@ -64,3 +64,10 @@ export {
   type EvidenceRef,
   type ToolEvidenceInput,
 } from './evidence.ts'
+export {
+  CORRECTION_CUES,
+  DEFAULT_MAX_ANALYSES_PER_PROCESS,
+  detectLearningSignal,
+  type LearningSignal,
+  type LearningSignalKind,
+} from './learning-signal.ts'
