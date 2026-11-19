@@ -108,4 +108,4 @@ export function checkLocalLinks(
 }
 
 // 章节教学闭环检查（`P1-p`）从 refs 转出：`check-docs-site.ts` 顶在 ceiling 上，合并一条 import。
-export { checkChapterTeaching, 自测章节检查 } from './docs-site-chapters.ts'
+export { checkChapterTeaching, checkStaleBaselineDisclaimer, 自测章节检查 } from './docs-site-chapters.ts'

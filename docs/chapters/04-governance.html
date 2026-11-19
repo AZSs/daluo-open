@@ -55,19 +55,9 @@
   <div class="callout callout--trap">
     <span class="label">陷阱</span>
     <p>
-      <strong>引用约定</strong>：本页所有 <code>文件:行号</code> 都是<strong>仓库相对路径</strong>，行号按写作时点的源码计，
-      每一条都回源码读过。自检闸 <code>scripts/check-docs-site.ts</code> 会逐条验「文件存在 + 行号在文件长度内」，
-      所以下面没有一条是编的；拿不准的地方本页写「未核实」。
-    </p>
-  </div>
-
-  <div class="callout callout--unverified">
-    <span class="label">未核实</span>
-    <p>
-      页脚写的 commit <code>3efdfa5</code> 来自本次任务书。产出本页的副本<strong>没有 <code>.git</code> 目录</strong>
-      （<code>git cat-file</code> 直接报 <code>not a git repository</code>），故本页无法在本地核对这个 hash 存在。
-      凡涉及「本副本之外」的事实（该 commit、真跑时的 hub 行为），本页一律不当作已核实——
-      前者标未核实，后者引用 <code>spec/*.md</code> 里已记档的实测结论并注明来源。
+      页脚写的 commit <code>3efdfa5</code> 来自本次任务书（产出本页的副本当时没有 <code>.git</code>）。
+      <strong>本仓有 <code>.git</code>：该 commit 存在、正文摘录/引用位置都已由 <code>npm run check:site</code> 对着它核对</strong>。
+      凡涉及「本副本之外」的事实（CI 运行结果、各章并行产出进度），仍不当作已核实。
     </p>
   </div>
 

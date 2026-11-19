@@ -53,18 +53,9 @@
   <div class="callout callout--trap">
     <span class="label">陷阱</span>
     <p>
-      <strong>引用约定</strong>：本页所有 <code>文件:行号</code> 都是<strong>仓库相对路径</strong>，行号按本页写作时的
-      <code>packages/</code> 源码计。闸 <code>scripts/check-docs-site.ts</code> 会逐条验：文件必须存在、行号必须在文件长度内。
-      另有一条本页专属的坑：<strong>step 数组的顺序不参与执行</strong>——顺序只影响注册，去向由每条 <code>outcome.next</code> 决定。
-    </p>
-  </div>
-
-  <div class="callout callout--unverified">
-    <span class="label">未核实</span>
-    <p>
-      页脚写的 commit <code>3efdfa5</code> 来自本次任务书。产出本页的副本<strong>没有 <code>.git</code> 目录</strong>
-      （<code>git -C . log</code> 报 <em>not a git repository</em>），故无法在本地核对这个 hash 是否存在、
-      更无法核对「该 commit 时代码就是这个样子」。凡涉及「本副本之外」的事实（该 commit、CI 运行结果、各章的并行产出进度），本页一律不当作已核实。
+      页脚写的 commit <code>3efdfa5</code> 来自本次任务书（产出本页的副本当时没有 <code>.git</code>）。
+      <strong>本仓有 <code>.git</code>：该 commit 存在、正文摘录/引用位置都已由 <code>npm run check:site</code> 对着它核对</strong>。
+      凡涉及「本副本之外」的事实（CI 运行结果、各章并行产出进度），仍不当作已核实。
     </p>
   </div>
 
@@ -1305,7 +1296,7 @@ const MAX_STEPS = 5000</code></pre>
   </nav>
 
   <footer class="site-footer">
-    <p>本次解读基于 commit <code>3efdfa5</code>（任务书指定；本副本无 <code>.git</code>，未能本地核对）。</p>
+    <p>本次解读基于 commit <code>3efdfa5</code>（任务书指定；本仓有 <code>.git</code>——该 commit 存在、正文引用位置均由 <code>npm run check:site</code> 对着它核对）。</p>
     <p>由 daluo 自审产出 · 生成日期 2026-09-15 · 许可 MIT · 分析：daluo · 代码：本项目</p>
     <p>静态页：零 JS、零外部依赖、零 CDN。设计 token 与组件沿用总览页的 <code>assets/style.css</code>。</p>
   </footer>

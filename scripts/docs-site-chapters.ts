@@ -95,3 +95,31 @@ export function 自测章节检查(): string[] {
   if (!checkChapterTeachingPage({ file: 'docs/chapters/x.html', html: 无答案 }).some((p) => p.kind === '自测题缺参考答案')) 问题s.push('自测题缺参考答案没被报出来')
   return 问题s
 }
+
+/** 「本副本没有 .git / 无法本地核对」这类**过期自述**的模式（历史：产出章节的副本确无 .git）。 */
+export const 过期基准自述模式: readonly RegExp[] = [
+  /本副本无\s*<code>\.git<\/code>/,
+  /没有\s*<code>\.git<\/code>\s*目录/,
+  /没有\s*<code>\.git<\/code><\/strong>/,
+  /无法在本地核对/,
+  /未能本地核对/,
+  /未本地核对/,
+  /not a git repository/,
+]
+
+/**
+ * **页脚基准自述诚实性**（`P2`，spec/docs-site.md 演进「页脚基准 commit 可核」）：
+ * 当站点闸**已能核对**声明基准（仓库有 `.git`、该 commit 解析得到，即 `baselineVerified`）时，
+ * 页面就不能再写「本副本没有 .git / 无法核对」——那是**过期的自述**，读者会以为这份解读没被核过。
+ * 反过来，`baselineVerified=false`（副本真没有 git）时不判：那时自述是诚实的。
+ */
+export function checkStaleBaselineDisclaimer(html: string, opts: { baselineVerified: boolean }): Problem[] {
+  if (!opts.baselineVerified) return []
+  const 命中 = 过期基准自述模式.find((re) => re.test(html))
+  if (命中 === undefined) return []
+  return [{
+    file: '(页面)',
+    kind: '页脚基准自述过期',
+    detail: '声明基准 commit 已被本地核对（仓库有 .git，站点闸对着它查过引用/摘录），但页面仍写「没有 .git / 无法核对」——改成核对结论（这是过期自述）',
+  }]
+}
