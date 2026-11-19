@@ -1,10 +1,12 @@
 import { readFileSync } from 'node:fs'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
-import { externalDeps } from '../../../../scripts/build.ts'
+import { 依赖并集不一致, externalDeps } from '../../../../scripts/build.ts'
 
 /**
  * `scripts/build.ts` 的**外部依赖分组**（`spec/tech-stack.md`「可选依赖」节，GitHub issue #10）。
@@ -57,5 +59,57 @@ describe('构建期外部依赖分组（node-pty / @trycua 是 optional）', () 
     }
     expect(cli.optionalDependencies).toEqual(组.optionalDependencies)
     expect(cli.dependencies).toEqual(组.dependencies)
+  })
+})
+
+/**
+ * issue #71：包列表此前是**硬编码**的 10 个名字——新增一个带外部依赖的 `packages/foo` 忘了改那行，
+ * 产物就缺依赖（只有手跑 verify-install 才暴露）。现在扫 `packages/*`；下面这些是它的判据。
+ */
+const dirs: string[] = []
+async function tempRoot(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'daluo-ext-'))
+  dirs.push(dir)
+  return dir
+}
+afterEach(async () => {
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  dirs.length = 0
+})
+async function 造包(根: string, 名: string, pkg: Record<string, unknown>): Promise<void> {
+  await mkdir(join(根, 'packages', 名), { recursive: true })
+  await writeFile(join(根, 'packages', 名, 'package.json'), JSON.stringify(pkg), 'utf8')
+}
+
+describe('扫目录代替硬编码包名（issue #71）', () => {
+  it('★ 夹具：新增一个带外部依赖的包会被自动纳入并集（不再依赖名单）', async () => {
+    const 根 = await tempRoot()
+    await 造包(根, 'cli', { name: '@daluo/cli', dependencies: { zod: '^3' } })
+    await 造包(根, 'foo', { name: '@daluo/foo', dependencies: { 'left-pad': '^1' } })
+    await 造包(根, 'web', { name: '@daluo/web', private: true, dependencies: { react: '^19' } })
+    const 并集 = await externalDeps(根)
+    expect(并集.dependencies).toMatchObject({ zod: '^3', 'left-pad': '^1' })
+    expect(并集.dependencies, 'web 例外不进 node bundle').not.toHaveProperty('react')
+  })
+
+  it('★ 负控：新包的依赖没写进 cli manifest ⇒ 判定函数报缺失（「check 会红」的判据）', () => {
+    const 问题 = 依赖并集不一致(
+      { dependencies: { zod: '^3', 'left-pad': '^1' }, optionalDependencies: {} },
+      { name: '@daluo/cli', dependencies: { zod: '^3' } },
+    )
+    expect(问题.some((p) => p.includes('left-pad'))).toBe(true)
+  })
+
+  it('★ 真实仓：并集 ⇄ 已提交 manifest 一致（漏跑 build ⇒ 判据红，不等到发布）', async () => {
+    const 组 = await externalDeps()
+    const cli = 读manifest('packages/cli/package.json')
+    expect(依赖并集不一致(组, cli)).toEqual([])
+  })
+
+  it('★ 例外表必须解释得通：`web` 必须在 private（不是发布物）', async () => {
+    const 根 = await tempRoot()
+    await 造包(根, 'cli', { name: '@daluo/cli' })
+    await 造包(根, 'web', { name: '@daluo/web', private: false, dependencies: { react: '^19' } })
+    await expect(externalDeps(根)).rejects.toThrow(/web.*private/)
   })
 })
