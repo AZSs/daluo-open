@@ -167,3 +167,33 @@ if (input.enableSubagent) {
 
 **测试**：`test/agent/subagent-handoff.test.ts` 7 例（adopt 完成/stop/容量/重复 id；工具路径：中断 ⇒
 返回 agentId + 子运行**未被 abort** + 完成可查 + 只写 start / 后台满 ⇒ 真中止如实说 / 无中断行为不变）。
+
+## 演进：续跑前校验身份摘要（`P1-c`，2026-11-19）
+
+**问题**：`subagent_send` 的续跑是「同 logFile 恢复会话再接着跑」——而子代理的**身份**（工作目录、工具面）
+只活在**发起那一刻的装配**里，子日志没有。同一个 logFile 换了 cwd/工具集再续跑时：上下文还是那个上下文、
+能力面却换了（模型以为「上次能用的工具这次还在」；隔离工作树到期后 cwd 变了，历史里的绝对路径指向另一个
+目录）。这类错误**没有观测面**——续跑照常回 reply，只是结果不对。若存的做法就是「续跑前校验身份」。
+
+**做法**（`agent/subagent-identity.ts` + `agent-message.ts` + `async-agent.ts`）：
+- **身份摘要** = `sha256(JSON {cwd(绝对路径), 工具名排序})`（工具声明顺序不构成身份）。只覆盖两件
+  **会改变能力面**的事；模型/persona 不在其中（那是角色声明的事，续跑本来就该同角色）。
+- **记录**：①随 `subagent/start` 落主日志（可选字段 `identity`，旧日志零迁移）——审计/回放能回答
+  「这次子代理以什么身份跑的」；②记在后台任务上（`AsyncAgentTask.identity`，进程内运行态豁免语义）。
+- **校验**：`subagent_send` 续跑前用装配方给的「当前身份」比对；不一致 ⇒ **结构化拒绝**
+  （直说 cwd 从哪变到哪、工具面摘要前后），且**在调用 `runSubagent` 之前返回** ⇒ 子日志**一个事件都不新增**。
+- **零迁移**：旧任务没有 identity ⇒ 跳过比对（「不知道」不等于「不匹配」）；`createSendMessageTool`
+  不传 identity 的路径（判据/兼容）不校验。
+
+**边界（如实记）**：
+- 身份记在**发起方**（父会话的 `subagent/start` + registry），不进子会话日志——子日志是会话真相，
+  身份是发起方的事实。
+- 角色子代理（`subagentRoles` 收窄过工具面）**不能**用 `subagent_send` 硬续：`subagent_send` 拿不到角色
+  声明，当前身份按主工具面算 ⇒ 摘要不一致 ⇒ 拒绝。这是有意的（续跑不重建角色 = 换能力面），
+  要接着干就重派一个同角色子代理。
+- 隔离工作树（`isolation:'worktree'`）同理：续跑会在主 cwd 上下文里，摘要不一致 ⇒ 拒绝。
+- registry/任务表是**进程内**的：进程重启后续跑入口本来也不存在（`task_list` 重启即灭），身份校验无需冷恢复。
+
+**测试**：`test/agent/subagent-identity.test.ts` 8 例（摘要确定性/顺序无关/cwd 归一；不匹配文案；
+`subagent/start` 带身份可 parse、旧形态可 parse、坏 digest 拒；spawn 落身份到事件+任务；一致 ⇒ 正常续跑；
+cwd 变 ⇒ 拒绝且 `runSubagent` 未被调用；工具面变 ⇒ 拒绝；旧任务无身份 ⇒ 跳过比对照常续跑）。

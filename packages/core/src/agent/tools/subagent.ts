@@ -15,6 +15,7 @@ import type { InboxMessage } from '../../session/inbox.ts'
 import type { SessionEvent, AskOrigin } from '../../session/event/schema.ts'
 import type { RunOutput } from '../runner.ts' // type-only（解环：运行时不 import runner）
 import { asyncAgentRegistry, SUBAGENTS_DIR } from '../async-agent.ts'
+import { computeSubagentIdentity } from '../subagent-identity.ts'
 import { createWorktree, removeWorktree } from '../../workspace/worktree.ts'
 import { createStallWatchdog, deriveStallThreshold, DEFAULT_STALL_LIMITS, type StallLimits, type StallThresholdConfig } from '../stall-watchdog.ts'
 import { LLM_FIRST_BYTE_TIMEOUT_MS, LLM_STREAM_IDLE_MS } from '../../llm/client.ts'
@@ -324,6 +325,15 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
       }
       const 隔离工具 = 隔离路径 === undefined ? tools : withIsolatedCwd(tools, 隔离路径)
       /**
+       * **身份摘要**（`P1-c`）：cwd + 工具面。①随 `subagent/start` 落主日志（审计/回放能回答
+       * 「这次子代理以什么身份跑的」）；②记到后台任务上（`subagent_send` 续跑前比对，不一致就拒绝）。
+       * 前台子代理没有续跑入口，但同样记录——审计面不该有缺口。
+       */
+      const 子身份 = computeSubagentIdentity({
+        ...((隔离路径 ?? deps.cwd) !== undefined ? { cwd: (隔离路径 ?? deps.cwd)! } : {}),
+        toolNames: (隔离工具 ?? deps.subagentTools ?? []).map((t2) => t2.name),
+      })
+      /**
        * 收尾（`G5-07` 的生命周期决定）：跑完**干净就删**（不留空壳），**有改动就保留**并回传路径
        * ——自动删掉有改动的 worktree 等于**静默丢掉子代理的全部产出**，那是这条功能最容易出事的地方。
        * 「谁删、何时删」由此定死：父代理/用户看一眼后自己 `daluo worktree remove <name> --force`。
@@ -346,7 +356,7 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
       // `subagent/start` 的 schema **没有这个字段**，zod 默认把未知键**静默剥掉** ⇒ 那是**死代码**
       // （看着记了，其实没记）。按 R25 的词表纪律，加字段要动事件契约 + 同步 spec，本片不做；
       // "角色跑在哪个模型上"装配方在自己的角色声明里就知道，子会话日志仍完整记录这一轮的全过程。
-      await deps.annotate({ type: 'subagent/start', subagentId, task })
+      await deps.annotate({ type: 'subagent/start', subagentId, task, identity: 子身份 })
 
       /**
        * 角色配套（R9）：**只传名字与 persona，不在这里构造 LLM 客户端**——
@@ -399,7 +409,7 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
               reply: (error instanceof Error ? error.message : String(error)) + note + 看门狗后缀(后台.watchdog, 看门狗提示),
             }
           }
-        }, subagentId, agentType ?? task) // registry 用 subagentId 作为 agentId + 生成持久 logFile（resume 续写用）；
+        }, subagentId, agentType ?? task, 子身份) // registry 用 subagentId 作为 agentId + 生成持久 logFile（resume 续写用）；
         // 第三个参数是**屏上的名字**（刀73b）：状态栏/`/status` 要认出「在跑的是哪个」，角色名优先，否则派活那句话
         return { kind: 'success', output: `已启动异步子代理 ${subagentId}（${TASK_LIST} task=subagent:${subagentId} 查结果 / ${SUBAGENT_STOP} ${subagentId} 停止 / ${SUBAGENT_SEND} ${subagentId} 续写）${隔离启动说明}` }
       }
@@ -478,6 +488,7 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
                 controller: 交接控制器,
                 run: 收完,
                 startedAt: 起跑,
+                identity: 子身份,
                 ...(agentType !== undefined ? { label: agentType } : { label: task }),
               })
               return {

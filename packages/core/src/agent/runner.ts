@@ -56,6 +56,7 @@ import { createTaskListTool } from './tools/task-list.ts'
 import { backgroundRegistry } from './background.ts'
 import { asyncAgentRegistry } from './async-agent.ts'
 import { createSendMessageTool } from './tools/agent-message.ts'
+import { computeSubagentIdentity } from './subagent-identity.ts'
 import { createTodoWriteTool } from './tools/todo.ts'
 import { createEnterPlanModeTool, createExitPlanModeTool } from './tools/plan.ts'
 import { createGoalTool } from './tools/goal.ts'
@@ -751,7 +752,8 @@ export class AgentRunner {
       }))
       // 异步子代理配套（spec/async-subagent.md）：query/stop/send 与 subagent 同装配（producer 存在才注册，防死工具）。
       registry.register(subagentStopTool)
-      registry.register(createSendMessageTool(runSubagent))
+      // 续跑前的身份校验（P1-c）：与 spawn 时同一份输入（cwd + 工具面）算摘要 ⇒ 正常续跑一致、换身份则拒
+      registry.register(createSendMessageTool(runSubagent, { identity: () => computeSubagentIdentity({ ...(input.env?.cwd !== undefined ? { cwd: input.env.cwd } : {}), toolNames: (input.tools ?? []).map((t2) => t2.name) }) }))
       // 独立验证子代理（spec/a2-plan-goal.md A2b-5 / 能力差距审计 B6）：把「验证」从
       // 命令模式匹配升级成**独立会话里的对抗性复检**。工具面收窄是硬要求——
       // 验证者只拿只读工具 + shell（能读、能跑测试，**不能改产物**），否则「修好再报 verified」就是掩盖问题。

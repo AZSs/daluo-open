@@ -317,6 +317,11 @@ export const SubagentStartSchema = BaseEventSchema.extend({
   type: z.literal('subagent/start'),
   subagentId: z.string(),
   task: z.string(),
+  /**
+   * **身份摘要**（`P1-c`，spec/a3-subagent.md 演进）：cwd + 工具面的确定性摘要。
+   * 可选 ⇒ 旧日志零迁移；新写入必有（续跑前据此比对，见 `agent/subagent-identity.ts`）。
+   */
+  identity: z.object({ cwd: z.string().optional(), toolsDigest: z.string().length(64) }).optional(),
 })
 
 /** subagent/report（演进加入，spec/a3-subagent.md）：子代理结果回主。 */
