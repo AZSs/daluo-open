@@ -395,6 +395,9 @@
 - [x] **配置边界校验（V4）** — ✅ 已修：`positiveLimit`（构造时 fail loud，测试遍历 `[0,-1,1.5,NaN,MAX_SAFE_INTEGER+1]`）。**理由**：`0` 不是 undefined，`?? 默认值` 兜不住——坏配置会静默生效成「任何操作都撞上限」
 
 ### CLI / 产品
+- [x] **run 收尾后进程被后台任务吊住**（2026-11-19，GitHub issue #48）—— **已落**（`shutdown()` + `unref` +
+  结构化输出 `background_tasks_pending`；墙钟 60388ms → 383ms）。
+  - 判据 / 落法 / 验证的原文 → `TODO-archive/done-evidence.md` §「run 收尾后进程被后台任务吊住」
 - [x] **B1 CLI 完整形态** — `spec/b1-cli.md`，commit `ebc39fb`：daluo ls 会话列表 + 错误分类 + usage 完善
   - 判据 / 落法 / 验证的原文 → `TODO-archive/done-evidence.md` §「B1 CLI 完整形态」
 - [x] **B2 TUI / B3 server**（product-v1 换壳生长点）：B2 ink 交互面板 `0a338c1`（spec/roadmap B2 节，含 `daluo tui` headless）；B3 server 最小 HTTP 壳 `118e260`（spec/b3-server.md，外部可调 agent 会话 + /sessions 列表）

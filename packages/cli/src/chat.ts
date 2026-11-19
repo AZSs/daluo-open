@@ -19,6 +19,7 @@ import { createTeamAssembly } from '@daluo/team'
 import type { Tool } from '@daluo/core'
 import { interruptedCallsReport, maybeAutoTitle, renameSession, setArchived, 自动召回开着 } from '@daluo/core/internal'
 import { makeNewSessionLogFile, toolResultsDirOf, setupSession, charsPerTokenOf, 设置错位出声 } from './cli-shared.ts'
+import { 收尾后台任务 } from './background-teardown.ts'
 import { 未识别旋钮出声 } from './knob-notice.ts'
 import { parseCliArgs, missingValueError, resolveResumeTarget } from './args.ts'
 import { InterruptController } from './interrupt.ts'
@@ -153,7 +154,13 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
   const budget = opts.budget ?? sessionBudgetFromEnv(process.env)
   const planMode = opts.planMode
   // 中断：一次 Ctrl-C 中断当前 turn（优雅收尾、回提示符），两次退出。signal 每 turn 换新（aborted 不可复用）。
-  const interrupt = opts.interrupt ?? new InterruptController({ exit: () => process.exit(0) })
+  const interrupt = opts.interrupt ?? new InterruptController({
+    // Ctrl-C 退出（连按两次 / 空闲时）同样先收掉进程内后台任务——`process.exit` 会跳过 finally（issue #48）
+    exit: () => {
+      收尾后台任务()
+      process.exit(0)
+    },
+  })
   const detach = interrupt.attach()
   // 斜杠命令注册表（spec/commands.md）：缺省空表——内置命令集是产品决策，由 chatMain 装配传入。
   const commands = opts.commands ?? new CommandRegistry()
@@ -256,6 +263,10 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
       }
     }
   } finally {
+    // **退出前收掉进程内后台任务**（GitHub issue #48，与 `run` 同一条纪律，`spec/bash-background.md`
+    // 决策 8）：后台任务是进程内运行态（进程死即灭、不跨进程续跑），会话结束就没有理由再等它们——
+    // 否则 `daluo chat` 的退出会被任意一条后台命令的 timeout 拖住（同一个「detached 子进程是活句柄」机制）。
+    收尾后台任务((message) => writeDebug(`${message}\n`))
     detach()
   }
 }
@@ -408,7 +419,11 @@ export async function chatMain(argv: string[]): Promise<void> {
       requireGoalCompletion: s.goalMode, // 目标模式（缺省关）
       // 中断（G1）：一次 Ctrl-C 中断当前回合（打印提示），两次退出
       interrupt: new InterruptController({
-        exit: () => process.exit(0),
+        // Ctrl-C 退出同样先收掉进程内后台任务（`process.exit` 跳过 finally；issue #48）
+        exit: () => {
+          收尾后台任务()
+          process.exit(0)
+        },
         onInterrupt: () => process.stdout.write('\n[已中断当前回合，可继续输入；再按 Ctrl-C 退出]\n'),
       }),
       compact: s.compact, // 长会话自愈（spec/compaction.md 演进节）：共享常量，五入口同源

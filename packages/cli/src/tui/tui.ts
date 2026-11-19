@@ -21,6 +21,7 @@ import {
   type CloseInterruptedTurnResult, type FileStamp,
 } from '@daluo/core/internal'
 import { setupSession, createConfirmChannel, charsPerTokenOf, makeNewSessionLogFile, sessionIndexFileOf, sessionsDirOf } from '../cli-shared.ts'
+import { 收尾后台任务 } from '../background-teardown.ts'
 import { 未识别旋钮提示 } from '../knob-notice.ts'
 import { activeProvider, configFilePath, loadUserConfig, resolveLlmEnv, userConfigDir } from '../user-config.ts'
 import { parseCliArgs, resolveResumeTarget } from '../args.ts'
@@ -74,6 +75,7 @@ export async function tuiOnce(prompt: string, cwd: string, 命令行关自动召
     model.entries.push({ role: 'user', text: prompt }, { role: 'assistant', text: result.reply })
     return { reply: result.reply, output: renderLines(model).join('\n') }
   } finally {
+    收尾后台任务() // issue #48：一次性入口与 `run` 同一条纪律（它跑完就 `return`，进程靠事件循环退出）
     await s.assemblyClose()
     await s.decision.fiber.dispose()
   }
@@ -103,9 +105,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
   const 提问 = createPromptBridge({ 可用: true })
   const s = await buildSession(cwd, resumeLog, 提问, parsed.flags.has('no-auto-recall'), parsed.flags.has('resolve-unknown'))
   /**
-   * **壳这一侧的会话身份**（刀17b `/new` `/resume`）：`buildSession` 之后它是可变的一份——换会话就是
-   * 换这三个字符串 + 换一份记忆注入账。
-   *
+   * **壳这一侧的会话身份**（刀17b `/new` `/resume`）：`buildSession` 之后它是可变的一份——换会话就是换这三个字符串 + 换一份记忆注入账。
    * **为什么不重建装配**（换会话看起来该「重开一个会话」）：装配是**工作区级**的——`setupSession`
    * 建的是 LSP/MCP 子进程、cordis 决策 Context、记忆库（都按 cwd 装配，与「哪一次会话」无关），
    * 每轮 run 自己按 `sessionId` + `logFile` 重建会话态（`EventLog.restore` → `ensureSession`）。

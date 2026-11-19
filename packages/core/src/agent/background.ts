@@ -10,6 +10,7 @@ import { defaultShell } from './tools/shell.ts'
 import { scrubbedParentEnv } from './env-scrub.ts'
 import { interpretNonZeroExit } from './command-semantics.ts'
 import { 记录子进程 } from './orphan-reaper.ts'
+import { 杀进程组, 进程组宽限毫秒 } from './process-group.ts'
 
 /** 输出缓冲上限（超限截断尾部，保留最新——轮询关心最新进展）。 */
 export const BACKGROUND_MAX_BUFFER_CHARS = 256 * 1024
@@ -52,6 +53,25 @@ export interface BackgroundLaunch {
   command: string
   args: string[]
   profilePath?: string
+}
+
+/** 收尾读数（issue #48）：`pending` = 收尾时仍在跑的任务数；`stopped` = 其中真发出终止的。 */
+export interface BackgroundShutdown {
+  pending: number
+  stopped: number
+}
+
+/**
+ * 放掉一个子进程对事件循环的持有。
+ *
+ * **为什么 `child.unref()` 不够**：一个 `spawn(..., { stdio: 'pipe' })` 的子进程在父进程里占**三个**
+ * libuv 句柄 —— 进程 handle（等退出）与两条 stdio 管道（socket）。`ChildProcess.unref()` 只管第一个，
+ * 管道仍是 ref 着的 ⇒ 只调它、进程照样被吊住（issue #48 的实测就是这么来的）。
+ * 管道运行时是 `net.Socket` / `Pipe`，都有 `unref`，但 `Readable` 的类型面上没有它 ⇒ 这里按能力探测。
+ */
+function 释放句柄(child: ChildProcess): void {
+  child.unref()
+  for (const 流 of [child.stdout, child.stderr] as unknown as ({ unref?: () => void } | null)[]) 流?.unref?.()
 }
 
 export class BackgroundRegistry {
@@ -184,6 +204,54 @@ export class BackgroundRegistry {
 
   list(): BackgroundTask[] {
     return [...this.tasks.values()]
+  }
+
+  /** 此刻仍在跑的任务数（**只读**）：`run` 收尾把它外化进结构化输出（issue #48）。 */
+  runningCount(): number {
+    let n = 0
+    for (const task of this.tasks.values()) if (task.status === 'running') n += 1
+    return n
+  }
+
+  /**
+   * **收尾：终止所有仍在跑的后台任务，并放掉它们对本进程生命周期的持有**（GitHub issue #48，
+   * `spec/bash-background.md` 决策 8）。
+   *
+   * **要解决什么**：后台任务是进程内运行态（豁免条款：进程死即灭、不承诺跨进程续跑），可它的子进程是
+   * `detached: true` + 管道 stdio 起的**活句柄** —— 只要它们在，Node 的事件循环就不空。于是 `daluo run`
+   * 把结果打完、日志落完、结构化输出写完，**进程仍不退出**，一直吊到最长那条后台命令自然结束
+   * （实测：`duration_ms=118ms` 的 run 墙钟 **60388ms**，尾巴 = 后台 `sleep 60`）。后果不只是墙钟：
+   * 外部按预算留了余量的硬超时一旦 SIGKILL，收尾那一步（补丁 / 会话导出）被跳过 —— 「停得下来」
+   * 的收益当场作废。
+   *
+   * **做法**（等价于逐个 `task_stop`，与 `task_stop` 走同一段 `stop()`）：
+   * ① 对每个运行中任务发 SIGTERM 收整个进程组；
+   * ② 宽限期后对还在的进程组补 SIGKILL —— 有的进程会挂空 SIGTERM。定时器 **unref**：它没有资格
+   *    为本该退出的进程续命；本进程若已先退，这一步自然不发生（那时子进程成了孤儿，归 `G2-47`
+   *    「下次启动收尸」）。
+   * ③ `unref()` 子进程与两条 stdio 管道 —— **这一条才是「不再被吊住」的保证**：即使某个子进程一时
+   *    死不掉，也不会把本进程钉在这里。
+   *
+   * 幂等（再调一次 `pending=0`）。返回值是**收尾前**的读数，供入口外化给宿主（「这次停止有没有留下尾巴」）。
+   */
+  shutdown(): BackgroundShutdown {
+    const 在跑 = [...this.tasks.values()].filter((t) => t.status === 'running')
+    const 组: number[] = []
+    for (const task of 在跑) {
+      const child = this.children.get(task.taskId)
+      if (child?.pid !== undefined) 组.push(child.pid)
+    }
+    let stopped = 0
+    for (const task of 在跑) if (this.stop(task.taskId).stopped) stopped += 1
+    if (this.children.size > 0) {
+      if (组.length > 0) {
+        setTimeout(() => {
+          for (const pid of 组) 杀进程组(pid, 'SIGKILL')
+        }, 进程组宽限毫秒).unref?.()
+      }
+      for (const child of this.children.values()) 释放句柄(child)
+    }
+    return { pending: 在跑.length, stopped }
   }
 
   /**

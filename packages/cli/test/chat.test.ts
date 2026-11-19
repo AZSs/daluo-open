@@ -6,10 +6,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@daluo/cordis'
 import { LlmClient, createPolicy } from '@daluo/core'
 import type { Tool } from '@daluo/core'
-import { readFileTool, writeFileTool } from '@daluo/core/internal'
+import { backgroundRegistry, readFileTool, resetBackgroundRegistry, writeFileTool } from '@daluo/core/internal'
 import { EventLog } from '@daluo/core'
 import { chatLoop, createChatCommandRegistry } from '../src/chat.ts'
 import { InterruptController } from '../src/interrupt.ts'
+import { 有可用POSIX壳 } from '../../core/test/helpers/posix-shell.ts'
 
 /** daluo chat（spec/chat-continue.md）：chatLoop 纯逻辑（ask 注入，不碰 readline 时序）。 */
 
@@ -505,6 +506,39 @@ describe('chatLoop 斜杠命令分流（spec/commands.md：宿主动作不进 ru
     const after = await EventLog.restore(logFile)
     expect(after.snapshot().length).toBe(countBefore) // 事件数不变
     expect(after.snapshot().filter((e) => e.type.startsWith('command/'))).toHaveLength(0)
+    await decision.fiber.dispose()
+  })
+})
+
+/**
+ * **退出时收掉进程内的后台任务**（GitHub issue #48）。
+ *
+ * 与 `run` 同一条纪律：后台任务是进程内运行态（进程死即灭、不跨进程续跑），会话一结束就没有
+ * 理由再等它——否则 `daluo chat` 的退出会被任意一条后台命令的 timeout 拖住（与 run 同一个
+ * 「detached 子进程是活句柄」的机制，见 `spec/bash-background.md` 决策 8）。
+ *
+ * 这里只钉**接线**：`chatLoop` 退出（EOF ⇒ ask 返回 null）后 registry 里不再有运行中的任务；
+ * 「进程不被吊住」那一半是事件循环的性质，在 CLI 端到端量墙钟（`background-exit-e2e.test.ts`）。
+ */
+describe('退出时收掉后台任务（issue #48）', () => {
+  afterEach(() => resetBackgroundRegistry())
+
+  it.skipIf(!有可用POSIX壳())('★ chatLoop 退出后，运行中的后台任务已被终止（不是留在 registry 里没人管）', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    const { taskId } = backgroundRegistry().spawn('sleep 30')
+    expect(backgroundRegistry().get(taskId)!.status).toBe('running')
+
+    await chatLoop({
+      logFile,
+      llm: mockLlmResponses(['不会用到']),
+      decision,
+      ask: async () => null, // EOF：直接退出
+      write: () => {},
+      writeDebug: () => {},
+    })
+
+    expect(backgroundRegistry().get(taskId)!.status, '退出后不该还有 running').not.toBe('running')
     await decision.fiber.dispose()
   })
 })

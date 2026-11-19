@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { backgroundRegistry, resetBackgroundRegistry, BACKGROUND_MAX_BUFFER_CHARS } from '../../src/agent/background.ts'
 import { 有可用POSIX壳 } from '../helpers/posix-shell.ts'
@@ -97,5 +98,70 @@ describe('BackgroundRegistry（进程内运行态）', () => {
     expect(task.output.length).toBeLessThanOrEqual(BACKGROUND_MAX_BUFFER_CHARS)
     // 滑动窗口保留最新：尾部含最后数字 99999；冻结（保留前 256KB）则不含 99999
     expect(task.output).toContain('99999')
+  })
+})
+
+/**
+ * **收尾终止进程内后台任务**（GitHub issue #48，spec/bash-background.md 决策 8）。
+ *
+ * 判据钉的是「杀掉 + 读数如实 + 幂等」；「进程不再被句柄吊住」是**事件循环的性质**，
+ * 进程内断言不了（本进程本来就活着）⇒ 那条判据在 CLI 端到端（`background-exit-e2e.test.ts`，量墙钟）。
+ */
+describe('shutdown（收尾：终止进程内后台任务）', () => {
+  /** 这个 pid 还活着吗（signal 0 只探测）。 */
+  const 活着 = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  it('没有任务 ⇒ pending=0 / stopped=0；重复调用同样（幂等、不抛）', () => {
+    const reg = backgroundRegistry()
+    expect(reg.shutdown()).toEqual({ pending: 0, stopped: 0 })
+    expect(reg.shutdown()).toEqual({ pending: 0, stopped: 0 })
+  })
+
+  it.skipIf(!有壳)('★ 终止运行中任务：读数如实、状态改 stopped、进程真的没了、二次调用幂等', async () => {
+    const { mkdtemp, readFile, rm } = await import('node:fs/promises')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-bg-shutdown-'))
+    const pidFile = join(dir, 'bg.pid')
+    try {
+      const reg = backgroundRegistry()
+      // `$$` = 那层 shell 自己的 pid（后台任务组长）——判据据此确认「进程真的死了」，
+      // 而不是只看 registry 的状态字段（那可能只是在账上改了个字）。
+      const { taskId } = reg.spawn(`echo $$ > '${pidFile}'; exec sleep 30`)
+      let pid = 0
+      await waitFor(() => {
+        try {
+          pid = Number(readFileSync(pidFile, 'utf8').trim())
+        } catch {
+          pid = 0
+        }
+        return pid > 0
+      })
+      expect(reg.get(taskId)!.status).toBe('running')
+
+      expect(reg.shutdown(), '运行中 1 个：pending 与 stopped 都要数到').toEqual({ pending: 1, stopped: 1 })
+      expect(reg.get(taskId)!.status, '收尾后不该还挂着 running').toBe('stopped')
+      await waitFor(() => !活着(pid), 5000)
+      expect(活着(pid), '后台进程必须真被终止（不是只改状态）').toBe(false)
+      expect(reg.shutdown(), '已经收过一遍 ⇒ 幂等').toEqual({ pending: 0, stopped: 0 })
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it.skipIf(!有壳)('已结束的任务不动：completed 不被改写、不进 pending', async () => {
+    const reg = backgroundRegistry()
+    const { taskId } = reg.spawn('echo done')
+    await waitFor(() => reg.get(taskId)?.status === 'completed')
+    expect(reg.shutdown()).toEqual({ pending: 0, stopped: 0 })
+    expect(reg.get(taskId)!.status).toBe('completed')
+    expect(reg.get(taskId)!.exitCode).toBe(0)
   })
 })

@@ -69,7 +69,9 @@
   "usage": { "promptTokens": …, "completionTokens": …, "cachedTokens": …, "reasoningTokens": … },
   "stop_reason": "budget-turns",              // 只在非 success 时带（= subtype）
   "context_tokens": 37400,                    // 上下文**水位**（2026-10-22 加）：最后一次请求实测 prompt，且晚于最后一次压缩
-  "context_window": 128000                    // 窗口（**分母**）：与压缩判定同一份（SessionCompactBudget.contextWindowTokens）
+  "context_window": 128000,                   // 窗口（**分母**）：与压缩判定同一份（SessionCompactBudget.contextWindowTokens）
+  "budget_ms": 1500000,                       // 本次生效的时长上限（2026-11-16 加，issue #47）：没设 ⇒ 整块不出现
+  "background_tasks_pending": 1               // 收尾时仍在跑的后台任务数（2026-11-19 加，issue #48）：>0 才出现
 }
 ```
 
@@ -82,6 +84,17 @@
   （多步工具 = 多次请求，每次重发整份上下文），`context_tokens` 是**此刻上下文有多满**（最后一次请求的实测
   prompt）。宿主算「还剩多少」只认后者 ÷ `context_window`；拿 `usage` 除窗口会算出 249% 那种数（刀50 的老账）。
   两个字段**有才带**：一次请求都没发成 ⇒ `context_tokens` 不出现（**不写 0**——「没量到」不是「量到 0」）。
+- **两个「尾巴读数」也各有才带**（同一口径：没有就不出现，不编造）：
+  - `budget_ms`（issue #47）＝本次**生效的**时长上限。`budget-time` 是回合边界判据，实际停止必然晚于它，
+    宿主拿 `duration_ms - budget_ms` 算超出量（`spec/budget.md` 决策 8）。
+  - `background_tasks_pending`（issue #48）＝**写出这一帧 `result` 那一刻**仍在跑的后台任务数。
+    后台任务是进程内运行态（`spec/bash-background.md` 决策 1），收尾会终止它们（决策 8）——
+    这个数说的是**终止前**还剩几个，让宿主知道「这次停止有没有留下尾巴」。**0 不写**：没有尾巴时
+    它没有信息量，写 0 只会让宿主以为要处理一个「0 号尾巴」。两处读数的时序差见边界 2。
+- **进程寿命**（issue #48）：`result` 写出之后进程**秒级退出**，不再等本轮起的后台命令 ——
+  宿主量到的墙钟 ≈ `duration_ms` + 收尾开销（此前会被最长那条后台命令的 timeout 拖住）。
+  ⚠️ `error` 档（§6）**不带**这个字段：异常路径上没有 `result` 帧，且「终止前还剩几个」的读数
+  目前只由成功路径算；那种情况看 stderr 那行 `daluo: 已终止 N 个…`。
 
 ### 3. `stream-json` 的不变式：**流 ≡ 日志**
 
@@ -155,16 +168,20 @@
 
 1. **事件不裁剪**（见 §3）：`prompt/system` 会把完整 system 提示（含工具定义摘要、项目规范）逐字吐到 stdout。
    想收窄的下游自己过滤 —— 本仓**不**替它决定哪些事件「不重要」。
-2. **`--include-partial-messages`（token 级增量）不做**：本仓的 LLM 增量通道是 `--stream` + `onModelDelta`
+2. **`background_tasks_pending` 是「写帧那一刻」的读数，不是「终止后」的读数**：`result` 在
+   `run` 返回后立刻写，`BackgroundRegistry.shutdown()` 在随后的 `finally` 里执行 —— 两者之间可能相差
+   几毫秒（一个任务恰好在这期间自然结束 ⇒ 报 1 而实际终止 0 个）。宿主**不该**用它反推「还剩几个还在跑」，
+   它答的是「这次停止有没有留过尾巴」。
+3. **`--include-partial-messages`（token 级增量）不做**：本仓的 LLM 增量通道是 `--stream` + `onModelDelta`
    （`run.ts`），它服务**渲染**、不服务**事件化**；把它事件化是另一条（`G9-02` 要的是「逐行**事件**流」）。
    ⚠️ **`--stream` 与 `--output-format` 正交**：前者管 LLM 增量渲不渲染，后者管 stdout 编码格式，可同时用。
    **「可同时用」的确切含义**：结构化档下增量**改走 stderr**（它与人读信息同类）——否则 stdout 会被插进
    一行正文，「恰好一个 `result`」当场不成立。⇒ 本条与 §4 两条口径联合起来只有这一个解。
-3. **`--json-schema`（结构化返回 / `structured_output` 字段）不做** —— 属另一条。
-4. **`--input-format`（多轮 JSON 输入）不做** —— 属 `G9-01` 范畴。
-5. **只有 `daluo run` 认这个 flag**；`chat` / `tui` 不认（它们是人机交互面，不是脚本面）。
-6. **不做 `stream-jsonrpc`**（双向 JSON-RPC 控制面）—— 那是 `G9-11`。
-7. `turns` 沿用本仓既有口径：**只在配了预算时才有**（`runner.ts:1225-1226` 的注释：不编造）。
+4. **`--json-schema`（结构化返回 / `structured_output` 字段）不做** —— 属另一条。
+5. **`--input-format`（多轮 JSON 输入）不做** —— 属 `G9-01` 范畴。
+6. **只有 `daluo run` 认这个 flag**；`chat` / `tui` 不认（它们是人机交互面，不是脚本面）。
+7. **不做 `stream-jsonrpc`**（双向 JSON-RPC 控制面）—— 那是 `G9-11`。
+8. `turns` 沿用本仓既有口径：**只在配了预算时才有**（`runner.ts:1225-1226` 的注释：不编造）。
 
 ## Testing Decisions
 
