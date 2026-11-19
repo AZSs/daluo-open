@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { EventLog } from '@daluo/core/internal'
+import { backgroundRegistry, EventLog, resetBackgroundRegistry } from '@daluo/core/internal'
 import { tuiOnce } from '../src/tui/tui.ts'
+import { 有可用POSIX壳 } from '../../core/test/helpers/posix-shell.ts'
 
 /**
  * **TUI 的真闭环**（`TODO.md` 的 `G10-22`：关键域不能只有 mock 单测）。
@@ -57,6 +58,7 @@ const 相关env = ['DALUO_LLM_BASE_URL', 'DALUO_LLM_API_KEY', 'DALUO_LLM_MODEL',
 let 备份: Record<string, string | undefined> = {}
 
 afterEach(async () => {
+  resetBackgroundRegistry() // 后台任务是进程级单例：用例之间不许串（issue #48 的判据会 spawn 真任务）
   for (const k of 相关env) {
     if (备份[k] === undefined) delete process.env[k]
     else process.env[k] = 备份[k]
@@ -94,6 +96,38 @@ describe('TUI 真闭环（G10-22：tuiOnce 真会话 → 真输出）', () => {
       expect(文件.length).toBe(1)
       const log = await EventLog.restore(join(cwd, '.daluo', 'sessions', 文件[0]!))
       expect(log.snapshot().some((e) => e.type === 'tool/result')).toBe(true)
+    } finally {
+      await mock.close()
+    }
+  }, 60_000)
+
+  /**
+   * **一次性入口也要收掉进程内后台任务**（GitHub issue #48，`spec/bash-background.md` 决策 8）。
+   *
+   * `daluo tui "<prompt>"` 与 `daluo run` 是同一形态（跑完就 `return`，进程靠事件循环自然退出）——
+   * 后台任务不在收尾时终止，那条命令的 timeout 就会决定进程寿命。这里只钉**接线**（registry 里
+   * 不再有 running）；「进程不被吊住」那一半由 `background-exit-e2e.test.ts` 量墙钟。
+   */
+  it.skipIf(!有可用POSIX壳())('★ 一次性入口收尾：运行中的后台任务被终止', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const target = join(cwd, 'a.txt')
+    await writeFile(target, 'v1\n', 'utf8')
+    const mock = await startMockLlm()
+    try {
+      备份 = Object.fromEntries(相关env.map((k) => [k, process.env[k]]))
+      process.env['DALUO_LLM_BASE_URL'] = mock.baseUrl
+      process.env['DALUO_LLM_API_KEY'] = 'k'
+      process.env['DALUO_LLM_MODEL'] = 'm'
+      process.env['HOME'] = home
+      process.env['XDG_CONFIG_HOME'] = join(home, '.config')
+      process.env['TUI_ONCE_TARGET'] = target
+      const { taskId } = backgroundRegistry().spawn('sleep 30', { cwd })
+      expect(backgroundRegistry().get(taskId)!.status).toBe('running')
+
+      await tuiOnce('看看 a.txt 写了什么', cwd)
+
+      expect(backgroundRegistry().get(taskId)!.status, '一次性入口跑完 = 会话结束，不该还挂着后台任务').not.toBe('running')
     } finally {
       await mock.close()
     }

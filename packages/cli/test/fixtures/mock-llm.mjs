@@ -35,6 +35,14 @@
  *   （段落续行缩到正文列、代码框续行的 `│ ` 不能丢）
  * - `table`   —— 回一张 3 列表（`说明` 列长到超出可用宽）。刀33 的判据用：超宽时按列折、
  *   竖线逐行对齐（`MARK33` 是只此一处的记号）
+ * - `tool-slow` —— 第一次请求要一条 `sleep ${MOCK_LLM_SLEEP_S}`（默认 4s）的 bash，之后回正常文本：
+ *   TUI 状态栏「⏱ bash 3.4s」与并行计数的判据用（工具要**真跑几秒**）
+ * - `tool-huge` —— 第一次请求要一条打 **60 行** `BIG-<n>` 的 bash：折叠/展开/搜索坐标系判据用
+ * - `tool-parallel` —— 第一次请求要**两个** `sleep`（3s / 5s）的 bash：并行工具的「⏱ 2 个」判据用
+ * - `tool-background` —— 第一次请求要一条**后台** bash，之后回正常文本：issue #48 的判据用。
+ *   缺省是 `run_in_background: true`；设 `MOCK_LLM_BG_TIMEOUT_MS` 改走「前台跑、超时自动转后台」
+ *   （`G2-18`，需配 `MOCK_LLM_BG_CWD`）；`MOCK_LLM_SLEEP_S` 是后台命令时长；
+ *   `MOCK_LLM_BG_PID_FILE` 让命令把自己的 pid 写进去（判据据此验「进程真的没了」）
  *
  * 记录（`MOCK_LLM_RECORD=<文件>`）：把这些请求的 body 逐行追加进去（JSONL）。
  * **所有 mode 通用**，不设就完全不影响行为。TUI 那条端到端判据靠它把「用户到底提交了什么」
@@ -328,6 +336,38 @@ const server = createServer((req, res) => {
           tool_calls: [{ id: 'cmd1', type: 'function', function: { name: 'bash', arguments: JSON.stringify({ command: 'printf "%s\\n" "$(echo 命令输出)-$$-尾"' }) } }],
         }
         finish = 'tool_calls'
+      }
+    }
+    if (mode === 'tool-background') {
+      // issue #48：让模型用 **`run_in_background`** 起一条长命令 —— run 随后正常收尾，
+      // 而那条命令还在跑。判据要量的就是「收尾之后进程还等不等它」（修前会一直等到它自然结束）。
+      // `MOCK_LLM_BG_PID_FILE`：命令把自己的 pid 写进去（`$$` = 后台任务那层 shell 的 pid），
+      // 判据据此确认「它真被终止」，而不是只看进程退没退（退出了也可能是留成了孤儿）。
+      let 有工具结果 = false
+      try { 有工具结果 = JSON.parse(body).messages.some((m) => m.role === 'tool') } catch { 有工具结果 = false }
+      if (!有工具结果) {
+        const pidFile = process.env.MOCK_LLM_BG_PID_FILE
+        const sleepS = process.env.MOCK_LLM_SLEEP_S ?? '60'
+        const timeoutMs = process.env.MOCK_LLM_BG_TIMEOUT_MS
+        const command = pidFile === undefined || pidFile === ''
+          ? `sleep ${sleepS}`
+          : `echo $$ > '${pidFile}'; exec sleep ${sleepS}`
+        // `MOCK_LLM_BG_TIMEOUT_MS`：改走「前台跑、超时转后台」（`G2-18`）那条真机路径 ——
+        // 那时工具**不是** `run_in_background`，而是给一个远小于命令时长的 timeout。
+        // 转后台要求工具有 cwd（没有归属就不交给后台，退回杀树）⇒ 判据要给 `MOCK_LLM_BG_CWD`。
+        const cwd = process.env.MOCK_LLM_BG_CWD
+        const 归属 = cwd === undefined || cwd === '' ? {} : { cwd }
+        const args = timeoutMs === undefined || timeoutMs === ''
+          ? { command, run_in_background: true, ...归属 }
+          : { command, timeoutMs: Number(timeoutMs), ...归属 }
+        message = {
+          role: 'assistant',
+          content: '起个后台任务',
+          tool_calls: [{ id: 'bg1', type: 'function', function: { name: 'bash', arguments: JSON.stringify(args) } }],
+        }
+        finish = 'tool_calls'
+      } else {
+        message = { role: 'assistant', content: '后台任务已起，收尾。' }
       }
     }
     if (mode === 'tool-slow') {
