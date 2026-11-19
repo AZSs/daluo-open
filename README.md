@@ -15,7 +15,8 @@
 ## 源码解读（docs/）
 
 [`docs/index.html`](docs/index.html) 是一份**零构建**的源码解读站：一张总览地图（怎么读 / 能力速览 /
-分层依赖 / 数据流 / 仓库地图 / 机制 / 易踩坑 / 决策索引 / 可迁移模式 …）+ 5 章深潜：
+分层依赖 / 数据流 / 仓库地图 / 机制 / 易踩坑 / 决策索引 / 可迁移模式 …）+ **5 章**深潜
+（复算：`ls docs/chapters/*.html | wc -l`）：
 
 - [第 1 章 · 真相层：事件日志与 fold](docs/chapters/01-event-log-fold.html)
 - [第 2 章 · 声明式 steps 调度器](docs/chapters/02-scheduler-steps.html)
@@ -51,7 +52,9 @@ ln -s /opt/daluo/node_modules/.bin/daluo /usr/local/bin/daluo
 ```
 
 `node-pty`（真 PTY）与 `@trycua/cua-driver`（computer-use）是可选依赖：前者在 linux 上没有预编译包，
-装它必然要走 node-gyp（python + 编译链）。上面这条装出来约 51M（全局不带 omit 是 167M），
+装它必然要走 node-gyp（python + 编译链）。上面这条装出来约 **51M**（全局不带 omit 是 **167M**；
+复算：`npm install --prefix /tmp/daluo @daluo/cli --omit=optional` 后 `du -sh /tmp/daluo`，全局对照去掉 `--omit=optional`；
+体积随发布版本与平台变化，数字只作量级参考），
 两项缺席的代价只是终端面板降级成管道档、computer-use 不可用，其余功能照常。
 
 两条要一起记住：**npm 默认会装 optionalDependencies**，而 **`-g` 会忽略 `--omit=optional`**——
@@ -143,6 +146,20 @@ daluo auth stats [--limit N] [--json]  权限裁决统计（询问率排序 + �
 ```
 
 完整列表见 `daluo --help`。会话中按 **Ctrl-C** 中断当前回合（再按一次退出）。
+
+## 数字与口径
+
+README 里**带单位的数字声明**（体积、条数、章节数、百分比……）必须给一个**可执行的复算入口**
+——一条命令或 `文件:行`；`npm run check:readme` 逐条校验，锚点失效（脚本不存在/文件不存在/行号越界）
+即红。不是仓内可复算的数字（版本号、示例值、表格里的参数）登记在
+`scripts/readme-number-exceptions.json`，每条必须写清 `reason`（静默豁免不允许）。
+
+主要锚点（抽查时可直接跑）：
+
+- 源码解读 **5 章**（复算：`ls docs/chapters/*.html | wc -l`）
+- 回放式事件类型 **48 种**（口径：`packages/core/test/session/event/vocabulary-freeze.test.ts:111`）
+- 内置评测基线 **3 条用例**（复算：`npm run check:benchmark`；口径文件：`docs/benchmark/results/core-scripted.json`）
+- `check` 链 **18 道**静态闸（复算：`npm run check:gates`）
 
 ## 能力
 
