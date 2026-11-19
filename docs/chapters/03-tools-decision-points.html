@@ -35,6 +35,7 @@
     <li><a href="#edges">§7 边界条件与平台差异</a></li>
     <li><a href="#decisions">§8 关键设计决策</a></li>
     <li><a href="#takeaways">带走要点与自测</a></li>
+    <li><a href="#repro">可复现命令</a></li>
     <li><a href="#chapters">§9 章节导航</a></li>
   </ol>
 </aside>
@@ -2345,6 +2346,16 @@ export function defaultShell(): string {
       <summary>为什么外部 hook 的 `decision:"allow"` 不能当放行？</summary>
       <p>hook 是用户脚本、可被改；若它能直接放行就等于绕过 policy/审批。所以 hook 只排在水位线最前、可改写 input，改后的 input 仍要过 policy——deny 只能收紧，allow 不作放行（见 `spec/external-hooks.md`）。</p>
     </details>
+  </section>
+
+  <section class="repro" id="repro">
+    <h2>可复现命令（自己跑一遍）</h2>
+    <p class="muted">本章的结论都能在**本仓**现场复算；复制快照会变成第二真相源，所以这里只给命令。</p>
+    <ol class="repro-list">
+      <li><code>git cat-file -t 3efdfa5</code> —— 验证页脚基准 commit 在本仓历史里存在</li>
+      <li><code>ls packages/core/src/agent/tools/*.ts | wc -l</code> —— 数工具实现文件（工具面以 `assembleTools` 为准）</li>
+      <li><code>npm run check:tool-defs</code> —— 重跑工具定义闸：描述必须是静态文案</li>
+    </ol>
   </section>
 
   <h2 id="chapters">§9 章节导航</h2>
