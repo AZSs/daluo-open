@@ -330,3 +330,75 @@ describe('本会话总是允许：可枚举、可撤销（spec/permission-respon
     }
   }, 60_000)
 })
+
+/**
+ * issue #70：通道曾是模块级单例（`let runningChannel`）——并发会话互相覆盖，且**任一 run 收尾会把
+ * 别人正在用的通道清空**（A 结束时 B 之后的 ask 直接落到 `?? deny`）。判据：两会话并发，
+ * A 结束不影响 B 的下一轮询问。
+ */
+describe('并发会话的审批通道互不串台（issue #70）', () => {
+  /** 按**会话首条用户输入**路由（并发下不能按调用次序；记忆提取等旁路消费者仍返回合法空结果）。 */
+  function 并发脚本llm(dir: string): LlmClient {
+    const 轮 = new Map<string, number>()
+    const 响应 = (choices: unknown[]): Response => new Response(JSON.stringify({ choices }), { status: 200 })
+    const 文本 = (content: string): Response => 响应([{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }])
+    const fetchMock = vi.fn(async (_url: unknown, init?: { body?: unknown }) => {
+      const req = JSON.parse(String(init?.body ?? '{}')) as { messages?: { role: string; content?: unknown }[] }
+      const msgs = req.messages ?? []
+      if (msgs[0]?.role !== 'system') return 文本('[]') // 旁路（记忆提取）：别动脚本
+      const 首用户 = msgs.find((m) => m.role === 'user')
+      const 首文本 = typeof 首用户?.content === 'string' ? 首用户.content : ''
+      const 键 = 首文本.includes('A问') ? 'A' : 首文本.includes('B问') ? 'B' : ''
+      if (键 === '') return 文本('已处理')
+      const 末 = msgs[msgs.length - 1]
+      const n = 末?.role === 'user' ? 0 : (轮.get(键) ?? 0) + 1
+      轮.set(键, n)
+      const 目标 = 键 === 'A' ? ['a.txt'] : ['b1.txt', 'b2.txt']
+      if (n < 目标.length) {
+        return 响应([{
+          index: 0, finish_reason: 'tool_calls',
+          message: {
+            role: 'assistant', content: null,
+            tool_calls: [{ id: `call_${键}_${n}`, type: 'function', function: { name: 'bash', arguments: JSON.stringify({ command: `touch ${join(dir, 目标[n]!)}` }) } }],
+          },
+        }])
+      }
+      return 文本(`${键}完成`)
+    })
+    return new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock as unknown as typeof fetch)
+  }
+
+  it('★ A 结束不许掐断 B：B 的下一轮询问照常出现并可应答', async () => {
+    const dir = await tempDir()
+    const h = await startServer({ cwd: dir, llm: 并发脚本llm(dir), policyAsk: { commands: ['touch'] } })
+    try {
+      const 文件A = 's-a70.jsonl'
+      const 文件B = 's-b70.jsonl'
+      const 目录 = join(dir, '.daluo', 'sessions')
+
+      const runA = post(h, '/chat', { prompt: 'A问', logFile: 文件A })
+      const a1 = (await waitForAsks(join(目录, 文件A), 1))[0]!
+      expect(a1.toolName).toBe('bash')
+
+      const runB = post(h, '/chat', { prompt: 'B问', logFile: 文件B })
+      const b1 = (await waitForAsks(join(目录, 文件B), 1))[0]!
+
+      // 先放 A 走；A 收尾时（bug 版本）会把**全局**通道置空 —— 之后 B 的下一轮 ask 就会 deny。
+      await answerExpectOk(h, { session: 文件A, id: a1.id, optionId: 'allow-once' })
+      await runA
+
+      // A 已结束、B 仍在跑：先答 B 的第 1 问，B 随即发起第 2 问（此时取通道必须仍拿到 B 自己的）。
+      await answerExpectOk(h, { session: 文件B, id: b1.id, optionId: 'allow-once' })
+      const b2 = (await waitForAsks(join(目录, 文件B), 2))[1]!
+      await answerExpectOk(h, { session: 文件B, id: b2.id, optionId: 'allow-once' })
+      await runB
+
+      expect(existsSync(join(dir, 'a.txt')), 'A 的两次审批各自生效').toBe(true)
+      expect(existsSync(join(dir, 'b1.txt')) && existsSync(join(dir, 'b2.txt')), 'B 两轮询问都真正放行').toBe(true)
+      // 串台反例：A 的通道里不该多出 B 的询问
+      expect(await readAsks(join(目录, 文件A)), 'A 只有自己那一条 ask').toHaveLength(1)
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
+})

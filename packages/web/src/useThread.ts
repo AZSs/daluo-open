@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { applyLiveFrame, EMPTY_LIVE, type LiveDeltaState } from './liveFrames.ts'
 
 import { fetchThread, type ThreadData } from './api.ts'
 
@@ -8,8 +9,13 @@ export interface ThreadState {
   readonly error: string | null
   /** 事件流状态：`connecting` 首连 / `open` 已连 / `closed` 断开（页面据此显示重连横幅）。 */
   readonly stream: 'connecting' | 'open' | 'closed'
-  /** 流式中的助手文本（消费 `assistant/delta`；落成 `message/assistant` 后清空，以投影为准）。 */
+  /**
+   * 流式中的助手文本（消费 `/live` 的 `delta` 帧；落成 `message/assistant` 后清空，以投影为准）。
+   * **不是** `/events`：增量不落日志（用户拍板过的既决），`/events` 永远不会有 `assistant/delta`。
+   */
   readonly liveText: string
+  /** 本轮被丢弃的增量帧数（>0 ⇒ 页面提示「以最终消息为准」，issue #69）。 */
+  readonly liveDropped: number
   readonly reload: () => Promise<void>
 }
 
@@ -25,7 +31,7 @@ export function useThread(session: string | null): ThreadState {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [stream, setStream] = useState<'connecting' | 'open' | 'closed'>('connecting')
-  const [liveText, setLiveText] = useState('')
+  const [live, setLive] = useState<LiveDeltaState>(EMPTY_LIVE)
   const alive = useRef(true)
   const sessionRef = useRef(session)
   sessionRef.current = session
@@ -41,7 +47,7 @@ export function useThread(session: string | null): ThreadState {
       if (!alive.current || sessionRef.current !== name) return
       setView(next)
       setError(null)
-      setLiveText('')
+      setLive(EMPTY_LIVE)
     } catch (cause) {
       if (!alive.current || sessionRef.current !== name) return
       setError(cause instanceof Error ? cause.message : String(cause))
@@ -53,7 +59,7 @@ export function useThread(session: string | null): ThreadState {
     if (session === null) {
       setView(null)
       setError(null)
-      setLiveText('')
+      setLive(EMPTY_LIVE)
       setLoading(false)
       return () => {
         alive.current = false
@@ -62,7 +68,7 @@ export function useThread(session: string | null): ThreadState {
     setLoading(true)
     setView(null)
     setError(null)
-    setLiveText('')
+    setLive(EMPTY_LIVE)
     void reload().finally(() => {
       if (alive.current) setLoading(false)
     })
@@ -92,19 +98,16 @@ export function useThread(session: string | null): ThreadState {
       setStream('closed')
     }
     source.onmessage = (message) => {
-      let event: { type?: unknown; delta?: { kind?: unknown; text?: unknown } } | null = null
+      let event: { type?: unknown } | null = null
       try {
-        event = JSON.parse(message.data) as { type?: unknown; delta?: { kind?: unknown; text?: unknown } } | null
+        event = JSON.parse(message.data) as { type?: unknown } | null
       } catch {
         return
       }
       if (event === null) return
-      const delta = event.delta
-      if (event.type === 'assistant/delta' && delta?.kind === 'text' && typeof delta.text === 'string') {
-        const piece = delta.text
-        setLiveText((current) => current + piece)
-      }
-      if (event.type === 'message/assistant') setLiveText('')
+      // **只跟日志**（`/events`）：一条助手消息落定 ⇒ 投影才是最终形态，丢掉过程态的 live 文本。
+      // 增量不在这里消费（issue #69：`assistant/delta` 从不落日志，那一段曾是死代码）。
+      if (event.type === 'message/assistant') setLive(EMPTY_LIVE)
       schedule()
     }
     return () => {
@@ -114,5 +117,27 @@ export function useThread(session: string | null): ThreadState {
     }
   }, [session, reload])
 
-  return { view, loading, error, stream, liveText, reload }
+  // **过程态流**（issue #69）：`/live` 只给这次 run 的增量（无游标、可丢、断线不补）。
+  useEffect(() => {
+    if (session === null) {
+      setLive(EMPTY_LIVE)
+      return
+    }
+    const source = new EventSource(`/live?session=${encodeURIComponent(session)}`)
+    source.onmessage = (message) => {
+      let frame: unknown = null
+      try {
+        frame = JSON.parse(message.data) as unknown
+      } catch {
+        return
+      }
+      setLive((current) => applyLiveFrame(frame, current))
+    }
+    // `/live` 断线**不改** `/events` 的 stream 状态（两个通道独立；横幅由 `/events` 那条报）
+    return () => {
+      source.close()
+    }
+  }, [session])
+
+  return { view, loading, error, stream, liveText: live.text, liveDropped: live.dropped, reload }
 }

@@ -298,6 +298,7 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
             loading={thread.loading}
             error={thread.error}
             liveText={thread.liveText}
+            liveDropped={thread.liveDropped}
             visible={visible}
             onLoadEarlier={() => { setVisible((value) => value + 页大小) }}
             onRetry={() => { void thread.reload() }}

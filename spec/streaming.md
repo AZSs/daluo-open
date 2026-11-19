@@ -141,3 +141,25 @@ interface StreamChunk {
 ## 演进3：tool_calls 的身份是 `id` 不是 `index`（2026-11-14，GitHub issue #20）
 
 > 契约文本见上面 §3 的「谁算「同一次调用」」；事故、矛盾判定与 13 条判据正文见 `streaming-history.md`（同名小节）。
+
+## 演进4：网页入口真的开流式 + `/live` 消费（issue #69，2026-11-19）
+
+**问题**（一条链路四处对不上）：`web/src/api.ts` 的 `sendPrompt` **不发 `stream: true`**；服务端只有
+`chat.stream === true` 才注册 `onModelDelta` 往 `/live` 投帧；增量**不落日志**（用户拍板过的既决），
+所以 `/events` 永远不会有 `assistant/delta`；而前端恰好在 `/events` 上等这个事件——
+`liveText` 是死代码，网页只能「长时间无输出 → 整段出现」。
+
+**做法**（选方案 A，不动「增量不落盘」的既决）：
+- `sendPrompt` 的 body 带 `stream: true`（`/chat` 的流式仍由入口选择，其他 API 调用方行为不变）。
+- `useThread` 开**两条流**：`/events` 跟日志（落定消息、投影重拉），`/live?session=` 跟过程态增量；
+  帧折叠收成纯函数 `web/src/liveFrames.ts` 的 `applyLiveFrame`（页面与判据共用一份）。
+  正文只收 `delta`；`reasoning` / `命令` 帧不进正文；`message/assistant` 一到就清空过程态（以投影为准）。
+- `done` 帧的 `dropped` 累进 `liveDropped`，`Thread` 在流式气泡下提示「有 N 帧增量丢失——以最终消息为准」。
+
+**边界（如实记）**：`/live` 无游标、断线不补、队列满可丢（dropped 计数即为此）；`/events` 断开只影响
+「落定消息的刷新」与重连横幅，不影响 `/live` 增量继续显示（两条 SSE 独立）。命令过程帧仍只给命令面板，
+不进助手正文。
+
+**测试**：`web/test/liveFrames.test.ts`（delta 追加 / done 带 dropped / 思维链与命令帧不进正文 / 坏帧不抛）；
+`web/test/apiStream.test.ts`（`sendPrompt` body 带 `stream: true`）；服务端 `/live` 契约由
+`server/test/live.test.ts` 既有判据覆盖。
