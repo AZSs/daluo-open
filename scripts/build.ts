@@ -15,7 +15,8 @@
  */
 import { build } from 'esbuild'
 import { execSync } from 'node:child_process'
-import { copyFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -23,7 +24,19 @@ import { runNpm } from './npm-run.ts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const cliDir = join(root, 'packages', 'cli')
-const outFile = join(cliDir, 'dist', 'run.js')
+const distDir = join(cliDir, 'dist')
+const outFile = join(distDir, 'run.js')
+/** 原子构建的临时/旧目录（issue #71）：成功才换、失败就删，旧 dist 一字不动。 */
+const tmpDist = join(cliDir, 'dist.tmp')
+const oldDist = join(cliDir, 'dist.old')
+/**
+ * **不打包进 CLI** 的包（issue #71：包列表改成扫目录，例外只剩真正解释得通的）。
+ * `web`：前端由 vite 单独构建、按文件拷进 `dist/ui-web`；server 不 import 它，所以它的
+ * react/vite 依赖不进产物依赖并集。例外必须 private（不是发布物）——见 `externalDeps` 的自检。
+ */
+const 不打包进CLI: Readonly<Record<string, string>> = {
+  web: '前端由 vite 单独构建（产物是静态文件），不进 node bundle',
+}
 /**
  * 收集产物需要的**全部外部依赖**（所有 workspace 包的 dependencies 并集，排除 @daluo/*）。
  *
@@ -35,20 +48,32 @@ const outFile = join(cliDir, 'dist', 'run.js')
  * 同时这些名字也是 esbuild 的 external 列表：它们由 npm 安装，不打进产物
  * （inline 会让体积翻 3 倍，且同一依赖可能在宿主出现两份实例）。
  */
-export async function externalDeps(): Promise<{
+export async function externalDeps(仓根: string = root): Promise<{
   dependencies: Record<string, string>
   optionalDependencies: Record<string, string>
 }> {
   const versions = new Map<string, string>()
   const optional = new Map<string, string>()
-  // computer-use（2026-11-05 拆出 core 的能力包）：`@trycua/cua-driver` 的 optional 声明跟着它搬了家，
-  // 不进这张清单 ⇒ union 里就没有这条 ⇒ 写回会把 cli 的 optionalDependencies 洗掉（瘦安装语义破坏）。
-  // terminal（2026-11-05 拆出 core 的能力包）：node-pty 的 optional 声明跟着它搬了家，
-  // 与上面 computer-use 那条同款道理——漏了它 union 就缺 node-pty，写回会把瘦安装语义洗掉。
-  for (const pkgName of ['cli', 'computer-use', 'core', 'cordis', 'cosmokit', 'lsp', 'memory', 'server', 'team', 'terminal']) {
-    const pkg = JSON.parse(await readFile(join(root, 'packages', pkgName, 'package.json'), 'utf8')) as {
+  /**
+   * **扫目录而不是硬编码包名**（issue #71）：旧实现是一行写死的包名数组，新增一个带外部依赖的
+   * `packages/foo` 忘了改它 ⇒ 产物缺依赖，只有手跑 `verify-install` 才暴露。扫目录 + 例外表之后
+   * 「忘记登记」变成不可能；例外只允许 `不打包进CLI` 里写了理由、且**不是发布物**（private）的包。
+   */
+  const 包们 = (await readdir(join(仓根, 'packages'), { withFileTypes: true }))
+    .filter((d) => d.isDirectory())
+    .map((d) => d.name)
+    .sort()
+  for (const pkgName of 包们) {
+    const pkgPath = join(仓根, 'packages', pkgName, 'package.json')
+    if (!existsSync(pkgPath)) continue
+    const pkg = JSON.parse(await readFile(pkgPath, 'utf8')) as {
+      private?: boolean
       dependencies?: Record<string, string>
       optionalDependencies?: Record<string, string>
+    }
+    if (不打包进CLI[pkgName] !== undefined) {
+      if (pkg.private !== true) throw new Error(`包 ${pkgName} 在「不打包进 CLI」例外表里但不是 private —— 它可能是发布物：${不打包进CLI[pkgName]}`)
+      continue
     }
     for (const [dep, range] of Object.entries(pkg.dependencies ?? {})) {
       if (!dep.startsWith('@daluo/') && !versions.has(dep)) versions.set(dep, range)
@@ -63,6 +88,31 @@ export async function externalDeps(): Promise<{
   const sort = (m: Map<string, string>): Record<string, string> =>
     Object.fromEntries([...m].sort(([a], [b]) => a.localeCompare(b)))
   return { dependencies: sort(versions), optionalDependencies: sort(optional) }
+}
+
+/**
+ * **依赖并集 ⇄ cli/package.json 一致性**（issue #71 的闸）：`externalDeps()` 扫出来的并集必须
+ * 与已提交的 `packages/cli/package.json` 声明一致——新增一个带外部依赖的包却忘了 `npm run build`，
+ * 这里立刻红（而不是等发布时装包失败）。
+ * @returns 问题列表（空 = 一致）。
+ */
+export function 依赖并集不一致(
+  并集: { dependencies: Record<string, string>; optionalDependencies: Record<string, string> },
+  cliManifest: unknown,
+): string[] {
+  const pkg = (cliManifest ?? {}) as { dependencies?: Record<string, string>; optionalDependencies?: Record<string, string> }
+  const 问题: string[] = []
+  const 比 = (组: 'dependencies' | 'optionalDependencies', 期望: Record<string, string>): void => {
+    const 实际 = pkg[组] ?? {}
+    for (const [dep, range] of Object.entries(期望)) {
+      if (实际[dep] === undefined) 问题.push(`${组} 缺 ${dep}@${range} —— 新增/改动了带外部依赖的包，跑一次 npm run build`)
+      else if (实际[dep] !== range) 问题.push(`${组} 的 ${dep} 版本不一致（manifest ${实际[dep]}，并集 ${range}）`)
+    }
+    for (const dep of Object.keys(实际)) if (期望[dep] === undefined) 问题.push(`${组} 多出 ${dep} —— 已不再被任何包依赖，跑一次 npm run build 收敛`)
+  }
+  比('dependencies', 并集.dependencies)
+  比('optionalDependencies', 并集.optionalDependencies)
+  return 问题
 }
 
 /**
@@ -108,7 +158,10 @@ async function syncCliDependencies(
     '@daluo/cordis': '*',
     ...(pkg.devDependencies ?? {}),
   }
-  await writeFile(pkgPath, JSON.stringify(pkg, null, 2) + '\n')
+  // **原子写**（issue #71）：先写临时文件再 rename——写到一半失败不会留下半个 manifest。
+  const tmpPath = `${pkgPath}.tmp`
+  await writeFile(tmpPath, JSON.stringify(pkg, null, 2) + '\n')
+  await rename(tmpPath, pkgPath)
   /**
    * **写回后读回自检**（2026-10-23）：`optionalDependencies` 这一组是 issue #10 的立身之本
    * ——写丢它，`--omit=optional` 就白省了（用户以为瘦安装了，实际 manifest 还要求它）。
@@ -136,7 +189,7 @@ async function syncCliDependencies(
  * 为什么按清单复制而不是整目录 cp：漏一个 `assets/*.js` 的症状是页面 500/白屏，构建期看不出来；
  * 复制清单 + 数量断言让「产物不完整」当场失败。
  */
-async function buildWeb(): Promise<void> {
+async function buildWeb(目标dist: string): Promise<void> {
   const webDir = join(root, 'packages', 'web')
   const distDir = join(webDir, 'dist')
   console.log('  构建 Web 前端（vite build）…')
@@ -148,7 +201,7 @@ async function buildWeb(): Promise<void> {
   if (!files.some((file) => file.startsWith('assets/') && file.endsWith('.js'))) {
     throw new Error(`web 产物缺 assets/*.js：${distDir}`)
   }
-  const target = join(cliDir, 'dist', 'ui-web')
+  const target = join(目标dist, 'ui-web')
   await rm(target, { recursive: true, force: true })
   for (const rel of files) {
     const to = join(target, rel)
@@ -161,11 +214,17 @@ async function buildWeb(): Promise<void> {
 async function main(): Promise<void> {
   const externalGroups = await externalDeps()
   const external = externalGroups.dependencies
-  await rm(join(cliDir, 'dist'), { recursive: true, force: true })
-
+  /**
+   * **原子构建**（issue #71）：先建到 `dist.tmp`，全部成功（bundle + web + 构建戳 + manifest 写回）
+   * 才 `dist → dist.old`、`dist.tmp → dist` 原子换名；中途任何一步失败 ⇒ 删临时目录、旧 dist 一字不动。
+   * 旧实现是「先 rm -rf dist 再建」，失败就留下半成品，且 manifest 可能已被写回。
+   */
+  await rm(tmpDist, { recursive: true, force: true })
+  await rm(oldDist, { recursive: true, force: true })
+  try {
   const result = await build({
     entryPoints: [join(cliDir, 'src', 'run.ts')],
-    outfile: outFile,
+    outfile: join(tmpDist, 'run.js'),
     bundle: true,
     platform: 'node',
     format: 'esm',
@@ -178,18 +237,11 @@ async function main(): Promise<void> {
     metafile: true,
   })
 
-  // 产物 import 什么，包就声明什么——自动写回，防手写漂移
-  await syncCliDependencies(external, externalGroups.optionalDependencies)
-
   // 前端产物与服务端同批构建：`GET /` 读的就是它（打包态 `<run.js 同目录>/ui-web/`）。
-  await buildWeb()
+  await buildWeb(tmpDist)
 
-  const bytes = Object.values(result.metafile.outputs)[0]?.bytes ?? 0
-  console.log(`✓ 构建完成：${outFile.replace(root + '/', '')}（${(bytes / 1024).toFixed(1)} KB）`)
-
-  // 构建戳（防交付断点——已三次踩到：dist 停在旧提交、打包带上去的还是旧形态）：
-  // 写入构建时的 HEAD，make-cloud-bundle 打包前断言与当前 HEAD 一致，不一致拒绝（先 npm run build）。
-  // 必须在 main() 内（构建之后）写——放顶层会和 main 开头的「清 dist」赛跑，戳被清掉（当场抓到）。
+  // 构建戳（防交付断点）：写**构建时的 HEAD**；`verify-install` 打包前会消费它（与当前 HEAD 不一致即拒，
+  // 见 issue #71 —— 旧实现只有 `.scratch/serve-public/make-cloud-bundle.mjs` 一个消费者，等于空转）。
   const head = (() => {
     try {
       return execSync('git rev-parse HEAD', { cwd: root }).toString().trim()
@@ -197,7 +249,24 @@ async function main(): Promise<void> {
       return 'unknown'
     }
   })()
-  await writeFile(join(cliDir, 'dist', 'BUILD-STAMP'), `${head}\n`, 'utf8')
+  await writeFile(join(tmpDist, 'BUILD-STAMP'), `${head}\n`, 'utf8')
+
+  // **构建全部成功之后**再写回依赖并集（旧实现在构建前写：失败会留下已被改写的 manifest）。
+  await syncCliDependencies(external, externalGroups.optionalDependencies)
+
+  // 原子换名：旧 dist 备份 → 新 dist 就位 → 删除备份。任一步失败都停在「旧 dist 还在」的状态。
+  if (existsSync(distDir)) await rename(distDir, oldDist)
+  await rename(tmpDist, distDir)
+  await rm(oldDist, { recursive: true, force: true })
+
+  const bytes = Object.values(result.metafile.outputs)[0]?.bytes ?? 0
+  console.log(`✓ 构建完成：${outFile.replace(root + '/', '')}（${(bytes / 1024).toFixed(1)} KB）`)
+  } catch (error) {
+    // 失败就删临时目录；旧 dist（若已备份）还原。
+    await rm(tmpDist, { recursive: true, force: true }).catch(() => undefined)
+    if (!existsSync(distDir) && existsSync(oldDist)) await rename(oldDist, distDir).catch(() => undefined)
+    throw error
+  }
 }
 
 /**

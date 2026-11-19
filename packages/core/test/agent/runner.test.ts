@@ -191,3 +191,36 @@ describe('reply 只看本轮（issue #58）', () => {
     await decision.fiber.dispose()
   })
 })
+
+/**
+ * issue #66：`assertTimeoutLadder` 生产路径零调用（只活在测试里）。心跳的 silent/hardStall 是
+ * 真实嵌套的两层（内层先开枪、外层要晚 grace）——在 runner 装配心跳时 fail loud 一次。
+ */
+describe('心跳超时阶梯装配期校验（issue #66）', () => {
+  it('★ 外层 hardStall 没晚于内层 silent + grace ⇒ 起心跳时装配期抛（不等到线上超时才暴露）', async () => {
+    const decision = new Context()
+    await expect(new AgentRunner().run({
+      prompt: 'hi',
+      sessionId: 's1',
+      logFile: await tempLogFile(),
+      llm: mockLlm('好'),
+      decision,
+      turnHeartbeat: { silentMs: 1_000, hardStallMs: 1_100 }, // 只多 100ms < grace 30s
+    })).rejects.toThrow(/超时开枪次序违规/)
+    await decision.fiber.dispose()
+  })
+
+  it('对照：合规的心跳配置照常跑（没把正常路径变红）', async () => {
+    const decision = new Context()
+    const result = await new AgentRunner().run({
+      prompt: 'hi',
+      sessionId: 's1',
+      logFile: await tempLogFile(),
+      llm: mockLlm('好'),
+      decision,
+      turnHeartbeat: { silentMs: 10_000, hardStallMs: 60_000 },
+    })
+    expect(result.reply).toBe('好')
+    await decision.fiber.dispose()
+  })
+})

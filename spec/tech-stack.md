@@ -486,3 +486,33 @@ consumer，npm ci，依赖走 registry）… / 容器形态（--prefix + omit）
 
 **测试**：`test/scripts/install-lock.test.ts` 2 例——同内容指纹通过；内容变了报「改写了 package-lock.json
 … 不可复现」并给前后指纹；空指纹（没生成锁）报错而不是通过。
+
+## 演进：构建原子化 + 包发现 + CI（issue #71 / #55，2026-11-19）
+
+**问题**：
+- **非原子**：`scripts/build.ts` 先 `rm -rf dist` 再构建，中途失败留下半成品；依赖并集写回
+  `packages/cli/package.json` 也发生在构建前（失败会留下已改写的 manifest）。
+- **硬编码包名**：external 并集写死 10 个包名，新增带外部依赖的 `packages/*` 忘了改就缺依赖
+  （只有手跑 `verify-install` 才暴露）。
+- **BUILD-STAMP 空转**：只有 `.scratch/serve-public/make-cloud-bundle.mjs` 一个消费者。
+- **没有 CI**：全部门禁只在 `.husky/pre-commit`，`git commit --no-verify` 一次绕过。
+
+**做法**：
+- **原子构建**：先建到 `dist.tmp`（bundle + web + 构建戳都在里面），**全部成功之后**才把依赖并集
+  写回（manifest 用「临时文件 + rename」原子写），最后 `dist → dist.old`、`dist.tmp → dist` 换名并删旧。
+  失败 ⇒ 删 `dist.tmp`、旧 `dist` 与 manifest 一字不动（已用「弄坏 web 构建再跑」实测：exit 1、
+  dist/manifest 哈希不变、无残留 `dist.tmp`）。
+- **包发现扫目录**：`externalDeps()` 扫 `packages/*/package.json`；例外只剩 `不打包进CLI` 表（目前只有
+  `web`：前端由 vite 单独构建），且例外必须 `private`（不是发布物）、否则 build fail loud。
+- **BUILD-STAMP 有消费者**：`scripts/verify-install.ts` 打包后从 tarball 读 `dist/BUILD-STAMP`，与当前
+  `HEAD` 不一致即拒（「dist 停在旧提交」在发布前暴露）；取不到 git 时跳过并出声。
+- **仓库级 CI**：`.github/workflows/check.yml`（push master + PR）：`npm ci → npm run build →
+  npm run check`（先 build：`check` 里有真起 serve 的判据要读 `packages/web/dist`，干净 clone 没有它
+  会得到与改动无关的 500 假红）。判据 `scripts/ci-workflow.test.ts` 钉住 workflow 存在、触发面与步骤顺序。
+
+**边界（如实记）**：GitHub Actions 在**本机不可真跑**——CI 的判据只是「workflow 与本链同形」的静态守卫；
+远端红/绿只能等真实 PR 跑一次。`check` 在 ubuntu 上的平台相关跳过沿用既有 `skipIf`（seatbelt/bwrap/PTY）。
+
+**测试**：`build-externals.test.ts`（真实仓并集 ⇄ manifest 一致；夹具新增包被自动纳入；负控：
+缺依赖时报缺失；例外必须 private）；`ci-workflow.test.ts`（workflow 存在 + `ci → build → check` 顺序）；
+构建失败原子性用「弄坏 web 再跑」的实测探针（见本次 commit message）。
