@@ -131,3 +131,63 @@ describe('AgentRunner.run', () => {
     await decision.fiber.dispose()
   })
 })
+
+/**
+ * issue #58：`reply` 曾经扫**整个会话**的最后一条 assistant 文本——本轮零文本（全是工具调用）且被
+ * 熔断停下时，会把**上一轮**的答案当成这一轮的回复。判据：第二轮 `reply` 为空，不带上轮文本。
+ */
+describe('reply 只看本轮（issue #58）', () => {
+  function 重复工具调用Llm(次数上限 = 40): LlmClient {
+    let n = 0
+    const fetchMock = vi.fn(async () => {
+      n += 1
+      return new Response(JSON.stringify({
+        choices: [{
+          index: 0,
+          finish_reason: 'tool_calls',
+          message: {
+            role: 'assistant',
+            content: '',
+            tool_calls: n <= 次数上限
+              ? [{ id: `c${n}`, type: 'function', function: { name: 'stub_peek', arguments: '{"key":"k"}' } }]
+              : [],
+          },
+        }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }) as unknown as typeof fetch
+    return new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'deepseek-v4-flash' }, fetchMock)
+  }
+
+  const 只读stub = {
+    name: 'stub_peek',
+    readOnly: true,
+    description: '只读 stub（计数/重复用）',
+    parameters: { type: 'object', properties: { key: { type: 'string' } }, required: [] },
+    async run() {
+      return { kind: 'success' as const, output: 'same' }
+    },
+  }
+
+  it('★ 第一轮有文本、第二轮零文本被熔断 ⇒ 第二轮 reply 为空（不是上一轮文本）', async () => {
+    const logFile = await tempLogFile()
+    const decision = new Context()
+    const runner = new AgentRunner()
+
+    const 第一轮 = await runner.run({ prompt: '第一轮', sessionId: 's1', logFile, llm: mockLlm('第一轮答案'), decision })
+    expect(第一轮.reply).toBe('第一轮答案')
+
+    const 第二轮 = await runner.run({
+      prompt: '第二轮',
+      sessionId: 's1',
+      logFile,
+      llm: 重复工具调用Llm(),
+      decision,
+      tools: [只读stub],
+    })
+    expect(第二轮.stopReason, '重复调用熔断').toBe('repeat-loop')
+    // 本轮零文本 ⇒ reply 只剩 stopReason 的说明文案（熔断原因），**不含上一轮答案**。
+    expect(第二轮.reply, '不许拿上一轮的文本').not.toContain('第一轮答案')
+    expect(第二轮.reply, '空文本时由 stopReason 文案说明').toContain('死循环')
+    await decision.fiber.dispose()
+  })
+})

@@ -36,6 +36,9 @@ subagent 工具要跑子代理（AgentRunner）+ 落主会话事件——这些�
   `{ runSubagent, annotate, subagentTools? }`——**不直接吃 llm/decision**：
   - `runSubagent({prompt, logFile, tools?})`：跑子会话。装配方注入复用 AgentRunner 自身 run（解 subagent→runner 循环依赖：subagent.ts 不 import AgentRunner，仅 type-only import RunOutput）。
   - `annotate(event)`：向主会话落 subagent 事件。装配方注入，串行补 sessionId/seq/ts。
+    **串行链的失败边界**（issue #53）：单次 `append` 失败只 reject **那一次**调用，不许毒化整条链
+    （`makeAnnotator` 用 `chain.then(run, run)`）——否则一次写盘失败之后，本会话所有 `goal/set` /
+    `todo/update` / `subagent/start` 都会静默失败，而调用方通常 `.catch` 后继续，现场很难发现。
   - `subagentTools`：子代理可用工具全集；工具 run 内按 `input.tools` 名字子集过滤（缺省全 subagentTools）。
 - **装配在 `AgentRunner.run`**（非 daluoTools 静态数组——subagent 不是纯工具，依赖 llm/decision/主 log 运行时才有）。RunInput 加 `enableSubagent?: boolean`（**默认 false**）→ 主会话（CLI run/chat）设 true。**嵌套防线即默认位**：子代理 run（subagent 工具内部发起）不传 enableSubagent → 子代理工具集无 subagent → 天然单层防递归，无需在工具集里手剥。
 

@@ -15,12 +15,18 @@ import type { EventBody } from '../agent/tools/subagent.ts'
 export function makeAnnotator(log: EventLog): (event: EventBody) => Promise<void> {
   let chain: Promise<void> = Promise.resolve()
   return (event) => {
-    chain = chain.then(async () => {
+    const run = async (): Promise<void> => {
       const sessionId = log.state.sessionId
       if (!sessionId) throw new Error('annotate: 日志无 sessionId（缺 session/created）')
       const seq = log.nextSeq()
       await log.append({ ...event, sessionId, seq, ts: new Date().toISOString() } as SessionEvent)
-    })
+    }
+    /**
+     * **失败不毒化整条链**（issue #53）：`chain.then(run)` 在 run 抛错后变成 rejected，后续
+     * `.then(onFulfilled)` 会跳过 onFulfilled ⇒ 本会话之后**所有** annotate 直接 reject（原始错误还被吞）。
+     * `then(run, run)`：上一次失败也照常跑本次，失败本身仍由**本次调用返回的 promise** 上报。
+     */
+    chain = chain.then(run, run)
     return chain
   }
 }
