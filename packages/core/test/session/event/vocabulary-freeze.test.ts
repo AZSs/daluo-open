@@ -19,7 +19,7 @@ import { describe, expect, it } from 'vitest'
 import { SESSION_EVENT_TYPES } from '../../../src/session/event/schema.ts'
 
 /**
- * 冻结基线：47 个 type（2026-11-05 冻结时点从 `SESSION_EVENT_TYPES` 逐字誊抄；2026-11-19 加 `tool/intent` + `compaction/prune`）。
+ * 冻结基线：48 个 type（2026-11-05 冻结时点从 `SESSION_EVENT_TYPES` 逐字誊抄；2026-11-19 加 `tool/intent` + `compaction/prune` + `hook/exec`）。
  * 断言先取源——基线抄错了下面的比对就是假绿，所以第三条用例先钉基线自身的健全性。
  */
 const 冻结词汇表: readonly string[] = [
@@ -37,6 +37,7 @@ const 冻结词汇表: readonly string[] = [
   'feedback/retracted',
   'goal/cleared',
   'goal/set',
+  'hook/exec',
   'inbox/edited',
   'inbox/queued',
   'inbox/removed',
@@ -90,6 +91,15 @@ const 变更账: readonly { date: string; action: string; why: string }[] = [
   },
   {
     date: '2026-11-19',
+    action: 'add hook/exec',
+    why: '外部命令 hook 的幂等回执（P1-j）：hook 是宿主的 shell 脚本，副作用在进程外、不可撤销——'
+      + '重放/恢复时必须有「这条副作用已经发生过」的真相可查，否则同一次工具调用重检（改后批准）或'
+      + '恢复重跑会让副作用发生两次。回执事件（intent/done+digest）是唯一能落进真相的载体；'
+      + '删掉它，幂等只能靠进程内记忆（进程死即灭，重放不成立）。'
+      + 'spec 出处：spec/external-hooks.md 演进「幂等回执 + 会话起止事件」。',
+  },
+  {
+    date: '2026-11-19',
     action: 'add compaction/prune',
     why: '分级回收（P0-4）：长会话常被几条旧巨型 tool result 撑爆，而摘要要花钱/丢细节。'
       + '裁剪事件把「哪些结果被裁成头+尾」变成可重放的投影事实（原文仍在 tool/result 里）——'
@@ -98,7 +108,7 @@ const 变更账: readonly { date: string; action: string; why: string }[] = [
   },
 ]
 
-describe('事件词汇表冻结（47 type 封顶棘轮）', () => {
+describe('事件词汇表冻结（48 type 封顶棘轮）', () => {
   it('★ 双向冻结：联合的 type 集合与基线逐字一致（多一条 = 契约膨胀，少一条 = 旧日志读不回）', () => {
     const live = [...SESSION_EVENT_TYPES].sort()
     const added = live.filter((t) => !冻结词汇表.includes(t))
@@ -117,11 +127,11 @@ describe('事件词汇表冻结（47 type 封顶棘轮）', () => {
     ).toEqual([])
   })
 
-  it('★ 基线自身健全：47 条、无重复、已排序（表塌了或抄错了，上面的比对就是假绿）', () => {
-    expect(冻结词汇表.length, '基线条数 = 冻结时点的 47').toBe(47)
-    expect(new Set(冻结词汇表).size, '无重复').toBe(47)
+  it('★ 基线自身健全：48 条、无重复、已排序（表塌了或抄错了，上面的比对就是假绿）', () => {
+    expect(冻结词汇表.length, '基线条数 = 冻结时点的 48').toBe(48)
+    expect(new Set(冻结词汇表).size, '无重复').toBe(48)
     expect([...冻结词汇表], '已排序（新增插对位置，别破坏这条）').toEqual([...冻结词汇表].sort())
-    expect(SESSION_EVENT_TYPES.size, '活集合与基线同数（上面那条红了会先给出更准的方向）').toBe(47)
+    expect(SESSION_EVENT_TYPES.size, '活集合与基线同数（上面那条红了会先给出更准的方向）').toBe(48)
   })
 
   it('★ 变更账非空且每条带出处形状（账本空了 = 表被改过但没交代）', () => {

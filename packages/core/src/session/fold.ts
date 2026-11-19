@@ -563,6 +563,7 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       // reclaim 闸的裁决留痕（spec/compaction.md 演进；工作流② 自审后续）：**纯诊断**，不进投影
       // （模型看不见它、不改任何会话语义；本事件带 `ignorable: true`）。读侧从**事件**取它。
       return state
+    case 'hook/exec': return state // 外部 hook 执行回执（`P1-j`）：纯审计，不进投影；回执桥从事件流扫它。
     case 'context/report':
       // 上下文水位遥测（spec/session-event.md 演进，GitHub issue #2 后半）：**纯遥测，不进投影**——
       // 模型看不见、不参与任何会话语义；宿主从**事件流**读它（stream-json 一行一条），

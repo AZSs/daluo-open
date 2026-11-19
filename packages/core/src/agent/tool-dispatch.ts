@@ -5,6 +5,7 @@
  * 单一真相源：不反向扫描 messages（fold 已把 tool-call 提取进 toolCalls）——原则①。
  */
 import type { Step, StepContext } from '../session/scheduler/scheduler.ts'
+import { hookReceiptsFor } from '../hooks/session-hooks.ts'
 import type { EventLog } from '../session/event-log.ts'
 import { stat } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
@@ -212,6 +213,11 @@ export async function executeCall(
    * dispatch 用它 append `tool/intent`（串行写由调用方负责）；不传 ⇒ 不记录意图（其它入口保持旧行为）。
    */
   onIntent?: (call: { toolCallId: string; toolName: string; input: unknown }) => Promise<void>,
+  /**
+   * **外部 hook 的幂等回执上下文**（`P1-j`）：会话 id + 事件日志支撑的回执面。**末尾新增**
+   * ⇒ 其它入口（MCP 等）不传就是旧行为（hook 每次照跑）。
+   */
+  hookContext?: { sessionId?: string; receipts?: import('../hooks/external.ts').HookReceipts },
 ): Promise<ToolCallResult> {
   const registered = tools.get(call.toolName)
   const meta = toolMetaOf(registered)
@@ -279,6 +285,9 @@ export async function executeCall(
   const preExec: ToolPreExecution = {
     toolCallId: call.toolCallId, toolName: call.toolName, input: 带工作目录, meta,
     mode: planMode ? 'plan' : 'normal',
+    // `P1-j`：hook 回执身份/存储随 dispatch 载荷走（与 mode/工作目录同为「取自会话」的事实）
+    ...(hookContext?.sessionId !== undefined ? { sessionId: hookContext.sessionId } : {}),
+    ...(hookContext?.receipts !== undefined ? { receipts: hookContext.receipts } : {}),
     // 会话工作目录（`G3-43`）：与 `mode` 同款——取自 fold，交给 policy 当**执行基点**。
     // 缺席（无工作区）就不带这个字段 ⇒ policy 落回边界根（行为与加它之前逐字相同）。
     ...(工作目录 !== undefined ? { 工作目录 } : {}),
@@ -381,7 +390,7 @@ export async function executeCall(
     output: outcome.kind === 'success' ? outcome.output : { error: outcome.message },
     meta,
   }
-  const post = await dispatchPostExecute(decision, postResult)
+  const post = await dispatchPostExecute(decision, postResult, hookContext ?? {})
   const output: unknown = post.kind === 'block' ? { error: post.feedback } : post.output
 
   // 耗时头（`G2-63`）：只加在**成功**的字符串正文上 —— 被拒 / 报错 / 后置拦截都不加
@@ -611,7 +620,9 @@ export function createToolDispatchStep(config: {
         // 会话日志文件（`G2-44`）：命令过程帧按它分会话（与 `/live`、`/events` 同一个键）。
         log.file,
         // 执行意图（`P0-1`）：所有闸放行后、tool.run 之前落 `tool/intent`。
-        记执行意图)
+        记执行意图,
+        // 外部 hook 幂等回执（`P1-j`）：本批共享一份（同一 tool-call 的重检/重放认得出副作用已发生）
+        { sessionId, receipts: hookReceiptsFor(log, config.annotate) })
       }
       /**
        * **副作用串行 + exec 失败屏障**（`P1-a`，spec/parallel-tools.md 演进「副作用串行」）。

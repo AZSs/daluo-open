@@ -164,3 +164,40 @@ hook 注册在 policy **之前**（`plugin/assembly.ts` 的装配顺序契约）
 - 配置解析（脏项逐条丢、`匹配` 非法就当省略、超时夹到 `[100ms, 120_000ms]`）与
   `permission.rules` 同款：**脏配置不许让整个设置读不出来**，但每丢一条都要能被 `/permissions`
   一类的面说清（v1 落在 `bootNotices` 那类告警里，见 `spec/tui.md` 的 bootNotices 节）。
+
+## 演进：会话起止事件 + **幂等回执**（`P1-j`，2026-11-19）
+
+**缺陷对象**：外部 hooks 只有 `PreToolUse` / `PostToolUse` 两个事件面（若存有 5 类），且**没有任何
+回执**：hook 是宿主 shell 脚本，副作用在进程外、**不可撤销**，而同一件事可能被触发两次——
+①改后批准会**重检**（`dispatchPreExecute` 再跑一次），Pre hook 于是再执行一遍；
+②run 恢复/重放时外部副作用没有真相可查（进程内记忆进程死即灭）。若存的做法：先落 intent、
+结果带回执 digest 防重放——**学判据不学它的外部依赖**。
+
+**做法**：
+1. **事件面扩到 4 类**（`EXTERNAL_HOOK_EVENTS`）：`PreToolUse` / `PostToolUse` / `SessionStart` / `SessionEnd`
+   （`UserPromptSubmit` 暂不做：prompt 注入已有既有决策点，不在外部命令面上加第二套）。
+   会话事件由 runner 接线（`hooks/session-hooks.ts` 的 `启动会话钩子接线`）：run 开始发 `SessionStart`
+   （**以 sessionId 为身份 ⇒ 每会话一次，恢复后不重放**）、run 收尾发 `SessionEnd`（**seed = 本次 run 起点
+   seq ⇒ 同一次 run 重试/恢复只一次、下一次 run 各一次**）。`SessionStart` 可回 `additional_context`，
+   注入为 `context/injected`（模型可见、落日志）。
+2. **回执**：新会话事件 `hook/exec`（`ignorable`，纯审计/回执、不进 fold 投影）——
+   spawn 前落 `phase:'intent'`、跑完落 `phase:'done'` + `digest`（裁定+失败的 sha256）。
+   `hookId = sha256(sessionId + 事件 + 命令指纹 + 工具身份(toolCallId/toolName) + seed)`：同一次
+   「该发生的副作用」恒同 id，重放才认得出。
+3. **三态处置**（`HookReceipts.查`）：`done` ⇒ **跳过执行**（也不再应用改写）；`intent` ⇒ 上次开始过
+   但没落回执，**结果未知、同样不重跑**（宁可少做一次不可做两次），按 `失败策略` 放过（open，回执
+   已可见）或拦下（closed，问句说明「结果未知」）；`undefined` ⇒ 正常执行。
+4. **回执桥**（`hookReceiptsFor`）：读侧扫事件日志的 `hook/exec`（**跨进程/恢复仍成立**）；写侧经装配方
+   annotator 串行 append（没有 annotator 时直接走 `log.append`）。tool-dispatch 每个批共享一份，
+   经 `ToolPreExecution.receipts` 随 dispatch 载荷走（不引入进程内单例：并发会话会串）。
+
+**边界（如实记）**：回执是「**至多一次**」不是「恰好一次」——崩在 intent 与 done 之间时结果未知，
+本仓选择**不重跑**（外部副作用不可逆，重复比缺失更糟）；`done` 跳过时不重放 `updated_input`
+（同一次调用的改写已经用过了，恢复场景下按当前 input 继续过 policy）；回执事件只做审计，
+不改任何权限/裁定语义（Pre hook 仍在水位线最前、deny 只能收紧）。
+
+**测试**：`test/hooks/session-hooks.test.ts` 7 例——`hookId` 确定性/命令与调用/会话任一不同即不同；
+Pre 首次副作用 1 次 + intent/done+digest、同调用再跑仍 1 次；`restore` 后仍认得出；只有 intent ⇒
+open 放过/closed 拦下且**不重跑**；`SessionStart` 每会话一次 + `hook/exec` 可 parse + 事件枚举与
+`EXTERNAL_HOOK_EVENTS` 同集；`SessionEnd` 按 seed 幂等；runner 真跑两轮 ⇒ SessionStart 1 次、
+SessionEnd 每 run 各一次、回执落日志。

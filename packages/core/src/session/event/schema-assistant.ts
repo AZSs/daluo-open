@@ -232,3 +232,27 @@ export const CompactionPruneSchema = BaseEventSchema.extend({
     )
     .min(1, '空裁剪事件没有意义 —— 别写'),
 })
+
+/**
+ * hook/exec（`P1-j`，spec/external-hooks.md 演进「幂等回执」）：**外部命令 hook 的执行回执**。
+ *
+ * 外部 hook 是宿主的 shell 脚本，副作用在进程外、**不可撤销**。所以先落 `phase:'intent'` 再 spawn、
+ * 跑完落 `phase:'done'` + `digest`：重放/恢复时凭 `hookId` 认出「这条副作用已经发生过」就不再跑
+ * （宁可少做一次，不可做两次）；只有 intent 没有 done = 结果未知，**同样不重跑**（按失败策略处置）。
+ *
+ * **`ignorable: true`**：不进 fold 投影、不参与会话语义（纯审计/回执）；旧版跳过 + 如实报告即可。
+ */
+export const HookExecSchema = BaseEventSchema.extend({
+  type: z.literal('hook/exec'),
+  /** 钩子身份（`hooks/external.ts` 的 `hookIdOf`：sessionId+事件+命令指纹+工具身份）。 */
+  hookId: z.string().regex(/^[0-9a-f]{64}$/),
+  /**
+   * 事件面。**与 `EXTERNAL_HOOK_EVENTS` 必须同集**（契约层不 import 上层模块，故此处逐字写；
+   * 判据里有一条两边相等断言——漂了会当场红）。
+   */
+  hookEvent: z.enum(['PreToolUse', 'PostToolUse', 'SessionStart', 'SessionEnd']),
+  phase: z.enum(['intent', 'done']),
+  /** 执行结果的指纹（`hookDigestOf`：裁定+失败的 sha256）——只写 `phase:'done'`。 */
+  digest: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+})
+

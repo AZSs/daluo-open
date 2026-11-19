@@ -79,6 +79,7 @@ import { BASH, DECLARE_UNVERIFIABLE, EDIT, EXIT_PLAN_MODE, MULTIEDIT, VERIFY_WOR
 import { buildVerifierPrompt, createVerifyWorkTool } from './tools/verify.ts'
 import { createDeclareUnverifiableTool } from './tools/declare-unverifiable.ts'
 import { SUBAGENTS_DIR } from './async-agent.ts'
+import { 启动会话钩子接线 } from '../hooks/session-hooks.ts'
 
 /** 单次 run 内消费的 queued 回合上限（spec/input-queue.md 决策 2）：没有它，一个持续入队的宿主能让 run 永不返回。 */
 export const MAX_QUEUED_TURNS_PER_RUN = 16
@@ -490,8 +491,7 @@ export interface TeamAssemblyContext {
   tempLogFile: (name: string) => string
 }
 
-// 对外产物与结束原因搬到了 `run-output.ts`（纯声明，刀50 顺手把 runner 从预算 ceiling 上挪下来）：
-// 这里继续 re-export，既有 `import { RunOutput } from './runner.ts'` 与 `index.ts` 的导出面一个字不变。
+// 对外产物与结束原因搬到了 `run-output.ts`（纯声明，刀50 顺手把 runner 从预算 ceiling 上挪下来）： 这里继续 re-export，既有 `import { RunOutput } from './runner.ts'` 与 `index.ts` 的导出面一个字不变。
 export type { RunOutput, RunStopReason }
 
 /** `concludesTurn` 工具 → 结束原因的**单一映射表**（新增此类工具时只改这一处）。 */
@@ -575,13 +575,11 @@ export class AgentRunner {
         ...(input.onTruncated ? { onTruncated: input.onTruncated } : {}),
         // 「比代码新」的条目被跳过也告知（G3-19；与 onTruncated 同一条「不静默丢」的纪律）
         ...(input.onIgnored ? { onIgnored: input.onIgnored } : {}),
-        // 结构化输出的事件流（G9-02）：挂在这里而不是 onSessionLog——那个在地 3 条 append **之后**才回调，
-        // 会漏掉 session/created 与首条 message/user（流与日志就对不上了）。
+        // 结构化输出的事件流（G9-02）：挂在这里而不是 onSessionLog——那个在地 3 条 append **之后**才回调， 会漏掉 session/created 与首条 message/user（流与日志就对不上了）。
         ...(input.onEvent ? { onAppend: input.onEvent } : {}),
       },
     ) // 新文件 → 空会话；已存在 → 全量重放续跑
-    // sessionId + 空会话的 created：续跑用历史 sessionId（防串 session 校验），新会话用 input.sessionId。
-    // 这两件与「TUI 在没说过话时切模型」是**同一条规矩**，故共用 core 的 `ensureSession`（不再各写一份）。
+    // sessionId + 空会话的 created：续跑用历史 sessionId（防串 session 校验），新会话用 input.sessionId。 这两件与「TUI 在没说过话时切模型」是**同一条规矩**，故共用 core 的 `ensureSession`（不再各写一份）。
     const sessionId = await ensureSession(log, input.sessionId)
 
     // **推进闸**（`P0-2`）：有「结果未知」调用时默认不推进（不闭合、不写事件），交给人确认。
@@ -656,6 +654,8 @@ export class AgentRunner {
     }
     // annotator（串行补 sessionId/seq/ts + promise chain 防并行 tool-call 撞 seq）——subagent 与 todo 共用
     const annotator = makeAnnotator(log)
+    // 会话起止外部 hook（`P1-j`）：SessionStart 每会话一次（回执幂等），返回 run 收尾的 end()。
+    const 结束会话钩子 = await 启动会话钩子接线({ log, sessionId, cwd: input.env?.cwd ?? process.cwd(), decision: input.decision, ...(annotator !== undefined ? { annotate: annotator } : {}), seed: `run:${log.snapshot().at(-1)?.seq ?? 0}` })
     // subagent 工具装配（spec/a3-subagent.md）：主代理派子代理——依赖 llm/decision/主 log 只有 run 内齐全。
     // 工厂注入：runSubagent 复用 this.run 跑子会话（单层防递归靠 subagentTools 不含 subagent + 子 run 不 enableSubagent；
     // registry.child()/restrict() 预留批5 异步 subagent 再接线）；annotate 串行落 start/report。
@@ -1209,6 +1209,7 @@ export class AgentRunner {
       await 边界段(log, 边界signal)
     } finally {
       心跳?.stop()
+      await 结束会话钩子()
     }
 
     // 预算耗尽 → 把终止说明**写进返回文本**（对齐 claudecode runAgent.ts:772-780：调方要能看见

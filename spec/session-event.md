@@ -334,3 +334,15 @@ failed 会让「这批失败了 N 条」读起来像「N 条真跑失败了」�
 所以 `memory/extract` 增可选字段 `gate: { reason: 'no-evidence' | 'analysis-limit', detail: string }`：
 - 带它时 `admitted`/`rejected` 均为空、无调用账（`usage`/`model` 不写）；
 - 可选 ⇒ 旧日志零迁移，老读侧跳过即可（本就是 `ignorable: true` 的纯诊断事件）。
+
+## 演进：`hook/exec` 事件（2026-11-19，若存对比吸收 `P1-j`）
+
+外部命令 hook 的**幂等回执**（`spec/external-hooks.md` 演进）。外部 hook 的副作用在进程外、不可撤销，
+而同一调用可能被重检（改后批准）或重放/恢复触发两次。回执必须落在**跨进程仍成立**的真相里，
+所以成为会话事件：
+
+- `{ type:'hook/exec', hookId: 64hex, hookEvent: 'PreToolUse'|'PostToolUse'|'SessionStart'|'SessionEnd',
+  phase: 'intent'|'done', digest?: 64hex }`；
+- `intent` 在 spawn 前写、`done` 跑完写（digest = 裁定+失败指纹）——三态处置见 spec/external-hooks.md；
+- **`ignorable: true`**：纯审计/回执，不进 fold 投影；读侧（回执桥）从事件流扫它；
+- `hookEvent` 枚举**必须与 `EXTERNAL_HOOK_EVENTS` 同集**（契约层不 import 上层，判据里有一条两边相等断言）。

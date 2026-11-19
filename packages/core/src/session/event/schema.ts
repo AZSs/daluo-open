@@ -11,11 +11,11 @@ import { ContextReportSchema, PromptCacheBreakSchema } from './schema-telemetry.
 
 // 2026-10-23 拆出（见 schema-assistant.ts 头注释）：content 块 / usage / assistant 三块自包含。
 // `import` 与 `export … from` **两条都要**：后者不进本文件作用域，而下面还有 `usage: LlmUsageSchema` 等内部使用。
-import { CompactionPruneSchema, ContentPartSchema, LlmUsageSchema, MessageAssistantSchema, SideCallAccounting, ToolBatchSchema, ToolIntentSchema } from './schema-assistant.ts'
+import { CompactionPruneSchema, ContentPartSchema, HookExecSchema, LlmUsageSchema, MessageAssistantSchema, SideCallAccounting, ToolBatchSchema, ToolIntentSchema } from './schema-assistant.ts'
 
 export { PermissionOptionSchema, PermissionRuleSchema } from './permission-schema.ts'
 export { ContextReportSchema, PromptCacheBreakSchema } from './schema-telemetry.ts'
-export { CompactionPruneSchema, ContentPartSchema, LlmUsageSchema, MessageAssistantSchema, SideCallAccounting, ToolBatchSchema, ToolIntentSchema } from './schema-assistant.ts'
+export { CompactionPruneSchema, ContentPartSchema, HookExecSchema, LlmUsageSchema, MessageAssistantSchema, SideCallAccounting, ToolBatchSchema, ToolIntentSchema } from './schema-assistant.ts'
 
 
 /**
@@ -982,6 +982,7 @@ export const SessionEvent = z.discriminatedUnion('type', [
   PromptCacheBreakSchema,
   ContextReportSchema,
   MemoryExtractSchema,
+  HookExecSchema,
   CompactionReclaimSchema,
   SubagentStartSchema,
   SubagentReportSchema,
@@ -1036,6 +1037,7 @@ export type ToolResult = z.infer<typeof ToolResultSchema>
 export type CompactionSummary = z.infer<typeof CompactionSummarySchema>
 export type SubagentStart = z.infer<typeof SubagentStartSchema>
 export type SubagentReport = z.infer<typeof SubagentReportSchema>
+export type HookExecEvent = z.infer<typeof HookExecSchema>
 export type VerifyVerdictEvent = z.infer<typeof VerifyVerdictSchema>
 export type Todo = z.infer<typeof TodoSchema>
 export type TodoUpdate = z.infer<typeof TodoUpdateSchema>
