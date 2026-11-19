@@ -692,3 +692,31 @@ UI 同步（`packages/web/src/components/Composer.tsx`）：切「完全放开�
   等人；用例无人应答 ⇒ 60s 超时失败）；删掉 `guardianConfirm` 两行 ⇒ ②红
   （`waitForAsk 超时：ask/requested 没落盘`，10.5s）。还原后 3/3 绿。
 - `npm run check` 全绿（见本次 commit message）。
+
+## 演进：过宽的 `allow` 规则降 ask（`P1-i`，2026-11-19）
+
+**缺陷对象**：规则表的放行一侧是「命中一条 `allow` ⇒ 直接放行，一次都不问」。而规则语法里
+`prefix` 是 **token 前缀**、且**可以省略**：于是 `{action:'allow', tool:'bash'}`（无 prefix）
+等于「bash 永久免问」，`prefix:'npm'` 等于「整个 npm 免问」——用户写规则时想的往往是
+**「我批过的那条命令」**，写出来的却是**整个能力面**。此前设置文档只在注释里说「写设置的人得自己清楚」，
+没有判据兜底。若存把 `* / python / node / bash / npm run / sudo` 这批识别成过宽、自动放行前降级成 ask；
+本仓照判据做，但**不学它的分类器**（本仓不需要多一次 LLM 调用判这个）。
+
+**做法**（`permission-rules.ts` 的 `过宽放行原因` + `policy.ts` 的 `问()` 放行分支）：
+- **判过宽**（只判 `allow`；`deny` 越宽越安全，不判）：
+  ① shell / 交互式终端 / 写工具（`write_file`/`edit`/`multiedit`）**不写 `prefix`** ⇒ 整个工具免问；
+  ② shell 的 `prefix` **只有程序名一个 token** 且该程序在 `过宽放行程序`（解释器 / shell / 包管理器 /
+     提权包装 / 构建工具）⇒ 放的是这个程序的一切用法；
+  ③ `<包管理器> run/exec/dlx`（npm/pnpm/yarn/bun/cargo/uv/poetry…）⇒ 任意脚本；
+  ④ 解释器**带选项**（`bash -c`、`python -e` 类，首词是解释器且第二 token 以 `-` 开头）⇒ 任意代码执行。
+- **降级为 ask**（不是静默放行）：问题里原样写「你的放行规则 X **过宽**：<原因>——本笔仍要确认；
+  把它写窄（如 prefix 写「npm test」而不是「npm」/不写 prefix）才能免问」。用户先能看懂「为什么规则没生效」。
+- **不判过宽**：`npm test` / `node server.js` 这类点明了子命令的；只读工具不写 prefix（放行读没有放大风险）。
+
+**边界（如实记）**：名单取保守——**漏判**的代价是「一条误写被当安全边界」（危险方向），
+**误判**的代价只是多问一句，所以清单宁可宽（含 cargo/go/java 等）。规则语法本身不变；
+「写进设置」按钮产出的持久规则带整条命令前缀（`刀67b`），不受本条影响。
+
+**测试**：`permission-rules.test.ts` 的「过宽 allow 规则识别」四例（无 prefix/程序名单/绝对路径/
+解释器选项/写工具/deny 不判）；`policy.test.ts` 的「过宽 allow 规则降 ask」三例（无 prefix ⇒ ask 且
+文案含过宽与改窄指引；`prefix:'npm'` ⇒ ask；`prefix:'npm test'` ⇒ 真放行；deny 仍拒）。

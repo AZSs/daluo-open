@@ -557,6 +557,33 @@ describe('bash 只读白名单不许读跨根凭据（issue #30）', () => {
   })
 })
 
+describe('过宽 allow 规则降 ask（P1-i）', () => {
+  it('★ 写一条无 prefix 的 bash allow ⇒ 本应 ask 的用例仍是 ask，且问题里说清「过宽」与怎么改窄', () => {
+    const policy = createPolicy({
+      cwd, forbiddenCommands: [], profile: 'workspace',
+      rules: [{ action: 'allow', tool: 'bash' }],
+    })
+    const out = policy(call({ toolName: 'bash', input: { command: 'npm test' } }))
+    expect(out.kind, '无 prefix 的 allow 是「整个 bash 免问」——不许静默放大').toBe('ask')
+    expect(out.kind === 'ask' && out.question).toContain('过宽')
+    expect(out.kind === 'ask' && out.question).toContain('没写 prefix')
+    expect(out.kind === 'ask' && out.question, '要给出怎么改窄').toContain('npm test')
+  })
+
+  it('★ prefix 只写程序名（npm）也算过宽 ⇒ 仍 ask；写窄命令 ⇒ 真放行（阳性对照）', () => {
+    const 宽 = createPolicy({ cwd, forbiddenCommands: [], profile: 'workspace', rules: [{ action: 'allow', tool: 'bash', prefix: 'npm' }] })
+    expect(宽(call({ toolName: 'bash', input: { command: 'npm install -g evil' } })).kind).toBe('ask')
+
+    const 窄 = createPolicy({ cwd, forbiddenCommands: [], profile: 'workspace', rules: [{ action: 'allow', tool: 'bash', prefix: 'npm test' }] })
+    expect(窄(call({ toolName: 'bash', input: { command: 'npm test --watch' } })).kind, '窄规则照常放行').toBe('allow')
+  })
+
+  it('deny 规则不受宽度判据影响（收紧方向永远有效）', () => {
+    const policy = createPolicy({ cwd, forbiddenCommands: [], profile: 'workspace', rules: [{ action: 'deny', tool: 'bash' }] })
+    expect(policy(call({ toolName: 'bash', input: { command: 'npm test' } })).kind).toBe('deny')
+  })
+})
+
 describe('createPolicy 无沙箱裸跑的告知（bareRunCaveat，2026-09-13）', () => {
   afterEach(() => setSandboxProbe(undefined))
 

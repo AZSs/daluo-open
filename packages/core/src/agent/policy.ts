@@ -12,7 +12,7 @@ import { matchBashRules, tokenizeCommand, type BashRule } from './bash-rules.ts'
 import { inspectBashEscape, isWithinDir } from './bash-escape.ts'
 import { 扫描命令, 可自动放行段, type 命令段 } from './bash-command-scan.ts'
 import { 命中危险参数 } from './unsafe-flags.ts'
-import { 命中权限规则, 规则描述, type PermissionRule, type 规则事实 } from './permission-rules.ts'
+import { 命中权限规则, 规则描述, 过宽放行原因, type PermissionRule, type 规则事实 } from './permission-rules.ts'
 import { 命中危险命令 } from './danger-patterns.ts'
 import { permissionOptionsFor, type RiskLevel } from './permission-options.ts'
 import { EDIT, EXIT_PLAN_MODE, MULTIEDIT, WRITE_FILE } from './tools/names.ts'
@@ -415,7 +415,15 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
        * 放行用的是 `askInput`（= 批准后本来要执行的那份，bash 的沙箱/cwd 已在里面），
        * 与「用户点了允许一次」逐字等价。
        */
-      if (opts.可会话记忆 && 命中权限规则(规s, 事实, 'allow') !== undefined) {
+      const 放行规则 = opts.可会话记忆 ? 命中权限规则(规s, 事实, 'allow') : undefined
+      /**
+       * **过宽的 allow 规则降 ask**（`P1-i`，spec/permission-response.md 演进）。
+       * 一条 `{allow, bash}`（无 prefix）或 `prefix:'npm'` 放的是**整个能力面**，而写规则的人
+       * 往往想的是「我批过的那条命令」。这种规则**不静默放大**：降回 ask，并把「为什么/怎么改窄」
+       * 写进问题里（不给出去理由，用户只会以为规则没生效）。
+       */
+      const 过宽 = 放行规则 === undefined ? undefined : 过宽放行原因(放行规则, 事实)
+      if (放行规则 !== undefined && 过宽 === undefined) {
         return { kind: 'allow', input: askInput }
       }
       const 允许改写 = exec.meta?.shell === true
@@ -431,7 +439,10 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
           : opts.风险档
       return {
         kind: 'ask',
-        question,
+        question:
+          放行规则 !== undefined && 过宽 !== undefined
+            ? `${question}（你的放行规则 ${规则描述(放行规则)} **过宽**：${过宽}——本笔仍要确认；把它写窄（如 prefix 写「npm test」而不是「npm」/不写 prefix）才能免问）`
+            : question,
         input: askInput,
         options: permissionOptionsFor({
           可会话记忆: opts.可会话记忆,
