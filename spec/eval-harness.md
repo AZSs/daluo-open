@@ -677,3 +677,34 @@ spec 叙述里**——「跑过」与「拿得出、别人能复算」是两件�
 **测试**：`scripts/eval/archive.ts` 纯函数（`buildArchive` 的 score 派生与口径、`archiveFieldProblems`
 逐字段点名）＋ `check-benchmark` 真跑（合法 ⇒ 0 / 缺 model ⇒ 1 点名 / 空集与缺 README ⇒ 2）＋
 `run-evals --archive` 真接线（脚本模式 core 用例集 ⇒ model=scripted、trials/timeout 按参数、逐题字段齐全）。
+
+## 演进：README 数字必带口径锚点（`P1-q`，2026-11-19）
+
+**缺陷对象**：README 里 `约 51M` / `5 章` / `48 种` 这类**带单位的数字声明**没有任何复算入口——
+读者只能选择信或不信。研究结论里若存 README 的每个徽章都链到口径落点（数字 + 口径 + 可查链接），
+这正是本仓「断言先取源」纪律在首屏上的缺口：**仓库内部**要求结论紧挨 `文件:行`，README 却裸写数字。
+
+**做法**（`scripts/check-readme-anchors.ts` + `check:readme` 闸）：
+- 扫 README **正文**（跳过 fenced code、表格行、章节链接列表项），识别**带单位/规模**的数字声明
+  （`MB/M/%/行/个/条/项/例/次/章/种/道/token/秒`）；
+- 每条声明必须在**同一行**或**紧邻下一行**有锚点（下一行若本身也是数字声明则不算——否则 A 的数字会被
+  B 的锚点掩护，闸成摆设）。锚点五类：`npm run <脚本>`、`node <文件>`、裸文件路径、
+  `文件:行`、shell 命令（`ls/du/wc/git/cat/安装命令`）；
+- **锚点必须真存在**：脚本在 `package.json` 的 scripts 里、node 文件存在、`文件:行` 文件存在且行号不越界；
+  否则按「锚点失效」红（`--run` 额外对白名单脚本真跑：`check:benchmark` / `check:site`，防被执行任意脚本拖死）；
+- **例外表** `scripts/readme-number-exceptions.json`：不是仓内可复算的数字（版本号、示例值、表格参数）
+  逐条登记 `match` + `reason`（reason ≥8 字）——**静默豁免不允许**；坏表/缺 reason ⇒ 闸失效 exit 2；
+- 声明数下限 `MIN_声明数 = 3`（扫不到就说明不了什么，exit 2）。
+
+**README 侧的配套**：新增「## 数字与口径」一节（主要锚点 + 复算命令）；体积/章节数两处裸数字补复算方式；
+`check:readme` 进 `check` 链，注册表逐条红证明（`MIN_注册表` 17→18）。
+
+**边界（如实记）**：闸判的是「**有没有可核验的锚点**」与「锚点目标在不在」，判不了「这个锚点真能复现那个
+数字」——shell/安装类命令只做形态校验（`--run` 只跑白名单里的只读脚本，其余靠人工抽查）；数字随版本漂移时
+锚点仍绿但含义可能过时，所以声明里写清「复算方式 + 变化因素」（如体积随发布版本/平台变）。
+
+**测试**：`test/scripts/readme-anchors.test.ts` 6 例——声明/锚点识别（跳过代码块/表格/章节链接）、
+锚点分类、无锚点/脚本不存在/文件:行越界各自点名、例外表按 match 豁免、真仓全绿、夹具删锚点真跑 exit 1 +
+声明数不足 exit 2。**抽查证据**（本提交）：①`node scripts/check-readme-anchors.ts --run` ⇒ 真跑
+`npm run check:benchmark` 通过；②`ls docs/chapters/*.html | wc -l` ⇒ 5（与「5 章」一致）；
+③`packages/core/test/session/event/vocabulary-freeze.test.ts:111` 行含「48 type」（与「48 种」一致）。

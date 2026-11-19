@@ -337,6 +337,29 @@ ${注入违规 ? "  { description: `当前目录 ${process.cwd()}` },\n" : ''}]
     },
   },
   {
+    脚本: 'scripts/check-readme-anchors.ts',
+    npm脚本: 'check:readme',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(根, 注入违规) {
+      // 受检面 = README 里的「带单位数字声明」+ 锚点有效性（≥3 条声明，下方三条正好喂饱）。
+      // 合法：三条声明都带锚点（npm 脚本 / shell 命令 / 文件:行）；
+      // 注入违规：把第一条的锚点删掉 —— 正是「README 写了个数字、读者无从复算」的形状。
+      写文件(根, 'package.json', JSON.stringify({ scripts: { 'check:benchmark': 'node scripts/check-benchmark.ts' } }, null, 2) + '\n')
+      写文件(根, 'docs/x.md', '# x\n')
+      写文件(根, 'README.md', [
+        '# t',
+        '',
+        '章节 5 章（复算：`ls docs/chapters/*.html | wc -l`）',
+        '事件 48 种（口径：`docs/x.md:1`）',
+        // 放最后：锚点窗口只取「本行 + 下一行」，违规声明若夹在中间会被下一条的锚点掩护
+        `体积约 51M${注入违规 ? '' : '（复算：`npm run check:benchmark`）'}`,
+        '',
+      ].join('\n'))
+      return { cwd: 根, 参数: [] }
+    },
+  },
+  {
     脚本: 'scripts/check-benchmark.ts',
     npm脚本: 'check:benchmark',
     违规退出码: 1,
