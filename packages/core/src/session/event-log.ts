@@ -265,6 +265,19 @@ export class EventLog {
           `EventLog: sessionId 不一致（${first.sessionId} vs ${event.sessionId}）`,
         )
       }
+      /**
+       * `tool/intent` 的配对**前置**校验（issue #67）：与 `tool/result` 对称，孤儿 intent 在**落盘前**拒收。
+       * 为什么必须有：append 是「先落盘、后投影」，fold 若拒一条已落盘事件，那条就在磁盘上却进不了内存态；
+       * 下一次 `restore` 重放到同一处再失败 ⇒ **整份会话日志永久打不开**（这条校验把失败挡在落盘之前）。
+       */
+      if (event.type === 'tool/intent') {
+        const target = this.current.toolCalls.get(event.toolCallId)
+        if (target === undefined) {
+          throw new Error(
+            `EventLog: tool/intent 找不到对应 tool-call '${event.toolCallId}'（孤儿 intent 拒收——与 tool/result 同一条配对校验）`,
+          )
+        }
+      }
       if (event.type === 'tool/result') {
         const target = this.current.toolCalls.get(event.toolCallId)
         if (target === undefined) {

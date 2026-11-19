@@ -207,3 +207,20 @@ export function createAgentSession(opts: CreateAgentSessionOptions): AgentSessio
 ## 演进
 
 > 这一节已迁出（2026-11）：正文见 `embedding-sdk-history.md`（同名小节）。
+
+## 演进：会话级串行（issue #59，2026-11-19）
+
+**问题**：盘上会话的第二个并发写者会被跨进程写者锁拒掉（`WriterBusyError` → 409）；内存会话
+（`EventLog.createInMemory`）既不落盘、也没有锁，而 `AgentSession.run()` 直接 `new AgentRunner().run(...)`
+**没有队列**。同一 session 并发两次 `run()` ⇒ 两条链各自 `nextSeq()` 写同一份内存日志（重复 seq / 交错事件），
+盘上被保护的场景在内存载体上裸奔。
+
+**做法**：`createAgentSession` 内部一条**会话级串行队列**（promise 链，内存与盘上共用）：第二次 run 等
+第一次结束再开始（同进程内「等待」才是对的语义，而不是拒绝）；前一次失败不毒化队列（照常跑下一次）。
+
+**边界（如实记）**：串行只覆盖**同一个 `AgentSession` 对象**；不同进程/不同对象打开同一份内存标签由
+`EventLog.createInMemory` 的登记表指认同一实例，但那是另一条线（跨进程内存会话本来就不存在）。
+盘上会话的跨进程并发仍由写者锁拒（409），语义不变。
+
+**测试**：`agent-session.test.ts`（同一 memory session 并发两次 run ⇒ 严格串行：第二个 LLM 调用在第一个
+完整结束后才开始；订阅到的事件 seq 严格单调、无重复）。

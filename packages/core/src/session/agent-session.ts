@@ -117,11 +117,24 @@ export function createAgentSession(opts: CreateAgentSessionOptions): AgentSessio
     EventLog.adoptInMemoryLog(logFile, memoryLog)
   }
 
+  /**
+   * **会话级串行队列**（issue #59）：盘上会话并发会被跨进程写者锁拒掉（409），内存会话没有盘上那把锁 ——
+   * 同一 `AgentSession` 并发两次 `run()` 会各自 `nextSeq()` 写同一份内存日志（重复 seq / 交错事件）。
+   * 两种载体在这里共用一条队列：第二次 run 等第一次结束再开始（不是拒绝——同进程内等待才是对的语义）。
+   * 失败不毒化队列（同 annotator 的教训）：前一次抛错也照常跑下一次。
+   */
+  let 队列: Promise<void> = Promise.resolve()
+  const 串行 = <T>(fn: () => Promise<T>): Promise<T> => {
+    const 结果 = 队列.then(fn, fn)
+    队列 = 结果.then(() => undefined, () => undefined)
+    return 结果
+  }
   return {
     sessionId,
     logFile,
     cwd,
-    async run(prompt: string, runOpts: SessionRunOptions = {}): Promise<RunOutput> {
+    run(prompt: string, runOpts: SessionRunOptions = {}): Promise<RunOutput> {
+      return 串行(async () => {
       await bindMemoryLog()
       // `env` **逐键合并**（不是整块替换）：`run()` 只给 `date` 之类时，会话的 cwd 不许被吞掉。
       // 显式 `env.cwd` 仍优先——运行中换目录是既有能力（`working-directory/change` 在界内切基点），
@@ -139,6 +152,7 @@ export function createAgentSession(opts: CreateAgentSessionOptions): AgentSessio
         decision: opts.decision,
         ...(opts.tools !== undefined ? { tools: opts.tools } : {}),
         onEvent: fanout,
+      })
       })
     },
     subscribe(listener: (event: SessionEvent) => void): () => void {
