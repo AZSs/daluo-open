@@ -526,6 +526,8 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
                 ...(deps.opts.askTimeoutMs !== undefined ? { timeoutMs: deps.opts.askTimeoutMs } : {}),
                 // 与 `sessionGrants`（下面喂给 dispatch 的读门）**同一个实例**：批了就生效
                 grants: deps.grantsFor(logFile),
+                // issue #60：提问没有 per-request 信号 ⇒ 通道级 run signal 兜底（中断后提问一个 tick 内收尾）
+                signal: abort.signal,
               }))
               deps.runningLogs.set(chatLogFile!, sessionLog)
               deps.channels.set(chatLogFile!, deps.runningChannel.get()!)

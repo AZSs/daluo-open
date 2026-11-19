@@ -103,6 +103,12 @@ export function createAskChannel(
     grants?: SessionGrants
     /** 「总是允许（写进设置）」的落盘口（刀67b）：宿主注入；不注入 = 不持久化（见 `settle` 里的注释）。 */
     persistRule?: (rule: PermissionRule) => void | Promise<void>
+    /**
+     * **本次 run 的中止信号**（issue #60）：通道级兜底——权限请求自带 `request.signal` 时以它为准，
+     * 提问（`askQuestion`）没有 per-request 信号，靠这条与权限同源收尾。
+     * 不传 ⇒ 行为与改动前逐字相同（只靠应答 / 5 分钟超时）。
+     */
+    signal?: AbortSignal
   } = {},
 ): AskChannel {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_ASK_TIMEOUT_MS
@@ -266,7 +272,7 @@ export function createAskChannel(
 
   return {
     async askUser(question: string): Promise<boolean> {
-      const decision = await request('permission', { question })
+      const decision = await request('permission', { question }, {}, opts.signal)
       return decision.allow === true
     },
     async askPermission(request_: PermissionRequest): Promise<PermissionAnswer> {
@@ -277,12 +283,13 @@ export function createAskChannel(
         ...(request_.allowModify !== undefined ? { allowModify: request_.allowModify } : {}),
         ...(request_.riskLevel !== undefined ? { riskLevel: request_.riskLevel } : {}),
         ...(request_.origin !== undefined ? { origin: request_.origin } : {}),
-      }, request_.signal)
+      }, request_.signal ?? opts.signal)
       // 超时 / 中止 ⇒ request 返回 `{allow:false}` ⇒ 解析成 deny（fail-safe）；无效应答在 settle 里就抛了
       return resolvePermissionAnswer(request_.options, decision) ?? { kind: 'deny' }
     },
     async askQuestion(question: UserQuestion): Promise<UserAnswer> {
-      const decision = await request('question', question)
+      // 与 askPermission 同源（issue #60）：提问也吃 run 的中止信号 ⇒ 中断后一个 tick 内收尾。
+      const decision = await request('question', question, {}, opts.signal)
       return { answer: decision.answer ?? '', ...(decision.selected !== undefined ? { selected: decision.selected } : {}) }
     },
     answer: (id, decision) => settle(id, decision, 'user'),
