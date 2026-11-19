@@ -202,10 +202,14 @@ describe('③ 压缩摘要那次调用复用主请求的前缀（暖前缀）', 
         prompt: '读一下 a.txt', sessionId: 's1', logFile: join(dir, 's.jsonl'), llm, decision,
         env: { cwd: dir },
         // 阈值卡在「第 1 轮之后、第 2 轮之前」：第 1 轮不压缩（否则压缩会重写历史头，前缀本就该重置），
-        // 第 2 轮才压。阈值 = 窗口 − 预留 − buffer（`contextThresholdTokens`），窗口取 33_500 ⇒ 阈值 500 tokens；
-        // 工具结果给 4000 字符（≈1000 tokens）把两轮的历史量拉开 20 倍余量。
-        compact: { contextWindowTokens: 33_500, keepMessages: 40, enableLlmSummary: true },
-        tools: [{ name: 'read_file', description: 'r', parameters: { type: 'object' }, readOnly: true, async run() { return { kind: 'success' as const, output: 'x'.repeat(4000) } } }],
+        // 第 2 轮才压。**`P1-d` 起阈值比的是整请求估算**（历史 + 静态 system + 工具定义，实测第 1 轮
+        // ≈1_808 token：历史 32 + 静态开销 1_776；第 2 轮的 20_000 字符工具结果把它推到 ≈4_700 token，
+        // 其中估算比值还受 provider 实测 usage 自校准影响）⇒ 阈值取 2_500 落在两者之间。
+        // **窗口本身不能取 2_500**：摘要那次调用要复用主请求（含工具 schema）当暖前缀，窗口太小会让
+        // 「剩余上下文不足以生成语义摘要」直接降级成规则摘要（实测阈值=窗口=2_400 时剩余 −1572）。
+        // 所以窗口给 20k、用预留把**阈值**压回 2_500：threshold = 20_000 − 17_500 − 0 = 2_500。
+        compact: { contextWindowTokens: 20_000, reserveOutputTokens: 17_500, bufferTokens: 0, keepMessages: 40, enableLlmSummary: true },
+        tools: [{ name: 'read_file', description: 'r', parameters: { type: 'object' }, readOnly: true, async run() { return { kind: 'success' as const, output: 'x'.repeat(20_000) } } }],
       })
     } finally {
       await decision.fiber.dispose()

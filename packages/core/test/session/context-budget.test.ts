@@ -48,10 +48,20 @@ describe('measureContextTokens（来源分级：实测锚点 > 估算）', () =>
   /** 简单 est：4 字符/token。 */
   const est = (chars: number): number => Math.ceil(chars / 4)
 
-  it('无锚点 → 纯估算（与既有口径一致：只判历史，system 不计）', () => {
+  it('无锚点 → 纯估算；`tokens` 是历史、`promptTokens` 是整请求（P1-d）', () => {
     const messages = [sys, user('x'.repeat(400))]
-    const acc = measureContextTokens({ messages, overheadChars: 0, estimateChars: est })
-    expect(acc).toEqual({ tokens: 100, source: 'estimate' })
+    const acc = measureContextTokens({ messages, overheadChars: 40, estimateChars: est })
+    // 历史 400 字符 = 100 token；静态开销 40 字符 = 10 token ⇒ 整请求 110
+    expect(acc).toEqual({ tokens: 100, overheadTokens: 10, promptTokens: 110, source: 'estimate' })
+  })
+
+  it('★ 阈值口径（P1-d）：静态 system + 工具定义算进 `promptTokens`（历史那半仍是 `tokens`）', () => {
+    const messages = [sys, user('x'.repeat(400))]
+    const 无开销 = measureContextTokens({ messages, overheadChars: 0, estimateChars: est })
+    const 大工具面 = measureContextTokens({ messages, overheadChars: 120_000, estimateChars: est })
+    expect(大工具面.tokens, '历史口径不随静态开销变').toBe(无开销.tokens)
+    expect(大工具面.promptTokens).toBe(无开销.promptTokens + 30_000)
+    expect(大工具面.overheadTokens).toBe(30_000)
   })
 
   it('★ 有锚点 → 实测锚点 + 只估**锚点之后**的增量（锚点那条 assistant 自己也算增量）', () => {
@@ -66,12 +76,14 @@ describe('measureContextTokens（来源分级：实测锚点 > 估算）', () =>
     expect(acc.tokens).toBe(50_000 - 10 + 50)
     expect(acc.source).toBe('provider-anchored')
     expect(acc.anchor).toEqual({ promptTokens: 50_000, overheadTokens: 10, deltaTokens: 50 })
+    // 锚点分支同样给出整请求口径：历史 + 静态开销（= 实测锚点 + 锚点后增量）
+    expect(acc.promptTokens).toBe(50_000 + 50)
   })
 
   it('锚点比开销还小（不可能的数）→ 不信它，回落估算（宁可晚压，不可因为坏账不压）', () => {
     const messages = [sys, user('x'.repeat(400))]
     const acc = measureContextTokens({ messages, lastPromptTokens: 5, overheadChars: 40, estimateChars: est })
-    expect(acc).toEqual({ tokens: 100, source: 'estimate' })
+    expect(acc).toEqual({ tokens: 100, overheadTokens: 10, promptTokens: 110, source: 'estimate' })
   })
 
   it('历史里没有 assistant（锚点找不到归属）→ 回落估算', () => {

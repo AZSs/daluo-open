@@ -348,11 +348,21 @@ export function contextThresholdTokens(budget: ContextBudget): number {
 /**
  * 上下文账的**来源分级**结果（G1-26 / G§3#19-20，对齐 opencode `session/overflow.ts:9-33`）。
  *
- * `tokens` 与既有阈值**同口径**（只判会话历史，不含静态 system 与工具定义）；`source` 说明这个数
- * 是哪来的——「为什么这轮压了 / 没压」要能回答，而不是只给一个黑箱数字。
+ * **两把尺子**（`P1-d`）：
+ * - `tokens` = **历史**口径（不含静态 system 与工具定义）——`context/report.historyTokens` 用它（issue #43）；
+ * - `promptTokens` = **整请求**估算（历史 + 静态开销）= **压缩阈值比的那个数**。窗口是模型的窗口，
+ *   静态 system 与工具定义同样吃窗口；此前阈值只比历史 ⇒ 工具面 30k + 历史 70k 时「历史没超阈值」
+ *   但整请求已接近窗口，压缩只能等到 provider 400 才被 overflow 恢复兜底（`P1-d` 修的就是这一条）。
+ *
+ * `source` 说明这个数是哪来的——「为什么这轮压了 / 没压」要能回答，而不是只给一个黑箱数字。
  */
 export interface ContextAccount {
+  /** 历史口径（不含静态开销）。 */
   tokens: number
+  /** 静态 system + 工具定义的估算 token（由 `overheadChars` 换算，与 `tokens` 同一估算器）。 */
+  overheadTokens: number
+  /** 阈值口径：`tokens + overheadTokens`（整请求估算）。 */
+  promptTokens: number
   /** `provider-anchored` = 上半截是 provider 实测、只有锚点之后的增量是估算；`estimate` = 全靠估算。 */
   source: 'provider-anchored' | 'estimate'
   /** 锚点明细（`source === 'provider-anchored'` 时给出；口径自审用）。 */
@@ -404,9 +414,9 @@ export function contextAnchorTokens(events: readonly SessionEvent[]): number | u
  * 故「上一请求的 promptTokens」精确量的是当前投影的一个前缀。**破坏这个前提的事只有一件：压缩**——
  * 压缩会改写历史头，锚点随之作废（调用方负责只在「锚点晚于最后一次压缩」时传它，见 `request-step.ts`）。
  *
- * **为什么要扣 `overheadChars`**：`promptTokens` 含**静态 system 与工具定义**，而阈值只判历史
- * （既有口径，见 `request-step.ts` 的 `slice(1)`）——扣减量用同一套字符估算，且这两个都是会话内
- * 基本不动的常数，扣得准。
+ * **为什么要扣 `overheadChars`**：provider 的 `promptTokens` 含**静态 system 与工具定义**，而这里量的是
+ * **历史**口径（见 `request-step.ts` 的 `slice(1)`）——扣减量用同一套字符估算，且这两个都是会话内
+ * 基本不动的常数，扣得准。扣出来的**开销估算**会加回 `promptTokens` 字段（`P1-d` 起压缩阈值比的正是它）。
  *
  * **坏锚点宁可不用**：算出来是负数（锚点比开销还小，不可能是真的）或找不到归属的 assistant，
  * 一律回落纯估算——**宁可晚压一次，也不能因为一个坏账永不压**（那会直接撞窗口 400）。
@@ -421,17 +431,25 @@ export function measureContextTokens(input: {
   estimateChars: (chars: number) => number
 }): ContextAccount {
   const historyChars = input.messages.slice(1).reduce((sum, m) => sum + chatMessageChars(m), 0)
-  const estimate: ContextAccount = { tokens: input.estimateChars(historyChars), source: 'estimate' }
+  const overheadTokens = input.estimateChars(input.overheadChars)
+  /** 两条来源的产物同形：`promptTokens` 恒等于「历史 + 静态开销」（阈值比的就是它）。 */
+  const 估 = (tokens: number, source: ContextAccount['source'], anchor?: ContextAccount['anchor']): ContextAccount => ({
+    tokens,
+    overheadTokens,
+    promptTokens: tokens + overheadTokens,
+    source,
+    ...(anchor !== undefined ? { anchor } : {}),
+  })
+  const estimate = 估(input.estimateChars(historyChars), 'estimate')
   if (input.lastPromptTokens === undefined) return estimate
   const anchorIndex = lastAssistantIndex(input.messages)
   if (anchorIndex === undefined) return estimate
   // 锚点那条 assistant **自己也算增量**：它没被那次请求的 promptTokens 覆盖（那是它的输入）。
   const deltaChars = input.messages.slice(anchorIndex).reduce((sum, m) => sum + chatMessageChars(m), 0)
-  const overheadTokens = input.estimateChars(input.overheadChars)
   const deltaTokens = input.estimateChars(deltaChars)
   const tokens = input.lastPromptTokens - overheadTokens + deltaTokens
   if (tokens < 0) return estimate
-  return { tokens, source: 'provider-anchored', anchor: { promptTokens: input.lastPromptTokens, overheadTokens, deltaTokens } }
+  return 估(tokens, 'provider-anchored', { promptTokens: input.lastPromptTokens, overheadTokens, deltaTokens })
 }
 
 /**

@@ -241,3 +241,27 @@ src/ruocun/agent/context_runtime.py` 的 `_summarize`），规则截断只作降
 
 两个标记的文案随之更新（`summary-mark.ts` 的 `foldedNote`、`agent/to-llm.ts` 的 `clipToolResultText`）。
 细节与安全边界见 `spec/session-search.md` 的演进节；本 spec 只登记「压缩/裁剪的承诺现在是可兑现的」。
+
+## 演进：压缩阈值纳入静态 system + 工具面开销（`P1-d`，2026-11-19）
+
+**缺陷对象**：`contextThresholdTokens` 的判据此前只比「历史」（`measureContextTokens` 的 `tokens`，
+不含静态 system 与工具定义）。但**窗口是模型的窗口**——静态 system（几 k）与工具定义（可达 30k）
+同样吃它。于是工具面 30k + 历史 70k 时：历史没超阈值（95k = 窗口 128k − 预留 20k − buffer 13k），
+整请求却已 100k+ ⇒ 压缩不触发，只能等 provider 返回 context-length 400 再走 overflow 自愈——
+而那次失败请求已经白付，且恢复路径的保留窗口更粗。
+
+**做法**：
+- `ContextAccount` 增两个字段：`overheadTokens`（静态 system + 工具定义的估算，与历史同一估算器）
+  与 `promptTokens`（= `tokens + overheadTokens`，**整请求估算**）。
+- `request-step` 的**压缩触发**与**临界预警**都改比 `promptTokens`（`tokens` 仍是历史口径，
+  `context/report.historyTokens` 照旧——issue #43 的两把尺子不受影响）。
+- 估算来源分工不变：provider 锚点仍用来估「锚点之后的历史增量」，只是最后把开销估算加回去再比阈值。
+
+**代价（明说）**：工具面大的会话会更早、更频繁地触发压缩（阈值里被静态开销吃掉一段）；reclaim 闸
+（回收必须大于重建成本）与跨轮冷却继续兜底——早压不等于乱压。极端小窗口（阈值 < 静态开销）会每轮
+都尝试压缩，这是配置问题：阈值应按「模型窗口 − 预留 − buffer」设置，静态开销本来就在窗口内。
+
+**测试**：`context-budget.test.ts`（`promptTokens = tokens + overheadTokens`；开销变大只推高
+`promptTokens`，`tokens` 不动）；`agent/compact-overhead.test.ts` 三例（大 coreSystem 把历史推过阈值 ⇒
+真压缩；同一历史 + 小开销 ⇒ 不压缩；**大工具 schema** 同样推过阈值 ⇒ 压缩）；`prefix-cache.test.ts`
+的阈值算式按新口径重定（窗口保持足够大以承载摘要那次暖前缀调用）。
