@@ -958,7 +958,7 @@ export function foldSession(events: readonly SessionEvent[]): FoldedSession {
   <p>
     <strong>为什么不是另一种写法</strong>：压缩最自然的替代是「就地改写内存里的 messages」或「物理截断日志文件」。
     前者让压缩态成为日志之外的第二个真相（进程死即丢、与重放结果分叉）；后者直接违背 append-only（
-    <code>spec/compaction.md</code> 的领域语言把「物理截断日志文件」列为 _Avoid_）。
+    <a href="../../spec/compaction.md"><code>spec/compaction.md</code></a> 的领域语言把「物理截断日志文件」列为 _Avoid_）。
     daluo 付的代价也如实记着：<strong>fold 不因此加速</strong>，每次重放仍要走过全部旧行。
   </p>
 
@@ -1084,7 +1084,7 @@ export function foldSession(events: readonly SessionEvent[]): FoldedSession {
         <dt>证据</dt>
         <dd><code>session/event-log.ts:96-101</code>、<code>session/fold.ts:171-178</code>、<code>packages/core/test/session/event-log.test.ts:118</code></dd>
         <dt>spec</dt>
-        <dd><code>spec/event-log.md</code>（等价为何恒成立）、<code>spec/fold.md:64</code></dd>
+        <dd><a href="../../spec/event-log.md"><code>spec/event-log.md</code></a>（等价为何恒成立）、<code>spec/fold.md:64</code></dd>
       </dl>
     </li>
 
@@ -1190,7 +1190,7 @@ export function foldSession(events: readonly SessionEvent[]): FoldedSession {
         <dt>证据</dt>
         <dd><code>session/compaction.ts:69-77</code>、<code>session/fold.ts:182-192</code>、<code>agent/request-step.ts:136-141</code></dd>
         <dt>spec</dt>
-        <dd><code>spec/compaction.md</code>（领域语言 _Avoid_、活锁改判节）</dd>
+        <dd><a href="../../spec/compaction.md"><code>spec/compaction.md</code></a>（领域语言 _Avoid_、活锁改判节）</dd>
       </dl>
     </li>
 

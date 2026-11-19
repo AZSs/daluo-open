@@ -290,7 +290,7 @@ export interface Step {
 
   <ul class="extend">
     <li>源码：<code>packages/core/src/session/scheduler/scheduler.ts</code>（186 行全文）；单测 <code>packages/core/test/session/scheduler/scheduler.test.ts</code>（9 例）。</li>
-    <li>spec：<code>spec/scheduler.md</code> 的 Solution 与 Testing Decisions 两节（游标回归、_Avoid_ 清单、seam 界定）。</li>
+    <li>spec：<a href="../../spec/scheduler.md"><code>spec/scheduler.md</code></a> 的 Solution 与 Testing Decisions 两节（游标回归、_Avoid_ 清单、seam 界定）。</li>
   </ul>
 
   <h2 id="guards">§2 护栏 step 的分工（8 个文件、9 个 step）</h2>
@@ -913,7 +913,7 @@ const MAX_STEPS = 5000</code></pre>
       <strong>可测性层面</strong>：<code>scheduler.test.ts</code> 用一个 9 行的 <code>recordingStep</code> 辅助函数（<code>scheduler.test.ts:23-31</code>）
       就能覆盖推进、注册校验、游标回归、背板四条机制，全程不需要真 EventLog
       （<code>const log = {} as EventLog</code>，<code>scheduler.test.ts:36</code>）——
-      这正是 <code>spec/scheduler.md</code> Testing Decisions 里「只测 <code>Scheduler.run</code> 的推进 + step 的 run 返回」的 seam 界定。
+      这正是 <a href="../../spec/scheduler.md"><code>spec/scheduler.md</code></a> Testing Decisions 里「只测 <code>Scheduler.run</code> 的推进 + step 的 run 返回」的 seam 界定。
     </li>
     <li>
       <strong>组合层面</strong>：step 之间<strong>只通过 <code>ctx</code> 与事件日志</strong>共享状态。
@@ -1167,7 +1167,7 @@ const MAX_STEPS = 5000</code></pre>
         <dt>证据</dt>
         <dd><code>session/scheduler/scheduler.ts:172-183</code>、<code>packages/core/test/session/scheduler/scheduler.test.ts:71</code></dd>
         <dt>spec</dt>
-        <dd><code>spec/scheduler.md</code>（Problem Statement / Solution / 领域语言的 _Avoid_）· <code>CLAUDE.md:24</code>、<code>:54</code></dd>
+        <dd><a href="../../spec/scheduler.md"><code>spec/scheduler.md</code></a>（Problem Statement / Solution / 领域语言的 _Avoid_）· <code>CLAUDE.md:24</code>、<code>:54</code></dd>
       </dl>
     </li>
     <li class="decision">

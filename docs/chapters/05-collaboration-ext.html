@@ -571,7 +571,7 @@
     <strong>诚实性边界</strong>（源码与此处都明说，不假装有而实际没有）：回执由执行者<strong>自报</strong>。
     系统能保证的是「结构完整 + 声明被证据覆盖」，<strong>不能</strong>保证证据没被伪造——
     要更强保证得让服务自己跑命令，那涉及沙箱与权限，任务板服务不该偷偷执行 shell
-    （<code>spec/council.md</code> 决策 13 的「诚实性边界」段）。
+    （<a href="../../spec/council.md"><code>spec/council.md</code></a> 决策 13 的「诚实性边界」段）。
   </p>
 
   <p>
@@ -631,7 +631,7 @@
   <p>
     <strong>为什么不是另一种写法</strong>：只在 <code>TeamService</code> 里校验是「单一写入方」的假设——
     而 service 不是唯一写入方：另一进程、另一入口、类型断言、并发写坏都能绕过。
-    实测证据在 <code>spec/agent-team.md</code> 决策 13 的回执段：该校验上线后拿真实组队审查日志跑，
+    实测证据在 <a href="../../spec/agent-team.md"><code>spec/agent-team.md</code></a> 决策 13 的回执段：该校验上线后拿真实组队审查日志跑，
     <strong>直接抓出 2 条违规</strong>（三个成员并发建任务撞同一 <code>task-1</code>），证明它不是空转。
   </p>
 
@@ -675,7 +675,7 @@
 
   <p>
     <strong>为什么不是另一种写法</strong>：worktree 隔离是最「干净」的答案，claudecode 与 dsh 都列为不做或限制
-    （<code>spec/agent-team.md</code> 决策 2：claudecode 的 <code>worktreePath</code> 是<strong>死字段</strong>，全仓无人赋值）。
+    （<a href="../../spec/agent-team.md"><code>spec/agent-team.md</code></a> 决策 2：claudecode 的 <code>worktreePath</code> 是<strong>死字段</strong>，全仓无人赋值）。
     另一条自然做法是「重叠即拒绝建任务」——代价是为了排期冲突挡住本来可并行的活，而真正的冲突只在开工后才发生。
   </p>
 
@@ -808,7 +808,7 @@ export type SeatVerdict = 'accepted' | 'rejected' | 'deferred'</code></pre>
     <span class="label">不变量</span>
     <p>
       <strong><code>vetoes</code> 非空 ⟹ 没有任何任务被创建</strong>（不是「建了再删」）。
-      可证伪：<code>spec/council.md</code> 的 Testing 判据写着「有未化解否决 → error 且<strong>一条任务都不建</strong>」，
+      可证伪：<a href="../../spec/council.md"><code>spec/council.md</code></a> 的 Testing 判据写着「有未化解否决 → error 且<strong>一条任务都不建</strong>」，
       对应 <code>packages/core/src/agent/council/tools.ts:364-371</code> 的提前 return——它在循环建任务之前。
       语义是「可被辩论化解的否决」，<strong>但不是主控拍板能绕过的</strong>（<code>spec/council.md:118</code>）。
     </p>
@@ -816,7 +816,7 @@ export type SeatVerdict = 'accepted' | 'rejected' | 'deferred'</code></pre>
 
   <p>
     <strong>为什么不是另一种写法</strong>：让 Lead 在否决后自己拍板继续，就把「约束席位」降级成建议箱——
-    它存在的前提正是「意见只是意见、Lead 可以选择性无视」是问题（<code>spec/council.md</code> 的 Problem Statement 四条）。
+    它存在的前提正是「意见只是意见、Lead 可以选择性无视」是问题（<a href="../../spec/council.md"><code>spec/council.md</code></a> 的 Problem Statement 四条）。
     另一条替代是自动重试或自动编译，本仓库明确否掉：编译是<strong>独立动作</strong>，
     因为 <code>convene_council</code> 是<strong>评审</strong>工具，不该偷偷改任务板；且一次议会可能给出多条 accepted，
     Lead 常只想先做其中几条。
@@ -864,7 +864,7 @@ export type SeatVerdict = 'accepted' | 'rejected' | 'deferred'</code></pre>
       <strong>席位超时后它<strong>不再</strong>处于运行态</strong>（被 <code>interruptMember</code> 叫停），
       而其余席位的产出<strong>不丢</strong>（各自 <code>try/catch</code> 隔离失败，只按有效人次计法定人数）。
       可证伪：超时席位记 <code>SeatFailure{kind:'timeout'}</code> 且 <code>verdict.failures</code> 含它、
-      <code>seats</code> 里其余席位产出照旧——判据见 <code>spec/council.md</code> Testing 段「超时护栏」四条。
+      <code>seats</code> 里其余席位产出照旧——判据见 <a href="../../spec/council.md"><code>spec/council.md</code></a> Testing 段「超时护栏」四条。
       席位等待上限缺省 300 000ms、上限 3 600 000ms（<code>packages/core/src/agent/council/tools.ts:109-110</code>）。
     </p>
   </div>
@@ -873,7 +873,7 @@ export type SeatVerdict = 'accepted' | 'rejected' | 'deferred'</code></pre>
     <strong>失败模式</strong>：只放开等待而不叫停，LLM 照样在烧钱（席位跑的是<strong>完整会话</strong>——
     实测单个成员连续工作 24 分钟、213 次工具调用，<code>TODO.md:690</code>）；
     而把解析失败的席位当「弃权」悄悄扣掉，则「没意见」与「没解析出来」不可区分——
-    这正是 <code>checkQuorum</code> 注释里点名要防的（<code>spec/council.md</code> 决策 8）。
+    这正是 <code>checkQuorum</code> 注释里点名要防的（<a href="../../spec/council.md"><code>spec/council.md</code></a> 决策 8）。
   </p>
 
   <p>
@@ -1141,7 +1141,7 @@ export function exposedTools(tools: readonly Tool[], readOnlyOnly = true): Tool[
     跑 <code>rm -rf /</code>——而缺省收窄意味着它拿不到这个工具（同上用例构造的正是这条请求）。
     另一条同样致命的失败在采样层：<code>web_fetch</code> 原被标 <code>readOnly: true</code>，而契约写明
     「只读 = 无外部世界副作用（<strong>不写网络</strong>）」——后果是 read-only profile 下自动放行任意 URL 请求，
-    且默认只读暴露面会把它透给外部 agent（<code>spec/mcp-server.md</code> 末节记了这次修正，改为 <code>false</code>）。
+    且默认只读暴露面会把它透给外部 agent（<a href="../../spec/mcp-server.md"><code>spec/mcp-server.md</code></a> 末节记了这次修正，改为 <code>false</code>）。
   </p>
 
   <p>
@@ -1150,7 +1150,7 @@ export function exposedTools(tools: readonly Tool[], readOnlyOnly = true): Tool[
     （审计已证实发生过：CLI <code>assembleTools</code> 与 <code>server.ts</code> 各写一份）；
     ②「<code>tools/call</code> 直接 <code>tool.run()</code>」——会绕过 policy、文件门、结果预算，
     而 spec 的取舍是「暴露出去的调用<strong>绕不过策略</strong>」，故必须走同一条 dispatch
-    （<code>spec/mcp-server.md</code> 决策 2）。
+    （<a href="../../spec/mcp-server.md"><code>spec/mcp-server.md</code></a> 决策 2）。
   </p>
 
   <h3>6.3 stdio 主循环：请求排队，通知不排队</h3>
@@ -1192,7 +1192,7 @@ export function exposedTools(tools: readonly Tool[], readOnlyOnly = true): Tool[
     <strong>为什么不是另一种写法</strong>：串行处理一切最简单、也最容易写出「取消收不到」的 bug——
     而 <code>run_agent</code> 这类工具可能跑几分钟，用户按了停止却还在烧 token、改文件。
     另一条硬约束是 <strong>stdout 只写 JSON</strong>（噪音一律 stderr）：这是 claudecode <code>structuredIO</code>
-    的教训（<code>spec/mcp-server.md</code> 决策 6）。
+    的教训（<a href="../../spec/mcp-server.md"><code>spec/mcp-server.md</code></a> 决策 6）。
   </p>
 
   <h3>6.4 LSP：单 manager、两消费者</h3>
@@ -1257,7 +1257,7 @@ export function exposedTools(tools: readonly Tool[], readOnlyOnly = true): Tool[
   <p>
     诊断文本并入该次 <code>tool/result.output</code>（不是动态附件注入）——于是它自动随
     <code>fold → to-llm</code> 以 tool role 透传下轮 request，「agent 为何二次 edit」的依据可重放，
-    且<strong>不新增 SessionEvent</strong>（契约零改动，<code>spec/c3-lsp.md</code> 演进节）。
+    且<strong>不新增 SessionEvent</strong>（契约零改动，<a href="../../spec/c3-lsp.md"><code>spec/c3-lsp.md</code></a> 演进节）。
   </p>
 
   <p>
@@ -1401,7 +1401,7 @@ export function exposedTools(tools: readonly Tool[], readOnlyOnly = true): Tool[
         <code>team/message/delivered</code>（目标<strong>真消费</strong>才写），<code>pending = queued − delivered</code>。
         daluo 没有 mid-turn steer，故发表面<strong>恒为 <code>queued</code></strong>——宁可少报，不可谎报。
       </p>
-      <span class="anchor">锚点：<code>packages/core/src/agent/team/service.ts:1026-1044</code>、<code>packages/core/src/session/fold.ts:285-299</code>、<code>spec/agent-team.md</code> 决策 27</span>
+      <span class="anchor">锚点：<code>packages/core/src/agent/team/service.ts:1026-1044</code>、<code>packages/core/src/session/fold.ts:285-299</code>、<a href="../../spec/agent-team.md"><code>spec/agent-team.md</code></a> 决策 27</span>
     </li>
 
     <li>
@@ -1464,7 +1464,7 @@ export function exposedTools(tools: readonly Tool[], readOnlyOnly = true): Tool[
         <dt>证据</dt>
         <dd><code>agent/team/service.ts:585-589</code>、<code>session/fold.ts:218-263</code>、<code>packages/core/test/session/team-schema.test.ts:45</code></dd>
         <dt>spec</dt>
-        <dd><code>spec/agent-team.md</code> 决策 20</dd>
+        <dd><a href="../../spec/agent-team.md"><code>spec/agent-team.md</code></a> 决策 20</dd>
       </dl>
     </li>
 
@@ -1479,7 +1479,7 @@ export function exposedTools(tools: readonly Tool[], readOnlyOnly = true): Tool[
         <dt>证据</dt>
         <dd><code>agent/team/service.ts:45-51</code>、<code>:615-624</code>、<code>packages/core/test/agent/team-service.test.ts:1107</code></dd>
         <dt>spec</dt>
-        <dd><code>spec/agent-team.md</code> 决策 0 与配额表</dd>
+        <dd><a href="../../spec/agent-team.md"><code>spec/agent-team.md</code></a> 决策 0 与配额表</dd>
       </dl>
     </li>
 
@@ -1494,7 +1494,7 @@ export function exposedTools(tools: readonly Tool[], readOnlyOnly = true): Tool[
         <dt>证据</dt>
         <dd><code>agent/team/peer.ts:22</code>、<code>:123-124</code>、<code>agent/team/tools.ts:717-718</code>、<code>packages/core/test/agent/team-e2e.test.ts:197</code></dd>
         <dt>spec</dt>
-        <dd><code>spec/agent-team.md</code> 决策 7</dd>
+        <dd><a href="../../spec/agent-team.md"><code>spec/agent-team.md</code></a> 决策 7</dd>
       </dl>
     </li>
 
@@ -1509,7 +1509,7 @@ export function exposedTools(tools: readonly Tool[], readOnlyOnly = true): Tool[
         <dt>证据</dt>
         <dd><code>agent/team/service.ts:428-441</code>、<code>:596-600</code>、<code>packages/core/test/agent/team-service.test.ts:214</code></dd>
         <dt>spec</dt>
-        <dd><code>spec/agent-team.md</code> 决策 12 与 Testing「任务 CAS」</dd>
+        <dd><a href="../../spec/agent-team.md"><code>spec/agent-team.md</code></a> 决策 12 与 Testing「任务 CAS」</dd>
       </dl>
     </li>
 
@@ -1524,7 +1524,7 @@ export function exposedTools(tools: readonly Tool[], readOnlyOnly = true): Tool[
         <dt>证据</dt>
         <dd><code>session/fold.ts:102-106</code>、<code>:315-334</code>、<code>packages/core/test/session/team-schema.test.ts:212-245</code></dd>
         <dt>spec</dt>
-        <dd><code>spec/agent-team.md</code> 决策 13</dd>
+        <dd><a href="../../spec/agent-team.md"><code>spec/agent-team.md</code></a> 决策 13</dd>
       </dl>
     </li>
 
@@ -1539,7 +1539,7 @@ export function exposedTools(tools: readonly Tool[], readOnlyOnly = true): Tool[
         <dt>证据</dt>
         <dd><code>agent/team/service.ts:1500-1518</code>、<code>packages/core/test/agent/team-service.test.ts:1765</code>、<code>:1812</code>、<code>:1823</code></dd>
         <dt>spec</dt>
-        <dd><code>spec/council.md</code> 决策 13（含「诚实性边界」）</dd>
+        <dd><a href="../../spec/council.md"><code>spec/council.md</code></a> 决策 13（含「诚实性边界」）</dd>
       </dl>
     </li>
 
@@ -1555,7 +1555,7 @@ export function exposedTools(tools: readonly Tool[], readOnlyOnly = true): Tool[
         <dt>证据</dt>
         <dd><code>agent/council/plan.ts:69-70</code>、<code>:224-226</code>、<code>agent/council/tools.ts:364-371</code>、<code>packages/core/test/agent/council-plan.test.ts:195</code></dd>
         <dt>spec</dt>
-        <dd><code>spec/council.md</code> 决策 6、7、12</dd>
+        <dd><a href="../../spec/council.md"><code>spec/council.md</code></a> 决策 6、7、12</dd>
       </dl>
     </li>
 
@@ -1570,7 +1570,7 @@ export function exposedTools(tools: readonly Tool[], readOnlyOnly = true): Tool[
         <dt>证据</dt>
         <dd><code>agent/council/plan.ts:255-257</code>、<code>packages/core/test/agent/council-debate.test.ts:36</code>、<code>:40</code></dd>
         <dt>spec</dt>
-        <dd><code>spec/council.md</code> 决策 5</dd>
+        <dd><a href="../../spec/council.md"><code>spec/council.md</code></a> 决策 5</dd>
       </dl>
     </li>
 
@@ -1585,7 +1585,7 @@ export function exposedTools(tools: readonly Tool[], readOnlyOnly = true): Tool[
         <dt>证据</dt>
         <dd><code>agent/council/tools.ts:109-110</code>、<code>:182-188</code>、<code>:606-617</code>、<code>agent/council/plan.ts:234-237</code></dd>
         <dt>spec</dt>
-        <dd><code>spec/council.md</code> 决策 8、11</dd>
+        <dd><a href="../../spec/council.md"><code>spec/council.md</code></a> 决策 8、11</dd>
       </dl>
     </li>
 
@@ -1600,7 +1600,7 @@ export function exposedTools(tools: readonly Tool[], readOnlyOnly = true): Tool[
         <dt>证据</dt>
         <dd><code>agent/workflow/orchestrator.ts:8-13</code>、<code>:88-95</code>、<code>:134-137</code>、<code>packages/core/test/agent/workflow-orchestrator.test.ts:64</code></dd>
         <dt>spec</dt>
-        <dd><code>spec/workflow.md</code> 关键决策 1、2</dd>
+        <dd><a href="../../spec/workflow.md"><code>spec/workflow.md</code></a> 关键决策 1、2</dd>
       </dl>
     </li>
 
@@ -1615,7 +1615,7 @@ export function exposedTools(tools: readonly Tool[], readOnlyOnly = true): Tool[
         <dt>证据</dt>
         <dd><code>mcp/server.ts:74-80</code>、<code>:133-137</code>、<code>packages/core/test/mcp/server.test.ts:84-91</code></dd>
         <dt>spec</dt>
-        <dd><code>spec/mcp-server.md</code> 决策 1、3、4</dd>
+        <dd><a href="../../spec/mcp-server.md"><code>spec/mcp-server.md</code></a> 决策 1、3、4</dd>
       </dl>
     </li>
 
@@ -1630,7 +1630,7 @@ export function exposedTools(tools: readonly Tool[], readOnlyOnly = true): Tool[
         <dt>证据</dt>
         <dd><code>lsp/manager.ts:43-59</code>、<code>:169-180</code>、<code>lsp/diagnostics.ts:92-101</code>、<code>packages/core/test/lsp/manager.test.ts:27</code></dd>
         <dt>spec</dt>
-        <dd><code>spec/c3-lsp.md</code> 演进节与演进 2「单 manager 收敛」</dd>
+        <dd><a href="../../spec/c3-lsp.md"><code>spec/c3-lsp.md</code></a> 演进节与演进 2「单 manager 收敛」</dd>
       </dl>
     </li>
   </ol>
