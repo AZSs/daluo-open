@@ -289,3 +289,24 @@ src/ruocun/agent/context_runtime.py` 的 `_summarize`），规则截断只作降
 标记在场、tool 消息仍与 tool-call 配对；真跑一轮（`AgentRunner`）⇒ 请求协议自证通过且 `context/report`
 存在（证明真发出去了）。`compaction.test.ts` 的 G1-53 E2E 改用 **8k（< PRUNE_MIN_CHARS 8192）** 的大结果，
 让它继续只测 keepTokens 的窗口逻辑（否则会被 P1-e 先裁掉）。
+
+## 演进：重注也要过读权限（issue #51，2026-11-19）
+
+**问题**：压缩时把「最近碰过的文件」正文重新注入摘要——但这条链路 ①从日志里的 assistant `tool-call`
+取路径、**不与 `tool/result` 对账**（被 policy 拒绝的调用同样被收集），②直接 `readFile` **不经过
+policy/file-gate**。后果：一次被拒绝的 `read_file ~/.ssh/id_rsa`、或工作区外文件，会在下一次压缩时被读进
+摘要并进入上下文——**读权限在压缩路径上被降级成无**，且用户看不到那次读。
+
+**做法**（两层都收紧）：
+- `recentTouchedPaths`：只收**成功结果**的调用——`tool/result` 输出被 `isDeniedToolResult` 判为拒绝、
+  或带 `{error}` 的结果都不算「碰过这个文件」（执行失败/被拒的路径不会因为调用过就进重注）。
+- `buildCompactionAttachments(paths, cwd?)`：按**可及根**再判一次——相对路径按 `cwd` 解析后必须
+  `isWithinDir(cwd, 绝对)` 才读；`cwd` 缺省 = **不重注**（fail-closed，压缩路径不许当绕过读权限的第二条路）。
+  调用方从 `ctx.workspace.cwd` 给（与 policy 的边界同源）；跳过的路径照旧进 `skipped` 记账（「未重注」）。
+
+**边界（如实记）**：可及根只用 `cwd`，**不带** `readOnlyRoots`（技能目录）——重注技能目录正文属缺失能力
+（收紧方向），真需要时再把根清单注入 `CompactOptions`；`ctx.workspace.cwd` 是**会话起点根**（权限边界），
+不是会话内切换后的当前目录——与 policy 的边界口径一致，不随切目录放宽。
+
+**测试**：`compaction.test.ts`（被 policy 拒绝的 read_file 不进清单；`{error}` 结果不进清单；
+工作区外路径不进 attachments 且如实记「未重注」；对照：工作区内成功读过的文件仍照旧重注）。

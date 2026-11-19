@@ -282,7 +282,7 @@ describe('压缩后重注文件附件（P0-2）', () => {
     await writeFile(target, 'SECRET-CONFIG-CONTENT', 'utf8')
     const { log, file } = await makeLog([fileRound(2, target)])
 
-    await compactSession(log, { keepMessages: 1 })
+    await compactSession(log, { keepMessages: 1, cwd: dir })
 
     const restored = await EventLog.restore(file)
     const text = JSON.stringify(restored.state.messages)
@@ -298,7 +298,7 @@ describe('压缩后重注文件附件（P0-2）', () => {
     await writeFile(big, 'A'.repeat(REINJECT_MAX_PER_FILE_CHARS + 500), 'utf8')
     const { log, file } = await makeLog([fileRound(2, big)])
 
-    await compactSession(log, { keepMessages: 1 })
+    await compactSession(log, { keepMessages: 1, cwd: dir })
 
     const restored = await EventLog.restore(file)
     const text = JSON.stringify(restored.state.messages)
@@ -331,7 +331,7 @@ describe('压缩后重注文件附件（P0-2）', () => {
     const { log, file } = await makeLog([fileRound(2, missing)])
 
     // 返回值现在是 reclaim 闸的裁决（G1-32）：这里断言「真提交了」，同时**不 throw**（压缩不成为新故障点）
-    await expect(compactSession(log, { keepMessages: 1 })).resolves.toMatchObject({ committed: true })
+    await expect(compactSession(log, { keepMessages: 1, cwd: dir })).resolves.toMatchObject({ committed: true })
 
     const restored = await EventLog.restore(file)
     const text = JSON.stringify(restored.state.messages)
@@ -348,7 +348,7 @@ describe('压缩后重注文件附件（P0-2）', () => {
       await writeFile(p, 'B'.repeat(REINJECT_MAX_PER_FILE_CHARS), 'utf8') // 每个都顶到单文件上限
       paths.push(p)
     }
-    const { attachments, skipped } = await buildCompactionAttachments(paths)
+    const { attachments, skipped } = await buildCompactionAttachments(paths, dir)
     // 每文件 8k、总额 40k ⇒ 最多 5 个进去，其余如实记账
     expect(attachments.length).toBe(5)
     expect(skipped.length).toBe(3)
@@ -376,6 +376,73 @@ describe('压缩后重注文件附件（P0-2）', () => {
     // 折叠坐标从投影算（老事件不用改），所以这里会多出那一行——见下一条 describe。
     expect(文本, '两条消息全折叠掉 ⇒ 说清是 2 条').toContain('本次折叠了 2 条消息')
   })
+/**
+ * issue #51：压缩重注（最近读过的文件正文重新注入摘要）此前既不对账工具结果、也不经过权限判定：
+ * 一次**被 policy 拒绝**的 `read_file ~/.ssh/id_rsa`（或工作区外路径）会在下一次压缩时被读进摘要并进上下文
+ * ——读权限在压缩路径上被降级成无。
+ */
+describe('压缩重注的权限边界（issue #51）', () => {
+  const 拒绝结果 = (seq: number, path: string): SessionEvent[] => [
+    { sessionId: 's1', seq, ts: '2026-09-07T00:00:00.000Z', type: 'message/user', content: `读 ${path}` },
+    {
+      sessionId: 's1', seq: seq + 1, ts: '2026-09-07T00:00:00.000Z', type: 'message/assistant',
+      content: [{ type: 'tool-call', toolCallId: `cr_${seq}`, toolName: 'read_file', input: { path } }],
+    },
+    {
+      sessionId: 's1', seq: seq + 2, ts: '2026-09-07T00:00:00.000Z', type: 'tool/result', toolCallId: `cr_${seq}`,
+      output: { error: '权限拒绝：路径在允许的工作目录之外', code: 'policy-denied' },
+    },
+  ]
+
+  it('★ 被 policy 拒绝的 read_file 不进重注清单（成功结果才收）', async () => {
+    const dir = await tempDirWith('daluo-rj-')
+    const 私钥 = join(dir, 'ghost-rsa')
+    await writeFile(私钥, 'SECRET', 'utf8')
+    const { log } = await makeLog([拒绝结果(2, 私钥)])
+    expect(recentTouchedPaths(log), '拒绝的结果不算「碰过」').not.toContain(私钥)
+  })
+
+  it('★ 读失败（`{error}` 结果）同样不进清单', async () => {
+    const dir = await tempDirWith('daluo-rj-')
+    const 不存在 = join(dir, 'never.txt')
+    const 失败: SessionEvent[] = [
+      { sessionId: 's1', seq: 2, ts: '2026-09-07T00:00:00.000Z', type: 'message/user', content: '读' },
+      {
+        sessionId: 's1', seq: 3, ts: '2026-09-07T00:00:00.000Z', type: 'message/assistant',
+        content: [{ type: 'tool-call', toolCallId: 'cf_2', toolName: 'read_file', input: { path: 不存在 } }],
+      },
+      { sessionId: 's1', seq: 4, ts: '2026-09-07T00:00:00.000Z', type: 'tool/result', toolCallId: 'cf_2', output: { error: 'ENOENT' } },
+    ]
+    const { log } = await makeLog([失败])
+    expect(recentTouchedPaths(log)).not.toContain(不存在)
+  })
+
+  it('★ 工作区外路径不进 attachments（可及根门），且如实记账', async () => {
+    const 工作区 = await tempDirWith('daluo-rj-ws-')
+    const 外面 = await tempDirWith('daluo-rj-out-')
+    const 外部文件 = join(外面, 'outside.txt')
+    await writeFile(外部文件, '外部正文', 'utf8')
+    const { log, file } = await makeLog([fileRound(2, 外部文件)])
+
+    await expect(compactSession(log, { keepMessages: 1, cwd: 工作区 })).resolves.toMatchObject({ committed: true })
+    const restored = await EventLog.restore(file)
+    const text = JSON.stringify(restored.state.messages)
+    expect(text, '工作区外正文不许进摘要').not.toContain('外部正文')
+    expect(text).toContain('未重注')
+  })
+
+  it('对照：工作区内成功读过的文件仍照旧重注（可及根 + 成功结果双条件都满足）', async () => {
+    const 工作区 = await tempDirWith('daluo-rj-ws-')
+    const 文件 = join(工作区, 'inside.txt')
+    await writeFile(文件, '区内正文', 'utf8')
+    const { log, file } = await makeLog([fileRound(2, 文件)])
+
+    await expect(compactSession(log, { keepMessages: 1, cwd: 工作区 })).resolves.toMatchObject({ committed: true })
+    const restored = await EventLog.restore(file)
+    expect(JSON.stringify(restored.state.messages)).toContain('区内正文')
+  })
+})
+
 })
 
 // ---------------------------------------------------------------------------
