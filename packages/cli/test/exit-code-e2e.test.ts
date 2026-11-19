@@ -1,4 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer as createNetServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -8,6 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 // 窗口的期望值来源（独立于 result 的组装代码）：压缩预算的缺省表。跨包按**源码路径**引，
 // 与本仓既有手法一致（CLI 侧多条判据都这么引 core 的内部面）。
 import { SESSION_COMPACT_BUDGET } from '../../core/src/session/context-budget.ts'
+import { EventLog } from '../../core/src/session/event-log.ts'
 
 /**
  * **致命 LLM 错误的退出码，端到端**（spec/b1-cli.md §2）。
@@ -397,4 +399,83 @@ describe('usage 档 ⇒ 同样一行结构化错误（真子进程）', () => {
     expect(r.status).toBe(42)
     expect(r.output, '缺省 text 档：帮助照旧打出来（这里合并了 stdout+stderr）').toContain('用法: daluo')
   }, 60_000)
+})
+
+
+/**
+ * **结果未知未确认 ⇒ 拒绝推进**（`P0-2`，spec/session-lifecycle.md 演进）。
+ *
+ * 造一份「上一回合工具已开始执行、但没有结果」的日志（`tool/intent` 在、`tool/result` 不在），
+ * 再真起 `daluo run --resume`：默认必须**非 0 + 说出下一步**，日志一个字节都不写；
+ * `--resolve-unknown` 才闭合为「结果未知」并继续。这条判据量的是**入口真的把这个决定交给人**，
+ * 而不是 core 单测里的函数行为。
+ */
+async function tornUnknownOutcomeLog(dir: string): Promise<string> {
+  const file = join(dir, 's.jsonl')
+  const log = await EventLog.create(file)
+  await log.append({ sessionId: 's1', seq: 1, ts: '2026-11-19T00:00:00.000Z', type: 'session/created' })
+  await log.append({ sessionId: 's1', seq: 2, ts: '2026-11-19T00:00:00.000Z', type: 'message/user', content: '改 a.txt' })
+  await log.append({
+    sessionId: 's1', seq: 3, ts: '2026-11-19T00:00:00.000Z', type: 'message/assistant',
+    content: [{ type: 'tool-call', toolCallId: 'c-edit', toolName: 'edit', input: { path: 'a.txt', old_string: 'v1', new_string: 'v2' } }],
+  })
+  await log.append({
+    sessionId: 's1', seq: 4, ts: '2026-11-19T00:00:00.000Z', type: 'tool/intent',
+    toolCallId: 'c-edit', toolName: 'edit', inputDigest: 'a'.repeat(64), inputChars: 10,
+  })
+  return file
+}
+
+describe('结果未知未确认 ⇒ 拒绝推进（P0-2，真子进程）', () => {
+  it('★ 默认：exit 1 + 指引 --resolve-unknown；日志一个字节都不写', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const logFile = await tornUnknownOutcomeLog(cwd)
+    const 前 = readFileSync(logFile)
+    const r = spawnSync(process.execPath, [CLI, 'run', '继续', '--resume', logFile, '--trust'], {
+      cwd,
+      encoding: 'utf8',
+      env: {
+        PATH: process.env.PATH ?? '/usr/bin:/bin',
+        HOME: home,
+        DALUO_LLM_BASE_URL: 'http://127.0.0.1:9/v1',
+        DALUO_LLM_API_KEY: 'x',
+        DALUO_LLM_MODEL: 'm',
+      },
+      timeout: 60_000,
+    })
+    const output = `${r.stdout ?? ''}${r.stderr ?? ''}`
+    expect(r.status, `未确认必须非 0（实际 ${r.status}）；输出：${output.slice(-600)}`).toBe(1)
+    expect(output).toContain('结果未知')
+    expect(output).toContain('--resolve-unknown')
+    expect(readFileSync(logFile, 'utf8'), '拒绝推进不改日志真相').toBe(前.toString('utf8'))
+  }, 90_000)
+
+  it('★ 显式确认：--resolve-unknown ⇒ 闭合为「结果未知」并跑完（exit 0）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const logFile = await tornUnknownOutcomeLog(cwd)
+    const mock = await startMockLlm('text')
+    try {
+      const r = spawnSync(process.execPath, [CLI, 'run', '继续', '--resume', logFile, '--trust', '--resolve-unknown'], {
+        cwd,
+        encoding: 'utf8',
+        env: {
+          PATH: process.env.PATH ?? '/usr/bin:/bin',
+          HOME: home,
+          DALUO_LLM_BASE_URL: `http://127.0.0.1:${mock.port}/v1`,
+          DALUO_LLM_API_KEY: 'sk-cli-resolve-unknown-fake',
+          DALUO_LLM_MODEL: 'deepseek-chat',
+        },
+        timeout: 90_000,
+      })
+      const output = `${r.stdout ?? ''}${r.stderr ?? ''}`
+      expect(r.status, `确认后应正常跑完（实际 ${r.status}）；输出：${output.slice(-600)}`).toBe(0)
+      const log = await EventLog.restore(logFile)
+      const 结果 = log.snapshot().find((e) => e.type === 'tool/result' && e.toolCallId === 'c-edit')
+      expect(结果?.type === 'tool/result' ? (结果.output as { code?: string }).code : undefined).toBe('tool-outcome-unknown')
+    } finally {
+      await mock.close()
+    }
+  }, 120_000)
 })

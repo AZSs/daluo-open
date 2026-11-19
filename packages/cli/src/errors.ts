@@ -321,6 +321,8 @@ export const STOP_REASON_EXIT_CODES: Readonly<Record<RunStopReason, number>> = {
   'repeat-loop': EXIT.error,
   'plan-unconverged': EXIT.error,
   'compaction-failed': EXIT.error,
+  // 结果未知未确认（P0-2）：同样是「没干完」，脚本据 structured stopReason 分辨具体原因
+  'unknown-outcome': EXIT.error,
 }
 
 /** `daluo run` 收尾时的退出码：没有 stopReason（正常跑完）= 0，其余查穷尽表。 */

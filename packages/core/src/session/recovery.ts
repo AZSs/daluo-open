@@ -237,3 +237,41 @@ export function interruptedTurnNotice(
     `被中断的调用（重跑 / 改参数重来 / 忽略，都看这里）：\n${明细}`
   )
 }
+
+/**
+ * **未确认的「结果未知」调用**（`P0-2`）：悬空（没有 `tool/result`）**且**有 `tool/intent`（真的开始执行过）。
+ *
+ * 纯读、幂等（不改日志）。`AgentRunner` 在每个 run 开头拿它当**推进闸**：非空且调用方没有显式确认
+ * （`RunInput.resolveUnknownOutcome`）⇒ **不闭合、不 append 任何事件**、结构化停（`stopReason:
+ * 'unknown-outcome'`）——把「要不要重试一个可能已部分执行的动作」交给人，而不是静默接着跑。
+ *
+ * 与 `tool-not-started` 的区别（`P0-1`）：没有执行意图的悬空调用**不拦**——它什么都没做，自动闭合
+ * 并继续是安全的（旧日志因此保持原行为）。
+ */
+export function pendingUnknownOutcomes(log: EventLog): InterruptedCall[] {
+  const out: InterruptedCall[] = []
+  for (const call of log.state.toolCalls.values()) {
+    if ('output' in call) continue
+    if (call.intent === undefined) continue
+    out.push({ toolCallId: call.toolCallId, toolName: call.toolName, input: call.input, started: true })
+  }
+  return out
+}
+
+/**
+ * 「结果未知未确认」的**拒绝推进说明**（给人看；`stopReason: 'unknown-outcome'` 的 reply 正文）。
+ *
+ * 单一来源：runner 用它当 reply，CLI/MCP/server 直接展示，不再各自写一份（各写必漂）。
+ * 只给**下一步**（查实际状态 → 显式确认 → 重跑），不替用户判断要不要重试。
+ */
+export function unknownOutcomeRefusal(calls: readonly InterruptedCall[]): string {
+  const 明细 = calls.map((c) => `  ${callDigestLine(c)}`).join('\n')
+  return (
+    `⛔ 上一回合有 ${calls.length} 个工具调用的**结果未知**（可能已部分执行），未确认前不继续推进：\n${明细}\n` +
+    `怎么办：\n` +
+    `  1. 先**自己查**实际状态（文件是否改了、命令进程是否还在）——不要假设它们没生效；\n` +
+    `  2. 确认可以继续后，用 \`--resolve-unknown\` 重跑本轮（会话端传 resolveUnknownOutcome: true）：\n` +
+    `     之后这些调用会按「结果未知」登记进日志，模型会收到中断语义提示。\n` +
+    `本次没有写入任何事件——日志保持原样，随时可以查完再回来。`
+  )
+}

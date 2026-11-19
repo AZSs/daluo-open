@@ -111,6 +111,7 @@ daluo run "<prompt>"              单次执行
       [--stream]                  流式输出
       [--trust]                   信任当前目录、跳过确认（CI 用）
       [--plan]                    只要计划：只读探索后提交计划即收尾，不改码
+      [--resolve-unknown]         续跑时确认「上一回合结果未知」的调用可以继续（缺省拒绝推进）
       [--output-format text|json|stream-json]
 daluo chat                        交互式会话（--resume 续跑）
 daluo tui ["<prompt>"]            终端面板（无 prompt 则进交互面板）

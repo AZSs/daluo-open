@@ -6,6 +6,9 @@ import { Scheduler, type StepContext } from '../session/scheduler/scheduler.ts'
 import { EventLog } from '../session/event-log.ts'
 import { claimWriterLockOrThrow } from '../session/writer-lock.ts'
 import { closeInterruptedTurn, type CloseInterruptedTurnResult } from '../session/recovery.ts'
+import { makeAnnotator } from '../session/annotator.ts'
+import { unknownOutcomeGate } from './interrupted-gate.ts'
+export { makeAnnotator }
 import { ensureSession } from '../session/lifecycle.ts'
 import type { IgnoredEventInfo, TornTailInfo } from '../session/storage/jsonl.ts'
 import { TokenEstimator } from '../session/token-estimator.ts'
@@ -120,6 +123,8 @@ export interface RunInput {
   compact?: ContextBudget & { keepMessages?: number; enableLlmSummary?: boolean }
   /** 按模型解出压缩预算（`G5-57`）——子运行换模型时窗口要跟着换；缺省不传 = 原样继承父的。见 `childCompactBudget`。 */
   compactForModel?: (model: string) => ContextBudget & { keepMessages: number }
+  /** 确认「上一回合结果未知的调用可以继续」（`P0-2`，`--resolve-unknown`）：缺省拒绝推进；没意图的悬空调用不受影响。 */
+  resolveUnknownOutcome?: boolean
   /**
    * 启动即进入计划模式（spec/plan-mode.md 演进节「`--plan` 显式入口」）：由**入口**（用户）
    * 在 run 启动时 append `plan/mode{active:true}`——把「进计划模式」从模型的自觉变成用户的显式选择
@@ -540,19 +545,6 @@ export function runUsage(log: EventLog, sinceSeq = 0): import('../llm/client.ts'
   }
 }
 
-export function makeAnnotator(log: EventLog): (event: EventBody) => Promise<void> {
-  let chain: Promise<void> = Promise.resolve()
-  return (event) => {
-    chain = chain.then(async () => {
-      const sessionId = log.state.sessionId
-      if (!sessionId) throw new Error('annotate: 日志无 sessionId（缺 session/created）')
-      const seq = log.nextSeq()
-      await log.append({ ...event, sessionId, seq, ts: new Date().toISOString() } as SessionEvent)
-    })
-    return chain
-  }
-}
-
 export class AgentRunner {
   /**
    * run 一轮：logFile 自动 restore-or-create（restore 对不存在文件 = 空会话）。
@@ -590,6 +582,9 @@ export class AgentRunner {
     // 这两件与「TUI 在没说过话时切模型」是**同一条规矩**，故共用 core 的 `ensureSession`（不再各写一份）。
     const sessionId = await ensureSession(log, input.sessionId)
 
+    // **推进闸**（`P0-2`）：有「结果未知」调用时默认不推进（不闭合、不写事件），交给人确认。
+    const 拦截 = unknownOutcomeGate(log, input.resolveUnknownOutcome, sessionId)
+    if (拦截 !== undefined) return 拦截
     // 撕裂 turn 的**语义级闭合**（spec/session-lifecycle.md 演进：P0-5）：续跑/新回合开始前，把上一回合
     // 遗下的悬空 tool-call 补成「结果未知」并注入中断提示。**幂等**（已平衡 ⇒ 一个事件都不 append），
     // 故放在这里一次覆盖所有入口（CLI run/chat/tui + server）——同一个 run 内 request 与 tool-dispatch

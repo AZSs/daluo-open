@@ -168,3 +168,21 @@ P0-5 闭合撕裂 turn 时只有**一个** code（`tool-outcome-unknown`，措�
 闭合分两码：**有意图 ⇒ `tool-outcome-unknown`**（可能已部分执行，先查再决定）；
 **无意图 ⇒ `tool-not-started`**（没执行过，可安全重试）。旧日志没有意图 ⇒ 按 `tool-not-started`，
 不凭空升级。人类面的报告与中断提示按两码分组给建议（`interruptedCallsReport` / `interruptedTurnNotice`）。
+
+## 演进：结果未知未确认前**拒绝推进**（`P0-2`，2026-11-19）
+
+`P0-1` 把「执行过」变成事实（`tool/intent`）之后，只剩一个决定：上一回合有「结果未知」的调用时，
+新的一轮可不可以直接继续？**不可以**——「可能已部分执行」的动作重跑一次就是第二次副作用，而
+「要不要重试」是**人的判断**，不是 harness 的默认。
+
+**做法**：`AgentRunner` 在 run 开头（`closeInterruptedTurn` 之前）用 `pendingUnknownOutcomes`
+检测「悬空 + 有执行意图」的调用；非空且 `RunInput.resolveUnknownOutcome !== true` ⇒
+**一个事件都不写**（连本轮 user prompt 都不写），返回 `stopReason: 'unknown-outcome'`，
+reply 是 `unknownOutcomeRefusal` 的指引（查实际状态 → 显式确认 → 重跑）。
+`--resolve-unknown`（run/chat/tui 都认）才闭合为 `tool-outcome-unknown` 并继续。
+
+**与「未开始」的区别**：没有 `tool/intent` 的悬空调用不拦——它没执行过，自动闭合（`tool-not-started`）
+并继续是安全的（`P0-1` 前的老日志因此保持原行为）。
+
+**边界**：拒绝推进只发生在**续跑**上（新会话没有悬空调用）；日志保持原样，查完再回来是同一份真相
+（`--resolve-unknown` 不会「重跑」任何已执行动作，它只是把这段历史如实登记并让模型看到中断提示）。

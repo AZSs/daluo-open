@@ -28,6 +28,8 @@ import type { PromptBridge } from './prompt.ts'
 export interface Session {
   /** 目标模式（spec/a2-plan-goal.md 演进）：缺省关。 */
   requireGoalCompletion?: boolean
+  /** 确认「上一回合结果未知」的调用可以继续（`P0-2`，`--resolve-unknown`）；缺省拒绝推进。 */
+  resolveUnknownOutcome?: boolean
   runner: AgentRunner
   llm: LlmClient
   /**
@@ -153,7 +155,13 @@ export async function 落实持久应答(
   return { kind: 'allow' }
 }
 
-export async function buildSession(cwd: string, resumeLog?: string, 提问?: PromptBridge, 命令行关自动召回 = false): Promise<Session> {
+export async function buildSession(
+  cwd: string,
+  resumeLog?: string,
+  提问?: PromptBridge,
+  命令行关自动召回 = false,
+  resolveUnknownOutcome = false,
+): Promise<Session> {
   // 会话装配（G4 收口）：policy + guardian + escalation + 工具 + 确认通道一处装配，三入口共用
   //
   // 确认通道两种来源（刀58）：交互面板用**自己那块 UI 的桥**（`ask.ts`）——readline 与
@@ -205,6 +213,7 @@ export async function buildSession(cwd: string, resumeLog?: string, 提问?: Pro
     cwd,
     tools: s.tools as never[], // 内置 + 插件（spec/plugin-tools.md）
     requireGoalCompletion: s.goalMode, // 目标模式（缺省关）
+    ...(resolveUnknownOutcome ? { resolveUnknownOutcome: true } : {}),
     ...(s.confirm ? { confirm: s.confirm } : {}),
     ...(权限应答 !== undefined ? { askPermission: 权限应答 } : {}),
     sessionGrants: s.sessionGrants,
@@ -244,6 +253,7 @@ export function runOpts(s: Session, memorySession: Session['memorySession']) {
     ...(s.pricing !== undefined ? { pricing: s.pricing } : {}), // 成本预算要用的定价表（spec/pricing.md，G7-31）
     compact: s.compact, // 长会话压缩预算（spec/compaction.md 演进节）
     planMode: s.planMode, // 计划模式档（spec/plan-mode.md 演进节）
+    ...(s.resolveUnknownOutcome === true ? { resolveUnknownOutcome: true } : {}),
     enableSubagent: true,
     enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md）
     teamAssembly: createTeamAssembly(), // Agent Teams 对等协作（spec/agent-team.md；第 7 刀：引擎在 @daluo/team）
