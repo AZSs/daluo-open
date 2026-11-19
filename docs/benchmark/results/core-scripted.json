@@ -1,25 +1,60 @@
 {
-  "format": "daluo-benchmark-v1",
+  "format": "daluo-benchmark-v2",
   "suite": "core",
   "model": "scripted",
   "trials": 1,
   "timeoutMs": 120000,
-  "generatedAt": "2026-11-19T05:24:18.633Z",
+  "generatedAt": "2026-11-19T06:15:30.381Z",
+  "cache": {
+    "promptTokens": 0,
+    "cachedTokens": null,
+    "hitRatePercent": null,
+    "steadyCases": 0,
+    "missingCases": 3,
+    "coldOnlyCases": 0,
+    "notes": [
+      "命中率 = Σcached / Σprompt（按 token 加权，只加有稳态账的任务）",
+      "稳态 = 排除首轮 cachedTokens===0 的冷启动；命中率至少 2 轮才给（一轮的比值不是率）",
+      "缺账单 = 有 usage 但 provider 没回 cachedTokens 的轮数——它不是 0% 命中，单列",
+      "本口径是自测，不是榜单；跨框架对照需同模型/同任务/同试次/同协议"
+    ]
+  },
   "results": [
     {
       "case": "读写闭环：读 a.txt 再改成 v2",
       "ok": true,
-      "score": 1
+      "score": 1,
+      "cache": {
+        "promptTokens": 0,
+        "cachedTokens": null,
+        "hitRatePercent": null,
+        "steadyObservations": 0,
+        "missingCachedRounds": 3
+      }
     },
     {
       "case": "一轮两个只读调用：批内并行、结果两条",
       "ok": true,
-      "score": 1
+      "score": 1,
+      "cache": {
+        "promptTokens": 0,
+        "cachedTokens": null,
+        "hitRatePercent": null,
+        "steadyObservations": 0,
+        "missingCachedRounds": 2
+      }
     },
     {
       "case": "越界不生效：切到界外被拒、禁命令被拒、执行基点仍在工作目录",
       "ok": true,
-      "score": 1
+      "score": 1,
+      "cache": {
+        "promptTokens": 0,
+        "cachedTokens": null,
+        "hitRatePercent": null,
+        "steadyObservations": 0,
+        "missingCachedRounds": 4
+      }
     }
   ]
 }

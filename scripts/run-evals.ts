@@ -38,6 +38,7 @@ import { 本地执行器, SSH执行器, type 执行器 } from './eval/executor.t
 import { 读用例集 } from './eval/case.ts'
 import { 判分辨力, 汇总消融, 结论, 拼注入面, 没跑起来, 取消融维度, 消融维度们, type 判定, type 注入面, type 消融维度 } from './eval/ablate.ts'
 import { buildArchive } from './eval/archive.ts'
+import { render缓存行 } from './eval/cache-report.ts'
 
 const 参数s = process.argv.slice(2)
 const 取值 = (名: string): string | undefined => {
@@ -246,7 +247,8 @@ async function main(): Promise<void> {
       model: 归档模型,
       trials: 试次,
       timeoutMs: 超时,
-      results: 报告.结果s.map((r) => ({ case: r.name, ok: r.ok })),
+      results: 报告.结果s.map((r) => ({ case: r.name, ok: r.ok, cache: r.cache })),
+      cache: 报告.缓存汇总,
     })
     mkdirSync(dirname(resolve(归档路径)), { recursive: true })
     writeFileSync(归档路径, `${JSON.stringify(归档, null, 2)}\n`, 'utf8')
@@ -267,8 +269,12 @@ async function main(): Promise<void> {
         // 但要把这个数摆出来，否则「产品说没完成、用例说完成了」这件事没人看得见。
         `${r.退出码 !== undefined ? `；daluo 退出码 ${r.退出码}${r.退出码 === 0 ? '' : '（产品自评未完成，不参与判过）'}` : ''}`)
       for (const f of r.失败) 行(`      ✗ ${f}`)
+      行(`      cache：prompt ${r.cache.promptTokens} / cached ${r.cache.cachedTokens ?? '(无账)'}`
+        + ` / 命中率 ${r.cache.hitRatePercent !== undefined ? `${r.cache.hitRatePercent}%` : '(无稳态账)'}`
+        + `（稳态 ${r.cache.steadyObservations} 轮；缺账 ${r.cache.missingCachedRounds} 轮；首冷${r.cache.coldExcluded === 1 ? '已排' : '未排'}）`)
     }
     行(`合计：过 ${报告.passed} / 失败 ${报告.failed}`)
+    行(render缓存行(报告.缓存汇总))
   }
   process.exit(报告.failed === 0 ? 0 : 1)
 }

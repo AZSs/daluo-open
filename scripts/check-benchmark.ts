@@ -57,7 +57,7 @@ function main(): void {
     for (const p of 问题们.slice(0, 40)) console.error(`  ${p}`)
     process.exit(1)
   }
-  console.log(`✓ 基准归档闸通过：${文件们.length} 份归档，口径字段齐全（case/score/ok/model/trials/timeoutMs/format/suite/generatedAt）`)
+  console.log(`✓ 基准归档闸通过：${文件们.length} 份归档，口径字段齐全（case/score/ok/model/trials/timeoutMs/format/suite/generatedAt + 每任务 cache 与汇总 cache）`)
 }
 
 if (process.argv[1] !== undefined) main()

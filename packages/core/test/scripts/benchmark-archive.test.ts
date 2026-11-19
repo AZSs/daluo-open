@@ -32,7 +32,9 @@ function 临时根(): string {
 function 合法归档(): Record<string, unknown> {
   return {
     format: ARCHIVE_FORMAT, suite: 'core', model: 'scripted', trials: 1, timeoutMs: 120_000,
-    generatedAt: '2026-11-19T00:00:00.000Z', results: [{ case: 'demo', ok: true, score: 1 }],
+    generatedAt: '2026-11-19T00:00:00.000Z',
+    cache: { promptTokens: 0, cachedTokens: null, hitRatePercent: null, steadyCases: 0, missingCases: 1, coldOnlyCases: 0, notes: ['命中率 = Σcached/Σprompt'] },
+    results: [{ case: 'demo', ok: true, score: 1, cache: { promptTokens: 0, cachedTokens: null, hitRatePercent: null, steadyObservations: 0, missingCachedRounds: 1 } }],
   }
 }
 function 跑闸(根: string): { code: number; out: string } {
@@ -48,7 +50,13 @@ describe('buildArchive / archiveFieldProblems（纯函数）', () => {
   it('★ 构造：score 由 ok 派生（过=1/不过=0，不编部分分），口径字段齐全', () => {
     const a = buildArchive({ suite: 'core', model: 'scripted', results: [{ case: 'a', ok: true }, { case: 'b', ok: false }], trials: 2, timeoutMs: 5_000 })
     expect(a).toMatchObject({ format: ARCHIVE_FORMAT, suite: 'core', model: 'scripted', trials: 2, timeoutMs: 5_000 })
-    expect(a.results).toEqual([{ case: 'a', ok: true, score: 1 }, { case: 'b', ok: false, score: 0 }])
+    expect(a.results.map((r) => ({ case: r.case, ok: r.ok, score: r.score }))).toEqual([
+      { case: 'a', ok: true, score: 1 },
+      { case: 'b', ok: false, score: 0 },
+    ])
+    // v2：每任务必须带缓存列（脚本模式没缓存账 ⇒ null，不写 0）
+    for (const r of a.results) expect(r.cache.cachedTokens).toBeNull()
+    expect(a.cache.notes.length).toBeGreaterThan(0)
     expect(archiveFieldProblems(a)).toEqual([])
   })
 
@@ -60,6 +68,13 @@ describe('buildArchive / archiveFieldProblems（纯函数）', () => {
       expect(archiveFieldProblems(坏).join('|'), `缺 ${缺} 要点名`).toContain(缺 === 'format' ? 'format' : 缺)
     }
     expect(archiveFieldProblems({ ...合法归档(), results: [] }).join('|')).toContain('results')
+    // v2：缓存口径缺失也要点名（成绩单没有缓存列就不算「可复算的缓存对标」）
+    const 缺缓存 = 合法归档() as Record<string, unknown>
+    delete 缺缓存.cache
+    expect(archiveFieldProblems(缺缓存).join('|')).toContain('cache')
+    const 缺任务缓存 = 合法归档()
+    缺任务缓存.results = [{ case: 'demo', ok: true, score: 1 }]
+    expect(archiveFieldProblems(缺任务缓存).join('|')).toContain('results[0] 缺 cache')
     expect(archiveFieldProblems({ ...合法归档(), results: [{}, { case: 'x' }] }).length).toBeGreaterThan(0)
   })
 })

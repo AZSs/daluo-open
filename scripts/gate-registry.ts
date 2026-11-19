@@ -370,13 +370,14 @@ ${注入违规 ? "  { description: `当前目录 ${process.cwd()}` },\n" : ''}]
       // 不可复算成绩单）——闸必须点出 `model`。
       写文件(根, 'docs/benchmark/README.md', '# 基准归档\n')
       写文件(根, 'docs/benchmark/results/a.json', JSON.stringify({
-        format: 'daluo-benchmark-v1',
+        format: 'daluo-benchmark-v2',
         suite: 'core',
         ...(注入违规 ? {} : { model: 'scripted' }),
         trials: 1,
         timeoutMs: 120000,
         generatedAt: '2026-11-19T00:00:00.000Z',
-        results: [{ case: 'demo', ok: true, score: 1 }],
+        cache: { promptTokens: 0, cachedTokens: null, hitRatePercent: null, steadyCases: 0, missingCases: 1, coldOnlyCases: 0, notes: ['命中率 = Σcached/Σprompt'] },
+        results: [{ case: 'demo', ok: true, score: 1, cache: { promptTokens: 0, cachedTokens: null, hitRatePercent: null, steadyObservations: 0, missingCachedRounds: 1 } }],
       }, null, 2) + '\n')
       return { cwd: 根, 参数: [] }
     },
