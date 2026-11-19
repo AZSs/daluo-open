@@ -127,6 +127,66 @@ export class AsyncAgentRegistry {
     return running >= this.maxConcurrent ? new SubagentLimitError(this.maxConcurrent, running) : undefined
   }
 
+  /**
+   * **接管一个「已在飞」的前台子代理**（`P1-b`，spec/a3-subagent.md 演进「前台→后台交接」）。
+   *
+   * 场景：前台子代理运行中用户按了中断。若直接 abort，前面干完的活全丢——所以把**同一个** run
+   * 原样交给本 registry 继续跑（调用方已经用 `agentId`/`logFile` 起了子会话，这里只登记与挂完成回调）。
+   *
+   * 三条不变量：①**容量上限照旧**（交接不是后门，超限 ⇒ 抛 `SubagentLimitError`，调用方据此如实中止）；
+   * ②**stop 仍有效**（controller 进 `controllers`，`subagent_stop` 能打断它）；③完成后 `task_list`
+   * 查得到最终 reply（与 spawn 的完成语义同源，共用 `挂完成`）。
+   */
+  adoptInFlight(input: {
+    agentId: string
+    logFile: string
+    controller: AbortController
+    run: Promise<{ status: 'completed' | 'failed'; reply: string }>
+    label?: string
+    startedAt?: string
+  }): void {
+    const 超限 = this.capacityError()
+    if (超限) throw 超限
+    if (this.tasks.has(input.agentId)) throw new Error(`接管失败：agentId '${input.agentId}' 已在任务表里`)
+    mkdirSync(SUBAGENTS_DIR, { recursive: true })
+    const task: AsyncAgentTask = {
+      agentId: input.agentId,
+      status: 'running',
+      logFile: input.logFile,
+      startedAt: input.startedAt ?? new Date().toISOString(),
+      ...(input.label !== undefined ? { label: input.label } : {}),
+    }
+    this.tasks.set(input.agentId, task)
+    this.controllers.set(input.agentId, input.controller)
+    this.挂完成(input.agentId, task, input.controller, input.run)
+  }
+
+  /** 完成回调（spawn / adoptInFlight 共用）：只在仍 running 时写终态——被 stop 过就保持 stopped。 */
+  private 挂完成(
+    _agentId: string,
+    task: AsyncAgentTask,
+    controller: AbortController,
+    run: Promise<{ status: 'completed' | 'failed'; reply: string }>,
+  ): void {
+    void (async () => {
+      try {
+        const r = await run
+        if (task.status === 'running') {
+          task.status = r.status
+          task.reply = r.reply
+          task.finishedAt = new Date().toISOString()
+        }
+      } catch (error) {
+        // 被打断（stop abort）→ 保持 stopped，不覆盖为 failed
+        if (task.status === 'running' && !controller.signal.aborted) {
+          task.status = 'failed'
+          task.reply = error instanceof Error ? error.message : String(error)
+          task.finishedAt = new Date().toISOString()
+        }
+      }
+    })()
+  }
+
   /** 启动异步子代理（同步返回 agentId，子代理异步跑）。agentId 可注入（subagent 工具传 subagentId 关联事件溯源）。 */
   spawn(run: AsyncAgentRun, agentId?: string, label?: string): { agentId: string } {
     // 上限是**不变量**（G5-04）：工具层有更早、更友好的一次预检，但任何调用方都不该绕过它。
@@ -147,23 +207,7 @@ export class AsyncAgentRegistry {
     const controller = new AbortController()
     this.controllers.set(id, controller)
 
-    void (async () => {
-      try {
-        const r = await run(controller.signal, logFile)
-        if (task.status === 'running') {
-          task.status = r.status
-          task.reply = r.reply
-          task.finishedAt = new Date().toISOString()
-        }
-      } catch (error) {
-        // 被打断（stop abort）→ 保持 stopped，不覆盖为 failed
-        if (task.status === 'running' && !controller.signal.aborted) {
-          task.status = 'failed'
-          task.reply = error instanceof Error ? error.message : String(error)
-          task.finishedAt = new Date().toISOString()
-        }
-      }
-    })()
+    this.挂完成(id, task, controller, run(controller.signal, logFile))
 
     return { agentId: id }
   }

@@ -411,34 +411,104 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
         // 不 mkdtemp+rm 丢弃——子代理完整事件流（读文件/tool/result/中间推理）是子会话真相的一部分。
         mkdirSync(SUBAGENTS_DIR, { recursive: true })
         const logFile = join(SUBAGENTS_DIR, `${subagentId}.jsonl`)
+        const 起跑 = new Date().toISOString()
 
         // 停顿看门狗（G5-15）：前台子代理此前**不可中止、无上限**——就是这一处把它补上。
-        // 声明在 try 外：中止会让 `runSubagent` 抛错走 catch，那里也要读得到看门狗的账。
+        // **`P1-b` 起看门狗不再合并父级信号**：父级中断的语义从「杀掉子代理」改成「交接给后台继续」；
+        // 看门狗自己的中止仍照旧（卡死判死是真中止）。
         看门狗提示 = []
-        前台 = watchdogFor(deps, signal, task, (t) => 看门狗提示.push(t))
-        const result = await deps.runSubagent({
+        前台 = watchdogFor(deps, undefined, task, (t) => 看门狗提示.push(t))
+        /** 交接后 `subagent_stop` 用的控制器：与看门狗一起构成子运行的信号链。 */
+        const 交接控制器 = new AbortController()
+        const 子信号 = AbortSignal.any([前台.signal, 交接控制器.signal])
+        const 子跑 = deps.runSubagent({
           prompt: task,
           logFile,
           tools: 隔离工具,
           sessionId: subagentId,
-          signal: 前台.signal,
+          signal: 子信号,
           onToolCall: () => 前台!.watchdog.progress(),
           onToolResult: () => 前台!.watchdog.progress(),
           ...(隔离路径 !== undefined ? { cwd: 隔离路径 } : {}),
           ...角色传参,
           origin,
         })
-        前台.watchdog.stop()
+        /**
+         * 唯一收尾：子结果 + 隔离收尾 + 看门狗后缀合成同一形状（主链与后台 registry 共用）。
+         * 不抛：失败转成 `{status:'failed'}`（后台那侧据此落终态，不靠异常控制流）。
+         */
+        const 收完 = (async (): Promise<{ status: 'completed' | 'failed'; reply: string }> => {
+          try {
+            const r = await 子跑
+            前台!.watchdog.stop()
+            return { status: 'completed', reply: r.reply + (await 收尾隔离()) + 看门狗后缀(前台!.watchdog, 看门狗提示) }
+          } catch (error) {
+            前台!.watchdog.stop()
+            const note = await 收尾隔离()
+            return {
+              status: 'failed',
+              reply: (error instanceof Error ? error.message : String(error)) + note + 看门狗后缀(前台!.watchdog, 看门狗提示),
+            }
+          }
+        })()
+        /**
+         * **前台→后台交接**（`P1-b`，spec/a3-subagent.md 演进）：父级中断时**不杀子运行**——
+         * 把这条在飞的 run 接管进后台 registry，父级立刻返回 agentId（之后 `task_list` 查最终 reply）。
+         * 交接**不** annotate `subagent/report`：父 run 正在收尾，跨 run 写父日志会撞 seq（后台路径的既有纪律）。
+         * 后台槽满 ⇒ 交不出去，只能真中止并如实说（不假装还能继续）。
+         */
+        let 结果: { status: 'completed' | 'failed'; reply: string }
+        if (signal === undefined) {
+          结果 = await 收完
+        } else {
+          const 中断 = new Promise<'aborted'>((resolve中断) => {
+            if (signal.aborted) {
+              resolve中断('aborted')
+              return
+            }
+            signal.addEventListener('abort', () => resolve中断('aborted'), { once: true })
+          })
+          const 先到 = await Promise.race([收完.then((r) => ({ kind: 'done' as const, r })), 中断])
+          if (先到 === 'aborted') {
+            const 超限 = asyncAgentRegistry().capacityError()
+            if (超限 === undefined) {
+              asyncAgentRegistry().adoptInFlight({
+                agentId: subagentId,
+                logFile,
+                controller: 交接控制器,
+                run: 收完,
+                startedAt: 起跑,
+                ...(agentType !== undefined ? { label: agentType } : { label: task }),
+              })
+              return {
+                kind: 'success',
+                output: `子代理运行中被中断——已**转后台**继续（不丢已完成的工作）：${TASK_LIST} task=subagent:${subagentId} 查最终结果 / ${SUBAGENT_STOP} ${subagentId} 停止 / ${SUBAGENT_SEND} ${subagentId} 续写`,
+              }
+            }
+            交接控制器.abort()
+            const r = await 收完
+            await deps.annotate({ type: 'subagent/report', subagentId, result: `__subagent_error__: 中断交接失败：${超限.message}` })
+            return {
+              kind: 'error',
+              message: `子代理运行中被中断，但无法转后台（${超限.message}）——已中止；会话日志：${logFile}（${r.reply.slice(0, 200)}）`,
+            }
+          }
+          结果 = 先到.r
+        }
         // 到顶被中止 ⇒ **不谎报完成**（report 也如实记）
         const 停顿中止 = 前台.watchdog.exhaustedReason()
         if (停顿中止 !== undefined) {
           const message = `subagent: ${停顿说明(停顿中止)}${看门狗提示.length > 0 ? `；${看门狗提示.join('；')}` : ''}`
           await deps.annotate({ type: 'subagent/report', subagentId, result: `__subagent_error__: ${message}` })
-          return { kind: 'error', message: `${message}${await 收尾隔离()}` }
+          return { kind: 'error', message }
+        }
+        if (结果.status === 'failed') {
+          await deps.annotate({ type: 'subagent/report', subagentId, result: `__subagent_error__: ${结果.reply}` })
+          return { kind: 'error', message: `subagent: 子代理执行失败（${结果.reply}）` }
         }
         // 结果回主（subagent/report）→ 返回 reply 给主代理继续
-        await deps.annotate({ type: 'subagent/report', subagentId, result: result.reply })
-        return { kind: 'success', output: result.reply + (await 收尾隔离()) }
+        await deps.annotate({ type: 'subagent/report', subagentId, result: 结果.reply })
+        return { kind: 'success', output: 结果.reply }
       } catch (error) {
         // 子代理灾难性失败：仍落 report（保 start/report 成对可审计），结果带错误摘要；回主 error result 由 LLM 决策
         前台?.watchdog.stop()

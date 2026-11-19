@@ -85,7 +85,7 @@
 #### P1（17 项，按维度；P0 全部完成后动）
 
 - [x] **吸收 P1-a 副作用串行 + 前批失败即跳过后续副作用**（01 维）—— 2026-11-19 落地：只读仍有界并行；副作用（写/编辑/命令）按 `calls` 顺序串行；本批任一 **shell** 失败 ⇒ 后续副作用回 `{code:'skipped-prior-failure'}` 不执行（写/编辑失败不连坐）；`tool/batch` 增可选 `skipped`。验证：parallel-tools 三例（只读峰值>1 / 副作用峰值=1 且顺序 / `[bash(失败),write_file]` ⇒ skipped + 文件未生成 + batch.skipped=1 / 写失败不连坐）、limits 测试改用只读工具、TUI 真 pty 串行硬证据 ≥7s。
-- [ ] **吸收 P1-b 子代理「前台→后台」交接**（01 维）——落点 `agent/runner.ts` runSubagent 出口；判据：前台子代理运行中取消 ⇒ 返回 agentId、`subagent_query` 可读最终 reply。
+- [x] **吸收 P1-b 子代理「前台→后台」交接**（01 维）—— 2026-11-19 落地：前台子代理信号链改为「看门狗 + 交接控制器」（不再合并父信号）；父级中断 ⇒ `AsyncAgentRegistry.adoptInFlight` 接管在飞 run，返回 `已转后台 task=subagent:<id>`，之后 task_list 可查最终 reply / stop 可停；交接受后台并发上限约束（满了真中止并如实说）；交接不写 `subagent/report`（跨 run 写日志会撞 seq）。验证：`subagent-handoff.test.ts` 7 例（adopt 完成/stop/容量/重复 id；工具路径中断 ⇒ agentId + 子信号未被 abort + 完成可查 + 只写 start；满槽 ⇒ 真中止；无中断行为不变）。
 - [ ] **吸收 P1-c 子代理续跑前校验身份摘要**（01 维）——落点 `session/event/schema.ts`（`subagent/start` 补摘要）+ `agent/runner.ts`；判据：同 logFile 换 cwd/工具集后续跑 ⇒ 结构化拒绝且日志不新增事件。
 - [ ] **吸收 P1-d 压缩阈值纳入静态 system + 工具面开销**（02 维）——落点 `session/context-budget.ts:339-345`；判据：window 128k + 工具面 ≈30k + 历史 ≈70k 时压缩应触发（现口径只能等 400）。
 - [ ] **吸收 P1-e 保留窗口内超长 tool result 也做头尾裁剪**（02 维）——落点 `session/compaction.ts` / `fold.ts`；判据：保留窗口含 40k 字符结果时投影降 ≥30k 且协议自证仍过。
