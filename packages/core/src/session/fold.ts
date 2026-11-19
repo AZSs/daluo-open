@@ -9,6 +9,7 @@ import type { PermissionOption, RiskLevel } from '../agent/permission-options.ts
 import { isNormalizedWriteScope } from './team-write-scope.ts'
 import { renderCompactionAttachments } from './compaction.ts'
 import { BRANCH_SUMMARY_PREFIX, foldedNote, SUMMARY_PREFIX } from './summary-mark.ts'
+import { emptySession } from './fold-empty.ts'
 
 /** 投影出的用户消息（message/user 的投影形态）。 */
 export interface FoldedUserMessage {
@@ -150,6 +151,8 @@ export interface FoldedSession {
   sessionId?: string
   messages: SessionMessage[]
   toolCalls: Map<string, ToolCallState>
+  /** 工具域投影期拒绝应用的违规（issue #67：孤儿 `tool/intent`）——同 team/asks 的 failures 口径。 */
+  toolFailures: string[]
   /** agent 进度清单（todo/update 最新整表；compaction 不触碰——见 foldEvent 的 todo/update case）。 */
   todos: Todo[]
   /** 计划模式（plan/mode 最新值；compaction 不触碰）。 */
@@ -218,19 +221,7 @@ export interface FoldedSession {
   team: FoldedTeam
 }
 
-export function emptySession(): FoldedSession {
-  return {
-    messages: [],
-    toolCalls: new Map(),
-    todos: [],
-    planMode: false,
-    archived: false,
-    inbox: { pending: [], failures: [] },
-    asks: { pending: [], failures: [] },
-    feedback: { entries: [], failures: [] },
-    team: { members: [], messages: [], tasks: [], results: [], delivered: new Set(), failures: [] },
-  }
-}
+export { emptySession } from './fold-empty.ts'
 
 /** 拒绝应用一条 team 事件并记录违规（state 保持「最后一个合法状态」）。 */
 function rejectTeam(state: FoldedSession, reason: string): FoldedSession {
@@ -495,7 +486,9 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
     case 'tool/intent': {
       const target = state.toolCalls.get(event.toolCallId)
       if (target === undefined) {
-        throw new Error(`fold: tool/intent 找不到对应 tool-call '${event.toolCallId}'`)
+        // **具名损坏 + 跳过**（issue #67）：fold 对已落盘事件永不 throw（否则日志再也打不开）。
+        state.toolFailures.push(`tool/intent 找不到对应 tool-call '${event.toolCallId}'（seq=${event.seq}，已跳过）`)
+        return state
       }
       target.intent = { inputDigest: event.inputDigest, inputChars: event.inputChars }
       return state

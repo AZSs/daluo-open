@@ -292,3 +292,36 @@ describe('文件会话（回归护栏）', () => {
     expect(new Set(logged.map((e) => e.sessionId))).toEqual(new Set(['s-original']))
   })
 })
+
+/**
+ * issue #59：盘上会话有写者锁，内存会话什么都没有——同一 `AgentSession` 并发两次 `run()` 会各自
+ * `nextSeq()` 写到同一份内存日志上（重复 seq / 交错事件）。判据：同一会话并发 run **严格串行**。
+ */
+describe('会话级串行（issue #59）', () => {
+  it('★ 同一内存 session 并发两次 run：第二次等第一次结束，事件 seq 严格单调无重复', async () => {
+    const 轨迹: string[] = []
+    let n = 0
+    const fetchMock = vi.fn(async () => {
+      n += 1
+      const 本次 = n
+      轨迹.push(`call${本次}-start`)
+      await new Promise((r) => setTimeout(r, 30))
+      轨迹.push(`call${本次}-end`)
+      return new Response(JSON.stringify({
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: `答${本次}` } }],
+      }), { status: 200 })
+    })
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock as unknown as typeof fetch)
+    const session = createAgentSession({ sessionId: 's-concurrent', llm, decision: newDecision() })
+    const 事件: SessionEvent[] = []
+    session.subscribe((e) => 事件.push(e))
+
+    const [a, b] = await Promise.all([session.run('第一问'), session.run('第二问')])
+    expect([a.reply, b.reply]).toEqual(['答1', '答2'])
+    // 严格串行：call1 完整结束之后 call2 才开始（并发时会是 start,start,…）
+    expect(轨迹).toEqual(['call1-start', 'call1-end', 'call2-start', 'call2-end'])
+    const seqs = 事件.map((e) => e.seq)
+    expect(new Set(seqs).size, '不许重复 seq').toBe(seqs.length)
+    expect([...seqs].sort((x, y) => x - y), '必须单调递增（订阅序）').toEqual(seqs)
+  })
+})
