@@ -8,6 +8,7 @@ import { mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SUBAGENT_STOP, TASK_LIST } from './tools/names.ts'
+import type { SubagentIdentity } from './subagent-identity.ts'
 
 /** 子代理持久 session 目录（resume 续写用——进程内持久可寻址，比 mkdtemp 临时目录可续写；进程死即灭由 OS 清理）。 */
 export const SUBAGENTS_DIR = join(tmpdir(), 'daluo-subagents')
@@ -93,6 +94,12 @@ export interface AsyncAgentTask {
    * （状态栏「还有几个在跑」、`/status` 的一条一行）——`agentId` 是排障用的，屏上没人靠它认识任务。
    */
   label?: string
+  /**
+   * **发起时的身份摘要**（`P1-c`）：续跑（`subagent_send`）前据此比对——同 logFile 换了 cwd/工具集
+   * 就拒绝续跑（见 `subagent-identity.ts`）。进程内运行态（豁免语义）：进程死即灭，续跑本来也只在
+   * 同进程内可用。旧任务没有它 ⇒ 比对跳过（零迁移，不把「不知道」当成「不匹配」）。
+   */
+  identity?: SubagentIdentity
 }
 
 /** 执行器：跑一个子代理，返回结果。signal = 外部取消（stop abort）；logFile = 持久 session 路径（resume 续写）。 */
@@ -144,6 +151,7 @@ export class AsyncAgentRegistry {
     run: Promise<{ status: 'completed' | 'failed'; reply: string }>
     label?: string
     startedAt?: string
+    identity?: SubagentIdentity
   }): void {
     const 超限 = this.capacityError()
     if (超限) throw 超限
@@ -155,6 +163,7 @@ export class AsyncAgentRegistry {
       logFile: input.logFile,
       startedAt: input.startedAt ?? new Date().toISOString(),
       ...(input.label !== undefined ? { label: input.label } : {}),
+      ...(input.identity !== undefined ? { identity: input.identity } : {}),
     }
     this.tasks.set(input.agentId, task)
     this.controllers.set(input.agentId, input.controller)
@@ -188,7 +197,7 @@ export class AsyncAgentRegistry {
   }
 
   /** 启动异步子代理（同步返回 agentId，子代理异步跑）。agentId 可注入（subagent 工具传 subagentId 关联事件溯源）。 */
-  spawn(run: AsyncAgentRun, agentId?: string, label?: string): { agentId: string } {
+  spawn(run: AsyncAgentRun, agentId?: string, label?: string, identity?: SubagentIdentity): { agentId: string } {
     // 上限是**不变量**（G5-04）：工具层有更早、更友好的一次预检，但任何调用方都不该绕过它。
     const 超限 = this.capacityError()
     if (超限) throw 超限
@@ -202,6 +211,7 @@ export class AsyncAgentRegistry {
       logFile,
       startedAt: new Date().toISOString(),
       ...(label !== undefined ? { label } : {}),
+      ...(identity !== undefined ? { identity } : {}),
     }
     this.tasks.set(id, task)
     const controller = new AbortController()

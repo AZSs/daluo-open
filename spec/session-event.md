@@ -314,3 +314,13 @@ failed 会让「这批失败了 N 条」读起来像「N 条真跑失败了」�
 
 所以增一个**可选** `skipped: number`（只在 >0 时写）：零迁移（旧日志没有这个字段），老形态逐字不变。
 它是**调度事实**（与 `ok/failed` 同层），不进 fold 投影（`ignorable: true` 的老约定照旧）。
+
+## 演进：`subagent/start` 增可选 `identity`（2026-11-19，若存对比吸收 `P1-c`）
+
+子代理续跑前要校验身份（`spec/a3-subagent.md` 演进「续跑前校验身份摘要」），而「身份」目前只有发起方知道。
+所以 `subagent/start` 增一个**可选**字段：
+
+- `identity: { cwd?: string; toolsDigest: string }`——cwd + 工具面的 sha256 摘要（见 `agent/subagent-identity.ts`）。
+- 可选 ⇒ 旧日志零迁移（没有它照旧可读，续跑比对跳过）；digest 固定 64 位（schema 校验长度，防「摘要写了个
+  半截但看起来像摘要」）。
+- 它是**发起方的事实**（审计/回放面），不进 fold 投影；子会话自己的日志里没有它。
