@@ -340,3 +340,21 @@ _Avoid_: 把 sandbox 规则硬编码进 policy（policy 是 plugin 可插拔的�
 
 **测试**：`policy.test.ts`（bash 放行 / 只读工具放行的 sandbox 都带 `readOnlyRoots`；不配置时形状逐字不变）；
 `sandbox-c4.test.ts`（bwrap `--ro-bind`、seatbelt deny 顺序，既有）。
+
+## 演进：env 脱敏的模式扩展（issue #63，2026-11-19）
+
+**问题**：四类名字模式（`*KEY*/*SECRET*/*TOKEN*/*PASSWORD*`）漏掉常见凭据名：`GITHUB_PAT`/`GH_PAT`
+（PAT 不匹配任何一类）、`NPM_CONFIG__AUTH`、`CREDENTIALS`，以及**名字完全干净、值里带凭据**的连接串
+（`DATABASE_URL=postgres://user:pass@host/db`）。
+
+**做法**（`agent/env-scrub.ts`）：
+- 名字模式补三条：`pat`（边界 `(^|_)PAT(_|$)`——裸 `PAT` 子串会误伤 `PATH`）、`credential`、
+  `auth`（只认 `_AUTH` / `AUTH_` 边界——`AUTHORIZED_KEYS_PATH` 这类合法配置不许被误摘）。
+- 新增**值形状**模式 `SENSITIVE_VALUE_PATTERNS`：值匹配 `scheme://user:pass@` 的连接串也摘（按名字扫不到）。
+- `DALUO_BASH_ENV_PASSTHROUGH` 的显式放行语义不变（放行优先于名字/值两条）。
+
+**边界（如实记）**：仍只按「变量名 + 值 URL 形状」两把尺；`*_JSON` 里嵌的密钥、非 URL 形态的连接串
+（`host=…;password=…`）不在本刀——与 bash 原有边界同源，不另立第二套。
+
+**测试**：`env-scrub.test.ts`（PAT/CREDENTIAL/AUTH 正例；`PATH`/`AUTHORIZED_KEYS_PATH` 反例；
+`user:pass@` URL 正例与无凭据 URL 反例；passthrough 放行）。

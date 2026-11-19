@@ -85,3 +85,43 @@ describe.skipIf(!有可用POSIX壳()) ('★ 真跑：子进程看不到密钥（
     }
   }, 20_000)
 })
+
+/**
+ * issue #63：四类名字模式漏掉常见凭据形态（`GITHUB_PAT` / `NPM_CONFIG__AUTH` / `CREDENTIALS` /
+ * 值里带 `user:pass@` 的 `DATABASE_URL`）。补模式时**必须**有「不得误伤」的反例（`PATH` /
+ * `AUTHORIZED_KEYS_PATH`）。
+ */
+describe('环境脱敏：扩展模式（issue #63）', () => {
+  it('★ PAT / CREDENTIAL / AUTH 系被摘（含 NPM 风格的 `NPM_CONFIG__AUTH`）', () => {
+    const env = scrubbedParentEnv({
+      GITHUB_PAT: 'ghp_x',
+      GH_PAT: 'x',
+      NPM_CONFIG__AUTH: 'a',
+      CREDENTIALS: 'c',
+      BASIC_AUTH: 'b',
+      PATH: '/usr/bin',
+      ALLOWED_HOSTS: 'example.com',
+    })
+    for (const 键 of ['GITHUB_PAT', 'GH_PAT', 'NPM_CONFIG__AUTH', 'CREDENTIALS', 'BASIC_AUTH']) {
+      expect(env, `${键} 必须被摘`).not.toHaveProperty(键)
+    }
+    expect(env.PATH, 'PATH 不许被 PAT 模式误伤').toBe('/usr/bin')
+    expect(env.ALLOWED_HOSTS, 'AUTH 边界不许误伤普通变量').toBe('example.com')
+  })
+
+  it('★ 值里带 `user:pass@` 的 URL 也摘（名字不带敏感词：DATABASE_URL / REDIS_URL）', () => {
+    const env = scrubbedParentEnv({
+      DATABASE_URL: 'postgres://app:s3cret@db.internal:5432/app',
+      REDIS_URI: 'redis://user:pass@cache:6379/0',
+      REDIS_URL: 'redis://localhost:6379',
+    })
+    expect(env).not.toHaveProperty('DATABASE_URL')
+    expect(env).not.toHaveProperty('REDIS_URI')
+    expect(env.REDIS_URL, '无凭据的 URL 照旧').toBe('redis://localhost:6379')
+  })
+
+  it('显式放行照旧（`DALUO_BASH_ENV_PASSTHROUGH`）', () => {
+    const env = scrubbedParentEnv({ GITHUB_PAT: 'g', DALUO_BASH_ENV_PASSTHROUGH: 'GITHUB_PAT' })
+    expect(env.GITHUB_PAT).toBe('g')
+  })
+})
