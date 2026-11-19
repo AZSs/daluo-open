@@ -395,6 +395,10 @@
 - [x] **配置边界校验（V4）** — ✅ 已修：`positiveLimit`（构造时 fail loud，测试遍历 `[0,-1,1.5,NaN,MAX_SAFE_INTEGER+1]`）。**理由**：`0` 不是 undefined，`?? 默认值` 兜不住——坏配置会静默生效成「任何操作都撞上限」
 
 ### CLI / 产品
+- [x] **git hook 环境脱敏 + subagent_send 续跑工具集**（2026-11-19，GitHub issue #61 / #68）—— **已落**：
+  #61 `gitSpawnEnv` 复用 `scrubbedParentEnv`（仓库 hook 读不到父进程密钥）；#68 后台 spawn 记录工具集、
+  `subagent_send` 续跑原样传回（续跑那轮真能调 read_file）。
+  - 判据 / 落法 / 验证的原文 → `TODO-archive/2026-11.md` §「git hook 环境脱敏 + subagent_send 续跑工具集」
 - [x] **会话日志与会话级串行两处缺陷**（2026-11-19，GitHub issue #67 / #59）—— **已落**：
   #67 `tool/intent` 孤儿落盘前拒收 + fold 具名损坏跳过（坏日志不再让会话永久打不开）；
   #59 `createAgentSession` 内部会话级串行队列（内存载体并发 run 不再撞 seq）。
