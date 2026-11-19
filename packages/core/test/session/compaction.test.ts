@@ -53,7 +53,7 @@ describe('G1-53 保留窗口的 token 预算（叠加在条数之上）', () => 
     expect(保留条数([], 5, 1_000), '空历史 ⇒ 0').toBe(0)
   })
 
-  it('★ E2E：巨大 tool result 在**最近一轮**（分级回收不碰它）⇒ token 预算把保留窗口压到 1 条', async () => {
+  it('★ E2E：大 tool result 在**最近一轮** ⇒ token 预算把保留窗口压到 1 条', async () => {
     const logFile = await tempLogFile()
     const log = await EventLog.create(logFile)
     const sessionId = 's1'
@@ -64,14 +64,15 @@ describe('G1-53 保留窗口的 token 预算（叠加在条数之上）', () => 
     await 追加({ type: 'session/created' })
     // 先来很多小轮（这些会被摘要折掉）
     for (let i = 0; i < 10; i += 1) for (const e of round(sessionId, seq, `小${i}`)) { seq += 1; await log.append(e) }
-    // **最近一轮**是一条 40k 字符的 tool result（≈10k token）：它在「当前这一步」，分级回收（P0-4）**不碰**
-    // 最近一条 assistant 消息里的调用 ⇒ 这里走的确实是 keepTokens 的保留窗口逻辑。
+    // **最近一轮**是一条 8_000 字符的 tool result（≈2k token）：8_000 **低于** `PRUNE_MIN_CHARS`(8192)
+    // ⇒ 分级回收（P0-4 第一阶段保护当前这一步；P1-e 第二阶段也只收 >8192 的）不碰它，
+    // 这里走的确实是 keepTokens 的保留窗口逻辑。
     await 追加({ type: 'message/user', content: '跑个大命令' })
     await 追加({ type: 'message/assistant', content: [{ type: 'tool-call', toolCallId: 'c_big', toolName: 'bash', input: { command: 'big' } }] })
-    await 追加({ type: 'tool/result', toolCallId: 'c_big', output: 'y'.repeat(40_000) })
+    await 追加({ type: 'tool/result', toolCallId: 'c_big', output: 'y'.repeat(8_000) })
     const 投影前 = foldToLlmMessages(foldSession(log.snapshot()))
 
-    const verdict = await compactSession(log, { keepMessages: 40, keepTokens: 2_000, force: true })
+    const verdict = await compactSession(log, { keepMessages: 40, keepTokens: 1_500, force: true })
     expect(verdict.committed, '压缩真的提交了').toBe(true)
     const ev = log.snapshot().find((e) => e.type === 'compaction/summary')
     expect(ev, '这是摘要路径（不是裁剪）').toBeDefined()

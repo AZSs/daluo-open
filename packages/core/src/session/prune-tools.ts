@@ -55,22 +55,30 @@ export interface PruneVerdict {
 }
 
 /**
- * 裁剪候选：投影里序列化后超长、未裁过、且**不属于最近一条 assistant 消息**的工具结果。
+ * 裁剪候选：投影里序列化后超长、未裁过的工具结果。
  *
- * 为什么保护最近一条：那批结果是「当前这一步正在用的东西」——裁它会让模型在需要细节时立刻重读，
- * 反而多一轮。旧的（上一轮以前的）结果才是「已经用过、只需要认出上下文」的那类。
+ * **保护最近一条 assistant 的调用**（`protectLatest` 缺省 `true`）：那批结果是「当前这一步正在用的
+ * 东西」——裁它会让模型在需要细节时立刻重读，反而多一轮。旧的（上一轮以前的）结果才是
+ * 「已经用过、只需要认出上下文」的那类。
+ *
+ * **`protectLatest: false` = 保留窗口里的超长结果也裁**（`P1-e`）：摘要压缩的保留窗口往往正是
+ * 「最近这一步」——一条 40k 的 `read_file` 留在窗口里，摘要压完投影仍然巨大（`keepTokens` 那句
+ * 「单条就超预算时保留的就是它」直接把问题留在窗口里）。此时允许裁它：**头 + 尾 + 可回查标记**，
+ * tool-call / tool/result 的配对不变（协议自证照过），细节仍可按 seq 回查（`session_read`）。
  */
-export function pruneCandidates(log: EventLog): PruneItem[] {
+export function pruneCandidates(log: EventLog, opts: { protectLatest?: boolean } = {}): PruneItem[] {
   const state = log.state
-  /** 最近一条 assistant 消息里的 tool-call id（保护）。 */
+  /** 最近一条 assistant 消息里的 tool-call id（`protectLatest` 时保护）。 */
   const 保护 = new Set<string>()
-  for (let i = state.messages.length - 1; i >= 0; i -= 1) {
-    const m = state.messages[i]
-    if (m?.role !== 'assistant' || !Array.isArray(m.content)) continue
-    for (const p of m.content as { type: string; toolCallId?: string }[]) {
-      if (p.type === 'tool-call' && p.toolCallId !== undefined) 保护.add(p.toolCallId)
+  if (opts.protectLatest !== false) {
+    for (let i = state.messages.length - 1; i >= 0; i -= 1) {
+      const m = state.messages[i]
+      if (m?.role !== 'assistant' || !Array.isArray(m.content)) continue
+      for (const p of m.content as { type: string; toolCallId?: string }[]) {
+        if (p.type === 'tool-call' && p.toolCallId !== undefined) 保护.add(p.toolCallId)
+      }
+      break // 只保护最近一条 assistant
     }
-    break // 只保护最近一条 assistant
   }
   const 出: PruneItem[] = []
   for (const [id, call] of state.toolCalls) {
@@ -92,13 +100,13 @@ export function pruneCandidates(log: EventLog): PruneItem[] {
  */
 export async function pruneLongToolResults(
   log: EventLog,
-  options: { force?: boolean; now?: number } = {},
+  options: { force?: boolean; now?: number; protectLatest?: boolean } = {},
 ): Promise<PruneVerdict> {
   const sessionId = log.state.sessionId
   if (!sessionId) throw new Error('prune: 日志无 sessionId')
   const beforeMessages = foldToLlmMessages(log.state)
   const beforeTokens = estimateMessagesTokens(beforeMessages)
-  const items = pruneCandidates(log)
+  const items = pruneCandidates(log, { ...(options.protectLatest !== undefined ? { protectLatest: options.protectLatest } : {}) })
   if (items.length === 0) {
     return { committed: false, reason: 'no-reclaim', estimate: estimateReclaim(beforeTokens, beforeTokens, false), items: [] }
   }

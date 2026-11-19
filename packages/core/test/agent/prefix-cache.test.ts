@@ -93,7 +93,14 @@ describe('① 日志 append ⇒ 消息序列 append（纯函数）', () => {
 })
 
 /** 记录每次真请求（messages/tools）的 mock LLM；按请求序号给脚本化答复。 */
-function recordingLlm(script: (n: number, msgs: readonly ChatMessage[]) => Record<string, unknown>): {
+function recordingLlm(
+  script: (n: number, msgs: readonly ChatMessage[]) => Record<string, unknown>,
+  /**
+   * provider 回的 usage（缺省固定 10）。**判据涉及 token 估算时给真实量级**：固定 10 会让本仓的
+   * token 自校准（`observe(chars, promptTokens)`）把估算比值压到极小，随后整请求估算失去分辨力。
+   */
+  usageOf: (msgs: readonly ChatMessage[]) => { prompt_tokens: number; completion_tokens: number } = () => ({ prompt_tokens: 10, completion_tokens: 5 }),
+): {
   llm: LlmClient
   requests: { messages: ChatMessage[]; withTools: boolean }[]
 } {
@@ -102,7 +109,7 @@ function recordingLlm(script: (n: number, msgs: readonly ChatMessage[]) => Recor
     const body = JSON.parse(init.body as string)
     requests.push({ messages: body.messages, withTools: Array.isArray(body.tools) && body.tools.length > 0 })
     return new Response(
-      JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: script(requests.length, body.messages) }], usage: { prompt_tokens: 10, completion_tokens: 5 } }),
+      JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: script(requests.length, body.messages) }], usage: usageOf(body.messages) }),
       { status: 200, headers: { 'Content-Type': 'application/json' } },
     )
   }) as unknown as typeof fetch
@@ -190,26 +197,30 @@ describe('③ 压缩摘要那次调用复用主请求的前缀（暖前缀）', 
     const dir = await tempDir()
     const decision = new Context()
     let 主请求数 = 0
+    // usage 给真实量级（4 字符/token）：固定 10 会让 token 自校准把估算比值压垮，
+    // **P1-d 起阈值比整请求估算**，估算失真就测不到压缩（实测：固定 10 时第 2 轮 promptTokens 只剩 1_420）。
     const { llm, requests } = recordingLlm((_n, msgs) => {
       const last = msgs.at(-1)
       const isSummaryMsg = typeof last?.content === 'string' && last.content.includes('不要调用任何工具')
       if (isSummaryMsg) return { role: 'assistant', content: '摘要：X' }
       主请求数 += 1
       return toolThenText(主请求数) // 前两次主请求要求调工具（第二轮才有「前置主请求」）
-    })
+    }, (msgs) => ({ prompt_tokens: Math.ceil(JSON.stringify(msgs).length / 4), completion_tokens: 5 }))
     try {
       await new AgentRunner().run({
         prompt: '读一下 a.txt', sessionId: 's1', logFile: join(dir, 's.jsonl'), llm, decision,
         env: { cwd: dir },
         // 阈值卡在「第 1 轮之后、第 2 轮之前」：第 1 轮不压缩（否则压缩会重写历史头，前缀本就该重置），
         // 第 2 轮才压。**`P1-d` 起阈值比的是整请求估算**（历史 + 静态 system + 工具定义，实测第 1 轮
-        // ≈1_808 token：历史 32 + 静态开销 1_776；第 2 轮的 20_000 字符工具结果把它推到 ≈4_700 token，
+        // ≈1_808 token：历史 32 + 静态开销 1_776；第 2 轮的 8_000 字符工具结果把它推到 ≈2_700 token，
         // 其中估算比值还受 provider 实测 usage 自校准影响）⇒ 阈值取 2_500 落在两者之间。
+        // **工具结果必须低于 `PRUNE_MIN_CHARS`(8192)**：否则 P1-e 的第二阶段会先把它裁掉（投影变小 ⇒
+        // 阈值不再被越过，这条判据测的就不再是「摘要请求复用暖前缀」）。
         // **窗口本身不能取 2_500**：摘要那次调用要复用主请求（含工具 schema）当暖前缀，窗口太小会让
         // 「剩余上下文不足以生成语义摘要」直接降级成规则摘要（实测阈值=窗口=2_400 时剩余 −1572）。
         // 所以窗口给 20k、用预留把**阈值**压回 2_500：threshold = 20_000 − 17_500 − 0 = 2_500。
         compact: { contextWindowTokens: 20_000, reserveOutputTokens: 17_500, bufferTokens: 0, keepMessages: 40, enableLlmSummary: true },
-        tools: [{ name: 'read_file', description: 'r', parameters: { type: 'object' }, readOnly: true, async run() { return { kind: 'success' as const, output: 'x'.repeat(20_000) } } }],
+        tools: [{ name: 'read_file', description: 'r', parameters: { type: 'object' }, readOnly: true, async run() { return { kind: 'success' as const, output: 'x'.repeat(8_000) } } }],
       })
     } finally {
       await decision.fiber.dispose()

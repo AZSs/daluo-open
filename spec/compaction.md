@@ -265,3 +265,27 @@ src/ruocun/agent/context_runtime.py` 的 `_summarize`），规则截断只作降
 `promptTokens`，`tokens` 不动）；`agent/compact-overhead.test.ts` 三例（大 coreSystem 把历史推过阈值 ⇒
 真压缩；同一历史 + 小开销 ⇒ 不压缩；**大工具 schema** 同样推过阈值 ⇒ 压缩）；`prefix-cache.test.ts`
 的阈值算式按新口径重定（窗口保持足够大以承载摘要那次暖前缀调用）。
+
+## 演进：保留窗口里的超长 tool result 也裁（`P1-e`，2026-11-19）
+
+**缺陷对象**：`P0-4` 的裁剪**保护「最近一条 assistant 消息里的调用」**（当前这一步要完整）——于是压缩后的
+**保留窗口**里常常正躺着一条 40k 的 `read_file`/构建日志：摘要压完，投影仍然巨大（`保留条数` 的
+「单条就超预算时保留的就是它」会把它原样留下）。`keepTokens` 只能把它挡在**窗口外**（进摘要，丢细节），
+挡不住「它就是窗口」。
+
+**做法**（`prune-tools.ts` + `compaction.ts` 的两阶段）：
+- `pruneCandidates(log, { protectLatest })`：缺省 `true`（P0-4 语义不变）；`false` 时**连最近一条
+  assistant 的调用一起进候选**。
+- `compactSession` 里：第一阶段照旧（保护当前这一步）；**没提交**就再来一轮 `protectLatest:false`
+  ——「保留窗口里的超长结果」裁成**头 4k + 尾 1k + 可回查标记**。`tool-call` / `tool/result` 的配对
+  不变 ⇒ 请求协议自证仍过；细节仍可按 seq 回查（`session_read`，`P0-5`）。
+- 同一条纪律：**够用就不摘要**（零 LLM 成本的裁剪优先）；reclaim 闸照旧（回收不够不提交，一个事件都不写）。
+
+**为什么敢裁「当前这一步」**：模型此刻需要的是「这条结果是哪次跑、结论/报错在哪」，这正是头尾能给到的；
+真要看全文有 `session_read`。代价是**多一次工具调用**（读回细节），收益是整条历史不再被一条输出顶满。
+
+**测试**：`test/session/compaction-prune.test.ts`——`protectLatest:false` 时才进候选（默认仍保护）；
+40k 结果在「当前这一步」⇒ `compactSession` 第二阶段提交、**投影降 ≥30k 字符**、`summarize` 零调用、
+标记在场、tool 消息仍与 tool-call 配对；真跑一轮（`AgentRunner`）⇒ 请求协议自证通过且 `context/report`
+存在（证明真发出去了）。`compaction.test.ts` 的 G1-53 E2E 改用 **8k（< PRUNE_MIN_CHARS 8192）** 的大结果，
+让它继续只测 keepTokens 的窗口逻辑（否则会被 P1-e 先裁掉）。
