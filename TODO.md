@@ -395,6 +395,11 @@
 - [x] **配置边界校验（V4）** — ✅ 已修：`positiveLimit`（构造时 fail loud，测试遍历 `[0,-1,1.5,NaN,MAX_SAFE_INTEGER+1]`）。**理由**：`0` 不是 undefined，`?? 默认值` 兜不住——坏配置会静默生效成「任何操作都撞上限」
 
 ### CLI / 产品
+- [x] **发布防护 + tracked 体积闸**（2026-11-19，GitHub issue #72）—— **已落**：
+  7 个内部包补 `private`、cli/core 补全 publishConfig；新增 `check:publish-guard`（非 private 必须
+  publishConfig + LICENSE）与 `check:tracked-budget`（`git ls-files` 总量 + `.scratch`/`spec`/归档分项上限，
+  `--tighten` 只降不升），两闸进 check 链与 gate-registry。
+  - 判据 / 落法 / 验证的原文 → `TODO-archive/2026-11.md` §「发布防护 + tracked 体积闸」
 - [x] **工程收尾：构建原子化 / CI / 文档漂移**（2026-11-19，GitHub issue #71 / #55 / #66）—— **已落**：
   #71 构建原子化（dist.tmp 换名、manifest 成功后才原子写、包发现扫目录、BUILD-STAMP 进 verify-install）；
   #55 `.github/workflows/check.yml`（npm ci → build → check）+ 同形守卫；
