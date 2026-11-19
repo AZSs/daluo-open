@@ -395,6 +395,10 @@
 - [x] **配置边界校验（V4）** — ✅ 已修：`positiveLimit`（构造时 fail loud，测试遍历 `[0,-1,1.5,NaN,MAX_SAFE_INTEGER+1]`）。**理由**：`0` 不是 undefined，`?? 默认值` 兜不住——坏配置会静默生效成「任何操作都撞上限」
 
 ### CLI / 产品
+- [x] **会话日志与会话级串行两处缺陷**（2026-11-19，GitHub issue #67 / #59）—— **已落**：
+  #67 `tool/intent` 孤儿落盘前拒收 + fold 具名损坏跳过（坏日志不再让会话永久打不开）；
+  #59 `createAgentSession` 内部会话级串行队列（内存载体并发 run 不再撞 seq）。
+  - 判据 / 落法 / 验证的原文 → `TODO-archive/2026-11.md` §「会话日志与会话级串行两处缺陷」
 - [x] **传输/进程两处缺陷**（2026-11-19，GitHub issue #52 / #57）—— **已落**：
   #52 非流式响应体也受 `timeoutMs` 约束（`LlmTimeoutError`，不永久挂起）；
   #57 后台 `stop` 改 TERM→宽限→KILL、状态等进程退出才落 `stopped`（不再先改字；task_stop 回执改「已请求停止」）。

@@ -4,7 +4,7 @@ import { join, relative } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { EventLog, withLogLock } from '../../src/session/event-log.ts'
-import { appendEvent, loadEvents } from '../../src/session/storage/jsonl.ts'
+import { appendEvent, loadEvents, serializeEvent, versionHeaderLine } from '../../src/session/storage/jsonl.ts'
 import { foldSession } from '../../src/session/fold.ts'
 import { emptySession } from '../../src/session/fold.ts'
 import type { SessionEvent } from '../../src/session/event/schema.ts'
@@ -567,5 +567,53 @@ describe('跨实例并发：闸按文件路径共享（issue #27）', () => {
       await log.append(事件(2, '闸内直写'))
     })
     expect((await EventLog.restore(file)).snapshot().map((e) => e.seq)).toEqual([1, 2])
+  })
+})
+
+/**
+ * issue #67：`tool/intent` 原缺配对校验（`tool/result` 有），而 `fold` 遇孤儿 intent 直接 throw。
+ * 由于 append 是「先落盘、再投影」，一条孤儿 intent 会把整个会话日志写死（下次 restore 仍 throw）。
+ */
+describe('tool/intent 孤儿：写侧拒收 + 读侧可打开（issue #67）', () => {
+  const 孤儿intent = (seq: number, toolCallId: string): SessionEvent => ({
+    sessionId: 's1',
+    seq,
+    ts: '2026-09-07T00:00:02.000Z',
+    type: 'tool/intent',
+    toolCallId,
+    toolName: 'bash',
+    inputDigest: 'a'.repeat(64),
+    inputChars: 3,
+  })
+
+  it('★ append 孤儿 intent ⇒ 落盘前拒收，文件一个字节没变', async () => {
+    const file = await tempFile()
+    const log = await EventLog.create(file)
+    await log.append(createdEvent)
+    const 前 = await readFile(file, 'utf8')
+
+    await expect(log.append(孤儿intent(2, 'call-does-not-exist'))).rejects.toThrow(/tool\/intent 找不到对应 tool-call/)
+    expect(await readFile(file, 'utf8'), '被拒的事件不许落盘').toBe(前)
+    expect(log.snapshot()).toHaveLength(1)
+  })
+
+  it('★ 手工塞一条孤儿 intent 的日志：restore 能打开（不 throw），并记进 fold 的具名损坏', async () => {
+    const file = await tempFile()
+    const 事件s: SessionEvent[] = [
+      createdEvent,
+      {
+        sessionId: 's1',
+        seq: 2,
+        ts: '2026-09-07T00:00:01.000Z',
+        type: 'message/assistant',
+        content: [{ type: 'text', text: 'hi' }],
+      },
+      孤儿intent(3, 'ghost-call'),
+    ]
+    await writeFile(file, versionHeaderLine() + 事件s.map((e) => serializeEvent(e)).join(''), 'utf8')
+
+    const restored = await EventLog.restore(file)
+    expect(restored.snapshot(), '日志要能完整打开').toHaveLength(3)
+    expect(restored.state.toolFailures.join('\n'), '具名损坏要可见').toContain('ghost-call')
   })
 })

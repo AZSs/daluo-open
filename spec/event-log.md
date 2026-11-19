@@ -123,3 +123,24 @@ async append(event: SessionEvent): Promise<void>
 > 契约文本见上面 §2 的「闸按规范化文件路径分键」「串行 ≠ 重新取号」「可重入」三条；
 > #14 按实例分键的裁定**已被本条取代**，成因、实测形状、判据与 4 个变异见
 > `event-log-history.md`（同名小节）。
+
+## 演进：`tool/intent` 与 `tool/result` 的配对校验对齐（issue #67，2026-11-19）
+
+**问题**：`append` 对 `tool/result` 有「找不到对应 tool-call 就拒收」的前置校验，对 `tool/intent` 没有；
+而 `fold` 遇孤儿 `tool/intent` **直接 throw**。由于 append 是「先落盘、后投影」，一次孤儿 intent 的后果是
+事件已写进 JSONL、内存 fold 抛错、下一次 `restore` 重放到同一处再抛 ⇒ **整份会话日志永久打不开**。
+这与本文「fold 永不拒已落盘事件（`current === foldSession(events)` 恒成立）」自述直接矛盾。
+
+**做法**：
+- 写侧：`append` 在**落盘前**校验 `tool/intent` 的 `toolCallId` 能在已投影的 tool-call 里找到（与
+  `tool/result` 同一条配对校验）——孤儿 intent 直接拒收，文件一个字节不动。
+- 读侧兜底（手工/第三方写进来的坏日志）：`fold` 的孤儿 intent 改为**具名损坏 + 跳过**——
+  记进 `FoldedSession.toolFailures`（与 `team.failures` / `asks.failures` 同一口径），
+  state 保持最后一个合法状态，**不 throw**。
+
+**边界（如实记）**：孤儿 `tool/result` 的 fold 分支仍 throw（写侧自 issue #18 起就拒收，绕过写侧的坏日志
+属「日志已损坏」；本笔只把 `tool/intent` 这条被实测到的路径改成可打开）。`toolFailures` 是**只读诊断面**，
+不参与模型可见内容与预算。
+
+**测试**：`event-log.test.ts`（孤儿 intent append 落盘前拒收且文件未变；手工塞一条孤儿 intent 的日志
+`restore` 能完整打开、`toolFailures` 点名该 id）。
