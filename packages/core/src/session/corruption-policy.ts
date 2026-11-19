@@ -65,7 +65,7 @@ export interface TruthReadPath {
 }
 
 /**
- * 第一方包读真相的全部路径（**38 条 / 38 文件**，2026-10-14 第 64 批 +`G8-16`；2026-10-13 实测，探针见
+ * 第一方包读真相的全部路径（**39 条 / 39 文件**，2026-10-14 第 64 批 +`G8-16`；2026-10-13 实测，探针见
  * `.scratch/g3-38-2026-10-10/probe-truth-readers.mjs`；2026-10-16 TUI 刀16 +`cli/src/tui/tui.ts`，
  * 刀17b +`cli/src/tui/resume.ts`，刀17e +`cli/src/tui/compact.ts`，刀59 +`cli/src/tui/session.ts`
  * ——会话装配从 `tui.ts` 拆出去，那里的标题回读是一个新的读点，**拆文件不等于拆掉登记**；
@@ -81,6 +81,7 @@ export interface TruthReadPath {
  * ⇒ 那 4 条成了幽灵删掉，新增 `session-log.ts` 1 条，条数 **40 → 37**。**读点搬家不等于消失**：
  * 写在闸内的重开仍然是「读真相」，损坏策略照旧要声明。
  * 2026-11-19 `P0-5` +`agent/tools/session-read.ts`（按 seq 读回会话原文；末行残行容忍并说出）——条数 **37 → 38**。
+ * 2026-11-19 `P1-l` +`cli/src/auth-stats.ts`（权限裁决统计扫会话日志；损坏进 skipped 并说出）——条数 **38 → 39**。
  *
  * 排序：按 `file` 字典序（与检测器输出同序，便于目视对账）。
  */
@@ -95,6 +96,13 @@ export const TRUTH_READ_PATHS: readonly TruthReadPath[] = [
   // eval harness（2026-11-05 起在 scripts/eval/）曾在此注册（EventLog.restore / tolerate-last-line /
   // onTruncated）：它搬出第一方包 src 后与其它仓级脚本同分类，不入本表（扫描面 = 第一方包，
   // spec/corruption-policy.md）；「末行残行 ⇒ 用例失败」的行为由 harness 判据自己钉。
+  {
+    file: 'packages/cli/src/auth-stats.ts',
+    entry: 'loadEvents',
+    policy: 'skip-and-say',
+    notice: 'skipped-list',
+    why: '`daluo auth stats`（P1-l）：扫最近 N 份会话日志做权限裁决统计——单份损坏/超版本头的日志**不假装读到**，进 `skipped[]` 并在输出里如实说「N 份读取失败已跳过」（JSON 档同样带 `skipped`）。统计是纯派生视图：少一份只是窗口变小，不编数。',
+  },
   {
     file: 'packages/cli/src/chat.ts',
     entry: 'EventLog.restore',
