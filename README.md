@@ -128,6 +128,7 @@ daluo usage [<会话>]              token 用量
 daluo session <rename|fork|summarize|revert|import|archive|unarchive>
 daluo rewind [ls|to <hash>]       文件快照列表 / 回退
 daluo gc [--apply]                回收 .daluo/ 里的派生物（缺省只看不动）
+daluo memory maintain [--apply]   记忆维护：合并同主题机器记忆 + 留存 GC（缺省只看不动）
 daluo worktree <ls|create|reset|remove>   并行隔离的工作树
 ```
 

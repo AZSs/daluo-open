@@ -41,3 +41,14 @@ export { memoryAccessFrom, memoryGrantTargetFor, memoryTarget, memoryAccess, set
 // —— 装配入口（载体用）——
 export { restoreMemoryStores } from './restore.ts'
 export { autoExtractBoundary, type AutoExtractContext } from './boundary.ts'
+export {
+  DEFAULT_MAINTENANCE_POLICY,
+  planMemoryMaintenance,
+  applyMemoryMaintenance,
+  topicOf,
+  type MaintenancePolicy,
+  type MaintenancePlan,
+  type MaintenanceApplyResult,
+  type MergeAction,
+  type RetentionAction,
+} from './maintenance.ts'

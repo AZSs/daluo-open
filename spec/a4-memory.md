@@ -202,3 +202,46 @@ memory log 在 `<cwd>/.daluo/`（项目级，跨所有 sessions）——会话1 
 > 坏值为什么必须 fail loud、落点与四条判据。
 > 一句话：`opts.enableMemory ?? 记忆面开着(env)`——不设 = 开，`0/false/off/no` = 关
 > （不建库、不挂 `remember`/`recall`/`forget`，自动抽取随之消失）。
+
+## 演进：记忆维护——合并 + 留存 GC（`P0-6`，2026-11-19）
+
+> 本节补的是大罗此前**完全空白**的一环：机器记忆（`auto`/`dream`/`consolidation`）跨会话只增不减，
+> 同命名空间的重复条目把召回挤满；`daluo gc` 明确把 `memory.jsonl` 排除在候选之外。若存的做法是
+> 「按域阈值 + 模型合并计划 + 留存分 GC」；本仓**不请模型**，用确定性规则做同一件事
+> （实现：`@daluo/memory` 的 `maintenance.ts`；CLI：`daluo memory maintain [--apply]`）。
+
+**决策 1：合并 = 同命名空间的机器记忆折叠到最新一条**
+- 命名空间 = key 的第一段（`:` 或 `/` 之前；大小写/空白不敏感）。`deploy:steps` / `deploy:rollback`
+  同属 `deploy`；没有前缀的 key 各成一组（**不合并**——规则保守于「宁可少合，不可乱合」）。
+- canonical = 语义时间（`validFrom ?? ts`）最新；同刻比 `seq`。其余条目 `forget({reason:'consolidated',
+  supersededBy: canonical})`：**正文不删**、取代链可查、`recall(..., includeHistory)` 仍看得到。
+- 取号/写盘全走既有 `MemoryLog` 写入口（不新开写路径）；取代目标必须已存在（既有 `forget` 的完整性门）。
+
+**决策 2：留存 GC = 只清「旧 **且** 低置信」的机器记忆**
+- 两道判据都要过：`ageDays ≥ retentionMinAgeDays`（缺省 90）且 `confidence ≤ retentionMaxConfidence`
+  （缺省 0.5）。留存分 `confidence × exp(-ageDays / halfLifeDays)` 只用于解释/排序，**不参与阈值**
+  （双门槛比单分数好解释、也更好调）。
+- 动作是 `forget({reason:'retention'})`：同样 invalidate-don't-delete。
+
+**两条硬豁免（不做成旋钮）**：①**人工记忆永不被自动合并/清退**（`source` 非机器渠道，含缺省）；
+②只封口不删正文。自动维护可以收拾机器自己的重复，不能替用户决定哪些口述不再需要。
+
+**契约**：`MemoryInvalidationReason` 增 `consolidated` / `retention` 两个值（`memory/invalidate.reason`
+枚举同步；旧日志零迁移——只是新增可接受值）。UI 显示原样原因字符串（与 `resolved`/`forgotten` 同款）。
+
+**幂等与确定性**：计划只看 current 条目 ⇒ 应用后重规划为空（CLI 应用后会**再规划一次**复核，
+不靠自我汇报）；分组按 key 排序、canonical 按时间+seq 定 ⇒ 同输入恒同计划（重放/演练稳定）。
+
+**CLI 面**：`daluo memory maintain` **缺省干跑**（与 `gc` 同款纪律），`--apply` 才写事件；
+`--global` / `--project <路径>` 选作用域，`--min-age-days` / `--max-confidence` 覆盖阈值，`--json` 给脚本。
+`daluo gc` **只报告**记忆维护计划并指路本命令——记忆维护动作是「追加事件」而不是「删字节」，
+不借 `--apply` 顺手改记忆（`spec/session-gc.md` 同步注明）。
+
+**边界（如实记）**：①**不压缩日志字节**——append-only 是真相，压缩需要另立快照语义，未做；本维护
+解决「召回/索引里的有效条目膨胀」，不解决文件体积；②**不请模型合并**——语义合并（不同内容归并成
+一条可读条目）留待将来（触发条件：真出现「大量不同内容同主题」的现场）；③只清机器记忆，
+所以「人工写了很多只增不减」仍要靠用户 `memory show` 审阅。
+
+**测试**：`packages/memory/test/maintenance.test.ts`（分组/canonical/豁免/双判据/策略覆盖/幂等/
+重放同态/失败逐条收集）；`packages/cli/test/memory-maintain.test.ts`（干跑零写入 / `--apply` 只追加
+invalidate / `--json` / 用法错 / gc 只报告不执行）。
