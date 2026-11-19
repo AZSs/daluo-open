@@ -7,10 +7,12 @@
  * 每条断言都在问同一个问题：**出错时文件有没有被动过**。这个仓的规范文件每轮整份注入 system，
  * 写坏它不是少一条教训，是让 daluo 之后每一轮都按残破的规范干活。
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { 采纳教训, 会话目录Of } from '../src/tui/lessons-accept.ts'
+import { 写入教训记忆 } from '../src/tui/lessons-memory.ts'
 import { 块首, 块尾, 小节标题 } from '../src/tui/lessons-doc.ts'
 import type { LessonCandidate, MineReport } from '@daluo/core/internal'
+import { rm } from 'node:fs/promises'
 
 function 候选(覆盖: Partial<LessonCandidate> = {}): LessonCandidate {
   return {
@@ -196,5 +198,87 @@ describe('会话目录口径：日志的 dirname（与 /lessons 同一条）', (
   it('空路径 ⇒ undefined（没有目录可扫，别编一个出来）', () => {
     expect(会话目录Of('')).toBeUndefined()
     expect(会话目录Of('/p/.daluo/sessions/s-1.jsonl')).toBe('/p/.daluo/sessions')
+  })
+})
+
+describe('采纳同时写长期记忆（P2：教训闭环进记忆库）', () => {
+  it('★ 规范写成功 + 记忆写成功 ⇒ 回执两半都在；记进记忆收到同一候选', async () => {
+    const { d } = 造环境({ 文件: { '/proj/CLAUDE.md': '# CLAUDE.md\n' } })
+    const 收到: LessonCandidate[] = []
+    const r = await 采纳教训('edit 需先 read_file：<路径>', {
+      ...d,
+      记进记忆: async (条) => {
+        收到.push(条)
+        return { ok: true, 回执: '已写进长期记忆（lesson-abc）' }
+      },
+    })
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(收到).toHaveLength(1)
+    expect(收到[0]!.signature).toBe('edit 需先 read_file：<路径>')
+    expect(r.回执).toContain('已写进长期记忆')
+  })
+
+  it('★ 记忆写入失败 ⇒ 规范那半已生效、但回执**如实说**（不静默半成功）', async () => {
+    const { d, 写记录 } = 造环境({ 文件: { '/proj/CLAUDE.md': '# CLAUDE.md\n' } })
+    const r = await 采纳教训('edit 需先 read_file：<路径>', {
+      ...d,
+      记进记忆: async () => ({ ok: false, error: '磁盘满了' }),
+    })
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(写记录, '规范文件仍然写了').toHaveLength(1)
+    expect(r.回执).toContain('但长期记忆没写成')
+    expect(r.回执).toContain('磁盘满了')
+  })
+
+  it('★ 规范块里已有该条（不重复写）时，记忆那半仍会执行（两半各自幂等）', async () => {
+    const 条 = 候选()
+    const { 写入教训 } = await import('../src/tui/lessons-doc.ts')
+    const 首 = 写入教训('# CLAUDE.md\n', 条)
+    expect(首.ok).toBe(true)
+    if (!首.ok) return
+    const { d } = 造环境({ 文件: { '/proj/CLAUDE.md': 首.content } })
+    const 记 = vi.fn(async () => ({ ok: true as const, 回执: '这条教训已在长期记忆里' }))
+    const r = await 采纳教训(条.signature, { ...d, 记进记忆: 记 })
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(记, '规范已有不等于记忆已有').toHaveBeenCalledTimes(1)
+    expect(r.回执).toContain('已在长期记忆里')
+  })
+
+  it('★ 真 MemoryLog + `daluo memory show`：采纳后能看见这条教训，同一条再采纳不新增', async () => {
+    const { mkdtemp, writeFile } = await import('node:fs/promises')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const { MemoryLog } = await import('@daluo/memory')
+    const { projectMemoryFile } = await import('@daluo/core/internal')
+    const { runMemoryGrantCommand } = await import('../src/memory-grants.ts')
+    const cwd = await mkdtemp(join(tmpdir(), 'daluo-lesson-e2e-'))
+    try {
+      await writeFile(join(cwd, 'CLAUDE.md'), '# CLAUDE.md\n')
+      const store = await MemoryLog.restore(projectMemoryFile(cwd))
+      const 依赖 = {
+        mine: async () => 报告(候选()),
+        read: async (路径: string) => (await import('node:fs/promises')).readFile(路径, 'utf8'),
+        write: async (路径: string, 内容: string) => (await writeFile(路径, 内容)),
+        exists: async (路径: string) => (await import('node:fs')).existsSync(路径),
+        cwd,
+        sessionsDir: join(cwd, '.daluo', 'sessions'),
+        记进记忆: (条: LessonCandidate) => 写入教训记忆(store, 条, { sessionId: 's1' }),
+      }
+      const 一 = await 采纳教训('edit 需先 read_file：<路径>', 依赖)
+      expect(一.ok).toBe(true)
+      const show = await runMemoryGrantCommand({ args: ['show', '--project', cwd], cwd })
+      expect(show.out, 'daluo memory show 能看见采纳的教训').toContain('先 `read_file` 它再 edit')
+      const 事件数 = store.snapshot().length
+      const 二 = await 采纳教训('edit 需先 read_file：<路径>', 依赖)
+      expect(二.ok).toBe(true)
+      if (!二.ok) return
+      expect(二.回执).toContain('没有重复写')
+      expect(store.snapshot().length, '同一条教训不重复写记忆').toBe(事件数)
+    } finally {
+      await rm(cwd, { recursive: true, force: true })
+    }
   })
 })

@@ -183,3 +183,34 @@ B2 的 TUI 只有 `packages/cli/src/tui/app.ts` 72 行：固定 header + 单列�
 ## 演进：异步尾巴也会落在**请求记录**里（2026-10-23，刀21 全量红）
 
 > 这一节已迁出（2026-11）：正文见 `tui-history.md`（同名小节）。
+
+## 演进：`/lessons` 采纳闭环进记忆库（`P2`，2026-11-19）
+
+**缺口（研究结论）**：`/lessons` 采纳此前只写**本仓规范文件的生成块**（`CLAUDE.md`/`AGENTS.md`）——
+那对"在这个仓里干活"有效，但**跨会话/跨项目的召回面**（`remember`/`recall`/自动召回）看不到它；
+教训仍只能靠"人再读一遍规范文件"才想起来。若存的教训采纳进的是长期记忆。
+
+**做法**（`packages/cli/src/tui/lessons-memory.ts` + `lessons-accept.ts` 的 `记进记忆` 注入）：
+- **同一份采纳同时落两处**：规范文件生成块（既有行为，可 diff/可回滚）**+ 项目长期记忆**（新）；
+- 记忆口径：`source:'consolidation'`（渠道 = 从会话日志挖掘，不是"用户当面要求"；准入闸要求
+  `origin.kind==='session'`，`origin.sessionId` 取当前会话）；`memoryType:'feedback'`；`confidence:0.8`；
+  `condition` = **触发场景（cue）**（`P0-7` 的结构字段，供召回排序/呈现）；`evidence` = 第一条硬失败
+  （`文件#seq` + 原文首行）——原文仍在 JSONL 里，记忆只登记指针；
+- **正文是可执行做法**（`教训：<lesson>（触发场景：<cue>；出现 N 次、跨 M 个会话）`），不是错误原文；
+- **同 cue 不重复写**：`key = lesson-<sha256(signature) 前 12>`（签名 = `失败签名()` 归一化后的失败首行，
+  同一个坑重挖后不变）；采纳第二次 ⇒ 判 key 当前叶子存在 ⇒ 回执「已在记忆里，没有重复写」、**不追加事件**；
+- **人格隔离沿用记忆库既有判据**：去重只看**同一人格视图**的叶子；他人格的同 key 会被 `remember` 拒，
+  编排层如实把「记忆没写成」拼进回执（规范那半已生效，属半成功——必须说出来，不静默）。
+
+**边界（如实记）**：
+- 记忆里的教训是 `feedback` 类型的一条；**不**自动改 `AGENTS.md`/技能文件之外的行为面（自动改写行为规范
+  仍要人看懂后决定，见刀75 的原始理由）；
+- 去重按**签名**而非正文相似度：同一类坑换了措辞/路径（归一化后同签名）算同一条；换了坑就是新 key；
+- TUI `/lessons` 才走这条闭环（非 TUI 入口没有"采纳"动作）；`daluo memory show`/`recall` 读的同一份
+  项目记忆文件（`<cwd>/.daluo/memory.jsonl`）。
+
+**测试**：`test/tui-lessons-memory.test.ts` 4 例——载荷确定（key 稳定、正文是做法、condition/evidence）；
+首次写入 `source=consolidation`+会话来源+`recall` 可见；**同 cue 不重复写**（不追加事件、条目仍一条）；
+人格隔离（他人格同 key 被拒且如实返回）。`test/tui-lessons-accept.test.ts` 增 4 例——两半回执都在；
+记忆写失败 ⇒ 规范已写且回执如实说；规范块已有该条时记忆那半仍执行（两半各自幂等）；
+**真 MemoryLog + `daluo memory show`**：采纳后 show 能看见这条教训、同一条再采纳不新增。

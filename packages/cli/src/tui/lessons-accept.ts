@@ -31,6 +31,11 @@ export interface 采纳依赖 {
   cwd: string
   /** 会话目录（`/lessons` 扫的那一处）；`undefined` = 这个会话没有日志路径。 */
   sessionsDir: string | undefined
+  /**
+   * **同时写进长期记忆**（`P2`，spec/tui.md 演进「教训闭环进记忆库」）：缺省不写（判据/嵌入方零回归）。
+   * 返回「已存在」也是成功（同一条教训重复采纳不该重复写）——编排层把它原样拼进回执。
+   */
+  记进记忆?: (条: LessonCandidate) => Promise<{ ok: true; 回执: string } | { ok: false; error: string }>
 }
 
 /**
@@ -85,8 +90,18 @@ export async function 采纳教训(签名: string, d: 采纳依赖): Promise<采
   }
   const 写 = 写入教训(原文, 条)
   if (!写.ok) return { ok: false, error: 写.error }
+  /** 规范文件那半的回执拼上记忆那半；记忆失败**如实说**（规范已写 ≠ 全部成功）。 */
+  const 拼记忆 = async (基础: string): Promise<采纳结果> => {
+    if (d.记进记忆 === undefined) return { ok: true, 回执: 基础 }
+    try {
+      const r = await d.记进记忆(条)
+      return { ok: true, 回执: r.ok ? `${基础}；${r.回执}` : `${基础}；但长期记忆没写成：${r.error}（规范那半已生效）` }
+    } catch (error) {
+      return { ok: true, 回执: `${基础}；但长期记忆没写成：${error instanceof Error ? error.message : String(error)}（规范那半已生效）` }
+    }
+  }
   if (写.动作 === '已在') {
-    return { ok: true, 回执: `这条已经在 ${相对} 里了（第 ${写.行} 行），没重复写——要更新计数就删掉那行后再采纳` }
+    return 拼记忆(`这条已经在 ${相对} 里了（第 ${写.行} 行），没重复写——要更新计数就删掉那行后再采纳`)
   }
 
   // ④ 写（只有内容真的变了才落盘）
@@ -96,10 +111,7 @@ export async function 采纳教训(签名: string, d: 采纳依赖): Promise<采
     return { ok: false, error: `写不进 ${相对}：${error instanceof Error ? error.message : String(error)}——原样没动` }
   }
   const 动作 = 写.动作 === '新建' ? '新建了「本仓教训」块' : '追加了一条'
-  return {
-    ok: true,
-    回执: `已采纳进 ${相对}（第 ${写.行} 行，${动作}）——git diff ${相对} 就是这次改动；删掉 start/end 之间那段即回滚`,
-  }
+  return 拼记忆(`已采纳进 ${相对}（第 ${写.行} 行，${动作}）——git diff ${相对} 就是这次改动；删掉 start/end 之间那段即回滚`)
 }
 
 /** 会话日志路径 → 会话目录（与 `/lessons` 的 `lessons()` 同一口径：目录 = 日志的 dirname）。 */
