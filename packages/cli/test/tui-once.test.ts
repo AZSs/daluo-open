@@ -127,6 +127,10 @@ describe('TUI 真闭环（G10-22：tuiOnce 真会话 → 真输出）', () => {
 
       await tuiOnce('看看 a.txt 写了什么', cwd)
 
+      // issue #57：shutdown 只请求停止；等状态落定（进程退出/宽限后 KILL）再断言。
+      for (let i = 0; i < 300 && backgroundRegistry().get(taskId)!.status === 'running'; i += 1) {
+        await new Promise((r) => setTimeout(r, 10))
+      }
       expect(backgroundRegistry().get(taskId)!.status, '一次性入口跑完 = 会话结束，不该还挂着后台任务').not.toBe('running')
     } finally {
       await mock.close()

@@ -500,3 +500,19 @@ tool_result）、双 TTL 桶、保活 ping、以及「缓存已冷就别做缓�
 ## 演进：`response_format` 做成**手动开关**（2026-10-22）
 
 > 这一节已迁出（2026-11）：正文见 `llm-transport-history.md`（同名小节）。
+
+## 演进：非流式**响应体**也受超时约束（issue #52，2026-11-19）
+
+**问题**：超时只盖到「拿到 Response」——`fetchOnce` 在 `doFetch` 返回后 `finally` 就 `clearTimeout`，
+而 `completeOnce` 的 `await response.json()` 在那之后。provider 发完响应头再挂住 body ⇒ fetch 不返回、
+定时器已失效 ⇒ 本次 run **永久挂起**（工具密集任务只能等外部 kill）。流式路径不受影响（有 idle watchdog）。
+
+**做法**：`LlmClient.读响应体()` 给 body 消费加同一条超时——到点先 `response.body.cancel()` 释放连接，
+再抛 `LlmTimeoutError`（与非流式首字节超时同档、**不可重试**：重试一个已卡住的 provider 只会把挂起拖成 N 倍）。
+流式路径**不动**（其整体超时只盖首字节、正文 stall 由 watchdog 兜，见上文演进节）。
+
+**边界（如实记）**：这是「body 总时长」超时，不是首字节超时（header 时间 + body 时间各自可到 `timeoutMs`）；
+`response.body.cancel()` 释放 socket，但已经进入流式解析的路径仍归 watchdog 管。
+
+**测试**：`packages/core/test/llm/llm.test.ts`（假 fetch 返 200 + 永不 close 的 `ReadableStream` ⇒
+`LlmTimeoutError` 在超时附近结束；正常 body 对照不被误伤）。

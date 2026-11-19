@@ -23,7 +23,7 @@ export function renderTask(task: BackgroundTask): string {
 export const taskStopTool: Tool = {
   name: TASK_STOP,
   readOnly: false,
-  description: `停止后台任务（bash run_in_background 启动的任务）。停止后 ${TASK_LIST} 显示「已停止」。`,
+  description: `停止后台任务（bash run_in_background 启动的任务）。先 SIGTERM、宽限后 SIGKILL；**进程退出后** ${TASK_LIST} 才显示「已停止」（停止请求刚发出时可能仍显示运行中——不肯撒谎）。`,
   parameters: {
     type: 'object',
     properties: {
@@ -34,6 +34,9 @@ export const taskStopTool: Tool = {
   async run(input) {
     const taskId = input.task_id as string
     const { stopped } = backgroundRegistry().stop(taskId)
-    return { kind: 'success', output: stopped ? `已停止任务 ${taskId}` : `(任务 ${taskId} 不存在或已非运行中)` }
+    return {
+      kind: 'success',
+      output: stopped ? `已请求停止任务 ${taskId}（SIGTERM → 宽限后 SIGKILL；退出后 ${TASK_LIST} 显示「已停止」）` : `(任务 ${taskId} 不存在或已非运行中)`,
+    }
   },
 }

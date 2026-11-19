@@ -41,13 +41,27 @@ describe('BackgroundRegistry（进程内运行态）', () => {
     expect(task.exitCode).toBe(0)
   })
 
-  it('stop 运行中任务 → status=stopped（不等自然退出）', async () => {
+  it('stop 运行中任务 → 进程真退出后 status=stopped（issue #57：不再「先置 stopped」）', async () => {
     const reg = backgroundRegistry()
     const { taskId } = reg.spawn('sleep 10')
     const { stopped } = reg.stop(taskId)
     expect(stopped).toBe(true)
-    expect(reg.get(taskId)!.status).toBe('stopped')
-    await waitFor(() => !reg.list().some((t) => t.taskId === taskId && t.status === 'running'))
+    await waitFor(() => reg.get(taskId)?.status === 'stopped')
+    expect(reg.list().some((t) => t.taskId === taskId && t.status === 'running')).toBe(false)
+  })
+
+  it.skipIf(!有壳)('★ 忽略 SIGTERM 的进程：宽限后被 SIGKILL 收掉；宽限期内不谎报 stopped（issue #57）', async () => {
+    const reg = backgroundRegistry()
+    // 父 shell 忽略 TERM 并在循环里续命（子 `sleep` 被 TERM 杀掉不影响循环）⇒ 只有 KILL 能收掉它。
+    // **等 trap 装好再 stop**：spawn 返回时 shell 可能还没跑第一行，此时 TERM 会按默认处置直接杀掉它。
+    const { taskId } = reg.spawn('trap "" TERM; echo ready; while true; do sleep 0.05; done')
+    await waitFor(() => reg.get(taskId)!.output.includes('ready'))
+    const 开始 = Date.now()
+    expect(reg.stop(taskId).stopped).toBe(true)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(reg.get(taskId)!.status, '宽限期内进程还活着 ⇒ 不许说已停').toBe('running')
+    await waitFor(() => reg.get(taskId)?.status === 'stopped', 5_000)
+    expect(Date.now() - 开始, 'TERM 被忽略 ⇒ 只能靠宽限后的 KILL').toBeGreaterThanOrEqual(200)
   })
 
   it.skipIf(!有壳)('非零 exit → status=error + exitCode', async () => {
@@ -147,7 +161,8 @@ describe('shutdown（收尾：终止进程内后台任务）', () => {
       expect(reg.get(taskId)!.status).toBe('running')
 
       expect(reg.shutdown(), '运行中 1 个：pending 与 stopped 都要数到').toEqual({ pending: 1, stopped: 1 })
-      expect(reg.get(taskId)!.status, '收尾后不该还挂着 running').toBe('stopped')
+      // issue #57：shutdown 只是**请求**停止；状态等进程真退出（宽限后可 KILL）再落 stopped，不许先改字。
+      await waitFor(() => reg.get(taskId)?.status === 'stopped', 5000)
       await waitFor(() => !活着(pid), 5000)
       expect(活着(pid), '后台进程必须真被终止（不是只改状态）').toBe(false)
       expect(reg.shutdown(), '已经收过一遍 ⇒ 幂等').toEqual({ pending: 0, stopped: 0 })

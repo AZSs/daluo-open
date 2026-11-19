@@ -676,6 +676,10 @@ describe('传输载体：围栏与授权', () => {
     const { taskId } = backgroundRegistry().spawn('sleep 30', { cwd: dir })
     expect(backgroundRegistry().get(taskId)!.status).toBe('running')
     await handle.close()
+    // issue #57：close 只请求停止；等状态落定（进程退出/宽限后 KILL）再断言。
+    for (let i = 0; i < 300 && backgroundRegistry().get(taskId)!.status === 'running'; i += 1) {
+      await new Promise((r) => setTimeout(r, 10))
+    }
     expect(backgroundRegistry().get(taskId)!.status, '关服务要把它一起收').not.toBe('running')
   })
 

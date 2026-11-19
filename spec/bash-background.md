@@ -62,3 +62,26 @@ agent 需要启动长任务（npm install / 测试 / 构建，几十秒到分钟
 ## Out of Scope
 
 PTY / terminal 六件；后台任务跨进程恢复（豁免语义——进程死即灭）；孤儿进程清理（父进程退出时 OS 层；自己**挂空 SIGTERM** 的后台子进程在宽限期前本进程已退出时也不会被补杀，成了孤儿，归 `G2-47` 下次启动收尸）；任务队列 / 并发上限；task_output 流式推送（v1 轮询）；会话级任务隔离（v1 进程级共享，taskId 全局唯一不串号）。
+
+## 演进：stop 只发**请求**，状态等进程退出（issue #57，2026-11-19）
+
+**问题**：`stop()` 先 `task.status = 'stopped'` 再只发 `SIGTERM`——忽略/延迟 TERM 的进程（daemon、某些
+语言运行时）还活着，`task_list`/`wait_agent`/TUI 面板却显示「已停止」= **状态撒谎**；后台槽位按 status
+计数，于是可能出现「显示 0 个在跑、实际还在跑」。而前台 `process-group.ts` 早就有 TERM→宽限→KILL 的升级，
+后台没跟上。
+
+**做法**：
+- `stop()` 对齐前台：`SIGTERM`（杀进程组）→ 宽限（`进程组宽限毫秒`）→ `SIGKILL`；**不先改状态**。
+  重复 stop 幂等（不重复排 KILL）。
+- `stopped` 由 `close` 事件在**确认进程退出后**落定（`stop` 请求过的才落 `stopped`；自然退出的照旧按
+  exit code 语义判 completed/error）。宽限期内状态仍是 `running`——诚实优先于「立刻回执好看」。
+- `task_stop` 工具回执改成「已请求停止（SIGTERM → 宽限后 SIGKILL；退出后 task_list 显示已停止）」，
+  不再说「已停止」。
+- `shutdown()`（进程收尾）只**请求**停止；它的判据同样等状态落定（真进程退出）再断言。
+
+**边界（如实记）**：`stop` 之后到退出前存在一个短暂的 `running` 窗口（≤ 宽限期）——这是有意的；
+「进程已退出但 close 尚未派发」的极短窗口里调 stop 会把一个刚自然结束的任务标成 `stopped`（概率极低，
+不另建中间态——词表仍四个状态，页面/映射不用改）。
+
+**测试**：`packages/core/test/agent/background.test.ts`（忽略 TERM 的 shell 在宽限后被 KILL、宽限期内不谎报
+stopped；`shutdown` 等真退出），`bash-background.test.ts`（`task_stop` 回执措辞 + 等状态落定后 task_list 显示已停止）。

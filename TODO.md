@@ -395,6 +395,10 @@
 - [x] **配置边界校验（V4）** — ✅ 已修：`positiveLimit`（构造时 fail loud，测试遍历 `[0,-1,1.5,NaN,MAX_SAFE_INTEGER+1]`）。**理由**：`0` 不是 undefined，`?? 默认值` 兜不住——坏配置会静默生效成「任何操作都撞上限」
 
 ### CLI / 产品
+- [x] **传输/进程两处缺陷**（2026-11-19，GitHub issue #52 / #57）—— **已落**：
+  #52 非流式响应体也受 `timeoutMs` 约束（`LlmTimeoutError`，不永久挂起）；
+  #57 后台 `stop` 改 TERM→宽限→KILL、状态等进程退出才落 `stopped`（不再先改字；task_stop 回执改「已请求停止」）。
+  - 判据 / 落法 / 验证的原文 → `TODO-archive/2026-11.md` §「传输/进程两处『卡住/撒谎』缺陷」
 - [x] **agent/session 三处健壮性缺陷**（2026-11-19，GitHub issue #53 / #58 / #60）—— **已落**：
   #53 annotator 链一次失败不再毒化整条链；#58 reply 只扫本轮消息（零文本时不再回落到上一轮）；
   #60 提问接 run signal（中断后 `abandoned` 收尾，不留 pending）。
