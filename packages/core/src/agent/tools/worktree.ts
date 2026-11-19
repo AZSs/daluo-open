@@ -1,0 +1,113 @@
+/**
+ * `worktree` 工具（`P2` 编排类，spec/tools.md 演进「编排类工具面」）：并行隔离的工作树。
+ *
+ * 缺口（研究结论）：本仓有 `daluo worktree` CLI，但**模型面没有这个能力**——长任务/多会话并行时，
+ * 模型只能在一个工作区里串行改；若存把工作树 enter/exit 做成工具。本工具给模型三个动作：
+ * `list`（看现有工作树）、`add`（建一个隔离工作树）、`remove`（清理）。
+ *
+ * 边界（如实记）：
+ * - **不做 enter/exit**：模型进程的 cwd 是装配时定的（`Tool` 拿不到"切会话 cwd"的能力），
+ *   `pathScoped`/`cwd` 类元数据都按装配 cwd 判——假装能切目录只会让后续工具在错的根上干活。
+ *   模型拿到新工作树路径后，用 `working_directory` 或 bash 的 `cwd` 参数在那边执行（这点写进描述）。
+ * - 只允许在**仓库内** `<cwd>/.daluo/worktrees/` 下建（路径逃逸与删除仓外目录都不做）；
+ * - `remove` 不加 `--force`：脏工作树会失败并如实报（不静默毁掉未提交改动）；
+ * - git 不存在/不是仓库 ⇒ 可行动的错误（告诉模型怎么处理），不是静默空结果。
+ */
+import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { promisify } from 'node:util'
+
+import type { Tool } from '../tool.ts'
+import { WORKING_DIRECTORY, WORKTREE } from './names.ts'
+
+const exec = promisify(execFile)
+
+/** 工作树的缺省落点（仓内派生目录，`.daluo/` 已被 .gitignore 忽略）。 */
+export function worktreeDirOf(cwd: string, branch: string): string {
+  return join(cwd, '.daluo', 'worktrees', branch)
+}
+
+/** 分支名白名单：只允许常规 git 分支字符（拒绝 `..`、`:`、空格等会拼坏命令/路径的输入）。 */
+const 分支名 = /^[A-Za-z0-9._/-]+$/
+
+interface Git结果 { stdout: string; stderr: string }
+
+async function git(cwd: string, args: readonly string[]): Promise<Git结果> {
+  const r = await exec('git', [...args], { cwd, encoding: 'utf8' })
+  return { stdout: r.stdout, stderr: r.stderr }
+}
+
+/** 解析 `git worktree list --porcelain`（与 CLI 的 `daluo worktree ls` 同一份格式）。 */
+export function 解析工作树(porcelain: string): { path: string; branch?: string; head?: string }[] {
+  const 出: { path: string; branch?: string; head?: string }[] = []
+  for (const 块 of porcelain.split('\n\n')) {
+    const 行s = 块.split('\n').filter((l) => l.trim() !== '')
+    if (行s.length === 0) continue
+    const w: { path?: string; branch?: string; head?: string } = {}
+    for (const 行 of 行s) {
+      if (行.startsWith('worktree ')) w.path = 行.slice('worktree '.length)
+      else if (行.startsWith('branch ')) w.branch = 行.slice('branch '.length).replace(/^refs\/heads\//, '')
+      else if (行.startsWith('HEAD ')) w.head = 行.slice('HEAD '.length)
+    }
+    if (w.path !== undefined) 出.push({ path: w.path, ...(w.branch !== undefined ? { branch: w.branch } : {}), ...(w.head !== undefined ? { head: w.head } : {}) })
+  }
+  return 出
+}
+
+export function createWorktreeTool(input: { cwd: string }): Tool {
+  const cwd = input.cwd
+  const 根 = resolve(cwd)
+  return {
+    name: WORKTREE,
+    readOnly: false,
+    description: `并行隔离的工作树：list 列出 / add 新建（建在 .daluo/worktrees/<branch>，分支不存在就从当前 HEAD 新建）/ remove 删除已建的工作树。`
+      + `注意：本工具**不切换工作目录**——拿到路径后，用 ${WORKING_DIRECTORY} 或 bash 的 cwd 参数在那边执行。`,
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['list', 'add', 'remove'], description: '动作' },
+        branch: { type: 'string', description: 'add/remove 时的分支名（add 缺省 = 由 path 末段推）' },
+        path: { type: 'string', description: 'remove 时的路径（须在本仓 .daluo/worktrees 下）；add 可缺省（.daluo/worktrees/<branch>）' },
+      },
+      required: ['action'],
+    },
+    async run(raw) {
+      const action = typeof raw.action === 'string' ? raw.action : ''
+      try {
+        if (action === 'list') {
+          const { stdout } = await git(根, ['worktree', 'list', '--porcelain'])
+          const 树s = 解析工作树(stdout)
+          return { kind: 'success', output: 树s.map((t) => `${t.path}${t.branch !== undefined ? ` [${t.branch}]` : ''}`).join('\n') || '（没有工作树）' }
+        }
+        if (action === 'add') {
+          const 分支 = typeof raw.branch === 'string' && raw.branch !== '' ? raw.branch : undefined
+          if (分支 !== undefined && !分支名.test(分支)) return { kind: 'error', message: `${WORKTREE}: 分支名不合法（${分支}）——只允许字母/数字/._/-` }
+          if (分支 === undefined) return { kind: 'error', message: `${WORKTREE}: add 需要 branch（工作树路径由它推出来）` }
+          const 目标 = 分支 !== undefined ? worktreeDirOf(根, 分支) : ''
+          const 期望 = resolve(目标)
+          if (!期望.startsWith(join(根, '.daluo', 'worktrees') + '/') && 期望 !== join(根, '.daluo', 'worktrees', 分支)) {
+            return { kind: 'error', message: `${WORKTREE}: 工作树只能建在 ${join(根, '.daluo', 'worktrees')} 下（拒绝越界路径）` }
+          }
+          if (existsSync(期望)) return { kind: 'error', message: `${WORKTREE}: 路径已存在（${期望}）——换个分支名或先 remove` }
+          await git(根, ['worktree', 'add', 期望, '-b', 分支])
+          return { kind: 'success', output: `已建工作树：${期望}（分支 ${分支}）——后续用 ${WORKING_DIRECTORY} / bash cwd 在那边执行` }
+        }
+        if (action === 'remove') {
+          const 路径原 = typeof raw.path === 'string' && raw.path !== '' ? raw.path : (typeof raw.branch === 'string' && raw.branch !== '' ? worktreeDirOf(根, raw.branch) : undefined)
+          if (路径原 === undefined) return { kind: 'error', message: `${WORKTREE}: remove 需要 path 或 branch` }
+          const 路径 = resolve(根, 路径原)
+          const 合法根 = join(根, '.daluo', 'worktrees')
+          if (!路径.startsWith(合法根 + '/') && 路径 !== 合法根) return { kind: 'error', message: `${WORKTREE}: 只删本仓 .daluo/worktrees 下的工作树（拒绝 ${路径}）` }
+          if (!existsSync(路径)) return { kind: 'error', message: `${WORKTREE}: 路径不存在（${路径}）` }
+          // 不加 --force：脏工作树让 git 拒绝，错误原样报（不静默毁改动）
+          await git(根, ['worktree', 'remove', 路径])
+          return { kind: 'success', output: `已删除工作树：${路径}（未加 --force；若 git 报脏，先提交或丢弃那棵树里的改动）` }
+        }
+        return { kind: 'error', message: `${WORKTREE}: 未知 action（${action || '(空)'}）——用 list / add / remove` }
+      } catch (error) {
+        return { kind: 'error', message: `${WORKTREE}: git 操作失败——${error instanceof Error ? error.message : String(error)}` }
+      }
+    },
+  }
+}

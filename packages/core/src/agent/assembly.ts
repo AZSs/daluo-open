@@ -24,6 +24,9 @@ import { createGitCommitTool } from './tools/git-commit.ts'
 // core 不再装配它——CLI（setupSession）/ server（buildTools）/ MCP（runMcpCommand）三个载体各自
 // 调 createComputerUseForWorkspace 接线（env 门 / 目录约定在能力包里，行为与拆前逐字一致）。
 import { createRepoGraphTool } from './tools/repo-graph.ts'
+import { createWorktreeTool } from './tools/worktree.ts'
+import { createNotifyTool } from './tools/notify.ts'
+import { createMonitorTool } from './tools/monitor.ts'
 import { resolveSessionIndex, sessionsDirOf, toolResultsDirOf } from '../session/project-paths.ts'
 import { installEnvPassthroughFromSettings } from '../authorization/env-passthrough.ts'
 import type { DiagnosticsProbeFn } from '../plugin/post-edit-diag.ts'
@@ -104,6 +107,10 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
     // 代码结构图（spec/code-graph.md）：只读派生索引查询。始终注册——索引缺失时返回**可行动的错误**
     // （告诉模型怎么建索引），而不是把工具藏起来（藏起来等于「结构性问题只能 grep」）
     createRepoGraphTool(cwd),
+    // 编排类（`P2`，spec/tools.md 演进「编排类工具面」）：并行隔离 / 提醒人 / 等产物变化
+    createWorktreeTool({ cwd }),
+    createNotifyTool(),
+    createMonitorTool({ cwd }),
   ]
   return {
     tools,

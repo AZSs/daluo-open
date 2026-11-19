@@ -10,7 +10,7 @@
  * 为什么每条自带构造器：六个闸的受检面、下限、违规形状互不相同（见 `spec/gate-red-proof.md`
  * 的参考语义与勘察记录），没有一个通用夹具能同时喂饱它们。
  */
-import { cpSync, mkdirSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -356,6 +356,22 @@ ${注入违规 ? "  { description: `当前目录 ${process.cwd()}` },\n" : ''}]
         `体积约 51M${注入违规 ? '' : '（复算：`npm run check:benchmark`）'}`,
         '',
       ].join('\n'))
+      return { cwd: 根, 参数: [] }
+    },
+  },
+  {
+    脚本: 'scripts/check-tools-table.ts',
+    npm脚本: 'check:tools-table',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(根, 注入违规) {
+      // 受检面 = `spec/tools.md` 的「## 工具清单」表 vs `assembleTools` 实际集合（读真代码）。
+      // 合法：复制真表（与真实装配一致）；注入违规：追加一行幽灵工具（正是「spec 表漂了」的形状）。
+      cpSync(join(仓根, 'spec', 'tools.md'), join(根, 'spec', 'tools.md'))
+      if (注入违规) {
+        const p = join(根, 'spec', 'tools.md')
+        writeFileSync(p, readFileSync(p, 'utf8').replace('\n## 演进：编排类工具面', '\n| `ghost_tool` | false | 幽灵行 |\n\n## 演进：编排类工具面'))
+      }
       return { cwd: 根, 参数: [] }
     },
   },
