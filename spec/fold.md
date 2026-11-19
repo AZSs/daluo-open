@@ -95,3 +95,10 @@ sirius-base 用 `tool/call` 事件建 entry——**daluo 契约没有 tool/call 
 - **模块化节奏（用户原则）**：daluo 的建/改一律一个模块一个模块来，不一次铺整片。本 spec 只投影 v1 5 事件能表达的事实——turn/step/goal/task 等一概不进；compaction/subagent/todo 已随契约演进（spec/compaction.md / a3-subagent.md / todo.md）逐模块长入 fold。后续模块 spec 遵循同样节奏。
 - fold 是确定性纯函数——测试里严禁 mock 时间/IO，保证「同输入同输出」由用例直接证明。
 - tool 关联的「扫描 assistant 消息建 entry」是本设计与 sirius-base（独立 tool/call 事件）的最大差异点，源自 daluo 契约没有 tool/call 事件。
+
+## 投影期「拒绝应用 + 记录」的第三处：`toolFailures`（issue #67，2026-11-19）
+
+`fold` 对**已落盘事件**永不 throw（`current === foldSession(events)` 是不变式）。发现语义违规时按域
+「拒应用 + 记进该域的 failures」——已有 `team.failures` / `asks.failures` / `inbox.failures`；
+2026-11-19 补上工具域的 `toolFailures`，首个消费者是孤儿 `tool/intent`
+（写侧 `EventLog.append` 已对称拒收，这里兜手工/第三方写进来的坏日志；详见 `spec/event-log.md` 同名演进节）。
