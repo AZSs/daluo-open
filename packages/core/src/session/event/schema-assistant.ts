@@ -181,3 +181,30 @@ export const ToolIntentSchema = BaseEventSchema.extend({
   /** 参数 JSON 的字符数（诊断/复盘用；不含任何参数内容）。 */
   inputChars: z.number().int().nonnegative(),
 })
+
+/**
+ * compaction/prune（`P0-4`，spec/compaction.md 演进「分级回收」）：**零 LLM 成本的裁剪**。
+ *
+ * 为什么要它：摘要会调模型（或至少丢细节），而长会话里真正撑爆窗口的往往只是**几条旧的巨型
+ * tool result**（构建日志、grep 全量输出）。先把它们裁成「头 + 尾 + 裁剪标记」，够用就不必摘要
+ * ——省一次调用、也保留会话骨架。真相不变：`tool/result` 事件原文一个字没改，本事件只是给投影
+ * 加一层**有损但可解释**的视图（`fold` 把裁剪信息挂到 `toolCalls` 上，`to-llm` 渲染时应用）。
+ *
+ * `items` 里的 id 必须指向**当前存活**的 tool-call（fold 找不到会 fail loud：那说明事件写错了）。
+ */
+export const CompactionPruneSchema = BaseEventSchema.extend({
+  type: z.literal('compaction/prune'),
+  items: z
+    .array(
+      z.object({
+        toolCallId: z.string().min(1, 'toolCallId 不能为空——裁剪只按它定位 tool-call'),
+        /** 保留前 N 字符。 */
+        headChars: z.number().int().positive(),
+        /** 保留后 N 字符（0 = 只留头）。 */
+        tailChars: z.number().int().nonnegative(),
+        /** 裁剪前投影里的字符数（诊断用：重放/复盘能算出到底裁掉了多少）。 */
+        originalChars: z.number().int().positive(),
+      }),
+    )
+    .min(1, '空裁剪事件没有意义 —— 别写'),
+})

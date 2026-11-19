@@ -57,10 +57,10 @@
   - 落点：`session/recovery.ts` 新增纯读 `pendingUnknownOutcomes`（悬空 + 有 `tool/intent`）+ `unknownOutcomeRefusal` 指引；`agent/runner.ts` 在 `closeInterruptedTurn` **之前**设推进闸（非空且 `RunInput.resolveUnknownOutcome !== true` ⇒ 一个事件都不写、返回 `stopReason:'unknown-outcome'`）；`run-output.ts` 加该 stopReason、`cli/errors.ts` 穷尽表补 `EXIT.error`；`--resolve-unknown` 接通 run/chat/tui（chat 走 `ChatLoopOptions`、tui 走 `Session.resolveUnknownOutcome`）；spec/session-lifecycle.md + spec/b1-cli.md + README 同步。
   - 验证：core `interrupted-resume.test.ts` 5 例（拒绝时日志零新增 / 确认后闭合为 `tool-outcome-unknown` 并跑完 / 无意图不受影响）；CLI e2e 2 例真子进程（默认 exit 1 + 指引 + **日志字节不变**；`--resolve-unknown` exit 0 且日志出现结果 code）；core 全量 + cli 全量绿、typecheck 0 错。
 
-- [ ] **吸收-P0-4 分级回收：先裁历史工具结果再摘要**
+- [x] **吸收-P0-4 分级回收：先裁历史工具结果再摘要** —— 2026-11-19 落地
   - 学：若存 >8k 字符 tool result 留头 4k + 尾 1k + 归档指针，裁完低于阈值就不发摘要——`RuoCun src/ruocun/agent/compact.py:127-176`、`:201`、`:217-218`。
-  - 落点：`packages/core/src/session/compaction.ts` 候选产出处 + 复用 `reclaim-gate.ts`。
-  - 判据：30k 字符 tool result、历史刚过阈值 ⇒ summarize 零调用、投影 token 显著降、reclaim 闸仍过。
+  - 落点：新事件 `compaction/prune`（schema-assistant + 联合 + 词汇表 46→47）；`session/prune-tools.ts`（候选/保护最近一轮/`reclaim-gate` 地板/`force`）；`session/fold-prune.ts` 投影挂 `clipped`；`agent/to-llm.ts` `clipToolResultText`（头+尾+标记，原文不动）；`compactSession` 先裁剪、提交即本轮不摘要；`contextAnchorTokens` 遇 prune 作废锚点；spec/compaction.md + spec/session-event.md 同步。
+  - 判据：30k 旧 tool result ⇒ summarize **零调用**、投影 token 显著降、reclaim 闸仍过；裁剪拒绝（回收 < 地板）**零事件**；旧日志零迁移（无 prune ⇒ 投影逐字不变）。
 
 - [ ] **吸收-P0-3 自动压缩缺省走语义摘要**（规则摘要退为降级）
   - 学：若存缺省 LLM 摘要——`RuoCun src/ruocun/agent/context_runtime.py:271-287`；大罗现缺省 800 字规则、要 env 开 LLM（`compaction.ts:216`）。

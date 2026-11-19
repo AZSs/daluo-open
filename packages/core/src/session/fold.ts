@@ -4,6 +4,7 @@
  */
 import type { SessionEvent, ContentPart, Todo, Goal, ToolResultImage, UserImage, AskOrigin } from './event/schema.ts'
 import { isToolCallPart } from './event/schema.ts'
+import { 应用裁剪 } from './fold-prune.ts'
 import type { PermissionOption, RiskLevel } from '../agent/permission-options.ts'
 import { isNormalizedWriteScope } from './team-write-scope.ts'
 import { renderCompactionAttachments } from './compaction.ts'
@@ -94,6 +95,8 @@ export interface ToolCallState {
    * （`session/recovery.ts`）。旧日志没有它 ⇒ undefined（读侧按「未开始」处理，见 recovery）。
    */
   intent?: { inputDigest: string; inputChars: number }
+  /** 投影裁剪（`compaction/prune`，`P0-4`）：有损视图，原文仍在 `tool/result` 事件里。 */
+  clipped?: { headChars: number; tailChars: number; originalChars: number }
 }
 
 /** 团队协作态（spec/agent-team.md）：roster + 消息 + 任务板——全部从 `team/*` 事件重放。 */
@@ -497,6 +500,9 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       target.intent = { inputDigest: event.inputDigest, inputChars: event.inputChars }
       return state
     }
+    case 'compaction/prune':
+      // 裁剪是**投影**（原文不动）：挂到 tool-call 上，渲染侧应用（单源见 fold-prune.ts）。
+      return 应用裁剪(state, event.items)
     case 'tool/result': {
       const target = state.toolCalls.get(event.toolCallId)
       if (!target) {

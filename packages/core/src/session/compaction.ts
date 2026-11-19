@@ -8,6 +8,7 @@ import { foldEvent, type FoldedSession } from './fold.ts'
 import { foldToLlmMessages } from '../agent/to-llm.ts'
 import { estimateMessagesTokens, estimateTokens } from './context-budget.ts'
 import { estimateReclaim, prefixCacheCold, reclaimCooldown, shouldCommitReclaim, SERVER_CACHE_WINDOW_MS, type ReclaimCommitReason, type ReclaimEstimate, type ReclaimSkipReason } from './reclaim-gate.ts'
+import { pruneLongToolResults } from './prune-tools.ts'
 import { sinceLastAssistantMs } from '../agent/cache-break.ts'
 import { FOLDED_NOTE_MARK, SUMMARY_PREFIX } from './summary-mark.ts'
 import type { SessionEvent } from './event/schema.ts'
@@ -408,6 +409,14 @@ export async function compactSession(log: EventLog, options: CompactOptions): Pr
    * 所以这道检查必须在**调 `summarize` 之前**——判据就钉这一点（冷却期间摘要函数**零调用**）。
    * 数据来自上一条 `compaction/reclaim`（裁决留痕那一笔正好在这里兑现），不引新状态。
    */
+  /**
+   * **分级回收**（`P0-4`）：先试零 LLM 成本的裁剪——旧巨型 tool result 裁成「头 + 尾 + 标记」。
+   * 提交了就**本轮不摘要**（调用方会重建投影；若还不够，下一轮进来时候选已空，自然走摘要）。
+   * 放在冷却检查**之前**：冷却管的是「摘要那次调用白烧」，裁剪没有这个成本。
+   */
+  const 裁剪 = await pruneLongToolResults(log, { ...(options.force === true ? { force: true } : {}) })
+  if (裁剪.committed) return { committed: true, reason: 裁剪.reason, estimate: 裁剪.estimate }
+
   const beforeMessages = foldToLlmMessages(log.state)
   const beforeTokens = estimateMessagesTokens(beforeMessages)
   const 上次裁决 = [...log.snapshot()].reverse().find((e) => e.type === 'compaction/reclaim')

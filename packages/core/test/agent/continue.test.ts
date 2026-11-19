@@ -92,6 +92,51 @@ describe('AgentRunner 多轮续跑', () => {
   })
 })
 
+/**
+ * **分级回收先于摘要**（`P0-4`，spec/compaction.md 演进）：长会话撑爆窗口的往往只是几条旧的巨型
+ * tool result——先裁成「头+尾+标记」，够用就不摘要（省一次调用、也保留骨架）。
+ *
+ * 这条判据走**真实 request 路径**：种一段带 30k 旧结果的日志 → 真跑一轮 → 断言
+ * ①日志里是 `compaction/prune`（不是 `compaction/summary`）；②**发出去的请求**里那段内容已被裁。
+ */
+async function seedOldHugeToolResult(logFile: string): Promise<void> {
+  const log = await EventLog.create(logFile)
+  const 追加 = async (e: Record<string, unknown>): Promise<void> => {
+    await log.append({ sessionId: 's1', seq: log.nextSeq(), ts: '2026-11-19T00:00:00.000Z', ...e } as never)
+  }
+  await 追加({ type: 'session/created' })
+  await 追加({ type: 'message/user', content: '跑构建' })
+  await 追加({ type: 'message/assistant', content: [{ type: 'tool-call', toolCallId: 'c_old', toolName: 'bash', input: { command: 'make' } }] })
+  await 追加({ type: 'tool/result', toolCallId: 'c_old', output: 'y'.repeat(30_000) })
+  // 最后一条 assistant（无 tool-call）：让 c_old 不再属于「当前这一步」，成为裁剪候选
+  await 追加({ type: 'message/assistant', content: [{ type: 'text', text: '构建完成' }] })
+}
+
+describe('分级回收先于摘要（P0-4）', () => {
+  it('★ 旧的 30k tool result：请求里已被裁成头+尾+标记，且没有 compaction/summary', async () => {
+    const logFile = await tempLogFile()
+    await seedOldHugeToolResult(logFile)
+    const decision = new Context()
+    const { llm, messagesLog } = recordingLlm()
+
+    await new AgentRunner().run({
+      prompt: '继续',
+      sessionId: 's1', logFile, llm, decision,
+      compact: { contextWindowTokens: 8, reserveOutputTokens: 0, bufferTokens: 0, keepMessages: 1 },
+    })
+
+    const log = await EventLog.restore(logFile)
+    const types = log.snapshot().map((e) => e.type)
+    expect(types, '走了分级回收').toContain('compaction/prune')
+    expect(types, '够用就不摘要').not.toContain('compaction/summary')
+    // 发出去的**第一份请求**里，那段 30k 正文已经是裁剪版
+    const 平 = JSON.stringify(messagesLog[0])
+    expect(平).toContain('已裁剪')
+    expect(平.length, '请求显著变小（不再带 30k 原文）').toBeLessThan(20_000)
+    await decision.fiber.dispose()
+  })
+})
+
 describe('AgentRunner 上下文预算压缩（token 驱动，长会话自愈）', () => {
   it('历史按 token 估算超阈值 → request 发送前自动 compact 到 keepMessages，日志含 compaction/summary', async () => {
     const logFile = await tempLogFile()

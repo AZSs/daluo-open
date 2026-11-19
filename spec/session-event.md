@@ -283,3 +283,25 @@ _Avoid_: 全局时间戳排序（墙钟不可作序）。
 
 **不做的事**：不落原参数（意图只回答「开始过没有」，原参数已在 assistant 消息里，多抄一份 = 日志多一个敏感面）；
 不在 `tool/result` 上加「是否有意图」字段（两码已经从结果 code 读得出，再加就是第二真相）。
+
+## 演进加入：`compaction/prune` 事件（2026-11-19，若存对比吸收 `P0-4`）
+
+**问题**：分级回收（`spec/compaction.md` 演进）要砍掉旧巨型 tool result 的正文，但**真相不能改**——
+`tool/result` 是 append-only 的历史，剪它就是篡改。而「模型当时看到的是裁剪版」是**上下文事实**：
+重放必须还原同一份投影，否则评测/复现跑的不是同一份输入。
+
+**判据（为什么它进词汇表）**：删掉它，fold 还原不出「哪些结果被裁过、裁成什么样」⇒ 重放投影与真跑
+不一致；它不是派生缓存，而是**投影的一部分**。
+
+**契约**（`CompactionPruneSchema`，定义在 `schema-assistant.ts`）：`items[] = {toolCallId, headChars,
+tailChars, originalChars}`，至少一条（空裁剪无意义）。`toolCallId` 必须指向**当前存活**的 tool-call
+（fold 找不到即 fail loud：那说明写侧错了）。
+
+**读侧**：fold 在 `toolCalls.get(id).clipped` 挂 `{headChars, tailChars, originalChars}`（可选字段，
+旧日志零迁移）；`agent/to-llm.ts` 的 `clipToolResultText` 渲染时截成「头 + 尾 + 已裁剪标记」。
+
+**写侧**：`session/prune-tools.ts` 的 `pruneLongToolResults`（过 `reclaim-gate` 地板才写）。
+
+**与 `compaction/summary` 的分工**：summary 是「旧历史折成一段摘要」（丢消息结构）；prune 是
+「消息结构保留、只压正文」（便宜、可不摘要就够）。两者可先后发生：prune 提交后若仍超阈值，
+下一次 compaction 走 summary。
