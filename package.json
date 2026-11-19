@@ -15,7 +15,7 @@
     "test": "vitest run",
     "test:smoke": "vitest run --config vitest.smoke.config.ts",
     "typecheck": "node scripts/typecheck.ts",
-    "check": "npm run typecheck && npm run check:erasable && npm run check:completeness && npm run check:site && npm run check:budget && npm run check:architecture && npm run check:config && npm run check:blind-spots && npm run check:real-paths && npm run check:hygiene && npm run check:ledger && npm run check:entries && npm run check:spec-symbols && npm run check:tool-defs && npm run check:structured && npm run check:evidence-secrets && npm run check:lint && npm run check:gates && npm test",
+    "check": "npm run typecheck && npm run check:erasable && npm run check:completeness && npm run check:site && npm run check:budget && npm run check:architecture && npm run check:config && npm run check:blind-spots && npm run check:real-paths && npm run check:hygiene && npm run check:ledger && npm run check:entries && npm run check:spec-symbols && npm run check:tool-defs && npm run check:structured && npm run check:evidence-secrets && npm run check:lint && npm run check:benchmark && npm run check:gates && npm test",
     "prepare": "husky",
     "check:erasable": "node scripts/check-erasable.ts",
     "build": "node scripts/build.ts",
@@ -46,7 +46,9 @@
     "check:tool-defs": "node scripts/check-tool-definitions.ts",
     "check:structured": "node scripts/check-structured-contracts.ts",
     "check:evidence-secrets": "node scripts/check-evidence-secrets.ts",
-    "check:lint": "node scripts/check-lint.ts"
+    "check:lint": "node scripts/check-lint.ts",
+    "check:benchmark": "node scripts/check-benchmark.ts",
+    "eval:archive": "node scripts/run-evals.ts --suite eval/suites/core --archive docs/benchmark/results/core-scripted.json --trials 1 --timeout-ms 120000"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

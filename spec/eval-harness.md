@@ -651,3 +651,29 @@ Terminal-Bench 7 条可读 + SWE-bench Lite 5 条的真实跑完后，逐条查�
 - 这一轮**没有**给 `csv-to-parquet` 形态补真用例（要再花钱），所以「标记能救回那条假失败」目前是
   **机制层闭环 + 单测**，不是端到端读数。触发条件：下次真跑 benchmark 或 `eval/suites/real` 时带一条
   无测试框架任务。
+
+## 演进：仓内可核查的成绩单 + 口径闸（`P1-o`，2026-11-19）
+
+**缺陷对象**：本仓真跑过外部 benchmark（TB 7 条 / SWE Lite 5 实例），但结果**只散在 `.scratch` 与
+spec 叙述里**——「跑过」与「拿得出、别人能复算」是两件事；也没有任何判据拦「一份只有分数、没写模型/
+试次/超时口径」的不可复算成绩单。若存把 89 题逐题 CSV/JSON/xlsx 与口径一起发（且明确「自测 ≠ 官方榜」）。
+
+**做法**（`scripts/eval/archive.ts` + `scripts/check-benchmark.ts` + `docs/benchmark/`）：
+- **归档格式** `daluo-benchmark-v1`：文件头 `format`/`suite`/`model`/`trials`/`timeoutMs`/`generatedAt`；
+  逐题 `{case, ok, score}`（`score` 本题过=1、不过=0，**不编部分分**；`case` 名字可对回用例集）。
+- **产生**：`run-evals.ts --archive <path> [--trials N] [--timeout-ms M] [--model 名]`——脚本模式
+  `model` 强制 `scripted`（**假模型不许冒充真模型**）；真模式必须给 `--model` 或 `DALUO_LLM_MODEL`，
+  否则**拒绝写归档**（没有模型的成绩单没有意义）。`npm run eval:archive` = 离线脚本模式基线。
+- **闸** `check:benchmark`（进 `check` 链，注册表逐条红证明）：逐个校验 `docs/benchmark/results/*.json`
+  的口径字段（`archiveFieldProblems`，闸与读侧共用一份判据）；**缺口径 ⇒ exit 1 点名**；
+  归档 < 1 份或缺 `docs/benchmark/README.md` ⇒ exit 2（空集上的通过不是检查通过）。
+- **目录口径**（`docs/benchmark/README.md`）：字段表 + 复现命令 +「自测 ≠ 官方榜」「两套超时口径不可
+  混用」 + 现有归档表（`core-scripted.json` = 脚本模式基线，证明管线与归档自洽，**不代表模型能力**）。
+
+**边界（如实记）**：归档是**证据**不是榜单——不换算排名、不把不可比的东西写成可比；真模型成绩单的
+产生依赖环境（provider/网络），本仓 CI 不做；`trials` 记录的是本次实际试次（重复跑请生成新文件而不是
+改写旧归档——历史不可篡改）。
+
+**测试**：`scripts/eval/archive.ts` 纯函数（`buildArchive` 的 score 派生与口径、`archiveFieldProblems`
+逐字段点名）＋ `check-benchmark` 真跑（合法 ⇒ 0 / 缺 model ⇒ 1 点名 / 空集与缺 README ⇒ 2）＋
+`run-evals --archive` 真接线（脚本模式 core 用例集 ⇒ model=scripted、trials/timeout 按参数、逐题字段齐全）。
