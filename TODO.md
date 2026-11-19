@@ -395,6 +395,11 @@
 - [x] **配置边界校验（V4）** — ✅ 已修：`positiveLimit`（构造时 fail loud，测试遍历 `[0,-1,1.5,NaN,MAX_SAFE_INTEGER+1]`）。**理由**：`0` 不是 undefined，`?? 默认值` 兜不住——坏配置会静默生效成「任何操作都撞上限」
 
 ### CLI / 产品
+- [x] **policy 硬拒三处字符串级绕过收口**（2026-11-19，GitHub issue #73 / #74 / #49，原 #75 已并入 #49）—— **已落**：
+  `tokenizeSegment` 补 POSIX 反斜杠语义（含续行 / ANSI-C，#73）；shell 解释器选项解析：簇 / 带值选项 /
+  PowerShell 编码命令 / env `-S`（#74）；`BashRule.参数集合` + multi-call（busybox/toybox）展开 + `rm -r` 改 ask（#49）；
+  命令替换里的 ask 也生效。
+  - 判据 / 落法 / 验证的原文 → `TODO-archive/2026-11.md` §「policy 硬拒三处字符串级绕过收口」
 - [x] **run 收尾后进程被后台任务吊住**（2026-11-19，GitHub issue #48）—— **已落**（`shutdown()` + `unref` +
   结构化输出 `background_tasks_pending`；墙钟 60388ms → 383ms）。
   - 判据 / 落法 / 验证的原文 → `TODO-archive/done-evidence.md` §「run 收尾后进程被后台任务吊住」

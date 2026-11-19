@@ -298,3 +298,84 @@ decision.on('before/tool', createPolicy({ cwd, forbiddenCommands }))
 **测试**：`packages/core/test/agent/danger-patterns.test.ts` —— 表自身双向穷尽（模式集 ⇄ 用例表）、
 id/理由/处置/判定面校验、扫描面下限、每条 1 正例 + 1 反例、绕过面（包装链 / `bash -c` / `$( )` / 引号不误伤 /
 `rm -rf` 不在本表）；`policy.test.ts` 的「危险命令模式表」一组钉接线、ask 选项与「allow 规则撬不动」。
+
+## 演进：命令门禁的三处字符串级绕过收口（issue #73 / #74 / #49，2026-11-19）
+
+**问题（实测，HEAD `e18d1dfd`，`daluo policy check '<cmd>' --profile workspace`）**：
+`DEFAULT_FORBIDDEN_RULES` 的硬拒被三类**同语义写法**绕过（缺省 danger-full 档同样 allow、连 ask 都没有）：
+
+| issue | 写法 | 此前 | 根因 |
+|---|---|---|---|
+| #73 | `r\m -rf ./x`、`\rm -rf ./x` | allow | `tokenizeCommand` 解反斜杠、`tokenizeSegment` 不解 ⇒ 规则匹配侧看 `rm`、扫描侧看 `r\m` |
+| #74 | `bash -ec "…"`、`bash -lc "…"`、`sh -xec "…"`、`bash -o pipefail -c "…"`、`bash --rcfile foo -c "…"`（相对值；`/dev/null` 这类值旧实现碰巧仍能看到 `-c`） | allow | shell 解释器只认精确 `-c`；短选项簇未拆、带值选项把值当成脚本文件 ⇒ 内层命令不可见 |
+| #49（合并 #75） | `rm -r -f ./x`、`rm -Rf`、`rm --recursive --force`、`rm --no-preserve-root -rf`、`busybox rm -rf`、`toybox rm -rf` | allow | 规则 `args` 只比 `tokens[1]`（位置语义）；包装表没有 multi-call binary |
+
+三条都是「同一语义、只换写法」，而 `G6-32` 的破坏性命令门禁承诺「恒开、不可被授权越过」——门禁被一个字符绕过，
+所以是**真缺陷**（不是已记残余；S-04 边界节列的是深度上限/动态词/eval/heredoc）。
+
+**做法（三处同源：只改「怎么摊开 / 怎么判」，判定仍留 policy）**：
+
+1. **段内分词补 POSIX 反斜杠语义**（`bash-escape.ts` 的 `tokenizeSegment`，#73）：引号外 `\x` → `x`；
+   双引号里**只**对 `$`/反引号/`"`/`\` 与换行转义（`"a\zb"` 保持 `a\zb`）；单引号全字面量；
+   **续行 `\<换行>` 整体消失**；**ANSI-C 引用 `$'…'` 按 C 转义解码（含 `\xHH` / 八进制 / `\u`）、
+   `$"…"` 与双引号同语义**（自审补：不认它们 `bash -c $'\x72\x6d -rf /'` 的取值就是一条看不见的字符串）。
+   这是「同一份分词语义」的对齐，不是新分词器：扫描侧与 `bash-rules.ts` 的 `tokenizeCommand` 对
+   **不含元字符、不含空引号 token** 的输入给出同样的 program/args（差分判据见测试；
+   `tokenizeCommand` 丢弃空 token 是它「token 前缀匹配」口径的既有契约，**如实保留差异**，不强行合并）。
+2. **shell 解释器选项解析**（`bash-command-scan.ts` 的 `解释器` 表 + `解释器内层脚本s`，#74）：
+   短选项簇按字符展开（`-ec` 的 `c` 是命令串开关；`-euo pipefail` 的簇尾 `o` 吃掉下一个 token；
+   **`-o<value>` 的附着写法**——簇中该字母后面还有字符时值就在本 token 里，不能再吞下一个 token，
+   否则 `zsh -opipefail -c "…"` 会把 `-c` 吞掉，比改动前还弱）；
+   带值选项表（`-o`/`-O`/`--rcfile`/`--init-file`；zsh `--emulate`；PowerShell 的 `-File`/`-ExecutionPolicy` 等）；
+   PowerShell `-EncodedCommand` 解 base64(UTF-16LE) 后再扫；`fish -C` 的预执行串也扫。
+   一个调用可以有多个命令串 ⇒ 内层段是数组（`取内层脚本s` 返回 `string[]`）。
+3. **规则判据从「逐位」换成「参数集合」**（`bash-rules.ts` 的 `BashRule.参数集合`，#49）：
+   每组是一个选项集合、组内任一项出现即满足、所有组 AND；短选项簇先展开（`-Rf` 同时含 `-R`/`-f`）；
+   **`--` 之后不再解析选项**（`rm -- -rf` 删的是名为 `-rf` 的文件，真 rm 同样如此；自审补，修误拒）。
+   `DEFAULT_FORBIDDEN_RULES` 随之改成：`rm` = 递归 AND 强制 ⇒ deny；只有递归（`rm -r`）⇒ ask；
+   `chmod`/`chown` = `-R/--recursive` ⇒ deny（**不认 `-r`**：它对这两个程序不是递归，此前反而误拒 `chmod -r`）。
+4. **multi-call binary**（`bash-command-scan.ts` 的 `多合一`，#49 合并自 #75）：`busybox`/`toybox` 的
+   第一个非选项 token 是 applet，剥进去继续判（内层仍是 shell 时继续递归）；外层 argv 保留 ⇒
+   自定义规则仍可命中 `busybox` 本身。
+5. **env 的 split-string**（`bash-command-scan.ts` 的 `env拆分串`，自审补）：`env -S/--split-string` 的值是
+   **会被执行的命令串**，且 env 的语义是「split 值 + 其后全部 token 一起执行」。包装表剥 env 时必须把 `-S`
+   的值当选项值吃掉，于是**从外层 argv 单独抠出来**再递归判定；写法覆盖值附着（`-Srm`、`-S'…'`）、
+   分隔（`-S '…'`）、簇内（`-iS`）、长选项（`--split-string=`）与尾部 argv 追加（`env -S rm -rf /`）。
+
+**随本批一并修正的两处判定面（自审补）**：
+- **命令替换里的 ask 也生效**（`policy.ts` 的 `匹配规则段`）：子段此前「只许命中 deny」，而 `rm -r` 是新增的 ask
+  ⇒ `echo $(rm -r /)` 会被静默放行。现在 deny/ask 都看进去，**allow 仍不许借道**（不放宽权限）。
+- **multi-call 展开改变只读档自动放行面**（如实记）：`busybox ls`/`busybox cat f` 在 read-only 档由 ask 变 allow——
+  剥到 applet 后它就是 `ls`/`cat`，与 `env ls` 的既有口径一致；`busybox rm -f f` 仍是 ask（applet 有副作用）。
+- **转义后的非元字符不再算「动态词」**（如实记）：`cat a\ b` 在 read-only 档由 ask 变 allow（解转义后
+  token 是 `a b`，本来就不是动态词；元字符转义如 `cat \*` 仍是动态）。这是「分词更准」的连带变化，
+  不是放宽门禁——只读白名单程序的只读调用多了一条免问。
+
+**边界（如实记，真边界仍是 OS 沙箱）**：
+- **程序路径不归一**：`./rm`、`<cwd>/rm` 仍不命中 `{program:'rm'}`（`/bin/rm` 之所以被拒是**逃逸门**，
+  不是规则命中）。按 basename 归一会误伤仓库里同名的本地脚本，本批不做；要做得先定「哪些 basename 可归一」。
+- **解释器选项表只覆盖已知取值项**：bash `-o/-O/--rcfile/--init-file`、zsh `--emulate`、shell 短选项的
+  附着/分隔两种取值写法均已覆盖；但 cmd 的 `/c"…"` 附着写法、fish 的 `-Cfoo`/`--init-command=…` 附着写法、
+  PowerShell 参数**前缀缩写**（`-comm`）与 GNU 长选项唯一前缀缩写（`rm --rec --fo`；本机 BSD rm 不支持、
+  **未核实**）仍可能看不见内层。本批**不引入**「未知选项 fail-closed」的新判定面（那要新增段字段 + ask 路径）。
+- **multi-call 剥壳占包装链层数**：`env command busybox rm -rf` 仍落在「包装链深度上限 2」的既有残余内。
+- **两套分词器仍是两套实现**（#73 建议的「合并成一个」没做）：双引号/续行/ANSI-C 语义已对齐，
+  但**空引号 token** 与「遇元字符即拒分词」是 `tokenizeCommand` 的既有契约差异（如实保留）。
+- `${…}` / heredoc / 函数体等既有残余不变（见 `policy-history.md` 的 S-04 边界节）。
+- `rm -r` 改成 ask 是**产品取舍**（issue #49 的判据）：递归删除常见但不可恢复；只有递归没有强制时交人看一眼，
+  而不是像 `rm -rf` 那样硬拒。
+
+**测试**：`bash-escape.test.ts`（分词转义语义：引号/续行/ANSI-C 的字母与数值转义/`$"`）、`bash-rules.test.ts`
+（参数集合矩阵、`--` 边界、双引号反斜杠、差分不变式（含续行/ANSI-C/`$"` 样本、`ok:true` 硬断言）与空 token
+契约差异）、`bash-command-scan.test.ts`（multi-call / 簇 / 带值选项 / 附着取值 / zsh `--emulate` / PowerShell 编码 /
+env `-S` 全写法 / ANSI-C 引用 / 命令替换 ask / `--` 边界 / 只读档 multi-call 行为 + policy 层「同一语义必须同判」
+矩阵）、`policy.test.ts`（默认规则的既有正反例不变）。
+
+**自审（两轮，独立 subagent）**：
+- 第一轮抓出并已修 5 项（续行只丢反斜杠的 bug、zsh `--emulate`、`参数集合` 越过 `--`、命令替换 ask 被忽略、
+  multi-call 自动放行面变化未写明）+ 同族两个内层洞（env `-S`、`$'…'`）。
+- 第二轮复核又抓出 4 项并已修：①第一版把 `zsh -opipefail` 的附着值当成「吃下一个 token」，把 `-c` 吞掉——
+  **是本批引入的 deny 回退**（旧实现对它是 deny），现按「簇中字母后的剩余字符=附着值」区分；②env `-S` 只覆盖了
+  「整串在引号值里」一种写法，值附着/尾部 argv 追加/簇内 `S` 仍 allow，现按 env 真实语义拆；③`$'…'` 只解单字母
+  转义，`\xHH`/八进制仍 allow，现补数值转义；④差分测试的 `if (!旧.ok) return` 是空断言、且样本没覆盖续行/ANSI-C，
+  现改成 `expect(旧.ok).toBe(true)` 并补样本（`tokenizeCommand` 同步补续行/ANSI-C/`$"` 语义）。

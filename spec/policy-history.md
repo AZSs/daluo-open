@@ -19,6 +19,8 @@
   `SAFE_READONLY_PROGRAMS`（cat/ls/pwd/echo/head/tail/wc/grep/rg）任何档只读安全命令自动放行。
 - **bash 规则 DSL**（对齐 sirius bash_rules，agent/bash-rules.ts）：{program, args?, action} token 前缀匹配 first-match；
   分词保守（含 `|&;<>()*?` 等元字符/未闭合引号 → 不分词不命中，绝不让歧义命令自动放行）。DSL deny 覆盖默认放行、allow 先于 ask 子串。
+  （2026-11-19：`args` 逐位之外新增 `参数集合` 判据，`DEFAULT_FORBIDDEN_RULES` 已改用集合语义——
+  见 `spec/policy.md` 的「命令门禁的三处字符串级绕过收口」。）
 - **DEFAULT_FORBIDDEN 拆分（回炉4 修复「子串脆弱」）**：原 `rm -rf /`、`rm -fr /`、`chmod -R 777 /` 字面量防不住参数重排
   （`rm -rf --no-preserve-root /`）。改写为 **`DEFAULT_FORBIDDEN_RULES` program 规则**（`{program:'rm', args:[['-rf','-fr']]}`、
   `{program:'chmod', args:[['-R','-r','--recursive']]}`）——token 前缀匹配命中任何「递归强制删除/递归改权限」，不管目标与后续参数；
