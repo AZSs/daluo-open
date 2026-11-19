@@ -135,7 +135,68 @@ export function splitSegments(command: string): string[] {
   return out
 }
 
-/** 段内分词（空白分隔 + 引号剥离 + 转义）；与 tokenizeCommand 不同，**不**因元字符拒绝分词。 */
+/** 双引号里**会**吃掉反斜杠的字符（POSIX）：其余 `\x` 在双引号里保持 `\x` 字面量。 */
+const 双引号转义字符 = new Set(['$', '`', '"', '\\'])
+
+/** ANSI-C 引用（`$'…'`）的单字母转义表；未知字母按「反斜杠 + 原字母」保留（不猜）。 */
+const ANSI_C转义: Readonly<Record<string, string>> = {
+  n: '\n', t: '\t', r: '\r', a: '\x07', b: '\b', f: '\f', v: '\v', e: '\x1b', E: '\x1b',
+  '\\': '\\', "'": "'", '"': '"',
+}
+
+/**
+ * 解码 ANSI-C 引用 `$'…'` 的内容（`起始` 指向引号后的第一个字符）。
+ * 支持 bash 的转义：单字母（`\n` 等）、八进制 `\nnn`、十六进制 `\xHH`、`\uHHHH`、`\UHHHHHHHH`；
+ * 未知转义按「反斜杠 + 原字母」保留（不猜）。返回解码值与**闭合引号之后**的位置。
+ *
+ * 为什么数值转义也要解：`bash -c $'\x72\x6d -rf /'` 在 bash 里就是 `rm -rf /`；
+ * 不解它，`-c` 的取值就是另一条字符串 ⇒ 内层命令不可见（自审 2026-11-19 抓到）。
+ * 导出是给 `bash-rules.ts` 的 `tokenizeCommand` 复用（同一套转义语义，不造第二份）。
+ */
+export function 解码ANSI_C(原文: string, 起始: number): { 值: string; 下一位置: number } {
+  let 值 = ''
+  let i = 起始
+  while (i < 原文.length) {
+    const c = 原文[i]!
+    if (c === "'") return { 值, 下一位置: i + 1 }
+    if (c !== '\\') {
+      值 += c
+      i += 1
+      continue
+    }
+    const 余 = 原文.slice(i + 1)
+    const 数值 = /^(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3})/.exec(余)
+    if (数值 !== null) {
+      const 段 = 数值[1]!
+      const 码 = 段.startsWith('x') || 段.startsWith('u') || 段.startsWith('U')
+        ? Number.parseInt(段.slice(1), 16)
+        : Number.parseInt(段, 8)
+      if (码 >= 0 && 码 <= 0x10ffff) 值 += String.fromCodePoint(码)
+      i += 1 + 段.length
+      continue
+    }
+    const e = 余[0]
+    if (e === undefined) {
+      值 += '\\'
+      i += 1
+      continue
+    }
+    值 += ANSI_C转义[e] ?? `\\${e}`
+    i += 2
+  }
+  return { 值, 下一位置: 原文.length }
+}
+
+/**
+ * 段内分词（空白分隔 + 引号剥离 + **POSIX 反斜杠语义**）；与 tokenizeCommand 不同，**不**因元字符拒绝分词。
+ *
+ * **为什么要解转义**（issue #73）：`tokenizeCommand` 一直会解（`r\m` → `rm`），而本函数此前不解 ⇒
+ * 同一条命令在「规则匹配」与「段扫描」两条路径上 program 不同（`rm` vs `r\m`），安全判定走的是弱的那条。
+ * 语义按 POSIX：
+ * - 引号外 `\x` → `x`（`\ ` 是转义空格、`\<换行>` 是续行直接消失）；
+ * - 双引号里 `\` **只**对 `$` `` ` `` `"` `\` 与换行生效，其余反斜杠原样保留（`"a\zb"` 是 `a\zb`）；
+ * - 单引号里一切都是字面量。
+ */
 export function tokenizeSegment(segment: string): string[] {
   const tokens: string[] = []
   let cur = ''
@@ -150,30 +211,70 @@ export function tokenizeSegment(segment: string): string[] {
   }
   for (let i = 0; i < segment.length; i += 1) {
     const c = segment[i]!
-    if (quote !== undefined) {
-      if (c === '\\' && quote === '"') {
-        i += 1
-        if (i < segment.length) cur += segment[i]!
+    if (quote === undefined) {
+      if (c === "'" || c === '"') {
+        quote = c
+        started = true
         continue
       }
-      if (c === quote) {
-        quote = undefined
+      // ANSI-C 引用（`$'…'`）与本地化引用（`$"…"`）：bash 专属，但语法作用在**参数**上，
+      // 不认它 `bash -c $'rm -rf /'` 的取值就成了一条看不见的字符串 ⇒ 内层命令不可见。
+      if (c === '$' && (segment[i + 1] === "'" || segment[i + 1] === '"')) {
+        if (segment[i + 1] === '"') {
+          quote = '"'
+          started = true
+          i += 1
+          continue
+        }
+        const 解 = 解码ANSI_C(segment, i + 2)
+        cur += 解.值
+        started = true
+        i = 解.下一位置 - 1 // for 的 i++ 会跳到闭合引号之后
+        continue
+      }
+      if (c === '\\') {
+        const next = segment[i + 1]
+        if (next === undefined) {
+          cur += c // 结尾孤立反斜杠：按字面量收下（不吞掉整个 token）
+          started = true
+          continue
+        }
+        if (next === '\n') {
+          i += 1 // 续行：反斜杠与换行都不进 token（for 的 i++ 会再跳过换行）
+          continue
+        }
+        cur += next
+        started = true
+        i += 1
+        continue
+      }
+      if (c === ' ' || c === '\t') {
+        push()
         continue
       }
       cur += c
-      continue
-    }
-    if (c === "'" || c === '"') {
-      quote = c
       started = true
       continue
     }
-    if (c === ' ' || c === '\t') {
-      push()
+    if (c === quote) {
+      quote = undefined
+      continue
+    }
+    if (c === '\\' && quote === '"') {
+      const next = segment[i + 1]
+      if (next === '\n') {
+        i += 1 // 续行：反斜杠与换行都不进 token
+        continue
+      }
+      if (next !== undefined && 双引号转义字符.has(next)) {
+        cur += next
+        i += 1
+        continue
+      }
+      cur += c // 其余反斜杠在双引号里是字面量
       continue
     }
     cur += c
-    started = true
   }
   push()
   return tokens
