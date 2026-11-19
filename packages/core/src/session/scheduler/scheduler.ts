@@ -92,6 +92,11 @@ export interface StepContext {
   memoryIndex?: () => string
   /** 自动记忆会话状态（跨轮去重 + 累计预算；chat 装配共享同一对象，compaction 后重置）。 */
   memorySession?: { injected: Set<string>; used: number }
+  /**
+   * **命中记账**（`P1-g`）：把真正注入给模型的记忆 key 记下来（命中计数与「最近被用到」进召回排序）。
+   * 装配方注入（`@daluo/memory` 的 `MemoryLog.recordHits`）；缺省 = 不记账（零回归）。**不可阻断注入**。
+   */
+  recordMemoryHits?: (keys: readonly string[]) => void
   /** 自适应 token 估算器（usage 自校准；chat 可共享同一单例跨 run 累积比值）。 */
   tokenEstimator?: import('../../session/token-estimator.ts').TokenEstimator
   /** 流式请求（B2）：request 用 completeStream（逐块 + 聚合），增量（正文/思维链）经 onModelDelta 实时外发。 */

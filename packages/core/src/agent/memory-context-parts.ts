@@ -27,6 +27,8 @@ export interface MemoryPartCtx {
   autoRecallLimit?: number
   memorySession?: { injected: Set<string>; used: number }
   memoryIndex?: () => string
+  /** 命中记账（`P1-g`）：只记**真正注入**的 fresh 条目（跨轮去重后不重复计数）。 */
+  recordMemoryHits?: (keys: readonly string[]) => void
 }
 
 /**
@@ -61,6 +63,13 @@ export function memoryContextParts(ctx: MemoryPartCtx, messages: readonly 候选
         // 年龄后缀（`G4-53`）：打分里时间不参与，只给 `key: content` 时「三个月的约定」和「昨天的」
         // 在模型眼里一样新；粒度到天（会话内同 key 只注入一次 ⇒ 块文本恒定，不新增 context/injected）。
         parts.push({ kind: 'memory', text: fresh.map((f) => `- ${f.key}: ${truncateAutoRecallFact(f.content)}${记忆年龄后缀(f)}`).join('\n') })
+        // `P1-g`：这些条目**真进了本轮上下文**⇒ 记一次命中（排序的「最近被用到」由此而来）。
+        // 记账是遥测：直接调用方的实现万一抛错，也不能让注入失败。
+        try {
+          ctx.recordMemoryHits?.(fresh.map((f) => f.key))
+        } catch {
+          /* 吞：同上 */
+        }
       }
     }
   }
