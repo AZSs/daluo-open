@@ -31,7 +31,8 @@ import { promisify } from 'node:util'
 import { 仓根 as 默认仓根, 闸们, type 闸记载 } from './gate-registry.ts'
 
 /** 注册表下限：低于它就是闸门失效（空集上的「三向一致」是真命题）。 */
-export const MIN_注册表 = 18 // 棘轮：每加一道闸就抬一档；**只在闸退役时下调**（2026-10-21 加 check:structured 14 → 15；
+export const MIN_注册表 = 19 // 棘轮：每加一道闸就抬一档；**只在闸退役时下调**（2026-10-21 加 check:structured 14 → 15；
+// 2026-11-19 加 check:tools-table 18 → 19：spec/tools.md 工具表与 assembleTools 实际集合此前无一致性判据，见 `scripts/check-tools-table.ts`；
 // 2026-11-19 加 check:readme 17 → 18：README 的数字声明此前无复算入口，见 `scripts/check-readme-anchors.ts`；
 // 2026-11-19 加 check:benchmark 16 → 17：外部 benchmark 成绩单此前只散在 .scratch，没有可复算口径，见 `scripts/check-benchmark.ts`；
 // 2026-11-19 加 check:lint 15 → 16：风格退化（var/any/死变量/行尾空白/tab/缺尾换行）此前零判据，见 `scripts/check-lint.ts`；

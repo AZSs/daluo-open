@@ -1,0 +1,68 @@
+/**
+ * `monitor` 工具（`P2` 编排类，spec/tools.md 演进「编排类工具面」）：等一个文件/路径出现变化。
+ *
+ * 缺口（研究结论）：长任务里"等构建产物/日志更新"此前只能让模型反复 `read_file` 轮询——每次都是一次
+ * 工具往返 + 一次 LLM 请求。若存有 monitor 类工具。本工具在**一次调用内**阻塞等待文件变化，零 LLM 往返。
+ *
+ * 判据（同一口径）：文件 `mtimeMs` 或 `size` 任一变化即返回「变了」；超时返回「没变」并如实说明等待了多久
+ * （**不把超时说成成功**）；路径不存在时不假装等待——立即报错（"等一个不存在的东西"是模型该知道的错）。
+ *
+ * 边界：只观察**文件系统元数据**，不读内容、不 tail 日志（那是 `read_file` 的事）；上限 10 分钟
+ * （再长应让出回合，参考 `task_wait` 的让出语义）。
+ */
+import { stat } from 'node:fs/promises'
+import { isAbsolute, resolve } from 'node:path'
+
+import type { Tool } from '../tool.ts'
+import { MONITOR, READ_FILE } from './names.ts'
+
+/** 等待上限（毫秒）：再长就该走 `task_wait` 那一类回合让出，而不是占着一次工具调用。 */
+export const MONITOR_MAX_MS = 600_000
+/** 轮询间隔（毫秒，进程内；不是模型轮询）。 */
+export const MONITOR_POLL_MS = 100
+
+export function createMonitorTool(opts: { cwd?: string } = {}): Tool {
+  return {
+    name: MONITOR,
+    readOnly: true,
+    description: `等一个文件出现变化（mtime 或 size 变了就立即返回；超时返回"没变"并给等待时长）。用于替代反复 ${READ_FILE} 轮询构建产物/日志。`,
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: '文件路径（相对当前工作目录）' },
+        timeoutMs: { type: 'number', description: `最多等多久（毫秒，0–${MONITOR_MAX_MS}；缺省 60000）`, minimum: 0 },
+      },
+      required: ['path'],
+    },
+    async run(raw, signal) {
+      const 原 = typeof raw.path === 'string' ? raw.path : ''
+      if (原 === '') return { kind: 'error', message: `${MONITOR}: path 不能为空` }
+      const 路径 = isAbsolute(原) ? 原 : resolve(opts.cwd ?? process.cwd(), 原)
+      const timeoutRaw = typeof raw.timeoutMs === 'number' && Number.isFinite(raw.timeoutMs) ? Math.floor(raw.timeoutMs) : 60_000
+      const timeoutMs = Math.min(MONITOR_MAX_MS, Math.max(0, timeoutRaw))
+      let 基线
+      try {
+        基线 = await stat(路径)
+      } catch (error) {
+        return { kind: 'error', message: `${MONITOR}: 读不到 ${路径}——${error instanceof Error ? error.message : String(error)}（等一个不存在的东西没有意义；先确认路径）` }
+      }
+      const 开始 = Date.now()
+      for (;;) {
+        if (signal?.aborted === true) return { kind: 'error', message: `${MONITOR}: 被中断（等了 ${Date.now() - 开始}ms）` }
+        if (Date.now() - 开始 >= timeoutMs) {
+          return { kind: 'success', output: `${路径} 在 ${timeoutMs}ms 内没有变化（mtime/size 都不变）；要更长等待请加大 timeoutMs` }
+        }
+        await new Promise<void>((r) => { const t = setTimeout(r, MONITOR_POLL_MS); signal?.addEventListener('abort', () => { clearTimeout(t); r() }, { once: true }) })
+        try {
+          const 现在 = await stat(路径)
+          if (现在.mtimeMs !== 基线.mtimeMs || 现在.size !== 基线.size) {
+            return { kind: 'success', output: `${路径} 变了：size ${基线.size}→${现在.size}，等了 ${Date.now() - 开始}ms` }
+          }
+        } catch {
+          // 文件在等待期间被删/改名：这也是一种"变化"，如实说（不假装还在等）
+          return { kind: 'success', output: `${路径} 在等待期间消失（被删/改名），等了 ${Date.now() - 开始}ms` }
+        }
+      }
+    },
+  }
+}

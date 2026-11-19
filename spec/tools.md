@@ -99,6 +99,57 @@ packages/core/src/agent/tools/index.ts    # 导出 daluoTools 数组
 - LLM 集成 / tool 循环（tool-loop spec）。
 - 独立工具包/发版（接口稳定后再评估）。
 
+## 工具清单（`assembleTools` 的对照表；结构性闸 `check:tools-table`）
+
+> **口径**：只列 `assembleTools` 在**最小配置**（无 LSP、无 MCP、检索索引关）下返回的工具。
+> runner 另装的子代理 / 工作流 / 任务查询与等待 / 待办 / 目标 / 计划 / 工作目录等工具**不在本表**
+> （它们依赖 run 运行态，见 `spec/a3-subagent.md`、`spec/async-subagent.md`）。
+> 表里 `readOnly` 必须与 `Tool.readOnly` 元数据**逐行一致**——加/删工具或改只读属性，必须同 commit 改表，
+> 否则 `check:tools-table` 当场红（防 spec 漂移，`P2`）。
+
+| 工具 | readOnly | 说明 |
+|---|---|---|
+| `read_file` | true | 读文件（含去重/防陈旧门，见 file-gate 节） |
+| `write_file` | false | 写/建文件（新文件可直接写；覆盖须先读） |
+| `bash` | false | 跑命令（沙箱/权限在装配层；后台分支 `run_in_background`） |
+| `edit` | false | 精确替换（须先读） |
+| `multiedit` | false | 批量替换 |
+| `grep` | true | 内容检索（索引/回退扫描） |
+| `glob` | true | 路径模式找文件 |
+| `web_fetch` | false | 抓取一个 URL（SSRF 防护内置于 net/） |
+| `task_stop` | false | 停一个 bash 后台任务 |
+| `session_search` | true | 跨会话检索（只读派生索引） |
+| `session_read` | true | 按 seq 读回会话原始事件（原文回查） |
+| `git_commit` | false | 会话归属收窄的唯一 git 写动作（无 push） |
+| `repo_graph` | true | 代码结构图查询（只读派生索引） |
+| `worktree` | false | 工作树 list/add/remove（`P2` 编排类；不切换 cwd） |
+| `notify` | true | 桌面通知（`P2` 编排类；无通道时报错不假装成功） |
+| `monitor` | true | 等文件 mtime/size 变化（`P2` 编排类；替代反复读轮询） |
+
+## 演进：编排类工具面（`P2`，2026-11-19）
+
+**缺口（研究结论）**：本仓工具面偏"单次动作"（读写/搜索/命令），**长任务/多会话编排类**能力只有 CLI
+（`daluo worktree`）或宿主人读的其它面，模型面拿不到；若存的定时/工作树/通知/monitor 等工具面更宽。
+本次补三类模型可直接用的编排工具，并把「工具表漂移」变成结构闸。
+
+**新增工具**（全部在 `assembleTools` 装配，表见上节）：
+- **`worktree`**：`list` / `add` / `remove` 并行隔离工作树；只允许建/删 `<cwd>/.daluo/worktrees/` 下，
+  **不做 enter/exit**——模型进程 cwd 是装配定的，假装切目录会让后续工具在错的根上干活；拿到路径后用
+  `working_directory` 或 bash 的 `cwd` 参数在那边执行。`remove` **不加 `--force`**（脏工作树失败并如实报）。
+- **`notify`**：桌面通知（macOS `osascript` / Linux `notify-send`，注入面供宿主替换）；**没有通道就报错**
+  并让人别假定已提醒——"通知发出去了"是断言，发不出去必须让模型知道。标题/正文截断（桌面通知不是结果载体）。
+- **`monitor`**：等文件 `mtime`/`size` 变化（进程内 100ms 轮询、零 LLM 往返）；超时如实返回"没变" +
+  等待时长；路径不存在立即报错（"等一个不存在的东西"没有意义）；上限 10 分钟（再长该走回合让出）。
+
+**闸**：`check:tools-table`（进 `check` 链、注册表逐条红证明）——解析「## 工具清单」表，与
+`assembleTools` 在**最小配置**（无 LSP/MCP、索引关）下实际注册集合逐行比对 **name + readOnly**；
+多一行/少一行/只读属性不符都红；表行数 < `MIN_工具行` 或装配抛错 ⇒ exit 2。加/删工具必须同 commit 改表。
+
+**边界（如实记）**：①**定时任务（schedule）未做**——它需要"到点自动开启一轮"的宿主唤醒面（与
+`waiting` 的 v1 不自动续跑同一边界），工具层只能假装有；先把「不假装」写进边界。②`monitor` 只看文件
+元数据，不读内容、不 tail 日志（内容差异用 `read_file`）。③编排工具不进 runner 运行态的那张表
+（子代理/工作流/任务查询/待办/目标/计划/工作目录仍由 runner 装配，口径见本节表格前说明）。
+
 ## Further Notes
 
 - 工具错误是**输入不是崩溃**：error result 回 LLM 让它决策（重试/换法/告诉用户）。
