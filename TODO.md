@@ -395,6 +395,11 @@
 - [x] **配置边界校验（V4）** — ✅ 已修：`positiveLimit`（构造时 fail loud，测试遍历 `[0,-1,1.5,NaN,MAX_SAFE_INTEGER+1]`）。**理由**：`0` 不是 undefined，`?? 默认值` 兜不住——坏配置会静默生效成「任何操作都撞上限」
 
 ### CLI / 产品
+- [x] **server 并发审批通道 + web 流式死链路**（2026-11-19，GitHub issue #70 / #69）—— **已落**：
+  #70 审批/提问通道按会话 logFile 取（`Map<logFile, AskChannel>`），A 结束不再清掉 B 的通道；
+  Guardian 确认改接「唯一活动会话」接缝（并发时 fail-safe 偏拒）；
+  #69 `sendPrompt` 带 `stream: true`、`useThread` 消费 `/live` 增量（`liveFrames.ts` 纯函数折叠）+ dropped 提示。
+  - 判据 / 落法 / 验证的原文 → `TODO-archive/2026-11.md` §「server 并发审批通道 + web 流式死链路」
 - [x] **git hook 环境脱敏 + subagent_send 续跑工具集**（2026-11-19，GitHub issue #61 / #68）—— **已落**：
   #61 `gitSpawnEnv` 复用 `scrubbedParentEnv`（仓库 hook 读不到父进程密钥）；#68 后台 spawn 记录工具集、
   `subagent_send` 续跑原样传回（续跑那轮真能调 read_file）。

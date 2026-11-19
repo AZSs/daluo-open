@@ -14,6 +14,8 @@ interface ThreadProps {
   readonly loading: boolean
   readonly error: string | null
   readonly liveText: string
+  /** 本轮被丢弃的增量帧数（issue #69：>0 时提示「以最终消息为准」）。 */
+  readonly liveDropped?: number
   /** 已展示的回合数（历史分页 = 往前多露几条，见 spec 的边界）。 */
   readonly visible: number
   readonly onLoadEarlier: () => void
@@ -243,7 +245,7 @@ function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewCh
 }
 
 /** 会话流：真 thread（`/thread` 投影）+ 流式文本 + 历史分页 + 载入/失败/空态。 */
-export function Thread({ view, loading, error, liveText, visible, onLoadEarlier, onRetry, onBack, questions, expired, onAnswer, busy, onViewChanges, onFork, onReanswer, focusSeq }: ThreadProps) {
+export function Thread({ view, loading, error, liveText, liveDropped = 0, visible, onLoadEarlier, onRetry, onBack, questions, expired, onAnswer, busy, onViewChanges, onFork, onReanswer, focusSeq }: ThreadProps) {
   // 每一轮的文件改动（服务端真快照 diff）：只在**不忙**时取——跑着取到的是半截数字，
   // 且每落一条助手消息都重取会把服务端 git 打爆。收尾后 busy 翻 false 再取，正好是整轮的终值。
   const 会话名 = view?.session
@@ -541,6 +543,9 @@ export function Thread({ view, loading, error, liveText, visible, onLoadEarlier,
               </div>
               {renderMarkdown(liveText)}
               <span className="live-cursor">▌</span>
+              {liveDropped > 0 ? (
+                <div className="muted">（有 {liveDropped} 帧增量丢失——以最终消息为准）</div>
+              ) : null}
             </div>
           </div>
         </div>

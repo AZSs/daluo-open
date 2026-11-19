@@ -311,8 +311,6 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     grantsBySession.set(file, 新)
     return 新
   }
-  /** 当前这次 run 的通道（每次 /chat 一个；由 onSessionLog 在日志就绪时赋值）。 */
-  let runningChannel: AskChannel | undefined
   /**
    * **活动工作区根**：可被 `POST /workspace` 切换（spec/settings.md 决策 3）。
    *
@@ -405,7 +403,9 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     configDir,
     llm: () => llmRef,
     profile: 现档,
-    runningChannel: () => runningChannel,
+    // **唯一活动会话的通道**（issue #70）：工具装配按根缓存、不认会话；并发时给 undefined 让
+    // Guardian 的 review 确认 fail-safe 偏拒，而不是落到「最后开跑的那个」通道上串台。
+    singleActiveChannel: () => (channels.size === 1 ? [...channels.values()][0] : undefined),
   })
   const { buildTools, modelFor, modelCatalog, decisionFor, pageAssembly, buildSkills, serveStatic } = 工具
 
@@ -484,7 +484,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     // 存活与登录两条（拆 `server.ts` 第 16 刀）：`/health` 与 `/auth`（只认 launch token，不认当前根）。
     ...authRoutes({ launchToken, sessionTtlMs }),
     // 会话生命周期一条（拆 `server.ts` 第 22 刀）：`POST /chat` —— 建 run → 装工具/技能/决策点 → 跑一轮 → 收尾。
-    // 收的是那几张**跨请求共享表**的引用与两个可变量（`llmRef` / `runningChannel`）：单写者，另开一份会撞「已被外部改动」。
+    // 收的是那几张**跨请求共享表**的引用与一个可变量（`llmRef`）：单写者，另开一份会撞「已被外部改动」。
     ...chatRoutes({
       root: () => activeRoot,
       configDir,
@@ -497,7 +497,6 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       live: liveHub,
       grantsFor,
       llm: () => llmRef,
-      runningChannel: { get: () => runningChannel, set: (value) => { runningChannel = value } },
       effectiveProfile: { set: (value) => { effectiveProfile = value } },
       buildTools,
       buildSkills,
