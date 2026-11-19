@@ -68,6 +68,7 @@ function 用法(): string {
     '      daluo config                配置 LLM 凭证（写入用户级配置）\n' +
     '      daluo --version             打印版本号（--version / -V；无需凭证）\n' +
     '\n选项: --trust                    信任当前目录（跳过确认，CI 用） ' +
+    '\n      --resolve-unknown          确认「上一回合结果未知」的调用可以继续（P0-2；缺省拒绝推进） ' +
     '\n环境: DALUO_PROFILE=read-only|workspace|danger-full   权限档（缺省 danger-full） ' +
     '\n      DALUO_DANGER=1             危险模式：不挂 Guardian 审查 + 权限档固定 danger-full ' +
     '\n                                 （policy 硬墙与工具校验仍在；开启时启动行会明说）'
@@ -466,6 +467,8 @@ async function main() {
         : parsed.flags.has('plan') ? 'always' : parsed.flags.has('no-plan') ? 'off' : s.planMode,
       ...(parsed.flags.has('plan') ? { planOnly: true } : {}),
       compact: s.compact, // 长会话压缩预算（spec/compaction.md 演进节）：此前 run 完全没有，跑大项目只能撞溢出恢复
+      // 结果未知未确认时**默认拒绝推进**（`P0-2`）：把「可能已部分执行」的重试交给人
+      ...(parsed.flags.has('resolve-unknown') ? { resolveUnknownOutcome: true } : {}),
       signal, // 主会话可中断（G1）
       ...(s.confirm ? { askUser: s.confirm } : {}), // 权限 ask 确认通道（G4——此前 run 完全没有）
       // 流式（G6）：--stream 时增量实时打印；工具进度行两者都显示（G2）。

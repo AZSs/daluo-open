@@ -153,3 +153,11 @@ roadmap B1 列「配置管理」——v1 落成**错误分类的 config 分支**
 
 > 这一节已迁出（2026-11）：正文见 `b1-cli-history.md`（同名小节）。
 
+
+## 演进：`--resolve-unknown`（`P0-2`，2026-11-19）
+
+续跑一条「上一回合有结果未知调用」的日志时，`run` / `chat` / `tui` 缺省**拒绝推进**：
+非 0 退出（`stopReason: 'unknown-outcome'` → `EXIT.error`，见 `errors.ts` 的 `STOP_REASON_EXIT_CODES`），
+stdout 给出「先查实际状态、再用 `--resolve-unknown` 重跑」的指引，日志不写任何事件。
+带 `--resolve-unknown` ⇒ 把这些调用按「结果未知」登记进日志（`P0-1` 的 `tool-outcome-unknown`）
+并正常跑完。结构化输出里 `stopReason` 让脚本能把它与预算/网络类失败分开（退出码同属 1）。

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * daluo chat（spec/chat-continue.md）：交互式多轮会话，同一 session 续跑。
- * 用法：daluo chat [--resume <logFile>]
+ * 用法：daluo chat [--resume <logFile>] [--resolve-unknown]
  *
  * chatLoop 与 readline I/O 解耦：接收 ask（返回输入行；null = EOF/退出）。
  * 主循环是纯逻辑（可测），readline 由 readlineChat 包装。
@@ -44,6 +44,8 @@ export interface ChatLoopOptions {
   verifyBudget?: import('@daluo/core').RunBudget
   /** 会话 id（新会话用 s-<ts>；续跑时 runner 自动用历史 sessionId，此值仅新会话生效）。 */
   sessionId?: string
+  /** 确认「上一回合结果未知」的调用可以继续（`P0-2`，`--resolve-unknown`）；缺省拒绝推进。 */
+  resolveUnknownOutcome?: boolean
   llm: LlmClient
   decision: Context
   tools?: readonly Tool[]
@@ -195,6 +197,7 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
           // 验证者预算（A2b-6）：它是**阻塞式**调用，上限=用户要等的墙钟
           ...(opts.verifyBudget ? { verifyBudget: opts.verifyBudget } : {}),
           planMode: planMode ?? 'auto', // 计划模式档（spec/plan-mode.md 演进节）
+          ...(opts.resolveUnknownOutcome === true ? { resolveUnknownOutcome: true } : {}),
           enableSubagent: opts.enableSubagent ?? true,
           enableWorkflow: opts.enableWorkflow ?? true,
           // Agent Teams 对等协作（主会话=隐式 Lead）——第 7 刀后经注入面装配（引擎在 @daluo/team）。
@@ -381,6 +384,7 @@ export async function chatMain(argv: string[]): Promise<void> {
       ...(s.pricing !== undefined ? { pricing: s.pricing } : {}), // 成本预算要用的定价表（spec/pricing.md，G7-31）
       verifyBudget: s.verifyBudget, // 验证者预算（A2b-6）：缺省 60 轮/10 分（DALUO_VERIFY_MAX_* 可放宽）
       planMode: s.planMode, // 计划模式档（spec/plan-mode.md 演进节）
+      ...(parsedChat.flags.has('resolve-unknown') ? { resolveUnknownOutcome: true } : {}),
       // 内置斜杠命令（spec/commands.md 决策 3）+ CLI 专属的 `/debug-config`（G8-09）：
       // 后者把**本会话的生效配置**摊开（模型 / 档位 / 预算 / 定价）——值来自这里的实际装配，不另读一遍。
       commands: createChatCommandRegistry({

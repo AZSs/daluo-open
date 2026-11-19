@@ -60,3 +60,8 @@ export type RunStopReason =
   | 'plan-submitted'
   /** 溢出自动恢复熔断（连续压缩仍超窗口）——优雅停，非抛异常（spec/compaction.md 演进节）。 */
   | 'compaction-failed'
+  /**
+   * **上一回合有「结果未知」调用未确认**（`P0-2`）：拒绝推进、一个事件都没写。
+   * 「要不要重试一个可能已部分执行的动作」由人决定（`--resolve-unknown` 显式确认）。
+   */
+  | 'unknown-outcome'

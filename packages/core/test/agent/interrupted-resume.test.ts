@@ -54,6 +54,17 @@ async function tornLogFile(dir: string): Promise<string> {
   return file
 }
 
+/** 撕裂日志 + 执行意图（`P0-1`）：这条调用**真的开始执行过** ⇒ 结果未知，`P0-2` 要求显式确认才推进。 */
+async function tornLogFileWithIntent(dir: string): Promise<string> {
+  const file = await tornLogFile(dir)
+  const log = await EventLog.restore(file)
+  await log.append({
+    sessionId: 's1', seq: log.nextSeq(), ts: ISO, type: 'tool/intent',
+    toolCallId: 'c-edit', toolName: 'edit', inputDigest: 'a'.repeat(64), inputChars: 10,
+  })
+  return file
+}
+
 describe('续跑：上一回合没跑完的调用要摆到人类面前（G3-16）', () => {
   it('★ 真跑一轮收尾：onInterruptedTurn 收到**原调用（含原参数）**', async () => {
     const dir = await tempDir()
@@ -89,6 +100,42 @@ describe('续跑：上一回合没跑完的调用要摆到人类面前（G3-16�
     })
 
     expect(第二次).toEqual([])
+    await decision.fiber.dispose()
+  })
+
+  it('★ P0-2：结果未知未确认 ⇒ **拒绝推进**（stopReason + 指引），日志一个事件都不写', async () => {
+    const dir = await tempDir()
+    const logFile = await tornLogFileWithIntent(dir)
+    const decision = new Context()
+    const runner = new AgentRunner()
+    const 前 = (await EventLog.restore(logFile)).snapshot().length
+
+    const r = await runner.run({ prompt: '继续', sessionId: 's1', logFile, llm: stubLlm(), decision })
+
+    expect(r.stopReason, '未确认 ⇒ 结构化停，不装成功').toBe('unknown-outcome')
+    expect(r.reply, '要给下一步：查状态 + --resolve-unknown').toContain('--resolve-unknown')
+    expect(r.reply).toContain('结果未知')
+    expect(r.reply).toContain('c-edit')
+    const 后 = await EventLog.restore(logFile)
+    expect(后.snapshot().length, '拒绝推进不改日志真相（连 user prompt 都不写）').toBe(前)
+    expect(后.state.toolCalls.get('c-edit')?.output, '没有偷偷闭合').toBeUndefined()
+    await decision.fiber.dispose()
+  })
+
+  it('★ P0-2：显式确认（resolveUnknownOutcome）⇒ 闭合为「结果未知」并继续本轮回合', async () => {
+    const dir = await tempDir()
+    const logFile = await tornLogFileWithIntent(dir)
+    const decision = new Context()
+
+    const r = await new AgentRunner().run({
+      prompt: '继续', sessionId: 's1', logFile, llm: stubLlm(), decision, resolveUnknownOutcome: true,
+    })
+
+    expect(r.stopReason, '确认后正常跑完').toBeUndefined()
+    expect(r.reply).toBe('回应')
+    const log = await EventLog.restore(logFile)
+    const 结果 = log.snapshot().find((e) => e.type === 'tool/result' && e.toolCallId === 'c-edit')
+    expect(结果?.type === 'tool/result' ? (结果.output as { code?: string }).code : undefined).toBe('tool-outcome-unknown')
     await decision.fiber.dispose()
   })
 

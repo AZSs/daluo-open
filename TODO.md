@@ -52,10 +52,10 @@
   - 落点：`ToolIntentSchema`（定义在 `session/event/schema-assistant.ts`，`schema.ts` 联合登记 + re-export；词汇表冻结 45→46）；`agent/tool-dispatch.ts` 的 `executeCall` 加 `onIntent`，在 pre-execute/权限/文件门之后、`tool.run` 之前写（与工具 annotate **共用同一条串行链**，防 seq 撞号）；`session/fold.ts` 投影 `toolCalls.get(id).intent`；`session/recovery.ts` 分 `tool-outcome-unknown` / `tool-not-started` 两码，报告与中断提示按两码分组；`spec/session-event.md` + `spec/session-lifecycle.md` 同 commit 同步。
   - 验证：`recovery.test.ts` 13 例（无意图/有意图/混合/幂等/重放同态）+ `tool-loop.test.ts`「意图先于批边界与结果、摘要 = sha256、不落原参数」+ 词汇表冻结 46 例 + core 3687 例全绿；`plan.test.ts` 24 例（同批 goal+todo 并发 annotate 不撞 seq）；cli+server 2026 例全绿。
 
-- [ ] **吸收-P0-2 未知副作用未处置前拒推进**（M / 依赖 P0-1）
+- [x] **吸收-P0-2 未知副作用未处置前拒推进**（M / 依赖 P0-1）—— 2026-11-19 落地
   - 学：若存结果未确认让会话 `blocked`，拒提交新上下文 / 拒新工具意图，把「要不要重试」交给人——`RuoCun src/ruocun/session/conversation.py:447-448`。
-  - 落点：`packages/core/src/session/fold.ts` 投影 `unknownOutcome` + `agent/runner.ts` 新 run 时按它结构化停（`stopReason:'unknown-outcome'`，或显式处置入口）。
-  - 判据：未处置日志再 `run()` 返回 stopReason 且不 append 任何 `tool/result`；处置后同一日志可继续。
+  - 落点：`session/recovery.ts` 新增纯读 `pendingUnknownOutcomes`（悬空 + 有 `tool/intent`）+ `unknownOutcomeRefusal` 指引；`agent/runner.ts` 在 `closeInterruptedTurn` **之前**设推进闸（非空且 `RunInput.resolveUnknownOutcome !== true` ⇒ 一个事件都不写、返回 `stopReason:'unknown-outcome'`）；`run-output.ts` 加该 stopReason、`cli/errors.ts` 穷尽表补 `EXIT.error`；`--resolve-unknown` 接通 run/chat/tui（chat 走 `ChatLoopOptions`、tui 走 `Session.resolveUnknownOutcome`）；spec/session-lifecycle.md + spec/b1-cli.md + README 同步。
+  - 验证：core `interrupted-resume.test.ts` 5 例（拒绝时日志零新增 / 确认后闭合为 `tool-outcome-unknown` 并跑完 / 无意图不受影响）；CLI e2e 2 例真子进程（默认 exit 1 + 指引 + **日志字节不变**；`--resolve-unknown` exit 0 且日志出现结果 code）；core 全量 + cli 全量绿、typecheck 0 错。
 
 - [ ] **吸收-P0-4 分级回收：先裁历史工具结果再摘要**
   - 学：若存 >8k 字符 tool result 留头 4k + 尾 1k + 归档指针，裁完低于阈值就不发摘要——`RuoCun src/ruocun/agent/compact.py:127-176`、`:201`、`:217-218`。
