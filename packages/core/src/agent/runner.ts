@@ -27,6 +27,7 @@ import { BUDGET_GUARD_STEP_ID, DEFAULT_SESSION_BUDGET, createBudgetGuardStep, DE
 import type { RunOutput, RunStopReason } from './run-output.ts'
 import { DENIAL_GUARD_STEP_ID, createDenialGuardStep } from '../session/scheduler/steps/denial-guard.ts'
 import { REPEAT_GUARD_STEP_ID, createRepeatGuardStep } from '../session/scheduler/steps/repeat-guard.ts'
+import { WAIT_STEP_ID, createWaitStep, describeWaitStop } from '../session/scheduler/steps/wait.ts'
 import { PLAN_GUARD_STEP_ID, createPlanGuardStep, describePlanStop, type PlanStop } from '../session/scheduler/steps/plan-guard.ts'
 import { describeCompactionStop, type CompactionStop } from '../session/scheduler/steps/overflow.ts'
 import { fileHash } from './content-hash.ts'
@@ -52,9 +53,7 @@ import { createWorkflowTool } from './tools/workflow.ts'
 import { runRegisteredWorkflow } from './workflow/direct-run.ts'
 import { projectWorkflowsFile, sessionsDirOf } from '../session/project-paths.ts'
 import { subagentStopTool } from './tools/agent-query.ts'
-import { createTaskListTool } from './tools/task-list.ts'
-import { backgroundRegistry } from './background.ts'
-import { asyncAgentRegistry } from './async-agent.ts'
+import { createTaskListTool, createTaskSources, createTaskWaitTool } from './tools/task-list.ts'
 import { createSendMessageTool } from './tools/agent-message.ts'
 import { computeSubagentIdentity } from './subagent-identity.ts'
 import { createTodoWriteTool } from './tools/todo.ts'
@@ -646,12 +645,8 @@ export class AgentRunner {
     registry.registerMany(input.tools ?? [])
     // 原文回查（P0-5）：缺省当前会话——`log.file` 只有这一层手里有（覆盖 assembly 那份无 currentFile 的同名工具）
     registry.register(createSessionReadTool(sessionsDirOf(input.env?.cwd ?? process.cwd()), { currentFile: () => log.file }))
-    // `task_list`（唯一查询入口）的来源：bash 始终可用；子代理/成员随后按开关补上
-    // （成员源在团队分支里拿到 service 后回填——见下方 enabledTeam 分支）。
-    const taskSources: import('./tools/task-list.ts').TaskListSources = {
-      background: backgroundRegistry(),
-      ...(input.enableSubagent ? { subagents: asyncAgentRegistry() } : {}),
-    }
+    // 任务来源（`task_list`/`task_wait` 共用）：bash 始终可用，子代理按开关；成员源在团队分支回填。
+    const taskSources = createTaskSources(input.enableSubagent === true)
     // annotator（串行补 sessionId/seq/ts + promise chain 防并行 tool-call 撞 seq）——subagent 与 todo 共用
     const annotator = makeAnnotator(log)
     // 会话起止外部 hook（`P1-j`）：SessionStart 每会话一次（回执幂等），返回 run 收尾的 end()。
@@ -970,7 +965,7 @@ export class AgentRunner {
     // **异步任务的唯一查询入口**（spec/tool-registry.md「归一查询」，2026-09-13）：归一掉
     // 原先的 task_output / subagent_query / member_result 三个查询工具。按**可用来源**装配
     // （bash 始终可用；子代理/成员随特性开关），避免「注册了却查不到任何任务」的死工具。
-    registry.register(createTaskListTool(taskSources))
+    for (const t of [createTaskListTool(taskSources), createTaskWaitTool(taskSources)]) registry.register(t)
     // declare_unverifiable 工具装配（spec/a2-plan-goal.md A2b-4 补充）：**结构化豁免通道**——
     // 确实跑不了验证时登记 what/category/why/attempted，harness 读字段而非猜文本（无条件，基础能力）。
     registry.register(createDeclareUnverifiableTool())
@@ -1060,7 +1055,9 @@ export class AgentRunner {
         createRequestStep({ textNext: DETECT_TEXT_LOOP_STEP_ID }),
         // 出口指向 repeat-guard：**每批工具结果之后**先查「无进展重复」（真跑事故：同工具同参数
         // 永远重复 + 无预算 → 250 次后撞步数护栏抛错；spec/repeat-reminder.md 熔断节）
-        createToolDispatchStep({ next: REPEAT_GUARD_STEP_ID, annotate: annotator }),
+        createToolDispatchStep({ next: WAIT_STEP_ID, annotate: annotator }),
+        // 回合让出等待（`P2`）：task_wait 到点仍未完成 ⇒ 本轮以 `stopReason:'waiting'` 收尾
+        createWaitStep({ fromSeq: runStartSeq, next: REPEAT_GUARD_STEP_ID }),
         detectOverflowStep(),
         // 以下三个「回归 request」的 step 都**显式先过 budget-guard**（与 denial/repeat/plan-guard 同惯例）：
         // 直连 request 会绕过预算闸——超限后文本出口/恢复路径仍会多发 LLM 请求，
@@ -1246,12 +1243,13 @@ export class AgentRunner {
       ? TURN_CONCLUSION_STOP_REASONS[conclusion.toolName]
       : undefined
     const stopReason: RunStopReason | undefined =
-      compactionStopReason ?? budgetStop ?? repeatStopReason ?? planStopReason ?? conclusionReason ?? incompleteStop
+      compactionStopReason ?? budgetStop ?? repeatStopReason ?? planStopReason ?? (stepCtx.waitStop ? 'waiting' : undefined) ?? conclusionReason ?? incompleteStop
     const notice = compactionStop
       ? describeCompactionStop(compactionStop)
       : budgetStop ? describeBudgetStop(budgetStop, budgetState!)
         : repeatStop ? describeRepeatStop(repeatStop)
           : planStop ? describePlanStop(planStop)
+            : stepCtx.waitStop ? describeWaitStop(stepCtx.waitStop)
             // 成功收尾（交计划）：不追加任何「未完成」文案——产出本身就是计划（上面 reply 已取它）
             : conclusion ? ''
               : incompleteStop ? describeUnconfirmed(conditions!, log.state.goal) : ''

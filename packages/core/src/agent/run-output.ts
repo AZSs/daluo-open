@@ -56,6 +56,9 @@ export type RunStopReason =
   | 'denial-loop'
   | 'repeat-loop'
   | 'plan-unconverged'
+  /** 回合**让出等待**（`P2`，spec/scheduler.md 演进）：后台任务还在跑，本轮主动收尾；
+   *  任务完成后重新发起一轮即可继续（上下文不丢）。 */
+  | 'waiting'
   /** 计划已提交（`exit_plan_mode` 结束回合）——**成功收尾**，不是异常停。 */
   | 'plan-submitted'
   /** 溢出自动恢复熔断（连续压缩仍超窗口）——优雅停，非抛异常（spec/compaction.md 演进节）。 */

@@ -104,7 +104,7 @@
 
 #### P2（可选 / 待触发）
 
-- [ ] **回合让出 `waiting`（替代轮询）**（01 维）——落点 `scheduler/steps/` 新 wait step + 进程内等待 registry（按原则①豁免）；判据：mock 后台任务 ⇒ run 以 `stopReason:'waiting'` 返回，完成后继续不丢上下文。
+- [x] **回合让出 `waiting`（替代轮询）**（01 维）—— 2026-11-19 落地：新增 `task_wait` 工具（`createTaskWaitTool`：进程内阻塞等后台任务终态，25ms 轮询 registry、零 LLM/工具往返；等到直接带回摘要；超时带 `pending`+`daluoWait.yield`；`yield:false` 可关）+ `bash`/`async-agent` registry 的 `waitFor`（进程内运行态豁免）+ 新 `wait` step（`session/scheduler/steps/wait.ts`：本批结果有 yield 标记 ⇒ `ctx.waitStop` + `next:'end'`，否则回 repeat-guard）+ `RunStopReason:'waiting'`（有意收尾，退出码 0，与 plan-submitted 同侧）与 `describeWaitStop` 终止说明；`spec/scheduler.md` 演进节（含边界：v1 不自动续跑、registry 进程内）。验证：`task-wait.test.ts` 4 例（等到终态带回摘要 / 超时 yield 标记与 yield:false / 不存在与空跑 / **runner 接线：首轮 stopReason='waiting'，任务完成后再跑一轮能取到 WAITDOONE 且同会话两条 user 事件**）；相关套件 6052 例全绿；eval 提示规模基线按工具面变化重测上浮（2214/2100/2404，上界 2300/2200/2500）并同步 spec。
 - [ ] **`/lessons` 闭环进记忆库**（03 维）——落点 `session/lessons.ts` → `packages/memory/src` 新 `source:'consolidation'` 写者；判据：采纳一条教训 `daluo memory show` 可见，同 cue 不重复写。
 - [ ] **对外缓存命中对标表**（02 维）——落点 `spec/eval-harness.md` + eval 产物列（复用 `cache-observability.ts` 稳态口径）；判据：跑批产物给每任务 prompt/cached/命中率与汇总口径。
 - [ ] **工具面补编排类（定时/工作树/通知/monitor）**（04 维）——落点 `agent/tools/` + `assembly.ts`；判据：`assembleTools` 实际注册集合与 `spec/tools.md` 工具表一致（结构性闸）。

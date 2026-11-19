@@ -222,6 +222,20 @@ export class AsyncAgentRegistry {
     return { agentId: id }
   }
 
+  /** **等这些子代理出现终态**（`task_wait` 用，`P2`）：进程内 25ms 轮询，零 LLM/工具往返。 */
+  async waitFor(agentIds: readonly string[], timeoutMs: number, signal?: AbortSignal): Promise<{ done: AsyncAgentTask[]; pending: AsyncAgentTask[] }> {
+    const 截止 = Date.now() + Math.max(0, timeoutMs)
+    const 取样 = (): { done: AsyncAgentTask[]; pending: AsyncAgentTask[] } => {
+      const 目标 = agentIds.map((id) => this.tasks.get(id)).filter((t): t is AsyncAgentTask => t !== undefined)
+      return { done: 目标.filter((t) => t.status !== 'running'), pending: 目标.filter((t) => t.status === 'running') }
+    }
+    for (;;) {
+      const s = 取样()
+      if (s.pending.length === 0 || Date.now() >= 截止 || signal?.aborted === true) return s
+      await new Promise<void>((r) => setTimeout(r, 25))
+    }
+  }
+
   get(agentId: string): AsyncAgentTask | undefined {
     return this.tasks.get(agentId)
   }
