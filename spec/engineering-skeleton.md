@@ -55,3 +55,32 @@
 - 为什么**不**进 `npm run check`：冒烟要联网 `npm pack` + 装依赖（几十秒，且依赖 registry 可用性）。
   「链还在」用 `packages/core/test/scripts/release-verify-chain.test.ts` 每次提交判（`verify:install` 含
   `--smoke`、三件冒烟没被删）；「真能跑」由 `release:verify` 判。两层分工，与「真实冒烟与提交分离」同口径。
+
+## 演进：工程命令的用户配置隔离（**合成 HOME**，`P1-m`，2026-11-19）
+
+**缺陷对象**：工程命令（装包验收、真模型评测）会启动**真正的产品**，而产品会往用户的配置目录写东西
+（`daluo run --trust` 追加 `trustedDirs`、全局记忆、设置……）。在开发者机器上跑一次验收就改动
+`~/.config/daluo` 是不可接受的副作用：`run-evals --real` 此前还会去读真实 `~/.config/daluo/config.json`
+（评测的输入面混进了本机状态），本机实测 `trustedDirs` 攒到 200+ 条全是跑完就删的临时目录。
+若存的做法：每条工程命令都在**合成 HOME**（含 `USERPROFILE`/`APPDATA`/`TEMP`）里跑。
+
+**做法**：
+- `scripts/npm-run.ts` 增 `engineeringEnv({home?})`：在 `cleanEnv()`（净化 `NODE_OPTIONS`/`NODE_PATH` 等）
+  之上，把 `HOME` / `USERPROFILE` / `XDG_CONFIG_HOME` / `XDG_DATA_HOME` / `XDG_CACHE_HOME` /
+  `XDG_STATE_HOME` / `TMPDIR`·`TEMP`·`TMP` **全部指向新建临时根**（TMP 目录真的建出来）；
+  **不改 `process.env`**，返回一份新对象由调用方显式传给子进程。
+- `verify-install.ts` 的装包冒烟用它（`engineeringEnv({home})`），与「先删宿主所有 `DALUO_*`」叠加。
+- 评测本地执行器的 `隔离用户配置` 从「只设 `XDG_CONFIG_HOME`」升级为**完整合成 HOME**：`daluo run`
+  写 HOME 下其它面（TMP/local/state）也落不到真实用户目录；凭证仍**只读复制**真实 `config.json`
+  进合成目录（评测要能复用用户已配 provider），**写回永远在合成目录、跑完整棵删掉**。
+- `--real` 的前置判定保持「env 三键齐 **或** 真实 config 存在」：因此删掉真实配置后，只要
+  `DALUO_LLM_BASE_URL/_API_KEY/_MODEL` 在 env 里，`--real` 照样跑得起来。
+
+**边界（如实记）**：①`engineeringEnv` 只描述环境，不决定哪些命令用它——`npm install` 这类**构建**
+命令仍走 `cleanEnv()`（要复用用户 npm 缓存，合成 HOME 会让缓存每次重建）；②合成 HOME 是**每命令一次**
+的临时目录（卸载/退出即弃），不承诺跨命令持久；③真实配置被**读**（只读复制）这件事仍在——它是
+评测的输入（复用 provider 配置），只是**永不写回**。
+
+**判据**（`test/scripts/engineering-env.test.ts` 3 例）：`engineeringEnv` 的 HOME/XDG/TMP 全在临时根
+且不动 `process.env`；用它跑子进程写配置 ⇒ 落在合成目录、**真实 `~/.config/daluo` 的 mtime/存在性不变**；
+评测本地执行器的 `隔离用户配置` 给完整合成 HOME、`清()` 删掉整棵树。

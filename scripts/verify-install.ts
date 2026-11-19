@@ -11,7 +11,7 @@
  *    或 checkout 里的东西替一个缺失文件顶班。
  */
 import { execFileSync, spawn } from 'node:child_process'
-import { cleanEnv, runNpm } from './npm-run.ts'
+import { cleanEnv, engineeringEnv, runNpm } from './npm-run.ts'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
@@ -70,8 +70,11 @@ async function 起mockLlm(): Promise<{ port: number; close: () => Promise<void> 
 async function 冒烟装出来的包(installedBin: string, 版本: string): Promise<void> {
   const 家 = mkdtempSync(join(tmpdir(), 'daluo-smoke-home-'))
   const 工程 = mkdtempSync(join(tmpdir(), 'daluo-smoke-proj-'))
-  /** 隔离环境：**先删宿主所有 `DALUO_*`**（判据要与机器无关，不能把宿主已配的 key/模型带进来）。 */
-  const 基环境: NodeJS.ProcessEnv = { ...cleanEnv(), HOME: 家, XDG_CONFIG_HOME: join(家, '.config') }
+  /**
+   * 隔离环境（`P1-m`）：**合成 HOME/XDG**（工程命令不碰用户真实配置）+ **先删宿主所有 `DALUO_*`**
+   * （判据要与机器无关，不能把宿主已配的 key/模型带进来）。环境构造统一走 `engineeringEnv`。
+   */
+  const 基环境: NodeJS.ProcessEnv = engineeringEnv({ home: 家 })
   for (const 键 of Object.keys(基环境)) if (键.startsWith('DALUO_')) delete 基环境[键]
   try {
     const 版本输出 = run(process.execPath, [installedBin, '--version'], 工程, 基环境).trim()
