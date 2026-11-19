@@ -24,8 +24,15 @@ export type MemorySource = 'manual' | 'auto' | 'dream' | 'consolidation'
 export const MEMORY_SOURCES: readonly MemorySource[] = ['manual', 'auto', 'dream', 'consolidation'] as const
 export const DEFAULT_MEMORY_SOURCE: MemorySource = 'manual'
 
-/** 失效原因（对齐 Tianshu：resolved=问题已解决 / forgotten=用户主动遗忘）。 */
-export type MemoryInvalidationReason = 'resolved' | 'forgotten'
+/**
+ * 失效原因（对齐 Tianshu：resolved=问题已解决 / forgotten=用户主动遗忘）。
+ *
+ * `P0-6` 追加两个**维护动作**的原因（2026-11-19）：
+ * - `consolidated`：同主题合并时被 canonical 条目取代（带 `supersededBy`，链可查）；
+ * - `retention`：留存策略回收（无人命名的老机器记忆；带留存分判据，见 `maintenance.ts`）。
+ * 都是 **invalidate-don't-delete**：正文与来源一概保留，`recall(..., includeHistory)` 仍可查。
+ */
+export type MemoryInvalidationReason = 'resolved' | 'forgotten' | 'consolidated' | 'retention'
 
 /**
  * 记忆的**来源**（溯源即准入，G4-19 / H#7、H§2.4#1）——**「依据什么」，不是「谁写的」**。
@@ -146,7 +153,7 @@ const MemoryInvalidateSchema = z.object({
   ts: z.string(),
   type: z.literal('memory/invalidate'),
   key: z.string().min(1, 'memory/invalidate key 不能为空'),
-  reason: z.enum(['resolved', 'forgotten']),
+  reason: z.enum(['resolved', 'forgotten', 'consolidated', 'retention']),
   /** 取代链（可选）：这条记忆被哪个 key 取代——`isCurrentFact` 据此把旧叶子判非 current。 */
   supersededBy: z.string().min(1).optional(),
   invalidatedAt: z.number(),

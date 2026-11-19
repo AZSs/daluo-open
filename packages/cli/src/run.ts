@@ -64,6 +64,7 @@ function 用法(): string {
     '      daluo serve [port]          起本机 HTTP 服务（只绑 loopback；启动行给浏览器链接）\n' +
     '      daluo auth [ls|grant|revoke|clear] [--global|--project <路径>|--env <名字>]   授权总览与逐项撤销（S-01；无需凭证）\n' +
     '      daluo memory [ls|revoke|grant] [--global|--project <路径>]   记忆授权（`daluo auth` 的兼容入口；无需凭证）\n' +
+    '      daluo memory maintain [--apply] [--global|--project <路径>]  记忆维护：合并 + 留存 GC（缺省只看不动）\n' +
     '      daluo persona [list|install <文件|URL>|update <id>|remove <id>|use <id>|clear|show <id>] 人格预设管理（无需凭证）\n' +
     '      daluo config                配置 LLM 凭证（写入用户级配置）\n' +
     '      daluo --version             打印版本号（--version / -V；无需凭证）\n' +
@@ -186,6 +187,14 @@ async function main() {
   // `daluo memory`：记忆授权的**兼容入口**（spec/a4-memory.md 演进 + S-01 起走通用账本）
   // ——本地状态管理、不需要 LLM 凭证，故与 ls/usage/config 同组放在引导之前。
   if (command === 'memory') {
+    // `daluo memory maintain`（P0-6）：记忆维护（合并 + 留存 GC）——与授权视图同一入口分流
+    if (args[1] === 'maintain') {
+      const { runMemoryMaintainCommand } = await import('./memory-maintain.ts')
+      const r = await runMemoryMaintainCommand({ args: args.slice(2), cwd: process.cwd() })
+      if (r.out !== '') process.stdout.write(r.out)
+      if (r.exitCode !== 0) process.exit(r.exitCode)
+      return
+    }
     const { runMemoryGrantCommand } = await import('./memory-grants.ts')
     const r = await runMemoryGrantCommand({ args: args.slice(1), cwd: process.cwd() })
     if (r.out !== '') process.stdout.write(r.out)

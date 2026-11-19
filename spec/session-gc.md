@@ -17,7 +17,9 @@
 | `disposable-index` | `.daluo/index/*.sqlite`(+`-wal`/`-shm`)，且**够旧**（缺省 30 天） | `spec/derived-index.md` 明写**可丢弃**；够旧才动，因为重建有成本 |
 | `atomic-temp` | `.daluo/**` 下本仓原子写留下的 `*.{8hex}.tmp`，且**够旧**（缺省 1h） | 命名只认本模块的形态；太新的**可能正是正在写的那一个**，删了等于让那次写失败 |
 
-**永不入候选**（判据钉住）：`sessions/`（真相）、`snapshots/`（回退数据）、`memory.jsonl`（项目记忆）、
+**永不入候选**（判据钉住）：`sessions/`（真相）、`snapshots/`（回退数据）、`memory.jsonl`（项目记忆；
+`P0-6` 起 `daluo gc` 会**报告**记忆维护计划并指路 `daluo memory maintain --apply`——维护动作是追加失效事件、
+不是删字节，故不借 `gc --apply` 执行，见 `spec/a4-memory.md` 的进化节）、
 `worktrees/`（真 git 工作树 —— 用户可能正拿着它干活）。
 
 ### 2. 缺省**只看不动**

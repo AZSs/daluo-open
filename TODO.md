@@ -72,10 +72,10 @@
   - 落点：`session/search.ts` 的 `extractDocs` 收 **tool/result 正文**（`SEARCH_TOOL_RESULT_MAX_CHARS` 与单条结果预算同量级，中段证据不被头截断搜丢）+ `Doc.role` 增 `'tool'`；新增 `agent/tools/session-read.ts`（`session_read`：按 from_seq/to_seq 读原始事件，目录构造注入 + 只收文件名，分页/预算/单条超预算如实截断，末行残行告知）；`names.ts` + assembly + runner 注册（runner 注入 currentFile=本会话）；`summary-mark.foldedNote` 与 `to-llm.clipToolResultText` 都点名 SESSION_SEARCH → SESSION_READ（把「原文还在」变成可执行）；corruption-policy 注册表登记新读点（37→38）；`spec/session-search.md` + `spec/compaction.md` + `spec/eval-harness.md` 基线同步。
   - 验证：`compaction-recall.test.ts` 4 例（裁掉 → 搜不到暗号 → `session_search` 命中 role=tool/seq → `session_read` 取回事件与日志真相**深比较相等**；工具描述/边界行指路；真压缩边界行含 session_read）；`session-read.test.ts` 7 例（逐字相同 / 路径穿越拒 / 空区间 / 续读点 / 单条超预算截断 / 非法参数）；`search.test.ts` +3 例（工具输出可检索、两条召回路径一致、工具输出带 file#seq）；server `/search` 旧口径判据改判（工具输出参与、思维链仍不参与）；core 3715 + cli/server/team/memory 2546 例全绿；eval 提示规模 2250→2300（工具面 +1 定义，实测 2270）、corruption 注册表 38 条。
 
-- [ ] **吸收-P0-6 记忆维护：合并 + 留存 GC**（大罗现为零）
-  - 学：若存按域阈值合并（3 天 + user 12 / knowledge 15 / project 20 条）、留存分 + superseded 过期 + provisional 清理——`RuoCun src/ruocun/memory/consolidate.py:93-97`、`src/ruocun/memory/gc.py:32-50`。
-  - 落点：新增 `packages/memory/src/maintenance.ts`（纯判定 + 计划应用）+ `packages/cli/src/gc.ts` 接计划。
-  - 判据：1000 事件 / 200 条同主题合并后条目降且 `includeHistory` 可查；`daluo gc` 对 `memory.jsonl` 出计划；旧日志零迁移 restore 同态。
+- [x] **吸收-P0-6 记忆维护：合并 + 留存 GC**（大罗现为零）—— 2026-11-19 落地
+  - 学：若存按域阈值合并、留存分 + superseded 过期 + provisional 清理（`RuoCun src/ruocun/memory/consolidate.py`、`gc.py`）。本仓不请模型，用确定性规则做同一件事。
+  - 落点：新增 `packages/memory/src/maintenance.ts`（纯规划 `planMemoryMaintenance` + 应用 `applyMemoryMaintenance`）：合并 = 同命名空间（key 第一段）的**机器记忆**折叠到语义时间最新一条（`forget(reason:'consolidated', supersededBy)`）；留存 GC = 机器记忆里「age ≥ 90 天 **且** confidence ≤ 0.5」（双门槛；留存分只解释不判阈）；**人工记忆永不被自动合并/清退**、只封口不删正文；契约 `MemoryInvalidationReason` 增 `consolidated`/`retention`（旧日志零迁移）。CLI 新 `daluo memory maintain [--apply] [--global|--project] [--min-age-days] [--max-confidence] [--json]`（缺省干跑）；`daluo gc` 只**报告**维护计划并指路（不借 `--apply` 改记忆）；`spec/a4-memory.md` + `spec/session-gc.md` + README 命令块同步。
+  - 验证：memory `maintenance.test.ts` 13 例（命名空间/人工豁免/双判据/策略覆盖/确定性/幂等/重放同态/失败逐条收集）；CLI `memory-maintain.test.ts` 6 例（干跑**零字节写入** / `--apply` 只追加 2 条 invalidate 且正文可历史回看、重规划为空 / `--json` / 用法错 / `gc --apply` 不改记忆）；memory+cli+core 4529 例全绿；typecheck 0 错。
 
 - [ ] **吸收-P0-7 自动沉淀加证据结构 + 引用校验**
   - 学：若存每条经验必须给「适用条件 / 做法 / 证据」、quote 必须是证据原文连续子串、写前绑定源码版本哈希——`RuoCun src/ruocun/agent/controlled_learning.py:306-357`。
