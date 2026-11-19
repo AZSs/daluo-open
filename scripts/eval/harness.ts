@@ -29,6 +29,7 @@ import { EventLog } from '../../packages/core/src/session/event-log.ts'
 import { projectMemoryFile } from '../../packages/core/src/session/project-paths.ts'
 import { measureSessionTokens } from '../../packages/core/src/session/token-meter.ts'
 import { sumUsage, type UsageTotals } from '../../packages/core/src/session/usage.ts'
+import { 汇总缓存, 用例缓存列, type 用例缓存列 as 缓存列 } from './cache-report.ts'
 import { estimateTokens } from '../../packages/core/src/session/context-budget.ts'
 import type { SessionEvent } from '../../packages/core/src/session/event/schema.ts'
 import type { Tool } from '../../packages/core/src/agent/tool.ts'
@@ -51,6 +52,12 @@ export interface 用例结果 {
   usage: UsageTotals
   /** 本仓自己量出来的提示规模（token；`measureSessionTokens` + 缺省估算表）。 */
   提示规模: number
+  /**
+   * **缓存命中列**（`P2`，spec/eval-harness.md 演进「对外缓存命中对标表」）：per-task 的
+   * prompt/cached/命中率 + 缺账/首冷口径，算法复用 `cache-observability.ts` 的稳态定义。
+   * 与 `usage` 分开：`usage` 是**全量**账；这一列是**稳态口径**（排首冷、至少两轮才成率）。
+   */
+  cache: 缓存列
   /**
    * 真模式下 `daluo run` 自己的退出码（脚本模式 undefined）。
    *
@@ -122,6 +129,8 @@ export interface 评测报告 {
   结果s: 用例结果[]
   passed: number
   failed: number
+  /** 跑批缓存汇总（Σcached/Σprompt 加权 + 口径句；缺账/首冷单独计数）。 */
+  缓存汇总: ReturnType<typeof 汇总缓存>
 }
 
 /** 脚本化 provider：**按序**喂回应；脚本用完还来请求 ⇒ 抛（用例的脚本不够用，是用例的问题，必须出声）。 */
@@ -332,7 +341,7 @@ export async function 跑用例(
           ? '用例声明了「工具」，但本次是真模式 —— 真模式跑的是 `daluo run` 的全套产品工具面，用例点名的工具选不出来，删掉它'
           : undefined
   if (模式错 !== undefined) {
-    return { name: 用例.name, ok: false, 失败: [模式错], usage: 空账, 提示规模: 0 }
+    return { name: 用例.name, ok: false, 失败: [模式错], usage: 空账, 提示规模: 0, cache: 用例缓存列([]) }
   }
   if (!真模式 && opts.额外env !== undefined && Object.keys(opts.额外env).length > 0) {
     // 见 `跑用例选项.额外env`：脚本模式装配里没有 autoRecall，这里设开关是**关一个不存在的东西**。
@@ -343,6 +352,7 @@ export async function 跑用例(
       失败: [`给了额外env（${Object.keys(opts.额外env).join(', ')}），但本次是脚本模式 —— 脚本模式的 runner 不装 autoRecall 这类装配，这个开关在这里不生效；要跑消融请用 --real`],
       usage: 空账,
       提示规模: 0,
+      cache: 用例缓存列([]),
     }
   }
   const 工作目录 = await mkdtemp(join(tmpdir(), 'daluo-eval-'))
@@ -369,6 +379,8 @@ export async function 跑用例(
   const 失败: string[] = []
   let usage: UsageTotals = 空账
   let 提示规模 = 0
+  /** 缓存列（异常路径返回空列：没有事件就不是「命中率 0%」）。 */
+  let cache: 缓存列 = 用例缓存列([])
   let 退出码: number | undefined
   // `事件s` 活在上面的 try 里（下面 `finally` 会清工作目录），所以在这一层留一份结论。
   let 读过记忆 = false
@@ -385,7 +397,7 @@ export async function 跑用例(
       const 目标 = resolve(工作目录, 相对)
       if (isAbsolute(相对) || !目标.startsWith(resolve(工作目录))) {
         失败.push(`用例自身不合规：工作目录文件路径「${相对}」必须是工作目录内的相对路径`)
-        return { name: 用例.name, ok: false, 失败, usage, 提示规模 }
+        return { name: 用例.name, ok: false, 失败, usage, 提示规模, cache: 用例缓存列([]) }
       }
       await mkdir(dirname(目标), { recursive: true })
       await writeFile(目标, 内容, 'utf8')
@@ -495,6 +507,7 @@ export async function 跑用例(
     const 原始文本 = 有日志 ? await readFile(日志, 'utf8') : ''
     usage = sumUsage(事件s)
     提示规模 = measureSessionTokens(事件s, estimateTokens).totalTokens
+    cache = 用例缓存列(事件s)
     if (运行失败 !== undefined) 失败.push(`运行失败：${运行失败}`)
     // 事后闸：prompt token 从盘上日志重算（不信 runner 的内存账），超了报**实际值**才好据此改上界。
     const prompt上界 = 用例.预算?.最多prompt
@@ -523,6 +536,7 @@ export async function 跑用例(
     失败,
     usage,
     提示规模,
+    cache,
     ...(退出码 !== undefined ? { 退出码 } : {}),
     读过的记忆文件: 读过记忆,
     ...(注入keys !== undefined ? { 注入的记忆: 注入keys } : {}),
@@ -705,5 +719,5 @@ export async function 跑用例集(
     opts.on结果?.(r)
   }
   const passed = 结果s.filter((r) => r.ok).length
-  return { suite: 集.name, 结果s, passed, failed: 结果s.length - passed }
+  return { suite: 集.name, 结果s, passed, failed: 结果s.length - passed, 缓存汇总: 汇总缓存(结果s.map((r) => r.cache)) }
 }

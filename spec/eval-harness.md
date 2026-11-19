@@ -708,3 +708,36 @@ spec 叙述里**——「跑过」与「拿得出、别人能复算」是两件�
 声明数不足 exit 2。**抽查证据**（本提交）：①`node scripts/check-readme-anchors.ts --run` ⇒ 真跑
 `npm run check:benchmark` 通过；②`ls docs/chapters/*.html | wc -l` ⇒ 5（与「5 章」一致）；
 ③`packages/core/test/session/event/vocabulary-freeze.test.ts:111` 行含「48 type」（与「48 种」一致）。
+
+## 演进：对外缓存命中对标表（`P2`，2026-11-19）
+
+**缺口（研究结论）**：本仓对缓存只有**自家聚合**（`cache-observability.ts` 的日志诊断），eval 跑批产物里
+没有 per-task 的 prompt/cached/命中率列，也没有「这份数怎么算的」口径——所以对外只能说"大概 99%"，
+别人没法复算。若存把五道同题的命中率做成表并给公式与限制。本仓补**列 + 汇总 + 口径**，**不搬**
+它的跨框架对比结论（口径不同就不可比）。
+
+**做法**：
+- **每任务缓存列**（`scripts/eval/cache-report.ts` 的 `用例缓存列`，`用例结果.cache`）：口径**复用**
+  `cache-observability.ts` 的稳态定义，不另写一套；`promptTokens`/`cachedTokens` = 稳态轮合计
+  （首轮 `cachedTokens===0` 视冷启动排除）；`hitRatePercent` 只在稳态轮 ≥ `MIN_STEADY_OBSERVATIONS`(2)
+  时给（一轮的比值不是率）；`missingCachedRounds` = 有 usage 但没回缓存账的轮数（**缺账单列**，不写 0）；
+  `findings` 原样保留诊断发现。
+- **跑批汇总**（`评测报告.缓存汇总` 的 `汇总缓存`）：`Σcached/Σprompt` **按 token 加权**（只加有稳态账
+  的任务），同时给 `steadyCases`/`missingCases`/`coldOnlyCases` 三列与 `notes` 口径句（公式 / 稳态定义 /
+  缺账列 / 自测非榜单）；没有任何稳态账 ⇒ 命中率 `undefined`（不伪装 0%）。
+- **产物**：`run-evals` 文本档每任务多一行 `cache：prompt/cached/命中率（稳态轮、缺账、首冷）`+ 末行汇总；
+  `--json` 原样带 `cache`/`缓存汇总`；`--archive` 升到 **`daluo-benchmark-v2`**——每任务 `cache` 与顶层
+  `cache`（含口径句）都是**必填**，缺了归档闸红（`archiveFieldProblems`）。
+- **复算**：`docs/benchmark/README.md` 给 `jq` 复算式（`select(.cache.steadyObservations>=2)` 后加
+  `promptTokens`/`cachedTokens` 相除），任何人可只用归档文件重算。
+
+**边界（如实记）**：①这是**自测口径**，不是榜单；跨框架对照需同模型/同任务/同试次/同协议——本仓
+只给可复算的产品，不宣称"比 X 好/差"；②脚本模式没有缓存账（假 provider 不回 `cachedTokens`）⇒ 归档里
+`cachedTokens:null`、`missingCases` 计数——**这正是"缺账单列"**，不是 0% 命中；③稳态 = 每任务内部排首冷，
+任务之间不互相排；④缓存数据只来自 provider 回报，provider 不回就没有（不推算）。
+
+**测试**：`test/scripts/cache-report.test.ts` 3 例——首冷排除后两轮稳态的求和/命中率/`coldExcluded`；
+单轮不给率、缺账计数且不写 0；汇总 Σcached/Σprompt 加权 + 三列计数 + 无稳态 `undefined`。
+`test/scripts/benchmark-archive.test.ts` 增 v2 断言（`buildArchive` 每任务带 cache、缺顶层 cache 与缺任务
+cache 都被 `archiveFieldProblems` 点名）；`benchmark-archive` 的 `run-evals --archive` 真接线测试同时验证
+归档 v2 与缓存列。
