@@ -1,5 +1,6 @@
 {
   "name": "@daluo/cosmokit",
+  "private": true,
   "description": "A collection of common utilities (fork of @deepseek-ai/cosmokit@1.8.3)",
   "version": "0.1.0",
   "type": "module",

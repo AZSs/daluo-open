@@ -1,5 +1,6 @@
 {
   "name": "@daluo/plugin-boot-animation",
+  "private": true,
   "version": "0.1.0",
   "description": "大罗启动动画：首屏覆盖层、多片随机、片尾交叉溶解、点击进入；设置走 daluo 设置页（移植自 dsh-boot-animation）。",
   "type": "module",

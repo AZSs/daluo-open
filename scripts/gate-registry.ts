@@ -10,6 +10,7 @@
  * 为什么每条自带构造器：六个闸的受检面、下限、违规形状互不相同（见 `spec/gate-red-proof.md`
  * 的参考语义与勘察记录），没有一个通用夹具能同时喂饱它们。
  */
+import { execFileSync } from 'node:child_process'
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -395,6 +396,38 @@ ${注入违规 ? "  { description: `当前目录 ${process.cwd()}` },\n" : ''}]
         cache: { promptTokens: 0, cachedTokens: null, hitRatePercent: null, steadyCases: 0, missingCases: 1, coldOnlyCases: 0, notes: ['命中率 = Σcached/Σprompt'] },
         results: [{ case: 'demo', ok: true, score: 1, cache: { promptTokens: 0, cachedTokens: null, hitRatePercent: null, steadyObservations: 0, missingCachedRounds: 1 } }],
       }, null, 2) + '\n')
+      return { cwd: 根, 参数: [] }
+    },
+  },
+  {
+    脚本: 'scripts/check-publish-guard.ts',
+    npm脚本: 'check:publish-guard',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(根, 注入违规) {
+      // 受检面 = `packages/*`（下限 10 个包）。合法：全部 private；注入违规：一个非 private 且无
+      // publishConfig / LICENSE —— 正是「内部包忘了 private，一次 npm publish 就发到公共 registry」的形状。
+      for (let i = 0; i < 10; i += 1) 写文件(根, `packages/p${i}/package.json`, JSON.stringify({ name: `@t/p${i}`, private: true }) + '\n')
+      if (注入违规) 写文件(根, 'packages/bad/package.json', JSON.stringify({ name: '@t/bad', version: '0.0.1' }) + '\n')
+      return { cwd: 根, 参数: [] }
+    },
+  },
+  {
+    脚本: 'scripts/check-tracked-budget.ts',
+    npm脚本: 'check:tracked-budget',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(根, 注入违规) {
+      // 受检面 = `git ls-files` 的 tracked 文件（下限 100）。合法：120 个小文件、总量/分项都在上限内；
+      // 注入违规：`.scratch/` 塞一个超上限的文件 —— 正是「过程产物把 tracked 体积吃掉」的形状。
+      写文件(根, 'scripts/tracked-budget.json', JSON.stringify({ redline: { totalBytes: 100_000 }, scopes: { '.scratch/': 1_000 } }) + '\n')
+      for (let i = 0; i < 120; i += 1) 写文件(根, `src/f${i}.ts`, 'x')
+      if (注入违规) 写文件(根, '.scratch/big.bin', 'x'.repeat(5_000))
+      // **净化 GIT_***：从 pre-commit 钩子跑时环境里有 GIT_DIR/GIT_INDEX_FILE，
+      // 不净化的话 `git init/add` 会作用到真实仓而不是夹具（本闸实测踩到：夹具红了却拿到 0）。
+      const 洁净env = Object.fromEntries(Object.entries(process.env).filter(([名]) => !名.startsWith('GIT_')))
+      execFileSync('git', ['init', '-q'], { cwd: 根, env: 洁净env })
+      execFileSync('git', ['add', '-A'], { cwd: 根, env: 洁净env })
       return { cwd: 根, 参数: [] }
     },
   },

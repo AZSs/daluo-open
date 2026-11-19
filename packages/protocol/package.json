@@ -1,5 +1,6 @@
 {
   "name": "@daluo/protocol",
+  "private": true,
   "version": "0.1.0",
   "description": "大罗协议层 — 分帧双向字节流 + 传输中立客户端（G9-15）",
   "type": "module",

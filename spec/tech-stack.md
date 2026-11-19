@@ -516,3 +516,30 @@ consumer，npm ci，依赖走 registry）… / 容器形态（--prefix + omit）
 **测试**：`build-externals.test.ts`（真实仓并集 ⇄ manifest 一致；夹具新增包被自动纳入；负控：
 缺依赖时报缺失；例外必须 private）；`ci-workflow.test.ts`（workflow 存在 + `ci → build → check` 顺序）；
 构建失败原子性用「弄坏 web 再跑」的实测探针（见本次 commit message）。
+
+## 演进：发布防护 + tracked 体积闸（issue #72，2026-11-19）
+
+**问题**：
+- **发布面**：9 个包没有 `private: true`（只有 cli/core 带 publishConfig）——一次手滑的 `npm publish`
+  会把内部协议层与上游 fork（`cordis`/`cosmokit`/`protocol`）发到公共 registry；其中三个还没有 LICENSE。
+- **过程产物**：tracked 总量 69.71MB，`.scratch/` 占 47.24MB（~68%）；既有清理机制只有 TODO 归档、
+  行数/单文件体积棘轮，**没有目录总量闸**——clone 体积、全仓搜索、agent 上下文成本都被它吃掉。
+
+**做法**：
+- 7 个内部包补 `"private": true`（`cordis`/`cosmokit`/`protocol`/`server`/三个 plugin）；`cli`/`core`
+  的 publishConfig 补全 `registry + access:public`（发布面显式）。
+- 新增 `scripts/check-publish-guard.ts`：非 private 包必须有 `publishConfig.registry` +
+  `access:public` + 包内 LICENSE；private 包由 npm 机械拒发布（`npm publish --dry-run` 实测
+  `Skipping workspace … marked as private`）。扫描面下限 10 包 + 内建自检（合法不红、违规必红）。
+- 新增 `scripts/check-tracked-budget.ts` + 账本 `scripts/tracked-budget.json`：按 `git ls-files`
+  的真 tracked 字节判「总量 + 分项（`.scratch/`、`spec/`、`TODO-archive/`）」；超限指出该清哪个目录；
+  `--tighten` 把上限收紧到当前实测（**只降不升**，向上放必须显式改 JSON 并留 note）。扫描面下限 100 文件 + 内建自检。
+- 两道闸都进 `npm run check` 链 + `gate-registry`（各自带「违规样本 ⇒ 变红」夹具，`check:gates` 每次真跑）；
+  `MIN_注册表` 19 → 21。
+
+**边界（如实记）**：体积闸判的是**已 tracked** 的文件（未入仓的产物不算、也不该被它管）；账本上限留了
+~5MB 余量给正常增量，真正膨胀时靠 `--tighten` 收紧而不是「反正没过线就不管」。发布防护是**仓库内**的
+机械闸，registry 侧的 token 权限/2FA 属外部配置，不在本闸范围。
+
+**测试**：`publish-guard.test.ts`（自检、判定三态、真实仓全包合规）；`tracked-budget.test.ts`（自检、
+判定两 kind、真实仓在账内、负控 +10MB 会红）；`check:gates` 的两条夹具真跑（违规 ⇒ exit 1、合法 ⇒ 0）。
