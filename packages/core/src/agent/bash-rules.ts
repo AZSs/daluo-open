@@ -10,6 +10,14 @@ export interface BashRule {
   /** 参数规则，逐位对 tokens[i+1]：string=精确相等 / string[]=任一命中；缺省 = 任意调用该程序都命中。 */
   args?: (string | string[])[]
   action: BashRuleAction
+  /**
+   * 命中后进拒绝/确认文案的中文理由（可选；不传 = 沿用旧文案「bash 规则禁止 <program>」）。
+   *
+   * 为什么要它：同一条规则命中，用户/模型看到的「为什么」不该只有程序名——`rm -rf` 与
+   * `chmod -R` 的危险性不同，一条可读理由能让模型改法、让人判断是否要手跑
+   * （若存对比吸收 `P0-8` 的同一口径：危险模式每条带理由）。
+   */
+  reason?: string
 }
 
 /** 分词结果：ok=false 表示含元字符/引号问题（保守不分词）。 */

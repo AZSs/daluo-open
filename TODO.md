@@ -27,14 +27,14 @@
 
 #### 已就地处理（2026-11-19）
 
-- [x] **吸收-0 文档漂移三处** —— `spec/tools.md` 沙箱状态行（「真实执行不沙箱」已过时）、`spec/agent-runner.md` 多轮编排指针（v1 语态）、`vitest.config.ts` 测试文件计数注释（478 已漂成 585 ⇒ 不写数字）。commit 回填见本条。
+- [x] **吸收-0 文档漂移三处** —— `spec/tools.md` 沙箱状态行（「真实执行不沙箱」已过时）、`spec/agent-runner.md` 多轮编排指针（v1 语态）、`vitest.config.ts` 测试文件计数注释（478 已漂成 585 ⇒ 不写数字）。commit `1875400f`。
 
 #### P0（10 条，按执行顺序）
 
-- [ ] **吸收-P0-8 危险命令模式表**（S / 安全，最便宜的一块）
-  - 学：若存 20 条带中文理由的危险命令模式（rm 递归删根、dd 写裸盘、mkfs、chmod -R、/etc 覆盖、truncate、shred、find -delete、git push -f / reset --hard / clean -fdx、kill -1、killall、pkill -9、sudo、eval、curl|sh、fork bomb）——`RuoCun src/ruocun/permissions/bash_safety.py:21-79`。
-  - 落点：`packages/core/src/agent/policy.ts` 的 `DEFAULT_FORBIDDEN` / `DEFAULT_FORBIDDEN_RULES` + `spec/policy.md` 演进节。
-  - 判据：每条 1 正例（命中 deny）+ 1 反例（不误伤）vitest；deny 文案含该条理由。
+- [x] **吸收-P0-8 危险命令模式表**（S / 安全，最便宜的一块）—— 2026-11-19 落地
+  - 学：若存 20 条带中文理由的危险命令模式（`RuoCun src/ruocun/permissions/bash_safety.py:21-79`）；本仓按「结构能判走 argv、结构判不了走原文」重写，**处置分 ask/deny**（ask 不可会话记忆 + critical 档）。
+  - 落点：新增 `packages/core/src/agent/danger-patterns.ts`（19 条模式表 + 纯函数）；`policy.ts` 在 DSL deny 之后、其余处置之前接线；`DEFAULT_FORBIDDEN_RULES` 补 `chown -R` 硬拒 + 三条规则补 `reason`（`BashRule.reason` 可选字段，零迁移）；`spec/policy.md` 演进节。
+  - 验证：`packages/core/test/agent/danger-patterns.test.ts` 29 例（表双向穷尽 / 每条 1 正例 1 反例 / 包装链·`bash -c`·`$( )`·引号不误伤）、`policy.test.ts` 89 例（含「allow 规则撬不动危险模式」与 critical 选项断言）全绿；`spec/policy.md` 已同 commit 同步。
 
 - [ ] **吸收-P0-9 装包 e2e + 证据凭证探针**
   - 学：若存测「装出来的 wheel」，且工程命令输出出现父进程凭证即 exit 90 且不落盘——`RuoCun docs/development.md:23-30`、`tools/run.py:68-87`。

@@ -13,6 +13,7 @@ import { inspectBashEscape, isWithinDir } from './bash-escape.ts'
 import { 扫描命令, 可自动放行段, type 命令段 } from './bash-command-scan.ts'
 import { 命中危险参数 } from './unsafe-flags.ts'
 import { 命中权限规则, 规则描述, type PermissionRule, type 规则事实 } from './permission-rules.ts'
+import { 命中危险命令 } from './danger-patterns.ts'
 import { permissionOptionsFor, type RiskLevel } from './permission-options.ts'
 import { EDIT, EXIT_PLAN_MODE, MULTIEDIT, WRITE_FILE } from './tools/names.ts'
 import { 执行基点 } from '../session/working-directory.ts'
@@ -94,9 +95,11 @@ export interface PolicyConfig {
  */
 export const DEFAULT_FORBIDDEN_RULES: readonly BashRule[] = [
   // rm 递归强制删除：命中 rm -rf /、rm -rf --no-preserve-root /、rm -rf ~；放行 rm file、rm -f file
-  { program: 'rm', args: [['-rf', '-fr']], action: 'deny' },
+  { program: 'rm', args: [['-rf', '-fr']], action: 'deny', reason: '递归强制删除（rm -rf）——不可恢复，且不区分目标' },
   // chmod 递归改权限：命中 chmod -R 777 /、chmod --recursive 777；放行 chmod 644 file
-  { program: 'chmod', args: [['-R', '-r', '--recursive']], action: 'deny' },
+  { program: 'chmod', args: [['-R', '-r', '--recursive']], action: 'deny', reason: '递归改权限（chmod -R）——可能让系统/工作区失控' },
+  // chown 递归改所有权（2026-11-19，若存对比吸收 P0-8）：与 chmod -R 同危险面，此前**完全没拦**
+  { program: 'chown', args: [['-R', '-r', '--recursive']], action: 'deny', reason: '递归改所有权（chown -R）——可能让文件归属错乱' },
 ]
 
 /**
@@ -516,7 +519,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       return { kind: 'deny', reason: `plan 模式只读：${exec.toolName} 有副作用，已拒绝（先 ${EXIT_PLAN_MODE} 提交计划）` }
     }
 
-    // bash：禁命令子串 → 逃逸 → DSL → ask 规则 → 放行（含 profile gate）
+    // bash：禁命令子串 → 表内 hard deny → 逃逸 → 凭据 → DSL deny → 危险模式（ask/deny）→ DSL 其余 → ask 规则 → 放行（含 profile gate）
     if (exec.meta?.shell) {
       const command = typeof input.command === 'string' ? input.command : ''
       for (const bad of forbidden) {
@@ -552,10 +555,31 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       // 默认危险规则兜底恒生效（deny 优先于自定义 DSL）：DEFAULT_FORBIDDEN_RULES 在前、自定义 bashRules 追加在后。
       const rules = [...DEFAULT_FORBIDDEN_RULES, ...(config.bashRules ?? [])]
       const 命中 = 匹配规则段(rules, 段s)
-      if (命中 !== undefined) {
-        if (命中.rule.action === 'deny') {
-          return { kind: 'deny', reason: `bash 规则禁止 ${命中.rule.program}` }
+      if (命中 !== undefined && 命中.rule.action === 'deny') {
+        const 理由 = 命中.rule.reason
+        return { kind: 'deny', reason: `bash 规则禁止 ${命中.rule.program}${理由 !== undefined ? `：${理由}` : ''}` }
+      }
+      /**
+       * **危险命令模式表**（若存对比吸收 `P0-8`，spec/policy.md 演进）：恒开、带理由。
+       *
+       * 位置为什么在「DSL deny 之后、其余处置之前」：① deny 是硬墙，必须先行；
+       * ② 危险模式的 ask **不能被一条 allow 规则撬开**（提示 `sudo` 危险的是模式表，
+       *   不是某条 `{program:'sudo', action:'allow'}`——否则用户一条误写的 allow 就把安全网撤了）。
+       * `处置: deny` 的模式（关机类）在这里直接拒；`ask` 的模式给「允许一次 / 改后批准 / 拒绝」，
+       * 不给「本会话总是允许」与「写进设置」（危险动作每次都要人看一眼，对齐若存「dangerous 只能仅本次」）。
+       */
+      const 危险 = 命中危险命令(段s, command)
+      if (危险 !== undefined) {
+        if (危险.模式.处置 === 'deny') {
+          return { kind: 'deny', reason: `bash 命令被策略禁止：${危险.模式.reason}（id=${危险.模式.id}）` }
         }
+        return 问(
+          `bash 命令需用户确认（危险命令：${危险.模式.reason}；id=${危险.模式.id}）：${command}${bareRunCaveat(config)}`,
+          bashInput(input, config, 基点),
+          { 可会话记忆: false, 风险档: 'critical', 受沙箱保护: true },
+        )
+      }
+      if (命中 !== undefined) {
         // 参数级排除（`G2-21`）：规则说「这个程序 allow」也不够 —— 还要**这一串 argv** 只读。
         // 命中危险参数就交回 undefined（= 无可谈的「只读安全命令」），于是落到档位判定（低档 ask）。
         const 参数干净 = 命中.段.层.every((argv) => 命中危险参数(命中.段.program, argv) === undefined)

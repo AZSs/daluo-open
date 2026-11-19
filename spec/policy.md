@@ -263,3 +263,38 @@ decision.on('before/tool', createPolicy({ cwd, forbiddenCommands }))
 ## 演进：相对路径绕过确认闸 + bash 白名单读跨根凭据（2026-11-16，issue #29 / #30）
 
 > 这一节已迁出（2026-11）：正文见 `policy-history.md`（同名小节）。
+
+## 演进：危险命令模式表（若存对比吸收 `P0-8`，2026-11-19）
+
+**问题**：`DEFAULT_FORBIDDEN_RULES` 只硬拒 `rm -rf` / `chmod -R` 两类；其余破坏性命令在缺省 `danger-full` 档下
+**静默放行**（`sudo`、写裸盘、`git push --force`、`find -delete`、`curl | sh`…），且拒因只有程序名。若存把
+「哪些命令危险、为什么危险」做成 20 条带中文理由的模式表（`RuoCun src/ruocun/permissions/bash_safety.py:21-79`）；
+本仓吸收其**判据形态**（理由可读 + 结构判定），不搬实现。
+
+**做法**：
+- 数据与纯函数在 `agent/danger-patterns.ts`：`危险命令模式`（每条 = `{id, reason, 处置: ask|deny, 层?|文本?}`）
+  + `命中危险命令(段s, command)`。**枚举不复述**——要拿全部 id / 理由读符号，不在本 spec 抄第二份。
+- 判定复用 `扫描命令` 的段/层结构：**结构能判的走 `层`**（抗引号、抗包装重排，含内层命令与命令替换）；
+  只有结构判不了的形态（管道、重定向）才走 `文本`，且 `文本` 仅在**真有 shell 结构**时判
+  （`echo "curl x | sh"` 是一整段 ⇒ 不判，不误伤）。
+- 插入位置：`DEFAULT_FORBIDDEN_RULES` 的 deny 之后、规则 DSL 其余处置之前。于是
+  ① hard deny 恒先行；② **一条 allow 规则撬不动危险模式**（安全网不因误写的 allow 被撤）；
+  ③ 一次性确认仍可用（`allow-once` / `modify`）。
+- `ask` 的选项：`可会话记忆: false` + `风险档: 'critical'` ⇒ 只给「允许一次 / 改后批准 / 拒绝」；
+  critical 由 `permission-options.ts` 机械地砍掉会话授予，`可会话记忆: false` 再断掉持久规则与
+  用户 allow 规则的旁路 —— 与若存「dangerous 只能仅本次」同口径。
+- `deny` 只用于不可逆且无正当 agent 用途的系统级动作（`poweroff` / `halt`）。
+  `rm -rf` / `chmod -R` / **`chown -R`（本演进新补的硬拒，此前完全没拦）**仍是
+  `DEFAULT_FORBIDDEN_RULES` 硬拒，本表不重复兜（避免两处口径）；三条规则都补了可读 `reason`
+  （`BashRule.reason` 可选字段，不传 = 与改动前逐字等价）。
+- 与 `forbiddenCommands` 的关系：后者是**可配置子串兜底**（用户可替换），本表是**恒开判定层**；两层纵深，不是重复。
+
+**边界（如实记）**：
+- 本表**不是安全边界**，真边界仍是 OS 沙箱（`spec/sandbox.md`）；它只是请求方判定中更细的一层。
+- 文本级规则对引号内同字串按「一整段不判」处理；**动态拼出的命令**（`$X` 里藏危险命令）判不出——
+  与 `bash-command-scan` 的「不判就说不判」同一条纪律，判不了会落到档位 ask 或沙箱强制。
+- 表只裁判定，不保证命令在该平台存在（`poweroff`/`halt` 在容器里可能没有）。
+
+**测试**：`packages/core/test/agent/danger-patterns.test.ts` —— 表自身双向穷尽（模式集 ⇄ 用例表）、
+id/理由/处置/判定面校验、扫描面下限、每条 1 正例 + 1 反例、绕过面（包装链 / `bash -c` / `$( )` / 引号不误伤 /
+`rm -rf` 不在本表）；`policy.test.ts` 的「危险命令模式表」一组钉接线、ask 选项与「allow 规则撬不动」。
