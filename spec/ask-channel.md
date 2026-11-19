@@ -125,3 +125,22 @@ await 里），所以它的判据是**服务端 E2E 在重复真跑下的比例*
 3. **审批的 UI 组件**（弹条、键盘快捷键）：里程碑 3。
 4. **审批策略的编辑面**（UI 上改 `ask` 规则）：属于设置体系（`spec/web-desktop.md` 的「设置」行），另案。
 5. **审批历史视图**：事件已在日志里，视图归里程碑 3。
+
+## 演进：提问也接 run signal（issue #60，2026-11-19）
+
+**问题**：`askPermission` 已经接了 per-request 的 `request_.signal`（超时/中止走 fail-safe deny），
+但 `askQuestion` / `askUser` 没接——`ask_user_question` 挂起时用户 Ctrl+C / 中断 run：权限路径立刻 deny 收尾，
+提问路径继续等默认 5 分钟，期间 run 收不了尾（TUI 表现像「卡住」）。
+
+**做法**：
+- `createAskChannel(log, { signal })` 增**通道级** run 信号；`askQuestion` / `askUser` 用它，
+  `askPermission` 以 per-request `request_.signal` 优先、通道级兜底（`?? opts.signal`）。
+- 中断走既有 `request()` 的 abort 分支：不写幽灵 `ask/requested`（已 aborted 时直接收口）、
+  等待中 abort ⇒ 记 `reason:'abandoned'` 并唤醒等待者（与权限路径逐字同源，不另立一套）。
+- 装配：`daluo serve` 的 run 内建通道时传 `signal: abort.signal`（提问没有 per-request 信号）；
+  不传通道级信号的调用方（测试/独立使用）行为与改动前逐字相同。
+
+**判据**：`ask-channel.test.ts`（提问挂起 → abort ⇒ 一个 tick 内 `{answer:''}`、`asks.pending` 空、
+日志 `reason:'abandoned'`；无 per-request 信号的权限询问同样被通道级信号收口）。
+**边界（如实记）**：CLI TUI 的提问走 `PromptBridge`（UI 自己的队列），不经本通道；本笔只修 core 通道
+（server 的 `/chat` 装配面）。
