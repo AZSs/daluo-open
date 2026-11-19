@@ -31,6 +31,8 @@ export const WORKING_DIRECTORY = 'working_directory'
 export const TASK_STOP = 'task_stop'
 /** 异步任务的**唯一查询入口**（归一 task_output/subagent_query/member_result，2026-09-13）。 */
 export const TASK_LIST = 'task_list'
+/** 回合让出等待（`P2`）：阻塞等后台任务完成或超时让出（替代模型侧轮询）。 */
+export const TASK_WAIT = 'task_wait'
 export const WORKFLOW = 'workflow'
 export const SUBAGENT_STOP = 'subagent_stop'
 export const SUBAGENT_SEND = 'subagent_send'

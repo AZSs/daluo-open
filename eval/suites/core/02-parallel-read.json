@@ -22,6 +22,6 @@
     "末条文本含": ["AAA", "BBB"],
     "全文不含": ["ENOENT", "policy-denied"],
     "usage": { "requests": 2, "withUsage": 2, "promptTokens": 270, "completionTokens": 32 },
-    "提示规模上限": 2000
+    "提示规模上限": 2200
   }
 }

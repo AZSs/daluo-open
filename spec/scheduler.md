@@ -169,3 +169,36 @@ textLoop 检测是纯函数（给定 assistant 消息序列判断重复）；ove
 ## 演进：红线③**机械化** + 判据口径细化（2026-10-15）
 
 > 这一节已迁出（2026-11）：正文见 `scheduler-history.md`（同名小节）。
+
+## 演进：回合让出 `waiting`（`P2`，2026-11-19）
+
+**缺口（研究结论）**：后台任务（bash `run_in_background` / 异步子代理）此前只能靠模型**反复调
+`task_list` 轮询**——每次轮询 = 一次工具往返 + 一次 LLM 请求，任务越慢烧得越多；而"等 5 秒"这件事
+模型根本没有阻塞手段，只能空转。若存的 `TaskWait` 让出回合、由后台事件唤醒。
+
+**做法**（回合是 steps 链的一段，所以是**新 step** 不是 if）：
+- **工具** `task_wait`（`agent/tools/task-list.ts` 的 `createTaskWaitTool`）：进程内**阻塞等**
+  目标后台任务出现终态（25ms 轮询 registry，**零 LLM、零工具往返**）；等到 ⇒ 直接带回终态摘要
+  （bash 输出尾行 / 子代理 reply）；`timeoutMs`（缺省 60s，上限 10min）到点仍未完 ⇒ 结果带
+  `{status:'timeout', pending:[...], daluoWait:{yield:true}}`；`yield:false` 时不带标记（普通结果）。
+  `task` 省略 = 等所有在跑的任务；`timeoutMs: 0` = 只看一眼。registry 是**进程内运行态**
+  （原则①豁免），不进日志。
+- **步骤** `wait`（`session/scheduler/steps/wait.ts`）：tool-dispatch 之后检查本批结果里有没有
+  `daluoWait.yield` 且 pending 非空 ⇒ `ctx.waitStop = {pending}`、`next:'end'`、`reason:'waiting'`；
+  否则照常回 repeat-guard（链顺序不变，分支在链上可枚举/可单测）。
+- **收尾**：`RunStopReason` 增 `'waiting'`（**有意收尾，不是失败**；`STOP_REASON_EXIT_CODES` 里
+  与 `plan-submitted` 同为 0），runner 把 `describeWaitStop()` 写进 reply/notice：
+  「已让出本轮等待后台任务（…仍在跑）——任务完成后重新发起一轮，用 `task_wait` / `task_list` 取结果
+  （会话上下文都在日志里，不会丢）」。
+
+**边界（如实记）**：
+- **v1 不做自动续跑**：宿主/用户在看到 `stopReason:'waiting'` 后决定何时继续（chat/TUI 可提示；
+  CLI 单次 run 退出码 0 但语义是"等"）。自动唤醒需要宿主持久监听 registry，属产品层接线，未做。
+- **进程内**：registry 进程死即灭——`waiting` 只对**同一进程内**的后台任务有意义；进程退出后
+  任务不存在，"继续"也只是重新提问（与 `task_list` 的运行态语义一致）。
+- `waiting` 只由 `task_wait` 的显式让出触发；普通 `task_list` 轮询行为不变（模型仍可轮询，只是不再需要）。
+
+**测试**：`test/agent/task-wait.test.ts` 4 例——task_wait 等到终态带回摘要（含输出尾行）；
+超时带 pending + `daluoWait.yield` 且 `yield:false` 不带标记；不存在/无在跑/省略 task；
+**runner 接线**：首轮 `task_wait` 超时 ⇒ `stopReason:'waiting'`（记 reply 说明），后台任务完成后
+再跑一轮 ⇒ `task_list` 结果里能取到 `WAITDONE`、同一会话两条 user 事件（上下文不丢）。

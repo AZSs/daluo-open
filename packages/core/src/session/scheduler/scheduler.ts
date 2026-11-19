@@ -155,6 +155,11 @@ export interface StepContext {
    */
   compactionStop?: import('./steps/overflow.ts').CompactionStop
   /**
+   * 回合让出记录（spec/scheduler.md 演进「回合让出 waiting」，`P2`）：`wait` step 命中时置，
+   * runner 读它生成 `stopReason:'waiting'` 与终止说明。缺省 undefined = 没让出。
+   */
+  waitStop?: import('./steps/wait.ts').WaitStop
+  /**
    * 回合结束记录（spec/tool-registry.md 演进节）：`tool-dispatch` 命中 `concludesTurn` 工具时置，
    * runner 取 `output` 作 reply（实测里模型可能全程零文本，故不能只靠 assistant 文本）。
    */

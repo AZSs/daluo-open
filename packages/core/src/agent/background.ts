@@ -166,6 +166,24 @@ export class BackgroundRegistry {
     return this.tasks.get(taskId)
   }
 
+  /**
+   * **等这些任务出现终态**（`task_wait` 用，`P2` 回合让出）：返回时已到终态或超时/中断。
+   * 进程内 25ms 轮询——**不是模型轮询**（零 LLM 调用、零工具往返）；registry 是进程内运行态
+   * （原则①豁免），不落日志。
+   */
+  async waitFor(taskIds: readonly string[], timeoutMs: number, signal?: AbortSignal): Promise<{ done: BackgroundTask[]; pending: BackgroundTask[] }> {
+    const 截止 = Date.now() + Math.max(0, timeoutMs)
+    const 取样 = (): { done: BackgroundTask[]; pending: BackgroundTask[] } => {
+      const 目标 = taskIds.map((id) => this.tasks.get(id)).filter((t): t is BackgroundTask => t !== undefined)
+      return { done: 目标.filter((t) => t.status !== 'running'), pending: 目标.filter((t) => t.status === 'running') }
+    }
+    for (;;) {
+      const s = 取样()
+      if (s.pending.length === 0 || Date.now() >= 截止 || signal?.aborted === true) return s
+      await new Promise<void>((r) => setTimeout(r, 25))
+    }
+  }
+
   /** 停止运行中任务（杀整个进程组，含孙进程）；非运行中/不存在 → stopped:false。 */
   stop(taskId: string): { stopped: boolean } {
     const task = this.tasks.get(taskId)

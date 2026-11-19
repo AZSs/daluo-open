@@ -17,18 +17,20 @@
 import type { Tool } from '../tool.ts'
 import { FROM_ASYNC_AGENT, FROM_BACKGROUND, FROM_MEMBER_RUN, statusLabel, TASK_STATUS_LABEL, memberRunProse } from '../task-status.ts'
 import type { AsyncAgentTask } from '../async-agent.ts'
+import { asyncAgentRegistry } from '../async-agent.ts'
+import { backgroundRegistry } from '../background.ts'
 import type { BackgroundTask } from '../background.ts'
 /** 成员运行态（第 7 刀后本地结构声明，同 task-status.ts 的口径——见那里的注记）。 */
 type MemberRunStatus = 'running' | 'completed' | 'failed' | 'interrupted'
 import { renderTask } from './task.ts'
-import { TASK_LIST } from './names.ts'
+import { TASK_LIST, TASK_WAIT } from './names.ts'
 
 /** 列表/明细的数据源（**注入**：本工具不认识任何 registry 单例，装配方给什么就查什么）。 */
 export interface TaskListSources {
-  /** bash 后台任务（缺省不列这一来源——最小会话也应有它）。 */
-  background?: { list(): BackgroundTask[] }
+  /** bash 后台任务（缺省不列这一来源——最小会话也应有它）。`waitFor` = 阻塞等待（`task_wait` 用）。 */
+  background?: { list(): BackgroundTask[]; waitFor?(ids: readonly string[], timeoutMs: number, signal?: AbortSignal): Promise<{ done: BackgroundTask[]; pending: BackgroundTask[] }> }
   /** 异步子代理（enableSubagent 时装配）。 */
-  subagents?: { list(): AsyncAgentTask[] }
+  subagents?: { list(): AsyncAgentTask[]; waitFor?(ids: readonly string[], timeoutMs: number, signal?: AbortSignal): Promise<{ done: AsyncAgentTask[]; pending: AsyncAgentTask[] }> }
   /** 后台成员（enableTeam 时装配）。 */
   members?: { listBackgroundMembers(): { name: string; status: MemberRunStatus; reply?: string }[] }
 }
@@ -120,5 +122,130 @@ export function createTaskListTool(sources: TaskListSources): Tool {
       }
       return { kind: 'success', output: detailOf(sources, raw.slice(0, sep), raw.slice(sep + 1)) }
     },
+  }
+}
+
+
+/** `task_wait` 的默认等待上限（毫秒；一次工具调用不该挂太久）。 */
+export const TASK_WAIT_DEFAULT_MS = 60_000
+/** `task_wait` 的等待上限（毫秒；再长就该让出回合而不是占着一次工具调用）。 */
+export const TASK_WAIT_MAX_MS = 600_000
+
+/**
+ * **`task_wait`：等后台任务完成，或到点让出回合**（`P2` 回合让出，spec/scheduler.md 演进）。
+ *
+ * 缺口（研究结论）：后台任务此前只能靠模型**反复调 `task_list` 轮询**——每次轮询都是一次工具往返 +
+ * 一次 LLM 请求，任务越慢烧得越多。若存的 `TaskWait` 让出回合、由后台事件唤醒；本仓按同一判据实现：
+ * - 调本工具 ⇒ **进程内阻塞等**（25ms 轮询 registry，零 LLM、零工具往返）；
+ * - 等到了 ⇒ 直接把终态结果带回（模型不用再查）；
+ * - **到点还没完 ⇒ 让出本轮**：结果带 `daluoWait.yield=true` 与 pending 列表，`wait` step 据此让 run
+ *   以 `stopReason:'waiting'` 收尾（宿主/用户可稍后继续，再调 `task_wait`/`task_list` 取结果）。
+ *
+ * `timeoutMs: 0` = 只看一眼（不阻塞，等价 `task_list` 的摘要形态）；`yield:false` = 超时也给普通结果、
+ * 不让出回合（宿主侧批量编排时用）。registry 是**进程内运行态**（原则①豁免），不进日志。
+ */
+export function createTaskWaitTool(sources: TaskListSources): Tool {
+  const 源s = [
+    ...(sources.background !== undefined ? [{ kind: 'bash' as const, list: () => sources.background!.list(), waitFor: sources.background!.waitFor?.bind(sources.background!) }] : []),
+    ...(sources.subagents !== undefined ? [{ kind: 'subagent' as const, list: () => sources.subagents!.list(), waitFor: sources.subagents!.waitFor?.bind(sources.subagents!) }] : []),
+  ]
+  const 摘要 = (kind: 'bash' | 'subagent', t: BackgroundTask | AsyncAgentTask): string => {
+    if (kind === 'bash') {
+      const b = t as BackgroundTask
+      const 末行 = brief(b.output.split('\n').filter((l) => l.trim() !== '').at(-1), 120)
+      return `${FROM_BACKGROUND[b.status]}${b.exitCode !== undefined ? ` exit ${b.exitCode}` : ''}${末行 !== '' ? ` · ${末行}` : ''}`
+    }
+    const a = t as AsyncAgentTask
+    return `${FROM_ASYNC_AGENT[a.status]}${a.reply !== undefined ? ` · ${brief(a.reply, 120)}` : ''}`
+  }
+  return {
+    name: TASK_WAIT,
+    // 只读：只是等/看，不改变任何任务与工作区；可与其它只读调用并行。
+    readOnly: true,
+    description: `等后台任务完成（替代反复 ${TASK_LIST} 轮询）：等到了直接带回结果；到点还没完就**让出本轮**（宿主稍后继续）。`
+      + `参数 task 可选（形如 bash:task-1 / subagent:agent-1；省略 = 等所有在跑的）；timeoutMs 缺省 ${TASK_WAIT_DEFAULT_MS}；`
+      + 'yield=false 时超时只返回普通结果、不让出回合。',
+    parameters: {
+      type: 'object',
+      properties: {
+        task: { type: 'string', description: '要等的任务（bash:<id> / subagent:<id>；省略 = 等所有在跑的任务）' },
+        timeoutMs: { type: 'number', description: `最多等多久（毫秒，0–${TASK_WAIT_MAX_MS}；缺省 ${TASK_WAIT_DEFAULT_MS}）`, minimum: 0 },
+        yield: { type: 'boolean', description: '超时是否让出本轮（缺省 true；false = 超时只是普通结果）' },
+      },
+    },
+    async run(input, signal) {
+      const timeoutRaw = typeof input.timeoutMs === 'number' && Number.isFinite(input.timeoutMs) ? Math.floor(input.timeoutMs) : TASK_WAIT_DEFAULT_MS
+      const timeoutMs = Math.min(TASK_WAIT_MAX_MS, Math.max(0, timeoutRaw))
+      const 要让出 = input.yield !== false
+      // 目标解析：省略 task ⇒ 所有在跑的任务
+      let 目标: { kind: 'bash' | 'subagent'; id: string }[]
+      if (typeof input.task === 'string' && input.task.trim() !== '') {
+        const 原始 = input.task.trim()
+        const 冒号 = 原始.indexOf(':')
+        const 指定类型 = 冒号 > 0 ? 原始.slice(0, 冒号) : undefined
+        const id = 冒号 > 0 ? 原始.slice(冒号 + 1) : 原始
+        const 候选 = 源s.filter((s) => 指定类型 === undefined || s.kind === 指定类型)
+        const 找到 = 候选.find((s) => s.list().some((t) => t_id(t) === id))
+        if (找到 === undefined) return { kind: 'error', message: `${TASK_WAIT}: 任务 ${原始} 不存在或已结束（${TASK_LIST} 可看当前任务）` }
+        目标 = [{ kind: 找到.kind, id }]
+      } else {
+        目标 = 源s.flatMap((s) => s.list().filter((t) => t_status(t) === 'running').map((t) => ({ kind: s.kind, id: t_id(t) })))
+        if (目标.length === 0) {
+          return { kind: 'success', output: { status: 'idle', message: `没有在跑的后台任务（${TASK_LIST} 可看已结束的）` } }
+        }
+      }
+      // 等：各来源并行等自己的 id
+      const 结果s = await Promise.all(源s.map(async (s) => {
+        const ids = 目标.filter((t) => t.kind === s.kind).map((t) => t.id)
+        if (ids.length === 0) return { kind: s.kind, done: [], pending: [] as string[] }
+        if (s.waitFor !== undefined) {
+          const r = await s.waitFor(ids, timeoutMs, signal)
+          return { kind: s.kind, done: r.done, pending: r.pending.map((t) => t_id(t)) }
+        }
+        // 来源没实现 waitFor：进程内退化为轮询（仍零 LLM/工具往返）
+        const 截止 = Date.now() + timeoutMs
+        for (;;) {
+          const 剩 = ids.map((id) => s.list().find((t) => t_id(t) === id)).filter((t): t is BackgroundTask | AsyncAgentTask => t !== undefined)
+          const 在跑 = 剩.filter((t) => t_status(t) === 'running')
+          if (在跑.length === 0 || Date.now() >= 截止 || signal?.aborted === true) return { kind: s.kind, done: 剩.filter((t) => t_status(t) !== 'running'), pending: 在跑.map((t) => t_id(t)) }
+          await new Promise<void>((r) => setTimeout(r, 25))
+        }
+      }))
+      const done = 结果s.flatMap((r) => r.done.map((t) => ({ kind: r.kind, id: t_id(t), 摘要: 摘要(r.kind, t) })))
+      const pending = 结果s.flatMap((r) => r.pending)
+      if (pending.length === 0) {
+        return { kind: 'success', output: { status: 'finished', tasks: done, message: done.map((d) => `${d.kind}:${d.id} ${d.摘要}`).join('；') } }
+      }
+      return {
+        kind: 'success',
+        output: {
+          status: 'timeout',
+          pending,
+          ...(要让出 ? { daluoWait: { yield: true as const } } : {}),
+          message: 要让出
+            ? `仍 ${pending.length} 个在跑（${pending.join('、')}）——已让出本轮（waiting）。任务完成后重新发起一轮，用 ${TASK_WAIT} 或 ${TASK_LIST} 取结果。`
+            : `仍 ${pending.length} 个在跑（${pending.join('、')}）——稍后再 ${TASK_WAIT} 或 ${TASK_LIST} 查。`,
+        },
+      }
+    },
+  }
+}
+
+/** 任务 id（两种来源字段名不同：bash 用 taskId、子代理用 agentId）。 */
+function t_id(t: BackgroundTask | AsyncAgentTask): string {
+  return 'taskId' in t ? t.taskId : t.agentId
+}
+function t_status(t: BackgroundTask | AsyncAgentTask): string {
+  return t.status
+}
+
+/**
+ * `task_list` / `task_wait` 的**缺省来源装配**（从 runner 抽出：runner 顶着源码预算 ceiling）。
+ * bash 始终可用；子代理按开关加（成员源由团队分支拿到 service 后回填）。
+ */
+export function createTaskSources(enableSubagent: boolean): TaskListSources {
+  return {
+    background: backgroundRegistry(),
+    ...(enableSubagent ? { subagents: asyncAgentRegistry() } : {}),
   }
 }

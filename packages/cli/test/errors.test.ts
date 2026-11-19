@@ -229,12 +229,13 @@ describe('exitCodeForStopReason（对齐 claudecode headless 的终态退出码�
     expect(exitCodeForStopReason('budget-turns')).toBe(53)
   })
 
-  it('★ 收敛面：表里算成功的**只有** `plan-submitted` 一档（防止有人手滑把新档标成 0）', () => {
+  it('★ 收敛面：表里算成功的**只有** `plan-submitted` / `waiting` 两档（都是有意收尾；防止有人手滑把失败档标成 0）', () => {
     // 「新加一档必须站队」这件事由**类型**钉（`Record<RunStopReason, number>` 穷尽 ⇒ 不站队 tsc 报错），
     // 不靠这条运行期判据。这里钉的是另一半：表里**不许出现第二个 0**——
     // 默认值会把新档静默归进某一侧，而漏报失败正是这条要防的事。
     const 成功档 = Object.entries(STOP_REASON_EXIT_CODES).filter(([, code]) => code === 0).map(([reason]) => reason)
-    expect(成功档).toEqual(['plan-submitted'])
+    // `waiting`（P2 回合让出）是**成功收尾**：后台任务还在跑，宿主按 stopReason 决定何时继续，不是失败。
+    expect(成功档.sort()).toEqual(['plan-submitted', 'waiting'])
     // 「非 0」那侧只允许两档：通用失败 `1` 与轮数超限 `53`。冒出别的码 = 有人加了未登记的口径。
     const 允许的非零码 = new Set([1, 53])
     for (const [reason, code] of Object.entries(STOP_REASON_EXIT_CODES)) {

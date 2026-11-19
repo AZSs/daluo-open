@@ -308,6 +308,8 @@ export function classifyCliError(error: unknown): ClassifiedCliError {
 export const STOP_REASON_EXIT_CODES: Readonly<Record<RunStopReason, number>> = {
   // 有意收尾：计划已提交（`exit_plan_mode` 结束回合）——**成功**，不是异常停
   'plan-submitted': EXIT.ok,
+  // 有意收尾：回合让出等待后台任务（`P2`）——**成功**收尾，宿主按 stopReason 决定何时继续
+  waiting: EXIT.ok,
   // 「超出轮数限制」单列（G9-03）：脚本要能把它与「网络挂了」那种通用失败分开。
   'budget-turns': EXIT.turnLimit,
   // 以下都是「这次没干完」，但没有更细的对外契约 ⇒ 统一走通用失败档
