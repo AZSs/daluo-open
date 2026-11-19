@@ -439,6 +439,8 @@ if (log.state.planMode) {
           // 省几百 token 却炸掉热前缀是负收益。没提交就**别再压**：同一份历史再压一次只会得到同一结论，
           // 而每轮重复调用还会白烧摘要那次 LLM 调用。
           const verdict = await compactOnce(log, {
+            // 重注的可及根（issue #51）：工作区边界 = policy 的 cwd 同源；没有 workspace 快照就不重注（fail-closed）
+            ...(ctx.workspace?.cwd === undefined ? {} : { cwd: ctx.workspace.cwd }),
             keepMessages: keepForBudget(budget.keepMessages),
             // token 预算（`G1-53`）：条数是条数、预算是预算 —— 两者取小，防「一条大 tool result 顶满保留窗口」
             ...(budget.keepTokens === undefined ? {} : { keepTokens: budget.keepTokens }),

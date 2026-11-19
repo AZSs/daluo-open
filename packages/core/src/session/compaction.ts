@@ -4,6 +4,9 @@
  */
 import type { EventLog } from './event-log.ts'
 import { readFile } from 'node:fs/promises'
+import { isAbsolute, resolve } from 'node:path'
+import { isDeniedToolResult } from '../agent/denial.ts'
+import { isWithinDir } from '../agent/bash-escape.ts'
 import { foldEvent, type FoldedSession } from './fold.ts'
 import { foldToLlmMessages } from '../agent/to-llm.ts'
 import { estimateMessagesTokens, estimateTokens } from './context-budget.ts'
@@ -63,6 +66,25 @@ function pathsOfInput(input: unknown): string[] {
   return out
 }
 
+/** 工具结果算「成功」吗：被 policy 拒绝、或带 `{error}` 的结果都不算（issue #51）。 */
+function 结果成功(output: unknown): boolean {
+  if (isDeniedToolResult(output)) return false
+  if (output !== null && typeof output === 'object') {
+    const { error } = output as { error?: unknown }
+    if (typeof error === 'string') return false
+  }
+  return true
+}
+
+/** 从事件里建「成功结果的 toolCallId 集合」。 */
+function 成功调用集合(events: readonly SessionEvent[]): Set<string> {
+  const 成功 = new Set<string>()
+  for (const e of events) {
+    if (e.type === 'tool/result' && 结果成功(e.output)) 成功.add(e.toolCallId)
+  }
+  return 成功
+}
+
 /**
  * 最近被读过/改过的文件路径（新 → 旧，去重，最多 `limit` 个）。
  *
@@ -73,6 +95,8 @@ export function recentTouchedPaths(log: EventLog, limit = REINJECT_MAX_FILES): s
   const seen = new Set<string>()
   const out: string[] = []
   const events = log.snapshot()
+  /** **成功结果的 toolCallId 集合**（issue #51）：被 policy 拒绝/执行报错的调用不算「碰过」。 */
+  const 成功 = 成功调用集合(events)
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i]
     if (e === undefined || e.type !== 'message/assistant') continue
@@ -81,6 +105,8 @@ export function recentTouchedPaths(log: EventLog, limit = REINJECT_MAX_FILES): s
       const p = parts[j] as { type?: unknown; toolName?: unknown; input?: unknown } | null
       if (p === null || typeof p !== 'object' || p.type !== 'tool-call') continue
       if (typeof p.toolName !== 'string' || !FILE_TOOL_NAMES.has(p.toolName)) continue
+      const 调用id = (p as { toolCallId?: unknown }).toolCallId
+      if (typeof 调用id !== 'string' || !成功.has(调用id)) continue
       for (const path of pathsOfInput(p.input)) {
         if (seen.has(path)) continue
         seen.add(path)
@@ -98,14 +124,28 @@ export function recentTouchedPaths(log: EventLog, limit = REINJECT_MAX_FILES): s
  */
 export async function buildCompactionAttachments(
   paths: readonly string[],
+  /**
+   * **可及根**（`spec/compaction.md` 演进 / issue #51）：只重注根内文件；`undefined` = 调用方没给判定依据
+   * ⇒ **全部跳过并记账**（fail-closed——压缩路径不能成为绕过读权限的第二条路）。
+   */
+  cwd?: string,
 ): Promise<{ attachments: CompactionAttachment[]; skipped: { path: string; reason: string }[] }> {
   const attachments: CompactionAttachment[] = []
   const skipped: { path: string; reason: string }[] = []
   let total = 0
   for (const path of paths) {
+    if (cwd === undefined) {
+      skipped.push({ path, reason: '未提供可及根（压缩不重注）' })
+      continue
+    }
+    const 绝对 = isAbsolute(path) ? path : resolve(cwd, path)
+    if (!isWithinDir(cwd, 绝对)) {
+      skipped.push({ path, reason: '路径不在可及根内（策略层拒过的读不该在压缩时重注）' })
+      continue
+    }
     let text: string
     try {
-      text = await readFile(path, 'utf8')
+      text = await readFile(绝对, 'utf8')
     } catch (error) {
       const code = (error as { code?: unknown }).code
       skipped.push({ path, reason: typeof code === 'string' ? code : '读取失败' })
@@ -181,6 +221,11 @@ export interface CompactOptions {
    * 缺省 `RECLAIM_COOLDOWN_GROWTH_TOKENS`（= 绝对地板）；判据用小值注入。
    */
   cooldownGrowthTokens?: number
+  /**
+   * **可及根**（issue #51）：压缩重注只读这个根内的文件（工作区边界，与 policy 的 `cwd` 同源）。
+   * 不传 ⇒ 不重注（fail-closed）；调用方（request-step / overflow step）从 `ctx.workspace.cwd` 给。
+   */
+  cwd?: string
   /**
    * 降级**出声**的出口（`G1-43`）：LLM 摘要不可用（抛错 / 返回空）而回落规则摘要时调一次。
    * 缺省 `console.warn`；判据注入以做确定性断言。**正常路径（没给 `summarize`）不出声**——否则噪音淹没真信号。
@@ -492,7 +537,7 @@ export async function compactSession(log: EventLog, options: CompactOptions): Pr
   }
 
   // 重注：最近被读过/改过的文件正文（清单与预算见本节头注释）。读失败只记账、不影响压缩本身。
-  const { attachments, skipped } = await buildCompactionAttachments(recentTouchedPaths(log))
+  const { attachments, skipped } = await buildCompactionAttachments(recentTouchedPaths(log), options.cwd)
 
   const 保留数 = 保留条数(每条代价(log), options.keepMessages, options.keepTokens)
 
