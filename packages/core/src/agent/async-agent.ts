@@ -251,6 +251,24 @@ export class AsyncAgentRegistry {
     return this.tasks.get(agentId)
   }
 
+  /**
+   * 清掉**已结束**的子代理条目（issue #65；与 `BackgroundRegistry.clearFinished` 对称）。
+   * 为什么需要：registry 是进程级单例、没有 TTL ⇒ 长驻进程（TUI/serve）里 `task_list` 的历史子代理
+   * 条目只增不减，`controllers`/`inbox` 也一直持着已结束任务的引用。**运行中的不删**（同后台语义）。
+   * @returns 清掉的条数（页面可据以显示「已清空 N 条」）。
+   */
+  clearFinished(): number {
+    let removed = 0
+    for (const [agentId, task] of this.tasks) {
+      if (task.status === 'running') continue
+      this.tasks.delete(agentId)
+      this.controllers.delete(agentId)
+      this.inbox.delete(agentId)
+      removed += 1
+    }
+    return removed
+  }
+
   /** 停止运行中任务（真 abort——触发 AbortSignal 打断子代理 LLM 调用 + 标记 stopped）；非运行中/不存在 → stopped:false。 */
   stop(agentId: string): { stopped: boolean } {
     const task = this.tasks.get(agentId)

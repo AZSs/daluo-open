@@ -19,6 +19,7 @@ import {
   type PublicTrustPolicy,
   type Verified,
 } from '@daluo/server'
+import { 收孤儿 } from '@daluo/core/internal'
 import { 压缩设置读数, type 压缩设置来源 } from './compact-settings.ts'
 import { parseProfileEnv } from './cli-shared.ts'
 import { 读项目env } from './project-env.ts'
@@ -173,6 +174,14 @@ export function serveCompactBudget(
 export async function startServeServer(
   input: StartServeInput,
 ): Promise<{ server: Server & { launchToken: string }; url: string; token: string }> {
+  /**
+   * **serve 也收一次孤儿**（issue #64）：长驻入口此前从不调收尸 ⇒ 共享的子进程账本只积不清，
+   * 重启后若只起 serve（不起 CLI）旧孤儿永远没人收。与 CLI 的「下次启动先收尸」是同一个动作、
+   * 同一本账（`spec/orphan-reaper.md`）；幂等、失败不拦启动（账本是备忘，不是真相）。
+   */
+  if (input.cwd !== undefined && input.cwd !== '') {
+    void 收孤儿(input.cwd, { on收: (行) => process.stderr.write(`${行}\n`) }).catch(() => undefined)
+  }
   // 档位与 CLI 的 chat/run **同一来源**：`DALUO_PROFILE`（权限档）+ `DALUO_PLAN_MODE`（计划模式档）。
   // 低档（workspace/read-only）下副作用动作会走 ask ⇒ 审批通道才有触发源（guardian/审批 UI 都靠这条）。
   // 缺省 danger-full / auto = 全放行 + 不自动进计划模式（既有行为不变）。

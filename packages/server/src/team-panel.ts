@@ -404,7 +404,8 @@ export function teamRoutes(deps: TeamRoutesDeps): readonly RouteDef[] {
       auth: 'any',
       run: async () => {
         // 模块 13「清空」：只清**终态**条目（运行中的不动）。清 UI 不清 registry = 数字不降的假清空。
-        return 响应(200, { cleared: backgroundRegistry().clearFinished() })
+        // issue #65：异步子代理 registry 与后台任务同款「只增不减」——一起清，页面那个「清空」才是全量。
+        return 响应(200, { cleared: backgroundRegistry().clearFinished() + asyncAgentRegistry().clearFinished() })
       },
     },
     {

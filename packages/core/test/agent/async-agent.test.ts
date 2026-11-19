@@ -178,3 +178,24 @@ describe('★ 并发上限与槽位规则（G5-04）', () => {
     expect(new AsyncAgentRegistry(1).capacityError(), '有空位时没有错误').toBeUndefined()
   })
 })
+
+/** issue #65：异步子代理 registry 的 tasks/controllers/inbox 永不回收（长驻进程只增不减，与后台任务 registry 不对称）。 */
+describe('clearFinished 回收终态子代理（issue #65）', () => {
+  it('★ 终态条目清理；运行中的不受影响', async () => {
+    const reg = asyncAgentRegistry()
+    const ids: string[] = []
+    for (let i = 0; i < 10; i += 1) {
+      const { agentId } = reg.spawn(async () => ({ status: 'completed' as const, reply: 'ok' }), `done-${i}`)
+      ids.push(agentId)
+    }
+    // 一个永不结束的（运行中）
+    const { agentId: 活 } = reg.spawn(async () => new Promise(() => {}), 'still-running')
+    await reg.waitFor(ids, 5_000)
+    expect(ids.every((id) => reg.get(id)?.status === 'completed')).toBe(true)
+
+    const 清 = reg.clearFinished()
+    expect(清, '10 个终态条目被清').toBe(10)
+    for (const id of ids) expect(reg.get(id), `${id} 该被清掉`).toBeUndefined()
+    expect(reg.get(活), '运行中的不许删').toBeDefined()
+  })
+})

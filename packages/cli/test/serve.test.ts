@@ -670,3 +670,36 @@ describe('★ serve 的运行预算：env 旋钮要真的到 /chat 的 runner �
     expect(await 跑打转会话({ DALUO_SESSION_MAX_MINUTES: '1' })).toBe(4)
   })
 })
+
+/**
+ * issue #64：孤儿收尸只在 CLI 启动时跑（`cli-shared` 的 `收孤儿`），`daluo serve` 这种长驻进程**从不调用**
+ * ⇒ 子进程记账（共享账本）只积不清，重启后若只起 serve 就永远没人收。
+ */
+describe('serve 启动时收一次孤儿（issue #64）', () => {
+  it('★ 伪造「父进程已死」的账本：serve 启动后该条目被清，活着的不动', async () => {
+    const { spawn } = await import('node:child_process')
+    const { 记录子进程, 孤儿账本路径 } = await import('@daluo/core/internal')
+    const cwd = await tempDir()
+
+    const 死 = spawn(process.execPath, ['-e', '0'])
+    const 死pid = 死.pid!
+    await new Promise<void>((r) => 死.on('exit', () => r()))
+    await 记录子进程(cwd, { pid: 死pid, command: 'node dead', cwd, startedAt: new Date().toISOString(), taskId: 'dead' })
+    // 活条目：当前进程（ppid 不是 1）⇒ 收尸器必须保留
+    await 记录子进程(cwd, { pid: process.pid, command: 'node live', cwd, startedAt: new Date().toISOString(), taskId: 'live' })
+
+    const { server } = await startServeServer({ llm: mockLlm(), cwd, port: 0, host: '127.0.0.1' })
+    try {
+      let 文本 = ''
+      for (let i = 0; i < 200; i += 1) {
+        文本 = await readFile(孤儿账本路径(cwd), 'utf8').catch(() => '')
+        if (!文本.includes(`"pid":${死pid}`)) break
+        await new Promise((r) => setTimeout(r, 25))
+      }
+      expect(文本, '父进程已死的条目该被清').not.toContain(`"pid":${死pid}`)
+      expect(文本, '活着的不许动').toContain(`"pid":${process.pid}`)
+    } finally {
+      await stopServeServer(server)
+    }
+  })
+})

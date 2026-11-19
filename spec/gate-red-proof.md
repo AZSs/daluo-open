@@ -204,3 +204,19 @@ G2 正控（决策 3）与 `selfTest` 第二条缝的注入点。
 **红证明**：注册进 `scripts/gate-registry.ts`，夹具往 `postmortem/logs/run.log` 注入一行带 `sk-` 的
 Authorization ⇒ 该闸必须退出 1；同一夹具不注入 ⇒ 必须退出 0。由 `check:gates` 每次 `npm run check`
 真跑。注册表下限 `MIN_注册表` 随之 14 → 15（棘轮只升不降）。
+
+## 演进：证据凭证探针覆盖会话日志（issue #62，2026-11-19）
+
+**问题**：会话日志（`.daluo/sessions/*.jsonl`）原样落工具输出（`cat .env` / `env` / 密钥回显），
+而 `check:evidence-secrets` 的扫描根只有 `TODO.md`/`TODO-archive`/`postmortem`/`.scratch` ——
+日志里的凭证一条都查不出；日志又常被打包进问题反馈/快照，外泄面比「本地文件」大。
+
+**做法**（审计而非改写，重放语义不动）：扫描根扩到 `.daluo/sessions`（只扫 `*.jsonl`）；模式表补
+`password=/passwd=/secret=` 明文赋值形态；命中**只报告**（退出码 1 + 打码摘录），**不改文件**、
+不新增任何「落盘打码」语义。若将来要在写入侧打码，必须做成显式开关并记「已打码」事件，不得静默改变重放。
+
+**边界（如实记）**：扫描依赖本地 `.daluo/sessions` 存在（干净检出没有，无命中也是合法的空集）；
+真实凭证形态是开放集合，本闸只覆盖已知模式 + 环境里真实 key 的逐字匹配。
+
+**测试**：`packages/core/test/scripts/evidence-secrets.test.ts`（会话日志里的 `sk-…` 与
+`password=` 能扫出；占位样例不误报；`.daluo/sessions` 进扫描面）。
