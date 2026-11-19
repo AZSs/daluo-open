@@ -10,7 +10,7 @@
  * ② **仓库外的一次性 consumer + 净化环境**（删 NODE_OPTIONS/NODE_PATH）——避免宿主钩子
  *    或 checkout 里的东西替一个缺失文件顶班。
  */
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { cleanEnv, runNpm } from './npm-run.ts'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -20,11 +20,102 @@ import { fileURLToPath } from 'node:url'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const cliDir = join(root, 'packages', 'cli')
 
-function run(cmd: string, args: string[], cwd: string): string {
-  return execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+function run(cmd: string, args: string[], cwd: string, env: NodeJS.ProcessEnv = process.env): string {
+  return execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env })
 }
 
-function main(): void {
+/** `--smoke`：装完之后再跑一次**真冒烟**（版本 / doctor / 脚本化会话），证明发布物不只是「能启动」。 */
+const 冒烟 = process.argv.includes('--smoke')
+/** mock LLM 夹具在**仓库里**（不在发布物里）：它是判据的宿主，不是被测对象。 */
+const mockLlm脚本 = join(root, 'packages', 'cli', 'test', 'fixtures', 'mock-llm.mjs')
+
+/**
+ * 起脚本化 mock LLM（**独立进程**）：`execFileSync` 会阻塞本进程事件循环，mock 若在本进程里
+ * 就永远应答不了（症状是子进程等首字节超时，见 `packages/cli/test/exit-code-e2e.test.ts` 头注）。
+ * 就绪由它 stdout 那行确定，不用 sleep 猜。
+ */
+async function 起mockLlm(): Promise<{ port: number; close: () => Promise<void> }> {
+  if (!existsSync(mockLlm脚本)) throw new Error(`缺 mock LLM 夹具：${mockLlm脚本}`)
+  const child = spawn(process.execPath, [mockLlm脚本, 'text'], { stdio: ['ignore', 'pipe', 'pipe'] })
+  const port = await new Promise<number>((resolvePort, rejectPort) => {
+    let buf = ''
+    const timer = setTimeout(() => rejectPort(new Error(`mock-llm 没在 15s 内就绪：${buf}`)), 15_000)
+    child.stdout!.on('data', (chunk: Buffer) => {
+      buf += chunk.toString()
+      const m = /http:\/\/127\.0\.0\.1:(\d+)/.exec(buf)
+      if (m !== null) {
+        clearTimeout(timer)
+        resolvePort(Number(m[1]))
+      }
+    })
+    child.on('exit', (code) => rejectPort(new Error(`mock-llm 提前退出：code=${code}`)))
+  })
+  return {
+    port,
+    close: () =>
+      new Promise<void>((resolveClose) => {
+        child.once('exit', () => resolveClose())
+        child.kill()
+      }),
+  }
+}
+
+/**
+ * 装出来的包的一次**真冒烟**（若存对比吸收 `P0-9`）：
+ * ① `--version` 与 tarball manifest 的版本一致（防「装的是别的版本」）；
+ * ② `doctor` 在**隔离 HOME** 下退出 0（只读、无需凭证）；
+ * ③ 一条**脚本化会话**：真 CLI + 假模型 → 回复非空 + 会话日志真落盘（含 user/assistant 事件）。
+ *    这一步是「装包能启动」与「装包真能跑完一轮」的分界。
+ */
+async function 冒烟装出来的包(installedBin: string, 版本: string): Promise<void> {
+  const 家 = mkdtempSync(join(tmpdir(), 'daluo-smoke-home-'))
+  const 工程 = mkdtempSync(join(tmpdir(), 'daluo-smoke-proj-'))
+  /** 隔离环境：**先删宿主所有 `DALUO_*`**（判据要与机器无关，不能把宿主已配的 key/模型带进来）。 */
+  const 基环境: NodeJS.ProcessEnv = { ...cleanEnv(), HOME: 家, XDG_CONFIG_HOME: join(家, '.config') }
+  for (const 键 of Object.keys(基环境)) if (键.startsWith('DALUO_')) delete 基环境[键]
+  try {
+    const 版本输出 = run(process.execPath, [installedBin, '--version'], 工程, 基环境).trim()
+    if (!版本输出.includes(版本)) {
+      throw new Error(`--version 输出「${版本输出}」与 tarball manifest 版本 ${版本} 不一致`)
+    }
+    run(process.execPath, [installedBin, 'doctor'], 工程, 基环境) // 非 0 会抛（doctor 只读、无凭证）
+    const mock = await 起mockLlm()
+    try {
+      const 输出 = run(
+        process.execPath,
+        [installedBin, 'run', 'say hello', '--trust', '--output-format', 'json'],
+        工程,
+        {
+          ...基环境,
+          DALUO_LLM_BASE_URL: `http://127.0.0.1:${mock.port}/v1`,
+          DALUO_LLM_API_KEY: 'sk-verify-install-fake',
+          DALUO_LLM_MODEL: 'deepseek-chat',
+        },
+      )
+      const 结果行 = 输出.trim().split('\n').filter((行) => 行.startsWith('{')).at(-1)
+      if (结果行 === undefined) throw new Error(`脚本化会话没有结构化输出：${输出.slice(0, 300)}`)
+      const 结果 = JSON.parse(结果行) as { result?: string; log_file?: string; type?: string }
+      if (结果.type !== 'result' || 结果.result === undefined || 结果.result === '') {
+        throw new Error(`脚本化会话没有回复：${结果行.slice(0, 300)}`)
+      }
+      if (结果.log_file === undefined || !existsSync(结果.log_file)) {
+        throw new Error(`脚本化会话没有落盘会话日志：${String(结果.log_file)}`)
+      }
+      const 日志 = readFileSync(结果.log_file, 'utf8')
+      if (!日志.includes('message/user') || !日志.includes('message/assistant')) {
+        throw new Error('会话日志缺 message/user 或 message/assistant —— 装出来的包没跑完一轮')
+      }
+    } finally {
+      await mock.close()
+    }
+    console.log('  冒烟（--smoke）：--version / doctor / 脚本化会话（真 CLI + 假模型 + 真落盘）都通过')
+  } finally {
+    rmSync(家, { recursive: true, force: true })
+    rmSync(工程, { recursive: true, force: true })
+  }
+}
+
+async function main(): Promise<void> {
   const packedDir = mkdtempSync(join(tmpdir(), 'daluo-pack-'))
   const consumerDir = mkdtempSync(join(tmpdir(), 'daluo-consumer-'))
   try {
@@ -142,6 +233,8 @@ function main(): void {
       rmSync(前缀目录, { recursive: true, force: true })
     }
 
+    if (冒烟) await 冒烟装出来的包(installedBin, manifest.version)
+
     console.log(`✓ 装包验证通过：${manifest.name}@${manifest.version} 真装真跑（bin: ${binPath}）`)
   } finally {
     rmSync(packedDir, { recursive: true, force: true })
@@ -149,12 +242,10 @@ function main(): void {
   }
 }
 
-try {
-  main()
-} catch (error) {
+main().catch((error: unknown) => {
   console.error(`✗ 装包验证失败：${error instanceof Error ? error.message : String(error)}`)
   if (error instanceof Error && 'stdout' in error) {
     console.error(String((error as { stdout?: unknown }).stdout).slice(-1000))
   }
   process.exit(1)
-}
+})

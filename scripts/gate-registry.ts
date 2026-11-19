@@ -69,7 +69,7 @@ function 写JSON(根: string, 相对: string, 值: unknown): void {
   写文件(根, 相对, `${JSON.stringify(值, null, 2)}\n`)
 }
 
-/** 六条记录。顺序与 `check` 链一致，便于对读。 */
+/** 每条一个闸（顺序大致与 `check` 链一致，便于对读；穷尽由 `check-gates.ts` 的 G1 保证）。 */
 export const 闸们: readonly 闸记载[] = [
   {
     脚本: 'scripts/check-erasable.ts',
@@ -315,6 +315,21 @@ export const 闸们: readonly 闸记载[] = [
 ${凑数.join('\n')}
 ${注入违规 ? "  { description: `当前目录 ${process.cwd()}` },\n" : ''}]
 `)
+      return { cwd: 根, 参数: [] }
+    },
+  },
+  {
+    脚本: 'scripts/check-evidence-secrets.ts',
+    npm脚本: 'check:evidence-secrets',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(根, 注入违规) {
+      // 受检面 = 证据文件（`TODO.md` / `TODO-archive/` / `postmortem/` / `.scratch/`），夹具只喂 `postmortem/logs` 一份。
+      // 合法侧：一行普通回执（不该报）；注入违规：一行带 `sk-` 的 Authorization
+      // —— 正是「冒烟/评测把 key 打进了证据日志」的形状。
+      写文件(根, 'postmortem/logs/run.log', 注入违规
+        ? 'Authorization: Bearer sk-abcdefghijklmnopqrstuvwxyz012345\n'
+        : '回复：干完了（无凭证）\n')
       return { cwd: 根, 参数: [] }
     },
   },
