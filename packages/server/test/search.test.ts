@@ -80,7 +80,7 @@ describe('会话全文检索（spec/session-search.md）', () => {
     }
   })
 
-  it('★ 判据 2：正文口径——**工具输出不参与检索**（只搜 user 文本 / assistant 文本块）', async () => {
+  it('★ 判据 2：正文口径——工具输出**参与**检索（P0-5 改判）；思维链仍不参与', async () => {
     const dir = await tempDir()
     const h = await startServer(dir)
     try {
@@ -94,7 +94,10 @@ describe('会话全文检索（spec/session-search.md）', () => {
         type: 'tool/result', toolCallId: 'call_x', output: '开关阀专用的标记词ZWQ',
       }) + '\n')
       const toolOnly = await search(h, 'ZWQ')
-      expect(toolOnly.body.hits ?? [], '工具输出不该被检索到').toEqual([])
+      // P0-5 改判：工具输出**必须**可检索——它是压缩/裁剪后回查的唯一入口
+      expect(toolOnly.body.hits ?? [], '工具输出应可检索（此前只索引 user/assistant）').toHaveLength(1)
+      expect(toolOnly.body.hits![0]!.role, '来源标成 tool').toBe('tool')
+      expect(toolOnly.body.hits![0]!.seq, 'seq 指向那条 tool/result 事件').toBe(last.seq + 1)
       // **思维链同样不参与检索**（spec/session-event.md 演进：reasoning 分片落日志了，但它不是正文）
       const lines2 = (await readFile(file, 'utf8')).split('\n').filter((l) => l.trim() !== '')
       const last2 = JSON.parse(lines2[lines2.length - 1]!) as { seq: number; sessionId: string }

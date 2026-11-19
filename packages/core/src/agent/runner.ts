@@ -35,6 +35,7 @@ import { sumUsage } from '../session/usage.ts'
 import { createRequestStep } from './request-step.ts'
 import { nextPendingInput, type InboxMessage } from '../session/inbox.ts'
 import { createToolDispatchStep } from './tool-dispatch.ts'
+import { createSessionReadTool } from './tools/session-read.ts'
 import { detectOverflowStep, compactStep } from '../session/scheduler/steps/overflow.ts'
 import {
   COMPLETION_GUARD_STEP_ID,
@@ -49,7 +50,7 @@ import { recoverTextLoopStep } from '../session/scheduler/steps/recover-text-loo
 import { createSubagentTool, resolveSubagentRoles, type EventBody } from './tools/subagent.ts'
 import { createWorkflowTool } from './tools/workflow.ts'
 import { runRegisteredWorkflow } from './workflow/direct-run.ts'
-import { projectWorkflowsFile } from '../session/project-paths.ts'
+import { projectWorkflowsFile, sessionsDirOf } from '../session/project-paths.ts'
 import { subagentStopTool } from './tools/agent-query.ts'
 import { createTaskListTool } from './tools/task-list.ts'
 import { backgroundRegistry } from './background.ts'
@@ -644,6 +645,8 @@ export class AgentRunner {
     // 过滤装在注册**之前**：谓词作用于 `list()`/`get()`，随后注册的工厂工具一并受约束
     if (允许集 !== undefined) registry.restrict((t) => 允许集.has(t.name))
     registry.registerMany(input.tools ?? [])
+    // 原文回查（P0-5）：缺省当前会话——`log.file` 只有这一层手里有（覆盖 assembly 那份无 currentFile 的同名工具）
+    registry.register(createSessionReadTool(sessionsDirOf(input.env?.cwd ?? process.cwd()), { currentFile: () => log.file }))
     // `task_list`（唯一查询入口）的来源：bash 始终可用；子代理/成员随后按开关补上
     // （成员源在团队分支里拿到 service 后回填——见下方 enabledTeam 分支）。
     const taskSources: import('./tools/task-list.ts').TaskListSources = {

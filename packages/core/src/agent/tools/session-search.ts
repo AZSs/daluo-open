@@ -6,7 +6,7 @@
  * 可选 `index`（spec/derived-index.md 第一实例）：提供则走 FTS5 派生索引召回，不可用自动回落扫描。
  */
 import type { Tool } from '../tool.ts'
-import { SESSION_SEARCH } from './names.ts'
+import { SESSION_READ, SESSION_SEARCH } from './names.ts'
 import { searchSessions, renderHits } from '../../session/search.ts'
 import type { SessionIndex } from '../../session/search-index.ts'
 
@@ -23,7 +23,7 @@ export function createSessionSearchTool(dir: string, opts: SessionSearchToolOpti
     timeoutMs: 30_000,
     capability: 'session-search', // 装配 session_search 行为指引（SESSION_SEARCH_PROMPT，主动引导防闲置）
     description:
-      '检索历史会话内容（跨会话关键词搜索 user/assistant 文本）。用于找回之前会话里讨论过的结论/约定/代码片段。命中项以 file#seq 指回日志，可用 daluo chat --resume <file> 恢复查看。',
+      `检索历史会话内容（跨会话关键词搜索 user/assistant 文本与**工具输出**）。用于找回之前会话里讨论过的结论/约定/代码片段，以及被压缩/裁剪掉的工具输出（构建日志、报错原文）。命中项以 file#seq 指回日志：要原文就用 ${SESSION_READ} 按同一个 seq 读回（或用 daluo chat --resume <file> 恢复整段会话）。`,
     parameters: {
       type: 'object',
       properties: {

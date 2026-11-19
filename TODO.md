@@ -67,10 +67,10 @@
   - 落点：`session/context-budget.ts` 的 `llmSummaryFromEnv` 缺省 true + 注释改判（三条依据：质量 / `compaction/summary.usage` 已进 side-call 账 / `MAX_COMPACTIONS`+reclaim 闸给频率上界）；`settings-schema.ts` 说明 + `schema/settings.schema.json` 重生成；`settings.ts`、`scripts/config-registry.ts`（去掉「默认关的子系统」标记）、`scripts/optin-registry.ts`（销账）同步；降级路径保持（失败/空/放不下 ⇒ `rule-degraded` + `[压缩] 摘要降级` 出声）；opt-out = `DALUO_SESSION_LLM_SUMMARY=0` 或设置 `compaction.llmSummary: off`；`spec/compaction.md` 演进节 + `spec/context-recall-benchmark.md` 行列同步。
   - 验证：`context-budget.test.ts`（缺省开 / `=0` 退开 / 非法 fail loud）；`continue.test.ts`「摘要来源跟着产品旋钮走」真跑两遍（缺省 ⇒ `compaction/summary.summarySource='llm'`，`=0` ⇒ `rule`）；`session-setup`/`serve`/`mcp-agent`/`compact-settings` 各入口默认值逐字段钉住（全改判）；TUI `/context` 面板缺省显示「LLM 摘要」；core+cli+server+team+memory **6254** 例全绿；check:config / schema 生成物一致。
 
-- [ ] **吸收-P0-5 折叠区间可寻址回查**
-  - 学：若存摘要/裁剪消息内嵌归档 ID，可按 ID 分页取回原文——`RuoCun src/ruocun/session/archive.py:344-400`、`src/ruocun/tools/archive_read.py:13-37`。
-  - 落点：`packages/core/src/session/summary-mark.ts` 留 seq 区间指针 + `session/search.ts` 覆盖 tool/result + 一个按指针读原文的工具出口。
-  - 判据：压缩后按指针取回原文逐字节等于日志原事件；`session_search` 能命中折叠前的 tool result 关键词；顺带修 `summary-mark.ts:37-39` 的过度承诺。
+- [x] **吸收-P0-5 折叠区间可寻址回查** —— 2026-11-19 落地
+  - 学：若存摘要/裁剪消息内嵌归档 ID，可按 ID 分页取回原文——`RuoCun src/ruocun/session/archive.py:344-400`、`src/ruocun/tools/archive_read.py:13-37`。本仓按事件日志模型重写为「检索拿 file#seq → 按 seq 读回原文」。
+  - 落点：`session/search.ts` 的 `extractDocs` 收 **tool/result 正文**（`SEARCH_TOOL_RESULT_MAX_CHARS` 与单条结果预算同量级，中段证据不被头截断搜丢）+ `Doc.role` 增 `'tool'`；新增 `agent/tools/session-read.ts`（`session_read`：按 from_seq/to_seq 读原始事件，目录构造注入 + 只收文件名，分页/预算/单条超预算如实截断，末行残行告知）；`names.ts` + assembly + runner 注册（runner 注入 currentFile=本会话）；`summary-mark.foldedNote` 与 `to-llm.clipToolResultText` 都点名 SESSION_SEARCH → SESSION_READ（把「原文还在」变成可执行）；corruption-policy 注册表登记新读点（37→38）；`spec/session-search.md` + `spec/compaction.md` + `spec/eval-harness.md` 基线同步。
+  - 验证：`compaction-recall.test.ts` 4 例（裁掉 → 搜不到暗号 → `session_search` 命中 role=tool/seq → `session_read` 取回事件与日志真相**深比较相等**；工具描述/边界行指路；真压缩边界行含 session_read）；`session-read.test.ts` 7 例（逐字相同 / 路径穿越拒 / 空区间 / 续读点 / 单条超预算截断 / 非法参数）；`search.test.ts` +3 例（工具输出可检索、两条召回路径一致、工具输出带 file#seq）；server `/search` 旧口径判据改判（工具输出参与、思维链仍不参与）；core 3715 + cli/server/team/memory 2546 例全绿；eval 提示规模 2250→2300（工具面 +1 定义，实测 2270）、corruption 注册表 38 条。
 
 - [ ] **吸收-P0-6 记忆维护：合并 + 留存 GC**（大罗现为零）
   - 学：若存按域阈值合并（3 天 + user 12 / knowledge 15 / project 20 条）、留存分 + superseded 过期 + provisional 清理——`RuoCun src/ruocun/memory/consolidate.py:93-97`、`src/ruocun/memory/gc.py:32-50`。

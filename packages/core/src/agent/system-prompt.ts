@@ -1,4 +1,4 @@
-import { BASH, CUA_TOOL_PREFIX, DECLARE_UNVERIFIABLE, EDIT, ENTER_PLAN_MODE, EXIT_PLAN_MODE, GLOB, GREP, LSP, MULTIEDIT, READ_FILE, RECALL, REMEMBER, REPO_GRAPH, SESSION_SEARCH, SUBAGENT_SEND, SUBAGENT_STOP, TASK_LIST, TASK_STOP, TODO_WRITE, VERIFY_WORK, WORKING_DIRECTORY, WRITE_FILE } from './tools/names.ts'
+import { BASH, CUA_TOOL_PREFIX, DECLARE_UNVERIFIABLE, EDIT, ENTER_PLAN_MODE, EXIT_PLAN_MODE, GLOB, GREP, LSP, MULTIEDIT, READ_FILE, RECALL, REMEMBER, REPO_GRAPH, SESSION_READ, SESSION_SEARCH, SUBAGENT_SEND, SUBAGENT_STOP, TASK_LIST, TASK_STOP, TODO_WRITE, VERIFY_WORK, WORKING_DIRECTORY, WRITE_FILE } from './tools/names.ts'
 import { MAX_PROJECT_DOC_CHARS, type ProjectDocs } from './project-docs.ts'
 /**
  * 系统提示词分层组装（spec/a2-plan-goal.md 演进）：L1 从「单条平铺字符串」拆为——
@@ -214,7 +214,7 @@ Use selectText only on controls advertising selectionWritable. It selects a uniq
  * 摘要末尾会写「本次折叠了 N 条消息」。此前这里只说「历史会话」，于是模型压缩后要么凭摘要猜细节、
  * 要么把早期结论当新问题重新探索 —— 而真相一直都在本会话日志里、检索工具也一直能搜到它。
  */
-export const SESSION_SEARCH_PROMPT = `检索：环境提供 ${SESSION_SEARCH} 工具（检索会话的 user/assistant 文本）。需要回忆之前会话讨论过的结论/约定/代码片段/决策时，先用 ${SESSION_SEARCH} 检索，命中再据 file#seq 恢复查看——不要当新问题重新探索。**本会话被压缩掉的旧历史同样在检索面内**：摘要消息末尾会写明「本次折叠了 N 条消息」，那时细节只是被折叠、没有丢——按关键词搜回来即可，别凭摘要猜、也别重问用户。`
+export const SESSION_SEARCH_PROMPT = `检索：环境提供 ${SESSION_SEARCH}（检索会话的 user/assistant 文本与**工具输出**）与 ${SESSION_READ}（按 seq 读回原始事件）工具。需要回忆之前会话讨论过的结论/约定/代码片段/决策时，先用 ${SESSION_SEARCH} 检索，命中再据 file#seq 恢复查看——不要当新问题重新探索。**本会话被压缩掉的旧历史同样在检索面内**：摘要消息末尾会写明「本次折叠了 N 条消息」，那时细节只是被折叠、没有丢——按关键词搜回来即可，别凭摘要猜、也别重问用户。命中拿到 file#seq 后，要原文就用 ${SESSION_READ}（from_seq=seq / to_seq=seq）读回。`
 
 /** skill 行为指引（装配 skill 工具时追加——任务与技能描述匹配时先加载技能再动手）。 */
 export const SKILL_PROMPT = `技能：环境提供 skill 工具（按名加载预写的领域指令集）。上下文里列出的可用技能各有用途——**当任务与某技能描述匹配时，先调 skill 加载它再动手**，不要凭常识硬做。技能正文里引用的脚本/模板：加载结果会给出技能目录的绝对路径，执行时把它与文件名拼成绝对路径（工具参数里的相对路径按工作目录解析，不是按技能目录）。不要猜测技能名，只用列出的可用技能。`

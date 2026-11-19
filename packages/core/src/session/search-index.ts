@@ -64,7 +64,7 @@ export class SessionIndex {
         ...(r.sessionId ? { sessionId: r.sessionId } : {}),
         seq: Number(r.docKey),
         ts: r.ts,
-        role: r.role === 'assistant' ? 'assistant' : 'user',
+        role: r.role === 'assistant' ? 'assistant' : r.role === 'tool' ? 'tool' : 'user',
         text: r.text,
       }))
       return { docs, filesScanned: entries.length, totalFound: entries.length, skipped }

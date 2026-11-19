@@ -8,7 +8,7 @@
  */
 
 // 工具名走单一来源（结构门钉「工具名位置不得出现字面量」）——它与 fold/compaction 无依赖环。
-import { SESSION_SEARCH } from '../agent/tools/names.ts'
+import { SESSION_READ, SESSION_SEARCH } from '../agent/tools/names.ts'
 
 /** 压缩摘要消息的文本前缀（`fold.ts` 投影时拼、`compaction.ts` 识别时剥）。 */
 export const SUMMARY_PREFIX = '[前文摘要]'
@@ -35,5 +35,6 @@ export const FOLDED_NOTE_MARK = '〔压缩边界〕'
 /** 压缩后模型看到的那一行指路（`fold.ts` 拼；N 是本次折叠掉的消息条数）。 */
 export function foldedNote(折叠条数: number): string {
   return `\n${FOLDED_NOTE_MARK}本次折叠了 ${折叠条数} 条消息（原文仍在本会话日志里）。`
-    + `需要早期细节就检索回来 —— ${SESSION_SEARCH} 的检索面**包含本会话**，按关键词搜即可。`
+    + `需要早期细节就检索回来 —— ${SESSION_SEARCH} 的检索面**包含本会话**（含工具输出）；`
+    + `命中给出 file#seq 后，用 ${SESSION_READ} 按同一个 seq 读回原文。`
 }

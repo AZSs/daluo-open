@@ -65,7 +65,7 @@ export interface TruthReadPath {
 }
 
 /**
- * 第一方包读真相的全部路径（**37 条 / 37 文件**，2026-10-14 第 64 批 +`G8-16`；2026-10-13 实测，探针见
+ * 第一方包读真相的全部路径（**38 条 / 38 文件**，2026-10-14 第 64 批 +`G8-16`；2026-10-13 实测，探针见
  * `.scratch/g3-38-2026-10-10/probe-truth-readers.mjs`；2026-10-16 TUI 刀16 +`cli/src/tui/tui.ts`，
  * 刀17b +`cli/src/tui/resume.ts`，刀17e +`cli/src/tui/compact.ts`，刀59 +`cli/src/tui/session.ts`
  * ——会话装配从 `tui.ts` 拆出去，那里的标题回读是一个新的读点，**拆文件不等于拆掉登记**；
@@ -80,6 +80,7 @@ export interface TruthReadPath {
  * `provider-routes` 四个写端点不再自己 `restore`（改由 `session-log.ts` 的 `withSessionLog` 在闸内领取）
  * ⇒ 那 4 条成了幽灵删掉，新增 `session-log.ts` 1 条，条数 **40 → 37**。**读点搬家不等于消失**：
  * 写在闸内的重开仍然是「读真相」，损坏策略照旧要声明。
+ * 2026-11-19 `P0-5` +`agent/tools/session-read.ts`（按 seq 读回会话原文；末行残行容忍并说出）——条数 **37 → 38**。
  *
  * 排序：按 `file` 字典序（与检测器输出同序，便于目视对账）。
  */
@@ -205,6 +206,13 @@ export const TRUTH_READ_PATHS: readonly TruthReadPath[] = [
     policy: 'tolerate-last-line',
     notice: 'onTruncated',
     why: 'run 的会话还原：把 `RunInput.onTruncated` 透传给还原入口（「不静默丢」的接缝本体，CLI 三条命令都挂在它上面）。',
+  },
+  {
+    file: 'packages/core/src/agent/tools/session-read.ts',
+    entry: 'loadEvents',
+    policy: 'tolerate-last-line',
+    notice: 'onTruncated',
+    why: '`session_read`（P0-5）：按 seq 读回会话原文供模型/人回查——**末行残行容忍并在结果里说出**（「末行残行已忽略（第 N 行）」）；中间行损坏 / schema 非法 / 超版本头仍抛 ⇒ 工具返回 error（这一次读不成，不假装读到、也不静默给半截）。',
   },
   {
     file: 'packages/core/src/agent/tools/workflow.ts',
