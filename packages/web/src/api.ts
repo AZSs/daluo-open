@@ -385,6 +385,7 @@ export interface ChatImageRefData {
 export function sendPrompt(prompt: string, logFile?: string, sessionId?: string, images?: readonly ChatImageRefData[]): Promise<ChatResult> {
   return 请求<ChatResult>('/chat', JSON_POST({
     prompt,
+    stream: true, // 网页面显式要流式（issue #69）：不开这一位就永远收不到 `/live` 增量（详见 spec/streaming.md）
     ...(logFile === undefined || logFile === '' ? {} : { logFile }),
     ...(sessionId === undefined ? {} : { sessionId }),
     ...(images === undefined || images.length === 0 ? {} : { images }),
