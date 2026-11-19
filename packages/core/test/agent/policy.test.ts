@@ -1,7 +1,7 @@
 import { resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { createPolicy } from '../../src/agent/policy.ts'
+import { bareRunCaveat, createPolicy } from '../../src/agent/policy.ts'
 import { daluoTools } from '../../src/agent/tools/index.ts'
 import { setSandboxProbe } from '../../src/agent/tools/sandbox.ts'
 import type { ToolPreExecution, PreExecuteOutcome } from '../../src/hooks/decision-points.ts'
@@ -566,7 +566,21 @@ describe('createPolicy 无沙箱裸跑的告知（bareRunCaveat，2026-09-13）'
     const out = policy(call({ toolName: 'bash', input: { command: 'npm test' } }))
     expect(out.kind).toBe('ask')
     expect(out.kind === 'ask' && out.question).toContain('无可用 OS 沙箱')
+    // `P1-h`：缺口要用**「无 OS 隔离」**说清（而不是只有「profile 非自动放行」这种内部口径）
+    expect(out.kind === 'ask' && out.question).toContain('无 OS 隔离')
     expect(out.kind === 'ask' && out.question).toContain('无约束')
+  })
+
+  it('★ P1-h：win32 的 availability（backend=none）+ 请求沙箱 ⇒ ask 文案原样含「无 OS 隔离」', async () => {
+    const { selectSandboxBackend } = await import('../../src/agent/tools/sandbox.ts')
+    const win32 = selectSandboxBackend('win32', () => true)
+    expect(win32.backend).toBe('none')
+    const caveat = bareRunCaveat({ cwd, forbiddenCommands: [], enableBashSandbox: true, profile: 'workspace' }, win32)
+    expect(caveat, '「无 OS 隔离」要原样出现（不是只有内部口径）').toContain('无 OS 隔离')
+    expect(caveat).toContain('Windows')
+    expect(caveat).toContain('无约束')
+    // 对照：没请求沙箱 ⇒ 不打扰（用户本来就知道没沙箱）
+    expect(bareRunCaveat({ cwd, forbiddenCommands: [], enableBashSandbox: false, profile: 'workspace' }, win32)).toBe('')
   })
 
   it('未请求沙箱（enableBashSandbox=false）→ 不加这条提示（用户本来就知道没沙箱）', () => {

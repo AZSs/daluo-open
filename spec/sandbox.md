@@ -290,3 +290,32 @@ _Avoid_: 把 sandbox 规则硬编码进 policy（policy 是 plugin 可插拔的�
 - **网络独立成策略对象**：**不做**（上游也不是独立对象；域名的部分随 `G6-13` 的触发条件一起做）。
 - 因此 `P1-69` 从「待人工判断」落到「已实现（口径见本节）」，`roadmap` 的待人工判断表随之清零
   （剩一条横切说明）。
+
+## 演进：win32 缺口的**运行时可见性**（`P1-h`，2026-11-19）
+
+**背景**：`SANDBOX_CHAINS` 的 win32 是空链（`sandbox.ts`）——Windows 上 `sandboxAvailability()`
+返回 `backend:'none'`，执行只有 policy 层的字符串匹配，**没有 OS 级强制隔离**。此前这个缺口只写在
+本文档里；用户/模型在运行时看到的只是一句「profile 非自动放行」，**读不出「这条命令没有操作系统层隔离」**。
+若存把 Windows 沙箱做成「固定版本外部 CLI + SHA256 校验 + 缺失即失败」的显式依赖——**学判据不学依赖**
+（把第三方 CLI 当沙箱底座违反「参考不是依赖」；且其受限令牌方案在未提权下不可复现，见上文实测更正）。
+
+**做法：让缺口在**四个运行面**上说得出口**——
+1. `sandboxAvailability()` 的 win32 说明含**「无 OS 隔离」**原话（`selectSandboxBackend('win32', …)`）：
+   `Windows 无 OS 隔离（无 OS 沙箱后端；当前平台仅靠 policy 字符串匹配…）`。
+2. **ask 文案**（`bareRunCaveat`，`policy.ts`）：请求了沙箱而 `backend==='none'` 时，问题里原样带
+   「**无 OS 隔离**（仅 policy 层约束）」+ 平台 detail + 「批准后将以**无约束**方式执行」。注入点可传
+   `availability`（判据直接喂 win32 形状，不必真在 Windows 上跑）。
+3. **bash 结果说明**：`[未在 OS 沙箱内执行——<detail>]`（成功/否定退出码/失败三支共用）。
+4. **`daluo doctor`** 的 sandbox 项：`none ⇒ warn`，detail 直接引用上面那句。
+5. **fail-closed 门**（既有，`DALUO_REQUIRE_SANDBOX=1`，`sandboxRefusal`）：无沙箱时 bash / terminal
+   **拒绝执行**并给出口（已拒绝执行 + 哪道门 + 可改只读命令/修环境）；缺省关（否则 Windows 与无后端
+   环境全断）。
+
+**边界（如实记）**：本笔只做**可见性与判据**，**不实现 Windows 后端**——那是平台约束（受限令牌需
+提权、AppContainer 跑不了用户工具链，见 §「排低」），不是欠账；win32 的真机行为本机无法执行，
+判据用**注入 availability 形状**钉住（静态证据，不冒充真跑）。
+
+**测试**：`sandbox-availability.test.ts`（win32 → none 且 detail 含「无 OS 隔离」）；
+`policy.test.ts`（`bareRunCaveat` 喂 win32 availability ⇒ ask 文案含「无 OS 隔离/Windows/无约束」；
+没请求沙箱 ⇒ 不打扰）；`sandbox-cloud.test.ts` 的 `DALUO_REQUIRE_SANDBOX` 六例（bash/terminal 拒绝、
+缺省不拦、裸跑说明三支可见）；`doctor.test.ts`（sandbox none ⇒ warn）。
