@@ -19,6 +19,98 @@
 
 ## 待办（新功能）
 
+### 若存（RuoCun）对比吸收（2026-11-19，研究见 `.scratch/ruocun-research/README.md`）
+
+> 口径：只吸收**设计取舍与判据**，不搬运若存（Python）代码；每项按 `CLAUDE.md`「spec 先行 + TDD + TODO 即更新」独立 commit。
+> 勾选时回填 commit + 验收结论（写本条内联或 `TODO-archive/done-evidence.md`）。**本清单按执行顺序排**（编号沿用研究 README §4，便于回溯），自上而下做，P0 做完再动 P1。
+> 研究里另有「大罗不该学」的口径（SQLite 当真相 / while 分支 / 外部 hook 第二套 DI / 复制源码快照等），执行时不得越线。
+
+#### 已就地处理（2026-11-19）
+
+- [x] **吸收-0 文档漂移三处** —— `spec/tools.md` 沙箱状态行（「真实执行不沙箱」已过时）、`spec/agent-runner.md` 多轮编排指针（v1 语态）、`vitest.config.ts` 测试文件计数注释（478 已漂成 585 ⇒ 不写数字）。commit 回填见本条。
+
+#### P0（10 条，按执行顺序）
+
+- [ ] **吸收-P0-8 危险命令模式表**（S / 安全，最便宜的一块）
+  - 学：若存 20 条带中文理由的危险命令模式（rm 递归删根、dd 写裸盘、mkfs、chmod -R、/etc 覆盖、truncate、shred、find -delete、git push -f / reset --hard / clean -fdx、kill -1、killall、pkill -9、sudo、eval、curl|sh、fork bomb）——`RuoCun src/ruocun/permissions/bash_safety.py:21-79`。
+  - 落点：`packages/core/src/agent/policy.ts` 的 `DEFAULT_FORBIDDEN` / `DEFAULT_FORBIDDEN_RULES` + `spec/policy.md` 演进节。
+  - 判据：每条 1 正例（命中 deny）+ 1 反例（不误伤）vitest；deny 文案含该条理由。
+
+- [ ] **吸收-P0-9 装包 e2e + 证据凭证探针**
+  - 学：若存测「装出来的 wheel」，且工程命令输出出现父进程凭证即 exit 90 且不落盘——`RuoCun docs/development.md:23-30`、`tools/run.py:68-87`。
+  - 落点：`scripts/verify-install.ts` 加 `--smoke`（`daluo --version` / `daluo doctor` / 一条脚本化会话）；新增凭证扫描（`scripts/check-evidence-secrets.ts` 或 vitest setup reporter）扫测试产物与 `postmortem/logs/`。
+  - 判据：`bin` 指错路径 ⇒ 闸红；注入假 key 被打印 ⇒ 闸红；干净树全绿（红证明写 commit message）。
+
+- [ ] **吸收-P0-10 文档可发现性 + 引用闸**
+  - 学：若存 README 首屏 7 徽章全链口径；大罗自查 README 0 次提 docs、docs↔spec 零链接（`.scratch/ruocun-research/06-course-docs.md`）。
+  - 落点：`README.md` 加文档站入口段；`docs/index.html` 的 extend 块把 `spec/*.md` 变真链接；`scripts/check-docs-site.ts` 加第 7 类「spec 名必须是真实链接」。
+  - 判据：删任一 spec ⇒ `check:site` 退出码 1；README 必须链 `docs/index.html`（同闸）。
+
+- [ ] **吸收-P0-1 副作用前落 `tool/intent` 事件，恢复时分两码**（M / **契约变更**：先 spec + 测试）
+  - 学：若存副作用工具先写 intent（脱敏参数摘要 + 审批引用 + policy 版本）再调 handler，恢复时 intent 有无即「未执行 / 已部分执行」——`RuoCun src/ruocun/tools/tool_batch.py:226`、`src/ruocun/session/recovery.py:66-70`。
+  - 落点：`packages/core/src/session/event/schema.ts`（新事件）+ `agent/tool-dispatch.ts`（executeCall 前 append）+ `session/recovery.ts`（两码闭合）+ `spec/session-event.md`。
+  - 判据：①有 tool-call 无 intent ⇒ 闭合 `tool-not-started`；②有 intent 无 result ⇒ `tool-outcome-unknown`；③二次闭合幂等；④「append 在工具执行之前」顺序断言。
+
+- [ ] **吸收-P0-2 未知副作用未处置前拒推进**（M / 依赖 P0-1）
+  - 学：若存结果未确认让会话 `blocked`，拒提交新上下文 / 拒新工具意图，把「要不要重试」交给人——`RuoCun src/ruocun/session/conversation.py:447-448`。
+  - 落点：`packages/core/src/session/fold.ts` 投影 `unknownOutcome` + `agent/runner.ts` 新 run 时按它结构化停（`stopReason:'unknown-outcome'`，或显式处置入口）。
+  - 判据：未处置日志再 `run()` 返回 stopReason 且不 append 任何 `tool/result`；处置后同一日志可继续。
+
+- [ ] **吸收-P0-4 分级回收：先裁历史工具结果再摘要**
+  - 学：若存 >8k 字符 tool result 留头 4k + 尾 1k + 归档指针，裁完低于阈值就不发摘要——`RuoCun src/ruocun/agent/compact.py:127-176`、`:201`、`:217-218`。
+  - 落点：`packages/core/src/session/compaction.ts` 候选产出处 + 复用 `reclaim-gate.ts`。
+  - 判据：30k 字符 tool result、历史刚过阈值 ⇒ summarize 零调用、投影 token 显著降、reclaim 闸仍过。
+
+- [ ] **吸收-P0-3 自动压缩缺省走语义摘要**（规则摘要退为降级）
+  - 学：若存缺省 LLM 摘要——`RuoCun src/ruocun/agent/context_runtime.py:271-287`；大罗现缺省 800 字规则、要 env 开 LLM（`compaction.ts:216`）。
+  - 落点：`packages/core/src/session/context-budget.ts:110-119` + `session/compaction.ts`。
+  - 判据：长会话自动压缩后摘要仍含「暗号」名词；`compaction/summary.usage` 非空且进账。
+
+- [ ] **吸收-P0-5 折叠区间可寻址回查**
+  - 学：若存摘要/裁剪消息内嵌归档 ID，可按 ID 分页取回原文——`RuoCun src/ruocun/session/archive.py:344-400`、`src/ruocun/tools/archive_read.py:13-37`。
+  - 落点：`packages/core/src/session/summary-mark.ts` 留 seq 区间指针 + `session/search.ts` 覆盖 tool/result + 一个按指针读原文的工具出口。
+  - 判据：压缩后按指针取回原文逐字节等于日志原事件；`session_search` 能命中折叠前的 tool result 关键词；顺带修 `summary-mark.ts:37-39` 的过度承诺。
+
+- [ ] **吸收-P0-6 记忆维护：合并 + 留存 GC**（大罗现为零）
+  - 学：若存按域阈值合并（3 天 + user 12 / knowledge 15 / project 20 条）、留存分 + superseded 过期 + provisional 清理——`RuoCun src/ruocun/memory/consolidate.py:93-97`、`src/ruocun/memory/gc.py:32-50`。
+  - 落点：新增 `packages/memory/src/maintenance.ts`（纯判定 + 计划应用）+ `packages/cli/src/gc.ts` 接计划。
+  - 判据：1000 事件 / 200 条同主题合并后条目降且 `includeHistory` 可查；`daluo gc` 对 `memory.jsonl` 出计划；旧日志零迁移 restore 同态。
+
+- [ ] **吸收-P0-7 自动沉淀加证据结构 + 引用校验**
+  - 学：若存每条经验必须给「适用条件 / 做法 / 证据」、quote 必须是证据原文连续子串、写前绑定源码版本哈希——`RuoCun src/ruocun/agent/controlled_learning.py:306-357`。
+  - 落点：`packages/memory/src/auto-memory.ts`（证据包）+ `essence-gate.ts`（结构闸）+ `MemoryFact` 增可选 `condition/evidence`（可选 = 零迁移）。
+  - 判据：伪造 quote 被拒且 reject reason 落 `memory/extract`；无 condition 的 admit 降级 reject；既有记忆测试零回归。
+
+#### P1（17 项，按维度；P0 全部完成后动）
+
+- [ ] **吸收 P1-a 副作用串行 + 前批失败即跳过后续副作用**（01 维）——落点 `agent/tool-dispatch.ts`；判据：`[bash(失败), write_file]` 同批 ⇒ write 标 skipped:prior-failure 且文件未变，只读批次仍并行。
+- [ ] **吸收 P1-b 子代理「前台→后台」交接**（01 维）——落点 `agent/runner.ts` runSubagent 出口；判据：前台子代理运行中取消 ⇒ 返回 agentId、`subagent_query` 可读最终 reply。
+- [ ] **吸收 P1-c 子代理续跑前校验身份摘要**（01 维）——落点 `session/event/schema.ts`（`subagent/start` 补摘要）+ `agent/runner.ts`；判据：同 logFile 换 cwd/工具集后续跑 ⇒ 结构化拒绝且日志不新增事件。
+- [ ] **吸收 P1-d 压缩阈值纳入静态 system + 工具面开销**（02 维）——落点 `session/context-budget.ts:339-345`；判据：window 128k + 工具面 ≈30k + 历史 ≈70k 时压缩应触发（现口径只能等 400）。
+- [ ] **吸收 P1-e 保留窗口内超长 tool result 也做头尾裁剪**（02 维）——落点 `session/compaction.ts` / `fold.ts`；判据：保留窗口含 40k 字符结果时投影降 ≥30k 且协议自证仍过。
+- [ ] **吸收 P1-f 沉淀前的成本闸 + 每进程分析上限**（03 维）——落点 `packages/memory/src/boundary.ts` + 装配闭包；判据：无纠错/无验证结果的 run 不产生提取 LLM 调用；第 7 次起跳过并留 `analysis_limit`。
+- [ ] **吸收 P1-g 召回命中计数与时间衰减进排序**（03 维，双方都缺）——落点 `packages/memory/src/memory.ts`（`hits/lastHitAt` 派生自事件）；判据：30 天未命中+低置信排在 7 天内命中之后；计数来自重放而非进程内计数器。
+- [ ] **吸收 P1-h win32 沙箱缺口运行时可见 + REQUIRE 判据**（04 维）——落点 `agent/tools/sandbox.ts` + `spec/sandbox.md`；判据：win32 下 `sandboxAvailability()` 返回 none 且 ask 文案含「无 OS 隔离」；`DALUO_REQUIRE_SANDBOX=1` 时 bash 拒绝执行。
+- [ ] **吸收 P1-i 过宽 allow 规则降 ask**（04 维）——落点 `agent/permission-rules.ts` + `policy.ts`；判据：写无 prefix 的 bash allow 后，本应 ask 的用例仍是 ask（变异：去掉宽度校验则放行 = 红）。
+- [ ] **吸收 P1-j Hook 加 SessionStart/End 与幂等回执**（04 维）——落点 `hooks/external.ts` + `spec/external-hooks.md`；判据：同一 run 恢复后外部副作用只发生一次。
+- [ ] **吸收 P1-k bash 破坏性操作执行前快照/备份**（04 维）——落点 `workspace/mutation-checkpoint.ts`（或 bash 前后判据）；判据：`sqlite3 db.sqlite 'delete …'` 后有备份且工具结果点名路径，备份失败出声。
+- [ ] **吸收 P1-l 权限裁决统计（询问率排序）**（04 维）——落点 新 CLI 命令（如 `daluo auth stats`，纯派生）；判据：给定 5 ask/1 deny 的日志，输出该工具询问率与计数。
+- [ ] **吸收 P1-m 工程命令用合成 HOME 隔离用户配置**（05 维）——落点 `scripts/npm-run.ts` cleanEnv 扩「工程命令环境」+ `run-evals.ts --real`；判据：跑完 `~/.config/daluo` mtime 不变。
+- [ ] **吸收 P1-n lint / format 入闸**（05 维，大罗自认缺）——落点 `package.json` + `scripts/gate-registry.ts`；判据：塞 `var x: any` + 未使用变量 ⇒ 闸红（红证明进 commit）。
+- [ ] **吸收 P1-o 外部 benchmark 结果仓内归档 + 口径字段**（05 维）——落点 `scripts/run-evals.ts` 产物 + `docs/benchmark/README.md`；判据：结果文件含 case/score/模型/试次/超时口径，缺口径字段即红。
+- [ ] **吸收 P1-p 每章补「带走要点 + 3 道折叠自测题」**（06 维）——落点 `docs/chapters/*.html` 5 章 + `check:site` 结构检查；判据：闸断言每章 ≥1 takeaways + ≥3 `<details>`，5/5 通过。
+- [ ] **吸收 P1-q 数字必带口径锚点**（06 维）——落点 `README.md` + `spec/eval-harness.md`；判据：README 每个数字都带命令或 `文件:行`，抽查 3 条能真跑。
+
+#### P2（可选 / 待触发）
+
+- [ ] **回合让出 `waiting`（替代轮询）**（01 维）——落点 `scheduler/steps/` 新 wait step + 进程内等待 registry（按原则①豁免）；判据：mock 后台任务 ⇒ run 以 `stopReason:'waiting'` 返回，完成后继续不丢上下文。
+- [ ] **`/lessons` 闭环进记忆库**（03 维）——落点 `session/lessons.ts` → `packages/memory/src` 新 `source:'consolidation'` 写者；判据：采纳一条教训 `daluo memory show` 可见，同 cue 不重复写。
+- [ ] **对外缓存命中对标表**（02 维）——落点 `spec/eval-harness.md` + eval 产物列（复用 `cache-observability.ts` 稳态口径）；判据：跑批产物给每任务 prompt/cached/命中率与汇总口径。
+- [ ] **工具面补编排类（定时/工作树/通知/monitor）**（04 维）——落点 `agent/tools/` + `assembly.ts`；判据：`assembleTools` 实际注册集合与 `spec/tools.md` 工具表一致（结构性闸）。
+- [ ] **依赖锁走 `npm ci` 判据**（05 维）——落点 `scripts/verify-install.ts`；判据：临时 consumer 跑 `npm ci` 且 lockfile 未被改写。
+- [ ] **课程页脚基准 commit 可核或删**（06 维）——落点 `docs/chapters/*.html` 页脚 + `check-docs-site.ts`；判据：声明但历史中不存在的 hash 判错误（闸已支持，确认 5 章全绿或明确降级）。
+- [ ] **课程源码快照改成「每章可复现命令」**（06 维）——落点 `docs/chapters/*.html` + `check:site`；判据：每章 ≥3 条命令块，抽 5 条真跑通。
+
 ### 长上下文 / 记忆（对标 `spec/context-recall-benchmark.md`，2026-11-03）
 
 - ~~**G-1 压缩后「什么活、什么死」没有对外说法**~~ —— **已撤销（2026-11-03 独立核查）**：
