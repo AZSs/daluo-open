@@ -159,6 +159,30 @@ export const MessageAssistantSchema = BaseEventSchema.extend({
 
 
 /**
+ * tool/batch（`G8-30`，spec/parallel-tools.md 演进）：**一批并发调用的边界**。
+ *
+ * 为什么要落它：`mapWithConcurrency` 的分组**只活在内存里**（`tool/result` 是执行完**串行** append 的）
+ * ⇒ 事后问「哪些调用是一起跑的」谁也答不上来。它记的是**调度事实**（与进度流无关）：
+ * 这批有哪几个 `toolCallId`、什么时候开跑、成了几个 / 挂了几个。
+ *
+ * **`ignorable: true`**：纯结构信息，不进 fold 投影（老版本读到它跳过即可 —— 与 `command/run` 同款）。
+ */
+export const ToolBatchSchema = BaseEventSchema.extend({
+  type: z.literal('tool/batch'),
+  /** 本批的调用 id（**顺序 = calls 顺序**；并发执行，不表示先后）。 */
+  toolCallIds: z.array(z.string()),
+  /** 批开跑的时刻（与各 `tool/result` 的 `ts` 一起看，就能分辨「真并发」与「排着跑」）。 */
+  startedAt: z.string(),
+  ok: z.number().int().nonnegative(),
+  failed: z.number().int().nonnegative(),
+  /**
+   * 因「同批前一个命令失败」而**未执行**的副作用调用数（`P1-a`，spec/parallel-tools.md 演进）。
+   * 可选 ⇒ 旧日志零迁移；只在 >0 时写（老形态逐字不变）。
+   */
+  skipped: z.number().int().nonnegative().optional(),
+})
+
+/**
  * tool/intent（`P0-1`，spec/session-event.md 演进「副作用前落执行意图」）：**工具即将开始执行**的声明。
  *
  * 为什么需要它：撕裂 turn 的闭合此前分辨不了「没开始」与「开始了但结果未知」——tool-call 只存在于

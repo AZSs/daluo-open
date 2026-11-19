@@ -8,7 +8,7 @@ import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
-import { readFileTool, writeFileTool } from '../../src/agent/tools/index.ts'
+import { bashTool, readFileTool, writeFileTool } from '../../src/agent/tools/index.ts'
 
 /** 并行工具执行（spec/parallel-tools.md）：执行并行 + append 串行（seq 单调）。 */
 
@@ -208,4 +208,124 @@ describe('并行工具执行', () => {
     expect(readFileSync(b, 'utf8')).toBe('B\n')
     await decision.fiber.dispose()
   })
+})
+
+
+/**
+ * **副作用串行 + exec 失败屏障**（`P1-a`，spec/parallel-tools.md 演进）。
+ *
+ * 三条判据：①只读批次仍有界并行；②副作用（写/命令）**按序串行**；③本批 shell 工具失败 ⇒
+ * 后续副作用**不执行**（`skipped-prior-failure`，文件不变、命令没跑）；而「写/编辑失败」不连坐。
+ */
+function 并发探针工具(
+  name: string,
+  opts: { readOnly: boolean; shell?: boolean; delayMs?: number; fail?: boolean },
+  /** 共享探针（跨工具看**同批重叠**；不传则各工具独立计数）。 */
+  shared?: { active: number; peak: number },
+): { tool: import('../../src/agent/tool.ts').Tool; 峰值: () => number; 顺序: string[] } {
+  const 计数 = shared ?? { active: 0, peak: 0 }
+  const 顺序: string[] = []
+  const tool = {
+    name,
+    description: '并发探针',
+    readOnly: opts.readOnly,
+    ...(opts.shell === true ? { shell: true } : {}),
+    parameters: { type: 'object', properties: {} },
+    run: async () => {
+      计数.active += 1
+      计数.peak = Math.max(计数.peak, 计数.active)
+      顺序.push(name)
+      await new Promise((r) => setTimeout(r, opts.delayMs ?? 10))
+      计数.active -= 1
+      return opts.fail === true ? { kind: 'error' as const, message: `${name} 失败` } : { kind: 'success' as const, output: `${name} ok` }
+    },
+  } as unknown as import('../../src/agent/tool.ts').Tool
+  return { tool, 峰值: () => 计数.peak, 顺序 }
+}
+
+const 调用 = (id: string, name: string, args: Record<string, unknown> = {}): LlmToolCall => ({ id, type: 'function', name, arguments: JSON.stringify(args) })
+
+describe('副作用串行 + exec 失败屏障（P1-a）', () => {
+  it('★ 只读批次仍有界并行（并发峰值 > 1）；副作用按序串行（峰值 = 1，且顺序 = calls 顺序）', async () => {
+    const dir = await tempDir()
+    const decision = new Context()
+    let 只读峰值 = 0
+    // ① 两个只读探针：同一批 → 并行
+    {
+      const 共享 = { active: 0, peak: 0 }
+      const p1 = 并发探针工具('probe_r1', { readOnly: true, delayMs: 40 }, 共享)
+      const p2 = 并发探针工具('probe_r2', { readOnly: true, delayMs: 40 }, 共享)
+      const { llm } = sequencedLlm([
+        { toolCalls: [调用('r1', 'probe_r1'), 调用('r2', 'probe_r2')] },
+        { content: '好' },
+      ])
+      const logFile = join(dir, 'read.jsonl')
+      await new AgentRunner().run({ prompt: '读', sessionId: 's1', logFile, llm, decision, tools: [p1.tool, p2.tool] })
+      只读峰值 = 共享.peak
+      expect(只读峰值, '只读批次应并行').toBeGreaterThan(1)
+    }
+    // ② 两个副作用探针：同一批 → 串行（并发峰值恒为 1）
+    {
+      const p1 = 并发探针工具('probe_w1', { readOnly: false, delayMs: 20 })
+      const p2 = 并发探针工具('probe_w2', { readOnly: false, delayMs: 20 })
+      const { llm } = sequencedLlm([
+        { toolCalls: [调用('w1', 'probe_w1'), 调用('w2', 'probe_w2')] },
+        { content: '好' },
+      ])
+      const logFile = join(dir, 'write.jsonl')
+      await new AgentRunner().run({ prompt: '写', sessionId: 's1', logFile, llm, decision, tools: [p1.tool, p2.tool] })
+      expect(p1.峰值(), '副作用不该并发').toBe(1)
+      expect(p2.峰值()).toBe(1)
+      expect(p1.顺序.concat(p2.顺序), '按 calls 顺序串行').toEqual(['probe_w1', 'probe_w2'])
+    }
+    await decision.fiber.dispose()
+  }, 60_000)
+
+  it('★ [bash(失败), write_file] 同批 ⇒ write 标 skipped-prior-failure、文件未生成；tool/batch 记 skipped:1', async () => {
+    const dir = await tempDir()
+    const target = join(dir, 'should-not-exist.txt')
+    const { llm } = sequencedLlm([
+      {
+        toolCalls: [
+          调用('c_bash', 'bash', { command: 'exit 7' }),
+          调用('c_write', 'write_file', { path: target, content: '不应写入' }),
+        ],
+      },
+      { content: '好' },
+    ])
+    const decision = new Context()
+    const logFile = join(dir, 's.jsonl')
+    await new AgentRunner().run({ prompt: '跑命令再写文件', sessionId: 's1', logFile, llm, decision, tools: [bashTool, writeFileTool] })
+
+    const log = await EventLog.restore(logFile)
+    const results = log.snapshot().filter((e) => e.type === 'tool/result')
+    const write = results.find((e) => e.type === 'tool/result' && e.toolCallId === 'c_write')
+    const 输出 = write?.type === 'tool/result' ? (write.output as { code?: string; error?: string }) : undefined
+    expect(输出?.code, '后续副作用必须被标为未执行').toBe('skipped-prior-failure')
+    expect(输出?.error).toContain('前一个命令失败')
+    expect(() => readFileSync(target, 'utf8'), '文件不该被写出来').toThrow()
+    const batch = log.snapshot().find((e) => e.type === 'tool/batch')
+    expect(batch?.type === 'tool/batch' ? batch.skipped : undefined, '批边界如实记 skipped').toBe(1)
+    // 阳性对照：失败那条命令本身照常落结果（不是被吞掉）
+    const bash = results.find((e) => e.type === 'tool/result' && e.toolCallId === 'c_bash')
+    expect(bash).toBeDefined()
+    await decision.fiber.dispose()
+  }, 60_000)
+
+  it('★ 屏障只由 shell 失败设立：写/编辑类失败**不连坐**后面独立的副作用', async () => {
+    const dir = await tempDir()
+    const fail = 并发探针工具('probe_write_fail', { readOnly: false, fail: true })
+    const after = 并发探针工具('probe_after', { readOnly: false })
+    const { llm } = sequencedLlm([
+      { toolCalls: [调用('f', 'probe_write_fail'), 调用('a', 'probe_after')] },
+      { content: '好' },
+    ])
+    const decision = new Context()
+    const logFile = join(dir, 's.jsonl')
+    await new AgentRunner().run({ prompt: '写两次', sessionId: 's1', logFile, llm, decision, tools: [fail.tool, after.tool] })
+    expect(after.顺序, '写失败不该让后面的独立写入被跳过').toEqual(['probe_after'])
+    const log = await EventLog.restore(logFile)
+    expect(log.snapshot().find((e) => e.type === 'tool/batch')?.type === 'tool/batch' ? (log.snapshot().find((e) => e.type === 'tool/batch') as { skipped?: number }).skipped : undefined).toBeUndefined()
+    await decision.fiber.dispose()
+  }, 60_000)
 })

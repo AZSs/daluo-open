@@ -305,3 +305,12 @@ tailChars, originalChars}`，至少一条（空裁剪无意义）。`toolCallId`
 **与 `compaction/summary` 的分工**：summary 是「旧历史折成一段摘要」（丢消息结构）；prune 是
 「消息结构保留、只压正文」（便宜、可不摘要就够）。两者可先后发生：prune 提交后若仍超阈值，
 下一次 compaction 走 summary。
+
+## 演进：`tool/batch` 增可选 `skipped`（2026-11-19，若存对比吸收 `P1-a`）
+
+副作用串行 + exec 失败屏障（`spec/parallel-tools.md` 演进）之后，一批里会出现「**没执行**的调用」
+（前序 shell 失败 ⇒ 后续副作用跳过）。`tool/batch` 原本只记 `ok/failed` 两个数，把 skipped 混进
+failed 会让「这批失败了 N 条」读起来像「N 条真跑失败了」。
+
+所以增一个**可选** `skipped: number`（只在 >0 时写）：零迁移（旧日志没有这个字段），老形态逐字不变。
+它是**调度事实**（与 `ok/failed` 同层），不进 fold 投影（`ignorable: true` 的老约定照旧）。

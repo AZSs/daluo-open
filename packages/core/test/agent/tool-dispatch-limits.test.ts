@@ -262,7 +262,8 @@ describe('tool-dispatch 批并发上限（真实 runner 路径）', () => {
     let peak = 0
     const slowStub: Tool = {
       name: 'slow_stub',
-      readOnly: false,
+      // `P1-a` 起副作用按序串行 ⇒ 测「并发上限」必须用**只读**工具（否则峰值恒 1，闸测不到了）
+      readOnly: true,
       description: 'tracks concurrency',
       parameters: { type: 'object', properties: { i: { type: 'number' } }, required: [] },
       async run() {

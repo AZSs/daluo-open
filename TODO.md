@@ -84,7 +84,7 @@
 
 #### P1（17 项，按维度；P0 全部完成后动）
 
-- [ ] **吸收 P1-a 副作用串行 + 前批失败即跳过后续副作用**（01 维）——落点 `agent/tool-dispatch.ts`；判据：`[bash(失败), write_file]` 同批 ⇒ write 标 skipped:prior-failure 且文件未变，只读批次仍并行。
+- [x] **吸收 P1-a 副作用串行 + 前批失败即跳过后续副作用**（01 维）—— 2026-11-19 落地：只读仍有界并行；副作用（写/编辑/命令）按 `calls` 顺序串行；本批任一 **shell** 失败 ⇒ 后续副作用回 `{code:'skipped-prior-failure'}` 不执行（写/编辑失败不连坐）；`tool/batch` 增可选 `skipped`。验证：parallel-tools 三例（只读峰值>1 / 副作用峰值=1 且顺序 / `[bash(失败),write_file]` ⇒ skipped + 文件未生成 + batch.skipped=1 / 写失败不连坐）、limits 测试改用只读工具、TUI 真 pty 串行硬证据 ≥7s。
 - [ ] **吸收 P1-b 子代理「前台→后台」交接**（01 维）——落点 `agent/runner.ts` runSubagent 出口；判据：前台子代理运行中取消 ⇒ 返回 agentId、`subagent_query` 可读最终 reply。
 - [ ] **吸收 P1-c 子代理续跑前校验身份摘要**（01 维）——落点 `session/event/schema.ts`（`subagent/start` 补摘要）+ `agent/runner.ts`；判据：同 logFile 换 cwd/工具集后续跑 ⇒ 结构化拒绝且日志不新增事件。
 - [ ] **吸收 P1-d 压缩阈值纳入静态 system + 工具面开销**（02 维）——落点 `session/context-budget.ts:339-345`；判据：window 128k + 工具面 ≈30k + 历史 ≈70k 时压缩应触发（现口径只能等 400）。
