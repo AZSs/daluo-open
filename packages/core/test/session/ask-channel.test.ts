@@ -358,3 +358,38 @@ describe('★ askChannel：中止（AbortSignal）即收口 —— 不靠 5 分�
   })
 })
 
+
+/**
+ * issue #60：`askQuestion` 没接 run signal —— 提问挂起时中断 run，权限路径会以 deny 收尾，
+ * 提问路径却继续等默认 5 分钟，run 收不了尾。判据：channel 级 signal 覆盖提问（与权限同源）。
+ */
+describe('askChannel：提问接 run signal（issue #60）', () => {
+  it('★ 提问挂起时 abort ⇒ 一个 tick 内收尾，不留 pending，日志记 abandoned', async () => {
+    const dir = await tempDir()
+    const log = await seedLog(dir)
+    const ctl = new AbortController()
+    const channel = createAskChannel(log, { signal: ctl.signal, timeoutMs: 60_000 })
+
+    const 问 = channel.askQuestion({ question: '挂起我' })
+    await waitForPending(channel)
+    ctl.abort()
+    await expect(问).resolves.toMatchObject({ answer: '' })
+
+    const again = await EventLog.restore(log.file)
+    expect(again.state.asks.pending, '不许留残项').toEqual([])
+    const answered = again.snapshot().filter((e) => e.type === 'ask/answered')
+    expect(answered.map((e) => e.reason)).toEqual(['abandoned'])
+  })
+
+  it('★ channel 级 signal 也兜住没带 request.signal 的权限询问（同一条 run 中止）', async () => {
+    const dir = await tempDir()
+    const log = await seedLog(dir)
+    const ctl = new AbortController()
+    const channel = createAskChannel(log, { signal: ctl.signal, timeoutMs: 60_000 })
+    const 问 = channel.askUser('要不要写？')
+    await waitForPending(channel)
+    ctl.abort()
+    await expect(问).resolves.toBe(false)
+    expect((await EventLog.restore(log.file)).state.asks.pending).toEqual([])
+  })
+})

@@ -52,6 +52,11 @@ async run(input: RunInput): Promise<RunOutput> {
 
 reply 仍取 fold 态最后 assistant 文本（多轮后 = 本轮最终答案，因本轮 assistant 在最后）。现有 lastAssistantText 兼容。
 
+> **2026-11-19 更正（issue #58）**：上面那句「多轮后 = 本轮最终答案」只在本轮**有** assistant 文本时成立。
+> 本轮零文本（全是工具调用）且被 repeat/denial/预算熔断停下时，旧实现会回落到**上一轮**文本（字段没错、内容错位）。
+> 现在 `lastAssistantText` 只扫**本轮**新增消息（run 开始时的 `messages.length` 之后）；本轮没有 assistant
+> 文本 ⇒ reply 为空，只剩 stopReason 的说明文案。
+
 ### 3. CLI `daluo chat`
 
 新增 chat 子命令：readline 循环。

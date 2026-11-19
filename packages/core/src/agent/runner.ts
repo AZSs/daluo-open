@@ -22,7 +22,8 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { childCompactBudget, contextAnchorTokens, type ContextBudget } from '../session/context-budget.ts'
-import { isTextPart, type SessionEvent, type UserImage } from '../session/event/schema.ts'
+import { type SessionEvent, type UserImage } from '../session/event/schema.ts'
+import { lastAssistantText } from './reply.ts'
 import { BUDGET_GUARD_STEP_ID, DEFAULT_SESSION_BUDGET, createBudgetGuardStep, DEFAULT_SUBAGENT_BUDGET, DEFAULT_VERIFY_BUDGET, assertCostBudgetPriced, budgetOutputFields, describeBudgetStop, describeVerifyStop, type BudgetState, type RunBudget } from './budget.ts'
 import type { RunOutput, RunStopReason } from './run-output.ts'
 import { DENIAL_GUARD_STEP_ID, createDenialGuardStep } from '../session/scheduler/steps/denial-guard.ts'
@@ -496,22 +497,6 @@ export type { RunOutput, RunStopReason }
 /** `concludesTurn` 工具 → 结束原因的**单一映射表**（新增此类工具时只改这一处）。 */
 const TURN_CONCLUSION_STOP_REASONS: Record<string, RunStopReason | undefined> = {
   [EXIT_PLAN_MODE]: 'plan-submitted',
-}
-
-/** 从 fold 态取最后一条 assistant 文本作回复。 */
-function lastAssistantText(log: EventLog): string {
-  const messages = log.state.messages
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i]
-    if (m && m.role === 'assistant') {
-      const text = m.content
-        .filter(isTextPart)
-        .map((p) => p.text)
-        .join('')
-      if (text) return text
-    }
-  }
-  return ''
 }
 
 /**
@@ -1254,7 +1239,7 @@ export class AgentRunner {
             : conclusion ? ''
               : incompleteStop ? describeUnconfirmed(conditions!, log.state.goal) : ''
     // 收尾时 reply 取**结束回合那个工具的产出**（计划文本）——不能只靠 assistant 文本：实测模型可能全程零文本
-    const reply = conclusion ? conclusion.output : lastAssistantText(log)
+    const reply = conclusion ? conclusion.output : lastAssistantText(log, runStartSeq)
     const usage = runUsage(log, runStartSeq)
     // 水位（刀50）：**整份日志**扫（不是 `sinceSeq` 之后）——锚点可能落在上一轮，而压缩边界也可能更早。
     const contextTokens = contextAnchorTokens(log.snapshot())
