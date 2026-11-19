@@ -2475,3 +2475,49 @@
   （无读侧的字段不留）。代价如实记：所有现存会话静态前缀变一次（发版级一次性）。判据：「换模型 ⇒ 真发出去
   的 system 逐字相等、`prompt/system` 不新增」，**变异 1/1 真红**（加回那行即红；第一次打错锚点、加载期崩
   `no tests`，不算阴性）；详见 `spec/system-prompt.md` 演进 2026-10-23。
+
+### run 收尾后进程被后台任务吊住（GitHub issue #48，2026-11-19）
+
+- [x] **`daluo run` 收尾后进程等后台任务跑完才退出**（真跑暴露：平台容器墙钟 ≫ 产品 `duration_ms`）—— **已落**。
+
+  **根因**：`spawn(..., { detached: true })`（stdio 缺省即 pipe）的子进程在父进程里占**三个** libuv 句柄
+  （process handle + 两条 stdio socket），只要有一个还 ref 着，事件循环就不空 ⇒ `main()` 返回后进程仍不退出；
+  `detached` 只改进程组归属，**不**代表父进程不再等它；`ChildProcess.unref()` 只管第一个句柄。修前
+  `background.ts` 没有一处 `unref()`、也没有任何「收尾终止后台任务」的路径 —— 后台命令的 timeout 事实上
+  替进程决定了寿命，与 `spec/bash-background.md` 决策 1（后台任务 = 进程内运行态、不跨进程续跑）直接矛盾。
+
+  **落法**：`BackgroundRegistry.shutdown()`（`core/src/agent/background.ts`，`runningCount()` 配套）——
+  运行中任务逐个 `stop()`（SIGTERM 收进程组，与 `task_stop` 同一段代码）→ 宽限期后补 SIGKILL（挂空 TERM
+  的兜底；定时器 `unref`）→ 子进程与两条 stdio 管道 `unref()`；返回 `{ pending, stopped }`、幂等。
+  接线只有一处：`background-teardown.ts` 的 `收尾后台任务()`（`stopped > 0` 时出声），接进 `run` 的 `finally`、
+  `chatLoop` 的 `finally` + 两处 Ctrl-C `exit`（`process.exit` 跳过 finally）、`tuiOnce` 的 `finally`、
+  `mcp` 的 `finally`、`server` 的 `close()`。结构化输出新增 `background_tasks_pending`（**写出 `result`
+  那一刻**仍在跑的数量，`>0` 才出现，口径同 `budget_ms`）。不给 `--keep-background` 逃生门。
+
+  **判据**（先红后绿，全部真进程/真子进程）：`core/test/agent/background.test.ts` +3（空 registry 读数 /
+  **运行中任务被终止且 pid 真的没了**〔命令自己写 pid，判据不看状态字段〕/ 已结束的不被改写）；
+  `cli/test/background-exit-e2e.test.ts` +3（真起 `daluo run`：**墙钟 < `duration_ms` + 10s** 而后台
+  `sleep 60` + 后台进程真被终止 + `background_tasks_pending===1`，**覆盖 `run_in_background` 与前台超时
+  自动转后台两条真机路径**；负控：没有后台任务时字段**不存在**）；`output.test.ts` +1（`2` 写出 /
+  `0` 与缺省都不写）；接线各 +1（`chat.test.ts` / `tui-once.test.ts` / `server.test.ts`）。
+  修前红：`reg.shutdown is not a function`（3）+ 两条 e2e 主判据（`expected 60432 to be less than 10127`
+  / `expected 60747 to be less than 10790`）+ 载荷层 `expected undefined to be 2`。修后：core 11 / chat 15 /
+  output 19 / e2e 3 / tui-once 2 / server 36 全绿，e2e 墙钟 **465ms（主路径）/ 997ms（转后台）**。
+
+  **变异（真红）**：不接线 ⇒ 两条主判据红（见上）；接线层恒传 + 载荷层去掉 `> 0` 门槛 ⇒ 负控
+  `expected true to be false`；`shutdown` 只 `unref` 不 `stop()` ⇒ `expected { pending: 1, stopped: +0 } to
+  deeply equal { pending: 1, stopped: 1 }`。单独删 `unref` **不会**变红（正常子进程吃 TERM 就退了）——
+  它是防御纵深，不为它造假判据，已如实记进 spec 演进节。
+
+  **实测读数**（同一探针，只换树）：修前 `duration_ms=118ms` / 墙钟 **60388ms** / 尾巴 60270ms；修后
+  `duration_ms=122ms` / 墙钟 **383ms** / 尾巴 261ms / `background_tasks_pending: 1` / 后台 pid 已消失。
+  证据原文：`postmortem/logs/0011-issue48-{probe-before,probe-after}.json`、`...-e2e-{red,green}.txt`；
+  复盘见 `postmortem/0011-background-holds-process-exit.md`；契约见 `spec/bash-background.md` 决策 8 +
+  `spec/bash-background-history.md` 同名演进节 + `spec/cli-structured-output.md` §2 与边界 2。
+
+  **边界（如实记）**：挂空 SIGTERM 的子进程在本进程退出后成孤儿，归 `G2-47` 下次启动收尸（有 cwd 的记了账；
+  `cwd` 缺省的 `run_in_background` 修前就落不了账）；Ctrl-C 强退可能留一个沙箱 profile 临时文件；
+  日志里**没有**「被收尾终止」事件（后台任务不进事件日志），事后审计看结构化输出那帧与 stderr；
+  `background_tasks_pending` 只在成功档（异常走 `error` 对象）；交互式 `daluo tui` 退出走
+  `process.exit(0)`，不被吊住但也不终止后台任务；`mcp` 与 Ctrl-C 强退只接线、无独立判据；`serve` 只在
+  `close()` 时收（请求之间不杀，`/tasks` 允许任务跨会话存活）。

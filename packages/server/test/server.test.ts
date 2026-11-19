@@ -8,7 +8,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { EventLog, LlmClient } from '@daluo/core'
 import type { Tool } from '@daluo/core'
+import { backgroundRegistry, resetBackgroundRegistry } from '@daluo/core/internal'
 import { createDaluoFetch, createDaluoServer } from '../src/server.ts'
+import { 有可用POSIX壳 } from '../../core/test/helpers/posix-shell.ts'
 
 /** @daluo/server（spec/b3-server.md）：原生 http 最小壳——外部 fetch 真调 agent 会话。 */
 
@@ -27,6 +29,7 @@ async function tempDir(): Promise<string> {
   return dir
 }
 afterEach(async () => {
+  resetBackgroundRegistry() // 后台任务是**进程级**单例：用例之间不许串（issue #48 的判据会 spawn 真任务）
   await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
   dirs.length = 0
 })
@@ -657,6 +660,23 @@ describe('传输载体：围栏与授权', () => {
       expect(html).not.toContain('还没有 Web UI') // 占位页那一版如实标注过「前端在里程碑 3」——现在它来了
       expect((await fetch(`${base}/`)).status).toBe(401)
     })
+  })
+
+  /**
+   * **关服务要收掉进程内的后台任务**（GitHub issue #48，`spec/bash-background.md` 决策 8）。
+   *
+   * 服务是长驻进程：`/tasks` 起的 `bash run_in_background` 活过了某个会话在语义上是允许的，
+   * 但**服务关掉**时它们就是「把进程钉住」或「成孤儿」——与这里已经显式收掉的终端长驻 shell
+   * 同一条纪律（`server.ts` 的 close 里 `terminals.closeAll()` 那段注释）。
+   */
+  it.skipIf(!有可用POSIX壳())('★ 关闭服务时终止进程内的后台任务（不是把「吊住进程」换成「留成孤儿」）', async () => {
+    const { llm } = mockLlm(['x'])
+    const dir = await tempDir()
+    const handle = createDaluoFetch({ llm, cwd: dir })
+    const { taskId } = backgroundRegistry().spawn('sleep 30', { cwd: dir })
+    expect(backgroundRegistry().get(taskId)!.status).toBe('running')
+    await handle.close()
+    expect(backgroundRegistry().get(taskId)!.status, '关服务要把它一起收').not.toBe('running')
   })
 
   it('★ 伪造 Host（rebinding）→ 403 —— 打在 seam 层（undici 不让设 host header）', async () => {
