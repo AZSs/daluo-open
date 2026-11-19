@@ -440,8 +440,10 @@ export function selectSandboxBackend(
       backend: 'none',
       enforcement: 'none',
       detail: platform === 'win32'
-        ? 'Windows 无 OS 沙箱后端（当前平台仅靠 policy 字符串匹配；参照 dsh 的受限令牌方案，见 spec/sandbox.md「排低」）'
-        : `${platform} 无 OS 沙箱后端`,
+        // `P1-h`：**缺口要在运行时可见**——「无 OS 隔离」这句话必须能出现在用户看到的地方
+        //（ask 文案 / bash 结果说明 / doctor），而不是只写在 spec 里。
+        ? 'Windows 无 OS 隔离（无 OS 沙箱后端；当前平台仅靠 policy 字符串匹配，参照 dsh 的受限令牌方案，见 spec/sandbox.md「排低」）'
+        : `${platform} 无 OS 沙箱后端（无 OS 隔离）`,
     }
   }
   const tried: string[] = []

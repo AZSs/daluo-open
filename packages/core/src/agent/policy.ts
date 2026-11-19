@@ -7,7 +7,7 @@
 import { resolve, isAbsolute, join, sep, dirname } from 'node:path'
 import { homedir } from 'node:os'
 import type { ToolPreExecution, PreExecuteOutcome } from '../hooks/decision-points.ts'
-import { hasActiveSandbox, sandboxAvailability } from './tools/sandbox.ts'
+import { hasActiveSandbox, sandboxAvailability, type SandboxAvailability } from './tools/sandbox.ts'
 import { matchBashRules, tokenizeCommand, type BashRule } from './bash-rules.ts'
 import { inspectBashEscape, isWithinDir } from './bash-escape.ts'
 import { 扫描命令, 可自动放行段, type 命令段 } from './bash-command-scan.ts'
@@ -194,11 +194,16 @@ function bashAutoApprove(
  * 用户/模型在看到「批准后将以无约束方式执行」时做的决定，与看到「profile=workspace 非自动放行」
  * 时做的决定不是同一个决定。缺口必须可见，才可能被决定（对齐本仓「不静默降级」）。
  */
-function bareRunCaveat(config: PolicyConfig): string {
+export function bareRunCaveat(
+  config: PolicyConfig,
+  /** 注入点（判据用：直接喂 win32 的 `selectSandboxBackend` 结果，不必真的在 Windows 上跑）。 */
+  availability: SandboxAvailability = sandboxAvailability(),
+): string {
   if (config.enableBashSandbox !== true) return ''
-  const availability = sandboxAvailability()
   if (availability.backend !== 'none') return ''
-  return `（当前平台无可用 OS 沙箱：${availability.detail}；批准后将以**无约束**方式执行）`
+  // `P1-h`：**「无 OS 隔离」这五个字要原样出现**——用户/模型做「批不批」的决定时，读到的必须是
+  // 「这条命令没有操作系统层的隔离」，而不是一句含糊的「profile 不自动放行」。
+  return `（当前平台无可用 OS 沙箱——**无 OS 隔离**（仅 policy 层约束）：${availability.detail}；批准后将以**无约束**方式执行）`
 }
 
 /** 路径类工具放行 gate：danger-full 全自动；workspace/read-only 下只读工具自动、副作用文件写（write/edit/multiedit）降 ask。 */

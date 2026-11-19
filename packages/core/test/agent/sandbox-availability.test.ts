@@ -48,6 +48,7 @@ describe('selectSandboxBackend（纯函数：平台链 × 探针）', () => {
     const a = selectSandboxBackend('win32', () => true)
     expect(a.backend).toBe('none')
     expect(a.detail).toContain('Windows')
+    expect(a.detail, 'P1-h：「无 OS 隔离」要能被运行时文案直接引用').toContain('无 OS 隔离')
     expect(a.detail).toContain('dsh')
   })
 
