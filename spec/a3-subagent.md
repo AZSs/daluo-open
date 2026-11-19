@@ -141,3 +141,29 @@ if (input.enableSubagent) {
 
 > 这一节已迁出（2026-11）：正文见 `a3-subagent-history.md`（同名小节）。
 
+
+## 演进：前台子代理运行中中断 ⇒ **转后台继续**（`P1-b`，2026-11-19）
+
+**问题**：前台子代理是**内联 await** 的。父 run 被中断（用户 Ctrl-C / 父级 abort）时，信号一路传进
+子运行 ⇒ 子代理当场被 abort，它已经干完的工作**全丢**（连 try/catch 的收尾都走不完全）。若存的
+`run_agent.py` 用「前台→后台交接」解决同一问题：取消前台不代表取消工作。
+
+**做法**（`agent/tools/subagent.ts` + `agent/async-agent.ts` 的 `adoptInFlight`）：
+- 前台子代理的信号链改成 **看门狗 + 交接控制器**，**不再合并父级信号**——父级中断只停止「等待」，
+  不停止「工作」。看门狗自己的中止仍照旧（卡死判死是真中止）。
+- 父级中断时：把**同一条在飞的 run** 交给后台 registry（`adoptInFlight`），父级立刻返回
+  `已转后台 … task=subagent:<id>`；之后 `TASK_LIST task=subagent:<id>` 查最终 reply、
+  `SUBAGENT_STOP` 停止、`SUBAGENT_SEND` 续写。
+- **不写 `subagent/report`**（交接路径）：父 run 此刻正在收尾，跨 run 写父日志会撞 seq——与
+  `run_in_background` 的既有纪律同源（start 已落，report 由查询面/子日志承担）。
+- **不变量**：①交接**不占**「自由名额」——后台并发上限照旧（超限 ⇒ 交不出去，**真中止并如实说**
+  「无法转后台」，不假装继续）；②`subagent_stop` 对交接来的任务照样有效（交接控制器进 registry）。
+
+**边界（如实记）**：
+- 交接发生在**父级中断**这个时点；中断后父 run 的 tool result 可能已无人消费——agentId 因此同时出现在
+  返回文案与后台任务表里，下一次 run 用 `task_list` 即可发现（不额外写父事件）。
+- `isolation: 'worktree'` 的收尾（干净就删 / 有改动保留）在**后台完成时**才跑，说明随最终 reply 返回。
+- 交接是**进程内**的（registry 豁免语义）：进程退出后后台子代理也消失——与 `run_in_background` 一致。
+
+**测试**：`test/agent/subagent-handoff.test.ts` 7 例（adopt 完成/stop/容量/重复 id；工具路径：中断 ⇒
+返回 agentId + 子运行**未被 abort** + 完成可查 + 只写 start / 后台满 ⇒ 真中止如实说 / 无中断行为不变）。

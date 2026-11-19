@@ -47,3 +47,15 @@ spawn 异步返回 agentId（不阻塞）；query 运行中 / 完成 + reply；s
 ## 演进（2026-10-31）：`subagent_stop` 交出**部分产出**（P1-6，kimi-code `93137cad2`）
 
 > 这一节已迁出（2026-11）：正文见 `async-subagent-history.md`（同名小节）。
+
+## 演进：`adoptInFlight`——接管在飞的 run（`P1-b`，2026-11-19）
+
+前台子代理被中断时要把**已经在跑**的那条 run 转成后台任务（`spec/a3-subagent.md` 演进「前台→后台交接」）。
+`spawn` 只接受「还没开始的 run」，所以 registry 增一个窄入口：
+
+- `adoptInFlight({agentId, logFile, controller, run, label?, startedAt?})`：只登记任务 + 挂完成回调，
+  **不**重新起子会话（logFile/agentId 由调用方给，与已落的 `subagent/start` 同一身份）。
+- 三条不变量：①**容量上限照旧**（超限抛 `SubagentLimitError`，交接不是后门）；②`controller` 进
+  `controllers` ⇒ `subagent_stop` 能打断它；③完成语义与 `spawn` 共用同一段「挂完成」（只在仍 running
+  时写终态——被 stop 过保持 stopped）。
+- 与 `spawn` 的共用：完成回调抽成私有 `挂完成`，两条入口行为不漂。
