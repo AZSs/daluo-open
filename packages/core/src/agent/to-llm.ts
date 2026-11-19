@@ -38,6 +38,7 @@ import type { ChatMessage } from '../llm/client.ts'
 import type { FoldedSession } from '../session/fold.ts'
 import { isReasoningPart, isTextPart, isToolCallPart, type ContentPart, type ToolResultImage } from '../session/event/schema.ts'
 import { emptyToolResultText, normalizeToolResultOutput } from './tool-result-budget.ts'
+import { SESSION_READ, SESSION_SEARCH } from './tools/names.ts'
 import type { ToolImageAttachment } from './tool-images.ts'
 
 /**
@@ -66,8 +67,8 @@ function jsonStringify(value: unknown): string | undefined {
  * 给序列化后的工具结果应用**投影裁剪**（`compaction/prune`，`P0-4`）：头 + 尾 + 裁剪标记。
  *
  * 只影响「喂给模型的那份」；`tool/result` 事件原文不动（真相不丢，读侧/事后审计仍拿得到全文）。
- * 标记如实说「原文还在日志里」——不承诺本仓今天没有的检索能力（`session_search` 目前不索引
- * tool result，那是 `P0-5` 的活）。
+ * 标记如实说「原文还在日志里」并给出**可执行**的回查手段（`session_search` 命中 file#seq →
+ * `session_read` 按 seq 原样读回；`P0-5` 起检索面已含 tool/result）。
  */
 export function clipToolResultText(
   serialized: string,
@@ -76,7 +77,7 @@ export function clipToolResultText(
   const 头 = serialized.slice(0, clipped.headChars)
   const 尾 = clipped.tailChars > 0 ? serialized.slice(-clipped.tailChars) : ''
   const 裁掉 = serialized.length - 头.length - 尾.length
-  return `${头}\n…[已裁剪 ${裁掉} 字符：原文仍完整保留在会话日志里]\n${尾}`
+  return `${头}\n…[已裁剪 ${裁掉} 字符：原文仍完整保留在会话日志里——${SESSION_SEARCH} 可检索、${SESSION_READ} 按 seq 读回]\n${尾}`
 }
 
 function toolResultContent(

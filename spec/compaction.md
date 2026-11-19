@@ -230,3 +230,14 @@ src/ruocun/agent/context_runtime.py` 的 `_summarize`），规则截断只作降
 `test/agent/continue.test.ts`「摘要来源跟着产品旋钮走」真跑两遍（缺省 `llm`、`=0` ⇒ `rule`）、
 `test/session/compaction-summary-source.test.ts`（`llm`/`rule`/`rule-degraded` 三档）、
 `cli/test/session-setup.test.ts` + `serve`/`mcp-agent`/`compact-settings`（各入口缺省值逐字段钉住）。
+
+## 演进：折叠/裁剪后的**可执行回查**（`P0-5`，2026-11-19）
+
+`P0-4` 的裁剪标记与压缩边界行此前只说「原文还在日志里」。`P0-5` 把这句话变成**可执行**的两步：
+
+1. `session_search` 的检索面包含 **tool/result 正文**（此前只有 user/assistant 文本）——被折叠的工具输出
+   能按关键词命中，命中给出 `file#seq`；
+2. 新增 `session_read` 工具按**同一个 seq** 读回原始事件（逐字节来自日志）。
+
+两个标记的文案随之更新（`summary-mark.ts` 的 `foldedNote`、`agent/to-llm.ts` 的 `clipToolResultText`）。
+细节与安全边界见 `spec/session-search.md` 的演进节；本 spec 只登记「压缩/裁剪的承诺现在是可兑现的」。

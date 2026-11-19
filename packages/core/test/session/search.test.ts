@@ -151,3 +151,46 @@ describe('renderHits', () => {
     expect(行们[0]).not.toContain('T03')
   })
 })
+
+describe('检索面包含**工具输出**（P0-5：压缩/裁剪后的回查入口）', () => {
+  it('★ tool/result 正文可检索：命中 role=tool，seq 指回那条结果事件', async () => {
+    const dir = await tempDir()
+    await writeSession(dir, 'a.jsonl',
+      line(1, { type: 'session/created' }) +
+      line(2, { type: 'message/user', content: '跑构建' }) +
+      line(3, { type: 'tool/result', toolCallId: 'c1', output: 'Makefile:12: error: NEEDLE-4F2A undefined reference' }),
+    )
+    const { hits } = await searchSessions({ dir, query: 'NEEDLE-4F2A' })
+    const 工具命中 = hits.find((h) => h.role === 'tool')
+    expect(工具命中, '工具输出应在检索面内（此前只索引 user/assistant）').toBeDefined()
+    expect(工具命中!.seq).toBe(3)
+    expect(工具命中!.file).toBe('a.jsonl')
+    // 渲染带 file#seq：这就是 session_read 的指针
+    expect(renderHits(hits)).toContain('a.jsonl#3')
+  })
+
+  it('★ 两条召回路径口径一致：scanDocs 与 extractDocs 都把工具输出算进 docs', async () => {
+    const dir = await tempDir()
+    await writeSession(dir, 'a.jsonl',
+      line(1, { type: 'session/created' }) +
+      line(2, { type: 'message/user', content: '查日志' }) +
+      line(3, { type: 'tool/result', toolCallId: 'c1', output: { stdout: 'TARGET-TOKEN' } }),
+    )
+    const { hits } = await searchSessions({ dir, query: 'TARGET-TOKEN' })
+    expect(hits.some((h) => h.role === 'tool' && h.seq === 3)).toBe(true)
+  })
+
+  it('★ session_search 工具输出里带指路：命中给 file#seq，原文用 session_read 读回', async () => {
+    const dir = await tempDir()
+    await writeSession(dir, 'a.jsonl',
+      line(1, { type: 'session/created' }) +
+      line(2, { type: 'tool/result', toolCallId: 'c1', output: 'BOOM-TOKEN' }),
+    )
+    const tool = createSessionSearchTool(dir)
+    const out = await tool.run({ query: 'BOOM-TOKEN' })
+    const 文本 = String(out.kind === 'success' ? out.output : '')
+    expect(文本).toContain('a.jsonl#2')
+    expect(JSON.stringify(tool.description), '描述要点名工具输出与读回工具').toContain('工具输出')
+    expect(String(tool.description)).toContain('session_read')
+  })
+})

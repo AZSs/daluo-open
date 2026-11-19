@@ -18,6 +18,7 @@ import { daluoTools } from './tools/index.ts'
 import type { SessionIndex } from '../session/search-index.ts'
 import { mcpAssemblyFromEnv } from '../mcp/assembly.ts'
 import { createSessionSearchTool } from './tools/session-search.ts'
+import { createSessionReadTool } from './tools/session-read.ts'
 import { createGitCommitTool } from './tools/git-commit.ts'
 // computer use 已拆出 core（2026-11-05 内核边界收敛第 2 刀，@daluo/computer-use 能力包）：
 // core 不再装配它——CLI（setupSession）/ server（buildTools）/ MCP（runMcpCommand）三个载体各自
@@ -94,6 +95,8 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
     ...(mcp?.tools ?? []),
     // 跨会话检索（只读派生，目录注入；有索引走索引，不可用自动回落扫描）
     createSessionSearchTool(sessionsDirOf(cwd), sessionIndex ? { index: sessionIndex } : {}),
+    // 原文回查（P0-5）：按 seq 读回会话原始事件（无当前会话上下文 ⇒ 需显式 session=文件名）
+    createSessionReadTool(sessionsDirOf(cwd)),
     // 终端工具已拆出 core（2026-11-05，第 3 刀）：@daluo/terminal 的 createTerminalTool
     // 由三载体（cli setupSession / cli mcp / server buildTools）自己接线，内核不再装配它。
     // 提交工具（spec/web-git.md 演进节）：按会话归属收窄的**唯一** git 写动作（没有 push）

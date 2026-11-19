@@ -21,6 +21,8 @@ export const ASK_USER_QUESTION = 'ask_user_question'
 export const WEB_FETCH = 'web_fetch'
 export const MULTIEDIT = 'multiedit'
 export const SESSION_SEARCH = 'session_search'
+/** 按 seq 读回会话原文（`P0-5`：压缩/裁剪遮蔽后的可寻址回查）。 */
+export const SESSION_READ = 'session_read'
 export const ENTER_PLAN_MODE = 'enter_plan_mode'
 export const EXIT_PLAN_MODE = 'exit_plan_mode'
 export const GOAL = 'goal'
