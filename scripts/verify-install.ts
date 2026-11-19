@@ -12,6 +12,7 @@
  */
 import { execFileSync, spawn } from 'node:child_process'
 import { cleanEnv, engineeringEnv, runNpm } from './npm-run.ts'
+import { 文件指纹, 锁未被改写 } from './install-lock.ts'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
@@ -179,8 +180,25 @@ async function main(): Promise<void> {
       join(consumerDir, 'package.json'),
       JSON.stringify({ name: 'daluo-verify-consumer', private: true, type: 'module', dependencies: { [manifest.name]: `file:${tarballPath}` } }, null, 2),
     )
-    console.log('  安装（仓库外 consumer，依赖走 registry）…')
-    runNpm(['install', '--no-audit', '--no-fund', '--package-lock=false', '--omit=optional'], consumerDir)
+    /**
+     * **安装必须走 `npm ci`，且 lockfile 不许被改写**（`P2`，spec/tech-stack.md 演进「依赖锁走 npm ci 判据」）。
+     *
+     * 旧口径 `npm install --package-lock=false` 有两个盲区：①不生成锁，也就从不验证「锁与 manifest 同步」；
+     * ②`npm install` 会**按需改写**锁/树——装上了不等于装的是锁里那份。改成：
+     * ①先 `--package-lock-only` 由 manifest 生成锁（发布物的依赖闭包）；
+     * ②哈希锁文件；
+     * ③`npm ci`（lock 与 package.json 不一致会**直接失败**——这正是要的判据）；
+     * ④再哈希：**必须一字不差**（ci 若改写锁，说明这次安装改了依赖解析，可复现性不成立）。
+     */
+    const consumerLock = join(consumerDir, 'package-lock.json')
+    console.log('  生成 consumer 锁（--package-lock-only）…')
+    runNpm(['install', '--package-lock-only', '--no-audit', '--no-fund'], consumerDir)
+    if (!existsSync(consumerLock)) throw new Error('consumer 没生成 package-lock.json：npm ci 判据无从谈起')
+    const 锁前 = 文件指纹(consumerLock)
+    console.log('  安装（仓库外 consumer，npm ci，依赖走 registry）…')
+    runNpm(['ci', '--no-audit', '--no-fund', '--omit=optional'], consumerDir)
+    const 锁问题 = 锁未被改写(锁前, 文件指纹(consumerLock))
+    if (锁问题 !== undefined) throw new Error(锁问题)
 
     /**
      * ⑤b 瘦装必须**真瘦**（GitHub issue #11）：`--omit=optional` 会被 npm 悄悄忽略（全局模式就是），

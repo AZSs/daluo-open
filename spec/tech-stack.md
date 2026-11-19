@@ -459,3 +459,30 @@ esbuild 于是把 cordis / cosmokit 的**代码**打进 `index.js`（正确：�
 ## 演进：e2e 单文件并发化（2026-10-21）
 
 > 这一节已迁出（2026-11）：正文见 `tech-stack-history.md`（同名小节）。
+
+## 演进：依赖锁走 `npm ci` 判据（`P2`，2026-11-19）
+
+**缺口（研究结论）**：`verify-install.ts` 的仓库外 consumer 用 `npm install --package-lock=false` 装
+tarball——两个盲区：①**从不生成/校验锁**，"发布物依赖闭包与 manifest 同步"没有判据；②`npm install`
+会按需改写锁/树，**装上了不等于装的是锁里那份**。若存发布物走 hash 锁 + `--require-hashes`（更紧）。
+
+**做法**（`scripts/verify-install.ts` + `scripts/install-lock.ts`）：
+- consumer 流程改为 **①`npm install --package-lock-only`**（由 manifest 生成发布物依赖闭包的锁）→
+  **②哈希锁** → **③`npm ci --omit=optional`**（lock 与 package.json 不一致会**直接失败**——这正是
+  "锁与 manifest 同步"的判据）→ **④再哈希，必须一字不差**；被改写即红并给出前后指纹（`锁未被改写`）。
+- `--omit=optional` 瘦装、tarball 内 manifest 断言、`.bin` 真跑、`--smoke` 冒烟全部保持；
+  `--prefix` 容器形态那条仍用 `npm install`（空目录直接装 tarball，没有锁可依）。
+
+**判据 / 真实验收（本机 2026-11-19 真跑）**：
+`node scripts/verify-install.ts --smoke` ⇒ `生成 consumer 锁（--package-lock-only）… / 安装（仓库外
+consumer，npm ci，依赖走 registry）… / 容器形态（--prefix + omit）：真瘦 + .bin/daluo 真跑 /
+冒烟（--smoke）：--version / doctor / 脚本化会话都通过 / ✓ 装包验证通过：@daluo/cli@0.2.1 真装真跑`。
+
+**边界（如实记）**：①consumer 锁是**每次由 manifest 现生成**的，所以"锁未被改写"验的是 **`npm ci` 的
+行为**（不按需重解析），不是仓库根 `package-lock.json` 的完整性（后者的 integrity 由 npm + 根安装保证，
+另见根实现成依赖）；②`npm ci` 需要 registry 可访问（本脚本本就要下载依赖，不新增网络前提）；
+③该脚本**不在 `npm run check` 链**（真装包要下载 100M+，pre-commit 不做），由 `release:verify` /
+发版前跑——所以判据的真实性靠"发版前必跑 + spec 记录真跑输出"，而不是每次提交。
+
+**测试**：`test/scripts/install-lock.test.ts` 2 例——同内容指纹通过；内容变了报「改写了 package-lock.json
+… 不可复现」并给前后指纹；空指纹（没生成锁）报错而不是通过。
