@@ -17,6 +17,7 @@ import { foldToLlmMessages } from './to-llm.ts'
 import { assertRequestRebuildable, 请求协议违规 } from './request-invariant.ts'
 import { planToolImages, planUserImages } from './tool-images.ts'
 import { MAX_COMPACTIONS, compactOnce, keepForBudget, resetMemoryAfterCompaction } from '../session/compaction-policy.ts'
+import { preCompactHooksForDecision } from '../hooks/session-hooks.ts'
 import type { SummarizeResult } from '../session/compaction.ts'
 import { chatMessageChars, contextAnchorTokens, contextThresholdTokens, contextWindowOf, estimateTokens, measureContextTokens } from '../session/context-budget.ts'
 import { advanceCommitments, commitmentsFromEvents, describeBroken, DEFAULT_BROKEN_TURNS, type CommitmentOp } from '../session/commitment-ledger.ts'
@@ -438,6 +439,13 @@ if (log.state.planMode) {
           // reclaim 闸（G1-32）：候选回收不够时**不提交**（历史原样保留、等下个边界）——
           // 省几百 token 却炸掉热前缀是负收益。没提交就**别再压**：同一份历史再压一次只会得到同一结论，
           // 而每轮重复调用还会白烧摘要那次 LLM 调用。
+          await preCompactHooksForDecision({
+            decision: ctx.decision,
+            log,
+            sessionId: log.state.sessionId ?? '',
+            cwd: ctx.workspace?.cwd ?? '',
+            info: { attempt: compacted + 1, keepMessages: keepForBudget(budget.keepMessages) },
+          })
           const verdict = await compactOnce(log, {
             // 重注的可及根（issue #51）：工作区边界 = policy 的 cwd 同源；没有 workspace 快照就不重注（fail-closed）
             ...(ctx.workspace?.cwd === undefined ? {} : { cwd: ctx.workspace.cwd }),

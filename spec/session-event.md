@@ -337,13 +337,13 @@ failed 会让「这批失败了 N 条」读起来像「N 条真跑失败了」�
 
 ## 演进：`hook/exec` 事件（2026-11-19，若存对比吸收 `P1-j`）
 
-> **2026-11-20（P1-70 续）**：`hookEvent` 枚举**加 `Stop`**（每次 run 收尾的外部 hook；与 SessionStart/SessionEnd 同族、同为 `ignorable` 回执）。加枚举值是**追加**，老日志照读；判据 `external-hooks.test.ts` 里「schema 枚举 ≡ `EXTERNAL_HOOK_EVENTS`」那条同步覆盖。
+> **2026-11-20（P1-70 续）**：`hookEvent` 枚举**加 `Stop`**（每次 run 收尾的外部 hook；与 SessionStart/SessionEnd 同族、同为 `ignorable` 回执）。加枚举值是**追加**，老日志照读；判据 `external-hooks.test.ts` 里「schema 枚举 ≡ `EXTERNAL_HOOK_EVENTS`」那条同步覆盖。同日再追加 `SubagentStop` / `PreCompact`（子代理收尾 / 压缩前），同样是追加。
 
 外部命令 hook 的**幂等回执**（`spec/external-hooks.md` 演进）。外部 hook 的副作用在进程外、不可撤销，
 而同一调用可能被重检（改后批准）或重放/恢复触发两次。回执必须落在**跨进程仍成立**的真相里，
 所以成为会话事件：
 
-- `{ type:'hook/exec', hookId: 64hex, hookEvent: 'PreToolUse'|'PostToolUse'|'SessionStart'|'SessionEnd'|'Stop',
+- `{ type:'hook/exec', hookId: 64hex, hookEvent: 'PreToolUse'|'PostToolUse'|'SessionStart'|'SessionEnd'|'Stop'|'SubagentStop'|'PreCompact',
   phase: 'intent'|'done', digest?: 64hex }`；
 - `intent` 在 spawn 前写、`done` 跑完写（digest = 裁定+失败指纹）——三态处置见 spec/external-hooks.md；
 - **`ignorable: true`**：纯审计/回执，不进 fold 投影；读侧（回执桥）从事件流扫它；

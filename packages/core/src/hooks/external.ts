@@ -55,8 +55,8 @@ declare module '@daluo/cordis' {
  * （`UserPromptSubmit` 暂不做：本仓 prompt 注入有既有决策点，不在这条外部命令面上加第二套；
  * `SubagentStop` / `PreCompact` 尚未接线，见 `spec/external-hooks.md` 的缺项表。）
  */
-export type ExternalHookEvent = 'PreToolUse' | 'PostToolUse' | 'SessionStart' | 'SessionEnd' | 'Stop'
-export const EXTERNAL_HOOK_EVENTS: readonly ExternalHookEvent[] = ['PreToolUse', 'PostToolUse', 'SessionStart', 'SessionEnd', 'Stop']
+export type ExternalHookEvent = 'PreToolUse' | 'PostToolUse' | 'SessionStart' | 'SessionEnd' | 'Stop' | 'SubagentStop' | 'PreCompact'
+export const EXTERNAL_HOOK_EVENTS: readonly ExternalHookEvent[] = ['PreToolUse', 'PostToolUse', 'SessionStart', 'SessionEnd', 'Stop', 'SubagentStop', 'PreCompact']
 const 事件闭集 = EXTERNAL_HOOK_EVENTS
 
 export interface ExternalHookConfig {
@@ -391,7 +391,7 @@ export interface SessionHookInput {
  */
 export async function runSessionHooks(
   configs: readonly ExternalHookConfig[] | undefined,
-  事件: 'SessionStart' | 'SessionEnd' | 'Stop',
+  事件: 'SessionStart' | 'SessionEnd' | 'Stop' | 'SubagentStop' | 'PreCompact',
   input: SessionHookInput,
 ): Promise<{ additionalContext?: string; failures: string[] }> {
   const 命中 = (configs ?? []).filter((c) => c.事件 === 事件)
