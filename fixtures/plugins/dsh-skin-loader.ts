@@ -206,6 +206,7 @@ export default {
     ctx.pluginUi.register({
       id: `${插件名}:active`,
       label: '皮肤（dsh 皮肤资产）',
+      pluginTitle: '皮肤',
       kind: 'select',
       options: [{ value: 'off', label: '官方默认' }, ...skins.map((皮肤) => ({ value: 皮肤.id, label: 皮肤.name }))],
       note: `皮肤目录：${目录}；详情/试穿见「设置 → 皮肤」`,

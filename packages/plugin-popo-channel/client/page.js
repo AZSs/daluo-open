@@ -61,6 +61,24 @@ export default {
 
       const 凭据行 = 数据.rows.filter((row) => typeof row.id === 'string' && row.id.startsWith('popo-channel:') && 是凭据(row.id))
       const 按id = new Map(凭据行.map((row) => [row.id, row]))
+      const 其它行 = 数据.rows.filter((row) => typeof row.id === 'string' && row.id.startsWith('popo-channel:') && !是凭据(row.id))
+
+      const 保存行 = async (行, 值) => {
+        try {
+          set错误(null)
+          const response = await fetch('/plugin-ui', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ id: 行.id, value: 值 }),
+          })
+          if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error ?? `保存失败：HTTP ${String(response.status)}`)
+          set草稿((current) => { const 下一个 = { ...current }; delete 下一个[行.id]; return 下一个 })
+          await 刷新()
+          set提示(`已保存：${行.label}`)
+        } catch (cause) {
+          set错误(cause instanceof Error ? cause.message : String(cause))
+        }
+      }
 
       const 保存 = async () => {
         set忙(true)
@@ -136,6 +154,36 @@ export default {
           h('div', { className: 'sub', style: { marginTop: '8px' } }, '写入位置：<userConfigDir>/popo-channel.json（原子写 0600）；密钥只显示「已设置」不回显明文。'),
         ),
         h('div', { className: 'card' },
+          h('h3', null, '通道设置'),
+          h('div', { className: 'sub', style: { marginBottom: '8px' } }, '其余设置行由插件注册、宿主渲染；改动立即生效（配置原子写 0600）。'),
+          h('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
+            ...其它行.map((行) => h('div', { key: 行.id, style: { display: 'flex', flexDirection: 'column', gap: '5px' } },
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
+                h('b', { style: { fontSize: '12.5px', fontWeight: 500 } }, 行.label),
+                h('code', { style: { fontSize: '10.5px', color: 'var(--text-3)' } }, 行.id),
+              ),
+              行.note === undefined ? null : h('div', { style: { fontSize: '11px', color: 'var(--text-3)', lineHeight: 1.5 } }, 行.note),
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
+                行.kind === 'toggle'
+                  ? h('button', { className: 行.value === true ? 'plug-switch on' : 'plug-switch', role: 'switch', 'aria-checked': 行.value === true, onClick: () => { void 保存行(行, 行.value !== true) } }, h('span', { 'aria-hidden': 'true' }))
+                  : 行.kind === 'select'
+                    ? h('select', { className: 'plug-select', value: typeof 行.value === 'string' ? 行.value : '', onChange: (event) => { void 保存行(行, event.target.value) } },
+                        ...(行.options ?? []).map((选项) => h('option', { key: 选项.value, value: 选项.value }, 选项.label)))
+                    : h('input', {
+                        className: 'plug-input',
+                        type: 行.kind === 'secret' ? 'password' : 'text',
+                        value: 草稿[行.id] ?? (行.kind === 'secret' ? '' : (行.value ?? '')),
+                        placeholder: 行.kind === 'secret' ? (行.configured === true ? '已设置（留空不修改）' : '未设置') : '',
+                        onChange: (event) => { set草稿((current) => ({ ...current, [行.id]: event.target.value })) },
+                      }),
+                行.kind === 'toggle' || 行.kind === 'select'
+                  ? null
+                  : h('button', { className: 'btn', disabled: 忙, onClick: () => { void 保存行(行, 草稿[行.id] ?? '') } }, '保存'),
+              ),
+            )),
+          ),
+        ),
+        h('div', { className: 'card' },
           h('h3', null, '运行状态'),
           h('div', { style: { display: 'flex', flexDirection: 'column' } },
             ...状态行.map(([标签, 值], index) => h('div', {
@@ -153,7 +201,7 @@ export default {
       )
     }
 
-    const 取消注册 = slots.register({ slot: 'settings.section', id: 'popo-channel', order: 5, title: 'POPO 机器人通道' }, PopoPage)
+    const 取消注册 = slots.register({ slot: 'settings.section', id: 'popo-channel', order: 5, title: 'POPO 机器人通道', forPlugin: 'popo-channel' }, PopoPage)
     logger.info?.('POPO 设置页已注册')
     return () => {
       try {
