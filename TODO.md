@@ -851,7 +851,15 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
 - [ ] **P1-06 审批决策缓存 + retry_reason + 缓存命令规范化** —— 同一条命令会被反复询问；复杂脚本无法稳定命中缓存（G#19、G§1.2#4、G§3#15） —— 注（2026-10-23）：**已实现，但粒度是工具级**（`authorization/session-grants.ts` + `policy.ts` 的会话授予：`allow-session` 之后本会话该工具免确认，只对可会话记忆的 ask 生效）。原文的「缓存命令规范化」没做，也不需要——缓存键不是命令字符串；按 P1 族惯例保持未勾
 - [ ] **P1-07 命令前缀推导（命令+子命令）用于规则匹配与缓存** —— 规则与缓存都依赖稳定的命令标识（G#21） —— 注（2026-10-23）：**已实现**（`agent/bash-rules.ts` 的 `tokenizeCommand` 去壳 + `team/service.ts` 的 program 级匹配）；按 P1 族惯例保持未勾
 - [ ] **P1-08 规则遮蔽检测与拒绝熔断** —— 「你这条 allow 永远不会生效」现在无人告诉你（G#20：`shadowedRuleDetection.ts:1-40`、`denialTracking.ts:12-15`） —— 注（2026-10-22）：**两半都落地了**。①拒绝熔断早就在（`agent/denial.ts` 的 3/20 两档计数）；②遮蔽检测此前**没有任何实现**，且 `spec/policy.md` 的 `G6-23` 那行写着「今天规则面很小，遮蔽要**规则多到互压**才成为真问题」——**这句是错的**：`deny bash ← rm` + `allow bash ← rm -rf` **两条**就能造出一条永远不生效的 allow，而 `/permissions` 把两条都列得整整齐齐、屏上任何地方都不说。修法：core `遮蔽检测`（完全遮蔽 = 域包含，`deny` 优先与书写顺序无关；部分遮蔽 = 无前缀 allow 被同工具带前缀 deny 挖掉一块；域包含**复用 `单条命中`** 而不是自己写前缀比较，判不了的（通配+prefix / 工具不在装配）如实不报）+ 两处呈现（`/permissions` 逐条带序号、TUI 起手一句只报完全遮蔽）+ 序号与 `/permissions rm <序号>` 同源。判据 core 8 + 壳 3 + 装配层 2（用**真实工具声明**判，不手造 meta），**变异 5/5 真红**。详见 `spec/policy.md` 的「演进：规则遮蔽检测」。按 P1 族惯例保持未勾
-- [ ] **P1-09 Guardian 审查的上下文完整性 / 声明驱动高风险集合 / 结论通道 / 指纹复用** —— 现在单轮无上下文、硬编码四元组、review 被降级成 error、每次多一次 LLM 往返（D§5.1-5.4） —— 注（2026-10-23）：**半落**。已落：`agent/guardian.ts` 的 `parseStructured` + `GUARDIAN_VERDICT` 闭集 + review 走 `opts.confirm` 真问（不是降级成 error）。**仍缺**：高风险集合仍是硬编码四元组（`guardian.ts:65`），「声明驱动」与「指纹复用」没做；按 P1 族惯例保持未勾
+- [ ] **P1-09 Guardian 审查的上下文完整性 / 声明驱动高风险集合 / 结论通道 / 指纹复用**
+  —— 注（2026-11-20）：**后两半已落**。①声明驱动：`Tool.guardianReview` → `toolMetaOf` → `exec.meta`，
+  `isHighRiskTool(name, meta)` 认声明，**内置四个永不摘**；②指纹复用：稳定序列化（键序无关）→
+  同形入参只审一次，只缓存 approve/deny（LRU 64），`review` 不缓存（要问人），`reuseVerdicts:false`
+  可关。判据 +5 例（`packages/core/test/agent/guardian.test.ts`）。**仍缺**：上下文完整性（单轮无会话
+  上下文给审查模型）与结论通道（review 之外的结构化审核理由通道）——前者要改审查载荷设计，后者无
+  需求信号；重估条件见 `spec/permission-response.md` 演进节。详见 `spec/permission-response.md`
+  的「Guardian 的声明驱动高风险集合 + 判定指纹复用」节。
+ —— 现在单轮无上下文、硬编码四元组、review 被降级成 error、每次多一次 LLM 往返（D§5.1-5.4） —— 注（2026-10-23）：**半落**。已落：`agent/guardian.ts` 的 `parseStructured` + `GUARDIAN_VERDICT` 闭集 + review 走 `opts.confirm` 真问（不是降级成 error）。**仍缺**：高风险集合仍是硬编码四元组（`guardian.ts:65`），「声明驱动」与「指纹复用」没做；按 P1 族惯例保持未勾
 - [ ] **P1-10 escalation 的 TTL / 一次性授权 / 降档 / 审计摘要** —— 「临时提升」实际是整会话永久，且只能升不能降（D§6） —— 注（2026-10-23）：**只有降档落了**（`agent/escalation.ts` + `authorization/ledger.ts`：撤销即回落、逐次从账本算）。**TTL / 一次性授权 / 审计摘要没做**——账本条目一律 `scope: 'session'`（`escalation.ts:9`），且至今没有真实调用信号；按 P1 族惯例保持未勾
 - [ ] **P1-11 只读白名单与阈值可配** —— 现在要加一条只读命令得改源码（D§3.1、D§1.3） —— 注（2026-10-21）：**已修**。设置 `permission.readOnlyPrograms`（`string[]`）→ 装配层 → `PolicyConfig.extraReadOnlyPrograms` → `只读白名单(config)` 合并，不设与改动前逐字等价。两条边界是刻意的：**只加不减**（内置九个删不掉——「追加」不该让档位悄悄变严，收紧走 `permission.rules` 的 `deny`）、**放宽名单不放宽判定**（`jq x > /etc/f` 仍 ask）。判据 5 条 + **变异 4/4 真红**（含一次**假绿自我更正**：第一版 cli 判据「不传 ask 看问题数组为空」在接线断掉时照样绿——没有通道时 policy 直接 deny，`问题` 本来就空；改成数「问了几次」才抓得住）。详见 `spec/policy.md` 的「只读安全程序的可配面」演进节。按 P1 族惯例保持未勾
 - [ ] **P1-12 LSP：操作面扩展 / 超时如实标注 / server 自动探测与重启 / 配置字段可达** —— 「改完自动看诊断」在慢 server 上静默失效，且用户永远调不了超时（D§16.1-16.5） —— 注（2026-10-23）：**已实现**（`lsp/manager.ts` 三态「诊断 / 超时 / 失败」+ `lsp/tools.ts` 死过一次重启一次再试；操作面的边界见 `G2-57`/`G2-62`）；按 P1 族惯例保持未勾

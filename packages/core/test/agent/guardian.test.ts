@@ -207,3 +207,105 @@ describe('guardianReview 载荷上限（有界 + 如实披露）', () => {
   })
 })
 
+
+// ── P1-09 两半：声明驱动高风险集合 + 判定指纹复用（2026-11-20） ────────────────────────────
+import { 判定指纹, 稳定序列化 } from '../../src/agent/guardian.ts'
+
+/** 计数版 mock：`calls` 就是"审查 LLM 被调了几次"。 */
+function 计数Llm(content: string): { llm: LlmClient; calls: () => number } {
+  let 次数 = 0
+  const fetchMock = vi.fn(async () => {
+    次数 += 1
+    return new Response(JSON.stringify({
+      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }],
+    }), { status: 200 })
+  }) as unknown as typeof fetch
+  return { llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock), calls: () => 次数 }
+}
+
+async function 跑一次(
+  listener: (exec: import('../../src/hooks/decision-points.ts').ToolExecution, next: () => Promise<unknown>) => Promise<unknown>,
+  toolName: string,
+  input: unknown,
+  meta?: { readonly guardianReview?: boolean },
+): Promise<{ 执行: boolean; 结果: unknown }> {
+  let 执行 = false
+  const 结果 = await listener(
+    { toolCallId: 'c1', toolName, input, ...(meta === undefined ? {} : { meta: { readOnly: false, ...meta } }) },
+    async () => { 执行 = true; return { kind: 'text', text: 'ok' } },
+  )
+  return { 执行, 结果 }
+}
+
+describe('P1-09：声明驱动高风险集合', () => {
+  it('★ 工具声明 `guardianReview`（经 meta 传进来）⇒ 低风险名也过审；不声明 ⇒ 一次 LLM 都不调', async () => {
+    const 声明 = 计数Llm('{"outcome":"approve"}')
+    const 监听 = createGuardianListener(声明.llm)
+    const 过审 = await 跑一次(监听 as never, 'custom_tool', { x: 1 }, { guardianReview: true })
+    expect(声明.calls()).toBe(1)
+    expect(过审.执行).toBe(true)
+
+    const 未声明 = 计数Llm('{"outcome":"approve"}')
+    const 监听2 = createGuardianListener(未声明.llm)
+    const 直通 = await 跑一次(监听2 as never, 'custom_tool', { x: 1 })
+    expect(未声明.calls()).toBe(0)
+    expect(直通.执行).toBe(true)
+  })
+
+  it('内置四个不受声明影响（声明只能加不能摘）：bash 无声明照样审', async () => {
+    expect(isHighRiskTool('bash')).toBe(true)
+    expect(isHighRiskTool('edit', { guardianReview: false })).toBe(true)
+    const 计数 = 计数Llm('{"outcome":"approve"}')
+    const 监听 = createGuardianListener(计数.llm)
+    await 跑一次(监听 as never, 'bash', { command: 'echo hi' })
+    expect(计数.calls()).toBe(1)
+    expect(isHighRiskTool('read_file', { guardianReview: false })).toBe(false)
+    expect(isHighRiskTool('read_file', { guardianReview: true })).toBe(true)
+  })
+})
+
+describe('P1-09：判定指纹复用（省重复 LLM 往返）', () => {
+  it('★ 同一工具 + 同一入参（键序无关）只审一次；换入参再审', async () => {
+    const 计数 = 计数Llm('{"outcome":"approve"}')
+    const 复用次数: string[] = []
+    const 监听 = createGuardianListener(计数.llm, { onVerdictReused: (name) => { 复用次数.push(name) } })
+    const 第一次 = await 跑一次(监听 as never, 'bash', { command: 'npm test', cwd: '/a' })
+    const 第二次 = await 跑一次(监听 as never, 'bash', { cwd: '/a', command: 'npm test' }) // 键序不同 = 同一调用
+    const 第三次 = await 跑一次(监听 as never, 'bash', { command: 'npm run build', cwd: '/a' })
+    expect(第一次.执行).toBe(true)
+    expect(第二次.执行).toBe(true)
+    expect(第三次.执行).toBe(true)
+    expect(计数.calls()).toBe(2) // 1 次真审 + 不同入参 1 次；第二次命中缓存
+    expect(复用次数).toEqual(['bash'])
+  })
+
+  it('deny 也复用（同调用同结论）；review **不**缓存（要问人）', async () => {
+    const 拒 = 计数Llm('{"outcome":"deny","reason":"危险"}')
+    const 监听 = createGuardianListener(拒.llm)
+    const a = await 跑一次(监听 as never, 'bash', { command: 'rm -rf /tmp/x' })
+    const b = await 跑一次(监听 as never, 'bash', { command: 'rm -rf /tmp/x' })
+    expect(a.执行).toBe(false)
+    expect(b.执行).toBe(false)
+    expect(拒.calls()).toBe(1)
+
+    const 审 = 计数Llm('{"outcome":"review","reason":"不确定"}')
+    const confirm = vi.fn(async () => true)
+    const 监听2 = createGuardianListener(审.llm, { confirm })
+    await 跑一次(监听2 as never, 'bash', { command: 'echo x' })
+    await 跑一次(监听2 as never, 'bash', { command: 'echo x' })
+    expect(审.calls()).toBe(2) // review 每次都要问人
+    expect(confirm).toHaveBeenCalledTimes(2)
+  })
+
+  it('reuseVerdicts:false ⇒ 每次都真审；指纹纯函数键序无关、数组顺序有义', async () => {
+    const 计数 = 计数Llm('{"outcome":"approve"}')
+    const 监听 = createGuardianListener(计数.llm, { reuseVerdicts: false })
+    await 跑一次(监听 as never, 'bash', { command: 'echo hi' })
+    await 跑一次(监听 as never, 'bash', { command: 'echo hi' })
+    expect(计数.calls()).toBe(2)
+    expect(判定指纹('bash', { a: 1, b: 2 })).toBe(判定指纹('bash', { b: 2, a: 1 }))
+    expect(判定指纹('bash', { list: [1, 2] })).not.toBe(判定指纹('bash', { list: [2, 1] }))
+    expect(稳定序列化({ b: 2, a: 1 })).toBe('{"a":1,"b":2}')
+    expect(判定指纹('bash', { x: 1 })).not.toBe(判定指纹('edit', { x: 1 }))
+  })
+})

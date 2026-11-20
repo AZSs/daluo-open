@@ -112,6 +112,7 @@ export function toolMetaOf(registered: import('./tool.ts').Tool | undefined): To
     capability: registered.capability,
     external: registered.external,
     maxResultSizeChars: registered.maxResultSizeChars,
+    guardianReview: registered.guardianReview,
   }
 }
 

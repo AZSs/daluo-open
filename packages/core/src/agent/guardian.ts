@@ -62,9 +62,51 @@ export class CircuitBreaker {
   }
 }
 
-/** 高风险工具（对齐 codex guardian：edit/write/bash/multiedit）。 */
-export function isHighRiskTool(toolName: string): boolean {
-  return toolName === EDIT || toolName === WRITE_FILE || toolName === MULTIEDIT || toolName === BASH
+/**
+ * 高风险工具（P1-09「声明驱动高风险集合」）：
+ * - **内置四个永远在**（bash / edit / write_file / multiedit）——声明只能**加**不能摘（摘掉等于用一条
+ *   声明关掉安全门）；
+ * - 工具可以在自己的 `Tool.guardianReview = true` 里**声明**「我也要审」，dispatch 会把它放进
+ *   `ToolExecution.meta.guardianReview`；这里同时认 name 与 meta。
+ * 第二个参数可选：老调用点/判据只传名字时行为逐字不变（只看内置四个）。
+ */
+export function isHighRiskTool(toolName: string, meta?: { readonly guardianReview?: boolean }): boolean {
+  if (toolName === EDIT || toolName === WRITE_FILE || toolName === MULTIEDIT || toolName === BASH) return true
+  return meta?.guardianReview === true
+}
+
+/** 指纹复用的缓存上限（单会话内的 LB 级；只是省重复 LLM 往返，不承担判定真相）。 */
+const VERDICT_CACHE_MAX = 64
+
+/**
+ * 稳定序列化（判定指纹的一部分）：对象键**排序**后再 JSON.stringify——
+ * `{a:1,b:2}` 与 `{b:2,a:1}` 是同一个调用，不该各审一次。数组保持顺序（顺序是语义）。
+ * 函数/undefined 按 JSON 语义省略；循环引用抛错（调用方当作"无指纹"、不缓存）。
+ */
+export function 稳定序列化(value: unknown): string {
+  const 走 = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(走)
+    if (typeof v === 'object' && v !== null) {
+      const 对象 = v as Record<string, unknown>
+      const 出: Record<string, unknown> = {}
+      for (const key of Object.keys(对象).sort()) {
+        if (对象[key] === undefined) continue
+        出[key] = 走(对象[key])
+      }
+      return 出
+    }
+    return v
+  }
+  return JSON.stringify(走(value)) ?? 'undefined'
+}
+
+/** 判定指纹：工具名 + 稳定序列化的入参（同一调用 → 同一指纹）。 */
+export function 判定指纹(toolName: string, input: unknown): string | undefined {
+  try {
+    return `${toolName}\u0000${稳定序列化(input)}`
+  } catch {
+    return undefined
+  }
 }
 
 /**
@@ -244,17 +286,45 @@ export function createGuardianListener(
      * `/status` 说明「本会话被绕过」——比「没挂」更接近真相（审查代码还在，只是不跑）。
      */
     enabled?: () => boolean
+    /**
+     * **判定指纹复用**（P1-09 的另一半）：同一工具 + 同一入参（键序无关）在一小时内只审一次。
+     * 只复用 `approve` / `deny`——`review` 要问人，**不能**被缓存成"下次直接放行/拒绝"。
+     * 缺省开；判据可传 `false` 验"不缓存"那侧。
+     */
+    reuseVerdicts?: boolean
+    /** 缓存命中时回调（判据用它确认"真的没再调 LLM"；生产不用）。 */
+    onVerdictReused?: (toolName: string) => void
   } = {},
 ): (exec: import('../hooks/decision-points.ts').ToolExecution, next: () => Promise<ToolOutcome>) => Promise<ToolOutcome> {
   const breaker = new CircuitBreaker()
+  /** 指纹 → 已审结论（只存 approve/deny；LRU，超过上限丢最旧）。 */
+  const 判定缓存 = new Map<string, 'approve' | 'deny'>()
+  const 复用 = opts.reuseVerdicts !== false
   return async (exec, next) => {
     if (opts.enabled !== undefined && !opts.enabled()) return next()
-    if (!isHighRiskTool(exec.toolName)) return next()
+    if (!isHighRiskTool(exec.toolName, exec.meta)) return next()
     if (breaker.isOpen) {
       return { kind: 'error', message: 'Guardian 断路器开路（连续审查失败），已拒绝高风险操作' }
     }
+    const 指纹 = 复用 ? 判定指纹(exec.toolName, exec.input) : undefined
+    const 已审 = 指纹 === undefined ? undefined : 判定缓存.get(指纹)
+    if (指纹 !== undefined && 已审 !== undefined) {
+      // 命中：LRU 续命（删了重插），不调 LLM
+      判定缓存.delete(指纹)
+      判定缓存.set(指纹, 已审)
+      opts.onVerdictReused?.(exec.toolName)
+      if (已审 === 'approve') return next()
+      return { kind: 'error', message: `Guardian 拒绝（与上次同一调用同结论）：${exec.toolName}` }
+    }
     try {
       const assessment = await guardianReview(llm, exec.toolName, exec.input)
+      if (指纹 !== undefined && assessment.outcome !== 'review') {
+        判定缓存.set(指纹, assessment.outcome)
+        if (判定缓存.size > VERDICT_CACHE_MAX) {
+          const 最旧 = 判定缓存.keys().next().value
+          if (最旧 !== undefined) 判定缓存.delete(最旧)
+        }
+      }
       breaker.recordSuccess()
       if (assessment.outcome === 'approve') return next()
       if (assessment.outcome === 'deny') return { kind: 'error', message: `Guardian 拒绝：${assessment.reason}` }
