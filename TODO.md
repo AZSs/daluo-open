@@ -446,6 +446,15 @@
 - [x] **run 收尾后进程被后台任务吊住**（2026-11-19，GitHub issue #48）—— **已落**（`shutdown()` + `unref` +
   结构化输出 `background_tasks_pending`；墙钟 60388ms → 383ms）。
   - 判据 / 落法 / 验证的原文 → `TODO-archive/done-evidence.md` §「run 收尾后进程被后台任务吊住」
+- [x] **皮肤中心设置页增强（2026-11-20 对照 dsh 皮肤页）** —— 皮肤落地页从「卡片 + 2 滑杆」补到：
+  · 皮肤中心总开关（关掉整层不画、设置保留）；
+  · 主题预览 亮色/暗色（切 previewLight/Dark）；
+  · 滑杆：背景遮挡（`--dsw-skin-scrim`）、空对话/有对话背景模糊（按 `.turn` 有无选值、壁纸 blur）、
+    输入卡模糊（`.composer` backdrop-filter）；
+  · 动作：验证完整性 / 全部更新 / 全部卸载（写 off 后刷新）。
+  **气泡不透明度未做**（大罗没有气泡底元素，做了是空壳，如实不装）。
+  验证：`node --check` 通过；`/plugin-assets/dsh-skin/plugin/client.js` 已含新代码（硬刷新）；
+  `spec/dsh-plugin-adaptation.md` 记录。
 - [x] **修皮肤全局 `:focus-visible` 套到输入卡（2026-11-20 用户反馈）** —— 反馈「清缓存后蓝色选中框
   还在」：skin `patches.css` 的全局 `:focus-visible{outline:2px solid accent}` 转换后特异性
   （0,2,0）盖过 `.composer textarea{outline:0}`（0,1,1）。处置：皮肤 CSS 之后追加**组件重置层**
