@@ -254,3 +254,20 @@ token（`--bg/--panel/--text/--accent/…`），所以「转换」而不是「�
 `html[data-dsh-skin] .composer textarea:focus(-visible) { outline: none }`（input 同理）。
 口径：皮肤可以改配色/背景/L2-L3，但**大罗刻意不要焦点框的组件**由这层收回——不是把皮肤的
 无障碍规则全删掉（其它元素的 `:focus-visible` 保留，那是皮肤的意图）。
+
+### 2026-11-20 皮肤中心（设置页）增强
+
+对照 dsh skin-center 的设置页，把能真实生效的控件补齐（沿用「不做空壳」：每个控件都接真 CSS/行为）：
+
+- **皮肤中心总开关**（`localStorage: daluo.dsh-skin.enabled`）：关掉整层不画（清 style/背景/属性），
+  但设置保留；重新打开立即恢复当前皮肤。
+- **主题预览 亮色/暗色**：卡片预览图在 `previewLight` / `previewDark` 间切换（sidecar 自带）。
+- **滑杆**（真实生效）：
+  · 背景遮挡 → `--dsw-skin-scrim`（面板透明度）；
+  · 空对话背景模糊 / 有对话背景模糊 → 壁纸层 `filter: blur()`，按「会话里有没有 `.turn` 行」二选一；
+  · 输入卡模糊 → 给 `.composer` 元素挂 `backdrop-filter`（0 = 清掉）。
+  · **气泡不透明度未做**：大罗消息区没有"气泡底"这层元素，做成滑杆就是空壳，故不放（dsh 那套靠
+    皮肤自己的气泡 class）。
+- **动作**：验证完整性（重读 theme.json，报皮肤套数/CSS 字符数）、全部更新（重读目录并重套用）、
+  全部卸载（写 `active: off` 后刷新）。
+- 试穿不落盘、应用写 `POST /plugin-ui`、恢复默认不变。
