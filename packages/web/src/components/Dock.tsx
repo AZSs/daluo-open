@@ -25,11 +25,11 @@ import { TerminalTab } from './dock/TerminalTab.tsx'
 interface DockProps {
   readonly collapsed: boolean
   readonly onToggle: () => void
-  /** 每次自增 = 「打开改动 tab」请求（回合改动卡的「查看变更」）；0/不变 = 不动作。 */
+  /** 每次自增 = 「打开 Diff 页签」请求（回合改动卡的「查看变更」）；0/不变 = 不动作。 */
   readonly changesSignal?: number
 }
 
-const 类型标签: Record<面板tab, string> = { files: '文件', term: '终端', diff: '改动' }
+const 类型标签: Record<面板tab, string> = { files: '文件', term: '终端', diff: 'Diff' }
 
 /** 一个 Dock 页签（动态列表：可新增/关闭；同一类型允许多个）。 */
 interface 页签 {
@@ -213,7 +213,7 @@ export function Dock({ collapsed, onToggle, changesSignal }: DockProps) {
     落盘页签(剩余, 下一个激活)
   }, [页签s, 激活id, 落盘页签, onToggle])
 
-  // 回合改动卡「查看变更」：只切/建改动页签；展开由 App 的 setDockOpen 负责。
+  // 回合改动卡「查看变更」：只切/建 Diff 页签；展开由 App 的 setDockOpen 负责。
   useEffect(() => {
     if ((changesSignal ?? 0) > 0) 切到类型('diff')
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -542,7 +542,7 @@ export function Dock({ collapsed, onToggle, changesSignal }: DockProps) {
           {facts !== null && (facts.behind ?? 0) > 0 ? <span className="dim">↓{facts.behind}</span> : null}
         </button>
         <span className="grow" />
-        <button className="ft-r" title="打开改动" onClick={() => { 切到类型('diff') }}>
+        <button className="ft-r" title="打开 Diff" onClick={() => { 切到类型('diff') }}>
           {facts === null ? '' : `${String(facts.changed.length)} 个改动`}
         </button>
         <button className="ft-r" title="打开终端" onClick={() => { 切到类型('term') }}>

@@ -446,6 +446,10 @@
 - [x] **run 收尾后进程被后台任务吊住**（2026-11-19，GitHub issue #48）—— **已落**（`shutdown()` + `unref` +
   结构化输出 `background_tasks_pending`；墙钟 60388ms → 383ms）。
   - 判据 / 落法 / 验证的原文 → `TODO-archive/done-evidence.md` §「run 收尾后进程被后台任务吊住」
+- [x] **右栏页签正名 `Diff`（2026-11-20 用户口径）** —— 「是 diff，不是改动」：Dock 页签类型标签
+  与 `+` 菜单项 `改动` → **`Diff`**；页脚入口 title「打开改动」→「打开 Diff」；回合改动卡里
+  「右栏『改动』tab」的指路文案同步。文件数那句「N 个改动」保留（它说的是变更本身，不是页签名）。
+  验证：typecheck exit 0；vite build 通过；lint 绿。`spec/web-ui.md` 决策 80 同步。
 - [x] **上下文用量改成环形图（2026-11-20 用户口径）** —— 输入卡里 `ctx 0%` 的纯文字换成
   18px SVG 环 + 中心读数：环按百分比画弧（`stroke-dasharray/offset`，不引图表库），
   ≥80% 琥珀、≥95% 红、解析不出（`ctx —`）画空环不猜；悬停给完整文案。解析与档位抽成纯函数
