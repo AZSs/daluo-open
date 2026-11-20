@@ -135,3 +135,16 @@ _Avoid_：把「扫描器判出的源形态」当成「必须原样照搬的形�
 
 > 新建 spec，暂无迁出记录。后续每笔转换（popo / skin-center / qiuya）与客户端运行时落地时，
 > 在本节追加「改了什么 / 实测读数 / 哪条判据变红」。
+
+### 2026-11-20 切片 1：popo-channel 配置与状态面
+
+- 新增包 `packages/plugin-popo-channel`（19 例测试）：6 行设置（`text`/`secret` 两种新 kind 的
+  **第一次真实使用**——2026-11-20 扩的行类型先被 popo 吃上）、只读状态 JSON
+  （`pluginPage.json`，`phase: config-only`、不含凭据/正文）、配置文件 `<userConfigDir>/popo-channel.json`
+  （XDG 规则、原子写 0600、坏文件回退不覆盖）。
+- 车道读数（本机扫描器）：popo 源形态 = **混合（B+C）**，9 个缺口；切片 1 **只落 C 的配置面**，
+  传输/会话/审批/工具留在切片 2–4。降车道与「先配置面」的顺序见决策 4（不先造大而空的接缝）。
+- 与 dsh 版差异逐条写在包 README；**切片 1 未搬上游代码**（传输层移植在切片 2，届时保留 MIT 头注）。
+- 判据：`packages/plugin-popo-channel/test/` 19 例（config 7 / status 3 / plugin 6 / 真装配 3），
+  其中真装配走 `assembleDecisionContext` 真注册表，写凭据后落盘 0600、状态变 `configured`、
+  状态 JSON 搜不到明文。

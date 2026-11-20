@@ -1,0 +1,30 @@
+{
+  "name": "@daluo/plugin-popo-channel",
+  "private": true,
+  "version": "0.1.0",
+  "description": "POPO IM 机器人通道（移植自 dsh-popo-channel）：长连接/回调收消息、回复发回 POPO。切片 1 = 配置与状态面（传输未接）。",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "license": "MIT",
+  "author": "dsh-popo-channel 上游作者（本机包未声明）",
+  "contributors": [
+    "daluo contributors"
+  ],
+  "upstream": {
+    "name": "dsh-popo-channel",
+    "version": "0.1.20",
+    "license": "MIT",
+    "url": null,
+    "note": "切片 1 只重写宿主半的配置/状态面（未搬上游代码）；传输层（lib/popo-api、popo-ws、stomp、outbox…）移植在切片 2，届时保留 MIT 头注与改写说明，见 README 差异表。上游包未声明作者/仓库。"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}

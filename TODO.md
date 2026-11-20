@@ -491,7 +491,13 @@
     `npm run typecheck` exit 0。
 - [ ] **dsh 社区插件转换车道（P1→P3）** —— 方案见 `.scratch/dsh-plugin-adaptation/README.md`；
   用户 2026-11-20 拍板：自研客户端插件运行时 + dsh 兼容 façade；首个目标 popo-channel（先宿主桥 + 设置行）。
-  - P1：popo-channel 切片 1–2（进程外桥 + 收消息 → 跑一轮 → 回帖，真跑验收）
+  - [x] **P1 切片 1：popo-channel 配置与状态面**（2026-11-20 落地）—— 新包 `packages/plugin-popo-channel`：
+    6 行设置（`text`/`secret` 新 kind 首次真实使用）、只读状态 JSON（`phase: config-only`、不含凭据/正文）、
+    配置文件 `<userConfigDir>/popo-channel.json`（XDG / 原子写 0600 / 坏文件不覆盖）。
+    验证：19 例全绿（config 7 / status 3 / plugin 6 / 真装配 3；真装配走真注册表，写凭据落盘 0600、
+    状态 configured、状态 JSON 无明文）；`npm run typecheck` exit 0；dsh 版差异见包 README。
+  - [ ] **P1 切片 2：进程外桥**（`daluo serve` HTTP：/chat + /events + /queue）——收 POPO 消息 →
+    跑一轮 → 回帖，真跑验收（会话日志 + POPO 往返）
   - P2：客户端插件运行时（自研 + `__ModuleLoader__`/`ctx.slots` 兼容，另立 `spec/plugin-client.md`）+ skin-center 试转
   - P3：qiuya-tools + `daluo plugin add/dev`
 
