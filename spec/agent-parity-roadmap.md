@@ -392,7 +392,7 @@
 | P1-68 沙箱失败规则表达力 | 探针真跑生产 profile 并按退出码判可用（修掉「探针过、生产挂」的假可用） | 上游那张 `RunnerFailureRule` 规则表 **判不做**（`spec/sandbox.md` 的「沙箱失败规则的表达力」节）：三样已拆在两处表达（探针自定判负码 `UNSHARE_FENCE_FAILED`、`isProcMountFailure` 双正则同时命中且不命中就 fail-closed、真跑生产 profile 形状的产物），而规则表更难被证伪（「信息行」是主观的）。**触发**：真出现「某个 runner 的输出计数解析不出来、只能靠签名判」的实例 |
 | P1-71 企业级集中配置与审计 | `settings/settings-schema.ts` + `ledger.ts` 的可审计决定（来源 + 时刻）；审计事实链已全在事件日志/账本里（`ask/requested`+`ask/answered`、`POLICY_DENY_CODE`、账本 `at`+`source`+`history`、`daluo auth ls`、`daluo log --export` 字节级导出、行级校验和） | 组织级策略层与审计**独立出口**均**判不做**（`spec/policy.md` 的 `G6-75`/`G6-36` + 2026-10-23 复核节）：缺的只是「跨会话按安全相关性过滤」这一层，而真实使用面是 86 份日志 / 4137 事件里 `ask` 仅 **3** 次、账本 **0** 条；两档各带重估条件 |
 | P1-72 TUI 产品面 | `tui/mouse.ts`（SGR 1006 + 1000h）、`tui/theme.ts`、`tui/panels.ts`、**滚动回溯本体已在**（`screen.ts:120/657-671` 的 `scrollTop`/`follow`/`detachedTotal` + `app.ts:633-641` 滚轮与 `PgUp` 同源 + `panel.ts` 开窗 + `body-search.ts` 消息区搜索） | 分页 / 插件化 sidebar / 可配 keybind —— **判不做**（产品层暂停；sidebar 落点登记在 `spec/plugin-ui.md:114`，keybind 的上游形状是 `src/keybindings/` 13 个文件 + `/keybindings` 命令，属新功能不是修缺口） |
-| P1-74 IDE/SDK 嵌入形态 | SDK 工厂 + 内存 session + 传输抽象分层 | ACP 与契约层 —— **排低（不是不做）**（`spec/compat-sirius.md` 的三态登记 + `G9-12`）：本仓集成面是 **CLI + HTTP/SSE + MCP**，接 IDE 用 MCP 就够，不必再造一套协议 + 生成式客户端。**触发**：真出现「IDE 需要 MCP 表达不了的能力（细粒度 diff 应用、光标上下文）」的实例 ⇒ 先看 MCP 的扩展点 |
+| P1-74 IDE/SDK 嵌入形态 | SDK 工厂 + 内存 session + 传输抽象分层 + **ACP 最小面（2026-11-20：`daluo acp` JSON-RPC over stdio）** | 契约层的 IDE 侧对接与 ACP 完整面（loadSession / fs / terminal / request_permission）—— **排低（不是不做）**（`spec/compat-sirius.md` 的三态登记 + `G9-12`）：本仓集成面是 **CLI + HTTP/SSE + MCP**，接 IDE 用 MCP 就够，不必再造一套协议 + 生成式客户端。**触发**：真出现「IDE 需要 MCP 表达不了的能力（细粒度 diff 应用、光标上下文）」的实例 ⇒ 先看 MCP 的扩展点 |
 
 ### 真未实现（2 条）
 

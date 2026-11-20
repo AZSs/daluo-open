@@ -6,7 +6,7 @@
  *
  * 注：Node 拒绝剥离 `node_modules` 下的 .ts，故**分发**用 `npm run build`（esbuild bundle
  * → dist/run.js，bin 指它）+ `npm run verify:install` 验证——见 spec/tech-stack.md。
- * 用法：daluo run "<prompt>"  /  daluo chat [--resume <log>]  /  daluo ls  /  daluo mcp
+ * 用法：daluo run "<prompt>"  /  daluo chat [--resume <log>]  /  daluo ls  /  daluo mcp  /  daluo acp
  */
 import { existsSync } from 'node:fs'
 import { autoExtractBoundary } from '@daluo/memory'
@@ -62,6 +62,7 @@ function 用法(): string {
     '      daluo workspace <add|ls|rename|move|remove>   工作区注册表（无需凭证）\n' +
     '      daluo queue <add|ls|rm|steer>                 输入队列（无需凭证）\n' +
     '      daluo mcp [--all-tools]     作为 MCP server 暴露工具面（stdio；缺省只读收窄）\n' +
+    '      daluo acp                   作为 ACP agent 给编辑器用（JSON-RPC over stdio；spec/acp.md）\n' +
     '      daluo serve [port]          起本机 HTTP 服务（只绑 loopback；启动行给浏览器链接）\n' +
     '      daluo auth [ls|grant|revoke|clear] [--global|--project <路径>|--env <名字>]   授权总览与逐项撤销（S-01；无需凭证）\n' +
     '      daluo memory [ls|revoke|grant] [--global|--project <路径>]   记忆授权（`daluo auth` 的兼容入口；无需凭证）\n' +
@@ -332,6 +333,13 @@ async function main() {
       throw new CliUsageError('`daluo serve --cwd` 后面要给一个目录')
     }
     await runServeCommand({ cwd: process.cwd(), ...(workspaceRoot === undefined ? {} : { workspaceRoot }), env: process.env, argPort: args[1] === '--cwd' || args[1] === workspaceRoot ? undefined : args[1] })
+    return
+  }
+
+  // `daluo acp`：把大罗作为 ACP agent（JSON-RPC over stdio）暴露给编辑器（spec/acp.md，P1-74 第一刀）。
+  if (command === 'acp') {
+    const { runAcpCommand } = await import('./acp.ts')
+    await runAcpCommand({ cwd: process.cwd(), env: process.env })
     return
   }
 
