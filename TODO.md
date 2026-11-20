@@ -522,7 +522,17 @@
   - [ ] **popo 命令近似提示**（2026-11-20 真跑暴露）：用户把 `/help` 打成 `/he;p`（`l`→`;`）时被当普通提问
     白烧一轮模型。做法：文本以 `/` 开头且首词不认识、但与已知命令编辑距离 ≤1 时，回一句「你是要 /help 吗？
     （记）」，不送模型。触发条件已满足（真实误触 1 次）。
-  - P2：客户端插件运行时（自研 + `__ModuleLoader__`/`ctx.slots` 兼容，另立 `spec/plugin-client.md`）+ skin-center 试转
+  - [x] **P2a：客户端插件运行时（原生大罗契约）**（2026-11-20 落地）—— 宿主接缝
+    `pluginPage.clientModule({id,src})`（与脚本同一道同源路径门）+ 载体 `GET /plugin-client/manifest`
+    （读同一份按根缓存装配）；web 运行时（清单 → 同源 ESM 动态 import → 槽位注册 → React 单例由宿主给）、
+    槽位注册表（order/重复抛错/disposer/订阅）、v1 槽位 `conversation.composer.dock`；
+    `fixtures/plugins/client-demo*` 人工可见验收夹具；`spec/plugin-client.md` 立项（并修订
+    `spec/plugin-page.md` Out of Scope 1 的授权口径）。
+    验证：core `page.test.ts` 7 例 / server `plugin-page.test.ts` 8 例 / web `pluginClient.test.ts` 6 例全绿；
+    **变异 2/2 真红**（去掉同源校验 ⇒ core 红；去掉逐模块隔离 ⇒ web 红）；`npm run typecheck` exit 0；
+    `vite build` 通过；lint/budget 绿。
+  - [ ] **P2b：dsh 兼容 façade + skin-center 试转**（下一步）—— `__ModuleLoader__.load` /
+    `ctx.slots.*` 映射 / dsh client 包注入面 / `--dsw-*` 主题与 locale 适配；用 skin-center 做首个试转。
   - P3：qiuya-tools + `daluo plugin add/dev`
 
 ### 工具注册表 + 元数据 + waterfall（对齐上游 dsh/sirius-base，spec/tool-registry.md）

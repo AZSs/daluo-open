@@ -11,6 +11,7 @@ import {
   PluginPageRegistry,
   PLUGIN_PAGE_SEGMENT_MAX,
   pluginPageProvider,
+  type PluginPageClientModule,
   type PluginPageJson,
   type PluginPageScript,
 } from '../../src/plugin/page.ts'
@@ -144,6 +145,61 @@ describe('装配接线：注册表先于用户插件（inject 才不会是 PENDI
       expect(asm.page.listScripts()).toEqual([{ id: 'demo', src: '/plugin-assets/demo/plugin/demo.js' }])
       expect(asm.page.findAsset('demo', 'clips')?.dir).toBe(dir)
       expect(await asm.page.readJson('demo', 'boot.json')).toEqual({ fromPlugin: true })
+    } finally {
+      await asm.dispose()
+    }
+  })
+})
+
+describe('客户端模块（pluginPage.clientModule，spec/plugin-client.md）', () => {
+  async function registry(): Promise<PluginPageRegistry> {
+    const ctx = new Context()
+    await ctx.plugin(pluginPageProvider())
+    return ctx.pluginPage
+  }
+
+  it('注册 → 列出（注册顺序）；disposer 幂等后消失；重复 id / 坏形状注册期即抛', async () => {
+    const reg = await registry()
+    const a: PluginPageClientModule = { id: 'alpha', src: '/plugin-assets/alpha/plugin/client.js' }
+    const off = reg.clientModule(a)
+    reg.clientModule({ id: 'beta', src: '/plugin-assets/beta/plugin/client.js' })
+    expect(reg.listClientModules()).toEqual([
+      { id: 'alpha', src: '/plugin-assets/alpha/plugin/client.js' },
+      { id: 'beta', src: '/plugin-assets/beta/plugin/client.js' },
+    ])
+
+    expect(() => reg.clientModule({ id: 'alpha', src: '/x.js' })).toThrow(/id 重复/)
+    expect(() => reg.clientModule({ id: '', src: '/x.js' })).toThrow(PluginPageError)
+    expect(() => reg.clientModule({ id: 'c', src: 'https://evil.test/c.js' })).toThrow(/同源绝对路径/)
+    expect(() => reg.clientModule({ id: 'd', src: '/a/../b.js' })).toThrow(/不能含/)
+    expect(() => reg.clientModule({ id: 'e', src: '//evil.test/c.js' })).toThrow(/协议相对/)
+
+    off()
+    off()
+    expect(reg.listClientModules().map((entry) => entry.id)).toEqual(['beta'])
+  })
+
+  it('★ 真装配：插件 clientModule 进 asm.page（与 script/asset/json 同一份注册表）', async () => {
+    const dir = await tmp()
+    const 插件文件 = join(dir, 'client-plugin.ts')
+    await writeFile(
+      插件文件,
+      `export default {
+  name: 'client-fixture',
+  inject: ['pluginPage'],
+  apply(ctx) {
+    ctx.pluginPage.assets({ id: 'client-fixture', mount: 'plugin', dir: ${JSON.stringify(dir)} })
+    ctx.pluginPage.clientModule({ id: 'client-fixture', src: '/plugin-assets/client-fixture/plugin/client.js' })
+  },
+}
+`,
+    )
+    const 配置 = join(dir, 'daluo.plugins.ts')
+    await writeFile(配置, `export default [{ id: 'client-fixture', name: ${JSON.stringify(插件文件)} }]\n`)
+    const asm = await assembleDecisionContext({ cwd: dir, env: { DALUO_PLUGINS_FILE: 配置 }, builtinTools: [], quiet: true })
+    try {
+      expect(asm.audit.find((row) => row.id === 'client-fixture')?.state).toBe('active')
+      expect(asm.page.listClientModules()).toEqual([{ id: 'client-fixture', src: '/plugin-assets/client-fixture/plugin/client.js' }])
     } finally {
       await asm.dispose()
     }

@@ -10,6 +10,7 @@ import type { ThreadState } from '../useThread.ts'
 import { PermissionBar, type ExpiredAsk } from './AskCards.tsx'
 import { PanelChips, TaskPanelPopover } from './TaskPanels.tsx'
 import { Composer, type ComposerHandle } from './Composer.tsx'
+import { PluginSlot, 页面槽位 } from '../pluginClient/slots.tsx'
 import { GoalBar } from './GoalBar.tsx'
 import { AttachmentDropOverlay, useFileDrop } from './AttachmentDrop.tsx'
 import { QueueDock } from './QueueDock.tsx'
@@ -350,6 +351,8 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
             </span>
           </div>
         ) : null}
+
+        <PluginSlot name={页面槽位.输入卡Dock} />
 
         <Composer
           ref={composerRef}

@@ -688,3 +688,8 @@
 .plug-input:disabled, .plug-select:disabled { opacity: .55; }
 .plug-row-state { margin-left: auto; font-size: 11.5px; color: var(--text-3); }
 .plug-row-state.busy { color: var(--accent, #4c9aff); }
+
+/* 客户端插件槽位（spec/plugin-client.md）：槽位没条目时组件返回 null（不占位） */
+.plugin-slot { display: flex; flex-direction: column; gap: 6px; }
+.plugin-slot-item { min-width: 0; }
+.plugin-demo-badge { font-size: 11.5px; color: var(--accent, #4c9aff); border: 1px dashed var(--border); border-radius: 8px; padding: 4px 8px; background: var(--panel); }
