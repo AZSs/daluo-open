@@ -112,6 +112,33 @@ _Avoid_：把「扫描器判出的源形态」当成「必须原样照搬的形�
 
 读数来源：`node scripts/adapt-dsh-plugin.ts scan <目录> --json`（2026-11-20 本机）。
 
+### 2026-11-20 B 类第一笔：skin-center 的**皮肤资产**吸收（L1 token）
+
+**结论先说**：`@linxin666/dsh-client-ui-skin-center`（0.4.12，Apache-2.0）**不能当 dsh 客户端插件直接跑**——
+它的耦合不在 slot 层：宿主半用 `webServer.tapIndex` 改 index、契约层重映射整套 `--dsw-*` token、
+设置走 dsh 的 settings slot、持久化走 `/api/skin-center/v2/active` remote、还有 DOM 语义适配器与
+`hooks.mjs` 逃逸舱（读它的 README 与 `contracts/` 即知）。造一个能跑它的通用兼容 façade = 复刻 dsh
+Web 运行时，超出「吸收插件」的合理成本。
+
+**但它的皮肤是数据资产，可以吸收**：皮肤 = `skin.json` + `skin.css`（L1 token 重映射）+
+`patches.css`（L3）+ 背景媒体 + 可选 hooks。L1 层只把 `--dsw-*` 换成另一套色板——大罗有自己的
+token（`--bg/--panel/--text/--accent/…`），所以「转换」而不是「运行」：
+
+- 新增 `scripts/convert-dsh-skin.ts`：读 `skin.json` + `skin.css`，按**显式映射表**（18 条）把
+  `--dsw-*` 换成大罗 token，产出 `:root` / `[data-theme="dark"]` 两段 CSS；`var(--dsw-…)` 引用会被
+  解析（`--dsw-skin-scrim` 固定当 0），解析不出的进「缺值」报告；**未映射 token 只报不猜**。
+- 仓库**不复制皮肤内容**：转换在用户机器上跑（输入是用户已装的皮肤目录，输出到用户指定路径）；
+  `fixtures/plugins/dsh-skin-loader.ts` + `dsh-skin-client/client.js` 是消费端示例（`pluginPage.json`
+  给 CSS 文本，客户端插件注入 `<style>`）。
+- 实测（本机 blue-fantasy 0.2.0）：映射 **18** 个 token、未映射 **70** 个（mask/按钮态/品牌层级等，
+  大罗没有一一对应物）、丢弃规则 0（该皮肤 `skin.css` 只有 root/body 规则）、
+  `patches.css`/`backgroundMedia`/`hooks.mjs` 三项**未吸收**（报告逐条列出）。
+- 判据：`packages/core/test/scripts/convert-dsh-skin.test.ts` 6 例（映射/引用解析/light-dark/缺值/
+  未映射/清单校验）；端到端（真 serve + 夹具）：`/plugin-client/manifest` 列出客户端模块、
+  `/plugin-data/dsh-skin/theme.json` 返回转换后的 CSS。
+- **边界**：只到 L1 色板；L2/L3 语义选择器、壁纸背景、hooks、皮肤中心的列表/试穿/持久化 UI 都不吸收
+  （要的话另立 P2b-2：先把大罗的槽位 + 主题 token 体系长到能承载它们）。
+
 ## Testing Decisions
 
 1. **扫描器夹具**（`packages/core/test/scripts/adapt-dsh-plugin.test.ts`，8 例）：A/B/C/混合四种车道、

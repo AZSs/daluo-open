@@ -531,8 +531,16 @@
     验证：core `page.test.ts` 7 例 / server `plugin-page.test.ts` 8 例 / web `pluginClient.test.ts` 6 例全绿；
     **变异 2/2 真红**（去掉同源校验 ⇒ core 红；去掉逐模块隔离 ⇒ web 红）；`npm run typecheck` exit 0；
     `vite build` 通过；lint/budget 绿。
-  - [ ] **P2b：dsh 兼容 façade + skin-center 试转**（下一步）—— `__ModuleLoader__.load` /
-    `ctx.slots.*` 映射 / dsh client 包注入面 / `--dsw-*` 主题与 locale 适配；用 skin-center 做首个试转。
+  - [x] **P2b-1：skin-center 皮肤资产吸收（L1 token 转换器 + 加载器夹具）**（2026-11-20 落地）——
+    结论：skin-center **不能当 dsh 客户端插件直接跑**（耦合在 host `tapIndex` / 整套 `--dsw-*` token /
+    settings slot / remotes / DOM 语义适配器，造通用 façade = 复刻 dsh Web 运行时）；但**皮肤是数据资产**：
+    `scripts/convert-dsh-skin.ts` 按 18 条显式映射把 `--dsw-*` 转成大罗 token（引用解析、缺值/未映射只报不猜、
+    仓库不复制皮肤内容）；`fixtures/plugins/dsh-skin-loader.ts` + 客户端模块做消费端示例。
+    实测 blue-fantasy：映射 18 / 未映射 70 / patches+背景+hooks 未吸收（报告逐条）。验证：转换器 6 例全绿 +
+    真 serve 端到端（manifest 列模块、`theme.json` 返回转换 CSS）。边界：只到 L1 色板。
+  - [ ] **P2b-2：dsh 通用客户端插件兼容 façade**（`__ModuleLoader__.load` / `ctx.slots.*` / dsh client
+    包注入 / locale/theme）——**等第一个真需要它的插件**再做（skin-center 已证明「跑原样」不现实；
+    没有真实消费方前不预造，同决策 4 的顺序）。
   - P3：qiuya-tools + `daluo plugin add/dev`
 
 ### 工具注册表 + 元数据 + waterfall（对齐上游 dsh/sirius-base，spec/tool-registry.md）
