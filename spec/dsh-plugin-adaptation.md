@@ -148,3 +148,19 @@ _Avoid_：把「扫描器判出的源形态」当成「必须原样照搬的形�
 - 判据：`packages/plugin-popo-channel/test/` 19 例（config 7 / status 3 / plugin 6 / 真装配 3），
   其中真装配走 `assembleDecisionContext` 真注册表，写凭据后落盘 0600、状态变 `configured`、
   状态 JSON 搜不到明文。
+
+### 2026-11-20 切片 2：长连接 + 回合桥（popo-channel）
+
+- **收**：移植上游 `lib/stomp.js` / `lib/popo-ws.js` / `lib/popo-crypto.js`（AES 解密），TS 化并注入
+  `WebSocket`/定时器——握手 `token → onceToken → wss/stomp → CONNECT → SUBSCRIBE`、退避重连、同
+  `messageId` 去重、30 分钟旧消息丢弃。
+- **跑**：进程外桥 `POST /chat`（决策 4 的选择；与产品同一套工具/策略/日志），拿 `reply + logFile`。
+- **回**：回复发回原会话；超 3000 字符按码点切片。
+- **续跑**：POPO 会话 ↔ `logFile` 映射落 `<userConfigDir>/popo-channel-state.json`（原子写 0600、
+  坏文件不覆盖、>16 条淘汰最久未用）；同一会话串行、不同会话并行。
+- **状态面**：阶段从 `config-only` 升级为运行时真值（`disabled/unconfigured/connecting/connected/
+  reconnecting/error`），`connection` / `chats` / `lastError` 真填充；凭据与正文仍不回显。
+- 判据：`packages/plugin-popo-channel/test/` **48 例**（假 fetch / 假 WebSocket / 假定时器，离线）；
+  `npm run typecheck` exit 0；check:lint、check:budget 绿。
+- **尚未做**（切片 3+，README 逐条列了）：webhook 回调、会话指令、审批转发、图片/文件、访问控制、
+  agent 工具。**真跑验收待用户**：起 `daluo serve` + 填 POPO 凭据，在 POPO 里发一条做活体核验。

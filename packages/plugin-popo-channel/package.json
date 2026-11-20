@@ -1,8 +1,8 @@
 {
   "name": "@daluo/plugin-popo-channel",
   "private": true,
-  "version": "0.1.0",
-  "description": "POPO IM 机器人通道（移植自 dsh-popo-channel）：长连接/回调收消息、回复发回 POPO。切片 1 = 配置与状态面（传输未接）。",
+  "version": "0.2.0",
+  "description": "POPO IM 机器人通道（移植自 dsh-popo-channel）：长连接收消息、大罗 /chat 跑回合、回复发回 POPO；设置/状态走 pluginUi + pluginPage。",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
@@ -22,7 +22,7 @@
     "version": "0.1.20",
     "license": "MIT",
     "url": null,
-    "note": "切片 1 只重写宿主半的配置/状态面（未搬上游代码）；传输层（lib/popo-api、popo-ws、stomp、outbox…）移植在切片 2，届时保留 MIT 头注与改写说明，见 README 差异表。上游包未声明作者/仓库。"
+    "note": "切片 2 搬运上游 lib/popo-api.js（token/onceToken/send-msg）、lib/popo-ws.js（长连接状态机/去重）、lib/stomp.js（帧编解码）、lib/popo-crypto.js（AES 解密），改写为 TS 并注入 fetch/WebSocket/定时器；文件头注明来源与改写说明，见 README 差异表。上游包未声明作者/仓库。"
   },
   "engines": {
     "node": ">=22.18.0"

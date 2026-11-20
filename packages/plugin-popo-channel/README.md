@@ -3,38 +3,45 @@
 把 **POPO 机器人**接成大罗的一条 IM 通道：在 POPO 里私聊机器人（或群里 @机器人）→ 大罗 Agent 处理 →
 回复发回 POPO。移植自 `dsh-popo-channel@0.1.20`（MIT）。
 
-> **当前是切片 1（2026-11-20）：只做配置与状态面。** 传输（长连接 / HTTP 回调）尚未接入——
-> 通道不会收消息也不会回复。阶段字段如实写 `config-only`，状态面不假装已连接。
+> **当前进度（切片 2，2026-11-20）**：配置面 + 长连接 + 回合桥都已落地；
+> **webhook 回调、会话指令（/new /model /history…）、审批转发、图片/文件消息**尚未做（见「已知限制」）。
 > 转换车道与切片计划见 `spec/dsh-plugin-adaptation.md` / `.scratch/dsh-plugin-adaptation/README.md`。
 
-## 能力（切片 1）
+## 能力
 
-- **6 行设置**（大罗设置页 → 插件 → 插件设置，宿主渲染）：
-  总开关 / 收消息方式 / `appKey` / `appSecret`（密钥行，不回显明文）/ `aesKey`（密钥行）/ REST 基址。
-- **只读状态 JSON**：`GET /plugin-data/popo-channel/status.json`
-  （`pluginPage.json` 接缝；不含凭据与消息正文，`appKey` 只给头 2 位 + 尾 2 位的遮罩）。
-- **配置自己存**：`<userConfigDir>/popo-channel.json`（XDG 规则，原子写 + `0600`；坏文件回退不覆盖）。
-  凭据不进大罗 `settings.json`（`spec/plugin-ui.md` Out of Scope 7：宿主不替插件存值）。
+- **收消息**：POPO WebSocket 长连接（STOMP，无需公网回调）——握手链路为
+  `POST token` → `POST onceToken/get` → `wss://…/stomp?auth_token=…` → `CONNECT` → `SUBSCRIBE`。
+  断线按指数退避重连；同 `messageId` 去重；超过 30 分钟的旧消息丢弃。
+- **跑回合**：入站文本 → 大罗 `POST /chat`（进程外桥；与产品同一套工具/策略/日志）→ 拿 `reply + logFile`。
+- **回消息**：`reply` 发回**原会话**（私聊回发送者、群回群），超 3000 字符按码点切片。
+- **会话续跑**：POPO 会话 ↔ 大罗 `logFile` 的映射持久化在 `<userConfigDir>/popo-channel-state.json`，
+  重启后同一 POPO 会话继续同一个大罗会话；超过 `maxChats`（缺省 16）淘汰最久未用的。
+- **8 行设置**（大罗设置页 → 插件 → 插件设置，宿主渲染；密钥行不回显明文）。
+- **只读状态 JSON**：`GET /plugin-data/popo-channel/status.json`——阶段（`disabled`/`unconfigured`/
+  `connecting`/`connected`/`reconnecting`/`error`）如实反映运行时；含连接状态、会话映射、最近错误；
+  **不含凭据与消息正文**（`appKey` 只回头尾各 2 位遮罩）。
 
 ## 快速开始
 
-在 `~/.config/daluo/plugins.ts` 里加一条（绝对路径最稳）：
-
 ```ts
+// ~/.config/daluo/plugins.ts
 export default [
   {
     id: 'popo-channel',
     name: '/absolute/path/to/daluo/packages/plugin-popo-channel/src/index.ts',
-    config: {
-      // 可选：插件 config 只作「缺省值」，非法字段告警回退，不影响装载
-      // transport: 'long-connection',
-      // apiBaseUrl: 'https://open.popo.example.com',
-    },
   },
 ]
 ```
 
-重启大罗 → 设置 → 插件 → 「插件设置」里填 `appKey` / `appSecret`。状态面：
+1. 起大罗服务端（桥打它）：`daluo serve`（缺省 `http://127.0.0.1:3000`；端口改了就在
+   「大罗服务基址」设置行里跟着改）。
+2. 重启大罗 → 设置 → 插件 → 「插件设置」：填 `appKey` / `appSecret`（有加密事件再填 32 位 `aesKey`）。
+   填齐凭据且总开关打开 ⇒ **自动建立长连接**（状态面变 `connected`）。
+3. 在 POPO 里私聊机器人（或群里 @机器人）发一句话 ⇒ 大罗跑一轮 ⇒ 回复发回原会话。
+
+> serve 设了 `DALUO_SERVE_TOKEN` 时，把 token 填进「大罗服务 token」行；本机 loopback 免 token 可留空。
+
+状态面：
 
 ```bash
 curl -s http://127.0.0.1:<port>/plugin-data/popo-channel/status.json | jq
@@ -42,59 +49,63 @@ curl -s http://127.0.0.1:<port>/plugin-data/popo-channel/status.json | jq
 
 ```json
 {
-  "generatedAt": "2026-11-20T04:00:00.000Z",
-  "phase": "config-only",
-  "enabled": true,
+  "phase": "connected",
   "configured": true,
   "transport": "long-connection",
-  "connection": null,
-  "lastError": null,
-  "webhookPath": "",
-  "chats": [],
-  "config": {
-    "appKeyMasked": "PO••••EY",
-    "appKeySet": true,
-    "appSecretSet": true,
-    "aesKeySet": false,
-    "aesKeyValid": false,
-    "apiBaseUrl": "https://open.popo.example.com"
-  },
-  "note": "切片 1：只做配置与状态面；传输（长连接/HTTP 回调）尚未接入，通道不会收消息也不会回复。"
+  "connection": { "state": "connected", "connected": true, "attempt": 0, "robotUid": "r-1", "lastError": "" },
+  "lastError": "",
+  "chats": [{ "key": "1:u1@example.com", "chatId": "u1@example.com", "sessionType": 1, "logFile": "s-1.jsonl", "lastUsed": "2026-11-20T04:00:00.000Z" }],
+  "config": { "appKeyMasked": "PO••••EY", "appKeySet": true, "appSecretSet": true, "aesKeySet": true, "aesKeyValid": true, "apiBaseUrl": "https://open.popo.example.com", "daluoBaseUrl": "http://127.0.0.1:3000", "daluoTokenSet": false },
+  "note": "长连接已建立：POPO 私聊/群 @ 的消息会进大罗，回复发回原会话"
 }
 ```
 
+## 配置字段（持久化在 `<userConfigDir>/popo-channel.json`）
+
+| 字段 | 类型 | 缺省 | 说明 |
+|---|---|---|---|
+| `enabled` | boolean | `true` | 总开关；关掉 = 断连（配置保留） |
+| `transport` | `'long-connection' \| 'webhook'` | `'long-connection'` | 切片 2 只实现长连接；选 webhook 时**不会收消息**（状态面如实说） |
+| `appKey` / `appSecret` | string | `''` | POPO 机器人凭证；缺一个就休眠（不报错） |
+| `aesKey` | `''` 或 32 字符 | `''` | 事件加密（前 16 AES key、后 16 iv） |
+| `apiBaseUrl` | http(s) 地址 | `https://open.popo.example.com` | POPO REST 基址 |
+| `daluoBaseUrl` | http(s) 地址 | `http://127.0.0.1:3000` | 大罗 serve 基址（桥打 `/chat`） |
+| `daluoToken` | string | `''` | serve 的 Bearer token（本机免 token 留空） |
+
+配置写入：原子写 + `0600`、坏文件回退**不覆盖**；设置行送来的值严格校验（非法抛错），插件 `config`
+里的值宽松合并（告警回退）。
+
 ## 与 dsh 版的差异（逐条）
 
-| 面 | dsh 版（`dsh-popo-channel@0.1.20`） | 大罗版（本包，切片 1） |
+| 面 | dsh 版（`dsh-popo-channel@0.1.20`） | 大罗版（本包） |
 |---|---|---|
 | 宿主配置 | schemastery `Config`（`volatile()` 字段 + profile patch 合并） | 插件自己的 `popo-channel.json` + 插件 `config` 缺省；设置行走 `pluginUi` |
 | 凭据编辑 | 设置页 `settings.section` 的 React 表单（客户端 bundle） | `pluginUi` 的 `text` / `secret` 行（2026-11-20 扩，宿主渲染、不回显明文） |
 | 面板 | 客户端 `client.js` 注册 `plugins.bundle.config` slot，5 秒轮询 `/popo/panel/status` | `pluginPage.json` 的 `status.json`（只读；大罗页面暂无插件详情页 slot） |
-| HTTP 路由 | `webServer.register`（面板端点 + webhook 回调） | 走 `pluginPage.json`；webhook 回调在切片 2（需要 `pluginHost.routes` 或进程外桥） |
-| 收消息 / 回消息 | 已实现（长连接 + REST 发送） | **未实现**（切片 2） |
-| 会话管理（/new /model /history /fork /use…） | 已实现 | **未实现**（切片 3+） |
-| 审批转发（POPO 卡片 + 签名回调） | 已实现 | **未实现**（切片 3） |
-| Agent 侧工具（`popo_channel_status` / `popo_send_message`） | 已实现 | **未实现**（切片 4，走 `pluginTools`） |
+| HTTP 路由 | `webServer.register`（面板端点 + webhook 回调） | 面板走 `pluginPage.json`；webhook 回调**未接**（切片 3） |
+| 会话模型 | 插件内嵌 agent（inject `agents`/`sessions`，preset/权限/指令全接管） | **进程外桥**：`POST /chat` 跑一轮，会话文件即大罗会话；指令/审批等未接 |
+| 会话指令 | `/new /model /history /fork /use /stop /compact` 等 | **未实现**（切片 3+） |
+| 审批转发 | POPO 卡片 + 签名回调 | **未实现**（切片 3） |
+| 图片 / 文件消息 | 接收 + 下载交模型 | 收到非文本消息 ⇒ 回一句「暂时只处理文本」 |
+| 访问控制（白名单） | 有（allow/deny senders、allow chats） | **未实现**（切片 4） |
+| Agent 侧工具 | `popo_channel_status` / `popo_send_message` | **未实现**（切片 4，走 `pluginTools`） |
+| 并发 | 出站全串行、通知合并 | **同一会话串行、不同会话并行**；无通知合并 |
 
-**切片 1 没搬上游代码**：传输层（`lib/popo-api.js`、`popo-ws.js`、`stomp.js`、`outbox.js`、
-`approval*.js`…）在切片 2 移植，届时按 `CLAUDE.md` 的 MIT 溯源规则保留上游头注、在
-`package.json` 的 `upstream` 里记版本，并逐条写改写说明（先例：
-`packages/plugin-boot-animation` 的 README 差异表）。
+**移植来源（MIT 溯源）**：切片 2 搬运了上游 `lib/popo-api.js`（token / onceToken / send-msg）、
+`lib/popo-ws.js`（长连接状态机与去重）、`lib/stomp.js`（帧编解码）、`lib/popo-crypto.js`（AES 解密），
+改写为 TS 并注入 `fetch` / `WebSocket` / 定时器（判据离线跑）；文件头注明上游来源，归属与许可见
+`package.json` 的 `upstream`。
 
-## 配置边界（切片 1 只持久化这 6 个字段）
+## 已知限制（如实记）
 
-| 字段 | 类型 | 缺省 | 说明 |
-|---|---|---|---|
-| `enabled` | boolean | `true` | 总开关；关掉 = 通道不启用（配置保留） |
-| `transport` | `'long-connection' \| 'webhook'` | `'long-connection'` | 收消息方式 |
-| `appKey` | string ≤256 | `''` | POPO 机器人凭证 |
-| `appSecret` | string ≤1024 | `''` | 与 appKey 成对；状态面只报「已设置」 |
-| `aesKey` | `''` 或恰好 32 字符 | `''` | 事件加密（前 16 AES key、后 16 iv） |
-| `apiBaseUrl` | http(s) 绝对地址 ≤500 | `https://open.popo.example.com` | REST 基址 |
-
-更细的长连接参数（WS 地址/path/query/destination）、webhook 路径/token、agent 参数、访问控制、
-回复行为、审批、图片/文件——**切片 2 起按真实需要逐项加**，不先铺一张全量表
-（同 `spec/dsh-plugin-adaptation.md` 决策 4：不先造大而空的接缝）。
+- **webhook 模式未接**：选它不会收消息（状态面显示 transport=webhook，但没有回调路由）。
+- **审批会卡住**：`/chat` 的回合如果触发审批，POPO 里没有回答通道（GUI 在等）；建议 POPO 会话用
+  「完全访问」权限预设，或等切片 3 的审批转发。
+- **无会话指令**：`/new`、`/model` 等会被当作普通文本发给 agent（不是命令）。
+- **非文本消息**只回一句提示，不下载/解析图片/文件/卡片。
+- **回复不做 Markdown 转换**：按纯文本发送（上游的 rich_text 渲染在切片 3+）。
+- **单轮超时 10 分钟**（`DaluoClient` 缺省）；超时按失败回 `⚠️ 处理失败：…`。
+- 状态面里 `connection` 是运行时快照，不是持久化状态（重启后重新连接）。
 
 ## 测试
 
@@ -102,15 +113,6 @@ curl -s http://127.0.0.1:<port>/plugin-data/popo-channel/status.json | jq
 npx vitest run packages/plugin-popo-channel/test
 ```
 
-- `config.test.ts`：XDG 规则 / strict 与 lenient 合并 / 原子写 0600 / 坏文件不覆盖 / store 串行落盘；
-- `status.test.ts`：遮罩、`configured` 判据、`webhookPath`、**状态 JSON 搜不到明文**；
-- `plugin.test.ts`：假 ctx 的注册面（1 JSON + 6 行）、行 get/set 真落盘、注册失败整体回滚、disposer 幂等；
-- `seam.integration.test.ts`：**真 `assembleDecisionContext`** 装载（真注册表 + 审计），
-  以及「经真注册表写凭据 ⇒ 落盘 0600 / 状态 configured / 明文不出现在状态 JSON」。
-
-## 移植来源与许可
-
-- 上游：`dsh-popo-channel@0.1.20`，MIT License；本机安装版（`~/dsh-plugins/dsh-popo-channel`）。
-  **上游 package.json 未声明作者与仓库**，故 `upstream.url` 为 `null`；转换前需向上游确认归属。
-- 本包：MIT License。切片 1 是**按上游配置语义重写**的宿主半（未复制源码）；切片 2 起搬运上游
-  `lib/*` 时保留 MIT 头注与改写说明，并在 `upstream.note` 记录范围。
+48 例（10 个文件）：配置 7 / 状态 4 / 插件 7 / 真装配 3 / STOMP 4 / 事件解密 5 / POPO API 5 /
+大罗客户端 3 / 桥 6 / 长连接 4。判据全部离线（假 fetch、假 WebSocket、假定时器），不连真 POPO。
+真跑验收需要你的 POPO 机器人凭据 + 起 `daluo serve`（步骤见「快速开始」）。

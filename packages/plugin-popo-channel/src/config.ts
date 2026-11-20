@@ -16,11 +16,11 @@
  * `volatile()` 字段 + 插件配置合并；本包用「文件 + 插件 config 缺省」两段，设置行走
  * `pluginUi` 的 `text`/`secret` 行（2026-11-20 扩，见 `spec/plugin-ui.md`）。凭据不落 daluo 设置。
  */
-import { randomBytes } from 'node:crypto'
-import { mkdir, open, rename, unlink } from 'node:fs/promises'
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
+
+import { writeJsonAtomically } from './json-file.ts'
 
 /** 收消息方式（与 dsh 版同值）。 */
 export const TRANSPORTS = ['long-connection', 'webhook'] as const
@@ -41,6 +41,10 @@ export interface PopoConfig {
   aesKey: string
   /** REST 基址；私有化 / 测试环境可整体替换。 */
   apiBaseUrl: string
+  /** 大罗 HTTP 服务的基址（切片 2 的桥打 `/chat` 用；与 REST 基址无关）。 */
+  daluoBaseUrl: string
+  /** 大罗 serve 的 Bearer token（loopback 免 token 时可留空；留空 = 不带 Authorization）。 */
+  daluoToken: string
 }
 
 /** 文档化的缺省值（与 dsh 版 `Config` 的 default 一致；`enabled` 是本包新增的总开关）。 */
@@ -51,6 +55,8 @@ export const DEFAULT_CONFIG: PopoConfig = {
   appSecret: '',
   aesKey: '',
   apiBaseUrl: 'https://open.popo.example.com',
+  daluoBaseUrl: 'http://127.0.0.1:3000',
+  daluoToken: '',
 }
 
 /** 插件 `config:`（`daluo.plugins.ts` 条目里的 config）——宽松合并用，字段都可省。 */
@@ -60,7 +66,7 @@ export type PopoConfigPatch = Partial<PopoConfig>
 export const CONFIG_FILE_NAME = 'popo-channel.json'
 
 /** 会被读/写的字段（**只有这些**；手写进去的其它键一律忽略）。 */
-const CONFIG_KEYS = ['enabled', 'transport', 'appKey', 'appSecret', 'aesKey', 'apiBaseUrl'] as const
+const CONFIG_KEYS = ['enabled', 'transport', 'appKey', 'appSecret', 'aesKey', 'apiBaseUrl', 'daluoBaseUrl', 'daluoToken'] as const
 
 /** 字段长度上限：凭据不是自由文本，无上限的输入面等于任意大的请求体（同 R4 口径）。 */
 export const LIMITS = {
@@ -68,6 +74,8 @@ export const LIMITS = {
   appSecret: 1024,
   aesKey: 32,
   apiBaseUrl: 500,
+  daluoBaseUrl: 500,
+  daluoToken: 1024,
 } as const
 
 /** 值不合法（设置行的 `set` 据此让端点评 400；插件侧不会看到非法值）。 */
@@ -101,6 +109,8 @@ export function cloneConfig(config: PopoConfig): PopoConfig {
     appSecret: config.appSecret,
     aesKey: config.aesKey,
     apiBaseUrl: config.apiBaseUrl,
+    daluoBaseUrl: config.daluoBaseUrl,
+    daluoToken: config.daluoToken,
   }
 }
 
@@ -125,18 +135,18 @@ function 检查凭据文本(字段: string, value: string, 上限: number): stri
   return trimmed
 }
 
-/** `apiBaseUrl`：只收 http(s) 绝对地址（切默认或填相对路径都当配置错误）。 */
-function 检查地址(value: string): string {
+/** 地址字段（`apiBaseUrl` / `daluoBaseUrl`）：只收 http(s) 绝对地址（相对路径当配置错误）。 */
+function 检查地址(字段: string, value: string, 上限: number): string {
   const trimmed = value.trim()
-  if (trimmed.length > LIMITS.apiBaseUrl) throw new InvalidConfigError(`apiBaseUrl 超过 ${LIMITS.apiBaseUrl} 字符`)
+  if (trimmed.length > 上限) throw new InvalidConfigError(`${字段} 超过 ${上限} 字符`)
   let parsed: URL
   try {
     parsed = new URL(trimmed)
   } catch {
-    throw new InvalidConfigError('apiBaseUrl 要是绝对地址（例如 https://open.popo.example.com）')
+    throw new InvalidConfigError(`${字段} 要是绝对地址（例如 https://open.popo.example.com / http://127.0.0.1:3000）`)
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new InvalidConfigError('apiBaseUrl 只支持 http/https')
+    throw new InvalidConfigError(`${字段} 只支持 http/https`)
   }
   return trimmed.endsWith('/') ? trimmed.slice(0, -1) : trimmed
 }
@@ -174,7 +184,15 @@ export function applyConfigPatch(current: PopoConfig, patch: Record<string, unkn
         break
       case 'apiBaseUrl':
         if (typeof raw !== 'string') throw new InvalidConfigError('apiBaseUrl 只收字符串')
-        next.apiBaseUrl = 检查地址(raw)
+        next.apiBaseUrl = 检查地址('apiBaseUrl', raw, LIMITS.apiBaseUrl)
+        break
+      case 'daluoBaseUrl':
+        if (typeof raw !== 'string') throw new InvalidConfigError('daluoBaseUrl 只收字符串')
+        next.daluoBaseUrl = 检查地址('daluoBaseUrl', raw, LIMITS.daluoBaseUrl)
+        break
+      case 'daluoToken':
+        if (typeof raw !== 'string') throw new InvalidConfigError('daluoToken 只收字符串')
+        next.daluoToken = 检查凭据文本('daluoToken', raw, LIMITS.daluoToken)
         break
     }
   }
@@ -234,6 +252,12 @@ function 抄字段(目标: PopoConfig, 源: PopoConfig, key: (typeof CONFIG_KEYS
     case 'apiBaseUrl':
       目标.apiBaseUrl = 源.apiBaseUrl
       break
+    case 'daluoBaseUrl':
+      目标.daluoBaseUrl = 源.daluoBaseUrl
+      break
+    case 'daluoToken':
+      目标.daluoToken = 源.daluoToken
+      break
   }
 }
 
@@ -288,27 +312,7 @@ export function loadConfig(file: string, fallback: PopoConfig = DEFAULT_CONFIG):
  * 崩溃语义：rename 前崩 ⇒ 目标还是旧内容；rename 后崩 ⇒ 新内容已完整落盘。
  */
 export async function writeConfig(file: string, config: PopoConfig): Promise<void> {
-  const content = `${JSON.stringify(cloneConfig(config), null, 2)}\n`
-  const dir = dirname(file)
-  await mkdir(dir, { recursive: true })
-  const temp = `${file}.${randomBytes(4).toString('hex')}.tmp`
-  const handle = await open(temp, 'wx', 0o600)
-  try {
-    await handle.writeFile(content, 'utf8')
-    await handle.sync()
-  } finally {
-    await handle.close()
-  }
-  try {
-    await rename(temp, file)
-  } catch (error) {
-    try {
-      await unlink(temp)
-    } catch {
-      // 清理失败不吞原始 rename 错误。
-    }
-    throw error
-  }
+  await writeJsonAtomically(file, cloneConfig(config))
 }
 
 /**

@@ -66,12 +66,13 @@ describe('真装配：状态 JSON 与设置行都进真注册表', () => {
     expect(asm.audit.map((row) => `${row.id}:${row.state}`)).toContain('popo-channel:active')
 
     const status = (await asm.page.readJson(PLUGIN_NAME, 'status.json')) as PopoChannelStatus
-    expect(status.phase).toBe('config-only')
+    expect(status.phase).toBe('unconfigured')
     expect(status.configured).toBe(false)
-    expect(status.note).toContain('切片 1')
+    expect(status.connection).toBeNull()
+    expect(status.note).toContain('appKey')
 
     const ids = asm.ui.list().map((row) => row.id)
-    for (const suffix of ['enabled', 'transport', 'app-key', 'app-secret', 'aes-key', 'api-base-url']) {
+    for (const suffix of ['enabled', 'transport', 'app-key', 'app-secret', 'aes-key', 'api-base-url', 'daluo-base-url', 'daluo-token']) {
       expect(ids).toContain(`popo-channel:${suffix}`)
     }
     const secret = asm.ui.list().find((row) => row.id === 'popo-channel:app-secret')
@@ -81,10 +82,13 @@ describe('真装配：状态 JSON 与设置行都进真注册表', () => {
   it('★ 经真注册表写凭据 ⇒ 落盘 0600、状态变 configured、状态 JSON 里搜不到明文', async () => {
     const fx = await fixture()
     const asm = await assemble(fx)
+    // 先关总开关：否则填上凭据会立刻建真连接（本用例只验注册表与落盘，判据不连外网）。
+    await asm.ui.set('popo-channel:enabled', false)
     await asm.ui.set('popo-channel:app-key', 'PLAINTEXT-KEY-123')
     await asm.ui.set('popo-channel:app-secret', 'PLAINTEXT-SECRET-456')
 
     const status = (await asm.page.readJson(PLUGIN_NAME, 'status.json')) as PopoChannelStatus
+    expect(status.phase).toBe('disabled')
     expect(status.configured).toBe(true)
     expect(status.config.appKeyMasked).toBe('PL••••23')
     const json = JSON.stringify(status)
