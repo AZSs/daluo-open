@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
 
 import { slashCommands } from '../data.ts'
+import { 上下文档位, 解析上下文百分比 } from '../ctxUsage.ts'
 import { fetchRefs, type RefCandidate } from '../sessionInput.ts'
 import { composePrompt, refLabel, type MentionRef } from '../composerMentions.ts'
 import { fetchModels, setModel as 切换模型API, type ModelsData } from '../api.ts'
@@ -44,6 +45,46 @@ export interface ComposerHandle {
 type Menu =
   | { readonly kind: 'mention'; readonly query: string }
   | { readonly kind: 'slash'; readonly query: string }
+
+/**
+ * 上下文用量的**环形图**（2026-11-20 用户口径：`ctx 0%` 那行文字改成圆圈环形图）。
+ *
+ * 环按百分比画弧（`stroke-dasharray`/`offset`，不引图表库）；中心是读数，鼠标悬停给完整文案。
+ * 读数解析不出（`ctx —`）时画空环 + 「—」——不猜百分比。
+ */
+function ContextRing({ label }: { readonly label: string }) {
+  const 百分比 = 解析上下文百分比(label)
+  const 档 = 上下文档位(百分比)
+  const 半径 = 7
+  const 周长 = 2 * Math.PI * 半径
+  const 进度 = 百分比 === null ? 0 : 百分比 / 100
+  const 颜色 = 档 === 'danger' ? 'var(--red)' : 档 === 'warn' ? 'var(--amber)' : 档 === 'none' ? 'var(--text-3)' : 'var(--accent)'
+  return (
+    <button
+      className={`ctx-ring ${档}`}
+      title={`上下文用量：${label.replace(/^ctx\s*/u, '')}（环形图；≥80% 提醒、≥95% 危险）`}
+      aria-label={`上下文用量 ${label}`}
+    >
+      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+        <circle cx="9" cy="9" r={半径} fill="none" stroke="var(--border-strong)" strokeWidth="2" opacity="0.55" />
+        <circle
+          cx="9"
+          cy="9"
+          r={半径}
+          fill="none"
+          stroke={颜色}
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeDasharray={周长}
+          strokeDashoffset={周长 * (1 - 进度)}
+          transform="rotate(-90 9 9)"
+          style={{ transition: 'stroke-dashoffset .2s ease, stroke .2s ease' }}
+        />
+      </svg>
+      <span className="ctx-pct">{百分比 === null ? '—' : `${String(Math.round(百分比))}%`}</span>
+    </button>
+  )
+}
 
 /** 输入卡：多行自适应 + 附件/引用 chips + `@`/`/` 菜单 + 模型选择 + 发送/停止。 */
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
@@ -596,9 +637,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             ) : null}
           </span>
         )}
-        <button className="tool-btn g" title="上下文用量">
-          {contextLabel}
-        </button>
+        <ContextRing label={contextLabel} />
         <button
           className={planMode === true ? 'plan-toggle on' : 'plan-toggle'}
           type="button"

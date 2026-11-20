@@ -757,3 +757,14 @@
   .model-provider { font-size: 10.5px; color: var(--text-3); }
   .model-note { padding: 8px; font-size: 11.5px; color: var(--text-3); }
   .model-error { margin: 2px 6px 4px; font-size: 11.5px; color: var(--red); }
+
+  /* ── 上下文用量环形图（2026-11-20：替换 `ctx N%` 文字） ───────────── */
+  .ctx-ring {
+    display: inline-flex; align-items: center; gap: 3px;
+    padding: 2px 4px; border: 0; border-radius: 8px; background: transparent;
+    color: var(--text-2); cursor: default;
+  }
+  .ctx-ring:hover { background: var(--panel-2); }
+  .ctx-ring .ctx-pct { font-size: 10px; font-variant-numeric: tabular-nums; color: var(--text-3); min-width: 20px; text-align: left; }
+  .ctx-ring.warn .ctx-pct { color: var(--amber); }
+  .ctx-ring.danger .ctx-pct { color: var(--red); }
