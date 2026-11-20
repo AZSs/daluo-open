@@ -712,3 +712,23 @@
   .env-item .tag { margin-left: auto; font-size: 10.5px; color: var(--text-3); border: 1px solid var(--border); border-radius: 999px; padding: 1px 6px; }
   .env-note { padding: 6px 8px; font-size: 11px; color: var(--text-3); line-height: 1.5; }
   .env-error { padding: 6px 8px; font-size: 11.5px; color: var(--red); line-height: 1.5; }
+
+  /* ── `!` 本机命令结果卡（spec/web-shell.md；不进会话日志） ───────────── */
+  .shell-result {
+    margin: 8px 0 2px; padding: 8px 10px; border-radius: 10px;
+    border: 1px solid var(--border); background: var(--panel-2);
+    font-size: 12px;
+  }
+  .shell-result.err { border-color: color-mix(in srgb, var(--red) 45%, var(--border)); }
+  .shell-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .shell-prompt { color: var(--text-3); font-family: var(--mono); }
+  .shell-cmd { font-family: var(--mono); font-size: 11.5px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 46%; }
+  .shell-state { flex: 0 0 auto; font-size: 11px; color: var(--text-3); border: 1px solid var(--border); border-radius: 999px; padding: 1px 7px; }
+  .shell-result.ok .shell-state { color: var(--green); border-color: color-mix(in srgb, var(--green) 40%, var(--border)); }
+  .shell-result.err .shell-state { color: var(--red); border-color: color-mix(in srgb, var(--red) 40%, var(--border)); }
+  .shell-head .grow { flex: 1; }
+  .shell-note { font-size: 10.5px; color: var(--text-3); white-space: nowrap; }
+  .shell-x { border: 0; background: transparent; color: var(--text-3); cursor: pointer; padding: 0 2px; font-size: 11px; }
+  .shell-x:hover { color: var(--text); }
+  .shell-out { margin: 7px 0 0; padding: 8px; max-height: 220px; overflow: auto; border-radius: 7px; background: var(--panel); border: 1px solid var(--border); font-family: var(--mono); font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+  .shell-empty { margin-top: 6px; color: var(--text-3); font-size: 11.5px; }

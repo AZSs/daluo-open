@@ -1,13 +1,18 @@
 /**
  * 终端面板的**宿主端点**（spec/web-terminal.md）——`server.ts` 拆分第 2 刀（2026-11-11）。
  *
- * 九条路由搬到一个文件，因为它们共享同一套机制：一枚浏览器面板 = 一个持久 shell，
+ * 十条路由搬到一个文件，因为它们共享同一套机制：一枚浏览器面板 = 一个持久 shell，
+ * （第十条是 `!` 本机命令的一次性执行 `POST /shell`——同属「跑 shell」这一域，见 `spec/web-shell.md`）；
+ * 一次性执行与持久 PTY 的区别只在「要不要留住会话」，信任面是同一个。
  * 存取都走 `TerminalRegistry`；尺寸/信号/写上限三个常量也只在这组端点里有意义。
  *
  * **为什么是工厂而不是把注册表塞进参数**：`terminals` 由载体（`createDaluoFetch`）持有并被
  * `close()` 一起收，路由模块不该知道它怎么建；`root` 必须是 **getter**——切工作区之后新开的终端
  * 要落在新根上（拿一份快照会在切根后仍开在旧目录）。
  */
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+
 import type { RouteDef } from './routes.ts'
 import { NOSNIFF, json, readJsonObject } from './http-primitives.ts'
 import { fileErrorStatus, resolveWorkspacePath } from './files.ts'
@@ -19,6 +24,11 @@ export interface TerminalRoutesDeps {
   readonly terminals: TerminalRegistry
   /** 活动工作区根——**getter**，切根之后必须跟着变（见文件头注）。 */
   readonly root: () => string
+  /**
+   * 宿主合成的那份 env（与 `/provider` 读配置走同一份，`serve` 交的是 merged）。
+   * `!` 本机命令用它执行——不是在库里去读 `process.env`（那条纪律有结构门盯着）。
+   */
+  readonly env: Record<string, string | undefined>
 }
 
 /** 一次往终端写多少字节的上限（面板粘贴的上限；超了 413——别把 shell 的输入缓冲灌爆）。 */
@@ -28,8 +38,23 @@ const TERMINAL_SNAPSHOT_LINES = 2000
 /** 允许发给终端的信号（与 core 的 `TerminalSignal` 同集合；不认的一律 400）。 */
 const TERMINAL_SIGNALS: readonly TerminalSignal[] = ['SIGINT', 'SIGTERM', 'SIGKILL', 'SIGTSTP', 'SIGHUP']
 
+const execFileAsync = promisify(execFile)
+
+/** `!` 本机命令的长度上限（再长也不是一行命令，是误粘贴）。 */
+export const SHELL_COMMAND_MAX = 8_000
+/** `!` 本机命令的整体超时（长命令要能杀）。 */
+export const SHELL_TIMEOUT_MS = 120_000
+/** 返回页面的输出上限（stdout/stderr 合起来；超了截断并标 truncated）。 */
+export const SHELL_OUTPUT_MAX = 64 * 1024
+const SHELL_BUFFER_MAX = 4 * SHELL_OUTPUT_MAX
+
+function 截断输出(text: string, 预算: number): { text: string; truncated: boolean } {
+  if (text.length <= 预算) return { text, truncated: false }
+  return { text: text.slice(0, 预算), truncated: true }
+}
+
 export function terminalRoutes(deps: TerminalRoutesDeps): RouteDef[] {
-  const { terminals, root } = deps
+  const { terminals, root, env } = deps
   return [
     {
       method: 'GET',
@@ -270,6 +295,59 @@ export function terminalRoutes(deps: TerminalRoutesDeps): RouteDef[] {
           return json(400, { error: `不认的信号：${String(signal)}`, code: 'bad-request' })
         }
         return json(200, { delivered: session.signal(signal as TerminalSignal) })
+      },
+    },
+    {
+      method: 'POST',
+      path: '/shell',
+      // 一次性跑本机命令（`!`，spec/web-shell.md）：不进会话日志、模型看不到；与终端面板同一信任域。
+      auth: 'any',
+      run: async (request) => {
+        const body = await readJsonObject(request)
+        if (body === null) return json(400, { error: 'body 非 JSON', code: 'bad-request' })
+        const command = typeof body.command === 'string' ? body.command.trim() : ''
+        if (command === '') return json(400, { error: '缺 command（要跑的本机命令）', code: 'bad-request' })
+        if (command.length > SHELL_COMMAND_MAX) return json(400, { error: `command 过长（上限 ${String(SHELL_COMMAND_MAX)} 字符）`, code: 'bad-request' })
+        if (command.includes('\0')) return json(400, { error: 'command 不能含 NUL', code: 'bad-request' })
+        const cwd = root()
+        const 起 = Date.now()
+        try {
+          const { stdout, stderr } = await execFileAsync('bash', ['-lc', command], {
+            cwd,
+            timeout: SHELL_TIMEOUT_MS,
+            maxBuffer: SHELL_BUFFER_MAX,
+            env,
+          })
+          const 出 = 截断输出(String(stdout), SHELL_OUTPUT_MAX)
+          const 错 = 截断输出(String(stderr), Math.max(0, SHELL_OUTPUT_MAX - 出.text.length))
+          return json(200, {
+            ok: true, command, cwd, exitCode: 0,
+            stdout: 出.text, stderr: 错.text,
+            truncated: 出.truncated || 错.truncated,
+            durationMs: Date.now() - 起,
+          }, NOSNIFF)
+        } catch (error) {
+          const err = error as { code?: number | string; killed?: boolean; stdout?: string; stderr?: string; message?: string }
+          if (err.killed === true) {
+            return json(200, {
+              ok: false, command, cwd, exitCode: null,
+              stdout: String(err.stdout ?? ''), stderr: String(err.stderr ?? ''),
+              truncated: false, durationMs: Date.now() - 起,
+              error: `命令超时（${String(SHELL_TIMEOUT_MS)}ms）被终止`,
+            }, NOSNIFF)
+          }
+          if (typeof err.code === 'number') {
+            const 出 = 截断输出(String(err.stdout ?? ''), SHELL_OUTPUT_MAX)
+            const 错 = 截断输出(String(err.stderr ?? ''), Math.max(0, SHELL_OUTPUT_MAX - 出.text.length))
+            return json(200, {
+              ok: false, command, cwd, exitCode: err.code,
+              stdout: 出.text, stderr: 错.text,
+              truncated: 出.truncated || 错.truncated,
+              durationMs: Date.now() - 起,
+            }, NOSNIFF)
+          }
+          return json(500, { error: err.message ?? '本机命令起不来', code: 'internal' })
+        }
       },
     },
     {

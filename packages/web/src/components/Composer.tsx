@@ -4,6 +4,7 @@ import { modelOptions, slashCommands } from '../data.ts'
 import { fetchRefs, type RefCandidate } from '../sessionInput.ts'
 import { composePrompt, refLabel, type MentionRef } from '../composerMentions.ts'
 import { fetchModels } from '../api.ts'
+import { runShellCommand, 本机命令错误结果, type ShellResult } from '../shellApi.ts'
 import { 解析目标命令 } from '../goalCommand.ts'
 import { 上传附件, 可以发送, 图片发送提示, 图片引用, 图片占位文本, 是图片附件, 格式化字节, 粘贴文件名, 新附件ID, 附件引用, type 附件项 } from '../attachments.ts'
 
@@ -54,6 +55,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const textarea = useRef<HTMLTextAreaElement>(null)
   const filePicker = useRef<HTMLInputElement>(null)
   const [附件, set附件] = useState<readonly 附件项[]>([])
+  /** `!` 本机命令的最近一次结果（只在输入卡里显示；不进会话日志，模型看不到）。 */
+  const [本机命令结果, set本机命令结果] = useState<ShellResult | null>(null)
+  const [本机命令中, set本机命令中] = useState(false)
   const [refs, setRefs] = useState<readonly MentionRef[]>([])
   const [menu, setMenu] = useState<Menu | null>(null)
   const [menuIndex, setMenuIndex] = useState(0)
@@ -190,7 +194,33 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     return true
   }
 
+  /** `!` 本机命令：不进模型、不进会话日志；结果只在输入卡里给一张卡（spec/web-shell.md）。 */
+  const 跑本机命令 = async (原文: string): Promise<void> => {
+    const 命令 = 原文.trimStart().slice(1).trim()
+    if (命令 === '') {
+      set本机命令结果(本机命令错误结果('', '用法：`!<命令>`（例：`!git status`）'))
+      return
+    }
+    set本机命令中(true)
+    set本机命令结果(null)
+    try {
+      set本机命令结果(await runShellCommand(命令))
+      onChange('')
+      setRefs([])
+    } catch (error) {
+      set本机命令结果(本机命令错误结果(命令, error instanceof Error ? error.message : String(error)))
+    } finally {
+      set本机命令中(false)
+    }
+  }
+
   const 发送 = (): void => {
+    if (本机命令中) return
+    // 只认**第一个非空白字符**是 `!`：`!` 之后原样交给 shell（与 TUI 刀21 的口径一致）
+    if (value.trimStart().startsWith('!')) {
+      void 跑本机命令(value)
+      return
+    }
     if (图片被拦()) return
     const 图 = 图片引用(附件)
     const 正文 = composePrompt(value, [...refs, ...附件引用(附件)])
@@ -404,6 +434,31 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           添加文件(图片.map((file, index) => new File([file], 粘贴文件名(now, index), { type: file.type })))
         }}
       />
+
+      {本机命令结果 === null ? null : (
+        <div className={本机命令结果.ok ? 'shell-result ok' : 'shell-result err'}>
+          <div className="shell-head">
+            <span className="shell-prompt">$</span>
+            <code className="shell-cmd">{本机命令结果.command === '' ? '（空命令）' : 本机命令结果.command}</code>
+            <span className="shell-state">
+              {本机命令结果.error !== undefined
+                ? 本机命令结果.error
+                : 本机命令结果.ok
+                  ? `完成 ${(本机命令结果.durationMs / 1000).toFixed(1)}s`
+                  : `退出码 ${String(本机命令结果.exitCode ?? '—')}`}
+            </span>
+            <span className="grow" />
+            <span className="shell-note">本机命令 · 不进会话日志（模型看不到）</span>
+            <button className="shell-x" title="收起" aria-label="收起本机命令结果" onClick={() => { set本机命令结果(null) }}>✕</button>
+          </div>
+          {(() => {
+            const 输出 = [本机命令结果.stdout, 本机命令结果.stderr].filter((段) => 段 !== '').join('')
+            if (输出 === '') return 本机命令结果.error === undefined ? <div className="shell-empty">（无输出）</div> : null
+            return <pre className="shell-out">{本机命令结果.truncated ? `${输出}
+…（输出已截断）` : 输出}</pre>
+          })()}
+        </div>
+      )}
 
       {输入提示 === null ? null : (
         <div className="att-error">

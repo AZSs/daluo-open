@@ -446,6 +446,14 @@
 - [x] **run 收尾后进程被后台任务吊住**（2026-11-19，GitHub issue #48）—— **已落**（`shutdown()` + `unref` +
   结构化输出 `background_tasks_pending`；墙钟 60388ms → 383ms）。
   - 判据 / 落法 / 验证的原文 → `TODO-archive/done-evidence.md` §「run 收尾后进程被后台任务吊住」
+- [x] **网页输入卡 `!` 本机命令（2026-11-20 用户口径）** —— 此前 `!` 只把字符塞进草稿，发送时
+  当普通正文发给模型（用户实测「没什么效果」）。现在：以 `!` 开头 → `POST /shell` 一次性执行，
+  结果卡显示在输入卡内（命令/状态/退出码/输出/截断/耗时 + 「不进会话日志（模型看不到）」），
+  不调 `onSend`、不落事件。服务端有界：命令 ≤8,000 字符、超时 120s、输出 ≤64KB（超了标 truncated）；
+  非零退出码走 200+`ok:false`；空命令/坏 body 400、无身份 401。信任面与网页终端面板同域
+  （不是越权近路）。`spec/web-shell.md` 立项、`spec/web-ui.md` 决策 76 同步。
+  验证：`packages/server/test/shell.test.ts` 2 例（真跑 + 身份/参数门）；route 条数 93→94 三处同步；
+  typecheck exit 0；vite build 通过；lint 绿。
 - [x] **环境条三个选择器可点（2026-11-20 用户口径）** —— 输入卡下方「本地 / 工作目录 / 分支」此前是
   硬编码死按钮；现在：
   · 工作目录：`GET /workspaces` 列可切换根 → `POST /workspace` 切根 → 刷新页面（有会话在跑服务端 409）；
