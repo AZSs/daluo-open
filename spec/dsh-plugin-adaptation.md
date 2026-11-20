@@ -149,7 +149,13 @@ token（`--bg/--panel/--text/--accent/…`），所以「转换」而不是「�
   皮肤里针对这些锚点的 L2 规则才会命中；dsh 专属类名（`.aionui-*` 等）不命中大罗 DOM，**无害**。
   安全管线：`@import`/`@font-face`/外部或 `data:` URL 拒绝并计数；`@media`/`@supports` 递归作用域；
   `@keyframes` 保留。
-- **边界**：hooks（受信逃逸舱）与皮肤中心的列表/试穿/远程持久化 UI 不吸收（要的话另立 P2b-2）。
+- **设置页「皮肤」分区（2026-11-20）**：`spec/plugin-client.md` 新增 `settings.section` 槽位
+  （条目带 `title`，设置页左侧导航出现「插件设置 → 皮肤」，内容区画插件自己的页面）。
+  dsh-skin 客户端插件据此实现皮肤中心式页面：皮肤卡片（预览图 light/dark）+ **试穿 / 应用 /
+  恢复默认 / 当前激活** 标记 + 两个滑杆（面板透明度 `--dsw-skin-scrim`、壁纸模糊）。
+  试穿走每皮肤一个只读端点 `/plugin-data/dsh-skin/skin-<id>.json`（不落盘）；应用/恢复默认写
+  `POST /plugin-ui`（`dsh-skin:active` 行）后刷新。
+- **边界**：hooks（受信逃逸舱）与皮肤中心的**远程市场/下载**不吸收（要的话另立 P2b-2）。
   实测 blue-fantasy（完整版）：映射 23 / 未映射 65 / **作用域规则 103 条** / 安全拒绝 0 / 未解析引用 0；
   产出 CSS 25,253 字符，含 `[data-dsh-part="dialog"]` 与 `::-webkit-scrollbar-thumb` 规则。
 - 实测（完整产物）：blue-fantasy 转换后 CSS 928 字符（含 `--dsw-skin-scrim: 1`）、sidecar 631 字节；

@@ -13,6 +13,8 @@ export interface 槽位条目 {
   id: string
   order: number
   Component: unknown
+  /** 设置分区等「带标题」的槽位用（导航项文案）；其它槽位可省。 */
+  title?: string
 }
 
 /** 注册形状问题（注册期即抛）。 */
@@ -32,14 +34,24 @@ export class 槽位注册表 {
   private version = 0
 
   /** 注册一条；返回 disposer（幂等）。形状不合法 / 重复 → 抛错。 */
-  register(pluginId: string, entry: { slot: string; id: string; order?: number; Component: unknown }): () => void {
+  register(
+    pluginId: string,
+    entry: { slot: string; id: string; order?: number; Component: unknown; title?: string },
+  ): () => void {
     if (typeof pluginId !== 'string' || pluginId === '') throw new 槽位注册错误('pluginId 必须是非空字符串')
     if (typeof entry.slot !== 'string' || entry.slot === '') throw new 槽位注册错误('slot 必须是非空字符串')
     if (typeof entry.id !== 'string' || entry.id === '') throw new 槽位注册错误('id 必须是非空字符串')
     if (entry.Component === undefined || entry.Component === null) throw new 槽位注册错误(`slot ${entry.slot} 的 Component 为空`)
     const order = entry.order ?? 100
     if (!Number.isFinite(order)) throw new 槽位注册错误(`order 必须是有限数字（收到 ${String(entry.order)}）`)
-    const 记录: 槽位条目 = { slot: entry.slot, pluginId, id: entry.id, order, Component: entry.Component }
+    const 记录: 槽位条目 = {
+      slot: entry.slot,
+      pluginId,
+      id: entry.id,
+      order,
+      Component: entry.Component,
+      ...(typeof entry.title === 'string' && entry.title !== '' ? { title: entry.title } : {}),
+    }
     if (this.entries.some((item) => 键(item) === 键(记录))) {
       throw new 槽位注册错误(`重复注册：${entry.slot} / ${pluginId} / ${entry.id}`)
     }

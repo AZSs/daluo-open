@@ -12,6 +12,8 @@ import { 全局槽位注册表 } from './registry.ts'
 export const 页面槽位 = {
   /** 输入卡上方（草稿区之外的插件展示位）。 */
   输入卡Dock: 'conversation.composer.dock',
+  /** 设置页分区：条目要带 `title`（左侧导航文案），组件画在设置内容区。 */
+  设置分区: 'settings.section',
 } as const
 
 /** 渲染一个槽位。`name` 取 `页面槽位` 里的常量（或运行时已知的第三方槽位名）。 */

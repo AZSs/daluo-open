@@ -546,7 +546,10 @@
     message-body/scrollport/composer-input/queue-dock/new-session）。实测 blue-fantasy：映射 23 / 未映射 65 /
     **作用域规则 103** / 拒绝 0 / 未解析引用 0；产出 CSS 25,253 字符；真 serve：theme.json 200
     （176 处作用域）、含 dialog 与 scrollbar 规则、壁纸仍 200（214,984 字节）。验证：转换器 12 例全绿。
-    边界：hooks 与皮肤中心的列表/试穿/持久化 UI 不吸收。
+    **设置页皮肤中心（同日）**：`spec/plugin-client.md` 新增 `settings.section` 槽位（带 `title` 元数据），
+    设置页左侧出现「插件设置 → 皮肤」；dsh-skin 客户端插件实现卡片（预览图）+ 试穿/应用/恢复默认/
+    当前激活 + 滑杆（面板透明度 `--dsw-skin-scrim`、壁纸模糊）；试穿走每皮肤只读端点不落盘，
+    应用写 `POST /plugin-ui` 后刷新。边界：hooks 与远程市场不吸收。
   - [ ] **P2b-2：dsh 通用客户端插件兼容 façade**（`__ModuleLoader__.load` / `ctx.slots.*` / dsh client
     包注入 / locale/theme）——**等第一个真需要它的插件**再做（skin-center 已证明「跑原样」不现实；
     没有真实消费方前不预造，同决策 4 的顺序）。

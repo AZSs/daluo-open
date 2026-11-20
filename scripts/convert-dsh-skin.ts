@@ -64,6 +64,8 @@ export interface SkinManifest {
   backgroundMedia: boolean
   /** 原样留给消费端（`sidecar`）：light/dark 的 src + scrim 渐变。 */
   background?: Record<string, unknown>
+  /** 预览图（相对皮肤目录；设置页卡片用）。 */
+  preview?: Record<string, unknown>
   hooks: boolean
 }
 
@@ -97,6 +99,8 @@ export interface 皮肤主题Sidecar {
   version?: string
   源目录: string
   backgroundMedia: Record<string, unknown> | null
+  /** 预览图（light/dark 相对路径，如 `preview/light.jpg`）。 */
+  preview: Record<string, unknown> | null
 }
 
 /** 读清单并校验最小形状。 */
@@ -130,6 +134,7 @@ export function 读清单(skinDir: string): SkinManifest {
     ...(typeof contributes.backgroundMedia === 'object' && contributes.backgroundMedia !== null
       ? { background: contributes.backgroundMedia as Record<string, unknown> }
       : {}),
+    ...(typeof 记.preview === 'object' && 记.preview !== null ? { preview: 记.preview as Record<string, unknown> } : {}),
     hooks: typeof 记.facets === 'object' && 记.facets !== null && (记.facets as Record<string, unknown>).client !== undefined,
   }
 }
@@ -412,6 +417,7 @@ export function 转换皮肤(input: { manifest: SkinManifest; css: string; patch
       ...(manifest.version === undefined ? {} : { version: manifest.version }),
       源目录: input.源目录,
       backgroundMedia: manifest.background ?? null,
+      preview: manifest.preview ?? null,
     },
     report: {
       id: manifest.id,
