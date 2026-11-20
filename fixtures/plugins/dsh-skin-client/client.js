@@ -44,7 +44,16 @@ export default {
       }
       const style = document.createElement('style')
       style.dataset.daluoSkin = 'dsh-skin'
-      style.textContent = typeof data.css === 'string' ? data.css : ''
+      // 皮肤 CSS 之后追加一层**组件重置**（同源优先级更高）：皮肤里 L3 的全局
+      // `:focus-visible { outline: 2px solid var(--accent) }` 会把大罗输入卡的
+      // textarea 也套上蓝色外框（2026-11-20 用户反馈：清缓存后仍在）。输入卡自己的
+      // outline 在 daluo 里是刻意置 0 的，这里按组件把那条全局规则收回去。
+      style.textContent = `${typeof data.css === 'string' ? data.css : ''}
+/* daluo 组件重置层（皮肤之后加载，特异性更高）：输入卡不画焦点外框 */
+html[data-dsh-skin] .composer textarea:focus,
+html[data-dsh-skin] .composer textarea:focus-visible { outline: none; }
+html[data-dsh-skin] .composer input:focus,
+html[data-dsh-skin] .composer input:focus-visible { outline: none; }`
       document.head.appendChild(style)
 
       let bg = null

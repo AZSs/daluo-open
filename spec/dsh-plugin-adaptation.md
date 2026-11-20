@@ -242,3 +242,15 @@ token（`--bg/--panel/--text/--accent/…`），所以「转换」而不是「�
 读 `GET /plugin-ui`（设置行）+ `GET /plugin-data/popo-channel/status.json`（运行状态），写走既有
 `POST /plugin-ui`（宿主转发到插件 `set()`，配置原子写 0600 并自动重配连接）。secret 行只显示
 「已设置（留空不修改）」，不回显明文。**未搬**：dsh 页里的 webhook 回调开关（大罗切片 3 未接）。
+
+### 2026-11-20 组件重置层：皮肤的全局 `:focus-visible` 不要套到输入卡
+
+用户反馈「清缓存后蓝色选中框还在」：skin-center 的 `patches.css`（L3）里有一条全局
+`:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }`，转换后作用域是
+`html[data-dsh-skin] :focus-visible`（特异性 0,2,0），**盖过了**大罗输入卡自己的
+`.composer textarea { outline: 0 }`（0,1,1）⇒ 输入卡聚焦又出现蓝框。
+
+处置：皮肤 CSS 之后追加一层**组件重置**（与皮肤同一个 `<style>`，靠后加载 + 特异性更高）：
+`html[data-dsh-skin] .composer textarea:focus(-visible) { outline: none }`（input 同理）。
+口径：皮肤可以改配色/背景/L2-L3，但**大罗刻意不要焦点框的组件**由这层收回——不是把皮肤的
+无障碍规则全删掉（其它元素的 `:focus-visible` 保留，那是皮肤的意图）。
