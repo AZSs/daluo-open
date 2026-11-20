@@ -39,7 +39,7 @@ export function App() {
   const [activeName, setActiveName] = useState<string | null>(初始会话)
   const [title, setTitle] = useState('新会话')
   const [dockOpen, setDockOpen] = useState(true)
-  // 回合改动卡「查看变更」：自增一次 = 打开右栏并切到「Diff」页签（Dock 监听这个信号）
+  // 回合改动卡「查看变更」：自增一次 = 打开右栏并切到「变更」页签（Dock 监听这个信号）
   const [changesSignal, setChangesSignal] = useState(0)
   const [sendError, setSendError] = useState<string | null>(null)
   /** 模块 20：最近一次失败的发送 payload（只存内存；成功/取消后清掉）。 */

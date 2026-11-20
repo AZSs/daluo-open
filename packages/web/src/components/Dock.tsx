@@ -27,7 +27,7 @@ import { TerminalTab } from './dock/TerminalTab.tsx'
 interface DockProps {
   readonly collapsed: boolean
   readonly onToggle: () => void
-  /** 每次自增 = 「打开 Diff 页签」请求（回合改动卡的「查看变更」）；0/不变 = 不动作。 */
+  /** 每次自增 = 「打开变更页签」请求（回合改动卡的「查看变更」）；0/不变 = 不动作。 */
   readonly changesSignal?: number
   /** 「开始」页的「会话数据诊断」：打开轨迹页（App 的 view 切换）。 */
   readonly onOpenTrajectory?: () => void
@@ -37,7 +37,7 @@ interface DockProps {
 
 /** Dock 页签类型：三种面板 + **「开始」启动页**（对齐用户 2026-11-20 截图）。 */
 type 页签类型 = 面板tab | 'start'
-const 类型标签: Record<页签类型, string> = { start: '开始', files: '文件', term: '终端', diff: 'Diff' }
+const 类型标签: Record<页签类型, string> = { start: '开始', files: '文件', term: '终端', diff: '变更' }
 
 /** 一个 Dock 页签（动态列表：可新增/关闭；同一类型允许多个）。 */
 interface 页签 {
@@ -281,7 +281,7 @@ export function Dock({ collapsed, onToggle, changesSignal, onOpenTrajectory, onO
     落盘页签(剩余, 下一个激活)
   }, [页签s, 激活id, 落盘页签, onToggle])
 
-  // 回合改动卡「查看变更」：只切/建 Diff 页签；展开由 App 的 setDockOpen 负责。
+  // 回合改动卡「查看变更」：只切/建变更页签；展开由 App 的 setDockOpen 负责。
   useEffect(() => {
     if ((changesSignal ?? 0) > 0) 切到类型('diff')
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -601,7 +601,6 @@ export function Dock({ collapsed, onToggle, changesSignal, onOpenTrajectory, onO
         <span className="grow" />
         {float ? null : (
           <>
-            <span className="dock-width" title={宽键提示}>{width}px</span>
             <button className="icon-btn" title="浮出面板" aria-label="浮出面板" onClick={() => { 切浮出(true) }}>
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
                 <rect x="3" y="4" width="18" height="16" rx="2" />
@@ -628,7 +627,7 @@ export function Dock({ collapsed, onToggle, changesSignal, onOpenTrajectory, onO
           {facts !== null && (facts.behind ?? 0) > 0 ? <span className="dim">↓{facts.behind}</span> : null}
         </button>
         <span className="grow" />
-        <button className="ft-r" title="打开 Diff" onClick={() => { 切到类型('diff') }}>
+        <button className="ft-r" title="打开变更" onClick={() => { 切到类型('diff') }}>
           {facts === null ? '' : `${String(facts.changed.length)} 个改动`}
         </button>
         <button className="ft-r" title="打开终端" onClick={() => { 切到类型('term') }}>
