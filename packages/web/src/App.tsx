@@ -419,7 +419,13 @@ export function App() {
       </main>
 
       {palette ? <CommandPalette items={paletteItems} onClose={() => { setPalette(false) }} /> : null}
-      <Dock collapsed={!dockOpen} changesSignal={changesSignal} onToggle={() => setDockOpen((open) => !open)} />
+      <Dock
+        collapsed={!dockOpen}
+        changesSignal={changesSignal}
+        onToggle={() => setDockOpen((open) => !open)}
+        onOpenTrajectory={() => { setView('trajectory') }}
+        onOpenPalette={() => { setPalette(true) }}
+      />
       {forkDone === null ? null : (
         <ForkDoneDialog
           info={forkDone}
