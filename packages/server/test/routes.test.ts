@@ -183,10 +183,11 @@ describe('端点表接线（迁移进度闸）', () => {
      * `POST /workspaces/rename`（改显示名）。加的是宿主能力，退役端点无。
      *
      * **2026-11-20 +1**：`GET /plugin-client/manifest`（客户端插件运行时，`spec/plugin-client.md`）。
+     * **2026-11-20 +2**：`GET /git/branches` + `POST /git/branch`（分支选择器，`spec/web-git.md`）。
      */
     const { routes, close } = await 内建路由表()
     try {
-      expect(routes.length, '内建路由条数：加端点写明新增能力，删端点写明退役理由；拆文件不动它').toBe(91)
+      expect(routes.length, '内建路由条数：加端点写明新增能力，删端点写明退役理由；拆文件不动它').toBe(93)
     } finally {
       await close()
     }

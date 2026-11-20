@@ -96,3 +96,15 @@ del 红 `rgb(236,19,19)`、add 绿 `rgb(34,197,94)`）。截图 `shots/56`。
 
 **测试**：`git/ambient-git-env.test.ts`（纯函数：敏感变量摘、非敏感照旧、`GIT_*` 仍摘；真仓库真
 `pre-commit` hook：hook 里读不到 `MY_SECRET`/`MY_API_KEY`，`SAFE_VAR` 照旧传得到）。
+
+## 分支选择器：列表与切换（2026-11-20 补）
+
+只读事实（`/git`）之外，环境条的分支 pill 需要**列表 + 切换**两条：
+
+- `GET /git/branches` → `{ isRepo, branches:[{name,current}], error? }`（`git for-each-ref refs/heads/`；
+  不是仓库 = `isRepo:false`，不是错误）。
+- `POST /git/branch {name}` → 切到**已存在的本地分支**：先 `git rev-parse --verify refs/heads/<name>`
+  验真（不猜 remote 分支——否则"点了一个不存在的分支"会变成"悄悄建一个跟踪分支"），再 `git checkout`。
+  分支名门：空/控制字符/以 `-` 开头 一律拒；git 拒绝（脏树冲突等）把 stderr 原话带回 400。
+- **有会话在跑 → 409**（切分支改整棵工作树，与切项目同一条理由；`repo-routes` 用 `runningLogs.size` 判）。
+- 载体：`repo-routes.ts` 两条路由（服务端改的是工作树，不是会话真相——不落事件日志）。

@@ -31,6 +31,7 @@ export type { AssistantDelta, CompactionSummary, ContentPart, Goal, GoalSet, Mes
 // 只读派生：分支/上游/领先落后/变更清单 + 单文件 diff。页面的「变更」面板用它，
 // 系统提示词那一行（env.gitStatus）也用它的格式化产物——一处算、两处用。
 export { GIT_DIFF_MAX_BYTES, GIT_MAX_FILES, GIT_TIMEOUT_MS, formatGitStatus, parsePorcelainZ, readGitDiff, readGitFacts, safeGitPath, statusLabel } from './git/facts.ts'
+export { branchNameProblem, checkoutGitBranch, listGitBranches, type GitBranch } from './git/branches.ts'
 export type { GitChangedFile, GitFacts } from './git/facts.ts'
 
 // ── 终端 → @daluo/terminal（2026-11-05 拆出，内核边界收敛第 3 刀） ──

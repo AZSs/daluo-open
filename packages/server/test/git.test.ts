@@ -107,3 +107,68 @@ describe.skipIf(!hasGit())('git 端点（spec/web-git.md）', () => {
     }
   })
 })
+
+describe.skipIf(!hasGit())('分支端点（spec/web-git.md 分支选择器）', () => {
+  async function 仓库与主题分支(): Promise<{ dir: string }> {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-git-branch-'))
+    dirs.push(dir)
+    const run = (args: string[]): void => {
+      execFileSync('git', args, { cwd: dir, stdio: 'ignore' })
+    }
+    run(['init', '-q', '.'])
+    run(['config', 'user.email', 't@example.com'])
+    run(['config', 'user.name', 't'])
+    await writeFile(join(dir, 'a.txt'), 'a\n')
+    run(['add', '-A'])
+    run(['commit', '-qm', 'init'])
+    run(['branch', 'topic'])
+    return { dir }
+  }
+
+  it('★ GET /git/branches 列出本地分支；POST /git/branch 真的切过去（/git 的分支跟着变）', async () => {
+    const { dir } = await 仓库与主题分支()
+    const s = await startServer(dir)
+    try {
+      const list = await fetch(`${s.base}/git/branches`, { headers: { cookie: s.cookie } })
+      expect(list.status).toBe(200)
+      const data = (await list.json()) as { isRepo: boolean; branches: { name: string; current: boolean }[] }
+      expect(data.isRepo).toBe(true)
+      expect(data.branches.map((b) => b.name)).toContain('topic')
+      expect(data.branches.filter((b) => b.current)).toHaveLength(1)
+
+      const 切 = await fetch(`${s.base}/git/branch`, {
+        method: 'POST',
+        headers: { cookie: s.cookie, 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'topic' }),
+      })
+      expect(切.status).toBe(200)
+      expect(((await 切.json()) as { branch: string }).branch).toBe('topic')
+      const facts = (await (await fetch(`${s.base}/git`, { headers: { cookie: s.cookie } })).json()) as { branch: string }
+      expect(facts.branch).toBe('topic')
+    } finally {
+      await s.close()
+    }
+  })
+
+  it('★ 不存在的分支 / 坏 body → 400（不猜 remote、不 500）', async () => {
+    const { dir } = await 仓库与主题分支()
+    const s = await startServer(dir)
+    try {
+      const 不存在 = await fetch(`${s.base}/git/branch`, {
+        method: 'POST',
+        headers: { cookie: s.cookie, 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'nope' }),
+      })
+      expect(不存在.status).toBe(400)
+      expect(((await 不存在.json()) as { error: string }).error).toContain('没有这个本地分支')
+      const 坏 = await fetch(`${s.base}/git/branch`, {
+        method: 'POST',
+        headers: { cookie: s.cookie, 'content-type': 'application/json' },
+        body: 'not json',
+      })
+      expect(坏.status).toBe(400)
+    } finally {
+      await s.close()
+    }
+  })
+})
