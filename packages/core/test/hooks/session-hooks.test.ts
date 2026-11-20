@@ -14,7 +14,7 @@ import {
   runPreToolUseHooks,
   type ExternalHookConfig,
 } from '../../src/hooks/external.ts'
-import { beginSessionHooks, endSessionHooks, hookReceiptsFor, stopHooks } from '../../src/hooks/session-hooks.ts'
+import { beginSessionHooks, endSessionHooks, hookReceiptsFor, preCompactHooksForDecision, stopHooks } from '../../src/hooks/session-hooks.ts'
 import { HookExecSchema } from '../../src/session/event/schema.ts'
 
 /**
@@ -205,4 +205,49 @@ describe('runner 接线：SessionStart / Stop / SessionEnd 真发生一次，恢
     expect(回执s.filter((e) => e.type === 'hook/exec' && e.hookEvent === 'SessionEnd' && e.phase === 'done')).toHaveLength(2)
     expect(回执s.filter((e) => e.type === 'hook/exec' && e.hookEvent === 'Stop' && e.phase === 'done')).toHaveLength(2)
   }, 60_000)
+})
+
+
+// ── P1-70 续：SubagentStop + PreCompact（2026-11-20） ─────────────────────────────────────
+describe('SubagentStop（子代理 run 收尾）', () => {
+  it('★ 只触发 SubagentStop，不触发 Stop；同 seed 幂等', async () => {
+    const dir = await tempDir()
+    const 子文件 = join(dir, 'sub.txt')
+    const 主文件 = join(dir, 'main.txt')
+    const log = await EventLog.create(join(dir, 's-sub.jsonl'))
+    await log.append({ sessionId: 's1', seq: log.nextSeq(), ts: new Date().toISOString(), type: 'session/created' } as never)
+    const configs: ExternalHookConfig[] = [计数Hook('Stop', 主文件), 计数Hook('SubagentStop', 子文件)]
+    const ctx = { log, sessionId: 'sub-1', cwd: dir, configs }
+    await stopHooks({ ...ctx, seed: 'run:9' }, 'SubagentStop')
+    await stopHooks({ ...ctx, seed: 'run:9' }, 'SubagentStop')
+    expect(await 行数(子文件), '同 run 只一次').toBe(1)
+    expect(await 行数(主文件), '不误触主 run 的 Stop').toBe(0)
+  })
+})
+
+describe('PreCompact（每次压缩前）', () => {
+  it('★ 每次压缩都通知（不做幂等去重），不同 attempt 各一次；没配就零副作用', async () => {
+    const dir = await tempDir()
+    const 文件 = join(dir, 'precompact.txt')
+    const log = await EventLog.create(join(dir, 's-pc.jsonl'))
+    await log.append({ sessionId: 's1', seq: log.nextSeq(), ts: new Date().toISOString(), type: 'session/created' } as never)
+    const configs: ExternalHookConfig[] = [计数Hook('PreCompact', 文件, { 命令: `echo P >> "${文件}"; printf '{}'` })]
+    const decision = new Context()
+    decision.provide(EXTERNAL_HOOKS_SERVICE, configs)
+    try {
+      await preCompactHooksForDecision({ decision, log, sessionId: 's1', cwd: dir, info: { attempt: 1, keepMessages: 8 } })
+      await preCompactHooksForDecision({ decision, log, sessionId: 's1', cwd: dir, info: { attempt: 2, keepMessages: 4, force: true } })
+      expect(await 行数(文件), '两次压缩通知两次').toBe(2)
+    } finally {
+      await decision.fiber.dispose()
+    }
+    // 没配置：一次都不跑（同一个 decision 已被 dispose，用空 config 验另一条分支）
+    const 空 = new Context()
+    try {
+      await preCompactHooksForDecision({ decision: 空, log, sessionId: 's1', cwd: dir, info: { attempt: 3, keepMessages: 8 } })
+      expect(await 行数(文件)).toBe(2)
+    } finally {
+      await 空.fiber.dispose()
+    }
+  })
 })

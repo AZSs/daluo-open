@@ -392,6 +392,11 @@ export interface RunInput {
    * 为什么要它：`EventLog` 是**单写者**（append 前校验 dev/ino/size，外部改动即拒），
    * 宿主另建实例再 append 会撞上该校验——要 mid-turn steer 就必须拿到**同一个**实例。
    */
+  /**
+   * 收尾外部 hook 的事件名（2026-11-20，P1-70）：缺省 `Stop`（主 run）；子代理 run 传 `SubagentStop`。
+   * 只影响"哪个事件名"——观察型 hook，不改变 run 行为。
+   */
+  stopHookEvent?: 'SubagentStop'
   onSessionLog?: (log: EventLog) => void
   /**
    * **本次进程新写入**的会话事件的回调（`G9-02` 结构化输出的实时事件流接缝，
@@ -638,7 +643,7 @@ export class AgentRunner {
     // annotator（串行补 sessionId/seq/ts + promise chain 防并行 tool-call 撞 seq）——subagent 与 todo 共用
     const annotator = makeAnnotator(log)
     // 会话起止外部 hook（`P1-j`）：SessionStart 每会话一次（回执幂等），返回 run 收尾的 end()。
-    const 结束会话钩子 = await 启动会话钩子接线({ log, sessionId, cwd: input.env?.cwd ?? process.cwd(), decision: input.decision, ...(annotator !== undefined ? { annotate: annotator } : {}), seed: `run:${log.snapshot().at(-1)?.seq ?? 0}` })
+    const 结束会话钩子 = await 启动会话钩子接线({ log, sessionId, cwd: input.env?.cwd ?? process.cwd(), decision: input.decision, ...(annotator !== undefined ? { annotate: annotator } : {}), seed: `run:${log.snapshot().at(-1)?.seq ?? 0}`, ...(input.stopHookEvent === undefined ? {} : { stopEvent: input.stopHookEvent }) })
     // subagent 工具装配（spec/a3-subagent.md）：主代理派子代理——依赖 llm/decision/主 log 只有 run 内齐全。
     // 工厂注入：runSubagent 复用 this.run 跑子会话（单层防递归靠 subagentTools 不含 subagent + 子 run 不 enableSubagent；
     // registry.child()/restrict() 预留批5 异步 subagent 再接线）；annotate 串行落 start/report。
@@ -667,6 +672,8 @@ export class AgentRunner {
         llm: roleModel !== undefined ? input.llm.withModel(roleModel) : input.llm, // 角色没声明 ⇒ 继承主代理
         decision: input.decision,
         tools,
+        // 子代理收尾事件：SubagentStop（不是 Stop）；观察型 hook。
+        stopHookEvent: 'SubagentStop',
         // R9 persona 在前、G5-09 回报纪律在后（纪律是硬约束，不该被 persona 的措辞盖过去；子代理没有提问工具）
         extraSystem: [extraSystem, SUBAGENT_CHILD_PROMPT].filter((x): x is string => typeof x === 'string' && x.trim() !== '').join('\n\n'),
         ...(子compact !== undefined ? { compact: 子compact } : {}), // G5-57：换模型 ⇒ 按子模型的窗口重算

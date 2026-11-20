@@ -64,17 +64,59 @@ export async function beginSessionHooks(ctx: SessionHookContext): Promise<string
 }
 
 /**
- * `Stop`（2026-11-20 补，P1-70）：**每次 run 收尾**发生一次（幂等按 run seed；续跑/重试不重复）。
- * 语义与 claudecode 的 Stop 同位置：一次回答/一轮 run 结束时触发，观察型——不注入上下文、不影响收尾。
+ * `Stop` / `SubagentStop`（2026-11-20 补，P1-70）：**每次 run 收尾**发生一次（幂等按 run seed；
+ * 续跑/重试不重复）。主 run = `Stop`，子代理 run = `SubagentStop`；观察型——不注入上下文、
+ * 不影响收尾。
  */
-export async function stopHooks(ctx: SessionHookContext & { seed?: string }): Promise<void> {
-  if (ctx.configs === undefined || ctx.configs.every((c) => c.事件 !== 'Stop')) return
-  await runSessionHooks(ctx.configs, 'Stop', {
+export async function stopHooks(
+  ctx: SessionHookContext & { seed?: string },
+  事件: 'Stop' | 'SubagentStop' = 'Stop',
+): Promise<void> {
+  if (ctx.configs === undefined || ctx.configs.every((c) => c.事件 !== 事件)) return
+  await runSessionHooks(ctx.configs, 事件, {
     cwd: ctx.cwd,
     sessionId: ctx.sessionId,
     receipts: hookReceiptsFor(ctx.log, ctx.annotate),
     ...(ctx.seed !== undefined ? { seed: ctx.seed } : {}),
   }).catch(() => undefined)
+}
+
+/**
+ * `PreCompact`（2026-11-20 补，P1-70）：**每次压缩前**发生一次。与 `Stop` 不同：压缩是多次事件，
+ * 这里**不做幂等去重**（每次真压都要通知；seed 只带 attempt，便于脚本区分）。观察型。
+ */
+export async function preCompactHooks(
+  ctx: SessionHookContext,
+  info: { readonly attempt: number; readonly keepMessages: number; readonly force?: boolean },
+): Promise<void> {
+  if (ctx.configs === undefined || ctx.configs.every((c) => c.事件 !== 'PreCompact')) return
+  await runSessionHooks(ctx.configs, 'PreCompact', {
+    cwd: ctx.cwd,
+    sessionId: ctx.sessionId,
+    receipts: hookReceiptsFor(ctx.log, ctx.annotate),
+    seed: `compact:attempt:${String(info.attempt)}:keep:${String(info.keepMessages)}${info.force === true ? ':force' : ''}`,
+  }).catch(() => undefined)
+}
+
+/** 压缩驱动路径（request/overflow step）用：从 StepContext 的 decision 取配置并跑 PreCompact。 */
+export async function preCompactHooksForDecision(input: {
+  decision: { get(名: string): unknown } | undefined
+  log: EventLog
+  sessionId: string
+  cwd: string
+  annotate?: (event: EventBody) => Promise<void>
+  info: { readonly attempt: number; readonly keepMessages: number; readonly force?: boolean }
+}): Promise<void> {
+  if (input.decision === undefined) return
+  const configs = input.decision.get(EXTERNAL_HOOKS_SERVICE) as readonly ExternalHookConfig[] | undefined
+  if (configs === undefined || configs.every((c) => c.事件 !== 'PreCompact')) return
+  await preCompactHooks({
+    log: input.log,
+    sessionId: input.sessionId,
+    cwd: input.cwd,
+    configs,
+    ...(input.annotate !== undefined ? { annotate: input.annotate } : {}),
+  }, input.info)
 }
 
 /** `SessionEnd`：一次 run 收尾时发生一次（幂等按 sessionId + run seed）。失败**不抛**（收尾不阻断）。 */
@@ -101,6 +143,8 @@ export async function 启动会话钩子接线(input: {
   annotate?: (event: EventBody) => Promise<void>
   /** `SessionEnd` 的幂等种子（`P1-j`）：同一次 run 重试/恢复只发生一次；缺省 = 整个会话一次。 */
   seed?: string
+  /** 收尾事件：主 run = `Stop`（缺省），子代理 run = `SubagentStop`。 */
+  stopEvent?: 'Stop' | 'SubagentStop'
 }): Promise<() => Promise<void>> {
   const configs = input.decision.get(EXTERNAL_HOOKS_SERVICE) as readonly ExternalHookConfig[] | undefined
   const ctx: SessionHookContext = {
@@ -119,7 +163,7 @@ export async function 启动会话钩子接线(input: {
   }
   return async () => {
     // 顺序：Stop（每次 run）→ SessionEnd（会话收尾）。都是观察型，失败不阻断。
-    await stopHooks({ ...ctx, ...(input.seed !== undefined ? { seed: input.seed } : {}) })
+    await stopHooks({ ...ctx, ...(input.seed !== undefined ? { seed: input.seed } : {}) }, input.stopEvent ?? 'Stop')
     await endSessionHooks({ ...ctx, ...(input.seed !== undefined ? { seed: input.seed } : {}) })
   }
 }

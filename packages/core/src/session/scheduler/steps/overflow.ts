@@ -7,6 +7,7 @@
 import type { Step, StepContext, StepOutcome } from '../scheduler.ts'
 import type { EventLog } from '../../event-log.ts'
 import { DEFAULT_KEEP_MESSAGES, MAX_COMPACTIONS, MIN_KEEP_MESSAGES, compactOnce, keepForOverflowAttempt, resetMemoryAfterCompaction } from '../../compaction-policy.ts'
+import { preCompactHooksForDecision } from '../../../hooks/session-hooks.ts'
 
 export interface OverflowStepConfig {
   /** 命中后下一步（默认 compact）。 */
@@ -106,6 +107,13 @@ export function compactStep(config: CompactStepConfig = {}): Step {
       const keep = keepForOverflowAttempt(fromBudget, compacted, minKeep)
       // **force**（G1-32）：这条路是「已经撞了窗口 400 / 溢出」之后的紧急恢复——回收地板在这里放行，
       // 因为替代方案不是「省点缓存钱」而是「这一轮直接失败」。仍然拦「没变小」的候选（那种提交只动标记）。
+      await preCompactHooksForDecision({
+        decision: ctx.decision,
+        log,
+        sessionId: log.state.sessionId ?? '',
+        cwd: ctx.workspace?.cwd ?? '',
+        info: { attempt: compacted, keepMessages: keep, force: true },
+      })
       const verdict = await compactOnce(log, {
         // 重注的可及根（issue #51）：与 request-step 同源（`ctx.workspace.cwd`）；缺省不重注（fail-closed）
         ...(ctx.workspace?.cwd === undefined ? {} : { cwd: ctx.workspace.cwd }),

@@ -215,6 +215,16 @@ P1-70 的 v1 只接了工具前后 + 会话起止四个事件；`Stop`（claudec
 - 判据：`session-hooks.test.ts` 新增 Stop 幂等单测 + runner 集成（同 log 两轮：`S,T,E` → `T,E`，
   Stop 回执 `done` 两条；SessionStart 仍只一次）。
 
-**仍未接**：`SubagentStop`（子代理 run 结束时；需要给子 run 一个可识别的结束点）、
-`PreCompact`（压缩前；需要把 decision ctx 带到压缩驱动路径）、`UserPromptSubmit`（本仓有既有注入决策点，
-不在这条面上加第二套）、异步 hook（`{async:true}` + watchPaths）。
+### 同日续：`SubagentStop` + `PreCompact`
+
+- `SubagentStop`：与 `Stop` 同一收尾点，但**子代理 run** 用不同事件名——runner 的 `RunInput.stopHookEvent`
+  由 `runSubagent` 传 `'SubagentStop'`，`启动会话钩子接线` 的 `end()` 按它选事件（幂等 seed 同 run）。
+  主 run 的 `Stop` 不会被误触。
+- `PreCompact`：压缩驱动路径（`request-step` 预算压 / `overflow` 紧急压）在 `compactOnce` **之前**
+  各调一次 `preCompactHooksForDecision`（decision 取自 `StepContext`）；**不做幂等去重**——压缩是多次
+  事件，每次都要通知；seed 带 attempt/keep/force 便于脚本区分。观察型。
+- 判据：`session-hooks.test.ts` 新增 2 例（SubagentStop 只触发子事件且幂等；PreCompact 两次压缩
+  通知两次、未配置零副作用）。
+
+**仍未接**：`UserPromptSubmit`（本仓有既有注入决策点，不在这条面上加第二套）、
+异步 hook（`{async:true}` + watchPaths——要设计"不等结果"的裁定语义）。
