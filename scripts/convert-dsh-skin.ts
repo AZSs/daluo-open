@@ -48,6 +48,8 @@ export interface SkinManifest {
   stylesheet: string
   hasPatches: boolean
   backgroundMedia: boolean
+  /** 原样留给消费端（`sidecar`）：light/dark 的 src + scrim 渐变（没有背景媒体 = 缺席）。 */
+  background?: Record<string, unknown>
   hooks: boolean
 }
 
@@ -100,6 +102,9 @@ export function 读清单(skinDir: string): SkinManifest {
     stylesheet,
     hasPatches: typeof contributes.patches === 'string',
     backgroundMedia: contributes.backgroundMedia !== undefined,
+    background: typeof contributes.backgroundMedia === 'object' && contributes.backgroundMedia !== null
+      ? (contributes.backgroundMedia as Record<string, unknown>)
+      : undefined,
     hooks: typeof 记.facets === 'object' && 记.facets !== null && (记.facets as Record<string, unknown>).client !== undefined,
   }
 }
@@ -120,16 +125,18 @@ export function 解析token规则(css: string): Array<{ selector: string; tokens
 }
 
 /** 解析值里的 `var(--dsw-*)` 引用（多趟；`--dsw-skin-scrim` 固定当 0）。 */
-export function 解析值(value: string, tokens: Record<string, string>, depth = 0): { value: string; unresolved: boolean } {
+export function 解析值(value: string, tokens: Record<string, string>, depth = 0, keepScrim = true): { value: string; unresolved: boolean } {
   if (depth > 8) return { value, unresolved: true }
   let 变 = false
   let unresolved = false
   const 出 = value.replace(/var\(\s*(--dsw-[a-zA-Z0-9-]+)\s*(?:,\s*([^)]*))?\)/gu, (_all, name: string, fallback?: string) => {
     变 = true
-    if (name === '--dsw-skin-scrim') return '0'
+    // scrim 是「背景遮罩强度」：dsh 运行时按滑杆写；大罗这边由主题自己给缺省值，
+    // 保留 `var()` 引用并在产出里定义 `--dsw-skin-scrim`（有壁纸时 1 = 半透明面板，否则 0）。
+    if (name === '--dsw-skin-scrim') return keepScrim ? `var(${name}, 0)` : '0'
     const 目标 = tokens[name]
     if (目标 !== undefined && 目标 !== value) {
-      const 内 = 解析值(目标, tokens, depth + 1)
+      const 内 = 解析值(目标, tokens, depth + 1, keepScrim)
       if (!内.unresolved) return 内.value
     }
     if (fallback !== undefined) return fallback.trim()
@@ -140,7 +147,17 @@ export function 解析值(value: string, tokens: Record<string, string>, depth =
 }
 
 /** 一次转换：清单 + CSS 文本 → 报告 + 输出 CSS。纯函数（判据不需要磁盘）。 */
-export function 转换皮肤(input: { manifest: SkinManifest; css: string; 源目录: string }): { report: 转换报告; css: string } {
+export function 转换皮肤(input: { manifest: SkinManifest; css: string; 源目录: string }): {
+  report: 转换报告
+  css: string
+  theme: {
+    id: string
+    name: string
+    version?: string
+    源目录: string
+    backgroundMedia: Record<string, unknown> | null
+  }
+} {
   const { manifest } = input
   const 规则 = 解析token规则(input.css)
   const light: Record<string, string> = {}
@@ -183,12 +200,14 @@ export function 转换皮肤(input: { manifest: SkinManifest; css: string; 源�
     if (项.light !== '' && !亮表.has(项.大罗)) 亮表.set(项.大罗, 项.light)
     if (项.dark !== '' && !暗表.has(项.大罗)) 暗表.set(项.大罗, 项.dark)
   }
+  // 有壁纸 ⇒ 面板半透明（scrim=1）；没有 ⇒ 不透明（0）。消费者的背景层只在有背景时启用。
+  const scrim = manifest.backgroundMedia ? 1 : 0
   const 亮声明 = [...亮表].map(([key, value]) => `  ${key}: ${value};`).join('\n')
   const 暗声明 = [...暗表].map(([key, value]) => `  ${key}: ${value};`).join('\n')
   const css = [
     `/* 由 scripts/convert-dsh-skin.ts 生成；源：${manifest.id}${manifest.version === undefined ? '' : `@${manifest.version}`}（${manifest.name}） */`,
-    `/* 只吸收 L1 token；L2/L3 选择器、背景媒体、hooks 未吸收（见转换报告）。 */`,
-    亮声明 === '' ? '' : `:root {\n${亮声明}\n}`,
+    `/* 吸收 L1 token + 背景媒体；L2/L3 选择器与 hooks 未吸收（见转换报告）。 */`,
+    亮声明 === '' ? '' : `:root {\n  --dsw-skin-scrim: ${String(scrim)};\n${亮声明}\n}`,
     暗声明 === '' ? '' : `[data-theme="dark"] {\n${暗声明}\n}`,
   ].filter((段) => 段 !== '').join('\n\n')
 
@@ -198,6 +217,13 @@ export function 转换皮肤(input: { manifest: SkinManifest; css: string; 源�
   if (manifest.hooks) 说明.push('皮肤带 hooks.mjs（受信逃逸舱）：未吸收')
 
   return {
+    theme: {
+      id: manifest.id,
+      name: manifest.name,
+      ...(manifest.version === undefined ? {} : { version: manifest.version }),
+      源目录: input.源目录,
+      backgroundMedia: manifest.background ?? null,
+    },
     report: {
       id: manifest.id,
       name: manifest.name,
@@ -227,17 +253,19 @@ export function 格式化报告(report: 转换报告): string {
   return 行.join('\n')
 }
 
-const 用法 = '用法：node scripts/convert-dsh-skin.ts <皮肤目录> [--out <输出 css>] [--report <报告 json>]'
+const 用法 = '用法：node scripts/convert-dsh-skin.ts <皮肤目录> [--out <css>] [--theme-json <sidecar>] [--report <报告>]'
 
 async function main(): Promise<void> {
   const 参数 = process.argv.slice(2)
   const 位置: string[] = []
   let out: string | undefined
   let reportFile: string | undefined
+  let themeFile: string | undefined
   for (let i = 0; i < 参数.length; i += 1) {
     const 项 = 参数[i]!
     if (项 === '--out') out = 参数[++i]
     else if (项 === '--report') reportFile = 参数[++i]
+    else if (项 === '--theme-json') themeFile = 参数[++i]
     else if (项.startsWith('--')) {
       console.error(`✗ 未知参数：${项}\n${用法}`)
       process.exit(2)
@@ -264,13 +292,14 @@ async function main(): Promise<void> {
     console.error(`✗ 清单声明的样式表不存在：${cssFile}`)
     process.exit(2)
   }
-  const { report, css } = 转换皮肤({ manifest, css: readFileSync(cssFile, 'utf8'), 源目录: 皮肤目录 })
+  const { report, css, theme } = 转换皮肤({ manifest, css: readFileSync(cssFile, 'utf8'), 源目录: 皮肤目录 })
   if (report.映射.length === 0) {
     console.error(`✗ 没有可映射的 L1 token（不是色板皮肤？）：${皮肤目录}`)
     process.exit(1)
   }
   if (out !== undefined) writeFileSync(out, `${css}\n`)
   else process.stdout.write(`${css}\n`)
+  if (themeFile !== undefined) writeFileSync(themeFile, `${JSON.stringify(theme, null, 2)}\n`)
   if (reportFile !== undefined) writeFileSync(reportFile, `${JSON.stringify(report, null, 2)}\n`)
   else process.stderr.write(`${格式化报告(report)}\n`)
 }

@@ -126,18 +126,26 @@ token（`--bg/--panel/--text/--accent/…`），所以「转换」而不是「�
 
 - 新增 `scripts/convert-dsh-skin.ts`：读 `skin.json` + `skin.css`，按**显式映射表**（18 条）把
   `--dsw-*` 换成大罗 token，产出 `:root` / `[data-theme="dark"]` 两段 CSS；`var(--dsw-…)` 引用会被
-  解析（`--dsw-skin-scrim` 固定当 0），解析不出的进「缺值」报告；**未映射 token 只报不猜**。
+  解析，解析不出的进「缺值」报告；**未映射 token 只报不猜**。
+  **背景媒体也吸收**：有 `contributes.backgroundMedia` 时定义 `--dsw-skin-scrim: 1`（面板半透明、
+  壁纸透出；没有则 0），并用 `--theme-json` 产出 sidecar（light/dark 的 `src`+`scrim` 渐变）。
 - 仓库**不复制皮肤内容**：转换在用户机器上跑（输入是用户已装的皮肤目录，输出到用户指定路径）；
-  `fixtures/plugins/dsh-skin-loader.ts` + `dsh-skin-client/client.js` 是消费端示例（`pluginPage.json`
-  给 CSS 文本，客户端插件注入 `<style>`）。
+  `fixtures/plugins/dsh-skin-loader.ts` + `dsh-skin-client/client.js` 是消费端示例：扫描 `<skinsDir>/*.json`
+  sidecar，`pluginPage.json` 给 CSS + 背景元数据，`pluginPage.assets` 把皮肤 `assets/` 挂成同源静态资源
+  （`/plugin-assets/:id/:mount/:file` 只认一段文件名 ⇒ assets 子目录单独挂），客户端插件注入 `<style>`
+  与固定壁纸层（跟随 `html[data-theme]` 切 light/dark 遮罩）。另有一条 `pluginUi` 行做**皮肤选择**
+  （写插件自己的 `<skinsDir>/active.json`，0600）。
 - 实测（本机 blue-fantasy 0.2.0）：映射 **18** 个 token、未映射 **70** 个（mask/按钮态/品牌层级等，
   大罗没有一一对应物）、丢弃规则 0（该皮肤 `skin.css` 只有 root/body 规则）、
   `patches.css`/`backgroundMedia`/`hooks.mjs` 三项**未吸收**（报告逐条列出）。
 - 判据：`packages/core/test/scripts/convert-dsh-skin.test.ts` 6 例（映射/引用解析/light-dark/缺值/
   未映射/清单校验）；端到端（真 serve + 夹具）：`/plugin-client/manifest` 列出客户端模块、
   `/plugin-data/dsh-skin/theme.json` 返回转换后的 CSS。
-- **边界**：只到 L1 色板；L2/L3 语义选择器、壁纸背景、hooks、皮肤中心的列表/试穿/持久化 UI 都不吸收
-  （要的话另立 P2b-2：先把大罗的槽位 + 主题 token 体系长到能承载它们）。
+- **边界**：L1 色板 + 背景媒体 + 简单皮肤选择已吸收；**L2/L3 语义选择器、hooks、皮肤中心的
+  列表/试穿/远程持久化 UI** 不吸收（要的话另立 P2b-2：先把大罗的槽位 + 主题 token 体系长到能承载它们）。
+- 实测（完整产物）：blue-fantasy 转换后 CSS 928 字符（含 `--dsw-skin-scrim: 1`）、sidecar 631 字节；
+  真 serve 端到端：`theme.json` 返回 active/css/背景元数据，壁纸
+  `/plugin-assets/dsh-skin/blue-fantasy-assets/whale-art.jpg` **200 + image/jpeg 214,984 字节（1920×1079）**。
 
 ## Testing Decisions
 

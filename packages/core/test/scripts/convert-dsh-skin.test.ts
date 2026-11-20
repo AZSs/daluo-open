@@ -64,7 +64,9 @@ describe('解析与值替换', () => {
     const tokens = { '--dsw-a': '#111', '--dsw-b': 'var(--dsw-a)' }
     expect(解析值('var(--dsw-a)', tokens)).toEqual({ value: '#111', unresolved: false })
     expect(解析值('var(--dsw-b)', tokens)).toEqual({ value: '#111', unresolved: false })
-    expect(解析值('rgba(1,2,3,calc(1 - var(--dsw-skin-scrim, 0) * .5))', tokens).value).toBe('rgba(1,2,3,calc(1 - 0 * .5))')
+    // scrim 默认**保留引用**（由产出 CSS 定义 `--dsw-skin-scrim`）；显式 keepScrim=false 时才替换成 0
+    expect(解析值('rgba(1,2,3,calc(1 - var(--dsw-skin-scrim, 0) * .5))', tokens).value).toBe('rgba(1,2,3,calc(1 - var(--dsw-skin-scrim, 0) * .5))')
+    expect(解析值('rgba(1,2,3,calc(1 - var(--dsw-skin-scrim, 0) * .5))', tokens, 0, false).value).toBe('rgba(1,2,3,calc(1 - 0 * .5))')
     expect(解析值('var(--dsw-missing, #fff)', tokens)).toEqual({ value: '#fff', unresolved: false })
     expect(解析值('var(--dsw-missing)', tokens).unresolved).toBe(true)
   })
@@ -85,13 +87,30 @@ describe('转换', () => {
     // light：--bg 是 #f6f6f7；--panel 里的 scrim 引用被解析成 0
     expect(css).toContain(':root {')
     expect(css).toContain('--bg: #f6f6f7;')
-    expect(css).toContain('--panel: rgba(243, 245, 251, calc(1 - 0 * .5));')
+    expect(css).toContain('--panel: rgba(243, 245, 251, calc(1 - var(--dsw-skin-scrim, 0) * .5));')
+    // 没有背景媒体 ⇒ scrim 0（面板不透明）；有背景时才是 1
+    expect(css).toContain('--dsw-skin-scrim: 0;')
     // dark 段在 [data-theme="dark"] 下；且 --bg 用 dark 的值
     expect(css).toContain('[data-theme="dark"] {')
     expect(css).toContain('--bg: #101624;')
     // 不猜：未知 token 不出现在输出里
     expect(css).not.toContain('--abc')
     expect(css).not.toContain('--dsw-some-unknown-token:')
+  })
+
+  it('★ 有 backgroundMedia ⇒ sidecar 带背景详情、CSS 里 scrim=1（面板半透明）；没有 ⇒ null/0', () => {
+    const 带背景 = 转换皮肤({
+      manifest: { ...清单, backgroundMedia: true, background: { light: { type: 'image', src: 'assets/x.jpg' } } },
+      css: ':root { --dsw-alias-bg-base: #fff; }',
+      源目录: '/skin',
+    })
+    expect(带背景.theme.backgroundMedia).toEqual({ light: { type: 'image', src: 'assets/x.jpg' } })
+    expect(带背景.css).toContain('--dsw-skin-scrim: 1;')
+    expect(带背景.report.说明.join('\n')).toContain('backgroundMedia')
+
+    const 无背景 = 转换皮肤({ manifest: 清单, css: ':root { --dsw-alias-bg-base: #fff; }', 源目录: '/skin' })
+    expect(无背景.theme.backgroundMedia).toBeNull()
+    expect(无背景.css).toContain('--dsw-skin-scrim: 0;')
   })
 
   it('缺 light 值 / dark 值如实进「缺值」，不补猜默认色', () => {

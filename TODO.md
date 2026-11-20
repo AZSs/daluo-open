@@ -536,8 +536,12 @@
     settings slot / remotes / DOM 语义适配器，造通用 façade = 复刻 dsh Web 运行时）；但**皮肤是数据资产**：
     `scripts/convert-dsh-skin.ts` 按 18 条显式映射把 `--dsw-*` 转成大罗 token（引用解析、缺值/未映射只报不猜、
     仓库不复制皮肤内容）；`fixtures/plugins/dsh-skin-loader.ts` + 客户端模块做消费端示例。
-    实测 blue-fantasy：映射 18 / 未映射 70 / patches+背景+hooks 未吸收（报告逐条）。验证：转换器 6 例全绿 +
-    真 serve 端到端（manifest 列模块、`theme.json` 返回转换 CSS）。边界：只到 L1 色板。
+    **完整版**（同日）：背景媒体也吸收——有 backgroundMedia 时 `--dsw-skin-scrim: 1`（半透明面板）、
+    `--theme-json` 产出 sidecar（light/dark src+scrim）、loader 把皮肤 `assets/` 挂成同源静态资源、
+    客户端注入固定壁纸层并跟随 `html[data-theme]` 切遮罩；另有 `pluginUi` 皮肤选择行（写
+    `<skinsDir>/active.json` 0600）。实测 blue-fantasy：映射 18 / 未映射 70 / patches+hooks 未吸收；
+    转换 CSS 928 字符、壁纸素材真取 200（image/jpeg 214,984 字节 1920×1079）。验证：转换器 7 例全绿 +
+    真 serve 端到端（manifest / theme.json / 壁纸 URL）。边界：L2/L3 语义选择器与 hooks 不吸收。
   - [ ] **P2b-2：dsh 通用客户端插件兼容 façade**（`__ModuleLoader__.load` / `ctx.slots.*` / dsh client
     包注入 / locale/theme）——**等第一个真需要它的插件**再做（skin-center 已证明「跑原样」不现实；
     没有真实消费方前不预造，同决策 4 的顺序）。
