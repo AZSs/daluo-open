@@ -50,6 +50,7 @@ async function makeFixture(): Promise<{ cwd: string; 配置: string; 插件目�
   await mkdir(插件目录, { recursive: true })
   await mkdir(clips, { recursive: true })
   await writeFile(join(插件目录, 'boot.js'), 'globalThis.__DEMO__ = 1\n')
+  await writeFile(join(插件目录, 'client.js'), 'export default { id: "fixture", apply() {} }\n')
   await writeFile(join(clips, 'clip.mp4'), Buffer.from(Array.from({ length: 1000 }, (_, i) => i % 256)))
   await writeFile(join(clips, 'empty.mp4'), '')
 
@@ -65,6 +66,7 @@ async function makeFixture(): Promise<{ cwd: string; 配置: string; 插件目�
     ctx.pluginPage.assets({ id: 'fixture', mount: 'clips', dir: config.clips })
     ctx.pluginPage.assets({ id: 'fixture', mount: 'plugin', dir: config.pluginDir })
     ctx.pluginPage.json({ id: 'fixture', name: 'boot.json', get: () => ({ clips: ['clip.mp4'], ok: true }) })
+    ctx.pluginPage.clientModule({ id: 'fixture', src: '/plugin-assets/fixture/plugin/client.js' })
   },
 }
 `,
@@ -283,5 +285,35 @@ describe('servePluginJson 的直接判据（不经过 HTTP 的失败档）', () 
     const 坏 = await servePluginJson(ctx.pluginPage, 'boom', 'x.json')
     expect(坏.status).toBe(500)
     expect(((await 坏.json()) as { error: string }).error).toContain('插件自己炸了')
+  })
+})
+
+describe('客户端插件清单（pluginPage.clientModule，spec/plugin-client.md）', () => {
+  it('装了模块 ⇒ 清单给同源 ESM 的 {id,src}（页面运行时据此 import）', async () => {
+    const { cwd, 配置 } = await makeFixture()
+    process.env.DALUO_PLUGINS_FILE = 配置
+    const h = await startServer(cwd)
+    try {
+      expect(await (await 取(h, '/plugin-client/manifest')).json()).toEqual({
+        modules: [{ id: 'fixture', src: '/plugin-assets/fixture/plugin/client.js' }],
+      })
+    } finally {
+      await h.dispose()
+      await h.close()
+    }
+  })
+
+  it('没装插件 ⇒ modules 空表（不伪造成「有一个空模块」）', async () => {
+    const cwd = await tempDir()
+    const 空配置 = join(cwd, 'plugins.ts')
+    await writeFile(空配置, 'export default []\n')
+    process.env.DALUO_PLUGINS_FILE = 空配置
+    const h = await startServer(cwd)
+    try {
+      expect(await (await 取(h, '/plugin-client/manifest')).json()).toEqual({ modules: [] })
+    } finally {
+      await h.dispose()
+      await h.close()
+    }
   })
 })

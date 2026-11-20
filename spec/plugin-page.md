@@ -152,8 +152,10 @@ disposer 全部幂等；`listScripts()` 按**注册顺序**返回（宿主按序
 
 ## Out of Scope（附理由）
 
-1. **dsh 式客户端插件体系**（`dsh.client` / `__ModuleLoader__` / bundle combo / slot / HMR）：不做，
-   理由见 §③ 与决策 7。本片只补声明式表达不了的三件事。
+1. **dsh 式客户端插件体系**（`dsh.client` / `__ModuleLoader__` / bundle combo / slot / HMR）：
+   **2026-11-20 部分修订**——用户授权自研「客户端插件运行时」（同源 ESM + 槽位，**原生大罗契约**，
+   见 `spec/plugin-client.md`）；**dsh 兼容 façade（`__ModuleLoader__` / dsh client 包注入 / HMR）仍不在
+   本文件范围**，按 `spec/dsh-plugin-adaptation.md` 的 B 类车道单独立项。本片仍只补声明式表达不了的三件事。
 2. **内联脚本 / 外部源 / `data:` 脚本 / `eval`**：CSP 与注册表双重拒绝，永久不做。
 3. **插件之间的权限模型 / 隔离 / 配额**：今天插件 = 配置作者 = 同一信任域（`spec/plugin-ui.md` Out of Scope 6）；
    要做隔离得先有「插件以什么身份跑」，那是另一个题目。

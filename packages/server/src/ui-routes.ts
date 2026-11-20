@@ -90,5 +90,22 @@ export function uiRoutes(deps: UiRoutesDeps): RouteDef[] {
         }
       },
     },
+    {
+      // 客户端插件清单（`spec/plugin-client.md`）：内建页面启动时拿它决定动态 import 哪些同源 ESM。
+      // 与 `/plugin-ui` 一样读**同一份按根缓存装配**；装配失败如实回 500（页面运行时会把原因写进控制台，
+      // 不静默当成「没有插件」——那会让「插件坏了」看起来像「没装插件」）。
+      method: 'GET',
+      path: '/plugin-client/manifest',
+      auth: 'any',
+      run: async () => {
+        try {
+          const { probe } = await deps.buildTools()
+          const asm = await deps.decisionFor(probe, (await deps.buildTools()).tools)
+          return json(200, { modules: asm.page.listClientModules() }, NOSNIFF)
+        } catch (error) {
+          return json(500, { error: `客户端插件清单读不出来：${error instanceof Error ? error.message : String(error)}` })
+        }
+      },
+    },
   ]
 }

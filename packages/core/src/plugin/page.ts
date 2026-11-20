@@ -49,6 +49,14 @@ export interface PluginPageAsset {
   dir: string
 }
 
+/** 一条**客户端模块**贡献（`spec/plugin-client.md`）：同源 ESM 入口，页面启动时动态 `import()`。 */
+export interface PluginPageClientModule {
+  /** 全局唯一（重复 = 报错，同 script/asset/json 的口径）。 */
+  id: string
+  /** 同源绝对路径（校验与脚本同一道门：`pageScriptProblem`）。 */
+  src: string
+}
+
 /** 一个动态 JSON 端点：`GET /plugin-data/<id>/<name>` 时现调 `get()`。 */
 export interface PluginPageJson {
   id: string
@@ -119,6 +127,7 @@ export class PluginPageRegistry extends Service<never> {
   private readonly scriptEntries = new Map<string, PluginPageScript>()
   private readonly assetEntries = new Map<string, PluginPageAsset>()
   private readonly jsonEntries = new Map<string, PluginPageJson>()
+  private readonly clientEntries = new Map<string, PluginPageClientModule>()
 
   constructor(ctx: Context) {
     super(ctx, PLUGIN_PAGE_SERVICE)
@@ -176,6 +185,33 @@ export class PluginPageRegistry extends Service<never> {
       done = true
       if (this.jsonEntries.get(key) === entry) this.jsonEntries.delete(key)
     }
+  }
+
+  /**
+   * 注册一个客户端模块（同源 ESM；页面启动时由内建运行时动态 `import()` 并 `apply`）。
+   *
+   * 与 `script` 的区别：`script` 是**页面脚本**（parser-blocking、早于 React 入口、没有 React 实例）；
+   * 客户端模块是**组件面**（运行时在 React 起来之后加载，宿主把 React 与 slot 注册表交给它）。
+   * 两条门一致：同源绝对路径 + 段名/id —— 不扩大信任域（插件本来就在宿主进程里跑）。
+   */
+  clientModule(entry: PluginPageClientModule): () => void {
+    const id问题 = 段名问题(entry?.id, 'client.id')
+    if (id问题 !== undefined) throw new PluginPageError(id问题)
+    const src问题 = pageScriptProblem(entry.src)
+    if (src问题 !== undefined) throw new PluginPageError(src问题)
+    if (this.clientEntries.has(entry.id)) throw new PluginPageError(`客户端模块 id 重复：${entry.id}`)
+    this.clientEntries.set(entry.id, entry)
+    let done = false
+    return () => {
+      if (done) return
+      done = true
+      if (this.clientEntries.get(entry.id) === entry) this.clientEntries.delete(entry.id)
+    }
+  }
+
+  /** 已注册的客户端模块（注册顺序；页面启动时按这个顺序 import/apply）。 */
+  listClientModules(): readonly PluginPageClientModule[] {
+    return [...this.clientEntries.values()]
   }
 
   /** 注入页面的脚本（**注册顺序**，宿主按序写 `<script>`——「先注册的先跑」是可预期的）。 */
