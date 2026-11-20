@@ -27,24 +27,31 @@ interface DockProps {
   readonly onToggle: () => void
   /** 每次自增 = 「打开 Diff 页签」请求（回合改动卡的「查看变更」）；0/不变 = 不动作。 */
   readonly changesSignal?: number
+  /** 「开始」页的「会话数据诊断」：打开轨迹页（App 的 view 切换）。 */
+  readonly onOpenTrajectory?: () => void
+  /** 「开始」页的「更多工具」：打开命令面板。 */
+  readonly onOpenPalette?: () => void
 }
 
-const 类型标签: Record<面板tab, string> = { files: '文件', term: '终端', diff: 'Diff' }
+/** Dock 页签类型：三种面板 + **「开始」启动页**（对齐用户 2026-11-20 截图）。 */
+type 页签类型 = 面板tab | 'start'
+const 类型标签: Record<页签类型, string> = { start: '开始', files: '文件', term: '终端', diff: 'Diff' }
 
 /** 一个 Dock 页签（动态列表：可新增/关闭；同一类型允许多个）。 */
 interface 页签 {
   id: string
-  type: 面板tab
+  type: 页签类型
 }
 
 const 缺省页签s: readonly 页签[] = [
+  { id: 'start', type: 'start' },
   { id: 'files', type: 'files' },
   { id: 'term', type: 'term' },
   { id: 'diff', type: 'diff' },
 ]
 
-const 页签存储键 = 'daluo.dock.tabs.v2'
-const 激活存储键 = 'daluo.dock.active.v2'
+const 页签存储键 = 'daluo.dock.tabs.v3'
+const 激活存储键 = 'daluo.dock.active.v3'
 
 function 读取页签s(): 页签[] {
   try {
@@ -54,7 +61,8 @@ function 读取页签s(): 页签[] {
     for (const item of raw) {
       if (typeof item !== 'object' || item === null) continue
       const 记 = item as Record<string, unknown>
-      if (typeof 记.id !== 'string' || (记.type !== 'files' && 记.type !== 'term' && 记.type !== 'diff')) continue
+      if (typeof 记.id !== 'string') continue
+      if (记.type !== 'start' && 记.type !== 'files' && 记.type !== 'term' && 记.type !== 'diff') continue
       出.push({ id: 记.id, type: 记.type })
     }
     return 出.length === 0 ? [...缺省页签s] : 出
@@ -87,7 +95,14 @@ function 保存激活(id: string): void {
   }
 }
 
-function TabIcon({ tab }: { readonly tab: 面板tab }) {
+function TabIcon({ tab }: { readonly tab: 页签类型 }) {
+  if (tab === 'start') {
+    return (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+        <path d="m12 3 2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2L12 3Z" />
+      </svg>
+    )
+  }
   if (tab === 'files') {
     return (
       <svg className="ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
@@ -114,7 +129,7 @@ function TabIcon({ tab }: { readonly tab: 面板tab }) {
 }
 
 /** 收起后的 44px rail：按**类型**给出入口（同一类型多页签时打开第一个；没有就新建）。 */
-function Rail({ 页签s, onExpand }: { readonly 页签s: readonly 页签[]; onExpand: (tab: 面板tab) => void }) {
+function Rail({ 页签s, onExpand }: { readonly 页签s: readonly 页签[]; onExpand: (tab: 页签类型) => void }) {
   const 类型s = [...new Set(页签s.map((页签) => 页签.type))]
   return (
     <aside className="dock rail" data-dsh-surface="details">
@@ -143,13 +158,61 @@ function 视口(): { width: number; height: number } {
 }
 
 /**
+ * Dock 的「开始」启动页（2026-11-20 用户截图口径）：列出右栏能干的事。
+ *
+ * 每个入口都接**真动作**（没有假的 affordance）：文件/终端/Diff 切页签、浏览器新标签打开当前页面、
+ * 会话数据诊断走轨迹页、更多工具开命令面板。浏览器里 ⌘P/⌘T/⌃` 是保留键（页面抢不到），所以这里
+ * **不印快捷键提示**——印了就是假的。
+ */
+function DockStart({
+  去,
+  新建终端,
+  打开浏览器,
+  打开轨迹,
+  打开命令面板,
+}: {
+  readonly 去: (类型: 页签类型) => void
+  readonly 新建终端: () => void
+  readonly 打开浏览器: () => void
+  readonly 打开轨迹?: () => void
+  readonly 打开命令面板?: () => void
+}) {
+  const 行s: readonly { 图标: string; 名称: string; 说明: string; 动作?: () => void }[] = [
+    { 图标: '▤', 名称: '工作区文件', 说明: '浏览与打开工作区里的文件', 动作: () => { 去('files') } },
+    { 图标: '⑂', 名称: '代码审查和变更', 说明: 'Diff：逐文件看真实改动', 动作: () => { 去('diff') } },
+    { 图标: '>_', 名称: '新建终端', 说明: '开一个真 PTY（工作区根目录）', 动作: 新建终端 },
+    { 图标: '◍', 名称: '浏览器', 说明: '在新标签打开当前页面', 动作: 打开浏览器 },
+    { 图标: '◫', 名称: '会话数据诊断', 说明: '轨迹与事件流（当前会话）', ...(打开轨迹 === undefined ? {} : { 动作: 打开轨迹 }) },
+    { 图标: '⊞', 名称: '更多工具', 说明: '命令面板（动作与会话跳转）', ...(打开命令面板 === undefined ? {} : { 动作: 打开命令面板 }) },
+  ]
+  return (
+    <div className="ds-wrap">
+      <div className="ds-hero" aria-hidden="true">✦</div>
+      <div className="ds-list">
+        {行s.map((行) => (
+          <button className="ds-row" key={行.名称} disabled={行.动作 === undefined} onClick={() => { 行.动作?.() }}>
+            <span className="ds-ico" aria-hidden="true">{行.图标}</span>
+            <span className="ds-main">
+              <span className="ds-name">{行.名称}</span>
+              <span className="ds-desc">{行.说明}</span>
+            </span>
+            <span className="ds-go" aria-hidden="true">›</span>
+          </button>
+        ))}
+      </div>
+      <div className="ds-note">这些入口都接真动作；浏览器原生保留键（⌘P / ⌘T / ⌃`）在网页里抢不到，故不印快捷键。</div>
+    </div>
+  )
+}
+
+/**
  * 右栏（模块 10）：文件预览 / 真 diff / xterm 终端 / 拖拽调宽 / 收起 rail / 浮出。
  *
  * **2026-11-20 用户口径**：不要「三栏/双栏/单栏」布局切换，**只要页签的新增与关闭**。
  * 所以这里是一个单栏的**动态页签**面板：`+` 选类型新增、页签上 `×` 关闭（关最后一个 = 收起右栏）。
  * 页签列表与激活项记 localStorage（坏值回落缺省三页签）。
  */
-export function Dock({ collapsed, onToggle, changesSignal }: DockProps) {
+export function Dock({ collapsed, onToggle, changesSignal, onOpenTrajectory, onOpenPalette }: DockProps) {
   const [页签s, set页签s] = useState<readonly 页签[]>(() => 读取页签s())
   const [激活id, set激活id] = useState<string>(() => {
     const 存 = 读取激活()
@@ -169,7 +232,7 @@ export function Dock({ collapsed, onToggle, changesSignal }: DockProps) {
   const 新增序号 = useRef(0)
 
   const 激活页签 = 页签s.find((页签) => 页签.id === 激活id) ?? 页签s[0]
-  const tab: 面板tab = 激活页签?.type ?? 'files'
+  const tab: 页签类型 = 激活页签?.type ?? 'files'
 
   const 落盘页签 = useCallback((next: readonly 页签[], active: string | null): void => {
     set页签s(next)
@@ -181,7 +244,7 @@ export function Dock({ collapsed, onToggle, changesSignal }: DockProps) {
   }, [])
 
   /** 切到某个**类型**：有该类型页签就激活第一个；没有就新建一个。 */
-  const 切到类型 = useCallback((type: 面板tab): void => {
+  const 切到类型 = useCallback((type: 页签类型): void => {
     const 命中 = 页签s.find((页签) => 页签.type === type)
     if (命中 !== undefined) {
       set激活id(命中.id)
@@ -193,7 +256,7 @@ export function Dock({ collapsed, onToggle, changesSignal }: DockProps) {
     落盘页签([...页签s, 新页签], 新页签.id)
   }, [页签s, 落盘页签])
 
-  const 新增页签 = useCallback((type: 面板tab): void => {
+  const 新增页签 = useCallback((type: 页签类型): void => {
     新增序号.current += 1
     const 新页签: 页签 = { id: `${type}-${String(Date.now())}-${String(新增序号.current)}`, type }
     落盘页签([...页签s, 新页签], 新页签.id)
@@ -397,7 +460,25 @@ export function Dock({ collapsed, onToggle, changesSignal }: DockProps) {
     onToggle()
   }
 
-  const 页签内容 = (which: 面板tab) => {
+  const 页签内容 = (which: 页签类型) => {
+    if (which === 'start') {
+      return (
+        <div className="dock-body start">
+          <DockStart
+            去={(类型) => { 切到类型(类型) }}
+            新建终端={() => {
+              切到类型('term')
+              setTerminalSignal((value) => value + 1)
+            }}
+            打开浏览器={() => {
+              window.open(location.href, '_blank', 'noopener,noreferrer')
+            }}
+            {...(onOpenTrajectory === undefined ? {} : { 打开轨迹: onOpenTrajectory })}
+            {...(onOpenPalette === undefined ? {} : { 打开命令面板: onOpenPalette })}
+          />
+        </div>
+      )
+    }
     if (which === 'files') {
       return (
         <div className="dock-body files">
@@ -504,7 +585,7 @@ export function Dock({ collapsed, onToggle, changesSignal }: DockProps) {
           >＋</button>
           {新增菜单 ? (
             <span className="dock-add-menu">
-              {(['files', 'term', 'diff'] as const).map((type) => (
+              {(['start', 'files', 'term', 'diff'] as const).map((type) => (
                 <button key={type} className="dock-add-item" onClick={() => { 新增页签(type) }}>
                   <TabIcon tab={type} />{类型标签[type]}
                 </button>

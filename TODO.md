@@ -446,6 +446,12 @@
 - [x] **run 收尾后进程被后台任务吊住**（2026-11-19，GitHub issue #48）—— **已落**（`shutdown()` + `unref` +
   结构化输出 `background_tasks_pending`；墙钟 60388ms → 383ms）。
   - 判据 / 落法 / 验证的原文 → `TODO-archive/done-evidence.md` §「run 收尾后进程被后台任务吊住」
+- [x] **右栏「开始」启动页（2026-11-20 用户截图口径）** —— 右栏页签新增 `开始`（`+` 菜单可选；
+  缺省页签升 v3 后首个页签就是它），页内六个入口**全部接真动作**：工作区文件（切 files）、
+  代码审查和变更（切 Diff）、新建终端（切 term + 新建 PTY 信号）、浏览器（新标签打开当前页面）、
+  会话数据诊断（切轨迹页）、更多工具（命令面板）。浏览器原生保留键（⌘P/⌘T/⌃`）在网页里抢不到，
+  故**不印快捷键提示**（不造假 affordance）；App 把 `onOpenTrajectory`/`onOpenPalette` 注入 Dock。
+  验证：typecheck exit 0；vite build 通过；lint 绿。`spec/web-ui.md` 决策 81 同步。
 - [x] **右栏页签正名 `Diff`（2026-11-20 用户口径）** —— 「是 diff，不是改动」：Dock 页签类型标签
   与 `+` 菜单项 `改动` → **`Diff`**；页脚入口 title「打开改动」→「打开 Diff」；回合改动卡里
   「右栏『改动』tab」的指路文案同步。文件数那句「N 个改动」保留（它说的是变更本身，不是页签名）。
