@@ -506,6 +506,12 @@
     （`1:wb.zhangzhi05@example.com` → `s-1795150747349.jsonl`）→ 大罗会话日志含 `message/user` +
     3 轮 tool 往返 + 最终 `message/assistant`（答复模型名）→ POPO 收到回复、`lastError` 为空。
     测试产物（临时会话/状态映射/凭据副本）已清理，仓库内无凭据（grep 0 hit）。
+  - [x] **P1 切片 3：会话指令 + 审批/提问转发**（2026-11-20 落地）—— 指令只认 `/help` `/new` `/stop` `/status`
+    （绝对路径不会被当命令）；审批转发走 `GET /events` SSE：回合中 `ask/requested` → POPO 文本 + 编号选项 →
+    用户回复经 `POST /answer` 送回；命令与应答**不进串行队列**（否则自锁）；新会话**先起名再跑**
+    （`s-popo-<hash>-<ts>.jsonl`），回合一开始就能订阅事件流；状态面加 `pending`（待确认数）。
+    验证：包内 **56 例**全绿（新增 bridge 6 / SSE 2；含「回合中审批 → 回 1 → answer(optionId) → 回合继续」的
+    完整时序用例，chat 用可控 Promise 证明应答不被队列卡住）；typecheck exit 0；lint 绿。
   - P2：客户端插件运行时（自研 + `__ModuleLoader__`/`ctx.slots` 兼容，另立 `spec/plugin-client.md`）+ skin-center 试转
   - P3：qiuya-tools + `daluo plugin add/dev`
 

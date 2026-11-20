@@ -142,6 +142,9 @@ export function apply(ctx: PopoChannelHostContext, config: PopoChannelConfig = {
         chat: (prompt, logFile) => daluo.chat(prompt, logFile),
         sendText: (input) => api.sendText({ receiver: input.receiver, content: input.content }),
         state: stateStore,
+        interrupt: (session) => daluo.interrupt(session),
+        answer: (session, id, payload) => daluo.answer(session, id, payload),
+        watch: (session, onEvent) => daluo.watchEvents(session, onEvent),
         ...(ctx.logger === undefined ? {} : { logger: ctx.logger }),
         ...(overrides.now === undefined ? {} : { now: overrides.now }),
       })
@@ -177,6 +180,7 @@ export function apply(ctx: PopoChannelHostContext, config: PopoChannelConfig = {
       connection: connection?.status ?? null,
       chats: stateStore.list(),
       lastError: runtimeError !== '' ? runtimeError : (bridge?.error ?? ''),
+      pending: bridge?.pendingCount ?? 0,
     }
   }
 

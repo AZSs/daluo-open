@@ -3,8 +3,8 @@
 把 **POPO 机器人**接成大罗的一条 IM 通道：在 POPO 里私聊机器人（或群里 @机器人）→ 大罗 Agent 处理 →
 回复发回 POPO。移植自 `dsh-popo-channel@0.1.20`（MIT）。
 
-> **当前进度（切片 2，2026-11-20）**：配置面 + 长连接 + 回合桥都已落地；
-> **webhook 回调、会话指令（/new /model /history…）、审批转发、图片/文件消息**尚未做（见「已知限制」）。
+> **当前进度（切片 3，2026-11-20）**：配置面 + 长连接 + 回合桥 + **会话指令（/help /new /stop /status）**
+> + **审批/提问转发**都已落地；**webhook 回调、/model 等更多指令、图片/文件、访问控制**尚未做（见「已知限制」）。
 > 转换车道与切片计划见 `spec/dsh-plugin-adaptation.md` / `.scratch/dsh-plugin-adaptation/README.md`。
 
 ## 能力
@@ -17,6 +17,11 @@
 - **会话续跑**：POPO 会话 ↔ 大罗 `logFile` 的映射持久化在 `<userConfigDir>/popo-channel-state.json`，
   重启后同一 POPO 会话继续同一个大罗会话；超过 `maxChats`（缺省 16）淘汰最久未用的。
 - **8 行设置**（大罗设置页 → 插件 → 插件设置，宿主渲染；密钥行不回显明文）。
+- **会话指令**（只认列表里的词，`/Users/…` 这种路径不会被当命令）：`/help`、`/new`（开新会话）、
+  `/stop`（中断当前回合）、`/status`（当前会话/待确认项/是否在跑）。
+- **审批/提问转发**：回合中途出现 `ask/requested`（权限确认或提问）时，经 `/events` 事件流看到 →
+  把问题与编号选项推到 POPO → 用户的回复经 `/answer` 送回，回合继续。应答与命令**不进串行队列**
+  （否则会自己把自己卡死）。服务器端的 ask 超时仍生效（超时按拒绝收尾）。
 - **只读状态 JSON**：`GET /plugin-data/popo-channel/status.json`——阶段（`disabled`/`unconfigured`/
   `connecting`/`connected`/`reconnecting`/`error`）如实反映运行时；含连接状态、会话映射、最近错误；
   **不含凭据与消息正文**（`appKey` 只回头尾各 2 位遮罩）。
@@ -54,6 +59,7 @@ curl -s http://127.0.0.1:<port>/plugin-data/popo-channel/status.json | jq
   "transport": "long-connection",
   "connection": { "state": "connected", "connected": true, "attempt": 0, "robotUid": "r-1", "lastError": "" },
   "lastError": "",
+  "pending": 0,
   "chats": [{ "key": "1:u1@example.com", "chatId": "u1@example.com", "sessionType": 1, "logFile": "s-1.jsonl", "lastUsed": "2026-11-20T04:00:00.000Z" }],
   "config": { "appKeyMasked": "PO••••EY", "appKeySet": true, "appSecretSet": true, "aesKeySet": true, "aesKeyValid": true, "apiBaseUrl": "https://open.popo.example.com", "daluoBaseUrl": "http://127.0.0.1:3000", "daluoTokenSet": false },
   "note": "长连接已建立：POPO 私聊/群 @ 的消息会进大罗，回复发回原会话"
@@ -84,8 +90,8 @@ curl -s http://127.0.0.1:<port>/plugin-data/popo-channel/status.json | jq
 | 面板 | 客户端 `client.js` 注册 `plugins.bundle.config` slot，5 秒轮询 `/popo/panel/status` | `pluginPage.json` 的 `status.json`（只读；大罗页面暂无插件详情页 slot） |
 | HTTP 路由 | `webServer.register`（面板端点 + webhook 回调） | 面板走 `pluginPage.json`；webhook 回调**未接**（切片 3） |
 | 会话模型 | 插件内嵌 agent（inject `agents`/`sessions`，preset/权限/指令全接管） | **进程外桥**：`POST /chat` 跑一轮，会话文件即大罗会话；指令/审批等未接 |
-| 会话指令 | `/new /model /history /fork /use /stop /compact` 等 | **未实现**（切片 3+） |
-| 审批转发 | POPO 卡片 + 签名回调 | **未实现**（切片 3） |
+| 会话指令 | `/new /model /history /fork /use /stop /compact` 等 | **已接四个**：`/help` `/new` `/stop` `/status`；其余未实现 |
+| 审批转发 | POPO 卡片 + 签名回调 | **已接**：`/events` 事件流 → POPO 文本 + 编号选项 → `/answer`；卡片模板未接 |
 | 图片 / 文件消息 | 接收 + 下载交模型 | 收到非文本消息 ⇒ 回一句「暂时只处理文本」 |
 | 访问控制（白名单） | 有（allow/deny senders、allow chats） | **未实现**（切片 4） |
 | Agent 侧工具 | `popo_channel_status` / `popo_send_message` | **未实现**（切片 4，走 `pluginTools`） |
@@ -99,9 +105,9 @@ curl -s http://127.0.0.1:<port>/plugin-data/popo-channel/status.json | jq
 ## 已知限制（如实记）
 
 - **webhook 模式未接**：选它不会收消息（状态面显示 transport=webhook，但没有回调路由）。
-- **审批会卡住**：`/chat` 的回合如果触发审批，POPO 里没有回答通道（GUI 在等）；建议 POPO 会话用
-  「完全访问」权限预设，或等切片 3 的审批转发。
-- **无会话指令**：`/new`、`/model` 等会被当作普通文本发给 agent（不是命令）。
+- **审批转发是文本选项**：权限确认会把四个按钮压成编号文本（`1) 允许一次 …`），没有 e2e 卡片；
+  **服务器端 ask 超时仍生效**——你在超时前没回，这一条按拒绝收尾（不会永远挂住）。
+- **指令只有四个**：`/model`、`/history`、`/fork` 等仍是未实现（会被当普通文本发给 agent）。
 - **非文本消息**只回一句提示，不下载/解析图片/文件/卡片。
 - **回复不做 Markdown 转换**：按纯文本发送（上游的 rich_text 渲染在切片 3+）。
 - **单轮超时 10 分钟**（`DaluoClient` 缺省）；超时按失败回 `⚠️ 处理失败：…`。
@@ -113,6 +119,10 @@ curl -s http://127.0.0.1:<port>/plugin-data/popo-channel/status.json | jq
 npx vitest run packages/plugin-popo-channel/test
 ```
 
-48 例（10 个文件）：配置 7 / 状态 4 / 插件 7 / 真装配 3 / STOMP 4 / 事件解密 5 / POPO API 5 /
-大罗客户端 3 / 桥 6 / 长连接 4。判据全部离线（假 fetch、假 WebSocket、假定时器），不连真 POPO。
-真跑验收需要你的 POPO 机器人凭据 + 起 `daluo serve`（步骤见「快速开始」）。
+56 例（11 个文件）：配置 7 / 状态 4 / 插件 7 / 真装配 3 / STOMP 4 / 事件解密 5 / POPO API 5 /
+大罗客户端 3 / **桥 12** / 长连接 4 / **SSE 2**。判据全部离线（假 fetch、假 WebSocket、假定时器、
+假事件流），不连真 POPO。
+
+**真跑验收（2026-11-20 已做）**：POPO 私聊 → 长连接 → 大罗 `/chat` 真 LLM 跑一轮 → 回复发回 POPO
+（会话映射 `1:<你的邮箱> → s-popo-…jsonl`，`lastError` 空）。切片 3 的指令与审批转发为离线判据验证，
+下一次真跑可按上面步骤再核一遍（发 `/help`、`/status` 应直接得到命令回执）。

@@ -164,6 +164,11 @@ _Avoid_：把「扫描器判出的源形态」当成「必须原样照搬的形�
   `npm run typecheck` exit 0；check:lint、check:budget 绿。
 - **尚未做**（切片 3+，README 逐条列了）：webhook 回调、会话指令、审批转发、图片/文件、访问控制、
   agent 工具。
+- **切片 3（2026-11-20）：会话指令 + 审批/提问转发**：只认 `/help` `/new` `/stop` `/status`；
+  审批转发走 `GET /events` SSE（回合中 `ask/requested` → POPO 文本+编号选项 → `POST /answer`），
+  命令/应答不进串行队列（防自锁）；新会话先起名再跑，事件流从回合第一刻就能订；状态面加 `pending`。
+  判据：包内 56 例（新增 bridge 6 / SSE 2）。**仍未做**：webhook 回调、/model 等更多指令、e2e 审批卡片、
+  图片/文件、访问控制、agent 侧工具。
 - **真跑验收（2026-11-20，活体）**：隔离实例（`daluo serve 3917`，`DALUO_PLUGINS_FILE` 指向临时配置，
   凭据只在 /tmp 0600 文件）→ 长连接 `connected`（robotUid `fa6dbd3b@app.robot.popo.com`）→
   用户在 POPO 私聊发「你好，报一下你现在用的模型」→ 状态面 `chats` 出现映射

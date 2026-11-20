@@ -60,6 +60,7 @@ describe('状态字段', () => {
       transport: 'long-connection',
       connection: null,
       lastError: '',
+      pending: 0,
       webhookPath: '',
       chats: [],
     })

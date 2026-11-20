@@ -27,6 +27,8 @@ export interface RuntimeSnapshot {
   chats: readonly ChatBinding[]
   /** 运行时层（装配/构造）的错误；连接层错误在 `connection.lastError`。 */
   lastError: string
+  /** 回合中途待应答的审批/提问数（切片 3 起）。 */
+  pending?: number
 }
 
 /** 状态面（JSON 形状）。 */
@@ -38,6 +40,8 @@ export interface PopoChannelStatus {
   transport: Transport
   connection: LongConnectionStatus | null
   lastError: string
+  /** 待应答的审批/提问数（>0 表示有回合在等 POPO 回话）。 */
+  pending: number
   webhookPath: string
   chats: readonly ChatStatusItem[]
   config: {
@@ -125,6 +129,7 @@ export function buildStatus(
     transport: config.transport,
     connection: 连接,
     lastError,
+    pending: runtime.pending ?? 0,
     webhookPath: config.transport === 'webhook' ? DEFAULT_WEBHOOK_PATH : '',
     chats,
     config: {

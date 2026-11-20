@@ -9,6 +9,7 @@
  * `logFile` 是**会话文件名（basename）**，下一次原样传回即可续跑（`spec/b3-server.md` 的会话续跑口径）。
  */
 import type { PopoLogger } from './logger.ts'
+import { SseSubscription } from './sse.ts'
 
 /** 一轮的结果（reply 可能是空串：模型只调了工具；logFile 一定非空）。 */
 export interface ChatTurnResult {
@@ -94,6 +95,70 @@ export class DaluoClient {
     if (会话 === '') throw new DaluoChatError('大罗的 /chat 没有返回 logFile（会话续跑会断）', response.status)
     this.logger?.debug?.(`daluo 回合完成：logFile=${会话} reply=${String(reply.length)} 字`)
     return { reply, logFile: 会话 }
+  }
+
+  /** 一条审批/提问的应答（`POST /answer`；`session` 是会话文件名，同 /chat 的 logFile）。 */
+  async answer(
+    session: string,
+    id: string,
+    payload: { optionId?: string; allow?: boolean; answer?: string; selected?: string[] },
+  ): Promise<void> {
+    const body = { session, id, ...payload }
+    const response = await this.postJson('/answer', body)
+    if (!response.ok) throw new DaluoChatError(this.errorText(response, '应答失败'), response.status)
+  }
+
+  /** 中断一个正在跑的会话（`POST /interrupt`；没在跑时服务端回 409，这里转成带原因的错误）。 */
+  async interrupt(session: string): Promise<void> {
+    const response = await this.postJson('/interrupt', { session })
+    if (!response.ok) throw new DaluoChatError(this.errorText(response, '中断失败'), response.status)
+  }
+
+  /**
+   * 订阅一个会话的事件流（`GET /events?session=…`）。返回 stop（幂等）。
+   * `session` 允许是**尚未创建**的名字（服务端允许先订阅后创建，见 events-routes 头注纪律 1）。
+   */
+  watchEvents(
+    session: string,
+    onEvent: (event: Record<string, unknown>) => void,
+    onError?: (error: Error) => void,
+  ): () => void {
+    const headers: Record<string, string> = {}
+    if (this.token !== '') headers.authorization = `Bearer ${this.token}`
+    const subscription = new SseSubscription({
+      url: `${this.baseUrl}/events?session=${encodeURIComponent(session)}`,
+      headers,
+      ...(this.fetchImpl === fetch ? {} : { fetchImpl: this.fetchImpl }),
+      onEvent,
+      ...(onError === undefined ? {} : { onError }),
+      ...(this.logger === undefined ? {} : { logger: this.logger }),
+    })
+    subscription.start()
+    return () => subscription.stop()
+  }
+
+  /** POST 一个 JSON 并读回 JSON（非 2xx 也解析 body，由调用方决定文案）。 */
+  private async postJson(path: string, body: unknown): Promise<{ ok: boolean; status: number; payload: Record<string, unknown> }> {
+    const headers: Record<string, string> = { 'content-type': 'application/json' }
+    if (this.token !== '') headers.authorization = `Bearer ${this.token}`
+    const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(this.timeoutMs),
+    })
+    const text = await response.text()
+    let payload: Record<string, unknown> = {}
+    try {
+      payload = text === '' ? {} : (JSON.parse(text) as Record<string, unknown>)
+    } catch {
+      payload = {}
+    }
+    return { ok: response.ok, status: response.status, payload }
+  }
+
+  private errorText(response: { payload: Record<string, unknown>; status: number }, fallback: string): string {
+    return typeof response.payload.error === 'string' ? response.payload.error : `${fallback}（HTTP ${String(response.status)}）`
   }
 
   /** 只读探活（状态面用）：`GET /health`。失败不抛给状态面，返回 false。 */
