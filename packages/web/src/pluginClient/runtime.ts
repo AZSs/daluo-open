@@ -34,7 +34,10 @@ export interface 客户端模块条目 {
 /** 插件拿到的运行时上下文。 */
 export interface 客户端插件上下文 {
   slots: {
-    register(entry: { slot: string; id: string; order?: number; Component: unknown }, Component?: unknown): () => void
+    register(
+      entry: { slot: string; id: string; order?: number; Component?: unknown; title?: string },
+      Component?: unknown,
+    ): () => void
   }
   React: unknown
   logger: { debug(...args: unknown[]): void; warn(...args: unknown[]): void }
@@ -114,7 +117,13 @@ export async function 启动客户端插件(依赖: 启动依赖 = {}): Promise<
           // 兼容两种写法：`register(entry, Component)` 与 `register({...entry, Component})`。
           register(entry, Component) {
             const 组件 = Component ?? (entry as { Component?: unknown }).Component
-            return registry.register(插件.id, { slot: entry.slot, id: entry.id, ...(entry.order === undefined ? {} : { order: entry.order }), Component: 组件 })
+            return registry.register(插件.id, {
+              slot: entry.slot,
+              id: entry.id,
+              ...(entry.order === undefined ? {} : { order: entry.order }),
+              ...(typeof entry.title === 'string' ? { title: entry.title } : {}),
+              Component: 组件,
+            })
           },
         },
         React: 依赖.React ?? React,

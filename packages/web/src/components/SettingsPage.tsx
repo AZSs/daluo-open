@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType } from 'react'
+import { 全局槽位注册表 } from '../pluginClient/registry.ts'
 
 import {
   fetchModels, fetchProviders, fetchSettings, providerOp, saveSettings, setModel, testProvider,
@@ -20,6 +21,10 @@ interface SettingsPageProps {
 /** 设置（模块 7）：整页 + 左分节导航；**多套提供方**各自可配、可切、可测。 */
 export function SettingsPage({ onClose, session, onTheme }: SettingsPageProps) {
   const [section, setSection] = useState<Section>('appearance')
+  /** 插件注册的设置分区（客户端插件经 `settings.section` 槽位提供自己的页面）。 */
+  const 分区版本 = useSyncExternalStore(全局槽位注册表.subscribe, 全局槽位注册表.getVersion)
+  const 插件分区s = useMemo(() => 全局槽位注册表.componentsOf('settings.section'), [分区版本])
+  const [插件分区, set插件分区] = useState<string | null>(null)
   const [settings, setSettings] = useState<SettingsData | null>(null)
   const [providers, setProviders] = useState<ProvidersData | null>(null)
   const [models, setModels] = useState<ModelsData | null>(null)
@@ -68,10 +73,23 @@ export function SettingsPage({ onClose, session, onTheme }: SettingsPageProps) {
           ['✧', '插件', 'plugins'],
           ['ⓘ', '关于', 'about'],
         ] as const).map(([icon, label, key]) => (
-          <button key={key} className={section === key ? 'on' : ''} onClick={() => { setSection(key) }}>
+          <button key={key} className={插件分区 === null && section === key ? 'on' : ''} onClick={() => { set插件分区(null); setSection(key) }}>
             <span className="g">{icon}</span>{label}
           </button>
         ))}
+        {插件分区s.length === 0 ? null : (
+          <>
+            <div className="gtitle">插件设置</div>
+            {插件分区s.map((entry) => {
+              const key = `${entry.pluginId}/${entry.id}`
+              return (
+                <button key={key} className={插件分区 === key ? 'on' : ''} onClick={() => { set插件分区(key) }}>
+                  <span className="g">✧</span>{entry.title ?? entry.id}
+                </button>
+              )
+            })}
+          </>
+        )}
       </div>
 
       <div className="set-body">
@@ -82,7 +100,14 @@ export function SettingsPage({ onClose, session, onTheme }: SettingsPageProps) {
           <div className="save-bar"><span>✓</span><span className="grow">{notice}</span><button className="btn" onClick={() => { setNotice(null) }}>知道了</button></div>
         )}
 
-        {section === 'appearance' ? (
+        {插件分区 !== null ? (
+          (() => {
+            const entry = 插件分区s.find((item) => `${item.pluginId}/${item.id}` === 插件分区)
+            if (entry === undefined) return null
+            const Component = entry.Component as ComponentType
+            return <Component />
+          })()
+        ) : section === 'appearance' ? (
           <外观节 p={{ settings, 保存设置, onTheme }} />
         ) : section === 'providers' ? (
           <提供方节 p={{ providers, models, session, 刷新, setError, setNotice }} />

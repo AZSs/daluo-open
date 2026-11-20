@@ -56,6 +56,7 @@ _Avoid_：把「客户端插件」与「页面脚本」混为一谈——前者�
 | 槽位 | 位置 | 说明 |
 |---|---|---|
 | `conversation.composer.dock` | 会话页输入卡上方 | 徽章/提示/小工具这类低干扰展示 |
+| `settings.section` | 设置页（左侧导航 + 内容区） | 插件自己的设置分区；条目**必须带 `title`**（导航文案），组件画在内容区 |
 
 新增槽位必须同时改：页面组件（放 `<PluginSlot>`）、本表、以及运行时已知槽位常量
 （`packages/web/src/pluginClient/slots.tsx` 的 `页面槽位`）。**不认识的槽位名不会显示**（运行时日志提示）。
@@ -64,6 +65,7 @@ _Avoid_：把「客户端插件」与「页面脚本」混为一谈——前者�
 
 - 唯一键 = `slot + pluginId + id`；重复注册**抛错**（静默覆盖会让「这块是谁画的」失真）；
 - 渲染顺序：`order` 升序，同 order 按注册顺序；`order` 缺省 100；
+- 条目可带 `title`（`settings.section` 的导航文案）；不带 title 的条目在需要标题的槽位里退回 `id`；
 - 订阅：注册/注销各 bump 一个版本号，React 用 `useSyncExternalStore` 订阅；
 - 卸载：`apply` 返回的 dispose 或注册时拿到的 disposer，幂等。
 
