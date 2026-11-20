@@ -39,14 +39,15 @@ function sseBody(chunks: string[]): ReadableStream<Uint8Array> {
   })
 }
 
-async function 起服务(): Promise<{
+async function 起服务(复用cwd?: string): Promise<{
   发: (message: unknown) => Promise<void>
   输出: () => Record<string, unknown>[]
   服务: AcpServer
+  cwd: string
   关闭: () => Promise<void>
 }> {
-  const dir = await mkdtemp(join(tmpdir(), 'daluo-acp-'))
-  dirs.push(dir)
+  const dir = 复用cwd ?? (await mkdtemp(join(tmpdir(), 'daluo-acp-')))
+  if (复用cwd === undefined) dirs.push(dir)
   const fetchMock = vi.fn(async () => new Response(sseBody(['你', '好']), { status: 200 })) as unknown as typeof fetch
   const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
   const decision = new Context()
@@ -63,6 +64,7 @@ async function 起服务(): Promise<{
     发: async (message: unknown) => { await server.handleLine(JSON.stringify(message)) },
     输出: () => 行,
     服务: server,
+    cwd: dir,
     关闭: async () => { await decision.fiber.dispose() },
   }
 }
@@ -90,7 +92,7 @@ describe('ACP server（stdio JSON-RPC 的最小可用子集）', () => {
       await s.发({ jsonrpc: '2.0', id: 2, method: 'session/new', params: { mcpServers: [] } })
       await 等到(() => s.输出().some((m) => m.id === 2))
       const 新会话 = s.输出().find((m) => m.id === 2) as { result: { sessionId: string } }
-      expect(新会话.result.sessionId).toMatch(/^acp-/)
+      expect(新会话.result.sessionId).toMatch(/^s-.*\.jsonl$/)
 
       await s.发({
         jsonrpc: '2.0', id: 3, method: 'session/prompt',
@@ -226,5 +228,41 @@ describe('ACP 图片块（image prompt → 落盘成 UserImage）', () => {
 
     const 无图 = await 解析prompt([{ type: 'text', text: '只说话' }], join(dir, 'user-images'))
     expect(无图.images).toHaveLength(0)
+  })
+})
+
+
+describe('ACP session/load（进程重启后按会话文件名恢复 + 回放文本历史）', () => {
+  it('★ 第一个服务建会话并跑一轮 → 第二个服务 session/load 同名 ⇒ 回放 user/assistant 文本；可继续 prompt', async () => {
+    const 一 = await 起服务()
+    let 会话Id = ''
+    try {
+      await 一.发({ jsonrpc: '2.0', id: 1, method: 'session/new', params: {} })
+      await 等到(() => 一.输出().some((m) => m.id === 1))
+      会话Id = (一.输出().find((m) => m.id === 1) as { result: { sessionId: string } }).result.sessionId
+      await 一.发({ jsonrpc: '2.0', id: 2, method: 'session/prompt', params: { sessionId: 会话Id, prompt: [{ type: 'text', text: '第一句' }] } })
+      await 等到(() => 一.输出().some((m) => m.id === 2 && 'result' in m))
+    } finally {
+      await 一.关闭()
+    }
+
+    const 二 = await 起服务(一.cwd)
+    try {
+      await 二.发({ jsonrpc: '2.0', id: 3, method: 'session/load', params: { sessionId: 会话Id, mcpServers: [] } })
+      await 等到(() => 二.输出().some((m) => m.id === 3))
+      const 载入 = 二.输出().find((m) => m.id === 3) as { result?: unknown; error?: { message: string } }
+      expect(载入.error).toBeUndefined()
+      const 更新 = 二.输出().filter((m) => m.method === 'session/update')
+      expect(JSON.stringify(更新)).toContain('user_message_chunk')
+      expect(JSON.stringify(更新)).toContain('第一句')
+      expect(JSON.stringify(更新)).toContain('agent_message_chunk')
+
+      // 载入后还能继续跑（同一份日志续写）
+      await 二.发({ jsonrpc: '2.0', id: 4, method: 'session/prompt', params: { sessionId: 会话Id, prompt: [{ type: 'text', text: '第二句' }] } })
+      await 等到(() => 二.输出().some((m) => m.id === 4 && 'result' in m))
+      expect((二.输出().find((m) => m.id === 4) as { result: { stopReason: string } }).result.stopReason).toBe('end')
+    } finally {
+      await 二.关闭()
+    }
   })
 })

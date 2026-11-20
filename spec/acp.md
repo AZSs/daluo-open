@@ -10,7 +10,8 @@
 | 方法 | 方向 | 形状 |
 |---|---|---|
 | `initialize` | 请求 | 回 `{protocolVersion: 1, agentCapabilities:{promptCapabilities:{image:false, embeddedContext:false}, loadSession:false}, authMethods:[]}` |
-| `session/new` | 请求 | 参数 `{cwd?, mcpServers}`；**cwd 必须等于服务进程根**（否则 -32602）；在根下建新会话日志，回 `{sessionId:'acp-<hash>'}` |
+| `session/new` | 请求 | 参数 `{cwd?, mcpServers}`；**cwd 必须等于服务进程根**（否则 -32602）；在根下建新会话日志，回 `{sessionId:'<会话文件名>.jsonl'}`（**id = 日志文件名**，便于 `session/load`） |
+| `session/load` | 请求 | 参数 `{sessionId, mcpServers}`；按文件名从 `<cwd>/.daluo/sessions/` 恢复会话，**回放最近 400 条事件里的文本**（`user_message_chunk`/`agent_message_chunk`），回 `{}`；载入后可继续 `session/prompt`（同一份日志续写） |
 | `session/prompt` | 请求 | 参数 `{sessionId, prompt:[{type:'text',text} | {type:'image',mimeType,data(base64)}]}`；跑一轮 `AgentRunner`（流式），正文增量经 `session/update`（`agent_message_chunk`）外发；回 `{stopReason:'end'|'cancelled'}`。**图片块**解码落盘成 `UserImage`（日志只记位置），`promptCapabilities.image: true` |
 | `session/cancel` | 通知 | 参数 `{sessionId}`；中止该会话在跑的那一轮（`AbortController`） |
 | `session/request_permission` | **agent → client 请求** | 需要用户确认时由 agent 发起：带 `{sessionId, toolCall:{toolCallId,title,kind,status}, options:[{optionId,name,kind}]}`；客户端回 `{outcome:{outcome:'selected',optionId}}` 或 `{outcome:'cancelled'}`。`askPermission` 与 `askUser` 两条通道都走它 |
@@ -20,7 +21,8 @@
 
 ## 本版不做（如实表）
 
-- `session/load`（续载历史会话）、`session/list`
+- `session/list`（会话枚举）；`session/load` 的回放**只回文本**（工具卡/推理没有对应分块类型），
+  且只回最近 400 条事件
 - `fs/read_text_file` / `fs/write_text_file`、`terminal/*`（客户端能力面）
 - `embedded context`（资源块）；文本与 **image 块**已支持（见下）
 - 权限映射的**两个缺口**（如实记）：`modify`（改后批准）**不映射**（ACP 应答只回 optionId，没有
@@ -49,7 +51,9 @@ policy/profile（`DALUO_PROFILE`、settings 等）；审批通道缺失时是**�
   `AcpServer` 记 `待答` 表、客户端 `{id,result|error}` 解开）；取消/未知 optionId 一律 deny。
 - **图片块已接**：base64 → `.daluo/tool-results/user-images/`（与 web 上传/CLI 贴图同一路径纪律），
   传 `RunInput.images`。
-- 下一步：`session/load`（历史回放）、`fs/*`/`terminal/*` 客户端能力、`embedded context`。
+- **`session/load` 已接**：会话 id = 日志文件名（跨进程可恢复）；加载时回放最近 400 条文本事件，
+  之后可继续 prompt（同一日志续写）。
+- 下一步：`fs/*`/`terminal/*` 客户端能力、`embedded context`、`session/list`。
 
 ## 演进
 
