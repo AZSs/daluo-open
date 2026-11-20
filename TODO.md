@@ -500,7 +500,12 @@
     （STOMP/退避重连/去重）→ 大罗 `POST /chat` 跑一轮 → 回复发回原会话；会话映射持久化
     （`popo-channel-state.json`，0600 / 坏文件不覆盖 / 16 条淘汰）。验证：包内 **48 例**离线判据全绿
     （假 fetch/WebSocket/定时器）+ 真装配 3 例；typecheck exit 0；lint/budget 绿。
-    **真跑验收未做**（需用户 POPO 凭据 + `daluo serve`，按包 README「快速开始」在 POPO 里发一条）。
+    **真跑验收已做**（2026-11-20，活体）：隔离 serve（3917，插件条目走临时 plugins.ts，凭据只落 /tmp 0600 文件）
+    → `phase: connected`（robotUid `fa6dbd3b@app.robot.popo.com`，握手 token→onceToken→wss→STOMP→SUBSCRIBE 全真）→
+    用户在 POPO 私聊发「你好，报一下你现在用的模型」→ 状态面出现 chats 映射
+    （`1:wb.zhangzhi05@example.com` → `s-1795150747349.jsonl`）→ 大罗会话日志含 `message/user` +
+    3 轮 tool 往返 + 最终 `message/assistant`（答复模型名）→ POPO 收到回复、`lastError` 为空。
+    测试产物（临时会话/状态映射/凭据副本）已清理，仓库内无凭据（grep 0 hit）。
   - P2：客户端插件运行时（自研 + `__ModuleLoader__`/`ctx.slots` 兼容，另立 `spec/plugin-client.md`）+ skin-center 试转
   - P3：qiuya-tools + `daluo plugin add/dev`
 

@@ -163,4 +163,12 @@ _Avoid_：把「扫描器判出的源形态」当成「必须原样照搬的形�
 - 判据：`packages/plugin-popo-channel/test/` **48 例**（假 fetch / 假 WebSocket / 假定时器，离线）；
   `npm run typecheck` exit 0；check:lint、check:budget 绿。
 - **尚未做**（切片 3+，README 逐条列了）：webhook 回调、会话指令、审批转发、图片/文件、访问控制、
-  agent 工具。**真跑验收待用户**：起 `daluo serve` + 填 POPO 凭据，在 POPO 里发一条做活体核验。
+  agent 工具。
+- **真跑验收（2026-11-20，活体）**：隔离实例（`daluo serve 3917`，`DALUO_PLUGINS_FILE` 指向临时配置，
+  凭据只在 /tmp 0600 文件）→ 长连接 `connected`（robotUid `fa6dbd3b@app.robot.popo.com`）→
+  用户在 POPO 私聊发「你好，报一下你现在用的模型」→ 状态面 `chats` 出现映射
+  （`1:wb.zhangzhi05@example.com` → `s-1795150747349.jsonl`）→ 大罗会话日志 `message/user` +
+  tool 往返 + 最终 `message/assistant` → POPO 收到回复（`lastError` 空，出站发送成功）。
+  测试产物已清理；仓库内无凭据（grep 0 hit）。**边界如实记**：测试 serve 继承了我所在 DSH 会话的环境变量
+  （`AGENT_MODEL`/`DSH_*`），所以那一轮回答里出现了「运行在 DeepSeek Harness 里」——那是测试环境串味，
+  不是大罗的自述；真实部署用你自己的 `daluo serve` 环境即可。
