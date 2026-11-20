@@ -446,6 +446,11 @@
 - [x] **run 收尾后进程被后台任务吊住**（2026-11-19，GitHub issue #48）—— **已落**（`shutdown()` + `unref` +
   结构化输出 `background_tasks_pending`；墙钟 60388ms → 383ms）。
   - 判据 / 落法 / 验证的原文 → `TODO-archive/done-evidence.md` §「run 收尾后进程被后台任务吊住」
+- [x] **右栏 Dock 改动态页签（2026-11-20 用户口径）** —— 去掉「三栏/双栏/单栏」布局切换，
+  改 `＋` 新增页签（文件/终端/改动）+ 页签 `×` 关闭（关最后一个 = 收起右栏）；页签列表与激活项
+  localStorage 持久化（坏值回落缺省三页签）；浮出/固定/拖宽/rail/terminal/footer 行为不变。
+  验证：`npm run typecheck` exit 0；`vite build` 通过；lint 绿。改动 `packages/web/src/components/Dock.tsx`
+  + `styles/app-dock.css`（页签关闭/新增菜单样式）；`spec/web-ui.md` 决策 73 同步。
 - [x] **B1 CLI 完整形态** — `spec/b1-cli.md`，commit `ebc39fb`：daluo ls 会话列表 + 错误分类 + usage 完善
   - 判据 / 落法 / 验证的原文 → `TODO-archive/done-evidence.md` §「B1 CLI 完整形态」
 - [x] **B2 TUI / B3 server**（product-v1 换壳生长点）：B2 ink 交互面板 `0a338c1`（spec/roadmap B2 节，含 `daluo tui` headless）；B3 server 最小 HTTP 壳 `118e260`（spec/b3-server.md，外部可调 agent 会话 + /sessions 列表）

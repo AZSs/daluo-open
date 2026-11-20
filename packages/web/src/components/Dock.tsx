@@ -2,31 +2,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { fetchGitFacts, type GitFacts } from '../api.ts'
 import {
-  保存布局,
   保存浮出,
   保存浮出固定,
   保存浮出矩形,
-  保存分栏比,
-  保存附栏tab,
-  保存面板tab,
   保存面板宽,
-  夹取分栏比,
   夹取宽,
   改动字母,
-  有效布局,
-  读取布局,
-  读取分栏比,
   读取浮出,
   读取浮出固定,
   读取浮出矩形,
-  读取面板tab,
   读取面板宽,
-  读取附栏tab,
   面板默认宽,
   面板最大宽,
   面板最小宽,
-  附栏首选tab,
-  type dock布局,
   type 浮出矩形,
   type 面板tab,
 } from '../dock.ts'
@@ -41,13 +29,63 @@ interface DockProps {
   readonly changesSignal?: number
 }
 
-const tabs: readonly { id: 面板tab; label: string }[] = [
-  { id: 'files', label: '文件' },
-  { id: 'term', label: '终端' },
-  { id: 'diff', label: '改动' },
+const 类型标签: Record<面板tab, string> = { files: '文件', term: '终端', diff: '改动' }
+
+/** 一个 Dock 页签（动态列表：可新增/关闭；同一类型允许多个）。 */
+interface 页签 {
+  id: string
+  type: 面板tab
+}
+
+const 缺省页签s: readonly 页签[] = [
+  { id: 'files', type: 'files' },
+  { id: 'term', type: 'term' },
+  { id: 'diff', type: 'diff' },
 ]
 
-const 布局项: readonly dock布局[] = ['三栏', '双栏', '单栏']
+const 页签存储键 = 'daluo.dock.tabs.v2'
+const 激活存储键 = 'daluo.dock.active.v2'
+
+function 读取页签s(): 页签[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(页签存储键) ?? 'null') as unknown
+    if (!Array.isArray(raw) || raw.length === 0) return [...缺省页签s]
+    const 出: 页签[] = []
+    for (const item of raw) {
+      if (typeof item !== 'object' || item === null) continue
+      const 记 = item as Record<string, unknown>
+      if (typeof 记.id !== 'string' || (记.type !== 'files' && 记.type !== 'term' && 记.type !== 'diff')) continue
+      出.push({ id: 记.id, type: 记.type })
+    }
+    return 出.length === 0 ? [...缺省页签s] : 出
+  } catch {
+    return [...缺省页签s]
+  }
+}
+
+function 保存页签s(页签s: readonly 页签[]): void {
+  try {
+    localStorage.setItem(页签存储键, JSON.stringify(页签s))
+  } catch {
+    // 隐私模式：只在本页生效
+  }
+}
+
+function 读取激活(): string | null {
+  try {
+    return localStorage.getItem(激活存储键)
+  } catch {
+    return null
+  }
+}
+
+function 保存激活(id: string): void {
+  try {
+    localStorage.setItem(激活存储键, id)
+  } catch {
+    // 隐私模式：只在本页生效
+  }
+}
 
 function TabIcon({ tab }: { readonly tab: 面板tab }) {
   if (tab === 'files') {
@@ -75,17 +113,18 @@ function TabIcon({ tab }: { readonly tab: 面板tab }) {
   )
 }
 
-/** 收起后的 44px rail：tab 图标常驻，点哪个就带哪个 tab 展开（记住上次）。 */
-function Rail({ tab, onExpand }: { readonly tab: 面板tab; readonly onExpand: (tab: 面板tab) => void }) {
+/** 收起后的 44px rail：按**类型**给出入口（同一类型多页签时打开第一个；没有就新建）。 */
+function Rail({ 页签s, onExpand }: { readonly 页签s: readonly 页签[]; onExpand: (tab: 面板tab) => void }) {
+  const 类型s = [...new Set(页签s.map((页签) => 页签.type))]
   return (
     <aside className="dock rail" data-dsh-surface="details">
-      {tabs.map((item) => (
-        <button key={item.id} className={item.id === tab ? 'rbtn active' : 'rbtn'} title={item.label} aria-label={item.label} onClick={() => { onExpand(item.id) }}>
-          <TabIcon tab={item.id} />
+      {类型s.map((type) => (
+        <button key={type} className="rbtn" title={类型标签[type]} aria-label={类型标签[type]} onClick={() => { onExpand(type) }}>
+          <TabIcon tab={type} />
         </button>
       ))}
       <span className="spacer" />
-      <button className="rbtn" title="展开面板" aria-label="展开面板" onClick={() => { onExpand(tab) }}>
+      <button className="rbtn" title="展开面板" aria-label="展开面板" onClick={() => { onExpand(页签s[0]?.type ?? 'files') }}>
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
           <rect x="3" y="4" width="18" height="16" rx="2" />
           <path d="M15 4v16" />
@@ -104,41 +143,85 @@ function 视口(): { width: number; height: number } {
 }
 
 /**
- * 右栏（模块 10）：文件预览 / 真 diff / xterm 终端 / 拖拽调宽 / 收起 rail。
+ * 右栏（模块 10）：文件预览 / 真 diff / xterm 终端 / 拖拽调宽 / 收起 rail / 浮出。
  *
- * P2 追加三件（原型 `module10-p2.html`）：
- * - **浮出**：可拖动/缩放/贴右固定的浮层（`position: fixed`），矩形与固定态记 localStorage；
- * - **布局三态**：页签行 `三栏 / 双栏 / 单栏` 分段控件——三栏 = 文件树 + 预览 + 附栏（主栏必须是文件），
- *   窄了按 `有效布局()` 自动降级；分隔条拖动改比例；
- * - 终端上下分屏在 `TerminalTab` 内部（两个独立 PTY）。
- *
- * 宽度与 tab 同样记在 localStorage（坏值/隐私模式回落缺省，见 `dock.ts`）；宽度用**内联 style**
- * （CSS 里的 `--dock` 只是缺省），拖拽时只改 state、松手才落盘。
+ * **2026-11-20 用户口径**：不要「三栏/双栏/单栏」布局切换，**只要页签的新增与关闭**。
+ * 所以这里是一个单栏的**动态页签**面板：`+` 选类型新增、页签上 `×` 关闭（关最后一个 = 收起右栏）。
+ * 页签列表与激活项记 localStorage（坏值回落缺省三页签）。
  */
 export function Dock({ collapsed, onToggle, changesSignal }: DockProps) {
-  const [tab, setTab] = useState<面板tab>(() => 读取面板tab())
+  const [页签s, set页签s] = useState<readonly 页签[]>(() => 读取页签s())
+  const [激活id, set激活id] = useState<string>(() => {
+    const 存 = 读取激活()
+    const 列表 = 读取页签s()
+    return 存 !== null && 列表.some((页签) => 页签.id === 存) ? 存 : (列表[0]?.id ?? 'files')
+  })
   const [width, setWidth] = useState<number>(() => 读取面板宽())
-  const [布局, set布局] = useState<dock布局>(() => 读取布局())
   const [float, setFloat] = useState<boolean>(() => 读取浮出())
   const [固定, set固定] = useState<boolean>(() => 读取浮出固定())
   const [rect, setRect] = useState<浮出矩形>(() => 读取浮出矩形())
-  const [ratio, setRatio] = useState<number>(() => 读取分栏比())
-  const [side, setSide] = useState<面板tab>(() => 读取附栏tab(undefined, 读取面板tab()))
   const [facts, setFacts] = useState<GitFacts | null>(null)
   const [gitError, setGitError] = useState<string | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
   const [termStats, setTermStats] = useState({ running: 0, total: 0 })
   const [terminalSignal, setTerminalSignal] = useState(0)
+  const [新增菜单, set新增菜单] = useState(false)
+  const 新增序号 = useRef(0)
 
-  // 回合改动卡「查看变更」：不强制展开（用户可能刻意收起了右栏）——只切 tab；
-  // 展开由 App 的 setDockOpen 负责（点击动作本来就是「打开看」）。
+  const 激活页签 = 页签s.find((页签) => 页签.id === 激活id) ?? 页签s[0]
+  const tab: 面板tab = 激活页签?.type ?? 'files'
+
+  const 落盘页签 = useCallback((next: readonly 页签[], active: string | null): void => {
+    set页签s(next)
+    if (active !== null && next.some((页签) => 页签.id === active)) {
+      set激活id(active)
+      保存激活(active)
+    }
+    保存页签s(next)
+  }, [])
+
+  /** 切到某个**类型**：有该类型页签就激活第一个；没有就新建一个。 */
+  const 切到类型 = useCallback((type: 面板tab): void => {
+    const 命中 = 页签s.find((页签) => 页签.type === type)
+    if (命中 !== undefined) {
+      set激活id(命中.id)
+      保存激活(命中.id)
+      return
+    }
+    新增序号.current += 1
+    const 新页签: 页签 = { id: `${type}-${String(Date.now())}-${String(新增序号.current)}`, type }
+    落盘页签([...页签s, 新页签], 新页签.id)
+  }, [页签s, 落盘页签])
+
+  const 新增页签 = useCallback((type: 面板tab): void => {
+    新增序号.current += 1
+    const 新页签: 页签 = { id: `${type}-${String(Date.now())}-${String(新增序号.current)}`, type }
+    落盘页签([...页签s, 新页签], 新页签.id)
+    set新增菜单(false)
+  }, [页签s, 落盘页签])
+
+  const 关闭页签 = useCallback((id: string): void => {
+    const 位置 = 页签s.findIndex((页签) => 页签.id === id)
+    if (位置 < 0) return
+    const 剩余 = 页签s.filter((页签) => 页签.id !== id)
+    if (剩余.length === 0) {
+      退出浮出()
+      onToggle()
+      return
+    }
+    const 下一个激活 = id === 激活id ? (剩余[Math.min(位置, 剩余.length - 1)]?.id ?? null) : 激活id
+    落盘页签(剩余, 下一个激活)
+  }, [页签s, 激活id, 落盘页签, onToggle])
+
+  // 回合改动卡「查看变更」：只切/建改动页签；展开由 App 的 setDockOpen 负责。
   useEffect(() => {
-    if ((changesSignal ?? 0) > 0) setTab('diff')
+    if ((changesSignal ?? 0) > 0) 切到类型('diff')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [changesSignal])
+
   const drag = useRef<{ startX: number; startW: number } | null>(null)
   const floatDrag = useRef<{ dx: number; dy: number } | null>(null)
   const floatResize = useRef<{ startX: number; startY: number; startW: number; startH: number } | null>(null)
-  const splitDrag = useRef<{ startX: number; startRatio: number; width: number } | null>(null)
   const latestWidth = useRef(width)
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const rectSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -179,48 +262,6 @@ export function Dock({ collapsed, onToggle, changesSignal }: DockProps) {
     for (const file of facts?.changed ?? []) map.set(file.path, 改动字母(file))
     return map
   }, [facts])
-
-  const 切主栏 = (next: 面板tab): void => {
-    // 三栏里 tab 只决定「主栏」，而三栏的主栏固定是文件：点终端/改动 = 把它放进附栏（原型 02 卡的口径）
-    if (布局 === '三栏' && next !== 'files') {
-      if (side !== next) {
-        setSide(next)
-        保存附栏tab(undefined, next)
-      }
-      return
-    }
-    if (next === side) {
-      // 附栏不能与主栏同页：换主栏时把旧主栏挪到附栏（两栏始终显示不同内容）
-      const 旧主栏 = tab
-      setSide(旧主栏)
-      保存附栏tab(undefined, 旧主栏)
-    }
-    setTab(next)
-    保存面板tab(undefined, next)
-  }
-
-  const 切布局 = (next: dock布局): void => {
-    if (next === '三栏' && tab !== 'files') {
-      setTab('files')
-      保存面板tab(undefined, 'files')
-    }
-    set布局(保存布局(undefined, next))
-    // 三栏默认把主栏份额调大：树固定 176，预览要留得下（否则 640 宽下预览只剩 ~140px）
-    if (next === '三栏' && ratio < 0.55) {
-      setRatio(保存分栏比(undefined, 0.62))
-    }
-    if (next !== '单栏' && side === (next === '三栏' ? 'files' : tab)) {
-      const 附 = 附栏首选tab(tab)
-      setSide(附)
-      保存附栏tab(undefined, 附)
-    }
-  }
-
-  const 换附栏 = (next: 面板tab): void => {
-    if (next === tab) return
-    setSide(next)
-    保存附栏tab(undefined, next)
-  }
 
   const startDrag = (event: React.PointerEvent<HTMLDivElement>): void => {
     if (event.button !== 0) return
@@ -356,47 +397,11 @@ export function Dock({ collapsed, onToggle, changesSignal }: DockProps) {
     onToggle()
   }
 
-  // ── 分栏：主栏 + 附栏，分隔条拖动改比例 ─────────────────────────────────
-  const startSplitDrag = (event: React.PointerEvent<HTMLSpanElement>): void => {
-    if (event.button !== 0) return
-    event.currentTarget.setPointerCapture(event.pointerId)
-    splitDrag.current = { startX: event.clientX, startRatio: ratio, width: 面板宽() }
-  }
-
-  const moveSplitDrag = (event: React.PointerEvent<HTMLSpanElement>): void => {
-    const state = splitDrag.current
-    if (state === null || state.width <= 0) return
-    const next = 夹取分栏比(state.startRatio + (event.clientX - state.startX) / state.width)
-    setRatio(next)
-    保存分栏比(undefined, next)
-  }
-
-  const endSplitDrag = (event: React.PointerEvent<HTMLSpanElement>): void => {
-    if (splitDrag.current === null) return
-    splitDrag.current = null
-    try {
-      event.currentTarget.releasePointerCapture(event.pointerId)
-    } catch {
-      /* 指针已经释放 */
-    }
-    保存分栏比(undefined, ratio)
-  }
-
-  /** 当前面板像素宽（分栏比例按它算；浮出时按浮层宽）。 */
-  const 面板宽 = (): number => (float ? rect.width : width)
-
-  const 页签内容 = (which: 面板tab, 宽: number, 强制三栏: boolean) => {
+  const 页签内容 = (which: 面板tab) => {
     if (which === 'files') {
       return (
         <div className="dock-body files">
-          <FilesTab
-            width={宽}
-            changed={changed}
-            refreshKey={refreshKey}
-            root={facts?.root ?? ''}
-            forceSplit={强制三栏}
-            onCollapseTree={强制三栏 ? () => { 切布局('双栏') } : undefined}
-          />
+          <FilesTab width={width} changed={changed} refreshKey={refreshKey} root={facts?.root ?? ''} />
         </div>
       )
     }
@@ -420,43 +425,8 @@ export function Dock({ collapsed, onToggle, changesSignal }: DockProps) {
   }
 
   if (collapsed) {
-    return <Rail tab={tab} onExpand={(next) => { 切主栏(next); onToggle() }} />
+    return <Rail 页签s={页签s} onExpand={(type) => { 切到类型(type); onToggle() }} />
   }
-
-  const 有效 = 有效布局(布局, 面板宽(), tab)
-  const 主栏像素 = Math.max(240, Math.round((面板宽() - 5) * ratio))
-  const 附栏像素 = Math.max(200, 面板宽() - 5 - 主栏像素)
-
-  const 主体 = 有效 === '单栏' ? (
-    <div className={`dock-body-wrap ${tab}`}>{页签内容(tab, 面板宽(), false)}</div>
-  ) : (
-    <div className="dock-panes">
-      <div className="dock-pane" style={{ flex: `0 0 ${String(主栏像素)}px` }}>
-        {页签内容(tab, 主栏像素, 有效 === '三栏')}
-      </div>
-      <span
-        className="dock-splitter"
-        title="拖动分栏（双击复位 50%）"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="拖动调整分栏"
-        onPointerDown={startSplitDrag}
-        onPointerMove={moveSplitDrag}
-        onPointerUp={endSplitDrag}
-        onPointerCancel={endSplitDrag}
-        onDoubleClick={() => { setRatio(保存分栏比(undefined, 0.5)) }}
-      />
-      <div className="dock-pane side">
-        <div className="dock-side-head">
-          <TabIcon tab={side} />
-          <span className="nm">{tabs.find((item) => item.id === side)?.label ?? side}</span>
-          <span className="grow" />
-          <button className="ib" title="关闭附栏（回单栏）" aria-label="关闭附栏" onClick={() => { 切布局('单栏') }}>✕</button>
-        </div>
-        {页签内容(side, 附栏像素, false)}
-      </div>
-    </div>
-  )
 
   const 面板 = (
     <aside
@@ -478,7 +448,7 @@ export function Dock({ collapsed, onToggle, changesSignal }: DockProps) {
           onDoubleClick={() => { 切浮出(false) }}
         >
           <span className="grip">⠿</span>
-          <span className="float-title">面板 · {tabs.find((item) => item.id === tab)?.label ?? tab}</span>
+          <span className="float-title">面板 · {类型标签[tab]}</span>
           <span className={固定 ? 'float-tag on' : 'float-tag'}>{固定 ? '已固定' : '浮出'}</span>
           <span className="grow" />
           <button className="icon-btn" title="收回右栏" aria-label="收回右栏" onClick={退出浮出}>⤓</button>
@@ -507,24 +477,42 @@ export function Dock({ collapsed, onToggle, changesSignal }: DockProps) {
       )}
 
       <div className="dock-tabs">
-        {tabs.map((item) => (
-          <button key={item.id} className={tab === item.id ? 'dock-tab active' : 'dock-tab'} onClick={() => { 切主栏(item.id) }}>
-            {item.label}
+        {页签s.map((页签) => (
+          <button
+            key={页签.id}
+            className={页签.id === 激活id ? 'dock-tab active' : 'dock-tab'}
+            title={`${类型标签[页签.type]}（${页签.id}）`}
+            onClick={() => { set激活id(页签.id); 保存激活(页签.id) }}
+          >
+            <span className="dock-tab-label">{类型标签[页签.type]}</span>
+            <span
+              className="dock-tab-x"
+              role="button"
+              aria-label={`关闭${类型标签[页签.type]}页签`}
+              title="关闭页签"
+              onClick={(event) => { event.stopPropagation(); 关闭页签(页签.id) }}
+            >×</span>
           </button>
         ))}
-        <span className="grow" />
-        <span className="seg" role="group" aria-label="布局">
-          {布局项.map((item) => (
-            <button
-              key={item}
-              className={布局 === item ? 'on' : ''}
-              title={item === '三栏' ? '文件树 + 预览 + 附栏（主栏=文件；窄了自动降级）' : item === '双栏' ? '主栏 + 附栏' : '只留主栏'}
-              aria-pressed={布局 === item}
-              onClick={() => { 切布局(item) }}
-            >{item}</button>
-          ))}
+        <span className="dock-add-wrap">
+          <button
+            className="dock-tab add"
+            title="新增页签"
+            aria-label="新增页签"
+            aria-expanded={新增菜单}
+            onClick={() => { set新增菜单((value) => !value) }}
+          >＋</button>
+          {新增菜单 ? (
+            <span className="dock-add-menu">
+              {(['files', 'term', 'diff'] as const).map((type) => (
+                <button key={type} className="dock-add-item" onClick={() => { 新增页签(type) }}>
+                  <TabIcon tab={type} />{类型标签[type]}
+                </button>
+              ))}
+            </span>
+          ) : null}
         </span>
-        {有效 !== 布局 ? <span className="seg-note" title="窗口/面板不够宽，已按原型规则自动降级">自动降为{有效}</span> : null}
+        <span className="grow" />
         {float ? null : (
           <>
             <span className="dock-width" title={宽键提示}>{width}px</span>
@@ -544,23 +532,23 @@ export function Dock({ collapsed, onToggle, changesSignal }: DockProps) {
         )}
       </div>
 
-      {主体}
+      <div className={`dock-body-wrap ${tab}`}>{页签内容(tab)}</div>
 
       <div className="dock-footer">
-        <button className="status-line" title={facts?.root ?? '工作区'} onClick={() => { 切主栏('diff') }}>
+        <button className="status-line" title={facts?.root ?? '工作区'} onClick={() => { 切到类型('diff') }}>
           <span className="dot" style={{ background: 'var(--green)' }} />
           {facts?.branch === undefined ? (gitError === null ? '工作区已连接' : 'git 读不到') : facts.branch}
           {facts !== null && (facts.ahead ?? 0) > 0 ? <span className="dim">↑{facts.ahead}</span> : null}
           {facts !== null && (facts.behind ?? 0) > 0 ? <span className="dim">↓{facts.behind}</span> : null}
         </button>
         <span className="grow" />
-        <button className="ft-r" title="打开改动" onClick={() => { 切主栏('diff') }}>
+        <button className="ft-r" title="打开改动" onClick={() => { 切到类型('diff') }}>
           {facts === null ? '' : `${String(facts.changed.length)} 个改动`}
         </button>
-        <button className="ft-r" title="打开终端" onClick={() => { 切主栏('term') }}>
+        <button className="ft-r" title="打开终端" onClick={() => { 切到类型('term') }}>
           {termStats.running} 个终端运行中
         </button>
-        <button className="ft-r" title="新建终端" onClick={() => { if (tab !== 'term') 切主栏('term'); setTerminalSignal((value) => value + 1) }}>＋</button>
+        <button className="ft-r" title="新建终端" onClick={() => { 切到类型('term'); setTerminalSignal((value) => value + 1) }}>＋</button>
       </div>
 
       {float && !固定 ? (
