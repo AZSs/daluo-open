@@ -234,3 +234,11 @@ token（`--bg/--panel/--text/--accent/…`），所以「转换」而不是「�
   测试产物已清理；仓库内无凭据（grep 0 hit）。**边界如实记**：测试 serve 继承了我所在 DSH 会话的环境变量
   （`AGENT_MODEL`/`DSH_*`），所以那一轮回答里出现了「运行在 DeepSeek Harness 里」——那是测试环境串味，
   不是大罗的自述；真实部署用你自己的 `daluo serve` 环境即可。
+
+### 2026-11-20 dsh 版 POPO 的「设置页」也搬过来了
+
+对照 dsh 的 POPO 设置页（凭据表单 + 运行状态）：popo-channel 插件新增客户端模块
+`client/page.js`，经 `settings.section` 槽位注册「POPO 机器人通道」分区。数据面**没有新开接缝**：
+读 `GET /plugin-ui`（设置行）+ `GET /plugin-data/popo-channel/status.json`（运行状态），写走既有
+`POST /plugin-ui`（宿主转发到插件 `set()`，配置原子写 0600 并自动重配连接）。secret 行只显示
+「已设置（留空不修改）」，不回显明文。**未搬**：dsh 页里的 webhook 回调开关（大罗切片 3 未接）。

@@ -555,6 +555,14 @@
     设置页左侧出现「插件设置 → 皮肤」；dsh-skin 客户端插件实现卡片（预览图）+ 试穿/应用/恢复默认/
     当前激活 + 滑杆（面板透明度 `--dsw-skin-scrim`、壁纸模糊）；试穿走每皮肤只读端点不落盘，
     应用写 `POST /plugin-ui` 后刷新。边界：hooks 与远程市场不吸收。
+  - [x] **POPO 设置页（`settings.section`，2026-11-20 用户走查口径）** —— popo-channel 插件新增客户端模块
+    `client/page.js`：宿主「设置 → 插件设置 → POPO 机器人通道」出现独立分区（不再只是设置行）；
+    页面 = 凭据表单（App Key/App Secret/AES Key，secret 只显示"已设置（留空不修改）"）+ 保存 +
+    运行状态表（收消息方式/连接/机器人 UID/大罗服务/会话数/待应答）。写路径复用 `POST /plugin-ui`，
+    没有新开写通道；数据读 `GET /plugin-ui` + `GET /plugin-data/popo-channel/status.json`。
+    验证：popo 包 56 例全绿（含真装配接缝）；真 serve：manifest 列出 `popo-channel` 客户端模块、
+    `page.js` 200（7,951 字节）、rows/status 可取（phase=connecting→connected、chats=1）；
+    typecheck exit 0；lint/budget 绿。
   - [ ] **P2b-2：dsh 通用客户端插件兼容 façade**（`__ModuleLoader__.load` / `ctx.slots.*` / dsh client
     包注入 / locale/theme）——**等第一个真需要它的插件**再做（skin-center 已证明「跑原样」不现实；
     没有真实消费方前不预造，同决策 4 的顺序）。
