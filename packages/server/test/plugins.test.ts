@@ -118,6 +118,9 @@ interface 卡片 { id: string; kind: string; locked: boolean; state: string; tit
 
 describe('GET /plugins', () => {
   it('没装用户插件：内置 / 注册表都在、全部 locked、user 为空（页面画「没有配置用户插件」）', async () => {
+    // 显式给「空插件配置」：发现顺序会回落到开发者用户目录的 plugins.ts；真装过插件时这条前提就不成立
+    // （2026-11-20 装 popo-channel 后实测暴露）。测试自己钉住环境，别依赖机器状态。
+    await usePlugins([])
     const root = await tempDir()
     const h = await startServer(root, fakeLlm(), await tempDir())
     try {

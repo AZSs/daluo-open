@@ -111,6 +111,9 @@ async function bashResults(root: string, logName: string): Promise<string[]> {
 
 describe('GET /plugin-ui', () => {
   it('没装插件 → 空表（页面据此整块不画）', async () => {
+    // 显式给「空插件配置」：装配的发现顺序会回落到开发者**用户目录**的 plugins.ts,
+    // 真装过插件（比如 popo-channel）时这里就不再是「没装插件」。测试必须自己钉住环境（2026-11-20 实测暴露）。
+    await usePlugins([])
     const root = await tempDir()
     const h = await startServer(root, fakeLlm([{ text: '好' }]))
     try {
