@@ -26,13 +26,23 @@ _Avoid_: 让插件交 HTML/JS/CSS 片段（那正是被否掉的路线）、把�
 export interface PluginUiRow {
   id: string                 // 全局唯一（重复报错，同条目 id 的口径）
   label: string              // 行标题（页面直接显示）
-  kind: 'toggle' | 'select'
-  options?: readonly { value: string; label: string }[]   // select 必需
+  kind: 'toggle' | 'select' | 'text' | 'secret'
+  options?: readonly { value: string; label: string }[]   // select 必需；text/secret 不接受
   get(): unknown                                                    // 宿主侧现问现值
   set(value: boolean | string): void | Promise<void>                // 宿主侧改值
-  note?: string              // 一行说明（页面用 .fnote 画）
+  note?: string              // 一行说明（页面画成灰字）
 }
 ```
+
+**2026-11-20 扩：`text` / `secret` 两种行**（用户拍板「需要扩」）。理由：社区插件里大量配置是非枚举值
+（POPO 的 appKey/appSecret、模型 id、目录路径），只有 toggle/select 时插件只能把输入藏进自己的配置文件，
+设置页看不见也改不了。语义写死三条：
+
+- `text`：单行字符串，≤ `PLUGIN_UI_TEXT_MAX`（200，`core/src/plugin/ui.ts`），页面回显现值；
+- `secret`：**宿主不回显明文**——`list()` 的 `value` 恒空串、只带 `configured`（有没有值），`set` 的成功回执
+  也不含明文；**空串 = 清除**。上限 `PLUGIN_UI_SECRET_MAX`（4096）。明文只经过「页面输入的这一次」，
+  不进日志、不进错误信息、不进页面状态；
+- `text` / `secret` 都不接受 `options`（枚举值只属于 select），注册期即报。
 
 这条设计**就是**「数据 + 内置渲染器」：页面拿到的是 `{label, kind, options, value}` 这类可渲染的数据，
 渲染器（内置）决定它长什么样；行为完全在宿主侧。于是「页面可扩展」与「页面里不跑第三方代码」
@@ -72,8 +82,11 @@ fiber 卸载时注册项随 disposer 一起消失。**同一件事在两种生�
 - `select` → `button.seg[data-v]`（与主题那行同款，`aria-pressed` 由 `setSeg` 管）；
   `toggle` → 两个 seg（「开」/「关」）；`note` → `.fnote`。
 - 没有插件行 ⇒ 整块 `hidden`（**不铺空壳**：一个空标题也是空壳）。
-- **本片只做有界值**（toggle / select）。`text` 一类自由输入要另定「写进去是什么、多长、失败怎么回显」，
-  有真实需求再加（见 Out of Scope）。
+- **本片做有界值**：`toggle` / `select`，以及 2026-11-20 扩的 `text` / `secret`（单行、有上限、失败如实回显）。
+  **不做**自由数值/多行文本——那要另定「写进去是什么、多长、失败怎么回显」（见 Out of Scope）。
+- **页面消费者**：`packages/web/src/components/PluginSettings.tsx`（设置 → 插件 → 「插件设置」区块）。
+  如实记一笔：P6 换 React 外壳时旧页 `#plugin-rows` 的消费者被删，`/plugin-ui` 一度**没有 UI 消费方**
+  （端点与判据仍在）；本笔一并把 web 渲染补回来。
 
 ### 决策 5：失败如实显示，且**不假装成功**
 
@@ -116,7 +129,7 @@ fiber 卸载时注册项随 disposer 一起消失。**同一件事在两种生�
    落成了更窄、可审计的三件（`script` / `assets` / `json`），不做「插件交任意片段」的开放形态。
 3. **其它贡献种类**（侧栏面板、hero 提示、会话行动作、对话区节点）：形状可扩（`kind` 加值），
    但每一种都要**先有真实用途**再定；本片只做设置行。
-4. **自由输入型行**（`text`/数值）：见决策 4。
+4. **自由数值 / 多行文本行**：`text`/`secret` 单行已在（2026-11-20）；自由数值与多行文本仍不做，见决策 4。
 5. **插件行的排序/分组/搜索**：行数是个位数之前不值得设计。
 6. **插件的 UI 权限模型**（谁能注册、能不能注册到别人的区）：今天插件 = 配置作者 = 同一信任域
    （与「能写 `daluo.plugins.ts` 就能跑任意代码」同一层级），**不假装有隔离**。
@@ -126,3 +139,5 @@ fiber 卸载时注册项随 disposer 一起消失。**同一件事在两种生�
 ## 演进
 
 > 这一节已迁出（2026-11）：正文见 `plugin-ui-history.md`（同名小节）。
+> **2026-11-20 追加**：`text`/`secret` 行 + web 渲染 —— 正文见 `plugin-ui-history.md` 的
+> 「3. text / secret 行 + web 渲染」。

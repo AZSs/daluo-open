@@ -470,6 +470,25 @@
 - [x] **批4：计划模式+目标** — `720f857`（plan 模式 + goal）  - plan/mode + goal/set 事件（fold state.planMode/state.goal）；enter/exit_plan_mode 工具对 + goal 单工具 operation 判别
   - 判据 / 落法 / 验证的原文 → `TODO-archive/done-evidence.md` §「批4：计划模式+目标」
 
+### 插件体系（2026-11-20 起：pluginUi 扩 + dsh 社区插件吸收）
+
+- [x] **pluginUi 扩 `text`/`secret` 行 + web 渲染补回**（2026-11-20）—— 起因：社区插件（首个目标 popo-channel 的
+  appKey/appSecret）需要非枚举配置，而插件行只有 toggle/select。同轮发现 P6 换 React 外壳后旧页 `#plugin-rows`
+  被删，`/plugin-ui` **一度没有任何 UI 消费方**（端点与 server 判据还在）——一并补回设置页的「插件设置」区块。
+  - 落点：`packages/core/src/plugin/ui.ts`（kind 扩 / `PLUGIN_UI_SECRET_MAX` / `viewOf` 不回显 secret / 回执不含明文）、
+    `packages/web/src/api.ts`、`packages/web/src/pluginUiForm.ts`（纯函数）、`packages/web/src/components/PluginSettings.tsx`、
+    `packages/web/src/styles/app-panels.css`；`packages/server/src/ui-routes.ts` **零改动**（校验只有一份，新 kind 自动覆盖）。
+  - 验证：core `test/plugin/ui.test.ts` 11 例（新增 3：形状 / 上限与空串 / secret 不回显）、
+    web `test/pluginUiForm.test.ts` 5 例全绿；`npm run typecheck` exit 0。`spec/plugin-ui.md` +
+    `spec/plugin-ui-history.md` 同轮同步。
+
+- [ ] **dsh 社区插件转换车道（P0→P3）** —— 方案见 `.scratch/dsh-plugin-adaptation/README.md`；
+  用户 2026-11-20 拍板：自研客户端插件运行时 + dsh 兼容 façade；首个目标 popo-channel（先宿主桥 + 设置行）。
+  - P0：`spec/dsh-plugin-adaptation.md` + `scripts/adapt-dsh-plugin.ts scan`（5 个本机插件分类 / 缺口报告）
+  - P1：popo-channel 切片 1–2（进程外桥 + 收消息 → 跑一轮 → 回帖，真跑验收）
+  - P2：客户端插件运行时（自研 + `__ModuleLoader__`/`ctx.slots` 兼容）+ skin-center 试转
+  - P3：qiuya-tools + `daluo plugin add/dev`
+
 ### 工具注册表 + 元数据 + waterfall（对齐上游 dsh/sirius-base，spec/tool-registry.md）
 - [x] **批 A** `6add4eb`：Tool 元数据字段（readOnly/pathScoped/fileAccess/shell/capability）+ ToolRegistry（scope 链 + restrict 跨链 + schemas 模型面白名单）
 - [x] **批 B** `127e607`：policy 读 meta 消 5 处名字 if
