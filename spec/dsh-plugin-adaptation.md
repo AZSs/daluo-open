@@ -169,6 +169,13 @@ _Avoid_：把「扫描器判出的源形态」当成「必须原样照搬的形�
   命令/应答不进串行队列（防自锁）；新会话先起名再跑，事件流从回合第一刻就能订；状态面加 `pending`。
   判据：包内 56 例（新增 bridge 6 / SSE 2）。**仍未做**：webhook 回调、/model 等更多指令、e2e 审批卡片、
   图片/文件、访问控制、agent 侧工具。
+- **切片 3 真跑验收（2026-11-20，装进真实 profile）**：插件条目进 `~/.config/daluo/plugins.ts`、
+  凭据进 `~/.config/daluo/popo-channel.json`（0600）；serve 3000 上 `connected`。活体两条：
+  `ask_user_question`（kind=question，4 选项）→ POPO 收到问题 → 用户选 → `ask/answered(answer+selected,
+  reason=user)` → 回合继续；会话切 `read-only` 后副作用 bash → `ask/requested kind=permission`
+  （permissionOptions）→ 用户回 1 → `ask/answered optionId=allow-once` → 执行；随后读工作目录外文件再次确认
+  → 放行 → 最终回复。测试后档位切回 danger-full。暴露一条 UX 缝：`/he;p` 拼错被当普通提问（记进 TODO 的
+  近似命令提示）。
 - **真跑验收（2026-11-20，活体）**：隔离实例（`daluo serve 3917`，`DALUO_PLUGINS_FILE` 指向临时配置，
   凭据只在 /tmp 0600 文件）→ 长连接 `connected`（robotUid `fa6dbd3b@app.robot.popo.com`）→
   用户在 POPO 私聊发「你好，报一下你现在用的模型」→ 状态面 `chats` 出现映射

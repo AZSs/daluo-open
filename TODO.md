@@ -512,6 +512,16 @@
     （`s-popo-<hash>-<ts>.jsonl`），回合一开始就能订阅事件流；状态面加 `pending`（待确认数）。
     验证：包内 **56 例**全绿（新增 bridge 6 / SSE 2；含「回合中审批 → 回 1 → answer(optionId) → 回合继续」的
     完整时序用例，chat 用可控 Promise 证明应答不被队列卡住）；typecheck exit 0；lint 绿。
+    **真跑验收已做（2026-11-20，装进真实 profile）**：`~/.config/daluo/plugins.ts` 装条目 +
+    `~/.config/daluo/popo-channel.json`（0600）凭据；serve 3000 上 `phase=connected`。活体两链：
+    ① `ask_user_question`（question 带 4 选项）→ POPO 收到【在问你】→ 用户回选项 → `ask/answered`
+    （answer+selected，reason=user）→ 回合继续并复述；② 把会话切 `read-only` 后副作用 bash 触发
+    权限确认（`ask/requested kind=permission`，permissionOptions 四选项）→ 用户回 1 → `ask/answered`
+    `optionId=allow-once` → 命令执行；随后「读工作目录外文件」再次确认 → 同样放行 → 最终回复
+    「写好了，读回内容为：popo-approval-test」。测试后档位已切回 `danger-full`；`pending=0`、`lastError` 空。
+  - [ ] **popo 命令近似提示**（2026-11-20 真跑暴露）：用户把 `/help` 打成 `/he;p`（`l`→`;`）时被当普通提问
+    白烧一轮模型。做法：文本以 `/` 开头且首词不认识、但与已知命令编辑距离 ≤1 时，回一句「你是要 /help 吗？
+    （记）」，不送模型。触发条件已满足（真实误触 1 次）。
   - P2：客户端插件运行时（自研 + `__ModuleLoader__`/`ctx.slots` 兼容，另立 `spec/plugin-client.md`）+ skin-center 试转
   - P3：qiuya-tools + `daluo plugin add/dev`
 
