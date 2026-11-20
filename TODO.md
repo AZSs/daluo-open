@@ -496,8 +496,11 @@
     配置文件 `<userConfigDir>/popo-channel.json`（XDG / 原子写 0600 / 坏文件不覆盖）。
     验证：19 例全绿（config 7 / status 3 / plugin 6 / 真装配 3；真装配走真注册表，写凭据落盘 0600、
     状态 configured、状态 JSON 无明文）；`npm run typecheck` exit 0；dsh 版差异见包 README。
-  - [ ] **P1 切片 2：进程外桥**（`daluo serve` HTTP：/chat + /events + /queue）——收 POPO 消息 →
-    跑一轮 → 回帖，真跑验收（会话日志 + POPO 往返）
+  - [x] **P1 切片 2：长连接 + 回合桥**（2026-11-20 落地，代码与判据）—— 长连接收 POPO 消息
+    （STOMP/退避重连/去重）→ 大罗 `POST /chat` 跑一轮 → 回复发回原会话；会话映射持久化
+    （`popo-channel-state.json`，0600 / 坏文件不覆盖 / 16 条淘汰）。验证：包内 **48 例**离线判据全绿
+    （假 fetch/WebSocket/定时器）+ 真装配 3 例；typecheck exit 0；lint/budget 绿。
+    **真跑验收未做**（需用户 POPO 凭据 + `daluo serve`，按包 README「快速开始」在 POPO 里发一条）。
   - P2：客户端插件运行时（自研 + `__ModuleLoader__`/`ctx.slots` 兼容，另立 `spec/plugin-client.md`）+ skin-center 试转
   - P3：qiuya-tools + `daluo plugin add/dev`
 

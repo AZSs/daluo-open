@@ -1,31 +1,45 @@
 /**
  * 通道状态（`pluginPage.json`：`GET /plugin-data/popo-channel/status.json`）。
  *
- * **只读、不含凭据与消息正文**：与 dsh 版 `/popo/panel/status` 同口径（那份端点的注释写着
- * 「返回的就是 popo_channel_status 那份状态，不含凭据与消息正文」）。本包再收紧一档：
- * 连 `appKey` 的遮罩串都只留「头 2 位 + 尾 2 位」，且**任何字段都不回传明文**。
- *
- * 切片 1 的阶段如实标 `config-only`：传输（长连接 / HTTP 回调）还没接，`connection` 恒 null，
- * 不假装「已连接」——状态面骗人的话，切片 2 的真跑判据就没有意义了。
+ * **只读、不含凭据与消息正文**：`appKey` 只给头尾各 2 位的遮罩；`appSecret`/`aesKey`/`daluoToken`
+ * 只报「有没有值」。阶段（`phase`）如实反映运行时：没配凭据就是 `unconfigured`、连接断了就是
+ * `reconnecting`/`error`——**不假装已连接**，否则真跑验收就没有意义。
  */
 import { isValidAesKey, type PopoConfig, type Transport } from './config.ts'
+import type { LongConnectionStatus } from './long-connection.ts'
+import type { ChatBinding } from './state.ts'
 
-/** 状态面（JSON 形状；字段名与 dsh 版面板尽量对齐，便于对照）。 */
+/** 状态面里的会话条目（不含消息正文）。 */
+export interface ChatStatusItem {
+  key: string
+  chatId: string
+  sessionType: number
+  logFile: string
+  lastUsed: string
+}
+
+/** 阶段（状态面的唯一枚举；页面/判据都读它）。 */
+export type PopoPhase = 'disabled' | 'unconfigured' | 'connecting' | 'connected' | 'reconnecting' | 'error'
+
+/** 运行时快照（由 `index.ts` 的 runtime 提供；纯函数据此算状态）。 */
+export interface RuntimeSnapshot {
+  connection: LongConnectionStatus | null
+  chats: readonly ChatBinding[]
+  /** 运行时层（装配/构造）的错误；连接层错误在 `connection.lastError`。 */
+  lastError: string
+}
+
+/** 状态面（JSON 形状）。 */
 export interface PopoChannelStatus {
   generatedAt: string
-  /** 本包当前阶段（切片 1 恒 `config-only`；切片 2 接传输后改成 `running`/`idle`）。 */
-  phase: 'config-only'
+  phase: PopoPhase
   enabled: boolean
-  /** appKey 与 appSecret 都填了才算「已配置」（dsh 版同判据）。 */
   configured: boolean
   transport: Transport
-  /** 连接状态；切片 1 恒 null。 */
-  connection: null
-  lastError: null
-  /** `transport=webhook` 时的回调路径（切片 1 只展示，宿主还没挂这个路由）。 */
+  connection: LongConnectionStatus | null
+  lastError: string
   webhookPath: string
-  /** POPO 会话列表；切片 1 恒空。 */
-  chats: readonly never[]
+  chats: readonly ChatStatusItem[]
   config: {
     appKeyMasked: string
     appKeySet: boolean
@@ -33,19 +47,17 @@ export interface PopoChannelStatus {
     aesKeySet: boolean
     aesKeyValid: boolean
     apiBaseUrl: string
+    daluoBaseUrl: string
+    daluoTokenSet: boolean
   }
-  /** 给页面看的一句话：现在能做什么、不能做什么。 */
   note: string
 }
 
 /** 状态 JSON 的文件名（`pluginPage.json` 的 `name`；URL 为 `/plugin-data/popo-channel/status.json`）。 */
 export const STATUS_JSON_NAME = 'status.json'
 
-/** dsh 版 webhook 的缺省回调路径（切片 1 只展示，不挂路由）。 */
+/** dsh 版 webhook 的缺省回调路径（切片 2 只展示；回调模式本身还没接）。 */
 export const DEFAULT_WEBHOOK_PATH = '/popo/robot/event'
-
-/** 阶段说明（唯一来源；切片 2 改这里）。 */
-export const PHASE_NOTE = '切片 1：只做配置与状态面；传输（长连接/HTTP 回调）尚未接入，通道不会收消息也不会回复。'
 
 /** 凭据遮罩：只留头尾各 2 位，够人确认「填过哪个」但不泄露（同 dsh 版 `maskSecret`）。 */
 export function maskSecret(value: string): string {
@@ -55,18 +67,66 @@ export function maskSecret(value: string): string {
   return `${text.slice(0, 2)}••••${text.slice(-2)}`
 }
 
-/** 从配置算状态面（纯函数：`now` 可注入，判据不依赖真实时钟）。 */
-export function buildStatus(config: PopoConfig, now: Date = new Date()): PopoChannelStatus {
+/** 阶段 → 给页面看的一句话（缺省/连接/错误各自说清楚）。 */
+export function phaseNote(phase: PopoPhase, lastError: string): string {
+  switch (phase) {
+    case 'disabled':
+      return '通道已关闭（配置保留）；打开总开关才会建立连接'
+    case 'unconfigured':
+      return '缺 appKey / appSecret，通道休眠；在「插件设置」里填上后会自动连接'
+    case 'connecting':
+      return '正在建立 POPO 长连接…'
+    case 'connected':
+      return '长连接已建立：POPO 私聊/群 @ 的消息会进大罗，回复发回原会话'
+    case 'reconnecting':
+      return '长连接断开，正在重连…（POPO 消息暂时收不到）'
+    case 'error':
+      return `通道异常：${lastError === '' ? '未知错误' : lastError}`
+  }
+}
+
+/** 从配置 + 运行时快照算状态面（纯函数；`now` 可注入）。 */
+export function buildStatus(
+  config: PopoConfig,
+  runtime: RuntimeSnapshot = { connection: null, chats: [], lastError: '' },
+  now: Date = new Date(),
+): PopoChannelStatus {
+  const 连接 = runtime.connection
+  const lastError = runtime.lastError !== '' ? runtime.lastError : (连接?.lastError ?? '')
+  const phase: PopoPhase = ((): PopoPhase => {
+    if (!config.enabled) return 'disabled'
+    if (!(config.appKey !== '' && config.appSecret !== '')) return 'unconfigured'
+    if (连接 === null) return lastError === '' ? 'connecting' : 'error'
+    switch (连接.state) {
+      case 'connected':
+        return 'connected'
+      case 'reconnecting':
+        return 'reconnecting'
+      case 'connecting':
+      case 'handshaking':
+      case 'idle':
+        return 'connecting'
+      case 'stopped':
+        return 'error'
+    }
+  })()
+  const chats: ChatStatusItem[] = runtime.chats.map((binding) => ({
+    key: `${String(binding.sessionType)}:${binding.chatId}`,
+    chatId: binding.chatId,
+    sessionType: binding.sessionType,
+    logFile: binding.logFile,
+    lastUsed: binding.lastUsed,
+  }))
   return {
     generatedAt: now.toISOString(),
-    phase: 'config-only',
+    phase,
     enabled: config.enabled,
     configured: config.appKey !== '' && config.appSecret !== '',
     transport: config.transport,
-    connection: null,
-    lastError: null,
+    connection: 连接,
+    lastError,
     webhookPath: config.transport === 'webhook' ? DEFAULT_WEBHOOK_PATH : '',
-    chats: [],
+    chats,
     config: {
       appKeyMasked: maskSecret(config.appKey),
       appKeySet: config.appKey !== '',
@@ -74,7 +134,9 @@ export function buildStatus(config: PopoConfig, now: Date = new Date()): PopoCha
       aesKeySet: config.aesKey !== '',
       aesKeyValid: config.aesKey !== '' && isValidAesKey(config.aesKey),
       apiBaseUrl: config.apiBaseUrl,
+      daluoBaseUrl: config.daluoBaseUrl,
+      daluoTokenSet: config.daluoToken !== '',
     },
-    note: PHASE_NOTE,
+    note: phaseNote(phase, lastError),
   }
 }
