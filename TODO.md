@@ -446,6 +446,12 @@
 - [x] **run 收尾后进程被后台任务吊住**（2026-11-19，GitHub issue #48）—— **已落**（`shutdown()` + `unref` +
   结构化输出 `background_tasks_pending`；墙钟 60388ms → 383ms）。
   - 判据 / 落法 / 验证的原文 → `TODO-archive/done-evidence.md` §「run 收尾后进程被后台任务吊住」
+- [x] **修皮肤全局 `:focus-visible` 套到输入卡（2026-11-20 用户反馈）** —— 反馈「清缓存后蓝色选中框
+  还在」：skin `patches.css` 的全局 `:focus-visible{outline:2px solid accent}` 转换后特异性
+  （0,2,0）盖过 `.composer textarea{outline:0}`（0,1,1）。处置：皮肤 CSS 之后追加**组件重置层**
+  （`html[data-dsh-skin] .composer textarea:focus(-visible){outline:none}`，input 同理），
+  其它元素的皮肤 focus 规则保留。`spec/dsh-plugin-adaptation.md` 记录；serve 已重启（硬刷新）。
+  验证：`/plugin-assets/dsh-skin/plugin/client.js` 已含重置层；typecheck 不受影响（fixture JS）。
 - [x] **运行中进度行分三态（2026-11-20 用户反馈）** —— 反馈「输出完了，为什么状态还没结束」：
   `运行中` 由服务端 `/running` 轮询决定（`ConversationView` 2s 一次），文本输出完不代表 run 结束
   （agent 可能还在后续请求/工具/等确认/stalled provider）。进度行现在分三态：
