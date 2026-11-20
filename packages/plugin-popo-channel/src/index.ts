@@ -22,6 +22,8 @@ import {
   type PopoConfig,
   type PopoConfigPatch,
 } from './config.ts'
+import { fileURLToPath } from 'node:url'
+
 import { DaluoClient } from './daluo-client.ts'
 import { PopoBridge } from './bridge.ts'
 import { PopoLongConnection, DEFAULT_LONG_CONNECTION, type Timers, type WebSocketLike } from './long-connection.ts'
@@ -36,9 +38,12 @@ export const PLUGIN_NAME = 'popo-channel'
 /** 插件 `config:`（`daluo.plugins.ts` 里的 `config`）——字段都可省，非法值告警回退。 */
 export type PopoChannelConfig = PopoConfigPatch
 
-/** 页面侧 JSON 接缝（`ctx.pluginPage`）的最小结构契约。 */
+/** 页面侧接缝（`ctx.pluginPage`）的最小结构契约：JSON 端点 + 客户端模块 + 素材挂载。 */
 export interface PluginPageSeam {
   json(entry: { id: string; name: string; get: () => unknown }): () => void
+  /** 可选：老装配/测试夹具可能只提供 json（缺了就只少设置页，不影响通道）。 */
+  assets?(entry: { id: string; mount: string; dir: string }): () => void
+  clientModule?(entry: { id: string; src: string }): () => void
 }
 
 /** 一行设置的形状（`spec/plugin-ui.md`；与宿主的 `PluginUiRow` 结构一致）。 */
@@ -266,6 +271,17 @@ export function apply(ctx: PopoChannelHostContext, config: PopoChannelConfig = {
 
   try {
     disposers.push(ctx.pluginPage.json({ id: PLUGIN_NAME, name: STATUS_JSON_NAME, get: () => status() }))
+    // 设置页（`settings.section`）：客户端模块 + 它的静态资源（同源 ESM，`spec/plugin-client.md`）
+    if (typeof ctx.pluginPage.assets === 'function') {
+      disposers.push(ctx.pluginPage.assets({
+        id: PLUGIN_NAME,
+        mount: 'client',
+        dir: fileURLToPath(new URL('../client/', import.meta.url)),
+      }))
+    }
+    if (typeof ctx.pluginPage.clientModule === 'function') {
+      disposers.push(ctx.pluginPage.clientModule({ id: PLUGIN_NAME, src: `/plugin-assets/${PLUGIN_NAME}/client/page.js` }))
+    }
     for (const row of rows()) disposers.push(ctx.pluginUi.register(row))
     registered = true
   } catch (error) {
