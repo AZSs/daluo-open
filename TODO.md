@@ -482,11 +482,17 @@
     web `test/pluginUiForm.test.ts` 5 例全绿；`npm run typecheck` exit 0。`spec/plugin-ui.md` +
     `spec/plugin-ui-history.md` 同轮同步。
 
-- [ ] **dsh 社区插件转换车道（P0→P3）** —— 方案见 `.scratch/dsh-plugin-adaptation/README.md`；
+- [x] **P0：转换契约 + 扫描器**（2026-11-20 落地）—— `spec/dsh-plugin-adaptation.md`（proposed：A/B/C 车道机器判据、
+  扫描器契约、溯源/许可/降车道规则、dsh→大罗服务映射表）+ `scripts/adapt-dsh-plugin.ts scan`
+  （只读扫描：两半静态面 / 车道 / 缺口 / dsh 残留，退出码 0/1/2）。
+  - 验证：`packages/core/test/scripts/adapt-dsh-plugin.test.ts` 8 例全绿（四车道 / 清单问题 / 残留 / 5 个纯函数 /
+    CLI 0-1-2）；**变异 2/2 真红**（车道判据改成恒 A ⇒ 4 例红；非 dsh 包 exit 1 改成 0 ⇒ CLI 用例红，见 commit message）；
+    真机 5 个插件读数落 `spec/dsh-plugin-adaptation.md` 实测表 + `.scratch/dsh-plugin-adaptation/scan-2026-11-20.json`；
+    `npm run typecheck` exit 0。
+- [ ] **dsh 社区插件转换车道（P1→P3）** —— 方案见 `.scratch/dsh-plugin-adaptation/README.md`；
   用户 2026-11-20 拍板：自研客户端插件运行时 + dsh 兼容 façade；首个目标 popo-channel（先宿主桥 + 设置行）。
-  - P0：`spec/dsh-plugin-adaptation.md` + `scripts/adapt-dsh-plugin.ts scan`（5 个本机插件分类 / 缺口报告）
   - P1：popo-channel 切片 1–2（进程外桥 + 收消息 → 跑一轮 → 回帖，真跑验收）
-  - P2：客户端插件运行时（自研 + `__ModuleLoader__`/`ctx.slots` 兼容）+ skin-center 试转
+  - P2：客户端插件运行时（自研 + `__ModuleLoader__`/`ctx.slots` 兼容，另立 `spec/plugin-client.md`）+ skin-center 试转
   - P3：qiuya-tools + `daluo plugin add/dev`
 
 ### 工具注册表 + 元数据 + waterfall（对齐上游 dsh/sirius-base，spec/tool-registry.md）

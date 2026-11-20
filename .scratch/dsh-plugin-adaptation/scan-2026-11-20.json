@@ -1,0 +1,268 @@
+[
+  {
+    "目录": "/Users/zhangzhi/dsh-plugins/dsh-boot-animation",
+    "包名": "dsh-boot-animation",
+    "版本": "0.2.0",
+    "许可": "MIT",
+    "是dsh插件": true,
+    "清单问题": [],
+    "dsh引擎": null,
+    "宿主面": {
+      "入口": "./entry.js",
+      "行数": 656,
+      "注入服务": [
+        "webServer"
+      ],
+      "查询服务": [],
+      "dsh导入": [
+        "@deepseek-ai/schemastery"
+      ]
+    },
+    "客户端面": {
+      "入口": "./lib/client.js",
+      "行数": 1007,
+      "模块加载器": true,
+      "react": true,
+      "slot名": [],
+      "require面": [
+        "react"
+      ]
+    },
+    "车道": "混合",
+    "缺口": [
+      "B 类：需要客户端插件运行时（spec/plugin-client.md；自研 + dsh 兼容 façade，未建）",
+      "C 类：宿主半用了 dsh 宿主面（服务/包）⇒ 需要宿主能力接缝（可先用进程外桥：走 daluo serve 的 HTTP 面）",
+      "webServer → pluginHost.routes（注册 HTTP 路由）（缺）",
+      "宿主半 import @deepseek-ai/schemastery（dsh 运行时依赖，必须换成大罗等价物）"
+    ],
+    "残留": {
+      "deepseek品牌": 6,
+      "dswToken": 20
+    }
+  },
+  {
+    "目录": "/Users/zhangzhi/dsh-plugins/dsh-codewave-gateway",
+    "包名": "dsh-codewave-gateway",
+    "版本": "1.0.1",
+    "许可": "MIT",
+    "是dsh插件": true,
+    "清单问题": [],
+    "dsh引擎": null,
+    "宿主面": {
+      "入口": "./entry.js",
+      "行数": 124,
+      "注入服务": [],
+      "查询服务": [],
+      "dsh导入": []
+    },
+    "客户端面": {
+      "入口": null,
+      "行数": 0,
+      "模块加载器": false,
+      "react": false,
+      "slot名": [],
+      "require面": []
+    },
+    "车道": "C",
+    "缺口": [
+      "C 类：宿主半无 dsh 服务依赖 ⇒ 按 daluo 插件 API 重写入口即可（最便宜）"
+    ],
+    "残留": {
+      "deepseek品牌": 0,
+      "dswToken": 0
+    }
+  },
+  {
+    "目录": "/Users/zhangzhi/dsh-plugins/dsh-popo-channel",
+    "包名": "dsh-popo-channel",
+    "版本": "0.1.20",
+    "许可": "MIT",
+    "是dsh插件": true,
+    "清单问题": [],
+    "dsh引擎": null,
+    "宿主面": {
+      "入口": "./index.js",
+      "行数": 728,
+      "注入服务": [
+        "agents",
+        "sessions",
+        "webServer"
+      ],
+      "查询服务": [
+        "sessionTitle",
+        "sessions",
+        "agentDefaultModel",
+        "settings",
+        "tools",
+        "webServer"
+      ],
+      "dsh导入": [
+        "@deepseek-ai/schemastery"
+      ]
+    },
+    "客户端面": {
+      "入口": "./client.js",
+      "行数": 747,
+      "模块加载器": true,
+      "react": true,
+      "slot名": [
+        "plugins.bundle.config",
+        "settings.section",
+        "plugins.row.config"
+      ],
+      "require面": [
+        "react"
+      ]
+    },
+    "车道": "混合",
+    "缺口": [
+      "B 类：需要客户端插件运行时（spec/plugin-client.md；自研 + dsh 兼容 façade，未建）",
+      "C 类：宿主半用了 dsh 宿主面（服务/包）⇒ 需要宿主能力接缝（可先用进程外桥：走 daluo serve 的 HTTP 面）",
+      "agents → pluginHost.runs（注入用户消息 + 跑一轮）（缺）",
+      "sessions → pluginHost.sessions（读会话/投影）（缺）",
+      "webServer → pluginHost.routes（注册 HTTP 路由）（缺）",
+      "sessionTitle → pluginHost.sessions（标题）（缺）",
+      "agentDefaultModel → pluginHost.settings（默认模型）（缺）",
+      "settings → pluginHost.settings（读设置）（缺）",
+      "宿主半 import @deepseek-ai/schemastery（dsh 运行时依赖，必须换成大罗等价物）"
+    ],
+    "残留": {
+      "deepseek品牌": 2,
+      "dswToken": 30
+    }
+  },
+  {
+    "目录": "/Users/zhangzhi/.dsh/profiles/desktop/node_modules/@linxin666/dsh-client-ui-skin-center",
+    "包名": "@linxin666/dsh-client-ui-skin-center",
+    "版本": "0.4.12",
+    "许可": "Apache-2.0",
+    "是dsh插件": true,
+    "清单问题": [],
+    "dsh引擎": ">=0.2.1-rc.3",
+    "宿主面": {
+      "入口": "./lib/index.js",
+      "行数": 4117,
+      "注入服务": [
+        "webServer"
+      ],
+      "查询服务": [],
+      "dsh导入": [
+        "@deepseek-ai/schemastery"
+      ]
+    },
+    "客户端面": {
+      "入口": "./lib/client.js",
+      "行数": 6181,
+      "模块加载器": true,
+      "react": true,
+      "slot名": [],
+      "require面": [
+        "react",
+        "react/jsx-runtime"
+      ]
+    },
+    "车道": "混合",
+    "缺口": [
+      "B 类：需要客户端插件运行时（spec/plugin-client.md；自研 + dsh 兼容 façade，未建）",
+      "C 类：宿主半用了 dsh 宿主面（服务/包）⇒ 需要宿主能力接缝（可先用进程外桥：走 daluo serve 的 HTTP 面）",
+      "webServer → pluginHost.routes（注册 HTTP 路由）（缺）",
+      "宿主半 import @deepseek-ai/schemastery（dsh 运行时依赖，必须换成大罗等价物）",
+      "客户端 require react/jsx-runtime（B 类运行时需提供或声明不支持）"
+    ],
+    "残留": {
+      "deepseek品牌": 2,
+      "dswToken": 650
+    }
+  },
+  {
+    "目录": "/Users/zhangzhi/.dsh/profiles/desktop/node_modules/dsh-qiuya-tools",
+    "包名": "dsh-qiuya-tools",
+    "版本": "0.7.3",
+    "许可": "MIT",
+    "是dsh插件": true,
+    "清单问题": [],
+    "dsh引擎": null,
+    "宿主面": {
+      "入口": "./lib/index.js",
+      "行数": 46,
+      "注入服务": [
+        "connection",
+        "sessionQuery",
+        "profileContext",
+        "agents",
+        "sessions",
+        "webServer",
+        "settings",
+        "llm",
+        "attachments",
+        "sessionProjections",
+        "agentDefaultModel"
+      ],
+      "查询服务": [
+        "agents",
+        "connection",
+        "profileContext",
+        "attachments",
+        "sessionQuery",
+        "approval"
+      ],
+      "dsh导入": []
+    },
+    "客户端面": {
+      "入口": "./lib/client.js",
+      "行数": 1694,
+      "模块加载器": true,
+      "react": true,
+      "slot名": [
+        "sidebar.right.pane.tab",
+        "conversation.session.header.utilities",
+        "conversation.chat.node",
+        "conversation.input.overlay",
+        "conversation.input.attachments",
+        "sidebar.workspaces.session.menu.item",
+        "conversation.composer",
+        "conversation.input.left",
+        "sidebar.session.row.leading",
+        "conversation.hero.options",
+        "conversation.composer.dock",
+        "settings.launcher",
+        "settings.section",
+        "sidebar.right.pane.tab.title"
+      ],
+      "require面": [
+        "react",
+        "react-dom",
+        "react/jsx-runtime",
+        "@deepseek-ai/dsh-client-store",
+        "@deepseek-ai/dsh-client-ui-primitives",
+        "@deepseek-ai/cordis"
+      ]
+    },
+    "车道": "混合",
+    "缺口": [
+      "B 类：需要客户端插件运行时（spec/plugin-client.md；自研 + dsh 兼容 façade，未建）",
+      "C 类：宿主半用了 dsh 宿主面（服务/包）⇒ 需要宿主能力接缝（可先用进程外桥：走 daluo serve 的 HTTP 面）",
+      "无映射：connection（先按插件真实用法定接缝，不硬猜）",
+      "无映射：sessionQuery（先按插件真实用法定接缝，不硬猜）",
+      "无映射：profileContext（先按插件真实用法定接缝，不硬猜）",
+      "agents → pluginHost.runs（注入用户消息 + 跑一轮）（缺）",
+      "sessions → pluginHost.sessions（读会话/投影）（缺）",
+      "webServer → pluginHost.routes（注册 HTTP 路由）（缺）",
+      "settings → pluginHost.settings（读设置）（缺）",
+      "无映射：llm（先按插件真实用法定接缝，不硬猜）",
+      "无映射：attachments（先按插件真实用法定接缝，不硬猜）",
+      "无映射：sessionProjections（先按插件真实用法定接缝，不硬猜）",
+      "agentDefaultModel → pluginHost.settings（默认模型）（缺）",
+      "无映射：approval（先按插件真实用法定接缝，不硬猜）",
+      "客户端 require react-dom（B 类运行时需提供或声明不支持）",
+      "客户端 require react/jsx-runtime（B 类运行时需提供或声明不支持）",
+      "客户端 require @deepseek-ai/dsh-client-store（B 类运行时需提供或声明不支持）",
+      "客户端 require @deepseek-ai/dsh-client-ui-primitives（B 类运行时需提供或声明不支持）",
+      "客户端 require @deepseek-ai/cordis（B 类运行时需提供或声明不支持）"
+    ],
+    "残留": {
+      "deepseek品牌": 95,
+      "dswToken": 605
+    }
+  }
+]

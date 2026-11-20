@@ -186,6 +186,15 @@ schemastery schema；HTTP 端点 `/popo/panel/status` + webhook 回调；审批�
    语义：`secret` 宿主不回显明文（`value` 恒空、只有 `configured`）、回执不含明文、空串=清除、上限 4096。
 2. **使用的是 web 端** ⇒ popo 桥按「进程外桥 + `daluo serve` 常驻」交付成立；TUI 场景后置。
 
+### P0 已落地（2026-11-20）
+
+- `spec/dsh-plugin-adaptation.md`（proposed）：A/B/C 车道机器判据、扫描器契约、溯源/许可/降车道规则、
+  dsh→大罗服务映射表 + 5 个本机插件实测表。
+- `scripts/adapt-dsh-plugin.ts scan`：只读扫描（不执行插件），输出两半静态面 / 车道 / 缺口 / 残留；
+  退出码 0/1/2；8 例夹具测试 + 变异 2/2 真红。
+- 读数落 `scan-2026-11-20.json`：boot-animation 源混合（已按 A 降级转成）、codewave=C-无依赖（已转）、
+  popo=混合 9 缺口（首攻）、skin-center=混合 5 缺口（Apache-2.0）、qiuya=混合 19 缺口。
+
 ### 本笔落地的第一块（2026-11-20）
 
 - `pluginUi` 扩 `text`/`secret`（`packages/core/src/plugin/ui.ts`）+ **web 渲染补回**

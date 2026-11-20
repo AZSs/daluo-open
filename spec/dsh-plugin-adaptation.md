@@ -1,0 +1,137 @@
+# dsh 社区插件 → 大罗插件：转换契约（车道 + 扫描器 + 溯源）
+
+> 状态：**proposed（2026-11-20）**。用户 2026-11-20 拍板三件事：
+> ① 桌面端要**快速迭代插件**、吸收 dsh 开源社区插件、**顺利转换**成大罗插件；
+> ② **授权自研「客户端插件运行时」+ dsh 兼容 façade**——这是对 `spec/plugin-page.md` Out of Scope 1
+>    （「不做 dsh 式客户端插件体系」）的**部分推翻**，但**运行时自研**、dsh 只作契约参考（`CLAUDE.md` 红线：
+>    参考不是依赖、功能/架构不以「复刻」方式引入）；客户端运行时本身另立 `spec/plugin-client.md`（待写）；
+> ③ 首个转换目标 = **popo-channel**（先宿主桥 + 设置行）。
+>
+> 盘点与执行计划见 `.scratch/dsh-plugin-adaptation/README.md`；本文只定**契约与判据**。
+
+## Problem Statement
+
+今天转一个 dsh 插件是**手工活**：`dsh-boot-animation`、`dsh-codewave-gateway` 两例都是人读源码、
+手写宿主半、逐条写差异表。社区插件形态差异很大（页面脚本 / React 客户端组件 / 宿主桥），
+而「这条该走哪条路、转大罗缺什么」恰好是**能从清单与源码静态判出来**的。没有机器判据，结果就是：
+
+1. 每转一个都要重新判断一遍，判断还可能互相矛盾；
+2. 缺少的东西（宿主能力接缝、客户端运行时）散在每个人脑子里，没人汇总；
+3. 上游更新后无法回答「这个包还跟得上吗」。
+
+## Solution
+
+### 领域语言
+
+**dsh 插件包**：`package.json` 带 `dsh.bundle.patch`（cordis patch 行）与/或 `dsh.client`
+（`{platform:'web', inject?}`），宿主半从 `exports['.']` 进（`apply(ctx)`），客户端半从 `exports['./client']` 进
+（`window.__ModuleLoader__.load({id, factory})` + `ctx.slots.*`）。
+
+**转换（adaptation）**：把一个 dsh 插件包变成 `packages/plugin-<name>/`——宿主半按大罗插件 API 重写、
+客户端半按车道处理，带 `upstream` 元数据、许可头注与 README 差异表。
+
+**源形态（车道）**：A 页面脚本 / B 客户端组件 / C 宿主能力 / 混合。
+
+**转换报告**：`scripts/adapt-dsh-plugin.ts scan` 输出的 JSON（每个插件一份）。
+
+_Avoid_：把「扫描器判出的源形态」当成「必须原样照搬的形状」——转换允许**降车道**（见决策 3）。
+
+### 决策 1：三条车道的判据**机器可判**，且扫描器是唯一入口
+
+判据只认**磁盘上的静态文本**（不执行插件、不 import 它）：
+
+| 车道 | 判据 | 转大罗的动作 |
+|---|---|---|
+| **A 页面脚本** | 有客户端半，且 `__ModuleLoader__` / `ctx.slots` / `require('react')` 全零命中 | 宿主半重写为 `pluginPage`（script/assets/json）+ `pluginUi`；浏览器半作同源资产 |
+| **B 客户端组件** | 客户端半出现 `__ModuleLoader__` / `ctx.slots.*` / `require('react')` | 需要客户端运行时（`spec/plugin-client.md`）；slot 名走映射表；locale/theme 适配 |
+| **C 宿主能力** | **有宿主半**（`exports['.']` 可读）——dsh 的 `apply(ctx)` 与大罗插件 API 不同，一律要重写/适配 | 判子类：C-有依赖（用了 dsh 宿主服务或 `@deepseek-ai/*`）⇒ 需要宿主能力接缝；C-无依赖 ⇒ 按大罗插件 API 重写入口（最便宜） |
+| **混合** | 同时命中 A/B 与 C | 分面推进（先 C 能跑，再补 A/B） |
+
+**为什么 C 的条件是「有宿主半」而不是「用了 dsh 服务」**：`dsh-codewave-gateway` 的宿主半只有 124 行、
+一个 dsh 服务都没用，但它仍然要按大罗插件 API 重写（`spawn` 子进程 + 生命周期在 `apply(ctx)`）——
+把它判成「无车道」会让人以为不用动它。子类区分只影响**成本**，不影响「这一半要动」。
+
+**已知边界（如实记）**：动态 `require`、字符串拼服务名、压缩/混淆后的客户端 bundle 判不出来 ⇒
+报告里只给「无映射」让人看，**不猜**。
+
+### 决策 2：扫描器契约（`scripts/adapt-dsh-plugin.ts`）
+
+- 用法：`node scripts/adapt-dsh-plugin.ts scan <插件目录…> [--json]`。
+- **只读、不执行插件**：读 `package.json` 与两个入口文件文本；所有判定见决策 1 的写法清单。
+- 报告字段（JSON）：`目录/包名/版本/许可/是dsh插件/清单问题/dsh引擎/宿主面{入口,行数,注入服务,查询服务,dsh导入}/
+  客户端面{入口,行数,模块加载器,react,slot名,require面}/车道/缺口/残留{deepseek品牌,dswToken}`。
+- **缺口**是报告的价值所在：按「dsh 宿主服务 → 大罗现状」映射逐条给（`agents → pluginHost.runs（缺）`），
+  不认识的给「无映射：<名>（先按真实用法定接缝，不硬猜）」；B 类给「需要客户端插件运行时」；
+  dsh 包导入逐条列出（必须换成大罗等价物）。
+- 退出码：**0** 报告成功（无论车道）/ **1** 不是 dsh 插件包（缺 `package.json` 或没有 `dsh` 段）/ **2** 用法或路径错误。
+
+### 决策 3：转换的硬规则
+
+1. **参考不是依赖**：不得把 `@deepseek-ai/*` 写进 daluo 的 `dependencies`；宿主半里的 dsh import 必须换掉
+   （扫描器会逐条列出）。注释只写「参考 dsh 的契约」，不写「与 dsh 一致」（`CLAUDE.md` 红线）。
+2. **溯源与许可随代码**：`package.json` 带 `upstream{name,version,author,url,license,note}`；保上游许可头注
+   （MIT/Apache-2.0 各自要求——Apache-2.0 还要 NOTICE/变更声明）；README 必须有「与 dsh 版的差异」表。
+3. **允许降车道，但必须记录代价**：`dsh-boot-animation` 源形态是 B+C（React 设置卡片 + `webServer`），
+   大罗版**降成 A**（页面脚本 + `pluginUi` 行）——差异表里写明「去掉了设置卡片/预览按钮/remux 按钮」。
+   降车道不是省略，是**换一种实现并把丢失的能力写清**。
+4. **每个转换都带「dsh 残留检查」测试**：`__ModuleLoader__` / `--dsw-` / `DeepSeek` 品牌字样不许出现在
+   转换产物里（先例：`packages/plugin-boot-animation/test/boot-screen.test.ts`）；该测试要能红。
+5. **真跑才算完成**：A 类按页面接缝判据（脚本注入时序/素材 Range/动态 JSON）；C 类按真实行为判据
+   （会话日志/外部系统往返）；B 类（运行时建好后）按「组件真渲染 + 卸载清理 + 主题跟随」。
+6. **服务映射表**（扫描器与 spec 同源；改动要同 commit）：
+
+   | dsh | 大罗目标 | 现状 |
+   |---|---|---|
+   | `agents` | `pluginHost.runs`（注入用户消息 + 跑一轮） | 缺 |
+   | `sessions` / `sessionTitle` | `pluginHost.sessions` | 缺 |
+   | `settings` / `agentDefaultModel` | `pluginHost.settings` | 缺 |
+   | `tools` | `pluginTools`（写侧已有，读侧缺） | 部分 |
+   | `webServer` | `pluginHost.routes` | 缺 |
+   | `commands` | `pluginHost.commands` | 缺 |
+
+### 决策 4：执行顺序与「降车道」优先
+
+**A → C → B**：A 已有两例成功（boot-animation、codewave 的宿主半归 C-无依赖）；C 先按**进程外桥**
+（走 `daluo serve` 的 HTTP 面）交付 popo，再从真实消费面反推 `pluginHost` 的形状；B 等客户端运行时落地
+（`spec/plugin-client.md`）后做 skin-center 试转。**不先造完整 `pluginHost` 再找消费方**——那会造出大而空的 API。
+
+### 决策 5：转换产物必须跟得上上游
+
+`upstream.version` 是判据的一部分：上游发新版时**重跑扫描器**（同一份判据），拿报告与上次对比，
+只处理变化的面。转换脚本不自动改宿主半（见 Out of Scope），但报告必须能回答「这次上游改了什么面」。
+
+## 实测（2026-11-20，本机）
+
+| 插件 | 许可 | 源形态 | 两半行数（宿主/客户端） | 关键面 | 缺口数 |
+|---|---|---|---|---|---|
+| `dsh-boot-animation` 0.2.0 | MIT | **混合**（B+C） | 656 / 1007 | `webServer`；`__ModuleLoader__`+React | 4（**已按 A 降级转成** `@daluo/plugin-boot-animation`） |
+| `dsh-codewave-gateway` 1.0.1 | MIT | **C-无依赖** | 124 / — | 零 dsh 服务/包 | 1（**已转** `@daluo/plugin-codewave-gateway`） |
+| `dsh-popo-channel` 0.1.20 | MIT | **混合**（B+C） | 728 / 747 | `agents,sessions,webServer,sessionTitle,agentDefaultModel,settings,tools`；slot 3 | 9（**首攻**） |
+| `@linxin666/dsh-client-ui-skin-center` 0.4.12 | **Apache-2.0** | **混合**（B+C） | 4117 / 6181 | `webServer`；`__ModuleLoader__`+React；`--dsw-` 650 处 | 5 |
+| `dsh-qiuya-tools` 0.7.3 | MIT | **混合**（B+C） | 46 / 1694 | 11 个注入服务（含 `connection/sessionQuery/profileContext/llm/attachments/sessionProjections`）；slot 14 | 19 |
+
+读数来源：`node scripts/adapt-dsh-plugin.ts scan <目录> --json`（2026-11-20 本机）。
+
+## Testing Decisions
+
+1. **扫描器夹具**（`packages/core/test/scripts/adapt-dsh-plugin.test.ts`，8 例）：A/B/C/混合四种车道、
+   非 dsh 包与缺 `package.json`、残留计数、五个纯函数、CLI 退出码 0/1/2。
+2. **已知答案对拍**：真机 5 个插件的读数写进上表（不依赖 CI 读仓库外目录）；扫描器改动后人工重跑对表。
+3. **每个转换的判据**：按决策 3 第 5 条，每类车道各有一条「真跑」判据；残留检查测试必须能红
+   （变异：把 `__ModuleLoader__` 塞回转换产物 ⇒ 用例红）。
+4. **扫描器判据要能红**：把车道判据改成「恒 A」⇒ 混合/ C 夹具红；把退出码改成恒 0 ⇒ CLI 用例红
+   （commit message 附变红记录）。
+
+## Out of Scope
+
+1. **自动改写宿主半**：服务语义（谁该拿哪个服务、失败怎么报）要人判；扫描器只出报告。
+   自动生成骨架可以后续做，但它不改变「宿主半由人重写」这条。
+2. **执行/沙箱跑 dsh 插件**：扫描器只读文本；不 import、不 spawn。
+3. **HMR / 热重载**：迭代先靠刷新页面 / 重新装配（见 `spec/plugin-page.md` Out of Scope 7）。
+4. **把 dsh 运行时装成大罗依赖**（vendoring）：兼容层自研。
+5. **远程插件市场 / 在线安装**：先本地目录 + `daluo.plugins.ts`。
+
+## 演进
+
+> 新建 spec，暂无迁出记录。后续每笔转换（popo / skin-center / qiuya）与客户端运行时落地时，
+> 在本节追加「改了什么 / 实测读数 / 哪条判据变红」。
