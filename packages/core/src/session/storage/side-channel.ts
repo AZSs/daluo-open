@@ -120,6 +120,12 @@ export const WRITE_SITES: readonly WriteSite[] = [
     why: '写的是**影子仓库自己的** `info/exclude`（一行 `.daluo/`，防止快照把影子目录收进去）。它只是让快照更干净的性能/自保优化，不是任何真相；写不进去顶多让 `.daluo` 落进快照（或依赖用户 .gitignore），快照本身照常工作 —— 故失败只吞掉、不让打点失败。',
   },
   {
+    file: 'packages/cli/src/acp.ts',
+    role: 'user-file',
+    sites: 1,
+    why: 'ACP 图片 prompt 块解码后落盘到 `.daluo/tool-results/user-images/`（与 web 上传同一路径纪律）：写失败必须回 JSON-RPC 错误，不许静默丢掉客户端给的一张图。',
+  },
+  {
     file: 'packages/terminal/src/rc.ts',
     role: 'user-file',
     sites: 1,

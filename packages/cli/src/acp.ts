@@ -18,7 +18,10 @@ import { createHash } from 'node:crypto'
 import { AgentRunner, LlmClient, sessionBudgetFromEnv } from '@daluo/core'
 import type { Tool } from '@daluo/core'
 import type { Context } from '@daluo/cordis'
-import { makeNewSessionLogFile } from '@daluo/core/internal'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { extname, join } from 'node:path'
+
+import { BASH, makeNewSessionLogFile, resolvePermissionAnswer, toolResultsDirOf, type PermissionAnswer, type PermissionOption, type PermissionRequest, type UserImage } from '@daluo/core/internal'
 
 import { setupSession } from './cli-shared.ts'
 
@@ -55,6 +58,9 @@ export class AcpServer {
   private readonly deps: AcpServerDeps
   private readonly 会话表 = new Map<string, 会话状态>()
   private 序号 = 0
+  /** 出站请求（agent → client，如 `session/request_permission`）：id → 等答者。 */
+  private readonly 待答 = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>()
+  private 出站序号 = 0
 
   constructor(deps: AcpServerDeps) {
     this.deps = deps
@@ -76,6 +82,16 @@ export class AcpServer {
     this.写({ method, params })
   }
 
+  /** agent → client 的请求（带 id，等客户端应答；用于 `session/request_permission`）。 */
+  private 请求客户端(method: string, params: unknown): Promise<unknown> {
+    this.出站序号 += 1
+    const id = 1000 + this.出站序号
+    return new Promise((resolve, reject) => {
+      this.待答.set(id, { resolve, reject })
+      this.写({ id, method, params })
+    })
+  }
+
   /** 处理一行（坏 JSON ⇒ -32700；未知名 ⇒ -32601；参数问题 ⇒ -32602）。 */
   async handleLine(raw: string): Promise<void> {
     let 消息: Json
@@ -90,6 +106,20 @@ export class AcpServer {
     const method = typeof 消息.method === 'string' ? 消息.method : ''
     const id = 消息.id
     const params = (typeof 消息.params === 'object' && 消息.params !== null ? 消息.params : {}) as Json
+    // 客户端对我们**出站请求**的应答：`{id, result|error}` 且没有 method。
+    if (method === '' && typeof id === 'number' && ('result' in 消息 || 'error' in 消息)) {
+      const 等 = this.待答.get(id)
+      if (等 !== undefined) {
+        this.待答.delete(id)
+        if ('error' in 消息) {
+          const err = 消息.error as { message?: unknown } | undefined
+          等.reject(new Error(typeof err?.message === 'string' ? err.message : 'ACP 客户端返回错误'))
+        } else {
+          等.resolve(消息.result)
+        }
+      }
+      return
+    }
     if (method === '') {
       this.错误(id ?? null, -32600, '缺少 method')
       return
@@ -100,7 +130,7 @@ export class AcpServer {
       case 'initialize':
         this.结果(id, {
           protocolVersion: ACP_PROTOCOL_VERSION,
-          agentCapabilities: { promptCapabilities: { image: false, embeddedContext: false }, loadSession: false },
+          agentCapabilities: { promptCapabilities: { image: true, embeddedContext: false }, loadSession: false },
           authMethods: [],
         })
         return
@@ -124,12 +154,12 @@ export class AcpServer {
           this.错误(id ?? null, -32602, '未知 sessionId（先 session/new）')
           return
         }
-        const prompt = 取文本(params.prompt)
-        if (prompt.trim() === '') {
-          this.错误(id ?? null, -32602, 'prompt 里没有文本块')
+        const parsed = await 解析prompt(params.prompt, toolResultsDirOf(this.deps.cwd))
+        if (parsed.text.trim() === '' && parsed.images.length === 0) {
+          this.错误(id ?? null, -32602, 'prompt 里没有可用内容（text/image）')
           return
         }
-        this.处理prompt(会话, prompt, id)
+        this.处理prompt(会话, parsed.text.trim() === '' ? '（ACP 图片）' : parsed.text, id, parsed.images)
         return
       }
       case 'session/cancel': {
@@ -144,13 +174,21 @@ export class AcpServer {
     }
   }
 
-  private 处理prompt(会话: 会话状态, prompt: string, id: unknown): void {
+  private 处理prompt(会话: 会话状态, prompt: string, id: unknown, images: readonly UserImage[] = []): void {
     const abort = new AbortController()
     会话.abort = abort
     void (async () => {
       try {
+        const 权限 = acpPermissionBridge({
+          请求: (method, params) => this.请求客户端(method, params),
+          sessionId: 会话.sessionId,
+          新工具调用id: () => `acp-call-${String(Date.now())}`,
+        })
         const result = await new AgentRunner().run({
           prompt,
+          ...(images.length === 0 ? {} : { images: [...images] }),
+          askPermission: 权限.askPermission,
+          askUser: 权限.askUser,
           sessionId: 会话.sessionId,
           logFile: 会话.logFile,
           llm: this.deps.llm,
@@ -183,7 +221,7 @@ export class AcpServer {
   }
 }
 
-/** 取 ACP prompt 数组里的文本块（本版只认 text；其它块忽略——如实记在 spec）。 */
+/** 取 ACP prompt 数组里的文本块（只认 text；图片由 `解析prompt` 处理）。 */
 export function 取文本(prompt: unknown): string {
   if (!Array.isArray(prompt)) return ''
   const 段: string[] = []
@@ -193,6 +231,36 @@ export function 取文本(prompt: unknown): string {
     if (记.type === 'text' && typeof 记.text === 'string') 段.push(记.text)
   }
   return 段.join('\n')
+}
+
+/**
+ * 解析 ACP prompt：text 块拼正文；**image 块**（`{type:'image', data: base64, mimeType}`）解码落盘成
+ * `UserImage`（字节在 `.daluo/tool-results/user-images/`，与 web 上传/CLI 贴图同一条纪律：日志只记位置）。
+ * 不认识的块忽略（不猜）。
+ */
+export async function 解析prompt(prompt: unknown, 图片目录: string): Promise<{ text: string; images: UserImage[] }> {
+  const text = 取文本(prompt)
+  const images: UserImage[] = []
+  if (!Array.isArray(prompt)) return { text, images }
+  for (const 块 of prompt) {
+    if (typeof 块 !== 'object' || 块 === null) continue
+    const 记 = 块 as { type?: unknown; data?: unknown; mimeType?: unknown }
+    if (记.type !== 'image' || typeof 记.data !== 'string' || typeof 记.mimeType !== 'string') continue
+    if (!记.mimeType.startsWith('image/')) continue
+    let 字节: Buffer
+    try {
+      字节 = Buffer.from(记.data, 'base64')
+    } catch {
+      continue
+    }
+    if (字节.length === 0) continue
+    const 扩展 = 记.mimeType === 'image/jpeg' ? '.jpg' : 记.mimeType === 'image/png' ? '.png' : 记.mimeType === 'image/gif' ? '.gif' : 记.mimeType === 'image/webp' ? '.webp' : extname(`x.${记.mimeType.slice('image/'.length)}`) || '.img'
+    await mkdir(图片目录, { recursive: true })
+    const 路径 = join(图片目录, `acp-${createHash('sha256').update(字节).digest('hex').slice(0, 16)}${扩展}`)
+    await writeFile(路径, 字节)
+    images.push({ path: 路径, mediaType: 记.mimeType, bytes: 字节.length })
+  }
+  return { text, images }
 }
 
 /** `daluo acp` 命令：装配一次会话面，然后按行处理 stdin（直到 EOF）。 */
@@ -212,5 +280,81 @@ export async function runAcpCommand(input: { cwd: string; env: Record<string, st
   for await (const line of rl) {
     if (line.trim() === '') continue
     void server.handleLine(line)
+  }
+}
+
+
+/** ACP 的权选项 kind 闭集（客户端据此画按钮样式；语义以我们给的 optionId 为准）。 */
+export type AcpPermissionOptionKind = 'allow_once' | 'allow_always' | 'reject_once' | 'reject_always'
+
+/**
+ * 我们的 `PermissionOption` → ACP 选项表。**`modify`（改后批准）不映射**——ACP 的权限应答只有
+ * 「选一个 optionId」，没有"带回改写后的输入"这条通道；硬塞会得到一个没有输入的 modify。
+ * ACP 的持久档也不存在：`allow-persist` 按 `allow_always` 呈现（**会话内**记住，不写设置——见 spec 的限制）。
+ */
+export function ACP权限选项(request: PermissionRequest): readonly { optionId: string; name: string; kind: AcpPermissionOptionKind }[] {
+  const 出: { optionId: string; name: string; kind: AcpPermissionOptionKind }[] = []
+  for (const option of request.options) {
+    const kind: AcpPermissionOptionKind =
+      option.effect.kind === 'allow' ? 'allow_once'
+        : option.effect.kind === 'allow-session' || option.effect.kind === 'allow-persist' ? 'allow_always'
+          : 'reject_once'
+    if (option.effect.kind === 'modify') continue
+    出.push({ optionId: option.optionId, name: option.label, kind })
+  }
+  return 出
+}
+
+/** ACP 应答 → 我们的 `PermissionAnswer`（取消/认不出的 optionId 一律 deny，不猜）。 */
+export function ACP权限应答(request: PermissionRequest, result: unknown): PermissionAnswer {
+  const outcome = (typeof result === 'object' && result !== null ? (result as { outcome?: unknown }).outcome : undefined) as
+    | { outcome?: unknown; optionId?: unknown }
+    | undefined
+  if (outcome?.outcome !== 'selected' || typeof outcome.optionId !== 'string') {
+    return { kind: 'deny', reason: 'ACP 客户端取消了这次确认' }
+  }
+  return resolvePermissionAnswer(request.options, { optionId: outcome.optionId }) ?? { kind: 'deny', reason: 'ACP 客户端回了不认识的选项' }
+}
+
+/**
+ * 权限往返桥：把大罗的 `askPermission`/`askUser` 两个通道映射成 ACP 的
+ * `session/request_permission` 请求。判据可直接注入假 `请求` 函数（不走 stdio）。
+ */
+export function acpPermissionBridge(opts: {
+  readonly 请求: (method: string, params: unknown) => Promise<unknown>
+  readonly sessionId: string
+  readonly 新工具调用id: () => string
+}): {
+  askPermission: (request: PermissionRequest) => Promise<PermissionAnswer>
+  askUser: (question: string) => Promise<boolean>
+} {
+  return {
+    askPermission: async (request) => {
+      const result = await opts.请求('session/request_permission', {
+        sessionId: opts.sessionId,
+        toolCall: {
+          toolCallId: opts.新工具调用id(),
+          title: request.question,
+          kind: request.toolName === BASH ? 'execute' : 'edit',
+          status: 'pending',
+        },
+        options: ACP权限选项(request),
+      })
+      return ACP权限应答(request, result)
+    },
+    askUser: async (question) => {
+      const 假选项: PermissionOption[] = [
+        { optionId: 'allow-once', label: '允许', effect: { kind: 'allow' } },
+        { optionId: 'deny', label: '拒绝', effect: { kind: 'deny' } },
+      ]
+      const 请求: PermissionRequest = { question, toolName: 'ask', input: {}, options: 假选项 }
+      const result = await opts.请求('session/request_permission', {
+        sessionId: opts.sessionId,
+        toolCall: { toolCallId: opts.新工具调用id(), title: question, kind: 'other', status: 'pending' },
+        options: ACP权限选项(请求),
+      })
+      const answer = ACP权限应答(请求, result)
+      return answer.kind !== 'deny'
+    },
   }
 }
