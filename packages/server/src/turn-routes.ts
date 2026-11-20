@@ -9,11 +9,12 @@
 import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
 
-import { EventLog, buildThread, buildTrajectory } from '@daluo/core/internal'
+import { makeNewSessionLogFile } from '@daluo/core'
+import { EventLog, buildThread, buildTrajectory, planRevert, planRevertAnchors, revertToMessage } from '@daluo/core/internal'
 
 import { threadImagesRelative } from './chat-images.ts'
 import { resolveSessionFile } from './events.ts'
-import { NOSNIFF, json } from './http-primitives.ts'
+import { NOSNIFF, json, readJsonObject } from './http-primitives.ts'
 import type { RouteDef } from './routes.ts'
 import { sessionsDirOf, type SessionRunningOf } from './session-summaries.ts'
 import { computeTurnChanges, undoLastTurn } from './turn-changes.ts'
@@ -149,6 +150,81 @@ export function turnRoutes(deps: TurnRoutesDeps): RouteDef[] {
         // 错误码走封闭词表（spec/web-errors.md）：撤销失败统一 409，只有「会话还在跑」用 busy。
         if (!结果.ok) return json(409, { error: 结果.reason ?? '撤销失败', code: 结果.原因码 === 'running' ? 'busy' : 'conflict', restored: 结果.restored, removed: 结果.removed })
         return json(200, { ok: true, restored: 结果.restored, removed: 结果.removed }, NOSNIFF)
+      },
+    },
+    {
+      method: 'GET',
+      path: '/revert',
+      auth: 'any',
+      run: async (request, ctx) => {
+        const name = ctx.url.searchParams.get('session') ?? ''
+        let file: string
+        try {
+          file = resolveSessionFile(sessionsDirOf(root()), name)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
+        }
+        if (!existsSync(file)) return json(404, { error: `会话文件不存在：${name}`, code: 'not-found' })
+        // 只读：给页面「哪些 seq 能当锚点、文件侧会怎样」。
+        const plans = await planRevertAnchors({ sourceFile: file, cwd: root() })
+        return json(200, {
+          session: basename(file),
+          plans: plans
+            .filter((plan) => plan.status === 'boundary')
+            .map((plan) => ({
+              toSeq: plan.toSeq,
+              strategy: plan.strategy,
+              detail: plan.detail,
+              ...(plan.checkpoint === undefined ? {} : { checkpoint: plan.checkpoint }),
+            })),
+          total: plans.length,
+        }, NOSNIFF)
+      },
+    },
+    {
+      method: 'POST',
+      path: '/revert',
+      auth: 'any',
+      run: async (request) => {
+        const body = await readJsonObject(request)
+        if (body === null) return json(400, { error: 'body 非 JSON', code: 'bad-request' })
+        const name = typeof body.session === 'string' ? body.session : ''
+        const toRaw = body.to
+        const toSeq = typeof toRaw === 'number' && Number.isInteger(toRaw) && toRaw >= 1
+          ? toRaw
+          : typeof toRaw === 'string' && /^\d+$/.test(toRaw) && Number(toRaw) >= 1 ? Number(toRaw) : undefined
+        if (name === '') return json(400, { error: '缺 session（要回退的会话文件名）', code: 'bad-request' })
+        if (toSeq === undefined) return json(400, { error: 'to 须为 ≥1 的整数序号（要回退到哪条消息）', code: 'bad-request' })
+        let file: string
+        try {
+          file = resolveSessionFile(sessionsDirOf(root()), name)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
+        }
+        if (!existsSync(file)) return json(404, { error: `会话文件不存在：${name}`, code: 'not-found' })
+        if (runningLogs.has(file) || runningOf(file)) {
+          return json(409, { error: '会话正在跑：回退会读一份正在写的日志，等它结束再回退', code: 'busy' })
+        }
+        if (body.plan === true) {
+          const plan = await planRevert({ sourceFile: file, toSeq, cwd: root() })
+          return json(200, { plan, applied: false }, NOSNIFF)
+        }
+        // 真回退：新会话文件（同毫秒撞名递增避让），源会话不动。
+        let ts = Date.now()
+        let newFile = makeNewSessionLogFile(root(), ts)
+        while (existsSync(newFile)) newFile = makeNewSessionLogFile(root(), (ts += 1))
+        try {
+          const result = await revertToMessage({ sourceFile: file, toSeq, newFile, cwd: root() })
+          return json(200, {
+            applied: true,
+            logFile: basename(newFile),
+            toSeq: result.toSeq,
+            ...(result.fileRestore === undefined ? {} : { fileRestore: result.fileRestore }),
+            ...(result.fileRestoreSkipped === undefined ? {} : { fileRestoreSkipped: result.fileRestoreSkipped }),
+          }, NOSNIFF)
+        } catch (error) {
+          return json(400, { error: error instanceof Error ? error.message : String(error), code: 'bad-request' })
+        }
       },
     },
   ]

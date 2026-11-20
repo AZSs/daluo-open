@@ -266,3 +266,23 @@ M1 当场存活）；**M2** 打点不写会话位置 ⇒ **5 红**；**M3** 跳�
 ## 演进：**没有快照**是正常空态，不是故障（2026-11-16，issue #38）
 
 > 这一节已迁出（2026-11）：正文见 `workspace-rewind-history.md`（同名小节）。
+
+## HTTP 面 + Web 侧「回退」面板（P1-73 Rewind，2026-11-20）
+
+CLI 早有 `daluo session revert <日志> --to <seq> [--plan]`（文件 + 对话一起回到某条消息，产出**新会话**）；
+Web 侧一直没有入口。本次把 HTTP 面并入 `turn-routes.ts`（回合族，与 `/turn-undo` 同域；`server.ts` 行预算顶格，不再加新接线），右栏面板，**语义逐条复用** core（不写第二套）：
+
+- `GET /revert?session=<文件>` → 只读锚点：`{session, plans:[{toSeq,strategy,detail,checkpoint?}], total}`；
+  只列 `status === 'boundary'` 的（回合中间/越界不列），`total` = 会话回合消息总数（"共 N 条，可回 M 个"）。
+- `POST /revert {session, to, plan?: true}` → `plan`：只读计划（不造会话、不动文件）；
+  不传 plan：真回退——**新会话文件**（同毫秒撞名递增）、源日志一字节不动，返回
+  `{applied, logFile, toSeq, fileRestore?|fileRestoreSkipped?}`。
+- 门：会话名走 `resolveSessionFile` 三道门；文件不存在 404；`to` 非 ≥1 整数 400；
+  **会话在跑 409**（有人在写这条日志，读到的会是半截）；越界/落在回合中间 → 400 + core 原话。
+- Web：右栏新增 `回退` 页签（`+` 菜单可选）：列出锚点 → 选中先看只读计划（文件侧会怎样）→
+  「确认回退（产出新会话）」才真执行，成功后自动切到新会话。组件 `RewindPanel.tsx`，
+  数据面 `web/src/rewindApi.ts`；纯展示，规则全在服务端。
+
+验证：`packages/server/test/rewind.test.ts` 2 例——真跑一轮 `/chat` 产出会话 → 锚点可列（total≥2）→
+计划 `boundary` → 真回退 `applied:true` 且新会话文件存在、**源日志 size 不变**；参数/路径门
+（不存在 404 / 缺 to 400 / 坏 body 400 / `../x.jsonl` 400）。route 条数 94→96（三处同步）。

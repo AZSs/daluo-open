@@ -166,7 +166,7 @@ describe('R15：技能目录可配（含 HTTP 那条路）', () => {
       //（三处一起改，理由同上：动端点要带理由）。
       // 77 + 模块 11 的 /plugins、/plugins/toggle 两条 + 模块 13 的 5 条 + 模块 18 的 /goal、/plan-mode 两条 + 模块 19 的三条 + 人格 /personas 一条 = 90
       // **2026-11 +2**：工作区实体面第 1 刀（`/workspace/select`、`/workspaces/rename`）
-      expect(h.routes.length, '不配也能正常装配（内建 94 条都在：77 + 模块 11 插件管理 2 + 模块 13 五条 + 模块 18 两条 + 模块 19 三条 + 人格 1 + 客户端插件清单 1 + 分支列表/切换 2 + 本机命令 1）').toBe(94)
+      expect(h.routes.length, '不配也能正常装配（内建 94 条都在：77 + 模块 11 插件管理 2 + 模块 13 五条 + 模块 18 两条 + 模块 19 三条 + 人格 1 + 客户端插件清单 1 + 分支列表/切换 2 + 本机命令 1）').toBe(96)
     } finally {
       await h.close()
     }

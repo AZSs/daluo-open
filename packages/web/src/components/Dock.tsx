@@ -21,6 +21,7 @@ import {
   type 面板tab,
 } from '../dock.ts'
 import { ChangesTab } from './dock/ChangesTab.tsx'
+import { RewindPanel } from './dock/RewindPanel.tsx'
 import { FilesTab } from './dock/FilesTab.tsx'
 import { TerminalTab } from './dock/TerminalTab.tsx'
 
@@ -33,11 +34,15 @@ interface DockProps {
   readonly onOpenTrajectory?: () => void
   /** 「开始」页的「更多工具」：打开命令面板。 */
   readonly onOpenPalette?: () => void
+  /** 当前会话文件名（回退面板以它为锚点；null = 还没选会话）。 */
+  readonly session?: string | null
+  /** 回退成功后切到新会话（App 的 openSession）。 */
+  readonly onOpenSession?: (name: string) => void
 }
 
 /** Dock 页签类型：三种面板 + **「开始」启动页**（对齐用户 2026-11-20 截图）。 */
-type 页签类型 = 面板tab | 'start'
-const 类型标签: Record<页签类型, string> = { start: '开始', files: '文件', term: '终端', diff: '变更' }
+type 页签类型 = 面板tab | 'start' | 'rewind'
+const 类型标签: Record<页签类型, string> = { start: '开始', files: '文件', term: '终端', diff: '变更', rewind: '回退' }
 
 /** 一个 Dock 页签（动态列表：可新增/关闭；同一类型允许多个）。 */
 interface 页签 {
@@ -64,7 +69,7 @@ function 读取页签s(): 页签[] {
       if (typeof item !== 'object' || item === null) continue
       const 记 = item as Record<string, unknown>
       if (typeof 记.id !== 'string') continue
-      if (记.type !== 'start' && 记.type !== 'files' && 记.type !== 'term' && 记.type !== 'diff') continue
+      if (记.type !== 'start' && 记.type !== 'files' && 记.type !== 'term' && 记.type !== 'diff' && 记.type !== 'rewind') continue
       出.push({ id: 记.id, type: 记.type })
     }
     return 出.length === 0 ? [...缺省页签s] : 出
@@ -98,6 +103,14 @@ function 保存激活(id: string): void {
 }
 
 function TabIcon({ tab }: { readonly tab: 页签类型 }) {
+  if (tab === 'rewind') {
+    return (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+        <path d="M3 12a9 9 0 1 0 3-6.7" />
+        <path d="M3 4v5h5" />
+      </svg>
+    )
+  }
   if (tab === 'start') {
     return (
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
@@ -214,7 +227,7 @@ function DockStart({
  * 所以这里是一个单栏的**动态页签**面板：`+` 选类型新增、页签上 `×` 关闭（关最后一个 = 收起右栏）。
  * 页签列表与激活项记 localStorage（坏值回落缺省三页签）。
  */
-export function Dock({ collapsed, onToggle, changesSignal, onOpenTrajectory, onOpenPalette }: DockProps) {
+export function Dock({ collapsed, onToggle, changesSignal, onOpenTrajectory, onOpenPalette, session = null, onOpenSession }: DockProps) {
   const [页签s, set页签s] = useState<readonly 页签[]>(() => 读取页签s())
   const [激活id, set激活id] = useState<string>(() => {
     const 存 = 读取激活()
@@ -484,6 +497,9 @@ export function Dock({ collapsed, onToggle, changesSignal, onOpenTrajectory, onO
         </div>
       )
     }
+    if (which === 'rewind') {
+      return <RewindPanel session={session} {...(onOpenSession === undefined ? {} : { onReverted: onOpenSession })} />
+    }
     if (which === 'files') {
       return (
         <div className="dock-body files">
@@ -590,7 +606,7 @@ export function Dock({ collapsed, onToggle, changesSignal, onOpenTrajectory, onO
           >＋</button>
           {新增菜单 ? (
             <span className="dock-add-menu">
-              {(['start', 'files', 'term', 'diff'] as const).map((type) => (
+              {(['start', 'files', 'term', 'diff', 'rewind'] as const).map((type) => (
                 <button key={type} className="dock-add-item" onClick={() => { 新增页签(type) }}>
                   <TabIcon tab={type} />{类型标签[type]}
                 </button>
