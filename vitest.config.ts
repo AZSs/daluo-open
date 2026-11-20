@@ -35,6 +35,13 @@ function readMaxWorkers(): string | number {
 export default defineConfig({
   test: {
     include: ['packages/*/test/**/*.test.ts'],
+    /**
+     * setup 两份，顺序有意义：
+     * 1) `vitest.setup.ts`：测试环境隔离（不读开发者真实的 `~/.config/daluo`——装过大罗插件的机器上
+     *    否则会把真插件/真凭据带进测试，2026-11-20 实测暴露）；
+     * 2) `packages/core/test/vitest-setup.ts`：清掉上游 git 导出的定位变量（见下方原注释）。
+     */
+    setupFiles: ['./vitest.setup.ts', 'packages/core/test/vitest-setup.ts'],
     exclude: [...configDefaults.exclude, '**/*.smoke.test.ts'],
     /**
      * 单测超时放宽到 30s（默认 5s）。**这不是放松断言，是去负载抖动**：
@@ -87,6 +94,5 @@ export default defineConfig({
      * 测试 spawn 的 git 一继承就会拿它当临时仓库的索引 ⇒ `invalid object …` / `Error building trees`，
      * 三条判据必红（2026-09-20 实测），而直跑 `npm run check` 恒绿。细节与边界见该文件头部。
      */
-    setupFiles: ['packages/core/test/vitest-setup.ts'],
   },
 })
