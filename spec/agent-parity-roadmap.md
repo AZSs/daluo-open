@@ -398,7 +398,7 @@
 
 | 条目 | 现状 |
 |---|---|
-| P1-73 桌面端机制面 | `server/src/ui/` 只有三个文件（单页 Web UI）；多会话标签 / Cockpit / SideChat / Rewind / 语音整块不存在 |
+| P1-73 桌面端机制面 | 已落地：Web（`packages/web/` 21+ 组件）、内嵌终端（`/terminal*` + Dock）、GoalBar、**多会话标签（2026-11-20 会话页签条）**；仍缺：Cockpit / SideChat / Rewind（Web 侧）/ 语音 / 系统集成（electron/tauri） |
 | P1-83 CI | `.github/` 已于 2026-11-10 删除；唯一自动闸是 `.husky/pre-commit`（CI 撤销是用户决定，非代码问题） |
 
 ### 待人工判断（0 条 + 1 条横切说明）
