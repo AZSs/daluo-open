@@ -1,8 +1,8 @@
 {
   "name": "@daluo/plugin-popo-channel",
   "private": true,
-  "version": "0.2.0",
-  "description": "POPO IM 机器人通道（移植自 dsh-popo-channel）：长连接收消息、大罗 /chat 跑回合、回复发回 POPO；设置/状态走 pluginUi + pluginPage。",
+  "version": "0.3.0",
+  "description": "POPO IM 机器人通道（移植自 dsh-popo-channel）：长连接收消息、大罗 /chat 跑回合、回复发回 POPO；会话指令与审批/提问转发。",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",

@@ -1,15 +1,16 @@
 /**
- * POPO 入站消息 → 大罗 `/chat` 跑一轮 → 回复发回 POPO（切片 2 的桥）。
+ * POPO 入站消息 → 大罗 `/chat` 跑一轮 → 回复发回 POPO（切片 2 的桥），切片 3 加了两件事：
  *
- * 职责边界（刻意很窄）：
- * - **收**：从 POPO 事件里取「哪个会话、谁发的、说了什么」；
- * - **跑**：交给 `daluo-client`（HTTP，进程外桥；理由见 `spec/dsh-plugin-adaptation.md` 决策 4）；
- * - **回**：把 `reply` 发回**原会话**（receiver = eventData.sessionId，与 dsh 版一致）；
- * - **记**：POPO 会话 ↔ 大罗 `logFile` 的映射落状态文件（重启后续跑同一会话）。
+ * 1. **会话指令**：`/help` `/new` `/stop` `/status`——只在**认识的命令**上生效（绝对路径 `/Users/…`
+ *    不会被当命令，这是 dsh 版踩过的坑）。命令不进串行队列：`/stop` 必须能在回合跑着的时候执行。
+ * 2. **审批/提问转发**：回合跑着时若出现 `ask/requested` 事件（经 `/events` SSE 看到），把问题推到
+ *    POPO；用户下一条消息先当**应答**处理（`/answer`），回合才会继续。应答同样不进串行队列——
+ *    否则会死锁（原回合在等应答，应答又在等原回合占着的队列）。
  *
- * 不做（后续切片）：会话指令（/new /model /history …）、审批转发、图片/文件消息、访问控制。
- * 切片 2 收到非文本消息会**如实回一句**「暂时只处理文本」，不静默丢弃。
+ * 职责边界（仍刻意很窄）：不做 webhook、图片/文件、访问控制、通知合并；这些在后续切片。
  */
+import { createHash } from 'node:crypto'
+
 import type { ChatTurnResult } from './daluo-client.ts'
 import { 安全日志, type PopoLogger } from './logger.ts'
 import type { PopoEvent } from './popo-crypto.ts'
@@ -22,13 +23,15 @@ export const SUPPORTED_EVENTS = new Set(['IM_P2P_TO_ROBOT_MSG', 'IM_CHAT_TO_ROBO
 export const SESSION_TYPE_P2P = 1
 export const SESSION_TYPE_TEAM = 3
 
-/** 文本消息的 msgType（其余类型切片 2 不支持）。 */
+/** 文本消息的 msgType（其余类型切片 2 起如实回执）。 */
 const MSG_TYPE_TEXT = 1
 
-/** 非文本消息的如实回执。 */
 export const UNSUPPORTED_MESSAGE_REPLY = '暂时只处理文本消息：请把需求直接打成文字发给我。'
-/** 本轮没有文字输出时的如实回执。 */
 export const EMPTY_REPLY_TEXT = '（这一轮没有文字回复：模型只调用了工具，或本轮被中断）'
+
+/** 认识的命令（只认这些：斜杠后面跟路径不该被当命令）。 */
+export const KNOWN_COMMANDS = ['/help', '/new', '/stop', '/status'] as const
+export type CommandName = (typeof KNOWN_COMMANDS)[number]
 
 /** 解析出的入站消息。 */
 export interface InboundMessage {
@@ -38,6 +41,27 @@ export interface InboundMessage {
   sender: string
   msgType: number
   text: string
+}
+
+/** 发回 `/answer` 的应答（形状与 `packages/server/src/ask-routes.ts` 一致）。 */
+export interface AskAnswerPayload {
+  optionId?: string
+  allow?: boolean
+  answer?: string
+  selected?: string[]
+}
+
+/** 一条待应答的审批/提问（从 `ask/requested` 事件解析）。 */
+export interface PendingAsk {
+  session: string
+  chatId: string
+  id: string
+  kind: 'permission' | 'question'
+  question: string
+  /** 候选文案（permission 的按钮 label 或 question 的 options label）。 */
+  options: string[]
+  /** permission 专用：与 `options` 同序的 optionId。 */
+  optionIds: string[]
 }
 
 /** 把 POPO 事件解析成入站消息；不支持的 eventType / 空会话 / 空文本回 null。 */
@@ -83,31 +107,123 @@ function 取文本(data: Record<string, unknown>): string {
   return ''
 }
 
+/** 只认列表里的命令（`/Users/x` 这种路径不是命令）。 */
+export function parseCommand(text: string): CommandName | null {
+  const first = text.trim().split(/\s+/)[0]?.toLowerCase() ?? ''
+  return (KNOWN_COMMANDS as readonly string[]).includes(first) ? (first as CommandName) : null
+}
+
+/** 新 POPO 会话的大罗会话文件名（先起名再跑：这样回合刚开始就能订阅事件流，看到中途的审批）。 */
+export function newSessionName(chatKey: string, now: number = Date.now()): string {
+  const hash = createHash('sha1').update(chatKey).digest('hex').slice(0, 8)
+  return `s-popo-${hash}-${String(now)}.jsonl`
+}
+
+/** 从 `ask/requested` 事件解析待应答项；不是 ask 事件回 null。 */
+export function parseAsk(event: Record<string, unknown>): Omit<PendingAsk, 'session' | 'chatId'> | null {
+  if (event.type !== 'ask/requested') return null
+  const id = typeof event.id === 'string' ? event.id : ''
+  if (id === '') return null
+  const kind = event.kind === 'question' ? 'question' : 'permission'
+  const question = typeof event.question === 'string' && event.question !== '' ? event.question : '（这条确认没有给出问题文本）'
+  const options: string[] = []
+  const optionIds: string[] = []
+  if (kind === 'permission' && Array.isArray(event.permissionOptions)) {
+    for (const raw of event.permissionOptions) {
+      if (typeof raw !== 'object' || raw === null) continue
+      const record = raw as Record<string, unknown>
+      options.push(typeof record.label === 'string' ? record.label : String(record.optionId ?? ''))
+      optionIds.push(typeof record.optionId === 'string' ? record.optionId : '')
+    }
+  } else if (Array.isArray(event.options)) {
+    for (const raw of event.options) {
+      if (typeof raw !== 'object' || raw === null) continue
+      const label = (raw as Record<string, unknown>).label
+      if (typeof label === 'string') options.push(label)
+    }
+  }
+  return { id, kind, question, options, optionIds }
+}
+
+/** 推给 POPO 的那条确认消息（问题 + 编号选项 + 怎么回）。 */
+export function formatAskPrompt(ask: PendingAsk): string {
+  const lines = [ask.kind === 'permission' ? '【需要你确认】' : '【在问你】', ask.question]
+  if (ask.options.length > 0) {
+    lines.push('')
+    for (const [index, label] of ask.options.entries()) lines.push(`${String(index + 1)}) ${label}`)
+  }
+  lines.push('', ask.kind === 'permission' ? '回复编号；或直接回「允许 / 拒绝」。' : '回复编号；或直接输入答案。')
+  return lines.join('\n')
+}
+
+/** 把 POPO 里的一条回复翻成 `/answer` 载荷；翻不出来回 undefined（桥会提示用户重说）。 */
+export function pickAskAnswer(ask: PendingAsk, text: string): AskAnswerPayload | undefined {
+  const trimmed = text.trim()
+  if (trimmed === '') return undefined
+  const 序号 = /^(\d+)$/.exec(trimmed)
+  if (序号 !== null && ask.options.length > 0) {
+    const index = Number(序号[1]) - 1
+    if (index < 0 || index >= ask.options.length) return undefined
+    const label = ask.options[index] ?? ''
+    const optionId = ask.optionIds[index]
+    if (ask.kind === 'permission') return optionId === undefined || optionId === '' ? { allow: true } : { optionId }
+    return { answer: label, selected: [label] }
+  }
+  if (ask.kind === 'permission') {
+    if (/^(允许|同意|批准|yes|y|ok)$/i.test(trimmed)) {
+      const once = ask.optionIds.indexOf('allow-once')
+      const session = ask.optionIds.indexOf('allow-session')
+      if (once >= 0) return { optionId: ask.optionIds[once] }
+      if (session >= 0) return { optionId: ask.optionIds[session] }
+      return { allow: true }
+    }
+    if (/^(拒绝|不允许|拒绝授权|no|n|取消)$/i.test(trimmed)) {
+      const deny = ask.optionIds.indexOf('deny')
+      return deny >= 0 ? { optionId: ask.optionIds[deny] } : { allow: false }
+    }
+    return undefined
+  }
+  if (ask.options.includes(trimmed)) return { answer: trimmed, selected: [trimmed] }
+  return { answer: trimmed }
+}
+
 export interface BridgeDeps {
   chat: (prompt: string, logFile?: string) => Promise<ChatTurnResult>
   sendText: (input: { receiver: string; content: string }) => Promise<void>
   state: ChatStateStore
+  /** 中断会话（`POST /interrupt`）；没在跑时抛带原因的错误。 */
+  interrupt: (session: string) => Promise<void>
+  /** 应答一条审批/提问（`POST /answer`）。 */
+  answer: (session: string, id: string, payload: AskAnswerPayload) => Promise<void>
+  /** 订阅会话事件（`GET /events`）；返回 stop。缺省不订阅（审批就转发不了，但普通问答仍可用）。 */
+  watch?: (session: string, onEvent: (event: Record<string, unknown>) => void) => () => void
   logger?: PopoLogger
-  /** 时间源（判据注入；状态文件里的 lastUsed 用）。 */
   now?: () => Date
 }
 
 /**
- * 桥本体：每条入站消息独立处理；**同一会话串行**（两条消息不会同时跑两个回合），
- * 不同会话可并行（一个长任务不该堵住另一个 POPO 会话）。
+ * 桥本体：普通消息**同一会话串行**（两条消息不会同时跑两个回合）、不同会话可并行；
+ * 命令与应答**不进队列**（否则 `/stop` 与审批应答会被自己排队的回合卡死）。
  */
 export class PopoBridge {
   private readonly deps: BridgeDeps
   private readonly queues = new Map<string, Promise<void>>()
+  private readonly locks = new Map<string, boolean>()
+  private readonly pending = new Map<string, PendingAsk>()
+  private readonly watchers = new Map<string, () => void>()
   private lastError = ''
 
   constructor(deps: BridgeDeps) {
     this.deps = deps
   }
 
-  /** 当前桥的错误（最近一次；状态面用）。 */
   get error(): string {
     return this.lastError
+  }
+
+  /** 当前待应答的审批数（状态面/判据用）。 */
+  get pendingCount(): number {
+    return this.pending.size
   }
 
   /** 处理一条事件。返回的 Promise 在**这条消息**处理完后 resolve（判据要等它）。 */
@@ -115,6 +231,11 @@ export class PopoBridge {
     const inbound = extractInbound(event, this.deps.logger)
     if (inbound === null) return Promise.resolve()
     const key = chatKeyOf(inbound.sessionType, inbound.chatId)
+    const command = parseCommand(inbound.text)
+    if (command !== null) return this.runCommand(inbound, command, key)
+    const pending = this.pending.get(key)
+    if (pending !== undefined) return this.answerAsk(inbound, pending, key)
+
     const previous = this.queues.get(key) ?? Promise.resolve()
     const run = previous
       .then(() => this.process(inbound))
@@ -127,31 +248,137 @@ export class PopoBridge {
   }
 
   private async process(inbound: InboundMessage): Promise<void> {
-    const key = chatKeyOf(inbound.sessionType, inbound.chatId)
-    const binding = this.deps.state.get(key)
     if (inbound.msgType !== MSG_TYPE_TEXT) {
       await this.reply(inbound.chatId, UNSUPPORTED_MESSAGE_REPLY)
       return
     }
-    let result: ChatTurnResult
+    const key = chatKeyOf(inbound.sessionType, inbound.chatId)
+    const binding = this.deps.state.get(key)
+    const session = binding?.logFile ?? newSessionName(key, (this.deps.now ?? (() => new Date()))().getTime())
+    // 先订阅再跑：回合中途的 ask/requested 不能漏（/events 允许订阅尚未创建的会话）。
+    this.stopWatch(key)
+    if (this.deps.watch !== undefined) {
+      const stop = this.deps.watch(session, (event) => this.onSessionEvent(key, inbound.chatId, session, event))
+      this.watchers.set(key, stop)
+    }
+    this.locks.set(key, true)
     try {
-      result = await this.deps.chat(inbound.text, binding?.logFile)
+      const result = await this.deps.chat(inbound.text, session)
       this.lastError = ''
+      await this.deps.state.put(key, {
+        chatId: inbound.chatId,
+        sessionType: inbound.sessionType,
+        logFile: result.logFile,
+        lastUsed: (this.deps.now ?? (() => new Date()))().toISOString(),
+        ...(inbound.sender === '' ? {} : { sender: inbound.sender }),
+      })
+      const reply = result.reply.trim() === '' ? EMPTY_REPLY_TEXT : result.reply.trim()
+      await this.reply(inbound.chatId, reply)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       this.lastError = message
       await this.reply(inbound.chatId, `⚠️ 处理失败：${message}`)
+    } finally {
+      this.locks.delete(key)
+      this.stopWatch(key)
+    }
+  }
+
+  private onSessionEvent(key: string, chatId: string, session: string, event: Record<string, unknown>): void {
+    if (event.type === 'ask/answered') {
+      const pending = this.pending.get(key)
+      if (pending !== undefined && pending.id === event.id) this.pending.delete(key)
       return
     }
-    await this.deps.state.put(key, {
-      chatId: inbound.chatId,
-      sessionType: inbound.sessionType,
-      logFile: result.logFile,
-      lastUsed: (this.deps.now ?? (() => new Date()))().toISOString(),
-      ...(inbound.sender === '' ? {} : { sender: inbound.sender }),
+    if (event.type !== 'ask/requested') return
+    const parsed = parseAsk(event)
+    if (parsed === null) return
+    const ask: PendingAsk = { ...parsed, session, chatId }
+    this.pending.set(key, ask)
+    安全日志(this.deps.logger, 'info', `回合中需要确认（${ask.kind}），已转发到 POPO`)
+    void this.reply(chatId, formatAskPrompt(ask)).catch((error: unknown) => {
+      this.lastError = error instanceof Error ? error.message : String(error)
     })
-    const reply = result.reply.trim() === '' ? EMPTY_REPLY_TEXT : result.reply.trim()
-    await this.reply(inbound.chatId, reply)
+  }
+
+  private async answerAsk(inbound: InboundMessage, ask: PendingAsk, key: string): Promise<void> {
+    const payload = pickAskAnswer(ask, inbound.text)
+    if (payload === undefined) {
+      await this.reply(inbound.chatId, '没认出这条回复：请回编号，或「允许 / 拒绝」。')
+      return
+    }
+    try {
+      await this.deps.answer(ask.session, ask.id, payload)
+      this.pending.delete(key)
+      this.lastError = ''
+      await this.reply(inbound.chatId, ask.kind === 'permission' ? '已提交你的选择，回合继续。' : '已提交答案，回合继续。')
+    } catch (error) {
+      // 409（已应答/超时/没通道）也清掉：留着一个永远答不上的待办只会让后续消息都走岔。
+      this.pending.delete(key)
+      const message = error instanceof Error ? error.message : String(error)
+      this.lastError = message
+      await this.reply(inbound.chatId, `⚠️ 应答没成功：${message}`)
+    }
+  }
+
+  private async runCommand(inbound: InboundMessage, command: CommandName, key: string): Promise<void> {
+    switch (command) {
+      case '/help':
+        await this.reply(inbound.chatId, [
+          '可用命令：',
+          '/new    开新会话（下一条消息创建新的大罗会话）',
+          '/stop   中断当前回合（本会话正在跑时才有效）',
+          '/status 看当前会话与待确认项',
+          '/help   这条帮助',
+          '',
+          '其它消息按普通提问处理。',
+        ].join('\n'))
+        return
+      case '/new':
+        await this.deps.state.remove(key)
+        this.pending.delete(key)
+        await this.reply(inbound.chatId, '已开新会话：下一条消息会创建新的大罗会话（旧会话仍可在大罗里回看）。')
+        return
+      case '/status': {
+        const binding = this.deps.state.get(key)
+        const pending = this.pending.get(key)
+        await this.reply(inbound.chatId, [
+          `大罗会话：${binding?.logFile ?? '（还没建立）'}`,
+          `待确认：${pending === undefined ? '无' : `1 条（${pending.kind}）`}`,
+          `本会话回合：${this.locks.get(key) === true ? '进行中' : '空闲'}`,
+        ].join('\n'))
+        return
+      }
+      case '/stop': {
+        const binding = this.deps.state.get(key)
+        if (binding === undefined) {
+          await this.reply(inbound.chatId, '这个 POPO 会话还没建立大罗会话，没有可中断的回合。')
+          return
+        }
+        try {
+          await this.deps.interrupt(binding.logFile)
+          this.pending.delete(key)
+          this.lastError = ''
+          await this.reply(inbound.chatId, '已发送中断；本轮会把已产生的部分内容作为回复返回。')
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          this.lastError = message
+          await this.reply(inbound.chatId, `没中断成功：${message}`)
+        }
+        return
+      }
+    }
+  }
+
+  private stopWatch(key: string): void {
+    const stop = this.watchers.get(key)
+    if (stop === undefined) return
+    this.watchers.delete(key)
+    try {
+      stop()
+    } catch {
+      // 取消订阅失败不拖垮桥
+    }
   }
 
   private async reply(receiver: string, content: string): Promise<void> {

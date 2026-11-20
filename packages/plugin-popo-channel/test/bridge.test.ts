@@ -2,13 +2,20 @@ import { mkdtempSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   EMPTY_REPLY_TEXT,
   UNSUPPORTED_MESSAGE_REPLY,
   PopoBridge,
   extractInbound,
+  formatAskPrompt,
+  newSessionName,
+  parseAsk,
+  parseCommand,
+  pickAskAnswer,
+  type AskAnswerPayload,
+  type PendingAsk,
 } from '../src/bridge.ts'
 import type { ChatTurnResult } from '../src/daluo-client.ts'
 import type { PopoEvent } from '../src/popo-crypto.ts'
@@ -47,6 +54,10 @@ interface Harness {
   bridge: PopoBridge
   chats: Array<{ prompt: string; logFile?: string }>
   sent: Array<{ receiver: string; content: string }>
+  answers: Array<{ session: string; id: string; payload: AskAnswerPayload }>
+  interrupted: string[]
+  /** 触发一次「回合中途的事件」。 */
+  emit: (event: Record<string, unknown>) => void
 }
 
 function harness(options: {
@@ -54,25 +65,43 @@ function harness(options: {
   error?: Error
   stateFile?: string
   maxChats?: number
+  /** 返回给 /chat 的 logFile（缺省 s-1.jsonl；测「先起名再跑」时可对齐传入名）。 */
+  返回logFile?: string
+  /** 关掉事件订阅（测不需要审批的路径）。 */
+  watch?: boolean
 } = {}): Harness {
   const chats: Harness['chats'] = []
   const sent: Harness['sent'] = []
+  const answers: Harness['answers'] = []
+  const interrupted: string[] = []
+  let emit = (_event: Record<string, unknown>): void => undefined
   const stateFile = options.stateFile ?? stateFilePath(mkdtempSync(join(tmpdir(), 'daluo-popo-bridge-state-')))
   const store = new ChatStateStore(stateFile, { version: 1, chats: {} }, { maxChats: options.maxChats ?? 16 })
   const bridge = new PopoBridge({
     chat: async (prompt, logFile) => {
       chats.push({ prompt, ...(logFile === undefined ? {} : { logFile }) })
       if (options.error !== undefined) throw options.error
-      const result: ChatTurnResult = { reply: options.reply ?? '好的', logFile: 's-1.jsonl' }
+      // 真服务端把传入的 logFile 原样（basename）返回；这里照此模拟，便于断言「先起名再跑」。
+      const result: ChatTurnResult = { reply: options.reply ?? '好的', logFile: options.返回logFile ?? logFile ?? 's-1.jsonl' }
       return result
     },
     sendText: async (input) => {
       sent.push({ receiver: input.receiver, content: input.content })
     },
     state: store,
-    now: () => new Date('2026-11-20T04:00:00.000Z'),
+    interrupt: async (session) => {
+      interrupted.push(session)
+    },
+    answer: async (session, id, payload) => {
+      answers.push({ session, id, payload })
+    },
+    ...(options.watch === false ? {} : { watch: (_session, onEvent) => { emit = onEvent; return () => { emit = () => undefined } } }),
+    now: (() => {
+      let tick = 0
+      return () => new Date(1_732_075_200_000 + tick++ * 1000)
+    })(),
   })
-  return { bridge, chats, sent }
+  return { bridge, chats, sent, answers, interrupted, emit: (event) => emit(event) }
 }
 
 describe('extractInbound', () => {
@@ -95,17 +124,20 @@ describe('桥：会话续跑与回复', () => {
     const file = stateFilePath(dir)
     const h = harness({ stateFile: file })
     await h.bridge.handleEvent(事件())
-    expect(h.chats[0]).toEqual({ prompt: '你好' })
+    // 首条：桥**先起名再跑**（这样回合刚开始就能订阅事件流），名字形如 s-popo-<hash>-<ts>.jsonl
+    const 名字 = h.chats[0]!.logFile
+    expect(名字).toMatch(/^s-popo-[0-9a-f]{8}-\d+\.jsonl$/)
+    expect(newSessionName('1:u1@example.com', 0)).toMatch(/^s-popo-[0-9a-f]{8}-0\.jsonl$/)
     expect(h.sent).toEqual([{ receiver: 'u1@example.com', content: '好的' }])
 
     await h.bridge.handleEvent(事件({ data: { notify: '继续' } }))
-    expect(h.chats[1]).toEqual({ prompt: '继续', logFile: 's-1.jsonl' })
+    expect(h.chats[1]).toEqual({ prompt: '继续', logFile: 名字 })
 
     // 状态文件可读：重启后映射还在（key = sessionType:chatId）
     const 落盘 = loadState(file).state
-    expect(落盘.chats['1:u1@example.com']).toMatchObject({ chatId: 'u1@example.com', logFile: 's-1.jsonl', sessionType: 1 })
+    expect(落盘.chats['1:u1@example.com']).toMatchObject({ chatId: 'u1@example.com', logFile: 名字, sessionType: 1 })
     const text = await readFile(file, 'utf8')
-    expect(text).toContain('s-1.jsonl')
+    expect(text).toContain(String(名字))
   })
 
   it('非文本消息：如实回执，且**不跑回合**（chat 零调用）', async () => {
@@ -146,5 +178,143 @@ describe('状态文件', () => {
     await store.put('1:c', { chatId: 'c', sessionType: 1, logFile: 's-c.jsonl', lastUsed: '2026-11-20T02:00:00.000Z' })
     expect(store.list().map((binding) => binding.chatId)).toEqual(['c', 'b'])
     expect(loadState(file).state.chats['1:a']).toBeUndefined()
+  })
+})
+
+describe('会话指令（只认已知命令）', () => {
+  it('parseCommand：只认列表里的四个；绝对路径 / 普通文本不是命令', () => {
+    expect(parseCommand('/new')).toBe('/new')
+    expect(parseCommand('  /HELP  ')).toBe('/help')
+    expect(parseCommand('/status extra')).toBe('/status')
+    expect(parseCommand('/Users/zhangzhi/x')).toBeNull()
+    expect(parseCommand('你好')).toBeNull()
+  })
+
+  it('newSessionName：同一 POPO 会话名稳定、带时间戳；形如 s-popo-<hash>-<ts>.jsonl', () => {
+    const a = newSessionName('1:u1@example.com', 1000)
+    const b = newSessionName('1:u1@example.com', 2000)
+    expect(a).toMatch(/^s-popo-[0-9a-f]{8}-1000\.jsonl$/)
+    expect(a.split('-')[1]).toBe(b.split('-')[1])
+    expect(a).not.toBe(b)
+  })
+
+  it('/new 清掉映射（下一条消息换新会话）；/help /status 有回执；/stop 走 interrupt', async () => {
+    const dir = await 临时目录()
+    const h = harness({ stateFile: stateFilePath(dir) })
+    await h.bridge.handleEvent(事件())
+    const 第一会话 = h.chats[0]!.logFile
+    expect(loadState(stateFilePath(dir)).state.chats['1:u1@example.com']?.logFile).toBe(第一会话)
+
+    await h.bridge.handleEvent(事件({ data: { notify: '/help' } }))
+    expect(h.sent.at(-1)!.content).toContain('/new')
+
+    await h.bridge.handleEvent(事件({ data: { notify: '/status' } }))
+    expect(h.sent.at(-1)!.content).toContain(第一会话)
+
+    await h.bridge.handleEvent(事件({ data: { notify: '/stop' } }))
+    expect(h.interrupted).toEqual([第一会话])
+
+    await h.bridge.handleEvent(事件({ data: { notify: '/new' } }))
+    expect(h.sent.at(-1)!.content).toContain('已开新会话')
+    expect(loadState(stateFilePath(dir)).state.chats['1:u1@example.com']).toBeUndefined()
+
+    await h.bridge.handleEvent(事件({ data: { notify: '新问题' } }))
+    expect(h.chats).toHaveLength(2)
+    expect(h.chats[1]!.logFile).not.toBe(第一会话)
+  })
+})
+
+describe('审批/提问转发', () => {
+  it('parseAsk：permission 带 label/optionId；question 带 options label；非 ask 事件回 null', () => {
+    const permission = parseAsk({
+      type: 'ask/requested',
+      id: 'ask-1',
+      kind: 'permission',
+      question: '允许执行 bash？',
+      permissionOptions: [
+        { optionId: 'allow-once', label: '允许一次' },
+        { optionId: 'deny', label: '拒绝' },
+      ],
+    })
+    expect(permission).toMatchObject({ id: 'ask-1', kind: 'permission', options: ['允许一次', '拒绝'], optionIds: ['allow-once', 'deny'] })
+
+    const question = parseAsk({ type: 'ask/requested', id: 'ask-2', kind: 'question', question: '选哪个？', options: [{ label: '甲' }, { label: '乙' }] })
+    expect(question).toMatchObject({ kind: 'question', options: ['甲', '乙'] })
+    expect(parseAsk({ type: 'message/user' })).toBeNull()
+    expect(parseAsk({ type: 'ask/requested', id: '' })).toBeNull()
+  })
+
+  it('pickAskAnswer：编号优先；允许/拒绝映射 allow-once/deny；权限确认对自由文本不猜', () => {
+    const 权限: PendingAsk = {
+      session: 's.jsonl', chatId: 'u1', id: 'ask-1', kind: 'permission', question: '允许？',
+      options: ['允许一次', '拒绝'], optionIds: ['allow-once', 'deny'],
+    }
+    expect(pickAskAnswer(权限, '1')).toEqual({ optionId: 'allow-once' })
+    expect(pickAskAnswer(权限, '2')).toEqual({ optionId: 'deny' })
+    expect(pickAskAnswer(权限, '允许')).toEqual({ optionId: 'allow-once' })
+    expect(pickAskAnswer(权限, '拒绝')).toEqual({ optionId: 'deny' })
+    expect(pickAskAnswer(权限, '随便')).toBeUndefined()
+
+    const 提问: PendingAsk = { session: 's.jsonl', chatId: 'u1', id: 'ask-2', kind: 'question', question: '选哪个？', options: ['甲', '乙'], optionIds: [] }
+    expect(pickAskAnswer(提问, '2')).toEqual({ answer: '乙', selected: ['乙'] })
+    expect(pickAskAnswer(提问, '乙')).toEqual({ answer: '乙', selected: ['乙'] })
+    expect(pickAskAnswer(提问, '都不是')).toEqual({ answer: '都不是' })
+
+    expect(formatAskPrompt(权限)).toContain('【需要你确认】')
+    expect(formatAskPrompt(权限)).toContain('1) 允许一次')
+  })
+
+  it('★ 回合中 ask/requested → 推 POPO；用户回「1」→ /answer(optionId) 且**不排队等回合**；回合结束后发最终回复', async () => {
+    const dir = await 临时目录()
+    const store = new ChatStateStore(stateFilePath(dir), { version: 1, chats: {} })
+    const sent: Array<{ receiver: string; content: string }> = []
+    const answers: Array<{ session: string; id: string; payload: AskAnswerPayload }> = []
+    let emit: (event: Record<string, unknown>) => void = () => undefined
+    let 本会话 = ''
+    let resolveChat: ((result: ChatTurnResult) => void) | undefined
+    const chatPromise = new Promise<ChatTurnResult>((resolve) => {
+      resolveChat = resolve
+    })
+    const bridge = new PopoBridge({
+      chat: async (_prompt, logFile) => {
+        本会话 = logFile ?? ''
+        return chatPromise
+      },
+      sendText: async (input) => {
+        sent.push({ receiver: input.receiver, content: input.content })
+      },
+      state: store,
+      interrupt: async () => undefined,
+      answer: async (session, id, payload) => {
+        answers.push({ session, id, payload })
+      },
+      watch: (_session, onEvent) => {
+        emit = onEvent
+        return () => {
+          emit = () => undefined
+        }
+      },
+    })
+
+    const run = bridge.handleEvent(事件({ data: { notify: '删掉临时文件' } }))
+    await vi.waitFor(() => expect(本会话).not.toBe(''))
+    emit({
+      type: 'ask/requested',
+      id: 'ask-1',
+      kind: 'permission',
+      question: '要执行 bash 吗？',
+      permissionOptions: [{ optionId: 'allow-once', label: '允许一次' }, { optionId: 'deny', label: '拒绝' }],
+    })
+    await vi.waitFor(() => expect(sent.some((item) => item.content.includes('要执行 bash 吗'))).toBe(true))
+
+    // 应答不进串行队列：chatPromise 还没 resolve，这条也得能立刻处理
+    await bridge.handleEvent(事件({ data: { notify: '1' } }))
+    expect(answers).toEqual([{ session: 本会话, id: 'ask-1', payload: { optionId: 'allow-once' } }])
+    expect(sent.at(-1)!.content).toContain('回合继续')
+
+    resolveChat?.({ reply: '搞定', logFile: 本会话 })
+    await run
+    expect(sent.at(-1)!.content).toBe('搞定')
+    expect(bridge.pendingCount).toBe(0)
   })
 })

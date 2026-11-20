@@ -120,6 +120,26 @@ export class ChatStateStore {
       .map(([, binding]) => ({ ...binding }))
   }
 
+  /** 删一条绑定（`/new` 用；落盘成功后才更新内存）。不存在 = 空操作（不写盘）。 */
+  async remove(key: string): Promise<void> {
+    if (this.状态.chats[key] === undefined) return
+    const run = async (): Promise<void> => {
+      const chats: Record<string, ChatBinding> = { ...this.状态.chats }
+      delete chats[key]
+      const next: ChannelState = { version: 1, chats }
+      await writeJsonAtomically(this.file, next)
+      this.状态 = next
+    }
+    const result = this.queue.then(run)
+    this.queue = result.then(
+      () => undefined,
+      (error: unknown) => {
+        安全日志(this.logger, 'warn', `状态文件写失败：${error instanceof Error ? error.message : String(error)}`)
+      },
+    )
+    return result
+  }
+
   /** 写一条绑定（落盘成功后才更新内存；失败抛给调用方，由桥记录 lastError）。 */
   async put(key: string, binding: ChatBinding): Promise<void> {
     const run = async (): Promise<void> => {
