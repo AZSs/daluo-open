@@ -41,10 +41,19 @@ afterEach(async () => {
  * ② 两侧都过 `realpath()`：macOS 上 `/var` 被解成 `/private/var`，只解一边会得到**恒假的假红**
  *    （同日另一处守卫正是这么在 macOS 上卡死了 12 条判据）。
  */
-async function assertIsolatedHome(期望: string): Promise<void> {
+async function assertIsolatedHome(期望: string): Promise<() => void> {
   const 实到 = await realpath(homedir()).catch(() => homedir())
   const 应到 = await realpath(期望).catch(() => 期望)
   if (实到 !== 应到) throw new Error(`HOME 未隔离：homedir()=${实到}，期望 ${应到}（否则会写到真实配置）`)
+  // **XDG 优先于 HOME**：隔离了 HOME 却留着 XDG 时，`userConfigDir()` 仍会读到 XDG 指向的用户目录
+  // （2026-11-20 暴露：本机装了插件后设置/人格 4 条用例红；环境里本身设了 XDG 的开发者也会红）。
+  // 这里一并清掉，由调用方 finally 还原。
+  const 原XDG = process.env.XDG_CONFIG_HOME
+  delete process.env.XDG_CONFIG_HOME
+  return () => {
+    if (原XDG === undefined) delete process.env.XDG_CONFIG_HOME
+    else process.env.XDG_CONFIG_HOME = 原XDG
+  }
 }
 
 function mockLlm(replies: string[]): { llm: LlmClient; fetchMock: ReturnType<typeof vi.fn> } {
@@ -318,7 +327,7 @@ describe('server HTTP 壳', () => {
     const fakeHome = join(dir, 'home')
     process.env.HOME = fakeHome
     process.env.USERPROFILE = fakeHome
-    await assertIsolatedHome(fakeHome)
+    const 恢复XDG = await assertIsolatedHome(fakeHome)
     try {
       await mkdir(join(fakeHome, '.config', 'daluo'), { recursive: true })
       const settingsFile = join(fakeHome, '.config', 'daluo', 'settings.json')
@@ -343,6 +352,7 @@ describe('server HTTP 壳', () => {
       await writeFile(settingsFile, JSON.stringify({ version: 1, values: { 'workspace.activeRoot': join(dir, '不存在的项目') } }))
       expect(await 起服务(undefined)).toBe(await (await import('node:fs/promises')).realpath(process.cwd()))
     } finally {
+      恢复XDG()
       process.env.HOME = realHome
       process.env.USERPROFILE = realUserProfile
     }
@@ -361,7 +371,7 @@ describe('server HTTP 壳', () => {
     const fakeHome = join(dir, 'home')
     process.env.HOME = fakeHome
     process.env.USERPROFILE = fakeHome
-    await assertIsolatedHome(fakeHome)
+    const 恢复XDG = await assertIsolatedHome(fakeHome)
     try {
     await withServer(llm, dir, async (af) => {
       const settingsFile = join(fakeHome, '.config', 'daluo', 'settings.json')
@@ -405,6 +415,7 @@ describe('server HTTP 壳', () => {
       expect((await fetch(`${(await af('/settings')).url.replace(/\/settings$/, '')}/settings`)).status).toBe(401)
     })
     } finally {
+      恢复XDG()
       process.env.HOME = realHome // 不留污染（同文件里别的判据也读 HOME）
       process.env.USERPROFILE = realUserProfile // Windows 上 homedir() 只认它（只还原 HOME 会把它留在临时目录）
     }
@@ -423,7 +434,7 @@ describe('server HTTP 壳', () => {
     const fakeHome = join(dir, 'home')
     process.env.HOME = fakeHome
     process.env.USERPROFILE = fakeHome
-    await assertIsolatedHome(fakeHome)
+    const 恢复XDG = await assertIsolatedHome(fakeHome)
     try {
     await withServer(llm, dir, async (af) => {
       const settingsFile = join(fakeHome, '.config', 'daluo', 'settings.json')
@@ -463,6 +474,7 @@ describe('server HTTP 壳', () => {
       expect((await get()).personas.some((p) => p.current)).toBe(false)
     })
     } finally {
+      恢复XDG()
       process.env.HOME = realHome
       process.env.USERPROFILE = realUserProfile
     }
@@ -480,7 +492,7 @@ describe('server HTTP 壳', () => {
     const fakeHome = join(dir, 'home')
     process.env.HOME = fakeHome
     process.env.USERPROFILE = fakeHome
-    await assertIsolatedHome(fakeHome)
+    const 恢复XDG = await assertIsolatedHome(fakeHome)
     try {
     await withServer(llm, dir, async (af) => {
       const post = (body: Record<string, unknown>): Promise<Response> =>
@@ -514,6 +526,7 @@ describe('server HTTP 壳', () => {
       expect(设.personas.find((p) => p.current)?.id).toBe('owl2')
     })
     } finally {
+      恢复XDG()
       process.env.HOME = realHome
       process.env.USERPROFILE = realUserProfile
     }
@@ -971,7 +984,11 @@ describe('SSE /events', () => {
       // 于是 `server.close()` 会一直等这条连接——这正是本用例此前要 15 秒的原因，
       // 而它当时只断言了 `/health` 200，所以**没抓到任何东西**。现在断言定时器回基线。
       ac.abort()
-      await new Promise((r) => setTimeout(r, 300))
+      // 清理是**异步**的（轮询/心跳定时器在下一个 tick 才收）；固定 300ms 在负载高时会假红
+      // （2026-11-20 实测：本机 load ~6–8 时单文件全量跑必红、单跑恒绿；同一份代码 HEAD 也能复现 ⇒ 不是功能回归）。
+      // 语义不变：**最终必须回基线**；这里只是把「猜一个固定等待」换成有上界的轮询（2s）。
+      const 截止 = Date.now() + 2000
+      while (Date.now() < 截止 && timeouts() > before) await new Promise((r) => setTimeout(r, 50))
       expect(timeouts()).toBeLessThanOrEqual(before)
       const health = await af('/health')
       expect(health.status).toBe(200)
