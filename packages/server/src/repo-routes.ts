@@ -11,7 +11,7 @@
  */
 import { existsSync } from 'node:fs'
 
-import { EventLog, readGitDiff, readGitFacts } from '@daluo/core'
+import { EventLog, checkoutGitBranch, listGitBranches, readGitDiff, readGitFacts } from '@daluo/core'
 import { backgroundRegistry, feedbackEntries, recordFeedback, retractFeedback } from '@daluo/core/internal'
 
 import { resolveSessionFile } from './events.ts'
@@ -89,6 +89,31 @@ export function repoRoutes(deps: RepoRoutesDeps): RouteDef[] {
         if (rel === '') return json(400, { error: '缺 path', code: 'bad-request' })
         const result = await readGitDiff(root(), rel)
         return json(200, { path: rel, ...result }, NOSNIFF)
+      },
+    },
+    {
+      method: 'GET',
+      path: '/git/branches',
+      auth: 'any',
+      run: async () => {
+        return json(200, await listGitBranches(root()), NOSNIFF)
+      },
+    },
+    {
+      method: 'POST',
+      path: '/git/branch',
+      auth: 'any',
+      run: async (request) => {
+        // 切分支会改整棵工作树：有会话在跑就明拒（与切项目 409 同一条理由，不把它正在用的文件换掉）。
+        if (runningLogs.size > 0) {
+          return json(409, { error: '有会话在跑：切分支会改工作树，等它结束再切', code: 'busy' })
+        }
+        const body = await readJsonObject(request)
+        if (body === null) return json(400, { error: 'body 非 JSON', code: 'bad-request' })
+        const name = typeof body.name === 'string' ? body.name : ''
+        const 结果 = await checkoutGitBranch(root(), name)
+        if (!结果.ok) return json(400, { error: 结果.error ?? '切分支失败', code: 'bad-request' })
+        return json(200, { branch: 结果.branch }, NOSNIFF)
       },
     },
     {

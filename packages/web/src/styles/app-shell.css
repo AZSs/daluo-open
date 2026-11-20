@@ -685,3 +685,30 @@
   .dock.rail .rbtn.active { background: var(--accent-soft); color: var(--accent); }
   .dock.rail .spacer { flex: 1; }
 
+
+  /* ── env-bar 菜单（本地 / 工作目录 / 分支，2026-11-20 起可点） ────────── */
+  .env-bar { position: relative; }
+  .env-pill.on { border-color: var(--border-strong); color: var(--text); background: var(--panel); }
+  .env-menu {
+    position: absolute; top: 34px; left: 0; z-index: 40;
+    min-width: 248px; max-width: 360px; padding: 6px;
+    border: 1px solid var(--border); border-radius: 12px;
+    background: var(--panel); box-shadow: var(--shadow-lg);
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .env-menu-head { padding: 6px 8px 4px; font-size: 11px; color: var(--text-3); letter-spacing: .02em; }
+  .env-item {
+    display: flex; align-items: center; gap: 8px; width: 100%;
+    padding: 7px 8px; border-radius: 8px; text-align: left;
+    font-size: 12.5px; color: var(--text); background: transparent;
+  }
+  button.env-item:hover:not(:disabled) { background: var(--panel-2); }
+  .env-item:disabled { opacity: .55; cursor: default; }
+  .env-item.on { background: var(--panel-2); }
+  .env-item[aria-disabled="true"] { opacity: .55; }
+  .env-item-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .env-item-main .path { font-size: 11px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 280px; }
+  .env-item .check { margin-left: auto; color: var(--accent); font-size: 12px; }
+  .env-item .tag { margin-left: auto; font-size: 10.5px; color: var(--text-3); border: 1px solid var(--border); border-radius: 999px; padding: 1px 6px; }
+  .env-note { padding: 6px 8px; font-size: 11px; color: var(--text-3); line-height: 1.5; }
+  .env-error { padding: 6px 8px; font-size: 11.5px; color: var(--red); line-height: 1.5; }

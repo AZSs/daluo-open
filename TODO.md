@@ -446,6 +446,14 @@
 - [x] **run 收尾后进程被后台任务吊住**（2026-11-19，GitHub issue #48）—— **已落**（`shutdown()` + `unref` +
   结构化输出 `background_tasks_pending`；墙钟 60388ms → 383ms）。
   - 判据 / 落法 / 验证的原文 → `TODO-archive/done-evidence.md` §「run 收尾后进程被后台任务吊住」
+- [x] **环境条三个选择器可点（2026-11-20 用户口径）** —— 输入卡下方「本地 / 工作目录 / 分支」此前是
+  硬编码死按钮；现在：
+  · 工作目录：`GET /workspaces` 列可切换根 → `POST /workspace` 切根 → 刷新页面（有会话在跑服务端 409）；
+  · 分支：**新增** `GET /git/branches` + `POST /git/branch`（只认本地分支，先 `rev-parse --verify
+    refs/heads/<名>` 验真；名字门拒 `-` 开头/控制字符；有会话在跑 409）→ 切换后刷新；
+  · 本地：执行环境说明（本地机 ✓；远端执行标「未支持」）。
+  验证：core branches 3 例（真仓库切分支 HEAD 真动/名字门）、server git 端点 +2 例（列表/切换/400）、
+  route 条数 91→93 三处同步；typecheck exit 0；`vite build` 通过；lint 绿。
 - [x] **输入卡聚焦去蓝框（2026-11-20 用户口径）** —— 删掉 `.composer:focus-within` 的 accent 描边
   与 3px 光晕（暗色同款一并删），点击输入卡不再出现蓝色选中框；`spec/web-ui.md` 决策 74 同步。
   验证：`vite build` 通过；浏览器人工验收（无自动化 DOM 判据）。
