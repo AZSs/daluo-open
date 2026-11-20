@@ -480,6 +480,13 @@
 - [x] **顶栏不再展示模型名（2026-11-20 用户口径）** —— 删掉 TopBar 里写死的 `deepseek-v4` chip
   （模型选择只在输入卡，数据来自真实 `/models`）；spec/web-ui.md 决策 83 同步。
   验证：typecheck exit 0；vite build 通过；lint 绿。
+- [x] **启动动画插件安装 + 通用分区实测（2026-11-20）** —— 装 `@daluo/plugin-boot-animation`
+  （素材只读引用本机 dsh profile 的 4 段视频，不复制进仓库），并给它的设置行补 `pluginTitle:'启动动画'`。
+  真 serve 验证：`/plugins` 三条 user 插件 active；`/plugin-ui` 有 10 行 `boot-animation:*` 且带
+  pluginTitle；`/plugin-data/boot-animation/boot.json` 列出 4 个片段；`/` 注入 `boot-screen.js`；
+  按「前缀归组 + 未认领」规则算出的分区 = `[{id:boot-animation,title:启动动画,rows:10}]`
+  （popo/skin 因自定义页被排除）——**通用分区规则第一次在真插件上生效**。
+  验证：boot-animation 包 54 例全绿；typecheck exit 0。`spec/plugin-ui.md` 记录。
 - [x] **设置面板：每个插件一个独立分区（2026-11-20 用户口径）** —— 原话「不是 popo 机器人独立分区，
   而是插件就需要独立分区」。实现：按 `/plugin-ui` 行的 id 前缀自动归组，生成每插件一个分区页
   （标题优先行上的 `pluginTitle`，其次 `/plugins` 的 `card.title`）；客户端插件注册

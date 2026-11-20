@@ -157,3 +157,14 @@ fiber 卸载时注册项随 disposer 一起消失。**同一件事在两种生�
 - 行上新增可选 `pluginTitle`（core `PluginUiRow`/`PluginUiRowView` + `/plugin-ui` 返回）：插件给自己
   的分区起展示名（popo 用「POPO 机器人通道」）；不设则退回插件清单标题。
 - 判据：`packages/web/test/pluginSections.test.ts`（前缀归组/标题优先级/已认领去重/稳定排序）。
+
+### 2026-11-20 首个通用分区实例：启动动画
+
+把仓库里已有的 `@daluo/plugin-boot-animation` 装进用户 profile（素材复用本机 dsh profile 里已装的
+4 段视频，只读引用、不复制进仓库）后，验证「每个插件一个分区」这条规则是**自动生效**的：
+
+- `/plugin-ui` 出现 10 行 `boot-animation:*`，行上带 `pluginTitle: "启动动画"`；
+- 该插件**没有**自定义 `settings.section`，也未被任何分区认领 ⇒ 设置面板按前缀自动生成一个
+  标题为「启动动画」的独立分区（含开关/淡出时长/进入方式/声音/点击进入/提示文字/4 个片段开关）；
+- 真 serve 上按同一规则算出来的分区：`[{id:"boot-animation", title:"启动动画", rows:10}]`，
+  而 popo-channel / dsh-skin 因已有自定义页被排除——不会再重复。

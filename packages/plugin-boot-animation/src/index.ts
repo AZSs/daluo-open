@@ -63,6 +63,8 @@ export interface PluginPageSeam {
 export interface BootUiRow {
   id: string
   label: string
+  /** 设置面板按插件分区用的展示名。 */
+  pluginTitle?: string
   kind: 'toggle' | 'select'
   options?: readonly { value: string; label: string }[]
   get(): unknown
@@ -142,8 +144,11 @@ export function resolveClipsDir(config: BootAnimationConfig, env?: Record<string
 }
 
 /** 一条设置行的公共部分（get/set 都接 `SettingsStore`，页面只画）。 */
-function rowBase(id: string, label: string, kind: 'toggle' | 'select'): Pick<BootUiRow, 'id' | 'label' | 'kind'> {
-  return { id: `${PLUGIN_NAME}:${id}`, label, kind }
+/** 设置分区的展示名（网页设置面板按插件分区时用它当标题）。 */
+const 插件展示名 = '启动动画'
+
+function rowBase(id: string, label: string, kind: 'toggle' | 'select'): Pick<BootUiRow, 'id' | 'label' | 'kind' | 'pluginTitle'> {
+  return { id: `${PLUGIN_NAME}:${id}`, label, pluginTitle: 插件展示名, kind }
 }
 
 /**
