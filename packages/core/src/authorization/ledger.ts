@@ -53,6 +53,12 @@ export interface AuthorizationChange {
   at: string
   source: AuthorizationSource
   reason?: string
+  /**
+   * **到期时刻**（P1-10 的 TTL；ISO 字符串）：过了这个时刻这条决定**不再生效**（评估时跳过，
+   * 回落到外层/类别缺省——「临时提升」终于能自动回落）。缺省 = 不过期（既有条目行为不变）。
+   * 坏时间串按**已过期**处理（安全方向 fail-closed：不放行一条读不出到期时间的 allow）。
+   */
+  expiresAt?: string
 }
 
 export interface AuthorizationEntry extends AuthorizationChange {
@@ -146,7 +152,7 @@ function 归一来源(raw: unknown): AuthorizationSource {
 
 function 归一变更(raw: unknown): AuthorizationChange | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined
-  const rec = raw as { decision?: unknown; scope?: unknown; at?: unknown; source?: unknown; reason?: unknown }
+  const rec = raw as { decision?: unknown; scope?: unknown; at?: unknown; source?: unknown; reason?: unknown; expiresAt?: unknown }
   if (!合法决定(rec.decision)) return undefined
   return {
     decision: rec.decision,
@@ -154,6 +160,7 @@ function 归一变更(raw: unknown): AuthorizationChange | undefined {
     at: typeof rec.at === 'string' && rec.at !== '' ? rec.at : 'unknown',
     source: 归一来源(rec.source),
     ...(typeof rec.reason === 'string' && rec.reason !== '' ? { reason: rec.reason } : {}),
+    ...(typeof rec.expiresAt === 'string' && rec.expiresAt !== '' ? { expiresAt: rec.expiresAt } : {}),
   }
 }
 
@@ -193,17 +200,20 @@ export function authorize(
   ledger: AuthorizationLedger,
   target: AuthorizationTarget,
   decision: AuthorizationDecision,
-  meta: { at: string; scope: AuthorizationScope; source: AuthorizationSource; reason?: string },
+  meta: { at: string; scope: AuthorizationScope; source: AuthorizationSource; reason?: string; expiresAt?: string },
 ): { ledger: AuthorizationLedger; changed: boolean } {
   const key = authorizationKey(target)
   const 现 = ledger[key]
-  if (现 !== undefined && 现.decision === decision && 现.scope === meta.scope) return { ledger, changed: false }
+  // 到期时刻也算「真变化」：同一决定**续期**必须落一条新留痕，否则 TTL 续不上（且审计看不到续期）。
+  const 到期相同 = (现?.expiresAt ?? undefined) === meta.expiresAt
+  if (现 !== undefined && 现.decision === decision && 现.scope === meta.scope && 到期相同) return { ledger, changed: false }
   const 记录: AuthorizationChange = {
     decision,
     scope: meta.scope,
     at: meta.at,
     source: meta.source,
     ...(meta.reason !== undefined && meta.reason !== '' ? { reason: meta.reason } : {}),
+    ...(meta.expiresAt !== undefined && meta.expiresAt !== '' ? { expiresAt: meta.expiresAt } : {}),
   }
   return {
     ledger: { ...ledger, [key]: { ...记录, history: [...(现?.history ?? []), 记录] } },
@@ -246,11 +256,16 @@ export interface AuthorizationVerdict {
  * 顺序：**`session` 层 → `persistent` 层 → 类别缺省**。
  * 层内遇到 `null`（显式清除）**不算决定**，继续往外层看——这正是 pi 的第三态语义（清除 = 让缺省说话）。
  */
-export function evaluateAuthorization(view: AuthorizationView, target: AuthorizationTarget): AuthorizationVerdict {
+export function evaluateAuthorization(view: AuthorizationView, target: AuthorizationTarget, now: Date = new Date()): AuthorizationVerdict {
   const key = authorizationKey(target)
   for (const 层 of [view.session, view.persistent]) {
     const entry = 层?.[key]
     if (entry === undefined || entry.decision === null) continue
+    // TTL：过期（或到期时间读不出来）⇒ 当作「本层没决定」，继续往外层看（回落缺省）。
+    if (entry.expiresAt !== undefined) {
+      const 到期 = Date.parse(entry.expiresAt)
+      if (Number.isNaN(到期) || 到期 <= now.getTime()) continue
+    }
     return {
       allowed: entry.decision === 'allow',
       basis: entry.decision,

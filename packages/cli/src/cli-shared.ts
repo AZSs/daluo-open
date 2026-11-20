@@ -22,7 +22,7 @@ import type { PricingTable, ProjectDocs } from '@daluo/core/internal'
 // 内部实现面（管道件）——不是 SDK 契约，故走 `@daluo/core/internal`（spec/sdk-surface.md）
 import {
   createEscalationTool,
-  createSessionSearchTool, ProfileEscalation, globalSettingsFile,
+  createSessionSearchTool, ProfileEscalation, escalationTtlMsFromEnv, globalSettingsFile,
   // `/allow-dir`（刀64）要持久化只读根：读写设置是**管道件**，故走 internal（同 `auth.ts` 的 `authorizations`）
   saveSettings, setSetting, stringListSetting, 顶层错位提示,
   // 会话授权账本（刀67）：`allow-session` 的写门（读门在 dispatch，两处指向同一实例）
@@ -529,7 +529,8 @@ export async function setupSession(input: {
    * 现在判据钉 `s.tools`（真正交出去的那份）。
    */
   if (esc && input.confirm) {
-    assembly.tools.push(createEscalationTool(esc.escalation, input.confirm))
+    // `DALUO_ESCALATION_TTL_MS`（P1-10）：给了就让提升到期自动回落（缺省 = 整会话，行为不变）
+    assembly.tools.push(createEscalationTool(esc.escalation, input.confirm, { ttlMs: () => escalationTtlMsFromEnv(env) }))
   }
   // 决策点装配（spec/plugin-system.md 决策 6）：**三入口同源的一份**——内置三条
   // （policy → guardian → after-edit-diag，顺序即安全语义）+ 用户插件（`daluo.plugins.ts`）。

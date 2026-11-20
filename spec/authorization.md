@@ -115,3 +115,24 @@ daluo auth grant|revoke|clear <对象> [--reason]   # 逐项：授权 / 撤销 /
 ## 演进
 
 > 这一节已迁出（2026-11）：正文见 `authorization-history.md`（同名小节）。
+
+## 演进：授权条目的到期时刻（TTL，P1-10，2026-11-20）
+
+P1-10 此前只落了「降档」（`revoke` 即回落），**TTL / 一次性授权 / 审计摘要**没做；且它自身的
+「判不做」注里写明「至今没有真实调用信号」。本次先把**不需要猜产品决策的那半**落了：
+
+- 账本条目加可选 `expiresAt`（ISO 字符串）：`evaluateAuthorization(view, target, now)` 遇到过期条目
+  **当作本层没决定**，继续往外层看（回落类别缺省）⇒ 「临时提升」终于能**自动回落**，不需要重启进程。
+  坏时间串按**已过期**处理（安全方向 fail-closed：不放行一条读不出到期时间的 allow）。
+  续期（同决定 + 新到期）算**真变化**（落一条新留痕，审计看得见；否则 TTL 续不上而且 history 会撒谎）。
+- `ProfileEscalation` 接 `ttlMs`（构造器可注入时钟，判据不靠 sleep）：`escalate(to,{ttlMs})` 写
+  `expiresAt`；`profile` getter 用当前时钟评估 ⇒ 到期自动回落。`summary()` 给**审计摘要**
+  （哪档、何时、谁批的、到期/已过期），并由 `escalate` 工具的 `action:'status'` 消费（模型/用户
+  都能查「为什么权限回落了」）。
+- 工具入口：`createEscalationTool(..., { ttlMs })`；CLI 从 env `DALUO_ESCALATION_TTL_MS`（正整数毫秒；
+  坏值/空 = 不设 TTL，行为与改动前逐字相同）取。提升成功的回执会写明「N 秒后自动回落到 X」。
+- **仍未做**：一次性授权（profile 是连续状态，「一次性」在工具级已由 `allow-once` 确认通道覆盖，
+  profile 级没有自洽语义）；组织级审计出口（见 P1-71 的裁定）。
+- 判据：`packages/core/test/authorization/ledger.test.ts`（过期/坏时间/续期/幂等）+
+  `packages/core/test/agent/escalation.test.ts`（时钟注入到期回落、summary、tool 文案、env 旋钮、
+  status 动作），共新增 5 例。
