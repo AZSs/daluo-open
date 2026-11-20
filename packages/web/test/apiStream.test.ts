@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { sendPrompt } from '../src/api.ts'
+import { sendPrompt } from '../src/chatSendApi.ts'
 
 /**
  * issue #69：`sendPrompt` 此前**不带 `stream: true`** —— 服务端只有 `chat.stream === true` 才注册

@@ -9,12 +9,15 @@ import { TopBar } from './TopBar.tsx'
 
 interface EmptyViewProps {
   readonly onToggleTheme: () => void
-  readonly onSend: (text: string, images?: readonly { readonly path: string }[]) => void
+  /** 第三个参数是**新会话首轮的计划模式**（undefined = 没碰过，沿用服务端默认/auto）。 */
+  readonly onSend: (text: string, images?: readonly { readonly path: string }[], planMode?: boolean) => void
 }
 
 /** 新建会话（空态）：层天字标 + 标题 + 输入卡 + 环境条 + 建议卡。 */
 export function EmptyView({ onToggleTheme, onSend }: EmptyViewProps) {
   const [draft, setDraft] = useState('')
+  /** 空态计划模式：三态（undefined = 没动过 / true 开 / false 显式关），发送时随 `/chat` 一起给。 */
+  const [计划模式, set计划模式] = useState<boolean | undefined>(undefined)
   // 空态也接拖拽：整个中列都是投递区，文件交给输入卡。
   const composerRef = useRef<ComposerHandle>(null)
   const drop = useFileDrop((files) => { composerRef.current?.addFiles(files) })
@@ -23,7 +26,7 @@ export function EmptyView({ onToggleTheme, onSend }: EmptyViewProps) {
   const send = (text: string, images?: readonly { readonly path: string }[]): void => {
     const body = text.trim()
     if (body === '') return
-    onSend(body, images)
+    onSend(body, images, 计划模式)
     setDraft('')
   }
 
@@ -50,7 +53,16 @@ export function EmptyView({ onToggleTheme, onSend }: EmptyViewProps) {
               <p className="empty-sub">说一句话就开始</p>
             </div>
 
-            <Composer ref={composerRef} value={draft} onChange={setDraft} contextLabel="ctx 0%" onSend={send} empty />
+            <Composer
+              ref={composerRef}
+              value={draft}
+              onChange={setDraft}
+              contextLabel="ctx 0%"
+              onSend={send}
+              empty
+              planMode={计划模式 === true}
+              onTogglePlan={() => { set计划模式((当前) => 当前 === true ? false : true) }}
+            />
 
             <EnvBar rightText="事件流已连接" />
 

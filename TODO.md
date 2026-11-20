@@ -446,6 +446,13 @@
 - [x] **run 收尾后进程被后台任务吊住**（2026-11-19，GitHub issue #48）—— **已落**（`shutdown()` + `unref` +
   结构化输出 `background_tasks_pending`；墙钟 60388ms → 383ms）。
   - 判据 / 落法 / 验证的原文 → `TODO-archive/done-evidence.md` §「run 收尾后进程被后台任务吊住」
+- [x] **空态「计划模式」chip 可切（2026-11-20 用户口径）** —— 此前 EmptyView 没给 Composer 传
+  `onTogglePlan`，chip 点了没效果；且 `/chat` 没有请求级计划模式入口。现在：EmptyView 三态
+  （没动过/开/显式关）→ `POST /chat {planMode}`；服务端 true=runner `always`（循环前 append
+  `plan/mode`，`/thread` 投影 true）、false=`off`（连 auto 都不跑）、不给=宿主默认；非布尔 400 且
+  零 LLM 调用。会话建好后的切换仍走 `POST /plan-mode`。
+  验证：`packages/server/test/chat-plan-mode.test.ts` 2 例（true/false 投影 + 非法值 400 零调用）；
+  typecheck exit 0；vite build 通过；lint 绿。`spec/plan-mode.md` 演进 + `spec/web-ui.md` 决策 78 同步。
 - [x] **模型选择器：搜索框 + 供应商展示（2026-11-20 用户口径）** —— 此前菜单是 `data.ts` 的
   演示三行（deepseek-v4 / fast / claude），点击只改本地 state、不真的切模型。现在：菜单数据来自
   真实 `GET /models`（当前模型 + `groups` 按供应商分组 + 平铺清单）；加**搜索框**（按模型名/供应商
