@@ -578,7 +578,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     // 运行态四条（拆 `server.ts` 第 9 刀）：`/running` 与 `/runs*`（注册表由载体持有，这四条只读）。
     ...runRoutes({ root: () => activeRoot, runs, runningOf }),
     // 终端面板九条路由（拆分第 2 刀搬去 `terminal-routes.ts`）：注册表由载体持有，根走 getter
-    ...terminalRoutes({ terminals, root: () => activeRoot }),
+    ...terminalRoutes({ terminals, root: () => activeRoot, env: opts.env ?? process.env }),
     // 授权应答面三条（拆 `server.ts` 第 8 刀）：`/answer` / `/grants` / `/grants/revoke`。
     // 收的是两张表的**引用**：账本是会话级、通道是每 run 的临时件，读写必须落在同一实例上。
     ...askRoutes({ root: () => activeRoot, channels, grantsBySession }),
