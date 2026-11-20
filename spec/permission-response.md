@@ -769,3 +769,24 @@ UI 同步（`packages/web/src/components/Composer.tsx`）：切「完全放开�
 **测试**：`cli/test/project-env.test.ts`（过滤/其余键保留/验收：喂给 `dangerModeFromEnv` 不开危险模式、
 `parseProfileEnv` 档位照用户设置）；`cli/test/session-setup.test.ts`（真装配：项目 `.env` 写
 `DALUO_DANGER=1` ⇒ `s.danger=false`、Guardian 照挂、启动出声；对照 `.env` 的 `DALUO_PROFILE` 仍生效）。
+
+## 演进：Guardian 的声明驱动高风险集合 + 判定指纹复用（P1-09 两半，2026-11-20）
+
+P1-09 此前「半落」：三态 parse 与 review→confirm 都在，但**高风险集合仍是硬编码四元组**
+（`guardian.ts` 的 `isHighRiskTool`），**判定指纹复用**没有。
+
+1. **声明驱动**：`Tool.guardianReview?: boolean`（`agent/tool.ts`）——工具可以声明「我也要过审」；
+   dispatch 的 `toolMetaOf` 把它放进 `ToolExecution.meta`，`isHighRiskTool(name, meta)` 认声明。
+   **内置四个永远在**（bash/edit/write_file/multiedit）：声明只能**加**不能摘——用一条声明关掉
+   安全门是这条设计的反面。老调用点只传名字时行为逐字不变（只看内置四个）。
+2. **指纹复用**：同一工具 + 同一入参（**对象键排序后的稳定序列化**，`{a,b}` 与 `{b,a}` 同一指纹）
+   只审一次，缓存 `approve`/`deny`（LRU 上限 64）；**`review` 不缓存**——它要问人，同调用两次
+   可能是两个不同的人/两次不同判断。`createGuardianListener(..., { reuseVerdicts?: false })` 可关，
+   `onVerdictReused` 给判据确认「真的没再调 LLM」。
+   为什么省：同一条命令在「重试工具 / 模型绕路重试 / doom-loop 前几次」里会重复出现，每次都多一次
+   LLM 往返；缓存键不是命令字符串（`bash -c '...'` 包装差异会被稳定序列化抹平的是**同形入参**，
+   不是语义等价——不同形入参照旧各审一次，这是刻意的：不猜语义等价）。
+
+判据（`packages/core/test/agent/guardian.test.ts`，新增 5 例）：声明的低风险名过审且不声明时零调用；
+内置四个不受 `guardianReview:false` 影响；同形入参两次只审一次（键序无关）、换入参再审；
+deny 复用、review 每次都问（confirm 两次）；`reuseVerdicts:false` 每次都审；指纹纯函数键序/数组顺序。
