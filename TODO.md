@@ -941,7 +941,8 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
   注（2026-11-20 第二批）：**Rewind（Web 侧）已落地**——新增 `GET/POST /revert` 两条路由（复用 core
   `planRevert`/`revertToMessage`；源会话只读、真回退产出新会话、在跑 409）＋右栏「回退」页签
   （锚点列表 → 只读计划 → 确认）。判据 `packages/server/test/rewind.test.ts` 2 例。**仍缺**：
-  Cockpit / SideChat / 语音 / 系统集成（electron/tauri）。
+  **SideChat 已落地**（旁路对话面板：独立新会话建后立即归档、不写主日志；`spec/side-chat.md`；
+  判据 3 例）。仍缺：Cockpit / 语音 / 系统集成（electron/tauri）——见「P1 剩余项收口」注。
  —— 桌面是机制密度最高的一页，daluo 只有 TUI + server（A§7.4）
 - [ ] **P1-74 IDE/SDK 嵌入形态（ACP/契约层/SDK 工厂/内存 session/传输抽象）** —— 内核不感知 UI 是同时养多端的唯一路径（G#37；H#27/28；F§2H37）；注（2026-10-08）：其中 **SDK 工厂 / 内存 session**（`G9-14`，`7c399f1`）与 **传输抽象分层**（`G9-15`，`11d839b`）**两件已落**（`spec/embedding-sdk.md` / `spec/framed-transport.md`），余 ACP / 契约层未动 —— 本条按 **P1 族惯例不勾选**，只加注记 —— 注（2026-11-20）：
   **ACP 最小面已落**（`daluo acp`：JSON-RPC over stdio；initialize / session/new / session/prompt

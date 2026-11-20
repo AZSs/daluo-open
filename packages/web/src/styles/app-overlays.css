@@ -1,0 +1,24 @@
+/**
+ * 浮层样式（2026-11-20 拆自 `app-shell.css`，避免 shell 顶破 800 行预算）：
+ * 旁路对话抽屉（P1-73 SideChat）。**纯文本搬移**——靠 `app.css` 的 import 顺序保持级联。
+ */
+
+/* ── 旁路对话面板（P1-73 SideChat）：右侧抽屉，独立小对话 ─────── */
+  .sidechat {
+    position: fixed; top: 0; right: 0; bottom: 0; width: 360px; z-index: 60;
+    display: flex; flex-direction: column; background: var(--panel);
+    border-left: 1px solid var(--border); box-shadow: var(--shadow-lg);
+  }
+  .sidechat-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+  .sidechat-head b { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sidechat-sub { font-size: 10.5px; color: var(--text-3); white-space: nowrap; }
+  .sidechat-list { flex: 1; overflow: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }
+  .sidechat-empty { font-size: 12px; color: var(--text-3); line-height: 1.6; }
+  .sidechat-msg { display: flex; flex-direction: column; gap: 3px; }
+  .sidechat-role { font-size: 10.5px; color: var(--text-3); }
+  .sidechat-text { font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; padding: 8px 10px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--border); }
+  .sidechat-msg.user .sidechat-text { background: var(--accent-soft); border-color: transparent; }
+  .sidechat-error { padding: 6px 12px; font-size: 11.5px; color: var(--red); }
+  .sidechat-form { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--border); }
+  .sidechat-form textarea { flex: 1; resize: none; border: 1px solid var(--border); border-radius: 9px; background: var(--panel-2); color: var(--text); padding: 7px 9px; font: inherit; font-size: 12.5px; outline: none; }
+

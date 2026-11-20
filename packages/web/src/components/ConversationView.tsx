@@ -29,6 +29,8 @@ interface ConversationViewProps {
   readonly onBack: () => void
   /** 顶栏「轨迹」入口（整页轨迹视图）。 */
   readonly onTrajectory: () => void
+  /** 顶栏「旁路对话」入口（P1-73 SideChat）。 */
+  readonly onSideChat?: () => void
   /** 回合改动卡「查看变更」→ 打开右栏「改动」tab（App 负责 dock 的开/切）。 */
   readonly onViewChanges?: () => void
   /** 消息级分叉（模块 14）：App 负责调服务端、切会话、弹「已分叉」弹窗。 */
@@ -43,7 +45,7 @@ interface ConversationViewProps {
 const 页大小 = 12
 
 /** 会话页：顶栏 + 真会话流（`/thread` 投影 + `/events` 跟随）+ 输入卡 + 断线/失败/载入态。 */
-export function ConversationView({ title, session, thread, onToggleTheme, onSend, onStop, onBack, onTrajectory, onViewChanges, onFork, onReanswer, focusSeq }: ConversationViewProps) {
+export function ConversationView({ title, session, thread, onToggleTheme, onSend, onStop, onBack, onTrajectory, onSideChat, onViewChanges, onFork, onReanswer, focusSeq }: ConversationViewProps) {
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   // 拖拽投递：整个会话页都是投递区；文件交给输入卡（附件状态只在那边存一份）。
@@ -265,6 +267,7 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
         showShare
         onToggleTheme={onToggleTheme}
         onTrajectory={onTrajectory}
+        {...(onSideChat === undefined ? {} : { onSideChat })}
         panels={
           <PanelChips
             team={panels.team}
