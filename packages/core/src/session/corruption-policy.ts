@@ -104,6 +104,13 @@ export const TRUTH_READ_PATHS: readonly TruthReadPath[] = [
     why: '`daluo auth stats`（P1-l）：扫最近 N 份会话日志做权限裁决统计——单份损坏/超版本头的日志**不假装读到**，进 `skipped[]` 并在输出里如实说「N 份读取失败已跳过」（JSON 档同样带 `skipped`）。统计是纯派生视图：少一份只是窗口变小，不编数。',
   },
   {
+    file: 'packages/cli/src/acp.ts',
+    entry: 'EventLog.restore',
+    policy: 'fail-loud',
+    notice: 'throw',
+    why: 'ACP `session/load` 回放历史：读的是**编辑器正在恢复的那份会话真相**，损坏不能假装读到——`restore` 抛错被接住后回 JSON-RPC 错误（-32603，带原因），编辑器与用户当场看得见；不回放半截历史（那会让编辑器以为会话只有这么长）。',
+  },
+  {
     file: 'packages/cli/src/chat.ts',
     entry: 'EventLog.restore',
     policy: 'tolerate-last-line',

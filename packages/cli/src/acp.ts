@@ -15,11 +15,12 @@
  */
 import { createHash } from 'node:crypto'
 
-import { AgentRunner, LlmClient, sessionBudgetFromEnv } from '@daluo/core'
+import { AgentRunner, EventLog, LlmClient, sessionBudgetFromEnv, sessionsDirOf } from '@daluo/core'
 import type { Tool } from '@daluo/core'
 import type { Context } from '@daluo/cordis'
+import { existsSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
-import { extname, join } from 'node:path'
+import { basename, extname, join } from 'node:path'
 
 import { BASH, makeNewSessionLogFile, resolvePermissionAnswer, toolResultsDirOf, type PermissionAnswer, type PermissionOption, type PermissionRequest, type UserImage } from '@daluo/core/internal'
 
@@ -130,7 +131,7 @@ export class AcpServer {
       case 'initialize':
         this.结果(id, {
           protocolVersion: ACP_PROTOCOL_VERSION,
-          agentCapabilities: { promptCapabilities: { image: true, embeddedContext: false }, loadSession: false },
+          agentCapabilities: { promptCapabilities: { image: true, embeddedContext: false }, loadSession: true },
           authMethods: [],
         })
         return
@@ -142,8 +143,9 @@ export class AcpServer {
           return
         }
         this.序号 += 1
-        const 会话Id = `acp-${createHash('sha1').update(`${String(Date.now())}:${String(this.序号)}`).digest('hex').slice(0, 12)}`
         const logFile = makeNewSessionLogFile(cwd, Date.now())
+        // **会话 id = 日志文件名**：这样 ACP 客户端下次能 `session/load` 回来（进程重启后可恢复）
+        const 会话Id = basename(logFile)
         this.会话表.set(会话Id, { sessionId: 会话Id, logFile })
         this.结果(id, { sessionId: 会话Id })
         return
@@ -160,6 +162,38 @@ export class AcpServer {
           return
         }
         this.处理prompt(会话, parsed.text.trim() === '' ? '（ACP 图片）' : parsed.text, id, parsed.images)
+        return
+      }
+      case 'session/load': {
+        const name = typeof params.sessionId === 'string' ? params.sessionId : ''
+        if (!/^[A-Za-z0-9._-]+\.jsonl$/.test(name)) {
+          this.错误(id ?? null, -32602, `sessionId 非法（要会话文件名）：${name}`)
+          return
+        }
+        const logFile = join(sessionsDirOf(this.deps.cwd), name)
+        if (!existsSync(logFile)) {
+          this.错误(id ?? null, -32602, `会话不存在：${name}`)
+          return
+        }
+        this.会话表.set(name, { sessionId: name, logFile })
+        // 回放历史（ACP 的 loadSession 语义）：只回放**文本**（user/assistant），工具卡与推理不重放
+        // （编辑器没有对应分块类型；本版如实记在 spec）。上限 400 条，超长的旧历史不回放。
+        try {
+          const log = await EventLog.restore(logFile)
+          const 事件 = log.snapshot().slice(-400)
+          for (const e of 事件) {
+            if (e.type === 'message/user') {
+              this.通知('session/update', { sessionId: name, update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: e.content } } })
+            } else if (e.type === 'message/assistant') {
+              const text = e.content.filter((p) => p.type === 'text').map((p) => (p.type === 'text' ? p.text : '')).join('')
+              if (text !== '') this.通知('session/update', { sessionId: name, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } })
+            }
+          }
+        } catch (error) {
+          this.错误(id ?? null, -32603, `回放历史失败：${error instanceof Error ? error.message : String(error)}`)
+          return
+        }
+        this.结果(id, {})
         return
       }
       case 'session/cancel': {
