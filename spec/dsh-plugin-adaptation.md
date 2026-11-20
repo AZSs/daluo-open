@@ -141,8 +141,17 @@ token（`--bg/--panel/--text/--accent/…`），所以「转换」而不是「�
 - 判据：`packages/core/test/scripts/convert-dsh-skin.test.ts` 6 例（映射/引用解析/light-dark/缺值/
   未映射/清单校验）；端到端（真 serve + 夹具）：`/plugin-client/manifest` 列出客户端模块、
   `/plugin-data/dsh-skin/theme.json` 返回转换后的 CSS。
-- **边界**：L1 色板 + 背景媒体 + 简单皮肤选择已吸收；**L2/L3 语义选择器、hooks、皮肤中心的
-  列表/试穿/远程持久化 UI** 不吸收（要的话另立 P2b-2：先把大罗的槽位 + 主题 token 体系长到能承载它们）。
+- **L2/L3 也吸收**：非 token 规则不再丢弃，而是每条选择器强制作用域到 `html[data-dsh-skin="<id>"]`
+  （客户端插件激活时置该属性、并把暗色镜像成 `body[data-ds-dark-theme]`）；规则内的 `var(--dsw-*)`
+  改写成对应大罗 token（认不出的进报告）。**页面侧补语义属性**：大罗 DOM 现在输出
+  `data-dsh-surface`（root/sidebar/conversation/composer/details/settings）与
+  `data-dsh-part`（dialog/message-row/message-body/scrollport/composer-input/queue-dock/new-session），
+  皮肤里针对这些锚点的 L2 规则才会命中；dsh 专属类名（`.aionui-*` 等）不命中大罗 DOM，**无害**。
+  安全管线：`@import`/`@font-face`/外部或 `data:` URL 拒绝并计数；`@media`/`@supports` 递归作用域；
+  `@keyframes` 保留。
+- **边界**：hooks（受信逃逸舱）与皮肤中心的列表/试穿/远程持久化 UI 不吸收（要的话另立 P2b-2）。
+  实测 blue-fantasy（完整版）：映射 23 / 未映射 65 / **作用域规则 103 条** / 安全拒绝 0 / 未解析引用 0；
+  产出 CSS 25,253 字符，含 `[data-dsh-part="dialog"]` 与 `::-webkit-scrollbar-thumb` 规则。
 - 实测（完整产物）：blue-fantasy 转换后 CSS 928 字符（含 `--dsw-skin-scrim: 1`）、sidecar 631 字节；
   真 serve 端到端：`theme.json` 返回 active/css/背景元数据，壁纸
   `/plugin-assets/dsh-skin/blue-fantasy-assets/whale-art.jpg` **200 + image/jpeg 214,984 字节（1920×1079）**。

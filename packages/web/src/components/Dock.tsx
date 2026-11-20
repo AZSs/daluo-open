@@ -78,7 +78,7 @@ function TabIcon({ tab }: { readonly tab: 面板tab }) {
 /** 收起后的 44px rail：tab 图标常驻，点哪个就带哪个 tab 展开（记住上次）。 */
 function Rail({ tab, onExpand }: { readonly tab: 面板tab; readonly onExpand: (tab: 面板tab) => void }) {
   return (
-    <aside className="dock rail">
+    <aside className="dock rail" data-dsh-surface="details">
       {tabs.map((item) => (
         <button key={item.id} className={item.id === tab ? 'rbtn active' : 'rbtn'} title={item.label} aria-label={item.label} onClick={() => { onExpand(item.id) }}>
           <TabIcon tab={item.id} />

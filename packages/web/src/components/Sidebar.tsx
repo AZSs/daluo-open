@@ -250,7 +250,7 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
   }
 
   return (
-    <aside className="sidebar">
+    <aside className="sidebar" data-dsh-surface="sidebar">
       <div className="brand">
         <div className="brand-mark" title="大罗 · 层天">
           ✦
@@ -270,7 +270,7 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
         </button>
       </div>
 
-      <button className="new-chat" onClick={onNewChat}>
+      <button className="new-chat" data-dsh-part="new-session" onClick={onNewChat}>
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
           <path d="M12 5v14M5 12h14" />
         </svg>

@@ -314,7 +314,7 @@ export function App() {
   // 设置是整页视图：会话列表与 dock 都不渲染（左上角「← 返回」退回会话），与参考一致。
   if (view === 'settings') {
     return (
-      <div className="app">
+      <div className="app" data-dsh-surface="root">
         <SettingsPage
           onClose={() => { setView(activeName === null ? 'empty' : 'conv') }}
           session={activeName}
@@ -327,7 +327,7 @@ export function App() {
   // 轨迹也是整页视图（会话列表与 dock 都不渲染；左上「← 返回」回会话）——与设置同一套整页规矩。
   if (view === 'trajectory') {
     return (
-      <div className="app">
+      <div className="app" data-dsh-surface="root">
         <TrajectoryPage
           session={activeName}
           title={title}
@@ -338,7 +338,7 @@ export function App() {
   }
 
   return (
-    <div className="app">
+    <div className="app" data-dsh-surface="root">
       <Sidebar
         groups={groups}
         activeName={activeName}
@@ -376,7 +376,7 @@ export function App() {
         onOpenSearchHit={打开搜索命中}
       />
 
-      <main className="main">
+      <main className="main" data-dsh-surface="conversation">
         {sendError === null && retry === null && notice === null ? null : (
           <div className={`conn-banner${sendError === null ? ' ok' : ''}`} style={{ margin: '10px auto 0', maxWidth: '812px' }}>
             <span className={sendError === null ? 'ok' : 'warn'}>{sendError === null ? '✓' : '⚠'}</span>

@@ -39,7 +39,7 @@ export function QueueDock({ pending, onEdit, onRemove, onSteer }: QueueDockProps
   }
 
   return (
-    <div className="qdock">
+    <div className="qdock" data-dsh-part="queue-dock">
       <button className="qdock-head" onClick={() => { setCollapsed((value) => !value) }} aria-expanded={!collapsed}>
         <span className="qicon" aria-hidden="true">≣</span>
         <b>{String(pending.length)}</b> 条排队消息

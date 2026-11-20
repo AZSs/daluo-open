@@ -56,7 +56,7 @@ export function SettingsPage({ onClose, session, onTheme }: SettingsPageProps) {
   }
 
   return (
-    <div className="settings">
+    <div className="settings" data-dsh-surface="settings">
       <div className="set-nav">
         <button className="back" onClick={onClose} title="返回会话">
           <span aria-hidden="true">←</span> 返回

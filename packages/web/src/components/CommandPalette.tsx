@@ -32,7 +32,7 @@ export function CommandPalette({ items, onClose }: {
   }
 
   return (
-    <div className="cmdk-mask" role="dialog" aria-modal="true" aria-label="命令面板" onMouseDown={(event) => {
+    <div className="cmdk-mask" role="dialog" data-dsh-part="dialog" aria-modal="true" aria-label="命令面板" onMouseDown={(event) => {
       if (event.target === event.currentTarget) onClose()
     }}>
       <div className="cmdk">

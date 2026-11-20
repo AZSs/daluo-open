@@ -386,6 +386,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       />
 
       <textarea
+        data-dsh-part="composer-input"
         ref={textarea}
         rows={1}
         value={value}
@@ -571,7 +572,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         )}
       </div>
       {确认危险 ? (
-        <div className="modal-mask" role="dialog" aria-modal="true">
+        <div className="modal-mask" role="dialog" aria-modal="true" data-dsh-part="dialog">
           <div className="modal">
             <h3><span className="g" style={{ color: 'var(--red)' }}>⚠</span> 切到「完全放开」？</h3>
             <p>这个会话不再限制路径，也不再跑 Guardian 审查：写文件、跑命令都会直接执行。风险和它造成的一切由你自己兜。</p>
