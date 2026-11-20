@@ -14,7 +14,7 @@ import {
   runPreToolUseHooks,
   type ExternalHookConfig,
 } from '../../src/hooks/external.ts'
-import { beginSessionHooks, endSessionHooks, hookReceiptsFor } from '../../src/hooks/session-hooks.ts'
+import { beginSessionHooks, endSessionHooks, hookReceiptsFor, stopHooks } from '../../src/hooks/session-hooks.ts'
 import { HookExecSchema } from '../../src/session/event/schema.ts'
 
 /**
@@ -142,6 +142,22 @@ describe('SessionStart / SessionEnd（会话起止事件）', () => {
     expect([...枚举].sort()).toEqual([...EXTERNAL_HOOK_EVENTS].sort())
   })
 
+  it('★ Stop 按 run seed 幂等（每次 run 一次）；与 SessionEnd 是不同事件、互不串号', async () => {
+    const dir = await tempDir()
+    const stop文件 = join(dir, 'stop.txt')
+    const end文件 = join(dir, 'end2.txt')
+    const log = await EventLog.create(join(dir, 's-stop.jsonl'))
+    await log.append({ sessionId: 's1', seq: log.nextSeq(), ts: new Date().toISOString(), type: 'session/created' } as never)
+    const configs: ExternalHookConfig[] = [计数Hook('Stop', stop文件), 计数Hook('SessionEnd', end文件)]
+    const ctx = { log, sessionId: 's1', cwd: dir, configs }
+    await stopHooks({ ...ctx, seed: 'run:1' })
+    await stopHooks({ ...ctx, seed: 'run:1' })
+    expect(await 行数(stop文件), '同一 run 的 Stop 只一次').toBe(1)
+    await stopHooks({ ...ctx, seed: 'run:2' })
+    expect(await 行数(stop文件), '下一次 run 再一次').toBe(2)
+    expect(await 行数(end文件), 'Stop 不触发 SessionEnd').toBe(0)
+  })
+
   it('★ SessionEnd 按 run seed 幂等：同 seed 一次、不同 seed 各一次', async () => {
     const dir = await tempDir()
     const 文件 = join(dir, 'end.txt')
@@ -157,13 +173,14 @@ describe('SessionStart / SessionEnd（会话起止事件）', () => {
   })
 })
 
-describe('runner 接线：SessionStart / SessionEnd 真发生一次，恢复不重放 SessionStart', () => {
+describe('runner 接线：SessionStart / Stop / SessionEnd 真发生一次，恢复不重放 SessionStart', () => {
   it('★ 同 log 连跑两轮 ⇒ SessionStart 1 次（恢复不重放）、SessionEnd 每 run 各一次；回执落日志', async () => {
     const dir = await tempDir()
     const 文件 = join(dir, 'events.txt')
     const logFile = join(dir, 's.jsonl')
     const configs: ExternalHookConfig[] = [
       计数Hook('SessionStart', 文件, { 命令: `echo S >> "${文件}"; printf '{}'` }),
+      计数Hook('Stop', 文件, { 命令: `echo T >> "${文件}"; printf '{}'` }),
       计数Hook('SessionEnd', 文件, { 命令: `echo E >> "${文件}"; printf '{}'` }),
     ]
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({
@@ -180,11 +197,12 @@ describe('runner 接线：SessionStart / SessionEnd 真发生一次，恢复不�
       }
     }
     await 跑()
-    expect((await readFile(文件, 'utf8')).split('\n').filter(Boolean), '第一轮：S + E').toEqual(['S', 'E'])
+    expect((await readFile(文件, 'utf8')).split('\n').filter(Boolean), '第一轮：S + T + E').toEqual(['S', 'T', 'E'])
     await 跑() // 同 log（续跑）：会话已经开始过 ⇒ SessionStart 不该再来一次
-    expect((await readFile(文件, 'utf8')).split('\n').filter(Boolean), '第二轮只有 E').toEqual(['S', 'E', 'E'])
+    expect((await readFile(文件, 'utf8')).split('\n').filter(Boolean), '第二轮：T + E（SessionStart 不重放）').toEqual(['S', 'T', 'E', 'T', 'E'])
     const 回执s = (await EventLog.restore(logFile)).snapshot().filter((e) => e.type === 'hook/exec')
     expect(回执s.filter((e) => e.type === 'hook/exec' && e.hookEvent === 'SessionStart' && e.phase === 'done')).toHaveLength(1)
     expect(回执s.filter((e) => e.type === 'hook/exec' && e.hookEvent === 'SessionEnd' && e.phase === 'done')).toHaveLength(2)
+    expect(回执s.filter((e) => e.type === 'hook/exec' && e.hookEvent === 'Stop' && e.phase === 'done')).toHaveLength(2)
   }, 60_000)
 })

@@ -50,11 +50,13 @@ declare module '@daluo/cordis' {
 }
 
 /**
- * 外部 hook 的事件面（`P1-j` 起 5 类，对齐若存）：工具前后两个 + **会话起止**两个。
- * （`UserPromptSubmit` 暂不做：本仓 prompt 注入有既有决策点，不在这条外部命令面上加第二套。）
+ * 外部 hook 的事件面（`P1-j` 起 5 类；2026-11-20 补 `Stop`）：工具前后两个 + **会话起止**两个 +
+ * **每次 run 收尾**的 `Stop`（与 claudecode 的 Stop 同位置：一次回答/一轮 run 结束时触发）。
+ * （`UserPromptSubmit` 暂不做：本仓 prompt 注入有既有决策点，不在这条外部命令面上加第二套；
+ * `SubagentStop` / `PreCompact` 尚未接线，见 `spec/external-hooks.md` 的缺项表。）
  */
-export type ExternalHookEvent = 'PreToolUse' | 'PostToolUse' | 'SessionStart' | 'SessionEnd'
-export const EXTERNAL_HOOK_EVENTS: readonly ExternalHookEvent[] = ['PreToolUse', 'PostToolUse', 'SessionStart', 'SessionEnd']
+export type ExternalHookEvent = 'PreToolUse' | 'PostToolUse' | 'SessionStart' | 'SessionEnd' | 'Stop'
+export const EXTERNAL_HOOK_EVENTS: readonly ExternalHookEvent[] = ['PreToolUse', 'PostToolUse', 'SessionStart', 'SessionEnd', 'Stop']
 const 事件闭集 = EXTERNAL_HOOK_EVENTS
 
 export interface ExternalHookConfig {
@@ -389,7 +391,7 @@ export interface SessionHookInput {
  */
 export async function runSessionHooks(
   configs: readonly ExternalHookConfig[] | undefined,
-  事件: 'SessionStart' | 'SessionEnd',
+  事件: 'SessionStart' | 'SessionEnd' | 'Stop',
   input: SessionHookInput,
 ): Promise<{ additionalContext?: string; failures: string[] }> {
   const 命中 = (configs ?? []).filter((c) => c.事件 === 事件)

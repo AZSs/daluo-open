@@ -63,6 +63,20 @@ export async function beginSessionHooks(ctx: SessionHookContext): Promise<string
   return 结果.additionalContext
 }
 
+/**
+ * `Stop`（2026-11-20 补，P1-70）：**每次 run 收尾**发生一次（幂等按 run seed；续跑/重试不重复）。
+ * 语义与 claudecode 的 Stop 同位置：一次回答/一轮 run 结束时触发，观察型——不注入上下文、不影响收尾。
+ */
+export async function stopHooks(ctx: SessionHookContext & { seed?: string }): Promise<void> {
+  if (ctx.configs === undefined || ctx.configs.every((c) => c.事件 !== 'Stop')) return
+  await runSessionHooks(ctx.configs, 'Stop', {
+    cwd: ctx.cwd,
+    sessionId: ctx.sessionId,
+    receipts: hookReceiptsFor(ctx.log, ctx.annotate),
+    ...(ctx.seed !== undefined ? { seed: ctx.seed } : {}),
+  }).catch(() => undefined)
+}
+
 /** `SessionEnd`：一次 run 收尾时发生一次（幂等按 sessionId + run seed）。失败**不抛**（收尾不阻断）。 */
 export async function endSessionHooks(ctx: SessionHookContext & { seed?: string }): Promise<void> {
   if (ctx.configs === undefined || ctx.configs.every((c) => c.事件 !== 'SessionEnd')) return
@@ -104,6 +118,8 @@ export async function 启动会话钩子接线(input: {
     /* 会话开始钩子失败不阻断 run（外部脚本不是会话的故障点） */
   }
   return async () => {
+    // 顺序：Stop（每次 run）→ SessionEnd（会话收尾）。都是观察型，失败不阻断。
+    await stopHooks({ ...ctx, ...(input.seed !== undefined ? { seed: input.seed } : {}) })
     await endSessionHooks({ ...ctx, ...(input.seed !== undefined ? { seed: input.seed } : {}) })
   }
 }

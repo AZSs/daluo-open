@@ -201,3 +201,20 @@ Pre 首次副作用 1 次 + intent/done+digest、同调用再跑仍 1 次；`res
 open 放过/closed 拦下且**不重跑**；`SessionStart` 每会话一次 + `hook/exec` 可 parse + 事件枚举与
 `EXTERNAL_HOOK_EVENTS` 同集；`SessionEnd` 按 seed 幂等；runner 真跑两轮 ⇒ SessionStart 1 次、
 SessionEnd 每 run 各一次、回执落日志。
+
+## 演进：`Stop` 事件（每次 run 收尾，P1-70 续，2026-11-20）
+
+P1-70 的 v1 只接了工具前后 + 会话起止四个事件；`Stop`（claudecode 语义：一次回答/一轮 run 结束时触发）
+此前缺。本次落：
+
+- 事件枚举 `ExternalHookEvent` / `EXTERNAL_HOOK_EVENTS` / `hook/exec.hookEvent` 三处**同集**加 `Stop`；
+- 触发点：runner 的 run 收尾（`启动会话钩子接线` 返回的 `end()` 里，顺序 **Stop → SessionEnd**），
+  幂等按 run seed（`run:<末条 seq>`）——续跑/重试不重复；回执照旧落 `hook/exec`；
+- **观察型**：不注入上下文、不阻断收尾（失败吞掉并留失败计数）；payload 与其他会话事件同形
+  （`hook_event_name` 区分），脚本按事件分支即可；
+- 判据：`session-hooks.test.ts` 新增 Stop 幂等单测 + runner 集成（同 log 两轮：`S,T,E` → `T,E`，
+  Stop 回执 `done` 两条；SessionStart 仍只一次）。
+
+**仍未接**：`SubagentStop`（子代理 run 结束时；需要给子 run 一个可识别的结束点）、
+`PreCompact`（压缩前；需要把 decision ctx 带到压缩驱动路径）、`UserPromptSubmit`（本仓有既有注入决策点，
+不在这条面上加第二套）、异步 hook（`{async:true}` + watchPaths）。

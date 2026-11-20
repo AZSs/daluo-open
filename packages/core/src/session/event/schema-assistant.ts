@@ -250,7 +250,7 @@ export const HookExecSchema = BaseEventSchema.extend({
    * 事件面。**与 `EXTERNAL_HOOK_EVENTS` 必须同集**（契约层不 import 上层模块，故此处逐字写；
    * 判据里有一条两边相等断言——漂了会当场红）。
    */
-  hookEvent: z.enum(['PreToolUse', 'PostToolUse', 'SessionStart', 'SessionEnd']),
+  hookEvent: z.enum(['PreToolUse', 'PostToolUse', 'SessionStart', 'SessionEnd', 'Stop']),
   phase: z.enum(['intent', 'done']),
   /** 执行结果的指纹（`hookDigestOf`：裁定+失败的 sha256）——只写 `phase:'done'`。 */
   digest: z.string().regex(/^[0-9a-f]{64}$/).optional(),
