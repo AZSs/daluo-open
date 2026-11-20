@@ -219,7 +219,7 @@ export default {
       )
     }
 
-    const 取消注册 = slots.register({ slot: 'settings.section', id: 'skin-center', order: 10, title: '皮肤' }, SkinCenter)
+    const 取消注册 = slots.register({ slot: 'settings.section', id: 'skin-center', order: 10, title: '皮肤', forPlugin: 'dsh-skin' }, SkinCenter)
     return () => {
       try {
         取消注册()

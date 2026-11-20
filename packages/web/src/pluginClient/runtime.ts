@@ -35,7 +35,7 @@ export interface 客户端模块条目 {
 export interface 客户端插件上下文 {
   slots: {
     register(
-      entry: { slot: string; id: string; order?: number; Component?: unknown; title?: string },
+      entry: { slot: string; id: string; order?: number; Component?: unknown; title?: string; forPlugin?: string },
       Component?: unknown,
     ): () => void
   }
@@ -122,6 +122,7 @@ export async function 启动客户端插件(依赖: 启动依赖 = {}): Promise<
               id: entry.id,
               ...(entry.order === undefined ? {} : { order: entry.order }),
               ...(typeof entry.title === 'string' ? { title: entry.title } : {}),
+              ...(typeof entry.forPlugin === 'string' ? { forPlugin: entry.forPlugin } : {}),
               Component: 组件,
             })
           },

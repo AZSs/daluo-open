@@ -141,3 +141,19 @@ fiber 卸载时注册项随 disposer 一起消失。**同一件事在两种生�
 > 这一节已迁出（2026-11）：正文见 `plugin-ui-history.md`（同名小节）。
 > **2026-11-20 追加**：`text`/`secret` 行 + web 渲染 —— 正文见 `plugin-ui-history.md` 的
 > 「3. text / secret 行 + web 渲染」。
+
+## 演进：**每个插件一个设置分区**（2026-11-20 用户口径）
+
+用户走查原话：「不是 popo 机器人独立分区，而是**插件就需要独立分区**」。此前设置面板把各插件
+注册的设置行**混在「插件」页的一组里**（POPO 的 8 行与皮肤的 1 行并排），插件多了以后分不清哪行
+属于谁；而 POPO/皮肤各自又已有自定义分区页（`settings.section`），两种呈现并存。
+
+- 通用分区：设置面板按**行 id 前缀**（`<插件 id>:<行 id>`）把设置行归到插件，自动生成一个
+  插件自己的分区页（标题优先取行上的 `pluginTitle`，其次 `/plugins` 的 `card.title`，最后 id）。
+  纯函数 `packages/web/src/pluginSections.ts`（判据独立可测）。
+- 去重：客户端插件注册 `settings.section` 时可带 **`forPlugin: '<宿主插件 id>'`**。带了的插件
+  （POPO、皮肤）不再生成通用分区——同一插件只该有一个设置分区；自定义页更完整。
+- 「插件」页只留**插件管理**（内置/用户插件清单、启停、贡献面、装载日志），不再混排设置行。
+- 行上新增可选 `pluginTitle`（core `PluginUiRow`/`PluginUiRowView` + `/plugin-ui` 返回）：插件给自己
+  的分区起展示名（popo 用「POPO 机器人通道」）；不设则退回插件清单标题。
+- 判据：`packages/web/test/pluginSections.test.ts`（前缀归组/标题优先级/已认领去重/稳定排序）。

@@ -20,6 +20,8 @@ export interface PluginUiOptionData {
 export interface PluginUiRowData {
   readonly id: string
   readonly label: string
+  /** 所属插件的展示名（设置面板按插件分区时用作分区标题）。 */
+  readonly pluginTitle?: string
   readonly kind: PluginUiKindData
   readonly options?: readonly PluginUiOptionData[]
   readonly value: unknown

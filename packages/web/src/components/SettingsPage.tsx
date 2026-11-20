@@ -2,9 +2,12 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type Compon
 import { 全局槽位注册表 } from '../pluginClient/registry.ts'
 
 import {
-  fetchModels, fetchProviders, fetchSettings, providerOp, saveSettings, setModel, testProvider,
+  fetchModels, fetchPlugins, fetchProviders, fetchSettings, providerOp, saveSettings, setModel, testProvider,
   type ModelsData, type ProviderData, type ProviderModelData, type ProvidersData, type SettingsData,
 } from '../api.ts'
+import { fetchPluginUi, type PluginUiRowData } from '../pluginUiApi.ts'
+import { 插件设置分区s } from '../pluginSections.ts'
+import { PluginSectionPage } from './PluginSectionPage.tsx'
 import { 测试文案 } from '../providerTestText.ts'
 import { PluginSettings } from './PluginSettings.tsx'
 
@@ -25,6 +28,35 @@ export function SettingsPage({ onClose, session, onTheme }: SettingsPageProps) {
   const 分区版本 = useSyncExternalStore(全局槽位注册表.subscribe, 全局槽位注册表.getVersion)
   const 插件分区s = useMemo(() => 全局槽位注册表.componentsOf('settings.section'), [分区版本])
   const [插件分区, set插件分区] = useState<string | null>(null)
+  /**
+   * 通用插件分区（2026-11-20 用户口径：**插件都要有自己的独立分区**，不只是 POPO/皮肤那种自定义页）：
+   * 数据来自既有 `GET /plugin-ui`（设置行，id 前缀 = 插件 id）+ `GET /plugins`（插件展示名）；
+   * 已有自定义分区页（`settings.section` 带 `forPlugin`）的插件不再生成通用分区（同一插件只一页）。
+   */
+  const [设置行s, set设置行s] = useState<readonly PluginUiRowData[]>([])
+  const [插件标题表, set插件标题表] = useState<ReadonlyMap<string, string>>(new Map())
+  const 刷新设置行 = async (): Promise<void> => {
+    try {
+      const [行数据, 插件清单] = await Promise.all([fetchPluginUi(), fetchPlugins()])
+      set设置行s(行数据.rows)
+      const 表 = new Map<string, string>()
+      for (const card of [...(插件清单.builtin ?? []), ...(插件清单.user ?? [])]) 表.set(card.id, card.title)
+      set插件标题表(表)
+    } catch {
+      // 设置行读不到不该挡住设置页其它分区：分区退化为「暂无」，不弹错（插件页里有原话）
+    }
+  }
+  useEffect(() => {
+    void 刷新设置行()
+  }, [])
+  const 已认领 = useMemo(
+    () => new Set(插件分区s.map((entry) => entry.forPlugin).filter((id): id is string => typeof id === 'string' && id !== '')),
+    [插件分区s],
+  )
+  const 通用分区s = useMemo(
+    () => 插件设置分区s(设置行s, 插件标题表, 已认领),
+    [设置行s, 插件标题表, 已认领],
+  )
   const [settings, setSettings] = useState<SettingsData | null>(null)
   const [providers, setProviders] = useState<ProvidersData | null>(null)
   const [models, setModels] = useState<ModelsData | null>(null)
@@ -81,13 +113,18 @@ export function SettingsPage({ onClose, session, onTheme }: SettingsPageProps) {
           <>
             <div className="gtitle">插件设置</div>
             {插件分区s.map((entry) => {
-              const key = `${entry.pluginId}/${entry.id}`
+              const key = `custom:${entry.pluginId}/${entry.id}`
               return (
                 <button key={key} className={插件分区 === key ? 'on' : ''} onClick={() => { set插件分区(key) }}>
                   <span className="g">✧</span>{entry.title ?? entry.id}
                 </button>
               )
             })}
+            {通用分区s.map((分区) => (
+              <button key={`generic:${分区.id}`} className={插件分区 === `generic:${分区.id}` ? 'on' : ''} onClick={() => { set插件分区(`generic:${分区.id}`) }}>
+                <span className="g">✧</span>{分区.title}
+              </button>
+            ))}
           </>
         )}
       </div>
@@ -102,7 +139,13 @@ export function SettingsPage({ onClose, session, onTheme }: SettingsPageProps) {
 
         {插件分区 !== null ? (
           (() => {
-            const entry = 插件分区s.find((item) => `${item.pluginId}/${item.id}` === 插件分区)
+            if (插件分区.startsWith('generic:')) {
+              const id = 插件分区.slice('generic:'.length)
+              const 分区 = 通用分区s.find((item) => item.id === id)
+              if (分区 === undefined) return null
+              return <PluginSectionPage title={分区.title} rows={分区.rows} onChanged={刷新设置行} />
+            }
+            const entry = 插件分区s.find((item) => `custom:${item.pluginId}/${item.id}` === 插件分区)
             if (entry === undefined) return null
             const Component = entry.Component as ComponentType
             return <Component />

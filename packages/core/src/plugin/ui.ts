@@ -34,6 +34,11 @@ export type PluginUiKind = 'toggle' | 'select' | 'text' | 'secret'
 export interface PluginUiRowView {
   id: string
   label: string
+  /**
+   * 所属插件的**展示名**（设置面板按插件分区的标题；缺省用插件清单里的 title/id）。
+   * 每行都可带，取该插件第一行的值（同一插件的行应一致；不一致不报错，只认第一行）。
+   */
+  pluginTitle?: string
   kind: PluginUiKind
   options?: readonly { value: string; label: string }[]
   value: unknown
@@ -46,6 +51,8 @@ export interface PluginUiRowView {
 export interface PluginUiRow {
   id: string
   label: string
+  /** 所属插件的展示名（可选；见 `PluginUiRowView.pluginTitle`）。 */
+  pluginTitle?: string
   kind: PluginUiKind
   options?: readonly { value: string; label: string }[]
   get(): unknown
@@ -128,6 +135,7 @@ function viewOf(row: PluginUiRow): PluginUiRowView {
     kind: row.kind,
     value: row.kind === 'secret' ? '' : raw,
   }
+  if (row.pluginTitle !== undefined) view.pluginTitle = row.pluginTitle
   if (row.options !== undefined) view.options = row.options
   if (row.note !== undefined) view.note = row.note
   if (row.kind === 'secret') view.configured = typeof raw === 'string' && raw.length > 0

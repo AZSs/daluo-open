@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import { fetchPlugins, togglePlugin, type PluginCardData, type PluginsData } from '../api.ts'
-import { fetchPluginUi, savePluginUi, type PluginUiRowData } from '../pluginUiApi.ts'
 import { 分类标签, 计数文案, 过滤插件, 启停提示, 状态标签, 用户插件空态 } from '../pluginPageText.ts'
-import { 初始草稿, 密钥状态, 行控件, 行值文案, 校验草稿 } from '../pluginUiForm.ts'
 
 /**
  * 设置 → 插件（模块 11；用户定稿「整页，但需要有类似的内置插件，立即生效，内置插件不允许停止」）。
@@ -32,40 +30,6 @@ export function PluginSettings() {
   useEffect(() => {
     void 载入()
   }, [载入])
-
-  /**
-   * 插件设置行（`/plugin-ui`，`spec/plugin-ui.md`）：与插件清单**分开拉**——装配失败时插件清单要能
-   * 显示 loader 原话，不能被设置行的 500 连坐（反之亦然）。行值以服务端为准，每次保存后重拉。
-   */
-  const [uiRows, setUiRows] = useState<readonly PluginUiRowData[] | null>(null)
-  const [uiError, setUiError] = useState<string | null>(null)
-  const [uiNotice, setUiNotice] = useState<string | null>(null)
-  const 载入行 = useCallback(async (): Promise<void> => {
-    try {
-      setUiRows((await fetchPluginUi()).rows)
-      setUiError(null)
-    } catch (cause) {
-      setUiError(cause instanceof Error ? cause.message : String(cause))
-    }
-  }, [])
-  useEffect(() => {
-    void 载入行()
-  }, [载入行])
-
-  const 保存行 = async (id: string, value: boolean | string): Promise<void> => {
-    if (busy !== null) return
-    setBusy(`row:${id}`)
-    try {
-      await savePluginUi(id, value)
-      setUiNotice(`已保存：${id}`)
-      setUiError(null)
-      await 载入行() // 以服务端为准（secret 行回执不含明文，configured 要重拉才准）
-    } catch (cause) {
-      setUiError(cause instanceof Error ? cause.message : String(cause))
-    } finally {
-      setBusy(null)
-    }
-  }
 
   const 切换 = async (card: PluginCardData): Promise<void> => {
     if (card.locked || busy !== null) return
@@ -137,27 +101,6 @@ export function PluginSettings() {
         <div className="save-bar"><span>✓</span><span className="grow">{notice}</span><button className="btn" onClick={() => { setNotice(null) }}>知道了</button></div>
       )}
 
-      <div className="plug-group">
-        <h3>插件设置 <span className="plug-count">{uiRows === null ? '…' : uiRows.length}</span></h3>
-        <div className="sub">插件自己注册的设置行（宿主渲染，插件只交 get/set）。密钥行不回显明文，只显示「已设置 / 未设置」。</div>
-        {uiError === null ? null : (
-          <div className="err-bar"><span className="warn">⚠</span><span className="grow">{uiError}</span><button className="btn" onClick={() => { void 载入行() }}>重试</button></div>
-        )}
-        {uiNotice === null ? null : (
-          <div className="save-bar"><span>✓</span><span className="grow">{uiNotice}</span><button className="btn" onClick={() => { setUiNotice(null) }}>知道了</button></div>
-        )}
-        {uiRows === null ? (
-          <div className="plug-empty">正在读取插件设置行…</div>
-        ) : uiRows.length === 0 ? (
-          <div className="plug-empty">没有插件注册设置行（装带设置面的插件后出现在这里）。</div>
-        ) : (
-          <div className="plug-rows">
-            {uiRows.map((row) => (
-              <PluginUiRowInput key={row.id} row={row} busy={busy} onSave={(value) => { void 保存行(row.id, value) }} />
-            ))}
-          </div>
-        )}
-      </div>
       <div className="plug-search">
         <span aria-hidden="true">⌕</span>
         <input value={query} onChange={(event) => { setQuery(event.target.value) }} placeholder="按 id / 名称 / 职责筛选插件…" aria-label="筛选插件" />
@@ -251,96 +194,6 @@ function PluginCardView({ card, busy, onToggle }: {
           {可停 ? null : <div className="plug-lockhint">🔒 内置插件不允许停止（用户定稿）：要改行为请改它的配置，而不是停掉它。</div>}
         </div>
       ) : null}
-    </div>
-  )
-}
-
-/**
- * 一行插件设置（`spec/plugin-ui.md` 的 text/secret 扩）：控件由 kind 决定。
- *
- * `text`/`secret` 用本地草稿（用户输入中不每键都提交）；提交后**重拉**，值以服务端为准。
- * `secret` 的占位符只说「已设置 / 未设置」——页面从头到尾不持有明文。
- */
-function PluginUiRowInput({ row, busy, onSave }: {
-  readonly row: PluginUiRowData
-  readonly busy: string | null
-  readonly onSave: (value: boolean | string) => void
-}) {
-  const 控件 = 行控件(row.kind)
-  const [草稿, set草稿] = useState(() => 初始草稿(row))
-  const 忙碌 = busy === `row:${row.id}`
-
-  // 重拉后同步 text 草稿（以服务端为准）；secret 永不回填。
-  useEffect(() => {
-    if (row.kind === 'text') set草稿(初始草稿(row))
-  }, [row])
-
-  const 草稿问题 = 控件 === 'text' || 控件 === 'secret' ? 校验草稿(row, 草稿) : undefined
-  const 状态 = 行值文案(row)
-
-  return (
-    <div className="plug-row">
-      <div className="plug-row-label">
-        <b>{row.label}</b>
-        <code>{row.id}</code>
-      </div>
-      {row.note === undefined ? null : <div className="plug-row-note">{row.note}</div>}
-      <div className="plug-row-ctl">
-        {控件 === 'switch' ? (
-          <button
-            className={`plug-switch${row.value === true ? ' on' : ''}${忙碌 ? ' busy' : ''}`}
-            role="switch"
-            aria-checked={row.value === true}
-            aria-label={row.label}
-            disabled={busy !== null}
-            onClick={() => { onSave(row.value !== true) }}
-            title="立即生效（服务端为准）"
-          ><span aria-hidden="true" /></button>
-        ) : null}
-        {控件 === 'seg' ? (
-          <select
-            className="plug-select"
-            value={typeof row.value === 'string' ? row.value : ''}
-            disabled={busy !== null}
-            onChange={(event) => { onSave(event.target.value) }}
-            aria-label={row.label}
-          >
-            {(row.options ?? []).map((option) => (
-              <option key={option.value} value={option.value}>{option.label}</option>
-            ))}
-          </select>
-        ) : null}
-        {控件 === 'text' ? (
-          <>
-            <input
-              className="plug-input"
-              value={草稿}
-              disabled={busy !== null}
-              onChange={(event) => { set草稿(event.target.value) }}
-              aria-label={row.label}
-            />
-            <button className="btn" disabled={busy !== null || 草稿问题 !== undefined} onClick={() => { onSave(草稿) }}>保存</button>
-          </>
-        ) : null}
-        {控件 === 'secret' ? (
-          <>
-            <input
-              className="plug-input"
-              type="password"
-              value={草稿}
-              placeholder={密钥状态(row.configured)}
-              disabled={busy !== null}
-              onChange={(event) => { set草稿(event.target.value) }}
-              aria-label={row.label}
-            />
-            <button className="btn" disabled={busy !== null || 草稿 === '' || 草稿问题 !== undefined} onClick={() => { onSave(草稿) }}>保存</button>
-            <button className="ghost" disabled={busy !== null} onClick={() => { onSave('') }} title="清空这个密钥（空串 = 清除）">清除</button>
-          </>
-        ) : null}
-        {控件 === 'unsupported' ? <span className="muted">不认识的行类型（{row.kind}），只读</span> : null}
-        <span className={`plug-row-state${忙碌 ? ' busy' : ''}`}>{忙碌 ? '保存中…' : 状态}</span>
-      </div>
-      {草稿问题 === undefined ? null : <div className="plug-row-note bad">{草稿问题}</div>}
     </div>
   )
 }

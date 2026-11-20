@@ -446,6 +446,14 @@
 - [x] **run 收尾后进程被后台任务吊住**（2026-11-19，GitHub issue #48）—— **已落**（`shutdown()` + `unref` +
   结构化输出 `background_tasks_pending`；墙钟 60388ms → 383ms）。
   - 判据 / 落法 / 验证的原文 → `TODO-archive/done-evidence.md` §「run 收尾后进程被后台任务吊住」
+- [x] **设置面板：每个插件一个独立分区（2026-11-20 用户口径）** —— 原话「不是 popo 机器人独立分区，
+  而是插件就需要独立分区」。实现：按 `/plugin-ui` 行的 id 前缀自动归组，生成每插件一个分区页
+  （标题优先行上的 `pluginTitle`，其次 `/plugins` 的 `card.title`）；客户端插件注册
+  `settings.section` 带 `forPlugin` 认领后不再生成通用分区（POPO/皮肤不重复）；「插件」页只留
+  插件管理，不再混排设置行；POPO 自定义页补齐「通道设置」卡（其余 5 行不再无处可改）。
+  判据：`packages/web/test/pluginSections.test.ts` 4 例（归组/标题优先级/认领去重/排序）；
+  core `pluginTitle` 透传；typecheck exit 0；vite build 通过；lint 绿。
+  `spec/plugin-ui.md` 演进节 + `spec/web-ui.md` 决策 82 同步。
 - [x] **右栏「开始」启动页（2026-11-20 用户截图口径）** —— 右栏页签新增 `开始`（`+` 菜单可选；
   缺省页签升 v3 后首个页签就是它），页内六个入口**全部接真动作**：工作区文件（切 files）、
   代码审查和变更（切 Diff）、新建终端（切 term + 新建 PTY 信号）、浏览器（新标签打开当前页面）、
