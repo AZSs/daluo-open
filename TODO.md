@@ -927,7 +927,10 @@ Tianshu/dsh/sirius/sirius-base/codex/claudecode/opencode 是**二手引用**本�
   —— 注（2026-11-20）：**多会话标签已落地**（Web 顶栏「会话页签条」：打开过的会话可切换/关闭、刷新保留、
   上限 12；`packages/web/src/sessionTabs.ts` 纯状态 + 3 例判据；`spec/web-ui.md` 决策 88）。
   内嵌终端/GoalBar 此前已在（见 `.scratch/p1-partial-audit-2026-11-20.md` §P1-73）。
-  **仍缺**：Cockpit / SideChat / Rewind（Web 侧）/ 语音 / 系统集成（electron/tauri）。
+  注（2026-11-20 第二批）：**Rewind（Web 侧）已落地**——新增 `GET/POST /revert` 两条路由（复用 core
+  `planRevert`/`revertToMessage`；源会话只读、真回退产出新会话、在跑 409）＋右栏「回退」页签
+  （锚点列表 → 只读计划 → 确认）。判据 `packages/server/test/rewind.test.ts` 2 例。**仍缺**：
+  Cockpit / SideChat / 语音 / 系统集成（electron/tauri）。
  —— 桌面是机制密度最高的一页，daluo 只有 TUI + server（A§7.4）
 - [ ] **P1-74 IDE/SDK 嵌入形态（ACP/契约层/SDK 工厂/内存 session/传输抽象）** —— 内核不感知 UI 是同时养多端的唯一路径（G#37；H#27/28；F§2H37）；注（2026-10-08）：其中 **SDK 工厂 / 内存 session**（`G9-14`，`7c399f1`）与 **传输抽象分层**（`G9-15`，`11d839b`）**两件已落**（`spec/embedding-sdk.md` / `spec/framed-transport.md`），余 ACP / 契约层未动 —— 本条按 **P1 族惯例不勾选**，只加注记
 - [ ] **P1-75 非交互输出工程化（NDJSON 卫生守卫、失败不输出半成品 JSON、退出码规范、程序化凭据）** —— CI 可预测性的基础（G#35、G§3#8；C§5.8、C§4.8、C§6.8、C§9.8） —— 注（2026-10-23）：**半落地，以 roadmap「已实现」表 `P1-75` 行的范围为准**：该行主张「非交互输出工程化」（`cli/src/stdout-guard.ts`（NDJSON 守卫）+ `cli/src/output.ts` + `cli/src/exit-codes.ts`）；其余子项按未做对待；按 P1 族惯例保持未勾

@@ -461,6 +461,8 @@ export function App() {
         onToggle={() => setDockOpen((open) => !open)}
         onOpenTrajectory={() => { setView('trajectory') }}
         onOpenPalette={() => { setPalette(true) }}
+        session={activeName}
+        onOpenSession={(name) => { openSession(name) }}
       />
       {forkDone === null ? null : (
         <ForkDoneDialog

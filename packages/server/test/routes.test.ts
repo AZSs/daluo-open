@@ -188,7 +188,7 @@ describe('端点表接线（迁移进度闸）', () => {
      */
     const { routes, close } = await 内建路由表()
     try {
-      expect(routes.length, '内建路由条数：加端点写明新增能力，删端点写明退役理由；拆文件不动它').toBe(94)
+      expect(routes.length, '内建路由条数：加端点写明新增能力，删端点写明退役理由；拆文件不动它').toBe(96)
     } finally {
       await close()
     }
