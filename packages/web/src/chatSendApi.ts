@@ -5,6 +5,8 @@ import { JSON_POST, 请求 } from './apiHttp.ts'
 export interface ChatResult {
   readonly logFile: string
   readonly sessionId?: string
+  /** 聚合后的回复正文（服务端 `/chat` 本来就带；旁路对话面板用它显示）。 */
+  readonly reply?: string
 }
 
 /** 发一条用户输入。`logFile` 缺省 = 新建会话（响应里的 `logFile` 即新会话名）。 */

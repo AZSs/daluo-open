@@ -14,6 +14,7 @@ import { SettingsPage } from './components/SettingsPage.tsx'
 import { TrajectoryPage } from './components/TrajectoryPage.tsx'
 import { Sidebar } from './components/Sidebar.tsx'
 import { SessionTabs } from './components/SessionTabs.tsx'
+import { SideChat } from './components/SideChat.tsx'
 import { relativeTime } from './time.ts'
 import { useThread } from './useThread.ts'
 import { 关闭后激活, 加页签, 关页签, 存页签, 页签存储键, 读页签 } from './sessionTabs.ts'
@@ -55,6 +56,8 @@ export function App() {
   )
   const [title, setTitle] = useState('新会话')
   const [dockOpen, setDockOpen] = useState(true)
+  /** 旁路对话面板（P1-73 SideChat）：独立于主会话，不写主日志。 */
+  const [sideChatOpen, setSideChatOpen] = useState(false)
   // 回合改动卡「查看变更」：自增一次 = 打开右栏并切到「变更」页签（Dock 监听这个信号）
   const [changesSignal, setChangesSignal] = useState(0)
   const [sendError, setSendError] = useState<string | null>(null)
@@ -444,6 +447,7 @@ export function App() {
             onReanswer={reanswer}
             focusSeq={初始焦点}
             onTrajectory={() => { setView('trajectory') }}
+            {...(activeName === null ? {} : { onSideChat: () => { setSideChatOpen(true) } })}
             onViewChanges={() => { setDockOpen(true); setChangesSignal((value) => value + 1) }}
           />
         ) : (
@@ -453,6 +457,8 @@ export function App() {
           />
         )}
       </main>
+
+      <SideChat open={sideChatOpen && activeName !== null} mainTitle={title} onClose={() => { setSideChatOpen(false) }} />
 
       {palette ? <CommandPalette items={paletteItems} onClose={() => { setPalette(false) }} /> : null}
       <Dock
