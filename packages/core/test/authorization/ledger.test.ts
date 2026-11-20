@@ -244,3 +244,32 @@ describe('视图构造（就地方便调用方）', () => {
     expect(Object.keys(view.session!)).toEqual(['env:A'])
   })
 })
+
+// ── P1-10：到期时刻（TTL）的账本语义（2026-11-20） ─────────────────────────────────
+
+describe('授权账本 TTL（expiresAt）', () => {
+  it('★ allow 条目过期后不再生效（回落类别缺省）；续期算一次真变化', () => {
+    const 目标 = { kind: 'profile', to: 'workspace' } as const
+    const 一次 = authorize({}, 目标, 'allow', {
+      at: '2026-11-20T00:00:00.000Z', scope: 'session', source: { kind: 'runtime' }, expiresAt: '2026-11-20T00:10:00.000Z',
+    })
+    expect(evaluateAuthorization({ persistent: 一次.ledger }, 目标, new Date('2026-11-20T00:05:00.000Z')).allowed).toBe(true)
+    expect(evaluateAuthorization({ persistent: 一次.ledger }, 目标, new Date('2026-11-20T00:11:00.000Z')).allowed).toBe(false)
+    // 坏到期时间按已过期处理（安全方向）
+    const 坏 = authorize({}, 目标, 'allow', {
+      at: '2026-11-20T00:00:00.000Z', scope: 'session', source: { kind: 'runtime' }, expiresAt: 'not-a-date',
+    })
+    expect(evaluateAuthorization({ persistent: 坏.ledger }, 目标, new Date('2026-11-20T00:00:01.000Z')).allowed).toBe(false)
+    // 同一决定 + 新到期 = 真变化（续期要留痕）
+    const 续 = authorize(一次.ledger, 目标, 'allow', {
+      at: '2026-11-20T00:05:00.000Z', scope: 'session', source: { kind: 'runtime' }, expiresAt: '2026-11-20T00:20:00.000Z',
+    })
+    expect(续.changed).toBe(true)
+    expect(续.ledger['profile:workspace']!.history).toHaveLength(2)
+    // 完全相同的决定重复写 ⇒ 幂等（不灌 history）
+    const 重 = authorize(续.ledger, 目标, 'allow', {
+      at: '2026-11-20T00:20:00.000Z', scope: 'session', source: { kind: 'runtime' }, expiresAt: '2026-11-20T00:20:00.000Z',
+    })
+    expect(重.changed).toBe(false)
+  })
+})

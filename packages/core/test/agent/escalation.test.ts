@@ -64,3 +64,68 @@ describe('policy getProfile 消费 escalation', () => {
     expect(policy(writeExec).kind).toBe('allow')
   })
 })
+
+// ── P1-10：escalation TTL + 审计摘要（2026-11-20） ────────────────────────────────────────
+import { ESCALATION_TTL_ENV, escalationTtlMsFromEnv } from '../../src/agent/escalation.ts'
+
+describe('escalation TTL（临时提升到期自动回落）', () => {
+  it('★ 给了 ttlMs ⇒ 到期后 profile 回落到初始档（不用重启进程）；不给自己不会过期', () => {
+    let now = Date.parse('2026-11-20T00:00:00.000Z')
+    const e = new ProfileEscalation('read-only', () => now)
+    expect(e.escalate('workspace', { ttlMs: 60_000 })).toBe(true)
+    expect(e.profile).toBe('workspace')
+    now += 30_000
+    expect(e.profile, '未到期仍是提升后的档').toBe('workspace')
+    now += 31_000
+    expect(e.profile, '过期自动回落').toBe('read-only')
+    // 过期后能再次提升（新一轮 TTL）
+    expect(e.escalate('workspace', { ttlMs: 60_000 })).toBe(true)
+    expect(e.profile).toBe('workspace')
+
+    const 永久 = new ProfileEscalation('read-only', () => Date.parse('2030-01-01T00:00:00.000Z'))
+    永久.escalate('workspace', { at: '2026-11-20T00:00:00.000Z' })
+    expect(永久.profile).toBe('workspace')
+  })
+
+  it('审计摘要：列出提升/撤销、来源、到期状态（纯派生）', () => {
+    let now = Date.parse('2026-11-20T00:00:00.000Z')
+    const e = new ProfileEscalation('read-only', () => now)
+    e.escalate('workspace', { at: '2026-11-20T00:00:00.000Z', detail: 'escalate 工具（用户批准）', ttlMs: 60_000 })
+    e.escalate('danger-full', { at: '2026-11-20T00:00:01.000Z', detail: 'escalate 工具（用户批准）' })
+    expect(e.summary()).toEqual([
+      'danger-full：allow（2026-11-20T00:00:01.000Z 由 escalate 工具（用户批准）；不过期）',
+      'workspace：allow（2026-11-20T00:00:00.000Z 由 escalate 工具（用户批准）；至 2026-11-20T00:01:00.000Z）',
+    ])
+    now += 120_000
+    expect(e.summary().join('\n')).toContain('已过期（2026-11-20T00:01:00.000Z）')
+  })
+
+  it('工具成功文案带「N 秒后自动回落」；env 旋钮只认正整数', async () => {
+    const e = new ProfileEscalation('read-only')
+    const tool = createEscalationTool(e, async () => true, { ttlMs: () => 90_000 })
+    const out = await tool.run({ to: 'workspace' })
+    expect(out.kind).toBe('success')
+    expect((out as { output: string }).output).toContain('90 秒后自动回落到 read-only')
+
+    expect(escalationTtlMsFromEnv({ [ESCALATION_TTL_ENV]: '60000' })).toBe(60_000)
+    expect(escalationTtlMsFromEnv({ [ESCALATION_TTL_ENV]: '  ' })).toBeUndefined()
+    expect(escalationTtlMsFromEnv({ [ESCALATION_TTL_ENV]: '0' })).toBeUndefined()
+    expect(escalationTtlMsFromEnv({ [ESCALATION_TTL_ENV]: 'abc' })).toBeUndefined()
+    expect(escalationTtlMsFromEnv({})).toBeUndefined()
+  })
+})
+
+describe('escalate 工具的 status（审计摘要入口）', () => {
+  it('★ status 不需要 to：空记录如实说；有记录时列出档位/来源/到期', async () => {
+    const e = new ProfileEscalation('read-only')
+    const tool = createEscalationTool(e, async () => true)
+    const 空 = await tool.run({ action: 'status' })
+    expect(空.kind).toBe('success')
+    expect((空 as { output: string }).output).toContain('没有提升记录')
+
+    await tool.run({ to: 'workspace' })
+    const 有 = await tool.run({ action: 'status' })
+    expect((有 as { output: string }).output).toContain('workspace：allow')
+    expect((有 as { output: string }).output).toContain('escalate 工具（用户批准）')
+  })
+})
