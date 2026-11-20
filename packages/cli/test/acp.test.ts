@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@daluo/cordis'
 import { LlmClient } from '@daluo/core'
 
-import { ACP_PROTOCOL_VERSION, AcpServer } from '../src/acp.ts'
+import { ACP_PROTOCOL_VERSION, ACP权限应答, ACP权限选项, AcpServer, acpPermissionBridge, 解析prompt } from '../src/acp.ts'
+import type { PermissionOption, PermissionRequest } from '@daluo/core/internal'
 
 /**
  * `daluo acp`（P1-74 第一刀，`spec/acp.md`）：ACP agent 的最小可用子集。
@@ -41,6 +42,7 @@ function sseBody(chunks: string[]): ReadableStream<Uint8Array> {
 async function 起服务(): Promise<{
   发: (message: unknown) => Promise<void>
   输出: () => Record<string, unknown>[]
+  服务: AcpServer
   关闭: () => Promise<void>
 }> {
   const dir = await mkdtemp(join(tmpdir(), 'daluo-acp-'))
@@ -60,6 +62,7 @@ async function 起服务(): Promise<{
   return {
     发: async (message: unknown) => { await server.handleLine(JSON.stringify(message)) },
     输出: () => 行,
+    服务: server,
     关闭: async () => { await decision.fiber.dispose() },
   }
 }
@@ -125,5 +128,103 @@ describe('ACP server（stdio JSON-RPC 的最小可用子集）', () => {
     } finally {
       await s.关闭()
     }
+  })
+})
+
+
+// ── ACP 权限往返（P1-74：session/request_permission） ─────────────────────────────────
+const 选项: PermissionOption[] = [
+  { optionId: 'allow-once', label: '允许', effect: { kind: 'allow' } },
+  { optionId: 'allow-session', label: '本会话总是允许', effect: { kind: 'allow-session' } },
+  { optionId: 'allow-persist', label: '总是允许（写设置）', effect: { kind: 'allow-persist', rule: { tool: 'bash', pattern: 'echo *' } as never } },
+  { optionId: 'modify', label: '改后批准', effect: { kind: 'modify' } },
+  { optionId: 'deny', label: '拒绝', effect: { kind: 'deny' } },
+]
+const 请求: PermissionRequest = { question: '要执行：echo hi', toolName: 'bash', input: { command: 'echo hi' }, options: 选项 }
+
+describe('ACP 权限选项/应答映射', () => {
+  it('★ effect → ACP kind：allow_once/allow_always/reject_once；modify 不映射（无改写通道）', () => {
+    expect(ACP权限选项(请求)).toEqual([
+      { optionId: 'allow-once', name: '允许', kind: 'allow_once' },
+      { optionId: 'allow-session', name: '本会话总是允许', kind: 'allow_always' },
+      { optionId: 'allow-persist', name: '总是允许（写设置）', kind: 'allow_always' },
+      { optionId: 'deny', name: '拒绝', kind: 'reject_once' },
+    ])
+  })
+
+  it('★ 应答：selected 按 optionId 解析；取消/认不出的 id 一律 deny（不猜成授权）', () => {
+    expect(ACP权限应答(请求, { outcome: { outcome: 'selected', optionId: 'allow-once' } })).toEqual({ kind: 'allow' })
+    expect(ACP权限应答(请求, { outcome: { outcome: 'selected', optionId: 'allow-session' } })).toEqual({ kind: 'allow-session' })
+    expect(ACP权限应答(请求, { outcome: { outcome: 'cancelled' } })).toMatchObject({ kind: 'deny' })
+    expect(ACP权限应答(请求, { outcome: { outcome: 'selected', optionId: 'bogus' } })).toMatchObject({ kind: 'deny' })
+    expect(ACP权限应答(请求, null)).toMatchObject({ kind: 'deny' })
+  })
+
+  it('bridge：askPermission 发 session/request_permission（带 options/toolCall）；askUser 回布尔', async () => {
+    const 调用: { method: string; params: unknown }[] = []
+    const 桥 = acpPermissionBridge({
+      请求: async (method, params) => {
+        调用.push({ method, params })
+        return method === 'x' ? null : { outcome: { outcome: 'selected', optionId: 'allow-once' } }
+      },
+      sessionId: 'acp-1',
+      新工具调用id: () => 'call-1',
+    })
+    expect(await 桥.askPermission(请求)).toEqual({ kind: 'allow' })
+    const 参数 = 调用[0]!.params as { sessionId: string; toolCall: { toolCallId: string; title: string }; options: { kind: string }[] }
+    expect(调用[0]!.method).toBe('session/request_permission')
+    expect(参数.sessionId).toBe('acp-1')
+    expect(参数.toolCall.toolCallId).toBe('call-1')
+    expect(参数.toolCall.title).toContain('echo hi')
+    expect(参数.options.length).toBe(4)
+
+    const 拒桥 = acpPermissionBridge({ 请求: async () => ({ outcome: { outcome: 'cancelled' } }), sessionId: 's', 新工具调用id: () => 'c' })
+    expect(await 拒桥.askPermission(请求)).toMatchObject({ kind: 'deny' })
+    expect(await 桥.askUser('确认吗')).toBe(true)
+    expect(await 拒桥.askUser('确认吗')).toBe(false)
+  })
+})
+
+describe('ACP 出站请求应答回路（客户端回 {id,result} 能解开等待）', () => {
+  it('★ 服务端发请求 → 客户端回 result ⇒ promise 解开；回 error ⇒ reject', async () => {
+    const s = await 起服务()
+    try {
+      // 出站 id 从 1001 起（服务端 请求客户端 的内部约定）
+      const 请求 = (s.服务 as unknown as { 请求客户端: (method: string, params: unknown) => Promise<unknown> })
+        .请求客户端('session/request_permission', { probe: 1 })
+      await s.发({ jsonrpc: '2.0', id: 1001, result: { outcome: { outcome: 'cancelled' } } })
+      await expect(请求).resolves.toEqual({ outcome: { outcome: 'cancelled' } })
+
+      const 坏 = (s.服务 as unknown as { 请求客户端: (method: string, params: unknown) => Promise<unknown> })
+        .请求客户端('session/request_permission', { probe: 2 })
+      await s.发({ jsonrpc: '2.0', id: 1002, error: { code: -1, message: 'client says no' } })
+      await expect(坏).rejects.toThrow('client says no')
+    } finally {
+      await s.关闭()
+    }
+  })
+})
+
+
+describe('ACP 图片块（image prompt → 落盘成 UserImage）', () => {
+  it('★ base64 图片解码落盘（日志只记位置）；不认识的块忽略；无图时不产生文件', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-acp-img-'))
+    dirs.push(dir)
+    const png = Buffer.from('89504e470d0a1a0a', 'hex') // 只要字节头，不解析像素
+    const 解析 = await 解析prompt([
+      { type: 'text', text: '看这张图' },
+      { type: 'image', mimeType: 'image/png', data: png.toString('base64') },
+      { type: 'resource', uri: 'file:///x' }, // 不认识 ⇒ 忽略
+      { type: 'image', mimeType: 'text/plain', data: 'AAAA' }, // 非图片 ⇒ 忽略
+    ], join(dir, 'user-images'))
+    expect(解析.text).toBe('看这张图')
+    expect(解析.images).toHaveLength(1)
+    expect(解析.images[0]!.mediaType).toBe('image/png')
+    expect(解析.images[0]!.bytes).toBe(png.length)
+    expect(解析.images[0]!.path.startsWith(join(dir, 'user-images'))).toBe(true)
+    expect((await readFile(解析.images[0]!.path)).length).toBe(png.length)
+
+    const 无图 = await 解析prompt([{ type: 'text', text: '只说话' }], join(dir, 'user-images'))
+    expect(无图.images).toHaveLength(0)
   })
 })

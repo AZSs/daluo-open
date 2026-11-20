@@ -11,8 +11,9 @@
 |---|---|---|
 | `initialize` | 请求 | 回 `{protocolVersion: 1, agentCapabilities:{promptCapabilities:{image:false, embeddedContext:false}, loadSession:false}, authMethods:[]}` |
 | `session/new` | 请求 | 参数 `{cwd?, mcpServers}`；**cwd 必须等于服务进程根**（否则 -32602）；在根下建新会话日志，回 `{sessionId:'acp-<hash>'}` |
-| `session/prompt` | 请求 | 参数 `{sessionId, prompt:[{type:'text',text}]}`；跑一轮 `AgentRunner`（流式），正文增量经 `session/update`（`agent_message_chunk`）外发；回 `{stopReason:'end'|'cancelled'}` |
+| `session/prompt` | 请求 | 参数 `{sessionId, prompt:[{type:'text',text} | {type:'image',mimeType,data(base64)}]}`；跑一轮 `AgentRunner`（流式），正文增量经 `session/update`（`agent_message_chunk`）外发；回 `{stopReason:'end'|'cancelled'}`。**图片块**解码落盘成 `UserImage`（日志只记位置），`promptCapabilities.image: true` |
 | `session/cancel` | 通知 | 参数 `{sessionId}`；中止该会话在跑的那一轮（`AbortController`） |
+| `session/request_permission` | **agent → client 请求** | 需要用户确认时由 agent 发起：带 `{sessionId, toolCall:{toolCallId,title,kind,status}, options:[{optionId,name,kind}]}`；客户端回 `{outcome:{outcome:'selected',optionId}}` 或 `{outcome:'cancelled'}`。`askPermission` 与 `askUser` 两条通道都走它 |
 
 错误码：坏 JSON `-32700`；未知方法 `-32601`；未知 `sessionId` / 非法 cwd / 空文本 `-32602`；
 一轮执行抛错 `-32603`（进程不死，编辑器可继续开新会话）。
@@ -21,9 +22,9 @@
 
 - `session/load`（续载历史会话）、`session/list`
 - `fs/read_text_file` / `fs/write_text_file`、`terminal/*`（客户端能力面）
-- `session/request_permission`（**审批往返**）：headless 下没有确认通道，需要确认的动作按既有
-  fail-closed 拒绝（policy ask 无通道 = 拒）；本版不提供 UI 弹窗
-- 图片/embedded context 等非文本 prompt 块（`promptCapabilities` 如实报 false）
+- `embedded context`（资源块）；文本与 **image 块**已支持（见下）
+- 权限映射的**两个缺口**（如实记）：`modify`（改后批准）**不映射**（ACP 应答只回 optionId，没有
+  "带回改写输入"的通道）；`allow-persist`（写设置）按 `allow_always` 呈现——**只在会话内记住，不写设置**
 - 多工作区：`session/new` 的 cwd 覆盖不支持（工具/决策点按进程根装配）
 
 ## 信任面
@@ -34,10 +35,21 @@ policy/profile（`DALUO_PROFILE`、settings 等）；审批通道缺失时是**�
 
 ## 验证
 
-- `packages/cli/test/acp.test.ts` 2 例：`initialize` → `session/new` → `session/prompt`
+- `packages/cli/test/acp.test.ts` 7 例：initialize→session/new→session/prompt（流式增量）、边界
+  （-32601/-32602/-32700）、权限选项/应答映射（modify 不映射/取消不猜成授权）、
+  `acpPermissionBridge`（两通道都发 `session/request_permission`）、出站请求应答回路
+  （`{id,result}` 解开 / `{id,error}` reject）、图片块解码落盘。：`initialize` → `session/new` → `session/prompt`
   （SSE mock 流式回两块 ⇒ `session/update` 增量拼接 = 正文、`stopReason:'end'`）；
   边界（未知方法 -32601 / 未知 sessionId -32602 / 坏 JSON -32700）。
 - 人工：任何支持 ACP 的编辑器把 agent 命令配成 `daluo acp`、cwd 配成要工作的目录即可。
+
+## 演进（2026-11-20 同日后半）
+
+- **请求权限往返已接**：runner 的 `askPermission`/`askUser` → `session/request_permission`（出站请求，
+  `AcpServer` 记 `待答` 表、客户端 `{id,result|error}` 解开）；取消/未知 optionId 一律 deny。
+- **图片块已接**：base64 → `.daluo/tool-results/user-images/`（与 web 上传/CLI 贴图同一路径纪律），
+  传 `RunInput.images`。
+- 下一步：`session/load`（历史回放）、`fs/*`/`terminal/*` 客户端能力、`embedded context`。
 
 ## 演进
 
