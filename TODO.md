@@ -485,6 +485,11 @@
   会话数据诊断（切轨迹页）、更多工具（命令面板）。浏览器原生保留键（⌘P/⌘T/⌃`）在网页里抢不到，
   故**不印快捷键提示**（不造假 affordance）；App 把 `onOpenTrajectory`/`onOpenPalette` 注入 Dock。
   验证：typecheck exit 0；vite build 通过；lint 绿。`spec/web-ui.md` 决策 81 同步。
+- [x] **右栏页签正名「变更」+ 删宽度读数（2026-11-20 用户口径）** —— 用户最终口径是「变更」
+  （`Diff` 只活了半天）：页签/`+` 菜单/浮出标题/rail tooltip 统一 `diff → 变更`，页脚 title 与
+  回合改动卡指路文案同步；页签行里常驻的 `420px` 宽度读数删除（拖宽功能保留，宽键提示仍在
+  drag handle 的 title 上）。验证：typecheck exit 0；vite build 通过；lint 绿。
+  `spec/web-ui.md` 决策 87 同步。
 - [x] **右栏页签正名 `Diff`（2026-11-20 用户口径）** —— 「是 diff，不是改动」：Dock 页签类型标签
   与 `+` 菜单项 `改动` → **`Diff`**；页脚入口 title「打开改动」→「打开 Diff」；回合改动卡里
   「右栏『改动』tab」的指路文案同步。文件数那句「N 个改动」保留（它说的是变更本身，不是页签名）。
