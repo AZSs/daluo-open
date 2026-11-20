@@ -22,6 +22,17 @@ export interface ChatRequest {
    * - **不给**（`undefined`）⇒ 快照开跑那一刻的会话标签（会话本身就是信封，R25）；
    *   **给空对象**（`{}`）⇒ 显式清空、**不继承**——两种"空"必须分得开，否则产品没法起一条与实体无关的 run。
    */
+  /**
+   * **新会话的首轮计划模式**（2026-11-20：网页空态的「计划模式」chip 此前点了没效果）。
+   *
+   * 三态（与 `meta` 同一套"显式空"先例）：
+   * - 不给：沿用宿主 `opts.planMode ?? 'auto'`（既有默认，不改行为）；
+   * - `true`：这一轮启动即进入计划模式（runner 的 `planMode:'always'` ⇒ 循环前 append `plan/mode`）；
+   * - `false`：显式关闭（`planMode:'off'`）——**连 auto 判据也不跑**，用户点了「关」就是关。
+   *
+   * 只对**这一轮 run** 生效；会话建好之后的切换走 `POST /plan-mode`（写同一事件）。
+   */
+  planMode?: boolean
   meta?: Record<string, string>
   /**
    * 用户随这句附的图（模块 17，`spec/web-ui.md` 模块 17）：**只给工作区相对路径**

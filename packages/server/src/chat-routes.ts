@@ -185,6 +185,9 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
           }
           // R14：`meta` 的形状与会话标签**同一套口径**（决策 5）——先给人话，再交给 `assertLabelsOk` 的
           // 上限（32 条 / 键 64 / 值 256）。**不做宽容转换**：值不是字符串就 400，不 `String(v)` 吞下去。
+          if (chat.planMode !== undefined && typeof chat.planMode !== 'boolean') {
+            return json(400, { error: 'planMode 要是布尔值', code: 'bad-request' })
+          }
           if (chat.meta !== undefined) {
             if (typeof chat.meta !== 'object' || chat.meta === null || Array.isArray(chat.meta)) {
               return json(400, { error: 'meta 要是对象（字符串字典）', code: 'bad-request' })
@@ -431,7 +434,8 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
               ...sessionBudgetFromEnv(配置env),
               ...(deps.opts.maxTurns === undefined ? {} : { maxTurns: deps.opts.maxTurns }),
             },
-            planMode: deps.opts.planMode ?? 'auto',
+            // 请求级三态（spec/plan-mode.md 演进·网页入口）：true=always（启动即进）/ false=off（连 auto 都不跑）/ 不给=宿主默认
+            planMode: chat.planMode === true ? 'always' : chat.planMode === false ? 'off' : (deps.opts.planMode ?? 'auto'),
             // 续跑一致性告知（G3-19）：本版本不认识的条目被跳过时出声。服务端没有终端通知位，
             // 走 `console.warn`（与既有的「skills/skillRoots 冲突」同一出口），绝不静默丢一段链。
             // 上一回合没跑完的调用（G3-16）：服务端没有终端通知位，走 console.warn（与既有出口同一档）

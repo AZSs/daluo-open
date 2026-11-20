@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
-import { archiveSession, deleteSession, fetchSessions, forkSession, interruptSession, renameSession, sendPrompt, setSessionLabels, setSessionOrder, switchWorkspace, type SessionGroupInfo, type SessionRow, type ThreadImageData } from './api.ts'
+import { archiveSession, deleteSession, fetchSessions, forkSession, interruptSession, renameSession, setSessionLabels, setSessionOrder, switchWorkspace, type SessionGroupInfo, type SessionRow, type ThreadImageData } from './api.ts'
+import { sendPrompt } from './chatSendApi.ts'
 import { 解析目标命令 } from './goalCommand.ts'
 import type { SearchHitData } from './searchApi.ts'
 import { 分叉锚在之前, 重试去向 } from './retrySend.ts'
@@ -238,7 +239,11 @@ export function App() {
     }
   }
 
-  const sendFromEmpty = async (text: string, images?: readonly { readonly path: string }[]): Promise<void> => {
+  const sendFromEmpty = async (
+    text: string,
+    images?: readonly { readonly path: string }[],
+    planMode?: boolean,
+  ): Promise<void> => {
     // `/goal` 是客户端拦截的命令：还没有会话就没有日志可写，先明说，不把它当聊天发出去。
     if (解析目标命令(text) !== null) {
       setSendError('还没有会话：先发一句话建会话，再设目标。')
@@ -246,7 +251,7 @@ export function App() {
     }
     setSendError(null)
     try {
-      const result = await sendPrompt(text, undefined, undefined, images)
+      const result = await sendPrompt(text, undefined, undefined, images, planMode)
       setRetry(null)
       openSession(result.logFile, text.length > 24 ? `${text.slice(0, 24)}…` : text)
       await reload()
@@ -406,7 +411,10 @@ export function App() {
             onViewChanges={() => { setDockOpen(true); setChangesSignal((value) => value + 1) }}
           />
         ) : (
-          <EmptyView onToggleTheme={toggleTheme} onSend={(text, images) => { void sendFromEmpty(text, images) }} />
+          <EmptyView
+            onToggleTheme={toggleTheme}
+            onSend={(text, images, planMode) => { void sendFromEmpty(text, images, planMode) }}
+          />
         )}
       </main>
 

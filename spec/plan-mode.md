@@ -121,3 +121,17 @@ enter→exit 投影翻转（含 exit 空 plan 默认文本）；plan 活跃时 w
 外部声明的插件工具在 plan 期间**走到「外部世界」那条拒**（不是被「有副作用」那条兜住——只断 `deny`
 会被后者满足，那是假绿）、正常模式**阳性前提**是放行、插件工具的 `external:true` 声明本身被钉住。
 变异 3/3：删 external 分支 ⇒ 2 条红；把插件的 `external` 改 false ⇒ 声明面那条红；删掉理由里的下一步 ⇒ 红。
+
+## 演进：网页空态的「计划模式」chip（2026-11-20）
+
+用户走查：空会话页的「计划模式」chip 点了没效果。根因：`EmptyView` 没给 Composer 传
+`onTogglePlan`，按钮是死的；且 `/chat` 只有宿主 `opts.planMode` 一个进程级档，**没有请求级入口**
+给「新会话首轮」用。
+
+- 前端：`EmptyView` 持**三态** `boolean | undefined`（没动过 / 开 / 显式关），Composer 的 chip 真的可切；
+  发送时随 `/chat` 带 `planMode`（undefined 不带）。
+- 服务端 `POST /chat`：`planMode?: boolean`——`true` ⇒ runner 的 `planMode:'always'`（循环前 append
+  `plan/mode active:true`）；`false` ⇒ `'off'`（连 auto 判据都不跑）；不给 ⇒ `opts.planMode ?? 'auto'`。
+  只对本轮生效；会话建好后的切换仍走 `POST /plan-mode`（同一事件、同一份 fold 投影）。
+  非布尔 ⇒ 400，且拒在装配前（一次 LLM 都不调）。
+- 判据：`packages/server/test/chat-plan-mode.test.ts`（true/false 的 `/thread` 投影 + 非布尔 400 零调用）。
