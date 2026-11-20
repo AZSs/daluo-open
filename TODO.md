@@ -446,6 +446,9 @@
 - [x] **run 收尾后进程被后台任务吊住**（2026-11-19，GitHub issue #48）—— **已落**（`shutdown()` + `unref` +
   结构化输出 `background_tasks_pending`；墙钟 60388ms → 383ms）。
   - 判据 / 落法 / 验证的原文 → `TODO-archive/done-evidence.md` §「run 收尾后进程被后台任务吊住」
+- [x] **顶栏不再展示模型名（2026-11-20 用户口径）** —— 删掉 TopBar 里写死的 `deepseek-v4` chip
+  （模型选择只在输入卡，数据来自真实 `/models`）；spec/web-ui.md 决策 83 同步。
+  验证：typecheck exit 0；vite build 通过；lint 绿。
 - [x] **设置面板：每个插件一个独立分区（2026-11-20 用户口径）** —— 原话「不是 popo 机器人独立分区，
   而是插件就需要独立分区」。实现：按 `/plugin-ui` 行的 id 前缀自动归组，生成每插件一个分区页
   （标题优先行上的 `pluginTitle`，其次 `/plugins` 的 `card.title`）；客户端插件注册

@@ -15,7 +15,12 @@ interface TopBarProps {
   readonly onTrajectory?: () => void
 }
 
-/** 顶栏：标题 + 状态 chip + 右侧字形按钮（TUI 字形：◐ 主题 / ↗ 分享 / ⋯ 更多）。 */
+/**
+ * 顶栏：标题 + 状态 chip + 右侧字形按钮（TUI 字形：◐ 主题 / ↗ 分享 / ⋯ 更多）。
+ *
+ * **不显示模型名**（2026-11-20 用户口径）：模型选择在输入卡里（真 `/models` 数据），顶栏那个
+ * 写死的 `deepseek-v4` chip 既过时又重复。
+ */
 export function TopBar({ title, running, onToggleTheme, panels, showShare = false, onTrajectory }: TopBarProps) {
   return (
     <header className="topbar">
@@ -30,7 +35,6 @@ export function TopBar({ title, running, onToggleTheme, panels, showShare = fals
         <span className="chip">就绪</span>
       )}
       {panels}
-      <span className="chip">deepseek-v4</span>
       <div className="grow" />
       {onTrajectory === undefined ? null : (
         <button className="icon-btn g" title="轨迹" aria-label="打开轨迹" onClick={onTrajectory}>
