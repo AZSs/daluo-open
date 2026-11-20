@@ -23,13 +23,22 @@ declare module '@daluo/cordis' {
   }
 }
 
+/**
+ * 行种类。`text` / `secret` 是 2026-11-20 扩的（用户拍板「需要扩」）：社区插件里大量配置是
+ * 非枚举值（POPO 的 appKey/appSecret、模型 id、目录路径…），只有 toggle/select 时插件只能把
+ * 输入藏进自己的配置文件，设置页看不见也改不了。
+ */
+export type PluginUiKind = 'toggle' | 'select' | 'text' | 'secret'
+
 /** 一行可渲染的描述 + 现值（页面拿到的就是这个形状，不含任何函数）。 */
 export interface PluginUiRowView {
   id: string
   label: string
-  kind: 'toggle' | 'select'
+  kind: PluginUiKind
   options?: readonly { value: string; label: string }[]
   value: unknown
+  /** 只对 `secret`：宿主**不回显明文**（`value` 恒空串），只回答「有没有值」。 */
+  configured?: boolean
   note?: string
 }
 
@@ -37,7 +46,7 @@ export interface PluginUiRowView {
 export interface PluginUiRow {
   id: string
   label: string
-  kind: 'toggle' | 'select'
+  kind: PluginUiKind
   options?: readonly { value: string; label: string }[]
   get(): unknown
   set(value: boolean | string): void | Promise<void>
@@ -54,11 +63,22 @@ export class PluginUiValueError extends Error {
 
 export const PLUGIN_UI_TEXT_MAX = 200
 
+/**
+ * 密钥行的长度上限。比文本宽得多（appSecret 是几百字符），但**仍要有界**：
+ * 无上限的输入面会被当成任意大的请求体打进来（同 R4 的请求体上限口径）。
+ */
+export const PLUGIN_UI_SECRET_MAX = 4096
+
 /** 行形状校验：形状问题**在注册时**就报，别等到页面拉到一半才发现（同 loader 的口径）。 */
 export function rowProblem(row: PluginUiRow): string | undefined {
   if (typeof row?.id !== 'string' || row.id.trim() === '') return '插件行缺 `id`'
   if (typeof row.label !== 'string' || row.label.trim() === '') return `插件行 ${row.id} 缺 \`label\``
-  if (row.kind !== 'toggle' && row.kind !== 'select') return `插件行 ${row.id} 的 kind 只能是 toggle / select`
+  if (row.kind !== 'toggle' && row.kind !== 'select' && row.kind !== 'text' && row.kind !== 'secret') {
+    return `插件行 ${row.id} 的 kind 只能是 toggle / select / text / secret`
+  }
+  if (row.kind === 'text' || row.kind === 'secret') {
+    if (row.options !== undefined) return `插件行 ${row.id}（${row.kind}）不接受 options（枚举值只属于 select）`
+  }
   if (row.kind === 'select') {
     if (!Array.isArray(row.options) || row.options.length === 0) return `插件行 ${row.id}（select）必须给非空 options`
     for (const opt of row.options) {
@@ -82,10 +102,36 @@ export function normalizeValue(row: PluginUiRow, value: unknown): boolean | stri
     return value
   }
   if (typeof value !== 'string') throw new PluginUiValueError(`行 ${row.id} 是选择，只接受字符串`)
-  if (value.length > PLUGIN_UI_TEXT_MAX) throw new PluginUiValueError(`行 ${row.id} 的值超过 ${PLUGIN_UI_TEXT_MAX} 字符`)
-  const allowed = (row.options ?? []).map((o) => o.value)
-  if (!allowed.includes(value)) throw new PluginUiValueError(`行 ${row.id} 只接受：${allowed.join(' / ')}`)
+  if (row.kind === 'select') {
+    if (value.length > PLUGIN_UI_TEXT_MAX) throw new PluginUiValueError(`行 ${row.id} 的值超过 ${PLUGIN_UI_TEXT_MAX} 字符`)
+    const allowed = (row.options ?? []).map((o) => o.value)
+    if (!allowed.includes(value)) throw new PluginUiValueError(`行 ${row.id} 只接受：${allowed.join(' / ')}`)
+    return value
+  }
+  const 上限 = row.kind === 'secret' ? PLUGIN_UI_SECRET_MAX : PLUGIN_UI_TEXT_MAX
+  if (value.length > 上限) throw new PluginUiValueError(`行 ${row.id} 的值超过 ${上限} 字符`)
   return value
+}
+
+/**
+ * 行 → 页面视图。
+ *
+ * `secret` 行**不回显明文**：`get()` 只用来判「有没有值」（`configured`），明文不进视图、不进日志、
+ * 不进错误信息——页面与任何插件行消费者都拿不到它。这也是「宿主渲染、插件只交数据」的延伸：
+ * 密钥是数据里最不该到处跑的那一种。
+ */
+function viewOf(row: PluginUiRow): PluginUiRowView {
+  const raw = row.get()
+  const view: PluginUiRowView = {
+    id: row.id,
+    label: row.label,
+    kind: row.kind,
+    value: row.kind === 'secret' ? '' : raw,
+  }
+  if (row.options !== undefined) view.options = row.options
+  if (row.note !== undefined) view.note = row.note
+  if (row.kind === 'secret') view.configured = typeof raw === 'string' && raw.length > 0
+  return view
 }
 
 /** 插件行注册表（挂在 ctx 上；生命周期归提供它的 fiber）。 */
@@ -117,20 +163,20 @@ export class PluginUiRegistry extends Service<never> {
 
   /** 页面拿到的视图：**现问 `get()`**（插件是唯一真相，宿主不缓存值）。`get` 抛错不吞。 */
   list(): PluginUiRowView[] {
-    return [...this.rows.values()].map((row) => {
-      const view: PluginUiRowView = { id: row.id, label: row.label, kind: row.kind, value: row.get() }
-      if (row.options !== undefined) view.options = row.options
-      if (row.note !== undefined) view.note = row.note
-      return view
-    })
+    return [...this.rows.values()].map(viewOf)
   }
 
-  /** 改一行的值：校验 → 交给插件 → 返回该行**新值**（以插件为准）。 */
+  /**
+   * 改一行的值：校验 → 交给插件 → 返回该行**新值**（以插件为准）。
+   *
+   * `secret` 行返回空串（不回显明文）：页面拿到成功回执后**重拉一次** `list()` 读 `configured`，
+   * 于是「刚设置的那个密钥」从头到尾没有第二份副本。
+   */
   async set(id: string, value: unknown): Promise<unknown> {
     const row = this.rows.get(id)
     if (row === undefined) throw new PluginUiNotFoundError(`没有这个插件行：${id}`)
     await row.set(normalizeValue(row, value))
-    return row.get()
+    return viewOf(row).value
   }
 }
 

@@ -12,6 +12,7 @@ import {
   PluginUiNotFoundError,
   PluginUiRegistry,
   PluginUiValueError,
+  PLUGIN_UI_SECRET_MAX,
   PLUGIN_UI_TEXT_MAX,
   pluginUiProvider,
   rowProblem,
@@ -122,6 +123,50 @@ describe('值校验（宿主不替插件猜）', () => {
     const reg = await registry()
     reg.register(row({ id: 'bad', get: () => { throw new Error('读不出来') } }))
     expect(() => reg.list()).toThrow(/读不出来/)
+  })
+})
+
+describe('text / secret 行（2026-11-20 扩：插件要输入非枚举配置）', () => {
+  it('形状：text/secret 可注册；不合法 kind 与「text 带 options」在注册时就报', async () => {
+    const reg = await registry()
+    const off = reg.register(row({ id: 't', label: '目录', kind: 'text', get: () => '', set: () => {} }))
+    reg.register(row({ id: 's', label: '密钥', kind: 'secret', get: () => '', set: () => {} }))
+    expect(reg.list().map((v) => v.kind)).toEqual(['text', 'secret'])
+    off()
+
+    expect(rowProblem(row({ id: 'x', kind: 'text', options: [{ value: 'a', label: 'A' }] }))).toContain('不接受 options')
+    expect(rowProblem(row({ id: 'y', kind: 'number' as never }))).toContain('kind 只能是')
+  })
+
+  it('值校验：text 上限 200、secret 上限 4096、都只收字符串；secret 允许空串（= 清除）', () => {
+    const text = row({ id: 't', kind: 'text' })
+    expect(normalizeValue(text, 'D:\\clips')).toBe('D:\\clips')
+    expect(() => normalizeValue(text, 1)).toThrow(/只接受字符串/)
+    expect(() => normalizeValue(text, 'x'.repeat(PLUGIN_UI_TEXT_MAX + 1))).toThrow(/超过 200 字符/)
+
+    const secret = row({ id: 's', kind: 'secret' })
+    expect(normalizeValue(secret, 'app-secret')).toBe('app-secret')
+    expect(normalizeValue(secret, '')).toBe('') // 清空是合法操作
+    expect(() => normalizeValue(secret, 'x'.repeat(PLUGIN_UI_SECRET_MAX + 1))).toThrow(/超过 4096 字符/)
+  })
+
+  it('secret 回复**不回显明文**：list 的 value 恒空、只给 configured；响应与视图里都搜不到明文', async () => {
+    const reg = await registry()
+    let stored = 'POPO-SECRET-0d3f'
+    reg.register(row({ id: 's', label: 'appSecret', kind: 'secret', get: () => stored, set: (v) => { stored = v as string } }))
+
+    const view = reg.list()[0]!
+    expect(view).toEqual({ id: 's', label: 'appSecret', kind: 'secret', value: '', configured: true })
+    expect(JSON.stringify(view)).not.toContain('POPO-SECRET')
+
+    // 改值：插件拿到明文，回执不退明文；视图仍是 configured:true
+    expect(await reg.set('s', 'NEW-SECRET-91ab')).toBe('')
+    expect(stored).toBe('NEW-SECRET-91ab')
+    expect(JSON.stringify(reg.list())).not.toContain('NEW-SECRET')
+
+    // 清空（空串）：configured 变 false，页面据此显示「未设置」
+    await reg.set('s', '')
+    expect(reg.list()[0]!.configured).toBe(false)
   })
 })
 
