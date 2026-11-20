@@ -446,6 +446,12 @@
 - [x] **run 收尾后进程被后台任务吊住**（2026-11-19，GitHub issue #48）—— **已落**（`shutdown()` + `unref` +
   结构化输出 `background_tasks_pending`；墙钟 60388ms → 383ms）。
   - 判据 / 落法 / 验证的原文 → `TODO-archive/done-evidence.md` §「run 收尾后进程被后台任务吊住」
+- [x] **上下文用量改成环形图（2026-11-20 用户口径）** —— 输入卡里 `ctx 0%` 的纯文字换成
+  18px SVG 环 + 中心读数：环按百分比画弧（`stroke-dasharray/offset`，不引图表库），
+  ≥80% 琥珀、≥95% 红、解析不出（`ctx —`）画空环不猜；悬停给完整文案。解析与档位抽成纯函数
+  `ctxUsage.ts`（负/越界钳到 0–100）。
+  验证：`packages/web/test/ctxUsage.test.ts` 3 例（解析容错/钳位/边界档）；typecheck exit 0；
+  vite build 通过；lint 绿。`spec/web-ui.md` 决策 79 同步。
 - [x] **空态「计划模式」chip 可切（2026-11-20 用户口径）** —— 此前 EmptyView 没给 Composer 传
   `onTogglePlan`，chip 点了没效果；且 `/chat` 没有请求级计划模式入口。现在：EmptyView 三态
   （没动过/开/显式关）→ `POST /chat {planMode}`；服务端 true=runner `always`（循环前 append
