@@ -446,6 +446,14 @@
 - [x] **run 收尾后进程被后台任务吊住**（2026-11-19，GitHub issue #48）—— **已落**（`shutdown()` + `unref` +
   结构化输出 `background_tasks_pending`；墙钟 60388ms → 383ms）。
   - 判据 / 落法 / 验证的原文 → `TODO-archive/done-evidence.md` §「run 收尾后进程被后台任务吊住」
+- [x] **模型选择器：搜索框 + 供应商展示（2026-11-20 用户口径）** —— 此前菜单是 `data.ts` 的
+  演示三行（deepseek-v4 / fast / claude），点击只改本地 state、不真的切模型。现在：菜单数据来自
+  真实 `GET /models`（当前模型 + `groups` 按供应商分组 + 平铺清单）；加**搜索框**（按模型名/供应商
+  过滤）、**按供应商分组展示**（组头=供应商名、当前供应商标「当前供应商」、行内再标供应商与上下文窗口）；
+  点选走 `POST /session-model`（带 session = 只改本会话；不带 = 改新会话默认）并回读 `/models`，
+  失败在菜单里显原话。空搜索无结果给提示。
+  验证：真 serve `/models` 读到 current=deepseek-flash、两组供应商（api.example.com 181 模型 /
+  api.deepseek.com 2 模型）；typecheck exit 0；vite build 通过；lint 绿。`spec/web-ui.md` 决策 77 同步。
 - [x] **网页输入卡 `!` 本机命令（2026-11-20 用户口径）** —— 此前 `!` 只把字符塞进草稿，发送时
   当普通正文发给模型（用户实测「没什么效果」）。现在：以 `!` 开头 → `POST /shell` 一次性执行，
   结果卡显示在输入卡内（命令/状态/退出码/输出/截断/耗时 + 「不进会话日志（模型看不到）」），

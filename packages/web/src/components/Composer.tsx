@@ -1,9 +1,9 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
 
-import { modelOptions, slashCommands } from '../data.ts'
+import { slashCommands } from '../data.ts'
 import { fetchRefs, type RefCandidate } from '../sessionInput.ts'
 import { composePrompt, refLabel, type MentionRef } from '../composerMentions.ts'
-import { fetchModels } from '../api.ts'
+import { fetchModels, setModel as 切换模型API, type ModelsData } from '../api.ts'
 import { runShellCommand, 本机命令错误结果, type ShellResult } from '../shellApi.ts'
 import { 解析目标命令 } from '../goalCommand.ts'
 import { 上传附件, 可以发送, 图片发送提示, 图片引用, 图片占位文本, 是图片附件, 格式化字节, 粘贴文件名, 新附件ID, 附件引用, type 附件项 } from '../attachments.ts'
@@ -66,8 +66,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [refsTruncated, setRefsTruncated] = useState(false)
   const [refsError, setRefsError] = useState<string | null>(null)
   const [refsLoading, setRefsLoading] = useState(false)
-  const [model, setModel] = useState('deepseek-v4')
+  const [model, setModel] = useState('')
   const [modelMenu, setModelMenu] = useState(false)
+  /** `/models` 的真实读数：当前模型 + 按供应商分组（`groups`）+ 平铺清单。 */
+  const [模型数据, set模型数据] = useState<ModelsData | null>(null)
+  const [模型搜索, set模型搜索] = useState('')
+  const [模型错误, set模型错误] = useState<string | null>(null)
+  const [模型切换中, set模型切换中] = useState(false)
   /** 当前模型的图片输入能力（undefined = 还没取到/取失败：不拦，避免没依据的拒绝）。 */
   const [图片能力, set图片能力] = useState<{ readonly name: string; readonly vision: boolean } | undefined>(undefined)
   /** 发送时被图片闸拦下的一句话（主句 + 一行说明）；下一次发送/移除图片即清。 */
@@ -77,7 +82,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     let 取消 = false
     fetchModels(session)
       .then((models) => {
-        if (!取消) set图片能力({ name: models.current, vision: models.currentVision })
+        if (取消) return
+        set模型数据(models)
+        setModel(models.current)
+        set图片能力({ name: models.current, vision: models.currentVision })
       })
       .catch(() => {
         if (!取消) set图片能力(undefined)
@@ -192,6 +200,26 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     if (提示 === null) return false
     set输入提示({ text: 提示, hint: '换一个声明了图片输入的模型，或先把图片移除。' })
     return true
+  }
+
+  /** 切模型：写服务端（带 session = 只改本会话；不带 = 改新会话默认），成功后再拉一次 `/models`。 */
+  const 切模型 = async (名称: string): Promise<void> => {
+    if (名称 === model || 模型切换中) return
+    set模型切换中(true)
+    set模型错误(null)
+    try {
+      await 切换模型API(名称, session)
+      const models = await fetchModels(session)
+      set模型数据(models)
+      setModel(models.current)
+      set图片能力({ name: models.current, vision: models.currentVision })
+      setModelMenu(false)
+      set模型搜索('')
+    } catch (error) {
+      set模型错误(error instanceof Error ? error.message : String(error))
+    } finally {
+      set模型切换中(false)
+    }
   }
 
   /** `!` 本机命令：不进模型、不进会话日志；结果只在输入卡里给一张卡（spec/web-shell.md）。 */
@@ -594,25 +622,85 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               ▾
             </span>
           </button>
-          {modelMenu ? (
-            <div className="menu" style={{ position: 'absolute', bottom: '36px', right: 0, width: '280px', marginBottom: 0 }}>
-              <div className="menu-head">选择模型</div>
-              {modelOptions.map((option) => (
-                <button
-                  className={option.id === model ? 'menu-item sel' : 'menu-item'}
-                  key={option.id}
-                  onClick={() => {
-                    setModel(option.label)
-                    setModelMenu(false)
+          {modelMenu ? (() => {
+            const 查询 = 模型搜索.trim().toLowerCase()
+            const 分组s = (模型数据?.groups ?? [])
+              .map((group) => ({
+                ...group,
+                models: group.models.filter((item) => 查询 === ''
+                  || item.name.toLowerCase().includes(查询)
+                  || group.name.toLowerCase().includes(查询)),
+              }))
+              .filter((group) => group.models.length > 0)
+            const 已知 = new Set((模型数据?.groups ?? []).flatMap((group) => group.models.map((item) => item.name)))
+            const 其它 = (模型数据?.models ?? [])
+              .filter((name) => !已知.has(name))
+              .filter((name) => 查询 === '' || name.toLowerCase().includes(查询))
+            const 无结果 = 分组s.length === 0 && 其它.length === 0
+            return (
+              <div className="menu model-menu">
+                <div className="menu-head">选择模型{模型切换中 ? ' · 切换中…' : ''}</div>
+                <input
+                  className="model-search"
+                  placeholder="搜索模型或供应商…"
+                  value={模型搜索}
+                  autoFocus
+                  onChange={(event) => { set模型搜索(event.target.value) }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape') { event.preventDefault(); setModelMenu(false) }
                   }}
-                >
-                  <span className="g">{option.id === model ? '●' : '○'}</span>
-                  {option.label}
-                  <span className="key">{option.note}</span>
-                </button>
-              ))}
-            </div>
-          ) : null}
+                />
+                {模型错误 === null ? null : <div className="model-error">{模型错误}</div>}
+                {模型数据 === null ? <div className="model-note">读取模型列表…</div> : null}
+                <div className="model-list">
+                  {分组s.map((group) => (
+                    <div className="model-group" key={group.id}>
+                      <div className="model-group-head">
+                        {group.name}
+                        {group.active ? <span className="model-group-tag">当前供应商</span> : null}
+                      </div>
+                      {group.models.map((item) => {
+                        const 上下文 = item.contextWindowTokens === undefined ? '' : `${String(item.contextWindowTokens)} 上下文`
+                        return (
+                          <button
+                            className={item.name === model ? 'menu-item model-row sel' : 'menu-item model-row'}
+                            key={`${group.id}/${item.name}`}
+                            disabled={模型切换中}
+                            onClick={() => { void 切模型(item.name) }}
+                          >
+                            <span className="g">{item.name === model ? '●' : '○'}</span>
+                            <span className="model-row-main">
+                              <span className="model-name">{item.name}</span>
+                              <span className="model-provider">{group.name}</span>
+                            </span>
+                            <span className="key">{item.name === model ? (上下文 === '' ? '当前' : `当前 · ${上下文}`) : 上下文}</span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  ))}
+                  {其它.length === 0 ? null : (
+                    <div className="model-group">
+                      <div className="model-group-head">其它</div>
+                      {其它.map((name) => (
+                        <button
+                          className={name === model ? 'menu-item model-row sel' : 'menu-item model-row'}
+                          key={`other/${name}`}
+                          disabled={模型切换中}
+                          onClick={() => { void 切模型(name) }}
+                        >
+                          <span className="g">{name === model ? '●' : '○'}</span>
+                          <span className="model-row-main"><span className="model-name">{name}</span></span>
+                          {name === model ? <span className="key">当前</span> : null}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                {无结果 && 模型数据 !== null ? <div className="model-note">没有匹配的模型。</div> : null}
+              </div>
+            )
+          })() : null}
         </span>
         {busy ? (
           <button className="stop" title="停止" aria-label="停止" onClick={() => onStop?.()}>

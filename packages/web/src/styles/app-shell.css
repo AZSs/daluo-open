@@ -732,3 +732,28 @@
   .shell-x:hover { color: var(--text); }
   .shell-out { margin: 7px 0 0; padding: 8px; max-height: 220px; overflow: auto; border-radius: 7px; background: var(--panel); border: 1px solid var(--border); font-family: var(--mono); font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
   .shell-empty { margin-top: 6px; color: var(--text-3); font-size: 11.5px; }
+
+  /* ── 模型选择菜单（搜索 + 供应商分组，2026-11-20） ─────────────────── */
+  .model-menu {
+    position: absolute; bottom: 36px; right: 0; width: 340px; margin-bottom: 0;
+    max-height: 420px; display: flex; flex-direction: column; padding: 6px;
+  }
+  .model-search {
+    margin: 2px 4px 6px; padding: 6px 8px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--panel-2);
+    color: var(--text); font-size: 12.5px; outline: none;
+  }
+  .model-search:focus { border-color: var(--border-strong); }
+  .model-list { overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+  .model-group { display: flex; flex-direction: column; gap: 1px; }
+  .model-group-head {
+    display: flex; align-items: center; gap: 6px;
+    padding: 8px 8px 3px; font-size: 11px; color: var(--text-3);
+  }
+  .model-group-tag { font-size: 10px; color: var(--accent); border: 1px solid var(--border); border-radius: 999px; padding: 0 6px; }
+  .model-row { align-items: center; }
+  .model-row-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; margin-right: 8px; }
+  .model-name { font-size: 12.5px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 170px; }
+  .model-provider { font-size: 10.5px; color: var(--text-3); }
+  .model-note { padding: 8px; font-size: 11.5px; color: var(--text-3); }
+  .model-error { margin: 2px 6px 4px; font-size: 11.5px; color: var(--red); }
