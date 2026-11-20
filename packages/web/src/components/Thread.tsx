@@ -41,8 +41,13 @@ interface ThreadProps {
   readonly focusSeq?: number
 }
 
-/** 执行中的进度行：每秒自增，结束后整行消失（参考形态：「思考中，用时 N 秒…」）。 */
-function 思考中() {
+/**
+ * 执行中的进度行（2026-11-20 补两种「不是卡住，但看起来像卡住」的状态）：
+ * - 有挂起的提问/审批 ⇒ 这一轮在**等你回答**（显示「等待你确认」，别让它看起来像模型在发呆）；
+ * - 长时间没有新事件 ⇒ 显示「已 N 秒无新输出（仍在跑，可停止）」——真挂住的证据在这里，
+ *   而不是只给一个一直滚的「思考中」。
+ */
+function 思考中({ 等确认, 静默秒 }: { readonly 等确认: number; readonly 静默秒: number }) {
   const 起点 = useRef(Date.now())
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
@@ -54,7 +59,11 @@ function 思考中() {
     <div className="working" aria-live="polite">
       <span className="work-mark g" aria-hidden="true">✦</span>
       <span className="work-dots" aria-hidden="true"><i /><i /><i /></span>
-      思考中，用时 {秒} 秒…
+      {等确认 > 0
+        ? <span>等待你确认（{等确认} 条待回答）· 已 {秒} 秒</span>
+        : 静默秒 >= 15
+          ? <span>已 {静默秒} 秒无新输出（仍在跑，可停止）· 已 {秒} 秒</span>
+          : <span>思考中，用时 {秒} 秒…</span>}
     </div>
   )
 }
@@ -246,6 +255,17 @@ function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewCh
 
 /** 会话流：真 thread（`/thread` 投影）+ 流式文本 + 历史分页 + 载入/失败/空态。 */
 export function Thread({ view, loading, error, liveText, liveDropped = 0, visible, onLoadEarlier, onRetry, onBack, questions, expired, onAnswer, busy, onViewChanges, onFork, onReanswer, focusSeq }: ThreadProps) {
+  /** 最近一次「有变化」的时刻（view / 流式正文 / 待答数变化）——静默提示用它，不用挂载时间。 */
+  const 最后活动 = useRef(Date.now())
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { 最后活动.current = Date.now() }, [view, liveText, questions.length])
+  const [活动时钟, set活动时钟] = useState(() => Date.now())
+  useEffect(() => {
+    if (!busy) return
+    const timer = setInterval(() => { set活动时钟(Date.now()) }, 1000)
+    return () => { clearInterval(timer) }
+  }, [busy])
+  const 静默秒 = Math.max(0, Math.round((活动时钟 - 最后活动.current) / 1000))
   // 每一轮的文件改动（服务端真快照 diff）：只在**不忙**时取——跑着取到的是半截数字，
   // 且每落一条助手消息都重取会把服务端 git 打爆。收尾后 busy 翻 false 再取，正好是整轮的终值。
   const 会话名 = view?.session
@@ -530,7 +550,7 @@ export function Thread({ view, loading, error, liveText, liveDropped = 0, visibl
         })
       })()}
 
-      {busy ? <思考中 /> : null}
+      {busy ? <思考中 等确认={questions.length} 静默秒={静默秒} /> : null}
 
       {liveText === '' ? null : (
         <div className="turn">

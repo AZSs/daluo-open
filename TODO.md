@@ -446,6 +446,13 @@
 - [x] **run 收尾后进程被后台任务吊住**（2026-11-19，GitHub issue #48）—— **已落**（`shutdown()` + `unref` +
   结构化输出 `background_tasks_pending`；墙钟 60388ms → 383ms）。
   - 判据 / 落法 / 验证的原文 → `TODO-archive/done-evidence.md` §「run 收尾后进程被后台任务吊住」
+- [x] **运行中进度行分三态（2026-11-20 用户反馈）** —— 反馈「输出完了，为什么状态还没结束」：
+  `运行中` 由服务端 `/running` 轮询决定（`ConversationView` 2s 一次），文本输出完不代表 run 结束
+  （agent 可能还在后续请求/工具/等确认/stalled provider）。进度行现在分三态：
+  · 有挂起提问/审批 → 「等待你确认（N 条待回答）」；
+  · ≥15s 无新事件 → 「已 N 秒无新输出（仍在跑，可停止）」；
+  · 否则「思考中，用时 N 秒」。
+  验证：typecheck exit 0；vite build 通过；lint 绿。`spec/web-ui.md` 决策 86 同步。
 - [x] **弹层关闭口径统一（2026-11-20 用户口径）** —— 权限档 / 模型 / @ 候选 / 斜杠指令的弹层
   此前只靠"再点一次触发器"关；现在通用 hook `useDismissPopover`：**点空白区 + Esc** 都关
   （容器=触发器+弹层；Esc capture 阶段 stopPropagation，只关弹层不触发全局快捷键）；权限档与
