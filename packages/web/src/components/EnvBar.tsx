@@ -61,8 +61,18 @@ export function EnvBar({ rightText, align }: EnvBarProps) {
     const onDown = (event: MouseEvent): void => {
       if (容器.current?.contains(event.target as Node) === false) set菜单(null)
     }
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      set菜单(null)
+    }
     document.addEventListener('mousedown', onDown)
-    return () => { document.removeEventListener('mousedown', onDown) }
+    document.addEventListener('keydown', onKey, true)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey, true)
+    }
   }, [菜单])
 
   const 开菜单 = async (next: Exclude<菜单, null>): Promise<void> => {

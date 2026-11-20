@@ -446,6 +446,11 @@
 - [x] **run 收尾后进程被后台任务吊住**（2026-11-19，GitHub issue #48）—— **已落**（`shutdown()` + `unref` +
   结构化输出 `background_tasks_pending`；墙钟 60388ms → 383ms）。
   - 判据 / 落法 / 验证的原文 → `TODO-archive/done-evidence.md` §「run 收尾后进程被后台任务吊住」
+- [x] **弹层关闭口径统一（2026-11-20 用户口径）** —— 权限档 / 模型 / @ 候选 / 斜杠指令的弹层
+  此前只靠"再点一次触发器"关；现在通用 hook `useDismissPopover`：**点空白区 + Esc** 都关
+  （容器=触发器+弹层；Esc capture 阶段 stopPropagation，只关弹层不触发全局快捷键）；权限档与
+  模型菜单互斥打开。右栏 `+` 菜单、输入卡下方环境条菜单同一口径（环境条补 Esc）。
+  验证：typecheck exit 0；vite build 通过；lint 绿。`spec/web-ui.md` 决策 85 同步。
 - [x] **上下文环微调（2026-11-20 用户口径）** —— 「上下文后边不需要加横线，百分比放在圆圈内部」：
   环 18→24px、半径 9.5、中心 8px 读数（tabular-nums，100% 也不溢出），删掉环旁那根「—」；
   无读数（`ctx —`）只画空环。`spec/web-ui.md` 决策 84 同步。

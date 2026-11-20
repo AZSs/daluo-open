@@ -1,7 +1,8 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 
 import { slashCommands } from '../data.ts'
 import { 上下文档位, 解析上下文百分比 } from '../ctxUsage.ts'
+import { 用外点与Esc关闭 } from '../useDismissPopover.ts'
 import { fetchRefs, type RefCandidate } from '../sessionInput.ts'
 import { composePrompt, refLabel, type MentionRef } from '../composerMentions.ts'
 import { fetchModels, setModel as 切换模型API, type ModelsData } from '../api.ts'
@@ -94,6 +95,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   { value, onChange, onSend, contextLabel, empty = false, busy = false, onStop, onQueue, onInterjectAll, profile, onProfile, session, planMode = false, planDisabled = false, onTogglePlan },
   ref,
 ) {
+  const profileWrap = useRef<HTMLSpanElement>(null)
+  const modelWrap = useRef<HTMLSpanElement>(null)
+  const mentionMenu = useRef<HTMLDivElement>(null)
+  const slashMenu = useRef<HTMLDivElement>(null)
+  const 关权限菜单 = useCallback(() => { setProfileMenu(false) }, [])
+  const 关模型菜单 = useCallback(() => { setModelMenu(false) }, [])
+  const 关候选菜单 = useCallback(() => { setMenu(null) }, [])
   const [profileMenu, setProfileMenu] = useState(false)
   const [确认危险, set确认危险] = useState(false)
   const textarea = useRef<HTMLTextAreaElement>(null)
@@ -142,6 +150,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   useEffect(() => {
     if (图片发送提示(附件, 图片能力?.vision ?? null) === null) set输入提示(null)
   }, [附件, 图片能力])
+
+  // 弹层关闭：点空白区 / Esc（四个选择器的弹层共用一套口径；同时只允许一个弹层开着）
+  用外点与Esc关闭({ 打开: profileMenu, 关闭: 关权限菜单, 容器: profileWrap })
+  用外点与Esc关闭({ 打开: modelMenu, 关闭: 关模型菜单, 容器: modelWrap })
+  用外点与Esc关闭({ 打开: menu?.kind === 'mention', 关闭: 关候选菜单, 容器: mentionMenu })
+  用外点与Esc关闭({ 打开: menu?.kind === 'slash', 关闭: 关候选菜单, 容器: slashMenu })
 
   const focus = (): void => {
     textarea.current?.focus()
@@ -425,7 +439,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       ) : null}
 
       {menu?.kind === 'mention' ? (
-        <div className="menu">
+        <div className="menu" ref={mentionMenu}>
           <div className="menu-head">
             <span>引用文件 · 工作区 daluo</span>
             <span style={{ marginLeft: 'auto' }}>↑↓ 选择 · Enter 插入 · Esc 关闭</span>
@@ -452,7 +466,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       ) : null}
 
       {menu?.kind === 'slash' ? (
-        <div className="menu">
+        <div className="menu" ref={slashMenu}>
           <div className="menu-head">
             <span>技能与指令</span>
             <span style={{ marginLeft: 'auto' }}>Tab 补全 · Enter 执行 · Esc 关闭</span>
@@ -601,11 +615,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         </button>
         <span className="grow" />
         {onProfile === undefined ? null : (
-          <span style={{ position: 'relative' }}>
+          <span style={{ position: 'relative' }} ref={profileWrap}>
             <button
               className={profile === 'danger-full' ? 'model-chip profile-chip danger' : 'model-chip profile-chip'}
               title="切换这个会话的权限档（写 policy/profile，下一轮生效）"
-              onClick={() => { setProfileMenu((open) => !open) }}
+              onClick={() => {
+                setProfileMenu((open) => !open)
+                setModelMenu(false)
+                setMenu(null)
+              }}
             >
               <span className="g" style={{ fontSize: '11px' }}>⛨</span>
               {profile === undefined ? '缺省档' : 档名[profile]}
@@ -650,12 +668,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         >
           ◐ 计划模式
         </button>
-        <span style={{ position: 'relative' }}>
+        <span style={{ position: 'relative' }} ref={modelWrap}>
           <button
             className="model-chip"
             title="选择模型"
             onClick={() => {
               setModelMenu((open) => !open)
+              setProfileMenu(false)
+              setMenu(null)
             }}
           >
             <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'var(--green)', display: 'inline-block' }} />
