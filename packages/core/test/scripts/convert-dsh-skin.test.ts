@@ -5,6 +5,10 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import {
   TOKEN映射,
+  作用域选择器,
+  作用域规则,
+  拆选择器,
+  拆分规则,
   解析token规则,
   解析值,
   读清单,
@@ -81,7 +85,9 @@ describe('转换', () => {
     expect(report.未映射).toContain('--dsw-skin-tint')
     // 这份 CSS 只在 dark 里声明了 bg-base/label-primary ⇒ 其余映射项「dark 缺值」如实记，不补猜
     expect(report.缺值.map((项) => 项.大罗).sort()).toEqual(['--accent', '--border', '--panel'])
-    expect(report.丢弃规则).toBe(1) // `.some-l2-selector`
+    // L2 规则保留并作用域到 html[data-dsh-skin]（不再丢弃）
+    expect(report.作用域规则).toBeGreaterThanOrEqual(1)
+    expect(report.拒绝规则).toBe(0)
     expect(report.说明.join('\n')).toContain('patches.css')
 
     // light：--bg 是 #f6f6f7；--panel 里的 scrim 引用被解析成 0
@@ -125,6 +131,55 @@ describe('转换', () => {
     expect(TOKEN映射['--dsw-alias-bg-layer-2']).toBe('--panel-2')
     expect(TOKEN映射['--dsw-alias-bg-layer-3']).toBe('--panel-2')
     expect(TOKEN映射['--dsw-alias-label-primary']).toBe('--text')
+  })
+})
+
+describe('L2/L3：作用域与安全管线', () => {
+  it('选择器拆分（括号感知）与作用域前缀', () => {
+    expect(拆选择器('a:not(.x, .y), [role="dialog"], ::selection')).toEqual(['a:not(.x, .y)', '[role="dialog"]', '::selection'])
+    expect(作用域选择器(':root', 's1')).toBe('html[data-dsh-skin="s1"]')
+    expect(作用域选择器('body::-webkit-scrollbar', 's1')).toBe('html[data-dsh-skin="s1"] body::-webkit-scrollbar')
+    expect(作用域选择器('html[data-dsh-skin="s1"] a', 's1')).toBe('html[data-dsh-skin="s1"] a')
+  })
+
+  it('★ 非 token 规则保留并作用域；parent 内的 var(--dsw) 改写成大罗 token（认不出的进报告）', () => {
+    const css = ':root { --dsw-alias-bg-base: #fff; }\n[data-dsh-part="dialog"] { background: var(--dsw-alias-bg-layer-1); color: var(--dsw-nope, red); }\n'
+    const { report, css: 出 } = 转换皮肤({ manifest: 清单, css, 源目录: '/skin' })
+    expect(出).toContain('html[data-dsh-skin="test-skin"] [data-dsh-part="dialog"]')
+    expect(出).toContain('var(--panel)')
+    expect(出).toContain('color: red') // 回退值兜底
+    expect(report.未解析引用).toContain('--dsw-nope')
+  })
+
+  it('@import / 外部 URL 被安全管线拒绝并计数；@media 递归作用域', () => {
+    const css = [
+      '@import url("https://evil.test/x.css");',
+      'a { color: red; background: url(https://evil.test/a.png); }',
+      '@media (prefers-reduced-motion: reduce) { a { transition: none; } }',
+    ].join('\n')
+    const { report, css: 出 } = 转换皮肤({ manifest: 清单, css, 源目录: '/skin' })
+    expect(report.拒绝规则).toBeGreaterThanOrEqual(2)
+    expect(出).not.toContain('evil.test')
+    expect(出).toContain('@media (prefers-reduced-motion: reduce)')
+    expect(出).toContain('html[data-dsh-skin="test-skin"] a { transition: none; }')
+  })
+
+  it('patches.css（L3）拼进输出并同样作用域', () => {
+    const { report, css: 出 } = 转换皮肤({
+      manifest: { ...清单, hasPatches: true, patches: 'patches.css' },
+      css: ':root { --dsw-alias-bg-base: #fff; }',
+      patchesCss: '[id="root"] { color: var(--dsw-alias-label-primary); }',
+      源目录: '/skin',
+    })
+    expect(出).toContain('html[data-dsh-skin="test-skin"] [id="root"]')
+    expect(出).toContain('var(--text)')
+    expect(report.作用域规则).toBeGreaterThanOrEqual(1)
+  })
+
+  it('拆分规则：能处理 @media 嵌套块与注释', () => {
+    const 规则 = 拆分规则('/* c */\n@media (min-width: 1px) { a { color: red; } }\nb { color: blue; }')
+    expect(规则.map((条) => 条.prelude)).toEqual(['@media (min-width: 1px)', 'b'])
+    expect(规则[0]!.body).toContain('a { color: red; }')
   })
 })
 

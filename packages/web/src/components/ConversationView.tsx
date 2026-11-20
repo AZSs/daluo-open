@@ -285,7 +285,7 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
         />
       )}
 
-      <div className="thread" ref={threadRef}>
+      <div className="thread" ref={threadRef} data-dsh-part="scrollport">
         {thread.stream === 'closed' && thread.view !== null ? (
           <div className="conn-banner">
             <span className="warn">⚠</span>
@@ -316,7 +316,7 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
         </div>
       </div>
 
-      <div className="composer-wrap">
+      <div className="composer-wrap" data-dsh-surface="composer">
         {toast === null ? null : <div className="goal-toast">{toast}</div>}
         {thread.view?.goal === undefined ? null : (
           <GoalBar

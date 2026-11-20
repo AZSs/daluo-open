@@ -32,7 +32,7 @@ export function ForkDoneDialog({ info, onBackToSource, onClose }: {
     >
       <div
         className="modal-card fork-done"
-        role="dialog"
+        role="dialog" data-dsh-part="dialog"
         aria-label="已分叉到新会话"
         onClick={(event) => {
           event.stopPropagation()

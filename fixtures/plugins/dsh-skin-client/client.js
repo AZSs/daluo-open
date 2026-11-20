@@ -11,11 +11,28 @@ export default {
     const response = await fetch('/plugin-data/dsh-skin/theme.json')
     const data = await response.json()
     const 清理 = []
+    const 皮肤id = typeof data.active === 'string' ? data.active : ''
+    const 同步皮肤标记 = () => {
+      const 暗 = document.documentElement.dataset.theme === 'dark'
+      // L2/L3 选择器作用域在 html[data-dsh-skin]；body[data-ds-dark-theme] 是 dsh 的暗色标记，镜像过来
+      if (皮肤id !== '' && 皮肤id !== 'off') document.documentElement.dataset.dshSkin = 皮肤id
+      else delete document.documentElement.dataset.dshSkin
+      document.body.toggleAttribute('data-ds-dark-theme', 暗)
+    }
+    同步皮肤标记()
+    const 观察主题 = new MutationObserver(同步皮肤标记)
+    观察主题.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+
     const style = document.createElement('style')
     style.dataset.daluoSkin = 'dsh-skin'
     style.textContent = typeof data.css === 'string' ? data.css : ''
     document.head.appendChild(style)
-    清理.push(() => style.remove())
+    清理.push(() => {
+      style.remove()
+      观察主题.disconnect()
+      delete document.documentElement.dataset.dshSkin
+      document.body.removeAttribute('data-ds-dark-theme')
+    })
 
     const 背景 = data.backgroundMedia
     if (背景 !== null && typeof 背景 === 'object' && typeof data.assetBase === 'string' && data.assetBase !== '') {

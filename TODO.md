@@ -540,8 +540,13 @@
     `--theme-json` 产出 sidecar（light/dark src+scrim）、loader 把皮肤 `assets/` 挂成同源静态资源、
     客户端注入固定壁纸层并跟随 `html[data-theme]` 切遮罩；另有 `pluginUi` 皮肤选择行（写
     `<skinsDir>/active.json` 0600）。实测 blue-fantasy：映射 18 / 未映射 70 / patches+hooks 未吸收；
-    转换 CSS 928 字符、壁纸素材真取 200（image/jpeg 214,984 字节 1920×1079）。验证：转换器 7 例全绿 +
-    真 serve 端到端（manifest / theme.json / 壁纸 URL）。边界：L2/L3 语义选择器与 hooks 不吸收。
+    **L2/L3 同日吸收**：L2/L3 规则保留并作用域到 `html[data-dsh-skin]`（`var(--dsw-*)` 改写、
+    `@import`/`@font-face`/外部 URL 拒绝计数、`@media` 递归）；页面侧补语义属性
+    （surface: root/sidebar/conversation/composer/details/settings；part: dialog/message-row/
+    message-body/scrollport/composer-input/queue-dock/new-session）。实测 blue-fantasy：映射 23 / 未映射 65 /
+    **作用域规则 103** / 拒绝 0 / 未解析引用 0；产出 CSS 25,253 字符；真 serve：theme.json 200
+    （176 处作用域）、含 dialog 与 scrollbar 规则、壁纸仍 200（214,984 字节）。验证：转换器 12 例全绿。
+    边界：hooks 与皮肤中心的列表/试穿/持久化 UI 不吸收。
   - [ ] **P2b-2：dsh 通用客户端插件兼容 façade**（`__ModuleLoader__.load` / `ctx.slots.*` / dsh client
     包注入 / locale/theme）——**等第一个真需要它的插件**再做（skin-center 已证明「跑原样」不现实；
     没有真实消费方前不预造，同决策 4 的顺序）。

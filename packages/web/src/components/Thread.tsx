@@ -187,10 +187,10 @@ function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewCh
     window.setTimeout(() => { set复制态(null) }, 2000)
   }
   return (
-    <div className="turn" data-seq={首条?.seq} data-seq-list={parts.map((part) => String(part.seq)).join(' ')}>
+    <div className="turn" data-dsh-part="message-row" data-seq={首条?.seq} data-seq-list={parts.map((part) => String(part.seq)).join(' ')}>
       <div className="ai">
         <div className="ai-avatar g">●</div>
-        <div className="ai-body">
+        <div className="ai-body" data-dsh-part="message-body">
           <div className="ai-head">
             <span className="ai-name">大罗</span>
             {model === undefined ? null : <span className="ai-model">{model}</span>}

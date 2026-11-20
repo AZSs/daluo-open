@@ -1,18 +1,21 @@
 /**
- * **dsh 皮肤资产 → 大罗主题（L1 token 层）转换器**（`spec/dsh-plugin-adaptation.md` B 类车道的第一笔真实吸收）。
+ * **dsh 皮肤资产 → 大罗主题**转换器（`spec/dsh-plugin-adaptation.md` B 类车道）。
  *
- * 背景：社区皮肤（如 skin-center 的 `blue-fantasy`）是「`skin.json` 清单 + `skin.css`」的数据包，
- * 其中 L1 层只是**把 dsh 的设计 token（`--dsw-*`）重映射成另一套色板**。dsh 的皮肤中心运行时
- * （slot/remotes/index tap/hooks）大罗不照搬（不是同一套壳），但**这套色板本身是可复用的资产**。
- * 本转换器只做一件确定的事：把 `skin.css` 里的 `--dsw-*` 声明解析出来，按映射表换成大罗的
- * `:root` / `[data-theme="dark"]` token。
+ * 皮肤 = `skin.json` + `skin.css`（L1 token 重映射 + L2 语义选择器）+ `patches.css`（L3 自由选择器）
+ * + 背景媒体 + 可选 hooks。dsh 的皮肤中心运行时（slot/remotes/index tap/hooks）大罗不照搬，
+ * 但**皮肤资产本身可复用**：
  *
- * **明确不做**（报告里逐条计数，不假装覆盖）：
- * - L2/L3（语义选择器、`patches.css` 自由选择器）——依赖 dsh 的 DOM 结构与 `data-slot` 标记；
- * - `backgroundMedia`（壁纸/插画）、`hooks.mjs`（受信逃逸舱）、preview 资源——那是皮肤中心的运行时；
- * - 不改写、不复制皮肤内容进仓库：转换在**用户机器上**跑，输出到用户指定路径。
+ * - **L1**：`--dsw-*` → 大罗 token（`:root` / `[data-theme="dark"]`），`var()` 引用解析；
+ * - **L2/L3**：非 token 规则**保留**，每条选择器强制作用域到 `html[data-dsh-skin="<id>"]`
+ *   （大罗页面在激活皮肤时置这个属性；L2 的目标由页面补 `data-dsh-surface/part/plugin` 属性）；
+ *   `var(--dsw-*)` 引用改写成对应大罗 token（认不出的进报告，不猜）；
+ * - **安全**：`@import` / `@font-face` / 外部或 `data:` URL 一律**拒绝并报告**（同皮肤中心安全管线口径）；
+ *   `@media`/`@supports` 递归作用域；`@keyframes` 原样保留（皮肤自带动画名）。
  *
- * 退出码：0 成功 / 1 没有可映射的 token（皮肤不是 L1 色板，转换没有意义）/ 2 输入非法（用法、路径、清单坏）。
+ * **不做**：hooks（受信逃逸舱）、皮肤中心的列表/试穿/持久化 UI。
+ * **不复制皮肤内容进仓库**：转换在用户机器上跑，输出到用户指定路径。
+ *
+ * 退出码：0 成功 / 1 没有可映射的 token（不是色板皮肤）/ 2 输入非法。
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -38,17 +41,28 @@ export const TOKEN映射: Readonly<Record<string, string>> = {
   '--dsw-alias-button-info-fill': '--accent',
   '--dsw-alias-interactive-bg-hover': '--accent-soft',
   '--dsw-alias-interactive-bg-active': '--accent-soft',
+  // L2/L3 里会引用到、语义明确的几个（tooltip/侧栏/气泡等）
+  '--dsw-alias-tooltip-fg': '--text',
+  '--dsw-alias-tooltip-bg': '--panel',
+  '--dsw-specific-sidebar-fill': '--panel',
+  '--dsw-specific-bubble': '--panel-2',
+  '--dsw-alias-state-business-primary': '--accent',
 }
 
-/** 皮肤清单里我们真的用到/识别到的字段（其余字段原样忽略，报告里说明）。 */
+/** 反向表：dsh token → 大罗 token（作用域规则里的 var() 改写用）。 */
+const 反查 = new Map(Object.entries(TOKEN映射))
+
+/** 皮肤清单里我们真的用到/识别到的字段。 */
 export interface SkinManifest {
   id: string
   name: string
   version?: string
   stylesheet: string
+  /** L3 补丁（相对路径；缺省没有）。 */
+  patches?: string
   hasPatches: boolean
   backgroundMedia: boolean
-  /** 原样留给消费端（`sidecar`）：light/dark 的 src + scrim 渐变（没有背景媒体 = 缺席）。 */
+  /** 原样留给消费端（`sidecar`）：light/dark 的 src + scrim 渐变。 */
   background?: Record<string, unknown>
   hooks: boolean
 }
@@ -65,18 +79,27 @@ export interface 转换报告 {
   name: string
   源目录: string
   源样式表: string
-  /** 成功映射的 token（light/dark 各一份解析后的值）。 */
   映射: 映射条目[]
-  /** 没映射的 dsh token（名字 + 计数；逐条列名字便于下一个人补表）。 */
   未映射: string[]
-  /** 大罗 token 里拿不到值的（比如皮肤只在 dark 里声明了）：如实记，不补猜。 */
   缺值: Array<{ 大罗: string; 模式: 'light' | 'dark' }>
-  /** 被丢弃的规则数（L2/L3 选择器、root/body 的基础色等）。 */
-  丢弃规则: number
+  /** 作用域到 `html[data-dsh-skin]` 的 L2/L3 规则数（含 patches）。 */
+  作用域规则: number
+  /** 被安全管线拒绝的规则数（@import / @font-face / 外部 URL）。 */
+  拒绝规则: number
+  /** 作用域规则里认不出的 `var(--dsw-*)` 引用（名字去重）。 */
+  未解析引用: string[]
   说明: string[]
 }
 
-/** 读清单并校验最小形状（fail loud：皮肤中心用 schema，这里只校验转换必需的三项）。 */
+export interface 皮肤主题Sidecar {
+  id: string
+  name: string
+  version?: string
+  源目录: string
+  backgroundMedia: Record<string, unknown> | null
+}
+
+/** 读清单并校验最小形状。 */
 export function 读清单(skinDir: string): SkinManifest {
   const file = join(skinDir, 'skin.json')
   if (!existsSync(file)) throw new Error(`皮肤目录里没有 skin.json：${skinDir}`)
@@ -95,44 +118,90 @@ export function 读清单(skinDir: string): SkinManifest {
   if (id === '' || name === '' || stylesheet === '') {
     throw new Error(`skin.json 缺 id / name / contributes.stylesheet：${file}`)
   }
+  const patches = typeof contributes.patches === 'string' ? contributes.patches : undefined
   return {
     id,
     name,
     ...(typeof 记.version === 'string' ? { version: 记.version } : {}),
     stylesheet,
-    hasPatches: typeof contributes.patches === 'string',
+    ...(patches === undefined ? {} : { patches }),
+    hasPatches: patches !== undefined,
     backgroundMedia: contributes.backgroundMedia !== undefined,
-    background: typeof contributes.backgroundMedia === 'object' && contributes.backgroundMedia !== null
-      ? (contributes.backgroundMedia as Record<string, unknown>)
-      : undefined,
+    ...(typeof contributes.backgroundMedia === 'object' && contributes.backgroundMedia !== null
+      ? { background: contributes.backgroundMedia as Record<string, unknown> }
+      : {}),
     hooks: typeof 记.facets === 'object' && 记.facets !== null && (记.facets as Record<string, unknown>).client !== undefined,
   }
 }
 
-/** 从 CSS 文本里抠「每段 selector → token 声明表」（只收 `--dsw-*`）。 */
+/** CSS 规则（`prelude` 是选择器或 `@media …` 的头部）。 */
+export interface Css规则 {
+  prelude: string
+  body: string
+  atRule: boolean
+}
+
+/** 括号感知的顶层规则扫描（支持 `@media` 这种嵌套块；不做完整 CSS 语法，够转换用）。 */
+export function 拆分规则(css: string): Css规则[] {
+  const 出: Css规则[] = []
+  let i = 0
+  while (i < css.length) {
+    while (i < css.length && /\s/u.test(css[i] ?? '')) i += 1
+    if (i >= css.length) break
+    if (css.startsWith('/*', i)) {
+      const end = css.indexOf('*/', i + 2)
+      i = end < 0 ? css.length : end + 2
+      continue
+    }
+    let depth = 0
+    let 起 = i
+    let 找到 = false
+    while (i < css.length) {
+      const ch = css[i]
+      if (ch === '{') {
+        if (depth === 0) 找到 = true
+        depth += 1
+      } else if (ch === '}') {
+        depth -= 1
+        if (depth === 0) {
+          i += 1
+          break
+        }
+      }
+      i += 1
+    }
+    if (!找到) break
+    const 整块 = css.slice(起, i)
+    const brace = 整块.indexOf('{')
+    const prelude = 整块.slice(0, brace).trim()
+    let body = 整块.slice(brace + 1)
+    if (body.endsWith('}')) body = body.slice(0, -1)
+    出.push({ prelude, body, atRule: prelude.startsWith('@') })
+  }
+  return 出
+}
+
+/** 从 CSS 文本里抠「每段 selector → token 声明表」（只收 `--dsw-*`；兼容旧判据）。 */
 export function 解析token规则(css: string): Array<{ selector: string; tokens: Record<string, string> }> {
   const 结果: Array<{ selector: string; tokens: Record<string, string> }> = []
-  for (const 匹配 of css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)) {
-    const selector = (匹配[1] ?? '').trim()
-    const body = 匹配[2] ?? ''
+  for (const 条 of 拆分规则(css)) {
+    if (条.atRule) continue
     const tokens: Record<string, string> = {}
-    for (const decl of body.matchAll(/(--dsw-[a-zA-Z0-9-]+)\s*:\s*([^;]+);/gu)) {
+    for (const decl of 条.body.matchAll(/(--dsw-[a-zA-Z0-9-]+)\s*:\s*([^;]+);/gu)) {
       tokens[decl[1] ?? ''] = (decl[2] ?? '').trim()
     }
-    结果.push({ selector, tokens })
+    结果.push({ selector: 条.prelude, tokens })
   }
   return 结果
 }
 
-/** 解析值里的 `var(--dsw-*)` 引用（多趟；`--dsw-skin-scrim` 固定当 0）。 */
+/** 解析值里的 `var(--dsw-*)` 引用（多趟；`--dsw-skin-scrim` 按 `keepScrim` 保留/固定 0）。 */
 export function 解析值(value: string, tokens: Record<string, string>, depth = 0, keepScrim = true): { value: string; unresolved: boolean } {
   if (depth > 8) return { value, unresolved: true }
   let 变 = false
   let unresolved = false
   const 出 = value.replace(/var\(\s*(--dsw-[a-zA-Z0-9-]+)\s*(?:,\s*([^)]*))?\)/gu, (_all, name: string, fallback?: string) => {
     变 = true
-    // scrim 是「背景遮罩强度」：dsh 运行时按滑杆写；大罗这边由主题自己给缺省值，
-    // 保留 `var()` 引用并在产出里定义 `--dsw-skin-scrim`（有壁纸时 1 = 半透明面板，否则 0）。
     if (name === '--dsw-skin-scrim') return keepScrim ? `var(${name}, 0)` : '0'
     const 目标 = tokens[name]
     if (目标 !== undefined && 目标 !== value) {
@@ -146,31 +215,135 @@ export function 解析值(value: string, tokens: Record<string, string>, depth =
   return { value: 变 ? 出 : value, unresolved }
 }
 
-/** 一次转换：清单 + CSS 文本 → 报告 + 输出 CSS。纯函数（判据不需要磁盘）。 */
-export function 转换皮肤(input: { manifest: SkinManifest; css: string; 源目录: string }): {
+/** 逗号拆分选择器列表（括号感知：`:not(a, b)` 不能被拆开）。 */
+export function 拆选择器(selector: string): string[] {
+  const 出: string[] = []
+  let depth = 0
+  let 起 = 0
+  for (let i = 0; i < selector.length; i += 1) {
+    const ch = selector[i]
+    if (ch === '(' || ch === '[') depth += 1
+    else if (ch === ')' || ch === ']') depth = Math.max(0, depth - 1)
+    else if (ch === ',' && depth === 0) {
+      出.push(selector.slice(起, i).trim())
+      起 = i + 1
+    }
+  }
+  出.push(selector.slice(起).trim())
+  return 出.filter((项) => 项 !== '')
+}
+
+/** 单条选择器作用域化到 `html[data-dsh-skin="<id>"]`（已在作用域内的不重复加）。 */
+export function 作用域选择器(selector: string, skinId: string): string {
+  const 根 = `html[data-dsh-skin="${skinId}"]`
+  const 干 = selector.trim()
+  if (干 === '' ) return 根
+  if (干.includes('html[data-dsh-skin')) return 干
+  if (干 === ':root' || 干 === 'html') return 根
+  return `${根} ${干}`
+}
+
+/** 不安全声明：外部/协议相对/data URL（皮肤中心安全管线同口径：皮肤只能引用包内素材）。 */
+function 不安全声明(body: string): string | undefined {
+  const url = /url\(\s*['"]?((?:https?:)?\/\/|data:)[^)]*/iu.exec(body)
+  if (url !== null) return `外部/内联 URL：${url[0].slice(0, 60)}`
+  if (/@import/u.test(body)) return '@import'
+  return undefined
+}
+
+/**
+ * 先剥掉**语句级/不可作用域**的 at 规则：`@import`（外部样式）、`@font-face`（字体资产）。
+ * 它们没有「选择器可作用域」，皮肤中心的安全管线同样是拒绝；这里如实计数而不是静默吞。
+ */
+export function 剥离不支持at规则(css: string): { css: string; rejected: string[] } {
+  const rejected: string[] = []
+  let 出 = css.replace(/@import[^;]*;/giu, (all) => {
+    rejected.push(`@import：${all.trim().slice(0, 80)}`)
+    return ''
+  })
+  出 = 出.replace(/@font-face\s*\{[^{}]*\}/giu, () => {
+    rejected.push('@font-face')
+    return ''
+  })
+  return { css: 出, rejected }
+}
+
+/** 把 L2/L3 规则作用域化（含 patches 拼接）；返回 CSS 与统计。 */
+export function 作用域规则(
+  rules: readonly Css规则[],
+  skinId: string,
+  options: { 已用token选择器?: (selector: string) => boolean; 保留引用?: boolean } = {},
+): { css: string; 规则数: number; 拒绝: string[]; 未解析: string[] } {
+  const 段: string[] = []
+  const 拒绝: string[] = []
+  const 未解析: string[] = []
+  let 规则数 = 0
+  /** 改写声明里的 `var(--dsw-*)`：映射到的换成大罗 token；认不出的留下并在报告里点名。 */
+  const 改写声明 = (body: string): string =>
+    body.replace(/var\(\s*(--dsw-[a-zA-Z0-9-]+)\s*(?:,\s*([^)]*))?\)/gu, (_all, name: string, fallback?: string) => {
+      const 大罗 = 反查.get(name)
+      if (大罗 !== undefined) return `var(${大罗}${fallback === undefined ? '' : `, ${fallback.trim()}`})`
+      if (!未解析.includes(name)) 未解析.push(name)
+      return fallback === undefined ? 'initial' : fallback.trim()
+    })
+  const 处理 = (list: readonly Css规则[]): void => {
+    for (const 条 of list) {
+      if (条.atRule) {
+        const 头 = 条.prelude.toLowerCase()
+        if (头.startsWith('@media') || 头.startsWith('@supports')) {
+          const 内 = 作用域规则(拆分规则(条.body), skinId, options)
+          拒绝.push(...内.拒绝)
+          for (const 名 of 内.未解析) if (!未解析.includes(名)) 未解析.push(名)
+          if (内.css.trim() !== '') {
+            段.push(`${条.prelude} {\n${内.css}\n}`)
+            规则数 += 内.规则数
+          }
+          continue
+        }
+        if (头.startsWith('@keyframes')) {
+          段.push(`${条.prelude} {${条.body}}`) // 动画名沿用皮肤命名（冲突概率低；不做改名）
+          continue
+        }
+        拒绝.push(`${条.prelude.split(/\s/u)[0] ?? '(at-rule)'}（不支持）`)
+        continue
+      }
+      if (options.已用token选择器?.(条.prelude) === true) continue // 纯 token 的 :root/暗色块已单独产出
+      const 问题 = 不安全声明(条.body)
+      if (问题 !== undefined) {
+        拒绝.push(`${条.prelude}（${问题}）`)
+        continue
+      }
+      const 选择器s = 拆选择器(条.prelude)
+      if (选择器s.length === 0) continue
+      const 作用域 = 选择器s.map((选择器) => 作用域选择器(选择器, skinId)).join(', ')
+      段.push(`${作用域} {${改写声明(条.body)}}`)
+      规则数 += 1
+    }
+  }
+  处理(rules)
+  return { css: 段.join('\n'), 规则数, 拒绝, 未解析 }
+}
+
+/** 一次转换：清单 + CSS（+ patches CSS）→ 报告 + 输出 CSS + sidecar。 */
+export function 转换皮肤(input: { manifest: SkinManifest; css: string; patchesCss?: string; 源目录: string }): {
   report: 转换报告
   css: string
-  theme: {
-    id: string
-    name: string
-    version?: string
-    源目录: string
-    backgroundMedia: Record<string, unknown> | null
-  }
+  theme: 皮肤主题Sidecar
 } {
   const { manifest } = input
-  const 规则 = 解析token规则(input.css)
+  const 清洗后 = 剥离不支持at规则(input.css)
+  const 规则 = 拆分规则(清洗后.css)
   const light: Record<string, string> = {}
   const dark: Record<string, string> = {}
-  let 丢弃规则 = 0
   for (const 条 of 规则) {
-    const 暗 = /dark/i.test(条.selector)
-    const 根 = /:root|html|body/.test(条.selector) && !暗
-    if (!根 && !暗) {
-      丢弃规则 += 1 // L2/L3 选择器：依赖 dsh DOM 标记，大罗不照搬
-      continue
+    if (条.atRule) continue
+    const 暗 = /dark/i.test(条.prelude)
+    const 根 = /:root|html|body/.test(条.prelude) && !暗
+    if (!根 && !暗) continue
+    for (const decl of 条.body.matchAll(/(--dsw-[a-zA-Z0-9-]+)\s*:\s*([^;]+);/gu)) {
+      const 目标 = 暗 ? dark : light
+      目标[decl[1] ?? ''] = (decl[2] ?? '').trim()
     }
-    Object.assign(暗 ? dark : light, 条.tokens)
   }
 
   const 映射: 映射条目[] = []
@@ -179,42 +352,58 @@ export function 转换皮肤(input: { manifest: SkinManifest; css: string; 源�
   for (const [dsh, 大罗] of Object.entries(TOKEN映射)) {
     const 原值 = light[dsh] ?? dark[dsh]
     if (原值 === undefined) continue
-    const 亮 = light[dsh] === undefined ? undefined : 解析值(light[dsh], light).value
-    const 暗 = dark[dsh] === undefined ? undefined : 解析值(dark[dsh], dark).value
+    const 亮 = light[dsh] === undefined ? undefined : 解析值(light[dsh]!, light).value
+    const 暗 = dark[dsh] === undefined ? undefined : 解析值(dark[dsh]!, dark).value
     if (亮 === undefined) 缺值.push({ 大罗, 模式: 'light' })
     if (暗 === undefined) 缺值.push({ 大罗, 模式: 'dark' })
-    if (亮 !== undefined || 暗 !== undefined) {
-      映射.push({ dsh, 大罗, light: 亮 ?? '', dark: 暗 ?? '' })
-    }
+    if (亮 !== undefined || 暗 !== undefined) 映射.push({ dsh, 大罗, light: 亮 ?? '', dark: 暗 ?? '' })
   }
   for (const 条 of 规则) {
-    for (const name of Object.keys(条.tokens)) {
+    if (条.atRule) continue
+    for (const decl of 条.body.matchAll(/(--dsw-[a-zA-Z0-9-]+)\s*:/gu)) {
+      const name = decl[1] ?? ''
       if (TOKEN映射[name] === undefined) 未映射.add(name)
     }
   }
 
-  // 同一大罗 token 被多个 dsh token 映射：**显式映射表里靠前的赢**（Object.entries 保持插入序）。
   const 亮表 = new Map<string, string>()
   const 暗表 = new Map<string, string>()
   for (const 项 of 映射) {
     if (项.light !== '' && !亮表.has(项.大罗)) 亮表.set(项.大罗, 项.light)
     if (项.dark !== '' && !暗表.has(项.大罗)) 暗表.set(项.大罗, 项.dark)
   }
-  // 有壁纸 ⇒ 面板半透明（scrim=1）；没有 ⇒ 不透明（0）。消费者的背景层只在有背景时启用。
   const scrim = manifest.backgroundMedia ? 1 : 0
   const 亮声明 = [...亮表].map(([key, value]) => `  ${key}: ${value};`).join('\n')
   const 暗声明 = [...暗表].map(([key, value]) => `  ${key}: ${value};`).join('\n')
-  const css = [
+  const tokenCss = [
     `/* 由 scripts/convert-dsh-skin.ts 生成；源：${manifest.id}${manifest.version === undefined ? '' : `@${manifest.version}`}（${manifest.name}） */`,
-    `/* 吸收 L1 token + 背景媒体；L2/L3 选择器与 hooks 未吸收（见转换报告）。 */`,
+    `/* L1 token + L2/L3（作用域 html[data-dsh-skin]）；hooks 与皮肤中心运行时未吸收。 */`,
     亮声明 === '' ? '' : `:root {\n  --dsw-skin-scrim: ${String(scrim)};\n${亮声明}\n}`,
     暗声明 === '' ? '' : `[data-theme="dark"] {\n${暗声明}\n}`,
   ].filter((段) => 段 !== '').join('\n\n')
 
+  // L2：skin.css 里非 token 的规则；L3：patches.css 全量。两者都作用域到皮肤 id。
+  const token选择器 = (选择器: string): boolean => 拆选择器(选择器).every((单条) => 单条 === ':root' || 单条 === 'html' || 单条 === 'body' || /^body\[data-ds-dark-theme\]$/u.test(单条) || /^:root$/u.test(单条))
+  const l2 = 作用域规则(
+    // at 规则（@media/@keyframes）要进作用域器递归处理；纯 token 的 :root/暗色块已单独产出
+    规则.filter((条) => 条.atRule || !token选择器(条.prelude)),
+    manifest.id,
+    { 已用token选择器: token选择器 },
+  )
+  const 补丁清洗 = input.patchesCss === undefined ? { css: '', rejected: [] as string[] } : 剥离不支持at规则(input.patchesCss)
+  const patches规则 = 补丁清洗.css === '' && 补丁清洗.rejected.length === 0
+    ? { css: '', 规则数: 0, 拒绝: [] as string[], 未解析: [] as string[] }
+    : 作用域规则(拆分规则(补丁清洗.css), manifest.id)
+  const scopedCss = [
+    l2.css,
+    patches规则.css,
+    `html[data-dsh-skin="${manifest.id}"] { --dsw-skin-scrim: ${String(scrim)}; }`,
+  ].filter((段) => 段 !== '').join('\n\n')
+
   const 说明: string[] = []
-  if (manifest.hasPatches) 说明.push('皮肤带 patches.css（L3 自由选择器）：未吸收')
-  if (manifest.backgroundMedia) 说明.push('皮肤带 backgroundMedia（壁纸/插画）：未吸收')
-  if (manifest.hooks) 说明.push('皮肤带 hooks.mjs（受信逃逸舱）：未吸收')
+  if (manifest.hasPatches) 说明.push('patches.css（L3）已作用域吸收；其中的 dsh 专属类名不会命中大罗 DOM（无害）')
+  if (manifest.backgroundMedia) 说明.push('backgroundMedia 已吸收（客户端插件铺背景层）')
+  if (manifest.hooks) 说明.push('hooks.mjs（受信逃逸舱）：未吸收')
 
   return {
     theme: {
@@ -232,10 +421,12 @@ export function 转换皮肤(input: { manifest: SkinManifest; css: string; 源�
       映射,
       未映射: [...未映射].sort(),
       缺值,
-      丢弃规则,
+      作用域规则: l2.规则数 + patches规则.规则数,
+      拒绝规则: 清洗后.rejected.length + 补丁清洗.rejected.length + l2.拒绝.length + patches规则.拒绝.length,
+      未解析引用: [...new Set([...l2.未解析, ...patches规则.未解析])].sort(),
       说明,
     },
-    css,
+    css: `${tokenCss}\n\n${scopedCss}\n`,
   }
 }
 
@@ -248,8 +439,10 @@ export function 格式化报告(report: 转换报告): string {
   ]
   if (report.未映射.length > 0) 行.push(`未映射 ${String(report.未映射.length)} 个（不猜，留给人补表）：${report.未映射.slice(0, 12).join(', ')}${report.未映射.length > 12 ? ' …' : ''}`)
   if (report.缺值.length > 0) 行.push(`缺值 ${String(report.缺值.length)} 处：${report.缺值.map((项) => `${项.大罗}(${项.模式})`).join(', ')}`)
-  if (report.丢弃规则 > 0) 行.push(`丢弃 ${String(report.丢弃规则)} 段非 token 规则（L2/L3/基础色）`)
-  for (const 说明 of report.说明) 行.push(`未吸收：${说明}`)
+  行.push(`作用域规则 ${String(report.作用域规则)} 条（L2/L3，作用域 html[data-dsh-skin]）`)
+  if (report.拒绝规则 > 0) 行.push(`安全管线拒绝 ${String(report.拒绝规则)} 条（@import/@font-face/外部 URL）`)
+  if (report.未解析引用.length > 0) 行.push(`未解析引用 ${String(report.未解析引用.length)} 个：${report.未解析引用.join(', ')}`)
+  for (const 说明 of report.说明) 行.push(`说明：${说明}`)
   return 行.join('\n')
 }
 
@@ -292,7 +485,17 @@ async function main(): Promise<void> {
     console.error(`✗ 清单声明的样式表不存在：${cssFile}`)
     process.exit(2)
   }
-  const { report, css, theme } = 转换皮肤({ manifest, css: readFileSync(cssFile, 'utf8'), 源目录: 皮肤目录 })
+  const patchesFile = manifest.patches === undefined ? undefined : join(皮肤目录, manifest.patches)
+  if (patchesFile !== undefined && !existsSync(patchesFile)) {
+    console.error(`✗ 清单声明的 patches 不存在：${patchesFile}`)
+    process.exit(2)
+  }
+  const { report, css, theme } = 转换皮肤({
+    manifest,
+    css: readFileSync(cssFile, 'utf8'),
+    ...(patchesFile === undefined ? {} : { patchesCss: readFileSync(patchesFile, 'utf8') }),
+    源目录: 皮肤目录,
+  })
   if (report.映射.length === 0) {
     console.error(`✗ 没有可映射的 L1 token（不是色板皮肤？）：${皮肤目录}`)
     process.exit(1)
