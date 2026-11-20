@@ -446,6 +446,10 @@
 - [x] **run 收尾后进程被后台任务吊住**（2026-11-19，GitHub issue #48）—— **已落**（`shutdown()` + `unref` +
   结构化输出 `background_tasks_pending`；墙钟 60388ms → 383ms）。
   - 判据 / 落法 / 验证的原文 → `TODO-archive/done-evidence.md` §「run 收尾后进程被后台任务吊住」
+- [x] **上下文环微调（2026-11-20 用户口径）** —— 「上下文后边不需要加横线，百分比放在圆圈内部」：
+  环 18→24px、半径 9.5、中心 8px 读数（tabular-nums，100% 也不溢出），删掉环旁那根「—」；
+  无读数（`ctx —`）只画空环。`spec/web-ui.md` 决策 84 同步。
+  验证：typecheck exit 0；vite build 通过；lint 绿。
 - [x] **顶栏不再展示模型名（2026-11-20 用户口径）** —— 删掉 TopBar 里写死的 `deepseek-v4` chip
   （模型选择只在输入卡，数据来自真实 `/models`）；spec/web-ui.md 决策 83 同步。
   验证：typecheck exit 0；vite build 通过；lint 绿。
