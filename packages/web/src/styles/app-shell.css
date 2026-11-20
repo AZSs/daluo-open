@@ -760,11 +760,16 @@
 
   /* ── 上下文用量环形图（2026-11-20：替换 `ctx N%` 文字） ───────────── */
   .ctx-ring {
-    display: inline-flex; align-items: center; gap: 3px;
-    padding: 2px 4px; border: 0; border-radius: 8px; background: transparent;
+    display: inline-flex; align-items: center;
+    padding: 1px; border: 0; border-radius: 50%; background: transparent;
     color: var(--text-2); cursor: default;
   }
   .ctx-ring:hover { background: var(--panel-2); }
-  .ctx-ring .ctx-pct { font-size: 10px; font-variant-numeric: tabular-nums; color: var(--text-3); min-width: 20px; text-align: left; }
+  .ctx-ring-wrap { position: relative; display: inline-flex; }
+  .ctx-ring .ctx-pct {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-size: 8px; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -0.3px;
+    color: var(--text-3); pointer-events: none;
+  }
   .ctx-ring.warn .ctx-pct { color: var(--amber); }
   .ctx-ring.danger .ctx-pct { color: var(--red); }

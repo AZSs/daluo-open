@@ -55,7 +55,7 @@ type Menu =
 function ContextRing({ label }: { readonly label: string }) {
   const 百分比 = 解析上下文百分比(label)
   const 档 = 上下文档位(百分比)
-  const 半径 = 7
+  const 半径 = 9.5
   const 周长 = 2 * Math.PI * 半径
   const 进度 = 百分比 === null ? 0 : 百分比 / 100
   const 颜色 = 档 === 'danger' ? 'var(--red)' : 档 === 'warn' ? 'var(--amber)' : 档 === 'none' ? 'var(--text-3)' : 'var(--accent)'
@@ -65,23 +65,26 @@ function ContextRing({ label }: { readonly label: string }) {
       title={`上下文用量：${label.replace(/^ctx\s*/u, '')}（环形图；≥80% 提醒、≥95% 危险）`}
       aria-label={`上下文用量 ${label}`}
     >
-      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
-        <circle cx="9" cy="9" r={半径} fill="none" stroke="var(--border-strong)" strokeWidth="2" opacity="0.55" />
-        <circle
-          cx="9"
-          cy="9"
-          r={半径}
-          fill="none"
-          stroke={颜色}
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeDasharray={周长}
-          strokeDashoffset={周长 * (1 - 进度)}
-          transform="rotate(-90 9 9)"
-          style={{ transition: 'stroke-dashoffset .2s ease, stroke .2s ease' }}
-        />
-      </svg>
-      <span className="ctx-pct">{百分比 === null ? '—' : `${String(Math.round(百分比))}%`}</span>
+      <span className="ctx-ring-wrap">
+        <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r={半径} fill="none" stroke="var(--border-strong)" strokeWidth="2" opacity="0.55" />
+          <circle
+            cx="11"
+            cy="11"
+            r={半径}
+            fill="none"
+            stroke={颜色}
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeDasharray={周长}
+            strokeDashoffset={周长 * (1 - 进度)}
+            transform="rotate(-90 12 12)"
+            style={{ transition: 'stroke-dashoffset .2s ease, stroke .2s ease' }}
+          />
+        </svg>
+        {/* 读数放在**圆圈内部**（用户口径）；没有读数就只画空环，不再在旁边补一根横线 */}
+        {百分比 === null ? null : <span className="ctx-pct">{`${String(Math.round(百分比))}%`}</span>}
+      </span>
     </button>
   )
 }
