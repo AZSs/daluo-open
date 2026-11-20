@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import { 用外点与Esc关闭 } from '../useDismissPopover.ts'
+
 import { fetchGitFacts, type GitFacts } from '../api.ts'
 import {
   保存浮出,
@@ -229,6 +231,9 @@ export function Dock({ collapsed, onToggle, changesSignal, onOpenTrajectory, onO
   const [termStats, setTermStats] = useState({ running: 0, total: 0 })
   const [terminalSignal, setTerminalSignal] = useState(0)
   const [新增菜单, set新增菜单] = useState(false)
+  const 新增菜单容器 = useRef<HTMLSpanElement>(null)
+  const 关新增菜单 = useCallback(() => { set新增菜单(false) }, [])
+  用外点与Esc关闭({ 打开: 新增菜单, 关闭: 关新增菜单, 容器: 新增菜单容器 })
   const 新增序号 = useRef(0)
 
   const 激活页签 = 页签s.find((页签) => 页签.id === 激活id) ?? 页签s[0]
@@ -575,7 +580,7 @@ export function Dock({ collapsed, onToggle, changesSignal, onOpenTrajectory, onO
             >×</span>
           </button>
         ))}
-        <span className="dock-add-wrap">
+        <span className="dock-add-wrap" ref={新增菜单容器}>
           <button
             className="dock-tab add"
             title="新增页签"
