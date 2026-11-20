@@ -6,7 +6,7 @@ import { 已撤销标题, 撤销确认文案, 改动标题, 文件增删文本, 
 interface 卡Props {
   readonly data: TurnChangeTurnData
   readonly session: string
-  /** 点「查看变更」→ 右栏「改动」tab（真 git diff，和这里的数字同一份事实）。 */
+  /** 点「查看变更」→ 右栏「Diff」页签（真 git diff，和这里的数字同一份事实）。 */
   readonly onViewChanges?: () => void
   /** 撤销成功后让父组件重取（卡改态，工作区已回退）。 */
   readonly onUndone: () => void
@@ -108,7 +108,7 @@ export function TurnChangesCard({ data, session, onViewChanges, onUndone }: 卡P
           </div>
           <div className="edit-foot">
             {data.denied > 0 ? <span>{被拒文案(data.denied)}。 </span> : null}
-            {已撤销 ? '对话与工具行不动；工作区已回到本轮开始前的快照。' : '点「查看变更」→ 右栏「改动」tab，看每个文件的真 diff。'}
+            {已撤销 ? '对话与工具行不动；工作区已回到本轮开始前的快照。' : '点「查看变更」→ 右栏「Diff」页签，看每个文件的真 diff。'}
           </div>
         </>
       ) : null}
