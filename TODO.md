@@ -480,6 +480,14 @@
 - [x] **顶栏不再展示模型名（2026-11-20 用户口径）** —— 删掉 TopBar 里写死的 `deepseek-v4` chip
   （模型选择只在输入卡，数据来自真实 `/models`）；spec/web-ui.md 决策 83 同步。
   验证：typecheck exit 0；vite build 通过；lint 绿。
+- [x] **启动动画自定义分区页（2026-11-20）** —— 不再只用通用行页：新增客户端模块
+  `src/client/page.js`，注册 `settings.section` 并 `forPlugin: 'boot-animation'` 认领。
+  页面：行为设置（总开关/淡出时长/进入方式/声音/点击进入/提示文字）+ 片段网格（同源 video
+  悬停预览、单片段开关、**试播**一次性覆盖层）+ 验证素材（HEAD 每个片段 URL）。读写仍走
+  `GET /plugin-ui` / `POST /plugin-ui` / `boot.json`，未新开通道；宿主 `PluginPageSeam` 加可选
+  `clientModule`（老夹具缺了只是少设置页）。真 serve：manifest 列出 boot-animation 模块、
+  `page.js` 200（9,790 字节）、boot.json 4 片段可读。验证：boot 包 54 例全绿；typecheck exit 0。
+  `spec/plugin-ui.md` 记录（通用分区→自定义页的演进）。
 - [x] **启动动画插件安装 + 通用分区实测（2026-11-20）** —— 装 `@daluo/plugin-boot-animation`
   （素材只读引用本机 dsh profile 的 4 段视频，不复制进仓库），并给它的设置行补 `pluginTitle:'启动动画'`。
   真 serve 验证：`/plugins` 三条 user 插件 active；`/plugin-ui` 有 10 行 `boot-animation:*` 且带
