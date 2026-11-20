@@ -57,6 +57,8 @@ export interface PluginPageSeam {
   script(entry: { id: string; src: string }): () => void
   assets(entry: { id: string; mount: string; dir: string }): () => void
   json(entry: { id: string; name: string; get: () => unknown }): () => void
+  /** 客户端模块（设置分区页用；老夹具/老装配可能不提供，缺了只是少设置页）。 */
+  clientModule?(entry: { id: string; src: string }): () => void
 }
 
 /** 一行设置的形状（`spec/plugin-ui.md`；与宿主的 `PluginUiRow` 结构一致）。 */
@@ -300,6 +302,10 @@ export function apply(ctx: BootAnimationHostContext, config: BootAnimationConfig
     // 总开关关闭 = **完全不注入**（与 dsh 版「关闭 = 0 行注入」同语义）：没有覆盖层、
     // 没有素材请求、设置里改了也要下一次装配/重启才生效——这是唯一真正关掉的版本。
     if (injectScript) disposers.push(ctx.pluginPage.script({ id: PLUGIN_NAME, src: SCRIPT_SRC }))
+    // 设置分区页（客户端模块，`spec/plugin-client.md`）：只读 boot.json + 设置行，写走 POST /plugin-ui
+    if (typeof ctx.pluginPage.clientModule === 'function') {
+      disposers.push(ctx.pluginPage.clientModule({ id: PLUGIN_NAME, src: `${ASSETS_PREFIX}/${PLUGIN_MOUNT}/page.js` }))
+    }
     for (const row of rows()) disposers.push(ctx.pluginUi.register(row))
   } catch (error) {
     dispose()
