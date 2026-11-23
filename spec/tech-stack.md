@@ -495,7 +495,8 @@ consumer，npm ci，依赖走 registry）… / 容器形态（--prefix + omit）
 - **硬编码包名**：external 并集写死 10 个包名，新增带外部依赖的 `packages/*` 忘了改就缺依赖
   （只有手跑 `verify-install` 才暴露）。
 - **BUILD-STAMP 空转**：只有 `.scratch/serve-public/make-cloud-bundle.mjs` 一个消费者。
-- **没有 CI**：全部门禁只在 `.husky/pre-commit`，`git commit --no-verify` 一次绕过。
+- **没有 CI**：全部门禁只在 `.husky/pre-commit`，`git commit --no-verify` 一次绕过（issue #55 提出；
+  2026-11-19 曾加回仓库级 CI，2026-11-23 又按用户决定撤掉——理由见本文上方「为什么撤」节）。
 
 **做法**：
 - **原子构建**：先建到 `dist.tmp`（bundle + web + 构建戳都在里面），**全部成功之后**才把依赖并集
@@ -506,16 +507,18 @@ consumer，npm ci，依赖走 registry）… / 容器形态（--prefix + omit）
   `web`：前端由 vite 单独构建），且例外必须 `private`（不是发布物）、否则 build fail loud。
 - **BUILD-STAMP 有消费者**：`scripts/verify-install.ts` 打包后从 tarball 读 `dist/BUILD-STAMP`，与当前
   `HEAD` 不一致即拒（「dist 停在旧提交」在发布前暴露）；取不到 git 时跳过并出声。
-- **仓库级 CI**：`.github/workflows/check.yml`（push master + PR）：`npm ci → npm run build →
-  npm run check`（先 build：`check` 里有真起 serve 的判据要读 `packages/web/dist`，干净 clone 没有它
-  会得到与改动无关的 500 假红）。判据 `scripts/ci-workflow.test.ts` 钉住 workflow 存在、触发面与步骤顺序。
+- **仓库级 CI：已撤（2026-11-23，用户决定）**。issue #55 那版曾加 `.github/workflows/check.yml`
+  （push master + PR：`npm ci → npm run build → npm run check`）与同形守卫 `ci-workflow.test.ts`，
+  现在**两者都删了**：仓库是私有仓、Actions 计费/额度本就卡死（09-21 第一次撤 CI 的原因，见本文
+  「为什么撤」节），加回来只会是每次 push 必红的噪声。门禁回到**本地 pre-commit**；`--no-verify`
+  仍可绕过——这是**显式接受的边界**，不再用远端 CI 兜。
 
-**边界（如实记）**：GitHub Actions 在**本机不可真跑**——CI 的判据只是「workflow 与本链同形」的静态守卫；
-远端红/绿只能等真实 PR 跑一次。`check` 在 ubuntu 上的平台相关跳过沿用既有 `skipIf`（seatbelt/bwrap/PTY）。
+**边界（如实记）**：本仓**不用仓库级 CI**（2026-11-23 再次确认）——跨平台回归只剩本机 macOS 一档，
+Windows/Linux 的形态只能人肉或换平台手跑；这条与「为什么撤」节里登记的缺口是同一笔账。
 
 **测试**：`build-externals.test.ts`（真实仓并集 ⇄ manifest 一致；夹具新增包被自动纳入；负控：
-缺依赖时报缺失；例外必须 private）；`ci-workflow.test.ts`（workflow 存在 + `ci → build → check` 顺序）；
-构建失败原子性用「弄坏 web 再跑」的实测探针（见本次 commit message）。
+缺依赖时报缺失；例外必须 private）；构建失败原子性用「弄坏 web 再跑」的实测探针（见 2026-11-19 的
+commit message）。CI 撤掉后不再有 workflow 守卫判据。
 
 ## 演进：发布防护 + tracked 体积闸（issue #72，2026-11-19）
 
