@@ -5,6 +5,42 @@
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-11-23
+
+> 这是 `0.2.1` 之后 13 天、221 个提交的成果：`@daluo/core` 公开面 **367 → 469 个符号（纯增量，零删除）**。
+
+### Added
+
+- **ACP / IDE 嵌入**：`daluo acp`（stdio ACP agent）、权限往返 + 图片块、`session/load`（跨进程恢复 + 历史回放）。
+- **外部 hooks**：`Stop`（每次 run 收尾）、`SubagentStop`、`PreCompact`。
+- **Web 端**：旁路对话 SideChat、会话回退 Rewind、多会话页签条、右栏动态页签 + 「开始」启动页、输入卡 `!` 本机命令、模型选择器接真实 `/models`、环境条工作目录/分支选择器、上下文用量环形图、设置面板按插件分区。
+- **插件体系**：`pluginUi` 扩 `text`/`secret` 并渲染到 Web；dsh 插件转换契约与扫描器；客户端插件运行时；POPO 机器人通道（配置/状态/长连接/回合桥/指令与审批转发）；皮肤中心（dsh 皮肤 L1/L2/L3、背景媒体、设置页）；启动动画插件（含独立设置分区）。
+- **agent 装配档**：`.daluo/agents/*.md` 请求级装配（模型优先级 / 子代理三态 / 技能收窄 / 资源不放大）；`DALUO_SKILL_USER` 可收窄技能发现面。
+- **预算与安全**：主会话墙钟预算 `DALUO_SESSION_MAX_MINUTES`；单条工具结果全局上限可配；危险命令模式表（19 条带理由，ask 不可记忆）；过宽 allow 规则降 ask；破坏性操作前数据库快照；`daluo auth stats`；Windows 无沙箱时显式可见（`DALUO_REQUIRE_SANDBOX` fail-closed）。
+- **会话 / 压缩可靠性**：`tool/intent` 执行意图事件；结果未知需 `--resolve-unknown` 才推进；压缩默认走 LLM 语义摘要（规则摘要退为降级），分级回收先裁旧巨型 tool result；工具输出入检索面 + `session_read` 按 seq 回读原文。
+- **记忆**：记忆维护（合并 + 留存 GC）、沉淀证据结构 + 引用校验、沉淀成本闸、召回命中计数与时间衰减、`--no-auto-recall` / `DALUO_AUTO_RECALL=0`。
+- **工具**：编排类 `worktree` / `notify` / `monitor`；`daluo tools` 与 run 同一装配面；启动期点名未识别的 `DALUO_*` 环境变量。
+- **TUI**：`/lessons` 采纳闭环进长期记忆。
+- **评测 / 文档**：真 provider 评测模式、记忆消融实验、仓内可核查成绩单 + 口径闸、README 数字必带复算锚点、`docs/` 章节教学闭环。
+
+### Changed
+
+- **构建原子化**：先建到 `dist.tmp`，成功才整体换名；失败不留半成品 dist / 被改写的 manifest。发布物依赖并集改为扫 `packages/*` 自动汇总。
+- **发布物**：`BUILD-STAMP` 由 `verify-install` 消费（dist 停在旧提交会被拒）；发布防护与 tracked 体积闸进 `check` 链；内部 `@daluo/*` 包一律 `private`。
+- **CI**：仓库不再使用 GitHub Actions（2026-11-23 用户决定；私有仓计费/额度限制，门禁仍以本地 pre-commit 为界——`git commit --no-verify` 仍可绕过，是显式接受的边界）。
+
+### Fixed
+
+- **权限 / 沙箱 / 密钥**：policy 命令门禁三处字符串级绕过；相对路径绕过确认闸；bash 白名单跨根凭据改 deny；env 脱敏扩展到 PAT/CREDENTIAL/AUTH 与带凭据 URL；git hook 子进程环境脱敏；压缩重注必须过读权限。
+- **会话日志**：写入口整体串行（create 撞已有日志 / 批量写不校验 / 写者锁 / 按文件分键）；tool-call 配对身份与「一次调用一条结果」；流式 `tool_calls` 身份按 id；损坏/格式过新/写者忙/事件超限按类映射而非一律 500；BOM / 非法标量行 / 带结尾换行的非法末行处理。
+- **后台与流式**：`run` 收尾不再被后台任务吊住（真停真收尸）；`serve` 启动也收孤儿；后台 stop 状态等进程真退出才落定；Web 流式增量接通 `/live`。
+- **服务端并发**：审批/提问通道按会话（不再全局单例互相覆盖）；`daluo serve` 认全配置面 env 与 `DALUO_SKILL_ROOTS`。
+- 其余按 GitHub issue 收口：#14–#74 系列（含 #73/#74/#49、#50/#54/#56、#52/#53/#57/#58/#60、#61/#62/#63/#64/#65/#68、#69/#70、#67/#59、#51、#71/#72/#55/#66）。
+
+### Removed
+
+- 语义召回（向量排序）整条线撤回：自动注入改为索引常驻 + 词法兜底（`--no-auto-recall` / `DALUO_AUTO_RECALL=0` 开关保留）。
+
 ## [0.2.1] - 2026-11-10
 
 ### Fixed
