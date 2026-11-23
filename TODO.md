@@ -402,7 +402,8 @@
   - 判据 / 落法 / 验证的原文 → `TODO-archive/2026-11.md` §「发布防护 + tracked 体积闸」
 - [x] **工程收尾：构建原子化 / CI / 文档漂移**（2026-11-19，GitHub issue #71 / #55 / #66）—— **已落**：
   #71 构建原子化（dist.tmp 换名、manifest 成功后才原子写、包发现扫目录、BUILD-STAMP 进 verify-install）；
-  #55 `.github/workflows/check.yml`（npm ci → build → check）+ 同形守卫；
+  #55 ~~`.github/workflows/check.yml` + 同形守卫~~ **已撤（2026-11-23，用户决定）**：workflow 与守卫测试已删，
+  门禁回到本地 pre-commit（理由见 `spec/tech-stack.md`「为什么撤」；`--no-verify` 仍可绕过是显式接受的边界）；
   #66 三处自我声明更正（blind-spot「已发布」/ README「校验归档口径」/ assertTimeoutLadder 接进心跳装配）。
   - 判据 / 落法 / 验证的原文 → `TODO-archive/2026-11.md` §「工程收尾：构建原子化 / CI / 文档漂移」
 - [x] **四类加固**（2026-11-19，GitHub issue #63 / #62 / #65 / #64）—— **已落**：
