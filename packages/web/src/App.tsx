@@ -60,6 +60,8 @@ export function App() {
   const [sideChatOpen, setSideChatOpen] = useState(false)
   // 回合改动卡「查看变更」：自增一次 = 打开右栏并切到「变更」页签（Dock 监听这个信号）
   const [changesSignal, setChangesSignal] = useState(0)
+  /** 工具卡「看文件」：带路径+行号的一次性打开请求（Dock 监听并切到「文件」页签；issue #89）。 */
+  const [openFileSignal, setOpenFileSignal] = useState<{ readonly path: string; readonly line: number; readonly nonce: number } | null>(null)
   const [sendError, setSendError] = useState<string | null>(null)
   /** 模块 20：最近一次失败的发送 payload（只存内存；成功/取消后清掉）。 */
   const [retry, setRetry] = useState<{ readonly text: string; readonly images?: readonly { readonly path: string }[] } | null>(null)
@@ -449,6 +451,10 @@ export function App() {
             onTrajectory={() => { setView('trajectory') }}
             {...(activeName === null ? {} : { onSideChat: () => { setSideChatOpen(true) } })}
             onViewChanges={() => { setDockOpen(true); setChangesSignal((value) => value + 1) }}
+            onOpenFile={(path, line) => {
+              setDockOpen(true)
+              setOpenFileSignal({ path, line, nonce: Date.now() })
+            }}
           />
         ) : (
           <EmptyView
@@ -464,6 +470,7 @@ export function App() {
       <Dock
         collapsed={!dockOpen}
         changesSignal={changesSignal}
+        openFileSignal={openFileSignal}
         onToggle={() => setDockOpen((open) => !open)}
         onOpenTrajectory={() => { setView('trajectory') }}
         onOpenPalette={() => { setPalette(true) }}

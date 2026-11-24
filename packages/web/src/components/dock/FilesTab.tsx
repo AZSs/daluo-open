@@ -16,6 +16,8 @@ interface FilesTabProps {
   readonly forceSplit?: boolean
   /** 三栏模式里收起文件树（Dock 据此退回双栏）。 */
   readonly onCollapseTree?: () => void
+  /** 工具卡「看文件」的一次性打开请求（issue #89；带行号时预览定位并高亮该行）。 */
+  readonly openTarget?: { readonly path: string; readonly line: number; readonly nonce: number } | null
 }
 
 const 分栏阈值 = 460
@@ -24,9 +26,10 @@ const 分栏阈值 = 460
  * 文件 tab：搜索 + 树（P0 保留模块 4 的有界筛选），点文件就地预览。
  * 宽了树与预览同屏，窄了预览占满一页、带返回——两种布局在原型 01/02 卡里都定过。
  */
-export function FilesTab({ width, changed, refreshKey, root, forceSplit = false, onCollapseTree }: FilesTabProps) {
+export function FilesTab({ width, changed, refreshKey, root, forceSplit = false, onCollapseTree, openTarget = null }: FilesTabProps) {
   const [q, setQ] = useState('')
   const [selected, setSelected] = useState<string | null>(null)
+  const [目标行, set目标行] = useState<number | undefined>(undefined)
   const [notice, setNotice] = useState<string | null>(null)
   const [localRefresh, setLocalRefresh] = useState(0)
   const [menu, setMenu] = useState<{ path: string; x: number; y: number } | null>(null)
@@ -99,7 +102,7 @@ export function FilesTab({ width, changed, refreshKey, root, forceSplit = false,
       <div className="tree-scroll">
         <FileTree
           selected={selected}
-          onSelect={setSelected}
+          onSelect={(path) => { setSelected(path); set目标行(undefined) }}
           changed={changed}
           q={q.trim().toLowerCase()}
           refreshKey={refreshKey + localRefresh}
@@ -116,6 +119,7 @@ export function FilesTab({ width, changed, refreshKey, root, forceSplit = false,
     <Preview
       path={selected}
       narrow={!分栏}
+      targetLine={目标行}
       onBack={() => { setSelected(null); setNotice(null) }}
       onNotice={setNotice}
       onMenu={(path, x, y) => { setMenu({ path, x, y }) }}

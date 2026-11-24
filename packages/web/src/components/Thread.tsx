@@ -6,6 +6,7 @@ import { 复制文本 } from '../clipboard.ts'
 import { renderMarkdown } from '../markdown.tsx'
 import { assistantAnchor, canFork } from '../sessionAdmin.ts'
 import { 分块, 回合收尾 } from '../threadGroups.ts'
+import { pathOfInput } from '../openFile.ts'
 import { ExpiredAskCard, QuestionCard, type ExpiredAsk } from './AskCards.tsx'
 import { TurnChangesCard } from './TurnChangesCard.tsx'
 
@@ -30,6 +31,8 @@ interface ThreadProps {
   readonly busy: boolean
   /** 回合改动卡「查看变更」→ 打开右栏「改动」tab（App 打开 dock 并切 tab 的信号）。 */
   readonly onViewChanges?: () => void
+  /** 工具卡「看文件」→ 打开右栏文件预览并定位行（issue #89；App 打开 dock 并切 tab）。 */
+  readonly onOpenFile?: (path: string, line: number) => void
   /**
    * 消息级分叉（模块 14）：`at` = 前缀最后一事件的 seq；`quote` = 被分叉的那条消息
    * （弹窗里引用）、`round` = 第几轮。抛错 ⇒ 本组件把服务端原话挂在被点的那条消息下面。
@@ -111,8 +114,11 @@ const 工具名 = (name: string): string => {
 
 const 时间是终端 = (name: string): boolean => ['bash', 'run_command', 'shell'].includes(name)
 
-function 工具行({ call }: { readonly call: ThreadToolCallData }) {
+function 工具行({ call, onOpenFile }: { readonly call: ThreadToolCallData; readonly onOpenFile?: (path: string, line: number) => void }) {
   const outputText = 无输出(call.output)
+  // 结构化入参里带路径就能「看文件」（不从正文猜；issue #89）。有输出的行本身是 button，
+  // 不能把可交互元素塞进去（HTML 内容模型）——那种行不放胶囊。
+  const 目标 = pathOfInput(call.input)
   const 有输出 = call.state !== 'running' && 时间是终端(call.toolName) && outputText.trim() !== ''
   // 原始输出默认收起（用户定稿：不该铺一面 stdout 在消息流里）；失败时默认展开——错误信息不看会误判。
   const [open, setOpen] = useState(() => call.state === 'error')
@@ -126,6 +132,28 @@ function 工具行({ call }: { readonly call: ThreadToolCallData }) {
       </span>
       <span className="name">{工具名(call.toolName)}</span>
       <span className="target" title={工具标题(call)}>{工具标题(call)}</span>
+      {目标 === null || 有输出 ? null : (
+        <span
+          className="tool-inspect"
+          role="button"
+          tabIndex={0}
+          title={`打开 ${目标.path}${目标.line > 0 ? `:${String(目标.line)}` : ''}`}
+          // 鼠标点击不抢焦点：用户可能正在输入框里打字（issue #89 的「打开不抢焦点」）；键盘仍可 Tab+Enter。
+          onMouseDown={(event) => { event.preventDefault() }}
+          onClick={(event) => {
+            event.stopPropagation()
+            onOpenFile?.(目标.path, 目标.line)
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' && event.key !== ' ') return
+            event.preventDefault()
+            event.stopPropagation()
+            onOpenFile?.(目标.path, 目标.line)
+          }}
+        >
+          看文件
+        </span>
+      )}
       {有输出 ? <span className="out-hint">{open ? '收起输出' : '展开输出'}</span> : null}
       <span className={call.state === 'running' ? 'state' : 'state ok'}>
         {call.state === 'running' ? '进行中' : call.state === 'error' ? '失败' : '完成'}
@@ -171,7 +199,7 @@ function 思考块({ text }: { readonly text: string }) {
 }
 
 /** 一个助手块 = 同一轮的多条助手消息（思考 / 工具调用 / 正文），只画一次头像与名字。 */
-function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewChanges, 分叉, onFork, forkError }: {
+function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewChanges, onOpenFile, 分叉, onFork, forkError }: {
   readonly parts: readonly ThreadTurnData[]
   readonly model?: string
   /** 本轮耗时（日志时间戳算出来的；没时间戳就没有这个行）。 */
@@ -182,6 +210,8 @@ function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewCh
   readonly 改动?: TurnChangeTurnData
   readonly session?: string
   readonly onViewChanges?: () => void
+  /** 工具卡「看文件」→ 打开右栏文件预览并定位行（issue #89）。 */
+  readonly onOpenFile?: (path: string, line: number) => void
   /** 「从这条回答分叉」：收尾块才有；`null` = 这条消息不是合法锚点（不画按钮）。 */
   readonly 分叉?: { readonly at: number; readonly quote: string; readonly round: number; readonly ts?: string; readonly kind: 'user' | 'assistant' } | null
   readonly onFork?: (target: { readonly at: number; readonly quote: string; readonly round: number; readonly ts?: string; readonly kind: 'user' | 'assistant' }) => void
@@ -217,7 +247,7 @@ function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewCh
               <div className="assistant-part" key={`${String(part.seq)}-${String(index)}`}>
                 {reasoning === '' ? null : <思考块 text={reasoning} />}
                 {part.text.trim() === '' ? null : renderMarkdown(part.text)}
-                {part.toolCalls.map((call) => <工具行 call={call} key={call.toolCallId} />)}
+                {part.toolCalls.map((call) => <工具行 call={call} key={call.toolCallId} onOpenFile={onOpenFile} />)}
               </div>
             )
           })}
@@ -254,7 +284,7 @@ function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewCh
 }
 
 /** 会话流：真 thread（`/thread` 投影）+ 流式文本 + 历史分页 + 载入/失败/空态。 */
-export function Thread({ view, loading, error, liveText, liveDropped = 0, visible, onLoadEarlier, onRetry, onBack, questions, expired, onAnswer, busy, onViewChanges, onFork, onReanswer, focusSeq }: ThreadProps) {
+export function Thread({ view, loading, error, liveText, liveDropped = 0, visible, onLoadEarlier, onRetry, onBack, questions, expired, onAnswer, busy, onViewChanges, onOpenFile, onFork, onReanswer, focusSeq }: ThreadProps) {
   /** 最近一次「有变化」的时刻（view / 流式正文 / 待答数变化）——静默提示用它，不用挂载时间。 */
   const 最后活动 = useRef(Date.now())
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -540,6 +570,7 @@ export function Thread({ view, loading, error, liveText, liveDropped = 0, visibl
               改动={改动项}
               session={view?.session}
               onViewChanges={onViewChanges}
+              onOpenFile={onOpenFile}
               分叉={可 && 锚 !== null ? { at: 锚, quote: 引用文本, round: 轮, ts: 末条?.ts, kind: 'assistant' } : null}
               onFork={(target) => {
                 void 发起分叉(target)
