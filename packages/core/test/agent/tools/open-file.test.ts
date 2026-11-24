@@ -30,7 +30,7 @@ describe('open_file 工具（issue #89）', () => {
       界面请求通道: { 打开文件: (req: unknown) => { 请求s.push(req); return true } },
     })
     expect(out.kind).toBe('success')
-    expect(请求s[0]).toMatchObject({ path: p, line: 3 })
+    expect(请求s[0]).toMatchObject({ path: p, line: 3, 相对路径: 'a.ts' })
     expect(String(out.kind === 'success' ? out.output : '')).toContain('不读取内容')
   })
 

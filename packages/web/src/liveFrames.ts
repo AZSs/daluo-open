@@ -38,7 +38,7 @@ export function applyLiveFrame(raw: unknown, 当前: LiveDeltaState): LiveDeltaS
  * 以及排队溢出时的 `{ uiDropped: n }`。纯函数解析——页面与判据共用一份（同 `applyLiveFrame` 的理由）。
  */
 export type 界面帧结果 =
-  | { readonly kind: '打开文件'; readonly path: string; readonly line: number }
+  | { readonly kind: '打开文件'; readonly path: string; readonly line: number; readonly rel?: string }
   | { readonly kind: '丢弃'; readonly dropped: number }
 
 export function 解析界面帧(raw: unknown): 界面帧结果 | null {
@@ -46,10 +46,11 @@ export function 解析界面帧(raw: unknown): 界面帧结果 | null {
   const frame = raw as { ui?: unknown; uiDropped?: unknown }
   const ui = frame.ui
   if (ui !== null && typeof ui === 'object') {
-    const 请求 = ui as { kind?: unknown; path?: unknown; line?: unknown }
+    const 请求 = ui as { kind?: unknown; path?: unknown; line?: unknown; rel?: unknown }
     if (请求.kind === '打开文件' && typeof 请求.path === 'string' && 请求.path !== '') {
       const line = typeof 请求.line === 'number' && Number.isFinite(请求.line) && 请求.line > 0 ? Math.floor(请求.line) : 0
-      return { kind: '打开文件', path: 请求.path, line }
+      const rel = typeof 请求.rel === 'string' && 请求.rel !== '' ? 请求.rel : undefined
+      return { kind: '打开文件', path: 请求.path, line, ...(rel === undefined ? {} : { rel }) }
     }
     return null
   }
