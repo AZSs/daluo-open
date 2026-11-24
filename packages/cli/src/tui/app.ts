@@ -68,6 +68,7 @@ import { 状态素材 as statusFacts } from './status-facts.ts'
 import { use后台读数 } from './background-agents.ts'
 import { bodyHeight, contentWidth, headerLine, shortenPath } from './layout.ts'
 import { frameView } from './frame.ts'
+import { use预览 } from './preview.ts'
 import { useLiveReadout } from './live-readout.ts'
 import { dispatchCommand, helpBody } from './dispatch.ts'
 import type { FileIndex } from './file-index.ts'
@@ -328,6 +329,8 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   // 与提问块同理，它是一条「你有东西在等」的读数，不能挤掉消息区。
   const 队列行 = queueLine(队列, 内容宽)
   const height = bodyHeight(termRows, editorRows + menuRows + 提问行数 + (队列行 === null ? 0 : 1))
+  // 右侧预览栏（issue #89）：模型 open_file 请求 → 非模态侧栏；输入区与消息区滚动状态都不动。
+  const 预览 = use预览({ 会话文件: 会话.logFile, 高: height })
 
   // 帮助面板（刀11）：**占用消息区**（同一块 body 区域），所以上面的 `height` 不用改。
   // 内容来自 `commands.ts` 的 `helpLines()`；开窗在这里算（`top` 每次都被夹过，状态不会漂）。
@@ -628,16 +631,10 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     // kitty 协议终端对同一按键会发 press + release 两个事件——只认 press，避免重复插入。
     if (key.eventType === 'release') return
     const half = Math.max(1, Math.floor(height / 2))
-    // 滚动上限读的是**折行之后**的行数（与 `bodyRows` 同源，刀30）：不然宽终端里按 PgDn 会提前「到底」。
     const scroll = (delta: number): void =>
-      setModel((m) => scrollByLines(m, delta, bodyLines(m, 主题, 内容宽).length, height))
+      setModel((m) => scrollByLines(m, delta, bodyLines(m, 主题, 预览视图?.左宽 ?? 内容宽).length, height))
 
-    // ⓪‴ 鼠标滚轮（刀49）：**排在所有浮层之前**——它到手的形态是一段转义序列
-    // （`'[<64;10;5M'`，见 `mouse.ts`），漏下去就会被当成「用户在打字」插进输入区。
-    // 落在谁身上与键一致：模态层开着滚光标、帮助面板开着滚面板、否则滚消息区。
-    // **符号注意**：`滚轮行数` 与 `scrollByLines` 同号（正 = 看更早），而 `scrollPanel`/`dialogMove`
-    // 传的是**窗口/光标位移**（正 = 往下、看更晚）⇒ 那两处取反。三处口径不一致是既有函数各自的语义，
-    // 在这里一处对齐，别把其中任何一个改成另一种符号（会连带影响 `PgUp`/`↑` 与面板单测）。
+    // ⓪‴ 鼠标滚轮（刀49）：先于所有浮层；符号对齐规则见 `mouse.ts` 的 `滚轮行数` 头注。
     const 轮 = 滚轮行数(input)
     if (轮 !== 0) {
       if (dialog !== null) setDialog((s) => (s === null ? s : dialogMove(s, -轮)))
@@ -710,10 +707,9 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       }
     }
 
-    // ③ 消息区滚动（刀1）：PgUp/PgDn 整页。Ctrl+U/D 的双义见文件头（空输入才兜底半页）。
-    // （浮层那四段里也有 `PgUp`/`PgDn`——它们只在自己占着屏时接，接不到才轮到这里。）
-    if (key.pageUp) return scroll(height)
-    if (key.pageDown) return scroll(-height)
+    // ③ 消息区滚动（刀1）：PgUp/PgDn 整页；预览面开着时这两键滚预览（输入区与消息区滚动都不动）。
+    if (key.pageUp) return 预览.数据 === null ? scroll(height) : 预览.滚动(-(height - 2))
+    if (key.pageDown) return 预览.数据 === null ? scroll(-height) : 预览.滚动(height - 2)
 
     // ④ Ctrl+C 归壳自己管（`render(..., { exitOnCtrlC: false })`）：ink 默认会**吞掉**它并直接卸载，
     // 于是 InterruptController 永远收不到 ⇒ spec 宣称的「回合中中断、空闲退出」实际是死代码。
@@ -734,7 +730,10 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     if (input === '?' && editorEmpty(editor)) { setHelpTop(0); return }
 
     // ⑦ 输入区编辑（刀8）：**映射表搬在 `editor.ts`**（刀72 搬出——本文件顶着 800 行红线）。
-    if (key.escape) { setEditor(clearEditor); setHistIdx(-1); return }
+    if (key.escape) {
+      if (预览.数据 !== null) { 预览.关闭(); return }
+      setEditor(clearEditor); setHistIdx(-1); return
+    }
     if (key.return) {
       if (key.shift || key.meta) { setEditor(insertNewline); return } // Shift/Alt+Enter = 换行
       submit()
@@ -786,7 +785,8 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   // 消息区 / 状态栏（刀18 / 刀19）搬在 `chrome.ts`：它们的形状只看**各自的入参**（对话框状态、
   // 帮助窗口、消息模型），不碰组件里那一堆 state。这里只做「谁让位给谁」的接线：
   // 模态层优先（顶掉消息区**连输入区一起**），其次帮助面板，再是候选表 / 搜索行。
-  const body = bodyView({ dialog, helpOpen, help, model: { ...显示模型, 身份: 落款 }, height, 宽: 内容宽, 主题, 关键词: 体搜.关键词 })
+  const 预览视图 = 预览.视图(height, 内容宽)
+  const body = bodyView({ dialog, helpOpen, help, model: { ...显示模型, 身份: 落款 }, height, 宽: 预览视图?.左宽 ?? 内容宽, 主题, 关键词: 体搜.关键词 })
   const menu = menuView({ 让位: 面板开 || 提问中, 候选中: 候选表开, items, cur: menuCur, 行上限: 候选上限, 索引中, 搜索行, 宽: 内容宽 }, 主题)
   // 提问块占**输入区的位置**（见 `chrome.ts` 的 `promptView`）：消息区仍在上面，
   // 输入区与候选表让位——它是一条「现在必须由你说话」的通道，背后没有草稿要保护。
@@ -796,5 +796,5 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
 
   // 根布局（刀18 的栅格 + 刀23 的钉底）搬在 `frame.ts`（刀85：本文件顶着 800 行红线）：
   // 这一块只按次序把五段摞起来，不碰组件里任何 state。它的 doc 注释跟着一起搬了。
-  return frameView({ 表头, body, menu, prompt, inputRows, status, 队列行, busy, 内容宽, 主题 })
+  return frameView({ 表头, body, menu, prompt, inputRows, status, 队列行, busy, 内容宽, 主题, 预览: 预览视图 })
 }
