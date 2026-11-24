@@ -26,6 +26,7 @@ import { BASH } from './tools/names.ts'
 import { 整份查看的文件, 输出完整 } from './shell-views.ts'
 import { ToolRegistry } from './tool-registry.ts'
 import { 建命令通道 } from './command-stream.ts'
+import { 建界面请求通道 } from './interface-requests.ts'
 import type { ToolMetadata, ToolOutcome } from './tool.ts'
 import { runToolWithDeadline } from './tool-deadline.ts'
 import type { ToolResultImage, AskOrigin } from '../session/event/schema.ts'
@@ -368,8 +369,12 @@ export async function executeCall(
      * 那是最难查的一类静默。`shell` 之外的工具不注入（今天唯一的生产者是 bash；终端的流走
      * `/terminal/events` 那条既有通道）。
      */
-    const 带通道 = tool.shell === true && 会话日志 !== undefined
-      ? { ...(parse.data as Record<string, unknown>), 命令通道: 建命令通道(call.toolCallId, 会话日志) }
+    // 进程内通道注入：命令过程（`shell`）与界面请求（`uiRequest`）都绑当前会话日志（无日志就没有 UI 可展示）。
+    const 注入: Record<string, unknown> = {}
+    if (tool.shell === true && 会话日志 !== undefined) 注入.命令通道 = 建命令通道(call.toolCallId, 会话日志)
+    if (tool.uiRequest === true && 会话日志 !== undefined) 注入.界面请求通道 = 建界面请求通道(call.toolCallId, 会话日志)
+    const 带通道 = Object.keys(注入).length > 0
+      ? { ...(parse.data as Record<string, unknown>), ...注入 }
       : parse.data
     return runToolWithDeadline(tool, 带通道 as Record<string, unknown>, signal)
   })

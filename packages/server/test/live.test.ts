@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { LlmClient } from '@daluo/core'
 import { createDaluoServer } from '../src/server.ts'
+import { 界面请求流 } from '@daluo/core/internal'
 
 /**
  * Web 端流式（spec/streaming.md 演进节）。三条最要紧：
@@ -200,4 +201,34 @@ describe('Web 端流式（spec/streaming.md 演进节）', () => {
   //    `packages/web/test/live/state.test.ts:183-194`。
   //
   // 服务端 `/live` 契约（判据 1-5：双订阅同增量、done 帧、reasoning 帧外发、日志不脏、门与认证）由本文件原样保留。
+})
+
+describe('界面请求经 /live 送达（issue #89）', () => {
+  it('★ 目标会话不可见时排队；连上 /live 补发一次，第二次连不再重放', async () => {
+    const root = await tempRoot()
+    const h = await startServer(root)
+    try {
+      const 会话 = join(root, '.daluo', 'sessions', 'ui.jsonl')
+      // LiveHub 的订阅者始终在（服务进程内），所以发布返回 true；但**没有 /live 客户端** ⇒ 进待发队列。
+      const 发出 = 界面请求流().发布({
+        requestId: 'r1',
+        会话,
+        path: join(root, 'a.ts'),
+        line: 7,
+        at: new Date().toISOString(),
+      })
+      expect(发出).toBe(true)
+      const a = await fetch(`${h.base}/live?session=ui.jsonl`, { headers: { cookie: h.cookie } })
+      const 文本 = await readFrames(a, (t) => t.includes('"ui"'))
+      expect(文本).toContain('"path"')
+      expect(文本).toContain('"line":7')
+      expect(文本).toContain('"requestId":"r1"')
+      // 只展示一次：再连一次不再补发
+      const b = await fetch(`${h.base}/live?session=ui.jsonl`, { headers: { cookie: h.cookie } })
+      const 第二 = await readFrames(b, () => false, 600)
+      expect(第二).not.toContain('"ui"')
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
 })
