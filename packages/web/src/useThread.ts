@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { applyLiveFrame, EMPTY_LIVE, type LiveDeltaState } from './liveFrames.ts'
+import { applyLiveFrame, EMPTY_LIVE, 解析界面帧, type LiveDeltaState, type 界面帧结果 } from './liveFrames.ts'
 
 import { fetchThread, type ThreadData } from './api.ts'
 
@@ -26,7 +26,7 @@ export interface ThreadState {
  * 重拉一次永远与日志一致；页面侧只额外消费 delta 文本做「流式中」的即时呈现——
  * 不落地、不持久，`message/assistant` 一到就丢（避免页面与日志出现两套真相）。
  */
-export function useThread(session: string | null): ThreadState {
+export function useThread(session: string | null, on界面帧?: (frame: 界面帧结果) => void): ThreadState {
   const [view, setView] = useState<ThreadData | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -35,6 +35,9 @@ export function useThread(session: string | null): ThreadState {
   const alive = useRef(true)
   const sessionRef = useRef(session)
   sessionRef.current = session
+  /** 界面请求帧的回调（issue #89）：走 ref，避免每次渲染换函数把 `/live` 重连一遍。 */
+  const 界面帧回调 = useRef(on界面帧)
+  界面帧回调.current = on界面帧
 
   const reload = useCallback(async (): Promise<void> => {
     const name = sessionRef.current
@@ -132,6 +135,8 @@ export function useThread(session: string | null): ThreadState {
         return
       }
       setLive((current) => applyLiveFrame(frame, current))
+      const 界面 = 解析界面帧(frame)
+      if (界面 !== null) 界面帧回调.current?.(界面)
     }
     // `/live` 断线**不改** `/events` 的 stream 状态（两个通道独立；横幅由 `/events` 那条报）
     return () => {
