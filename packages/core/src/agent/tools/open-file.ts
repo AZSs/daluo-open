@@ -9,7 +9,7 @@
  * 不可展示的路径直接报错，不静默不展示）；没有 UI 订阅（SDK/headless）时 fail loud。
  */
 import { stat } from 'node:fs/promises'
-import { isAbsolute, resolve } from 'node:path'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 
 import type { Tool } from '../tool.ts'
 import { isWithinDir } from '../bash-escape.ts'
@@ -56,7 +56,8 @@ export const openFileTool: Tool = {
     const line = typeof input.line === 'number' && Number.isFinite(input.line) && input.line > 0
       ? Math.floor(input.line)
       : undefined
-    const 发出 = 通道.打开文件({ path: 绝对, ...(line === undefined ? {} : { line }) })
+    const 相对路径 = relative(cwd, 绝对).split(sep).join('/')
+    const 发出 = 通道.打开文件({ path: 绝对, ...(相对路径 === '' ? {} : { 相对路径 }), ...(line === undefined ? {} : { line }) })
     if (!发出) {
       return { kind: 'error', message: `当前没有界面在听（没有 Web/TUI 预览订阅者）——要看内容请用 ${READ_FILE}。` }
     }

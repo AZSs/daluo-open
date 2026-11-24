@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { 保存树宽, 夹取树宽, 读取树宽 } from '../../dock.ts'
+import { relToRoot } from '../../openFile.ts'
 import { ContextMenu } from './ContextMenu.tsx'
 import { FileTree } from './FileTree.tsx'
 import { Preview } from './Preview.tsx'
@@ -17,7 +18,7 @@ interface FilesTabProps {
   /** 三栏模式里收起文件树（Dock 据此退回双栏）。 */
   readonly onCollapseTree?: () => void
   /** 工具卡「看文件」的一次性打开请求（issue #89；带行号时预览定位并高亮该行）。 */
-  readonly openTarget?: { readonly path: string; readonly line: number; readonly nonce: number } | null
+  readonly openTarget?: { readonly path: string; readonly line: number; readonly rel?: string; readonly nonce: number } | null
 }
 
 const 分栏阈值 = 460
@@ -38,6 +39,16 @@ export function FilesTab({ width, changed, refreshKey, root, forceSplit = false,
   const 分栏 = forceSplit || width >= 分栏阈值
   const [树宽, set树宽] = useState(() => 读取树宽())
   const treeDrag = useRef<{ startX: number; startW: number } | null>(null)
+
+  // 外部打开请求（工具卡「看文件」/ 模型 open_file，issue #89）：选中目标文件并让预览定位到行。
+  // `root` 可能晚到（工作区事实是异步取的）⇒ 相对化放在这里，root 变化时重算一次；否则绝对路径会被
+  // `/file?path=` 的路径门拒掉（实测：信号先到、facts 后到，预览一开就「读不到」）。
+  useEffect(() => {
+    if (openTarget === null) return
+    setSelected(openTarget.rel ?? relToRoot(openTarget.path, root))
+    set目标行(openTarget.line > 0 ? openTarget.line : undefined)
+    setNotice(null)
+  }, [openTarget, root])
 
   useEffect(() => () => {
     if (toastTimer.current !== null) clearTimeout(toastTimer.current)

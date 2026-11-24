@@ -169,3 +169,10 @@ disposer 全部幂等；`listScripts()` 按**注册顺序**返回（宿主按序
 ## 演进
 
 > 这一节已迁出（2026-11）：正文见 `plugin-page-history.md`（同名小节）。
+
+## 演进：页面必须派发首屏就绪事件（2026-11-24）
+
+启动动画插件（`boot-screen.js`）监听 `document` 的 `daluo:page-ready`，收不到就走 45s 兜底才放行。
+此前 Web 侧**没有任何地方派发它**（`grep page-ready packages/web/src` 为空）——真浏览器第一次打开会
+在启动画面上停很久（本仓截图时实测到）。现在 `App` 挂载后一个 tick 派发一次（并置
+`window.__DALUO_PAGE_READY__`）；插件侧行为不变。

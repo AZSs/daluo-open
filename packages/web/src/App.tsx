@@ -61,7 +61,7 @@ export function App() {
   // 回合改动卡「查看变更」：自增一次 = 打开右栏并切到「变更」页签（Dock 监听这个信号）
   const [changesSignal, setChangesSignal] = useState(0)
   /** 工具卡「看文件」：带路径+行号的一次性打开请求（Dock 监听并切到「文件」页签；issue #89）。 */
-  const [openFileSignal, setOpenFileSignal] = useState<{ readonly path: string; readonly line: number; readonly nonce: number } | null>(null)
+  const [openFileSignal, setOpenFileSignal] = useState<{ readonly path: string; readonly line: number; readonly rel?: string; readonly nonce: number } | null>(null)
   const [sendError, setSendError] = useState<string | null>(null)
   /** 模块 20：最近一次失败的发送 payload（只存内存；成功/取消后清掉）。 */
   const [retry, setRetry] = useState<{ readonly text: string; readonly images?: readonly { readonly path: string }[] } | null>(null)
@@ -74,7 +74,7 @@ export function App() {
   const thread = useThread(activeName, (帧) => {
     if (帧.kind === '打开文件') {
       setDockOpen(true)
-      setOpenFileSignal({ path: 帧.path, line: 帧.line, nonce: Date.now() })
+      setOpenFileSignal({ path: 帧.path, line: 帧.line, ...(帧.rel === undefined ? {} : { rel: 帧.rel }), nonce: Date.now() })
       return
     }
     setNotice(`有 ${String(帧.dropped)} 条打开文件请求因界面不可见被丢弃（可在文件页签手动打开）`)
@@ -83,6 +83,21 @@ export function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme
   }, [theme])
+
+  /**
+   * **首屏就绪广播**（启动动画插件等它）：`boot-screen.js` 监听 `document` 的 `daluo:page-ready`，
+   * 收不到就只等 45s 兜底才放行——真实浏览器里第一次打开会长时间停在启动画面上。
+   * 放在 App 挂载后一个 tick：React 已把首屏提交，这里只负责「说一声」，不阻塞渲染。
+   */
+  useEffect(() => {
+    ;(window as { __DALUO_PAGE_READY__?: boolean }).__DALUO_PAGE_READY__ = true
+    // 重试三次：启动动画的脚本是插件注入的，挂载顺序不保证它已经 `addEventListener`（实测首帧就绪事件
+    // 可能早于它的监听 ⇒ 只等 45s 兜底）。事件幂等（插件 `{once:true}`），多派发没有副作用。
+    const timers = [0, 400, 1500].map((ms) => setTimeout(() => {
+      document.dispatchEvent(new CustomEvent('daluo:page-ready'))
+    }, ms))
+    return () => { for (const timer of timers) clearTimeout(timer) }
+  }, [])
 
   // ⌘K / Ctrl+K = 命令面板（再按一次关掉）；⌘, = 设置（侧栏那枚 kbd 得真能用）。
   useEffect(() => {
@@ -478,6 +493,7 @@ export function App() {
         collapsed={!dockOpen}
         changesSignal={changesSignal}
         openFileSignal={openFileSignal}
+        workspaceRoot={groups.find((group) => group.active)?.root ?? groups[0]?.root ?? ''}
         onToggle={() => setDockOpen((open) => !open)}
         onOpenTrajectory={() => { setView('trajectory') }}
         onOpenPalette={() => { setPalette(true) }}
