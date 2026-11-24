@@ -81,6 +81,11 @@ export interface Tool {
    */
   cwdScoped?: true
   /**
+   * **会向界面发请求的工具**（issue #89，spec/open-file-request.md）：dispatch 给它注入
+   * `input.界面请求通道`（绑当前会话日志的进程内流）。目前只有 `open_file`。
+   */
+  uiRequest?: true
+  /**
    * **交互式 shell 会话工具**（终端：open/send/read/signal/close，spec/policy.md 演进节）。
    *
    * 与 `shell` 的区别是**没有 `command` 字符串可判**（会话是长事务、输入是流）：所以它的门只看
