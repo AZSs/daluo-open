@@ -178,6 +178,8 @@ body.dock-resizing { cursor: col-resize; user-select: none; }
 .pv-body.image img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; background: repeating-conic-gradient(var(--panel-2) 0% 25%, transparent 0% 50%) 50% / 14px 14px; }
 .cl { display: flex; gap: 10px; padding: 0 10px; }
 .cl:hover { background: var(--panel-2); }
+/* 工具卡「看文件」带来的目标行（issue #89）：左缘一道强调色 + 与 hover 同档底，扫一眼能找到。 */
+.cl.target { background: var(--panel-2); box-shadow: inset 2px 0 0 var(--accent); }
 .ln { width: 26px; flex: 0 0 26px; text-align: right; color: var(--text-3); user-select: none; font-size: 10.5px; }
 .lc { white-space: pre; }
 .tok.k { color: var(--accent); }

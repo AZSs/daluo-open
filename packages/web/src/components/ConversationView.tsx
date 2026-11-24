@@ -33,6 +33,8 @@ interface ConversationViewProps {
   readonly onSideChat?: () => void
   /** 回合改动卡「查看变更」→ 打开右栏「改动」tab（App 负责 dock 的开/切）。 */
   readonly onViewChanges?: () => void
+  /** 工具卡「看文件」→ 打开右栏「文件」页签并定位行（issue #89；App 负责 dock 的开/切）。 */
+  readonly onOpenFile?: (path: string, line: number) => void
   /** 消息级分叉（模块 14）：App 负责调服务端、切会话、弹「已分叉」弹窗。 */
   readonly onFork?: (target: { readonly at: number; readonly quote: string; readonly round: number; readonly ts?: string; readonly kind: 'user' | 'assistant' }) => Promise<void>
   /** 模块 20：从这条用户消息之前分叉 + 重发同一 prompt（App 负责新会话与自动发送）。 */
@@ -45,7 +47,7 @@ interface ConversationViewProps {
 const 页大小 = 12
 
 /** 会话页：顶栏 + 真会话流（`/thread` 投影 + `/events` 跟随）+ 输入卡 + 断线/失败/载入态。 */
-export function ConversationView({ title, session, thread, onToggleTheme, onSend, onStop, onBack, onTrajectory, onSideChat, onViewChanges, onFork, onReanswer, focusSeq }: ConversationViewProps) {
+export function ConversationView({ title, session, thread, onToggleTheme, onSend, onStop, onBack, onTrajectory, onSideChat, onViewChanges, onOpenFile, onFork, onReanswer, focusSeq }: ConversationViewProps) {
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   // 拖拽投递：整个会话页都是投递区；文件交给输入卡（附件状态只在那边存一份）。
@@ -312,6 +314,7 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
             onAnswer={应答}
             busy={busy}
             onViewChanges={onViewChanges}
+            onOpenFile={onOpenFile}
             onFork={onFork}
             onReanswer={onReanswer}
             focusSeq={focusSeq}

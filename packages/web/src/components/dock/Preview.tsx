@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { fetchFileText, fetchFileVersion, openExternal, type FilePageData } from '../../api.ts'
 import { 可否文本预览, 拆分路径, 格式化字节, 文件类型, 语法着色行, 办公文档标签 } from '../../dock.ts'
 import { renderMarkdown } from '../../markdown.tsx'
+import { 首个加载窗口 } from '../../openFile.ts'
 
 interface PreviewProps {
   /** 工作区相对路径。 */
@@ -14,6 +15,8 @@ interface PreviewProps {
   readonly onNotice?: (notice: string | null) => void
   /** 文件名/内容区右键：同上，交给上层弹菜单。 */
   readonly onMenu?: (path: string, x: number, y: number) => void
+  /** 工具卡「看文件」带来的目标行（1-based；issue #89）：首屏从它附近加载并高亮/滚到该行。 */
+  readonly targetLine?: number
 }
 
 const 第一页行数 = 400
@@ -24,7 +27,7 @@ const 版本轮询毫秒 = 2500
  * 代码/纯文本走 `/file` 分页 + `/file-version` 判「磁盘上被改了」；Markdown 渲染（P1）与图片字节（P1）
  * 在这里是**真分支**，不是空壳——图片走 `/file/raw` 直接给 `<img>`，二进制如实说不预览。
  */
-export function Preview({ path, narrow, onBack, onNotice, onMenu }: PreviewProps) {
+export function Preview({ path, narrow, onBack, onNotice, onMenu, targetLine }: PreviewProps) {
   const [page, setPage] = useState<FilePageData | null>(null)
   const [text, setText] = useState('')
   const [offset, setOffset] = useState(0)
@@ -39,6 +42,7 @@ export function Preview({ path, narrow, onBack, onNotice, onMenu }: PreviewProps
   const [copied, setCopied] = useState(false)
   const [提示, set提示] = useState<string | null>(null)
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const 目标行元素 = useRef<HTMLDivElement | null>(null)
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const type = 文件类型(path)
   const 文本模式 = 可否文本预览(type)
@@ -73,8 +77,16 @@ export function Preview({ path, narrow, onBack, onNotice, onMenu }: PreviewProps
     setEof(true)
     setVersion(null)
     setDiskVersion(null)
-    if (文本模式) void load(1, false)
-  }, [path, 文本模式, load])
+    // 有目标行就从它附近开页（不从第 1 行翻 400 行）；没有就是常规首屏。
+    if (文本模式) void load(首个加载窗口(targetLine ?? 1, 第一页行数), false)
+  }, [path, 文本模式, load, targetLine])
+
+  // 目标行滚到看得见的位置（每次正文变化后试一次；页加载完才有元素）。
+  useEffect(() => {
+    if (targetLine === undefined) return
+    const el = 目标行元素.current
+    if (el !== null) el.scrollIntoView({ block: 'center' })
+  }, [text, targetLine, offset])
 
   // 磁盘变更：版本对不上就出条（不自动换掉读者手里那份——读者可能正在看）
   useEffect(() => {
@@ -243,16 +255,21 @@ export function Preview({ path, narrow, onBack, onNotice, onMenu }: PreviewProps
           <div className="pv-body md">{renderMarkdown(text)}</div>
         ) : (
           <div className={wrap ? 'pv-body code wrap' : 'pv-body code'}>
-            {text.split('\n').map((line, index) => (
-              <div className="cl" key={index}>
-                <span className="ln">{index + 1}</span>
-                <span className="lc">
-                  {语法着色行(line).map((segment, at) => (segment.cls === '' ? segment.text : (
-                    <span key={at} className={`tok ${segment.cls}`}>{segment.text}</span>
-                  )))}
-                </span>
-              </div>
-            ))}
+            {text.split('\n').map((line, index) => {
+              // 行号按**当前页起始行**算（此前用 index+1：从 offset 载入时会全错位——本刀顺手修掉）。
+              const 行号 = offset + index
+              const 是目标 = targetLine !== undefined && 行号 === targetLine
+              return (
+                <div className={是目标 ? 'cl target' : 'cl'} key={index} ref={是目标 ? 目标行元素 : undefined}>
+                  <span className="ln">{行号}</span>
+                  <span className="lc">
+                    {语法着色行(line).map((segment, at) => (segment.cls === '' ? segment.text : (
+                      <span key={at} className={`tok ${segment.cls}`}>{segment.text}</span>
+                    )))}
+                  </span>
+                </div>
+              )
+            })}
           </div>
         )
       ) : null}

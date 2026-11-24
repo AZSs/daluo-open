@@ -404,5 +404,14 @@ button.pill.on { background: var(--text); color: var(--panel); border-color: var
 .tool-row.clickable { width: 100%; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .tool-row.clickable:hover { background: var(--panel-2); }
 .tool-row .out-hint { margin-left: auto; color: var(--text-2); font-size: 11.5px; flex: 0 0 auto; }
+/* 工具行「看文件」胶囊（issue #89）：点开右栏文件预览并定位行；只在有结构化路径时出现。 */
+.tool-inspect {
+  margin-left: 8px; padding: 1px 8px; border-radius: 999px;
+  border: 0.5px solid var(--border); background: var(--panel-2);
+  color: var(--text-2); font-size: 11px; line-height: 1.6;
+  cursor: pointer; flex: 0 0 auto; user-select: none;
+}
+.tool-inspect:hover { background: var(--panel-3, var(--panel-2)); color: var(--text); }
+.tool-inspect:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .tool-row .state { margin-left: 0; }
 
