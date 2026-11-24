@@ -11,3 +11,13 @@ import { createHash } from 'node:crypto'
 export function fileHash(content: string): string {
   return createHash('sha256').update(content).digest('hex').slice(0, 16)
 }
+
+/**
+ * **字节指纹**（不做编码假设）：sha256 前 16 位。
+ *
+ * 与 `fileHash` 同源、不同输入：外部文件改动提醒（issue #90）要判「磁盘上的字节变了没有」——
+ * 若先按 utf8 解码再 hash，GBK/UTF-16 文件的非 ASCII 字节会被替换字符吞掉，改了内容也可能同 hash。
+ */
+export function 字节指纹(bytes: Uint8Array): string {
+  return createHash('sha256').update(bytes).digest('hex').slice(0, 16)
+}

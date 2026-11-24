@@ -377,9 +377,15 @@ export async function executeCall(
 
   // 段4：record 成功 run 态（确定性，进程内运行态；多 path 逐个记）
   if (outcome.kind === 'success' && fileOp) {
+    // read_file 命中单次输出上限时返回 TruncatedReadEnvelope（模型只看到前一段）⇒ 不建外部改动基线。
+    const 截断读 = fileOp === 'read' && typeof outcome.output === 'object' && outcome.output !== null
+      && (outcome.output as { truncated?: unknown }).truncated === true
     for (const p of filePathsList) {
       readSet.add(p.path)
-      await recordFileState({ op: fileOp, path: p.path, slice: fileOp === 'read' ? p.slice : undefined, state: fileState })
+      await recordFileState({
+        op: fileOp, path: p.path, slice: fileOp === 'read' ? p.slice : undefined, state: fileState,
+        ...(截断读 ? { truncated: true } : {}),
+      })
     }
   }
 

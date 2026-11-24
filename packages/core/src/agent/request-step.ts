@@ -20,7 +20,9 @@ import { MAX_COMPACTIONS, compactOnce, keepForBudget, resetMemoryAfterCompaction
 import { preCompactHooksForDecision } from '../hooks/session-hooks.ts'
 import type { SummarizeResult } from '../session/compaction.ts'
 import { chatMessageChars, contextAnchorTokens, contextThresholdTokens, contextWindowOf, estimateTokens, measureContextTokens } from '../session/context-budget.ts'
-import { advanceCommitments, commitmentsFromEvents, describeBroken, DEFAULT_BROKEN_TURNS, type CommitmentOp } from '../session/commitment-ledger.ts'
+export { commitmentReminders } from './reminder-parts.ts'
+import { 提醒块 } from './reminder-parts.ts'
+import { 扫描文件变动 } from './file-change-reminder.ts'
 import { SUMMARY_INSTRUCTION, SUMMARY_WINDOW_SAFETY_TOKENS, extractSummary, 摘要maxTokens } from '../session/compact-prompt.ts'
 import { fileHash } from './content-hash.ts'
 import {
@@ -294,21 +296,12 @@ if (log.state.planMode) {
         }
         if (log.state.goal) parts.push({ kind: 'goal', text: `当前目标：${log.state.goal.objective}（状态 ${log.state.goal.status}${log.state.goal.criteria ? `，完成判据：${log.state.goal.criteria}` : ''}）` })
       }
-      // 重复工具调用提醒（advisory，对齐 dsh repeat-tool-reminder）：读取上一轮 dispatch 记下的提醒
-      // （tool-dispatch 在执行 call 时观测链——那里才是「本轮将执行的 call」，request 时已执行完）。
-      // 消费即清（一次性，避免每轮重复注入同一提醒）。**独立于首轮守卫**：重复发生在 tool 循环后续轮。
-      const reminderParts: ContextPart[] = []
-      if (ctx.pendingReminders && ctx.pendingReminders.length > 0) {
-        for (const r of ctx.pendingReminders) reminderParts.push({ kind: 'repeat-reminder', text: r })
-        ctx.pendingReminders.length = 0
-      }
-      // **承诺账本**（spec/agent-runner.md 演进「承诺账本」，G4-38）：从事件日志推导「许过但没做」的事，
-      // 超阈值（`DEFAULT_BROKEN_TURNS` 轮）仍在册 ⇒ 产出一条**模型可见**的提醒（`context/injected` 块）。
-      // 为什么走提醒块而不是新开事件类型：新开一个只在日志里躺着的事件，正是本条要防的
-      // 「只写日志、没人看见」；本仓的提醒通道已经是 model-visible 且落日志的（决策 7）。
-      // 每个承诺只提醒**一次**（`ctx.commitmentsWarned` 进程内去重；状态机的 broken 也保证不会重复产出 op）。
-      for (const op of commitmentReminders(log.snapshot())) {
-        reminderParts.push({ kind: 'commitment', text: describeBroken(op) })
+      // 重复工具调用提醒 + 承诺账本：自包含块在 `reminder-parts.ts`（本文件贴着 800 行硬线）。
+      const reminderParts: ContextPart[] = 提醒块(ctx, log)
+      // **外部文件改动**（issue #90，spec/file-change-reminder.md）：完整读过的文件被外部改了，
+      // 下一轮主动告知（不等写的时候才被 mtime 门拒一次）；报过即刷新基线，随后 edit 不会被陈旧门拒。
+      if (ctx.fileState !== undefined) {
+        for (const 提醒 of await 扫描文件变动({ state: ctx.fileState })) parts.push({ kind: 'file-change', text: 提醒 })
       }
       const block = buildContextBlock([...parts, ...reminderParts])
       if (block !== undefined) {
@@ -776,24 +769,3 @@ function toolToDef(tool: Tool): LlmToolDef {
   }
 }
 
-/**
- * 断线承诺的提醒清单（**纯函数，去重也从日志推**）：账本从日志推导 → `checkBroken` 出 ops →
- * 去掉**日志里已经提醒过**的那些。
- *
- * 为什么提醒要跨轮去重：断线是**状态**（一直挂着），不是每轮都该报的新事——每轮都提醒等于把
- * 提醒通道灌成噪声，模型会学会忽略它（同 repeat-reminder 的分级思路）。
- * **为什么用日志而不是进程内 Set**（2026-09-22 自审修正）：进程内 Set 每个 run 新建 ⇒ 只在本 run 内去重，
- * 跨 run（用户再问一句）会重复提醒、进程重启则永不提醒——而「提醒过没有」本来就已落在日志里
- * （提醒是 `context/injected` 事件）：按 `describeBroken(op)` 的**全文精确匹配**查一遍即可，无需第二份状态。
- */
-export function commitmentReminders(
-  events: readonly import('../session/event/schema.ts').SessionEvent[],
-  threshold = DEFAULT_BROKEN_TURNS,
-): CommitmentOp[] {
-  const { ops } = advanceCommitments(commitmentsFromEvents(events), { type: 'checkBroken', threshold })
-  // **包含匹配**而不是全文相等：提醒块是 `buildContextBlock` 包过的（前面还有别的 part），
-  // 全文相等永远不会命中（自审后第一版就是这么写的，判据当场抓到）。匹配的是**本函数自己生成的整句**，
-  // 不是用户文本——所以这不是「靠解析文本当判据」。
-  const 已注入 = events.filter((e) => e.type === 'context/injected').map((e) => e.content)
-  return ops.filter((op) => !已注入.some((content) => content.includes(describeBroken(op))))
-}

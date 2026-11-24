@@ -395,6 +395,11 @@
 - [x] **配置边界校验（V4）** — ✅ 已修：`positiveLimit`（构造时 fail loud，测试遍历 `[0,-1,1.5,NaN,MAX_SAFE_INTEGER+1]`）。**理由**：`0` 不是 undefined，`?? 默认值` 兜不住——坏配置会静默生效成「任何操作都撞上限」
 
 ### CLI / 产品
+- [x] **外部文件改动主动提醒**（2026-11-24，GitHub issue #90）—— **已落**：
+  `file-gate` 完整读留「字节指纹 + ≤32KB UTF-8 正文」基线；`agent/file-change-reminder.ts` 每请求前扫
+  `mtime → 指纹 → 变化片段`（10 文件 / 2KB / 8KB 预算，超预算留到下一轮），经 `context/injected` 主动告知；
+  报后刷新基线 ⇒ 只说一次且随后 `edit` 不被陈旧门拒。
+  - 判据 / 落法 / 边界 → `TODO-archive/2026-11.md` §「外部文件改动主动提醒」与 `spec/file-change-reminder.md`
 - [x] **发布防护 + tracked 体积闸**（2026-11-19，GitHub issue #72）—— **已落**：
   7 个内部包补 `private`、cli/core 补全 publishConfig；新增 `check:publish-guard`（非 private 必须
   publishConfig + LICENSE）与 `check:tracked-budget`（`git ls-files` 总量 + `.scratch`/`spec`/归档分项上限，
