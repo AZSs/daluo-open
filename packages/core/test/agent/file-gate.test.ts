@@ -208,3 +208,59 @@ describe.skipIf(process.platform === 'win32')('特殊文件（FIFO / 目录）�
     expect((await gateFileAccess({ op: 'write', path: p, state, readSet })).action).toBe('run')
   })
 })
+
+/**
+ * 内容基线（issue #90，`spec/file-change-reminder.md`）：完整读要留下「磁盘字节指纹 + 正文快照」，
+ * 外部文件改动提醒靠它判「内容真变了没有」与「变化片段长什么样」。
+ */
+describe('完整读的内容基线（issue #90）', () => {
+  it('★ 完整读 → contentHash + content；局部读 → 两者都没有', async () => {
+    const dir = await tempDir()
+    const p = join(dir, 'a.txt')
+    await writeFile(p, 'hello\nworld\n', 'utf8')
+    const { state } = fresh()
+    await recordFileState({ op: 'read', path: p, state })
+    const 完整 = state.get(p)!
+    expect(完整.contentHash).toMatch(/^[0-9a-f]{16}$/)
+    expect(完整.content).toBe('hello\nworld\n')
+
+    await recordFileState({ op: 'read', path: p, slice: { offset: 2, limit: 1 }, state })
+    const 局部 = state.get(p)!
+    expect(局部.slice).toEqual({ offset: 2, limit: 1 })
+    expect(局部.contentHash).toBeUndefined()
+    expect(局部.content).toBeUndefined()
+  })
+
+  it('★ 写/编辑后清掉基线（那之后的变化是我方造成的，不该报成外部改动）', async () => {
+    const dir = await tempDir()
+    const p = join(dir, 'a.txt')
+    await writeFile(p, 'v1\n', 'utf8')
+    const { state } = fresh()
+    await recordFileState({ op: 'read', path: p, state })
+    expect(state.get(p)?.contentHash).toBeDefined()
+
+    await writeFile(p, 'v2\n', 'utf8')
+    await recordFileState({ op: 'write', path: p, state })
+    expect(state.get(p)?.contentHash).toBeUndefined()
+    expect(state.get(p)?.content).toBeUndefined()
+  })
+
+  it('★ 截断的整读不建基线（模型只看到前一段，不能拿全文比对）', async () => {
+    const dir = await tempDir()
+    const p = join(dir, 'big.txt')
+    await writeFile(p, 'x'.repeat(5000), 'utf8')
+    const { state } = fresh()
+    await recordFileState({ op: 'read', path: p, state, truncated: true })
+    expect(state.get(p)?.contentHash).toBeUndefined()
+  })
+
+  it('★ 非 UTF-8 只留字节指纹（不把乱码当 diff 基线）', async () => {
+    const dir = await tempDir()
+    const p = join(dir, 'gbk.txt')
+    await writeFile(p, Buffer.from([0xc4, 0xe3, 0xba, 0xc3, 0x0a])) // “你好”的 GBK 字节
+    const { state } = fresh()
+    await recordFileState({ op: 'read', path: p, state })
+    expect(state.get(p)?.contentHash).toBeDefined()
+    expect(state.get(p)?.content).toBeUndefined()
+  })
+})
