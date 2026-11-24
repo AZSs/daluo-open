@@ -395,6 +395,10 @@
 - [x] **配置边界校验（V4）** — ✅ 已修：`positiveLimit`（构造时 fail loud，测试遍历 `[0,-1,1.5,NaN,MAX_SAFE_INTEGER+1]`）。**理由**：`0` 不是 undefined，`?? 默认值` 兜不住——坏配置会静默生效成「任何操作都撞上限」
 
 ### CLI / 产品
+- [x] **TUI 文件预览面（#89 TUI 部分）**（2026-11-24）—— **已落**：
+  右侧非模态侧栏（`spec/tui.md` 预览节）：模型 `open_file` → 预览栏显示文件内容并定位目标行；`Esc` 关闭
+  （消息区滚动状态不动 ⇒ 回原视口）、`PgUp/PgDn` 滚预览、输入区仍可打字；二进制/非 UTF-8 如实说。
+  - 判据 → `TODO-archive/2026-11.md` §「TUI 文件预览面」与 `packages/cli/test/tui-preview.test.ts` + 真 pty e2e
 - [x] **模型主动请求打开文件（#89 打开通道）**（2026-11-24）—— **已落**：
   新增 `open_file` 工具（只发界面请求、不读内容；工作区普通文件校验，无 UI 订阅者 fail loud）+ 进程内
   `界面请求流` + `LiveHub` 按会话排队/`/live` 补发一次 + Web `ui` 帧解析接到既有 `openFileSignal` 行定位通道。

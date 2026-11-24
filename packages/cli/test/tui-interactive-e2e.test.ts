@@ -4284,3 +4284,40 @@ describe.skipIf(pty === null).concurrent('并行工具报个数（刀89）', () 
     }
   }, 120_000)
 })
+
+/**
+ * TUI 的文件预览面（GitHub issue #89 的 TUI 部分）：模型 `open_file` → 右侧非模态预览栏。
+ * 三条验收：①文件内容真的上屏并定位到目标行；②**输入区仍可打字**（非模态）；③`Esc` 关闭回原视口。
+ */
+describe('TUI 文件预览面（issue #89）', () => {
+  it('★ 模型 open_file ⇒ 右栏出现文件内容与目标行；输入区仍可打字；Esc 关闭', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const 文件 = join(cwd, 'a.txt')
+    await writeFile(文件, '第一行内容\n第二行目标行\n第三行\n', 'utf8')
+    const mock = await startMock('open-file', undefined, undefined, {
+      MOCK_LLM_OPEN_FILE: 文件,
+      MOCK_LLM_OPEN_LINE: '2',
+    })
+    const tui = startTui(cwd, home, mock.port)
+    try {
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      await 等原始流(tui, (s) => s.includes('\u001b[?2004h'), 10_000, 'raw 模式')
+      await tui.发命令('打开文件给我看')
+      await tui.waitFor((s) => s.includes('第二行目标行'), 30_000, '预览面出现文件内容')
+      const 帧 = tui.screen()
+      expect(帧, '标题带文件与目标行').toContain('a.txt:2')
+      expect(帧, '非模态：对话仍在屏上').toContain('打开文件给我看')
+      // ② 输入区仍可打字（预览面没有抢焦点/吞键）
+      tui.write('还能打字')
+      await tui.waitFor((s) => s.includes('还能打字'), 10_000, '输入区仍可用')
+      // ③ Esc 关闭：预览内容从屏上消失，输入区保留
+      tui.write('\u001b')
+      await tui.waitFor((s) => !s.includes('第二行目标行'), 10_000, 'Esc 关闭预览')
+      expect(tui.screen()).toContain('还能打字')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 120_000)
+})

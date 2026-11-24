@@ -232,6 +232,32 @@ const server = createServer((req, res) => {
         message = { role: 'assistant', content: `收到：${答}` }
       }
     }
+    if (mode === 'open-file') {
+      // issue #89（TUI 预览面）：第一次让模型调 `open_file`（路径/行号由 env 给），拿到工具结果后收尾。
+      // 判据要看的是「预览面真的开了、输入区还能打字、Esc 能关」——所以这里只负责触发一次真工具调用。
+      let 工具结果
+      try { 工具结果 = JSON.parse(body).messages.find((m) => m.role === 'tool') } catch { 工具结果 = undefined }
+      if (工具结果 === undefined) {
+        message = {
+          role: 'assistant',
+          content: '好，我打开给你看。',
+          tool_calls: [{
+            id: 'of1',
+            type: 'function',
+            function: {
+              name: 'open_file',
+              arguments: JSON.stringify({
+                path: process.env.MOCK_LLM_OPEN_FILE,
+                ...(process.env.MOCK_LLM_OPEN_LINE ? { line: Number(process.env.MOCK_LLM_OPEN_LINE) } : {}),
+              }),
+            },
+          }],
+        }
+        finish = 'tool_calls'
+      } else {
+        message = { role: 'assistant', content: '已经打开了。' }
+      }
+    }
     if (mode === 'bad-tool-args') {
       // GitHub issue #5 的原始形态：模型要调工具，但 `arguments` **不是合法 JSON**
       // （真实事故里是 600+ 字中文长参数被截断）。要的是「agent 在解析处停下并以

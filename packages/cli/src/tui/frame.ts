@@ -36,6 +36,8 @@ export interface FrameInput {
   busy: boolean
   内容宽: number
   主题: Theme
+  /** 右侧预览栏（TUI 文件预览，issue #89）；`null`/缺省 = 没有。body 已按 `左宽` 折行。 */
+  预览?: { readonly 行s: readonly { readonly text: string; readonly 目标: boolean }[]; readonly 预览宽: number; readonly 左宽: number } | null
 }
 
 export function frameView(o: FrameInput): ReturnType<typeof h> {
@@ -45,7 +47,18 @@ export function frameView(o: FrameInput): ReturnType<typeof h> {
     { flexDirection: 'column', height: '100%', paddingX: PAGE_MARGIN },
     h(Text, { bold: true }, o.表头),
     h(Text, { color: 主题.色.次要 }, divider(o.内容宽)),
-    h(Box, { flexDirection: 'column', flexGrow: 1, overflowY: 'hidden' }, ...o.body),
+    o.预览 === undefined || o.预览 === null
+      ? h(Box, { flexDirection: 'column', flexGrow: 1, overflowY: 'hidden' }, ...o.body)
+      : h(
+        Box,
+        { flexDirection: 'row', flexGrow: 1, overflowY: 'hidden' },
+        h(Box, { flexDirection: 'column', width: o.预览.左宽 }, ...o.body),
+        h(
+          Box,
+          { flexDirection: 'column', width: o.预览.预览宽 },
+          ...o.预览.行s.map((行, i) => h(Text, { key: `pv${String(i)}`, color: 行.目标 ? 主题.色.强调 : 主题.色.次要 }, `│ ${行.text}`)),
+        ),
+      ),
     h(Box, { flexDirection: 'column' }, ...o.menu),
     h(Box, { flexDirection: 'column' }, ...o.prompt),
     ...(o.队列行 === null ? [] : [h(Text, { color: 主题.色.次要 }, o.队列行)]),
