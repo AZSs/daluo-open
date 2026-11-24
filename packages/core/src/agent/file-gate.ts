@@ -4,8 +4,12 @@
  * 对齐上游 claudecode：Read file_unchanged 去重、Write/Edit 读后 mtime 变拒（code3/7）。
  * 纯逻辑 + fs.stat（mtime），可单测。真「语义层」在工具内（去重 stub 内容、错误文案），门决定放行/拒/去重。
  */
-import { stat } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { READ_FILE } from './tools/names.ts'
+import { 字节指纹 } from './content-hash.ts'
+
+/** 内容基线快照上限：超过只存 hash（片段 diff 用不到整份大文件时不该把内存当缓存用）。 */
+export const 内容基线上限 = 32 * 1024
 
 /** 一次 read 的窗口（offset 1 基行 / limit 行数；整读两者皆缺省）。 */
 export interface ReadSlice {
@@ -18,6 +22,13 @@ export interface FileStamp {
   mtimeMs: number
   slice?: ReadSlice
   dirty: boolean
+  /**
+   * **完整读时**的磁盘字节指纹（issue #90 外部改动提醒的内容基线；局部读没有）。
+   * 写入/编辑后**清掉**（那之后的内容变化是我方造成的，不该被报成「外部改动」）。
+   */
+  contentHash?: string
+  /** 完整读时的 UTF-8 内容快照（≤ `内容基线上限`；用于变动片段 diff；大文件/非 UTF-8 只有 hash）。 */
+  content?: string
   /**
    * 这一戳来自**shell 查看**（`cat <文件>`，`G2-10`），不是 `read_file`。
    * 用途：① 满足 write/edit 的 read-first（模型确实看过内容）；② 防陈旧照旧（mtime 比得上）；
@@ -178,17 +189,44 @@ export async function gateFileAccess(opts: FileGateOpts): Promise<FileGateDecisi
   return { action: 'run' }
 }
 
+/** 读一份完整读的内容基线：字节指纹必得；正文只在 ≤ 上限且是真 UTF-8 时留（否则 None）。 */
+async function 读内容基线(path: string): Promise<{ hash: string; content?: string } | undefined> {
+  let bytes: Buffer
+  try {
+    bytes = await readFile(path)
+  } catch {
+    return undefined
+  }
+  const hash = 字节指纹(bytes)
+  if (bytes.length > 内容基线上限) return { hash }
+  const text = bytes.toString('utf8')
+  // 严格 UTF-8：解码后再编码必须逐字节相等（否则是 GBK/UTF-16 等，diff 片段只会是乱码）。
+  if (!Buffer.from(text, 'utf8').equals(bytes)) return { hash }
+  return { hash, content: text }
+}
+
 /** 记录文件状态（dispatch 在工具成功后调用）：
  *  read → 记窗口 + dirty=false（可去重）；write/edit → dirty=true（内容已非上次 read，去重失效）+ 更新 mtime。 */
 export async function recordFileState(
-  opts: { op: 'read' | 'write' | 'edit'; path: string; slice?: ReadSlice; state: FileState; viaShell?: boolean },
+  opts: { op: 'read' | 'write' | 'edit'; path: string; slice?: ReadSlice; state: FileState; viaShell?: boolean; truncated?: boolean },
 ): Promise<void> {
   const cur = await statMtimeMs(opts.path)
   if (cur === null) return // 刚被删/不存在：不记（下次 read 自然 miss）
   const prev = opts.state.get(opts.path)
   if (opts.op === 'read') {
-    opts.state.set(opts.path, { mtimeMs: cur, slice: opts.slice, dirty: false, ...(opts.viaShell === true ? { viaShell: true } : {}) })
+    // 完整读才留内容基线（局部读的窗口内容不等于文件内容；issue #90）。
+    // 截断的整读（read_file 的 TruncatedReadEnvelope）不算「完整读过」：模型只看到前一段，
+    // 拿全文做基线会在它没看过的区域上比对 ⇒ 不建基线（它重读补全后自然会建）。
+    const 基线 = opts.slice === undefined && opts.truncated !== true ? await 读内容基线(opts.path) : undefined
+    opts.state.set(opts.path, {
+      mtimeMs: cur,
+      slice: opts.slice,
+      dirty: false,
+      ...(opts.viaShell === true ? { viaShell: true } : {}),
+      ...(基线 === undefined ? {} : { contentHash: 基线.hash, ...(基线.content === undefined ? {} : { content: 基线.content }) }),
+    })
     return
   }
+  // 写入/编辑后：内容变化是我方造成的 ⇒ 清掉外部改动基线（下次 read 重建）。
   opts.state.set(opts.path, { mtimeMs: cur, slice: prev?.slice, dirty: true })
 }
