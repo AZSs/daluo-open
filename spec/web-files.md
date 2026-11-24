@@ -214,3 +214,36 @@ sandbox 拦成空白/下载」这条实测回归。证据目录 `.scratch/pdf-pr
    属于 M2-4 与 workspace 写面。
 5. **`@` 引用解析**（M2-2）：它要的是**结构化引用 + 越界拒绝**，与本片的读面共用路径门，
    但产物不同（引用 vs 内容），另片做。
+
+## 演进：工具卡「看文件」→ 打开预览并定位行（issue #89，2026-11-24）
+
+**背景（这是回归，不是新需求）**：旧 vanilla Web（`598717c9` 之前的 `page.js` 时代）已有
+「工具行『看文件』胶囊 → 打开文件面板 → 有行号就滚到并高亮那一行」（`spec/web-ui-history.md` 有旧实现记录）；
+`598717c9`「删除 Web 前端源码，转入 dsh 源码重构」后整块能力丢失，新 Web 只剩「人点文件树」这一条路，
+预览也只能从第 1 行起翻。本刀把这条通道按新实现补回。
+
+**注**：本文决策 5/6/7 里出现的 `openFile` / `openPreview` / `page.js` 是**旧 vanilla 实现**的函数名与文件名，
+dsh 重写后已不存在——那几段是历史描述；**当前实现见本节**。
+
+**当前实现（React）**：
+- 纯函数 `packages/web/src/openFile.ts`：
+  - `pathOfInput(input)`：只认结构化字段（`path`/`file_path`/`notebook_path`/`filePath` +
+    `line`/`start_line`/`startLine`/`offset`），取不到 → `null`——**不从正文猜路径**
+    （`cat /etc/passwd` 那种不算，同旧实现纪律）；
+  - `relToRoot(path, root)`：绝对路径 → 工作区相对（`/file?path=` 收相对路径；不在根内原样交给服务端路径门）；
+  - `首个加载窗口(line, page)` / `窗口包含行(...)`：首屏从目标行**往前 1/4 页**开，目标行必在窗口内。
+- 信号：`Thread` 的工具行在有结构化路径时渲染「看文件」胶囊 → `App.openFileSignal`
+  （`{path, line, nonce}`）→ `Dock` 切到「文件」页签 → `FilesTab` 的 `openTarget` 选中文件
+  → `Preview` 的 `targetLine` 从目标行附近开页、该行加 `.cl.target`（左缘强调色）并
+  `scrollIntoView({block:'center'})`。
+- **不抢输入框焦点**：胶囊 `onMouseDown` 阻止默认聚焦（键盘仍可 Tab + Enter）；打开动作本身不 `focus()` 任何输入。
+- 顺带修掉预览行号的旧错位：行号 = **当前页起始行 + 页内下标**（此前固定 `index + 1`，从 offset 开页会全错）。
+
+**边界（如实记）**：
+- 本轮只做 **Web 端的人点入口 + 行定位**；issue #89 里的「模型主动请求打开」通道（一条轻工具/UI 事件）与
+  **TUI 预览面**未做，仍留在 issue #89 的剩余面里。
+- 不做编辑器/保存（预览只读，沿既有裁定）；不做图片 OCR / 二进制解析。
+- 窄面板（<460）沿用既有「预览占满 + 返回」，不另开一套窄屏交互。
+
+**判据**：`packages/web/test/openFile.test.ts`（5 条：结构化取路径/行号、非法字段、相对化、首窗口、窗口包含行）；
+既有 `packages/web/test` 全套（27 文件 / 185 例）+ `npm run check`。

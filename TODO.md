@@ -395,6 +395,10 @@
 - [x] **配置边界校验（V4）** — ✅ 已修：`positiveLimit`（构造时 fail loud，测试遍历 `[0,-1,1.5,NaN,MAX_SAFE_INTEGER+1]`）。**理由**：`0` 不是 undefined，`?? 默认值` 兜不住——坏配置会静默生效成「任何操作都撞上限」
 
 ### CLI / 产品
+- [x] **工具卡「看文件」→ 打开预览并定位行**（2026-11-24，GitHub issue #89 的 Web 部分）—— **已落**：
+  结构化入参取路径/行号（不猜正文）→ `App.openFileSignal` → Dock 切「文件」→ 预览从目标行附近开页、
+  高亮并滚到可见；顺带修行号错位。边界：模型主动请求通道与 TUI 预览面仍未做（留在 #89 剩余面）。
+  - 判据 / 落法 / 边界 → `TODO-archive/2026-11.md` §「工具卡『看文件』」与 `spec/web-files.md` 演进节
 - [x] **外部文件改动主动提醒**（2026-11-24，GitHub issue #90）—— **已落**：
   `file-gate` 完整读留「字节指纹 + ≤32KB UTF-8 正文」基线；`agent/file-change-reminder.ts` 每请求前扫
   `mtime → 指纹 → 变化片段`（10 文件 / 2KB / 8KB 预算，超预算留到下一轮），经 `context/injected` 主动告知；
