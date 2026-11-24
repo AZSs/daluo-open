@@ -21,6 +21,8 @@ export interface 打开文件请求 {
   会话: string
   /** 已校验过的绝对路径（工具侧保证在工作目录内且是普通文件）。 */
   path: string
+  /** 会话工作目录相对的 POSIX 路径（Web 的 `/file?path=` 只收相对路径；工具侧顺手算好，避免客户端拿 root 的竞态）。 */
+  相对路径?: string
   /** 1-based 行号；缺省 = 只打开文件。 */
   line?: number
   at: string
@@ -32,7 +34,7 @@ export interface 界面请求通道 {
    * 请求界面打开文件。返回 `false` = **当前没有任何 UI 订阅者**（SDK/headless 或页面没连上）——
    * 工具据此如实报错，而不是假装「已经打开了」。
    */
-  打开文件(req: { path: string; line?: number }): boolean
+  打开文件(req: { path: string; line?: number; 相对路径?: string }): boolean
 }
 
 /** 造一个绑在 `(toolCallId, 会话日志)` 上的通道（dispatch 每次调用建一个）。 */
@@ -46,6 +48,7 @@ export function 建界面请求通道(
       requestId: toolCallId,
       会话,
       path: req.path,
+      ...(req.相对路径 === undefined ? {} : { 相对路径: req.相对路径 }),
       ...(req.line === undefined ? {} : { line: req.line }),
       at: new Date().toISOString(),
     }),

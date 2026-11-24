@@ -30,6 +30,7 @@ describe('界面请求帧（issue #89）', () => {
   it('★ 打开文件帧：路径 + 行号（非法行号归 0）；陌生/坏形状不猜', async () => {
     const { 解析界面帧 } = await import('../src/liveFrames.ts')
     expect(解析界面帧({ ui: { kind: '打开文件', path: '/p/a.ts', line: 7 } })).toEqual({ kind: '打开文件', path: '/p/a.ts', line: 7 })
+    expect(解析界面帧({ ui: { kind: '打开文件', path: '/p/a.ts', rel: 'a.ts', line: 7 } })).toEqual({ kind: '打开文件', path: '/p/a.ts', rel: 'a.ts', line: 7 })
     expect(解析界面帧({ ui: { kind: '打开文件', path: '/p/a.ts', line: 'x' } })).toEqual({ kind: '打开文件', path: '/p/a.ts', line: 0 })
     expect(解析界面帧({ ui: { kind: '打开文件' } })).toBeNull()
     expect(解析界面帧({ ui: { kind: '别的' } })).toBeNull()

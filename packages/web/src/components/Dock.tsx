@@ -22,7 +22,6 @@ import {
 } from '../dock.ts'
 import { ChangesTab } from './dock/ChangesTab.tsx'
 import { RewindPanel } from './dock/RewindPanel.tsx'
-import { relToRoot } from '../openFile.ts'
 import { FilesTab } from './dock/FilesTab.tsx'
 import { TerminalTab } from './dock/TerminalTab.tsx'
 
@@ -31,8 +30,10 @@ interface DockProps {
   readonly onToggle: () => void
   /** 每次自增 = 「打开变更页签」请求（回合改动卡的「查看变更」）；0/不变 = 不动作。 */
   readonly changesSignal?: number
+  /** 活动工作区根（App 从 sessions 的 active 组取；预览端点只收相对路径，`/git` 的 facts 在非 git 项目里没有 root）。 */
+  readonly workspaceRoot?: string
   /** 工具卡「看文件」的一次性请求（issue #89）：切到「文件」页签并让预览定位行。 */
-  readonly openFileSignal?: { readonly path: string; readonly line: number; readonly nonce: number } | null
+  readonly openFileSignal?: { readonly path: string; readonly line: number; readonly rel?: string; readonly nonce: number } | null
   /** 「开始」页的「会话数据诊断」：打开轨迹页（App 的 view 切换）。 */
   readonly onOpenTrajectory?: () => void
   /** 「开始」页的「更多工具」：打开命令面板。 */
@@ -230,7 +231,7 @@ function DockStart({
  * 所以这里是一个单栏的**动态页签**面板：`+` 选类型新增、页签上 `×` 关闭（关最后一个 = 收起右栏）。
  * 页签列表与激活项记 localStorage（坏值回落缺省三页签）。
  */
-export function Dock({ collapsed, onToggle, changesSignal, openFileSignal = null, onOpenTrajectory, onOpenPalette, session = null, onOpenSession }: DockProps) {
+export function Dock({ collapsed, onToggle, changesSignal, openFileSignal = null, onOpenTrajectory, onOpenPalette, session = null, onOpenSession, workspaceRoot }: DockProps) {
   const [页签s, set页签s] = useState<readonly 页签[]>(() => 读取页签s())
   const [激活id, set激活id] = useState<string>(() => {
     const 存 = 读取激活()
@@ -513,10 +514,10 @@ export function Dock({ collapsed, onToggle, changesSignal, openFileSignal = null
             width={width}
             changed={changed}
             refreshKey={refreshKey}
-            root={facts?.root ?? ''}
+            root={workspaceRoot ?? facts?.root ?? ''}
             openTarget={openFileSignal === null
               ? null
-              : { path: relToRoot(openFileSignal.path, facts?.root ?? ''), line: openFileSignal.line, nonce: openFileSignal.nonce }}
+              : { path: openFileSignal.path, line: openFileSignal.line, ...(openFileSignal.rel === undefined ? {} : { rel: openFileSignal.rel }), nonce: openFileSignal.nonce }}
           />
         </div>
       )

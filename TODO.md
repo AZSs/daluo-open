@@ -395,6 +395,10 @@
 - [x] **配置边界校验（V4）** — ✅ 已修：`positiveLimit`（构造时 fail loud，测试遍历 `[0,-1,1.5,NaN,MAX_SAFE_INTEGER+1]`）。**理由**：`0` 不是 undefined，`?? 默认值` 兜不住——坏配置会静默生效成「任何操作都撞上限」
 
 ### CLI / 产品
+- [x] **Web 打开文件接线补齐**（2026-11-24，issue #89 截图验收抓到）—— **已落**：
+  补 `FilesTab` 外部打开 effect（此前漏提交）、`open_file` 请求带工作区 `相对路径`（`ui.rel`）、
+  `Dock.workspaceRoot`（非 git 项目 facts 没有 root）、页面派发 `daluo:page-ready`（启动动画 45s 兜底）。
+  - 判据：单测 + headless Chrome 真页面（预览打开并定位第 7 行）；截图 `/tmp/dsh-open-file-web.png`
 - [x] **TUI 文件预览面（#89 TUI 部分）**（2026-11-24）—— **已落**：
   右侧非模态侧栏（`spec/tui.md` 预览节）：模型 `open_file` → 预览栏显示文件内容并定位目标行；`Esc` 关闭
   （消息区滚动状态不动 ⇒ 回原视口）、`PgUp/PgDn` 滚预览、输入区仍可打字；二进制/非 UTF-8 如实说。
