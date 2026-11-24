@@ -395,6 +395,9 @@
 - [x] **配置边界校验（V4）** — ✅ 已修：`positiveLimit`（构造时 fail loud，测试遍历 `[0,-1,1.5,NaN,MAX_SAFE_INTEGER+1]`）。**理由**：`0` 不是 undefined，`?? 默认值` 兜不住——坏配置会静默生效成「任何操作都撞上限」
 
 ### CLI / 产品
+- [x] **Web 侧栏分组头拥挤**（2026-11-24，用户截图反馈）—— **已落**：
+  目录名 `flex:1 + min-width:0` 可省略号收缩；`当前`/`刚刚`/条数 `flex:none + nowrap`（条数仍靠右）；
+  `.session .meta` 同样不换行。真页面截图 `/tmp/dsh-sidebar-spacing.png`。
 - [x] **Web 打开文件接线补齐**（2026-11-24，issue #89 截图验收抓到）—— **已落**：
   补 `FilesTab` 外部打开 effect（此前漏提交）、`open_file` 请求带工作区 `相对路径`（`ui.rel`）、
   `Dock.workspaceRoot`（非 git 项目 facts 没有 root）、页面派发 `daluo:page-ready`（启动动画 45s 兜底）。
