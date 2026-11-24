@@ -32,3 +32,29 @@ export function applyLiveFrame(raw: unknown, 当前: LiveDeltaState): LiveDeltaS
   }
   return 当前
 }
+
+/**
+ * `/live` 里的**界面请求帧**（issue #89）：`{ ui: { kind: '打开文件', path, line?, requestId? } }`，
+ * 以及排队溢出时的 `{ uiDropped: n }`。纯函数解析——页面与判据共用一份（同 `applyLiveFrame` 的理由）。
+ */
+export type 界面帧结果 =
+  | { readonly kind: '打开文件'; readonly path: string; readonly line: number }
+  | { readonly kind: '丢弃'; readonly dropped: number }
+
+export function 解析界面帧(raw: unknown): 界面帧结果 | null {
+  if (raw === null || typeof raw !== 'object') return null
+  const frame = raw as { ui?: unknown; uiDropped?: unknown }
+  const ui = frame.ui
+  if (ui !== null && typeof ui === 'object') {
+    const 请求 = ui as { kind?: unknown; path?: unknown; line?: unknown }
+    if (请求.kind === '打开文件' && typeof 请求.path === 'string' && 请求.path !== '') {
+      const line = typeof 请求.line === 'number' && Number.isFinite(请求.line) && 请求.line > 0 ? Math.floor(请求.line) : 0
+      return { kind: '打开文件', path: 请求.path, line }
+    }
+    return null
+  }
+  if (typeof frame.uiDropped === 'number' && frame.uiDropped > 0) {
+    return { kind: '丢弃', dropped: Math.floor(frame.uiDropped) }
+  }
+  return null
+}

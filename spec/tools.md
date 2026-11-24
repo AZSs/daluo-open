@@ -64,6 +64,8 @@ export type ToolOutcome =
 
 ### 2. 三工具（`core/src/agent/tools/`）
 
+- `open_file(path, line?)`：**只发一条界面请求**（右栏预览 / TUI 预览面），不读文件内容；路径须在工作区内且是
+  普通文件，没有 UI 订阅者（SDK/headless）时返回可读错误。看内容仍用 `read_file`（见 `spec/open-file-request.md`）。
 - `read_file(path)`：fs.readFile utf8。EACCES/ENOENT → error result。
 - `write_file(path, content)`：fs.writeFile（mkdir 父目录 recursive）。
 - `bash(command, { cwd?, sandbox? })`：child_process.execFile('/bin/bash', ['-c', command])，capture stdout/stderr/exit。超时（默认 120s，上限 600s）kill。**sandbox 可选**：给定 workspace（+ macOS）→ sandbox-exec 黑名单隔离（见 spec/sandbox.md）。
@@ -110,6 +112,7 @@ packages/core/src/agent/tools/index.ts    # 导出 daluoTools 数组
 | 工具 | readOnly | 说明 |
 |---|---|---|
 | `read_file` | true | 读文件（含去重/防陈旧门，见 file-gate 节） |
+| `open_file` | true | 请求界面打开文件/行号（不读内容；见 `spec/open-file-request.md`） |
 | `write_file` | false | 写/建文件（新文件可直接写；覆盖须先读） |
 | `bash` | false | 跑命令（沙箱/权限在装配层；后台分支 `run_in_background`） |
 | `edit` | false | 精确替换（须先读） |

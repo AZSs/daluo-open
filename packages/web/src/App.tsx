@@ -71,7 +71,14 @@ export function App() {
   const [palette, setPalette] = useState(false)
   // 分叉完成的落点/来源（模块 14）：切到新会话后弹一次说明；「回到源会话」要能跳回去。
   const [forkDone, setForkDone] = useState<ForkDoneInfo | null>(null)
-  const thread = useThread(activeName)
+  const thread = useThread(activeName, (帧) => {
+    if (帧.kind === '打开文件') {
+      setDockOpen(true)
+      setOpenFileSignal({ path: 帧.path, line: 帧.line, nonce: Date.now() })
+      return
+    }
+    setNotice(`有 ${String(帧.dropped)} 条打开文件请求因界面不可见被丢弃（可在文件页签手动打开）`)
+  })
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme

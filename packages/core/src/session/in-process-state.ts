@@ -59,6 +59,13 @@ export const IN_PROCESS_STATE: readonly InProcessStateEntry[] = [
     why: '惰性单例的 BackgroundRegistry（同 async-agent 的豁免语义）：重启后任务表为空，不影响任何会话真相。',
   },
   {
+    file: 'packages/core/src/agent/interface-requests.ts',
+    symbol: '单例',
+    kind: 'singleton',
+    why: '惰性单例的界面请求流（issue #89）：只把「模型请求界面打开文件」扇出给宿主 UI（Web `/live` / TUI 预览面），'
+      + '是过程态、进程死即灭、不进日志；「请求过展示」这件事由工具 `tool/result` 落日志。',
+  },
+  {
     file: 'packages/core/src/agent/command-stream.ts',
     symbol: '单例',
     kind: 'singleton',

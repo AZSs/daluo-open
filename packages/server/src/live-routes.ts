@@ -105,6 +105,8 @@ export function liveRoutes(deps: LiveRoutesDeps): RouteDef[] {
           start(controller) {
             target = controller
             send(': live\n\n')
+            // 目标会话此前不可见时排队的界面请求（issue #89）：连上就补发、取走即删（只展示一次）。
+            for (const payload of hub.取走界面请求(file)) send(`data: ${JSON.stringify(payload)}\n\n`)
             // 首帧带**当前在跑的命令**（`G2-44`）：页面在命令跑到一半时连上来，也能立刻看到
             // 「谁在跑、跑到哪儿了」（否则要等下一块输出，长命令下那是几秒甚至几十秒的黑屏）。
             for (const 在跑 of 命令流().在跑(file)) send(`data: ${JSON.stringify({ 命令: { kind: '命令起', toolCallId: 在跑.toolCallId, 会话: 在跑.会话, command: 在跑.command, ...(在跑.cwd !== undefined ? { cwd: 在跑.cwd } : {}), at: 在跑.startedAt, 已有: 在跑.尾部 } })}\n\n`)
