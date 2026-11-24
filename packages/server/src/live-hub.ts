@@ -58,6 +58,7 @@ export function createLiveHub(): LiveHub {
         requestId: req.requestId,
         会话: req.会话,
         path: req.path,
+        ...(req.相对路径 === undefined ? {} : { rel: req.相对路径 }),
         ...(req.line === undefined ? {} : { line: req.line }),
         at: req.at,
       },

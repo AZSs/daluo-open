@@ -12,6 +12,10 @@
   （SDK/headless）时 **fail loud**（不是假装成功）。
 - 权限：工具声明 `readOnly: true` + `pathScoped: true`（与 `read_file` 同一道路径策略；没有 `fileAccess`，
   因为它不碰文件门/去重/防陈旧）。声明 `uiRequest: true`，dispatch 负责注入通道。
+- **相对路径随请求一起给**：工具顺手算 `相对路径`（会话工作目录相对、POSIX 分隔），`LiveHub` 转发为
+  `ui.rel`。理由：Web 的 `/file?path=` **只收相对路径**，而客户端拿 workspace root 是异步的（实测非 git
+  项目里 `facts.root` 没有、信号先到时预览被路径门拒）——相对路径在**发起方**算好，消费方零竞态。
+  旧消费方忽略这个字段即可（`路径` 仍是权威绝对路径）。
 
 ## 决策 2：通道是**进程内**的界面请求流
 
