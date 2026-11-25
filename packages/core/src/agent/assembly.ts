@@ -30,6 +30,7 @@ import { createMonitorTool } from './tools/monitor.ts'
 import { resolveSessionIndex, sessionsDirOf, toolResultsDirOf } from '../session/project-paths.ts'
 import { installEnvPassthroughFromSettings } from '../authorization/env-passthrough.ts'
 import type { DiagnosticsProbeFn } from '../plugin/post-edit-diag.ts'
+import { createWebSearchTool } from './tools/web-search.ts'
 
 export interface ToolAssembly {
   tools: Tool[]
@@ -70,6 +71,26 @@ export interface LspAssemblyInput {
   close(): Promise<void>
 }
 
+/**
+ * 搜索端点（`DALUO_WEB_SEARCH_URL` + 可选 `DALUO_WEB_SEARCH_KEY`）的一次性校验。
+ *
+ * 空串视作没配；非 http(s) 视为配错（抛，不静默降级）；**给了 key 就必须 https**（明文发 Bearer 不允许）。
+ * **必须在任何会起外部资源的装配之前调用**：坏值若在 `mcpAssemblyFromEnv` 之后抛，调用方拿不到
+ * `ToolAssembly` ⇒ `mcp.close()` 永不执行，MCP 子进程成孤儿（2026-11-25 两轮独立审查各抓到一半）。
+ */
+function 输入搜索端点(env: AssembleToolsInput['env']): string | undefined {
+  const raw = env.DALUO_WEB_SEARCH_URL?.trim()
+  if (raw === undefined || raw === '') return undefined
+  if (!/^https?:\/\//i.test(raw)) {
+    throw new Error(`DALUO_WEB_SEARCH_URL 必须是 http(s) 的完整 URL（收到 ${JSON.stringify(raw)}）——配错了就别猜`)
+  }
+  const key = env.DALUO_WEB_SEARCH_KEY?.trim()
+  if (key !== undefined && key !== '' && !/^https:\/\//i.test(raw)) {
+    throw new Error('DALUO_WEB_SEARCH_KEY 只允许配在 https 端点上——明文 http 会把 Bearer 发上网')
+  }
+  return raw
+}
+
 export async function assembleTools(input: AssembleToolsInput): Promise<ToolAssembly> {
   const { cwd, env } = input
 
@@ -82,6 +103,13 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
   // 内核只认注入面（tool / probe / close）。`enableLsp` 老开关随引擎走了——不注入就是不挂，
   // 行为与「env 没配 ⇒ 不挂」一致。
   const lsp = input.lsp
+
+  /**
+   * 搜索端点（没配 ⇒ 不挂 `web_search`）。**必须在任何会起外部资源的装配之前**校验：
+   * 坏值当场抛；如果抛在 `mcpAssemblyFromEnv` **之后**，调用方拿不到 `ToolAssembly` ⇒ `mcp.close()` 永远不被
+   * 调用，MCP 子进程就成了孤儿（2026-11-25 第一轮独立审查指出的真 bug）。
+   */
+  const 搜索端点 = 输入搜索端点(env)
 
   // MCP 多 server（spec/mcp-client.md 演进）
   // 截图这类非文本块的落盘目录：`<cwd>/.daluo/tool-results/mcp-images`（spec/mcp-client.md 决策 6 演进）
@@ -111,6 +139,11 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
     createWorktreeTool({ cwd }),
     createNotifyTool(),
     createMonitorTool({ cwd }),
+    /**
+     * 联网搜索（`T-01`，`spec/web-fetch.md` 演进节）。**只在配了端点时注册**：没配就等于模型看不到这个工具
+     * （而不是看到一个每次都说「未配置」的空壳——那是自证是壳）。
+     */
+    ...(搜索端点 === undefined ? [] : [createWebSearchTool({ url: 搜索端点, ...(env.DALUO_WEB_SEARCH_KEY?.trim() ? { key: env.DALUO_WEB_SEARCH_KEY.trim() } : {}) })]),
   ]
   return {
     tools,

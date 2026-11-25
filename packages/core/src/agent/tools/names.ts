@@ -21,6 +21,8 @@ export const DECLARE_UNVERIFIABLE = 'declare_unverifiable'
 export const TODO_WRITE = 'todo_write'
 export const ASK_USER_QUESTION = 'ask_user_question'
 export const WEB_FETCH = 'web_fetch'
+/** 联网搜索（`T-01`，spec/web-fetch.md 演进节「模式 2 落地」）：只在配了搜索端点时注册。 */
+export const WEB_SEARCH = 'web_search'
 export const MULTIEDIT = 'multiedit'
 export const SESSION_SEARCH = 'session_search'
 /** 按 seq 读回会话原文（`P0-5`：压缩/裁剪遮蔽后的可寻址回查）。 */

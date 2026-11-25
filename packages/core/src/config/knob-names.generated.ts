@@ -68,4 +68,6 @@ export const 已知旋钮名: readonly string[] = [
   'DALUO_TOOL_RESULT_MAX_CHARS',
   'DALUO_VERIFY_MAX_MINUTES',
   'DALUO_VERIFY_MAX_TURNS',
+  'DALUO_WEB_SEARCH_KEY',
+  'DALUO_WEB_SEARCH_URL',
 ]

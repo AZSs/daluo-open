@@ -108,6 +108,10 @@ packages/core/src/agent/tools/index.ts    # 导出 daluoTools 数组
 > （它们依赖 run 运行态，见 `spec/a3-subagent.md`、`spec/async-subagent.md`）。
 > 表里 `readOnly` 必须与 `Tool.readOnly` 元数据**逐行一致**——加/删工具或改只读属性，必须同 commit 改表，
 > 否则 `check:tools-table` 当场红（防 spec 漂移，`P2`）。
+>
+> **条件注册的工具不在本表**：`web_search` 只在配了 `DALUO_WEB_SEARCH_URL` 时才注册（`spec/web-fetch.md`
+> 演进节）。本闸只跑**一种** env（固定的最小配置），所以把它写进表里不是「时绿时红」，而是**恒红**
+> （表里有、装配没有）——结论一样：不进表。
 
 | 工具 | readOnly | 说明 |
 |---|---|---|
