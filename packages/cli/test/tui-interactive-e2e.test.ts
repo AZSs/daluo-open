@@ -186,8 +186,17 @@ interface Tui {
  * （候选表折行、帮助续行外凸、状态栏行数对不上）只在**窄终端**下出现，而 80×24 是最常见的终端尺寸。
  * 缺省保持 110：既有那批按行号/按位置判的判据（刀23 的钉底、刀27 的下沿对齐）都是在 110 列下钉的。
  */
-function startTui(cwd: string, home: string, port: number, extraEnv: Record<string, string> = {}, rows = 34, cols = 110): Tui {
-  const term = pty!.spawn(process.execPath, [CLI, 'tui', '--trust'], {
+function startTui(
+  cwd: string,
+  home: string,
+  port: number,
+  extraEnv: Record<string, string> = {},
+  rows = 34,
+  cols = 110,
+  /** 子命令面（判据可换成裸命令：**不带 `tui`** 也要起面板）。 */
+  argv: string[] = ['tui', '--trust'],
+): Tui {
+  const term = pty!.spawn(process.execPath, [CLI, ...argv], {
     name: 'xterm-256color', cols, rows, cwd,
     env: {
       PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, TERM: 'xterm-256color',
@@ -477,6 +486,29 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       mock.close()
     }
   }
+
+  /**
+   * 2026-11-25 用户现场：在终端里敲 `daluo`（**不带任何子命令**）只打了一屏用法 + `未知命令 undefined`；
+   * 期望是直接进面板（对齐 claude / codex 的裸命令语义，用户原话「预期通过 daluo 命令唤醒 tui」）。
+   *
+   * 判据走**真 pty 的裸命令**：先过信任门（这里按 y），再必须看到面板表头。
+   * 另一条边（**非 TTY** 的裸命令仍是用法错 42）在 `exit-code-e2e.test.ts` 钉住——
+   * 没有终端就起不了面板，那时把「忘了给子命令」静默变成挂起等输入才是更糟的失败。
+   */
+  it('★ 裸命令 `daluo`（无子命令）= 进 TUI，不是「未知命令 undefined」', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const mock = await startMock('text')
+    const tui = startTui(cwd, home, mock.port, {}, 34, 110, [])
+    try {
+      await tui.waitFor((s) => s.includes('信任此目录？'), 30_000, '信任确认')
+      tui.write('y\r')
+      await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+    } finally {
+      tui.kill()
+      mock.close()
+    }
+  }, 120_000)
 
   /**
    * 刀46：模态面板那行提示也**按宽收档**。

@@ -40,6 +40,7 @@ import { cliVersion } from './version.ts'
 function 用法(): string {
   return (
     '用法: daluo <命令>\n' +
+    '      daluo                       进 TUI（交互式；等价于 `daluo tui`）\n' +
     '      daluo run "<prompt>" [--resume <会话文件>] [--stream] [--plan|--no-plan] [--persona <人格文件>]\n' +
     '                                 [--no-auto-recall]  本次不注入项目记忆（正文块与索引块一起关；也可 DALUO_AUTO_RECALL=0）\n' +
     '                                 [--debug]  把模型 / token / 缓存断裂等诊断逐行写 stderr（缺省关）\n' +
@@ -93,6 +94,16 @@ function 直跑失败节点(events: readonly SessionEvent[]): string[] {
 async function main() {
   const args = process.argv.slice(2)
   const command = args[0]
+  /**
+   * **裸命令 `daluo` = 进 TUI**（2026-11-25 用户口径：「预期通过 daluo 命令唤醒 tui」；对齐 claude / codex）。
+   *
+   * 两条边都在判据里：
+   * - **交互式**（stdin 与 stdout 都是 TTY）⇒ 等价于 `daluo tui`（信任门 / 凭证引导照旧先走，
+   *   因为它们在下面对 `tui` 分支之前——这里只是把「没给子命令」翻译成「进面板」）；
+   * - **非交互**（管道 / CI）⇒ 保持用法错 42：没有终端就起不了面板，把「忘了给子命令」静默变成
+   *   挂起等输入才是更糟的失败（`spec/b1-cli.md`）。
+   */
+  const 裸命令进TUI = args.length === 0 && process.stdin.isTTY === true && process.stdout.isTTY === true
 
   // `--version` / `-V`（spec/b1-cli.md §3 演进）：报版本号后退出。
   // 放在凭证引导之前——与 ls/usage/doctor 同族：**只读、无参数、不碰配置**，
@@ -343,9 +354,10 @@ async function main() {
     return
   }
 
-  if (command === 'tui') {
+  if (command === 'tui' || 裸命令进TUI) {
     const { tuiChat } = await import('./tui/tui.ts')
-    await tuiChat(args.slice(1))
+    // 裸命令没有任何 tui 参数可递（`args` 为空）；显式 `tui` 才转发它后面的参数。
+    await tuiChat(command === 'tui' ? args.slice(1) : [])
     return
   }
 
@@ -361,9 +373,11 @@ async function main() {
     // 帮助已经打在 stderr；再抛一句**短**说明，让顶层 catch 统一走 usage 档
     // （`spec/cli-structured-output.md` §6：结构化档下所有失败都要有一行可判别错误）。
     throw new CliUsageError(
-      command !== 'run'
-        ? `未知命令 ${command}（用法见上方）`
-        : '缺少 prompt（或用 --workflow <流程名> 直跑注册流程；用法见上方）',
+      command === undefined
+        ? '缺少命令（交互式终端里直接运行 `daluo` 会进 TUI；这里不是终端，请给子命令；用法见上方）'
+        : command !== 'run'
+          ? `未知命令 ${command}（用法见上方）`
+          : '缺少 prompt（或用 --workflow <流程名> 直跑注册流程；用法见上方）',
     )
   }
   // `--workflow` 与 prompt **互斥**：直跑不经过模型，没有谁能读那句 prompt —— 同给即报错

@@ -64,9 +64,10 @@ ln -s /opt/daluo/node_modules/.bin/daluo /usr/local/bin/daluo
 
 ```bash
 daluo config              # 配置 LLM 凭证（首次运行也会自动引导）
+daluo                     # 进终端面板（等价 daluo tui）
 daluo run "写一个快排"     # 单次执行
 daluo chat                # 交互式会话（可续跑）
-daluo tui                 # 终端面板
+daluo tui                 # 终端面板（显式入口）
 daluo ls                  # 列出历史会话
 ```
 
