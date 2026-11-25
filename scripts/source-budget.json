@@ -2,7 +2,7 @@
   "redline": 1200,
   "files": {
     "packages/server/src/server.ts": 749,
-    "packages/core/src/agent/runner.ts": 1319,
+    "packages/core/src/agent/runner.ts": 1320,
     "packages/core/src/session/event/schema.ts": 1080,
     "packages/plugin-boot-animation/src/client/boot-screen.js": 1072,
     "packages/terminal/src/session.ts": 868,
@@ -717,6 +717,13 @@
       "from": 1313,
       "to": 1319,
       "reason": "`M-02` 第三轮审查修 P1：三条子运行（子代理/验证者/团队成员）都要继承 `projectDocsDisabled`，+6 行。修的是「父 run 关了、子 run 回退 process.env 再猜一次」这种控制面半开关——属正确性接线，不是压行。已 --tighten 到实测值。"
+    },
+    {
+      "date": "2026-11-26",
+      "file": "packages/core/src/agent/runner.ts",
+      "from": 1319,
+      "to": 1320,
+      "reason": "`N-01`：`createTaskSources` 多传一个会话 id（`task_list`/`task_wait` 按会话收窄），+1 行注释。属正确性接线（不然能读出别的会话的命令与输出），不是压行。"
     }
   ]
 }

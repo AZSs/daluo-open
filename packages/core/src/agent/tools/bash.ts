@@ -90,6 +90,8 @@ interface BashSandboxInput {
 }
 
 export const bashTool: Tool = {
+  /** 需要会话归属（后台任务的完成通知要只发给本会话——`N-01`）。 */
+  provenanceScoped: true,
   name: BASH,
   readOnly: false,
   shell: true,
@@ -132,6 +134,11 @@ export const bashTool: Tool = {
     const sandboxRoots = (input as unknown as BashSandboxInput).sandbox?.readOnlyRoots
     const useSandbox = typeof sandboxWs === 'string' && sandboxWs.length > 0
     const 通道 = (input as unknown as { 命令通道?: 命令通道 }).命令通道
+    /**
+     * 会话归属（`N-01`）：后台任务是**进程内共享**的，完成通知必须只发给它该去的会话——
+     * 否则 A 会话的命令文本会漏进 B 会话的上下文。`provenanceScoped: true` 让 dispatch 把 `{sessionId, seq}` 注进来。
+     */
+    const 会话 = (input as unknown as { provenance?: { sessionId?: string } }).provenance?.sessionId
 
     /** 只读根：装配方给的（技能目录等）+ 稍后追加的快照目录（bwrap 不挂 `$HOME`，不绑就是 Linux 静默失效）。 */
     const 只读根s = [...(sandboxRoots ?? [])]
@@ -148,7 +155,10 @@ export const bashTool: Tool = {
       // 破坏性命令的执行前数据库快照（`P1-k`）：后台同样要有——回执里点名备份路径
       const 备份说明 = (await backupBeforeBash({ command, cwd: cwd ?? process.cwd() })).map((l) => `\n${l}`).join('')
       const { taskId } = backgroundRegistry().spawn(后台命令, {
+        // 记账/通知里显示**用户那条命令**（`后台命令` 前面带着 shell 快照 prelude，不是用户写的）
+        displayCommand: command,
         ...(cwd ? { cwd } : {}),
+        ...(会话 !== undefined ? { sessionId: 会话 } : {}),
         ...(launch ? { launch: { command: launch.command, args: launch.args, profilePath: launch.profilePath } } : {}),
       })
       return { kind: 'success', output: `已启动后台任务 ${taskId}：${command}（${TASK_LIST} task=bash:${taskId} 查输出 / ${TASK_STOP} ${taskId} 停止）${备份说明}` }
@@ -197,8 +207,9 @@ export const bashTool: Tool = {
         ? undefined
         : (child: import('node:child_process').ChildProcess, 累计输出: string): string | undefined => {
           const { taskId } = backgroundRegistry().adopt({
-            command,
+            command, // 前台命令本来就是用户的原文（prelude 只加在后台那条路上）
             child,
+            ...(会话 !== undefined ? { sessionId: 会话 } : {}),
             累计: 累计输出,
             cwd,
             ...(launch !== undefined ? { launch: { command: launch.command, args: launch.args, ...(launch.profilePath !== undefined ? { profilePath: launch.profilePath } : {}) } } : {}),
