@@ -89,6 +89,8 @@ export interface ChatLoopOptions {
    * 进静态 system（`spec/system-prompt.md` 决策 6）。装配方在会话建立时读一次传进来。
    */
   projectDocs?: import('@daluo/core/internal').ProjectDocs
+  /** `DALUO_PROJECT_DOCS=off` 生效值（与根规范同开同关，透传给 runner）。 */
+  projectDocsDisabled?: boolean
   /** 本次会话附加系统指令（per-run，如角色/约束；经动态 context 块前置 user）。 */
   extraSystem?: string
   /**
@@ -248,6 +250,7 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
           ...(opts.cacheBreakpoints ? { cacheBreakpoints: true } : {}),
           ...(opts.invariants ? { invariants: true } : {}), // 请求不变式检查（缺省关，DALUO_INVARIANTS=1 开）
           ...(opts.projectDocs ? { projectDocs: opts.projectDocs } : {}), // 项目规范（静态 system）
+          ...(opts.projectDocsDisabled !== undefined ? { projectDocsDisabled: opts.projectDocsDisabled } : {}),
         })
         // 流式：assistant 增量已实时打印（writeDelta），这里只收尾；非流式整段打印 reply
         if (opts.stream) write('\n\n')
@@ -441,6 +444,7 @@ export async function chatMain(argv: string[]): Promise<void> {
       cacheBreakpoints: s.cacheBreakpoints,
       invariants: s.invariants, // 请求不变式检查（缺省关，DALUO_INVARIANTS=1 开）
       ...(s.projectDocs ? { projectDocs: s.projectDocs } : {}), // 项目规范（AGENTS.md/CLAUDE.md）进静态 system
+      projectDocsDisabled: s.projectDocsDisabled, // 子目录懒注入与根规范同开同关
       ...(s.persona !== undefined ? { coreSystem: s.persona.text, personaId: s.persona.id } : {}), // 人格核心 + 记忆归属（--persona 或设置默认人格）
       // 自动相关记忆注入（动态 context，项目 scope）。开关见 `自动召回开着`（`--no-auto-recall` / `DALUO_AUTO_RECALL=0`）
       ...(自动召回开着(process.env, { 命令行关: parsedChat.flags.has('no-auto-recall') }) ? { autoRecall: { store: memory.projects, limit: 5, session: memorySession, ...(memory.authorization ? { authorization: memory.authorization } : {}) } } : {}),

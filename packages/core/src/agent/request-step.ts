@@ -43,6 +43,8 @@ import type { ChatMessage, LlmToolDef } from '../llm/client.ts'
 import type { Tool } from './tool.ts'
 import { assembleSystemPrompt } from './system-prompt.ts'
 import { buildContextBlock, contextNotePart, shouldInjectContext, type ContextPart } from './context-block.ts'
+import { nestedDocParts } from './nested-docs.ts'
+import { projectDocsDisabled } from './project-docs.ts'
 import { memoryContextParts } from './memory-context-parts.ts'
 import { ASK_USER_QUESTION, BASH, EDIT, EXIT_PLAN_MODE, GLOB, GREP, LSP, READ_FILE, VERIFY_WORK, WRITE_FILE } from './tools/names.ts'
 import { EXTERNAL_HOOKS_SERVICE } from '../hooks/external.ts'
@@ -279,9 +281,30 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
         // 权限档 / 沙箱事实（2026-11-25）：装配层 provide 的 service，**每轮现读**（切档立刻生效）。
         const 权限 = ctx.decision?.get(POLICY_FACTS_SERVICE) as (() => PolicyFacts) | undefined
         if (权限 !== undefined) parts.push({ kind: 'policy', text: policyContextText(权限(), ctx.askPermission !== undefined || ctx.askUser !== undefined) })
-        // 记忆块（正文 top-N + 常驻索引）整段在 `memory-context-parts.ts`——request-step 顶在 800 行硬线上，
-        // 而「这一轮给模型看哪些记忆」本来就是一个内聚单元。重入安全由 `memorySession.injected` 去重保证。
-        parts.push(...memoryContextParts(ctx, log.state.messages))
+        /**
+         * 子目录规范懒注入（`M-02`，`nested-docs.ts`）：从 fold 态的调用历史推「我刚读过哪些目录」，
+         * 把那些目录里的 `AGENTS.md`/`CLAUDE.md` 注入。**只读触发**（`write_file`/`edit` 不算），
+         * 且**不新增状态**——块文本只取决于历史 + 磁盘，稳定 ⇒ 走下面既有的前缀去重。
+         *
+         * **必须排在记忆块之前**（第三轮独立审查指出）：记忆块的前缀去重不变量依赖
+         * 「正文消失 = 尾部缩短 = 仍是前缀」（`memory-context-parts.ts` 文件头）。把会**增长**的
+         * 嵌套块放到记忆之后，正文一消失新旧块就不再是前缀关系 ⇒ 白追加一条整块（含几 k 嵌套规范）。
+         */
+        // 与根规范**同一个开关**：优先用装配方算好的生效值；只有未声明时才落回 process.env
+        const 规范关 = ctx.projectDocsDisabled ?? projectDocsDisabled(process.env)
+        if (ctx.workspace?.cwd !== undefined && !规范关) {
+          parts.push(...nestedDocParts({
+            cwd: ctx.workspace.cwd,
+            calls: [...log.state.toolCalls.values()],
+            // 相对路径只在「没切过目录」时才按根解析。判据是 **seq 有没有出现过**（切过就跳过），
+            // 不是「当前值是否等于根」——后者在 `working_directory reset` 之后会被误判成没切过。
+            ...(log.state.workingDirectorySeq !== undefined ? { 切过目录: true } : {}),
+          }))
+        }
+      // 记忆块（正文 top-N + 常驻索引）整段在 `memory-context-parts.ts`——request-step 顶在 800 行硬线上，
+      // 而「这一轮给模型看哪些记忆」本来就是一个内聚单元。重入安全由 `memorySession.injected` 去重保证。
+      // **顺序**：排在子目录规范之后（记忆块的前缀去重不变量要求「后面那块的尾部会缩短」，嵌套块会增长）。
+      parts.push(...memoryContextParts(ctx, log.state.messages))
         if (ctx.extraSystem && ctx.extraSystem.trim() !== '') parts.push(contextNotePart(ctx.extraSystem))
         // 计划模式 + 目标（spec/plan-mode.md + spec/goal.md）：走动态 context 块，不进静态 system（前缀字节稳定）
 if (log.state.planMode) {

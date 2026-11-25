@@ -19,7 +19,7 @@ import {
 } from '@daluo/core'
 // 内部实现面：项目规范的读取是**管道件**（不是 SDK 契约），故走 internal（spec/sdk-surface.md）
 import type { SessionCompactBudget } from '@daluo/core'
-import { loadProjectDocs } from '@daluo/core/internal'
+import { loadProjectDocs, projectDocsDisabled } from '@daluo/core/internal'
 import type { PricingTable, ProjectDocs } from '@daluo/core/internal'
 // 内部实现面（管道件）——不是 SDK 契约，故走 `@daluo/core/internal`（spec/sdk-surface.md）
 import {
@@ -203,6 +203,8 @@ export interface SessionSetup {
    * 三份都没有 ⇒ undefined（零回归）。
    */
   projectDocs?: ProjectDocs
+  /** `DALUO_PROJECT_DOCS=off` 的生效值（入口按它递给 runner，让子目录懒注入同开同关）。 */
+  projectDocsDisabled: boolean
   /**
    * 运行预算（spec/budget.md「产品入口缺省」）：产品主会话缺省 `maxTurns: 200`
    * （`DALUO_SESSION_MAX_TURNS` 可覆盖）。**每个 runner.run 都要带上它**——
@@ -668,6 +670,9 @@ export async function setupSession(input: {
       const docs = loadProjectDocs({ cwd, env })
       return docs ? { projectDocs: docs } : {}
     })(),
+    // 开关的生效值跟着一起给（同一个 env 算出来）——入口若只递 `projectDocs`，
+    // 子目录懒注入会自己再读一遍 process.env，两者可能一个开一个关
+    projectDocsDisabled: projectDocsDisabled(env),
     // 运行预算（spec/budget.md「产品入口缺省」）：三个 CLI 入口（run/chat/tui）同源取它，
     // 不再各写一份「漏了就崩」的默认值。
     budget: sessionBudgetFromEnv(env),

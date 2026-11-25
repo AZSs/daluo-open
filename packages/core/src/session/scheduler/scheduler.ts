@@ -121,6 +121,14 @@ export interface StepContext {
   cacheBreakpoints?: boolean
   /** 工作区自带的规范（`AGENTS.md`/`CLAUDE.md`，见 `agent/project-docs.ts`）：进静态 system。装配方读一次传入。 */
   projectDocs?: import('../../agent/project-docs.ts').ProjectDocs
+  /**
+   * `DALUO_PROJECT_DOCS=off` 的**生效值**（装配方按它自己那份 env 算好递进来）。
+   *
+   * 为什么不让 request-step 自己读 `process.env`：宿主的配置面 env 与进程 env **可以不同**
+   * （server 的 `配置env` 是「配置面 env 的唯一来源」）。两处各读一份 ⇒ 根规范关了、子目录还在注入，
+   * 控制面就只关了一半（2026-11-25 第二轮独立审查指出）。缺省（undefined）= 未声明，落回 `process.env`。
+   */
+  projectDocsDisabled?: boolean
   /** 外部取消信号（子代理 stop 真 abort——spec/async-subagent.md）：request step 检查，LLM 调用 abort。 */
   signal?: AbortSignal
   /** 运行中续写消息邮箱（spec/async-subagent.md）：request step 每轮 request 前取一条，append 为 user 消息。 */

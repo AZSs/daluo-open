@@ -2,7 +2,7 @@
   "redline": 1200,
   "files": {
     "packages/server/src/server.ts": 749,
-    "packages/core/src/agent/runner.ts": 1306,
+    "packages/core/src/agent/runner.ts": 1319,
     "packages/core/src/session/event/schema.ts": 1080,
     "packages/plugin-boot-animation/src/client/boot-screen.js": 1072,
     "packages/terminal/src/session.ts": 868,
@@ -703,6 +703,20 @@
       "file": "scripts/check-docs-site.ts",
       "from": 831,
       "to": 829
+    },
+    {
+      "date": "2026-11-26",
+      "file": "packages/core/src/agent/runner.ts",
+      "from": 1306,
+      "to": 1313,
+      "reason": "`M-02` 把规范注入开关的**生效值**带进 ctx（`RunInput.projectDocsDisabled` → scheduler ctx）：多 7 行。这是为了修「request-step 自己读 process.env、宿主另有配置面 env ⇒ 控制面半开关」那一类缺陷——开关必须由装配方算好、单点传递。属真实能力接线，不是压行；已用 --tighten 收紧到实测值。"
+    },
+    {
+      "date": "2026-11-26",
+      "file": "packages/core/src/agent/runner.ts",
+      "from": 1313,
+      "to": 1319,
+      "reason": "`M-02` 第三轮审查修 P1：三条子运行（子代理/验证者/团队成员）都要继承 `projectDocsDisabled`，+6 行。修的是「父 run 关了、子 run 回退 process.env 再猜一次」这种控制面半开关——属正确性接线，不是压行。已 --tighten 到实测值。"
     }
   ]
 }

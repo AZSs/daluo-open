@@ -97,6 +97,8 @@ export interface Session {
   skills: import('@daluo/core').SkillRegistry
   /** 项目规范（`AGENTS.md`/`CLAUDE.md`）：进静态 system（spec/system-prompt.md 决策 6）。 */
   projectDocs?: import('@daluo/core/internal').ProjectDocs
+  /** `DALUO_PROJECT_DOCS=off` 生效值（与根规范同开同关，透传给 runner）。 */
+  projectDocsDisabled: boolean
   /** 运行预算（spec/budget.md「产品入口缺省」）：主会话缺省 maxTurns 200。 */
   budget: import('@daluo/core').RunBudget
   /** 定价表（spec/pricing.md，G7-31）：`budget.maxCost` 的计价依据（没配就没有）。 */
@@ -202,6 +204,7 @@ export async function buildSession(
   const memorySession = { injected: new Set<string>(), used: 0 }
   const tokenEstimator = new TokenEstimator(1 / charsPerTokenOf(s.llmConfig)) // 初始密度来自配置声明（spec/token-meter.md）
   return {
+    projectDocsDisabled: s.projectDocsDisabled,
     runner: new AgentRunner(),
     llm: s.llm,
     llmConfig: s.llmConfig,
@@ -286,7 +289,8 @@ export function runOpts(s: Session, memorySession: Session['memorySession']) {
     tokenEstimator: s.tokenEstimator,
     toolResultsDir: join(s.cwd, '.daluo', 'tool-results'),
     invariants: s.invariants, // 请求不变式检查（缺省关，DALUO_INVARIANTS=1 开）
-    ...(s.projectDocs ? { projectDocs: s.projectDocs } : {}), // 项目规范（AGENTS.md/CLAUDE.md）进静态 system
+    ...(s.projectDocs ? { projectDocs: s.projectDocs } : {}),
+    projectDocsDisabled: s.projectDocsDisabled, // 规范注入开关的生效值（子目录懒注入与根规范同开同关）
     ...(s.persona !== undefined ? { coreSystem: s.persona.text, personaId: s.persona.id } : {}), // 人格核心 + 记忆归属（--persona 或设置默认人格）
     stream: true,
     // 续跑的一致性告知（G3-19）：本版本不认识的条目被跳过时出声——

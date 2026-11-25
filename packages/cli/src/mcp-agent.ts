@@ -24,7 +24,7 @@ import type { IgnoredEventInfo, McpCallContext, Tool } from '@daluo/core'
 import type { MemoryStores } from '@daluo/memory'
 import { createTeamAssembly } from '@daluo/team'
 // 项目规范的读取是管道件 ⇒ 走内部面（spec/sdk-surface.md）
-import { globalSettingsFile, interruptedCallsReport, loadProjectDocs, 自动召回开着 } from '@daluo/core/internal'
+import { globalSettingsFile, interruptedCallsReport, loadProjectDocs, projectDocsDisabled, 自动召回开着 } from '@daluo/core/internal'
 import { 压缩设置读数, type 压缩设置来源 } from './compact-settings.ts'
 import { pricingFromSettings } from './usage.ts'
 
@@ -162,6 +162,7 @@ export function createRunAgentTool(deps: RunAgentDeps): Tool {
           const docs = loadProjectDocs({ cwd: deps.cwd, env: deps.env })
           return docs ? { projectDocs: docs } : {}
         })(),
+        projectDocsDisabled: projectDocsDisabled(deps.env), // 同一份 env 算出的开关（子目录懒注入同开同关）
         ...(deps.memory && 自动召回开着(deps.env) ? { autoRecall: { store: deps.memory.projects, limit: 5, ...(deps.memory.authorization ? { authorization: deps.memory.authorization } : {}) } } : {}),
         env: { cwd: deps.cwd },
         ...(mcp
