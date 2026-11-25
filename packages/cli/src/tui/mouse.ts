@@ -10,8 +10,9 @@
  * 而 `use-input.js` 对每个 chunk 只 `parseKeypress` 一次 ⇒ 三个字节被当粘贴文本送进来。
  * 现代终端（iTerm2 / Terminal.app / kitty / WezTerm / ghostty / Windows Terminal）都支持 1006。
  *
- * **代价写在明处**：开了上报，终端自己的「按住拖选复制」就交给程序了（各终端的逃生口都是按住
- * `Shift` 再拖）。这是所有开鼠标的 TUI 的同一笔账，`?` 帮助面板里如实说明。
+ * **代价与补偿**：开了上报，终端自己的「按住拖选复制」就交给程序了。补偿是**程序自己实现选中**
+ * （`selection.ts`，刀94，对齐 claudecode）：左键拖选、松手写剪贴板、双击选词。仍想用终端原生选择时
+ * 按 `Shift` 拖（各终端的逃生口）。`?` 帮助面板里如实说明。
  */
 
 /** 打开上报：`1000` = 按键/滚轮事件，`1006` = SGR 编码（`ESC [ < b ; x ; y M`）。 */
@@ -21,6 +22,9 @@ export const 开鼠标 = '\u001b[?1000h\u001b[?1006h'
 export const 关鼠标 = '\u001b[?1006l\u001b[?1000l'
 
 /** 滚一格走几行。`3` 与 vim（`scroll=3`）/ `less` 的手感一致；一屏约 26 行 ⇒ 九格一屏。 */
+import { bodyLines, scrollByLines, type TuiModel } from './screen.ts'
+import type { Theme } from './theme.ts'
+
 export const 滚轮步长 = 3
 
 /**
@@ -66,4 +70,30 @@ const 鼠标事件 = /(?:\u001b)?\[<\d+;\d+;\d+[Mm]/g
 export function 是鼠标序列(input: string): boolean {
   if (input === '') return false
   return input.replace(鼠标事件, '') === ''
+}
+
+/**
+ * 滚轮事件的**处置**（2026-11-25 从 `app.ts` 搬出）：先把「这一格滚谁」判完，再交给调用方给的三个动作用。
+ *
+ * 搬出来的理由只有体积（`app.ts` 顶着 800 行红线）；判定顺序不动：**面板 > 帮助 > 消息区**——
+ * 与 `app.ts` 当年那段逐字一致。
+ */
+export function 处理滚轮(input: string, ctl: {
+  面板开: boolean
+  帮助开: boolean
+  移面板: (n: number) => void
+  翻帮助: (n: number) => void
+  滚动: (n: number) => void
+}): boolean {
+  const 轮 = 滚轮行数(input)
+  if (轮 === 0) return false
+  if (ctl.面板开) ctl.移面板(轮)
+  else if (ctl.帮助开) ctl.翻帮助(轮)
+  else ctl.滚动(轮)
+  return true
+}
+
+/** 消息区滚动一格（2026-11-25 从 `app.ts` 搬出；行长由**渲染后**的 `bodyLines` 现算）。 */
+export function 滚动消息区(model: TuiModel, delta: number, o: { height: number; 主题: Theme; 宽: number }): TuiModel {
+  return scrollByLines(model, delta, bodyLines(model, o.主题, o.宽).length, o.height)
 }
