@@ -106,6 +106,8 @@ export const 旋钮们: readonly 旋钮记载[] = [
   { 名: 'DALUO_SKILL_ROOTS', 用途: '技能根目录（路径分隔符分隔）', 缺省: 'cwd + `~/.daluo/skills`', 落点: 'spec/skill.md' },
   { 名: 'DALUO_SKILL_USER', 用途: '技能要不要读用户级发现根（`<configHome>/skills` 与 `<home>/.claude/skills`）；写 0 = 本项目独占', 缺省: '读（不设 = 读；坏值 fail loud）', 落点: 'spec/skill.md' },
   { 名: 'DALUO_SLOW_OP_MS', 用途: '同步热路径「慢操作探针」的阈值（ms；只在 `--debug` 下被读）', 缺省: '100', 落点: 'spec/perf-probe.md', 默认关的子系统: true },
+  { 名: 'DALUO_WEB_SEARCH_URL', 用途: '联网搜索端点（POST JSON `{query}`）。**没配就不注册 `web_search` 工具**；非 http(s) 视为配错、装配当场抛', 缺省: '未配置（不注册该工具）', 落点: 'spec/web-fetch.md' },
+  { 名: 'DALUO_WEB_SEARCH_KEY', 用途: '搜索端点的可选 Bearer（只在你自己的服务要鉴权时给；没给就不带 Authorization）', 缺省: '未配置（不带鉴权头）', 落点: 'spec/web-fetch.md' },
   { 名: 'DALUO_NO_STAMP_CHECK', 用途: '关掉「构建戳与仓 HEAD 不一致」的启动提示（只在跑构建产物时才有；判不了时本就静默）', 缺省: '关（`1` 才关提示）', 落点: 'spec/tech-stack.md' },
   { 名: 'DALUO_SNAPSHOT', 用途: '文件态快照（自动打点）开关', 缺省: '开（`off` 关）', 落点: 'spec/workspace-rewind.md' },
   { 名: 'DALUO_SNAPSHOT_DIR', 用途: '影子仓库（文件态快照）的落点；按 `<名>-<路径 hash>` 分子目录，相对路径按 cwd 解析。**只读进程环境，不读项目 `.env`**（落点是写盘位置，不该由仓库内容决定）', 缺省: '<cwd>/.daluo/snapshots', 落点: 'spec/workspace-rewind.md' },

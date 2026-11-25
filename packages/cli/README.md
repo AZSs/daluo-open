@@ -93,6 +93,7 @@ daluo config                      配置 LLM 凭证
 ## 能力
 
 - **工具**：read / write / edit / multiedit / grep / glob / bash（含后台任务）/ web_fetch / LSP 诊断 / MCP 客户端
+- `web_search` — 联网搜索（**配了 `DALUO_WEB_SEARCH_URL` 才注册**；只回标题/URL/片段，正文走 `web_fetch`）
 - **记忆**：跨会话项目记忆 + 全局记忆（`remember` / `recall`）
 - **检索**：跨会话 `session_search`（中文 n-gram 索引）
 - **技能**：`.daluo/skills/<name>/SKILL.md`（兼容 `~/.claude/skills/`）
