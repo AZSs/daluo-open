@@ -33,7 +33,7 @@ describe('AGENT_SYSTEM_PROMPT（工具偏好 + 新机制行为引导）', () => 
     expect(AGENT_SYSTEM_PROMPT).toContain('未验证')
   })
 
-  it('安全与谨慎：破坏性操作需确认 + 一次授权≠所有上下文授权', () => {
+  it('执行风险：破坏性操作需确认 + 一次授权≠所有上下文授权', () => {
     expect(AGENT_SYSTEM_PROMPT).toContain('可逆性')
     expect(AGENT_SYSTEM_PROMPT).toContain('rm -rf')
     expect(AGENT_SYSTEM_PROMPT).toContain('git reset --hard')
@@ -97,7 +97,7 @@ describe('AGENT_SYSTEM_PROMPT（工具偏好 + 新机制行为引导）', () => 
     expect(AGENT_SYSTEM_PROMPT).toContain('小改动优先 edit')
   })
 
-  it('保留执行纪律（真实测试验证）', () => {
+  it('保留验证纪律（真实测试验证）', () => {
     expect(AGENT_SYSTEM_PROMPT).toContain('真实测试')
     expect(AGENT_SYSTEM_PROMPT).toContain('不反复盲目重试')
   })
@@ -113,7 +113,7 @@ describe('MEMORY_PROMPT', () => {
 describe('assembleSystemPrompt（分层组装）', () => {
   it('默认 = core + 三个行为模块；memory/task 可开关追加', () => {
     const base = assembleSystemPrompt()
-    expect(base).toContain('执行纪律')
+    expect(base).toContain('做事纪律')
     expect(base).toContain('工具选择（优先专用工具')
     expect(base).toContain('persisted-output')
     expect(base).toContain('绝对路径')
@@ -544,5 +544,58 @@ describe('交付物范围（回复即交付，不自作主张写文件）', () =
     expect(子, '旧的无限定说法不复存在').not.toContain('**多工件产出**（多页面')
     const 流 = assembleSystemPrompt({ workflow: true })
     expect(流).toContain('限「用户明确要的那批交付物」，不要自己发明')
+  })
+})
+
+/**
+ * 与 claudecode / codex 的提示词对齐（2026-11-25，用户「对齐 claudecode，codex 的提示词，可以直接复制改改；
+ * 提示词不算抄」）。取源是**逐条读过原文后改写**，不是凭印象：
+ * - claudecode `src/constants/prompts.ts` 的 `getSimpleDoingTasksSection` / `getActionsSection` /
+ *   `getUsingYourToolsSection` / `getSimpleToneAndStyleSection` / `getOutputEfficiencySection` /
+ *   `getSessionSpecificGuidanceSection`；
+ * - codex `codex-rs/protocol/src/prompts/base_instructions/default.md`（AGENTS.md 作用域、preamble、
+ *   planning、validating、ambition vs precision、final answer 格式）与 `core/gpt_5_codex_prompt.md`
+ *   （dirty worktree / 不 amend / 意外改动停下问 / review mindset / 破坏性 git）。
+ *
+ * 判据只钉**本仓要有**的那几条（不复述全文——复述过的清单必然漂；清单以 `CORE_SYSTEM` 为准）。
+ */
+describe('与 claudecode / codex 对齐的提示词口径', () => {
+  const core = assembleSystemPrompt({})
+
+  it('★ 沟通：工具调用前先说要做什么 / 长任务给进展 / 用户看不到命令输出', () => {
+    expect(core).toContain('调用工具前先说要做什么')
+    expect(core).toContain('长任务给阶段性进展')
+    expect(core).toContain('用户看不到命令输出')
+  })
+
+  it('★ 引用格式与输出风格：路径:行号 / 不用 emoji / 工具调用前不用冒号 / 不猜 URL', () => {
+    expect(core).toContain('路径:行号')
+    expect(core).toContain('不用 emoji')
+    expect(core).toContain('不要在工具调用前用冒号引出')
+    expect(core).toContain('不猜 URL')
+    expect(core).toContain('默认简洁')
+  })
+
+  it('★ 做事：不为不可能场景加防御 / 安全（OWASP）/ 不给时间估计 / 野心与精准分场合 / review 先行发现', () => {
+    expect(core).toContain('不为不可能的场景加防御')
+    expect(core).toContain('OWASP')
+    expect(core).toContain('不给时间估计')
+    expect(core).toContain('野心与精准要分场合')
+    expect(core).toContain('review 请求按代码评审走')
+  })
+
+  it('★ 工作区纪律（codex 的脏工作树四条）', () => {
+    expect(core).toContain('绝不还原你没做的改动')
+    expect(core).toContain('不 amend 已提交的东西')
+    expect(core).toContain('发现意外改动立刻停下问')
+    expect(core).toContain('破坏性 git 一律先确认')
+  })
+
+  it('★ 本仓特色不许被对齐冲掉：完成门 / 豁免 / 如实报告 / 可逆性', () => {
+    expect(core).toContain('这是硬性核验，不是建议')
+    expect(core).toContain('declare_unverifiable')
+    expect(core).toContain('如实报告')
+    expect(core).toContain('一次授权不等于所有上下文的授权')
+    expect(core).toContain('回复即交付')
   })
 })

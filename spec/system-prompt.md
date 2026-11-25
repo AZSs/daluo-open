@@ -450,3 +450,28 @@ tool 循环里末条是 `tool` role，末尾 push 一个 `user` 消息**会被�
 
 **边界（如实记）**：这是提示词层约束，没有机械闸能证明模型一定遵守；真回归要靠真 LLM 冒烟
 （`test:smoke`，不进 pre-commit）。另：**用户真要文件时这条不拦**——它只要求「先有明确要求，再落盘」。
+
+## 演进：按 **claudecode + codex** 重写 core（2026-11-25，用户「可以直接复制改改，提示词不算抄」）
+
+**口径**：逐条读过原文再改写，不凭印象；取源与章节对应写在这条下面。**只抄口径，不搬产品事实**
+（模型名、计费、内部命令、Anthropic 特有工具一律不搬）；本仓自己的硬契约（完成门 / 豁免登记 /
+如实报告 / 权限确认）原样保留，且判据钉住「不许被对齐冲掉」。
+
+**取源**：
+
+| 来源 | 位置 | 抄了什么口径 |
+|---|---|---|
+| claudecode | `src/constants/prompts.ts` 的 `getSimpleDoingTasksSection` / `getActionsSection` / `getUsingYourToolsSection` / `getSimpleToneAndStyleSection` / `getOutputEfficiencySection` | 先读后改、不造文件、不为不可能场景加防御、不加向后兼容垫片、安全（OWASP）、不给时间估计、review 先给发现、emoji/冒号/URL 三条输出禁忌、结论先行 |
+| claudecode | `getSessionSpecificGuidanceSection` | 「不知道用户为什么拒绝」才用提问工具（与本仓 `ASK_PROMPT` 同口径） |
+| codex | `protocol/src/prompts/base_instructions/default.md` | preamble（工具调用前一句话）、长任务进展更新、用户看不到命令输出要转述、ambition vs precision、**AGENTS.md 作用域**（本仓已有项目规范节） |
+| codex | `core/gpt_5_codex_prompt.md` | **脏工作树四条**：绝不还原没做的改动、不 amend、意外改动立刻停下问、破坏性 git 先确认；review mindset |
+
+**结构**（`CORE_SYSTEM` 五节，判据按节钉）：沟通与汇报 / 做事纪律 / 工作区纪律 / 执行风险 /
+验证与如实报告。实测 4457 字符（≈2.2k tokens，含中文按字计的保守估计），与 claudecode 的 core
+同量级；每轮都发，故**只留能改变行为的口径**（不复述工具清单——那份在 `renderToolPreference`）。
+
+**判据**：`packages/core/test/agent/prompt.test.ts` 新增 5 条（沟通三件 / 输出风格五件 / 做事五件 /
+工作区四条 / 「本仓特色不许被冲掉」五件）；既有 4 条按新节名微调，语义不变。
+
+**边界（如实记）**：提示词只约束「模型读到什么」，证明不了它照做——真回归靠 `test:smoke`；
+另外这段每轮都进请求前缀，**加长会直接吃缓存与成本**，所以「对齐」不等于「把所有上游文案搬进来」。
