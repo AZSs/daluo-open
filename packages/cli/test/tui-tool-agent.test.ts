@@ -1,58 +1,65 @@
 import { describe, expect, it } from 'vitest'
 
 import { DARK } from '../src/tui/theme.ts'
-import { bodyLines, emptyTui, pushToolCall } from '../src/tui/screen.ts'
+import { bodyLines, emptyTui, pushToolCall, resolveTool } from '../src/tui/screen.ts'
 
 /**
- * 工具行的**归属**渲染（刀73；spec/tui.md 第 73 条）。
+ * **子执行体（子代理 / 验证者 / 成员）的工具事件不进主面板**（2026-11-25 用户裁定；取代 `spec/tui.md` 刀73）。
  *
- * 现场：同一批 `onToolCall` 里混着主代理 / 子代理 / 验证者 / 成员三种来源，此前屏上**长得一样**——
- * 用户读到的是「主代理莫名其妙调了一堆工具」。这条判据钉的就是「谁在跑」这四个字有没有真的上屏：
- * 子执行体的行换字形（`↳`）并在正文前标出来源；主代理自己那一行**一个字都不变**（老形态不退化）。
+ * 现场（用户截图）：一次并行分析里，子代理的 `bash` / `read_file` 被画成一张张带文件正文预览的工具卡，
+ * 十几张铺满主面板——真正要看的父级回复被挤到屏外，读起来是「主代理莫名其妙在调一堆工具」。
+ *
+ * 新口径：主面板只留**父级那一张卡**（`subagent` / `verify_work` 的调用与结果，它们是主代理自己的工具调用）；
+ * 子会话的完整轨迹在它自己的日志里（`daluo log <子会话>`）。后台子代理本来就走 `静默` 不转发（刀73），
+ * 这条把**前台**也统一了。
  */
-function 屏(agent?: { kind: 'subagent' | 'verify' | 'teammate' | 'workflow-node'; id: string; label?: string }): string[] {
-  const m = pushToolCall(emptyTui(), {
-    toolCallId: 'c1',
-    toolName: 'read_file',
-    summary: '/tmp/x.txt',
-    ...(agent !== undefined ? { agent } : {}),
-  })
-  return bodyLines(m, DARK, 80)
-}
+const 子 = (kind: 'subagent' | 'verify' | 'teammate' | 'workflow-node' = 'subagent', label?: string) => ({
+  kind,
+  id: 'sub-9f3c2a1b-0000-4000-8000-000000000000',
+  ...(label === undefined ? {} : { label }),
+})
 
-describe('刀73：工具行标出「谁在跑」', () => {
-  it('子代理的行：换 `↳` 字形 + 正文前带「子代理 <角色名>」', () => {
-    const 行 = 屏({ kind: 'subagent', id: 'sub-9f3c2a1b-0000-4000-8000-000000000000', label: 'log-forensics' })
-    const 头 = 行.find((l) => l.includes('read_file'))!
-    expect(头, '换字形（不再与主代理的 ◌/✓/✗ 同形）').toContain('↳')
-    expect(头, '谁在跑').toContain('子代理 log-forensics · read_file /tmp/x.txt')
-    expect(头, '不把 sub-<uuid> 印给用户（对人没有信息量）').not.toContain('sub-9f3c')
+describe('子执行体的工具事件不进主面板（2026-11-25）', () => {
+  it('★ 子代理的调用不产生任何条目 / 任何屏上行', () => {
+    const m = pushToolCall(emptyTui(), { toolCallId: 'c1', toolName: 'read_file', summary: '/tmp/x.txt', agent: 子('subagent', 'log-forensics') })
+    expect(m.entries, '不追加条目').toHaveLength(0)
+    const 屏 = bodyLines(m, DARK, 80).join('\n')
+    expect(屏, '不画工具卡').not.toContain('read_file')
+    expect(屏, '也不画来源标签').not.toContain('子代理')
   })
 
-  it('★ 主代理自己的行**一个字都不变**（老形态不退化）', () => {
-    const 行 = 屏()
-    const 头 = 行.find((l) => l.includes('read_file'))!
-    expect(头).not.toContain('↳')
-    expect(头).not.toContain('子代理')
+  it('★ 验证者 / 成员 / 工作流节点同一条规则（不是只对子代理特判）', () => {
+    for (const kind of ['verify', 'teammate', 'workflow-node'] as const) {
+      const m = pushToolCall(emptyTui(), { toolCallId: `c-${kind}`, toolName: 'bash', summary: 'ls', agent: 子(kind) })
+      expect(m.entries, kind).toHaveLength(0)
+    }
+  })
+
+  it('★ 子结果也不会凭空造行（`resolveTool` 找不到配对就忽略）', () => {
+    const m = resolveTool(pushToolCall(emptyTui(), { toolCallId: 'c1', toolName: 'bash', summary: 'ls', agent: 子() }), 'c1', true, '输出')
+    expect(m.entries).toHaveLength(0)
+  })
+
+  it('★ 主代理自己的工具行**一个字都不变**（老形态不退化）', () => {
+    const m = pushToolCall(emptyTui(), { toolCallId: 'c1', toolName: 'read_file', summary: '/tmp/x.txt' })
+    expect(m.entries).toHaveLength(1)
+    const 头 = bodyLines(m, DARK, 80).find((l) => l.includes('read_file'))!
     expect(头, '还是「运行中」那个字形').toContain('◌')
+    expect(头, '没有来源前缀').not.toContain('子代理')
   })
 
-  it('验证者与成员各有各的叫法（kind 不是摆设）', () => {
-    expect(屏({ kind: 'verify', id: 'v-1' }).some((l) => l.includes('验证者 · read_file /tmp/x.txt'))).toBe(true)
-    const 成员 = 屏({ kind: 'teammate', id: 'reviewer', label: 'reviewer' })
-    expect(成员.some((l) => l.includes('成员 reviewer · read_file'))).toBe(true)
+  it('★ 父级的 `subagent` 调用卡照常显示（它是主代理自己的工具调用，主人要看得到）', () => {
+    const m = pushToolCall(emptyTui(), { toolCallId: 'c-parent', toolName: 'subagent', summary: '深入分析 pnpm monorepo' })
+    const 头 = bodyLines(m, DARK, 120).find((l) => l.includes('subagent'))!
+    expect(头).toContain('subagent')
+    expect(头).toContain('深入分析 pnpm monorepo')
   })
 
-  it('label 太长会裁（一行里「谁」不该把「做什么」挤掉）', () => {
-    const 行 = 屏({ kind: 'subagent', id: 'sub-1', label: '一个特别特别长的角色名字用来验证裁剪行为是否生效' })
-    const 头 = 行.find((l) => l.includes('read_file'))!
-    expect(头).toContain('…')
-    expect(头, '裁完仍然接着说做了什么').toContain('read_file /tmp/x.txt')
-  })
-
-  it('没有 label 时退回 kind 的中文名（不印空标签、也不印 id）', () => {
-    const 头 = 屏({ kind: 'subagent', id: 'sub-9f3c2a1b' }).find((l) => l.includes('read_file'))!
-    expect(头).toContain('子代理 · read_file')
-    expect(头).not.toContain('sub-9f3c')
+  it('★ 过滤不破坏「流式尾固化」：子事件到达时那半句话照样落地（不粘到下一轮）', () => {
+    const m = pushToolCall({ ...emptyTui(), streamTail: '先说一半' }, { toolCallId: 'c1', toolName: 'bash', summary: 'ls', agent: 子() })
+    expect(m.streamTail, '尾被固化').toBe('')
+    expect(m.entries, '固化的是助手那条，不是子代理的').toHaveLength(1)
+    expect(m.entries[0]?.role).toBe('assistant')
+    expect(m.entries[0]?.text).toContain('先说一半')
   })
 })

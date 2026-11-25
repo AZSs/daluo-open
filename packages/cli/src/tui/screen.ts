@@ -19,7 +19,7 @@ import { renderMarkdownToAnsi, splitStableBlocks } from './markdown.ts'
 import { contentLines, foldRows, FOLD_MORE_PREFIX, toolCardRows, type ToolCardRow, type ToolLineKind } from './tool-card.ts'
 import { CARD_RULE, CONTINUATION, GLYPH, mark, 折行, 挂标 } from './layout.ts'
 import { welcomeLines } from './welcome.ts'
-import { clipToWidth, displayWidth } from './text-width.ts'
+import { displayWidth } from './text-width.ts'
 import type { ToolEventAgent } from './app-types.ts'
 import { DARK, 染色, type Theme, type ThemeSlots } from './theme.ts'
 
@@ -86,8 +86,6 @@ export interface TuiEntry {
   toolName?: string
   toolSummary?: string
   toolStatus?: ToolStatus
-  /** 这一行是**谁**跑的（刀73）：缺省 = 主代理；有值 = 子代理/验证者/成员（渲染时缩进并标出来）。 */
-  toolAgent?: ToolEventAgent
   /**
    * 这次调用**什么时候起的**（刀85，`Date.now()` 毫秒）。
    *
@@ -264,11 +262,20 @@ export function pushToolCall(
   e: { toolCallId: string; toolName: string; summary: string; agent?: ToolEventAgent; at?: number },
 ): TuiModel {
   const 固过 = 固化流式尾(model)
+  /**
+   * **子执行体（子代理 / 验证者 / 成员）的工具事件不进主消息流**（2026-11-25 用户裁定，取代刀73 的
+   * 「换字形 + 标来源」）。现场：一次并行分析子代理把十几张工具卡（每条带文件正文预览）铺满了主面板，
+   * 用户读到的是「主代理莫名其妙在调一堆工具」，真正要看的父级回复被挤到屏外。
+   *
+   * 主面板只留**父级那一张卡**（`subagent` / `verify_work` 的调用与结果）；子会话的完整轨迹在它自己的
+   * 日志里（`daluo log <子会话>`）。后台子代理本来就走 `静默` 不转发（刀73），这条把前台也统一了。
+   * 结果事件不在这里处理：`resolveTool` 找不到配对行时**本来就不造行**，所以子结果也自然消失。
+   */
+  if (e.agent !== undefined) return 固过
   return {
     ...固过,
     entries: [...固过.entries, {
       role: 'tool', text: '', toolId: e.toolCallId, toolName: e.toolName, toolSummary: e.summary, toolStatus: 'running',
-      ...(e.agent !== undefined ? { toolAgent: e.agent } : {}),
       ...(e.at !== undefined ? { toolStartedAt: e.at } : {}),
     }],
   }
@@ -372,27 +379,11 @@ function reasoningLines(e: TuiEntry, 主题: Theme, 宽?: number): string[] {
   return 行
 }
 
-/**
- * 子执行体那一行的标签（刀73）：`子代理 log-forensics` / `验证者` / `成员 reviewer`。
- *
- * `id` 只当兜底而不是主体：子代理的 id 是 `sub-<uuid>`（对人没有信息量），能读到角色名就用角色名，
- * 没有就用派活那句话的头一段（`label`，core 从 `AskOrigin` 里带过来的原文）。
- * 宽度用 `clipToWidth` 收在 20 列：一行里**先说谁、再说做什么**，谁的部分不该把做什么挤掉。
- */
-function 代理标签(a: ToolEventAgent): string {
-  const 类 = a.kind === 'verify' ? '验证者' : a.kind === 'teammate' ? '成员' : '子代理'
-  const 名 = a.label === undefined ? '' : clipToWidth(a.label.replace(/\s+/g, ' ').trim(), 20)
-  return 名 === '' ? 类 : `${类} ${名}`
-}
-
 /** 工具卡（刀3 的色点 + 刀13 的正文）：`✓ bash <摘要>` 一行 + 卡片正文。 */
 function toolLines(e: TuiEntry, 主题: Theme, 宽?: number): string[] {
   const g = e.toolStatus === 'fail' ? GLYPH.fail : e.toolStatus === 'ok' ? GLYPH.ok : GLYPH.running
-  // 归属（刀73）：子执行体的行换字形并在正文前标「谁在跑」——同一批事件里混着三种来源，
-  // 不标出来，用户没法知道「这行是谁干的」。
-  const 首 = mark(e.toolAgent === undefined ? g : GLYPH.agent)
-  const 谁 = e.toolAgent === undefined ? '' : `${代理标签(e.toolAgent)} · `
-  const 头 = 挂标(首, CONTINUATION, `${谁}${e.toolName ?? ''}${e.toolSummary ? ` ${e.toolSummary}` : ''}`, 宽)
+  // 主面板只有主代理的工具行（子执行体的不进流，见 `pushToolCall`）⇒ 字形与标签不再分支。
+  const 头 = 挂标(mark(g), CONTINUATION, `${e.toolName ?? ''}${e.toolSummary ? ` ${e.toolSummary}` : ''}`, 宽)
   return [...头, ...toolPreviewLines(toolCardRows(e.toolPreview ?? '', e.toolExpanded === true), 主题, 宽)]
 }
 
