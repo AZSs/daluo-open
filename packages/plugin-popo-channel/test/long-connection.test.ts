@@ -82,10 +82,12 @@ const 连接 = (options: {
   sockets: FakeSocket[]
   onEvent?: (event: PopoEvent) => void
   timers?: Timers
+  /** 覆盖 token 客户端（迟到 token / 重配竞态的判据要自己控制落定时机）。 */
+  api?: PopoApi
 }): PopoLongConnection =>
   new PopoLongConnection({
     config: DEFAULT_LONG_CONNECTION,
-    api: fakeApi(),
+    api: options.api ?? fakeApi(),
     aesKey: '',
     onEvent: options.onEvent ?? (() => undefined),
     createSocket: (url) => {
@@ -170,6 +172,58 @@ describe('长连接', () => {
     expect(timers.timeouts.length).toBeGreaterThan(0)
     timers.runAllTimeouts()
     await vi.waitFor(() => expect(sockets.length).toBeGreaterThanOrEqual(2))
+    connection.stop()
+  })
+
+  /**
+   * 回归（2026-11-25，真机缺陷）：`daluo tools` 装完插件、把目录打完**却不退出**（exit 124）。
+   *
+   * 根因不在宿主「忘了 dispose」（`tools.ts` 已 `await plugins.dispose()`），而在 `connect()`：
+   * `start()` 会立刻发起一次 `getOnceToken()` 网络往返，而一次性命令往往在这之前就 dispose。
+   * 旧实现 `await` 之后**不重查 `stopped`** ⇒ token 迟到时照样 `createSocket()`，那个 socket
+   * 已经没人负责关闭，它 ref 着事件循环 ⇒ 命令做完也不退（与 `postmortem/0011` 的
+   * 「后台任务用 libuv 句柄替进程决定寿命」同一类：**句柄寿命没跟着生命周期走**）。
+   */
+  it('★ stop 落在 token 未落定时：token 迟到后不再建 socket（一次性命令不被吊住）', async () => {
+    const sockets: FakeSocket[] = []
+    let release: (value: { onceToken: string; robotUid: string }) => void = () => undefined
+    const api = {
+      getOnceToken: () =>
+        new Promise<{ onceToken: string; robotUid: string }>((resolve) => {
+          release = resolve
+        }),
+      invalidateToken: () => undefined,
+    } as unknown as PopoApi
+    const connection = 连接({ sockets, api })
+    connection.start()
+    connection.stop()
+    release({ onceToken: 'once-1', robotUid: 'r-1' })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(
+      sockets,
+      'stop 之后迟到的 token 不该再建 socket——建了就等于泄漏一个永不关闭的连接，事件循环永远不空',
+    ).toHaveLength(0)
+  })
+
+  it('★ stop 后立刻重配（start）：上一轮的迟到 token 不建 socket，只有新一轮建', async () => {
+    const sockets: FakeSocket[] = []
+    const pending: Array<(value: { onceToken: string; robotUid: string }) => void> = []
+    const api = {
+      getOnceToken: () =>
+        new Promise<{ onceToken: string; robotUid: string }>((resolve) => {
+          pending.push(resolve)
+        }),
+      invalidateToken: () => undefined,
+    } as unknown as PopoApi
+    const connection = 连接({ sockets, api })
+    connection.start() // 第一轮：token 挂起
+    connection.stop() // 设置改了 ⇒ stopRuntime
+    connection.start() // 立刻按新配置重连：第二轮 token 挂起
+    pending[0]!({ onceToken: 'once-1', robotUid: 'r-1' }) // 旧 token 迟到
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(sockets, '上一轮（已 stop）的 token 不该建 socket').toHaveLength(0)
+    pending[1]!({ onceToken: 'once-1', robotUid: 'r-1' })
+    await vi.waitFor(() => expect(sockets).toHaveLength(1))
     connection.stop()
   })
 })

@@ -146,6 +146,20 @@ listener 的返回值就是链的结果）。而 `createPolicy` 正是**直接 r
 判据把它钉住：`packages/core/test/plugin/composition.test.ts` 三条（用户插件 deny 生效 / 放行后 policy 仍收紧 /
 「注册在直接 return 的 listener 之后收不到事件」这条**已知语义**本身也断言一次）。
 
+### 决策 9：插件的**句柄寿命**跟 fiber 走——`dispose` 之后不许再建连接 / 定时器
+
+**契约（写给插件作者）**：`apply()` 起的任何持有型资源（socket、`setInterval`、长轮询、子进程）都要在
+fiber 卸载时停掉，且**每一个 `await` 之后都要重查「我这一轮还算数吗」**——网络往返期间被 dispose 是常态：
+一次性命令（`daluo tools`）从装载到退出只有几十毫秒，而 `getOnceToken()` 是一次真网络往返。
+
+**为什么写成契约而不是只修那一个插件**：这类缺陷的症状是「命令干完活不退出」，而**没有任何一层会报**——
+宿主确实 `await plugins.dispose()` 了，那个 `dispose` 也确实落到了 `ctx.fiber.dispose()`，看起来一切正常。2026-11-25 真机：
+`popo-channel` 的长连接在 token 迟到后仍 `createSocket()`，`daluo tools` 打完目录后 exit 124；
+根因与 `postmortem/0011`（后台任务的 libuv 句柄替进程决定寿命）同型。
+
+**判据口径**：插件的生命周期判据必须有一条「dispose 落在 await 中间 ⇒ 不再起资源」，
+且要覆盖「stop 之后又 start（重配）」——只查一个 `stopped` 布尔挡不住上一轮的迟到结果。
+
 ## User Stories
 
 1. 作为使用者，我想在 `daluo.plugins.ts` 里加一行指向我自己的插件文件，就能让 `daluo chat` 多一条

@@ -395,6 +395,15 @@
 - [x] **配置边界校验（V4）** — ✅ 已修：`positiveLimit`（构造时 fail loud，测试遍历 `[0,-1,1.5,NaN,MAX_SAFE_INTEGER+1]`）。**理由**：`0` 不是 undefined，`?? 默认值` 兜不住——坏配置会静默生效成「任何操作都撞上限」
 
 ### CLI / 产品
+- [x] **`daluo tools` 干完活不退出**（2026-11-25，插件长连接）—— **已落**：
+  `popo-channel` 的 `getOnceToken()` 是一次真网络往返，而一次性命令几十毫秒就 dispose；旧实现在 `await`
+  之后不重查 `stopped`，于是 token 迟到时照样 `createSocket()` —— 那个 socket 没人关、ref 着事件循环，
+  工具目录打完进程也不退（`timeout 15` ⇒ exit 124）。
+  - 修法：`start()` / `stop()` 各推进一次**连接代次**，`connect(代次)` 在 token 往返前后都比对，对不上不建
+    socket；重连定时器带同一代次（只查 `stopped` 布尔挡不住「stop 后立刻 start」的重配路径）。
+  - 判据：`packages/plugin-popo-channel/test/long-connection.test.ts` 新增 2 例（修前 2 红：迟到 token 真建了
+    socket）；真机：修前 dist `daluo tools` exit 124 → 修后 exit 0。
+  - spec 同步：`spec/plugin-system.md` 决策 9（插件句柄寿命跟 fiber 走）+ `plugin-system-history.md` 演进节。
 - [x] **Web 侧栏分组头拥挤**（2026-11-24，用户截图反馈）—— **已落**：
   目录名 `flex:1 + min-width:0` 可省略号收缩；`当前`/`刚刚`/条数 `flex:none + nowrap`（条数仍靠右）；
   `.session .meta` 同样不换行。真页面截图 `/tmp/dsh-sidebar-spacing.png`。

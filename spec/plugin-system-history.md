@@ -120,3 +120,32 @@
 bash 被拒 → 页面停用 ⇒ 同一 serve 下一轮 bash 真跑 → 再启用恢复；内置 403 且设置文件不写；失败原话；
 未认证 401）；web `pluginPageText.test.ts`。**变异核对**：把 `resolveDecisionEntries` 的用户过滤改成「所有条目」
 ⇒ 内置不可停判据红；把 reload 去掉 ⇒ 跨层「停用后下一轮放行」红（旧装配还在）。
+
+## 演进：插件长连接在 dispose 之后仍建 socket（2026-11-25，真缺陷）
+
+**现象**：`daluo tools` 把工具目录打完、`plugins.dispose()` 也 await 完了，进程**不退出**（`timeout 15` ⇒ exit 124）。
+`run` / `chat` / `ls` / `doctor` 都正常退出——它们活得久，连接早已建好、`stop()` 时关得掉。
+
+**定位（三层排除）**：
+1. 空 `HOME`（不加载用户插件）⇒ exit 0；只装 `popo-channel` + 真实 `popo-channel.json`
+   （`enabled:true`、`transport:long-connection`）⇒ exit 124 ⇒ **是插件，不是宿主**。
+2. `tools.ts` 已 `await plugins.dispose()`，`DecisionAssembly.dispose` 就是 `ctx.fiber.dispose()`
+   ⇒ **不是忘了 dispose**。
+3. `PopoLongConnection.connect()` 在 `await api.getOnceToken()`（一次真网络往返）**之后不重查 `stopped`**
+   ⇒ 一次性命令（几十毫秒）在 token 落定前就 dispose，token 迟到时照样 `createSocket()`：这个 socket
+   从此没人负责关闭，它 ref 着事件循环，于是「活干完了也不走」。
+
+**为什么加代次而不只补一个 `if (this.stopped) return`**：设置改完会走 `stopRuntime() → startRuntime()`，
+`start()` 把 `stopped` 重置成 false ⇒**只查 `stopped` 挡不住「上一轮的迟到 token」**（那会儿 `stopped` 已经是 false，
+但那个 token 属于另一轮连接）。所以 `start()` / `stop()` 各推进一次 `代次`，`connect(代次)` 在 await 前后都比对：
+对不上就作废，一个 socket 都不建；重连定时器也带同一代次。
+
+**判据**（`packages/plugin-popo-channel/test/long-connection.test.ts`，2 例）：
+① stop 落在 token 未落定 ⇒ 迟到 token 不建 socket（修前红：真建了 1 个）；
+② stop 后立刻 start（重配）⇒ 上一轮 token 不建、只有新一轮建（修前红：旧 token 先建了一个）。
+
+**真机复验**：修前（旧 dist）`daluo tools` exit 124；修后源码入口 `timeout 25 node packages/cli/src/run.ts tools`
+exit 0，重建 dist 后同一命令 exit 0。
+
+**同类先例**：`postmortem/0011`（后台任务用 libuv 句柄替进程决定寿命）——本笔是它的插件版：
+**句柄的寿命要跟着生命周期走，而不是跟着「谁最后创建了它」走**。
