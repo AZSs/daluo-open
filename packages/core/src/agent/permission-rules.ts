@@ -25,6 +25,8 @@ import { basename, isAbsolute, resolve } from 'node:path'
 
 import { isWithinDir } from './bash-escape.ts'
 import { tokenizeCommand } from './bash-rules.ts'
+import { 切链式段, 段可匹配 } from './bash-chain.ts'
+import { splitSegments } from './bash-escape.ts'
 import type { ToolMetadata } from './tool.ts'
 
 /** 规则能表的两态。`ask` 不在这里：它已有 `ask.paths` / `ask.commands`（装配输入），本刀不动。 */
@@ -163,6 +165,87 @@ function 单条命中(rule: PermissionRule, 事实: 规则事实): boolean {
     return 路径s.every((p) => isWithinDir(根, isAbsolute(p) ? p : resolve(事实.基点, p)))
   }
   return false // 其他工具没有前缀维度 ⇒ 写了 prefix 就是不命中（见 `PermissionRule.prefix`）
+}
+
+/** 一段命令的匹配结果（`P-02`：链式命令按段授权）。 */
+export type 段授权 =
+  | { kind: 'not-applicable' }
+  | { kind: 'deny'; rule: PermissionRule; segment: string }
+  | { kind: 'allow'; rules: PermissionRule[] }
+  | { kind: 'uncovered'; segment: string }
+
+/**
+ * **链式命令按段授权**（`P-02`）：把复合命令在顶层控制符处切段，逐段用同一张规则表判。
+ *
+ * 为什么必须做（不只是为了少问几句）：`shell前缀命中` 对复合命令**一律不命中**，于是 `deny` 规则也被绕过——
+ * `echo x && git push` 里的 `git push` 匹配不到「禁 git push」那条规则。这是**安全**缺口，比「多问一次」严重。
+ *
+ * 语义（与单段路径同序，严者胜）：
+ * - 任一段命中 deny ⇒ 整条 deny（带上是哪一段）；
+ * - **每**一段都被某条 allow 覆盖（规则可以各不相同）⇒ 整条 allow；
+ * - 有段没被覆盖 ⇒ `uncovered`（调用方回落档位判定，与改动前同义：不自动放行）。
+ *
+ * **判不准就不判**：切段失败（未闭合引号 / 重定向 / 替换 / 子 shell / 变量 / 通配 / 后台 `&`）⇒
+ * `not-applicable`，交回旧路径。宁可多问，不可错放。
+ */
+/**
+ * **deny 的粗扫描兜底**（第一轮审查 P0-2）：`段授权链式` 判不准时会整条 `not-applicable`，
+ * 于是 deny **也**不命中——而 deny 是硬墙（`policy.ts` 的注释：deny 比任何自动放行都严），
+ * 在 `bypassPermissions` 下更会直接执行。这里用 `splitSegments`（**换行/控制符都切**，见 `bash-escape.ts`）
+ * 再做一遍 deny 前缀匹配：判不准的构造（重定向/替换/通配）**不参与**，但只要**任何一段**的 token 前缀
+ * 命中 deny，就算命中——**只用于 deny**（放行侧仍然要严格）。
+ *
+ * 为什么是「粗」：`splitSegments` 不做元字符校验，`cat x > /etc/f` 会切出 `cat` 与 ` /etc/f`；
+ * 对 deny 来说这已经够用（多判几条 deny 只会更严，不会更松）。
+ */
+export function 粗扫deny(rules: readonly PermissionRule[], 事实: 规则事实): PermissionRule | undefined {
+  if (事实.meta?.shell !== true) return undefined
+  const command = (事实.input as { command?: unknown } | undefined)?.command
+  if (typeof command !== 'string') return undefined
+  const deny规则s = rules.filter((r) => r.action === 'deny' && r.prefix !== undefined)
+  if (deny规则s.length === 0) return undefined
+  for (const 段 of splitSegments(command)) {
+    const 干净 = 段.trim()
+    if (干净 === '') continue
+    const 整 = tokenizeCommand(干净)
+    const 段事实: 规则事实 = { ...事实, input: { command: 干净 } }
+    for (const rule of deny规则s) {
+      const 前缀 = tokenizeCommand(rule.prefix!)
+      // 段分不出词（含重定向/替换等）：**退化成子串判**——deny 宁严不松
+      if (!整.ok || !前缀.ok) {
+        if (干净.includes(rule.prefix!)) return rule
+        continue
+      }
+      if (前缀.tokens.every((t, i) => 整.tokens[i] === t)) return rule
+    }
+    void 段事实
+  }
+  return undefined
+}
+
+export function 段授权链式(rules: readonly PermissionRule[], 事实: 规则事实): 段授权 {
+  if (事实.meta?.shell !== true) return { kind: 'not-applicable' }
+  const command = (事实.input as { command?: unknown } | undefined)?.command
+  if (typeof command !== 'string') return { kind: 'not-applicable' }
+  const 段s = 切链式段(command)
+  if (段s === undefined) return { kind: 'not-applicable' }
+  /**
+   * **两遍走**（顺序要紧）：第一遍把**所有**段的 deny 判完，第二遍才算 allow 覆盖。
+   * 一遍走会在第一段没覆盖时就返回 `uncovered`——于是后面那段的 deny 永远判不到，
+   * 正好把本刀要堵的漏洞（`echo x && git push` 里的 `git push` 绕过 deny）又留回来。
+   */
+  for (const 段 of 段s) {
+    if (!段可匹配(段)) return { kind: 'not-applicable' }
+    const deny = 命中权限规则(rules, { ...事实, input: { command: 段 } }, 'deny')
+    if (deny !== undefined) return { kind: 'deny', rule: deny, segment: 段 }
+  }
+  const allow: PermissionRule[] = []
+  for (const 段 of 段s) {
+    const hit = 命中权限规则(rules, { ...事实, input: { command: 段 } }, 'allow')
+    if (hit === undefined) return { kind: 'uncovered', segment: 段 }
+    allow.push(hit)
+  }
+  return { kind: 'allow', rules: allow }
 }
 
 /**
