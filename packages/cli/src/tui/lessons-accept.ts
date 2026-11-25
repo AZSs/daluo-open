@@ -40,7 +40,9 @@ export interface 采纳依赖 {
 
 /**
  * 规范文件的候选次序——**只在这里出现一次**：
- * ① `CLAUDE.md`：daluo 的注入顺序里它**最后**（冲突以它为准，见 `renderProjectDocsSection`）；
+ * ① `CLAUDE.md`：**团队文件**里它最后（冲突以它为准，见 `renderProjectDocsSection`）。注意 `M-01` 之后
+ *    后面还排着本机个人文件 `AGENTS.local.md` / `CLAUDE.local.md`——那些**不进 git**，教训不能写进去
+ *    （别人 clone 下来就丢了），所以这里仍只认团队文件；
  * ② `AGENTS.md`：跨工具事实标准的兜底（没有 CLAUDE.md 的仓）。
  * 两个都没有就报错——**不擅自新建**：凭空在工作区根造一个 `CLAUDE.md`，等于让 daluo 从此按一份
  * 自己编出来的规范干活，而这正是本刀要防的事（规范会被注入模型视野）。

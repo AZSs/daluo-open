@@ -60,7 +60,7 @@ function 造环境(初始化: {
 }
 
 describe('采纳成功：写进 CLAUDE.md 的生成块', () => {
-  it('★ 有 CLAUDE.md 就写它（注入顺序里最后那份，冲突以它为准）——回执带路径、行号、怎么回滚', async () => {
+  it('★ 有 CLAUDE.md 就写它（团队文件里最后那份，冲突以它为准）——回执带路径、行号、怎么回滚', async () => {
     const { d, 盘, 写记录 } = 造环境({
       文件: { '/proj/CLAUDE.md': '# CLAUDE.md\n\n## 三原则\n', '/proj/AGENTS.md': 'codemap 生成的东西\n' },
     })

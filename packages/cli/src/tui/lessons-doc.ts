@@ -15,10 +15,9 @@
  * 为什么按 `cue` 认而不是按整条 bullet 认：bullet 里带「N 次 / M 会话」与证据，同一个坑今天 4 次、
  * 明天 5 次；按整条比会把它当新条目再写一遍。
  *
- * 为什么写 `CLAUDE.md` 而不是 `AGENTS.md`：daluo 的注入顺序是「用户级 → 项目 AGENTS.md → 项目
- * CLAUDE.md，冲突以后者为准」（`core/src/agent/system-prompt.ts` 的 `renderProjectDocsSection`）——
- * 要管行为就得写在最后那份；且本仓 `AGENTS.md` 整份是 codemap 的生成块（`<!-- codemap:start/end -->`），
- * 别的工具会重写它。
+ * 为什么写 `CLAUDE.md` 而不是 `AGENTS.md`：它在**团队文件**里排最后（项目 `AGENTS.md` → 项目
+ * `CLAUDE.md`，冲突以后者为准；`M-01` 之后本机个人文件排在更后面，但那些**不进 git**、不能当教训的落点）。
+ * 且本仓 `AGENTS.md` 整份是 codemap 的生成块（`<!-- codemap:start/end -->`），别的工具会重写它。
  */
 import type { LessonCandidate } from '@daluo/core/internal'
 

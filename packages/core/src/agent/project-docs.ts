@@ -14,10 +14,12 @@
  * （「只读代理不会执行 commit/PR/lint 规则，主代理有完整上下文并解释它们的产出」，顺带省 token）。
  *
  * **daluo 的口径（与上游的差异都是刻意的）**：
- * - **两份都读**：`AGENTS.md`（跨工具事实标准，codex 系）+ `CLAUDE.md`（claudecode 系）——真实仓里
- *   两份并存的不少（本次要重构的那个仓就是 26KB CLAUDE.md + 1.8KB AGENTS.md）。
- * - **顺序 = 越靠后越具体**：用户级 `~/.claude/CLAUDE.md` → 项目 `AGENTS.md` → 项目 `CLAUDE.md`；
- *   冲突以靠后者为准（这条规则会写进注入的文案里，不靠模型猜）。
+ * - **四份项目文件都读**：`AGENTS.md`（跨工具事实标准，codex 系）+ `CLAUDE.md`（claudecode 系），
+ *   以及各自的**本机个人版** `AGENTS.local.md` / `CLAUDE.local.md`（`M-01`，不进 git）——真实仓里
+ *   `AGENTS.md` 与 `CLAUDE.md` 并存的不少（本次要重构的那个仓就是 26KB CLAUDE.md + 1.8KB AGENTS.md）。
+ * - **顺序 = 越靠后越具体**：用户级 `~/.claude/CLAUDE.md` → 项目 `AGENTS.md` → 项目 `CLAUDE.md`
+ *   → 项目 `AGENTS.local.md` → 项目 `CLAUDE.local.md`；冲突以靠后者为准（这条规则会写进注入的文案里，
+ *   不靠模型猜；文案按**实际存在**的那几份生成，见 `renderProjectDocsSection`）。
  * - **子代理也注入**（**偏离上游**）：上游只对只读型子代理丢掉它以省 token；我们不分类型一律带上——
  *   因为 daluo 的子代理/成员**会改代码**（不是 claudecode 的只读 Explore 定位），省这份上下文的收益
  *   远小于「子代理不知道规矩就动手」的风险。
@@ -41,7 +43,7 @@ import { join } from 'node:path'
 export const MAX_PROJECT_DOC_CHARS = 40_000
 
 /** 规范的来源（决定它在文案里的标签与优先级位置）。 */
-export type ProjectDocSource = 'user' | 'project-agents' | 'project-claude'
+export type ProjectDocSource = 'user' | 'project-agents' | 'project-claude' | 'project-agents-local' | 'project-claude-local'
 
 export interface ProjectDoc {
   /** 绝对路径（注入时带出处——模型据此指得出「哪条规范说的」）。 */
@@ -71,7 +73,11 @@ const defaultRead: ReadFile = (path) => {
 
 /**
  * 按「越靠后越具体」的顺序列出候选文件。
- * 用户级在前（通用偏好），项目 AGENTS.md 居中（跨工具约定），项目 CLAUDE.md 最后（本仓主规范）。
+ *
+ * `M-01`（2026-11-25）补**个人规范**两份：`AGENTS.local.md` 与 `CLAUDE.local.md`
+ * （对齐 CC 的 `CLAUDE.local.md` 与 wave 的 `AGENTS.local.md`——两边名字不同，真实仓里都可能出现）。
+ * 它们排在团队文件**之后**：个人偏好覆盖团队约定（这正是 `local` 的语义），这样也免得同一件事
+ * 要先在个人文件里写一遍再被团队文件盖掉。**两份都读、都进 `.gitignore`**：只存在于使用者本机。
  */
 export function projectDocCandidates(input: { cwd: string; home?: string }): { path: string; source: ProjectDocSource }[] {
   const home = input.home ?? homedir()
@@ -79,6 +85,8 @@ export function projectDocCandidates(input: { cwd: string; home?: string }): { p
     { path: join(home, '.claude', 'CLAUDE.md'), source: 'user' },
     { path: join(input.cwd, 'AGENTS.md'), source: 'project-agents' },
     { path: join(input.cwd, 'CLAUDE.md'), source: 'project-claude' },
+    { path: join(input.cwd, 'AGENTS.local.md'), source: 'project-agents-local' },
+    { path: join(input.cwd, 'CLAUDE.local.md'), source: 'project-claude-local' },
   ]
 }
 

@@ -405,10 +405,21 @@ export function renderProjectDocsSection(docs: ProjectDocs): string {
       : `（${d.chars} 字符）`
     return `### ${d.path} ${截断}\n\n${d.content}`
   })
+  /**
+   * 顺序说明**按实际存在的那几份**生成（2026-11-25 第二轮独立审查的建议）：
+   * 无条件加一句 `.local.md` 的话，**没有个人文件的仓也会多出一行** ⇒ 它们现存会话的静态前缀白变一次。
+   * 条件渲染之后，「只有团队文件」的仓输出与从前**逐字一致**（零回归是真的，不只是「加载结果等价」）。
+   */
+  const 有个人 = docs.docs.some((d) => d.source === 'project-agents-local' || d.source === 'project-claude-local')
+  const 顺序说明 = 有个人
+    ? '多条之间**越靠后越具体**（用户级 → 项目 AGENTS.md → 项目 CLAUDE.md → 项目 AGENTS.local.md'
+      + ' → 项目 CLAUDE.local.md），互相冲突以后者为准；`.local.md` 是**使用者本机**的个人规范（不进 git），'
+      + '别把里面的偏好当成团队约定、也别在给别人看的产物里引用它。'
+    : '多条之间**越靠后越具体**（用户级 → 项目 AGENTS.md → 项目 CLAUDE.md），互相冲突以后者为准。'
   return [
     '项目规范（本工作区自带，**逐条遵守**）：',
     '下面是这个项目自己的规范文件。它们**优先于你的通用习惯**——与默认做法冲突时以它们为准；',
-    '多条之间**越靠后越具体**（用户级 → 项目 AGENTS.md → 项目 CLAUDE.md），互相冲突以后者为准。',
+    顺序说明,
     '规范里若要求某件事（提交前跑什么、用什么命令、不许做什么），照它做，不要凭常识替代。',
     '',
     ...blocks,

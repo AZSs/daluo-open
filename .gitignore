@@ -73,3 +73,7 @@ workspace.json
 
 # 发版产物（npm pack 出来的 tarball 与构建物，不入库）
 release/
+
+# 项目级个人规范（M-01：只在本机，不进 git）
+/AGENTS.local.md
+/CLAUDE.local.md
