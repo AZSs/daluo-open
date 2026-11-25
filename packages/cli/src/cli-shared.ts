@@ -385,6 +385,7 @@ export async function setupSession(input: {
   personaFile?: string
   /** 用户配置目录（测试注入；缺省按 XDG 规则推）。 */
   configHome?: string
+  permissionMode?: import('./permission-mode.ts').PermissionMode // --permission-mode（缺省 = 按 env：DALUO_PROFILE / DALUO_DANGER）
   /**
    * 插件装载汇报通道（缺省写 stderr）。`spec/plugin-system.md` 决策 7：装了什么要看得见；
    * 测试与"每条请求都装配一次"的载体可注入收集器/静默。
@@ -438,8 +439,9 @@ export async function setupSession(input: {
    * （`setDanger`）。它是进程内状态，**不写设置**——「永久关掉审查」该由启动 env 决定，
    * 不该被某个命令悄悄写进配置。
    */
-  let dangerOn = dangerModeFromEnv(env)
-  const profile = dangerOn ? 'danger-full' : parseProfileEnv(env)
+  const 模式 = input.permissionMode // `--permission-mode` 压过 env；undefined = 按 env（DALUO_PROFILE/DANGER）
+  let dangerOn = 模式 === 'bypassPermissions' ? true : dangerModeFromEnv(env)
+  const profile: PolicyProfile = 模式 === 'bypassPermissions' ? 'danger-full' : 模式 === 'default' || 模式 === 'acceptEdits' ? 'workspace' : (dangerOn ? 'danger-full' : parseProfileEnv(env))
   const esc = setupEscalation(profile)
   // 读**当下**的那个值（不再是装配期常量）：关掉危险模式时要落回 `DALUO_PROFILE` 的档位
   // （`esc.escalation.profile` 是会话内提升后的档，提升过就按提升后的算）。
@@ -563,7 +565,7 @@ export async function setupSession(input: {
       extraReadOnlyPrograms: stringListSetting(设置, SETTING_PERMISSION_READ_ONLY_PROGRAMS) ?? [],
       // 刀67b：CLI / TUI 有设置面 ⇒ 确认条上可以出现「总是允许（写进设置）」。
       // server 那条装配**不声明**它就永远不出现那一档（`/settings` 白名单不含 `permission.rules`）。
-      可持久化规则: true,
+      可持久化规则: true, ...(模式 === 'acceptEdits' ? { autoApproveEdits: true } : {}), // acceptEdits：工作区内文件写自动
     },
     // 危险模式**启动时关**就不挂 Guardian（`guardianLlm` 缺省即「不挂」，见 `assembleDecisionContext`）；
     // 启动时开着就照常挂，但给一个 `guardianEnabled` 回调（刀62）：`/danger on` 之后它返回 false，

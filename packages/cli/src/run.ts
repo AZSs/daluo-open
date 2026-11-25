@@ -17,6 +17,7 @@ import type { SessionEvent } from '@daluo/core'
 // 走 `internal` 而不是策展面：它不是 SDK 契约（与 `errors.ts` 引 `@daluo/core/internal` 同例）。
 import { EventLog, globalSettingsFile, interruptedCallsReport, maybeAutoTitle, projectWorkflowsFile, readWorkflowDefinitions, serializeEvent } from '@daluo/core/internal'
 import { sessionsDirOf, sessionIndexFileOf, toolResultsDirOf, setupSession, createConfirmChannel, 设置错位出声 } from './cli-shared.ts'
+import { permissionModeOf } from './permission-mode.ts'
 import { 收尾后台任务 } from './background-teardown.ts'
 import { 未识别旋钮出声 } from './knob-notice.ts'
 import { parseCliArgs, missingValueError, resolveResumeTarget, VALUE_OPTIONS } from './args.ts'
@@ -454,6 +455,7 @@ async function main() {
     // 确认通道：有 tty 才可用（CI/管道 → undefined，保持 fail-safe deny 语义）
     confirm: createConfirmChannel({ isTTY: Boolean(process.stdin.isTTY) }),
     ...(personaFile !== undefined ? { personaFile } : {}),
+    permissionMode: permissionModeOf(parsed.missingValues.has('permission-mode') ? '' : parsed.options.get('permission-mode')),
   })
   const { llm, decision, assembly, memory, sessionId } = s
   // 续跑：用既有日志（runner restore 后自动沿用历史 sessionId）；新会话用装配时生成的路径

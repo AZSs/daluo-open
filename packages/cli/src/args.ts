@@ -8,7 +8,7 @@ import { isAbsolute, join } from 'node:path'
 import { sessionsDirOf } from './cli-shared.ts'
 
 /** 需要取值的选项（其余 `--x` 视为布尔 flag）。导出给子命令**增量**注册自己的带值选项（别再抄一份）。 */
-export const VALUE_OPTIONS = new Set(['resume', 'persona'])
+export const VALUE_OPTIONS = new Set(['resume', 'persona', 'permission-mode'])
 
 export interface CliArgs {
   command?: string

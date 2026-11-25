@@ -20,6 +20,7 @@ import { autoExtractBoundary } from '@daluo/memory'
 import { createTeamAssembly } from '@daluo/team'
 import { interruptedCallsReport, 自动召回开着, type CloseInterruptedTurnResult } from '@daluo/core/internal'
 import { setupSession, createConfirmChannel, charsPerTokenOf } from '../cli-shared.ts'
+import { permissionModeOf } from '../permission-mode.ts'
 // 可读根的来源（刀71）：类型只在这里过一手，文案与结构在 `read-roots.ts`
 import type { ReadRootEntry, RemoveReadRootResult } from '../read-roots.ts'
 import type { PermissionAnswer, PermissionRequest, SessionGrants } from '@daluo/core/internal'
@@ -161,6 +162,7 @@ export async function buildSession(
   提问?: PromptBridge,
   命令行关自动召回 = false,
   resolveUnknownOutcome = false,
+  permissionModeRaw?: string,
 ): Promise<Session> {
   // 会话装配（G4 收口）：policy + guardian + escalation + 工具 + 确认通道一处装配，三入口共用
   //
@@ -170,6 +172,7 @@ export async function buildSession(
   const s = await setupSession({
     cwd,
     sessionId: `t-${Date.now()}`,
+    ...(permissionModeOf(permissionModeRaw) !== undefined ? { permissionMode: permissionModeOf(permissionModeRaw) } : {}),
     ...(提问 !== undefined
       ? (提问.可用 ? { confirm: 提问.confirm } : {})
       : { confirm: createConfirmChannel({ isTTY: Boolean(process.stdin.isTTY) }) }),

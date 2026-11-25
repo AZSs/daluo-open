@@ -395,6 +395,16 @@
 - [x] **配置边界校验（V4）** — ✅ 已修：`positiveLimit`（构造时 fail loud，测试遍历 `[0,-1,1.5,NaN,MAX_SAFE_INTEGER+1]`）。**理由**：`0` 不是 undefined，`?? 默认值` 兜不住——坏配置会静默生效成「任何操作都撞上限」
 
 ### CLI / 产品
+- [x] **`--permission-mode` 命令行权限档**（2026-11-25，用户对照 claudecode 的 `bypassPermissions` 提出）—— **已落**：
+  `default` → 走 `DALUO_PROFILE`；`acceptEdits` → workspace + 文件写自动（`PolicyConfig.autoApproveEdits`）；
+  `bypassPermissions` → 危险模式（不挂 Guardian + 档位固定 danger-full，与 `DALUO_DANGER=1` 同义）。
+  缺值 / 非法值 / CC 有而本仓没有的 `plan`、`dontAsk` ⇒ **42 并给替代走法**（plan → `--plan`）。命令行压过 env。
+  - 落点：`packages/cli/src/permission-mode.ts`（解析与 choices，单一来源）；三个入口（run/chat/tui）解析并
+    递进 `setupSession`；`policy.ts` 的 `autoApproveEdits` 只影响 `pathToolAutoApprove` 一处。
+  - 判据：`permission-mode.test.ts`（可取值/CC 两档拒/非法值文案）+ `exit-code-e2e`（非法值/缺值 ⇒ 42，
+    真子进程、stdout 干净）+ `policy.test.ts` 的 acceptEdits 正负对照。
+  - 落地时预算棘轮又逼出两次治本：`cli-shared.ts` 已顶 800（新代码搬去 `permission-mode.ts`）、`tui.ts` 800
+    （解析下沉到 `tui/session.ts` 的 `buildSession`）。
 - [x] **子执行体活动面板 + 后台不弹授权**（2026-11-25，对齐 claudecode / codex）—— **已落**：
   - **面板**：输入框上方一行一个在跑的子执行体（子代理 / 验证者 / 成员 / 工作流节点）：谁 · 最新工具 · 耗时 ·
     次数 · `↓tokens`；空时零行、不挤消息区。数据 = 已有 `onToolCall`（带归属）+ 新增

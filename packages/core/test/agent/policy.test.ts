@@ -166,6 +166,14 @@ describe('createPolicy 跨根路径：读问、写拒、凭据必拒（刀60）'
     expect(out.kind === 'ask' ? out.options?.some((o) => o.optionId === 'allow-session') : false).toBe(true)
   })
 
+  it('★ acceptEdits：workspace 档下工作区内**文件写自动**（正负对照），bash 照旧问', () => {
+    const 写 = (autoApproveEdits: boolean) => createPolicy({ cwd, forbiddenCommands: [], profile: 'workspace', enableBashSandbox: false, ...(autoApproveEdits ? { autoApproveEdits } : {}) })
+    const 路径 = resolve(cwd, 'a.txt')
+    expect(写(true)(call({ toolName: 'write_file', input: { path: 路径, content: 'x' } })).kind, '开了 ⇒ 放行').toBe('allow')
+    expect(写(false)(call({ toolName: 'write_file', input: { path: 路径, content: 'x' } })).kind, '没开 ⇒ 照旧问').toBe('ask')
+    expect(写(true)(call({ toolName: 'bash', input: { command: 'touch a.txt' } })).kind, 'bash 不受这个字段影响（没沙箱 ⇒ 副作用命令照旧问）').toBe('ask')
+  })
+
   it('★ 写工具跨根**仍然是硬拒**（读放宽不等于写放宽）', () => {
     const policy = createPolicy({ cwd, forbiddenCommands: [] })
     for (const toolName of ['write_file', 'edit', 'multiedit']) {

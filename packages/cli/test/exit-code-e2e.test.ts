@@ -245,6 +245,27 @@ describe('输入错误 ⇒ 42（G9-03：与「一般错误 1」分开，脚本�
    * `tui-interactive-e2e.test.ts`）；**非 TTY** 没有面板可起 ⇒ 保持用法错 42，
    * 但消息必须是「缺少命令」而不是 `未知命令 undefined`（那是对人无意义的内部值）。
    */
+  /**
+   * `--permission-mode`（2026-11-25）：缺值 / 非法值都必须是**输入错误 42**，且不落到网络——
+   * 「我明明写了 bypass 怎么还问我」这类谜，根因往往就是这里静默回落了。
+   */
+  it('★ --permission-mode 非法值 ⇒ exit 42（真子进程，stderr 点名，stdout 干净）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const r = runCliSplit(cwd, home, { DALUO_LLM_BASE_URL: 'http://127.0.0.1:1/v1', DALUO_LLM_API_KEY: 'x', DALUO_LLM_MODEL: 'm' }, ['--permission-mode', 'bogus'])
+    expect(r.status, `非法值必须是 42（实际 ${r.status}）；stderr：${r.stderr.slice(-300)}`).toBe(42)
+    expect(r.stderr).toContain('未知 --permission-mode')
+    expect(r.stdout, '用法错不该往 stdout 写东西').toBe('')
+  }, 30_000)
+
+  it('★ --permission-mode 缺值 ⇒ exit 42（不静默当没传）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const r = runCliSplit(cwd, home, { DALUO_LLM_BASE_URL: 'http://127.0.0.1:1/v1', DALUO_LLM_API_KEY: 'x', DALUO_LLM_MODEL: 'm' }, ['--permission-mode'])
+    expect(r.status).toBe(42)
+    expect(r.stderr).toContain('--permission-mode 需要取值')
+  }, 30_000)
+
   it('★ 裸命令（无参数、非 TTY）⇒ exit 42 + 「缺少命令」（不出现 undefined）', async () => {
     const cwd = await tempDir()
     const home = await tempDir()
