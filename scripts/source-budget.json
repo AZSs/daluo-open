@@ -1,14 +1,13 @@
 {
-  "redline": 800,
+  "redline": 1200,
   "files": {
-    "packages/server/src/server.ts": 750,
-    "packages/core/src/agent/runner.ts": 1297,
-    "packages/core/src/session/event/schema.ts": 1085,
+    "packages/server/src/server.ts": 749,
+    "packages/core/src/agent/runner.ts": 1306,
+    "packages/core/src/session/event/schema.ts": 1080,
     "packages/plugin-boot-animation/src/client/boot-screen.js": 1072,
     "packages/terminal/src/session.ts": 868,
-    "scripts/check-docs-site.ts": 831,
-    "packages/team/src/service.ts": 1530,
-    "packages/cli/src/cli-shared.ts": 800
+    "scripts/check-docs-site.ts": 829,
+    "packages/team/src/service.ts": 1530
   },
   "notes": [
     {
@@ -666,6 +665,44 @@
       "from": 1304,
       "to": 1297,
       "reason": "下调（**治本**，不是入账）：给 agent 档加技能面白名单（`skills`）时文件涨到 1324（超 ceiling 20 行）。正好命中上一条 notes 自己写的触发条件（「下次再往 runner 加工具面收窄相关逻辑」⇒ 抽 `agent/tool-allowlist.ts`），一并做两处搬运：①白名单判定（允许集 + 可见谓词 + goal/verify/完成门联动）搬去 `agent/tool-allowlist.ts` 的纯函数 `工具面闸门`；②技能面装配（发现 + 白名单过滤 + 造工具 + listing）搬去 `agent/tools/skill.ts` 的 `装配技能面`。runner 只剩两处调用，1324 → 1297。"
+    },
+    {
+      "date": "2026-11-25",
+      "file": "(redline)",
+      "from": 800,
+      "to": 1200,
+      "reason": "**红线 800 → 1200**（用户裁定「现在有点过分拆分」）。实测代价：800 逼出的不是模块化而是**压行**——`tui/app.ts` / `tui/tui.ts` / `cli-shared.ts` 三份都被压到**恰好 800**（合并两条 const 到一行、删掉解释性注释），可读性换行数；这周还拆出过一个 15 行的 `agent/tool-events.ts`（只有一个 interface），已并回 `runner.ts`。1200 仍能拦住真正的巨石（当时立案时最大的是 7350 / 4121 行），同时给内聚模块留出余地。红线只降不升的保护不变：再动它要在这里留痕。"
+    },
+    {
+      "date": "2026-11-25",
+      "file": "packages/core/src/agent/runner.ts",
+      "from": 1297,
+      "to": 1307,
+      "reason": "把 `tool-events.ts`（15 行，只有一个 `ToolEventAgent` interface）**并回**：它是上一刀为省 4 行拆出去的，属于「为过闸而拆」而非真模块化。净 +10 行（注释合并后比两份文件合计少 5 行）。"
+    },
+    {
+      "date": "2026-11-25",
+      "file": "packages/server/src/server.ts",
+      "from": 750,
+      "to": 749
+    },
+    {
+      "date": "2026-11-25",
+      "file": "packages/core/src/agent/runner.ts",
+      "from": 1307,
+      "to": 1306
+    },
+    {
+      "date": "2026-11-25",
+      "file": "packages/core/src/session/event/schema.ts",
+      "from": 1085,
+      "to": 1080
+    },
+    {
+      "date": "2026-11-25",
+      "file": "scripts/check-docs-site.ts",
+      "from": 831,
+      "to": 829
     }
   ]
 }

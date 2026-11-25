@@ -4,7 +4,7 @@
     "原因": "issue #72：tracked 总量 69.71MB（2026-11-19 实测）⇒ 上限 75MB；`.scratch` 47.24MB 是主因。只降不升（向上放要显式改这里并留 note）。"
   },
   "scopes": {
-    ".scratch/": 54525952,
+    ".scratch/": 27262976,
     "spec/": 5242880,
     "TODO-archive/": 3145728
   },
@@ -12,6 +12,10 @@
     {
       "date": "2026-11-19",
       "reason": "初始建账：实测 total 69.71MB / .scratch 47.24MB / spec 4.40MB / TODO-archive 2.09MB；上限各留 ~5MB（scratch）/ ~1MB（spec、TODO-archive）余量。收紧要 `--tighten`。"
+    },
+    {
+      "date": "2026-11-25",
+      "reason": "截图治理：清掉 **150 张没有任何引用**的验收截图（27.6MB，占 .scratch 的 55%），tracked 从 70.61MB 降到 43.01MB。口径定案（`spec/tracked-budget-scope.md`）：**截图/位图证据不入库**——`.scratch` 只留文本（md / mjs / json）与仍被 md 引用的少量图；新截图放仓外（PR/issue 附件或本机 /tmp）。分项上限随之下调 .scratch 52MB→26MB，把腾出的余量**锁死**（只降不升，防止它再长回去）。"
     }
   ]
 }

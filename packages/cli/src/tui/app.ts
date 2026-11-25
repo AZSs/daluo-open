@@ -330,7 +330,8 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const 队列行 = queueLine(队列, 内容宽)
   const height = bodyHeight(termRows, editorRows + menuRows + 提问行数 + (队列行 === null ? 0 : 1) + agentLines(model.agents, Date.now(), formatTokens).length) // 末项 = 子执行体活动面板行数（2026-11-25）
   // 右侧预览栏（issue #89）：模型 open_file 请求 → 非模态侧栏；输入区与消息区滚动状态都不动。
-  const 预览 = use预览({ 会话文件: 会话.logFile, 高: height }); const 预览视图 = 预览.视图(height, 内容宽)
+  const 预览 = use预览({ 会话文件: 会话.logFile, 高: height })
+  const 预览视图 = 预览.视图(height, 内容宽)
 
   // 帮助面板（刀11）：**占用消息区**（同一块 body 区域），所以上面的 `height` 不用改。
   // 内容来自 `commands.ts` 的 `helpLines()`；开窗在这里算（`top` 每次都被夹过，状态不会漂）。
@@ -346,8 +347,10 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    */
   const 显示模型 = 体搜.模型 ?? model
   const 滚动读数 = scrollReadout(显示模型, height, 主题, 内容宽) // 刀80（实现在 `screen.ts`）
-  const 活读数 = useLiveReadout({ model, busy, ...(轮起 !== undefined ? { 起: 轮起 } : {}) }) // 刀85/86：忙或有工具在跑才订阅
-  const 选中 = use鼠标选中({ model, height, 宽: 预览视图?.左宽 ?? 内容宽, 主题, 内容顶: 3, 内容左: PAGE_MARGIN + 1, 回执: (line) => setModel((m) => pushSystem(m, line)) }) // 刀94：拖选（内容顶 = 表头 1 + 线 1）
+  // 刀85/86（实现在 `live-readout.ts`）：忙或有工具在跑才订阅定时器，空闲时一个都不开。
+  const 活读数 = useLiveReadout({ model, busy, ...(轮起 !== undefined ? { 起: 轮起 } : {}) })
+  // 刀94 鼠标拖选：内容顶 = 表头 1 行 + 分隔线 1 行 ⇒ 第 3 行起；左 = PAGE_MARGIN + 1（鼠标坐标是 1 基）。
+  const 选中 = use鼠标选中({ model, height, 宽: 预览视图?.左宽 ?? 内容宽, 主题, 内容顶: 3, 内容左: PAGE_MARGIN + 1, 回执: (line) => setModel((m) => pushSystem(m, line)) })
 
   // 第一次敲 `@` 才取索引（刀10，懒加载）；取到前列表显示「正在索引」。
   useEffect(() => {

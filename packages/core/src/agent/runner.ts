@@ -71,8 +71,6 @@ import type { LlmClient } from '../llm/client.ts'
 import type { Context } from '@daluo/cordis'
 import type { Tool } from './tool.ts'
 import { BACKGROUND_CHILD_PROMPT, SUBAGENT_CHILD_PROMPT } from './system-prompt.ts'
-import type { ToolEventAgent } from './tool-events.ts'
-export type { ToolEventAgent } from './tool-events.ts'
 import { createTurnHeartbeat, type TurnHeartbeatConfig } from './turn-heartbeat.ts'
 import { assertTimeoutLadder, DEFAULT_GRACE_MS } from './timeout-ladder.ts'
 import { RepeatCallTracker, describeRepeatStop, type RepeatStop } from './repeat-reminder.ts'
@@ -98,6 +96,19 @@ export interface ModelDelta {
   readonly kind: 'text' | 'reasoning'
   readonly text: string
 }
+
+/**
+ * 工具事件的**归属**（刀73）：同一批 `onToolCall` 里混着主代理 / 子代理 / 验证者 / 成员 / 工作流节点。
+ * `id` 是子会话 id；`label` 是给人看的一小段（UI 只印它）；`parentCallId` = 哪一次调用派的它
+ * （壳据此把活动行挂回父卡、父调用收尾时撤掉，见 TUI 活动面板）。
+ */
+export interface ToolEventAgent {
+  kind: 'subagent' | 'workflow-node' | 'teammate' | 'verify'
+  id: string
+  label?: string
+  parentCallId?: string
+}
+
 
 export interface RunInput {
   prompt: string

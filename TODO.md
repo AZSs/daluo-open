@@ -395,6 +395,16 @@
 - [x] **配置边界校验（V4）** — ✅ 已修：`positiveLimit`（构造时 fail loud，测试遍历 `[0,-1,1.5,NaN,MAX_SAFE_INTEGER+1]`）。**理由**：`0` 不是 undefined，`?? 默认值` 兜不住——坏配置会静默生效成「任何操作都撞上限」
 
 ### CLI / 产品
+- [x] **仓库体积治理：截图不入库**（2026-11-25，用户「清理吧」）—— **已落**：
+  清掉 **150 张零引用验收截图（27.6 MB）**，tracked **70.61 → 43.01 MB**（2500 文件）；`.scratch` 分项上限
+  **52 → 26 MB**（实测 24 MB，只降不升）；口径落 `spec/tracked-budget-scope.md`（位图证据不入库，过程截图放仓外，
+  只留「被引用且写明证明什么」的例外）。零引用判据是**双向扫**（全仓文本 × 图片名）+ 逐目录人工核对。
+- [x] **红线 800 → 1200**（2026-11-25，用户「现在有点过分拆分了」）—— **已落**：
+  800 实测逼出的是**压行**而非模块化（`tui/app.ts`/`tui/tui.ts`/`cli-shared.ts` 都压到恰好 800；拆出过 15 行的
+  `agent/tool-events.ts`）。改法：redline 1200（notes 留痕）+ 把 tool-events 并回 runner（ceiling 1297→1306）+ 把
+  app.ts 两处「合到一行」拆回 + `cli-shared.ts` 移出账本（已低于新红线）+ `--tighten` 收紧三处。
+  **闸的四条判定一条没松**（新文件超线红 / 超 ceiling 红 / 只降不升 / 可收紧提示）；理由与「何时重新评估」写进
+  `spec/source-budget.md` 演进节。
 - [x] **`BUILD-STAMP` 运行时自检**（2026-11-25，当天真事故：旧 dist 让 `daluo tools` exit 1 且一声不吭）—— **已落**：
   新 `packages/cli/src/build-stamp.ts`：跑构建产物时（旁边有 `BUILD-STAMP`）从 dist 向上找 `.git`、取 HEAD 比对，
   不一致往 stderr 提一句「是从旧提交构建的，跑 `npm run build`」；**判不了就静默**（源码直跑 / 全局安装无 `.git` /
