@@ -180,6 +180,7 @@ export async function assembleDecisionContext(input: DecisionAssemblyInput): Pro
       enableBashSandbox?: boolean
       autoApproveAsks?: boolean
       autoApproveEdits?: boolean
+      autoDenyAsks?: boolean
     }
     ctx.provide(POLICY_FACTS_SERVICE, () => computePolicyFacts(cfg))
   }

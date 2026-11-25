@@ -50,6 +50,15 @@ export interface PolicyConfig {
    * 「别打断我」，不是「把墙拆了」。口径写进 `spec/policy.md` 的演进节。
    */
   autoApproveAsks?: boolean
+  /**
+   * **只拒不问**（`--permission-mode dontAsk`，2026-11-25）：所有走到 `问()` 的确认**直接拒**，
+   * 理由里带 `dontAsk` 与「换一个不需要确认的做法」的指引。
+   *
+   * 为什么要有这一档（而不是「没有确认通道」就够）：无通道时行为**碰巧**一样（fail-safe 拒），
+   * 但那是**推断出来的**；这一档是**显式声明**——CI 里配只读工具跑审查时，模型应该立刻知道
+   * 「这里不会有人批」，而不是先撞一次超时。与 `autoApproveAsks` 互斥，同给时 deny 优先（保守）。
+   */
+  autoDenyAsks?: boolean
   /** 可变 profile 读取（escalation，spec：会话级升级）——优先于固定 profile；缺省用 profile ?? danger-full。 */
   getProfile?: () => PolicyProfile
   /** bash 规则 DSL（对齐 sirius bash_rules）：token 前缀 first-match，覆盖同程序子串近似。 */
@@ -373,7 +382,8 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       opts: { 可会话记忆: boolean; 风险档: RiskLevel; 受沙箱保护?: boolean; 持久规则?: PermissionRule },
     ): PreExecuteOutcome => {
       // `bypassPermissions`（2026-11-25）：不再问——直接按「用户点了允许」放行（硬墙在调用 `问()` 之前）。
-      if (config.autoApproveAsks === true) return { kind: 'allow', input: askInput }
+      // **与 `dontAsk` 同给时不生效**（下面那段 deny 优先）：两个开关同时出现说明配置写错了，取保守的那个。
+      if (config.autoApproveAsks === true && config.autoDenyAsks !== true) return { kind: 'allow', input: askInput }
       /**
        * **用户规则表的放行一侧**（刀66）：命中一条 `allow` 规则 ⇒ 直接放行，一次都不问。
        *
@@ -396,6 +406,36 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       const 过宽 = 放行规则 === undefined ? undefined : 过宽放行原因(放行规则, 事实)
       if (放行规则 !== undefined && 过宽 === undefined) {
         return { kind: 'allow', input: askInput }
+      }
+      /**
+       * `dontAsk`（2026-11-25）：**只拒不问**。
+       *
+       * **位置在「放行规则命中」之后**：预批规则（`permission.rules` / 设置里的 allow）是用户**事先给过**的
+       * 授权，不是「问」。CI 里正是「`dontAsk` + 预批只读工具」这一组合（wave 的可复用审查 workflow 同款），
+       * 把 deny 放在 allow 之前会让预批全部失效——那等于这一档只能靠 `danger-full` 才跑得动，与它的用途相反。
+       * 与 `autoApproveAsks` 同给时取保守（deny 在放行之后、但只在**没有**预批时生效）。
+       */
+      if (config.autoDenyAsks === true) {
+        /**
+         * 出口分两档（**因为预批规则不是万能的**）：`permission.rules` 只在 `可会话记忆` 的 ask 上生效
+         *（见上面那段「放行规则」），而计划模式的只读约束、交互式终端这类 ask 标的是 `可会话记忆:false`
+         * —— 对它们说「写进 permission.rules 预批」是**给了个不生效的出口**，比不给更坏。
+         */
+        /**
+         * 出口必须**真的可用**（2026-11-25 第五轮独立审查抓到：第一版写「改用 `DALUO_PROFILE=workspace` 就有人批」
+         * ——假的。`autoDenyAsks` 是 `问()` 里的独立分支，与 profile 无关，只要这一档还在就照样 deny；
+         * 写「改用 acceptEdits」也反了语义——它是「不问自动批」，不是「让人来批」）。
+         * 唯一有效的两条：**换一个不需要确认的做法**、**换掉这一档（去有人的入口）**；
+         * 外加（只在 ask 可被规则预批时）**写进 permission.rules**。
+         */
+        const 出口 = opts.可会话记忆
+          ? '要人批就**别再给 `--permission-mode dontAsk`**（换到会问的入口），或把这条动作写进 permission.rules 预批'
+          : '这类确认不能靠 permission.rules 预批，也**不是改档能解**的（危险命令/计划模式/终端交互在'
+            + '任何档下都会问）——换一个不需要确认的做法'
+        return {
+          kind: 'deny',
+          reason: `dontAsk 档：${question} —— 本档一律拒绝需要确认的动作（换一个不需要确认的做法；${出口}）`,
+        }
       }
       const 允许改写 = exec.meta?.shell === true
       /**

@@ -118,3 +118,34 @@ describe('接线：真 runner 的 `[context:policy]` 块', () => {
     await decision.fiber.dispose()
   })
 })
+
+/**
+ * **`dontAsk` 必须被单独说清**（2026-11-25，第三轮独立审查抓到；定案见 `spec/policy.md` 演进节）：
+ * 这一档**不改档位**，所以 `profile` 可能是 `workspace` / `read-only` / `danger-full` 中的任何一个。
+ * 如果文案只按档位走，模型会读到「副作用命令会问你」——而真相是**不会有人来问，直接拒**。
+ * 那会让它反复撞同一堵墙（正是本块存在的理由）。
+ */
+describe('[context:policy] 的 dontAsk 档', () => {
+  it.each(['workspace', 'read-only', 'danger-full'] as const)('★ 档位=%s 时都说「不弹、直接拒」', (档) => {
+    const t = policyContextText(事实({ profile: 档, autoDenyAsks: true }), true)
+    expect(t, '要明说不弹').toContain('不会弹、直接拒')
+    expect(t, '要说明没人会来批').toContain('不会有人来批')
+    expect(t, '不许再说「会问你」').not.toContain('否则会问你')
+    expect(t, '确认通道是不适用（不是「没有」）').toContain('确认通道：**不适用**')
+  })
+
+  it('★ computePolicyFacts 透传：装配层给了 autoDenyAsks 就得带出来', () => {
+    expect(computePolicyFacts({ profile: 'workspace', autoDenyAsks: true }).autoDenyAsks).toBe(true)
+    expect(computePolicyFacts({ profile: 'workspace' }).autoDenyAsks).toBeUndefined()
+  })
+
+  it('★ 两开关同给：文案取**保守**那侧（与 policy 的 deny 优先一致，别给相反指引）', () => {
+    const t = policyContextText(事实({ profile: 'workspace', autoDenyAsks: true, autoApproveAsks: true }), true)
+    expect(t, 'policy 取拒 ⇒ 文案必须说「直接拒」').toContain('不会弹、直接拒')
+    expect(t, '不许同时说「直接放行」').not.toContain('直接放行')
+  })
+
+  it('★ 阴性对照：同一档不给 autoDenyAsks ⇒ 仍按 workspace 的「会问你」说', () => {
+    expect(policyContextText(事实({ profile: 'workspace' }), true)).toContain('否则会问你')
+  })
+})

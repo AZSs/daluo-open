@@ -174,6 +174,31 @@ describe('createPolicy 跨根路径：读问、写拒、凭据必拒（刀60）'
     expect(写(true)(call({ toolName: 'bash', input: { command: 'touch a.txt' } })).kind, 'bash 不受这个字段影响（没沙箱 ⇒ 副作用命令照旧问）').toBe('ask')
   })
 
+  it('★ autoDenyAsks（dontAsk）：跨根读**不问也不放**——直接拒，理由点名 dontAsk 并给出口', () => {
+    const p = createPolicy({ cwd, forbiddenCommands: [], profile: 'read-only', autoDenyAsks: true })
+    const out = p(call({ toolName: 'read_file', input: { path: 外界 } }))
+    expect(out.kind, '不是 ask（那会等人），是 deny').toBe('deny')
+    expect(out.kind === 'deny' ? out.reason : '').toContain('dontAsk')
+    expect(out.kind === 'deny' ? out.reason : '', '给下一步：换做法或换掉这一档').toMatch(/不需要确认的做法|dontAsk/)
+    // **出口必须真能生效**：`DALUO_PROFILE=workspace` / `acceptEdits` 在保持 dontAsk 时都没用（前者与 profile 无关，
+    // 后者是「不问自动批」、语义正好反），这两句写进理由就是给模型一条假出路（2026-11-25 第五轮独立审查抓到）。
+    const 理由 = out.kind === 'deny' ? out.reason : ''
+    expect(理由, '不许再推荐「改用某个档就有的人批」').not.toMatch(/DALUO_PROFILE=workspace|改用 acceptEdits/)
+    // 阴性对照：同一档、同一动作，没有这个开关时是 ask（否则上面那条证明不了是这个开关在起作用）
+    expect(createPolicy({ cwd, forbiddenCommands: [], profile: 'read-only' })(call({ toolName: 'read_file', input: { path: 外界 } })).kind).toBe('ask')
+  })
+
+  it('★ autoDenyAsks 与 autoApproveAsks 同给 ⇒ 未预批的 deny（保守）；**预批规则仍放行**', () => {
+    const p = createPolicy({ cwd, forbiddenCommands: [], autoDenyAsks: true, autoApproveAsks: true })
+    expect(p(call({ toolName: 'read_file', input: { path: 外界 } })).kind, '没预批 ⇒ 拒（不是静默放行）').toBe('deny')
+    // 预批（用户事先写进规则的 allow）不是「问」，两档同给时也照样有效——否则 CI 那套「dontAsk + 预批只读工具」跑不动
+    const 预批 = createPolicy({
+      cwd, forbiddenCommands: [], autoDenyAsks: true,
+      rules: [{ action: 'allow', tool: 'read_file', prefix: '/Users/someone/other-project', id: 'r1' } as never],
+    })
+    expect(预批(call({ toolName: 'read_file', input: { path: 外界 } })).kind, '预批过 ⇒ 放行').toBe('allow')
+  })
+
   it('★ autoApproveAsks（bypassPermissions）：跨根读**不问**直接放行；硬墙一个不少', () => {
     const p = createPolicy({ cwd, forbiddenCommands: [], autoApproveAsks: true })
     expect(p(call({ toolName: 'read_file', input: { path: 外界 } })).kind, '不再问').toBe('allow')

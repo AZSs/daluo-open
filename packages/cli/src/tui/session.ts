@@ -56,6 +56,8 @@ export interface Session {
   tools: never[]
   /** 确认通道（G4）：无 tty 时 undefined——传给 runner 的 askUser。 */
   confirm?: (question: string) => Promise<boolean>
+  /** `--permission-mode dontAsk`：**不把确认通道递给 runner**（结构性保证「不会弹」，含插件返回的 ask）。 */
+  permissionModeAutoDeny: boolean
   /**
    * **结构化权限通道**（刀67）：有面板才有。选项由**请求方**（policy）给出，
    * 壳摆出来 + 回 id —— 于是「本会话总是允许」终于有了呈现面（此前 `ask-session` 只在 wire 上）。
@@ -173,13 +175,16 @@ export async function buildSession(
     cwd,
     sessionId: `t-${Date.now()}`,
     ...(permissionModeOf(permissionModeRaw) !== undefined ? { permissionMode: permissionModeOf(permissionModeRaw) } : {}),
+    /**
+     * CUA 的首次同意走**同一块提问 UI**（刀58 的问答通道）。**交给 `setupSession` 接**（而不是在这里
+     * `setAsk`）：`--permission-mode` 的「不弹」由装配层统一判定（`cuaAsk` 入参），
+     * 每个入口各写一次 `setAsk` 就必然漏一处——TUI 这里此前正是漏的那一处（2026-11-25 独立审查抓到）。
+     */
+    ...(提问?.可用 ? { cuaAsk: 提问.ask } : {}),
     ...(提问 !== undefined
       ? (提问.可用 ? { confirm: 提问.confirm } : {})
       : { confirm: createConfirmChannel({ isTTY: Boolean(process.stdin.isTTY) }) }),
   })
-  // computer use 的首次同意走**同一块提问 UI**（刀58 的问答通道）；没有面板（tuiOnce/无 TTY）就不接，
-  // `cua_get_app` 回落到只认配置允许列表（不是静默授权）。
-  if (提问?.可用) s.assembly.cuaConsent?.setAsk(提问.ask)
   /**
    * 结构化权限（刀67）：面板可用时**接管**权限 ask（`askPermission` 优先于 `askUser`）。
    *
@@ -218,6 +223,7 @@ export async function buildSession(
     requireGoalCompletion: s.goalMode, // 目标模式（缺省关）
     ...(resolveUnknownOutcome ? { resolveUnknownOutcome: true } : {}),
     ...(s.confirm ? { confirm: s.confirm } : {}),
+    permissionModeAutoDeny: s.permissionModeAutoDeny,
     ...(权限应答 !== undefined ? { askPermission: 权限应答 } : {}),
     sessionGrants: s.sessionGrants,
     persistPermissionRule: s.persistPermissionRule,
@@ -260,9 +266,13 @@ export function runOpts(s: Session, memorySession: Session['memorySession']) {
     enableSubagent: true,
     enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md）
     teamAssembly: createTeamAssembly(), // Agent Teams 对等协作（spec/agent-team.md；第 7 刀：引擎在 @daluo/team）
-    ...(s.confirm ? { askUser: s.confirm } : {}), // 权限 ask 确认通道（G4——此前 tui 完全没有）
+    /**
+     * 权限 ask 确认通道（G4——此前 tui 完全没有）。**`dontAsk` 下两个都不递**（`askPermission` 优先于
+     * `askUser`，所以两条都得管）：只改 policy 挡不住用户插件在 `tools/pre-execute` 直接返回 ask。
+     */
+    ...(s.confirm && !s.permissionModeAutoDeny ? { askUser: s.confirm } : {}),
     // 结构化权限（刀67）：有它时 dispatch 走**选项表**而不是布尔（`askPermission` 优先于 `askUser`）。
-    ...(s.askPermission ? { askPermission: s.askPermission } : {}),
+    ...(s.askPermission && !s.permissionModeAutoDeny ? { askPermission: s.askPermission } : {}),
     // 会话授予的**读门**（同 `askPermission` 的两面）：命中「本会话总是允许」就不再问。
     sessionGrants: s.sessionGrants,
     // 模型提问（`ask_user_question`，刀58）：与权限确认**同一条 UI**，但决策类型不同

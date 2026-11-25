@@ -33,6 +33,8 @@ export interface PolicyFacts {
   autoApproveAsks?: boolean
   /** `--permission-mode acceptEdits`：工作区内文件写不再逐次确认。 */
   autoApproveEdits?: boolean
+  /** `--permission-mode dontAsk`：**只拒不问**——需要确认的动作直接拒，不会等人。 */
+  autoDenyAsks?: boolean
 }
 
 /** 从 policy 配置算一份事实（装配层调一次，闭包里每轮调它的返回值）。 */
@@ -42,6 +44,7 @@ export function computePolicyFacts(input: {
   enableBashSandbox?: boolean
   autoApproveAsks?: boolean
   autoApproveEdits?: boolean
+  autoDenyAsks?: boolean
 }): PolicyFacts {
   const av = sandboxAvailability()
   return {
@@ -51,6 +54,7 @@ export function computePolicyFacts(input: {
     sandboxEnforcement: av.enforcement,
     ...(input.autoApproveAsks === true ? { autoApproveAsks: true } : {}),
     ...(input.autoApproveEdits === true ? { autoApproveEdits: true } : {}),
+    ...(input.autoDenyAsks === true ? { autoDenyAsks: true } : {}),
   }
 }
 
@@ -65,7 +69,12 @@ export function policyContextText(f: PolicyFacts, hasConfirmChannel: boolean): s
     : `${f.sandboxBackend}（enforcement=${f.sandboxEnforcement}）：bash 在沙箱内跑，沙箱外写被 OS 拒`
   行.push(`权限档：${f.profile}`)
   行.push(`沙箱：${隔离}`)
-  if (f.autoApproveAsks === true) {
+  if (f.autoDenyAsks === true) {
+    // `dontAsk` 必须单独说：沉默地按 workspace 档描述会让模型以为「问一下就能过」，于是反复撞同一堵墙。
+    // 放在 approve **之前**：两开关同给时 policy 取保守（deny 生效），文案必须一致，否则模型读到相反的指引。
+    行.push('确认：**不会弹、直接拒**（dontAsk）——需要人批的动作立刻失败，不会有人来批；'
+      + '被拒就换一个不需要确认的做法，别原样重试。')
+  } else if (f.autoApproveAsks === true) {
     行.push('确认：**不会弹确认**（bypassPermissions）——所有走到确认口的动作直接放行；硬墙仍在（跨根写拒、凭据类文件拒、禁命令拒）。')
   } else if (f.profile === 'danger-full') {
     行.push('确认：规则放行即自动执行（缺省档就是这档）；跨根读会问一句，跨根写与危险命令直接拒。')
@@ -75,7 +84,9 @@ export function policyContextText(f: PolicyFacts, hasConfirmChannel: boolean): s
     行.push('确认：只读安全命令自动，其余副作用动作都会问你。')
   }
   if (f.autoApproveEdits === true) 行.push(`文件写：工作区内的 ${WRITE_FILE}/${EDIT}/${MULTIEDIT} 不再逐次确认；bash 与外部工具照旧。`)
-  if (f.autoApproveAsks === true) {
+  if (f.autoDenyAsks === true) {
+    行.push('确认通道：**不适用**（dontAsk 下不产生人工确认——原本要问的直接拒；被拒不是「没人答」，是这一档的确定行为）。')
+  } else if (f.autoApproveAsks === true) {
     行.push('确认通道：不适用（bypassPermissions 下不产生确认，也就没有「等人批」这一步）。')
   } else {
     行.push(hasConfirmChannel

@@ -112,13 +112,27 @@ CLI 顶层统一分类，每类可操作 hint + 稳定退出码（脚本可判�
 - **`--help` / `-h`（2026-11-01 补）**：把用法打到 **stdout** 后 exit 0——**显式求助不是错误**；
   此前落「未知命令 --help」exit 42，`daluo --help | less` 会直接断。**未知命令**仍是
   stderr + exit 42（用法文本只此一份，`用法()` 由两条路共用）。
-- **`--permission-mode <default|acceptEdits|bypassPermissions>`（2026-11-25 补）**：命令行权限档（对齐
-  claudecode 的同名 flag）。`default` 走 `DALUO_PROFILE`（缺省已是 `danger-full`）；`acceptEdits` =
-  `workspace` 档 + **文件写自动**（`PolicyConfig.autoApproveEdits`）；`bypassPermissions` = **危险模式**
-  （不挂 Guardian + 档位固定 `danger-full`，与 `DALUO_DANGER=1` 同义）**并且不再问**——所有走到
-  `问()` 的确认直接放行（`PolicyConfig.autoApproveAsks`），**硬墙一个不少**（禁命令 / 跨根写 / 凭据短名单
-  仍在 `问()` 之前 return）；**重复调用确认也不挂**（否则「又在原地打转」的那一下仍会弹）。缺值 / 非法值 / CC 有而本仓没有的
-  `plan`、`dontAsk` 一律 fail loud（42）并给替代走法（plan → `--plan`）。**命令行压过 env**。
+- **`--permission-mode <default|acceptEdits|bypassPermissions|plan|dontAsk>`（2026-11-25 补，同日补齐五档）**：
+  命令行权限档（对齐 claudecode 的同名 flag 集合）。
+  `default` = **完全按 env**（`DALUO_PROFILE` + `DALUO_DANGER`；缺省已是 `danger-full`）——这一档不改任何东西，
+  写了它等于没写（但**会**压过 `--permission-mode` 之外的其它来源，语义要清楚：它是显式选择「按 env」）；
+  `acceptEdits` = `workspace` 档 + **文件写自动**
+  （`PolicyConfig.autoApproveEdits`）；`bypassPermissions` = **危险模式**（不挂 Guardian + 档位固定
+  `danger-full`，与 `DALUO_DANGER=1` 同义）**并且不再问**——所有走到 `问()` 的确认直接放行
+  （`PolicyConfig.autoApproveAsks`），**硬墙一个不少**（禁命令 / 跨根写 / 凭据短名单仍在 `问()` 之前 return）；
+  **重复调用确认也不挂**（否则「又在原地打转」的那一下仍会弹）。
+  **`plan`** = 无条件进计划模式（`planMode: 'always'`），提交计划后**继续实现**——与 `--plan` 的区别是后者设
+  `planOnly`（只要计划、交完即收尾）。**注意它的实现阶段沿用 env 档**：缺省 env（`danger-full`）下
+  `--permission-mode plan` = 「只读规划 → 全自动实现」；要「规划 + 逐条问」就同时给
+  `DALUO_PROFILE=workspace`。**`dontAsk`** = **不弹、直接拒**（`PolicyConfig.autoDenyAsks`）：
+  CI 里配只读工具最实用——需要确认的动作立刻失败并给「换一个不需要确认的做法」的指引，而不是等人超时。
+  **它不改档位**（档位与危险模式都照 env）：这一档只承诺「不弹」——本来要问的直接拒，本来不问的照常放行；
+  所以 CI 的正确用法是**组合** `DALUO_PROFILE=read-only --permission-mode dontAsk`。该档下三条侧路
+  （Guardian 确认 / 「原地打转」确认条 / `escalate` 工具）与 CUA 的首次同意**都不挂**，且 `setupSession`
+  会把 `confirm` 从返回值摘掉（入口天然不递通道 ⇒ 插件返回的 ask 也 fail-closed）。
+  `PolicyConfig` 上 `autoApproveAsks` 与 `autoDenyAsks` 同给时 **deny 优先**（保守；CLI 的两个枚举值互斥，
+  给不出这种组合，这里是给直接构造 `PolicyConfig` 的调用方的口径）。缺值 / 非法值一律 fail loud（42）。
+  **命令行压过 env**（`default` 除外——它就是「按 env」；`dontAsk` 只压「问的行为」，不压档位）。
 - **裸命令 `daluo`（2026-11-25 补）**：**交互式终端里 = 进 TUI**（等价 `daluo tui`；信任门与
   凭证引导照旧先走，它们位于 tui 分支之前）。**非 TTY 仍是用法错 42**，但消息改成「缺少命令」
   而不是 `未知命令 undefined`——没有终端就起不了面板，把「忘了给子命令」静默变成挂起等输入

@@ -4,6 +4,8 @@ import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 
+import { confirmChannelsOf, policyKnobsOf } from './permission-mode.ts'
+
 import {
   assembleDecisionContext, goalModeFromEnv, mergeTools,
   daluoTools,
@@ -175,6 +177,11 @@ export interface SessionSetup {
   escalation?: ProfileEscalation
   /** policy 消费的可变 profile 读取器（escalation 提升后反映新档）。 */
   getProfile: () => PolicyProfile
+  /**
+   * `--permission-mode dontAsk`：**只拒不问**。入口据此**不把确认通道递给 runner**——
+   * policy 之外的路径（用户插件的 `tools/pre-execute` 可以直接返回 ask）也只有这样才真不弹。
+   */
+  permissionModeAutoDeny: boolean
   memory: MemoryStores
   /**
    * 本次会话的人格（`spec/system-prompt.md` 决策 9）：`--persona` 或设置 `agent.personaFile`
@@ -440,8 +447,13 @@ export async function setupSession(input: {
    * 不该被某个命令悄悄写进配置。
    */
   const 模式 = input.permissionMode // `--permission-mode` 压过 env；undefined = 按 env（DALUO_PROFILE/DANGER）
-  let dangerOn = 模式 === 'bypassPermissions' ? true : dangerModeFromEnv(env)
-  const profile: PolicyProfile = 模式 === 'bypassPermissions' ? 'danger-full' : 模式 === 'default' || 模式 === 'acceptEdits' ? 'workspace' : (dangerOn ? 'danger-full' : parseProfileEnv(env))
+  /**
+   * **一处决定模式语义**（`policyKnobsOf`）：档位 / 危险模式 / 两个自动开关 / 是否强制计划模式。
+   * 此前这些散在三四个三元里，`dontAsk` 因此保留了 env 缺省档 `danger-full`（那一档没有 ask）⇒ 形同虚设。
+   */
+  const knobs = policyKnobsOf(模式, { profile: parseProfileEnv(env), danger: dangerModeFromEnv(env) })
+  let dangerOn = knobs.dangerOn
+  const profile: PolicyProfile = knobs.profile
   const esc = setupEscalation(profile)
   // 读**当下**的那个值（不再是装配期常量）：关掉危险模式时要落回 `DALUO_PROFILE` 的档位
   // （`esc.escalation.profile` 是会话内提升后的档，提升过就按提升后的算）。
@@ -458,8 +470,17 @@ export async function setupSession(input: {
   // （`bash` 记不住 `cd`，但缺 PTY 时工具 open 如实报错指路 bash——不静默换档）。
   // LSP（第 6 刀拆出 core）：env 解析 + 探测 + 单 manager 在 @daluo/lsp，装配产出注入内核
   // assembleTools（内核管合并与 close 收口——行为与拆前逐字一致，含坏 env 的 warn 与懒起）。
+  /**
+   * 三条「问人」的侧路（`confirmChannelsOf`）：`--permission-mode` 的「不弹」必须同时覆盖它们，
+   * 否则用户会看到「说好不弹还是弹了」。CUA 的同意通道同理（它也不经 policy）。
+   */
+  const 通道 = confirmChannelsOf(knobs, input.confirm !== undefined)
   const 内核assembly = await assembleProductTools({ cwd, env })
-  const cua = await createComputerUseForWorkspace({ cwd, env, ...(input.cuaAsk === undefined ? {} : { ask: input.cuaAsk }) })
+  // `dontAsk` 下不接 CUA 同意通道（它不经 policy）：没有 ask 时 CUA 回落成「只认配置允许列表」，
+  // 仍是 fail-closed，不是静默授权。
+  // CUA 的首次同意通道也按档位接（`dontAsk` / `bypassPermissions` 都不接）：它同样**不经 policy**，
+  // 不接就回落成「只认配置允许列表」（fail-closed），不是静默授权。
+  const cua = await createComputerUseForWorkspace({ cwd, env, ...(通道.cua && input.cuaAsk !== undefined ? { ask: input.cuaAsk } : {}) })
   const assembly: ToolAssembly & { cuaConsent?: CuaConsent } = {
     ...内核assembly,
     tools: [
@@ -530,7 +551,8 @@ export async function setupSession(input: {
    * （模型因此永远看不到升级能力）。既有判据断言的是 `s.assembly.tools`（钉错了对象）所以一直绿着；
    * 现在判据钉 `s.tools`（真正交出去的那份）。
    */
-  if (esc && input.confirm) {
+  // `dontAsk` 下不暴露升级工具：它自己调 `askUser`（不经 policy 的 `问()`），留着就等于留一条会弹的路。
+  if (esc && 通道.escalate) {
     // `DALUO_ESCALATION_TTL_MS`（P1-10）：给了就让提升到期自动回落（缺省 = 整会话，行为不变）
     assembly.tools.push(createEscalationTool(esc.escalation, input.confirm, { ttlMs: () => escalationTtlMsFromEnv(env) }))
   }
@@ -565,7 +587,10 @@ export async function setupSession(input: {
       extraReadOnlyPrograms: stringListSetting(设置, SETTING_PERMISSION_READ_ONLY_PROGRAMS) ?? [],
       // 刀67b：CLI / TUI 有设置面 ⇒ 确认条上可以出现「总是允许（写进设置）」。
       // server 那条装配**不声明**它就永远不出现那一档（`/settings` 白名单不含 `permission.rules`）。
-      可持久化规则: true, ...(模式 === 'acceptEdits' ? { autoApproveEdits: true } : {}), ...(模式 === 'bypassPermissions' ? { autoApproveAsks: true } : {}),
+      可持久化规则: true,
+      ...(knobs.autoApproveEdits ? { autoApproveEdits: true } : {}),
+      ...(knobs.autoApproveAsks ? { autoApproveAsks: true } : {}),
+      ...(knobs.autoDenyAsks ? { autoDenyAsks: true } : {}),
     },
     // 危险模式**启动时关**就不挂 Guardian（`guardianLlm` 缺省即「不挂」，见 `assembleDecisionContext`）；
     // 启动时开着就照常挂，但给一个 `guardianEnabled` 回调（刀62）：`/danger on` 之后它返回 false，
@@ -575,7 +600,8 @@ export async function setupSession(input: {
     // 而不是回一条 error 让模型自己绕路。有通道才给——没有通道（headless/CI）保持「review → error」。
     ...(profile === 'danger-full' && dangerOn ? {} : {
       guardianLlm: llm,
-      ...(input.confirm ? { guardianConfirm: input.confirm } : {}),
+      // dontAsk：不给 Guardian 确认通道 ⇒ review 走 error（即拒），与「不弹、直接拒」一致。
+      ...(通道.guardian && input.confirm !== undefined ? { guardianConfirm: input.confirm } : {}),
       guardianEnabled: () => !dangerOn,
     }),
     ...(assembly.probe ? { afterEditDiag: assembly.probe } : {}),
@@ -586,7 +612,8 @@ export async function setupSession(input: {
      * 死循环不会改坏文件，只会烧钱烧时间。危险模式的意思也不是"别告诉我我在空转"。
      * 批准过一次就记住指纹，因此它不会变成新的骚扰源。
      */
-    ...(input.confirm && 模式 !== 'bypassPermissions' ? { doomLoopConfirm: input.confirm } : {}), // bypass：不再弹「又在原地打转」
+    // bypass（不再问）/ dontAsk（只拒不问）两档都不挂「又在原地打转」的确认条。
+    ...(通道.doomLoop && input.confirm !== undefined ? { doomLoopConfirm: input.confirm } : {}),
     ...(input.pluginReport ? { report: input.pluginReport } : {}),
     // 插件加载超时（`G9-07`）：缺省 10s、上限 300s、`0` 关闭（照旧无限等）
     pluginLoadDeadlineMs: pluginLoadDeadlineMsFromEnv(env),
@@ -612,6 +639,12 @@ export async function setupSession(input: {
   } catch (error) {
     process.stderr.write(`daluo: 定价表不可用（已忽略）：${error instanceof Error ? error.message : String(error)}\n`)
   }
+  /**
+   * **`dontAsk` 下把确认通道从返回值里摘掉**（2026-11-25，第四轮独立审查的 B1）：
+   * 三个入口都是 `...(s.confirm ? { askUser: s.confirm } : {})` 的写法，所以「不递」的最省保证是
+   * **这里就不给它**——入口漏改一行也不会把「说好不弹」破掉（entry 那两处守卫因此是双保险，不是唯一防线）。
+   */
+  const 对外confirm = knobs.autoDenyAsks ? undefined : input.confirm
   return {
     llm,
     llmConfig: config,
@@ -621,12 +654,13 @@ export async function setupSession(input: {
     profile,
     ...(esc ? { escalation: esc.escalation } : {}),
     getProfile,
+    permissionModeAutoDeny: knobs.autoDenyAsks,
     memory,
     ...(persona !== undefined ? { persona: { id: persona.id, text: persona.text } } : {}),
     assembly,
     logFile: makeNewSessionLogFile(cwd, ts),
     sessionId: input.sessionId,
-    ...(input.confirm ? { confirm: input.confirm } : {}),
+    ...(对外confirm !== undefined ? { confirm: 对外confirm } : {}),
     skills,
     // 项目规范（spec/system-prompt.md 决策 6）：会话建立时读一次（cwd + HOME 三个候选，
     // `DALUO_PROJECT_DOCS=off` 可关）。读文件放这里而**不放 core**——core 不做环境 IO。
@@ -652,7 +686,8 @@ export async function setupSession(input: {
      * 静默忽略等于让作者以为自己生效了。空数组也照给（上层只在非空时出声）。
      */
     projectSettings: { 被忽略: 设置.项目级.被忽略 },
-    planMode: parsePlanModeEnv(env),
+    // `--permission-mode plan` ⇒ 无条件进计划模式（提交后继续实现；`--plan` 才是「只要计划」）。
+    planMode: knobs.planModeAlways ? 'always' : parsePlanModeEnv(env),
     // 请求不变式检查（spec/llm-transport.md 演进3）：**缺省关**，`DALUO_INVARIANTS=1` 开
     danger: dangerOn,
     /** **运行中**开关危险模式（刀62，TUI 的 `/danger`）：返回之后 `getProfile()` 与 Guardian 的 `enabled` 立刻跟着变。 */
