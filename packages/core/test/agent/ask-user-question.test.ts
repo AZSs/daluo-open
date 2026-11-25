@@ -123,6 +123,12 @@ describe('ask_user_question 装配（真 AgentRunner + mock LLM）', () => {
     const log = await EventLog.restore(logFile)
     const r = log.snapshot().find((e) => e.type === 'tool/result' && e.toolCallId === 'c1')
     expect(r?.type === 'tool/result' ? r.output : null).toBe('pnpm')
+    /**
+     * **行为模块接线**（spec/ask-user-question.md 演进，2026-11-25）：有提问通道 ⇒ 静态 system 里必须
+     * 带「什么时候才该问」的口径。判据读的是**日志里那一轮真发出去的 prompt/system**（不是源码扫描）。
+     */
+    const 系统 = log.snapshot().filter((e) => e.type === 'prompt/system').at(-1)
+    expect(系统?.type === 'prompt/system' ? 系统.content : '', '有通道 ⇒ system 带提问口径').toContain('对话澄清不要用它')
     await after()
     await decision.fiber.dispose()
   })
@@ -142,6 +148,9 @@ describe('ask_user_question 装配（真 AgentRunner + mock LLM）', () => {
     const log = await EventLog.restore(logFile)
     const r = log.snapshot().find((e) => e.type === 'tool/result' && e.toolCallId === 'c2')
     expect(r?.type === 'tool/result' ? r.output : null).toMatchObject({ error: expect.stringContaining('未注册') })
+    // 无通道 ⇒ 也不该教「怎么提问」（反面判据：模块是按工具在场装配的，不是恒在）
+    const 系统 = log.snapshot().filter((e) => e.type === 'prompt/system').at(-1)
+    expect(系统?.type === 'prompt/system' ? 系统.content : '', '无通道 ⇒ 不追加提问口径').not.toContain('对话澄清不要用它')
     await after()
     await decision.fiber.dispose()
   })

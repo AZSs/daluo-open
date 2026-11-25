@@ -1,4 +1,4 @@
-import { BASH, CUA_TOOL_PREFIX, DECLARE_UNVERIFIABLE, EDIT, ENTER_PLAN_MODE, EXIT_PLAN_MODE, GLOB, GREP, LSP, MULTIEDIT, READ_FILE, RECALL, REMEMBER, REPO_GRAPH, SESSION_READ, SESSION_SEARCH, SUBAGENT_SEND, SUBAGENT_STOP, TASK_LIST, TASK_STOP, TODO_WRITE, VERIFY_WORK, WORKING_DIRECTORY, WRITE_FILE } from './tools/names.ts'
+import { ASK_USER_QUESTION, BASH, CUA_TOOL_PREFIX, DECLARE_UNVERIFIABLE, EDIT, ENTER_PLAN_MODE, EXIT_PLAN_MODE, GLOB, GREP, LSP, MULTIEDIT, READ_FILE, RECALL, REMEMBER, REPO_GRAPH, SESSION_READ, SESSION_SEARCH, SUBAGENT_SEND, SUBAGENT_STOP, TASK_LIST, TASK_STOP, TODO_WRITE, VERIFY_WORK, WORKING_DIRECTORY, WRITE_FILE } from './tools/names.ts'
 import { MAX_PROJECT_DOC_CHARS, type ProjectDocs } from './project-docs.ts'
 /**
  * 系统提示词分层组装（spec/a2-plan-goal.md 演进）：L1 从「单条平铺字符串」拆为——
@@ -136,6 +136,27 @@ export const PLAN_PROMPT = `计划模式：环境提供 ${ENTER_PLAN_MODE}/${EXI
 3. 受影响的**调用方/消费点**有哪些？
 4. **测试**放在哪个文件（文件:行）？
 5. 本次**没有核实**的是哪部分？`
+
+/**
+ * 提问行为指引（装配 `ask_user_question` 时追加，spec/ask-user-question.md 演进节）。
+ *
+ * **为什么是行为模块而不是只靠工具 description**：2026-11-25 真机现场——用户在终端里敲了两个字的
+ * `你很`，模型在 TUI 里弹出一个四选一菜单问「你想让我做什么」。工具 description 只写了「向用户提问以
+ * 澄清需求/偏好/选择」，**没有任何「什么时候不该用」的约束** ⇒ 一句对话澄清被升级成了选择题。
+ *
+ * 口径参考三家（用户 2026-11-25 明确「抄提示词不算抄」，这里按本仓判据改写成中文）：
+ * · dsh `packages/bundle/base/cordis.patch.yml` 计划模式节：*Resolve discoverable facts by inspection.
+ *   Use ask_user_question only for user-owned choices or material ambiguity that inspection cannot answer.*
+ * · codex `codex-rs/collaboration-mode-templates/templates/plan.md`：*two kinds of unknowns*（可发现的事实
+ *   先探索；偏好/取舍要问）+「每个问题必须实质改变计划 / 锁定假设 / 在真实取舍间选择」。
+ * · claudecode `src/tools/AskUserQuestionTool/prompt.ts`：选项互斥、有推荐就把推荐项排第一并标注。
+ */
+export const ASK_PROMPT = `提问与澄清：环境提供 ${ASK_USER_QUESTION} 工具（选项式提问）。
+- **先用只读探索查清能查到的事实**（代码在哪、现在怎么工作、配置是什么）——「这个结构在哪」这类问题不要拿去问人。
+- 只有两类事值得用 ${ASK_USER_QUESTION}：① **用户拥有的选择**（偏好 / 取舍 / 授权）；② **探索也答不出的实质性歧义**（需求本身有两种都合理的解释）。
+- 候选项必须真实、互斥、能改变你的下一步；不要凑数项，也不要「其他」占位（用户本来就能自己输入）。有推荐就把推荐项放第一并标「（推荐）」。
+- **对话澄清不要用它**：「你刚才说的是什么意思」「消息像没发完」「你想让我做什么」这类直接用文本回一句问——把一句话的对话升级成选择题是更重的打扰。
+- 计划模式下用它澄清需求或在方案间选择；**不要**用它问「计划行不行 / 要不要开始」——那是 ${EXIT_PLAN_MODE} 的职责。`
 
 /** 独立验证行为指引（装配 verify_work 工具时追加——把「我觉得没问题」换成「独立代理证伪过」）。 */
 export const VERIFY_PROMPT = `独立验证：环境提供 ${VERIFY_WORK} 工具（起独立验证者做对抗性复检）。交付前对**关键主张**用它——尤其：改动涉及外部行为、你只是推断「应该没问题」、或你的验证只到「跑过一条看起来是测试的命令」这一层。验证者在独立会话里自己读文件、自己跑测试，任务是**证伪**；判定三值 verified / falsified / inconclusive。拿到 falsified 先修复或改判 blocked，不要直接收尾；拿不到证据时它会给 inconclusive——那是诚实结论，不是绿灯。`
@@ -283,6 +304,11 @@ export interface SystemPromptOpts {
   skill?: boolean
   /** 装配团队工具时追加 team 模块。 */
   team?: boolean
+  /**
+   * 装配 `ask_user_question` 工具时追加「提问与澄清」模块（缺省**不追加**：没有提问通道的入口
+   * ——子代理 / MCP / CI——不该被教「怎么提问」）。
+   */
+  ask?: boolean
   /** 以下行为模块装配开关（缺省全开）。 */
   toolPreference?: boolean
   resultBudget?: boolean
@@ -354,6 +380,7 @@ export function assembleSystemPrompt(opts: SystemPromptOpts = {}): string {
   if (opts.goal) parts.push(GOAL_PROMPT)
   if (opts.workingDirectory) parts.push(WORKING_DIRECTORY_PROMPT)
   if (opts.plan) parts.push(PLAN_PROMPT)
+  if (opts.ask) parts.push(ASK_PROMPT)
   if (opts.subagent) parts.push(SUBAGENT_PROMPT)
   if (opts.verify) parts.push(VERIFY_PROMPT)
   if (opts.workflow) parts.push(WORKFLOW_PROMPT)

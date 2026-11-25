@@ -5,6 +5,7 @@ import { join } from 'node:path'
 
 import { AGENT_SYSTEM_PROMPT, assembleSystemPrompt, MEMORY_PROMPT, TODO_PROMPT, GOAL_PROMPT, PLAN_PROMPT, SUBAGENT_PROMPT, WORKFLOW_PROMPT, SESSION_SEARCH_PROMPT } from '../../src/agent/request-step.ts'
 import { buildContextBlock, contextNotePart, shouldInjectContext } from '../../src/agent/context-block.ts'
+import { ASK_PROMPT } from '../../src/agent/system-prompt.ts'
 import { readFileTool, writeFileTool, editTool, grepTool, globTool, bashTool } from '../../src/agent/tools/index.ts'
 import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
@@ -489,5 +490,31 @@ describe('shouldInjectContext（去重窗口）', () => {
     const 历史 = ['老块', ...Array.from({ length: 5 }, (_, i) => `新${i}`)]
     expect(shouldInjectContext(历史, '老块', 5), '窗口 5 ⇒ 老块在窗外').toBe(true)
     expect(shouldInjectContext(历史, '老块', 6)).toBe(false)
+  })
+})
+
+
+/**
+ * 提问口径（`spec/ask-user-question.md` 演进，2026-11-25）。
+ *
+ * 现场：用户在 TUI 里敲了两个字 `你很`，模型弹出一个四选一菜单问「你想让我做什么」——
+ * 工具 description 只说「向用户提问以澄清需求/偏好/选择」，**没有一条说什么时候不该用**。
+ * 三家参考（dsh / codex / claudecode）都有「先探索、只问用户拥有的选择或实质歧义」这条；
+ * 本仓把它落成**按工具在场装配**的行为模块，而不是恒在的噪音。
+ */
+describe('ASK_PROMPT（装配 ask_user_question 时追加）', () => {
+  it('★ 缺省不追加（没有提问通道的入口不该被教怎么提问）', () => {
+    expect(assembleSystemPrompt({}), '没有 ask 开关 ⇒ 不提').not.toContain('对话澄清不要用它')
+  })
+
+  it('★ 追加后四条硬口径都在：先探索 / 两类才问 / 选项真实+推荐 / 对话澄清用文本', () => {
+    const p = assembleSystemPrompt({ ask: true })
+    expect(p).toContain(ASK_PROMPT)
+    expect(p).toContain('先用只读探索查清能查到的事实')
+    expect(p).toContain('用户拥有的选择')
+    expect(p).toContain('实质性歧义')
+    expect(p).toContain('（推荐）')
+    expect(p).toContain('对话澄清不要用它')
+    expect(p, '计划模式那条：问方案，不问「计划行不行」').toContain('exit_plan_mode')
   })
 })
