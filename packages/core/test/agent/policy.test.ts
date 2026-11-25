@@ -174,6 +174,14 @@ describe('createPolicy 跨根路径：读问、写拒、凭据必拒（刀60）'
     expect(写(true)(call({ toolName: 'bash', input: { command: 'touch a.txt' } })).kind, 'bash 不受这个字段影响（没沙箱 ⇒ 副作用命令照旧问）').toBe('ask')
   })
 
+  it('★ autoApproveAsks（bypassPermissions）：跨根读**不问**直接放行；硬墙一个不少', () => {
+    const p = createPolicy({ cwd, forbiddenCommands: [], autoApproveAsks: true })
+    expect(p(call({ toolName: 'read_file', input: { path: 外界 } })).kind, '不再问').toBe('allow')
+    expect(p(call({ toolName: 'read_file', input: { path: '/home/u/.ssh/id_rsa' } })).kind, '凭据短名单仍是硬拒').toBe('deny')
+    expect(p(call({ toolName: 'write_file', input: { path: 外界, content: 'x' } })).kind, '跨根写仍是硬拒').toBe('deny')
+    expect(p(call({ toolName: 'bash', input: { command: 'rm -rf /' } })).kind, '危险命令仍是拒').toBe('deny')
+  })
+
   it('★ 写工具跨根**仍然是硬拒**（读放宽不等于写放宽）', () => {
     const policy = createPolicy({ cwd, forbiddenCommands: [] })
     for (const toolName of ['write_file', 'edit', 'multiedit']) {

@@ -41,6 +41,15 @@ export interface PolicyConfig {
    * 加第四档会让 profile 三向对账（policy / 交互 shell / plan）多一维；字段只影响 pathToolAutoApprove 一处。
    */
   autoApproveEdits?: boolean
+  /**
+   * **不再问**（`--permission-mode bypassPermissions`，2026-11-25）：所有走到 `问()` 的确认
+   * **直接放行**（等价用户每次点「允许」），**但 `问()` 之前的硬墙一个不少**——禁命令 / 逃逸门 /
+   * 跨根写 / 凭据短名单 / plan 只读的拒都在 `问()` 之前 return，照样生效。
+   *
+   * 为什么不连 deny 也放开：那等于把「删家目录 / 读 ssh 私钥」也交给模型，而用户要的是
+   * 「别打断我」，不是「把墙拆了」。口径写进 `spec/policy.md` 的演进节。
+   */
+  autoApproveAsks?: boolean
   /** 可变 profile 读取（escalation，spec：会话级升级）——优先于固定 profile；缺省用 profile ?? danger-full。 */
   getProfile?: () => PolicyProfile
   /** bash 规则 DSL（对齐 sirius bash_rules）：token 前缀 first-match，覆盖同程序子串近似。 */
@@ -363,6 +372,8 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       askInput: unknown,
       opts: { 可会话记忆: boolean; 风险档: RiskLevel; 受沙箱保护?: boolean; 持久规则?: PermissionRule },
     ): PreExecuteOutcome => {
+      // `bypassPermissions`（2026-11-25）：不再问——直接按「用户点了允许」放行（硬墙在调用 `问()` 之前）。
+      if (config.autoApproveAsks === true) return { kind: 'allow', input: askInput }
       /**
        * **用户规则表的放行一侧**（刀66）：命中一条 `allow` 规则 ⇒ 直接放行，一次都不问。
        *

@@ -395,6 +395,14 @@
 - [x] **配置边界校验（V4）** — ✅ 已修：`positiveLimit`（构造时 fail loud，测试遍历 `[0,-1,1.5,NaN,MAX_SAFE_INTEGER+1]`）。**理由**：`0` 不是 undefined，`?? 默认值` 兜不住——坏配置会静默生效成「任何操作都撞上限」
 
 ### CLI / 产品
+- [x] **`bypassPermissions` 真的不再问（第二半）**（2026-11-25，用户「我肯定要全部放开的那种」）—— **已落**：
+  `PolicyConfig.autoApproveAsks`：`问()` 入口直接按「用户点了允许」放行（用 `askInput`，与真批一次逐字等价），
+  于是跨根读 / 低档副作用命令 / 危险模式表 `ask` 档都不再打断。**硬墙刻意保留**：禁命令、逃逸门、跨根写 deny、
+  凭据短名单 deny（`问()` 之前 return）——「别打断我」不等于「把删家目录/读 ssh 私钥交出去」。
+  - 接线：`--permission-mode bypassPermissions` 装配时同时给 `autoApproveAsks: true`（危险模式关 Guardian 是另一半），
+    且**不挂**重复调用确认（`doomLoopConfirm`）——否则「原地打转」那一下还会弹。
+  - 判据：`policy.test.ts`——同一条跨根读普通档 `ask` / 这里 `allow`；凭据 / 跨根写 / `rm -rf /` 仍 `deny`。
+  - spec：`b1-cli.md` 的 flag 条与 `policy.md` 演进节（第二半与保留的墙）。
 - [x] **`--permission-mode` 命令行权限档**（2026-11-25，用户对照 claudecode 的 `bypassPermissions` 提出）—— **已落**：
   `default` → 走 `DALUO_PROFILE`；`acceptEdits` → workspace + 文件写自动（`PolicyConfig.autoApproveEdits`）；
   `bypassPermissions` → 危险模式（不挂 Guardian + 档位固定 danger-full，与 `DALUO_DANGER=1` 同义）。
