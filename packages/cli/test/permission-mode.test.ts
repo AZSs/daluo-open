@@ -1,3 +1,7 @@
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 import { describe, expect, it } from 'vitest'
 
 import { PERMISSION_MODES, permissionModeOf } from '../src/permission-mode.ts'
@@ -27,5 +31,22 @@ describe('--permission-mode 取值', () => {
   it('★ 非法值 / 空值 ⇒ 抛（顶层 catch 统一 exit 42），文案列出合法取值', () => {
     expect(() => permissionModeOf('bypass')).toThrow(/acceptEdits \| bypassPermissions/)
     expect(() => permissionModeOf('')).toThrow(/需要取值/)
+  })
+})
+
+/**
+ * 接线（不是取值范围）：`bypassPermissions` 的两半都要真接上——`autoApproveAsks`（policy 不再问）
+ * 与「重复调用确认不挂」（否则打转提醒仍会弹一下）。判据扫源码：`setupSession` 是唯一的装配入口，
+ * 这两处只有它知道「用户选了 bypass」。
+ */
+describe('--permission-mode bypassPermissions 的接线', () => {
+  const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'cli-shared.ts'), 'utf8')
+
+  it('★ policy 收到 autoApproveAsks', () => {
+    expect(src).toContain("模式 === 'bypassPermissions' ? { autoApproveAsks: true }")
+  })
+
+  it('★ 重复调用确认不挂（否则还会弹一次）', () => {
+    expect(src).toContain("input.confirm && 模式 !== 'bypassPermissions'")
   })
 })

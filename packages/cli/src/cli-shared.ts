@@ -565,7 +565,7 @@ export async function setupSession(input: {
       extraReadOnlyPrograms: stringListSetting(设置, SETTING_PERMISSION_READ_ONLY_PROGRAMS) ?? [],
       // 刀67b：CLI / TUI 有设置面 ⇒ 确认条上可以出现「总是允许（写进设置）」。
       // server 那条装配**不声明**它就永远不出现那一档（`/settings` 白名单不含 `permission.rules`）。
-      可持久化规则: true, ...(模式 === 'acceptEdits' ? { autoApproveEdits: true } : {}), // acceptEdits：工作区内文件写自动
+      可持久化规则: true, ...(模式 === 'acceptEdits' ? { autoApproveEdits: true } : {}), ...(模式 === 'bypassPermissions' ? { autoApproveAsks: true } : {}),
     },
     // 危险模式**启动时关**就不挂 Guardian（`guardianLlm` 缺省即「不挂」，见 `assembleDecisionContext`）；
     // 启动时开着就照常挂，但给一个 `guardianEnabled` 回调（刀62）：`/danger on` 之后它返回 false，
@@ -586,7 +586,7 @@ export async function setupSession(input: {
      * 死循环不会改坏文件，只会烧钱烧时间。危险模式的意思也不是"别告诉我我在空转"。
      * 批准过一次就记住指纹，因此它不会变成新的骚扰源。
      */
-    ...(input.confirm ? { doomLoopConfirm: input.confirm } : {}),
+    ...(input.confirm && 模式 !== 'bypassPermissions' ? { doomLoopConfirm: input.confirm } : {}), // bypass：不再弹「又在原地打转」
     ...(input.pluginReport ? { report: input.pluginReport } : {}),
     // 插件加载超时（`G9-07`）：缺省 10s、上限 300s、`0` 关闭（照旧无限等）
     pluginLoadDeadlineMs: pluginLoadDeadlineMsFromEnv(env),

@@ -442,3 +442,18 @@ bash（无沙箱时）、external 工具、跨根读一律照旧问。
 为什么不是新增第四档 profile：加档会让「policy / 交互式 shell / plan 模式」的三向对账多一维（那条对账
 是 `spec/policy.md` 里钉死过的），而这个语义恰好是「workspace + 文件写自动」一个组合。
 判据：`packages/core/test/agent/policy.test.ts` 的正负对照（开 ⇒ allow / 没开 ⇒ ask / `touch a.txt` 不受影响）。
+
+## 演进：`bypassPermissions` 真的**不再问**（2026-11-25，第二半）
+
+第一半（同日）只把 `bypassPermissions` 映射成「危险模式」，但 policy 的 `问()` 仍会拦下三类：
+跨根读、低档副作用命令、危险模式表的 `ask` 档。用户现场「我还要全部放开的那种」⇒ 补
+`PolicyConfig.autoApproveAsks`：`问()` 一进来就按「用户点了允许」放行（用的 `askInput`，与真批一次
+逐字等价，沙箱/cwd 都在里面）。
+
+**边界（刻意保留）**：`问()` **之前**的硬墙一个不少——禁命令、逃逸门、跨根写 `deny`、凭据短名单 `deny`、
+plan 只读的拒。装配层同时**不挂**重复调用确认（`doomLoopConfirm`），否则「又在原地打转」的那一下仍会弹。
+理由：用户要的是「别打断我」，不是「把删家目录/读 ssh 私钥也交出去」；真要连这些也放开，
+那是另一个显式开关（未做，且建议不做）。
+
+判据：`core/test/agent/policy.test.ts`——同一条跨根读在普通档是 `ask`、在 `autoApproveAsks` 下是 `allow`；
+凭据文件 / 跨根写 / `rm -rf /` 仍是 `deny`。
