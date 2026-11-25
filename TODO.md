@@ -395,6 +395,16 @@
 - [x] **配置边界校验（V4）** — ✅ 已修：`positiveLimit`（构造时 fail loud，测试遍历 `[0,-1,1.5,NaN,MAX_SAFE_INTEGER+1]`）。**理由**：`0` 不是 undefined，`?? 默认值` 兜不住——坏配置会静默生效成「任何操作都撞上限」
 
 ### CLI / 产品
+- [x] **权限档 / 沙箱事实进动态上下文块**（2026-11-25，上一轮「有意没抄」里剩的那条）—— **已落**：
+  新 `packages/core/src/agent/policy-facts.ts`（`PolicyFacts` + `computePolicyFacts` + `policyContextText`）；
+  `assembleDecisionContext` 用装配层同一份 policy 配置 `provide(POLICY_FACTS_SERVICE)`，`request-step` 每轮读它
+  拼 `[context:policy]` 块：档位 / 沙箱是否有 OS 隔离（无后端如实说「无 OS 隔离」）/ 会不会问你 /
+  bypass 与 acceptEdits 的放宽（附「硬墙仍在」）/ 有没有确认通道。
+  - 为什么不进静态 system：档位会会话内变（`/danger`、Web 权限档芯片落 `policy/profile`），写进前缀等于每次切档炸缓存。
+  - 判据：`policy-facts.test.ts` 9 条（纯函数六种组合 + bypass 不自相矛盾 + 真 runner 两条：有 provide ⇒ 日志有块且
+    **静态 system 不含「权限档：」**；无 provide ⇒ 零字节新增）。
+  - 真机：`daluo run --trust` 在 workspace 与 bypassPermissions 两档各跑一次，日志分别读到对应两段；API 面已重生成
+    （396 个导出）。
 - [x] **提示词第二轮对齐（跨调用口径 + 外部 hook）**（2026-11-25，用户「还有没抄完的吗，全面看看」）—— **已落**：
   按「逐条读原文再改写」补了 8 处口径：系统注入块/压缩说明、被拒绝不原样重试、无依赖调用同轮并行、
   提交纪律（只在要求时提交/显式点名/不 amend/不跳钩子/不 push/交互式命令不进 bash）、安全边界
