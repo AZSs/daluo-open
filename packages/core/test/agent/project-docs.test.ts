@@ -7,7 +7,7 @@ import { vi } from 'vitest'
 import {
   MAX_PROJECT_DOC_CHARS, loadProjectDocs, projectDocCandidates, projectDocsDisabled,
 } from '../../src/agent/project-docs.ts'
-import { assembleSystemPrompt } from '../../src/agent/system-prompt.ts'
+import { assembleSystemPrompt, renderProjectDocsSection } from '../../src/agent/system-prompt.ts'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient } from '../../src/llm/client.ts'
 import { Context } from '@daluo/cordis'
@@ -33,18 +33,47 @@ function readerOf(files: Record<string, string>): (p: string) => string | null {
 }
 
 describe('loadProjectDocs（纯函数）', () => {
-  it('★ 读三份：用户级 → 项目 AGENTS.md → 项目 CLAUDE.md（越靠后越具体）', () => {
+  it('★ 读五份：用户级 → 团队两份 → 个人两份（越靠后越具体；个人覆盖团队）', () => {
     const read = readerOf({
       [join(HOME, '.claude', 'CLAUDE.md')]: '用户级偏好',
       [join(CWD, 'AGENTS.md')]: '项目 AGENTS 约定',
       [join(CWD, 'CLAUDE.md')]: '项目主规范',
+      [join(CWD, 'AGENTS.local.md')]: '我的本机偏好',
+      [join(CWD, 'CLAUDE.local.md')]: '我的另一份本机偏好',
     })
     const docs = loadProjectDocs({ cwd: CWD, home: HOME, read })
-    expect(docs?.docs.map((d) => d.source)).toEqual(['user', 'project-agents', 'project-claude'])
-    expect(docs?.docs.map((d) => d.content)).toEqual(['用户级偏好', '项目 AGENTS 约定', '项目主规范'])
+    expect(docs?.docs.map((d) => d.source))
+      .toEqual(['user', 'project-agents', 'project-claude', 'project-agents-local', 'project-claude-local'])
+    expect(docs?.docs.map((d) => d.content))
+      .toEqual(['用户级偏好', '项目 AGENTS 约定', '项目主规范', '我的本机偏好', '我的另一份本机偏好'])
     // 顺序判据绑在「靠后的更具体」这条口径上：不只是数组顺序，也是注入文案里写明的优先级
     expect(projectDocCandidates({ cwd: CWD, home: HOME }).map((c) => c.source))
-      .toEqual(['user', 'project-agents', 'project-claude'])
+      .toEqual(['user', 'project-agents', 'project-claude', 'project-agents-local', 'project-claude-local'])
+  })
+
+  /**
+   * `M-01`（2026-11-25）：`AGENTS.local.md` / `CLAUDE.local.md` 是**项目级个人规范**
+   * （CC 用 `CLAUDE.local.md`、wave 用 `AGENTS.local.md`——真实仓里都可能出现，所以**两份都读**）。
+   * 四条要钉住：① 位置在**团队两份之后**（个人覆盖团队：`local` 的语义）；
+   * ② 渲染顺序 = 优先级（不只是数组顺序）；③ 注入文案说明它是**本机个人**的；④ 缺了零回归。
+   */
+  it('★ 只有 AGENTS.local.md / CLAUDE.local.md 时不报错，且标成本机个人规范', () => {
+    const a = loadProjectDocs({ cwd: CWD, home: HOME, read: readerOf({ [join(CWD, 'AGENTS.local.md')]: '我爱用 pnpm' }) })
+    expect(a?.docs).toHaveLength(1)
+    expect(a?.docs[0]?.source).toBe('project-agents-local')
+    expect(renderProjectDocsSection(a!), '文案要说明是本机个人规范').toContain('本机')
+    const b = loadProjectDocs({ cwd: CWD, home: HOME, read: readerOf({ [join(CWD, 'CLAUDE.local.md')]: '别提交我的 TODO' }) })
+    expect(b?.docs[0]?.source).toBe('project-claude-local')
+  })
+
+  it('★ 个人文件覆盖团队文件：同一件事在两处都写时，后注入的那份在后面（渲染顺序即优先级）', () => {
+    const docs = loadProjectDocs({ cwd: CWD, home: HOME, read: readerOf({
+      [join(CWD, 'AGENTS.md')]: '用 npm',
+      [join(CWD, 'AGENTS.local.md')]: '我本机用 pnpm',
+    }) })
+    const 渲染 = renderProjectDocsSection(docs!)
+    expect(渲染.indexOf('用 npm')).toBeLessThan(渲染.indexOf('我本机用 pnpm'))
+    expect(渲染).toContain('越靠后越具体')
   })
 
   it('★ 一个都没有 ⇒ undefined（零回归：不开这条就等于从前）', () => {
@@ -180,5 +209,41 @@ describe('端到端：真发出去的 system 里有项目规范', () => {
     } finally {
       await decision.fiber.dispose()
     }
+  })
+})
+
+/**
+ * **零回归的准确口径**（2026-11-25 第一轮独立审查抓到 spec 写了反话）：
+ * 「零回归」说的是**加载结果**——没有 `.local.md` 时读到的 docs 与从前逐字一样；
+ * **不是**渲染文案逐字一样（本次确实多了一句，带项目规范的现存会话静态前缀会变一次）。
+ * 这条判据把两者分开钉住，免得下次照着旧 spec 写错判据。
+ */
+describe('M-01 的零回归口径（加载等价 ≠ 文案不变）', () => {
+  it('★ 只有团队两份时，加载结果与三处时代的期望逐字一致', () => {
+    const docs = loadProjectDocs({ cwd: CWD, home: HOME, read: readerOf({
+      [join(CWD, 'AGENTS.md')]: '项目 AGENTS 约定',
+      [join(CWD, 'CLAUDE.md')]: '项目主规范',
+    }) })
+    expect(docs?.docs.map((d) => d.source)).toEqual(['project-agents', 'project-claude'])
+    expect(docs?.docs.map((d) => d.content)).toEqual(['项目 AGENTS 约定', '项目主规范'])
+  })
+
+  it('★ 只有团队文件 ⇒ 渲染文案与从前**逐字一致**（条件渲染：不白让前缀变一次）', () => {
+    const docs = loadProjectDocs({ cwd: CWD, home: HOME, read: readerOf({ [join(CWD, 'AGENTS.md')]: 'x' }) })
+    const 渲染 = renderProjectDocsSection(docs!)
+    expect(渲染, '没有个人文件时不许出现 .local.md 那句').not.toContain('.local.md')
+    expect(渲染).toContain('用户级 → 项目 AGENTS.md → 项目 CLAUDE.md')
+  })
+
+  it('★ 有个人文件时，文案给出**完整五步顺序**并说明是本机个人规范', () => {
+    const docs = loadProjectDocs({ cwd: CWD, home: HOME, read: readerOf({
+      [join(CWD, 'AGENTS.md')]: 'x',
+      [join(CWD, 'CLAUDE.local.md')]: '我的偏好',
+    }) })
+    const 渲染 = renderProjectDocsSection(docs!)
+    expect(渲染, '五步顺序要写全（不靠模型猜）').toContain('AGENTS.local.md → 项目 CLAUDE.local.md')
+    expect(渲染).toContain('本机')
+    expect(渲染).toContain('不进 git')
+    expect(渲染).toContain('别在给别人看的产物里引用')
   })
 })

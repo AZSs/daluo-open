@@ -289,8 +289,8 @@ export async function tuiChat(argv: string[]): Promise<void> {
    *
    * 三条纪律都在 `lessons-accept.ts`：**只写标记块之间**、**任何一步出错都不动文件**、**同一条不重复写**。
    * 这里只做装配：给它真 IO（`readFile` / 临时文件 + `rename` 的原子写 / `access`）。
-   * 写的是 `CLAUDE.md`（有就用，否则 `AGENTS.md`）——这是 daluo 注入顺序里**最后**那份，
-   * 冲突以它为准；两个都没有就报错，不擅自新建（见 `规范文件候选` 那条注释）。
+   * 写的是 `CLAUDE.md`（有就用，否则 `AGENTS.md`）——它在**团队文件**里排最后、冲突以它为准
+   * （本机个人文件 `*.local.md` 排在更后面但不进 git，不能当落点）；两个都没有就报错，不擅自新建。
    */
   const 采纳教训 = (签名: string): Promise<{ ok: true; 回执: string } | { ok: false; error: string }> =>
     采纳教训动作(签名, {

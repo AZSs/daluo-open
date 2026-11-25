@@ -469,7 +469,7 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             invariants: 配置env.DALUO_INVARIANTS === '1',
             // 项目规范（AGENTS.md / CLAUDE.md / 用户级 ~/.claude/CLAUDE.md）进静态 system
             // （spec/system-prompt.md 决策 6）。**每个 run 现读一次**：文件改了下一轮就生效——
-            // 规范是「用户正在写的东西」，比「进程启动那一刻的快照」更符合预期（代价是每次 ≤3 次文件读）。
+            // 规范是「用户正在写的东西」，比「进程启动那一刻的快照」更符合预期（代价是每次 ≤5 次文件读：用户级 + 项目四份）。
             ...(() => {
               const docs = loadProjectDocs({ cwd: deps.root(), env: 配置env })
               return docs ? { projectDocs: docs } : {}

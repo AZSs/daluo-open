@@ -662,7 +662,7 @@ export async function setupSession(input: {
     sessionId: input.sessionId,
     ...(对外confirm !== undefined ? { confirm: 对外confirm } : {}),
     skills,
-    // 项目规范（spec/system-prompt.md 决策 6）：会话建立时读一次（cwd + HOME 三个候选，
+    // 项目规范（spec/system-prompt.md 决策 6）：会话建立时读一次（cwd + HOME 五处候选，
     // `DALUO_PROJECT_DOCS=off` 可关）。读文件放这里而**不放 core**——core 不做环境 IO。
     ...(() => {
       const docs = loadProjectDocs({ cwd, env })
