@@ -76,8 +76,13 @@ daluo doctor · 环境检查
 | `llm-credentials` | `resolveLlmEnv` 的三键齐 | 缺 | —— |
 | `sandbox` | `backend !== 'none'` | `backend === 'none'`（裸跑） | —— |
 | `lsp` | 没有可用的语言服务器（可选能力，不 warn）**或** 配了且命令都在 PATH 上 | 配了但有命令不在 PATH 上 | —— |
+| `policy` | **恒 ok**（报告事实，不是门）：印出启动档 + 来由（缺省 / `DALUO_PROFILE` / `DALUO_DANGER=1`）+ 一句后果 | —— | —— |
 | `optional-deps` | 清单里的可选依赖**都能 resolve**（或本包没有可选依赖） | 有缺失（`--omit=optional` 装的就是这样）**或**读不到包清单 | —— |
 
+- **`policy` 为什么恒 `ok`**（2026-11-25）：它报的是**用户自己的选择**（档位 / 危险模式），不是环境故障；
+  把「你选了 danger-full」画成 ⚠ 等于每次 `doctor` 都劝一句，doctor 就变成了唠叨而不是报告。
+  它报的是**启动档**（env）：会话级档位存在于每份日志的 `policy/profile` 事件里，doctor 没有会话上下文，
+  不假装知道（与「日志落点」同一条纪律）。
 - **`warn` 不影响退出码**：`doctor` 是**报告**不是**门** —— 一台没配凭证 / 没沙箱的机器上 `doctor` 不该红。
 - 任一 `fail` ⇒ 退出码 **`EXIT.error`（1）**；否则 **`EXIT.ok`（0）**。
   **不新增码位**：`test/exit-codes.test.ts` 逐值钉着那张表（对外契约），加一位要连带改文档与下游分支。
