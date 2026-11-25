@@ -179,6 +179,37 @@ decision.on('before/tool', createPolicy({ cwd, forbiddenCommands }))
 **顺带一条结构门拦下的**：页面里我写了 `escalate`（工具名）当注释 ⇒ `tool-names.test.ts` 的
 「无歧义工具名不得作字面量」当场红。**门是对的**（页面本就不该认工具名），改文案而不是放宽门。
 
+## 决策 10：缺省档**保留 `danger-full`**，把代价与逃生阀写清（2026-11-25，评估后裁定）
+
+背景：2026-11-25 的项目评估把「缺省 `danger-full`」列为最高风险项。复核
+`packages/core/src/agent/policy.ts` 后**不改缺省**——先前的风险判断把三档的作用面想大了。
+
+**事实（`policy.ts`）**：
+
+- 三档**只在最后一道放行 gate 上分叉**：`bashAutoApprove`（`:183`）与 `pathToolAutoApprove`（`:216`）。
+- **与档无关的硬墙一条都没少**：越界写 `deny`（`:671`）、跨根读 `ask`（其后紧接着的凭据短名单 `deny`）、
+  危险模式表（`:545`）——在 `danger-full` 下照旧生效。
+- bash 的自动放行**恒带沙箱**（`:226` 的 `bashInput`）⇒ `danger-full` 的「自动」是**沙箱内的自动**，
+  不是裸跑；裸跑只在「平台无沙箱后端」时发生，且 ask 文案会明说「无 OS 隔离」。
+
+**残余风险（如实记，三条，都是真暴露）**：
+
+1. **工作区内的写/改免确认**（`write_file` / `edit` / `multiedit`）——破坏范围限于 `cwd`，而 `cwd` 就是用户的仓；
+2. **`external` 工具免确认**（`:635` 的 `web_fetch`）——沙箱管不到它：模型能把工作区里的 `.env` 编码进 URL 带出去；
+3. **无沙箱平台上 `workspace` 档会让每条 bash 都问**（`bashAutoApprove` 要求 `hasActiveSandbox()`）⇒
+   直接改缺省会把 Windows / 受限容器变成「每步点一次」，也会让 headless 的 `daluo run` 从「能跑」变成「全被拒」
+   （无 TTY 时 ask 走 fail-safe 拒）。
+
+**所以不改缺省**：headless 与无沙箱平台会**功能性退化**，而 `danger-full` 的暴露面已被沙箱 + 越界写拒 +
+跨根读问 + 危险模式表压到「工作区内 + 出网」两条。
+
+**逃生阀（都已存在，不新造）**：`DALUO_PROFILE=workspace|read-only`（启动档）、`DALUO_DANGER=1`
+（危险模式，启动行明说）、TUI 的 `/danger` 与会话级档位芯片（可双向切、落 `policy/profile` 事件）。
+
+**重估条件**（任一条出现就重新裁定）：① 出现第一个「非本人」的使用者；② 首个「信任了不该信任的仓」事故；
+③ 首个工作区内误删/误改事故；④ 沙箱在目标平台不可用而用户仍跑 `danger-full`。
+**后续（已进 `TODO.md`）**：首次运行**显式选档**（而不是靠读 `--help`），并让 `daluo doctor` 显示生效档。
+
 ## 演进：交互式 shell（终端工具）与 bash **共用一扇门**（2026-09-18）
 
 > 这一节已迁出（2026-11）：正文见 `policy-history.md`（同名小节）。
