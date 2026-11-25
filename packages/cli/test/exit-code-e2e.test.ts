@@ -258,6 +258,20 @@ describe('输入错误 ⇒ 42（G9-03：与「一般错误 1」分开，脚本�
     expect(r.stdout, '用法错不该往 stdout 写东西').toBe('')
   }, 30_000)
 
+  it('★ 五档都收（plan / dontAsk 不再被拒；真实跑起来读到 LLM 才算接线）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const port = await closedPort()
+    for (const 档 of ['plan', 'dontAsk', 'default', 'acceptEdits', 'bypassPermissions']) {
+      const r = runCliSplit(cwd, home, {
+        DALUO_LLM_BASE_URL: `http://127.0.0.1:${port}/v1`, DALUO_LLM_API_KEY: 'x', DALUO_LLM_MODEL: 'm',
+      }, ['--permission-mode', 档])
+      // 走过了用法校验（不是 42）⇒ 进到真跑；连不上 LLM 是 1，那是**接线之后**的失败
+      expect(r.status, `${档} 不该被判成用法错（实际 ${r.status}）`).not.toBe(42)
+      expect(r.stderr).not.toContain('未知 --permission-mode')
+    }
+  }, 60_000)
+
   it('★ --permission-mode 缺值 ⇒ exit 42（不静默当没传）', async () => {
     const cwd = await tempDir()
     const home = await tempDir()

@@ -457,3 +457,53 @@ plan 只读的拒。装配层同时**不挂**重复调用确认（`doomLoopConfi
 
 判据：`core/test/agent/policy.test.ts`——同一条跨根读在普通档是 `ask`、在 `autoApproveAsks` 下是 `allow`；
 凭据文件 / 跨根写 / `rm -rf /` 仍是 `deny`。
+
+## 演进：`dontAsk` —— **只拒不问**（2026-11-25，补齐五档的第二半）
+
+`--permission-mode dontAsk`（`spec/b1-cli.md`）落成 `PolicyConfig.autoDenyAsks`：所有走到 `问()` 的确认
+**直接拒**，理由里点名 `dontAsk` 并给出**真能生效**的出口（换一个不需要确认的做法 / 换掉这一档去有人的入口 / 把这条 ask 写进
+`permission.rules` 预批——最后这条只在 ask 可被规则预批时给，见口径 1）。
+
+**为什么需要它单独一个字段**（而不是「没有确认通道就够」）：无通道时行为**碰巧**一样（fail-safe 拒），
+但那是**推断出来的**；`dontAsk` 是**显式声明**——CI 里配只读工具跑审查时，模型应当立刻知道「这里不会有
+人批」，而不是先撞一次超时。wave 的可复用审查 workflow 正是 `permission-mode: dontAsk` +
+`tools: Read,Glob,Grep,Bash` 这一组合。
+
+**五条口径**：
+
+1. **预批 allow 规则不被它拦**：`permission.rules` 里用户**事先给过**的授权不是「问」，所以判定顺序是
+   `autoApproveAsks` 守卫 → 用户 allow 规则命中即放行 → 才到 `autoDenyAsks`。这条是 `dontAsk` 的**主要用法**
+   （CI 里 `dontAsk` + 预批只读工具，与 wave 的可复用审查 workflow 同构）；反过来把它挪到 allow 之前，
+   会让预批全部失效、这一档只能靠 `danger-full` 才跑得动，与用途相反。
+2. **两个开关同给取保守**：`autoDenyAsks` 与 `autoApproveAsks` 同时出现说明有人配错了，此时**停**比**跑**安全
+   （`autoApproveAsks` 的放行在 `autoDenyAsks` 为真时不生效）。
+3. **侧路一律不挂**（三条 + 一条）：Guardian 的确认通道（`review` ⇒ error 即拒）、「又在原地打转」的确认条、
+   `escalate` 升级工具（它内部调 `askUser`，不经 policy）、以及 CUA 的首次同意通道——否则「不弹」会在这些
+   不经过 `问()` 的路上漏。判定收在 `confirmChannelsOf`（`cli/src/permission-mode.ts`）的四个字段里
+   （`doomLoop` / `guardian` / `escalate` / `cua`），装配层只消费它，不再各自三元。
+4. **`dontAsk` 不改档位，只改「问」的行为**（2026-11-25 定案，两轮独立审查各批了半个方向，这里记全）：
+   - 第一版保留 env 档 ⇒ 被批「env 缺省是 `danger-full`，那一档几乎不产生 ask ⇒ 这一档形同虚设」；
+   - 第二版缺省改 `workspace` ⇒ 被批「`workspace` + OS 沙箱可用时 bash 自动放行并可写工作区 ⇒ 与『直接拒』相反，
+     等于**静默放宽**」。
+   两条批评指向同一件事：**这一档不该同时承担「改档」的职责**。它只承诺「不弹」——本来要问的直接拒，
+   本来不问（按档放行）的照常放行。CI 里的正确用法是**组合**：`DALUO_PROFILE=read-only --permission-mode dontAsk`
+   （只读 + 不弹，正是 wave 可复用审查 workflow 的形状）。
+5. **入口不递确认通道**：`setupSession` 在 `dontAsk` 下把 `confirm` 从返回值里摘掉（`permissionModeAutoDeny`），
+   于是三个入口的 `...(s.confirm ? { askUser } : {})` 天然不递——这是「不会弹」的**结构保证**：
+   用户插件在 `tools/pre-execute` 直接返回 ask 也不经 policy，光改 policy 只是「主路径不弹」。
+
+**判据**：`core/test/agent/policy.test.ts` —— 同一档同一动作（跨根读）：无开关是 `ask`、开了是 `deny` 且
+理由含 `dontAsk` 与出口；两开关同给时**未预批**的拒、**预批过的仍放行**（两条是同一件事的两面）。
+`cli/test/permission-mode.test.ts` —— 五值全收 + **真装配行为**（真 `setupSession` + `dispatchPreExecute`：
+`dontAsk` 下跨根读是 `deny` 且确认通道一次没被调；阴性对照在 `default` 档是 `ask`）；
+`policyKnobsOf` 的六档语义（**`dontAsk` 不改 env 档、不拆危险模式**；`default` 完全按 env）；
+`confirmChannelsOf` 的四个字段（三条侧路 + CUA）；CUA 按档位接（开着 CUA 时才有 `cuaConsent` 可观察）；
+「原地打转」用**真 `AgentRunner`** 跑 5 次同一调用判它一次都没弹（且第 3 次起 fail-closed、理由说「世界没有变」）。
+`cli/test/exit-code-e2e.test.ts` —— **五档**真子进程都不落用法错 42。
+`core/test/agent/policy-facts.test.ts` —— `[context:policy]` 在 `dontAsk` 下说「不会弹、直接拒 / 不会有人来批」
+（不许落进 workspace 那句「会问你」），确认通道写「不适用」；阴性对照仍在。
+
+**不覆盖的边界（如实记）**：① 用户插件在 `tools/pre-execute` 返回 `ask` —— **已收口**（见口径 5：不递通道 ⇒ fail-closed）；
+② `ask_user_question`（模型主动提问）不受影响——「不弹」只指**权限确认**；
+③ trust 门（目录信任）不受权限档影响；④ workspace 档对**无 shell/external/pathScoped 元数据**的工具是
+直接放行（`policy.ts` 的兜底 allow）⇒ `dontAsk` + 默认工具面 ≠ 只读，CI 里还要把工具面收窄到只读那几个。

@@ -48,6 +48,11 @@ export interface ChatLoopOptions {
   sessionId?: string
   /** 确认「上一回合结果未知」的调用可以继续（`P0-2`，`--resolve-unknown`）；缺省拒绝推进。 */
   resolveUnknownOutcome?: boolean
+  /**
+   * `--permission-mode dontAsk`：**不把确认通道递给 runner**（结构性保证「不会弹」）。
+   * 只改 policy 是不够的——用户插件可以在 `tools/pre-execute` 直接返回 ask，那条路不经 policy。
+   */
+  permissionModeAutoDeny?: boolean
   llm: LlmClient
   decision: Context
   tools?: readonly Tool[]
@@ -226,7 +231,8 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
           // 上一回合没跑完的调用（G3-16）：摆到用户面前（重跑 / 改参数 / 忽略由用户定）
           onInterruptedTurn: (info) => write(`${interruptedCallsReport(info.calls)}\n`),
           ...(opts.compact ? { compact: opts.compact } : {}),
-          ...(opts.confirm ? { askUser: opts.confirm } : {}), // 权限 ask 确认通道（C1）
+          // `dontAsk` 下不递（同 run.ts：插件可直接返回 ask，只有不给通道才是结构保证）
+          ...(opts.confirm && !opts.permissionModeAutoDeny ? { askUser: opts.confirm } : {}), // 权限 ask 确认通道（C1）
           ...(opts.askQuestion ? { askQuestion: opts.askQuestion } : {}), // LLM 主动问用户通道
           ...(opts.extraSystem ? { extraSystem: opts.extraSystem } : {}),
           ...(opts.coreSystem ? { coreSystem: opts.coreSystem } : {}), // 人格核心（整份身份替换缺省编程 agent）
@@ -396,6 +402,7 @@ export async function chatMain(argv: string[]): Promise<void> {
       ...(s.pricing !== undefined ? { pricing: s.pricing } : {}), // 成本预算要用的定价表（spec/pricing.md，G7-31）
       verifyBudget: s.verifyBudget, // 验证者预算（A2b-6）：缺省 60 轮/10 分（DALUO_VERIFY_MAX_* 可放宽）
       planMode: s.planMode, // 计划模式档（spec/plan-mode.md 演进节）
+      permissionModeAutoDeny: s.permissionModeAutoDeny, // dontAsk：不递确认通道（「不弹」的结构保证）
       ...(parsedChat.flags.has('resolve-unknown') ? { resolveUnknownOutcome: true } : {}),
       // 内置斜杠命令（spec/commands.md 决策 3）+ CLI 专属的 `/debug-config`（G8-09）：
       // 后者把**本会话的生效配置**摊开（模型 / 档位 / 预算 / 定价）——值来自这里的实际装配，不另读一遍。

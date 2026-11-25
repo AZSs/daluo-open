@@ -95,7 +95,7 @@
 
 ## 3. P1
 
-### `P-01` 权限档补 `plan` / `dontAsk`
+### `P-01` 权限档补 `plan` / `dontAsk` ✅ 已完成（2026-11-25）
 
 **为什么**：今天刚加的 `--permission-mode` 只映射了 3 个（`default` / `acceptEdits` / `bypassPermissions`），
 `plan` 与 `dontAsk` 如实拒。wave/CC 都是五档；**`dontAsk` = 不弹、直接拒**（不是等人），在 CI 里配只读工具最实用
@@ -104,6 +104,27 @@
 **判据**：① `--permission-mode dontAsk` ⇒ 需要确认的动作**直接拒**且 error 里带「dontAsk」；
 ② `plan` ⇒ 等价于现有 `--plan`（只读阶段），`--permission-mode plan` 与 `--plan` 同时给不打架；
 ③ 三入口（run/chat/tui）一致；④ 非法值仍 exit 42。**成本**：小（一个枚举 + 两处判定 + 判据）。
+
+**落地（2026-11-25，commit 见 git log）——已勾**：
+
+- 五档齐：`PermissionMode` 加 `plan` / `dontAsk`，`permissionModeOf` 不再拒它们。
+- **`dontAsk` = 只拒不问**：`PolicyConfig.autoDenyAsks`，在 `问()` 里直接 `deny`，理由点名 `dontAsk` + 出口
+  （按「这条 ask 能不能被规则预批」分两档文案）。**顺序**：`autoApproveAsks` 守卫 → 用户 allow 规则命中即放行 →
+  才到 deny——**预批规则不是「问」**，CI 的「dontAsk + 预批只读工具」正是这样跑得动；两开关同给时
+  `autoApproveAsks` 不生效（保守取拒）。**档位不许停在 `danger-full`**（那一档不产生 ask ⇒ 本档会变空话）：
+  缺省落 `workspace`、尊重显式更严的 `read-only`、压过 `DALUO_DANGER=1`。侧路（Guardian 确认 / 原地打转 /
+  `escalate` 工具 / CUA 首次同意）**一律不挂**，判定收在 `confirmChannelsOf`，装配层只消费它。
+- **`plan` = 进计划模式**：`planMode: 'always'`，提交计划后**继续实现**——与 `--plan` 的区别是后者设
+  `planOnly`（只要计划、交完即收尾）。这条差异写进了 spec（否则两个入口的语义看起来一样、实际不同）。
+- 判据：`policy.test.ts`（ask→deny 正负对照 + 同给时未预批拒/预批放行）、`permission-mode.test.ts`（五值 +
+  `policyKnobsOf` 六档语义 + **真 `setupSession` + `dispatchPreExecute` 行为**（含阴性对照与「确认通道一次没被调」）+
+  `confirmChannelsOf` 三条侧路 + CUA 同意按档接）、`exit-code-e2e.test.ts`（**五档**真子进程都不落 42 ⚠ 早已
+  被 `--mode` 用法校验挡在之前，见该用例注释）。
+  spec：`b1-cli.md` 的 flag 条重写（含 default=按 env、plan 的实现阶段沿用 env）+ `policy.md` 新演进节。
+- **两轮 Claude Code 独立审查**（`claude -p`，只读 + 对抗性）：第一轮抓到 5 条（其中 2 条 P0：`dontAsk` 停在
+  `danger-full` ⇒ 形同虚设；侧路三处仍会弹），第二轮复核确认已修、又抓到 TUI 的 CUA 那一处漏 + `default`
+  语义与文档分叉 + 判据是「源码子串」而非行为。全部修完后：3 条变异样本各自变红（dontAsk 回退档位 / 侧路漏档 /
+  policy 改回 ask / 装配不给 CUA 判档），`npm run check` 全绿。
 
 ### `M-01` `AGENTS.local.md`（个人项目记忆）
 

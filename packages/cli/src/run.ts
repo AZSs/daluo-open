@@ -74,6 +74,8 @@ function 用法(): string {
     '      daluo --version             打印版本号（--version / -V；无需凭证）\n' +
     '\n选项: --trust                    信任当前目录（跳过确认，CI 用） ' +
     '\n      --resolve-unknown          确认「上一回合结果未知」的调用可以继续（P0-2；缺省拒绝推进） ' +
+    '\n      --permission-mode <档>     default（按 env）| acceptEdits（工作区写自动）| bypassPermissions（不问、硬墙仍在）' +
+    '\n                                 | plan（无条件先规划、交完继续实现）| dontAsk（**权限确认**不弹、直接拒；CI 配 DALUO_PROFILE=read-only） ' +
     '\n环境: DALUO_PROFILE=read-only|workspace|danger-full   权限档（缺省 danger-full） ' +
     '\n      DALUO_DANGER=1             危险模式：不挂 Guardian 审查 + 权限档固定 danger-full ' +
     '\n                                 （policy 硬墙与工具校验仍在；开启时启动行会明说）'
@@ -518,7 +520,10 @@ async function main() {
       // 结果未知未确认时**默认拒绝推进**（`P0-2`）：把「可能已部分执行」的重试交给人
       ...(parsed.flags.has('resolve-unknown') ? { resolveUnknownOutcome: true } : {}),
       signal, // 主会话可中断（G1）
-      ...(s.confirm ? { askUser: s.confirm } : {}), // 权限 ask 确认通道（G4——此前 run 完全没有）
+      // 权限 ask 确认通道（G4——此前 run 完全没有）。**`dontAsk` 下不递**：那一档承诺「不弹」，
+      // 而插件可以在 `tools/pre-execute` 直接返回 ask（不经 policy）——不递通道 ⇒ 它按 fail-closed 拒，
+      // 这才是结构保证（光改 policy 是「主要路径不弹」，不是「不会弹」）。
+      ...(s.confirm && !s.permissionModeAutoDeny ? { askUser: s.confirm } : {}),
       // 流式（G6）：--stream 时增量实时打印；工具进度行两者都显示（G2）。
       // 结构化档下这条增量是「人读渲染」⇒ 改走 stderr，别污染 stdout 的结构化数据（spec §4）。
       ...(streaming
