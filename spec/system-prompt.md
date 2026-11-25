@@ -475,3 +475,48 @@ tool 循环里末条是 `tool` role，末尾 push 一个 `user` 消息**会被�
 
 **边界（如实记）**：提示词只约束「模型读到什么」，证明不了它照做——真回归靠 `test:smoke`；
 另外这段每轮都进请求前缀，**加长会直接吃缓存与成本**，所以「对齐」不等于「把所有上游文案搬进来」。
+
+## 演进：第二轮对齐——跨调用行为口径 + 外部 hook（2026-11-25）
+
+第一轮对齐的是 core 的**结构性章节**；这一轮是「全面看看还有没抄完的」之后的补口，补的全是
+**跨调用的行为口径**（不是单条工具描述），取源同样逐条读过原文：
+
+| 来源 | 抄了什么 | 落在哪 |
+|---|---|---|
+| claudecode `getSystemRemindersSection` | 系统注入的标签/块不是用户原话；上下文会自动压缩，因此不受窗口限制 | `CORE_SYSTEM` 沟通节（改写成中文并点名压缩边界） |
+| claudecode `getSimpleSystemSection`（deny 那条） | **被拒绝不要原样重试**：先想为什么，再换做法 | `CORE_SYSTEM` 做事纪律 |
+| claudecode `getUsingYourToolsSection`（parallel 那条） | 无依赖的多个调用**同一轮并行发出**；有依赖的串行 | `CORE_SYSTEM` 做事纪律 |
+| claudecode `BashTool/prompt.ts` 的 git safety protocol | 只在用户明确要求时提交、显式点名文件（不用 `git add -A`）、不 amend、不跳钩子、不 push、交互式命令不进 bash | `CORE_SYSTEM` 工作区纪律 + `renderToolPreference` |
+| claudecode `CYBER_RISK_INSTRUCTION` | 授权测试/防御/CTF 可帮；DoS、大规模攻击、供应链投毒、恶意规避检测要拒 | `CORE_SYSTEM` 执行风险 |
+| claudecode `TodoWriteTool/prompt.ts` | 3 步以上才建、**做完立刻标 completed（不攒）**、同时只一个 in_progress、没真完成不许标 completed | `TODO_PROMPT` |
+| claudecode `AgentTool/prompt.ts` | 派活像交代新同事（目标/为什么/已排除/边界）、**不把理解外包**、需要短回答写死长度、**别偷看**子代理中间输出、**别替它编结果** | `SUBAGENT_PROMPT` |
+| claudecode `getHooksSection` | hook 的反馈**当作用户的要求**；被拦先调整、调不动让用户查配置；hook 自身失败≠同意或反对 | 新模块 `HOOKS_PROMPT`（配了 `hooks.commands` 才装配） |
+| codex `approval_policy/on_request.md` | 「按命令段独立判定」「被沙箱拦下再申请升级」的口径 | 与 `CORE_SYSTEM` 的「被拒绝不要原样重试」同义，不单列（本仓的升级是 `escalate` 工具 + 结构化拒绝码） |
+
+**判据**：`prompt.test.ts` 新增两组共 11 条（第二轮 8 条 + HOOKS_PROMPT 3 条），其中接线那条钉的是
+「`request-step` 真的从 decision 读 `EXTERNAL_HOOKS_SERVICE` 并传 `hooks`」，不是只加了个开关。
+
+**有意没抄（附理由，免得下一个人以为漏了）**：
+
+1. **上游的工具级长描述**（`BashTool` 369 行、`FileRead`/`FileEdit`/`FileWrite`/`Glob`/`Grep` 的 prompt）：
+   本仓对应工具**自己有中文描述**（绝对路径、offset/limit、`nextOffset` 续读坐标、结果预算、文件门），
+   抄进来就是第二份口径——`spec/tools.md` 的规约是「清单/枚举只点符号名，不复述」。
+2. **本仓没有的工具**：`apply_patch`、`update_plan`、REPL、PowerShell、NotebookEdit、WebSearch、MCP 资源、
+   `sleep`、`brief`、`schedule_cron`、`team_create/delete`（本仓团队是 peer 模型）。
+3. **CC 的 agent 类型清单 / fork-self 语义**：本仓是 `subagentRoles` + 显式 `subagent` 工具，没有 fork 自身。
+4. **CC 的 ant-only 段**（`USER_TYPE === 'ant'` 内部实验、undercover、output styles、language section）：
+   内部实验开关，对外构建本就被裁掉。
+5. **codex 的按模型提示**（`gpt_5_codex_prompt.md` 等）：模型特定调优，本仓模型无关且中文输出。
+6. **codex 的 approval/sandbox 前置说明**：本仓在**发问那一刻**由 policy 把「无 OS 隔离/档位」写进问题
+   （`bareRunCaveat`），且拒绝带结构化 code；放进静态 system 会随会话切档改变前缀（缓存碎片化），
+   真要做得走动态 context 块（未做，记在 TODO）。
+7. **codex 的 final-answer 排版细则**（标题大小写、bullets 4–6 条、不要嵌套）：本仓已有「简洁/结论先行/
+   路径:行号」，再细化收益低于提示词成本。
+
+**边界**：`CORE_SYSTEM` 已到 5358 字符（≈2.7k tokens，每轮都发）。eval 的三条「提示规模上限」
+（3000/2900/3200）实测剩 ~140 token 余量——**下一轮再加口径必须先删旧的**，否则闸会红。
+
+**连带修的一处判据前提**：`prefix-cache.test.ts` 的「暖前缀」那条靠「第 1 轮不压缩、第 2 轮才压」成立，
+阈值原本卡 2_500（第 1 轮 ≈1_808 / 第 2 轮 ≈2_700）。提示变长后第 1 轮估到 ≈2_250、第 2 轮 ≈3_150，
+两次都还在旧阈值两侧但第 1 轮**被推到了不该压的位置**（实测红：`自检：第 1 轮不该压缩`）⇒ 阈值上移到
+3_000（窗口 20k、预留 17_000），并把推导写进那条用例的注释——**改阈值必须重新说明「为什么它落在两者之间」**。

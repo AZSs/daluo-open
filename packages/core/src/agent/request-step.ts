@@ -45,6 +45,7 @@ import { assembleSystemPrompt } from './system-prompt.ts'
 import { buildContextBlock, contextNotePart, shouldInjectContext, type ContextPart } from './context-block.ts'
 import { memoryContextParts } from './memory-context-parts.ts'
 import { ASK_USER_QUESTION, BASH, EDIT, EXIT_PLAN_MODE, GLOB, GREP, LSP, READ_FILE, VERIFY_WORK, WRITE_FILE } from './tools/names.ts'
+import { EXTERNAL_HOOKS_SERVICE } from '../hooks/external.ts'
 import { 目录还在, 当前工作目录 } from '../session/working-directory.ts'
 
 /**
@@ -162,6 +163,8 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
       // 提问与澄清指引（spec/ask-user-question.md）：装配 ask_user_question 时追加——
       // 「什么时候不该用它」必须写进静态提示，否则一次对话澄清会被升级成选择题（2026-11-25 现场）。
       const hasAsk = toolsList.some((t) => t.name === ASK_USER_QUESTION)
+      // 外部 hook 指引（2026-11-25）：配置了 `hooks.commands` 才会有这个服务（装配层 provide，见 assembly）。
+      const hasHooks = ((ctx.decision?.get(EXTERNAL_HOOKS_SERVICE) as readonly unknown[] | undefined)?.length ?? 0) > 0
       // 独立验证指引（spec/a2-plan-goal.md A2b-5）：装配 verify_work 时追加
       const hasVerify = toolsList.some((t) => t.capability === 'verify')
       // 代码结构图指引（spec/code-graph.md 指引层）：装配 repo_graph 时追加——**大项目先建图再查**
@@ -176,6 +179,7 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
         plan: hasPlan, subagent: hasSubagent,
         workflow: hasWorkflow, computerUse: hasComputerUse, sessionSearch: hasSessionSearch, skill: hasSkill, team: hasTeam, verify: hasVerify,
         ask: hasAsk,
+        hooks: hasHooks,
         codeGraph: hasCodeGraph,
         hasTool: (name: string) => toolsList.some((t) => t.name === name),
         // 项目规范（AGENTS.md / CLAUDE.md）：装配方读一次传进来（core 不做环境 IO）。
