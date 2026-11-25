@@ -507,6 +507,10 @@ consumer，npm ci，依赖走 registry）… / 容器形态（--prefix + omit）
   `web`：前端由 vite 单独构建），且例外必须 `private`（不是发布物）、否则 build fail loud。
 - **BUILD-STAMP 有消费者**：`scripts/verify-install.ts` 打包后从 tarball 读 `dist/BUILD-STAMP`，与当前
   `HEAD` 不一致即拒（「dist 停在旧提交」在发布前暴露）；取不到 git 时跳过并出声。
+  **运行时也有一个**（2026-11-25）：跑构建产物时（旁边有 `BUILD-STAMP`）从 dist 向上找 `.git`、取 HEAD 比对，
+  不一致就往 stderr 提一句「是从旧提交构建的，跑 npm run build」（`DALUO_NO_STAMP_CHECK=1` 可关）。
+  三条判不了的情形一律**静默**（源码直跑 / 全局安装无 `.git` / 空戳）——「查不到就报警」是噪音不是保护。
+  为什么加：当天真事故，旧 dist 静默跑了 `daluo tools`，exit 1，第一反应是「产品坏了」（`cli/src/build-stamp.ts`）。
 - **仓库级 CI：已撤（2026-11-23，用户决定）**。issue #55 那版曾加 `.github/workflows/check.yml`
   （push master + PR：`npm ci → npm run build → npm run check`）与同形守卫 `ci-workflow.test.ts`，
   现在**两者都删了**：仓库是私有仓、Actions 计费/额度本就卡死（09-21 第一次撤 CI 的原因，见本文

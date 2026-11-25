@@ -37,6 +37,7 @@ export const 已知旋钮名: readonly string[] = [
   'DALUO_MAX_CONCURRENT_SUBAGENTS',
   'DALUO_MCP_SERVERS',
   'DALUO_MEMORY',
+  'DALUO_NO_STAMP_CHECK',
   'DALUO_PLAN_MODE',
   'DALUO_PLUGINS',
   'DALUO_PLUGINS_FILE',
