@@ -5,7 +5,7 @@ import { join } from 'node:path'
 
 import { AGENT_SYSTEM_PROMPT, assembleSystemPrompt, MEMORY_PROMPT, TODO_PROMPT, GOAL_PROMPT, PLAN_PROMPT, SUBAGENT_PROMPT, WORKFLOW_PROMPT, SESSION_SEARCH_PROMPT } from '../../src/agent/request-step.ts'
 import { buildContextBlock, contextNotePart, shouldInjectContext } from '../../src/agent/context-block.ts'
-import { ASK_PROMPT } from '../../src/agent/system-prompt.ts'
+import { ASK_PROMPT, HOOKS_PROMPT } from '../../src/agent/system-prompt.ts'
 import { readFileTool, writeFileTool, editTool, grepTool, globTool, bashTool } from '../../src/agent/tools/index.ts'
 import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
@@ -378,7 +378,7 @@ describe('token 自校准接线（usage 反馈）', () => {
       // 本测试曾因写死 `> 0.25` 在提示词增补后脆断。
       const after = estimator.tokensPerChar
       expect(after).not.toBe(before) // 确实被观测更新了
-      expect(after).toBeGreaterThan(0.2) // 仍在合理量级（未跑飞到 0/极大）
+      expect(after).toBeGreaterThan(0.15) // 仍在合理量级（未跑飞到 0/极大）；2026-11-25 提示变长后实测 ~0.199，阈值从 0.2 放宽
       expect(after).toBeLessThan(0.3)
       await decision.fiber.dispose()
     } finally {
@@ -597,5 +597,94 @@ describe('与 claudecode / codex 对齐的提示词口径', () => {
     expect(core).toContain('如实报告')
     expect(core).toContain('一次授权不等于所有上下文的授权')
     expect(core).toContain('回复即交付')
+  })
+})
+
+/**
+ * 第二轮对齐（2026-11-25 续，用户「还有没抄完的吗，全面看看」）。
+ *
+ * 这一轮补的是**跨调用的行为口径**（不是单条工具描述）：被拒后怎么办、并行调用、提交纪律、
+ * 系统注入块与压缩、安全边界、TODO 纪律、子代理派活写法与「别偷看」。取源同上一条（claudecode
+ * `getSystemRemindersSection` / `BashTool/prompt.ts` 的 git safety / `CYBER_RISK_INSTRUCTION` /
+ * `TodoWriteTool/prompt.ts` / `AgentTool/prompt.ts`；codex 的 escalation 与 preamble）。
+ */
+describe('第二轮对齐：跨调用行为口径', () => {
+  const core = assembleSystemPrompt({})
+
+  it('★ 被拒绝不要原样重试（按结构化理由换做法，或问人）', () => {
+    expect(core).toContain('被拒绝不要原样重试')
+    expect(core).toContain('policy / Guardian / 用户拒绝')
+  })
+
+  it('★ 无依赖的调用同一轮并行发出（有依赖的串行）', () => {
+    expect(core).toContain('无依赖的多个调用同一轮并行发出')
+    expect(core).toContain('有依赖的必须串行')
+  })
+
+  it('★ 提交纪律：只在明确要求时提交 / 显式点名文件 / 不 amend / 不跳钩子 / 不 push', () => {
+    expect(core).toContain('只在用户明确要求时提交')
+    expect(core).toContain('不用 git add -A')
+    expect(core).toContain('不 amend、不跳过钩子')
+    expect(core).toContain('**不 push**')
+  })
+
+  it('★ 系统注入块与压缩：分得清事实来源，别因摘要重问用户', () => {
+    expect(core).toContain('带 context 标记的注入块')
+    expect(core).toContain('不要因为摘要就重问用户')
+  })
+
+  it('★ 安全边界（授权测试可帮；DoS/供应链/恶意规避要拒）', () => {
+    expect(core).toContain('安全边界')
+    expect(core).toContain('DoS')
+    expect(core).toContain('供应链投毒')
+  })
+
+  it('★ 交互式命令不进 bash（否则挂到超时）', () => {
+    expect(core).toContain('交互式命令')
+    expect(core).toContain('vim/top/less')
+  })
+
+  it('★ TODO 纪律：3 步以上才用 / 做完立刻标 / 同时只一个 in_progress / 没真完成不许标 completed', () => {
+    expect(TODO_PROMPT).toContain('3 步以上')
+    expect(TODO_PROMPT).toContain('做完立刻置 completed')
+    expect(TODO_PROMPT).toContain('只允许一个 in_progress')
+    expect(TODO_PROMPT).toContain('没真完成不许标 completed')
+  })
+
+  it('★ 子代理派活：写清目标与已排除的、不外包理解、别偷看、别编结果', () => {
+    expect(SUBAGENT_PROMPT).toContain('像交代刚进门的同事')
+    expect(SUBAGENT_PROMPT).toContain('别写「根据你的发现去修」')
+    expect(SUBAGENT_PROMPT).toContain('别偷看')
+    expect(SUBAGENT_PROMPT).toContain('不要替它编结果')
+  })
+})
+
+/**
+ * 外部 hook 的口径（2026-11-25，对齐 claudecode 的 `getHooksSection`）。
+ *
+ * 为什么要：本仓有 `hooks.commands`（pre 的 deny + post 的 additionalContext），被拦时模型只看到
+ * 一句「外部 hook 的说明：…」——没有上下文，很容易当成系统故障去绕（换工具重试同一条命令）。
+ * 对照件：claudecode 明确「把 hook 反馈**当作用户给的**；被拦就调整，调整不了让用户查 hook 配置」。
+ */
+describe('HOOKS_PROMPT（配置了外部 hook 时追加）', () => {
+  it('★ 缺省不追加；开了才追加（静态前缀不因没配 hook 而变）', () => {
+    expect(assembleSystemPrompt({})).not.toContain('外部检查（hooks）')
+    expect(assembleSystemPrompt({ hooks: true })).toContain(HOOKS_PROMPT)
+  })
+
+  it('★ 三条口径：当作用户的要求 / 被拦先调整不重试 / hook 失败不是同意也不是反对', () => {
+    expect(HOOKS_PROMPT).toContain('当作用户的要求对待')
+    expect(HOOKS_PROMPT).toContain('不是重试同一条')
+    expect(HOOKS_PROMPT).toContain('那是**检查没跑成**')
+  })
+
+  it('★ 接线：request-step 从 decision 读 hook 服务并传 `hooks`（不是只加了个开关没人传）', async () => {
+    // 真装配要起一整套（LLM/decision/hook 子进程），这一条只钉**接线形态**：
+    // 读的是装配层 provide 的那个服务（`EXTERNAL_HOOKS_SERVICE`），且结果真的传进 assembleSystemPrompt。
+    const fs = await import('node:fs/promises')
+    const path = await import('node:path')
+    const src = await fs.readFile(path.join(process.cwd(), 'packages/core/src/agent/request-step.ts'), 'utf8')
+    expect(src).toContain('ctx.decision?.get(EXTERNAL_HOOKS_SERVICE)')
+    expect(src).toContain('hooks: hasHooks')
   })
 })

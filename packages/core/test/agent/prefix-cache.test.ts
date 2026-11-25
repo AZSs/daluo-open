@@ -211,15 +211,16 @@ describe('③ 压缩摘要那次调用复用主请求的前缀（暖前缀）', 
         prompt: '读一下 a.txt', sessionId: 's1', logFile: join(dir, 's.jsonl'), llm, decision,
         env: { cwd: dir },
         // 阈值卡在「第 1 轮之后、第 2 轮之前」：第 1 轮不压缩（否则压缩会重写历史头，前缀本就该重置），
-        // 第 2 轮才压。**`P1-d` 起阈值比的是整请求估算**（历史 + 静态 system + 工具定义，实测第 1 轮
-        // ≈1_808 token：历史 32 + 静态开销 1_776；第 2 轮的 8_000 字符工具结果把它推到 ≈2_700 token，
-        // 其中估算比值还受 provider 实测 usage 自校准影响）⇒ 阈值取 2_500 落在两者之间。
+        // 第 2 轮才压。**`P1-d` 起阈值比的是整请求估算**（历史 + 静态 system + 工具定义）。
+        // 2026-11-25：core 提示词按 claudecode + codex 对齐后涨到 ~5.4k 字符（≈+450 token 估算），
+        // 第 1 轮从 ≈1_808 升到 ≈2_250、第 2 轮从 ≈2_700 升到 ≈3_150 ⇒ 阈值从 2_500 上移到 3_000
+        // （窗口 20k、预留 17_000），仍然落在两者之间。
         // **工具结果必须低于 `PRUNE_MIN_CHARS`(8192)**：否则 P1-e 的第二阶段会先把它裁掉（投影变小 ⇒
         // 阈值不再被越过，这条判据测的就不再是「摘要请求复用暖前缀」）。
         // **窗口本身不能取 2_500**：摘要那次调用要复用主请求（含工具 schema）当暖前缀，窗口太小会让
         // 「剩余上下文不足以生成语义摘要」直接降级成规则摘要（实测阈值=窗口=2_400 时剩余 −1572）。
         // 所以窗口给 20k、用预留把**阈值**压回 2_500：threshold = 20_000 − 17_500 − 0 = 2_500。
-        compact: { contextWindowTokens: 20_000, reserveOutputTokens: 17_500, bufferTokens: 0, keepMessages: 40, enableLlmSummary: true },
+        compact: { contextWindowTokens: 20_000, reserveOutputTokens: 17_000, bufferTokens: 0, keepMessages: 40, enableLlmSummary: true },
         tools: [{ name: 'read_file', description: 'r', parameters: { type: 'object' }, readOnly: true, async run() { return { kind: 'success' as const, output: 'x'.repeat(8_000) } } }],
       })
     } finally {
