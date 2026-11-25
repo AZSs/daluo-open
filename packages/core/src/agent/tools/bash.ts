@@ -15,9 +15,9 @@ import { scrubbedParentEnv } from '../env-scrub.ts'
 import { detectFalseGreen } from '../false-green.ts'
 import { backupBeforeBash } from '../../workspace/bash-backup.ts'
 import { BASH, ESCALATE, TASK_LIST, TASK_STOP } from './names.ts'
+import { ensureShellSnapshot, shellSnapshotDisabled, snapshotDirOf, snapshotPrelude, snapshotShellArgs, SNAPSHOT_TIMEOUT_MS } from './shell-snapshot.ts'
 import type { 命令通道 } from '../command-stream.ts'
 
-const execFileAsync = promisify(execFile)
 
 /** 默认超时 120s（对齐上游 Bash 默认 2min；更长的长任务显式给 timeoutMs，上限 600s）。 */
 export const BASH_DEFAULT_TIMEOUT_MS = 120_000
@@ -27,6 +27,56 @@ export const BASH_MAX_TIMEOUT_MS = 600_000
 /** execFile 收包上限（防 execFile 先于预算层把超长 stdout 截成 error——失真点移交 dispatch 预算）。
  *  真超长（>64MB）属极端；预算层在其内落盘+stub。 */
 const MAX_BUFFER_BYTES = 64 * 1024 * 1024
+
+/**
+ * 准备会话级 shell 快照（`S-01`）。返回 `path` 或 `skipped`；**失败不抛**（命令照跑，只是没有别名）。
+ *
+ * 「一次出声」的记账放在模块级集合里：`rc` 坏掉时不该每条命令都在 stderr 重复一句。
+ */
+/**
+ * 每个 workspace **只出声一次**「本会话没有 shell 快照」。
+ *
+ * **非会话真相，进程内可丢弃**（`CLAUDE.md` 原则 1 的豁免）：它只防「rc 坏了时每条命令都重复一句」，
+ * 进程死即灭、不进日志、不参与 fold。已登记在 `IN_PROCESS_STATE`（`tools/bash.ts` 的 `已告知快照问题`）。
+ */
+const 已告知快照问题 = new Set<string>()
+async function 准备快照(cwd: string | undefined): Promise<{ path?: string; skipped?: string }> {
+  if (cwd === undefined) return {}
+  // Windows 不是「静默跳过」：别名不可用这件事也要说一次（与其它 skipped 同口径）
+  if (process.platform === 'win32') return 出声一次(cwd, 'Windows 上是 PowerShell/无 bash 快照，别名与 rc 函数不可用')
+  const 关 = shellSnapshotDisabled(process.env)
+  const 结果 = await ensureShellSnapshot({
+    cwd,
+    enabled: !关,
+    run: async (script) => {
+      // 与普通命令**同一条执行纪律**（`process-group.ts`）：超时连整组收掉，而不是留一个 rc 子进程成孤儿
+      /**
+       * **`-i`（交互）**：Ubuntu 等默认 `.bashrc` 顶部有「非交互就 return」的守卫
+       * （`case $- in *i*) ;; *) return;; esac`）——用 `-c` 生成会得到一份**空快照**，别名全不生效
+       * （第二轮审查 P1）。`-i` 让守卫放行；stderr 里的 job-control 噪音我们不收。
+       */
+      const { stdout, stderr } = await 前台执行(defaultShell(), snapshotShellArgs(script), {
+        timeoutMs: SNAPSHOT_TIMEOUT_MS,
+        maxBuffer: 4 * 1024 * 1024,
+        env: scrubbedParentEnv(),
+      })
+      // rc 往 stderr 说的话不进快照（也不该污染模型上下文）
+      void stderr
+      return { stdout }
+    },
+  })
+  if (结果.skipped !== undefined) return 出声一次(cwd, 结果.skipped)
+  return { path: 结果.path }
+}
+
+/** 每个 workspace **只说一次**「没有快照」（rc 坏了时不该每条命令都重复一句）。 */
+function 出声一次(cwd: string, 原因: string): { skipped: string } {
+  if (!已告知快照问题.has(cwd)) {
+    已告知快照问题.add(cwd)
+    process.stderr.write(`[shell-snapshot] 本会话没有 shell 快照：${原因}（别名/函数不会生效；命令照常执行）\n`)
+  }
+  return { skipped: 原因 }
+}
 
 /** 沙箱选项（装配方注入，非 LLM 填——不在 parameters schema 里暴露给 LLM）。 */
 interface BashSandboxInput {
@@ -83,15 +133,21 @@ export const bashTool: Tool = {
     const useSandbox = typeof sandboxWs === 'string' && sandboxWs.length > 0
     const 通道 = (input as unknown as { 命令通道?: 命令通道 }).命令通道
 
+    /** 只读根：装配方给的（技能目录等）+ 稍后追加的快照目录（bwrap 不挂 `$HOME`，不绑就是 Linux 静默失效）。 */
+    const 只读根s = [...(sandboxRoots ?? [])]
+
     // 后台运行（spec/bash-background.md）：spawn 非阻塞，立即返回 taskId——进程内运行态 registry 豁免进日志。
     if (input.run_in_background === true) {
+      // **后台也要 source 快照**（第二轮审查 P1-4：前后台行为不该漂）；生成放在起进程之前
+      const 后台快照 = await 准备快照(cwd)
+      const 后台命令 = 后台快照.path === undefined ? command : snapshotPrelude(后台快照.path) + command
       const launch = useSandbox ? await sandboxLaunch(sandboxWs!, { readOnly: sandboxReadOnly, ...(sandboxRoots ? { readOnlyRoots: sandboxRoots } : {}) }) : undefined
       // fail-closed 门（spec/sandbox.md 演进节）：REQUIRE 开着而本次没有沙箱 ⇒ 拒（含「档位没要」那种）
       const refuse = sandboxRefusal(launch ?? { kind: 'none' })
       if (refuse !== undefined) return { kind: 'error', message: refuse }
       // 破坏性命令的执行前数据库快照（`P1-k`）：后台同样要有——回执里点名备份路径
       const 备份说明 = (await backupBeforeBash({ command, cwd: cwd ?? process.cwd() })).map((l) => `\n${l}`).join('')
-      const { taskId } = backgroundRegistry().spawn(command, {
+      const { taskId } = backgroundRegistry().spawn(后台命令, {
         ...(cwd ? { cwd } : {}),
         ...(launch ? { launch: { command: launch.command, args: launch.args, profilePath: launch.profilePath } } : {}),
       })
@@ -110,14 +166,23 @@ export const bashTool: Tool = {
     let 备份说明 = ''
     try {
       // 按平台选沙箱（sandbox.ts C4）：darwin→seatbelt / linux→bwrap；无可用 OS 沙箱 → 原样 bash
-      launch = useSandbox ? await sandboxLaunch(sandboxWs!, { readOnly: sandboxReadOnly, ...(sandboxRoots ? { readOnlyRoots: sandboxRoots } : {}) }) : { command: defaultShell(), args: [], kind: 'none' as const }
+      // 破坏性操作执行前的数据库快照（`P1-k`）：只对命令里真出现的 db 文件；失败**出声**不阻断
+      备份说明 = (await backupBeforeBash({ command, cwd: cwd ?? process.cwd() })).map((l) => `\n${l}`).join('')
+      /**
+       * **会话级 shell 快照**（`S-01`）：把 rc 里的 alias/函数/选项 dump 成一次脚本，之后每条命令 source 它。
+       * 只在「有 cwd + 非 win32 + 没被关掉」时尝试；失败**不阻断命令**，但一次性出声（见下面的 `快照说明`）。
+       */
+      const 快照说明 = await 准备快照(cwd)
+      // **先生成快照、再起沙箱**：快照目录要作为只读根绑进去，而它可能还不存在（首次运行）
+      只读根s.push(snapshotDirOf())
+      launch = useSandbox ? await sandboxLaunch(sandboxWs!, { readOnly: sandboxReadOnly, readOnlyRoots: 只读根s }) : { command: defaultShell(), args: [], kind: 'none' as const }
+      profilePath = launch.profilePath
       // fail-closed 门（spec/sandbox.md 演进节）：REQUIRE 开着而本次没有沙箱 ⇒ 拒，并给出口
       const refuse = sandboxRefusal(launch)
       if (refuse !== undefined) return { kind: 'error', message: refuse }
-      profilePath = launch.profilePath
-      // 破坏性操作执行前的数据库快照（`P1-k`）：只对命令里真出现的 db 文件；失败**出声**不阻断
-      备份说明 = (await backupBeforeBash({ command, cwd: cwd ?? process.cwd() })).map((l) => `\n${l}`).join('')
-      const execArgs = [...launch.args, '-c', command]
+
+      const 带快照 = 快照说明.path === undefined ? command : snapshotPrelude(快照说明.path) + command
+      const execArgs = [...launch.args, '-c', 带快照]
       // **前台执行走进程组纪律**（`G2-46`，spec/bash-background.md 演进节）：超时/中断时把**整组**收掉，
       // 而不是只杀这层 shell —— 否则命令自己起的孙子（`npm test` 的 worker、`cmd &`）会留成 PPID=1 的孤儿，
       // 占着 CPU/端口/锁而没有任何一层知道（实测见 `process-group.ts` 文件头）。
