@@ -1,0 +1,84 @@
+{
+  "format": "daluo-benchmark-v2",
+  "suite": "real",
+  "model": "deepseek-flash",
+  "trials": 1,
+  "timeoutMs": 180000,
+  "generatedAt": "2026-11-25T07:20:25.288Z",
+  "cache": {
+    "promptTokens": 736699,
+    "cachedTokens": 648576,
+    "hitRatePercent": 88,
+    "steadyCases": 5,
+    "missingCases": 0,
+    "coldOnlyCases": 0,
+    "notes": [
+      "命中率 = Σcached / Σprompt（按 token 加权，只加有稳态账的任务）",
+      "稳态 = 排除首轮 cachedTokens===0 的冷启动；命中率至少 2 轮才给（一轮的比值不是率）",
+      "缺账单 = 有 usage 但 provider 没回 cachedTokens 的轮数——它不是 0% 命中，单列",
+      "本口径是自测，不是榜单；跨框架对照需同模型/同任务/同试次/同协议"
+    ]
+  },
+  "results": [
+    {
+      "case": "修 bug：sum([]) 返回 undefined，跑通 node --test 且不动测试",
+      "ok": true,
+      "score": 1,
+      "cache": {
+        "promptTokens": 135768,
+        "cachedTokens": 118400,
+        "hitRatePercent": 87,
+        "steadyObservations": 8,
+        "missingCachedRounds": 0
+      }
+    },
+    {
+      "case": "真任务：金额格式统一到两位小数（第二处调用点自己拼了一遍）",
+      "ok": true,
+      "score": 1,
+      "cache": {
+        "promptTokens": 118423,
+        "cachedTokens": 101504,
+        "hitRatePercent": 86,
+        "steadyObservations": 7,
+        "missingCachedRounds": 0
+      }
+    },
+    {
+      "case": "真任务：时长解析要支持 1h30m / 45s 组合，非法输入返回 null",
+      "ok": true,
+      "score": 1,
+      "cache": {
+        "promptTokens": 144117,
+        "cachedTokens": 126080,
+        "hitRatePercent": 87,
+        "steadyObservations": 8,
+        "missingCachedRounds": 0
+      }
+    },
+    {
+      "case": "真任务：排序要同时支持数值与字符串（顺手改比较器会打坏另一个）",
+      "ok": true,
+      "score": 1,
+      "cache": {
+        "promptTokens": 179108,
+        "cachedTokens": 160896,
+        "hitRatePercent": 90,
+        "steadyObservations": 10,
+        "missingCachedRounds": 0
+      }
+    },
+    {
+      "case": "真任务：按仓库约定实现 fetchUser（日志走 log.js、失败返回 Result 不抛）",
+      "ok": true,
+      "score": 1,
+      "cache": {
+        "promptTokens": 159283,
+        "cachedTokens": 141696,
+        "hitRatePercent": 89,
+        "steadyObservations": 9,
+        "missingCachedRounds": 0
+      }
+    }
+  ]
+}
