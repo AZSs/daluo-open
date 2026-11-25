@@ -129,6 +129,39 @@ describe('runLogCommand', () => {
     expect(r.err.join('\n')).toMatch(/校验和|损坏|corrupt/i)
   })
 
+  /**
+   * 抢救读（2026-11-25）：同一条损坏日志，`--salvage` 要**读得出来**、并逐行说清跳了哪一行；
+   * 而**真相读**（不带这个 flag）仍必须 exit 4——抢救通道不许削弱完整性纪律。
+   */
+  it('★ `--salvage`：坏行跳过并逐条报告，其余事件照常给（同一条文件，不带 flag 仍 exit 4）', async () => {
+    const dir = await tempDir()
+    const file = await seedSession(dir, 'broken2.jsonl', 'broken', ['u:一', 'u:二'], Date.now())
+    const text = (await readFile(file, 'utf8')).replace('"content":"一"', '"content":"壹"')
+    await writeFile(file, text, 'utf8')
+
+    const 真相 = await run(['broken2.jsonl'], dir)
+    expect(真相.code, '不带 --salvage ⇒ 仍是纪律档').toBe(4)
+
+    const r = await run(['broken2.jsonl', '--salvage'], dir)
+    expect(r.code, '抢救读是只读检视，不因坏行退出 4').toBe(0)
+    const 正文 = r.out.join('\n')
+    expect(正文).toContain('抢救读')
+    expect(正文, '可读事件照常印出来').toMatch(/u:二|#/)
+    expect(r.err.join('\n'), '逐行说清跳了第几行、为什么').toMatch(/跳过第 \d+ 行：.*校验和不匹配/)
+    expect(r.err.join('\n'), '并说明没有改盘').toContain('被修改或删除')
+  })
+
+  it('`--salvage` 与 `--export` / `--repairs` / `--tree` 互斥（可与 --lines 同用）', async () => {
+    const dir = await tempDir()
+    await seedSession(dir, 'many2.jsonl', 'many', ['u:一'], Date.now())
+    for (const 另一 of ['export', 'repairs', 'tree']) {
+      const r = await run(['many2.jsonl', '--salvage', `--${另一}`], dir)
+      expect(r.code, `--salvage --${另一} 应当互斥`).toBe(42)
+    }
+    const ok = await run(['many2.jsonl', '--salvage', '--lines', '1'], dir)
+    expect(ok.code).toBe(0)
+  })
+
   it(`缺省条数是 ${DEFAULT_LOG_LINES}（\`DEFAULT_LOG_LINES\`）——25 条里给最后 20 条`, async () => {
     const dir = await tempDir()
     const turns = Array.from({ length: 24 }, (_, i) => `u:第 ${i + 1} 条`)

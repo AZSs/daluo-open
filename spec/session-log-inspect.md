@@ -165,3 +165,31 @@ daluo log --lines 5            最近 5 条
 ## 演进
 
 > 这一节已迁出（2026-11）：正文见 `session-log-inspect-history.md`（同名小节）。
+
+## 演进：损坏日志的**可见 / 可读 / 可归因**（2026-11-25）
+
+**现场**：本机 144 份会话里 **15 份**校验和不匹配（mtime 全是 `Nov 10 14:34:12`，一次批量拷贝留下的）。
+三条路全堵着：`daluo log` 直接报错退出 4、`--repairs` 说「无修复记录」、`usage` 一律 `[corrupt]` 分不出原因。
+更糟的是**行号是错的**——`取尾部事件` 报「第 12 行」，而坏行其实在第 84 行（窗口内相对行号），照它去修只会改错行。
+
+**原则不变**：真相读（`loadEventsDetailed` / `readTailEvents`）**遇到中间坏行必须 fail loud**——不给它加
+「跳过坏行」的开关，否则所有调用方都能一键关掉完整性，校验和就白做了。
+
+**三处补齐（全部只读）**：
+
+1. **绝对行号**（`jsonl-tail.ts`）：`readTailEvents` 捕获 `CorruptLogError` / `SessionFormatUnsupportedError` 后，
+   在**错误路径**上做一次全量扫描定位首个坏行，再用绝对行号抛。正常读零代价（窗口内相对行号只用于错误文案）。
+2. **抢救读**（新 `session/storage/jsonl-salvage.ts` + `daluo log --salvage [--lines N]`）：逐行校验，
+   坏行（校验和不匹配 / JSON 解析失败 / 非对象 / 版本不认识 / schema 失败）**记进 `skipped` 并继续**，
+   其余事件照常给尾部 N 条；stderr 逐条「跳过第几行：为什么」（>10 条折叠），并明说**没有改盘**。
+   可与 `--lines` 同用，与 `--repairs` / `--export` / `--tree` 互斥。
+3. **归因**（`usage.ts`）：`corruptReason` = `checksum` / `format` / `parse` / `other`，读数印成
+   `[corrupt：校验和不匹配]`，checksum 档附一句指路 `daluo log <file> --salvage`。
+
+**判据**：`jsonl-salvage.test.ts` 6 条（干净文件零跳过 / 校验和不匹配给绝对行号 / 中间坏行·非对象·陌生类型·
+schema 四类原因 / **只读：字节不变** / ENOENT 空结果 / 版本过新）；`jsonl-tail.test.ts` 1 条（80 条事件里第 71 行
+坏 ⇒ 报 `:71:` 而不是窗口内行号）；`log.test.ts` 2 条（`--salvage` 读得出来而真相读仍 exit 4；三出口互斥）；
+`usage.test.ts` 2 条（checksum 与 parse 分得开、前者指路）。
+
+**边界（如实记）**：抢救读**不修文件**（不重算校验和——那等于替篡改背书），也不承诺「读出来的会话可续写」
+（seq 空洞仍在；要续写仍须让真相读通过）。版本比代码新时如实回一行原因，不假装读完。

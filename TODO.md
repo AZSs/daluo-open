@@ -395,6 +395,15 @@
 - [x] **配置边界校验（V4）** — ✅ 已修：`positiveLimit`（构造时 fail loud，测试遍历 `[0,-1,1.5,NaN,MAX_SAFE_INTEGER+1]`）。**理由**：`0` 不是 undefined，`?? 默认值` 兜不住——坏配置会静默生效成「任何操作都撞上限」
 
 ### CLI / 产品
+- [x] **损坏会话：可见 / 可读 / 可归因**（2026-11-25，排查发现本机 15/144 份校验和不匹配）—— **已落**：
+  - **绝对行号**：`readTailEvents` 报的「第 N 行」此前是**窗口内**行号（真机把第 84 行报成第 12 行）；
+    现在错误路径上全量扫描定位首个坏行再抛（正常读零代价）。
+  - **抢救读**：新 `session/storage/jsonl-salvage.ts` + `daluo log --salvage [--lines N]`——坏行跳过并逐条
+    说明（校验和/JSON/非对象/陌生类型/schema），其余事件照常读，stderr 明说**没改盘**；与另三个出口互斥。
+  - **归因**：`usage` 的 `[corrupt]` 变为 `[corrupt：校验和不匹配|格式版本比代码新|JSON/schema 校验失败]`，
+    checksum 档附指路 `--salvage`。
+  - 判据：salvage 6 条 + tail 1 条 + log 2 条 + usage 2 条；**真相读的 fail-loud 一条没松**（不带 `--salvage` 仍 exit 4）。
+  - 边界：不重算校验和（不替篡改背书）、不承诺抢救结果可续写（seq 空洞仍在）。
 - [x] **权限档 / 沙箱事实进动态上下文块**（2026-11-25，上一轮「有意没抄」里剩的那条）—— **已落**：
   新 `packages/core/src/agent/policy-facts.ts`（`PolicyFacts` + `computePolicyFacts` + `policyContextText`）；
   `assembleDecisionContext` 用装配层同一份 policy 配置 `provide(POLICY_FACTS_SERVICE)`，`request-step` 每轮读它

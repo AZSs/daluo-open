@@ -13,7 +13,7 @@
 import { stat, readdir, readFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
-import { readRepairs, readTailEvents } from '@daluo/core/internal'
+import { readEventsSalvage, readRepairs, readTailEvents } from '@daluo/core/internal'
 import { 是会话日志名 } from '@daluo/core/internal'
 import type { RepairNote, SessionEvent } from '@daluo/core/internal'
 
@@ -46,6 +46,9 @@ export function logUsage(): string {
     '      把该会话日志的**字节原样**写到 stdout（含首行格式头与行级校验和；与 HTTP /sessions/export 同语义，可重定向成备份）。\n' +
     '       daluo log [<会话文件>] --repairs\n' +
     '      看该会话的**修复账**（崩溃恢复时截掉过什么 —— spec/repair-observability.md；账本损坏 → 退出码 4）。\n' +
+    '       daluo log [<会话文件>] --salvage [--lines <N>]\n' +
+    '      日志损坏时的**只读抢救读**：跳过坏行（校验和不匹配 / 解析失败 / 版本不认识），把其余事件照常印出来，\n' +
+    '      并在 stderr 逐条说清「跳了第几行、为什么」。绝不改盘上的文件。\n' +
     '       daluo log [<会话文件>] --tree\n' +
     '      把该会话投影成**因果树**（run → 工具批次 / 子代理 / 工作流 → 节点，含状态、时长与归属证据；spec/trace-tree.md）。\n' +
     '       --repairs / --export / --tree / --lines 四者互斥（修复账 / 日志导出 / 因果树 / 事件尾部，只给一个）。\n'
@@ -137,9 +140,15 @@ export async function runLogCommand(argv: string[], io: LogCommandIO): Promise<n
   const 看修复账 = parsed.flags.has('repairs')
   const 看导出 = parsed.flags.has('export')
   const 看树 = parsed.flags.has('tree')
-  const 互斥项 = (['repairs', 'export', 'tree', 'lines'] as const).filter((k) => (k === 'lines' ? parsed.options.has('lines') : parsed.flags.has(k)))
-  if (互斥项.length > 1) {
-    io.err(`daluo log: \`--${互斥项.join('` / `--')}\` 互斥（修复账 / 日志导出 / 因果树 / 事件尾部只能取一个）——只给一个`)
+  /**
+   * `--salvage`（2026-11-25）：日志损坏时的**只读抢救读**——可与 `--lines` 同用（它读的正是「尾部 N 条」），
+   * 与 `--repairs` / `--export` / `--tree` 三个出口互斥（那三个各自定义输出格式）。
+   */
+  const 抢救 = parsed.flags.has('salvage')
+  const 互斥项 = (['repairs', 'export', 'tree'] as const).filter((k) => parsed.flags.has(k))
+  const 冲突 = 抢救 ? 互斥项 : [...互斥项, ...(parsed.options.has('lines') ? ['lines' as const] : [])]
+  if (冲突.length > 1 || (抢救 ? 冲突.length > 0 : false)) {
+    io.err(`daluo log: \`--${冲突.join('` / `--')}\` 互斥（${抢救 ? '抢救读只能与 --lines 同用' : '修复账 / 日志导出 / 因果树 / 事件尾部只能取一个'}）——只给一个`)
     return EXIT.input
   }
 
@@ -203,6 +212,29 @@ export async function runLogCommand(argv: string[], io: LogCommandIO): Promise<n
       io.err(`daluo log: ${error instanceof Error ? error.message : String(error)}`)
       return EXIT.error
     }
+    return EXIT.ok
+  }
+
+  /**
+   * 抢救读出口（2026-11-25）：`readEventsSalvage` 逐行校验、**坏行跳过并记账**，其余事件照常给尾部 N 条。
+   * 为什么要它：真相读（`readTailEvents` / `EventLog.restore`）遇到校验和不匹配必须 fail loud（那是纪律），
+   * 于是「日志坏了」成了死路——用户既看不到内容也查不出原因。这条通道**只读、显式、带报告**，不削弱真相读。
+   */
+  if (抢救) {
+    const r = await readEventsSalvage(file)
+    io.out(`${basename(file)}  ·  抢救读：${r.events.length} 条可读事件、跳过 ${r.skipped.length} 行`)
+    if (r.skipped.length > 0) {
+      const 上限 = 10
+      for (const s of r.skipped.slice(0, 上限)) io.err(`  ⚠ 跳过第 ${s.line} 行：${s.reason}`)
+      if (r.skipped.length > 上限) io.err(`  ⚠ 另有 ${r.skipped.length - 上限} 行被跳过（同上，逐行原因略）`)
+      io.err('  说明：这些行**没有**被修改或删除，只是本次没读——真相读仍会按纪律拒读该文件。')
+    }
+    const 尾部 = r.events.slice(-lines)
+    if (尾部.length === 0) {
+      io.out('（没有可读事件）')
+      return EXIT.ok
+    }
+    for (const event of 尾部) io.out(渲染事件(event))
     return EXIT.ok
   }
 

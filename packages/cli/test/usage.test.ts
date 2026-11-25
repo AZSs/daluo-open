@@ -185,6 +185,33 @@ describe('当前压力（G7-20，spec/token-meter.md）：与累计账是两个�
   })
 })
 
+describe('损坏**归因**（2026-11-25）：校验和不匹配与 JSON 坏要分得开', () => {
+  it('★ 内容被改过（校验和 mismatch）⇒ 归因 checksum，并指路 `--salvage`', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'tampered.jsonl')
+    const { writeFile } = await import('node:fs/promises')
+    const { checksumOf } = await import('../../../packages/core/src/session/storage/jsonl-lines.ts')
+    const 事件 = { sessionId: 's1', seq: 1, ts: '2026-11-25T00:00:00.000Z', type: 'message/user', content: '一' }
+    // 写入时算的是「一」的校验和，磁盘上放「二」——JSON 合法、schema 合法，只有校验和对不上
+    await writeFile(file, `${JSON.stringify({ ...事件, content: '二', $sha256: checksumOf(事件) })}\n`, 'utf8')
+    const r = await usageForLog(file, 'tampered.jsonl')
+    expect(r.corrupt).toBe(true)
+    expect(r.corruptReason).toBe('checksum')
+    const text = renderUsage([r])
+    expect(text, '归因要印出来，不是一句「解析失败」').toContain('校验和不匹配')
+    expect(text, '并指路抢救读').toContain('--salvage')
+  })
+
+  it('★ 不是 JSON ⇒ 归因 parse（与上一条区分开）', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'garbage.jsonl')
+    await (await import('node:fs/promises')).writeFile(file, '{ not json\n', 'utf8')
+    const r = await usageForLog(file, 'garbage.jsonl')
+    expect(r.corruptReason).toBe('parse')
+    expect(renderUsage([r])).not.toContain('校验和不匹配')
+  })
+})
+
 describe('只读纪律：算用量不改会话文件（spec/session-replay.md 决策 3）', () => {
   it('★ 对末行残行的会话跑 usageForDir：文件字节不变、无修复账（修前必红）', async () => {
     const dir = await tempDir()
@@ -265,7 +292,7 @@ describe('损坏可见性：末行残行必须让使用者知道（G3-38 / spec/
     const r = await usageForLog(file, 'broken.jsonl')
     expect(r.corrupt).toBe(true)
     expect(r.truncated).toBeUndefined() // 两条出口互斥：throw 类损坏走 corrupt
-    expect(renderUsage([r])).toContain('[corrupt]')
+    expect(renderUsage([r])).toContain('[corrupt：')
   })
 })
 
@@ -306,7 +333,7 @@ describe('缺账不当 0：行级 / 合计（0 是花了 0，这里是不知道�
     const file = join(dir, 'broken.jsonl')
     await (await import('node:fs/promises')).writeFile(file, '{ not json\n', 'utf8')
     const text = renderUsage([await usageForLog(file, 'broken.jsonl')])
-    expect(text).toContain('[corrupt]')
+    expect(text).toContain('[corrupt：')
     expect(text).toContain('用量未知')
     expect(text, '读不出来不是 provider 没给').not.toContain('provider 未回缓存指标')
     expect(text).not.toMatch(/0\/0 轮有账/)
