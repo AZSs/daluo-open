@@ -450,14 +450,17 @@ describe('SESSION_SEARCH_PROMPT（装配 session_search 工具时追加，静态
   })
 })
 
-describe('多工件产出的并行指引（2026-09-15 补；起因：站点 5 章互不依赖却单跑串行）', () => {
-  it('★ subagent 指引：覆盖「多工件产出可 fan-out」，并明确「单工件内部别拆」', () => {
-    expect(SUBAGENT_PROMPT).toContain('多工件产出')
+describe('多工件产出的并行指引（2026-09-15 补；2026-11-25 限缩为「用户明确要的」）', () => {
+  it('★ subagent 指引：**用户明确要求的**多个工件可 fan-out，并明确「单工件内部别拆」', () => {
+    // 2026-11-25 改口径：原来写的是无条件的「多工件产出」，模型读成「分析类任务也该产出多个文件」，
+    // 于是自造了 7 份报告（见下面「交付物范围」那组判据）。现在限定为「用户明确要求的」。
+    expect(SUBAGENT_PROMPT).toContain('用户明确要求的多个工件')
     expect(SUBAGENT_PROMPT).toContain('别拆') // 反面也说清：单工件内部步骤天然串行，拆了只多信任跳转
   })
 
-  it('★ workflow 指引：多工件同样用 DAG；有依赖的加 dependsOn（如总览依赖各章）', () => {
+  it('★ workflow 指引：多工件同样用 DAG（限用户明确要的那批）；有依赖的加 dependsOn', () => {
     expect(WORKFLOW_PROMPT).toContain('多工件产出同理')
+    expect(WORKFLOW_PROMPT).toContain('不要自己发明')
     expect(WORKFLOW_PROMPT).toContain('dependsOn')
   })
 })
@@ -516,5 +519,30 @@ describe('ASK_PROMPT（装配 ask_user_question 时追加）', () => {
     expect(p).toContain('（推荐）')
     expect(p).toContain('对话澄清不要用它')
     expect(p, '计划模式那条：问方案，不问「计划行不行」').toContain('exit_plan_mode')
+  })
+})
+
+/**
+ * 交付物范围（2026-11-25 现场）：用户只问「具体分析下这些项目」，助手自己写了 7 份
+ * `.daluo/analysis/*.md`（148K），并因此触发「改过文件必须验证」的完成门（9 分钟 verify.sh +
+ * 独立复核）。根因是提示词里「多工件产出」被写成了一条**主动**引导，而「别自作主张造文件」没有。
+ *
+ * 判据钉两半：① 核心纪律里有「回复即交付」（且点名「用户明确要文件/报告」这个前提）；
+ * ② 子代理/工作流那两条引导被**限缩**成「用户明确要求的」，不再是无条件鼓励产出工件。
+ */
+describe('交付物范围（回复即交付，不自作主张写文件）', () => {
+  it('★ 核心纪律：没被要文件就不要落盘，答案写在回复里', () => {
+    const p = assembleSystemPrompt({})
+    expect(p).toContain('回复即交付')
+    expect(p).toContain('除非他明确要「文件 / 报告 / 文档 / 落盘」')
+    expect(p, '要说清代价：写文件 = 改工作区 + 触发验证门').toContain('写文件是**改工作区**')
+  })
+
+  it('★ 多工件引导被限缩（不再是「可以 fan-out 一批自己定的交付物」）', () => {
+    const 子 = assembleSystemPrompt({ subagent: true })
+    expect(子).toContain('用户明确要求的多个工件')
+    expect(子, '旧的无限定说法不复存在').not.toContain('**多工件产出**（多页面')
+    const 流 = assembleSystemPrompt({ workflow: true })
+    expect(流).toContain('限「用户明确要的那批交付物」，不要自己发明')
   })
 })
