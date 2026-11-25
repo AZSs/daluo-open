@@ -1,11 +1,12 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { Context } from '@daluo/cordis'
 import { AgentRunner, type ToolEventAgent } from '../../src/agent/runner.ts'
-import { resetAsyncAgentRegistry } from '../../src/agent/async-agent.ts'
+import { resetAsyncAgentRegistry, SUBAGENTS_DIR } from '../../src/agent/async-agent.ts'
 import type { Tool } from '../../src/agent/tool.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
@@ -46,7 +47,7 @@ const 假工具 = (name: string): Tool => ({
 })
 
 /** 预置响应序列（同 `subagent-roles-wiring.test.ts` 的桩）；`延迟` 用来把后台子代理拉长到主 run 之后。 */
-function 捕获Llm(responses: { content?: string | null; toolCalls?: LlmToolCall[] }[], 延迟毫秒 = 0) {
+function 捕获Llm(responses: { content?: string | null; toolCalls?: LlmToolCall[]; usage?: { prompt_tokens: number; completion_tokens: number; cached_tokens?: number } }[], 延迟毫秒 = 0) {
   let n = 0
   const fetchMock = vi.fn(async () => {
     const r = responses[Math.min(n, responses.length - 1)]!
@@ -64,6 +65,7 @@ function 捕获Llm(responses: { content?: string | null; toolCalls?: LlmToolCall
             : {}),
         },
       }],
+      ...(r.usage !== undefined ? { usage: r.usage } : {}),
     }), { status: 200, headers: { 'Content-Type': 'application/json' } })
   })
   const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'main-model' }, fetchMock as unknown as typeof fetch)
@@ -133,5 +135,69 @@ describe('刀73：子执行体的工具事件带归属，后台的不混进父�
     await new Promise((r) => setTimeout(r, 900))
     expect(事件.filter((n) => n === 'read_file'), '后台子代理的事件一条都不该进父通道').toEqual([])
     expect(事件, '主代理自己那次 subagent 调用照旧在').toContain('subagent')
+
+    /**
+     * **后台子代理没有人工确认通道**（2026-11-25，对齐 claudecode `canShowPermissionPrompts=!isAsync`
+     * 与 codex 的 `AskForApproval::Never`）：ask 通道不继承 ⇒ 需要批准的操作走 policy 的 fail-safe 拒；
+     * 同时子会话提示里要写明这件事，否则模型会拿一条注定被拒的命令反复重试。
+     */
+    const 父日志 = await EventLog.restore(join(dir, 'main.jsonl'))
+    const start = 父日志.snapshot().find((e) => e.type === 'subagent/start')
+    const 子会话 = (start as { subagentId: string }).subagentId
+    const 子日志 = await readFile(join(SUBAGENTS_DIR, `${子会话}.jsonl`), 'utf8')
+    expect(子日志, '子会话里写明了后台纪律').toContain('后台运行纪律')
+    expect(子日志).toContain('没有人能当场回答你的确认请求')
+  })
+
+  it('★ 后台不继承 ask 通道（接线：三个通道都受静默闸控制）', async () => {
+    const src = await readFile(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'agent', 'runner.ts'), 'utf8')
+    expect(src).toContain('静默 !== true && input.askUser')
+    expect(src).toContain('静默 !== true && input.askPermission')
+    expect(src).toContain('静默 !== true && input.sessionGrants')
+  })
+})
+
+/**
+ * 活动面板要的两格数据（2026-11-25）：**父调用 id**（把子执行体挂回父卡 / 父卡收尾时撤行）与
+ * **子运行的实测 usage**（`↓ N tokens`，对齐 claudecode）。两者都必须**带归属**回传——
+ * 只有 id 与 token 数、没有归属，壳就没法知道「这些数属于哪一行」。
+ */
+describe('活动面板：子执行体带回 parentCallId 与 usage', () => {
+  it('★ 子代理事件的 agent 带 parentCallId；usage 经 onAgentUsage 带上归属回传', async () => {
+    const dir = await tempDir()
+    const { llm } = 捕获Llm([
+      { toolCalls: [{ id: 'c-parent', type: 'function', name: 'subagent', arguments: JSON.stringify({ task: '看日志', role: 'log-forensics' }) }] },
+      { toolCalls: [{ id: 'c2', type: 'function', name: 'read_file', arguments: JSON.stringify({ path: '/tmp/x.txt' }) }], usage: { prompt_tokens: 20_000, completion_tokens: 300, cached_tokens: 12_000 } },
+      { content: '读完了', usage: { prompt_tokens: 21_000, completion_tokens: 150 } },
+      { content: '汇总完成', usage: { prompt_tokens: 40_000, completion_tokens: 200 } },
+    ])
+    const logFile = join(dir, 'main.jsonl')
+    const 子事件: { toolName: string; agent?: ToolEventAgent }[] = []
+    const 子用量: { agent: ToolEventAgent; promptTokens: number; completionTokens: number }[] = []
+    const result = await new AgentRunner().run({
+      prompt: '派子代理', sessionId: 'main_usage_1', logFile, llm, decision: new Context(),
+      tools: [假工具('read_file')], enableSubagent: true, subagentRoles: 角色,
+      onToolCall: (e) => { if (e.agent !== undefined) 子事件.push({ toolName: e.toolName, agent: e.agent }) },
+      onAgentUsage: (e) => 子用量.push({ agent: e.agent, promptTokens: e.promptTokens, completionTokens: e.completionTokens }),
+    })
+    expect(result.reply).toBe('汇总完成')
+
+    const log = await EventLog.restore(logFile)
+    const start = log.snapshot().find((e) => e.type === 'subagent/start')
+    const 子会话 = (start as { subagentId: string }).subagentId
+
+    expect(子事件.length).toBeGreaterThan(0)
+    for (const e of 子事件) {
+      expect(e.agent?.parentCallId, '哪一次调用派的（父调用 id）').toBe('c-parent')
+      expect(e.agent?.id).toBe(子会话)
+    }
+    // usage：子运行每轮一条，全部带归属；**主代理自己的两轮不进这里**
+    expect(子用量.length, '子的两轮请求各一条').toBe(2)
+    for (const u of 子用量) {
+      expect(u.agent.id).toBe(子会话)
+      expect(u.agent.parentCallId).toBe('c-parent')
+      expect(u.promptTokens).toBeGreaterThan(0)
+    }
+    expect(子用量.reduce((n, u) => n + u.promptTokens, 0), '两轮合计 = 41k').toBe(41_000)
   })
 })

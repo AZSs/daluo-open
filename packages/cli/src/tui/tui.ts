@@ -372,6 +372,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
     onToolCall: (e: ToolCallEvent) => void,
     onToolResult: (e: ToolResultEvent) => void,
     images?: readonly { path: string; mediaType: string; bytes: number; width?: number; height?: number }[],
+    onAgentUsage?: (e: { agent: { kind: 'subagent' | 'workflow-node' | 'teammate' | 'verify'; id: string; label?: string; parentCallId?: string }; promptTokens: number; completionTokens: number }) => void, // 子执行体 usage（活动面板）
   ): Promise<RunResult> => {
     // 压缩还在飞就先等它（见 `压缩中` 的注释：同一份日志不能有两个写者）
     if (压缩中 !== undefined) await 压缩中
@@ -389,8 +390,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
         // 用户附的图（刀72）：引用进事件、字节在磁盘（`message/user.images`）
         ...(images === undefined || images.length === 0 ? {} : { images: [...images] }),
         // 工具进度（G2/刀3）：结构透传，由 screen 的 pushToolCall/resolveTool 落行并配对状态
-        onToolCall,
-        onToolResult,
+        onToolCall, onToolResult, ...(onAgentUsage !== undefined ? { onAgentUsage } : {}),
       })
       /**
        * 金额（刀25 改口径）：core 给的 `r.cost` 是**这一轮**的（`BudgetState` 每次 `run()` 新建）——

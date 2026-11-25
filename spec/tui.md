@@ -236,3 +236,27 @@ B2 的 TUI 只有 `packages/cli/src/tui/app.ts` 72 行：固定 header + 单列�
 **判据**：`packages/cli/test/tui-preview.test.ts` 6 条（布局/首屏窗口/滚动 clamp/行号与目标标记/补空/
 二进制与非 UTF-8/读不到）；`tui-interactive-e2e.test.ts` 的真 pty 用例：模型 `open_file` ⇒ 右栏出现文件
 内容与目标行、**输入区仍可打字**、`Esc` 关闭后预览消失而草稿还在。
+
+## 演进：子执行体**活动面板**（2026-11-25，对齐 claudecode）
+
+**问题**：上一轮把子代理/验证者/成员的工具卡从主面板拿掉了（它们不该混进主代理的消息流），
+代价是**长任务期间屏上什么都不说**——用户实机截图：一个 workflow 跑了 `8m51s`，除了状态栏
+`运行中 8m51s · workflow 8m25s` 之外没有任何进展；而 claudecode 在**输入框下方**有一块常驻面板
+（`CoordinatorAgentStatus.tsx`，每行 `名字 · 描述 · 耗时 · ↓ N tokens`，点进去有详情弹层）。
+
+**落法**：主面板仍只有父级卡（`subagent` / `verify_work` / `workflow` 的调用行与结果），
+另在**输入框上方**画一块活动面板：一行一个**在跑**的子执行体（子代理 / 验证者 / 成员 / 工作流节点），
+说清「谁 · 最新工具 · 跑了多久 · 几次调用 · ↓tokens」。空数组时一块都不占（空闲不占高）。
+
+**数据从哪来**（不新增事件、不读子日志）：
+- 子执行体的工具事件本来就有（`onToolCall` 带 `ToolEventAgent`），按 `id`（子会话）聚合成一行；
+- 新增 `ToolEventAgent.parentCallId`（来自 `AskOrigin.parentToolCallId`）：父调用收尾时据此撤行；
+- 新增 `RunInput.onAgentUsage`：子运行每轮实测 usage 带上归属回传（`runSubagent` 接 `StepContext.onUsage`
+  再转发），面板的 `↓tokens` 用它。后台（静默）子运行不发——它不属于当前屏上的活动面板。
+
+**判据**：`packages/cli/test/tui-tool-agent.test.ts`（活动行开/更新、`↓tokens` 只在有账时出现、
+父调用收尾撤行、超过 4 个折行、整轮结束清空）+ `packages/core/test/agent/subagent-event-agent.test.ts`
+（真 runner：子事件带 `parentCallId`、usage 带归属回传且主代理自己的账不进）。
+
+**边界（如实记）**：① 耗时按「第一次见到它」算，与子会话自己的 `duration_ms` 可能差几百毫秒；
+② 后台子代理**不在**这块面板（它走状态栏 `↳N 后台` 与 `/status`）——两处不重复报同一件事。

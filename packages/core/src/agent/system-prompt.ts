@@ -158,6 +158,16 @@ export const ASK_PROMPT = `提问与澄清：环境提供 ${ASK_USER_QUESTION} �
 - **对话澄清不要用它**：「你刚才说的是什么意思」「消息像没发完」「你想让我做什么」这类直接用文本回一句问——把一句话的对话升级成选择题是更重的打扰。
 - 计划模式下用它澄清需求或在方案间选择；**不要**用它问「计划行不行 / 要不要开始」——那是 ${EXIT_PLAN_MODE} 的职责。`
 
+/**
+ * 后台子代理的运行纪律（2026-11-25）：后台跑**没有人工确认通道**（`runner.runSubagent` 不继承
+ * `askUser`/`askPermission`/`sessionGrants`）——需要用户批准的操作会被 policy 按 fail-safe **拒**。
+ * 不写这句，模型会拿一条注定被拒的命令反复重试；写清「换一个不需要确认的做法」才是它该做的事。
+ *
+ * 对齐：claudecode 的 `canShowPermissionPrompts` 默认 `!isAsync`（后台不弹）；codex 把子代理
+ * approval 钉成 `AskForApproval::Never`。三家一致：后台子运行不向人提问。
+ */
+export const BACKGROUND_CHILD_PROMPT = `后台运行纪律：你在**后台**跑，没有人能当场回答你的确认请求——需要用户批准的操作一律会被拒（fail-safe），不要反复重试同一条。换一个不需要确认的做法；确实绕不开的，把「需要人批什么、为什么」写进最终回报，由主代理去问人。`
+
 /** 独立验证行为指引（装配 verify_work 工具时追加——把「我觉得没问题」换成「独立代理证伪过」）。 */
 export const VERIFY_PROMPT = `独立验证：环境提供 ${VERIFY_WORK} 工具（起独立验证者做对抗性复检）。交付前对**关键主张**用它——尤其：改动涉及外部行为、你只是推断「应该没问题」、或你的验证只到「跑过一条看起来是测试的命令」这一层。验证者在独立会话里自己读文件、自己跑测试，任务是**证伪**；判定三值 verified / falsified / inconclusive。拿到 falsified 先修复或改判 blocked，不要直接收尾；拿不到证据时它会给 inconclusive——那是诚实结论，不是绿灯。`
 

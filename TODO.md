@@ -395,6 +395,17 @@
 - [x] **配置边界校验（V4）** — ✅ 已修：`positiveLimit`（构造时 fail loud，测试遍历 `[0,-1,1.5,NaN,MAX_SAFE_INTEGER+1]`）。**理由**：`0` 不是 undefined，`?? 默认值` 兜不住——坏配置会静默生效成「任何操作都撞上限」
 
 ### CLI / 产品
+- [x] **子执行体活动面板 + 后台不弹授权**（2026-11-25，对齐 claudecode / codex）—— **已落**：
+  - **面板**：输入框上方一行一个在跑的子执行体（子代理 / 验证者 / 成员 / 工作流节点）：谁 · 最新工具 · 耗时 ·
+    次数 · `↓tokens`；空时零行、不挤消息区。数据 = 已有 `onToolCall`（带归属）+ 新增
+    `ToolEventAgent.parentCallId`（父调用收尾据此撤行）+ `RunInput.onAgentUsage`（子运行每轮实测 usage 带归属回传）。
+  - **权限**：后台（`静默`）子代理**不继承** ask 通道 ⇒ policy fail-safe 拒 + `BACKGROUND_CHILD_PROMPT` 写明
+    「换一个不需要确认的做法」；前台仍继承（`spec/permission-provenance.md` 决策 1 不变）。对齐
+    claudecode `canShowPermissionPrompts=!isAsync` 与 codex `AskForApproval::Never`。
+  - 判据：`packages/cli/test/tui-tool-agent.test.ts`（活动行开/更新、`↓tokens` 只在有账时出现、父卡收尾撤行、
+    超 4 个折行、整轮清空）+ `packages/core/test/agent/subagent-event-agent.test.ts`（真 runner：`parentCallId`、
+    usage 归属、后台纪律进子日志、三个通道的静默闸接线）。
+  - spec：`tui.md` 演进节 + `permission-provenance.md` 决策 6。
 - [x] **子执行体的工具事件不再进主面板**（2026-11-25，用户截图：子代理工具卡铺满主面板）—— **已落**：
   `screen.ts` 的 `pushToolCall` 在带 `agent` 归属时**直接不追加条目**（前台/后台统一；后台本来就走 `静默`），
   主面板只留父级 `subagent` / `verify_work` 那一张卡；子会话轨迹在它自己的日志里（`daluo log <子会话>`）。

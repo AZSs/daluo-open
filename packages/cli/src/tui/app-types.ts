@@ -272,6 +272,8 @@ export interface TuiAppProps {
      * 缺省不传 = 纯文本那一轮（老调用点一字不改）。
      */
     images?: readonly 编辑区图片[],
+    /** 子执行体的实测 usage（2026-11-25）：活动面板的 `↓ N tokens`。 */
+    onAgentUsage?: (e: { agent: { kind: 'subagent' | 'workflow-node' | 'teammate' | 'verify'; id: string; label?: string; parentCallId?: string }; promptTokens: number; completionTokens: number }) => void,
   ) => Promise<RunResult>
   /** `!` 本机命令（刀21）：走 core 的同一条 dispatch，但**不落事件**（口径与理由见 `tui/shell-mode.ts`）。 */
   runShell: (
