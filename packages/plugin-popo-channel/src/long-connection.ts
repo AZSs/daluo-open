@@ -119,6 +119,16 @@ export class PopoLongConnection {
   private 标识: LongConnectionStatus['state'] = 'idle'
   private connected = false
   private stopped = false
+  /**
+   * 连接代次：`start()` / `stop()` 各推进一次，`connect()` 把它带进 token 往返。
+   *
+   * **为什么需要它**（2026-11-25 真机缺陷）：`getOnceToken()` 是一次网络往返，而一次性命令
+   * （`daluo tools` / `run`）常常在这笔往返落定**之前**就 dispose。只查 `stopped` 挡不住
+   * 「stop 之后又 start」的重配路径（`stopped` 已被重置成 false），于是**上一轮的迟到 token
+   * 会建出一个没人负责关闭的 socket**——它 ref 着事件循环，命令做完也不退出（exit 124）。
+   * 代次把「这条 token 属于哪一轮」显式化：落定后对不上就作废，一个 socket 都不建。
+   */
+  private 代次 = 0
   private lastError = ''
   private robotUidFromToken = ''
   private readonly seen = new Map<string, true>()
@@ -143,7 +153,8 @@ export class PopoLongConnection {
   start(): void {
     if (this.socket !== null) return
     this.stopped = false
-    void this.connect().catch((error: unknown) => {
+    const 代次 = ++this.代次
+    void this.connect(代次).catch((error: unknown) => {
       this.lastError = error instanceof Error ? error.message : String(error)
       安全日志(this.deps.logger, 'warn', `建立长连接失败：${this.lastError}`)
       this.scheduleReconnect()
@@ -153,6 +164,7 @@ export class PopoLongConnection {
   /** 断开并清掉定时器（幂等）。 */
   stop(): void {
     this.stopped = true
+    this.代次 += 1
     this.标识 = 'stopped'
     this.connected = false
     this.clearTimers()
@@ -190,10 +202,12 @@ export class PopoLongConnection {
     const delay = this.backoffDelay()
     this.attempt += 1
     this.标识 = 'reconnecting'
+    // 重连同属「这一轮连接」：定时器跑起来时若已 stop（或已重配）⇒ 代次对不上，connect 自行作废。
+    const 代次 = this.代次
     安全日志(this.deps.logger, 'debug', `${String(delay)}ms 后重连（第 ${String(this.attempt)} 次）`)
     this.reconnectTimer = this.timers.setTimeout(() => {
       this.reconnectTimer = null
-      void this.connect().catch((error: unknown) => {
+      void this.connect(代次).catch((error: unknown) => {
         this.lastError = error instanceof Error ? error.message : String(error)
         安全日志(this.deps.logger, 'warn', `重连失败：${this.lastError}`)
         this.scheduleReconnect()
@@ -211,10 +225,16 @@ export class PopoLongConnection {
     return `${base}${suffix}?${params.toString()}`
   }
 
-  private async connect(): Promise<void> {
-    if (this.stopped) return
+  /**
+   * 建立连接。`代次` = 发起它的那一轮（`start()` / 重连定时器给的）；token 往返途中被 `stop()`
+   * 或被新一轮 `start()` 取代 ⇒ **落定后一律不建 socket**（见 `代次` 字段的注释：漏了这一查，
+   * 一次性命令会被一个没人关的 socket 吊住、永不退出）。
+   */
+  private async connect(代次: number): Promise<void> {
+    if (this.stopped || 代次 !== this.代次) return
     this.标识 = 'connecting'
     const { onceToken, robotUid } = await this.deps.api.getOnceToken()
+    if (this.stopped || 代次 !== this.代次) return
     if (robotUid !== '') this.robotUidFromToken = robotUid
     const target = this.buildUrl(onceToken)
     安全日志(this.deps.logger, 'debug', `连接 ${target.replace(/auth_token=[^&]+/, 'auth_token=***')}`)
