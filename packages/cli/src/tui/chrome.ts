@@ -13,10 +13,11 @@ import { createElement as h } from 'react'
 import { Box, Text } from 'ink'
 import { CONTINUATION, GLYPH, mark } from './layout.ts'
 import { highlightMatch } from './highlight-match.ts'
-import { clipToWidth, displayWidth, sliceColumns } from './text-width.ts'
+import { 反色列区间, 选中区间 } from './selection.ts'
+import { clipToWidth, displayWidth, sliceColumns, 去Sgr } from './text-width.ts'
 import { dialogHint, dialogRows, type DialogState } from './dialog.ts'
 import type { EditorState } from './editor.ts'
-import { 空对话, lineColor, visibleBodyLines, type TuiModel } from './screen.ts'
+import { bodyLines, 空对话, lineColor, visibleBodyLines, type TuiModel } from './screen.ts'
 import { statusLine, type StatusInput } from './status-bar.ts'
 import { promptHint, promptRows, type PendingPrompt, type PromptRow, type PromptState } from './prompt.ts'
 import { DARK, type Theme } from './theme.ts'
@@ -66,6 +67,8 @@ export function bodyView(o: {
   主题?: Theme
   /** 搜索命中的词（刀83）：原样透传给 `bodyRows`（染色在那一层做）。 */
   关键词?: string
+  /** 鼠标拖选（刀94）：作用在**渲染行**上，由 `bodyRows` 上反色。 */
+  选中?: import('./selection.ts').选区 | null
 }): ReturnType<typeof h>[] {
   const 主题 = o.主题 ?? DARK
   if (o.dialog !== null) {
@@ -117,10 +120,23 @@ export function bodyRows(o: {
    * React 元素，判据碰不到里面的文本）。
    */
   关键词?: string
+  选中?: import('./selection.ts').选区 | null
 }): string[] {
   const 行 = bodyRowsRaw(o)
   const 词 = o.关键词?.trim() ?? ''
-  return 词 === '' ? 行 : 行.map((l) => (l === '' ? l : highlightMatch(l, 词)))
+  const 染过 = 词 === '' ? 行 : 行.map((l) => (l === '' ? l : highlightMatch(l, 词)))
+  if (o.选中 === undefined || o.选中 === null || o.helpOpen) return 染过
+  // 拖选（刀94）：把「窗口里的第 i 行」换算成**绝对正文行号**再上反色——补在顶上的空行不是正文行。
+  const 全 = bodyLines(o.model, o.主题 ?? DARK, o.宽)
+  const 可见行数 = visibleBodyLines(o.model, o.height, o.主题 ?? DARK, o.宽).length
+  const maxTop = Math.max(0, 全.length - o.height)
+  const 起 = o.model.follow ? Math.max(0, 全.length - 可见行数) : Math.min(Math.max(0, o.model.scrollTop), maxTop)
+  const 上补 = 空对话(o.model) ? 0 : Math.max(0, o.height - 可见行数)
+  return 染过.map((l, i) => {
+    const row = 起 + (i - 上补)
+    const r = row < 0 ? undefined : 选中区间(o.选中!, row, displayWidth(去Sgr(l)))
+    return r === undefined ? l : 反色列区间(l, r.from, r.to)
+  })
 }
 
 /** 不染色的版本（刀83 拆出来）：`bodyRows` 负责在它上面加搜索高亮。 */
@@ -131,6 +147,7 @@ function bodyRowsRaw(o: {
   height: number
   宽?: number
   主题?: Theme
+  选中?: import('./selection.ts').选区 | null
 }): string[] {
   const 行 = o.helpOpen ? [...o.help.lines] : visibleBodyLines(o.model, o.height, o.主题 ?? DARK, o.宽)
   const 缺 = Math.max(0, o.height - 行.length)

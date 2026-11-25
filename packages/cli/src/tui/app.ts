@@ -31,8 +31,8 @@ import { createElement as h, useEffect, useRef, useState, useSyncExternalStore }
 import { useInput, usePaste, useStdout } from 'ink'
 import type { SessionCompactBudget } from '@daluo/core'
 import {
-  applyReasoningDelta, applyStreamDelta, bodyLines, clearMessages, emptyTui, finishAssistant, historyNext, historyPrev, initialModel,
-  pushSystem, pushToolCall, resolveTool, scrollByLines, scrollReadout, submitUser, toggleFolds,
+  applyReasoningDelta, applyStreamDelta, clearMessages, emptyTui, finishAssistant, historyNext, historyPrev, initialModel,
+  pushSystem, pushToolCall, resolveTool, scrollReadout, submitUser, toggleFolds,
   type TuiEntry, type TuiModel, agentLines, clearAgents, 记代理用量 } from './screen.ts'
 import {
   clearEditor, deleteForward, deleteToLineStart, editorAt,
@@ -50,7 +50,8 @@ import { dialogMove, openDialog, type DialogItem, type DialogState } from './dia
 import { panelActions, type SwitchPayload } from './panels.ts'
 import { useLlmBudget } from './llm-budget.ts'
 import type { ModelChoice } from './models.ts'
-import { 关鼠标, 开鼠标, 是鼠标序列, 滚轮行数 } from './mouse.ts'
+import { 关鼠标, 开鼠标, 处理滚轮, 是鼠标序列, 滚动消息区 } from './mouse.ts'
+import { use鼠标选中 } from './selection.ts'
 import { 是Shell输入, shellActions } from './shell-mode.ts'
 import { useDraftTools } from './draft.ts'
 import type { Theme } from './theme.ts'
@@ -65,7 +66,7 @@ import { statusItems, switchNotice } from './sessions.ts'
 import { formatTokens, type StatusInput } from './status-bar.ts'
 import { 状态素材 as statusFacts } from './status-facts.ts'
 import { use后台读数 } from './background-agents.ts'
-import { bodyHeight, contentWidth, headerLine, shortenPath } from './layout.ts'
+import { bodyHeight, contentWidth, headerLine, PAGE_MARGIN, shortenPath } from './layout.ts'
 import { frameView } from './frame.ts'
 import { use预览 } from './preview.ts'
 import { useLiveReadout } from './live-readout.ts'
@@ -329,7 +330,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const 队列行 = queueLine(队列, 内容宽)
   const height = bodyHeight(termRows, editorRows + menuRows + 提问行数 + (队列行 === null ? 0 : 1) + agentLines(model.agents, Date.now(), formatTokens).length) // 末项 = 子执行体活动面板行数（2026-11-25）
   // 右侧预览栏（issue #89）：模型 open_file 请求 → 非模态侧栏；输入区与消息区滚动状态都不动。
-  const 预览 = use预览({ 会话文件: 会话.logFile, 高: height })
+  const 预览 = use预览({ 会话文件: 会话.logFile, 高: height }); const 预览视图 = 预览.视图(height, 内容宽)
 
   // 帮助面板（刀11）：**占用消息区**（同一块 body 区域），所以上面的 `height` 不用改。
   // 内容来自 `commands.ts` 的 `helpLines()`；开窗在这里算（`top` 每次都被夹过，状态不会漂）。
@@ -345,8 +346,8 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    */
   const 显示模型 = 体搜.模型 ?? model
   const 滚动读数 = scrollReadout(显示模型, height, 主题, 内容宽) // 刀80（实现在 `screen.ts`）
-  // 刀85/86（实现在 `live-readout.ts`）：忙或有工具在跑才订阅定时器，空闲时一个都不开
-  const 活读数 = useLiveReadout({ model, busy, ...(轮起 !== undefined ? { 起: 轮起 } : {}) })
+  const 活读数 = useLiveReadout({ model, busy, ...(轮起 !== undefined ? { 起: 轮起 } : {}) }) // 刀85/86：忙或有工具在跑才订阅
+  const 选中 = use鼠标选中({ model, height, 宽: 预览视图?.左宽 ?? 内容宽, 主题, 内容顶: 3, 内容左: PAGE_MARGIN + 1, 回执: (line) => setModel((m) => pushSystem(m, line)) }) // 刀94：拖选（内容顶 = 表头 1 + 线 1）
 
   // 第一次敲 `@` 才取索引（刀10，懒加载）；取到前列表显示「正在索引」。
   useEffect(() => {
@@ -631,17 +632,17 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     // kitty 协议终端对同一按键会发 press + release 两个事件——只认 press，避免重复插入。
     if (key.eventType === 'release') return
     const half = Math.max(1, Math.floor(height / 2))
-    const scroll = (delta: number): void =>
-      setModel((m) => scrollByLines(m, delta, bodyLines(m, 主题, 预览视图?.左宽 ?? 内容宽).length, height))
+    const scroll = (delta: number): void => { setModel((m) => 滚动消息区(m, delta, { height, 主题, 宽: 预览视图?.左宽 ?? 内容宽 })) }
 
-    // ⓪‴ 鼠标滚轮（刀49）：先于所有浮层；符号对齐规则见 `mouse.ts` 的 `滚轮行数` 头注。
-    const 轮 = 滚轮行数(input)
-    if (轮 !== 0) {
-      if (dialog !== null) setDialog((s) => (s === null ? s : dialogMove(s, -轮)))
-      else if (helpOpen) setHelpTop((t) => scrollPanel(t ?? 0, -轮, helpLines(内容宽).length, height))
-      else scroll(轮)
-      return
-    }
+    // ⓪‴ 鼠标滚轮（刀49；处置搬在 `mouse.ts` 的 `处理滚轮`）：面板 > 帮助 > 消息区。
+    if (处理滚轮(input, {
+      面板开: dialog !== null, 帮助开: helpOpen,
+      移面板: (n) => setDialog((s) => (s === null ? s : dialogMove(s, -n))),
+      翻帮助: (n) => setHelpTop((t) => scrollPanel(t ?? 0, -n, helpLines(内容宽).length, height)),
+      滚动: scroll,
+    })) return
+    // ⓪‴′ 鼠标拖选（刀94，对齐 claudecode）：左键按下/拖动/松开 → 选区 → 松开即复制。
+    if (选中.处理(input)) return
     // ⓪⁗ 滚轮**之外**的鼠标事件（刀52）：点击 / 拖动 / 松开也是同一套 SGR 序列，而 ink 不认它们 ——
     // 不在这里吞掉，就会被当成「用户打了这些字符」插进输入区（实机：点一下消息区长出
     // `› [<0;21;33M[<0;21;33M`，按下与松开的各一条）。与滚轮同一位置：**先于所有浮层**，
@@ -785,8 +786,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   // 消息区 / 状态栏（刀18 / 刀19）搬在 `chrome.ts`：它们的形状只看**各自的入参**（对话框状态、
   // 帮助窗口、消息模型），不碰组件里那一堆 state。这里只做「谁让位给谁」的接线：
   // 模态层优先（顶掉消息区**连输入区一起**），其次帮助面板，再是候选表 / 搜索行。
-  const 预览视图 = 预览.视图(height, 内容宽)
-  const body = bodyView({ dialog, helpOpen, help, model: { ...显示模型, 身份: 落款 }, height, 宽: 预览视图?.左宽 ?? 内容宽, 主题, 关键词: 体搜.关键词 })
+  const body = bodyView({ dialog, helpOpen, help, model: { ...显示模型, 身份: 落款 }, height, 宽: 预览视图?.左宽 ?? 内容宽, 主题, 关键词: 体搜.关键词, 选中: 选中.选区 })
   const menu = menuView({ 让位: 面板开 || 提问中, 候选中: 候选表开, items, cur: menuCur, 行上限: 候选上限, 索引中, 搜索行, 宽: 内容宽 }, 主题)
   // 提问块占**输入区的位置**（见 `chrome.ts` 的 `promptView`）：消息区仍在上面，
   // 输入区与候选表让位——它是一条「现在必须由你说话」的通道，背后没有草稿要保护。
