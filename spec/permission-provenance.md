@@ -136,3 +136,26 @@ origin: {
 ## 演进
 
 > 这一节已迁出（2026-11）：正文见 `permission-provenance-history.md`（同名小节）。
+
+---
+
+## 决策 6：**后台**子执行体不继承 ask 通道（2026-11-25）
+
+决策 1 让子代理继承 `askUser` / `askPermission` / `sessionGrants`，理由是「不继承 = 把需要人批的
+操作静默改判成拒」。那条理由对**前台**子代理成立（人就在屏前，确认框有人看），对**后台**不成立：
+
+- 后台子代理可能在父 run 收尾**之后**才撞到 ask 规则，那时屏上已经没有「这一轮」了，弹框既没人看，
+  又与「后台子代理不往主屏冒事件」（`spec/tui.md` 刀73）自相矛盾；
+- 对齐两家：claudecode 的 `canShowPermissionPrompts` 默认 `!isAsync`（后台子代理不弹确认）；
+  codex 把子代理的 approval 钉成 `AskForApproval::Never`。
+
+**做法**：`runner.runSubagent` 在 `静默 === true`（后台）时**不传**三个通道；于是 policy 的 ask
+走它自己的 fail-safe **拒**，子运行收到结构化拒绝后自行换策略。同时给后台子代理追加
+`BACKGROUND_CHILD_PROMPT`（「没有人能当场回答你的确认请求……换一个不需要确认的做法」），
+否则模型会拿一条注定被拒的命令反复重试。
+
+**判据**：`packages/core/test/agent/subagent-event-agent.test.ts`——后台子代理的会话日志里有那条纪律
+（真 runner + 真子会话日志）；三个通道的接线全部受 `静默 !== true` 闸控制（接线判据）。
+
+**不动**：前台子代理仍继承（决策 1 原样）；`ask_user_question` 本来就不在子代理工具面里
+（`askQuestion` 从未继承），所以「子代理能不能问问题」这条边界没有变化。

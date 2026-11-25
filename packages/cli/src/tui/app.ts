@@ -33,8 +33,7 @@ import type { SessionCompactBudget } from '@daluo/core'
 import {
   applyReasoningDelta, applyStreamDelta, bodyLines, clearMessages, emptyTui, finishAssistant, historyNext, historyPrev, initialModel,
   pushSystem, pushToolCall, resolveTool, scrollByLines, scrollReadout, submitUser, toggleFolds,
-  type TuiEntry, type TuiModel,
-} from './screen.ts'
+  type TuiEntry, type TuiModel, agentLines, clearAgents, 记代理用量 } from './screen.ts'
 import {
   clearEditor, deleteForward, deleteToLineStart, editorAt,
   editorCursorOffset, editorEmpty, editorFromText, editorText, editorWindow, emptyEditor, expandPastes,
@@ -63,7 +62,7 @@ import { initialPromptState, promptHeight, promptKey, 正文行数上限, type P
 import { useStreamThrottle } from './stream.ts'
 import { MAX_QUEUE, dequeue, emptyQueue, enqueue, queueLine, type QueueState } from './queue.ts'
 import { statusItems, switchNotice } from './sessions.ts'
-import type { StatusInput } from './status-bar.ts'
+import { formatTokens, type StatusInput } from './status-bar.ts'
 import { 状态素材 as statusFacts } from './status-facts.ts'
 import { use后台读数 } from './background-agents.ts'
 import { bodyHeight, contentWidth, headerLine, shortenPath } from './layout.ts'
@@ -328,7 +327,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   // 队列条（刀60）：队空时**一行都不占**（`null`），队非空时占输入区上方一行——
   // 与提问块同理，它是一条「你有东西在等」的读数，不能挤掉消息区。
   const 队列行 = queueLine(队列, 内容宽)
-  const height = bodyHeight(termRows, editorRows + menuRows + 提问行数 + (队列行 === null ? 0 : 1))
+  const height = bodyHeight(termRows, editorRows + menuRows + 提问行数 + (队列行 === null ? 0 : 1) + agentLines(model.agents, Date.now(), formatTokens).length) // 末项 = 子执行体活动面板行数（2026-11-25）
   // 右侧预览栏（issue #89）：模型 open_file 请求 → 非模态侧栏；输入区与消息区滚动状态都不动。
   const 预览 = use预览({ 会话文件: 会话.logFile, 高: height })
 
@@ -542,10 +541,11 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       (e) => { flushStream(); const at = Date.now(); setModel((m) => pushToolCall(m, { ...e, at })) },
       (e) => { flushStream(); setModel((m) => resolveTool(m, e.toolCallId, e.ok, e.preview)) }, // 工具结果（刀3 / 正文预览刀13）
       附图, // 用户附的图（刀72）：事件里只记引用，字节已在 `.daluo/tool-results/user-images/`
+      (e) => setModel((m) => 记代理用量(m, e.agent.id, e)), // 子执行体每轮 usage（活动面板的 ↓tokens）
     ).then(
       (res) => {
         flushStream() // 收尾前把残余 delta 并入（不丢）
-        setModel((m) => finishAssistant(m, res.reply))
+        setModel((m) => clearAgents(finishAssistant(m, res.reply)))
         setLastMs(Date.now() - 起)
         set轮起(undefined)
         const u = res.usage
@@ -796,5 +796,5 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
 
   // 根布局（刀18 的栅格 + 刀23 的钉底）搬在 `frame.ts`（刀85：本文件顶着 800 行红线）：
   // 这一块只按次序把五段摞起来，不碰组件里任何 state。它的 doc 注释跟着一起搬了。
-  return frameView({ 表头, body, menu, prompt, inputRows, status, 队列行, busy, 内容宽, 主题, 预览: 预览视图 })
+  return frameView({ 表头, body, menu, prompt, inputRows, status, 队列行, 代理活动: model.agents, busy, 内容宽, 主题, 预览: 预览视图 })
 }

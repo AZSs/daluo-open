@@ -20,6 +20,8 @@ import { createElement as h } from 'react'
 import { Box, Text } from 'ink'
 
 import { PAGE_MARGIN, divider } from './layout.ts'
+import { agentLines, type AgentActivity } from './screen.ts'
+import { formatTokens } from './status-bar.ts'
 import type { Theme } from './theme.ts'
 
 /** 五段的内容（都由 `chrome.ts` 的 `*View` 画好，这一层只负责次序与钉底）。 */
@@ -33,6 +35,8 @@ export interface FrameInput {
   status: string
   /** 排队读数（刀60）：`null` = 没有排队，整行不出现（不占高）。 */
   队列行: string | null
+  /** 子执行体活动面板（2026-11-25）：一行一个在跑的子代理/验证者/成员/工作流节点；空数组不占高。 */
+  代理活动?: readonly AgentActivity[]
   busy: boolean
   内容宽: number
   主题: Theme
@@ -61,6 +65,7 @@ export function frameView(o: FrameInput): ReturnType<typeof h> {
       ),
     h(Box, { flexDirection: 'column' }, ...o.menu),
     h(Box, { flexDirection: 'column' }, ...o.prompt),
+    ...agentLines(o.代理活动 ?? [], Date.now(), formatTokens).map((line, i) => h(Text, { key: `ag${String(i)}`, color: 主题.色.次要 }, line)),
     ...(o.队列行 === null ? [] : [h(Text, { color: 主题.色.次要 }, o.队列行)]),
     h(Text, { color: 主题.色.次要 }, ' '),
     h(Text, { color: 主题.色.次要 }, divider(o.内容宽)),

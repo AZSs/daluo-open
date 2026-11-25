@@ -630,6 +630,15 @@ if (log.state.planMode) {
         // 流式/结构化档下这一行就是宿主在 run 中途能拿到的唯一水位读数。三个数各有单一来源
         // （见 schema 上那段注释），这里**不做任何新计算**——`tokens` 直接用 provider 回的实测值。
         // `historyTokens`（issue #43）是**另一把尺子**：与 `threshold` 同源的历史口径，见上面那个变量。
+        // 实测 usage 外发（2026-11-25）：子运行用它把 token 账带回宿主的活动面板。
+        // 与下面那条 `context/report` 同一份 `response.usage`，不再各算一遍。
+        if (response.usage !== undefined) {
+          ctx.onUsage?.({
+            promptTokens: response.usage.promptTokens,
+            completionTokens: response.usage.completionTokens,
+            ...(response.usage.cachedTokens !== undefined ? { cachedTokens: response.usage.cachedTokens } : {}),
+          })
+        }
         if (response.usage !== undefined) {
           const 预算 = ctx.compactBudget
           await log.append({

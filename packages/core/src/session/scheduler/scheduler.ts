@@ -179,6 +179,11 @@ export interface StepContext {
    * 供 UI 显示「正在做什么」（此前一次 tool 循环里屏幕静止数十秒，用户不知死活）。
    */
   onToolCall?: (event: { toolCallId: string; toolName: string; summary: string }) => void
+  /**
+   * 每轮拿到**实测 usage** 时回调（2026-11-25）：主 run 不用它；子运行经 `runSubagent` 接上，
+   * 把 token 账带上归属回传给宿主的活动面板（TUI `↓ N tokens`，对齐 claudecode）。
+   */
+  onUsage?: (u: { promptTokens: number; completionTokens: number; cachedTokens?: number }) => void
   /** 工具执行结束回调（G2）：含成败——失败也要外发（不静默），用户能看到哪一步出了问题。
    *  `preview` = 结果正文预览（spec/tui.md 刀13）：面板画工具卡正文用，与落盘文本同源。 */
   onToolResult?: (event: { toolCallId: string; toolName: string; ok: boolean; summary: string; preview: string }) => void

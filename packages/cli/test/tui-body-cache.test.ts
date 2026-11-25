@@ -32,7 +32,7 @@ import { DARK, LIGHT } from '../src/tui/theme.ts'
 const 宽 = 100
 
 function 空(): TuiModel {
-  return { header: '', footer: '', entries: [], streamTail: '', input: '', busy: false, follow: true, scrollTop: 0 }
+  return { header: '', footer: '', entries: [], agents: [], streamTail: '', input: '', busy: false, follow: true, scrollTop: 0 }
 }
 
 /** chalk 在非 TTY 下自动关色：要断言「颜色真的打出来了」就得显式开、用完还原（同 `tui-theme.test.ts`）。 */

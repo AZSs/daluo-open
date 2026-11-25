@@ -63,3 +63,55 @@ describe('子执行体的工具事件不进主面板（2026-11-25）', () => {
     expect(m.entries[0]?.text).toContain('先说一半')
   })
 })
+
+/**
+ * 活动面板（2026-11-25，对齐 claudecode 输入框下方那块）：子执行体的事件**不进转写**，
+ * 但要有一行「它在干什么 / 跑了多久 / 烧了多少 token」。数据从同一条 `onToolCall` 来，
+ * 按子会话 id 聚合成 `model.agents`；父调用收尾或整轮结束就撤行。
+ */
+import { agentLines, clearAgents, 记代理活动, 记代理用量 } from '../src/tui/screen.ts'
+import { formatTokens } from '../src/tui/status-bar.ts'
+
+const 记 = (m = emptyTui(), tool = 'read_file') => 记代理活动(m, { kind: 'subagent', id: 'sub-1', label: 'log-forensics', parentCallId: 'c-parent' }, tool, 1_000)
+
+describe('子执行体活动面板（2026-11-25）', () => {
+  it('★ 第一次事件开一行，第二次只更新计数与最新工具（不刷屏）', () => {
+    const a = 记()
+    expect(a.entries, '转写里仍然一条都不加').toHaveLength(0)
+    expect(a.agents).toHaveLength(1)
+    expect(a.agents[0]).toMatchObject({ id: 'sub-1', kind: 'subagent', label: 'log-forensics', count: 1, latest: 'read_file', parentCallId: 'c-parent' })
+    const b = 记代理活动(a, { kind: 'subagent', id: 'sub-1', label: 'log-forensics' }, 'bash', 2_000)
+    expect(b.agents).toHaveLength(1)
+    expect(b.agents[0]).toMatchObject({ count: 2, latest: 'bash', startedAt: 1_000 })
+  })
+
+  it('★ 一行说清谁 / 在干什么 / 多久 / 几次；有 usage 才印 ↓tokens', () => {
+    const m = 记代理用量(记(), 'sub-1', { promptTokens: 20_000, completionTokens: 1_500 })
+    expect(agentLines(m.agents, 4_000, formatTokens)).toEqual([
+      `↳ 子代理 log-forensics · read_file · 3s · 1 次 · ↓22k`,
+    ])
+  })
+
+  it('★ 没有 usage 时不印 0（宁可没有，也不给一个假读数）', () => {
+    expect(agentLines(记().agents, 1_000, formatTokens)[0]).not.toContain('↓')
+  })
+
+  it('★ 父调用收尾 ⇒ 它派的活动行一起撤；别的父调用不受影响', () => {
+    const m = 记()
+    const 别的 = 记代理活动(m, { kind: 'verify', id: 'v-1', parentCallId: 'c-other' }, 'bash', 1_000)
+    const 收尾 = resolveTool(别的, 'c-parent', true, '')
+    expect(收尾.agents.map((a) => a.id)).toEqual(['v-1'])
+  })
+
+  it('★ 超过 4 个折成「还有 N 个在跑」（面板不许把消息区挤没）', () => {
+    let m = emptyTui()
+    for (let i = 0; i < 6; i++) m = 记代理活动(m, { kind: 'workflow-node', id: `n${String(i)}` }, 'bash', 1_000)
+    const 行 = agentLines(m.agents, 1_000, formatTokens)
+    expect(行).toHaveLength(5)
+    expect(行[4]).toBe('↳ 还有 2 个在跑')
+  })
+
+  it('★ clearAgents：整轮结束全撤（后台子代理本来就不进这块）', () => {
+    expect(clearAgents(记()).agents).toHaveLength(0)
+  })
+})

@@ -70,7 +70,9 @@ import { buildAutoRecall, type AutoRecallInput } from './auto-recall-input.ts'
 import type { LlmClient } from '../llm/client.ts'
 import type { Context } from '@daluo/cordis'
 import type { Tool } from './tool.ts'
-import { SUBAGENT_CHILD_PROMPT } from './system-prompt.ts'
+import { BACKGROUND_CHILD_PROMPT, SUBAGENT_CHILD_PROMPT } from './system-prompt.ts'
+import type { ToolEventAgent } from './tool-events.ts'
+export type { ToolEventAgent } from './tool-events.ts'
 import { createTurnHeartbeat, type TurnHeartbeatConfig } from './turn-heartbeat.ts'
 import { assertTimeoutLadder, DEFAULT_GRACE_MS } from './timeout-ladder.ts'
 import { RepeatCallTracker, describeRepeatStop, type RepeatStop } from './repeat-reminder.ts'
@@ -95,19 +97,6 @@ export const MAX_QUEUED_TURNS_PER_RUN = 16
 export interface ModelDelta {
   readonly kind: 'text' | 'reasoning'
   readonly text: string
-}
-
-/**
- * 工具事件的**归属**（刀73）：`kind` 与 `AskOrigin.kind` 同族（同一套「谁在问」的身份概念），
- * 外加 `verify`（验证者不是 AskOrigin 的一种：它不发起提问，但它的工具同样会跑十几分钟）。
- *
- * `id` 是**子会话 id**（子代理 `sub-<uuid>` / `workflowId/nodeId` / 成员名），`label` 是给人看的一小段
- * （角色名优先，否则派活的那句话）——UI 只印 `label`，`id` 留给排障与日志对照。
- */
-export interface ToolEventAgent {
-  kind: 'subagent' | 'workflow-node' | 'teammate' | 'verify'
-  id: string
-  label?: string
 }
 
 export interface RunInput {
@@ -336,6 +325,10 @@ export interface RunInput {
   onToolCall?: (event: { toolCallId: string; toolName: string; summary: string; agent?: ToolEventAgent }) => void
   /** 工具执行结束回调（G2）：含成败——失败也外发（不静默）。`preview` = 结果正文预览（刀13）。 */
   onToolResult?: (event: { toolCallId: string; toolName: string; ok: boolean; summary: string; preview: string; agent?: ToolEventAgent }) => void
+  /** 每轮实测 usage（子运行经 `runSubagent` 接上、再由 `onAgentUsage` 带归属回传；主 run 不传）。 */
+  onUsage?: (u: { promptTokens: number; completionTokens: number; cachedTokens?: number }) => void
+  /** 子执行体的 usage（带归属）；`静默` 的后台子运行不发（它不属于当前屏上的活动面板）。 */
+  onAgentUsage?: (e: { agent: ToolEventAgent; promptTokens: number; completionTokens: number; cachedTokens?: number }) => void
   /**
    * 会话日志恢复时发生 torn tail 截断（G3）：末行写一半被容忍时告知——
    * 不静默丢数据，调用方可提示用户「日志尾部有 X 行被跳过」。
@@ -659,6 +652,7 @@ export class AgentRunner {
         ...(origin?.agentType !== undefined
           ? { label: origin.agentType }
           : origin?.description !== undefined ? { label: origin.description } : {}),
+        ...(origin?.parentToolCallId !== undefined ? { parentCallId: origin.parentToolCallId } : {}),
       }
       const 子compact = childCompactBudget(input.compact, roleModel, input.compactForModel)
       return this.run({
@@ -675,7 +669,7 @@ export class AgentRunner {
         // 子代理收尾事件：SubagentStop（不是 Stop）；观察型 hook。
         stopHookEvent: 'SubagentStop',
         // R9 persona 在前、G5-09 回报纪律在后（纪律是硬约束，不该被 persona 的措辞盖过去；子代理没有提问工具）
-        extraSystem: [extraSystem, SUBAGENT_CHILD_PROMPT].filter((x): x is string => typeof x === 'string' && x.trim() !== '').join('\n\n'),
+        extraSystem: [extraSystem, SUBAGENT_CHILD_PROMPT, ...(静默 === true ? [BACKGROUND_CHILD_PROMPT] : [])].filter((x): x is string => typeof x === 'string' && x.trim() !== '').join('\n\n'),
         ...(子compact !== undefined ? { compact: 子compact } : {}), // G5-57：换模型 ⇒ 按子模型的窗口重算
         ...(input.toolResultsDir ? { toolResultsDir: input.toolResultsDir } : {}), // 子代理复用主产物根（共享 policy cwd）
         ...(input.cacheBreakpoints ? { cacheBreakpoints: true } : {}),
@@ -706,6 +700,10 @@ export class AgentRunner {
             },
           }
           : {}),
+        // token 账（2026-11-25）：前台子执行每轮实测 usage 带归属回传；后台（静默）不发。
+        ...(静默 !== true && input.onAgentUsage !== undefined
+          ? { onUsage: (u: { promptTokens: number; completionTokens: number; cachedTokens?: number }) => input.onAgentUsage?.({ agent: 归属, ...u }) }
+          : {}),
         ...(signal ? { signal } : {}),
         ...(messageInbox ? { messageInbox } : {}),
         // **隔离工作目录**（G5-07）：`isolation: 'worktree'` 时子代理跑在自己的 worktree 里。
@@ -716,9 +714,11 @@ export class AgentRunner {
         // 通道继承：子代理是**同一条会话里的执行体**，它命中的 `ask` 规则本来就是给「这条命令要不要人批」
         // 用的；不继承 = 把「需要人批」静默改判成「拒」（实测：此前 `askPermission` 调用 **0 次**，
         // 子日志只有一句 fail-safe deny）。与团队成员那一支同一口径（下方 peer 装配的继承段）。
-        ...(input.askUser ? { askUser: input.askUser } : {}),
-        ...(input.askPermission ? { askPermission: input.askPermission } : {}),
-        ...(input.sessionGrants ? { sessionGrants: input.sessionGrants } : {}),
+        // **后台（`静默`）不继承**（2026-11-25）：回合可能已结束，弹框没人看，也与「后台不冒事件」矛盾；
+        // 对齐 claudecode `canShowPermissionPrompts=!isAsync` 与 codex `AskForApproval::Never`。
+        ...(静默 !== true && input.askUser ? { askUser: input.askUser } : {}),
+        ...(静默 !== true && input.askPermission ? { askPermission: input.askPermission } : {}),
+        ...(静默 !== true && input.sessionGrants ? { sessionGrants: input.sessionGrants } : {}),
         // 来源：`origin` 里的 agentId/agentType/description/parentToolCallId 由**派它的那个工具**给出，
         // 而「子是谁 / 父是谁」只有这一层知道 ⇒ 在这里补全（不在工具里猜父会话 id）。
         ...(origin !== undefined
@@ -1136,6 +1136,7 @@ export class AgentRunner {
       }),
       ...(input.onToolCall ? { onToolCall: input.onToolCall } : {}),
       ...(input.onToolResult ? { onToolResult: input.onToolResult } : {}),
+      ...(input.onUsage ? { onUsage: input.onUsage } : {}),
       // 技能目录（阶段一）：listing 走动态 context 块（不进静态 system）
       ...(技能面.listing !== undefined ? { skillListing: 技能面.listing } : {}),
       // `--plan`（只要计划）：exit_plan_mode 结束**整个 run**；否则只结束计划阶段、继续实现

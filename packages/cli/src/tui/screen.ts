@@ -102,10 +102,34 @@ export interface TuiEntry {
   reasoningExpanded?: boolean
 }
 
+/**
+ * 一个**在跑的子执行体**的活动读数（2026-11-25，对齐 claudecode 输入框下方那块面板）。
+ *
+ * 主面板不再画子执行体的工具卡（见 `pushToolCall`），但「它在干什么、烧了多少 token」不能没有
+ * 地方看：这一条就是那块地方。按 `id`（子会话 id）聚合——一次子运行只有一行。
+ */
+export interface AgentActivity {
+  id: string
+  kind: 'subagent' | 'verify' | 'teammate' | 'workflow-node'
+  label?: string
+  /** 哪一次工具调用派的（父卡收尾时据此撤行；没有就等整轮结束撤）。 */
+  parentCallId?: string
+  /** 已经跑了几个工具调用。 */
+  count: number
+  /** 最新那个工具名（一行里「它在干什么」）。 */
+  latest: string
+  /** 第一次见到它的时刻（算耗时）。 */
+  startedAt: number
+  promptTokens: number
+  completionTokens: number
+}
+
 export interface TuiModel {
   header: string
   footer: string
   entries: TuiEntry[]
+  /** 在跑的子执行体（2026-11-25）：一行一个，输入框上方的活动面板画它。 */
+  agents: AgentActivity[]
   /** 进行中 assistant 流式增量（未落地，逐 delta 累积，仅整段显示由渲染端处理）。 */
   streamTail: string
   /** 底部输入行内容。 */
@@ -136,7 +160,7 @@ export interface TuiModel {
 }
 
 export function emptyTui(header = ''): TuiModel {
-  return { header, footer: '', entries: [], streamTail: '', input: '', busy: false, follow: true, scrollTop: 0 }
+  return { header, footer: '', entries: [], agents: [], streamTail: '', input: '', busy: false, follow: true, scrollTop: 0 }
 }
 
 /**
@@ -271,7 +295,7 @@ export function pushToolCall(
    * 日志里（`daluo log <子会话>`）。后台子代理本来就走 `静默` 不转发（刀73），这条把前台也统一了。
    * 结果事件不在这里处理：`resolveTool` 找不到配对行时**本来就不造行**，所以子结果也自然消失。
    */
-  if (e.agent !== undefined) return 固过
+  if (e.agent !== undefined) return 记代理活动(固过, e.agent, e.toolName, e.at ?? Date.now())
   return {
     ...固过,
     entries: [...固过.entries, {
@@ -286,14 +310,91 @@ export function pushToolCall(
  * `preview` 缺省空串 = 只有状态没有正文（不解正文的宿主）；新结果一律**从折叠起**（展开状态是人的当下意图，不跨卡复用）。
  */
 export function resolveTool(model: TuiModel, toolCallId: string, ok: boolean, preview = ''): TuiModel {
-  for (let i = model.entries.length - 1; i >= 0; i--) {
-    const e = model.entries[i]
+  // 父调用收尾 ⇒ 它派的子执行体活动行一起撤（2026-11-25）：那一行描述的是「它还在跑」。
+  // **先撤**（与找不找得到那条 running 行无关）：结果晚到 / 那条卡已经被清掉时，活动行同样该消失。
+  const 撤过: TuiModel = model.agents.some((a) => a.parentCallId === toolCallId)
+    ? { ...model, agents: model.agents.filter((a) => a.parentCallId !== toolCallId) }
+    : model
+  for (let i = 撤过.entries.length - 1; i >= 0; i--) {
+    const e = 撤过.entries[i]
     if (e !== undefined && e.role === 'tool' && e.toolId === toolCallId && e.toolStatus === 'running') {
       const 换 = { ...e, toolStatus: ok ? 'ok' as const : 'fail' as const, toolPreview: preview, toolExpanded: false }
-      return { ...model, entries: [...model.entries.slice(0, i), 换, ...model.entries.slice(i + 1)] }
+      return { ...撤过, entries: [...撤过.entries.slice(0, i), 换, ...撤过.entries.slice(i + 1)] }
     }
   }
-  return model
+  return 撤过
+}
+
+/** 记一次子执行体的活动（首次见到就开一行，之后只更新计数/最新工具；纯函数）。 */
+export function 记代理活动(
+  model: TuiModel,
+  agent: { kind: AgentActivity['kind']; id: string; label?: string; parentCallId?: string },
+  toolName: string,
+  at: number,
+): TuiModel {
+  const 旧 = model.agents.find((a) => a.id === agent.id)
+  if (旧 !== undefined) {
+    return {
+      ...model,
+      agents: model.agents.map((a) => (a.id === agent.id ? { ...a, count: a.count + 1, latest: toolName } : a)),
+    }
+  }
+  return {
+    ...model,
+    agents: [...model.agents, {
+      id: agent.id,
+      kind: agent.kind,
+      ...(agent.label === undefined ? {} : { label: agent.label }),
+      ...(agent.parentCallId === undefined ? {} : { parentCallId: agent.parentCallId }),
+      count: 1,
+      latest: toolName,
+      startedAt: at,
+      promptTokens: 0,
+      completionTokens: 0,
+    }],
+  }
+}
+
+/** 记一次子执行体的实测 usage（按 id 累加；没有那一行就忽略）。 */
+export function 记代理用量(model: TuiModel, id: string, u: { promptTokens: number; completionTokens: number }): TuiModel {
+  if (!model.agents.some((a) => a.id === id)) return model
+  return {
+    ...model,
+    agents: model.agents.map((a) => (a.id === id
+      ? { ...a, promptTokens: a.promptTokens + u.promptTokens, completionTokens: a.completionTokens + u.completionTokens }
+      : a)),
+  }
+}
+
+/** 整轮结束：全部活动行撤掉（后台子代理不在这里——它们根本不上这块面板）。 */
+export function clearAgents(model: TuiModel): TuiModel {
+  return model.agents.length === 0 ? model : { ...model, agents: [] }
+}
+
+/**
+ * 活动面板每一行的文本（2026-11-25，对齐 claudecode 的 `↓ N tokens`；纯函数，可单测）。
+ *
+ * 一行说清三件事：**谁**（子代理/验证者/成员/工作流节点 + 名字）、**在干什么**（最新工具 + 次数）、
+ * **多久 / 多少 token**。超过 `行上限` 条就折叠成一行「还有 N 个」——面板不能把消息区挤没。
+ */
+export function agentLines(
+  agents: readonly AgentActivity[],
+  now: number,
+  /** token 格式化（cli 侧 `formatTokens`）：TUI 与状态栏同一份口径，不在这里重写一个。 */
+  格式化: (n: number) => string,
+  /** 最多画几行（缺省 4）；超出的折成一行。 */
+  行上限 = 4,
+): string[] {
+  if (agents.length === 0) return []
+  const 类 = (k: AgentActivity['kind']): string => (k === 'verify' ? '验证者' : k === 'teammate' ? '成员' : k === 'workflow-node' ? '工作流节点' : '子代理')
+  const 行 = agents.slice(0, 行上限).map((a) => {
+    const 秒 = Math.max(0, Math.round((now - a.startedAt) / 1000))
+    const 名 = a.label === undefined || a.label.trim() === '' ? '' : ` ${a.label.replace(/\s+/g, ' ').trim()}`
+    const token = a.promptTokens + a.completionTokens
+    return `↳ ${类(a.kind)}${名} · ${a.latest} · ${String(秒)}s · ${String(a.count)} 次${token > 0 ? ` · ↓${格式化(token)}` : ''}`
+  })
+  if (agents.length > 行上限) 行.push(`↳ 还有 ${String(agents.length - 行上限)} 个在跑`)
+  return 行
 }
 
 /** 该条目有没有可折叠的正文（刀13 的工具卡 / 刀15 的思维链）。 */
