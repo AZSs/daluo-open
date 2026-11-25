@@ -395,6 +395,13 @@
 - [x] **配置边界校验（V4）** — ✅ 已修：`positiveLimit`（构造时 fail loud，测试遍历 `[0,-1,1.5,NaN,MAX_SAFE_INTEGER+1]`）。**理由**：`0` 不是 undefined，`?? 默认值` 兜不住——坏配置会静默生效成「任何操作都撞上限」
 
 ### CLI / 产品
+- [x] **真模型评测归档：real 套件 5/5**（2026-11-25）—— **已落**：
+  `node scripts/run-evals.ts --suite eval/suites/real --real --archive docs/benchmark/results/real-deepseek-flash-2026-11-25.json
+  --model deepseek-flash --trials 1 --timeout-ms 180000`；5 条真任务全过（修 bug / 多文件金额格式 / 时长解析 /
+  排序回归 / 仓库约定实现），`daluo run` 退出码全 0；42 次请求、prompt 736,699 / cached 648,576（稳态命中率 **88%**）/
+  completion 11,216。
+  - 为什么要有：此前仓里**只有 1 份 scripted 归档**，「模型真能做完多文件任务」没有可复算的成绩单（评估 §4.6）。
+  - 判据：`check:benchmark` 按格式逐份校验（现 2 份，口径字段齐全：model/trials/timeoutMs/每任务 cache/汇总 cache）。
 - [ ] **首次运行显式选权限档 + `daluo doctor` 显示生效档**（2026-11-25，评估后续）—— **未落**
   - 为什么：缺省 `danger-full` 已裁定保留（`spec/policy.md` 决策 10，理由与残余风险都写在那），
     代价（工作区内写免确认 / `web_fetch` 出网免确认）只能靠**用户知情**抵消；而今天知情渠道只有 `--help` 一行。
