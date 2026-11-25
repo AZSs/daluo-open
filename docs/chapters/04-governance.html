@@ -722,7 +722,7 @@
     这条路的熔断<strong>曾经是 throw</strong>——注释里的理由是「end 会让 run 无回复静默成功，CLI 拿不到真相」。
     改判的理由不是「撞到了现场」，而是<strong>该理由已被覆盖</strong>：本仓后来确立的
     「优雅停 + <code>stopReason</code> + 说明写进返回文本」四闸同款机制恰好补上了它担心的那件事
-    （记录在 <code>TODO.md:164</code>，逐字给了改判依据与三家对齐值）。
+    （记录在 <code>TODO-archive/2026-11-legacy-ledger.md:164</code>，逐字给了改判依据与三家对齐值）。
     现在它是 <code>ctx.compactionStop</code> + <code>{next:'end'}</code>，
     用例 <code>packages/core/test/agent/runner-overflow.test.ts:56-66</code>
     断言「不 reject、<code>stopReason === 'compaction-failed'</code>、返回文本含『已连续压缩 3 次』」。
@@ -1076,7 +1076,7 @@ export function globalMemoryFile(): string {
     而不是毫秒：同毫秒内的改写用 <code>mtimeMs</code> 会算出相同指纹 → 索引漏更新
     （<code>spec/derived-index.md:115</code>）。加上 <code>ino</code> 是为了兜住「原子替换」——
     <code>rename</code> 换了 inode 而 mtime 可能相同。
-    还有一条跨平台边界记在 <code>TODO.md:1114</code>：<strong>server 关闭时必须释放 sqlite 句柄</strong>，
+    还有一条跨平台边界记在 <code>TODO-archive/2026-11-legacy-ledger.md:1114</code>：<strong>server 关闭时必须释放 sqlite 句柄</strong>，
     因为 Windows 上不释放会锁住 <code>.daluo/index/*.sqlite</code>，删目录直接 EBUSY；
     POSIX 允许 unlink 打开中的文件，把这个缺口掩盖了很久。
   </p>
@@ -1104,7 +1104,7 @@ export function globalMemoryFile(): string {
     daluo 的库落在被 <code>.gitignore</code> 覆盖的 <code>.daluo/</code> 内、不随包交付；
     C1 保证可丢弃；不可用时零降级（自动回落扫描，结果不变）。
     反过来，<strong>记忆检索刻意没做索引</strong>：<code>recallRanked</code> 遍历的是已在内存的 fold 态，
-    加索引只是多一次 SQLite 往返（判断记在 <code>TODO.md:1017</code>，
+    加索引只是多一次 SQLite 往返（判断记在 <code>TODO-archive/2026-11-legacy-ledger.md:1017</code>，
     也是负收益判断而非红线约束）。
   </p>
 
@@ -1244,7 +1244,7 @@ export function globalMemoryFile(): string {
   <p class="muted">
     另有一条跨平台的同类要点：Windows 上不释放 sqlite 句柄会锁住
     <code>.daluo/index/*.sqlite</code>，删目录报 EBUSY，而 POSIX 允许 unlink 打开中的文件、
-    把这个缺口掩盖了很久——修法是 server close 时显式关索引（<code>TODO.md:1114</code>）。
+    把这个缺口掩盖了很久——修法是 server close 时显式关索引（<code>TODO-archive/2026-11-legacy-ledger.md:1114</code>）。
   </p>
 
   <h2 id="decisions">§8 关键设计决策</h2>
@@ -1362,7 +1362,7 @@ export function globalMemoryFile(): string {
         <dt>证据</dt>
         <dd><code>session/scheduler/steps/overflow.ts:84-94</code>、<code>agent/runner.ts:733-741</code>、<code>packages/core/test/agent/runner-overflow.test.ts:56</code></dd>
         <dt>spec</dt>
-        <dd><a href="../../spec/compaction.md"><code>spec/compaction.md</code></a>「关联决策」节、<code>TODO.md:164</code></dd>
+        <dd><a href="../../spec/compaction.md"><code>spec/compaction.md</code></a>「关联决策」节、<code>TODO-archive/2026-11-legacy-ledger.md:164</code></dd>
       </dl>
     </li>
 

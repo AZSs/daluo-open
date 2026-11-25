@@ -1984,7 +1984,7 @@ export const POLICY_DENY_PREFIX = '权限拒绝：'</code></pre>
         修法是改成<strong>字面量断言</strong> + 另钉一条常量值。
         这个坑的普适形态：<strong>用实现常量做的断言不构成约束</strong>，它在被测对象变化时自动跟随。
       </p>
-      <span class="anchor">证据：<code>TODO.md:297</code>（原话与修法）；<code>test/agent/tool-dispatch-limits.test.ts:151</code>（改成字面量后的用例名就写着「≤ 默认上限 10」）</span>
+      <span class="anchor">证据：<code>TODO-archive/2026-11-legacy-ledger.md:297</code>（原话与修法）；<code>test/agent/tool-dispatch-limits.test.ts:151</code>（改成字面量后的用例名就写着「≤ 默认上限 10」）</span>
     </li>
 
     <li>
@@ -1995,7 +1995,7 @@ export const POLICY_DENY_PREFIX = '权限拒绝：'</code></pre>
         <strong>没有任何工具能复验</strong>——它们只存在于 <code>spec/</code> 与 <code>TODO.md</code> 的记录里。
         本页的处理是把这类数字<strong>连同它的记录出处一起给出</strong>，而不是当成自己核过的事实陈述。
       </p>
-      <span class="anchor">证据：<code>spec/policy.md:88-91</code>（Run 5）；<code>spec/policy.md:162-165</code>（130 条重放）；<code>TODO.md:299</code>（真跑验收）</span>
+      <span class="anchor">证据：<code>spec/policy.md:88-91</code>（Run 5）；<code>spec/policy.md:162-165</code>（130 条重放）；<code>TODO-archive/2026-11-legacy-ledger.md:299</code>（真跑验收）</span>
     </li>
 
     <li>
@@ -2020,7 +2020,7 @@ export const POLICY_DENY_PREFIX = '权限拒绝：'</code></pre>
         由此才补出文件门里的「必须是普通文件」快速拒绝（三态都拒：读 FIFO 4s 不返回、写 FIFO 3s 不返回）。
         教训：<strong>超时是一个「不再阻塞调用方」的补丁，不是一个「清理资源」的补丁</strong>。
       </p>
-      <span class="anchor">证据：<code>TODO.md:301-305</code>；<code>agent/file-gate.ts:53-59</code>；<code>test/agent/file-gate.test.ts:146</code>、<code>:157</code>；<code>spec/compat-guards.md:182-184</code></span>
+      <span class="anchor">证据：<code>TODO-archive/2026-11-legacy-ledger.md:301-305</code>；<code>agent/file-gate.ts:53-59</code>；<code>test/agent/file-gate.test.ts:146</code>、<code>:157</code>；<code>spec/compat-guards.md:182-184</code></span>
     </li>
 
     <li>
@@ -2084,8 +2084,8 @@ export const POLICY_DENY_PREFIX = '权限拒绝：'</code></pre>
     <p>
       <strong>在 win32 上「只注入探针」等于没注入</strong>：链路为空时选择后端的逻辑根本不问探针。
       本仓库的回绿修复里，有 5 条 plan 只读用例就栽在这上面，修法是补一个<strong>测试专用的链注入接缝</strong>
-      <code>setSandboxChains()</code>，同时注入链与探针（<code>TODO.md:9-10</code>）。
-      同一次修复还暴露了另一类坑：路径比较写死 <code>'/'</code>（<code>TODO.md:6-8</code>）——
+      <code>setSandboxChains()</code>，同时注入链与探针（<code>TODO-archive/2026-11-legacy-ledger.md:9-10</code>）。
+      同一次修复还暴露了另一类坑：路径比较写死 <code>'/'</code>（<code>TODO-archive/2026-11-legacy-ledger.md:6-8</code>）——
       「路径比较必须平台无关」这条教训在一天里出现了 4 次。
     </p>
   </div>

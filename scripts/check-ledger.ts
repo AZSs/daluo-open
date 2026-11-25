@@ -39,7 +39,16 @@ const ROADMAP = 'spec/agent-parity-roadmap.md'
  * （`2026-09.md` / `2026-10.md` / `2026-11.md`），它们正文里也散落着 `- [x] **G…` 的行，
  * glob 进来会重复计数并触发 P1 唯一性假红。只有「条目清单」文体的文件才登记在这里。
  */
-const 归档条目文件 = ['TODO-archive/items-until-2026-10.md'] as const
+const 归档条目文件 = [
+  'TODO-archive/items-until-2026-10.md',
+  /**
+   * **旧账本备份**（2026-11-25）：`TODO.md` 被改成「向前看的活跃队列」后，773 条 G/S 条目整体搬到
+   * 这里（**逐字节搬运，行号不变**——docs 站的 `TODO.md:NNN` 摘录校验因此仍然成立，只是路径换成了这个文件）。
+   * 它进受检面是因为**总数/勾选数必须与 roadmap 的声明继续自洽**：只扫新的 TODO.md 会让 773 条凭空消失，
+   * 而「搬走了」与「少了一条」在计数上无法区分（正是本闸存在的理由）。
+   */
+  'TODO-archive/2026-11-legacy-ledger.md',
+] as const
 
 /** 条目行：`- [ ] **<ID> …` / `- [x] **<ID> …`（id = `**` 之后到第一个空白）。 */
 const 条目行 = /^- \[([ x])\] \*\*([A-Za-z0-9]+-[A-Za-z0-9]+)\b/u

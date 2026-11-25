@@ -425,7 +425,7 @@
     建任务撞 id <strong>静默丢数据</strong>（两条都报 <code>task-1</code>，日志只剩一条）、CAS 同 revision
     <strong>双成功</strong>（两个成员都以为自己拿到了任务）、<code>maxTasks</code>/<code>maxMembers</code> 被突破、
     <code>set_dependencies</code> 互指<strong>造环后永久死锁</strong>（claim 恒被拒、delete 恒被拒）、
-    同名并发 spawn <strong>写坏 peer 文件</strong>（会话永久不可续写）。逐条实测记录在 <code>TODO.md:706</code>。
+    同名并发 spawn <strong>写坏 peer 文件</strong>（会话永久不可续写）。逐条实测记录在 <code>TODO-archive/2026-11-legacy-ledger.md:706</code>。
   </p>
 
   <div class="callout callout--trap">
@@ -442,7 +442,7 @@
   <p>
     <strong>为什么不是另一种写法</strong>：只串行 <code>append</code> 是最省事的做法（<code>seq</code> 确实不撞了），
     但<strong>校验仍在串行段外</strong>——CAS 会是假的。本仓库原来就是这样，直到审计探针 B1–B5 逐条复现才改
-    （<code>TODO.md:707</code> 的修法记录明确写了这句：「此前只串行了 <code>append</code>（seq 不撞），但校验在串行段外，故 CAS 是假的」）。
+    （<code>TODO-archive/2026-11-legacy-ledger.md:707</code> 的修法记录明确写了这句：「此前只串行了 <code>append</code>（seq 不撞），但校验在串行段外，故 CAS 是假的」）。
     对齐物是 dsh 的 <code>TeamJournal.transact</code>（每 rootId 单一串行事务）。
   </p>
 
@@ -512,7 +512,7 @@
     <figcaption>
       一次 CAS 写入的完整路径：两个调用都进同一条 <code>writeChain</code>，先到者把 <code>revision</code> 从 N 推到 N+1，
       后到者拿到的是<strong>新值</strong>，于是它的 <code>expectedRevision</code> 过期、被拒——这正是「双成功」不可能发生的原因。
-      左侧虚线指向的是去掉串行段后的旧行为（实测后果见 <code>TODO.md:706</code>）。
+      左侧虚线指向的是去掉串行段后的旧行为（实测后果见 <code>TODO-archive/2026-11-legacy-ledger.md:706</code>）。
     </figcaption>
   </figure>
 
@@ -864,7 +864,7 @@ export type SeatVerdict = 'accepted' | 'rejected' | 'deferred'</code></pre>
 
   <p>
     <strong>失败模式</strong>：只放开等待而不叫停，LLM 照样在烧钱（席位跑的是<strong>完整会话</strong>——
-    实测单个成员连续工作 24 分钟、213 次工具调用，<code>TODO.md:690</code>）；
+    实测单个成员连续工作 24 分钟、213 次工具调用，<code>TODO-archive/2026-11-legacy-ledger.md:690</code>）；
     而把解析失败的席位当「弃权」悄悄扣掉，则「没意见」与「没解析出来」不可区分——
     这正是 <code>checkQuorum</code> 注释里点名要防的（<a href="../../spec/council.md"><code>spec/council.md</code></a> 决策 8）。
   </p>
@@ -1351,7 +1351,7 @@ export function exposedTools(tools: readonly Tool[], readOnlyOnly = true): Tool[
         但 check-then-act 的<strong>校验</strong>仍在段外：两个并发变更读到同一份旧状态，于是 CAS 同 revision
         <strong>双成功</strong>、建任务撞 id 静默丢数据。修法是整个「读-校验-写」进同一段。
       </p>
-      <span class="anchor">锚点：<code>packages/core/src/agent/team/service.ts:402-413</code>（为什么必须）、<code>TODO.md:707</code>（修法记录）</span>
+      <span class="anchor">锚点：<code>packages/core/src/agent/team/service.ts:402-413</code>（为什么必须）、<code>TODO-archive/2026-11-legacy-ledger.md:707</code>（修法记录）</span>
     </li>
 
     <li>
@@ -1361,7 +1361,7 @@ export function exposedTools(tools: readonly Tool[], readOnlyOnly = true): Tool[
         那些调用若重新排队，就排在<strong>正被自己占着</strong>的链后面——E2E 实测 5000ms 超时。
         加 <code>inWrite</code> 让重入直接执行，语义上也对：它本就属于同一个原子段。
       </p>
-      <span class="anchor">锚点：<code>packages/core/src/agent/team/service.ts:415-422</code>、<code>TODO.md:708</code></span>
+      <span class="anchor">锚点：<code>packages/core/src/agent/team/service.ts:415-422</code>、<code>TODO-archive/2026-11-legacy-ledger.md:708</code></span>
     </li>
 
     <li>
@@ -1372,7 +1372,7 @@ export function exposedTools(tools: readonly Tool[], readOnlyOnly = true): Tool[
         该成员会话从零重来（117 条历史全失，磁盘只剩 <code>seq 118+</code>）。修法是加 <code>setPeersDir()</code>
         让测试隔离到自己的临时目录，测试不再 import/删除全局路径。
       </p>
-      <span class="anchor">锚点：<code>packages/core/src/agent/team/peer.ts:24-37</code>（注释里写着「测试**不得** delete 它」）、<code>TODO.md:678-682</code></span>
+      <span class="anchor">锚点：<code>packages/core/src/agent/team/peer.ts:24-37</code>（注释里写着「测试**不得** delete 它」）、<code>TODO-archive/2026-11-legacy-ledger.md:678-682</code></span>
     </li>
 
     <li>
@@ -1383,7 +1383,7 @@ export function exposedTools(tools: readonly Tool[], readOnlyOnly = true): Tool[
         根因是两条 promise chain 并发读同一个 <code>snapshot()</code> 各算各的 seq。修法是把 <code>TeamService</code>
         的落盘委托给注入的同一个串行器（<code>appendEvent</code>）。
       </p>
-      <span class="anchor">锚点：<code>packages/core/src/agent/team/service.ts:466-474</code>、<code>packages/core/src/agent/runner.ts:494-495</code>、<code>TODO.md:670-675</code></span>
+      <span class="anchor">锚点：<code>packages/core/src/agent/team/service.ts:466-474</code>、<code>packages/core/src/agent/runner.ts:494-495</code>、<code>TODO-archive/2026-11-legacy-ledger.md:670-675</code></span>
     </li>
 
     <li>
@@ -1416,7 +1416,7 @@ export function exposedTools(tools: readonly Tool[], readOnlyOnly = true): Tool[
         <code>team/task</code> 被同 id 覆盖 → <strong>静默丢数据</strong>；<code>team/message</code> 被 fold 拒收 →
         消息永久丢而服务仍报「已送出」。故改「已有 id 的<strong>最大编号</strong> + 1」（单调不回收），空间耗尽 fail loud。
       </p>
-      <span class="anchor">锚点：<code>packages/core/src/agent/team/service.ts:1147-1165</code>、<code>TODO.md:917-918</code></span>
+      <span class="anchor">锚点：<code>packages/core/src/agent/team/service.ts:1147-1165</code>、<code>TODO-archive/2026-11-legacy-ledger.md:917-918</code></span>
     </li>
 
     <li>
