@@ -432,3 +432,13 @@ cwd 内的相对路径；而 `read_file` 早已按绝对路径拒同一文件—
 
 **测试**：`policy.test.ts`（`$HOME`/`${HOME}`/引号写法 deny、`$PWD` 界内不拦、未知变量+凭据形状 ask、
 普通文件与无变量对照）。
+
+## 演进：`acceptEdits` 只影响**文件写**（2026-11-25）
+
+`--permission-mode acceptEdits`（`spec/b1-cli.md`）落成 `PolicyConfig.autoApproveEdits`，**只**改
+`pathToolAutoApprove` 的一处判定：`workspace` 档下工作区内的 `write_file` / `edit` / `multiedit` 不再逐次确认；
+bash（无沙箱时）、external 工具、跨根读一律照旧问。
+
+为什么不是新增第四档 profile：加档会让「policy / 交互式 shell / plan 模式」的三向对账多一维（那条对账
+是 `spec/policy.md` 里钉死过的），而这个语义恰好是「workspace + 文件写自动」一个组合。
+判据：`packages/core/test/agent/policy.test.ts` 的正负对照（开 ⇒ allow / 没开 ⇒ ask / `touch a.txt` 不受影响）。

@@ -112,6 +112,11 @@ CLI 顶层统一分类，每类可操作 hint + 稳定退出码（脚本可判�
 - **`--help` / `-h`（2026-11-01 补）**：把用法打到 **stdout** 后 exit 0——**显式求助不是错误**；
   此前落「未知命令 --help」exit 42，`daluo --help | less` 会直接断。**未知命令**仍是
   stderr + exit 42（用法文本只此一份，`用法()` 由两条路共用）。
+- **`--permission-mode <default|acceptEdits|bypassPermissions>`（2026-11-25 补）**：命令行权限档（对齐
+  claudecode 的同名 flag）。`default` 走 `DALUO_PROFILE`（缺省已是 `danger-full`）；`acceptEdits` =
+  `workspace` 档 + **文件写自动**（`PolicyConfig.autoApproveEdits`）；`bypassPermissions` = **危险模式**
+  （不挂 Guardian + 档位固定 `danger-full`，与 `DALUO_DANGER=1` 同义）。缺值 / 非法值 / CC 有而本仓没有的
+  `plan`、`dontAsk` 一律 fail loud（42）并给替代走法（plan → `--plan`）。**命令行压过 env**。
 - **裸命令 `daluo`（2026-11-25 补）**：**交互式终端里 = 进 TUI**（等价 `daluo tui`；信任门与
   凭证引导照旧先走，它们位于 tui 分支之前）。**非 TTY 仍是用法错 42**，但消息改成「缺少命令」
   而不是 `未知命令 undefined`——没有终端就起不了面板，把「忘了给子命令」静默变成挂起等输入

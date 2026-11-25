@@ -33,6 +33,14 @@ export interface PolicyConfig {
    * danger-full（缺省）= 规则放行即自动；workspace = 需 OS 沙箱激活否则副作用命令降 ask；read-only = 只读安全命令自动、其余副作用 ask。
    */
   profile?: PolicyProfile
+  /**
+   * **自动接受文件写**（2026-11-25，`--permission-mode acceptEdits`，对齐 claudecode 的同名档）：
+   * 写/改**已在工作区内**的文件不再逐次确认；bash / 外部工具 / 跨根读仍按 profile 走。
+   *
+   * 为什么单独一个字段而不是新增 profile：它是「workspace 档 + 文件写自动」这一个组合，
+   * 加第四档会让 profile 三向对账（policy / 交互 shell / plan）多一维；字段只影响 pathToolAutoApprove 一处。
+   */
+  autoApproveEdits?: boolean
   /** 可变 profile 读取（escalation，spec：会话级升级）——优先于固定 profile；缺省用 profile ?? danger-full。 */
   getProfile?: () => PolicyProfile
   /** bash 规则 DSL（对齐 sirius bash_rules）：token 前缀 first-match，覆盖同程序子串近似。 */
@@ -213,8 +221,9 @@ export function bareRunCaveat(
 }
 
 /** 路径类工具放行 gate：danger-full 全自动；workspace/read-only 下只读工具自动、副作用文件写（write/edit/multiedit）降 ask。 */
-function pathToolAutoApprove(profile: PolicyProfile, readOnly: boolean): boolean {
+function pathToolAutoApprove(profile: PolicyProfile, readOnly: boolean, autoApproveEdits = false): boolean {
   if (profile === 'danger-full') return true
+  if (autoApproveEdits && readOnly === false) return true
   return readOnly === true
 }
 
@@ -732,7 +741,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       const 说明段 = 改动说明 === '' ? '' : `；说明：${改动说明}`
       // workspace/read-only profile 下有副作用路径工具（write/edit/multiedit）降 ask；只读（read_file/lsp）自动
       if (exec.meta?.readOnly === false) {
-        if (!pathToolAutoApprove(getProfile(), false)) {
+        if (!pathToolAutoApprove(getProfile(), false, config.autoApproveEdits === true)) {
           return 问(`${exec.toolName} 需用户确认（profile=${getProfile()} 文件写无沙箱保护）${说明段}`, 走线, { 可会话记忆: true, 风险档: 'medium' })
         }
       }

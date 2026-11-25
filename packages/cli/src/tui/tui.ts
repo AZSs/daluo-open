@@ -102,7 +102,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
   }
   // 提问/确认那一层的桥（刀58）：**在装配之前造**——`setupSession` 要把 `confirm` 接给 policy 的 ask 与 Guardian 的 `review`（两者都在工具执行时才会调，那时面板早已挂载）。
   const 提问 = createPromptBridge({ 可用: true })
-  const s = await buildSession(cwd, resumeLog, 提问, parsed.flags.has('no-auto-recall'), parsed.flags.has('resolve-unknown'))
+  const s = await buildSession(cwd, resumeLog, 提问, parsed.flags.has('no-auto-recall'), parsed.flags.has('resolve-unknown'), parsed.missingValues.has('permission-mode') ? '' : parsed.options.get('permission-mode'))
   /**
    * **壳这一侧的会话身份**（刀17b `/new` `/resume`）：`buildSession` 之后它是可变的一份——换会话就是换这三个字符串 + 换一份记忆注入账。
    * **为什么不重建装配**（换会话看起来该「重开一个会话」）：装配是**工作区级**的——`setupSession`

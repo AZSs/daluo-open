@@ -19,6 +19,7 @@ import { createTeamAssembly } from '@daluo/team'
 import type { Tool } from '@daluo/core'
 import { interruptedCallsReport, maybeAutoTitle, renameSession, setArchived, 自动召回开着 } from '@daluo/core/internal'
 import { makeNewSessionLogFile, toolResultsDirOf, setupSession, charsPerTokenOf, 设置错位出声 } from './cli-shared.ts'
+import { permissionModeOf } from './permission-mode.ts'
 import { 收尾后台任务 } from './background-teardown.ts'
 import { 未识别旋钮出声 } from './knob-notice.ts'
 import { parseCliArgs, missingValueError, resolveResumeTarget } from './args.ts'
@@ -378,7 +379,7 @@ export async function chatMain(argv: string[]): Promise<void> {
   设置错位出声((line) => process.stderr.write(`${line}\n`))
   // 未识别的 `DALUO_*` 环境变量也先说一句（issue #45）：写错名字/旧版本旋钮此前一律静默
   未识别旋钮出声((line) => process.stderr.write(`${line}\n`))
-  const s = await setupSession({ cwd, sessionId, confirm: ask.confirm, cuaAsk: ask.askQuestion, ...(personaFile !== undefined ? { personaFile } : {}) })
+  const s = await setupSession({ cwd, sessionId, confirm: ask.confirm, cuaAsk: ask.askQuestion, permissionMode: permissionModeOf(parsedChat.missingValues.has('permission-mode') ? '' : parsedChat.options.get('permission-mode')), ...(personaFile !== undefined ? { personaFile } : {}) })
   const { llm, decision, memory, assembly } = s
   const memorySession = { injected: new Set<string>(), used: 0 } // 自动相关记忆：跨轮去重 + 会话累计预算
   // 压缩阈值 token 估算：跨轮累积实测比值。**初始密度来自配置声明**（`spec/token-meter.md` §Solution 3，
