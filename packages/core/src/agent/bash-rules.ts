@@ -36,7 +36,14 @@ export type TokResult = { ok: true; tokens: string[] } | { ok: false }
 import { 解码ANSI_C } from './bash-escape.ts'
 
 /** 触发保守不分词的 shell 元字符（管道/重定向/分号/后台/子串通配/命令替换等）。 */
-const META = '|&;<>()*?`{}'
+/**
+ * 触发保守不分词的 shell 元字符。
+ *
+ * **`\n` / `\r` 必须在内**（第一轮审查 P0-1）：bash 把换行当命令分隔符，而分词器此前不认它
+ * ⇒ `ls \n git push` 能被一条 `prefix:'ls'` 的 allow 整条放行。判不准是**安全**方向（多问一句），
+ * 判错是越权。
+ */
+const META = '|&;<>()*?`{}\n\r'
 
 export function tokenizeCommand(cmd: string): TokResult {
   const tokens: string[] = []

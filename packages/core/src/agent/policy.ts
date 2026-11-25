@@ -13,7 +13,7 @@ import { 扫描命令, 可自动放行段, type 命令段 } from './bash-command
 import { 凭据类路径, 判定凭据路径 } from './credential-paths.ts'
 import { 沙箱规格 } from './sandbox-input.ts'
 import { 命中危险参数 } from './unsafe-flags.ts'
-import { 命中权限规则, 规则描述, 过宽放行原因, type PermissionRule, type 规则事实 } from './permission-rules.ts'
+import { 命中权限规则, 规则描述, 过宽放行原因, 段授权链式, 粗扫deny, type PermissionRule, type 规则事实 } from './permission-rules.ts'
 import { 命中危险命令 } from './danger-patterns.ts'
 import { permissionOptionsFor, type RiskLevel } from './permission-options.ts'
 import { EDIT, EXIT_PLAN_MODE, MULTIEDIT, WRITE_FILE } from './tools/names.ts'
@@ -361,7 +361,16 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
      * （`{action:'deny', tool:'web_fetch'}` 这种「这个工具我不许你用」没有别的表达处）。
      * 反向（用 allow 放宽）只在 `问()` 上生效——见那里的三条注释。
      */
+    /** deny：先按整条判；**整条判不出来时再看按段**（复合命令曾经因此绕过 deny）。 */
+    const 段判定 = 段授权链式(规s, 事实)
+    /**
+     * deny 三条路，**从严到粗**：① 整条前缀命中；② 按段（切得准时）；③ **粗扫**（判不准时按 `splitSegments`
+     * 切出来的每一段用子串/前缀再兜一遍）。第三条存在的理由：判不准曾经让 deny 整条失效，而 deny 是硬墙
+     * （`bypassPermissions` 下不命中就直接执行了）。
+     */
     const 拒 = 命中权限规则(规s, 事实, 'deny')
+      ?? (段判定.kind === 'deny' ? 段判定.rule : undefined)
+      ?? 粗扫deny(规s, 事实)
     if (拒 !== undefined) {
       return { kind: 'deny', reason: `命中你的权限规则（${规则描述(拒)}）` }
     }
@@ -396,7 +405,14 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
        * 放行用的是 `askInput`（= 批准后本来要执行的那份，bash 的沙箱/cwd 已在里面），
        * 与「用户点了允许一次」逐字等价。
        */
-      const 放行规则 = opts.可会话记忆 ? 命中权限规则(规s, 事实, 'allow') : undefined
+      /**
+       * **链式命令按段授权**（`P-02`）：整条判不出来时，若**每**一段都被某条 allow 覆盖（规则可各不相同）
+       * 就整条放行；有段没被覆盖 ⇒ 仍要问。判不准（重定向/替换/变量/通配…）⇒ 保持旧行为（要问）。
+       */
+      const 链式放行: PermissionRule[] | undefined = 段判定.kind === 'allow' ? 段判定.rules : undefined
+      const 放行规则 = opts.可会话记忆
+        ? (命中权限规则(规s, 事实, 'allow') ?? 链式放行?.[0])
+        : undefined
       /**
        * **过宽的 allow 规则降 ask**（`P1-i`，spec/permission-response.md 演进）。
        * 一条 `{allow, bash}`（无 prefix）或 `prefix:'npm'` 放的是**整个能力面**，而写规则的人
@@ -404,9 +420,18 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
        * 写进问题里（不给出去理由，用户只会以为规则没生效）。
        */
       const 过宽 = 放行规则 === undefined ? undefined : 过宽放行原因(放行规则, 事实)
-      if (放行规则 !== undefined && 过宽 === undefined) {
+      /**
+       * **链式放行的「任一过宽即所有段都要人批」**：`prefix:'npm'` 这种规则本身放的是任意脚本执行，
+       * 只要能覆盖某一段就不该因为「另一段很规矩」而被顺手批准（与单段路径同一条判据）。
+       */
+      const 链式过宽 = 链式放行?.map((r) => 过宽放行原因(r, 事实)).find((x) => x !== undefined)
+      if (放行规则 !== undefined && 过宽 === undefined && 链式过宽 === undefined) {
         return { kind: 'allow', input: askInput }
       }
+      /**
+       * 链式里**后一段**的规则过宽时**不在这里再问一次**：上面那个 allow 分支不成立，函数会继续走到本文件
+       * 后面**正常的 ask 路径**（那里本来就会问，且文案是统一的一份）。这里只负责「不让它被静默放行」。
+       */
       /**
        * `dontAsk`（2026-11-25）：**只拒不问**。
        *
