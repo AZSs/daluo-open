@@ -29,6 +29,7 @@ import type { SandboxAvailability } from '@daluo/core/internal'
 import { parseLspServersEnv, lspDetectEnabled, 探测lsp服务, 命令在路径 } from '@daluo/lsp'
 
 import { parseCliArgs } from './args.ts'
+import { dangerModeFromEnv, parseProfileEnv } from './cli-shared.ts'
 import { EXIT } from './exit-codes.ts'
 import { resolveLlmEnv } from './user-config.ts'
 
@@ -151,7 +152,7 @@ function 检查设置(ctx: DoctorContext): DoctorCheck {
 }
 
 /**
- * 环境检查（固定枚举、**八项**）。**只有 `fail` 影响退出码**——`warn` 是「告知」不是「故障」：
+ * 环境检查（固定枚举、**九项**）。**只有 `fail` 影响退出码**——`warn` 是「告知」不是「故障」：
  * doctor 是**报告**不是**门**，一台还没配凭证 / 没沙箱的机器上它不该红。
  */
 export async function collectChecks(ctx: DoctorContext): Promise<DoctorCheck[]> {
@@ -218,7 +219,33 @@ export async function collectChecks(ctx: DoctorContext): Promise<DoctorCheck[]> 
   })
 
   /**
-   * ⑦ lsp（`G2-59`，spec/c3-lsp.md 演进）：**这一项回答的是「我这台机器上 LSP 会怎么走」**——
+   * ⑦ policy（2026-11-25）：**生效的权限档 + 是否危险模式**。
+   *
+   * 为什么值得单列：档位此前只出现在 `--help` 一行与模型可见的 `[context:policy]` 块里——用户自己问不出来
+   * 「我现在到底是哪一档」。它直接决定「哪些动作会问你」以及「bash 有没有被沙箱包住」，而这两件事
+   * 是用户判断「要不要换档 / 加 `--permission-mode`」的唯一依据。
+   *
+   * **报的是启动档**（env `DALUO_PROFILE` / `DALUO_DANGER`）：会话级档位是**每份日志**的事实，doctor
+   * 没有会话上下文（与「日志落点」同一条纪律：不假装知道它不知道的事）。
+   */
+  const 危险 = dangerModeFromEnv(ctx.processEnv)
+  const 启动档 = 危险 ? 'danger-full' : parseProfileEnv(ctx.processEnv)
+  const 档来由 = 危险 ? 'DALUO_DANGER=1 危险模式' : ctx.processEnv.DALUO_PROFILE !== undefined ? 'DALUO_PROFILE' : '缺省'
+  checks.push({
+    id: 'policy',
+    status: 'ok',
+    detail: `${启动档}（${档来由}）`
+      + (危险
+        ? '；不挂 Guardian 审查（policy 硬墙仍在）'
+        : 启动档 === 'danger-full'
+          ? '；规则放行即自动（跨根读会问、跨根写与危险命令直接拒）'
+          : 启动档 === 'workspace'
+            ? '；副作用命令在无 OS 沙箱时会问你'
+            : '；只读命令自动，其余问你'),
+  })
+
+  /**
+   * ⑧ lsp（`G2-59`，spec/c3-lsp.md 演进）：**这一项回答的是「我这台机器上 LSP 会怎么走」**——
    * 显式配了什么、自动探测到了什么、每个 server 的命令在不在 PATH 上（找不到就是那条「LSP 工具
    * 永远报错」的真凶）。**不 spawn**：doctor 不该为了看一眼而替用户起别人的语言服务器
    * （运行期的死活由会话内的 `健康()` 三态回答）。一条都没有 ⇒ 不 warn：LSP 是可选能力，
@@ -239,7 +266,7 @@ export async function collectChecks(ctx: DoctorContext): Promise<DoctorCheck[]> 
   })
 
   /**
-   * ⑧ optional-deps（GitHub issue #10，2026-10-23）：`node-pty` 与 `@trycua/cua-driver` 是
+   * ⑨ optional-deps（GitHub issue #10，2026-10-23）：`node-pty` 与 `@trycua/cua-driver` 是
    * **optionalDependencies** —— headless 容器可以用 `npm install --prefix <dir> @daluo/cli --omit=optional` 装
    * （**不要 `-g`**：npm 11 的全局模式忽略 `--omit`，见 GitHub issue #11），
    * 完全不碰编译链（linux 上 `node-pty` 没有预编译，装了必然走 node-gyp；那正是宿主容器卡住的地方）。

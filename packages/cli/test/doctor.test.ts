@@ -380,3 +380,36 @@ describe('doctor 的 optional-deps 一项', () => {
     expect(c.detail).toContain('@trycua/cua-driver')
   })
 })
+
+/**
+ * 权限档单列（2026-11-25）：档位此前只在 `--help` 一行与**模型可见**的 `[context:policy]` 块里，
+ * 用户自己问不出来「我现在是哪一档」。它直接决定「哪些动作会问」与「bash 有无沙箱」。
+ *
+ * 报的是**启动档**（env）：会话级档位是每份日志的事实，doctor 没有会话上下文——不假装知道。
+ */
+describe('doctor：权限档（policy）', () => {
+  it('★ 缺省 = danger-full，并说明「规则放行即自动」', async () => {
+    const dir = await tempDir()
+    const r = await run([], { cwd: dir, configHome: await tempDir(), processEnv: {} })
+    expect(检查项(r.out).get('policy'), '这一项存在且为 ok').toBe('✓')
+    const 全文 = r.out.join('\n')
+    expect(全文).toContain('danger-full（缺省）')
+    expect(全文).toContain('规则放行即自动')
+  })
+
+  it('★ DALUO_PROFILE=workspace ⇒ 报档位与来由（不是只说一个词）', async () => {
+    const dir = await tempDir()
+    const r = await run([], { cwd: dir, configHome: await tempDir(), processEnv: { DALUO_PROFILE: 'workspace' } })
+    const 全文 = r.out.join('\n')
+    expect(全文).toContain('workspace（DALUO_PROFILE）')
+    expect(全文).toContain('会问你')
+  })
+
+  it('★ DALUO_DANGER=1 ⇒ 档位拉到 danger-full，并明说「不挂 Guardian」', async () => {
+    const dir = await tempDir()
+    const r = await run([], { cwd: dir, configHome: await tempDir(), processEnv: { DALUO_DANGER: '1', DALUO_PROFILE: 'read-only' } })
+    const 全文 = r.out.join('\n')
+    expect(全文).toContain('danger-full（DALUO_DANGER=1 危险模式）')
+    expect(全文).toContain('不挂 Guardian')
+  })
+})

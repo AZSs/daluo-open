@@ -520,7 +520,12 @@
   completion 11,216。
   - 为什么要有：此前仓里**只有 1 份 scripted 归档**，「模型真能做完多文件任务」没有可复算的成绩单（评估 §4.6）。
   - 判据：`check:benchmark` 按格式逐份校验（现 2 份，口径字段齐全：model/trials/timeoutMs/每任务 cache/汇总 cache）。
-- [ ] **首次运行显式选权限档 + `daluo doctor` 显示生效档**（2026-11-25，评估后续）—— **未落**
+- [x] **`daluo doctor` 显示生效权限档**（2026-11-25，上一轮评估后续）—— **已落**：
+  新增第 ⑦ 项 `policy`：印出**启动档** + 来由（缺省 / `DALUO_PROFILE` / `DALUO_DANGER=1`）+ 一句后果
+  （「规则放行即自动」/「副作用命令在无 OS 沙箱时会问你」/「不挂 Guardian」）。恒 `ok`——报的是用户的选择，
+  不是环境故障；会话级档位在日志的 `policy/profile` 里，doctor 不假装知道。
+  - 判据：`doctor.test.ts` +3（缺省 / workspace / DANGER 三态）；`spec/doctor.md` 的检查表与「为什么恒 ok」同步。
+- [ ] **首次运行显式选权限档**（2026-11-25，评估后续）—— **未落**
   - 为什么：缺省 `danger-full` 已裁定保留（`spec/policy.md` 决策 10，理由与残余风险都写在那），
     代价（工作区内写免确认 / `web_fetch` 出网免确认）只能靠**用户知情**抵消；而今天知情渠道只有 `--help` 一行。
   - 判据（方向）：新目录首次交互式运行 ⇒ 问一次（workspace 推荐、danger-full 明示代价），落**用户设置**
