@@ -1,4 +1,5 @@
 import { existsSync, realpathSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { spawnSync } from 'node:child_process'
 import { mkdir, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
@@ -186,13 +187,34 @@ describe.skipIf(!isDarwin())('bash sandbox 集成（macOS sandbox-exec）', () =
       const tmpOk = await bashTool.run({ command: `touch ${tmpOkPath}`, cwd: ws, sandbox: { workspace: ws } })
       expect(tmpOk.kind, `$TMPDIR 写应放行，实际：${tmpOk.kind === 'error' ? tmpOk.message : ''}`).toBe('success')
 
-      // 禁网：curl 无法解析
-      const net = await bashTool.run({ command: 'curl -sS -m 3 https://example.com 2>&1 | head -1', cwd: ws, sandbox: { workspace: ws } })
-      expect(net.kind === 'success' ? (net.output as string) : '').toMatch(/Could not resolve|not permitted/i)
+      /**
+       * 禁网（2026-11-25 改成**本机回环**）：原来打 `https://example.com` 并断言 200——那是**外部依赖**，
+       * 本机经公司代理/EDR 时恒返 403 ⇒ 每次 `npm run check` 都红（实测 403）。而这条要证的只是
+       * 「沙箱断网 / 不沙箱通网」，与对端是谁无关。
+       * 换成临时 HTTP server（127.0.0.1 随机端口）：确定性、无外部网络、跑完即关。
+       */
+      const 服务 = createServer((_q, 回) => { 回.writeHead(200); 回.end('ok') })
+      await new Promise<void>((r) => 服务.listen(0, '127.0.0.1', () => r()))
+      const 端口 = (服务.address() as { port: number }).port
+      const 地址 = `http://127.0.0.1:${端口}/`
+      try {
+        // 沙箱内：连回环也被拒（seatbelt 断的是**一切** network-outbound，不只是外网）
+        const net = await bashTool.run({ command: `curl -sS -m 3 ${地址} 2>&1`, cwd: ws, sandbox: { workspace: ws } })
+        /**
+         * 判据用**差分**而不是认某一句错误文案：同一个 URL，沙箱里失败、无沙箱下 200 ⇒ 失败必然来自沙箱。
+         * curl 的失败码是 `7`（连不上）——seatbelt `(deny network*)` 是**直接拒连**，不是 DNS 解析失败，
+         * 所以旧文案里那句「Could not resolve」本身就与实际不符（老写法打外网时被代理的 403 掩盖了）。
+         */
+        const netText = net.kind === 'success' ? (net.output as string) : net.message
+        expect(net.kind, '沙箱内连 127.0.0.1 也必须失败').toBe('error')
+        expect(netText).toMatch(/exit code: 7|not permitted|denied/i)
 
-      // 对照：无 sandbox curl 正常
-      const nosb = await bashTool.run({ command: 'curl -sS -m 3 -o /dev/null -w "%{http_code}" https://example.com 2>&1', cwd: ws })
-      expect(nosb.kind === 'success' ? (nosb.output as string) : '').toContain('200')
+        // 对照：无 sandbox ⇒ 通，且拿到 200（证明「拒」来自沙箱，不是本机网络坏了）
+        const nosb = await bashTool.run({ command: `curl -sS -m 3 -o /dev/null -w "%{http_code}" ${地址} 2>&1`, cwd: ws })
+        expect(nosb.kind === 'success' ? (nosb.output as string) : '').toContain('200')
+      } finally {
+        服务.close()
+      }
     } finally {
       await cleanupFile(wsOk) // 本用例自己写的两个落点：不留在 /tmp 与 $TMPDIR
       await cleanupFile(tmpOkPath)
