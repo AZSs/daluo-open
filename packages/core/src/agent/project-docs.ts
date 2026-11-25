@@ -20,6 +20,8 @@
  * - **顺序 = 越靠后越具体**：用户级 `~/.claude/CLAUDE.md` → 项目 `AGENTS.md` → 项目 `CLAUDE.md`
  *   → 项目 `AGENTS.local.md` → 项目 `CLAUDE.local.md`；冲突以靠后者为准（这条规则会写进注入的文案里，
  *   不靠模型猜；文案按**实际存在**的那几份生成，见 `renderProjectDocsSection`）。
+ * - **子目录规范是另一条路**（`M-02`，`nested-docs.ts`）：本文件只管**仓根**那五处；子目录的
+ *   `AGENTS.md`/`CLAUDE.md` 由「本会话读过该子树的文件」触发、从 fold 态推导（不另存状态）。
  * - **子代理也注入**（**偏离上游**）：上游只对只读型子代理丢掉它以省 token；我们不分类型一律带上——
  *   因为 daluo 的子代理/成员**会改代码**（不是 claudecode 的只读 Explore 定位），省这份上下文的收益
  *   远小于「子代理不知道规矩就动手」的风险。

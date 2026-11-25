@@ -53,6 +53,7 @@ import {
   goalModeFromEnv,
   interruptedCallsReport,
   loadProjectDocs,
+  projectDocsDisabled,
   loadSettings,
   SUBAGENT,
   SUBAGENT_SEND,
@@ -474,6 +475,9 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
               const docs = loadProjectDocs({ cwd: deps.root(), env: 配置env })
               return docs ? { projectDocs: docs } : {}
             })(),
+            // 规范注入开关的生效值：**用同一份 配置env 算**（不读 process.env——那是另一个来源，
+            // 两处各读一份会让「根规范关了、子目录还在注入」这种控制面半开关重新出现）
+            projectDocsDisabled: projectDocsDisabled(配置env),
             // 按**本次会话用的那个模型**算出来的预算（决策 64；没声明就回落到装配时那份）
             compact: 本run预算,
             compactForModel: 子run预算, // G5-57：子运行换模型（角色声明的 model）时按子模型窗口重算

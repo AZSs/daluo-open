@@ -561,6 +561,7 @@ async function main() {
       cacheBreakpoints: s.cacheBreakpoints, // 显式缓存断点（缺省关，DALUO_LLM_CACHE_BREAKPOINTS=1 开）
       // 项目规范（AGENTS.md / CLAUDE.md）：会话建立时已读好，进静态 system（spec/system-prompt.md 决策 6）
       ...(s.projectDocs ? { projectDocs: s.projectDocs } : {}),
+      projectDocsDisabled: s.projectDocsDisabled, // 与根规范同开同关（子目录懒注入）
       ...(s.persona !== undefined ? { coreSystem: s.persona.text, personaId: s.persona.id } : {}), // 人格核心 + 记忆归属（--persona 或设置默认人格）
       // 自动相关记忆注入（动态 context，项目 scope）。开关见 `自动召回开着`：`--no-auto-recall` / `DALUO_AUTO_RECALL=0`
       ...(自动召回开着(process.env, { 命令行关: parsed.flags.has('no-auto-recall') }) ? { autoRecall: { store: memory.projects, limit: 5, ...(memory.authorization ? { authorization: memory.authorization } : {}) } } : {}),

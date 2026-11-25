@@ -258,6 +258,11 @@ export interface RunInput {
    * 丢掉它省 token，我们的子代理是通用型（会改代码），一律带上。
    */
   projectDocs?: ProjectDocs
+  /**
+   * `DALUO_PROJECT_DOCS=off` 的**生效值**（装配方按它自己那份 env 算，`projectDocsDisabled` 是唯一判定）。
+   * 不传 = 未声明 ⇒ request-step 落回 `process.env`（旧行为，零回归）。
+   */
+  projectDocsDisabled?: boolean
   /** 本次会话附加系统指令（per-run，如角色/约束；经 system-prompt 组装 task 段）。 */
   extraSystem?: string
   /**
@@ -686,6 +691,8 @@ export class AgentRunner {
         ...(input.cacheBreakpoints ? { cacheBreakpoints: true } : {}),
         ...(input.invariants ? { invariants: true } : {}), // 请求不变式检查继承（同 toolResultsDir）
         ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 子运行继承项目规范（同 toolResultsDir）
+        // 规范注入开关随会话继承（控制面全链传递：子运行不许回退到 process.env 再猜一次）
+        ...(input.projectDocsDisabled !== undefined ? { projectDocsDisabled: input.projectDocsDisabled } : {}),
         // 人格核心继承（同 projectDocs）：人格 agent 派的子代理仍是同一个人格，而不是退回编程 agent。
         ...(input.coreSystem ? { coreSystem: input.coreSystem } : {}),
         // 记忆归属继承（同人格口径）：子代理写的记忆仍归这个人格，而不是公共记忆。
@@ -810,6 +817,8 @@ export class AgentRunner {
             ...(input.cacheBreakpoints ? { cacheBreakpoints: true } : {}),
             ...(input.invariants ? { invariants: true } : {}), // 请求不变式检查继承（同 toolResultsDir）
             ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 子运行继承项目规范（同 toolResultsDir）
+            // 规范注入开关随会话继承（控制面全链传递：子运行不许回退到 process.env 再猜一次）
+            ...(input.projectDocsDisabled !== undefined ? { projectDocsDisabled: input.projectDocsDisabled } : {}),
             // 人格核心继承（同 projectDocs）：验证者看到的是同一个人格，不是缺省编程 agent。
             ...(input.coreSystem ? { coreSystem: input.coreSystem } : {}),
             // 记忆归属继承（同人格口径）。
@@ -940,6 +949,8 @@ export class AgentRunner {
             ...(input.cacheBreakpoints ? { cacheBreakpoints: true } : {}),
             ...(input.invariants ? { invariants: true } : {}),
             ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}),
+            // 规范注入开关随会话继承（控制面全链传递：子运行不许回退到 process.env 再猜一次）
+            ...(input.projectDocsDisabled !== undefined ? { projectDocsDisabled: input.projectDocsDisabled } : {}),
             // 人格核心继承（同 projectDocs，master 人格线）：成员与 Lead 是同一个人格（能力面一致，spec 决策 15）。
             ...(input.coreSystem ? { coreSystem: input.coreSystem } : {}),
             // 人格记忆归属继承：成员写的记忆带同一个人格签名，否则成员与 Lead 的记忆互相不可见。
@@ -1139,6 +1150,8 @@ export class AgentRunner {
       ...(input.cacheBreakpoints ? { cacheBreakpoints: true } : {}),
       ...(input.invariants ? { invariants: true } : {}), // 请求不变式检查（缺省关，宿主 DALUO_INVARIANTS=1 开）
       ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 项目规范进 ctx（request-step 组装静态 system 用）
+      // 规范注入开关的**生效值**同路带进 ctx：子目录懒注入与根规范必须同开同关（否则控制面只关一半）
+      ...(input.projectDocsDisabled !== undefined ? { projectDocsDisabled: input.projectDocsDisabled } : {}),
       ...(input.signal ? { signal: input.signal } : {}),
       // 缺省即接**持久队列**的 steering 项（宿主零接线就有 mid-turn steer）；显式传入则覆盖
       messageInbox: input.messageInbox ?? (() => {
