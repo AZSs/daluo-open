@@ -173,6 +173,63 @@ export async function readTailEvents(
   n: number,
   opts: TailReadOptions = {},
 ): Promise<SessionEventType[]> {
+  try {
+    return await 反向读(file, n, opts)
+  } catch (error) {
+    // **行号要绝对**（2026-11-25 真机）：窗口内的 1-based 行号在长文件里会报成「:12」，而坏行其实在
+    // 第 84 行——用户照它去修只会改错行。错误路径上付一次全量扫描的代价（正常读不受影响）。
+    if (error instanceof CorruptLogError || error instanceof SessionFormatUnsupportedError) {
+      const 绝对 = await 定位首个坏行(file).catch(() => undefined)
+      if (绝对 !== undefined) throw 绝对
+    }
+    throw error
+  }
+}
+
+/** 全量扫描，定位**首个**坏行并给出绝对行号（只在 `readTailEvents` 错误路径上调）。 */
+async function 定位首个坏行(file: string): Promise<Error | undefined> {
+  let text: string
+  try {
+    text = stripBOM(await 读会话文本(file))
+  } catch {
+    return undefined
+  }
+  const lines = text.split('\n')
+  let start = 0
+  const first = lines[0]
+  const v = first === undefined ? undefined : parseVersionHeader(first)
+  if (v !== undefined) {
+    if (v > DALUO_FORMAT_VERSION) {
+      return new SessionFormatUnsupportedError(
+        `session log "${file}" has format version ${v}, but this build supports up to ${DALUO_FORMAT_VERSION} — 需升级以读取该文件`,
+      )
+    }
+    start = 1
+  }
+  for (let i = start; i < lines.length; i++) {
+    const line = lines[i]!
+    if (line.trim() === '') continue
+    let raw: Record<string, unknown>
+    try {
+      raw = requireRecord(JSON.parse(line), `corrupt session log at ${file}:${i + 1}`)
+    } catch (error) {
+      return new CorruptLogError(`corrupt session log at ${file}:${i + 1}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    try {
+      verifyEventChecksum(raw, file, i + 1)
+    } catch (error) {
+      return error instanceof Error ? error : new CorruptLogError(String(error))
+    }
+  }
+  return undefined
+}
+
+/** 原实现（窗口内相对行号）；行号对外由上面的 `readTailEvents` 在错误路径上校正成绝对值。 */
+async function 反向读(
+  file: string,
+  n: number,
+  opts: TailReadOptions = {},
+): Promise<SessionEventType[]> {
   if (!Number.isSafeInteger(n) || n < 1) {
     throw new RangeError(`readTailEvents: n 必须是 ≥ 1 的整数（收到 ${String(n)}）`)
   }

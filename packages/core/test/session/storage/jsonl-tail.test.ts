@@ -73,6 +73,25 @@ async function 尾部(p: Promise<readonly SessionEvent[]>): Promise<readonly Ses
   return p
 }
 
+/**
+ * **错误行号必须是绝对行号**（2026-11-25 真机）：`取尾部事件` 给的是「窗口内」的 1-based 行号——
+ * 长文件里它把第 84 行报成第 12 行，用户照它去修只会改错行。修法：错误路径上付一次全量扫描，
+ * 把行号校正成文件内的绝对值（正常读不受影响）。
+ */
+describe('readTailEvents 的错误定位（绝对行号）', () => {
+  it('★ 坏的中间行在很后面 ⇒ 报的是**文件内**行号，不是窗口内行号', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 's.jsonl')
+    // 80 条事件 + 版本头 ⇒ 事件 i 在第 i+1 行；把第 70 条（= 第 71 行）改成内容与校验和不符
+    const events = Array.from({ length: 80 }, (_, i) => user(i + 1, `第 ${i + 1} 条`))
+    await appendEvents(file, events)
+    const lines = (await readFile(file, 'utf8')).split('\n')
+    lines[70] = lines[70]!.replace('"content":"第 70 条"', '"content":"被改过"')
+    await writeFile(file, lines.join('\n'), 'utf8')
+    await expect(readTailEvents(file, 3)).rejects.toThrow(/:71:/)
+  })
+})
+
 describe('readTailEvents（G3-10 反向扫描）', () => {
   it('★ 最近 N 条：取尾部 5 条，且按**文件顺序**返回（最早在前）', async () => {
     const file = await seed('tail.jsonl', 序列(12))

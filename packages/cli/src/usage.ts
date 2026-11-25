@@ -19,6 +19,8 @@ export interface UsageReport extends UsageTotals {
   sessionId?: string
   /** 会话日志损坏（replay throw）——仍列出但标注（不炸整表）。 */
   corrupt?: boolean
+  /** 损坏归因（2026-11-25）：`checksum` = 内容被改过 / `format` = 文件比代码新 / `parse` = JSON-schema 坏 / `other`。 */
+  corruptReason?: 'checksum' | 'format' | 'parse' | 'other'
   /** 缓存诊断（G8-04）：稳态命中率、缺账、短前缀与异常排查清单。 */
   cacheDiagnostics: CacheDiagnostics
   /**
@@ -42,10 +44,17 @@ export async function usageForLog(logFile: string, file = logFile.split('/').pop
     const { events, state, truncated, ignored } = await replayFile(logFile)
     // 只读：报末行残行但**不修文件**——此前用 EventLog.restore ⇒ 列个目录就改会话（spec/session-replay.md 决策 3）。
     return { file, sessionId: state.sessionId, ...sumUsage(events), sideCalls: sumSideCalls(events), extractResults: sumExtractResults(events), cacheDiagnostics: cacheDiagnosticsForEvents(events), styleDrift: styleDriftForEvents(events), tokens: measureSessionTokens(events, estimateTokens), ...(pricing !== undefined ? { cost: costForEvents(events, pricing) } : {}), ...(truncated !== undefined ? { truncated: true } : {}), ...(ignored.length > 0 ? { ignored } : {}) }
-  } catch {
+  } catch (error) {
+    /**
+     * **归因**（2026-11-25）：此前一律只标 `corrupt`，于是「校验和不匹配」（内容被改过）与「JSON 坏了」
+     * 在读数上长得一样——查不出该修什么。实测本机 144 份里 15 份是前者（一次批量拷贝留下的）。
+     */
+    const msg = error instanceof Error ? error.message : String(error)
+    const reason = /校验和不匹配/.test(msg) ? 'checksum' : /format version|需升级以读取/.test(msg) ? 'format' : /seq|schema|json/i.test(msg) ? 'parse' : 'other'
     return {
       file,
       corrupt: true,
+      corruptReason: reason,
       requests: 0,
       withUsage: 0,
       promptTokens: 0,
@@ -97,7 +106,8 @@ export function renderUsage(reports: readonly UsageReport[]): string {
     //  ② 有轮次、但**一轮都没 usage**（85 份真日志里 5 份，最长 35 轮）⇒ 那几个 0 是**空集合求和**，
     //     不是「这个会话没花 token」。真 0（0/0 轮）照旧印 0：那时「没发生」是事实。
     if (r.corrupt) {
-      out.push(`${r.file}  [corrupt] 用量未知（日志解析失败——不代表花了 0）\n`)
+      const 因 = r.corruptReason === 'checksum' ? '校验和不匹配' : r.corruptReason === 'format' ? '格式版本比代码新' : r.corruptReason === 'parse' ? 'JSON/schema 校验失败' : '解析失败'
+      out.push(`${r.file}  [corrupt：${因}] 用量未知（不代表花了 0）${r.corruptReason === 'checksum' ? `——用 \`daluo log ${r.file} --salvage\` 只读抢救` : ''}\n`)
       损坏数 += 1
       continue
     }
