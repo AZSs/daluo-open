@@ -65,7 +65,11 @@ describe('CLI --help', () => {
     expect(stdout).toContain('用法: daluo <命令>')
   })
 
-  it('对照：无参数仍按缺 prompt 走 usage（exit 42，打 stderr）', () => {
+  /**
+   * 对照（2026-11-25 改口径）：**非 TTY** 的裸命令仍是用法错 42（这个子进程走的是管道 ⇒ 不是终端）。
+   * 交互式裸命令进 TUI 的那条边在 `tui-interactive-e2e.test.ts`（真 pty）；`spec/b1-cli-history.md` 记了裁定。
+   */
+  it('对照：非 TTY 的裸命令仍走 usage（exit 42，打 stderr）', () => {
     const { status, stdout, stderr } = 跑()
     expect(status).toBe(42)
     expect(stdout).toBe('')

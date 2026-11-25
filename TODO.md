@@ -395,6 +395,12 @@
 - [x] **配置边界校验（V4）** — ✅ 已修：`positiveLimit`（构造时 fail loud，测试遍历 `[0,-1,1.5,NaN,MAX_SAFE_INTEGER+1]`）。**理由**：`0` 不是 undefined，`?? 默认值` 兜不住——坏配置会静默生效成「任何操作都撞上限」
 
 ### CLI / 产品
+- [x] **裸命令 `daluo` 进 TUI**（2026-11-25，用户终端实录）—— **已落**：
+  交互式（stdin 与 stdout 都是 TTY）⇒ 等价 `daluo tui`（信任门 / 凭证引导照旧先走）；**非 TTY** 仍是
+  用法错 42，但消息从 `未知命令 undefined` 改成「缺少命令（…这里不是终端，请给子命令）」。
+  - 判据：真 pty 裸命令（过信任门 ⇒ 见到 `daluo TUI ·`）+ 真子进程非 TTY 裸命令（42、含「缺少命令」、
+    不出现 `undefined`）；两条都先红（修前停在用法屏 / 断言直接红）。
+  - spec 同步：`spec/b1-cli.md` 裸命令条 + `spec/b1-cli-history.md` 演进节；`README` 快速开始加一行。
 - [x] **真模型评测归档：real 套件 5/5**（2026-11-25）—— **已落**：
   `node scripts/run-evals.ts --suite eval/suites/real --real --archive docs/benchmark/results/real-deepseek-flash-2026-11-25.json
   --model deepseek-flash --trials 1 --timeout-ms 180000`；5 条真任务全过（修 bug / 多文件金额格式 / 时长解析 /

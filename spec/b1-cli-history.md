@@ -167,3 +167,25 @@
   node 汇总；日志含 `workflow/start`/`workflow/end` 且**不含** `message/user`；mock 收到的请求数
   **= node 数**（1）而不是 1+主控那轮；未注册 / 互斥 / 缺值三条 42）+
   `packages/core/test/agent/workflow-direct-run.test.ts`（成功透传、工具 error 必抛、中断信号透传）。
+
+---
+
+## 演进：裸命令 `daluo` = 进 TUI（2026-11-25，**真缺陷/真改动**）
+
+**现场**（用户终端实录）：在本机 `~` 下敲 `daluo`（不带任何子命令），过完信任门后得到的是一屏用法 +
+`daluo: 未知命令 undefined（用法见上方）`、exit 42 —— 期望是直接唤醒面板（对齐 claude / codex 的
+裸命令语义，用户原话「预期通过 daluo 命令唤醒 tui」）。
+
+**裁定两条边**（刻意不对称）：
+
+- **交互式**（stdin 与 stdout **都是** TTY）⇒ 等价 `daluo tui`。信任门与凭证引导**照旧先走**
+  （它们位于 tui 分支之前），所以裸命令不会绕过任何一道前置。
+- **非 TTY** ⇒ 保持用法错 42，只把消息从「未知命令 undefined」改成「缺少命令（交互式终端里直接运行
+  `daluo` 会进 TUI；这里不是终端，请给子命令）」。为什么不也进 TUI / 也不退 0：没有终端就起不了面板，
+  把「忘了给子命令」静默变成挂起等输入，比报错更糟（本条**取代**上文 2026-11-01 那条「无参数保持
+  stderr + 42」的边界，那条只对非 TTY 仍然成立）。
+
+**判据**：`packages/cli/test/tui-interactive-e2e.test.ts`（**真 pty** 的裸命令：信任门按 y ⇒ 见到
+`daluo TUI ·` 表头）+ `packages/cli/test/exit-code-e2e.test.ts`（**真子进程**、非 TTY 的裸命令 ⇒ 42、
+输出含「缺少命令」、**不出现** `undefined`）。两条都先红：PTY 那条修前停在用法屏（末帧是 usage +
+`未知命令 undefined`），子进程那条修前 `toContain('缺少命令')` 直接红。

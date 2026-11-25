@@ -240,6 +240,20 @@ describe('输入错误 ⇒ 42（G9-03：与「一般错误 1」分开，脚本�
     expect(r.status, `未知命令必须是 42（实际 ${r.status}）；输出：${r.output.slice(-400)}`).toBe(42)
   }, 30_000)
 
+  /**
+   * 裸命令的另一条边（2026-11-25）：**交互式**裸命令进 TUI（真 pty 判据在
+   * `tui-interactive-e2e.test.ts`）；**非 TTY** 没有面板可起 ⇒ 保持用法错 42，
+   * 但消息必须是「缺少命令」而不是 `未知命令 undefined`（那是对人无意义的内部值）。
+   */
+  it('★ 裸命令（无参数、非 TTY）⇒ exit 42 + 「缺少命令」（不出现 undefined）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const r = runCliArgs(cwd, home, [])
+    expect(r.status, `非 TTY 的裸命令必须是用法错（实际 ${r.status}）；输出：${r.output.slice(-400)}`).toBe(42)
+    expect(r.output, '要说人话：是「缺少命令」，不是「未知命令 undefined」').toContain('缺少命令')
+    expect(r.output, '不许把内部 undefined 打到用户脸上').not.toContain('undefined')
+  }, 30_000)
+
   it('★ `run` 缺 prompt ⇒ exit 42（顶层用法错与子命令用法错同码）', async () => {
     const cwd = await tempDir()
     const home = await tempDir()
