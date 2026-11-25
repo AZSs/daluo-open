@@ -321,7 +321,7 @@ const BaseEventSchema = z.object({
     <strong>失败模式（真实实证，不是推演）</strong>：append 2 条 → 外部 <code>unlink</code> → 再 append 1 条，
     得到<strong>内存 3 条、磁盘 1 条（seq=3）</strong>，前两条永久丢失且无任何检测；
     而残缺的那份磁盘文件反而被 <code>restore</code> 当成「完整日志」读回。这段实证原样写在 <code>jsonl.ts:43-44</code> 的注释里，
-    TODO 的修复条目在 <code>TODO.md:684</code>。
+    TODO 的修复条目在 <code>TODO-archive/2026-11-legacy-ledger.md:684</code>。
   </p>
 
   <p>
@@ -668,7 +668,7 @@ export function foldSession(events: readonly SessionEvent[]): FoldedSession {
 
   <p>
     对应的回归用例在 <code>packages/core/test/session/storage/jsonl.test.ts:233</code>（造 <code>1,2,1,2</code> 坏日志必须被拒），
-    以及一条防误伤用例 <code>:247</code>（正常递增日志照常读）。TODO 里记着这条修法的病根描述（<code>TODO.md:711</code>）。
+    以及一条防误伤用例 <code>:247</code>（正常递增日志照常读）。TODO 里记着这条修法的病根描述（<code>TODO-archive/2026-11-legacy-ledger.md:711</code>）。
   </p>
 
   <figure>
@@ -972,7 +972,7 @@ export function foldSession(events: readonly SessionEvent[]): FoldedSession {
         于是「已落盘的事件进不了内存态」——磁盘与内存分叉，而且下次 restore 时 fold 又会抛，整个会话读不回来。
         所以校验被前移到 append（O(1) 查 <code>toolCalls</code>），保证「fold 永不拒已落盘事件」。
       </p>
-      <span class="anchor">证据：<code>session/event-log.ts:96-101</code>；<code>session/fold.ts:67-70</code>；<code>spec/event-log.md:81</code>；<code>TODO.md:65</code></span>
+      <span class="anchor">证据：<code>session/event-log.ts:96-101</code>；<code>session/fold.ts:67-70</code>；<code>spec/event-log.md:81</code>；<code>TODO-archive/2026-11-legacy-ledger.md:65</code></span>
     </li>
 
     <li>
@@ -981,7 +981,7 @@ export function foldSession(events: readonly SessionEvent[]): FoldedSession {
         承接上一条的副作用：任何直接 append <code>tool/result</code> 的测试夹具都会当场被拒。
         真实 E2E 第一次跑就栽在这里（日志直说「未注册工具」是另一个坑）。
       </p>
-      <span class="anchor">证据：<code>TODO.md:539</code>；<code>packages/core/test/session/event-log.test.ts:118</code></span>
+      <span class="anchor">证据：<code>TODO-archive/2026-11-legacy-ledger.md:539</code>；<code>packages/core/test/session/event-log.test.ts:118</code></span>
     </li>
 
     <li>
@@ -1000,7 +1000,7 @@ export function foldSession(events: readonly SessionEvent[]): FoldedSession {
         但之后<strong>每条 append 都抛「seq 不单调」</strong>——「能读不能续写」，故障从启动推迟到第一次写。
         修法是在 <code>loadEvents</code> 里也校验严格递增。
       </p>
-      <span class="anchor">证据：<code>session/storage/jsonl.ts:262-270</code>；<code>packages/core/test/session/storage/jsonl.test.ts:233</code>；<code>TODO.md:711</code></span>
+      <span class="anchor">证据：<code>session/storage/jsonl.ts:262-270</code>；<code>packages/core/test/session/storage/jsonl.test.ts:233</code>；<code>TODO-archive/2026-11-legacy-ledger.md:711</code></span>
     </li>
 
     <li>
@@ -1010,7 +1010,7 @@ export function foldSession(events: readonly SessionEvent[]): FoldedSession {
         若父目录不存在就抛一句光秃秃的 ENOENT，极难归因。真实组队审查里 3 个成员全部这样失败。
         现在 <code>openForAppend</code> 在 ENOENT 时补建父目录重试一次（仍不负责目录布局）。
       </p>
-      <span class="anchor">证据：<code>session/storage/jsonl.ts:72-90</code>；<code>TODO.md:660</code>；<code>packages/core/test/session/storage/jsonl.test.ts:159</code></span>
+      <span class="anchor">证据：<code>session/storage/jsonl.ts:72-90</code>；<code>TODO-archive/2026-11-legacy-ledger.md:660</code>；<code>packages/core/test/session/storage/jsonl.test.ts:159</code></span>
     </li>
 
     <li>
@@ -1020,7 +1020,7 @@ export function foldSession(events: readonly SessionEvent[]): FoldedSession {
         实证：内存 3 条 / 磁盘 1 条，前两条永久丢失且无检测；残缺的磁盘那份反而被 restore 当完整日志读回。
         <code>dev + ino + size</code> 三件套是修法，<code>expected</code> 可选以保持 storage 层「纯读写」定位。
       </p>
-      <span class="anchor">证据：<code>session/storage/jsonl.ts:36-47</code>、<code>:104-110</code>；<code>TODO.md:683-688</code>；<code>packages/core/test/session/event-log.test.ts:186</code></span>
+      <span class="anchor">证据：<code>session/storage/jsonl.ts:36-47</code>、<code>:104-110</code>；<code>TODO-archive/2026-11-legacy-ledger.md:683-688</code>；<code>packages/core/test/session/event-log.test.ts:186</code></span>
     </li>
 
     <li>
@@ -1153,7 +1153,7 @@ export function foldSession(events: readonly SessionEvent[]): FoldedSession {
         <dt>证据</dt>
         <dd><code>session/storage/jsonl.ts:262-270</code>、<code>packages/core/test/session/storage/jsonl.test.ts:233</code></dd>
         <dt>spec</dt>
-        <dd><code>spec/jsonl-store.md:58</code>、<code>TODO.md:710-713</code></dd>
+        <dd><code>spec/jsonl-store.md:58</code>、<code>TODO-archive/2026-11-legacy-ledger.md:710-713</code></dd>
       </dl>
     </li>
 

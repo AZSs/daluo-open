@@ -1335,7 +1335,7 @@
         修法是按目录名排除并把相对路径归一化；变异验证：去掉归一化 → 门立刻转红。当事人记的教训是
         「当日第 4 次同类坑：<strong>路径比较必须平台无关</strong>」。
       </p>
-      <span class="anchor">证据：TODO.md:3-8</span>
+      <span class="anchor">证据：TODO-archive/2026-11-legacy-ledger.md:3-8</span>
     </li>
     <li>
       <h4>测试全量跑，删掉了正在写的会话文件</h4>
@@ -1345,7 +1345,7 @@
         磁盘只剩 seq 118 之后的部分。修法是加 <code>setPeersDir()</code> 让测试隔离到临时目录。
         教训：<strong>全局共享的运行时目录，测试无权清理</strong>。
       </p>
-      <span class="anchor">证据：TODO.md:678-682</span>
+      <span class="anchor">证据：TODO-archive/2026-11-legacy-ledger.md:678-682</span>
     </li>
     <li>
       <h4>日志文件被外部删除 → 内存态与磁盘态静默分叉</h4>
@@ -1354,7 +1354,7 @@
         前两条永久丢失且无任何检测；残缺的磁盘那份反而被 <code>restore</code> 当完整日志读回。
         修法是 <code>FileIdentity</code>（dev + ino + size）——见 §6 的代码摘录。
       </p>
-      <span class="anchor">证据：TODO.md:683-687；<code>session/storage/jsonl.ts:49</code>；<code>packages/core/test/session/event-log.test.ts:186</code></span>
+      <span class="anchor">证据：TODO-archive/2026-11-legacy-ledger.md:683-687；<code>session/storage/jsonl.ts:49</code>；<code>packages/core/test/session/event-log.test.ts:186</code></span>
     </li>
     <li>
       <h4>步数背板卡在业务上限上，把「优雅停」变成「抛异常」</h4>
