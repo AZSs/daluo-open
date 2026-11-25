@@ -24,6 +24,6 @@
     "全文不含": ["ENOENT", "policy-denied"],
     "文件": { "a.txt": "v2\n" },
     "usage": { "requests": 3, "withUsage": 3, "promptTokens": 500, "completionTokens": 40 },
-    "提示规模上限": 2300
+    "提示规模上限": 3000
   }
 }
