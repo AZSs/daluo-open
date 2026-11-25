@@ -395,6 +395,12 @@
 - [x] **配置边界校验（V4）** — ✅ 已修：`positiveLimit`（构造时 fail loud，测试遍历 `[0,-1,1.5,NaN,MAX_SAFE_INTEGER+1]`）。**理由**：`0` 不是 undefined，`?? 默认值` 兜不住——坏配置会静默生效成「任何操作都撞上限」
 
 ### CLI / 产品
+- [x] **`BUILD-STAMP` 运行时自检**（2026-11-25，当天真事故：旧 dist 让 `daluo tools` exit 1 且一声不吭）—— **已落**：
+  新 `packages/cli/src/build-stamp.ts`：跑构建产物时（旁边有 `BUILD-STAMP`）从 dist 向上找 `.git`、取 HEAD 比对，
+  不一致往 stderr 提一句「是从旧提交构建的，跑 `npm run build`」；**判不了就静默**（源码直跑 / 全局安装无 `.git` /
+  空戳）。`DALUO_NO_STAMP_CHECK=1` 可关（已进旋钮注册表 + knobs:export）。
+  - 判据：`build-stamp.test.ts` 6 条（一致静默 / 不一致说清两边值 / 无戳 / 无 .git / 空戳 / 仓库根向上找）。
+  - 真机：戳=HEAD 时 stderr 零行；伪造成全 0 后 `daluo --version` 打出提醒，恢复后静默。
 - [x] **损坏会话：可见 / 可读 / 可归因**（2026-11-25，排查发现本机 15/144 份校验和不匹配）—— **已落**：
   - **绝对行号**：`readTailEvents` 报的「第 N 行」此前是**窗口内**行号（真机把第 84 行报成第 12 行）；
     现在错误路径上全量扫描定位首个坏行再抛（正常读零代价）。

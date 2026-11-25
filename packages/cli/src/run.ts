@@ -96,6 +96,15 @@ async function main() {
   const args = process.argv.slice(2)
   const command = args[0]
   /**
+   * 构建戳自检（2026-11-25）：跑的是**构建产物**、且从 dist 能摸到仓 HEAD、且两者不一致 ⇒ stderr 提一句。
+   * 旧 dist 静默跑过一次真事故（`daluo tools` exit 1，第一反应是「产品坏了」）。判不了就静默（全局安装没 .git）。
+   */
+  if (process.env.DALUO_NO_STAMP_CHECK !== '1' && process.argv[1] !== undefined) {
+    const { buildStampWarning } = await import('./build-stamp.ts')
+    const 提醒 = buildStampWarning({ entry: process.argv[1] })
+    if (提醒 !== undefined) process.stderr.write(`${提醒}\n`)
+  }
+  /**
    * **裸命令 `daluo` = 进 TUI**（2026-11-25 用户口径：「预期通过 daluo 命令唤醒 tui」；对齐 claude / codex）。
    *
    * 两条边都在判据里：
