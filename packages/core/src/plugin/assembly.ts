@@ -31,6 +31,7 @@ import type { PolicyConfig } from '../agent/policy.ts'
 import { resolvePluginConfig, type ResolvePluginConfigInput } from './config.ts'
 import { decisionEntries } from './builtins.ts'
 import { EXTERNAL_HOOKS_SERVICE, type ExternalHookConfig } from '../hooks/external.ts'
+import { computePolicyFacts, POLICY_FACTS_SERVICE } from '../agent/policy-facts.ts'
 import { pluginUiProvider, type PluginUiRegistry } from './ui.ts'
 import { pluginPageProvider, type PluginPageRegistry } from './page.ts'
 import { mergeTools, pluginToolsProvider } from './tools.ts'
@@ -166,6 +167,21 @@ export async function assembleDecisionContext(input: DecisionAssemblyInput): Pro
   // 外部 hook 先 provide：`dispatchPreExecute` 用它，与插件装载无关（没配就不 provide，行为零变化）
   if (input.externalHooks !== undefined && input.externalHooks.length > 0) {
     ctx.provide(EXTERNAL_HOOKS_SERVICE, input.externalHooks)
+  }
+  /**
+   * 权限档 / 沙箱事实（2026-11-25）：**装配层的同一份配置**算一份，`request-step` 每轮读它拼
+   * `[context:policy]` 块——模型因此知道自己在哪个档、bash 有没有被沙箱包住，而不是靠撞墙倒推。
+   * 用的是 `getProfile` 闭包（会话内切档立刻反映），不是装配期快照。
+   */
+  {
+    const cfg = { enableBashSandbox: true, ...input.policy } as {
+      profile?: import('../agent/policy.ts').PolicyProfile
+      getProfile?: () => import('../agent/policy.ts').PolicyProfile
+      enableBashSandbox?: boolean
+      autoApproveAsks?: boolean
+      autoApproveEdits?: boolean
+    }
+    ctx.provide(POLICY_FACTS_SERVICE, () => computePolicyFacts(cfg))
   }
   const audit = await loadPlugins(ctx, entries, options)
   // 注册表由 `plugin-ui` / `plugin-tools` / `plugin-page` 三条 entry 在装载时提供

@@ -46,6 +46,7 @@ import { buildContextBlock, contextNotePart, shouldInjectContext, type ContextPa
 import { memoryContextParts } from './memory-context-parts.ts'
 import { ASK_USER_QUESTION, BASH, EDIT, EXIT_PLAN_MODE, GLOB, GREP, LSP, READ_FILE, VERIFY_WORK, WRITE_FILE } from './tools/names.ts'
 import { EXTERNAL_HOOKS_SERVICE } from '../hooks/external.ts'
+import { POLICY_FACTS_SERVICE, policyContextText, type PolicyFacts } from './policy-facts.ts'
 import { 目录还在, 当前工作目录 } from '../session/working-directory.ts'
 
 /**
@@ -275,6 +276,9 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
           if (ctx.workspace.gitStatus) ws.push(ctx.workspace.gitStatus)
           if (ws.length) parts.push({ kind: 'workspace', text: ws.join('\n') })
         }
+        // 权限档 / 沙箱事实（2026-11-25）：装配层 provide 的 service，**每轮现读**（切档立刻生效）。
+        const 权限 = ctx.decision?.get(POLICY_FACTS_SERVICE) as (() => PolicyFacts) | undefined
+        if (权限 !== undefined) parts.push({ kind: 'policy', text: policyContextText(权限(), ctx.askPermission !== undefined || ctx.askUser !== undefined) })
         // 记忆块（正文 top-N + 常驻索引）整段在 `memory-context-parts.ts`——request-step 顶在 800 行硬线上，
         // 而「这一轮给模型看哪些记忆」本来就是一个内聚单元。重入安全由 `memorySession.injected` 去重保证。
         parts.push(...memoryContextParts(ctx, log.state.messages))

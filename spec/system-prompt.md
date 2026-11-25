@@ -520,3 +520,35 @@ tool 循环里末条是 `tool` role，末尾 push 一个 `user` 消息**会被�
 阈值原本卡 2_500（第 1 轮 ≈1_808 / 第 2 轮 ≈2_700）。提示变长后第 1 轮估到 ≈2_250、第 2 轮 ≈3_150，
 两次都还在旧阈值两侧但第 1 轮**被推到了不该压的位置**（实测红：`自检：第 1 轮不该压缩`）⇒ 阈值上移到
 3_000（窗口 20k、预留 17_000），并把推导写进那条用例的注释——**改阈值必须重新说明「为什么它落在两者之间」**。
+
+## 演进：权限档 / 沙箱事实进**动态上下文块**（2026-11-25）
+
+**问题**：模型此前不知道自己跑在哪个权限档、bash 有没有被沙箱包住——只能靠「被拒了」倒推。后果两种都贵：
+① 以为无约束，写出越界命令再撞墙重试；② 以为处处要问，把本来会放行的动作拆成一堆小步绕路。
+上游把这件事写进每轮可见的说明（codex `prompts/templates/sandbox_mode/*.md`：`Filesystem sandboxing defines
+which files can be read or written…`；`approval_policy/*.md`：`Approval policy is currently …`）。
+
+**为什么不进静态 system**（这条与 `spec/system-prompt.md` 的既有纪律一致）：档位会**会话内变**
+（TUI `/danger`、Web 权限档芯片落 `policy/profile` 事件）——写进静态前缀 = 每次切档炸一次缓存。
+所以走**动态 `[context:policy]` 块**（与 date/workspace 同一机制，逐字去重、位置固定在日志里）。
+
+**落法（单一来源，不另算一份）**：
+
+- 新 `packages/core/src/agent/policy-facts.ts`：`PolicyFacts`（profile / 沙箱是否请求 / 后端 / enforcement /
+  `autoApproveAsks` / `autoApproveEdits`）+ `computePolicyFacts()`（用 `getProfile` **闭包**，会话切档立刻反映）
+  + `policyContextText()`（纯函数，五~六行）。
+- `assembleDecisionContext` 用**装配层的同一份 policy 配置** `ctx.provide(POLICY_FACTS_SERVICE, …)`；
+  `request-step` 每轮 `ctx.decision.get()` 读并拼块——页面显示的档与 policy 实际用的档从此同一个真相。
+- 内容：档位 / 沙箱是否有 OS 隔离（无后端时**如实说「无 OS 隔离」**）/ 会不会问你 / bypass 与 acceptEdits
+  的放宽（并说明硬墙仍在）/ **有没有确认通道**（没有 ⇒ fail-safe 直接拒）。
+  **bypass 下不说「没有通道会拒」**——那两句在同一轮里互相矛盾（判据钉住）。
+
+**判据**：`packages/core/test/agent/policy-facts.test.ts` 9 条——纯函数（三档 / 无后端 / 无沙箱 / bypass /
+acceptEdits / 有与没有通道 / bypass 不矛盾）+ 真 runner 两条（provide 了 ⇒ 会话日志有 `[context:policy]` 且
+**静态 system 不含「权限档：」**；没 provide ⇒ 一个字节都不加）。
+**真机验证**：`daluo run --trust` 在 `DALUO_PROFILE=workspace` 与 `--permission-mode bypassPermissions` 两档下
+各跑一次，日志里分别读到「权限档：workspace … 只在 OS 沙箱可用时自动」与「不会弹确认（bypassPermissions）…」，
+且 `prompt/system` 里没有这两个块。
+
+**边界**：这个块每轮都发（约 4 行 ≈ 200 字符）；档位不变时靠「整块逐字去重」只注入一次。它只描述**事实**，
+不替代 policy 的判定——真拦截仍在 policy 那一侧。

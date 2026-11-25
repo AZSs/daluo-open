@@ -187,6 +187,7 @@ export * from './agent/project-docs.ts'
 export * from './agent/request-step.ts'
 export * from './agent/tool-dispatch.ts'
 export * from './agent/policy.ts'
+export * from './agent/policy-facts.ts'
 // computer-use 能力包（2026-11-05 拆出 core）运行时要用的两个件：原子写（cua-apps.json 落盘）与
 // MCP 内容块渲染（CUA 工具结果的图片/文本混排）。显具名列出（不 export *）：McpContentBlock
 // 已经由 mcp/client.ts 再导出进本面，显名遮蔽星号导出，避免二义名。

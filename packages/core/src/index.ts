@@ -154,6 +154,9 @@ export { daluoTools } from './agent/tools/index.ts'
 // policy 三档 + 五个 waterfall 决策点的类型与派发器——第三方挂行为就挂在这里。
 export { DEFAULT_FORBIDDEN, DEFAULT_FORBIDDEN_RULES, SAFE_READONLY_PROGRAMS, createPolicy } from './agent/policy.ts'
 export type { PolicyConfig, PolicyProfile, ToolPolicy } from './agent/policy.ts'
+// 权限档 / 沙箱事实（2026-11-25）：装配层 provide 给 request-step 拼 `[context:policy]`；第三方载体接自己的 policy 时也用同一份。
+export { computePolicyFacts, POLICY_FACTS_SERVICE, policyContextText } from './agent/policy-facts.ts'
+export type { PolicyFacts } from './agent/policy-facts.ts'
 export type { AskQuestion, UserAnswer, UserQuestion } from './agent/tools/ask-user-question.ts'
 export { dispatchErrorPoint, dispatchExecute, dispatchPostExecute, dispatchPreExecute, dispatchRequestPoint } from './hooks/decision-points.ts'
 // 外部命令 hook（P1-70，spec/external-hooks.md）：对外只给「服务键 + 配置类型」——
