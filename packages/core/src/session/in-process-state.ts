@@ -47,6 +47,20 @@ export const IN_PROCESS_STATE: readonly InProcessStateEntry[] = [
       + '上限 64 个会话（插入序淘汰），被淘汰的会话下次改文件时要求重读（保守侧）。',
   },
   {
+    file: 'packages/core/src/agent/tools/bash.ts',
+    symbol: '已告知快照问题',
+    kind: 'registry',
+    why: '「这个 workspace 已经说过一次『本会话没有 shell 快照』」的进程内集合（`S-01`）：rc 坏掉时避免每条命令'
+      + '都在 stderr 重复一句。进程死即灭、不进日志；重启后重新告知一次是**有意**的。',
+  },
+  {
+    file: 'packages/core/src/agent/tools/shell-snapshot.ts',
+    symbol: '已失败',
+    kind: 'registry',
+    why: '「这个 workspace 的快照生成失败过」的进程内记忆，只用来**别让每条 bash 命令都白等一次 rc 超时**（`S-01`）。'
+      + '进程死即灭、不进日志；重启后重新试一次是**有意**的（改了 rc 就该重新生效）。',
+  },
+  {
     file: 'packages/core/src/agent/tools/web-search.ts',
     symbol: '不可用端点',
     kind: 'registry',

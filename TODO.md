@@ -32,7 +32,7 @@
 | `P-01` | 权限档补 `plan` / `dontAsk` | P1 | 小 | ✅ 2026-11-25（`002bb329`） |
 | `M-01` | 项目级个人规范 `*.local.md`（不进 git） | P1 | 极小 | ✅ 2026-11-25 |
 | `M-02` | 嵌套 `AGENTS.md` 懒注入 | P1 | 中 | ✅ 2026-11-25 |
-| `S-01` | 会话级 shell 快照（rc 只初始化一次） | P1 | 中 | 未开始 |
+| `S-01` | 会话级 shell 快照（rc 只初始化一次） | P1 | 中 | ✅ 2026-11-25 |
 | `N-01` | 后台任务通知在**请求边界**注入 | P1 | 小-中 | 未开始 |
 | `P-02` | 链式命令**按段授权**（`&&` / `\|` 逐段判） | P1 | 中 | 未开始 |
 | `T-02` | SendUserFile（交付文件工具） | P2 | 小-中 | 未开始 |
@@ -219,7 +219,7 @@
 - **仍未做**：子目录**技能**懒发现（原条目第 ⑤ 条）——它与规范的触发面不同（技能是注册表 + 清单公告），
   单独排期，不在本项里夹带。
 
-### `S-01` 会话级 shell 快照
+### `S-01` 会话级 shell 快照 ✅ 已完成（2026-11-25）
 
 **为什么**：大罗每条 `bash` 都是**新 shell** ⇒ 模型写的 `alias` / 函数 / `shopt` 下一轮就没了，rc 每次重跑也慢。
 wave（#3039）会生成一次 shell 快照（把 rc 的 alias/函数/选项 dump 成脚本），之后每条命令 `source` 它；
@@ -227,6 +227,40 @@ wave（#3039）会生成一次 shell 快照（把 rc 的 alias/函数/选项 dum
 
 **判据**：① 第一条命令里 `alias ll='ls -l'` ⇒ **第二条命令**里 `ll` 可用；② 快照失败（rc 报错）⇒ 如实降级成
 「无快照」并出声；③ 沙箱内同样生效；④ 会话结束后无残留进程组。**成本**：中。
+
+**落地（2026-11-25）**：新 `core/src/agent/tools/shell-snapshot.ts`——会话开始时把 rc 的
+**alias / 函数** dump 成 `~/.config/daluo/shell-snapshots/<cwd 哈希>.sh`（用户配置目录，**不在可写工作区**），
+之后每条 bash 命令先 source 它。
+五条纪律：只 dump 行为不 dump 环境（**`export -p` 不进快照**，否则密钥落成明文）· prelude 静默且
+`|| :` 兜住（快照坏了不把命令变成失败，退出码仍是命令自己的）· **`shopt -s expand_aliases`**
+（`bash -c` 非交互默认不展开别名，这是唯一一处改 shell 默认行为的地方）· 每会话一次 + 5s 硬超时 +
+**失败记住**（进程内 Map，进程死即灭；重启重试是有意的）· 降级出声（每个 workspace 只说一次）
++ `DALUO_SHELL_SNAPSHOT=off` 可关（已进旋钮注册表）。
+
+- 判据：`shell-snapshot.test.ts` **22 条**（脚本不含 `export -p` / `set +o` 而非 `set -o` / prelude 只一处 `&&` 且带 `|| :` /
+  引号与空格转义 / off 大小写 / 真跑一次不重跑 / rc 抛错记失败 / rc 无内容不写空文件 / 关掉零调用 /
+  **真跑 bash 时快照里的 alias 与函数真能用** / 无快照命令照跑 / 坏快照不影响退出码）。
+- **第一轮 Claude Code 独立审查 1 个 P0 + 5 个 P1**：P0 = 生成器会 dump `shopt -u expand_aliases`，
+  而 prelude 的 `shopt -s` 放在 source **之前** ⇒ 被抵消，**rc 的别名在线上根本不生效**（全部用例靠手写快照
+  绕开，所以全绿）；P1 = 选项回灌会静默改命令语义（`set -e`/`failglob`/`rm -i`）、快照按 cwd 落工作区
+  （可写 ⇒ 跨命令注入点，与 `env-scrub` 相悖）、生成器绕过进程组纪律（可能留孤儿）、「每会话一次」实为
+  「每 cwd 一次」、TODO 判据①（模型自己定义的 alias 跨命令可用）做不到。修法：**只 dump 别名与函数**
+  （选项一律不进）、快照移到**用户配置目录**、`shopt -s` 挪到 source **之后**、生成改走 `前台执行`、
+  补**端到端判据**（真生成器产物 → 真命令），并把「模型自定义 alias 不能跨命令」写进边界。
+- **版本标记**（`SNAPSHOT_VERSION_MARK`）：只有带当前标记的快照才 source，其它一律重生成。来历是实测踩坑——
+  旧版用 `set -o` 的表格行 `history off` 被 source 时，`history` 报 `numeric argument required` 并**终止整个
+  非交互 shell**（模型看到「命令没输出、退出码 1」）；顺带发现 `bash -c` 默认**不展开别名**，
+  所以 prelude 要先 `shopt -s expand_aliases`（本模块唯一一处改 shell 默认行为）。
+- **第二轮审查 5 个 P1**：Linux bwrap 下快照目录没绑定 ⇒ 静默失效（→ 以只读根绑进沙箱）；`rm -i` 这类交互别名
+  在 `stdin` 为 ignore 时变成「不执行却退出 0」（→ `filterInteractiveAliases` 滤掉）；缓存永不过期（→ rc mtime 比
+  快照新就重建）；「只有带标记才 source」的校验点只在生成期 + 非原子写（→ 原子 rename + **prelude 内建 `read` 校验**）；
+  spec/TODO 仍写着工作区路径与 `set +o` 口径（→ 按实现改）。
+- **第三轮 2 个 P0/P1**：`date +%s%3N` 在 macOS 上不生效（BSD date 不支持 `%3N`）⇒ rc 改了永不重建（→ 改用
+  **快照文件自身 mtime** 与 rc mtime 比较，可移植、无需解析）；生成用非交互 shell ⇒ Ubuntu 的 `.bashrc` 守卫
+  让它产出空快照（→ 生成改 `-i`，抽 `snapshotShellArgs` 作为唯一出处并被判据钉住）。另：沙箱只读根要在生成
+  **之后**取、后台命令也要 source、Windows 跳过要出声、过滤 `-iv`/`--interactive`、快照文件 0600。全部已修。
+- 边界：只支持 POSIX bash（Windows 是另一条路，跳过生成、命令照跑）；不改 `PATH`；快照按 **cwd** 分文件
+  （不是「全局一份」——不同工作区的 rc 可能不同，如实记）。
 
 ### `N-01` 后台任务通知在**请求边界**注入
 
