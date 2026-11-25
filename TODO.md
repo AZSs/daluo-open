@@ -395,6 +395,16 @@
 - [x] **配置边界校验（V4）** — ✅ 已修：`positiveLimit`（构造时 fail loud，测试遍历 `[0,-1,1.5,NaN,MAX_SAFE_INTEGER+1]`）。**理由**：`0` 不是 undefined，`?? 默认值` 兜不住——坏配置会静默生效成「任何操作都撞上限」
 
 ### CLI / 产品
+- [x] **提问口径：什么时候才该用 `ask_user_question`**（2026-11-25，用户现场「敲了两个字就弹菜单」）—— **已落**：
+  新增按工具在场装配的 `ASK_PROMPT`（先只读探索 / 只问「用户拥有的选择」或「探索也答不出的实质性歧义」/
+  候选项真实互斥且推荐项排第一 / **对话澄清用文本问，不弹菜单** / 计划模式问方案不问批准）；工具 description 同步收紧；
+  `request-step` 按 `ask_user_question` 是否在场传 `ask`。
+  - 口径对照：dsh（plan 模式节「only for user-owned choices or material ambiguity」）、codex
+    （two kinds of unknowns：可发现的事实先探索、偏好/取舍才问）、claudecode（推荐项排第一；plan 模式不许问
+    「计划行不行」）——用户 2026-11-25 明确「抄提示词不算抄」。
+  - 判据：真 runner 读会话日志 `prompt/system` 事件（有通道 ⇒ 含口径；无通道 ⇒ 不含）+ `prompt.test.ts`
+    模块缺省不追加且五条口径都在；**变异**：去掉 `ask: hasAsk` 接线 ⇒ 真装配判据红（1 failed），还原后绿。
+  - spec 演进节记了三家对照表与边界（提示词层约束，没有机械闸能证明模型一定遵守，真回归靠 `test:smoke`）。
 - [x] **裸命令 `daluo` 进 TUI**（2026-11-25，用户终端实录）—— **已落**：
   交互式（stdin 与 stdout 都是 TTY）⇒ 等价 `daluo tui`（信任门 / 凭证引导照旧先走）；**非 TTY** 仍是
   用法错 42，但消息从 `未知命令 undefined` 改成「缺少命令（…这里不是终端，请给子命令）」。

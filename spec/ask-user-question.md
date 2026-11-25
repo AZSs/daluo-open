@@ -72,6 +72,10 @@ export type AskQuestion = (q: UserQuestion) => Promise<UserAnswer>
 > 原「TUI 的问答通道（pending-question 态 + 选项渲染）」**已落地**，见决策 2'。
 
 
+## 演进（2026-11-25）：**什么时候才该用**——行为模块 + 三家口径对照
+
+> 这一节已迁出（2026-11）：正文见 `ask-user-question-history.md`（同名小节）。
+
 ## 演进（2026-10-31）：`options` 参数校验——**一次报全**违规项，不静默丢（P2 小加固，上游 wave `454a92b17`）
 
 > 这一节已迁出（2026-11）：正文见 `ask-user-question-history.md`（同名小节）。

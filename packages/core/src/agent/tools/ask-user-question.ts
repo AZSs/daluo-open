@@ -28,7 +28,9 @@ export function createAskUserQuestionTool(askQuestion: AskQuestion): Tool {
     name: ASK_USER_QUESTION,
     readOnly: true,
     description:
-      '向用户提问以澄清需求/偏好/选择。有明确候选时用 options（单选或 multiSelect）；否则自由文本 question。用户答后继续。',
+      '向用户提问。**只用于**用户拥有的选择（偏好/取舍/授权）或探索也答不出的实质性歧义；' +
+      '能从仓库/环境查到的先查，对话层的「你是什么意思」直接用文本问，别弹选项。' +
+      '有明确候选时用 options（单选或 multiSelect，2–4 个真实互斥项，推荐项排第一并标「推荐」）；否则自由文本 question。用户答后继续。',
     parameters: {
       type: 'object',
       properties: {
