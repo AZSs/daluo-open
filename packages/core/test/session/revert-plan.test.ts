@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -10,7 +10,9 @@ import { AgentRunner } from '../../src/agent/runner.ts'
 import { editTool } from '../../src/agent/tools/edit.ts'
 import { readFileTool } from '../../src/agent/tools/index.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
-import { planRevert, planRevertAnchors } from '../../src/session/revert.ts'
+import { planRevert, planRevertAnchors, revertToMessage } from '../../src/session/revert.ts'
+import { compactSession } from '../../src/session/compaction.ts'
+import { EventLog } from '../../src/session/event-log.ts'
 
 /**
  * **回退计划的事先可查**（`G3-44`，`spec/workspace-rewind.md` 演进「事先可查」）。
@@ -124,4 +126,80 @@ describe('planRevert：只读地答「能不能回、文件侧会怎样」', () 
     await planRevertAnchors({ sourceFile: logFile, cwd })
     expect((await readdir(cwd)).sort(), '查计划不该造会话文件 / 不该动工作区').toEqual(前)
   })
+})
+
+/**
+ * **压缩之后还能回吗**（`W-01`，2026-11-26 对照调研的落点判据）。
+ *
+ * 上游（wave/CC）用「压缩边界 + 可寻址尾页」：压缩会把旧消息折进摘要，于是「回到压缩前某一轮」
+ * 在**转录式**存储里会变成 `covered_by_compact`（回不去）。本仓是 append-only 事件日志 ⇒
+ * 压缩只**追加**一条 `compaction/summary` 并改投影，**原文仍在日志里** ⇒ 锚点应当照样可解析。
+ *
+ * 这条判据把「应当」变成「实测」：压缩三次之后，**压缩之前**的回合边界仍然是 `boundary`。
+ */
+describe('压缩后锚点仍可达（W-01）', () => {
+  it('★ 连压 3 次之后：原文逐条未变、真实回合边界仍可**真回退**、checkpoint 同一份', async () => {
+    const cwd = await tempRepo()
+    await run('git', ['init', '-q'], { cwd }) // 快照要 git 仓（`listCheckpoints` 依赖）
+    const logFile = join(cwd, 's.jsonl')
+    // 每轮真的改文件：old_string 必须等于**上一轮写进去的内容**（第一版写成 `t1`/`v1` 不匹配 ⇒ edit 全失败，
+    // 「每轮都改文件」是假的，于是既没有快照、也让下面的 checkpoint 断言变成 `undefined === undefined`）
+    let 当前 = 'v0'
+    await writeFile(join(cwd, 'a.txt'), `${当前}\n`, 'utf8')
+    for (let i = 1; i <= 4; i += 1) {
+      const 下一个 = `v${i}`
+      await 跑一轮改文件(cwd, logFile, 当前, 下一个, `第 ${i} 轮`)
+      当前 = 下一个
+    }
+    expect(await readFile(join(cwd, 'a.txt'), 'utf8'), '四轮编辑都真的生效了').toBe('v4\n')
+
+    const 压缩前事件 = (await EventLog.restore(logFile)).snapshot()
+    const 压缩前锚点 = (await planRevertAnchors({ sourceFile: logFile, cwd })).filter((a) => a.status === 'boundary')
+    // 取**真实回合边界**（assistant 收尾）且**不是 seq 1**（那是会话创建）
+    const 真实锚点 = 压缩前锚点.filter((a) => a.toSeq > 1 && 压缩前事件.some((e) => e.seq === a.toSeq && e.type === 'message/assistant'))
+    const 最早 = 真实锚点.find((a) => a.strategy === 'restore-to-checkpoint')
+    expect(最早, '该有带快照的回合边界').toBeDefined()
+    const 压缩前计划 = await planRevert({ sourceFile: logFile, cwd, toSeq: 最早!.toSeq })
+    expect(压缩前计划.status).toBe('boundary')
+    // **写实**：必须真是 `restore-to-checkpoint` 且 hash 有值（否则下面的比较是 `undefined === undefined`）
+    expect(压缩前计划.strategy, '这条锚点之后必须真有工具改过文件').toBe('restore-to-checkpoint')
+    const 压缩前哈希 = 压缩前计划.status === 'boundary' ? 压缩前计划.checkpoint?.hash : undefined
+    expect(压缩前哈希, '快照哈希要有值').toMatch(/^[0-9a-f]{8,}$/)
+    // 连压 3 次（`force`：`reclaim-gate` 的绝对地板让小会话压不动；它对应生产里「撞窗口/溢出恢复」那条路）
+    for (let i = 0; i < 3; i += 1) {
+      const log = await EventLog.restore(logFile)
+      const v = await compactSession(log, { keepMessages: 2, summarize: async () => `第 ${i + 1} 次压缩摘要`, force: true })
+      expect(v.committed, `第 ${i + 1} 次压缩没提交（reason=${v.reason}）`).toBe(true)
+      const 下 = `c${i}`
+      await 跑一轮改文件(cwd, logFile, 当前, 下, `压缩后第 ${i + 1} 轮`)
+      当前 = 下
+    }
+
+    // ① 压缩真发生了
+    const 压后事件 = (await EventLog.restore(logFile)).snapshot()
+    const 摘要s = 压后事件.filter((e) => e.type === 'compaction/summary')
+    expect(摘要s.length, '三次压缩都要真落事件').toBe(3)
+    // ② 原文逐条未变
+    for (const 旧 of 压缩前事件) {
+      const 新 = 压后事件.find((e) => e.seq === 旧.seq)
+      expect(新, `seq ${旧.seq} 在压缩后还该在`).toEqual(旧)
+    }
+    // ③ 锚点确实在**压缩之前**
+    expect(最早!.toSeq, '锚点必须早于第一条压缩摘要').toBeLessThan(摘要s[0]!.seq)
+    // ④ 压缩后计划仍可回、且是同一份快照
+    const 压后计划 = await planRevert({ sourceFile: logFile, cwd, toSeq: 最早!.toSeq })
+    expect(压后计划.status).toBe('boundary')
+    expect(压后计划.status === 'boundary' ? 压后计划.checkpoint?.hash : undefined).toBe(压缩前哈希)
+    // ⑤ **真回退一次**：新会话含原始前缀，且源日志**逐字节不变**（planRevert 只证明「计划说是 boundary」）
+    // **基线取在回退之前**：压缩本身会**追加**事件（那正是 append-only），所以「源日志不变」指的是
+    // 「回退不改源日志」，不是「整段过程不改」——第一版把基线取在压缩前，等于要求压缩别落盘，那是错的
+    const 回退前字节 = await readFile(logFile)
+    const newFile = join(cwd, 'revert.jsonl')
+    const r = await revertToMessage({ sourceFile: logFile, toSeq: 最早!.toSeq, newFile, cwd })
+    expect(r.toSeq).toBe(最早!.toSeq)
+    const 新会话 = (await EventLog.restore(newFile)).snapshot()
+    expect(新会话.length, '新会话该有非空前缀').toBeGreaterThan(0)
+    expect(新会话.every((e) => e.seq <= 最早!.toSeq), '新会话只含该锚点**之前**的事件').toBe(true)
+    expect(await readFile(logFile), '回退不许改源日志一个字节').toEqual(回退前字节)
+  }, 90_000)
 })
