@@ -648,7 +648,8 @@ export class AgentRunner {
     // 原文回查（P0-5）：缺省当前会话——`log.file` 只有这一层手里有（覆盖 assembly 那份无 currentFile 的同名工具）
     registry.register(createSessionReadTool(sessionsDirOf(input.env?.cwd ?? process.cwd()), { currentFile: () => log.file }))
     // 任务来源（`task_list`/`task_wait` 共用）：bash 始终可用，子代理按开关；成员源在团队分支回填。
-    const taskSources = createTaskSources(input.enableSubagent === true)
+    // 会话归属一并传：`task_list` / `task_wait` 只列本会话的后台任务（`N-01`：别让他会话的命令/输出被读出来）
+    const taskSources = createTaskSources(input.enableSubagent === true, log.state.sessionId)
     // annotator（串行补 sessionId/seq/ts + promise chain 防并行 tool-call 撞 seq）——subagent 与 todo 共用
     const annotator = makeAnnotator(log)
     // 会话起止外部 hook（`P1-j`）：SessionStart 每会话一次（回执幂等），返回 run 收尾的 end()。

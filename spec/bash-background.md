@@ -85,3 +85,41 @@ PTY / terminal 六件；后台任务跨进程恢复（豁免语义——进程�
 
 **测试**：`packages/core/test/agent/background.test.ts`（忽略 TERM 的 shell 在宽限后被 KILL、宽限期内不谎报
 stopped；`shutdown` 等真退出），`bash-background.test.ts`（`task_stop` 回执措辞 + 等状态落定后 task_list 显示已停止）。
+
+## 演进：完成通知在**请求边界**注入（`N-01`，2026-11-26）
+
+**缺口**：后台任务跑完之后，模型只能**主动** `task_list` 才知道结果——多一次往返，而且它常常想不起来查
+（「起了个后台任务」≈「把结果丢进黑洞」）。
+
+**落法**：在**下一次请求**的上下文里注入一条完成通知（`background-notice.ts`，`[context:background-done]`）。
+四条纪律：
+
+1. **只通知本会话的**：后台 registry 是**进程内共享**的（服务器一个进程跑多个会话），不按归属过滤就会把
+   别的会话的命令文本漏进这里。`BackgroundTask` 因此补 `sessionId` / `cwd`，由 `bash` 工具在起任务/接管时
+   写入（`provenanceScoped` 把会话 id 注进工具入参）。**没有归属的历史任务不通知**（宁可漏，不可错发）。
+2. **只通知「已结束且还没通知过」的**：`running` 不通知（还没结果）；通知过的记进程内集合（已登记
+   `IN_PROCESS_STATE`）——同一件事只说一次；进程死即灭（后台任务本身也不跨进程续跑）。
+3. **只给摘要**：状态 + 退出码（含 `exitLabel`）+ **首个非空行** + 「要看全量用 `task_list task=bash:<id>`」。
+   输出可能有几十 MB，通知不是日志。
+4. **有界**：一次最多 5 条（再多只说「还有 N 条」），单行命令/输出截断 120 字符。
+
+**第二扇门（`task_list` / `task_wait` 也要按会话收窄）**：通知把模型导向 `task_list`，而它此前**不按会话过滤**
+——A 会话能读出 B 会话的命令与输出（第一轮审查 P1）。`createTaskSources(enableSubagent, sessionId)` 现在按
+`sessionId` 收窄；**不给 sessionId 就不过滤**（库调用 / 旧装配零回归）。
+
+**状态措辞走唯一来源**（`task-status.ts` 的 `FROM_BACKGROUND` + `statusLabel`）：第一版自己写「已结束」三分支，
+于是 `error`（失败）与 `completed` 在通知里长得一样——而「告诉模型状态」正是这条能力的目的。
+
+**通知里显示的是用户那条命令**（第二轮审查 H1）：`bash` 为 `S-01` 在**执行串**前面加 shell 快照 prelude，
+但用户写的是后一半。`spawn` 因此收 `displayCommand`（记账/通知用原文，执行用带 prelude 的那条）——
+否则通知里会出现 `[ -r ... ] && . ...`，模型会以为「我起的是这条」。
+
+**「已通知」的键带 `startedAt`**（H5）：registry 重置后 taskId 从头编号，只用 id 会把新任务当成「已通知」静默吞掉。
+
+**判据**（`core/test/agent/background-notice.test.ts` 11 条 + `task-list.test.ts` 1 条）：摘要形状（首行取首个非空 / 被停止 / 无退出码 /
+截断各有说法）；归属性（**别的会话的任务不出现**、无归属不通知）；只通知已结束；**只说一次**；条数上限；
+零回归；**端到端**：第一轮起后台 `echo` + 前台等一下 ⇒ **第二轮请求体**里出现通知、带 taskId、并说明不用轮询；
+第二轮之后纯函数入口再问就是空。
+
+**边界（如实记）**：通知只在**下一次请求**发生——如果之后不再发请求，模型就不会看到它（这是「请求边界」的定义，
+不是遗漏）；`task_list` 仍是读全量输出的入口，本刀没有替代它。

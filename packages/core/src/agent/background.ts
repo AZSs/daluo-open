@@ -38,6 +38,13 @@ export interface BackgroundTask {
   /** 输出超限截断过（task_list 渲染时提示）。 */
   truncated?: boolean
   startedAt: string
+  /**
+   * **归属**（`N-01`）：这条任务是从哪个会话 / 哪个工作区起的。
+   * 后台任务是**进程内共享**的（服务器一个进程跑多个会话），没有归属就没法把「完成通知」只发给它该去的地方
+   * ——那会把 A 会话的命令文本漏进 B 会话的上下文。
+   */
+  sessionId?: string
+  cwd?: string
 }
 
 /**
@@ -84,10 +91,26 @@ export class BackgroundRegistry {
   private readonly 强杀表 = new Map<string, ReturnType<typeof setTimeout>>()
 
   /** 启动后台任务（同步返回 taskId，进程异步跑）。 */
-  spawn(command: string, opts: { cwd?: string; launch?: BackgroundLaunch } = {}): { taskId: string } {
+  spawn(command: string, opts: {
+    cwd?: string
+    sessionId?: string
+    launch?: BackgroundLaunch
+    /**
+     * **给人和模型看的**那条命令（缺省 = `command`）。
+     *
+     * 为什么要分开（`N-01` 第一轮审查 H1）：`bash` 工具为了 `S-01` 会在真正执行的命令前面加一段
+     * shell 快照 prelude（`[ -r ... ] && . ...`），但**用户写的是后一半**。通知/`task_list` 里显示带 prelude
+     * 的整串，模型会以为「我起的是这条」——而它既不是用户输入，也不是能复现的命令文本。
+     */
+    displayCommand?: string
+  } = {}): { taskId: string } {
     this.seq += 1
     const taskId = `task-${this.seq}`
-    const task: BackgroundTask = { taskId, command, status: 'running', output: '', startedAt: new Date().toISOString() }
+    const task: BackgroundTask = {
+      taskId, command: opts.displayCommand ?? command, status: 'running', output: '', startedAt: new Date().toISOString(),
+      ...(opts.sessionId !== undefined ? { sessionId: opts.sessionId } : {}),
+      ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
+    }
     this.tasks.set(taskId, task)
 
     const launch = opts.launch
@@ -113,12 +136,15 @@ export class BackgroundRegistry {
     /** 超时前前台已经收到的输出（会并进任务输出头部）。 */
     累计?: string
     cwd?: string
+    sessionId?: string
     launch?: BackgroundLaunch
   }): { taskId: string } {
     this.seq += 1
     const taskId = `task-${this.seq}`
     const task: BackgroundTask = {
       taskId, command: input.command, status: 'running', output: input.累计 ?? '', startedAt: new Date().toISOString(),
+      ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
+      ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
     }
     this.tasks.set(taskId, task)
     this.接上(task, input.child, { command: input.command, ...(input.cwd !== undefined ? { cwd: input.cwd } : {}), ...(input.launch !== undefined ? { launch: input.launch } : {}), 已退出: input.child.exitCode !== null || input.child.signalCode !== null })

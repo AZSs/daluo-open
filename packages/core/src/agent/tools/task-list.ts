@@ -243,9 +243,21 @@ function t_status(t: BackgroundTask | AsyncAgentTask): string {
  * `task_list` / `task_wait` 的**缺省来源装配**（从 runner 抽出：runner 顶着源码预算 ceiling）。
  * bash 始终可用；子代理按开关加（成员源由团队分支拿到 service 后回填）。
  */
-export function createTaskSources(enableSubagent: boolean): TaskListSources {
+export function createTaskSources(enableSubagent: boolean, sessionId?: string): TaskListSources {
+  const 全 = backgroundRegistry()
+  /**
+   * **按会话收窄**（`N-01` 的第二扇门）：后台 registry 是进程内共享的，服务器一个进程跑多个会话——
+   * 不收窄的话，A 会话的 `task_list` 能读出 B 会话的命令与输出（而完成通知正把模型导向这个入口：
+   * 「要看全量用 `task_list`」）。给了 `sessionId` 就只列**本会话**的；没给（库调用 / 旧装配）保持原样。
+   */
+  const background = sessionId === undefined
+    ? 全
+    : {
+        list: (): BackgroundTask[] => 全.list().filter((t) => t.sessionId === sessionId),
+        ...(全.waitFor !== undefined ? { waitFor: 全.waitFor.bind(全) } : {}),
+      }
   return {
-    background: backgroundRegistry(),
+    background,
     ...(enableSubagent ? { subagents: asyncAgentRegistry() } : {}),
   }
 }

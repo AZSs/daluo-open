@@ -54,6 +54,13 @@ export const IN_PROCESS_STATE: readonly InProcessStateEntry[] = [
       + '都在 stderr 重复一句。进程死即灭、不进日志；重启后重新告知一次是**有意**的。',
   },
   {
+    file: 'packages/core/src/agent/background-notice.ts',
+    symbol: '已通知',
+    kind: 'registry',
+    why: '「这些后台任务的完成通知已经发过了」的进程内集合（`N-01`）：同一件事只说一次，避免每轮都重复一条。'
+      + '进程死即灭、不进日志——后台任务本身也是进程内运行态，重启后旧任务本就没了。',
+  },
+  {
     file: 'packages/core/src/agent/tools/shell-snapshot.ts',
     symbol: '已失败',
     kind: 'registry',

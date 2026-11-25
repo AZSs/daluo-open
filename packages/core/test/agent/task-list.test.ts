@@ -140,3 +140,30 @@ describe('★ 无残留：已归一的三个查询工具名不得回到代码里
     expect(hits, `已删工具名回到代码里（模型会照着调用不存在的工具）：\n${hits.join('\n')}`).toEqual([])
   })
 })
+
+/**
+ * **按会话收窄**（`N-01` 的第二扇门）：后台 registry 是进程内共享的，`task_list` 不按会话过滤就能读出
+ * 别的会话的命令与输出——而完成通知正把模型导向这个入口（「要看全量用 `task_list`」）。
+ */
+describe('createTaskSources 按会话收窄（N-01）', () => {
+  it('★ 给了 sessionId ⇒ 只列本会话的任务；没给 ⇒ 保持原样（零回归）', async () => {
+    const { backgroundRegistry } = await import('../../src/agent/background.ts')
+    const { createTaskSources } = await import('../../src/agent/tools/task-list.ts')
+    // 真 registry 是进程单例：起两条真任务（`echo` 立刻结束），给它们不同 sessionId
+    const a = backgroundRegistry().spawn('echo mine', { sessionId: 'sess-A', cwd: process.cwd() })
+    const b = backgroundRegistry().spawn('echo theirs', { sessionId: 'sess-B', cwd: process.cwd() })
+    try {
+      const 收窄 = createTaskSources(false, 'sess-A')
+      const ids = (收窄.background?.list() ?? []).map((t) => t.taskId)
+      expect(ids, '本会话的要有').toContain(a.taskId)
+      expect(ids, '别的会话的不许出现').not.toContain(b.taskId)
+      // 零回归：不给 sessionId 就**不过滤**（库调用 / 旧装配的行为不变）
+      const 全 = createTaskSources(false).background?.list().map((t) => t.taskId) ?? []
+      expect(全).toContain(a.taskId)
+      expect(全).toContain(b.taskId)
+    } finally {
+      backgroundRegistry().stop(a.taskId)
+      backgroundRegistry().stop(b.taskId)
+    }
+  }, 30_000)
+})
