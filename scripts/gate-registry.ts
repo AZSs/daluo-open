@@ -26,6 +26,7 @@ import { MIN_受检行, 受检目录 } from './check-spec-symbols.ts'
 import { MIN_描述节点, 扫描目录 as 工具目录 } from './check-tool-definitions.ts'
 import { MIN_调用点 } from './check-structured-contracts.ts'
 import { 必需场景的spec } from './check-spec-scenarios.ts'
+import { MIN_CLOSURE_FILES, MIN_PACKAGES } from './check-sdk-surface.ts'
 import { 结构化角色登记 } from '../packages/core/src/llm/structured.ts'
 
 /** 本仓根（注册表自身位置反推：`scripts/gate-registry.ts` ⇒ 上一级）。 */
@@ -325,6 +326,33 @@ export const 闸们: readonly 闸记载[] = [
         ].join('\n'))
         for (const f of 项.测试) 写文件(根, f, 'it("[AC-1] a")\nit("[AC-2] b")\nit("[AC-3] c")\n')
       }
+      return { cwd: 根, 参数: [] }
+    },
+  },
+  {
+    脚本: 'scripts/check-sdk-surface.ts',
+    npm脚本: 'check:sdk-surface',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(根, 注入违规) {
+      // 受检面：core 的策展闭包（要有足够多文件撑过下限）+ 若干包声明。
+      // 违规样本 = 闭包里引入白名单外的第三方（`lodash`）。
+      const 文件s: string[] = []
+      for (let i = 0; i < MIN_CLOSURE_FILES + 5; i += 1) {
+        const 名 = `f${i}.ts`
+        文件s.push(`export * from './${名}'`)
+        // 合法侧要有 ≥3 个白名单裸导入（否则闭包撞「裸导入数下限」⇒ 闸失效 2，而不是通过）
+        const 头 = i === 1 ? "import { a } from 'node:fs'\n" : i === 2 ? "import { z } from 'zod'\n" : i === 3 ? "import { Context } from '@daluo/cordis'\n" : ''
+        写文件(根, `packages/core/src/${名}`, 注入违规 && i === 0 ? "import 'lodash'\nexport const x = 1\n" : `${头}export const x = 1\n`)
+      }
+      写文件(根, 'packages/core/src/index.ts', 'export const x = 1\n')
+      写文件(根, 'packages/core/package.json', `${JSON.stringify({ name: '@daluo/core', sideEffects: false, exports: { '.': './src/index.ts' } }, null, 2)}\n`)
+      for (let i = 0; i < MIN_PACKAGES + 2; i += 1) {
+        写文件(根, `packages/p${i}/package.json`, `${JSON.stringify({ name: `@daluo/p${i}`, private: true }, null, 2)}\n`)
+        写文件(根, `packages/p${i}/src/x.ts`, 'export const a = 1\n')
+      }
+      // 核心闭包里还要有 `export *` 边，否则闭包只有 index 一个文件（低于下限 ⇒ exit 2）
+      写文件(根, 'packages/core/src/index.ts', 文件s.join('\n') + '\n')
       return { cwd: 根, 参数: [] }
     },
   },

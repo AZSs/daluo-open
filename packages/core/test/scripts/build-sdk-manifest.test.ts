@@ -101,3 +101,22 @@ describe('rewriteVendoredSpecifiers（bare → dist/vendor 的相对路径）', 
     }
   })
 })
+
+/**
+ * `B-01` 第一轮审查 P0：**`sideEffects: false` 必须出现在发布物里**。
+ *
+ * 源码树那份写了不算数——宿主装到的是 `dist/package.json`（发布物的唯一真相）。
+ * 漏抄 = 打包器拿不到「这张图可以摇」的信号，wave 那次「整个 SDK 图连坐进产物」的问题照样在。
+ */
+describe('发布 manifest 的 sideEffects（B-01）', () => {
+  it('★ 源 manifest 写了 `sideEffects: false` ⇒ 发布物里必须有（且布尔为 false）', () => {
+    expect(源.sideEffects, 'packages/core/package.json 必须声明 sideEffects:false').toBe(false)
+    const 产物 = 发布manifestOf({ pkg: { ...源, sideEffects: false }, dependencies: {} })
+    expect(产物.sideEffects).toBe(false)
+  })
+
+  it('★ 源 manifest **没写** ⇒ 发布物里也不许凭空冒出来（不编造声明）', () => {
+    const 产物 = 发布manifestOf({ pkg: { name: '@daluo/x', version: '0.0.0' }, dependencies: {} })
+    expect('sideEffects' in 产物).toBe(false)
+  })
+})

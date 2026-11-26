@@ -31,7 +31,7 @@ import { promisify } from 'node:util'
 import { 仓根 as 默认仓根, 闸们, type 闸记载 } from './gate-registry.ts'
 
 /** 注册表下限：低于它就是闸门失效（空集上的「三向一致」是真命题）。 */
-export const MIN_注册表 = 22 // 棘轮：每加一道闸就抬一档；**只在闸退役时下调**（2026-11-26 加 check:spec-scenarios 21 → 22：
+export const MIN_注册表 = 23 // 棘轮：每加一道闸就抬一档；**只在闸退役时下调**（2026-11-26 加 check:spec-scenarios 21 → 22：
 // spec 的「用户故事 + 编号验收场景 + 每条都能追到测试」此前无判据，见 `scripts/check-spec-scenarios.ts`；
 // 2026-11-19 issue #72 加 check:publish-guard + check:tracked-budget 19 → 21；
 // 2026-10-21 加 check:structured 14 → 15；

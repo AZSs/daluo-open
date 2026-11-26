@@ -39,7 +39,7 @@
 | `T-02` | SendUserFile（交付文件工具） | P2 | 小-中 | ✅ 2026-11-26 |
 | `T-03` | PowerShell 工具（Windows 无 Git Bash） | P2 | 中 | ✅ 2026-11-26（判据注入平台；真机未验） |
 | `K-01` | 技能级 frontmatter：`hooks` / `disallowed-tools` / `aliases` | P2 | 中 | 未开始 |
-| `B-01` | 产物 / 宿主边界闸（bundle 不许引运行时等三条） | P2 | 小-中 | 未开始 |
+| `B-01` | 产物 / 宿主边界闸（宿主导入面 + 策展面闭包） | P2 | 小-中 | ✅ 2026-11-26 |
 | `W-01` | `rewind` 的 checkpoint 语义对照 | P2 | 中 | ✅ 2026-11-26（结论：**不用改**，已补实测判据） |
 | `D-01` | spec 模板：用户故事 + 编号验收场景（可机检） | P2 | 小 | ✅ 2026-11-26 |
 | `X-01` | 工具结果 `data` 结构化 + 每工具渲染器 | P2 | 中-大 | 未开始（须先改契约 spec） |
@@ -137,6 +137,39 @@ AC-3 既不必连续也不必被引用）→ 节内「含 `AC-n` 但不达标」
 **原来的 12 条散文判据已删掉**（与 AC 并存 = 两份清单必然漂，第二轮审查 P1-3）。
 如实记：`[AC-n]` 是**存在性**引用，不等于「语义上真的覆盖了这条验收」（例如 AC-5 的 4 种档位组合，
 测试只覆盖了「内层调用经过同一套 `tools/pre-execute`」这一层）——语义覆盖仍靠评审。
+
+### `B-01` 产物 / 宿主边界闸 ✅ 已完成（2026-11-26）
+
+**来源（有据）**：wave 的 `scripts/check-sdk-surface.mjs`——它那边的现场是「为复用两条文案而从桶入口 import ⇒
+宿主把整个 SDK 图连坐进产物 ⇒ 平台包在求值期抛错 ⇒ 桌面端与插件装出来打不开」。
+
+**落地**：`scripts/check-sdk-surface.ts`（`npm run check:sdk-surface`，已进 `check` 链与闸的必红表，
+`MIN_注册表` 22 → 23）+ `spec/sdk-surface.md` 演进节。四项判定：
+
+1. **导入面**：外壳包（`web` / `protocol`）只许用策展面，不许碰 `@daluo/core/internal`；
+2. **策展面闭包**：从 `core/src/index.ts` 沿相对导入走完，裸导入只许 `node:*` 与白名单（cordis/cosmokit/zod）；
+3. **可选能力包必须惰性**：lsp/terminal/team/memory/computer-use 不许出现在那个闭包里（要宿主注入）；
+4. **声明**：可发布**库**包必须 `sideEffects:false` + `exports` 无通配且 `"."` 指向真实文件（应用包 `bin` 豁免）。
+
+**实测**：闭包 **241 文件 / 18 个裸导入**全在白名单内；上线时抓到 1 个真缺口——**`@daluo/core` 缺
+`sideEffects: false`**（已补）。
+
+**第一轮审查 2 个 P0**：①**闭包不是真闭包**（行正则跨不过换行 ⇒ 多行 import / `await import()` / `require()`
+全漏，实测两个子图不在闭包里）→ 改用编译器级 `extractFile`（读数 239/17 → **241/18**），抽取器进自检；
+②**`sideEffects:false` 没进发布物**（源码写了、`dist/package.json` 没抄 ⇒ 宿主装到的那份仍摇不掉树）→
+`发布manifestOf` 透传 + `verify-sdk` 断言。P1：`./a.js → a.ts` 映射 + 越界相对导入不跟、`MIN_CLOSURE_FILES` 200→230、
+新增裸导入数下限、把名不副实的「删 sideEffects ⇒ 1」改成**真变异夹具**。
+
+**第二轮 2 个 P1**：①越界相对导入原本**静默跳过**（= 同时绕过判定 1/2/3 的暗道）→ 记进 `越界` 并判违规，
+外壳包跨包相对导入同样报红；②**入口守卫在 Windows 恒假**（按文件名后缀比 URL）→ 改 `pathToFileURL`，
+否则该闸在 Windows 上假装通过。
+
+**判据**：`sdk-surface-gate.test.ts` **16 条** + `build-sdk-manifest.test.ts` 2 条（含「注释掉的 import 不算」与「真跑真仓 ⇒ 0」）+ 闸注册表必红
+（夹具 = 闭包里 `import 'lodash'` ⇒ exit 1）。**变异验证 7 处**：退回行正则 / 白名单加 `lodash` / 去掉可选包判定 / 外壳包判定反过来 /
+去掉 `sideEffects` 检查 / 越界相对导入静默跳过 / 外壳包跨包相对导入不报 —— 逐个变红后还原。
+
+**边界（如实记）**：①只判**依赖与入口的形状**，不判宿主真实产物体积（那要真打包）；②清单（`OPTIONAL_PACKAGES` /
+`SHELL_PACKAGES`）在代码里，「哪一包算外壳」是判断，加包要同步改。
 
 ---
 

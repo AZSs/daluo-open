@@ -74,3 +74,53 @@
 ## 演进：因果树进策展面（2026-11-10）
 
 > 这一节已迁出（2026-11）：正文见 `sdk-surface-history.md`（同名小节）。
+
+## 演进：宿主边界闸（`B-01`，2026-11-26）
+
+**来源（有据）**：对齐 wave 的 [`scripts/check-sdk-surface.mjs`]（`~/Documents/myproject/wave-agent`）。它的现场是
+「v1.2.5 一次『为复用两条文案而从桶入口 import』让宿主把整个 SDK 图连坐进产物，其中 `@vscode/ripgrep` 的
+wrapper 在模块求值期抛错，桌面端与插件**装出来打不开**」。教训与本仓同构：**策展面一旦被顺手拉宽，代价由每个宿主承担**。
+
+**四项判定**（`scripts/check-sdk-surface.ts`，`npm run check:sdk-surface`，已进 `check` 链与闸的必红表）：
+
+1. **导入面**：外壳包（`SHELL_PACKAGES` = `web` / `protocol`）只许用策展面 `@daluo/core`，**不许**碰
+   `@daluo/core/internal`（那是宿主与能力包之间的管道件，无兼容承诺）。深路径由 `check:architecture` 的 P3 管。
+2. **策展面闭包**：从 `packages/core/src/index.ts` 沿**相对**导入走完的闭包里，裸导入只许是 `node:*` 与
+   `WHITELIST`（`@daluo/cordis` / `@daluo/cosmokit` / `zod`）——多一个就意味着**每个宿主多装一份**。
+3. **可选能力包必须惰性**：`OPTIONAL_PACKAGES`（lsp / terminal / team / memory / computer-use）不许出现在那个闭包里
+   ——它们由宿主**注入**（`assembleTools({ lsp })` 那种形状），core 顶层 import 等于强制安装。
+4. **声明**：可发布**库**包必须 `"sideEffects": false`（只声明它是应用：让打包器能摇树）；`exports` 在位、
+   不许 `./*` 通配、`"."` 指向真实文件。**应用包（有 `bin`）不在此条**——它是被执行的产物，不是被 import 的库。
+
+**实测读数**：策展闭包 **241 个文件 / 18 个裸导入**（全在白名单内）；16 个包的声明与外壳导入面合规。
+这次闸上线时抓到 1 个**真缺口**：`@daluo/core` 缺 `sideEffects: false`（已补）。
+
+**第一轮独立审查的 2 个 P0**（都已修）：
+
+1. **闭包不是真闭包**：抽取用的是行正则，跨不过换行 ⇒ 多行 import、`await import(...)`、`require(...)`
+   **全被漏掉**（实测 `llm/stream-tool-calls.ts` 与 `agent/code-graph.ts` 因此不在闭包里）。
+   改成同仓的**编译器级抽取**（`scripts/code-graph.ts` 的 `extractFile`，与 `check:architecture` 同源）；
+   闭包读数随之从 239/17 变成 **241/18**——多出来的那两个正是被漏掉的子图。抽取器本身也进了**自检**。
+2. **`sideEffects: false` 没进发布物**：源码树写了、`dist/package.json` 没抄 ⇒ 宿主装到的那份仍摇不掉树，
+   wave 那次的问题对真实产物依旧存在。修在 `scripts/build-sdk.ts` 的 `发布manifestOf`（源写了才抄、
+   不凭空造），并在 `scripts/verify-sdk.ts` 里**断言 dist manifest 有它**。
+
+**第一轮 P1 一并修**：`解到文件` 支持 `./a.js → a.ts`（NodeNext 写法）；`MIN_CLOSURE_FILES` 从 200 抬到
+**230**（贴实测 241，留 4% 而不是 16%）、新增 `MIN_BARE_SPECIFIERS = 3`（全相对导入的闭包说明抽取器坏了）；
+单测里那条「删掉 sideEffects ⇒ 1」原本只跑了一次真仓（**名不副实**），已改成真变异夹具。
+
+**第二轮 2 个 P1**：①**越界相对导入原本是静默跳过**——那等于留了一条同时绕过判定 1/2/3 的暗道
+（外壳包或 index 里写 `../../lsp/src/x.ts`，闭包看不见、架构闸也只建裸边）→ 现在**记进 `越界` 并判违规**，
+外壳包里的跨包相对导入同样报红；②**入口守卫在 Windows 恒假**（按文件名后缀比 URL）→ 改
+`pathToFileURL(process.argv[1]).href`，否则 `npm run check:sdk-surface` 在 Windows 上假装通过。
+
+**判据**：`packages/core/test/scripts/sdk-surface-gate.test.ts` **16 条**（说明符抽取含**多行/动态/require/注释不算** /
+闭包白名单 / 可选包 / **越界相对导入 = 违规** / **外壳包跨包相对导入红** / 外壳导入面 /
+包声明四态 / 自检 / 下限 / **真跑：真仓 ⇒ 0 且夹具删 `sideEffects` ⇒ 1**）+ `build-sdk-manifest.test.ts` 2 条（`sideEffects` 透传 /
+没写就不凭空造）+ 闸注册表必红（违规样本 = 闭包里 `import 'lodash'` ⇒ exit 1；闸失效 ⇒ exit 2）。
+
+**边界（如实记）**：①只判**依赖与入口的形状**，不判宿主真实产物的大小（那要真打包，见 `check:build-externals` 的另一面）；
+①′ `extractFile` 只收**字面量**说明符：`require(变量)` / 模板拼接的动态导入抽不到——那类写法本身也不该出现在策展面闭包里，
+但闸**不会**替你证明这一点；
+②`OPTIONAL_PACKAGES` / `SHELL_PACKAGES` 是**代码里的清单**（`check-sdk-surface.ts`），加包要同步改它——
+「哪一包算外壳」是判断，做不到从目录名推导。
