@@ -13,6 +13,17 @@ import type { LanguageFn } from './highlight-language.ts'
 import { Parser, Renderer, marked, type Token, type Tokens } from 'marked'
 import chalk from 'chalk'
 import { wrapAnsiToWidth } from './ansi-wrap.ts'
+
+/**
+ * **续行哨兵**（`U-02` 阶段 2，spec/tui-render-layer.md）：折出来的续行带这个不可见字符。
+ *
+ * 为什么需要它：`折` 之后会把整段 `join('\n')` 成一个大 ANSI 串，「这一行是折出来的」这个事实
+ * 就没了 —— 复制时的软换行合并只能拿「满宽」当近似（`spec/tui.md` 记的四条代价）。
+ *
+ * 位置**不保证在行首**：下游会给续行再拼前缀（代码框 `│ `、引用 `│ `、`#窄渲` 的嵌套），
+ * 哨兵会被挤到行中间 ⇒ 判定规则是「这一行里**出现**哨兵即续行」，剥除用删除字符而不是去掉首字符。
+ */
+export const 续行哨兵 = '\u0000'
 import { displayWidth } from './text-width.ts'
 import { DARK, 染色, type Theme, type ThemeSlots } from './theme.ts'
 import hljs from 'highlight.js/lib/core'
@@ -184,8 +195,12 @@ class AnsiRenderer extends Renderer<string> {
    * 中间插进 2 列前缀，第二遍必然把第一遍的行再断一次，折出一串残行。所以前缀那几列现在在
    * **内层渲染时**就扣掉（`#窄渲`）；这条 `折` 只剩一道兜底（内层没折动的超长 token 仍留在这里断）。
    */
-  折(行: string, 悬挂 = ''): string[] {
-    return this.#宽 === undefined ? [行] : wrapAnsiToWidth(行, this.#宽, 悬挂)
+  折(行: string, 悬挂 = '', 标续 = true): string[] {
+    if (this.#宽 === undefined) return [行]
+    const 行s = wrapAnsiToWidth(行, this.#宽, 悬挂)
+    // **续行哨兵**（`U-02` 阶段 2）：折出来的续行带一个不可见标记，供复制路径做精确的软换行合并。
+    // 标记会随下游的前缀（`│ ` / `  ` / 嵌套引用）被挤到**行中间**，所以下游判定是「行内出现即续行」。
+    return 标续 ? 行s.map((l, i) => (i === 0 ? l : 续行哨兵 + l)) : 行s
   }
 
   /**
@@ -377,7 +392,7 @@ class AnsiRenderer extends Renderer<string> {
       return 出
     }
     const 行 = [画(全部[0] ?? [], true), [分隔(分)], ...全部.slice(1).map((r) => 画(r, false))]
-    return `\n${行.flat().flatMap((l) => this.折(l)).join('\n')}\n`
+    return `\n${行.flat().flatMap((l) => this.折(l, '', false)).join('\n')}\n`
   }
 
   override strong({ tokens }: Tokens.Strong): string {
@@ -436,7 +451,27 @@ class AnsiRenderer extends Renderer<string> {
  * `主题` 缺省 = 深色（= 刀19 之前的外观）；`宽` 缺省 = **不折**（= 刀31 之前的行为，逐字不变）。
  */
 export function renderMarkdownToAnsi(content: string, 主题: Theme = DARK, 宽?: number): string {
-  return (marked.parse(content, { renderer: new AnsiRenderer(主题, 宽), gfm: true, breaks: true }) as string).trim()
+  return renderMarkdownToAnsiWithWrap(content, 主题, 宽).ansi
+}
+
+/**
+ * markdown → ANSI **并给折行位图**（`U-02` 阶段 2）。
+ *
+ * 哨兵只活在这个函数的内部：进去前由 `折` 打上，出来前**剥掉**——所以
+ * `renderMarkdownToAnsi` 的产物（以及屏上的每一个字）里**不含哨兵**（AC-7）。
+ * `折了[i] === true` ⇒ 第 i+1 行是第 i 行折出来的（空行/末尾恒 false）。
+ */
+export function renderMarkdownToAnsiWithWrap(
+  content: string,
+  主题: Theme = DARK,
+  宽?: number,
+): { ansi: string; 折了: boolean[] } {
+  const 原 = (marked.parse(content, { renderer: new AnsiRenderer(主题, 宽), gfm: true, breaks: true }) as string).trim()
+  const 行s = 原.split('\n')
+  const 是续 = 行s.map((l) => l.includes(续行哨兵))
+  const ansi = 行s.map((l) => (l.split(续行哨兵).join(''))).join('\n')
+  const 折了 = ansi.split('\n').map((l, i) => l !== '' && 是续[i + 1] === true)
+  return { ansi, 折了 }
 }
 
 /**

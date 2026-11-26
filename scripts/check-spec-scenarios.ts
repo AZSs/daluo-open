@@ -38,6 +38,10 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
    */
   { spec: 'spec/tui.md', 测试: ['packages/cli/test/tui-selection.test.ts', 'packages/cli/test/tui-copy.test.ts'] },
   {
+    spec: 'spec/tui-render-layer.md',
+    测试: ['packages/cli/test/tui-render-layer.test.ts', 'packages/cli/test/tui-selection.test.ts'],
+  },
+  {
     spec: 'spec/mods.md',
     测试: ['packages/cli/test/mods.test.ts'],
   },
