@@ -54,10 +54,15 @@
 - [红线] 禁止在 loop 里硬编码 overflow/compaction/fork/textLoop 分支——它们是 Step，不是 if。
 - [红线] 禁止 SQLite / 其他存储**当事件真相**——JSONL append-only 是唯一事件日志；搜索/索引只读派生，不存真相。**注意**：禁的是「当真相」，不是「引入 SQLite」——只读派生索引（含 SQLite/FTS）是允许的可替换实现，判据「删掉它会不会丢信息」+ 约束见 `spec/derived-index.md`。claudecode 纯 JSONL，codex/dsh/Tianshu 均引 SQLite 但仅作派生投影；真正踩坑的只有 sirius-base（`session_events` 表成第二真相）与 sirius 主仓（SQLite 即唯一真相）。
 - [红线] 禁止伪造上游血统——注释里写「fork 自 @deepseek-ai/cordis@4.0.2 / 参考 dsh」是事实溯源，但不得出现「我们跟 dsh 一致」这种把参考当依赖的表述。
-- [红线] **UI 可以复刻，功能/架构不可以**（2026-11-03 用户明确口径）：「可以复刻 dsh 的 web，但只是复刻 UI，
-  功能还是我们自己的」。Web 前端的结构/样式/交互皮肤允许按 MIT 许可从 dsh 逐字复刻（放 `packages/web/src/dsh-ui/`，
-  来源 + tag + 许可随代码；机械转换只限类名前缀与 token 前缀，见该目录 README）；但功能、数据模型、事件、
-  运行时（slots / connection / i18n / 插件体系）不得以「复刻」方式引入——**UI 复刻不是把参考当依赖**。
+- [红线] **产品层（含 TUI）可以复刻；内核不可以**（2026-11-03 立，**2026-11-26 用户澄清**）
+  - **可以复刻**：`packages/cli` 的 TUI、`packages/web` 的界面 —— 它们是**产品层**。行为、交互、
+    结构（选中/渲染缓冲/帧差分这类）都允许逐字对齐，也允许按许可复刻源码（web 皮肤按 MIT 从 dsh 复刻，
+    放 `packages/web/src/dsh-ui/`，来源 + tag + 许可随代码）。
+  - **不可以复刻/照搬**：**内核** —— 事件真相（append-only 日志 + fold）、steps 调度器、DI（`@daluo/cordis`）、
+    工具契约（`SessionEvent` / `Tool`）、以及各类决策点。内核只能是自己的。
+  - **法律门槛（与架构无关的一条）**：**没有许可证的第三方源码不得逐字复制**——例如参考目录
+    `~/Documents/myproject/claudecode` 是**泄露源码**（无 LICENSE）。对它只能 **clean-room**：
+    读「行为与接口形状」自己写，不搬实现文本。有许可证的（MIT 等）按该许可复刻并随代码带来源与许可。
 - [红线] 事件契约（`SessionEvent` zod schema）是基座第一块石头，改它必须先改 spec + 测试。
 
 ## 开发规范
