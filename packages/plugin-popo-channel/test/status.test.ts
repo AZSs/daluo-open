@@ -104,3 +104,44 @@ describe('状态字段', () => {
     expect(json).not.toContain('PLAINTEXT-TOKEN-1a2b')
   })
 })
+
+/**
+ * **让路阶段**（`spec/popo-channel.md` 决策 7，2026-11-26）。
+ *
+ * 现场：同机三个 daluo 各连一条 POPO 长连接 ⇒ 一条消息回三遍。非首个进程现在主动不连，
+ * 状态面必须**如实说「让路」**——报 `connecting` / `error` 都是在编（本进程压根没建连接）。
+ */
+describe('让路（held-elsewhere）', () => {
+  const 配好的 = { ...DEFAULT_CONFIG, enabled: true, appKey: 'ak', appSecret: 'as' }
+
+  it('[AC-6] ★ 让路优先于连接状态：没连接也不许报 connecting', () => {
+    const s = buildStatus(配好的, { connection: null, chats: [], lastError: '', heldElsewhere: { pid: 28554 } })
+    expect(s.phase).toBe('held-elsewhere')
+    expect(s.note).toContain('已有另一个 daluo 实例')
+    expect(s.note, '要让用户知道怎么接回（自动 + 立刻两条路都要说）').toContain('最迟约 1 分钟自动接回')
+    expect(s.note).toContain('重启本进程可立刻接回')
+    // 状态 JSON 要给出「谁在收」——只写日志的话用户得去翻 stderr（第一轮审查 P1-4）
+    expect(s.heldBy, 'pid 进状态面（不是凭据，没有安全问题）').toBe(28554)
+  })
+
+  it('[AC-6] ★ 让路时**不冒领错误**：lastError 为空就不该说「通道异常」', () => {
+    const s = buildStatus(配好的, { connection: null, chats: [], lastError: '', heldElsewhere: { pid: 1 } })
+    expect(s.heldBy).toBe(1)
+    expect(s.lastError).toBe('')
+    expect(s.note).not.toContain('异常')
+  })
+
+  it('[AC-6] ★ 让路时聊天状态照旧可见（只读面不因为让路变空）', () => {
+    const s = buildStatus(配好的, {
+      connection: null, chats: [{ sessionType: 1, chatId: 'c', logFile: 's-1.jsonl', lastUsed: '2026-11-26T00:00:00.000Z' }],
+      lastError: '', heldElsewhere: { pid: 1 },
+    })
+    expect(s.chats).toHaveLength(1)
+  })
+
+  it('[AC-6] ★ 对照组：没有 heldElsewhere 时仍按连接状态走（零回归）', () => {
+    const s = buildStatus(配好的, { connection: null, chats: [], lastError: '' })
+    expect(s.phase).toBe('connecting')
+    expect(s.heldBy, '没让路 ⇒ heldBy 是 null 而不是 undefined').toBeNull()
+  })
+})

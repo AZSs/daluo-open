@@ -29,6 +29,7 @@ import { PopoBridge } from './bridge.ts'
 import { PopoLongConnection, DEFAULT_LONG_CONNECTION, type Timers, type WebSocketLike } from './long-connection.ts'
 import { 安全日志, type PopoLogger } from './logger.ts'
 import { PopoApi } from './popo-api.ts'
+import { acquireInstanceLock } from './instance-lock.ts'
 import { ChatStateStore, loadState, stateFilePath } from './state.ts'
 import { STATUS_JSON_NAME, buildStatus, type PopoChannelStatus, type RuntimeSnapshot } from './status.ts'
 
@@ -117,13 +118,54 @@ export function apply(ctx: PopoChannelHostContext, config: PopoChannelConfig = {
   let bridge: PopoBridge | null = null
   let runtimeError = ''
   let disposed = false
+  /**
+   * **实例锁**（`spec/popo-channel.md` 决策 7）：本进程是不是那个「负责收 POPO 消息」的进程。
+   *
+   * 现场（2026-11-26）：插件由每个 daluo 进程装载，而长连接去重只在进程内 ⇒ 本机开三个 daluo
+   * 就三份长连接、一条消息回三遍。这里让非首个进程**让路**，并把「谁在跑」如实写进状态面。
+   */
+  let releaseLock: (() => void) | undefined
+  let heldElsewhere: { pid: number } | undefined
 
-  /** 停掉当前连接（幂等）。 */
+  /**
+   * 停掉当前连接。
+   *
+   * **这里不放锁**（第二轮审查 P1-1 纠正了第一轮的判断）：`startRuntime()` 每次都先调它再抢锁，
+   * 若在这里放锁，「改一行设置」就等于**掉锁 → 重抢**，中间给别的进程留了一个可以插队的窗口。
+   * 锁只在**真的不再收消息**时放：关总开关 / 清凭据（见 `startRuntime` 的早退分支）与 `dispose`。
+   */
   function stopRuntime(): void {
     connection?.stop()
     connection = null
     bridge = null
+    heldElsewhere = undefined
+    if (重试 !== undefined) {
+      clearTimeout(重试)
+      重试 = undefined
+    }
   }
+
+  /** 放锁（只有「确定不再收消息」的路径调它）。幂等，且**不抛**。 */
+  function 放锁(): void {
+    // **不许抛**（第二轮审查 P2）：`unlinkSync` 的 EACCES 之类会跳过 `dispose` 后面的 disposers，
+    // 把 page/ui 注册项留在注册表里——那比装不上更糟（见本文件头注）。锁是保护，不是依赖。
+    try {
+      releaseLock?.()
+    } catch (error) {
+      日志(ctx, 'warn', `放实例锁失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+    releaseLock = undefined
+  }
+
+  /**
+   * **让路后的有界重试**（第一轮审查 P1-3）：持有者退出后本进程不必重启就能接回。
+   *
+   * 只有一次观察不够：那个持有者可能是个**短命进程**（`daluo run` 跑完就退），它抢到锁会让常驻的
+   * `serve` 一直让路。重试间隔取 `HELD_RETRY_MS`（一次就够：再密的轮询对「人改主意」没有意义），
+   * `dispose` / `stopRuntime` 会清掉它。
+   */
+  let 重试: ReturnType<typeof setTimeout> | undefined
+  const HELD_RETRY_MS = 60_000
 
   /** 按当前配置启停：配置缺 / 关闭 ⇒ 不建连接；否则建 API/大罗客户端/桥/长连接。 */
   function startRuntime(): void {
@@ -131,9 +173,46 @@ export function apply(ctx: PopoChannelHostContext, config: PopoChannelConfig = {
     if (disposed) return
     const cfg = opened.store.get()
     if (!cfg.enabled || cfg.appKey === '' || cfg.appSecret === '') {
+      // 不再收消息 ⇒ **让出锁**（否则「持有者不收、别人永远让路」）
+      放锁()
       runtimeError = ''
       return
     }
+    /**
+     * **抢实例锁**（配置齐全、真要连的时候才抢——没配凭据的进程不该占坑）。
+     *
+     * `acquireInstanceLock` 对**同 pid** 幂等（`reconfigure` 会重复走到这里），所以不必先放再抢。
+     * 抢不到 ⇒ **不建连接**、不报 error（这不是故障），把「谁是持有者」交给状态面。
+     */
+    const 锁 = acquireInstanceLock({
+      file: `${configDir}/popo-channel.lock`,
+      pid: process.pid,
+      ...(ctx.logger === undefined ? {} : { warn: (message: string) => 日志(ctx, 'warn', message) }),
+    })
+    if (!锁.ok) {
+      heldElsewhere = { pid: 锁.holder.pid }
+      runtimeError = ''
+      日志(ctx, 'warn', `本机已有 daluo 实例（pid ${String(锁.holder.pid)}）在收 POPO 消息，本进程让路（不重复回复）`)
+      // 有界重试：持有者退出后能自己接回（不必重启）；dispose/stopRuntime 会清掉
+      if (重试 === undefined) {
+        重试 = setTimeout(() => {
+          重试 = undefined
+          if (disposed) return
+          // **必须包 try**（第二轮审查 P2）：`startRuntime` 会碰文件系统（抢锁、读配置），
+          // 未捕获的异常在定时器里等于把常驻的 `serve` 直接崩掉 —— 而这条路的全部意义只是「再试一次」。
+          try {
+            startRuntime()
+          } catch (error) {
+            runtimeError = error instanceof Error ? error.message : String(error)
+            日志(ctx, 'warn', `重试抢通道失败：${runtimeError}`)
+          }
+        }, HELD_RETRY_MS)
+        重试.unref?.()
+      }
+      return
+    }
+    heldElsewhere = undefined
+    releaseLock = 锁.release
     try {
       const api = new PopoApi(
         { appKey: cfg.appKey, appSecret: cfg.appSecret, apiBaseUrl: cfg.apiBaseUrl },
@@ -191,6 +270,7 @@ export function apply(ctx: PopoChannelHostContext, config: PopoChannelConfig = {
       chats: stateStore.list(),
       lastError: runtimeError !== '' ? runtimeError : (bridge?.error ?? ''),
       pending: bridge?.pendingCount ?? 0,
+      ...(heldElsewhere === undefined ? {} : { heldElsewhere }),
     }
   }
 
@@ -265,6 +345,9 @@ export function apply(ctx: PopoChannelHostContext, config: PopoChannelConfig = {
     if (disposed) return
     disposed = true
     stopRuntime()
+    // **放锁**：只有 dispose 才放（`stopRuntime` 会紧跟一次 `startRuntime`，在那里放会开一个
+    // 「两个进程都可能抢到」的窗口）。进程崩溃时不靠这条——锁靠「判活」自愈（见 `instance-lock.ts`）。
+    放锁()
     for (let index = disposers.length - 1; index >= 0; index -= 1) {
       try {
         disposers[index]!()
@@ -306,6 +389,8 @@ export function apply(ctx: PopoChannelHostContext, config: PopoChannelConfig = {
       return () => {
         if (!registered) return
         stopRuntime()
+        // 装配被 dispose 时要放锁（第二轮审查 P2）：否则那个锁跟着一个已经不收消息的进程一直占着
+        放锁()
       }
     })
   } else {

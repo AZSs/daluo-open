@@ -37,7 +37,7 @@ export default {
     }
 
     function 连接文本(status) {
-      const 阶段 = { disabled: '已关闭', unconfigured: '未配置', connecting: '连接中', connected: '已连接', reconnecting: '重连中', error: '异常' }
+      const 阶段 = { disabled: '已关闭', unconfigured: '未配置', connecting: '连接中', connected: '已连接', reconnecting: '重连中', 'held-elsewhere': '让路（别的实例在收）', error: '异常' }
       return 阶段[status?.phase] ?? String(status?.phase ?? '—')
     }
 
