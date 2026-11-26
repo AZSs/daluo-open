@@ -575,8 +575,47 @@ ${devWrites}
 (deny file-write* (subpath "/System"))
 (deny file-write* (subpath "/private/var"))
 (allow file-write* (subpath "${解析路径(tmpdir())}"))
-(allow file-write* (subpath "${解析路径(workspace)}"))${(opts.readOnlyRoots ?? []).map((root) => `\n(deny file-write* (subpath "${解析路径(root)}"))`).join('')}
+${缓存目录().map((d) => `(allow file-write* (subpath "${d}"))`).join('\n')}${缓存目录().length > 0 ? '\n' : ''}(allow file-write* (subpath "${解析路径(workspace)}"))${(opts.readOnlyRoots ?? []).map((root) => `\n(deny file-write* (subpath "${解析路径(root)}"))`).join('')}
 (deny network*)`
+}
+
+/**
+ * **工具缓存目录白名单**（2026-11-27 真机对照实验挖出来的洞）。
+ *
+ * 现场：同题对比里，daluo 在「改一处代码 + 验证」这类任务上要 **214s / 300s 超时**，而 claudecode 17s / 9s。
+ * 逐工具拆时间后最大的一块是 `bash` **78.5s 后失败**：
+ *
+ * ```
+ * npm error Log files were not written due to an error writing to the directory: /Users/zhangzhi/.npm/_logs
+ * ```
+ *
+ * 根因：`deny file-write* (subpath "/Users")` 把 **`~/.npm`** 也封了 ⇒ 任何 `npm` / `npx` 系验证
+ * （真实项目里最主要的那条）**必定失败**，而且要等 npm 自己重试完才报错。pip / go / cargo / yarn 同理。
+ *
+ * **为什么白名单这几种**：它们都是**纯缓存**（可丢、不含密钥、不在 PATH 上），不是「破坏面」——
+ * 而 profile 的立场本来就是「黑名单禁破坏面」。放行缓存不会让 agent 获得代码执行或读到别人数据的能力。
+ *
+ * **仍然不放的**：`~/.config`（凭证/配置）、`~/.local`（可执行入口）、`~/Library/Application Support`——
+ * 那些才是有价值的目标。放行面只有「缓存」这一层。
+ */
+function 缓存目录(): string[] {
+  const home = process.env.HOME
+  if (home === undefined || home === '') return []
+  const 候选 = [
+    `${home}/.npm`, // npm / npx 的缓存与日志（现场踩的就是它）
+    `${home}/.cache`, // pip / yarn / pre-commit / 大量 CLI 的 XDG 缓存
+    `${home}/Library/Caches`, // macOS 上 go build / cargo / 各种工具的原生缓存位
+  ]
+  const out: string[] = []
+  for (const d of 候选) {
+    try {
+      if (!existsSync(d)) continue
+    } catch {
+      continue
+    }
+    out.push(解析路径(d))
+  }
+  return out
 }
 
 /** profile 写入临时文件路径（seatbelt 执行用）。 */

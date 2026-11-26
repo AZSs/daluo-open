@@ -358,3 +358,51 @@ _Avoid_: 把 sandbox 规则硬编码进 policy（policy 是 plugin 可插拔的�
 
 **测试**：`env-scrub.test.ts`（PAT/CREDENTIAL/AUTH 正例；`PATH`/`AUTHORIZED_KEYS_PATH` 反例；
 `user:pass@` URL 正例与无凭据 URL 反例；passthrough 放行）。
+
+## 演进：工具缓存目录白名单 + 沙箱内 npm 离线旋钮（2026-11-27，真机对照实验）
+
+**怎么发现的**：做了一次「同一批任务分别交给 daluo 与 claudecode」的对照实验（9 道题、同一份夹具、
+同样的 prompt、同样的 `acceptEdits` 档）。**9 道题两边都答对了**，但编辑类任务的时间差一个数量级：
+
+| 任务 | daluo | claudecode |
+|---|---|---|
+| T6 改一处 + 验证 | 214.6s → **152.3s**（修后） | 17.7s |
+| T7 给两个函数加可选参数 | **300s 超时** → 184.1s（修后） | 8.8s |
+| T8 批量改 30 行 | 83.8s → **32.7s**（修后） | 11.7s |
+
+逐工具拆时间后，最大的一块是 `bash` **78.5s 后失败**：
+
+```
+npm error Log files were not written due to an error writing to the directory: /Users/zhangzhi/.npm/_logs
+```
+
+### 决策 1：缓存目录进白名单（`~/.npm` / `~/.cache` / `~/Library/Caches`）
+
+`deny file-write* (subpath "/Users")` 把 **`~/.npm`** 一起封了 ⇒ **任何 npm / npx 系验证必定失败**，
+而那正是真实项目里最主要的验证手段（`npm test` / `npx tsc`）。pip / go / cargo / yarn 同理。
+
+**为什么放行它们不算放松立场**：它们都是**纯缓存**——可丢、不含密钥、**不在 PATH 上**。profile 的
+立场本来就是「黑名单禁破坏面」，而缓存不是破坏面。**仍然不放**：`~/.config`（凭证/配置）、
+`~/.local`（可执行入口）、`~/Library/Application Support`。
+
+**顺序仍然是要害**：`allow` 必须排在 `deny file-write* (subpath "/Users")` **之后**（SBPL 后写覆盖）；
+排前面等于白写。判据里有一条专门钉这个顺序（第一版漏了，变异不红）。
+
+### 决策 2：沙箱内给 npm 加离线旋钮（`npm_config_offline` 等）
+
+沙箱 `(deny network*)` 是设计（防抓任意代码）。但既然网真的不通，**就该让工具立刻知道**：
+实测同一个 `npx --no-install tsc -v`，套沙箱后要 **70.4s** 才失败（npm 自己对 registry 退避重试）；
+加 `npm_config_offline=true` 后 **0.3s** 就给出一句可读的 `ENOTCACHED`。
+
+四个旋钮：`npm_config_offline` / `prefer_offline` / `audit=false` / `fund=false`。
+**只在沙箱真的启用时加**（裸跑时网络是通的，设成离线性反而是错的）。
+
+### 仍然没解决的（如实记，别当已经打平）
+
+- **`verify_work` 的独立验证者会话是最大单项**：T6 里它占 **113.8s / 152s**（75%）、T7 占 117.3s。
+  这是 `A2b-5` 的设计（独立验证 ≠ 自证），但「改一行」也要付一次完整验证者会话的账，
+  体感上就是「比 claudecode 慢一个数量级」。**要不要按改动规模分级，是产品决策，不是工具问题**。
+- **禁网仍然拦 `npm install` / `pip install`**：缓存与离线旋钮只让「已经装好依赖」的仓能验证，
+  首次安装依赖仍然做不了（设计取舍）。
+- **模型回合效率**：T8 修完之后工具只占 8s，总时长 32.7s（claudecode 11.7s）—— 差额在模型自己的
+  回合数上，不是工具的锅。
