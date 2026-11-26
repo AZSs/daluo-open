@@ -252,6 +252,46 @@ export async function stopServeServer(server: Server & { dispose?: () => Promise
   await server.dispose?.()
 }
 
+/**
+ * **收尾兜底**（2026-11-26 真机观察）：`stopServeServer` 已经 await 过 close + dispose 之后，
+ * 进程理论上该自己退（事件循环空了）。但那晚有一个实例**放了锁、关了端口、却活了 2.5 分钟**，
+ * 第二次 SIGTERM 才退——四次复现（干净 / 带 POPO 长连接 / 挂 SSE / 挂插件）都 2s 内退出，
+ * **根因没找到**。与其赌它不再发生，不如把它变成**自解释且一定退得掉**：
+ *
+ * - 收尾完成后看一眼还有哪些活动资源（`process.getActiveResourcesInfo()`）；
+ * - 有 ⇒ 打一行诊断（点名种类与条数），挂一个**已 unref** 的宽限定时器强制退出；
+ * - 没有 ⇒ 什么也不做（自然退出，零噪音）。
+ *
+ * 为什么用 `unref` 的定时器：它自己**不**让事件循环存活——所以「事件循环已经空了」时它永远不会
+ * 触发（进程自然退出）；只有别的句柄还吊着时才醒来。等于「只在真卡住时兜底」。
+ *
+ * @returns 是否挂了兜底（判据靠它，不必真等 2 秒）
+ */
+export function 收尾兜底(input: {
+  剩余资源: readonly string[]
+  宽限ms: number
+  报: (line: string) => void
+  退出: (code: number) => void
+  定时?: (fn: () => void, ms: number) => { unref?: () => void }
+}): boolean {
+  if (input.剩余资源.length === 0) return false
+  const 计数 = new Map<string, number>()
+  for (const name of input.剩余资源) 计数.set(name, (计数.get(name) ?? 0) + 1)
+  const 摘要 = [...计数.entries()].map(([name, n]) => (n === 1 ? name : `${name}×${String(n)}`)).join(' · ')
+  const 定时 = input.定时 ?? ((fn: () => void, ms: number): { unref?: () => void } => setTimeout(fn, ms))
+  /**
+   * **诊断只在真卡住时才打**（第一版打在收尾之后，结果每次 Ctrl+C 都刷一行——实测：正常退出时
+   * 收尾后确实还挂着 `TCPServerWrap · TCPSocketWrap · Immediate`，但它们会在 1s 内自己释放）。
+   * 挪进定时器回调 ⇒ 正常退出零噪音，真卡住时那行才出现（且点名是什么吊着）。
+   */
+  const 句柄 = 定时(() => {
+    input.报(`[shutdown] 收尾已完成 ${String(input.宽限ms)}ms 仍未退出（剩余 ${String(input.剩余资源.length)} 个句柄：${摘要}）——强制退出`)
+    input.退出(0)
+  }, input.宽限ms)
+  句柄.unref?.()
+  return true
+}
+
 export interface ServeCommandInput {
   /** shell 的 cwd：**只**用来找 `.env` / 凭证这类「就地取材」的东西。 */
   cwd: string
@@ -351,5 +391,12 @@ export async function runServeCommand(input: ServeCommandInput): Promise<void> {
     }
     process.once('SIGINT', stop)
     process.once('SIGTERM', stop)
+  })
+  // 收尾兜底（见 `收尾兜底` 的注释：一次没复现出来的「SIGTERM 后不退」）
+  收尾兜底({
+    剩余资源: process.getActiveResourcesInfo(),
+    宽限ms: 2_000,
+    报: (line) => process.stderr.write(`${line}\n`),
+    退出: (code) => process.exit(code),
   })
 }
