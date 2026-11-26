@@ -69,6 +69,7 @@ export const 旋钮们: readonly 旋钮记载[] = [
   { 名: 'DALUO_LLM_EXTRA_HEADERS', 用途: '发给 LLM 的厂商自定义请求头（静态那部分，JSON 对象）', 缺省: '空（只发 Content-Type 与 Authorization）', 落点: 'spec/llm-transport.md', 默认关的子系统: true },
   { 名: 'DALUO_LLM_MAX_RETRIES', 用途: 'LLM 请求重试次数', 缺省: '内置缺省', 落点: 'spec/llm-errors.md' },
   { 名: 'DALUO_LLM_MAX_TOKENS', 用途: '请求体 `max_tokens`', 缺省: '不设（只写设过的键）', 落点: 'spec/llm-transport.md' },
+  { 名: 'DALUO_LLM_PROTOCOL', 用途: '线协议：`openai`（缺省，/chat/completions）/ `anthropic`（/messages + x-api-key）', 缺省: 'openai（不设键 ⇒ 请求逐字节不变）', 落点: 'spec/llm-protocols.md' },
   { 名: 'DALUO_LLM_RESPONSE_FORMAT', 用途: '请求体 `response_format`（off / structured / always）', 缺省: 'off（不发这个键）', 落点: 'spec/llm-transport.md', 默认关的子系统: true },
   { 名: 'DALUO_LLM_MODEL', 用途: '缺省模型', 缺省: '无（缺则进引导）', 落点: 'spec/session-model.md' },
   { 名: 'DALUO_LLM_STREAM_USAGE', 用途: '流式请求要不要 `stream_options.include_usage`', 缺省: '开（`G7-04`）', 落点: 'spec/streaming.md' },

@@ -106,6 +106,13 @@ const EnvSchema = z.object({
    */
   DALUO_LLM_RESPONSE_FORMAT: z.enum(['off', 'structured', 'always']).optional(),
   /**
+   * **线协议**（`X-02`，spec/llm-protocols.md）：`openai`（缺省）/ `anthropic`。
+   *
+   * 为什么要有：有的部署**只开** `/v1/messages`（Anthropic 原生协议），OpenAI 兼容面根本不通——
+   * 那是 2026-10-14 那版裁定里写明的**重估触发条件**，已经出现。**缺省 `openai`** ⇒ 既有请求逐字节不变。
+   */
+  DALUO_LLM_PROTOCOL: z.enum(['openai', 'anthropic']).optional(),
+  /**
    * **厂商自定义请求头**（静态那部分）：JSON 对象，如 `{"x-ide-version":"1.2.3"}`。
    *
    * 为什么需要：网关侧的**按调用方归因**（phase / ide-version / 调用方标识）只能靠请求头传，
@@ -156,6 +163,8 @@ const EnvSchema = z.object({
      * 「用户显式关掉」与「从没设过」是两件事，读侧（诊断/设置面板）要分得开。
      */
     responseFormatMode?: 'off' | 'structured' | 'always'
+    /** 线协议（`DALUO_LLM_PROTOCOL`）。**缺省不出现这个键** ⇒ 是 openai，与改动前逐字等价。 */
+    protocol?: 'openai' | 'anthropic'
   } = {
     baseUrl: env.DALUO_LLM_BASE_URL,
     apiKey: env.DALUO_LLM_API_KEY,
@@ -179,6 +188,8 @@ const EnvSchema = z.object({
   if (Object.keys(generation).length > 0) out.generation = generation
   // 结构化输出档：设过就写（含显式 `off`——「显式关」与「没设过」要分得开，见类型注释）
   if (env.DALUO_LLM_RESPONSE_FORMAT !== undefined) out.responseFormatMode = env.DALUO_LLM_RESPONSE_FORMAT
+  // 线协议：只有设过才出现这个键（缺省 openai 由读侧兜，既有 toEqual 三键不破）
+  if (env.DALUO_LLM_PROTOCOL !== undefined) out.protocol = env.DALUO_LLM_PROTOCOL
   // 厂商自定义头（静态）：只有设过才出现这个键
   if (env.DALUO_LLM_EXTRA_HEADERS !== undefined) out.extraHeaders = parseExtraHeadersJson(env.DALUO_LLM_EXTRA_HEADERS)
   const fallback = (env.DALUO_LLM_FALLBACK_MODELS ?? '')

@@ -6,6 +6,12 @@
  * fetch 注入便于测试。
  */
 import { sendableExtraHeaders, type LlmConfig, type LlmGenerationParams } from './env.ts'
+import {
+  anthropicRequest,
+  createAnthropicStreamReader,
+  parseAnthropicResponse,
+  pushAnthropicToolCallDelta,
+} from './protocol-anthropic.ts'
 import { withRetry, type WithRetryOptions } from './retry.ts'
 import { modelChainOf } from './fallback.ts'
 import {
@@ -369,6 +375,14 @@ export class LlmClient {
    * 上游同款态度——一个 provider 取不到，不该让别的（我们这里就是「当前值 + 已知清单」）也看不见。
    */
   async listModels(signal?: AbortSignal): Promise<string[]> {
+    /**
+     * **Anthropic 协议没有 `GET /models`**（`X-02`）：如实拒绝，而不是拿 `/models` 撞一个 404 再报
+     * 「列模型失败：HTTP 404」——那会让人以为是网络/凭证问题。调用方拿到的仍是「抛」，
+     * 由目录层转成 `failure`（同一条纪律：取不到就不假装有）。
+     */
+    if (this.config.protocol === 'anthropic') {
+      throw new Error('列模型暂不支持 anthropic 协议（Anthropic Messages 没有 GET /models 端点）——请直接填模型名')
+    }
     const url = `${this.config.baseUrl.replace(/\/+$/, '')}/models`
     const response = await this.doFetch(url, {
       method: 'GET',
@@ -418,7 +432,10 @@ export class LlmClient {
     options: { model?: string; tools?: readonly LlmToolDef[]; signal?: AbortSignal } & LlmGenerationParams,
   ): Promise<LlmResponse> {
     const response = await this.fetchWithRetry(messages, { ...options, stream: false })
-    const raw = await 读响应体<RawChatCompletion>(response, this.timeoutMs)
+    const 体 = await 读响应体<unknown>(response, this.timeoutMs)
+    // 协议分叉（`X-02`）：解析器各自认自己的形状，但**产出同一个 `LlmResponse`**
+    if (this.config.protocol === 'anthropic') return parseAnthropicResponse(体)
+    const raw = 体 as RawChatCompletion
     const message = raw.choices?.[0]?.message
     // choices 缺失/空 = 上游异常（非正常完成），fail loud——不静默返回空成功（否则上层误当完成）。
     if (!message) {
@@ -481,6 +498,12 @@ export class LlmClient {
       const text = await response.text()
       const 像SSE = /(^|\n)\s*data:/.test(text)
       if (!像SSE) {
+        // 协议分叉（`X-02`）：上游不认 stream、回了一整条 JSON —— 按各自协议解析（不猜）
+        if (this.config.protocol === 'anthropic') {
+          const r = parseAnthropicResponse(JSON.parse(text))
+          if (r.content !== '') options.onDelta?.({ kind: 'text', text: r.content })
+          return r
+        }
         const raw = JSON.parse(text) as RawChatCompletion
         const message = raw.choices?.[0]?.message
         if (!message) throw new LlmStreamError('LLM streaming: 上游返回了非 SSE、且没有 choices[0].message 的响应')
@@ -507,6 +530,8 @@ export class LlmClient {
     let reasoning = ''
     let finishReason = ''
     let usage: LlmUsage | undefined
+    /** 协议分叉（`X-02`）：Anthropic 的 SSE 事件翻译器（只持形式差异，聚合仍在下面）。 */
+    const 读Anthropic = this.config.protocol === 'anthropic' ? createAnthropicStreamReader() : undefined
     // tool_calls 流式聚合：身份规则（id 优先、缺 index 也能分开多调用）在 `stream-tool-calls.ts`
     const toolCallsAcc = createToolCallAcc()
     const onDelta = options.onDelta
@@ -546,6 +571,22 @@ export class LlmClient {
         // **流内错误必须报出来**（spec/llm-transport.md 演进节）：有的上游拿 200 回错误
         // （本地 codemaker 对不支持的模型就是这样）。不认这一帧的话，下面所有分支都不命中，
         // 文本停在空串 ⇒ 一轮"成功"结束、会话里落一条空 assistant、页面白屏无提示。
+        if (读Anthropic !== undefined) {
+          const 译 = 读Anthropic.吃(chunk)
+          if (译.error !== undefined) throw new LlmStreamError(`LLM 流内错误：${译.error.message}`, 译.error.code)
+          if (译.text !== undefined) {
+            content += 译.text
+            onDelta?.({ kind: 'text', text: 译.text })
+          }
+          pushAnthropicToolCallDelta(toolCallsAcc, 译.toolCallDelta)
+          if (译.finishReason !== undefined) finishReason = 译.finishReason
+          if (译.usage !== undefined) usage = 译.usage
+          if (译.done === true || 读Anthropic.见到完成标记()) {
+            见到完成标记 = true
+            return true
+          }
+          continue
+        }
         const 流错误 = streamErrorOf(chunk)
         if (流错误 !== null) throw new LlmStreamError(`LLM 流内错误：${流错误.message}`, 流错误.code)
         const choice = chunk?.choices?.[0]
@@ -717,23 +758,62 @@ export class LlmClient {
     // 外部 signal（子代理 stop）与内部超时 controller 合并——任一 abort 都断 fetch。
     const signal = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal
     try {
-      const url = `${this.config.baseUrl.replace(/\/+$/, '')}/chat/completions`
-      // 生成参数先合并（下面两处都要它）：结构化输出那一档既可能来自调用级意图，也可能来自配置面
-      // `responseFormatMode`——决策在 `resolveResponseFormat`（纯函数，判据直接喂它）。
+      /**
+       * **协议分叉**（`X-02`）：只分叉**请求形状**（端点 / 头 / 体）。
+       *
+       * **不能在这里 `return` 掉**：非 2xx 的处置（`LlmHttpError` + `Retry-After` + request-id）与
+       * 重试/换模型全在下面那一段与本类里 —— 第一版在这个分支里直接 `return doFetch(...)`，
+       * 于是 anthropic 的 429/5xx **不会被重试**、`prompt is too long` 也不会被识别成溢出
+       * （第一轮审查 P0）。所以这里只算「请求是什么」，`doFetch` 与非 2xx 处置**两条协议共用**。
+       */
       const 生成 = mergeGeneration(options, this.config.generation)
-      const 生效Format = resolveResponseFormat(this.config.responseFormatMode, 生成?.responseFormat)
-      if (生效Format !== undefined && !messagesMentionJson(messages)) {
-        throw new LlmResponseFormatError()
-      }
-      const response = await this.doFetch(url, {
-        method: 'POST',
-        headers: {
+      let url: string
+      let headers: Record<string, string>
+      let body: string
+      if (this.config.protocol === 'anthropic') {
+        /**
+         * **结构化输出在 anthropic 下不静默降级**（第一轮审查 P1）：`response_format` 是 OpenAI 兼容面的键，
+         * Anthropic Messages 没有等价物。静默忽略的后果是「调用方以为要到了 JSON，其实没有」——
+         * 那是**假成功**。所以这里 fail loud，并指明出口。
+         */
+        const 想要结构化 = resolveResponseFormat(this.config.responseFormatMode, 生成?.responseFormat)
+        if (想要结构化 !== undefined) {
+          throw new Error(
+            `结构化输出（response_format=${想要结构化}）在 anthropic 协议下没有等价物——`
+            + `要么把 DALUO_LLM_RESPONSE_FORMAT 设成 off，要么改用 openai 兼容面（DALUO_LLM_PROTOCOL=openai）`,
+          )
+        }
+        const req = anthropicRequest({
+          baseUrl: this.config.baseUrl,
+          apiKey: this.config.apiKey,
+          model: options.model ?? this.config.model,
+          messages,
+          ...(options.tools === undefined ? {} : { tools: options.tools }),
+          stream: options.stream,
+          ...(生成?.maxTokens === undefined ? {} : { maxTokens: 生成.maxTokens }),
+          ...(生成?.temperature === undefined ? {} : { temperature: 生成.temperature }),
+          ...(生成?.toolChoice === undefined ? {} : { toolChoice: 生成.toolChoice }),
+          ...(this.config.contextWindowTokens === undefined ? {} : { contextWindowTokens: this.config.contextWindowTokens }),
+          ...(this.config.extraHeaders === undefined ? {} : { extraHeaders: sendableExtraHeaders(this.config.extraHeaders) }),
+        })
+        url = req.url
+        headers = req.headers
+        body = JSON.stringify(req.body)
+      } else {
+        url = `${this.config.baseUrl.replace(/\/+$/, '')}/chat/completions`
+        // 结构化输出那一档既可能来自调用级意图，也可能来自配置面 `responseFormatMode`
+        // ——决策在 `resolveResponseFormat`（纯函数，判据直接喂它）。
+        const 生效Format = resolveResponseFormat(this.config.responseFormatMode, 生成?.responseFormat)
+        if (生效Format !== undefined && !messagesMentionJson(messages)) {
+          throw new LlmResponseFormatError()
+        }
+        headers = {
           // 同上：自定义头在前，`Content-Type` / `Authorization` 在后（这两个不许被覆盖）
           ...sendableExtraHeaders(this.config.extraHeaders),
           'Content-Type': 'application/json',
           Authorization: `Bearer ${this.config.apiKey}`,
-        },
-        body: JSON.stringify({
+        }
+        body = JSON.stringify({
           model: options.model ?? this.config.model,
           messages,
           stream: options.stream,
@@ -748,9 +828,9 @@ export class LlmClient {
           ...(options.stream && this.config.streamIncludeUsage !== false
             ? { stream_options: { include_usage: true } }
             : {}),
-        }),
-        signal,
-      })
+        })
+      }
+      const response = await this.doFetch(url, { method: 'POST', headers, body, signal })
       if (!response.ok) {
         const text = await response.text().catch(() => '')
         // 可诊断上下文（`G7-34`）：把服务端的 request-id 带上（排障时是唯一能对上服务端日志的把手），

@@ -83,6 +83,12 @@ export async function resolveLlmEnv(input: ResolveLlmEnvInput): Promise<{
   DALUO_LLM_TEMPERATURE?: string
   /** 结构化输出档（off / structured / always）：用户级设置优先，env/.env 兜底。 */
   DALUO_LLM_RESPONSE_FORMAT?: string
+  /**
+   * 线协议（`openai` / `anthropic`，`X-02`）。**必须在这里显式列出**——本函数自己的纪律
+   * （下面那句「漏一个键 ⇒ 那个旋钮在产品入口上就是空壳」）：漏了它，只写在项目 `.env` 里的
+   * 协议选择会在 TUI 切模型时被静默丢掉，切完回到 openai。
+   */
+  DALUO_LLM_PROTOCOL?: string
 }> {
   const configHome = input.configHome ?? userConfigDir(input.processEnv)
   const user = await loadUserConfig(configFilePath(configHome))
@@ -110,6 +116,8 @@ export async function resolveLlmEnv(input: ResolveLlmEnvInput): Promise<{
     DALUO_LLM_TEMPERATURE?: string
     /** 结构化输出档（用户级设置 > env > .env——见下面赋值处的理由）。 */
     DALUO_LLM_RESPONSE_FORMAT?: string
+    /** 线协议（`openai` / `anthropic`）：只从 env/.env 取（与生成参数同层）。 */
+    DALUO_LLM_PROTOCOL?: string
   } = {}
   // **唯一规则**：用户配置那一层取**当前提供方**（activeProvider 一个函数说了算）；
   // 显式点名了 `providerId` 就是那家（跨家切换的唯一入口，找不到 ⇒ 当没有，走 env/.env 兜底）
@@ -169,5 +177,8 @@ export async function resolveLlmEnv(input: ResolveLlmEnvInput): Promise<{
   )
   const responseFormat = 设置里的档 ?? input.processEnv.DALUO_LLM_RESPONSE_FORMAT ?? dotenv.DALUO_LLM_RESPONSE_FORMAT
   if (responseFormat !== undefined) out.DALUO_LLM_RESPONSE_FORMAT = responseFormat
+  // 线协议：只从 env/.env 取（提供方条目里没有它——见 `ProviderEntry` 的注释）
+  const 协议 = input.processEnv.DALUO_LLM_PROTOCOL ?? dotenv.DALUO_LLM_PROTOCOL
+  if (协议 !== undefined) out.DALUO_LLM_PROTOCOL = 协议
   return out
 }

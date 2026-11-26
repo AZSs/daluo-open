@@ -43,7 +43,7 @@
 | `W-01` | `rewind` 的 checkpoint 语义对照 | P2 | 中 | ✅ 2026-11-26（结论：**不用改**，已补实测判据） |
 | `D-01` | spec 模板：用户故事 + 编号验收场景（可机检） | P2 | 小 | ✅ 2026-11-26 |
 | `X-01` | 工具结果 `data` 结构化 + 渲染器 | P2 | 中-大 | ✅ 2026-11-26（第一版：契约字段 + 3 工具 + TUI 摘要行；web 未接） |
-| `X-02` | 多协议传输（Anthropic Messages / OpenAI Responses） | P2 | 中 | 重估（原裁定「不做」，理由已变） |
+| `X-02` | 多协议传输 | P2 | 中 | ✅ 2026-11-26（**Anthropic Messages** 翻译层；OpenAI Responses 未做）；未连真端点 |
 | `X-03` | mods（CC 同款插件 UI 魔改） | P3 | 大 | 参考实现已在 wave；大罗未做 |
 | `X-04` | `/subtask`：把当前对话派给后台 fork | P3 | 中 | 未开始 |
 | `U-02` | TUI 选中**对齐 CC**（产品层可复刻） | P1 | 大 | 🚧 阶段 1 已完成 6/6（OSC52 三档 / 键盘选含 PgUp·PgDn / 边缘自动滚 / 三击选行含行模式 / 软换行合并（近似）/ NoSelect）；余：双击拖按词、阶段 2 渲染层 |
@@ -284,6 +284,49 @@ spec 说「加载结果写 policy 不拦」与实现相反 · 「先列者胜」
 **如实记的边界**：①**web 未接**（工具卡仍按 `preview` 渲染，接 `data` 要另开一刀：`/live` 帧形状 + 组件）；
 ②`data` 是 `unknown`、**不做 zod 形状校验**（错误形状由渲染层兜——加 zod 会让「加一个字段」变成契约迁移，
    而读者只有像素）；③只给三件工具，其余卡片与改动前**逐字一致**（能力没铺开，不是行为退化）。
+
+### `X-02` 多协议传输：Anthropic Messages ✅ 第一版已完成（2026-11-26）
+
+**重估依据**（原裁定写着触发条件，不是拍脑袋翻案）：2026-10-14 那版「不做」写清了重估条件——
+「真出现**只能用原生协议才够得到**的模型……那时先量『兼容面到底丢了什么』，再决定是加一层适配还是只补一个字段」。
+条件到了，**先量再决定**（spec 里那张七行表）：端点 / 鉴权头 / system 位置 / 工具调用形状 / 工具结果形状 /
+流式事件 / `max_tokens` 必填 —— **七行没有一行是「补一个字段」能解决的** ⇒ 加翻译层。
+
+**落地**：`packages/core/src/llm/protocol-anthropic.ts`（**纯函数**翻译层）+ `DALUO_LLM_PROTOCOL=anthropic`
+（缺省 `openai`，**不设这个键时请求逐字节不变**）。
+
+**「不养两条真相」的落点**：只翻译**三处形状**（请求体 / 响应体 / 流式事件），
+重试、超时、模型 fallback、错误分类、idle watchdog、usage 口径**全留在 `client.ts` 一份**；
+两条协议**必须**产出同一个 `LlmResponse`（`stop_reason`→`finishReason`、`input/output_tokens`→`prompt/completionTokens`）。
+这正是原裁定里最成立的那半条——**被推翻了「不做」，没被推翻「不做两套」**。
+
+**两轮 Claude Code 独立审查（1 个 P0 + 5 个 P1）**：
+- P0：anthropic 分支在 `fetchOnce` 里**直接 return**，绕过了非 2xx 处置 ⇒ 429/5xx **不会被重试**、
+  `prompt is too long` 也不会被识别成溢出。修：只分叉「请求是什么」，`doFetch` 与非 2xx 处置两条协议共用。
+- P1：①`toolChoice` 未翻译（本仓压缩摘要用 `none` 结构性禁工具 ⇒ anthropic 下变成「许用」，**语义反转**）
+  → 映射 `none/auto/required`（**`required → any`**）；②结构化输出档在 anthropic 下**静默降级**（假成功）
+  → fail loud 并指明出口；③压缩投影**以助手摘要开头**，Anthropic 要求首条 user → 补一个最小 user 轮；
+  ④`resolveLlmEnv` 漏 `DALUO_LLM_PROTOCOL`（该函数自己写着「漏一个键那个旋钮就是空壳」）⇒ TUI 切模型会
+  静默丢协议；⑤空 text 块未过滤；⑥流式 tool_use 接线与非 SSE 回退**无端到端判据**。
+
+**第三轮 P1**：`max_tokens` 缺省 8192 **没夹紧** ⇒ 对「最大输出 < 8192 / 小上下文」模型是**开箱 400**，
+且不命中溢出分类、不重试——那一步直接打穿用户故事。修：缺省降到 **4096**，且一律夹进已知窗口
+（`anthropicMaxTokens`：不超过 `contextWindowTokens` 的一成，不知道窗口就不夹）。
+
+**判据**：`packages/core/test/llm/protocol-anthropic.test.ts` **33 条**（请求形状 6 / 非 2xx 与工具选择 2 /
+消息翻译 9 / 响应解析 4 / 流式翻译 3 / **LlmClient 真接线 7**——真发 `/messages`、真吃 SSE（含 tool_use）、
+非 SSE 回退、`listModels` 如实拒绝、结构化档 fail loud、缺省仍走 OpenAI 面）+
+`packages/cli/test/user-config.test.ts` **3 条**（协议走凭证同链）。
+**变异验证 15 处**逐个变红后还原：端点改回 `/chat/completions` · 少 `x-api-key` · system 不抽出 ·
+`tool_result` 挂 assistant · `stop_reason` 不映射 · 流式不认 `message_stop` · `listModels` 不拒 · `max_tokens` 漏 ·
+非 2xx 被绕过 · `toolChoice` 不翻译 · 首条助手不补 user · 结构化输出静默降级 · 连续同角色不合并 ·
+图片不拆 · 空 text 不丢 · 流式 tool_use 不接聚合器 · resolveLlmEnv 漏协议 · **`max_tokens` 不夹紧**。
+
+**如实记的边界**：①**没连过真的 Anthropic 端点**（本机无该部署凭证）——判据用假 fetch + 真形状样本，
+这是「能跑」与「跑过」的差别；②**OpenAI Responses 协议未做**（没有触发条件，不铺空壳）；
+③`thinking` 内容块**不收**（本仓思维链只有 `reasoning_content` 一个来源，收它要回答「进不进日志」）；
+④Anthropic 的 prompt caching 断点（`cache_control`）未接；⑤工具参数不是合法 JSON 时塞 `{__raw:原文}`
+——那是我们的选择，不是协议要求。
 
 ---
 
