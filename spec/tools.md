@@ -296,3 +296,23 @@ PDF 是二进制 + 压缩流 + 排版指令，硬解出来的是「一堆碎片�
   语义」的代价，与假绿检测天然有张力；我们只保留别名与函数（不留选项），并把交互式破坏性别名滤掉。
 - 快照文件可被用户手改（配置目录在用户手里）：版本标记只防「旧格式被当成新格式」，**不防伪**——
   能改用户配置目录的人本来就能改 rc。
+
+## 演进：`repl` / Code Mode（`R-01`，2026-11-26）
+
+新工具 `repl`（`packages/core/src/agent/tools/repl.ts`），设计与边界见 `spec/repl-tool.md`。这里只记**装配面**四条：
+
+1. **缺省关**：`DALUO_REPL=1` 才注册（`packages/core/src/agent/repl-register.ts` 的 `replEnabled`）——
+   与 `web_search` 同口径：新能力没真机数据前不改变默认行为。所以 `check:tools-table` 的最小配置表**不含**它。
+2. **只在 `danger-full` 档**：装配面不给（模型看不见）+ `policy.ts` 的 `pre-execute` 再判一次
+   （会话中途 `/danger off` 到下一轮工具表重算之间仍有一次调用能进来）。
+3. **`readOnly: false`**：它能跑任意脚本 ⇒ 不能静态说只读；后果如实接受（plan 模式拒、MCP 默认不暴露）。
+4. **内层调用不产生事件**：`tool-call` 的事实来源是 assistant 消息，脚本里的调用没有它可挂；
+   硬造 `tool/result` 就是孤儿。故外层 `tool/result` 带 `trace`（工具名 + 参数摘要 + 成功/失败），
+   且**第一版只收只读四件**（`REPL_TOOL_NAMES`）——内层没有副作用，「完成门/rewind 看不到内层动作」才不是问题。
+   放开写类必须先在 `spec/repl-tool.md` 决策 5 里补新事件契约。
+
+**依赖缝**：工具声明 `replScoped`，由 `tool-dispatch.ts` 注入会话级 `state` 与「执行一次内层调用」的回调
+（内层走**同一个** `executeCall`：policy / guardian / ask 一个不少；**显式不传 `onIntent`**）。
+注入缺失 ⇒ 工具**报错**，不静默降级成「只能跑纯 JS」。
+
+**判据**：`packages/core/test/agent/repl-tool.test.ts`（19 条）+ `repl-wiring.test.ts`（3 条）。

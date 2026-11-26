@@ -14,6 +14,7 @@ import { asPolicyDenied, POLICY_DENY_PREFIX } from './denial.ts'
 import { resolvePermissionAsk, 会话已授予 } from './permission-ask-flow.ts'
 import { dispatchPreExecute, dispatchExecute, dispatchPostExecute } from '../hooks/decision-points.ts'
 import { 当前工作目录 } from '../session/working-directory.ts'
+import { replContextFor } from './repl-session.ts'
 import type { PermissionAnswer, PermissionRequest } from '../session/ask-channel.ts'
 import { sessionWrittenPaths } from './session-files.ts'
 import type { ToolPreExecution, ToolExecution, ToolPostResult } from '../hooks/decision-points.ts'
@@ -220,6 +221,11 @@ export async function executeCall(
    * ⇒ 其它入口（MCP 等）不传就是旧行为（hook 每次照跑）。
    */
   hookContext?: { sessionId?: string; receipts?: import('../hooks/external.ts').HookReceipts },
+  /**
+   * **本会话 id**（`R-01`）：REPL 的会话级 vm 以它为键。**末尾新增**（同一做法：前面那些位置参数
+   * 有几十处调用点盯着，追加一位就是零破坏）。不传 ⇒ 用 `hookContext.sessionId`，再没有就 `'no-session'`。
+   */
+  会话id?: string,
 ): Promise<ToolCallResult> {
   const registered = tools.get(call.toolName)
   const meta = toolMetaOf(registered)
@@ -284,8 +290,47 @@ export async function executeCall(
   const 带工作目录 = registered?.cwdScoped === true && 工作目录 !== undefined
     ? { ...带调用号, cwd: 工作目录 }
     : 带调用号
+  /**
+   * **脚本执行面注入**（`R-01`，`spec/repl-tool.md` 决策 6）：REPL 声明了 `replScoped`，由这里注入
+   * ① 会话级 `state`（跨调用变量）②「执行一次内层调用」的回调。
+   *
+   * 三条都写死在这段里，因为它们正是「脚本里比外面松」的破口：
+   * - 内层调用走**同一个** `executeCall`（policy / guardian / 权限 ask 一个不少）；
+   * - **不传 `onIntent`**（内层不落 `tool/intent`——脚本里的调用没有 assistant 消息可挂，硬落就是孤儿）；
+   * - 合成 `toolCallId`（`repl#<n>`）带上 REPL 自己的 id，便于把内层与父调用关联起来排障。
+   */
+  const 带脚本面 = registered?.replScoped === true
+    ? (() => {
+        /**
+         * **vm 的键 = 会话日志的绝对路径**（第一轮审查 P1-5 的修法）：`sessionId` 只活在日志里，
+         * 而 server 的删除路由只知道**文件名** ⇒ 用 id 当键就无法在删除时清理。用日志路径当键：
+         * ①同一文件续跑仍共享变量；②删除路由拿得到同一个绝对路径（`log.file`）。
+         */
+        const 会话 = 会话日志 ?? 会话id ?? hookContext?.sessionId ?? 'no-session'
+        const 上下文 = replContextFor(会话)
+        let 内层序 = 0
+        return {
+          ...带工作目录,
+          replState: 上下文.state,
+          replExec: async (toolName: string, innerInput: unknown, opts: { signal?: AbortSignal } = {}) => {
+            内层序 += 1
+            const r = await executeCall(
+              decision, tools,
+              { toolCallId: `${call.toolCallId}#repl${内层序}`, toolName, input: innerInput },
+              readSet, fileState, askUser, planMode, opts.signal ?? signal, sessionWrittenPaths, provenance,
+              progress, askPermission, sessionGrants, permissionOrigin, 工作目录, 会话日志,
+              undefined, // **不传 onIntent**：内层不落 tool/intent
+              hookContext,
+            )
+            return r.output !== undefined && typeof r.output === 'object' && r.output !== null && 'error' in r.output
+              ? { ok: false, output: (r.output as { error: unknown }).error }
+              : { ok: true, output: r.output }
+          },
+        }
+      })()
+    : 带工作目录
   const preExec: ToolPreExecution = {
-    toolCallId: call.toolCallId, toolName: call.toolName, input: 带工作目录, meta,
+    toolCallId: call.toolCallId, toolName: call.toolName, input: 带脚本面, meta,
     mode: planMode ? 'plan' : 'normal',
     // `P1-j`：hook 回执身份/存储随 dispatch 载荷走（与 mode/工作目录同为「取自会话」的事实）
     ...(hookContext?.sessionId !== undefined ? { sessionId: hookContext.sessionId } : {}),
@@ -634,7 +679,9 @@ export function createToolDispatchStep(config: {
         // 执行意图（`P0-1`）：所有闸放行后、tool.run 之前落 `tool/intent`。
         记执行意图,
         // 外部 hook 幂等回执（`P1-j`）：本批共享一份（同一 tool-call 的重检/重放认得出副作用已发生）
-        { sessionId, receipts: hookReceiptsFor(log, config.annotate) })
+        { sessionId, receipts: hookReceiptsFor(log, config.annotate) },
+        // `R-01`：REPL 的会话级 vm 以它为键
+        sessionId)
       }
       /**
        * **副作用串行 + exec 失败屏障**（`P1-a`，spec/parallel-tools.md 演进「副作用串行」）。

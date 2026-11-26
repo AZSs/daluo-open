@@ -54,6 +54,13 @@ export const IN_PROCESS_STATE: readonly InProcessStateEntry[] = [
       + '都在 stderr 重复一句。进程死即灭、不进日志；重启后重新告知一次是**有意**的。',
   },
   {
+    file: 'packages/core/src/agent/repl-session.ts',
+    symbol: '表',
+    kind: 'cache',
+    why: 'REPL 的会话级 vm 变量（`R-01`）：脚本 `state` 要跨**调用**存活，而每次 run 都是新注册表 ⇒ 只能进程内按会话 id 分。'
+      + '有界淘汰（64，仿 `file-gate`）；进程死即灭、不进日志、不参与 fold——`--resume` 后变量必然丢失并由工具如实报错。',
+  },
+  {
     file: 'packages/core/src/agent/background-notice.ts',
     symbol: '已通知',
     kind: 'registry',

@@ -45,6 +45,8 @@ export const 已知旋钮名: readonly string[] = [
   'DALUO_PORT',
   'DALUO_PROFILE',
   'DALUO_PROJECT_DOCS',
+  'DALUO_REPL',
+  'DALUO_REPL_TIMEOUT_MS',
   'DALUO_REQUIRE_SANDBOX',
   'DALUO_SEARCH_INDEX',
   'DALUO_SERVE_HOST',

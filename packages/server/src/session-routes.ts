@@ -45,6 +45,7 @@ import {
 import { classifiedErrorResponse } from './error-classify.ts'
 import { resolveSessionFile } from './events.ts'
 import { NOSNIFF, json } from './http-primitives.ts'
+import { 释放Repl会话 } from '@daluo/core/internal'
 import { projectNameOf, realpathOrUndefined } from './project.ts'
 import type { RouteDef } from './routes.ts'
 import { orderOfRoot, sessionSummaries, sessionsDirOf, type SessionRunningOf } from './session-summaries.ts'
@@ -287,6 +288,8 @@ export function sessionRoutes(deps: SessionRoutesDeps): RouteDef[] {
               const 仍忙 = writerBusyReason({ runningOf, runningLogs, channels }, file)
               if (仍忙 !== undefined) return json(409, { error: `${仍忙}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
               await rm(file) // 删的是**唯一真相**：不可逆，页面必须两步确认
+              // **会话级 vm 也要收**（`R-01`，spec 决策 8）：删了会话却留着它的 REPL 变量 = 内存里的幽灵
+              释放Repl会话(file) // 键 = 会话日志绝对路径（与 dispatch 注入的 `log.file` 同一个值）
               return json(200, { session: req.session, deleted: true }, NOSNIFF)
             })
           }
@@ -346,6 +349,8 @@ export function sessionRoutes(deps: SessionRoutesDeps): RouteDef[] {
               const 仍忙 = writerBusyReason({ runningOf, runningLogs, channels }, file)
               if (仍忙 !== undefined) return json(409, { error: `${仍忙}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
               await rm(file) // 删的是**唯一真相**：不可逆，页面必须两步确认
+              // **会话级 vm 也要收**（`R-01`，spec 决策 8）：删了会话却留着它的 REPL 变量 = 内存里的幽灵
+              释放Repl会话(file) // 键 = 会话日志绝对路径（与 dispatch 注入的 `log.file` 同一个值）
               return json(200, { session: req.session, deleted: true }, NOSNIFF)
             })
           }

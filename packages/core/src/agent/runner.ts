@@ -55,6 +55,7 @@ import { runRegisteredWorkflow } from './workflow/direct-run.ts'
 import { projectWorkflowsFile, sessionsDirOf } from '../session/project-paths.ts'
 import { subagentStopTool } from './tools/agent-query.ts'
 import { createTaskListTool, createTaskSources, createTaskWaitTool } from './tools/task-list.ts'
+import { maybeRegisterRepl } from './repl-register.ts'
 import { createSendMessageTool } from './tools/agent-message.ts'
 import { computeSubagentIdentity } from './subagent-identity.ts'
 import { createTodoWriteTool } from './tools/todo.ts'
@@ -586,10 +587,8 @@ export class AgentRunner {
     // **推进闸**（`P0-2`）：有「结果未知」调用时默认不推进（不闭合、不写事件），交给人确认。
     const 拦截 = unknownOutcomeGate(log, input.resolveUnknownOutcome, sessionId)
     if (拦截 !== undefined) return 拦截
-    // 撕裂 turn 的**语义级闭合**（spec/session-lifecycle.md 演进：P0-5）：续跑/新回合开始前，把上一回合
-    // 遗下的悬空 tool-call 补成「结果未知」并注入中断提示。**幂等**（已平衡 ⇒ 一个事件都不 append），
-    // 故放在这里一次覆盖所有入口（CLI run/chat/tui + server）——同一个 run 内 request 与 tool-dispatch
-    // 是同步相位，所以「开新 run 时仍悬空」只可能来自被中断的上一回合。
+    // 撕裂 turn 的**语义级闭合**（P0-5，spec/session-lifecycle.md 演进）：续跑/新回合前把上一回合遗下的
+    // 悬空 tool-call 补成「结果未知」并注入中断提示。**幂等**（已平衡 ⇒ 不 append），放这里一次覆盖所有入口。
     const 恢复 = await closeInterruptedTurn(log)
     if (恢复.calls.length > 0) input.onInterruptedTurn?.(恢复) // 只报给调用方；报告文案由调用方选（各面出口不同）
     // `--plan`（spec/plan-mode.md 演进节）：入口显式置位——进日志（重放一致），不是进程内开关。
@@ -648,7 +647,6 @@ export class AgentRunner {
     // 原文回查（P0-5）：缺省当前会话——`log.file` 只有这一层手里有（覆盖 assembly 那份无 currentFile 的同名工具）
     registry.register(createSessionReadTool(sessionsDirOf(input.env?.cwd ?? process.cwd()), { currentFile: () => log.file }))
     // 任务来源（`task_list`/`task_wait` 共用）：bash 始终可用，子代理按开关；成员源在团队分支回填。
-    // 会话归属一并传：`task_list` / `task_wait` 只列本会话的后台任务（`N-01`：别让他会话的命令/输出被读出来）
     const taskSources = createTaskSources(input.enableSubagent === true, log.state.sessionId)
     // annotator（串行补 sessionId/seq/ts + promise chain 防并行 tool-call 撞 seq）——subagent 与 todo 共用
     const annotator = makeAnnotator(log)
@@ -984,6 +982,7 @@ export class AgentRunner {
     // 原先的 task_output / subagent_query / member_result 三个查询工具。按**可用来源**装配
     // （bash 始终可用；子代理/成员随特性开关），避免「注册了却查不到任何任务」的死工具。
     for (const t of [createTaskListTool(taskSources), createTaskWaitTool(taskSources)]) registry.register(t)
+    maybeRegisterRepl(registry, { sessionId: () => sessionId, signal: () => input.signal, profile: () => (process.env.DALUO_DANGER === '1' ? 'danger-full' : ((process.env.DALUO_PROFILE ?? 'danger-full') as 'read-only' | 'workspace' | 'danger-full')) })
     // declare_unverifiable 工具装配（spec/a2-plan-goal.md A2b-4 补充）：**结构化豁免通道**——
     // 确实跑不了验证时登记 what/category/why/attempted，harness 读字段而非猜文本（无条件，基础能力）。
     registry.register(createDeclareUnverifiableTool())

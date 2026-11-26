@@ -81,6 +81,11 @@ export interface Tool {
    */
   cwdScoped?: true
   /**
+   * **脚本执行面**（`R-01`）：dispatch 要注入「执行一次内层工具调用」的回调 + 会话级 `state`。
+   * 与 `provenanceScoped` 同一条理由——只有 dispatch 那一层同时握着 log / decision / ask 通道。
+   */
+  replScoped?: true
+  /**
    * **会向界面发请求的工具**（issue #89，spec/open-file-request.md）：dispatch 给它注入
    * `input.界面请求通道`（绑当前会话日志的进程内流）。目前只有 `open_file`。
    */
