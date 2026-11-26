@@ -13,6 +13,7 @@
  */
 import type { Tool } from '../tool.ts'
 import type { SkillRegistry } from '../../skill/registry.ts'
+import { skillDeclarationsOf } from '../../skill/provider.ts'
 import type { SkillCandidate } from '../../skill/provider.ts'
 import { SKILL } from './names.ts'
 
@@ -47,7 +48,12 @@ export function renderSkillListing(candidates: readonly SkillCandidate[]): strin
     const d = s.description.length > MAX_LISTING_DESC_CHARS
       ? `${s.description.slice(0, MAX_LISTING_DESC_CHARS)}…`
       : s.description
-    return `- ${s.name}: ${d}`
+    /**
+     * **别名要可发现**（第一轮审查 P1-3）：只用正名列出、却在参数说明里写「须是列出的名字之一」，
+     * 模型根本不知道别名存在——那 `aliases` 就成了只给配置层看的死能力。
+     */
+    const 别名 = skillDeclarationsOf(s.metadata, s.name).aliases
+    return `- ${s.name}${别名.length > 0 ? `（别名：${别名.join('、')}）` : ''}: ${d}`
   })
   const 全部 = (): string => `${头}\n${行.join('\n')}`
   const 截到 = (取: number): string =>
@@ -81,7 +87,13 @@ export async function 装配技能面(
 ): Promise<{ candidates: readonly SkillCandidate[]; tool?: Tool; listing?: string }> {
   if (skills === undefined) return { candidates: [] }
   const 全部 = await skills.list({ cwd })
-  const candidates = allowlist === undefined ? 全部 : 全部.filter((c) => allowlist.includes(c.name))
+  /**
+   * 白名单过滤**认别名**（第一轮审查 P1-1）：用户在 `skills:` 里写 `a1`（某技能的别名）也该生效。
+   * 正名仍然优先（`allowlist` 里同时有正名与别名时结果一样，不需要特判）。
+   */
+  const candidates = allowlist === undefined
+    ? 全部
+    : 全部.filter((c) => allowlist.includes(c.name) || skills.aliasesOf(c.name).some((a) => allowlist.includes(a)))
   const listing = renderSkillListing(candidates)
   if (candidates.length === 0 || listing === undefined) return { candidates }
   return {
@@ -134,14 +146,19 @@ export function createSkillTool(opts: SkillToolOptions): Tool {
     async run(input) {
       const name = typeof input.name === 'string' ? input.name.trim() : ''
       if (!name) return { kind: 'error', message: 'skill: 缺 name' }
-      // 名单外：**不抛**（工具错误走 kind: 'error'），但要说清「这个 agent 没有它」而不是「不存在」
-      if (opts.allowed !== undefined && !opts.allowed.includes(name)) {
+      /**
+       * **名单检查要认别名**（第一轮审查 P1-1）：白名单通常是**正名**（`spec/agent-profiles.md` 的
+       * `skills:` 写的是技能名），而模型可能用别名调用。先 `resolveName` 再比名单——否则
+       * 「别名调用」会被判成「不在名单里」，功能在带白名单的档里静默不可用。
+       */
+      const 正名 = opts.registry.resolveName(name)
+      if (opts.allowed !== undefined && !opts.allowed.includes(正名) && !opts.allowed.includes(name)) {
         return {
           kind: 'error',
           message: `skill: 技能 '${name}' 不在这个 agent 的可用技能里（可用：${可用清单()}）`,
         }
       }
-      const def = await opts.registry.get(name, { cwd: opts.cwd })
+      const def = await opts.registry.get(正名, { cwd: opts.cwd })
       if (!def) {
         return {
           kind: 'error',
@@ -160,7 +177,29 @@ export function createSkillTool(opts: SkillToolOptions): Tool {
       const dirNote = def.resourceBase
         ? `技能目录：${def.resourceBase}\n（工具参数里的相对路径按工作目录解析，不是按上面这个目录——要读这里的脚本/模板，请把上面这个路径与文件拼成绝对路径）\n`
         : ''
-      return { kind: 'success', output: `[技能：${def.name}]\n${dirNote}\n${def.content}` }
+      /**
+       * **声明面**（`K-01`）：`disallowed-tools` 与 `hooks` 是**行为声明**，加载时如实带给模型。
+       *
+       * - `disallowed-tools` 渲染成一条**硬性约束**（不是建议）：本仓不按会话激活态去 policy 层拦
+       *   （那要「当前激活技能」这种会话态，属事件化改造，见 `spec/skill.md` 演进节），所以这里是
+       *   **模型自律 + 判据可钉**的那一层——说清「不许用」，并在 spec 里写明"policy 不拦"。
+       * - `hooks` 本版**只解析与告知**：要让技能 hook 真生效，得改 `hooks/external.ts` 的装配面，
+       *   那是另一笔账。**明说「本版不执行」**，不让模型以为挂了钩子。
+       */
+      const 声明 = skillDeclarationsOf(def.metadata, def.name)
+      /**
+       * 措辞取「约束」而不是「你可以照用」（第一轮审查点出的风险）：把这句写成「policy 不拦」等于
+       * 教模型「那你可以用」。所以只给**禁令本身**，把「不强制」这条事实留给**配置者**（注册表的 warn），
+       * 不进模型上下文。
+       */
+      const 约束 = 声明.disallowedTools.length > 0
+        ? `本技能要求：加载后不要使用这些工具——${声明.disallowedTools.join('、')}\n`
+        : ''
+      const 钩子 = 声明.hooks.length > 0
+        ? `本技能声明了 hooks（${声明.hooks.join('、')}）——本版**不执行**它们（只做解析与告知）\n`
+        : ''
+      const 别名 = 声明.aliases.length > 0 ? `（别名：${声明.aliases.join('、')}）` : ''
+      return { kind: 'success', output: `[技能：${def.name}${别名}]\n${dirNote}${约束}${钩子}\n${def.content}` }
     },
   }
 }

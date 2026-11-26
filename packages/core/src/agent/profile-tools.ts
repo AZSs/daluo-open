@@ -11,6 +11,7 @@
  */
 import type { AgentProfile } from './profile.ts'
 import type { Tool } from './tool.ts'
+import { 别名表Of } from '../skill/provider.ts'
 import type { SkillCandidate } from '../skill/provider.ts'
 
 /**
@@ -31,7 +32,13 @@ export function narrowSkills(
 ): readonly SkillCandidate[] {
   if (profile.skills === undefined) return candidates
   const 有 = new Set(candidates.map((c) => c.name))
-  const 缺 = profile.skills.filter((n) => !有.has(n))
+  /**
+   * **白名单认别名**（`K-01`）：档里写别名（`aliases: [a1]` 的那个 `a1`）也该生效；别名表与注册表
+   * **同一份实现**（`别名表Of`）——两处各算一次必然漂（第一轮审查 P0：这条路上别名会被 400 拦死）。
+   */
+  const 别名表 = 别名表Of(candidates)
+  const 正名s = profile.skills.map((n) => 别名表.get(n) ?? n)
+  const 缺 = 正名s.filter((n) => !有.has(n))
   if (缺.length > 0) {
     const 可用 = [...有].sort()
     throw new Error(
@@ -40,7 +47,7 @@ export function narrowSkills(
       }）—— 要么名字写错，要么那个技能的根这次没读（DALUO_SKILL_USER=0 会摘掉用户级根）`,
     )
   }
-  const 要 = new Set(profile.skills)
+  const 要 = new Set(正名s)
   return candidates.filter((c) => 要.has(c.name))
 }
 

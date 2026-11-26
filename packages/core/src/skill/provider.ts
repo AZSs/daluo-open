@@ -30,8 +30,12 @@ export interface SkillCandidate {
    * 有它是为了让"解析列表"这件事**有读者**——产品/工具层可以按它过滤或展示
    * （`spec/skills-portability.md` 的自律：不做没有读者的解析分支）。
    */
-  metadata?: Readonly<Record<string, string | readonly string[]>>
+  metadata?: SkillMetadata
 }
+
+/** frontmatter 原样（标量 / 列表）。**在通用契约层定义**，`fs-provider` 与 `registry` 都从这里取—— */
+/** 否则工具层（`agent/tools/skill.ts`）为了读声明面就得反向依赖某个具体 provider。 */
+export type SkillMetadata = Readonly<Record<string, string | readonly string[]>>
 
 /** 技能定义（阶段二：加载后的完整正文）。 */
 export interface SkillDefinition extends SkillCandidate {
@@ -74,4 +78,69 @@ export interface SkillProvider {
    * 按候选加载完整正文。候选已不可加载（文件被删/远程失效）→ undefined。
    */
   get(candidate: SkillCandidate, options: SkillLookupOptions): Promise<SkillDefinition | undefined>
+}
+
+/**
+ * 技能的**声明面**（`K-01`）：frontmatter 里那三个「不是给人看的描述，而是行为声明」的键。
+ *
+ * - `aliases`：这个技能还能用哪些名字调用（`skill(name)` 都认，白名单也认别名）；
+ * - `disallowed-tools`：加载本技能后**不该再用**的工具（CC 同款；本仓的落地边界见下）；
+ * - `hooks`：本技能想挂的外部 hook（**本版只解析与告知，不执行**）。
+ *
+ * **为什么解析与执行分开**（本仓纪律：不做没有读者的解析）：`aliases` 有真实读者（注册表解析），
+ * `disallowed-tools` 的读者是「加载结果里的硬性约束行」（模型可见、判据可钉）；而 `hooks` 的读者是
+ * **生命周期装配**——要改 `hooks/external.ts` 的配置面并按技能激活态生效，那是另一笔账。
+ * 所以本版把 `hooks` 解析出来并在加载结果里**如实告知「本版不执行」**，不假装它生效。
+ */
+export interface SkillDeclarations {
+  /** 别名（去重、去空、**不含**自身 name）。 */
+  aliases: readonly string[]
+  /** 声明「加载后不该再用」的工具名（去重、去空）。 */
+  disallowedTools: readonly string[]
+  /** 声明要挂的 hook（本版只解析与告知，不执行）。 */
+  hooks: readonly string[]
+}
+
+/** 从 frontmatter 里读声明面（纯函数；未知/坏形状一律当空，不抛）。 */
+export function skillDeclarationsOf(metadata: SkillMetadata | undefined, name: string): SkillDeclarations {
+  const 列表 = (键s: readonly string[]): string[] => {
+    for (const 键 of 键s) {
+      const 值 = metadata?.[键]
+      if (值 === undefined) continue
+      const 项s = (typeof 值 === 'string' ? 值.split(',') : [...值])
+        .map((x) => x.trim())
+        .filter((x) => x !== '')
+      if (项s.length > 0) return [...new Set(项s)]
+    }
+    return []
+  }
+  return {
+    // 别名与自身同名没有意义（会让 listing 出现 `x (别名: x)`）
+    // 注意 `name` 是**技能名**（不带空格）；这里比较前也 trim 一下，` x ` 这类脏值才不会漏过
+    aliases: 列表(['aliases', 'alias']).filter((a) => a !== name.trim()),
+    disallowedTools: 列表(['disallowed-tools', 'disallowed_tools', 'disallowedTools']),
+    hooks: 列表(['hooks', 'hook']),
+  }
+}
+
+/**
+ * **别名表**（`K-01`）：`别名 → 正名`。**唯一一份实现**——注册表与档收窄（`narrowSkills`）都从这里建表，
+ * 免得两处各算一次、各裁一次冲突（第一轮审查 P1-2）。
+ *
+ * 顺序口径（**确定性**，不依赖 readdir/provider 顺序）：按 `name` 排序后依次登记，
+ * 于是「先列者胜」= **名字字典序在前者**胜——同一次发现的结果在任何文件系统上一致（第一轮审查 P1-5）。
+ *
+ * 冲突处置（理由见 `spec/skill.md`）：①别名与某个真实技能名相同 ⇒ 别名不生效（真名优先）；
+ * ②两个技能抢同一别名 ⇒ 字典序在前者胜。
+ */
+export function 别名表Of(candidates: readonly SkillCandidate[]): Map<string, string> {
+  const 表 = new Map<string, string>()
+  const 真名 = new Set(candidates.map((c) => c.name))
+  for (const c of [...candidates].sort((a, b) => a.name.localeCompare(b.name))) {
+    for (const 别名 of skillDeclarationsOf(c.metadata, c.name).aliases) {
+      if (真名.has(别名) || 表.has(别名)) continue
+      表.set(别名, c.name)
+    }
+  }
+  return 表
 }

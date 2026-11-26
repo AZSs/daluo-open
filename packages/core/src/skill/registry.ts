@@ -11,6 +11,7 @@
  *   `skill provider "X" skipped: ...`）。
  * - **候选归属校验**：provider 返回的候选 provider 字段必须等于自己的名字（防串）。
  */
+import { skillDeclarationsOf, 别名表Of } from './provider.ts'
 import type {
   SkillCandidate,
   SkillDefinition,
@@ -27,6 +28,13 @@ export class SkillRegistry {
   private readonly providers: SkillProvider[] = []
   private readonly candidates = new Map<string, SkillCandidate>()
   private readonly byName = new Map<string, SkillProvider>()
+  /**
+   * **别名 → 正名**（`K-01`）。别名来自 frontmatter 的 `aliases`，在 `list()` 时重建。
+   *
+   * 冲突处置（都出声，不静默）：①别名是**某个真技能名** ⇒ 别名不生效（真名优先，否则
+   * `skill(x)` 会指到另一个技能）；②两个技能抢同一个别名 ⇒ 先列出者胜（与 first-wins 同口径）。
+   */
+  private readonly aliasToName = new Map<string, string>()
   private lastOptions: SkillLookupOptions | undefined
   private readonly warn: (message: string) => void
 
@@ -81,9 +89,44 @@ export class SkillRegistry {
     }
     this.candidates.clear()
     this.byName.clear()
+    this.aliasToName.clear()
     for (const [name, c] of merged) {
       this.candidates.set(name, c)
       this.byName.set(name, this.providers.find((p) => p.name === c.provider)!)
+    }
+    /**
+     * **声明面里有「本版不生效」的项时，给人一次出声**（第一轮审查 P1-4）：
+     * `hooks` 不执行、`disallowed-tools` 不由 policy 强制——这两条如果只写在模型上下文里，
+     * 配置者（写 SKILL.md 的人）永远不会知道自己的声明是 no-op。
+     */
+    for (const [name, c] of merged) {
+      const 声明 = skillDeclarationsOf(c.metadata, name)
+      if (声明.hooks.length > 0) {
+        this.warn(`skill "${name}" 声明了 hooks（${声明.hooks.join('、')}）——本版不执行（只解析与告知）`)
+      }
+      if (声明.disallowedTools.length > 0) {
+        this.warn(`skill "${name}" 声明了 disallowed-tools（${声明.disallowedTools.join('、')}）——本版不由 policy 强制（只是模型可见的约束）`)
+      }
+    }
+    /**
+     * **别名表**：唯一实现在 `provider.ts` 的 `别名表Of`（档收窄 `narrowSkills` 也用它）。
+     * 口径：真名优先、字典序在前者胜（确定性，不依赖 readdir/provider 顺序）。
+     *
+     * **冲突要出声**（用户配置写错了得知道）：`别名表Of` 内部只返回「胜出的那些」，
+     * 所以这里再扫一遍全部声明，把被裁掉的逐条 warn 出来。
+     */
+    const 胜出 = 别名表Of([...merged.values()])
+    for (const [别名, 正名] of 胜出) this.aliasToName.set(别名, 正名)
+    for (const c of [...merged.values()].sort((a, b) => a.name.localeCompare(b.name))) {
+      for (const 别名 of skillDeclarationsOf(c.metadata, c.name).aliases) {
+        if (胜出.get(别名) === c.name) continue
+        if (merged.has(别名)) {
+          this.warn(`skill "${c.name}" 的别名 "${别名}" 与一个真实技能同名，别名忽略（用真名调用）`)
+        } else {
+          const 胜者 = 胜出.get(别名)
+          this.warn(`skill "${c.name}" 的别名 "${别名}" 已被 "${胜者 ?? '另一个技能'}" 占用，忽略`)
+        }
+      }
     }
     return [...merged.values()].sort((a, b) => a.name.localeCompare(b.name))
   }
@@ -93,8 +136,9 @@ export class SkillRegistry {
    * provider 加载失败 → warn + undefined（不炸调用方）。
    */
   async get(name: string, options?: SkillLookupOptions): Promise<SkillDefinition | undefined> {
-    const candidate = this.candidates.get(name)
-    const provider = this.byName.get(name)
+    const 正名 = this.resolveName(name)
+    const candidate = this.candidates.get(正名)
+    const provider = this.byName.get(正名)
     if (!candidate || !provider) return undefined
     const opts = options ?? this.lastOptions
     if (!opts) return undefined
@@ -109,5 +153,15 @@ export class SkillRegistry {
   /** 已知候选名（供行为指引/工具 description 列出可用技能）。 */
   names(): string[] {
     return [...this.candidates.keys()].sort((a, b) => a.localeCompare(b))
+  }
+
+  /** **别名 → 正名**（`K-01`）：不是别名就原样返回（含「压根不存在」）。 */
+  resolveName(name: string): string {
+    return this.aliasToName.get(name) ?? name
+  }
+
+  /** 这个正名有哪些别名（listing/description 展示用；无则空数组）。 */
+  aliasesOf(name: string): string[] {
+    return [...this.aliasToName.entries()].filter(([, 正]) => 正 === name).map(([别名]) => 别名).sort()
   }
 }
