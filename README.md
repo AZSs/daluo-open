@@ -140,7 +140,7 @@ daluo worktree <ls|create|reset|remove>   并行隔离的工作树
 
 ```
 daluo mcp                         作为 MCP server 暴露工具面（stdio）
-daluo serve [port]                起本机 HTTP 服务（只绑 loopback）
+daluo web [port]                  起本机 HTTP 服务（网页界面；只绑 loopback；旧名 serve）
 daluo tools [--json]              工具目录导出（真实装配面）
 daluo auth <ls|grant|revoke|clear>   授权总览与逐项撤销
 daluo auth stats [--limit N] [--json]  权限裁决统计（询问率排序 + 建议；纯派生自会话日志）

@@ -68,7 +68,8 @@ describe('★ 接线守卫：四个入口都要出声（漏一处 = 那一入口
   })
 
   it('serve 读的是**合并后的 env**（`.env` 里写错的名字也要报——托管平台没有 env 传参入口）', () => {
-    expect(读('serve.ts')).toContain('未识别旋钮出声((line) => process.stderr.write(`daluo serve: ${line}\\n`), merged)')
+    // 前缀跟着**用户敲的命令名**走（`web` 是主名；敲 `serve` 才说 serve），见 spec/web-transport.md 入口节
+    expect(读('serve.ts')).toContain('未识别旋钮出声((line) => process.stderr.write(`daluo ${命令名}: ${line}\\n`), merged)')
   })
 
   it('TUI 走 `bootNotices` 首屏（进 alt screen 后 stderr 会被清屏盖掉）', () => {

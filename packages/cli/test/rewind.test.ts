@@ -43,10 +43,11 @@ describe('daluo rewind（CLI 面）', () => {
     expect(usage).not.toContain('daluo rewind --to')
   })
 
-  it('★ run.ts 总 usage 也与真实子命令一致（否则用户第一眼学到的就是错的）', async () => {
-    const runSource = await readFile(new URL('../src/run.ts', import.meta.url), 'utf8')
-    expect(runSource).toContain('daluo rewind [ls|to <hash>]')
-    expect(runSource).not.toContain('daluo rewind [--to')
+  it('★ 总 usage 也与真实子命令一致（否则用户第一眼学到的就是错的）', async () => {
+    // 用法文本 2026-11-26 挪进 `help-text.ts`（`run.ts` 顶层就是 main()）
+    const 用法源码 = await readFile(new URL('../src/help-text.ts', import.meta.url), 'utf8')
+    expect(用法源码).toContain('daluo rewind [ls|to <hash>]')
+    expect(用法源码).not.toContain('daluo rewind [--to')
   })
 
   it('没有快照 ⇒ 正常空列表（exit 0，不把 git 的 fatal 原文当原因——issue #38）', async () => {

@@ -1,5 +1,5 @@
 /**
- * `daluo serve`：起本机 HTTP 载体（spec/web-transport.md）。
+ * `daluo web`（旧名 `daluo serve`）：起本机 HTTP 载体（spec/web-transport.md）。
  *
  * 与 chat/tui 的差别：这里跑的是**长驻服务**，请求由外部（浏览器/桌面端）发起——
  * 所以它必须自己解决「谁能连、怎么授权」（围栏 + launch token 换 cookie），
@@ -58,7 +58,7 @@ export function resolveServeToken(raw: string | undefined): string | undefined {
 }
 
 /**
- * 解析监听端口：`daluo serve <port>` > `DALUO_PORT` > `PORT` > 3000。非法 fail loud。
+ * 解析监听端口：`daluo web <port>` > `DALUO_PORT` > `PORT` > 3000。非法 fail loud。
  *
  * `PORT` 是**云平台约定**（spec/web-transport.md §8）：平台只注入 `PORT` 一个变量，
  * 不认它就起不来——而"起不来"在托管场景里表现为健康检查超时，不是一句能看懂的报错。
@@ -82,17 +82,25 @@ export function parseServePort(input: { argPort?: string | undefined; env: Recor
  * `external: true`（spec/web-transport.md §8）时换掉最后一行：本机那句「只监听 loopback」
  * 在对外模式下是假的——**启动行不许说谎**（它是操作员唯一能照着做的依据）。
  */
-export function serveStartupLines(info: { url: string; token: string; external?: boolean; localOpen?: boolean }): string[] {
+export function serveStartupLines(info: {
+  url: string
+  token: string
+  external?: boolean
+  localOpen?: boolean
+  /** 用户敲的命令名（`web` / `serve`）：启动行要跟着它，别敲 web 却自称 serve。 */
+  命令名?: 'web' | 'serve'
+}): string[] {
+  const 命令名 = info.命令名 ?? 'web'
   if (info.localOpen === true) {
     // 本机免 token（2026-11-03 用户口径）：loopback + 未声明 DALUO_SERVE_TOKEN = 直接打开就能用，
     // 不再让本机用户先复制一枚一次性链接。想在本机也上闸就设 DALUO_SERVE_TOKEN（回到 token 流程）。
     return [
-      `daluo serve 已启动：${info.url}`,
+      `daluo ${命令名} 已启动：${info.url}`,
       `直接在浏览器打开：${info.url}（本机 loopback，免 token；设 DALUO_SERVE_TOKEN 可开启 token 校验）`,
     ]
   }
   const lines = [
-    `daluo serve 已启动：${info.url}`,
+    `daluo ${命令名} 已启动：${info.url}`,
     `在浏览器打开（一次即可，之后用 cookie）：${info.url}/auth?token=${info.token}`,
   ]
   lines.push(
@@ -255,8 +263,15 @@ export interface ServeCommandInput {
    */
   workspaceRoot?: string | undefined
   env: Record<string, string | undefined>
-  /** 位置参数（`daluo serve 8080`）。 */
+  /** 位置参数（`daluo web 8080`）。 */
   argPort?: string | undefined
+  /**
+   * **用户敲的那个命令名**（`web` / `serve`）：启动行与 stderr 前缀都用它。
+   *
+   * 为什么要传进来（第一轮审查 P1）：敲 `daluo web` 却看到产品自称「daluo serve 已启动」，
+   * 与「web 是主名」自相矛盾。缺省 `web`（判据/嵌入方不必都传）。
+   */
+  命令名?: 'web' | 'serve'
 }
 
 /**
@@ -267,6 +282,7 @@ export interface ServeCommandInput {
  * 凭证在**真正需要时**才要）。
  */
 export async function runServeCommand(input: ServeCommandInput): Promise<void> {
+  const 命令名 = input.命令名 ?? 'web'
   // 凭证链（spec：首次体验批次2）：项目 .env < process.env < 用户配置。与 cli-shared 同源取法。
   const llmEnv = await resolveLlmEnv({ cwd: input.cwd, processEnv: { ...process.env, ...input.env } })
   // 项目 .env 不许开危险模式（issue #54）——serve 是长驻进程入口，与 setupSession 同一条信任边界。
@@ -299,10 +315,10 @@ export async function runServeCommand(input: ServeCommandInput): Promise<void> {
   const 压缩设置 = 压缩设置读数({ cwd: input.workspaceRoot })
   // 项目级写了但不许生效的键要**说出来**（不给一句「你以为设上了、其实没生效」）——与 TUI 起手告警同一条纪律
   const 压缩忽略 = 项目级忽略提示(压缩设置.被忽略)
-  if (压缩忽略 !== undefined) process.stderr.write(`daluo serve: ${压缩忽略}\n`)
+  if (压缩忽略 !== undefined) process.stderr.write(`daluo ${命令名}: ${压缩忽略}\n`)
   // 未识别的 `DALUO_*`（issue #45）：**读 merged 而不是 process.env** —— 与上面那些旋钮同一条取值链，
   // `.env` 里写错的名字同样要报（托管平台没有 env 传参入口，`.env` 是唯一落点）。
-  未识别旋钮出声((line) => process.stderr.write(`daluo serve: ${line}\n`), merged)
+  未识别旋钮出声((line) => process.stderr.write(`daluo ${命令名}: ${line}\n`), merged)
   const compact = serveCompactBudget(merged, { cwd: input.workspaceRoot })
   // 技能根（`R15`）：与 run/chat/tui 同一个 env、同一份解析（`skillRootsFromEnv` 只认绝对路径）。
   // 读 `merged` 而不是 `process.env`：托管平台没有 env 传参入口，`.env` 是唯一能声明的落点。
@@ -325,7 +341,7 @@ export async function runServeCommand(input: ServeCommandInput): Promise<void> {
   const { server, url, token } = started
   // 对外模式下**显示公开源**：打印 `http://0.0.0.0:PORT` 对操作员没有任何用（他打不开那个地址），
   // 而启动行是他唯一能照着做的事（第二行那个链接就是入口）。
-  for (const line of serveStartupLines({ url: trust?.origin ?? url, token, external: trust !== undefined, localOpen })) {
+  for (const line of serveStartupLines({ url: trust?.origin ?? url, token, 命令名, external: trust !== undefined, localOpen })) {
     console.log(line)
   }
 

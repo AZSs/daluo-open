@@ -61,7 +61,7 @@
 - 这是**本机授权**不是身份体系：不引入用户账号/多用户/角色。
 
 **修订（2026-11-03，用户口径「我们本地启动，可不可以不带 token」）**：本机模式（只绑 loopback、
-未声明 `DALUO_SERVE_TOKEN`、未声明对外公开源）**默认免 token**——`daluo serve` 的启动行直接给可打开的
+未声明 `DALUO_SERVE_TOKEN`、未声明对外公开源）**默认免 token**——`daluo web`（旧名 `serve`）的启动行直接给可打开的
 URL，`/` 与全部端点不再要求先换 cookie。实现：`startServeServer({ localOpen: true })` 注入一个常量验证器
 （`{ principal: LOCAL_PRINCIPAL, via: 'local' }`），`decideAuth` 对 `via: 'local'` **跳过通道档位匹配**
 （角色仍照常判 403）；`DALUO_SERVE_TOKEN` / 对外公开源一旦声明，行为回到本节的 token 流程（本机想上闸有开关）。
@@ -284,7 +284,7 @@ Origin 比 `http:` + 端口 80）⇒ **所有请求 403**。两处都不是「�
   一个技能都不传 ⇒ 同一个环境变量 `run`/`chat`/`tui` 生效、`serve` 静默无效（与 `DALUO_PLAN_MODE`
   漏传同形；判据看模型请求体里有没有 `skill` 工具，`packages/cli/test/serve.test.ts`）。
 - **配置面 env 同样走这条链**（2026-11-12，同形状第三次）：`DaluoServerOptions.env`（缺省
-  `process.env`），`daluo serve` 交 merged。此前 `@daluo/server` 在装配期硬读 `process.env`
+  `process.env`），`daluo web` 交 merged。此前 `@daluo/server` 在装配期硬读 `process.env`
   （`DALUO_MCP_SERVERS` / `DALUO_PLUGINS_FILE` / `DALUO_LSP_SERVERS` / `DALUO_SEARCH_INDEX`、
   CUA）与每轮 `RunInput`（`DALUO_GOAL` / `DALUO_INVARIANTS` / 项目规范 / `DALUO_AUTO_RECALL`）
   ⇒ 只落在 `.env` 或用户配置里的值在 HTTP 面**静默无效**。现在读点统一写成 `opts.env ?? process.env`
@@ -419,7 +419,7 @@ Origin 比 `http:` + 端口 80）⇒ **所有请求 403**。两处都不是「�
   **自审同时证伪掉的反例（站不住）**：慢消费者/完全不读时丢帧（1000 帧全连续无重复）、内存无界
   （20.5MB 日志 → 增长 286KB）、断连泄漏（abort 后定时器回基线）、路径门（6 种编码形态全 400）、
   帧注入、心跳与数据帧交错、`since` 指向末尾之后、并发读同一文件。
-- 真跑验收（bin）：`daluo serve` 起真服务，启动行打印的 URL 带 token → 浏览器可换 cookie（人工一次）。
+- 真跑验收（bin）：`daluo web` 起真服务（旧名 `serve` 等价），启动行打印的 URL 带 token → 浏览器可换 cookie（人工一次）。
 - **背压等待必须可被 abort 解开**（2026-09-15 第五轮自审的第二个真缺陷）：队列满时生产者停在 `demand`
   的等待里，而那个等待原先只由 `pull()` 唤醒——**断连时没人解开它**，于是心跳定时器、连接、fiber 一起泄漏。
   修法：等待本身挂 `abort` 监听（不依赖 `cancel()` 与 `demand()` 的调用顺序）。

@@ -51,9 +51,10 @@ describe('daluo worktree（CLI 面）', () => {
     expect(usage).toContain('--force')
   })
 
-  it('★ run.ts 总 usage 与真实子命令一致（否则用户第一眼学到的就是错的）', async () => {
-    const runSource = await readFile(new URL('../src/run.ts', import.meta.url), 'utf8')
-    expect(runSource).toContain('daluo worktree [ls|create|reset|remove <name>]')
+  it('★ 总 usage 与真实子命令一致（否则用户第一眼学到的就是错的）', async () => {
+    // 用法文本 2026-11-26 挪进 `help-text.ts`（`run.ts` 顶层就是 main()，判据 import 它会跑一遍 CLI）
+    const 用法源码 = await readFile(new URL('../src/help-text.ts', import.meta.url), 'utf8')
+    expect(用法源码).toContain('daluo worktree [ls|create|reset|remove <name>]')
   })
 
   it('★ `ls --usage`：每个隔离根的占用 + 合计 + **清理出口**（G3-23 第四件）', async () => {

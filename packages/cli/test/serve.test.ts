@@ -703,3 +703,18 @@ describe('serve 启动时收一次孤儿（issue #64）', () => {
     }
   })
 })
+
+/**
+ * **启动行跟着用户敲的命令名**（`daluo web` 是主名，`serve` 是旧名；2026-11-26）。
+ *
+ * 判据只钉「自称」：敲 `web` 却打印「daluo serve 已启动」，是产品自己打自己的口径。
+ */
+describe('启动行的自称（web 主名 / serve 旧名）', () => {
+  it('★ 敲 web ⇒ 说 web；敲 serve ⇒ 说 serve；不传 ⇒ 缺省 web', async () => {
+    const { serveStartupLines } = await import('../src/serve.ts')
+    const 基 = { url: 'http://127.0.0.1:3000', token: 't', localOpen: true } as const
+    expect(serveStartupLines({ ...基, 命令名: 'web' })[0]).toBe('daluo web 已启动：http://127.0.0.1:3000')
+    expect(serveStartupLines({ ...基, 命令名: 'serve' })[0]).toBe('daluo serve 已启动：http://127.0.0.1:3000')
+    expect(serveStartupLines(基)[0], '缺省按主名').toBe('daluo web 已启动：http://127.0.0.1:3000')
+  })
+})

@@ -21,6 +21,7 @@ import { permissionModeOf } from './permission-mode.ts'
 import { 收尾后台任务 } from './background-teardown.ts'
 import { 未识别旋钮出声 } from './knob-notice.ts'
 import { parseCliArgs, missingValueError, resolveResumeTarget, VALUE_OPTIONS } from './args.ts'
+import { 用法 } from './help-text.ts'
 import { buildErrorPayload, buildResultPayload, isStructuredFormat, ndjsonLine, parseOutputFormat, type OutputFormat } from './output.ts'
 import { installStdoutGuard } from './stdout-guard.ts'
 import { DEBUG_PREFIX, debugLine, enableSlowProbe } from './debug-channel.ts'
@@ -38,49 +39,6 @@ import { cliVersion } from './version.ts'
  * 为什么抽成函数：以前只有「报错时打一遍」这一条路，于是 `daluo --help` 落成未知命令 exit 42——
  * 显式求助被当成出错（`daluo --help | less` 直接断在 42）。同一份文本两处引用，不抄第二份。
  */
-function 用法(): string {
-  return (
-    '用法: daluo <命令>\n' +
-    '      daluo                       进 TUI（交互式；等价于 `daluo tui`）\n' +
-    '      daluo run "<prompt>" [--resume <会话文件>] [--stream] [--plan|--no-plan] [--persona <人格文件>]\n' +
-    '                                 [--no-auto-recall]  本次不注入项目记忆（正文块与索引块一起关；也可 DALUO_AUTO_RECALL=0）\n' +
-    '                                 [--debug]  把模型 / token / 缓存断裂等诊断逐行写 stderr（缺省关）\n' +
-    '                                 [--output-format text|json|stream-json]  stdout 编码（缺省 text）\n' +
-    '                                 --workflow <流程名>  直跑一条**已注册**的项目级流程（.daluo/workflows.jsonl；\n' +
-    '                                                 不经过模型、不接收 prompt；与 prompt 互斥）\n' +
-    '                                 --plan: 只要计划（只读探索→提交计划即收尾，不改码）\n' +
-    '                                 --no-plan: 本次不自动进计划模式（缺省 auto：改动型+大工作区才进）\n' +
-    '      daluo chat [--resume <会话文件>] [--no-stream] [--debug] [--persona <人格文件>]\n' +
-    '      daluo tui ["<prompt>"]\n' +
-    '      daluo ls [--archived]        列历史会话（--archived 连归档的一起列）\n' +
-    '      daluo usage [<会话文件>]      会话 token 用量（缺省列当前目录全部会话）\n' +
-    '      daluo log [<会话文件>] [--lines <N>|--export|--repairs]   会话日志尾部检视 / 原样导出字节 / 修复账（无需凭证）\n      daluo doctor                 环境健康检查 + 日志落点（只读、无参数；无需凭证）\n' +
-    '      daluo ports [--json|--set-baseline]   本机监听端口 + 哪些属于本工作区（只读；无需凭证）\n' +
-    '      daluo tools [--json]         工具目录（真实装配面导出；只读；无需凭证）\n' +
-    '      daluo session <rename|fork|summarize|revert|import|archive|unarchive>  会话生命周期（无需凭证）\n' +
-    '      daluo rewind [ls|to <hash>]                     文件快照列表 / 回退（无需凭证）\n' +
-    '      daluo worktree [ls|create|reset|remove <name>]  并行隔离的工作树（无需凭证；建在 .daluo/worktrees/）\n' +
-    '      daluo gc [--apply]                              回收 .daluo/ 里的派生物（**缺省只看不动**）\n' +
-    '      daluo workspace <add|ls|rename|move|remove>   工作区注册表（无需凭证）\n' +
-    '      daluo queue <add|ls|rm|steer>                 输入队列（无需凭证）\n' +
-    '      daluo mcp [--all-tools]     作为 MCP server 暴露工具面（stdio；缺省只读收窄）\n' +
-    '      daluo acp                   作为 ACP agent 给编辑器用（JSON-RPC over stdio；spec/acp.md）\n' +
-    '      daluo serve [port]          起本机 HTTP 服务（只绑 loopback；启动行给浏览器链接）\n' +
-    '      daluo auth [ls|grant|revoke|clear] [--global|--project <路径>|--env <名字>]   授权总览与逐项撤销（S-01；无需凭证）\n' +
-    '      daluo memory [ls|revoke|grant] [--global|--project <路径>]   记忆授权（`daluo auth` 的兼容入口；无需凭证）\n' +
-    '      daluo memory maintain [--apply] [--global|--project <路径>]  记忆维护：合并 + 留存 GC（缺省只看不动）\n' +
-    '      daluo persona [list|install <文件|URL>|update <id>|remove <id>|use <id>|clear|show <id>] 人格预设管理（无需凭证）\n' +
-    '      daluo config                配置 LLM 凭证（写入用户级配置）\n' +
-    '      daluo --version             打印版本号（--version / -V；无需凭证）\n' +
-    '\n选项: --trust                    信任当前目录（跳过确认，CI 用） ' +
-    '\n      --resolve-unknown          确认「上一回合结果未知」的调用可以继续（P0-2；缺省拒绝推进） ' +
-    '\n      --permission-mode <档>     default（按 env）| acceptEdits（工作区写自动）| bypassPermissions（不问、硬墙仍在）' +
-    '\n                                 | plan（无条件先规划、交完继续实现）| dontAsk（**权限确认**不弹、直接拒；CI 配 DALUO_PROFILE=read-only） ' +
-    '\n环境: DALUO_PROFILE=read-only|workspace|danger-full   权限档（缺省 danger-full） ' +
-    '\n      DALUO_DANGER=1             危险模式：不挂 Guardian 审查 + 权限档固定 danger-full ' +
-    '\n                                 （policy 硬墙与工具校验仍在；开启时启动行会明说）'
-  )
-}
 
 /**
  * 直跑流程里失败的 node（读**日志真相**：最后一条 `workflow/end` 的 results 里 status=failed 的 id）。
@@ -344,18 +302,31 @@ async function main() {
     return
   }
 
-  // `daluo serve`：起本机 HTTP 载体（spec/web-transport.md）——要 LLM 凭证（跑 agent 会话），
-  // 故放在凭证引导之后；host 钉死 loopback（resolveServeHost 只接受 loopback 值）。
-  if (command === 'serve') {
+  /**
+   * `daluo web`：起本机 HTTP 载体（spec/web-transport.md）——要 LLM 凭证（跑 agent 会话），
+   * 故放在凭证引导之后；host 钉死 loopback（`resolveServeHost` 只接受 loopback 值）。
+   *
+   * **`serve` 是保留的旧名（别名）**：语义上「web」说的是用户要的东西（网页界面），而「serve」说的是
+   * 实现形态（长驻载体）。改主名是为了**读起来对口**；但 `daluo serve` 已经在 spec / 文档 / 脚本里
+   * 出现上百次，直接删掉旧名等于给所有既有用法制造一次静默失败——所以两个都认，只在用法里主推 `web`。
+   */
+  if (command === 'web' || command === 'serve') {
     const { runServeCommand } = await import('./serve.ts')
     // `--cwd <目录>` = **显式**指定工作区根（只有它才会覆盖设置里「上次选的项目」）；
     // shell 的 cwd 仍传下去，但只用于就地取 `.env`/凭证。位置参数是**端口**（`daluo serve 8080`）。
     const cwdIdx = args.indexOf('--cwd')
     const workspaceRoot = cwdIdx >= 0 ? args[cwdIdx + 1] : undefined
     if (cwdIdx >= 0 && (workspaceRoot === undefined || workspaceRoot.startsWith('--'))) {
-      throw new CliUsageError('`daluo serve --cwd` 后面要给一个目录')
+      throw new CliUsageError('`daluo web --cwd` 后面要给一个目录（`daluo serve` 是旧名，行为一样）')
     }
-    await runServeCommand({ cwd: process.cwd(), ...(workspaceRoot === undefined ? {} : { workspaceRoot }), env: process.env, argPort: args[1] === '--cwd' || args[1] === workspaceRoot ? undefined : args[1] })
+    await runServeCommand({
+      cwd: process.cwd(),
+      ...(workspaceRoot === undefined ? {} : { workspaceRoot }),
+      env: process.env,
+      argPort: args[1] === '--cwd' || args[1] === workspaceRoot ? undefined : args[1],
+      // 启动行跟着用户敲的名字（敲 web 就别说 serve）
+      命令名: command === 'serve' ? 'serve' : 'web',
+    })
     return
   }
 
