@@ -36,7 +36,7 @@
 | `S-01` | 会话级 shell 快照（rc 只初始化一次） | P1 | 中 | ✅ 2026-11-25 |
 | `N-01` | 后台任务通知在**请求边界**注入 | P1 | 小-中 | ✅ 2026-11-26 |
 | `P-02` | 链式命令**按段授权**（`&&` / `\|` 逐段判） | P1 | 中 | ✅ 2026-11-26 |
-| `T-02` | SendUserFile（交付文件工具） | P2 | 小-中 | 未开始 |
+| `T-02` | SendUserFile（交付文件工具） | P2 | 小-中 | ✅ 2026-11-26 |
 | `T-03` | PowerShell 工具（Windows 无 Git Bash） | P2 | 中 | 未开始 |
 | `K-01` | 技能级 frontmatter：`hooks` / `disallowed-tools` / `aliases` | P2 | 中 | 未开始 |
 | `B-01` | 产物 / 宿主边界闸（bundle 不许引运行时等三条） | P2 | 小-中 | 未开始 |
@@ -46,6 +46,32 @@
 | `X-02` | 多协议传输（Anthropic Messages / OpenAI Responses） | P2 | 中 | 重估（原裁定「不做」，理由已变） |
 | `X-03` | mods（CC 同款插件 UI 魔改） | P3 | 大 | 参考实现已在 wave；大罗未做 |
 | `X-04` | `/subtask`：把当前对话派给后台 fork | P3 | 中 | 未开始 |
+
+### `T-02` SendUserFile ✅ 已完成（2026-11-26）
+
+**缺口**：模型产出报告/截图/表格后只能写一句「我放在 `out/report.md`」，用户得自己去文件树里扒。
+CC 有 `SendUserFile`，本仓没有出口（`open_file` 是「顺便看一眼某处」，不是「这把活儿的产物拿走」）。
+
+**落地**：新工具 `send_file`（`core/src/agent/tools/send-file.ts`），走**与 `open_file` 并列的第二条界面流**
+（`界面交付流()`）：
+
+- 结构化请求 `{ requestId, 会话, path, 相对路径, 大小, at }`；**不返回文件内容**；结果明确**不说「用户已收到」**
+  （Web 的订阅是进程级常驻的，页面没连上时只是排队——第一轮审查抓的假声明）。
+- 逐条 fail loud：工作区外 / 非普通文件 / 不存在 / 超限 / 没有任何宿主 UI（headless）。
+- 上限 **16 MiB**，与 Web `/file/raw` 的 `MAX_RAW_BYTES` 对齐（设 25MB 会「交付成功但下载必 413」）。
+- 界面：TUI 订阅后**直接开预览面**（不往消息区写回执）；Web `/live` 发 `{ui:{kind:'交付文件',path,rel,size}}`，
+  预览栏加**下载**（`<a download>` → `/file/raw`）。**两条待发队列各排各的**，丢弃帧带 `uiDroppedKind`。
+
+**判据**：`send-file.test.ts` **12 条** + `live-hub-ui-queue.test.ts` **4 条**（hub 级：两类各排各的 /
+各自溢出带 kind / 取走即删 / 有订阅者直接广播且帧里真有 rel+size）+ `liveFrames.test.ts`（交付帧 + 丢弃带 kind）+
+`downloadLink.test.ts` **3 条**（encode / basename / 空路径退回 `file`）+ `check:tools-table` 18 项。
+
+**变异验证 8 处**：不做工作区检查 / 不查上限 / 没界面也说成功 / headless 也成功 / 两条队列改回一条 /
+丢弃帧去掉 kind / 广播帧不发 size —— 逐个变红后还原。
+
+**边界（如实记）**：①TUI 跨会话静默丢弃仍计为「已交付」（订阅方过滤，工具侧无从知道）；
+②Web 连接队列满时 `broadcast` 仍返回 true（只计 `dropped`）；③交付后文件被改/删，预览面在二进制/图片/PDF
+面不会主动提示（文本面有）；④plan 模式会放行 `send_file`（`readOnly: true`，与 `open_file` 同口径——语义待拍板）。
 
 ---
 

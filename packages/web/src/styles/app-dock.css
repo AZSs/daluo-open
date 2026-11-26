@@ -164,6 +164,7 @@ body.dock-resizing { cursor: col-resize; user-select: none; }
 .ib { width: 24px; height: 24px; border-radius: 5px; display: inline-grid; place-items: center; color: var(--text-3); font-size: 13px; flex: 0 0 auto; }
 .ib:hover { background: var(--panel-2); color: var(--text); }
 .ib.on { color: var(--accent); background: var(--accent-soft); }
+a.ib { text-decoration: none; } /* `T-02`：下载是 `<a download>`，别带下划线 */
 .pv-actions { display: flex; gap: 1px; }
 .pv-banner {
   display: flex; align-items: center; gap: 7px; padding: 6px 10px; font-size: 11px; flex: 0 0 auto;

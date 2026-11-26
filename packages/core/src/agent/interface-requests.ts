@@ -29,12 +29,35 @@ export interface 打开文件请求 {
 }
 
 /** 注入给工具（`input.界面请求通道`）的通道；工具只知道自己那部分（path/line），盖章由 dispatch 做。 */
+/**
+ * 一条「交付文件」请求（`T-02`，与「打开文件」**同一个通道、不同的流**）。
+ *
+ * 为什么不是复用 `打开文件请求` 加个 `kind`：两种请求的**生命周期不同**——打开文件是「顺便看一眼」，
+ * 交付文件是「这次活儿的产物，用户要拿走」。混成一个流，订阅方就得在同一个回调里判两种语义
+ * （而 Web 的 `/live` 帧、TUI 的预览面恰恰按语义分流）。分成两条流，接线处各认各的。
+ */
+export interface 交付文件请求 {
+  requestId: string
+  会话: string
+  /** 已校验过的绝对路径（工具侧保证在工作目录内且是普通文件）。 */
+  path: string
+  相对路径?: string
+  /** 字节数（界面显示「1.2 MB」用；缺省 = 没算）。 */
+  大小?: number
+  at: string
+}
+
 export interface 界面请求通道 {
   /**
    * 请求界面打开文件。返回 `false` = **当前没有任何 UI 订阅者**（SDK/headless 或页面没连上）——
    * 工具据此如实报错，而不是假装「已经打开了」。
    */
   打开文件(req: { path: string; line?: number; 相对路径?: string }): boolean
+  /**
+   * 请求界面**把文件交付给用户**（预览 / 下载）。返回 `false` = 没有任何 UI 订阅者——
+   * 工具据此如实报错，**不假装已经交付**（同 `打开文件` 的口径）。
+   */
+  交付文件(req: { path: string; 相对路径?: string; 大小?: number }): boolean
 }
 
 /** 造一个绑在 `(toolCallId, 会话日志)` 上的通道（dispatch 每次调用建一个）。 */
@@ -42,8 +65,17 @@ export function 建界面请求通道(
   toolCallId: string,
   会话: string,
   集: 界面请求流集 = 界面请求流(),
+  交付集: 交付流集 = 界面交付流(),
 ): 界面请求通道 {
   return {
+    交付文件: (req) => 交付集.发布({
+      requestId: toolCallId,
+      会话,
+      path: req.path,
+      ...(req.相对路径 === undefined ? {} : { 相对路径: req.相对路径 }),
+      ...(req.大小 === undefined ? {} : { 大小: req.大小 }),
+      at: new Date().toISOString(),
+    }),
     打开文件: (req) => 集.发布({
       requestId: toolCallId,
       会话,
@@ -89,4 +121,40 @@ let 单例: 界面请求流集 | undefined
 /** 进程级单例。 */
 export function 界面请求流(): 界面请求流集 {
   return (单例 ??= new 界面请求流集())
+}
+
+/** 「交付文件」的扇出面（与 `界面请求流集` 同形，只是事件类型不同——理由见 `交付文件请求` 的注释）。 */
+export class 交付流集 {
+  readonly #订阅者们 = new Set<(req: 交付文件请求) => void>()
+
+  /** 发一条交付请求；返回**是否有订阅者收到**（无订阅者 ⇒ false，工具据此 fail loud）。 */
+  发布(req: 交付文件请求): boolean {
+    let 有 = false
+    for (const 收到 of [...this.#订阅者们]) {
+      try {
+        收到(req)
+        有 = true
+      } catch {
+        /* 一个订阅者炸了不该带走别人 */
+      }
+    }
+    return 有
+  }
+
+  订阅(收到: (req: 交付文件请求) => void): () => void {
+    this.#订阅者们.add(收到)
+    return () => { this.#订阅者们.delete(收到) }
+  }
+
+  /** 测试隔离用。 */
+  reset(): void {
+    this.#订阅者们.clear()
+  }
+}
+
+let 交付单例: 交付流集 | undefined
+
+/** 进程级单例（与 `界面请求流()` 并列，各自扇出）。 */
+export function 界面交付流(): 交付流集 {
+  return (交付单例 ??= new 交付流集())
 }

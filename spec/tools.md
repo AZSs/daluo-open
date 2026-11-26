@@ -117,6 +117,7 @@ packages/core/src/agent/tools/index.ts    # 导出 daluoTools 数组
 |---|---|---|
 | `read_file` | true | 读文件（含去重/防陈旧门，见 file-gate 节） |
 | `open_file` | true | 请求界面打开文件/行号（不读内容；见 `spec/open-file-request.md`） |
+| `send_file` | true | 把产物**交付**给用户（预览/下载；不读内容、不渲染；见本节「交付文件」） |
 | `write_file` | false | 写/建文件（新文件可直接写；覆盖须先读） |
 | `bash` | false | 跑命令（沙箱/权限在装配层；后台分支 `run_in_background`） |
 | `edit` | false | 精确替换（须先读） |
@@ -316,3 +317,36 @@ PDF 是二进制 + 压缩流 + 排版指令，硬解出来的是「一堆碎片�
 注入缺失 ⇒ 工具**报错**，不静默降级成「只能跑纯 JS」。
 
 **判据**：`packages/core/test/agent/repl-tool.test.ts`（19 条）+ `repl-wiring.test.ts`（3 条）。
+
+## 演进：`send_file` —— 把产物**交付**给用户（`T-02`，2026-11-26）
+
+**缺口**：模型产出报告/截图/表格之后，只能写一句「我放在 `out/report.md`」——用户得自己去文件树里扒。
+CC 有 `SendUserFile`，本仓没有出口（`open_file` 是「顺便看一眼某个位置」，不是「这把活儿的产物拿走」）。
+
+**落法**：新工具 `send_file`（`packages/core/src/agent/tools/send-file.ts`），走**与 `open_file` 并列的第二条
+界面流**（`界面交付流()`，`interface-requests.ts`）：
+
+- **两条流而不是一条**：打开文件是「定位」，交付是「产物拿走」——两种生命周期，混一个流会让每个订阅方
+  都在同一个回调里判两种语义（而 Web/TUI 恰恰按语义分流）。
+- **结构化请求**：`{ requestId, 会话, path(绝对), 相对路径, 大小, at }`；`requestId` = 发起它的 tool-call id，
+  同一次调用只该被展示一次。
+- **逐条 fail loud**：工作区外 / 不是普通文件 / 不存在 / 超过 `SEND_FILE_MAX_BYTES` / **没有任何宿主 UI** ——
+  五种情况各给可行动的话，**不假装已交付**。上限是 **16 MiB**，与 Web `/file/raw` 的 `MAX_RAW_BYTES` 对齐——
+  设大就会出现「交付成功但下载必 413」（第二轮独立审查 P1）。
+- **不返回文件内容**，且**不许说「用户已收到」**：结果是「已交付：`out/report.md`（1.2 MB）——已交给界面
+  （TUI 直接打开预览；Web 在页面连上后展示，可在预览栏下载）」。Web 的界面订阅是**进程级常驻**的，
+  页面没连上时请求只是**排队**（第一轮独立审查 P1：写成「用户已收到」是对模型的假声明）。
+
+**界面侧**：TUI 订阅后**直接开预览面**（不额外往消息区写回执——工具结果本身就是那条记录，用户口径
+「不该有的文字不要有」）；Web 的 `/live` 发 `{ ui: { kind: '交付文件', path, rel, size } }`。
+
+**两条队列，不共用**（第二轮审查 P1）：`open_file` 与 `send_file` 各有一张待发表、各自的上限与丢弃计数，
+丢弃帧带 `uiDroppedKind`（页面的提示要说得对——共用一个 8 条 FIFO 会让「打开文件」把「交付」挤掉，
+而交付是这次活儿的产物）。页面复用同一条预览通道，并在预览栏给**下载**（`<a download>` → `/file/raw`）。
+
+**判据**：`packages/core/test/agent/tools/send-file.test.ts` **12 条**（结构化请求含真实大小 / 不返回内容且
+**不说「用户已收到」** / 工作区外 / 不存在 / 目录 / 超限且**不发出请求** / 无界面 / headless / **真流程走真通道真订阅** /
+元数据 / `文件大小文本` 三档 / **上限与 `/file/raw` 对齐 16 MiB**）+ `packages/server/test/live-hub-ui-queue.test.ts`
+**4 条**（两类各排各的 / 各自溢出发 `uiDroppedKind` / 取走即删 / 有订阅者时直接广播且帧里真有 `rel`+`size`）+
+`packages/web/test/liveFrames.test.ts`（交付帧解析 + 丢弃帧带种类）+ `packages/web/test/downloadLink.test.ts`
+**3 条**（encode / basename / 空路径退回 `file`）。

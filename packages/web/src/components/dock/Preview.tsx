@@ -4,6 +4,7 @@ import { fetchFileText, fetchFileVersion, openExternal, type FilePageData } from
 import { 可否文本预览, 拆分路径, 格式化字节, 文件类型, 语法着色行, 办公文档标签 } from '../../dock.ts'
 import { renderMarkdown } from '../../markdown.tsx'
 import { 首个加载窗口 } from '../../openFile.ts'
+import { 下载链接 } from '../../downloadLink.ts'
 
 interface PreviewProps {
   /** 工作区相对路径。 */
@@ -150,6 +151,8 @@ export function Preview({ path, narrow, onBack, onNotice, onMenu, targetLine }: 
           <button className={wrap ? 'ib on' : 'ib'} title={wrap ? '不换行' : '自动换行'} onClick={() => { setWrap((value) => !value) }}>↵</button>
         ) : null}
         <button className={copied ? 'ib on' : 'ib'} title={copied ? '已复制' : '复制路径'} onClick={() => { void copyPath() }}>⧉</button>
+        {/* **下载**（`T-02` 交付文件要能「拿走」）：字节走 `/file/raw`，`download` 让浏览器存盘而不是导航 */}
+        <a className="ib" title="下载" aria-label="下载" {...下载链接(path)}>↓</a>
         {文本模式 ? (
           <button className="ib" title="从磁盘重载" onClick={() => { void load(1, false) }}>↻</button>
         ) : null}
@@ -176,6 +179,7 @@ export function Preview({ path, narrow, onBack, onNotice, onMenu, targetLine }: 
     const 动作 = (
       <>
         <button className="ib" title="复制路径" onClick={() => { void copyPath() }}>⧉</button>
+        <a className="ib" title="下载" aria-label="下载" {...下载链接(path)}>↓</a>
         <button className="ib" title="用系统应用打开" onClick={() => { void 打开(false) }}>↗</button>
         <button className="ib" title="关闭预览" aria-label="关闭预览" onClick={onBack}>✕</button>
       </>
