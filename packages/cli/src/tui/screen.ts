@@ -15,9 +15,9 @@
  * （实帧：用户 0 列、助手 2 列、卡片正文 4 列，四条边距互相跳）。
  */
 import chalk from 'chalk'
-import { renderMarkdownToAnsi, splitStableBlocks } from './markdown.ts'
+import { renderMarkdownToAnsiWithWrap, splitStableBlocks } from './markdown.ts'
 import { contentLines, foldRows, FOLD_MORE_PREFIX, toolCardRows, type ToolCardRow, type ToolLineKind } from './tool-card.ts'
-import { CARD_RULE, CONTINUATION, GLYPH, mark, 折行, 挂标 } from './layout.ts'
+import { CARD_RULE, CONTINUATION, GLYPH, mark, 折行, 挂标, 挂标带图 } from './layout.ts'
 import { welcomeLines } from './welcome.ts'
 import { displayWidth } from './text-width.ts'
 import type { ToolEventAgent } from './app-types.ts'
@@ -40,8 +40,8 @@ import { DARK, 染色, type Theme, type ThemeSlots } from './theme.ts'
  * 不同的 ANSI；不把宽进键就会把上一档宽的折行结果端到别的宽度上去（终端 resize 一下就露）。
  */
 const MD_CACHE_MAX = 200
-const mdCache = new Map<string, string>()
-function renderMd(text: string, 主题: Theme, 宽?: number): string {
+const mdCache = new Map<string, { ansi: string; 折了: boolean[] }>()
+function renderMd(text: string, 主题: Theme, 宽?: number): { ansi: string; 折了: boolean[] } {
   // 缓存键**含主题名**：换了主题还按旧键命中就会把上一套颜色的 ANSI 直接端上屏
   // （判据：同一段正文在浅色主题下重渲，颜色跟着变——`tui.test.ts`）
   const key = `${主题.name}\u0000${宽 ?? ''}\u0000${text}`
@@ -50,7 +50,7 @@ function renderMd(text: string, 主题: Theme, 宽?: number): string {
     mdCache.delete(key); mdCache.set(key, hit) // LRU：命中移到末尾
     return hit
   }
-  const out = renderMarkdownToAnsi(text, 主题, 宽)
+  const out = renderMarkdownToAnsiWithWrap(text, 主题, 宽)
   if (mdCache.size >= MD_CACHE_MAX) {
     const oldest = mdCache.keys().next().value
     if (oldest !== undefined) mdCache.delete(oldest)
@@ -60,15 +60,30 @@ function renderMd(text: string, 主题: Theme, 宽?: number): string {
 }
 
 /** 把渲染后的 markdown ANSI 切行：**首行挂助手标记**、续行缩进到正文列（`layout.ts` 的栅格）。 */
-function mdBlockLines(ansi: string): string[] {
+/** 一「块」渲染产物：行 + **折行位图**（`折了[i] === true` ⇒ 第 i+1 行是第 i 行折出来的）。 */
+interface 行块 {
+  行s: string[]
+  折了: boolean[]
+}
+
+/**
+ * markdown 的 ANSI 串 → 行（带**折行位图**，`U-02` 阶段 2）。
+ *
+ * 续行哨兵由 `markdown.ts` 的 `折` 打上；它可能被下游前缀挤到**行中间**，所以判定是
+ * 「这一行里出现哨兵」，剥除是删除该字符（不是去掉首字符）。
+ */
+function mdBlockLines(输入: { ansi: string; 折了: boolean[] }): 行块 {
+  const { ansi } = 输入
   const 行: string[] = []
+  /** `是续[i]` = 原始第 i 行是折出来的续行（哨兵在它里面）。 */
   let 挂过 = false
   for (const l of ansi.split('\n')) {
     if (l === '') { 行.push(''); continue }
     行.push(`${挂过 ? CONTINUATION : mark(GLYPH.assistant)}${l}`)
     挂过 = true
   }
-  return 行
+  // markdown 层的位图与这里的行**一一对应**（空行也占一行 ⇒ 同长）
+  return { 行s: 行, 折了: 输入.折了.length === 行.length ? 输入.折了 : 行.map(() => false) }
 }
 
 /** 工具执行状态（spec/tui.md 刀3）：running 进行中，ok/fail 终态。 */
@@ -477,9 +492,9 @@ function toolPreviewLines(rows: ToolCardRow[], 主题: Theme, 宽?: number): str
  * 思维链块（刀15）：`✻ 思考中…` / `✻ 思考` 头 + 灰体正文（默认折到 `REASONING_FOLD_LINES` 行）。
  * 空正文 ⇒ 只有头那行不画（`contentLines` 给零行）——模型不吐思维链时屏上**一个 ✻ 都没有**。
  */
-function reasoningLines(e: TuiEntry, 主题: Theme, 宽?: number): string[] {
+function reasoningLines(e: TuiEntry, 主题: Theme, 宽?: number): 行块 {
   const 内容 = contentLines(e.text)
-  if (内容.length === 0 && e.running !== true) return []
+  if (内容.length === 0 && e.running !== true) return { 行s: [], 折了: [] }
   const 暗 = 染色(主题.色.次要)
   const 行 = [mark(GLYPH.reasoning) + 暗(e.running === true ? '思考中…' : '思考')]
   const 可用 = 宽 === undefined || 宽 <= 0 ? undefined : 宽 - displayWidth(CARD_RULE)
@@ -488,15 +503,18 @@ function reasoningLines(e: TuiEntry, 主题: Theme, 宽?: number): string[] {
     const 上色 = l.startsWith(FOLD_MORE_PREFIX) ? 暗 : chalk.dim
     for (const 段 of 折行(l, 可用)) 行.push(CARD_RULE + 上色(段))
   }
-  return 行
+  // **位图恒 false**：思维链是过程态，复制它本来就少见；给 false 只会少合并，不会拼错（spec 边界）
+  return { 行s: 行, 折了: 行.map(() => false) }
 }
 
 /** 工具卡（刀3 的色点 + 刀13 的正文）：`✓ bash <摘要>` 一行 + 卡片正文。 */
-function toolLines(e: TuiEntry, 主题: Theme, 宽?: number): string[] {
+function toolLines(e: TuiEntry, 主题: Theme, 宽?: number): 行块 {
   const g = e.toolStatus === 'fail' ? GLYPH.fail : e.toolStatus === 'ok' ? GLYPH.ok : GLYPH.running
   // 主面板只有主代理的工具行（子执行体的不进流，见 `pushToolCall`）⇒ 字形与标签不再分支。
   const 头 = 挂标(mark(g), CONTINUATION, `${e.toolName ?? ''}${e.toolSummary ? ` ${e.toolSummary}` : ''}`, 宽)
-  return [...头, ...toolPreviewLines(toolCardRows(e.toolPreview ?? '', e.toolExpanded === true, e.toolDataSummary), 主题, 宽)]
+  const 行s = [...头, ...toolPreviewLines(toolCardRows(e.toolPreview ?? '', e.toolExpanded === true, e.toolDataSummary), 主题, 宽)]
+  // **位图恒 false**（spec AC-8）：工具卡正文是等宽块/装饰行，按位图合并会把 `│` 边框拼进句子
+  return { 行s, 折了: 行s.map(() => false) }
 }
 
 /**
@@ -511,20 +529,29 @@ function toolLines(e: TuiEntry, 主题: Theme, 宽?: number): string[] {
  * 这是刀30 那条「折行必须在拼标记之前」的同一件事——补完标记再折就超宽两列。
  * `宽` 不给 ⇒ 不折（= 刀31 之前的行为：交给 ink 在盒内折）。
  */
-function assistantLines(e: TuiEntry, 主题: Theme, 宽?: number): string[] {
+function assistantLines(e: TuiEntry, 主题: Theme, 宽?: number): 行块 {
   const 可用 = 宽 === undefined || 宽 <= 0 ? undefined : 宽 - displayWidth(CONTINUATION)
   if (!e.running) return mdBlockLines(renderMd(e.text, 主题, 可用))
   const { blocks, tail } = splitStableBlocks(e.text)
-  const 段 = [...blocks.map((b) => renderMd(b, 主题, 可用)), ...(tail.trim() ? [renderMarkdownToAnsi(tail, 主题, 可用)] : [])]
-  return mdBlockLines(段.join('\n'))
+  const 段 = [...blocks.map((b) => renderMd(b, 主题, 可用)), ...(tail.trim() ? [renderMarkdownToAnsiWithWrap(tail, 主题, 可用)] : [])]
+  // 逐段拼接：ANSI 用换行连、位图**依次接**（每一段自己的位图只描述段内的折行）
+  const ansi = 段.map((x) => x.ansi).join('\n')
+  const 折了 = 段.flatMap((x, i) => (i === 0 ? x.折了 : [false, ...x.折了]))
+  return mdBlockLines({ ansi, 折了 })
 }
 
 /** 用户/系统文本：逐**逻辑行**落地（首行挂标记、续行缩进）——粘贴进来的多行原文各自成行。 */
-function plainLines(e: TuiEntry, 宽?: number): string[] {
+function plainLines(e: TuiEntry, 宽?: number): 行块 {
   const g = e.role === 'user' ? GLYPH.user : GLYPH.system
-  return e.text.split('\n').flatMap((l, i) => (l === ''
-    ? ['']
-    : 挂标(i === 0 ? mark(g) : CONTINUATION, CONTINUATION, l, 宽)))
+  const 行s: string[] = []
+  const 折了: boolean[] = []
+  for (const [i, l] of e.text.split('\n').entries()) {
+    if (l === '') { 行s.push(''); 折了.push(false); continue }
+    const 块 = 挂标带图(i === 0 ? mark(g) : CONTINUATION, CONTINUATION, l, 宽)
+    行s.push(...块.行s)
+    折了.push(...块.折了)
+  }
+  return { 行s, 折了 }
 }
 
 /**
@@ -607,16 +634,20 @@ export function 起手提示(宽?: number, 身份?: string): string[] {
  * 键里必带 `主题.name + 宽`：只按引用会跨主题/跨宽度端出旧 ANSI（刀19/刀31 各踩过一次）。
  * **返回的数组只读**——它现在是共享的，调用方拿去改会污染缓存（`visibleBodyLines` 只 `slice`）。
  */
-const 条目缓存 = new WeakMap<TuiEntry, Map<string, string[]>>()
-const 整块缓存 = new WeakMap<readonly TuiEntry[], Map<string, string[]>>()
+const 条目缓存 = new WeakMap<TuiEntry, Map<string, 行块>>()
+const 整块缓存 = new WeakMap<readonly TuiEntry[], Map<string, 行块>>()
 /** 观测口（判据用）：两级缓存各命中/未命中多少次。**不是读数面板的素材**，只给测试判「缓存到底有没有生效」。 */
 export const 屏幕缓存统计 = { 命中: 0, 未命中: 0, 条目命中: 0, 条目未命中: 0 }
 
-/** 一条条目的行（带条目级缓存）。零行 = 这个条目不上屏（例如空思维链块）。 */
-function 条目行(e: TuiEntry, 主题: Theme, 宽?: number): string[] {
+/**
+ * 一条条目的**行 + 折行位图**（带条目级缓存）。零行 = 这个条目不上屏（例如空思维链块）。
+ *
+ * 位图与行**同一次计算、同一个缓存**（`spec/tui-render-layer.md` 的接线契约）：分开算必然漂。
+ */
+function 条目块(e: TuiEntry, 主题: Theme, 宽?: number): 行块 {
   const 键 = `${主题.name}\u0000${宽 ?? ''}`
   let 表 = 条目缓存.get(e)
-  if (表 === undefined) { 表 = new Map<string, string[]>(); 条目缓存.set(e, 表) }
+  if (表 === undefined) { 表 = new Map<string, 行块>(); 条目缓存.set(e, 表) }
   const 有 = 表.get(键)
   if (有 !== undefined) { 屏幕缓存统计.条目命中 += 1; return 有 }
   屏幕缓存统计.条目未命中 += 1
@@ -644,38 +675,49 @@ function 条目行(e: TuiEntry, 主题: Theme, 宽?: number): string[] {
  * 与对话行同一套画法（`条目行`），只是前面多一个空行——**卡片是这一屏的标题，旁白是它下面的话**；
  * 贴在一起会读成卡片内容的一部分。
  */
-function 旁白行(model: TuiModel, 主题: Theme, 宽?: number): string[] {
-  const 行: string[] = []
+function 旁白块(model: TuiModel, 主题: Theme, 宽?: number): 行块 {
+  const 行s: string[] = []
+  const 折了: boolean[] = []
   for (const e of model.entries) {
-    const 块 = 条目行(e, 主题, 宽)
-    if (块.length === 0) continue
-    if (行.length > 0) 行.push('')
-    行.push(...块)
+    const 块 = 条目块(e, 主题, 宽)
+    if (块.行s.length === 0) continue
+    if (行s.length > 0) { 行s.push(''); 折了.push(false) }
+    行s.push(...块.行s)
+    折了.push(...块.折了)
   }
-  return 行
+  return { 行s, 折了 }
 }
 
-export function bodyLines(model: TuiModel, 主题: Theme = DARK, 宽?: number): string[] {
+/**
+ * 消息区行 + **折行位图**（`U-02` 阶段 2）。
+ *
+ * `折了[i] === true` ⇒ 第 i+1 行是第 i 行**折出来的续行**（复制时该直接拼接，不插换行）。
+ * 位图与行**同一次计算、同一次缓存**——分开算必然漂（spec 的接线契约）。
+ */
+export function bodyLinesWithWrap(model: TuiModel, 主题: Theme = DARK, 宽?: number): 行块 {
   // 空对话（刀27/刀48/刀78）：还没有一句对话 ⇒ 摆起手卡片，**再把旁白接在它后面**。
-  //
-  // 为什么旁白要跟着画（刀78）：卡片只在没有对话时出现，而 `/theme`、`/status` 这类回执恰恰是
-  // 第一屏最常来的东西。旧实现「有旁白就换成对话画法」的结果是——卡片消失、只剩一行字贴底，
-  // 顶上三十多行全空（用户实机截图）。现在的形状是「卡在上、回执接在卡后」，两者都在。
-  if (空对话(model)) return 起手提示(宽, model.身份).concat(旁白行(model, 主题, 宽))
+  if (空对话(model)) {
+    const 卡 = 起手提示(宽, model.身份)
+    const 旁 = 旁白块(model, 主题, 宽)
+    return { 行s: 卡.concat(旁.行s), 折了: [...卡.map(() => false), ...旁.折了] }
+  }
   const 键 = `${主题.name}\u0000${宽 ?? ''}`
   let 表 = 整块缓存.get(model.entries)
-  if (表 === undefined) { 表 = new Map<string, string[]>(); 整块缓存.set(model.entries, 表) }
+  if (表 === undefined) { 表 = new Map<string, 行块>(); 整块缓存.set(model.entries, 表) }
   let 主体 = 表.get(键)
   if (主体 === undefined) {
     屏幕缓存统计.未命中 += 1
-    主体 = []
+    const 行s: string[] = []
+    const 折了: boolean[] = []
     for (const e of model.entries) {
-      const 块 = 条目行(e, 主题, 宽)
+      const 块 = 条目块(e, 主题, 宽)
       // 条目之间留一行空隙；空条目（零行）不留空隙
-      if (块.length === 0) continue
-      if (主体.length > 0) 主体.push('')
-      主体.push(...块)
+      if (块.行s.length === 0) continue
+      if (行s.length > 0) { 行s.push(''); 折了.push(false) }
+      行s.push(...块.行s)
+      折了.push(...块.折了)
     }
+    主体 = { 行s, 折了 }
     表.set(键, 主体)
   } else {
     屏幕缓存统计.命中 += 1
@@ -686,7 +728,15 @@ export function bodyLines(model: TuiModel, 主题: Theme = DARK, 宽?: number): 
   const last = model.entries[model.entries.length - 1]
   const 挂续行 = last !== undefined && last.role === 'assistant' && last.running
   const 尾 = 挂标(mark(GLYPH.assistant), CONTINUATION, model.streamTail + (model.busy ? ' ▊' : ''), 宽)
-  return 主体.length > 0 && !挂续行 ? [...主体, '', ...尾] : [...主体, ...尾]
+  // 流式尾**不参与合并**（未闭合块，spec AC-8）
+  return 主体.行s.length > 0 && !挂续行
+    ? { 行s: [...主体.行s, '', ...尾], 折了: [...主体.折了, false, ...尾.map(() => false)] }
+    : { 行s: [...主体.行s, ...尾], 折了: [...主体.折了, ...尾.map(() => false)] }
+}
+
+/** 消息区行（`bodyLinesWithWrap` 的**行**那一半；签名与语义逐字不变）。 */
+export function bodyLines(model: TuiModel, 主题: Theme = DARK, 宽?: number): string[] {
+  return bodyLinesWithWrap(model, 主题, 宽).行s
 }
 
 /**

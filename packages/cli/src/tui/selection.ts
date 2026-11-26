@@ -16,7 +16,7 @@
 import { useState } from 'react'
 
 import { 写剪贴板文本 } from './clipboard.ts'
-import { bodyLines, type TuiModel } from './screen.ts'
+import { bodyLines, bodyLinesWithWrap, type TuiModel } from './screen.ts'
 import { 去Sgr, displayWidth } from './text-width.ts'
 import type { Theme } from './theme.ts'
 
@@ -134,6 +134,12 @@ export function 选中文本(
   lines: readonly string[],
   宽?: number,
   不可选?: (line: string, row: number) => boolean,
+  /**
+   * **折行位图**（`U-02` 阶段 2，`spec/tui-render-layer.md`）：`折行图[i] === true` ⇒ 第 i+1 行是
+   * 第 i 行折出来的续行。给了就**以它为准**（精确：满宽硬换行不再误合并、英文按词折行的短行也能合并）；
+   * 不给才回落到「上一行满宽」的近似（老调用方零回归）。
+   */
+  折行图?: readonly boolean[],
 ): string {
   const { 起, 止 } = 正规化(sel)
   /** 每段是「这一逻辑行」的若干物理行（软换行合并时多行拼一段）。 */
@@ -172,7 +178,9 @@ export function 选中文本(
      */
     if (上一行续 && 段s.length > 0) 段s[段s.length - 1] += 文本
     else 段s.push(文本)
-    上一行续 = 宽 !== undefined && 宽 > 0 && 行宽s >= 宽 && r.to >= 行宽s
+    上一行续 = 折行图 === undefined
+      ? 宽 !== undefined && 宽 > 0 && 行宽s >= 宽 && r.to >= 行宽s
+      : 折行图[row] === true
   }
   while (段s.length > 0 && 段s[0]!.trim() === '') 段s.shift()
   while (段s.length > 0 && 段s[段s.length - 1]!.trim() === '') 段s.pop()
@@ -493,7 +501,7 @@ export function use鼠标选中(o: {
     })
     设置态(结.态)
     if (结.复制 !== undefined) {
-      const 文本 = 选中文本(结.复制, 全行(), o.宽, o.不可选行)
+      const 文本 = 选中文本(结.复制, 全行(), o.宽, o.不可选行, bodyLinesWithWrap(o.model, o.主题, o.宽).折了)
       if (文本.trim() !== '') {
         // **成功静默**（用户口径）；失败才回执——「以为复制了其实没有」比噪声更糟
         void (o.写文本 ?? 写剪贴板文本)(文本).then((r) => {

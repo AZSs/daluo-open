@@ -148,9 +148,26 @@ export function headerLine(f: HeaderFacts, width?: number): string {
  * 为什么在 `layout.ts`（刀54 搬过来的）：折行是**排版**的公共动作，`screen.ts`（对话/提示）与
  * `welcome.ts`（空会话首屏卡片）都要它——两份实现迟早一处改了另一处没改，而它们必须同规。
  */
+/** 折行 + **位图**（`U-02` 阶段 2）：`折了[i] === true` = 第 i 行后面**直接接**第 i+1 行。 */
+export interface 折行结果 {
+  行s: string[]
+  折了: boolean[]
+}
+
 export function 折行(text: string, 可用: number | undefined): string[] {
-  if (可用 === undefined || 可用 <= 0 || displayWidth(text) <= 可用) return [text]
-  return wrapToWidth(text, 可用)
+  return 折行带图(text, 可用).行s
+}
+
+/**
+ * 折行并给出「哪些行是折出来的」（复制路径要用它做**精确**的软换行合并）。
+ *
+ * 位图必须由**折行这一层**产出：折完就只剩字符串，「是不是折的」这个事实再也推不回来。
+ * 长度与 `行s` 相同：`折了[i]` 描述「行 i 与行 i+1 之间**不是**硬换行」。
+ */
+export function 折行带图(text: string, 可用: number | undefined): 折行结果 {
+  if (可用 === undefined || 可用 <= 0 || displayWidth(text) <= 可用) return { 行s: [text], 折了: [false] }
+  const 行s = wrapToWidth(text, 可用)
+  return { 行s, 折了: 行s.map((_, i) => i < 行s.length - 1) }
 }
 
 /**
@@ -158,6 +175,12 @@ export function 折行(text: string, 可用: number | undefined): string[] {
  * 用户行 `❯ ` / 卡片 `  │ ` 这两档都是从这儿出去的（本文件的 `GUTTER` / `CARD_RULE`）。
  */
 export function 挂标(首: string, 续: string, 正文: string, 宽: number | undefined): string[] {
+  return 挂标带图(首, 续, 正文, 宽).行s
+}
+
+/** 挂标 + 位图（位图与 `挂标` 的行一一对应，语义同 `折行带图`）。 */
+export function 挂标带图(首: string, 续: string, 正文: string, 宽: number | undefined): 折行结果 {
   const 可用 = 宽 === undefined || 宽 <= 0 ? undefined : 宽 - displayWidth(首)
-  return 折行(正文, 可用).map((l, i) => `${i === 0 ? 首 : 续}${l}`)
+  const r = 折行带图(正文, 可用)
+  return { 行s: r.行s.map((l, i) => `${i === 0 ? 首 : 续}${l}`), 折了: r.折了 }
 }
