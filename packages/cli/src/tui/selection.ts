@@ -16,7 +16,7 @@
 import { useState } from 'react'
 
 import { 写剪贴板文本 } from './clipboard.ts'
-import { bodyLines, bodyLinesWithWrap, type TuiModel } from './screen.ts'
+import { bodyLines, bodyLinesWithWrap, 空对话, 顶部补行, type TuiModel } from './screen.ts'
 import { 去Sgr, displayWidth } from './text-width.ts'
 import type { Theme } from './theme.ts'
 
@@ -285,6 +285,78 @@ export function 边缘滚动判定(input: {
   return undefined
 }
 
+/**
+ * **终端行号 → 正文行号**（`U-02` 修：真机试出来的 bug）。
+ *
+ * 现场：刚开一个会话、回复只有十几行时，拖选**整块可见区域都选不中**——上面的行选到的是别处的字
+ * （差一整个「顶部补行数」），下面的行直接落到正文之外（`undefined` ⇒ 什么都不选）。
+ * 根因是这里**没减顶部补行**：`chrome.ts` 渲染时减了（`row = 起 + (i - 上补)`），
+ * 而取点这条反方向的路没减 —— 两张尺子不一致，短内容会话（最常见的那种）整个错位。
+ *
+ * 返回 `undefined` = 这个终端行不在正文里（顶部补行区 / 内容之外）。
+ */
+export function 屏幕行到正文行(input: {
+  /** 鼠标的终端行号（1 基）。 */
+  y: number
+  /** 消息区第一行的终端行号（1 基）。 */
+  内容顶: number
+  /** 视口第一行对应的**绝对正文行号**。 */
+  可见起: number
+  /** 顶部补行数（内容比屏幕短时，`bodyRows` 在顶上补的空行——它**不是**正文）。 */
+  上补: number
+  总行数: number
+  /**
+   * 消息区高度（行）。**必须给**：不给就分不清「消息区外面」（比如状态栏那一行）。
+   *
+   * 为什么要有这条下界（第一轮审查 P1-2）：非吸底的长会话里，屏面下方那几行属于**消息区之外**，
+   * 但 `可见起 + 视口行` 仍可能落在正文范围内 ⇒ 拖一下就把**看不见的行**复制走了。
+   */
+  height: number
+}): number | undefined {
+  const 视口行 = input.y - input.内容顶 - input.上补
+  if (视口行 < 0 || 视口行 >= input.height) return undefined
+  const row = input.可见起 + 视口行
+  if (row < 0 || row >= input.总行数) return undefined
+  return row
+}
+
+/**
+ * **视口取点**（`U-02` 真机 bug 的结构性修复之二）：终端坐标 → 正文坐标，**顶部补行在这里内部算**。
+ *
+ * 为什么把补行收进来而不是当参数传：这个 bug 的成因正是「调用方少传了一项」（取点没减补行）。
+ * 参数一旦可选/可省，下一个人照样会漏；放进函数内部、用与渲染同一个 `顶部补行()`，就漏不掉了。
+ *
+ * 返回 `undefined` = 这一点不在正文里（顶部补行区 / 消息区之外 / 列越界）。
+ */
+export function 视口取点(input: {
+  x: number
+  y: number
+  /** 消息区第一行的终端行号（1 基）与左边第一列的终端列号（1 基）。 */
+  内容顶: number
+  内容左: number
+  /** 版心宽（列）。 */
+  宽: number
+  /** 消息区高度（行）。 */
+  height: number
+  总行数: number
+  /** 视口第一行对应的**绝对正文行号**。 */
+  可见起: number
+  /** 空对话时顶部只留一口气（见 `顶部补行` 的三支）。 */
+  空对话: boolean
+}): 点 | undefined {
+  const col = input.x - input.内容左
+  if (col < 0 || col >= input.宽) return undefined
+  const row = 屏幕行到正文行({
+    y: input.y,
+    内容顶: input.内容顶,
+    可见起: input.可见起,
+    上补: 顶部补行({ 空对话: input.空对话, height: input.height, 可见行数: Math.min(input.总行数, input.height) }),
+    总行数: input.总行数,
+    height: input.height,
+  })
+  return row === undefined ? undefined : { row, col }
+}
+
 /** 拖选的状态（纯数据：判据可以直接喂它，不必起 React）。 */
 export interface 选态 {
   选区: 选区 | null
@@ -474,10 +546,11 @@ export function use鼠标选中(o: {
   }
   const 取点 = (x: number, y: number): 点 | undefined => {
     const 总 = 全行().length
-    const row = 可见起(总) + (y - o.内容顶)
-    const col = x - o.内容左
-    if (row < 0 || row >= 总 || col < 0 || col >= o.宽) return undefined
-    return { row, col }
+    return 视口取点({
+      x, y,
+      内容顶: o.内容顶, 内容左: o.内容左, 宽: o.宽, height: o.height,
+      总行数: 总, 可见起: 可见起(总), 空对话: 空对话(o.model),
+    })
   }
 
   /** 键盘扩展：锚不动、焦跟着走；没有选区时先起一个（起点 = 可见首行行首）。 */

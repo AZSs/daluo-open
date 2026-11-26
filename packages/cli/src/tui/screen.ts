@@ -808,6 +808,22 @@ export function visibleBodyLines(model: TuiModel, height: number, 主题: Theme 
   return all.slice(top, top + height)
 }
 
+/**
+ * **顶部补行数**（`U-02` 真机 bug 的结构性修复）：内容比消息区短时，`bodyRows` 会在**顶上**补空行
+ * 把内容贴底。**渲染**（把窗口第 i 行换算成正文行）与**取点**（把终端行换算成正文行）必须用**同一个**
+ * 公式——第一版是各写一份，取点那份漏了补行，于是短会话（最常见那种）整块可见区域都选错位。
+ *
+ * 三支（与 `bodyRowsRaw` 的排版一一对应）：
+ * - 不缺行 ⇒ 0；
+ * - **空对话**（首屏卡片）⇒ **贴顶**，最多补 1 行（`缺 > 2` 才补，刀54 的用户实机结论）；
+ * - 有对话 ⇒ 缺多少补多少（内容贴底、顶上是空行）。
+ */
+export function 顶部补行(input: { 空对话: boolean; height: number; 可见行数: number }): number {
+  const 缺 = Math.max(0, Math.min(input.height, input.height - input.可见行数))
+  if (缺 === 0) return 0
+  return input.空对话 ? (缺 > 2 ? 1 : 0) : 缺
+}
+
 /** 用户滚动：delta>0 向上看更早（朝顶），<0 向下。滚到底部即恢复吸底。clamp 到 [0, total-height]。 */
 export function scrollByLines(model: TuiModel, delta: number, total: number, height: number): TuiModel {
   const maxTop = Math.max(0, total - height)

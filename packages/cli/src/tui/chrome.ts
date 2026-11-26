@@ -17,7 +17,7 @@ import { 反色列区间, 选中区间 } from './selection.ts'
 import { clipToWidth, displayWidth, sliceColumns, 去Sgr } from './text-width.ts'
 import { dialogHint, dialogRows, type DialogState } from './dialog.ts'
 import type { EditorState } from './editor.ts'
-import { bodyLines, 空对话, lineColor, visibleBodyLines, type TuiModel } from './screen.ts'
+import { bodyLines, 空对话, lineColor, visibleBodyLines, type TuiModel, 顶部补行 } from './screen.ts'
 import { statusLine, type StatusInput } from './status-bar.ts'
 import { promptHint, promptRows, type PendingPrompt, type PromptRow, type PromptState } from './prompt.ts'
 import { DARK, type Theme } from './theme.ts'
@@ -131,7 +131,8 @@ export function bodyRows(o: {
   const 可见行数 = visibleBodyLines(o.model, o.height, o.主题 ?? DARK, o.宽).length
   const maxTop = Math.max(0, 全.length - o.height)
   const 起 = o.model.follow ? Math.max(0, 全.length - 可见行数) : Math.min(Math.max(0, o.model.scrollTop), maxTop)
-  const 上补 = 空对话(o.model) ? 0 : Math.max(0, o.height - 可见行数)
+  // **与取点同一份公式**（`顶部补行`）：两处各写一份就是这次真机 bug 的成因
+  const 上补 = 顶部补行({ 空对话: 空对话(o.model), height: o.height, 可见行数 })
   return 染过.map((l, i) => {
     const row = 起 + (i - 上补)
     const r = row < 0 ? undefined : 选中区间(o.选中!, row, displayWidth(去Sgr(l)))
@@ -162,7 +163,7 @@ function bodyRowsRaw(o: {
   // 卡片上方空 8 行，第一眼看到的仍是空白（用户实机截图圈的就是这两块）。卡片本身是一条边界，
   // 贴顶之后「屏上半屏是卡片、下面留白」正是 claude code / codex 的观感（见 spec/tui.md 刀54）。
   if (空对话(o.model)) {
-    const 上 = 缺 > 2 ? 1 : 0
+    const 上 = 顶部补行({ 空对话: true, height: o.height, 可见行数: 行.length })
     return [...空行(上), ...行, ...空行(缺 - 上)]
   }
   return [...空行(缺), ...行]
