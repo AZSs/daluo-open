@@ -67,7 +67,7 @@ import { statusItems, switchNotice } from './sessions.ts'
 import { formatTokens, type StatusInput } from './status-bar.ts'
 import { 状态素材 as statusFacts } from './status-facts.ts'
 import { use后台读数 } from './background-agents.ts'
-import { bodyHeight, contentWidth, headerLine, PAGE_MARGIN, shortenPath } from './layout.ts'
+import { bodyHeight, contentWidth, GLYPH, headerLine, mark, PAGE_MARGIN, shortenPath } from './layout.ts'
 import { frameView } from './frame.ts'
 import { use预览 } from './preview.ts'
 import { useLiveReadout } from './live-readout.ts'
@@ -374,6 +374,11 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     model, height, 宽: 预览视图?.左宽 ?? 内容宽, 主题, 内容顶: 3, 内容左: PAGE_MARGIN + 1,
     回执: (line) => setModel((m) => pushSystem(m, line)),
     滚动: (delta) => setModel((m) => 滚动消息区(m, delta, { height, 主题, 宽: 预览视图?.左宽 ?? 内容宽 })),
+    /**
+     * **不可选行**（`U-02` ⑥ `NoSelect` 的等价物）：工具「进行中」那一行是活的状态指示（每帧可能变），
+     * 复制它只会粘出一段马上过期的噪声。终态（`✓`/`✗`）照旧可选——那是结果，属于内容。
+     */
+    不可选行: (line) => line.startsWith(mark(GLYPH.running)),
   })
 
   // 第一次敲 `@` 才取索引（刀10，懒加载）；取到前列表显示「正在索引」。
