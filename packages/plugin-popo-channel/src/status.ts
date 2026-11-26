@@ -19,7 +19,16 @@ export interface ChatStatusItem {
 }
 
 /** 阶段（状态面的唯一枚举；页面/判据都读它）。 */
-export type PopoPhase = 'disabled' | 'unconfigured' | 'connecting' | 'connected' | 'reconnecting' | 'error'
+export type PopoPhase =
+  | 'disabled'
+  | 'unconfigured'
+  | 'connecting'
+  | 'connected'
+  | 'reconnecting'
+  /** **让路给别的实例**（2026-11-26）：同一台机器上已有一个 daluo 在收 POPO 消息，本进程主动不连。
+   *  这不是错误——是「同一份消息不该被两个进程各回一遍」的落点（`spec/popo-channel.md` 决策 7）。 */
+  | 'held-elsewhere'
+  | 'error'
 
 /** 运行时快照（由 `index.ts` 的 runtime 提供；纯函数据此算状态）。 */
 export interface RuntimeSnapshot {
@@ -29,6 +38,13 @@ export interface RuntimeSnapshot {
   lastError: string
   /** 回合中途待应答的审批/提问数（切片 3 起）。 */
   pending?: number
+  /**
+   * 谁是那个占着通道的进程（`phase: 'held-elsewhere'` 的原因）。
+   *
+   * **要进状态 JSON**（第一轮审查 P1-4）：spec 说「状态面会说 pid X 在收」，而只写日志时
+   * 用户在页面上看不到是谁——那就得去翻 stderr。pid 不是凭据，写出来没有安全问题。
+   */
+  heldElsewhere?: { pid: number }
 }
 
 /** 状态面（JSON 形状）。 */
@@ -42,6 +58,8 @@ export interface PopoChannelStatus {
   lastError: string
   /** 待应答的审批/提问数（>0 表示有回合在等 POPO 回话）。 */
   pending: number
+  /** 让路时：谁在收（`phase: 'held-elsewhere'` 的 pid；其它阶段为 `null`）。 */
+  heldBy: number | null
   webhookPath: string
   chats: readonly ChatStatusItem[]
   config: {
@@ -84,6 +102,10 @@ export function phaseNote(phase: PopoPhase, lastError: string): string {
       return '长连接已建立：POPO 私聊/群 @ 的消息会进大罗，回复发回原会话'
     case 'reconnecting':
       return '长连接断开，正在重连…（POPO 消息暂时收不到）'
+    case 'held-elsewhere':
+      // 措辞要对上实现（第二轮审查 P1-3）：让路挂了 60s 有界重试，所以「最迟约 1 分钟自动接回」是真的；
+      // 「重启本进程」是**立刻**接回的那条路。不要只写一半（那会让人以为必须重启）。
+      return '本机已有另一个 daluo 实例在收 POPO 消息，本进程让路（不重复回复）；那边退出后最迟约 1 分钟自动接回，重启本进程可立刻接回'
     case 'error':
       return `通道异常：${lastError === '' ? '未知错误' : lastError}`
   }
@@ -100,6 +122,8 @@ export function buildStatus(
   const phase: PopoPhase = ((): PopoPhase => {
     if (!config.enabled) return 'disabled'
     if (!(config.appKey !== '' && config.appSecret !== '')) return 'unconfigured'
+    // **让路优先于连接状态**：本进程压根没建连接，报 connecting/error 都是在编。
+    if (runtime.heldElsewhere !== undefined) return 'held-elsewhere'
     if (连接 === null) return lastError === '' ? 'connecting' : 'error'
     switch (连接.state) {
       case 'connected':
@@ -130,6 +154,7 @@ export function buildStatus(
     connection: 连接,
     lastError,
     pending: runtime.pending ?? 0,
+    heldBy: runtime.heldElsewhere?.pid ?? null,
     webhookPath: config.transport === 'webhook' ? DEFAULT_WEBHOOK_PATH : '',
     chats,
     config: {

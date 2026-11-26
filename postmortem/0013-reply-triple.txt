@@ -1,0 +1,23 @@
+# 0013 证据：用户截图里的现象 + 本机的进程/连接读数（2026-11-26 21:2x）
+# ① 截图（对话流，时间戳取自截图右侧）
+21:25:53  神秘大肥鱼（机器人）你好。工作区现在是干净的，已提交到 master；……
+21:25:54  已开新会话：下一条消息会创建新的大罗会话（旧会话仍可在大罗里回看）。   ← 三遍，同一秒
+21:25:54  已开新会话：下一条消息会创建新的大罗会话（旧会话仍可在大罗里回看）。
+21:25:54  已开新会话：下一条消息会创建新的大罗会话（旧会话仍可在大罗里回看）。
+21:25:57  ⚠ 处理失败：这个会话正被另一个进程写（pid 28554，多半是 daluo serve / daluo run 在跑）
+21:26:00  你好。有什么要做的，说一句就行。
+21:26:00  你好。我是 daluo（大罗）的编程 agent，当前在 /Users/zhangzhi/Documents/myproject/daluo 这个仓库里干活……
+21:26:00  你好，我是大罗（Daluo），一个编程 agent。工作目录是 /Users/zhangzhi/Documents/myproject/daluo……
+          ↑ 三种不同口吻 = 三份会话各自的人格
+
+# ② 进程（ps -eo pid,ppid,etime,command | grep daluo）
+  28554  Thu Nov 26 15:48:02  node /opt/homebrew/bin/daluo serve                      → 127.0.0.1:3000 LISTEN
+  24172  Thu Nov 26 15:45:37  node packages/cli/src/run.ts serve                       （无端口）
+  38511  Thu Nov 26 16:12:06  node --experimental-strip-types …/run.ts serve 3210 --cwd …/daluo   → 127.0.0.1:3210 LISTEN
+  81642  04:04:44            node /opt/homebrew/bin/daluo chat 你好                    （4 小时前起的，还活着）
+
+# ③ 到 POPO 长连接服务器的连接（lsof -nP -iTCP -sTCP:ESTABLISHED | grep 1.95.22.115）
+  28554  TCP 10.244.201.167:52106 -> 1.95.22.115:11012 (ESTABLISHED)
+  38511  TCP 10.244.201.167:62891 -> 1.95.22.115:11012 (ESTABLISHED)
+  81642  TCP 10.244.201.167:63391 -> 1.95.22.115:11012 (ESTABLISHED)
+          ↑ 三个进程各一条 ⇒ 一条 POPO 消息被收三遍、回三遍

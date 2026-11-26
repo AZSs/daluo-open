@@ -228,3 +228,146 @@ describe('插件对象', () => {
     expect(typeof plugin.apply).toBe('function')
   })
 })
+
+/**
+ * **让路：装配级判据**（`spec/popo-channel.md` 决策 7 / AC-7）。
+ *
+ * 纯函数判据（`instance-lock.test.ts` / `status.test.ts`）证明不了「插件真的去抢了锁」——
+ * 第一版就漏了这一层：把 `index.ts` 里的抢锁整段删掉，18 条判据**全绿**。
+ * 这里用假 ctx 真 `apply`，预先把锁写成「另一个活着的进程持有」，断言：
+ * ①**不建连接**（注入的 `createSocket` 一次都没被调）；②状态面是 `held-elsewhere`；
+ * ③日志里有一句「让路」（用户排障时看得到）。
+ */
+describe('让路（AC-7）', () => {
+  it('[AC-7] ★ 锁被别人（活 pid）持有 ⇒ 不建连接、状态 held-elsewhere、日志出声', async () => {
+    const { writeFile, mkdir } = await import('node:fs/promises')
+    const { acquireInstanceLock } = await import('../src/instance-lock.ts')
+    // 预置：一个「活着的」持有者（用本进程 pid 之外的号码，判活靠 kill(pid,0) ⇒ 用真存在的 pid）
+    const 锁文件 = join(defaultConfigDir(), 'popo-channel.lock')
+    await mkdir(defaultConfigDir(), { recursive: true })
+    // 用一个真存在但**不是本进程**的 pid：拿 `process.ppid`（vitest worker 的父进程）最稳
+    const 别的pid = process.ppid > 0 ? process.ppid : 1
+    await writeFile(锁文件, `${JSON.stringify({ pid: 别的pid, startedAt: '2026-11-26T00:00:00.000Z' })}\n`, 'utf8')
+
+    const h = harness()
+    const dispose = apply(
+      h.ctx,
+      { enabled: true, appKey: 'ak', appSecret: 'as' },
+      h.overrides,
+    )
+    // **同步**就断言：`getAccessToken()` 在第一个 await 之前就调了 `fetchImpl`，所以「一次 token 请求
+    // 都没发」是能在**同一 tick** 上看见的（第二轮审查 P1-2：只断言 `sockets` 是空断言——建连是异步的）
+    expect(h.tokenCalls(), '★ 让路 ⇒ 连取 token 都不该发（同步可见）').toBe(0)
+    expect(h.sockets, '★ 让路 ⇒ 一条连接都不许建（这正是重复回复的根）').toHaveLength(0)
+    await new Promise((r) => setTimeout(r, 20))
+    expect(h.sockets, '★ 等一个 tick 之后仍然一条都没有（排除「只是还没建出来」）').toHaveLength(0)
+    const status = h.jsons[0]!.get() as { phase: string; note: string; lastError: string }
+    expect(status.phase).toBe('held-elsewhere')
+    expect(status.note).toContain('已有另一个 daluo 实例')
+    expect(status.lastError, '让路不是错误').toBe('')
+    expect(h.warnings.join('\n'), '要让用户/排障者看得到谁在跑').toContain(`pid ${String(别的pid)}`)
+    // 收尾：本进程并未持有锁 ⇒ 别把别人的锁删了
+    expect(JSON.parse(await readFile(锁文件, 'utf8')).pid).toBe(别的pid)
+    dispose() // 收掉让路时的 60s 定时器，别在别的用例里醒来
+  })
+
+  it('[AC-7] ★ 没人持有 ⇒ 抢到锁并建连接（正控：别把「抢」修成「永不让连」）', async () => {
+    const h = harness()
+    apply(h.ctx, { enabled: true, appKey: 'ak', appSecret: 'as' }, h.overrides)
+    // 连接是**异步**建的（先取 token 再开 socket）⇒ 等它真建出来
+    await vi.waitFor(() => expect(h.sockets.length, '正控：该连的时候要连').toBeGreaterThan(0))
+    const status = h.jsons[0]!.get() as { phase: string }
+    expect(status.phase).not.toBe('held-elsewhere')
+  })
+
+  it('[AC-7] ★ dispose 放锁 ⇒ 下一个进程能接（不靠重启）', async () => {
+    const { readFile: rf } = await import('node:fs/promises')
+    const h = harness()
+    const dispose = apply(h.ctx, { enabled: true, appKey: 'ak', appSecret: 'as' }, h.overrides)
+    const 锁文件 = join(defaultConfigDir(), 'popo-channel.lock')
+    expect(JSON.parse(await rf(锁文件, 'utf8')).pid, '自己持有').toBe(process.pid)
+    dispose()
+    await expect(rf(锁文件, 'utf8')).rejects.toThrow()
+  })
+})
+
+/** 第一轮审查 P1-2：**关通道要放锁**（否则「持有者不收、别人永远让路」）。 */
+describe('关通道放锁（AC-7）', () => {
+  it('[AC-7] ★ 关掉总开关 ⇒ 锁被放掉（下一个进程能接）', async () => {
+    const { readFile: rf } = await import('node:fs/promises')
+    const h = harness()
+    apply(h.ctx, { enabled: true, appKey: 'ak', appSecret: 'as' }, h.overrides)
+    const 锁文件 = join(defaultConfigDir(), 'popo-channel.lock')
+    expect(JSON.parse(await rf(锁文件, 'utf8')).pid).toBe(process.pid)
+
+    await 行(h, 'enabled').set(false)
+    await expect(rf(锁文件, 'utf8'), '关通道之后不该还攥着锁').rejects.toThrow()
+    const status = h.jsons[0]!.get() as { phase: string }
+    expect(status.phase).toBe('disabled')
+  })
+
+  it('[AC-7] ★ 重新打开 ⇒ 又把锁拿回来（不是「关一次就再也不连」）', async () => {
+    const { readFile: rf } = await import('node:fs/promises')
+    const h = harness()
+    apply(h.ctx, { enabled: true, appKey: 'ak', appSecret: 'as' }, h.overrides)
+    await 行(h, 'enabled').set(false)
+    await 行(h, 'enabled').set(true)
+    const 锁文件 = join(defaultConfigDir(), 'popo-channel.lock')
+    expect(JSON.parse(await rf(锁文件, 'utf8')).pid).toBe(process.pid)
+    await vi.waitFor(() => expect(h.sockets.length).toBeGreaterThan(0))
+  })
+})
+
+/**
+ * **让路后的有界重试**（第二轮审查 P1-3：`HELD_RETRY_MS` 那段一行判据都没有，改坏也不红）。
+ *
+ * 为什么要有这条：持有者可能是个**短命进程**（`daluo run` 跑完就退）。没有重试，常驻的 `serve`
+ * 会一分钱不收地一直让路，直到有人想起去重启它——那在用户体感上就是「机器人时好时坏」。
+ */
+describe('让路后的自动接回（AC-9）', () => {
+  it('[AC-9] ★ 持有者退出 ⇒ 推进 60s ⇒ 自己抢到锁并建连接（不必重启）', async () => {
+    const { mkdir, rm, writeFile: wf } = await import('node:fs/promises')
+    const 锁文件 = join(defaultConfigDir(), 'popo-channel.lock')
+    await mkdir(defaultConfigDir(), { recursive: true })
+    const 别的pid = process.ppid > 0 ? process.ppid : 1
+    await wf(锁文件, `${JSON.stringify({ pid: 别的pid, startedAt: '2026-11-26T00:00:00.000Z' })}\n`, 'utf8')
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const h = harness()
+      apply(h.ctx, { enabled: true, appKey: 'ak', appSecret: 'as' }, h.overrides)
+      expect(h.sockets, '先让路').toHaveLength(0)
+      expect((h.jsons[0]!.get() as { phase: string }).phase).toBe('held-elsewhere')
+
+      // 那个实例退出了（锁被放掉），本进程在 60s 后的重试里应该抢到
+      await rm(锁文件, { force: true })
+      // `advanceTimersByTimeAsync`：建连是**异步**的（先取 token 再开 socket），同步版推进不会等
+      // 那些 await 落地 ⇒ 断言会在「什么都没发生」上假通过（第一版就踩了这个坑）
+      await vi.advanceTimersByTimeAsync(60_000)
+      await vi.waitFor(() => expect(h.sockets.length, '★ 重试之后要真连上').toBeGreaterThan(0))
+      expect((h.jsons[0]!.get() as { phase: string }).phase, '不再是让路').not.toBe('held-elsewhere')
+      expect(JSON.parse(await readFile(锁文件, 'utf8')).pid, '锁现在归本进程').toBe(process.pid)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('[AC-9] ★ 还没到 60s ⇒ 抢不到（把间隔钉在 60s 上，不是随便一个数）', async () => {
+    const { mkdir, rm, writeFile: wf } = await import('node:fs/promises')
+    const 锁文件 = join(defaultConfigDir(), 'popo-channel.lock')
+    await mkdir(defaultConfigDir(), { recursive: true })
+    await wf(锁文件, `${JSON.stringify({ pid: process.ppid > 0 ? process.ppid : 1, startedAt: 'x' })}\n`, 'utf8')
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const h = harness()
+      apply(h.ctx, { enabled: true, appKey: 'ak', appSecret: 'as' }, h.overrides)
+      // **把锁放掉**再推进 59s：间隔若被改成 1s / 5s，这时早就连上了 ⇒ 这条判据会红
+      await rm(锁文件, { force: true })
+      await vi.advanceTimersByTimeAsync(59_000)
+      expect(h.sockets, '59s 时还没到重试点').toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

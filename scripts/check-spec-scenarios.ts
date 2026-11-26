@@ -42,6 +42,14 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
     测试: ['packages/cli/test/tui-render-layer.test.ts', 'packages/cli/test/tui-selection.test.ts'],
   },
   {
+    spec: 'spec/popo-channel.md',
+    测试: [
+      'packages/plugin-popo-channel/test/instance-lock.test.ts',
+      'packages/plugin-popo-channel/test/status.test.ts',
+      'packages/plugin-popo-channel/test/plugin.test.ts',
+    ],
+  },
+  {
     spec: 'spec/mods.md',
     测试: ['packages/cli/test/mods.test.ts'],
   },
