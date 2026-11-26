@@ -82,9 +82,22 @@ export function foldRows(lines: readonly string[], expanded: boolean, foldLines:
  * 卡片正文行：折叠到 `TOOL_FOLD_LINES` 行；超出的部分折成一行提示。
  * 空预览 ⇒ **零行**（不是一行空串）：调用方按行数算布局，多出来的一行会把消息区挤歪。
  */
-export function toolCardRows(preview: string, expanded: boolean): ToolCardRow[] {
+export function toolCardRows(preview: string, expanded: boolean, 摘要?: string): ToolCardRow[] {
   const 全行 = contentLines(preview)
   const 是diff = looksLikeDiff(全行)
+  /**
+   * **结构化摘要行**（`X-01`）：有它就先铺它（`kind: 'plain'`，不参与 diff 着色），再铺正文。
+   * 没有就**什么都不变**——这是「给新工具加 data 是加号」的落点。
+   */
+  if (摘要 !== undefined && 摘要 !== '') {
+    return [
+      { text: `· ${摘要}`, kind: 'plain' },
+      ...foldRows(全行, expanded, TOOL_FOLD_LINES).map((text) => ({
+        text,
+        kind: text.startsWith(FOLD_MORE_PREFIX) ? 'more' as const : diffKindOf(text, 是diff),
+      })),
+    ]
+  }
   return foldRows(全行, expanded, TOOL_FOLD_LINES).map((text) => ({
     text,
     // 提示行不是正文：`diffKindOf` 判它 `plain`，但它该是灰的，故单列一类

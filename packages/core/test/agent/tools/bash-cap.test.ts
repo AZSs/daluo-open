@@ -12,7 +12,7 @@ import { 有可用POSIX壳 } from '../../helpers/posix-shell.ts'
 describe.skipIf(!有可用POSIX壳())('bash 结果预算移交（工具层无 cap）', () => {
   it('正常输出不截断', async () => {
     const out = await bashTool.run({ command: 'echo hi' })
-    expect(out).toEqual({ kind: 'success', output: 'hi' })
+    expect(out).toMatchObject({ kind: 'success', output: 'hi' })
   })
 
   it('超 200KB 输出不再在工具层截断——完整透传到 run 结果（预算在 dispatch）', async () => {

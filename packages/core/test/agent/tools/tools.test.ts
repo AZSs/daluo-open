@@ -26,7 +26,7 @@ describe('read_file', () => {
     await writeFile(file, 'HELLO', 'utf8')
 
     const result = await readFileTool.run({ path: file })
-    expect(result).toEqual({ kind: 'success', output: 'HELLO' })
+    expect(result).toMatchObject({ kind: 'success', output: 'HELLO' })
   })
 
   it('读不存在文件 → error result（不 throw）', async () => {
@@ -79,7 +79,7 @@ describe('bash', () => {
   // 能跑的前提见 helpers/posix-shell.ts。
   it.skipIf(!有可用POSIX壳())('echo 返回 stdout', async () => {
     const result = await bashTool.run({ command: 'echo hello-bash' })
-    expect(result).toEqual({ kind: 'success', output: 'hello-bash' })
+    expect(result).toMatchObject({ kind: 'success', output: 'hello-bash' })
   })
 
   it('非零 exit → error result', async () => {

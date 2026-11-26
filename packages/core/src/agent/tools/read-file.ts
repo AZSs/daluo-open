@@ -280,9 +280,34 @@ export const readFileTool: Tool = {
                 : `继续读用 offset=${nextOffset} limit=${Math.min(MAX_READ_LINES, Math.max(remainingLines, 1))}，` +
                   `照 nextOffset 接力可无重叠无空洞拼回全文。`),
           } satisfies TruncatedReadEnvelope,
+          // 截断信封也要带结构化载荷（否则渲染层对「读了一半」的卡片只能回落文本）
+          data: {
+            path: String(input.path ?? ''),
+            bytes: 字节.length,
+            lines: lineModel(content).length,
+            partial: true,
+          },
         }
       }
-      return { kind: 'success', output: 编码告知 + text }
+      /**
+       * 结构化载荷（`X-01`，spec/tool-result-data.md）：工具卡显示「a.ts · 3.2 KB · 120 行」，
+       * 而不是把第一行内容铺上去。
+       *
+       * **`bytes` 用磁盘字节数**（`字节.length`），不是重编码后的 UTF-8 长度：后者对带 BOM 的文件、
+       * GBK/UTF-16 解码后的正文都**不等于文件大小**（第一轮审查 P1-1 抓的就是这个）。
+       * `lines` 是**全文**行数（这个文件的规模）；`partial` 只在**真的只返回了一部分**时给。
+       */
+      const 返回片段 = windowLines !== undefined && !(windowLines.length === allLines?.length)
+      return {
+        kind: 'success',
+        output: 编码告知 + text,
+        data: {
+          path: String(input.path ?? ''),
+          bytes: 字节.length,
+          lines: lineModel(content).length,
+          ...(返回片段 ? { partial: true } : {}),
+        },
+      }
     } catch (error) {
       return { kind: 'error', message: error instanceof Error ? error.message : String(error) }
     }

@@ -53,6 +53,7 @@ import { buildSession, runOpts, type Session } from './session.ts'
 import { resolveTheme, THEME_CHOICES, 主题名 } from './theme.ts'
 import { 标题序列, 标题文案, 清标题序列, 完成提示序列, 进度序列 } from './terminal-osc.ts'
 import { 压缩设置读数 } from '../compact-settings.ts'
+import { 数据摘要 } from './tool-data.ts'
 import { cliVersion } from '../version.ts'
 
 
@@ -70,7 +71,7 @@ export async function tuiOnce(prompt: string, cwd: string, 命令行关自动召
       // 工具进度（G2）：headless 这条路此前**不画工具行**（只有交互面板传了 onToolCall）—— 一次性运行的输出就是「它在干什么」的全部证据，少了这两条只剩「等一会儿 → 突然有回复」。
       // 推进**同一份模型**（`pushTool`），不往 stdout 侧写：输出仍然只从 `renderLines` 一处来。
       onToolCall: (e) => { model = pushToolCall(model, e) },
-      onToolResult: (e) => { model = resolveTool(model, e.toolCallId, e.ok, e.preview) },
+      onToolResult: (e) => { model = resolveTool(model, e.toolCallId, e.ok, e.preview, 数据摘要(e.data)) },
     })
     model.entries.push({ role: 'user', text: prompt }, { role: 'assistant', text: result.reply })
     return { reply: result.reply, output: renderLines(model).join('\n') }

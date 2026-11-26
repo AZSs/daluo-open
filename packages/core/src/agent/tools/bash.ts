@@ -89,6 +89,13 @@ interface BashSandboxInput {
   }
 }
 
+/** 命令输出的行数（空串 = 0）；`data.lines` 用它，不用拼了注记的展示正文。 */
+export function 输出行数(输出: string): number {
+  if (输出 === '') return 0
+  // 结尾换行不算多一行（`printf 'a\n'` 是 1 行）
+  return 输出.endsWith('\n') ? 输出.split('\n').length - 1 : 输出.split('\n').length
+}
+
 export const bashTool: Tool = {
   /** 需要会话归属（后台任务的完成通知要只发给本会话——`N-01`）。 */
   provenanceScoped: true,
@@ -265,6 +272,16 @@ export const bashTool: Tool = {
         kind: 'success',
         output: 正文 + sandboxNotes(正文) + 备份说明,
         ...(假绿 === undefined ? {} : { falseGreen: 假绿 }),
+        /**
+         * 结构化载荷（`X-01`，spec/tool-result-data.md）：工具卡的摘要该显示「退出码 0 · 42 行输出」，
+         * 而不是把 stdout 的第一行铺上去（那常常是空行或噪音）。
+         */
+        data: {
+          code: 0,
+          // `lines` 数的是**命令输出**的行数（`renderOutput` 的原文），不是拼了 `sandboxNotes`/备份说明的
+          // 展示正文——那些是工具加的注记，不是输出（第二轮审查 P1-2）。
+          lines: 输出行数(renderOutput(stdout, stderr)),
+        },
       }
     } catch (error) {
       const e = error as { stdout?: string; stderr?: string; code?: number | string; killed?: boolean }
@@ -285,6 +302,11 @@ export const bashTool: Tool = {
             output: `${正文}\n[exit ${e.code}：${verdict.label}]` + sandboxNotes(正文) + 备份说明,
             exitSemantics: { code: e.code, label: verdict.label },
             ...(假绿 === undefined ? {} : { falseGreen: 假绿 }),
+            /**
+             * **否定退出码也是 success，也要有 data**（第二轮审查 P1-1）：`grep -q` / `diff` / `test`
+             * 这些最常见的「答案是『没有』」反而最需要卡片摘要（`exit 1 · 0 行输出`）。
+             */
+            data: { code: e.code, lines: 输出行数(renderOutput(e.stdout ?? '', e.stderr ?? '')) },
           }
         }
       }

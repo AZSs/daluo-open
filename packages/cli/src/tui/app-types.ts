@@ -40,7 +40,12 @@ export interface ToolEventAgent {
   label?: string
 }
 export interface ToolCallEvent { toolCallId: string; toolName: string; summary: string; agent?: ToolEventAgent }
-export interface ToolResultEvent extends ToolCallEvent { ok: boolean; preview: string }
+export interface ToolResultEvent extends ToolCallEvent {
+  ok: boolean
+  preview: string
+  /** 工具自报的结构化载荷（`X-01`）：给工具卡做一行摘要；缺省 ⇒ 与改动前逐字一致。 */
+  data?: unknown
+}
 
 /**
  * 状态栏固定元信息（装配时已知——spec/tui.md 刀4 / 刀14）。

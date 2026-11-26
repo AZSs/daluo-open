@@ -46,7 +46,7 @@ describe.skipIf(!有可用POSIX壳()) ('bash 退出码语义（G2-20）', () => 
     const dir = await tempDir()
     await writeFile(join(dir, 'f.txt'), 'alpha\nbeta\n')
     const out = await bashTool.run({ command: 'grep -n alpha f.txt', cwd: dir })
-    expect(out).toEqual({ kind: 'success', output: '1:alpha' })
+    expect(out).toMatchObject({ kind: 'success', output: '1:alpha' })
   })
 
   it('grep 真出错（exit 2——文件不存在）→ 仍是 error result（否定语义只覆盖登记的码）', async () => {

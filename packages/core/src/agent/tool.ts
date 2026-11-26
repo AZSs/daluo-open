@@ -182,5 +182,11 @@ export type ToolOutcome =
        * 挂在正文形状上迟早被冲掉（与 `exitSemantics`/`falseGreen` 同款理由）。
        */
       unchanged?: true
+      /**
+       * **结构化载荷**（`X-01`，spec/tool-result-data.md）：给**渲染层**看的结构化事实，**不喂 LLM**。
+       * 与 `output` 分开的理由同 `exitSemantics`：output 会过结果预算，结构化事实不该被字数改写。
+       * 可选 ⇒ 给不出来的工具继续只用文本（不为了统一而编造结构）。
+       */
+      data?: unknown
     }
   | { kind: 'error'; message: string }
