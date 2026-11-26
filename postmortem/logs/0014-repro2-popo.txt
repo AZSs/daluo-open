@@ -1,0 +1,4 @@
+daluo serve 已启动：http://127.0.0.1:3397
+直接在浏览器打开：http://127.0.0.1:3397（本机 loopback，免 token；设 DALUO_SERVE_TOKEN 可开启 token 校验）
+（探针：/plugin-ui 触发装配 ⇒ phase=connected、持锁 pid=62140、lsof 见 1 条 1.95.22 连接；
+ 一次 SIGTERM ⇒ t+2s 已退出）

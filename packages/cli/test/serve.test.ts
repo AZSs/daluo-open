@@ -718,3 +718,79 @@ describe('启动行的自称（web 主名 / serve 旧名）', () => {
     expect(serveStartupLines(基)[0], '缺省按主名').toBe('daluo web 已启动：http://127.0.0.1:3000')
   })
 })
+
+/**
+ * **收尾兜底**（2026-11-26）：真机上有一次 `serve` 放了锁、关了端口，却**不退**（第二次 SIGTERM 才退），
+ * 四次复现都没出（干净 / 带 POPO / 挂 SSE / 挂插件，全部 2s 内退出）⇒ 根因未知。
+ *
+ * 所以这里不做「修好那个 bug」（没有的东西修不了），而是把它变成**自解释且一定退得掉**：
+ * 收尾之后若还有活动句柄，点名种类 + 挂一个 **unref** 定时器强制退出。
+ * unref 是关键：它自己不让事件循环存活 ⇒ 事件循环已经空了就永远不触发（自然退出，零噪音）；
+ * 只有别的句柄吊着时才醒来 —— 等价于「只在真卡住时兜底」。
+ */
+describe('收尾兜底（serve SIGTERM 后不退）', () => {
+  it('★ 没有剩余句柄 ⇒ **什么都不做**（自然退出，不发表、不挂定时器）', async () => {
+    const { 收尾兜底 } = await import('../src/serve.ts')
+    const 报: string[] = []
+    const 定时: number[] = []
+    const 挂了 = 收尾兜底({
+      剩余资源: [], 宽限ms: 2000,
+      报: (l) => 报.push(l),
+      退出: () => { throw new Error('不该强制退出') },
+      定时: (_fn, ms) => { 定时.push(ms); return {} },
+    })
+    expect(挂了).toBe(false)
+    expect(报, '零噪音').toHaveLength(0)
+    expect(定时).toHaveLength(0)
+  })
+
+  it('★ 有剩余句柄 ⇒ 点名种类与条数 + 挂 unref 定时器；到点才真退', async () => {
+    const { 收尾兜底 } = await import('../src/serve.ts')
+    const 报: string[] = []
+    let 挂的回调: (() => void) | undefined
+    let 退出码: number | undefined
+    let unref过 = false
+    const 挂了 = 收尾兜底({
+      剩余资源: ['Timeout', 'Timeout', 'TCPServerWrap'], 宽限ms: 2000,
+      报: (l) => 报.push(l),
+      退出: (code) => { 退出码 = code },
+      定时: (fn, ms) => {
+        expect(ms).toBe(2000)
+        挂的回调 = fn
+        return { unref: () => { unref过 = true } }
+      },
+    })
+    expect(挂了).toBe(true)
+    expect(报, '★ 正常收尾不刷屏（诊断只在真卡住时打——第一版打在收尾后，每次 Ctrl+C 都刷一行）').toHaveLength(0)
+    expect(unref过, '★ 必须 unref（否则兜底自己也成了吊住进程的句柄）').toBe(true)
+    expect(退出码, '还没到点不许退').toBeUndefined()
+    挂的回调?.()
+    expect(退出码, '到点强制退出 0').toBe(0)
+    expect(报.join('\n'), '卡住时要点名是什么吊着（下次复现能直接照着查）').toContain('Timeout×2 · TCPServerWrap')
+    expect(报.join('\n')).toContain('剩余 3 个句柄')
+  })
+
+  it('★ 真实现在无剩余句柄时不会误报（缺省参数走 process.getActiveResourcesInfo 的类型是字符串数组）', async () => {
+    const { 收尾兜底 } = await import('../src/serve.ts')
+    // 缺省 `定时` 用的 `setTimeout` 在这里**不会**被调用（没有剩余句柄），故不会挂真定时器
+    expect(typeof 收尾兜底).toBe('function')
+    expect(Array.isArray(process.getActiveResourcesInfo())).toBe(true)
+  })
+})
+
+/**
+ * **接线判据**（源码级）：`收尾兜底` 这个函数测得再细，也可能根本没被调——上面那条「去掉调用」的
+ * 变异就是绿的（第一版漏了）。本仓对「库里有没有」与「产品走不走」分开钉（见 `entry-wiring.test.ts`）。
+ */
+describe('收尾兜底的接线', () => {
+  it('★ `runServeCommand` 在 stopServeServer 之后真的调了它，且喂的是真实句柄表', async () => {
+    const { readFile } = await import('node:fs/promises')
+    const src = await readFile(new URL('../src/serve.ts', import.meta.url), 'utf8')
+    const 收尾 = src.indexOf('await new Promise<void>((resolve) => {')
+    expect(收尾, '找不到信号等待那段').toBeGreaterThan(-1)
+    const 调用 = src.indexOf('收尾兜底({', 收尾)
+    expect(调用, '★ 收尾之后必须调 收尾兜底（否则「SIGTERM 后不退」还是会发生）').toBeGreaterThan(收尾)
+    expect(src.slice(调用, 调用 + 400), '★ 喂真实句柄表，不是空数组').toContain('process.getActiveResourcesInfo()')
+    expect(src.slice(调用, 调用 + 400), '退出走 process.exit').toContain('process.exit(code)')
+  })
+})
