@@ -490,3 +490,604 @@ describe('搜索边界参数（G2-51）', () => {
     expect(props.head_limit, 'total_max_matches 在本仓叫 head_limit（既有）').toBeDefined()
   })
 })
+
+/**
+ * **三种输出模式 + 上下文行 + 多行匹配**（`U-05`，2026-11-26 对标 CC 的 `Grep`）。
+ *
+ * 缺口：我们只给「命中行」。而日常真正要问的常常是另外三个：
+ * ①「哪些文件里有」（内容刷屏时只要文件名）、②「每个文件几处」（判影响面）、
+ * ③「命中前后几行长什么样」（读代码时最重要，此前只能 `read_file` 再按行号猜）。
+ * 参考项目里 **CC 三种都有**（`output_mode` + `-A/-B/-C` + `multiline`）；dsh 只有 pattern/path/include。
+ *
+ * 缺省仍 `content`（**零回归**）：不传新参数时输出与改动前逐字一致。
+ */
+describe('grep 输出模式与上下文（U-05）', () => {
+  const 搭 = async (): Promise<string> => {
+    const repo = await tempRepo()
+    await writeFile(
+      join(repo, 'a.ts'),
+      ['line1', 'line2', 'target here', 'line4', 'line5', 'target again', 'line7'].join('\n') + '\n',
+      'utf8',
+    )
+    await writeFile(join(repo, 'b.ts'), 'nothing\n', 'utf8')
+    await writeFile(join(repo, 'c.ts'), 'target x\ntarget y\ntarget z\n', 'utf8')
+    return repo
+  }
+
+  it('[AC-1] ★ 缺省仍是 content（**零回归**）：不传 output_mode ⇒ 逐字与改动前同形', async () => {
+    const repo = await 搭()
+    const r = await grepTool.run({ pattern: 'target', path: repo })
+    expect(r.kind).toBe('success')
+    if (r.kind === 'success') {
+      type 命中 = { path: string; lineNumber: number; line: string; before?: string[]; after?: string[] }
+      const o = r.output as { matches: 命中[]; total: number }
+      expect(o.matches.every((m) => typeof m.line === 'string' && m.line !== '')).toBe(true)
+      expect(o.total).toBe(5)
+      expect(o.matches.every((m) => m.before === undefined && m.after === undefined)).toBe(true)
+    }
+  })
+
+  it('[AC-2] ★ `files_with_matches` ⇒ 只给文件路径，**去重**且不铺内容', async () => {
+    const repo = await 搭()
+    const r = await grepTool.run({ pattern: 'target', path: repo, output_mode: 'files_with_matches' })
+    expect(r.kind).toBe('success')
+    if (r.kind === 'success') {
+      const o = r.output as { files: string[]; total: number; matches?: unknown }
+      expect(o.files.map((f) => f.split('/').pop()).sort()).toEqual(['a.ts', 'c.ts'])
+      expect(o.total, 'total = 命中的文件数').toBe(2)
+      expect(o.matches, '这个模式不该给命中行').toBeUndefined()
+    }
+  })
+
+  it('[AC-3] ★ `count` ⇒ 每个文件几处（按文件分组，数值真数对）', async () => {
+    const repo = await 搭()
+    const r = await grepTool.run({ pattern: 'target', path: repo, output_mode: 'count' })
+    expect(r.kind).toBe('success')
+    if (r.kind === 'success') {
+      const o = r.output as { counts: { path: string; count: number }[]; total: number }
+      const 按名 = new Map(o.counts.map((c) => [c.path.split('/').pop() ?? '', c.count]))
+      expect(按名.get('a.ts')).toBe(2)
+      expect(按名.get('c.ts')).toBe(3)
+      expect(o.total, 'total = 命中总数').toBe(5)
+    }
+  })
+
+  it('[AC-4] ★ `context_before` / `context_after` ⇒ 命中前后各给几行（**内容真对**）', async () => {
+    const repo = await 搭()
+    const r = await grepTool.run({ pattern: 'target', path: repo, context_before: 1, context_after: 1 })
+    expect(r.kind).toBe('success')
+    if (r.kind === 'success') {
+      const o = r.output as { matches: { path: string; lineNumber: number; before?: string[]; after?: string[] }[] }
+      const 第一条 = o.matches.find((m) => m.path.endsWith('a.ts') && m.lineNumber === 3)
+      expect(第一条?.before, 'a.ts 第 3 行前面是 line2').toEqual(['line2'])
+      expect(第一条?.after, '后面是 line4').toEqual(['line4'])
+    }
+  })
+
+  it('[AC-4] ★ `context` 一个数 ⇒ 前后同宽（别名，不要求模型写两遍）', async () => {
+    const repo = await 搭()
+    const r = await grepTool.run({ pattern: 'target here', path: repo, context: 2 })
+    expect(r.kind).toBe('success')
+    if (r.kind === 'success') {
+      const o = r.output as { matches: { before?: string[]; after?: string[] }[] }
+      expect(o.matches[0]?.before, 'line1, line2').toEqual(['line1', 'line2'])
+      expect(o.matches[0]?.after, 'line4, line5').toEqual(['line4', 'line5'])
+    }
+  })
+
+  it('[AC-4] ★ 文件**边界**不吃越界上下文（第 1 行命中时没有 before）', async () => {
+    const repo = await 搭()
+    const r = await grepTool.run({ pattern: '^target x', path: repo, context: 3 })
+    expect(r.kind).toBe('success')
+    if (r.kind === 'success') {
+      const o = r.output as { matches: { before?: string[]; after?: string[] }[] }
+      expect(o.matches[0]?.before ?? [], 'c.ts 第 1 行命中 ⇒ 没有前文').toEqual([])
+      expect(o.matches[0]?.after, '后面两行都在').toEqual(['target y', 'target z'])
+    }
+  })
+
+  it('[AC-5] ★ `multiline` ⇒ 跨行模式能命中（`\\n` 在模式里生效）', async () => {
+    const repo = await 搭()
+    const 单行 = await grepTool.run({ pattern: 'target here\\nline4', path: repo })
+    if (单行.kind === 'success') expect((单行.output as { total: number }).total, '不开 multiline 搜不到').toBe(0)
+    const 多行 = await grepTool.run({ pattern: 'target here\\nline4', path: repo, multiline: true })
+    expect(多行.kind).toBe('success')
+    if (多行.kind === 'success') expect((多行.output as { total: number }).total).toBe(1)
+  })
+
+  it('[AC-6] ★ 非法 output_mode **fail loud**（不静默退回 content）', async () => {
+    const repo = await 搭()
+    const r = await grepTool.run({ pattern: 'target', path: repo, output_mode: 'nonsense' })
+    expect(r.kind).toBe('error')
+    if (r.kind === 'error') {
+      expect(r.message).toContain('output_mode')
+      expect(r.message, '要告诉它三个合法值').toMatch(/content|files_with_matches|count/)
+    }
+  })
+
+  it('[AC-7] ★ 上下文/多行只对 content 有意义 ⇒ 在其它模式下**不静默忽略**，给出提示', async () => {
+    const repo = await 搭()
+    const r = await grepTool.run({ pattern: 'target', path: repo, output_mode: 'count', context: 2, multiline: true })
+    expect(r.kind).toBe('success')
+    if (r.kind === 'success') {
+      const o = r.output as { notice?: string }
+      expect(o.notice, '要说明「这两个参数只在 content 下生效」').toMatch(/context|multiline/)
+    }
+  })
+})
+
+/**
+ * **兜底路径（rg 缺席）也要有三种模式与上下文**（`U-05` AC-8）。
+ *
+ * 为什么单独钉：rg 那条路与 node 兜底是**两套实现**（一个是解析 rg 的 JSON 事件流，一个是自己按行切），
+ * 只测 rg 那条路的话，「兜底只实现了一半」这种漏法完全看不见 —— 而本仓装 rg 的机器和不装的机器是同一批用户。
+ */
+describe('grep 新参数走内置兜底（AC-8）', () => {
+  afterEach(() => {
+    setRgProbe(undefined)
+  })
+
+  const 搭 = async (): Promise<string> => {
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'a.ts'), ['one', 'two', 'hit', 'four', 'five', 'hit', 'seven'].join('\n') + '\n', 'utf8')
+    return repo
+  }
+
+  it('[AC-8] ★ 兜底 + files_with_matches ⇒ 去重的文件列表', async () => {
+    setRgProbe(() => false)
+    const r = await grepTool.run({ pattern: 'hit', path: await 搭(), output_mode: 'files_with_matches' })
+    expect(r.kind).toBe('success')
+    if (r.kind === 'success') {
+      const o = r.output as { files: string[] }
+      expect(o.files.map((f) => f.split('/').pop())).toEqual(['a.ts'])
+    }
+  })
+
+  it('[AC-8] ★ 兜底 + count ⇒ 数值与 rg 路径一致', async () => {
+    setRgProbe(() => false)
+    const r = await grepTool.run({ pattern: 'hit', path: await 搭(), output_mode: 'count' })
+    expect(r.kind).toBe('success')
+    if (r.kind === 'success') expect((r.output as { counts: { count: number }[] }).counts[0]?.count).toBe(2)
+  })
+
+  it('[AC-8] ★ 兜底 + context ⇒ 前后行内容真对（第 3 行命中：前 two、后 four）', async () => {
+    setRgProbe(() => false)
+    const r = await grepTool.run({ pattern: '^hit$', path: await 搭(), context: 1 })
+    expect(r.kind).toBe('success')
+    if (r.kind === 'success') {
+      const o = r.output as { matches: { lineNumber: number; before?: string[]; after?: string[] }[] }
+      const 第一条 = o.matches.find((m) => m.lineNumber === 3)
+      expect(第一条?.before).toEqual(['two'])
+      expect(第一条?.after).toEqual(['four'])
+    }
+  })
+})
+
+/**
+ * **第二轮对抗审查挖出来的五个真缺陷**（`U-05`，2026-11-26）。
+ *
+ * 都是「读代码看不出来、真跑才现形」的形态，所以每条都留一条能复现它的判据：
+ * ①`-` 开头的模式被当 rg 选项（`--files` 静默 0、`--pre=…` 直接报错）；
+ * ②`count`/`files_with_matches` 的数字是**截断后**的（300 处报成 49）；
+ * ③相邻命中丢 `before`（rg 对同一段上下文只发一次 `context` 事件）；
+ * ④`multiline` 在 rg 缺席的兜底路径上被静默忽略（0 命中、无提示）；
+ * ⑤兜底路径搜**单个文件**恒 0 命中（`walkFiles` 只会往下走目录）。
+ */
+describe('grep 第二轮对抗审查的五个缺陷（AC-9..AC-13）', () => {
+  afterEach(() => {
+    setRgProbe(undefined)
+  })
+
+  it('[AC-9] ★ `-` 开头的模式是**模式**，不是 rg 选项（`--files` 不许静默 0）', async () => {
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'a.txt'), '--files is a flag name\nplain\n', 'utf8')
+    const r = await grepTool.run({ pattern: '--files', path: repo })
+    expect(r.kind, '此前：被当选项 ⇒ 静默 0 或报错').toBe('success')
+    if (r.kind === 'success') {
+      const o = r.output as { total: number; matches: { line: string }[] }
+      expect(o.total).toBe(1)
+      expect(o.matches[0]?.line).toContain('--files')
+    }
+  })
+
+  it('[AC-10] ★ `count` 的**数字是全量的**：head_limit 只截「列出几个文件」，不许截计数', async () => {
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'big.txt'), Array.from({ length: 300 }, (_, i) => `hit ${String(i)}`).join('\n') + '\n', 'utf8')
+    await writeFile(join(repo, 'small.txt'), 'hit x\n', 'utf8')
+    // 先拿全量做基准（列哪个文件受 mtime 排序影响，断言不能绑顺序）
+    const 全 = await grepTool.run({ pattern: 'hit', path: repo, output_mode: 'count' })
+    const 真值 = new Map(((全 as { output: { counts: { path: string; count: number }[] } }).output.counts).map((c) => [c.path, c.count]))
+    expect([...真值.values()].sort((a, b) => a - b), '基准：1 处与 300 处').toEqual([1, 300])
+
+    const r = await grepTool.run({ pattern: 'hit', path: repo, output_mode: 'count', head_limit: 1 })
+    expect(r.kind).toBe('success')
+    if (r.kind === 'success') {
+      const o = r.output as { counts: { path: string; count: number }[]; total: number; files: number; truncated: boolean; notice?: string }
+      expect(o.counts, '只列 1 个文件').toHaveLength(1)
+      expect(o.counts[0]?.count, '★ 列出来的那个文件，计数必须是它**真实**的数（300 不许报成 49）').toBe(真值.get(o.counts[0]?.path ?? ''))
+      expect(o.total, 'total = 全量命中数').toBe(301)
+      expect(o.files, '文件总数也是全量的').toBe(2)
+      expect(o.notice, '要说明截的是「列出几个文件」，不是计数').toMatch(/全量|计数/)
+    }
+  })
+
+  it('[AC-10] ★ `files_with_matches` 的 total 是**文件总数**（不是截断后的条数）', async () => {
+    const repo = await tempRepo()
+    for (const n of ['a', 'b', 'c']) await writeFile(join(repo, `${n}.ts`), 'needle\n', 'utf8')
+    const r = await grepTool.run({ pattern: 'needle', path: repo, output_mode: 'files_with_matches', head_limit: 1 })
+    expect(r.kind).toBe('success')
+    if (r.kind === 'success') {
+      const o = r.output as { files: string[]; total: number; truncated: boolean }
+      expect(o.files).toHaveLength(1)
+      expect(o.total).toBe(3)
+      expect(o.truncated).toBe(true)
+    }
+  })
+
+  it('[AC-11] ★ **相邻命中**：`mid` 同时是上一条的 after 与下一条的 before（不许丢）', async () => {
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'one.txt'), 'line1\nhit A\nmid\nhit B\nline5\n', 'utf8')
+    const r = await grepTool.run({ pattern: 'hit', path: repo, context: 1 })
+    expect(r.kind).toBe('success')
+    if (r.kind === 'success') {
+      const o = r.output as { matches: { lineNumber: number; before?: string[]; after?: string[] }[] }
+      const A = o.matches.find((m) => m.lineNumber === 2)
+      const B = o.matches.find((m) => m.lineNumber === 4)
+      expect(A?.after, 'A 的 after 是 mid').toEqual(['mid'])
+      expect(B?.before, '★ B 的 before 也是 mid（此前是空）').toEqual(['mid'])
+    }
+  })
+
+  it('[AC-12] ★ `multiline` 在**兜底路径**上也生效（不许静默 0）', async () => {
+    setRgProbe(() => false)
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'm.txt'), 'alpha\nbeta\ngamma\n', 'utf8')
+    const r = await grepTool.run({ pattern: 'alpha\\nbeta', path: repo, multiline: true })
+    expect(r.kind).toBe('success')
+    if (r.kind === 'success') {
+      const o = r.output as { total: number; matches: { lineNumber: number }[] }
+      expect(o.total, 'RG 缺席时也要能跨行命中').toBe(1)
+      expect(o.matches[0]?.lineNumber, '命中落在第一行').toBe(1)
+    }
+  })
+
+  it('[AC-12] ★ `multiline` 在 `count` 模式下**不是**「被忽略」——别给假旁注', async () => {
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'm.txt'), 'alpha\nbeta\n', 'utf8')
+    const r = await grepTool.run({ pattern: 'alpha\\nbeta', path: repo, output_mode: 'count', multiline: true })
+    expect(r.kind).toBe('success')
+    if (r.kind === 'success') {
+      const o = r.output as { counts: { count: number }[]; notice?: string }
+      expect(o.counts[0]?.count, 'multiline 在聚合模式下同样生效').toBe(1)
+      expect(o.notice ?? '', '不许说「multiline 本次忽略」').not.toContain('multiline')
+    }
+  })
+
+  it('[AC-13] ★ 兜底路径搜**单个文件**要能命中（此前恒 0）', async () => {
+    setRgProbe(() => false)
+    const repo = await tempRepo()
+    const 文件 = join(repo, 'a.txt')
+    await writeFile(文件, 'hit a1\nhit a2\n', 'utf8')
+    const r = await grepTool.run({ pattern: 'hit', path: 文件 })
+    expect(r.kind).toBe('success')
+    if (r.kind === 'success') expect((r.output as { total: number }).total, '搜索根是文件时也要搜').toBe(2)
+  })
+})
+
+/**
+ * **第二轮对抗审查（Claude Code 真跑）又挖出来四条**（`U-05`，2026-11-26）。
+ *
+ * 第一轮修完「相邻命中丢 before」之后，第二轮发现修法**换了个形态又错**：
+ * 上下文窗口按「出现在前/后」取，没按**行号距离** ⇒ 三条相邻命中全都拿到了两行前的那条 `before`。
+ * 另外三条同样是「读代码看不出来」的形态。这一节把它们逐条钉住，并加一条**两条路径逐字段对拍**。
+ */
+describe('grep 第二轮对抗审查的四条（AC-14..AC-17）', () => {
+  afterEach(() => {
+    setRgProbe(undefined)
+  })
+
+  it('[AC-14] ★ 上下文窗口按**行号距离**算：三条相邻命中不许互相蹭前文', async () => {
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'r.txt'), 'l1\nl2\nhit3\nhit4\nhit5\nl6\nl7\n', 'utf8')
+    const r = await grepTool.run({ pattern: 'hit', path: repo, context: 1 })
+    expect(r.kind).toBe('success')
+    if (r.kind === 'success') {
+      const o = r.output as { matches: { lineNumber: number; before?: string[]; after?: string[] }[] }
+      const 取 = (n: number) => o.matches.find((m) => m.lineNumber === n)
+      expect(取(3)?.before, 'hit3 前一行是 l2').toEqual(['l2'])
+      expect(取(4)?.before, '★ hit4 前一行是 hit3（**命中行**，不算上下文）⇒ 空').toEqual([])
+      expect(取(5)?.before, '★ 同上').toEqual([])
+      expect(取(5)?.after, 'hit5 后一行是 l6').toEqual(['l6'])
+      expect(取(3)?.after, 'hit3 后一行是 hit4（命中行）⇒ 空').toEqual([])
+    }
+  })
+
+  it('[AC-15] ★ **两条路径逐字段对拍**：同一份夹具，rg 与兜底的 lineNumber/line/before/after/total 全等', async () => {
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'a.txt'), 'l1\nl2\nhit3\nhit4\nl6\n', 'utf8')
+    const 入参 = { pattern: 'hit', path: repo, context: 1 }
+    const 跑一遍 = async (): Promise<unknown> => {
+      const r = await grepTool.run(入参)
+      const o = (r as { output: { matches: unknown[]; total: number } }).output
+      return { matches: o.matches, total: o.total }
+    }
+    const rg结果 = await 跑一遍()
+    setRgProbe(() => false)
+    const 兜底结果 = await 跑一遍()
+    expect(兜底结果, '★ 有无 rg 必须给同一个答案（这是本仓最容易漏的形态）').toEqual(rg结果)
+  })
+
+  it('[AC-16] ★ 兜底 multiline 要带 `m` 标志：`^beta` 与 rg 一样能命中', async () => {
+    setRgProbe(() => false)
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'm.txt'), 'alpha\nbeta\ngamma\n', 'utf8')
+    const r = await grepTool.run({ pattern: '^beta', path: repo, multiline: true })
+    expect(r.kind).toBe('success')
+    if (r.kind === 'success') {
+      const o = r.output as { total: number; matches: { lineNumber: number; line: string }[] }
+      expect(o.total, '★ 只给 `s` 时这里恒 0（rg 是 1）').toBe(1)
+      expect(o.matches[0]?.lineNumber).toBe(2)
+    }
+  })
+
+  it('[AC-16] ★ 兜底 multiline 的 `after` 从**匹配结束行**之后算（不把自己后半段当上下文）', async () => {
+    setRgProbe(() => false)
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'm.txt'), 'alpha\nbeta\ngamma\n', 'utf8')
+    const r = await grepTool.run({ pattern: 'alpha\\nbeta', path: repo, multiline: true, context: 1 })
+    expect(r.kind).toBe('success')
+    if (r.kind === 'success') {
+      const o = r.output as { matches: { line: string; after?: string[] }[] }
+      /**
+       * `line` 的契约是**命中起始那一行的内容**（`alpha`），不是整段匹配块 ——
+       * 第三轮审查发现两条路在这一点上不一致（rg 给 `lines.text` 整块、兜底给整行），
+       * 现在统一成「起始行内容」，`lineNumber` 给起始行。
+       */
+      expect(o.matches[0]?.line, '起始行内容').toBe('alpha')
+      expect(o.matches[0]?.after, '★ 从第 2 行之后起算').toEqual(['gamma'])
+    }
+  })
+
+  it('[AC-17] ★ 兜底：搜索根是**单个文件** ⇒ 能搜到，且 `include` 对它**不生效**（与 rg 一致）', async () => {
+    setRgProbe(() => false)
+    const repo = await tempRepo()
+    const 文件 = join(repo, 'adj.txt')
+    await writeFile(文件, 'ctx0\nhit A\nhit B\n', 'utf8')
+    const 中 = await grepTool.run({ pattern: 'hit', path: 文件, include: '*.txt' })
+    expect(中.kind).toBe('success')
+    if (中.kind === 'success') expect((中.output as { total: number }).total, 'include 与文件对得上').toBe(2)
+    /**
+     * `include: '*.md'` 对**显式给出的文件**不生效 —— 这是 rg 的行为（`--glob` 只作用于目录遍历），
+     * 第三轮审查实测「同参 rg 给 3 条、兜底给 0 条」时发现的。两条路现在统一成「显式文件不筛」：
+     * 用户点名了那个文件，`include` 对它没有意义。
+     */
+    const 不中 = await grepTool.run({ pattern: 'hit', path: 文件, include: '*.md' })
+    if (不中.kind === 'success') expect((不中.output as { total: number }).total, '显式文件不套 include').toBe(2)
+  })
+
+  it('[AC-18] ★ `offset` 翻页：content 跳过 N 条命中、count 跳过 N 个文件', async () => {
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'a.txt'), 'hit1\nhit2\nhit3\n', 'utf8')
+    const 第一页 = await grepTool.run({ pattern: 'hit', path: repo, head_limit: 2 })
+    const 第二页 = await grepTool.run({ pattern: 'hit', path: repo, head_limit: 2, offset: 2 })
+    if (第一页.kind === 'success' && 第二页.kind === 'success') {
+      const 一 = (第一页.output as { matches: { lineNumber: number }[] }).matches.map((m) => m.lineNumber)
+      const 二 = (第二页.output as { matches: { lineNumber: number }[] }).matches.map((m) => m.lineNumber)
+      expect(一).toEqual([1, 2])
+      expect(二, '跳过前 2 条').toEqual([3])
+    }
+  })
+
+  it('[AC-18] ★ 聚合模式下 `max_matches_per_file` 不生效 ⇒ **要说一句**（不许静默）', async () => {
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'a.txt'), 'hit\nhit\nhit\n', 'utf8')
+    const r = await grepTool.run({ pattern: 'hit', path: repo, output_mode: 'count', max_matches_per_file: 1 })
+    expect(r.kind).toBe('success')
+    if (r.kind === 'success') {
+      const o = r.output as { counts: { count: number }[]; notice?: string }
+      expect(o.counts[0]?.count, '聚合模式给**全量**计数（截小是骗人）').toBe(3)
+      expect(o.notice ?? '', '★ 要说明这个参数在聚合模式下不生效').toContain('max_matches_per_file')
+    }
+  })
+})
+
+/**
+ * **第三轮对抗审查**（Claude Code 真跑）挖出的四条（`U-05`，2026-11-26）：
+ * 都是「第一/二轮修完之后换个形态又错」，或「分流带出的新谎报」。
+ *
+ * 这一节的主判据是**两条路径逐字段对拍**（`AC-19`）——单条判据只能钉一个点，
+ * 对拍能一次性钉住「有无 rg 给不同答案」这一整类形态。
+ */
+describe('grep 第三轮对抗审查（AC-19 / AC-20）', () => {
+  afterEach(() => {
+    setRgProbe(undefined)
+  })
+
+  /** 同一入参跑两遍（rg 路径 / 兜底路径），把 `output` 逐字段比。 */
+  const 对拍 = async (repo: string, input: Record<string, unknown>): Promise<{ rg: unknown; 兜底: unknown }> => {
+    const a = await grepTool.run({ ...input, path: repo })
+    setRgProbe(() => false)
+    const b = await grepTool.run({ ...input, path: repo })
+    setRgProbe(undefined)
+    return {
+      rg: (a as { output: unknown }).output,
+      ...((): { 兜底: unknown } => ({ 兜底: (b as { output: unknown }).output }))(),
+    }
+  }
+
+  it('[AC-19] ★ 尾巴 `after` 不越界、不吐幻影空行（文件以换行结尾是常态）', async () => {
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'x.txt'), 'a\nhit\nb\n', 'utf8')
+    const { rg, 兜底 } = await 对拍(repo, { pattern: 'hit', context_after: 2 })
+    expect((rg as { matches: { after?: string[] }[] }).matches[0]?.after, 'rg 只给 b').toEqual(['b'])
+    expect(兜底, '★ 兜底不许把 `split` 末尾的空串当一行').toEqual(rg)
+  })
+
+  it('[AC-19] ★ **三连命中 + context=2**：命中行只是「不算上下文」，不是「窗口到此为止」', async () => {
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'r.txt'), 'l1\nl2\nhit3\nhit4\nhit5\nl6\nl7\n', 'utf8')
+    const { rg, 兜底 } = await 对拍(repo, { pattern: 'hit', context: 2 })
+    expect(兜底, '★ 两条路必须同一答案（第一版兜底遇命中行 break ⇒ 分叉）').toEqual(rg)
+    // 顺带钉住语义本身：hit5 的前两行窗口里，l2 距离 3 太远、hit3/hit4 是命中行 ⇒ 只剩空
+    const 五 = (rg as { matches: { lineNumber: number; before?: string[] }[] }).matches.find((m) => m.lineNumber === 5)
+    expect(五?.before, 'hit5 前两行是 hit3/hit4（命中行）⇒ 空').toEqual([])
+  })
+
+  it('[AC-19] ★ `multiline` + `after`：从**结束行**算距离（两条路一致）', async () => {
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'm.txt'), 'alpha\nbeta\ngamma\ndelta\n', 'utf8')
+    const { rg, 兜底 } = await 对拍(repo, { pattern: 'alpha\\nbeta', multiline: true, context_after: 1 })
+    expect((rg as { matches: { after?: string[] }[] }).matches[0]?.after, '结束行是 2 ⇒ after 是 gamma').toEqual(['gamma'])
+    expect(兜底, '★ 两条路一致').toEqual(rg)
+  })
+
+  it('[AC-19] ★ 模式**以换行结尾**时 `after` 不多跳一行（那个换行不占行）', async () => {
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'm.txt'), 'alpha\nbeta\ngamma\ndelta\n', 'utf8')
+    const { rg, 兜底 } = await 对拍(repo, { pattern: 'alpha\\n', multiline: true, context_after: 1 })
+    expect((rg as { matches: { after?: string[] }[] }).matches[0]?.after, '吃掉行尾换行 ⇒ after 从 beta 起').toEqual(['beta'])
+    expect(兜底, '★ 两条路一致').toEqual(rg)
+  })
+
+  it('[AC-19] ★ `multiline` 的**前文**不把前一段匹配的后半行当上下文', async () => {
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'm.txt'), 'X\nA1\nB1\nY\nA2\nB2\n', 'utf8')
+    const { rg, 兜底 } = await 对拍(repo, { pattern: 'A.\\nB.', multiline: true, context_before: 2 })
+    expect(兜底, '★ 两条路一致（第一版兜底把 B1 当上下文给了第二条）').toEqual(rg)
+  })
+
+  it('[AC-20] ★ 聚合模式的 `offset` 是**分页**，不许报「结果已截断」', async () => {
+    const repo = await tempRepo()
+    for (const n of ['a', 'b', 'c']) await writeFile(join(repo, `${n}.ts`), 'needle\n', 'utf8')
+    const r = await grepTool.run({ pattern: 'needle', path: repo, output_mode: 'count', offset: 1 })
+    expect(r.kind).toBe('success')
+    if (r.kind === 'success') {
+      const o = r.output as { counts: unknown[]; files: number; truncated: boolean; notice?: string }
+      expect(o.counts, '第二页：3 个文件跳 1 个').toHaveLength(2)
+      expect(o.truncated, '★ 分页不是截断（第一版拿 `截.length < 总` 判 ⇒ 谎报）').toBe(false)
+      expect(o.notice ?? '', '不许说「已截断」').not.toContain('已截断')
+      expect(o.files, 'files 报全量').toBe(3)
+    }
+  })
+
+  it('[AC-20] ★ 聚合模式**真的**截断时仍然要说（对照组，别把谎报修成漏报）', async () => {
+    const repo = await tempRepo()
+    for (const n of ['a', 'b', 'c']) await writeFile(join(repo, `${n}.ts`), 'needle\n', 'utf8')
+    const r = await grepTool.run({ pattern: 'needle', path: repo, output_mode: 'count', head_limit: 1 })
+    if (r.kind === 'success') {
+      const o = r.output as { truncated: boolean; notice?: string }
+      expect(o.truncated).toBe(true)
+      expect(o.notice ?? '').toContain('已截断')
+    }
+  })
+})
+
+/** **第三轮的剩余缺口**（`AC-21`）：分流带出的回归 + 几处「改坏不红」的判据空洞。 */
+describe('grep 第三轮剩余缺口（AC-21）', () => {
+  afterEach(() => {
+    setRgProbe(undefined)
+  })
+
+  it('[AC-21] ★ 聚合模式也要**非 UTF-8 补扫**：同一个 GBK 文件，content 能搜到 ⇒ count 不许说 0', async () => {
+    const repo = await tempRepo()
+    // 「中文」的 GBK 字节是 D6 D0 CE C4；`<meta charset=gbk>` 是文件自己说的
+    const 头 = Buffer.from('<meta charset="gbk">\n', 'utf8')
+    const 正文 = Buffer.from([0xd6, 0xd0, 0xce, 0xc4, 0x0a])
+    await writeFile(join(repo, 'gbk.html'), Buffer.concat([头, 正文]))
+    const content = await grepTool.run({ pattern: '中文', path: repo })
+    expect(content.kind).toBe('success')
+    if (content.kind === 'success') expect((content.output as { total: number }).total, 'content 能搜到').toBeGreaterThan(0)
+    const 计数 = await grepTool.run({ pattern: '中文', path: repo, output_mode: 'count' })
+    expect(计数.kind).toBe('success')
+    if (计数.kind === 'success') {
+      expect((计数.output as { total: number }).total, '★ count 必须给出同一个答案（分流后曾漏掉补扫）').toBeGreaterThan(0)
+    }
+  })
+
+  it('[AC-21] ★ 搜索根不存在 ⇒ **两条路都报错**（兜底不许 success + 0 命中）', async () => {
+    const 不存在 = join(tmpdir(), 'daluo-gg-不存在的目录-xyz')
+    const rg路径 = await grepTool.run({ pattern: 'x', path: 不存在 })
+    expect(rg路径.kind, 'rg 那条路一直是 error').toBe('error')
+    setRgProbe(() => false)
+    const 兜底 = await grepTool.run({ pattern: 'x', path: 不存在 })
+    expect(兜底.kind, '★ 兜底也必须 error（success+0 会被读成「仓库里没这个词」）').toBe('error')
+  })
+
+  it('[AC-21] ★ 聚合模式也是 `-e` 传模式（`-` 开头模式在 count 下同样不许当选项）', async () => {
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'flags.txt'), '--files is a flag name\n', 'utf8')
+    const r = await grepTool.run({ pattern: '--files', path: repo, output_mode: 'count' })
+    expect(r.kind).toBe('success')
+    if (r.kind === 'success') expect((r.output as { total: number }).total, '★ 聚合路径的 -e 此前没判据').toBe(1)
+  })
+
+  it('[AC-21] ★ 兜底聚合的 head_limit：截「条目」（文件数）而不是截命中数', async () => {
+    setRgProbe(() => false)
+    const repo = await tempRepo()
+    for (const n of ['a', 'b', 'c']) await writeFile(join(repo, `${n}.ts`), 'needle\nneedle\n', 'utf8')
+    const r = await grepTool.run({ pattern: 'needle', path: repo, output_mode: 'count', head_limit: 2 })
+    expect(r.kind).toBe('success')
+    if (r.kind === 'success') {
+      const o = r.output as { counts: unknown[]; files: number; total: number; truncated: boolean }
+      expect(o.counts, 'head_limit=2 ⇒ 列 2 个文件').toHaveLength(2)
+      expect(o.files, 'files 报全量').toBe(3)
+      expect(o.total, '★ 计数是全量的（3 文件 × 2 处 = 6），不是截断后的 4').toBe(6)
+      expect(o.truncated).toBe(true)
+    }
+  })
+
+  it('[AC-21] ★ 兜底 multiline 的 dotAll（`s`）要真生效：`alpha.beta` 能跨行命中', async () => {
+    setRgProbe(() => false)
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'm.txt'), 'alpha\nbeta\n', 'utf8')
+    const r = await grepTool.run({ pattern: 'alpha.beta', path: repo, multiline: true })
+    expect(r.kind).toBe('success')
+    if (r.kind === 'success') expect((r.output as { total: number }).total, '★ 删掉 s 标志时这里必须红').toBe(1)
+  })
+})
+
+/** **第三轮的最后三条**（`AC-22`）：`line` 契约、submatches 展开、CRLF。 */
+describe('grep 第三轮收尾（AC-22）', () => {
+  afterEach(() => {
+    setRgProbe(undefined)
+  })
+
+  const 对拍 = async (repo: string, input: Record<string, unknown>): Promise<void> => {
+    const a = await grepTool.run({ ...input, path: repo })
+    setRgProbe(() => false)
+    const b = await grepTool.run({ ...input, path: repo })
+    setRgProbe(undefined)
+    expect((b as { output: unknown }).output, '★ 有无 rg 必须给同一个答案').toEqual((a as { output: unknown }).output)
+  }
+
+  it('[AC-22] ★ `line` 的契约 = **起始行内容**（不是整段匹配块、也不是匹配片段）', async () => {
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'm.txt'), 'A1\nB1A2\nB2\n', 'utf8')
+    const r = await grepTool.run({ pattern: 'A.\\nB.', path: repo, multiline: true })
+    expect(r.kind).toBe('success')
+    if (r.kind === 'success') {
+      const o = r.output as { matches: { lineNumber: number; line: string }[] }
+      expect(o.matches.map((m) => [m.lineNumber, m.line])).toEqual([
+        [1, 'A1'],
+        [2, 'B1A2'], // 第二段从第 2 行的 A2 起 ⇒ 给**整行** B1A2（不是片段 A2）
+      ])
+    }
+  })
+
+  it('[AC-22] ★ 相邻的两段 multiline 命中：content 的 total 必须与 count 一致（rg 会合并成一个事件）', async () => {
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'm.txt'), 'A1\nB1A2\nB2\n', 'utf8')
+    const content = await grepTool.run({ pattern: 'A.\\nB.', path: repo, multiline: true })
+    const 计数 = await grepTool.run({ pattern: 'A.\\nB.', path: repo, multiline: true, output_mode: 'count' })
+    const 内容数 = content.kind === 'success' ? (content.output as { total: number }).total : -1
+    const 计数数 = 计数.kind === 'success' ? (计数.output as { total: number }).total : -1
+    expect(内容数, '★ 此前 rg 把两段合并成一个事件 ⇒ content 报 1、count 报 2，自相矛盾').toBe(2)
+    expect(计数数).toBe(内容数)
+  })
+
+  it('[AC-22] ★ CRLF 文件：`beta$` 两条路同一答案（JS 的 `m` 把 \\r 当行终止符，rg 不认）', async () => {
+    const repo = await tempRepo()
+    await writeFile(join(repo, 'crlf.txt'), 'alpha\r\nbeta\r\n', 'utf8')
+    await 对拍(repo, { pattern: 'beta$', multiline: true })
+  })
+})

@@ -43,6 +43,20 @@ export interface GrepMatch {
   path: string
   lineNumber: number
   line: string
+  /** 命中**前**若干行（`U-05` 上下文；只在 `output_mode: 'content'` 且要了上下文时出现）。 */
+  before?: string[]
+  /** 命中**后**若干行。 */
+  after?: string[]
+}
+
+/** grep 的三种输出模式（`U-05`，对齐 CC 的 `Grep.output_mode`）。 */
+export const GREP_OUTPUT_MODES = ['content', 'files_with_matches', 'count'] as const
+export type GrepOutputMode = (typeof GREP_OUTPUT_MODES)[number]
+
+/** 每文件命中计数（`count` 模式的一条）。 */
+export interface GrepCount {
+  path: string
+  count: number
 }
 
 /** policy 注入的搜索沙箱（ro 形状——与 bash 的注入同族，见 spec/sandbox.md 演进）。 */
@@ -212,26 +226,60 @@ async function nodeGrep(
    * 命中概率极低，但也不排除（不错杀）。
    */
   onlyNonUtf8?: boolean,
+  /** `U-05` 上下文行数（兜底这条路按行数组直接切，rg 那条路靠 rg 自己给）。 */
+  context?: { before: number; after: number },
+  /**
+   * `U-05` 跨行匹配（兜底路径）。`rg -U --multiline-dotall` 在兜底这条路上**不存在**，
+   * 第一版直接忽略 ⇒ 「开了 multiline 却 0 命中，且不给任何提示」（第二轮对抗审查 P1-2）。
+   * 这里用 JS 的 `s`（dotAll）+ 在**整篇文本**上搜，再把偏移换算成行号。
+   */
+  多行?: boolean,
 ): Promise<{ matches: GrepMatch[]; truncated: boolean }> {
   let re: RegExp
   try {
-    re = new RegExp(pattern)
+    re = new RegExp(pattern, 多行 === true ? 's' : '')
   } catch (e) {
     throw new Error(`正则无法编译（内置兜底用 JS RegExp 方言）：${e instanceof Error ? e.message : String(e)}`)
   }
   const deadline = Date.now() + SEARCH_TIMEOUT_MS
   const root = resolve(searchPath)
-  const files = await walkFiles(root, deadline)
-  const relFiles = files
-    .map((f) => relative(root, f).replaceAll('\\', '/'))
-    .filter((r) => include === undefined || matchGlob(r, include))
+  /**
+   * **搜索根可能就是那个文件**（`U-05` 第二轮审查 P1-4 修）：`walkFiles` 只会往下走目录，
+   * 于是 `grep path=<某个文件>` 在 rg 缺席的机器上**恒为 0 命中** —— 用户看到的是「文件里没这个词」。
+   */
+  /**
+   * **搜索根不存在要 fail loud**（第三轮审查）：rg 那条路是 `error`（`ENOENT` 上抛），
+   * 兜底这条路原本返回 `success` + 0 命中 —— 模型读成「仓库里没有这个词」，比报错更坏。
+   */
+  const 根Stat = await stat(root).catch(() => undefined)
+  if ( 根Stat === undefined) throw new Error(`搜索路径不存在：${searchPath}`)
+  const 根是文件 = 根Stat.isFile()
+  /**
+   * **搜索根就是那个文件**（第二轮审查 P1-3）：`walkFiles` 只往下走目录，根是文件时它会返回空集
+   * ⇒ `grep path=<某个文件>` 在 rg 缺席的机器上**恒 0 命中**（用户读成「文件里没这个词」）。
+   *
+   * 这里统一成 `{绝对, 相对}` 对：绝对路径用来读，相对路径用来过 `include` 与生成输出路径。
+   * 根是文件时相对名取 basename（否则是空串，`include: '*.txt'` 会把它整条过滤掉）。
+   */
+  const 候选: { 绝对: string; 相对: string }[] = 根是文件
+    ? [{ 绝对: root, 相对: basename(root) }]
+    : (await walkFiles(root, deadline)).map((f) => ({
+        绝对: f,
+        相对: relative(root, f).replaceAll('\\', '/'),
+      }))
+  /**
+   * **显式给的单个文件不套 `include`**（第三轮审查 P1-2）：rg 的 `--glob` 只作用于**目录遍历**，
+   * 对命令行上显式列出的文件无效。兜底这条路上原本会过滤 ⇒ 同一个入参 rg 给 3 条、兜底给 0 条。
+   * 现在两条路统一为「显式文件不筛」：用户点名了那个文件，`include` 对它没有意义。
+   */
+  const 目标 = 根是文件 ? 候选 : 候选.filter((c) => include === undefined || matchGlob(c.相对, include))
   const matches: GrepMatch[] = []
   let truncated = false
-  for (const r of relFiles) {
+  for (const r of 目标) {
     if (Date.now() > deadline) throw new Error('搜索超时（内置遍历兜底）')
     let text: string
     try {
-      const st = await stat(join(root, r))
+      const st = await stat(r.绝对)
       if (st.size > FALLBACK_GREP_MAX_FILE_BYTES) continue
       /**
        * **按字节读、再按「文件里的声明」解码**（与 `read_file` 同一口径，见 `net/charset.ts`）。
@@ -243,35 +291,220 @@ async function nodeGrep(
        * 二进制嗅探仍在**字节**上判（解成字符串之后已经看不出原始 NUL），带 BOM 的 UTF-16 例外：
        * 那种文件整篇是 0x00，而 BOM 是文件自己说的「我是文本」（同 `read_file` 的护栏 3）。
        */
-      const 字节 = await readFile(join(root, r))
-      const 解码 = 解码文本(字节, 文件字符集声明(r, 字节))
+      const 字节 = await readFile(r.绝对)
+      const 解码 = 解码文本(字节, 文件字符集声明(r.相对, 字节))
       if (字节.indexOf(0) !== -1 && !解码.编码.startsWith('utf-16')) continue // 二进制：不是文本就跳过
       if (onlyNonUtf8 === true && 解码.编码 === 'utf-8') continue // 补扫模式：rg 已覆盖这一篇
+      /**
+       * **CRLF 不归一**（第三轮审查）：试过把 `\r\n` 归一成 `\n`，但那条改动**不可观测**
+       * （`line` 与上下文本来就 `trim`，`\r` 早被吃掉）⇒ 是死代码，删掉。
+       * 真正对齐 CRLF 语义的地方在 rg 那条路的 `--crlf`（让 `$` 也在 `\r\n` 之前命中，
+       * 与 JS 把 `\r` 当行终止符的行为一致）。
+       */
       text = 解码.text
     } catch {
       continue // 读不了的文件跳过（同 walker 的坏目录哲学）
     }
+    /**
+     * `split('\n')` 在「文件以换行结尾」时会多出一个**空串**（几乎每个源文件都这样）——
+     * 那个空串不是一行（第三轮审查 P1：`context_after` 越过末行时会把它当上下文吐出来）。
+     */
     const lines = text.split('\n')
-    let 本文件已收 = 0
-    for (let i = 0; i < lines.length; i++) {
-      if (re.test(lines[i] as string)) {
+    if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop()
+    /** 本文件所有命中行（单行与多行分支都要用它排除「命中行不算上下文」）。 */
+    const 命中行 = new Set<number>()
+    for (let i = 0; i < lines.length; i++) if (re.test(lines[i] as string)) 命中行.add(i + 1)
+    /**
+     * 多行模式：在整篇文本上用 `s` 标志的同一份正则扫，命中偏移换算回行号。
+     * 单行模式仍走「逐行 test」——那是对的行为基准（`multiline` 关着时不许跨行）。
+     */
+    if (多行 === true) {
+      /**
+       * **`m` 与 `s` 都要**（第二轮审查 P1-2）：`s` 让 `.` 跨行，`m` 让 `^`/`$` 认行首行尾——
+       * 只给 `s` 时 `^beta` 在 rg 那边能命中、兜底这边恒 0。两个 flag 一起才与 `rg -U --multiline-dotall`
+       * 的语义对齐（dotall 管 `.`，rg 的 `^`/`$` 本来就是逐行的）。
+       */
+      const 全局 = new RegExp(re.source, `${re.flags.includes('m') ? '' : 'm'}${re.flags.includes('g') ? re.flags : `${re.flags}g`}`)
+      const 行起: number[] = [0]
+      for (let i = 0; i < text.length; i++) if (text[i] === '\n') 行起.push(i + 1)
+      const 行号Of = (偏移: number): number => {
+        let lo = 0
+        let hi = 行起.length - 1
+        while (lo < hi) {
+          const mid = Math.ceil((lo + hi) / 2)
+          if ((行起[mid] as number) <= 偏移) lo = mid
+          else hi = mid - 1
+        }
+        return lo + 1
+      }
+      /**
+       * **先把本文件的所有多行命中算出来**，再统一算窗口（第三轮审查 P1）：
+       * 第一版边扫边切，于是「前一段匹配的后半行」（`B1`）没被排除，会混进第二段的 `before`。
+       * rg 那条路给的是 `['Y']`（`B1` 属于前一段匹配，不是上下文）。
+       */
+      const 多行命中行 = new Set<number>()
+      const 全部命中 = [...text.matchAll(全局)].map((m) => {
+        const 偏移 = m.index ?? 0
+        const 行 = 行号Of(偏移)
+        const 段 = m[0] ?? ''
+        const 换行数 = (段.match(/\n/gu) ?? []).length
+        const 结束行 = 行 + (段.endsWith('\n') ? Math.max(0, 换行数 - 1) : 换行数)
+        for (let k = 行; k <= 结束行; k++) 多行命中行.add(k)
+        return { 段, 行, 结束行 }
+      })
+      for (const n of 命中行) 多行命中行.add(n)
+      let 多行已收 = 0
+      for (const m of 全部命中) {
         if (headLimit !== 0 && matches.length >= headLimit) {
           truncated = true
           break
         }
-        if (maxPerFile !== undefined && 本文件已收 >= maxPerFile) break // 这个文件收够了（`G2-51`）
-        本文件已收 += 1
+        if (maxPerFile !== undefined && 多行已收 >= maxPerFile) break // 与单行分支同一口径（`G2-51`）
+        多行已收 += 1
+        const { 段, 行, 结束行 } = m
+        const 前 =
+          context === undefined
+            ? []
+            : lines
+                .slice(Math.max(0, 行 - 1 - context.before), 行 - 1)
+                .map((l, i) => ({ l: l.trim(), n: Math.max(0, 行 - 1 - context.before) + i + 1 }))
+                .filter((x) => !多行命中行.has(x.n))
+                .map((x) => x.l)
+        const 后 =
+          context === undefined
+            ? []
+            : lines
+                .slice(结束行, Math.min(lines.length, 结束行 + context.after))
+                .map((l, i) => ({ l: l.trim(), n: 结束行 + i + 1 }))
+                .filter((x) => !多行命中行.has(x.n))
+                .map((x) => x.l)
         matches.push({
-          // rg 路径的 path 是「搜索根前缀 + 相对」的回显形态，兜底对齐（POSIX 斜杠）
-          path: join(searchPath, r).replaceAll('\\', '/'),
-          lineNumber: i + 1,
-          line: (lines[i] as string).trim(),
+          path: 根是文件 ? searchPath.replaceAll('\\', '/') : join(searchPath, r.相对).replaceAll('\\', '/'),
+          lineNumber: 行,
+          // 整段匹配文本（跨行就是多行）——与 rg 的 `lines.text` 同形
+          // 命中**起始那一行的内容**（不是匹配片段）：与 rg 路径的 `lines.text` 同名同义
+          line: (lines[行 - 1] ?? 段.split('\n')[0] ?? 段).trim(),
+          ...(context === undefined ? {} : { before: 前, after: 后 }),
         })
       }
+      if (truncated) break
+      continue
+    }
+    /**
+     * 单行模式：先算出**本文件所有命中行**，再按「行号距离 + 跳过命中行」切上下文窗口
+     * （第二轮审查 P1-1：第一版把命中行也当上下文塞进 before/after，与 rg 那条路不一致）。
+     */
+    let 本文件已收 = 0
+    for (const 行号 of [...命中行].sort((a, b) => a - b)) {
+      if (headLimit !== 0 && matches.length >= headLimit) {
+        truncated = true
+        break
+      }
+      if (maxPerFile !== undefined && 本文件已收 >= maxPerFile) break // 这个文件收够了（`G2-51`）
+      本文件已收 += 1
+      /**
+       * **命中行只是「不算上下文」，不是「窗口到此为止」**（第三轮审查 P1，与 rg 对齐）：
+       * 连续命中时，距离窗口内的非命中行仍应作为上下文给出（rg 那条路就是这么算的）；
+       * 第一版遇命中行直接 `break` ⇒ 两条路给出不同答案。
+       */
+      const 前: string[] = []
+      for (let k = 行号 - 1; k >= 1 && 行号 - k <= (context?.before ?? 0); k--) {
+        if (命中行.has(k)) continue
+        前.unshift((lines[k - 1] as string).trim())
+      }
+      const 后: string[] = []
+      for (let k = 行号 + 1; k <= lines.length && k - 行号 <= (context?.after ?? 0); k++) {
+        if (命中行.has(k)) continue
+        后.push((lines[k - 1] as string).trim())
+      }
+      matches.push({
+        // rg 路径的 path 是「搜索根前缀 + 相对」的回显形态，兜底对齐（POSIX 斜杠）
+        path: 根是文件 ? searchPath.replaceAll('\\', '/') : join(searchPath, r.相对).replaceAll('\\', '/'),
+        lineNumber: 行号,
+        line: (lines[行号 - 1] as string).trim(),
+        ...(context === undefined ? {} : { before: 前, after: 后 }),
+      })
     }
     if (truncated) break
   }
   return { matches, truncated }
+}
+
+/** 一条聚合结果（`count` / `files_with_matches` 模式的中间形状）。 */
+interface 聚合条目 {
+  path: string
+  count?: number
+}
+
+/**
+ * **聚合模式取数**（`U-05` 第二轮审查 P0 的修法）：直接问 rg 要聚合结果，而不是「先收命中再自己数」。
+ *
+ * - `files_with_matches` → `rg -l`：一行一个路径，**去重由 rg 保证**；
+ * - `count` → `rg -c`：`path:count` 一行一个文件；**单文件搜索时 rg 只打 `count`**（没有前缀），
+ *   那种情况按「搜索根就是这个文件」补回路径。
+ *
+ * 两条都**不受 `head_limit` 影响**（head_limit 截的是条目数，在调用方做）——这正是修 P0 的地方：
+ * 一个文件真有 300 处命中时，`count` 必须说 300，不能因为只收了 50 条就说 49。
+ */
+async function 聚合模式(input: {
+  mode: 'count' | 'files_with_matches'
+  参数: { pattern: string; path?: string | undefined; include?: string | undefined; respectGitIgnore: boolean; headLimit: number; multiline: boolean }
+  沙箱: SearchSandbox | undefined
+}): Promise<聚合条目[]> {
+  const { 参数 } = input
+  const includeArgs = 参数.include ? ['--glob', 参数.include] : []
+  const 公共 = [
+    ...(参数.respectGitIgnore ? [] : ['--no-ignore']),
+    ...(参数.multiline ? ['-U', '--multiline-dotall'] : []),
+    '--crlf',
+    ...includeArgs,
+    '-e', 参数.pattern,
+  ]
+  if (await hasRg()) {
+    const flag = input.mode === 'files_with_matches' ? '-l' : '-c'
+    const stdout = await runRg([flag, '--hidden', ...公共], 参数.path, input.沙箱)
+    /**
+     * **零结果 + 非 ASCII ⇒ 按文件声明的字符集补扫非 UTF-8 文件**（第三轮审查 P1-1）。
+     * `content` 模式早就有这条（`P1-01`），但聚合模式分流出去后**漏了它** ⇒
+     * 同一个 GBK 文件，`content` 能搜到、`count` 说 0。两条模式对同一个仓库给出矛盾的答案。
+     */
+    if (stdout.trim() === '' && /[^\x00-\x7f]/u.test(参数.pattern)) {
+      const 搜索根0 = 参数.path ?? input.沙箱?.workspace ?? process.cwd()
+      const r0 = await nodeGrep(搜索根0, 参数.pattern, 参数.include, 0, undefined, true, undefined, 参数.multiline)
+      const 计 = new Map<string, number>()
+      for (const m of r0.matches) 计.set(m.path, (计.get(m.path) ?? 0) + 1)
+      if (计.size > 0) return [...计.entries()].map(([path, count]) => (input.mode === 'count' ? { path, count } : { path }))
+    }
+    const 行 = stdout.split('\n').map((l) => l.replace(/\r$/u, '')).filter((l) => l !== '')
+    if (input.mode === 'files_with_matches') return 行.map((path) => ({ path: path.replaceAll('\\', '/') }))
+    const 搜索根 = 参数.path ?? input.沙箱?.workspace ?? process.cwd()
+    return 行.map((l) => {
+      const 冒号 = l.lastIndexOf(':')
+      if (冒号 <= 0) return { path: 搜索根.replaceAll('\\', '/'), count: Number(l) || 0 }
+      return { path: l.slice(0, 冒号).replaceAll('\\', '/'), count: Number(l.slice(冒号 + 1)) || 0 }
+    })
+  }
+  // rg 缺席：兜底先收全量命中（headLimit=0 = 不截断），再聚合
+  const 搜索根 = 参数.path ?? input.沙箱?.workspace ?? process.cwd()
+  const r = await nodeGrep(搜索根, 参数.pattern, 参数.include, 0, undefined, undefined, undefined, 参数.multiline)
+  const 计数 = new Map<string, number>()
+  for (const m of r.matches) 计数.set(m.path, (计数.get(m.path) ?? 0) + 1)
+  return [...计数.entries()].map(([path, count]) => (input.mode === 'count' ? { path, count } : { path }))
+}
+
+/** 按文件 mtime 降序（最新在前）排路径。stat 失败的保底排后。 */
+async function sortPathsByMtimeNewest(paths: readonly string[]): Promise<string[]> {
+  const 唯一 = [...new Set(paths)]
+  const 时间 = await Promise.all(
+    唯一.map(async (p) => {
+      try {
+        return { p, ms: (await stat(p)).mtimeMs }
+      } catch {
+        return { p, ms: -1 }
+      }
+    }),
+  )
+  return [...时间].sort((a, b) => b.ms - a.ms).map((x) => x.p)
 }
 
 /** 按文件 mtime 降序（最新在前）稳定排序 matches——同文件保持行序。stat 失败文件保底排后。 */
@@ -304,7 +537,7 @@ export const grepTool: Tool = {
   // 结果预算声明：matches 列表易大，生效限额取 min(20k, 全局)（上游 Grep 20k 小预算，超限落盘+stub）
   maxResultSizeChars: 20_000,
   description:
-    '搜索文件内容（regex），返回结构化匹配 {path, lineNumber, line}。忽略 node_modules/.git。head_limit=结果上限（默认 250，0=无限）；结果按文件最近修改时间排序（最新在前）。底层 ripgrep，rg 缺席时自动走内置遍历兜底。',
+    '搜索文件内容（regex）。忽略 node_modules/.git。**output_mode 三种**：content（默认，给命中行，可要上下文 `context`/`context_before`/`context_after` 与跨行 `multiline`）/ files_with_matches（只给文件路径，内容刷屏时用）/ count（每个文件几处，判影响面时用）。head_limit=结果上限（默认 250，0=无限）；结果按文件最近修改时间排序（最新在前）。底层 ripgrep，rg 缺席时自动走内置遍历兜底。',
   parameters: {
     type: 'object',
     properties: {
@@ -330,6 +563,34 @@ export const grepTool: Tool = {
         description: '每个文件最多返回几条匹配（默认不限）。同一个文件刷屏时用它收窄。',
         minimum: 1,
       },
+      /**
+       * 输出模式与上下文（`U-05`，2026-11-26 对标 CC 的 `Grep`）。
+       *
+       * 缺口：此前只会给命中行。而「哪些文件有」「每个文件几处」「前后几行长什么样」是日常里
+       * 更常问的三个问题——尤其最后一个，模型此前只能 `read_file` 再按行号猜（多一次往返、还可能猜偏）。
+       */
+      output_mode: {
+        type: 'string',
+        enum: [...GREP_OUTPUT_MODES],
+        description:
+          '输出形态：content（默认，命中行 + 可选上下文）/ files_with_matches（只给文件路径，去重）/ count（每个文件命中数）。',
+      },
+      context: {
+        type: 'number',
+        description: '命中前后各给几行（等价 context_before=context_after=N）。只在 output_mode=content 时生效。',
+        minimum: 0,
+      },
+      context_before: { type: 'number', description: '命中**前**给几行（rg -B）。只在 content 时生效。', minimum: 0 },
+      context_after: { type: 'number', description: '命中**后**给几行（rg -A）。只在 content 时生效。', minimum: 0 },
+      offset: {
+        type: 'number',
+        description: '跳过前 N 条结果（分页用；content 跳过 N 条命中，count/files_with_matches 跳过 N 个文件）。',
+        minimum: 0,
+      },
+      multiline: {
+        type: 'boolean',
+        description: '跨行匹配：模式里的 \\n 能跨行命中（rg -U --multiline-dotall）。只在 content 时生效。',
+      },
     },
     required: ['pattern'],
   },
@@ -343,12 +604,103 @@ export const grepTool: Tool = {
       typeof input.head_limit === 'number' && input.head_limit >= 0 ? Math.floor(input.head_limit) : GREP_DEFAULT_HEAD_LIMIT
     // `G2-51`：两个边界参数。`respect_git_ignore` 缺省 true（= rg 的默认行为，**零回归**）：
     // 只有显式 false 才加 `--no-ignore`（那时连 .gitignore 里的也搜）。`max_matches_per_file` 直接映射 rg 的 `--max-count`。
+    /**
+     * **输出模式与上下文**（`U-05`）。非法值 **fail loud**（不静默退回 content：模型会以为它拿到了
+     * 想要的那一种，然后按错的形状读结果）。
+     */
+    const 原始模式 = input.output_mode
+    let 输出模式: GrepOutputMode = 'content'
+    if (原始模式 !== undefined) {
+      if (typeof 原始模式 !== 'string' || !(GREP_OUTPUT_MODES as readonly string[]).includes(原始模式)) {
+        return {
+          kind: 'error',
+          message: `output_mode 只接受 ${GREP_OUTPUT_MODES.join(' / ')}，收到 ${JSON.stringify(原始模式)}`,
+        }
+      }
+      输出模式 = 原始模式 as GrepOutputMode
+    }
+    /** 上下文：`context` 是「前后同宽」的别名，单独的 before/after 覆盖它（更具体的赢）。 */
+    const 数 = (v: unknown): number | undefined =>
+      typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : undefined
+    const 同宽 = 数(input.context)
+    const 上下文 =
+      同宽 === undefined && 数(input.context_before) === undefined && 数(input.context_after) === undefined
+        ? undefined
+        : { before: 数(input.context_before) ?? 同宽 ?? 0, after: 数(input.context_after) ?? 同宽 ?? 0 }
+    const 多行 = input.multiline === true
+    const 跳过 = 数(input.offset) ?? 0
+    /**
+     * 收集上限要把 `offset` 算进去（`U-05` AC-18）：收集时先按 `head_limit` 截、之后再 `slice(offset)`
+     * 的话，「第一页 2 条 + offset 2」拿到的永远是空 —— 那正是翻页最常踩的错。
+     */
+    const 收集上限 = headLimit === 0 ? 0 : headLimit + 跳过
+    /**
+     * **「只在 content 下生效」的参数被用在别的模式上 ⇒ 说一句**（不静默忽略）。
+     * 模型给了 `count` + `context` 多半是想要「带上下文的计数」——那不存在；它该知道这层。
+     */
+    const 模式旁注: string[] = []
+    if (输出模式 !== 'content' && 上下文 !== undefined) 模式旁注.push('`context`/`context_before`/`context_after` 只在 output_mode=content 时生效，本次忽略')
+    // `multiline` **不再**列进旁注：`-U --multiline-dotall` 在 `-l` / `-c` 下同样有效（第二轮审查 P1-2 实测）
     const respectGitIgnore = input.respect_git_ignore !== false
     const maxPerFile =
       typeof input.max_matches_per_file === 'number' && input.max_matches_per_file >= 1
         ? Math.floor(input.max_matches_per_file)
         : undefined
     try {
+      /**
+       * **聚合模式（count / files_with_matches）先分流**（`U-05` 第二轮对抗审查的 P0）。
+       *
+       * 此前这两种模式是「先按 content 收命中（受 head_limit 截断）再聚合」⇒ 报出来的数字是
+       * **截断后的**：一个文件真有 300 处命中，`count` 会写 49，用户拿它评影响面就会被骗。
+       * 现在改走 rg 自己的聚合输出（`-l` / `-c`）：数字**完整**，`head_limit` 只截「条目数」
+       * （多少个文件），语义与 CC 一致。
+       */
+      const 聚合: GrepOutputMode | undefined = 输出模式 === 'content' ? undefined : 输出模式
+      if (聚合 !== undefined) {
+        const 条目 = await 聚合模式({
+          mode: 聚合,
+          参数: { pattern, path, include, respectGitIgnore, headLimit, multiline: 多行 },
+          沙箱: sandbox,
+        })
+        const 按新到旧 = await sortPathsByMtimeNewest(条目.map((e) => e.path))
+        const 序 = new Map(按新到旧.map((p2, i) => [p2, i] as const))
+        const 排序后 = [...条目].sort((a, b) => (序.get(a.path) ?? 0) - (序.get(b.path) ?? 0))
+        const 总 = 排序后.length
+        const 跳后 = 跳过 > 0 ? 排序后.slice(跳过) : 排序后
+        const 截 = headLimit !== 0 && 跳后.length > headLimit ? 跳后.slice(0, headLimit) : 跳后
+        /**
+         * **截断要按「跳过之后还剩多少」判**（第三轮审查 P1）：第一版写 `截.length < 总`，
+         * 于是「第二页（offset=1、没设 head_limit）」被报成「结果已截断」—— 模型据此去收窄 pattern，
+         * 反而漏文件。分页不是截断。
+         */
+        const 真截断 = 截.length < 跳后.length
+        const notices0 = [
+          ...模式旁注,
+          ...(maxPerFile !== undefined ? ['`max_matches_per_file` 只在 content 模式生效（它靠 rg --max-count 实现，会把计数截小）'] : []),
+          ...(真截断 ? [`结果已截断（head_limit=${headLimit}）：只列出 ${String(截.length)} / ${String(跳后.length)} 个文件；**计数与总数是全量的**。`] : []),
+        ]
+        const 输出0 =
+          聚合 === 'files_with_matches'
+            ? { files: 截.map((e) => e.path), total: 总, truncated: 真截断, ...(notices0.length > 0 ? { notice: notices0.join(' ') } : {}) }
+            : {
+                counts: 截.map((e) => ({ path: e.path, count: e.count ?? 0 })),
+                total: 排序后.reduce((n, e) => n + (e.count ?? 0), 0),
+                files: 总,
+                truncated: 真截断,
+                ...(notices0.length > 0 ? { notice: notices0.join(' ') } : {}),
+              }
+        return {
+          kind: 'success',
+          output: 输出0,
+          data: {
+            pattern: String(pattern ?? ''),
+            mode: 聚合,
+            hits: 聚合 === 'count' ? 排序后.reduce((n, e) => n + (e.count ?? 0), 0) : 总,
+            files: 总,
+            ...(真截断 ? { truncated: true } : {}),
+          },
+        }
+      }
       let matches: GrepMatch[]
       let truncated = false
       /** 补扫说明（只在「rg 零结果 → 兜底补扫有命中」时非空，见下面的 P1-01 注释）。 */
@@ -361,31 +713,144 @@ export const grepTool: Tool = {
             '--json', '-n', '--hidden',
             ...(respectGitIgnore ? [] : ['--no-ignore']),
             ...(maxPerFile !== undefined ? ['--max-count', String(maxPerFile)] : []),
-            ...includeArgs, pattern,
+            // 上下文（`U-05`）：rg 的 `-B` / `-A`。同宽时两个都传（不合成 `-C`，免得与显式的 before/after 混淆）
+            ...(上下文 !== undefined && 上下文.before > 0 ? ['-B', String(上下文.before)] : []),
+            ...(上下文 !== undefined && 上下文.after > 0 ? ['-A', String(上下文.after)] : []),
+            // 跨行（`U-05`）：`-U` 允许多行模式，`--multiline-dotall` 让 `.` 也跨行（与 CC 同口径）
+            ...(多行 ? ['-U', '--multiline-dotall'] : []),
+            /**
+             * **`--crlf`**（第三轮审查收尾）：兜底那条路把 `\r\n` 归一成 `\n` 再匹配，
+             * 于是 `beta$` 在 CRLF 文件上兜底能命中；而 rg 默认把 `\r` 当行内容 ⇒ 不命中。
+             * 开 `--crlf` 让 rg 也「`$` 匹配 `\r\n` 之前」，两条路同一语义（LF 文件不受影响）。
+             */
+            '--crlf',
+            ...includeArgs,
+            // **模式必须走 `-e`**（`U-05` 修：此前 pattern 直接进 argv，`--files` / `--pre=…` 这种
+            // 以 `-` 开头的模式会被 rg 当**选项** ⇒ 静默 0 或直接报错。`-e` 之后下一个 argv 一定被当模式）
+            '-e', pattern,
           ],
           path,
           sandbox,
         )
         matches = []
+        /**
+         * **上下文事件的归位**（`U-05`）：rg `--json` 把上下文行作为 `type: 'context'` 事件按**文件内行序**
+         * 混在 `match` 事件里。所以要留一个「本文件最近一条命中」的指针：
+         * 上下文事件在它**之前**出现 ⇒ 归 `before`；**之后**出现 ⇒ 归 `after`。
+         * 换文件（`type: 'begin'`）就把指针清掉，免得把上一个文件的尾巴挂到下一个文件的头上。
+         */
+        /**
+         * **按行号归位**（`U-05` 修）：第一版用「最近一条命中」的指针猜归属，于是**相邻命中**会丢前文——
+         * rg 对同一段上下文只发一次 `context` 事件（`hit A` 与 `hit B` 之间的 `mid` 只出现一次），
+         * 指针把它挂给了 A，B 的 `before` 就成了空。
+         * 现在先把每个文件的 `match`/`context` 事件按行号攒起来，最后统一算窗口。
+         */
+        const 事件表 = new Map<string, { 行号: number; 文本: string; 命中: boolean; 块?: string }[]>()
         for (const line of stdout.split('\n')) {
           if (!line.trim()) continue
           try {
-            const obj = JSON.parse(line) as { type?: string; data?: { path?: { text?: string }; line_number?: number; lines?: { text?: string } } }
-            if (obj.type === 'match' && obj.data?.path?.text) {
-              // 已满 headLimit 又见一条 match → 确有截断（不 push）；恰好 headLimit 条则 truncated=false
-              if (headLimit !== 0 && matches.length >= headLimit) {
-                truncated = true
-                break
+            const obj = JSON.parse(line) as {
+              type?: string
+              data?: {
+                path?: { text?: string }
+                line_number?: number
+                lines?: { text?: string }
+                submatches?: { match?: { text?: string } }[]
               }
-              matches.push({
-                path: obj.data.path.text.replaceAll('\\', '/'), // 同 glob：agent 面路径统一正斜杠
-                lineNumber: obj.data.line_number ?? 0,
-                line: obj.data.lines?.text?.trim() ?? '',
-              })
             }
+            const 路径 = obj.data?.path?.text?.replaceAll('\\', '/')
+            if (obj.type === 'begin' || obj.type === 'end') continue
+            if (obj.type !== 'match' && obj.type !== 'context') continue
+            if (路径 === undefined || obj.data === undefined) continue
+            if (obj.type === 'context' && 上下文 === undefined) continue // 没要上下文就不收
+            const 起始行 = obj.data.line_number ?? 0
+            const 整段 = obj.data.lines?.text ?? ''
+            const 已有 = 事件表.get(路径) ?? []
+            if (obj.type === 'context') {
+              已有.push({ 行号: 起始行, 文本: 整段.trim(), 命中: false })
+              事件表.set(路径, 已有)
+              continue
+            }
+            /**
+             * **一条 rg match 事件里可能有多个 submatches**（第三轮审查）：`multiline` 下相邻的两段命中
+             * 会被 rg 合并成一个事件（`submatches: 2`），而 `count` 模式（`rg -c`）报 2 ⇒ 同一个查询
+             * content 报 1、count 报 2，自相矛盾。
+             * 这里按 submatches 展开成多条，行号用「在整段文本里数换行」算（不碰字节偏移，避免 CJK 错位）。
+             */
+            const 子 = obj.data.submatches ?? []
+            let 游标 = 0
+            for (const sm of 子) {
+              const 文 = sm.match?.text ?? ''
+              const 在 = 文 === '' ? 游标 : 整段.indexOf(文, 游标)
+              const 起 = 在 < 0 ? 游标 : 在
+              const 行号 = 起始行 + (整段.slice(0, 起).match(/\n/gu) ?? []).length
+              /**
+               * `line` 的契约是**命中起始那一行的内容**（不是整段匹配块、也不是 submatch 片段）——
+               * 抹平两条路：`rg` 给 `lines.text`（整块），兜底给整行，跨行时都取首行。
+               */
+              const 行文本 = 整段.split('\n')[行号 - 起始行] ?? 整段
+              已有.push({ 行号, 文本: 行文本.trim(), 命中: true, 块: 文 === '' ? 整段 : 文 })
+              if (在 >= 0) 游标 = 在 + 文.length
+            }
+            if (子.length === 0) 已有.push({ 行号: 起始行, 文本: (整段.split('\n')[0] ?? 整段).trim(), 命中: true, 块: 整段 })
+            事件表.set(路径, 已有)
           } catch {
             // 忽略坏行
           }
+        }
+        /**
+         * 从事件表算最终 matches：**每个文件内按行号取窗口**（不跨文件、不越界），
+         * 并按出现序保留「最新在前」排序所需的原始顺序。
+         */
+        matches = []
+        for (const [路径, 事件s] of 事件表) {
+          for (let i = 0; i < 事件s.length; i++) {
+            const 本 = 事件s[i]
+            if (本 === undefined || !本.命中) continue
+            if (收集上限 !== 0 && matches.length >= 收集上限) {
+              truncated = true
+              break
+            }
+            /**
+             * **窗口按行号距离算**（第二轮审查 P1-1）：只按「出现在前/在后」取会把**不相邻**的
+             * 上下文行也塞进来（三条相邻命中全都拿到 2 行前的那条 `before`）。
+             * rg 已经把 `-B/-A` 截到窗口内了，这里再按距离确认一次——两条路（rg / 兜底）语义才一致。
+             */
+            /**
+             * **`after` 的距离要按「匹配的结束行」算**（第三轮审查 P1）：跨行匹配（`multiline`）时
+             * 用起始行会把紧跟在**结束行**之后的那一行判成「太远」而不给（rg 路径 `after: []`、
+             * 兜底 `after: ['gamma']` 就是这么分叉的）。规则与兜底一致：吃掉行尾换行时少算一行。
+             */
+            const 本段 = 本.块 ?? 本.文本
+            const 本换行 = (本段.match(/\n/gu) ?? []).length
+            const 本结束行 = 本.行号 + (本段.endsWith('\n') ? Math.max(0, 本换行 - 1) : 本换行)
+            const 前 =
+              上下文 === undefined
+                ? []
+                : 事件s
+                    .slice(0, i)
+                    .filter((x) => !x.命中 && 本.行号 - x.行号 <= 上下文.before)
+                    .map((x) => x.文本)
+            const 后 =
+              上下文 === undefined
+                ? []
+                : 事件s
+                    .slice(i + 1)
+                    .filter((x) => !x.命中 && x.行号 - 本结束行 <= 上下文.after && x.行号 > 本结束行)
+                    .map((x) => x.文本)
+            matches.push({
+              path: 路径, // 同 glob：agent 面路径统一正斜杠
+              lineNumber: 本.行号,
+              line: 本.文本,
+              ...(上下文 === undefined
+                ? {}
+                : {
+                    before: 上下文.before > 0 ? 前.slice(-上下文.before) : [],
+                    after: 上下文.after > 0 ? 后.slice(0, 上下文.after) : [],
+                  }),
+            })
+          }
+          if (truncated) break
         }
         /**
          * **rg 零结果 + 模式含非 ASCII ⇒ 用内置兜底补扫非 UTF-8 文件**（P1-01 的 grep 那半）。
@@ -403,7 +868,7 @@ export const grepTool: Tool = {
          * 边界：兜底不读 `.gitignore`，所以命中里可能含 rg 本会忽略的文件——命中时在 notice 里说明。
          */
         if (matches.length === 0 && /[^\x00-\x7f]/.test(pattern)) {
-          const r = await nodeGrep(path ?? sandbox?.workspace ?? process.cwd(), pattern, include, headLimit, maxPerFile, true)
+          const r = await nodeGrep(path ?? sandbox?.workspace ?? process.cwd(), pattern, include, 收集上限, maxPerFile, true, 上下文, 多行)
           if (r.matches.length > 0) {
             matches = r.matches
             truncated = r.truncated
@@ -413,16 +878,19 @@ export const grepTool: Tool = {
       } else {
         // rg 缺席 → 内置遍历兜底（spec「rg 缺席兜底」）：搜索根口径与 runRg 同（path ?? 沙箱工作区 ?? cwd）
         const searchPath = path ?? sandbox?.workspace ?? process.cwd()
-        const r = await nodeGrep(searchPath, pattern, include, headLimit, maxPerFile)
+        const r = await nodeGrep(searchPath, pattern, include, 收集上限, maxPerFile, undefined, 上下文, 多行)
         matches = r.matches
         truncated = r.truncated
       }
-      const sorted = await sortByMtimeNewest(matches)
-      // 两条说明可能同时成立（补扫命中且又撞 head_limit）⇒ 拼起来，别互相覆盖
+      const 排序all = await sortByMtimeNewest(matches)
+      const sorted = 跳过 > 0 ? 排序all.slice(跳过) : 排序all
+      // 三条说明可能同时成立（模式旁注 + 补扫命中 + 撞 head_limit）⇒ 拼起来，别互相覆盖
       const notices = [
+        ...模式旁注,
         ...(truncated ? [`结果已截断（head_limit=${headLimit}）。收窄 pattern 或换更精确 path 缩小范围。`] : []),
         ...(补扫说明 !== undefined ? [补扫说明] : []),
       ]
+      // 走到这里的只有 `content`（另两种模式在上面提前返回）⇒ 形状与改动前**逐字一致**（零回归）
       const output = {
         matches: sorted,
         total: sorted.length,
@@ -438,6 +906,7 @@ export const grepTool: Tool = {
         output,
         data: {
           pattern: String(pattern ?? ''),
+          mode: 输出模式,
           hits: sorted.length,
           files: new Set(sorted.map((m) => String((m as { path?: unknown }).path ?? ''))).size,
           ...(truncated ? { truncated: true } : {}),
