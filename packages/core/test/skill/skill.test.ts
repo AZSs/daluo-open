@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { SkillRegistry } from '../../src/skill/registry.ts'
 import { FileSystemSkillProvider, parseSkillMd } from '../../src/skill/fs-provider.ts'
+import { skillDeclarationsOf } from '../../src/skill/provider.ts'
 import { 技能用户级根开着 } from '../../src/skill/roots-knob.ts'
 import type { SkillCandidate, SkillLookupOptions, SkillProvider, SkillProviderObservation } from '../../src/skill/provider.ts'
 
@@ -353,5 +354,184 @@ describe('分层价值：文件系统与内存 provider 共存（可插拔验证
     expect(list.map((c) => c.name)).toEqual(['fs-skill', 'remote-skill']) // 两来源合并
     expect((await reg.get('fs-skill'))?.content).toBe('FS 正文')
     expect((await reg.get('remote-skill'))?.content).toBe('远程正文')
+  })
+})
+
+/**
+ * **技能级 frontmatter 声明面**（`K-01`）：`aliases` / `disallowed-tools` / `hooks`。
+ *
+ * 判据钉四件事：①解析（三种键的写法与去重）；②别名真的能调用（`get` 走正名）；
+ * ③别名冲突的处置（与真名撞 / 两个技能抢同一别名）；④加载结果把「不用的工具」「不执行的 hooks」
+ * 如实带给模型（**不假装生效**）。
+ */
+describe('frontmatter 声明面（K-01）', () => {
+  const 声明 = (fm: Record<string, string | readonly string[]>, name = 'x'): ReturnType<typeof skillDeclarationsOf> =>
+    skillDeclarationsOf(fm, name)
+
+  it('★ 解析：别名/禁用工具/hooks 三种键都认（含下划线与连字符写法、逗号串、去重、去空）', () => {
+    const d = 声明({
+      aliases: ['a', 'b', 'a', ' x ', ''],
+      'disallowed-tools': 'Bash, write_file',
+      hooks: ['pre-commit'],
+    }, 'other') // 技能名是 other，所以别名 `x` 该留着（去空格后）
+    expect(d.aliases).toEqual(['a', 'b', 'x'])
+    expect(d.disallowedTools).toEqual(['Bash', 'write_file'])
+    expect(d.hooks).toEqual(['pre-commit'])
+    // 下划线写法也认（CC 用连字符，别让人因为一个字符白写）
+    expect(声明({ disallowed_tools: ['rm'] }).disallowedTools).toEqual(['rm'])
+  })
+
+  it('★ 别名为空 / 等于自身 name ⇒ 丢掉（否则 listing 会出现 `x (别名: x)`）', () => {
+    expect(声明({ aliases: ['x', ''] }, 'x').aliases).toEqual([])
+  })
+
+  it('★ 没有声明面 ⇒ 三个空数组（零回归）', () => {
+    expect(声明({})).toEqual({ aliases: [], disallowedTools: [], hooks: [] })
+  })
+
+  it('★ **别名真的能调用**：`get(别名)` 走正名加载到同一份正文', async () => {
+    const dir = await 技能目录('alpha', '---\nname: alpha\ndescription: A\naliases: [a1]\n---\n# alpha 正文\n')
+    const reg = new SkillRegistry({ warn: () => {} })
+    reg.registerProvider(createFsSkillProvider({ roots: [{ dir, source: 'project' }] }))
+    await reg.list({ cwd: dir })
+    expect(reg.resolveName('a1')).toBe('alpha')
+    expect(reg.aliasesOf('alpha')).toEqual(['a1'])
+    const 一 = await reg.get('a1', { cwd: dir })
+    const 二 = await reg.get('alpha', { cwd: dir })
+    expect(一?.name).toBe('alpha')
+    expect(一?.content).toBe(二?.content)
+  })
+
+  it('★ 别名与**真实技能名**撞 ⇒ 别名不生效（真名优先，否则调用会指错技能）', async () => {
+    const dir = await 技能目录(
+      ['alpha', 'beta'],
+      ['---\nname: alpha\ndescription: A\naliases: [beta]\n---\n# alpha\n', '---\nname: beta\ndescription: B\n---\n# beta\n'],
+    )
+    const 警告: string[] = []
+    const reg = new SkillRegistry({ warn: (m) => 警告.push(m) })
+    reg.registerProvider(createFsSkillProvider({ roots: [{ dir, source: 'project' }] }))
+    await reg.list({ cwd: dir })
+    expect(reg.resolveName('beta'), 'beta 是真实技能，别名不许抢它').toBe('beta')
+    expect((await reg.get('beta', { cwd: dir }))?.name).toBe('beta')
+    expect(警告.join('\n')).toContain('与一个真实技能同名')
+  })
+
+  it('★ 两个技能抢同一别名 ⇒ 先列者胜，并出声', async () => {
+    const dir = await 技能目录(
+      ['alpha', 'gamma'],
+      ['---\nname: alpha\ndescription: A\naliases: [dup]\n---\n# alpha\n', '---\nname: gamma\ndescription: G\naliases: [dup]\n---\n# gamma\n'],
+    )
+    const 警告: string[] = []
+    const reg = new SkillRegistry({ warn: (m) => 警告.push(m) })
+    reg.registerProvider(createFsSkillProvider({ roots: [{ dir, source: 'project' }] }))
+    await reg.list({ cwd: dir })
+    expect(['alpha', 'gamma']).toContain(reg.resolveName('dup'))
+    expect(警告.join('\n')).toContain('已被')
+  })
+})
+
+/** `K-01` 夹具：造一个技能根（单条或成对），返回根目录。 */
+async function 技能目录(名s: string | readonly string[], 内容s?: string | readonly string[]): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'daluo-skillk01-'))
+  const 列表: readonly string[] = typeof 名s === 'string' ? [名s] : 名s
+  const 内容列表: readonly string[] | undefined = 内容s === undefined ? undefined : typeof 内容s === 'string' ? [内容s] : 内容s
+  for (let i = 0; i < 列表.length; i += 1) {
+    const 名 = 列表[i]!
+    const 正文 = 内容列表?.[i] ?? `---\nname: ${名}\ndescription: ${名}\n---\n# ${名}\n`
+    await mkdir(join(dir, 名), { recursive: true })
+    await writeFile(join(dir, 名, 'SKILL.md'), 正文, 'utf8')
+  }
+  dirs.push(dir)
+  return dir
+}
+
+/** 用 `extraRoots` 指到夹具根；用户级根关掉（不读开发机家目录，判据才可重复）。 */
+const createFsSkillProvider = (opts: { roots: readonly { dir: string; source: string }[] }): FileSystemSkillProvider =>
+  new FileSystemSkillProvider({
+    cwd: join(opts.roots[0]!.dir, '..'),
+    configHome: join(opts.roots[0]!.dir, '..', 'nope'),
+    home: join(opts.roots[0]!.dir, '..', 'nohome'),
+    extraRoots: opts.roots.map((r) => ({ dir: r.dir, source: r.source })),
+    includeUserRoots: false,
+  })
+
+/** 第一轮审查的四条 P1：别名 × 白名单 / listing 可发现 / no-op 出声 / 先列者胜。 */
+describe('K-01 审查回归', () => {
+  it('★ **别名 + 白名单**：`allowed` 写正名、调用用别名 ⇒ 放行（否则带白名单的档里别名静默不可用）', async () => {
+    const dir = await 技能目录('alpha', '---\nname: alpha\ndescription: A\naliases: [a1]\n---\n# 正文\n')
+    const reg = new SkillRegistry({ warn: () => {} })
+    reg.registerProvider(createFsSkillProvider({ roots: [{ dir, source: 'project' }] }))
+    await reg.list({ cwd: dir })
+    const { createSkillTool } = await import('../../src/agent/tools/skill.ts')
+    const tool = createSkillTool({ registry: reg, cwd: dir, allowed: ['alpha'] })
+    const r = await tool.run({ name: 'a1' })
+    expect(r.kind, '用别名调用不该被白名单挡掉').toBe('success')
+  })
+
+  it('★ **装配面的 allowlist 也认别名**（用户在 `skills:` 里写别名要生效）', async () => {
+    const dir = await 技能目录('alpha', '---\nname: alpha\ndescription: A\naliases: [a1]\n---\n# 正文\n')
+    const reg = new SkillRegistry({ warn: () => {} })
+    reg.registerProvider(createFsSkillProvider({ roots: [{ dir, source: 'project' }] }))
+    await reg.list({ cwd: dir })
+    const { 装配技能面 } = await import('../../src/agent/tools/skill.ts')
+    const 面 = await 装配技能面(reg, dir, ['a1'])
+    expect(面.candidates.map((c) => c.name), 'allowlist 写别名 ⇒ 该技能仍在面上').toEqual(['alpha'])
+  })
+
+  it('★ listing 里**能看见别名**（否则模型根本不知道别名存在）', async () => {
+    const dir = await 技能目录('alpha', '---\nname: alpha\ndescription: A\naliases: [a1, 甲]\n---\n# 正文\n')
+    const reg = new SkillRegistry({ warn: () => {} })
+    reg.registerProvider(createFsSkillProvider({ roots: [{ dir, source: 'project' }] }))
+    const 候选 = await reg.list({ cwd: dir })
+    const { renderSkillListing } = await import('../../src/agent/tools/skill.ts')
+    const 表 = renderSkillListing(候选) ?? ''
+    expect(表).toContain('别名：a1、甲')
+  })
+
+  it('★ 声明面里有「本版不生效」的项 ⇒ 给人一次出声（配置者不该被静默 no-op）', async () => {
+    const dir = await 技能目录('alpha', '---\nname: alpha\ndescription: A\nhooks: [pre-commit]\ndisallowed-tools: [bash]\n---\n# 正文\n')
+    const 警告: string[] = []
+    const reg = new SkillRegistry({ warn: (m) => 警告.push(m) })
+    reg.registerProvider(createFsSkillProvider({ roots: [{ dir, source: 'project' }] }))
+    await reg.list({ cwd: dir })
+    const 全文 = 警告.join('\n')
+    expect(全文).toContain('hooks')
+    expect(全文).toContain('不执行')
+    expect(全文).toContain('disallowed-tools')
+    expect(全文).toContain('不由 policy 强制')
+  })
+
+  it('★ 别名表的顺序**不随输入顺序漂**（跨文件系统一致：字典序在前者胜）', async () => {
+    const { 别名表Of } = await import('../../src/skill/provider.ts')
+    const a = { name: 'aaa', description: '', provider: 'p', source: 's', metadata: { aliases: ['dup'] } }
+    const b = { name: 'bbb', description: '', provider: 'p', source: 's', metadata: { aliases: ['dup'] } }
+    expect(别名表Of([a, b]).get('dup')).toBe('aaa')
+    expect(别名表Of([b, a]).get('dup'), '输入反过来也该是同一个胜者').toBe('aaa')
+  })
+
+  it('★ allowlist 只认**未被裁掉**的别名（被真名抢占的别名不许把技能塞进面）', async () => {
+    const dir = await 技能目录(
+      ['alpha', 'beta'],
+      ['---\nname: alpha\ndescription: A\naliases: [beta]\n---\n# alpha\n', '---\nname: beta\ndescription: B\n---\n# beta\n'],
+    )
+    const reg = new SkillRegistry({ warn: () => {} })
+    reg.registerProvider(createFsSkillProvider({ roots: [{ dir, source: 'project' }] }))
+    await reg.list({ cwd: dir })
+    const { 装配技能面 } = await import('../../src/agent/tools/skill.ts')
+    // `beta` 是真实技能名 ⇒ alpha 的 `beta` 别名不生效；白名单写 `beta` 只能拿到真技能 beta
+    const 面 = await 装配技能面(reg, dir, ['beta'])
+    expect(面.candidates.map((c) => c.name)).toEqual(['beta'])
+  })
+
+  it('★ 抢别名时**先列者胜**（方向要钉死，不能只断言「是其中之一」）', async () => {
+    const dir = await 技能目录(
+      ['aaa', 'bbb'],
+      ['---\nname: aaa\ndescription: A\naliases: [dup]\n---\n# aaa\n', '---\nname: bbb\ndescription: B\naliases: [dup]\n---\n# bbb\n'],
+    )
+    const reg = new SkillRegistry({ warn: () => {} })
+    reg.registerProvider(createFsSkillProvider({ roots: [{ dir, source: 'project' }] }))
+    await reg.list({ cwd: dir })
+    // 候选按 name 排序 ⇒ aaa 先；别名表在该顺序上建立 ⇒ aaa 胜
+    expect(reg.resolveName('dup')).toBe('aaa')
   })
 })

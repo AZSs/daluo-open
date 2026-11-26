@@ -38,7 +38,7 @@
 | `P-02` | 链式命令**按段授权**（`&&` / `\|` 逐段判） | P1 | 中 | ✅ 2026-11-26 |
 | `T-02` | SendUserFile（交付文件工具） | P2 | 小-中 | ✅ 2026-11-26 |
 | `T-03` | PowerShell 工具（Windows 无 Git Bash） | P2 | 中 | ✅ 2026-11-26（判据注入平台；真机未验） |
-| `K-01` | 技能级 frontmatter：`hooks` / `disallowed-tools` / `aliases` | P2 | 中 | 未开始 |
+| `K-01` | 技能级 frontmatter | P2 | 中 | ✅ 2026-11-26（`aliases` 完整；`disallowed-tools` 声明面；`hooks` 只解析与告知） |
 | `B-01` | 产物 / 宿主边界闸（宿主导入面 + 策展面闭包） | P2 | 小-中 | ✅ 2026-11-26 |
 | `W-01` | `rewind` 的 checkpoint 语义对照 | P2 | 中 | ✅ 2026-11-26（结论：**不用改**，已补实测判据） |
 | `D-01` | spec 模板：用户故事 + 编号验收场景（可机检） | P2 | 小 | ✅ 2026-11-26 |
@@ -209,6 +209,42 @@ CC 还多这些（都能在**当前的行模型**上做，不必先重写渲染�
 
 **为什么先阶段 1**：六条全是用户**摸得到**的差异（SSH 复制、键盘选、长选区丢头），而阶段 2 的收益是精度与
 后续 mods/主题的一致基础——先把行为补齐，再决定要不要付渲染层重写的账。
+
+### `K-01` 技能级 frontmatter ✅ 已完成（2026-11-26）
+
+**缺口**：frontmatter 只读 `name`/`description`，技能没法声明行为：「还能用哪些名字调用」「加载后别再用这些工具」
+「想挂哪些 hook」。
+
+**落地**：`skill/fs-provider.ts` 的 `skillDeclarationsOf` + 注册表别名表 + `skill` 工具的加载结果。
+
+| 键 | 程度 | 读者 |
+|---|---|---|
+| `aliases` / `alias` | **完整** | 注册表 `resolveName()` / `aliasesOf()`（`get(别名)` 走正名） |
+| `disallowed-tools` / `disallowed_tools` | **声明面** | 加载结果里的硬性约束行（明写「policy 不替你拦」） |
+| `hooks` / `hook` | **只解析与告知** | 加载结果明说「本版不执行」 |
+
+**冲突都出声**：别名撞真名 ⇒ 别名不生效（真名优先）；两技能抢同一别名 ⇒ 先列者胜；别名等于自身 name ⇒ 丢掉。
+
+**两条诚实边界**：①`disallowed-tools` **不由 policy 强制**——要按「当前激活技能」拦工具，就得有「激活态」
+这种**会话域状态**（按原则 1 必须进事件日志：新事件类型 + fold 投影 + rewind/压缩读数面），那是独立的一刀；
+本版给模型可见的硬性约束并写明「policy 不替你拦」。②`hooks` **不执行**——技能 hook 要真生效得改
+`hooks/external.ts` 的装配面，同样依赖那份激活态。
+
+**第一轮审查 4 个 P1**（已全修）：①**别名在白名单路径整体失效**（skill 工具的 `allowed` 与 `装配技能面` 的
+allowlist 都只认正名 ⇒ 带白名单的档里用别名被误判「不在名单里」）→ 先 `resolveName` 再比、allowlist 也认别名；
+②**通用层反向依赖**（`skillDeclarationsOf` 在 `fs-provider.ts`，工具层为读声明面得 import 它）→ 挪进
+`skill/provider.ts` 契约层；③**别名不可发现**（listing 不显示）→ listing 渲染「（别名：…）」；
+④**声明面对配置者静默 no-op** → 注册表 `list()` 时给 warn，并把「policy 不替你拦」**从模型上下文删掉**
+（那句话等于教模型照用）。
+
+**第二轮审查 1 个 P0 + 4 个 P1**（已全修）：P0 = **别名在档白名单（`narrowSkills` → 400）被拦死**——那才是
+生产路径，第一版只改工具层（假绿）；P1 = allowlist 过滤读原始 metadata（绕过冲突裁决）· listing 与别名表两套真相 ·
+spec 说「加载结果写 policy 不拦」与实现相反 · 「先列者胜」依赖 readdir 顺序（跨 FS flaky）。
+收口：**别名表只留一份**（`别名表Of`，按 name 字典序 ⇒ 确定性），注册表 / `narrowSkills` / allowlist / listing 全走它，
+被裁掉的别名逐条 warn。
+
+**判据**：`skill.test.ts` K-01 段 **12 条** + `skill-tool.test.ts` **3 条** + `subagent-roles.test.ts` **2 条**（档白名单认别名）。
+**变异验证 12 处**逐个变红后还原。
 
 ---
 

@@ -256,3 +256,39 @@ describe('技能路径口径：静态提示与工具返回头一致', () => {
     }
   })
 })
+
+/** `K-01`：加载结果把**声明面**如实带给模型（不许假装 hooks 生效）。 */
+describe('加载结果的声明面（K-01）', () => {
+  const 造 = (metadata: Record<string, string | readonly string[]>) => {
+    const reg = {
+      names: () => ['alpha'],
+      resolveName: (n: string) => n,
+      aliasesOf: () => [],
+      get: async () => ({ name: 'alpha', description: 'A', provider: 'p', source: 's', content: '# 正文', metadata }),
+    } as never
+    return createSkillTool({ registry: reg, cwd: '/repo' })
+  }
+
+  it('★ `disallowed-tools` 渲染成一条**禁令**（不含「policy 不拦」这种反向提示）', async () => {
+    const r = await 造({ 'disallowed-tools': ['bash', 'write_file'] }).run({ name: 'alpha' })
+    const 文 = r.kind === 'success' ? String(r.output) : ''
+    expect(文).toContain('不要使用这些工具')
+    expect(文).toContain('bash')
+    // **不许**把「policy 不强制」写进模型上下文：那等于教它「可以照用」（第一轮审查）
+    expect(文).not.toContain('policy')
+  })
+
+  it('★ `hooks` 明说**本版不执行**（不让人以为挂了钩子）', async () => {
+    const r = await 造({ hooks: ['pre-commit'] }).run({ name: 'alpha' })
+    const 文 = r.kind === 'success' ? String(r.output) : ''
+    expect(文).toContain('hooks')
+    expect(文).toContain('不执行')
+  })
+
+  it('★ 没有声明面 ⇒ 输出里不带这两段（零回归）', async () => {
+    const r = await 造({}).run({ name: 'alpha' })
+    const 文 = r.kind === 'success' ? String(r.output) : ''
+    expect(文).not.toContain('不要使用这些工具')
+    expect(文).not.toContain('不执行')
+  })
+})

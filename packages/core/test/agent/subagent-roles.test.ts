@@ -149,3 +149,23 @@ describe('createSubagentTool：角色路径（R9）', () => {
     expect(p2.role).toBeUndefined()
   })
 })
+
+/** `K-01` 审查 P0：**档的 skills 白名单要认别名**（否则带白名单的档里别名被 400 拦死）。 */
+describe('narrowSkills 认别名（K-01）', () => {
+  const 候选 = (name: string, aliases: string[]): never => ({
+    name, description: name, provider: 'p', source: 's', metadata: { aliases },
+  }) as never
+
+  it('★ 档里写别名 ⇒ 保留那个技能（不报「发现不到」）', async () => {
+    const { narrowSkills } = await import('../../src/agent/profile-tools.ts')
+    const 候选s = [候选('alpha', ['a1']), 候选('beta', [])]
+    const 档 = { name: 'x', skills: ['a1'] } as never
+    expect(narrowSkills(档, 候选s).map((c) => c.name)).toEqual(['alpha'])
+  })
+
+  it('★ 档里写**不存在的**名字 ⇒ 照旧抛（别名不是万能通行证）', async () => {
+    const { narrowSkills } = await import('../../src/agent/profile-tools.ts')
+    expect(() => narrowSkills({ name: 'x', skills: ['nope'] } as never, [候选('alpha', ['a1'])]))
+      .toThrow(/发现不到的技能/)
+  })
+})

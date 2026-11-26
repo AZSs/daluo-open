@@ -167,6 +167,7 @@ export function splitFrontmatter(content: string): { data: Record<string, Frontm
   }
 }
 
+
 /** 解析 SKILL.md 内容 → name/description/body + frontmatter 原样（R17）。全空 → undefined。 */
 export function parseSkillMd(
   content: string,

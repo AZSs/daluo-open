@@ -310,3 +310,57 @@ serve 改成 `process.env` ⇒ ⑥ 红。三条都还原后全绿。
 ②两个口一致：`assembleSystemPrompt({ skill: true })` 与真实 `skill` 工具的返回头**同时**满足
 `绝对路径` + `按工作目录解析` + 不含 `相对「技能目录」`（两端各有阳性前提，否则提示词没装配时阴性断言恒绿）。
 **变异**：①措辞改回旧文案 ⇒ 只红①那条（其余 15 绿）；②`SKILL_PROMPT` 改回旧文案 ⇒ 只红②那条（其余 15 绿）。
+
+## 演进：技能级 frontmatter 声明面（`K-01`，2026-11-26）
+
+**缺口**：frontmatter 此前只读 `name` / `description`（还有 R17 的「原样保留」），技能没法声明**行为**：
+「我还能用哪些名字调用」「加载我之后别再用这些工具」「我想挂哪些 hook」。
+
+**落法**（`packages/core/src/skill/fs-provider.ts` 的 `skillDeclarationsOf`）：
+
+| 键 | 落地程度 | 读者 |
+|---|---|---|
+| `aliases` / `alias` | **完整** | **一份别名表**（`provider.ts` 的 `别名表Of`）：注册表 `resolveName()` / listing 展示 / `skill` 工具白名单 / 档的 `skills` 白名单（`narrowSkills`）**全走它** |
+| `disallowed-tools` / `disallowed_tools` | **声明面**：加载结果里一条**禁令**（只说不许用，**不写**「policy 不拦」——那等于教模型照用） | 模型 + 判据；配置者另外收一条 warn |
+| `hooks` / `hook` | **只解析与告知**：加载结果明说「本版不执行」，同时给**配置者**一条 warn | 模型与配置者都知情 |
+
+**冲突处置都出声**（不静默）：①别名与某个**真实技能名**相同 ⇒ 别名不生效（真名优先，否则 `skill(x)`
+会指到另一个技能）；②两个技能抢同一别名 ⇒ 先列出者胜（与 first-loads 的 first-wins 同口径）；
+③别名等于自身 name ⇒ 丢掉（否则 listing 会出现 `x (别名: x)`）。
+
+**两条诚实边界**（写清，不假装）：
+
+1. **`disallowed-tools` 不由 policy 强制**（加载结果里只给**禁令**，不写「policy 不拦」——那等于教模型照用；"不强制"这条事实只给**配置者**，走注册表 warn）。要按「当前激活的技能」去拦工具，就得有「激活态」这种**会话域状态**
+   ——按原则 1 它必须进事件日志（新增事件类型 + fold 投影 + rewind/压缩的读数面），那是独立的一刀。
+   本版给的是**模型可见的硬性约束**（`skill` 加载结果里那句「不要使用这些工具」），并在同一句里写明
+   「policy 不替你拦」——不让人误以为有强制。
+2. **`hooks` 不执行**。技能 hook 要真生效，得改 `hooks/external.ts` 的装配面（按技能激活态决定挂哪些），
+   同样依赖那份激活态。本版只解析 + 在加载结果里告知「本版不执行」。
+
+**第一轮独立审查 4 个 P1**（都已修）：
+
+1. **别名在白名单路径整体失效**：`skill` 工具的 `allowed` 检查与 `装配技能面` 的 allowlist 都只认正名 ⇒
+   带白名单的档里「用别名调用」被误判成「不在名单里」。修：先 `resolveName` 再比；allowlist 同时接受别名。
+2. **通用层反向依赖具体 provider**：`skillDeclarationsOf` 原来放在 `fs-provider.ts`，而工具层为读声明面
+   得 import 它 —— 违反「工具层只依赖契约」。修：把 `SkillDeclarations` / `skillDeclarationsOf` /
+   `SkillMetadata` 都挪进 `skill/provider.ts`（契约层）。
+3. **别名在产品面不可发现**：listing/description 不含别名，参数说明却写「须是列出的名字之一」。
+   修：listing 渲染 `（别名：a、b）`。
+4. **声明面对配置者静默 no-op**：`hooks` 不执行、`disallowed-tools` 不强制，写 SKILL.md 的人永远不知道。
+   修：注册表 `list()` 时各给一条 **warn**；同时把「policy 不替你拦」从**模型上下文**里删掉
+   （那句话等于教模型「可以照用」）。
+
+**第二轮审查 1 个 P0 + 4 个 P1**（都已修）：①**别名在档白名单（`narrowSkills`）被 400 拦死**——那才是生产路径，
+   第一版只改了工具层 ⇒ 假绿；②allowlist 过滤读**原始 metadata**（绕过冲突裁决，被裁掉的别名照样能塞技能进面）；
+   ③listing 与别名表是**两套真相**（`aliasesOf` 无生产读者）；④spec 里「加载结果写 policy 不拦」与实现相反；
+   ⑤「先列者胜」依赖 readdir/provider 顺序（跨文件系统 flaky）。
+   收口方式：**别名表只留一份**（`别名表Of`，按 name 字典序建表 ⇒ 确定性），注册表 / `narrowSkills` /
+   allowlist / listing 全走它；冲突被裁掉的别名逐条 warn。
+
+**判据**：`packages/core/test/skill/skill.test.ts`（K-01 段 **12 条**：解析三种写法 / 别名丢自身与空 /
+无声明零回归 / 别名真的能调用 / 别名撞真名 / 抢别名先列者胜（**方向**）/ 别名 × 白名单 / allowlist 认别名 /
+listing 展示别名 / no-op 出声）+ `packages/core/test/agent/skill-tool.test.ts` 3 条
+（禁用工具渲染成禁令且**不含**「policy」字样 / hooks 明说不执行 / 无声明零回归）。
+**变异验证 12 处**逐个变红后还原：别名不解析 · 别名可抢真名 · 冲突静默 · 禁用工具不渲染 · hooks 假装执行 ·
+别名在白名单处失效 · allowlist 不认别名 · listing 不展示别名 · no-op 不出声 · 模型看到「policy 不拦」·
+`narrowSkills` 不认别名 · 别名表顺序随输入漂。
