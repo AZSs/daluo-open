@@ -44,7 +44,7 @@
 | `D-01` | spec 模板：用户故事 + 编号验收场景（可机检） | P2 | 小 | ✅ 2026-11-26 |
 | `X-01` | 工具结果 `data` 结构化 + 渲染器 | P2 | 中-大 | ✅ 2026-11-26（第一版：契约字段 + 3 工具 + TUI 摘要行；web 未接） |
 | `X-02` | 多协议传输 | P2 | 中 | ✅ 2026-11-26（**Anthropic Messages** 翻译层；OpenAI Responses 未做）；未连真端点 |
-| `X-03` | mods（CC 同款插件 UI 魔改） | P3 | 大 | 参考实现已在 wave；大罗未做 |
+| `X-03` | 插件 mods（声明式状态带） | P3 | 大 | ✅ 2026-11-26（第一版：`<configHome>/mods` + `node:vm` 沙箱 + `Box`/`Text` 状态带；**只 CJS、只同步、只加载时一次**） |
 | `X-04` | `/subtask`：把当前对话派给后台 fork | P3 | 中 | ✅ 2026-11-26（起/列/停三形态；仅 CLI 面；无 e2e） |
 | `U-02` | TUI 选中**对齐 CC**（产品层可复刻） | P1 | 大 | 🚧 阶段 1 已完成 6/6（OSC52 三档 / 键盘选含 PgUp·PgDn / 边缘自动滚 / 三击选行含行模式 / 软换行合并（近似）/ NoSelect）；余：双击拖按词、阶段 2 渲染层 |
 
@@ -366,6 +366,47 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 ②进程退出子任务被中断（`收尾()` 尽力 abort，不是跨进程续跑）；③**只有 CLI 面**（Web 没有「当前 chat 进程」）；
 ④**没有 e2e**（真 CLI 进程里敲 `/subtask` 再核新会话日志）——判据在宿主层，真实 fork+runner 的接线目前只由
 类型与装配处保证。
+
+### `X-03` 插件 mods：声明式状态带 ✅ 第一版已完成（2026-11-26）
+
+**参考**：wave 的 `docs/specs/ecosystem/plugin-mods.md`（TSX 编译 + 元素树 + 三端渲染 + 交互 + 定时器 +
+外部进程）。本仓**只取最小子集**：只读状态带、只收 CJS、`node:vm` 沙箱、元素只有 `Box`/`Text`。
+
+**spec 先行**：`spec/mods.md`（用户故事 + AC-1..AC-4 + 6 条决策 + 5 条「不做」+ 边界），已进场景闸。
+
+**落地**：`packages/cli/src/mods/{tree,sandbox,store,loader}.ts` + `frame.ts`/`app.ts`/`tui.ts` 接线。
+
+| 件 | 做什么 |
+|---|---|
+| `tree.ts` | 元素树是**纯数据**；`Box`/`Text` 闭集 + 点名校验（不认识 / 缺字段 / 超长 / 超深 / 超节点数） |
+| `sandbox.ts` | `node:vm` 跑 mod；**能力面全在 context 内造**；删掉 `Promise`/定时器；三次跨入都过 timeout |
+| `store.ts` | 状态带（**总行数封顶 2 行**，超了如实折叠）；快照引用稳定（Ink 要求） |
+| `loader.ts` | `<configHome>/mods/*.{js,mjs,cjs}`；只 `register` 的算 mod；单个坏掉不拖垮别人且**留在面上** |
+
+**两轮 Claude Code 独立审查（1 个 P0 + 4 个 P1，全部已修——其中两条是实测推翻了我自己的写法）**：
+- **P0 高度预算**：`frameView` 无条件摞状态带，而消息区 `height`（滚动/翻页/命中）全按 `bodyHeight`
+  算 ⇒ 装个 mod 版式全坏。修：`extraRows` 加状态带行数 + store 封顶 2 行 + frame 侧裁超宽行。
+- **P1 宿主函数逃逸（实测）**：第一版把宿主的 `$.ui.设状态带` 直接放进 context ⇒
+  `$.ui.设状态带.constructor('return process')()` 拿到**宿主 realm 的 `Function`**，`codeGeneration:false`
+  管不着（探针实测返回 `process.version`）。修：**context 里只放 `{}`**，`$`/`Text`/`Box`/`console`/`module`
+  全由 context 内的引导脚本创建，宿主只递字符串。
+- **P1 微任务逃逸（实测）**：`vm` 的 timeout 只掐同步段，`Promise.resolve().then(() => while(true){})`
+  把死循环送到 timeout 之外（探针：`runInContext` 0ms 返回、进程 500ms 后仍未退出）⇒ 删掉
+  `Promise`/`queueMicrotask`/定时器（一期本来就没有异步能力）。
+- **P1 `statSync` 未包裹**：悬空软链/竞态会让整个 TUI 起不来 ⇒ 包进逐文件 try + TUI 侧兜底。
+- **P1 名不副实**：spec 说「拉取式、每次现算」，但一期**加载后不可更新**（无异步、无回调通道）⇒
+  spec 决策 4′ 改成如实口径「**加载时一次快照**」，用户故事跟着改成「开局就该看见的东西」。
+
+**判据**：`packages/cli/test/mods.test.ts` **24 条**（沙箱 3 / 逃逸探针 3 / 树校验 3 / 加载与状态带 4 /
+frame 渲染 2 / 位置 1 / 审查回归 4 / 高度预算 2 / 超宽裁剪 1 + 微任务 2）。
+**变异验证 9 处**逐个变红后还原：沙箱给 process · 不包 runInContext（**形态是挂住**，已实测）·
+恢复宿主函数注入（无效变异，bootstrap 会覆盖）· 不认识元素放行 · 坏 mod 不上面 · 纯工具算 mod ·
+状态带挪到输入区之后 · 快照每次新引用 · 高度预算不算状态带 · 不裁超宽。
+
+**如实记的边界**：①**不是安全边界**（进程内 `vm`，恶意 mod 仍能做一堆事）；②**只收 CJS**（`.mjs` 的
+`export` 明确报错）；③**只同步、只在加载时报一次**（没有活读数——要「后台 3 个任务在跑」得先有子进程隔离）；
+④**无热重载**（改 mod 要重启）；⑤**同步加载**拖慢启动（坏 mod 多时最坏 N×~200ms）；⑥**没有 e2e**
+（没有「真 CLI + 真终端」那条；`tui.ts` 接线只由类型与装配处保证）；⑦不做交互元素/事件钩子/多 surface。
 
 ---
 

@@ -111,6 +111,12 @@ export interface RunResult {
  * 在 `tui/models.ts`——那里有判据，壳只负责画那张表。
  */
 export interface TuiAppProps {
+  /**
+   * **mod 状态带**（`X-03`，spec/mods.md）：`subscribe` + `getSnapshot` 一对（`useSyncExternalStore` 的形状）。
+   * 宿主没装 mod 时整块不给 ⇒ 与改动前逐字一致。
+   */
+  modBand?: { subscribe: (f: () => void) => () => void; getSnapshot: () => readonly string[] }
+
   meta: TuiMeta
   info: TuiSessionInfo
   /**
