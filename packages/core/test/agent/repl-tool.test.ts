@@ -20,7 +20,7 @@ const 假执行 = (表: Record<string, (args: unknown) => unknown>) => async (to
 const 声明 = [...REPL_TOOL_NAMES] as string[]
 
 describe('runReplScript：脚本编排只读工具', () => {
-  it('★ 一个脚本调 3 次工具 ⇒ 只产出**一个**结果（中间正文不进上下文）', async () => {
+  it('[AC-1] ★ 一个脚本调 3 次工具 ⇒ 只产出**一个**结果（中间正文不进上下文）', async () => {
     const calls: string[] = []
     const r = await runReplScript({
       // 多语句脚本要**自己 return**（与工具描述一致；单表达式脚本才自动取值）
@@ -38,7 +38,7 @@ describe('runReplScript：脚本编排只读工具', () => {
     expect(正文).toContain('read_file')
   })
 
-  it('★ 跨调用变量只走 `state`；`var` 不跨调用（如实报错）', async () => {
+  it('[AC-2] ★ 跨调用变量只走 `state`；`var` 不跨调用（如实报错）', async () => {
     const state = {}
     await runReplScript({ script: 'state.n = 41', state, declared: 声明, executor: 假执行({}) })
     const 二 = await runReplScript({ script: 'state.n + 1', state, declared: 声明, executor: 假执行({}) })
@@ -47,12 +47,12 @@ describe('runReplScript：脚本编排只读工具', () => {
     expect(三.output).toBe('undefined')
   })
 
-  it('★ 同步死循环被**分片超时**收掉（错误可读，不挂死）', async () => {
+  it('[AC-3] ★ 同步死循环被**分片超时**收掉（错误可读，不挂死）', async () => {
     const r = await runReplScript({ script: 'while (true) {}', state: {}, declared: 声明, executor: 假执行({}) })
     expect(r.error, '该报错而不是挂住').toContain('timed out')
   }, 20_000)
 
-  it('★ 异步挂起被**墙钟**收掉（不是无限等）', async () => {
+  it('[AC-3] ★ 异步挂起被**墙钟**收掉（不是无限等）', async () => {
     const r = await runReplScript({
       script: 'await new Promise(() => {})', state: {}, declared: 声明,
       // 用一个「永远不 resolve」的执行器不行——这里脚本本身挂起，靠墙钟（30s）太久，
@@ -81,7 +81,7 @@ describe('runReplScript：脚本编排只读工具', () => {
     expect(r.error).toContain('并发超过上限')
   }, 20_000)
 
-  it('★ 未声明的工具名 ⇒ 可读错误 + 指路（不是 TypeError / 静默 undefined）', async () => {
+  it('[AC-6] ★ 未声明的工具名 ⇒ 可读错误 + 指路（不是 TypeError / 静默 undefined）', async () => {
     const r = await runReplScript({ script: 'await tools.write_file({})', state: {}, declared: 声明, executor: 假执行({}) })
     expect(r.error).toContain('不在本轮可用集合')
     expect(r.error).toContain('write_file')
@@ -97,7 +97,7 @@ describe('runReplScript：脚本编排只读工具', () => {
     expect(r.error).toContain('执行器未注入')
   })
 
-  it('★ 失败也带 trace（「它跑过什么」在出事时更要答得出）', async () => {
+  it('[AC-7] ★ 失败也带 trace（「它跑过什么」在出事时更要答得出）', async () => {
     const r = await runReplScript({
       script: 'await tools.read_file({path:"a"}); throw new Error("炸了")',
       state: {}, declared: 声明, executor: 假执行({ read_file: () => 'ok' }),
@@ -109,7 +109,7 @@ describe('runReplScript：脚本编排只读工具', () => {
     expect(正文).toContain('错误')
   })
 
-  it('★ 错误带**用户脚本的行号**（wrapper 那 1 行要减掉）', async () => {
+  it('[AC-7] ★ 错误带**用户脚本的行号**（wrapper 那 1 行要减掉）', async () => {
     const r = await runReplScript({ script: 'const a = 1\nthrow new Error("第二行炸")', state: {}, declared: 声明, executor: 假执行({}) })
     expect(r.error).toMatch(/第 2 行/)
   })
@@ -123,7 +123,7 @@ describe('runReplScript：脚本编排只读工具', () => {
     expect(renderReplResult(r)).toContain('console 已达上限')
   })
 
-  it('★ 隔离「意外」：脚本里拿不到 process / require（**不测 .constructor 逃逸**——那不是安全边界）', async () => {
+  it('[AC-4] ★ 隔离「意外」：脚本里拿不到 process / require（**不测 .constructor 逃逸**——那不是安全边界）', async () => {
     const r = await runReplScript({ script: 'typeof process + "/" + typeof require', state: {}, declared: 声明, executor: 假执行({}) })
     expect(r.output).toBe('undefined/undefined')
   })
@@ -180,7 +180,7 @@ describe('中止（signal）', () => {
 
 /** **档位第二道**（spec 决策 3b）：装配面不给只是第一道；会话中途切档时 policy 也要拦。 */
 describe('只在全权档（policy 的第二道）', () => {
-  it('★ workspace / read-only 档下 repl 直接 deny；danger-full 放行', async () => {
+  it('[AC-8] ★ workspace / read-only 档下 repl 直接 deny；danger-full 放行', async () => {
     const { createPolicy } = await import('../../src/agent/policy.ts')
     const 跑 = (profile: 'workspace' | 'read-only' | 'danger-full') =>
       createPolicy({ cwd: '/repo', forbiddenCommands: [], profile, enableBashSandbox: false })({

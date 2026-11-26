@@ -1,0 +1,243 @@
+/**
+ * **spec 验收场景闸**（`D-01`）：必需带上「用户故事 + 编号验收场景」的 spec，必须真的带上，
+ * 且**每条验收场景都能追到一条测试**。
+ *
+ * 要解决什么：本仓的 spec 已经写得很细（决策、边界、判据），但「判据」是一段散文——它有 12 条还是 8 条、
+ * 编号连续吗、**有几条真的被测试钉住了**，全靠人读。`check:spec-symbols` 只管「点名的符号存在」，
+ * `check:completeness` 只管「注释里没有未完成的标记」，没有一道闸看「验收场景 ↔ 测试」这条链。
+ *
+ * 判据（三道，逐条可机检）：
+ * 1. **用户故事**：`## 用户故事` 下至少有 1 条 `- 作为 …，我要 …，以便 …`；
+ * 2. **编号连续**：`## 验收场景` 下的场景 id 必须是 `AC-1`、`AC-2`…**从 1 连续**、不重复；
+ * 3. **可追踪**：每条 `AC-n` 必须在 `packages/*​/test/**` 里被**字面量**引用到（测试标题里写 `[AC-n]`）。
+ *
+ * 为什么是「列表驱动」而不是「所有 spec 都查」：267 份 spec 里有大量历史/调研/上游对照文档，
+ * 一刀切只会逼人写形式化的空场景。所以受检面是**显式清单**（`必需场景的spec`）——新写的设计 spec
+ * 自己加进来，老 spec 不追认。
+ *
+ * 为什么第 3 条要字面量：`AC-3` 出现在测试标题里，人和闸都能一眼对上；写进注释里就等于没有。
+ *
+ * 用法：`node scripts/check-spec-scenarios.ts [--root=<仓根>]`
+ * 退出码：`0` 通过 / `1` 有违规 / `2` 闸自己失效（自检没红、或受检面低于下限）。
+ */
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { join, relative } from 'node:path'
+
+/**
+ * 必须带「用户故事 + 验收场景」的 spec，**以及它自己的测试文件**。
+ *
+ * 为什么要绑测试文件（第一轮独立审查 P1）：AC 的引用搜索如果扫全仓测试，另一份 spec 的测试也能
+ * 满足它——「引用」就成了自污染的假绿。绑到「这份 spec 的测试」之后，引用才真的指向它自己的验收。
+ */
+export const 必需场景的spec: readonly { spec: string; 测试: readonly string[] }[] = [
+  { spec: 'spec/repl-tool.md', 测试: ['packages/core/test/agent/repl-tool.test.ts', 'packages/core/test/agent/repl-wiring.test.ts'] },
+]
+
+/** 受检面下限：清单不能塌陷成空（空集上的真命题）。 */
+export const MIN_SPECS = 1
+
+/** 用户故事的最少条数。 */
+export const MIN_STORIES = 1
+
+/** 验收场景的最少条数（少于两条就不叫「场景」了）。 */
+export const MIN_ACCEPTANCE = 2
+
+interface 违规 {
+  file: string
+  line: number
+  why: string
+}
+
+const 用户故事标题 = /^##\s*用户故事\s*$/mu
+const 验收场景标题 = /^##\s*验收场景\s*$/mu
+/** 故事行：容忍 markdown 粗体（`作为**谁**，我要**什么**，以便**为什么**`）——格式不该绑死写作习惯。 */
+const 故事行 = /^-\s*作为\s*\**\s*.+?[,，]\s*\**\s*我要\s*\**\s*.+?[,，]\s*\**\s*以便\s*\**\s*\S/u
+/** 场景行：允许 `-`/`*`/`+` 与 `1.` 有序列表、允许 id 外面裹粗体（`- **AC-3**：…`）。 */
+const 场景行 = /^(?:[-*+]|\d+\.)\s*\**\s*(AC-\d+)\s*\**\s*[:：]\s*(\S.*)$/u
+/** 任何看起来像 AC 编号的 token（用来抓「写了 AC-3 但格式不达标」——那种行**不许静默跳过**）。 */
+const 像AC = /\bAC-\d+\b/u
+
+/** 扫一份 spec：故事与场景都在**各自那一节的正文里**（标题到下一个 `## ` 之间）。 */
+export function 扫一份spec(文本: string): {
+  故事: string[]
+  场景: { id: string; 行: number }[]
+  缺故事节: boolean
+  缺场景节: boolean
+  /** 「看起来是 AC 但格式不达标」的行（**不许静默跳过**：否则 AC-3 既不必连续、也不必被引用）。 */
+  格式不符: { 行: number; 内容: string }[]
+} {
+  const 行s = 文本.split('\n')
+  const 故事: string[] = []
+  const 场景: { id: string; 行: number }[] = []
+  const 格式不符: { 行: number; 内容: string }[] = []
+  let 节: '无' | '故事' | '场景' = '无'
+  /** **代码围栏里的一切不算**（示例代码里的 `- AC-1：` 不该被当成真场景）。 */
+  let 围栏 = false
+  for (let i = 0; i < 行s.length; i += 1) {
+    const 行 = 行s[i]!
+    if (/^\s*```/u.test(行)) { 围栏 = !围栏; continue }
+    if (围栏) continue
+    if (/^##\s/u.test(行)) {
+      if (/^##\s*用户故事\s*$/u.test(行)) 节 = '故事'
+      else if (/^##\s*验收场景\s*$/u.test(行)) 节 = '场景'
+      else 节 = '无'
+      continue
+    }
+    if (节 === '故事' && 故事行.test(行)) 故事.push(行)
+    if (节 === '场景') {
+      const m = 场景行.exec(行)
+      if (m !== null) 场景.push({ id: m[1]!, 行: i + 1 })
+      else if (像AC.test(行) && 行.trim() !== '') 格式不符.push({ 行: i + 1, 内容: 行 })
+    }
+  }
+  return { 故事, 场景, 格式不符, 缺故事节: !用户故事标题.test(文本), 缺场景节: !验收场景标题.test(文本) }
+}
+
+/**
+ * 只留**测试标题行**（`it(` / `test(` / `describe(` 开头的语句行）。
+ *
+ * 为什么不能对全文做子串搜索（第一轮独立审查 P1）：`// 见 [AC-3]` 这样的注释会让「没有任何断言」的
+ * AC 也过关——而模板里写的是「写在注释里等于没有」。限定到标题行，口径才与模板一致。
+ */
+export function 标题行s(测试文本: string): string[] {
+  return 测试文本.split('\n').filter((行) => /\b(?:it|test|describe)\s*\(/u.test(行))
+}
+
+/** 仓里所有测试文件的内容（一次读齐；只扫 `packages/<pkg>/test/`）。 */
+export function 收集测试文本(根: string): string {
+  const 包s = join(根, 'packages')
+  const 片段: string[] = []
+  if (!existsSync(包s)) return ''
+  for (const 包 of readdirSync(包s)) {
+    const 测试根 = join(包s, 包, 'test')
+    if (!existsSync(测试根) || !statSync(测试根).isDirectory()) continue
+    走(测试根)
+  }
+  function 走(目录: string): void {
+    for (const 项 of readdirSync(目录, { withFileTypes: true })) {
+      const p = join(目录, 项.name)
+      if (项.isDirectory()) 走(p)
+      else if (/\.(?:test\.)?tsx?$/u.test(项.name)) 片段.push(readFileSync(p, 'utf8'))
+    }
+  }
+  return 片段.join('\n')
+}
+
+/** 主判定（纯函数：判据直接喂它）。 */
+export function 检查spec(input: {
+  file: string
+  文本: string
+  测试文本: string
+}): 违规[] {
+  const 违规s: 违规[] = []
+  const { 故事, 场景, 格式不符, 缺故事节, 缺场景节 } = 扫一份spec(input.文本)
+  for (const 坏 of 格式不符) {
+    违规s.push({ file: input.file, line: 坏.行, why: `场景行格式不达标（要形如「- AC-3：…」）：${坏.内容.trim()}` })
+  }
+  if (缺故事节) 违规s.push({ file: input.file, line: 1, why: '缺 `## 用户故事` 一节（要有一句「作为 …，我要 …，以便 …」）' })
+  else if (故事.length < MIN_STORIES) 违规s.push({ file: input.file, line: 1, why: `用户故事至少要 ${String(MIN_STORIES)} 条（形如「- 作为 X，我要 Y，以便 Z」）` })
+  if (缺场景节) 违规s.push({ file: input.file, line: 1, why: '缺 `## 验收场景` 一节' })
+  if (!缺场景节 && 场景.length < MIN_ACCEPTANCE) {
+    违规s.push({ file: input.file, line: 1, why: `验收场景至少要 ${String(MIN_ACCEPTANCE)} 条（形如「- AC-1：…」）` })
+  }
+  // 编号从 1 连续、不重复
+  const 见过 = new Set<string>()
+  let 期望 = 1
+  for (const s of 场景) {
+    if (见过.has(s.id)) 违规s.push({ file: input.file, line: s.行, why: `场景 id 重复：${s.id}` })
+    见过.add(s.id)
+    if (s.id !== `AC-${String(期望)}`) {
+      违规s.push({ file: input.file, line: s.行, why: `场景编号要从 AC-1 连续排：这里应是 AC-${String(期望)}，实际 ${s.id}` })
+    }
+    期望 += 1
+  }
+  // 可追踪：每条 AC 都要在**测试标题**里被字面量引用（`it(` / `test(` / `describe(` 那一行）
+  const 标题行 = 标题行s(input.测试文本).join('\n')
+  for (const s of 场景) {
+    const 词 = new RegExp(`\\[${s.id}\\]`, 'u')
+    if (!词.test(标题行)) {
+      违规s.push({ file: input.file, line: s.行, why: `${s.id} 没有任何测试引用（在测试标题里写 \`[${s.id}]\`）` })
+    }
+  }
+  return 违规s
+}
+
+/**
+ * 闸自检：这几种坏样本必须被判出来（否则闸自己坏了）。
+ *
+ * `判定` 可注入是**为了让「自检」本身可测**：传一个「永远返回无违规」的判定进去，自检必须返回 false
+ * （否则就是「自检恒真」——第一版正是如此，判据改成恒真也全绿）。
+ */
+/**
+ * 清单逐项检查（纯函数，判据直接喂它）。
+ *
+ * **为什么逐项判**（第一轮独立审查 P1）：只看「扫到几份 ≥ 下限」的话，清单里有 8 份、只找到 1 份
+ * 也照样绿——新 spec 路径写错一次，闸就对它彻底失明。缺任何一项都算**闸失效**（退出码 2），
+ * 因为那是「清单与磁盘不一致」，不是「spec 写得不好」。
+ */
+export function 检查清单(input: {
+  必需: readonly { spec: string; 测试: readonly string[] }[]
+  读: (相对: string) => string | undefined
+}): { 违规: 违规[]; 缺项: string[] } {
+  const 违规: 违规[] = []
+  const 缺项: string[] = []
+  for (const 项 of input.必需) {
+    const 文本 = input.读(项.spec)
+    if (文本 === undefined) { 缺项.push(项.spec); continue }
+    // **只喂它自己的测试**（引用不许跨 spec 借用）
+    const 测试文本s = 项.测试.map((f) => input.读(f))
+    const 缺测试 = 项.测试.filter((_f, i) => 测试文本s[i] === undefined)
+    if (缺测试.length > 0) { 缺项.push(...缺测试); continue }
+    违规.push(...检查spec({ file: 项.spec, 文本, 测试文本: 测试文本s.join('\n') }))
+  }
+  return { 违规, 缺项 }
+}
+
+export function 自检(判定: typeof 检查spec = 检查spec): boolean {
+  const 无故事 = 判定({ file: 'x.md', 文本: '## 验收场景\n\n- AC-1：a\n- AC-2：b\n', 测试文本: '[AC-1] [AC-2]' })
+  const 断号 = 判定({ file: 'x.md', 文本: '## 用户故事\n\n- 作为 A，我要 B，以便 C\n\n## 验收场景\n\n- AC-1：a\n- AC-3：b\n', 测试文本: '[AC-1] [AC-3]' })
+  const 无追踪 = 判定({ file: 'x.md', 文本: '## 用户故事\n\n- 作为 A，我要 B，以便 C\n\n## 验收场景\n\n- AC-1：a\n- AC-2：b\n', 测试文本: '' })
+  const 好样本 = 判定({ file: 'x.md', 文本: '## 用户故事\n\n- 作为 A，我要 B，以便 C\n\n## 验收场景\n\n- AC-1：a\n- AC-2：b\n', 测试文本: 'describe("[AC-1]") it("[AC-2]")' })
+  return 无故事.length > 0 && 断号.some((v) => v.why.includes('连续')) && 无追踪.some((v) => v.why.includes('没有任何测试引用')) && 好样本.length === 0
+}
+
+function 主(): void {
+  const 根参数 = process.argv.find((a) => a.startsWith('--root='))
+  // 缺省 **cwd**（与其他闸一致：注册表在夹具目录里跑它，靠 `cwd` 指到夹具，不必额外传参）
+  const 根 = 根参数 === undefined ? process.cwd() : 根参数.slice('--root='.length)
+
+  if (!自检()) {
+    process.stderr.write('✗ spec 场景闸失效：自检没抓到坏样本（闸自己坏了）\n')
+    process.exit(2)
+  }
+  if (必需场景的spec.length < MIN_SPECS) {
+    process.stderr.write(`✗ spec 场景闸失效：受检清单只有 ${String(必需场景的spec.length)} 份（下限 ${String(MIN_SPECS)}）\n`)
+    process.exit(2)
+  }
+
+  const { 违规: 违规s, 缺项 } = 检查清单({
+    必需: 必需场景的spec,
+    读: (相对) => (existsSync(join(根, 相对)) ? readFileSync(join(根, 相对), 'utf8') : undefined),
+  })
+  void 收集测试文本
+  const 扫到 = 必需场景的spec.length - 缺项.length
+  if (缺项.length > 0 || 扫到 < MIN_SPECS) {
+    process.stderr.write(
+      `✗ spec 场景闸失效：清单与磁盘不一致（扫到 ${String(扫到)}/${String(必需场景的spec.length)}，下限 ${String(MIN_SPECS)}）\n`
+        + 缺项.map((f) => `  ${f} 不存在（清单里写了它）\n`).join(''),
+    )
+    process.exit(2)
+  }
+  if (违规s.length > 0) {
+    process.stderr.write(`✗ spec 验收场景不合规（${String(违规s.length)} 处）：\n\n`)
+    for (const v of 违规s) {
+      const 位置 = v.file === '' ? '(清单)' : `${v.file}:${String(v.line)}`
+      process.stderr.write(`  ${位置}  ${v.why}\n`)
+    }
+    process.exit(1)
+  }
+  process.stdout.write(`✓ spec 验收场景闸通过：${String(扫到)} 份 spec（用户故事 + 连续 AC + 每条都有测试引用）\n`)
+  void relative
+}
+
+if (process.argv[1] !== undefined && import.meta.url.endsWith(process.argv[1].split('/').at(-1) ?? '')) 主()
