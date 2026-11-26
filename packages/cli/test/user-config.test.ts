@@ -232,3 +232,35 @@ describe('生成参数走凭证同链（spec/llm-transport.md「请求体生成�
     expect('DALUO_LLM_TEMPERATURE' in env).toBe(false)
   })
 })
+
+/**
+ * **线协议** `DALUO_LLM_PROTOCOL` 走凭证同链（`X-02`）。
+ *
+ * 为什么单列一条：这个函数的纪律原话是「漏一个键 ⇒ 那个旋钮在产品入口上就是空壳」，
+ * 而它此前就漏过（`DALUO_LLM_RESPONSE_FORMAT`）。协议的后果更隐蔽——只写在项目 `.env` 里时，
+ * TUI 切模型会把选择**静默丢掉**，切完回到 openai，用户只会看到「怎么又 404 了」。
+ */
+describe('线协议走凭证同链（X-02）', () => {
+  it('[AC-6] ★ 只在项目 `.env` 里写 ⇒ `resolveLlmEnv` 必须带出来', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    await writeFile(join(cwd, '.env'), 'DALUO_LLM_PROTOCOL=anthropic\n', 'utf8')
+    const r = await resolveLlmEnv({ cwd, configHome: home, processEnv: {} })
+    expect(r.DALUO_LLM_PROTOCOL).toBe('anthropic')
+  })
+
+  it('★ `process.env` 优先于 `.env`（与凭证同一条优先级链）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    await writeFile(join(cwd, '.env'), 'DALUO_LLM_PROTOCOL=anthropic\n', 'utf8')
+    const r = await resolveLlmEnv({ cwd, configHome: home, processEnv: { DALUO_LLM_PROTOCOL: 'openai' } })
+    expect(r.DALUO_LLM_PROTOCOL).toBe('openai')
+  })
+
+  it('★ 都没写 ⇒ 不出现这个键（缺省 openai，零回归）', async () => {
+    const cwd = await tempDir()
+    const home = await tempDir()
+    const r = await resolveLlmEnv({ cwd, configHome: home, processEnv: {} })
+    expect('DALUO_LLM_PROTOCOL' in r).toBe(false)
+  })
+})
