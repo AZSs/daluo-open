@@ -53,6 +53,7 @@ import { useLlmBudget } from './llm-budget.ts'
 import type { ModelChoice } from './models.ts'
 import { 关旧鼠标, 关鼠标, 开鼠标, 处理滚轮, 是鼠标序列, 滚动消息区 } from './mouse.ts'
 import { use鼠标选中 } from './selection.ts'
+import { 数据摘要 } from './tool-data.ts'
 import { 是Shell输入, shellActions } from './shell-mode.ts'
 import { useDraftTools } from './draft.ts'
 import type { Theme } from './theme.ts'
@@ -572,7 +573,11 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       // 次序是「先说的话 → 工具卡 → 后说的话」，flush 就是把这个次序钉住。
       // 工具开始（刀3）+ 记下开始时间（刀85）：状态栏要报「这个工具跑了多久」
       (e) => { flushStream(); const at = Date.now(); setModel((m) => pushToolCall(m, { ...e, at })) },
-      (e) => { flushStream(); setModel((m) => resolveTool(m, e.toolCallId, e.ok, e.preview)) }, // 工具结果（刀3 / 正文预览刀13）
+      (e) => {
+        flushStream()
+        // 结构化摘要（`X-01`）：工具给了 `data` 就先铺一行结论；没有就与改动前逐字一致
+        setModel((m) => resolveTool(m, e.toolCallId, e.ok, e.preview, 数据摘要(e.data)))
+      }, // 工具结果（刀3 / 正文预览刀13）
       附图, // 用户附的图（刀72）：事件里只记引用，字节已在 `.daluo/tool-results/user-images/`
       (e) => setModel((m) => 记代理用量(m, e.agent.id, e)), // 子执行体每轮 usage（活动面板的 ↓tokens）
     ).then(

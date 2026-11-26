@@ -177,7 +177,11 @@ export async function executeCall(
   progress?: {
     onToolCall?: (e: { toolCallId: string; toolName: string; summary: string }) => void
     /** `preview`（刀13）= 结果**正文**预览：口径与理由见 `结果展示预览`（那是唯一一处算法）。 */
-    onToolResult?: (e: { toolCallId: string; toolName: string; ok: boolean; summary: string; preview: string }) => void
+    /**
+     * `data`（`X-01`）：工具自报的结构化载荷，给**渲染层**做一行摘要（`spec/tool-result-data.md`）。
+     * 可选 ⇒ 老宿主逐字不变；core 不解释它（形状由产出工具与渲染层约定）。
+     */
+    onToolResult?: (e: { toolCallId: string; toolName: string; ok: boolean; summary: string; preview: string; data?: unknown }) => void
   },
   /**
    * 结构化权限确认通道（`spec/permission-response.md`）：**优先于** `askUser`（布尔旧路）。
@@ -240,10 +244,14 @@ export async function executeCall(
     exitSemantics?: ExitSemantics,
     falseGreen?: FalseGreenEvidence,
     unchanged?: true,
+    data?: unknown,
   ): ToolCallResult => {
     const ok = !toolResultFailed(output)
     const preview = 结果展示预览(output, call.toolName, (images?.length ?? 0) > 0)
-    progress?.onToolResult?.({ toolCallId: call.toolCallId, toolName: call.toolName, ok, summary, preview })
+    progress?.onToolResult?.({
+      toolCallId: call.toolCallId, toolName: call.toolName, ok, summary, preview,
+      ...(data === undefined ? {} : { data }),
+    })
     return {
       toolCallId: call.toolCallId,
       ...budgetMeta,
@@ -257,6 +265,8 @@ export async function executeCall(
       // 等待自报（spec/repeat-reminder.md 决策 10）：与上面两位同理——它是**判定事实**（两层重复门
       // 据此决定「这算不算打转」），不能挂在会被预算换成 stub 的 output 上，也不该让结果预算改写它。
       ...(unchanged === true ? { unchanged: true as const } : {}),
+      // 结构化载荷（`X-01`）：与上面三位同理不过预算；**不喂 LLM**（`to-llm` 不是它的读者）
+      ...(data === undefined ? {} : { data }),
     }
   }
 
@@ -465,6 +475,8 @@ export async function executeCall(
     // 等待自报：被后置钩子拦成 error 时同样丢掉——error 结果不可能「世界没变」，留着会让下一个
     // 同指纹调用被豁免（把一次真实的失败当成等待，正是本刀要堵的反向假绿）。
     outcome.kind === 'success' && post.kind !== 'block' ? outcome.unchanged : undefined,
+    // 结构化载荷（`X-01`）：拦成 error 时丢掉——与上面三条同一条纪律（自相矛盾的组合不许留）。
+    outcome.kind === 'success' && post.kind !== 'block' ? outcome.data : undefined,
   )
 }
 
@@ -536,6 +548,8 @@ interface ToolCallResult {
   falseGreen?: FalseGreenEvidence
   /** 等待自报（`ToolOutcome.success.unchanged`）：本批执行后回喂重复追踪器。不过结果预算。 */
   unchanged?: true
+  /** 结构化载荷（`ToolOutcome.success.data`，`X-01`）：只给渲染层，不过结果预算、不喂 LLM。 */
+  data?: unknown
 }
 
 export function createToolDispatchStep(config: {
@@ -785,6 +799,7 @@ export function createToolDispatchStep(config: {
         const 语义 = executions[i]?.exitSemantics
         const 假绿 = executions[i]?.falseGreen
         const 在等 = executions[i]?.unchanged
+        const 载荷 = executions[i]?.data
         const 工具 = tools.get(calls[i]!.toolName)
         const 呈现 = 工具?.present === undefined ? undefined : 工具.present((calls[i]!.input ?? {}) as Record<string, unknown>)
         await log.append({
@@ -799,6 +814,7 @@ export function createToolDispatchStep(config: {
           ...(语义 === undefined ? {} : { exitSemantics: 语义 }), // 同上：退出码语义不过预算
           ...(假绿 === undefined ? {} : { falseGreen: 假绿 }), // 同上：假绿证据不过预算
           ...(在等 === undefined ? {} : { unchanged: 在等 }), // 同上：等待自报不过预算（重复门读它）
+          ...(载荷 === undefined ? {} : { data: 载荷 }), // 同上：结构化载荷不过预算、不喂 LLM（X-01）
         })
         seq += 1
       }

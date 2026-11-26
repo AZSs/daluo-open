@@ -96,6 +96,11 @@ export interface TuiEntry {
   toolStartedAt?: number
   /** 工具结果正文预览（刀13）：core 侧 `previewOf` 已裁过（头+省略标记+尾），壳只折叠与着色。 */
   toolPreview?: string
+  /**
+   * 工具结果的**结构化摘要**（`X-01`）：有它就先铺一行结论（`exit 0 · 42 行输出`），正文照旧在下面。
+   * 缺省 ⇒ 与改动前逐字一致（零回归）。
+   */
+  toolDataSummary?: string
   /** 该卡片正文是否展开（刀13，`Ctrl+O` 切换）；缺省 = 折叠。 */
   toolExpanded?: boolean
   /** 思维链是否展开（刀15，同一把 `Ctrl+O`）；缺省 = 折叠。 */
@@ -309,7 +314,7 @@ export function pushToolCall(
  * 工具结果：按 `toolId` 就地把最近的同名 running 行改为 ok/fail（找不到则忽略），并挂上**正文预览**（刀13）。
  * `preview` 缺省空串 = 只有状态没有正文（不解正文的宿主）；新结果一律**从折叠起**（展开状态是人的当下意图，不跨卡复用）。
  */
-export function resolveTool(model: TuiModel, toolCallId: string, ok: boolean, preview = ''): TuiModel {
+export function resolveTool(model: TuiModel, toolCallId: string, ok: boolean, preview = '', dataSummary?: string): TuiModel {
   // 父调用收尾 ⇒ 它派的子执行体活动行一起撤（2026-11-25）：那一行描述的是「它还在跑」。
   // **先撤**（与找不找得到那条 running 行无关）：结果晚到 / 那条卡已经被清掉时，活动行同样该消失。
   const 撤过: TuiModel = model.agents.some((a) => a.parentCallId === toolCallId)
@@ -318,7 +323,13 @@ export function resolveTool(model: TuiModel, toolCallId: string, ok: boolean, pr
   for (let i = 撤过.entries.length - 1; i >= 0; i--) {
     const e = 撤过.entries[i]
     if (e !== undefined && e.role === 'tool' && e.toolId === toolCallId && e.toolStatus === 'running') {
-      const 换 = { ...e, toolStatus: ok ? 'ok' as const : 'fail' as const, toolPreview: preview, toolExpanded: false }
+      const 换 = {
+        ...e,
+        toolStatus: ok ? 'ok' as const : 'fail' as const,
+        toolPreview: preview,
+        toolExpanded: false,
+        ...(dataSummary === undefined ? {} : { toolDataSummary: dataSummary }),
+      }
       return { ...撤过, entries: [...撤过.entries.slice(0, i), 换, ...撤过.entries.slice(i + 1)] }
     }
   }
@@ -485,7 +496,7 @@ function toolLines(e: TuiEntry, 主题: Theme, 宽?: number): string[] {
   const g = e.toolStatus === 'fail' ? GLYPH.fail : e.toolStatus === 'ok' ? GLYPH.ok : GLYPH.running
   // 主面板只有主代理的工具行（子执行体的不进流，见 `pushToolCall`）⇒ 字形与标签不再分支。
   const 头 = 挂标(mark(g), CONTINUATION, `${e.toolName ?? ''}${e.toolSummary ? ` ${e.toolSummary}` : ''}`, 宽)
-  return [...头, ...toolPreviewLines(toolCardRows(e.toolPreview ?? '', e.toolExpanded === true), 主题, 宽)]
+  return [...头, ...toolPreviewLines(toolCardRows(e.toolPreview ?? '', e.toolExpanded === true, e.toolDataSummary), 主题, 宽)]
 }
 
 /**

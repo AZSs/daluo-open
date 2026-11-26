@@ -154,10 +154,10 @@ export const ToolResultSchema = BaseEventSchema.extend({
    * 图引用不该被预算改写——它是「图在哪」的事实。
    */
   images: z.array(ToolResultImageSchema).optional(),
-  /**
-   * 呈现元数据（spec/session-event.md 演进节 + tool-registry.md）：**工具自己**给出的人话标题
-   * （`present(input)` 的结果；纯函数 ⇒ 重放一致）。**可选**：没给就由呈现层从参数猜（老行为不破）。
-   */
+  /** **结构化载荷**（`X-01`）：工具自报、给渲染层看的事实；可选、不喂 LLM、与 `output` 分开（见 spec）。 */
+  data: z.unknown().optional(),
+  /** 呈现元数据（`spec/session-event.md` + `tool-registry.md`）：工具自己给的人话标题（`present(input)`
+   *  的结果；纯函数 ⇒ 重放一致）。可选：没给就由呈现层从参数猜（老行为不破）。 */
   present: z.object({ title: z.string(), kind: z.string().optional() }).optional(),
   /**
    * **退出码语义**（演进 2026-09-21，spec/tools.md「退出码不是布尔」/ G2-20，bash 产出）。

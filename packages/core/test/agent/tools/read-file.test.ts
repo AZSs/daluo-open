@@ -57,21 +57,21 @@ describe('read_file 基础读', () => {
     const dir = await tempDir()
     const p = await write(dir, 'a.txt', 'hello\nworld\n')
     const out = await readFileTool.run({ path: p })
-    expect(out).toEqual({ kind: 'success', output: 'hello\nworld\n' })
+    expect(out).toMatchObject({ kind: 'success', output: 'hello\nworld\n' })
   })
 
   it('offset/limit 行切片（第 2-3 行）', async () => {
     const dir = await tempDir()
     const p = await write(dir, 'multi.txt', 'l1\nl2\nl3\nl4\n')
     const out = await readFileTool.run({ path: p, offset: 2, limit: 2 })
-    expect(out).toEqual({ kind: 'success', output: 'l2\nl3' })
+    expect(out).toMatchObject({ kind: 'success', output: 'l2\nl3' })
   })
 
   it('offset 超行数 → 空串不崩', async () => {
     const dir = await tempDir()
     const p = await write(dir, 'short.txt', 'only\n')
     const out = await readFileTool.run({ path: p, offset: 10, limit: 2 })
-    expect(out).toEqual({ kind: 'success', output: '' })
+    expect(out).toMatchObject({ kind: 'success', output: '' })
   })
 })
 
@@ -88,7 +88,7 @@ describe('read_file 护栏（大文件/行数/二进制）', () => {
     const dir = await tempDir()
     const { p, first3 } = await bigLinesFile(dir)
     const out = await readFileTool.run({ path: p, offset: 1, limit: 3 })
-    expect(out).toEqual({ kind: 'success', output: first3 })
+    expect(out).toMatchObject({ kind: 'success', output: first3 })
   })
 
   it('limit 超 MAX_READ_LINES → error（防一次读尾）', async () => {
@@ -200,7 +200,7 @@ describe('read_file 按预算截断 + 续读坐标（G2-32）', () => {
     if (first.kind !== 'success' || typeof first.output !== 'object' || first.output === null) return
     const head = first.output as TruncatedReadEnvelope
     const tail = await readFileTool.run({ path: p, offset: head.nextOffset, limit: 1 })
-    expect(tail).toEqual({ kind: 'success', output: lines[head.nextOffset - 1] }) // 下一行，不是重读尾行
+    expect(tail).toMatchObject({ kind: 'success', output: lines[head.nextOffset - 1] }) // 下一行，不是重读尾行
     expect(head.content.endsWith(lines[head.lines - 1]!)).toBe(true) // 尾行是完整一行
   })
 

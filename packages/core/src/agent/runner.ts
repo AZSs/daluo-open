@@ -341,7 +341,7 @@ export interface RunInput {
    */
   onToolCall?: (event: { toolCallId: string; toolName: string; summary: string; agent?: ToolEventAgent }) => void
   /** 工具执行结束回调（G2）：含成败——失败也外发（不静默）。`preview` = 结果正文预览（刀13）。 */
-  onToolResult?: (event: { toolCallId: string; toolName: string; ok: boolean; summary: string; preview: string; agent?: ToolEventAgent }) => void
+  onToolResult?: (event: { toolCallId: string; toolName: string; ok: boolean; summary: string; preview: string; data?: unknown; agent?: ToolEventAgent }) => void
   /** 每轮实测 usage（子运行经 `runSubagent` 接上、再由 `onAgentUsage` 带归属回传；主 run 不传）。 */
   onUsage?: (u: { promptTokens: number; completionTokens: number; cachedTokens?: number }) => void
   /** 子执行体的 usage（带归属）；`静默` 的后台子运行不发（它不属于当前屏上的活动面板）。 */
@@ -711,7 +711,7 @@ export class AgentRunner {
           : {}),
         ...(input.onToolResult !== undefined || 子结果 !== undefined
           ? {
-            onToolResult: (e: { toolCallId: string; toolName: string; ok: boolean; summary: string; preview: string }) => {
+            onToolResult: (e: { toolCallId: string; toolName: string; ok: boolean; summary: string; preview: string; data?: unknown }) => {
               子结果?.(e)
               if (静默 !== true) input.onToolResult?.({ ...e, agent: 归属 })
             },

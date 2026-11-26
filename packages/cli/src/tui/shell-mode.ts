@@ -20,6 +20,7 @@
  * 看不见会话历史、也不回写任何东西，所以「模型看不到」说的是**对话**，不是「没有任何 LLM 见过它」。
  */
 import { finishAssistant, pushSystem, pushToolCall, resolveTool, submitUser, type TuiModel } from './screen.ts'
+import { 数据摘要 } from './tool-data.ts'
 
 /** 前缀（与同类一致：`!` 开头即 shell；`/` 已归命令，两条互斥）。 */
 export const SHELL_PREFIX = '!'
@@ -67,7 +68,7 @@ export interface ShellHost {
   跑: (
     命令: string,
     onToolCall: (e: { toolCallId: string; toolName: string; summary: string }) => void,
-    onToolResult: (e: { toolCallId: string; toolName: string; ok: boolean; preview: string }) => void,
+    onToolResult: (e: { toolCallId: string; toolName: string; ok: boolean; preview: string; data?: unknown }) => void,
   ) => Promise<{ ok: boolean; 耗时毫秒: number }>
 }
 
@@ -89,7 +90,7 @@ export function shellActions(host: ShellHost): { 提交: (原文: string) => voi
         命令,
         // 同一张工具卡（刀3）：折起 / `Ctrl+O` 展开 / ✓✗ / 正文预览全复用屏那一套（刀13）
         (e) => host.落((m) => pushToolCall(m, e)),
-        (e) => host.落((m) => resolveTool(m, e.toolCallId, e.ok, e.preview)),
+        (e) => host.落((m) => resolveTool(m, e.toolCallId, e.ok, e.preview, 数据摘要(e.data))),
       ).then(
         (r) => {
           host.落((m) => finishAssistant(m, '')) // 收 busy（空正文 ⇒ 不落第二条条目，见 screen.ts）

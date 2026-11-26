@@ -37,6 +37,10 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
    * `U-02` 那一节里）——闸因此接受 **`##` 或 `###`** 两种级别。
    */
   { spec: 'spec/tui.md', 测试: ['packages/cli/test/tui-selection.test.ts', 'packages/cli/test/tui-copy.test.ts'] },
+  {
+    spec: 'spec/tool-result-data.md',
+    测试: ['packages/core/test/agent/tool-result-data.test.ts', 'packages/cli/test/tui-tool-data.test.ts'],
+  },
 ]
 
 /** 受检面下限：清单不能塌陷成空（空集上的真命题）。 */

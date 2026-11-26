@@ -42,7 +42,7 @@
 | `B-01` | 产物 / 宿主边界闸（宿主导入面 + 策展面闭包） | P2 | 小-中 | ✅ 2026-11-26 |
 | `W-01` | `rewind` 的 checkpoint 语义对照 | P2 | 中 | ✅ 2026-11-26（结论：**不用改**，已补实测判据） |
 | `D-01` | spec 模板：用户故事 + 编号验收场景（可机检） | P2 | 小 | ✅ 2026-11-26 |
-| `X-01` | 工具结果 `data` 结构化 + 每工具渲染器 | P2 | 中-大 | 未开始（须先改契约 spec） |
+| `X-01` | 工具结果 `data` 结构化 + 渲染器 | P2 | 中-大 | ✅ 2026-11-26（第一版：契约字段 + 3 工具 + TUI 摘要行；web 未接） |
 | `X-02` | 多协议传输（Anthropic Messages / OpenAI Responses） | P2 | 中 | 重估（原裁定「不做」，理由已变） |
 | `X-03` | mods（CC 同款插件 UI 魔改） | P3 | 大 | 参考实现已在 wave；大罗未做 |
 | `X-04` | `/subtask`：把当前对话派给后台 fork | P3 | 中 | 未开始 |
@@ -245,6 +245,45 @@ spec 说「加载结果写 policy 不拦」与实现相反 · 「先列者胜」
 
 **判据**：`skill.test.ts` K-01 段 **12 条** + `skill-tool.test.ts` **3 条** + `subagent-roles.test.ts` **2 条**（档白名单认别名）。
 **变异验证 12 处**逐个变红后还原。
+
+### `X-01` 工具结果 `data` 结构化 + 渲染器 ✅ 第一版已完成（2026-11-26）
+
+**缺口**：工具结果只有 `output`（给模型的文本）。渲染层想显示「这活儿跑成什么样」只能**猜文本**——
+`bash` 卡铺 stdout 第一行（常是空行/噪音），`grep` 卡铺一行命中而不是「命中 12 处 / 5 个文件」。
+
+**spec 先行**：`spec/tool-result-data.md`（用户故事 + AC-1..AC-5 + 5 条决策 + 4 条「不做」+ 边界）。
+
+**落地**：
+
+- 契约：`tool/result.data?: unknown`（**可选**、**不喂 LLM**、**与 `output` 分开**——output 过结果预算，
+  结构化事实不该被字数改写，与 `exitSemantics`/`falseGreen`/`unchanged` 同一条理由）；
+  `ToolOutcome.success.data` → `ToolCallResult.data` → 事件（**被后置钩子拦成 error 时丢掉**，与另三条同纪律）。
+- 工具：`bash`（`{code, lines}`）· `read_file`（`{path, bytes, lines, partial?}`）·
+  `grep`（`{pattern, hits, files, truncated?}`）；其余工具**不给**（不为了统一而编造结构）。
+- 渲染：`cli/src/tui/tool-data.ts` 的 `数据摘要(data)`（纯函数，**认不出就 `undefined`** ⇒ 回落文本）；
+  工具卡有摘要就先铺 `· exit 0 · 42 行输出` 一行，正文折行行为**不变**。
+
+**第一轮审查 5 个 P1**（已全修）：①`read_file.data.bytes` 用重编码长度 ≠ 磁盘字节数（**带 BOM / 非 UTF-8
+全报错**）→ 改用 `字节.length`；②`partial` 任何窗口读都恒标「片段」、`lines` 是全文行数却与「片段」并排、
+**截断信封路径完全没有 data** → 只有「真片段」才标、截断信封也带 data；③spec 与实现分叉（`read_file` 该是
+`partial` 不是 `truncated`，`bash` 从未产出 `truncated`）→ spec 按实现改；④「后置钩子拦成 error 时 data 丢掉」
+**无判据**（形参是死的）→ 补一条真 `postExecute` block 用例；⑤AC-2 判据只搜 `"bytes"`（bash/grep 泄漏会假绿）
+→ 同时搜 `"data"` / `"lines"`。
+
+**第二轮审查 3 个 P1**（已全修）：①**bash 否定退出码出口没有 data**（`grep -q`/`diff`/`test` 那些最常见的
+「答案是『没有』」反而没摘要）→ 补上；②`lines` 把 `sandboxNotes`/备份说明算进去了、零输出报 1 行 →
+新增 `输出行数()`（基于 `renderOutput` 原文，结尾换行不算多一行）；③判据是假阴性（`grep.files` 用 `>=`、
+`lines` 用 `>=`、没测展开态）→ 改成**精确值** + 补展开态用例。
+
+**判据**：`packages/core/test/agent/tool-result-data.test.ts` **11 条**（三工具形状 / `data` 进事件可读回 /
+**不进 to-llm**（三个键）/ **拦截时丢掉** / BOM 字节数 / `partial` 三态）+ `packages/cli/test/tui-tool-data.test.ts`
+**8 条**。**变异验证 12 处**逐个变红后还原：三工具的 `data` 改名（各自红）· 摘要认不出也硬编 · 工具卡忽略摘要 ·
+拦截时仍留 data · bytes 用重编码长度 · partial 恒真/恒假 · 否定退出码不给 data · lines 用展示正文 ·
+`grep.files` 用命中数 · 展开态丢摘要。
+
+**如实记的边界**：①**web 未接**（工具卡仍按 `preview` 渲染，接 `data` 要另开一刀：`/live` 帧形状 + 组件）；
+②`data` 是 `unknown`、**不做 zod 形状校验**（错误形状由渲染层兜——加 zod 会让「加一个字段」变成契约迁移，
+   而读者只有像素）；③只给三件工具，其余卡片与改动前**逐字一致**（能力没铺开，不是行为退化）。
 
 ---
 

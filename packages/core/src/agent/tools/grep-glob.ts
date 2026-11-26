@@ -429,7 +429,20 @@ export const grepTool: Tool = {
         truncated,
         ...(notices.length > 0 ? { notice: notices.join(' ') } : {}),
       }
-      return { kind: 'success', output }
+      /**
+       * 结构化载荷（`X-01`，spec/tool-result-data.md）：工具卡该显示「命中 12 处 / 5 个文件」，
+       * 而不是把第一行命中内容铺上去。
+       */
+      return {
+        kind: 'success',
+        output,
+        data: {
+          pattern: String(pattern ?? ''),
+          hits: sorted.length,
+          files: new Set(sorted.map((m) => String((m as { path?: unknown }).path ?? ''))).size,
+          ...(truncated ? { truncated: true } : {}),
+        },
+      }
     } catch (error) {
       return { kind: 'error', message: error instanceof Error ? error.message : String(error) }
     }
