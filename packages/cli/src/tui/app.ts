@@ -217,6 +217,15 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    */
   const pending = useSyncExternalStore(props.prompt.subscribe, props.prompt.current, props.prompt.current)
   /**
+   * **mod 状态带**（`X-03`）：没装 mod 时给一对常量函数 + 空数组，`useSyncExternalStore` 会一直是同一个
+   * 快照（零重渲染、零渲染行）。装了 mod 时 mod 一变就通知重画。
+   */
+  const modBand = useSyncExternalStore(
+    props.modBand?.subscribe ?? 常量订阅,
+    props.modBand?.getSnapshot ?? 空快照,
+    props.modBand?.getSnapshot ?? 空快照,
+  )
+  /**
    * 队列（刀60）：回合跑着时按回车攒下来的那些话。
    *
    * `队列Ref` 是**同步副本**，不是冗余：`跑完一条` 在 `props.run(...).then` 里跑，那是**上一轮
@@ -330,7 +339,13 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   // 队列条（刀60）：队空时**一行都不占**（`null`），队非空时占输入区上方一行——
   // 与提问块同理，它是一条「你有东西在等」的读数，不能挤掉消息区。
   const 队列行 = queueLine(队列, 内容宽)
-  const height = bodyHeight(termRows, editorRows + menuRows + 提问行数 + (队列行 === null ? 0 : 1) + agentLines(model.agents, Date.now(), formatTokens).length) // 末项 = 子执行体活动面板行数（2026-11-25）
+  /**
+   * **mod 状态带的行数必须进高度预算**（`X-03` 第一轮审查 P0）：`frameView` 会无条件把它摞进去，
+   * 而消息区的 `height`（滚动、翻页、命中）全按这里算——不进预算就是「装个 mod 版式全错、底部被挤」。
+   * store 侧还有总行数封顶（`MOD_BAND_MAX_LINES`），两处一起才闭合。
+   */
+  const 状态带行数 = modBand.length
+  const height = bodyHeight(termRows, editorRows + menuRows + 提问行数 + (队列行 === null ? 0 : 1) + agentLines(model.agents, Date.now(), formatTokens).length + 状态带行数) // 末项两类 = 子执行体活动面板行数（2026-11-25）+ mod 状态带行数（X-03）
   // 右侧预览栏（issue #89）：模型 open_file 请求 → 非模态侧栏；输入区与消息区滚动状态都不动。
   const 预览 = use预览({ 会话文件: 会话.logFile, 高: height })
   const 会话文件Ref = useRef(会话.logFile)
@@ -860,5 +875,9 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
 
   // 根布局（刀18 的栅格 + 刀23 的钉底）搬在 `frame.ts`（刀85：本文件顶着 800 行红线）：
   // 这一块只按次序把五段摞起来，不碰组件里任何 state。它的 doc 注释跟着一起搬了。
-  return frameView({ 表头, body, menu, prompt, inputRows, status, 队列行, 代理活动: model.agents, busy, 内容宽, 主题, 预览: 预览视图 })
+  return frameView({ 表头, body, menu, prompt, inputRows, status, 队列行, 代理活动: model.agents, busy, 内容宽, 主题, 预览: 预览视图, modBand })
 }
+
+/** 没装 mod 时的订阅器（什么都不发生）与空快照（**同一个引用**：否则每帧都被当成「变了」）。 */
+const 常量订阅 = (): (() => void) => () => {}
+const 空快照 = (): readonly string[] => []

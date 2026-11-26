@@ -1,0 +1,81 @@
+/**
+ * **mod 状态带的宿主侧**（`X-03`，spec/mods.md 决策 4 / 4′）：**加载时一次快照** + 一个「谁变了」的通知。
+ *
+ * 一期没有异步能力（沙箱里连 `Promise` 都删了），所以这张表**只会被加载期写一次**；
+ * 通知机制留着是为了「以后有刷新入口时不必改这层」，但现在没有任何东西会触发第二次 `设`。
+ *
+ * 为什么不是「mod 推树、TUI 直接收」：TUI 是 React（Ink），它只在 state 变化时重画；
+ * 而 mod 的调用发生在任意时刻（甚至不在 React 的提交阶段）。所以这里只持两样东西：
+ * ①**当前要画的树**（`拉()` 每次都现算，不缓存渲染结果——与 wave 的 `revision` 同思路，
+ * 一期没做 revision：树只有一棵、宿主只有一端）；②一个订阅器（变了就通知 TUI 重画）。
+ *
+ * **进程内运行态**（原则 1 豁免）：这里面没有一个字节是会话真相，进程死即灭。
+ */
+import { ModTreeError, 树文本行, type ModTreeNode } from './tree.ts'
+
+export interface ModBandState {
+  /** 每个 mod 当前报的树（按 mod id 排序输出，顺序稳定 ⇒ 快照可比较）。 */
+  树s: Map<string, ModTreeNode>
+  /** 坏掉的 mod（id → 一句话原因）：**留在面上**，不静默跳过。 */
+  坏的: Map<string, string>
+}
+
+/**
+ * 状态带的**总行数上限**（`X-03` 第一轮审查 P0）：状态带挤掉消息区是「装个 mod 就版式坏掉」的形态，
+ * 而 mod 是用户装的东西——它不该能改变主界面可用高度。超了就**如实折叠**（最后一行说明还剩几条）。
+ */
+export const MOD_BAND_MAX_LINES = 2
+
+export function createModBandStore() {
+  let 状态: ModBandState = { 树s: new Map(), 坏的: new Map() }
+  const 订阅者 = new Set<() => void>()
+  let 快照行: readonly string[] = []
+  const 重算 = (): void => {
+    const 出: string[] = []
+    for (const id of [...状态.树s.keys()].sort()) {
+      出.push(...树文本行(状态.树s.get(id)))
+    }
+    for (const id of [...状态.坏的.keys()].sort()) 出.push(`⚠ mod ${id} 坏了：${状态.坏的.get(id) ?? '未知原因'}`)
+    快照行 = 出.length <= MOD_BAND_MAX_LINES
+      ? 出
+      : [
+        ...出.slice(0, MOD_BAND_MAX_LINES),
+        `…另有 ${String(出.length - MOD_BAND_MAX_LINES)} 行 mod 状态带未显示（上限 ${String(MOD_BAND_MAX_LINES)} 行）`,
+      ]
+  }
+  const 通知 = (): void => {
+    重算()
+    for (const f of 订阅者) f()
+  }
+  return {
+    /** 某个 mod 报出新树（`undefined` = 它不再画）。 */
+    设: (id: string, tree: ModTreeNode | undefined): void => {
+      const 新 = new Map(状态.树s)
+      if (tree === undefined) 新.delete(id)
+      else 新.set(id, tree)
+      const 坏 = new Map(状态.坏的)
+      坏.delete(id) // 能报出树就说明它好了
+      状态 = { 树s: 新, 坏的: 坏 }
+      通知()
+    },
+    /** 某个 mod 加载/调用失败：**记在面上**（`⚠` 行），不只是打日志。 */
+    记坏: (id: string, 原因: string): void => {
+      const 坏 = new Map(状态.坏的)
+      坏.set(id, 原因)
+      状态 = { ...状态, 坏的: 坏 }
+      通知()
+    },
+    /** TUI 每帧拉一次（返回**同一个数组引用**直到下一次变化——Ink 的快照要求）。 */
+    快照: (): readonly string[] => 快照行,
+    订阅: (f: () => void): (() => void) => {
+      订阅者.add(f)
+      return () => { 订阅者.delete(f) }
+    },
+    /** 测试/诊断用：当前的 mod 清单。 */
+    mods: (): string[] => [...状态.树s.keys()].sort(),
+  }
+}
+
+export type ModBandStore = ReturnType<typeof createModBandStore>
+
+export { ModTreeError }

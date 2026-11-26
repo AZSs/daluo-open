@@ -20,6 +20,7 @@ import { createElement as h } from 'react'
 import { Box, Text } from 'ink'
 
 import { PAGE_MARGIN, divider } from './layout.ts'
+import { displayWidth } from './text-width.ts'
 import { agentLines, type AgentActivity } from './screen.ts'
 import { formatTokens } from './status-bar.ts'
 import type { Theme } from './theme.ts'
@@ -40,6 +41,8 @@ export interface FrameInput {
   busy: boolean
   内容宽: number
   主题: Theme
+  /** **mod 状态带**（`X-03`）：输入框上方那几行；空数组/缺省 = 一行都不画（零回归）。 */
+  modBand?: readonly string[]
   /** 右侧预览栏（TUI 文件预览，issue #89）；`null`/缺省 = 没有。body 已按 `左宽` 折行。 */
   预览?: { readonly 行s: readonly { readonly text: string; readonly 目标: boolean }[]; readonly 预览宽: number; readonly 左宽: number } | null
 }
@@ -64,6 +67,11 @@ export function frameView(o: FrameInput): ReturnType<typeof h> {
         ),
       ),
     h(Box, { flexDirection: 'column' }, ...o.menu),
+    /**
+     * **mod 状态带**（`X-03`，spec/mods.md）：落在**输入框上方**、候选表下方（与 wave 的
+     * `AbovePrompt` 同位置）。空数组 ⇒ 一行都不画（没有 mod 的宿主要与改动前逐字一致）。
+     */
+    ...(o.modBand ?? []).map((line, i) => h(Text, { key: `mb${String(i)}`, color: 主题.色.次要 }, 裁到宽(line, o.内容宽))),
     h(Box, { flexDirection: 'column' }, ...o.prompt),
     ...agentLines(o.代理活动 ?? [], Date.now(), formatTokens).map((line, i) => h(Text, { key: `ag${String(i)}`, color: 主题.色.次要 }, line)),
     ...(o.队列行 === null ? [] : [h(Text, { color: 主题.色.次要 }, o.队列行)]),
@@ -72,4 +80,25 @@ export function frameView(o: FrameInput): ReturnType<typeof h> {
     h(Box, { flexDirection: 'column' }, ...o.inputRows),
     h(Text, { color: o.busy ? 主题.色.忙碌 : 主题.色.次要 }, o.status),
   )
+}
+
+/**
+ * 把一行裁到 `宽`（显示列）——**状态带必须自己裁**（`X-03` 第一轮审查 P1-a）：
+ * `app.ts` 的高度预算按「行数」算，而 Ink 会把超宽行**折成多行** ⇒ 实际占用 > 预算 ⇒ 消息区高度算错。
+ * 裁掉的部分如实给省略号（不静默少画）。
+ */
+function 裁到宽(line: string, 宽: number): string {
+  if (宽 <= 0) return line
+  // 一期状态带是单行短文本；按显示宽裁（`displayWidth` 与 TUI 其余部分同一把尺）
+  if (displayWidth(line) <= 宽) return line
+  const 限 = Math.max(1, 宽 - 1)
+  let 出 = ''
+  let 列 = 0
+  for (const 字 of line) {
+    const w = Math.max(0, displayWidth(字))
+    if (列 + w > 限) break
+    出 += 字
+    列 += w
+  }
+  return `${出}…`
 }

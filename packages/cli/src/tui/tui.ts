@@ -54,6 +54,8 @@ import { resolveTheme, THEME_CHOICES, 主题名 } from './theme.ts'
 import { 标题序列, 标题文案, 清标题序列, 完成提示序列, 进度序列 } from './terminal-osc.ts'
 import { 压缩设置读数 } from '../compact-settings.ts'
 import { 数据摘要 } from './tool-data.ts'
+import { 加载mods } from '../mods/loader.ts'
+import { createModBandStore } from '../mods/store.ts'
 import { cliVersion } from '../version.ts'
 
 
@@ -720,8 +722,27 @@ export async function tuiChat(argv: string[]): Promise<void> {
   // 关掉它，Ctrl+C 就作为普通按键进 useInput → app 转交 `interrupt.handleSigint()`。
   // 起手摆一次终端标题（刀20）：`daluo` / `daluo · <会话名>`——标签页上看得见自己开的是哪个会话。
   外提示(摆标题(false))
+  /**
+   * **mods**（`X-03`，spec/mods.md）：从 `<configHome>/mods` 加载一次，把状态带的
+   * `subscribe`/`getSnapshot` 交给 TUI。没有目录 / 没有 mod ⇒ 空快照（与改动前逐字一致）。
+   *
+   * 放在这里而不是装配层：mod 只影响**画**，它不该进 `setupSession`（那里是会话真相的装配点）。
+   */
+  /**
+   * **加载失败不许把 TUI 拖垮**（第一轮审查 P1-3）：这一层再包一次 catch，退化成语义明确的
+   * 「没有 mod」。`加载mods` 自己已经逐文件隔离，这里防的是它之外的东西（目录权限、平台差异）。
+   */
+  const mods = (() => {
+    try {
+      return 加载mods({ dir: join(userConfigDir(), 'mods'), 日志: (level, 文本) => { if (level !== 'log') process.stderr.write(`${文本}\n`) } })
+    } catch (e) {
+      process.stderr.write(`mods 加载失败（按没有 mod 继续）：${e instanceof Error ? e.message : String(e)}\n`)
+      return { 商店: createModBandStore(), 装上: [], 坏掉: [] }
+    }
+  })()
   const { unmount } = render(
     createTuiApp({
+      modBand: { subscribe: mods.商店.订阅, getSnapshot: mods.商店.快照 },
       meta: { model: 会话选择, plan: s.planMode, compact: s.compact, version: cliVersion() },
       // 起手要说出口的话（四条，判据都是「**你写的东西没生效**」）：
       // ① 设置**写错层级**（`spec/settings.md` 演进「顶层错位」）：写在顶层的 permission.rules
