@@ -49,6 +49,7 @@
 | `U-02` | TUI 选中**对齐 CC**（产品层可复刻） | P1 | 大 | ✅ 2026-11-26（阶段 1 六项 + 阶段 2 折行位图 + **双击后拖按词**；B 方案单元格渲染按触发条件不做） |
 | `U-03` | POPO 通道**跨进程单例**（一条消息只回一次） | P0 | 中 | ✅ 2026-11-26（实例锁 + 让路状态 + 有界重试；`spec/popo-channel.md`） |
 | `U-04` | `serve` SIGTERM 后不退：加收尾兜底 | P1 | 小 | ✅ 2026-11-26（**根因未定位**；四次复现都没出，已加 unref 兜底 + 卡住时点名句柄） |
+| `U-05` | `grep` 三种输出模式 + 上下文 + `multiline` + `offset`（对齐 CC） | P1 | 中 | ✅ 2026-11-26（**三轮 Claude Code 对抗审查**，共挖出 14 个真缺陷；详见 `spec/grep-glob.md`） |
 
 ### `T-02` SendUserFile ✅ 已完成（2026-11-26）
 
@@ -409,6 +410,36 @@ frame 渲染 2 / 位置 1 / 审查回归 4 / 高度预算 2 / 超宽裁剪 1 + �
 `export` 明确报错）；③**只同步、只在加载时报一次**（没有活读数——要「后台 3 个任务在跑」得先有子进程隔离）；
 ④**无热重载**（改 mod 要重启）；⑤**同步加载**拖慢启动（坏 mod 多时最坏 N×~200ms）；⑥**没有 e2e**
 （没有「真 CLI + 真终端」那条；`tui.ts` 接线只由类型与装配处保证）；⑦不做交互元素/事件钩子/多 surface。
+
+### `U-05` `grep` 补齐三种输出模式 + 上下文 + `multiline` + `offset` ✅（2026-11-26）
+
+**起因**（用户：「优化一下我们的工具吧，看看是不是和参考项目们不分伯仲了」）：把四家的工具面拉出来比了一遍。
+
+**参考项目的真实水平**：`codex` **故意只有** `shell` + `apply_patch` 等少数工具（没有 grep/glob/read/edit）；
+`deepseek-harness` 的 `grep` 只有 `pattern`/`path`/`include`（**比我们窄**）；`claudecode` 最宽
+（`output_mode` 三态 + `-A/-B/-C` + `multiline` + `offset` + `type`）。我们的 `read_file`/`edit`/`glob`
+还带了 CC 没有的（编辑降级匹配 + `instruction`、`exclude`、`respect_git_ignore`、`max_matches_per_file`、
+`rg` 缺席时的**非 UTF-8 补扫**）。
+
+**结论**：功能面**大体对齐、个别项还差**（`type` 没做，理由与触发条件写进 `spec/grep-glob.md`），不是「同级」。
+
+**做了什么**：`output_mode`（content / files_with_matches / count）+ `context`/`context_before`/`context_after`
++ `multiline` + `offset`；缺省仍是 `content`（零回归）。
+
+**三轮 Claude Code 对抗审查（真跑探针，不是读代码）挖出 14 个真缺陷，全部修掉并各留判据**：
+- 第一轮 5 条：`-` 开头模式被当 rg **选项**（`--files` 静默 0、`--pre=…` 报错）· `count` 数字被 `head_limit`
+  截断（300 报成 49）· 相邻命中丢 `before` · 兜底 `multiline` 静默 0 · 兜底搜单文件恒 0；
+- 第二轮 4 条：上下文窗口不看**行号距离** · 兜底把命中行当上下文 · 兜底 `multiline` 只给 `s`（丢 `m`）·
+  兜底单文件 + `include` 仍 0；
+- 第三轮 5 条 + 判据空洞：兜底遇命中行 `break` · 末尾空串当一行 · `after` 用起始行 · 多行命中行只算当前段 ·
+  聚合 `offset` **谎报截断** · 聚合丢了非 UTF-8 补扫 · 显式文件 + `include` 两条路不一致 ·
+  `submatches` 未展开（content 1 / count 2 自相矛盾）· 兜底搜不存在路径返回 0 · CRLF + `$` 分叉。
+
+**判据**：`grep-glob.test.ts` 新增 `U-05` 六节共 **29 条**（含 `AC-19`/`AC-22` 两组**逐字段对拍**：
+同一夹具 rg 路径 vs 兜底路径的 `output` 必须全等）。**14 处变异全红**（逐条记在 `spec/grep-glob.md`）。
+
+**如实记**：`type`（rg 的 `--type`）**没做**——它只对 rg 那条路有意义，兜底要另建「扩展名 ↔ 类型名」
+映射表且必然不全，反而制造新的两路分叉；触发条件已写进 spec。
 
 ### `U-04` `serve` 收到 SIGTERM 后不退（一次真机观察，根因未定位）✅ 已加兜底（2026-11-26）
 
