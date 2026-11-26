@@ -72,12 +72,18 @@ export function App() {
   // 分叉完成的落点/来源（模块 14）：切到新会话后弹一次说明；「回到源会话」要能跳回去。
   const [forkDone, setForkDone] = useState<ForkDoneInfo | null>(null)
   const thread = useThread(activeName, (帧) => {
-    if (帧.kind === '打开文件') {
+    if (帧.kind === '打开文件' || 帧.kind === '交付文件') {
       setDockOpen(true)
-      setOpenFileSignal({ path: 帧.path, line: 帧.line, ...(帧.rel === undefined ? {} : { rel: 帧.rel }), nonce: Date.now() })
+      // 交付文件与「打开文件」走**同一条**预览通道：差别只在语义（一个是定位、一个是产物）。
+      const line = 帧.kind === '打开文件' ? 帧.line : 0
+      setOpenFileSignal({ path: 帧.path, line, ...(帧.rel === undefined ? {} : { rel: 帧.rel }), nonce: Date.now() })
       return
     }
-    setNotice(`有 ${String(帧.dropped)} 条打开文件请求因界面不可见被丢弃（可在文件页签手动打开）`)
+    setNotice(
+      帧.丢的是 === '交付文件'
+        ? `有 ${String(帧.dropped)} 条交付请求因界面不可见被丢弃（产物仍在工作区里，可在文件页签手动打开）`
+        : `有 ${String(帧.dropped)} 条打开文件请求因界面不可见被丢弃（可在文件页签手动打开）`,
+    )
   })
 
   useEffect(() => {

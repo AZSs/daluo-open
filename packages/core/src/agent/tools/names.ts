@@ -6,6 +6,8 @@
 export const READ_FILE = 'read_file'
 /** 请求界面打开文件/行号（issue #89；不读内容）。 */
 export const OPEN_FILE = 'open_file'
+/** 把工作区里的文件**交付给用户**（`T-02`）：界面收到后预览/下载，工具不返回内容。 */
+export const SEND_FILE = 'send_file'
 export const WRITE_FILE = 'write_file'
 export const BASH = 'bash'
 export const EDIT = 'edit'

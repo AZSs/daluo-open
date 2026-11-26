@@ -39,23 +39,31 @@ export function applyLiveFrame(raw: unknown, 当前: LiveDeltaState): LiveDeltaS
  */
 export type 界面帧结果 =
   | { readonly kind: '打开文件'; readonly path: string; readonly line: number; readonly rel?: string }
-  | { readonly kind: '丢弃'; readonly dropped: number }
+  /** `T-02`：模型把产物**交付**给用户（页面直接打开它，与「打开文件」同一条预览通道，但语义是交付）。 */
+  | { readonly kind: '交付文件'; readonly path: string; readonly rel?: string; readonly size: number }
+  | { readonly kind: '丢弃'; readonly dropped: number; readonly 丢的是: '打开文件' | '交付文件' }
 
 export function 解析界面帧(raw: unknown): 界面帧结果 | null {
   if (raw === null || typeof raw !== 'object') return null
   const frame = raw as { ui?: unknown; uiDropped?: unknown }
   const ui = frame.ui
   if (ui !== null && typeof ui === 'object') {
-    const 请求 = ui as { kind?: unknown; path?: unknown; line?: unknown; rel?: unknown }
+    const 请求 = ui as { kind?: unknown; path?: unknown; line?: unknown; rel?: unknown; size?: unknown }
     if (请求.kind === '打开文件' && typeof 请求.path === 'string' && 请求.path !== '') {
       const line = typeof 请求.line === 'number' && Number.isFinite(请求.line) && 请求.line > 0 ? Math.floor(请求.line) : 0
       const rel = typeof 请求.rel === 'string' && 请求.rel !== '' ? 请求.rel : undefined
       return { kind: '打开文件', path: 请求.path, line, ...(rel === undefined ? {} : { rel }) }
     }
+    if (请求.kind === '交付文件' && typeof 请求.path === 'string' && 请求.path !== '') {
+      const rel = typeof 请求.rel === 'string' && 请求.rel !== '' ? 请求.rel : undefined
+      const size = typeof 请求.size === 'number' && Number.isFinite(请求.size) && 请求.size >= 0 ? Math.floor(请求.size) : 0
+      return { kind: '交付文件', path: 请求.path, ...(rel === undefined ? {} : { rel }), size }
+    }
     return null
   }
   if (typeof frame.uiDropped === 'number' && frame.uiDropped > 0) {
-    return { kind: '丢弃', dropped: Math.floor(frame.uiDropped) }
+    const 哪种 = (frame as { uiDroppedKind?: unknown }).uiDroppedKind === '交付文件' ? '交付文件' : '打开文件'
+    return { kind: '丢弃', dropped: Math.floor(frame.uiDropped), 丢的是: 哪种 }
   }
   return null
 }

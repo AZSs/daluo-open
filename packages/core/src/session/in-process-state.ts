@@ -95,6 +95,13 @@ export const IN_PROCESS_STATE: readonly InProcessStateEntry[] = [
   },
   {
     file: 'packages/core/src/agent/interface-requests.ts',
+    symbol: '交付单例',
+    kind: 'registry',
+    why: '「交付文件」流的进程级扇出（`T-02`）：工具发一条请求、宿主 UI 收到就预览/下载。'
+      + '与 `打开文件` 分开是因为语义不同（定位 vs 拿走产物）；同样是过程态——「交付过」这件事由工具的 tool/result 落日志。',
+  },
+  {
+    file: 'packages/core/src/agent/interface-requests.ts',
     symbol: '单例',
     kind: 'singleton',
     why: '惰性单例的界面请求流（issue #89）：只把「模型请求界面打开文件」扇出给宿主 UI（Web `/live` / TUI 预览面），'

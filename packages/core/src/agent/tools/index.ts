@@ -2,6 +2,7 @@
 import { bashTool } from './bash.ts'
 import { readFileTool } from './read-file.ts'
 import { openFileTool } from './open-file.ts'
+import { sendFileTool } from './send-file.ts'
 import { writeFileTool } from './write-file.ts'
 import { editTool } from './edit.ts'
 import { multieditTool } from './multiedit.ts'
@@ -15,7 +16,7 @@ import type { Tool } from '../tool.ts'
  * 注：**异步任务的查询/停止**不在此——查询是 runner 装配的 `task_list`（它要按可用来源汇总三类任务，
  * 见 tools/task-list.ts）；`task_stop`（bash 后台，始终可用）在列。subagent 的查询/停止同理由 runner 装。
  */
-export const daluoTools: Tool[] = [readFileTool, openFileTool, writeFileTool, bashTool, editTool, multieditTool, grepTool, globTool, createWebFetchTool(), taskStopTool]
+export const daluoTools: Tool[] = [readFileTool, openFileTool, sendFileTool, writeFileTool, bashTool, editTool, multieditTool, grepTool, globTool, createWebFetchTool(), taskStopTool]
 
-export { readFileTool, openFileTool, writeFileTool, bashTool, editTool, multieditTool, grepTool, globTool, taskStopTool, subagentStopTool }
+export { readFileTool, openFileTool, sendFileTool, writeFileTool, bashTool, editTool, multieditTool, grepTool, globTool, taskStopTool, subagentStopTool }
 export { createTaskListTool } from './task-list.ts'

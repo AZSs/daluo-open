@@ -41,6 +41,7 @@ import {
   type EditorState, type 编辑区图片,
 } from './editor.ts'
 import { 贴图能力 } from './paste-image.ts'
+import { 界面交付流 } from '@daluo/core/internal'
 import { helpLines, parseCommand } from './commands.ts'
 import { panelWindow, scrollPanel } from './panel.ts'
 import { matchHistory, searchHint, searchPreview, type SearchState } from './history-search.ts'
@@ -331,6 +332,8 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const height = bodyHeight(termRows, editorRows + menuRows + 提问行数 + (队列行 === null ? 0 : 1) + agentLines(model.agents, Date.now(), formatTokens).length) // 末项 = 子执行体活动面板行数（2026-11-25）
   // 右侧预览栏（issue #89）：模型 open_file 请求 → 非模态侧栏；输入区与消息区滚动状态都不动。
   const 预览 = use预览({ 会话文件: 会话.logFile, 高: height })
+  const 会话文件Ref = useRef(会话.logFile)
+  会话文件Ref.current = 会话.logFile
   const 预览视图 = 预览.视图(height, 内容宽)
 
   // 帮助面板（刀11）：**占用消息区**（同一块 body 区域），所以上面的 `height` 不用改。
@@ -349,6 +352,23 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const 滚动读数 = scrollReadout(显示模型, height, 主题, 内容宽) // 刀80（实现在 `screen.ts`）
   // 刀85/86（实现在 `live-readout.ts`）：忙或有工具在跑才订阅定时器，空闲时一个都不开。
   const 活读数 = useLiveReadout({ model, busy, ...(轮起 !== undefined ? { 起: 轮起 } : {}) })
+  /**
+   * **交付文件**（`T-02`）：模型把产物交给用户 ⇒ 直接开预览面给他看。
+   * 不在消息区另加回执——`send_file` 的工具结果本身就是那条记录（用户口径：不该有的文字不要有）。
+   */
+  // `预览.打开` 每次渲染都是新引用 ⇒ 用 ref 拿最新的那个，订阅只建一次（否则每帧重订一次）
+  const 预览打开Ref = useRef(预览.打开)
+  预览打开Ref.current = 预览.打开
+  useEffect(() => {
+    const 退订 = 界面交付流().订阅((req) => {
+      // 只认当前会话（`预览` 自己在订阅里也做同样的过滤，这里判一次是为了不去开别人的文件）
+      const 当前 = 会话文件Ref.current
+      if (当前 !== '' && req.会话 !== 当前 && !req.会话.endsWith(`/${当前}`)) return
+      void 预览打开Ref.current(req.path)
+    })
+    return 退订
+  }, [])
+
   // 刀94 鼠标拖选：内容顶 = 表头 1 行 + 分隔线 1 行 ⇒ 第 3 行起；左 = PAGE_MARGIN + 1（鼠标坐标是 1 基）。
   const 选中 = use鼠标选中({ model, height, 宽: 预览视图?.左宽 ?? 内容宽, 主题, 内容顶: 3, 内容左: PAGE_MARGIN + 1, 回执: (line) => setModel((m) => pushSystem(m, line)) })
 
