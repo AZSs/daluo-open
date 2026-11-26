@@ -84,6 +84,7 @@ function main(): void {
       engines?: { node?: string }
       exports?: Record<string, { types?: string; import?: string } | string>
       optionalDependencies?: Record<string, string>
+      sideEffects?: boolean
     }
     if (manifest.main !== './index.js' || manifest.types !== './index.d.ts') {
       throw new Error(`manifest 入口不对：main=${String(manifest.main)} types=${String(manifest.types)}`)
@@ -95,6 +96,13 @@ function main(): void {
     // dist 的 manifest 是**发布物的唯一真相**：源码树 `exports` 里的 `./package.json` 必须跟着走。
     // 漏了它就等于消费者 `import '@daluo/core/package.json'`（读版本 / engines 的常规做法）拿到
     // ERR_PACKAGE_PATH_NOT_EXPORTED——2026-10-21 真装 tarball 时撞出来的，旧闸只断言 `.` 抓不到。
+    /**
+     * **`sideEffects: false` 必须出现在发布物里**（`B-01` 第一轮审查 P0）：源码树那份写了不算数——
+     * 宿主装到的是 dist 这份 manifest；漏抄 = 打包器拿不到「这张图可以摇」的信号。
+     */
+    if (manifest.sideEffects !== false) {
+      throw new Error(`manifest 缺 "sideEffects": false（宿主打包器摇不掉没用到的图）：${JSON.stringify(manifest.sideEffects)}`)
+    }
     if (manifest.exports?.['./package.json'] !== './package.json') {
       throw new Error(`manifest exports 缺 './package.json'（消费者读不到包元数据）：${JSON.stringify(Object.keys(manifest.exports ?? {}))}`)
     }

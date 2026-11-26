@@ -150,6 +150,12 @@ export function 发布manifestOf(input: 发布manifest入参): Record<string, un
     ...(pkg.keywords ? { keywords: pkg.keywords } : {}),
     ...(pkg.publishConfig ? { publishConfig: pkg.publishConfig } : {}),
     type: 'module',
+    /**
+     * **`sideEffects: false` 必须抄进发布物**（`B-01` 第一轮审查 P0）：源码树那份写了不算数——
+     * 宿主装到的是 **dist 这份 manifest**，漏抄就等于打包器拿不到「这张图可以摇」的信号，
+     * wave 那次「整个 SDK 图连坐进产物」的问题照样在。
+     */
+    ...(pkg.sideEffects === false ? { sideEffects: false } : {}),
     main: './index.js',
     types: './index.d.ts',
     // `./package.json` 必须显式暴露：源码树的 exports 里有它，dist 这份漏了就等于消费者
