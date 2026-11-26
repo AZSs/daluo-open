@@ -118,6 +118,13 @@ export const TRUTH_READ_PATHS: readonly TruthReadPath[] = [
     why: '交互式会话入口：真正的还原在 runner 里，`RunInput.onTruncated` 那条接缝把末行残行写到终端。',
   },
   {
+    file: 'packages/cli/src/subtask.ts',
+    entry: 'EventLog.restore',
+    policy: 'fail-loud',
+    notice: 'throw',
+    why: '`/subtask` 要先算出**最后一个自包含锚点**再 fork：源会话若已损坏，宁可当场拒绝（用户看到一条明确错误、主线不受影响），也不该复制一份残缺前缀当子任务——那会让子任务在一个不完整的历史上跑，而它自己看不出来。',
+  },
+  {
     file: 'packages/cli/src/log.ts',
     entry: 'readTailEvents',
     policy: 'windowed',
