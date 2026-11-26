@@ -60,7 +60,13 @@ wave / CC 的做法是**同一个工具结果分两份**：给模型 `text`、�
 
 - **不做**「每个工具都必须给 data」：给不出来（或没必要）的工具继续只用文本，不为了统一而编造结构。
 - **不做** dispatch 侧的形状推断 / 归一化：谁产出谁定义，dispatch 只搬运。
-- **不做** web 侧的消费（第一版）：Web 工具卡现在按 `preview` 渲染，接 `data` 要另开一刀（`/live` 帧形状 + 组件）。
+- **不做** web 侧的消费（第一版）。**这条原先把理由写错了**（2026-11-26 用户问「为啥 web 不接」时核出来的）：
+  当时写的是「Web 工具卡按 `preview` 渲染，要改 `/live` 帧形状」——**不对**。Web 的工具卡走的是
+  **`/thread` 投影**，不是 `/live`：`tool/result` 事件经 `core/src/session/thread.ts:137` 的 `buildThread`
+  抄成 `ThreadToolCallData`（`packages/web/src/api.ts:232`，形状里**根本没有 `data` 字段**），
+  再由 `packages/web/src/components/Thread.tsx:95` 的 `工具标题` **从 `input` 反猜**
+  （`command` / `path` / `pattern` / `url` / `query` / `file_path`）。所以「web 没接」= **三层都没接**
+  （投影层没抄、契约层没字段、渲染层没位置），而不是「少画一行」。
 - **不做**「让模型看到 data」：见决策 2。
 
 ## 边界（如实记）
