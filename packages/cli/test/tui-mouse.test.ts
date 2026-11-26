@@ -5,7 +5,7 @@
  * 一次真 pty 只能量到「上滚一格」，量不到 `Shift+滚轮`、量不到「一个 chunk 里挤了好几格」。
  */
 import { describe, expect, it } from 'vitest'
-import { 关鼠标, 开鼠标, 是鼠标序列, 滚轮行数, 滚轮步长 } from '../src/tui/mouse.ts'
+import { 关旧鼠标, 关鼠标, 开鼠标, 是鼠标序列, 滚轮行数, 滚轮步长 } from '../src/tui/mouse.ts'
 
 describe('鼠标滚轮（mouse，刀49）', () => {
   it('★ 上滚 / 下滚：正负与 `scrollByLines` 的 delta 同号（正 = 往上看更早）', () => {
@@ -39,12 +39,20 @@ describe('鼠标滚轮（mouse，刀49）', () => {
   })
 
   it('开关序列成对且各一次：退出/交接时把终端还给用户（漏一条就会让普通 shell 里点不了鼠标）', () => {
-    expect(开鼠标).toContain('?1000h')
+    /**
+     * **`1002`（按住拖动上报）而不是 `1000`**：2026-11-26 用户实机反馈「拖选没有选中态」——
+     * `1000` 只报按下/松开/滚轮，拖动的移动事件收不到 ⇒ 选区恒零宽 ⇒ 屏上永远没有高亮
+     * （而双击是两个按下事件，于是表现成「多点几下就刷出一堆复制回执」）。
+     */
+    expect(开鼠标, '拖选需要按住拖动上报').toContain('?1002h')
+    expect(开鼠标, '不该退回只报按下的 1000').not.toContain('?1000h')
     expect(开鼠标, 'SGR 编码：没有它拿到的就是老式 X10（三个裸字节，ink 会当粘贴文本）').toContain('?1006h')
     expect(关鼠标).toContain('?1006l')
-    expect(关鼠标).toContain('?1000l')
-    expect(开鼠标.split('?').length, '开').toBe(3)
-    expect(关鼠标.split('?').length, '关').toBe(3)
+    expect(关鼠标).toContain('?1002l')
+    // 旧版 `1000` 的**关闭**序列仍保留：升级前它可能还开着，退出时要把终端还给用户
+    expect(关旧鼠标).toBe('\u001b[?1000l')
+    expect(开鼠标.split('?').length, '开：两条模式各一次').toBe(3)
+    expect(关鼠标.split('?').length, '关：两条模式各一次').toBe(3)
   })
 
   // 刀52：实机点一下消息区，输入区长出 `› [<0;21;33M[<0;21;33M`（按下 + 松开各一条）。

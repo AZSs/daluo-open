@@ -50,7 +50,7 @@ import { dialogMove, openDialog, type DialogItem, type DialogState } from './dia
 import { panelActions, type SwitchPayload } from './panels.ts'
 import { useLlmBudget } from './llm-budget.ts'
 import type { ModelChoice } from './models.ts'
-import { 关鼠标, 开鼠标, 处理滚轮, 是鼠标序列, 滚动消息区 } from './mouse.ts'
+import { 关旧鼠标, 关鼠标, 开鼠标, 处理滚轮, 是鼠标序列, 滚动消息区 } from './mouse.ts'
 import { use鼠标选中 } from './selection.ts'
 import { 是Shell输入, shellActions } from './shell-mode.ts'
 import { useDraftTools } from './draft.ts'
@@ -269,7 +269,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    */
   useEffect(() => {
     if (stdout === undefined || !stdout.isTTY) return
-    stdout.write(开鼠标)
+    stdout.write(关旧鼠标 + 开鼠标) // 先关旧版 `1000`（升级前它可能还开着），再开 `1002`+`1006`
     return () => { stdout.write(关鼠标) }
   }, [stdout])
 
@@ -735,6 +735,8 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
 
     // ⑦ 输入区编辑（刀8）：**映射表搬在 `editor.ts`**（刀72 搬出——本文件顶着 800 行红线）。
     if (key.escape) {
+      // 有选中时 Esc **先取消选中**（用户口径：拖选要看得见、要能取消）
+      if (选中.选区 !== null) { 选中.清除(); return }
       if (预览.数据 !== null) { 预览.关闭(); return }
       setEditor(clearEditor); setHistIdx(-1); return
     }

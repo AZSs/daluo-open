@@ -2887,7 +2887,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
    * ★ 刀49：**鼠标滚轮能滚**（用户实机反馈「内容无法滚动，只能展示一部分」）。
    *
    * 这一条的取证链是两级的，缺一不可：
-   * ① 程序真的**开了上报**（`?1000h`/`?1006h` 出现在字节流里）——alt screen 没有 scrollback，
+   * ① 程序真的**开了上报**（`?1002h`/`?1006h` 出现在字节流里；`1000` 收不到拖动事件）——alt screen 没有 scrollback，
    *    不开上报时终端把滚轮吞掉，按下去什么都不会发生（这不是「实现得不好」，是**没有任何交互**）；
    * ② 上报上来的序列**真的让屏动了**，且动的幅度是「一格 = 3 行」而不是整页。
    *
@@ -2909,7 +2909,8 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       const 号们 = (行: readonly string[]): number[] =>
         行.map((l) => /│\s*(\d+)\s*$/.exec(l)).filter((m): m is RegExpExecArray => m !== null).map((m) => Number(m[1]))
 
-      expect(tui.raw(), '★ ① 真开了鼠标上报（SGR：没有 1006 就是老式 X10，ink 会把三个裸字节当粘贴文本）').toContain('\u001b[?1000h')
+      // **`1002` 而不是 `1000`**（2026-11-26）：`1000` 收不到拖动中的移动事件 ⇒ 拖选恒零宽 ⇒ 屏上无高亮
+      expect(tui.raw(), '★ ① 真开了鼠标上报（SGR：没有 1006 就是老式 X10，ink 会把三个裸字节当粘贴文本）').toContain('\u001b[?1002h')
       expect(tui.raw(), '★ ① 同上：SGR 编码').toContain('\u001b[?1006h')
 
       await tui.发命令('!seq 1 200')
@@ -3006,7 +3007,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       tui.write('\u001b[<64;10;5M')
       await sleep(300)
       expect(tui.screen(), '滚轮序列同样不该在输入区留下残片').not.toContain('[<64;')
-      expect(tui.raw(), '鼠标上报仍开着（刀49 的 `?1000h`）').toContain('\u001b[?1000h')
+      expect(tui.raw(), '鼠标上报仍开着（刀49 的 `?1002h`，拖选需要拖动事件）').toContain('\u001b[?1002h')
     } finally {
       tui.kill()
       mock.close()
