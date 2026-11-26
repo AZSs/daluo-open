@@ -34,6 +34,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { name: 'compact', describe: '压缩会话历史（发给模型的那份；屏上对话与日志事件都不动）' },
   { name: 'context', describe: '上下文读数：窗口 / 当前压力 / 上一轮实测 / 压缩保留窗口（只读面板，读会话日志）' },
   // 刀76：屏上拖选只够这一屏（alt screen 没 scrollback、鼠标上报还抢拖动），按内容复制才够用
+  // （刀94 补：拖选**看得见**、成功后静默写剪贴板；屏上不再刷「已复制 N 字」那种行）
   { name: 'copy', args: '[<倒数第几条>|code|all]', describe: '复制内容到系统剪贴板：最后一条回复 / 倒数第几条 / 代码块 / 整份转写' },
   // 描述要与旁边那些**一样长**：帮助面板一行一条，长了就折行，把下面的键位表顶出首屏（刀62）
   { name: 'danger', args: '[on|off]', describe: '危险模式：绕过 Guardian 审查、档位钉 danger-full（本会话，要先确认）' },
@@ -65,7 +66,7 @@ export const KEY_BINDINGS: readonly { keys: string; action: string }[] = [
   { keys: '← / →', action: '光标移动（可跨行）' },
   { keys: 'PgUp / PgDn', action: '消息区整页上下；模态面板里翻一屏候选' },
   { keys: '滚轮 / 触控板', action: '消息区一格 3 行（帮助面板与模态面板里滚它们自己）' },
-  { keys: '左键拖选 / 双击', action: '拖选消息区文字，松手即写剪贴板；双击选整词（滚过去了的内容用 /copy）' },
+  { keys: '左键拖选 / 双击', action: '拖选消息区文字（松开后仍高亮，Esc 取消）；双击选整词；滚过去的用 /copy' },
   { keys: 'Ctrl+U / Ctrl+D', action: '输入非空：删到行首 / 前向删除；为空：消息区半页' },
   { keys: 'Ctrl+A / Ctrl+E', action: '行首 / 行尾' },
   { keys: 'Ctrl+K / Ctrl+W', action: '删到行尾 / 删前一个词' },

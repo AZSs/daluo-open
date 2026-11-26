@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
+import {
+  复制回执, 处置鼠标, 初始选态, type 鼠标事件, type 点, type 鼠标处置, type 选态,
+} from '../src/tui/selection.ts'
+
 import { bodyRows } from '../src/tui/chrome.ts'
 import {
   反色列区间,
@@ -147,5 +151,63 @@ describe('渲染接线：bodyRows 按绝对行号上反色', () => {
   it('★ 选区之外的行一个字节都不变（阴性对照）', () => {
     const 无 = bodyRows({ helpOpen: false, help: { lines: [] }, model: 模型(), height: 30, 宽: 20, 主题: DARK })
     expect(无.join('\n')).not.toContain(反色)
+  })
+})
+
+/**
+ * **鼠标状态机**（2026-11-26 用户实机反馈修正）：
+ * 「选中文字还是没有选中态」+「多次点击就出现一堆『已复制 N 字（pbcopy）』」。
+ * 钉三件：①松开之后**选区留着**（屏上才有高亮）；②成功复制**不产生任何回执**；③点一下不算选区。
+ */
+describe('鼠标状态机（处置鼠标）', () => {
+  const 按下 = (x: number, y: number, t = 0): 鼠标事件 => ({ 按钮: 0, x, y, 松开: false })
+  const 移动 = (x: number, y: number): 鼠标事件 => ({ 按钮: 32, x, y, 松开: false })
+  const 松开 = (x: number, y: number): 鼠标事件 => ({ 按钮: 0, x, y, 松开: true })
+  const 行 = ['第一行 abc def', '第二行 ghi', '第三行']
+  const 取行 = (r: number): string => 行[r] ?? ''
+  const 跑 = (前: 选态, 鼠: 鼠标事件, 点: 点 | undefined, 现在 = 1000): 鼠标处置 =>
+    处置鼠标({ 前, 鼠, 点, 取行, 现在 })
+
+  it('★ 拖完**选区仍在**（这正是「选中态」的来源），并且给出要复制的选区', () => {
+    const 一 = 跑(初始选态(), 按下(0, 0), { row: 0, col: 0 })
+    const 二 = 跑(一.态, 移动(5, 1), { row: 1, col: 5 })
+    const 三 = 跑(二.态, 松开(5, 1), { row: 1, col: 5 })
+    expect(三.态.选区, '松开后不许清空（上一版就是这里清了，所以屏上从没高亮过）').toEqual({ 锚: { row: 0, col: 0 }, 焦: { row: 1, col: 5 } })
+    expect(三.复制).toEqual({ 锚: { row: 0, col: 0 }, 焦: { row: 1, col: 5 } })
+    expect(三.态.拖动).toBe(false)
+  })
+
+  it('★ 点一下（零宽）**不算选区**、也不产生复制', () => {
+    const r = 跑(初始选态(), 按下(3, 0), { row: 0, col: 3 })
+    const 松 = 跑(r.态, 松开(3, 0), { row: 0, col: 3 })
+    expect(松.态.选区).toBeNull()
+    expect(松.复制, '单击不该覆盖剪贴板').toBeUndefined()
+  })
+
+  it('★ 双击选词：给出该词并**保留**选区', () => {
+    const 一 = 跑(初始选态(), 按下(8, 0), { row: 0, col: 8 }, 1000)
+    const 二 = 跑(一.态, 按下(8, 0), { row: 0, col: 8 }, 1200)
+    expect(二.复制).toBeDefined()
+    expect(二.态.选区).toEqual(二.复制)
+  })
+
+  it('★ 点在消息区外 ⇒ 清掉选区（点空白取消选中）', () => {
+    const 一 = 跑(初始选态(), 按下(0, 0), { row: 0, col: 0 })
+    const r = 跑(一.态, 按下(0, 0), undefined)
+    expect(r.态.选区).toBeNull()
+  })
+})
+
+
+/** **成功复制不许在消息区留字**（用户口径原话：「这种不该有的文字不需要有」）。 */
+describe('复制的回执口径', () => {
+  it('★ 成功 ⇒ 什么都不说（屏上不多一行）', () => {
+    expect(复制回执({ ok: true })).toBeUndefined()
+    expect(复制回执({ ok: true, error: '' }), '带空 error 的成功也不许冒字').toBeUndefined()
+  })
+
+  it('★ 失败 ⇒ 一句可读原因（「以为复制了其实没有」比噪声更糟）', () => {
+    expect(复制回执({ ok: false, error: '没装 pbcopy' })).toBe('复制失败：没装 pbcopy')
+    expect(复制回执({ ok: false })).toContain('未知原因')
   })
 })

@@ -13,7 +13,7 @@
  * （剪贴板 + 回执）。渲染侧由 `chrome.bodyRows` 调 `反色列区间` 上反色——与 `Ctrl+F` 的搜索高亮
  * （`highlight-match.ts`）同一套「在可见字符坐标上插 SGR」的手法，理由也相同（见那个文件头）。
  */
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 
 import { 写剪贴板文本 } from './clipboard.ts'
 import { bodyLines, type TuiModel } from './screen.ts'
@@ -171,7 +171,92 @@ export function 解析鼠标(input: string): 鼠标事件 | undefined {
 }
 
 /**
- * 拼一份「鼠标左键 → 选区 → 复制」的状态机（hook 只持状态，判定全在纯函数里）。
+ * 复制结果 → **要不要在消息区说一句**（用户口径 2026-11-26：「这种不该有的文字不需要有」）。
+ *
+ * 成功 ⇒ `undefined`（**静默**：屏上不多一行，用户要的是看得见的选中，不是通知）；
+ * 失败 ⇒ 一句可读的原因（「以为复制了其实没有」比噪声更糟，这一句值得留）。
+ */
+export function 复制回执(结果: { ok: boolean; error?: string }): string | undefined {
+  if (结果.ok) return undefined
+  return `复制失败：${结果.error ?? '未知原因'}`
+}
+
+/** 拖选的状态（纯数据：判据可以直接喂它，不必起 React）。 */
+export interface 选态 {
+  选区: 选区 | null
+  拖动: boolean
+  上次点击: { t: number; 点: 点 } | null
+}
+
+export function 初始选态(): 选态 {
+  return { 选区: null, 拖动: false, 上次点击: null }
+}
+
+/**
+ * 一次鼠标事件的处置结果。
+ *
+ * **`复制` 只表示「该把这段写进剪贴板」，与「屏上要不要说一句」无关**——用户口径（2026-11-26）：
+ * 「这种不该有的文字不需要有……我想的是选中，而不是复制」。所以成功复制**一律静默**，
+ * 只有失败才值得说一句（那不是噪声，是「你以为复制了其实没有」）。
+ */
+export interface 鼠标处置 {
+  态: 选态
+  /** 要写剪贴板的选区（松开 / 双击选词）。 */
+  复制?: 选区
+}
+
+/**
+ * **纯状态机**：鼠标事件 → 新状态（+ 该复制什么）。
+ *
+ * 与上一版的三处不同（都是用户实机反馈）：
+ * 1. **松开之后选区留着**——上一版松开即 `null`，于是拖选在屏上**从没出现过高亮**（只有一条回执）；
+ * 2. **不再产生回执**（成功复制是静默的）；
+ * 3. **点一下（零宽）不算选区**：`单击` 只把旧选区清掉，不会覆盖剪贴板。
+ *
+ * `取行(row)` 给双击选词用（`bodyLines` 的同一份文本）；`现在` 注入时钟便于判据。
+ */
+export function 处置鼠标(input: {
+  前: 选态
+  鼠: 鼠标事件
+  /** 已换算好的正文坐标；`undefined` = 点在消息区之外。 */
+  点: 点 | undefined
+  取行: (row: number) => string
+  现在: number
+}): 鼠标处置 {
+  const { 前, 鼠, 点, 取行, 现在 } = input
+  if (鼠.松开) {
+    const 选区 = 前.选区
+    /**
+     * 零宽（点一下没拖）：锚与焦**同一格**。刻意不用「取文本是不是空」来判断——
+     * 那需要把整块正文喂进来，而且「选中一行空白」在终端里也是合法选区。
+     */
+    const 空 = 选区 === null || (选区.锚.row === 选区.焦.row && 选区.锚.col === 选区.焦.col)
+    // 拖完**保留高亮**（这正是「选中」）；只有零宽（点一下没拖）才清掉
+    return { 态: { ...前, 选区: 空 ? null : 选区, 拖动: false }, ...(空 ? {} : { 复制: 选区 }) }
+  }
+  if ((鼠.按钮 & 32) !== 0) {
+    // 拖动：锚不动、焦跟着走
+    if (点 === undefined || 前.选区 === null) return { 态: { ...前, 拖动: true } }
+    return { 态: { ...前, 选区: { ...前.选区, 焦: 点 }, 拖动: true } }
+  }
+  if (点 === undefined) {
+    // 点在消息区之外：清掉选区（点空白处取消选中，与终端一致）
+    return { 态: { ...前, 选区: null, 拖动: false } }
+  }
+  const 上次 = 前.上次点击
+  const 双击 = 上次 !== null && 现在 - 上次.t < 400 && 上次.点.row === 点.row && 上次.点.col === 点.col
+  const 记下 = { 态: { ...前, 上次点击: { t: 现在, 点 } } }
+  if (双击) {
+    const 界 = 词边界(去Sgr(取行(点.row)), 点.col)
+    const 选区 = { 锚: { row: 点.row, col: 界.from }, 焦: { row: 点.row, col: 界.to } }
+    return { 态: { ...记下.态, 选区, 拖动: false }, 复制: 选区 }
+  }
+  // 新的一次按下：起新选区（此时还没拖，零宽；松开时若仍零宽会被清掉）
+  return { 态: { ...记下.态, 选区: { 锚: 点, 焦: 点 }, 拖动: false } }
+}
+
+/**
+ * **鼠标左键 → 选区 → 写剪贴板**的 hook：只持状态与副作用，判定全在 `处置鼠标` 里。
  *
  * `内容顶`/`内容左` 是消息区在终端里的**1 基**起点（表头 1 行 + 分隔线 1 行 ⇒ 顶 = 3、
  * `PAGE_MARGIN` = 2 ⇒ 左 = 3）；`高` = 消息区行数（`bodyHeight` 的产物）。
@@ -185,13 +270,17 @@ export function use鼠标选中(o: {
   主题: Theme
   内容顶: number
   内容左: number
+  /** **只在失败时**用（成功复制静默；用户口径：屏上不该有「已复制 N 字」这种行）。 */
   回执: (line: string) => void
   /** 写剪贴板（测试注入：判据不该动用户手上的剪贴板）。缺省 `写剪贴板文本`。 */
   写文本?: typeof 写剪贴板文本
-}): { 选区: 选区 | null; 处理: (input: string) => boolean } {
-  const [选区, 设置选区] = useState<选区 | null>(null)
-  const 上次点击 = useRef<{ t: number; 点: 点 } | null>(null)
-  const 拖动 = useRef(false)
+}): {
+  选区: 选区 | null
+  处理: (input: string) => boolean
+  /** Esc / 点空白处之外显式取消（`app.ts` 的 Esc 分支调它）。 */
+  清除: () => void
+} {
+  const [态, 设置态] = useState<选态>(初始选态)
 
   const 全行 = (): string[] => bodyLines(o.model, o.主题, o.宽)
   const 可见起 = (总行: number): number => {
@@ -205,53 +294,34 @@ export function use鼠标选中(o: {
     if (row < 0 || row >= 总 || col < 0 || col >= o.宽) return undefined
     return { row, col }
   }
-  const 复制 = (sel: 选区): void => {
-    const 文本 = 选中文本(sel, 全行())
-    if (文本.trim() === '') return
-    void (o.写文本 ?? 写剪贴板文本)(文本).then((r) => {
-      o.回执(r.ok ? `已复制 ${String([...文本].length)} 字（${r.工具}）` : `复制失败：${r.error}`)
-    })
-  }
 
   const 处理 = (input: string): boolean => {
     const 鼠 = 解析鼠标(input)
     if (鼠 === undefined) return false
     if ((鼠.按钮 & 64) !== 0) return false // 滚轮归上层（`mouse.ts`）
     if ((鼠.按钮 & 3) !== 0) return true // 中键/右键：吞掉，不引入语义
-    const 点 = 取点(鼠.x, 鼠.y)
-    if (鼠.松开) {
-      if (点 !== undefined && 选区 !== null && 拖动.current) 复制(选区)
-      设置选区(null)
-      拖动.current = false
-      return true
-    }
-    if ((鼠.按钮 & 32) !== 0) {
-      // 拖动：锚不动、焦跟着走
-      if (点 !== undefined) {
-        设置选区((s) => (s === null ? null : { ...s, 焦: 点 }))
-        拖动.current = true
+    const 结 = 处置鼠标({
+      前: 态,
+      鼠,
+      点: 取点(鼠.x, 鼠.y),
+      取行: (row) => 全行()[row] ?? '',
+      现在: Date.now(),
+    })
+    设置态(结.态)
+    if (结.复制 !== undefined) {
+      const 文本 = 选中文本(结.复制, 全行())
+      if (文本.trim() !== '') {
+        // **成功静默**（用户口径）；失败才回执——「以为复制了其实没有」比噪声更糟
+        void (o.写文本 ?? 写剪贴板文本)(文本).then((r) => {
+          const 说 = 复制回执(r)
+          if (说 !== undefined) o.回执(说) // **成功时什么也不说**
+        })
       }
-      return true
     }
-    // 按下：双击（同格、400ms 内）选整词并直接复制；否则起新选区
-    const now = Date.now()
-    const 上次 = 上次点击.current
-    上次点击.current = { t: now, 点: 点 ?? { row: -1, col: -1 } }
-    if (点 === undefined) return true
-    const 双击 = 上次 !== null && now - 上次.t < 400 && 上次.点.row === 点.row && 上次.点.col === 点.col
-    if (双击) {
-      const line = 全行()[点.row] ?? ''
-      const 界 = 词边界(去Sgr(line), 点.col)
-      const sel = { 锚: { row: 点.row, col: 界.from }, 焦: { row: 点.row, col: 界.to } }
-      设置选区(null)
-      复制(sel)
-      拖动.current = false
-      return true
-    }
-    设置选区({ 锚: 点, 焦: 点 })
-    拖动.current = false
     return true
   }
 
-  return { 选区, 处理 }
+  const 清除 = (): void => 设置态(初始选态())
+
+  return { 选区: 态.选区, 处理, 清除 }
 }
