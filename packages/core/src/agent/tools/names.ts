@@ -10,6 +10,8 @@ export const OPEN_FILE = 'open_file'
 export const SEND_FILE = 'send_file'
 export const WRITE_FILE = 'write_file'
 export const BASH = 'bash'
+/** Windows 上的命令面（`T-03`：没有 Git Bash 时的 PowerShell）。 */
+export const POWERSHELL = 'powershell'
 export const EDIT = 'edit'
 export const GREP = 'grep'
 export const GLOB = 'glob'

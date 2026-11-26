@@ -90,3 +90,32 @@ export function 判定凭据路径(
   }
   return 走(段s)
 }
+
+/**
+ * **从一段命令文本里认凭据路径**（给「语法不是 bash」的命令面用，`T-03` 的 PowerShell）。
+ *
+ * 为什么不能直接用 `凭据类路径.test(命令)`：那条正则要求路径**从行首或 `/` 开始**（它是给「一个路径字符串」
+ * 用的）；命令文本里路径前面通常是空格或引号（`Get-Content .ssh/id_rsa`、`Copy-Item ".env" D:\x`），
+ * 而且 Windows 用**反斜杠**分隔 ⇒ 直接套会整条漏判。
+ *
+ * 做法：先把 `\` 归一成 `/`，再用同一份短名单的**项目名**匹配（边界放宽到空白/引号/等号/分号/括号）。
+ * **偏严**：宁可多拒一条（多问一句），也不放过一次读私钥——与 `凭据类路径` 同一条口径。
+ */
+const 前界 = String.raw`(^|[\s"'=;:(\[{,/\\])`
+const 后界 = String.raw`([/\s"';,)\]}]|$)`
+const 凭据名 = String.raw`\.ssh|\.aws|\.gnupg2?|\.docker|\.kube|\.config/gcloud|\.env(\.[^\s"']*)?|\.netrc|\.npmrc|\.pgpass|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|credentials(\.[^\s"']*)?|\.?secrets?(\.[^\s"']*)?`
+/** 目录名（`.aws` 后面还可能再接一层 `credentials`）——边界放宽容纳 `/`。 */
+const 目录名 = String.raw`\.ssh|\.aws|\.gnupg2?|\.docker|\.kube|\.config/gcloud`
+const 凭据文本正则 = new RegExp(
+  // 目录形态：`C:/Users/a/.aws/credentials`（`.aws` 后面还有子路径，所以边界是「/ 或结尾都行」）
+  String.raw`(?:${前界})(?:${目录名})/|(?:${前界})(?:${凭据名})(?:${后界})|[^\s"']+\.(?:pem|key|p12|pfx|keystore)(?:${后界})`,
+  'iu',
+)
+
+/**
+ * 从一段命令文本里认凭据路径（见上面注释：给「语法不是 bash」的命令面用）。
+ * 先把 `\` 归一成 `/`（Windows 分隔符），再按「短名单项目名 + 宽松边界」匹配。
+ */
+export function 疑似凭据文本(文本: string): boolean {
+  return 凭据文本正则.test(文本.replace(/\\/gu, '/'))
+}

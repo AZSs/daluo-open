@@ -12,13 +12,28 @@
  * - **正常退出不动孙子**：命令自己 `&` 起的后台件是有意为之（`npm run dev &`），杀了是毁人家的工作；
  * - 组不存在（已经全退）⇒ 退化直接杀那个 pid；再失败就算了（**清不掉不该把工具结果变成另一种错**）。
  */
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
 
 /** 宽限期：先 `SIGTERM` 给机会收尾，再 `SIGKILL` 兜底。 */
 export const 进程组宽限毫秒 = 250
 
 /** 杀一个**进程组**（组不存在就退化杀那个 pid）；清不掉**不抛**（清不掉不该改变工具结果）。 */
 export function 杀进程组(pid: number, signal: NodeJS.Signals = 'SIGTERM'): void {
+  /**
+   * **Windows 没有进程组**（`process.kill(-pid)` 直接抛）：只能靠 `taskkill /T` 连子树一起收。
+   * 第一版这里只有 POSIX 分支 ⇒ Windows 上「超时收整棵树」是**空操作**，`powershell.exe`
+   * 派生的子进程会留在系统里（`T-03` 第二轮审查 P1）。同步派发，不等结果（`taskkill` 很快）。
+   */
+  if (process.platform === 'win32') {
+    try {
+      const 强制 = signal === 'SIGKILL' ? ['/F'] : []
+      // `spawnSync` 而不是 `exec`：这里在超时收尾路径上，不该等回调也不该抛。
+      spawnSync('taskkill', ['/PID', String(pid), '/T', ...强制], { stdio: 'ignore', timeout: 5_000 })
+      return
+    } catch {
+      /* 已经退干净了 */
+    }
+  }
   try {
     process.kill(-pid, signal)
   } catch {

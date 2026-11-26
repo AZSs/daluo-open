@@ -62,7 +62,12 @@ async function main(): Promise<void> {
   }
   let 实际
   try {
-    实际 = await assembleTools({ cwd: 仓根, env: {}, enableMcp: false, enableSessionIndex: false })
+     /**
+     * **钉死平台**（`T-03` 第二轮审查 P1）：工具面里「有没有 `powershell`」取决于宿主平台，
+     * 而这张表是**跨平台同一份**。不钉的话，Windows 开发者的 pre-commit 会恒红。
+     * 钉 linux 也顺便说明「条件注册的工具（`powershell` / `web_search`）不进表」这条口径。
+     */
+    实际 = await assembleTools({ cwd: 仓根, env: {}, platform: 'linux', enableMcp: false, enableSessionIndex: false })
   } catch (error) {
     console.error(`✗ check:tools-table 失效：assembleTools 抛错——${error instanceof Error ? error.message : String(error)}`)
     process.exit(2)
