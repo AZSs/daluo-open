@@ -370,7 +370,11 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   }, [])
 
   // 刀94 鼠标拖选：内容顶 = 表头 1 行 + 分隔线 1 行 ⇒ 第 3 行起；左 = PAGE_MARGIN + 1（鼠标坐标是 1 基）。
-  const 选中 = use鼠标选中({ model, height, 宽: 预览视图?.左宽 ?? 内容宽, 主题, 内容顶: 3, 内容左: PAGE_MARGIN + 1, 回执: (line) => setModel((m) => pushSystem(m, line)) })
+  const 选中 = use鼠标选中({
+    model, height, 宽: 预览视图?.左宽 ?? 内容宽, 主题, 内容顶: 3, 内容左: PAGE_MARGIN + 1,
+    回执: (line) => setModel((m) => pushSystem(m, line)),
+    滚动: (delta) => setModel((m) => 滚动消息区(m, delta, { height, 主题, 宽: 预览视图?.左宽 ?? 内容宽 })),
+  })
 
   // 第一次敲 `@` 才取索引（刀10，懒加载）；取到前列表显示「正在索引」。
   useEffect(() => {
@@ -732,6 +736,12 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     }
 
     // ③ 消息区滚动（刀1）：PgUp/PgDn 整页；预览面开着时这两键滚预览（输入区与消息区滚动都不动）。
+    // 有选区时 `PgUp/PgDn` 先扩展选区（`U-02`）：翻页与选字是两种意图，选中态下更可能是后者。
+    if (选中.选区 !== null && (key.pageUp === true || key.pageDown === true)) {
+      // **按页**扩（不是一行）：同界面的 PgUp/PgDn 就是整页语义，选中态下不该变成一行
+      选中.键盘移动(key.pageUp === true ? 'up' : 'down', Math.max(1, height - 2))
+      return
+    }
     if (key.pageUp) return 预览.数据 === null ? scroll(height) : 预览.滚动(-(height - 2))
     if (key.pageDown) return 预览.数据 === null ? scroll(-height) : 预览.滚动(height - 2)
 
@@ -752,6 +762,16 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     if (key.ctrl && input === 'f') { 体搜.打开(); return }
     if (key.ctrl && input === 'o') { setModel(toggleFolds); return }
     if (input === '?' && editorEmpty(editor)) { setHelpTop(0); return }
+
+    /**
+     * **选区键盘扩展**（`U-02`，对齐 CC）：`shift+←→↑↓` 动焦、锚不动。
+     * **位置**：所有浮层之后、编辑器之前——浮层开着时方向键归浮层（模态吞键不变量）。
+     * `PgUp/PgDn` 的选区扩展放在**滚动的那个分支里**（那支先 return，见下），不在这里。
+     */
+    if (key.shift && (key.leftArrow === true || key.rightArrow === true || key.upArrow === true || key.downArrow === true)) {
+      const 移动 = key.leftArrow === true ? 'left' : key.rightArrow === true ? 'right' : key.upArrow === true ? 'up' : 'down'
+      if (选中.键盘移动(移动)) return
+    }
 
     // ⑦ 输入区编辑（刀8）：**映射表搬在 `editor.ts`**（刀72 搬出——本文件顶着 800 行红线）。
     if (key.escape) {
@@ -776,6 +796,15 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       if (editorEmpty(editor)) return scroll(-half)
       setEditor(deleteForward)
       return
+    }
+    /**
+     * **有选区时，方向键在「输入区能走」之前先动选区**（`U-02`）：选中态下方向键的意图是「扩选」。
+     * （`shift+方向键` 那支在上面——它不看草稿，此处这支兜住「已经选着、再按裸方向键」。）
+     */
+    if (选中.选区 !== null) {
+      const 方向: 'left' | 'right' | 'up' | 'down' | undefined = key.leftArrow === true ? 'left'
+        : key.rightArrow === true ? 'right' : key.upArrow === true ? 'up' : key.downArrow === true ? 'down' : undefined
+      if (方向 !== undefined && 选中.键盘移动(方向)) return
     }
     {
       const 改 = 编辑键(input, key)

@@ -14,7 +14,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { SessionEvent } from '@daluo/core/internal'
 import { 代码块们, 助手正文, 解析复制参数, 选复制文本 } from '../src/tui/copy.ts'
-import { 写剪贴板文本, 剪贴板写入候选 } from '../src/tui/clipboard.ts'
+import { 写剪贴板文本, 试候选工具, 剪贴板写入候选, 剪贴板路径, osc52序列, OSC52_MAX_BASE64 } from '../src/tui/clipboard.ts'
 import { panelActions, type PanelActionDeps } from '../src/tui/panels.ts'
 
 const TS = '2026-10-20T00:00:00.000Z'
@@ -137,7 +137,8 @@ describe('选复制文本：四种范围', () => {
 describe('写剪贴板：平台命令、换下一个、如实报错', () => {
   it('★ macOS 走 pbcopy，原文从 stdin 进去（不落临时文件）', async () => {
     const 调用: { cmd: string; args: readonly string[]; 输入: string }[] = []
-    const r = await 写剪贴板文本('要复制的原文', 'darwin', async (cmd, args, 输入) => { 调用.push({ cmd, args, 输入 }) })
+    // **显式传空 env 与假 writer**：否则在 SSH 里跑测试会被切到 OSC 52（真往 stdout 写序列，且可能与期望冲突）
+    const r = await 写剪贴板文本('要复制的原文', 'darwin', async (cmd, args, 输入) => { 调用.push({ cmd, args, 输入 }) }, () => { throw new Error('这条用例不该写终端') }, {})
     expect(r).toEqual({ ok: true, 工具: 'pbcopy' })
     expect(调用).toEqual([{ cmd: 'pbcopy', args: [], 输入: '要复制的原文' }])
   })
@@ -157,7 +158,7 @@ describe('写剪贴板：平台命令、换下一个、如实报错', () => {
 
   it('★ 第一个工具不存在就换下一个（不许「没装 pbcopy 就复制不了」）', async () => {
     const 试过: string[] = []
-    const r = await 写剪贴板文本('x', 'linux', async (cmd) => {
+    const r = await 试候选工具('x', 'linux', async (cmd) => {
       试过.push(cmd)
       if (cmd !== 'xsel') throw new Error(`${cmd}: ENOENT`)
     })
@@ -166,7 +167,7 @@ describe('写剪贴板：平台命令、换下一个、如实报错', () => {
   })
 
   it('★ 全失败要把「试过谁 + 最后一条错误」带回来（否则用户只知道没成）', async () => {
-    const r = await 写剪贴板文本('x', 'linux', async (cmd) => { throw new Error(`${cmd}: ENOENT`) })
+    const r = await 试候选工具('x', 'linux', async (cmd) => { throw new Error(`${cmd}: ENOENT`) })
     expect(r.ok).toBe(false)
     const 错 = r.ok ? '' : r.error
     expect(错).toContain('xclip / xsel / wl-copy')
@@ -181,7 +182,7 @@ describe('写剪贴板：平台命令、换下一个、如实报错', () => {
   })
 
   it('没实现的平台如实说（不假装成功）', async () => {
-    const r = await 写剪贴板文本('x', 'aix', async () => {})
+    const r = await 试候选工具('x', 'aix', async () => {})
     expect(r.ok === false ? r.error : '').toContain('还没实现')
   })
 })
@@ -217,5 +218,76 @@ describe('/copy 接线（panels）：参数 → 装配方 → 回执', () => {
     面板.复制('bogus')
     expect(请求).toEqual([])
     expect(文字()).toContain('用法：/copy')
+  })
+})
+
+/**
+ * **OSC 52 剪贴板路径**（`U-02`，对齐 CC 的 `getClipboardPath` / `setClipboard`）。
+ *
+ * 为什么需要：`pbcopy` 只在**本机**有意义——SSH 里它要么不存在、要么写到**远端**剪贴板（用户看不到）。
+ * OSC 52 由终端解释，于是「服务器上跑大罗、本地粘贴」才成立。
+ */
+describe('OSC 52（U-02）', () => {
+  it('[AC-1] ★ 路径选择：本机 macOS ⇒ native；SSH ⇒ 只走 osc52；其它本地平台 ⇒ 原生优先、osc52 兜底', () => {
+    expect(剪贴板路径('darwin', {})).toBe('native')
+    expect(剪贴板路径('darwin', { SSH_CONNECTION: '1.2.3.4 5 6.7.8.9 22' })).toBe('osc52')
+    expect(剪贴板路径('linux', { SSH_CONNECTION: 'x' })).toBe('osc52')
+    // 本地 Linux/Windows：**别把本来能用的原生工具丢掉**（第一轮审查 P1）
+    expect(剪贴板路径('linux', {})).toBe('native-然后-osc52')
+    expect(剪贴板路径('win32', {})).toBe('native-然后-osc52')
+  })
+
+  it('★ 本地 Linux：原生工具成功 ⇒ 不动终端；全失败 ⇒ 回落 OSC 52（并说明终端剪贴板）', async () => {
+    const 写过: string[] = []
+    const 好 = await 写剪贴板文本('x', 'linux', async () => {}, (s) => 写过.push(s), {})
+    expect(好.ok && 好.工具 !== '').toBe(true)
+    expect(写过, '原生成功就不该再发 OSC 52').toEqual([])
+
+    const 坏 = await 写剪贴板文本('x', 'linux', async (cmd) => { throw new Error(`${cmd}: ENOENT`) }, (s) => 写过.push(s), {})
+    expect(坏.ok).toBe(true)
+    expect(坏.ok ? 坏.工具 : '').toContain('OSC 52')
+    expect(写过).toHaveLength(1)
+  })
+
+  it('★ SSH 里**不**调本机工具（`pbcopy` 会写到远端剪贴板 = 静默写错地方）', async () => {
+    let 调过 = 0
+    const r = await 写剪贴板文本('x', 'darwin', async () => { 调过 += 1 }, () => {}, { SSH_CONNECTION: '1 2 3 4' })
+    expect(r.ok).toBe(true)
+    expect(调过).toBe(0)
+  })
+
+  it('★ 序列形状：`ESC ] 52 ; c ; <base64> BEL`，内容是 UTF-8 的 base64', () => {
+    const 序 = osc52序列('中文 ab')
+    expect(序).toBe(`\u001b]52;c;${Buffer.from('中文 ab', 'utf8').toString('base64')}\u0007`)
+  })
+
+  it('[AC-2] ★ tmux 里包一层 DCS 直通（**字节相等**，不是「含某子串」）', () => {
+    const 裸 = osc52序列('x', false)!
+    const 包 = osc52序列('x', true)!
+    // 正确形态：`ESC Ptmux;` + 内层 ESC 全部翻倍 + `ESC \\`
+    expect(包).toBe(`\u001bPtmux;${裸.replaceAll('\u001b', '\u001b\u001b')}\u001b\\`)
+    // 反向断言：不许出现三连 ESC（多写一个 ESC 就会这样，tmux 会把直通截坏）
+    expect(包).not.toContain('\u001b\u001b\u001b]52')
+  })
+
+  it('★ 超过上限 ⇒ 不生成序列（**不截断**：截断的粘贴比没有更坏）', () => {
+    expect(osc52序列('a'.repeat(OSC52_MAX_BASE64))).toBeUndefined()
+  })
+
+  it('★ 写入口（SSH）：真的把序列写进终端，且**不调**本机工具', async () => {
+    const 写过: string[] = []
+    let 调过工具 = 0
+    const r = await 写剪贴板文本('hello', 'linux', async () => { 调过工具 += 1 }, (s) => 写过.push(s), { SSH_CONNECTION: '1 2 3 4' })
+    expect(r.ok).toBe(true)
+    expect(r.ok ? r.工具 : '').toContain('OSC 52')
+    expect(写过).toHaveLength(1)
+    expect(调过工具, '走了终端就不该再起子进程').toBe(0)
+  })
+
+  it('★ 本机 macOS（非 SSH）仍走原生 pbcopy（不动终端）', async () => {
+    const 写过: string[] = []
+    const r = await 写剪贴板文本('hello', 'darwin', async () => {}, (s) => 写过.push(s), {})
+    expect(r).toEqual({ ok: true, 工具: 'pbcopy' })
+    expect(写过).toEqual([])
   })
 })
