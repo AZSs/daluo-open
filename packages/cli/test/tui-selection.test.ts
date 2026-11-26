@@ -490,3 +490,124 @@ describe('真实 bodyLines 上的软换行合并（U-02 审查 P1-4）', () => {
     expect(段.startsWith(净.slice(0, 20)) || 净.startsWith(段), `合并结果与源段落不一致：${净.slice(0, 40)}`).toBe(true)
   })
 })
+
+/** `U-02` 余项：**双击后继续拖按词扩展**（与三击的行模式对称）。 */
+describe('词模式：双击后拖动按词扩（U-02 余项）', () => {
+  const 行 = ['alpha beta gamma', 'delta epsilon']
+  const 跑 = (前: 选态, 点: 点, 现在 = 2000): 鼠标处置 =>
+    处置鼠标({ 前, 鼠: { 按钮: 32, x: 点.col, y: 点.row, 松开: false }, 点, 取行: (r) => 行[r] ?? '', 现在 })
+  /** 双击在 `alpha` 里（col 2）⇒ 选中 `alpha`（0..5）。 */
+  const 双击后 = (): 选态 => 处置鼠标({
+    前: 初始选态(), 鼠: { 按钮: 0, x: 2, y: 0, 松开: false }, 点: { row: 0, col: 2 }, 取行: (r) => 行[r] ?? '', 现在: 1000,
+  }).态
+  const 二击 = (前: 选态): 选态 => 处置鼠标({
+    前, 鼠: { 按钮: 0, x: 2, y: 0, 松开: false }, 点: { row: 0, col: 2 }, 取行: (r) => 行[r] ?? '', 现在: 1200,
+  }).态
+
+  it('★ 双击选中一个词 ⇒ 进入词模式', () => {
+    const 态 = 二击(双击后())
+    expect(态.选区).toEqual({ 锚: { row: 0, col: 0 }, 焦: { row: 0, col: 5 } })
+    expect(态.词模式).toBe(true)
+    expect(态.行模式).toBe(false)
+  })
+
+  it('★ 往右拖到**词中间** ⇒ 焦落在那个词的**末尾**（不是鼠标那一列），锚词完整', () => {
+    const 态 = 二击(双击后())
+    const r = 跑(态, { row: 0, col: 13 }) // `gamma` 中间（11..16）
+    expect(r.态.选区!.焦, '按词扩：落在 gamma 的末尾 16').toEqual({ row: 0, col: 16 })
+    expect(r.态.选区!.锚, '前向拖：锚留在锚词开头').toEqual({ row: 0, col: 0 })
+    const 文 = 选中文本(r.态.选区!, 行, 16)
+    expect(文, '前向拖：三个词都在').toContain('alpha')
+    expect(文).toContain('beta')
+    expect(文).toContain('gamma')
+  })
+
+  it('★ 往左拖 ⇒ 焦落在那个词的**开头**，且**锚词仍完整在选区里**（反向不丢词）', () => {
+    // 双击 `beta`（6..10），往左拖到 `alpha` 里（col 2）
+    const 双击beta: 选态 = 处置鼠标({
+      前: 初始选态(), 鼠: { 按钮: 0, x: 7, y: 0, 松开: false }, 点: { row: 0, col: 7 }, 取行: (r) => 行[r] ?? '', 现在: 1000,
+    }).态
+    const 二击beta = 处置鼠标({
+      前: 双击beta, 鼠: { 按钮: 0, x: 7, y: 0, 松开: false }, 点: { row: 0, col: 7 }, 取行: (r) => 行[r] ?? '', 现在: 1200,
+    }).态
+    const 左 = 跑(二击beta, { row: 0, col: 2 })
+    // 锚换成**锚词的末尾**（10），焦是目标词开头（0）⇒ 选区 [0,10) 同时含 alpha 与 beta
+    expect(左.态.选区).toEqual({ 锚: { row: 0, col: 10 }, 焦: { row: 0, col: 0 } })
+    expect(选中区间(左.态.选区!, 0, 16)).toEqual({ from: 0, to: 10 })
+    // 复制出来的文本必须**两个词都在**
+    const 文 = 选中文本(左.态.选区!, 行, 16)
+    expect(文).toContain('alpha')
+    expect(文, '反向拖不许把锚词切出去').toContain('beta')
+  })
+
+  it('★ 三击进入行模式后**清掉词模式**（两种模式不叠加）', () => {
+    let 态 = 二击(双击后())
+    态 = 处置鼠标({ 前: 态, 鼠: { 按钮: 0, x: 2, y: 0, 松开: false }, 点: { row: 0, col: 2 }, 取行: (r) => 行[r] ?? '', 现在: 1400 }).态
+    expect(态.行模式).toBe(true)
+    expect(态.词模式).toBe(false)
+    expect(态.选区).toEqual({ 锚: { row: 0, col: 0 }, 焦: { row: 0, col: 16 } })
+  })
+
+  it('★ 单击（非双击）不进词模式：拖动仍是逐字符', () => {
+    const 态 = 处置鼠标({
+      前: 初始选态(), 鼠: { 按钮: 0, x: 2, y: 0, 松开: false }, 点: { row: 0, col: 2 }, 取行: (r) => 行[r] ?? '', 现在: 1000,
+    }).态
+    expect(态.词模式).toBe(false)
+    const r = 跑(态, { row: 0, col: 13 })
+    expect(r.态.选区!.焦).toEqual({ row: 0, col: 13 })
+  })
+})
+
+/** 第一轮审查补的判据：跨行反向拖（往上）不能丢锚词；空白/行尾边界不产生反向选区。 */
+describe('词模式：跨行与边界（审查补）', () => {
+  const 行 = ['alpha beta gamma', 'delta epsilon']
+  const 双击 = (点: 点): 选态 => {
+    const 一 = 处置鼠标({ 前: 初始选态(), 鼠: { 按钮: 0, x: 点.col, y: 点.row, 松开: false }, 点, 取行: (r) => 行[r] ?? '', 现在: 1000 }).态
+    return 处置鼠标({ 前: 一, 鼠: { 按钮: 0, x: 点.col, y: 点.row, 松开: false }, 点, 取行: (r) => 行[r] ?? '', 现在: 1200 }).态
+  }
+  const 拖 = (前: 选态, 点: 点): 鼠标处置 =>
+    处置鼠标({ 前, 鼠: { 按钮: 32, x: 点.col, y: 点.row, 松开: false }, 点, 取行: (r) => 行[r] ?? '', 现在: 2000 })
+
+  it('★ 双击第 2 行的词、往**上**拖到第 1 行 ⇒ 锚词仍完整（选区含 delta）', () => {
+    const 态 = 双击({ row: 1, col: 3 }) // `delta`(0..5)
+    const 上 = 拖(态, { row: 0, col: 7 }) // 第 1 行的 `beta`
+    const sel = 上.态.选区!
+    const 起 = sel.锚.row <= sel.焦.row ? sel.锚 : sel.焦
+    const 止 = sel.锚.row <= sel.焦.row ? sel.焦 : sel.锚
+    expect(起.row).toBe(0)
+    expect(止.row).toBe(1)
+    const 文 = 选中文本(sel, 行, 16)
+    expect(文).toContain('beta')
+    expect(文, '往上拖不许把锚词（delta）切出去').toContain('delta')
+  })
+
+  it('★ 点落在**行尾空白**（越界列）⇒ 取最后一词，不产生反向/越界选区', () => {
+    const 态 = 双击({ row: 0, col: 16 }) // 行尾（`gamma` 之后）
+    const r = 拖(态, { row: 0, col: 12 })
+    const sel = r.态.选区!
+    expect(sel.锚.row).toBe(0)
+    expect(sel.焦.row).toBe(0)
+    expect(选中区间(sel, 0, 16)).toBeDefined()
+  })
+
+  it('★ 点消息区之外**取消时就把模式清掉**（不是靠下一次按下兜底）', () => {
+    const 态 = 双击({ row: 0, col: 2 })
+    expect(态.词模式).toBe(true)
+    const 取消 = 处置鼠标({ 前: 态, 鼠: { 按钮: 0, x: 0, y: 0, 松开: false }, 点: undefined, 取行: (r) => 行[r] ?? '', 现在: 3000 }).态
+    expect(取消.选区).toBeNull()
+    expect(取消.词模式, '取消时清').toBe(false)
+    expect(取消.词锚).toBeUndefined()
+  })
+
+  it('★ 状态残留：词模式之后在**别处**按下 ⇒ 词模式与词锚都清掉（下一次拖动仍是逐字符）', () => {
+    const 态 = 双击({ row: 0, col: 2 })
+    expect(态.词模式).toBe(true)
+    // 隔得够久（>400ms）且换了格子 ⇒ 连击计数归 1，走「新的一次按下」分支
+    const 新按 = 处置鼠标({ 前: 态, 鼠: { 按钮: 0, x: 13, y: 0, 松开: false }, 点: { row: 0, col: 13 }, 取行: (r) => 行[r] ?? '', 现在: 5000 }).态
+    expect(新按.词模式).toBe(false)
+    expect(新按.词锚).toBeUndefined()
+    // 之后再拖：焦就是鼠标那一列（逐字符），不是词边界
+    const r = 拖(新按, { row: 0, col: 9 })
+    expect(r.态.选区!.焦).toEqual({ row: 0, col: 9 })
+  })
+})
