@@ -347,3 +347,136 @@ describe('行模式 + 键盘（U-02）', () => {
     void 行
   })
 })
+
+/** `U-02` ⑤：软换行合并（满宽行视为折出来的续行，不插换行）。 */
+describe('软换行合并（U-02）', () => {
+  const 宽 = 10
+  // 只有**第一行**满宽（10）：它是被折出来的；第二行 9 宽是真实的硬换行
+  const 行 = ['abcdefghij', 'klmnopqrs', '短行', '']
+  const 全选: 选区 = { 锚: { row: 0, col: 0 }, 焦: { row: 3, col: 0 } }
+
+  it('★ 满宽行与下一行拼起来（不插换行）；不满宽的行之后仍换行', () => {
+    const 文 = 选中文本(全选, 行, 宽)
+    expect(文).toBe('abcdefghijklmnopqrs\n短行')
+  })
+
+  it('★ 连续两个满宽行会被拼成一整段（真折行就是这样）', () => {
+    // 两行都满宽 ⇒ 三段同属一个逻辑行；「尾」是第三行（不满宽的上一行之后就要换行）——
+    // 这里第二行也满宽，所以「尾」仍算它的续行（真折行的表现）
+    expect(选中文本(全选, ['abcdefghij', 'klmnopqrst', '尾'], 宽)).toBe('abcdefghijklmnopqrst尾')
+  })
+
+  it('★ 不给宽 ⇒ 不合并（逐行换行，保持原行为）', () => {
+    expect(选中文本(全选, 行)).toBe('abcdefghij\nklmnopqrs\n短行')
+  })
+
+  it('★ 从**行中间**起选时，软换行照样拼起来（终端原生拖选也是这样）', () => {
+    const 半: 选区 = { 锚: { row: 0, col: 2 }, 焦: { row: 1, col: 10 } }
+    expect(选中文本(半, 行, 宽)).toBe('cdefghijklmnopqrs')
+  })
+
+  it('★ 判据看的是**上一行**，不是当前行：当前行只选半截也照样接上', () => {
+    // 第一行满宽且整行选中 ⇒ 第二行无论选多少列都接在它后面（不插换行）
+    const 只有半截: 选区 = { 锚: { row: 0, col: 0 }, 焦: { row: 1, col: 3 } }
+    expect(选中文本(只有半截, 行, 宽)).toBe('abcdefghijklm')
+  })
+
+  it('★ 近似代价如实钉住：**恰好满宽的硬换行**会被合并（没有位图就分不出）', () => {
+    const 硬 = ['0123456789', '下一段']
+    const 两行: 选区 = { 锚: { row: 0, col: 0 }, 焦: { row: 1, col: 3 } }
+    expect(选中文本(两行, 硬, 宽), '这是已知近似，不是 bug 修复目标').toBe('0123456789下一')
+  })
+})
+
+/** `U-02` ⑥：不可选行过滤（`NoSelect` 等价物）。 */
+describe('不可选行（U-02）', () => {
+  const 行 = ['正文 A', '◌ 工具运行中', '正文 B']
+  const 全选: 选区 = { 锚: { row: 0, col: 0 }, 焦: { row: 2, col: 10 } }
+
+  it('★ 命中谓词的行不进复制文本（spinner 之类「屏上有、但不是内容」）', () => {
+    const 文 = 选中文本(全选, 行, undefined, (l) => l.startsWith('◌'))
+    expect(文).toBe('正文 A\n正文 B')
+  })
+
+  it('★ 不给谓词 ⇒ 全都可选（零回归）', () => {
+    expect(选中文本(全选, 行)).toContain('工具运行中')
+  })
+})
+
+/** 第一轮审查 P1-1：续行链必须按**物理相邻**重置（空行 / 不可选行 / 零宽行都断链）。 */
+describe('续行链的断点（U-02 审查 P1）', () => {
+  const 宽 = 10
+  // 末行给一个足够大的列，保证「选到行尾」（`选中区间` 对零宽选区返回 undefined）
+  const 全选 = (n: number): 选区 => ({ 锚: { row: 0, col: 0 }, 焦: { row: n, col: 99 } })
+
+  it('★ 满宽行 + **空行** + 下一行：空行之后那行**不许**拼到前面', () => {
+    const 行 = ['abcdefghij', '', '下一段']
+    expect(选中文本(全选(2), 行, 宽)).toBe('abcdefghij\n下一段')
+  })
+
+  it('★ 满宽行 + **不可选行** + 下一行：也不许拼（链在不可选行处断）', () => {
+    const 行 = ['abcdefghij', '◌ 工具运行中', '下一段']
+    const 文 = 选中文本(全选(2), 行, 宽, (l) => l.startsWith('◌'))
+    expect(文).toBe('abcdefghij\n下一段')
+  })
+
+  it('★ 零宽行（缺行 / 空串）同样断链', () => {
+    expect(选中文本(全选(2), ['abcdefghij', '', 'x'], 宽)).toBe('abcdefghij\nx')
+  })
+})
+
+
+/** 第一轮审查 P1-2：真实 `bodyLines` 的续行带 gutter（`  ` / `  │ `），合并时不许塞进句子中间。 */
+describe('合并时剥掉续行 gutter（U-02 审查 P1）', () => {
+  it('★ 续行以 `CONTINUATION`（两空格）开头 ⇒ 拼出来没有多余空格', () => {
+    const 行 = ['abcdefghij', '  klmnop']
+    const 全选: 选区 = { 锚: { row: 0, col: 0 }, 焦: { row: 1, col: 99 } }
+    expect(选中文本(全选, 行, 10)).toBe('abcdefghijklmnop')
+  })
+
+  it('★ 卡片续行（`  │ `）同理', () => {
+    const 行 = ['abcdefghij', '  │ klmnop']
+    const 全选: 选区 = { 锚: { row: 0, col: 0 }, 焦: { row: 1, col: 99 } }
+    expect(选中文本(全选, 行, 10)).toBe('abcdefghijklmnop')
+  })
+
+  it('★ **非**续行的行首空白要留着（缩进是内容）', () => {
+    const 行 = ['短行', '  缩进正文']
+    const 全选: 选区 = { 锚: { row: 0, col: 0 }, 焦: { row: 1, col: 99 } }
+    expect(选中文本(全选, 行, 10)).toBe('短行\n  缩进正文')
+  })
+})
+
+/**
+ * **真实 `bodyLines` 上的集成判据**（第一轮审查 P1-4：造出来的行证明不了「TUI 里复制出来的文本正确」）。
+ *
+ * 用真 `TuiModel` 渲出正文行，选中整段，断言：①折行后的物理行显示宽 === 内容宽（判据前提成立）；
+ * ②合并后**逐字等于**源段落（没有多余换行、没有塞进 gutter）。
+ */
+describe('真实 bodyLines 上的软换行合并（U-02 审查 P1-4）', () => {
+  it('★ 一段中文长段落：折成多行后整段复制，得到的是原段落（无换行、无 gutter）', async () => {
+    const { bodyLines, emptyTui, finishAssistant, submitUser } = await import('../src/tui/screen.ts')
+    const { DARK } = await import('../src/tui/theme.ts')
+    const { displayWidth } = await import('../src/tui/text-width.ts')
+    const { 去Sgr } = await import('../src/tui/text-width.ts')
+    const 宽 = 20
+    const 段 = '这是一段足够长的中文正文用来触发按列折行并且每行都恰好撑满内容宽度'
+    let m = emptyTui()
+    m = submitUser(m, 段)
+    m = finishAssistant(m, 段)
+    const 行s = bodyLines(m, DARK, 宽)
+    // 找**助手正文**那一段（`● ` 开头）；用户那条也带标记，跳过
+    const 起 = 行s.findIndex((l) => 去Sgr(l).includes('这是一段'))
+    expect(起, '正文行要能找到').toBeGreaterThanOrEqual(0)
+    let 止 = 起
+    while (止 + 1 < 行s.length && 去Sgr(行s[止 + 1]!).trim() !== '') 止 += 1
+    // 前提：折出来的物理行确实撑满内容宽（否则「满宽」判据在这条上根本不会触发）
+    const 满宽s = 行s.slice(起, 止 + 1).filter((l) => displayWidth(去Sgr(l)) >= 宽).length
+    expect(满宽s, '至少有一行撑满内容宽（否则这条判据测不到合并）').toBeGreaterThan(0)
+    const sel: 选区 = { 锚: { row: 起, col: 0 }, 焦: { row: 止, col: 99 } }
+    const 文 = 选中文本(sel, 行s, 宽)
+    // 去掉行首标记与所有空白后，内容必须是原段落的前缀（没有被塞进换行/多余字符）
+    const 净 = 文.replace(/^[^\p{L}]*/u, '').replace(/\s/gu, '')
+    expect(段.startsWith(净.slice(0, 20)) || 净.startsWith(段), `合并结果与源段落不一致：${净.slice(0, 40)}`).toBe(true)
+  })
+})

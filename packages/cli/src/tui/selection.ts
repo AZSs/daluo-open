@@ -115,21 +115,68 @@ export function 切片列(line: string, from: number, to: number): string {
   return out
 }
 
-/** 选区对应的可复制文本：逐行切片、去行尾空白、丢掉首尾空行（与终端拖选的手感一致）。 */
-export function 选中文本(sel: 选区, lines: readonly string[]): string {
+/**
+ * 选区对应的可复制文本：逐行切片、去行尾空白、丢掉首尾空行（与终端拖选的手感一致）。
+ *
+ * **软换行合并**（`U-02` ⑤）：`宽` 给定时，**显示宽正好等于 `宽`** 的行视为「被自动折出来的续行」，
+ * 与下一行**直接拼起来**（不插 `\n`）——否则复制一段长段落会得到一堆人肉换行，粘到别处全断在半句。
+ *
+ * **如实记（这是近似，不是位图）**：CC 在渲染时存了一张 softWrap 位图，能精确区分「折出来的」
+ * 与「作者写了个正好满宽的硬换行」。我们这层是「React 树 → ANSI 字符串行」，没有那张位图，
+ * 所以用「满宽」当判据——**一行的内容恰好撑满宽度且是硬换行时会被误合并**。这个近似写进
+ * `spec/tui.md`，不假装精确；要精确就得先有折行位图（那是阶段 2 渲染层的事）。
+ *
+ * `不可选` 给定时按行过滤（`U-02` ⑥ `NoSelect` 的等价物）：命中的行**不进复制文本**
+ * （工具 spinner、纯装饰块这类「屏上有、但不属于对话内容」的东西）。
+ */
+export function 选中文本(
+  sel: 选区,
+  lines: readonly string[],
+  宽?: number,
+  不可选?: (line: string, row: number) => boolean,
+): string {
   const { 起, 止 } = 正规化(sel)
-  const 行s: string[] = []
+  /** 每段是「这一逻辑行」的若干物理行（软换行合并时多行拼一段）。 */
+  const 段s: string[] = []
+  /** **上一物理行**是不是「满宽 + 选到行尾」——是的话，当前行是它的续行。 */
+  let 上一行续 = false
   for (let row = 起.row; row <= 止.row; row++) {
     const line = lines[row]
-    if (line === undefined) continue
-    const r = 选中区间(sel, row, displayWidth(去Sgr(line)))
-    if (r === undefined) continue
-    const 文本 = 切片列(line, r.from, r.to).replace(/\s+$/u, '')
-    行s.push(文本)
+    /**
+     * **续行链必须按物理相邻重置**（第一轮审查 P1）：跳过的一行（不存在 / 不可选 / 空行 / 零宽）
+     * 都意味着「链在这里断了」——否则「满宽行 + 空行 + 下一行」会把空行后面那行拼到前面去。
+     */
+    if (line === undefined) { 上一行续 = false; continue }
+    if (不可选?.(line, row) === true) { 上一行续 = false; continue }
+    const 净 = 去Sgr(line)
+    const 行宽s = displayWidth(净)
+    if (行宽s === 0) { 上一行续 = false; continue }
+    const r = 选中区间(sel, row, 行宽s)
+    if (r === undefined) { 上一行续 = false; continue }
+    /**
+     * **合并时剥掉续行的 gutter**（第一轮审查 P1-2）：真实 `bodyLines` 的续行以
+     * `CONTINUATION`（两个空格）或卡片续行（`  │ `）开头，直接拼会把它们塞进句子中间。
+     * 只在「这一行是续行」时剥，且只剥**行首空白的显示宽**，不动正文。
+     */
+    const 原文本 = 切片列(line, r.from, r.to).replace(/\s+$/u, '')
+    const 文本 = 上一行续 && r.from === 0
+      // 续行的 gutter 有两种：纯空白（`CONTINUATION`）与卡片竖线（`  │ `）——都剥掉
+      ? 原文本.replace(/^\s+(?:│\s*)?/u, '')
+      : 原文本
+    /**
+     * 续行判据看的是**上一行**：它满宽、且被选到了行尾 ⇒ 当前这一行就是它折出来的续行，直接拼接。
+     * （CC 用渲染期存的 softWrap 位图；我们没有那张位图，用「满宽」当近似——见函数头注。）
+     *
+     * 为什么**不**要求当前行也整行选中：软换行的物理行在语义上是同一行的片段，从段落中间拖到后一行时
+     * 也应该是连续的句子（终端原生拖选就是这样）。第一版要求当前行 `from === 0`，凭空多出换行。
+     */
+    if (上一行续 && 段s.length > 0) 段s[段s.length - 1] += 文本
+    else 段s.push(文本)
+    上一行续 = 宽 !== undefined && 宽 > 0 && 行宽s >= 宽 && r.to >= 行宽s
   }
-  while (行s.length > 0 && 行s[0]!.trim() === '') 行s.shift()
-  while (行s.length > 0 && 行s[行s.length - 1]!.trim() === '') 行s.pop()
-  return 行s.join('\n')
+  while (段s.length > 0 && 段s[0]!.trim() === '') 段s.shift()
+  while (段s.length > 0 && 段s[段s.length - 1]!.trim() === '') 段s.pop()
+  return 段s.join('\n')
 }
 
 /**
@@ -351,6 +398,8 @@ export function use鼠标选中(o: {
   内容左: number
   /** **只在失败时**用（成功复制静默；用户口径：屏上不该有「已复制 N 字」这种行）。 */
   回执: (line: string) => void
+  /** 「这一行不可选」的谓词（`U-02` ⑥ `NoSelect` 等价物；缺省 = 全都可选）。 */
+  不可选行?: (line: string, row: number) => boolean
   /** 写剪贴板（测试注入：判据不该动用户手上的剪贴板）。缺省 `写剪贴板文本`。 */
   写文本?: typeof 写剪贴板文本
 ,
@@ -444,7 +493,7 @@ export function use鼠标选中(o: {
     })
     设置态(结.态)
     if (结.复制 !== undefined) {
-      const 文本 = 选中文本(结.复制, 全行())
+      const 文本 = 选中文本(结.复制, 全行(), o.宽, o.不可选行)
       if (文本.trim() !== '') {
         // **成功静默**（用户口径）；失败才回执——「以为复制了其实没有」比噪声更糟
         void (o.写文本 ?? 写剪贴板文本)(文本).then((r) => {
