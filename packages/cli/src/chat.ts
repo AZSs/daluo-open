@@ -19,6 +19,7 @@ import { createTeamAssembly } from '@daluo/team'
 import type { Tool } from '@daluo/core'
 import { interruptedCallsReport, maybeAutoTitle, renameSession, setArchived, 自动召回开着 } from '@daluo/core/internal'
 import { makeNewSessionLogFile, toolResultsDirOf, setupSession, charsPerTokenOf, 设置错位出声 } from './cli-shared.ts'
+import { createSubtaskBoard, 生产子任务依赖 } from './subtask.ts'
 import { permissionModeOf } from './permission-mode.ts'
 import { 收尾后台任务 } from './background-teardown.ts'
 import { 未识别旋钮出声 } from './knob-notice.ts'
@@ -286,13 +287,60 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
  * 既有宿主能力、零新真相：/help 列出（经 ctx.registry 自省）、/title 与 /archive、/unarchive
  * 走 M1-3 的生命周期 core 助手（校验单一来源在 core，CLI 是薄壳）。
  */
-export function createChatCommandRegistry(opts: { describeConfig?: () => string } = {}): CommandRegistry {
+export function createChatCommandRegistry(opts: {
+  describeConfig?: () => string
+  /**
+   * `/subtask`（`X-04`）：把当前对话派给后台 fork。**由装配方注入**——它要 fork 出真会话、
+   * 起真 runner，那是宿主的权（core 的内置集会被 Web 面复用，那边没有「当前 chat 进程」这回事）。
+   * 没注入 ⇒ 命令不注册（Web/其他入口不该出现一条点了就报错的命令）。
+   */
+  subtask?: {
+    起: (prompt: string) => Promise<{ id: string; 会话: string; 文件: string }>
+    列: () => string
+    停: (id: string) => string
+  }
+} = {}): CommandRegistry {
   // **搬进 core 了**（2026-09-17）：Web 面（server 的 /commands 端点）要用同一份内置集，
   // 两个入口各写一份必漂移。这里保留函数名 = CLI 的调用点与判据一字不动。
   const registry = createBuiltinCommandRegistry()
   // `/debug-config`（`G8-09`，`spec/b1-cli.md` 演进节）：**宿主专属**的面 —— 要模型 / 权限档 / 预算 / 定价，
   // 而 core 的内置集会被 Web 面复用（那边的「配置面」不是同一回事：Web 没有 CLI 的 env 档位）。
   // 故注册在装配处，由宿主注入渲染器；没注入时如实说「本入口没有可展示的配置面」，不编。
+  /**
+   * `/subtask`（`X-04`，spec/subtask.md）：三个子命令形态，**没有参数时给用法**。
+   * 为什么不做成三个命令：`/subtask list` 与 `/subtask stop <id>` 心智上属于同一件事，
+   * 拆成 `/subtask-list` / `/subtask-stop` 会让 `/help` 里出现三条只差一个词的行。
+   */
+  if (opts.subtask !== undefined) {
+    const st = opts.subtask
+    registry.register({
+      name: 'subtask',
+      description: '把当前对话派给后台 fork：`/subtask <要做的事>` / `/subtask list` / `/subtask stop <id>`',
+      handler: async ({ args }) => {
+        const 原文 = args.trim()
+        if (原文 === '') {
+          return '用法：`/subtask <要做的事>`（起一条后台 fork）/ `/subtask list`（看本进程派过哪些）/ `/subtask stop <id>`（停一条）'
+        }
+        if (原文 === 'list') return st.列()
+        /**
+         * **只认 `stop` 这个词**（第一轮审查 P1）：`startsWith('stop')` 会把
+         * `/subtask stopover 看下这个` 这种任务描述当成停命令 ⇒ 任务**静默不起**。
+         * 判据：整词相等，或 `stop ` 开头。
+         */
+        if (原文 === 'stop' || 原文.startsWith('stop ')) {
+          const id = 原文.slice('stop'.length).trim()
+          if (id === '') return '用法：`/subtask stop <id>`（id 用 `/subtask list` 看）'
+          return st.停(id)
+        }
+        const t = await st.起(原文)
+        return [
+          `已派给后台 fork：${t.id} → 会话 ${t.会话}`,
+          `日志：${t.文件}`,
+          '（它在自己的会话里跑，主线一个字不动；看进度用 `/subtask list`，或直接从上面那份日志看）',
+        ].join('\n')
+      },
+    })
+  }
   registry.register({
     name: 'debug-config',
     description: '打印本次会话的生效配置（模型 / 档位 / 预算 / 定价）',
@@ -395,6 +443,11 @@ export async function chatMain(argv: string[]): Promise<void> {
   // `P1-28`）——中文密集的模型一次说清就不用等 EMA 收敛；没声明时 `charsPerTokenOf` 回缺省 4（行为逐字不变）。
   const tokenEstimator = new TokenEstimator(1 / charsPerTokenOf(s.llmConfig))
   const logFile = isNew ? makeNewSessionLogFile(cwd, ts) : resume
+  /**
+   * `/subtask` 的登记表提到 try 外面（第一轮审查 P1）：退出路径要能**中止还在跑的子任务**——
+   * 否则 `finally` 里已经 dispose 了共享 `decision`/关掉工具实例，而子任务还在用它们跑。
+   */
+  let 子任务板: ReturnType<typeof createSubtaskBoard> | undefined
   try {
     await chatLoop({
       logFile,
@@ -410,6 +463,37 @@ export async function chatMain(argv: string[]): Promise<void> {
       // 内置斜杠命令（spec/commands.md 决策 3）+ CLI 专属的 `/debug-config`（G8-09）：
       // 后者把**本会话的生效配置**摊开（模型 / 档位 / 预算 / 定价）——值来自这里的实际装配，不另读一遍。
       commands: createChatCommandRegistry({
+        // `/subtask`（`X-04`）：真 fork + 真 runner。`signal` 由 board 自己给（可单独停）。
+        subtask: (子任务板 = createSubtaskBoard(生产子任务依赖({
+          cwd,
+          logFile,
+          runner: new AgentRunner(),
+          /**
+           * **继承主线的运行配置**（第一轮审查 P1）：只传 llm/tools/budget 的话，子任务会
+           * ①**没有自动压缩**（长任务直接撞窗口，而主线会自愈）②丢人格与项目规范（同一段对话、不同 agent）
+           * ③不继承 `--resolve-unknown` ④拿不到工具结果落盘目录。这些都是「同一份会话该有的东西」。
+           * **不继承**：`askUser`/`askQuestion`（子任务在后台跑，没有人在看它的确认框——
+           * 需要确认的工具一律按 fail-safe 拒绝，这正是「后台」该有的语义）。
+           */
+          其余入参: {
+            llm, decision, tools: s.tools,
+            budget: sessionBudgetFromEnv(process.env),
+            planMode: s.planMode,
+            compact: s.compact,
+            env: { cwd },
+            projectDocs: s.projectDocs,
+            ...(s.projectDocsDisabled !== undefined ? { projectDocsDisabled: s.projectDocsDisabled } : {}),
+            ...(s.persona !== undefined ? { personaCore: s.persona } : {}),
+            // **必须一起传**（第一轮审查 P1-3）：`budget` 带 `maxCost` 而没 `pricing` ⇒ 装配期抛错，
+            // 配了成本预算的用户所有子任务都会 failed。`toolResultsDir` 同属「同一份会话该有的东西」。
+            ...(s.pricing !== undefined ? { pricing: s.pricing } : {}),
+            toolResultsDir: toolResultsDirOf(cwd), // 与主线同一个溢出根（红线同源）
+            ...(parsedChat.flags.has('resolve-unknown') ? { resolveUnknownOutcome: true } : {}),
+            ...(s.skills !== undefined ? { skills: s.skills } : {}),
+            ...(s.verifyBudget !== undefined ? { verifyBudget: s.verifyBudget } : {}),
+          },
+          造新文件: makeNewSessionLogFile,
+        }))),
         describeConfig: () =>
           describeConfig({
             model: llm.model,
@@ -455,6 +539,11 @@ export async function chatMain(argv: string[]): Promise<void> {
       ask: () => ask(),
     })
   } finally {
+    /**
+     * **先停子任务，再拆资源**（第一轮审查 P1）：子任务与主线共享 `decision`/`tools`，
+     * 顺序反了就是「dispose 之后还有人在用」——那会抛在一条完全无关的堆栈上。
+     */
+    子任务板?.收尾()
     ask.close()
     await assembly.close() // LSP + MCP 外部资源
     await decision.fiber.dispose()
