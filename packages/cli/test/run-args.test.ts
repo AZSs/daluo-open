@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { spawnSync } from 'node:child_process'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 /**
@@ -43,7 +45,7 @@ describe('run：全部 usage 出口都走 CliUsageError（不留绕开分类器�
       ['--output-format 非法值', 'throw new CliUsageError(error instanceof Error ? error.message : String(error))'],
       ['--resume 缺值', 'if (resumeMissing !== undefined) throw new CliUsageError(resumeMissing)'],
       ['--persona 缺值', 'if (personaMissing !== undefined) throw new CliUsageError(personaMissing)'],
-      ['serve --cwd 缺值', "throw new CliUsageError('`daluo serve --cwd` 后面要给一个目录')"],
+      ['web --cwd 缺值', "throw new CliUsageError('`daluo web --cwd` 后面要给一个目录（`daluo serve` 是旧名，行为一样）')"],
       // 2026-11-09（spec/b1-cli.md「`daluo run --workflow`」）：直跑入口的三处输入错误
       ['--workflow 与 prompt 互斥', 'throw new CliUsageError(\'--workflow 与 prompt 互斥'],
       ['--workflow 缺值', 'if (workflowMissing !== undefined) throw new CliUsageError(workflowMissing)'],
@@ -58,5 +60,58 @@ describe('run：全部 usage 出口都走 CliUsageError（不留绕开分类器�
       const 附近 = src.split('\n').slice(行号 - 3, 行号 + 2).join('\n')
       expect(附近, `${名字} 附近不许 process.exit`).not.toMatch(/process\.exit\(/)
     }
+  })
+})
+
+/**
+ * **`daluo web` 与旧名 `daluo serve` 是同一个入口**（2026-11-26 用户问「server 能不能改成 web」）。
+ *
+ * 判据只钉「两条命令名都进同一个分支」这件事——真起服务由 `serve.test.ts` 负责（那里是重头）。
+ * 为什么值得单独一条：改名最常见的错法不是「新名不认」，而是**只改用法字符串、忘了改分发**
+ * （或者反过来把旧名删了，让既有脚本静默变成 `未知命令`）。
+ */
+describe('命令名：web 是主名，serve 是别名', () => {
+  it('★ 两个名字都在用法里出现，且 web 是主推', async () => {
+    // 导**纯模块**（`run.ts` 顶层就是 main()，import 即跑 CLI —— 第一轮审查 P0）
+    const { 用法 } = await import('../src/help-text.ts')
+    const 文 = 用法()
+    expect(文, '主推 web').toContain('daluo web [port]')
+    expect(文, '旧名要标明是旧名（不然读的人以为是两条命令）').toMatch(/旧名 `serve`/)
+    expect(文, '**不许**再有一行独立的 `daluo serve [port]`（那会让人以为有两条命令）').not.toMatch(/^\s+daluo serve \[/mu)
+  })
+
+  it('★ 分发表里两个名字都认（不钉死字面量形状：等价写法不该误红）', async () => {
+    const { readFileSync } = await import('node:fs')
+    const src = readFileSync(new URL('../src/run.ts', import.meta.url), 'utf8')
+    // 只要求「web」与「serve」都出现在一个 `command` 判定里——行为面由上一条真子进程判据钉住
+    expect(src, 'web 要进分发').toMatch(/command[^\n]*'web'/)
+    expect(src, 'serve 也要进分发（旧名不能丢）').toMatch(/command[^\n]*'serve'/)
+  })
+})
+
+/**
+ * **行为级判据**（第一轮审查 P1）：两个命令名必须**走同一个入口**，不只是源码里写着 `||`。
+ *
+ * 用真子进程（`spawnSync`）跑 `--cwd` 缺值这条错误路径：两条命令都得 exit 42（用法档），
+ * 且 stderr 说同一句话。为什么不用 `import`：`run.ts` 顶层就是 `main()`（import 即跑 CLI）。
+ */
+describe('行为：web 与 serve 是同一个入口（真子进程）', () => {
+  const CLI = resolve(import.meta.dirname, '..', 'src', 'run.ts')
+  const 跑 = (命令: string) =>
+    spawnSync(process.execPath, [CLI, 命令, '--cwd'], {
+      encoding: 'utf8', timeout: 30_000, env: { ...process.env, DALUO_LLM_API_KEY: '' },
+    })
+
+  it('★ `web --cwd` 缺值 ⇒ exit 42 且说 `daluo web --cwd`', () => {
+    const r = 跑('web')
+    expect(r.status, '用法错误档 = 42').toBe(42)
+    expect(r.stderr).toContain('daluo web --cwd')
+  })
+
+  it('★ 旧名 `serve --cwd` 缺值 ⇒ **同一档退出码、同一句话**（别名不是另写一条路）', () => {
+    const r = 跑('serve')
+    expect(r.status, '与 web 同档').toBe(42)
+    expect(r.stderr, '文案里点的是主名').toContain('daluo web --cwd')
+    expect(r.stderr).toContain('daluo serve` 是旧名')
   })
 })
