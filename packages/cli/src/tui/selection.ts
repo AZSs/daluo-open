@@ -181,11 +181,59 @@ export function 复制回执(结果: { ok: boolean; error?: string }): string | 
   return `复制失败：${结果.error ?? '未知原因'}`
 }
 
+
+/**
+ * **拖到边缘时该不该滚**（`U-02` 纯函数，判据直测）。
+ *
+ * 方向口径与滚轮一致：**正 = 往上看更早的内容**（`scrollByLines` 的 delta 语义，
+ * 见 `mouse.ts` 的 `滚轮行数`：滚轮上 = `+滚轮步长`）。所以「拖到上沿之外」要 `+1`、「下沿之外」要 `-1`。
+ *
+ * 只认**纵向**越界：鼠标横向跑出消息区（点到了侧栏）不该让内容滚动——第一版用「取不到点」当条件，
+ * 把横向越界也算进来了（第一轮审查 P0）。
+ *
+ * 返回 `undefined` = 不滚。
+ */
+export function 边缘滚动判定(input: {
+  /** 鼠标的终端行号（1 基）。 */
+  y: number
+  /** 消息区第一行的终端行号（1 基）。 */
+  内容顶: number
+  /** 消息区可见高度（行）。 */
+  height: number
+  /** 当前视口第一行对应的**绝对正文行号**。 */
+  可见起: number
+  /** 正文总行数。 */
+  总行数: number
+}): { delta: 1 | -1; 边缘行: number } | undefined {
+  const 底 = input.内容顶 + Math.max(1, input.height) - 1
+  const 末行 = Math.max(0, input.总行数 - 1)
+  if (input.y < input.内容顶) {
+    // 上沿之外：已经到顶就别再滚（否则一直 +1 只会重置 follow，白忙）
+    if (input.可见起 <= 0) return undefined
+    /**
+     * 焦点行 = **滚完之后**的可见首行（`可见起 - 1`），不是滚之前那一行。
+     * 第一版用的是旧值 ⇒ 顶行永远选不上、每滚一次少一行（第一轮审查 P1 的 off-by-one）。
+     */
+    return { delta: 1, 边缘行: Math.max(0, input.可见起 - 1) }
+  }
+  if (input.y > 底) {
+    // 已到底：可见窗口的最后一行就是正文末行时不再滚
+    if (input.可见起 + input.height - 1 >= 末行) return undefined
+    // 同理：滚完之后的可见末行 = `可见起 + height`
+    return { delta: -1, 边缘行: Math.min(末行, input.可见起 + input.height) }
+  }
+  return undefined
+}
+
 /** 拖选的状态（纯数据：判据可以直接喂它，不必起 React）。 */
 export interface 选态 {
   选区: 选区 | null
   拖动: boolean
   上次点击: { t: number; 点: 点 } | null
+  /** 连击计数（1 = 单击，2 = 双击选词，3 = **三击选行**；`U-02` 对齐 CC 的 line 模式）。 */
+  连击?: number
+  /** 处在**行模式**（三击进来）：拖动时按整行扩，而不是按字符缩回。 */
+  行模式?: boolean
 }
 
 export function 初始选态(): 选态 {
@@ -221,9 +269,12 @@ export function 处置鼠标(input: {
   /** 已换算好的正文坐标；`undefined` = 点在消息区之外。 */
   点: 点 | undefined
   取行: (row: number) => string
+  /** 某行的显示宽（三击选行要用；缺省「取行」的净文本宽）。 */
+  行宽?: (row: number) => number
   现在: number
 }): 鼠标处置 {
   const { 前, 鼠, 点, 取行, 现在 } = input
+  const 行宽 = input.行宽 ?? ((row: number): number => displayWidth(去Sgr(取行(row))))
   if (鼠.松开) {
     const 选区 = 前.选区
     /**
@@ -237,6 +288,24 @@ export function 处置鼠标(input: {
   if ((鼠.按钮 & 32) !== 0) {
     // 拖动：锚不动、焦跟着走
     if (点 === undefined || 前.选区 === null) return { 态: { ...前, 拖动: true } }
+    /**
+     * **行模式**（三击进入）：拖动按**整行**扩/缩，不回退成字符模式——否则三击后手一抖
+     * 就把整行选区缩成一个词（第一轮审查 P1）。
+     */
+    if (前.行模式 === true) {
+      // 锚行固定（三击那一行），焦行跟着鼠标；**方向由焦在锚的上/下决定**，都是整行
+      const 锚行 = 前.选区.锚.row
+      const 焦行 = 点.row
+      return {
+        态: {
+          ...前,
+          选区: 焦行 >= 锚行
+            ? { 锚: { row: 锚行, col: 0 }, 焦: { row: 焦行, col: 行宽(焦行) } }
+            : { 锚: { row: 锚行, col: 行宽(锚行) }, 焦: { row: 焦行, col: 0 } },
+          拖动: true,
+        },
+      }
+    }
     return { 态: { ...前, 选区: { ...前.选区, 焦: 点 }, 拖动: true } }
   }
   if (点 === undefined) {
@@ -244,15 +313,25 @@ export function 处置鼠标(input: {
     return { 态: { ...前, 选区: null, 拖动: false } }
   }
   const 上次 = 前.上次点击
-  const 双击 = 上次 !== null && 现在 - 上次.t < 400 && 上次.点.row === 点.row && 上次.点.col === 点.col
-  const 记下 = { 态: { ...前, 上次点击: { t: 现在, 点 } } }
-  if (双击) {
+  const 同格 = 上次 !== null && 现在 - 上次.t < 400 && 上次.点.row === 点.row && 上次.点.col === 点.col
+  // 封顶 3：第四次点击仍是「选行」，不会变成「四击」这种没有意义的语义
+  const 连击 = 同格 ? Math.min(3, (前.连击 ?? 1) + 1) : 1
+  const 记下 = { 态: { ...前, 上次点击: { t: 现在, 点 }, 连击 } }
+  /**
+   * **三击选行**（`U-02`，对齐 CC 的 line 模式）：第三次落在同一格 ⇒ 整行（`col 0 → 行宽`）。
+   * 双击选词照旧；**连击计数封顶在 3**（再快也不会有「四击选段落」这种语义）。
+   */
+  if (连击 === 3) {
+    const 选区 = { 锚: { row: 点.row, col: 0 }, 焦: { row: 点.row, col: 行宽(点.row) } }
+    return { 态: { ...记下.态, 选区, 拖动: false, 行模式: true }, 复制: 选区 }
+  }
+  if (连击 === 2) {
     const 界 = 词边界(去Sgr(取行(点.row)), 点.col)
     const 选区 = { 锚: { row: 点.row, col: 界.from }, 焦: { row: 点.row, col: 界.to } }
-    return { 态: { ...记下.态, 选区, 拖动: false }, 复制: 选区 }
+    return { 态: { ...记下.态, 选区, 拖动: false, 行模式: false }, 复制: 选区 }
   }
   // 新的一次按下：起新选区（此时还没拖，零宽；松开时若仍零宽会被清掉）
-  return { 态: { ...记下.态, 选区: { 锚: 点, 焦: 点 }, 拖动: false } }
+  return { 态: { ...记下.态, 选区: { 锚: 点, 焦: 点 }, 拖动: false, 行模式: false } }
 }
 
 /**
@@ -274,11 +353,15 @@ export function use鼠标选中(o: {
   回执: (line: string) => void
   /** 写剪贴板（测试注入：判据不该动用户手上的剪贴板）。缺省 `写剪贴板文本`。 */
   写文本?: typeof 写剪贴板文本
+,
+  滚动?: (delta: number) => void
 }): {
   选区: 选区 | null
   处理: (input: string) => boolean
   /** Esc / 点空白处之外显式取消（`app.ts` 的 Esc 分支调它）。 */
   清除: () => void
+  /** 键盘扩展（`shift+方向键`）：没有选区就从**当前可见首行行首**起选（`U-02`）。 */
+  键盘移动: (移动: 选区移动, 步长?: number) => boolean
 } {
   const [态, 设置态] = useState<选态>(初始选态)
 
@@ -295,15 +378,67 @@ export function use鼠标选中(o: {
     return { row, col }
   }
 
+  /** 键盘扩展：锚不动、焦跟着走；没有选区时先起一个（起点 = 可见首行行首）。 */
+  const 键盘移动 = (移动: 选区移动, 步长 = 1): boolean => {
+    const 行s = 全行()
+    if (行s.length === 0) return false
+    const 行宽 = (row: number): number => displayWidth(去Sgr(行s[row] ?? ''))
+    const 总行数 = 行s.length
+    if (态.选区 === null) {
+      /**
+       * 起选锚点 = **当前可见窗口的首行**（不是正文第 0 行）：用户看到哪就从哪开始选，
+       * 从第 0 行起会在长会话里选出一大段他根本没看的字（第一轮审查 P2）。
+       */
+      设置态({ ...态, 选区: 键盘起选({ 起点: { row: 可见起(总行数), col: 0 }, 移动, 总行数, 行宽 }), 拖动: false })
+      return true
+    }
+    /**
+     * **行模式**下键盘扩展同样按整行：三击选了一行，再按 `shift+↓` 应该是两行，
+     * 而不是「从行尾往下一个字符」（第一轮审查 P1）。
+     */
+    if (态.行模式 === true) {
+      const 焦行 = Math.min(Math.max(0, 态.选区.焦.row + (移动 === 'up' ? -步长 : 移动 === 'down' ? 步长 : 0)), 总行数 - 1)
+      设置态({
+        ...态,
+        选区: 焦行 >= 态.选区.锚.row
+          ? { 锚: { row: 态.选区.锚.row, col: 0 }, 焦: { row: 焦行, col: 行宽(焦行) } }
+          : { 锚: { row: 态.选区.锚.row, col: 行宽(态.选区.锚.row) }, 焦: { row: 焦行, col: 0 } },
+      })
+      return true
+    }
+    设置态({ ...态, 选区: 移动焦点({ 选区: 态.选区, 移动, 总行数, 行宽 }), 拖动: false })
+    return true
+  }
+
   const 处理 = (input: string): boolean => {
     const 鼠 = 解析鼠标(input)
     if (鼠 === undefined) return false
     if ((鼠.按钮 & 64) !== 0) return false // 滚轮归上层（`mouse.ts`）
     if ((鼠.按钮 & 3) !== 0) return true // 中键/右键：吞掉，不引入语义
+    const 点 = 取点(鼠.x, 鼠.y)
+    /**
+     * **拖到边缘自动滚**（`U-02`，对齐 CC 的 drag-to-scroll）：鼠标跑到消息区上/下沿之外、且正在拖动 ⇒
+     * 让壳滚一格，并把焦点夹到**边缘那一行**（选区照样在长）。
+     *
+     * 我们不需要 CC 的「滚出行缓存」：它们的选区存**视口坐标**，滚出去的内容会丢；我们的 `row` 是
+     * **绝对正文行号**，滚动只改窗口不改行号 ⇒ 拖过屏底不会丢头（这是本仓模型的一个便宜）。
+     */
+    if (态.拖动 && 态.选区 !== null && (鼠.按钮 & 32) !== 0 && o.滚动 !== undefined) {
+      const 行s = 全行()
+      const 判定 = 边缘滚动判定({
+        y: 鼠.y, 内容顶: o.内容顶, height: o.height,
+        可见起: 可见起(行s.length), 总行数: 行s.length,
+      })
+      if (判定 !== undefined) {
+        o.滚动(判定.delta)
+        设置态({ ...态, 选区: { ...态.选区, 焦: { row: 判定.边缘行, col: 态.选区.焦.col } } })
+        return true
+      }
+    }
     const 结 = 处置鼠标({
       前: 态,
       鼠,
-      点: 取点(鼠.x, 鼠.y),
+      点,
       取行: (row) => 全行()[row] ?? '',
       现在: Date.now(),
     })
@@ -323,5 +458,50 @@ export function use鼠标选中(o: {
 
   const 清除 = (): void => 设置态(初始选态())
 
-  return { 选区: 态.选区, 处理, 清除 }
+  return { 选区: 态.选区, 处理, 清除, 键盘移动 }
+}
+
+/**
+ * **键盘扩展选区**（`U-02`，对齐 CC 的 `moveSelectionFocus`）：`shift+←→↑↓` 与 `PgUp/PgDn` 动**焦**、锚不动。
+ *
+ * 与鼠标版同一套坐标（`row` = 绝对正文行号、`col` = 显示列），所以两种输入可以混着用：
+ * 拖一半再按 shift+→ 继续选，是同一个选区。
+ *
+ * 边界（如实记）：
+ * - `←/→` **跨行折返**（行首再往左 = 上一行行尾），与 CC 一致；
+ * - `↑/↓` 在视口边缘**夹住**（不自动滚——自动滚是壳的事，壳拿到「想往下但到底了」再决定滚不滚）。
+ */
+export type 选区移动 = 'left' | 'right' | 'up' | 'down'
+
+/** 某一行在**正文**里的显示宽度（折行后的一行；缺省 0）。 */
+export type 行宽探针 = (row: number) => number
+
+export function 移动焦点(input: {
+  选区: 选区
+  移动: 选区移动
+  总行数: number
+  行宽: 行宽探针
+}): 选区 {
+  const { 选区: sel, 移动, 总行数, 行宽 } = input
+  const 焦 = sel.焦
+  const 夹行 = (r: number): number => Math.min(Math.max(0, r), Math.max(0, 总行数 - 1))
+  if (移动 === 'up') return { ...sel, 焦: { row: 夹行(焦.row - 1), col: 焦.col } }
+  if (移动 === 'down') return { ...sel, 焦: { row: 夹行(焦.row + 1), col: 焦.col } }
+  const 本行宽 = Math.max(0, 行宽(焦.row))
+  if (移动 === 'right') {
+    if (焦.col + 1 <= 本行宽) return { ...sel, 焦: { row: 焦.row, col: 焦.col + 1 } }
+    // 行尾 ⇒ 下一行行首（下一行不存在就留在原地）
+    if (焦.row + 1 >= 总行数) return sel
+    return { ...sel, 焦: { row: 焦.row + 1, col: 0 } }
+  }
+  // left
+  if (焦.col - 1 >= 0) return { ...sel, 焦: { row: 焦.row, col: 焦.col - 1 } }
+  if (焦.row - 1 < 0) return sel
+  return { ...sel, 焦: { row: 焦.row - 1, col: Math.max(0, 行宽(焦.row - 1)) } }
+}
+
+/** 键盘起选：没有选区时按 `shift+方向键`，从**当前（0 宽）位置**起一个锚（缺省第一行行首）。 */
+export function 键盘起选(input: { 起点: 点; 移动: 选区移动; 总行数: number; 行宽: 行宽探针 }): 选区 {
+  const 起: 选区 = { 锚: input.起点, 焦: input.起点 }
+  return 移动焦点({ 选区: 起, 移动: input.移动, 总行数: input.总行数, 行宽: input.行宽 })
 }

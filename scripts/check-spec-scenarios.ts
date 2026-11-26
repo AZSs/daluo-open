@@ -31,6 +31,12 @@ import { join, relative } from 'node:path'
  */
 export const 必需场景的spec: readonly { spec: string; 测试: readonly string[] }[] = [
   { spec: 'spec/repl-tool.md', 测试: ['packages/core/test/agent/repl-tool.test.ts', 'packages/core/test/agent/repl-wiring.test.ts'] },
+  /**
+   * `spec/tui.md` 是巨型**历史**文档（几十个演进节），顶层没有 `## 用户故事`/`## 验收场景`。
+   * 强行加两个顶层节会打乱它的叙事顺序，所以它用 `###` 级小节（`### 用户故事` / `### 验收场景` 在
+   * `U-02` 那一节里）——闸因此接受 **`##` 或 `###`** 两种级别。
+   */
+  { spec: 'spec/tui.md', 测试: ['packages/cli/test/tui-selection.test.ts', 'packages/cli/test/tui-copy.test.ts'] },
 ]
 
 /** 受检面下限：清单不能塌陷成空（空集上的真命题）。 */
@@ -48,8 +54,9 @@ interface 违规 {
   why: string
 }
 
-const 用户故事标题 = /^##\s*用户故事\s*$/mu
-const 验收场景标题 = /^##\s*验收场景\s*$/mu
+/** 标题级别：`##` 或 `###` 都认（历史文档里的验收场景常嵌在某个演进节下面）。 */
+const 用户故事标题 = /^#{2,3}\s*用户故事\s*$/mu
+const 验收场景标题 = /^#{2,3}\s*验收场景\s*$/mu
 /** 故事行：容忍 markdown 粗体（`作为**谁**，我要**什么**，以便**为什么**`）——格式不该绑死写作习惯。 */
 const 故事行 = /^-\s*作为\s*\**\s*.+?[,，]\s*\**\s*我要\s*\**\s*.+?[,，]\s*\**\s*以便\s*\**\s*\S/u
 /** 场景行：允许 `-`/`*`/`+` 与 `1.` 有序列表、允许 id 外面裹粗体（`- **AC-3**：…`）。 */
@@ -77,9 +84,9 @@ export function 扫一份spec(文本: string): {
     const 行 = 行s[i]!
     if (/^\s*```/u.test(行)) { 围栏 = !围栏; continue }
     if (围栏) continue
-    if (/^##\s/u.test(行)) {
-      if (/^##\s*用户故事\s*$/u.test(行)) 节 = '故事'
-      else if (/^##\s*验收场景\s*$/u.test(行)) 节 = '场景'
+    if (/^#{2,3}\s/u.test(行)) {
+      if (/^#{2,3}\s*用户故事\s*$/u.test(行)) 节 = '故事'
+      else if (/^#{2,3}\s*验收场景\s*$/u.test(行)) 节 = '场景'
       else 节 = '无'
       continue
     }

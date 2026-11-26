@@ -48,6 +48,58 @@ const 默认执行者: 执行者 = (cmd, args, 输入) =>
     子.stdin?.end(输入)
   })
 
+
+/** OSC 52 的上限：终端会截断过大的载荷（xterm 默认 ~100KB base64）；超出就**不试**这条（如实降级）。 */
+export const OSC52_MAX_BASE64 = 100_000
+
+/**
+ * **OSC 52**：把文本经由终端自身写到**用户本机**剪贴板（`ESC ] 52 ; c ; <base64> BEL`）。
+ *
+ * 为什么需要它（`U-02` 对齐 CC 的 `setClipboard`）：`pbcopy` 只在**本机**有意义——SSH 里 `pbcopy`
+ * 要么不存在、要么写到**远端**那台机器的剪贴板（用户根本看不到）。OSC 52 由终端解释，
+ * 于是「在服务器上跑大罗、在本地粘贴」才成立。tmux 里要包一层 DCS 直通（`tmux` 默认丢弃裸 OSC 52）。
+ *
+ * `text` 按 UTF-8 编 base64；超出 `OSC52_MAX_BASE64` 返回 `undefined`（**不截断**——截断的粘贴内容
+ * 比没有更坏）。
+ */
+export function osc52序列(text: string, 在tmux里 = false): string | undefined {
+  const b64 = Buffer.from(text, 'utf8').toString('base64')
+  if (b64.length > OSC52_MAX_BASE64) return undefined
+  const 序列 = `\u001b]52;c;${b64}\u0007`
+  /**
+   * tmux 的 **DCS 直通**：`ESC Ptmux;` + 把内层序列里的每个 `ESC` **翻倍** + `ESC \\`。
+   * 注意前缀 `ESC Ptmux;` **不再额外加一个 ESC**——内层序列本来就以 ESC 开头，翻了倍就是 `ESC ESC`，
+   * 多写一个会变成 `ESC ESC ESC ]52`（tmux 收到三连 ESC，直通内容就被截坏；第一轮审查 P0 指出）。
+   */
+  if (!在tmux里) return 序列
+  return `\u001bPtmux;${序列.replace(/\u001b/g, '\u001b\u001b')}\u001b\\`
+}
+
+/**
+ * **该走哪条路**（`U-02`，对齐 CC 的 `getClipboardPath`）：
+ * - 本机 macOS（且**不在 SSH 里**）⇒ 原生 `pbcopy`（最可靠）；
+ * - 其余一律 **OSC 52**（SSH / Linux / Windows 都靠终端；SSH 里 `pbcopy` 写的是远端剪贴板，等于没写）。
+ *
+ * 为什么用 `SSH_CONNECTION` 而不是 `SSH_TTY`：tmux 面板会永久继承 `SSH_TTY`，本地重新 attach 之后
+ * 它还在；`SSH_CONNECTION` 在 tmux 的默认 `update-environment` 里，本地 attach 时会被清掉。
+ */
+export type 剪贴板路径 = 'native' | 'osc52' | 'native-然后-osc52'
+
+export function 剪贴板路径(平台: NodeJS.Platform, env: NodeJS.ProcessEnv): 剪贴板路径 {
+  const 在ssh里 = (env.SSH_CONNECTION ?? '') !== ''
+  // **SSH 里只用 OSC 52**：这时 `pbcopy`/`clip` 写的是**远端**那台机器的剪贴板，用户根本粘贴不到——
+  // 「静默写错地方」比失败更坏。
+  if (在ssh里) return 'osc52'
+  // 本机 macOS：`pbcopy` 最可靠，只用它。
+  if (平台 === 'darwin') return 'native'
+  /**
+   * **其余平台（Linux / Windows 本地）**：先试原生工具（`wl-copy`/`xclip`/`xsel`/`clip`），
+   * 全失败再用 OSC 52 兜底。第一版把这类平台一律切到 OSC 52，等于**丢掉**了本来能用的原生通道
+   * （第一轮审查 P1）。
+   */
+  return 'native-然后-osc52'
+}
+
 /** 平台 → 候选命令（顺序即优先级）。`undefined` = 这个平台还没实现（如实说，不假装成功）。 */
 export function 剪贴板写入候选(平台: NodeJS.Platform): readonly (readonly [string, readonly string[]])[] | undefined {
   if (平台 === 'darwin') return [['pbcopy', []]]
@@ -69,6 +121,47 @@ export function 剪贴板写入候选(平台: NodeJS.Platform): readonly (readon
  * `/tmp` 留一份用户想复制的东西）。
  */
 export async function 写剪贴板文本(
+  text: string,
+  平台: NodeJS.Platform = process.platform,
+  执行者: 执行者 = 默认执行者,
+  /** OSC 52 的出口（缺省 stdout；判据注入假的）。 */
+  写终端: (s: string) => void = (s) => { process.stdout.write(s) },
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<写剪贴板结果> {
+  if (text === '') return { ok: false, error: '要复制的内容是空的——没有动剪贴板' }
+  /**
+   * **先按平台事实选路**（`U-02`）：本机 macOS 用 `pbcopy`；SSH / 其它平台走 OSC 52。
+   * OSC 52 不可用（载荷太大 / 终端不认）时**回落到原来的候选工具**，并如实说明「本机终端剪贴板」。
+   */
+  const 路 = 剪贴板路径(平台, env)
+  const 发osc52 = (): 写剪贴板结果 | undefined => {
+    const 序列 = osc52序列(text, (env.TMUX ?? '') !== '')
+    if (序列 === undefined) return undefined // 太大：不截断，交给下面如实报
+    写终端(序列)
+    return { ok: true, 工具: 'OSC 52（终端剪贴板；终端禁用 OSC 52 时无效）' }
+  }
+  if (路 === 'osc52') {
+    const r = 发osc52()
+    if (r !== undefined) return r
+    return { ok: false, error: `要复制的内容太大（超过 OSC 52 上限 ${String(OSC52_MAX_BASE64)} 字符的 base64）——不会截断` }
+  }
+  if (路 === 'native-然后-osc52') {
+    const 原生 = await 试候选工具(text, 平台, 执行者)
+    if (原生.ok) return 原生
+    const r = 发osc52()
+    if (r !== undefined) return r
+    return 原生
+  }
+  return 试候选工具(text, 平台, 执行者)
+}
+
+/**
+ * **逐候选试**（原生工具那条路）：`pbcopy` / `clip` / `wl-copy` / `xclip` / `xsel`。
+ *
+ * 单独导出是因为它是**平台事实**（装没装、哪个可用），与「走不走 OSC 52」无关——
+ * 判据要能分开钉两件事：①选路对不对；②选了原生工具时换不换下一个。
+ */
+export async function 试候选工具(
   text: string,
   平台: NodeJS.Platform = process.platform,
   执行者: 执行者 = 默认执行者,
