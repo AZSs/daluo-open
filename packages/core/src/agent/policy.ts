@@ -11,6 +11,7 @@ import { matchBashRules, tokenizeCommand, type BashRule } from './bash-rules.ts'
 import { inspectBashEscape, isWithinDir } from './bash-escape.ts'
 import { 扫描命令, 可自动放行段, type 命令段 } from './bash-command-scan.ts'
 import { 凭据类路径, 判定凭据路径 } from './credential-paths.ts'
+import { REPL } from './tools/names.ts'
 import { 沙箱规格 } from './sandbox-input.ts'
 import { 命中危险参数 } from './unsafe-flags.ts'
 import { 命中权限规则, 规则描述, 过宽放行原因, 段授权链式, 粗扫deny, type PermissionRule, type 规则事实 } from './permission-rules.ts'
@@ -361,6 +362,17 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
      * （`{action:'deny', tool:'web_fetch'}` 这种「这个工具我不许你用」没有别的表达处）。
      * 反向（用 allow 放宽）只在 `问()` 上生效——见那里的三条注释。
      */
+    /**
+     * **REPL 只在全权档**（`R-01`，spec 决策 3b）：它跑的是任意 JS，**不受** policy 与 OS 沙箱约束——
+     * 受限档里放它等于给一条绕过档位的通道。装配面已经不给这个工具（模型看不见），这里是**第二道**：
+     * 会话中途切档（`/danger off`）到下一轮工具表重算之间，仍有一次调用能进来。
+     */
+    if (exec.toolName === REPL && getProfile() !== 'danger-full') {
+      // **用 `getProfile()` 而不是 `config.profile`**（第一轮审查 P0）：档位可以在会话内被切
+      // （`/danger off`、Web 的权限档芯片），读装配期快照会让「切档之后 REPL 仍能跑任意 JS」。
+      return { kind: 'deny', reason: `repl 只在全权档可用（当前 profile=${getProfile()}）：它执行任意脚本，不受 policy/沙箱约束` }
+    }
+
     /** deny：先按整条判；**整条判不出来时再看按段**（复合命令曾经因此绕过 deny）。 */
     const 段判定 = 段授权链式(规s, 事实)
     /**
