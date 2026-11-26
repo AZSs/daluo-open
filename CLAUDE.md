@@ -63,6 +63,13 @@
 ## 开发规范
 
 - **TDD**：测试先行，先写测试后写实现。
+- **设计 spec 要带「用户故事 + 编号验收场景」**（`D-01`，2026-11-26）：新写/大改的设计 spec 必须有
+  `## 用户故事`（一句「作为…，我要…，以便…」）与 `## 验收场景`（`AC-1`、`AC-2`… **从 1 连续**），
+  且每条 `AC-n` 都在**测试标题**里以 `[AC-n]` 字面量被引用。模板见 `spec/spec-template.md`，
+  闸是 `npm run check:spec-scenarios`。**新设计的 spec 要自己加进该闸的 `必需场景的spec` 清单**——
+  「哪份算设计 spec」做不到机检，靠这条纪律 + 评审；老 spec（历史/调研/上游对照）不追认。
+  为什么：判据写成散文时「有几条、编号连不连续、有几条真被测试钉住」全靠人读，写进 spec 却没人验的
+  验收条件读起来像验过了。
 - **spec 先行 + 同 commit 同步**：改架构/选型前先落 `spec/`，改完**同一次 commit** 更新 spec——不许 spec 与代码分叉（sirius-base 教训：spec 行数标注失真，spec 与代码分头提交）。**枚举/清单不复述**：扩展名表、验证命令模式表这类常量，spec 只点符号名（`DOC_EXTENSIONS` / `DEFAULT_VERIFY_PATTERNS`），清单以代码为准——复述过的枚举必然漂（2026-11-11 实测：`a2-plan-goal.md` 的模式表漏了 `node --test` 与 `verify: true`，没有任何闸能抓到）。
 - **typecheck 零容忍**：`npm run typecheck` 必须 0 错误。**它是唯一入口**（→ `scripts/typecheck.ts`：跨进程锁 + 共享 `node_modules/.cache/tsbuildinfo`）——手敲 `tsc` 绕过锁，两条并发会把 buildinfo 交错写坏（下一轮增量反而更慢），而没有任何一层会报。`check:entries` 闸盯着这句话别写回去。
 - **test 全绿才提交**：vitest 全绿才允许 commit。

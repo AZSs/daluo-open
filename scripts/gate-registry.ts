@@ -25,6 +25,7 @@ import { MIN_命令片段, typecheck脚本 } from './check-entry-commands.ts'
 import { MIN_受检行, 受检目录 } from './check-spec-symbols.ts'
 import { MIN_描述节点, 扫描目录 as 工具目录 } from './check-tool-definitions.ts'
 import { MIN_调用点 } from './check-structured-contracts.ts'
+import { 必需场景的spec } from './check-spec-scenarios.ts'
 import { 结构化角色登记 } from '../packages/core/src/llm/structured.ts'
 
 /** 本仓根（注册表自身位置反推：`scripts/gate-registry.ts` ⇒ 上一级）。 */
@@ -305,6 +306,25 @@ export const 闸们: readonly 闸记载[] = [
         `- 第 ${i + 1} 条：\`packages/core/src/index.ts\` 的 \`inspectVerification\``)
       const 漂 = 注入违规 ? '- 漂了：`packages/core/src/index.ts` 的 `needsVerificationFake`\n' : ''
       写文件(根, `${受检目录}/a.md`, `${行们.join('\n')}\n${漂}`)
+      return { cwd: 根, 参数: [] }
+    },
+  },
+  {
+    脚本: 'scripts/check-spec-scenarios.ts',
+    npm脚本: 'check:spec-scenarios',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(根, 注入违规) {
+      // 受检面由脚本里的清单决定 ⇒ **从清单 import**，不在这里硬编码文件名（改名会漂）
+      for (const 项 of 必需场景的spec) {
+        写文件(根, 项.spec, [
+        '## 用户故事', '', '- 作为 A，我要 B，以便 C', '',
+        '## 验收场景', '',
+          '- AC-1：a',
+          `- ${注入违规 ? 'AC-3' : 'AC-2'}：b`, '',
+        ].join('\n'))
+        for (const f of 项.测试) 写文件(根, f, 'it("[AC-1] a")\nit("[AC-2] b")\nit("[AC-3] c")\n')
+      }
       return { cwd: 根, 参数: [] }
     },
   },

@@ -52,7 +52,7 @@ function sequencedLlm(responses: { content?: string | null; toolCalls?: LlmToolC
 }
 
 describe('REPL 接进 dispatch（R-01）', () => {
-  it('★ 缺省**不注册**（DALUO_REPL=1 才有）', async () => {
+  it('[AC-8] ★ 缺省**不注册**（DALUO_REPL=1 才有）', async () => {
     const cwd = await tempRepo()
     const 见过: string[][] = []
     const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, (async (_u: string, init: RequestInit) => {
@@ -68,7 +68,7 @@ describe('REPL 接进 dispatch（R-01）', () => {
     expect(见过[0], '开关打开才注册').toContain('repl')
   }, 40_000)
 
-  it('★ 内层调用走**同一个** `tools/pre-execute`（policy 挂那儿）——不是绕过', async () => {
+  it('[AC-5] ★ 内层调用走**同一个** `tools/pre-execute`（policy 挂那儿）——不是绕过', async () => {
     process.env.DALUO_REPL = '1'
     const cwd = await tempRepo()
     await writeFile(join(cwd, 'a.txt'), 'v\n', 'utf8')
@@ -105,7 +105,7 @@ describe('REPL 接进 dispatch（R-01）', () => {
     expect(JSON.stringify(结果[0])).toContain('MUTATION-内层被 policy 拒')
   }, 40_000)
 
-  it('★ 会话级 state：同一会话两次调用共享，不同会话隔离（在 dispatch 注入面上验）', async () => {
+  it('[AC-2] ★ 会话级 state：同一会话两次调用共享，不同会话隔离（在 dispatch 注入面上验）', async () => {
     process.env.DALUO_REPL = '1'
     const cwd = await tempRepo()
     const 跑 = async (sessionId: string, script: string, file: string): Promise<string> => {
