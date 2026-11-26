@@ -536,7 +536,9 @@ function assistantLines(e: TuiEntry, 主题: Theme, 宽?: number): 行块 {
   const 段 = [...blocks.map((b) => renderMd(b, 主题, 可用)), ...(tail.trim() ? [renderMarkdownToAnsiWithWrap(tail, 主题, 可用)] : [])]
   // 逐段拼接：ANSI 用换行连、位图**依次接**（每一段自己的位图只描述段内的折行）
   const ansi = 段.map((x) => x.ansi).join('\n')
-  const 折了 = 段.flatMap((x, i) => (i === 0 ? x.折了 : [false, ...x.折了]))
+  // **不要在这里补 false**（第一轮审查 P1-1）：段之间是用 `join('\n')` 连的，**不新增行**，
+  // 多补一个 false 会让位图比行多一格 ⇒ `mdBlockLines` 的长度守卫把整张位图静默降成全 false。
+  const 折了 = 段.flatMap((x) => x.折了)
   return mdBlockLines({ ansi, 折了 })
 }
 

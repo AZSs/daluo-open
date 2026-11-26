@@ -144,3 +144,94 @@ describe('接线：复制路径真的用上位图（源码级）', () => {
     expect(调用).toContain('折了')
   })
 })
+
+/** 第一轮审查补的判据（P1-1 / P1-2 / P1-3 + 「真位图端到端」）。 */
+describe('审查回归（U-02 阶段 2 实现）', () => {
+  const 取 = (m: ReturnType<typeof emptyTui>, 宽: number): { 行s: string[]; 折了: boolean[] } => bodyLinesWithWrap(m, DARK, 宽)
+
+  it('★ **同引用**：`bodyLinesWithWrap().行s` 就是 `bodyLines()` 返回的那个数组（不是内容相同）', () => {
+    const m = finishAssistant(submitUser(emptyTui(), '问'), '答')
+    const a = bodyLinesWithWrap(m, DARK, 40)
+    const b = bodyLines(m, DARK, 40)
+    expect(a.行s).toBe(b)
+  })
+
+  it('★ `plainLines`：**逻辑行之间**的位图必须 false（否则两句话会被粘成一句）', () => {
+    const m = submitUser(emptyTui(), '第一行\n第二行')
+    const { 行s, 折了 } = 取(m, 60)
+    const 二 = 行s.findIndex((l) => l.includes('第二行'))
+    expect(二).toBeGreaterThan(0)
+    expect(折了[二 - 1], '硬换行 ⇒ false').toBe(false)
+  })
+
+  it('★ **真位图端到端**：`bodyLinesWithWrap` 的位图喂给 `选中文本` ⇒ 长段落整段还原（不插换行）', () => {
+    const 段 = '这是一段足够长的中文正文用来触发按列折行并且每一行都会撑满内容宽度继续写下去'
+    const m = finishAssistant(submitUser(emptyTui(), '问'), 段)
+    const { 行s, 折了 } = 取(m, 24)
+    const sel: 选区 = { 锚: { row: 0, col: 0 }, 焦: { row: 行s.length - 1, col: 99 } }
+    const 文 = 选中文本(sel, 行s, 24, undefined, 折了)
+    // 去掉**所有**非汉字字符（行首 `● `、续行缩进、用户那行的 `❯ `）后必须能拼回原段
+    const 净 = 文.replace(/[^\u4e00-\u9fff]/gu, '')
+    // 选区从第 0 行起（含用户那句），所以判「整段连续出现」——段中若被插入换行就拼不出这段
+    expect(净, `合并结果不一致：${净.slice(0, 30)}`).toContain(段)
+    expect(文.split('\n').length, '整段应该基本没有内部换行').toBeLessThan(4)
+  })
+
+  it('[AC-5] ★ 位图**长度不等于行数** ⇒ 回落近似（不拼错；老调用方零回归）', () => {
+    const 行 = ['abcdefghij', 'klmnopqrst']
+    const sel: 选区 = { 锚: { row: 0, col: 0 }, 焦: { row: 1, col: 10 } }
+    // 给一张短位图：不能拿去逐行对（会错位）⇒ 回落到满宽近似的结果
+    expect(选中文本(sel, 行, 10, undefined, [false])).toBe(选中文本(sel, 行, 10))
+  })
+
+  it('★ 流式（running）多段也带位图：整块不被长度守卫降级成全 false', () => {
+    const m = pushToolCall(submitUser(emptyTui(), '问'), { toolCallId: 'c1', toolName: 'bash', summary: 'ls' })
+    // running 的助手草稿：streamTail 有内容
+    // **两段**已闭合块（`splitStableBlocks` 会切出 2 段）+ 一段残尾：这是位图拼接最容易错位的形态
+    const 两段 = '第一段足够长的中文正文用来触发按列折行并且撑满内容宽度继续写下去\n\n第二段同样足够长的中文正文用来触发按列折行并且撑满内容宽度'
+    const 带尾 = { ...m, streamTail: '流式尾巴'.repeat(8), busy: true, entries: [...m.entries, { role: 'assistant' as const, text: 两段, running: true }] }
+    const { 行s, 折了 } = 取(带尾 as never, 20)
+    expect(折了.length).toBe(行s.length)
+    expect(折了.some((x) => x), 'running 段内应有折行位图').toBe(true)
+  })
+})
+
+
+/**
+ * 第二轮审查 P1：`mdBlockLines` 的**空行**要占位（少 push 一个空行 ⇒ 位图整体错位，
+ * 而长度守卫会把整张降级成全 false，静默退化成「不合并」）。
+ */
+describe('空行与位图对齐（第二轮审查 P1）', () => {
+  it('★ 两段落完成的助手正文：空行仍在、空行前后位图为 false、长段仍有 true', () => {
+    const 段 = '这是一段足够长的中文正文用来触发按列折行并且撑满内容宽度继续写下去'
+    const m = finishAssistant(submitUser(emptyTui(), '问'), `${段}\n\n第二段同样足够长${段}`)
+    const { 行s, 折了 } = bodyLinesWithWrap(m, DARK, 24)
+    expect(折了.length).toBe(行s.length)
+    const 空 = 行s.findIndex((l) => l.trim() === '')
+    expect(空, '两段之间必须有一行空行').toBeGreaterThan(0)
+    // 空行前后都不能是「折出来的」（空行断开链）
+    expect(折了[空 - 1], '空行前一位 false').toBe(false)
+    expect(折了[空], '空行本身也 false').toBe(false)
+    // 空行之后那一段仍有折行位图（证明位图没被整体降级）
+    expect(折了.slice(空 + 1).some((x) => x), '第二段应有折行位图').toBe(true)
+  })
+})
+
+/**
+ * 第二轮审查 P1：表格**兜底分支**（`分 === undefined`，例如 4 列 × 窄宽）也不能标续——
+ * 那条分支的行会被真正折开，标了续就会把 `│`/`|` 拼进复制文本。
+ */
+describe('表格兜底分支（第二轮审查 P1）', () => {
+  it('★ 列宽算不出的宽表格：折开的行**一律不合并**', () => {
+    const 表 = [
+      '| 甲 | 乙 | 丙 | 丁 |',
+      '| --- | --- | --- | --- |',
+      '| 一二三四五六七八 | 九十 | 甲乙丙丁戊己 | 庚辛壬癸子丑 |',
+    ].join('\n')
+    const m = finishAssistant(submitUser(emptyTui(), '问'), 表)
+    const { 行s, 折了 } = bodyLinesWithWrap(m, DARK, 8)
+    const 起 = 行s.findIndex((l) => l.includes('甲'))
+    expect(起).toBeGreaterThanOrEqual(0)
+    for (let i = 起 - 1; i < 行s.length; i += 1) expect(折了[i], `第 ${String(i)} 行`).toBe(false)
+  })
+})

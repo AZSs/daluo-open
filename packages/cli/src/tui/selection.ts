@@ -141,6 +141,11 @@ export function 选中文本(
    */
   折行图?: readonly boolean[],
 ): string {
+  /**
+   * **位图长度必须等于行数**（spec 的接线契约）：不等就当作没给、回落满宽近似——
+   * 错位的位图会静默拼错（比不合并更坏），而回落只是退化成阶段 1 的行为。
+   */
+  const 图 = 折行图 !== undefined && 折行图.length === lines.length ? 折行图 : undefined
   const { 起, 止 } = 正规化(sel)
   /** 每段是「这一逻辑行」的若干物理行（软换行合并时多行拼一段）。 */
   const 段s: string[] = []
@@ -178,9 +183,9 @@ export function 选中文本(
      */
     if (上一行续 && 段s.length > 0) 段s[段s.length - 1] += 文本
     else 段s.push(文本)
-    上一行续 = 折行图 === undefined
+    上一行续 = 图 === undefined
       ? 宽 !== undefined && 宽 > 0 && 行宽s >= 宽 && r.to >= 行宽s
-      : 折行图[row] === true
+      : 图[row] === true
   }
   while (段s.length > 0 && 段s[0]!.trim() === '') 段s.shift()
   while (段s.length > 0 && 段s[段s.length - 1]!.trim() === '') 段s.pop()

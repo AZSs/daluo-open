@@ -373,7 +373,9 @@ class AnsiRenderer extends Renderer<string> {
       cells.map((c, i) => 补(c, i, 宽, i === cells.length - 1)).join(线(' │ '))
     if (分 === undefined) {
       const 行 = [chalk.bold(排(全部[0] ?? [], 理想)), 分隔(理想), ...全部.slice(1).map((r) => 排(r, 理想))]
-      return `\n${行.flatMap((l) => this.折(l)).join('\n')}\n`
+      // **表格兜底折行也不标续**（第一轮审查 P1-2）：这条分支只在不给宽/列宽算不出时走到，
+      // 但一旦标了续，复制时会把 `│` 与 `|` 拼进句子（AC-8）
+      return `\n${行.flatMap((l) => this.折(l, '', false)).join('\n')}\n`
     }
     // 单元格超过自己那列宽 ⇒ 按列宽折（复用刀31 的 ANSI-aware 折行：单元格里带高亮/粗体也不劈开）
     const 画 = (cells: string[], 粗: boolean): string[] => {
