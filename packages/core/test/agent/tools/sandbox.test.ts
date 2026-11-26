@@ -355,3 +355,46 @@ describe.skipIf(!isDarwin())('只读档集成（真跑 sandbox-exec）', () => {
     }
   })
 })
+
+/**
+ * **缓存目录白名单**（2026-11-27 真机对照实验挖出来的洞）。
+ *
+ * 现场：同题对比里 daluo 在「改一处 + 验证」上要 214s / 300s 超时，claudecode 17s / 9s。
+ * 拆时间后最大的一块是 `bash` **78.5s 后失败**：
+ * `npm error Log files were not written ... /Users/zhangzhi/.npm/_logs`。
+ * 根因：`deny file-write* (subpath "/Users")` 连 **`~/.npm`** 一起封了 ⇒ 任何 npm/npx 系验证**必定失败**。
+ *
+ * 判据钉三件事：①缓存目录在 allow 白名单里；②**破坏面仍然被禁**（不许因为放行缓存就把 $HOME 全开了）；
+ * ③allow 必须排在 deny **之后**（SBPL 后写覆盖，顺序反了整条白名单失效）。
+ */
+describe('沙箱 profile：工具缓存目录白名单（npm 系验证不再全废）', () => {
+  const home = process.env.HOME ?? ''
+  const 有缓存目录 = ['/.npm', '/.cache', '/Library/Caches'].some((d) => existsSync(`${home}${d}`))
+
+  it('★ `~/.npm` 这类缓存目录进了 allow（否则 npm/npx 验证必然失败）', () => {
+    if (!有缓存目录) return // 干净容器里可能一个都没有：那种情况不能凭「空集」判通过
+    const profile = buildSandboxProfile('/tmp/ws-cache-test')
+    expect(profile, '缓存目录要放行').toMatch(/\(allow file-write\* \(subpath "[^"]*\.npm"\)\)/)
+    expect(profile).toContain(`(allow file-write* (subpath "${realpathSync(`${home}/.npm`)}")`)
+  })
+
+  it('★ 放行缓存**不等于**放开 $HOME：核心 deny 仍在，且 allow 排在它之后', () => {
+    const profile = buildSandboxProfile('/tmp/ws-cache-test')
+    const denyUsers = profile.indexOf('(deny file-write* (subpath "/Users"))')
+    const allowWs = profile.indexOf('/tmp/ws-cache-test')
+    expect(denyUsers, '禁写 $HOME 这条不许动').toBeGreaterThan(-1)
+    expect(allowWs, 'allow workspace 必须在 deny 之后（SBPL 后写覆盖）').toBeGreaterThan(denyUsers)
+    // **缓存那条 allow 也必须在 deny 之后**：SBPL 后写覆盖，排在前面等于白写（这条第一版漏了，变异不红）
+    const 缓存allow = profile.indexOf(`(allow file-write* (subpath "${realpathSync(`${home}/.npm`)}")`)
+    expect(缓存allow, '缓存 allow 必须在 deny /Users 之后').toBeGreaterThan(denyUsers)
+    // 凭证/配置目录**不**在放行面里（它们才是有价值的目标）
+    expect(profile, '不许放行 ~/.config').not.toMatch(/allow file-write\* \(subpath "[^"]*\/\.config"/)
+    expect(profile, '不许放行 ~/.local（可执行入口）').not.toMatch(/allow file-write\* \(subpath "[^"]*\/\.local"/)
+  })
+
+  it('★ 只读档不放行任何缓存（那一档本来就该写全拒）', () => {
+    const profile = buildSandboxProfile('/tmp/ws-cache-test', { readOnly: true })
+    expect(profile).not.toContain('.npm')
+    expect(profile).toContain('(deny file-write*)')
+  })
+})

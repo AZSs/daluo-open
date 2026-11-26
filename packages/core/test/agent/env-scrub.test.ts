@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { 有可用POSIX壳 } from '../helpers/posix-shell.ts'
 
 import { bashTool } from '../../src/agent/tools/bash.ts'
-import { scrubbedParentEnv, SENSITIVE_ENV_PATTERNS } from '../../src/agent/env-scrub.ts'
+import { scrubbedParentEnv, SENSITIVE_ENV_PATTERNS, 沙箱内npm环境 } from '../../src/agent/env-scrub.ts'
 import { backgroundRegistry, resetBackgroundRegistry } from '../../src/agent/background.ts'
 
 async function waitFor(pred: () => boolean, timeoutMs = 5000): Promise<void> {
@@ -123,5 +123,26 @@ describe('环境脱敏：扩展模式（issue #63）', () => {
   it('显式放行照旧（`DALUO_BASH_ENV_PASSTHROUGH`）', () => {
     const env = scrubbedParentEnv({ GITHUB_PAT: 'g', DALUO_BASH_ENV_PASSTHROUGH: 'GITHUB_PAT' })
     expect(env.GITHUB_PAT).toBe('g')
+  })
+})
+
+/**
+ * **沙箱内的 npm 环境修正**（2026-11-27 对照实验）。判据钉「只在沙箱启用时加」——
+ * 裸跑时网络是通的，把 npm 设成离线性反而是错的（会让 `npm install` 假装失败）。
+ */
+describe('沙箱内 npm 环境（离线旋钮）', () => {
+  it('★ 加了四个旋钮：offline / prefer_offline / audit / fund（都是「别去联网」）', () => {
+    const env = 沙箱内npm环境({ PATH: '/usr/bin', npm_config_offline: 'false' })
+    expect(env.npm_config_offline).toBe('true')
+    expect(env.npm_config_prefer_offline).toBe('true')
+    expect(env.npm_config_audit).toBe('false')
+    expect(env.npm_config_fund).toBe('false')
+    expect(env.PATH, '其它环境变量原样保留').toBe('/usr/bin')
+  })
+
+  it('★ 不改入参（纯函数）', () => {
+    const 入参: NodeJS.ProcessEnv = { PATH: '/bin' }
+    沙箱内npm环境(入参)
+    expect(入参.npm_config_offline).toBeUndefined()
   })
 })

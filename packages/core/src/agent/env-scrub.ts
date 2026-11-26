@@ -78,6 +78,34 @@ export function setEnvPassthroughSource(fn: (() => readonly string[]) | undefine
  * 给**任意子进程**用的 env：在父环境基础上摘掉敏感变量（名字命中 `SENSITIVE_ENV_PATTERNS`）。
  * `env` 可注入（判据直喂真形状）；`passthrough` 可注入（缺省读**授权源** + `DALUO_BASH_ENV_PASSTHROUGH`）。
  */
+/**
+ * **沙箱里跑 npm 系命令的环境修正**（2026-11-27 真机对照实验挖出来的）。
+ *
+ * 两个问题，都在「改一处代码 → 验证」这类最常见的任务上直接把 agent 卡住：
+ *
+ * 1. **`~/.npm` 不可写**：`deny file-write* (subpath "/Users")` 把 npm 的缓存/日志目录一起封了
+ *    ⇒ `npm error Log files were not written ... /Users/zhangzhi/.npm/_logs`，验证**必然失败**。
+ *    修法在 profile 侧（缓存目录白名单，见 `sandbox.ts` 的 `缓存目录()`）。
+ * 2. **禁网下 npm 会挂 70 秒才报错**：实测同一个 `npx --no-install tsc -v`，套上沙箱后
+ *    **70.4s** 才失败（npm 自己对 registry 重试退避）。`npm_config_offline=true` 之后
+ *    **0.3s** 就给出一句可读的 `ENOTCACHED`。
+ *
+ * 为什么是「告诉 npm 它是离线的」而不是放开网络：沙箱 `(deny network*)` 是**设计**（防抓任意代码）；
+ * 既然网是真的不通，就该让工具**立刻**知道，而不是让它退避重试 70 秒。语义上更诚实，体感上从「卡死」变「秒错」。
+ *
+ * 只在**沙箱真的启用**时加（裸跑时不加：那时网络是通的，把 npm 设成离线反而是错的）。
+ */
+export function 沙箱内npm环境(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return {
+    ...env,
+    npm_config_offline: 'true',
+    npm_config_prefer_offline: 'true',
+    npm_config_audit: 'false',
+    npm_config_fund: 'false',
+    npm_config_update_notifier: 'false',
+  }
+}
+
 export function scrubbedParentEnv(
   env: NodeJS.ProcessEnv = process.env,
   passthrough?: readonly string[],

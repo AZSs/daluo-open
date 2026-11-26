@@ -7,6 +7,7 @@ import { unlink } from 'node:fs/promises'
 import { 前台执行 } from '../process-group.ts'
 import { 记录子进程 } from '../orphan-reaper.ts'
 import type { Tool } from '../tool.ts'
+import { 沙箱内npm环境 } from '../env-scrub.ts'
 import { sandboxLaunch, sandboxRefusal, 看着像沙箱拒绝 } from './sandbox.ts'
 import { defaultShell } from './shell.ts'
 import { backgroundRegistry } from '../background.ts'
@@ -229,7 +230,7 @@ export const bashTool: Tool = {
       const { stdout, stderr, 已转后台 } = await 前台执行(launch.command, execArgs, {
         timeoutMs,
         maxBuffer: MAX_BUFFER_BYTES,
-        env: scrubbedParentEnv(),
+        env: useSandbox ? 沙箱内npm环境(scrubbedParentEnv()) : scrubbedParentEnv(),
         ...(cwd ? { cwd } : {}),
         ...(signal ? { signal } : {}), // 外部 abort（子代理 stop）→ 打断长命令（非继续跑完）
         // **前台也记账**（`G2-47`，spec/orphan-reaper.md）：daluo 自己在这条命令跑到一半被 SIGKILL 时，
