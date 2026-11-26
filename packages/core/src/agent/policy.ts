@@ -10,8 +10,8 @@ import { hasActiveSandbox, sandboxAvailability, type SandboxAvailability } from 
 import { matchBashRules, tokenizeCommand, type BashRule } from './bash-rules.ts'
 import { inspectBashEscape, isWithinDir } from './bash-escape.ts'
 import { 扫描命令, 可自动放行段, type 命令段 } from './bash-command-scan.ts'
-import { 凭据类路径, 判定凭据路径 } from './credential-paths.ts'
-import { REPL } from './tools/names.ts'
+import { 凭据类路径, 疑似凭据文本, 判定凭据路径 } from './credential-paths.ts'
+import { POWERSHELL, REPL } from './tools/names.ts'
 import { 沙箱规格 } from './sandbox-input.ts'
 import { 命中危险参数 } from './unsafe-flags.ts'
 import { 命中权限规则, 规则描述, 过宽放行原因, 段授权链式, 粗扫deny, type PermissionRule, type 规则事实 } from './permission-rules.ts'
@@ -517,6 +517,14 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       if (exec.meta?.external === true) {
         return { kind: 'deny', reason: `plan 模式只读：${exec.toolName} 会直接访问外部世界，已拒绝（先 ${EXIT_PLAN_MODE} 提交计划，再调用）` }
       }
+      /**
+       * **PowerShell 在 plan 期间直接拒**（`T-03`，第一轮审查 P0）：它声明 `shell: true`，会落进下面那段
+       * bash 的 plan 处置——而那段在「有 OS 沙箱后端」时是「放行任意命令 + 把沙箱切只读档」。
+       * PowerShell **不接沙箱**（seatbelt/bwrap 只覆盖 macOS/Linux）⇒ 那条放行对它等于**不设限**。
+       */
+      if (exec.toolName === POWERSHELL) {
+        return { kind: 'deny', reason: 'plan 模式只读：PowerShell 没有 OS 沙箱可切只读档，计划期间不可用（先提交计划）' }
+      }
       if (exec.meta?.readOnly) {
         // 只读工具 plan 期间照常放行；有后端则顺手注入 ro 围栏（grep/glob 消费——spec/sandbox.md 演进）。
         // 与 bash ③ 同款**不经 enableBashSandbox**：plan 的只读保证不因调用方漏开开关而静默消失。
@@ -584,6 +592,36 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       // 唯一例外：计划文件（spec/plan-mode.md 演进节）——只写 plans/ 下的 .md，其余仍拒
       if (isPlanFileWrite(exec.toolName, input, config.cwd)) return { kind: 'allow', input }
       return { kind: 'deny', reason: `plan 模式只读：${exec.toolName} 有副作用，已拒绝（先 ${EXIT_PLAN_MODE} 提交计划）` }
+    }
+
+    /**
+     * **PowerShell**（`T-03`）：语法与 bash 不同（`;`、对象管道、`$env:`、`&` 调用符），本仓的
+     * 链式/前缀判定器**一个都不能复用** ⇒ 这里**不做按段授权**，只按档位：
+     * - `read-only` / plan：**拒**（它是任意代码执行面）；
+     * - `workspace`：**每次都问**（不自动放行，也不吃 `prefix` 规则——判不准就不预先批准）；
+     * - `danger-full`：放行（全权档本来就不设限）。
+     */
+    if (exec.toolName === POWERSHELL) {
+      const 命令 = typeof (exec.input as { command?: unknown }).command === 'string' ? String((exec.input as { command: string }).command) : ''
+      /**
+       * **内置硬墙对 PowerShell 同样成立**（第二轮审查 P0）：`danger-full` 档此前直接放行，于是
+       * 「禁命令子串」与「凭据短名单」这两条**与语法无关**的墙被整体绕过——而它们恰恰不依赖 bash 分词。
+       * （危险命令模式表依赖分词，PS 上无法可靠套用，故不在这里复制；那一条如实记为缺口。）
+       */
+      for (const bad of forbidden) {
+        if (命令.includes(bad)) return { kind: 'deny', reason: `命令被策略禁止（${bad}）：PowerShell 与 bash 同一条硬墙` }
+      }
+      if (疑似凭据文本(命令)) {
+        return { kind: 'deny', reason: '拒绝读取凭据类路径：PowerShell 命令命中敏感短名单（需要凭证请走环境变量）' }
+      }
+      const profile = getProfile()
+      // plan 模式体现在档位里（`planMode` 由装配方折成只读），所以这里只看档
+      if (profile === 'read-only') {
+        return { kind: 'deny', reason: `PowerShell 命令不可用（profile=${profile}）：它是任意代码执行面` }
+      }
+      if (profile === 'danger-full') return { kind: 'allow', input: input }
+      return 问(`PowerShell 命令需用户确认（profile=${profile}；PowerShell 无法按段判定，只能整条批准）：${String((exec.input as { command?: unknown }).command ?? '')}`,
+        input, { 可会话记忆: true, 风险档: 'medium', 受沙箱保护: false })
     }
 
     // bash：禁命令子串 → 表内 hard deny → 逃逸 → 凭据 → DSL deny → 危险模式（ask/deny）→ DSL 其余 → ask 规则 → 放行（含 profile gate）

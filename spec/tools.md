@@ -350,3 +350,53 @@ CC 有 `SendUserFile`，本仓没有出口（`open_file` 是「顺便看一眼�
 **4 条**（两类各排各的 / 各自溢出发 `uiDroppedKind` / 取走即删 / 有订阅者时直接广播且帧里真有 `rel`+`size`）+
 `packages/web/test/liveFrames.test.ts`（交付帧解析 + 丢弃帧带种类）+ `packages/web/test/downloadLink.test.ts`
 **3 条**（encode / basename / 空路径退回 `file`）。
+
+## 演进：`powershell` —— Windows 上没有 Git Bash 时的命令面（`T-03`，2026-11-26）
+
+**缺口**：`defaultShell()` 在 Windows 上返回 `bash.exe`（Git for Windows / MSYS 提供），干净机器没有它
+⇒ `bash` 工具直接 ENOENT，模型没有任何命令工具。而 bash 的语义（`sleep`、`/dev/null`、单引号）硬套到
+PowerShell 上只会错。
+
+**落法**：新工具 `powershell`（`packages/core/src/agent/tools/powershell.ts`）：
+
+- **条件注册**：`resolvePowershell()` 只在 **win32** 自动探测（`pwsh.exe` → `powershell.exe`）；
+  非 win32 **不自动启用**（用户装没装 pwsh 不该改变工具面），`DALUO_POWERSHELL` 是显式逃生口（任何平台都认，
+  指了但不存在 ⇒ 不注册，不猜）。没有 PowerShell ⇒ 工具**不在表里**（模型看不到），不是「注册了再报错」。
+- **argv**：`-NoProfile -NonInteractive -EncodedCommand <base64(UTF-16LE)>`（不加载用户 profile：那会让同一条命令
+  在不同机器上行为不同）。**为什么不用 `-Command "<原文>"`**：Windows 上的命令行是一个字符串再交给 PowerShell
+  重新解析，Node 的转义与 PS 的引号规则是两套——命令里带双引号 / 尾部反斜杠会被**剥掉一层**
+  （`Get-Content "a b.txt"` 变成两个参数）。编码绕开这一层，顺带解决中文与特殊字符。
+  命令前加一条 prelude 把 `[Console]::OutputEncoding` 设成 UTF-8（中文 Windows 缺省 GBK，按 utf8 解会乱码），
+  prelude 自己 `try/catch`，失败不影响命令。
+- **执行纪律与 bash 同一条**：走 `前台执行`（`process-group.ts`）⇒ 超时连**整组**收掉、孤儿账本一笔、
+  可交后台；子进程环境走 `scrubbedParentEnv()`；声明 `cwdScoped` 让 dispatch 注入**会话目录**
+  （模型自带的 `cwd` 不许生效）；声明 `guardianReview` 让 Guardian 与 bash 同等地审它。
+- **失败如实**：缺命令 / 找不到 PowerShell / 超时（带部分输出）/ 非零退出（带 stderr）/ 空输出（明说「没有输出」）。
+- **policy 三档**（本节即口径；`spec/policy.md` 不另写一份）：`read-only` 拒（任意代码执行面）·
+  `workspace` **逐次问** · `danger-full` 放行。**不做按段授权**——PowerShell 的 `;` / 对象管道 / `$env:` / `&`
+  调用符与 bash 不同，本仓的链式与前缀判定器一个都不能复用；判不准就不预先批准。
+  **分支位置**：在 bash 那套扫描（禁命令 / 逃逸 / 凭据 / 危险模式）**之前**——否则它会被 bash 语法误判
+  （第一轮审查 P1）。`plan` 模式**直接拒**：PS 不接 OS 沙箱，而 bash 在 plan 下的处置是「放行任意命令 +
+  把沙箱切只读档」，那条放行对它等于不设限（第一轮审查 P0）。
+  **与语法无关的两条硬墙在 `danger-full` 也生效**（第二轮审查 P0）：「禁命令子串」与「凭据短名单」——
+  它们不依赖 bash 分词。凭据那一条用 `疑似凭据文本()`（先归一 `\`→`/`、边界放宽到空白/引号），
+  因为 `凭据类路径` 那条正则要求路径从行首或 `/` 开始（那是给单个路径字符串用的）。
+  **危险命令模式表**（`rm -r -f` 的 argv 组合）依赖分词，PS 上无法可靠套用——**如实记为缺口**。
+  **规则**：用户写的 `{tool:'powershell', prefix:…}` 或 `{tool:'*', prefix:…}` 仍会被 `问()` 里那条
+  allow 规则匹配到（`shell: true`）——那是用户**显式**写的，不叫「我们做了按段授权」。
+
+**工具表闸要平台稳定**（第二轮审查 P1）：`check:tools-table` 钉 `platform: 'linux'` 跑装配——
+否则 Windows 开发者的 pre-commit 会因为「装配多了一行 powershell」恒红。`assembleTools` 因此收 `platform` 入参。
+- **没有 OS 沙箱**：seatbelt/bwrap 只覆盖 macOS/Linux。这条写进工具描述，不靠用户猜。
+
+**判据**：`packages/core/test/agent/tools/powershell.test.ts` **25 条**（平台矩阵 3 / 执行与失败 6 / policy 三档 3 /
+**第一轮审查 6**：cwd 注入 / plan 拒 / env 脱敏 / Guardian 声明 / 编码可解 / 超时如实 +
+**第二轮审查 7**：signal 真的传下去 / 全权档硬墙也生效（禁命令 + 凭据 + 阴性对照）/ win32 收树结构 /
+装配条件注册 2 条）。
+**变异验证 13 处**逐个变红后还原：read-only 放行 / workspace 自动放行 / 非 win32 也探测 / 去掉 `-NoProfile` /
+plan 期间放行 / PS 分支退回 bash 扫描之后 / 不脱敏 env / 去掉 `cwdScoped` / 回退 `-Command` / 去掉 `guardianReview` /
+去掉全权档硬墙 / 凭据检测退回路径形态 / 去掉 win32 收树。
+
+**边界（如实记）**：①**开发机是 macOS，没有在真 Windows 上跑过**（平台、可执行文件、编码都靠注入判据钉住）；
+②不支持 `run_in_background`（那是 bash 那条路的属性）；③Windows 上若 `bash.exe` 与 PowerShell 都在，两个工具
+**都在**（模型自己选；提示词里没有强制偏好）；④`workspace` 档每次都要人批——这是「判不准就不预先批准」的直接后果。

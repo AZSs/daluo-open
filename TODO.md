@@ -37,7 +37,7 @@
 | `N-01` | 后台任务通知在**请求边界**注入 | P1 | 小-中 | ✅ 2026-11-26 |
 | `P-02` | 链式命令**按段授权**（`&&` / `\|` 逐段判） | P1 | 中 | ✅ 2026-11-26 |
 | `T-02` | SendUserFile（交付文件工具） | P2 | 小-中 | ✅ 2026-11-26 |
-| `T-03` | PowerShell 工具（Windows 无 Git Bash） | P2 | 中 | 未开始 |
+| `T-03` | PowerShell 工具（Windows 无 Git Bash） | P2 | 中 | ✅ 2026-11-26（判据注入平台；真机未验） |
 | `K-01` | 技能级 frontmatter：`hooks` / `disallowed-tools` / `aliases` | P2 | 中 | 未开始 |
 | `B-01` | 产物 / 宿主边界闸（bundle 不许引运行时等三条） | P2 | 小-中 | 未开始 |
 | `W-01` | `rewind` 的 checkpoint 语义对照 | P2 | 中 | ✅ 2026-11-26（结论：**不用改**，已补实测判据） |
@@ -72,6 +72,41 @@ CC 有 `SendUserFile`，本仓没有出口（`open_file` 是「顺便看一眼�
 **边界（如实记）**：①TUI 跨会话静默丢弃仍计为「已交付」（订阅方过滤，工具侧无从知道）；
 ②Web 连接队列满时 `broadcast` 仍返回 true（只计 `dropped`）；③交付后文件被改/删，预览面在二进制/图片/PDF
 面不会主动提示（文本面有）；④plan 模式会放行 `send_file`（`readOnly: true`，与 `open_file` 同口径——语义待拍板）。
+
+### `T-03` PowerShell 工具 ✅ 已完成（2026-11-26，判据注入平台 + **真 Windows 未验**）
+
+**缺口**：`defaultShell()` 在 Windows 上返回 `bash.exe`，干净机器没有 Git Bash ⇒ `bash` 直接 ENOENT，
+模型没有任何命令工具；而 bash 语义（`sleep` / `/dev/null` / 单引号）硬套 PowerShell 只会错。
+
+**落地**：`core/src/agent/tools/powershell.ts` + `names.POWERSHELL` + `assembly` 条件注册 + `policy` 三档分支。
+
+- **条件注册**：只在 **win32** 自动探测（`pwsh.exe` → `powershell.exe`）；非 win32 不自动启用
+  （装没装 pwsh 不该改变工具面）；`DALUO_POWERSHELL` 是显式逃生口（任何平台都认，指了不存在 ⇒ 不注册）。
+  没有 PowerShell ⇒ 工具不在表里（与 `web_search` 同一口径，表闸固定 env 也不会红）。
+- **argv**：`-NoProfile -NonInteractive -Command <命令>`。
+- **失败如实**：缺命令 / 找不到 PowerShell / 超时（带部分输出）/ 非零退出（带 stderr）/ 空输出明说。
+- **policy**：`read-only` 拒 · `workspace` 逐次问 · `danger-full` 放行；**不做按段授权、不吃 prefix 规则**
+  （PowerShell 的 `;`/对象管道/`$env:`/`&` 与 bash 不同，判定器一个都不能复用——判不准就不预先批准）。
+
+**判据**：`powershell.test.ts` **25 条**（平台矩阵 3 / 执行与失败 6 / policy 三档 3 / 一轮审查 6 / 二轮审查 7）。
+**变异验证 13 处**逐个变红后还原。
+
+**第一轮 Claude Code 独立审查 2 个 P0 + 5 个 P1**：P0 = ①**执行目录不受策略控制**（工具没声明 `cwdScoped`，
+模型自带的 `cwd` 反而生效 ⇒「判定在 A 目录、执行在 B 目录」）；②**plan 模式护栏被绕过**（PS 声明 `shell: true`
+落进 bash 的 plan 处置，而那条在「有沙箱后端」时放行任意命令并把沙箱切只读——PS 不接沙箱）。
+P1 = 超时不留孤儿（裸 `execFile` 只杀父进程）· 子进程环境未脱敏 · Guardian 不覆盖 PS ·
+`-Command "<原文>"` 会被 Windows 命令行剥一层引号（改 `-EncodedCommand`）· PS 分支落在 bash 扫描之后（被误判）。
+另修同族：控制台编码（中文 Windows 是 GBK）用 prelude 设 UTF-8。
+
+**第二轮 1 个 P0 + 4 个 P1**：P0 = **全权档绕过了两条与语法无关的硬墙**（禁命令子串、凭据短名单）→
+在 PS 分支里补上（凭据那条用新的 `疑似凭据文本()`：归一 `\`→`/` + 放宽边界，因为 `凭据类路径` 只认
+「单个路径字符串」）。P1 = abort signal 没接（`Tool.run` 的第二参被丢）· Windows 上「超时收树」是空操作
+（`process-group.ts` 没有 win32 分支 → 补 `taskkill /T`）· `check:tools-table` 在 Windows 上必红
+（→ `assembleTools` 收 `platform`，闸钉 linux）· 「不吃 prefix 规则」与实现不符（如实改成
+「用户显式写的 `tool:'powershell'`/`'*'` 规则仍会命中」）。
+
+**边界（如实记）**：①**开发机是 macOS，没在真 Windows 上跑过**（平台/可执行文件/编码靠注入判据钉）；
+②不支持 `run_in_background`（那是 bash 那条路的属性）；③控制台编码（GBK）未处理。
 
 ---
 

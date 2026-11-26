@@ -15,6 +15,7 @@ import { join } from 'node:path'
 
 import type { Tool } from './tool.ts'
 import { daluoTools } from './tools/index.ts'
+import { createPowershellTool, resolvePowershell } from './tools/powershell.ts'
 import type { SessionIndex } from '../session/search-index.ts'
 import { mcpAssemblyFromEnv } from '../mcp/assembly.ts'
 import { createSessionSearchTool } from './tools/session-search.ts'
@@ -51,6 +52,12 @@ export interface ToolAssembly {
 export interface AssembleToolsInput {
   cwd: string
   env: NodeJS.ProcessEnv | Record<string, string | undefined>
+  /**
+   * **平台**（缺省 `process.platform`）：目前只影响「要不要挂 `powershell`」。
+   * 注入它是为了让**工具表闸**平台稳定——闸在一个固定平台上跑，不该因为开发者用的是 Windows 而恒红
+   * （`T-03` 第二轮审查 P1）。
+   */
+  platform?: NodeJS.Platform
   /**
    * LSP 装配（**注入面**，2026-11-05 第 6 刀拆出 core——引擎在 @daluo/lsp 能力包）。
    * 内核管「怎么合并」：tool 进 tools、probe 透出给宿主面、close 纳入收口；引擎管「怎么起」
@@ -120,8 +127,16 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
   // 会话检索索引（spec/derived-index.md 第一实例）：DALUO_SEARCH_INDEX=off 关闭，缺省开启
   const sessionIndex = (input.enableSessionIndex ?? true) ? resolveSessionIndex(cwd, env) : undefined
 
+  /**
+   * **Windows 的命令面**（`T-03`）：只在真有 PowerShell 的 win32 上挂（或显式 `DALUO_POWERSHELL`）。
+   * 判据（`check:tools-table`）跑固定 env 且不在 win32 ⇒ 它**不进表**，与 `web_search` 同一条口径
+   * （条件注册的工具写进表里恒红）。
+   */
+  const powershell = resolvePowershell({ env, ...(input.platform === undefined ? {} : { platform: input.platform }) })
+
   const tools: Tool[] = [
     ...daluoTools,
+    ...(powershell === undefined ? [] : [createPowershellTool({ resolve: () => powershell })]),
     ...(lsp ? [lsp.tool] : []),
     ...(mcp?.tools ?? []),
     // 跨会话检索（只读派生，目录注入；有索引走索引，不可用自动回落扫描）

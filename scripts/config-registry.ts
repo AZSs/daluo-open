@@ -109,6 +109,7 @@ export const 旋钮们: readonly 旋钮记载[] = [
   { 名: 'DALUO_WEB_SEARCH_URL', 用途: '联网搜索端点（POST JSON `{query}`）。**没配就不注册 `web_search` 工具**；非 http(s) 视为配错、装配当场抛', 缺省: '未配置（不注册该工具）', 落点: 'spec/web-fetch.md' },
   { 名: 'DALUO_WEB_SEARCH_KEY', 用途: '搜索端点的可选 Bearer（只在你自己的服务要鉴权时给；没给就不带 Authorization）', 缺省: '未配置（不带鉴权头）', 落点: 'spec/web-fetch.md' },
   { 名: 'DALUO_REPL_TIMEOUT_MS', 用途: 'REPL 单脚本墙钟（毫秒；等人批的时间不计；坏值/未设 ⇒ 缺省 30000）', 缺省: '30000', 落点: 'spec/repl-tool.md' },
+  { 名: 'DALUO_POWERSHELL', 用途: '**Windows 命令面**（`T-03`）：指定 PowerShell 可执行文件（绝对路径或 PATH 里的名字）。不设则只在 win32 自动探测 `pwsh.exe` → `powershell.exe`；非 Windows 平台**只能**靠它启用', 缺省: '（未设）', 落点: 'spec/tools.md' },
   { 名: 'DALUO_REPL', 用途: '**REPL / Code Mode**（`R-01`）：`1` 才注册 `repl` 工具（脚本里编排只读工具，只把结论带回上下文）。缺省关——没真机数据前不改默认行为；只在 `danger-full` 档可用（policy 第二道）', 缺省: '关（`1` 开）', 落点: 'spec/repl-tool.md' },
   { 名: 'DALUO_SHELL_SNAPSHOT', 用途: '会话级 shell 快照（把 rc 的 alias/函数/选项 dump 成一次脚本、之后每条 bash 命令 source）；`off` 关掉', 缺省: '开（`off` 关）', 落点: 'spec/tools.md' },
   { 名: 'DALUO_NO_STAMP_CHECK', 用途: '关掉「构建戳与仓 HEAD 不一致」的启动提示（只在跑构建产物时才有；判不了时本就静默）', 缺省: '关（`1` 才关提示）', 落点: 'spec/tech-stack.md' },
