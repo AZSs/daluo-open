@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -165,5 +165,75 @@ describe('git_commit 工具（真仓库）', () => {
     const tool = createGitCommitTool({ cwd: '/tmp' })
     const props = Object.keys((tool.parameters as { properties?: Record<string, unknown> }).properties ?? {})
     expect(props.sort(), '参数面里不该出现 remote/branch/push 之类的旋钮').toEqual(['message', 'paths'])
+  })
+})
+
+// **`git_commit` 对抗性测试挖出的一类**（`U-16`，2026-11-27）：错误消息里混入了没被写过的 argv
+// （`Command failed: git -c core.quotePath=false commit -m …`），而 **hook 静默失败时只有 `exit code: 1`**
+// ——模型唯一能做的动作就是重试同一条。与 `bash` 的 `exit code: ENOENT`、`glob` 的 `Command failed: rg …`
+// 同一类：**消息让人误判，比报错本身更坏**。
+describe('[AC-32] git_commit 的失败要能据以行动（U-16）', () => {
+  /** 本块的局部助手（上面那个 `repo()` 在另一个 describe 的词法作用域里）。 */
+  async function 真仓(): Promise<string> {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-gc-'))
+    const { execFile } = await import('node:child_process')
+    const { promisify } = await import('node:util')
+    const run = promisify(execFile)
+    await run('git', ['init', '-q', dir])
+    await run('git', ['-C', dir, 'config', 'user.email', 't@t'])
+    await run('git', ['-C', dir, 'config', 'user.name', 't'])
+    await writeFile(join(dir, 'seed.txt'), 'seed\n')
+    await run('git', ['-C', dir, 'add', 'seed.txt'])
+    await run('git', ['-C', dir, 'commit', '-qm', 'init'])
+    return dir
+  }
+  const 提交 = (dir: string, input: Record<string, unknown>, injected: Record<string, unknown>) =>
+    createGitCommitTool({ cwd: dir }).run({ cwd: dir, ...injected, ...input }) as Promise<{ kind: string; message?: string; output?: unknown }>
+  it('★ 路径不在仓库里 ⇒ 说「不在仓库里」并点名路径', async () => {
+    const dir = await 真仓()
+    const r = await 提交(dir, { message: 'x', paths: ['nope.txt'] }, { sessionWrittenPaths: ['nope.txt'] })
+    expect(r.kind).toBe('error')
+    if (r.kind !== 'error') return
+    expect(r.message, '★ 不许出现 `Command failed: git …`').not.toContain('Command failed')
+    expect(r.message).not.toContain('core.quotePath')
+    expect(r.message).toContain('不在仓库里')
+    expect(r.message).toContain('nope.txt')
+  })
+
+  it('★ 文件没改动 ⇒ 说「没有可提交的改动」（不是把整段 git status 端出来）', async () => {
+    const dir = await 真仓()
+    // `seed.txt` 已在 init 里提交过 ⇒ 不改它就是「没有可提交的改动」
+    const first = await 提交(dir, { message: 'first', paths: ['seed.txt'] }, { sessionWrittenPaths: ['seed.txt'] })
+    expect(first.kind).toBe('error')
+    const again = await 提交(dir, { message: 'again', paths: ['seed.txt'] }, { sessionWrittenPaths: ['seed.txt'] })
+    expect(again.kind).toBe('error')
+    if (again.kind !== 'error') return
+    expect(again.message).toContain('没有可提交的改动')
+  })
+
+  it('★ **hook 静默失败** ⇒ 点名是钩子挡的 + 明说「重试同一条没用」', async () => {
+    const dir = await 真仓()
+    await writeFile(join(dir, 'a.txt'), 'a')
+    const hook = join(dir, '.git', 'hooks', 'pre-commit')
+    await writeFile(hook, '#!/bin/sh\nexit 1\n')
+    await chmod(hook, 0o755)
+    const r = await 提交(dir, { message: 'blocked', paths: ['a.txt'] }, { sessionWrittenPaths: ['a.txt'] })
+    expect(r.kind).toBe('error')
+    if (r.kind !== 'error') return
+    expect(r.message, '★ 不许只说 exit code: 1').toContain('钩子')
+    expect(r.message).toContain('pre-commit')
+    expect(r.message, '★ 要说清它没给原因').toContain('没有输出原因')
+    expect(r.message, '★ 要劝住重试').toContain('重试同一条没用')
+  })
+
+  it('★ hook 有输出时把**它的话**摆出来（那才是原因）', async () => {
+    const dir = await 真仓()
+    await writeFile(join(dir, 'a.txt'), 'a')
+    const hook = join(dir, '.git', 'hooks', 'pre-commit')
+    await writeFile(hook, '#!/bin/sh\necho "LINT 挂了" >&2\nexit 1\n')
+    await chmod(hook, 0o755)
+    const r = await 提交(dir, { message: 'blocked', paths: ['a.txt'] }, { sessionWrittenPaths: ['a.txt'] })
+    expect(r.kind).toBe('error')
+    if (r.kind === 'error') expect(r.message).toContain('LINT 挂了')
   })
 })

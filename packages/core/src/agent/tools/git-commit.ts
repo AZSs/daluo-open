@@ -20,6 +20,7 @@
  *    spawn 缝隙**（工作区档下连 git 也在沙箱里跑，仓库 hooks 想往外写会被 OS 拦）。
  */
 import { execFile } from 'node:child_process'
+import { existsSync, statSync } from 'node:fs'
 import { promisify } from 'node:util'
 
 import type { Tool, ToolOutcome } from '../tool.ts'
@@ -58,6 +59,38 @@ export interface GitCommitToolConfig {
 }
 
 export function createGitCommitTool(config: GitCommitToolConfig): Tool {
+  /**
+   * 把 git 的失败归成**模型能据以行动**的几类（`U-16`）。判据来自 stderr/stdout 文本与实际钩子文件，
+   * 不看 `execFile` 的 `message`（那里面是 argv）。
+   */
+  const 分类提交失败 = (e: { stderr?: string; stdout?: string; code?: number | string }, args: readonly string[], repo: string): string => {
+    const stderr = (e.stderr ?? '').trim()
+    const stdout = (e.stdout ?? '').trim()
+    const 子命令 = args.find((a) => !a.startsWith('-') && a !== 'core.quotePath=false') ?? 'git'
+    if (/pathspec .* did not match any file\(s\) known to git|did not match any files/u.test(stderr)) {
+      const 路径 = args.slice(args.indexOf('--') + 1).join(', ')
+      return `这些路径不在仓库里（或还没被 git 跟踪）：${路径}。确认路径相对工作区、且文件真的存在。`
+    }
+    if (/nothing to commit|no changes added to commit|nothing added to commit/u.test(stdout + stderr)) {
+      return '这几个文件**没有可提交的改动**（内容与上次提交相同）。先真的改完再提交，或确认 paths 点对了。'
+    }
+    // **钩子**：stderr 里常带 `.git/hooks/…` 或钩子自己的话；静默失败则靠「仓库里存在可执行钩子」判
+    const 钩子 = ['pre-commit', 'commit-msg', 'prepare-commit-msg'].filter((h) => {
+      try {
+        return existsSync(`${repo}/.git/hooks/${h}`) && (statSync(`${repo}/.git/hooks/${h}`).mode & 0o111) !== 0
+      } catch {
+        return false
+      }
+    })
+    if (钩子.length > 0 && e.code !== 0) {
+      const 说了 = stderr === '' ? '（**它没有输出原因**）' : `（它说：${stderr.split('\n')[0]?.trim()}）`
+      return `提交被仓库钩子拦下了：${钩子.join(' / ')}${说了}。这不是 git 本身的问题 —— `
+        + '要么按钩子的要求改代码再提（常见是 lint / 格式 / 测试），要么让用户决定是否绕过。**重试同一条没用。**'
+    }
+    const 首行 = (stderr.split('\n').find((l) => l.trim() !== '') ?? stdout.split('\n').find((l) => l.trim() !== '')) ?? ''
+    return 首行 === '' ? `git ${子命令} 失败（git 没有给出原因，退出码 ${String(e.code ?? '?')}）` : `git ${子命令} 失败：${首行.trim()}`
+  }
+
   const runGit = async (args: string[], cwd: string, sandbox: InjectedInput['sandbox']): Promise<{ ok: true; output: string } | { ok: false; message: string }> => {
     const inner = { command: 'git', args: ['-c', 'core.quotePath=false', ...args] }
     // 围栏与 bash 同一条缝隙：policy 注入了 sandbox（工作区档）就包进去，没有就原样起
@@ -71,9 +104,15 @@ export function createGitCommitTool(config: GitCommitToolConfig): Tool {
       const { stdout, stderr } = await execFileAsync(launch.command, launch.args, { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: 1024 * 1024, env: gitSpawnEnv() })
       return { ok: true, output: [stdout.trim(), stderr.trim()].filter(Boolean).join('\n') }
     } catch (error) {
-      const e = error as { stderr?: string; stdout?: string; code?: number | string; message?: string }
-      const detail = [e.stderr?.trim(), e.stdout?.trim(), e.code !== undefined ? `exit code: ${e.code}` : '', e.message ?? ''].filter(Boolean).join(' | ')
-      return { ok: false, message: detail || String(error) }
+      /**
+       * **错误要说人话，别把 argv 端给模型**（`U-16`，2026-11-27 对抗审查）。
+       * 第一版把 `execFile` 的原始 error 拼进消息 ⇒ 模型看到的是
+       * `… | exit code: 1 | Command failed: git -c core.quotePath=false commit -m blocked --only -- a.txt`
+       * ——里面既有它没写过的 `-c core.quotePath=false`，**hook 静默失败时更是只有 `exit code: 1`**：
+       * 模型唯一能做的动作就是重试同一条。这与 `bash` 的 `exit code: ENOENT` 同一类。
+       */
+      const e = error as { stderr?: string; stdout?: string; code?: number | string }
+      return { ok: false, message: 分类提交失败(e, args, cwd) }
     } finally {
       if (launch.profilePath !== undefined) {
         await import('node:fs/promises').then(({ unlink }) => unlink(launch.profilePath!).catch(() => undefined)).catch(() => undefined)
