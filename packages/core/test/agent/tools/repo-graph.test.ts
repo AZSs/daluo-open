@@ -275,3 +275,47 @@ describe('[AC-44] repo_graph：max_nodes 上限（U-26）', () => {
     expect(超.kind).toBe('error')
   })
 })
+
+// **`U-31` 第二轮对抗审查 P1-1**：上一版把相对路径**无条件**按会话工作目录 join ⇒
+// 「仓库相对」这条本来支持的形态在子目录会话里回归了。这条同时钉住两种基准。
+describe('[AC-55] repo_graph 两种路径基准都要认（U-31）', () => {
+  const KEY = 'packages/core/src/session/fold.ts'
+
+  it('★ 会话在**子目录**里时：`read_file` 形态（会话相对）能查到', async () => {
+    const dir = await withIndex()
+    // 会话工作目录 = 仓库里的一个子目录；模型拿 read_file 看到的相对路径是 `fold.ts`
+    const 会话 = join(dir, 'packages/core/src/session')
+    const r = await createRepoGraphTool(dir).run({ query: 'module', path: 'fold.ts', cwd: 会话 })
+    expect(r.kind, `★ 会话相对路径查不到：${String((r as { message?: string }).message ?? '')}`).toBe('success')
+  })
+
+  it('★ **仓库相对**路径（老形态）不许回归：会话在子目录里也照样能查', async () => {
+    const dir = await withIndex()
+    const 会话 = join(dir, 'packages/core/src/session')
+    const r = await createRepoGraphTool(dir).run({ query: 'module', path: KEY, cwd: 会话 })
+    expect(r.kind, '★ 上一版就是在这里回归的（无条件 join ⇒ 拼成 <会话>/packages/... ⇒ 剥不掉根）').toBe('success')
+  })
+
+  it('★ 都查不到时：报错里是**模型真写的路径**，不是 join 出来的怪路径（只在命中时才采用 join）', async () => {
+    const dir = await withIndex()
+    const 会话 = join(dir, 'packages/core/src/session')
+    const r = await createRepoGraphTool(dir).run({ query: 'module', path: '不存在.ts', cwd: 会话 })
+    expect(r.kind).toBe('error')
+    if (r.kind === 'error') {
+      // ★ 上一版的隐患：无条件采用 join 结果 ⇒ 报错里出现 `<会话>/不存在.ts` 这种模型没写过的长路径，
+      // 模型据此会去猜一个不存在的目录。
+      expect(r.message, '★ 报错里出现了拼出来的路径').not.toContain('packages/core/src/session/不存在.ts')
+      expect(r.message).toContain('不存在.ts')
+    }
+  })
+
+  it('★ 两种基准**指向同一份**（不是碰巧都能查到不同文件）', async () => {
+    const dir = await withIndex()
+    const 会话 = join(dir, 'packages/core/src/session')
+    const a = await createRepoGraphTool(dir).run({ query: 'module', path: 'fold.ts', cwd: 会话 })
+    const b = await createRepoGraphTool(dir).run({ query: 'module', path: KEY, cwd: 会话 })
+    expect(a.kind).toBe('success')
+    expect(b.kind).toBe('success')
+    if (a.kind === 'success' && b.kind === 'success') expect(a.output).toContain('foldSession')
+  })
+})

@@ -159,7 +159,7 @@ export const IN_PROCESS_STATE: readonly InProcessStateEntry[] = [
   },
   {
     file: 'packages/core/src/agent/tools/atomic-write.ts',
-    symbol: 'fsync探针',
+    symbol: '探针',
     kind: 'seam',
     why: '`DALUO_FSYNC` 的观测注入缝（`U-31`）：判据要验「要不要 fsync 这个决定真的传到了写路径」，'
       + '而只验写完内容对不对**验不出来**（关掉 fsync 内容照样对，变异实测变绿）。与 `rgProbe` 同款。',

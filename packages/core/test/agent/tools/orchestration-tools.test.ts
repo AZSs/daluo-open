@@ -322,3 +322,26 @@ describe('[AC-53] subagent_stop 认 `subagent:` 前缀 + 没停到是 error（U-
     }
   })
 })
+
+// **`U-31` 第二轮对抗审查**：`monitor` 的两个声明**没有任何判据**——摘掉 `pathScoped`
+// （它此前连路径门都不走）或摘掉 `cwdScoped` 都不会红。
+describe('[AC-56] monitor 的路径基准与声明门（U-31）', () => {
+  it('★ 结构门：声明了 `pathScoped` 与 `cwdScoped`', () => {
+    const t = createMonitorTool({ cwd: tmpdir() })
+    expect(t.pathScoped, '★ 没有 pathScoped ⇒ 路径前缀限制（--allow-dir）对它不生效').toBe(true)
+    expect(t.cwdScoped, '★ 没有 cwdScoped ⇒ 拿不到会话工作目录，相对路径会按进程 cwd 解析').toBe(true)
+  })
+
+  it('★ 注入的会话工作目录**优先于** `opts.cwd`（两者不同时要跟注入的走）', async () => {
+    const 会话 = mkdtempSync(join(tmpdir(), 'daluo-mon-a-'))
+    清理.push(会话)
+    const 别的 = mkdtempSync(join(tmpdir(), 'daluo-mon-b-'))
+    清理.push(别的)
+    const 目标 = join(会话, '目标.txt')
+    writeFileSync(目标, 'x')
+    // 相对路径 + 注入会话目录 ⇒ 应当监视 会话/目标.txt（不是 别的/目标.txt）
+    const r = await createMonitorTool({ cwd: 别的 }).run({ path: '目标.txt', timeoutMs: 80, cwd: 会话 })
+    expect(r.kind, `★ 没跟注入的会话目录走：${String((r as { message?: string }).message ?? '')}`).toBe('success')
+    if (r.kind === 'success') expect(String(r.output)).toContain('没有变化')
+  })
+})
