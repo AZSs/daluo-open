@@ -92,6 +92,19 @@ export const MIN_SPECS = 1
 /** 用户故事的最少条数。 */
 export const MIN_STORIES = 1
 
+/**
+ * **验收场景必须写成「假设/当/则」**（`D-02`，2026-11-27，参考 wave-agent 的 spec 体例）。
+ *
+ * **为什么**：一行式 AC 会把**前提省掉**。本仓实测的严重缺陷绝大多数生活在特定前提下 ——
+ * 「文件是 GBK」「文件是 CRLF」「那一行恰好等于上限」「孙进程忽略 SIGTERM」「钩子放在 `core.hooksPath`」。
+ * 写成 GWT 时，那个前提**必须写出来**，于是「想不到这个形态」在写 spec 的那一刻就暴露。
+ *
+ * 例：`- AC-1：假设目标文件是 GBK，当我用 write_file 原样写回，则磁盘字节不变或明确拒绝`。
+ */
+export const 前提词 = /假设|当/u
+/** 「则」是结论的锚点：没有它就不是「可观测结果」，只是叙述。 */
+export const 结论词 = /则/u
+
 /** 验收场景的最少条数（少于两条就不叫「场景」了）。 */
 export const MIN_ACCEPTANCE = 2
 
@@ -114,7 +127,7 @@ const 像AC = /\bAC-\d+\b/u
 /** 扫一份 spec：故事与场景都在**各自那一节的正文里**（标题到下一个 `## ` 之间）。 */
 export function 扫一份spec(文本: string): {
   故事: string[]
-  场景: { id: string; 行: number }[]
+  场景: { id: string; 行: number; 文本: string }[]
   缺故事节: boolean
   缺场景节: boolean
   /** 「看起来是 AC 但格式不达标」的行（**不许静默跳过**：否则 AC-3 既不必连续、也不必被引用）。 */
@@ -122,7 +135,7 @@ export function 扫一份spec(文本: string): {
 } {
   const 行s = 文本.split('\n')
   const 故事: string[] = []
-  const 场景: { id: string; 行: number }[] = []
+  const 场景: { id: string; 行: number; 文本: string }[] = []
   const 格式不符: { 行: number; 内容: string }[] = []
   let 节: '无' | '故事' | '场景' = '无'
   /** **代码围栏里的一切不算**（示例代码里的 `- AC-1：` 不该被当成真场景）。 */
@@ -140,7 +153,7 @@ export function 扫一份spec(文本: string): {
     if (节 === '故事' && 故事行.test(行)) 故事.push(行)
     if (节 === '场景') {
       const m = 场景行.exec(行)
-      if (m !== null) 场景.push({ id: m[1]!, 行: i + 1 })
+      if (m !== null) 场景.push({ id: m[1]!, 行: i + 1, 文本: 行 })
       else if (像AC.test(行) && 行.trim() !== '') 格式不符.push({ 行: i + 1, 内容: 行 })
     }
   }
@@ -187,6 +200,20 @@ export function 检查spec(input: {
   const { 故事, 场景, 格式不符, 缺故事节, 缺场景节 } = 扫一份spec(input.文本)
   for (const 坏 of 格式不符) {
     违规s.push({ file: input.file, line: 坏.行, why: `场景行格式不达标（要形如「- AC-3：…」）：${坏.内容.trim()}` })
+  }
+  // **GWT 判定**（`D-02`）：每条场景都要说清前提（假设/当）与可观测结论（则）
+  for (const sc of 场景) {
+    const 缺前提 = !前提词.test(sc.文本)
+    const 缺结论 = !结论词.test(sc.文本)
+    if (缺前提 || 缺结论) {
+      const 缺 = [缺前提 ? '「假设」或「当」' : '', 缺结论 ? '「则」' : ''].filter(Boolean).join('和')
+      违规s.push({
+        file: input.file,
+        line: sc.行,
+        why: `${sc.id} 缺${缺} —— 验收场景要写成「假设<前提>，当<动作>，则<可观测结果>」，`
+          + '**前提不许省**（本仓的严重缺陷几乎都在特定前提下）',
+      })
+    }
   }
   if (缺故事节) 违规s.push({ file: input.file, line: 1, why: '缺 `## 用户故事` 一节（要有一句「作为 …，我要 …，以便 …」）' })
   else if (故事.length < MIN_STORIES) 违规s.push({ file: input.file, line: 1, why: `用户故事至少要 ${String(MIN_STORIES)} 条（形如「- 作为 X，我要 Y，以便 Z」）` })
@@ -248,11 +275,23 @@ export function 检查清单(input: {
 }
 
 export function 自检(判定: typeof 检查spec = 检查spec): boolean {
-  const 无故事 = 判定({ file: 'x.md', 文本: '## 验收场景\n\n- AC-1：a\n- AC-2：b\n', 测试文本: '[AC-1] [AC-2]' })
-  const 断号 = 判定({ file: 'x.md', 文本: '## 用户故事\n\n- 作为 A，我要 B，以便 C\n\n## 验收场景\n\n- AC-1：a\n- AC-3：b\n', 测试文本: '[AC-1] [AC-3]' })
-  const 无追踪 = 判定({ file: 'x.md', 文本: '## 用户故事\n\n- 作为 A，我要 B，以便 C\n\n## 验收场景\n\n- AC-1：a\n- AC-2：b\n', 测试文本: '' })
-  const 好样本 = 判定({ file: 'x.md', 文本: '## 用户故事\n\n- 作为 A，我要 B，以便 C\n\n## 验收场景\n\n- AC-1：a\n- AC-2：b\n', 测试文本: 'describe("[AC-1]") it("[AC-2]")' })
-  return 无故事.length > 0 && 断号.some((v) => v.why.includes('连续')) && 无追踪.some((v) => v.why.includes('没有任何测试引用')) && 好样本.length === 0
+  /** 合规的 GWT 场景（`D-02` 之后好样本必须是这个形态）。 */
+  const 好AC = '- AC-1：假设 X，当 Y，则 Z\n- AC-2：假设 P，当 Q，则 R\n'
+  const 无故事 = 判定({ file: 'x.md', 文本: `## 验收场景\n\n${好AC}`, 测试文本: '[AC-1] [AC-2]' })
+  const 断号 = 判定({ file: 'x.md', 文本: `## 用户故事\n\n- 作为 A，我要 B，以便 C\n\n## 验收场景\n\n- AC-1：假设 X，当 Y，则 Z\n- AC-3：假设 P，当 Q，则 R\n`, 测试文本: '[AC-1] [AC-3]' })
+  const 无追踪 = 判定({ file: 'x.md', 文本: `## 用户故事\n\n- 作为 A，我要 B，以便 C\n\n## 验收场景\n\n${好AC}`, 测试文本: '' })
+  /** 新判据的坏样本：一行式（省掉前提、也没有「则」）必须被抓到（`D-02`）。 */
+  const 无GWT = 判定({
+    file: 'x.md',
+    文本: '## 用户故事\n\n- 作为 A，我要 B，以便 C\n\n## 验收场景\n\n- AC-1：必做面判定\n- AC-2：覆盖判定\n',
+    测试文本: '[AC-1] [AC-2]',
+  })
+  const 好样本 = 判定({ file: 'x.md', 文本: `## 用户故事\n\n- 作为 A，我要 B，以便 C\n\n## 验收场景\n\n${好AC}`, 测试文本: 'describe("[AC-1]") it("[AC-2]")' })
+  return 无故事.length > 0
+    && 断号.some((v) => v.why.includes('连续'))
+    && 无追踪.some((v) => v.why.includes('没有任何测试引用'))
+    && 无GWT.some((v) => v.why.includes('假设'))
+    && 好样本.length === 0
 }
 
 function 主(): void {
