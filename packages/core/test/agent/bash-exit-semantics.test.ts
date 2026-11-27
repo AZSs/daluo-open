@@ -1,3 +1,4 @@
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -118,4 +119,72 @@ describe.skipIf(!有可用POSIX壳()) ('bash 退出码语义（G2-20）', () => 
     expect(out.kind).toBe('success')
     if (out.kind === 'success') expect(String(out.output)).toContain('1c1')
   })
+})
+
+/**
+ * **退出事实的三分类**（`U-10`，2026-11-27 真机探针）。
+ *
+ * 第一版只看 `e.code !== undefined` 就打 `exit code: …`，于是三种**完全不同**的情况写成同一句话，
+ * 而且都像「命令跑了但失败了」：
+ *
+ * | 真实情况 | 第一版文案 | 模型会怎么想 |
+ * |---|---|---|
+ * | 命令**根本没起来**（cwd 不存在 / 不是目录 / ARG_MAX） | `exit code: ENOENT` | 「命令写错了」——不会想到是 cwd |
+ * | 被信号杀死（OOM / 段错误 / `kill`） | `exit code: null` | 看不到信号名，重试只会再死 |
+ * | 正常退出但码非 0 | `exit code: N` | ✅ 这个才是对的 |
+ */
+describe('[AC-2] 退出事实三分类（U-10）', () => {
+  const 跑 = async (input: Record<string, unknown>): Promise<{ kind: string; message?: string }> => {
+    const r = await bashTool.run(input as never)
+    return { kind: r.kind, ...(r.kind === 'error' ? { message: r.message } : {}) }
+  }
+
+  it('★ cwd 不存在 ⇒ 说「命令没能启动（ENOENT）」并点出 cwd，不是「exit code: ENOENT」', async () => {
+    const r = await 跑({ command: 'pwd', cwd: join(tmpdir(), 'daluo-不存在-xyz') })
+    expect(r.kind).toBe('error')
+    expect(r.message, '不许伪装成退出码').not.toContain('exit code')
+    expect(r.message).toContain('没能启动')
+    expect(r.message, '要点出该查什么').toMatch(/cwd|目录/)
+    expect(r.message).toContain('ENOENT')
+  })
+
+  it('★ cwd 是文件 ⇒ ENOTDIR 同样归类为「没能启动」', async () => {
+    const 文件 = join(mkdtempSync(join(tmpdir(), 'daluo-cwd-')), 'a.txt')
+    writeFileSync(文件, 'x', 'utf8')
+    const r = await 跑({ command: 'pwd', cwd: 文件 })
+    expect(r.kind).toBe('error')
+    expect(r.message).not.toContain('exit code')
+    expect(r.message).toContain('ENOTDIR')
+  })
+
+  it('★ 被信号杀死 ⇒ 报**信号名**（不是 `exit code: null`）', async () => {
+    const r = await 跑({ command: 'kill -9 $$' })
+    expect(r.kind).toBe('error')
+    expect(r.message, '不许出现 null 当退出码').not.toContain('exit code: null')
+    expect(r.message, '★ 要能看到是哪个信号').toContain('SIGKILL')
+  })
+
+  it('对照组：真正的非零退出码仍写 `exit code: N`（别把这条修成一律不提）', async () => {
+    const r = await 跑({ command: 'exit 3' })
+    expect(r.kind).toBe('error')
+    expect(r.message).toContain('exit code: 3')
+  })
+})
+
+/**
+ * **多字节字符不许在 chunk 边界被切断**（`U-10`，2026-11-27 真机探针）。
+ *
+ * 第一版对每个 `Buffer` chunk 直接 `toString()` —— 一个 CJK 字符 3 字节、emoji 4 字节，
+ * 被切在两个 chunk 之间时**两边都解成 U+FFFD**，是**静默数据损坏**（输出看着像文本，其实变了）。
+ * 实测：30 万个「中」字的输出里出现 70 个替换符。`StringDecoder` 会把不完整的多字节尾巴留到下一个
+ * chunk —— 这是它存在的全部理由，不是优化。
+ */
+describe('[AC-4] 多字节输出不被 chunk 边界切断（U-10）', () => {
+  it('★ 30 万个「中」字：一个替换符都不许有', async () => {
+    const r = await bashTool.run({ command: `node -e "process.stdout.write('中'.repeat(300000))"` })
+    expect(r.kind).toBe('success')
+    const 文本 = r.kind === 'success' ? String(r.output) : ''
+    expect(文本.length, '长度要对得上（300000 字符）').toBe(300000)
+    expect((文本.match(/\ufffd/gu) ?? []).length, '★ 有替换符 = 数据损坏').toBe(0)
+  }, 60_000)
 })

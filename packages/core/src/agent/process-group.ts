@@ -13,6 +13,7 @@
  * - 组不存在（已经全退）⇒ 退化直接杀那个 pid；再失败就算了（**清不掉不该把工具结果变成另一种错**）。
  */
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { StringDecoder } from 'node:string_decoder'
 
 /** 宽限期：先 `SIGTERM` 给机会收尾，再 `SIGKILL` 兜底。 */
 export const 进程组宽限毫秒 = 250
@@ -178,8 +179,16 @@ export function 前台执行(
     }, opts.timeoutMs)
     定时器.unref?.()
     const 清定时 = (): void => clearTimeout(定时器)
+    /**
+     * **按流式解码**（`U-10`，2026-11-27 真机探针）：`chunk.toString()` 在每个 chunk 边界独立解码，
+     * 一个多字节字符（CJK 3 字节 / emoji 4 字节）**被切在两个 chunk 之间时两边都解成 U+FFFD** ——
+     * 静默数据损坏（实测：900k 个 CJK 字符的输出里出现 70 个替换符）。
+     * `StringDecoder` 会把不完整的多字节尾巴**留到下一个 chunk**，这是它存在的全部理由。
+     */
+    const stdout解码 = new StringDecoder('utf8')
+    const stderr解码 = new StringDecoder('utf8')
     child.stdout?.on('data', (chunk: Buffer) => {
-      const 文本 = chunk.toString()
+      const 文本 = stdout解码.write(chunk)
       stdout += 文本
       opts.on块?.({ 流: 'stdout', 文本 })
       if (stdout.length + stderr.length > opts.maxBuffer) {
@@ -190,7 +199,7 @@ export function 前台执行(
       }
     })
     child.stderr?.on('data', (chunk: Buffer) => {
-      const 文本 = chunk.toString()
+      const 文本 = stderr解码.write(chunk)
       stderr += 文本
       opts.on块?.({ 流: 'stderr', 文本 })
       if (stdout.length + stderr.length > opts.maxBuffer) {

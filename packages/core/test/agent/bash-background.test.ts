@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -162,4 +163,47 @@ describe('后台任务 registry 豁免（原则①）', () => {
       await rm(dir, { recursive: true, force: true })
     }
   })
+})
+
+/**
+ * **`task_stop` 必须真的把孙进程收干净**（`U-10`，2026-11-27 真机探针抓到的 P0 级泄漏）。
+ *
+ * 现场：后台起一条 `bash -c 'trap : TERM; while true; …' &`（**忽略 SIGTERM** 的孙进程），
+ * `task_stop` 返回 `{stopped:true}`、`task_list` 显示 `已停止`，而那个孙进程**以 PPID=1 活着**
+ * （`ps` 实证）—— 端口/文件锁/CPU 一直被占，daluo 退出收尾走的也是同一个 `stop()`。
+ *
+ * 两处根因（都在这条判据的射程内）：
+ * ① `stop()` 只 `kill(-pgid, TERM)`，**没有子孙快照**（job control 另开组的收不到）；
+ * ② `close` 回调 `清Stop账()` 里 **`clearTimeout` 了 SIGKILL 定时器**，而组长往往先于
+ *    TERM-immune 的孙进程退出 ⇒ 补刀在最需要它的场景里永远不触发。
+ *
+ * 现有判据只停 `sleep 10`（它收到 TERM 就死）⇒ **测不到这个洞**，所以单列一条。
+ */
+describe('[AC-3] 忽略 SIGTERM 的孙进程也要被收掉（U-10）', () => {
+  it('★ 后台 `trap : TERM; while true` 被 stop 后，`ps` 里不许留 PPID=1 的残党', async () => {
+    if (!有可用POSIX壳()) return
+    /**
+     * **leader 必须活到被叫停那一刻**（这才是原 bug 的场景）：
+     * 孙进程 `trap : TERM` 吃掉 SIGTERM，leader 在前台 `sleep 30`——所以 stop() 时任务仍是 running，
+     * 组长先死于 TERM，而 TERM-immune 的孙进程活下来 + `close` 取消补刀 = 孤儿。
+     * （若 leader 立刻退出，任务已 completed，`stop()` 直接返回 false —— 那是另一种形态，另测。）
+     */
+    // **唯一标记**：只有自己起的进程会带它 —— 否则上一次失败留下的残党会让这条判据假红
+    const 标记 = `daluo-u10-${process.pid}-${Date.now().toString(36)}`
+    const bg = await bashTool.run({
+      command: `bash -c 'trap : TERM; while true; do sleep 5; done # ${标记}' > /dev/null 2>&1 & sleep 30 # ${标记}`,
+      run_in_background: true,
+    })
+    const taskId = taskIdOf(String(bg.kind === 'success' ? bg.output : ''))
+    await new Promise((r) => setTimeout(r, 300)) // 等孙进程真起来
+
+    await taskStopTool.run({ task_id: taskId })
+    // 宽限期 250ms ⇒ 等 1.5s 足够补刀
+    await new Promise((r) => setTimeout(r, 1500))
+
+    // **判据落在 ps 上**（不是 task_list 的状态）：状态说 stopped 而进程还活着，正是这个 bug 的形态
+    const ps = execFileSync('ps', ['-Ao', 'pid=,ppid=,command='], { encoding: 'utf8' })
+    const 残党 = ps.split('\n').filter((l) => l.includes(标记))
+    expect(残党, `★ 孙进程没收干净：\n${残党.join('\n')}`).toEqual([])
+  }, 60_000)
 })

@@ -10,7 +10,8 @@ import { defaultShell } from './tools/shell.ts'
 import { scrubbedParentEnv } from './env-scrub.ts'
 import { interpretNonZeroExit } from './command-semantics.ts'
 import { 记录子进程 } from './orphan-reaper.ts'
-import { 杀进程组, 进程组宽限毫秒 } from './process-group.ts'
+import { 杀pid, 杀进程组, 子孙pid快照, 进程组宽限毫秒 } from './process-group.ts'
+import { StringDecoder } from 'node:string_decoder'
 
 /** 输出缓冲上限（超限截断尾部，保留最新——轮询关心最新进展）。 */
 export const BACKGROUND_MAX_BUFFER_CHARS = 256 * 1024
@@ -163,9 +164,14 @@ export class BackgroundRegistry {
     const taskId = task.taskId
     this.children.set(taskId, child)
 
+    /**
+     * **按流式解码**（`U-10`）：与前台 `process-group.ts` 同一条理由 —— `chunk.toString()` 在每个 chunk
+     * 边界独立解码，多字节字符被切开时两边都变成 U+FFFD（静默数据损坏）。
+     */
+    const 解码器 = new StringDecoder('utf8')
     const append = (chunk: Buffer): void => {
       // 持续滑动窗口：超限截断尾部（保留最新）——轮询关心最新进展，不能满后冻结丢弃后续
-      task.output += chunk.toString()
+      task.output += 解码器.write(chunk)
       if (task.output.length > BACKGROUND_MAX_BUFFER_CHARS) {
         task.output = task.output.slice(-BACKGROUND_MAX_BUFFER_CHARS)
         task.truncated = true
@@ -173,14 +179,16 @@ export class BackgroundRegistry {
     }
     child.stdout?.on('data', append)
     child.stderr?.on('data', append)
-    const 清Stop账 = (): boolean => {
-      const 定时 = this.强杀表.get(taskId)
-      if (定时 !== undefined) {
-        clearTimeout(定时)
-        this.强杀表.delete(taskId)
-      }
-      return this.停中.delete(taskId)
-    }
+    /**
+     * 清「stop 进行中」这笔账。
+     *
+     * **它不再取消 SIGKILL 定时器**（`U-10`，2026-11-27 真机探针）：`close` 只说明**组长**退了，
+     * 而忽略/延迟 SIGTERM 的孙进程可能还活着 —— 那个定时器正是补刀它们的**唯一**手段。
+     * 第一版在这里 `clearTimeout`，于是「补刀」在最需要它的场景里永远不触发
+     * （真机：`task_stop` 报 stopped、孙进程 PPID=1 无限循环）。
+     * 定时器现在**自己在触发后清账**（见 `stop()`）。
+     */
+    const 清Stop账 = (): boolean => this.停中.delete(taskId)
     child.on('error', (err) => {
       // spawn 失败（ENOENT 等）只发 error 不发 close——必须在此清理，否则 children/profile 泄漏。
       清Stop账()
@@ -257,6 +265,15 @@ export class BackgroundRegistry {
    * 而后台槽位按 status 计数 ⇒ 可能出现「显示 0 个在跑、实际还在跑」。
    * 对齐前台 `process-group.ts`：`SIGTERM` → 宽限（`进程组宽限毫秒`）→ `SIGKILL`；
    * `stopped` 由退出事件（`close`）在确认进程真没了之后再落定。
+   *
+   * **两处曾经漏掉、2026-11-27 真机探针抓出来的**（`U-10`）：
+   * ① **没给子孙拍快照**：job control 会把 `cmd &` 起的进程放进**另一个进程组**，`kill(-pgid)` 收不到它；
+   *   组长一死孙进程 re-parent 到 init、PPID 链断掉 ⇒ 只有这一刻的快照能找回来（前台早有这道，后台没有）。
+   * ② **SIGKILL 兜底依赖已被清掉的账本**：`close` 回调会 `children.delete(taskId)`，而组长往往**先于**
+   *   TERM-immune 的孙进程退出 ⇒ 定时器里 `children.get()` 拿到 undefined 就 `return`，
+   *   **SIGKILL 永远发不出去**。真机复现：`task_stop` 返回 `{stopped:true}`、`task_list` 显示 stopped，
+   *   而忽略 TERM 的孙进程以 PPID=1 活着。
+   * 现在：快照在杀之前取，SIGKILL 用「当下捕获的 pid + 快照」无条件补刀（与前台 `收()` 同一口径）。
    */
   stop(taskId: string): { stopped: boolean } {
     const task = this.tasks.get(taskId)
@@ -265,13 +282,19 @@ export class BackgroundRegistry {
     if (this.停中.has(taskId)) return { stopped: true } // 幂等：重复 stop 不重复排 KILL
     this.停中.add(taskId)
     const pid = child.pid
-    if (pid !== undefined) 杀进程组(pid, 'SIGTERM')
-    else child.kill('SIGTERM')
+    // **杀之前**拍快照（见上面 ①）：杀完组长之后 PPID 链就断了
+    const 子孙s = pid === undefined ? [] : 子孙pid快照(pid)
+    const 发 = (信号: NodeJS.Signals): void => {
+      if (pid !== undefined) 杀进程组(pid, 信号)
+      else child.kill(信号)
+      for (const p of 子孙s) 杀pid(p, 信号)
+    }
+    发('SIGTERM')
     const 定时 = setTimeout(() => {
-      const 还活着 = this.children.get(taskId)
-      if (还活着 === undefined) return
+      this.强杀表.delete(taskId) // 自清账（`清Stop账` 已不再替它取消）
+      // **不看 `this.children`**（见上面 ②）：那个账本在 close 时就没了，而补刀恰恰要在这之后
       if (pid !== undefined) 杀进程组(pid, 'SIGKILL')
-      else 还活着.kill('SIGKILL')
+      for (const p of 子孙s) 杀pid(p, 'SIGKILL')
     }, 进程组宽限毫秒)
     定时.unref?.()
     this.强杀表.set(taskId, 定时)
@@ -313,16 +336,21 @@ export class BackgroundRegistry {
   shutdown(): BackgroundShutdown {
     const 在跑 = [...this.tasks.values()].filter((t) => t.status === 'running')
     const 组: number[] = []
+    /** 幸存到收尾的**子孙**快照（`U-10`：job control 另开组的那些 `kill(-pgid)` 收不到）。 */
+    const 孙们: number[] = []
     for (const task of 在跑) {
       const child = this.children.get(task.taskId)
-      if (child?.pid !== undefined) 组.push(child.pid)
+      if (child?.pid === undefined) continue
+      组.push(child.pid)
+      孙们.push(...子孙pid快照(child.pid))
     }
     let stopped = 0
     for (const task of 在跑) if (this.stop(task.taskId).stopped) stopped += 1
     if (this.children.size > 0) {
-      if (组.length > 0) {
+      if (组.length > 0 || 孙们.length > 0) {
         setTimeout(() => {
           for (const pid of 组) 杀进程组(pid, 'SIGKILL')
+          for (const pid of 孙们) 杀pid(pid, 'SIGKILL')
         }, 进程组宽限毫秒).unref?.()
       }
       for (const child of this.children.values()) 释放句柄(child)
