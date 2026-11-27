@@ -14,7 +14,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { realpathSync } from 'node:fs'
-import { mkdir, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, rename, stat, unlink, writeFile, realpath } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 
 import { byKey } from '../../workspace/keyed-serial.ts'
@@ -74,14 +74,21 @@ async function 清老tmp(path: string): Promise<void> {
  * 原子写：建父目录 → 同目录 tmp（**继承目标现有的权限位**）→ `rename` 覆盖。
  * 任何一步失败 ⇒ **清掉自己的 tmp** 再把错抛出去（调用方转成工具结果）。
  */
-export async function 原子写文件(path: string, content: string): Promise<void> {
+export async function 原子写文件(path: string, content: string | Buffer): Promise<void> {
   await mkdir(dirname(path), { recursive: true })
   await 清老tmp(path)
-  const 旧mode = await stat(path).then((s) => s.mode & 0o7777, () => undefined)
-  const tmp = `${path}.${randomBytes(4).toString('hex')}.tmp`
+  /**
+   * **写真实目标而不是链接本身**（`U-11`，2026-11-27 真机探针）：`rename(tmp, path)` 换的是
+   * **链接目录项** ⇒ 编辑一个符号链接会把链接变成普通文件，而**真实目标一个字没改**
+   * （模型以为改了、文件树里看着也「对了」，实际改的是一份副本）。这里先 resolve 到真实路径。
+   */
+  const 真身 = await realpath(path).catch(() => path)
+  const 旧mode = await stat(真身).then((s) => s.mode & 0o7777, () => undefined)
+  const tmp = `${真身}.${randomBytes(4).toString('hex')}.tmp`
   try {
-    await writeFile(tmp, content, 旧mode === undefined ? { encoding: 'utf8' } : { encoding: 'utf8', mode: 旧mode })
-    await rename(tmp, path)
+    // `content` 是 `Buffer` 时按**字节原样**写（编码已在调用方决定，这里不能再套 utf8）
+    await writeFile(tmp, content, 旧mode === undefined ? {} : { mode: 旧mode })
+    await rename(tmp, 真身)
   } catch (error) {
     await unlink(tmp).catch(() => undefined)
     throw error

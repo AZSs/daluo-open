@@ -1,4 +1,4 @@
-import { READ_FILE } from './names.ts'
+import { READ_FILE, WRITE_FILE } from './names.ts'
 /**
  * 编辑核心纯函数（spec/multiedit.md）：edit 与 multiedit 共享的精确替换引擎。
  * applyEdits(content, edits) 对一段文本顺序应用多处精确替换——不感知文件/read-first 门（门在 dispatch 层）。
@@ -24,6 +24,14 @@ export function applyEdits(content: string, edits: readonly EditOp[]): EditResul
   let totalCount = 0
   const 用过 = new Set<匹配级别>()
   for (const op of edits) {
+    /**
+     * **空 `old_string` 直接拒**（`P2`，2026-11-27 真机探针）：`''.split` 语义下空串是个「处处命中」，
+     * 配 `replace_all` 会把文件变成 `a-b-c-`（每个字符之间插一段），还报「已替换 3 处」。
+     * 空串在「精确替换」里没有任何合法含义 ⇒ fail loud（要整份替换请用 write_file）。
+     */
+    if (op.old_string === '') {
+      return { ok: false, message: `old_string 不能为空（要整体重写请用 ${WRITE_FILE}；要追加请给出锚点上下文）` }
+    }
     if (op.old_string === op.new_string) {
       return { ok: false, message: 'old_string 与 new_string 相同（无改动），检查是否忘了改 new_string' }
     }
@@ -33,7 +41,22 @@ export function applyEdits(content: string, edits: readonly EditOp[]): EditResul
       if (精确数 > 1 && !op.replace_all) {
         return { ok: false, message: `old_string 出现 ${精确数} 次（ambiguous）——位置：${位置文案(全部下标(text, op.old_string).map((i) => 行号Of(text, i)))}；用 replace_all 全换，或加更多上下文让它唯一` }
       }
-      text = op.replace_all ? text.split(op.old_string).join(op.new_string) : text.replace(op.old_string, op.new_string)
+      /**
+       * **`new_string` 必须按字面量插入**（`P0`，2026-11-27 真机探针）：`text.replace(old, new)` 会把
+       * `new` 当**替换模式**，于是 `$&` / `` $` `` / `$'` / `$$` 被展开 ——
+       * `new_string="$&0"` 静默写成「原文+0」，`new_string="$$"` 变成 `$`。
+       * 这些在 Makefile / shell / 正则 / JS 模板里都是**常见字面量**，而工具报「已替换 1 处」。
+       * 修法：用 `split/join`（与 `replace_all` 同一条路径）——它就是字面量语义。
+       * 顺带消掉了一个更大的不一致：原来 `replace_all` 走 split/join（字面量）、单点走 replace（模式），
+       * **同一工具两种 `$` 语义**。
+       */
+      /**
+       * **尾换行是结构、不是内容**（`P1` 二轮）：`old_string` 以 `\n` 结尾表示「这一整行」，
+       * 若 `new_string` 不带 `\n` 就直接子串替换 ⇒ **下一行被粘到新内容后面**（`foo\nNEXT` 变成 `XNEXT`）。
+       * 只在「old 带、new 不带」这个会造成**数据粘连**的方向补回；反向（new 多出换行）是可见的、不改。
+       */
+      const 补过的 = op.old_string.endsWith('\n') && !op.new_string.endsWith('\n') ? `${op.new_string}\n` : op.new_string
+      text = op.replace_all ? text.split(op.old_string).join(补过的) : 替换首处(text, op.old_string, 补过的)
       totalCount += op.replace_all ? 精确数 : 1
       continue
     }
@@ -44,11 +67,48 @@ export function applyEdits(content: string, edits: readonly EditOp[]): EditResul
         return { ok: false, message: `old_string 在「${命中.级}」这一级上出现 ${命中.行号们.length} 次（ambiguous）——位置：${位置文案(命中.行号们.map((i) => i + 1))}；用 replace_all 全换，或加更多上下文让它唯一` }
       }
       const 行们 = text.split('\n')
-      const n = op.old_string.split('\n').length
+      /**
+       * **`n` 必须与匹配侧同源**（`P0`，2026-11-27 真机探针）：`按级找行段` 会**剥掉 `old_string` 尾部那一个 `\n`**
+       * 再按行匹配（否则文件末尾的空元素会让它到处命中）；而这里原先用**未剥**的
+       * `op.old_string.split('\n').length` ⇒「匹配 2 行、删 3 行」——
+       * **静默吞掉匹配段之后的一整行**，还报「已替换 1 处」。
+       * `old_string` 带尾换行是「复制整行/整段」最常见的形态，所以这条几乎必然被踩到。
+       */
+      /**
+       * **两侧对称剥掉一个尾换行**：匹配侧早就剥了 `old_string` 的（否则文件末尾空元素会乱命中）；
+       * 若 `new_string` 也带尾换行却不剥，`splice` 会**多插一个空行**（行数不对称）。
+       * 尾换行本来由 `join('\n')` 提供 ⇒ 两侧都剥才是对的。
+       */
+      const 剥尾 = (t: string): string => (t.endsWith('\n') ? t.slice(0, -1) : t)
+      const 目标行数 = 剥尾(op.old_string).split('\n').length
+      const n = 目标行数
+      const 新行们基 = 剥尾(op.new_string).split('\n')
       const 用哪几处 = op.replace_all ? 命中.行号们 : [命中.行号们[0]!]
       // 从后往前替换：前面的行号才不会被后面的替换挪位
+      /**
+       * **保留原行的左侧缩进**（`P1`，2026-11-27 真机探针）：`缩进归一` 这一级忽略左空白来「对不齐」，
+       * 但替换时整行换成 `new_string` ⇒ 模型的 `new_string` 若没带缩进，**Python / Makefile 的缩进就丢了**
+       * （文件被改坏，还报成功）。规则：只在「忽略左空白」的那几级、且新旧行数相等时，
+       * 把原行的左侧空白**补到**新行上（新行自己带了缩进就不动）。
+       */
+      /**
+       * **补回原行的左侧缩进**（`P1`，两轮审查都提）：降级匹配本来就是因为「对不齐」才走到这里，
+       * 而模型的 `new_string` 常忘了带缩进 ⇒ 直接整行换掉就把 **Python / Makefile 的缩进丢了**。
+       *
+       * 两条收紧后的规则（二轮审查指出第一版漏的两类）：
+       * ① 对**所有降级级别**生效（不只「忽略左空白」那两级 —— `行尾空白` / `两侧空白` 命中时同样会丢）；
+       * ② 新旧行数**不等**时按 `min` 逐行补（不能整体放弃，那正是「静默丢缩进」的那一类）。
+       * 新行自己带了缩进就不动（不重复补）。
+       */
       for (const i of [...用哪几处].sort((a, b) => b - a)) {
-        行们.splice(i, n, ...op.new_string.split('\n'))
+        const 新行们 = [...新行们基]
+        const 补几行 = Math.min(n, 新行们.length)
+        for (let k = 0; k < 补几行; k += 1) {
+          const 缩进 = /^[ \t]*/u.exec(行们[i + k] ?? '')?.[0] ?? ''
+          const 新缩进 = /^[ \t]*/u.exec(新行们[k] ?? '')?.[0] ?? ''
+          if (缩进 !== '' && 新缩进 === '') 新行们[k] = 缩进 + (新行们[k] ?? '')
+        }
+        行们.splice(i, n, ...新行们)
       }
       text = 行们.join('\n')
       totalCount += 用哪几处.length
@@ -59,6 +119,16 @@ export function applyEdits(content: string, edits: readonly EditOp[]): EditResul
     return { ok: false, message: 找不到的话(text, op.old_string) }
   }
   return { ok: true, text, count: totalCount, ...(用过.size > 0 ? { 降级: [...用过] } : {}) }
+}
+
+/**
+ * **替换第一处，按字面量**（不用 `String.replace(old, new)` ——它的 `$` 替换模式会展开 `$&`/`$$`）。
+ * `split(old)` 只有一个元素（没命中）时原样返回，调用方已保证命中。
+ */
+function 替换首处(text: string, old_string: string, new_string: string): string {
+  const i = text.indexOf(old_string)
+  if (i < 0) return text
+  return text.slice(0, i) + new_string + text.slice(i + old_string.length)
 }
 
 /** 逐级找「整行序列」：返回**第一个有命中的级别**（顺序即优先级：先用最严的）。 */

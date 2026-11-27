@@ -1,10 +1,11 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { applyEdits, 找最像的段 } from '../../../src/agent/tools/edit-core.ts'
 import { editTool } from '../../../src/agent/tools/edit.ts'
+import { multieditTool } from '../../../src/agent/tools/multiedit.ts'
 
 /**
  * 编辑的多级降级寻址 + 相似度指路（`G2-07`/`G2-08`，spec/edit-tool.md 演进）。
@@ -216,4 +217,200 @@ describe('经由 edit 工具：降级要说给模型听', () => {
     expect(正文).toContain('行尾空白')
     expect(readFileSync(文件, 'utf8')).toBe('const a = 9;\nconst b = 9;\n')
   }, 30_000)
+})
+
+/**
+ * **`edit` 对抗性测试挖出的 6 条**（`U-11`，2026-11-27）。两条 P0 都是**静默数据丢失**：
+ * 判据 31 条全绿时它们照样存在，只有「拿真文件真跑」才现形。
+ */
+describe('[AC-21] 降级匹配 + old 尾换行：不许吞掉下一行（P0）', () => {
+  const 填 = (body: string): string => {
+    const dir = mkdtempSync(join(tmpdir(), 'daluo-p0-'))
+    const f = join(dir, 'a.txt')
+    writeFileSync(f, body, 'utf8')
+    return f
+  }
+
+  it('★ 单行整行匹配（old 带尾换行）⇒ 后面的行不许消失', () => {
+    const f = 填('foo  \nNEXT_LINE\ntail\n')
+    const r = applyEdits(readFileSync(f, 'utf8'), [{ old_string: 'foo\n', new_string: 'X' }])
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.text, '★ 第一版会把 NEXT_LINE 吞掉').toContain('NEXT_LINE')
+    expect(r.text.split('\n').length, '行数只该少 0（只改一行）').toBe(4)
+  })
+
+  it('★ `replace_all` + 尾换行：每处都不许吞下一行', () => {
+    const r = applyEdits('foo  \nA\nmid\nfoo  \nB\nend\n', [{ old_string: 'foo\n', new_string: 'X', replace_all: true }])
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.text).toContain('A')
+    expect(r.text).toContain('B')
+  })
+
+  it('★ 多行降级（行尾空白）也不吞行', () => {
+    const r = applyEdits('head\nfoo\nBAR  \nbaz\ntail\n', [{ old_string: 'foo\nBAR\n', new_string: 'X\nY' }])
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.text.split('\n')).toEqual(['head', 'X', 'Y', 'baz', 'tail', ''])
+  })
+})
+
+describe('[AC-22] `new_string` 按字面量插入（P0：`$` 替换模式）', () => {
+  it('★ 美元符 $& / $$ / 单引号 / 反引号 都按字面量写进去（不许被展开）', () => {
+    for (const 新 of ['$&0', '$$', "$'", '$`']) {
+      const r = applyEdits('A = 1\n', [{ old_string: '1', new_string: 新 }])
+      expect(r.ok).toBe(true)
+      if (!r.ok) continue
+      expect(r.text, `★ new_string=${新} 被当成替换模式展开了`).toBe(`A = ${新}\n`)
+    }
+  })
+
+  it('★ 单点与 replace_all 的 `$` 语义必须一致（原来一条字面量、一条模式）', () => {
+    const 单 = applyEdits('x\n', [{ old_string: 'x', new_string: '$$' }])
+    const 全 = applyEdits('x\n', [{ old_string: 'x', new_string: '$$', replace_all: true }])
+    if (单.ok && 全.ok) expect(全.text, '★ 两条路结果要一样').toBe(单.text)
+  })
+})
+
+describe('[AC-23] 缩进归一不许丢缩进（P1：Python/Makefile）', () => {
+  it('★ `old_string` 没写缩进也能对上，但**文件里原有的缩进要保留**', () => {
+    const r = applyEdits('def f():\n    x = 1\n    y = 2\n', [{ old_string: 'x = 1\ny = 2', new_string: 'x = 10\ny = 20' }])
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.text, '★ 缩进丢了就是改坏 Python').toBe('def f():\n    x = 10\n    y = 20\n')
+  })
+
+  it('对照组：`new_string` 自己带了缩进 ⇒ 不叠加（走**降级**那条路才谈得上叠加）', () => {
+    // 注意 `old_string` 必须**不是**子串，否则走的是「精确」那条路（`x = 1` 是 `    x = 1` 的子串），
+    // 与降级无关；这里用一个带制表符的形态逼它落进 `缩进归一`。
+    const r = applyEdits('def f():\n    x = 1\n', [{ old_string: '\tx = 1', new_string: '    x = 99' }])
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.text, '★ 已经有缩进就别再补一层').toBe('def f():\n    x = 99\n')
+  })
+})
+
+describe('[AC-24] 空 `old_string` 必须拒（P2）', () => {
+  it('★ 空串 + replace_all 不许把文件变成 `a-b-c-`', () => {
+    const r = applyEdits('abc\n', [{ old_string: '', new_string: '-', replace_all: true }])
+    expect(r.ok, '★ 空串在精确替换里没有合法含义').toBe(false)
+    if (!r.ok) expect(r.message).toContain('不能为空')
+  })
+})
+
+/**
+ * **二轮审查补的判据**（`U-11` 二轮）：这三条修复当时**完全没有测试**（改坏也不红），
+ * 而它们恰好是「静默改坏用户文件」那一类——不可证就等于没修。
+ */
+describe('[AC-25] 字符集：认不出的编码必须**一个字节都不动**（P0）', () => {
+  const 建 = (body: Buffer, name = 'a.txt'): string => {
+    const dir = mkdtempSync(join(tmpdir(), 'daluo-enc-'))
+    const f = join(dir, name)
+    writeFileSync(f, body)
+    return f
+  }
+
+  it('★ 无声明 charset 的 GBK 文件 ⇒ fail loud，且**文件字节不变**', async () => {
+    // 「中文」的 GBK 字节 D6 D0 CE C4 —— 不是合法 UTF-8
+    const f = 建(Buffer.from([0xd6, 0xd0, 0xce, 0xc4, 0x0a]))
+    const 之前 = readFileSync(f)
+    const r = await editTool.run({ path: f, old_string: 'plain', new_string: 'P' })
+    expect(r.kind, '★ 认不出编码就不许写').toBe('error')
+    expect(readFileSync(f).equals(之前), '★ 一个字节都不许动').toBe(true)
+  })
+
+  it('★ UTF-16LE + BOM ⇒ 写回仍是 UTF-16LE 且 BOM 还在', async () => {
+    const f = 建(Buffer.from('\uFEFFhello world\n', 'utf16le'), 'u16.txt')
+    const r = await editTool.run({ path: f, old_string: 'hello', new_string: 'HI' })
+    expect(r.kind).toBe('success')
+    const 后 = readFileSync(f)
+    expect([后[0], 后[1]], '★ BOM 丢了文件就成二进制').toEqual([0xff, 0xfe])
+    expect(后.toString('utf16le').replace(/^\uFEFF/u, '')).toBe('HI world\n')
+  })
+
+  it('★ UTF-8 + BOM ⇒ 写回后 BOM 还在（`TextDecoder` 会吃掉它）', async () => {
+    const f = 建(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('hello\n', 'utf8')]), 'bom.txt')
+    const r = await editTool.run({ path: f, old_string: 'hello', new_string: 'HI' })
+    expect(r.kind).toBe('success')
+    expect([...readFileSync(f).subarray(0, 3)], '★ UTF-8 BOM 也要补回').toEqual([0xef, 0xbb, 0xbf])
+  })
+})
+
+describe('[AC-26] 符号链接：改的是**真身**，链接仍是链接（P1）', () => {
+  it('★ edit 一个软链 ⇒ link 还是 link，target 内容变了', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'daluo-link-'))
+    const target = join(dir, 'target.txt')
+    const link = join(dir, 'link.txt')
+    writeFileSync(target, 'real\n', 'utf8')
+    symlinkSync(target, link)
+    const r = await editTool.run({ path: link, old_string: 'real', new_string: 'changed' })
+    expect(r.kind).toBe('success')
+    expect(lstatSync(link).isSymbolicLink(), '★ 第一版把链接换成了普通文件').toBe(true)
+    expect(readFileSync(target, 'utf8'), '★ 真身要真的改了').toBe('changed\n')
+  })
+})
+
+describe('[AC-27] multiedit 读-改-写整段在同一个锁里（P1）', () => {
+  it('★ 单文件 multiedit 与 edit 并发 ⇒ 两次改动都要在（不许 lost update）', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'daluo-lock-'))
+    const f = join(dir, 'a.txt')
+    writeFileSync(f, 'AAA\nBBB\nCCC\n', 'utf8')
+    // 同时发起：一个 multiedit 改 A/B，一个 edit 改 C —— 若读在锁外，后写的会把前写的吞掉
+    const [m] = await Promise.all([
+      multieditTool.run({
+        edits: [
+          { path: f, old_string: 'AAA', new_string: 'aaa' },
+          { path: f, old_string: 'BBB', new_string: 'bbb' },
+        ],
+      }),
+      editTool.run({ path: f, old_string: 'CCC', new_string: 'ccc' }),
+    ])
+    expect(m.kind).toBe('success')
+    const 终 = readFileSync(f, 'utf8')
+    expect(终, '★ 两边的改动都要在').toContain('aaa')
+    expect(终, '★ 两边的改动都要在').toContain('bbb')
+    expect(终, '★ edit 那次不许被吞').toContain('ccc')
+  })
+})
+
+/** **二轮审查余下的判据缺口**（`U-11`）：每条都对应一个「改坏也不红」的修复。 */
+describe('[AC-28] 二轮补漏（U-11）', () => {
+  const 建 = (body: Buffer | string, name = 'a.txt'): string => {
+    const dir = mkdtempSync(join(tmpdir(), 'daluo-r2-'))
+    const f = join(dir, name)
+    writeFileSync(f, body as never)
+    return f
+  }
+
+  it('★ 认不出编码、但 old_string **能**在乱码里命中 ⇒ 仍必须拒（不许写坏）', async () => {
+    // GBK「中文」+ ASCII 的 plain —— 按 utf-8 解出来是替换符 + plain，`plain` 能命中
+    const f = 建(Buffer.concat([Buffer.from([0xd6, 0xd0, 0xce, 0xc4]), Buffer.from('\nplain\n', 'utf8')]))
+    const 之前 = readFileSync(f)
+    const r = await editTool.run({ path: f, old_string: 'plain', new_string: 'P' })
+    expect(r.kind, '★ 能命中也不许写（写回去就是破坏 GBK 部分）').toBe('error')
+    expect(readFileSync(f).equals(之前), '★ 字节不许变').toBe(true)
+  })
+
+  it('★ 精确路：old 带尾换行、new 不带 ⇒ 行边界要保住（不许把下一行粘上来）', () => {
+    const r = applyEdits('foo\nNEXT_LINE\ntail\n', [{ old_string: 'foo\n', new_string: 'X' }])
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.text, '★ 不许变成 XNEXT_LINE').toBe('X\nNEXT_LINE\ntail\n')
+  })
+
+  it('★ 缩进补回在「行尾空白」这一级也生效（不只缩进归一）', () => {
+    // `old` 的**尾随空白与文件不同**（3 空格 vs 2）⇒ 精确子串失败，落进「行尾空白」级；new 没带缩进。
+    // （若 old 是 `'    x = 1'` 不带尾随空白，它就是文件行的子串 ⇒ 走**精确**路，与降级无关。）
+    const r = applyEdits('def f():\n    x = 1  \n', [{ old_string: '    x = 1   ', new_string: 'x = 2' }])
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.text, '★ 缩进丢了就是改坏 Python').toBe('def f():\n    x = 2\n')
+  })
+
+  it('★ multiedit 也按原编码写回（UTF-16LE + BOM）', async () => {
+    const f = 建(Buffer.from('\uFEFFhello world\n', 'utf16le'), 'u16.txt')
+    const r = await multieditTool.run({ edits: [{ path: f, old_string: 'hello', new_string: 'HI' }] })
+    expect(r.kind).toBe('success')
+    const 后 = readFileSync(f)
+    expect([后[0], 后[1]], '★ multiedit 不许把 UTF-16 写成 UTF-8').toEqual([0xff, 0xfe])
+    expect(后.toString('utf16le').replace(/^\uFEFF/u, '')).toBe('HI world\n')
+  })
 })

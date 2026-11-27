@@ -5,9 +5,10 @@
  */
 import { readFile } from 'node:fs/promises'
 import type { Tool } from '../tool.ts'
-import { EDIT, READ_FILE } from './names.ts'
+import { EDIT, READ_FILE, WRITE_FILE } from './names.ts'
 import { applyEdits } from './edit-core.ts'
 import { 串行写, 原子写文件 } from './atomic-write.ts'
+import { 解码文本, 解码可写回, 有BOM, 文件字符集声明, 编码回原样 } from '../../net/charset.ts'
 
 export const editTool: Tool = {
   name: EDIT,
@@ -46,12 +47,31 @@ export const editTool: Tool = {
     let 降级: readonly string[] = []
     try {
       结果 = await 串行写(path, async () => {
-        const content = await readFile(path, 'utf8')
-        const r = applyEdits(content, [{ old_string: oldString, new_string: newString, replace_all: replaceAll }])
+        /**
+         * **按文件自己声明的字符集读写**（`P0`，2026-11-27 真机探针）：原先裸 `readFile(path,'utf8')`
+         * + 写回 utf8 ⇒ **GBK / UTF-16 文件被静默改成 UTF-8 乱码**（`read_file` 明明能解码，
+         * 两个工具对同一份文件用两套口径）。修法：与 `read_file` 同一个解码器，且**按原编码写回**。
+         */
+        const 字节 = await readFile(path)
+        const 解码 = 解码文本(字节, 文件字符集声明(path, 字节))
+        /**
+         * **读之前就判能不能写回**（fail loud，`P0`）：Node 没有 gbk 之类的原生编码器，
+         * 读完了才发现写不了就白改；更坏的是原先静默写 utf8 ⇒ 整份文件变乱码。
+         */
+        if (!解码可写回(解码)) {
+          return {
+            kind: 'error' as const,
+            message:
+              `edit: 这个文件的编码无法安全写回（${解码.如实 ?? `检测到 ${解码.编码}`}），edit 只能按 UTF-8 / UTF-16LE / Latin-1 写回。`
+              + '为避免写成乱码，本次**没有改动**。改法：先用 bash 的 `iconv -f <编码> -t utf-8` 转成 UTF-8 再编辑，'
+              + `或用 ${WRITE_FILE} 以 UTF-8 重建整份内容。`,
+          }
+        }
+        const r = applyEdits(解码.text, [{ old_string: oldString, new_string: newString, replace_all: replaceAll }])
         if (!r.ok) return { kind: 'error' as const, message: `edit: ${r.message}` }
         处数 = r.count
         降级 = r.降级 ?? []
-        await 原子写文件(path, r.text)
+        await 原子写文件(path, 编码回原样(r.text, 解码.编码, 有BOM(字节, 解码.编码)))
         return { kind: 'ok' as const }
       })
     } catch (error) {

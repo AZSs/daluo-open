@@ -9,6 +9,7 @@ import type { Tool } from '../tool.ts'
 import { EDIT, MULTIEDIT, READ_FILE } from './names.ts'
 import { 串行写, 原子写文件 } from './atomic-write.ts'
 import { applyEdits, type EditOp } from './edit-core.ts'
+import { 解码文本, 解码可写回, 有BOM, 文件字符集声明, 编码回原样 } from '../../net/charset.ts'
 
 export const multieditTool: Tool = {
   name: MULTIEDIT,
@@ -54,42 +55,83 @@ export const multieditTool: Tool = {
     }
     if (edits.length === 0) return { kind: 'error', message: `${MULTIEDIT}: edits 不能为空` }
 
-    // 阶段1：读所有涉及文件 + 内存顺序 apply（任一失败零写盘）
-    const contents = new Map<string, string>()
-    for (const e of edits) {
-      if (contents.has(e.path)) continue
-      try {
-        contents.set(e.path, await readFile(e.path, 'utf8'))
-      } catch (error) {
-        return { kind: 'error', message: `${MULTIEDIT}: 无法读取 ${e.path}（${error instanceof Error ? error.message : String(error)}）` }
-      }
-    }
+    /**
+     * **读也必须在同路径的串行段里**（`P1`，2026-11-27 真机探针）：原先「先各自读、再各自进串行写」
+     * ⇒ 两个并发 multiedit（同文件）各读同一份底稿、各写一次 ⇒ **后写的把先写的整段吞掉**
+     * （lost update），两边都报成功。`edit` 早就是「读-改-写整段进串行段」，multiedit 没对齐。
+     *
+     * 现在读 + apply + 写**整段**包在串行段里（阶段 1 的「任一失败零写盘」不变：先在串行段内算好，
+     * 全成功才写）。
+     */
+    const 申请了 = [...new Set(edits.map((e) => e.path))].sort()
+    if (申请了.length === 0) return { kind: 'error', message: `${MULTIEDIT}: edits 不能为空` }
+
+    const 编码表 = new Map<string, { 编码: string; 带BOM: boolean }>()
     const applied = new Map<string, { text: string; count: number }>()
     const 降级过 = new Set<string>()
-    for (let i = 0; i < edits.length; i++) {
-      const e = edits[i]!
-      const current = applied.get(e.path)?.text ?? contents.get(e.path)!
-      const r = applyEdits(current, [e.op])
-      if (!r.ok) {
-        return { kind: 'error', message: `${MULTIEDIT}: ${e.path} 第 ${i + 1} 处替换失败：${r.message}` }
-      }
-      // 同文件多 edit 累积 count（否则覆盖成最后一次的 count，成功文案少报替换数）
-      applied.set(e.path, { text: r.text, count: (applied.get(e.path)?.count ?? 0) + r.count })
-      for (const 级 of r.降级 ?? []) 降级过.add(级)
-    }
-
-    // 阶段2：顺序写盘（部分失败如实报告）。写盘走**原子写 + 同路径串行**（`G2-38/39`，spec/file-write.md）：
-    // 半截文件与「两个调用各读同一份底稿」这两件事在用户文件上同样不该发生。
+    let 失败: string | undefined
     let written = 0
     let failed = 0
-    for (const [path, r] of applied) {
-      try {
-        await 串行写(path, async () => { await 原子写文件(path, r.text) })
-        written += 1
-      } catch {
-        failed += 1
+
+    /**
+     * **读-改-写整段都在锁里**（`P1`，2026-11-27 二轮审查）：第一版只把「读」挪进锁、写又在锁外另取一次
+     * ⇒ 单文件 multiedit 与 `edit` 并发时仍各读同一底稿、各写一次（lost update），两条都报成功。
+     * 现在与 `edit` **完全同款**：一个串行段里读完、算完、写完。
+     *
+     * **多文件按「规范性路径排序」依次取锁**（经典 lock ordering）：两次并发调用申请同一组路径时顺序一致
+     * ⇒ 不会死锁。这比「只锁第一把」正确（后者对另外几个文件毫无保护）。
+     */
+    const 持锁 = async (路径们: readonly string[], 任务: () => Promise<void>): Promise<void> => {
+      const [头, ...余] = 路径们
+      if (头 === undefined) {
+        await 任务()
+        return
       }
+      await 串行写(头, () => 持锁(余, 任务))
     }
+
+    try {
+      await 持锁(申请了, async () => {
+        // ① 读（同一把锁里，别人进不来）
+        const contents = new Map<string, string>()
+        for (const p of 申请了) {
+          const 字节 = await readFile(p)
+          const 解码 = 解码文本(字节, 文件字符集声明(p, 字节))
+          if (!解码可写回(解码)) {
+            失败 = `${MULTIEDIT}: ${p} 的编码无法安全写回（${解码.如实 ?? `检测到 ${解码.编码}`}），为避免写成乱码本次**没有改动**`
+            return
+          }
+          contents.set(p, 解码.text)
+          编码表.set(p, { 编码: 解码.编码, 带BOM: 有BOM(字节, 解码.编码) })
+        }
+        // ② 内存顺序 apply（任一失败 ⇒ 零写盘）
+        for (let i = 0; i < edits.length; i++) {
+          const e = edits[i]!
+          const current = applied.get(e.path)?.text ?? contents.get(e.path)!
+          const r = applyEdits(current, [e.op])
+          if (!r.ok) {
+            失败 = `${MULTIEDIT}: ${e.path} 第 ${i + 1} 处替换失败：${r.message}`
+            return
+          }
+          applied.set(e.path, { text: r.text, count: (applied.get(e.path)?.count ?? 0) + r.count })
+          for (const 级 of r.降级 ?? []) 降级过.add(级)
+        }
+        // ③ 写（**仍在同一把锁里**）
+        for (const [path, r] of applied) {
+          const 元 = 编码表.get(path)
+          try {
+            await 原子写文件(path, 元 === undefined ? r.text : 编码回原样(r.text, 元.编码, 元.带BOM))
+            written += 1
+          } catch {
+            failed += 1
+          }
+        }
+      })
+    } catch (error) {
+      return { kind: 'error', message: `${MULTIEDIT}: 读写失败（${error instanceof Error ? error.message : String(error)}）` }
+    }
+    if (失败 !== undefined) return { kind: 'error', message: 失败 }
+
     if (failed > 0) {
       return { kind: 'error', message: `${MULTIEDIT}: 已应用 ${written} 个文件，${failed} 个写入失败（请检查磁盘/权限后重试）` }
     }
