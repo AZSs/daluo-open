@@ -84,6 +84,8 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
       'packages/desktop/test/window-state.test.ts',
       'packages/desktop/test/menu.test.ts',
       'packages/desktop/test/close-guard.test.ts',
+      'packages/desktop/test/attention.test.ts',
+      'packages/desktop/test/close-policy.test.ts',
       'packages/web/test/desktopBridge.test.ts',
     ],
   },

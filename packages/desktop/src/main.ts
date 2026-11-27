@@ -9,7 +9,7 @@
  *
  * 本文件**只**在 Electron 里跑，判据不 import 它（纯决策在 carrier/lifecycle/paths，各有单测）。
  */
-import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, screen, session, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, protocol, screen, session, shell, Tray } from 'electron'
 import { existsSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -18,7 +18,9 @@ import { pathToFileURL } from 'node:url'
 import { 桌面请求 } from './carrier.ts'
 import { 允许导航, 该交给系统浏览器 } from './lifecycle.ts'
 import { 关闭确认文案, 需要确认关闭, type 在跑的东西 } from './close-guard.ts'
+import { 关窗该怎么做 } from './close-policy.ts'
 import { 构造菜单 } from './menu.ts'
+import { 徽标数字, 新完成, 托盘标题, 通知文案, 该弹通知, type 任务行, type 现场 } from './attention.ts'
 import { 收敛到可见屏, 读窗口状态, 写窗口状态, 窗口状态文件, type 窗口状态 } from './window-state.ts'
 import { 处理选择目录 } from './picker.ts'
 import { 壳资源, webUiDir } from './paths.ts'
@@ -38,6 +40,12 @@ if (冒烟) {
 }
 
 let 窗口: BrowserWindow | null = null
+/** 菜单栏图标（`D-08`）；`null` = 没有托盘（非 macOS 或创建失败）⇒ 关窗即退出的老行为。 */
+let 托盘: Tray | null = null
+/** 后台在场感的轮询句柄（`D-08`）。 */
+let 轮询: NodeJS.Timeout | null = null
+/** 正在真退出（托盘菜单/⌘Q）；只有这时才允许关窗销毁。 */
+let 正在退出 = false
 let 收尾: (() => Promise<void>) | null = null
 
 if (!app.requestSingleInstanceLock()) {
@@ -51,9 +59,28 @@ if (!app.requestSingleInstanceLock()) {
     窗口.focus()
   })
 
-  app.on('window-all-closed', () => { app.quit() })
+  /**
+   * **关窗不再直接退出**（`D-08`）：有托盘时收进菜单栏，进程活着、进行中的回合继续跑 ——
+   * 这正是「后台在场感」的意义（关窗 = 结束进程 = 把长任务掐死）。
+   * 没托盘（非 macOS / 创建失败）时保持老行为：全关了就是退出。
+   */
+  app.on('window-all-closed', () => { if (托盘 === null) app.quit() })
+  /**
+   * 点 Dock 图标（`activate`）把窗口叫回来 —— 有托盘时窗口是**隐藏**而不是销毁的，
+   * 所以这里只需要 show/focus。没有这一条，用户点 Dock 会以为应用死了。
+   */
+  app.on('activate', () => {
+    if (窗口 === null) return
+    if (窗口.isMinimized()) 窗口.restore()
+    窗口.show()
+    窗口.focus()
+  })
 
   app.on('before-quit', (event) => {
+    正在退出 = true
+    if (轮询 !== null) { clearInterval(轮询); 轮询 = null }
+    托盘?.destroy()
+    托盘 = null
     if (收尾 === null) return
     // 先拦下退出：SSE 长连接不断，`handle.close()` 会等不到；收完再真退（AC-6）。
     event.preventDefault()
@@ -237,6 +264,16 @@ async function 启动(): Promise<void> {
    */
   let 允许关闭 = false
   主窗口.on('close', (event) => {
+    /**
+     * **有托盘时「关窗 = 隐藏」**（`D-08`）：窗口留着，点 Dock 图标/托盘就回来。
+     * 这比「关窗销毁 + 下次重建」简单得多（重建要重造 host 句柄、重挂协议处理器），
+     * 也**不需要问一句** —— 隐藏不丢任何东西，问一句反而多余。
+     */
+    if (关窗该怎么做({ 有托盘: 托盘 !== null, 正在退出 }) === '隐藏') {
+      event.preventDefault()
+      主窗口.hide()
+      return
+    }
     if (允许关闭) return
     event.preventDefault()
     void (async () => {
@@ -271,6 +308,115 @@ async function 启动(): Promise<void> {
     })()
   })
 
+  /**
+   * **后台在场感**（`D-08`，`spec/web-desktop-shell.md` 决策 12）：托盘常驻 + 原生通知 + Dock 徽标。
+   *
+   * **数据源是服务端**（`/tasks`、`/runs?status=running`、`/sessions`），不是前端状态 ——
+   * 前端可能还没收到事件，而桌面端要回答的是「它到底在不在干活」。
+   * **轮询而不是订阅 SSE**：主进程解析 SSE 要多一套状态机，而这三条都是**有界小响应**；
+   * 1.5s 的轮询足够「感觉到」，且失败了只需要再轮一次（不用重连）。这是有意的取舍。
+   */
+  const 显示主窗口 = (): void => {
+    if (窗口 === null) return
+    if (窗口.isMinimized()) 窗口.restore()
+    窗口.show()
+    窗口.focus()
+  }
+  /** 托盘图标：拿 App 图标缩到菜单栏尺寸，并标成 template（macOS 会用 alpha 当遮罩、跟随明暗）。 */
+  const 造托盘图标 = (): Electron.NativeImage => {
+    const 图 = nativeImage.createFromPath(资源.图标Png)
+    if (图.isEmpty()) return 图
+    const 小 = 图.resize({ width: 18, height: 18 })
+    小.setTemplateImage(true)
+    return 小
+  }
+  const 建托盘 = (): void => {
+    try {
+      托盘 = new Tray(造托盘图标())
+      托盘.on('click', 显示主窗口)
+      刷新托盘(现场空())
+    } catch {
+      // 造不出托盘不是致命：退回「关窗即退出」的老行为，但别让整个应用起不来
+      托盘 = null
+    }
+  }
+  const 现场空 = (): 现场 => ({ 在跑回合: 0, 等审批: 0, 任务: [] })
+  let 上一刻: 现场 = 现场空()
+  let 未查看完成 = 0
+  const 刷新托盘 = (现在: 现场): void => {
+    if (托盘 === null) return
+    托盘.setToolTip(托盘标题(现在))
+    // macOS 菜单栏能放文字，但放多了挤；只放"要人管"的那两个数
+    托盘.setTitle(现在.在跑回合 === 0 && 现在.等审批 === 0 ? '' : 托盘标题(现在).replace('大罗 · ', ''))
+    托盘.setContextMenu(Menu.buildFromTemplate([
+      { label: '显示主窗口', click: 显示主窗口 },
+      { type: 'separator' },
+      { label: `在跑 ${String(现在.在跑回合)} 个 · 待审批 ${String(现在.等审批)} 个`, enabled: false },
+      { type: 'separator' },
+      { label: '退出大罗', click: () => { app.quit() } },
+    ] as Parameters<typeof Menu.buildFromTemplate>[0]))
+  }
+  const 刷徽标 = (现在: 现场): void => {
+    const n = 徽标数字(现在, 未查看完成)
+    app.dock?.setBadge(n > 0 ? String(n) : '')
+  }
+  const 取现场 = async (): Promise<现场> => {
+    const 取 = async (路径: string): Promise<unknown> => {
+      const r = await host.fetch(new Request(`http://127.0.0.1${路径}`))
+      return r.ok ? await r.json() : undefined
+    }
+    const [任务, 运行, 会话] = await Promise.all([
+      取('/tasks').catch(() => undefined),
+      取('/runs?status=running').catch(() => undefined),
+      取('/sessions').catch(() => undefined),
+    ])
+    const 任务行们: 任务行[] = Array.isArray((任务 as { tasks?: unknown[] } | undefined)?.tasks)
+      ? ((任务 as { tasks: { taskId?: string; status?: string; command?: string }[] }).tasks).map((t) => ({
+        id: t.taskId ?? '?',
+        状态: (t.status ?? 'running') as 任务行['状态'],
+        标签: t.command ?? t.taskId ?? '后台任务',
+      }))
+      : []
+    const 在跑回合 = Number((运行 as { running?: unknown } | undefined)?.running ?? 0)
+    const 会话们 = (会话 as { sessions?: { waiting?: boolean }[] } | undefined)?.sessions ?? []
+    const 等审批 = 会话们.filter((s) => s.waiting === true).length
+    return { 在跑回合, 等审批, 任务: 任务行们 }
+  }
+  const 一分钟一轮 = (): void => {
+    void (async () => {
+      let 现在: 现场
+      try {
+        现在 = await 取现场()
+      } catch {
+        return // 取不到就等下一轮：**不许因为一次查询失败把托盘/徽标搞乱**
+      }
+      const 完成们 = 新完成(上一刻.任务, 现在.任务)
+      if (完成们.length > 0) 未查看完成 += 完成们.length
+      // 用户在看着窗口 ⇒ 不算"未查看"
+      if (窗口 !== null && 窗口.isFocused()) 未查看完成 = 0
+      刷新托盘(现在)
+      刷徽标(现在)
+      // 通知：不在前台才弹（前台弹是噪音）；点了就把窗口叫出来
+      if (该弹通知(窗口 !== null && 窗口.isFocused())) {
+        for (const t of 完成们) {
+          const 文 = 通知文案('任务完成', t)
+          const n = new Notification({ title: 文.title, body: 文.body })
+          n.on('click', 显示主窗口)
+          n.show()
+        }
+      }
+      上一刻 = 现在
+    })()
+  }
+
+  if (process.platform === 'darwin') {
+    建托盘()
+    if (托盘 !== null) {
+      轮询 = setInterval(一分钟一轮, 1500)
+      一分钟一轮()
+    }
+  }
+
   await 主窗口.loadURL('app://daluo/')
 
   // 冒烟（`npm run desktop:smoke`）：在真渲染进程里读 origin / React 挂载 / 服务端健康 / 桌面桥，
@@ -304,6 +450,16 @@ async function 启动(): Promise<void> {
      * **窗口状态要真机验一遍**：`app.exit(0)` 不走 `close` 事件，所以冒烟里显式写一次再回读 ——
      * 否则「窗口状态记下来了」只是源码里的一句话（判据只覆盖纯函数，接线没人验）。
      */
+    /**
+     * **D-08 的真机证据**：托盘建成了没有、现场能不能从服务端取到。
+     * 纯函数判据只能证明「判定对」，证明不了「接线对」——这两条补的就是接线。
+     */
+    let 现场样本: 现场 | null = null
+    try {
+      现场样本 = await 取现场()
+    } catch {
+      现场样本 = null
+    }
     记窗口状态()
     const 状态路径 = 窗口状态文件(应用数据目录)
     const 状态回读 = existsSync(状态路径) ? readFileSync(状态路径, 'utf8') : ''
@@ -314,6 +470,9 @@ async function 启动(): Promise<void> {
       窗口数: BrowserWindow.getAllWindows().length,
       菜单一级项: 菜单项数,
       窗口状态回读: 状态回读.trim(),
+      托盘: 托盘 !== null,
+      托盘标题: 托盘 === null ? '' : 托盘标题(现场样本 ?? 现场空()),
+      现场样本: 现场样本 === null ? null : { 在跑回合: 现场样本.在跑回合, 等审批: 现场样本.等审批, 任务数: 现场样本.任务.length },
     })}\n`)
     app.exit(0)
   }
