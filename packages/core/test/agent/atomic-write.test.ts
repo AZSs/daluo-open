@@ -1,4 +1,4 @@
-import { chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, utimesSync } from 'node:fs'
+import { chmodSync, closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -136,4 +136,58 @@ describe('同路径串行（G2-39）', () => {
     await 串行写(文件, async () => { writeFileSync(文件, 'after\n', 'utf8') })
     expect(readFileSync(文件, 'utf8')).toBe('after\n')
       })
+})
+
+/**
+ * **`write_file` 对抗性测试挖出的 3 条 P1**（`U-13`，2026-11-27）。
+ *
+ * 它们共同的形态：`kind: 'success'` 而**磁盘上的事实与用户以为的不一样**。
+ * 而 `write_file` 是「整份覆盖」的工具 —— 静默写坏一次就是一份文件没了。
+ */
+describe('[AC-30] 悬空软链 / 只读文件 / umask（U-13）', () => {
+  it('★ 写**悬空软链** ⇒ 报错，且链接还在、目标没被凭空创建', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'daluo-wf-'))
+    const 目标 = join(dir, 'nowhere.txt')
+    const 链 = join(dir, 'dangling.txt')
+    symlinkSync(目标, 链)
+    const r = await writeFileTool.run({ path: 链, content: 'D' })
+    expect(r.kind, '★ 第一版返回 success，链接被换成普通文件').toBe('error')
+    if (r.kind === 'error') expect(r.message).toContain('悬空')
+    expect(lstatSync(链).isSymbolicLink(), '★ 链接不许被换掉').toBe(true)
+    expect(() => statSync(目标), '★ 目标仍然不存在').toThrow()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('★ 写 444 **只读文件** ⇒ 报错，内容一个字节都不变', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'daluo-wf-'))
+    const f = join(dir, 'ro.txt')
+    writeFileSync(f, 'orig')
+    chmodSync(f, 0o444)
+    const r = await writeFileTool.run({ path: f, content: 'overwrite' })
+    expect(r.kind, '★ rename 只要目录写权限 ⇒ 不判就会静默绕过只读').toBe('error')
+    if (r.kind === 'error') expect(r.message).toContain('只读')
+    expect(readFileSync(f, 'utf8'), '★ 内容不许变').toBe('orig')
+    chmodSync(f, 0o644)
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('★ 覆盖已有文件时**权限位不受 umask 影响**（`writeFile` 的 mode 会被 umask 再掩一次）', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'daluo-wf-'))
+    const f = join(dir, 'm.sh')
+    writeFileSync(f, 'x')
+    chmodSync(f, 0o755)
+    const 原umask = process.umask()
+    try {
+      // 三个不同 umask 下都必须是 755：只靠 `writeFile({mode})` 的话 077 会变 700
+      for (const um of [0o022, 0o077, 0o002]) {
+        process.umask(um)
+        const r = await writeFileTool.run({ path: f, content: `y${String(um)}` })
+        expect(r.kind).toBe('success')
+        expect(statSync(f).mode & 0o777, `★ umask ${um.toString(8)} 下权限被改了`).toBe(0o755)
+      }
+    } finally {
+      process.umask(原umask)
+    }
+    rmSync(dir, { recursive: true, force: true })
+  })
 })

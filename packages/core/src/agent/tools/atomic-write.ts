@@ -14,7 +14,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { realpathSync } from 'node:fs'
-import { mkdir, readdir, rename, stat, unlink, writeFile, realpath } from 'node:fs/promises'
+import { mkdir, readdir, rename, stat, unlink, writeFile, realpath, chmod, lstat } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 
 import { byKey } from '../../workspace/keyed-serial.ts'
@@ -82,12 +82,50 @@ export async function 原子写文件(path: string, content: string | Buffer): P
    * **链接目录项** ⇒ 编辑一个符号链接会把链接变成普通文件，而**真实目标一个字没改**
    * （模型以为改了、文件树里看着也「对了」，实际改的是一份副本）。这里先 resolve 到真实路径。
    */
+  /**
+   * **软链悬空 / 自环 ⇒ 报错，不许静默把链接换成普通文件**（`U-13`，2026-11-27 对抗审查 P1）。
+   *
+   * 现场：`ln -s /tmp/nowhere.txt d` 之后写 `d` ⇒ `kind=success`，而**悬空链接被换成普通文件、
+   * 目标从来没被创建**（用户以为写到了目标）。根因是 `realpath` 失败时 fallback 到链接路径，
+   * 于是 `rename` 换掉的是**链接目录项**。
+   *
+   * 为什么不「按 readlink 解析出目标再写」：那样要让 `isWithinDir` / `canonicalizePath`
+   * （`bash-escape.ts`）对悬空链也解析，否则**工作区内的悬空链可以指到工作区外**——
+   * 修好写入目标的那一刻就变成沙箱逃逸。**报错比那个安全**，且指向明确（用户自己去建目标或删链）。
+   */
+  const 是链接 = await lstat(path).then((s) => s.isSymbolicLink(), () => false)
+  if (是链接) {
+    const 指向 = await realpath(path).catch(() => undefined)
+    if (指向 === undefined) {
+      throw new Error(
+        `${path} 是一个**悬空的符号链接**（目标不存在或成环），拒绝写入 —— `
+        + '改写它会把链接换成普通文件、而真实目标仍然没有内容。请先建好目标，或删掉这个链接再写。',
+      )
+    }
+  }
   const 真身 = await realpath(path).catch(() => path)
-  const 旧mode = await stat(真身).then((s) => s.mode & 0o7777, () => undefined)
+  const 旧stat = await stat(真身).catch(() => undefined)
+  const 旧mode = 旧stat === undefined ? undefined : 旧stat.mode & 0o7777
+  /**
+   * **只读文件不许静默覆盖**（`U-13` P1）：`rename` 只需要**目录**写权限，所以 444 文件会被
+   * 「成功」覆盖而 `writeFile` 本会 EACCES —— 用户设的只读保护被静默绕过。
+   */
+  if (旧mode !== undefined && (旧mode & 0o222) === 0) {
+    throw new Error(
+      `${path} 是**只读文件**（权限 ${旧mode.toString(8)}，没有写位），拒绝覆盖 —— `
+      + '它多半是被有意设成只读的。要改就先用 bash 的 `chmod +w` 打开写权限。',
+    )
+  }
   const tmp = `${真身}.${randomBytes(4).toString('hex')}.tmp`
   try {
     // `content` 是 `Buffer` 时按**字节原样**写（编码已在调用方决定，这里不能再套 utf8）
-    await writeFile(tmp, content, 旧mode === undefined ? {} : { mode: 旧mode })
+    await writeFile(tmp, content)
+    /**
+     * **权限位必须 `chmod` 补回**（`U-13` P1）：`writeFile` 的 `mode` 参数会被 **umask 再掩一次** ——
+     * 同一份正确实现在 umask 022 下得到 0644、在 umask 077 下静默变成 0600（违反
+     * `spec/file-write.md` 的「继承目标现有的权限位」）。`chmod` 不受 umask 影响。
+     */
+    if (旧mode !== undefined) await chmod(tmp, 旧mode)
     await rename(tmp, 真身)
   } catch (error) {
     await unlink(tmp).catch(() => undefined)
