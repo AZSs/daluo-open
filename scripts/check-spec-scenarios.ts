@@ -42,6 +42,10 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
     测试: ['packages/cli/test/tui-render-layer.test.ts', 'packages/cli/test/tui-selection.test.ts'],
   },
   {
+    spec: 'spec/adversarial-review.md',
+    测试: ['packages/core/test/scripts/adversarial-log.test.ts'],
+  },
+  {
     spec: 'spec/tool-parity.md',
     测试: ['packages/core/test/scripts/bench-tools.test.ts'],
   },

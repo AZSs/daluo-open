@@ -31,7 +31,10 @@ import { promisify } from 'node:util'
 import { 仓根 as 默认仓根, 闸们, type 闸记载 } from './gate-registry.ts'
 
 /** 注册表下限：低于它就是闸门失效（空集上的「三向一致」是真命题）。 */
-export const MIN_注册表 = 24 // 棘轮：每加一道闸就抬一档；**只在闸退役时下调**（2026-11-27 加 check:verify-tools 23 → 24：
+export const MIN_注册表 = 25 // 棘轮：每加一道闸就抬一档；**只在闸退役时下调**（2026-11-27 加 check:adversarial-log 24 → 25：
+// 「改了大模块要请敌对视角」此前只靠自觉 —— 一小时内真实失灵两次（U-26 漏跑、U-27 才补上），
+// 见 `scripts/check-adversarial-log.ts`；
+// 2026-11-27 加 check:verify-tools 23 → 24：
 // 变异测试证明「判据与代码同步」，但证明不了「代码在真实输入下真的对」——`U-24` 手工真机验收时
 // 抓出了单测没覆盖的「双前缀」，见 `scripts/check-verify-tools.ts`；
 // 2026-11-26 加 check:spec-scenarios 21 → 22：

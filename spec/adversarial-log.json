@@ -1,0 +1,205 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "id": "U-10",
+      "date": "2026-11-27",
+      "scope": [
+        "packages/core/src/agent/tools/bash.ts",
+        "packages/core/src/agent/background.ts",
+        "packages/core/src/agent/process-group.ts",
+        "packages/core/src/agent/command-semantics.ts",
+        "packages/core/src/agent/env-scrub.ts",
+        "packages/core/src/agent/tools/sandbox.ts",
+        "packages/core/src/agent/policy.ts",
+        "packages/core/src/session/event/schema.ts",
+        "packages/core/src/session/scheduler/steps/completion-guard.ts"
+      ],
+      "rounds": 4,
+      "findings": 20,
+      "fixed": 18,
+      "verdict": "fixed",
+      "evidence": "提问文件 /tmp/bash-adversarial.md；四轮，提交 4e416181 + 29f243cf；同批还改了 policy.ts / event/schema.ts / completion-guard.ts（管道门、handedOff、cwd 提示），那三处也在那几轮的射程内"
+    },
+    {
+      "id": "U-11",
+      "date": "2026-11-27",
+      "scope": [
+        "packages/core/src/agent/tools/edit.ts",
+        "packages/core/src/agent/tools/edit-core.ts",
+        "packages/core/src/agent/tools/multiedit.ts",
+        "packages/core/src/agent/tools/atomic-write.ts",
+        "packages/core/src/net/charset.ts"
+      ],
+      "rounds": 2,
+      "findings": 9,
+      "fixed": 9,
+      "verdict": "fixed",
+      "evidence": "提问文件 /tmp/edit-adversarial.md + /tmp/verify-edit.md；提交 05758a0a"
+    },
+    {
+      "id": "U-12",
+      "date": "2026-11-27",
+      "scope": [
+        "packages/core/src/agent/tools/read-file.ts"
+      ],
+      "rounds": 2,
+      "findings": 1,
+      "fixed": 1,
+      "verdict": "fixed",
+      "evidence": "提问文件 /tmp/read-adversarial.md + /tmp/verify-read.md；提交 055ebe8e"
+    },
+    {
+      "id": "U-13",
+      "date": "2026-11-27",
+      "scope": [
+        "packages/core/src/agent/tools/write-file.ts",
+        "packages/core/src/agent/tools/atomic-write.ts",
+        "packages/core/src/net/charset.ts"
+      ],
+      "rounds": 1,
+      "findings": 3,
+      "fixed": 3,
+      "verdict": "fixed",
+      "evidence": "提问文件 /tmp/write-adversarial.md；提交 3655a2e6"
+    },
+    {
+      "id": "U-15",
+      "date": "2026-11-27",
+      "scope": [
+        "packages/core/src/agent/tools/grep-glob.ts"
+      ],
+      "rounds": 1,
+      "findings": 2,
+      "fixed": 2,
+      "verdict": "fixed",
+      "evidence": "提问文件 /tmp/verify-g2.md 之后的 glob 轮；提交 8600782b"
+    },
+    {
+      "id": "U-16",
+      "date": "2026-11-27",
+      "scope": [
+        "packages/core/src/agent/tools/git-commit.ts"
+      ],
+      "rounds": 1,
+      "findings": 1,
+      "fixed": 1,
+      "verdict": "fixed",
+      "evidence": "提交 35110c7c（真仓夹具；钩子归因两端）"
+    },
+    {
+      "id": "U-17",
+      "date": "2026-11-27",
+      "scope": [
+        "packages/core/src/agent/tools/web-fetch.ts",
+        "packages/core/src/net/fetch.ts"
+      ],
+      "rounds": 1,
+      "findings": 2,
+      "fixed": 2,
+      "verdict": "fixed",
+      "evidence": "提交 962ad7ac（SSRF 真网络探测 + 错误正文）"
+    },
+    {
+      "id": "U-18",
+      "date": "2026-11-27",
+      "scope": [
+        "packages/core/src/agent/tools/monitor.ts",
+        "packages/core/src/agent/tools/notify.ts",
+        "packages/core/src/agent/tools/task.ts",
+        "packages/core/src/agent/tools/worktree.ts"
+      ],
+      "rounds": 1,
+      "findings": 7,
+      "fixed": 7,
+      "verdict": "fixed",
+      "evidence": "提交 67152239"
+    },
+    {
+      "id": "U-19",
+      "date": "2026-11-27",
+      "scope": [
+        "packages/core/src/agent/tools/repo-graph.ts"
+      ],
+      "rounds": 1,
+      "findings": 2,
+      "fixed": 2,
+      "verdict": "fixed",
+      "evidence": "提交 1cc88658（四种路径形态实测）"
+    },
+    {
+      "id": "U-21",
+      "date": "2026-11-27",
+      "scope": [
+        "packages/core/src/agent/tools/session-read.ts",
+        "packages/core/src/agent/tools/session-search.ts",
+        "packages/core/src/agent/tools/open-file.ts",
+        "packages/core/src/agent/tools/send-file.ts"
+      ],
+      "rounds": 1,
+      "findings": 0,
+      "fixed": 0,
+      "verdict": "pass",
+      "evidence": "提交 e2fafd0d：探了软链逃逸/路径穿越/界面通道，**没挖到缺陷**（后来 U-23 在 session_read 上补到 1 条）"
+    },
+    {
+      "id": "U-23",
+      "date": "2026-11-27",
+      "scope": [
+        "packages/core/src/agent/tools/task.ts",
+        "packages/core/src/agent/tools/session-read.ts",
+        "packages/core/src/agent/tools/grep-glob.ts",
+        "packages/core/src/agent/tools/repo-graph.ts",
+        "packages/core/src/agent/tools/git-commit.ts"
+      ],
+      "rounds": 1,
+      "findings": 6,
+      "fixed": 6,
+      "verdict": "fixed",
+      "evidence": "提问文件 /tmp/batch-adversarial.md（一次覆盖 11 个工具接口面）；提交 032d6bad"
+    },
+    {
+      "id": "U-24",
+      "date": "2026-11-27",
+      "scope": [
+        "packages/core/src/agent/tools/*.ts",
+        "packages/core/src/net/*.ts"
+      ],
+      "rounds": 1,
+      "findings": 1,
+      "fixed": 1,
+      "verdict": "fixed",
+      "evidence": "真机验收 26 条（脚本 /tmp/verify/real-verify*.mjs）+ 抓出 git 双前缀；提交 a48df3ed"
+    },
+    {
+      "id": "U-27",
+      "date": "2026-11-27",
+      "scope": [
+        "packages/core/src/agent/tools/read-file.ts",
+        "packages/core/src/agent/tools/worktree.ts",
+        "packages/core/src/agent/tools/repo-graph.ts",
+        "packages/core/src/agent/tools/open-file.ts",
+        "packages/core/src/agent/tools/session-search.ts"
+      ],
+      "rounds": 1,
+      "findings": 3,
+      "fixed": 3,
+      "verdict": "fixed",
+      "evidence": "提问文件 /tmp/u26-adversarial.md；抓到 1 条我自己引入的回归 + 2 条 P1；提交 010fb654"
+    },
+    {
+      "id": "baseline-v0.2.2",
+      "date": "2026-11-27",
+      "scope": [
+        "packages/core/src/agent/tool-dispatch.ts",
+        "packages/core/src/session/scheduler/scheduler.ts",
+        "packages/core/src/agent/runner.ts"
+      ],
+      "rounds": 0,
+      "findings": 0,
+      "fixed": 0,
+      "verdict": "baseline",
+      "evidence": "这三个文件自 v0.2.2 起的改动来自其它会话（X-01 工具结果 data / R-01 REPL / issue #89 #90 / M-02 子目录规范 / TUI 活动面板），本会话没对它们做过对抗审查 —— 如实标基线，不假装审过"
+    }
+  ]
+}
