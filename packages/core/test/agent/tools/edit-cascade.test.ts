@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { applyEdits, 找最像的段 } from '../../../src/agent/tools/edit-core.ts'
 import { editTool } from '../../../src/agent/tools/edit.ts'
 import { multieditTool } from '../../../src/agent/tools/multiedit.ts'
+import { writeFileTool } from '../../../src/agent/tools/write-file.ts'
 
 /**
  * 编辑的多级降级寻址 + 相似度指路（`G2-07`/`G2-08`，spec/edit-tool.md 演进）。
@@ -412,5 +413,78 @@ describe('[AC-28] 二轮补漏（U-11）', () => {
     const 后 = readFileSync(f)
     expect([后[0], 后[1]], '★ multiedit 不许把 UTF-16 写成 UTF-8').toEqual([0xff, 0xfe])
     expect(后.toString('utf16le').replace(/^\uFEFF/u, '')).toBe('HI world\n')
+  })
+})
+
+// **`U-29` 跨工具契约冲突**（四核心工具全量回归对抗抓到的 3 条）。
+// 共同点：`read_file`（认编码）/ `write_file`（曾不认）/ `edit`（认）对同一份文件的**编码与行尾**
+// 口径不一致 —— 模型照着「读到的」原样写回，磁盘就变了。
+describe('[AC-48] 编码与行尾：三方口径必须一致（U-29）', () => {
+  const 建 = (字节: Buffer, name = 'a.txt'): string => {
+    const dir = mkdtempSync(join(tmpdir(), 'daluo-u29-'))
+    const f = join(dir, name)
+    writeFileSync(f, 字节)
+    return f
+  }
+
+  it('★ GBK 文件：`write_file` 必须**拒绝**且一字节不动（原来静默写成 UTF-8）', async () => {
+    const 原 = Buffer.concat([Buffer.from('<meta charset="gbk">', 'utf8'), Buffer.from([0xd6, 0xd0, 0xce, 0xc4]), Buffer.from('\n')])
+    const f = 建(原)
+    const r = await writeFileTool.run({ path: f, content: '新内容\n' })
+    expect(r.kind, '★ 第一版直接按 UTF-8 写，造出 meta 与字节自相矛盾的文件').toBe('error')
+    expect(readFileSync(f).equals(原), '★ 一个字节都不许动').toBe(true)
+  })
+
+  it('★ UTF-16LE + BOM：按原编码写回，BOM 还在', async () => {
+    const f = 建(Buffer.from('\uFEFFhi 中文\n', 'utf16le'), 'u16.txt')
+    const r = await writeFileTool.run({ path: f, content: 'HI 中文\n' })
+    expect(r.kind).toBe('success')
+    const 后 = readFileSync(f)
+    expect([后[0], 后[1]], '★ BOM 丢了文件就成二进制').toEqual([0xff, 0xfe])
+    expect(后.toString('utf16le').replace(/^\uFEFF/u, '')).toBe('HI 中文\n')
+  })
+
+  it('★ UTF-8 + BOM：BOM 保留；新建文件：UTF-8 无 BOM', async () => {
+    const f = 建(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('hi\n', 'utf8')]), 'bom.txt')
+    expect((await writeFileTool.run({ path: f, content: 'HI\n' })).kind).toBe('success')
+    expect([...readFileSync(f).subarray(0, 3)], '★ UTF-8 BOM 也要补回').toEqual([0xef, 0xbb, 0xbf])
+    const 新 = 建(Buffer.from(''), 'new.txt')
+    await writeFileTool.run({ path: 新, content: '全新\n' })
+    expect(readFileSync(新)[0], '新建不该凭空多一个 BOM').not.toBe(0xef)
+  })
+
+  it('★ 含 NUL 的 content ⇒ 拒绝（写进去 read_file 读不回来，往返不可逆）', async () => {
+    const f = 建(Buffer.from(''))
+    const r = await writeFileTool.run({ path: f, content: 'a\u0000b' })
+    expect(r.kind).toBe('error')
+    if (r.kind === 'error') expect(r.message).toContain('NUL')
+  })
+
+  it('★ CRLF 文件上 `edit` 不许产出**混合行尾**（两种触发形态都钉）', () => {
+    // 形态 B：old 带 CRLF、new 不带 ⇒ 该行原本会丢 \r
+    const r1 = applyEdits('a\r\nalpha\r\nz\r\n', [{ old_string: 'alpha\r\n', new_string: 'BETA' }])
+    expect(r1.ok).toBe(true)
+    if (r1.ok) {
+      expect(r1.text, '★ 第一版给 "a\\r\\nBETA\\nz\\r\\n"（混合行尾）').toBe('a\r\nBETA\r\nz\r\n')
+      expect(/[^\r]\n/u.test(r1.text), '★ 不许出现裸 LF').toBe(false)
+    }
+    // 形态 A：分段读给的正文是 LF 归一化的 ⇒ 模型照抄它做 old，落行级降级
+    const r2 = applyEdits('a\r\nalpha\r\nbeta\r\nz\r\n', [{ old_string: 'alpha\nbeta\n', new_string: 'ALPHA\nBETA\n' }])
+    expect(r2.ok).toBe(true)
+    if (r2.ok) {
+      expect(r2.text).toBe('a\r\nALPHA\r\nBETA\r\nz\r\n')
+      expect(/[^\r]\n/u.test(r2.text), '★ 降级路也要用文件的行尾').toBe(false)
+    }
+    // 形态 C：`new_string` **内含多行 LF** ⇒ 精确路也必须全部转成文件的行尾
+    // （形态 B 靠「补尾换行」就过了，这条才真正需要 `转EOL`）
+    const r4 = applyEdits('a\r\nalpha\r\nz\r\n', [{ old_string: 'alpha\r\n', new_string: 'A\nB\n' }])
+    expect(r4.ok).toBe(true)
+    if (r4.ok) {
+      expect(r4.text, '★ 内层 LF 不转 ⇒ 混合行尾').toBe('a\r\nA\r\nB\r\nz\r\n')
+      expect(/[^\r]\n/u.test(r4.text), '★ 不许出现裸 LF').toBe(false)
+    }
+    // 对照组：LF 文件不受影响
+    const r3 = applyEdits('a\nalpha\nz\n', [{ old_string: 'alpha\n', new_string: 'BETA' }])
+    expect(r3.ok && r3.text).toBe('a\nBETA\nz\n')
   })
 })

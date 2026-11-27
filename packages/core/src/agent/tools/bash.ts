@@ -399,9 +399,21 @@ export const bashTool: Tool = {
       通道?.帧({ kind: '命令止', ...结局 }) // 收场帧：一处发，四条出口都走它
     }
 
-    /** 结果正文：stdout 与 stderr 的原样拼装（失败/否定/成功三支共用，防三处各写一份）。 */
+    /**
+     * 结果正文：stdout 与 stderr 的拼装（失败/否定/成功三支共用，防三处各写一份）。
+     *
+     * **只剥尾部换行，不剥首尾空白**（`U-29`，四核心工具回归对抗抓到的 P1）：
+     * 原来用 `stdout.trim()`，会把**前导空白也吃掉** —— 实测 `cat` 一份 `"  lead\nmid\n\n"` 给出
+     * `"lead\nmid"`。模型据此抄 `old_string` 会**失配**（`read_file` 给的是 `"  lead\nmid\n\n"`），
+     * 同一个文件两个工具看到不同的字节。剥尾部换行是 shell 惯例（`$(cmd)` 同款），
+     * 剥前导空白不是 —— 而缩进是内容的一部分。
+     *
+     * **边界（如实记）**：`cat` 仍然会丢掉**尾部的空行**与 BOM（那是「剥尾换行」的固有代价）。
+     * 要看文件**原文**（含尾换行/编码/BOM）请用 `read_file`，它才是文件内容的权威面。
+     */
     function renderOutput(stdout: string, stderr: string): string {
-      return [stdout.trim(), stderr ? `[stderr]\n${stderr.trim()}` : ''].filter(Boolean).join('\n')
+      const 剥尾 = (t: string): string => t.replace(/\n+$/u, '')
+      return [剥尾(stdout), stderr ? `[stderr]\n${剥尾(stderr)}` : ''].filter(Boolean).join('\n')
     }
 
     /**

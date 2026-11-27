@@ -200,6 +200,24 @@
       "fixed": 0,
       "verdict": "baseline",
       "evidence": "这三个文件自 v0.2.2 起的改动来自其它会话（X-01 工具结果 data / R-01 REPL / issue #89 #90 / M-02 子目录规范 / TUI 活动面板），本会话没对它们做过对抗审查 —— 如实标基线，不假装审过"
+    },
+    {
+      "id": "U-29",
+      "date": "2026-11-27",
+      "scope": [
+        "packages/core/src/agent/tools/read-file.ts",
+        "packages/core/src/agent/tools/write-file.ts",
+        "packages/core/src/agent/tools/edit.ts",
+        "packages/core/src/agent/tools/edit-core.ts",
+        "packages/core/src/agent/tools/multiedit.ts",
+        "packages/core/src/agent/tools/atomic-write.ts",
+        "packages/core/src/agent/tools/bash.ts"
+      ],
+      "rounds": 1,
+      "findings": 6,
+      "fixed": 5,
+      "verdict": "fixed",
+      "evidence": "提问文件 /tmp/regress-4core.md（全量回归型：27 条已修逐条复核 + 跨工具契约）；回归 27/27 全部仍成立，跨工具契约挖出 5 条（含 P0）+ 1 条描述自相矛盾；空文件哨兵那条未修（记为已知边界）"
     }
   ]
 }

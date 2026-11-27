@@ -252,3 +252,20 @@ describe('[AC-12] cwd 被覆盖要说出来（U-10 三轮）', () => {
     expect(正文).not.toContain('已被**会话工作目录**覆盖')
   }, 60_000)
 })
+
+// **`U-29` 跨工具契约冲突**：`bash cat` 与 `read_file` 看到的必须是**同一份内容**
+// （除已知的尾部空行 —— 那是「剥尾换行」的固有代价，已写进 `renderOutput` 的注释）。
+// 原来 `renderOutput` 用 `stdout.trim()`，把**前导空白**也吃了 ⇒ 模型照 cat 抄 `old_string` 会失配。
+describe('[AC-49] `cat` 与 read_file 看到同一份内容（U-29）', () => {
+  it('★ 前导空白与行内制表符**不许被吃掉**', async () => {
+    if (!有可用POSIX壳()) return
+    const dir = mkdtempSync(join(tmpdir(), 'daluo-cat-'))
+    const f = join(dir, 'a.txt')
+    writeFileSync(f, '  lead\n\tmid\n')
+    const b = await bashTool.run({ command: `cat ${f}` })
+    expect(b.kind).toBe('success')
+    const 文 = String(b.kind === 'success' ? b.output : '')
+    expect(文, '★ 第一版给 "lead\\n\\tmid"（前导空白被 trim 掉）').toContain('  lead')
+    expect(文).toContain('\tmid')
+  }, 30_000)
+})
