@@ -274,8 +274,16 @@ export function assertSafeScriptPath(workspace: string): void {
   }
 }
 
-/** util-linux `unshare` 前缀：新 mount ns + 新 net ns（**禁网，内核强制**——诊断 S4 真验「连不出去」）+ 传播私有。 */
-const UNSHARE_PREFIX = ['--mount', '--net', '--propagation', 'private'] as const
+/** 判据用的导出（前缀形状是「沙箱还在不在」的第一道形状闸，必须可直测）。 */
+export const buildUnsharePrefixForTest = (allowNetwork: boolean): string[] => unsharePrefix(allowNetwork)
+
+/**
+ * util-linux `unshare` 前缀：新 mount ns（+ 缺省新 net ns = 禁网，内核强制）。
+ * `allowNetwork` 时去掉 `--net`。**顺序固定**（`--net` 跟在 `--mount` 后）——既有判据钉着这个形状。
+ */
+function unsharePrefix(allowNetwork: boolean): string[] {
+  return allowNetwork ? ['--mount', '--propagation', 'private'] : ['--mount', '--net', '--propagation', 'private']
+}
 
 /**
  * unshare 沙箱的**安装脚本**（X1 形态，2026-09-20 第 8 轮端到端全绿；在 mount ns 里由 bash 执行，
@@ -370,7 +378,8 @@ export function probeUnshare(): boolean {
     'test -d /proc/self',
     'exec /bin/true',
   ].join('\n')
-  const r = unshareRun([...UNSHARE_PREFIX, '--', '/bin/bash', '-c', script])
+  // 探针固定禁网（它验「沙箱起不起得来」，与放不放网无关；保持最严形态）
+  const r = unshareRun([...unsharePrefix(false), '--', '/bin/bash', '-c', script])
   // **判负原因留档**（可诊断性，云端第 5 轮的教训）：探针拒了只是结论，stderr 首行才是原因——
   // 它要能一路走到 probeFailureDetail / resolveChainForShape / REQUIRE 门的拒门文案，别再靠另发一轮诊断
   lastUnshareDetail = r.status === 0 ? undefined : firstLine(r.stderr)
@@ -510,6 +519,17 @@ export interface SandboxOptions {
    * （进程列表类工具不可用）；写边界与禁网**不受影响**。
    */
   proc?: 'fresh' | 'none'
+  /**
+   * **放行出网**（2026-11-27，用户拍板「开吧」）：缺省 `false` = 保留 `(deny network*)`。
+   *
+   * 为什么要这个旋钮：禁网让 `npm install` / `pip install` / `cargo fetch` **全部不可用** ——
+   * 真实项目里「先装依赖再验证」是常态，而缓存白名单只解决「已经装好」的仓。实测同题对照里
+   * 这一条直接把「修一个依赖相关 bug」变成做不到。
+   *
+   * **风险如实记**：放行之后，模型写的命令（可能来自不可信仓库的脚本）**能外发数据、能下任意代码**。
+   * 所以它必须是**显式选择**（`DALUO_SANDBOX_NETWORK=1`），不随档位自动打开；文件面仍然照旧受限。
+   */
+  allowNetwork?: boolean
 }
 
 /**
@@ -561,8 +581,7 @@ export function buildSandboxProfile(workspace: string, opts: SandboxOptions = {}
     return `(version 1)
 (allow default)
 ${devWrites}
-(deny file-write*)
-(deny network*)`
+(deny file-write*)${opts.allowNetwork === true ? '' : '\n(deny network*)'}`
   }
   // **顺序关键（2026-09-14 实测修正）**：SBPL 是**后写覆盖**（后出现的同族规则胜出）。原实现把
   // `allow workspace` 放在 deny 之前 → `deny /Users` 覆盖掉它 ⇒ 工作区只要在 /Users 下（几乎所有真实
@@ -575,8 +594,7 @@ ${devWrites}
 (deny file-write* (subpath "/System"))
 (deny file-write* (subpath "/private/var"))
 (allow file-write* (subpath "${解析路径(tmpdir())}"))
-${缓存目录().map((d) => `(allow file-write* (subpath "${d}"))`).join('\n')}${缓存目录().length > 0 ? '\n' : ''}(allow file-write* (subpath "${解析路径(workspace)}"))${(opts.readOnlyRoots ?? []).map((root) => `\n(deny file-write* (subpath "${解析路径(root)}"))`).join('')}
-(deny network*)`
+${缓存目录().map((d) => `(allow file-write* (subpath "${d}"))`).join('\n')}${缓存目录().length > 0 ? '\n' : ''}(allow file-write* (subpath "${解析路径(workspace)}"))${(opts.readOnlyRoots ?? []).map((root) => `\n(deny file-write* (subpath "${解析路径(root)}"))`).join('')}${opts.allowNetwork === true ? '' : '\n(deny network*)'}`
 }
 
 /**
@@ -644,7 +662,8 @@ export function planBwrapSystemRoots(exists: (p: string) => boolean = existsSync
 export function buildBwrapProfileArgs(workspace: string, opts: SandboxOptions = {}): string[] {
   const { roots } = planBwrapSystemRoots()
   return [
-    '--unshare-net',
+    // 禁网是缺省（`allowNetwork` 显式开才放开，见 SandboxOptions 的注释）
+    ...(opts.allowNetwork === true ? [] : ['--unshare-net']),
     ...(opts.proc === 'none' ? [] : ['--proc', '/proc']),
     '--dev', '/dev',
     ...roots.flatMap((root) => ['--ro-bind', root, root]),
@@ -770,7 +789,7 @@ export async function sandboxLaunch(
     return {
       kind: 'unshare',
       command: 'unshare',
-      args: [...UNSHARE_PREFIX, '--', '/bin/bash', '-c', script, 'daluo-sb', opts.inner?.command ?? '/bin/bash', ...innerArgs],
+      args: [...unsharePrefix(opts.allowNetwork === true), '--', '/bin/bash', '-c', script, 'daluo-sb', opts.inner?.command ?? '/bin/bash', ...innerArgs],
       detail: resolved.detail,
     }
   }

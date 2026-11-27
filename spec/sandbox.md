@@ -406,3 +406,28 @@ npm error Log files were not written due to an error writing to the directory: /
   首次安装依赖仍然做不了（设计取舍）。
 - **模型回合效率**：T8 修完之后工具只占 8s，总时长 32.7s（claudecode 11.7s）—— 差额在模型自己的
   回合数上，不是工具的锅。
+
+## 演进：放行出网（`DALUO_SANDBOX_NETWORK=1`，2026-11-27 用户拍板）
+
+**为什么开**：禁网让 `npm install` / `pip install` / `cargo fetch` **全部不可用** —— 而真实项目里
+「先装依赖再验证」是常态；缓存白名单（上一节）只解决「已经装好」的仓，首次安装仍然做不到。
+
+**怎么开**：`SandboxOptions.allowNetwork` + 环境旋钮 `DALUO_SANDBOX_NETWORK=1`（缺省**仍然禁网**）。
+三个后端各一处：
+- seatbelt：`allowNetwork` 时不写 `(deny network*)`；
+- bwrap：不写 `--unshare-net`；
+- unshare：前缀去掉 `--net`（**探针固定带 `--net`** —— 它验的是「沙箱起不起得来」，与放不放网无关，保持最严形态）。
+
+**顺序/配套**：出网时**不再**给 npm 加离线旋钮（上一节那条）——否则「放行」与「骗它离线」互相打架，
+`npm install` 会直接失败，与放开的本意相反。
+
+**风险如实记**（这是本条与其它演进最大的不同）：
+- 放开之后，模型写的命令（可能来自**不可信仓库**的脚本）**能外发数据、能下任意代码**；
+- 所以它必须是**显式选择**，不随权限档自动打开；**文件面的边界一点没松动**
+  （判据里钉了：`allowNetwork` 之后 `deny file-write* (subpath "/Users")` 与只读档的写全拒仍在）。
+
+**真机读数**（2026-11-27，本机）：
+- 禁网档 `curl https://registry.npmjs.org/` ⇒ `000`（连不出去）；
+- 放行档同一条 ⇒ `200`。
+
+**边界**：`DALUO_REQUIRE_SANDBOX=1` 的 fail-closed 门**不因此放宽**；放行只影响网络维度。

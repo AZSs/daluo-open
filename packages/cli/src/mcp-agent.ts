@@ -18,8 +18,7 @@ import { basename, resolve } from 'node:path'
 import { Context } from '@daluo/cordis'
 import {
   AgentRunner, LlmClient, loadLlmConfig, makeNewSessionLogFile, sessionsDirOf, toolResultsDirOf,
-  sessionBudgetFromEnv, verifyBudgetFromEnv, sessionCompactBudget, parsePlanModeEnv,
-} from '@daluo/core'
+  sessionBudgetFromEnv, verifyBudgetFromEnv, sessionCompactBudget, parsePlanModeEnv, smallEditLinesFromEnv } from '@daluo/core'
 import type { IgnoredEventInfo, McpCallContext, Tool } from '@daluo/core'
 import type { MemoryStores } from '@daluo/memory'
 import { createTeamAssembly } from '@daluo/team'
@@ -147,7 +146,8 @@ export function createRunAgentTool(deps: RunAgentDeps): Tool {
             return {}
           }
         })(),
-        verifyBudget: verifyBudgetFromEnv(deps.env), // 验证者预算（A2b-6）：缺省 60 轮/10 分（DALUO_VERIFY_MAX_* 可放宽）
+        verifyBudget: verifyBudgetFromEnv(deps.env),
+        smallEditLines: smallEditLinesFromEnv(deps.env), // 验证者预算（A2b-6）：缺省 60 轮/10 分（DALUO_VERIFY_MAX_* 可放宽）
         // 长会话压缩预算（spec/compaction.md）：窗口随客户声明缩放；**设置（含项目级 `compaction.*`）与 TUI/serve 同源**
         compact: runAgentCompactBudget(deps.env, { cwd: deps.cwd }),
         planMode: parsePlanModeEnv(deps.env), // 计划模式档（spec/plan-mode.md 演进节）

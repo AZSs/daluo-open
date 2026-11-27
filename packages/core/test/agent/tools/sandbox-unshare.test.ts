@@ -12,8 +12,7 @@ import {
   setBwrapRun,
   setSandboxChains,
   setSandboxProbe,
-  setUnshareRun,
-} from '../../../src/agent/tools/sandbox.ts'
+  setUnshareRun, buildUnsharePrefixForTest } from '../../../src/agent/tools/sandbox.ts'
 
 /**
  * util-linux `unshare` 后端（spec/sandbox.md 演进「第二批」，四轮诊断 S1–S5）：
@@ -179,5 +178,26 @@ describe('可诊断性：每一档的失败原因都进拒门文案（云端第 
     const refusal = sandboxRefusal(launch)
     expect(String(refusal), 'REQUIRE 门的拒话要把两档原因都带给用户/模型（否则要另发一轮容器诊断）').toContain('permission denied')
     expect(String(refusal)).toContain("Can't bind mount")
+  })
+})
+
+/**
+ * **放行出网时 unshare 的前缀**（2026-11-27）：`--net` 去掉，其余不变。
+ * 探针**不**跟着变（它验的是「沙箱起不起得来」，与放不放网无关，保持最严形态）。
+ */
+describe('unshare：放行出网（allowNetwork）', () => {
+  it('★ 缺省前缀含 `--net`（禁网，内核强制）', () => {
+    expect(buildUnsharePrefixForTest(false)).toEqual(['--mount', '--net', '--propagation', 'private'])
+  })
+  it('★ 放行时去掉 `--net`，`--mount` 与 `--propagation private` 仍在（否则不是沙箱）', () => {
+    const p = buildUnsharePrefixForTest(true)
+    expect(p).not.toContain('--net')
+    expect(p).toContain('--mount')
+    expect(p).toContain('--propagation')
+  })
+  it('★ 探针永远带 `--net`（不随放行旋钮变）', () => {
+    const { seen } = scriptedUnshare([{ status: 0 }])
+    expect(probeUnshare()).toBe(true)
+    expect(seen[0]!.slice(0, 2), '探针最严形态').toEqual(['--mount', '--net'])
   })
 })

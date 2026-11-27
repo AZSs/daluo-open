@@ -45,6 +45,8 @@ export interface ChatLoopOptions {
   requireGoalCompletion?: boolean
   /** 验证者预算（spec/a2-plan-goal.md A2b-6）：缺省 60 轮 / 10 分钟——它是阻塞式调用，上限=父级墙钟。 */
   verifyBudget?: import('@daluo/core').RunBudget
+  /** 小改动豁免阈值（2026-11-27；`0` = 关闭分级）。 */
+  smallEditLines?: number
   /** 会话 id（新会话用 s-<ts>；续跑时 runner 自动用历史 sessionId，此值仅新会话生效）。 */
   sessionId?: string
   /** 确认「上一回合结果未知」的调用可以继续（`P0-2`，`--resolve-unknown`）；缺省拒绝推进。 */
@@ -212,6 +214,7 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
           budget, // 运行预算（spec/budget.md）：产品缺省 maxTurns 200，显式/env 可覆盖
           // 验证者预算（A2b-6）：它是**阻塞式**调用，上限=用户要等的墙钟
           ...(opts.verifyBudget ? { verifyBudget: opts.verifyBudget } : {}),
+          ...(opts.smallEditLines === undefined ? {} : { smallEditLines: opts.smallEditLines }),
           planMode: planMode ?? 'auto', // 计划模式档（spec/plan-mode.md 演进节）
           ...(opts.resolveUnknownOutcome === true ? { resolveUnknownOutcome: true } : {}),
           enableSubagent: opts.enableSubagent ?? true,
@@ -456,7 +459,8 @@ export async function chatMain(argv: string[]): Promise<void> {
       budget: s.budget, // 运行预算（spec/budget.md）：项目 .env / process.env 的 DALUO_SESSION_MAX_TURNS 已并入 env
       debug, // 调试通道（spec/b1-cli.md 演进节）：与 run 同一份语义
       ...(s.pricing !== undefined ? { pricing: s.pricing } : {}), // 成本预算要用的定价表（spec/pricing.md，G7-31）
-      verifyBudget: s.verifyBudget, // 验证者预算（A2b-6）：缺省 60 轮/10 分（DALUO_VERIFY_MAX_* 可放宽）
+      verifyBudget: s.verifyBudget,
+      smallEditLines: s.smallEditLines, // 小改动豁免（2026-11-27）：单文件小改 + 跑过验证 ⇒ 不另起验证者 // 验证者预算（A2b-6）：缺省 60 轮/10 分（DALUO_VERIFY_MAX_* 可放宽）
       planMode: s.planMode, // 计划模式档（spec/plan-mode.md 演进节）
       permissionModeAutoDeny: s.permissionModeAutoDeny, // dontAsk：不递确认通道（「不弹」的结构保证）
       ...(parsedChat.flags.has('resolve-unknown') ? { resolveUnknownOutcome: true } : {}),

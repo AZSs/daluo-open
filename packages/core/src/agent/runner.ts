@@ -300,12 +300,9 @@ export interface RunInput {
   requireVerifiedCompletion?: boolean
   /** 验证命令模式覆盖（缺省 `DEFAULT_VERIFY_PATTERNS`）——项目自有验证命令（如 `make verify`）在此追加。 */
   verifyPatterns?: readonly RegExp[]
-  /**
-   * **独立验证**（spec/a2-plan-goal.md A2b-5 / 能力差距审计 B6，**缺省开启**）：改过非文档文件时，
-   * 除「跑过一条成功通过的验证命令」外，还要有 `verify_work` 的 `verified` 结论——验证者跑在独立
-   * 会话、只读 + shell 工具面、任务是证伪。**代价**：每个改文件的轮次会多一次子代理运行（预算内）。
-   * 传 `false` 只保留模式匹配级的验证核验（A2b-2）。需要 `enableSubagent` 才注册该工具。
-   */
+  /** **小改动豁免阈值**（2026-11-27，行）：单文件 + 改动 ≤ 本值 + 跑过成功验证 ⇒ 不另起验证者。`0` 关（`DALUO_VERIFY_SMALL_EDIT_LINES`）。 */
+  smallEditLines?: number
+  /** **独立验证**（A2b-5 / 审计 B6，缺省开）：改过非文档文件时还要 `verify_work` 的 `verified`（独立会话、只读+shell、任务是证伪）。代价：每轮多一次子代理运行；`false` 只保留模式匹配级核验（A2b-2）。 */
   requireIndependentVerification?: boolean
   /**
    * 验证者预算（spec/a2-plan-goal.md A2b-6，缺省 `DEFAULT_VERIFY_BUDGET` = 60 轮 / 10 分钟）。
@@ -1042,9 +1039,11 @@ export class AgentRunner {
     // 验证核验的工具面（session 层的 step 不认识 agent 层工具名——装配方注入；单一来源 names.ts）
     const verificationTools: VerificationTools | undefined = verifyGate
       ? {
-          // writeTools 与 mutationTools 的差 = `.txt` 的「产出 vs 编辑」分界（见 needsIndependentVerification）
+          // writeTools 与 mutationTools 之差 = `.txt` 的「产出 vs 编辑」分界（见 needsIndependentVerification）
           mutationTools: [WRITE_FILE, EDIT, MULTIEDIT], writeTools: [WRITE_FILE], bashTool: BASH,
           ...(input.verifyPatterns ? { patterns: input.verifyPatterns } : {}),
+          // 小改动豁免（缺省 20 行，`0` 关）
+          ...(input.smallEditLines === undefined ? {} : { smallEditLines: input.smallEditLines }),
           // A2b-5 / 审计 B6：改过文件还要有**独立验证**（verify_work → verified），不只是
           // 「跑过一条看起来是测试的命令」。**只在工具真注册（enableSubagent）时才要求**——
           // 不能要求 harness 提供不了的手段（缺工具的开着门只会把人拦死在门口）。
