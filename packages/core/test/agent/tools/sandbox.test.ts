@@ -398,3 +398,31 @@ describe('沙箱 profile：工具缓存目录白名单（npm 系验证不再全�
     expect(profile).toContain('(deny file-write*)')
   })
 })
+
+/**
+ * **放行出网**（2026-11-27 用户拍板「开吧」）。
+ *
+ * 为什么要有：禁网让 `npm install` / `pip install` / `cargo fetch` **全部不可用**——真实项目里
+ * 「先装依赖再验证」是常态，而缓存白名单只解决「已经装好」的仓。
+ * **风险如实记**：放开之后模型写的命令能外发数据、能下任意代码 ⇒ 必须是显式选择，不随档位自动开。
+ */
+describe('沙箱：放行出网（DALUO_SANDBOX_NETWORK）', () => {
+  it('★ 缺省仍然禁网（写档与只读档都有 `(deny network*)`）', () => {
+    expect(buildSandboxProfile('/tmp/ws-net')).toContain('(deny network*)')
+    expect(buildSandboxProfile('/tmp/ws-net', { readOnly: true })).toContain('(deny network*)')
+  })
+
+  it('★ `allowNetwork` ⇒ 两个档位都不再有 `(deny network*)`，其它边界**不动**', () => {
+    const 写 = buildSandboxProfile('/tmp/ws-net', { allowNetwork: true })
+    expect(写).not.toContain('(deny network*)')
+    expect(写, '禁写 $HOME 这条不许松动').toContain('(deny file-write* (subpath "/Users"))')
+    const 只读 = buildSandboxProfile('/tmp/ws-net', { readOnly: true, allowNetwork: true })
+    expect(只读).not.toContain('(deny network*)')
+    expect(只读, '只读档的写全拒也不许松动').toContain('(deny file-write*)')
+  })
+
+  it('★ bwrap：缺省 `--unshare-net`，放行时不加', () => {
+    expect(buildBwrapProfileArgs('/tmp/ws-net')).toContain('--unshare-net')
+    expect(buildBwrapProfileArgs('/tmp/ws-net', { allowNetwork: true })).not.toContain('--unshare-net')
+  })
+})

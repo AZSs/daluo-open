@@ -13,7 +13,7 @@ import {
   // 项目布局约定 + MCP 装配已移入 core：这里 import 供本文件内部使用，并在下方转出
   daluoDirOf, sessionsDirOf, sessionIndexFileOf, resolveSessionIndex, makeNewSessionLogFile,
   projectMemoryFile, globalMemoryFile, toolResultsDirOf, mcpAssemblyFromEnv,
-  assembleTools, sessionBudgetFromEnv, sessionCompactBudget, verifyBudgetFromEnv, parsePlanModeEnv,
+  assembleTools, sessionBudgetFromEnv, sessionCompactBudget, smallEditLinesFromEnv, verifyBudgetFromEnv, parsePlanModeEnv,
   loadSettingsForProject, loadSettingsSync, SETTING_AGENT_PERSONA_FILE, SETTING_PERMISSION_READ_ROOTS, SETTING_PERMISSION_RULES,
   SETTING_PERMISSION_READ_ONLY_PROGRAMS, 外部Hook配置, SETTING_PLUGINS_DISABLED,
 } from '@daluo/core'
@@ -223,6 +223,11 @@ export interface SessionSetup {
    * **验证者是阻塞式调用**（父级全程等），所以它的上限直接等于用户要等的墙钟——不当成可选项。
    */
   verifyBudget: RunBudget
+  /**
+   * **小改动豁免阈值**（行，2026-11-27）：单文件 + 改动 ≤ N 行 + 跑过成功验证 ⇒ 不另起验证者会话。
+   * `DALUO_VERIFY_SMALL_EDIT_LINES`（`0` = 关闭分级）。
+   */
+  smallEditLines: number
   /**
    * 长会话压缩预算（spec/compaction.md 演进节）：**窗口取客户声明的 provider 值**（`DALUO_LLM_CONTEXT_WINDOW_TOKENS`），未声明则按保守兜底 128k；保留条数缺省 40、`DALUO_SESSION_KEEP_MESSAGES` 可覆盖。
    * **五个产品入口共用这一份**——先前 chat/server 各写一份字面量，run/tui/mcp 三处一个都没有。
@@ -679,6 +684,8 @@ export async function setupSession(input: {
     ...(pricing !== undefined ? { pricing } : {}),
     // 验证者预算（spec/a2-plan-goal.md A2b-6）：同源取，env 可放宽
     verifyBudget: verifyBudgetFromEnv(env),
+    // 小改动豁免（2026-11-27 同题对照实验：verify_work 占 75% 墙钟）
+    smallEditLines: smallEditLinesFromEnv(env),
     // 长会话压缩预算（spec/compaction.md 演进节）：三个 CLI 入口（run/chat/tui）同源取它；
     // 窗口取客户声明的 `DALUO_LLM_CONTEXT_WINDOW_TOKENS`（经 loadLlmConfig 解析，未声明保守兜底 128k）。
     // **五个旋钮有两级来源**（`P1-29` 第二批）：设置里的 `compaction.*` 优先，env（`DALUO_SESSION_*`）兜底。

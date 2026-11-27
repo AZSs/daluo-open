@@ -479,7 +479,8 @@ async function main() {
       skills: s.skills, // 技能注册表（spec/skill.md）
       budget: s.budget, // 运行预算（spec/budget.md）：主会话缺省 maxTurns 200，DALUO_SESSION_MAX_TURNS 可覆盖
       ...(s.pricing !== undefined ? { pricing: s.pricing } : {}), // 成本预算要用的定价表（spec/pricing.md，G7-31）
-      verifyBudget: s.verifyBudget, // 验证者预算（A2b-6）：缺省 60 轮/10 分，DALUO_VERIFY_MAX_* 可放宽
+      verifyBudget: s.verifyBudget,
+      smallEditLines: s.smallEditLines, // 小改动豁免（2026-11-27）：单文件小改 + 跑过验证 ⇒ 不另起验证者 // 验证者预算（A2b-6）：缺省 60 轮/10 分，DALUO_VERIFY_MAX_* 可放宽
       // 计划模式档（spec/plan-mode.md 演进节）：`--plan` = 只出计划（无条件进 + exit 即收尾）；
       // `--no-plan` = 本次不进；否则用 env 缺省（DALUO_PLAN_MODE，缺省 auto）。
       // 直跑（`--workflow`）恒为 `off`：没有模型回合可收敛（计划模式管的是模型的探索相位）。

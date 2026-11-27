@@ -141,6 +141,11 @@ export const bashTool: Tool = {
     // 且只能是只读挂载——见 sandbox.ts 的 ro-bind / deny 那两处
     const sandboxRoots = (input as unknown as BashSandboxInput).sandbox?.readOnlyRoots
     const useSandbox = typeof sandboxWs === 'string' && sandboxWs.length > 0
+    /**
+     * **放行出网**（2026-11-27 用户拍板）：`DALUO_SANDBOX_NETWORK=1` 时沙箱不再 `(deny network*)`。
+     * 缺省仍然禁网——放开之后模型写的命令能外发数据、能下任意代码，必须是显式选择。
+     */
+    const 允许出网 = useSandbox && process.env.DALUO_SANDBOX_NETWORK === '1'
     const 通道 = (input as unknown as { 命令通道?: 命令通道 }).命令通道
     /**
      * 会话归属（`N-01`）：后台任务是**进程内共享**的，完成通知必须只发给它该去的会话——
@@ -156,7 +161,7 @@ export const bashTool: Tool = {
       // **后台也要 source 快照**（第二轮审查 P1-4：前后台行为不该漂）；生成放在起进程之前
       const 后台快照 = await 准备快照(cwd)
       const 后台命令 = 后台快照.path === undefined ? command : snapshotPrelude(后台快照.path) + command
-      const launch = useSandbox ? await sandboxLaunch(sandboxWs!, { readOnly: sandboxReadOnly, ...(sandboxRoots ? { readOnlyRoots: sandboxRoots } : {}) }) : undefined
+      const launch = useSandbox ? await sandboxLaunch(sandboxWs!, { readOnly: sandboxReadOnly, ...(sandboxRoots ? { readOnlyRoots: sandboxRoots } : {}), ...(允许出网 ? { allowNetwork: true } : {}) }) : undefined
       // fail-closed 门（spec/sandbox.md 演进节）：REQUIRE 开着而本次没有沙箱 ⇒ 拒（含「档位没要」那种）
       const refuse = sandboxRefusal(launch ?? { kind: 'none' })
       if (refuse !== undefined) return { kind: 'error', message: refuse }
@@ -193,7 +198,7 @@ export const bashTool: Tool = {
       const 快照说明 = await 准备快照(cwd)
       // **先生成快照、再起沙箱**：快照目录要作为只读根绑进去，而它可能还不存在（首次运行）
       只读根s.push(snapshotDirOf())
-      launch = useSandbox ? await sandboxLaunch(sandboxWs!, { readOnly: sandboxReadOnly, readOnlyRoots: 只读根s }) : { command: defaultShell(), args: [], kind: 'none' as const }
+      launch = useSandbox ? await sandboxLaunch(sandboxWs!, { readOnly: sandboxReadOnly, readOnlyRoots: 只读根s, ...(允许出网 ? { allowNetwork: true } : {}) }) : { command: defaultShell(), args: [], kind: 'none' as const }
       profilePath = launch.profilePath
       // fail-closed 门（spec/sandbox.md 演进节）：REQUIRE 开着而本次没有沙箱 ⇒ 拒，并给出口
       const refuse = sandboxRefusal(launch)
@@ -230,7 +235,8 @@ export const bashTool: Tool = {
       const { stdout, stderr, 已转后台 } = await 前台执行(launch.command, execArgs, {
         timeoutMs,
         maxBuffer: MAX_BUFFER_BYTES,
-        env: useSandbox ? 沙箱内npm环境(scrubbedParentEnv()) : scrubbedParentEnv(),
+        // 出网放开了就不能再骗 npm「你离线」（那会让 `npm install` 直接失败，与放开的本意相反）
+        env: useSandbox && !允许出网 ? 沙箱内npm环境(scrubbedParentEnv()) : scrubbedParentEnv(),
         ...(cwd ? { cwd } : {}),
         ...(signal ? { signal } : {}), // 外部 abort（子代理 stop）→ 打断长命令（非继续跑完）
         // **前台也记账**（`G2-47`，spec/orphan-reaper.md）：daluo 自己在这条命令跑到一半被 SIGKILL 时，

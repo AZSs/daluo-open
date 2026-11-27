@@ -168,7 +168,10 @@ describe('inspectVerification（本轮证据核验）', () => {
   it('无改动 → 不要求验证', async () => {
     const { log, a } = await makeLog()
     await a.bash('c1', 'npm test')
-    expect(inspectVerification(log.snapshot(), TOOLS)).toEqual({ mutated: false, verifierNeeded: false, blocked: false })
+    expect(inspectVerification(log.snapshot(), TOOLS)).toEqual({
+      mutated: false, verifierNeeded: false, blocked: false,
+      smallChange: false, 改动文件数: 0, 改动行数: 0,
+    })
   })
 
   it('★ 改动后成功跑验证 → verifiedBy 记命令', async () => {
@@ -275,7 +278,7 @@ describe('inspectVerification（本轮证据核验）', () => {
     const v = inspectVerification(log.snapshot(), TOOLS)
     expect(v).toMatchObject({ mutated: true, blocked: true })
     expect(inspectCompletion({ events: log.snapshot(), goal: log.state.goal, planMode: false, verification: TOOLS }))
-      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: false, falseGreenVerification: 0, unverifiedClaimed: false, independentMissing: false })
+      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: false, falseGreenVerification: 0, unverifiedClaimed: false, independentMissing: false, 改动规模: { files: 1, lines: 0, small: false } })
   })
 })
 
@@ -335,6 +338,7 @@ describe('inspectCompletion（两条契约合成）', () => {
   it('未注入 verification → 只判目标契约（既有行为不变）', async () => {
     const { log, a } = await makeLog()
     await a.mutation('c1', 'edit', { path: '/p/src/a.ts' })
+    // **未注入 verification ⇒ 不核验证据、也不该有 `改动规模`**（那是核验结果的读数）
     expect(inspectCompletion({ events: log.snapshot(), goal: undefined, planMode: false }))
       .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: false, falseGreenVerification: 0, unverifiedClaimed: false, independentMissing: false })
   })
@@ -344,7 +348,7 @@ describe('inspectCompletion（两条契约合成）', () => {
     await a.goal('active')
     await a.mutation('c1', 'edit', { path: '/p/src/a.ts' })
     expect(inspectCompletion({ events: log.snapshot(), goal: log.state.goal, planMode: false, goalMode: true, verification: TOOLS }))
-      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: true, verificationMissing: true, falseGreenVerification: 0, unverifiedClaimed: false, independentMissing: false })
+      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: true, verificationMissing: true, falseGreenVerification: 0, unverifiedClaimed: false, independentMissing: false, 改动规模: { files: 1, lines: 0, small: false } })
     // **对照**：不传 goalMode（缺省关）⇒ 同一份日志里 goalActive 为 false（关掉就是不催表态）
     expect(inspectCompletion({ events: log.snapshot(), goal: log.state.goal, planMode: false, verification: TOOLS }).goalActive).toBe(false)
   })
@@ -631,7 +635,7 @@ describe('自述未验证 → 未确认完成（A2b-4：免责变待办）', () 
     const c = inspectCompletion({ events: log.snapshot(), goal: undefined, planMode: false, verification: TOOLS, actionTools: ACTIONS })
     expect(c.unverifiedClaimed).toBe(true)
     expect(inspectCompletion({ events: log.snapshot(), goal: undefined, planMode: false, verification: TOOLS, actionTools: ACTIONS }))
-      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: false, falseGreenVerification: 0, unverifiedClaimed: true, independentMissing: false })
+      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: false, falseGreenVerification: 0, unverifiedClaimed: true, independentMissing: false, 改动规模: { files: 0, lines: 0, small: false } })
   })
 
   it('文本自述未验证但**已跑过**成功验证 → 不触发（自述被证据覆盖）', async () => {
@@ -909,5 +913,115 @@ describe('拒绝熔断（denial-loop guard）', () => {
     expect(text).toContain('拒绝回环')
     expect(text).toContain('3 次')
     expect(text).toContain('禁命令')
+  })
+})
+
+/**
+ * **小改动豁免独立验证**（2026-11-27 同题对照实验）。
+ *
+ * 现场：同题对比里 `verify_work` 的独立验证者会话占 **113.8s / 152s（75%）**，而 claudecode 同题
+ * 总共 17.7s —— 慢的不是工具，是「改两行也要起一次完整验证者会话」这条口径。
+ *
+ * 豁免的两个前提**缺一不可**：①改动 ≤1 文件且行数 ≤ 阈值（规模未知的 `write_file` 不算小）；
+ * ②**跑过一条成功通过的验证命令**（否则那不是「自证够了」，而是「压根没验」——该走另一条腿）。
+ */
+describe('小改动豁免独立验证（2026-11-27）', () => {
+  const 工具: VerificationTools = {
+    mutationTools: ['write_file', 'edit', 'multiedit'],
+    writeTools: ['write_file'],
+    bashTool: 'bash',
+    verifyTool: 'verify_work',
+    requireIndependent: true,
+    smallEditLines: 20,
+  }
+  const 事件 = (...xs: SessionEvent[]): SessionEvent[] => xs as SessionEvent[]
+  const 调用 = (id: string, toolName: string, input: unknown, seq: number): SessionEvent =>
+    ({ seq, ts: '', type: 'message/assistant', role: 'assistant', content: [{ type: 'tool-call', toolCallId: id, toolName, input }] }) as unknown as SessionEvent
+  const 结果 = (id: string, seq: number, output: unknown = 'ok'): SessionEvent =>
+    ({ seq, ts: '', type: 'tool/result', toolCallId: id, output }) as unknown as SessionEvent
+  const 跑过 = (id: string, cmd: string, seq: number): [SessionEvent, SessionEvent] => [
+    调用(id, 'bash', { command: cmd }, seq),
+    结果(id, seq + 1),
+  ]
+
+  it('★ 单文件改 2 行 + 跑过测试 ⇒ **不需要**独立验证者（这就是 T6/T7 省下的那一步）', () => {
+    const e = 事件(
+      调用('c1', 'edit', { path: '/w/a.ts', old_string: 'a\nb', new_string: 'a\nB' }, 1),
+      结果('c1', 2),
+      ...跑过('c2', 'npm test', 3),
+    )
+    const v = inspectVerification(e, 工具)
+    expect(v.smallChange, '2 行、1 文件 ⇒ 小改动').toBe(true)
+    expect(v.verifiedBy, '有成功验证命令').toBe('npm test')
+    expect(inspectCompletion({ events: e, goal: undefined, planMode: undefined, verification: 工具 }).independentMissing, '★ 小改动 + 已验证 ⇒ 不另起验证者').toBe(false)
+  })
+
+  it('★ 小改动但**没跑验证命令** ⇒ 小改动不救场（该报的是 verificationMissing，不是「自证即可」）', () => {
+    const e = 事件(
+      调用('c1', 'edit', { path: '/w/a.ts', old_string: 'a', new_string: 'b' }, 1),
+      结果('c1', 2),
+    )
+    const v = inspectVerification(e, 工具)
+    expect(v.smallChange).toBe(true)
+    expect(v.verifiedBy, '没有验证命令').toBeUndefined()
+    const c = inspectCompletion({ events: e, goal: undefined, planMode: undefined, verification: 工具 })
+    expect(c.independentMissing, '★ 小改动不能顶替「跑过验证」').toBe(true)
+    expect(c.verificationMissing, '该报的是「没验」').toBe(true)
+  })
+
+  it('★ 阈值边界：**恰好**等于阈值仍是小改动（`<=` 不是 `<`）', () => {
+    const 恰好 = Array.from({ length: 20 }, (_, i) => `line${String(i)}`).join('\n')
+    const e = 事件(
+      调用('c1', 'edit', { path: '/w/a.ts', old_string: 'x', new_string: 恰好 }, 1),
+      结果('c1', 2),
+      ...跑过('c2', 'npm test', 3),
+    )
+    expect(inspectVerification(e, 工具).smallChange, '20 行 = 刚好在线上，算小改动').toBe(true)
+    expect(inspectCompletion({ events: e, goal: undefined, planMode: undefined, verification: 工具 }).independentMissing).toBe(false)
+  })
+
+  it('★ 改动超过阈值 ⇒ 仍要独立验证（20 行是线，21 行就过线）', () => {
+    const 大 = Array.from({ length: 21 }, (_, i) => `line${String(i)}`).join('\n')
+    const e = 事件(
+      调用('c1', 'edit', { path: '/w/a.ts', old_string: 'x', new_string: 大 }, 1),
+      结果('c1', 2),
+      ...跑过('c2', 'npm test', 3),
+    )
+    expect(inspectVerification(e, 工具).smallChange).toBe(false)
+    expect(inspectCompletion({ events: e, goal: undefined, planMode: undefined, verification: 工具 }).independentMissing).toBe(true)
+  })
+
+  it('★ `write_file` 规模未知 ⇒ 一律不算小改动（整体重写可能是 3000 行）', () => {
+    // **内容必须足够小**（3 行）：否则「行数超阈值」这条会替 `unknown` 挡掉，
+    // 于是「write_file 也算小改动」这个变异**不红**（第一版就踩了，判据没钉住它）
+    const e = 事件(
+      调用('c1', 'write_file', { path: '/w/a.ts', content: 'a\nb\nc' }, 1),
+      结果('c1', 2),
+      ...跑过('c2', 'npm test', 3),
+    )
+    const v = inspectVerification(e, 工具)
+    expect(v.smallChange, '★ 入参看不出规模 ⇒ 保守判大').toBe(false)
+    expect(inspectCompletion({ events: e, goal: undefined, planMode: undefined, verification: 工具 }).independentMissing).toBe(true)
+  })
+
+  it('★ 跨两个文件的小改动也不算（阈值只管行数，不管「到处改一点」）', () => {
+    const e = 事件(
+      调用('c1', 'edit', { path: '/w/a.ts', old_string: 'a', new_string: 'b' }, 1),
+      结果('c1', 2),
+      调用('c2', 'edit', { path: '/w/b.ts', old_string: 'a', new_string: 'b' }, 3),
+      结果('c2', 4),
+      ...跑过('c3', 'npm test', 5),
+    )
+    expect(inspectVerification(e, 工具).smallChange).toBe(false)
+  })
+
+  it('★ `smallEditLines: 0` = 关闭分级（回到「只要改过就要独立验证」）', () => {
+    const e = 事件(
+      调用('c1', 'edit', { path: '/w/a.ts', old_string: 'a', new_string: 'b' }, 1),
+      结果('c1', 2),
+      ...跑过('c2', 'npm test', 3),
+    )
+    expect(inspectVerification(e, { ...工具, smallEditLines: 0 }).smallChange).toBe(false)
+    expect(inspectCompletion({ events: e, goal: undefined, planMode: undefined, verification: { ...工具, smallEditLines: 0 } }).independentMissing).toBe(true)
   })
 })

@@ -251,6 +251,20 @@ export const DEFAULT_VERIFY_BUDGET: RunBudget = { maxTurns: 60, maxDurationMs: 1
 export const VERIFY_MAX_TURNS_ENV = 'DALUO_VERIFY_MAX_TURNS'
 /** 放宽/收紧验证者时长上限的 env 键（单位：分钟）。 */
 export const VERIFY_MAX_MINUTES_ENV = 'DALUO_VERIFY_MAX_MINUTES'
+/** 小改动豁免阈值（行）：单文件 + 改动 ≤ N 行 + 跑过成功验证 ⇒ 不另起验证者（`0` = 关闭分级）。 */
+export const VERIFY_SMALL_EDIT_LINES_ENV = 'DALUO_VERIFY_SMALL_EDIT_LINES'
+
+/**
+ * 从 env 解析「小改动豁免阈值」（行）。缺省 `20`；`0` = 关闭分级；非法值 **fail loud**
+ * （与 `verifyBudgetFromEnv` 同规矩：静默兜底会让「我明明关了分级」变成查不出的悬案）。
+ */
+export function smallEditLinesFromEnv(env: Record<string, string | undefined>): number {
+  const raw = env[VERIFY_SMALL_EDIT_LINES_ENV]
+  if (raw === undefined || raw === '') return 20
+  const n = Number(raw)
+  if (!Number.isInteger(n) || n < 0) throw new Error(`${VERIFY_SMALL_EDIT_LINES_ENV} 非法：'${raw}' —— 须为非负整数（0 = 关闭分级）`)
+  return n
+}
 
 /**
  * 从 env 解析验证者预算：缺省 `DEFAULT_VERIFY_BUDGET`；两个旋钮各自覆盖。

@@ -110,6 +110,14 @@ export interface VerificationInspection {
   /** 本轮是否显式声明受阻（`goal update status=blocked`）——显式承认没干完，不再要求验证。 */
   blocked: boolean
   /**
+   * **小改动**（`2026-11-27`）：需独立验证的改动只碰了 1 个文件、改动行数 ≤ 阈值、且没有
+   * 规模未知的 `write_file`。仅当**另有成功验证命令**时才用来豁免独立验证（见调用的地方）。
+   */
+  smallChange: boolean
+  /** 改动规模读数（如实进事件/提醒文案，便于「为什么豁免了」可查）。 */
+  改动文件数: number
+  改动行数: number
+  /**
    * 本轮「`exit 0` 但自称零用例」的**假绿**运行条数（G5-48 / P0-04；无则 undefined）。
    * 只用来**如实点名**（提醒文案要告诉模型「那条命令不算验证」），不参与 `verifiedBy` 判定——
    * 后者已经由 `isGenuinePass` 拒掉。
@@ -131,6 +139,15 @@ export interface VerificationTools {
   exemptionTool?: string
   /** 是否要求独立验证（A2b-5）：改过非文档文件时必须有 verify_work 的 verified 结论。 */
   requireIndependent?: boolean
+  /**
+   * **小改动豁免**（2026-11-27 真机对照实验）：本 run 需独立验证的改动**单文件且改动行数 ≤ 本值**，
+   * 且**跑过一条成功通过的验证命令**时，不再强制另起验证者会话。
+   *
+   * 为什么：一次「改两行 → 跑测试」在旧口径下要付一次**完整验证者会话**的账。实测同题对照里
+   * `verify_work` 占 113.8s / 152s（75%），而 claudecode 同题 17.7s —— 慢的不是工具，是这一步。
+   * `0` = 关闭分级（回到「只要改过就要独立验证」，最严）。
+   */
+  smallEditLines?: number
   /**
    * **产出类**工具名（写/整体重写）——只用来区分 `.txt` 是「被产出的交付物」还是「被编辑的散文」，
    * 见 `needsIndependentVerification`。缺省 = 视全部 `mutationTools` 为产出（最严）。
@@ -224,6 +241,12 @@ function needsIndependentVerification(toolName: string, path: string, tools: Ver
   return (tools.writeTools ?? tools.mutationTools).includes(toolName)
 }
 
+/**
+ * 小改动豁免的缺省阈值（行）。取 20：一个函数级修改的量级；再大就值得让验证者看一眼。
+ * `DALUO_VERIFY_SMALL_EDIT_LINES` 可改（`0` = 关闭分级）。
+ */
+export const DEFAULT_SMALL_EDIT_LINES = 20
+
 /** 命令是否匹配验证模式（先剥掉引号内容——防 `echo "hello tests"` 这类误命中）。 */
 export function isVerificationCommand(command: string, patterns: readonly RegExp[] = DEFAULT_VERIFY_PATTERNS): boolean {
   const bare = command.replace(/"[^"]*"|'[^']*'/g, ' ')
@@ -247,6 +270,54 @@ function isVerificationCandidate(input: unknown, patterns: readonly RegExp[]): b
   const rec = asRecord(input)
   if (typeof rec?.command !== 'string') return false
   return rec.verify === true || isVerificationCommand(rec.command, patterns)
+}
+
+/**
+ * 一次改动的**规模估计**（小改动豁免用）：涉及几个文件、改了多少行。
+ *
+ * 口径（保守，宁大勿小）：
+ * - `edit`：`old_string` 与 `new_string` 行数的**较大者**（替换掉 10 行写回 20 行算 20）；
+ * - `multiedit`：逐个 edit 求和；
+ * - `write_file`：**规模未知 ⇒ 直接判「大」**（整体重写可能是 3000 行，凭入参看不出来，
+ *   那种情况必须让验证者看一眼）。
+ *
+ * 为什么用入参而不是 diff：完成门只看事件，没有「改动前」的文件内容；入参是**日志里已有的真相**。
+ */
+export function changeSizeOf(events: readonly SessionEvent[], tools: VerificationTools): { files: number; lines: number; unknown: boolean } {
+  const calls = collectCalls(events)
+  const 文件 = new Set<string>()
+  let lines = 0
+  let unknown = false
+  const 行数 = (v: unknown): number => (typeof v === 'string' ? v.split('\n').length : 0)
+  for (const event of events) {
+    if (event.type !== 'tool/result') continue
+    const call = calls.get(event.toolCallId)
+    if (!call || isFailedOutput(event.output)) continue
+    if (!tools.mutationTools.includes(call.toolName)) continue
+    const paths = mutatedPaths(call.input)
+    if (!paths.some((p) => needsIndependentVerification(call.toolName, p, tools))) continue
+    for (const p of paths) 文件.add(p)
+    const rec = asRecord(call.input)
+    if (rec === undefined) { unknown = true; continue }
+    const 一段 = rec as Record<string, unknown>
+    if ((tools.writeTools ?? []).includes(call.toolName)) {
+      // **行数照记**（读数要诚实），但**仍然标 unknown**：`write_file` 可能整体重写一个更大的既有文件，
+      // 而入参里只有新内容、看不到旧内容 —— 「写了 3 行」不等于「只改了 3 行」。
+      lines += 行数(一段.content)
+      unknown = true
+      continue
+    }
+    const 单次 = 一段.edits
+    if (Array.isArray(单次)) {
+      for (const e of 单次) {
+        const r = asRecord(e)
+        lines += Math.max(行数(r?.old_string), 行数(r?.new_string))
+      }
+      continue
+    }
+    lines += Math.max(行数(一段.old_string), 行数(一段.new_string))
+  }
+  return { files: 文件.size, lines, unknown }
 }
 
 /** 事件窗口内的 assistant tool-call 索引（toolCallId → 工具名 + 入参）。 */
@@ -337,6 +408,9 @@ export function inspectVerification(
     }
     if (paths.some((p) => needsIndependentVerification(call.toolName, p, tools))) verifierNeeded = true
   }
+  const 规模 = changeSizeOf(events, tools)
+  const 阈值 = tools.smallEditLines ?? DEFAULT_SMALL_EDIT_LINES
+  const smallChange = 规模.unknown === false && 规模.files <= 1 && 规模.lines <= 阈值 && 规模.lines > 0
   const after = runs.filter((r) => r.seq > lastMutationSeq)
   const verifiedBy = mutated && after.length > 0 ? after[after.length - 1]!.command : undefined
   const 假绿条数 = 假绿.filter((seq) => seq > lastMutationSeq).length
@@ -344,6 +418,9 @@ export function inspectVerification(
     mutated,
     verifierNeeded,
     blocked,
+    smallChange,
+    改动文件数: 规模.files,
+    改动行数: 规模.lines,
     ...(verifiedBy ? { verifiedBy } : {}),
     ...(假绿条数 > 0 ? { falseGreenRuns: 假绿条数 } : {}),
   }
@@ -497,6 +574,8 @@ export interface CompletionConditions {
    * 仅当装配方注入 `verification.verifyTool` 且 `requireIndependent` 为真时判定（A2b-5 / 审计 B6）。
    */
   independentMissing: boolean
+  /** 改动规模读数（`2026-11-27`）：文件数与行数、以及是否被判「小改动」。 */
+  改动规模?: { files: number; lines: number; small: boolean };
 }
 
 /** 本轮是否执行过非只读工具（attempt 级：工具被真正调用即算，失败/被拒也算「动过手」）。 */
@@ -541,8 +620,9 @@ export function inspectCompletion(input: {
   let verificationMissing = false
   let unverifiedClaimed = false
   let falseGreenVerification = 0
-  if (input.verification !== undefined) {
-    const v = inspectVerification(input.events, input.verification)
+  /** 本轮证据核验结果：**只算一次**，两条腿（命令证据 / 独立验证）共用——算两遍既慢又会漂。 */
+  const v = input.verification === undefined ? undefined : inspectVerification(input.events, input.verification)
+  if (v !== undefined && input.verification !== undefined) {
     // blocked = 显式承认没干完 → 没有「完成」被声称，不要求验证（但 blocked 必须在**本轮**表态）
     verificationMissing = v.mutated && v.verifiedBy === undefined && !v.blocked
     falseGreenVerification = v.falseGreenRuns ?? 0
@@ -557,9 +637,14 @@ export function inspectCompletion(input: {
       && actionsPerformed(input.events, input.actionTools)
   }
   let independentMissing = false
-  if (input.verification !== undefined && input.verification.requireIndependent === true && input.verification.verifyTool !== undefined) {
-    const v = inspectVerification(input.events, input.verification)
-    independentMissing = v.verifierNeeded && !v.blocked && !independentVerificationPassed(input.events, input.verification)
+  if (v !== undefined && input.verification !== undefined && input.verification.requireIndependent === true && input.verification.verifyTool !== undefined) {
+    /**
+     * **小改动豁免**（2026-11-27 对照实验）：改动 ≤ 1 文件、改动行数 ≤ 阈值、且**跑过一条成功通过的
+     * 验证命令** ⇒ 不再要求另起验证者会话。两个前提缺一不可：没有验证命令的小改动仍然是「没验」，
+     * 那时该走的是 `verificationMissing` 那条腿（要求它真去跑），而不是「自证就算过」。
+     */
+    const 可豁免 = v.smallChange && v.verifiedBy !== undefined
+    independentMissing = v.verifierNeeded && !v.blocked && !可豁免 && !independentVerificationPassed(input.events, input.verification)
   }
   const denial = countDenials(input.events)
   const actionPerformed = input.actionTools !== undefined && actionsPerformed(input.events, input.actionTools)
@@ -571,6 +656,7 @@ export function inspectCompletion(input: {
     falseGreenVerification,
     unverifiedClaimed,
     independentMissing,
+    ...(v === undefined ? {} : { 改动规模: { files: v.改动文件数, lines: v.改动行数, small: v.smallChange } }),
   }
 }
 
@@ -703,7 +789,12 @@ function nudgeText(conditions: CompletionConditions, goal: Goal | undefined): st
   const parts: string[] = []
   if (conditions.goalActive && goal) parts.push(`会话目标「${goal.objective}」仍为 active——你还没有显式宣布完成`)
   if (conditions.verificationMissing) parts.push('你改过文件，但之后没有**成功通过**的验证命令')
-  if (conditions.independentMissing) parts.push('你改过文件，但只有**自验证**（跑过一条命令）而没有**独立验证**——模式匹配判断不了「这条测试是否覆盖了改动」')
+  if (conditions.independentMissing) {
+    const 规模 = conditions.改动规模
+    // 如实说清为什么没走小改动豁免（否则模型只知道「要我起验证者」，不知道差在哪）
+    const 差在哪 = 规模 === undefined ? '' : 规模.small ? '' : `（本次改动 ${String(规模.files)} 个文件 / ${String(规模.lines)} 行，超出「单文件小改动」豁免口径）`
+    parts.push(`你改过文件，但只有**自验证**（跑过一条命令）而没有**独立验证**${差在哪}——模式匹配判断不了「这条测试是否覆盖了改动」`)
+  }
   if (conditions.unverifiedClaimed) parts.push('你的回复自述了「未验证/未实测」，而本轮**一次成功通过的验证都没跑过**')
   const actions: string[] = []
   if (conditions.independentMissing) {
