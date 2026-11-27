@@ -17,7 +17,8 @@
  *
  * 零跨包依赖（本包纪律）：只用 `node:` 内置。
  */
-import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeSync } from 'node:fs'
+import { linkSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
 import { dirname } from 'node:path'
 
 /** 锁文件里记的东西（够排障就行：谁、什么时候拿的）。 */
@@ -38,7 +39,9 @@ export interface AcquireLockInput {
   /** 出声通道（坏锁被回收之类）；缺省吞掉——调用方通常传插件的日志。 */
   warn?: (message: string) => void
   /**
-   * **测试注入点**：`open('wx')` 写完、准备回读校验之前调一次。
+   * **测试注入点**：**锁名刚出现的那一刻**调一次（内容必须已经完整——这是 `D-05` 的不变式）。
+   *
+   * 放在这里而不是「写完之后」：它要能观测「锁名可见 ⇒ 内容已完整」这条，而不是「写完可见」。
    *
    * 存在的理由（诚实记）：这条竞态靠纯函数判据**造不出来**——它发生在「我刚写完」与「我回读」
    * 之间，必须在这个瞬间把文件换掉才看得见。没有这个钩子，「写后回读校验」就是一条**改坏也不红**
@@ -89,21 +92,38 @@ function 读锁(file: string): { info: LockInfo | undefined; why?: string } {
   return { info: { pid, startedAt: typeof startedAt === 'string' ? startedAt : '' } }
 }
 
-/** 原子创建锁文件（`wx` = 已存在就失败，这是唯一可靠的「抢」）。 */
+/**
+ * 抢锁：**先把完整内容写成唯一临时名，再 `link` 到锁名**（`D-05`）。
+ *
+ * **为什么不是 `open('wx')` + 写**：那条路会先建出一个**空文件**，而「内容还没写进去」的那几毫秒里
+ * 另一个进程读到的就是空 ⇒ 它按「坏锁」回收并抢走；只要前者的回读发生在文件被换掉**之前**，
+ * 两个进程就各持一次（真实现场：4 个进程抢锁，**2 个拿到**）。
+ * 「写后回读校验」只能让**后者**发现自己被顶掉，救不了这个顺序。
+ *
+ * `link(oldpath, newpath)` 是原子的，且**目标已存在就失败**（`EEXIST`）——所以：
+ * - 锁名**一出现就是完整内容**，不存在「读到一个空锁」这个状态；
+ * - 「谁抢到」仍然只由一次原子的 link 决定，不靠「先读再写」；
+ * - 临时名带 pid + 随机，天然不会互相覆盖；失败路径自己清掉。
+ */
 function 试创建(file: string, info: LockInfo, 刚写完?: () => void): boolean {
-  // **自己保证父目录在**（`openSync` 不会替你建目录；锁不该依赖「调用方先建过配置目录」这种约定）
+  // **自己保证父目录在**（`linkSync` 不会替你建目录；锁不该依赖「调用方先建过配置目录」这种约定）
   mkdirSync(dirname(file), { recursive: true })
-  let fd: number
+  const 临时 = `${file}.claim-${String(info.pid)}-${randomBytes(6).toString('hex')}`
+  writeFileSync(临时, `${JSON.stringify(info)}\n`, { mode: 0o600 })
   try {
-    fd = openSync(file, 'wx', 0o600)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false
-    throw error
-  }
-  try {
-    writeSync(fd, `${JSON.stringify(info)}\n`)
+    try {
+      linkSync(临时, file)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false
+      throw error
+    }
+    // 锁名已指向**完整内容**的 inode；从这里起任何进程读到的都是有效内容
   } finally {
-    closeSync(fd)
+    try {
+      unlinkSync(临时)
+    } catch {
+      // 清不掉只是留个临时文件（唯一名字，不挡任何人）
+    }
   }
   /**
    * **写后回读校验**（第一轮审查 P1-1）：`open('wx')` 建出文件与 `write` 之间有一个**0 字节窗口**，

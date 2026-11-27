@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -287,5 +287,40 @@ describe('竞态的注入判据（AC-8）', () => {
     })
     expect(r, '复核发现变了 ⇒ 不删，让位').toMatchObject({ ok: false, holder: { pid: 2222 } })
     expect(JSON.parse(await readFile(file, 'utf8')), '新持有者的锁必须还在').toMatchObject({ pid: 2222 })
+  })
+})
+
+// **`D-05` 的确定性复现**：并发 4 进程那条是**概率性**判据（实测偶发 2 个拿到），
+// 复现不出就等于没修。这里用 `刚写完` 注入点把窗口**钉死**：
+// 「A 已经拿到锁名、正要回读」这一瞬间让 B 来抢 —— B 必须看到**完整内容**并让路。
+describe('[AC-10] 抢锁在「刚创建」这一刻不许被当成坏锁（D-05）', () => {
+  it('★ A 创建锁的瞬间 B 来抢：B **必须让路**（修前 B 读到空文件 ⇒ 当坏锁回收 ⇒ 两个都持有）', async () => {
+    const file = await 临时()
+    let B结果: ReturnType<typeof acquireInstanceLock> | undefined
+    const A = acquireInstanceLock({
+      file,
+      pid: 111,
+      alive: (pid) => pid === 111, // A 活着
+      刚写完: () => {
+        // 「A 刚把锁名建出来、还没回读」这一瞬间，B 来抢
+        B结果 = acquireInstanceLock({ file, pid: 222, alive: (pid) => pid === 111 || pid === 222 })
+      },
+    })
+    expect(A.ok, 'A 应当拿到').toBe(true)
+    expect(B结果, '注入点没被调到（判据失效）').toBeDefined()
+    expect(B结果?.ok, '★ 修前这里 B 会拿到 —— 于是同一台机器两个进程都在收消息').toBe(false)
+    if (B结果 !== undefined && !B结果.ok) expect(B结果.holder.pid).toBe(111)
+  })
+
+  it('★ 锁名一出现就是**完整内容**（不存在「读到空锁」这个状态）', async () => {
+    const file = await 临时()
+    let 此刻内容 = ''
+    acquireInstanceLock({
+      file,
+      pid: 333,
+      刚写完: () => { 此刻内容 = readFileSync(file, 'utf8') },
+    })
+    expect(此刻内容.trim(), '★ 修前这里读到的是空串').not.toBe('')
+    expect(JSON.parse(此刻内容) as { pid: number }).toMatchObject({ pid: 333 })
   })
 })
