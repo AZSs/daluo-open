@@ -97,6 +97,7 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
       'packages/core/test/session/reminders.test.ts',
       'packages/server/test/reminders.test.ts',
       'packages/web/test/reminderBanner.test.ts',
+      'packages/web/test/reminderBannerRow.test.ts',
       'packages/core/test/scripts/desktop-wiring.test.ts',
       'packages/core/test/scripts/desktop-parity.test.ts',
       'packages/core/test/scripts/test-cleanup.test.ts',

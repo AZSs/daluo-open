@@ -3,6 +3,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { archiveSession, deleteSession, fetchSessions, forkSession, interruptSession, renameSession, setSessionLabels, setSessionOrder, switchWorkspace, type SessionGroupInfo, type SessionRow, type ThreadImageData } from './api.ts'
 import { sendPrompt } from './chatSendApi.ts'
 import { 取桌面桥 } from './desktopBridge.ts'
+import { ackReminder, fetchReminders, type ReminderData } from './api.ts'
+import { 首个待提醒 } from './reminderBanner.ts'
+import { ReminderBanner } from './components/ReminderBanner.tsx'
 import { 解析目标命令 } from './goalCommand.ts'
 import type { SearchHitData } from './searchApi.ts'
 import { 分叉锚在之前, 重试去向 } from './retrySend.ts'
@@ -69,6 +72,25 @@ export function App() {
   const [retrying, setRetrying] = useState(false)
   /** 模块 20：一次性提示（重答成功等）；与错误横幅共用一个位置。 */
   const [notice, setNotice] = useState<string | null>(null)
+  /**
+   * **定时提醒**（`D-16`）：30s 拉一次 `/reminders`（本地端点，代价极小）。
+   * 到点**只显示横幅、不自动跑** —— 横幅上只有「知道了」，没有「开始执行」。
+   */
+  const [提醒条, set提醒条] = useState<ReminderData | undefined>(undefined)
+  useEffect(() => {
+    let 停 = false
+    const 拉 = async (): Promise<void> => {
+      try {
+        const r = await fetchReminders()
+        if (!停) set提醒条(首个待提醒(r.due))
+      } catch {
+        // 取不到提醒只影响"到点提不提醒"，不该弹错误
+      }
+    }
+    void 拉()
+    const 定时 = window.setInterval(() => { void 拉() }, 30_000)
+    return () => { 停 = true; window.clearInterval(定时) }
+  }, [])
   const [palette, setPalette] = useState(false)
   // 分叉完成的落点/来源（模块 14）：切到新会话后弹一次说明；「回到源会话」要能跳回去。
   const [forkDone, setForkDone] = useState<ForkDoneInfo | null>(null)
@@ -468,6 +490,16 @@ export function App() {
           onSelect={(name) => { openSession(name) }}
           onClose={关闭页签}
           onNew={newChat}
+        />
+        <ReminderBanner
+          条={提醒条}
+          现在={new Date()}
+          onAck={(id) => {
+            set提醒条(undefined)
+            void ackReminder(id).catch(() => {
+              // 确认失败：下次轮询还会再提醒一次（宁可重复，不可漏）
+            })
+          }}
         />
         {sendError === null && retry === null && notice === null ? null : (
           <div className={`conn-banner${sendError === null ? ' ok' : ''}`} style={{ margin: '10px auto 0', maxWidth: '812px' }}>
