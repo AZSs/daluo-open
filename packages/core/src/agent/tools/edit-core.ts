@@ -21,6 +21,8 @@ export type EditResult =
  */
 export function applyEdits(content: string, edits: readonly EditOp[]): EditResult {
   let text = content
+  /** 首个 op 之前定一次（同一份内容的行尾不会因为替换而变；多 op 顺序应用时以当前 text 为准）。 */
+  const EOL = 主导行尾(content)
   let totalCount = 0
   const 用过 = new Set<匹配级别>()
   for (const op of edits) {
@@ -55,7 +57,8 @@ export function applyEdits(content: string, edits: readonly EditOp[]): EditResul
        * 若 `new_string` 不带 `\n` 就直接子串替换 ⇒ **下一行被粘到新内容后面**（`foo\nNEXT` 变成 `XNEXT`）。
        * 只在「old 带、new 不带」这个会造成**数据粘连**的方向补回；反向（new 多出换行）是可见的、不改。
        */
-      const 补过的 = op.old_string.endsWith('\n') && !op.new_string.endsWith('\n') ? `${op.new_string}\n` : op.new_string
+      const 规整后 = 转EOL(op.new_string, EOL)
+      const 补过的 = op.old_string.endsWith('\n') && !规整后.endsWith('\n') ? `${规整后}${EOL}` : 规整后
       text = op.replace_all ? text.split(op.old_string).join(补过的) : 替换首处(text, op.old_string, 补过的)
       totalCount += op.replace_all ? 精确数 : 1
       continue
@@ -82,7 +85,7 @@ export function applyEdits(content: string, edits: readonly EditOp[]): EditResul
       const 剥尾 = (t: string): string => (t.endsWith('\n') ? t.slice(0, -1) : t)
       const 目标行数 = 剥尾(op.old_string).split('\n').length
       const n = 目标行数
-      const 新行们基 = 剥尾(op.new_string).split('\n')
+      const 新行们基 = 剥尾(转EOL(op.new_string, EOL)).split('\n')
       const 用哪几处 = op.replace_all ? 命中.行号们 : [命中.行号们[0]!]
       // 从后往前替换：前面的行号才不会被后面的替换挪位
       /**
@@ -119,6 +122,27 @@ export function applyEdits(content: string, edits: readonly EditOp[]): EditResul
     return { ok: false, message: 找不到的话(text, op.old_string) }
   }
   return { ok: true, text, count: totalCount, ...(用过.size > 0 ? { 降级: [...用过] } : {}) }
+}
+
+/**
+ * **文件的主导行尾**（`U-29`，四核心工具回归对抗抓到的 P1）。
+ *
+ * 现场：对 CRLF 文件做 `edit` 会产出**混合行尾** ——
+ * - 整读后 `old_string` 带 `\r\n`、`new_string` 自然不带 ⇒ 那条替换行丢 `\r`；
+ * - 分段读给的正文是 **LF 归一化**的，模型照抄它做 `old_string` ⇒ 落到行级降级 ⇒ `splice` 用 LF 拼。
+ *
+ * 两路都报「已替换 1 处」，而文件变成 `"a\r\nBETA\nz\r\n"` —— 对 `.bat` / Windows 源码是真实破坏
+ * （lint、diff、构建都会响）。**判据是「哪种行尾多」**，混合行尾的文件按多数走。
+ */
+export function 主导行尾(text: string): '\r\n' | '\n' {
+  const crlf = text.split('\r\n').length - 1
+  const lf = text.split('\n').length - 1 - crlf
+  return crlf > lf ? '\r\n' : '\n'
+}
+
+/** 把一段文本的行尾规整成 `EOL`（其余字节不动）。 */
+function 转EOL(s: string, EOL: '\r\n' | '\n'): string {
+  return EOL === '\n' ? s : s.replace(/\r?\n/gu, EOL)
 }
 
 /**
