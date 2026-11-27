@@ -229,6 +229,14 @@ export function createRepoGraphTool(cwd: string): Tool {
         if (typeof input.max_nodes === 'number' && (!Number.isFinite(input.max_nodes) || input.max_nodes <= 0)) {
           return { kind: 'error', message: `max_nodes 必须是正整数（收到 ${String(input.max_nodes)}）；不给就用缺省 40` }
         }
+        /**
+         * **`max_nodes` 要有上限**（`U-26`）：原来只挡「非正整数」，传 `100000` 就真的往 10 万节点走
+         * —— 一次工具调用能把上下文灌满。上限与「缺省 40」同量级放宽，超了就明说。
+         */
+        const MAX_NODES = 500
+        if (typeof input.max_nodes === 'number' && Math.floor(input.max_nodes) > MAX_NODES) {
+          return { kind: 'error', message: `max_nodes 超上限（你要 ${String(input.max_nodes)}，最多 ${String(MAX_NODES)}）—— 太大的一次图查询会把上下文灌满，请缩小或改用 who-imports` }
+        }
         const maxNodes = typeof input.max_nodes === 'number' ? Math.floor(input.max_nodes) : undefined
         const { nodes, truncated } = queryFlow(index, symbol, maxNodes ? { maxNodes } : {})
         if (nodes.length === 0) return { kind: 'success', output: `未找到导出符号 ${symbol}（只索引导出符号；内部符号不在索引里）。` }

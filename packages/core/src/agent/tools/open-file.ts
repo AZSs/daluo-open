@@ -41,7 +41,14 @@ export const openFileTool: Tool = {
     if (通道 === undefined) {
       return { kind: 'error', message: `当前运行环境没有可展示文件的界面（SDK/headless）——要看内容请用 ${READ_FILE}。` }
     }
-    const raw = input.path as string
+    /**
+     * **path 不是字符串 ⇒ 报错，不许抛异常**（`U-26`）：`input.path as string` 之后直接交给
+     * `resolve()`，传 `123` / `{}` 会抛 `TypeError`（node:path 的参数校验）—— 工具层抛异常 = 调用方
+     * 看到的是崩溃而不是一条可读错误。经 dispatch 的 zod 校验时不可达，但**直接调用与其它装配可达**，
+     * 而工具契约是「任何输入都返回 ToolOutcome」。
+     */
+    const raw = typeof input.path === 'string' ? input.path : ''
+    if (raw.trim() === '') return { kind: 'error', message: `${OPEN_FILE}: path 必须是非空字符串` }
     const cwd = typeof input.cwd === 'string' && input.cwd !== '' ? input.cwd : process.cwd()
     const 绝对 = isAbsolute(raw) ? raw : resolve(cwd, raw)
     if (!isWithinDir(cwd, 绝对)) {

@@ -108,8 +108,16 @@ export function createWorktreeTool(input: { cwd: string }): Tool {
           if (!路径.startsWith(合法根 + '/') && 路径 !== 合法根) return { kind: 'error', message: `${WORKTREE}: 只删本仓 .daluo/worktrees 下的工作树（拒绝 ${路径}）` }
           if (!existsSync(路径)) return { kind: 'error', message: `${WORKTREE}: 路径不存在（${路径}）` }
           // 不加 --force：脏工作树让 git 拒绝，错误原样报（不静默毁改动）
+          /**
+           * **回显与 `add` / `list` 同形**（`U-26`）：`add` 在 U-23 已改成回显 realpath，`remove` 还留着
+           * `resolve()` 的写法 ⇒ macOS 上同一棵树 `add` 说 `/private/var/…`、`remove` 说 `/var/…`。
+           *
+           * **必须在删除之前取**（第一版就是在 `remove` 之后取的：那时路径已不存在，
+           * `realpath` 失败回退成 `resolve()` 的结果 —— 等于没改）。
+           */
+          const 真身 = await realpath(路径).catch(() => 路径)
           await git(根, ['worktree', 'remove', 路径])
-          return { kind: 'success', output: `已删除工作树：${路径}（未加 --force；若 git 报脏，先提交或丢弃那棵树里的改动）` }
+          return { kind: 'success', output: `已删除工作树：${真身}（未加 --force；若 git 报脏，先提交或丢弃那棵树里的改动）` }
         }
         return { kind: 'error', message: `${WORKTREE}: 未知 action（${action || '(空)'}）——用 list / add / remove` }
       } catch (error) {
