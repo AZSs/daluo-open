@@ -23,7 +23,12 @@ import { projectMemoryFile, projectRootOf, projectWorkflowsFile, sessionsDirOf }
 
 const dirs: string[] = []
 afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
+  /**
+   * **`maxRetries` 应付一个真实竞态**（`D-04`）：本文件会真起 `daluo` 子进程，它们启动时会在
+   * cwd 里建 `<cwd>/.daluo/`（孤儿账本）并写一笔。`rmSync({recursive})` 是「列目录 → 逐个删」，
+   * 恰在那几毫秒里出现新条目 ⇒ `ENOTEMPTY`。这与「谁在写」无关，是删一个**正在被写的目录**的固有形态。
+   */
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
 function 临时目录(): string {

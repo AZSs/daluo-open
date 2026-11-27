@@ -974,6 +974,13 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
     execFileSync('git', ['init', '-q', '.'], { cwd })
     execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'init', '--allow-empty'], { cwd })
     execFileSync('git', ['checkout', '-q', '-b', 'e2e-status'], { cwd })
+    /**
+     * **显式造一个未提交产物**（`D-04`）：这条判据考的是「状态栏的改动数」，原来靠的却是
+     * **TUI 启动顺手在 cwd 留下 `.daluo/`** 这个副作用 —— 而 `收孤儿` 在「账本没变化」时
+     * 已经不再写盘（`orphan-reaper.ts`），于是 `±N` 消失、判据变红。
+     * 判据不该依赖产品有没有顺手写盘：这里直接写一个未跟踪文件，断言才指向它声称在测的东西。
+     */
+    await writeFile(join(cwd, 'scratch.txt'), 'x\n', 'utf8')
     // 定价表（`~/.config/daluo/settings.json`，spec/pricing.md）：成本段**只在配了价时**出现。
     // 每百万 1e6 ⇒ 「5 prompt + 5 completion」刚好 $10（好认；断言只认「有金额且不是 0」，
     // 因为每轮之后那次**异步**记忆提取也是一次同价请求，金额会随时间自己涨）。

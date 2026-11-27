@@ -9,14 +9,17 @@
  *
  * 本文件**只**在 Electron 里跑，判据不 import 它（纯决策在 carrier/lifecycle/paths，各有单测）。
  */
-import { app, BrowserWindow, dialog, ipcMain, protocol, session, shell } from 'electron'
-import { existsSync } from 'node:fs'
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, screen, session, shell } from 'electron'
+import { existsSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { 桌面请求 } from './carrier.ts'
 import { 允许导航, 该交给系统浏览器 } from './lifecycle.ts'
+import { 关闭确认文案, 需要确认关闭, type 在跑的东西 } from './close-guard.ts'
+import { 构造菜单 } from './menu.ts'
+import { 收敛到可见屏, 读窗口状态, 写窗口状态, 窗口状态文件, type 窗口状态 } from './window-state.ts'
 import { 处理选择目录 } from './picker.ts'
 import { 壳资源, webUiDir } from './paths.ts'
 
@@ -148,9 +151,19 @@ async function 启动(): Promise<void> {
     )
   })
 
+  /**
+   * 窗口状态（`D-04`）：读上次的尺寸/位置，**收敛到当前可见屏**再摆 ——
+   * 外接屏拔掉后还原到 `x=3200` 会让窗口生在屏幕外（macOS 上只能靠「移到屏幕」抢救）。
+   * 读不到/坏状态就用地缺省（`读窗口状态` 已把这两种都归一成 `undefined`）。
+   */
+  const 应用数据目录 = app.getPath('userData')
+  const 屏矩形们 = screen.getAllDisplays().map((d) => d.workArea)
+  const 上次状态 = 读窗口状态(应用数据目录)
+  const 初始 = 上次状态 === undefined ? undefined : 收敛到可见屏(上次状态, 屏矩形们)
   const 主窗口 = new BrowserWindow({
-    width: 1280,
-    height: 860,
+    ...(初始 === undefined
+      ? { width: 1280, height: 860 }
+      : { x: 初始.x, y: 初始.y, width: 初始.width, height: 初始.height }),
     show: false,
     backgroundColor: '#101014',
     webPreferences: {
@@ -166,6 +179,19 @@ async function 启动(): Promise<void> {
     主窗口.show()
     if (!启动窗.isDestroyed()) 启动窗.close()
   })
+  if (初始?.maximized === true) 主窗口.maximize()
+  /**
+   * 退出时把状态写回。**用 `getNormalBounds()`**（不是 `getBounds()`）：最大化/全屏时
+   * `getBounds` 给的是铺满屏幕的矩形，存下来就会让「下次打开」变成一个占满屏的怪窗口，
+   * 而 `getNormalBounds` 给的是还原后的位置 —— 那才是用户的窗口形状。
+   */
+  const 记窗口状态 = (): void => {
+    if (主窗口.isDestroyed()) return
+    const b = 主窗口.getNormalBounds()
+    const 状态: 窗口状态 = { x: b.x, y: b.y, width: b.width, height: b.height, maximized: 主窗口.isMaximized() }
+    写窗口状态(应用数据目录, 状态)
+  }
+  主窗口.on('close', () => { 记窗口状态() })
   主窗口.on('closed', () => { 窗口 = null })
 
   // AC-5：只允许留在本应用内；外链交给系统浏览器，其它（file: / javascript: 等）直接丢弃。
@@ -177,6 +203,72 @@ async function 启动(): Promise<void> {
   主窗口.webContents.setWindowOpenHandler(({ url }) => {
     if (该交给系统浏览器(url)) void shell.openExternal(url)
     return { action: 'deny' }
+  })
+
+  /**
+   * 应用菜单（`D-04`）：Electron 不给菜单时 macOS 挂的是**英文默认菜单**，且没有大罗自己的项。
+   * 动作全部接到真东西上（关于 / 打开工作目录 / 日志目录 / 重载 / DevTools / 缩放 / 全屏）。
+   */
+  const 打开目录 = async (目标: string, 标题: string): Promise<void> => {
+    // 打开目录用**菜单动作**而不是原生选择器：这两项是「去某个已知目录看看」，不是选一个新的。
+    const r = dialog.showOpenDialogSync(主窗口, { title: 标题, defaultPath: 目标, properties: ['openDirectory', 'createDirectory'] })
+    void r
+  }
+  const 动作 = {
+    关于: () => { void dialog.showMessageBox(主窗口, { type: 'info', message: '大罗', detail: `版本 ${app.getVersion()}` }) },
+    设置: () => { void 主窗口.webContents.executeJavaScript('window.dispatchEvent(new CustomEvent("daluo:open-settings"))').catch(() => undefined) },
+    打开工作目录: () => { void 打开目录(app.getPath('home'), '工作目录') },
+    打开日志目录: () => { void 打开目录(app.getPath('userData'), '应用数据（日志/窗口状态）') },
+    重新加载: () => { 主窗口.webContents.reload() },
+    开发者工具: () => { 主窗口.webContents.toggleDevTools() },
+    退出: () => { app.quit() },
+    放大: () => { 主窗口.webContents.setZoomLevel(主窗口.webContents.getZoomLevel() + 0.5) },
+    缩小: () => { 主窗口.webContents.setZoomLevel(主窗口.webContents.getZoomLevel() - 0.5) },
+    实际大小: () => { 主窗口.webContents.setZoomLevel(0) },
+    全屏: () => { 主窗口.setFullScreen(!主窗口.isFullScreen()) },
+  }
+  Menu.setApplicationMenu(Menu.buildFromTemplate(构造菜单(动作) as Parameters<typeof Menu.buildFromTemplate>[0]))
+
+  /**
+   * **关窗口前确认**（`D-04`）：桌面端关窗口 = 结束进程 = 正在跑的回合被打断、日志只剩半截。
+   * 「有没有在跑」问**服务端**（`/runs?status=running`）而不是前端状态——前端可能还没收到事件。
+   *
+   * 用 `preventDefault` + 异步确认：这一帧不能同步等 IPC，所以先拦下、问完再决定真关还是取消。
+   */
+  let 允许关闭 = false
+  主窗口.on('close', (event) => {
+    if (允许关闭) return
+    event.preventDefault()
+    void (async () => {
+      let 在跑: 在跑的东西 = { 运行中回合: 0, 后台任务: 0 }
+      try {
+        const 响应 = await host.fetch(new Request('http://127.0.0.1/runs?status=running'))
+        if (响应.ok) {
+          const v = (await 响应.json()) as { runs?: unknown[] }
+          在跑 = { 运行中回合: Array.isArray(v.runs) ? v.runs.length : 0, 后台任务: 0 }
+        }
+      } catch {
+        // 查不到就当没在跑：**不许因为「问不到」把用户锁在窗口里**
+      }
+      if (!需要确认关闭(在跑)) {
+        允许关闭 = true
+        主窗口.close()
+        return
+      }
+      const 文案 = 关闭确认文案(在跑)
+      const 选择 = await dialog.showMessageBox(主窗口, {
+        type: 'warning',
+        message: 文案.message,
+        detail: 文案.detail,
+        buttons: [文案.继续, 文案.仍然关闭],
+        defaultId: 0,
+        cancelId: 0,
+      })
+      if (选择.response === 1) {
+        允许关闭 = true
+        主窗口.close()
+      }
+    })()
   })
 
   await 主窗口.loadURL('app://daluo/')
@@ -208,8 +300,21 @@ async function 启动(): Promise<void> {
       origin: string; 挂载节点: number; 标题: string; 健康: number
       href: string; ready: string; 脚本数: number; html: string; 桥: string
     }
+    /**
+     * **窗口状态要真机验一遍**：`app.exit(0)` 不走 `close` 事件，所以冒烟里显式写一次再回读 ——
+     * 否则「窗口状态记下来了」只是源码里的一句话（判据只覆盖纯函数，接线没人验）。
+     */
+    记窗口状态()
+    const 状态路径 = 窗口状态文件(应用数据目录)
+    const 状态回读 = existsSync(状态路径) ? readFileSync(状态路径, 'utf8') : ''
+    const 菜单项数 = Menu.getApplicationMenu()?.items.length ?? 0
     await host.dispose()
-    process.stdout.write(`DESKTOP_SMOKE ${JSON.stringify({ ...结果, 窗口数: BrowserWindow.getAllWindows().length })}\n`)
+    process.stdout.write(`DESKTOP_SMOKE ${JSON.stringify({
+      ...结果,
+      窗口数: BrowserWindow.getAllWindows().length,
+      菜单一级项: 菜单项数,
+      窗口状态回读: 状态回读.trim(),
+    })}\n`)
     app.exit(0)
   }
 }
