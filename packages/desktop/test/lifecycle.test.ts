@@ -51,3 +51,12 @@ describe('桌面壳：IPC 发送方校验', () => {
     expect(可信调用({ 发送者: 7, 文档地址: 'about:blank' }, 主窗口)).toBe(false)
   })
 })
+
+// **`U-32` 审查 P1-3**：子 iframe 与主窗口共享 webContents id —— 只比 id 等于「子 frame 也能弹原生对话框」。
+describe('[AC-28] 可信调用只认顶层 frame（U-32）', () => {
+  const 主 = { webContentsId: 7 }
+  it('★ 顶层 frame ⇒ 可信；子 frame ⇒ 不可信（即使 sender/URL 都对）', () => {
+    expect(可信调用({ 发送者: 7, 文档地址: 'app://daluo/', 顶层frame: true }, 主)).toBe(true)
+    expect(可信调用({ 发送者: 7, 文档地址: 'app://daluo/', 顶层frame: false }, 主), '★ 子 frame 不该有原生能力').toBe(false)
+  })
+})

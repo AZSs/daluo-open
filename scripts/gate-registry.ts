@@ -255,6 +255,21 @@ export const 闸们: readonly 闸记载[] = [
      * 所以 `cwd` 留在真仓。违规样本靠**临时改台账**注入 —— 把一条覆盖改成不相关路径，
      * 那批文件就「没被覆盖」⇒ 闸必须红。
      */
+    /**
+     * **桌面壳接线门**（`U-32`）：审查者实测「把 `will-navigate` + `setWindowOpenHandler` 整段删掉，
+     * 70 条判据仍然全绿」—— 纯函数判据管不到接线。这条闸只查**接线点在不在**（文本存在性）。
+     * 违规样本靠脚本头上的 `禁止出现`/删掉一段文本的夹具，走 `--fault` 不适用，所以用自带自检 +
+     * 一个**临时改文件**的夹具（加一行 `nodeIntegration: true`）。
+     */
+    脚本: 'scripts/check-desktop-wiring.ts',
+    npm脚本: 'check:desktop-wiring',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(_根, 注入违规) {
+      return { cwd: 仓根, 参数: 注入违规 ? ['--fault'] : [] }
+    },
+  },
+  {
     脚本: 'scripts/check-adversarial-log.ts',
     npm脚本: 'check:adversarial-log',
     违规退出码: 1,

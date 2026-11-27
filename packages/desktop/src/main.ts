@@ -19,18 +19,22 @@ import { pathToFileURL } from 'node:url'
 import { 内部请求, 桌面请求 } from './carrier.ts'
 import { 允许导航, 该交给系统浏览器 } from './lifecycle.ts'
 import { 可揭示 } from './file-ops.ts'
-import { 关闭确认文案, 需要确认关闭, type 在跑的东西 } from './close-guard.ts'
+import { 关闭确认文案, 需要确认关闭 } from './close-guard.ts'
 import { 关窗该怎么做 } from './close-policy.ts'
 import { 记入最近, 解析最近, 序列化最近, 窗口标题, 项目名 } from './projects.ts'
 import { 构造菜单 } from './menu.ts'
-import { 徽标数字, 新完成, 托盘标题, 通知文案, 该弹通知, type 任务行, type 现场 } from './attention.ts'
+import { 本轮结论, 关窗时的在跑, 徽标数字, 新完成, 托盘标题, 通知文案, 该弹通知, type 现场, type 轮询结论 as 轮询结论类型 } from './attention.ts'
 import { 收敛到可见屏, 读窗口状态, 写窗口状态, 窗口状态文件, type 窗口状态 } from './window-state.ts'
 import { 处理选择目录 } from './picker.ts'
 import { 壳资源, webUiDir } from './paths.ts'
 
 // 必须在 app ready 之前注册：standard 才让 `app://daluo` 有真 origin（CSP 的 'self' 靠它）。
 protocol.registerSchemesAsPrivileged([
-  { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
+  /**
+   * **不开 `corsEnabled`**（`U-32` 审查）：`app://` 只服务本应用自己的页面，没有跨源需求；
+   * 开着等于把 CORS 头放给任何能发请求的一方，与「只碰自己的 origin」这条口径相反。
+   */
+  { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
 ])
 
 // 冒烟开关是**命令行参数**，不是 env 旋钮：它只在 `npm run desktop:smoke` 里出现，
@@ -179,7 +183,7 @@ async function 启动(): Promise<void> {
     const 主 = 窗口
     if (主 === null) return null
     return 处理选择目录(
-      { 发送者: event.sender.id, 文档地址: event.senderFrame?.url ?? '' },
+      { 发送者: event.sender.id, 文档地址: event.senderFrame?.url ?? '', 顶层frame: event.senderFrame === event.sender.mainFrame },
       {
         主窗口: { webContentsId: 主.webContents.id },
         显示: () => dialog.showOpenDialog(主, {
@@ -244,6 +248,15 @@ async function 启动(): Promise<void> {
   主窗口.on('closed', () => { 窗口 = null })
 
   // AC-5：只允许留在本应用内；外链交给系统浏览器，其它（file: / javascript: 等）直接丢弃。
+  /**
+   * **`will-redirect` 也要拦**（`U-32` 审查）：规格里写的是「`will-navigate` / `will-redirect` 只放行本应用」，
+   * 而实现只挂了 `will-navigate` —— 服务端 302 到外站就绕过了导航锁。两者用同一个判定。
+   */
+  主窗口.webContents.on('will-redirect', (event, url) => {
+    if (允许导航(url)) return
+    event.preventDefault()
+    if (该交给系统浏览器(url)) void shell.openExternal(url)
+  })
   主窗口.webContents.on('will-navigate', (event, url) => {
     if (允许导航(url)) return
     event.preventDefault()
@@ -319,13 +332,23 @@ async function 启动(): Promise<void> {
     if (允许关闭) return
     event.preventDefault()
     void (async () => {
-      let 在跑: 在跑的东西 = { 运行中回合: 0, 后台任务: 0 }
+      /**
+       * **走同一个重写函数、并把后台任务真的算进去**（`U-32` 审查 P1-1）：
+       * 原来用裸 `Request`（没有 Host 头 ⇒ 403 ⇒ 当作"没在跑"），且 `后台任务` 恒写 0 ——
+       * 关窗时明明有后台 bash 在跑也不会问一句。现在取 `/tasks` 与 `/runs` 两条，用同一个纯判定。
+       */
+      let 在跑: { 运行中回合: number; 后台任务: number } = { 运行中回合: 0, 后台任务: 0 }
       try {
-        const 响应 = await host.fetch(new Request('http://127.0.0.1/runs?status=running'))
-        if (响应.ok) {
-          const v = (await 响应.json()) as { runs?: unknown[] }
-          在跑 = { 运行中回合: Array.isArray(v.runs) ? v.runs.length : 0, 后台任务: 0 }
-        }
+        const [任务r, 运行r] = await Promise.all([
+          host.fetch(内部请求('/tasks')),
+          host.fetch(内部请求('/runs?status=running')),
+        ])
+        const 结论 = 本轮结论({
+          任务: 任务r.ok ? await 任务r.json() : undefined,
+          运行: 运行r.ok ? await 运行r.json() : undefined,
+          会话: { sessions: [] },
+        })
+        if (结论.ok) 在跑 = 关窗时的在跑(结论.现场)
       } catch {
         // 查不到就当没在跑：**不许因为「问不到」把用户锁在窗口里**
       }
@@ -456,7 +479,12 @@ async function 启动(): Promise<void> {
     const n = 徽标数字(现在, 未查看完成)
     app.dock?.setBadge(n > 0 ? String(n) : '')
   }
-  const 取现场 = async (): Promise<现场> => {
+  /**
+   * 取现场。**失败不是"空现场"**（`U-32` 审查 P1-2）：三条端点任一取不到就整轮放弃 ——
+   * 用 `undefined → 0/[]` 顶替会显示"一切空闲"，还会把失败写进 `上一刻`，下一轮再"发现"
+   * 所有任务都完成了、弹一串通知。
+   */
+  const 取现场 = async (): Promise<轮询结论类型> => {
     const 取 = async (路径: string): Promise<unknown> => {
       const r = await host.fetch(内部请求(路径))
       return r.ok ? await r.json() : undefined
@@ -466,26 +494,16 @@ async function 启动(): Promise<void> {
       取('/runs?status=running').catch(() => undefined),
       取('/sessions').catch(() => undefined),
     ])
-    const 任务行们: 任务行[] = Array.isArray((任务 as { tasks?: unknown[] } | undefined)?.tasks)
-      ? ((任务 as { tasks: { taskId?: string; status?: string; command?: string }[] }).tasks).map((t) => ({
-        id: t.taskId ?? '?',
-        状态: (t.status ?? 'running') as 任务行['状态'],
-        标签: t.command ?? t.taskId ?? '后台任务',
-      }))
-      : []
-    const 在跑回合 = Number((运行 as { running?: unknown } | undefined)?.running ?? 0)
-    const 会话们 = (会话 as { sessions?: { waiting?: boolean }[] } | undefined)?.sessions ?? []
-    const 等审批 = 会话们.filter((s) => s.waiting === true).length
-    return { 在跑回合, 等审批, 任务: 任务行们 }
+    return 本轮结论({ 任务, 运行, 会话 })
   }
   const 一分钟一轮 = (): void => {
     void (async () => {
-      let 现在: 现场
-      try {
-        现在 = await 取现场()
-      } catch {
-        return // 取不到就等下一轮：**不许因为一次查询失败把托盘/徽标搞乱**
+      const 结论 = await 取现场().catch(() => ({ ok: false as const, 原因: '取现场抛了' }))
+      if (!结论.ok) {
+        // **整轮放弃**：不刷新托盘/徽标，也不推进 `上一刻` —— 显示上一条已知状态，好过显示编出来的
+        return
       }
+      const 现在 = 结论.现场
       const 完成们 = 新完成(上一刻.任务, 现在.任务)
       if (完成们.length > 0) 未查看完成 += 完成们.length
       // 用户在看着窗口 ⇒ 不算"未查看"
@@ -596,10 +614,17 @@ async function 启动(): Promise<void> {
      * 纯函数判据只能证明「判定对」，证明不了「接线对」——这两条补的就是接线。
      */
     let 现场样本: 现场 | null = null
+    let 现场结论 = '取不到'
     try {
-      现场样本 = await 取现场()
-    } catch {
-      现场样本 = null
+      const 结论 = await 取现场()
+      if (结论.ok) {
+        现场样本 = 结论.现场
+        现场结论 = 'ok'
+      } else {
+        现场结论 = 结论.原因
+      }
+    } catch (error) {
+      现场结论 = error instanceof Error ? error.message : String(error)
     }
     记窗口状态()
     const 状态路径 = 窗口状态文件(应用数据目录)
@@ -628,6 +653,7 @@ async function 启动(): Promise<void> {
       最近项目: 最近列表,
       托盘标题: 托盘 === null ? '' : 托盘标题(现场样本 ?? 现场空()),
       现场样本: 现场样本 === null ? null : { 在跑回合: 现场样本.在跑回合, 等审批: 现场样本.等审批, 任务数: 现场样本.任务.length },
+      现场结论,
     })}\n`)
     app.exit(0)
   }

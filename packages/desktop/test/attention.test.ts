@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { 徽标数字, 新完成, 托盘标题, 通知文案, 该弹通知, type 现场, type 任务行 } from '../src/attention.ts'
+import { 本轮结论, 关窗时的在跑, 徽标数字, 新完成, 托盘标题, 通知文案, 该弹通知, type 现场, type 任务行 } from '../src/attention.ts'
 
 const 任务 = (id: string, 状态: 任务行['状态'], 标签 = id): 任务行 => ({ id, 状态, 标签 })
 const 现场 = (p: Partial<现场> = {}): 现场 => ({ 在跑回合: 0, 等审批: 0, 任务: [], ...p })
@@ -63,5 +63,42 @@ describe('[AC-17] 后台在场感：只对「状态迁移」通知一次（D-08�
 
   it('★ 从列表里消失：不算新完成（不是结束，是被清了）', () => {
     expect(新完成([任务('t1', 'completed')], [])).toEqual([])
+  })
+})
+
+// **`U-32` 审查 P1-2**：失败伪装成空现场是这台桌面端最阴的坏法 ——
+// 托盘显示"空闲"、徽标清零，还把失败写进 `上一刻`，下一轮再"发现"任务全完成了、弹一串通知。
+describe('[AC-26] 轮询失败要**整轮放弃**，不许伪装成空闲（U-32）', () => {
+  const 好任务 = { tasks: [{ taskId: 't1', status: 'running', command: 'npm test' }] }
+  const 好运行 = { running: 2 }
+  const 好会话 = { sessions: [{ waiting: true }] }
+
+  it('★ 三条都正常 ⇒ 现场组对', () => {
+    const c = 本轮结论({ 任务: 好任务, 运行: 好运行, 会话: 好会话 })
+    expect(c.ok).toBe(true)
+    if (c.ok) expect(c.现场).toEqual({ 在跑回合: 2, 等审批: 1, 任务: [{ id: 't1', 状态: 'running', 标签: 'npm test' }] })
+  })
+
+  it('★ 任一端点失败 ⇒ `ok:false`，且**原因点名是哪一条**', () => {
+    for (const bad of [{ 运行: 好运行, 会话: 好会话 }, { 任务: 好任务, 会话: 好会话 }, { 任务: 好任务, 运行: 好运行 }]) {
+      const c = 本轮结论(bad)
+      expect(c.ok, JSON.stringify(bad).slice(0, 40)).toBe(false)
+      if (!c.ok) expect(c.原因).toMatch(/\/tasks|\/runs|\/sessions/u)
+    }
+  })
+
+  it('★ 形状不对也算失败（200 但 body 是垃圾 ⇒ 不许当 0）', () => {
+    expect(本轮结论({ 任务: { tasks: 'x' }, 运行: 好运行, 会话: 好会话 }).ok).toBe(false)
+    expect(本轮结论({ 任务: 好任务, 运行: { running: '2' }, 会话: 好会话 }).ok).toBe(false)
+    expect(本轮结论({ 任务: 好任务, 运行: 好运行, 会话: { sessions: null } }).ok).toBe(false)
+  })
+
+  it('★ 关窗计数：**后台任务真的算进去**（原来恒 0 ⇒ 有 bash 在跑也不问）', () => {
+    const 现场 = { 在跑回合: 1, 等审批: 0, 任务: [
+      { id: 'a', 状态: 'running' as const, 标签: 'a' },
+      { id: 'b', 状态: 'completed' as const, 标签: 'b' },
+      { id: 'c', 状态: 'running' as const, 标签: 'c' },
+    ] }
+    expect(关窗时的在跑(现场)).toEqual({ 运行中回合: 1, 后台任务: 2 })
   })
 })
