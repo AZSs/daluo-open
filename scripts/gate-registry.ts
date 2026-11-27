@@ -244,6 +244,21 @@ export const 闸们: readonly 闸记载[] = [
     },
   },
   {
+    /**
+     * **工具真机验收**（`U-25`）：这一条与其它闸不同 —— 它的受检对象就是**本仓的真实代码与真实数据**
+     * （真源文件、真会话日志、真 git 仓、真网络栈），没法用一个空夹具喂饱。
+     * 所以 `cwd` 留在真仓（与 `check:site` 那条同样的先例），**违规样本靠脚本自己的 `--fault=<id>`**：
+     * 把指定那条检查强制判失败 ⇒ 证明「这闸真能红」，而不是「它永远绿」。
+     */
+    脚本: 'scripts/check-verify-tools.ts',
+    npm脚本: 'check:verify-tools',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(_根, 注入违规) {
+      return { cwd: 仓根, 参数: 注入违规 ? ['--fault=edit-dollar-literal'] : [] }
+    },
+  },
+  {
     脚本: 'scripts/check-ledger.ts',
     npm脚本: 'check:ledger',
     违规退出码: 1,
