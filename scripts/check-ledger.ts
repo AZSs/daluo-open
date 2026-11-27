@@ -106,6 +106,44 @@ export interface 违规 {
   detail: string
 }
 
+/** `U-NN` 编号（表格行 `| \`U-13\` | …` 与段落 `### \`U-13\` …` 两种载体）。 */
+const U表格行 = /^\| `(U-\d+)` \|/gmu
+const U段落行 = /^### `(U-\d+)`/gmu
+
+/**
+ * **P6：`U-NN` 编号唯一**（2026-11-27 加，`U-21` 收口时补的闸）。
+ *
+ * **为什么必须有它**：`TODO.md` 里有两种 id 载体 —— 老条目是 `- [ ] **G10-39** …`（**P1 已覆盖**），
+ * 而「按主题追加的能力条」是表格行 `| \`U-13\` | …` + 段落 `### \`U-13\` …`（**P1 完全不看**）。
+ * 同一工作树里两个会话各自挑号时，撞车**必然发生**且**没有任何一层会报**：
+ * 实测 2026-11-27 一天里撞了两次（`U-11` 两条、`U-20` 两条），`check:ledger` 全绿。
+ * 与 `G10-39`/`G8-30` 那两次事故同一形状：**只有照法重算才会现形**。
+ */
+export function 校验U编号(todo: string): 违规[] {
+  const 违规s: 违规[] = []
+  const 计 = (re: RegExp): Map<string, number> => {
+    const m = new Map<string, number>()
+    for (const x of todo.matchAll(re)) {
+      const id = x[1]!
+      m.set(id, (m.get(id) ?? 0) + 1)
+    }
+    return m
+  }
+  const 表格 = 计(U表格行)
+  const 段落 = 计(U段落行)
+  for (const [id, n] of 表格) {
+    if (n > 1) 违规s.push({ kind: 'duplicate-id', detail: `\`${id}\` 在条目表里出现 ${n} 次（编号撞车 —— 挑号前先扫一遍已用的 U 号）` })
+  }
+  // 表格有、段落无（或反之）⇒ 清单与正文对不上：留着会让「这条到底做没做」两头都能自证
+  for (const id of 表格.keys()) {
+    if (!段落.has(id)) 违规s.push({ kind: 'missing-declaration', detail: `\`${id}\` 在条目表里但**没有对应章节**（表与正文对不上）` })
+  }
+  for (const id of 段落.keys()) {
+    if (!表格.has(id)) 违规s.push({ kind: 'missing-declaration', detail: `\`${id}\` 有章节但**不在条目表里**（正文与表对不上）` })
+  }
+  return 违规s
+}
+
 const 数字 = (s: string | undefined): number | undefined => {
   const n = s === undefined ? Number.NaN : Number(s.replace(/\*\*/g, '').trim())
   return Number.isFinite(n) ? n : undefined
@@ -297,6 +335,23 @@ function 自检(): string | undefined {
   if (!校验复核表(两条, `${复核图(1, '')}| P1-01 又来一次 | x |\n`).some((v) => v.kind === 'duplicate-id')) {
     return '自检失败：复核表里同一编号判两次没被抓到'
   }
+  // ④ U 编号：撞车 / 表有段无 / 段有表无，三种都必须报（合法样本必须不红）
+  if (校验U编号('| `U-1` | a |\n| `U-1` | b |\n\n### `U-1` x\n').filter((v) => v.kind === 'duplicate-id').length === 0) {
+    return '自检失败：U 编号撞车没被抓到'
+  }
+  if (!校验U编号('| `U-1` | a |\n').some((v) => v.detail.includes('没有对应章节'))) {
+    return '自检失败：U 条目表里有、正文没章节，没被抓到'
+  }
+  if (!校验U编号('### `U-1` x\n').some((v) => v.detail.includes('不在条目表里'))) {
+    return '自检失败：U 有章节却不在条目表里，没被抓到'
+  }
+  if (校验U编号('| `U-1` | a |\n\n### `U-1` x\n| `U-2` | b |\n\n### `U-2` y\n').length !== 0) {
+    return '自检失败：合法的 U 编号样本被误报（闸只会制造噪声）'
+  }
+  // **一条账目多段推进**是仓库惯例（`U-02` 下面挂四段阶段记录）⇒ 段落重复**不许**报
+  if (校验U编号('| `U-1` | a |\n\n### `U-1` 阶段1\n### `U-1` 阶段2\n').length !== 0) {
+    return '自检失败：一条账目的多段推进记录被误报成编号撞车（`U-02` 上真出过这个假红）'
+  }
   return undefined
 }
 
@@ -318,7 +373,7 @@ function main(): void {
     console.error(`✗ 闸门失效：只重算出 ${条目总数} 条条目 / ${勾选总数} 条勾选（下限 ${MIN_条目} / ${MIN_勾选}）——扫描面塌陷`)
     process.exit(2)
   }
-  const 违规s = [...校验声明(计数, 路线图), ...校验复核表(todo, 路线图)]
+  const 违规s = [...校验声明(计数, 路线图), ...校验复核表(todo, 路线图), ...校验U编号(todo)]
   if (违规s.length > 0) {
     console.error(`✗ TODO 账本自洽闸失败：${违规s.length} 处\n`)
     for (const v of 违规s) console.error(`  [${v.kind}]  ${v.detail}`)
