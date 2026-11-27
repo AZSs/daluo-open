@@ -1,9 +1,10 @@
-import { mkdtemp, mkdir, rm, truncate, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { SEND_FILE_MAX_BYTES, sendFileTool, 文件大小文本 } from '../../../src/agent/tools/send-file.ts'
+import { openFileTool } from '../../../src/agent/tools/open-file.ts'
 import { 界面交付流 } from '../../../src/agent/interface-requests.ts'
 
 /**
@@ -160,5 +161,50 @@ describe('send_file：接线与元数据', () => {
 describe('上限与下载能力对齐', () => {
   it('★ 上限 = 16 MiB（与 `MAX_RAW_BYTES` 同一个数）', async () => {
     expect(SEND_FILE_MAX_BYTES).toBe(16 * 1024 * 1024)
+  })
+})
+
+// **`open_file` / `send_file` 对抗性测试**（`U-20`，2026-11-27）：重点探**路径边界**——
+// 这两个工具把内容交给界面去读/下载，所以「能交付到工作区外」就是越界。
+describe('[AC-39] 界面请求面：软链不许绕过工作区边界（U-20）', () => {
+  const 建 = async (): Promise<{ dir: string; 外: string }> => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-of-'))
+    const 外 = await mkdtemp(join(tmpdir(), 'daluo-outside-'))
+    await writeFile(join(dir, 'in.txt'), 'ok')
+    await writeFile(join(外, 'secret.txt'), 'SECRET')
+    await symlink(join(外, 'secret.txt'), join(dir, 'link-out.txt'))
+    await symlink(外, join(dir, 'link-dir'))
+    return { dir, 外 }
+  }
+  const 通道 = { 打开文件: () => true, 交付文件: () => true }
+
+  it('★ 工作区内文件放行（正控）', async () => {
+    const { dir } = await 建()
+    const r = await sendFileTool.run({ path: 'in.txt', cwd: dir, 界面请求通道: 通道 } as never)
+    expect(r.kind).toBe('success')
+  })
+
+  it('★ **软链指到工作区外** ⇒ 拒（`isWithinDir` 必须解析软链，不能只比字面路径）', async () => {
+    const { dir } = await 建()
+    for (const p of ['link-out.txt', 'link-dir/secret.txt']) {
+      for (const tool of [sendFileTool, openFileTool]) {
+        const r = await tool.run({ path: p, cwd: dir, 界面请求通道: 通道 } as never)
+        expect(r.kind, `${tool.name} 放行了 ${p}`).toBe('error')
+        if (r.kind === 'error') expect(r.message).toContain('不在会话工作目录内')
+      }
+    }
+  })
+
+  it('★ 绝对路径越界 ⇒ 拒', async () => {
+    const { dir } = await 建()
+    const r = await sendFileTool.run({ path: '/etc/passwd', cwd: dir, 界面请求通道: 通道 } as never)
+    expect(r.kind).toBe('error')
+  })
+
+  it('★ 没有界面通道 ⇒ 报错并指路（不假装已交付）', async () => {
+    const { dir } = await 建()
+    const r = await sendFileTool.run({ path: 'in.txt', cwd: dir } as never)
+    expect(r.kind).toBe('error')
+    if (r.kind === 'error') expect(r.message).toContain('没有')
   })
 })
