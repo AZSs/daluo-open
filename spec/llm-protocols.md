@@ -83,19 +83,19 @@ anthropic 分支与 openai 分支**同一份过滤**。
 
 ## 验收场景
 
-- AC-1：`anthropicRequest()` 产出 `/messages` 端点、`x-api-key` + `anthropic-version` 头、
+- AC-1：假设调 `anthropicRequest()`，当看它产出，则是 `/messages` 端点、`x-api-key` + `anthropic-version` 头、
   顶层 `system`、**必填** `max_tokens`。
-- AC-2：消息翻译 —— system 抽出、assistant 的 `tool_calls` → `tool_use` 块、`role:'tool'` → user 轮的
+- AC-2：假设拿本仓消息去翻译，当看结果，则 system 被抽出、assistant 的 `tool_calls` → `tool_use` 块、`role:'tool'` → user 轮的
   `tool_result` 块、**连续同角色合并**（Anthropic 要求交替）。
-- AC-3：`parseAnthropicResponse()` 把 `content[]` 拼成 `content`、`tool_use` → `tool_calls`、
+- AC-3：假设给 `parseAnthropicResponse()` 一份响应，当解析，则把 `content[]` 拼成 `content`、`tool_use` → `tool_calls`、
   `stop_reason`/`usage` 映射成本仓命名；形状不对或响应里带 `error` ⇒ **抛**。
-- AC-4：流式翻译器把 `content_block_delta` / `input_json_delta` / `message_delta` / `message_stop`
+- AC-4：假设给流式翻译器 `content_block_delta` / `input_json_delta` / `message_delta` / `message_stop`，当它跑完，则
   合成与 `complete()` 同形的响应（含跨块拼接的 tool 参数与两处合起来的 usage）。
-- AC-5：`LlmClient` 在 `protocol:'anthropic'` 下走 `/messages`（注入的假 `fetch`），
+- AC-5：假设 `protocol:'anthropic'`，当 `LlmClient` 发请求（注入的假 `fetch`），则走 `/messages`，
   非流式与流式都拿到同形的 `LlmResponse`（含流式 **tool_use**）；`listModels()` 如实拒绝；
   **非 2xx 走同一段处置**（429 ⇒ `LlmHttpError`，会被重试/换模型）；结构化输出档 **fail loud**；
   非 SSE 回退按各自协议解析；缺省仍走 OpenAI 面。
-- AC-6：`resolveLlmEnv` 把 `DALUO_LLM_PROTOCOL` 带出来（只写在项目 `.env` 里也算）——否则 TUI 切模型
+- AC-6：假设 `DALUO_LLM_PROTOCOL`（哪怕只写在项目 `.env` 里），当调 `resolveLlmEnv`，则把它带出来 —— 否则 TUI 切模型
   会静默丢协议。
 
 ## 不做（明确否决）

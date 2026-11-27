@@ -11,7 +11,7 @@ import { 自检, 检查spec, 检查清单, 标题行s, 必需场景的spec, MIN_
  *
  * 判据分两层：①纯判定函数对各种坏样本**真的会红**（这是闸能信的前提）；②受检清单不塌陷。
  */
-const 好文本 = '## 用户故事\n\n- 作为 A，我要 B，以便 C\n\n## 验收场景\n\n- AC-1：a\n- AC-2：b\n'
+const 好文本 = '## 用户故事\n\n- 作为 A，我要 B，以便 C\n\n## 验收场景\n\n- AC-1：假设 X，当 Y，则 Z\n- AC-2：假设 P，当 Q，则 R\n'
 const 好测试 = 'it("[AC-1] x")\nit("[AC-2] y")'
 
 describe('spec 场景闸：判定', () => {
@@ -20,7 +20,7 @@ describe('spec 场景闸：判定', () => {
   })
 
   it('★ 缺用户故事一节 ⇒ 红', () => {
-    const v = 检查spec({ file: 'x.md', 文本: '## 验收场景\n\n- AC-1：a\n- AC-2：b\n', 测试文本: 好测试 })
+    const v = 检查spec({ file: 'x.md', 文本: '## 验收场景\n\n- AC-1：假设 X，当 Y，则 Z\n- AC-2：假设 P，当 Q，则 R\n', 测试文本: 好测试 })
     expect(v.some((x: { why: string }) => x.why.includes('用户故事'))).toBe(true)
   })
 
@@ -30,9 +30,9 @@ describe('spec 场景闸：判定', () => {
   })
 
   it('★ 编号断号 / 重复 ⇒ 红（并点名该是几号）', () => {
-    const 断 = 检查spec({ file: 'x.md', 文本: 好文本.replace('- AC-2：b', '- AC-3：b'), 测试文本: '[AC-1] [AC-3]' })
+    const 断 = 检查spec({ file: 'x.md', 文本: 好文本.replace('- AC-2：假设 P，当 Q，则 R', '- AC-3：假设 P，当 Q，则 R'), 测试文本: '[AC-1] [AC-3]' })
     expect(断.some((x: { why: string }) => x.why.includes('连续'))).toBe(true)
-    const 重 = 检查spec({ file: 'x.md', 文本: 好文本.replace('- AC-2：b', '- AC-1：b'), 测试文本: '[AC-1]' })
+    const 重 = 检查spec({ file: 'x.md', 文本: 好文本.replace('- AC-2：假设 P，当 Q，则 R', '- AC-1：假设 P，当 Q，则 R'), 测试文本: '[AC-1]' })
     expect(重.some((x: { why: string }) => x.why.includes('重复'))).toBe(true)
   })
 
@@ -43,17 +43,26 @@ describe('spec 场景闸：判定', () => {
   })
 
   it('★ 验收场景只有 1 条 ⇒ 红（少于两条不叫「场景」）', () => {
-    const v = 检查spec({ file: 'x.md', 文本: 好文本.replace('- AC-2：b\n', ''), 测试文本: 好测试 })
+    const v = 检查spec({ file: 'x.md', 文本: 好文本.replace('- AC-2：假设 P，当 Q，则 R\n', ''), 测试文本: 好测试 })
     expect(v.some((x: { why: string }) => x.why.includes('至少要'))).toBe(true)
   })
 
   it('★ 代码围栏里的 AC 行不算真场景（示例代码不许冒充验收）', () => {
-    const 文本 = `${好文本}\n\`\`\`markdown\n- AC-3：示例\n\`\`\`\n`
+    const 文本 = `${好文本}\n\`\`\`markdown\n- AC-3：假设 S，当 T，则 U（示例）\n\`\`\`\n`
     expect(检查spec({ file: 'x.md', 文本, 测试文本: 好测试 }), '围栏内的 AC-3 不该被收进场景表').toEqual([])
   })
 
+  it('★ [D-02] AC 必须写成「假设/当 … 则 …」：缺前提或缺结论都要红（一行式是倒退）', () => {
+    // 缺前提（有「则」但没有「假设/当」）——正是本仓一行式 AC 的形态
+    const 缺前提 = 检查spec({ file: 'x.md', 文本: 好文本.replace('- AC-2：假设 P，当 Q，则 R', '- AC-2：覆盖判定要点名文件'), 测试文本: '[AC-1] [AC-2]' })
+    expect(缺前提.some((v) => v.why.includes('缺「假设」或「当」')), '★ 一行式 AC 必须被抓：它省掉前提').toBe(true)
+    // 缺结论（有前提但没有「则」）
+    const 缺结论 = 检查spec({ file: 'x.md', 文本: 好文本.replace('- AC-2：假设 P，当 Q，则 R', '- AC-2：假设 P，当 Q'), 测试文本: '[AC-1] [AC-2]' })
+    expect(缺结论.some((v) => v.why.includes('缺「则」')), '★ 没有「则」就不是可观测结果，只是叙述').toBe(true)
+  })
+
   it('★ 格式不达标的 AC 行 **fail loud**（`* AC-3：` 之类不许静默跳过）', () => {
-    const 文本 = 好文本.replace('- AC-2：b', 'AC-2 b（没有冒号）')
+    const 文本 = 好文本.replace('- AC-2：假设 P，当 Q，则 R', 'AC-2 b（没有冒号）')
     const v = 检查spec({ file: 'x.md', 文本, 测试文本: 好测试 })
     expect(v.some((x: { why: string }) => x.why.includes('格式不达标'))).toBe(true)
   })
@@ -128,7 +137,7 @@ describe('真跑：退出码三态（0 / 1 / 2）', () => {
     if (铺spec) {
       for (const 项 of 必需场景的spec) {
         mkdirSync(join(根, 项.spec, '..'), { recursive: true })
-        writeFileSync(join(根, 项.spec), '## 用户故事\n\n- 作为 A，我要 B，以便 C\n\n## 验收场景\n\n- AC-1：a\n- AC-2：b\n')
+        writeFileSync(join(根, 项.spec), '## 用户故事\n\n- 作为 A，我要 B，以便 C\n\n## 验收场景\n\n- AC-1：假设 X，当 Y，则 Z\n- AC-2：假设 P，当 Q，则 R\n')
         for (const f of 项.测试) {
           mkdirSync(join(根, f, '..'), { recursive: true })
           writeFileSync(join(根, f), 'it("[AC-1] a")\nit("[AC-2] b")\n')
