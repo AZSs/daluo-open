@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { buildBwrapProfileArgs, setBwrapRun, setSandboxChains, setSandboxProbe } from '../../../src/agent/tools/sandbox.ts'
 import { grepTool, globTool, rgExecForm, setRgProbe, matchGlob } from '../../../src/agent/tools/grep-glob.ts'
+import { readFileTool } from '../../../src/agent/tools/read-file.ts'
 import { createPolicy } from '../../../src/agent/policy.ts'
 import { toolMetaOf } from '../../../src/agent/tool-dispatch.ts'
 
@@ -120,7 +121,7 @@ describe('glob 截断', () => {
   it('结果超 100 → truncated/notice + 前 100', async () => {
     const repo = await tempRepo()
     for (let i = 0; i < 105; i++) await writeFile(join(repo, `f${String(i).padStart(3, '0')}.txt`), '', 'utf8')
-    const result = await globTool.run({ pattern: '*.txt', path: repo })
+    const result = await globTool.run({ ...{ pattern: '*.txt', path: repo }, cwd: repo })
     expect(result.kind).toBe('success')
     if (result.kind === 'success') {
       const out = result.output as { files: string[]; truncated: boolean; notice?: string }
@@ -140,7 +141,7 @@ describe('globTool 基本（回归）', () => {
     await mkdir(join(repo, 'node_modules'), { recursive: true })
     await writeFile(join(repo, 'node_modules', 'dep.ts'), '', 'utf8')
 
-    const result = await globTool.run({ pattern: '**/*.ts', path: repo })
+    const result = await globTool.run({ ...{ pattern: '**/*.ts', path: repo }, cwd: repo })
     expect(result.kind).toBe('success')
     if (result.kind === 'success') {
       const files = (result.output as { files: string[] }).files
@@ -157,7 +158,7 @@ describe('globTool 基本（回归）', () => {
     await mkdir(join(repo, 'docs'), { recursive: true })
     await writeFile(join(repo, 'docs', 'c.md'), '', 'utf8')
 
-    const result = await globTool.run({ pattern: '**/*', path: repo, exclude: ['**/*.md'] })
+    const result = await globTool.run({ ...{ pattern: '**/*', path: repo, exclude: ['**/*.md'] }, cwd: repo })
     expect(result.kind).toBe('success')
     if (result.kind === 'success') {
       const files = (result.output as { files: string[] }).files
@@ -171,7 +172,7 @@ describe('globTool 基本（回归）', () => {
     await writeFile(join(repo, 'a.ts'), '', 'utf8')
     await writeFile(join(repo, 'b.md'), '', 'utf8')
 
-    const result = await globTool.run({ pattern: '**/*', path: repo, exclude: ['!**/*.md', '  '] })
+    const result = await globTool.run({ ...{ pattern: '**/*', path: repo, exclude: ['!**/*.md', '  '] }, cwd: repo })
     expect(result.kind).toBe('success')
     if (result.kind === 'success') {
       const files = (result.output as { files: string[] }).files
@@ -184,7 +185,7 @@ describe('globTool 基本（回归）', () => {
     const repo = await tempRepo()
     await writeFile(join(repo, 'a.ts'), '', 'utf8')
     await writeFile(join(repo, 'b.md'), '', 'utf8')
-    const result = await globTool.run({ pattern: '**/*', path: repo })
+    const result = await globTool.run({ ...{ pattern: '**/*', path: repo }, cwd: repo })
     expect(result.kind).toBe('success')
     if (result.kind === 'success') {
       expect((result.output as { files: string[] }).files).toEqual(expect.arrayContaining(['a.ts', 'b.md']))
@@ -271,7 +272,7 @@ describe('rg 缺席兜底（spec/grep-glob.md「rg 缺席兜底」节——setRg
     await writeFile(join(repo, 'a.ts'), '', 'utf8')
     await mkdir(join(repo, 'sub'), { recursive: true })
     await writeFile(join(repo, 'sub', 'b.ts'), '', 'utf8')
-    const result = await globTool.run({ pattern: '**/*.ts', path: repo })
+    const result = await globTool.run({ ...{ pattern: '**/*.ts', path: repo }, cwd: repo })
     expect(result.kind, '兜底要把活干完，不是报环境账').toBe('success')
     if (result.kind === 'success') {
       const files = (result.output as { files: string[] }).files
@@ -349,7 +350,7 @@ describe('rg 缺席兜底（spec/grep-glob.md「rg 缺席兜底」节——setRg
     await writeFile(join(repo, 'b.md'), '', 'utf8')
     await mkdir(join(repo, 'node_modules'), { recursive: true })
     await writeFile(join(repo, 'node_modules', 'dep.ts'), '', 'utf8')
-    const result = await globTool.run({ pattern: '**/*', path: repo, exclude: ['**/*.md'] })
+    const result = await globTool.run({ ...{ pattern: '**/*', path: repo, exclude: ['**/*.md'] }, cwd: repo })
     expect(result.kind).toBe('success')
     if (result.kind === 'success') {
       const files = (result.output as { files: string[] }).files
@@ -1181,5 +1182,46 @@ describe('[AC-41] glob 兜底路径要与 rg 同口径（U-22）', () => {
     const o = r.output as { files: string[]; notice?: string }
     expect(o.files).toEqual([])
     expect(o.notice, '★ 不说破的话「查不到」会被读成「没有」').toContain('不进入')
+  })
+})
+
+// **`U-30` 跨工具契约**：审查者点名「所有测试都只验『工具 X 对自己的输入做了什么』，
+// 没有一条验『工具 A 的输出原样进工具 B』」。这两条就是补这个切面。
+describe('[AC-50] glob / grep 的输出能直接喂给 read_file（U-30）', () => {
+  it('★ glob 三种 path 形态的输出，**每一条**都能被 read_file 读到', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-xt-'))
+    dirs.push(dir)
+    await mkdir(join(dir, 'sub'), { recursive: true })
+    await writeFile(join(dir, 'a.txt'), 'A\n', 'utf8')
+    await writeFile(join(dir, 'sub', 'b.txt'), 'B\n', 'utf8')
+    // 三种形态（都以 `cwd: dir` 为会话工作目录）：绝对目录 / `.` / 相对子目录
+    for (const [名, pathArg] of [['绝对', dir], ['.', '.'], ['相对子目录', 'sub']] as const) {
+      const r = await globTool.run({ pattern: '**/*.txt', path: pathArg, cwd: dir })
+      expect(r.kind, `${名}: glob 失败`).toBe('success')
+      if (r.kind !== 'success') throw new Error(`${名}: glob 失败 ${String((r as { message?: string }).message ?? '')}`)
+      const files = (r.output as { files: string[] }).files
+      expect(files.length, `${名}: 一个都没找到`).toBeGreaterThan(0)
+      for (const f of files) {
+        // **判据落在 read_file 上**：glob 给的路径必须能原样读回来
+        const rd = await readFileTool.run({ path: f, cwd: dir })
+        expect(rd.kind, `★ glob 给的 ${JSON.stringify(f)} 喂给 read_file 成了 ${rd.kind}`).toBe('success')
+      }
+    }
+  })
+
+  it('★ 落在会话工作目录**外面**的文件 ⇒ glob 返回绝对路径（不是拼错的相对路径）', async () => {
+    const 外 = await mkdtemp(join(tmpdir(), 'daluo-out-'))
+    dirs.push(外)
+    await writeFile(join(外, 'x.txt'), 'X\n', 'utf8')
+    const r = await globTool.run({ pattern: '**/*.txt', path: 外 })
+    expect(r.kind).toBe('success')
+    if (r.kind !== 'success') throw new Error('glob 失败')
+    const files = (r.output as { files: string[] }).files
+    expect(files.length).toBeGreaterThan(0)
+    for (const f of files) {
+      expect(isAbsolute(f), `★ 外部文件必须给绝对路径，否则下游按 cwd 解析会指错（得到 ${JSON.stringify(f)}）`).toBe(true)
+      const rd = await readFileTool.run({ path: f })
+      expect(rd.kind).toBe('success')
+    }
   })
 })

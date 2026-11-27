@@ -284,3 +284,36 @@ describe('[AC-32] git_commit 的失败要能据以行动（U-16）', () => {
     if (r.kind === 'error') expect(r.message).toContain('LINT 挂了')
   })
 })
+
+// **`U-30` 跨工具契约 P0**：会话工作目录是 `ws/`、模型用相对路径编辑（落盘 `ws/x.ts`），
+// 再 `git_commit({paths:['x.ts']})` —— 修前本工具没声明 `cwdScoped`（拿不到会话工作目录），
+// 退回 `config.cwd`（仓库根）⇒ **会话真改动的那份没被提交**，用户看到「没有可提交的改动」；
+// 若根下同名文件被别人改过，就会静默提交错的那一份。
+describe('[AC-51] git_commit 按**会话工作目录**归一归属（U-30）', () => {
+  it('★ 结构门：声明了 `cwdScoped`（不声明 ⇒ dispatch 不注入会话工作目录，下面那条行为判据就只是「我手动传了 cwd」）', () => {
+    // 这条**必须**独立存在：只测行为的话，手动传 `cwd` 也能过 —— 而真实装配里那个值由 dispatch 注入，
+    // 靠的正是这个标志。上一版我就漏了它（替换静默没匹配，测试却全绿）。
+    expect(createGitCommitTool({ cwd: tmpdir() }).cwdScoped, '★ 没声明 ⇒ 归属比对退回 config.cwd').toBe(true)
+  })
+
+  it('★ 相对路径 → 提交的是会话工作目录那份，不是仓库根的同名文件', async () => {
+    const 根 = await mkdtemp(join(tmpdir(), 'daluo-u30-'))
+    const g = (...a: string[]): string => execFileSync('git', a, { cwd: 根, encoding: 'utf8' })
+    g('init', '-q'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't')
+    // 仓库根有一份同名文件（诱饵，内容不变）
+    await writeFile(join(根, 'x.ts'), 'ROOT\n')
+    g('add', '.'); g('commit', '-qm', 'init')
+    // 会话工作目录 = 根/ws，模型用相对路径 x.ts 编辑它
+    const ws = join(根, 'ws')
+    await mkdir(ws, { recursive: true })
+    await writeFile(join(ws, 'x.ts'), 'WS-EDITED\n')
+
+    const t = createGitCommitTool({ cwd: 根 })
+    // `cwd` = 会话工作目录（由 dispatch 的 cwdScoped 注入）
+    const r = await t.run({ cwd: ws, message: 'edit ws/x.ts', paths: ['x.ts'], sessionWrittenPaths: ['x.ts'] })
+    expect(r.kind, `★ 修前这里是「没有可提交的改动」：${String(r.kind === 'error' ? r.message : '')}`).toBe('success')
+    // 提交的必须是 ws/x.ts（不是根下的诱饵）
+    const 改动 = execFileSync('git', ['show', '--name-only', '--pretty=format:', 'HEAD'], { cwd: 根, encoding: 'utf8' })
+    expect(改动.split('\n').filter(Boolean), '★ 提交错文件 = 会话的劳动成果丢了、别人的改动被裹走').toEqual(['ws/x.ts'])
+  })
+})
