@@ -47,7 +47,7 @@ export const SANDBOX_CHAINS: Readonly<Record<string, readonly SandboxKind[]>> = 
 /** 各后端的强制完备度（**如实标注**，不假装 full）。 */
 const ENFORCEMENT: Readonly<Record<Exclude<SandboxKind, 'none'>, SandboxEnforcement>> = {
   seatbelt: 'partial', // 黑名单：allow default + deny 列举的破坏面 → 未列举处仍可写
-  bwrap: 'full', // 白名单挂载：未挂载处不可写，且 --unshare-net
+  bwrap: 'full', // 白名单挂载：未挂载处不可写；网络默认不隔离（`allowNetwork:false` 才加 --unshare-net）
   /**
    * **如实标 partial，不许标 full**（X1 形态，2026-09-20 第 8 轮）：ro-overlay 根树只读（写 /usr 得
    * 真 EROFS，外部核验过）+ 禁网（`--net` 内核强制）+ 新 proc 是真的；但 `/tmp`（tmpfs 可写）与
@@ -222,10 +222,12 @@ function firstLine(stderr: string): string {
  *
  * 流程（对齐 codex preflight）：fresh 形态失败且 stderr 命中 proc 指纹 ⇒ **重试一次 no-proc 形态**
  * （单点降级，不做候选链）；两形态都起不来 ⇒ `ok:false` + 失败原文 ⇒ 调用方 fail-closed。
- * 结论按 (workspace, readOnly, readOnlyRoots) 进程内缓存——同一形状只探一次。
+ * 结论按 (workspace, readOnly, readOnlyRoots, allowNetwork) 进程内缓存——同一形状只探一次。
+ * `allowNetwork` 必须进 key（2026-11-27）：否则先探过默认档、再切 `DALUO_SANDBOX_NETWORK=0` 会命中
+ * 旧的「放行」args，网关卡**静默失效**（反过来同样）。
  */
 export function probeBwrapShape(workspace: string, opts: SandboxOptions = {}): BwrapShapePlan {
-  const key = JSON.stringify([workspace, opts.readOnly === true, opts.readOnlyRoots ?? []])
+  const key = JSON.stringify([workspace, opts.readOnly === true, opts.readOnlyRoots ?? [], opts.allowNetwork !== false])
   const hit = shapeCache.get(key)
   if (hit !== undefined) return hit
   const fresh = buildBwrapProfileArgs(workspace, { ...opts, proc: 'fresh' })
@@ -520,14 +522,15 @@ export interface SandboxOptions {
    */
   proc?: 'fresh' | 'none'
   /**
-   * **放行出网**（2026-11-27，用户拍板「开吧」）：缺省 `false` = 保留 `(deny network*)`。
+   * **放行出网**（2026-11-27 用户拍板翻默认）：**缺省 `true`** = 不加 `(deny network*)` / `--unshare-net`；
+   * 显式 `false` 才禁网。
    *
-   * 为什么要这个旋钮：禁网让 `npm install` / `pip install` / `cargo fetch` **全部不可用** ——
-   * 真实项目里「先装依赖再验证」是常态，而缓存白名单只解决「已经装好」的仓。实测同题对照里
-   * 这一条直接把「修一个依赖相关 bug」变成做不到。
+   * 为什么翻：禁网让 `npm install` / `pip install` / `cargo fetch` **全部不可用** —— 真实项目里
+   * 「先装依赖再验证」是常态，而缓存白名单只解决「已经装好」的仓；连 MySQL 这类内网服务也连不出去。
+   * 环境旋钮 `DALUO_SANDBOX_NETWORK`（见 `sandbox-network.ts`）：未设置/`1`/`true` 放行，`0`/`false`/`off` 关闭。
    *
    * **风险如实记**：放行之后，模型写的命令（可能来自不可信仓库的脚本）**能外发数据、能下任意代码**。
-   * 所以它必须是**显式选择**（`DALUO_SANDBOX_NETWORK=1`），不随档位自动打开；文件面仍然照旧受限。
+   * 文件边界**不因此放松**（写档仍 deny /Users、/etc、/System、/var；只读档仍 `deny file-write*`）。
    */
   allowNetwork?: boolean
 }
@@ -535,9 +538,11 @@ export interface SandboxOptions {
 /**
  * 生成 seatbelt profile：
  * - 缺省（写档）：`allow default` + deny 破坏面（/Users、/etc、/System、/var）+ **末条 allow workspace 写**
- *   + deny network（黑名单而非白名单——seatbelt 白名单需枚举 bash 依赖，脆）⇒ **enforcement = partial**。
+ *   + 网络：默认放行；`allowNetwork:false` 才加 `(deny network*)`（黑名单而非白名单——seatbelt 白名单需
+ *   枚举 bash 依赖，脆）⇒ **enforcement = partial**。
  *   **顺序敏感**：SBPL 后写覆盖，故 allow workspace 必须**在 deny 之后**（实测：反了则 /Users 下的工作区写全被拒）。
- * - `readOnly`（只读档）：`allow default` + 字符设备写豁免 + **`deny file-write*`** + deny network ⇒ 写全拒。
+ * - `readOnly`（只读档）：`allow default` + 字符设备写豁免 + **`deny file-write*`**；网络同样默认放行、
+ *   `allowNetwork:false` 才 deny ⇒ 写全拒。
  *   对写而言是**硬拒**（与黑名单档的 partial 语义不同）。
  *   豁免仅限字符设备（写它们 = 丢弃/终端，非文件系统副作用）：无豁免时 `git log`/`git status`
  *   这类**纯读**命令会因写 `/dev/null` 整条失败（真跑实测，2026-09-14）。
@@ -581,7 +586,7 @@ export function buildSandboxProfile(workspace: string, opts: SandboxOptions = {}
     return `(version 1)
 (allow default)
 ${devWrites}
-(deny file-write*)${opts.allowNetwork === true ? '' : '\n(deny network*)'}`
+(deny file-write*)${opts.allowNetwork === false ? '\n(deny network*)' : ''}`
   }
   // **顺序关键（2026-09-14 实测修正）**：SBPL 是**后写覆盖**（后出现的同族规则胜出）。原实现把
   // `allow workspace` 放在 deny 之前 → `deny /Users` 覆盖掉它 ⇒ 工作区只要在 /Users 下（几乎所有真实
@@ -594,7 +599,7 @@ ${devWrites}
 (deny file-write* (subpath "/System"))
 (deny file-write* (subpath "/private/var"))
 (allow file-write* (subpath "${解析路径(tmpdir())}"))
-${缓存目录().map((d) => `(allow file-write* (subpath "${d}"))`).join('\n')}${缓存目录().length > 0 ? '\n' : ''}(allow file-write* (subpath "${解析路径(workspace)}"))${(opts.readOnlyRoots ?? []).map((root) => `\n(deny file-write* (subpath "${解析路径(root)}"))`).join('')}${opts.allowNetwork === true ? '' : '\n(deny network*)'}`
+${缓存目录().map((d) => `(allow file-write* (subpath "${d}"))`).join('\n')}${缓存目录().length > 0 ? '\n' : ''}(allow file-write* (subpath "${解析路径(workspace)}"))${(opts.readOnlyRoots ?? []).map((root) => `\n(deny file-write* (subpath "${解析路径(root)}"))`).join('')}${opts.allowNetwork === false ? '\n(deny network*)' : ''}`
 }
 
 /**
@@ -662,8 +667,8 @@ export function planBwrapSystemRoots(exists: (p: string) => boolean = existsSync
 export function buildBwrapProfileArgs(workspace: string, opts: SandboxOptions = {}): string[] {
   const { roots } = planBwrapSystemRoots()
   return [
-    // 禁网是缺省（`allowNetwork` 显式开才放开，见 SandboxOptions 的注释）
-    ...(opts.allowNetwork === true ? [] : ['--unshare-net']),
+    // 默认放行出网；`allowNetwork:false` 才隔离网络（见 SandboxOptions 的注释）
+    ...(opts.allowNetwork === false ? ['--unshare-net'] : []),
     ...(opts.proc === 'none' ? [] : ['--proc', '/proc']),
     '--dev', '/dev',
     ...roots.flatMap((root) => ['--ro-bind', root, root]),
@@ -789,7 +794,7 @@ export async function sandboxLaunch(
     return {
       kind: 'unshare',
       command: 'unshare',
-      args: [...unsharePrefix(opts.allowNetwork === true), '--', '/bin/bash', '-c', script, 'daluo-sb', opts.inner?.command ?? '/bin/bash', ...innerArgs],
+      args: [...unsharePrefix(opts.allowNetwork !== false), '--', '/bin/bash', '-c', script, 'daluo-sb', opts.inner?.command ?? '/bin/bash', ...innerArgs],
       detail: resolved.detail,
     }
   }

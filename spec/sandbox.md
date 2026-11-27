@@ -402,32 +402,38 @@ npm error Log files were not written due to an error writing to the directory: /
 - **`verify_work` 的独立验证者会话是最大单项**：T6 里它占 **113.8s / 152s**（75%）、T7 占 117.3s。
   这是 `A2b-5` 的设计（独立验证 ≠ 自证），但「改一行」也要付一次完整验证者会话的账，
   体感上就是「比 claudecode 慢一个数量级」。**要不要按改动规模分级，是产品决策，不是工具问题**。
-- **禁网仍然拦 `npm install` / `pip install`**：缓存与离线旋钮只让「已经装好依赖」的仓能验证，
-  首次安装依赖仍然做不了（设计取舍）。
+- ~~**禁网仍然拦 `npm install` / `pip install`**~~：2026-11-27 已翻默认放行（见下方演进节）；
+  这一条描述的是当时——缓存与离线旋钮只让「已经装好依赖」的仓能验证，首次安装做不了。
 - **模型回合效率**：T8 修完之后工具只占 8s，总时长 32.7s（claudecode 11.7s）—— 差额在模型自己的
   回合数上，不是工具的锅。
 
-## 演进：放行出网（`DALUO_SANDBOX_NETWORK=1`，2026-11-27 用户拍板）
+## 演进：默认放行出网（`DALUO_SANDBOX_NETWORK=0` 关闭，2026-11-27 用户拍板）
 
-**为什么开**：禁网让 `npm install` / `pip install` / `cargo fetch` **全部不可用** —— 而真实项目里
-「先装依赖再验证」是常态；缓存白名单（上一节）只解决「已经装好」的仓，首次安装仍然做不到。
+**为什么翻默认**：禁网让 `npm install` / `pip install` / `cargo fetch` **全部不可用**，连 MySQL 这类内网
+服务也连不出去——而「先装依赖再验证」是真实项目的常态；缓存白名单（上一节）只解决「已经装好」的仓。
+用户 2026-11-27 明确要求「执行命令时要能联网（连 MySQL、npm install 等）」，故**默认从禁网改为放行**。
 
-**怎么开**：`SandboxOptions.allowNetwork` + 环境旋钮 `DALUO_SANDBOX_NETWORK=1`（缺省**仍然禁网**）。
-三个后端各一处：
-- seatbelt：`allowNetwork` 时不写 `(deny network*)`；
-- bwrap：不写 `--unshare-net`；
-- unshare：前缀去掉 `--net`（**探针固定带 `--net`** —— 它验的是「沙箱起不起得来」，与放不放网无关，保持最严形态）。
+**语义**（`packages/core/src/agent/tools/sandbox-network.ts` 的 `沙箱出网开`，纯函数）：
+- 未设置 / `1` / `true` ⇒ **放行**（保留变量名，兼容已有 `=1` 用法；认不出的值也按默认放行——不静默把网关掉）；
+- `0` / `false` / `off` ⇒ **禁网**（大小写、空白宽容）。
 
-**顺序/配套**：出网时**不再**给 npm 加离线旋钮（上一节那条）——否则「放行」与「骗它离线」互相打架，
+**三个后端**（`SandboxOptions.allowNetwork` 缺省 `true`，显式 `false` 才禁）：
+- seatbelt：默认不写 `(deny network*)`；`allowNetwork:false` 才写；
+- bwrap：默认不写 `--unshare-net`；`false` 才写；
+- unshare：默认前缀去掉 `--net`；`false` 才加（**探针固定带 `--net`**——它验的是「沙箱起不起得来」，与放不放网无关）。
+
+**配套**：只有禁网档才给 npm 加离线旋钮（`沙箱内npm环境`）；放行时不加——否则「放行」与「骗它离线」互相打架，
 `npm install` 会直接失败，与放开的本意相反。
 
-**风险如实记**（这是本条与其它演进最大的不同）：
-- 放开之后，模型写的命令（可能来自**不可信仓库**的脚本）**能外发数据、能下任意代码**；
-- 所以它必须是**显式选择**，不随权限档自动打开；**文件面的边界一点没松动**
-  （判据里钉了：`allowNetwork` 之后 `deny file-write* (subpath "/Users")` 与只读档的写全拒仍在）。
+**风险如实记**（用户已知并接受）：
+- 模型写的命令（可能来自**不可信仓库**的脚本）**能外发数据、能下任意代码**；
+- **文件面的边界一点没松动**：写档仍有 `(deny file-write* (subpath "/Users"))` 等破坏面，只读档仍有
+  `deny file-write*`（纯函数判据与真机 profile 都钉着）。
 
-**真机读数**（2026-11-27，本机）：
-- 禁网档 `curl https://registry.npmjs.org/` ⇒ `000`（连不出去）；
-- 放行档同一条 ⇒ `200`。
+**真机读数**（2026-11-27，本机 macOS seatbelt，用 `sandboxLaunch` 起沙箱，非外层 shell）：
+- 默认档：`curl -sS -m 5 -o /dev/null -w '%{http_code}' https://registry.npmjs.org/` ⇒ `200`；
+  `nc -z 111.124.197.91 15006` ⇒ 成功（`NC:0`）；
+- `DALUO_SANDBOX_NETWORK=0`：同一条 curl ⇒ `000`（`Could not resolve host`），nc ⇒ 连不上（`NC:1`）；
+- profile：默认不含 `(deny network*)`，`=0` 时含；两档的 `deny file-write*` 断言都还在。
 
-**边界**：`DALUO_REQUIRE_SANDBOX=1` 的 fail-closed 门**不因此放宽**；放行只影响网络维度。
+**边界**：`DALUO_REQUIRE_SANDBOX=1` 的 fail-closed 门**不因此放宽**；本次只动网络默认真值，不动文件边界。
