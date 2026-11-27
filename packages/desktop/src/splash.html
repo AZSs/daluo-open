@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>大罗 · 启动中</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { height: 100%; margin: 0; background: transparent; }
+  body { display: grid; place-items: center; font-family: -apple-system, "PingFang SC", sans-serif; -webkit-user-select: none; }
+  .card {
+    width: 340px; padding: 30px 28px 26px; border-radius: 18px;
+    background: #14141a; color: #f2f1ee;
+    border: 1px solid #2a2a33; box-shadow: 0 18px 50px rgba(0, 0, 0, .45);
+    display: flex; flex-direction: column; align-items: center; gap: 14px;
+  }
+  .mark { margin: 0; font: 12px/1.15 "SF Mono", Menlo, monospace; color: #969ba2; white-space: pre; }
+  .mark .c { color: #5ad6ea; }
+  .name { font-size: 20px; letter-spacing: .12em; }
+  .hint { font-size: 12px; color: #9a9aa6; }
+  .bar { width: 120px; height: 3px; border-radius: 2px; background: #2a2a33; overflow: hidden; }
+  .bar i { display: block; width: 40%; height: 100%; border-radius: 2px; background: #c9b27c; animation: slide 1.2s ease-in-out infinite; }
+  @keyframes slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(320%); } }
+  body[data-error="1"] .bar { display: none; }
+  body[data-error="1"] .hint::after { content: "（启动失败，详情见日志）"; display: block; color: #d88; margin-top: 6px; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <pre class="mark" aria-hidden="true"><span class="c">      ✦</span>
+  ╭───────╮
+  │ · <span class="c">◆</span> · │
+╭─┴───────┴─╮
+│ ·  <span class="c">✦</span>  · <span class="c">✦</span> │
+╰───────────╯</pre>
+    <div class="name">大 罗</div>
+    <div class="bar"><i></i></div>
+    <div class="hint">正在启动宿主…</div>
+  </div>
+</body>
+</html>

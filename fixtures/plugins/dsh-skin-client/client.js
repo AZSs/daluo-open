@@ -160,6 +160,9 @@ html[data-dsh-skin] .composer input:focus-visible { outline: none; }`
       const [试穿中, set试穿中] = useState(null)
       const [滑杆, set滑杆] = useState(读滑杆)
       const [错误, set错误] = useState(null)
+      // 「验证完整性 / 全部更新」的结果条；2026-11-27 修：此前只有 set提示 没有声明，
+      // 渲染 `提示 === null` 当场 ReferenceError，整棵 React 树卸载（只剩插件挂在 body 上的壁纸）。
+      const [提示, set提示] = useState(null)
 
       useEffect(() => {
         let 活 = true

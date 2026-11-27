@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { 允许导航, 该交给系统浏览器, 一次性收尾 } from '../src/lifecycle.ts'
+import { 允许导航, 该交给系统浏览器, 一次性收尾, 可信调用 } from '../src/lifecycle.ts'
 
 /**
  * 导航锁与收尾（`spec/web-desktop-shell.md` AC-5）。
@@ -36,5 +36,18 @@ describe('桌面壳：导航锁与外链归属', () => {
     await Promise.all([收尾(), 收尾(), 收尾()])
     await 收尾()
     expect(次数).toBe(1)
+  })
+})
+
+describe('桌面壳：IPC 发送方校验', () => {
+  it('[AC-9] ★ 只接受主窗口顶层文档的调用；别的窗口 / 别的文档一律拒', () => {
+    const 主窗口 = { webContentsId: 7 }
+
+    expect(可信调用({ 发送者: 7, 文档地址: 'app://daluo/?session=a' }, 主窗口)).toBe(true)
+    // 别的窗口（例如将来开的插件窗口）不许调
+    expect(可信调用({ 发送者: 8, 文档地址: 'app://daluo/' }, 主窗口)).toBe(false)
+    // 同一个 webContents 被导航到外部页面后也不行（导航锁之外的兜底）
+    expect(可信调用({ 发送者: 7, 文档地址: 'https://example.com/' }, 主窗口)).toBe(false)
+    expect(可信调用({ 发送者: 7, 文档地址: 'about:blank' }, 主窗口)).toBe(false)
   })
 })

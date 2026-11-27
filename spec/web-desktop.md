@@ -116,7 +116,7 @@
 | 文档预览（md / 代码 / 图片 / PDF / HTML） | `packages/client/ui-sidebar-documentpreview/src/client/index.ts:79` | 缺 | **呈现**（重；PDF 需独立 worker） |
 | 停靠 / 分屏 / 浮动面板 | `packages/client/ui-dockkit/src/index.ts:68` | 缺 | **呈现** |
 | 附件上传 / 展示 / 灯箱 | `packages/client/file-upload/src/index.ts:65`（`fileUploads`） | 缺（`attachment` 零命中） | **宿主** + 呈现 |
-| 目录选择器 | `packages/api/workspace-controller/src/directory-picker.ts:46` | 缺 | **宿主**（web 先做浏览器内浏览，native 留给桌面） |
+| 目录选择器 | `packages/api/workspace-controller/src/directory-picker.ts:46` | **已做（桌面）**：preload 桥 + `dialog.showOpenDialog` + `POST /workspace` 切根；浏览器不显示按钮（2026-11-27，`spec/web-desktop-shell.md` AC-9） | **呈现**（宿主通道已有） |
 | Open In（用本机应用打开） | dsh 桌面端**自己禁用**：`apps/desktop-host/config/desktop.cordis.patch.yml:15-19` | 缺 | **不做**（见下节） |
 
 ### 8. 模型与设置

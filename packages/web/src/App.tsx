@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { archiveSession, deleteSession, fetchSessions, forkSession, interruptSession, renameSession, setSessionLabels, setSessionOrder, switchWorkspace, type SessionGroupInfo, type SessionRow, type ThreadImageData } from './api.ts'
 import { sendPrompt } from './chatSendApi.ts'
+import { 取桌面桥 } from './desktopBridge.ts'
 import { 解析目标命令 } from './goalCommand.ts'
 import type { SearchHitData } from './searchApi.ts'
 import { 分叉锚在之前, 重试去向 } from './retrySend.ts'
@@ -191,6 +192,22 @@ export function App() {
     setActiveName(null)
     setTitle('新会话')
     history.replaceState(null, '', '/')
+  }
+
+  // 桌面桥只在 Electron 壳里存在（浏览器里是 null）——按钮与动作都跟着它走，Web 端零变化。
+  const 桌面 = 取桌面桥(typeof window === 'undefined' ? undefined : window)
+
+  /** 桌面独有：系统目录选择器选工作区，选完切根并重载（与跨工作区点会话同一条收尾）。 */
+  const openFolder = (): void => {
+    if (桌面 === null) return
+    setSendError(null)
+    void 桌面.pickDirectory()
+      .then(async (目录) => {
+        if (目录 === null) return
+        await switchWorkspace(目录)
+        location.href = '/'
+      })
+      .catch((error: unknown) => { setSendError(error instanceof Error ? error.message : String(error)) })
   }
 
   /** 关页签：关的是当前 → 落到相邻页签；全关了就回新建会话。 */
@@ -411,6 +428,7 @@ export function App() {
         loading={loading}
         loadError={loadError}
         onNewChat={newChat}
+        onOpenFolder={桌面 === null ? undefined : openFolder}
         onRename={async (row, nextTitle) => {
           await renameSession(row.name, nextTitle)
           if (activeName === row.name) setTitle(nextTitle)

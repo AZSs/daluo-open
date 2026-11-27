@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { fetchGitFacts } from '../api.ts'
+import { 取桌面桥 } from '../desktopBridge.ts'
 import {
   checkoutBranch,
   fetchGitBranches,
@@ -40,6 +41,8 @@ export function EnvBar({ rightText, align }: EnvBarProps) {
   const [错误, set错误] = useState<string | null>(null)
   const [忙, set忙] = useState(false)
   const 容器 = useRef<HTMLDivElement>(null)
+  // 桌面桥只在 Electron 壳里存在；浏览器里为 null ⇒ 菜单不出现「打开文件夹…」。
+  const 桌面 = 取桌面桥(typeof window === 'undefined' ? undefined : window)
 
   useEffect(() => {
     let 活 = true
@@ -92,6 +95,23 @@ export function EnvBar({ rightText, align }: EnvBarProps) {
     set错误(null)
     try {
       await switchWorkspace(root)
+      location.reload()
+    } catch (error) {
+      set错误(错误文本(error))
+    } finally {
+      set忙(false)
+    }
+  }
+
+  /** 桌面独有：系统对话框里选/新建目录，选完直接切根（与点列表项同一条收尾）。 */
+  const 打开文件夹 = async (): Promise<void> => {
+    if (桌面 === null) return
+    set忙(true)
+    set错误(null)
+    try {
+      const 目录 = await 桌面.pickDirectory()
+      if (目录 === null) return
+      await switchWorkspace(目录)
       location.reload()
     } catch (error) {
       set错误(错误文本(error))
@@ -172,6 +192,20 @@ export function EnvBar({ rightText, align }: EnvBarProps) {
                 </button>
               ))}
               {工作区s !== null && (工作区s.workspaces ?? []).length === 0 ? <div className="env-note">还没有登记过其他工作区。</div> : null}
+              {桌面 === null ? null : (
+                <button
+                  className="env-item"
+                  role="menuitem"
+                  disabled={忙}
+                  title="打开系统对话框；可在里面新建文件夹"
+                  onClick={() => { void 打开文件夹() }}
+                >
+                  <span className="env-item-main">
+                    <span>打开文件夹…</span>
+                    <span className="path">系统对话框里可新建目录</span>
+                  </span>
+                </button>
+              )}
               <div className="env-note">切换会重建按根缓存的工具/索引；有会话在跑时会被拒绝。</div>
             </>
           ) : null}

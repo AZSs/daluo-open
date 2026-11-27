@@ -20,9 +20,11 @@ describe('sandbox 平台探测', () => {
 // ro 根来自 `planBwrapSystemRoots()` 的**宿主 FS 现实**（/usr、/bin 等存在才挂）；Windows 上没有这些 POSIX 根，
 // 计划器必然产出空 ro-bind 列表——这是环境事实，不是计划器缺陷（linux 上照跑）。
 describe.skipIf(process.platform === 'win32')('bwrap 计划器（linux，纯函数）', () => {
-  it('buildBwrapProfileArgs：禁网 + bind workspace 可写 + chdir + 只读系统', () => {
+  it('buildBwrapProfileArgs：出网默认放行 + bind workspace 可写 + chdir + 只读系统', () => {
     const args = buildBwrapProfileArgs('/ws')
-    expect(args).toContain('--unshare-net')
+    // 2026-11-27 翻默认：默认放行；显式 allowNetwork:false 才加 --unshare-net
+    expect(args).not.toContain('--unshare-net')
+    expect(buildBwrapProfileArgs('/ws', { allowNetwork: false })).toContain('--unshare-net')
     expect(args).toContain('--proc')
     expect(args).toContain('--bind')
     const bindIdx = args.indexOf('--bind')
@@ -46,10 +48,11 @@ describe.skipIf(process.platform === 'win32')('bwrap 计划器（linux，纯函�
 })
 
 describe('seatbelt profile（回归，darwin 真跑由 bash sandbox 集成覆盖）', () => {
-  it('profile 结构：allow workspace 写 + deny 破坏面/网络', () => {
+  it('profile 结构：allow workspace 写 + deny 破坏面（网络默认放行、=0 才禁）', () => {
     const p = buildSandboxProfile('/ws')
     expect(p).toContain('(allow file-write* (subpath "/ws"))')
-    expect(p).toContain('(deny network*)')
+    expect(p).not.toContain('(deny network*)')
+    expect(buildSandboxProfile('/ws', { allowNetwork: false })).toContain('(deny network*)')
   })
 })
 
@@ -77,7 +80,8 @@ describe('readOnlyRoots：只读挂进来，写不了（R16）', () => {
   })
 
   it('★ seatbelt：技能根的写 deny 必须排在 allow workspace **之后**（SBPL 后写覆盖，反了就白 deny）', () => {
-    const p = buildSandboxProfile('/ws', { readOnlyRoots: [技能根] })
+    // 用「显式关闭出网」档来验顺序：这样末尾仍有一条 `(deny network*)` 可验「没被 deny 挤到前面」
+    const p = buildSandboxProfile('/ws', { readOnlyRoots: [技能根], allowNetwork: false })
     const allowIdx = p.indexOf('(allow file-write* (subpath "/ws"))')
     const denyIdx = p.indexOf(`(deny file-write* (subpath "${技能根}"))`)
     expect(denyIdx, '要有这条 deny').toBeGreaterThan(-1)

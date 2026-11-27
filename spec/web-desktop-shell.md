@@ -32,6 +32,9 @@ Web 端已经能跑（React/Vite 产物由 `@daluo/server` 托管），但用户
 - AC-5：导航锁——只允许留在 `app://daluo/`，其它 URL 一律不加载（外链交给系统浏览器）。
 - AC-6：应用退出时宿主只 dispose 一次，且能关掉长连接（否则 SSE 让退出挂住）。
 - AC-7：打包态的前端目录解析到应用资源内的 `ui-web`，源码态解析到 `packages/web/dist`。
+- AC-8：桌面桥只在 Electron preload 注入后存在；形状不对时页面按“没有桥”处理（浏览器行为零变化）。
+- AC-9：原生目录选择只接受主窗口顶层文档的调用；取消返回 `null`、选中返回绝对路径，不可信调用**先拒且不弹窗**。
+- AC-10：壳资源（preload / splash / icon）都在主进程同目录，dev 与打包态一致。
 
 ## Solution（决策）
 
@@ -73,7 +76,7 @@ Web 端已经能跑（React/Vite 产物由 `@daluo/server` 托管），但用户
 - **单实例**：第二次启动不新开进程，把已有窗口 `show()` + `focus()` 后退出（AC 之外的壳职责，冒烟验）。
 - **导航锁**：`will-navigate` / `will-redirect` 只放行 `app://daluo/` 前缀；`setWindowOpenHandler`
   一律 deny，`http(s)` 外链交给 `shell.openExternal`（AC-5 的纯函数部分进单测）。
-- **窗口**：`contextIsolation: true`、`nodeIntegration: false`、无 preload（第一阶段不需要 renderer 侧 Node 能力）。
+- **窗口**：`contextIsolation: true`、`nodeIntegration: false`、**一个最小 preload 桥**（决策 7）。
 
 ### 决策 5：宿主复用 serve 的装配，不复制接线
 
@@ -92,6 +95,30 @@ Web 端已经能跑（React/Vite 产物由 `@daluo/server` 托管），但用户
   每一步可见；`npm run desktop:pack`）；
   Apple 签名/公证、Windows EV、自动更新属发布工程，按 `spec/web-desktop.md` §② 排低（触发条件=有真实分发对象）。
 
+### 决策 7：最小 preload 桥 = 原生目录选择
+
+页面是 `app://daluo`，原生对话框只能在主进程做，所以 preload 用 `contextBridge` 暴露**一个**方法：
+
+```
+window.daluoDesktop.pickDirectory(): Promise<string | null>
+```
+
+- **页面侧先校验形状**（`packages/web/src/desktopBridge.ts`）：没有桥、字段不是函数、返回值不是非空字符串
+  ⇒ 一律当“没有/取消”。浏览器载体上这个对象不存在，侧栏的“打开文件夹…”按钮**不出现**，Web 端零变化。
+- **主进程侧先校验发送方**（`packages/desktop/src/picker.ts` + `lifecycle.ts` 的 `可信调用`）：
+  发送者必须是主窗口的 webContents、且文档 URL 在 `app://daluo` 下；不可信的调用**先拒、不弹窗**。
+- 选中路径交给已有的 `POST /workspace` 切根（不新开切根通道），随后整页重载——与“跨工作区点会话”同一条收尾。
+
+### 决策 8：启动页与应用图标
+
+- **启动页**：宿主装配（插件/索引/终端）要几秒，期间给一个 420×330 的 `frame:false` 卡片窗口，
+  `showInactive` + `focusable:false` 不抢焦点；主窗口 `ready-to-show` 时关闭它。
+  宿主装配抛错时把错误画在启动页上（`body[data-error]`），不留一个永远转圈的窗口。
+- **图标**：源是 `.scratch/brand-mark/ref.png`（透明底、黑色祥云+明珠）。生成 1024 圆角白底 PNG + `.icns`，
+  放 `packages/desktop/assets/`；dev 态 `app.dock.setIcon(png)`，打包态覆盖
+  `Contents/Resources/electron.icns`（`Info.plist` 的 `CFBundleIconFile` 本就指它）。
+  生成脚本是一次性动作，不入构建链（避免为一张图引入 Pillow/iconutil 依赖）。
+
 ## 演进节（实测记录）
 
 - **2026-11-27 探针**（`.scratch` 外的一次性 Electron 工程，`/tmp` 下，不入库）：
@@ -108,9 +135,14 @@ Web 端已经能跑（React/Vite 产物由 `@daluo/server` 托管），但用户
      `ui-web/` 即打包态（dev 构建不拷 `ui-web`）。
   3. **打包布局**：app 代码与 `ui-web` 都在 `Contents/Resources/app/`（与 `__dirname` 同级），不在
      `Resources/` 根下。
+- **2026-11-27 桌面独有项（选择器 / 启动页 / 图标）**：
+  - dev 与打包态冒烟都读到 `桥=function`、`窗口数=1`（启动页已关）——`npm run desktop:smoke`；
+  - 图标第一次生成是**整块黑底**：`ref.png` 是 RGBA **透明底**（背景 RGB 全 0），按亮度做遮罩等于把背景
+    当黑色主体。改用 **alpha 通道**做遮罩才对；这条写进 `packages/desktop/assets` 的生成说明。
+  - 打包态 `Contents/Resources/electron.icns` 已替换、`CFBundleIconFile` 指向它（`plutil -p` 实测）。
 
 ## Out of Scope
 
 - 桌面独有功能清单（插件管理窗口、启动页、自动更新…）——见 `spec/web-desktop.md`，本 spec 不排。
 - Windows / Linux 产物；代码签名与公证；自动更新通道。
-- renderer 侧 Node 能力（preload API）：本阶段不需要；将来若要「Open In / 原生目录选择器」再单独设计。
+- renderer 侧 Node 能力：只有目录选择这一个桥；`Open In`（用本机应用打开）仍不做（`spec/web-desktop.md` 的载体边界）。
