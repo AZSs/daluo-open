@@ -80,12 +80,69 @@ export async function rgExecForm(
   return { command: launch.command, args: launch.args }
 }
 
-async function runRg(args: string[], path: string | undefined, sandbox?: SearchSandbox): Promise<string> {
+/**
+ * 数一数「被默认排除挡掉」的命中数（只在空结果时调用，`U-14`）。
+ * 走 rg 的 `--no-ignore-vcs` 不管用（我们加的是 `--glob` 负模式，不是 ignore 文件）——
+ * 所以直接对 `node_modules` / `.git` 各跑一次**去掉默认排除**的 `--files`，数出来。
+ * 失败一律当作 0（这只是提示，不是真相）。
+ */
+async function 数被默认排除的命中(pattern: string, path: string | undefined, sandbox?: SearchSandbox): Promise<number> {
+  // **只在 pattern 自己点名了被排除目录时才数**（`U-14`）：`node_modules` 下的 glob 返回空是最常见的困惑，
+  // 而「一个根本不存在的后缀返回空」不需要这段解释。
+  // **只用一个 include glob**：rg 的多个 `--glob` 是**或**关系，把它和一个目录 glob 一起给会变成
+  // 「那个目录里所有文件都算命中」（实测假阳性：不存在的后缀也报「还有 1 个匹配」）。
+  const 相关 = 默认排除目录.filter((d) => pattern.includes(d))
+  if (相关.length === 0) return 0
+  // **`**/` 前缀是必须的**（与上面 `ignore` 同一条理由）：绝对搜索根下 `node_modules/**` 不匹配
+  const 变体 = [...new Set([pattern, pattern.startsWith('**') ? pattern : `**/${pattern}`])]
+  let 最多 = 0
+  for (const g of 变体) {
+    try {
+      const stdout = await runRg(['--files', '--hidden', '--glob', g], path, sandbox, true)
+      const n = stdout.split('\n').filter((l) => l.trim() !== '').length
+      最多 = Math.max(最多, n)
+    } catch {
+      // 提示性质，失败不影响结果
+    }
+  }
+  return 最多
+}
+
+/** 默认排除的两种目录（模型看不到它们被排除 ⇒ 空结果时必须说破，见 `U-14`）。 */
+export const 默认排除目录 = ['node_modules', '.git'] as const
+
+/**
+ * 把 rg / 文件系统的失败归成**模型能据以行动**的几类（`U-14`）。
+ * 判据来自 `stderr` 文本与 `errno` 码，而不是「反正是失败了」—— 消息不清楚时模型只会重试同一条。
+ */
+function 分类搜索失败(error: unknown, args: readonly string[], searchPath: string): string {
+  const stderr = String((error as { stderr?: unknown }).stderr ?? '')
+  const code = (error as { code?: unknown }).code
+  const 模式 = args.find((a, i) => args[i - 1] === '--glob') ?? ''
+  if (/unclosed character class|error parsing glob|invalid glob/u.test(stderr)) {
+    const 详 = stderr.split('\n').find((l) => l.includes('glob')) ?? ''
+    return `glob 模式写错了：\`${模式}\`${详 === '' ? '' : `（rg 说：${详.trim()}）`}。改成合法模式再试，例如 \`**/*.ts\` / \`src/**/*.{ts,tsx}\`。`
+  }
+  if (code === 'ENOENT' || /No such file or directory/u.test(stderr)) {
+    return `搜索路径不存在（${searchPath}）。先用 bash 的 ls 确认目录，或换个 path。`
+  }
+  if (/Permission denied|os error 13/u.test(stderr)) {
+    const 行 = stderr.split('\n').find((l) => l.includes('Permission denied')) ?? ''
+    return `没有读取权限：${行.trim() || '部分路径不可读'}。换一个有权限的 path，或用 bash 看具体是谁挡的。`
+  }
+  if (code === 'ETIMEDOUT' || /timed? ?out/iu.test(stderr)) {
+    return `搜索超时（${String(SEARCH_TIMEOUT_MS / 1000)}s）。缩小 path 或把 pattern 写窄一点再试。`
+  }
+  const 首行 = stderr.split('\n').find((l) => l.trim() !== '') ?? (error instanceof Error ? error.message : String(error))
+  return `搜索失败：${首行.trim()}`
+}
+
+async function runRg(args: string[], path: string | undefined, sandbox?: SearchSandbox, 不排除默认 = false): Promise<string> {
   // 调用方已确认 rg 在场（hasRg 分流：不在场走兜底，根本到不了这里）
   // 围栏里 cwd=workspace（bwrap --chdir）：注入了沙箱时缺省搜索根就用它（进程 cwd 不一定等于工作区）
   const searchPath = path ?? sandbox?.workspace ?? process.cwd()
   // 显式忽略 node_modules/.git（递归匹配任意层级——绝对 path 下 !node_modules/** 不生效，须 !**/node_modules/**）
-  const ignore = ['--glob', '!**/node_modules/**', '--glob', '!**/.git/**']
+  const ignore = 不排除默认 ? [] : ['--glob', '!**/node_modules/**', '--glob', '!**/.git/**']
   try {
     const form = await rgExecForm([...args, ...ignore, searchPath], sandbox)
     const { stdout } = await execFileAsync(form.command, form.args, {
@@ -97,7 +154,13 @@ async function runRg(args: string[], path: string | undefined, sandbox?: SearchS
     // rg 无命中 exit code 1（合法非错误）→ 返回空；其他错误（如 rg 崩溃/路径不存在）上抛
     const code = (error as { code?: number }).code
     if (code === 1) return ''
-    throw error
+    /**
+     * **错误要说人话，别把 argv 与 rg 的原始 stderr 端给模型**（`U-14`，2026-11-27 对抗审查）。
+     * 第一版上抛 `execFile` 的原始 error ⇒ 模型看到的是一整条 `Command failed: rg --files …` 的 argv
+     * （其中还夹着它**没写过的默认排除**），也看不出是「pattern 非法」「路径不存在」还是「没权限」。
+     * 这与 `bash` 里 `exit code: ENOENT` 同一类：**消息让人误判，比报错本身更坏**。
+     */
+    throw new Error(分类搜索失败(error, args, searchPath))
   }
 }
 
@@ -973,6 +1036,22 @@ export const globTool: Tool = {
         const root = rawPath ? searchPath : (sandbox?.workspace ?? searchPath)
         all = await nodeGlob(root, pattern, excludes)
       }
+      /**
+       * **默认排除把结果清空了要说破**（`U-14`）：`node_modules` / `.git` 是**工具自己**加的排除，
+       * 模型从没写过它们。不声明的话「`node_modules/**` 返回空」会被读成「那里没有文件」——
+       * 而事实上文件都在，只是被静默滤掉了。
+       *
+       * 判法只在**空结果**时做一次额外统计（不改变正常路径的开销）：若被默认排除的目录里
+       * 确实有匹配项，就明说「被默认排除挡了多少」并给出口。
+       */
+      let 默认排除提示: string | undefined
+      if (all.length === 0 && (await hasRg())) {
+        const 被挡 = await 数被默认排除的命中(pattern, rawPath, sandbox)
+        if (被挡 > 0) {
+          默认排除提示 = `结果为空，但 ${默认排除目录.join(' / ')} 里还有 ${String(被挡)} 个匹配 —— `
+            + '它们被**工具的默认排除**滤掉了（不是不存在）。真要找它们：用 bash 的 `rg --no-ignore` 或 `find`'
+        }
+      }
       const truncated = all.length > GLOB_MAX_RESULTS
       const files = truncated ? all.slice(0, GLOB_MAX_RESULTS) : all
       const output = {
@@ -981,6 +1060,7 @@ export const globTool: Tool = {
         ...(truncated
           ? { notice: `结果已截断（前 ${GLOB_MAX_RESULTS}）。用更精确的 pattern/path 缩小范围。` }
           : {}),
+        ...(默认排除提示 === undefined ? {} : { notice: 默认排除提示 }),
       }
       return { kind: 'success', output }
     } catch (error) {
