@@ -7,6 +7,7 @@
  */
 import { readFile, stat } from 'node:fs/promises'
 import type { Tool } from '../tool.ts'
+import { 解析路径 } from './agent-path.ts'
 import { READ_FILE } from './names.ts'
 import { fileHash } from '../content-hash.ts'
 import { 侧车路径 } from '../tool-result-budget.ts'
@@ -76,6 +77,8 @@ export const readFileTool: Tool = {
   name: READ_FILE,
   readOnly: true,
   pathScoped: true,
+  /** 相对路径以**会话工作目录**为基点（`U-30`：与 glob/grep 的输出基准、policy 的执行基点同一个值）。 */
+  cwdScoped: true,
   present: (input) => ({ title: `读文件：${String(input.path ?? input.file_path ?? '')}`, kind: 'file-read' }),
   fileAccess: { op: 'read' },
   // dispatch 级截止（spec/tool-registry.md 演进）：fs 类工具链上没有任何内部超时——
@@ -107,7 +110,11 @@ export const readFileTool: Tool = {
   },
   async run(input) {
     // path/offset/limit 基础类型已由 dispatch 层 schema 校验（tools.md 校验收敛）
-    const path = input.path as string
+    // **类型校验不许省**：绕过 dispatch 传 undefined ⇒ `resolve()` 直接崩（工具契约是「任何输入都返回 ToolOutcome」）
+    if (typeof input.path !== 'string' || input.path.trim() === '') {
+      return { kind: 'error', message: `${READ_FILE}: path 必须是非空字符串` }
+    }
+    const path = 解析路径(input.path, input)
     try {
       const size = (await stat(path)).size
       const offset = typeof input.offset === 'number' && input.offset >= 1 ? Math.floor(input.offset) : undefined

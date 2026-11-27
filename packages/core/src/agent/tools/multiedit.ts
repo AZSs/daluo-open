@@ -6,6 +6,7 @@
  */
 import { readFile } from 'node:fs/promises'
 import type { Tool } from '../tool.ts'
+import { 解析路径 } from './agent-path.ts'
 import { EDIT, MULTIEDIT, READ_FILE } from './names.ts'
 import { 串行写, 原子写文件 } from './atomic-write.ts'
 import { applyEdits, type EditOp } from './edit-core.ts'
@@ -15,6 +16,8 @@ export const multieditTool: Tool = {
   name: MULTIEDIT,
   readOnly: false,
   pathScoped: true,
+  /** 相对路径以**会话工作目录**为基点（`U-30`；此前每个 `edits[].path` 直接落 `process.cwd()`）。 */
+  cwdScoped: true,
   fileAccess: { op: 'edit' },
   // dispatch 级截止（spec/tool-registry.md 演进）：fs 类无内部超时，且 multiedit 一批可能写多文件 → 给宽一点
   timeoutMs: 60_000,
@@ -51,7 +54,7 @@ export const multieditTool: Tool = {
       if (!e || typeof e.path !== 'string' || typeof e.old_string !== 'string' || typeof e.new_string !== 'string') {
         return { kind: 'error', message: `${MULTIEDIT}: 第 ${i + 1} 处编辑缺 path/old_string/new_string` }
       }
-      edits.push({ path: e.path, op: { old_string: e.old_string, new_string: e.new_string, replace_all: e.replace_all === true } })
+      edits.push({ path: 解析路径(e.path, input), op: { old_string: e.old_string, new_string: e.new_string, replace_all: e.replace_all === true } })
     }
     if (edits.length === 0) return { kind: 'error', message: `${MULTIEDIT}: edits 不能为空` }
 

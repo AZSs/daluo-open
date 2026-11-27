@@ -6,6 +6,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { basename, join, relative, resolve, isAbsolute } from 'node:path'
+import { existsSync } from 'node:fs'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import type { Tool } from '../tool.ts'
 import { sandboxLaunch } from './sandbox.ts'
@@ -1004,7 +1005,30 @@ export const globTool: Tool = {
   async run(input) {
     const pattern = input.pattern as string
     const rawPath = typeof input.path === 'string' ? input.path : undefined
-    const searchPath = rawPath ? resolve(rawPath) : process.cwd()
+    /**
+     * **基准必须是「会话工作目录」而不是 `process.cwd()`**（`U-30`，跨工具契约对抗抓到的 P0）。
+     *
+     * 两处必现的断链，根因同一个 —— 工具 A 的输出基准与工具 B 的输入基准不一致：
+     * ① `glob({path:"<绝对外部目录>"})` 返回的是**相对 searchPath** 的路径（`sub/x.ts`），
+     *    而 `read_file`/`edit` 按 `cwd` 解析 ⇒ `ENOENT`（实测）；
+     * ② 不给 `path` 时本工具忽略 policy 注入的 `cwd`，直接用 `process.cwd()` ——
+     *    会话在别处时它会列出**工作目录之外**的文件，而 `read_file` 同参只看会话工作目录。
+     *
+     * 现在统一：`基点` = 注入的会话工作目录（没有就 `process.cwd()`）；
+     * `path` 相对它解析，**输出也相对它**（落在它外面就返回绝对路径，至少不会指错文件）。
+     */
+    const 基点 = typeof (input as { cwd?: unknown }).cwd === 'string' && (input as { cwd?: string }).cwd !== ''
+      ? resolve((input as { cwd: string }).cwd)
+      : process.cwd()
+    const searchPath = rawPath ? resolve(基点, rawPath) : 基点
+    /**
+     * **输出基准只有一个**（`U-30`）：一律相对**会话工作目录**；落在它外面就返回绝对路径。
+     * 见上面 `基点` 那段注释里的两条断链。
+     */
+    const 输出路径 = (abs: string): string => {
+      const r = relative(基点, abs).replaceAll('\\', '/')
+      return r === '' || r.startsWith('..') ? abs.replaceAll('\\', '/') : r
+    }
     const sandbox = (input as { sandbox?: SearchSandbox }).sandbox
     // exclude 归一成数组：模型常直接写 rg 风格的多项 --glob（真实日志里它为此绕去 bash 手搓 rg）
     const rawExclude = input.exclude
@@ -1017,17 +1041,26 @@ export const globTool: Tool = {
         // --files --sort=modified --hidden：rg 原生 mtime 升序 → 反转得最新在前（取向记录见 spec/grep-glob.md）
         const stdout = await runRg(
           ['--files', '--sort=modified', '--hidden', '--glob', pattern, ...excludes.flatMap((e) => ['--glob', e])],
-          rawPath,
+          /**
+           * **必须传解析后的绝对 `searchPath`，不能传原始 `path`**（`U-30`）：`path: '.'` 原样交给 rg
+           * 时它按 **`process.cwd()`** 解释 —— 会话工作目录与进程 cwd 不同时，它会去搜**错的目录**
+           * （实测：`cwd=<临时目录>` + `path='.'` 列出的却是本仓根的文件）。
+           */
+          searchPath,
           sandbox,
         )
-        // 统一转相对 searchPath（rg 输出可能是 ./ 相对或绝对——agent 据此 read_file/edit）
+        // 统一转相对基点（rg 输出可能是 ./ 相对或绝对——agent 据此 read_file/edit）
         all = stdout.split('\n')
           .filter((l) => l.trim())
           .map((l) => {
-            const abs = isAbsolute(l) ? l : resolve(searchPath, l)
-            // 统一正斜杠：agent 面路径一律 POSIX 形态（Windows 的 relative() 给反斜杠，
-            // 会让模型面路径与本项目文档/提示词里的写法不一致，也让测试无法跨平台断言）
-            return relative(searchPath, abs).replaceAll('\\', '/')
+            /**
+             * rg 的输出形态取决于它拿到的根是相对还是绝对：给相对根时它给**cwd 相对**、给绝对根时给
+             * **根相对**。所以这里不能盲信一种 —— 先按「相对 searchPath」解，再按「相对 基点」兜底，
+             * 只认**真存在**的那个（都不存在就按前者，让后面的报错说出真相）。
+             */
+            const 候选 = isAbsolute(l) ? [l] : [resolve(searchPath, l), resolve(基点, l)]
+            const abs = 候选.find((c) => existsSync(c)) ?? 候选[0]!
+            return 输出路径(abs)
           })
           .reverse() // mtime 升序 → 最新在前
       } else {
@@ -1046,7 +1079,7 @@ export const globTool: Tool = {
         } catch {
           return { kind: 'error', message: `搜索路径不存在（${root}）。先用 bash 的 ls 确认目录，或换个 path。` }
         }
-        all = await nodeGlob(root, pattern, excludes)
+        all = (await nodeGlob(root, pattern, excludes)).map((r) => 输出路径(resolve(root, r)))
       }
       /**
        * **默认排除把结果清空了要说破**（`U-14`）：`node_modules` / `.git` 是**工具自己**加的排除，

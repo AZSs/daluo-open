@@ -62,6 +62,15 @@ interface 检查 {
   id: string
   名: string
   跑: (仓根: string) => Promise<判定>
+  /**
+   * **时序敏感 ⇒ 失败后重试**（`U-30`）。
+   *
+   * 为什么需要：这条闸会被 `check:gates` 与另外 24 个闸**并发**真跑；起子进程、等 SIGKILL 收尸、
+   * 300ms 超时交接这些事在高负载下会慢一拍，于是正控拿到 `exit 1`、G2 判「这闸会挡住合法提交」。
+   * 但**它们断言的性质是稳定的**（「最终没有残留」「超时真的转后台」），不稳定的只是时序 ⇒
+   * 重试一次是对的修法，把判据放宽成「大概对」才是错的。
+   */
+  可重试?: true
 }
 
 /** 真机验收的检查清单（顺序与 `spec/tools.md` 的验收表一致，便于对读）。 */
@@ -140,6 +149,7 @@ export const 检查们: readonly 检查[] = [
   },
   {
     id: 'task-stop-session-scope',
+    可重试: true,
     名: 'task_stop 会话收窄 / 空 ID 报错 / 接受 bash: 前缀',
     跑: async () => {
       const { taskStopTool } = await import('../packages/core/src/agent/tools/task.ts')
@@ -272,6 +282,7 @@ export const 检查们: readonly 检查[] = [
   },
   {
     id: 'bash-timeout-handoff',
+    可重试: true,
     名: 'bash 超时交接 ⇒ 带 handedOff + 点名超时',
     跑: async () => {
       const { bashTool } = await import('../packages/core/src/agent/tools/bash.ts')
@@ -288,6 +299,7 @@ export const 检查们: readonly 检查[] = [
   },
   {
     id: 'bash-grandchild-reaped',
+    可重试: true,
     名: 'bash task_stop 把忽略 SIGTERM 的孙进程也收掉',
     跑: async () => {
       const { bashTool } = await import('../packages/core/src/agent/tools/bash.ts')
@@ -301,14 +313,23 @@ export const 检查们: readonly 检查[] = [
       if (id === undefined) return { 通过: false, 证据: '没能起后台任务' }
       await new Promise<void>((r) => setTimeout(r, 300))
       await taskStopTool.run({ task_id: id })
-      await new Promise<void>((r) => setTimeout(r, 1600))
+      /**
+       * **轮询而不是固定睡眠**（`U-30`）：第一版等 1.6 秒后看 `ps`，在 `check:gates` **并发跑 25 个闸**
+       * 时不够 —— 高负载下 SIGKILL 的收尸会更慢，于是正控拿到 `exit 1`，G2 判「这个闸会挡住合法提交」。
+       * 固定睡眠是拿常数赌机器，轮询才是判据本身（「最终没有残留」）。
+       */
+      const 限 = Date.now() + 8000
       let 残 = ''
       try {
-        残 = execFileSync('ps', ['-Ao', 'command='], { encoding: 'utf8' }).split('\n').filter((l) => l.includes(标)).join('\n')
+        for (;;) {
+          残 = execFileSync('ps', ['-Ao', 'command='], { encoding: 'utf8' }).split('\n').filter((l) => l.includes(标)).join('\n')
+          if (残 === '' || Date.now() > 限) break
+          await new Promise<void>((r) => setTimeout(r, 200))
+        }
       } catch {
         return { 跳过: '取不到 ps' }
       }
-      return { 通过: 残 === '', 证据: 残 === '' ? 'ps 残留 0' : 残.slice(0, 80) }
+      return { 通过: 残 === '', 证据: 残 === '' ? 'ps 残留 0（轮询确认）' : 残.slice(0, 80) }
     },
   },
   {
@@ -423,10 +444,17 @@ async function main(): Promise<void> {
   const 结果: 检查结果[] = []
   for (const 检 of 检查们) {
     let r: 判定
-    try {
-      r = await 检.跑(根)
-    } catch (e) {
-      r = { 通过: false, 证据: `抛异常：${e instanceof Error ? e.message : String(e)}` }
+    /** 时序敏感的最多试 3 次（第 1 次 + 重试 2 次）；其余只试一次。 */
+    const 上限 = 检.可重试 === true ? 3 : 1
+    for (let 第 = 1; ; 第 += 1) {
+      try {
+        r = await 检.跑(根)
+      } catch (e) {
+        r = { 通过: false, 证据: `抛异常：${e instanceof Error ? e.message : String(e)}` }
+      }
+      const 失败 = '通过' in r && !r.通过
+      if (!失败 || 第 >= 上限) break
+      await new Promise<void>((res) => setTimeout(res, 400))
     }
     // **故障注入**（只给闸的自我验证用）：把指定那条强制判失败，证明这闸真能红
     if (fault !== undefined && 检.id === fault) r = { 通过: false, 证据: `（故障注入：--fault=${fault}）` }

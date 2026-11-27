@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises'
 import type { Tool } from '../tool.ts'
 import { 串行写, 原子写文件 } from './atomic-write.ts'
 import { 解码文本, 解码可写回, 有BOM, 文件字符集声明, 编码回原样 } from '../../net/charset.ts'
+import { 解析路径 } from './agent-path.ts'
 import { READ_FILE, WRITE_FILE } from './names.ts'
 
 export const writeFileTool: Tool = {
@@ -11,6 +12,8 @@ export const writeFileTool: Tool = {
   present: (input) => ({ title: `写文件：${String(input.path ?? input.file_path ?? '')}`, kind: 'file-write' }),
   readOnly: false,
   pathScoped: true,
+  /** 相对路径以**会话工作目录**为基点（`U-30`）。 */
+  cwdScoped: true,
   fileAccess: { op: 'write' },
   // dispatch 级截止（spec/tool-registry.md 演进）：fs 类工具链上没有任何内部超时——
   // read/write 走 fs/promises（不认 AbortSignal），读到 FIFO 之类特殊文件会永久挂住 run（探针见 spec/compat-guards.md §3）。
@@ -27,7 +30,7 @@ export const writeFileTool: Tool = {
   },
   async run(input) {
     // path/content 由 dispatch 层 schema 校验保证（tools.md 校验收敛，run 不重复 typeof）
-    const path = input.path as string
+    const path = 解析路径(input.path as string, input)
     /**
      * **类型校验不许省**（`U-29`）：`input.content as string` 之后我对它调 `.includes()`
      * ⇒ 直接调用（绕过 dispatch 的 zod）传 `undefined` 会崩在自己手里。
@@ -51,25 +54,6 @@ export const writeFileTool: Tool = {
      * 认不出/不支持（GBK 等 Node 没有编码器）⇒ **fail loud、一个字节不动**（宁可不写，不能写坏）。
      * 目标不存在（新建）⇒ UTF-8、无 BOM。
      */
-    let 载荷: string | Buffer = content
-    try {
-      const 原字节 = await readFile(path).catch(() => undefined)
-      if (原字节 !== undefined) {
-        const 解码 = 解码文本(原字节, 文件字符集声明(path, 原字节))
-        if (!解码可写回(解码)) {
-          return {
-            kind: 'error',
-            message:
-              `${WRITE_FILE}: ${path} 的编码无法安全写回（${解码.如实 ?? `检测到 ${解码.编码}`}）—— `
-              + '按 UTF-8 写回会把它变成乱码（GBK 文件里 `<meta charset>` 还写着 gbk 那种自相矛盾）。本次**没有改动**。'
-              + `改法：先用 bash 的 \`iconv -f <编码> -t utf-8\` 转成 UTF-8 再写，或用 ${WRITE_FILE} 重建一份**新路径**的 UTF-8 文件。`,
-          }
-        }
-        载荷 = 编码回原样(content, 解码.编码, 有BOM(原字节, 解码.编码))
-      }
-    } catch (error) {
-      return { kind: 'error', message: error instanceof Error ? error.message : String(error) }
-    }
     /**
      * **写进去就读不回来的内容要拦**（`U-29`，P2）：`read_file` 在**字节**上判 NUL 并拒绝读回，
      * 所以 `write_file` 写含 NUL 的内容 = 造一个自己读不回来的文件（往返不可逆）。要看二进制请用 bash。
@@ -82,8 +66,29 @@ export const writeFileTool: Tool = {
       }
     }
     try {
-      // 串行 + 原子（`G2-38/39`）：同路径的并发写不互相截断、也不留半截文件
-      await 串行写(path, async () => { await 原子写文件(path, 载荷) })
+      /**
+       * **「读编码 → 编码 → 原子写」必须整段在同一把锁里**（`U-30`）：
+       * 第一版把「读原字节判编码」放在 `串行写` 外面，于是并发的多份写各自先读、再依次拿锁 ——
+       * 读的先后与写的先后脱钩，终态不再等于「最后提交的那份」
+       * （`atomic-write.test.ts` 的「并发整份写：终态是最后提交的那份」当场抓到，9 版 vs 11 版）。
+       */
+      await 串行写(path, async () => {
+        let 载荷: string | Buffer = content
+        const 原字节 = await readFile(path).catch(() => undefined)
+        if (原字节 !== undefined) {
+          const 解码 = 解码文本(原字节, 文件字符集声明(path, 原字节))
+          if (!解码可写回(解码)) {
+            throw new Error(
+              `${WRITE_FILE}: ${path} 的编码无法安全写回（${解码.如实 ?? `检测到 ${解码.编码}`}）—— `
+              + '按 UTF-8 写回会把它变成乱码（GBK 文件里 `<meta charset>` 还写着 gbk 那种自相矛盾）。本次**没有改动**。'
+              + `改法：先用 bash 的 \`iconv -f <编码> -t utf-8\` 转成 UTF-8 再写，或用 ${WRITE_FILE} 重建一份**新路径**的 UTF-8 文件。`,
+            )
+          }
+          载荷 = 编码回原样(content, 解码.编码, 有BOM(原字节, 解码.编码))
+        }
+        // 串行 + 原子（`G2-38/39`）：同路径的并发写不互相截断、也不留半截文件
+        await 原子写文件(path, 载荷)
+      })
       return { kind: 'success', output: `已写入 ${path}` }
     } catch (error) {
       return { kind: 'error', message: error instanceof Error ? error.message : String(error) }

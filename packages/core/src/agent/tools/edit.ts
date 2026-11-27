@@ -5,6 +5,7 @@
  */
 import { readFile } from 'node:fs/promises'
 import type { Tool } from '../tool.ts'
+import { 解析路径 } from './agent-path.ts'
 import { EDIT, READ_FILE, WRITE_FILE } from './names.ts'
 import { applyEdits } from './edit-core.ts'
 import { 串行写, 原子写文件 } from './atomic-write.ts'
@@ -15,6 +16,8 @@ export const editTool: Tool = {
   present: (input) => ({ title: `改文件：${String(input.path ?? input.file_path ?? '')}`, kind: 'file-edit' }),
   readOnly: false,
   pathScoped: true,
+  /** 相对路径以**会话工作目录**为基点（`U-30`）。 */
+  cwdScoped: true,
   fileAccess: { op: 'edit' },
   // dispatch 级截止（spec/tool-registry.md 演进）：fs 类工具链上没有任何内部超时——
   // read/write 走 fs/promises（不认 AbortSignal），读到 FIFO 之类特殊文件会永久挂住 run（探针见 spec/compat-guards.md §3）。
@@ -33,7 +36,7 @@ export const editTool: Tool = {
     required: ['path', 'old_string', 'new_string'],
   },
   async run(input) {
-    const path = input.path as string
+    const path = 解析路径(input.path as string, input)
     const oldString = input.old_string as string
     const newString = input.new_string as string
     const replaceAll = input.replace_all === true

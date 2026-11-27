@@ -158,6 +158,19 @@ export function createGitCommitTool(config: GitCommitToolConfig): Tool {
     shell: true,
     // 归属由 dispatch 注入（本会话写过的文件，从事件日志推导）
     ownershipScoped: true,
+    /**
+     * **必须拿到会话工作目录**（`U-30`，跨工具契约对抗抓到的 P0）。
+     *
+     * 现场：会话工作目录是 `ws/`、模型用相对路径 `x.ts` 编辑（落盘到 `ws/x.ts`），
+     * 再 `git_commit({paths:['x.ts']})` —— 本工具 `norm()` 用 `injected.cwd ?? config.cwd` 归一，
+     * 而它**没声明 `cwdScoped`**（dispatch 不会注入）⇒ 退回 `config.cwd`（仓库根）
+     * ⇒ 比对的是**根下的同名文件**。实测：会话真正改动的那份**没被提交**，用户看到的却是
+     * 「这几个文件没有可提交的改动」；若根下同名文件被别人改过，就会**静默提交错的那一份**。
+     *
+     * 三套基准（`sessionWrittenPaths` 的模型原文路径 / `edit` 落盘的执行基点 / 这里归一的
+     * `config.cwd`）声明它之后统一到会话工作目录。
+     */
+    cwdScoped: true,
     description:
       '把**本会话改过的文件**提交到 git。params.paths 必须显式点名，且只能是本会话写过的文件（多了/少了都会被拒）。' +
       '不推送、不改分支、不做 stash——那些是用户的动作。凭据/密钥类文件一律拒。',

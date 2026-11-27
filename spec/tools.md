@@ -701,3 +701,53 @@ claudecode 5/5，22.6s / 10 次。
 **判据**：`[AC-48]`（编码与行尾 5 条）+ `[AC-49]`（`cat` 与 read_file 同源）。**变异 6/6 全红**，
 其中「edit 精确路不规整行尾」第一版**不红**（形态 B 靠「补尾换行」就过了）⇒ 补了「`new_string`
 内含多行 LF」那条才红 —— 又一个「判据看着严、其实没钉住」的例子。
+
+## 演进：其余 14 个工具的跨工具契约（2026-11-27，`U-30`）
+
+继四核心工具之后，对**其余 14 个工具**做着同样的「工具 A 的输出能不能原样喂给工具 B」核查。
+这一轮挖出的**两条 P0 都不是某个工具算错了什么，而是「基准各说各的」**。
+
+### 根因只有一个：谁解释相对路径
+
+| 环节 | 用什么基准 | 后果 |
+|---|---|---|
+| `glob` 的输出 | **`searchPath`**（随 `path` 形态而变） | `path` 给绝对目录时返回 `sub/x.ts` ⇒ `read_file` 按 cwd 解 ⇒ `ENOENT` |
+| `grep` / `glob` 的搜索根 | `process.cwd()`（**忽略 poliy 注入的 `cwd`**） | 会话在别处时会列出**工作目录之外**的文件 |
+| `read_file` / `edit` / `write_file` / `multiedit` 的输入 | **`process.cwd()`**（根本没有「会话工作目录」概念） | HTTP server 的 `opts.cwd` ≠ 进程 cwd 时，它们在错的目录里干活**且不报错** |
+| `git_commit` 的归属比对 | `injected.cwd ?? config.cwd`，而它**没声明 `cwdScoped`**（拿不到会话工作目录）⇒ 退回 `config.cwd` | 会话改 `ws/x.ts`、提交 `paths:['x.ts']` ⇒ **会话的劳动成果没被提交**，用户看到「没有可提交的改动」；根下同名文件若被别人改过就会被**静默提交错的那一份** |
+
+### 修法：一个共享解析器 + 一个标志
+
+新增 `packages/core/src/agent/tools/agent-path.ts`：
+`会话工作目录(input)` 取 dispatch 注入的 `cwd`（取自 fold，**与 policy 的执行基点是同一个值**），
+`解析路径(path, input)` 绝对路径原样、相对路径以它为基点。
+
+- `read_file` / `edit` / `write_file` / `multiedit` / `git_commit` 全部声明 **`cwdScoped: true`**，
+  并走 `解析路径`——**这是它们此前缺的那个概念**；
+- `grep` / `glob` 的搜索根与**输出**统一到同一个基点：落在基点外面就返回**绝对路径**
+  （宁可变长，也不能给一个下游会解错的相对路径）；
+- `glob` 把**解析后的绝对 `searchPath`** 传给 rg（原来传原始 `path`，`path:'.'` 时 rg 会去搜**进程 cwd**）。
+
+### 附带修掉的两处
+
+- `write_file` 的「读编码 → 编码 → 原子写」**必须整段在串行锁内**：第一版把读编码放在锁外，
+  并发的多份写各自先读、再依次拿锁 ⇒ 终态不再等于「最后提交的那份」
+  （`atomic-write.test.ts` 的并发整份写当场抓到：第 9 版 vs 第 11 版）。
+- `check:verify-tools` 里判 `ps` 残留的那条**改成轮询**（原来是「等 1.6 秒」）：`check:gates` 并发跑 25 个闸时
+  固定睡眠不够，正控会拿到 `exit 1`——**固定睡眠是拿常数赌机器，轮询才是判据本身**。
+
+### 判据
+
+`[AC-50]`（glob 三种 `path` 形态的输出逐条喂 `read_file` · 工作目录外必须给绝对路径）+
+`[AC-51]`（`git_commit` 提交的是会话工作目录那份 · **结构门：声明了 `cwdScoped`**）。
+**变异 4/4 全红**。
+
+`[AC-51]` 的结构门是**必须**的：第一版只写了行为判据，而我在写它时手动传了 `cwd`
+——即使源码里那个标志**根本没加上**，测试也全绿。这正是「判据看着严、其实没钉住」的又一例。
+
+### 未修（如实记，下一轮）
+
+- `monitor` 的 `path` 仍按自己的 `{cwd}` 解，未走同一个解析器；
+- `repo_graph` 的路径是**索引根相对**，`working_directory` 切换后与 `read_file` 分叉（至少该在输出里声明基准）；
+- `subagent_stop` 不认 `task_list` 的 `subagent:<id>` 前缀，且失败时报 `kind=success`（与 `task_stop` 的修法不一致）；
+- `worktree` 描述里「用 bash 的 cwd 参数在那边执行」与 policy 的强制覆盖矛盾，应改成「先 `working_directory set`」。
