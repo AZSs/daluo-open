@@ -66,7 +66,7 @@
 | `D-02` | 桌面端壳（Electron，无端口载体） | P0 | 中 | ✅ 2026-11-27（`app://daluo` 重写成 loopback 交给 `createDaluoFetch`；真窗口冒烟 + unsigned `.app`） |
 | `D-03` | 桌面独有项：原生目录选择器 / 启动页 / 图标 | P1 | 中 | ✅ 2026-11-27（preload 最小桥 + IPC 发送方校验；启动页；icns 入包；dev/打包态冒烟） |
 | `U-11` | 皮肤设置分区整页白掉（渲染期未声明状态） | P0 | 小 | ✅ 2026-11-27（补 `useState` + 假 React 渲染判据，红证 `提示 is not defined`；`postmortem/0015`） |
-| `U-12` | 沙箱出网默认放行（`DALUO_SANDBOX_NETWORK=0` 关闭） | P0 | 小 | ✅ 2026-11-27（解析纯函数 + 三后端翻默认；真机 curl 200 / `=0` 000；文件边界不变） |
+| `U-20` | 沙箱出网默认放行（`DALUO_SANDBOX_NETWORK=0` 关闭） | P0 | 小 | ✅ 2026-11-27（解析纯函数 + 三后端翻默认；真机 curl 200 / `=0` 000；文件边界不变） |
 
 ### `T-02` SendUserFile ✅ 已完成（2026-11-26）
 
@@ -194,7 +194,7 @@ AC-3 既不必连续也不必被引用）→ 节内「含 `AC-n` 但不达标」
   用假 React 真渲染该分区组件。红证：删掉状态声明 ⇒ 用例红、报错 `提示 is not defined`；还原后绿。
 - **复盘**：`postmortem/0015-skin-client-undefined-state.md`（六段 + 时间线证据）。
 
-### `U-12` 沙箱出网默认放行（`DALUO_SANDBOX_NETWORK=0` 关闭）✅ 已完成（2026-11-27）
+### `U-20` 沙箱出网默认放行（`DALUO_SANDBOX_NETWORK=0` 关闭）✅ 已完成（2026-11-27）
 
 - **做了什么**：新增 `packages/core/src/agent/tools/sandbox-network.ts` 的 `沙箱出网开(env)`：
   未设置 / `1` / `true` ⇒ 放行；`0` / `false` / `off` ⇒ 禁网（大小写、空白宽容）。
