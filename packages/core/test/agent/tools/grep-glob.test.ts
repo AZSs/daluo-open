@@ -1091,3 +1091,69 @@ describe('grep 第三轮收尾（AC-22）', () => {
     await 对拍(repo, { pattern: 'beta$', multiline: true })
   })
 })
+
+// **`glob` 对抗性测试挖出的 2 条**（`U-14`，2026-11-27）：
+// ① 第一版把 `execFile` 的原始 error 上抛，模型看到一整条 argv（还夹着它没写过的默认排除），
+//    也看不出是 pattern 非法 / 路径不存在 / 没权限 —— 与 `bash` 的 `exit code: ENOENT` 同一类；
+// ② 默认排除是**工具自己**加的，不声明的话「该目录下的 glob 返回空」会被读成「那里没有文件」。
+describe('[AC-31] glob 的错误归因与默认排除（U-14）', () => {
+  async function 夹具(): Promise<string> {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-glob-'))
+    dirs.push(dir)
+    await mkdir(join(dir, 'node_modules'), { recursive: true })
+    await writeFile(join(dir, 'node_modules', 'x.ts'), 'x')
+    await writeFile(join(dir, 'a.ts'), 'a')
+    return dir
+  }
+
+  it('★ 路径不存在 ⇒ 说「搜索路径不存在」并点出那个路径（不许端 rg 的 argv）', async () => {
+    const dir = await 夹具()
+    const r = await globTool.run({ pattern: '*', path: join(dir, 'nope') })
+    expect(r.kind).toBe('error')
+    if (r.kind !== 'error') return
+    expect(r.message, '★ 不许出现 `Command failed: rg …`').not.toContain('Command failed')
+    expect(r.message, '★ 不许把默认排除端出来').not.toContain('node_modules')
+    expect(r.message).toContain('搜索路径不存在')
+    expect(r.message, '★ 要点出是哪个路径').toContain(join(dir, 'nope'))
+  })
+
+  it('★ 非法 glob 模式 ⇒ 说「模式写错了」并给合法例子', async () => {
+    const dir = await 夹具()
+    const r = await globTool.run({ pattern: '[', path: dir })
+    expect(r.kind).toBe('error')
+    if (r.kind !== 'error') return
+    expect(r.message).not.toContain('Command failed')
+    expect(r.message).toContain('模式写错')
+    expect(r.message, '★ 要给一条能抄的例子').toMatch(/\*\*\/\*/u)
+  })
+
+  it('★ 空结果且 pattern 点名了 `node_modules` ⇒ **必须说破**被默认排除挡掉了', async () => {
+    const dir = await 夹具()
+    const r = await globTool.run({ pattern: 'node_modules/**', path: dir })
+    expect(r.kind).toBe('success')
+    if (r.kind !== 'success') return
+    const o = r.output as { files: string[]; notice?: string }
+    expect(o.files, '默认排除仍然生效（这是有意保留的）').toEqual([])
+    expect(o.notice, '★ 不说破的话模型会以为「那里没有文件」').toContain('默认排除')
+    expect(o.notice).toContain('node_modules')
+  })
+
+  it('对照组：真没有匹配时**不许**冒出「被默认排除挡了」（那是假阳性）', async () => {
+    const dir = await 夹具()
+    const r = await globTool.run({ pattern: '**/*.nomatch', path: dir })
+    expect(r.kind).toBe('success')
+    if (r.kind !== 'success') return
+    const o = r.output as { files: string[]; notice?: string }
+    expect(o.files).toEqual([])
+    expect(o.notice, '★ rg 的多个 --glob 是「或」关系，混着用会假阳性').toBeUndefined()
+  })
+
+  it('对照组：有命中时不许加任何 notice（零噪音）', async () => {
+    const dir = await 夹具()
+    const r = await globTool.run({ pattern: '**/*.ts', path: dir })
+    if (r.kind !== 'success') return
+    const o = r.output as { files: string[]; notice?: string }
+    expect(o.files.length).toBeGreaterThan(0)
+    expect(o.notice).toBeUndefined()
+  })
+})
