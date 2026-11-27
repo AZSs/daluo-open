@@ -21,6 +21,10 @@ interface 冒烟结果 {
   挂载节点: number
   标题: string
   健康: number
+  /** preload 桥暴露的 `typeof pickDirectory`（应为 'function'）。 */
+  桥: string
+  /** 主进程侧的窗口数：启动页应已关闭，只剩主窗口（1）。 */
+  窗口数: number
 }
 
 async function main(): Promise<void> {
@@ -51,11 +55,13 @@ async function main(): Promise<void> {
     [结果.origin === 'app://daluo', `origin 应为 app://daluo，实际 ${String(结果.origin)}`],
     [结果.挂载节点 > 0, `React 没挂载（#root 子节点数 ${String(结果.挂载节点)}）`],
     [结果.健康 === 200, `/health 应 200，实际 ${String(结果.健康)}`],
+    [结果.桥 === 'function', `桌面桥没接上（typeof pickDirectory = ${String(结果.桥)}）`],
+    [结果.窗口数 === 1, `启动页没关（窗口数 ${String(结果.窗口数)}，应为 1）`],
   ]
   for (const [通过, 消息] of 断言) {
     if (!通过) throw new Error(消息)
   }
-  console.log(`✓ 桌面冒烟通过：origin=${结果.origin} 挂载节点=${String(结果.挂载节点)} /health=${String(结果.健康)} 标题=${结果.标题}`)
+  console.log(`✓ 桌面冒烟通过：origin=${结果.origin} 挂载节点=${String(结果.挂载节点)} /health=${String(结果.健康)} 标题=${结果.标题} 桥=${结果.桥} 窗口数=${String(结果.窗口数)}`)
 }
 
 main().catch((error: unknown) => {
