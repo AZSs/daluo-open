@@ -81,9 +81,16 @@ async function 清老tmp(path: string): Promise<void> {
  * 决定真的传到了写路径」。只靠「写完内容对不对」验不出来 —— 关掉 fsync 内容照样对，
  * 那种判据看着严、其实钉不住（变异实测：关掉 fsync 变绿）。
  */
-let fsync探针: ((要: boolean) => void) | undefined
-export function setFsync探针(fn: ((要: boolean) => void) | undefined): void {
-  fsync探针 = fn
+export type 写阶段 = '决定' | 'sync-前' | 'sync-后' | 'rename-前' | 'rename-后'
+/** 观测探针：**必须与真正的系统调用绑在同一条语句上**（见 `触发`），否则删掉调用探针照样触发。 */
+let 探针: ((阶段: 写阶段, 要: boolean) => void) | undefined
+/**
+ * **只记「决定了要不要 fsync」是不够的**（`U-31` 第二轮对抗审查实测）：把 `fh.sync()` 整段删掉、
+ * 或把它挪到 `rename` 之后，判据都还是绿的。所以探针要能观测**阶段顺序** ——
+ * 判据才能钉住「sync 真的发生了，且在 rename 之前」。
+ */
+export function set写盘探针(fn: ((阶段: 写阶段, 要: boolean) => void) | undefined): void {
+  探针 = fn
 }
 
 export async function 原子写文件(path: string, content: string | Buffer): Promise<void> {
@@ -148,25 +155,58 @@ export async function 原子写文件(path: string, content: string | Buffer): P
      * 默认关：`fsync` 让每次写都付一次磁盘同步，而写文件是高频操作。
      */
     const 要fsync = 写后要fsync(process.env)
-    fsync探针?.(要fsync)
+    探针?.('决定', 要fsync)
+    /**
+     * **权限位必须 `chmod` 补回**（`U-13` P1）：`writeFile` 的 `mode` 参数会被 **umask 再掩一次** ——
+     * 同一份正确实现在 umask 022 下得到 0644、在 umask 077 下静默变成 0600（违反
+     * `spec/file-write.md` 的「继承目标现有的权限位」）。`chmod` 不受 umask 影响。
+     *
+     * **顺序**（`U-31` 第二轮对抗审查 P1）：`chmod` 必须在 `sync` **之前** —— 否则「数据已落盘、
+     * 权限位还在页缓存」的窗口里掉电，会得到一个权限位不对的文件。所以两条路径都先 `chmod` 再 `sync`。
+     */
+    /**
+     * **探针裹住调用本身**（`U-31` 第二轮对抗审查实测）：上一版把 `探针?.('sync-前')` /
+     * `('sync-后')` 写成前后两行独立的语句 —— 于是**把 `await fh.sync()` 整段删掉，两条探针照样触发**，
+     * 判据全绿。现在探针是「同一条语句的 before/after」，调用没了探针也就没了。
+     */
+    const 触发 = async (阶段: 'sync' | 'rename', 动作: () => Promise<unknown>): Promise<void> => {
+      探针?.(`${阶段}-前` as 写阶段, 要fsync)
+      await 动作()
+      探针?.(`${阶段}-后` as 写阶段, 要fsync)
+    }
     if (要fsync) {
       const fh = await open(tmp, 'w')
       try {
         await fh.writeFile(content)
-        await fh.sync()
+        if (旧mode !== undefined) await chmod(tmp, 旧mode)
+        await 触发('sync', () => fh.sync())
       } finally {
         await fh.close()
       }
     } else {
       await writeFile(tmp, content)
+      if (旧mode !== undefined) await chmod(tmp, 旧mode)
     }
+    await 触发('rename', () => rename(tmp, 真身))
     /**
-     * **权限位必须 `chmod` 补回**（`U-13` P1）：`writeFile` 的 `mode` 参数会被 **umask 再掩一次** ——
-     * 同一份正确实现在 umask 022 下得到 0644、在 umask 077 下静默变成 0600（违反
-     * `spec/file-write.md` 的「继承目标现有的权限位」）。`chmod` 不受 umask 影响。
+     * **目录项也要 `fsync`**（`U-31` 第二轮对抗审查 P1）：`rename` 换的是**目录项**，
+     * 只把 tmp 的数据 `fsync` 掉，掉电后仍可能「文件名没了」或「还是旧名」。
+     * 做法照 `session/storage/atomic-file.ts` 的先例：尽力而为（拿不到目录句柄就跳过，
+     * 因为有的平台/文件系统不支持对目录 `fsync`），**关掉 `DALUO_FSYNC` 时不做**。
      */
-    if (旧mode !== undefined) await chmod(tmp, 旧mode)
-    await rename(tmp, 真身)
+    if (要fsync) {
+      const dir = dirname(真身)
+      const dh = await open(dir, 'r').catch(() => undefined)
+      if (dh !== undefined) {
+        try {
+          await dh.sync()
+        } catch {
+          // 目录 fsync 不是所有平台都支持：拿不到保证就不假装拿到了（数据与目录项本身已 sync）
+        } finally {
+          await dh.close()
+        }
+      }
+    }
   } catch (error) {
     await unlink(tmp).catch(() => undefined)
     throw error

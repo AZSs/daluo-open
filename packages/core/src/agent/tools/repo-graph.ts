@@ -153,23 +153,36 @@ export function createRepoGraphTool(cwd: string): Tool {
        * 「索引里没有」）—— 于是它转而逐个读文件，结构图的价值就没了。
        * 归一化只做「去噪」不做猜测：剥 `./`、相对化绝对路径、压重复斜杠、去尾斜杠。
        */
+      /**
+       * **两个基准都要认，且「已经是索引键」优先**（`U-31` 第二轮对抗审查 P1-1）。
+       *
+       * 上一版无条件把相对路径按会话工作目录 join 再剥根 —— 于是**仓库相对**这条本来支持的形态
+       * 在「会话在子目录里」时回归了（`packages/core/x.ts` 被拼成 `<会话>/packages/core/x.ts`
+       * ⇒ 剥不掉前缀 ⇒ 查不到）。现在的顺序：
+       * ① 去噪（`./`、反斜杠、重复斜杠、尾斜杠）；
+       * ② 绝对路径 ⇒ 剥索引根；
+       * ③ **已经是索引键 ⇒ 直接用**（这是「仓库相对」这条老形态）；
+       * ④ 否则按注入的会话工作目录 join 一次、再剥根，**仍要能在索引里命中**才采用；
+       * ⑤ 都不中 ⇒ 返回 ①的结果（让报错显示模型真写的路径，而不是拼出来的怪路径）。
+       */
+      const 去噪 = (s: string): string => s.trim().replaceAll('\\', '/')
+        .replace(/\/{2,}/gu, '/').replace(/^\.\//u, '').replace(/\/$/u, '')
+      const 剥根 = (p: string): string => {
+        const 根 = cwd.replaceAll('\\', '/').replace(/\/$/u, '')
+        if (p === 根) return ''
+        return p.startsWith(`${根}/`) ? p.slice(根.length + 1) : p
+      }
       const 归一路径 = (raw: string): string => {
-        let p = raw.trim().replaceAll('\\', '/')
-        /**
-         * **相对路径先按注入的会话工作目录解析成绝对**（`U-31`）：这样「会话在子目录里」时，
-         * `read_file` 看到的相对路径与 `repo_graph` 期望的索引根相对路径能对上。
-         * 没注入（SDK 直调）就保持原样，按索引根理解 —— 与加这段之前一致。
-         */
+        let p = 去噪(raw)
+        if (p.startsWith('/')) p = 剥根(p)
+        if (index.files[p] !== undefined) return p
         const 注入 = (input as { cwd?: unknown }).cwd
-        if (!p.startsWith('/') && typeof 注入 === 'string' && 注入 !== '' && 注入 !== cwd) {
-          p = join(注入, p).replaceAll('\\', '/')
+        if (typeof 注入 === 'string' && 注入 !== '' && 注入 !== cwd) {
+          const 试 = 去噪(剥根(去噪(join(注入, p))))
+          // **只在真的命中索引时才采用**：否则会让「本来就查不到」的错误路径变形成另一种怪路径
+          if (index.files[试] !== undefined) return 试
         }
-        if (p.startsWith('/')) {
-          const 根 = cwd.replaceAll('\\', '/').replace(/\/$/u, '')
-          if (p === 根) p = ''
-          else if (p.startsWith(`${根}/`)) p = p.slice(根.length + 1)
-        }
-        return p.replace(/\/{2,}/gu, '/').replace(/^\.\//u, '').replace(/\/$/u, '')
+        return p
       }
 
       // 每条答案都带上「点到的那几个文件与索引对不对得上」（`G2-66`）：点到的文件少 ⇒ 成本可忽略，

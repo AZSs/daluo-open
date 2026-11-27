@@ -236,6 +236,24 @@
       "fixed": 6,
       "verdict": "fixed",
       "evidence": "提问文件 /tmp/xtool-adversarial.md（其余 14 工具的跨工具契约）；2 P0（glob 输出基准 / git_commit 归属基准）+ 若干 P1；未修 4 条记在 spec/tools.md 演进节"
+    },
+    {
+      "id": "U-31",
+      "date": "2026-11-27",
+      "scope": [
+        "packages/core/src/agent/tools/atomic-write.ts",
+        "packages/core/src/agent/tools/fsync-knob.ts",
+        "packages/core/src/agent/tools/monitor.ts",
+        "packages/core/src/agent/tools/repo-graph.ts",
+        "packages/core/src/agent/tools/agent-query.ts",
+        "packages/core/src/agent/tools/worktree.ts",
+        "packages/core/src/agent/orphan-reaper.ts"
+      ],
+      "rounds": 2,
+      "findings": 12,
+      "fixed": 11,
+      "verdict": "fixed",
+      "evidence": "两轮：提问文件 /tmp/u31-adversarial.md（第二轮推翻了第一轮「变异 5/5 全红」的结论，点名 5 处改坏不红）；第一轮 6 条 + 第二轮 3 P1 + 判据补强；worktree 纯文案改动无判据（如实记）"
     }
   ]
 }
