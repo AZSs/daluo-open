@@ -14,7 +14,9 @@
  */
 import { randomBytes } from 'node:crypto'
 import { realpathSync } from 'node:fs'
-import { mkdir, readdir, rename, stat, unlink, writeFile, realpath, chmod, lstat } from 'node:fs/promises'
+import { mkdir, open, readdir, rename, stat, unlink, writeFile, realpath, chmod, lstat } from 'node:fs/promises'
+
+import { 写后要fsync } from './fsync-knob.ts'
 import { basename, dirname, join, resolve } from 'node:path'
 
 import { byKey } from '../../workspace/keyed-serial.ts'
@@ -74,6 +76,16 @@ async function 清老tmp(path: string): Promise<void> {
  * 原子写：建父目录 → 同目录 tmp（**继承目标现有的权限位**）→ `rename` 覆盖。
  * 任何一步失败 ⇒ **清掉自己的 tmp** 再把错抛出去（调用方转成工具结果）。
  */
+/**
+ * **测试观测钩子**（`U-31`，照 `grep-glob.ts` 的 `setRgProbe` 先例）：判据要能验「要不要 fsync 这个
+ * 决定真的传到了写路径」。只靠「写完内容对不对」验不出来 —— 关掉 fsync 内容照样对，
+ * 那种判据看着严、其实钉不住（变异实测：关掉 fsync 变绿）。
+ */
+let fsync探针: ((要: boolean) => void) | undefined
+export function setFsync探针(fn: ((要: boolean) => void) | undefined): void {
+  fsync探针 = fn
+}
+
 export async function 原子写文件(path: string, content: string | Buffer): Promise<void> {
   await mkdir(dirname(path), { recursive: true })
   await 清老tmp(path)
@@ -127,8 +139,27 @@ export async function 原子写文件(path: string, content: string | Buffer): P
   }
   const tmp = `${真身}.${randomBytes(4).toString('hex')}.tmp`
   try {
-    // `content` 是 `Buffer` 时按**字节原样**写（编码已在调用方决定，这里不能再套 utf8）
-    await writeFile(tmp, content)
+    /**
+     * **`content` 是 `Buffer` 时按字节原样写**（编码已在调用方决定，这里不能再套 utf8）。
+     *
+     * `DALUO_FSYNC` 打开时走「写 → `fsync` → 关」：**必须在 `rename` 之前**——
+     * 先 rename 再 fsync 只能保证 tmp 的数据落盘，**目录项那一步仍可能丢**
+     * （掉电后文件名指向的内容是新的、目录里却没有这个名字，或反过来）。
+     * 默认关：`fsync` 让每次写都付一次磁盘同步，而写文件是高频操作。
+     */
+    const 要fsync = 写后要fsync(process.env)
+    fsync探针?.(要fsync)
+    if (要fsync) {
+      const fh = await open(tmp, 'w')
+      try {
+        await fh.writeFile(content)
+        await fh.sync()
+      } finally {
+        await fh.close()
+      }
+    } else {
+      await writeFile(tmp, content)
+    }
     /**
      * **权限位必须 `chmod` 补回**（`U-13` P1）：`writeFile` 的 `mode` 参数会被 **umask 再掩一次** ——
      * 同一份正确实现在 umask 022 下得到 0644、在 umask 077 下静默变成 0600（违反

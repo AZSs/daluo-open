@@ -11,7 +11,8 @@
  * （再长应让出回合，参考 `task_wait` 的让出语义）。
  */
 import { stat } from 'node:fs/promises'
-import { isAbsolute, resolve } from 'node:path'
+
+import { 解析路径 } from './agent-path.ts'
 
 import type { Tool } from '../tool.ts'
 import { MONITOR, READ_FILE } from './names.ts'
@@ -25,6 +26,9 @@ export function createMonitorTool(opts: { cwd?: string } = {}): Tool {
   return {
     name: MONITOR,
     readOnly: true,
+    pathScoped: true,
+    /** 相对路径以**会话工作目录**为基点（`U-31`：与 read_file/edit 同一个基准）。 */
+    cwdScoped: true,
     description: `等一个文件出现变化（mtime 或 size 变了就立即返回；超时返回"没变"并给等待时长）。用于替代反复 ${READ_FILE} 轮询构建产物/日志。`,
     parameters: {
       type: 'object',
@@ -37,7 +41,13 @@ export function createMonitorTool(opts: { cwd?: string } = {}): Tool {
     async run(raw, signal) {
       const 原 = typeof raw.path === 'string' ? raw.path : ''
       if (原 === '') return { kind: 'error', message: `${MONITOR}: path 不能为空` }
-      const 路径 = isAbsolute(原) ? 原 : resolve(opts.cwd ?? process.cwd(), 原)
+      /**
+       * **与其它读写工具同一个基准**（`U-31`）：`read_file`/`edit`/`write_file` 用注入的
+       * **会话工作目录**解析相对路径（`agent-path.ts`），而本工具原来只看自己的 `opts.cwd`。
+       * 两者不同时（HTTP server 的 `opts.cwd` ≠ 进程 cwd ≠ 会话工作目录）模型会盯错文件。
+       */
+      // 注入的会话工作目录**优先**；没注入就退回本工具自己的 `opts.cwd`（SDK 直调/测试的用法不变）
+      const 路径 = 解析路径(原, { cwd: (raw as { cwd?: unknown }).cwd ?? opts.cwd })
       const timeoutRaw = typeof raw.timeoutMs === 'number' && Number.isFinite(raw.timeoutMs) ? Math.floor(raw.timeoutMs) : 60_000
       /**
        * **超上限不许静默截断，负数也不许静默归零**（`U-18`，2026-11-27 对抗审查）。

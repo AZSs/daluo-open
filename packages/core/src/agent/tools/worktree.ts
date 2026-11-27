@@ -63,7 +63,13 @@ export function createWorktreeTool(input: { cwd: string }): Tool {
     name: WORKTREE,
     readOnly: false,
     description: `并行隔离的工作树：list 列出 / add 新建（建在 .daluo/worktrees/<branch>，分支不存在就从当前 HEAD 新建）/ remove 删除已建的工作树。`
-      + `注意：本工具**不切换工作目录**——拿到路径后，用 ${WORKING_DIRECTORY} 或 bash 的 cwd 参数在那边执行。`,
+      /**
+       * **别再教「用 bash 的 cwd 参数」**（`U-31`）：policy 对 `bash` 的 cwd 有**强制覆盖**
+       * （会话执行基点，`policy.ts` 的 cwd 改写）—— 模型照这句话传的 cwd 会被覆盖掉，
+       * 于是它以为在那棵树里跑、其实还在原地。**只教那条真的生效的路。**
+       */
+      + `注意：本工具**不切换工作目录**——拿到路径后，用 ${WORKING_DIRECTORY} 切过去（或把它作为路径前缀直接读写文件）；`
+      + '`bash` 的 `cwd` 参数**会被会话执行基点覆盖**，别靠它换目录。',
     parameters: {
       type: 'object',
       properties: {

@@ -142,14 +142,17 @@ export const WRITE_SITES: readonly WriteSite[] = [
   {
     file: 'packages/core/src/agent/tools/atomic-write.ts',
     role: 'user-file',
-    sites: 1,
-    why: '用户文件的**原子写**（`G2-38`，spec/file-write.md）：写到同目录 tmp、再 `rename` 覆盖。写 tmp 失败**本身就是失败**（原文件未动、tmp 已清），绝不降级成「静默成功」——降级在这里等于骗调用方说文件写好了。',
+    sites: 2,
+    why: '用户文件的**原子写**（`G2-38`，spec/file-write.md）：写到同目录 tmp、再 `rename` 覆盖。'
+      + '两处调用：默认走 `writeFile`；`DALUO_FSYNC` 打开时走「`open` → `fh.writeFile` → `fsync` → 关」'
+      + '（`U-31`：`fsync` **必须在 `rename` 之前**——先 rename 再 fsync 不保证目录项落盘）。'
+      + '写 tmp 失败**本身就是失败**（原文件未动、tmp 已清），绝不降级成「静默成功」——降级在这里等于骗调用方说文件写好了。',
   },
   {
     file: 'packages/core/src/agent/orphan-reaper.ts',
     role: 'side-channel',
-    sites: 2,
-    why: '孤儿账本 `<cwd>/.daluo/processes.jsonl`（`G2-47`，spec/orphan-reaper.md）：两处（追加一笔 / 收尸后清账）。它是**旁路备忘**（「我们起过什么」），缺了只是下次启动收不到、**不会杀错** —— 所以走 `safeSideChannel`：写不进去出声降级，绝不打断起任务/收尸。',
+    sites: 1,
+    why: '孤儿账本 `<cwd>/.daluo/processes.jsonl`（`G2-47`，spec/orphan-reaper.md）：本文件里只剩**追加一笔**一处直接写（清账自 `U-31` 起改走 `原子写文件` —— 真正的写点在那里，本表按「检测器实测的本文件调用点」计数，登记成 2 会与实测对不上）。它是**旁路备忘**（「我们起过什么」），缺了只是下次启动收不到、**不会杀错** —— 所以走 `safeSideChannel`：写不进去出声降级，绝不打断起任务/收尸。',
   },
   {
     file: 'packages/cli/src/tui/external-editor.ts',

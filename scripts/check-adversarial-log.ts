@@ -74,7 +74,14 @@ function main(): void {
   const 注入 = process.argv.includes('--fault')
   const 有效台账 = 注入 ? { version: 1 as const, entries: [] } : 台账
   const 结构错 = 注入 ? [] : 校验台账(台账)
-  const 覆盖错 = 校验覆盖(文件, 有效台账)
+  /**
+   * **`--fault` 不许依赖 git 状态**（`U-31`，发布后当场暴露）：原来只把台账清空、文件集仍取自
+   * `v<上个标签>..HEAD`——**刚发版时那个范围是空的**，于是「清空台账」也不会产生任何未覆盖项，
+   * 闸拿到 `exit 0`，`check:gates` 报 `red-missing`（「抓不住它声称抓的东西」）。
+   * 现在注入一个**合成的必做面文件**，与仓库处于哪个 tag 无关。
+   */
+  const 检查集 = 注入 ? ['packages/core/src/agent/tools/bash.ts'] : 文件
+  const 覆盖错 = 校验覆盖(检查集, 有效台账)
   const 全部 = [...结构错, ...覆盖错]
   if (全部.length > 0) {
     for (const v of 全部) console.error(`  [${v.kind}] ${v.detail}`)

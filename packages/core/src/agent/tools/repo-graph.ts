@@ -114,11 +114,18 @@ export function createRepoGraphTool(cwd: string): Tool {
   return {
     name: REPO_GRAPH,
     readOnly: true, // 纯查询：不写文件、不改索引
+    /**
+     * **相对路径按会话工作目录理解**（`U-31`，跨工具契约）：索引本身是**索引根**相对
+     * （`.daluo/index/code-graph.json` 所在的那个根），而 `read_file` 给的是**会话工作目录**相对。
+     * 两者不同时（会话在子目录里）模型拿 `read_file` 看到的路径来查，会一律「索引里没有」。
+     * 注入会话工作目录后，相对路径先按它解析成绝对，再剥索引根前缀 —— 两种来源都能对上。
+     */
+    cwdScoped: true,
     capability: 'code-graph', // 装配代码结构图指引（CODE_GRAPH_PROMPT，spec/code-graph.md 指引层）
     description:
       '查询**代码结构图**（派生索引）：模块导出符号（file:line）/ 依赖谁 / 谁依赖它 / 从符号追踪 import 链路。' +
       '用于结构性问题（「这模块对外是什么」「改这里会波及谁」）——比逐个读文件或 grep 拼结构省一个量级。' +
-      '索引由仓库根的 `node scripts/code-graph.ts` 生成。',
+      '索引由仓库根的 `node scripts/code-graph.ts` 生成；`path` 参数**相对会话工作目录**（也接受仓库相对路径与绝对路径），输出里的 `file:line` 是**仓库相对**路径。',
     parameters: {
       type: 'object',
       properties: {
@@ -148,6 +155,15 @@ export function createRepoGraphTool(cwd: string): Tool {
        */
       const 归一路径 = (raw: string): string => {
         let p = raw.trim().replaceAll('\\', '/')
+        /**
+         * **相对路径先按注入的会话工作目录解析成绝对**（`U-31`）：这样「会话在子目录里」时，
+         * `read_file` 看到的相对路径与 `repo_graph` 期望的索引根相对路径能对上。
+         * 没注入（SDK 直调）就保持原样，按索引根理解 —— 与加这段之前一致。
+         */
+        const 注入 = (input as { cwd?: unknown }).cwd
+        if (!p.startsWith('/') && typeof 注入 === 'string' && 注入 !== '' && 注入 !== cwd) {
+          p = join(注入, p).replaceAll('\\', '/')
+        }
         if (p.startsWith('/')) {
           const 根 = cwd.replaceAll('\\', '/').replace(/\/$/u, '')
           if (p === 根) p = ''

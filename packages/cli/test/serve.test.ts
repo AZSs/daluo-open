@@ -34,7 +34,13 @@ async function tempDir(): Promise<string> {
   return dir
 }
 afterEach(async () => {
-  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  /**
+   * **`maxRetries` 不是掩盖问题，是应付一个真实的竞态**（`U-31`）：`serve` 的孤儿收尸器在启动时
+   * 会往 `<cwd>/.daluo/` 写账本（原子写会**短暂**出现一个 tmp 文件）；`rm -r` 先列目录、再逐个删，
+   * 恰在那几毫秒里出现新条目 ⇒ `ENOTEMPTY`。这是「目录在被写的同时被删」的固有形态，
+   * 与 `stopServeServer` 有没有等干净无关（别的测试也会碰同一个 `.daluo`）。
+   */
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })))
   dirs.length = 0
 })
 
@@ -710,7 +716,12 @@ describe('serve 启动时收一次孤儿（issue #64）', () => {
       let 文本 = ''
       for (let i = 0; i < 200; i += 1) {
         文本 = await readFile(孤儿账本路径(cwd), 'utf8').catch(() => '')
-        if (!文本.includes(`"pid":${死pid}`)) break
+        /**
+         * **空文件不算「已经清完」**（`U-31`）：原来的条件是「死 pid 不在」——而**空文件也不含它**，
+         * 于是读到一次空档就 break，下面「活着的不许动」必然失败。
+         * 现在要求「账本非空 **且** 死 pid 不在」才算清完（清账后账本里至少还剩那条活的）。
+         */
+        if (文本.trim() !== '' && !文本.includes(`"pid":${死pid}`)) break
         await new Promise((r) => setTimeout(r, 25))
       }
       expect(文本, '父进程已死的条目该被清').not.toContain(`"pid":${死pid}`)

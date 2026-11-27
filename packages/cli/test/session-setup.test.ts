@@ -20,7 +20,9 @@ async function tempDir(): Promise<string> {
   return dir
 }
 afterEach(async () => {
-  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  // 装配会跑一次孤儿收尸（往 `<cwd>/.daluo/` 写账本，原子写会短暂出现 tmp 文件）⇒
+  // `rm -r` 可能在列完目录后撞上新条目（ENOTEMPTY）。`maxRetries` 正是为这种竞态准备的。
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })))
   dirs.length = 0
 })
 

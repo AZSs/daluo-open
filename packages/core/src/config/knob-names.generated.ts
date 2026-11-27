@@ -13,6 +13,7 @@ export const 已知旋钮名: readonly string[] = [
   'DALUO_COMPUTER_USE_ALLOWED_APPS',
   'DALUO_DANGER',
   'DALUO_ESCALATION_TTL_MS',
+  'DALUO_FSYNC',
   'DALUO_GOAL',
   'DALUO_INVARIANTS',
   'DALUO_LLM_API_KEY',

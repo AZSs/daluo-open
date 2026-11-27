@@ -13,7 +13,9 @@
  * 账本是**旁路**（`<cwd>/.daluo/processes.jsonl`，append-only）：记不上**不打断**起任务（起任务才是主流程），
  * 收尸失败**不抛**（下次启动再试）。它是「我们起过什么」的备忘，不是真相 —— 缺了它只是不收，不会杀错。
  */
-import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readFile } from 'node:fs/promises'
+
+import { 原子写文件 } from './tools/atomic-write.ts'
 import { realpathSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
@@ -155,9 +157,18 @@ export async function 收孤儿(
   }
   if (opts.干跑 !== true) {
     // 清账失败不算错：下次启动会再判一遍（判定是幂等的）—— 同样走旁路 seam，降级 + 出声
+    /**
+     * **清账必须是原子写**（`U-31`）：原来是 `writeFile`（**就地截断再写**）——
+     * 并发读（每条 CLI/serve 启动都读一遍账本，测试也在读）会撞上「文件是空的」那几毫秒；
+     * 若进程恰在这一刻崩了，**整本账都没了**（所有 pid 记录丢失 ⇒ 孤儿再也收不到，
+     * 而且旧账会被当成空账）。改成同目录 tmp + `rename`：读者要么看到旧账、要么看到新账。
+     *
+     * 这条是**今天三次提交被拦**里两次的直接成因（`serve.test.ts` 的「活着的不许动」
+     * 读到空串而变红，单跑恒绿只因恰好没撞上）。
+     */
     await safeSideChannel('孤儿账本清账', async () => {
       await mkdir(dirname(文件), { recursive: true })
-      await writeFile(文件, 留下.map((r) => `${JSON.stringify(r)}\n`).join(''), 'utf8')
+      await 原子写文件(文件, 留下.map((r) => `${JSON.stringify(r)}\n`).join(''))
     })
   }
   return 报告
