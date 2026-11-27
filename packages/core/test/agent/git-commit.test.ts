@@ -259,6 +259,20 @@ describe('[AC-32] git_commit 的失败要能据以行动（U-16）', () => {
     expect(r.message).toContain('pre-commit')
   })
 
+  it('★ 失败消息**不许双前缀**（真机验证时发现的：`git add 失败：git add 失败：fatal…`）', async () => {
+    const dir = await 真仓()
+    await writeFile(join(dir, 'a.txt'), 'a')
+    // 造一个非钩子的失败：index.lock 被占
+    await writeFile(join(dir, '.git', 'index.lock'), '')
+    const r = await 提交(dir, { message: 'x', paths: ['a.txt'] }, { sessionWrittenPaths: ['a.txt'] })
+    expect(r.kind).toBe('error')
+    if (r.kind !== 'error') return
+    const 消息 = String(r.message ?? '')
+    const 次数 = (消息.match(/git add 失败/gu) ?? []).length
+    expect(次数, `★ 前缀被拼了两遍：${消息}`).toBe(1)
+    expect(消息).toMatch(/lock/iu)
+  })
+
   it('★ hook 有输出时把**它的话**摆出来（那才是原因）', async () => {
     const dir = await 真仓()
     await writeFile(join(dir, 'a.txt'), 'a')

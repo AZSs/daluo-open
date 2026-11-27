@@ -66,7 +66,6 @@ export function createGitCommitTool(config: GitCommitToolConfig): Tool {
   const 分类提交失败 = (e: { stderr?: string; stdout?: string; code?: number | string }, args: readonly string[], repo: string): string => {
     const stderr = (e.stderr ?? '').trim()
     const stdout = (e.stdout ?? '').trim()
-    const 子命令 = args.find((a) => !a.startsWith('-') && a !== 'core.quotePath=false') ?? 'git'
     if (/pathspec .* did not match any file\(s\) known to git|did not match any files/u.test(stderr)) {
       const 路径 = args.slice(args.indexOf('--') + 1).join(', ')
       return `这些路径不在仓库里（或还没被 git 跟踪）：${路径}。确认路径相对工作区、且文件真的存在。`
@@ -115,7 +114,12 @@ export function createGitCommitTool(config: GitCommitToolConfig): Tool {
         + '要么按钩子的要求改代码再提（常见是 lint / 格式 / 测试），要么让用户决定是否绕过。**重试同一条没用。**'
     }
     const 首行 = (stderr.split('\n').find((l) => l.trim() !== '') ?? stdout.split('\n').find((l) => l.trim() !== '')) ?? ''
-    return 首行 === '' ? `git ${子命令} 失败（git 没有给出原因，退出码 ${String(e.code ?? '?')}）` : `git ${子命令} 失败：${首行.trim()}`
+    /**
+     * **不在这里拼「git X 失败：」前缀**（`U-23`，真机验证时发现）：两个调用点各自已经拼了
+     * （`git add 失败：${"…"}` / `git commit 失败：${"…"}`），这里再拼一次就成了
+     * `git add 失败：git add 失败：fatal: …` —— 双前缀。**只回原因本身**。
+     */
+    return 首行 === '' ? `git 没有给出原因（退出码 ${String(e.code ?? '?')}）` : 首行.trim()
   }
 
   const runGit = async (args: string[], cwd: string, sandbox: InjectedInput['sandbox']): Promise<{ ok: true; output: string } | { ok: false; message: string }> => {
