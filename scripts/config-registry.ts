@@ -90,7 +90,7 @@ export const 旋钮们: readonly 旋钮记载[] = [
   { 名: 'DALUO_PROFILE', 用途: '权限档（read-only/workspace/danger-full）', 缺省: 'danger-full', 落点: 'spec/policy.md' },
   { 名: 'DALUO_PROJECT_DOCS', 用途: '项目规范（AGENTS.md/CLAUDE.md）读取开关', 缺省: '开（`off` 关）', 落点: 'spec/system-prompt.md' },
   { 名: 'DALUO_REQUIRE_SANDBOX', 用途: '无沙箱时是否硬拒（而不是降级）', 缺省: '否', 落点: 'spec/sandbox.md' },
-  { 名: 'DALUO_SANDBOX_NETWORK', 用途: '沙箱放行出网（`1` = 放开；缺省禁网）', 缺省: '禁网', 落点: 'spec/sandbox.md' },
+  { 名: 'DALUO_SANDBOX_NETWORK', 用途: '沙箱出网（缺省放行；`0`/`false`/`off` 关闭）', 缺省: '放行（`=0` 关）', 落点: 'spec/sandbox.md' },
   { 名: 'DALUO_SEARCH_INDEX', 用途: '派生检索索引开关', 缺省: '开（`off` 关）', 落点: 'spec/derived-index.md' },
   { 名: 'DALUO_SERVE_HOST', 用途: '服务绑定主机', 缺省: 'loopback', 落点: 'spec/b3-server.md' },
   { 名: 'DALUO_SERVE_PUBLIC_ORIGIN', 用途: '对外声明的 origin（反代场景）', 缺省: '按请求推', 落点: 'spec/b3-server.md' },

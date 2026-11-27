@@ -60,7 +60,7 @@ describe('sandboxLaunch 回落分支（无 OS 沙箱平台，含 Windows）', ()
 })
 
 describe('buildSandboxProfile', () => {
-  it('生成 profile：deny /Users 等破坏面 + 末条 allow workspace + deny network', () => {
+  it('生成 profile：deny /Users 等破坏面 + 末条 allow workspace（网络默认放行）', () => {
     const profile = buildSandboxProfile('/Users/alice/work')
 
     // workspace 写允许（**末条**——顺序由下一条用例钉；别凭这里的「包含」推顺序）
@@ -72,8 +72,9 @@ describe('buildSandboxProfile', () => {
     expect(profile).toContain('(deny file-write* (subpath "/private/etc"))')
     expect(profile).toContain('(deny file-write* (subpath "/System"))')
     expect(profile).toContain('(deny file-write* (subpath "/private/var"))')
-    // 禁网
-    expect(profile).toContain('(deny network*)')
+    // 网络默认放行（2026-11-27 翻默认）；显式关闭才禁网
+    expect(profile).not.toContain('(deny network*)')
+    expect(buildSandboxProfile('/Users/alice/work', { allowNetwork: false })).toContain('(deny network*)')
   })
 
   it('★ 工作区路径含引号/换行/反斜杠 → fail loud（不给「注入 profile 规则」的机会）', () => {
@@ -159,7 +160,7 @@ describe.skipIf(!isDarwin())('bash sandbox 集成（macOS sandbox-exec）', () =
     expect(p.indexOf(`(allow file-write* (subpath "${tmp}"))`)).toBeGreaterThan(p.indexOf('(deny file-write* (subpath "/private/var"))'))
   })
 
-  it('sandbox 下写 /etc 被拒、workspace 内写成功、禁网', async () => {
+  it('sandbox 下写 /etc 被拒、workspace 内写成功、出网默认放行且 =0 可关', async () => {
     const ws = '/tmp' // 测试 workspace
     const wsOk = '/tmp/daluo_sb_ws_ok.txt'
     const tmpOkPath = join(tmpdir(), 'daluo_sb_tmp_ok')
@@ -198,16 +199,28 @@ describe.skipIf(!isDarwin())('bash sandbox 集成（macOS sandbox-exec）', () =
       const 端口 = (服务.address() as { port: number }).port
       const 地址 = `http://127.0.0.1:${端口}/`
       try {
-        // 沙箱内：连回环也被拒（seatbelt 断的是**一切** network-outbound，不只是外网）
-        const net = await bashTool.run({ command: `curl -sS -m 3 ${地址} 2>&1`, cwd: ws, sandbox: { workspace: ws } })
+        // 默认档：出网放行（2026-11-27 翻默认）⇒ 沙箱内连回环应当通
+        const net = await bashTool.run({ command: `curl -sS -m 3 -o /dev/null -w "%{http_code}" ${地址} 2>&1`, cwd: ws, sandbox: { workspace: ws } })
         /**
          * 判据用**差分**而不是认某一句错误文案：同一个 URL，沙箱里失败、无沙箱下 200 ⇒ 失败必然来自沙箱。
          * curl 的失败码是 `7`（连不上）——seatbelt `(deny network*)` 是**直接拒连**，不是 DNS 解析失败，
          * 所以旧文案里那句「Could not resolve」本身就与实际不符（老写法打外网时被代理的 403 掩盖了）。
          */
-        const netText = net.kind === 'success' ? (net.output as string) : net.message
-        expect(net.kind, '沙箱内连 127.0.0.1 也必须失败').toBe('error')
-        expect(netText).toMatch(/exit code: 7|not permitted|denied/i)
+        expect(net.kind, '默认档沙箱内应当连得出去').toBe('success')
+        expect(net.kind === 'success' ? (net.output as string) : net.message).toContain('200')
+
+        // 显式关闭：`DALUO_SANDBOX_NETWORK=0` ⇒ 沙箱内连回环也必须失败（差分证明拒来自开关）
+        const 原值 = process.env.DALUO_SANDBOX_NETWORK
+        process.env.DALUO_SANDBOX_NETWORK = '0'
+        try {
+          const 关网 = await bashTool.run({ command: `curl -sS -m 3 ${地址} 2>&1`, cwd: ws, sandbox: { workspace: ws } })
+          const 关网文本 = 关网.kind === 'success' ? (关网.output as string) : 关网.message
+          expect(关网.kind, '=0 时沙箱内连 127.0.0.1 必须失败').toBe('error')
+          expect(关网文本).toMatch(/exit code: 7|not permitted|denied/i)
+        } finally {
+          if (原值 === undefined) delete process.env.DALUO_SANDBOX_NETWORK
+          else process.env.DALUO_SANDBOX_NETWORK = 原值
+        }
 
         // 对照：无 sandbox ⇒ 通，且拿到 200（证明「拒」来自沙箱，不是本机网络坏了）
         const nosb = await bashTool.run({ command: `curl -sS -m 3 -o /dev/null -w "%{http_code}" ${地址} 2>&1`, cwd: ws })
@@ -227,7 +240,7 @@ describe.skipIf(!isDarwin())('bash sandbox 集成（macOS sandbox-exec）', () =
  * 动机：plan 模式的命令级只读白名单实测误伤 4–6 次/run（纯读的复合命令被拒）。
  */
 describe('buildSandboxProfile / buildBwrapProfileArgs：只读档', () => {
-  it('★ seatbelt 只读档：deny file-write* + 仅字符设备写豁免 + 仍禁网', () => {
+  it('★ seatbelt 只读档：deny file-write* + 仅字符设备写豁免（网络默认放行）', () => {
     const ro = buildSandboxProfile('/Users/alice/work', { readOnly: true })
     expect(ro).toContain('(deny file-write*)')
     expect(ro).toContain('(allow file-write* (literal "/dev/null"))') // 真跑修：无它 git log/status 整条失败
@@ -235,7 +248,9 @@ describe('buildSandboxProfile / buildBwrapProfileArgs：只读档', () => {
     const allows = ro.match(/\(allow file-write\*[^)]*\)/g) ?? []
     expect(allows.every((a) => a.includes('/dev/'))).toBe(true)
     expect(ro).not.toContain('(allow file-write* (subpath')
-    expect(ro).toContain('(deny network*)')
+    // 网络默认放行；显式关闭才禁网（文件面的「写全拒」不受影响）
+    expect(ro).not.toContain('(deny network*)')
+    expect(buildSandboxProfile('/Users/alice/work', { readOnly: true, allowNetwork: false })).toContain('(deny network*)')
   })
 
   it('★ bwrap 只读档：workspace 用 --ro-bind 而非 --bind', () => {
@@ -400,29 +415,30 @@ describe('沙箱 profile：工具缓存目录白名单（npm 系验证不再全�
 })
 
 /**
- * **放行出网**（2026-11-27 用户拍板「开吧」）。
+ * **出网默认放行**（2026-11-27 用户拍板翻默认，`DALUO_SANDBOX_NETWORK=0` 关闭）。
  *
- * 为什么要有：禁网让 `npm install` / `pip install` / `cargo fetch` **全部不可用**——真实项目里
- * 「先装依赖再验证」是常态，而缓存白名单只解决「已经装好」的仓。
- * **风险如实记**：放开之后模型写的命令能外发数据、能下任意代码 ⇒ 必须是显式选择，不随档位自动开。
+ * 为什么翻：禁网让 `npm install` / `pip install` / `cargo fetch` **全部不可用**，连 MySQL 这类内网
+ * 服务也连不出去；真实项目里「先装依赖再验证」是常态，缓存白名单只解决「已经装好」的仓。
+ * **风险如实记**：放行之后模型写的命令（可能来自不可信仓库的脚本）能外发数据、能下任意代码；
+ * 文件边界不因此放松。环境变量语义见 `sandbox-network.ts`。
  */
-describe('沙箱：放行出网（DALUO_SANDBOX_NETWORK）', () => {
-  it('★ 缺省仍然禁网（写档与只读档都有 `(deny network*)`）', () => {
-    expect(buildSandboxProfile('/tmp/ws-net')).toContain('(deny network*)')
-    expect(buildSandboxProfile('/tmp/ws-net', { readOnly: true })).toContain('(deny network*)')
+describe('沙箱：出网默认放行（DALUO_SANDBOX_NETWORK=0 关闭）', () => {
+  it('★ 默认（不传 allowNetwork）⇒ 写档与只读档都没有 `(deny network*)`', () => {
+    expect(buildSandboxProfile('/tmp/ws-net')).not.toContain('(deny network*)')
+    expect(buildSandboxProfile('/tmp/ws-net', { readOnly: true })).not.toContain('(deny network*)')
   })
 
-  it('★ `allowNetwork` ⇒ 两个档位都不再有 `(deny network*)`，其它边界**不动**', () => {
-    const 写 = buildSandboxProfile('/tmp/ws-net', { allowNetwork: true })
-    expect(写).not.toContain('(deny network*)')
+  it('★ `allowNetwork:false` ⇒ 两个档位都加回 `(deny network*)`，其它边界**不动**', () => {
+    const 写 = buildSandboxProfile('/tmp/ws-net', { allowNetwork: false })
+    expect(写).toContain('(deny network*)')
     expect(写, '禁写 $HOME 这条不许松动').toContain('(deny file-write* (subpath "/Users"))')
-    const 只读 = buildSandboxProfile('/tmp/ws-net', { readOnly: true, allowNetwork: true })
-    expect(只读).not.toContain('(deny network*)')
+    const 只读 = buildSandboxProfile('/tmp/ws-net', { readOnly: true, allowNetwork: false })
+    expect(只读).toContain('(deny network*)')
     expect(只读, '只读档的写全拒也不许松动').toContain('(deny file-write*)')
   })
 
-  it('★ bwrap：缺省 `--unshare-net`，放行时不加', () => {
-    expect(buildBwrapProfileArgs('/tmp/ws-net')).toContain('--unshare-net')
-    expect(buildBwrapProfileArgs('/tmp/ws-net', { allowNetwork: true })).not.toContain('--unshare-net')
+  it('★ bwrap：默认不含 `--unshare-net`，`allowNetwork:false` 才加', () => {
+    expect(buildBwrapProfileArgs('/tmp/ws-net')).not.toContain('--unshare-net')
+    expect(buildBwrapProfileArgs('/tmp/ws-net', { allowNetwork: false })).toContain('--unshare-net')
   })
 })

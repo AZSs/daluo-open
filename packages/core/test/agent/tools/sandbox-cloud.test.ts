@@ -177,7 +177,10 @@ describe.skipIf(!有OS沙箱后端)('能力探针（hasActiveSandbox 那扇门�
     scripted([{ status: 0 }])
     const launch = await sandboxLaunch('/ws', { readOnly: true })
     expect(launch.kind).toBe('bwrap')
-    expect(launch.args).toContain('--unshare-net')
+    // 2026-11-27 翻默认：出网默认放行 ⇒ 默认不加 --unshare-net；显式关闭才加
+    expect(launch.args).not.toContain('--unshare-net')
+    const 关网 = await sandboxLaunch('/ws', { readOnly: true, allowNetwork: false })
+    expect(关网.args).toContain('--unshare-net')
     expect(launch.detail).toBeTruthy()
   })
 })
@@ -356,7 +359,8 @@ describe.skipIf(!有OS沙箱后端)('seatbelt 探针=生产 profile（flaky 归�
     // 路径按**解析后**形态（2026-10-14 真跑探针：未解析的 /etc、/var 是空转，见 postmortem/0002）
     expect(profile, '生产 profile——探针必须跑它，否则「探针过、真跑挂」的假可用').toContain('(deny file-write* (subpath "/private/etc"))')
     expect(profile).toContain('(allow file-write* (subpath "/private/tmp"))')
-    expect(profile).toContain('(deny network*)')
+    // 出网默认放行（2026-11-27）：探针跑的生产 profile 默认不含禁网项
+    expect(profile).not.toContain('(deny network*)')
   })
 
   it('★ 生产 profile 挂（受限机器实测的 exit 71）⇒ 探针 false——最小 profile 过也救不了（假可用的旧世界形态）', () => {

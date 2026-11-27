@@ -76,6 +76,8 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
       'packages/desktop/test/lifecycle.test.ts',
       'packages/desktop/test/host.test.ts',
       'packages/desktop/test/paths.test.ts',
+      'packages/desktop/test/picker.test.ts',
+      'packages/web/test/desktopBridge.test.ts',
     ],
   },
 ]

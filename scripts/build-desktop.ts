@@ -57,6 +57,23 @@ export async function buildDesktop(): Promise<void> {
     logLevel: 'warning',
   })
 
+  // preload：沙箱里只跑最小桥，CJS（Electron preload 的既定格式）。
+  await build({
+    entryPoints: [join(桌面包, 'src', 'preload.ts')],
+    outfile: join(产物, 'preload.cjs'),
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    target: 'node22',
+    external: ['electron'],
+    logLevel: 'warning',
+  })
+
+  // 壳自己的静态资源：启动页 + 图标（dev 态 Dock 用 png，打包态装 icns）。
+  await cp(join(桌面包, 'src', 'splash.html'), join(产物, 'splash.html'))
+  await cp(join(桌面包, 'assets', 'icon.icns'), join(产物, 'icon.icns'))
+  await cp(join(桌面包, 'assets', 'icon.png'), join(产物, 'icon.png'))
+
   if (!existsSync(join(前端产物, 'index.html'))) {
     throw new Error(`缺前端产物：${前端产物}/index.html —— 先跑 npm run build（或 npm run dev 的 web 构建）`)
   }
@@ -73,7 +90,7 @@ export async function buildDesktop(): Promise<void> {
     optionalDependencies: { 'node-pty': '^1.1.0' },
   }, null, 2)}\n`, 'utf8')
 
-  console.log('✓ 桌面产物：packages/desktop/dist/（main.cjs / host.mjs / ui-web）')
+  console.log('✓ 桌面产物：packages/desktop/dist/（main.cjs / preload.cjs / host.mjs / splash.html / icon）')
 }
 
 
@@ -106,6 +123,9 @@ export async function packDesktop(): Promise<void> {
   if (existsSync(pty)) {
     await cp(pty, join(应用资源, 'node_modules', 'node-pty'), { recursive: true, verbatimSymlinks: true })
   }
+
+  // Dock/访达图标：覆盖 Electron 自带的 electron.icns（Info.plist 的 CFBundleIconFile 就指它）。
+  await cp(join(桌面包, 'assets', 'icon.icns'), join(目标, 'Contents', 'Resources', 'electron.icns'))
 
   const plist = join(目标, 'Contents', 'Info.plist')
   for (const [键, 值] of [['CFBundleDisplayName', '大罗'], ['CFBundleName', '大罗'], ['CFBundleIdentifier', 'com.daluo.desktop']] as const) {
