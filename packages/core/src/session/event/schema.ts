@@ -171,15 +171,13 @@ export const ToolResultSchema = BaseEventSchema.extend({
    */
   exitSemantics: z.object({ code: z.number().int(), label: z.string() }).optional(),
   /**
-   * **假绿证据**（演进 2026-09-22，spec/a2-plan-goal.md A2b-7 / G5-48，bash 产出）。
-   *
-   * `exit 0` 不等于验过：`npx vitest run --passWithNoTests` 一条测试都没匹配到也退 0，
-   * 输出明说「No test files found, exiting with code 0」；完成门此前把它记成「验证通过」。
-   * 与 `exitSemantics` / `images` 同款分工：`output` 会过结果预算（超限换 stub），
-   * 而「这条命令自称零用例」是**判定事实**，挂在正文形状上会被冲掉。**存在即「没验到东西」**。
-   * 可选 ⇒ 既有事件零迁移；不喂 LLM。`unchanged` 同款分工，见 spec/repeat-reminder.md 决策 10。
+   * **假绿证据**（A2b-7 / G5-48，bash 产出）：`exit 0` 不等于验过 ——
+   * `npx vitest run --passWithNoTests` 一条测试都没匹配到也退 0。与 `exitSemantics` 同款分工：
+   * `output` 会过结果预算（超限换 stub），而「自称零用例」是**判定事实**。**存在即「没验到东西」**。
    */
   falseGreen: z.object({ declaration: z.string(), sample: z.string() }).optional(),
+  /** **已交接后台、没跑完**（`U-10`）：bash 超时转 background —— 不是成功，也不能当验证通过（测试可能最后失败）。可选、不喂 LLM。 */
+  handedOff: z.literal(true).optional(),
   unchanged: z.literal(true).optional(), // 等待自报（2026-10-22）：工具说「世界没变，我在等」⇒ 重复门豁免
 })
 

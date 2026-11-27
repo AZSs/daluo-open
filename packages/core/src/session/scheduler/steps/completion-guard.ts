@@ -50,6 +50,7 @@ import type { Goal, SessionEvent } from '../../event/schema.ts'
 import type { EventLog } from '../../event-log.ts'
 import type { Step, StepOutcome } from '../scheduler.ts'
 import { countDenials, denialLoopActive, type DenialCounts } from '../../../agent/denial.ts'
+import { hasUnquotedPipe } from '../../../agent/command-semantics.ts'
 import { DECLARE_UNVERIFIABLE, VERIFY_WORK } from '../../../agent/tools/names.ts'
 
 /** 该 step 的 id（runner 装配 + request step 的文本出口都指向它）。 */
@@ -123,6 +124,8 @@ export interface VerificationInspection {
    * 后者已经由 `isGenuinePass` 拒掉。
    */
   falseGreenRuns?: number
+  /** 本轮「验证命令带管道、退出码不可信」的条数（`U-10`）。 */
+  pipedRuns?: number
 }
 
 /** 工具名注入（**由装配方传入**——session 层不反向依赖 agent 层的工具名常量）。 */
@@ -184,8 +187,9 @@ function isFailedOutput(output: unknown): boolean {
  * 证据由 bash 在**源头**算好挂事件级 `falseGreen`（同样不过预算），这里一并拒掉：
  * 一次假绿**既不算通过也不算失败**（与否定退出码同处置），只如实计入 `falseGreenRuns`。
  */
-export function isGenuinePass(output: unknown, exitSemantics: unknown, falseGreen: unknown): boolean {
-  return !isFailedOutput(output) && exitSemantics === undefined && falseGreen === undefined
+export function isGenuinePass(output: unknown, exitSemantics: unknown, falseGreen: unknown, handedOff?: unknown): boolean {
+  // **已交接后台 = 没跑完**（`U-10`）：超时转 background 的命令不能当验证通过（测试可能最后失败）
+  return !isFailedOutput(output) && exitSemantics === undefined && falseGreen === undefined && handedOff !== true
 }
 
 /** 取本次改动涉及的文件路径（multiedit 是 edits[].path，其余是 path）。 */
@@ -249,7 +253,14 @@ export const DEFAULT_SMALL_EDIT_LINES = 20
 
 /** 命令是否匹配验证模式（先剥掉引号内容——防 `echo "hello tests"` 这类误命中）。 */
 export function isVerificationCommand(command: string, patterns: readonly RegExp[] = DEFAULT_VERIFY_PATTERNS): boolean {
-  const bare = command.replace(/"[^"]*"|'[^']*'/g, ' ')
+  /**
+   * **`-c` 的内层命令要展开看**（`U-10` 二轮）：`bash -c 'npm test'` 确实在跑测试，
+   * 而「抹掉所有引号内容」的旧口径会把它变成 `bash -c  ` ⇒ 认不出 ⇒ 既不算验证、也不算管道。
+   * 先展开 `… -c '<内层>'`，再抹掉其余引号内容（那一层抹的是 `echo "hello tests"` 这类误命中）。
+   */
+  // **只展开 shell 名后面的 `-c`**（`grep -c 'a|b'` 的 `-c` 是计数，不该展开）
+  const 展开c = command.replace(/(?:^|\s)((?:ba|z|k|da|a)?sh)\s+-c\s+(['"])([\s\S]*?)\2/gu, (_m, sh: string, _q: string, inner: string) => ` ${sh} ${inner} `)
+  const bare = 展开c.replace(/"[^"]*"|'[^']*'/g, ' ')
   return patterns.some((p) => bare.match(p) !== null)
 }
 
@@ -343,10 +354,15 @@ function successfulVerifications(
   for (const event of events) {
     if (event.type !== 'tool/result') continue
     const call = calls.get(event.toolCallId)
-    if (!call || call.toolName !== tools.bashTool || !isGenuinePass(event.output, event.exitSemantics, event.falseGreen)) continue
+    if (!call || call.toolName !== tools.bashTool || !isGenuinePass(event.output, event.exitSemantics, event.falseGreen, event.handedOff)) continue
     const rec = asRecord(call.input)
     const command = typeof rec?.command === 'string' ? rec.command : undefined
     if (command === undefined || rec?.run_in_background === true) continue
+    /**
+     * **管道不算验证证据**（`U-10`）：`$?` 只反映末段，`npm test | tail -3` 里 npm 失败也会报 0。
+     * 把它当通过 = 把失败当成功，比没有验证更坏。单独计数让提醒能点名（见 `pipedVerificationRuns`）。
+     */
+    if (hasUnquotedPipe(command)) continue
     if (isVerificationCandidate(call.input, patterns)) runs.push({ seq: event.seq, command })
   }
   return runs
@@ -375,6 +391,30 @@ function falseGreenVerificationRuns(
     if (command === undefined || rec?.run_in_background === true) continue
     // 同一条候选判据：标了 `verify: true` 的命令被判定假绿时，也要如实点名（不能只认形态命中的）
     if (isVerificationCandidate(call.input, patterns)) seqs.push(event.seq)
+  }
+  return seqs
+}
+
+/**
+ * **管道式验证运行**的 seq 清单（`U-10`）：形态/标记命中验证，但命令里有未加引号的 `|` ⇒ 退出码不可信。
+ * 不算通过（见 `successfulVerifications`），也不算失败 —— 单列出来，提醒模型**把管道去掉重跑一次**。
+ */
+function pipedVerificationRuns(
+  events: readonly SessionEvent[],
+  calls: Map<string, { toolName: string; input: unknown }>,
+  tools: VerificationTools,
+): number[] {
+  const patterns = tools.patterns ?? DEFAULT_VERIFY_PATTERNS
+  const seqs: number[] = []
+  for (const event of events) {
+    if (event.type !== 'tool/result') continue
+    const call = calls.get(event.toolCallId)
+    if (!call || call.toolName !== tools.bashTool) continue
+    const rec = asRecord(call.input)
+    const command = typeof rec?.command === 'string' ? rec.command : undefined
+    if (command === undefined || rec?.run_in_background === true) continue
+    if (!isVerificationCandidate(call.input, patterns)) continue
+    if (hasUnquotedPipe(command)) seqs.push(event.seq)
   }
   return seqs
 }
@@ -414,6 +454,7 @@ export function inspectVerification(
   const after = runs.filter((r) => r.seq > lastMutationSeq)
   const verifiedBy = mutated && after.length > 0 ? after[after.length - 1]!.command : undefined
   const 假绿条数 = 假绿.filter((seq) => seq > lastMutationSeq).length
+  const 管道条数 = pipedVerificationRuns(events, calls, tools).filter((seq) => seq > lastMutationSeq).length
   return {
     mutated,
     verifierNeeded,
@@ -423,6 +464,7 @@ export function inspectVerification(
     改动行数: 规模.lines,
     ...(verifiedBy ? { verifiedBy } : {}),
     ...(假绿条数 > 0 ? { falseGreenRuns: 假绿条数 } : {}),
+    ...(管道条数 > 0 ? { pipedRuns: 管道条数 } : {}),
   }
 }
 
@@ -564,6 +606,8 @@ export interface CompletionConditions {
    * **提醒文案要点名它**——否则模型只会把同一条命令再跑一遍（它自己以为「跑过了」）。
    */
   falseGreenVerification: number
+  /** 本轮「验证命令带管道、退出码不可信」的条数（`U-10`）。 */
+  pipedVerification: number
   /**
    * 交付文本自述「未验证/未实测」，而本轮**一次成功通过的验证都没跑**（且有实际动作）。
    * 「我承认没验证」不再算免责——要么去跑一次，要么写明不可验证的原因（A2b-4）。
@@ -620,12 +664,14 @@ export function inspectCompletion(input: {
   let verificationMissing = false
   let unverifiedClaimed = false
   let falseGreenVerification = 0
+  let pipedVerification = 0
   /** 本轮证据核验结果：**只算一次**，两条腿（命令证据 / 独立验证）共用——算两遍既慢又会漂。 */
   const v = input.verification === undefined ? undefined : inspectVerification(input.events, input.verification)
   if (v !== undefined && input.verification !== undefined) {
     // blocked = 显式承认没干完 → 没有「完成」被声称，不要求验证（但 blocked 必须在**本轮**表态）
     verificationMissing = v.mutated && v.verifiedBy === undefined && !v.blocked
     falseGreenVerification = v.falseGreenRuns ?? 0
+    pipedVerification = v.pipedRuns ?? 0
     // A2b-4：交付文本自述「未验证/未实测」，而本轮**一次成功通过的验证都没跑** → 免责变待办
     const claimed = claimsUnverified(lastAssistantTextOf(input.events), input.claimPatterns)
     // 结构化豁免：本轮登记过**有效**的「不可验证」声明 → 自述不再算未确认（且声明已入日志可审计）
@@ -654,6 +700,7 @@ export function inspectCompletion(input: {
     goalActive,
     verificationMissing,
     falseGreenVerification,
+    pipedVerification,
     unverifiedClaimed,
     independentMissing,
     ...(v === undefined ? {} : { 改动规模: { files: v.改动文件数, lines: v.改动行数, small: v.smallChange } }),
@@ -671,6 +718,13 @@ export function describeUnconfirmed(conditions: CompletionConditions, goal: Goal
   }
   if (conditions.independentMissing) {
     parts.push(`改过文件但没有**独立验证**（${VERIFY_WORK} 的 verified 结论）——自验证只到命令模式匹配层面（请用 ${VERIFY_WORK} 起独立验证者对关键主张复检）`)
+  }
+  if (conditions.pipedVerification > 0) {
+    parts.push(
+      `本轮有 ${String(conditions.pipedVerification)} 条验证命令**带管道**（\`… | head/tail …\`）——`
+      + '退出码只反映**末段**，`npm test | tail -3` 里测试失败也会报 0 ⇒ 那不算验证通过。'
+      + '把管道去掉重跑一次（要截断就让它全量输出，或先重定向到文件再读）',
+    )
   }
   if (conditions.falseGreenVerification > 0) {
     parts.push(
@@ -785,7 +839,8 @@ function primaryIssue(conditions: CompletionConditions): string {
 }
 
 /** 提醒文本：点名缺什么 + 可执行的补救动作（模型据此自我修正，而非猜）。 */
-function nudgeText(conditions: CompletionConditions, goal: Goal | undefined): string {
+/** 提醒文本（导出：判据要钉「管道」这类口径也出现在**纠正消息**里，而不只是 `describeUnconfirmed`）。 */
+export function nudgeText(conditions: CompletionConditions, goal: Goal | undefined): string {
   const parts: string[] = []
   if (conditions.goalActive && goal) parts.push(`会话目标「${goal.objective}」仍为 active——你还没有显式宣布完成`)
   if (conditions.verificationMissing) parts.push('你改过文件，但之后没有**成功通过**的验证命令')
@@ -796,7 +851,14 @@ function nudgeText(conditions: CompletionConditions, goal: Goal | undefined): st
     parts.push(`你改过文件，但只有**自验证**（跑过一条命令）而没有**独立验证**${差在哪}——模式匹配判断不了「这条测试是否覆盖了改动」`)
   }
   if (conditions.unverifiedClaimed) parts.push('你的回复自述了「未验证/未实测」，而本轮**一次成功通过的验证都没跑过**')
+  if (conditions.pipedVerification > 0) {
+    parts.push(`本轮有 ${String(conditions.pipedVerification)} 条验证命令**带管道**，退出码只反映末段（那不算通过）`)
+  }
   const actions: string[] = []
+  if (conditions.pipedVerification > 0) {
+    // **点名具体怎么改**：不解释的话模型大概率重跑同一条（第二轮审查 P2）
+    actions.push('把带管道的验证**去掉管道重跑一次**（要截断就先重定向到文件再读，别让 `tail`/`head` 替它报退出码）')
+  }
   if (conditions.independentMissing) {
     actions.push(`用 ${VERIFY_WORK} 起独立验证者对关键主张做对抗性复检（独立会话、只读+shell、任务是证伪）`)
   }

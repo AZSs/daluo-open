@@ -25,6 +25,7 @@ import { join } from 'node:path'
 import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { EventLog } from '../../src/session/event-log.ts'
+import { evaluateWaveGate } from '../../src/agent/workflow/wave-gate.ts'
 import { LlmClient } from '../../src/llm/client.ts'
 import { daluoTools } from '../../src/agent/tools/index.ts'
 import { 能跑真verify命令 } from '../helpers/real-verify-env.ts'
@@ -293,5 +294,36 @@ describe('workflow 波间门（真 AgentRunner + 真 bash 工具）', () => {
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
+  })
+})
+
+/**
+ * **管道命令与完成门同源拒收**（`U-10` 第四轮审查 P2）。
+ *
+ * `$?` 只反映末段 ⇒ `npm test | tail -3` 里测试失败也报 0。完成门已拒收；本门若不拒就是**两套口径**，
+ * 而本文件头注自称「判据与完成门同源」——那会变成假话。
+ */
+describe('[AC-18] 波次门：管道命令拒收（U-10 四轮）', () => {
+  it('★ `npm test | tail -3` ⇒ `unverifiable`，且**不执行**它', async () => {
+    let 跑过 = 0
+    const r = await evaluateWaveGate({
+      wave: 1,
+      commands: ['npm test | tail -3'],
+      runCommand: async () => { 跑过 += 1; return { kind: 'success', output: 'ok' } as never },
+    })
+    expect(跑过, '★ 判不了形状的命令不许当 shell 跑').toBe(0)
+    expect(r.checks[0]?.status).toBe('unverifiable')
+    expect(r.checks[0]?.detail ?? '', '要点出原因（管道退出码不可信）').toContain('管道')
+  })
+
+  it('对照组：不带管道的 `npm test` 照旧执行并判 passed（别把它修成一律不执行）', async () => {
+    let 跑过 = 0
+    const r = await evaluateWaveGate({
+      wave: 1,
+      commands: ['npm test'],
+      runCommand: async () => { 跑过 += 1; return { kind: 'success', output: 'ok' } as never },
+    })
+    expect(跑过).toBe(1)
+    expect(r.checks[0]?.status).toBe('passed')
   })
 })

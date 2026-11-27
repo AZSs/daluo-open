@@ -12,6 +12,7 @@
  * 与**证据门**的分工（本门存在的唯一理由）：证据门读的是「**worker 自己**跑过并通过了真验证」；
  * 本门是「**主控自己**在波边界跑真命令」。若本门也退化成读日志，就与证据门重复。
  */
+import { hasUnquotedPipe } from '../command-semantics.ts'
 import { isGenuinePass, isVerificationCommand } from '../../session/scheduler/steps/completion-guard.ts'
 import type { ToolOutcome } from '../tool.ts'
 
@@ -60,6 +61,19 @@ export async function evaluateWaveGate(input: {
 }): Promise<WaveGateRecord> {
   const checks: WaveGateCheck[] = []
   for (const command of input.commands) {
+    /**
+     * **管道命令与完成门同源拒收**（`U-10` 第四轮审查 P2）：`$?` 只反映末段，
+     * `npm test | tail -3` 里测试失败也报 0 —— 完成门已拒收，本门若不拒就是**两套口径**，
+     * 而本文件头注自称「与完成门同源」。**这一条不是重复实现，是同一条判据的第二个调用点。**
+     */
+    if (hasUnquotedPipe(command)) {
+      checks.push({
+        command,
+        status: 'unverifiable',
+        detail: '带管道的命令退出码只反映末段（测试失败也可能报 0）——去掉管道再声明，别让 tail/head 替它报码',
+      })
+      continue
+    }
     if (!isVerificationCommand(command)) {
       // 留痕但**不执行**：声明式自由文本不能直接当 shell 跑（上游 `:185-188`）
       checks.push({

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -186,5 +187,68 @@ describe('[AC-4] 多字节输出不被 chunk 边界切断（U-10）', () => {
     const 文本 = r.kind === 'success' ? String(r.output) : ''
     expect(文本.length, '长度要对得上（300000 字符）').toBe(300000)
     expect((文本.match(/\ufffd/gu) ?? []).length, '★ 有替换符 = 数据损坏').toBe(0)
+  }, 60_000)
+})
+
+/**
+ * **接线判据**（第三轮审查 P1-C）：`interpretNonZeroExit` 的 stderr 参数**必须真的从命令结果来** ——
+ * 函数体测得再细，调用点没传 stderr 就等于没修。这条走**真 `bashTool.run`**，钉住 `bash.ts` 那条接线。
+ */
+describe('[AC-9] 接线：stderr 真的进了退出码判定（U-10 三轮）', () => {
+  it('★ 非 git 目录里 `git diff --quiet` ⇒ error（不是「有差异」）', async () => {
+    const 非仓 = mkdtempSync(join(tmpdir(), 'daluo-notrepo-'))
+    const r = await bashTool.run({ command: 'git diff --quiet --exit-code HEAD -- .', cwd: 非仓 })
+    expect(r.kind, '★ 命令根本没跑成，不许说成「有差异」').toBe('error')
+    if (r.kind === 'error') expect(r.message).toContain('error:')
+  })
+
+  it('对照组：真空仓里有未提交改动 ⇒ 仍是「有差异」（否定答案，不是失败）', async () => {
+    const 仓 = mkdtempSync(join(tmpdir(), 'daluo-repo-'))
+    execFileSync('git', ['init', '-q'], { cwd: 仓 })
+    writeFileSync(join(仓, 'a.txt'), 'x', 'utf8')
+    execFileSync('git', ['add', '.'], { cwd: 仓 })
+    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'c'], { cwd: 仓 })
+    writeFileSync(join(仓, 'a.txt'), 'y', 'utf8')
+    const r = await bashTool.run({ command: 'git diff --quiet', cwd: 仓 })
+    expect(r.kind, '★ 有差异是答案不是故障').toBe('success')
+    if (r.kind === 'success') expect((r as { exitSemantics?: { code?: number } }).exitSemantics?.code).toBe(1)
+  })
+})
+
+/**
+ * **cwd 被覆盖要如实说一句**（第三轮审查 P1）：policy 把执行基点钉在会话目录（`G3-43`），
+ * 模型传的 `cwd` 一律被覆盖 —— 但**一声不响**地覆盖会让它以为命令跑在 `/tmp/x`，实际落在别处
+ * （`bash({command:'> f', cwd:'/tmp/x'})` 会静默写到会话目录）。
+ */
+describe('[AC-12] cwd 被覆盖要说出来（U-10 三轮）', () => {
+  it('★ policy 注入的记录 + bash 的提示：两档都要有', async () => {
+    const { createPolicy } = await import('../../src/agent/policy.ts')
+    for (const profile of ['workspace', 'danger-full'] as const) {
+      const p = createPolicy({ cwd: '/tmp', profile })
+      const out = p({
+        toolCallId: 'c1', toolName: bashTool.name, meta: { shell: true, readOnly: false }, mode: 'normal',
+        input: { command: 'pwd', cwd: '/tmp/elsewhere' }, 工作目录: '/tmp',
+      })
+      expect(out.kind, `${profile} 应放行`).toBe('allow')
+      if (out.kind !== 'allow') continue
+      expect((out.input as Record<string, unknown>).cwd, '执行基点归会话').toBe('/tmp')
+      expect((out.input as Record<string, unknown> | undefined)?.cwd被覆盖, '要记住模型原本想在哪跑').toBe('/tmp/elsewhere')
+      const r = await bashTool.run(out.input as Record<string, unknown>)
+      const 正文 = r.kind === 'success' ? String(r.output) : String(r.message)
+      expect(正文, '★ 结果里要如实说「被覆盖」').toContain('已被**会话工作目录**覆盖')
+    }
+  }, 60_000)
+
+  it('对照组：cwd 与会话一致时**不许**冒出提示（零噪音）', async () => {
+    const { createPolicy } = await import('../../src/agent/policy.ts')
+    const p = createPolicy({ cwd: '/tmp', profile: 'workspace' })
+    const out = p({
+      toolCallId: 'c1', toolName: bashTool.name, meta: { shell: true, readOnly: false }, mode: 'normal',
+      input: { command: 'pwd', cwd: '/tmp' }, 工作目录: '/tmp',
+    })
+    if (out.kind !== 'allow') return
+    const r = await bashTool.run(out.input as Record<string, unknown>)
+    const 正文 = r.kind === 'success' ? String(r.output) : String(r.message)
+    expect(正文).not.toContain('已被**会话工作目录**覆盖')
   }, 60_000)
 })

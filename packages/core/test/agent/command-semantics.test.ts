@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { interpretNonZeroExit, lastSegmentProgram } from '../../src/agent/command-semantics.ts'
+import { interpretNonZeroExit, lastSegmentProgram, hasUnquotedPipe } from '../../src/agent/command-semantics.ts'
 
 /**
  * 命令退出码语义表（spec/tools.md 演进「退出码不是布尔」，G2-20）。
@@ -185,5 +185,79 @@ describe('[AC-1] 重定向与 wrapper 带值选项（U-10）', () => {
     expect(interpretNonZeroExit('grep -q zzz /etc/hosts 2>&1', 1).class).toBe('negative')
     expect(interpretNonZeroExit('test -f /nope 2>&1', 1).class).toBe('negative')
     expect(interpretNonZeroExit('timeout -s KILL 5 grep -q zzz f', 1).class).toBe('negative')
+  })
+})
+
+/** **未加引号的管道**（`U-10`）：管道命令的 `$?` 只反映末段 ⇒ 不能当验证证据。 */
+describe('[AC-5] hasUnquotedPipe（管道识别）', () => {
+  it('★ 裸管道 / 带空格管道 ⇒ true', () => {
+    expect(hasUnquotedPipe('npm test | tail -3')).toBe(true)
+    expect(hasUnquotedPipe('a|b')).toBe(true)
+    expect(hasUnquotedPipe('cat f | grep x | wc -l')).toBe(true)
+  })
+
+  it('★ `||` 是逻辑或**不是**管道；引号里的 `|` 也不算', () => {
+    expect(hasUnquotedPipe('a || b')).toBe(false)
+    expect(hasUnquotedPipe(`grep '|' f`)).toBe(false)
+    expect(hasUnquotedPipe('grep "a|b" f')).toBe(false)
+    expect(hasUnquotedPipe('echo \\| x')).toBe(false)
+  })
+
+  it('★ 没有管道 ⇒ false', () => {
+    expect(hasUnquotedPipe('npm test')).toBe(false)
+  })
+})
+
+/**
+ * **表内命令的真错误 vs 否定答案**（`U-10` 第二轮审查 P1）。
+ *
+ * `git diff --quiet --exit-code HEAD -- .` 在**非 git 目录**里 exit 1，stderr 是
+ * `error: Could not access 'HEAD'`。只看退出码会说成「有差异（不是失败）」⇒ 模型以为改动对了，
+ * 而那条命令**根本没跑成**（验证被当成通过）。
+ *
+ * 反向也要钉住：**正常的否定答案不能被 stderr 误伤**（`grep` 的路径警告、非行首的 `error:`）。
+ */
+describe('[AC-6] 真错误不许当成否定答案（U-10 二轮）', () => {
+  it('★ stderr 有 `error:` / `fatal:` ⇒ 判 failure（不是「有差异」）', () => {
+    expect(interpretNonZeroExit('git diff --quiet -U', 1, "error: Could not access 'HEAD'").class).toBe('failure')
+    expect(interpretNonZeroExit('git diff --quiet', 1, 'fatal: not a git repository').class).toBe('failure')
+  })
+
+  it('★ 正常否定答案**不受** stderr 影响（`grep` 的路径警告照旧是「无匹配」）', () => {
+    expect(interpretNonZeroExit('grep -q zzz f', 1, 'grep: f: No such file or directory').class).toBe('negative')
+    // 非行首的 `error:`（缩进在中间、或作为普通文本出现）不算硬错
+    expect(interpretNonZeroExit('grep -q zzz f', 1, 'note: saw an error: inside text').class).toBe('negative')
+  })
+
+  it('★ 缩进的 `error:` **不算**（收紧到行首）：避免 diff 上下文行被误判', () => {
+    // 行首有空格 ⇒ 不是 git 自己的硬错前缀（这是第一版 `\\s*` 的漏洞）
+    expect(interpretNonZeroExit('git diff --quiet', 1, '  error: this is diff context').class).toBe('negative')
+  })
+})
+
+/** **引号里的真实管道**（第三轮审查 P1-2）：`$(…)` / 反引号 / `bash -c` 的内层都是真管道。 */
+describe('[AC-8] 引号里的管道识别（U-10 三轮）', () => {
+  it('★ 命令替换 `$( … | … )` 与反引号 ⇒ 是管道', () => {
+    expect(hasUnquotedPipe('x="$(npm test | tail -1)"')).toBe(true)
+    expect(hasUnquotedPipe('x=`npm test | tail -1`')).toBe(true)
+  })
+
+  it('★ `bash -c \'… | …\'` ⇒ 是管道；`grep -c \'a|b\'` **不是**（那个 `-c` 是计数）', () => {
+    expect(hasUnquotedPipe(`bash -c 'npm test | tail -3'`)).toBe(true)
+    expect(hasUnquotedPipe(`sh -c 'a | b'`)).toBe(true)
+    expect(hasUnquotedPipe(`grep -c 'a|b' f`), '正则里的字面竖线不算管道').toBe(false)
+    expect(hasUnquotedPipe(`awk -F'|' '{print $1}' f`)).toBe(false)
+  })
+})
+
+/** **硬错门只对 git 认**（第四轮审查 P2）：否则 `grep` 把警告打到 stderr 也会被翻成失败。 */
+describe('[AC-17] 硬错前缀限定 git（U-10 四轮）', () => {
+  it('★ 非 git 命令：stderr 行首 `error:` **不改变**否定答案', () => {
+    expect(interpretNonZeroExit('grep -q zzz f', 1, 'error: something the grep wrapper said').class, '★ 只对 git 认').toBe('negative')
+    expect(interpretNonZeroExit('diff a b', 1, 'error: permission denied').class).toBe('negative')
+  })
+  it('★ git 命令：行首 `error:` / `fatal:` ⇒ failure', () => {
+    expect(interpretNonZeroExit('git diff --quiet', 1, "error: Could not access 'HEAD'").class).toBe('failure')
+    expect(interpretNonZeroExit('git grep -q x', 1, 'fatal: not a git repository').class).toBe('failure')
   })
 })

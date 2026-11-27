@@ -152,6 +152,100 @@ function splitSegments(command: string): Segment[] {
 }
 
 /**
+ * 命令里有没有**未加引号的管道**（`|`）——**验证证据不能用管道**（`U-10`，2026-11-27 真机探针）。
+ *
+ * 为什么：`$?` 只反映**末段**。`npm test | tail -3` 里 npm 失败（exit 1）但 tail 成功（exit 0）
+ * ⇒ 整体报 0。完成门若把它当「验证通过」，就是**把失败当成功**——比没有验证更坏。
+ *
+ * 判法：跳过引号与转义，只看裸 `|`（`||` 是逻辑或，不算管道）。
+ * **边界如实记**：`{ …; } | tee` 这类组命令也算了 —— 保守方向（宁可让模型重跑一条不带管道的），
+ * 因为「误判成通过」的代价远高于「多跑一条」。
+ */
+export function hasUnquotedPipe(command: string): boolean {
+  /**
+   * 三种「引号里但**确实是管道**」的形态（第二轮审查 P1-2 —— 第一版只看裸 `|`，于是
+   * `bash -c 'npm test | tail -3'`、`x="$(npm test | tail -1)"` 配 `verify: true` 会被记成**验证通过**，
+   * 正是「把失败当成功」）：
+   * ① `… -c '<内层命令>'`：内层是**另起一个 shell 跑的**，引号不改变它的管道语义；
+   * ② `$( … )` 与反引号：命令替换，同上；
+   * ③ 其余引号里的 `|`（如 `grep 'a|b'`）**不是**管道 —— 那是正则里的字面竖线。
+   */
+  let quote: string | undefined
+  /** 当前引号是不是 `-c` 的内层命令（`bash -c '…'`）。 */
+  let 是c参数 = false
+  /** 命令替换（`$( … )`）深度与反引号状态。 */
+  let 替换深度 = 0
+  let 反引号 = false
+  for (let i = 0; i < command.length; i += 1) {
+    const c = command[i]!
+    if (quote !== undefined) {
+      // `-c` 的内层命令：引号里的管道同样是管道
+      if (c === '|' && 是c参数 && command[i + 1] !== '|') return true
+      /**
+       * **双引号里仍会执行 `$( … )` 与反引号**（单引号不会）—— `x="$(npm test | tail -1)"` 的管道
+       * 就藏在双引号里的命令替换中。所以这两种开合要在引号内也认。
+       */
+      if (quote === '"') {
+        if (c === '`') 反引号 = !反引号
+        else if (c === '$' && command[i + 1] === '(') {
+          替换深度 += 1
+          i += 1
+        } else if (c === '(' && 替换深度 > 0) 替换深度 += 1
+        else if (c === ')' && 替换深度 > 0) 替换深度 -= 1
+        else if (c === '|' && command[i + 1] !== '|' && (替换深度 > 0 || 反引号)) return true
+      }
+      if (c === quote && !(quote === '"' && 反引号)) {
+        quote = undefined
+        是c参数 = false
+      }
+      continue
+    }
+    if (c === '\\') {
+      i += 1
+      continue
+    }
+    if (c === '`') {
+      反引号 = !反引号
+      continue
+    }
+    if (c === '$' && command[i + 1] === '(') {
+      替换深度 += 1
+      i += 1
+      continue
+    }
+    if (c === '(' && 替换深度 > 0) {
+      替换深度 += 1
+      continue
+    }
+    if (c === ')' && 替换深度 > 0) {
+      替换深度 -= 1
+      continue
+    }
+    if (c === "'" || c === '"') {
+      // 判断这一串引号是不是 `-c` 的参数：往前看最近的 `-c ` / `-c`（在同一段里）
+      const 前文 = command.slice(0, i)
+      /**
+       * **只认 shell 名后面的 `-c`**（P2，第三轮审查）：`grep -c 'a|b' f` 里那个 `-c` 是「计数」，
+       * 把它的引号当内层命令就会把**正则里的字面竖线**误判成管道。
+       */
+      是c参数 = /(?:^|\s)(?:ba|z|k|da|a)?sh\s+-c\s*$/u.test(前文)
+      quote = c
+      continue
+    }
+    if (c === '|') {
+      if (command[i + 1] === '|') {
+        i += 1 // `||` 是逻辑或
+        continue
+      }
+      // 命令替换里的管道也是管道
+      if (替换深度 > 0 || 反引号) return true
+      return true
+    }
+  }
+  return false
+}
+
+/**
  * **透明 wrapper**：只是转发子进程的退出码，剥掉后才能看到真程序。
  * `env FOO=1 grep` / `nice -n 5 grep` / `timeout 5 grep` / `command grep` / `nohup grep`…
  * **`sudo` 有意不在列**：它的 1 是**权限失败**（认证/不允许），不等于子命令的 1——
@@ -242,9 +336,25 @@ export function lastSegmentProgram(command: string): string {
  * 判一次**非零**退出码是故障还是「否定答案」。调用方保证 `exitCode !== 0`
  * （bash 工具只在 catch 支调它——名字里就写明这条契约，不留「传 0 会怎样」的暗坑）。
  */
-export function interpretNonZeroExit(command: string, exitCode: number): ExitVerdict {
+export function interpretNonZeroExit(command: string, exitCode: number, stderr = ''): ExitVerdict {
   const program = lastSegmentProgram(command)
   if (program === '') return { class: 'failure' }
+  /**
+   * **表内命令的真错误不许当成「否定答案」**（`U-10`，2026-11-27 真机探针）：
+   * `git diff --quiet` 在**非 git 目录**里 exit 1，而 stderr 是 `error: Could not access 'HEAD'` ——
+   * 第一版只看退出码，把它说成「有差异（不是失败）」。**这类误判最坏**：模型会以为「改动对了」，
+   * 而实际上那条命令**根本没跑成**（验证被当成了通过）。
+   *
+   * 判法保守：只认 git 自己那两种硬错前缀（`fatal:` / `error:`）；其它 stderr 一律不改判
+   * （`grep` 打到 stderr 的路径警告等不该把「无匹配」翻成失败）。
+   */
+  /**
+   * **只对 git 类命令认硬错前缀**（第四轮审查 P2）：`grep` 之类把警告打到 stderr 时也常以
+   * `error:` 开头，一律认会把**正常的否定答案**翻成失败。git 的硬错前缀是它自己的稳定协议
+   * （`fatal:` / `error:` 在行首），所以门限定在 `git`。
+   * **行首**才算（没有前导空白）：diff 的上下文行常以空格开头。
+   */
+  if (program.startsWith('git') && /^(?:fatal|error):/mu.test(stderr)) return { class: 'failure' }
   // **末段被 `&&` 短路时不判否定**：`A && B` 里 A 失败则 B 根本不跑，`$?` 是 **A 的**——
   // 于是「`npm run build && grep -q x f` 的 1」可能来自 build 真失败，却被按末段 grep 说成
   // 「无匹配、不是失败」＝对模型说反话（真跑：`false && grep -q zzz /etc/hosts` → `$?=1`）。

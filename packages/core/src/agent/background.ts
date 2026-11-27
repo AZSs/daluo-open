@@ -119,6 +119,13 @@ export class BackgroundRegistry {
       ...(opts.cwd ? { cwd: opts.cwd } : {}),
       // **子进程环境脱敏**（S-07；与前台 bash 同一份实现）：后台任务同样是模型起的命令
       env: scrubbedParentEnv(),
+      /**
+       * **stdin 必须 `ignore`**（`U-10` 第三轮审查 P2）：不设 stdio 时 Node 给 stdin 开**管道**，
+       * 管道永不关闭 ⇒ 后台跑 `cat` 这类读 stdin 的命令**永远等不到 EOF**（实测 600ms 后仍 running，
+       * 而前台同命令立即返回）。前台用的是 `['ignore','pipe','pipe']`，后台要对齐；
+       * stdout/stderr 显式 `pipe`（`接上` 靠它们收输出）。
+       */
+      stdio: ['ignore', 'pipe', 'pipe'],
       detached: true, // 独立进程组——stop 时杀整个进程组（含孙进程：npm/test 构建树）
     })
     this.接上(task, child, { command, cwd: opts.cwd, launch })
@@ -169,6 +176,21 @@ export class BackgroundRegistry {
      * 边界独立解码，多字节字符被切开时两边都变成 U+FFFD（静默数据损坏）。
      */
     const 解码器 = new StringDecoder('utf8')
+    const 错误解码器 = new StringDecoder('utf8')
+    /**
+     * **stderr 单独攒一份**（`U-10` 第二轮审查 P1）：退出码语义判定要「这条命令的 stderr」才能分清
+     * 「否定答案」与「命令真错了」（`git diff` 的 `error: Could not access 'HEAD'`）。
+     * 第一版把 `task.output`（**整段累积输出，含之前的 stdout**）当 stderr 传进去 ⇒
+     * 任何前文里出现过 `error:` 的行都会把**正常的否定答案**翻成失败，而且**前后台不一致**
+     * （前台传 `e.stderr`，后台传合并输出）。这里与 stdout 分开累计（同样滑动窗口）。
+     */
+    let stderr累计 = ''
+    /**
+     * **见过的硬错样本**（P1-B）：`stderr累计` 是滑动窗口，长输出会把早期的
+     * `fatal:` / `error:` 裁掉 ⇒ 判定就看不见真错了（同一命令前台判 error、后台判完成）。
+     * 所以一旦命中就**留住第一条**，判定时永远带着它。
+     */
+    let 硬错样本 = ''
     const append = (chunk: Buffer): void => {
       // 持续滑动窗口：超限截断尾部（保留最新）——轮询关心最新进展，不能满后冻结丢弃后续
       task.output += 解码器.write(chunk)
@@ -177,8 +199,29 @@ export class BackgroundRegistry {
         task.truncated = true
       }
     }
+    const appendErr = (chunk: Buffer): void => {
+      const 文本 = 错误解码器.write(chunk)
+      /**
+       * **stderr 也要进 `output`**（P1-A，我上一版引入的回归）：`task.ts` / `task-list.ts` /
+       * `background-notice.ts` 都靠 `output` 给模型看错误原因，只进判定缓冲的话
+       * 纯 stderr 失败会显示「(无输出)」—— 比不判还坏。
+       */
+      task.output += 文本
+      if (task.output.length > BACKGROUND_MAX_BUFFER_CHARS) {
+        task.output = task.output.slice(-BACKGROUND_MAX_BUFFER_CHARS)
+        task.truncated = true
+      }
+      stderr累计 += 文本
+      if (硬错样本 === '') {
+        const m = /^(?:fatal|error):.*$/mu.exec(文本)
+        if (m !== null) 硬错样本 = m[0]
+      }
+      if (stderr累计.length > BACKGROUND_MAX_BUFFER_CHARS) {
+        stderr累计 = stderr累计.slice(-BACKGROUND_MAX_BUFFER_CHARS)
+      }
+    }
     child.stdout?.on('data', append)
-    child.stderr?.on('data', append)
+    child.stderr?.on('data', appendErr)
     /**
      * 清「stop 进行中」这笔账。
      *
@@ -211,7 +254,9 @@ export class BackgroundRegistry {
           // 退出码不是布尔（G2-20）：表内命令的 1 是「答案是否定」而非失败——**前台修好的语义
           // 在后台必须同款**，否则同一个 `grep` 前台成功、后台报「失败」（同一笔里两套判据=漂移）。
           const verdict =
-            code !== null && code !== 0 ? interpretNonZeroExit(opts.command, code) : ({ class: 'failure' } as const)
+            code !== null && code !== 0
+              ? interpretNonZeroExit(opts.command, code, 硬错样本 === '' ? stderr累计 : `${硬错样本}\n${stderr累计}`)
+              : ({ class: 'failure' } as const)
           task.status = code === 0 || verdict.class === 'negative' ? 'completed' : 'error'
           if (verdict.class === 'negative') task.exitLabel = verdict.label
           task.exitCode = code ?? undefined
