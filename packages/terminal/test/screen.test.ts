@@ -97,6 +97,20 @@ describe('屏幕模型：一屏格子（光标寻址 / 备用屏 / 样式）', (
     expect(行.length).toBe(3)
     screen.dispose()
   })
+
+  it('★ allLines()：连 scrollback 一起读（内联 TUI 的历史在可视区**之上**）', async () => {
+    const screen = new TerminalScreen(CTOR, { cols: 20, rows: 6, scrollback: 100 })
+    // 50 行写进去：只有最后 6 行还在可视区，前 44 行进 scrollback
+    screen.write(Array.from({ length: 50 }, (_, i) => `L${String(i + 1)}`).join('\r\n'))
+    await settle()
+    const 全 = screen.allLines()
+    expect(全[0], '第一行从 scrollback 起').toBe('L1')
+    expect(全.at(-1), '最后一行是刚写的').toBe('L50')
+    expect(全.length, '比一屏多（scrollback + 可视区）').toBeGreaterThan(6)
+    // 与 `text()` 的分工：后者只读当前可视区（最后 6 行）
+    expect(screen.text(), 'text() 看不到 L1').not.toContain('L1')
+    screen.dispose()
+  })
 })
 
 describe('xterm 加载（惰性 + CJS 互操作）', () => {

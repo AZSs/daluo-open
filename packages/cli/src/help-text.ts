@@ -19,7 +19,9 @@ export function 用法(): string {
     '                                 --plan: 只要计划（只读探索→提交计划即收尾，不改码）\n' +
     '                                 --no-plan: 本次不自动进计划模式（缺省 auto：改动型+大工作区才进）\n' +
     '      daluo chat [--resume <会话文件>] [--no-stream] [--debug] [--persona <人格文件>]\n' +
-    '      daluo tui ["<prompt>"]\n' +
+    '      daluo tui ["<prompt>"] [--fullscreen]\n' +
+    '                                 --fullscreen: 全屏（alt screen，自管滚动 / Ctrl+F 屏内搜索 / 拖选）；\n' +
+    '                                 缺省为内联模式（普通屏，历史进终端 scrollback，内容自上而下）\n' +
     '      daluo ls [--archived]        列历史会话（--archived 连归档的一起列）\n' +
     '      daluo usage [<会话文件>]      会话 token 用量（缺省列当前目录全部会话）\n' +
     '      daluo log [<会话文件>] [--lines <N>|--export|--repairs]   会话日志尾部检视 / 原样导出字节 / 修复账（无需凭证）\n      daluo doctor                 环境健康检查 + 日志落点（只读、无参数；无需凭证）\n' +
@@ -44,6 +46,7 @@ export function 用法(): string {
     '\n      --resolve-unknown          确认「上一回合结果未知」的调用可以继续（P0-2；缺省拒绝推进） ' +
     '\n      --permission-mode <档>     default（按 env）| acceptEdits（工作区写自动）| bypassPermissions（不问、硬墙仍在）' +
     '\n                                 | plan（无条件先规划、交完继续实现）| dontAsk（**权限确认**不弹、直接拒；CI 配 DALUO_PROFILE=read-only） ' +
+    '\n      --fullscreen               TUI 走全屏（alt screen）；缺省内联：普通屏、历史进终端 scrollback、内容自上而下 ' +
     '\n环境: DALUO_PROFILE=read-only|workspace|danger-full   权限档（缺省 danger-full） ' +
     '\n      DALUO_DANGER=1             危险模式：不挂 Guardian 审查 + 权限档固定 danger-full ' +
     '\n                                 （policy 硬墙与工具校验仍在；开启时启动行会明说）'

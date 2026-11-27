@@ -87,7 +87,7 @@ export function frameView(o: FrameInput): ReturnType<typeof h> {
  * `app.ts` 的高度预算按「行数」算，而 Ink 会把超宽行**折成多行** ⇒ 实际占用 > 预算 ⇒ 消息区高度算错。
  * 裁掉的部分如实给省略号（不静默少画）。
  */
-function 裁到宽(line: string, 宽: number): string {
+export function 裁到宽(line: string, 宽: number): string {
   if (宽 <= 0) return line
   // 一期状态带是单行短文本；按显示宽裁（`displayWidth` 与 TUI 其余部分同一把尺）
   if (displayWidth(line) <= 宽) return line

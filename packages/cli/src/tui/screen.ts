@@ -663,6 +663,15 @@ function 条目块(e: TuiEntry, 主题: Theme, 宽?: number): 行块 {
 }
 
 /**
+ * **单条条目的行**（刀95，内联模式按条目提交用）：与消息区同一份画法、同一个条目级缓存，
+ * 故「整块画出来的样子」与「一条一条画再摞起来」逐字一致（判据见 `tui-inline.test.ts`）。
+ * 零行 = 这条不上屏（空思维链等）——调用方据此跳过，不留孤立空行。
+ */
+export function entryLines(e: TuiEntry, 主题: Theme = DARK, 宽?: number): string[] {
+  return 条目块(e, 主题, 宽).行s
+}
+
+/**
  * 消息区行（header 与底部输入/footer 之外）——滚动的对象。每条 = 标记 + 正文，
  * 条目之间**留一行空隙**（实帧里它们首尾相接、读成一整片）。
  *

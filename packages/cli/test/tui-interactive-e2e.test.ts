@@ -193,8 +193,13 @@ function startTui(
   extraEnv: Record<string, string> = {},
   rows = 34,
   cols = 110,
-  /** 子命令面（判据可换成裸命令：**不带 `tui`** 也要起面板）。 */
-  argv: string[] = ['tui', '--trust'],
+  /** 子命令面（判据可换成裸命令：**不带 `tui`** 也要起面板）。
+   *
+   *  **显式走全屏**（刀95 起）：本文件每一条判据量的是 alt screen 的那套版式（末帧 = 整屏、
+   *  钉底、自管滚动、屏内搜索、拖选）。默认已改成内联模式（普通屏、历史进 scrollback），
+   *  那套判据在内联下没有对象（历史不在帧里）——内联有自己的 `tui-inline-e2e.test.ts`。
+   *  这不是迁就测试：`--fullscreen` 是**保留的产品能力**，这一整片继续为它守门。 */
+  argv: string[] = ['tui', '--trust', '--fullscreen'],
 ): Tui {
   const term = pty!.spawn(process.execPath, [CLI, ...argv], {
     name: 'xterm-256color', cols, rows, cwd,

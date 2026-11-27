@@ -27,8 +27,8 @@
  * 等于按一下键花一次钱、还可能答非所问。填进输入区、再按一次 Enter 才发——多按一次，换掉一整类误触。
  * **Enter 在模态层里是「采纳这一项」**（刀16）：同一个道理，面板挡着屏时按 Enter 不该是「把面板当输入发出去」。
  */
-import { createElement as h, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { useInput, usePaste, useStdout } from 'ink'
+import { createElement as h, Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Box, Text, useInput, usePaste, useStdout } from 'ink'
 import type { SessionCompactBudget } from '@daluo/core'
 import {
   applyReasoningDelta, applyStreamDelta, clearMessages, emptyTui, finishAssistant, historyNext, historyPrev, initialModel,
@@ -68,8 +68,9 @@ import { statusItems, switchNotice } from './sessions.ts'
 import { formatTokens, type StatusInput } from './status-bar.ts'
 import { 状态素材 as statusFacts } from './status-facts.ts'
 import { use后台读数 } from './background-agents.ts'
-import { bodyHeight, contentWidth, GLYPH, headerLine, mark, PAGE_MARGIN, shortenPath } from './layout.ts'
-import { frameView } from './frame.ts'
+import { bodyHeight, contentWidth, divider, GLYPH, headerLine, mark, PAGE_MARGIN, shortenPath } from './layout.ts'
+import { frameView, 裁到宽 } from './frame.ts'
+import { 活动视图, 活动行, 窗口尾部, 静态块s, 静态视图, 静止前缀, type 静态块 } from './inline.ts'
 import { use预览 } from './preview.ts'
 import { useLiveReadout } from './live-readout.ts'
 import { dispatchCommand, helpBody } from './dispatch.ts'
@@ -86,6 +87,20 @@ export function createTuiApp(props: TuiAppProps): ReturnType<typeof h> {
 const STREAM_FLUSH_MS = 33
 
 function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
+  /**
+   * **渲染模式**（刀95）：缺省内联（普通屏、历史进 scrollback、内容自上而下）；
+   * `--fullscreen` 走刀7 的全屏（自管滚动/屏内搜索/拖选）。两种模式的渲染路径在最后一段分叉，
+   * 数据模型与键位共用——模式只决定「谁占着屏、历史能不能重画」。
+   */
+  const 内联 = props.mode !== 'fullscreen'
+  /**
+   * **静态世代**（刀95）：`<Static>` 只对**新追加**的项调用渲染函数，已写进 scrollback 的行收不回来。
+   * 换会话 / `/clear` 是**整块替换**而不是追加——不换世代，新历史会被当成「接着上一段」只印出差异，
+   * 屏幕上的两段会话就永远拼在一起。换世代 = 让 `<Static>` 重挂载、按当前内容重新开一段。
+   */
+  const [静态世代, set静态世代] = useState(0)
+  /** `Ctrl+F` 在内联模式下按过没有（只提示一次；每次按都往消息区加一行就是噪声）。 */
+  const 内联搜索提示过 = useRef(false)
   // 起手条目（`bootNotices`）的语义与空态约束都在 `screen.ts` 的 `initialModel` 里（本文件贴近 800 行红线）。
   const [model, setModel] = useState<TuiModel>(() => initialModel(props.bootNotices))
   const [editor, setEditor] = useState<EditorState>(emptyEditor)
@@ -279,10 +294,13 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    * 退出（卸载）时关掉；`stdout` 不是 TTY（被管道接走）时一个字都不写，否则那些字节会混进别人读的输出。
    */
   useEffect(() => {
+    // 内联模式（刀95）**不开上报**：滚轮交给终端自己的 scrollback（历史已经在那里），
+    // 而开了上报会把终端原生的「按住拖选复制」抢走——那正是内联模式唯一的复制路径。
+    if (内联) return
     if (stdout === undefined || !stdout.isTTY) return
     stdout.write(关旧鼠标 + 开鼠标) // 先关旧版 `1000`（升级前它可能还开着），再开 `1002`+`1006`
     return () => { stdout.write(关鼠标) }
-  }, [stdout])
+  }, [stdout, 内联])
 
   const 输入原文 = editorText(editor)
   /**
@@ -365,7 +383,17 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    * 否则「跳过去了」但屏上是另一行）。
    */
   const 显示模型 = 体搜.模型 ?? model
-  const 滚动读数 = scrollReadout(显示模型, height, 主题, 内容宽) // 刀80（实现在 `screen.ts`）
+  // 滚动读数只在全屏模式有意义：内联模式的历史在终端 scrollback 里，壳没有「滚到第几行」这回事。
+  const 滚动读数 = 内联 ? undefined : scrollReadout(显示模型, height, 主题, 内容宽) // 刀80（实现在 `screen.ts`）
+  /**
+   * 内联模式的静态块（刀95）：**按 entries 引用收住**——打字、面板开合、状态栏读数变化都不该
+   * 重算几千条历史（条目级缓存只省「重折行」，遍历本身仍是 O(n)）。全屏模式不计算（返回空）。
+   */
+  const 内联静态 = useMemo((): { 块s: 静态块[] } => {
+    if (!内联) return { 块s: [] }
+    const 起 = 静止前缀(model.entries)
+    return { 块s: 起 > 0 ? 静态块s(model.entries.slice(0, 起), 主题, 内容宽) : [] }
+  }, [内联, model.entries, 主题, 内容宽])
   // 刀85/86（实现在 `live-readout.ts`）：忙或有工具在跑才订阅定时器，空闲时一个都不开。
   const 活读数 = useLiveReadout({ model, busy, ...(轮起 !== undefined ? { 起: 轮起 } : {}) })
   /**
@@ -463,6 +491,8 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     set会话(r.info)
     set选择(r.model)
     setModel({ ...emptyTui(), entries: [...r.entries, { role: 'system', text: switchNotice(kind, r.info, r.省略, r.tornTail, r.extra ?? []) }] })
+    // 整块换了历史 ⇒ 让静态区重开一段（`/resume` 时把恢复的转写重新印出来；见 `静态世代`）
+    set静态世代((g) => g + 1)
     setTokens({ prompt: 0, completion: 0 })
     setLastPrompt(undefined)
     setLastMs(undefined)
@@ -528,7 +558,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   // 刀22（`draft.ts`：暂存槽 + 终端交接）；交接前后摘掉鼠标上报（刀49：否则外部编辑器里的鼠标也变成转义序列）
   const 草稿 = useDraftTools(
     { 当前: () => editor, 落编辑: setEditor, 落回执: (t) => setModel((m) => pushSystem(m, t)), 忙: () => busy },
-    { 前: () => { if (stdout?.isTTY) stdout.write(关鼠标) }, 后: () => { if (stdout?.isTTY) stdout.write(开鼠标) } },
+    { 前: () => { if (stdout?.isTTY && !内联) stdout.write(关鼠标) }, 后: () => { if (stdout?.isTTY && !内联) stdout.write(开鼠标) } },
   )
 
   /**
@@ -541,7 +571,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       切键位,
       退出: props.onExit,
       回执: (text) => setModel((m) => pushSystem(m, text)),
-      清屏: () => setModel((m) => clearMessages(m)),
+      清屏: () => { setModel((m) => clearMessages(m)); set静态世代((g) => g + 1) },
       打开状态面板: () => setDialog(openDialog('info', '会话状态', 会话状态条目())),
       帮助正文: () => helpBody(内容宽, helpLines),
     })
@@ -687,14 +717,17 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     const scroll = (delta: number): void => { setModel((m) => 滚动消息区(m, delta, { height, 主题, 宽: 预览视图?.左宽 ?? 内容宽 })) }
 
     // ⓪‴ 鼠标滚轮（刀49；处置搬在 `mouse.ts` 的 `处理滚轮`）：面板 > 帮助 > 消息区。
-    if (处理滚轮(input, {
+    // **内联模式不接**（刀95）：滚轮归终端自己的 scrollback（历史已经写在那里），程序再抢一遍
+    // 只会把「往上翻看历史」变成「翻这一小块活动区」。
+    if (!内联 && 处理滚轮(input, {
       面板开: dialog !== null, 帮助开: helpOpen,
       移面板: (n) => setDialog((s) => (s === null ? s : dialogMove(s, -n))),
       翻帮助: (n) => setHelpTop((t) => scrollPanel(t ?? 0, -n, helpLines(内容宽).length, height)),
       滚动: scroll,
     })) return
     // ⓪‴′ 鼠标拖选（刀94，对齐 claudecode）：左键按下/拖动/松开 → 选区 → 松开即复制。
-    if (选中.处理(input)) return
+    // 内联模式不开鼠标上报（见上面的 effect），终端原生选择直接可用，这条不接。
+    if (!内联 && 选中.处理(input)) return
     // ⓪⁗ 滚轮**之外**的鼠标事件（刀52）：点击 / 拖动 / 松开也是同一套 SGR 序列，而 ink 不认它们 ——
     // 不在这里吞掉，就会被当成「用户打了这些字符」插进输入区（实机：点一下消息区长出
     // `› [<0;21;33M[<0;21;33M`，按下与松开的各一条）。与滚轮同一位置：**先于所有浮层**，
@@ -719,7 +752,8 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     // 编号沿用拆分前的那一套（这里是 ⓪′/⓪/①/②/⑤），所以下面从 **③** 接着数、**没有 ⑤**。
     // 这里只交**当下**这一版的读数与写入点（闭包常量会过期，所以历史给的是 getter）。
     // ⓪⁻ 消息区搜索（刀82）：**排在所有浮层之前**——它是模态，漏下去的键会改草稿。
-    if (体搜.分派(input, key)) return
+    // 内联模式不接（刀95）：历史已经写进 scrollback，屏上只剩一小块活动区，「搜屏」没有对象。
+    if (!内联 && 体搜.分派(input, key)) return
 
     if (overlayKeys(input, key, {
       height,
@@ -767,8 +801,16 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       选中.键盘移动(key.pageUp === true ? 'up' : 'down', Math.max(1, height - 2))
       return
     }
-    if (key.pageUp) return 预览.数据 === null ? scroll(height) : 预览.滚动(-(height - 2))
-    if (key.pageDown) return 预览.数据 === null ? scroll(-height) : 预览.滚动(height - 2)
+    // 内联模式（刀95）：历史在终端 scrollback 里，不再由壳自管视口——这两键不再滚任何东西。
+    // 预览面开着时仍归预览（那是壳自己画的一块，与 scrollback 无关）。
+    if (key.pageUp) {
+      if (内联 && 预览.数据 === null) return
+      return 预览.数据 === null ? scroll(height) : 预览.滚动(-(height - 2))
+    }
+    if (key.pageDown) {
+      if (内联 && 预览.数据 === null) return
+      return 预览.数据 === null ? scroll(-height) : 预览.滚动(height - 2)
+    }
 
     // ④ Ctrl+C 归壳自己管（`render(..., { exitOnCtrlC: false })`）：ink 默认会**吞掉**它并直接卸载，
     // 于是 InterruptController 永远收不到 ⇒ spec 宣称的「回合中中断、空闲退出」实际是死代码。
@@ -784,7 +826,18 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     //（同一条「只在真有可操作对象时才吞键」不变量的另一面：没有草稿要保护，才轮得到 `?`）；
     // `Ctrl+O` 改的是消息区、不产生任何输入，故不看输入是否为空（它不动输入区，吞不吞都一样）。
     // `Ctrl+F` 搜消息区（刀82）：**不看草稿是否为空**——它不动输入区（同 `Ctrl+O`）。
-    if (key.ctrl && input === 'f') { 体搜.打开(); return }
+    if (key.ctrl && input === 'f') {
+      if (内联) {
+        // 不静默吞键：按了要有回应，且说清「为什么这里没有」以及怎么拿到它。
+        if (!内联搜索提示过.current) {
+          内联搜索提示过.current = true
+          setModel((m) => pushSystem(m, '内联模式没有屏内搜索（历史已写进终端 scrollback）：用终端自己的回滚；要屏内搜索请用 `daluo tui --fullscreen`'))
+        }
+        return
+      }
+      体搜.打开()
+      return
+    }
     if (key.ctrl && input === 'o') { setModel(toggleFolds); return }
     if (input === '?' && editorEmpty(editor)) { setHelpTop(0); return }
 
@@ -793,7 +846,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
      * **位置**：所有浮层之后、编辑器之前——浮层开着时方向键归浮层（模态吞键不变量）。
      * `PgUp/PgDn` 的选区扩展放在**滚动的那个分支里**（那支先 return，见下），不在这里。
      */
-    if (key.shift && (key.leftArrow === true || key.rightArrow === true || key.upArrow === true || key.downArrow === true)) {
+    if (!内联 && key.shift && (key.leftArrow === true || key.rightArrow === true || key.upArrow === true || key.downArrow === true)) {
       const 移动 = key.leftArrow === true ? 'left' : key.rightArrow === true ? 'right' : key.upArrow === true ? 'up' : 'down'
       if (选中.键盘移动(移动)) return
     }
@@ -875,6 +928,60 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
 
   // 根布局（刀18 的栅格 + 刀23 的钉底）搬在 `frame.ts`（刀85：本文件顶着 800 行红线）：
   // 这一块只按次序把五段摞起来，不碰组件里任何 state。它的 doc 注释跟着一起搬了。
+  if (内联) {
+    /**
+     * **内联模式**（刀95）：表头与已定稿历史走 `<Static>`——只写一次、永久留在终端 scrollback，
+     * 之后只追加新块；下面那块动态区只画还在变的东西（running 条目 / 流式尾 / 浮层 / 输入 / 状态栏）。
+     *
+     * 为什么表头也进静态区：全屏模式里它是「每帧重画的抬头」，内联模式里没有这个位置——
+     * 每帧重画一次就多一份进 scrollback。改名/换模型之后旧抬头会留在历史里，**当前值由状态栏负责说**
+     * （表头承载的只是「我在哪、用哪个模型」，完整事实在 `/status`）。
+     *
+     * `key` 绑在 `静态世代` 上：换会话/`/clear` 是整块替换，必须让 `<Static>` 重挂载重新开一段
+     * （见 `静态世代` 的定义）。
+     */
+    const 块s = [
+      { 行s: [表头, divider(内容宽)] },
+      ...内联静态.块s,
+    ]
+    const 活动 = dialog !== null || helpOpen
+      // 面板/帮助是**临时占屏**的整块（要能翻页、要看得见全部候选）——它们照旧按 `height` 行画；
+      // 关掉之后动态区自动塌回内容高度。
+      ? bodyView({ dialog, helpOpen, help, model: { ...显示模型, 身份: 落款 }, height, 宽: 预览视图?.左宽 ?? 内容宽, 主题, 关键词: 体搜.关键词, 选中: 选中.选区 })
+      : 活动视图(窗口尾部(活动行(model, 主题, 预览视图?.左宽 ?? 内容宽), height), 主题)
+    const 主体 = 预览视图 === null ? 活动 : [h(
+      Box,
+      { key: 'main', flexDirection: 'row' },
+      h(Box, { key: 'left', flexDirection: 'column', width: 预览视图.左宽 }, ...活动),
+      h(
+        Box,
+        { key: 'right', flexDirection: 'column', width: 预览视图.预览宽 },
+        ...预览视图.行s.map((行, i) => h(
+          Text,
+          { key: `pv${String(i)}`, color: 行.目标 ? 主题.色.强调 : 主题.色.次要 },
+          `│ ${行.text}`,
+        )),
+      ),
+    )]
+    return h(
+      Fragment,
+      null,
+      h(静态视图, { key: `静态-${String(静态世代)}`, 块s, 主题, 左边距: PAGE_MARGIN }),
+      h(
+        Box,
+        { flexDirection: 'column', paddingX: PAGE_MARGIN },
+        ...主体,
+        h(Box, { flexDirection: 'column' }, ...menu),
+        ...(modBand).map((line, i) => h(Text, { key: `mb${String(i)}`, color: 主题.色.次要 }, 裁到宽(line, 内容宽))),
+        h(Box, { flexDirection: 'column' }, ...prompt),
+        ...agentLines(model.agents, Date.now(), formatTokens).map((line, i) => h(Text, { key: `ag${String(i)}`, color: 主题.色.次要 }, line)),
+        ...(队列行 === null ? [] : [h(Text, { key: 'queue', color: 主题.色.次要 }, 队列行)]),
+        h(Text, { key: 'div', color: 主题.色.次要 }, divider(内容宽)),
+        h(Box, { key: 'input', flexDirection: 'column' }, ...inputRows),
+        h(Text, { key: 'status', color: busy ? 主题.色.忙碌 : 主题.色.次要 }, status),
+      ),
+    )
+  }
   return frameView({ 表头, body, menu, prompt, inputRows, status, 队列行, 代理活动: model.agents, busy, 内容宽, 主题, 预览: 预览视图, modBand })
 }
 
