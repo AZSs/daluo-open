@@ -415,3 +415,28 @@ button.pill.on { background: var(--text); color: var(--panel); border-color: var
 .tool-inspect:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .tool-row .state { margin-left: 0; }
 
+
+/* 本轮交付物行（`D-14`）：一条紧凑的「📦 本轮交付 N 个文件」+ 可点的文件名。
+   与下面的回合改动卡（`edit-*`）区分开：那张是**改动**，这张是**交付**。 */
+.turn-deliverables {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 6px 0 2px;
+  font-size: 12.5px;
+  color: var(--fg-dim, #8a8f98);
+}
+.turn-deliverables .td-icon { flex: none; }
+.turn-deliverables .td-summary { flex: none; }
+.turn-deliverables .td-files { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.turn-deliverables .td-file {
+  font: inherit;
+  color: var(--fg-link, #4f8cff);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+.turn-deliverables .td-file:hover { text-decoration: underline solid; }

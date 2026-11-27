@@ -89,6 +89,8 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
       'packages/desktop/test/projects.test.ts',
       'packages/desktop/test/file-ops.test.ts',
       'packages/web/test/dropPaths.test.ts',
+      'packages/web/test/deliverables.test.ts',
+      'packages/web/test/deliverablesRow.test.ts',
       'packages/core/test/scripts/desktop-wiring.test.ts',
       'packages/core/test/scripts/desktop-parity.test.ts',
       'packages/core/test/scripts/test-cleanup.test.ts',
