@@ -50,7 +50,13 @@ const 临时目录 = (前缀: string): string => {
   return d
 }
 const 收尾 = (): void => {
-  for (const d of 临时们) rmSync(d, { recursive: true, force: true })
+  /**
+   * **`maxRetries` 不是掩盖问题**（`D-04` 实测）：本闸会起**后台 bash 任务**（孙进程收尸那条），
+   * 它们在闸的检查返回后可能还在收尾写盘（`.daluo/processes.jsonl` 的原子写会短暂出现 tmp 文件），
+   * 而 `rmSync({recursive})` 是「列目录 → 逐个删」——恰在那几毫秒里出现新条目 ⇒ `ENOTEMPTY`，
+   * 整条闸以 `exit 1` 收场、`check:gates` 报「合法样本却红了」。`maxRetries` 正是为这种竞态准备的。
+   */
+  for (const d of 临时们) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 }
 
 /**
