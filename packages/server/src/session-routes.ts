@@ -20,7 +20,7 @@ import { createReadStream, existsSync } from 'node:fs'
 import { rm, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 
-import { EventLog, SETTING_UI_SESSION_ORDER, normalizeSessionOrder, withLogLock } from '@daluo/core'
+import { EventLog, SETTING_UI_SESSION_ORDER, normalizeSessionOrder, withLogLock, 取读位, 写读位, 读位文件, 读读位, 记读位 } from '@daluo/core'
 import {
   LifecycleUserError,
   SessionLabelError,
@@ -73,6 +73,52 @@ export function sessionRoutes(deps: SessionRoutesDeps): RouteDef[] {
   const root = deps.root
   const { configDir, runningOf, runningLogs, channels } = deps
   return [
+    {
+      /**
+       * **会话读位**（`D-17`）：记住「这条会话读到哪儿」，换机器/换载体跟着走。
+       *
+       * 它**不是会话真相**（不进事件日志、不参与 fold），存在服务端的小文件
+       * `read-positions.json` 里 —— 理由是它会随滚动一直变，写进日志只会让日志塞满 UI 噪声。
+       */
+      method: 'GET',
+      path: '/read-position',
+      auth: 'any',
+      run: async (request) => {
+        const name = new URL(request.url).searchParams.get('session') ?? ''
+        if (name === '') return json(400, { error: '缺 session（要查哪条会话的读位）', code: 'bad-request' })
+        const 表 = 读读位(读位文件(configDir()))
+        return json(200, { position: 取读位(表, name) ?? null }, NOSNIFF)
+      },
+    },
+    {
+      method: 'POST',
+      path: '/read-position',
+      auth: 'any',
+      run: async (request) => {
+        const raw = await request.text()
+        let body: unknown
+        try {
+          body = JSON.parse(raw)
+        } catch {
+          return json(400, { error: 'body 非 JSON', code: 'bad-request' })
+        }
+        const 入 = (typeof body === 'object' && body !== null ? body : {}) as { session?: unknown; seq?: unknown; visible?: unknown }
+        if (typeof 入.session !== 'string' || 入.session.trim() === '') {
+          return json(400, { error: '缺 session（要记哪条会话的读位）', code: 'bad-request' })
+        }
+        if (typeof 入.seq !== 'number' || !Number.isFinite(入.seq) || 入.seq < 0) {
+          return json(400, { error: 'seq 必须是非负数字（视口顶端那条消息的 seq）', code: 'bad-request' })
+        }
+        if (typeof 入.visible !== 'number' || !Number.isFinite(入.visible) || 入.visible < 1) {
+          return json(400, { error: 'visible 必须是 ≥1 的数字（当时露出的回合数）', code: 'bad-request' })
+        }
+        const 路径 = 读位文件(configDir())
+        const 表 = 读读位(路径)
+        const 新表 = 记读位(表, 入.session, { seq: 入.seq, visible: 入.visible })
+        await 写读位(路径, 新表)
+        return json(200, { ok: true, position: 取读位(新表, 入.session) ?? null }, NOSNIFF)
+      },
+    },
     {
       method: 'GET',
       path: '/sessions',

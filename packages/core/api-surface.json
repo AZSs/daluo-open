@@ -2,7 +2,7 @@
   "schema": 1,
   "package": "@daluo/core",
   "note": "契约快照（2026-09-13 起公开面已策展）：覆盖**策展入口** index.ts——显式列举、不许 export *；内部实现走 @daluo/core/internal（无兼容承诺）。任何变化都必须更新本文件，让 diff 可评审。npm run api:surface 重新生成。",
-  "count": 398,
+  "count": 409,
   "exports": [
     {
       "name": "AgentProfile",
@@ -1569,11 +1569,23 @@
       "kind": "value"
     },
     {
+      "name": "写读位",
+      "kind": "value"
+    },
+    {
+      "name": "取读位",
+      "kind": "value"
+    },
+    {
       "name": "合并项目级设置",
       "kind": "value"
     },
     {
       "name": "外部Hook配置",
+      "kind": "value"
+    },
+    {
+      "name": "序列化读位",
       "kind": "value"
     },
     {
@@ -1590,6 +1602,38 @@
     },
     {
       "name": "用户级档目录旋钮",
+      "kind": "value"
+    },
+    {
+      "name": "空读位表",
+      "kind": "value"
+    },
+    {
+      "name": "解析读位",
+      "kind": "value"
+    },
+    {
+      "name": "记读位",
+      "kind": "value"
+    },
+    {
+      "name": "读位",
+      "kind": "type"
+    },
+    {
+      "name": "读位上限",
+      "kind": "value"
+    },
+    {
+      "name": "读位文件",
+      "kind": "value"
+    },
+    {
+      "name": "读位表",
+      "kind": "type"
+    },
+    {
+      "name": "读读位",
       "kind": "value"
     },
     {

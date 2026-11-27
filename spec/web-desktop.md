@@ -65,7 +65,7 @@
 | 上下文占用环 / 用量统计 | `packages/client/ui-conversation/src/client/skeleton/ContextMeter.tsx:80` | 已有：`/tokens` + usage 记账（`ContextMeter` 等价物在 `EnvBar.tsx`） | **呈现** |
 | 系统提示 / 上下文注入 / 压缩行 | `packages/client/ui-chat/src/client/chat/SystemPromptRow.tsx`、同目录 `ContextInjectionRow.tsx`、`CompactionItem.tsx` | 已有：`compaction/summary` 事件 + `[context:*]` 动态块 | **呈现** |
 | 错误 / 重试 / 超长卡片 | `packages/client/ui-chat/src/client/chat/MessageItem.tsx` | 已有：retry/fallback/超时分类 + 结果预算（`spec/result-budget.md`） | **呈现** |
-| 历史分页与滚动恢复 | `packages/client/ui-chat/src/client/chat/TurnNavigator.tsx` | 缺（前置：`/thread` 的分页游标要在前端串起来；滚动恢复需按会话存锚点） | **呈现**（依赖分页 API） |
+| 历史分页与滚动恢复 | `packages/client/ui-chat/src/client/chat/TurnNavigator.tsx` | 已有：前端回合窗口（`visible` + 载入更早）+ **服务端读位**（`/read-position` → `read-positions.json`，`D-17`）；像素级滚动不存（渲染态，换载体就指错）| **呈现**（依赖分页 API） |
 | 会话日志导出 | `packages/session-query/session-log-export/src/index.ts:43`（`/api/session.export`） | 已有：`GET /sessions/export`（JSONL 唯一真相直出） | **呈现** + 打包 |
 
 ### 3. 工具调用与审批

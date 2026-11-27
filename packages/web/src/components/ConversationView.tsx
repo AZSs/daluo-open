@@ -4,6 +4,8 @@ import { answerAsk, fetchRunning, setSessionProfile, type AnswerBody, type Threa
 import { goalAction, setPlanMode } from '../goalApi.ts'
 import { 解析目标命令 } from '../goalCommand.ts'
 import { editQueued, enqueueInput, removeQueued, steerQueued } from '../sessionInput.ts'
+import { fetchReadPosition, saveReadPosition } from '../api.ts'
+import { 值得上报, 恢复可见数, 该上报, 锚点seq } from '../readPosition.ts'
 import { useTaskPanels } from '../useTaskPanels.ts'
 import type { PanelKind } from '../taskPanels.ts'
 import type { ThreadState } from '../useThread.ts'
@@ -63,6 +65,38 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
   const [seconds, setSeconds] = useState(0)
   const busy = sending || running
   const [visible, setVisible] = useState(页大小)
+  /**
+   * **读位**（`D-17`）：进会话时从服务端取回「上次读到哪儿」并恢复可见回合数；
+   * 用户展开更早/切会话时**节流上报**回去（服务端存，换机器跟着走）。
+   * 只在**值变了**且**过了节流间隔**才发 —— 停着不动不许一直 POST。
+   */
+  const 上次上报 = useRef<{ 毫秒: number; 位: { seq: number; visible: number } | null }>({ 毫秒: 0, 位: null })
+  useEffect(() => {
+    if (session === null || session === '') return
+    let 作废 = false
+    void fetchReadPosition(session)
+      .then((r) => {
+        if (作废 || r.position === null) return
+        setVisible((当前) => 恢复可见数(r.position, thread.view?.turns.length ?? 0, 页大小) ?? 当前)
+      })
+      .catch(() => {
+        // 取不到读位只影响「记不记得住上次」——不该让会话打不开
+      })
+    return () => { 作废 = true }
+  }, [session, thread.view?.turns.length])
+  useEffect(() => {
+    if (session === null || session === '') return
+    const 回合们 = thread.view?.turns ?? []
+    const 锚 = 锚点seq(回合们.map((t) => t.seq), visible)
+    if (锚 === null) return
+    const 现在 = { seq: 锚, visible }
+    const 状态 = 上次上报.current
+    if (!值得上报(状态.位, 现在) || !该上报(状态.毫秒, Date.now())) return
+    上次上报.current = { 毫秒: Date.now(), 位: 现在 }
+    void saveReadPosition(session, 现在.seq, 现在.visible).catch(() => {
+      // 上报失败不打扰用户；下次值变时会再试
+    })
+  }, [session, visible, thread.view?.turns])
   // 模块 22：搜索命中可能落在「还没加载的早期回合」——先把窗口放到全量，再让 Thread 滚过去。
   useEffect(() => {
     const 数据 = thread.view

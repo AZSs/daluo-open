@@ -48,6 +48,9 @@ export * from './session/revert.ts'
 export * from './session/tree.ts'
 export * from './session/branch-summary.ts'
 export * from './session/labels.ts'
+// 读位（`D-17`）：会话读位的存储件。策展面只要那 11 个符号（`index.ts` 已收窄），内部面给全 ——
+// 「收窄不许丢符号」那道闸就是靠 `internal` 是超集来兜的。
+export * from './session/read-positions.ts'
 export * from './session/commands.ts'
 export * from './session/builtin-commands.ts'
 export * from './session/token-estimator.ts'
