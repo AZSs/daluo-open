@@ -80,7 +80,7 @@
 | 计划模式 chip | `packages/client/ui-plan/src/client/index.ts:52` | 已有：`/plan-mode` + `plan/mode` 事件 | **呈现** |
 | 后台任务列表 | `packages/client/ui-jobs/src/client/index.ts:30` | 已有：`/tasks`·`/tasks/clear` + `TaskPanels.tsx` | **呈现** |
 | 工作流运行节点 | `packages/client/ui-workflow-run/src/client/index.ts:25` | 已有：`workflow/*` 事件 + `/runs` 视图 |end` | **呈现** |
-| 定时提醒 | dsh 的 `ui-schedule` 行缺省 `disabled: true`（`packages/bundle/web-app/cordis.patch.yml:306-308`，注释自述 shipped Web graph *leaves it disabled*） | 缺（前置：需要「到点自动开启一轮」的宿主唤醒面；`spec/tools.md` 已把 schedule 记为边界） | **不做**（见下节） |
+| 定时提醒 | dsh 的 `ui-schedule` 行缺省 `disabled: true`（`packages/bundle/web-app/cordis.patch.yml:306-308`，注释自述 shipped Web graph *leaves it disabled*） | 已有：`/reminders`（加/删/确认 + `due`）+ `reminderBanner.ts` 提示条；**到点只提醒、不自动跑**（`D-16`）| **不做**（见下节） |
 
 ### 4. 计划 / 目标 / todo
 
