@@ -260,12 +260,40 @@ export const readFileTool: Tool = {
         let keptChars = 0
         for (const line of chunkLines) {
           const add = kept === 0 ? line.length : line.length + 1
-          if (kept > 0 && keptChars + add > MAX_READ_OUTPUT_CHARS) break
+          /**
+           * **预留「段末边界换行」那 1 个字符**（`U-27`，第二轮对抗审查抓到的回归）。
+           *
+           * 第一版（`U-26`）在补换行会越界时**不补** —— 结果是 cap 边界上段末没有换行，
+           * 而 `nextOffset` 指向下一行 ⇒ **照 nextOffset 拼回去会丢那一个换行**（实测原文 100006 / 拼回 100005），
+           * 正是 `U-24` 花力气修好的「逐字节往返」。为了守住 cap 而破坏往返，等于修一个坏一个。
+           *
+           * 现在把换行算进预算：每收一行都预留 1 字符给它后面的换行 ⇒ 收完必然装得下 `content + '\n'`，
+           * 于是既能补换行（往返成立）又不越 cap。
+           */
+          if (kept > 0 && keptChars + add + 1 > MAX_READ_OUTPUT_CHARS) break
           keptChars += add
           kept += 1
         }
         const chunkOffset = offset ?? 1
         const nextOffset = chunkOffset + kept
+        /**
+         * **「这一行连它自己的换行都装不下」⇒ 明确拒绝，不许悄悄丢换行**（`U-27`）。
+         *
+         * 极端角：单行长度**恰好等于** cap，而后面还有行。补上段末换行会超 1 个字符 ——
+         * 悄悄不补就破坏「按 nextOffset 逐字节拼回」的往返保证（`U-24` 的核心契约）。
+         * 按本文件既有纪律（`firstLine > cap` 时「不假装截断」）：**这种 chunk 给不出字节精确切片 ⇒ 报错 + 出口**。
+         */
+        const 后面还有行 = kept < chunkLines.length || nextOffset - 1 < all.length
+        if (后面还有行 && keptChars + 1 > MAX_READ_OUTPUT_CHARS) {
+          return {
+            kind: 'error',
+            message:
+              `读取内容过大：第 ${String(chunkOffset)} 行有 ${String(chunkLines[0]?.length ?? 0)} 字符，`
+              + `**连它自己的换行都装不下**（上限 ${String(MAX_READ_OUTPUT_CHARS)}，还差 1 个字符）——`
+              + '给不出字节精确的续读切片，所以不假装截断。'
+              + `出口：用 grep 定位片段，或用 bash（head -c / cut）切成多行后再读；也可以缩小 limit 先读它前面的内容。`,
+          }
+        }
         const remainingLines = Math.max(0, all.length - (nextOffset - 1))
         const remainingTokens = estimateTokens(all.slice(nextOffset - 1).join('\n').length)
         const totalTokens = estimateTokens(content.length)
