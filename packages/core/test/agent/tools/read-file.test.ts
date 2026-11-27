@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -49,7 +49,8 @@ async function bigLinesFile(dir: string): Promise<{ p: string; first3: string }>
   }
   const p = join(dir, 'big.txt')
   await writeFile(p, arr.join('\n'), 'utf8')
-  return { p, first3: arr.slice(0, 3).join('\n') }
+  // 段末带换行（与 `read_file` 的「逐字节切片」契约一致，见 `U-12`）
+  return { p, first3: `${arr.slice(0, 3).join('\n')}\n` }
 }
 
 describe('read_file 基础读', () => {
@@ -64,7 +65,9 @@ describe('read_file 基础读', () => {
     const dir = await tempDir()
     const p = await write(dir, 'multi.txt', 'l1\nl2\nl3\nl4\n')
     const out = await readFileTool.run({ path: p, offset: 2, limit: 2 })
-    expect(out).toMatchObject({ kind: 'success', output: 'l2\nl3' })
+    // **契约（`U-12`）**：分段读的正文是**源文件里那几行的逐字节切片**，段末带换行 ——
+    // 于是「各段首尾相接 = 原文」，`offset=2 limit=2` 得到的是文件里的 `l2\nl3\n`。
+    expect(out).toMatchObject({ kind: 'success', output: 'l2\nl3\n' })
   })
 
   it('offset 超行数 → 空串不崩', async () => {
@@ -160,7 +163,13 @@ describe('read_file 按预算截断 + 续读坐标（G2-32）', () => {
       next = env.nextOffset
     }
     expect(chunks.length).toBeGreaterThan(1) // 确实截断了（否则本测试没有测到东西）
-    expect(chunks.join('\n')).toBe(content) // 无重叠、无空洞
+    /**
+     * **首尾相接**即原文（`U-12` 契约变更）：段末已带换行，所以是 `join('')` 而不是 `join('\n')`。
+     * 旧契约要求调用方自己补换行，而工具描述只说「照 nextOffset 接力」，**照做会每段少一个换行**
+     * （实测 194400 字节的文件拼出 194398）。
+     */
+    // 该夹具**没有**尾换行（`lines.join('\n')`）⇒ 首尾相接应逐字节等于它
+    expect(chunks.join('')).toBe(content) // 无重叠、无空洞
   })
 
   it('窗口内超预算（offset+limit 给大）→ 同一坐标系截断（不是 error，也不越出窗口）', async () => {
@@ -200,8 +209,11 @@ describe('read_file 按预算截断 + 续读坐标（G2-32）', () => {
     if (first.kind !== 'success' || typeof first.output !== 'object' || first.output === null) return
     const head = first.output as TruncatedReadEnvelope
     const tail = await readFileTool.run({ path: p, offset: head.nextOffset, limit: 1 })
-    expect(tail).toMatchObject({ kind: 'success', output: lines[head.nextOffset - 1] }) // 下一行，不是重读尾行
-    expect(head.content.endsWith(lines[head.lines - 1]!)).toBe(true) // 尾行是完整一行
+    // 逐字节切片 ⇒ 那一行 + 它后面的换行（`U-12`）
+    expect(tail).toMatchObject({ kind: 'success', output: `${lines[head.nextOffset - 1]}\n` }) // 下一行，不是重读尾行
+    // 尾行是**完整一行**（`U-12` 之后段末还带它后面的换行 ⇒ 断言要连换行一起看）
+    expect(head.content).toBe(`${head.content.slice(0, -1)}\n`) // 确实以换行收尾
+    expect(head.content.slice(0, -1).endsWith(lines[head.lines - 1]!)).toBe(true)
   })
 
   it('★ CRLF 文件：按坐标接力得到的内容 = 原文**行尾归一化为 \\n** 后逐字相同（口径写进 spec）', async () => {
@@ -223,8 +235,10 @@ describe('read_file 按预算截断 + 续读坐标（G2-32）', () => {
     }
     // 行尾符归一化（\r\n → \n）是**既定口径**（与 offset/limit 分段读同源，改前就是这样）；
     // 除它以外必须逐字相同——无空洞、无重叠、无丢行。
-    expect(chunks.join('\n')).toBe(lines.join('\n'))
-    expect(chunks.join('\n')).not.toContain('\r')
+    // 首尾相接（`U-12` 契约）：段末已带换行
+    // 该夹具**没有**尾换行（`join('\r\n')`）⇒ 首尾相接等于归一化后的全文
+    expect(chunks.join('')).toBe(lines.join('\n'))
+    expect(chunks.join('')).not.toContain('\r')
   })
 
   it('★ 截断点后面是超宽单行时，hint 必须**说出来**（否则模型照 hint 走就是那一步必错）', async () => {
@@ -240,5 +254,85 @@ describe('read_file 按预算截断 + 续读坐标（G2-32）', () => {
     expect(env.nextOffset).toBe(2) // 切在超宽单行**之前**
     expect(env.hint, '要提示下一行是超宽单行').toContain('超宽单行')
     expect(env.hint, '并给出可执行的替代动作').toMatch(/grep|head -c|跳过/)
+  })
+})
+
+/**
+ * **续读协议的契约**（`U-12`，2026-11-27 真机探针）。
+ *
+ * 工具描述承诺「照 nextOffset 接力可无重叠无空洞拼回全文」。第一版做不到：
+ * `lineModel` 会去掉尾部空元素 ⇒ `join('\n')` 出来的正文**丢掉窗口末行的换行**，
+ * 于是**每个段边界都少一个 `\n`**（实测：194400 字节的文件照协议拼出 194398 字节）。
+ * 看着像「差不多读完了」，实际内容已经和磁盘不一致 —— 这类错比报错难发现。
+ *
+ * 现在的契约：分段/截断的正文是**源文件里那几行的逐字节切片**（段末带换行），
+ * 所以**首尾相接**即原文，拼接方**不需要**自己补换行。
+ */
+describe('续读拼接必须逐字节还原（`U-12`）', () => {
+  /** 按 `nextOffset` 一路读，首尾相接拼回去。 */
+  async function 拼回(p: string): Promise<string> {
+    let offset = 1
+    let 拼 = ''
+    for (let 轮 = 0; 轮 < 50; 轮 += 1) {
+      const out = await readFileTool.run({ path: p, offset, limit: MAX_READ_LINES })
+      if (out.kind !== 'success') throw new Error('读取失败')
+      if (typeof out.output === 'string') return 拼 + out.output
+      const env = out.output as TruncatedReadEnvelope
+      拼 += env.content
+      offset = env.nextOffset
+    }
+    throw new Error('续读没有收敛（疑似死循环）')
+  }
+
+  it('★ 多段截断后**首尾相接**（不补换行）逐字节等于原文', async () => {
+    const dir = await tempDir()
+    const lines = Array.from({ length: 1200 }, (_, i) => `R${i}`.padEnd(120, 'q'))
+    const p = await write(dir, 'r.txt', `${lines.join('\n')}\n`)
+    const 原 = await readFile(p, 'utf8')
+    expect(原.length).toBeGreaterThan(MAX_READ_OUTPUT_CHARS)
+    expect(await 拼回(p), '★ 第一版在这里每段少一个换行').toBe(原)
+  })
+
+  it('★ 每次分段读的正文都以换行收尾（除非它就是文件末尾且原文没有尾换行）', async () => {
+    const dir = await tempDir()
+    const lines = Array.from({ length: 1200 }, (_, i) => `S${i}`.padEnd(120, 'w'))
+    const p = await write(dir, 's.txt', `${lines.join('\n')}\n`)
+    const out = await readFileTool.run({ path: p, offset: 1, limit: 100 })
+    expect(out.kind).toBe('success')
+    if (out.kind === 'success') expect(String(out.output), '★ 分段窗口的正文也要逐字节').toMatch(/\n$/u)
+  })
+
+  it('★ 单行窗口给的是「那一行 + 它后面的换行」（不是裸行）', async () => {
+    const dir = await tempDir()
+    const p = await write(dir, 'one.txt', 'a\nb\nc\n')
+    const out = await readFileTool.run({ path: p, offset: 2, limit: 1 })
+    expect(out).toMatchObject({ kind: 'success', output: 'b\n' })
+  })
+
+  it('★ 整读（不给 offset/limit）对 CRLF 文件**逐字节保真**（M4：整读若也走分段路就会把 \\r 抹掉）', async () => {
+    const dir = await tempDir()
+    const p = await write(dir, 'raw-crlf.txt', 'a\r\nb\r\n')
+    const out = await readFileTool.run({ path: p })
+    expect(out.kind).toBe('success')
+    if (out.kind === 'success') expect(String(out.output), '★ 整读是**原文**，不做行尾归一化').toBe('a\r\nb\r\n')
+  })
+
+  it('★ 截断信封的 hint 必须写明「首尾相接 / 别自己补换行」（M5：判据此前不钉这条措辞）', async () => {
+    const dir = await tempDir()
+    const lines = Array.from({ length: 1200 }, (_, i) => `H${i}`.padEnd(120, 'v'))
+    const p = await write(dir, 'h.txt', `${lines.join('\n')}\n`)
+    const out = await readFileTool.run({ path: p })
+    expect(out.kind).toBe('success')
+    if (out.kind !== 'success' || typeof out.output !== 'object' || out.output === null) return
+    const env = out.output as TruncatedReadEnvelope
+    expect(env.hint, '★ 不说清的话模型会按旧习惯补换行，得到双换行').toContain('首尾相接')
+    expect(env.hint).toContain('别自己补')
+  })
+
+  it('对照组：offset 越界仍是**空串**（不许变成"读到一个换行"）', async () => {
+    const dir = await tempDir()
+    const p = await write(dir, 'ov.txt', 'a\nb\n')
+    const out = await readFileTool.run({ path: p, offset: 99, limit: 5 })
+    expect(out).toMatchObject({ kind: 'success', output: '' })
   })
 })
