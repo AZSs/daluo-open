@@ -39,7 +39,26 @@ export function createMonitorTool(opts: { cwd?: string } = {}): Tool {
       if (原 === '') return { kind: 'error', message: `${MONITOR}: path 不能为空` }
       const 路径 = isAbsolute(原) ? 原 : resolve(opts.cwd ?? process.cwd(), 原)
       const timeoutRaw = typeof raw.timeoutMs === 'number' && Number.isFinite(raw.timeoutMs) ? Math.floor(raw.timeoutMs) : 60_000
-      const timeoutMs = Math.min(MONITOR_MAX_MS, Math.max(0, timeoutRaw))
+      /**
+       * **超上限不许静默截断，负数也不许静默归零**（`U-18`，2026-11-27 对抗审查）。
+       * 现场：传 `MONITOR_MAX_MS + 999999`（约 26 分钟）⇒ 静默按 10 分钟等，等了 **600 秒**，
+       * 然后说「要更长等待请加大 timeoutMs」——**而它已经在顶点，这句话不可执行**。
+       * 负数同理：`-5` 被 `Math.max(0, …)` 变成 0，回一句「0ms 内没有变化」，模型不知道自己传错了。
+       */
+      if (timeoutRaw < 0) {
+        return { kind: 'error', message: `${MONITOR}: timeoutMs 不能为负（收到 ${String(timeoutRaw)}）` }
+      }
+      const 请求的 = timeoutRaw
+      const timeoutMs = Math.min(MONITOR_MAX_MS, timeoutRaw)
+      if (请求的 > MONITOR_MAX_MS) {
+        return {
+          kind: 'error',
+          message:
+            `${MONITOR}: timeoutMs 超上限（你要 ${String(请求的)}ms，最多 ${String(MONITOR_MAX_MS)}ms）。`
+            + `没有按上限偷着等 —— 那会让你以为在等 ${String(Math.round(请求的 / 1000))} 秒、`
+            + `实际只等了 ${String(MONITOR_MAX_MS / 1000)} 秒。请改成 ≤ ${String(MONITOR_MAX_MS)}，或分多次 monitor 接力。`,
+        }
+      }
       let 基线
       try {
         基线 = await stat(路径)
@@ -50,7 +69,11 @@ export function createMonitorTool(opts: { cwd?: string } = {}): Tool {
       for (;;) {
         if (signal?.aborted === true) return { kind: 'error', message: `${MONITOR}: 被中断（等了 ${Date.now() - 开始}ms）` }
         if (Date.now() - 开始 >= timeoutMs) {
-          return { kind: 'success', output: `${路径} 在 ${timeoutMs}ms 内没有变化（mtime/size 都不变）；要更长等待请加大 timeoutMs` }
+          // **已在上限时不许再劝「加大 timeoutMs」**（那是句不可执行的话）
+        const 出口 = timeoutMs >= MONITOR_MAX_MS
+          ? `已经到上限（${String(MONITOR_MAX_MS)}ms）；要等更久就分多次接力（每次看 mtime/size 有没有变）`
+          : '要更长等待请加大 timeoutMs'
+        return { kind: 'success', output: `${路径} 在 ${timeoutMs}ms 内没有变化（mtime/size 都不变）；${出口}` }
         }
         await new Promise<void>((r) => { const t = setTimeout(r, MONITOR_POLL_MS); signal?.addEventListener('abort', () => { clearTimeout(t); r() }, { once: true }) })
         try {

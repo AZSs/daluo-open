@@ -15,6 +15,7 @@
  */
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import { realpath } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 
@@ -91,7 +92,13 @@ export function createWorktreeTool(input: { cwd: string }): Tool {
           }
           if (existsSync(期望)) return { kind: 'error', message: `${WORKTREE}: 路径已存在（${期望}）——换个分支名或先 remove` }
           await git(根, ['worktree', 'add', 期望, '-b', 分支])
-          return { kind: 'success', output: `已建工作树：${期望}（分支 ${分支}）——后续用 ${WORKING_DIRECTORY} / bash cwd 在那边执行` }
+          /**
+           * **回显用 realpath**（`U-18`）：`git worktree list` 给的是真身（macOS 上是 `/private/tmp/...`），
+           * 而这里原来回显 `resolve()` 的 `/tmp/...` —— 同一棵树两个工具报两个路径，
+           * 模型会以为「刚建的树和我看到的那棵不是一回事」。
+           */
+          const 真身 = await realpath(期望).catch(() => 期望)
+          return { kind: 'success', output: `已建工作树：${真身}（分支 ${分支}）——后续用 ${WORKING_DIRECTORY} / bash cwd 在那边执行` }
         }
         if (action === 'remove') {
           const 路径原 = typeof raw.path === 'string' && raw.path !== '' ? raw.path : (typeof raw.branch === 'string' && raw.branch !== '' ? worktreeDirOf(根, raw.branch) : undefined)
@@ -106,7 +113,32 @@ export function createWorktreeTool(input: { cwd: string }): Tool {
         }
         return { kind: 'error', message: `${WORKTREE}: 未知 action（${action || '(空)'}）——用 list / add / remove` }
       } catch (error) {
-        return { kind: 'error', message: `${WORKTREE}: git 操作失败——${error instanceof Error ? error.message : String(error)}` }
+        /**
+         * **别把 argv 端给模型**（`U-18`，2026-11-27 对抗审查）：第一版上抛 `execFile` 的 error ⇒
+         * 模型看到 `worktree: git 操作失败——Command failed: git worktree remove /…`
+         * —— 命令本身占满消息，**而 git 那句 `fatal: …`（真正的原因）被截掉了**。
+         * 与 `git_commit` / `glob` 同一类：有用的是 git 说的话，不是我们跑的那行命令。
+         */
+        const e = error as { stderr?: string; stdout?: string; code?: number | string }
+        const stderr = (e.stderr ?? '').trim()
+        const stdout = (e.stdout ?? '').trim()
+        /**
+         * **挑最 informative 的那一行，不是第一行**（实测）：`git worktree add` 失败时 stderr 的
+         * **第一行是进度噪音**（`Preparing worktree…`），带结论的 `fatal: a branch named … exists`
+         * 在后面。取首行等于把噪音当原因。
+         */
+        const 挑 = (t: string): string | undefined =>
+          t.split('\n').map((l) => l.trim()).find((l) => /^(fatal|error):/u.test(l))
+          ?? t.split('\n').map((l) => l.trim()).find((l) => l !== '' && !/^(Preparing|Checking|Updating)/u.test(l))
+        const 首行 = 挑(stderr) ?? 挑(stdout) ?? ''
+        if (/is dirty|contains modified or untracked files/u.test(stderr)) {
+          return {
+            kind: 'error',
+            message: `${WORKTREE}: 那棵树里有**未提交的改动**，git 拒绝删除（这是有意不加 --force：删了就没了）。`
+              + '先在那棵树里提交，或明确要丢弃时手动 `git worktree remove --force`。',
+          }
+        }
+        return { kind: 'error', message: `${WORKTREE}: git 操作失败——${首行 === '' ? `退出码 ${String(e.code ?? '?')}` : 首行.trim()}` }
       }
     },
   }

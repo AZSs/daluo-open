@@ -7,7 +7,8 @@ import { afterAll, describe, expect, it } from 'vitest'
 
 import { createWorktreeTool, worktreeDirOf } from '../../../src/agent/tools/worktree.ts'
 import { createNotifyTool } from '../../../src/agent/tools/notify.ts'
-import { createMonitorTool } from '../../../src/agent/tools/monitor.ts'
+import { createMonitorTool, MONITOR_MAX_MS } from '../../../src/agent/tools/monitor.ts'
+import { taskStopTool } from '../../../src/agent/tools/task.ts'
 
 /**
  * **编排类工具面**（`P2`，spec/tools.md「工具清单」）：worktree（并行隔离）/ notify（提醒人）/
@@ -86,5 +87,106 @@ describe('monitor 工具（等 mtime/size 变化；超时如实说没变）', ()
     if (超时.kind === 'success') expect(String(超时.output)).toContain('没有变化')
     const 缺 = await tool.run({ path: 'nope.log', timeoutMs: 50 })
     expect(缺.kind).toBe('error')
+  })
+})
+
+// **薄覆盖四件套的对抗测试产出**（`U-18`，2026-11-27）。
+// monitor / notify / task_stop / worktree 各只有 1–2 次真调用（全仓最薄），而它们的错都属于
+// 「工具不报错、模型却按错的假设往下走」那一类。
+describe('[AC-34] monitor：超上限不许静默截断（U-18）', () => {
+  it('★ timeoutMs 超上限 ⇒ **报错**，并说清「没有偷着按上限等」', async () => {
+    const t = createMonitorTool({ cwd: tmpdir() })
+    const r = await t.run({ path: join(tmpdir(), '随便'), timeoutMs: MONITOR_MAX_MS + 999_999 })
+    expect(r.kind, '★ 第一版静默等了 10 分钟，还劝「加大 timeoutMs」——而它已在顶点').toBe('error')
+    if (r.kind === 'error') {
+      expect(r.message).toContain('超上限')
+      expect(r.message, '★ 要解释为什么不偷着等').toContain('偷着等')
+    }
+  })
+
+  it('★ 负数 ⇒ 报错（不许 `Math.max(0,…)` 静默归零）', async () => {
+    const t = createMonitorTool({ cwd: tmpdir() })
+    const r = await t.run({ path: join(tmpdir(), '随便'), timeoutMs: -5 })
+    expect(r.kind).toBe('error')
+    if (r.kind === 'error') expect(r.message).toContain('不能为负')
+  })
+})
+
+describe('[AC-35] notify：截断要如实说（U-18）', () => {
+  it('★ 超长标题/正文 ⇒ 回执里点明**被截断**（第一版只说「已发」）', async () => {
+    const t = createNotifyTool({ send: async () => ({ channel: 'desktop' as const, detail: '测试通道' }) })
+    const r = await t.run({ title: 'T'.repeat(200), body: 'X'.repeat(1000) })
+    expect(r.kind).toBe('success')
+    if (r.kind !== 'success') return
+    expect(r.output, '★ 不说破的话，模型以为收件人看到了全文').toContain('被截断')
+    expect(r.output).toContain('200→80')
+    expect(r.output).toContain('1000→400')
+  })
+
+  // 标题里不能出现裸的引号（会提前闭合字符串字面量）
+  it('★ 只有空白的 body ⇒ 报错（第一版只判「等于空串」，空白照发）', async () => {
+    const t = createNotifyTool({ send: async () => ({ channel: 'desktop' as const, detail: 'x' }) })
+    const r = await t.run({ title: 'T', body: '   ' })
+    expect(r.kind, '★ 「别发空气球」这条判据，空白与空在语义上是一回事').toBe('error')
+  })
+})
+
+describe('[AC-36] worktree：失败要点出 git 的原因（U-18）', () => {
+  it('★ 脏工作树 remove ⇒ 说「有未提交改动、有意不加 --force」（不许端 argv）', async () => {
+    const dir = await gitRepo()
+    const t = createWorktreeTool({ cwd: dir })
+    expect((await t.run({ action: 'add', branch: 'dirty1' })).kind).toBe('success')
+    writeFileSync(join(dir, '.daluo', 'worktrees', 'dirty1', 'x.txt'), 'untracked')
+    const r = await t.run({ action: 'remove', branch: 'dirty1' })
+    expect(r.kind).toBe('error')
+    if (r.kind === 'error') {
+      expect(r.message, '★ 不许出现 `Command failed: git …`').not.toContain('Command failed')
+      expect(r.message).toContain('未提交的改动')
+      expect(r.message).toContain('--force')
+    }
+  })
+
+  it('★ 其它 git 失败也要点出 **git 那句话**（不许端我们跑的 argv）', async () => {
+    const dir = await gitRepo()
+    // 先手动建出分支 ⇒ 再 add 同名分支时 git 会拒（「a branch named … already exists」），与脏树无关
+    await exec('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'branch', 'already'], { cwd: dir })
+    const t = createWorktreeTool({ cwd: dir })
+    const r = await t.run({ action: 'add', branch: 'already' })
+    expect(r.kind).toBe('error')
+    if (r.kind !== 'error') return
+    expect(r.message, '★ 不许出现 `Command failed: git …`').not.toContain('Command failed')
+    expect(r.message, '★ 要点出 git 说的话').toMatch(/already exists|已存在/u)
+  })
+
+  it('★ add 回显的路径与 list 的**逐字一致**（同一棵树不许两个路径形态）', async () => {
+    const dir = await gitRepo()
+    const t = createWorktreeTool({ cwd: dir })
+    const add = await t.run({ action: 'add', branch: 'same1' })
+    expect(add.kind).toBe('success')
+    if (add.kind !== 'success') return
+    const 回显 = /已建工作树：(\S+?)(?:（|$)/u.exec(String(add.output))?.[1] ?? ''
+    expect(回显, '回显应当是真身路径').not.toBe('')
+    const list = await t.run({ action: 'list' })
+    if (list.kind !== 'success') return
+    // **按整行比**（`toContain` 在 `/private/tmp` vs `/tmp` 上会假通过：`/tmp/...` 是前者的子串）
+    const 行们 = String(list.output).split('\n').map((l) => l.split(' [')[0])
+    expect(行们, `★ list 里的行 ${JSON.stringify(行们)} 里没有一条等于 add 回显的 ${回显}`).toContain(回显)
+  })
+})
+
+describe('[AC-37] task_stop：ID 形态宽容、失败要出声（U-18）', () => {
+  it('★ 空 task_id ⇒ 报错（第一版回「任务  不存在」且 kind=success）', async () => {
+    const r = await taskStopTool.run({ task_id: '' })
+    expect(r.kind).toBe('error')
+    if (r.kind === 'error') expect(r.message).toContain('不能为空')
+  })
+
+  it('★ 不存在的 ID ⇒ 报错并指路（第一版是轻描淡写的 success）', async () => {
+    const r = await taskStopTool.run({ task_id: 'task-999999' })
+    expect(r.kind, '★ success + 「不存在」会被读成「停过了 / 它早不在了」').toBe('error')
+    if (r.kind === 'error') {
+      expect(r.message).toContain('没有 ID')
+      expect(r.message, '★ 要指路怎么查').toContain('task_list')
+    }
   })
 })

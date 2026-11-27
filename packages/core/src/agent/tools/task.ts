@@ -27,16 +27,38 @@ export const taskStopTool: Tool = {
   parameters: {
     type: 'object',
     properties: {
-      task_id: { type: 'string', description: '后台任务 ID（bash run_in_background 返回）' },
+      task_id: { type: 'string', description: `后台任务 ID（bash 返回的 task-1；也接受 ${TASK_LIST} 里的 bash:task-1 形态）` },
     },
     required: ['task_id'],
   },
   async run(input) {
-    const taskId = input.task_id as string
+    const 原 = typeof input.task_id === 'string' ? input.task_id.trim() : ''
+    /**
+     * **ID 形态要宽容、失败要出声**（`U-18`，2026-11-27 对抗审查）。
+     *
+     * 现场：`${TASK_LIST}` 的 `task=` 参数用 **`bash:task-1`** 形态，而本工具只认裸 `task-1` ——
+     * 模型把 `task_list` 里看到的 ID 直接传进来，得到的是**一句轻描淡写的「不存在」且 `kind: success`**，
+     * 它会以为「停过了 / 它早就不在了」而不去查。空串更糟：回「任务  不存在」也照样 success。
+     */
+    if (原 === '') return { kind: 'error', message: `${TASK_STOP}: task_id 不能为空（形如 task-1）` }
+    // 宽容 `bash:` / `bash` 前缀（`task_list` 与 `task` 工具用的是那种形态）
+    const taskId = 原.replace(/^bash:/u, '')
+    const 存在 = backgroundRegistry().get(taskId)
+    if (存在 === undefined) {
+      return {
+        kind: 'error',
+        message: `${TASK_STOP}: 没有 ID 为 ${原} 的任务。用 ${TASK_LIST}（不带 task=）列出全部任务，`
+          + `ID 形如 task-1（${TASK_LIST} 的 task= 参数用 bash:task-1，两者都接受）。`,
+      }
+    }
     const { stopped } = backgroundRegistry().stop(taskId)
+    if (!stopped) {
+      // **已非运行中 ≠ 停成功**：如实说它的当前状态，别让模型以为这次调用做了什么
+      return { kind: 'success', output: `任务 ${taskId} 已不在运行中（当前：${存在.status}），本次没有需要停止的东西` }
+    }
     return {
       kind: 'success',
-      output: stopped ? `已请求停止任务 ${taskId}（SIGTERM → 宽限后 SIGKILL；退出后 ${TASK_LIST} 显示「已停止」）` : `(任务 ${taskId} 不存在或已非运行中)`,
+      output: `已请求停止任务 ${taskId}（SIGTERM → 宽限后 SIGKILL；退出后 ${TASK_LIST} 显示「已停止」）`,
     }
   },
 }

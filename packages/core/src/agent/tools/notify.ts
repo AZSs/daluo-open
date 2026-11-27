@@ -30,8 +30,8 @@ export type 通知结果 = { channel: 'desktop' | 'unsupported'; detail: string 
 
 /** 缺省实现：按平台探测命令（macOS osascript / Linux notify-send / Windows PowerShell 的 toast 不保证，报不支持）。 */
 export async function 发送桌面通知(载荷: 通知载荷): Promise<通知结果> {
-  const title = 载荷.title.slice(0, 80)
-  const body = 载荷.body.slice(0, 400)
+  const title = 载荷.title.slice(0, NOTIFY_TITLE_MAX)
+  const body = 载荷.body.slice(0, NOTIFY_BODY_MAX)
   if (process.platform === 'darwin') {
     // 用 argv 传脚本，避免把正文拼进 shell 字符串（正文可能带引号/反引号）
     const script = 'on run argv\n display notification (item 2 of argv) with title (item 1 of argv)\nend run'
@@ -49,6 +49,10 @@ export async function 发送桌面通知(载荷: 通知载荷): Promise<通知�
   return { channel: 'unsupported', detail: `本平台（${process.platform}）没有内建桌面通知通道——把结论写进回复/文件，别假定已提醒到人` }
 }
 
+/** 标题/正文的截断上限（`send` 与工具层共用同一份；两处各写一个数必然漂）。 */
+export const NOTIFY_TITLE_MAX = 80
+export const NOTIFY_BODY_MAX = 400
+
 export function createNotifyTool(opts: { send?: (载荷: 通知载荷) => Promise<通知结果> } = {}): Tool {
   const send = opts.send ?? 发送桌面通知
   return {
@@ -65,13 +69,29 @@ export function createNotifyTool(opts: { send?: (载荷: 通知载荷) => Promis
       required: ['title', 'body'],
     },
     async run(raw) {
-      const title = typeof raw.title === 'string' && raw.title !== '' ? raw.title : 'daluo'
+      const title = typeof raw.title === 'string' && raw.title.trim() !== '' ? raw.title : 'daluo'
       const body = typeof raw.body === 'string' ? raw.body : ''
-      if (body === '') return { kind: 'error', message: `${NOTIFY}: body 不能为空（通知要说明提醒什么）` }
+      /**
+       * **空白正文不许通过**（`U-18`）：第一版只判 `body === ''`，`"   "` 照发 —— 而这条判据的用意
+       * 正是「别发空气球」，空白与空在语义上是一回事。
+       */
+      if (body.trim() === '') return { kind: 'error', message: `${NOTIFY}: body 不能为空（通知要说明提醒什么）` }
       try {
         const r = await send({ title, body })
         if (r.channel === 'unsupported') return { kind: 'error', message: `${NOTIFY}: ${r.detail}` }
-        return { kind: 'success', output: `已发桌面通知（${r.detail}）：${title}` }
+        /**
+         * **截断要如实说**（`U-18`，2026-11-27 对抗审查）：`send` 会把标题截到 80、正文截到 400，
+         * 而第一版只回「已发桌面通知：T」—— 模型写了一份 1000 字的正文，**永远不知道 600 字被丢了**。
+         * 这是「静默改字节」的同款：不说破，它就会以为收件人看到了全文。
+         */
+        const 截断注: string[] = []
+        if (title.length > NOTIFY_TITLE_MAX) 截断注.push(`标题 ${String(title.length)}→${String(NOTIFY_TITLE_MAX)} 字`)
+        if (body.length > NOTIFY_BODY_MAX) 截断注.push(`正文 ${String(body.length)}→${String(NOTIFY_BODY_MAX)} 字`)
+        const 注 = 截断注.length === 0
+          ? ''
+          : `\n（**内容被截断**：${截断注.join('、')} —— 桌面通知不是结果载体；完整内容请写文件再在正文里给路径）`
+        // 回显**截断后**的标题（回显全文既吵、又会让人以为收件人看到了全文）
+        return { kind: 'success', output: `已发桌面通知（${r.detail}）：${title.slice(0, NOTIFY_TITLE_MAX)}${注}` }
       } catch (error) {
         return { kind: 'error', message: `${NOTIFY}: 发通知失败——${error instanceof Error ? error.message : String(error)}` }
       }
