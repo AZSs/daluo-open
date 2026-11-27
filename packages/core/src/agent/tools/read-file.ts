@@ -85,7 +85,10 @@ export const readFileTool: Tool = {
   maxResultSizeChars: Number.POSITIVE_INFINITY,
   description:
     '读取指定路径文件的内容（utf8）。path 用绝对路径。大文件（>256KB）须用 offset/limit 分段读（offset=起始行号从 1，limit=行数），二进制文件拒绝。文件不存在或无权限时返回错误。重复读同一 offset/limit 且文件未变会返回「内容未变」提示（引用上文，无需空读）。'
-    + '单次返回超上限（100k 字符）时**不报错**：返回截断到行边界的正文 + 精确续读坐标 nextOffset（照它继续 offset= 就能无重叠无空洞拼回全文）+ 全文规模 totalLines/totalTokens 与剩余量——别把截断内容当全文。',
+    + '单次返回超上限（100k 字符）时**不报错**：返回截断到行边界的正文 + 精确续读坐标 nextOffset'
+    + '（照它继续 offset= 就能无重叠无空洞拼回全文：各段**首尾相接**即原文，段末已带换行，别自己补）+ '
+    + '全文规模 totalLines/totalTokens 与剩余量——别把截断内容当全文。'
+    + '分段读的正文是**逐字节切片**（行尾归一化为 `\n`，CRLF→LF）；不给 offset/limit 的整读是**原文**，不做归一化。',
   parameters: {
     type: 'object',
     properties: {
@@ -216,7 +219,18 @@ export const readFileTool: Tool = {
               offset !== undefined ? offset - 1 : 0,
               limit !== undefined ? (offset ?? 1) - 1 + limit : undefined,
             )
-      const text = windowLines ? windowLines.join('\n') : content
+      /**
+       * **分段读的正文要逐字节精确**（`U-12`，2026-11-27 真机探针）：`lineModel` 会去掉尾部空元素，
+       * 于是 `join('\n')` 出来的正文**丢掉了窗口末行的换行**。后果有两个：
+       * ① 模型照 `nextOffset` 一段段拼回去，**每个边界都少一个 `\n`**（实测 194400 字节的文件拼出 194398）；
+       * ② 单行窗口 `offset=3 limit=1` 拿到的 `L3` 不是文件里那行 `L3\n`。
+       * 而工具描述明写「照它继续 offset= 就能无重叠无空洞拼回全文」—— 那句话当时是假的。
+       * 判法：源文件在那行之后**还有内容**（或全文本身以换行结尾）⇒ 补回 `\n`。
+       */
+      const 窗口末行 = (offset ?? 1) - 1 + (windowLines?.length ?? 0)
+      // 空窗口（offset 越界）**不加换行**：那会变成「读到一行空内容」的假象
+      const 后面还有 = windowLines !== undefined && windowLines.length > 0 && (窗口末行 < (allLines?.length ?? 0) || content.endsWith('\n'))
+      const text = windowLines ? windowLines.join('\n') + (后面还有 ? '\n' : '') : content
       // 空文件提示（对齐上游 Read 空文件警告；避免模型把空结果当「读取失败」）
       if (!offset && !limit && content === '') {
         return { kind: 'success', output: '(空文件——无内容可读)' }
@@ -269,7 +283,8 @@ export const readFileTool: Tool = {
             totalTokens,
             remainingLines,
             remainingTokens,
-            content: chunkLines.slice(0, kept).join('\n'),
+            // 同上：截断段后面还有行 ⇒ 补回边界换行（否则按 nextOffset 拼回去会每段少一个 `\n`）
+            content: chunkLines.slice(0, kept).join('\n') + (kept < chunkLines.length || nextOffset - 1 < all.length || content.endsWith('\n') ? '\n' : ''),
             hint:
               (编码告知 === '' ? '' : 编码告知.trimEnd() + ' ') +
               `本次返回第 ${chunkOffset}–${nextOffset - 1} 行（全文 ${all.length} 行，约 ${totalTokens} tokens）；` +
@@ -278,7 +293,7 @@ export const readFileTool: Tool = {
                 ? `**第 ${nextOffset} 行是超宽单行**（行粒度切不开，直接读它会被拒）：先 grep 定位、` +
                   `或用 bash（head -c / cut）切成多行，也可以 offset=${nextOffset + 1} 跳过它。`
                 : `继续读用 offset=${nextOffset} limit=${Math.min(MAX_READ_LINES, Math.max(remainingLines, 1))}，` +
-                  `照 nextOffset 接力可无重叠无空洞拼回全文。`),
+                  `照 nextOffset 接力可无重叠无空洞拼回全文（各段**首尾相接**即原文，段末已带换行，别自己补换行）。`),
           } satisfies TruncatedReadEnvelope,
           // 截断信封也要带结构化载荷（否则渲染层对「读了一半」的卡片只能回落文本）
           data: {
