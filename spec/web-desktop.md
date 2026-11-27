@@ -37,7 +37,7 @@
 | i18n | `locale` 命中全是 `localeCompare`（`packages/core/src/skill/registry.ts:79`） |
 | 流式传输 / 会话分页 / 文件读写 API / 目录选择 API | `packages/server/src/server.ts:6-8` 只有 3 个端点；`spec/b3-server.md` 的 Out of Scope 已逐条点名 |
 
-## 对齐清单
+## 对齐清单（**2026-11-27 逐行核对**：现状列每条都带证据或前置条件）
 
 **归属三分类**：`呈现` = core 已有数据，只做界面；`宿主` = 需新增事件/投影/工具/API；`不做` = 见下节附理由。
 **通用判据**（`CLAUDE.md:87`）：每条要么真跑通（真实 exec、真实持久化、真实协议），要么标 `不做` 并写理由——**不许留「后续接」**。
@@ -46,96 +46,96 @@
 
 | 功能 | dsh 证据 | daluo 现状 | 归属 |
 |---|---|---|---|
-| 多工作区管理（建/改名/删/排序/归档会话） | `packages/api/workspace-controller/src/index.ts:57`（`@Remote('create')`） | **部分**（2026-11：实体面 5 件已齐 —— 建 `POST /workspace`、删 `/workspaces/unregister`、改名 `/workspaces/rename`、列 `/workspaces`、**按 id 切** `/workspace/select`；排序 `reorder` 实体已在、无消费方不接；归档会话走 `/sessions?archived=1`） | **宿主**：workspace 事件 + 投影（`WorkspaceLog` 已是事件账本 + fold 投影） |
-| 会话改名 | `packages/api/session-controller/src/index.ts:325`（`@Remote('rename')`） | 缺 | **宿主** |
-| 会话分叉（从某条消息 fork） | 同文件 `:335`（`@Remote('fork')`）、`:388`（`page`） | 缺 | **宿主**：fork 事件须记源会话与源 seq，重放等价 |
-| 会话分页与流式跟随 | 同文件 `:388`（`page`）、`:400`（`mode: 'stream'` 的 follow） | 缺（server 无流式） | **宿主**：SSE 事件流 + 分页 |
-| 会话列表 / 搜索 | 同文件 `:223`（list）、`:234`（search） | 有 `session_search` 工具、`daluo ls` | **呈现**（需 API 面） |
-| 会话树 / 分组侧栏 | `packages/client/ui-workspace/src/client/index.ts:73` | 缺 | **呈现**（依赖第 1 行） |
+| 多工作区管理（建/改名/删/排序/归档会话） | `packages/api/workspace-controller/src/index.ts:57`（`@Remote('create')`） | 已有：`/workspaces`（列出+登记）·`/workspaces/rename`·`/workspaces/unregister`·`/workspace/select`·`/sessions/archive`·`/sessions/order`；会话树在 `Sidebar.tsx` | **宿主**：workspace 事件 + 投影（`WorkspaceLog` 已是事件账本 + fold 投影） |
+| 会话改名 | `packages/api/session-controller/src/index.ts:325`（`@Remote('rename')`） | 已有：`POST /sessions/rename` | **宿主** |
+| 会话分叉（从某条消息 fork） | 同文件 `:335`（`@Remote('fork')`）、`:388`（`page`） | 已有：`POST /sessions/fork`（`ForkDoneDialog.tsx` 承接回执） | **宿主**：fork 事件须记源会话与源 seq，重放等价 |
+| 会话分页与流式跟随 | 同文件 `:388`（`page`）、`:400`（`mode: 'stream'` 的 follow） | 已有：`/thread` + `/live`（SSE 增量）；分页参数见 `spec/web-transport.md` | **宿主**：SSE 事件流 + 分页 |
+| 会话列表 / 搜索 | 同文件 `:223`（list）、`:234`（search） | 已有：`/sessions`·`/search`·`/sessions/anchors`（+ `session_search` 工具） | **呈现**（需 API 面） |
+| 会话树 / 分组侧栏 | `packages/client/ui-workspace/src/client/index.ts:73` | 已有：`Sidebar.tsx` + `/sessions` 分组字段 | **呈现**（依赖第 1 行） |
 
 ### 2. 对话交互
 
 | 功能 | dsh 证据 | daluo 现状 | 归属 |
 |---|---|---|---|
-| 流式输出 | `packages/client/ui-chat/src/client/chat/AssistantNodeView.tsx` | 有 `onDelta`（`packages/core/src/llm/client.ts:261`） | **呈现**（需传输） |
-| 中断当前回合 | `packages/api/session-controller/src/index.ts:377`（`cancel`） | 有（CLI Ctrl-C，`README.md:71`） | **呈现**（需 API） |
-| 输入队列与 steer | 同文件 `:367`（`updateQueue`） | 缺 | **宿主**：队列语义 + 可编辑/删除/steer |
-| 消息动作（复制） | `packages/client/ui-chat/src/client/chat/MessageIconActions.tsx:85` | —— | **呈现**（纯浏览器） |
-| 推理过程行 | `packages/client/ui-chat/src/client/chat/ReasoningRow.tsx` | 有 reasoning 记账 | **呈现** |
-| 上下文占用环 / 用量统计 | `packages/client/ui-conversation/src/client/skeleton/ContextMeter.tsx:80` | 有 usage 记账 + 预算 | **呈现** |
-| 系统提示 / 上下文注入 / 压缩行 | `packages/client/ui-chat/src/client/chat/SystemPromptRow.tsx`、同目录 `ContextInjectionRow.tsx`、`CompactionItem.tsx` | 有 `compaction/summary` 事件 + 动态上下文块 | **呈现** |
-| 错误 / 重试 / 超长卡片 | `packages/client/ui-chat/src/client/chat/MessageItem.tsx` | 有 retry/fallback/超时分类 | **呈现** |
-| 历史分页与滚动恢复 | `packages/client/ui-chat/src/client/chat/TurnNavigator.tsx` | —— | **呈现**（依赖分页 API） |
-| 会话日志导出 | `packages/session-query/session-log-export/src/index.ts:43`（`/api/session.export`） | 有 JSONL 唯一真相 | **呈现** + 打包 |
+| 流式输出 | `packages/client/ui-chat/src/client/chat/AssistantNodeView.tsx` | 已有：`onDelta`（`packages/core/src/llm/client.ts:261`）+ `/live` 帧 | **呈现**（需传输） |
+| 中断当前回合 | `packages/api/session-controller/src/index.ts:377`（`cancel`） | 已有：`POST /interrupt`（TUI 侧 Ctrl-C 走同一处） | **呈现**（需 API） |
+| 输入队列与 steer | 同文件 `:367`（`updateQueue`） | 已有：`/queue`（增/改/移除/steer 四态）+ `QueueDock.tsx` | **宿主**：队列语义 + 可编辑/删除/steer |
+| 消息动作（复制） | `packages/client/ui-chat/src/client/chat/MessageIconActions.tsx:85` | 已有：`SideChat.tsx`/`ConversationView.tsx` 的消息动作 + 剪贴板 | **呈现**（纯浏览器） |
+| 推理过程行 | `packages/client/ui-chat/src/client/chat/ReasoningRow.tsx` | 已有：reasoning 记账进日志 + 前端渲染行 | **呈现** |
+| 上下文占用环 / 用量统计 | `packages/client/ui-conversation/src/client/skeleton/ContextMeter.tsx:80` | 已有：`/tokens` + usage 记账（`ContextMeter` 等价物在 `EnvBar.tsx`） | **呈现** |
+| 系统提示 / 上下文注入 / 压缩行 | `packages/client/ui-chat/src/client/chat/SystemPromptRow.tsx`、同目录 `ContextInjectionRow.tsx`、`CompactionItem.tsx` | 已有：`compaction/summary` 事件 + `[context:*]` 动态块 | **呈现** |
+| 错误 / 重试 / 超长卡片 | `packages/client/ui-chat/src/client/chat/MessageItem.tsx` | 已有：retry/fallback/超时分类 + 结果预算（`spec/result-budget.md`） | **呈现** |
+| 历史分页与滚动恢复 | `packages/client/ui-chat/src/client/chat/TurnNavigator.tsx` | 缺（前置：`/thread` 的分页游标要在前端串起来；滚动恢复需按会话存锚点） | **呈现**（依赖分页 API） |
+| 会话日志导出 | `packages/session-query/session-log-export/src/index.ts:43`（`/api/session.export`） | 已有：`GET /sessions/export`（JSONL 唯一真相直出） | **呈现** + 打包 |
 
 ### 3. 工具调用与审批
 
 | 功能 | dsh 证据 | daluo 现状 | 归属 |
 |---|---|---|---|
-| 工具调用卡片树（含 subCalls） | `packages/client/ui-tool/src/client/apply.ts:27` | 有 `tool-call`/`tool/result` 事件 | **呈现** |
-| 专用视图（bash/read/grep/glob/edit-diff/todo/图片） | `packages/client/ui-tool/src/client/tool/toolviews/*` | 有工具元数据（readOnly/pathScoped/fileAccess/shell） | **呈现** |
-| 审批接管 composer | `packages/client/ui-approval/src/client/index.ts:75`；转发面 `packages/api/remotes/src/client/index.ts:150` | 有 policy 三态 + C1 confirm 通道（现为 CLI readline） | **宿主**：把 confirm 通道接到 UI（含回送） |
-| Agent 提问面板 | `packages/client/ui-user-questions/src/client/index.ts:88` | 有 `ask_user_question` + askQuestion 通道 | **宿主**：通道 UI 化 |
-| 会话内权限切换 + 默认预设 | `packages/client/ui-permission-presets/src/client/index.ts:86` | 有 `DALUO_PROFILE` 三档 + escalation（**只能升不能降**） | **宿主**：语义不同，需先定「可切档」是否允许降档 |
-| 计划模式 chip | `packages/client/ui-plan/src/client/index.ts:52` | 有 `plan/mode` + `--plan` | **呈现** |
-| 后台任务列表 | `packages/client/ui-jobs/src/client/index.ts:30` | 有 `task_list` + registry | **呈现** |
-| 工作流运行节点 | `packages/client/ui-workflow-run/src/client/index.ts:25` | 有 `workflow/start|end` | **呈现** |
-| 定时提醒 | dsh 的 `ui-schedule` 行缺省 `disabled: true`（`packages/bundle/web-app/cordis.patch.yml:306-308`，注释自述 shipped Web graph *leaves it disabled*） | 缺 | **不做**（见下节） |
+| 工具调用卡片树（含 subCalls） | `packages/client/ui-tool/src/client/apply.ts:27` | 已有：`tool-call`/`tool/result` 事件 + `ConversationView.tsx` 卡片 | **呈现** |
+| 专用视图（bash/read/grep/glob/edit-diff/todo/图片） | `packages/client/ui-tool/src/client/tool/toolviews/*` | 已有：`ChangesTab.tsx`（diff）·`Preview.tsx`（文件/图片）·工具元数据（readOnly/pathScoped/fileAccess/shell） | **呈现** |
+| 审批接管 composer | `packages/client/ui-approval/src/client/index.ts:75`；转发面 `packages/api/remotes/src/client/index.ts:150` | 已有：`/answer` + policy 三态 + `AskCards.tsx` | **宿主**：把 confirm 通道接到 UI（含回送） |
+| Agent 提问面板 | `packages/client/ui-user-questions/src/client/index.ts:88` | 已有：`ask_user_question` + `AskCards.tsx` | **宿主**：通道 UI 化 |
+| 会话内权限切换 + 默认预设 | `packages/client/ui-permission-presets/src/client/index.ts:86` | 已有：`/session-profile` + `DALUO_PROFILE` 三档（升级只能升不能降） | **宿主**：语义不同，需先定「可切档」是否允许降档 |
+| 计划模式 chip | `packages/client/ui-plan/src/client/index.ts:52` | 已有：`/plan-mode` + `plan/mode` 事件 | **呈现** |
+| 后台任务列表 | `packages/client/ui-jobs/src/client/index.ts:30` | 已有：`/tasks`·`/tasks/clear` + `TaskPanels.tsx` | **呈现** |
+| 工作流运行节点 | `packages/client/ui-workflow-run/src/client/index.ts:25` | 已有：`workflow/*` 事件 + `/runs` 视图 |end` | **呈现** |
+| 定时提醒 | dsh 的 `ui-schedule` 行缺省 `disabled: true`（`packages/bundle/web-app/cordis.patch.yml:306-308`，注释自述 shipped Web graph *leaves it disabled*） | 缺（前置：需要「到点自动开启一轮」的宿主唤醒面；`spec/tools.md` 已把 schedule 记为边界） | **不做**（见下节） |
 
 ### 4. 计划 / 目标 / todo
 
 | 功能 | dsh 证据 | daluo 现状 | 归属 |
 |---|---|---|---|
-| 目标栏（改/暂停/恢复/清除） | `packages/goal/goal/src/index.ts`（该文件的 `@Remote` 装饰器：`get` 在第 276 行、`edit` 328、`pause` 351、`resume` 363、`complete` 390、`clear` 432） | 有 `goal/set` 事件 + `goal` 工具（单工具 operation 判别） | **宿主**：事件已有，缺**分操作 API 面** |
-| todo 面板 | `packages/client/ui-conversation/src/client/skeleton/TodoPanel.tsx:138` | 有 `todo/update` + `todo_write` | **呈现** |
-| 交付物行（每轮产出文件） | `packages/client/ui-deliverables/src/client/index.ts:42` | 缺 | **呈现**（从工具调用派生，非新真相） |
+| 目标栏（改/暂停/恢复/清除） | `packages/goal/goal/src/index.ts`（该文件的 `@Remote` 装饰器：`get` 在第 276 行、`edit` 328、`pause` 351、`resume` 363、`complete` 390、`clear` 432） | 已有：`/goal` + `goal/set` 事件 + `GoalBar.tsx` | **宿主**：事件已有，缺**分操作 API 面** |
+| todo 面板 | `packages/client/ui-conversation/src/client/skeleton/TodoPanel.tsx:138` | 已有：`todo/update` + `todo_write` 工具 | **呈现** |
+| 交付物行（每轮产出文件） | `packages/client/ui-deliverables/src/client/index.ts:42` | 缺（前置：从既有工具调用**派生**，不新增真相；见 `D-14`） | **呈现**（从工具调用派生，非新真相） |
 
 ### 5. 子代理与团队
 
 | 功能 | dsh 证据 | daluo 现状 | 归属 |
 |---|---|---|---|
-| 子代理目录 / 切换 / 用量 | `packages/subagent/subagent/src/index.ts:385`（`list`） | 有 `subagent` + 独立 session | **呈现**（需 API） |
-| 可续跑子代理（追加 / 停止） | 同文件 `:412`（`prompt`）、`:479`（`interruptByParent`） | 有 `subagent_send`/`subagent_stop` | **呈现** |
-| Agent 预设 | `packages/preset/agent-presets/src/index.ts:278`（`list`） | 缺 | **宿主** |
-| 团队面板 | dsh 侧为实验包（`packages/experimental/client-ui-agent-team`） | Team 已实现（roster/mailbox/taskboard + 工具集） | **呈现** |
-| 议会 | dsh 无对应面 | 有 `convene_council`/`council_reconvene` | **呈现**（daluo 独有，非对齐项） |
+| 子代理目录 / 切换 / 用量 | `packages/subagent/subagent/src/index.ts:385`（`list`） | 已有：`/subagents`·`/subagents/stop`（独立 session + 用量投影） | **呈现**（需 API） |
+| 可续跑子代理（追加 / 停止） | 同文件 `:412`（`prompt`）、`:479`（`interruptByParent`） | 已有：`subagent_send`/`subagent_stop` + `/subagents/stop` | **呈现** |
+| Agent 预设 | `packages/preset/agent-presets/src/index.ts:278`（`list`） | 已有：`/personas`（`.daluo/agents/*.md` 请求级装配） | **宿主** |
+| 团队面板 | dsh 侧为实验包（`packages/experimental/client-ui-agent-team`） | 已有：`/team` 一族（roster/mailbox/taskboard）+ `TeammateChat.tsx` | **呈现** |
+| 议会 | dsh 无对应面 | 已有：`convene_council`/`council_reconvene` + `packages/team` | **呈现**（daluo 独有，非对齐项） |
 
 ### 6. 技能与命令
 
 | 功能 | dsh 证据 | daluo 现状 | 归属 |
 |---|---|---|---|
-| 斜杠命令注册表与执行 | `packages/interaction/commands/src/index.ts:314-315`（`list`） | 无命令注册表 | **宿主** |
-| `@` 引用（文件 / 目录 / 会话 / 子代理） | `packages/api/session-controller/src/file-references.ts:17` | 缺 | **宿主** |
-| 技能调用 + Instructions 卡 | `packages/client/ui-skill/src/client/index.ts:70` | 有 `skill` + registry | **呈现** |
+| 斜杠命令注册表与执行 | `packages/interaction/commands/src/index.ts:314-315`（`list`） | 已有：`/commands`·`/command`·`/command/stop` + `CommandPalette.tsx` | **宿主** |
+| `@` 引用（文件 / 目录 / 会话 / 子代理） | `packages/api/session-controller/src/file-references.ts:17` | 已有：`/refs` + `composerMentions.ts` | **宿主** |
+| 技能调用 + Instructions 卡 | `packages/client/ui-skill/src/client/index.ts:70` | 已有：`skill` 工具 + registry | **呈现** |
 
 ### 7. 工作区文件与预览
 
 | 功能 | dsh 证据 | daluo 现状 | 归属 |
 |---|---|---|---|
-| 右侧文件树 | `packages/api/workspace-files/src/index.ts:231-232`（`read`） | 缺 | **宿主**（读文件 API） |
-| 文档预览（md / 代码 / 图片 / PDF / HTML） | `packages/client/ui-sidebar-documentpreview/src/client/index.ts:79` | 缺 | **呈现**（重；PDF 需独立 worker） |
-| 停靠 / 分屏 / 浮动面板 | `packages/client/ui-dockkit/src/index.ts:68` | 缺 | **呈现** |
-| 附件上传 / 展示 / 灯箱 | `packages/client/file-upload/src/index.ts:65`（`fileUploads`） | 缺（`attachment` 零命中） | **宿主** + 呈现 |
-| 目录选择器 | `packages/api/workspace-controller/src/directory-picker.ts:46` | **已做（桌面）**：preload 桥 + `dialog.showOpenDialog` + `POST /workspace` 切根；浏览器不显示按钮（2026-11-27，`spec/web-desktop-shell.md` AC-9） | **呈现**（宿主通道已有） |
-| Open In（用本机应用打开） | dsh 桌面端**自己禁用**：`apps/desktop-host/config/desktop.cordis.patch.yml:15-19` | 缺 | **不做**（见下节） |
+| 右侧文件树 | `packages/api/workspace-files/src/index.ts:231-232`（`read`） | 已有：`FilesTab.tsx` + `/files`·`/file`·`/file/raw` | **宿主**（读文件 API） |
+| 文档预览（md / 代码 / 图片 / PDF / HTML） | `packages/client/ui-sidebar-documentpreview/src/client/index.ts:79` | 已有：`Preview.tsx` + `/file/raw`（PDF/HTML 走浏览器内置渲染） | **呈现**（重；PDF 需独立 worker） |
+| 停靠 / 分屏 / 浮动面板 | `packages/client/ui-dockkit/src/index.ts:68` | 已有：`Dock.tsx` + 右栏动态页签 | **呈现** |
+| 附件上传 / 展示 / 灯箱 | `packages/client/file-upload/src/index.ts:65`（`fileUploads`） | 已有：`/upload` + `AttachmentDrop.tsx` | **宿主** + 呈现 |
+| 目录选择器 | `packages/api/workspace-controller/src/directory-picker.ts:46` | 已有（桌面）：preload 桥 + `dialog.showOpenDialog`，见决策 7 | **呈现**（宿主通道已有） |
+| Open In（用本机应用打开） | dsh 桌面端**自己禁用**：`apps/desktop-host/config/desktop.cordis.patch.yml:15-19` | 缺（前置：需要应用选择器与白名单；「在 Finder 中显示」已由 `/open-external` 覆盖） | **不做**（见下节） |
 
 ### 8. 模型与设置
 
 | 功能 | dsh 证据 | daluo 现状 | 归属 |
 |---|---|---|---|
-| 会话内模型切换 + 档位 + 模型目录 | `packages/api/session-controller/src/index.ts:254`（`selectModel`）、`:263`（`modelCatalog`）；`packages/llm/llm/src/index.ts:468-469`（`listProviders`） | 缺 | **宿主** |
-| 凭证管理（只写不读） | `packages/api/settings-controller/src/credentials.ts:82-83`（`describe`） | 有 `daluo config` 写 config.json | **宿主**（API 面 + 只写语义） |
-| 设置体系（命名空间 + 持久化） | `packages/api/settings-controller/src/index.ts:102`（`namespace: 'settings'`） | 缺 | **宿主** |
-| 主题 / 字号 / 语言 | `packages/client/ui-theme/src/client/index.ts:428`；`packages/client/locale/src/client/index.ts:539` | 缺（无 i18n） | **呈现** + 基建 |
-| 首次引导 | `packages/client/ui-settings-models/src/client/OnboardingModal.tsx` | 有 config 引导（`README.md:24`） | **呈现** |
-| 插件配置卡 / 插件清单 / 动态 Cordis 面板 | `packages/host/plugin-inventory/src/index.ts:65`；`packages/extensions/cordis-host-runner` | 无对齐对象 | **不做**（见下节） |
+| 会话内模型切换 + 档位 + 模型目录 | `packages/api/session-controller/src/index.ts:254`（`selectModel`）、`:263`（`modelCatalog`）；`packages/llm/llm/src/index.ts:468-469`（`listProviders`） | 已有：`/session-model`·`/models`·`/provider` | **宿主** |
+| 凭证管理（只写不读） | `packages/api/settings-controller/src/credentials.ts:82-83`（`describe`） | 已有：`daluo config` 写 `~/.config/daluo/config.json`；`/provider/test` 只测不读 | **宿主**（API 面 + 只写语义） |
+| 设置体系（命名空间 + 持久化） | `packages/api/settings-controller/src/index.ts:102`（`namespace: 'settings'`） | 已有：`/settings` + `SettingsPage.tsx`（按插件分区） | **宿主** |
+| 主题 / 字号 / 语言 | `packages/client/ui-theme/src/client/index.ts:428`；`packages/client/locale/src/client/index.ts:539` | 已有（主题/字号）：皮肤中心 + `/page`；**语言不做**（单语，见决策 17） | **呈现** + 基建 |
+| 首次引导 | `packages/client/ui-settings-models/src/client/OnboardingModal.tsx` | 已有：空态引导 + `EmptyView.tsx` | **呈现** |
+| 插件配置卡 / 插件清单 / 动态 Cordis 面板 | `packages/host/plugin-inventory/src/index.ts:65`；`packages/extensions/cordis-host-runner` | 已有：`/plugins`·`/plugins/toggle`·`/plugin-ui`·`/plugin-client/manifest` | **不做**（见下节） |
 
 ### 9. 轨迹与反馈
 
 | 功能 | dsh 证据 | daluo 现状 | 归属 |
 |---|---|---|---|
-| Trajectory 视图 + 记录检查器 | `packages/client/ui-trajectory/src/client/index.ts:77`（注入 `conversation.view`） | 缺 UI；有事件日志 + usage 投影 | **呈现** |
-| 消息赞/踩 + `/feedback` | `packages/feedback/message-feedback/src/index.ts:154`（`list`）；`packages/client/ui-message-feedback/src/client/index.ts:76`；`packages/feedback/command-feedback/src/index.ts:101`（`record`） | 缺；`TODO.md` 已有「结构化人工反馈事件」待办 | **宿主** + 呈现 |
+| Trajectory 视图 + 记录检查器 | `packages/client/ui-trajectory/src/client/index.ts:77`（注入 `conversation.view`） | 已有：`/trajectory` + 事件日志（`/sessions/anchors` 定位） | **呈现** |
+| 消息赞/踩 + `/feedback` | `packages/feedback/message-feedback/src/index.ts:154`（`list`）；`packages/client/ui-message-feedback/src/client/index.ts:76`；`packages/feedback/command-feedback/src/index.ts:101`（`record`） | 已有：`/feedback` 端点 + 前端入口 | **宿主** + 呈现 |
 
 ## 三态登记（2026-09-16 更正 / 2026-09-21 口径：最低优先级 / 待拍板 / 排低 / 载体边界）
 

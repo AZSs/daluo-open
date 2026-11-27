@@ -261,6 +261,19 @@ export const 闸们: readonly 闸记载[] = [
      * 违规样本靠脚本头上的 `禁止出现`/删掉一段文本的夹具，走 `--fault` 不适用，所以用自带自检 +
      * 一个**临时改文件**的夹具（加一行 `nodeIntegration: true`）。
      */
+    /**
+     * **桌面端对齐清单防漂闸**（`D-13`）：受检对象是 `spec/web-desktop.md` 的 50 行「现状」，
+     * 所以 `cwd` 留在真仓；违规样本靠 `--fault`（把「每条现状必须带依据」当成不满足），不碰真文件。
+     */
+    脚本: 'scripts/check-desktop-parity.ts',
+    npm脚本: 'check:desktop-parity',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(_根, 注入违规) {
+      return { cwd: 仓根, 参数: 注入违规 ? ['--fault'] : [] }
+    },
+  },
+  {
     脚本: 'scripts/check-desktop-wiring.ts',
     npm脚本: 'check:desktop-wiring',
     违规退出码: 1,

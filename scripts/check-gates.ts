@@ -31,7 +31,10 @@ import { promisify } from 'node:util'
 import { 仓根 as 默认仓根, 闸们, type 闸记载 } from './gate-registry.ts'
 
 /** 注册表下限：低于它就是闸门失效（空集上的「三向一致」是真命题）。 */
-export const MIN_注册表 = 26 // 棘轮：每加一道闸就抬一档；**只在闸退役时下调**（2026-11-27 加 check:desktop-wiring 25 → 26：
+export const MIN_注册表 = 27 // 棘轮：每加一道闸就抬一档；**只在闸退役时下调**（2026-11-27 加 check:desktop-parity 26 → 27：
+// `spec/web-desktop.md` 的 50 行「现状」几乎每条「缺」都过期（写「会话改名 缺」而 `/sessions/rename` 在），
+// 见 `scripts/check-desktop-parity.ts`；
+// 2026-11-27 加 check:desktop-wiring 25 → 26：
 // 桌面壳 634 行主进程**没有一行被 vitest 覆盖**，把 `will-navigate` 整段删掉 70 条判据仍然全绿，
 // 见 `scripts/check-desktop-wiring.ts`；
 // 2026-11-27 加 check:adversarial-log 24 → 25：
