@@ -5,6 +5,65 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-27
+
+> 这是 `0.2.2` 之后 4 天、96 个提交的成果：**18 个工具逐个做了对抗性验证，修掉 87 条真缺陷**；
+> 并且把三道以前只靠自觉的纪律**变成了闸**（每次提交都拦）。
+
+### Added
+
+- **桌面端**：Electron 载体（`app://` 复用 `createDaluoFetch`，不 bind 端口）、原生目录选择器、启动页与应用图标。
+- **工具面**：`powershell`（Windows 上没有 Git Bash 时的命令面）、`send_file`（把产物交付给用户）、
+  `web_search`（可配置端点，未配则不注册）、REPL / Code Mode（缺省关、只读四件、仅全权档）。
+- **`daluo web` 成为主名**，`daluo serve` 保留为别名。
+- **多协议**：Anthropic Messages 翻译层（`protocol: 'anthropic'`，含流式）。
+- **bash 会话级 shell 快照**：rc 里的别名与函数跨命令生效。
+- **TUI**：默认改内联渲染（普通屏、历史进 scrollback）、折行位图（软换行合并精确化）、
+  选中对齐（OSC52 / 键盘选 / 边缘自动滚 / 三击选行 / 双击拖按词扩）、子执行体活动面板、文件预览面。
+- **工具结果 `data` 结构化** + TUI 摘要行（`bash` 的 `code`/`lines`、`read_file` 的 `path`/`bytes`/`lines`）。
+- **记忆**：子目录规范懒注入；项目级**个人**规范 `AGENTS.local.md` / `CLAUDE.local.md`（不进 git）。
+- **权限**：`--permission-mode` 五档（default / acceptEdits / bypassPermissions / plan / dontAsk）、
+  链式命令按段授权、`daluo doctor` 显示生效权限档、`BUILD-STAMP` 运行时自检（旧 dist 不再静默跑）。
+- **任务编排**：`/subtask` 把当前对话派给后台 fork；插件 mods 的声明式状态带；POPO 跨进程实例锁。
+- **评测/对照**：`npm run bench:tools` —— daluo 与 claudecode 在同一批真实任务上的对照台。
+- **三道新闸**（进 `check` 链，每次提交都跑）：
+  - `check:verify-tools` —— 20 条**真机**行为判据（真文件 / 真会话日志 / 真 git 仓 / 真网络栈）；
+  - `check:adversarial-log` —— 改了大模块就必须留对抗审查记录，`rounds` 必须 ≥1、`evidence` 必须可复核；
+  - `check:ledger` 的 P6 —— `U-NN` 编号唯一性与表文一致。
+- **spec 体例**：新设计 spec 必须带「用户故事 + 编号验收场景」，且每条 AC 写成
+  **「假设…，当…，则…」**（前提不许省），并能在测试标题里追到 `[AC-n]`。
+
+### Changed
+
+- **沙箱出网默认放行**（`DALUO_SANDBOX_NETWORK=0` 可关闭）。
+- **`read_file` 的续读契约**：分段/截断读的正文是「按行切片 + 行尾统一成 `\n`」，**段末已带换行**，
+  照 `nextOffset` 首尾相接即原文，**不要再自己 `join('\n')`**（旧口径会多出空行）。
+  整读仍是原文（CRLF 与 BOM 保真）。
+- **`grep`** 补齐三种输出模式 + 上下文 + multiline + offset。
+- **`edit` 按目标文件的主导行尾写回**：CRLF 文件不再产出混合行尾（`.bat` / Windows 源码不再被改坏）。
+- **`write_file` 按目标文件的原编码与原 BOM 写回**：GBK 等 Node 没有编码器、无法安全写回的 ⇒
+  **明确拒绝且一字节不动**（以前会静默写成 UTF-8，造出「`<meta charset="gbk">` 但字节是 UTF-8」的自相矛盾文件）。
+- **路径基准统一**：`glob`/`grep` 的输出与 `read_file`/`edit`/`write_file`/`multiedit`/`git_commit` 的输入，
+  一律以**会话工作目录**为基准（落在它外面则返回绝对路径）。此前 `git_commit` 会把相对路径按仓库根比对 ——
+  会话在子目录里改的文件可能**没被提交**，而根下同名文件若被别人改过就会被静默提交走。
+- `bash` 的输出**只剥尾部换行，不剥前导空白**（以前 `cat` 会把缩进吃掉，模型照抄 `old_string` 会失配）。
+- 小改动豁免独立验证（避免为一行改动付一次完整验证）。
+
+### Fixed
+
+- **工具对抗性验证修掉 87 条**（18 个工具逐个真跑探针 + 敌对视角多轮挑错，每条都有能变红的判据）。
+  其中 **5 条 P0**：
+  - `bash` 的**孙进程泄漏**：`task_stop` 报「已停止」、而忽略 SIGTERM 的孙进程以 PPID=1 活着；
+  - `edit` **静默吞行**（降级匹配 + `old_string` 带尾换行 ⇒ 匹配 2 行、删 3 行）；
+  - `edit` 把 `new_string` 里的 `$&` / `$$` 当**替换模式**展开；
+  - `edit` 把 GBK / 认不出编码的文件**静默按 UTF-8 写回**（整份乱码）；
+  - `task_stop` **不按会话收窄**：能停掉别的会话的后台任务。
+- **跨工具契约 8 条**（同一份文件被两个工具看成两回事）：编码三方不一致、CRLF 混合行尾、
+  `cat` 与 `read_file` 不同源、`glob` 的输出基准、`git_commit` 的归属基准、`write_file` 能写 NUL 而 `read_file` 读不回 等。
+- 其它：`serve` 收尾兜底（SIGTERM 后不退时点名句柄并强退）、损坏会话可读可归因（`--salvage`）、
+  裸命令 `daluo` 进 TUI、POPO 通道 `dispose` 之后不再建 socket、Web 侧栏分组头、皮肤设置分区渲染崩溃、
+  `repo_graph` 的四种路径形态全查不到、`glob`/`git_commit`/`worktree` 把裸 argv 端给模型 等。
+
 ## [0.2.2] - 2026-11-23
 
 > 这是 `0.2.1` 之后 13 天、221 个提交的成果：`@daluo/core` 公开面 **367 → 469 个符号（纯增量，零删除）**。
