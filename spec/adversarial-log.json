@@ -254,6 +254,25 @@
       "fixed": 11,
       "verdict": "fixed",
       "evidence": "两轮：提问文件 /tmp/u31-adversarial.md（第二轮推翻了第一轮「变异 5/5 全红」的结论，点名 5 处改坏不红）；第一轮 6 条 + 第二轮 3 P1 + 判据补强；worktree 纯文案改动无判据（如实记）"
+    },
+    {
+      "id": "U-32",
+      "date": "2026-11-27",
+      "scope": [
+        "packages/desktop/src/main.ts",
+        "packages/desktop/src/preload.ts",
+        "packages/desktop/src/carrier.ts",
+        "packages/desktop/src/lifecycle.ts",
+        "packages/desktop/src/file-ops.ts",
+        "packages/desktop/src/attention.ts",
+        "packages/desktop/src/picker.ts",
+        "scripts/check-desktop-wiring.ts"
+      ],
+      "rounds": 1,
+      "findings": 12,
+      "fixed": 11,
+      "verdict": "fixed",
+      "evidence": "提问文件 /tmp/u32-desktop.md（桌面壳对抗审查）；3 P1 + 8 P2 已修 + 新增接线门；1 条（冒烟只断言 5 条）同批改进中"
     }
   ]
 }

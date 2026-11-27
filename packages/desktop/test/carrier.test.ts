@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { 桌面请求, 内部主机, 内部源, 内部请求 } from '../src/carrier.ts'
+import { 桌面请求, 内部主机, 内部源, 内部请求, 是桌面请求 } from '../src/carrier.ts'
 
 /**
  * 桌面载体的请求重写（`spec/web-desktop-shell.md`）。
@@ -68,5 +68,13 @@ describe('[AC-20] 内部请求必须带 loopback Host（D-08 的真缺陷）', (
     const r = 内部请求('/workspace', { method: 'POST', body: JSON.stringify({ path: '/a' }) })
     expect(r.method).toBe('POST')
     expect(await r.text()).toBe(JSON.stringify({ path: '/a' }))
+  })
+})
+
+// **`U-32` 审查**：只比 hostname 会把 `app://daluo:8080` 当成自己人 —— 按 WHATWG 它是**另一个源**。
+describe('[AC-27] 端口不同的 `app://daluo:8080` 不是本应用的源（U-32）', () => {
+  it('★ 带端口的 app:// URL ⇒ 不认', () => {
+    expect(是桌面请求(new URL('app://daluo/tasks'))).toBe(true)
+    expect(是桌面请求(new URL('app://daluo:8080/tasks')), '★ 另一个源不该被当自己人').toBe(false)
   })
 })

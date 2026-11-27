@@ -44,6 +44,19 @@ export function 一次性收尾(收尾: () => Promise<void>): () => Promise<void
  * 为什么不是「能收到就信」：原生目录对话框会把用户选中的绝对路径带回来，而这个进程里有 bash 写权限。
  * 别的窗口、子框架、或被导航走的页面都不该有这个能力——所以发送者 id 与文档 URL 两道都查。
  */
-export function 可信调用(input: { 发送者: number; 文档地址: string }, 主窗口: { webContentsId: number }): boolean {
+export function 可信调用(
+  input: {
+    发送者: number
+    文档地址: string
+    /**
+     * 发送方是不是**顶层 frame**（`U-32` 审查 P1-3）：只有顶层文档算数 ——
+     * 子 iframe 与主窗口共享 webContents id，只比 id 等于「子 frame 也能弹原生对话框」。
+     * 缺省 `true` 是为了老调用点（它们没有 frame 概念）；主进程侧必须显式传。
+     */
+    顶层frame?: boolean
+  },
+  主窗口: { webContentsId: number },
+): boolean {
+  if (input.顶层frame === false) return false
   return input.发送者 === 主窗口.webContentsId && 允许导航(input.文档地址)
 }

@@ -12,7 +12,6 @@ import { 解析拖入路径 } from './file-ops.ts'
 contextBridge.exposeInMainWorld('daluoDesktop', {
   /** 打开系统目录选择器；用户取消返回 `null`。 */
   pickDirectory: (): Promise<string | null> => ipcRenderer.invoke('daluo:pick-directory') as Promise<string | null>,
-  打开: (路径: string): Promise<{ ok: boolean }> => ipcRenderer.invoke('daluo:open-path', 路径) as Promise<{ ok: boolean }>,
   /**
    * **拖进来的文件拿真实路径**（`D-10`）：Electron 32 起 `File.path` 被移除，官方替代是
    * `webUtils.getPathForFile(file)` —— 它只能在渲染进程/preload 里对真 `File` 调用。

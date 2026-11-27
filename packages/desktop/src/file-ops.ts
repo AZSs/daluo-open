@@ -14,18 +14,27 @@ import { isAbsolute, relative, resolve, sep } from 'node:path'
  * 为什么不用 `startsWith(根 + sep)`：那条在大小写不敏感的文件系统上会把 `/A/b` 与 `/a/b` 判成不同，
  * 而这里要的是「语义上在里头」；`relative` 已经处理了分隔符与 `..`。
  */
-export function 在界内(根: string, 目标: string): boolean {
-  const 基线 = resolve(根)
-  const 绝对 = isAbsolute(目标) ? resolve(目标) : resolve(基线, 目标)
+export function 在界内(根: string, 目标: string, 真身?: { 根?: string; 目标?: string }): boolean {
+  /**
+   * **软链要穿透后再判**（`U-32` 审查 P2）：`/repo/link -> /etc` 时，字面路径在界内、
+   * 真身却在界外。纯函数不碰 `fs`，所以真身由调用方用 `realpath` 取好传进来（取不到就不传）。
+   */
+  const 基线 = resolve(真身?.根 ?? 根)
+  const 目标基 = 真身?.目标 ?? 目标
+  const 绝对 = isAbsolute(目标基) ? resolve(目标基) : resolve(基线, 目标基)
   const 相对 = relative(基线, 绝对)
   if (相对 === '') return true
   return !相对.startsWith(`..${sep}`) && 相对 !== '..' && !isAbsolute(相对)
 }
 
 /** 「在 Finder 中显示」能不能做：要出界就拒（并且说清拒绝的是哪个路径）。 */
-export function 可揭示(根: string, 目标: string): { ok: true; 路径: string } | { ok: false; 原因: string } {
+export function 可揭示(
+  根: string,
+  目标: string,
+  真身?: { 根?: string; 目标?: string },
+): { ok: true; 路径: string } | { ok: false; 原因: string } {
   const 绝对 = isAbsolute(目标) ? resolve(目标) : resolve(resolve(根), 目标)
-  if (!在界内(根, 绝对)) return { ok: false, 原因: `不在工作区内：${绝对}` }
+  if (!在界内(根, 绝对, 真身)) return { ok: false, 原因: `不在工作区内：${绝对}` }
   return { ok: true, 路径: 绝对 }
 }
 
@@ -46,6 +55,12 @@ export function 解析拖入路径(uriList: string): string[] {
     if (!干净.toLowerCase().startsWith('file://')) continue
     try {
       const u = new URL(干净)
+      /**
+       * **`file://` 带主机名不是本地路径**（`U-32` 审查 P2）：`file://evil.com/etc/passwd`
+       * 的 pathname 是 `/etc/passwd`，直接取就等于把「远端主机上的路径」当成本机路径处理。
+       * 只认空 host 与 `localhost`（macOS Finder 拖拽给的是空 host）。
+       */
+      if (u.hostname !== '' && u.hostname.toLowerCase() !== 'localhost') continue
       const 路径 = decodeURIComponent(u.pathname)
       if (路径 === '' || 路径 === '/') continue // 拖整个磁盘根没有意义
       出.push(路径)

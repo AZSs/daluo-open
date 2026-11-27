@@ -24,7 +24,7 @@ export interface 目录选择依赖 {
  * **先校验再弹窗**：不可信的调用不该让一个原生模态窗口跳出来。
  */
 export async function 处理选择目录(
-  事件: { readonly 发送者: number; readonly 文档地址: string },
+  事件: { readonly 发送者: number; readonly 文档地址: string; readonly 顶层frame?: boolean },
   依赖: 目录选择依赖,
 ): Promise<string | null> {
   if (!可信调用(事件, 依赖.主窗口)) return null

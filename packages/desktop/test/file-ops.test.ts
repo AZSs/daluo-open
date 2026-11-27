@@ -53,3 +53,17 @@ describe('[AC-22] 拖入路径解析（D-10 兜底通道）', () => {
     expect(解析拖入路径('file://%zz\nfile:///a')).toEqual(['/a'])
   })
 })
+
+// **`U-32` 审查 P2**：`file://evil.com/etc/passwd` 的 pathname 是 `/etc/passwd` ——
+// 直接取就把「远端主机上的路径」当成本机路径。软链同理：字面在界内、真身在界外。
+describe('[AC-29] 路径闸：软链真身与 file:// 主机名（U-32）', () => {
+  it('★ 真身在界外 ⇒ 拒（`/repo/link -> /etc` 这种）', () => {
+    const 检 = 可揭示('/repo', '/repo/link/passwd', { 根: '/repo', 目标: '/etc/passwd' })
+    expect(检.ok, '★ 字面在界内、真身在界外 ⇒ 必须拒').toBe(false)
+  })
+
+  it('★ `file://` 带主机名 ⇒ 不当成本地路径', () => {
+    expect(解析拖入路径('file://evil.com/etc/passwd')).toEqual([])
+    expect(解析拖入路径('file://localhost/etc/passwd'), 'localhost 是明确的本机').toEqual(['/etc/passwd'])
+  })
+})

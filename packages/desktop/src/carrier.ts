@@ -17,7 +17,11 @@ export const 内部源 = `http://${内部主机}`
 
 /** 这个 URL 是不是本应用自己的地址（协议 + 主机都匹配才认）。 */
 export function 是桌面请求(url: URL): boolean {
-  return url.protocol === `${桌面协议}:` && url.hostname === 桌面主机
+  /**
+   * **端口也要比**（`U-32` 审查 P2）：`app://daluo:8080` 的 hostname 同样是 `daluo`，
+   * 但按 WHATWG 它是**另一个源**（`origin` 含端口）。只比 hostname 就等于把另一个源当自己人。
+   */
+  return url.protocol === `${桌面协议}:` && url.hostname === 桌面主机 && url.port === ''
 }
 
 /**

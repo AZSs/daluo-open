@@ -50,6 +50,11 @@ Web 端已经能跑（React/Vite 产物由 `@daluo/server` 托管），但用户
 - AC-23：假设 preload 只有 `pickDirectory`（老版本），则**它仍然是桥**；新能力缺失只是「这版不支持」，不许把目录选择一起废掉。
 - AC-24：假设在 Web 载体（没有桥）拖入文件，则取不到绝对路径 ⇒ 走**原来的上传路径**（浏览器行为一个字不变）。
 - AC-25：假设把路径追加进输入框，则每条一行、与前文换行隔开、同一路径拖两次**不重复**追加。
+- AC-26：假设 `/tasks`/`/runs`/`/sessions` 任一条取不到或形状不对，则本轮轮询**整体放弃**（不刷新托盘/徽标、不推进"上一刻"），不许用 `0/[]` 顶替成"空闲"。
+- AC-27：假设 URL 是 `app://daluo:8080/…`，则**不认**为本应用的源（按 WHATWG 它是另一个 origin）。
+- AC-28：假设 IPC 调用来自**子 frame**（sender 与 URL 都对），则**不可信**（只有顶层文档算）。
+- AC-29：假设目标经软链后真身在界外、或 `file://` 带主机名，则路径闸拒之。
+- AC-30：假设把某个接线点（`will-navigate` / `protocol.handle` / `托盘` / `关窗时在跑`…）删掉，则**接线门**必须红并点名那一段。
 
 ## Solution（决策）
 
@@ -234,6 +239,21 @@ dsh 桌面端做了 locale 缓存（为了「Host 还没起来时的启动期对
 做多语言只会引入一行都不翻的 `i18n` 表；需要时再按 dsh 那条口径补（缓存 + 启动期回退）。
 **快捷键表**这一半照做：⌘O / ⌘R / ⌥⌘I / ⌘± / ⌃⌘F / ⌘Q / ⌥⌘R（在 Finder 中显示项目）都在菜单 accelerator 上，
 并有判据逐条断言。
+
+### 决策 18：接线门 —— 纯函数判据管不到「挂没挂上」（`U-32`）
+
+桌面壳对抗审查的结论一句话：**纯函数层判据像样，接线层几乎裸奔**。
+`main.ts` 634 行**没有一行被 vitest 覆盖**，冒烟只覆盖「窗口起得来」。审查者实测：
+**把 `will-navigate` + `setWindowOpenHandler` 整段删掉，70 条判据仍然全绿**。
+
+所以加了 `scripts/check-desktop-wiring.ts`：**结构门**，只回答一个很窄的问题 ——
+那些「删掉它某个安全保证就没了」的**接线点还在不在**（`will-navigate` / `will-redirect` /
+`setWindowOpenHandler` / `protocol.handle` 的 403 分支 / IPC 的 sender+frame 校验 / 托盘三件 /
+`second-instance` / `activate` / 退出清轮询 / preload 四个方法）。外加 **5 条一票否决**
+（暴露 `ipcRenderer` 本体 / 死通道 `daluo:open-path` / `nodeIntegration: true` / `sandbox: false` / `corsEnabled: true`）。
+
+**它挡不住「挂错了」，只挡「整段没了」** —— 而后者正是删除与重构时最常见的坏法。这条边界写进注释，
+免得以后有人把它当成行为门。
 
 ## 演进节（实测记录）
 
