@@ -85,7 +85,7 @@ async function 新临时目录(): Promise<string> {
 afterEach(async () => {
   while (临时目录.length > 0) {
     const 根 = 临时目录.pop()
-    if (根 !== undefined) await rm(根, { recursive: true, force: true })
+    if (根 !== undefined) await rm(根, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
   }
 })
 

@@ -21,7 +21,7 @@ async function tempLogFile(): Promise<string> {
   return join(dir, 's.jsonl')
 }
 afterEach(async () => {
-  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })))
   dirs.length = 0
 })
 

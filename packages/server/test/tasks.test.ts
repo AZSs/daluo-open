@@ -20,7 +20,7 @@ afterEach(async () => {
   resetBackgroundRegistry()
   await Promise.all(dirs.map(async (d) => {
     try {
-      await rm(d, { recursive: true, force: true })
+      await rm(d, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     } catch {
       /* 并发写者（git 钩子等）还在里面写：放弃清理 */
     }

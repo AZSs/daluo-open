@@ -73,7 +73,7 @@ async function tempRoot(): Promise<string> {
   return dir
 }
 afterEach(async () => {
-  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })))
   dirs.length = 0
 })
 async function 造包(根: string, 名: string, pkg: Record<string, unknown>): Promise<void> {

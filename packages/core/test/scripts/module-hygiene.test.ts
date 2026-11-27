@@ -21,7 +21,7 @@ const 仓根 = fileURLToPath(new URL('../../../../', import.meta.url))
 
 const 临时: string[] = []
 afterEach(() => {
-  for (const d of 临时.splice(0)) rmSync(d, { recursive: true, force: true })
+  for (const d of 临时.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
 })
 
 /** 造一个最小可判的包材料（默认合法）。 */

@@ -160,7 +160,7 @@ describe('remote MCP 工具经 AgentRunner（真 demo http server + mock LLM）'
         expect(echoRes?.type === 'tool/result' ? echoRes.output : null).toContain('agent 调 remote mcp')
         await decision.fiber.dispose()
       } finally {
-        await rm(dir, { recursive: true, force: true })
+        await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
       }
     } finally {
       handle.close()

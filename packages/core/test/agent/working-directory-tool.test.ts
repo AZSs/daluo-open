@@ -25,7 +25,7 @@ function tempDir(): string {
   return d
 }
 afterEach(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true })
+  for (const d of dirs) rmSync(d, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
   dirs.length = 0
 })
 
@@ -163,7 +163,7 @@ describe('真跑：切目录 → 模型看得到 → bash 真在那个目录跑'
       decision: 装配(), tools: [], env: { cwd: 根 }, requireGoalCompletion: false,
     })
     // 会话闲着的期间目录被外部删掉（真实场景：worktree 被清理、临时目录被回收）
-    rmSync(子, { recursive: true, force: true })
+    rmSync(子, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     // 第 2 轮：续跑同一份日志 ⇒ 装配时发现目录没了 → 回起点根并落事件
     await new AgentRunner().run({
       prompt: '接着来', sessionId: 's-wd2', logFile,

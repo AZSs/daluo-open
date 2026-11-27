@@ -98,7 +98,7 @@ describe('BackgroundRegistry（进程内运行态）', () => {
       await new Promise((r) => setTimeout(r, 700)) // > sleep 0.4——若孙进程残留，touch 会执行
       expect(existsSync(marker)).toBe(false) // 孙进程被杀，未执行 touch
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     }
   })
 
@@ -167,7 +167,7 @@ describe('shutdown（收尾：终止进程内后台任务）', () => {
       expect(活着(pid), '后台进程必须真被终止（不是只改状态）').toBe(false)
       expect(reg.shutdown(), '已经收过一遍 ⇒ 幂等').toEqual({ pending: 0, stopped: 0 })
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     }
   })
 

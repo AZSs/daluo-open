@@ -205,7 +205,7 @@ describe.skipIf(!POSIX)('终端会话（真进程 + 管道直连 shell）', () =
       ).toBe(1)
     } finally {
       await t.dispose()
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     }
   })
 

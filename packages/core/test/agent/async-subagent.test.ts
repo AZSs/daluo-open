@@ -161,7 +161,7 @@ describe('stop 真 abort 的底层链路（signal 贯穿 AgentRunner → request
       expect(types).toEqual(['session/created', 'message/user', 'prompt/system', 'context/injected'])
       await decision.fiber.dispose()
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     }
   })
 })
@@ -201,7 +201,7 @@ describe('运行中续写 messageInbox（request step 每轮 request 前取消�
       expect(secondUsers).toContain('改方向')
       await decision.fiber.dispose()
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     }
   })
 })

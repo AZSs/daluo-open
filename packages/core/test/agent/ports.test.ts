@@ -31,7 +31,7 @@ afterEach(() => {
     }
   }
   子进程们.length = 0
-  for (const d of dirs) rmSync(d, { recursive: true, force: true })
+  for (const d of dirs) rmSync(d, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
   dirs.length = 0
 })
 

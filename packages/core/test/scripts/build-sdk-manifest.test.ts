@@ -86,7 +86,7 @@ describe('rewriteVendoredSpecifiers（bare → dist/vendor 的相对路径）', 
       expect(fiber).toContain("from '../../cosmokit/src/index.js'")
       expect(fiber).toContain("from '../../standard-schema-spec/index.js'")
     } finally {
-      rmSync(根, { recursive: true, force: true })
+      rmSync(根, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     }
   })
 
@@ -97,7 +97,7 @@ describe('rewriteVendoredSpecifiers（bare → dist/vendor 的相对路径）', 
       expect(readFileSync(join(根, 'index.d.ts'), 'utf8')).toContain("from 'zod'")
       expect(readFileSync(join(根, 'index.d.ts'), 'utf8')).toContain("from 'node:fs'")
     } finally {
-      rmSync(根, { recursive: true, force: true })
+      rmSync(根, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     }
   })
 })

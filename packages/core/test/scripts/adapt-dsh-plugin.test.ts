@@ -28,7 +28,7 @@ import {
 
 const dirs: string[] = []
 afterEach(async () => {
-  while (dirs.length > 0) await rm(dirs.pop()!, { recursive: true, force: true })
+  while (dirs.length > 0) await rm(dirs.pop()!, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
 })
 
 const 仓根 = join(import.meta.dirname, '..', '..', '..', '..')

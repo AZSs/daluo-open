@@ -15,7 +15,7 @@ import { checkChapterTeaching, checkChapterTeachingPage, MIN_QUIZ_ITEMS, MIN_TAK
 const 仓根 = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..')
 const 清理: string[] = []
 afterAll(() => {
-  for (const d of 清理) rmSync(d, { recursive: true, force: true })
+  for (const d of 清理) rmSync(d, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
 })
 
 const 合格 = `<html><body><section class="repro"><code>git cat-file -t 82cdc53</code><code>ls</code><code>npm run check:site</code></section><section class="takeaways" id="takeaways">

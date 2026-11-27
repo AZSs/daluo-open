@@ -17,7 +17,7 @@ import { bashTool } from '../../../src/agent/tools/index.ts'
  * sandbox-exec profile（`.sb`）。失败留下的东西比断言本身更难发现。
  */
 async function cleanupDir(dir: string | undefined): Promise<void> {
-  if (dir) await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+  if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }).catch(() => undefined)
 }
 
 /** 同 `cleanupDir`，用于 sandbox-exec 的 profile 文件（`sandboxLaunch` 返回的 `profilePath`）。 */

@@ -19,7 +19,7 @@ const 仓根 = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..')
 const 闸 = join(仓根, 'scripts', 'check-readme-anchors.ts')
 const 清理: string[] = []
 afterAll(() => {
-  for (const d of 清理) rmSync(d, { recursive: true, force: true })
+  for (const d of 清理) rmSync(d, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
 })
 
 function 临时根(): string {

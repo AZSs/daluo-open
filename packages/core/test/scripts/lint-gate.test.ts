@@ -18,7 +18,7 @@ import { MIN_文件, 判违规, 文本违规, 语法违规, type 违规 } from '
 const 脚本 = join(dirname(dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url)))))), 'scripts', 'check-lint.ts')
 const 清理: string[] = []
 afterAll(() => {
-  for (const d of 清理) rmSync(d, { recursive: true, force: true })
+  for (const d of 清理) rmSync(d, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
 })
 
 function 临时仓(文件数: number): string {

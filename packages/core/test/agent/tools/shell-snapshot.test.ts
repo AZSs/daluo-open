@@ -22,7 +22,7 @@ async function tempDir(): Promise<string> {
   return d
 }
 afterEach(async () => {
-  await Promise.all(dirs.splice(0).map((d) => rm(d, { recursive: true, force: true })))
+  await Promise.all(dirs.splice(0).map((d) => rm(d, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })))
   dirs.length = 0
   重置快照失败记忆()
 })
