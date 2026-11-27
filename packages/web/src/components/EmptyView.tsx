@@ -20,7 +20,11 @@ export function EmptyView({ onToggleTheme, onSend }: EmptyViewProps) {
   const [计划模式, set计划模式] = useState<boolean | undefined>(undefined)
   // 空态也接拖拽：整个中列都是投递区，文件交给输入卡。
   const composerRef = useRef<ComposerHandle>(null)
-  const drop = useFileDrop((files) => { composerRef.current?.addFiles(files) })
+  const drop = useFileDrop(
+    (files) => { composerRef.current?.addFiles(files) },
+    // 桌面载体能拿到真实路径 ⇒ 插路径（不复制文件）；浏览器载体走不到这里（桥为 null）
+    (paths) => { composerRef.current?.addPaths(paths) },
+  )
 
   /** 收到的是输入卡已并好引用/附件的正文（`composePrompt` 的结果）；图随 `images` 单独给（模块 17）。 */
   const send = (text: string, images?: readonly { readonly path: string }[]): void => {

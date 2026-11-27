@@ -52,7 +52,11 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
   const [sending, setSending] = useState(false)
   // 拖拽投递：整个会话页都是投递区；文件交给输入卡（附件状态只在那边存一份）。
   const composerRef = useRef<ComposerHandle>(null)
-  const drop = useFileDrop((files) => { composerRef.current?.addFiles(files) })
+  const drop = useFileDrop(
+    (files) => { composerRef.current?.addFiles(files) },
+    // 桌面载体能拿到真实路径 ⇒ 插路径（不复制文件）；浏览器载体走不到这里（桥为 null）
+    (paths) => { composerRef.current?.addPaths(paths) },
+  )
   // 服务端口径的「真在跑」：拉 `/running` 得到。**不信本地那次请求的 Promise**——请求一断
   // （页面刷新、网络抖动、服务端重启）就永远收不掉「思考中」，2026-11-04 用户踩到过。
   const [running, setRunning] = useState(false)

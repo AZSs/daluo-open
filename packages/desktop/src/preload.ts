@@ -5,9 +5,29 @@
  * `sandbox: true` 下这里也只能用 electron 自己的少数模块。页面侧检测见
  * `packages/web/src/desktopBridge.ts`（形状不对就当作没有桥）。
  */
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
+
+import { 解析拖入路径 } from './file-ops.ts'
 
 contextBridge.exposeInMainWorld('daluoDesktop', {
   /** 打开系统目录选择器；用户取消返回 `null`。 */
   pickDirectory: (): Promise<string | null> => ipcRenderer.invoke('daluo:pick-directory') as Promise<string | null>,
+  打开: (路径: string): Promise<{ ok: boolean }> => ipcRenderer.invoke('daluo:open-path', 路径) as Promise<{ ok: boolean }>,
+  /**
+   * **拖进来的文件拿真实路径**（`D-10`）：Electron 32 起 `File.path` 被移除，官方替代是
+   * `webUtils.getPathForFile(file)` —— 它只能在渲染进程/preload 里对真 `File` 调用。
+   * 合成 `File`（不是真拖拽来的）会得到空串，页面侧据此当"拿不到路径"。
+   */
+  /**
+   * **兜底通道**：Finder 拖进来的 `text/uri-list` 里就是 `file://` URL。
+   * 与主通道共用**同一个**解析器（`file-ops.ts`），不另写一份 —— 两份解析器必然漂。
+   */
+  拖入路径: (uriList: string): string[] => 解析拖入路径(uriList),
+  pathForFile: (file: File): string => {
+    try {
+      return webUtils.getPathForFile(file)
+    } catch {
+      return ''
+    }
+  },
 })

@@ -8,6 +8,7 @@ const 动作: 菜单动作 = {
   打开工作目录: () => undefined,
   打开最近: () => undefined,
   打开日志目录: () => undefined,
+  在Finder中显示: () => undefined,
   重新加载: () => undefined,
   开发者工具: () => undefined,
   退出: () => undefined,
@@ -39,7 +40,7 @@ describe('[AC-13] 应用菜单（D-04）', () => {
 
   it('★ 关键快捷键都在（⌘, / ⌘O / ⌘R / ⌥⌘I / ⌘± / ⌃⌘F / ⌘Q）', () => {
     const 文 = JSON.stringify(构造菜单(动作))
-    for (const 键 of ['Cmd+,', 'Cmd+O', 'Cmd+R', 'Alt+Cmd+I', 'Cmd+Plus', 'Cmd+-', 'Cmd+0', 'Ctrl+Cmd+F', 'Cmd+Q']) {
+    for (const 键 of ['Cmd+,', 'Cmd+O', 'Cmd+R', 'Alt+Cmd+I', 'Cmd+Plus', 'Cmd+-', 'Cmd+0', 'Ctrl+Cmd+F', 'Cmd+Q', 'Alt+Cmd+R']) {
       expect(文, `缺 ${键}`).toContain(键)
     }
   })

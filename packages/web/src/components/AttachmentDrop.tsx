@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react'
 import type { DragEvent } from 'react'
 
+import { 拖入绝对路径 } from '../dropPaths.ts'
+
 /** 没有文件（拖文字/链接）时不接管拖拽：浏览器自己的行为不动。 */
 function 带文件(event: DragEvent<HTMLElement>): boolean {
   return Array.from(event.dataTransfer.types).includes('Files')
@@ -11,7 +13,14 @@ function 带文件(event: DragEvent<HTMLElement>): boolean {
  * 而不是只有输入卡那一小块。`dragenter` 用深度计数——子元素之间移动会连续触发 leave/enter，
  * 只减到 0 才算真的离开。
  */
-export function useFileDrop(onFiles: (files: readonly File[]) => void): {
+/**
+ * 拖拽投递。`onPaths` **可选**：桌面载体能拿到真实路径时走它（`D-10`）——
+ * 那条路不复制文件、直接让模型去读工作区里的那一份；拿不到就退回 `onFiles`（上传，浏览器行为不变）。
+ */
+export function useFileDrop(
+  onFiles: (files: readonly File[]) => void,
+  onPaths?: (paths: readonly string[]) => void,
+): {
   readonly dragging: boolean
   readonly handlers: {
     readonly onDragEnter: (event: DragEvent<HTMLElement>) => void
@@ -47,6 +56,15 @@ export function useFileDrop(onFiles: (files: readonly File[]) => void): {
         depth.current = 0
         setDragging(false)
         const files = Array.from(event.dataTransfer.files)
+        /**
+         * **桌面载体优先走路径**：拿得到绝对路径就不上传（那份文件本来就在工作区里，
+         * 再复制一份既浪费又会让模型看到两个名字）。拿不到就原样走上传 —— **浏览器行为零变化**。
+         */
+        const 路径们 = 拖入绝对路径({ 文件们: files, uriList: event.dataTransfer.getData('text/uri-list') })
+        if (路径们.length > 0 && onPaths !== undefined) {
+          onPaths(路径们)
+          return
+        }
         if (files.length > 0) onFiles(files)
       },
     },
