@@ -97,3 +97,48 @@ describe('web_fetch 工具（fetch 注入）', () => {
     expect(await tool.run({ url: 'https://x/y' })).toEqual({ kind: 'success', output: '中文正文' })
   })
 })
+
+// **`web_fetch` 对抗性测试挖出的 2 条**（`U-17`，2026-11-27）。
+// 共同形态：**最有用的那部分信息被丢掉**，模型据此只能瞎试。
+describe('[AC-33] web_fetch：错误正文与二进制嗅探（U-17）', () => {
+  const 定 = (回应: Record<string, unknown>) => createWebFetchTool(async () => 回应 as never)
+
+  it('★ 非 2xx **必须带上响应正文**（API 的 `{"error": …}` 往往正是原因）', async () => {
+    const tool = 定({ status: 404, contentType: 'application/json', text: '{"error":"invalid token"}' })
+    const r = await tool.run({ url: 'https://api.example/x' })
+    expect(r.kind).toBe('error')
+    if (r.kind !== 'error') return
+    expect(r.message).toContain('404')
+    expect(r.message, '★ 第一版把正文丢了，模型只能换 URL 瞎试').toContain('invalid token')
+  })
+
+  it('★ 错误正文有上限（不许被一页错误 HTML 灌爆上下文）', async () => {
+    const tool = 定({ status: 500, contentType: 'text/html', text: 'E'.repeat(5000) })
+    const r = await tool.run({ url: 'https://x/y' })
+    expect(r.kind).toBe('error')
+    if (r.kind === 'error') {
+      expect(r.message.length, '★ 要截断').toBeLessThan(2000)
+      expect(r.message).toContain('500')
+    }
+  })
+
+  it('★ 服务端**没给 Content-Type 但正文含 NUL** ⇒ 判二进制，不许当文本返回', async () => {
+    const tool = 定({ status: 200, contentType: '', text: '\x00\x01PNG\x89' })
+    const r = await tool.run({ url: 'https://x/a.png' })
+    expect(r.kind, '★ 第一版把 PNG 字节当「文本」端给模型了').toBe('error')
+    if (r.kind === 'error') expect(r.message).toContain('二进制')
+  })
+
+  it('对照组：没给 Content-Type 的**正常文本**照旧放行', async () => {
+    const tool = 定({ status: 200, contentType: '', text: 'plain ok' })
+    const r = await tool.run({ url: 'https://x/y' })
+    expect(r.kind).toBe('success')
+    if (r.kind === 'success') expect(String(r.output)).toBe('plain ok')
+  })
+
+  it('对照组：声明了 text/plain 时**不**做 NUL 嗅探（内容里出现 NUL 是服务端自报的文本）', async () => {
+    const tool = 定({ status: 200, contentType: 'text/plain', text: 'a\x00b' })
+    const r = await tool.run({ url: 'https://x/y' })
+    expect(r.kind).toBe('success')
+  })
+})
