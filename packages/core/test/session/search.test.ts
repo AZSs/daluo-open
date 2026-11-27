@@ -194,3 +194,15 @@ describe('检索面包含**工具输出**（P0-5：压缩/裁剪后的回查入�
     expect(String(tool.description)).toContain('session_read')
   })
 })
+
+// **`U-26`**：非法 `limit` 不许静默回落缺省 20（与 `monitor` 的负数超时同一类）。
+describe('[AC-43] session_search：非法 limit 报错（U-26）', () => {
+  it('★ limit=0 / 负数 ⇒ **报错**，不是「按没传处理」', async () => {
+    const t = createSessionSearchTool(tmpdir())
+    for (const v of [0, -3]) {
+      const r = await t.run({ query: 'x', limit: v })
+      expect(r.kind, `limit=${String(v)} 被静默接受了`).toBe('error')
+      if (r.kind === 'error') expect(r.message).toContain('≥1 的整数')
+    }
+  })
+})

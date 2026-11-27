@@ -284,7 +284,17 @@ export const readFileTool: Tool = {
             remainingLines,
             remainingTokens,
             // 同上：截断段后面还有行 ⇒ 补回边界换行（否则按 nextOffset 拼回去会每段少一个 `\n`）
-            content: chunkLines.slice(0, kept).join('\n') + (kept < chunkLines.length || nextOffset - 1 < all.length || content.endsWith('\n') ? '\n' : ''),
+            /**
+             * **信封不许超自定 cap**（`U-26`）：补边界换行后如果恰好超出 `MAX_READ_OUTPUT_CHARS`，
+             * 就不补（`content` 少一个换行但**绝不越界**）。判据在下面 `断言` 之外由测试钉住。
+             * 为什么不是「多给一个字符」：cap 是给调用方的**预算承诺**，承诺一旦可以超就不是承诺。
+             */
+            content: ((): string => {
+              const 本体 = chunkLines.slice(0, kept).join('\n')
+              const 要换行 = kept < chunkLines.length || nextOffset - 1 < all.length || content.endsWith('\n')
+              if (!要换行) return 本体
+              return 本体.length + 1 <= MAX_READ_OUTPUT_CHARS ? `${本体}\n` : 本体
+            })(),
             hint:
               (编码告知 === '' ? '' : 编码告知.trimEnd() + ' ') +
               `本次返回第 ${chunkOffset}–${nextOffset - 1} 行（全文 ${all.length} 行，约 ${totalTokens} tokens）；` +

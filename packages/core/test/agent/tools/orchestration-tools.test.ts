@@ -11,6 +11,8 @@ import { createMonitorTool, MONITOR_MAX_MS } from '../../../src/agent/tools/moni
 import { taskStopTool } from '../../../src/agent/tools/task.ts'
 import { createSessionReadTool } from '../../../src/agent/tools/session-read.ts'
 import { bashTool } from '../../../src/agent/tools/bash.ts'
+import { openFileTool } from '../../../src/agent/tools/open-file.ts'
+import { writeFileTool } from '../../../src/agent/tools/write-file.ts'
 
 /**
  * **编排类工具面**（`P2`，spec/tools.md「工具清单」）：worktree（并行隔离）/ notify（提醒人）/
@@ -224,5 +226,37 @@ describe('[AC-40] 批测：session_read / task_stop / glob 兜底 / 会话收窄
     expect(r.kind, '★ taskId 是顺序号，猜得到 ⇒ 必须按会话收窄').toBe('error')
     if (r.kind === 'error') expect(r.message).toContain('别的会话')
     backgroundRegistry().stop(id)
+  })
+})
+
+// **剩余 P2 补修**（`U-26`，2026-11-27）：把「已知未修」里**便宜且确实是缺陷**的几条修掉。
+describe('[AC-42] 剩余 P2：非法输入不许抛/静默/泄漏内部名（U-26）', () => {
+  it('★ `open_file` 的 path 不是字符串 ⇒ 报错，**不许抛 TypeError**', async () => {
+    const r = await openFileTool.run({ path: 123, cwd: tmpdir(), 界面请求通道: { 打开文件: () => true, 交付文件: () => true } } as never)
+    expect(r.kind).toBe('error')
+    if (r.kind === 'error') expect(r.message).toContain('非空字符串')
+  })
+
+  it('★ `worktree` 的 add 与 remove **回显同一个路径形态**', async () => {
+    const dir = await gitRepo()
+    const t = createWorktreeTool({ cwd: dir })
+    const add = await t.run({ action: 'add', branch: 'same2' })
+    const rm = await t.run({ action: 'remove', branch: 'same2' })
+    // 用「：…（」卡边界（`\S+` 会把全角括号也吞进去 —— 第一版判据就这么假红过）
+    const pick = (r: typeof add): string | undefined => (r.kind === 'success' ? /：([^（]+)（/u.exec(String(r.output))?.[1] : undefined)
+    expect(pick(add), 'add 的回显').toBeDefined()
+    expect(pick(rm), '★ remove 必须在**删除之前**取 realpath').toBe(pick(add))
+  })
+
+  it('★ `write_file` 写目录 ⇒ 说人话，**不许泄漏内部 tmp 路径**', async () => {
+    const dir = await mkdtempSync(join(tmpdir(), 'daluo-u26-'))
+    清理.push(dir)
+    mkdirSync(join(dir, 'adir'), { recursive: true })
+    const r = await writeFileTool.run({ path: join(dir, 'adir'), content: 'x' })
+    expect(r.kind).toBe('error')
+    if (r.kind === 'error') {
+      expect(r.message, '★ `.tmp` 是用户从没见过的内部名').not.toContain('.tmp')
+      expect(r.message).toContain('目录')
+    }
   })
 })

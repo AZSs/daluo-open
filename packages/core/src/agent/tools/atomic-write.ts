@@ -116,6 +116,15 @@ export async function 原子写文件(path: string, content: string | Buffer): P
       + '它多半是被有意设成只读的。要改就先用 bash 的 `chmod +w` 打开写权限。',
     )
   }
+  /**
+   * **目标不是普通文件 ⇒ 先说清楚**（`U-26`）：`rename` 对目录报
+   * `EISDIR: … rename '/…/adir.3f2a9b1c.tmp'` —— 那句话里**既有用户没见过的内部 tmp 名**，
+   * 又没点出「你给的其实是一个目录」。FIFO/设备文件同理（写入会挂住或行为诡异）。
+   */
+  if (旧stat !== undefined && !旧stat.isFile()) {
+    const 是什么 = 旧stat.isDirectory() ? '一个目录' : '一个非普通文件（FIFO/设备/套接字之类）'
+    throw new Error(`${path} 是${是什么}，不是可覆盖的普通文件。要往里写请给它下面的具体文件路径。`)
+  }
   const tmp = `${真身}.${randomBytes(4).toString('hex')}.tmp`
   try {
     // `content` 是 `Buffer` 时按**字节原样**写（编码已在调用方决定，这里不能再套 utf8）

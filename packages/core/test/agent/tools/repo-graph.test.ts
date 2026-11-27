@@ -256,3 +256,14 @@ describe('[AC-38] repo_graph：路径归一化与参数校验（U-19）', () => 
     expect(m, '★ 不许把「缺参数」说成「索引里没有」').not.toContain('索引里没有')
   })
 })
+
+// **`U-26`**：`max_nodes` 要有上限 —— 传 100000 真会往 10 万节点走，一次调用把上下文灌满。
+describe('[AC-44] repo_graph：max_nodes 上限（U-26）', () => {
+  it('★ 超上限 ⇒ 报错并给替代（不是硬跑）', async () => {
+    const dir = await withIndex()
+    const r = await createRepoGraphTool(dir).run({ query: 'flow', symbol: 'foldSession', max_nodes: 100_000 })
+    expect(r.kind).toBe('error')
+    expect(out(r)).toContain('超上限')
+    expect(out(r), '要给替代出口').toContain('who-imports')
+  })
+})

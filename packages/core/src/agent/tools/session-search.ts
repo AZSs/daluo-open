@@ -36,7 +36,14 @@ export function createSessionSearchTool(dir: string, opts: SessionSearchToolOpti
     async run(input) {
       const query = typeof input.query === 'string' ? input.query.trim() : ''
       if (!query) return { kind: 'error', message: `${SESSION_SEARCH}: 缺 query` }
-      const limit = typeof input.limit === 'number' && input.limit >= 1 ? Math.floor(input.limit) : undefined
+      /**
+       * **非法 `limit` 要报错，不许静默回落缺省 20**（`U-26`）：模型传 `limit: 0` / 负数时
+       * 原来按「没传」处理 ⇒ 它以为只拿 0 条、实际拿到 20 条。与 `monitor` 的负数超时同一类。
+       */
+      if (input.limit !== undefined && (typeof input.limit !== 'number' || !Number.isFinite(input.limit) || input.limit < 1)) {
+        return { kind: 'error', message: `${SESSION_SEARCH}: limit 必须是 ≥1 的整数（收到 ${String(input.limit)}）；不传就用缺省` }
+      }
+      const limit = typeof input.limit === 'number' ? Math.floor(input.limit) : undefined
       try {
         const { hits, skipped, filesScanned, totalFound } = await searchSessions({
           dir,

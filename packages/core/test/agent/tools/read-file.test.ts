@@ -336,3 +336,17 @@ describe('续读拼接必须逐字节还原（`U-12`）', () => {
     expect(out).toMatchObject({ kind: 'success', output: '' })
   })
 })
+
+// **`U-26`**：截断信封**不许超自定 cap** —— cap 是给调用方的预算承诺，能超一次就不是承诺。
+describe('[AC-45] read_file：信封不越 cap（U-26）', () => {
+  it('★ 单行恰好 = cap 且后面还有行 ⇒ 信封长度仍 ≤ cap', async () => {
+    const dir = await tempDir()
+    // 一行正好 100000 字符 + 尾换行 + 一行尾巴 ⇒ 补边界换行会正好越界 1 个字符
+    const p = await write(dir, 'exact.txt', `${'X'.repeat(MAX_READ_OUTPUT_CHARS)}\ntail\n`)
+    const out = await readFileTool.run({ path: p })
+    expect(out.kind).toBe('success')
+    if (out.kind !== 'success' || typeof out.output === 'string') return
+    const env = out.output as TruncatedReadEnvelope
+    expect(env.content.length, '★ 第一版在这里是 cap+1').toBeLessThanOrEqual(MAX_READ_OUTPUT_CHARS)
+  })
+})
