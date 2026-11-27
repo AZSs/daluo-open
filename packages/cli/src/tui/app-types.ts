@@ -112,6 +112,15 @@ export interface RunResult {
  */
 export interface TuiAppProps {
   /**
+   * **渲染模式**（spec/tui.md 刀95）：`inline`（缺省）= 普通屏、历史进终端 scrollback、
+   * 内容自上而下；`fullscreen` = 刀7 的 alt-screen 全屏（自管滚动/屏内搜索/拖选只在这个模式里成立）。
+   *
+   * **缺省是 `inline`**：两种模式不只是观感差别——alt screen 一进去就把普通屏内容整体替换掉，
+   * 退出才恢复；内联模式不动用户屏幕，代价是历史一旦写出就不能再重画（所以没有屏内搜索）。
+   * 开关走 `--fullscreen`（见 `tui.ts`），壳只按这里给的模式选渲染路径。
+   */
+  mode?: 'inline' | 'fullscreen'
+  /**
    * **mod 状态带**（`X-03`，spec/mods.md）：`subscribe` + `getSnapshot` 一对（`useSyncExternalStore` 的形状）。
    * 宿主没装 mod 时整块不给 ⇒ 与改动前逐字一致。
    */

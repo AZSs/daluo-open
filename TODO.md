@@ -47,6 +47,7 @@
 | `X-03` | 插件 mods（声明式状态带） | P3 | 大 | ✅ 2026-11-26（第一版：`<configHome>/mods` + `node:vm` 沙箱 + `Box`/`Text` 状态带；**只 CJS、只同步、只加载时一次**） |
 | `X-04` | `/subtask`：把当前对话派给后台 fork | P3 | 中 | ✅ 2026-11-26（起/列/停三形态；仅 CLI 面；无 e2e） |
 | `U-02` | TUI 选中**对齐 CC**（产品层可复刻） | P1 | 大 | ✅ 2026-11-26（阶段 1 六项 + 阶段 2 折行位图 + **双击后拖按词**；B 方案单元格渲染按触发条件不做） |
+| `U-14` | TUI **默认内联渲染**（刀95：普通屏 + 历史进 scrollback + 自上而下） | P0 | 中 | ✅ 2026-11-27（切分 10 条 + 真 pty e2e 3 条；`--fullscreen` 保留） |
 | `U-03` | POPO 通道**跨进程单例**（一条消息只回一次） | P0 | 中 | ✅ 2026-11-26（实例锁 + 让路状态 + 有界重试；`spec/popo-channel.md`） |
 | `U-04` | `serve` SIGTERM 后不退：加收尾兜底 | P1 | 小 | ✅ 2026-11-26（**根因未定位**；四次复现都没出，已加 unref 兜底 + 卡住时点名句柄） |
 | `U-05` | `grep` 三种输出模式 + 上下文 + `multiline` + `offset`（对齐 CC） | P1 | 中 | ✅ 2026-11-26（**三轮 Claude Code 对抗审查**，共挖出 14 个真缺陷；详见 `spec/grep-glob.md`） |
@@ -883,3 +884,33 @@ hook 退化为「状态 + 副作用（写剪贴板）」；`mouse.ts` 换 `1002`
 **变异验证 3 处**（逐个变红后还原）：①松开时「保留选区」改回 `选区: null` ⇒ 红；②`开鼠标` 改回 `1000h` ⇒
 单测 + 真 pty 都红；③成功也回执（`复制回执` 成功时返回一句话）⇒ 红（把口径抽成纯函数 `复制回执` 就是为了让它可测——
 第一版写在 hook 的 `.then` 里，那段没有判据）。
+
+### `U-14` TUI 默认内联渲染（刀95）　✅ 已完成（2026-11-27）
+
+**为什么**：用户实机并排对比 Claude Code，指出两件事——(1) 启动 `daluo` 后「之前上层的内容被清掉了」；
+(2) 对话贴在屏幕底端、上面一片空白。前者是刀7 的 alt screen（`tui.ts` 的 `alternateScreen: true`），
+后者是刀23/刀27 的钉底 + 下沿对齐。两条都是设计选择；对齐 Claude Code 的观感要换渲染模型。
+
+**做了什么**：
+
+- 新增 `packages/cli/src/tui/inline.ts`：定稿前缀（第一条 `running` 之前）/ 静态块（条目之间恰一行空隙）/
+  活动区（running 条目 + 流式尾）/ 开窗（只留最后 N 行）/ `<Static>` 与动态区的 React 树。
+- `screen.ts` 导出 `entryLines`（与消息区同一份画法 + 条目级缓存）。
+- `app.ts`：默认内联渲染分支（表头与已定稿历史进 `<Static>`，动态区只画还在变的部分）；
+  `静态世代` 在换会话 / `/clear` 时重挂载静态区；内联下关掉鼠标上报、滚轮、拖选、`Ctrl+F`、`PgUp/PgDn`
+  自管滚动（`Ctrl+F` 只提示一次「要屏内搜索用 --fullscreen」）；滚动读数只在全屏出现。
+- `tui.ts`：`alternateScreen: 全屏`；`--fullscreen` 保留全屏那一档；`run.ts` 支持裸命令 `daluo --fullscreen`
+  （未知选项仍报错）；`help-text.ts` 补用法。
+
+**怎么验证**：
+
+- `tui-inline.test.ts` **10 条**（AC-6…AC-9：前缀 / 静态块 / 活动区 / 开窗）。
+- `tui-inline-e2e.test.ts` **3 条真 pty + `@xterm/headless` 屏幕模型**（AC-10/AC-11）：
+  默认字节流**无** `\x1b[?1049h`、启动前 `BEFORE-MARK` 仍在 scrollback、对话按 `BEFORE-MARK → ❯ 你好 → 干完了`
+  自上而下；`--fullscreen` 仍发 `1049h`；40 行长回复在 30 行终端里每行只出现一次（`buffer.length=58/baseY=28`）。
+- 现有 `tui-interactive-e2e.test.ts` 的 harness 显式带 `--fullscreen`（那 60+ 条量的是全屏那套版式），
+  继续为保留模式守门；TUI 单测 52 文件 / 886 条全绿。
+
+**如实记的取舍**：内联模式没有屏内搜索 / 拖选 / 自管滚动（历史写出后不可重画）；表头只印一次；
+`/clear` 擦不掉终端 scrollback；`/resume` 重新开一段而不是拼在上一个会话后面。详见 `spec/tui.md` 刀95 节。
+

@@ -38,6 +38,8 @@ export interface XtermTerminalLike {
   buffer: {
     active: {
       readonly baseY: number
+      /** scrollback + 可视区的总行数（`allLines()` 读整段历史用）。 */
+      readonly length: number
       readonly cursorX: number
       readonly cursorY: number
       getLine(y: number): XtermLineLike | undefined
@@ -47,6 +49,8 @@ export interface XtermTerminalLike {
 
 interface XtermLineLike {
   getCell(x: number): XtermCellLike | undefined
+  /** 整行转文本（`trimRight=true` 去行尾空白；`allLines()` / `text()` 共用）。 */
+  translateToString(trimRight?: boolean): string
 }
 
 interface XtermCellLike {
@@ -248,6 +252,22 @@ export class TerminalScreen {
     return this.view()
       .lines.map((line) => line.map((span) => span.text).join('').replace(/\s+$/, ''))
       .join('\n')
+  }
+
+  /**
+   * **整段历史**（含 scrollback）的纯文本行：内联 TUI 的历史写在可视区**之上**，
+   * `view()` 只看得到最后 `rows` 行，判「启动前的内容还在不在」「长回复有没有重复」都得读这里。
+   *
+   * 行数与 `buffer.active.length` 同口径（scrollback + 可视区）；行尾空白与 `text()` 一样裁掉。
+   * 只读、不移动光标——调用它不会影响屏幕模型自己的状态。
+   */
+  allLines(): string[] {
+    const buffer = this.term.buffer.active
+    const lines: string[] = []
+    for (let y = 0; y < buffer.length; y += 1) {
+      lines.push((buffer.getLine(y)?.translateToString(true) ?? '').replace(/\s+$/, ''))
+    }
+    return lines
   }
 
   dispose(): void {

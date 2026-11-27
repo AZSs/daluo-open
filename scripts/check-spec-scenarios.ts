@@ -36,7 +36,7 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
    * 强行加两个顶层节会打乱它的叙事顺序，所以它用 `###` 级小节（`### 用户故事` / `### 验收场景` 在
    * `U-02` 那一节里）——闸因此接受 **`##` 或 `###`** 两种级别。
    */
-  { spec: 'spec/tui.md', 测试: ['packages/cli/test/tui-selection.test.ts', 'packages/cli/test/tui-copy.test.ts'] },
+  { spec: 'spec/tui.md', 测试: ['packages/cli/test/tui-selection.test.ts', 'packages/cli/test/tui-copy.test.ts', 'packages/cli/test/tui-inline.test.ts', 'packages/cli/test/tui-inline-e2e.test.ts'] },
   {
     spec: 'spec/tui-render-layer.md',
     测试: ['packages/cli/test/tui-render-layer.test.ts', 'packages/cli/test/tui-selection.test.ts'],

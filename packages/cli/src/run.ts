@@ -73,7 +73,13 @@ async function main() {
    * - **非交互**（管道 / CI）⇒ 保持用法错 42：没有终端就起不了面板，把「忘了给子命令」静默变成
    *   挂起等输入才是更糟的失败（`spec/b1-cli.md`）。
    */
-  const 裸命令进TUI = args.length === 0 && process.stdin.isTTY === true && process.stdout.isTTY === true
+  /**
+   * 裸命令带 `--fullscreen`（刀95）：`daluo --fullscreen` 也进 TUI（全屏那一档）。
+   * **只认这一个显式选项**——其他未知 `--x` 仍按「未知命令」报错；把拼错的命令静默变成 TUI
+   * 会让 `daluo --help` 之外的输错全部挂起等输入，那是更糟的失败（下面那段同一条理由）。
+   */
+  const 裸命令全屏 = args.length === 1 && args[0] === '--fullscreen'
+  const 裸命令进TUI = (args.length === 0 || 裸命令全屏) && process.stdin.isTTY === true && process.stdout.isTTY === true
 
   // `--version` / `-V`（spec/b1-cli.md §3 演进）：报版本号后退出。
   // 放在凭证引导之前——与 ls/usage/doctor 同族：**只读、无参数、不碰配置**，
@@ -340,7 +346,7 @@ async function main() {
   if (command === 'tui' || 裸命令进TUI) {
     const { tuiChat } = await import('./tui/tui.ts')
     // 裸命令没有任何 tui 参数可递（`args` 为空）；显式 `tui` 才转发它后面的参数。
-    await tuiChat(command === 'tui' ? args.slice(1) : [])
+    await tuiChat(command === 'tui' ? args.slice(1) : 裸命令全屏 ? args : [])
     return
   }
 

@@ -711,16 +711,11 @@ export async function tuiChat(argv: string[]): Promise<void> {
       return { ok: false as const, error: error instanceof Error ? error.message : String(error) }
     }
   }
-  // 真·全屏（spec/tui.md 刀7）：ink 的 alternate screen——与 vim/htop 同机制，
-  // 退出时原屏内容与光标原样恢复（不再把面板留在 scrollback 里）。
-  // 代价：alt screen 下终端自身 scrollback 不可用——正合我们的设计，翻历史走刀1 的自管滚动模型。
-  // 非 TTY（CI/管道）下 ink 自动忽略该选项，headless 冒烟不受影响。
-  //
-  // `exitOnCtrlC: false`（刀8）：ink 默认会**在自己内部吞掉** Ctrl+C 并直接 unmount，
-  // 于是上面那台 InterruptController 永远收不到它 ⇒「回合中中断、空闲退出」是句空话
-  // （而且 unmount 绕过了 dispose：装配的 LSP/MCP 子进程与 decision fiber 都不收尾）。
-  // 关掉它，Ctrl+C 就作为普通按键进 useInput → app 转交 `interrupt.handleSigint()`。
-  // 起手摆一次终端标题（刀20）：`daluo` / `daluo · <会话名>`——标签页上看得见自己开的是哪个会话。
+  // 渲染模式（刀95）：**缺省内联**（普通屏，历史进 scrollback、内容自上而下），`--fullscreen` 走
+  // 刀7 的 alt screen。两者不是观感差别：alt screen 会整体替换普通屏内容（退出才恢复），而内联
+  // 模式不动用户的屏幕、却能看见启动前的那几行；代价是历史写出后不能再重画（屏内搜索/拖选只在
+  // `fullscreen` 里成立，见 `inline.ts` 文件头）。非 TTY（CI/管道）下 ink 自动忽略 alt screen 选项。
+  const 全屏 = parsed.flags.has('fullscreen')
   外提示(摆标题(false))
   /**
    * **mods**（`X-03`，spec/mods.md）：从 `<configHome>/mods` 加载一次，把状态带的
@@ -742,6 +737,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
   })()
   const { unmount } = render(
     createTuiApp({
+      mode: 全屏 ? 'fullscreen' : 'inline',
       modBand: { subscribe: mods.商店.订阅, getSnapshot: mods.商店.快照 },
       meta: { model: 会话选择, plan: s.planMode, compact: s.compact, version: cliVersion() },
       // 起手要说出口的话（四条，判据都是「**你写的东西没生效**」）：
@@ -806,7 +802,10 @@ export async function tuiChat(argv: string[]): Promise<void> {
       run,
       runShell: 跑用户命令, // `!` 本机命令（刀21）
     }),
-    { alternateScreen: true, exitOnCtrlC: false },
+    // `exitOnCtrlC: false`（刀8）：ink 默认会**在自己内部吞掉** Ctrl+C 并直接 unmount，于是
+    // `InterruptController` 永远收不到它 ⇒「回合中中断、空闲退出」是句空话（且 unmount 绕过 dispose：
+    // LSP/MCP 子进程与 decision fiber 都不收尾）。关掉它，Ctrl+C 就作为普通按键进 useInput。
+    { alternateScreen: 全屏, exitOnCtrlC: false },
   )
   const dispose = async (): Promise<void> => {
     // 刀20：退出时把外提示**交还**给终端（清标题 + 清进度）——否则 `daluo` 这个名字会留在
