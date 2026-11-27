@@ -13,7 +13,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { Tool } from '../tool.ts'
-import { REPO_GRAPH } from './names.ts'
+import { GLOB, REPO_GRAPH } from './names.ts'
 import { fileHash } from '../content-hash.ts'
 import {
   CURRENT_INDEX_VERSION,
@@ -140,6 +140,21 @@ export function createRepoGraphTool(cwd: string): Tool {
       if ('error' in loaded) return { kind: 'error', message: loaded.error }
       const index = loaded.index
       const query = String(input.query ?? '')
+      /**
+       * **路径归一化**（`U-19`，2026-11-27 对抗审查）：索引里的键是仓库相对的 POSIX 路径，
+       * 而模型最常写的四种形态**全都查不到**（实测 `./x`、绝对路径、尾斜杠、重复斜杠各报一句
+       * 「索引里没有」）—— 于是它转而逐个读文件，结构图的价值就没了。
+       * 归一化只做「去噪」不做猜测：剥 `./`、相对化绝对路径、压重复斜杠、去尾斜杠。
+       */
+      const 归一路径 = (raw: string): string => {
+        let p = raw.trim().replaceAll('\\', '/')
+        if (p.startsWith('/')) {
+          const 根 = cwd.replaceAll('\\', '/').replace(/\/$/u, '')
+          if (p === 根) p = ''
+          else if (p.startsWith(`${根}/`)) p = p.slice(根.length + 1)
+        }
+        return p.replace(/\/{2,}/gu, '/').replace(/^\.\//u, '').replace(/\/$/u, '')
+      }
 
       // 每条答案都带上「点到的那几个文件与索引对不对得上」（`G2-66`）：点到的文件少 ⇒ 成本可忽略，
       // 而模型据此能自己判断「这条答案能不能照做」（陈旧索引最坏的形态是**静默给出旧结构**）
@@ -151,9 +166,16 @@ export function createRepoGraphTool(cwd: string): Tool {
       if (query === 'stats') return { kind: 'success', output: renderStats(index) }
 
       if (query === 'module') {
-        const path = String(input.path ?? '')
+        const 原 = String(input.path ?? '')
+        if (原.trim() === '') return { kind: 'error', message: 'module 需要 path 参数（仓库相对路径，如 packages/core/src/session/fold.ts）' }
+        const path = 归一路径(原)
         const m = queryModule(index, path)
-        if (!m) return { kind: 'error', message: `索引里没有 ${path || '(缺 path 参数)'}。先 \`stats\` 看按包分布，或核对路径为仓库相对路径。` }
+        if (!m) {
+          return {
+            kind: 'error',
+            message: `索引里没有 ${原}（已按 ${path} 找）。先 \`stats\` 看按包分布，或用 ${GLOB} 确认路径确实是仓库相对路径。`,
+          }
+        }
         const lines = [
           `模块 ${m.path}（${m.lines} 行、${m.symbols.length} 个导出符号）`,
           ...m.symbols.map((s) => `  ${s.name}\t${s.kind}\t${m.path}:${s.line}`),
@@ -168,8 +190,12 @@ export function createRepoGraphTool(cwd: string): Tool {
       }
 
       if (query === 'who-imports') {
-        const path = String(input.path ?? '')
-        if (!index.files[path]) return { kind: 'error', message: `索引里没有 ${path || '(缺 path 参数)'}——核对路径为仓库相对路径。` }
+        const 原 = String(input.path ?? '')
+        if (原.trim() === '') return { kind: 'error', message: 'who-imports 需要 path 参数（仓库相对路径）' }
+        const path = 归一路径(原)
+        if (!index.files[path]) {
+          return { kind: 'error', message: `索引里没有 ${原}（已按 ${path} 找）——用 ${GLOB} 确认路径确实是仓库相对路径。` }
+        }
         const users = queryWhoImports(index, path)
         if (users.length === 0) return 带提醒(`${path}：没有仓内文件直接依赖它（叶节点）。`, [path])
         return 带提醒(
@@ -181,7 +207,11 @@ export function createRepoGraphTool(cwd: string): Tool {
       if (query === 'flow') {
         const symbol = String(input.symbol ?? '')
         if (!symbol) return { kind: 'error', message: 'flow 需要 symbol 参数（导出符号名）' }
-        const maxNodes = typeof input.max_nodes === 'number' && input.max_nodes > 0 ? Math.floor(input.max_nodes) : undefined
+        // **非法 max_nodes 不许静默回落**（`U-19`）：`0` / 负数原来被当成「用缺省 40」，模型不知道自己的参数没生效
+        if (typeof input.max_nodes === 'number' && (!Number.isFinite(input.max_nodes) || input.max_nodes <= 0)) {
+          return { kind: 'error', message: `max_nodes 必须是正整数（收到 ${String(input.max_nodes)}）；不给就用缺省 40` }
+        }
+        const maxNodes = typeof input.max_nodes === 'number' ? Math.floor(input.max_nodes) : undefined
         const { nodes, truncated } = queryFlow(index, symbol, maxNodes ? { maxNodes } : {})
         if (nodes.length === 0) return { kind: 'success', output: `未找到导出符号 ${symbol}（只索引导出符号；内部符号不在索引里）。` }
         return 带提醒(
