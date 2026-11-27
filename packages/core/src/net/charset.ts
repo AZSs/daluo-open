@@ -109,6 +109,63 @@ export function 解码文本(字节: Buffer, 声明?: string): 解码结果 {
  * 2026-10-21 从 `agent/tools/read-file.ts` 上移到这里：`grep` 的兜底路径也要按同一套口径解码，
  * 两处各写一份就会出现「read 认得、grep 认不得」的分裂。
  */
+/**
+ * **按原编码写回**（`U-11`，2026-11-27）：`edit` 用 `解码文本` 读出文本后必须用**同一个编码**写回，
+ * 否则 GBK / UTF-16 文件会被静默改成 UTF-8 乱码（原先裸 `readFile(...,'utf8')` 就是这个后果）。
+ *
+ * 边界如实记：Node 的 `TextEncoder` **只支持 utf-8**；非 utf-8 编码要走 `Buffer` 的 legacy 编码
+ * （`latin1`/`utf16le` 有原生支持，gbk 等没有）。所以这里对**不支持的编码 fail loud**，
+ * 不静默写 utf8 —— 「改不了」比「改坏」好。
+ */
+export function 编码回原样(text: string, 编码: string, 带BOM = false): Buffer {
+  const 规范 = 编码.toLowerCase()
+  if (规范 === 'utf-8' || 规范 === 'utf8') {
+    const 体 = Buffer.from(text, 'utf8')
+    // **UTF-8 的 BOM 也要补回**（`U-11` 二轮）：`TextDecoder` 同样会吃掉它
+    return 带BOM ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), 体]) : 体
+  }
+  if (规范.startsWith('utf-16le') || 规范 === 'utf-16le') {
+    const 体 = Buffer.from(text, 'utf16le')
+    /**
+     * **BOM 要补回**（`U-11`）：`TextDecoder('utf-16le')` 解码时会**吃掉** BOM，所以写回时不补就把
+     * 文件的字节签名改了（很多工具靠 BOM 认 UTF-16，丢了就成「偶数位带 0 的二进制」）。
+     */
+    return 带BOM ? Buffer.concat([Buffer.from([0xff, 0xfe]), 体]) : 体
+  }
+  if (规范 === 'latin1' || 规范 === 'iso-8859-1') return Buffer.from(text, 'latin1')
+  throw new Error(
+    `这个文件不是 UTF-8（检测到 ${编码}），而 edit 只能按 UTF-8 / UTF-16LE / Latin-1 写回。`
+    + '为避免把它写成乱码，本次**没有写入**。改法：用 bash 里的 `iconv -f <编码> -t utf-8` 转换后再编辑，'
+    + '或直接以 UTF-8 重建整份内容。',
+  )
+}
+
+/** 原始字节里是不是带着与 `编码` 匹配的 BOM（`edit` 用它决定写回时补不补）。 */
+export function 有BOM(字节: Buffer, 编码: string): boolean {
+  const 规范 = 编码.toLowerCase()
+  if (规范 === 'utf-8' || 规范 === 'utf8') return 字节.length >= 3 && 字节[0] === 0xef && 字节[1] === 0xbb && 字节[2] === 0xbf
+  if (规范.startsWith('utf-16le')) return 字节.length >= 2 && 字节[0] === 0xff && 字节[1] === 0xfe
+  if (规范.startsWith('utf-16be')) return 字节.length >= 2 && 字节[0] === 0xfe && 字节[1] === 0xff
+  return false
+}
+
+/**
+ * **解码结果能不能安全写回**（`U-11` 二轮 P0）：`如实` 非空表示「**没认出来**这个文件是什么编码」
+ * （`解码文本` 已回落到 utf-8 并在 `如实` 里写了这件事）。那种文件按 utf-8 写回**就是改坏**——
+ * GBK/GB18030 之类的字节在 utf-8 下会被替换成 U+FFFD，中文全丢。
+ * 所以判定要同时看 `如实` 与 `编码`：认不出 ⇒ 不可写。
+ */
+export function 解码可写回(解码: { 编码: string; 如实?: string }): boolean {
+  if (解码.如实 !== undefined && 解码.如实 !== '') return false
+  return 可写回(解码.编码)
+}
+
+/** 这个编码能不能安全写回（`edit`/`multiedit` 用它在读之前就 fail loud，别读完了才说写不了）。 */
+export function 可写回(编码: string): boolean {
+  const 规范 = 编码.toLowerCase()
+  return 规范 === 'utf-8' || 规范 === 'utf8' || 规范.startsWith('utf-16le') || 规范 === 'latin1' || 规范 === 'iso-8859-1'
+}
+
 export function 文件字符集声明(path: string, 字节: Buffer): string | undefined {
   const 后缀 = extname(path).toLowerCase()
   if (!['.html', '.htm', '.xhtml', '.svg', '.xml', '.xsl', '.rss', '.atom'].includes(后缀)) return undefined
