@@ -38,6 +38,7 @@
     "check:hygiene": "node scripts/check-module-hygiene.ts",
     "check:ledger": "node scripts/check-ledger.ts",
     "eval": "node scripts/run-evals.ts --suite eval/suites/core",
+    "bench:tools": "node scripts/bench-tools.ts",
     "schema:export": "node scripts/export-settings-schema.ts",
     "knobs:export": "node scripts/export-knob-names.ts",
     "protocol:surface": "node scripts/protocol-surface.ts --write",
