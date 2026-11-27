@@ -138,10 +138,13 @@ describe('链序与云端获救（分派走 resolveChainForShape 的链序，不
     expect(launch.kind, 'bwrap 形状挂 ⇒ 链落到第二档（partial），可写工作区回来了').toBe('unshare')
     expect(launch.command).toBe('unshare')
     const args = launch.args
-    expect(args[4]).toBe('--')
-    expect(args[5]).toBe('/bin/bash')
-    expect(args[6]).toBe('-c')
-    expect(args[7]).toContain('mount --bind /ws /tmp/.daluo-sb-root/ws')
+    // 2026-11-27 起默认放行出网 ⇒ 前缀只有 `--mount --propagation private`（无 `--net`）；
+    // 显式 `allowNetwork:false` 时前缀多一项，后续下标整体后移。
+    expect(args).not.toContain('--net')
+    expect(args[3]).toBe('--')
+    expect(args[4]).toBe('/bin/bash')
+    expect(args[5]).toBe('-c')
+    expect(args[6]).toContain('mount --bind /ws /tmp/.daluo-sb-root/ws')
     expect(args.at(-1), '交接位是 /bin/bash——bash 工具追加 -c <cmd> 后正好 exec "$@"').toBe('/bin/bash')
     expect(launch.detail).toContain('partial')
   })
@@ -186,10 +189,10 @@ describe('可诊断性：每一档的失败原因都进拒门文案（云端第 
  * 探针**不**跟着变（它验的是「沙箱起不起得来」，与放不放网无关，保持最严形态）。
  */
 describe('unshare：放行出网（allowNetwork）', () => {
-  it('★ 缺省前缀含 `--net`（禁网，内核强制）', () => {
+  it('★ `allowNetwork:false` 的前缀含 `--net`（禁网，内核强制）', () => {
     expect(buildUnsharePrefixForTest(false)).toEqual(['--mount', '--net', '--propagation', 'private'])
   })
-  it('★ 放行时去掉 `--net`，`--mount` 与 `--propagation private` 仍在（否则不是沙箱）', () => {
+  it('★ 放行时去掉 `--net`（默认档即此形态），`--mount` 与 `--propagation private` 仍在（否则不是沙箱）', () => {
     const p = buildUnsharePrefixForTest(true)
     expect(p).not.toContain('--net')
     expect(p).toContain('--mount')

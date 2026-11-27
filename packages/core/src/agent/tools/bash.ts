@@ -8,6 +8,7 @@ import { 前台执行 } from '../process-group.ts'
 import { 记录子进程 } from '../orphan-reaper.ts'
 import type { Tool } from '../tool.ts'
 import { 沙箱内npm环境 } from '../env-scrub.ts'
+import { 沙箱出网开 } from './sandbox-network.ts'
 import { sandboxLaunch, sandboxRefusal, 看着像沙箱拒绝 } from './sandbox.ts'
 import { defaultShell } from './shell.ts'
 import { backgroundRegistry } from '../background.ts'
@@ -142,10 +143,10 @@ export const bashTool: Tool = {
     const sandboxRoots = (input as unknown as BashSandboxInput).sandbox?.readOnlyRoots
     const useSandbox = typeof sandboxWs === 'string' && sandboxWs.length > 0
     /**
-     * **放行出网**（2026-11-27 用户拍板）：`DALUO_SANDBOX_NETWORK=1` 时沙箱不再 `(deny network*)`。
-     * 缺省仍然禁网——放开之后模型写的命令能外发数据、能下任意代码，必须是显式选择。
+     * **出网默认放行**（2026-11-27 用户拍板翻默认）：未设置/`1`/`true` ⇒ 连得出去；
+     * `DALUO_SANDBOX_NETWORK=0`/`false`/`off` ⇒ 显式关闭。文件边界不因此放松。
      */
-    const 允许出网 = useSandbox && process.env.DALUO_SANDBOX_NETWORK === '1'
+    const 允许出网 = useSandbox && 沙箱出网开(process.env)
     /**
      * **`readOnly` 单独给出必须 fail loud**（`U-10` 第三轮审查 P2）：第一版 `useSandbox` 只要求
      * `workspace` 非空 ⇒ 只给 `{readOnly:true}`（没给 workspace）时沙箱**根本不装**，
@@ -182,7 +183,7 @@ export const bashTool: Tool = {
        */
       let launch: Awaited<ReturnType<typeof sandboxLaunch>> | undefined
       try {
-        launch = useSandbox ? await sandboxLaunch(sandboxWs!, { readOnly: sandboxReadOnly, ...(sandboxRoots ? { readOnlyRoots: sandboxRoots } : {}), ...(允许出网 ? { allowNetwork: true } : {}) }) : undefined
+        launch = useSandbox ? await sandboxLaunch(sandboxWs!, { readOnly: sandboxReadOnly, ...(sandboxRoots ? { readOnlyRoots: sandboxRoots } : {}), allowNetwork: 允许出网 }) : undefined
       } catch (error) {
         return { kind: 'error', message: `沙箱装配失败（这条命令**没有执行**）：${error instanceof Error ? error.message : String(error)}` }
       }
@@ -222,7 +223,7 @@ export const bashTool: Tool = {
       const 快照说明 = await 准备快照(cwd)
       // **先生成快照、再起沙箱**：快照目录要作为只读根绑进去，而它可能还不存在（首次运行）
       只读根s.push(snapshotDirOf())
-      launch = useSandbox ? await sandboxLaunch(sandboxWs!, { readOnly: sandboxReadOnly, readOnlyRoots: 只读根s, ...(允许出网 ? { allowNetwork: true } : {}) }) : { command: defaultShell(), args: [], kind: 'none' as const }
+      launch = useSandbox ? await sandboxLaunch(sandboxWs!, { readOnly: sandboxReadOnly, readOnlyRoots: 只读根s, allowNetwork: 允许出网 }) : { command: defaultShell(), args: [], kind: 'none' as const }
       profilePath = launch.profilePath
       // fail-closed 门（spec/sandbox.md 演进节）：REQUIRE 开着而本次没有沙箱 ⇒ 拒，并给出口
       const refuse = sandboxRefusal(launch)
