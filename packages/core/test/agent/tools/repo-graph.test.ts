@@ -196,3 +196,63 @@ describe('指引层（spec/code-graph.md 指引层）：知道有这工具 + 大
     await decision.fiber.dispose()
   }, 30_000)
 })
+
+// **`repo_graph` 对抗性测试挖出的两类**（`U-19`，2026-11-27）：
+// ① 路径归一化缺失 —— 模型最常写的四种形态**全都查不到**，于是它转而逐个读文件、结构图失去价值；
+// ② 非法参数静默回落 —— `max_nodes: 0` 被当成「用缺省 40」，模型不知道自己的参数没生效。
+describe('[AC-38] repo_graph：路径归一化与参数校验（U-19）', () => {
+  const 路径们 = [
+    ['裸路径', 'packages/core/src/session/fold.ts'],
+    ['`./` 前缀', './packages/core/src/session/fold.ts'],
+    ['重复斜杠', 'packages//core/src/session/fold.ts'],
+    ['尾斜杠', 'packages/core/src/session/fold.ts/'],
+  ] as const
+
+  for (const [名, p] of 路径们) {
+    it(`★ ${名} 也要查得到（第一版报「索引里没有」，把模型赶去逐个读文件）`, async () => {
+      const dir = await withIndex()
+      const r = await createRepoGraphTool(dir).run({ query: 'who-imports', path: p })
+      expect(r.kind, `${名} 被拒了：${out(r)}`).toBe('success')
+    })
+  }
+
+  it('★ `module` 带 `./` 前缀也要**返回真内容**（不只是错误文案归一）', async () => {
+    const dir = await withIndex()
+    const r = await createRepoGraphTool(dir).run({ query: 'module', path: './packages/core/src/session/fold.ts' })
+    expect(r.kind, `module 带 ./ 前缀被拒了：${out(r)}`).toBe('success')
+    expect(out(r), '★ 要真的给出符号清单').toContain('foldSession')
+  })
+
+  it('★ 绝对路径也认（按本仓根相对化）', async () => {
+    const dir = await withIndex()
+    const r = await createRepoGraphTool(dir).run({ query: 'who-imports', path: join(dir, 'packages/core/src/session/fold.ts') })
+    expect(r.kind, `绝对路径被拒了：${out(r)}`).toBe('success')
+  })
+
+  it('★ 真的不存在时：消息里**同时**给出原文与归一化后的形式（便于自查）', async () => {
+    const dir = await withIndex()
+    const r = await createRepoGraphTool(dir).run({ query: 'module', path: './nope.ts' })
+    expect(r.kind).toBe('error')
+    const m = out(r)
+    expect(m).toContain('./nope.ts')
+    expect(m, '★ 要让模型看到「我按哪个路径找的」').toContain('nope.ts')
+  })
+
+  it('★ `max_nodes` 非正整数 ⇒ **报错**（第一版静默回落成缺省 40）', async () => {
+    const dir = await withIndex()
+    for (const v of [0, -5]) {
+      const r = await createRepoGraphTool(dir).run({ query: 'flow', symbol: 'foldSession', max_nodes: v })
+      expect(r.kind, `max_nodes=${String(v)} 被静默接受了`).toBe('error')
+      expect(out(r)).toContain('正整数')
+    }
+  })
+
+  it('★ 缺 path 参数 ⇒ 专门说「缺参数」，不是「索引里没有 (缺 path 参数)」', async () => {
+    const dir = await withIndex()
+    const r = await createRepoGraphTool(dir).run({ query: 'module' })
+    expect(r.kind).toBe('error')
+    const m = out(r)
+    expect(m).toContain('需要 path 参数')
+    expect(m, '★ 不许把「缺参数」说成「索引里没有」').not.toContain('索引里没有')
+  })
+})
