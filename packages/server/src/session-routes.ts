@@ -20,7 +20,7 @@ import { createReadStream, existsSync } from 'node:fs'
 import { rm, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 
-import { EventLog, SETTING_UI_SESSION_ORDER, normalizeSessionOrder, withLogLock, 取读位, 写读位, 读位文件, 读读位, 记读位 } from '@daluo/core'
+import { EventLog, SETTING_UI_SESSION_ORDER, normalizeSessionOrder, withLogLock, 取读位, 写读位, 读位文件, 读读位, 记读位, 加提醒, 删提醒, 写提醒, 提醒文件, 读提醒, 确认提醒, 该提醒 } from '@daluo/core'
 import {
   LifecycleUserError,
   SessionLabelError,
@@ -72,7 +72,86 @@ export interface SessionRoutesDeps {
 export function sessionRoutes(deps: SessionRoutesDeps): RouteDef[] {
   const root = deps.root
   const { configDir, runningOf, runningLogs, channels } = deps
+  /** 提醒表就在配置目录旁边（与读位同档：服务端小文件，不进事件日志）。 */
+  const 提醒路径 = (): string => 提醒文件(configDir())
   return [
+    {
+      /**
+       * **定时提醒**（`D-16`）：到点**只提醒、不自动跑**。
+       *
+       * **刻意不做成 `inbox/queued`**：那是「排给会话的用户输入」，投递后模型会开跑一轮 ——
+       * 正是用户否掉的行为。提醒要的是让人看见，不是让模型开工。
+       * 所以这里只有「列 / 加 / 删 / 确认」四个动作，**没有任何「执行」端点**（判据钉着 404）。
+       */
+      method: 'GET',
+      path: '/reminders',
+      auth: 'any',
+      run: async () => {
+        const 表 = 读提醒(提醒路径())
+        return json(200, { reminders: 表.reminders, due: 该提醒(表, new Date()) }, NOSNIFF)
+      },
+    },
+    {
+      method: 'POST',
+      path: '/reminders',
+      auth: 'any',
+      run: async (request) => {
+        const raw = await request.text()
+        let body: unknown
+        try {
+          body = JSON.parse(raw)
+        } catch {
+          return json(400, { error: 'body 非 JSON', code: 'bad-request' })
+        }
+        const 入 = (typeof body === 'object' && body !== null ? body : {}) as { id?: unknown; at?: unknown; text?: unknown; session?: unknown }
+        if (typeof 入.id !== 'string' || 入.id.trim() === '') return json(400, { error: '缺 id（这条提醒的稳定标识）', code: 'bad-request' })
+        if (typeof 入.at !== 'string' || Number.isNaN(Date.parse(入.at))) return json(400, { error: 'at 必须是可解析的 ISO 时间', code: 'bad-request' })
+        if (typeof 入.text !== 'string' || 入.text.trim() === '') return json(400, { error: '缺 text（提醒什么）', code: 'bad-request' })
+        const 路径 = 提醒路径()
+        const 新表 = 加提醒(读提醒(路径), {
+          id: 入.id,
+          at: 入.at,
+          text: 入.text,
+          ...(typeof 入.session === 'string' && 入.session !== '' ? { session: 入.session } : {}),
+        })
+        await 写提醒(路径, 新表)
+        return json(200, { ok: true, reminders: 新表.reminders }, NOSNIFF)
+      },
+    },
+    {
+      method: 'DELETE',
+      path: '/reminders',
+      auth: 'any',
+      run: async (request) => {
+        const id = new URL(request.url).searchParams.get('id') ?? ''
+        if (id === '') return json(400, { error: '缺 id（要删哪条）', code: 'bad-request' })
+        const 路径 = 提醒路径()
+        const 新表 = 删提醒(读提醒(路径), id)
+        await 写提醒(路径, 新表)
+        return json(200, { ok: true, reminders: 新表.reminders }, NOSNIFF)
+      },
+    },
+    {
+      /** **确认看到**：写 `firedAt`，之后不再提醒（这就是「只提醒」的收口动作）。 */
+      method: 'POST',
+      path: '/reminders/ack',
+      auth: 'any',
+      run: async (request) => {
+        const raw = await request.text()
+        let body: unknown
+        try {
+          body = JSON.parse(raw)
+        } catch {
+          return json(400, { error: 'body 非 JSON', code: 'bad-request' })
+        }
+        const 入 = (typeof body === 'object' && body !== null ? body : {}) as { id?: unknown }
+        if (typeof 入.id !== 'string' || 入.id === '') return json(400, { error: '缺 id（确认哪条）', code: 'bad-request' })
+        const 路径 = 提醒路径()
+        const 新表 = 确认提醒(读提醒(路径), 入.id, new Date())
+        await 写提醒(路径, 新表)
+        return json(200, { ok: true, reminders: 新表.reminders }, NOSNIFF)
+      },
+    },
     {
       /**
        * **会话读位**（`D-17`）：记住「这条会话读到哪儿」，换机器/换载体跟着走。

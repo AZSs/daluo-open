@@ -787,3 +787,20 @@ export function fetchReadPosition(session: string): Promise<{ readonly position:
 export function saveReadPosition(session: string, seq: number, visible: number): Promise<{ readonly ok: boolean }> {
   return 请求('/read-position', JSON_POST({ session, seq, visible }))
 }
+
+/** 定时提醒（`D-16`）：到点**只提醒、不自动跑**。 */
+export interface ReminderData {
+  readonly id: string
+  readonly at: string
+  readonly text: string
+  readonly session?: string
+  readonly firedAt?: string
+}
+
+export function fetchReminders(): Promise<{ readonly reminders: readonly ReminderData[]; readonly due: readonly ReminderData[] }> {
+  return 请求('/reminders')
+}
+
+export function ackReminder(id: string): Promise<unknown> {
+  return 请求('/reminders/ack', JSON_POST({ id }))
+}

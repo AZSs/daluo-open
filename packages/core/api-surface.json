@@ -2,7 +2,7 @@
   "schema": 1,
   "package": "@daluo/core",
   "note": "契约快照（2026-09-13 起公开面已策展）：覆盖**策展入口** index.ts——显式列举、不许 export *；内部实现走 @daluo/core/internal（无兼容承诺）。任何变化都必须更新本文件，让 diff 可评审。npm run api:surface 重新生成。",
-  "count": 409,
+  "count": 422,
   "exports": [
     {
       "name": "AgentProfile",
@@ -1569,7 +1569,19 @@
       "kind": "value"
     },
     {
+      "name": "写提醒",
+      "kind": "value"
+    },
+    {
       "name": "写读位",
+      "kind": "value"
+    },
+    {
+      "name": "删提醒",
+      "kind": "value"
+    },
+    {
+      "name": "加提醒",
       "kind": "value"
     },
     {
@@ -1585,6 +1597,10 @@
       "kind": "value"
     },
     {
+      "name": "序列化提醒",
+      "kind": "value"
+    },
+    {
       "name": "序列化读位",
       "kind": "value"
     },
@@ -1597,6 +1613,22 @@
       "kind": "value"
     },
     {
+      "name": "提醒",
+      "kind": "type"
+    },
+    {
+      "name": "提醒上限",
+      "kind": "value"
+    },
+    {
+      "name": "提醒文件",
+      "kind": "value"
+    },
+    {
+      "name": "提醒表",
+      "kind": "type"
+    },
+    {
       "name": "用户级档目录开着",
       "kind": "value"
     },
@@ -1605,7 +1637,19 @@
       "kind": "value"
     },
     {
+      "name": "确认提醒",
+      "kind": "value"
+    },
+    {
+      "name": "空提醒表",
+      "kind": "value"
+    },
+    {
       "name": "空读位表",
+      "kind": "value"
+    },
+    {
+      "name": "解析提醒",
       "kind": "value"
     },
     {
@@ -1614,6 +1658,10 @@
     },
     {
       "name": "记读位",
+      "kind": "value"
+    },
+    {
+      "name": "该提醒",
       "kind": "value"
     },
     {
@@ -1631,6 +1679,10 @@
     {
       "name": "读位表",
       "kind": "type"
+    },
+    {
+      "name": "读提醒",
+      "kind": "value"
     },
     {
       "name": "读读位",
