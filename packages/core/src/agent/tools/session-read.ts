@@ -66,7 +66,18 @@ export function createSessionReadTool(sessionsDir: string, opts: SessionReadTool
     async run(input) {
       const from = typeof input.from_seq === 'number' && Number.isInteger(input.from_seq) && input.from_seq >= 1 ? input.from_seq : undefined
       if (from === undefined) return { kind: 'error', message: `${SESSION_READ}: from_seq 须为 ≥1 的整数` }
-      const toRaw = typeof input.to_seq === 'number' && Number.isInteger(input.to_seq) && input.to_seq >= 1 ? input.to_seq : from
+      /**
+       * **`to_seq` 缺省要走「一步分页」，不是「只读一条」**（`U-23`，2026-11-27 批测抓到的 P1）。
+       *
+       * 参数说明写着「缺省 = from_seq + 一步分页」（`:56`），而实现原来是 `: from` ——
+       * 于是 `session_read({session, from_seq: 1})` **只回 #1**；更糟的是「续读点」只在
+       * `[from, to]` 区间内计算（`:140`）⇒ **连「续读用 from_seq=2」都不给**。
+       * 模型照说明省略 `to_seq`，拿到一条事件、没有下一步 —— 它只能猜。
+       * 现在：缺省读到「一步分页」的边界（上限 `SESSION_READ_MAX_EVENTS`），续读点自然落在区间外判定里。
+       */
+      const toRaw = typeof input.to_seq === 'number' && Number.isInteger(input.to_seq) && input.to_seq >= 1
+        ? input.to_seq
+        : from + SESSION_READ_MAX_EVENTS - 1
       if (toRaw < from) return { kind: 'error', message: `${SESSION_READ}: to_seq（${toRaw}）不能小于 from_seq（${from}）` }
       const budgetRaw = typeof input.max_chars === 'number' && Number.isFinite(input.max_chars) ? Math.floor(input.max_chars) : SESSION_READ_DEFAULT_CHARS
       const budget = Math.min(SESSION_READ_MAX_CHARS, Math.max(500, budgetRaw))

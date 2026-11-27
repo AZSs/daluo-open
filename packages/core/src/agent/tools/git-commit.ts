@@ -19,7 +19,7 @@
  *    所以它继承的正是「档位 + 沙箱」这两件。执行走 `sandboxLaunch` 的 `inner` ⇒ **与 bash 同一条
  *    spawn 缝隙**（工作区档下连 git 也在沙箱里跑，仓库 hooks 想往外写会被 OS 拦）。
  */
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
 import { promisify } from 'node:util'
 
@@ -74,17 +74,44 @@ export function createGitCommitTool(config: GitCommitToolConfig): Tool {
     if (/nothing to commit|no changes added to commit|nothing added to commit/u.test(stdout + stderr)) {
       return '这几个文件**没有可提交的改动**（内容与上次提交相同）。先真的改完再提交，或确认 paths 点对了。'
     }
-    // **钩子**：stderr 里常带 `.git/hooks/…` 或钩子自己的话；静默失败则靠「仓库里存在可执行钩子」判
-    const 钩子 = ['pre-commit', 'commit-msg', 'prepare-commit-msg'].filter((h) => {
+    /**
+     * **钩子的归因要两头都对**（`U-23`，2026-11-27 批测）：
+     *
+     * ① **假阳性**：第一版只要「仓库里存在可执行钩子」就把**任意**失败归咎钩子 ——
+     *    磁盘满、索引锁、权限问题都会被说成「被钩子拦下了」，模型于是去改代码，而问题不在那儿；
+     * ② **假阴性**：husky / `core.hooksPath` 把钩子放在别处，`.git/hooks` 里空空如也 ——
+     *    真钩子失败反而落到「git 没给原因」，模型不知道该看钩子。
+     *
+     * 判法改成：**stderr 里明确提到钩子**（git 会打 `pre-commit hook failed` / 钩子自己的话），
+     * 或 `core.hooksPath` / `.git/hooks` 里存在可执行钩子**且 stderr 为空**（静默失败那一种）。
+     */
+    const 钩子名 = ['pre-commit', 'commit-msg', 'prepare-commit-msg']
+    const 钩子提到 = 钩子名.some((h) => stderr.includes(h)) || /hook declined|hook failed/iu.test(stderr)
+    const 钩子目录们 = ((): string[] => {
+      const 目录 = [`${repo}/.git/hooks`]
       try {
-        return existsSync(`${repo}/.git/hooks/${h}`) && (statSync(`${repo}/.git/hooks/${h}`).mode & 0o111) !== 0
+        const 配置 = execFileSync('git', ['config', '--get', 'core.hooksPath'], { cwd: repo, encoding: 'utf8' }).trim()
+        if (配置 !== '') 目录.push(配置.startsWith('/') ? 配置 : `${repo}/${配置}`)
       } catch {
-        return false
+        // 没配 core.hooksPath（git config 退出 1）—— 正常
       }
-    })
-    if (钩子.length > 0 && e.code !== 0) {
+      return 目录
+    })()
+    // **点名是哪个钩子**（模型据此知道去改什么）；stderr 提到哪个就用哪个，否则报实际存在的那些
+    const 命中钩子 = 钩子名.filter((h) =>
+      stderr.includes(h) || 钩子目录们.some((d) => {
+        try {
+          return existsSync(`${d}/${h}`) && (statSync(`${d}/${h}`).mode & 0o111) !== 0
+        } catch {
+          return false
+        }
+      }),
+    )
+    const 存在钩子 = 命中钩子.length > 0
+    // 静默失败（stderr 空）才算；有 stderr 时必须它自己提到钩子
+    if (e.code !== 0 && (钩子提到 || (stderr === '' && 存在钩子))) {
       const 说了 = stderr === '' ? '（**它没有输出原因**）' : `（它说：${stderr.split('\n')[0]?.trim()}）`
-      return `提交被仓库钩子拦下了：${钩子.join(' / ')}${说了}。这不是 git 本身的问题 —— `
+      return `提交被仓库钩子拦下了（${命中钩子.join(' / ')}）${说了}。这不是 git 本身的问题 —— `
         + '要么按钩子的要求改代码再提（常见是 lint / 格式 / 测试），要么让用户决定是否绕过。**重试同一条没用。**'
     }
     const 首行 = (stderr.split('\n').find((l) => l.trim() !== '') ?? stdout.split('\n').find((l) => l.trim() !== '')) ?? ''
