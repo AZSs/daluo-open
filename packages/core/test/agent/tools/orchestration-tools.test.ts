@@ -237,6 +237,12 @@ describe('[AC-42] 剩余 P2：非法输入不许抛/静默/泄漏内部名（U-2
     if (r.kind === 'error') expect(r.message).toContain('非空字符串')
   })
 
+  it('★ `open_file` 的 path 是**纯空白** ⇒ 也报错（放过空白时这条会红）', async () => {
+    const r = await openFileTool.run({ path: '   ', cwd: tmpdir(), 界面请求通道: { 打开文件: () => true, 交付文件: () => true } } as never)
+    expect(r.kind).toBe('error')
+    if (r.kind === 'error') expect(r.message).toContain('非空字符串')
+  })
+
   it('★ `worktree` 的 add 与 remove **回显同一个路径形态**', async () => {
     const dir = await gitRepo()
     const t = createWorktreeTool({ cwd: dir })
@@ -258,5 +264,29 @@ describe('[AC-42] 剩余 P2：非法输入不许抛/静默/泄漏内部名（U-2
       expect(r.message, '★ `.tmp` 是用户从没见过的内部名').not.toContain('.tmp')
       expect(r.message).toContain('目录')
     }
+  })
+})
+
+// **`U-27`**：审查者点名的「自然流程没人测」—— `add` 回显的路径直接喂给 `remove(path)` 必须能删。
+// 实测修前会被自己拒掉：`add` 回显 realpath（`/private/var/…`），而边界按 `resolve()` 的 `/var/…` 比。
+describe('[AC-47] worktree：回显路径能直接喂回 remove（U-27）', () => {
+  const pick = (r: { kind: string; output?: unknown }): string => (r.kind === 'success' ? /：([^（]+)（/u.exec(String(r.output))?.[1] ?? '' : '')
+
+  it('★ add → 取回显 → remove(path=回显) ⇒ 成功', async () => {
+    const dir = await gitRepo()
+    const t = createWorktreeTool({ cwd: dir })
+    const add = await t.run({ action: 'add', branch: 'rt1' })
+    const 回显 = pick(add as { kind: string; output?: unknown })
+    expect(回显).not.toBe('')
+    const rm = await t.run({ action: 'remove', path: 回显 })
+    expect(rm.kind, `★ 工具拒绝了自己的回显：${String((rm as { message?: string }).message ?? '')}`).toBe('success')
+  })
+
+  it('★ 界外路径仍要被拒（别把「认真身」修成「什么都放行」）', async () => {
+    const dir = await gitRepo()
+    const t = createWorktreeTool({ cwd: dir })
+    const r = await t.run({ action: 'remove', path: '/etc' })
+    expect(r.kind).toBe('error')
+    if (r.kind === 'error') expect(r.message).toContain('只删本仓')
   })
 })

@@ -105,7 +105,18 @@ export function createWorktreeTool(input: { cwd: string }): Tool {
           if (路径原 === undefined) return { kind: 'error', message: `${WORKTREE}: remove 需要 path 或 branch` }
           const 路径 = resolve(根, 路径原)
           const 合法根 = join(根, '.daluo', 'worktrees')
-          if (!路径.startsWith(合法根 + '/') && 路径 !== 合法根) return { kind: 'error', message: `${WORKTREE}: 只删本仓 .daluo/worktrees 下的工作树（拒绝 ${路径}）` }
+          /**
+           * **边界要认「真身」形态**（`U-27`，第二轮对抗审查抓到的 P1）：`add`/`list` 回显的是
+           * **realpath**（macOS 上 `/private/var/…`），而这里按 `resolve()` 的 `/var/…` 比边界
+           * ⇒ 用户照着 add 的回显调 `remove(path=…)` 会被**自己的工具拒掉**
+           * （实测：`remove(branch)` 成功、`remove(回显路径)` 报「只删本仓…（拒绝 …）」）。
+           * 修法：把合法根也取真身，两种形态都认。
+           */
+          const 合法根真身 = await realpath(合法根).catch(() => 合法根)
+          const 在界内 = (根s: string): boolean => 路径.startsWith(根s + '/') || 路径 === 根s
+          if (!在界内(合法根) && !在界内(合法根真身)) {
+            return { kind: 'error', message: `${WORKTREE}: 只删本仓 .daluo/worktrees 下的工作树（拒绝 ${路径}）` }
+          }
           if (!existsSync(路径)) return { kind: 'error', message: `${WORKTREE}: 路径不存在（${路径}）` }
           // 不加 --force：脏工作树让 git 拒绝，错误原样报（不静默毁改动）
           /**

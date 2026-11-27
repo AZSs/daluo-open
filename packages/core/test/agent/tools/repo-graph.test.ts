@@ -266,4 +266,12 @@ describe('[AC-44] repo_graph：max_nodes 上限（U-26）', () => {
     expect(out(r)).toContain('超上限')
     expect(out(r), '要给替代出口').toContain('who-imports')
   })
+
+  it('★ 边界：正好 500 **放行**、501 报错（`>` 被改成 `>=` 时这条会红）', async () => {
+    const dir = await withIndex()
+    const 界 = await createRepoGraphTool(dir).run({ query: 'flow', symbol: 'foldSession', max_nodes: 500 })
+    expect(界.kind, '500 是上限本身，不该被拒').not.toBe('error')
+    const 超 = await createRepoGraphTool(dir).run({ query: 'flow', symbol: 'foldSession', max_nodes: 501 })
+    expect(超.kind).toBe('error')
+  })
 })

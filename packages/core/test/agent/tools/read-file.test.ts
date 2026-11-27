@@ -342,11 +342,74 @@ describe('[AC-45] read_file：信封不越 cap（U-26）', () => {
   it('★ 单行恰好 = cap 且后面还有行 ⇒ 信封长度仍 ≤ cap', async () => {
     const dir = await tempDir()
     // 一行正好 100000 字符 + 尾换行 + 一行尾巴 ⇒ 补边界换行会正好越界 1 个字符
-    const p = await write(dir, 'exact.txt', `${'X'.repeat(MAX_READ_OUTPUT_CHARS)}\ntail\n`)
+    const p = await write(dir, 'exact.txt', `${'X'.repeat(MAX_READ_OUTPUT_CHARS - 1)}\ntail\n`)
     const out = await readFileTool.run({ path: p })
     expect(out.kind).toBe('success')
-    if (out.kind !== 'success' || typeof out.output === 'string') return
+    if (out.kind !== 'success') return
+    // **不许真空通过**（第二轮审查点名）：信封不再是对象时，旧的 `if (typeof output === 'string') return`
+    // 会让这条判据静默变绿 —— 而它要钉的正是信封长度。
+    expect(typeof out.output, '这条判据要的是截断信封，不是纯文本').toBe('object')
     const env = out.output as TruncatedReadEnvelope
     expect(env.content.length, '★ 第一版在这里是 cap+1').toBeLessThanOrEqual(MAX_READ_OUTPUT_CHARS)
+  })
+})
+
+// **`U-27`：cap 边界既要守 cap、又要能逐字节往返** —— 第二轮对抗审查抓到我 U-26 的修法
+// 「为了守 cap 而不补段末换行」⇒ 照 nextOffset 拼回去会丢 1 个字符（实测 100006 → 100005）。
+describe('[AC-46] read_file：cap 边界仍要逐字节往返（U-27）', () => {
+  const 拼回 = async (p: string): Promise<{ 拼: string; 最大: number; 错?: string }> => {
+    let off = 1
+    let 拼 = ''
+    let 最大 = 0
+    for (let i = 0; i < 40; i += 1) {
+      const r = await readFileTool.run({ path: p, offset: off, limit: MAX_READ_LINES })
+      if (r.kind !== 'success') return { 拼, 最大, 错: String(r.message) }
+      if (typeof r.output === 'string') return { 拼: 拼 + r.output, 最大 }
+      const env = r.output as TruncatedReadEnvelope
+      最大 = Math.max(最大, env.content.length)
+      拼 += env.content
+      if (env.content.length > MAX_READ_OUTPUT_CHARS) return { 拼, 最大, 错: '信封超 cap' }
+      off = env.nextOffset
+    }
+    return { 拼, 最大, 错: '没收敛' }
+  }
+
+  it('★ 多行刚好越界（自动少收一行）⇒ 逐字节往返 + 信封不超 cap', async () => {
+    const dir = await tempDir()
+    const 体 = `${Array.from({ length: 20 }, () => 'X'.repeat(6000)).join('\n')}\n`
+    const p = await write(dir, 'many.txt', 体)
+    const r = await 拼回(p)
+    expect(r.错).toBeUndefined()
+    expect(r.拼, '★ 拼回去必须与原文逐字节相同').toBe(体)
+    expect(r.最大).toBeLessThanOrEqual(MAX_READ_OUTPUT_CHARS)
+  })
+
+  it('★ 单行 = cap-1 且有尾巴 ⇒ 往返成立（不丢换行）', async () => {
+    const dir = await tempDir()
+    const 体 = `${'X'.repeat(MAX_READ_OUTPUT_CHARS - 1)}\ntail\n`
+    const p = await write(dir, 'c1.txt', 体)
+    const r = await 拼回(p)
+    expect(r.错).toBeUndefined()
+    expect(r.拼).toBe(体)
+  })
+
+  it('★ 累计**恰好**撞到 cap ⇒ 应「少收一行并成功往返」，而不是整块拒绝', async () => {
+    const dir = await tempDir()
+    // 50000 + 1 + 49999 = 100000（正好等于 cap）：预留换行预算时会少收一行、成功；
+    // 不预留则会撞满 cap、然后被「连换行都装不下」整块拒掉 —— **宁可少收一行，也别整块拒**。
+    const 体 = `${'X'.repeat(50000)}\n${'Y'.repeat(49999)}\ntail\n`
+    const p = await write(dir, 'sum.txt', 体)
+    const r = await 拼回(p)
+    expect(r.错, '★ 整块拒绝是坏体验：本可以少收一行并成功').toBeUndefined()
+    expect(r.拼).toBe(体)
+    expect(r.最大).toBeLessThanOrEqual(MAX_READ_OUTPUT_CHARS)
+  })
+
+  it('★ 死角：单行**恰好** = cap 且后面还有行 ⇒ **明确报错**（不许悄悄丢换行）', async () => {
+    const dir = await tempDir()
+    const p = await write(dir, 'edge.txt', `${'X'.repeat(MAX_READ_OUTPUT_CHARS)}\ntail\n`)
+    const r = await 拼回(p)
+    expect(r.错, '★ 这一行连自己的换行都装不下 ⇒ 给不出字节精确切片，必须拒').toBeDefined()
+    expect(r.错).toContain('装不下')
   })
 })
