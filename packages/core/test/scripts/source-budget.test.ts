@@ -66,7 +66,7 @@ const 足量源文件 = (n = 120): Record<string, string> =>
   Object.fromEntries(Array.from({ length: n }, (_, i) => [`packages/core/src/f${i}.ts`, '// x\n']))
 
 afterEach(async () => {
-  while (待清.length > 0) await rm(待清.pop() as string, { recursive: true, force: true })
+  while (待清.length > 0) await rm(待清.pop() as string, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
 })
 
 describe('闸：源码预算棘轮', () => {

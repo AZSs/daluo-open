@@ -66,7 +66,7 @@ describe('策展面闭包', () => {
       expect(r.文件s).toHaveLength(3)
       expect([...r.裸.keys()]).toContain('lodash')
     } finally {
-      rmSync(根, { recursive: true, force: true })
+      rmSync(根, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     }
   })
 })
@@ -84,7 +84,7 @@ describe('闭包的边界（越界相对导入 = 违规，不是静默跳过）'
       expect((r.越界 ?? []).map((x) => x.说明符)).toEqual(['../other/x.ts'])
       expect(判定闭包(r).some((v) => v.why.includes('越出了策展面根目录'))).toBe(true)
     } finally {
-      rmSync(根, { recursive: true, force: true })
+      rmSync(根, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     }
   })
 
@@ -119,7 +119,7 @@ describe('包声明', () => {
       expect(判定包声明({ 包: 'x', 目录, 清单: { sideEffects: false, exports: { '.': './i.ts' } } }), '正控').toEqual([])
       expect(判定包声明({ 包: 'x', 目录, 清单: { sideEffects: false, exports: { '.': './nope.ts' } } }).some((v) => v.why.includes('不存在'))).toBe(true)
     } finally {
-      rmSync(目录, { recursive: true, force: true })
+      rmSync(目录, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     }
   })
 
@@ -175,7 +175,7 @@ describe('闸自身', () => {
       }
       expect(跑(根), '删掉 sideEffects ⇒ 违规（1），不是闸失效（2）').toBe(1)
     } finally {
-      rmSync(根, { recursive: true, force: true })
+      rmSync(根, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     }
   }, 60_000)
 })

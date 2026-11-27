@@ -17,7 +17,7 @@ import { 本地执行器 } from '../../../../scripts/eval/executor.ts'
 
 const 清理: string[] = []
 afterAll(() => {
-  for (const d of 清理) rmSync(d, { recursive: true, force: true })
+  for (const d of 清理) rmSync(d, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
 })
 
 const 真配置目录 = join(homedir(), '.config', 'daluo')

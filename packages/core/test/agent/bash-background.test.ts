@@ -161,7 +161,7 @@ describe('后台任务 registry 豁免（原则①）', () => {
       expect(types).not.toContain('task/update')
       await decision.fiber.dispose()
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     }
   })
 })

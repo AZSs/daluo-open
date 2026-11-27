@@ -133,7 +133,7 @@ describe('真跑 sh -c', () => {
       expect(r.verdict.decision, `实际：${JSON.stringify(r)}`).toBe('deny')
       expect(r.verdict.reason).toBe('stdin 收到 bash 调用')
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     }
   })
 
@@ -146,7 +146,7 @@ describe('真跑 sh -c', () => {
       expect(崩.verdict.decision).toBeUndefined()
       expect(崩.failure).toMatch(/退出码 1/)
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     }
   })
 
@@ -160,7 +160,7 @@ describe('真跑 sh -c', () => {
       expect(耗时).toBeLessThan(1_500)
       expect(r.failure).toMatch(/超时/)
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     }
   })
 
@@ -174,7 +174,7 @@ describe('真跑 sh -c', () => {
       expect(r.failure).toMatch(/输出|上限/)
       expect(r.verdict.decision).toBeUndefined()
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     }
   })
 
@@ -188,7 +188,7 @@ describe('真跑 sh -c', () => {
       expect(r).toBeUndefined()
       await expect(readFile(标记, 'utf8')).rejects.toThrow()
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     }
   })
 })
@@ -201,7 +201,7 @@ describe('两段 hook 链', () => {
       expect(r?.kind).toBe('deny')
       if (r?.kind === 'deny') expect(r.reason).toMatch(/hook 失败|退出码 3/)
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     }
   })
 
@@ -216,7 +216,7 @@ describe('两段 hook 链', () => {
       expect(r?.kind).toBe('deny')
       await expect(readFile(第二跑了, 'utf8')).rejects.toThrow()
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     }
   })
 
@@ -234,7 +234,7 @@ describe('两段 hook 链', () => {
       ], { cwd: dir, toolName: 'edit', input: {}, output: 'ok' })
       expect(上下文).toBe('第一句\n\n第二句')
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     }
   })
 
@@ -253,7 +253,7 @@ describe('两段 hook 链', () => {
       expect(上下文).toMatch(/省略 \d+ 字/)
       expect(上下文!.startsWith('aaaa')).toBe(true)
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     }
   })
 })
@@ -268,7 +268,7 @@ describe('★ 装配面：hook 不是绕过权限的后门（spec 决策 3）', 
       const out = await dispatchPreExecute(decision, { toolCallId: 'c', toolName: 'bash', input: { command: 'echo hi' }, meta: 真bashMeta })
       expect(out.kind, `实际：${JSON.stringify(out)}`).toBe('deny')
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     }
   })
 
@@ -281,7 +281,7 @@ describe('★ 装配面：hook 不是绕过权限的后门（spec 决策 3）', 
       const out = await dispatchPreExecute(decision, { toolCallId: 'c', toolName: 'bash', input: { command: 'git push origin master' }, meta: 真bashMeta })
       expect(out.kind, `实际：${JSON.stringify(out)}`).toBe('ask')
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     }
   })
 
@@ -314,7 +314,7 @@ describe('★ 装配面：hook 不是绕过权限的后门（spec 决策 3）', 
         asm.dispose()
       }
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     }
   })
 

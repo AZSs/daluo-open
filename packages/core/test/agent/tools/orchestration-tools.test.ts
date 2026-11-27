@@ -23,7 +23,7 @@ import { subagentStopTool } from '../../../src/agent/tools/agent-query.ts'
 const exec = promisify(execFile)
 const 清理: string[] = []
 afterAll(() => {
-  for (const d of 清理) rmSync(d, { recursive: true, force: true })
+  for (const d of 清理) rmSync(d, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
 })
 async function gitRepo(): Promise<string> {
   const dir = mkdtempSync(join(tmpdir(), 'daluo-wt-'))

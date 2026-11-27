@@ -162,8 +162,8 @@ describe('真跑：退出码三态（0 / 1 / 2）', () => {
       expect(跑(好)).toBe(0)
       expect(跑(缺), '缺少清单里的 spec ⇒ 闸失效（2），不是「违规」（1）').toBe(2)
     } finally {
-      rmSync(好, { recursive: true, force: true })
-      rmSync(缺, { recursive: true, force: true })
+      rmSync(好, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
+      rmSync(缺, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     }
   }, 30_000)
 })

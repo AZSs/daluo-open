@@ -15,7 +15,7 @@ const dirs: string[] = []
 afterEach(async () => {
   await Promise.all(dirs.map(async (d) => {
     try {
-      await rm(d, { recursive: true, force: true })
+      await rm(d, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     } catch {
       /* 环境里可能有并发写者，尽力而为 */
     }

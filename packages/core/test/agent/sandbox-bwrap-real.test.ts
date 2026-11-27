@@ -27,7 +27,7 @@ const execFileAsync = promisify(execFile)
 
 const dirs: string[] = []
 afterEach(async () => {
-  await Promise.all(dirs.splice(0).map((d) => rm(d, { recursive: true, force: true })))
+  await Promise.all(dirs.splice(0).map((d) => rm(d, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })))
 })
 
 /** 沙箱里跑一段 bash（用与生产同一条装配：sandboxLaunch 的 command/args）。 */

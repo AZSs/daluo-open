@@ -428,7 +428,7 @@ describe('进程边界的四个缺陷回归', () => {
       } catch {
         // 已经不在了（或文件没写成）——收尾本身不许让用例变红。
       }
-      rmSync(dir, { recursive: true, force: true })
+      rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     }
   })
 
@@ -459,7 +459,7 @@ describe('进程边界的四个缺陷回归', () => {
       await new Promise((resolve) => setTimeout(resolve, 400))
       expect(statSync(beatFile).size, '孙进程还在写 ⇒ 只杀了直接子进程，孤儿漏了').toBe(before)
     } finally {
-      rmSync(dir, { recursive: true, force: true })
+      rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     }
   })
 

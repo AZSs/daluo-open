@@ -27,7 +27,7 @@ async function 临时(): Promise<string> {
   return join(d, 'popo-channel.lock')
 }
 afterEach(async () => {
-  for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true })
+  for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
 })
 
 const 固定时间 = (): Date => new Date('2026-11-26T00:00:00.000Z')

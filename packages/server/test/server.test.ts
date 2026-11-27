@@ -30,7 +30,7 @@ async function tempDir(): Promise<string> {
 }
 afterEach(async () => {
   resetBackgroundRegistry() // 后台任务是**进程级**单例：用例之间不许串（issue #48 的判据会 spawn 真任务）
-  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })))
   dirs.length = 0
 })
 

@@ -30,7 +30,7 @@ afterEach(async () => {
   // （与我们的代码无关，是环境里的并发写者）。临时目录留在 /var/folders 由系统收，不给判据添抖动。
   await Promise.all(dirs.map(async (d) => {
     try {
-      await rm(d, { recursive: true, force: true })
+      await rm(d, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     } catch {
       /* 并发写者还在里面写：放弃这一轮清理 */
     }

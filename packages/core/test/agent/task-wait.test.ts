@@ -24,7 +24,7 @@ const dirs: string[] = []
 beforeEach(() => resetBackgroundRegistry())
 afterEach(async () => {
   resetBackgroundRegistry()
-  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })))
   dirs.length = 0
 })
 async function tempDir(): Promise<string> {

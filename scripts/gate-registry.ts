@@ -245,25 +245,48 @@ export const 闸们: readonly 闸记载[] = [
   },
   {
     /**
-     * **工具真机验收**（`U-25`）：这一条与其它闸不同 —— 它的受检对象就是**本仓的真实代码与真实数据**
+     * **工具真机验收**（`U-25`）：受检对象就是**本仓的真实代码与真实数据**
      * （真源文件、真会话日志、真 git 仓、真网络栈），没法用一个空夹具喂饱。
-     * 所以 `cwd` 留在真仓（与 `check:site` 那条同样的先例），**违规样本靠脚本自己的 `--fault=<id>`**：
-     * 把指定那条检查强制判失败 ⇒ 证明「这闸真能红」，而不是「它永远绿」。
+     * `cwd` 留在真仓；违规样本靠脚本自己的 `--fault=<id>`。
      */
+    脚本: 'scripts/check-verify-tools.ts',
+    npm脚本: 'check:verify-tools',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(_根, 注入违规) {
+      return { cwd: 仓根, 参数: 注入违规 ? ['--fault=edit-dollar-literal'] : [] }
+    },
+  },
+  {
     /**
      * **对抗审查台账**（`U-28`）：受检对象是**本仓的 git 历史**（自上个发布标签以来改过哪些必做面文件），
-     * 所以 `cwd` 留在真仓。违规样本靠**临时改台账**注入 —— 把一条覆盖改成不相关路径，
-     * 那批文件就「没被覆盖」⇒ 闸必须红。
+     * `cwd` 留在真仓。违规样本走 `--fault`（把覆盖集当空），不真改台账。
      */
+    脚本: 'scripts/check-adversarial-log.ts',
+    npm脚本: 'check:adversarial-log',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(_根, 注入违规) {
+      return { cwd: 仓根, 参数: 注入违规 ? ['--fault'] : [] }
+    },
+  },
+  {
     /**
      * **桌面壳接线门**（`U-32`）：审查者实测「把 `will-navigate` + `setWindowOpenHandler` 整段删掉，
-     * 70 条判据仍然全绿」—— 纯函数判据管不到接线。这条闸只查**接线点在不在**（文本存在性）。
-     * 违规样本靠脚本头上的 `禁止出现`/删掉一段文本的夹具，走 `--fault` 不适用，所以用自带自检 +
-     * 一个**临时改文件**的夹具（加一行 `nodeIntegration: true`）。
+     * 70 条判据仍然全绿」—— 纯函数判据管不到接线。这条闸只查**接线点在不在**。
      */
+    脚本: 'scripts/check-desktop-wiring.ts',
+    npm脚本: 'check:desktop-wiring',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(_根, 注入违规) {
+      return { cwd: 仓根, 参数: 注入违规 ? ['--fault'] : [] }
+    },
+  },
+  {
     /**
      * **桌面端对齐清单防漂闸**（`D-13`）：受检对象是 `spec/web-desktop.md` 的 50 行「现状」，
-     * 所以 `cwd` 留在真仓；违规样本靠 `--fault`（把「每条现状必须带依据」当成不满足），不碰真文件。
+     * 所以 `cwd` 留在真仓；违规样本靠 `--fault`。
      */
     脚本: 'scripts/check-desktop-parity.ts',
     npm脚本: 'check:desktop-parity',
@@ -274,32 +297,17 @@ export const 闸们: readonly 闸记载[] = [
     },
   },
   {
-    脚本: 'scripts/check-desktop-wiring.ts',
-    npm脚本: 'check:desktop-wiring',
+    /**
+     * **测试清理闸**（`D-07b`）：受检对象是各包 `test` 目录里的递归删调用，`cwd` 留真仓；
+     * 违规样本走 `--fault`。
+     * （这里原本写成通配的包路径，其中的 `*` 加斜杠**提前闭合了这个块注释** —— 同一个坑本仓记过一次。）
+     */
+    脚本: 'scripts/check-test-cleanup.ts',
+    npm脚本: 'check:test-cleanup',
     违规退出码: 1,
     失效退出码: 2,
     造夹具(_根, 注入违规) {
       return { cwd: 仓根, 参数: 注入违规 ? ['--fault'] : [] }
-    },
-  },
-  {
-    脚本: 'scripts/check-adversarial-log.ts',
-    npm脚本: 'check:adversarial-log',
-    违规退出码: 1,
-    失效退出码: 2,
-    造夹具(_根, 注入违规) {
-      // 违规样本走脚本自带的 `--fault`（把覆盖集当空 ⇒ 必做面变更「没被覆盖」⇒ exit 1）。
-      // 不真改台账：`跑点` 没有清理回调，改了再还原不可靠。
-      return { cwd: 仓根, 参数: 注入违规 ? ['--fault'] : [] }
-    },
-  },
-  {
-    脚本: 'scripts/check-verify-tools.ts',
-    npm脚本: 'check:verify-tools',
-    违规退出码: 1,
-    失效退出码: 2,
-    造夹具(_根, 注入违规) {
-      return { cwd: 仓根, 参数: 注入违规 ? ['--fault=edit-dollar-literal'] : [] }
     },
   },
   {
