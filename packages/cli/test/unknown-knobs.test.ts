@@ -8,11 +8,14 @@
  *     而读代码时看不出来（同 `auto-recall-knob.test.ts` 那条守卫的理由）。
  */
 import { readFileSync } from 'node:fs'
+import { mkdtemp } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { 未识别旋钮出声, 未识别旋钮提示 } from '../src/knob-notice.ts'
+import { resolveServeRuntime } from '../src/serve.ts'
 
 describe('文案：未识别旋钮提示', () => {
   it('全都认识 → 不出声（`undefined`，不是空串——空串会被调用方当成一句话印出空行）', () => {
@@ -68,8 +71,12 @@ describe('★ 接线守卫：四个入口都要出声（漏一处 = 那一入口
   })
 
   it('serve 读的是**合并后的 env**（`.env` 里写错的名字也要报——托管平台没有 env 传参入口）', () => {
-    // 前缀跟着**用户敲的命令名**走（`web` 是主名；敲 `serve` 才说 serve），见 spec/web-transport.md 入口节
-    expect(读('serve.ts')).toContain('未识别旋钮出声((line) => process.stderr.write(`daluo ${命令名}: ${line}\\n`), merged)')
+    // 前缀跟着**用户敲的命令名**走（`web` 是主名；敲 `serve` 才说 serve），见 spec/web-transport.md 入口节。
+    // 2026-11-27：调用点搬进 `resolveServeRuntime`（桌面宿主与 web 共用同一份解析），
+    // 告警经 `报` 落点输出——缺省仍是 stderr，所以两条一起断言，不放开「到底写哪」这条保证。
+    const 文本 = 读('serve.ts')
+    expect(文本).toContain('未识别旋钮出声((line) => 报(`daluo ${命令名}: ${line}`), merged)')
+    expect(文本).toContain('process.stderr.write(`${line}\\n`)')
   })
 
   it('TUI 走 `bootNotices` 首屏（进 alt screen 后 stderr 会被清屏盖掉）', () => {
@@ -82,5 +89,32 @@ describe('★ 接线守卫：四个入口都要出声（漏一处 = 那一入口
     expect(段, 'bootNotices 里没接未识别旋钮提示').toContain('未识别旋钮提示()')
     // 阴性对照：这一段确实只装「你写的东西没生效」那几条（不是随便找了个数组）
     expect(段).toContain('顶层错位提示(')
+  })
+})
+
+/**
+ * 行为判据（2026-11-27 补）：上面那条「serve 读 merged」原本是**源码文本**断言，
+ * `serveServerOptions` 重构把调用点搬进 `resolveServeRuntime` 后它就失效了。
+ * 文本断言证明不了「真的会出声」——所以这里直接调用共享解析，验两件事：
+ * ①注入的 `报` 收到这一行；②没注入时缺省落到 stderr。
+ */
+describe('★ 行为判据：serve 的共享运行态解析（不靠源码文本）', () => {
+  it('resolveServeRuntime 把未识别旋钮交给 报 回调；缺省时写 stderr', async () => {
+    const 目录 = await mkdtemp(join(tmpdir(), 'daluo-serve-runtime-'))
+
+    const 行: string[] = []
+    await resolveServeRuntime({ cwd: 目录, env: { DALUO_NOT_A_KNOB: '1' }, 报: (l) => 行.push(l) })
+    expect(行.some((l) => l.includes('DALUO_NOT_A_KNOB')), `报 回调没收到：${行.join(' | ')}`).toBe(true)
+
+    const 写 = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    let 写到了 = false
+    try {
+      await resolveServeRuntime({ cwd: 目录, env: { DALUO_NOT_A_KNOB: '2' } })
+      // 必须在 restore **之前**取样：mockRestore 会连同 mock.calls 一起清空。
+      写到了 = 写.mock.calls.some(([块]) => String(块).includes('DALUO_NOT_A_KNOB'))
+    } finally {
+      写.mockRestore()
+    }
+    expect(写到了, '缺省落点没有写 stderr').toBe(true)
   })
 })

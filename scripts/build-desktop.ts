@@ -1,0 +1,146 @@
+/**
+ * 桌面端构建（`spec/web-desktop-shell.md` 决策 6）：Electron 壳 + 前端产物 + 宿主 bundle。
+ *
+ * 与 `scripts/build.ts` 的策略差异：CLI 把 npm 依赖 external（由 npm 装），桌面端要**自包含**，
+ * 所以纯 JS 依赖全部 inline，只留三类别 external：
+ * - `electron`（运行时由 Electron 提供）；
+ * - 可选原生依赖（`node-pty` / `@trycua/cua-driver` / `fsevents`）——它们在自己的加载器里做
+ *   「拿不到就退」的降级，不能打进 bundle，也不该拦构建。
+ *
+ * 产物：
+ *   packages/desktop/dist/main.cjs   主进程（CJS，Electron 入口）
+ *   packages/desktop/dist/host.mjs   宿主（ESM，@daluo/* + 纯 JS 依赖 inline）
+ *   packages/desktop/dist/ui-web/    前端产物（从 packages/web/dist 拷）
+ *   packages/desktop/dist/package.json
+ */
+import { execFileSync, spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+import { build } from 'esbuild'
+
+const 仓根 = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const 桌面包 = join(仓根, 'packages', 'desktop')
+const 产物 = join(桌面包, 'dist')
+const 前端产物 = join(仓根, 'packages', 'web', 'dist')
+
+/** 不进 bundle 的模块：electron 由运行时提供；原生依赖留 external（加载不到会自行降级）。 */
+const 外部 = ['electron', 'node-pty', '@trycua/cua-driver', 'fsevents']
+
+export async function buildDesktop(): Promise<void> {
+  await rm(产物, { recursive: true, force: true })
+  await mkdir(产物, { recursive: true })
+
+  // 宿主：ESM。@daluo/* 与纯 JS 依赖 inline —— 桌面端不依赖仓库外的 node_modules 布局。
+  await build({
+    entryPoints: [join(桌面包, 'src', 'host-entry.ts')],
+    outfile: join(产物, 'host.mjs'),
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    target: 'node22',
+    external: 外部,
+    logLevel: 'warning',
+  })
+
+  // 主进程：CJS（Electron 主进程入口）。同样把纯 JS 依赖 inline，只 external electron。
+  await build({
+    entryPoints: [join(桌面包, 'src', 'main.ts')],
+    outfile: join(产物, 'main.cjs'),
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    target: 'node22',
+    external: ['electron'],
+    logLevel: 'warning',
+  })
+
+  if (!existsSync(join(前端产物, 'index.html'))) {
+    throw new Error(`缺前端产物：${前端产物}/index.html —— 先跑 npm run build（或 npm run dev 的 web 构建）`)
+  }
+
+  // 打包器（electron-builder / 手工装 .app）从这个 manifest 读入口与运行时依赖。
+  const 版本 = JSON.parse(await readFile(join(桌面包, 'package.json'), 'utf8')) as { version: string }
+  await writeFile(join(产物, 'package.json'), `${JSON.stringify({
+    name: 'daluo',
+    productName: '大罗',
+    version: 版本.version,
+    main: 'main.cjs',
+    // 只有可选原生依赖需要在 app 里出现；其余已 inline。
+    dependencies: {},
+    optionalDependencies: { 'node-pty': '^1.1.0' },
+  }, null, 2)}\n`, 'utf8')
+
+  console.log('✓ 桌面产物：packages/desktop/dist/（main.cjs / host.mjs / ui-web）')
+}
+
+
+/**
+ * 打包 unsigned macOS `.app`（`spec/web-desktop-shell.md` 决策 6）。
+ *
+ * 不用 electron-builder：我们的宿主已经 inline 了全部纯 JS 依赖，app 里只需
+ * `Contents/Resources/app/`（main.cjs / host.mjs / ui-web / package.json）+ 可选的原生 node-pty。
+ * 手工组装的另一个好处是**每一步都看得见**，不需要为一个 4MB 的应用引入整套打包器。
+ *
+ * 改过 Resources 之后 Electron 自带的签名必然失效，所以最后做一次 ad-hoc 签名（`-`）。
+ */
+export async function packDesktop(): Promise<void> {
+  const 模板 = join(仓根, 'node_modules', 'electron', 'dist', 'Electron.app')
+  if (!existsSync(模板)) throw new Error(`缺 Electron.app：${模板}（先 npm install）`)
+  const 发布 = join(桌面包, 'release')
+  const 目标 = join(发布, '大罗.app')
+  await rm(发布, { recursive: true, force: true })
+  await mkdir(发布, { recursive: true })
+  await cp(模板, 目标, { recursive: true, verbatimSymlinks: true })
+
+  const 应用资源 = join(目标, 'Contents', 'Resources', 'app')
+  await mkdir(应用资源, { recursive: true })
+  await cp(产物, 应用资源, { recursive: true })
+  // 前端产物只在打包态出现（dev 态 server 直接读 packages/web/dist），它也是打包态判定依据。
+  await cp(前端产物, join(应用资源, 'ui-web'), { recursive: true })
+
+  // 可选原生依赖：装好就带上（终端工具用），没有就按既有降级路径报不可用。
+  const pty = join(仓根, 'node_modules', 'node-pty')
+  if (existsSync(pty)) {
+    await cp(pty, join(应用资源, 'node_modules', 'node-pty'), { recursive: true, verbatimSymlinks: true })
+  }
+
+  const plist = join(目标, 'Contents', 'Info.plist')
+  for (const [键, 值] of [['CFBundleDisplayName', '大罗'], ['CFBundleName', '大罗'], ['CFBundleIdentifier', 'com.daluo.desktop']] as const) {
+    execFileSync('plutil', ['-replace', 键, '-string', 值, plist])
+  }
+  execFileSync('codesign', ['--force', '--deep', '--sign', '-', 目标], { stdio: 'inherit' })
+
+  console.log(`✓ 打包完成：packages/desktop/release/大罗.app（unsigned / ad-hoc 签名）`)
+}
+
+/** `--run`：构建后直接起 Electron（开发闭环）。 */
+function 起窗口(): void {
+  const 可执行 = join(仓根, 'node_modules', '.bin', 'electron')
+  if (!existsSync(可执行)) {
+    throw new Error('没装 electron：在仓根跑 `npm install`（或只装 desktop workspace 的 devDependency）')
+  }
+  const env: NodeJS.ProcessEnv = { ...process.env }
+  // 本机环境有这个变量时 Electron 会以纯 Node 运行，主进程里的 require('electron') 直接失效。
+  delete env.ELECTRON_RUN_AS_NODE
+  const 子进程 = spawn(可执行, [产物], { stdio: 'inherit', env })
+  子进程.on('exit', (code) => { process.exit(code ?? 0) })
+}
+
+const 直接跑 = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href
+if (直接跑) {
+  buildDesktop()
+    .then(async () => {
+      if (process.argv.includes('--pack')) {
+        await packDesktop()
+      } else if (process.argv.includes('--run')) {
+        起窗口()
+      }
+    })
+    .catch((error: unknown) => {
+      console.error(`桌面构建失败：${error instanceof Error ? error.message : String(error)}`)
+      process.exit(1)
+    })
+}
