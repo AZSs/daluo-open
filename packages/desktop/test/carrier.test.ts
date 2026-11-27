@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { 桌面请求, 内部主机, 内部源 } from '../src/carrier.ts'
+import { 桌面请求, 内部主机, 内部源, 内部请求 } from '../src/carrier.ts'
 
 /**
  * 桌面载体的请求重写（`spec/web-desktop-shell.md`）。
@@ -43,5 +43,30 @@ describe('桌面载体：app://daluo → loopback 内部请求', () => {
     expect(桌面请求(new Request('app://other/'))).toBeNull()
     // 主机名是前缀相似但不同的域：必须按完整主机名比较，不能 startsWith。
     expect(桌面请求(new Request('app://daluo.evil/'))).toBeNull()
+  })
+})
+
+// **`D-08` 的真缺陷**：主进程自己发起的内部请求如果不带 loopback Host，服务端围栏一律 403；
+// 而轮询把非 ok 当"没有数据" ⇒ **静默失败伪装成"一切空闲"**（我第一版就是这样，现场恒为 {0,0,0}）。
+describe('[AC-20] 内部请求必须带 loopback Host（D-08 的真缺陷）', () => {
+  it('★ 带 Host（围栏只认它；Request 对象不会自动补）', () => {
+    const r = 内部请求('/tasks')
+    expect(r.headers.get('host'), '★ 少了它每条都是 403「缺少 Host header」').toBe('127.0.0.1')
+  })
+
+  it('★ 不带 Origin（跨站判定会把它当跨站）', () => {
+    const r = 内部请求('/tasks', { headers: { origin: 'app://daluo' } })
+    expect(r.headers.get('origin')).toBeNull()
+  })
+
+  it('★ 路径与查询串原样（`/runs?status=running` 的语义全在查询串里）', () => {
+    expect(内部请求('/runs?status=running').url).toBe('http://127.0.0.1/runs?status=running')
+    expect(内部请求('tasks').url, '缺前导斜杠也要能拼对').toBe('http://127.0.0.1/tasks')
+  })
+
+  it('★ POST 带体与方法透传', async () => {
+    const r = 内部请求('/workspace', { method: 'POST', body: JSON.stringify({ path: '/a' }) })
+    expect(r.method).toBe('POST')
+    expect(await r.text()).toBe(JSON.stringify({ path: '/a' }))
   })
 })

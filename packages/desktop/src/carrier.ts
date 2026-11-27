@@ -49,3 +49,20 @@ export function 桌面请求(请求: Request): Request | null {
   }
   return new Request(目标, 初始)
 }
+
+/**
+ * **主进程自己发起的内部请求**（`D-08`/`D-09`）：托盘轮询、项目切换这些不经过页面，
+ * 所以拿不到页面的那些头 —— 但**围栏一个字节都不放宽**，照样要 loopback Host。
+ *
+ * 这条是补一个真缺陷的：我第一版直接 `host.fetch(new Request('http://127.0.0.1/tasks'))`，
+ * 看起来"url 就是 loopback"，但 `Request` 对象**不带 Host 头**（undici 只在真发网络时补），
+ * 于是每条都是 **403「缺少 Host header」**；而轮询把非 ok 当"没有数据"，现场恒为 `{0,0,0}` ——
+ * **静默失败伪装成"一切空闲"**。所以内部请求也必须走同一个重写函数，不许自己拼 URL。
+ */
+export function 内部请求(路径: string, init: RequestInit & { duplex?: 'half' } = {}): Request {
+  const 头 = new Headers(init.headers)
+  头.delete('origin')
+  头.set('host', 内部主机)
+  const 目标 = `${内部源}${路径.startsWith('/') ? 路径 : `/${路径}`}`
+  return new Request(目标, { ...init, headers: 头 })
+}

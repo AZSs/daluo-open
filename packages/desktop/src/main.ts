@@ -10,15 +10,17 @@
  * 本文件**只**在 Electron 里跑，判据不 import 它（纯决策在 carrier/lifecycle/paths，各有单测）。
  */
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, protocol, screen, session, shell, Tray } from 'electron'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join as 拼路径 } from 'node:path'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { 桌面请求 } from './carrier.ts'
+import { 内部请求, 桌面请求 } from './carrier.ts'
 import { 允许导航, 该交给系统浏览器 } from './lifecycle.ts'
 import { 关闭确认文案, 需要确认关闭, type 在跑的东西 } from './close-guard.ts'
 import { 关窗该怎么做 } from './close-policy.ts'
+import { 记入最近, 解析最近, 序列化最近, 窗口标题, 项目名 } from './projects.ts'
 import { 构造菜单 } from './menu.ts'
 import { 徽标数字, 新完成, 托盘标题, 通知文案, 该弹通知, type 任务行, type 现场 } from './attention.ts'
 import { 收敛到可见屏, 读窗口状态, 写窗口状态, 窗口状态文件, type 窗口状态 } from './window-state.ts'
@@ -46,6 +48,15 @@ let 托盘: Tray | null = null
 let 轮询: NodeJS.Timeout | null = null
 /** 正在真退出（托盘菜单/⌘Q）；只有这时才允许关窗销毁。 */
 let 正在退出 = false
+/**
+ * **拖到 Dock 图标的文件夹先入队**（`D-09`）：macOS 的 `open-file` 可能在 `ready` 之前触发，
+ * 而那时 host/窗口都还没有 —— 所以这里只收不发，等流程走到再消费。
+ */
+const 待打开项目: string[] = []
+app.on('open-file', (event, 路径) => {
+  event.preventDefault()
+  待打开项目.push(路径)
+})
 let 收尾: (() => Promise<void>) | null = null
 
 if (!app.requestSingleInstanceLock()) {
@@ -245,6 +256,8 @@ async function 启动(): Promise<void> {
     关于: () => { void dialog.showMessageBox(主窗口, { type: 'info', message: '大罗', detail: `版本 ${app.getVersion()}` }) },
     设置: () => { void 主窗口.webContents.executeJavaScript('window.dispatchEvent(new CustomEvent("daluo:open-settings"))').catch(() => undefined) },
     打开工作目录: () => { void 打开目录(app.getPath('home'), '工作目录') },
+    /** 切到某个最近项目（`D-09`）：走服务端的「按路径切」，成功后重载窗口。 */
+    打开最近: (根: string) => { void 切到项目(根) },
     打开日志目录: () => { void 打开目录(app.getPath('userData'), '应用数据（日志/窗口状态）') },
     重新加载: () => { 主窗口.webContents.reload() },
     开发者工具: () => { 主窗口.webContents.toggleDevTools() },
@@ -254,7 +267,14 @@ async function 启动(): Promise<void> {
     实际大小: () => { 主窗口.webContents.setZoomLevel(0) },
     全屏: () => { 主窗口.setFullScreen(!主窗口.isFullScreen()) },
   }
-  Menu.setApplicationMenu(Menu.buildFromTemplate(构造菜单(动作) as Parameters<typeof Menu.buildFromTemplate>[0]))
+  const 刷新应用菜单 = (): void => {
+    try {
+      Menu.setApplicationMenu(Menu.buildFromTemplate(构造菜单(动作, 最近列表) as Parameters<typeof Menu.buildFromTemplate>[0]))
+    } catch {
+      // 菜单建不出来不该让应用起不来（此时仍有托盘与快捷键后的默认行为）
+    }
+  }
+  刷新应用菜单()
 
   /**
    * **关窗口前确认**（`D-04`）：桌面端关窗口 = 结束进程 = 正在跑的回合被打断、日志只剩半截。
@@ -322,6 +342,60 @@ async function 启动(): Promise<void> {
     窗口.show()
     窗口.focus()
   }
+  /**
+   * **最近项目**（`D-09`）：落 `userData/recent-projects.json`。
+   * 它只是**入口列表**（下次从哪打开），工作区登记与切换仍归服务端 —— 不做第二真相。
+   */
+  const 最近文件 = 拼路径(应用数据目录, 'recent-projects.json')
+  const 读最近 = (): string[] => {
+    try {
+      return 解析最近(existsSync(最近文件) ? readFileSync(最近文件, 'utf8') : undefined)
+    } catch {
+      return []
+    }
+  }
+  let 最近列表 = 读最近()
+  const 存最近 = (list: string[]): void => {
+    最近列表 = list
+    try {
+      mkdirSync(dirname(最近文件), { recursive: true })
+      writeFileSync(最近文件, 序列化最近(list))
+    } catch {
+      // 记不住最近项目不该打断任何事
+    }
+    刷新应用菜单()
+  }
+  /** 服务端「按路径切」：成功后重载窗口，让前端拿新工作区重画。 */
+  const 切到项目 = async (根: string): Promise<void> => {
+    try {
+      const r = await host.fetch(内部请求('/workspace', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ path: 根 }),
+      }))
+      if (!r.ok) {
+        const 文 = await r.text().catch(() => '')
+        await dialog.showMessageBox(主窗口, {
+          type: 'warning',
+          message: '切换项目没成功',
+          detail: `${根}\n\n${文.slice(0, 300)}`,
+        })
+        return
+      }
+      const v = (await r.json().catch(() => ({}))) as { root?: string; name?: string }
+      const 新根 = v.root ?? 根
+      主窗口.setTitle(窗口标题(v.name ?? 项目名(新根)))
+      存最近(记入最近(最近列表, 新根))
+      主窗口.webContents.reload()
+    } catch (error) {
+      await dialog.showMessageBox(主窗口, {
+        type: 'error',
+        message: '切换项目出错',
+        detail: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
   /** 托盘图标：拿 App 图标缩到菜单栏尺寸，并标成 template（macOS 会用 alpha 当遮罩、跟随明暗）。 */
   const 造托盘图标 = (): Electron.NativeImage => {
     const 图 = nativeImage.createFromPath(资源.图标Png)
@@ -362,7 +436,7 @@ async function 启动(): Promise<void> {
   }
   const 取现场 = async (): Promise<现场> => {
     const 取 = async (路径: string): Promise<unknown> => {
-      const r = await host.fetch(new Request(`http://127.0.0.1${路径}`))
+      const r = await host.fetch(内部请求(路径))
       return r.ok ? await r.json() : undefined
     }
     const [任务, 运行, 会话] = await Promise.all([
@@ -419,6 +493,47 @@ async function 启动(): Promise<void> {
 
   await 主窗口.loadURL('app://daluo/')
 
+  /**
+   * **启动后认一次当前项目**（`D-09`）：标题带项目名，并记入最近。
+   * 数据从服务端要（`/workspaces` 的 `active`），不在桌面端另猜一个 —— 工作区的真相只有一份。
+   */
+  /** **必须 await**：冒烟在 `loadURL` 之后立刻读数，抢在它前面就会读到「还没认项目」的旧标题。 */
+  const 认项目 = async (): Promise<void> => {
+    try {
+      const r = await host.fetch(内部请求('/workspaces'))
+      if (!r.ok) return
+      const v = (await r.json()) as { active?: string; name?: string }
+      const 根 = v.active ?? ''
+      if (根 !== '') {
+        主窗口.setTitle(窗口标题(v.name ?? 项目名(根)))
+        存最近(记入最近(最近列表, 根))
+      } else {
+        主窗口.setTitle(窗口标题(null))
+      }
+    } catch {
+      // 认不出项目就用产品名当标题：标题不是致命信息
+      主窗口.setTitle(窗口标题(null))
+    }
+  }
+  await 认项目()
+
+  // 拖到 Dock 图标的文件夹：一次只处理第一个（同时拖多个时其余忽略并出声）
+  if (待打开项目.length > 0) {
+    const 首个 = 待打开项目.shift()
+    if (待打开项目.length > 0) {
+      void dialog.showMessageBox(主窗口, { type: 'info', message: '一次只能打开一个项目', detail: '其余已忽略。' })
+      待打开项目.length = 0
+    }
+    if (首个 !== undefined) {
+      try {
+        if (statSync(首个).isDirectory()) void 切到项目(首个)
+        else void dialog.showMessageBox(主窗口, { type: 'info', message: '这不是一个文件夹', detail: 首个 })
+      } catch {
+        void dialog.showMessageBox(主窗口, { type: 'warning', message: '打不开这个路径', detail: 首个 })
+      }
+    }
+  }
+
   // 冒烟（`npm run desktop:smoke`）：在真渲染进程里读 origin / React 挂载 / 服务端健康 / 桌面桥，
   // 因为「窗口起来了」不等于「页面真的挂上了、桥真的通了」。非测试环境不触发。
   if (冒烟) {
@@ -471,6 +586,20 @@ async function 启动(): Promise<void> {
       菜单一级项: 菜单项数,
       窗口状态回读: 状态回读.trim(),
       托盘: 托盘 !== null,
+      窗口标题: 主窗口.getTitle(),
+      接口状态: await (async (): Promise<Record<string, number>> => {
+        const 出: Record<string, number> = {}
+        for (const 路径 of ['/workspaces', '/tasks', '/runs?status=running', '/sessions']) {
+          try {
+            const r = await host.fetch(内部请求(路径))
+            出[路径] = r.status
+          } catch {
+            出[路径] = -1
+          }
+        }
+        return 出
+      })(),
+      最近项目: 最近列表,
       托盘标题: 托盘 === null ? '' : 托盘标题(现场样本 ?? 现场空()),
       现场样本: 现场样本 === null ? null : { 在跑回合: 现场样本.在跑回合, 等审批: 现场样本.等审批, 任务数: 现场样本.任务.length },
     })}\n`)

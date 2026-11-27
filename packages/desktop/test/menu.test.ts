@@ -6,6 +6,7 @@ const 动作: 菜单动作 = {
   关于: () => undefined,
   设置: () => undefined,
   打开工作目录: () => undefined,
+  打开最近: () => undefined,
   打开日志目录: () => undefined,
   重新加载: () => undefined,
   开发者工具: () => undefined,
@@ -46,6 +47,34 @@ describe('[AC-13] 应用菜单（D-04）', () => {
   it('★ 复制/粘贴/撤销这类**走 role 不自己实现**（自己实现会把 macOS 的编辑行为做漏）', () => {
     const 文 = JSON.stringify(构造菜单(动作))
     for (const r of ['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll']) expect(文).toContain(`"${r}"`)
+  })
+
+  it('★ 最近项目：空列表给一条**不可点**的占位（不许整块消失）', () => {
+    const 文 = JSON.stringify(构造菜单(动作, []))
+    expect(文).toContain('最近项目')
+    expect(文).toContain('（还没有）')
+    expect(文).toContain('"enabled":false')
+  })
+
+  it('★ 最近项目：点进去调的是**那一个根**（不是恒调同一个）', () => {
+    const 收: string[] = []
+    const 动作2 = { ...动作, 打开最近: (根: string) => { 收.push(根) } }
+    // **递归找**（「最近项目」嵌在「文件」菜单里，只搜顶层会找不到 —— 我第一版就这么错了）
+    const 找 = (项们: readonly 未知项[]): 未知项 | undefined => {
+      for (const 项 of 项们) {
+        if (项.label === '最近项目') return 项
+        if (Array.isArray(项.submenu)) {
+          const 命中 = 找(项.submenu)
+          if (命中 !== undefined) return 命中
+        }
+      }
+      return undefined
+    }
+    const 项 = 找(构造菜单(动作2, ['/a', '/b']) as unknown as 未知项[])
+    const 子们 = (项?.submenu ?? []) as unknown as { label?: string; click?: () => void }[]
+    expect(子们.map((s) => s.label)).toEqual(['/a', '/b'])
+    for (const s of 子们) s.click?.()
+    expect(收).toEqual(['/a', '/b'])
   })
 
   it('★ 调用动作会真的调到（模板是纯函数，动作是注入的）', () => {

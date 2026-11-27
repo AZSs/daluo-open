@@ -15,6 +15,8 @@ export interface 菜单动作 {
   /** 打开设置面板（web 界面里的设置页）。 */
   设置: () => void
   打开工作目录: () => void
+  /** 打开一个「最近项目」（`D-09`）：切到该根。 */
+  打开最近: (根: string) => void
   打开日志目录: () => void
   重新加载: () => void
   开发者工具: () => void
@@ -34,6 +36,8 @@ export interface 菜单项 {
   role?: string
   accelerator?: string
   type?: 'separator' | 'normal'
+  /** 灰项（占位/信息项）。 */
+  enabled?: boolean
   click?: () => void
   submenu?: 菜单项[]
 }
@@ -42,7 +46,11 @@ export interface 菜单项 {
 const 自定 = (label: string, click: () => void, accelerator?: string): 菜单项 =>
   ({ label, click, ...(accelerator !== undefined ? { accelerator } : {}) })
 
-export function 构造菜单(动作: 菜单动作): 菜单项[] {
+/**
+ * `最近项目` 为 `D-09` 加的入口列表（最多 10 条，由调用方裁剪）。空数组时菜单项显示为「（还没有）」——
+ * **留一个不可点的占位而不是整块消失**：菜单结构突然变化比一条灰项更让人迷惑。
+ */
+export function 构造菜单(动作: 菜单动作, 最近项目: readonly string[] = []): 菜单项[] {
   return [
     {
       label: '大罗',
@@ -59,6 +67,15 @@ export function 构造菜单(动作: 菜单动作): 菜单项[] {
       label: '文件',
       submenu: [
         自定('打开工作目录…', 动作.打开工作目录, 'Cmd+O'),
+        {
+          label: '最近项目',
+          submenu: 最近项目.length === 0
+            ? [{ label: '（还没有）', enabled: false } as 菜单项]
+            : 最近项目.map((根) => ({
+              label: 根,
+              click: () => { 动作.打开最近(根) },
+            })),
+        },
         自定('打开日志目录', 动作.打开日志目录),
         { type: 'separator' },
         { role: 'close' },
