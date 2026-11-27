@@ -49,8 +49,30 @@ export function createWebFetchTool(fetchFn: FetchFn = (raw, opts) => fetchPublic
       if (!raw) return { kind: 'error', message: `${WEB_FETCH}: 缺 url` }
       try {
         const { status, contentType, text, decodeNote } = await fetchFn(raw)
-        if (status < 200 || status >= 300) return { kind: 'error', message: `${WEB_FETCH}: HTTP ${status}` }
+        /**
+         * **非 2xx 要把响应正文带上**（`U-17`，2026-11-27 对抗审查）：第一版只回 `HTTP 404`，
+         * 而**错误正文往往正是最有用的那部分** —— API 的 `{"error":"invalid token"}`、
+         * 站点维护页、限流说明都在里面。丢掉正文，模型只能换 URL 瞎试。
+         * 上限 800 字符：够看清原因，又不会被一页错误 HTML 灌爆上下文。
+         */
+        if (status < 200 || status >= 300) {
+          const 片段 = (text ?? '').trim()
+          const 节选 = 片段 === '' ? '' : `\n响应正文（前 ${String(Math.min(片段.length, 800))} 字符）：\n${片段.slice(0, 800)}`
+          return { kind: 'error', message: `${WEB_FETCH}: HTTP ${status}${节选}` }
+        }
         const ct = (contentType ?? '').split(';')[0]!.trim().toLowerCase()
+        /**
+         * **没声明 Content-Type 时按内容嗅探**（`U-17`）：第一版 `if (ct && !isText…)` 里那个
+         * `ct &&` 意味着**服务端不给 Content-Type 就直接当文本** —— 实测一段 PNG 字节被原样当
+         * 「文本」返回给模型（含 NUL）。判据与 `read_file` 同款：含 NUL 就当二进制。
+         */
+        if (ct === '' && /\u0000/u.test(text ?? '')) {
+          return {
+            kind: 'error',
+            message: `${WEB_FETCH}: 内容看起来是**二进制**（服务端没给 Content-Type，但正文里含 NUL 字节）。`
+              + '要它：用 bash 下载到磁盘（`curl -sL <url> -o /tmp/x.bin`），再看是什么格式、用对应工具处理。',
+          }
+        }
         if (ct && !isTextContentType(ct)) {
           /**
            * **明确报不支持 + 指路**（`G2-04`）：以前只有一句「仅文本类」，模型拿到它只能换 URL 再试。
