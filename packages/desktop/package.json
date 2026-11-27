@@ -20,6 +20,7 @@
   "exports": {
     ".": "./src/host-entry.ts",
     "./main": "./src/main.ts",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./preload": "./src/preload.ts"
   }
 }

@@ -56,6 +56,7 @@
 | `U-09` | 工具能力对照台（`npm run bench:tools`） | P1 | 中 | ✅ 2026-11-27（5 道真题 × daluo/claude，锚点判定；首次读数两边 5/5、28.8s） |
 | `U-10` | `bash` 工具对抗性测试（18 工具里用得最多的那个） | P0 | 大 | ✅ 2026-11-27（**四轮 Claude Code 真跑对抗，共 20+ 条缺陷**；已修 18 条、每条判据能红；余 6 条入册） |
 | `D-02` | 桌面端壳（Electron，无端口载体） | P0 | 中 | ✅ 2026-11-27（`app://daluo` 重写成 loopback 交给 `createDaluoFetch`；真窗口冒烟 + unsigned `.app`） |
+| `D-03` | 桌面独有项：原生目录选择器 / 启动页 / 图标 | P1 | 中 | ✅ 2026-11-27（preload 最小桥 + IPC 发送方校验；启动页；icns 入包；dev/打包态冒烟） |
 
 ### `T-02` SendUserFile ✅ 已完成（2026-11-26）
 
@@ -159,6 +160,20 @@ AC-3 既不必连续也不必被引用）→ 节内「含 `AC-n` 但不达标」
 - **边界**：首发仅 macOS arm64、unsigned（ad-hoc 签名）；签名/公证/自动更新/Windows 见
   `spec/web-desktop.md` §② 排低。前端三处 `EventSource` 零改动（探针实测 `app://` 下可用）。
 - **spec**：`spec/web-desktop-shell.md`（accepted，含 AC-1..AC-7）。
+
+### `D-03` 桌面独有项：原生目录选择器 / 启动页 / 图标 ✅ 已完成（2026-11-27）
+
+- **原生目录选择器**：preload 用 `contextBridge` 只暴露 `pickDirectory()`；主进程 `dialog.showOpenDialog`
+  先过发送方校验（主窗口 webContents + `app://daluo` 文档），选中后走已有 `POST /workspace` 切根。
+  浏览器里没有桥，侧栏按钮不出现（Web 端零变化）。
+- **启动页**：宿主装配期间显示 420×330 无边框卡片（`showInactive`、不抢焦点），主窗口
+  `ready-to-show` 时关闭；宿主装配失败时把错误画在启动页上。
+- **图标**：`.scratch/brand-mark/ref.png`（透明底）→ 1024 圆角白底 `icon.png` + `icon.icns`；
+  dev 态设 Dock 图标，打包态覆盖 `Contents/Resources/electron.icns`。
+- **验证**：`packages/desktop/test/picker.test.ts`（AC-9）、`packages/web/test/desktopBridge.test.ts`
+  （AC-8）、`paths.test.ts`（AC-10）；`npm run desktop:smoke` 在 dev 与打包态都读到
+  `桥=function`、`窗口数=1`；打包后 `plutil -p` 的 `CFBundleIconFile=electron.icns` 且文件已替换。
+- **spec**：`spec/web-desktop-shell.md` 决策 7/8 + AC-8..AC-10；`spec/web-desktop.md` 目录选择器行已更新。
 
 ### `B-01` 产物 / 宿主边界闸 ✅ 已完成（2026-11-26）
 

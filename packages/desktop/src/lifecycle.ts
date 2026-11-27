@@ -37,3 +37,13 @@ export function 一次性收尾(收尾: () => Promise<void>): () => Promise<void
     return 已跑
   }
 }
+
+/**
+ * IPC 发送方校验（`spec/web-desktop-shell.md` AC-9）：只接受**主窗口顶层文档**发起的调用。
+ *
+ * 为什么不是「能收到就信」：原生目录对话框会把用户选中的绝对路径带回来，而这个进程里有 bash 写权限。
+ * 别的窗口、子框架、或被导航走的页面都不该有这个能力——所以发送者 id 与文档 URL 两道都查。
+ */
+export function 可信调用(input: { 发送者: number; 文档地址: string }, 主窗口: { webContentsId: number }): boolean {
+  return input.发送者 === 主窗口.webContentsId && 允许导航(input.文档地址)
+}
