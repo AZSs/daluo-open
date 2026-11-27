@@ -25,6 +25,25 @@ interface 冒烟结果 {
   桥: string
   /** 主进程侧的窗口数：启动页应已关闭，只剩主窗口（1）。 */
   窗口数: number
+  /** `D-10`：拖入文件的真路径能力（都应是 'function'）。 */
+  桥_拖入路径: string
+  桥_pathForFile: string
+  /** `D-09`：窗口标题（应含产品名；认得出项目时是 `<项目名> — 大罗`）。 */
+  窗口标题: string
+  /** `D-09`：最近项目（落 userData；冒烟里至少记下当前根）。 */
+  最近项目: string[]
+  /** `D-08`：托盘是否建成（macOS 上应为 true）。 */
+  托盘: boolean
+  /** `D-08`：托盘标题（空闲时就是产品名）。 */
+  托盘标题: string
+  /**
+   * `D-08`/`D-09` 的**内部请求状态码**：主进程自己发的请求必须带 loopback Host，
+   * 否则围栏一律 403 —— 而轮询曾把 403 当成「没有数据」，静默失败伪装成「一切空闲」。
+   * **这条只打印不断言就等于没闸**（`U-32` 审查的原话）。
+   */
+  接口状态: Record<string, number>
+  /** `D-08`：本轮现场结论（`ok` = 三条端点都取到且形状对）。 */
+  现场结论: string
 }
 
 async function main(): Promise<void> {
@@ -51,17 +70,37 @@ async function main(): Promise<void> {
   if (结果行 === undefined) throw new Error(`冒烟没拿到结果（exit=${String(退出码)}）`)
   const 结果 = JSON.parse(结果行.slice('DESKTOP_SMOKE '.length)) as 冒烟结果
 
+  /**
+   * **断言而不是打印**（`U-32` 审查指出的问题：原来 `托盘`/`接口状态`/`现场样本` 只打印，
+   * 于是「坏了」和「一切正常」看起来一样）。这里把 D-08/D-09/D-10 的真机证据全部升成断言。
+   */
+  const 接口们 = Object.entries(结果.接口状态 ?? {})
   const 断言: readonly (readonly [boolean, string])[] = [
     [结果.origin === 'app://daluo', `origin 应为 app://daluo，实际 ${String(结果.origin)}`],
     [结果.挂载节点 > 0, `React 没挂载（#root 子节点数 ${String(结果.挂载节点)}）`],
     [结果.健康 === 200, `/health 应 200，实际 ${String(结果.健康)}`],
     [结果.桥 === 'function', `桌面桥没接上（typeof pickDirectory = ${String(结果.桥)}）`],
     [结果.窗口数 === 1, `启动页没关（窗口数 ${String(结果.窗口数)}，应为 1）`],
+
+    // ── D-08 后台在场感 ──
+    [结果.托盘 === true, `托盘没建成（托盘 = ${String(结果.托盘)}）`],
+    [结果.托盘标题.startsWith('大罗'), `托盘标题应以产品名开头，实际 ${JSON.stringify(结果.托盘标题)}`],
+    [结果.现场结论 === 'ok', `现场取数失败：${String(结果.现场结论)}（内部请求缺 Host 会 403）`],
+    [接口们.length === 4, `接口状态应报 4 条，实际 ${String(接口们.length)} 条`],
+    [接口们.every(([, 码]) => 码 === 200), `内部请求状态码应全 200，实际 ${JSON.stringify(结果.接口状态)}`],
+
+    // ── D-09 最近项目与窗口标题 ──
+    [结果.窗口标题.includes('大罗'), `窗口标题应含产品名，实际 ${JSON.stringify(结果.窗口标题)}`],
+    [Array.isArray(结果.最近项目), `最近项目应是数组，实际 ${typeof 结果.最近项目}`],
+
+    // ── D-10 拖入真路径 ──
+    [结果.桥_拖入路径 === 'function', `拖入兜底通道没接上（typeof 拖入路径 = ${String(结果.桥_拖入路径)}）`],
+    [结果.桥_pathForFile === 'function', `pathForFile 没接上（typeof = ${String(结果.桥_pathForFile)}）`],
   ]
   for (const [通过, 消息] of 断言) {
     if (!通过) throw new Error(消息)
   }
-  console.log(`✓ 桌面冒烟通过：origin=${结果.origin} 挂载节点=${String(结果.挂载节点)} /health=${String(结果.健康)} 标题=${结果.标题} 桥=${结果.桥} 窗口数=${String(结果.窗口数)}`)
+  console.log(`✓ 桌面冒烟通过（${String(断言.length)} 条断言）：origin=${结果.origin} /health=${String(结果.健康)} 托盘=${String(结果.托盘)} 接口=${JSON.stringify(结果.接口状态)} 标题=${JSON.stringify(结果.窗口标题)} 最近项目=${String(结果.最近项目.length)} 条`)
 }
 
 main().catch((error: unknown) => {
