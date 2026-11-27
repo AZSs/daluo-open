@@ -18,6 +18,8 @@ export interface 菜单动作 {
   /** 打开一个「最近项目」（`D-09`）：切到该根。 */
   打开最近: (根: string) => void
   打开日志目录: () => void
+  /** 在 Finder 中显示当前项目（`D-10`）。 */
+  在Finder中显示: () => void
   重新加载: () => void
   开发者工具: () => void
   退出: () => void
@@ -77,6 +79,7 @@ export function 构造菜单(动作: 菜单动作, 最近项目: readonly string
             })),
         },
         自定('打开日志目录', 动作.打开日志目录),
+        自定('在 Finder 中显示项目', 动作.在Finder中显示, 'Alt+Cmd+R'),
         { type: 'separator' },
         { role: 'close' },
         自定('退出', 动作.退出, 'Cmd+Q'),

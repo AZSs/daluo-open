@@ -8,6 +8,14 @@
 export interface 桌面桥 {
   /** 打开系统目录选择器；用户取消返回 `null`。 */
   pickDirectory(): Promise<string | null>
+  /**
+   * **可选能力**（`D-10`）：老 preload 没有它们 —— 所以逐个是可选的，
+   * 缺了就是"这台/这一版不支持"，而不是"整个桥不可信"（那会把目录选择一起废掉）。
+   */
+  /** 拖入兜底通道：`text/uri-list` → 绝对路径（与主进程共用同一个解析器）。 */
+  拖入路径?(uriList: string): string[]
+  /** 拖入主通道：真 `File` → 路径（Electron 32 起 `File.path` 已移除）。 */
+  pathForFile?(file: File): string
 }
 
 export function 取桌面桥(scope: unknown): 桌面桥 | null {
@@ -16,7 +24,34 @@ export function 取桌面桥(scope: unknown): 桌面桥 | null {
   if (typeof 候选 !== 'object' || 候选 === null) return null
   const 选目录 = (候选 as { pickDirectory?: unknown }).pickDirectory
   if (typeof 选目录 !== 'function') return null
+  const 候选2 = 候选 as Record<string, unknown>
+  const 拖入 = 候选2['拖入路径']
+  const 取路径 = 候选2['pathForFile']
   return {
+    ...(typeof 拖入 === 'function'
+      ? {
+        拖入路径: (uriList: string): string[] => {
+          try {
+            const r: unknown = (拖入 as (s: string) => unknown)(uriList)
+            return Array.isArray(r) ? r.filter((x): x is string => typeof x === 'string' && x !== '') : []
+          } catch {
+            return []
+          }
+        },
+      }
+      : {}),
+    ...(typeof 取路径 === 'function'
+      ? {
+        pathForFile: (file: File): string => {
+          try {
+            const r: unknown = (取路径 as (f: File) => unknown)(file)
+            return typeof r === 'string' ? r : ''
+          } catch {
+            return ''
+          }
+        },
+      }
+      : {}),
     pickDirectory: async (): Promise<string | null> => {
       const 结果: unknown = await (选目录 as () => Promise<unknown>)()
       // 只接受非空字符串：主进程返回 null 表示取消；别的形状（数字 / 空串）一律当取消，

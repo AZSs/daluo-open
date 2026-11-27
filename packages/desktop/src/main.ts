@@ -18,6 +18,7 @@ import { pathToFileURL } from 'node:url'
 
 import { 内部请求, 桌面请求 } from './carrier.ts'
 import { 允许导航, 该交给系统浏览器 } from './lifecycle.ts'
+import { 可揭示 } from './file-ops.ts'
 import { 关闭确认文案, 需要确认关闭, type 在跑的东西 } from './close-guard.ts'
 import { 关窗该怎么做 } from './close-policy.ts'
 import { 记入最近, 解析最近, 序列化最近, 窗口标题, 项目名 } from './projects.ts'
@@ -48,6 +49,8 @@ let 托盘: Tray | null = null
 let 轮询: NodeJS.Timeout | null = null
 /** 正在真退出（托盘菜单/⌘Q）；只有这时才允许关窗销毁。 */
 let 正在退出 = false
+/** 当前工作区根（服务端 `/workspaces` 的 active）；路径闸与「显示当前项目」都用它。 */
+let 工作区根: string | null = null
 /**
  * **拖到 Dock 图标的文件夹先入队**（`D-09`）：macOS 的 `open-file` 可能在 `ready` 之前触发，
  * 而那时 host/窗口都还没有 —— 所以这里只收不发，等流程走到再消费。
@@ -198,6 +201,14 @@ async function 启动(): Promise<void> {
   const 屏矩形们 = screen.getAllDisplays().map((d) => d.workArea)
   const 上次状态 = 读窗口状态(应用数据目录)
   const 初始 = 上次状态 === undefined ? undefined : 收敛到可见屏(上次状态, 屏矩形们)
+  /**
+   * **不再加「在 Finder 中显示 / 用本机应用打开」的桥**（`D-10` 的取舍）：
+   * 这两条页面侧**已经**有通道了 —— `ContextMenu` 的「在 Finder 里显示」走
+   * `POST /open-external { target: 'finder', reveal: true }`，桌面端同样生效（同一个服务端）。
+   * 再加一条 preload 桥就是**两个真相**：两处实现必然在「路径闸」「失败文案」上漂。
+   * 所以本轮只补真正缺的那一条：**拖进来的文件拿真实路径**（页面完全没有这个能力）。
+   */
+
   const 主窗口 = new BrowserWindow({
     ...(初始 === undefined
       ? { width: 1280, height: 860 }
@@ -259,6 +270,17 @@ async function 启动(): Promise<void> {
     /** 切到某个最近项目（`D-09`）：走服务端的「按路径切」，成功后重载窗口。 */
     打开最近: (根: string) => { void 切到项目(根) },
     打开日志目录: () => { void 打开目录(app.getPath('userData'), '应用数据（日志/窗口状态）') },
+    /**
+     * **在 Finder 中显示当前项目**（`D-10`）：这是**桌面壳独有的入口**（页面那张菜单里没有「项目」级的一项），
+     * 所以走主进程；但**路径闸与页面侧同一个** `可揭示`（只认工作区之内）。
+     * 注意：**单个文件**的「在 Finder 中显示」页面侧已有通道（`/open-external`），不在这里重复实现。
+     */
+    在Finder中显示: () => {
+      const 根 = 工作区根
+      if (根 === null) return
+      const 检 = 可揭示(根, 根)
+      if (检.ok) shell.showItemInFolder(检.路径)
+    },
     重新加载: () => { 主窗口.webContents.reload() },
     开发者工具: () => { 主窗口.webContents.toggleDevTools() },
     退出: () => { app.quit() },
@@ -505,6 +527,7 @@ async function 启动(): Promise<void> {
       const v = (await r.json()) as { active?: string; name?: string }
       const 根 = v.active ?? ''
       if (根 !== '') {
+        工作区根 = 根
         主窗口.setTitle(窗口标题(v.name ?? 项目名(根)))
         存最近(记入最近(最近列表, 根))
       } else {
@@ -556,10 +579,13 @@ async function 启动(): Promise<void> {
         href: location.href, ready: document.readyState, 脚本数: document.scripts.length,
         html: document.documentElement.outerHTML.slice(0, 160),
         桥: typeof window.daluoDesktop?.pickDirectory,
+        桥_拖入路径: typeof window.daluoDesktop?.拖入路径,
+        桥_pathForFile: typeof window.daluoDesktop?.pathForFile,
       }
     })()`) as {
       origin: string; 挂载节点: number; 标题: string; 健康: number
       href: string; ready: string; 脚本数: number; html: string; 桥: string
+      桥_拖入路径: string; 桥_pathForFile: string
     }
     /**
      * **窗口状态要真机验一遍**：`app.exit(0)` 不走 `close` 事件，所以冒烟里显式写一次再回读 ——

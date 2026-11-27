@@ -29,3 +29,39 @@ describe('桌面桥：只在形状正确时认（浏览器里恒为 null）', ()
     expect(await 取桌面桥({ daluoDesktop: { pickDirectory: async () => '' } })?.pickDirectory()).toBeNull()
   })
 })
+
+/**
+ * **[AC-23] 桥的可选能力（`D-10`）**：老 preload 只有 `pickDirectory`，它**仍然是桥**——
+ * 缺了新能力只是"这一版不支持"，不能因此把目录选择一起废掉（那会让老客户端整个退回浏览器体验）。
+ */
+describe('[AC-23] 可选能力：缺了不影响桥本身（D-10）', () => {
+  const 基础 = { pickDirectory: async () => '/p' }
+
+  it('★ 只有 pickDirectory 的旧桥 ⇒ 仍是桥；新能力为 undefined', () => {
+    const 桥 = 取桌面桥({ daluoDesktop: 基础 })
+    expect(桥).not.toBeNull()
+    expect(桥?.揭示).toBeUndefined()
+    expect(桥?.打开).toBeUndefined()
+    expect(桥?.拖入路径).toBeUndefined()
+    expect(桥?.pathForFile).toBeUndefined()
+  })
+
+  it('★ **不再提供「揭示/打开」的桥**（`D-10` 取舍）：页面侧已有 `/open-external` 通道，两条就是两个真相', () => {
+    const 桥 = 取桌面桥({ daluoDesktop: { ...基础, 揭示: async () => ({ ok: true }), 打开: async () => ({ ok: true }) } })
+    // 即使 preload 塞了同名函数，桥也**不映射**它们——避免与 `/open-external` 形成两条实现。
+    expect((桥 as unknown as Record<string, unknown>)['揭示']).toBeUndefined()
+    expect((桥 as unknown as Record<string, unknown>)['打开']).toBeUndefined()
+  })
+
+  it('★ 拖入路径只留非空字符串（坏形状全丢，不把垃圾当路径）', () => {
+    const 桥 = 取桌面桥({ daluoDesktop: { ...基础, 拖入路径: () => ['/a', 3, null, '', '/b'] } })
+    expect(桥?.拖入路径?.('x')).toEqual(['/a', '/b'])
+    expect(取桌面桥({ daluoDesktop: { ...基础, 拖入路径: () => 'not-array' } })?.拖入路径?.('x')).toEqual([])
+  })
+
+  it('★ pathForFile 只回字符串（合成 File 在真机上会返回空串 ⇒ 页面当"拿不到"）', () => {
+    const 桥 = 取桌面桥({ daluoDesktop: { ...基础, pathForFile: () => '' } })
+    expect(桥?.pathForFile?.({} as File)).toBe('')
+    expect(取桌面桥({ daluoDesktop: { ...基础, pathForFile: () => 42 } })?.pathForFile?.({} as File)).toBe('')
+  })
+})

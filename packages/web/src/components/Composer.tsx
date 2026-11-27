@@ -2,6 +2,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useSta
 
 import { slashCommands } from '../data.ts'
 import { 上下文档位, 解析上下文百分比 } from '../ctxUsage.ts'
+import { 追加路径 } from '../dropPaths.ts'
 import { 用外点与Esc关闭 } from '../useDismissPopover.ts'
 import { fetchRefs, type RefCandidate } from '../sessionInput.ts'
 import { composePrompt, refLabel, type MentionRef } from '../composerMentions.ts'
@@ -41,6 +42,11 @@ interface ComposerProps {
 /** 输入卡暴露给视图的投递入口：拖拽/粘贴都从这进（附件状态只在输入卡里，视图不另存一份）。 */
 export interface ComposerHandle {
   readonly addFiles: (files: readonly File[]) => void
+  /**
+   * **把绝对路径插进输入框**（`D-10`，桌面拖入用）。受控组件的 `value` 在父组件手里，
+   * 所以这里通过 `onChange` 追加 —— 不另存一份文本状态（两份文本必然漂）。
+   */
+  readonly addPaths: (paths: readonly string[]) => void
 }
 
 type Menu =
@@ -178,7 +184,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     }
   }
 
-  useImperativeHandle(ref, () => ({ addFiles: 添加文件 }))
+  useImperativeHandle(ref, () => ({ addFiles: 添加文件, addPaths: (paths: readonly string[]) => { onChange(追加路径(value, paths)) } }))
 
   useEffect(() => {
     const el = textarea.current
