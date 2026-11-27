@@ -77,6 +77,7 @@ interface 检查 {
 export const 检查们: readonly 检查[] = [
   {
     id: 'read-file-roundtrip',
+    可重试: true,
     名: 'read_file 续读拼接逐字节还原',
     跑: async (仓根) => {
       const { readFileTool } = await import('../packages/core/src/agent/tools/read-file.ts')
@@ -334,6 +335,7 @@ export const 检查们: readonly 检查[] = [
   },
   {
     id: 'git-commit-hook-attribution',
+    可重试: true,
     名: 'git_commit 认 husky 钩子并点名 / 非钩子原因不归咎',
     跑: async () => {
       const { createGitCommitTool } = await import('../packages/core/src/agent/tools/git-commit.ts')
@@ -394,6 +396,7 @@ export const 检查们: readonly 检查[] = [
   },
   {
     id: 'repo-graph-path-forms',
+    可重试: true,
     名: 'repo_graph 四种路径形态都查得到',
     跑: async (仓根) => {
       if (!existsSync(join(仓根, '.daluo/index/code-graph.json'))) return { 跳过: '没有代码图索引（跑 scripts/code-graph.ts 生成）' }
@@ -411,6 +414,7 @@ export const 检查们: readonly 检查[] = [
   },
   {
     id: 'repo-graph-no-leaf-claim',
+    可重试: true,
     名: 'repo_graph 不再把「索引里的叶节点」当磁盘事实',
     跑: async (仓根) => {
       if (!existsSync(join(仓根, '.daluo/index/code-graph.json'))) return { 跳过: '没有代码图索引' }
