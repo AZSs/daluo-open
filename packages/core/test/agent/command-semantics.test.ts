@@ -151,3 +151,39 @@ describe('interpretNonZeroExit（非零退出码的语义判定）', () => {
     expect(interpretNonZeroExit('npm test', 1).label).toBeUndefined()
   })
 })
+
+/**
+ * **重定向里的 `&` 不是分隔符 + wrapper 的带值选项**（`U-10`，2026-11-27 真机探针）。
+ *
+ * 两条都是「同一语义、加个最常见写法就判反」的形态，而工具描述明说「`grep` 的 1 不是失败」——
+ * 模型在最常见的写法下看不到那句话，只会重试同一条命令。
+ */
+describe('[AC-1] 重定向与 wrapper 带值选项（U-10）', () => {
+  it('★ `2>&1` / `&>` / `>&2` 里的 `&` 不是段分隔符：末段程序仍是 grep', () => {
+    expect(lastSegmentProgram('grep -q zzz /etc/hosts 2>&1')).toBe('grep')
+    expect(lastSegmentProgram('grep -q zzz /etc/hosts &> /dev/null')).toBe('grep')
+    expect(lastSegmentProgram('grep -q zzz /etc/hosts >&2')).toBe('grep')
+    expect(lastSegmentProgram('diff a b 2>&1')).toBe('diff')
+    expect(lastSegmentProgram('test -f x 2>/dev/null')).toBe('test')
+  })
+
+  it('★ `&&` 与裸 `&` 仍是分隔符（别把重定向的修法顺手废掉短路）', () => {
+    expect(lastSegmentProgram('false && grep x')).toBe('grep')
+    expect(lastSegmentProgram('sleep 1 & grep x')).toBe('grep')
+  })
+
+  it('★ wrapper 的**带值选项**连值一起跳：`timeout -s KILL 5 grep` 的末段是 grep（不是 KILL）', () => {
+    expect(lastSegmentProgram('timeout -s KILL 5 grep -q zzz f')).toBe('grep')
+    // `--signal=KILL` 是**单个 token**（值内联在 `=` 后）⇒ 不用跳值，直接认出 diff
+    expect(lastSegmentProgram('timeout --signal=KILL 5 diff a b')).toBe('diff')
+    expect(lastSegmentProgram('env -u FOO grep -q zzz f')).toBe('grep')
+    expect(lastSegmentProgram('nice -n 5 grep -q zzz f')).toBe('grep')
+    expect(lastSegmentProgram('ionice -c 3 diff a b')).toBe('diff')
+  })
+
+  it('★ 端到端语义：`grep … 2>&1` 的 1 仍判「无匹配」（不是失败）', () => {
+    expect(interpretNonZeroExit('grep -q zzz /etc/hosts 2>&1', 1).class).toBe('negative')
+    expect(interpretNonZeroExit('test -f /nope 2>&1', 1).class).toBe('negative')
+    expect(interpretNonZeroExit('timeout -s KILL 5 grep -q zzz f', 1).class).toBe('negative')
+  })
+})

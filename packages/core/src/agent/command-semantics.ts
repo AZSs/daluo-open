@@ -123,6 +123,19 @@ function splitSegments(command: string): Segment[] {
       cur += c
       continue
     }
+    /**
+     * **重定向里的 `&` 不是分隔符**（`U-10`，2026-11-27 真机探针）：`2>&1` / `&>` / `>&2` 是**最常见的
+     * shell 写法**，而第一版把 `&` 一律当分隔符 ⇒ `grep -q x f 2>&1` 被切成 `… 2>` + `1`，
+     * 末段程序成了 `1`（认不出 ⇒ 判失败）。同一语义加不加 `2>&1` 结论相反 —— 而工具描述明说
+     * 「grep 的 1 不是失败」，于是模型在**最常见的写法**下看不到那句话，只会重试同一条命令。
+     *
+     * 判法：`&` 紧跟在 `>` 之后（`>&`），或紧接 `>` 之前（`&>` / `&>>`）⇒ 属于重定向。
+     * `&&`（next 也是 `&`）与裸 `&`（后台）仍是分隔符。
+     */
+    if (c === '&' && (command[i - 1] === '>' || command[i + 1] === '>')) {
+      cur += c
+      continue
+    }
     if (SEPARATORS.has(c)) {
       if (cur.trim() !== '') {
         out.push({ text: cur, sep })
@@ -145,6 +158,20 @@ function splitSegments(command: string): Segment[] {
  * 剥了会把「没权限」说成「无匹配」。`xargs`/`sh -c`/`busybox` 同理不剥（退出码语义不同）。
  */
 const TRANSPARENT_WRAPPERS = new Set(['env', 'command', 'nice', 'nohup', 'time', 'timeout', 'stdbuf', 'ionice'])
+
+/**
+ * **透明 wrapper 的「带值选项」**（`U-10`）：其后的 token 是**值**，不是子命令。
+ * 不跳的话 `timeout -s KILL 5 grep …` 的末段程序会被认成 `KILL`、`env -u FOO grep …` 认成 `FOO`
+ * —— 判不出 grep ⇒ 把「无匹配」说成故障。
+ */
+const WRAPPER_OPTIONS_WITH_VALUE: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['timeout', new Set(['-s', '--signal', '-k', '--kill-after'])],
+  ['env', new Set(['-u', '--unset', '-S', '--split-string', '-C', '--chdir', '--block-signal', '--default-signal', '--ignore-signal'])],
+  ['nice', new Set(['-n', '--adjustment'])],
+  ['ionice', new Set(['-c', '-n', '-p', '--class', '--classdata', '--pid'])],
+  ['stdbuf', new Set(['-i', '-o', '-e', '--input', '--output', '--error'])],
+  ['time', new Set(['-f', '--format', '-o', '--output'])],
+])
 
 /** 带值的 git 全局选项（其后一个 token 是值，不是子命令）。 */
 const GIT_OPTIONS_WITH_VALUE = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path'])
@@ -195,9 +222,12 @@ export function lastSegmentProgram(command: string): string {
   let i = 0
   while (i < tokens.length && (isAssignment(tokens[i]!) || bareProgram(tokens[i]!) === '')) i += 1
   while (i < tokens.length && TRANSPARENT_WRAPPERS.has(bareProgram(tokens[i]!))) {
+    const 带值 = WRAPPER_OPTIONS_WITH_VALUE.get(bareProgram(tokens[i]!)) ?? new Set<string>()
     i += 1
     // wrapper 自己的选项与参数（`nice -n 5` / `timeout 5` / `env -i` / `env FOO=1`）不是程序
     while (i < tokens.length && (tokens[i]!.startsWith('-') || /^\d+$/.test(tokens[i]!) || isAssignment(tokens[i]!))) {
+      // **带值选项连它的值一起跳**（`timeout -s KILL` 的 `KILL`、`env -u FOO` 的 `FOO`）
+      if (带值.has(tokens[i]!)) i += 1
       i += 1
     }
   }

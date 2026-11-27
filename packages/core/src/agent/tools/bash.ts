@@ -317,9 +317,33 @@ export const bashTool: Tool = {
           }
         }
       }
+      /**
+       * **退出事实要分类说清**（`U-10`，2026-11-27 真机探针）：第一版只看 `e.code !== undefined` 就打
+       * `exit code: …`，于是三种**完全不同**的情况被写成同一句话，而且都像是「命令跑了但失败了」：
+       *
+       * | 真实情况 | 第一版的文案 | 后果 |
+       * |---|---|---|
+       * | 命令**根本没起来**（cwd 不存在 / 不是目录 / ARG_MAX 溢出） | `exit code: ENOENT` | 模型去怀疑命令本身，不会想到是 cwd |
+       * | 被信号杀死（OOM / 段错误 / `kill`） | `exit code: null` | 看不到信号名 —— 重试同一条命令只会再死一次 |
+       * | 正常退出但退出码是 0 之外的数 | `exit code: N` | 这个才是对的 |
+       *
+       * 判据：`typeof code === 'number'` 才是退出码；字符串 code 是 spawn 的 errno；
+       * `code === null` 表示「被信号终止」，那时**必须**报信号名（`process-group.ts` 已经把 `signal` 放进来了）。
+       */
+      const 起不来 = typeof e.code === 'string'
+      const 被信号杀 = e.code === null || e.code === undefined
+      const 退出事实 = 起不来
+        ? `命令**没能启动**（${e.code}）——这不是命令本身的错：检查 cwd 是否存在/是目录、参数是否超长（ARG_MAX）`
+        : typeof e.code === 'number'
+          ? `exit code: ${e.code}`
+          : ''
+      const 信号事实 = 被信号杀 && typeof (e as { signal?: unknown }).signal === 'string'
+        ? `被信号 ${String((e as { signal?: unknown }).signal)} 终止`
+        : ''
       const detail = [
         e.stderr ? e.stderr.trim() : '',
-        e.code !== undefined ? `exit code: ${e.code}` : '',
+        退出事实,
+        信号事实,
         // **谁让它停的**（`G2-44`）：这三件事以前被折成同一句 `killed (timeout)`，
         // 而模型据此的判断完全不同 —— 「超时」该改小任务、「用户叫停」该问一句、
         // 「中断」是上层（子代理 stop）在收工。分不开的话它只会一直重试。

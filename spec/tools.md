@@ -400,3 +400,54 @@ plan 期间放行 / PS 分支退回 bash 扫描之后 / 不脱敏 env / 去掉 `
 **边界（如实记）**：①**开发机是 macOS，没有在真 Windows 上跑过**（平台、可执行文件、编码都靠注入判据钉住）；
 ②不支持 `run_in_background`（那是 bash 那条路的属性）；③Windows 上若 `bash.exe` 与 PowerShell 都在，两个工具
 **都在**（模型自己选；提示词里没有强制偏好）；④`workspace` 档每次都要人批——这是「判不准就不预先批准」的直接后果。
+
+## 演进：bash 对抗性测试（2026-11-27，`U-10`）
+
+按 `grep` 那套做法给审查者一个**能真跑的探针**（直接调 `bashTool.run`，打完整结果形状），
+用 Claude Code 以「敌对用户 + 真跑」挑错。**一轮就挖出 6 条 P1 + 1 条 P0 + 6 条 P2** ——
+而此前 `bash` 有 43 个测试文件、66 次真调用，**全部是绿的**。
+
+### 已修（4 条，各有判据 + 变异全红）
+
+**① `task_stop` 报「已停止」，忽略 SIGTERM 的孙进程却活着（P0 级）**
+真机：后台 `bash -c 'trap : TERM; while true; …' & sleep 30`，`task_stop` 返回 `{stopped:true}`、
+`task_list` 显示 `已停止`，而孙进程以 **PPID=1 活着**（`ps` 实证）。两处根因：
+- `stop()` 只 `kill(-pgid, TERM)`，**没有子孙快照**（job control 另开组的 `kill(-pgid)` 收不到，
+  组长一死 PPID 链就断了）—— 前台 `process-group.ts` 早有这道，后台没有；
+- `close` 回调 `清Stop账()` 里 **`clearTimeout` 了 SIGKILL 定时器**，而组长往往**先于**
+  TERM-immune 的孙进程退出 ⇒ **补刀在最需要它的场景里永远不触发**。
+
+修法：`stop()` 杀之前拍 `子孙pid快照`；SIGKILL 用「当下捕获的 pid + 快照」**无条件**补刀
+（不看已被清掉的账本）；定时器自清账；`shutdown()` 也拍子孙快照。
+判据落在 **`ps`** 上（不是 task_list 的状态）—— 状态说 stopped 而进程还活着正是这个 bug 的形态。
+**已知边界**：未捕到 SIGTERM 之类不可捕获信号以外的极端情形。
+
+**② 重定向里的 `&` 被当段分隔符（P1）**
+`grep -q x f 2>&1` 被切成 `… 2>` + `1` ⇒ 末段程序成了 `1`（认不出 ⇒ 判失败）。
+**同一语义加不加 `2>&1` 结论相反**，而工具描述明说「grep 的 1 不是失败」—— 模型在**最常见的写法**下
+看不到那句话，只会重试同一条命令。修法：`&` 紧跟 `>` 或紧接 `>` 之前 ⇒ 属于重定向（`&&`/裸 `&` 仍是分隔符）。
+
+**③ wrapper 的带值选项没跳过（P1）**
+`timeout -s KILL 5 grep …` 的末段被认成 `KILL`、`env -u FOO grep …` 认成 `FOO` ⇒ 判不出 grep ⇒
+把「无匹配」说成故障。修法：给六个透明 wrapper 各一张「带值选项」表，连值一起跳。
+
+**④ spawn 失败 / 被信号杀死，都伪装成 `exit code: …`（P1）**
+| 真实情况 | 第一版文案 | 修后 |
+|---|---|---|
+| 命令**根本没起来**（cwd 不存在 / 不是目录 / ARG_MAX） | `exit code: ENOENT` | `命令**没能启动**（ENOENT）—— 检查 cwd 是否存在/是目录、参数是否超长` |
+| 被信号杀死（OOM / 段错误 / `kill`） | `exit code: null` | `被信号 SIGKILL 终止` |
+| 正常退出但码非 0 | `exit code: N` | 不变 |
+
+**⑤ 多字节字符在 chunk 边界被切断（P2，静默数据损坏）**
+每 chunk 独立 `toString()` ⇒ CJK/emoji 被切时两边都成 U+FFFD（实测 30 万「中」字里 70 个替换符）。
+修法：前台与后台都改用 `StringDecoder`（把不完整的多字节尾巴留到下一个 chunk）。
+
+### 未修（如实记，已入 TODO）
+
+| 缺陷 | 为什么没现在修 |
+|---|---|
+| **管道退出码取末段**（`npm test \| tail` 里 npm 失败仍是 0） | bash 语义就是如此；该改的是**完成门**（拒收带未加引号 `\|` 的验证命令），是另一处决策点 |
+| **模型传的 `cwd` 被 policy 静默覆盖** | 与 `tool.ts:85` 的口径（「cwd 不进 parameters」）冲突，删参数还是改 policy 需要拍板 |
+| 沙箱归因三缺口（禁网失败没归因 / 后台不归因 / readOnly 建议是错的） | 要按档位换文案，改动面比前四条大 |
+| 生产路径超时**转后台返回 success**（与 `spec/tools.md:71,93` 冲突） | 两份 spec 各说各话（`bash-background.md` 的 G2-18 说这是有意的）—— 需要拍板 |
+| 后台命令读 stdin 永远等不到 EOF / `readOnly` 无 workspace 时被静默忽略 / 后台 + 非法 workspace 直接 throw / `git diff --quiet` 在非 repo 里判「有差异」 | 都是真坑，但影响面小、优先级低于上面 |
