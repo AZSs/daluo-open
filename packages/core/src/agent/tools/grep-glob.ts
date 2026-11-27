@@ -1034,6 +1034,18 @@ export const globTool: Tool = {
         // rg 缺席 → 内置遍历兜底（已按 mtime 降序排好，相对路径 POSIX 形态与 rg 路径一致）。
         // 搜索根口径与 runRg 同：rawPath ?? 沙箱工作区 ?? cwd（后者也是上面 searchPath 的含义，但沙箱优先要说破）
         const root = rawPath ? searchPath : (sandbox?.workspace ?? searchPath)
+        /**
+         * **兜底也要把「路径不存在」报成 error**（`U-23`，2026-11-27 批测）：rg 那条路会回
+         * 「搜索路径不存在（…）」，而兜底直接 `success []` —— **两条实现路径口径分叉**，
+         * 模型在没装 rg 的机器上会把「路径写错了」读成「那里没有文件」。
+         */
+        try {
+          if (!(await stat(root)).isDirectory()) {
+            return { kind: 'error', message: `搜索路径不是目录（${root}）——给它一个目录，或换个 path。` }
+          }
+        } catch {
+          return { kind: 'error', message: `搜索路径不存在（${root}）。先用 bash 的 ls 确认目录，或换个 path。` }
+        }
         all = await nodeGlob(root, pattern, excludes)
       }
       /**
@@ -1045,9 +1057,25 @@ export const globTool: Tool = {
        * 确实有匹配项，就明说「被默认排除挡了多少」并给出口。
        */
       let 默认排除提示: string | undefined
-      if (all.length === 0 && (await hasRg())) {
-        const 被挡 = await 数被默认排除的命中(pattern, rawPath, sandbox)
-        if (被挡 > 0) {
+      if (all.length === 0) {
+        /**
+         * **兜底也要算**（`U-23`）：原来这个统计走 `runRg`，没装 rg 时整段跳过 ⇒
+         * 「`node_modules/**` 返回空」在兜底机器上**没有任何解释**。改成两条路各用各的枚举：
+         * 有 rg 走 `runRg(不排除默认)`，没 rg 走 `nodeGlob` 且不给排除。
+         */
+        /**
+         * **兜底路径下这两个目录是查不到的，必须说破**（`U-23`）：`walkFiles` 硬跳过
+         * `node_modules` / `.git`（`:198`），所以没有 rg 时既列不出它们、也数不出被挡了多少。
+         * 硬要遍历代价太大（node_modules 动辄几十万文件）⇒ **如实说清能力边界**，
+         * 别让「查不到」被读成「没有」。rg 路径照旧数出「还有 N 个匹配」。
+         */
+        const 点名了排除目录 = 默认排除目录.some((d) => pattern.includes(d))
+        const 被挡 = (await hasRg()) ? await 数被默认排除的命中(pattern, rawPath, sandbox) : 0
+        if (!(await hasRg()) && 点名了排除目录) {
+          默认排除提示 = `本机**没有 ripgrep**，走的是内置遍历 —— 它**不进入** ${默认排除目录.join(' / ')}，`
+            + `所以这两个目录下的内容在兜底路径下**查不到**（不是没有）。要查它们：装 rg，或用 bash 的 \`find\` / \`ls\`。`
+        }
+        if (被挡 > 0 && 默认排除提示 === undefined) {
           默认排除提示 = `结果为空，但 ${默认排除目录.join(' / ')} 里还有 ${String(被挡)} 个匹配 —— `
             + '它们被**工具的默认排除**滤掉了（不是不存在）。真要找它们：用 bash 的 `rg --no-ignore` 或 `find`'
         }

@@ -197,7 +197,25 @@ export function createRepoGraphTool(cwd: string): Tool {
           return { kind: 'error', message: `索引里没有 ${原}（已按 ${path} 找）——用 ${GLOB} 确认路径确实是仓库相对路径。` }
         }
         const users = queryWhoImports(index, path)
-        if (users.length === 0) return 带提醒(`${path}：没有仓内文件直接依赖它（叶节点）。`, [path])
+        if (users.length === 0) {
+          /**
+           * **「叶节点」是索引的结论，不是磁盘的事实**（`U-23`，2026-11-27 批测抓到的 P1）。
+           *
+           * 现场：索引说 `src/fold.ts` 是叶节点，而磁盘上新增了 `src/new-importer.ts` 依赖它 ——
+           * 查询仍回「没有仓内文件直接依赖它（叶节点）」，**没有任何过期提醒**。
+           * 根因：`陈旧提醒` 只哈希**答案里点到**的文件（`:88-96`），新增的依赖方根本不在答案集里。
+           * 这恰恰是那段注释声称要防的「静默给出旧结构」—— 改文件能提醒，**加文件不能**。
+           *
+           * 修法（保守但诚实）：不再把「叶节点」当事实断言，改成「**索引里**没有」+ 索引的生成时间，
+           * 并把这条查询的盲区说清（新建的文件不在索引里 ⇒ 「没人依赖」可能是假象）。
+           */
+          return 带提醒(
+            `${path}：**索引里**没有仓内文件直接依赖它。\n`
+            + `（注意：索引生成于 ${index.generatedAt}；**之后新建的**文件不在索引里 —— `
+            + '所以「没人依赖」可能是假象。要确认就重跑 `node scripts/code-graph.ts` 再查。）',
+            [path],
+          )
+        }
         return 带提醒(
           [`直接依赖 ${path} 的仓内文件（${users.length}）：`, ...users.map((u) => `  ${u.path}\t(${u.spec})`)].join('\n'),
           [path, ...users.map((u) => u.path)],

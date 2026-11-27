@@ -23,6 +23,14 @@ export function renderTask(task: BackgroundTask): string {
 export const taskStopTool: Tool = {
   name: TASK_STOP,
   readOnly: false,
+  /**
+   * **要会话身份**（`U-23`，2026-11-27 批测抓到的 P0）：`task_list` 早就按会话收窄了
+   * （`createTaskSources(..., sessionId)` 只列本会话的），而本工具**没接** ——
+   * 于是它能把**别的会话**的后台任务停掉。taskId 是顺序号（`task-1`/`task-2`…），
+   * 不是猜不到的随机串，所以「看不到就停不了」这个假设不成立。
+   * 收窄口径与 `task_list` 一致：**拿得到 sessionId 就只许停自己的**；拿不到（库调用/旧装配）保持原行为。
+   */
+  provenanceScoped: true,
   description: `停止后台任务（bash run_in_background 启动的任务）。先 SIGTERM、宽限后 SIGKILL；**进程退出后** ${TASK_LIST} 才显示「已停止」（停止请求刚发出时可能仍显示运行中——不肯撒谎）。`,
   parameters: {
     type: 'object',
@@ -49,6 +57,18 @@ export const taskStopTool: Tool = {
         kind: 'error',
         message: `${TASK_STOP}: 没有 ID 为 ${原} 的任务。用 ${TASK_LIST}（不带 task=）列出全部任务，`
           + `ID 形如 task-1（${TASK_LIST} 的 task= 参数用 bash:task-1，两者都接受）。`,
+      }
+    }
+    /**
+     * **跨会话不许停**（`U-23` P0）：与 `task_list` 同一条收窄口径。任务没记 `sessionId`
+     * （旧装配/子进程形状）时**不拦** —— 那是「无主」的，拦了会让合法停止失败。
+     */
+    const 本会话 = (input as unknown as { provenance?: { sessionId?: string } }).provenance?.sessionId
+    if (本会话 !== undefined && 存在.sessionId !== undefined && 存在.sessionId !== 本会话) {
+      return {
+        kind: 'error',
+        message: `${TASK_STOP}: ${taskId} 是**别的会话**的后台任务（本会话 ${本会话}），不替你停别人的。`
+          + `要看自己的任务用 ${TASK_LIST}（它只列本会话的）。`,
       }
     }
     const { stopped } = backgroundRegistry().stop(taskId)

@@ -1,4 +1,5 @@
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -224,6 +225,38 @@ describe('[AC-32] git_commit 的失败要能据以行动（U-16）', () => {
     expect(r.message).toContain('pre-commit')
     expect(r.message, '★ 要说清它没给原因').toContain('没有输出原因')
     expect(r.message, '★ 要劝住重试').toContain('重试同一条没用')
+  })
+
+  it('★ 仓库里**有**钩子、但失败与它无关 ⇒ **不许**归咎钩子（假阳性）', async () => {
+    const dir = await 真仓()
+    await writeFile(join(dir, 'a.txt'), 'a')
+    // 钩子存在且会放行
+    const hook = join(dir, '.git', 'hooks', 'pre-commit')
+    await writeFile(hook, '#!/bin/sh\nexit 0\n')
+    await chmod(hook, 0o755)
+    // 造一个**非钩子**原因的失败：index.lock 被占 ⇒ git 报 "Unable to create ... index.lock"
+    await writeFile(join(dir, '.git', 'index.lock'), '')
+    const r = await 提交(dir, { message: 'blocked-by-lock', paths: ['a.txt'] }, { sessionWrittenPaths: ['a.txt'] })
+    expect(r.kind).toBe('error')
+    if (r.kind !== 'error') return
+    expect(r.message, '★ 磁盘锁被说成「钩子拦的」⇒ 模型会去改代码，而问题不在这儿').not.toContain('钩子')
+    expect(r.message).toMatch(/lock|index/iu)
+  })
+
+  it('★ husky 式钩子（`core.hooksPath` 指到别处）失败也要认出来（假阴性）', async () => {
+    const dir = await 真仓()
+    await writeFile(join(dir, 'a.txt'), 'a')
+    const 钩子目录 = join(dir, 'myhooks')
+    await mkdir(钩子目录, { recursive: true })
+    const hook = join(钩子目录, 'pre-commit')
+    await writeFile(hook, '#!/bin/sh\nexit 1\n')
+    await chmod(hook, 0o755)
+    execFileSync('git', ['config', 'core.hooksPath', 'myhooks'], { cwd: dir })
+    const r = await 提交(dir, { message: 'husky', paths: ['a.txt'] }, { sessionWrittenPaths: ['a.txt'] })
+    expect(r.kind).toBe('error')
+    if (r.kind !== 'error') return
+    expect(r.message, '★ 钩子不在 .git/hooks 里 ⇒ 第一版会漏掉，落到「git 没给原因」').toContain('钩子')
+    expect(r.message).toContain('pre-commit')
   })
 
   it('★ hook 有输出时把**它的话**摆出来（那才是原因）', async () => {

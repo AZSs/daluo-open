@@ -9,6 +9,8 @@ import { createWorktreeTool, worktreeDirOf } from '../../../src/agent/tools/work
 import { createNotifyTool } from '../../../src/agent/tools/notify.ts'
 import { createMonitorTool, MONITOR_MAX_MS } from '../../../src/agent/tools/monitor.ts'
 import { taskStopTool } from '../../../src/agent/tools/task.ts'
+import { createSessionReadTool } from '../../../src/agent/tools/session-read.ts'
+import { bashTool } from '../../../src/agent/tools/bash.ts'
 
 /**
  * **编排类工具面**（`P2`，spec/tools.md「工具清单」）：worktree（并行隔离）/ notify（提醒人）/
@@ -188,5 +190,39 @@ describe('[AC-37] task_stop：ID 形态宽容、失败要出声（U-18）', () =
       expect(r.message).toContain('没有 ID')
       expect(r.message, '★ 要指路怎么查').toContain('task_list')
     }
+  })
+})
+
+// **批测（Claude Code 敌对视角）挖出的 4 条**（`U-22`，2026-11-27）。
+// 共同点：**返回 success 但事实不对**，或**错误消息让人误判**。
+describe('[AC-40] 批测：session_read / task_stop / glob 兜底 / 会话收窄（U-22）', () => {
+  it('★ `session_read` 省 `to_seq` ⇒ 走「一步分页」，不是只读一条（#1 之后要有续读点或读完）', async () => {
+    const fs = await import('node:fs/promises')
+    const dir = await fs.mkdtemp(join(tmpdir(), 'daluo-sr-'))
+    清理.push(dir)
+    // 造一份 5 条事件的日志（seq 1..5）
+    // `ts` 必须是合法 ISO（日志按 `SessionEvent` schema 校验；随便写 'T' 会整份读不出来）
+    const 行 = Array.from({ length: 5 }, (_, i) => JSON.stringify({ sessionId: 's', seq: i + 1, ts: new Date().toISOString(), type: 'session/created' }))
+    await fs.writeFile(join(dir, 's-1.jsonl'), `${行.join('\n')}\n`, 'utf8')
+    const tool = createSessionReadTool(dir)
+    const r = await tool.run({ session: 's-1.jsonl', from_seq: 1 })
+    expect(r.kind).toBe('success')
+    const 文本 = String(r.kind === 'success' ? r.output : '')
+    const 条数 = 文本.split('\n').filter((l) => /^#\d+/u.test(l)).length
+    expect(条数, '★ 第一版只回 #1（参数说明写的是「缺省 = from_seq + 一步分页」）').toBe(5)
+  })
+
+  it('★ `task_stop` 不许停**别的会话**的任务（与 task_list 同一收窄口径）', async () => {
+    const { backgroundRegistry } = await import('../../../src/agent/background.ts')
+    // **必须带上会话身份**，否则任务是「无主」的（无主不拦是有意设计）
+    const bg = await bashTool.run({ command: 'sleep 5', cwd: tmpdir(), run_in_background: true, provenance: { sessionId: '原主', seq: 1 } } as never)
+    const src = String(bg.kind === 'success' ? bg.output : '')
+    const id = /task-\d+/u.exec(src)?.[0] ?? ''
+    expect(id).not.toBe('')
+    // 换一个会话身份来停
+    const r = await taskStopTool.run({ task_id: id, provenance: { sessionId: '别人', seq: 1 } } as never)
+    expect(r.kind, '★ taskId 是顺序号，猜得到 ⇒ 必须按会话收窄').toBe('error')
+    if (r.kind === 'error') expect(r.message).toContain('别的会话')
+    backgroundRegistry().stop(id)
   })
 })

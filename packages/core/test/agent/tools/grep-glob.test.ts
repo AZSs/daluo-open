@@ -1157,3 +1157,29 @@ describe('[AC-31] glob 的错误归因与默认排除（U-14）', () => {
     expect(o.notice).toBeUndefined()
   })
 })
+
+// **批测挖出的 glob 兜底两条**（`U-22`，2026-11-27）：与 rg 路径**口径分叉**。
+// 兜底路径在没有 ripgrep 的机器上才是默认路径，而它此前既不说「路径不存在」，也不说「默认排除挡了」。
+describe('[AC-41] glob 兜底路径要与 rg 同口径（U-22）', () => {
+  afterEach(() => setRgProbe(undefined))
+
+  it('★ 兜底：搜索路径不存在 ⇒ **error**（不许回 success 空）', async () => {
+    setRgProbe(async () => false)
+    const r = await globTool.run({ pattern: '**/*.ts', path: join(tmpdir(), 'daluo-不存在-xyz') })
+    expect(r.kind, '★ rg 路径会报「搜索路径不存在」，兜底却是 success [] —— 分叉').toBe('error')
+    if (r.kind === 'error') expect(r.message).toContain('不存在')
+  })
+
+  it('★ 兜底：pattern 点名了被排除目录 ⇒ 必须说清「兜底不进入它们」', async () => {
+    setRgProbe(async () => false)
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-fb-'))
+    dirs.push(dir)
+    await writeFile(join(dir, 'a.ts'), 'a')
+    const r = await globTool.run({ pattern: 'node_modules/**', path: dir })
+    expect(r.kind).toBe('success')
+    if (r.kind !== 'success') return
+    const o = r.output as { files: string[]; notice?: string }
+    expect(o.files).toEqual([])
+    expect(o.notice, '★ 不说破的话「查不到」会被读成「没有」').toContain('不进入')
+  })
+})
