@@ -88,7 +88,7 @@
 |---|---|---|---|
 | 目标栏（改/暂停/恢复/清除） | `packages/goal/goal/src/index.ts`（该文件的 `@Remote` 装饰器：`get` 在第 276 行、`edit` 328、`pause` 351、`resume` 363、`complete` 390、`clear` 432） | 已有：`/goal` + `goal/set` 事件 + `GoalBar.tsx` | **宿主**：事件已有，缺**分操作 API 面** |
 | todo 面板 | `packages/client/ui-conversation/src/client/skeleton/TodoPanel.tsx:138` | 已有：`todo/update` + `todo_write` 工具 | **呈现** |
-| 交付物行（每轮产出文件） | `packages/client/ui-deliverables/src/client/index.ts:42` | 缺（前置：从既有工具调用**派生**，不新增真相；见 `D-14`） | **呈现**（从工具调用派生，非新真相） |
+| 交付物行（每轮产出文件） | `packages/client/ui-deliverables/src/client/index.ts:42` | 已有：`deliverables.ts` 从 `send_file` 派生 + `DeliverablesRow.tsx` 画「本轮交付 N 个文件」；**改动**由 `TurnChangesCard`（`/turn-changes`）负责 | **呈现**（从工具调用派生，非新真相） |
 
 ### 5. 子代理与团队
 

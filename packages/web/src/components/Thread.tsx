@@ -9,6 +9,8 @@ import { 分块, 回合收尾 } from '../threadGroups.ts'
 import { pathOfInput } from '../openFile.ts'
 import { ExpiredAskCard, QuestionCard, type ExpiredAsk } from './AskCards.tsx'
 import { TurnChangesCard } from './TurnChangesCard.tsx'
+import { 交付物们 } from '../deliverables.ts'
+import { 交付物行 } from './DeliverablesRow.tsx'
 
 interface ThreadProps {
   readonly view: ThreadData | null
@@ -251,6 +253,13 @@ function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewCh
               </div>
             )
           })}
+          {/*
+            **本轮交付物行**（`D-14`）：只列 `send_file` 交付的文件。
+            「改了哪些文件」由下面的 `TurnChangesCard` 负责（服务端真快照 diff），这里**不重复统计**
+            `write_file`/`edit` —— 同一屏两份口径必然漂。交付一个**未修改**的文件时改动卡里根本没有它
+            （没有 diff），而它恰恰是「这次活儿的产物」，所以需要这一行。
+          */}
+          <交付物行 交付={交付物们(parts.flatMap((part) => part.toolCalls))} onOpenFile={onOpenFile} />
           {收尾 === true && 改动 !== undefined && session !== undefined && session !== '' ? (
             <TurnChangesCard
               data={改动}
