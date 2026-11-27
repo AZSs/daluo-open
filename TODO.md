@@ -84,8 +84,8 @@
 | `D-08` | 第 1 轮桌面接壤：托盘常驻 · 原生通知 · Dock 徽标 · 单实例可见化 | P1 | 中 | ✅ 2026-11-27（`attention.ts` + `close-policy.ts` 纯判定 14 条判据；关窗=隐藏 + `activate` 叫回；**真机冒烟**：`托盘 true` / `托盘标题 大罗` / `现场样本 {0,0,0}` 取数管道通。⚠️ 通知实际弹出与徽标数字渲染**未真机验证**。**该提交的轮询最初是坏的**（内部请求没带 Host ⇒ 全 403 ⇒ 现场恒 0），做完 D-09 时才发现并修，见 D-09） |
 | `D-09` | 第 2 轮桌面接壤：最近项目 + 项目切换 + 窗口标题（**多窗口推迟**） | P2 | 中 | ✅ 2026-11-27（`projects.ts` 8 条判据；`内部请求()` 修好 D-08 的 **403 静默失败**，4 条判据；**真机冒烟**：`接口状态 200×4`、`窗口标题 daluo — 大罗`、`最近项目 ['…/daluo']`） |
 | `D-10` | 第 3 轮桌面接壤：拖入拿真实路径 + 路径闸 + 快捷键表（Finder 显示复用 `/open-external`；i18n 明确不做） | P2 | 中 | ✅ 2026-11-27（`file-ops.ts` 10 条 + `dropPaths.ts` 9 条 + 桥 4 条判据；**真机冒烟**：`桥_拖入路径/pathForFile` 都是 function、接口 200×4） |
-| `D-11` | 桌面分发链路：签名（hardened runtime + 嵌套 helper）→ 公证 → DMG | P1 | 中 | ⛔ 阻塞在证书（本机 `security find-identity` **0 个身份**、产物是 `adhoc`） |
-| `D-12` | 桌面自动更新（electron-updater / Squirrel） | P3 | 中 | ⛔ 阻塞在 D-11（macOS 要求更新包与当前应用**同一签名身份**） |
+| `D-11` | 桌面分发链路：签名（hardened runtime + 嵌套 helper）→ 公证 → DMG | — | — | ⛔ **退役**（用户 2026-11-27 决定走网络安装、不买证书；本机 `find-identity` 实测 0 个身份）。前置条件写进 `spec/web-desktop-shell.md` 的 Out of Scope |
+| `D-12` | 桌面自动更新（electron-updater / Squirrel） | — | — | ⛔ **退役**（macOS 要求更新包与当前应用同一签名身份，而上一条已退役） |
 | `U-22` | 皮肤设置分区整页白掉（渲染期未声明状态） | P0 | 小 | ✅ 2026-11-27（补 `useState` + 假 React 渲染判据，红证 `提示 is not defined`；`postmortem/0015`） |
 | `U-20` | 沙箱出网默认放行（`DALUO_SANDBOX_NETWORK=0` 关闭） | P0 | 小 | ✅ 2026-11-27（解析纯函数 + 三后端翻默认；真机 curl 200 / `=0` 000；文件边界不变） |
 
@@ -1411,6 +1411,23 @@ hook 退化为「状态 + 副作用（写剪贴板）」；`mouse.ts` 换 `1002`
 
 **顺带纠正一条旧判断**：我原以为「第二次启动是静默退出」，读代码发现 `second-instance` 里**已经**
 restore + focus。所以这一项不是重做，而是**确认**（且现在有 `activate` 兜住「关窗后点 Dock」）。
+
+### `no-go` 明确不做（2026-11-27，写进 spec 的 Out of Scope）
+
+每条都写清「为什么不做 + 什么条件下才做」，避免反复重提：
+
+| 不做 | 为什么 | 条件 |
+|---|---|---|
+| 签名 / 公证 / DMG / 自动更新 | **用户拍板走网络安装、不买证书**；本机 `security find-identity` 实测 **0 个身份**，产物 `adhoc` | 拿到 Developer ID Application 后按「签名 → notarytool → staple」补 |
+| 远程 SSH / WSL | 服务端是**进程内**句柄、无端口，接远端是架构级改动 | 先有「远端 server + 认证 + 传输」设计 |
+| 账号 / 登录 | 我们是本机操作员身份，照抄 dsh 只得空壳 | 出现多用户共享服务端的需求 |
+| 多窗口 | workspace 是**全局设置**，两窗口会抢根 | 每窗口一份 `session.fromPartition()` + 独立 host |
+| i18n | 单语产品 | 真要出海时按 dsh 的 locale 缓存口径补 |
+| Windows / Linux 产物 | 首发只发 macOS arm64 | 有明确需求 |
+| renderer 侧 Node 能力 | `sandbox: true` + 最小桥，开 Node 等于把 RCE 面交给页面 | **不做**（安全边界，不是排期） |
+
+**已覆盖、不必再做**：「在 Finder 中显示 / 打开」走 `POST /open-external`，Web 与桌面**同一个实现**；
+桌面只补了页面拿不到的那一条（拖入文件的真实路径）。
 
 ### `D-10` 第 3 轮：文件身份 ✅（2026-11-27）
 

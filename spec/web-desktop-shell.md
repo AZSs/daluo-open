@@ -257,8 +257,19 @@ dsh 桌面端做了 locale 缓存（为了「Host 还没起来时的启动期对
     当黑色主体。改用 **alpha 通道**做遮罩才对；这条写进 `packages/desktop/assets` 的生成说明。
   - 打包态 `Contents/Resources/electron.icns` 已替换、`CFBundleIconFile` 指向它（`plutil -p` 实测）。
 
-## Out of Scope
+## Out of Scope（**每条都要写清前置条件**，否则会反复重提）
 
-- 桌面独有功能清单（插件管理窗口、启动页、自动更新…）——见 `spec/web-desktop.md`，本 spec 不排。
-- Windows / Linux 产物；代码签名与公证；自动更新通道。
-- renderer 侧 Node 能力：只有目录选择这一个桥；`Open In`（用本机应用打开）仍不做（`spec/web-desktop.md` 的载体边界）。
+| 不做 | 为什么（不是「没时间」） | 什么条件下才做 |
+|---|---|---|
+| **代码签名 / 公证 / DMG / 自动更新** | **用户 2026-11-27 明确决定：走网络安装，不买 Apple Developer 证书**。macOS 上 Squirrel/electron-updater 要求更新包与当前应用**同一签名身份**，无证书即无自动更新。本机 `security find-identity` 实测 **0 个身份**，产物是 `adhoc` | 拿到 Developer ID Application（个人 $99/年 或 组织 + D-U-N-S）后，按「先内后外签名 → notarytool → staple」那条链补 |
+| **远程 SSH / WSL 接入**（wave-agent CodeWave IDE 那种） | 我们的服务端是**进程内** `createDaluoFetch`、无端口。要接远端就得先定「远端 daluo server + 认证 + 传输」，**那是架构级改动**，不是桌面壳能糊出来的 | 先有「远端 server 形态 + 认证 + 传输」的设计，再谈桌面侧入口 |
+| **账号 / 登录体系** | 我们没有账号面（本机操作员身份，决策 3）。照 dsh 那套只会得到一个空壳 | 出现「多用户共享一个服务端」的需求时 |
+| **多窗口（每窗口一个项目）** | `/workspace` 与 `/workspace/select` 写的都是**全局设置**（`SETTING_ACTIVE_WORKSPACE_ROOT`），两个窗口会互相抢当前根 | 给每个窗口一份 `session.fromPartition()` + 一份独立 host（各有 LSP/MCP/LLM client/孤儿收尸）之后 |
+| **i18n（多语言）** | **单语产品**。做多语言只会引入一行都不翻的 i18n 表 | 真要出海时，照 dsh 那条口径（locale 缓存 + 启动期回退）补 |
+| **Windows / Linux 产物** | 只发 macOS（用户 2026-11-27 拍板首发 macOS arm64） | 有明确用户需求时 |
+| **renderer 侧 Node 能力** | `sandbox: true` + 最小桥。给页面开 Node 等于把 RCE 面交给页面 | 不做（这是安全边界，不是排期） |
+| **`Open In`（选一个本机应用打开文件）** | 页面已有的通道能覆盖「在 Finder 中显示」；「用哪个应用打开」需要额外的应用选择器与白名单 | 出现「按文件类型指定应用」的真实需求时 |
+
+**已覆盖、不必再做**（避免重复发明）：「在 Finder 中显示」走 `POST /open-external { target: 'finder', reveal: true }`，
+桌面端与 Web 端**同一个实现**；单个文件的「打开」同理。桌面壳只补了**页面拿不到**的那一条
+（拖入文件的真实路径，决策 16）。
