@@ -13,7 +13,8 @@
     "cli",
     "plugin-boot-animation",
     "plugin-codewave-gateway",
-    "plugin-external-subagent"
+    "plugin-external-subagent",
+    "desktop"
   ],
   "forbiddenDeps": [
     "effect",
@@ -51,6 +52,10 @@
     {
       "date": "2026-11-13",
       "note": "新增**产品插件包** `plugin-external-subagent`：把一次性任务派给外部 agent 产品（Claude Code / Codex），照搬 dsh 两个 provider 包的契约（一次运行=全新进程、只回最终答案、固定失败类别）。形态是 plugin 而非能力包，判据用的是本仓自己的那条（`packages/lsp/src/index.ts:9-12` 记录的 2026-11-05 拍板）：**plugin 只适合「纯工具形态、无宿主面消费」的能力**——委派外部 agent 正是这种（无 probe 要透出、无跨会话 manager 要 close、无 doctor 直连探测）。层序排在另外两个产品插件之后：它只经 `ctx.pluginTools` 注册工具，`src` 零 `@daluo/*` 运行时依赖（只用 `node:`，见包内 README「为什么是 plugin」）。为此在 core 补了一个注入字段 `Tool.cwdScoped`（插件工具拿不到会话工作目录，只能退 `process.cwd()`——HTTP server 的 `opts.cwd` 与进程 cwd 可以不同），它属于 core 自己的注入面，不构成对上层包的依赖。"
+    },
+    {
+      "date": "2026-11-27",
+      "note": "新增产品壳 @daluo/desktop（Electron 桌面端，spec/web-desktop-shell.md）：层序排在 cli 之后——它消费 cli 的 serve 装配（resolveServeRuntime/serveServerOptions）、server 的 createDaluoFetch 与 core 的类型，没有任何包反向依赖它。cli 因此新增公开子路径 ./serve（源码入口，仅供仓内 workspace 消费者；发布 tarball 的 files 只有 dist，npm 使用者不会用到）。"
     }
   ]
 }

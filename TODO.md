@@ -55,6 +55,7 @@
 | `U-08` | 沙箱放行出网（`npm install` 可用） | P1 | 小 | ✅ 2026-11-27（`DALUO_SANDBOX_NETWORK=1`；缺省仍禁网，文件边界不松） |
 | `U-09` | 工具能力对照台（`npm run bench:tools`） | P1 | 中 | ✅ 2026-11-27（5 道真题 × daluo/claude，锚点判定；首次读数两边 5/5、28.8s） |
 | `U-10` | `bash` 工具对抗性测试（18 工具里用得最多的那个） | P0 | 大 | ✅ 2026-11-27（**四轮 Claude Code 真跑对抗，共 20+ 条缺陷**；已修 18 条、每条判据能红；余 6 条入册） |
+| `D-02` | 桌面端壳（Electron，无端口载体） | P0 | 中 | ✅ 2026-11-27（`app://daluo` 重写成 loopback 交给 `createDaluoFetch`；真窗口冒烟 + unsigned `.app`） |
 
 ### `T-02` SendUserFile ✅ 已完成（2026-11-26）
 
@@ -146,6 +147,18 @@ AC-3 既不必连续也不必被引用）→ 节内「含 `AC-n` 但不达标」
 **原来的 12 条散文判据已删掉**（与 AC 并存 = 两份清单必然漂，第二轮审查 P1-3）。
 如实记：`[AC-n]` 是**存在性**引用，不等于「语义上真的覆盖了这条验收」（例如 AC-5 的 4 种档位组合，
 测试只覆盖了「内层调用经过同一套 `tools/pre-execute`」这一层）——语义覆盖仍靠评审。
+
+### `D-02` 桌面端壳（Electron，无端口载体）✅ 已完成（2026-11-27）
+
+- **做了什么**：新增 `packages/desktop`。Electron 主进程把 `app://daluo/*` 重写成 `http://127.0.0.1/*`
+  （显式补 loopback Host、删 Origin）交给 `createDaluoFetch`——**不 bind 端口**；宿主装配复用
+  `@daluo/cli/serve` 的 `resolveServeRuntime` / `serveServerOptions`（web 与桌面同源，不复制接线）。
+- **验证**：`packages/desktop/test/` 9 例（AC-1..AC-7 全有 `[AC-n]` 引用，`check:spec-scenarios` 通过）；
+  `npm run desktop:smoke` 真起 Electron：`origin=app://daluo`、`#root` 已挂载、`/health` 200；
+  `npm run desktop:pack` 产出 `大罗.app`，**打包态同一冒烟通过**。
+- **边界**：首发仅 macOS arm64、unsigned（ad-hoc 签名）；签名/公证/自动更新/Windows 见
+  `spec/web-desktop.md` §② 排低。前端三处 `EventSource` 零改动（探针实测 `app://` 下可用）。
+- **spec**：`spec/web-desktop-shell.md`（accepted，含 AC-1..AC-7）。
 
 ### `B-01` 产物 / 宿主边界闸 ✅ 已完成（2026-11-26）
 

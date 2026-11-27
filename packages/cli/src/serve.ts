@@ -12,10 +12,12 @@ import type { Server } from 'node:http'
 
 import { LlmClient, loadLlmConfig, parsePlanModeEnv, sessionCompactBudget, skillRootsFromEnv, 项目级忽略提示, type SkillRoot } from '@daluo/core'
 import {
+  createDaluoFetch,
   createDaluoServer,
   LOCAL_PRINCIPAL,
   resolvePublicTrust,
   resolveServeHost,
+  type DaluoServerOptions,
   type PublicTrustPolicy,
   type Verified,
 } from '@daluo/server'
@@ -155,6 +157,11 @@ export interface StartServeInput {
    * seam 层不猜，传了就是本机免 token。
    */
   localOpen?: boolean
+  /**
+   * 前端产物目录覆盖（`spec/web-desktop-shell.md` AC-7）：桌面端把 `ui-web` 摆在应用资源里。
+   * 不给 = `resolveWebDir()` 的源码态/打包态分档（与 `daluo web` 逐字相同）。
+   */
+  webDir?: string
 }
 
 /**
@@ -178,6 +185,85 @@ export function serveCompactBudget(
   return sessionCompactBudget(loadLlmConfig(env).contextWindowTokens, env, 压缩设置读数(来源).values)
 }
 
+
+/**
+ * serve 侧的装配选项（**不建 server、不 listen**）：`daluo web` 与桌面宿主共用这一份。
+ *
+ * 为什么抽出来：桌面端（`spec/web-desktop-shell.md` 决策 5）要的是同一个 `createDaluoFetch` 句柄，
+ * 而不是再拼一遍 LLM/档位/技能根——复制必然 drift，本仓已有「同一旋钮两个入口两套待遇」的事故
+ * （`spec/plan-mode.md` 演进节）。
+ */
+export function serveServerOptions(input: StartServeInput): DaluoServerOptions {
+  return {
+    llm: input.llm,
+    // = 工作区根（`--cwd` 显式给了才有；没给就交给服务端按设置/缺省决定）
+    cwd: input.cwd,
+    // 页脚版本 = 用户装的 `daluo` 命令版本（不是 server 包自己的）
+    version: cliVersion(),
+    // 档位与 CLI 的 chat/run 同一来源：`DALUO_PROFILE`（权限档）+ `DALUO_PLAN_MODE`（计划模式档）。
+    // 不给 planMode ⇒ server 落回 auto，网页里那枚计划模式芯片就永远选不到（spec/plan-mode.md 演进节）。
+    profile: parseProfileEnv(input.env ?? {}),
+    planMode: parsePlanModeEnv(input.env ?? {}),
+    // 配置面 env：工具/插件/CUA/LSP/检索索引、目标模式、不变量、自动召回都从这份读。不传它的话，
+    // 只写在 `.env` 里的 DALUO_MCP_SERVERS / DALUO_PLUGINS_FILE 在 HTTP 面会静默无效。
+    ...(input.env !== undefined ? { env: input.env } : {}),
+    ...(input.compact ? { compact: input.compact } : {}),
+    // 技能根（R15）：不给 = 不装技能，与 server 的既定口径一致（它不会自己去扫用户 home）。
+    ...(input.skillRoots && input.skillRoots.length > 0 ? { skillRoots: input.skillRoots } : {}),
+    // 对外模式（spec/web-transport.md §8）——两条都是显式声明才生效的，不传即本机形态
+    ...(input.trust ? { trust: input.trust } : {}),
+    ...(input.launchToken ? { launchToken: input.launchToken } : {}),
+    // 本机免 token：验证器不认凭证，直接给本机操作员身份（桌面载体用这条）
+    ...(input.localOpen === true ? { verifier: (): Verified => ({ principal: LOCAL_PRINCIPAL, via: 'local' }) } : {}),
+    ...(input.webDir !== undefined ? { webDir: input.webDir } : {}),
+  }
+}
+
+/** serve 的运行态（凭证链 + env 合并 + 压缩预算 + 技能根），**不建 server**。 */
+export interface ServeRuntime {
+  merged: Record<string, string | undefined>
+  llm: LlmClient
+  compact: ReturnType<typeof serveCompactBudget>
+  skillRoots: readonly SkillRoot[]
+}
+
+/**
+ * 解析 serve 运行态：`daluo web` 与桌面宿主同源（档位/凭证/预算两端必须一致）。
+ * 告警走 `报`（缺省 stderr）——桌面端会把它改到应用日志，不污染 stdout。
+ */
+export async function resolveServeRuntime(input: {
+  cwd: string
+  workspaceRoot?: string | undefined
+  env: Record<string, string | undefined>
+  命令名?: 'web' | 'serve'
+  报?: (line: string) => void
+}): Promise<ServeRuntime> {
+  const 命令名 = input.命令名 ?? 'web'
+  const 报 = input.报 ?? ((line: string): void => { process.stderr.write(`${line}\n`) })
+  // 凭证链（spec：首次体验批次2）：项目 .env < process.env < 用户配置。与 cli-shared 同源取法。
+  const llmEnv = await resolveLlmEnv({ cwd: input.cwd, processEnv: { ...process.env, ...input.env } })
+  // 项目 .env 不许开危险模式（issue #54）——serve 是长驻进程入口，与 setupSession 同一条信任边界。
+  const 项目env = 读项目env(`${input.cwd}/.env`, 报)
+  const merged: Record<string, string | undefined> = {
+    ...项目env.env,
+    ...process.env,
+    ...llmEnv,
+    ...input.env,
+  }
+  const llm = new LlmClient(loadLlmConfig(merged))
+  // 压缩预算随客户声明的窗口缩放（spec/compaction.md）：所有入口一律经 sessionCompactBudget 接线；
+  // 设置（用户级 + 项目级 compaction.*）也在这里进来，与 TUI 同一份合并读。
+  const 压缩设置 = 压缩设置读数({ cwd: input.workspaceRoot })
+  const 压缩忽略 = 项目级忽略提示(压缩设置.被忽略)
+  if (压缩忽略 !== undefined) 报(`daluo ${命令名}: ${压缩忽略}`)
+  // 未识别的 DALUO_*（issue #45）：读 merged 而不是 process.env——.env 里写错的名字同样要报。
+  未识别旋钮出声((line) => 报(`daluo ${命令名}: ${line}`), merged)
+  const compact = serveCompactBudget(merged, { cwd: input.workspaceRoot })
+  // 技能根（R15）：与 run/chat/tui 同一个 env、同一份解析（只认绝对路径）。
+  const 技能根 = skillRootsFromEnv(merged)
+  return { merged, llm, compact, skillRoots: 技能根 }
+}
+
 /** 起服务（测试直接用它注入 mock llm，不碰凭据链）。 */
 export async function startServeServer(
   input: StartServeInput,
@@ -198,27 +284,7 @@ export async function startServeServer(
   // 于是「五入口同源接线」（spec/plan-mode.md 演进节）在 serve 这一口上等于没有——网页里没有开关、
   // env 也不认，用户**选不到**这个档（`DALUO_PROFILE` 认、它不认，同一类档位两套待遇）。
   // 触发条件是会话头那枚计划模式芯片：一枚显示「你选不到的状态」的芯片，要么永远不亮、要么是假的。
-  const server = createDaluoServer({
-    llm: input.llm,
-    cwd: input.cwd, // = 工作区根（`--cwd` 显式给了才有；没给就交给服务端按设置/缺省决定）
-    version: cliVersion(), // 页脚版本 = 用户装的 `daluo` 命令版本（不是 server 包自己的）
-    profile: parseProfileEnv(input.env ?? {}),
-    planMode: parsePlanModeEnv(input.env ?? {}),
-    // **配置面 env**（2026-11-12）：工具/插件/CUA/LSP/检索索引、目标模式、不变量、自动召回都从这份读。
-    // 与端口/host/token 同一条链（`.env < process.env < 用户配置 < 显式`）——不传它的话，只写在 `.env`
-    // 里的 `DALUO_MCP_SERVERS` / `DALUO_PLUGINS_FILE` 在 `daluo serve` 下**静默无效**
-    // （server 侧此前硬读 process.env；`DALUO_PLAN_MODE` / `DALUO_SKILL_ROOTS` 之后同形状第三次）。
-    ...(input.env !== undefined ? { env: input.env } : {}),
-    ...(input.compact ? { compact: input.compact } : {}),
-    // 技能根（R15）：`DALUO_SKILL_ROOTS` 由 `runServeCommand` 解析后传进来。不给 = 不装技能，
-    // 与 server 的既定口径一致（它不会自己去扫用户 home）。
-    ...(input.skillRoots && input.skillRoots.length > 0 ? { skillRoots: input.skillRoots } : {}),
-    // 对外模式（spec/web-transport.md §8）——两条都是**显式声明才生效**的，不传即本机形态
-    ...(input.trust ? { trust: input.trust } : {}),
-    ...(input.launchToken ? { launchToken: input.launchToken } : {}),
-    // 本机免 token（spec/web-transport.md §3 修订）：验证器不认凭证，直接给本机操作员身份
-    ...(input.localOpen === true ? { verifier: (): Verified => ({ principal: LOCAL_PRINCIPAL, via: 'local' }) } : {}),
-  })
+  const server = createDaluoServer(serveServerOptions(input))
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
     server.listen(input.port, input.host, () => {
@@ -323,17 +389,13 @@ export interface ServeCommandInput {
  */
 export async function runServeCommand(input: ServeCommandInput): Promise<void> {
   const 命令名 = input.命令名 ?? 'web'
-  // 凭证链（spec：首次体验批次2）：项目 .env < process.env < 用户配置。与 cli-shared 同源取法。
-  const llmEnv = await resolveLlmEnv({ cwd: input.cwd, processEnv: { ...process.env, ...input.env } })
-  // 项目 .env 不许开危险模式（issue #54）——serve 是长驻进程入口，与 setupSession 同一条信任边界。
-  const 项目env = 读项目env(`${input.cwd}/.env`, (l) => process.stderr.write(`${l}
-`))
-  const merged: Record<string, string | undefined> = {
-    ...项目env.env,
-    ...process.env,
-    ...llmEnv,
-    ...input.env,
-  }
+  const runtime = await resolveServeRuntime({
+    cwd: input.cwd,
+    ...(input.workspaceRoot !== undefined ? { workspaceRoot: input.workspaceRoot } : {}),
+    env: input.env,
+    命令名,
+  })
+  const { merged, llm, compact, skillRoots: 技能根 } = runtime
 
   // **载体配置与档位走同一条取值链**（2026-09-20 统一，spec/web-transport.md §8）：
   // 端口/host/公开源/token 一律从 `merged` 读，不再只认 `input.env`。
@@ -349,20 +411,6 @@ export async function runServeCommand(input: ServeCommandInput): Promise<void> {
   // 本机免 token：只绑 loopback、没声明对外公开源、也没设 token ⇒ 直接打开就能用（2026-11-03 用户口径）。
   // 设了 DALUO_SERVE_TOKEN 仍回到 token 流程（想在本机也上闸的人有开关）。
   const localOpen = trust === undefined && launchToken === undefined
-  const llm = new LlmClient(loadLlmConfig(merged))
-  // 压缩预算随客户声明的窗口缩放（spec/compaction.md）：所有入口（run/chat/mcp/serve）一律经 sessionCompactBudget 接线；
-  // **设置也在这里进来**（用户级 + 项目级 `compaction.*`），与 TUI 同一份合并读（`compact-settings.ts`）。
-  const 压缩设置 = 压缩设置读数({ cwd: input.workspaceRoot })
-  // 项目级写了但不许生效的键要**说出来**（不给一句「你以为设上了、其实没生效」）——与 TUI 起手告警同一条纪律
-  const 压缩忽略 = 项目级忽略提示(压缩设置.被忽略)
-  if (压缩忽略 !== undefined) process.stderr.write(`daluo ${命令名}: ${压缩忽略}\n`)
-  // 未识别的 `DALUO_*`（issue #45）：**读 merged 而不是 process.env** —— 与上面那些旋钮同一条取值链，
-  // `.env` 里写错的名字同样要报（托管平台没有 env 传参入口，`.env` 是唯一落点）。
-  未识别旋钮出声((line) => process.stderr.write(`daluo ${命令名}: ${line}\n`), merged)
-  const compact = serveCompactBudget(merged, { cwd: input.workspaceRoot })
-  // 技能根（`R15`）：与 run/chat/tui 同一个 env、同一份解析（`skillRootsFromEnv` 只认绝对路径）。
-  // 读 `merged` 而不是 `process.env`：托管平台没有 env 传参入口，`.env` 是唯一能声明的落点。
-  const 技能根 = skillRootsFromEnv(merged)
 
   // `env: merged` —— 档位（DALUO_PROFILE）与凭证同一条取值链（.env < process.env < 用户配置 < 显式），
   // 与 chat/run 一致；少传它就到不了 policy，审批通道没有触发源（见 server 的 profile 选项注释）

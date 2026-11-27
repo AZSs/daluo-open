@@ -1,0 +1,116 @@
+# 桌面端壳（Electron）——换载体，不重写 UI
+
+> 状态：**accepted（2026-11-27 用户拍板：不开端口 + 首发 macOS arm64）**。
+> 范围清单与逐条归属见 `spec/web-desktop.md`（本 spec 只做**载体**这一层的设计，不重复功能清单）。
+
+## Problem Statement
+
+Web 端已经能跑（React/Vite 产物由 `@daluo/server` 托管），但用户要的是**桌面应用**：双击即开、
+不依赖浏览器、不把 agent 的 bash/写权限暴露给本机端口。
+
+「把 Web 端打包」有两种做法，成本差一个数量级：
+
+1. **套壳 + 开端口**：Electron 窗口加载 `http://127.0.0.1:<port>`。传输零改动，但真的 bind 了 socket，
+   本机任意进程都能访问这个带着 bash 权限的控制面（今天靠 launch token + cookie 挡）；
+2. **套壳 + 换载体**：窗口加载自定义协议，请求在**进程内**转给 `createDaluoFetch`，不 bind 端口。
+
+本 spec 选 2——原因是 daluo 的 server 早就把这两层拆开了：`createDaluoFetch(opts)` 返回
+`Request → Response` 的句柄（`packages/server/src/server.ts:292`），`node:http` 只是它的一个适配器。
+桌面端要做的只是**换一个适配器**，而不是新写服务端。
+
+## 用户故事
+
+- 作为**大罗用户**，我要一个双击即开、不需要浏览器、也不占用本机端口的桌面应用，以便在 macOS 上直接用完整的 Web 界面。
+- 作为**维护者**，我要桌面端复用现有 server 句柄与前端产物，以便不为桌面重写一套会话/工具/界面。
+
+## 验收场景
+
+- AC-1：`app://daluo/<path>` 的请求被转成 `http://127.0.0.1/<path>`（Host 是 loopback、不带 Origin），从而通过服务端信任围栏。
+- AC-2：方法、查询串、请求体原样转交；响应的状态码、头、体原样返回（含 POST JSON）。
+- AC-3：响应体是流式时不被整体缓冲——后续块在流未结束时就能读到（SSE 依赖这条）。
+- AC-4：非 `app://daluo/` 的 URL 一律拒绝，不交给服务端（协议处理器只服务本应用自己的 origin）。
+- AC-5：导航锁——只允许留在 `app://daluo/`，其它 URL 一律不加载（外链交给系统浏览器）。
+- AC-6：应用退出时宿主只 dispose 一次，且能关掉长连接（否则 SSE 让退出挂住）。
+- AC-7：打包态的前端目录解析到应用资源内的 `ui-web`，源码态解析到 `packages/web/dist`。
+
+## Solution（决策）
+
+### 决策 1：载体是 Electron + `app://daluo`（standard / secure / supportFetchAPI / stream）
+
+- 自定义 scheme 在 `app.whenReady()` 之前用 `registerSchemesAsPrivileged` 注册为 **standard**，
+  这样 `'self'` 是一个真 origin（CSP `script-src 'self'` / `connect-src 'self'` 照常成立）。
+- `protocol.handle('app', …)` 把请求交给 `桌面请求()` 重写后，再交给 `createDaluoFetch` 的 `fetch`。
+- **不选**「拦截 `http` 加载 `http://daluo.local`」：那条也能跑（探针验过），但它会**全局拦截所有 http**，
+  每个非本应用的请求都要自己转发（多一层可能错的放行逻辑）；`app://` 只碰自己的 origin。
+- 探针实测（2026-11-27，Electron 43.2.0 与 45.5.0 各一次）：`app://` 下 `EventSource` 正常工作，
+  fetch 流分块也按 150ms 间隔递增到达。**这条推翻了「自定义 scheme 下 EventSource 必然不可用」的预判**，
+  所以前端三处 `EventSource`（`packages/web/src/useThread.ts:95,129`、`components/dock/TerminalView.tsx:128`）
+  **一个字都不用改**。
+
+### 决策 2：请求重写是纯函数，信任围栏原样复用
+
+`桌面请求(请求)` 只做三件事（可单测，不依赖 Electron）：
+
+1. 校验 `url.protocol === 'app:' && url.host === 'daluo'`，否则返回拒绝（AC-4）；
+2. 把 URL 换成 `http://127.0.0.1/<path>`，**重写 `host` 为 loopback、删掉 `origin`**——
+   （`Request` 对象不经过网络层，undici **不会**自动补 Host；实测漏了它会让每个请求 403「缺少 Host header」）——
+   信任围栏要求 Host 是 loopback、且不带跨站 Origin（`spec/web-transport.md` §2），
+   而 `app://daluo` 不是 loopback 主机名，原样透传必然被 403；
+3. 其余头原样保留（`content-type` / `accept` / `last-event-id` 都是业务语义），方法/body 透传（AC-2）。
+
+**为什么不给 `app://` 加一条 trust 策略**：`PublicTrustPolicy` 的 `origin` 只接受 http(s)
+（`resolvePublicTrust` 的 fail-loud 校验），硬塞非 http 来源等于把闸改成不认识的形状；
+重写成 loopback 是**用服务端本来就会接受的形状**说话，闸的语义一点没动。
+
+### 决策 3：身份是「本机操作员」，不启用 launch token / cookie
+
+桌面载体的请求不可能来自别的进程（没有端口），再走一遍 token→cookie 只会在页面里多存一份凭证。
+故装配时注入 `verifier: () => ({ principal: LOCAL_PRINCIPAL, via: 'local' })`，
+与 `daluo web` 的本机免 token 形态（`spec/web-transport.md` §3 修订）同源。
+
+### 决策 4：单实例、导航锁、外链出去
+
+- **单实例**：第二次启动不新开进程，把已有窗口 `show()` + `focus()` 后退出（AC 之外的壳职责，冒烟验）。
+- **导航锁**：`will-navigate` / `will-redirect` 只放行 `app://daluo/` 前缀；`setWindowOpenHandler`
+  一律 deny，`http(s)` 外链交给 `shell.openExternal`（AC-5 的纯函数部分进单测）。
+- **窗口**：`contextIsolation: true`、`nodeIntegration: false`、无 preload（第一阶段不需要 renderer 侧 Node 能力）。
+
+### 决策 5：宿主复用 serve 的装配，不复制接线
+
+`startServeServer` 把「LLM、cwd、profile、planMode、env、技能根、压缩预算」拼成 options 后只做了
+`createDaluoServer(options)` + `listen`。桌面端需要同一份 options 但**不要 listen**，所以抽出
+`serveServerOptions(input)`（纯装配，不建 server），`startServeServer` 与 `createDesktopHost` 都走它。
+复制一份必然 drift——本仓已有「同一旋钮两个入口两套待遇」的事故记录（`spec/plan-mode.md` 演进节）。
+
+### 决策 6：打包 = CLI 同源构建 + Electron 资源
+
+- host（`createDaluoFetch` 那半边）用 esbuild 产单文件：`@daluo/*` 与**纯 JS 依赖全 inline**，
+  只留 `electron` 与可选原生依赖（`node-pty` 等）external——桌面端不依赖仓库外的 node_modules 布局；
+- Electron 主进程单独 esbuild 成 CJS（`electron` external）；
+- 前端产物来自 `packages/web/dist` → 应用资源 `Contents/Resources/app/ui-web/`（AC-7 的解析函数）；
+- 首发 macOS arm64，**unsigned** `.app`：手工复制 Electron.app + ad-hoc 签名（不引 electron-builder，
+  每一步可见；`npm run desktop:pack`）；
+  Apple 签名/公证、Windows EV、自动更新属发布工程，按 `spec/web-desktop.md` §② 排低（触发条件=有真实分发对象）。
+
+## 演进节（实测记录）
+
+- **2026-11-27 探针**（`.scratch` 外的一次性 Electron 工程，`/tmp` 下，不入库）：
+  - `app://daluo` 下 `new EventSource('/events')` 收到 3 条事件；`fetch('/stream')` 的三块
+    分别在 ~150ms / ~300ms / ~450ms 到达（未缓冲）；POST body 完整到达；两次运行 Origin 都是空。
+  - 环境坑两条（写进构建脚本注释，防下一个人踩）：本机 `ELECTRON_RUN_AS_NODE=1` 会让 Electron
+    以纯 Node 运行（`require('electron')` 退化成 npm 包路径）；`package.json` 的 `main` 指错文件时
+    Electron **静默退出 1**、没有任何日志。
+- **2026-11-27 落地后实测修正三处**（同 commit 已同步到上面的决策）：
+  1. **`Request` 不会自动带 Host**：undici 只在真发网络时补；载体直接把 Request 交给
+     `createDaluoFetch`，必须显式写 `host: 127.0.0.1`，否则每个请求 403「缺少 Host header」。
+  2. **手工组装 `.app` 时 `app.isPackaged` 仍是 false**（二进制还叫 Electron）：第一版按它选产物目录，
+     打包态窗口起来却是一张「web 页面产物读不到」错误页。改为**按文件系统判定**：`__dirname` 旁边有
+     `ui-web/` 即打包态（dev 构建不拷 `ui-web`）。
+  3. **打包布局**：app 代码与 `ui-web` 都在 `Contents/Resources/app/`（与 `__dirname` 同级），不在
+     `Resources/` 根下。
+
+## Out of Scope
+
+- 桌面独有功能清单（插件管理窗口、启动页、自动更新…）——见 `spec/web-desktop.md`，本 spec 不排。
+- Windows / Linux 产物；代码签名与公证；自动更新通道。
+- renderer 侧 Node 能力（preload API）：本阶段不需要；将来若要「Open In / 原生目录选择器」再单独设计。

@@ -14,6 +14,7 @@ import {
   parseServePort,
   resolveServeToken,
   serveCompactBudget,
+  serveServerOptions,
   serveStartupLines,
   startServeServer,
   stopServeServer,
@@ -445,10 +446,15 @@ describe('DALUO_SKILL_ROOTS 接线：serve 的技能根要真的到模型面前�
     ).toBe(false)
   }, 60_000)
 
-  it('★ env → 传参那两跳都在（按点位判，不许同文件别处背书）', () => {
+  it('★ env → 传参那两跳都在（装配点走共享选项 + 字段行为判，不许同文件别处背书）', () => {
     // 上面那条覆盖的是「`startServeServer` 收到 `skillRoots` 之后真往下传」；
-    // **env → `startServeServer`** 这一跳测试直连不到（`runServeCommand` 起完服务就等信号），
-    // 只能看源码形态。两跳都要判：只判「文件里出现过 skillRoots」的话，任意一处都能给漏接处背书。
+    // **env → `startServeServer`** 这一跳测试直连不到（`runServeCommand` 起完服务就等信号）。
+    //
+    // 2026-11-27 `serveServerOptions` 重构后的判法（比原来的「块里出现 skillRoots 字样」更强）：
+    // 原判法只能证明**某个 20 行窗口里出现过这个词**，证明不了「值真进了 options」
+    // （传一个 `skillRoots: undefined` 也能过），而且重构一搬位置就假红。
+    // 现在拆成两条：①结构——`createDaluoServer` 只允许一处调用且实参来自共享选项函数；
+    // ②行为——把 `skillRoots` 注入 `serveServerOptions`，断言它真的出现在返回的 options 里。
     const 源 = readFileSync(resolve(import.meta.dirname, '../src/serve.ts'), 'utf8').split('\n')
     const 窗口们 = (名: string, 行数: number): string[] =>
       源.flatMap((line, i) =>
@@ -457,9 +463,20 @@ describe('DALUO_SKILL_ROOTS 接线：serve 的技能根要真的到模型面前�
           : [])
 
     // 扫面塌陷 = 闸失效（空集上的「零违规」是真命题，不是通过）
-    const 装配点 = 窗口们('createDaluoServer', 20)
+    const 装配点 = 窗口们('createDaluoServer', 3)
     expect(装配点.length, 'serve.ts 里应当只有一个 createDaluoServer 装配点').toBeGreaterThan(0)
-    for (const 块 of 装配点) expect(块).toContain('skillRoots')
+    for (const 块 of 装配点) expect(块).toContain('serveServerOptions(input)')
+
+    const 注入: SkillRoot[] = [{ dir: '/tmp/skills', source: 'env' }]
+    const options = serveServerOptions({
+      llm: mockLlm(),
+      cwd: '/tmp',
+      port: 0,
+      host: '127.0.0.1',
+      localOpen: true,
+      skillRoots: 注入,
+    })
+    expect(options.skillRoots, '装配时把 skillRoots 丢了 ⇒ 技能根到不了模型').toEqual(注入)
 
     const 起服务点 = 窗口们('startServeServer', 20)
     expect(起服务点.length, 'runServeCommand 里应当真调 startServeServer').toBeGreaterThan(0)
