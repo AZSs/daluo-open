@@ -60,9 +60,6 @@
     放 `packages/web/src/dsh-ui/`，来源 + tag + 许可随代码）。
   - **不可以复刻/照搬**：**内核** —— 事件真相（append-only 日志 + fold）、steps 调度器、DI（`@daluo/cordis`）、
     工具契约（`SessionEvent` / `Tool`）、以及各类决策点。内核只能是自己的。
-  - **法律门槛（与架构无关的一条）**：**没有许可证的第三方源码不得逐字复制**——例如参考目录
-    `~/Documents/myproject/claudecode` 是**泄露源码**（无 LICENSE）。对它只能 **clean-room**：
-    读「行为与接口形状」自己写，不搬实现文本。有许可证的（MIT 等）按该许可复刻并随代码带来源与许可。
 - [红线] 事件契约（`SessionEvent` zod schema）是基座第一块石头，改它必须先改 spec + 测试。
 
 ## 开发规范
