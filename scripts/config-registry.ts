@@ -103,6 +103,13 @@ export const 旋钮们: readonly 旋钮记载[] = [
   { 名: 'DALUO_SESSION_LLM_SUMMARY', 用途: '自动压缩的摘要是走 LLM 还是规则截断（**缺省 `1` = LLM 语义摘要**；手动 `/compact` 不受它管，一律 LLM）', 缺省: '开（LLM 摘要；那次调用已进 `compaction/summary.usage` 的旁路账。`0` = 规则截断）', 落点: 'spec/compaction.md' },
   { 名: 'DALUO_SESSION_AUTO_TITLE', 用途: '会话跑完后自动生成标题（用户起的名字永不被覆盖）', 缺省: '关（多一次 LLM 调用）', 落点: 'spec/session-lifecycle.md', 默认关的子系统: true },
   { 名: 'DALUO_SESSION_MAX_COST', 用途: '本次 run 的成本上限（币种同定价表）', 缺省: '不设', 落点: 'spec/budget.md' },
+  {
+    名: 'DALUO_FSYNC',
+    用途: '写文件后是否 `fsync`（`1`/`true`/`on` 开，其余关）。默认关：`fsync` 让每次写都付一次磁盘同步，'
+      + '而写文件是高频操作（一次会话几十次）。打开它换来的是「掉电后文件不是半截/旧内容」——发布产物、账本这类才值得付。',
+    缺省: '不设（关，行为与加旋钮前一致）',
+    落点: 'spec/file-write.md',
+  },
   { 名: 'DALUO_SESSION_MAX_MINUTES', 用途: '本次 run 的**墙钟**上限（分钟）。工具密集的任务里「轮数」不 bind（一轮能调上百次工具），不设就只能靠外部 kill——被 kill 时产品来不及收尾、日志里也没有「预算耗尽」', 缺省: '不设（不设 = 不限，行为与加旋钮前一致）', 落点: 'spec/budget.md' },
   { 名: 'DALUO_SESSION_MAX_TURNS', 用途: '本次 run 的轮次上限', 缺省: '200', 落点: 'spec/budget.md' },
   { 名: 'DALUO_SKILL_ROOTS', 用途: '技能根目录（路径分隔符分隔）', 缺省: 'cwd + `~/.daluo/skills`', 落点: 'spec/skill.md' },

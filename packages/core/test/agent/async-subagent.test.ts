@@ -363,9 +363,15 @@ describe('subagent_stop 交出部分产出（2026-10-31）', () => {
     expect(text, '不编造产出内容').not.toContain('未完成、未经验证')
   })
 
-  it('非运行中 / 不存在 ⇒ 原位文案逐字不变（可选信息不改既有判据）', async () => {
+  it('不存在 ⇒ **error** 并点名 id（`U-31` 改了契约：原来是 success「不存在或已非运行中」）', async () => {
     const stop = await subagentStopTool.run({ agent_id: 'agent-不存在' })
-    expect(String(stop.kind === 'success' ? stop.output : '')).toBe('(子代理 agent-不存在 不存在或已非运行中)')
+    // **为什么改**：回 success 会让模型以为「已经停了」。与 `task_stop` 的 U-18 修法对齐 ——
+    // 「不存在」与「已非运行中」本该分开说，且都不是成功。
+    expect(stop.kind, '★ 回 success 会让模型以为已经停了').toBe('error')
+    if (stop.kind === 'error') {
+      expect(stop.message).toContain('agent-不存在')
+      expect(stop.message).toContain('没有 id 为')
+    }
   })
 })
 

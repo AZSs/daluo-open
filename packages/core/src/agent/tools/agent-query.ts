@@ -21,10 +21,32 @@ export const subagentStopTool: Tool = {
     required: ['agent_id'],
   },
   async run(input) {
-    const agentId = input.agent_id as string
+    if (typeof input.agent_id !== 'string' || input.agent_id.trim() === '') {
+      return { kind: 'error', message: `${SUBAGENT_STOP}: agent_id 必须是非空字符串（形如 \`agent-3\` 或 ${TASK_LIST} 里看到的 \`subagent:agent-3\`）` }
+    }
+    /**
+     * **认 `${TASK_LIST}` 里的 `subagent:` 前缀**（`U-31`，跨工具契约）：`${TASK_LIST}` 把异步子代理显示成
+     * `subagent:<id>`（`subagent.ts` 的说明也这么教模型），而本工具只认裸 id ⇒ 模型照着看来的
+     * 字符串调用会得到「不存在」。与 `task_stop` 认 `bash:` 前缀是同一条口径：**同一个东西，
+     * 展示形态与输入形态对不上就是断链**。
+     */
+    const agentId = input.agent_id.trim().replace(/^subagent:/u, '')
     const registry = asyncAgentRegistry()
     const { stopped } = registry.stop(agentId)
-    if (!stopped) return { kind: 'success', output: `(子代理 ${agentId} 不存在或已非运行中)` }
+    /**
+     * **没停到就是 error，不是 success**（`U-31`）：原来回 `{kind:'success', output:'(不存在或已非运行中)'}`
+     * —— 模型看到 success 会以为已经停了。`task_stop` 在 `U-18` 已经改成「说清当前状态」，
+     * 这里跟它对齐（`subagent_stop` 的「不存在」与「已经停了」本该分开说）。
+     */
+    if (!stopped) {
+      const 现有 = registry.get(agentId)
+      return {
+        kind: 'error',
+        message: 现有 === undefined
+          ? `${SUBAGENT_STOP}: 没有 id 为 ${agentId} 的子代理（用 ${TASK_LIST} 看当前有哪些；异步子代理的 id 形如 \`agent-3\`）`
+          : `${SUBAGENT_STOP}: 子代理 ${agentId} 当前不是运行中（状态 ${现有.status}），没有可停的`,
+      }
+    }
     // 停止不只是「关掉」：被打断前最后一轮回复是子代理**已经付过费**的产出（spec/async-subagent.md
     // 2026-10-31 演进节）。读子会话日志把它交回主代理——但必须标注**未完成、未经验证**，
     // 否则它会被当成最终答复复用（踩「完成判据」的红线）。

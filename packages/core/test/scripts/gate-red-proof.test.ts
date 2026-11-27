@@ -181,7 +181,10 @@ describe('闸：闸的闸（G10-13）', () => {
 
   it('★ G2 主证：注册表里**每一条**违规夹具都真的红（退出码 == 声明的违规码）', async () => {
     expect(闸们.length).toBe(下限)
-    expect(await 真跑红(闸们)).toEqual([])
+    // **把每条结果展开进消息**（`U-31`）：`toEqual([])` 只印 `{ kind: 'false-positive', …(1) }`，
+    // 看不出是哪条闸、也看不出它吐了什么 —— 负载下偶发时等于没有信息。
+    const 红 = await 真跑红(闸们)
+    expect(红, `有 ${String(红.length)} 条闸的红证明不成立：\n${JSON.stringify(红, null, 2)}`).toEqual([])
     // 非空洞：只把**一条**的声明改掉 ⇒ 必须被抓到。否则上面那句 `[]` 可能出自一个
     // 「永远返回空」的假判定（这种假过正是本片要防的）。
     const 一条 = { ...(闸们.find((记) => 记.脚本 === 'scripts/check-erasable.ts') as 闸记载), 违规退出码: 3 }
@@ -198,7 +201,9 @@ describe('闸：闸的闸（G10-13）', () => {
 
   it('真树下绿 + 自报读数（真跑全部闸）', () => {
     const { 码, 输出 } = 跑闸()
-    expect(码).toBe(0)
+    // **把输出带进断言消息**（`U-31`）：这条红过一次却说不清是哪条闸红的（输出没进消息）。
+    // 负载下偶发时，消息里必须有那条闸的名字与 `[red-missing]`/`[false-positive]`，否则只能靠猜。
+    expect(码, `check:gates 在真树上没绿：\n${输出}`).toBe(0)
     expect(输出).toContain('已核')
     expect(输出).toContain('个闸')
   }, 180_000)

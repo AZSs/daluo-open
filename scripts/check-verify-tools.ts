@@ -449,7 +449,7 @@ async function main(): Promise<void> {
   for (const 检 of 检查们) {
     let r: 判定
     /** 时序敏感的最多试 3 次（第 1 次 + 重试 2 次）；其余只试一次。 */
-    const 上限 = 检.可重试 === true ? 3 : 1
+    const 上限 = 检.可重试 === true ? 5 : 1
     for (let 第 = 1; ; 第 += 1) {
       try {
         r = await 检.跑(根)
@@ -458,7 +458,8 @@ async function main(): Promise<void> {
       }
       const 失败 = '通过' in r && !r.通过
       if (!失败 || 第 >= 上限) break
-      await new Promise<void>((res) => setTimeout(res, 400))
+      // **退避递增**：并发 25 个闸时负载会持续几十秒，固定 400ms 不够（U-31 实测仍偶发红）
+      await new Promise<void>((res) => setTimeout(res, 400 * 第))
     }
     // **故障注入**（只给闸的自我验证用）：把指定那条强制判失败，证明这闸真能红
     if (fault !== undefined && 检.id === fault) r = { 通过: false, 证据: `（故障注入：--fault=${fault}）` }

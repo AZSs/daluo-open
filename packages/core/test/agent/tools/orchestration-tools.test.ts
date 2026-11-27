@@ -13,6 +13,7 @@ import { createSessionReadTool } from '../../../src/agent/tools/session-read.ts'
 import { bashTool } from '../../../src/agent/tools/bash.ts'
 import { openFileTool } from '../../../src/agent/tools/open-file.ts'
 import { writeFileTool } from '../../../src/agent/tools/write-file.ts'
+import { subagentStopTool } from '../../../src/agent/tools/agent-query.ts'
 
 /**
  * **编排类工具面**（`P2`，spec/tools.md「工具清单」）：worktree（并行隔离）/ notify（提醒人）/
@@ -288,5 +289,36 @@ describe('[AC-47] worktree：回显路径能直接喂回 remove（U-27）', () =
     const r = await t.run({ action: 'remove', path: '/etc' })
     expect(r.kind).toBe('error')
     if (r.kind === 'error') expect(r.message).toContain('只删本仓')
+  })
+})
+
+// **`U-31` 跨工具契约收尾**：`task_list` 把异步子代理显示成 `subagent:<id>`（`subagent.ts` 也这么教模型），
+// 而 `subagent_stop` 原来只认裸 id、且「没停到」也回 success —— 与 `task_stop` 的 U-18 修法不一致。
+describe('[AC-53] subagent_stop 认 `subagent:` 前缀 + 没停到是 error（U-31）', () => {
+  it('★ 空 / 非字符串 agent_id ⇒ 报错（不是 success）', async () => {
+    for (const v of ['', '   ', 123]) {
+      const r = await subagentStopTool.run({ agent_id: v })
+      expect(r.kind, `agent_id=${String(v)}`).toBe('error')
+    }
+  })
+
+  it('★ 不存在 / 已非运行中 ⇒ **error 并说清**（修前是 success「不存在或已非运行中」）', async () => {
+    const r = await subagentStopTool.run({ agent_id: 'subagent:不存在-xyz' })
+    expect(r.kind, '★ 回 success 会让模型以为已经停了').toBe('error')
+    if (r.kind === 'error') expect(r.message).toContain('不存在-xyz')
+  })
+
+  it('★ 带 `subagent:` 前缀与裸 id **同样解析**（前缀剥掉后去找）', async () => {
+    // 两个都指向同一个不存在的 id ⇒ 报错里点名的 id 应当一致（说明前缀被剥掉了，不是当成另一个 id）
+    const a = await subagentStopTool.run({ agent_id: 'chr-9' })
+    const b = await subagentStopTool.run({ agent_id: 'subagent:chr-9' })
+    expect(a.kind).toBe('error')
+    expect(b.kind).toBe('error')
+    if (a.kind === 'error' && b.kind === 'error') {
+      // **两条消息必须逐字相同**：前缀被剥掉后找的是同一个 id。只差一层 `subagent:` 的字符串
+      // 也能让 `toContain('chr-9')` 通过 —— 那种判据钉不住「剥前缀」这件事实（变异实测变绿）。
+      expect(b.message, '★ 带前缀与裸 id 应当解析成同一个 id').toBe(a.message)
+      expect(b.message).toContain('没有 id 为 chr-9')
+    }
   })
 })
