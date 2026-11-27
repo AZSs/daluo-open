@@ -257,9 +257,17 @@ function bashInput(
   cwd: string,
   opts?: { readOnly?: boolean },
 ): Record<string, unknown> {
+  /**
+   * **模型传的 cwd 被覆盖时要留痕**（`U-10`，2026-11-27 真机探针）：
+   * 执行基点归会话（`G3-43`），模型填的 `cwd` 一律被覆盖 —— 但**一声不响地覆盖**会让它以为命令
+   * 跑在了 `/tmp/x`，实际落在会话目录（`bash({command:'> file', cwd:'/tmp/x'})` 会静默写到别处）。
+   * 这里把「原本想在哪跑」记进一个内部字段，由 bash 工具**如实说一句**。
+   */
+  const 模型cwd = typeof input.cwd === 'string' && input.cwd !== '' ? input.cwd : undefined
   return {
     ...input,
     cwd,
+    ...(模型cwd !== undefined && 模型cwd !== cwd ? { cwd被覆盖: 模型cwd } : {}),
     ...(config.enableBashSandbox ? { sandbox: 沙箱规格(config.cwd, config.readOnlyRoots, opts) } : {}),
   }
 }

@@ -20,8 +20,7 @@ import {
   unverifiableDeclarations,
   DEFAULT_COMPLETION_NUDGES,
   DEFAULT_VERIFY_PATTERNS,
-  type VerificationTools,
-} from '../../../src/session/scheduler/steps/completion-guard.ts'
+  type VerificationTools, nudgeText } from '../../../src/session/scheduler/steps/completion-guard.ts'
 import type { Goal, SessionEvent } from '../../../src/session/event/schema.ts'
 
 /**
@@ -278,7 +277,7 @@ describe('inspectVerification（本轮证据核验）', () => {
     const v = inspectVerification(log.snapshot(), TOOLS)
     expect(v).toMatchObject({ mutated: true, blocked: true })
     expect(inspectCompletion({ events: log.snapshot(), goal: log.state.goal, planMode: false, verification: TOOLS }))
-      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: false, falseGreenVerification: 0, unverifiedClaimed: false, independentMissing: false, 改动规模: { files: 1, lines: 0, small: false } })
+      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: false, falseGreenVerification: 0, pipedVerification: 0, unverifiedClaimed: false, independentMissing: false, 改动规模: { files: 1, lines: 0, small: false } })
   })
 })
 
@@ -340,7 +339,7 @@ describe('inspectCompletion（两条契约合成）', () => {
     await a.mutation('c1', 'edit', { path: '/p/src/a.ts' })
     // **未注入 verification ⇒ 不核验证据、也不该有 `改动规模`**（那是核验结果的读数）
     expect(inspectCompletion({ events: log.snapshot(), goal: undefined, planMode: false }))
-      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: false, falseGreenVerification: 0, unverifiedClaimed: false, independentMissing: false })
+      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: false, falseGreenVerification: 0, pipedVerification: 0, unverifiedClaimed: false, independentMissing: false })
   })
 
   it('两条都不满足 → 同时报（改过文件 + 目标活跃）——**目标模式开着**才有 goalActive', async () => {
@@ -348,7 +347,7 @@ describe('inspectCompletion（两条契约合成）', () => {
     await a.goal('active')
     await a.mutation('c1', 'edit', { path: '/p/src/a.ts' })
     expect(inspectCompletion({ events: log.snapshot(), goal: log.state.goal, planMode: false, goalMode: true, verification: TOOLS }))
-      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: true, verificationMissing: true, falseGreenVerification: 0, unverifiedClaimed: false, independentMissing: false, 改动规模: { files: 1, lines: 0, small: false } })
+      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: true, verificationMissing: true, falseGreenVerification: 0, pipedVerification: 0, unverifiedClaimed: false, independentMissing: false, 改动规模: { files: 1, lines: 0, small: false } })
     // **对照**：不传 goalMode（缺省关）⇒ 同一份日志里 goalActive 为 false（关掉就是不催表态）
     expect(inspectCompletion({ events: log.snapshot(), goal: log.state.goal, planMode: false, verification: TOOLS }).goalActive).toBe(false)
   })
@@ -552,14 +551,14 @@ describe('目标模式（**用户显式开启**，缺省关）：只在有活跃
 describe('describeUnconfirmed（写进返回文本的说明）', () => {
   it('完成未被确认时点名原因与补救动作', () => {
     const goal: Goal = { goalId: 'g1', objective: '实现 divide', status: 'active' }
-    const text = describeUnconfirmed({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: true, verificationMissing: true, falseGreenVerification: 0, unverifiedClaimed: false, independentMissing: false }, goal)
+    const text = describeUnconfirmed({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: true, verificationMissing: true, falseGreenVerification: 0, pipedVerification: 0, unverifiedClaimed: false, independentMissing: false }, goal)
     expect(text).toContain('实现 divide')
     expect(text).toContain('status=completed')
     expect(text).toContain('完成未被确认')
   })
 
   it('只有验证缺失时也如实说明', () => {
-    const text = describeUnconfirmed({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: true, falseGreenVerification: 0, unverifiedClaimed: false, independentMissing: false }, undefined)
+    const text = describeUnconfirmed({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: true, falseGreenVerification: 0, pipedVerification: 0, unverifiedClaimed: false, independentMissing: false }, undefined)
     expect(text).toContain('未检测到')
     expect(text).toContain('验证')
   })
@@ -635,7 +634,7 @@ describe('自述未验证 → 未确认完成（A2b-4：免责变待办）', () 
     const c = inspectCompletion({ events: log.snapshot(), goal: undefined, planMode: false, verification: TOOLS, actionTools: ACTIONS })
     expect(c.unverifiedClaimed).toBe(true)
     expect(inspectCompletion({ events: log.snapshot(), goal: undefined, planMode: false, verification: TOOLS, actionTools: ACTIONS }))
-      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: false, falseGreenVerification: 0, unverifiedClaimed: true, independentMissing: false, 改动规模: { files: 0, lines: 0, small: false } })
+      .toEqual({ denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false, verificationMissing: false, falseGreenVerification: 0, pipedVerification: 0, unverifiedClaimed: true, independentMissing: false, 改动规模: { files: 0, lines: 0, small: false } })
   })
 
   it('文本自述未验证但**已跑过**成功验证 → 不触发（自述被证据覆盖）', async () => {
@@ -1023,5 +1022,124 @@ describe('小改动豁免独立验证（2026-11-27）', () => {
     )
     expect(inspectVerification(e, { ...工具, smallEditLines: 0 }).smallChange).toBe(false)
     expect(inspectCompletion({ events: e, goal: undefined, planMode: undefined, verification: { ...工具, smallEditLines: 0 } }).independentMissing).toBe(true)
+  })
+})
+
+/**
+ * **管道式验证不算证据**（`U-10` 第二轮审查 P1）：`$?` 只反映末段，
+ * `npm test | tail -3` 里测试失败也会报 0 —— 把它当通过就是**把失败当成功**。
+ */
+describe('[AC-7] 管道式验证不算通过（U-10 二轮）', () => {
+  const 工具: VerificationTools = { mutationTools: ['edit'], writeTools: ['write_file'], bashTool: 'bash' }
+  const 事件 = (...xs: SessionEvent[]): SessionEvent[] => xs as SessionEvent[]
+  const 调用 = (id: string, toolName: string, input: unknown, seq: number): SessionEvent =>
+    ({ seq, ts: '', type: 'message/assistant', role: 'assistant', content: [{ type: 'tool-call', toolCallId: id, toolName, input }] }) as unknown as SessionEvent
+  const 结果 = (id: string, seq: number, output: unknown = 'ok'): SessionEvent =>
+    ({ seq, ts: '', type: 'tool/result', toolCallId: id, output }) as unknown as SessionEvent
+
+  const 改动与验证 = (验证命令: string) =>
+    事件(
+      调用('c1', 'edit', { path: '/w/a.ts', old_string: 'a', new_string: 'b' }, 1),
+      结果('c1', 2),
+      调用('c2', 'bash', { command: 验证命令 }, 3),
+      结果('c2', 4),
+    )
+
+  it('★ `npm test | tail -3`（exit 0）⇒ **不算** verifiedBy，且报 pipedRuns', () => {
+    const v = inspectVerification(改动与验证('npm test | tail -3'), 工具)
+    expect(v.verifiedBy, '★ 管道命令不许当验证证据').toBeUndefined()
+    expect(v.pipedRuns, '要点名有几条管道式验证').toBe(1)
+  })
+
+  it('对照组：不带管道的 `npm test` 照旧算验证（别把这条修成一律不算）', () => {
+    const v = inspectVerification(改动与验证('npm test'), 工具)
+    expect(v.verifiedBy).toBe('npm test')
+    expect(v.pipedRuns).toBeUndefined()
+  })
+
+  it('★ `bash -c \'npm test | tail\'` 也认得出来（引号里的管道同样是管道）', () => {
+    const v = inspectVerification(改动与验证(`bash -c 'npm test | tail -3'`), 工具)
+    expect(v.verifiedBy).toBeUndefined()
+    expect(v.pipedRuns).toBe(1)
+  })
+
+  it('★ 提醒文案要点名「管道」并给出「去掉管道重跑」（否则模型会重跑同一条）', () => {
+    const 文本 = describeUnconfirmed({
+      denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false,
+      verificationMissing: true, falseGreenVerification: 0, pipedVerification: 1,
+      unverifiedClaimed: false, independentMissing: false,
+    }, undefined)
+    expect(文本).toContain('管道')
+    expect(文本).toContain('末段')
+  })
+})
+
+/** **接线判据**（第三轮审查 P1-C）：`pipedRuns` 要真的从核验传到条件、再传到提醒文案。 */
+describe('[AC-11] 管道读数的接线（U-10 三轮）', () => {
+  const 工具: VerificationTools = { mutationTools: ['edit'], writeTools: ['write_file'], bashTool: 'bash' }
+  const 事件 = (...xs: SessionEvent[]): SessionEvent[] => xs as SessionEvent[]
+  const 调用 = (id: string, toolName: string, input: unknown, seq: number): SessionEvent =>
+    ({ seq, ts: '', type: 'message/assistant', role: 'assistant', content: [{ type: 'tool-call', toolCallId: id, toolName, input }] }) as unknown as SessionEvent
+  const 结果 = (id: string, seq: number, output: unknown = 'ok'): SessionEvent =>
+    ({ seq, ts: '', type: 'tool/result', toolCallId: id, output }) as unknown as SessionEvent
+
+  const 序列 = (验证命令: string) =>
+    事件(
+      调用('c1', 'edit', { path: '/w/a.ts', old_string: 'a', new_string: 'b' }, 1),
+      结果('c1', 2),
+      调用('c2', 'bash', { command: 验证命令 }, 3),
+      结果('c2', 4),
+    )
+
+  it('★ `inspectCompletion` 把 pipedRuns 传成 `pipedVerification`（上面的核验 → 下面的条件）', () => {
+    const c = inspectCompletion({ events: 序列('npm test | tail -3'), goal: undefined, planMode: undefined, verification: 工具 })
+    expect(c.pipedVerification, '★ 核验里有 1 条管道 ⇒ 条件里必须是 1').toBe(1)
+    expect(c.verificationMissing, '管道不算验证 ⇒ 仍是「没验」').toBe(true)
+  })
+
+  it('★ 提醒文案（纠正消息那份）也点名管道 —— 只写进 describeUnconfirmed 不算（模型看的是这条）', () => {
+    const 文本 = nudgeText({
+      denialLoop: false, denial: { consecutive: 0, total: 0 }, goalActive: false,
+      verificationMissing: true, falseGreenVerification: 0, pipedVerification: 1,
+      unverifiedClaimed: false, independentMissing: false,
+    }, undefined)
+    // **两处都要钉**：`parts`（说明为什么不算）与 `actions`（怎么改）。只断言「含『管道』」会被
+    // actions 里的「去掉管道」蒙过去 —— 第三轮审查就是这么发现「删掉 parts 段仍全绿」的。
+    expect(文本, '要说明为什么不算（退出码只反映末段）').toContain('末段')
+    expect(文本, '要给「去掉管道重跑」这条路').toContain('去掉管道')
+  })
+})
+
+/**
+ * **超时转后台不算验证通过**（第四轮审查 P1）：它 `kind: 'success'` + 一段文案，
+ * 而 `isGenuinePass` 只看「不是失败 + 无否定码 + 无假绿」⇒ 会把它记成「验过了」。
+ * 命令**没跑完**，测试完全可能最后失败 —— 必须让判定层看得见（结构化 `handedOff`）。
+ */
+describe('[AC-14] 超时交接不算验证（U-10 四轮）', () => {
+  const 工具: VerificationTools = { mutationTools: ['edit'], writeTools: ['write_file'], bashTool: 'bash' }
+  const 事件 = (...xs: SessionEvent[]): SessionEvent[] => xs as SessionEvent[]
+  const 调用 = (id: string, toolName: string, input: unknown, seq: number): SessionEvent =>
+    ({ seq, ts: '', type: 'message/assistant', role: 'assistant', content: [{ type: 'tool-call', toolCallId: id, toolName, input }] }) as unknown as SessionEvent
+
+  it('★ `handedOff: true` 的结果**不产生** verifiedBy（哪怕 output 是成功串、无否定码）', () => {
+    const e = 事件(
+      调用('c1', 'edit', { path: '/w/a.ts', old_string: 'a', new_string: 'b' }, 1),
+      { seq: 2, ts: '', type: 'tool/result', toolCallId: 'c1', output: 'ok' } as unknown as SessionEvent,
+      调用('c2', 'bash', { command: 'npm test' }, 3),
+      // 关键：不是 error、没有 exitSemantics、没有 falseGreen，但**没跑完**
+      { seq: 4, ts: '', type: 'tool/result', toolCallId: 'c2', output: '超时转后台 task-1', handedOff: true } as unknown as SessionEvent,
+    )
+    const v = inspectVerification(e, 工具)
+    expect(v.verifiedBy, '★ 交接后台 ≠ 验证通过').toBeUndefined()
+  })
+
+  it('对照组：不带 handedOff 的同形结果照旧算通过（别把它修成一律不认）', () => {
+    const e = 事件(
+      调用('c1', 'edit', { path: '/w/a.ts', old_string: 'a', new_string: 'b' }, 1),
+      { seq: 2, ts: '', type: 'tool/result', toolCallId: 'c1', output: 'ok' } as unknown as SessionEvent,
+      调用('c2', 'bash', { command: 'npm test' }, 3),
+      { seq: 4, ts: '', type: 'tool/result', toolCallId: 'c2', output: 'ok' } as unknown as SessionEvent,
+    )
+    expect(inspectVerification(e, 工具).verifiedBy).toBe('npm test')
   })
 })

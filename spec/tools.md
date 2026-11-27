@@ -442,12 +442,42 @@ plan 期间放行 / PS 分支退回 bash 扫描之后 / 不脱敏 env / 去掉 `
 每 chunk 独立 `toString()` ⇒ CJK/emoji 被切时两边都成 U+FFFD（实测 30 万「中」字里 70 个替换符）。
 修法：前台与后台都改用 `StringDecoder`（把不完整的多字节尾巴留到下一个 chunk）。
 
-### 未修（如实记，已入 TODO）
+### 第二轮至第四轮对抗审查的产出（同一项 `U-10`）
 
-| 缺陷 | 为什么没现在修 |
+审阅者是 Claude Code（真跑探针，不是读代码）。每修一组都让它复测一次，四轮共挖出 **20+ 条**真缺陷。
+下面按「修了什么 / 判据怎么钉的」记，**不按轮次记**（轮次只是过程）。
+
+**已修（每一条都有能变红的判据）**
+
+| 缺陷 | 修法 | 变异验证 |
+|---|---|---|
+| `task_stop` 后忽略 SIGTERM 的孙进程仍活着（P0） | 杀之前拍子孙快照 + SIGKILL 无条件补刀（不看已清掉的账本） | 红 |
+| `2>&1` / `&>` 里的 `&` 被当段分隔符 | 重定向里的 `&` 不算分隔符（`&&`/裸 `&` 仍是） | 红 |
+| wrapper 带值选项没跳（`timeout -s KILL` 认成 `KILL`） | 六个透明 wrapper 各一张带值选项表 | 红 |
+| spawn 失败 / 信号退出伪装成 `exit code:` | 三分类：没能启动（ENOENT/ENOTDIR/ARG_MAX）· 被信号 SIGxxx 终止 · 退出码 N | 红 |
+| 多字节在 chunk 边界被切断（静默数据损坏） | 前台与后台都改 `StringDecoder` | 红 |
+| **管道式验证被当成验证通过**（`npm test \| tail` 里失败也报 0） | `hasUnquotedPipe` + 完成门跳过 + `pipedRuns` 计数 + 提醒文案 | 红 |
+| 表内命令的**真错误**被当成否定答案（非 git 目录的 `git diff --quiet`） | `interpretNonZeroExit` 接 stderr，**只对 git** 认行首 `fatal:`/`error:` | 红 |
+| 后台把**合并输出**当 stderr | 后台单独攒 `stderr累计`（与前台同口径） | 红 |
+| 后台 stderr **不进 `output`**（纯 stderr 失败显示「(无输出)」） | `appendErr` 同时写 `output` | 红 |
+| 长 stderr 的**滑窗裁掉早期硬错** | sticky `硬错样本`（首条命中的硬错行永远带着） | 红 |
+| **超时交接被当成验证通过** | 事件新增 `handedOff: true`；`isGenuinePass` 拒收 | 红 |
+| 引号里的真实管道漏判（`bash -c '…|…'` / `$(…)` / 反引号） | `hasUnquotedPipe` 认这三种；`-c` 只认 shell 名（`grep -c 'a|b'` 不误判） | 红 |
+| `sandbox.readOnly` 单独给出 ⇒ **静默失效**（fail-open） | fail loud 并点明缺 `workspace` | 红 |
+| 后台 + 非法 workspace ⇒ **抛异常**（前台是 error result） | 沙箱装配 try 住，返回 error | 红 |
+| 后台读 stdin 的命令**永远等不到 EOF** | `stdio: ['ignore','pipe','pipe']`（与前台对齐） | 红 |
+| 超时文案说「已超过 **0s**」+ 不说「超时」 | 点名 `⏱ 超时（300ms…）` + 明说「这条命令**没有跑完**」 | 红 |
+| 模型传的 `cwd` 被 policy **静默覆盖** | policy 记 `cwd被覆盖`，bash 在结果里如实说一句 | 红 |
+| 波次门与完成门**不同源**（管道只在完成门被拒） | `evaluateWaveGate` 同样拒管道（同一条判据的第二个调用点） | 红 |
+
+**仍未修（如实记，都在 TODO 的 `U-10` 里，各有理由）**
+
+| 缺陷 | 为什么 |
 |---|---|
-| **管道退出码取末段**（`npm test \| tail` 里 npm 失败仍是 0） | bash 语义就是如此；该改的是**完成门**（拒收带未加引号 `\|` 的验证命令），是另一处决策点 |
-| **模型传的 `cwd` 被 policy 静默覆盖** | 与 `tool.ts:85` 的口径（「cwd 不进 parameters」）冲突，删参数还是改 policy 需要拍板 |
-| 沙箱归因三缺口（禁网失败没归因 / 后台不归因 / readOnly 建议是错的） | 要按档位换文案，改动面比前四条大 |
-| 生产路径超时**转后台返回 success**（与 `spec/tools.md:71,93` 冲突） | 两份 spec 各说各话（`bash-background.md` 的 G2-18 说这是有意的）—— 需要拍板 |
-| 后台命令读 stdin 永远等不到 EOF / `readOnly` 无 workspace 时被静默忽略 / 后台 + 非法 workspace 直接 throw / `git diff --quiet` 在非 repo 里判「有差异」 | 都是真坑，但影响面小、优先级低于上面 |
+| 管道门只治 `|`，同类「退出码不可信」还有 `;` / `||` / 裸 `&`（`test -f x; echo done` 会算通过） | 判据从「有没有管道」扩成「有没有掩盖退出码的运算符」会连带把 `a; b` 这类**正常**写法也拒掉；需要先想清口径（`&&` 是安全的），属独立决策 |
+| `-lc` / `-ec` / `eval` / `ssh host '…|…'` 里的管道漏判 | 与上一条同族；`-c` 只认 shell 名是为了不误伤 `grep -c`，再放宽要更细的语法判断 |
+| 交接（adopt）丢了**超时前**的 stderr 判定 | 前后台同语义在这条路径上仍破（实测：`fatal:` 在前台判 error、交接后判 completed）；要改 `process-group` 交接时把已收的 stderr 传出去 |
+| `cwdNote` 只覆盖普通前台路径（**后台启动 / 超时转后台 / plan 模式放行支**仍静默） | 三处出口都要接，改动面比一条 note 大 |
+| `wave-gate` 与 `completion-guard` 各维护一份 shell `-c` 正则 | 会漂；应收成一份 |
+| 后台合并输出**无段头**（stdout/stderr 交错顺序不保证） | 诊断时读不出哪段是谁的 |
+

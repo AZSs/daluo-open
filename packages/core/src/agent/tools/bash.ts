@@ -146,6 +146,20 @@ export const bashTool: Tool = {
      * 缺省仍然禁网——放开之后模型写的命令能外发数据、能下任意代码，必须是显式选择。
      */
     const 允许出网 = useSandbox && process.env.DALUO_SANDBOX_NETWORK === '1'
+    /**
+     * **`readOnly` 单独给出必须 fail loud**（`U-10` 第三轮审查 P2）：第一版 `useSandbox` 只要求
+     * `workspace` 非空 ⇒ 只给 `{readOnly:true}`（没给 workspace）时沙箱**根本不装**，
+     * 命令照写不误（实测 `echo X > f` → `CREATED`）—— 这是 **fail-open**：
+     * 调用方以为自己在只读档里，实际是全权。`readOnly` 是**约束**，约束没生效必须说，不能静默降级。
+     */
+    if (sandboxReadOnly && !useSandbox) {
+      return {
+        kind: 'error',
+        message:
+          'sandbox.readOnly=true 但没有给 sandbox.workspace ⇒ 沙箱无从安装（只读约束会**静默失效**）。'
+          + '请同时给 workspace（它是写白名单/边界根），或去掉 readOnly 明确按全权跑。',
+      }
+    }
     const 通道 = (input as unknown as { 命令通道?: 命令通道 }).命令通道
     /**
      * 会话归属（`N-01`）：后台任务是**进程内共享**的，完成通知必须只发给它该去的会话——
@@ -161,7 +175,17 @@ export const bashTool: Tool = {
       // **后台也要 source 快照**（第二轮审查 P1-4：前后台行为不该漂）；生成放在起进程之前
       const 后台快照 = await 准备快照(cwd)
       const 后台命令 = 后台快照.path === undefined ? command : snapshotPrelude(后台快照.path) + command
-      const launch = useSandbox ? await sandboxLaunch(sandboxWs!, { readOnly: sandboxReadOnly, ...(sandboxRoots ? { readOnlyRoots: sandboxRoots } : {}), ...(允许出网 ? { allowNetwork: true } : {}) }) : undefined
+      /**
+       * **后台的沙箱装配也要 try**（`U-10` 第三轮审查 P2）：`sandboxLaunch` 会因工作区路径含
+       * 引号/控制字符之类**直接 throw**，而前台那条在 `try` 里 ⇒ 返回 error result。
+       * 后台这条原来在 try 外 ⇒ 整个工具调用**抛异常**（上层看到的是崩溃而不是一条可读错误）。
+       */
+      let launch: Awaited<ReturnType<typeof sandboxLaunch>> | undefined
+      try {
+        launch = useSandbox ? await sandboxLaunch(sandboxWs!, { readOnly: sandboxReadOnly, ...(sandboxRoots ? { readOnlyRoots: sandboxRoots } : {}), ...(允许出网 ? { allowNetwork: true } : {}) }) : undefined
+      } catch (error) {
+        return { kind: 'error', message: `沙箱装配失败（这条命令**没有执行**）：${error instanceof Error ? error.message : String(error)}` }
+      }
       // fail-closed 门（spec/sandbox.md 演进节）：REQUIRE 开着而本次没有沙箱 ⇒ 拒（含「档位没要」那种）
       const refuse = sandboxRefusal(launch ?? { kind: 'none' })
       if (refuse !== undefined) return { kind: 'error', message: refuse }
@@ -263,10 +287,21 @@ export const bashTool: Tool = {
         return {
           kind: 'success',
           output: [
-            `已超过 ${Math.round(timeoutMs / 1000)}s 还没结束 ⇒ **转后台**：${已转后台.taskId}`,
-            `（用 ${TASK_LIST} task=bash:${已转后台.taskId} 查最新输出 / ${TASK_STOP} ${已转后台.taskId} 停止；进程仍在跑）`,
+            /**
+             * **超时要说「超时」，秒数要真**（`U-10` 第三轮审查）：第一版写「已超过 0s」——
+             * `Math.round(300/1000)` 把 100–499ms 的超时说成 0 秒（假读数）；而且只说「转后台」，
+             * 模型会以为**命令成功了**。这里两件都修：点名 timeout，秒数按毫秒/秒自适应。
+             */
+            `⏱ **超时**（${timeoutMs < 1000 ? `${String(timeoutMs)}ms` : `${String(Math.round(timeoutMs / 1000))}s`} 到点还没结束）⇒ **已转后台**：${已转后台.taskId}`,
+            `（这条命令**没有跑完**；进程仍在跑。用 ${TASK_LIST} task=bash:${已转后台.taskId} 查最新输出 / ${TASK_STOP} ${已转后台.taskId} 停止）`,
             ...(已有 ? [`[超时前已收到的输出]\n${已有}`] : []),
           ].join('\n') + 备份说明,
+          /**
+           * **结构化事实**（`U-10` 第四轮审查 P1）：`kind: 'success'` + 这段文案 会让完成门误判成
+           * 「验证通过」（`isGenuinePass` 只看「不是失败 + 无否定码 + 无假绿」）。而超时转后台的
+           * 命令**没跑完**，测试完全可能最后失败 ⇒ 必须让判定层看得见这件事。
+           */
+          handedOff: true,
         }
       }
       // **假绿检测**（G5-48 / P0-04）：退出码 0 不等于验过——`npx vitest run --passWithNoTests` 一条
@@ -277,7 +312,7 @@ export const bashTool: Tool = {
       结局 = { 退出码: 0 }
       return {
         kind: 'success',
-        output: 正文 + sandboxNotes(正文) + 备份说明,
+        output: 正文 + cwdNote() + sandboxNotes(正文) + 备份说明,
         ...(假绿 === undefined ? {} : { falseGreen: 假绿 }),
         /**
          * 结构化载荷（`X-01`，spec/tool-result-data.md）：工具卡的摘要该显示「退出码 0 · 42 行输出」，
@@ -297,7 +332,7 @@ export const bashTool: Tool = {
       // `typeof command === 'string'` 守卫：直调 run 的路径（测试/嵌入方）可能没给 command，
       // 而 catch 支里再抛一次就等于「失败路径崩了」——工具错误必须是**结果**。
       if (e.killed !== true && typeof e.code === 'number' && typeof command === 'string') {
-        const verdict = interpretNonZeroExit(command, e.code)
+        const verdict = interpretNonZeroExit(command, e.code, e.stderr ?? '')
         if (verdict.class === 'negative') {
           const 正文 = renderOutput(e.stdout ?? '', e.stderr ?? '') || '(无输出)'
           const 假绿 = detectFalseGreen(正文)
@@ -306,7 +341,7 @@ export const bashTool: Tool = {
             kind: 'success',
             // 正文保持「人话文本」形态（模型直接读得到），语义另走 event 级 `exitSemantics`——
             // 那份**不过结果预算**，超限换成 stub 也不丢（spec/session-event.md）。
-            output: `${正文}\n[exit ${e.code}：${verdict.label}]` + sandboxNotes(正文) + 备份说明,
+            output: `${正文}\n[exit ${e.code}：${verdict.label}]` + cwdNote() + sandboxNotes(正文) + 备份说明,
             exitSemantics: { code: e.code, label: verdict.label },
             ...(假绿 === undefined ? {} : { falseGreen: 假绿 }),
             /**
@@ -356,7 +391,7 @@ export const bashTool: Tool = {
           : { ...(typeof e.code === 'number' ? { 退出码: e.code } : {}) }
       return {
         kind: 'error',
-        message: (detail || (error instanceof Error ? error.message : String(error))) + sandboxNotes(detail || (error instanceof Error ? error.message : String(error))) + 备份说明,
+        message: (detail || (error instanceof Error ? error.message : String(error))) + cwdNote() + sandboxNotes(detail || (error instanceof Error ? error.message : String(error))) + 备份说明,
       }
     } finally {
       if (profilePath) await unlink(profilePath).catch(() => {}) // 清理临时 profile
@@ -376,6 +411,17 @@ export const bashTool: Tool = {
      * **三支共用**（2026-09-21 自审修正）：此前只有成功支拼这两行，否定退出码与失败支**静默丢掉**
      * 了「未在 OS 沙箱内执行」——正好是最需要知道「刚才那条命令没围栏」的场景。
      */
+    /**
+     * **cwd 被覆盖要如实说一句**（`U-10`）：policy 把执行基点钉在会话目录（`G3-43`），
+     * 模型传的 `cwd` 一律被覆盖。第一版**一声不响**地覆盖 —— 它以为命令跑在 `/tmp/x`，
+     * 实际落在会话目录（`bash({command:'> f', cwd:'/tmp/x'})` 会静默写到别处）。
+     */
+    function cwdNote(): string {
+      const 想跑的 = (input as unknown as { cwd被覆盖?: unknown }).cwd被覆盖
+      if (typeof 想跑的 !== 'string' || 想跑的 === '') return ''
+      return `\n[执行目录：你在参数里写的 cwd=${想跑的} 已被**会话工作目录**覆盖（执行基点归会话，不归单条命令）；要换目录请用 working_directory 工具]`
+    }
+
     function sandboxNotes(输出?: string): string {
       if (launch === undefined || !useSandbox) return ''
       // ①「policy 要了但本次没有」⇒ 缺口必须可见；②partial 档（unshare）⇒ 写明哪档（降级不静默）
