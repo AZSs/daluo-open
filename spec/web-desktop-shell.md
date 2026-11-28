@@ -72,6 +72,7 @@ Web 端已经能跑（React/Vite 产物由 `@daluo/server` 托管），但用户
 - AC-45：假设开第二个窗口，则它必须有自己的 `session` 分区与**独立的 host**（同一分区会让两个窗口看同一个项目）；协议注册必须发生在开窗之前；`dispose()` 幂等。
 - AC-46：假设连远端，则 ssh 隧道参数必须 `-N` + `ExitOnForwardFailure=yes` + **只绑 `127.0.0.1`**；客户端用 launch token 换 cookie 后才能读写；**token 错必须 fail loud 并收掉隧道**（不留一个挂着不用的 ssh）。
 - AC-47：假设 `remotes.json` 里有坏条目（缺目标/缺 token/端口非整数或越界**或写成字符串**），则**丢弃它**而不是画进菜单；假设清单为空，则菜单给一条不可点的占位；假设点某一条，则连的是**那一条**（不是第一条）。
+- AC-48：假设同进程有两个 host，则子代理也按归属隔离：`list({owner})` 只列自己的（+ 无归属的）、`clearFinished({owner})` 只清自己的、`/subagents/stop` 停别人的一律 **404**（按「不存在」处理，不泄漏「有这条但不归你」）。
 
 ## Solution（决策）
 
@@ -510,6 +511,19 @@ cookie 取第一段 · **真跑**：对真 server 换 cookie 并带 cookie 取 `
 **WSL：不适用，不是"待做"**。WSL 是 Windows 专属；我们只发 macOS arm64（`spec/web-desktop-shell.md`
 的 Out of Scope 已写明）。在 macOS 上做完 WSL 也没有运行环境 —— 所以它从"剩什么"里移出，
 换成一句结论。真要支持 Windows 版时再回来。
+
+#### 子代理按 host 隔离（`D-18` 收口，2026-11-28）
+
+`U-34` 审查点出的最后一块串味：`/subagents`、`/subagents/stop`、`/tasks/clear` 的子代理那一路
+仍按会话/全量、不按 host ⇒ 同一块面板里 A 能看、能停 B 的后台子代理。
+
+修法与后台任务**逐字同构**（这也说明当时该一起做）：
+- `AsyncAgentTask.owner`，在 `spawn` **唯一一处**取（`currentHost()`）—— 与 `background.spawn` 同一个教训；
+- `list({owner})` 与 `clearFinished({owner})` 口径一致：**自己的 + 无归属的**；
+- `/subagents/stop` 用「在**自己的**列表里吗」一次判定，别人的一律 404。
+
+**顺手删掉一处重复**：第一版还加了显式的 owner 比对，**被列表判定完全覆盖**（变异实测不红）⇒ 删了，
+免得同一件事有两处真相。
 
 ## 演进节（实测记录）
 

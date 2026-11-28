@@ -414,7 +414,7 @@ export function teamRoutes(deps: TeamRoutesDeps): readonly RouteDef[] {
          * 注：子代理那一路目前**还没有归属**（任务账本 `D-18` 里登记着「子代理未隔离」），
          * 所以这里只对后台任务收窄；子代理全量清是已知缺口，不是遗忘。
          */
-        return 响应(200, { cleared: backgroundRegistry().clearFinished({ owner: deps.hostOwner }) + asyncAgentRegistry().clearFinished() })
+        return 响应(200, { cleared: backgroundRegistry().clearFinished({ owner: deps.hostOwner }) + asyncAgentRegistry().clearFinished({ owner: deps.hostOwner }) })
       },
     },
     {
@@ -461,7 +461,15 @@ export function teamRoutes(deps: TeamRoutesDeps): readonly RouteDef[] {
         if (body === null) return 响应(400, { error: 'body 非 JSON', code: 'bad-request' })
         const agentId = typeof body.agentId === 'string' ? body.agentId : ''
         if (agentId === '') return 响应(400, { error: '缺 agentId', code: 'bad-request' })
-        if (asyncAgentRegistry().list().every((task) => task.agentId !== agentId)) {
+        /**
+         * **只能停自己的**（`D-18` 收口）：用「在**自己的**列表里吗」一次判定 ——
+         * 与 `/task-stop` 同一个口径（能看见的才允许操作），别人的一律按「不存在」处理
+         * （404 而不是 403：别泄漏"有这条但不归你"）。
+         *
+         * 注：第一版还加了一条显式的 owner 比对，**被这条完全覆盖**（删掉它行为不变）⇒ 已删，
+         * 免得同一件事有两处真相。
+         */
+        if (asyncAgentRegistry().list({ owner: deps.hostOwner }).every((task) => task.agentId !== agentId)) {
           return 响应(404, { error: `没有这个子智能体：${agentId}`, code: 'not-found' })
         }
         // 与 `/task-stop` 同口径：终态/不存在 → { stopped: false }（幂等，不报错）。

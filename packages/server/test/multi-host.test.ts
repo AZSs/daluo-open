@@ -309,3 +309,80 @@ describe('[AC-44] 清空：无归属的能清、别人的不能清', () => {
     }
   })
 })
+
+/**
+ * **[AC-48] 子代理也按 host 隔离（`D-18` 收口）**：与后台任务同一块面板、同一类串味。
+ * 判据钉三处：看得见 / 停得掉 / 清得掉 —— 都只对自己窗口的那一份。
+ */
+describe('[AC-48] 子代理按 host 隔离', () => {
+  it('★ `list({owner})`：自己的看得见，别人的看不见（无归属的两边都看得见）', async () => {
+    const { asyncAgentRegistry } = await import('@daluo/core/internal')
+    const 甲 = runAsHost('host-甲', () => asyncAgentRegistry().spawn(async (signal) => {
+      await new Promise<void>((r) => { signal.addEventListener('abort', () => { r() }) })
+      return { status: 'completed' as const, reply: 'done' }
+    }, 'agent-甲', '甲的活'))
+    expect(asyncAgentRegistry().list({ owner: 'host-甲' }).map((t) => t.agentId)).toContain(甲.agentId)
+    expect(asyncAgentRegistry().list({ owner: 'host-乙' }).map((t) => t.agentId)).not.toContain(甲.agentId)
+    asyncAgentRegistry().stop?.(甲.agentId)
+  })
+
+  it('★ `clearFinished({owner})` 不许清掉别人的终态子代理', async () => {
+    const { asyncAgentRegistry } = await import('@daluo/core/internal')
+    const 甲 = runAsHost('host-甲', () => asyncAgentRegistry().spawn(async () => ({ status: 'completed' as const, reply: 'ok' }), 'agent-清甲', 'x'))
+    const 乙 = runAsHost('host-乙', () => asyncAgentRegistry().spawn(async () => ({ status: 'completed' as const, reply: 'ok' }), 'agent-清乙', 'y'))
+    // 等它们跑完（终态才可清）
+    const 截止 = Date.now() + 3000
+    while (Date.now() < 截止 && [甲.agentId, 乙.agentId].some((id) => asyncAgentRegistry().get(id)?.status === 'running')) {
+      await new Promise((r) => setTimeout(r, 25))
+    }
+    const 清 = asyncAgentRegistry().clearFinished({ owner: 'host-乙' })
+    expect(清).toBeGreaterThanOrEqual(1)
+    expect(asyncAgentRegistry().get(甲.agentId), '★ 甲的终态子代理必须还在').toBeDefined()
+    expect(asyncAgentRegistry().get(乙.agentId)).toBeUndefined()
+  })
+
+  it('★ `POST /tasks/clear` 的子代理那一路也只清自己的（与后台任务同一条纪律）', async () => {
+    const { asyncAgentRegistry } = await import('@daluo/core/internal')
+    const A = await 起()
+    const B = await 起()
+    try {
+      const 甲 = runAsHost(A.hostOwner, () => asyncAgentRegistry().spawn(async () => ({ status: 'completed' as const, reply: 'a' }), 'agent-清A', 'A'))
+      const 乙 = runAsHost(B.hostOwner, () => asyncAgentRegistry().spawn(async () => ({ status: 'completed' as const, reply: 'b' }), 'agent-清B', 'B'))
+      const 截止 = Date.now() + 3000
+      while (Date.now() < 截止 && [甲.agentId, 乙.agentId].some((id) => asyncAgentRegistry().get(id)?.status === 'running')) {
+        await new Promise((r) => setTimeout(r, 25))
+      }
+      const r = await fetch(`${A.base}/tasks/clear`, { method: 'POST', headers: { cookie: A.cookie } })
+      expect(r.status).toBe(200)
+      expect(asyncAgentRegistry().get(甲.agentId), '★ A 自己的终态子代理该被清').toBeUndefined()
+      expect(asyncAgentRegistry().get(乙.agentId), '★ B 的**不许**被 A 清掉').toBeDefined()
+    } finally {
+      await A.close(); await B.close()
+    }
+  })
+
+  it('★ `/subagents/stop` 不能停别人的（404，且任务还活着）', async () => {
+    const { asyncAgentRegistry } = await import('@daluo/core/internal')
+    const A = await 起()
+    const B = await 起()
+    try {
+      const 甲 = runAsHost(A.hostOwner, () => asyncAgentRegistry().spawn(async (signal) => {
+        await new Promise<void>((r) => { signal.addEventListener('abort', () => { r() }) })
+        return { status: 'completed' as const, reply: 'done' }
+      }, 'agent-跨窗', '跨窗'))
+      const 停 = async (s: { base: string; cookie: string }): Promise<number> => {
+        const r = await fetch(`${s.base}/subagents/stop`, {
+          method: 'POST',
+          headers: { cookie: s.cookie, 'content-type': 'application/json' },
+          body: JSON.stringify({ agentId: 甲.agentId }),
+        })
+        return r.status
+      }
+      expect(await 停(B), '★ B 停 A 的子代理必须被拒').toBe(404)
+      expect(asyncAgentRegistry().get(甲.agentId)?.status).toBe('running')
+      expect(await 停(A), '★ A 自己能停').toBe(200)
+    } finally {
+      await A.close(); await B.close()
+    }
+  })
+})
