@@ -24,6 +24,7 @@ import { 关窗该怎么做 } from './close-policy.ts'
 import { 记入最近, 解析最近, 序列化最近, 窗口标题, 项目名 } from './projects.ts'
 import { 构造菜单 } from './menu.ts'
 import { 造窗口槽 } from './window-slot.ts'
+import { 造远程Host } from './remote-host.ts'
 import { 本轮结论, 关窗时的在跑, 徽标数字, 新完成, 托盘标题, 通知文案, 该弹通知, type 现场, type 轮询结论 as 轮询结论类型 } from './attention.ts'
 import { 收敛到可见屏, 读窗口状态, 写窗口状态, 窗口状态文件, type 窗口状态 } from './window-state.ts'
 import { 处理选择目录 } from './picker.ts'
@@ -184,9 +185,25 @@ async function 启动(): Promise<void> {
 
   // Finder 双击时 cwd 是 `/`；打包态退到 home（服务端再按「上次选的项目 → cwd」决定工作区）。
   const 启动目录 = 打包态 ? app.getPath('home') : process.cwd()
-  let host: Awaited<ReturnType<typeof createDesktopHost>>
+  /**
+   * **远程入口**（`D-19` 第一刀）：`DALUO_REMOTE=user@host:端口:launchToken` 时首个窗口连远端、
+   * 本地不造 host（「本地只是客户端」）。**临时入口**（UI 待做），但它是真的：
+   * 隧道 + 换 cookie + 带 cookie 请求都走 `remote-host.ts`，判据对着真 server 验过。
+   */
+  const 远程配置 = ((): { 目标: string; 远端端口: number; 令牌: string } | null => {
+    const 原文 = process.env['DALUO_REMOTE'] ?? ''
+    if (原文 === '') return null
+    const 段 = 原文.split(':')
+    if (段.length !== 3) return null
+    const 端口 = Number(段[1])
+    if (!Number.isInteger(端口) || 端口 <= 0) return null
+    return { 目标: 段[0]!, 远端端口: 端口, 令牌: 段[2]! }
+  })()
+  let host: Awaited<ReturnType<typeof createDesktopHost>> | Awaited<ReturnType<typeof 造远程Host>>
   try {
-    host = await createDesktopHost({
+    host = 远程配置 !== null
+      ? await 造远程Host({ 配置: { ...远程配置, 本地端口: 0 } })
+      : await createDesktopHost({
       cwd: 启动目录,
       env: process.env,
       webDir,

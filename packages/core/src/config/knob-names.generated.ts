@@ -48,6 +48,7 @@ export const 已知旋钮名: readonly string[] = [
   'DALUO_POWERSHELL',
   'DALUO_PROFILE',
   'DALUO_PROJECT_DOCS',
+  'DALUO_REMOTE',
   'DALUO_REPL',
   'DALUO_REPL_TIMEOUT_MS',
   'DALUO_REQUIRE_SANDBOX',
