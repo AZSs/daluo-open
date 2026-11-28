@@ -66,10 +66,12 @@ interface ThreadProps {
  * - 有挂起的提问/审批 ⇒ 「等待你确认」（别让它看起来像模型在发呆）；
  * - 长时间没有新事件 ⇒ 「已 N 秒无新输出（仍在跑，可停止）」——真挂住的证据在这里。
  */
-function 进度行(参数:
+type 进度参数 =
   | { readonly 模式: '思考'; readonly 等确认: number; readonly 静默秒: number }
   | { readonly 模式: '完成'; readonly 毫秒?: number }
-  | { readonly 模式: '终止' }) {
+  | { readonly 模式: '终止' }
+
+function 进度行(参数: 进度参数) {
   const 起点 = useRef(Date.now())
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
@@ -230,11 +232,18 @@ function 思考块({ text }: { readonly text: string }) {
 }
 
 /** 一个助手块 = 同一轮的多条助手消息（思考 / 工具调用 / 正文），只画一次头像与名字。 */
-function 助手块({ parts, model, 收尾, 改动, session, onViewChanges, onOpenFile, 分叉, onFork, forkError, 运行快照 }: {
+function 助手块({ parts, model, 收尾, 改动, session, liveText, 进度, onViewChanges, onOpenFile, 分叉, onFork, forkError, 运行快照 }: {
   readonly parts: readonly ThreadTurnData[]
   readonly model?: string
   /** 本轮已经结束（后面没有更多助手消息）：回合末尾画改动卡、允许分叉。 */
   readonly 收尾?: boolean
+  /**
+   * **流式正文**（`D-28` 的真正落点）：并进这个助手块，而不是另起一个 `.turn`——
+   * 另起一块会在收尾时消失、内容合并 ⇒ 用户看到"分成几块，结束突然合并"，进度行也会被操作行推着跳。
+   */
+  readonly liveText?: string
+  /** 进度行（思考中 / 已完成 / 已终止）：放在**正文之后、操作行之前**，收尾时原位换文案。 */
+  readonly 进度?: 进度参数
   /** 这一轮的文件改动（服务端真快照 diff）；只有回合收尾才画卡。 */
   readonly 改动?: TurnChangeTurnData
   readonly session?: string
@@ -293,6 +302,11 @@ function 助手块({ parts, model, 收尾, 改动, session, onViewChanges, onOpe
               </div>
             )
           })}
+          {liveText === undefined || liveText === '' ? null : (
+            // 不画独立光标：markdown 是块级元素，光标会被挤到下一行 ⇒ 收尾后消失、进度行上跳。
+            <div className="assistant-part">{renderMarkdown(liveText)}</div>
+          )}
+          {进度 === undefined ? null : <进度行 {...进度} />}
           {/*
             **本轮交付物行**（`D-14`）：只列 `send_file` 交付的文件。
             「改了哪些文件」由下面的 `TurnChangesCard` 负责（服务端真快照 diff），这里**不重复统计**
@@ -464,7 +478,32 @@ export function Thread({ view, loading, error, liveText, liveDropped = 0, visibl
   /** 最后一个可见块是助手吗（决定流式尾巴要不要重复画头像/名字）——`D-28`。 */
   const 末块是助手 = 分块(shown).at(-1)?.kind === 'assistant'
   /** 末尾助手块的耗时（日志时间戳算出来）；进度行「已完成 · 用时 N 秒」用它。 */
+  const 毫秒值 = (ts: string | undefined): number | undefined => {
+    if (ts === undefined) return undefined
+    const value = Date.parse(ts)
+    return Number.isNaN(value) ? undefined : value
+  }
+  const 全部块 = 分块(shown)
+  const 末块 = 全部块.at(-1)
   let 末尾耗时: number | undefined
+  {
+    let 上次用户 = 0
+    for (const b of 全部块) {
+      if (b.kind === 'user') { 上次用户 = 毫秒值(b.turn.ts) ?? 上次用户; continue }
+      if (b !== 末块) continue
+      const 末 = 毫秒值(b.parts.at(-1)?.ts)
+      if (上次用户 > 0 && 末 !== undefined && 末 > 上次用户) 末尾耗时 = 末 - 上次用户
+    }
+  }
+  /** 末尾那一块的进度行（运行中 / 已完成 / 已终止）——只在最后一块是助手时给。 */
+  const 末块进度: 进度参数 | undefined =
+    !末块是助手
+      ? undefined
+      : busy
+        ? { 模式: '思考', 等确认: questions.length, 静默秒 }
+        : view.aborted !== undefined
+          ? { 模式: '终止' }
+          : 末尾耗时 === undefined ? { 模式: '完成' } : { 模式: '完成', 毫秒: 末尾耗时 }
   const done = view.todos.filter((todo) => todo.status === 'completed').length
 
   if (turns.length === 0 && liveText === '') {
@@ -623,7 +662,7 @@ export function Thread({ view, loading, error, liveText, liveDropped = 0, visibl
           const 末条 = block.parts.at(-1)
           const 末 = 毫秒(末条?.ts)
           const 耗时值 = 上次用户 > 0 && 末 !== undefined && 末 > 上次用户 ? 末 - 上次用户 : undefined
-          if (index === 块.length - 1) 末尾耗时 = 耗时值
+
           const 下一条 = 块[index + 1]
           const 改动项 = 改动?.turns.find((item) => item.key === 用户seq)
           const 收尾 = 回合收尾(busy, 下一条)
@@ -637,6 +676,8 @@ export function Thread({ view, loading, error, liveText, liveDropped = 0, visibl
               model={view?.model}
               收尾={收尾}
               改动={改动项}
+              liveText={index === 块.length - 1 ? liveText : ''}
+              进度={index === 块.length - 1 ? 末块进度 : undefined}
               运行快照={快照}
               session={view?.session}
               onViewChanges={onViewChanges}
@@ -652,23 +693,28 @@ export function Thread({ view, loading, error, liveText, liveDropped = 0, visibl
       })()}
 
       {/*
-        **流式尾巴并进上一个助手块**（`D-28`）：原来流式文本自成一个 `.turn`（带第二份「大罗」头像/名字），
-        跑完 `liveText` 清空、内容被并进合并块 ⇒ 用户看到"分成几块，结束一下合到一块"。
-        现在：上一块是助手就**不重复画头像/名字**，看起来是同一块的续写。
+        **流式尾巴**（`D-28`）：上一块是助手时，流式正文已经**并进那个助手块**（见 `助手块` 的
+        `liveText`），这里只在"还没有助手块"（第一轮正文）时画独立的一块——
+        否则收尾时这一块消失、内容合并，用户会看到"分成几块，结束突然合并"。
       */}
-      {liveText === '' ? null : (
-        <div className={末块是助手 ? 'turn live-tail' : 'turn'}>
+      {末块是助手 || (!busy && liveText === '') ? null : (
+        <div className="turn">
           <div className="ai">
-            {末块是助手 ? null : <div className="ai-avatar g">●</div>}
+            <div className="ai-avatar g">●</div>
             <div className="ai-body">
-              {末块是助手 ? null : (
-                <div className="ai-head">
-                  <span className="ai-name">大罗</span>
-                  {view?.model === undefined ? null : <span className="ai-model">{view.model}</span>}
+              <div className="ai-head">
+                <span className="ai-name">大罗</span>
+                {view?.model === undefined ? null : <span className="ai-model">{view.model}</span>}
+              </div>
+              {liveText === '' ? null : (
+                // 与收尾后的助手块同一层壳（`.assistant-part`）：少这层会差出段落外边距，进度行跟着跳
+                <div className="assistant-part">
+                  {/* 不画独立光标：markdown 是块级元素，光标会被挤到下一行 ⇒ 收尾后消失、进度行上跳。
+                      活动指示由下面的进度行负责（同一行、位置稳定）。 */}
+                  {renderMarkdown(liveText)}
                 </div>
               )}
-              {renderMarkdown(liveText)}
-              <span className="live-cursor">▌</span>
+              {busy ? <进度行 模式="思考" 等确认={questions.length} 静默秒={静默秒} /> : null}
               {liveDropped > 0 ? (
                 <div className="muted">（有 {liveDropped} 帧增量丢失——以最终消息为准）</div>
               ) : null}
@@ -676,18 +722,6 @@ export function Thread({ view, loading, error, liveText, liveDropped = 0, visibl
           </div>
         </div>
       )}
-
-      {/*
-        **进度行**（`D-24`）：运行中「思考中」，收尾**原位**换成「已完成 · 用时 N 秒」。
-        与流式尾巴之后同一位（都在内容末尾），两种态同一 class ⇒ 位置与高度不跳。
-      */}
-      {busy
-        ? <进度行 模式="思考" 等确认={questions.length} 静默秒={静默秒} />
-        : view.aborted !== undefined
-          ? <进度行 模式="终止" />
-          : 末块是助手
-            ? <进度行 模式="完成" {...(末尾耗时 === undefined ? {} : { 毫秒: 末尾耗时 })} />
-            : null}
 
       {questions.map((ask) => <QuestionCard ask={ask} key={ask.id} onAnswer={onAnswer} />)}
       {expired.map((record) => <ExpiredAskCard record={record} key={`${record.id}-${String(record.atMs)}`} />)}

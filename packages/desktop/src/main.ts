@@ -826,10 +826,14 @@ async function 启动(): Promise<void> {
   // 冒烟（`npm run desktop:smoke`）：在真渲染进程里读 origin / React 挂载 / 服务端健康 / 桌面桥，
   // 因为「窗口起来了」不等于「页面真的挂上了、桥真的通了」。非测试环境不触发。
   if (冒烟) {
-    await new Promise<void>((resolve可见) => {
-      if (主窗口.isVisible()) { resolve可见(); return }
-      主窗口.once('ready-to-show', () => { resolve可见() })
-    })
+    await Promise.race([
+      new Promise<void>((resolve可见) => {
+        if (主窗口.isVisible()) { resolve可见(); return }
+        主窗口.once('ready-to-show', () => { resolve可见() })
+      }),
+      // 兜底：窗口一直不可见（例如停在某个原生模态上）时也要把现场交出去——否���冒烟只会"没结果"
+      new Promise<void>((r) => { setTimeout(() => { r() }, 8000) }),
+    ])
     const 结果 = await 主窗口.webContents.executeJavaScript(`(async () => {
       const 起 = Date.now()
       while (Date.now() - 起 < 8000) {
@@ -839,7 +843,14 @@ async function 启动(): Promise<void> {
       }
       const 根 = document.querySelector('#root')
       let 健康 = -1
-      try { 健康 = (await fetch('/health')).status } catch (e) { 健康 = -2 }
+      // health 在「新工作区」下会卡住（现场观察；渲染进程空闲、主进程也不忙）——加个上限，
+      // 先把现场交出去；-3 = 探针超时（与 -1 未发/ -2 抛错 区分开）
+      try {
+        健康 = await Promise.race([
+          fetch('/health').then((r) => r.status),
+          new Promise((r) => { setTimeout(() => { r(-3) }, 3000) }),
+        ])
+      } catch (e) { 健康 = -2 }
       return {
         origin: location.origin, 挂载节点: 根 ? 根.childElementCount : -1, 标题: document.title, 健康,
         href: location.href, ready: document.readyState, 脚本数: document.scripts.length,
@@ -884,6 +895,13 @@ async function 启动(): Promise<void> {
      * 用 `capturePage()`（不是系统截屏）：只截这个窗口，不受桌面其它窗口干扰。
      */
     let 截图 = ''
+    /** `--shot-send`：运行中那一张（收尾那张由后面的通用截图覆盖）。 */
+    let 截图运行 = ''
+    /**
+     * **进度行的几何证据**（`D-24`，`--shot-send`）：运行时与收尾时各量一次
+     * `getBoundingClientRect()`，用同一份数字回答"位置与高度跳没跳"——不靠肉眼。
+     */
+    let 进度行: { readonly 运行: Record<string, unknown> | null; readonly 完成: Record<string, unknown> | null } | null = null
     if (process.argv.includes('--shot')) {
       try {
         /**
@@ -924,6 +942,82 @@ async function 启动(): Promise<void> {
              })()`,
           ).catch(() => undefined)
           await new Promise((r) => setTimeout(r, 700))
+        }
+        /**
+         * **截图前真发一句话**（`--shot-send=<文本>`，只为截图/验收而存在，不改产品行为）：
+         * 在输入框里逐字写入并点「发送」，等进度行出现后量几何 + 截「运行中」，
+         * 再等它变成「已完成」量第二次 + 截「收尾」。两次数字一起回给冒烟断言。
+         *
+         * 为什么要真发：`思考中` 只在服务端口径 `running=true` 时出现——伪造 DOM 证明不了接线；
+         * `scripts/smoke-desktop.ts` 的 `--shot-run` 会配一个本地桩模型，不碰用户真 provider。
+         */
+        const 发送参数 = process.argv.find((a) => a.startsWith('--shot-send='))
+        if (发送参数 !== undefined) {
+          const 文本 = decodeURIComponent(发送参数.slice('--shot-send='.length))
+          // **切到空态视图**：截图要的是「从空态发第一句」那条路（也顺带验了 `D-27` 的立刻出标签）。
+          // 不切的话会打开工作区里上一个会话（它的历史会污染位置对比）。
+          if (!主窗口.webContents.getURL().includes('view=empty')) {
+            await 主窗口.loadURL('app://daluo/?view=empty').catch(() => undefined)
+            await new Promise((r) => setTimeout(r, 800))
+          }
+          const 几何脚本 = `
+            (() => {
+              const el = document.querySelector('.progress-line')
+              if (el === null) return null
+              const r = el.getBoundingClientRect()
+              const prev = el.previousElementSibling
+              const p = prev === null ? null : prev.getBoundingClientRect()
+              const cs = getComputedStyle(el)
+              return {
+                y: Math.round(r.y), h: Math.round(r.height), w: Math.round(r.width),
+                gap: p === null ? null : Math.round(r.y - p.bottom),
+                态: el.getAttribute('data-progress'), 文案: (el.textContent || '').trim(),
+                边框: cs.borderTopWidth, 背景: cs.backgroundColor,
+              }
+            })()
+          `
+          const 等条件 = async (条件: string, 超时: number): Promise<boolean> => {
+            const 起 = Date.now()
+            while (Date.now() - 起 < 超时) {
+              const ok = await 主窗口.webContents.executeJavaScript(`!!(${条件})`).catch(() => false)
+              if (ok === true) return true
+              await new Promise((r) => setTimeout(r, 150))
+            }
+            return false
+          }
+          const 发送状态 = await 主窗口.webContents.executeJavaScript(`
+            (async () => {
+              const ta = document.querySelector('textarea[data-dsh-part]')
+              if (!(ta instanceof HTMLTextAreaElement)) return 'NO-TEXTAREA'
+              const 描述 = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')
+              if (描述 === undefined || 描述.set === undefined) return 'NO-SETTER'
+              描述.set.call(ta, ${JSON.stringify(文本)})
+              ta.dispatchEvent(new Event('input', { bubbles: true }))
+              await new Promise((r) => setTimeout(r, 250))
+              // 走 Enter（Composer 的 onKeyDown 直接提交）比点按钮稳：按钮在 React 状态更新前是 disabled
+              ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+              return 'SENT'
+            })().catch((e) => 'ERR ' + String((e && e.stack) || e))
+          `).catch((e) => 'ERR ' + String(e))
+          if (发送状态 === 'SENT') {
+            const 见到思考 = await 等条件(`document.querySelector('.progress-line[data-progress="running"]') !== null`, 20_000)
+            // 等**流式正文真的落进 DOM**（两态文字一致，位置才有可比性）：桩模型的回复文字是固定的，
+            // 出现在任意 `.md`/live 尾巴里即可。等到之后再量，量到的才是"同一段内容下的进度行"。
+            if (见到思考) {
+              await 等条件(`document.body.innerText.includes('这是一段用来核对进度行位置的回复')`, 10_000)
+            }
+            const 运行 = 见到思考 ? await 主窗口.webContents.executeJavaScript(几何脚本).catch(() => null) : null
+            if (见到思考) {
+              const 图 = await 主窗口.webContents.capturePage()
+              截图运行 = 拼路径(app.getPath('temp'), `daluo-shot-running-${String(Date.now())}.png`)
+              writeFileSync(截图运行, 图.toPNG())
+            }
+            const 见到完成 = await 等条件(`document.querySelector('.progress-line[data-progress="done"]') !== null`, 60_000)
+            const 完成 = 见到完成 ? await 主窗口.webContents.executeJavaScript(几何脚本).catch(() => null) : null
+            进度行 = { 运行, 完成 }
+          } else {
+            进度行 = { 运行: { 错误: 发送状态 }, 完成: null }
+          }
         }
         if (process.argv.includes('--probe-dom')) {
           const 报告 = await 主窗口.webContents.executeJavaScript(
@@ -1033,6 +1127,8 @@ async function 启动(): Promise<void> {
       窗口标题: 主窗口.getTitle(),
       最近项目: 最近列表,
       截图,
+      ...(截图运行 === '' ? {} : { 截图运行 }),
+      ...(进度行 === null ? {} : { 进度行 }),
       现场结论,
     })}\n`)
     app.exit(0)

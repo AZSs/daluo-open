@@ -8,7 +8,10 @@
  * 与提交分离（同 `npm run test:smoke` 的理由）：要 GUI，非 CI 确定性环境。
  */
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -46,8 +49,102 @@ interface 冒烟结果 {
   现场结论: string
   /** `D-24`：`--shot` 时的截图路径（UI 改动的前后证据）。 */
   截图: string
+  /** `--shot-run`：运行中那一张（收尾那张在 `截图`）。 */
+  截图运行?: string
+  /** `--shot-run`：进度行的两次几何（运行时 / 收尾时）。 */
+  进度行?: { 运行: Record<string, unknown> | null; 完成: Record<string, unknown> | null }
   /** `D-18`：真开一个附加窗口后的三项事实（分区/独立 host/窗口数）。 */
   多窗口: { 窗口数: number; 分区: string; 独立host: boolean; 第二窗口根: string | null; 分区被复用: boolean } | null
+}
+
+/**
+ * **本地桩模型 + 临时 HOME**（`--shot-run`，只给截图验收用）：
+ * 「思考中」只在服务端口径 `running=true` 时出现，伪造 DOM 证明不了接线；真发一句话又不想烧用户的
+ * provider。所以起一个 OpenAI 兼容的本地桩（先把完整回复一次性推下去、停 4 秒再收尾——这样
+ * 「运行中」与「收尾」两态**文字内容一致**，进度行的位置才有可比性），并把 HOME 指到临时目录写一份
+ * 配置指向它。全程不碰用户的 `~/.config/daluo`。
+ */
+/** 截图专用的发送口令（唯一标记）：跑完按它把这次建的会话从工作区里删掉，不污染用户会话。 */
+const 截图口令 = 'DALUO_SMOKE_进度行位置探针：请用一句话回答。'
+
+/** 删掉 `--shot-run` 自己建的会话（按口令匹配；只删含这个标记的文件）。 */
+function 清理测试会话(): readonly string[] {
+  const 目录 = join(仓根, '.daluo', 'sessions')
+  const 删了: string[] = []
+  try {
+    for (const f of readdirSync(目录)) {
+      if (!f.endsWith('.jsonl')) continue
+      try {
+        if (readFileSync(join(目录, f), 'utf8').includes(截图口令)) {
+          unlinkSync(join(目录, f))
+          删了.push(f)
+        }
+      } catch {
+        // 单条读不了就跳过（删测试会话不该让冒烟失败）
+      }
+    }
+  } catch {
+    // 会话目录不存在 = 没有要清的
+  }
+  return 删了
+}
+
+async function 准备桩模型(): Promise<{ home: string; workspace: string; close: () => Promise<void> }> {
+  const 目录 = mkdtempSync(join(tmpdir(), 'daluo-shot-'))
+  const home = join(目录, 'home')
+  // **用仓本身当工作区**：空工作区启动会让冒烟卡在取状态（既有路径，与本次改动无关，已记进交接文档的坑清单）；
+  // 截图前页面会切到 `?view=empty`，发送后建的测试会话在跑完由本脚本按 prompt 删掉。
+  const workspace = 仓根
+  mkdirSync(join(home, '.config', 'daluo'), { recursive: true })
+  const 回复 = '这是一段用来核对进度行位置的回复。'
+  const 服务 = createServer((req, res) => {
+    let body = ''
+    req.setEncoding('utf8')
+    req.on('data', (c: string) => { body += c })
+    req.on('end', () => {
+      process.stdout.write(`[桩模型] ${req.method ?? ''} ${req.url ?? ''} body=${body.slice(0, 300)}\n`)
+      // `/models` 返回 OpenAI 目录形状（否则目录探测可能一直等/重试）
+      if ((req.url ?? '').includes('/models')) {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ object: 'list', data: [{ id: 'stub-model', object: 'model' }] }))
+        return
+      }
+      if (body.includes('"stream":true')) {
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
+        res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { role: 'assistant', content: 回复 } }] })}\n\n`)
+        const 定时 = setTimeout(() => {
+          res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`)
+          res.write('data: [DONE]\n\n')
+          res.end()
+        }, 4000)
+        res.on('close', () => { clearTimeout(定时) })
+        return
+      }
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({
+        choices: [{ index: 0, message: { role: 'assistant', content: 回复 }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 10, completion_tokens: 10 },
+      }))
+    })
+  })
+  await new Promise<void>((r) => { 服务.listen(0, '127.0.0.1', () => { r() }) })
+  const 端口 = (服务.address() as AddressInfo).port
+  writeFileSync(join(home, '.config', 'daluo', 'config.json'), JSON.stringify({
+    providers: [{
+      id: 'stub', name: '本地桩', baseUrl: `http://127.0.0.1:${String(端口)}/v1`, apiKey: 'stub',
+      model: 'stub-model', models: [{ name: 'stub-model', contextWindowTokens: 128000 }],
+    }],
+    activeProviderId: 'stub',
+    trustedDirs: [workspace],
+  }))
+  return {
+    home,
+    workspace,
+    close: async () => {
+      await new Promise<void>((r) => { 服务.close(() => { r() }) })
+      rmSync(目录, { recursive: true, force: true })
+    },
+  }
 }
 
 async function main(): Promise<void> {
@@ -63,17 +160,36 @@ async function main(): Promise<void> {
    * **额外参数转发**（`D-24`）：`npm run desktop:smoke -- --shot` 里的 `--shot` 要真的到 Electron，
    * 否则「加个开关看截图」永远拍不到东西（第一版就是这样，截图字段是空串）。
    */
-  const 透传 = process.argv.slice(2).filter((a) => a.startsWith('--'))
-  const 子进程 = spawn(可执行, [应用, '--desktop-smoke', ...透传], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+  const 要运行截图 = process.argv.includes('--shot-run')
+  let 桩: Awaited<ReturnType<typeof 准备桩模型>> | null = null
+  const 透传 = process.argv.slice(2).filter((a) => a.startsWith('--') && a !== '--shot-run')
+  if (要运行截图) {
+    桩 = await 准备桩模型()
+    env.HOME = 桩.home
+    env.USERPROFILE = 桩.home
+    if (!透传.includes('--shot')) 透传.push('--shot')
+    透传.push('--shot-send=' + encodeURIComponent(截图口令))
+  }
+  // **干净工作区**：会话落在 `<cwd>/.daluo/sessions`，用仓根会看到用户的真会话（截图就不可控了）
+  const 子进程 = spawn(可执行, [应用, '--desktop-smoke', ...透传], {
+    env,
+    cwd: 仓根,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
   let 输出 = ''
   子进程.stdout.setEncoding('utf8')
   子进程.stderr.setEncoding('utf8')
   子进程.stdout.on('data', (块: string) => { 输出 += 块; process.stdout.write(块) })
-  子进程.stderr.on('data', (块: string) => { 输出 += 块 })
+  子进程.stderr.on('data', (块: string) => { 输出 += 块; process.stderr.write(块) })
 
   const 超时 = setTimeout(() => { 子进程.kill('SIGKILL') }, 90_000)
   const 退出码 = await new Promise<number | null>((resolve退出) => { 子进程.on('exit', resolve退出) })
   clearTimeout(超时)
+  await 桩?.close()
+  if (要运行截图) {
+    const 删了 = 清理测试会话()
+    process.stdout.write(`[清理] 删掉本次截图建的测试会话 ${String(删了.length)} 个${删了.length > 0 ? `（${删了.join(', ')}）` : ''}\n`)
+  }
 
   const 结果行 = 输出.split('\n').find((行) => 行.startsWith('DESKTOP_SMOKE '))
   if (结果行 === undefined) throw new Error(`冒烟没拿到结果（exit=${String(退出码)}）`)
@@ -128,10 +244,38 @@ async function main(): Promise<void> {
       '分区编号没有被复用（关窗后应还号，否则长期只开一两个窗口也会攒出 win-1..win-999）',
     ],
   ]
+  /**
+   * **`--shot-run` 的几何断言**（`D-24` 验收）：进度行在「运行中」与「收尾」两态必须
+   * **同一行高、同一位置**（y 允许内容本身的 ±3px 抖动；与上一位内容的间距差 ≤1px）。
+   */
+  if (要运行截图) {
+    const 进度 = 结果.进度行
+    const 运行 = 进度?.运行 ?? null
+    const 完成 = 进度?.完成 ?? null
+    const 数 = (v: unknown): number => (typeof v === 'number' ? v : Number.NaN)
+    const 几何: (readonly [boolean, string])[] = [
+      [运行 !== null, '进度行：运行中没量到（--shot-send 没发出去 / 选择器变了）'],
+      [完成 !== null, '进度行：收尾后没量到（等 done 超时）'],
+      [String(运行?.态 ?? '') === 'running', `进度行：运行时 data-progress 应为 running，实际 ${String(运行?.态)}`],
+      [String(完成?.态 ?? '') === 'done', `进度行：收尾后 data-progress 应为 done，实际 ${String(完成?.态)}`],
+      [数(运行?.h) === 数(完成?.h), `进度行：两态行高不一致（${String(运行?.h)} vs ${String(完成?.h)}）`],
+      [Math.abs(数(运行?.y) - 数(完成?.y)) <= 3, `进度行：两态 y 跳了（${String(运行?.y)} vs ${String(完成?.y)}）`],
+      [
+        运行?.gap === null || 完成?.gap === null || Math.abs(数(运行?.gap) - 数(完成?.gap)) <= 1,
+        `进度行：两态与上一位内容的间距不一致（${String(运行?.gap)} vs ${String(完成?.gap)}）`,
+      ],
+      [String(运行?.边框 ?? '') === '0px', `进度行：运行态不该有边框（${String(运行?.边框)}）`],
+    ]
+    process.stdout.write(`[进度行] 运行=${JSON.stringify(运行)} 完成=${JSON.stringify(完成)}\n`)
+    for (const [通过, 消息] of 几何) {
+      if (!通过) throw new Error(消息)
+    }
+  }
   for (const [通过, 消息] of 断言) {
     if (!通过) throw new Error(消息)
   }
-  if (结果.截图 !== '') console.log(`  截图：${结果.截图}`)
+  if (结果.截图运行 !== undefined && 结果.截图运行 !== '') console.log(`  运行中截图：${结果.截图运行}`)
+  if (结果.截图 !== '') console.log(`  收尾截图：${结果.截图}`)
   console.log(`✓ 桌面冒烟通过（${String(断言.length)} 条断言）：origin=${结果.origin} /health=${String(结果.健康)} 托盘=${String(结果.托盘)} 接口=${JSON.stringify(结果.接口状态)} 标题=${JSON.stringify(结果.窗口标题)} 最近项目=${String(结果.最近项目.length)} 条`)
 }
 
