@@ -63,6 +63,20 @@ describe('[AC-66] 进度行：运行时与收尾同位同高', () => {
     expect(html).not.toContain('class="working"')
   })
 
+  it('[AC-69] ★ 流式正文并进助手块：只有一个块、一条进度行（收尾不再合并/推挤）', () => {
+    const html = renderToStaticMarkup(
+      createElement(Thread, {
+        view: 视图(), loading: false, error: null, liveText: '流式正文正在写', visible: 2,
+        onLoadEarlier: () => undefined, onRetry: () => undefined, onBack: () => undefined,
+        questions: [], expired: [], onAnswer: async () => undefined, busy: true,
+      }),
+    )
+    expect((html.match(/class="progress-line"/g) ?? []).length, '★ 进度行只许一条（两条会上下各跳一次）').toBe(1)
+    expect(html, '★ 流式正文不许另起 live-tail 块').not.toContain('live-tail')
+    expect(html).toContain('流式正文正在写')
+    expect(html.indexOf('流式正文正在写'), '★ 进度行在流式正文之后（正文之下，同一块内）').toBeLessThan(html.indexOf('class="progress-line"'))
+  })
+
   it('★ 终止态（`run/aborted`）：显示「已终止 · 应用退出」，**不**显示「已完成」', () => {
     const 终止 = { ...视图(), aborted: { seq: 11, ts: '2026-11-28T10:00:09.000Z', reason: 'app-exit' as const } }
     const html = renderToStaticMarkup(
