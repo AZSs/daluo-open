@@ -27,6 +27,7 @@ import { generationBodyKeys, mergeGeneration, messagesMentionJson, resolveRespon
 import {
   createToolCallAcc, finishToolCalls, pushToolCallDeltas, type ToolCallAcc, type ToolCallDelta,
 } from './stream-tool-calls.ts'
+import type { GenerationTelemetry, 遥测值 } from '../telemetry/types.ts'
 
 /**
  * 用户消息的内容块（OpenAI 兼容的多模态形态）。**图像只能挂在 `user` 消息上**：
@@ -251,6 +252,8 @@ export class LlmClient {
   private readonly baseDelayMs: number
   private readonly fallbackModels: readonly string[]
   private readonly streamIdleMs: number
+  /** 遥测（无则零开销）；由载体经 `withTelemetry` 注入。 */
+  private readonly 遥测?: GenerationTelemetry
 
   /** 构造时的 model（决策点默认用它；可经 complete options 覆盖）。 */
   /**
@@ -292,6 +295,7 @@ export class LlmClient {
     doFetch: typeof fetch = fetch,
     timeoutMs?: number,
     retry: LlmClientRetryOpts = {},
+    遥测?: GenerationTelemetry,
   ) {
     this.config = config
     this.doFetch = doFetch
@@ -303,6 +307,20 @@ export class LlmClient {
     this.baseDelayMs = retry.baseDelayMs ?? 500
     this.fallbackModels = retry.fallbackModels ?? config.fallbackModels ?? []
     this.streamIdleMs = retry.streamIdleTimeoutMs ?? LLM_STREAM_IDLE_MS
+    this.遥测 = 遥测
+  }
+
+  /**
+   * 派生一个**带遥测**的同配置客户端（`D-26`）：`LlmClient` 只认 `GenerationTelemetry` 这一半接口，
+   * 不依赖任何 OTel 库。载体每 run 调一次（父 trace 由遥测的 AsyncLocalStorage 决定）。
+   */
+  withTelemetry(遥测: GenerationTelemetry | undefined): LlmClient {
+    return new LlmClient(this.config, this.doFetch, this.timeoutMs, {
+      maxRetries: this.maxRetries,
+      baseDelayMs: this.baseDelayMs,
+      fallbackModels: this.fallbackModels,
+      streamIdleTimeoutMs: this.streamIdleMs,
+    }, 遥测)
   }
 
   /**
@@ -342,7 +360,7 @@ export class LlmClient {
       baseDelayMs: this.baseDelayMs,
       fallbackModels: this.fallbackModels,
       streamIdleTimeoutMs: this.streamIdleMs,
-    })
+    }, this.遥测)
   }
 
   /**
@@ -363,7 +381,7 @@ export class LlmClient {
       baseDelayMs: this.baseDelayMs,
       fallbackModels: this.fallbackModels,
       streamIdleTimeoutMs: this.streamIdleMs,
-    })
+    }, this.遥测)
   }
 
   /**
@@ -423,7 +441,16 @@ export class LlmClient {
   ): Promise<LlmResponse> {
     // 链首 = 请求方覆盖的 model（before/request 决策点可改）——不是构造 model；fallback 从其后追加
     const primary = options.model ?? this.config.model
-    return this.withModelFallback(primary, (model) => this.completeOnce(messages, { ...options, model }))
+    // generation span 覆盖**整次调用**（含内部重试/fallback，与 `durationMs` 同口径）。
+    const 生成 = this.遥测?.startGeneration({ model: primary, provider: this.config.protocol })
+    try {
+      const 结果 = await this.withModelFallback(primary, (model) => this.completeOnce(messages, { ...options, model }))
+      生成?.end({ status: 'ok', attributes: 生成属性(结果, primary) })
+      return 结果
+    } catch (error) {
+      生成?.end({ status: 'error', message: error instanceof Error ? error.message : String(error) })
+      throw error
+    }
   }
 
   /** 单模型一次完整非流式完成（含内部 retry）。 */
@@ -468,7 +495,26 @@ export class LlmClient {
     options: { model?: string; tools?: readonly LlmToolDef[]; onDelta?: (d: { kind: 'text' | 'reasoning'; text: string }) => void; signal?: AbortSignal } & LlmGenerationParams = {},
   ): Promise<LlmResponse> {
     const primary = options.model ?? this.config.model
-    return this.withModelFallback(primary, (model) => this.completeStreamOnce(messages, { ...options, model }))
+    const 生成 = this.遥测?.startGeneration({ model: primary, provider: this.config.protocol })
+    let 已首包 = false
+    const 原delta = options.onDelta
+    const 带上首包 = 生成 === undefined
+      ? options
+      : {
+          ...options,
+          onDelta: (d: { kind: 'text' | 'reasoning'; text: string }) => {
+            if (!已首包) { 已首包 = true; 生成.markFirstToken() }
+            原delta?.(d)
+          },
+        }
+    try {
+      const 结果 = await this.withModelFallback(primary, (model) => this.completeStreamOnce(messages, { ...带上首包, model }))
+      生成?.end({ status: 'ok', attributes: 生成属性(结果, primary) })
+      return 结果
+    } catch (error) {
+      生成?.end({ status: 'error', message: error instanceof Error ? error.message : String(error) })
+      throw error
+    }
   }
 
   private async completeStreamOnce(
@@ -867,3 +913,19 @@ export {
   type LlmResponseFormatMode,
   type 可搜消息,
 } from './generation.ts'
+
+
+/** generation span 的收尾属性（Langfuse 映射：`gen_ai.usage.*` / `gen_ai.response.model`）。 */
+function 生成属性(结果: LlmResponse, 请求模型: string): Record<string, 遥测值> {
+  const attrs: Record<string, 遥测值> = {
+    'gen_ai.response.model': 结果.servedModel ?? 请求模型,
+  }
+  if (结果.finishReason !== '') attrs['langfuse.observation.metadata.finish_reason'] = 结果.finishReason
+  if (结果.usage !== undefined) {
+    attrs['gen_ai.usage.input_tokens'] = 结果.usage.promptTokens
+    attrs['gen_ai.usage.output_tokens'] = 结果.usage.completionTokens
+    if (结果.usage.cachedTokens !== undefined) attrs['gen_ai.usage.cached_tokens'] = 结果.usage.cachedTokens
+    if (结果.usage.reasoningTokens !== undefined) attrs['gen_ai.usage.reasoning_tokens'] = 结果.usage.reasoningTokens
+  }
+  return attrs
+}

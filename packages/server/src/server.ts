@@ -95,7 +95,7 @@ import { ensureActiveRootRegistered } from './workspace-registry.ts'
 import { uiRoutes } from './ui-routes.ts'
 import { askRoutes } from './ask-routes.ts'
 import { runRoutes } from './run-routes.ts'
-import { create运行态, 标记在跑会话终止 } from './run-state.ts'
+import { create运行态, 关闭遥测, 标记在跑会话终止 } from './run-state.ts'
 import { settingsRoutes } from './settings-routes.ts'
 import { sessionRoutes } from './session-routes.ts'
 import { pluginManagementRoutes } from './plugin-management.ts'
@@ -434,9 +434,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
   const runningLogs = new Map<string, EventLog>()
   /** 运行中的 TeamService（按会话文件；`/team` 的「运行中」只能来自它，见 team-panel.ts 头注）。 */
   const teamServices = new Map<string, TeamService>()
-  // 运行态接线（run 注册表 + 每调用工具登记）：拆去 `run-state.ts`（源码预算账本的治本路径；
-  // `handle.runs` 仍把它暴露给装配方）。
-  const { runs, toolActivity } = create运行态()
+  // 运行态接线（run 注册表 + 工具登记 + 遥测）：拆去 `run-state.ts`；`handle.runs` 仍暴露给装配方。
+  const { runs, toolActivity, telemetry, 自建遥测 } = create运行态({ ...(opts.telemetry === undefined ? {} : { injected: opts.telemetry }), env: opts.env ?? process.env, configDir: configDir() })
   /** 给会话摘要用：这个文件此刻在本进程里跑着吗（**只对活动根有意义**，见 SessionSummary 的注释）。 */
   const runningOf: SessionRunningOf = (file) => runs.list({ status: 'running' }).some((r) => r.logFile === file)
   /** `/live` 的广播面（订阅者表 + 丢帧计数 + 命令流转发）：拆 `server.ts` 第 11 刀搬去 `live-hub.ts`。 */
@@ -491,7 +490,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       runner,
       runs,
       runningLogs,
-      toolActivity,
+      toolActivity, telemetry,
       channels,
       teamServices,
       live: liveHub,
@@ -663,6 +662,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       // 变更订阅的盘面监听同样是进程级资源：服务关了还挂着就是泄漏的文件描述符。
       watches.close()
       liveHub.dispose() // 命令流是进程级登记：服务这层只借它的帧，关了就把订阅摘掉（登记本身不归服务）
+      await 关闭遥测(telemetry, 自建遥测)
     },
   }
 }

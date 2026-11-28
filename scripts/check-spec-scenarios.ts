@@ -75,6 +75,14 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
     测试: ['packages/core/test/agent/tool-result-data.test.ts', 'packages/cli/test/tui-tool-data.test.ts'],
   },
   {
+    spec: 'spec/observability.md',
+    测试: [
+      'packages/core/test/telemetry/otlp.test.ts',
+      'packages/core/test/llm/telemetry.test.ts',
+      'packages/server/test/telemetry.test.ts',
+    ],
+  },
+  {
     spec: 'spec/web-desktop-shell.md',
     测试: [
       'packages/desktop/test/carrier.test.ts',

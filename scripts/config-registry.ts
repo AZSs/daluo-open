@@ -130,6 +130,11 @@ export const 旋钮们: readonly 旋钮记载[] = [
   { 名: 'DALUO_VERIFY_MAX_MINUTES', 用途: '验证者时长上限（分钟）', 缺省: '10', 落点: 'spec/a2-plan-goal.md' },
   { 名: 'DALUO_VERIFY_SMALL_EDIT_LINES', 用途: '小改动豁免独立验证的行数阈值（0 = 关闭分级）', 缺省: '20', 落点: 'spec/a2-plan-goal.md' },
   { 名: 'DALUO_VERIFY_MAX_TURNS', 用途: '验证者轮次上限', 缺省: '60', 落点: 'spec/a2-plan-goal.md' },
+  { 名: 'DALUO_OTEL_CAPTURE_CONTENT', 用途: '遥测是否上传 prompt/回复/工具输入输出（默认只传元数据，正文不上云，显式 1 才带且截断）', 缺省: '关（只传 model/usage/耗时/工具名等元数据）', 落点: 'spec/observability.md' },
+  { 名: 'DALUO_OTEL_DISABLED', 用途: '强制关闭遥测（即使配了 LANGFUSE_*/OTEL_*）', 缺省: '不设（有 endpoint/keys 才启用；没有 = 零开销）', 落点: 'spec/observability.md' },
+  { 名: 'DALUO_OTEL_SAMPLE_RATIO', 用途: '遥测 trace 采样率（0..1）', 缺省: '1（全采）', 落点: 'spec/observability.md' },
+  { 名: 'DALUO_OTEL_SERVICE_NAME', 用途: 'OTLP resource 的 service.name', 缺省: 'daluo', 落点: 'spec/observability.md' },
+  { 名: 'DALUO_RELEASE', 用途: '遥测上报的 release 版本（OTLP service.version）', 缺省: '不设（不带版本）', 落点: 'spec/observability.md' },
 ]
 
 export const 旋钮名: ReadonlySet<string> = new Set(旋钮们.map((k) => k.名))

@@ -45,6 +45,7 @@ import {
   type PolicyProfile,
   type RunHandle,
   type Tool,
+  type 遥测,
 } from '@daluo/core'
 import { redactServerPaths } from './redact-paths.ts'
 import {
@@ -99,6 +100,8 @@ export interface ChatRoutesDeps {
    * 「进行中」（对抗审查 `U-33` P1-1）。
    */
   readonly toolActivity: ToolActivity
+  /** 遥测（`D-26`）：null = 未配置（零开销）。每 run 一条 trace，LLM/工具挂子 span。 */
+  readonly telemetry: 遥测 | null
   /** 应答通道（每 run 一个临时件）：`/answer` 从同一张表取。 */
   readonly channels: Map<string, AskChannel>
   /** 运行中的 TeamService（按会话文件；`/team` 的「运行中」只能来自它）。 */
@@ -411,7 +414,11 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
           })
           const abort = 本run.abort
           chatLogFile = logFile // 先占位：下面的注册与 finally 的清理都按它
-          const result = await deps.runner.run({
+          const 跑一轮 = (输入: Parameters<AgentRunner['run']>[0]): Promise<Awaited<ReturnType<AgentRunner['run']>>> =>
+            deps.telemetry === null
+              ? deps.runner.run(输入)
+              : deps.telemetry.run({ sessionId, logFile, model: chosenModel }, () => deps.runner.run(输入))
+          const result = await 跑一轮({
             prompt: chat.prompt,
             // 图与那句话**同一条事件**（core 的 user images 通道，刀72 已接）：字节在磁盘，事件只记引用
             ...(用户图.length === 0 ? {} : { images: 用户图 }),
@@ -419,7 +426,7 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             logFile: (chatLogFile = logFile),
             // 会话内模型（spec/session-model.md 决策 4）：**下一个请求**生效——开跑时按
             // 「会话日志里的模型 ?? 设置默认 ?? 客户端自带」选客户端（withModel 复用同一 endpoint/fetch/重试）
-            llm: chosenModel === 本轮连接.model ? 本轮连接 : 本轮连接.withModel(chosenModel),
+            llm: (chosenModel === 本轮连接.model ? 本轮连接 : 本轮连接.withModel(chosenModel)).withTelemetry(deps.telemetry ?? undefined),
             signal: abort.signal, // 可中断（G1）：网页上的「停止」走这条
             decision,
             tools: 本轮工具面,
@@ -455,9 +462,12 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             // `toolCallId` 逐条判「进行中 / 中断」。只收**主代理**（`agent` 缺省）——子执行体的调用
             // 写在别的日志里，不属于本会话 thread 的任何一行。
             onToolCall: (event) => {
+              // 遥测的 tool span：起于调用、止于结果（子 agent 的调用也挂在同一条 trace 下——它是这次 run 的一部分）
+              deps.telemetry?.startTool({ toolCallId: event.toolCallId, toolName: event.toolName })
               if (event.agent === undefined) deps.toolActivity.started(logFile, event.toolCallId)
             },
             onToolResult: (event) => {
+              deps.telemetry?.endTool(event.toolCallId, { status: event.ok ? 'ok' : 'error' })
               if (event.agent === undefined) deps.toolActivity.finished(logFile, event.toolCallId)
             },
             // 主循环结束、只剩 turn 边界段（记忆提取/上下文上报）：`/running` 的 `phase='post'`
