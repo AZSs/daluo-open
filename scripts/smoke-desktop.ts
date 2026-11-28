@@ -116,7 +116,7 @@ async function 准备桩模型(): Promise<{ home: string; workspace: string; clo
           res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`)
           res.write('data: [DONE]\n\n')
           res.end()
-        }, 4000)
+        }, 6000)
         res.on('close', () => { clearTimeout(定时) })
         return
       }
@@ -161,8 +161,18 @@ async function main(): Promise<void> {
    * 否则「加个开关看截图」永远拍不到东西（第一版就是这样，截图字段是空串）。
    */
   const 要运行截图 = process.argv.includes('--shot-run')
+  /**
+   * **干净工作区通道**（`D-24` 之后的加固）：第一次打开 / 新项目是「没有 `.daluo/`」的路径，
+   * 之前在这里观察到过一次冒烟卡住（未能复现）。把它做成可回归选项：跑一次从零建 `.daluo` 的启动。
+   */
+  const 要干净工作区 = process.argv.includes('--clean-workspace')
+  const 干净工作区 = resolve(仓根, '.scratch', 'smoke-clean-workspace')
+  if (要干净工作区) {
+    rmSync(干净工作区, { recursive: true, force: true })
+    mkdirSync(干净工作区, { recursive: true })
+  }
   let 桩: Awaited<ReturnType<typeof 准备桩模型>> | null = null
-  const 透传 = process.argv.slice(2).filter((a) => a.startsWith('--') && a !== '--shot-run')
+  const 透传 = process.argv.slice(2).filter((a) => a.startsWith('--') && a !== '--shot-run' && a !== '--clean-workspace')
   if (要运行截图) {
     桩 = await 准备桩模型()
     env.HOME = 桩.home
@@ -170,11 +180,13 @@ async function main(): Promise<void> {
     if (!透传.includes('--shot')) 透传.push('--shot')
     透传.push('--shot-send=' + encodeURIComponent(截图口令))
   }
-  // **干净工作区**：会话落在 `<cwd>/.daluo/sessions`，用仓根会看到用户的真会话（截图就不可控了）
+  // **工作区**：会话落在 `<cwd>/.daluo/sessions`。`--clean-workspace` 走「从零建 .daluo」的启动路径；
+  // 其余用仓根（截图/冒烟需要稳定环境）。`detached` = 自成进程组，超时时整组收掉（只杀主进程会留 GPU/渲染 helper）。
   const 子进程 = spawn(可执行, [应用, '--desktop-smoke', ...透传], {
     env,
-    cwd: 仓根,
+    cwd: 要干净工作区 ? 干净工作区 : 仓根,
     stdio: ['ignore', 'pipe', 'pipe'],
+    detached: true,
   })
   let 输出 = ''
   子进程.stdout.setEncoding('utf8')
@@ -182,17 +194,30 @@ async function main(): Promise<void> {
   子进程.stdout.on('data', (块: string) => { 输出 += 块; process.stdout.write(块) })
   子进程.stderr.on('data', (块: string) => { 输出 += 块; process.stderr.write(块) })
 
-  const 超时 = setTimeout(() => { 子进程.kill('SIGKILL') }, 90_000)
+  let 超时了 = false
+  const 超时 = setTimeout(() => {
+    超时了 = true
+    // 整组收：只 kill 主进程会留下 GPU/渲染 helper（实测攒出 8–9 个孤儿，见交接文档）
+    try { process.kill(-子进程.pid!, 'SIGKILL') } catch { 子进程.kill('SIGKILL') }
+  }, 90_000)
   const 退出码 = await new Promise<number | null>((resolve退出) => { 子进程.on('exit', resolve退出) })
   clearTimeout(超时)
   await 桩?.close()
+  if (要干净工作区) rmSync(干净工作区, { recursive: true, force: true })
+  const 尾部 = 输出.trim().split('\n').slice(-30).join('\n')
   if (要运行截图) {
     const 删了 = 清理测试会话()
     process.stdout.write(`[清理] 删掉本次截图建的测试会话 ${String(删了.length)} 个${删了.length > 0 ? `（${删了.join(', ')}）` : ''}\n`)
   }
 
   const 结果行 = 输出.split('\n').find((行) => 行.startsWith('DESKTOP_SMOKE '))
-  if (结果行 === undefined) throw new Error(`冒烟没拿到结果（exit=${String(退出码)}）`)
+  if (结果行 === undefined) {
+    throw new Error(
+      `冒烟没拿到结果（exit=${String(退出码)}${超时了 ? '，90s 超时已整组收掉' : ''}）。`
+      + '最后 30 行输出：\n' + 尾部
+      + '\n（排查：空工作区路径用 `--clean-workspace` 复跑；渲染层错误在主进程 stderr 里搜 [冒烟]）',
+    )
+  }
   const 结果 = JSON.parse(结果行.slice('DESKTOP_SMOKE '.length)) as 冒烟结果
 
   /**
@@ -256,8 +281,12 @@ async function main(): Promise<void> {
     const 几何: (readonly [boolean, string])[] = [
       [运行 !== null, '进度行：运行中没量到（--shot-send 没发出去 / 选择器变了）'],
       [完成 !== null, '进度行：收尾后没量到（等 done 超时）'],
-      [String(运行?.态 ?? '') === 'running', `进度行：运行时 data-progress 应为 running，实际 ${String(运行?.态)}`],
+      // 探针可能落在「思考中」或「收尾中」——两者是同一根 `.progress-line` 的两个进行态
+      // （文案分支由 `progressLine.test.ts` 的 10 条渲染判据各自钉住）；这里要证的是**几何不变量**。
+      [['running', 'settling'].includes(String(运行?.态 ?? '')), `进度行：进行态应是 running/settling，实际 ${String(运行?.态)}`],
+      [/思考中|收尾中/u.test(String(运行?.文案 ?? '')), `进度行：进行中文案应是「思考中/收尾中」，实际 ${String(运行?.文案)}`],
       [String(完成?.态 ?? '') === 'done', `进度行：收尾后 data-progress 应为 done，实际 ${String(完成?.态)}`],
+      [String(完成?.文案 ?? '').includes('已完成'), `进度行：收尾文案应是「已完成…」，实际 ${String(完成?.文案)}`],
       [数(运行?.h) === 数(完成?.h), `进度行：两态行高不一致（${String(运行?.h)} vs ${String(完成?.h)}）`],
       [Math.abs(数(运行?.y) - 数(完成?.y)) <= 3, `进度行：两态 y 跳了（${String(运行?.y)} vs ${String(完成?.y)}）`],
       [
