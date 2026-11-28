@@ -173,6 +173,34 @@ describe('ensureCredentials（首次引导）', () => {
   })
 })
 
+describe('[AC-1] 引导输入当场校验并重问（D-20）', () => {
+  /**
+   * 真实现场：用户把 **API Key 粘进了「API 地址」那一栏**，引导照单全收并保存，
+   * 直到 `daluo serve` 才炸「非法值 DALUO_LLM_BASE_URL」。
+   * 这条钉的是**交互层**：粘错栏要当场说、**然后重问**，最后保存的是改对的值。
+   */
+  it('★ 地址栏先粘了 API Key ⇒ 当场提示并重问，最终存的是改对的地址', async () => {
+    const configHome = await tempDir()
+    const file = configFilePath(configHome)
+    await saveUserConfig(file, {
+      providers: [{ id: 'p1', name: 'old', baseUrl: 'https://old/v1', apiKey: 'k-old', model: 'm-old' }], activeProviderId: 'p1',
+    })
+    const out: string[] = []
+    await runConfigCommand({
+      processEnv: {},
+      configHome,
+      write: (s) => out.push(s),
+      // 第一次答成 API Key（错误），第二次改对；后面两个字段回车保留
+      ask: fakeAsk(['sk-test-00000000000000000000000000000000', 'https://api.deepseek.com/v1', '', '']),
+    })
+    const 提示 = out.join('')
+    expect(提示, '★ 要指出"这看起来是 API Key"').toContain('API Key')
+    expect(提示).toContain('下一行')
+    const 存 = await loadUserConfig(file)
+    expect(存?.providers?.[0]?.baseUrl, '★ 存下来的必须是改对的地址').toBe('https://api.deepseek.com/v1')
+  })
+})
+
 describe('runConfigCommand（显式重配）', () => {
   it('已有值 → 回车保留', async () => {
     const configHome = await tempDir()

@@ -31,6 +31,7 @@ import { join, relative } from 'node:path'
  */
 export const 必需场景的spec: readonly { spec: string; 测试: readonly string[] }[] = [
   { spec: 'spec/repl-tool.md', 测试: ['packages/core/test/agent/repl-tool.test.ts', 'packages/core/test/agent/repl-wiring.test.ts'] },
+  { spec: 'spec/onboarding.md', 测试: ['packages/cli/test/onboarding-input.test.ts', 'packages/cli/test/onboarding.test.ts'] },
   /**
    * `spec/tui.md` 是巨型**历史**文档（几十个演进节），顶层没有 `## 用户故事`/`## 验收场景`。
    * 强行加两个顶层节会打乱它的叙事顺序，所以它用 `###` 级小节（`### 用户故事` / `### 验收场景` 在
