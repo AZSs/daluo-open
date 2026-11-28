@@ -100,6 +100,7 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
       'packages/desktop/test/window-slot.test.ts',
       'packages/desktop/test/remote-host.test.ts',
       'packages/desktop/test/remotes.test.ts',
+      'packages/desktop/test/partitions.test.ts',
       'packages/web/test/reminderBanner.test.ts',
       'packages/web/test/reminderBannerRow.test.ts',
       'packages/core/test/scripts/desktop-wiring.test.ts',

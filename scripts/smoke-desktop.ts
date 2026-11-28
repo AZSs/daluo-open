@@ -45,7 +45,7 @@ interface 冒烟结果 {
   /** `D-08`：本轮现场结论（`ok` = 三条端点都取到且形状对）。 */
   现场结论: string
   /** `D-18`：真开一个附加窗口后的三项事实（分区/独立 host/窗口数）。 */
-  多窗口: { 窗口数: number; 分区: string; 独立host: boolean; 第二窗口根: string | null } | null
+  多窗口: { 窗口数: number; 分区: string; 独立host: boolean; 第二窗口根: string | null; 分区被复用: boolean } | null
 }
 
 async function main(): Promise<void> {
@@ -115,6 +115,10 @@ async function main(): Promise<void> {
     [
       结果.多窗口?.第二窗口根 !== undefined && 结果.多窗口?.第二窗口根 !== null && 结果.多窗口.第二窗口根.includes('daluo-smoke-win-'),
       `多窗口：第二窗口的项目根应是自己传进去的那个临时目录，实际 ${String(结果.多窗口?.第二窗口根)}`,
+    ],
+    [
+      结果.多窗口?.分区被复用 === true,
+      '分区编号没有被复用（关窗后应还号，否则长期只开一两个窗口也会攒出 win-1..win-999）',
     ],
   ]
   for (const [通过, 消息] of 断言) {
