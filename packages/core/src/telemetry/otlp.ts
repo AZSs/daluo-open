@@ -133,11 +133,14 @@ const 空span: 遥测Span = {
 class Span implements 遥测Span {
   private readonly 记录: SpanRecord
   private readonly 遥测: OtlpTelemetry
+  /** trace 级属性（v4：每个 span 都要带，才能按会话/名字过滤）。 */
+  private readonly traceAttrs: Readonly<Record<string, 遥测值>>
   private ended = false
 
-  constructor(遥测: OtlpTelemetry, 记录: SpanRecord) {
+  constructor(遥测: OtlpTelemetry, 记录: SpanRecord, traceAttrs: Readonly<Record<string, 遥测值>> = {}) {
     this.遥测 = 遥测
     this.记录 = 记录
+    this.traceAttrs = traceAttrs
   }
 
   setAttribute(key: string, value: 遥测值 | undefined): void {
@@ -178,10 +181,11 @@ class Span implements 遥测Span {
       kind: 1,
       startMs: Date.now(),
       attrs: {
+        ...this.traceAttrs,
         'langfuse.observation.type': 'span',
         'langfuse.observation.metadata.attempt': attemptNo,
       },
-    })
+    }, this.traceAttrs)
   }
 
   end(info: { status?: 'ok' | 'error'; message?: string; attributes?: Readonly<Record<string, 遥测值 | undefined>> } = {}): void {
@@ -202,7 +206,11 @@ export class OtlpTelemetry implements 遥测, GenerationTelemetry {
   private readonly fetchImpl: typeof fetch
   private readonly 队列: SpanRecord[] = []
   private readonly 工具们 = new Map<string, 遥测Span>()
-  private readonly 上下文 = new AsyncLocalStorage<{ readonly traceId: string; readonly spanId: string }>()
+  private readonly 上下文 = new AsyncLocalStorage<{
+    readonly traceId: string
+    readonly spanId: string
+    readonly traceAttrs: Readonly<Record<string, 遥测值>>
+  }>()
   private 定时器: ReturnType<typeof setInterval> | null = null
   private 已关 = false
 
@@ -218,6 +226,19 @@ export class OtlpTelemetry implements 遥测, GenerationTelemetry {
     }
     const traceId = randomBytes(16).toString('hex')
     const 根spanId = randomBytes(8).toString('hex')
+    /**
+     * **v4 的 trace 级属性传播**：`langfuse.session.id` / `langfuse.trace.name` / trace metadata
+     * 必须出现在**每个** span 上（v4 是 observation 为中心的，过滤/聚合在 observation 上做）。
+     * 只放 root 上，按会话过滤时子 observation 会查不到。
+     */
+    const traceAttrs: Record<string, 遥测值> = {
+      'langfuse.trace.name': info.name ?? 'daluo run',
+      'langfuse.session.id': info.sessionId,
+      'gen_ai.conversation.id': info.sessionId,
+      ...(info.logFile === undefined ? {} : { 'langfuse.trace.metadata.log_file': info.logFile }),
+      ...(info.model === undefined ? {} : { 'gen_ai.request.model': info.model }),
+      ...(this.配置.release === undefined ? {} : { 'langfuse.release': this.配置.release }),
+    }
     const root = new Span(this, {
       traceId,
       spanId: 根spanId,
@@ -225,14 +246,13 @@ export class OtlpTelemetry implements 遥测, GenerationTelemetry {
       kind: 1,
       startMs: Date.now(),
       attrs: {
-        'langfuse.trace.name': info.name ?? 'daluo run',
-        'langfuse.session.id': info.sessionId,
-        ...(info.logFile === undefined ? {} : { 'langfuse.trace.metadata.log_file': info.logFile }),
-        ...(info.model === undefined ? {} : { 'gen_ai.request.model': info.model }),
+        ...traceAttrs,
+        // v4 的智能过滤看 `gen_ai.*`：root 也带上，确保 root observation 不被当作噪音
+        'gen_ai.operation.name': 'invoke_agent',
       },
-    })
+    }, traceAttrs)
     const 根 = root
-    return this.上下文.run({ traceId, spanId: 根spanId }, async () => {
+    return this.上下文.run({ traceId, spanId: 根spanId, traceAttrs }, async () => {
       let 错误: unknown
       let 结果: T | undefined
       try {
@@ -263,12 +283,14 @@ export class OtlpTelemetry implements 遥测, GenerationTelemetry {
       kind: 1,
       startMs: Date.now(),
       attrs: {
+        ...ctx.traceAttrs,
         'langfuse.observation.type': 'generation',
+        'gen_ai.operation.name': 'chat',
         'gen_ai.request.model': info.model,
         'langfuse.observation.model.name': info.model,
         ...(info.provider === undefined ? {} : { 'gen_ai.system': info.provider }),
       },
-    })
+    }, ctx.traceAttrs)
   }
 
   startTool(info: ToolSpanInfo): 遥测Span {
@@ -282,11 +304,13 @@ export class OtlpTelemetry implements 遥测, GenerationTelemetry {
       kind: 1,
       startMs: Date.now(),
       attrs: {
+        ...ctx.traceAttrs,
         'langfuse.observation.type': 'tool',
+        'gen_ai.operation.name': 'execute_tool',
         'gen_ai.tool.name': info.toolName,
         'gen_ai.tool.call.id': info.toolCallId,
       },
-    })
+    }, ctx.traceAttrs)
     this.工具们.set(info.toolCallId, span)
     return span
   }
