@@ -1,7 +1,7 @@
 {
   "redline": 1200,
   "files": {
-    "packages/server/src/server.ts": 752,
+    "packages/server/src/server.ts": 751,
     "packages/core/src/agent/runner.ts": 1320,
     "packages/core/src/session/event/schema.ts": 1080,
     "packages/plugin-boot-animation/src/client/boot-screen.js": 1072,
@@ -731,6 +731,13 @@
       "from": 749,
       "to": 752,
       "reason": "上调 3 行（**显式入账**，`D-18` 多窗口第一刀）：为后台任务加归属需要在装配点生成 host id（1 行）并让 `/tasks` 与收尾按它收窄（`repoRoutes` 多传一位、`shutdown({owner})`）。已先压掉 5 行注释；剩下 3 行是**装配接线**，此刻把窗口/host 装配拆出 server.ts 风险大于收益（拆到一半会让两条路径并存）。**下一次为本文件新增能力前先拆**，候选切法 = 把 `createFetchHandler` 那一段（含 hostOwner 生成）独立成 `server-assembly.ts`，届时本账本随之下调。"
+    },
+    {
+      "date": "2026-11-28",
+      "file": "packages/server/src/server.ts",
+      "from": 752,
+      "to": 751,
+      "reason": "**兑现上一笔入账里写的触发条件**（「下一次为本文件新增能力前先拆」）：`U-33` 审查后的修复又让本文件涨到 759，于是按候选切法真拆 —— 把 `createFetchHandler` 的装配搬去 `request-handler.ts`（`造请求处理器`），本文件回到 751。上限随之下调 752 → 751（只降不升）。"
     }
   ]
 }

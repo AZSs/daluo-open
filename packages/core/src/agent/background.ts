@@ -158,6 +158,8 @@ export class BackgroundRegistry {
     cwd?: string
     sessionId?: string
     launch?: BackgroundLaunch
+    /** 归属（见 `BackgroundTask.owner`）；缺省从当前 host 作用域取。 */
+    owner?: string
   }): { taskId: string } {
     this.seq += 1
     const taskId = `task-${this.seq}`
@@ -165,6 +167,9 @@ export class BackgroundRegistry {
       taskId, command: input.command, status: 'running', output: input.累计 ?? '', startedAt: new Date().toISOString(),
       ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
       ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
+      // **adopt 也要归属**（审查 P0-1）：前台超时续跑走这条路；漏了它 ⇒ 任务变成「无归属」
+      // ⇒ 另一个窗口看得见、还停得掉（跨窗口串味）。
+      ...((input.owner ?? currentHost()) !== undefined ? { owner: input.owner ?? currentHost() } : {}),
     }
     this.tasks.set(taskId, task)
     this.接上(task, input.child, { command: input.command, ...(input.cwd !== undefined ? { cwd: input.cwd } : {}), ...(input.launch !== undefined ? { launch: input.launch } : {}), 已退出: input.child.exitCode !== null || input.child.signalCode !== null })
@@ -426,14 +431,21 @@ export class BackgroundRegistry {
     }
     let stopped = 0
     for (const task of 在跑) if (this.stop(task.taskId).stopped) stopped += 1
-    if (this.children.size > 0) {
+    /**
+     * **句柄释放也只碰自己的**（审查 P2）：原来对**全体** children 释放句柄 ——
+     * A 的关闭会去 `unref` B 的子进程与管道（不杀进程，但动别人的句柄）。
+     */
+    const 自己的id = new Set(在跑.map((t) => t.taskId))
+    if (自己的id.size > 0) {
       if (组.length > 0 || 孙们.length > 0) {
         setTimeout(() => {
           for (const pid of 组) 杀进程组(pid, 'SIGKILL')
           for (const pid of 孙们) 杀pid(pid, 'SIGKILL')
         }, 进程组宽限毫秒).unref?.()
       }
-      for (const child of this.children.values()) 释放句柄(child)
+      for (const [taskId, child] of this.children) {
+        if (自己的id.has(taskId)) 释放句柄(child)
+      }
     }
     return { pending: 在跑.length, stopped }
   }
@@ -446,10 +458,16 @@ export class BackgroundRegistry {
    *
    * @returns 清掉的条数（= 页面可据以显示「已清空 N 条」）。
    */
-  clearFinished(): number {
+  clearFinished(opts: { owner?: string } = {}): number {
     let removed = 0
     for (const [taskId, task] of this.tasks) {
       if (task.status === 'running') continue
+      /**
+       * **按归属收窄**（审查 P1）：一个窗口点「清空」不许删掉另一个窗口的已完成条目 ——
+       * 那不只是"看不见"：完成通知是在**下一次请求边界**注入的，被清掉就**静默丢结果**。
+       * 口径与 `list` / `shutdown` 一致：自己的 + 无归属的。
+       */
+      if (opts.owner !== undefined && task.owner !== opts.owner && task.owner !== undefined) continue
       this.tasks.delete(taskId)
       this.children.delete(taskId)
       removed += 1

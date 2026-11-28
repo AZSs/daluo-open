@@ -326,6 +326,8 @@ export interface TeamRoutesDeps {
   readonly writerBusyMessage: (pid: number) => string
   /** 本会话运行中的 TeamService（拿不到 ⇒ durable 回落）。 */
   readonly service: (file: string) => TeamService | undefined
+  /** 本 host 的归属 id（`D-18`）：`/tasks/clear` 只清自己窗口的终态条目。 */
+  readonly hostOwner: string
   /** 工作区根（模块 19：成员子会话路径解析——temp 在 tmpdir 按项目分桶、seat 在项目 `.daluo/seats/`）。 */
   readonly projectDir: () => string
 }
@@ -405,7 +407,14 @@ export function teamRoutes(deps: TeamRoutesDeps): readonly RouteDef[] {
       run: async () => {
         // 模块 13「清空」：只清**终态**条目（运行中的不动）。清 UI 不清 registry = 数字不降的假清空。
         // issue #65：异步子代理 registry 与后台任务同款「只增不减」——一起清，页面那个「清空」才是全量。
-        return 响应(200, { cleared: backgroundRegistry().clearFinished() + asyncAgentRegistry().clearFinished() })
+        /**
+         * **按归属收窄**（审查 P1）：一个窗口点「清空」不许删掉另一个窗口的已结束条目 ——
+         * 完成通知在**下一次请求边界**才注入，被清掉就**静默丢结果**（不是"看不见"那么轻）。
+         *
+         * 注：子代理那一路目前**还没有归属**（任务账本 `D-18` 里登记着「子代理未隔离」），
+         * 所以这里只对后台任务收窄；子代理全量清是已知缺口，不是遗忘。
+         */
+        return 响应(200, { cleared: backgroundRegistry().clearFinished({ owner: deps.hostOwner }) + asyncAgentRegistry().clearFinished() })
       },
     },
     {
