@@ -7,6 +7,7 @@
 import { mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { currentHost } from './host-scope.ts'
 import { SUBAGENT_STOP, TASK_LIST } from './tools/names.ts'
 import type { SubagentIdentity } from './subagent-identity.ts'
 import type { Tool } from './tool.ts'
@@ -77,6 +78,11 @@ function resolveMaxConcurrent(explicit: number | undefined, raw: string | undefi
 export type AsyncAgentStatus = 'running' | 'completed' | 'failed' | 'stopped'
 
 export interface AsyncAgentTask {
+  /**
+   * **哪个 host 起的**（`D-18` 多窗口收口）：与后台任务同一个口径 ——
+   * 多窗口下 A 不该看见/停掉 B 的子代理（同一块面板、同一类串味）。
+   */
+  owner?: string
   agentId: string
   status: AsyncAgentStatus
   /** 子代理最终 reply（completed/failed 时有）。 */
@@ -218,6 +224,9 @@ export class AsyncAgentRegistry {
     const task: AsyncAgentTask = {
       agentId: id,
       status: 'running',
+      // 归属在**唯一一处**取：显式给了用它，否则从当前 host 作用域取（与 `background.spawn` 同一个教训 ——
+      // 让调用方传总有人忘）
+      ...((currentHost()) !== undefined ? { owner: currentHost() } : {}),
       logFile,
       startedAt: new Date().toISOString(),
       ...(label !== undefined ? { label } : {}),
@@ -257,10 +266,12 @@ export class AsyncAgentRegistry {
    * 条目只增不减，`controllers`/`inbox` 也一直持着已结束任务的引用。**运行中的不删**（同后台语义）。
    * @returns 清掉的条数（页面可据以显示「已清空 N 条」）。
    */
-  clearFinished(): number {
+  clearFinished(opts: { owner?: string } = {}): number {
     let removed = 0
     for (const [agentId, task] of this.tasks) {
       if (task.status === 'running') continue
+      // 归属口径与后台任务一致：自己的 + 无归属的（无归属的谁也都能看见 ⇒ 谁也都能清）
+      if (opts.owner !== undefined && task.owner !== opts.owner && task.owner !== undefined) continue
       this.tasks.delete(agentId)
       this.controllers.delete(agentId)
       this.inbox.delete(agentId)
@@ -297,8 +308,11 @@ export class AsyncAgentRegistry {
     return q.shift()
   }
 
-  list(): AsyncAgentTask[] {
-    return [...this.tasks.values()]
+  list(opts: { owner?: string } = {}): AsyncAgentTask[] {
+    const 全 = [...this.tasks.values()]
+    if (opts.owner === undefined) return 全
+    // 与 `BackgroundRegistry.list` 同口径：自己的 + 无归属的
+    return 全.filter((t) => t.owner === opts.owner || t.owner === undefined)
   }
 }
 
