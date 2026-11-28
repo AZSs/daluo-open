@@ -46,6 +46,7 @@ import { buildContextBlock, contextNotePart, shouldInjectContext, type ContextPa
 import { nestedDocParts } from './nested-docs.ts'
 import { backgroundNoticeParts } from './background-notice.ts'
 import { backgroundRegistry } from './background.ts'
+import { currentHost } from './host-scope.ts'
 import { projectDocsDisabled } from './project-docs.ts'
 import { memoryContextParts } from './memory-context-parts.ts'
 import { ASK_USER_QUESTION, BASH, EDIT, EXIT_PLAN_MODE, GLOB, GREP, LSP, READ_FILE, VERIFY_WORK, WRITE_FILE } from './tools/names.ts'
@@ -314,7 +315,11 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
        * **排在记忆块之后**（第一轮审查 P2）：记忆块的前缀去重不变量是「后块尾部会缩短」；通知是**偶发**的，
        * 放它前面会让记忆块从「有通知」回到「没通知」时不再是前缀 ⇒ 白追加一条并断一次暖前缀。
        */
-      const 后台通知 = backgroundNoticeParts({ tasks: backgroundRegistry().list(), sessionId: log.state.sessionId })
+      const 后台通知 = backgroundNoticeParts({
+        tasks: backgroundRegistry().list({ ...(currentHost() === undefined ? {} : { owner: currentHost() }) }),
+        sessionId: log.state.sessionId,
+        ...(currentHost() === undefined ? {} : { owner: currentHost() }),
+      })
       parts.push(...后台通知)
         if (ctx.extraSystem && ctx.extraSystem.trim() !== '') parts.push(contextNotePart(ctx.extraSystem))
         // 计划模式 + 目标（spec/plan-mode.md + spec/goal.md）：走动态 context 块，不进静态 system（前缀字节稳定）

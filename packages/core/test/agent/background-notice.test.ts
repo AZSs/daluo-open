@@ -164,3 +164,45 @@ describe('通知里显示的是**用户那条命令**（不带 shell 快照 prel
     }
   }, 30_000)
 })
+
+/**
+ * **[AC-50] 通知按 host 收窄（`D-18` 技术债）**：只按 `sessionId` 不够 ——
+ * 两个 host 用**同一个会话名**（同一项目开两个窗口）时，A 起的任务会把通知投进 B 的模型上下文，
+ * 而 `N-01` 要防的正是「别人的命令文本进了我的上下文」。
+ */
+describe('[AC-50] 通知：同一会话名下按 host 分开', () => {
+  /**
+   * `backgroundNoticeParts` 带一个**模块级去重集**（「已通知」），所以每个用例必须用**唯一的
+   * taskId + startedAt** —— 复用同一对会被当成「已经通知过」而静默吞掉（第一版就是这么假红的）。
+   */
+  let 序号 = 0
+  const 任务 = (id: string, owner: string | undefined): { taskId: string; command: string; status: 'completed'; output: string; startedAt: string; sessionId: string; owner?: string } => ({
+    taskId: id,
+    command: `cmd-${id}`,
+    status: 'completed',
+    output: '',
+    startedAt: `2026-11-28T00:00:${String(序号++).padStart(2, '0')}.000Z`,
+    sessionId: 's1',
+    ...(owner === undefined ? {} : { owner }),
+  })
+
+  it('★ 只通知**自己 host** 的（别人的命令文本不许进我的上下文）', () => {
+    const 出 = backgroundNoticeParts({ tasks: [任务('a', 'host-A'), 任务('b', 'host-B')], sessionId: 's1', owner: 'host-A' })
+    const 文 = JSON.stringify(出)
+    expect(文).toContain('cmd-a')
+    expect(文, '★ B 的命令不许出现在 A 的通知里').not.toContain('cmd-b')
+  })
+
+  it('★ 无归属的两边都通知（与 list/clear 同一口径）', () => {
+    const 出 = backgroundNoticeParts({ tasks: [任务('c', undefined)], sessionId: 's1', owner: 'host-A' })
+    expect(JSON.stringify(出)).toContain('cmd-c')
+  })
+
+  it('★ 不给 owner 时与从前逐字一致（CLI / 单窗口）', () => {
+    // `max` 放开：这条测的是「归属不参与过滤」，不是「最多通知几条」
+    const 出 = backgroundNoticeParts({ tasks: [任务('a', 'host-A'), 任务('b', 'host-B')], sessionId: 's1', max: 5 })
+    const 文 = JSON.stringify(出)
+    expect(文).toContain('cmd-a')
+    expect(文).toContain('cmd-b')
+  })
+})
