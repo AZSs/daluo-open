@@ -770,6 +770,15 @@ async function 启动(): Promise<void> {
     }
   }
 
+  /**
+   * **截图时先清缓存**（`D-24`）：`persist:` 分区的 HTTP 缓存**跨进程存活**，
+   * 所以改完前端再跑冒烟，渲染进程仍会拿旧的 JS/CSS —— 三次截图哈希一模一样就是这么来的。
+   * 只在 `--shot` 下清：正常启动应利用缓存（冷启动更快）。
+   */
+  if (process.argv.includes('--shot')) {
+    await 主窗口.webContents.session.clearCache()
+    await 主窗口.webContents.session.clearStorageData({ storages: ['cachestorage', 'serviceworkers'] })
+  }
   await 主窗口.loadURL('app://daluo/')
 
   /**

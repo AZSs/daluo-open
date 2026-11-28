@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import { fetchGitDiff, type GitFacts } from '../../api.ts'
+import { 提交提议 } from '../../commitProposal.ts'
 import { 改动字母, 切片diff, 解析补丁 } from '../../dock.ts'
 
 interface ChangesTabProps {
@@ -38,6 +39,7 @@ export function ChangesTab({ facts, factsError, refreshKey, onRefresh }: Changes
   const [diffs, setDiffs] = useState<Readonly<Record<string, 文件diff>>>({})
   const [加载中, set加载中] = useState<readonly string[]>([])
   const [全展开段, set全展开段] = useState<readonly string[]>([])
+  const [已复制, set已复制] = useState(false)
 
   const 拉diff = useCallback(async (path: string): Promise<void> => {
     set加载中((当前) => (当前.includes(path) ? 当前 : [...当前, path]))
@@ -118,6 +120,40 @@ export function ChangesTab({ facts, factsError, refreshKey, onRefresh }: Changes
         {filter === '' ? null : <button className="clear" title="清空 (Esc)" onClick={() => { setFilter('') }}>✕</button>}
       </div>
       {error === null ? null : <div className="diff-error">读取 diff 失败：{error}</div>}
+      {(() => {
+        const 提议 = 提交提议(facts)
+        if (!提议.显示) return null
+        return (
+          <div className="commit-proposal">
+            <div className="cp-title">改动还没提交</div>
+            <div className="cp-body">{提议.现状}</div>
+            <code className="cp-cmd">{提议.命令}</code>
+            <div className="cp-note">{提议.说明}</div>
+            <div className="cp-actions">
+              <button
+                className="btn"
+                onClick={() => {
+                  // 只**复制命令**，绝不在界面里执行提交（没有静默提交这回事）
+                  void navigator.clipboard?.writeText(提议.命令).then(() => { set已复制(true) }).catch(() => { set已复制(false) })
+                }}
+              >
+                {已复制 ? '已复制' : '复制命令'}
+              </button>
+              <button
+                className="btn ghost"
+                onClick={() => {
+                  const 首 = facts.changed[0]?.path
+                  if (首 === undefined) return
+                  if (!展开集.includes(首)) set展开集([...展开集, 首])
+                  if (diffs[首] === undefined) void 拉diff(首)
+                }}
+              >
+                先看 diff
+              </button>
+            </div>
+          </div>
+        )
+      })()}
       <div className="diff-sections">
         {过滤后.map((file) => {
           const 开 = 展开集.includes(file.path)
