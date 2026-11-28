@@ -346,3 +346,27 @@ a.ib { text-decoration: none; } /* `T-02`：下载是 `<a download>`，别带下
 .rw-plan { border: 1px solid var(--border); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 6px; background: var(--panel); }
 .rw-plan-title { font-size: 12.5px; }
 .rw-actions { display: flex; gap: 8px; margin-top: 4px; flex-wrap: wrap; }
+
+/* ── 变更阅读器（`D-24`）────────────────────────────── */
+/* 方向头：分支 → 工作树。用极淡的箭头，不抢眼但能说清「在看哪一侧」。 */
+.changes.reader .changes-head .arrow { color: var(--text-3); font-size: 12px; }
+.diff-sections { display: flex; flex-direction: column; min-height: 0; overflow: auto; }
+.diff-section { border-bottom: 1px solid var(--border); }
+.diff-section .section-head {
+  display: flex; align-items: center; gap: 6px; width: 100%;
+  padding: 7px 10px; background: transparent; border: 0; cursor: pointer;
+  font: inherit; font-size: 12px; color: var(--text); text-align: left;
+}
+.diff-section .section-head:hover { background: var(--panel-2); }
+.diff-section .section-head .chev { color: var(--text-3); width: 10px; flex: 0 0 10px; }
+.diff-section .section-head .p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.diff-section.open .section-head { background: var(--panel-2); }
+.diff-section .diff-body { padding: 0 0 6px; }
+.diff-section .hunk-note { font-size: 11px; color: var(--text-3); }
+.more-lines {
+  display: block; width: 100%; padding: 6px 10px; margin-top: 2px;
+  background: transparent; border: 0; border-top: 1px dashed var(--border);
+  font: inherit; font-size: 11.5px; color: var(--text-2); cursor: pointer; text-align: left;
+}
+.more-lines:hover { background: var(--panel-2); color: var(--text); }
+.diff-error { padding: 6px 10px; font-size: 12px; color: var(--red); }
