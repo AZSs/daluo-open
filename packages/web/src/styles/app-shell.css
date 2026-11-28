@@ -8,7 +8,11 @@
     --text-2: #5c5f66;
     --text-3: #8e929b;
     --accent: #4c6ef5;
-    --accent-soft: #eef1ff;
+    /**
+     * `D-24`：**选中态中性化**。原来选中行是淡蓝（`#eef1ff`），与「中性极简」的取向相反；
+     * 参照设计里当前会话是**浅灰底**、没有彩色。`--accent` 仍留给链接（那是真正需要颜色的地方）。
+     */
+    --accent-soft: #f0f0f2;
     --green: #12a150;
     --amber: #b7791f;
     --red: #d64545;
@@ -19,7 +23,8 @@
     --radius: 12px;
     --radius-lg: 18px;
     --radius-xl: 24px;
-    --sidebar: 272px;
+    /* `D-24`：侧栏收窄到 236（参照 Claude Desktop 的会话视图；原来 272 显得挤占正文） */
+    --sidebar: 236px;
     --dock: 320px;
     --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
     --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -383,8 +388,12 @@
   .composer {
     max-width: 812px; margin: 0 auto;
     background: var(--panel); border: 1px solid var(--border-strong);
-    border-radius: var(--radius-xl); box-shadow: var(--shadow-lg);
-    padding: 13px 14px 11px;
+    /**
+     * `D-24`：**胶囊感**（参照设计的输入卡是圆角长条，不是方块卡片）。
+     * 用 22px 而不是 `999px`：多行输入撑高时 999 会变成怪异的水滴，22 在 1 行与 6 行时都成立。
+     */
+    border-radius: 22px; box-shadow: var(--shadow-md);
+    padding: 14px 16px 10px;
     transition: border-color .15s, box-shadow .15s;
   }
   /* 输入卡聚焦**不画任何外框**（2026-11-20 用户口径：点击这里不要蓝色选中框）。

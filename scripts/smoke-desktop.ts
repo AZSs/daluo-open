@@ -44,6 +44,8 @@ interface 冒烟结果 {
   接口状态: Record<string, number>
   /** `D-08`：本轮现场结论（`ok` = 三条端点都取到且形状对）。 */
   现场结论: string
+  /** `D-24`：`--shot` 时的截图路径（UI 改动的前后证据）。 */
+  截图: string
   /** `D-18`：真开一个附加窗口后的三项事实（分区/独立 host/窗口数）。 */
   多窗口: { 窗口数: number; 分区: string; 独立host: boolean; 第二窗口根: string | null; 分区被复用: boolean } | null
 }
@@ -57,7 +59,12 @@ async function main(): Promise<void> {
   const env: NodeJS.ProcessEnv = { ...process.env }
   delete env.ELECTRON_RUN_AS_NODE
 
-  const 子进程 = spawn(可执行, [应用, '--desktop-smoke'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+  /**
+   * **额外参数转发**（`D-24`）：`npm run desktop:smoke -- --shot` 里的 `--shot` 要真的到 Electron，
+   * 否则「加个开关看截图」永远拍不到东西（第一版就是这样，截图字段是空串）。
+   */
+  const 透传 = process.argv.slice(2).filter((a) => a.startsWith('--'))
+  const 子进程 = spawn(可执行, [应用, '--desktop-smoke', ...透传], { env, stdio: ['ignore', 'pipe', 'pipe'] })
   let 输出 = ''
   子进程.stdout.setEncoding('utf8')
   子进程.stderr.setEncoding('utf8')
@@ -124,6 +131,7 @@ async function main(): Promise<void> {
   for (const [通过, 消息] of 断言) {
     if (!通过) throw new Error(消息)
   }
+  if (结果.截图 !== '') console.log(`  截图：${结果.截图}`)
   console.log(`✓ 桌面冒烟通过（${String(断言.length)} 条断言）：origin=${结果.origin} /health=${String(结果.健康)} 托盘=${String(结果.托盘)} 接口=${JSON.stringify(结果.接口状态)} 标题=${JSON.stringify(结果.窗口标题)} 最近项目=${String(结果.最近项目.length)} 条`)
 }
 
