@@ -58,6 +58,12 @@ export function renderTaskNotice(task: BackgroundTask): string {
 export function backgroundNoticeParts(input: {
   tasks: readonly BackgroundTask[]
   sessionId: string | undefined
+  /**
+   * 归属（`D-18` 技术债）：多窗口下**只通知本 host 起的那条**。
+   * 只按 `sessionId` 收窄是不够的 —— 两个 host 用同一个会话名（例如同一项目开两个窗口）时，
+   * A 起的任务会把通知投进 B 的模型上下文（`N-01` 要防的正是这个）。
+   */
+  owner?: string
   /** 最多通知几条（缺省 `MAX_BACKGROUND_NOTICES`）。 */
   max?: number
 }): ContextPart[] {
@@ -66,6 +72,8 @@ export function backgroundNoticeParts(input: {
     t.status !== 'running'
     && t.sessionId !== undefined
     && t.sessionId === input.sessionId
+    // 归属也要对上（自己的 + 无归属的）：见 `owner` 的理由
+    && (input.owner === undefined || t.owner === input.owner || t.owner === undefined)
     // 键带 `startedAt`：registry 重置后 taskId 会从头编号，只用 id 会把**新任务**当成「已通知」静默吞掉
     && !已通知.has(`${t.taskId}@${t.startedAt}`))
   if (该通知.length === 0) return []
