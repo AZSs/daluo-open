@@ -55,28 +55,38 @@ interface ThreadProps {
 }
 
 /**
- * 执行中的进度行（2026-11-20 补两种「不是卡住，但看起来像卡住」的状态）：
- * - 有挂起的提问/审批 ⇒ 这一轮在**等你回答**（显示「等待你确认」，别让它看起来像模型在发呆）；
- * - 长时间没有新事件 ⇒ 显示「已 N 秒无新输出（仍在跑，可停止）」——真挂住的证据在这里，
- *   而不是只给一个一直滚的「思考中」。
+ * **正文内的一行进度**（`D-24` 第七刀，`U-33` 的观感问题）：运行中是「思考中」，收尾**原位**换成
+ * 「已完成 · 用时 N 秒」。
+ *
+ * 旧实现是 `{busy ? <思考中/> : null}`，另画一个自己的块（`display:inline-flex` + 上下 margin），
+ * 运行时出现、结束消失 ⇒ 用户看到"分成几块，结束突然合并"。现在两种态**同一个 class、同一行高、
+ * 无边框/无背景/无独立外边距**，位置与高度都不跳。
+ *
+ * 两种「不是卡住，但看起来像卡住」的状态保留：
+ * - 有挂起的提问/审批 ⇒ 「等待你确认」（别让它看起来像模型在发呆）；
+ * - 长时间没有新事件 ⇒ 「已 N 秒无新输出（仍在跑，可停止）」——真挂住的证据在这里。
  */
-function 思考中({ 等确认, 静默秒 }: { readonly 等确认: number; readonly 静默秒: number }) {
+function 进度行(参数: { readonly 模式: '思考'; readonly 等确认: number; readonly 静默秒: number } | { readonly 模式: '完成'; readonly 毫秒?: number }) {
   const 起点 = useRef(Date.now())
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
+    if (参数.模式 === '完成') return
     const timer = setInterval(() => { setNow(Date.now()) }, 1000)
     return () => { clearInterval(timer) }
-  }, [])
+  }, [参数.模式])
   const 秒 = Math.max(0, Math.round((now - 起点.current) / 1000))
   return (
-    <div className="working" aria-live="polite">
-      <span className="work-mark g" aria-hidden="true">✦</span>
-      <span className="work-dots" aria-hidden="true"><i /><i /><i /></span>
-      {等确认 > 0
-        ? <span>等待你确认（{等确认} 条待回答）· 已 {秒} 秒</span>
-        : 静默秒 >= 15
-          ? <span>已 {静默秒} 秒无新输出（仍在跑，可停止）· 已 {秒} 秒</span>
-          : <span>思考中，用时 {秒} 秒…</span>}
+    <div className="progress-line" data-progress={参数.模式 === '完成' ? 'done' : 'running'} aria-live="polite">
+      <span className={参数.模式 === '完成' ? 'pl-mark g g-dim' : 'pl-mark g'} aria-hidden="true">
+        {参数.模式 === '完成' ? '✓' : '✦'}
+      </span>
+      {参数.模式 === '完成'
+        ? <span>{参数.毫秒 === undefined ? '已完成' : `已完成 · 用时 ${耗时(参数.毫秒)}`}</span>
+        : 参数.等确认 > 0
+          ? <span>等待你确认（{参数.等确认} 条待回答）· 已 {秒} 秒</span>
+          : 参数.静默秒 >= 15
+            ? <span>已 {参数.静默秒} 秒无新输出（仍在跑，可停止）· 已 {秒} 秒</span>
+            : <span>思考中，用时 {秒} 秒…</span>}
     </div>
   )
 }
@@ -215,12 +225,10 @@ function 思考块({ text }: { readonly text: string }) {
 }
 
 /** 一个助手块 = 同一轮的多条助手消息（思考 / 工具调用 / 正文），只画一次头像与名字。 */
-function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewChanges, onOpenFile, 分叉, onFork, forkError, 运行快照 }: {
+function 助手块({ parts, model, 收尾, 改动, session, onViewChanges, onOpenFile, 分叉, onFork, forkError, 运行快照 }: {
   readonly parts: readonly ThreadTurnData[]
   readonly model?: string
-  /** 本轮耗时（日志时间戳算出来的；没时间戳就没有这个行）。 */
-  readonly durationMs?: number
-  /** 本轮已经结束（后面没有更多助手消息）：显示「已完成，用时 N 秒」。 */
+  /** 本轮已经结束（后面没有更多助手消息）：回合末尾画改动卡、允许分叉。 */
   readonly 收尾?: boolean
   /** 这一轮的文件改动（服务端真快照 diff）；只有回合收尾才画卡。 */
   readonly 改动?: TurnChangeTurnData
@@ -253,12 +261,6 @@ function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewCh
             {model === undefined ? null : <span className="ai-model">{model}</span>}
             {首条?.ts === undefined ? null : <span className="ai-time">{new Date(首条.ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span>}
           </div>
-          {收尾 && durationMs !== undefined ? (
-            <div className="turn-done">
-              <span className="g g-dim" aria-hidden="true">✓</span>
-              已完成，用时 {耗时(durationMs)}
-            </div>
-          ) : null}
           {parts.map((part, index) => {
             const reasoning = part.reasoning.trim()
             return (
@@ -456,6 +458,8 @@ export function Thread({ view, loading, error, liveText, liveDropped = 0, visibl
   const shown = hidden === 0 ? turns : turns.slice(hidden)
   /** 最后一个可见块是助手吗（决定流式尾巴要不要重复画头像/名字）——`D-28`。 */
   const 末块是助手 = 分块(shown).at(-1)?.kind === 'assistant'
+  /** 末尾助手块的耗时（日志时间戳算出来）；进度行「已完成 · 用时 N 秒」用它。 */
+  let 末尾耗时: number | undefined
   const done = view.todos.filter((todo) => todo.status === 'completed').length
 
   if (turns.length === 0 && liveText === '') {
@@ -614,6 +618,7 @@ export function Thread({ view, loading, error, liveText, liveDropped = 0, visibl
           const 末条 = block.parts.at(-1)
           const 末 = 毫秒(末条?.ts)
           const 耗时值 = 上次用户 > 0 && 末 !== undefined && 末 > 上次用户 ? 末 - 上次用户 : undefined
+          if (index === 块.length - 1) 末尾耗时 = 耗时值
           const 下一条 = 块[index + 1]
           const 改动项 = 改动?.turns.find((item) => item.key === 用户seq)
           const 收尾 = 回合收尾(busy, 下一条)
@@ -625,7 +630,6 @@ export function Thread({ view, loading, error, liveText, liveDropped = 0, visibl
               key={`a-${String(末条?.seq ?? index)}-${String(index)}`}
               parts={block.parts}
               model={view?.model}
-              durationMs={耗时值}
               收尾={收尾}
               改动={改动项}
               运行快照={快照}
@@ -641,8 +645,6 @@ export function Thread({ view, loading, error, liveText, liveDropped = 0, visibl
           )
         })
       })()}
-
-      {busy ? <思考中 等确认={questions.length} 静默秒={静默秒} /> : null}
 
       {/*
         **流式尾巴并进上一个助手块**（`D-28`）：原来流式文本自成一个 `.turn`（带第二份「大罗」头像/名字），
@@ -669,6 +671,16 @@ export function Thread({ view, loading, error, liveText, liveDropped = 0, visibl
           </div>
         </div>
       )}
+
+      {/*
+        **进度行**（`D-24`）：运行中「思考中」，收尾**原位**换成「已完成 · 用时 N 秒」。
+        与流式尾巴之后同一位（都在内容末尾），两种态同一 class ⇒ 位置与高度不跳。
+      */}
+      {busy
+        ? <进度行 模式="思考" 等确认={questions.length} 静默秒={静默秒} />
+        : 末块是助手
+          ? <进度行 模式="完成" {...(末尾耗时 === undefined ? {} : { 毫秒: 末尾耗时 })} />
+          : null}
 
       {questions.map((ask) => <QuestionCard ask={ask} key={ask.id} onAnswer={onAnswer} />)}
       {expired.map((record) => <ExpiredAskCard record={record} key={`${record.id}-${String(record.atMs)}`} />)}
