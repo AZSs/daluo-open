@@ -17,6 +17,8 @@ export interface 菜单动作 {
   打开工作目录: () => void
   /** 新窗口（`D-18` 多窗口）：每窗口一份 host，所以能各开一个项目。 */
   新窗口: () => void
+  /** 连一台远端（`D-19`）：在**新窗口**里连它（本地只是客户端）。 */
+  连远程: (条: { 名称: string; 目标: string; 端口: number; 令牌: string }) => void
   /** 打开一个「最近项目」（`D-09`）：在**新窗口**里打开该根。 */
   打开最近: (根: string) => void
   打开日志目录: () => void
@@ -54,7 +56,12 @@ const 自定 = (label: string, click: () => void, accelerator?: string): 菜单�
  * `最近项目` 为 `D-09` 加的入口列表（最多 10 条，由调用方裁剪）。空数组时菜单项显示为「（还没有）」——
  * **留一个不可点的占位而不是整块消失**：菜单结构突然变化比一条灰项更让人迷惑。
  */
-export function 构造菜单(动作: 菜单动作, 最近项目: readonly string[] = []): 菜单项[] {
+export function 构造菜单(
+  动作: 菜单动作,
+  最近项目: readonly string[] = [],
+  /** 远程清单（`D-19`）：空时给一条不可点的占位，别整块消失。 */
+  远程们: readonly { 名称: string }[] = [],
+): 菜单项[] {
   return [
     {
       label: '大罗',
@@ -82,6 +89,12 @@ export function 构造菜单(动作: 菜单动作, 最近项目: readonly string
             })),
         },
         自定('打开日志目录', 动作.打开日志目录),
+        {
+          label: '远程',
+          submenu: 远程们.length === 0
+            ? [{ label: '（在 remotes.json 里加一台）', enabled: false } as 菜单项]
+            : 远程们.map((条) => ({ label: 条.名称, click: () => { 动作.连远程(条 as never) } })),
+        },
         自定('在 Finder 中显示项目', 动作.在Finder中显示, 'Alt+Cmd+R'),
         { type: 'separator' },
         { role: 'close' },
