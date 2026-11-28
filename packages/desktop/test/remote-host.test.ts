@@ -1,0 +1,64 @@
+import type { AddressInfo } from 'node:net'
+import type { ChildProcess } from 'node:child_process'
+import { describe, expect, it } from 'vitest'
+
+import { LlmClient } from '@daluo/core'
+import { createDaluoServer } from '@daluo/server'
+
+import { 取会话cookie, 造远程Host, 隧道参数 } from '../src/remote-host.ts'
+
+/**
+ * **[AC-46] 远程 host（`D-19`）**：远端跑完整 server，本地只是客户端。
+ *
+ * 这里**不真连 ssh**（环境里没有远端）：用一个**本地 daluo server** 当"隧道对面"，
+ * 真走 `/auth` 换 cookie、真带 cookie 发请求 —— 这一半（认证链）是 D 最容易坏的地方；
+ * ssh 的那一半（argv 形状）由纯函数判据钉住。
+ */
+describe('[AC-46] 远程 host：ssh 参数与认证链', () => {
+  it('★ ssh 参数：`-N` + `ExitOnForwardFailure` + **只绑回环**（否则同网段都能连）', () => {
+    const 参 = 隧道参数({ 目标: 'me@box', 远端端口: 3901, 令牌: 't', 本地端口: 5099 })
+    expect(参[0]).toBe('-N')
+    expect(参).toContain('ExitOnForwardFailure=yes')
+    const L = 参[参.indexOf('-L') + 1]
+    expect(L, '★ 必须 127.0.0.1 前缀（不能绑 0.0.0.0）').toBe('127.0.0.1:5099:127.0.0.1:3901')
+    expect(参[参.length - 1]).toBe('me@box')
+  })
+
+  it('★ 额外参数（`-i` / `-p`）排在目标之前', () => {
+    const 参 = 隧道参数({ 目标: 'me@box', 远端端口: 3901, 令牌: 't', 本地端口: 5099, 额外参数: ['-i', '/k', '-p', '2222'] })
+    expect(参.indexOf('-i')).toBeLessThan(参.indexOf('me@box'))
+  })
+
+  it('★ cookie 取第一段（`name=value`，丢掉属性）', () => {
+    expect(取会话cookie('daluo_session=abc123; Path=/; HttpOnly')).toBe('daluo_session=abc123')
+    expect(取会话cookie(null)).toBeNull()
+    expect(取会话cookie('  ')).toBeNull()
+  })
+
+  it('★ 真跑：对**真 server** 换 cookie 并带 cookie 取到 `/workspaces`（错误 token ⇒ 明说）', async () => {
+    const h = createDaluoServer({ llm: new LlmClient({ baseUrl: 'http://127.0.0.1:1', apiKey: 'x', model: 'm' }), cwd: process.cwd() })
+    await new Promise<void>((r) => h.listen(0, '127.0.0.1', r))
+    const 端口 = (h.address() as AddressInfo).port
+    const 假隧道 = { kill: () => true } as unknown as ChildProcess
+    try {
+      // 「隧道对面」就是这个真 server：等就绪/换 cookie 都走默认实现（不注入）
+      const 远端 = await 造远程Host({
+        配置: { 目标: 'me@box', 远端端口: 端口, 令牌: h.launchToken, 本地端口: 端口 },
+        起进程: () => 假隧道,
+      })
+      const r = await 远端.fetch(new Request('http://127.0.0.1/workspaces'))
+      expect(r.status, '★ 带 cookie 的请求必须通过认证（不是 401）').toBe(200)
+      const 体 = (await r.json()) as { active?: string }
+      expect(体.active, '★ 读到的必须是远端那份工作区根').toBe(process.cwd())
+      await 远端.dispose()
+
+      // 错 token ⇒ fail loud，且把隧道收掉（不能留一个挂着不用的 ssh）
+      await expect(造远程Host({
+        配置: { 目标: 'me@box', 远端端口: 端口, 令牌: '错的token', 本地端口: 端口 },
+        起进程: () => 假隧道,
+      })).rejects.toThrow(/token/u)
+    } finally {
+      await new Promise<void>((r) => { h.close(() => { r() }) })
+    }
+  })
+})

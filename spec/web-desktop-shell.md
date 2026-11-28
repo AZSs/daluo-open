@@ -70,6 +70,7 @@ Web 端已经能跑（React/Vite 产物由 `@daluo/server` 托管），但用户
 - AC-43：假设同进程有两个 host（每窗口一份），则 A 起的后台任务**B 看不见**；假设关掉 A，则**B 正在跑的任务仍是 running**（旧行为会把它变 stopped）；不给归属时行为与单 host 一致。
 - AC-44：假设同进程有两个 host，则「谁起的任务」必须在**真实请求路径**上成立（并发交错也不串味）；`adopt` 也记归属；无归属的任务两边都看得见、谁先关谁收、谁都能清。
 - AC-45：假设开第二个窗口，则它必须有自己的 `session` 分区与**独立的 host**（同一分区会让两个窗口看同一个项目）；协议注册必须发生在开窗之前；`dispose()` 幂等。
+- AC-46：假设连远端，则 ssh 隧道参数必须 `-N` + `ExitOnForwardFailure=yes` + **只绑 `127.0.0.1`**；客户端用 launch token 换 cookie 后才能读写；**token 错必须 fail loud 并收掉隧道**（不留一个挂着不用的 ssh）。
 
 ## Solution（决策）
 
@@ -478,6 +479,22 @@ dsh 桌面端做了 locale 缓存（为了「Host 还没起来时的启动期对
 | 入口 | 菜单「新窗口」`Cmd+N` · 最近项目（在新窗口打开）· 托盘驻留时点 Dock（无窗口则补一个） | 用户定的 (a) 语义下，窗口是「一份活的宿主」，不是视图 |
 | 关窗/退出 | 关窗**立刻**收那份 host（用户选 a）；退出时遍历所有槽收干净 | 不收就是 LSP/子进程孤儿 |
 | 真机证据 | 冒烟里**真开一个附加窗口**并读回：窗口数 2 · 分区 `own`（不是 defaultSession）· host 与首个窗口**不是同一个对象** | 只断言「能开两个窗口」不够 —— 同分区时两个窗口长得一样但看的是同一项目 |
+
+#### 远程接入第一刀（`D-19`，2026-11-28）
+
+用户拍板：**远端跑完整 daluo server，本地只是客户端**；传输 `ssh -L`；认证复用 launch token + cookie；
+前提「远端必须先装 daluo」已认可。
+
+| 点 | 做法 | 为什么 |
+|---|---|---|
+| 传输 | `ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:<本地>:127.0.0.1:<远端> <目标>` | 远端**不用**开防火墙/证书/改监听地址。`ExitOnForwardFailure` 防「ssh 活着但隧道没建」；**只绑 127.0.0.1** 防同网段连上你的 agent |
+| 认证 | `POST /auth { token }` 换会话 cookie，之后每个请求带 cookie | token 只在内存、不落盘；隧道是 loopback 但**服务端声明了 token** ⇒ 仍要 cookie |
+| 失败 | token 错 ⇒ 抛「远端拒绝了 launch token」并 `SIGKILL` 隧道 | 不留一个挂着不用的 ssh（它会一直占着本地端口） |
+| 形态 | 返回的对象形状与本地 host **一致**（`fetch` + `dispose`） | 窗口槽/协议处理器不必区分本地/远端 —— 这就是「本地只是客户端」的落点 |
+| 入口 | **临时**：`DALUO_REMOTE=user@host:端口:token` 让首个窗口连远端 | UI 还没做；但这条路径是真的（判据对着真 server 验了认证链） |
+
+**判据 `[AC-46]` 4 条**：ssh argv 形状（`-N`/`ExitOnForwardFailure`/只绑回环/额外参数位置）·
+cookie 取第一段 · **真跑**：对真 server 换 cookie 并带 cookie 取 `/workspaces`（读到的根是远端那份）+ 错 token 明说。
 
 ## 演进节（实测记录）
 
