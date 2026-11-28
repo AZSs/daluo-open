@@ -30,6 +30,13 @@
     --green: #12a150;
     --amber: #b7791f;
     --red: #d64545;
+    /* 彩色底上的前景（按钮/徽标里的字）；单独成 token 是为了「彩色面」成组可换 */
+    --on-accent: #fff;
+    /* 品牌面（应用图标底座 / 助手头像底座）：浅色主题用深灰→中灰，保证白点看得清 */
+    --avatar-from: #2b2d33;
+    --avatar-to: #545862;
+    --brand-from: #7d8cf7;
+    --brand-to: #4c6ef5;
     --shadow-sm: 0 1px 2px rgba(16,16,18,.04);
     --shadow-md: 0 8px 24px rgba(16,16,18,.06), 0 1px 2px rgba(16,16,18,.04);
     --shadow-lg: 0 16px 48px rgba(16,16,18,.10), 0 2px 6px rgba(16,16,18,.05);
@@ -57,6 +64,11 @@
     --green: #3ecf73;
     --amber: #e0a94f;
     --red: #f07171;
+    --on-accent: #fff;
+    --avatar-from: #3a3d45;
+    --avatar-to: #6b7078;
+    --brand-from: #7c8cf8;
+    --brand-to: #6b7cf0;
     --shadow-sm: 0 1px 2px rgba(0,0,0,.4);
     --shadow-md: 0 8px 24px rgba(0,0,0,.35), 0 1px 2px rgba(0,0,0,.3);
     --shadow-lg: 0 16px 48px rgba(0,0,0,.5), 0 2px 6px rgba(0,0,0,.3);
@@ -98,8 +110,8 @@
   }
   .brand-mark {
     width: 28px; height: 28px; border-radius: 9px;
-    background: linear-gradient(145deg, #2b2d33, #545862);
-    color: #fff; display: grid; place-items: center;
+    background: linear-gradient(145deg, var(--avatar-from), var(--avatar-to));
+    color: var(--on-accent); display: grid; place-items: center;
     font-family: var(--mono); font-size: 14px;
     box-shadow: inset 0 1px 0 rgba(255,255,255,.18);
   }
@@ -199,7 +211,7 @@
   .foot-item .spacer { flex: 1; }
   .avatar {
     width: 24px; height: 24px; border-radius: 50%; flex: 0 0 24px;
-    background: linear-gradient(145deg, #7d8cf7, #4c6ef5); color: #fff;
+    background: linear-gradient(145deg, var(--brand-from), var(--brand-to)); color: var(--on-accent);
     display: grid; place-items: center; font-size: 11px; font-weight: 600;
   }
 
@@ -305,7 +317,7 @@
     border-radius: 7px; font-size: 13px; color: var(--text-2);
   }
   .plan-list li.done { color: var(--text-3); text-decoration: line-through; }
-  .plan-list li.done .tick { background: var(--green); border-color: var(--green); color: #fff; }
+  .plan-list li.done .tick { background: var(--green); border-color: var(--green); color: var(--on-accent); }
   .plan-list li.doing .tick { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
   .tick {
     width: 16px; height: 16px; flex: 0 0 16px; border-radius: 50%;
@@ -587,7 +599,7 @@
   .composer .send:disabled { background: var(--border-strong); color: var(--panel); cursor: default; opacity: 1; }
   .composer .stop {
     width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
-    background: var(--red); color: #fff; margin-left: 6px; font-size: 13px;
+    background: var(--red); color: var(--on-accent); margin-left: 6px; font-size: 13px;
   }
   .composer .stop:hover { opacity: .92; }
   .composer-status {
@@ -657,7 +669,7 @@
   .confirm .t b { color: var(--text); }
   .confirm .a { display: flex; gap: 6px; justify-content: flex-end; margin-top: 8px; }
   .confirm .a .btn { padding: 3px 9px; font-size: 11.5px; }
-  .btn.danger-solid { background: var(--red); color: #fff; border-color: var(--red); }
+  .btn.danger-solid { background: var(--red); color: var(--on-accent); border-color: var(--red); }
   .action-error { margin: 0 8px 6px; padding: 6px 8px; border-radius: 8px; font-size: 11.5px; color: var(--red); background: color-mix(in srgb, var(--red) 7%, transparent); }
 
   /* ── 右栏：筛选 / 改动 / diff / 终端 / rail（模块 4） ── */
