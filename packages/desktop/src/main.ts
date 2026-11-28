@@ -10,7 +10,7 @@
  * 本文件**只**在 Electron 里跑，判据不 import 它（纯决策在 carrier/lifecycle/paths，各有单测）。
  */
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, protocol, screen, session, shell, Tray } from 'electron'
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join as 拼路径 } from 'node:path'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -23,6 +23,7 @@ import { 关闭确认文案, 需要确认关闭 } from './close-guard.ts'
 import { 关窗该怎么做 } from './close-policy.ts'
 import { 记入最近, 解析最近, 序列化最近, 窗口标题, 项目名 } from './projects.ts'
 import { 构造菜单 } from './menu.ts'
+import { 造窗口槽 } from './window-slot.ts'
 import { 本轮结论, 关窗时的在跑, 徽标数字, 新完成, 托盘标题, 通知文案, 该弹通知, type 现场, type 轮询结论 as 轮询结论类型 } from './attention.ts'
 import { 收敛到可见屏, 读窗口状态, 写窗口状态, 窗口状态文件, type 窗口状态 } from './window-state.ts'
 import { 处理选择目录 } from './picker.ts'
@@ -53,6 +54,19 @@ let 托盘: Tray | null = null
 let 轮询: NodeJS.Timeout | null = null
 /** 正在真退出（托盘菜单/⌘Q）；只有这时才允许关窗销毁。 */
 let 正在退出 = false
+/** 窗口槽（`D-18` 多窗口）：每窗口一份 session 分区 + 一份 host。**模块级**，因为退出收尾在 ready 之外。 */
+interface 槽记录 {
+  readonly 序号: number
+  窗口: BrowserWindow | null
+  host: { fetch(request: Request): Promise<Response>; dispose(): Promise<void> }
+  释放: () => Promise<void>
+  /** 关窗后是否已收掉 host（幂等标记）。 */
+  已收: boolean
+}
+const 槽们: 槽记录[] = []
+let 窗口序号 = 0
+/** 窗口全关后点 Dock 图标要「补一个窗口」——`开附加窗口` 在 ready 内，这里留一个回调。 */
+let 补窗口: (() => void) | null = null
 /** 当前工作区根（服务端 `/workspaces` 的 active）；路径闸与「显示当前项目」都用它。 */
 let 工作区根: string | null = null
 /**
@@ -88,6 +102,8 @@ if (!app.requestSingleInstanceLock()) {
    * 所以这里只需要 show/focus。没有这一条，用户点 Dock 会以为应用死了。
    */
   app.on('activate', () => {
+    // **多窗口**：托盘驻留期间用户点 Dock 图标，一个窗口都没有时补一个（否则"点了没反应"）
+    if (BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed()).length === 0) { 补窗口?.(); return }
     if (窗口 === null) return
     if (窗口.isMinimized()) 窗口.restore()
     窗口.show()
@@ -99,6 +115,20 @@ if (!app.requestSingleInstanceLock()) {
     if (轮询 !== null) { clearInterval(轮询); 轮询 = null }
     托盘?.destroy()
     托盘 = null
+    /**
+     * **多窗口**：每份 host 都要收，而且**要等它们收完**（`U-34` 审查 P1）——
+     * 第一版只 `void 槽.释放()`，`app.quit()` 会先于附加 host 的 `close()` 完成 ⇒ LSP/MCP 子进程成孤儿。
+     */
+    const 待收 = 槽们.filter((s) => !s.已收).map((s) => { s.已收 = true; return s.释放().catch(() => undefined) })
+    if (待收.length > 0) {
+      event.preventDefault()
+      void Promise.all(待收).then(() => {
+        // 收完再走一次退出流程（此时 已收 全为 true，这一支不会再拦）
+        收尾 = null
+        app.quit()
+      })
+      return
+    }
     if (收尾 === null) return
     // 先拦下退出：SSE 长连接不断，`handle.close()` 会等不到；收完再真退（AC-6）。
     event.preventDefault()
@@ -171,12 +201,21 @@ async function 启动(): Promise<void> {
   }
   收尾 = host.dispose
 
-  session.defaultSession.protocol.handle('app', async (request) => {
-    const 内部 = 桌面请求(request)
-    // AC-4：只服务自己；别的 origin 不替人转发（否则等于开了一个任意转发面）。
-    if (内部 === null) return new Response('只服务 app://daluo', { status: 403 })
-    return host.fetch(内部)
-  })
+  /**
+   * **窗口槽注册表**（`D-18` 多窗口）：每窗口一份 `session` 分区 + 一份 host + 一个 BrowserWindow。
+   * 首个窗口的 host 就是上面造好的那个（它跑 defaultSession 的分区，保持既有行为）。
+   * 追加窗口各造各的 host —— 这是「每窗口一个项目」能成立的前提（workspace 根是 host 内的 `let`）。
+   */
+
+  const 注册协议 = (目标: Electron.Session, 取host: () => { fetch(request: Request): Promise<Response> }): void => {
+    目标.protocol.handle('app', async (request) => {
+      const 内部 = 桌面请求(request)
+      // AC-4：只服务自己；别的 origin 不替人转发（否则等于开了一个任意转发面）。
+      if (内部 === null) return new Response('只服务 app://daluo', { status: 403 })
+      return 取host().fetch(内部)
+    })
+  }
+  注册协议(session.defaultSession, () => host)
 
   // 原生目录选择（AC-9）：只认主窗口顶层文档发起的调用；返回绝对路径或 null（取消）。
   ipcMain.handle('daluo:pick-directory', async (event) => {
@@ -281,7 +320,9 @@ async function 启动(): Promise<void> {
     设置: () => { void 主窗口.webContents.executeJavaScript('window.dispatchEvent(new CustomEvent("daluo:open-settings"))').catch(() => undefined) },
     打开工作目录: () => { void 打开目录(app.getPath('home'), '工作目录') },
     /** 切到某个最近项目（`D-09`）：走服务端的「按路径切」，成功后重载窗口。 */
-    打开最近: (根: string) => { void 切到项目(根) },
+    新窗口: () => { void 开附加窗口() },
+    // **多窗口**（`D-18`）：最近项目在**新窗口**里打开（每窗口一份 host ⇒ 各自的项目根）
+    打开最近: (根: string) => { void 开附加窗口(根) },
     打开日志目录: () => { void 打开目录(app.getPath('userData'), '应用数据（日志/窗口状态）') },
     /**
      * **在 Finder 中显示当前项目**（`D-10`）：这是**桌面壳独有的入口**（页面那张菜单里没有「项目」级的一项），
@@ -294,13 +335,13 @@ async function 启动(): Promise<void> {
       const 检 = 可揭示(根, 根)
       if (检.ok) shell.showItemInFolder(检.路径)
     },
-    重新加载: () => { 主窗口.webContents.reload() },
-    开发者工具: () => { 主窗口.webContents.toggleDevTools() },
+    重新加载: () => { 对聚焦窗口((w) => { w.webContents.reload() }) },
+    开发者工具: () => { 对聚焦窗口((w) => { w.webContents.toggleDevTools() }) },
     退出: () => { app.quit() },
-    放大: () => { 主窗口.webContents.setZoomLevel(主窗口.webContents.getZoomLevel() + 0.5) },
-    缩小: () => { 主窗口.webContents.setZoomLevel(主窗口.webContents.getZoomLevel() - 0.5) },
-    实际大小: () => { 主窗口.webContents.setZoomLevel(0) },
-    全屏: () => { 主窗口.setFullScreen(!主窗口.isFullScreen()) },
+    放大: () => { 对聚焦窗口((w) => { w.webContents.setZoomLevel(w.webContents.getZoomLevel() + 0.5) }) },
+    缩小: () => { 对聚焦窗口((w) => { w.webContents.setZoomLevel(w.webContents.getZoomLevel() - 0.5) }) },
+    实际大小: () => { 对聚焦窗口((w) => { w.webContents.setZoomLevel(0) }) },
+    全屏: () => { 对聚焦窗口((w) => { w.setFullScreen(!w.isFullScreen()) }) },
   }
   const 刷新应用菜单 = (): void => {
     try {
@@ -318,6 +359,78 @@ async function 启动(): Promise<void> {
    * 用 `preventDefault` + 异步确认：这一帧不能同步等 IPC，所以先拦下、问完再决定真关还是取消。
    */
   let 允许关闭 = false
+  // 首个窗口登记为槽 1（它的 host 就是上面那个，跑 defaultSession 分区）
+  // 主窗口走 `defaultSession`，**不占分区序号**（第一版让它占掉 1，于是 `persist:win-1` 永远没人用）
+  槽们.push({ 序号: 0, 窗口: 主窗口, host, 释放: () => host.dispose(), 已收: false })
+
+  /**
+   * **开一个追加窗口**（`D-18`）：它有自己的 `session` 分区与自己的 host ⇒ 能开另一个项目。
+   * 关窗时**立刻**收掉这份 host（用户选 (a)），否则 LSP/子进程会一直挂着。
+   */
+  /**
+   * 造一份 host（**根必须作为 `workspaceRoot` 传**，不能只塞 `cwd`）。
+   *
+   * `U-34` 审查的 P0：第一版只传 `cwd: 根`，而服务端的 workspace 根来自 `workspaceRoot`/设置，
+   * `cwd` 只用来「就地取材」（`.env`/凭证）⇒ **两个窗口其实开着同一个项目**，
+   * 「每窗口一个项目」等于没做。
+   */
+  const 造host = async (根?: string): Promise<{ fetch(request: Request): Promise<Response>; dispose(): Promise<void> }> =>
+    createDesktopHost({
+      cwd: 根 ?? 启动目录,
+      ...(根 === undefined ? {} : { workspaceRoot: 根 }),
+      env: process.env,
+      webDir,
+      报: (line) => { process.stderr.write(`${line}\n`) },
+    })
+
+  const 开附加窗口 = async (根?: string): Promise<void> => {
+    const 序号 = ++窗口序号
+    let 槽: Awaited<ReturnType<typeof 造窗口槽>>
+    try {
+      // **走 `window-slot.ts`**（`U-34` 审查的另一个 P0：第一版主进程里内联了一份，
+      // 判据测的是死模块）。它负责：分区名 / 先注册协议再开窗 / `dispose` 幂等（含 unhandle）。
+      槽 = await 造窗口槽({
+        序号,
+        webDir,
+        资源: { 图标Icns: 资源.图标Icns, 图标Png: 资源.图标Png, preload: 资源.预加载 },
+        造host: () => 造host(根),
+        造窗: (opts: Electron.BrowserWindowConstructorOptions) => new BrowserWindow({ ...opts, title: 窗口标题(根 === undefined ? null : 项目名(根)), icon: 资源.图标Icns }),
+        窗口选项: { width: 1280, height: 860, show: false },
+      })
+    } catch (error) {
+      await dialog.showMessageBox({ type: 'error', message: '这个窗口起不来', detail: error instanceof Error ? error.message : String(error) })
+      return
+    }
+    const 新窗口 = 槽.窗口
+    const 记: 槽记录 = { 序号, 窗口: 新窗口, host: 槽.host, 释放: () => 槽.dispose(), 已收: false }
+    槽们.push(记)
+    const 收掉 = (): void => {
+      if (记.已收) return
+      记.已收 = true
+      // `槽.dispose()` 幂等且**包含 `protocol.unhandle`** —— 内联版漏了这一步（审查 P1：handler 闭包
+      // 会一直持有 host ⇒ LSP/MCP 引用收不掉）
+      void 槽.dispose().catch(() => undefined)
+      const 位 = 槽们.indexOf(记)
+      if (位 >= 0) 槽们.splice(位, 1)
+    }
+    新窗口.on('closed', 收掉)
+    新窗口.once('ready-to-show', () => { 新窗口.show() })
+    const 锁住导航 = (event: Electron.Event, url: string): void => {
+      if (允许导航(url)) return
+      event.preventDefault()
+      if (该交给系统浏览器(url)) void shell.openExternal(url)
+    }
+    新窗口.webContents.on('will-navigate', 锁住导航)
+    // `will-redirect` 也要拦（审查 P1，安全）：主窗口有这条，附加窗口第一版漏了
+    新窗口.webContents.on('will-redirect', 锁住导航)
+    新窗口.webContents.setWindowOpenHandler(({ url }: { url: string }) => {
+      if (该交给系统浏览器(url)) void shell.openExternal(url)
+      return { action: 'deny' }
+    })
+    await 新窗口.loadURL('app://daluo/')
+  }
+  补窗口 = () => { void 开附加窗口() }
+
   主窗口.on('close', (event) => {
     /**
      * **有托盘时「关窗 = 隐藏」**（`D-08`）：窗口留着，点 Dock 图标/托盘就回来。
@@ -381,6 +494,11 @@ async function 启动(): Promise<void> {
    * **轮询而不是订阅 SSE**：主进程解析 SSE 要多一套状态机，而这三条都是**有界小响应**；
    * 1.5s 的轮询足够「感觉到」，且失败了只需要再轮一次（不用重连）。这是有意的取舍。
    */
+  /** 多窗口（`U-34` 审查）：菜单动作作用于**聚焦窗口**；没有聚焦的退回主窗口。 */
+  const 对聚焦窗口 = (做: (w: BrowserWindow) => void): void => {
+    const 目标 = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null
+    if (目标 !== null && !目标.isDestroyed()) 做(目标)
+  }
   const 显示主窗口 = (): void => {
     if (窗口 === null) return
     if (窗口.isMinimized()) 窗口.restore()
@@ -630,14 +748,48 @@ async function 启动(): Promise<void> {
     const 状态路径 = 窗口状态文件(应用数据目录)
     const 状态回读 = existsSync(状态路径) ? readFileSync(状态路径, 'utf8') : ''
     const 菜单项数 = Menu.getApplicationMenu()?.items.length ?? 0
-    await host.dispose()
     process.stdout.write(`DESKTOP_SMOKE ${JSON.stringify({
       ...结果,
       窗口数: BrowserWindow.getAllWindows().length,
-      菜单一级项: 菜单项数,
-      窗口状态回读: 状态回读.trim(),
+      /**
+       * **多窗口的真机证据**（`D-18`）：真开一个附加窗口，读回它的三项事实 ——
+       * 它是独立分区（不是 defaultSession）、它有独立的 host、两个窗口的 host 不是同一个对象。
+       * 只断言"能开两个窗口"是不够的：同一分区会让两个窗口看同一个项目（`protocol.handle` 后者覆盖前者）。
+       */
+      多窗口: await (async (): Promise<{ 窗口数: number; 分区: string; 独立host: boolean; 第二窗口根: string | null } | null> => {
+        try {
+          // **开一个不同根的窗口**（`U-34` 审查：只开同根窗口证明不了「每窗口一个项目」）
+          const 别处 = mkdtempSync(join(tmpdir(), 'daluo-smoke-win-'))
+          await 开附加窗口(别处)
+          const 末 = 槽们[槽们.length - 1]
+          if (末 === undefined || 末.窗口 === null) return null
+          /**
+           * **经第二窗口自己的 session 发一次请求**，读回它那份 host 的 `active` 根 ——
+           * 这一步才证明「协议路由到了第二个 host」；只比对象身份会被「两窗口都指向 host[0]」蒙过去。
+           */
+          const 二session = 末.窗口.webContents.session
+          const 根 = await (async (): Promise<string | null> => {
+            try {
+              const 回 = await 二session.fetch('app://daluo/workspaces')
+              if (!回.ok) return null
+              const 体 = (await 回.json()) as { active?: unknown }
+              return typeof 体.active === 'string' ? 体.active : null
+            } catch {
+              return null
+            }
+          })()
+          return {
+            窗口数: BrowserWindow.getAllWindows().length,
+            分区: 末.窗口.webContents.session === session.defaultSession ? 'default' : 'own',
+            独立host: 末.host !== 槽们[0]?.host,
+            第二窗口根: 根,
+          }
+        } catch {
+          return null
+        }
+      })(),
       托盘: 托盘 !== null,
-      窗口标题: 主窗口.getTitle(),
+      托盘标题: 托盘 === null ? '' : 托盘标题(现场样本 ?? 现场空()),
       接口状态: await (async (): Promise<Record<string, number>> => {
         const 出: Record<string, number> = {}
         for (const 路径 of ['/workspaces', '/tasks', '/runs?status=running', '/sessions']) {
@@ -650,9 +802,10 @@ async function 启动(): Promise<void> {
         }
         return 出
       })(),
+      菜单一级项: 菜单项数,
+      窗口状态回读: 状态回读.trim(),
+      窗口标题: 主窗口.getTitle(),
       最近项目: 最近列表,
-      托盘标题: 托盘 === null ? '' : 托盘标题(现场样本 ?? 现场空()),
-      现场样本: 现场样本 === null ? null : { 在跑回合: 现场样本.在跑回合, 等审批: 现场样本.等审批, 任务数: 现场样本.任务.length },
       现场结论,
     })}\n`)
     app.exit(0)
