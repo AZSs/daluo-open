@@ -11,7 +11,7 @@
  */
 import { existsSync } from 'node:fs'
 
-import { EventLog, checkoutGitBranch, listGitBranches, readGitDiff, readGitFacts } from '@daluo/core'
+import { EventLog, checkoutGitBranch, commitGitPaths, listGitBranches, readGitDiff, readGitFacts } from '@daluo/core'
 import { backgroundRegistry, feedbackEntries, recordFeedback, retractFeedback } from '@daluo/core/internal'
 
 import { resolveSessionFile } from './events.ts'
@@ -126,6 +126,32 @@ export function repoRoutes(deps: RepoRoutesDeps): RouteDef[] {
         const 结果 = await checkoutGitBranch(root(), name)
         if (!结果.ok) return json(400, { error: 结果.error ?? '切分支失败', code: 'bad-request' })
         return json(200, { branch: 结果.branch }, NOSNIFF)
+      },
+    },
+    {
+      method: 'POST',
+      path: '/git/commit',
+      // `D-24` 第十四刀：只提交**显式列出的路径**（不 `git add -A`）、信息由用户填、**不 push**。
+      // 有会话在跑就 409：提交会动索引/工作树，而那一轮可能正在改同一批文件。
+      auth: 'any',
+      run: async (request) => {
+        if (runningLogs.size > 0) {
+          return json(409, { error: '有会话在跑：提交会动工作区/索引，等它结束再提交', code: 'busy' })
+        }
+        const body = await readJsonObject(request)
+        if (body === null) return json(400, { error: 'body 非 JSON' })
+        const 原始 = body.paths
+        if (!Array.isArray(原始) || 原始.some((p) => typeof p !== 'string')) {
+          return json(400, { error: 'paths 必须是字符串数组' })
+        }
+        const message = typeof body.message === 'string' ? body.message : ''
+        const 结果 = await commitGitPaths(root(), 原始 as string[], message)
+        if (!结果.ok) {
+          // 错误码走词表缺省：400 bad-request / 409 conflict / 500 internal（不新造码）
+          const 状态 = 结果.code === 'nothing' ? 409 : 结果.code === 'failed' ? 500 : 400
+          return json(状态, { error: 结果.error ?? '提交失败' })
+        }
+        return json(200, { commit: 结果.commit ?? '' }, NOSNIFF)
       },
     },
     {
