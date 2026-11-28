@@ -87,7 +87,7 @@ import { turnRoutes } from './turn-routes.ts'
 import { inputRoutes } from './input-routes.ts'
 import { chatRoutes } from './chat-routes.ts'
 import { createToolAssembly } from './tool-assembly.ts'
-import { createFetchHandler } from './server-handle.ts'
+import { 造请求处理器 } from './request-handler.ts'
 import { toRequest, urlPathnameOf } from './node-adapter.ts'
 // 工作区自动登记三条（拆 `server.ts` 第 26 刀）：纯函数 + 幂等注册，不碰载体状态。
 export { shouldAutoRegister, tempRoots } from './workspace-registry.ts'
@@ -216,6 +216,11 @@ export type { Verified }
 /** 载体 seam 的句柄（spec/web-transport.md §4）。 */
 export interface DaluoFetchHandle {
   fetch(request: Request): Promise<Response>
+  /**
+   * **这个 host 的归属 id**（`D-18`）：同进程多 host 时区分「谁起的后台任务」。
+   * 暴露出来是为了**判据能测真路径**（用假 id 起任务等于没测「自己的」），将来桌面壳也靠它给窗口命名。
+   */
+  hostOwner: string
   /** 本进程 launch token：bin 打印给本机用户；测试据它走一次 `/auth`。 */
   launchToken: string
   /**
@@ -570,7 +575,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     // 读侧三条线（拆 `server.ts` 第 13 刀）：`/tasks` `/task-stop`（后台任务）、`/git*`、`/feedback`。
     ...repoRoutes({ root: () => activeRoot, profile: opts.profile ?? null, runningLogs, hostOwner }),
     // 模块 13（spec/web-ui.md）：团队 / 子智能体 / 后台任务的路由体在 team-panel.ts，这里只注入运行态入口。
-    ...teamRoutes({ sessionsDir: () => sessionsDirOf(activeRoot), running: (file) => runningOf(file) || runningLogs.has(file), liveWriterPid, writerBusyMessage, service: (file) => teamServices.get(file), projectDir: () => activeRoot }),
+    ...teamRoutes({ sessionsDir: () => sessionsDirOf(activeRoot), running: (file) => runningOf(file) || runningLogs.has(file), liveWriterPid, writerBusyMessage, service: (file) => teamServices.get(file), hostOwner, projectDir: () => activeRoot }),
     // 模块 18（spec/web-ui.md）：目标 / 计划模式的用户写入口（spec/goal-ops.md、spec/plan-mode.md）。
     ...goalRoutes({
       resolveSession: (name) => resolveSessionFile(sessionsDirOf(activeRoot), name),
@@ -628,23 +633,16 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     ...(uiEnabled ? 端点定义 : 端点定义.filter((r) => !内建UI路径.includes(r.path as (typeof 内建UI路径)[number]))),
   ])
 
-  /**
-   * **HTTP 装配**（拆 `server.ts` 第 21 刀）：信任围栏 → 授权 → 路由表 → 静态挂载 → 404。
-   * 顺序与三条纪律都在 `server-handle.ts` 头注里；载体只负责把注入面交进去。
-   */
-  const fetchHandler = createFetchHandler({
-    routes: endpointRoutes,
-    staticMounts,
-    verifier,
-    hostOwner,
+  // HTTP 装配（`request-handler.ts`）：信任围栏 → 授权 → 路由表 → 静态挂载 → 404。
+  const { fetchHandler, maxBodyBytesFor } = 造请求处理器({
+    routes: endpointRoutes, staticMounts, verifier, hostOwner, serveStatic,
     ...(opts.trust === undefined ? {} : { trust: opts.trust }),
     ...(opts.maxBodyBytes === undefined ? {} : { maxBodyBytes: opts.maxBodyBytes }),
-    serveStatic,
   })
-  const { maxBodyBytesFor } = fetchHandler
 
   return {
     fetch: fetchHandler.fetch,
+    hostOwner,
     launchToken,
     // 真实匹配顺序的只读视图（内建 + 注入，已按优先级排好）：装配方能自审"我那条有没有被挡住"
     routes: endpointRoutes.list(),
@@ -689,7 +687,7 @@ export function compactForModelResolver(
   return (model) => compactBudgetForModel(provider, model, compact, env)
 }
 
-export function createDaluoServer(opts: DaluoServerOptions): Server & { launchToken: string; routes: readonly RouteDef[]; runs: RunRegistry; dispose: () => Promise<void> } {
+export function createDaluoServer(opts: DaluoServerOptions): Server & { launchToken: string; hostOwner: string; routes: readonly RouteDef[]; runs: RunRegistry; dispose: () => Promise<void> } {
   const handle = createDaluoFetch(opts)
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     void (async () => {
@@ -743,6 +741,7 @@ export function createDaluoServer(opts: DaluoServerOptions): Server & { launchTo
   server.on('close', () => { void handle.close() }) // 终端同在这条路上（见 createDaluoFetch 的 close）
   return Object.assign(server, {
     launchToken: handle.launchToken,
+    hostOwner: handle.hostOwner,
     routes: handle.routes,
     runs: handle.runs,
     // 显式收口入口：`close` 事件里的 `handle.close()` 是 fire-and-forget（浏览器端关闭路径不该等），
