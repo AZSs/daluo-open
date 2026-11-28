@@ -117,8 +117,21 @@ export async function packDesktop(打包到: 打包目标 = 'mac'): Promise<void
     // **组装步骤已实现**（`win-pack.ts`）；这里把它接到构建流水线上。
     // 只在 Windows 上会走到（上面那句平台判定已经把跨平台挡掉）。
     const { 组装Windows包 } = await import('../packages/desktop/src/win-pack.ts')
+    /**
+     * **Electron 的 dist 可能被 npm 提升到两处之一**：仓根 `node_modules/electron/dist`，
+     * 或 `packages/desktop/node_modules/electron/dist`（workspace 内不提升时）。
+     * 找错地方会得到一句「缺 electron.exe」，用户会以为是打包逻辑坏了 —— 所以两处都试，都不在就把两处都列出来。
+     */
+    const 候选 = [
+      join(仓根, 'node_modules', 'electron', 'dist'),
+      join(桌面包, 'node_modules', 'electron', 'dist'),
+    ]
+    const electronDist = 候选.find((p) => existsSync(join(p, 'electron.exe')))
+    if (electronDist === undefined) {
+      throw new Error(`找不到 Windows 版 electron.exe，试过：\n${候选.map((p) => `  · ${p}`).join('\n')}\n先在该平台跑 npm install`)
+    }
     const 结果 = await 组装Windows包({
-      electronDist: join(仓根, 'node_modules', 'electron', 'dist'),
+      electronDist,
       产物,
       前端产物,
       发布: join(桌面包, 'release'),
