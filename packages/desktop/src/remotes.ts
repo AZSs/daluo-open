@@ -13,7 +13,7 @@
  * 这是唯一能让"选了就连"成立的地方；风险如实记：它落盘、且是明文。
  * 所以文件权限按 0600 写（`写远程清单`），且不进日志。
  */
-import { chmodSync, readFileSync } from 'node:fs'
+import { chmodSync, readFileSync, statSync } from 'node:fs'
 
 import { 原子写文件 } from '@daluo/core/internal'
 
@@ -97,4 +97,28 @@ export async function 写远程清单(路径: string, 清单: 远程清单): Pro
   } catch {
     // 见上
   }
+}
+
+/**
+ * **清单文件的权限检查**（`D-19` 技术债）：文件里有**明文 token**。
+ *
+ * 写的时候我们会 `chmod 600`，但**用户手建的**（或从别处拷来的）可能是 644 ——
+ * 那份文件等于把远端的完全访问权给了同机其它用户。所以**读之前查一眼**：
+ * 组/其他可读 ⇒ 返回「过宽」，由调用方决定怎么提醒（不静默、也不擅自改别人的文件权限）。
+ *
+ * 为什么不在读的时候自动 `chmod`：那是**替用户改文件属性**，在共享机器上可能反而是坏事
+ * （他们可能有意让某个组读）。所以只**报告**，让人自己决定。
+ */
+export type 权限检查 = 'ok' | '过宽' | '不存在'
+
+export function 检查清单权限(路径: string): 权限检查 {
+  let 模式: number
+  try {
+    模式 = statSync(路径).mode
+  } catch {
+    return '不存在'
+  }
+  // 低 9 位：组读(0o040) / 其他读(0o004) —— 只要这两类能读就算过宽（写/执行更不用说）
+  const 组或其他可读 = (模式 & 0o044) !== 0
+  return 组或其他可读 ? '过宽' : 'ok'
 }

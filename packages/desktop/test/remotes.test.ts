@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { 解析远程输入, 解析远程清单, 序列化远程清单, 空远程清单 } from '../src/remotes.ts'
+import { 检查清单权限, 解析远程输入, 解析远程清单, 序列化远程清单, 空远程清单 } from '../src/remotes.ts'
 
 /**
  * **[AC-47] 远程清单与一行输入（`D-19` UI 入口）**：菜单要列出「连过的远端」，
@@ -50,5 +50,32 @@ describe('[AC-47] 一行输入：格式错误要说清缺什么', () => {
     expect(解析远程输入('me@box:3901:')).toMatchObject({ ok: false, 原因: expect.stringContaining('token') as unknown as string })
     expect(解析远程输入('me@box:x:t')).toMatchObject({ ok: false, 原因: expect.stringContaining('端口') as unknown as string })
     expect(解析远程输入('me@box:70000:t')).toMatchObject({ ok: false })
+  })
+})
+
+/**
+ * **[AC-52] 清单权限校验（`D-19` 技术债）**：文件里有**明文 token**，等于那台远端的完全访问权。
+ * 写时我们 `chmod 600`，但**用户手建的**可能是 644 —— 读之前要能查出来，而不是默默用了。
+ */
+describe('[AC-52] 权限校验：过宽要能报出来', () => {
+  it('★ 文件不存在 ⇒ `不存在`；600 ⇒ `ok`；644 ⇒ `过宽`', async () => {
+    const { mkdtempSync, writeFileSync, chmodSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const { 检查清单权限 } = await import('../src/remotes.ts')
+    const 目录 = mkdtempSync(join(tmpdir(), 'daluo-remotes-perm-'))
+    const 文件 = join(目录, 'remotes.json')
+
+    expect(检查清单权限(文件), '★ 不存在要能区分出来').toBe('不存在')
+
+    writeFileSync(文件, '{"remotes":[]}')
+    chmodSync(文件, 0o600)
+    expect(检查清单权限(文件)).toBe('ok')
+
+    chmodSync(文件, 0o644)
+    expect(检查清单权限(文件), '★ 同机其他用户可读 = 明文 token 泄漏').toBe('过宽')
+
+    chmodSync(文件, 0o640)
+    expect(检查清单权限(文件), '★ 组可读也算过宽').toBe('过宽')
   })
 })
