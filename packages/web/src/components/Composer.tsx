@@ -620,6 +620,21 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           /
         </button>
         <span className="grow" />
+        {busy ? (
+          <button className="stop" title="停止" aria-label="停止" onClick={() => onStop?.()}>
+            ■
+          </button>
+        ) : (
+          <button className="send" title="发送" aria-label="发送" disabled={!canSend} onClick={发送}>
+            <span className="g" style={{ fontSize: '16px' }}>
+              ↵
+            </span>
+          </button>
+        )}
+        <div className="composer-foot">
+          <span className="foot-env" title="本会话在哪个环境里跑">
+            <span className="g">▤</span> 本机
+          </span>
         {onProfile === undefined ? null : (
           <span style={{ position: 'relative' }} ref={profileWrap}>
             <button
@@ -770,17 +785,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             )
           })() : null}
         </span>
-        {busy ? (
-          <button className="stop" title="停止" aria-label="停止" onClick={() => onStop?.()}>
-            ■
-          </button>
-        ) : (
-          <button className="send" title="发送" aria-label="发送" disabled={!canSend} onClick={发送}>
-            <span className="g" style={{ fontSize: '16px' }}>
-              ↵
-            </span>
-          </button>
-        )}
+        </div>
       </div>
       {确认危险 ? (
         <div className="modal-mask" role="dialog" aria-modal="true" data-dsh-part="dialog">

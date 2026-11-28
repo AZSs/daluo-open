@@ -816,3 +816,22 @@
   }
   .session-tab-x:hover { background: var(--panel-2); color: var(--text); }
   .session-tab.add { color: var(--text-3); cursor: pointer; border: 0; background: transparent; padding: 3px 8px; font-size: 14px; }
+
+  /**
+   * 输入卡**底栏**（`D-24`，参照 Claude Desktop）：把「模型 · 计划 · 权限 · 上下文」收成一行、
+   * 与环境芯片分开 —— 原来它们和 `+ @ ! /` 挤在同一排，卡显得又满又不像聊天输入框。
+   * 用一条极淡的上分隔线分层，不额外加卡片。
+   */
+  .composer-foot {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    /* 独占一整行：它是「模型 · 计划 · 权限」那条底栏，不能和 + @ ! / 挤在一排 */
+    flex: 0 0 100%;
+    margin-top: 8px; padding-top: 8px;
+    border-top: 1px solid var(--border);
+  }
+  .composer-bar { flex-wrap: wrap; }
+  .foot-env {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 12px; color: var(--text-3);
+    margin-left: 2px;
+  }
