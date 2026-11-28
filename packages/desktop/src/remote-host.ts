@@ -19,6 +19,7 @@
  * 这里轮询到「能连上」为止，并且**有上限**（隧道起不来说明 ssh 挂了，要 fail loud）。
  */
 import { spawn, type ChildProcess } from 'node:child_process'
+import { createServer } from 'node:net'
 
 export interface 远程配置 {
   /** ssh 目标：`user@host` 或 `~/.ssh/config` 里的别名。 */
@@ -43,6 +44,7 @@ export function 隧道参数(配置: 远程配置): string[] {
     '-N',
     '-o', 'ExitOnForwardFailure=yes',
     // **只绑回环**：默认 `-L` 会绑到 0.0.0.0 让局域网都能连（等于把远端的 agent 暴露给同网段）
+    // `本地端口` 必须是**确定值**：`-L ...:0` 由 ssh 自己挑，而它不回报挑了什么
     '-L', `127.0.0.1:${String(配置.本地端口 ?? 0)}:127.0.0.1:${String(配置.远端端口)}`,
     ...(配置.额外参数 ?? []),
     配置.目标,
@@ -71,6 +73,26 @@ export interface 造远程Host依赖 {
   readonly 等就绪?: (本地源: string) => Promise<void>
   /** 取 cookie（测试注入）。 */
   readonly 换cookie?: (本地源: string, 令牌: string) => Promise<string | null>
+}
+
+/**
+ * **挑一个空闲的本地端口**（`U-19` 自查抓到的坑）：`-L 127.0.0.1:0:...` 会让 ssh 自己挑，
+ * 但 **ssh 不告诉我们挑的是哪个** —— 客户端于是去连一个不存在的地址（必然失败）。
+ * 所以先自己绑一个 `:0` 拿到系统给的端口，立刻关掉，再交给 ssh
+ * （中间有极小的竞争窗口，但同一台机器的临时端口分配足够可靠；绑不上就抛，不猜）。
+ */
+export async function 挑本地端口(): Promise<number> {
+  return await new Promise<number>((resolve, reject) => {
+    const s = createServer()
+    s.once('error', reject)
+    s.listen(0, '127.0.0.1', () => {
+      const port = (s.address() as { port?: number } | null)?.port
+      s.close(() => {
+        if (typeof port === 'number' && port > 0) resolve(port)
+        else reject(new Error('拿不到空闲端口'))
+      })
+    })
+  })
 }
 
 const 默认等就绪 = async (本地源: string): Promise<void> => {
@@ -103,10 +125,12 @@ const 默认换cookie = async (本地源: string, 令牌: string): Promise<strin
  */
 export async function 造远程Host(依赖: 造远程Host依赖): Promise<远程Host> {
   const { 配置 } = 依赖
-  const 本地端口 = 配置.本地端口 ?? 0
+  // **必须是一个确定的端口**：ssh 不回报它给 `-L ...:0` 挑了什么（见 `挑本地端口` 的注释）
+  const 本地端口 = 配置.本地端口 !== undefined && 配置.本地端口 > 0 ? 配置.本地端口 : await 挑本地端口()
   const 本地源 = `http://127.0.0.1:${String(本地端口)}`
   const 起进程 = 依赖.起进程 ?? ((cmd, args) => spawn(cmd, [...args], { stdio: 'ignore' }))
-  const 隧道 = 起进程(配置.ssh ?? 'ssh', 隧道参数(配置))
+  // 必须把挑好的端口回填进配置再拼参数（第一版直接传原配置 ⇒ 参数里是 :0:）
+  const 隧道 = 起进程(配置.ssh ?? 'ssh', 隧道参数({ ...配置, 本地端口 }))
 
   try {
     await (依赖.等就绪 ?? 默认等就绪)(本地源)

@@ -62,3 +62,42 @@ describe('[AC-46] 远程 host：ssh 参数与认证链', () => {
     }
   })
 })
+
+/**
+ * **[AC-51] 本地端口必须是我们自己挑的确定值（`U-19` 自查）**：
+ * `-L 127.0.0.1:0:...` 由 ssh 挑端口，但**ssh 不回报它挑了哪个** ⇒ 客户端会去连一个不存在的地址。
+ */
+describe('[AC-51] 隧道端口：自己挑，不交给 ssh', () => {
+  it('★ `挑本地端口` 给出一个真实可绑的端口（>0，且不是 0）', async () => {
+    const { 挑本地端口 } = await import('../src/remote-host.ts')
+    const 端口 = await 挑本地端口()
+    expect(端口).toBeGreaterThan(1024)
+    expect(端口).toBeLessThan(65536)
+  })
+
+  it('★ 不给本地端口 ⇒ `造远程Host` 自己挑（隧道参数里不是 `:0:`）', async () => {
+    const { 造远程Host } = await import('../src/remote-host.ts')
+    const 收到: string[][] = []
+    let 端口 = 0
+    // 「隧道对面」用一个真 server，省掉真 ssh
+    const { createDaluoServer } = await import('@daluo/server')
+    const { LlmClient } = await import('@daluo/core')
+    const h = createDaluoServer({ llm: new LlmClient({ baseUrl: 'http://127.0.0.1:1', apiKey: 'x', model: 'm' }), cwd: process.cwd() })
+    await new Promise<void>((r) => h.listen(0, '127.0.0.1', r))
+    const 远端端口 = ((h.address() as { port: number }).port)
+    try {
+      await 造远程Host({
+        配置: { 目标: 'me@box', 远端端口, 令牌: h.launchToken },
+        起进程: (_cmd, args) => { 收到.push([...args]); return { kill: () => true } as never },
+        // 端口由被测函数自己挑，但隧道对面得是真 server ⇒ 这里把「挑出来的端口」接回真 server
+        等就绪: async (本地源) => { 端口 = Number(new URL(本地源).port); await fetch(`http://127.0.0.1:${String(远端端口)}/health`) },
+        换cookie: async () => 'stub=1',
+      })
+      const L = 收到[0]?.[收到[0].indexOf('-L') + 1] ?? ''
+      expect(L).not.toContain(':0:')
+      expect(端口).toBeGreaterThan(0)
+    } finally {
+      await new Promise<void>((r) => { h.close(() => { r() }) })
+    }
+  })
+})
