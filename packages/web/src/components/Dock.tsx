@@ -24,6 +24,7 @@ import { ChangesTab } from './dock/ChangesTab.tsx'
 import { RewindPanel } from './dock/RewindPanel.tsx'
 import { FilesTab } from './dock/FilesTab.tsx'
 import { TerminalTab } from './dock/TerminalTab.tsx'
+import { EnvironmentCard } from './dock/EnvironmentCard.tsx'
 
 interface DockProps {
   readonly collapsed: boolean
@@ -206,6 +207,7 @@ function DockStart({
   ]
   return (
     <div className="ds-wrap">
+      <EnvironmentCard />
       <div className="ds-hero" aria-hidden="true">✦</div>
       <div className="ds-list">
         {行s.map((行) => (

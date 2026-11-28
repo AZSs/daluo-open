@@ -389,3 +389,33 @@ a.ib { text-decoration: none; } /* `T-02`：下载是 `<a download>`，别带下
 }
 .commit-proposal .cp-note { margin-top: 6px; font-size: 11px; color: var(--text-3); line-height: 1.5; }
 .commit-proposal .cp-actions { display: flex; gap: 6px; margin-top: 8px; }
+
+
+/*
+ * 右栏「环境」卡（`D-24` 第十二刀）：只读事实 + 在 Finder 中显示；没有 Save（环境没有可保存的草稿）。
+ * 全部走 token（与暖灰阶同一套），不写死颜色。
+ */
+.env-card {
+  margin: 10px 12px 2px; padding: 10px 11px 9px;
+  border: 1px solid var(--border); border-radius: 12px;
+  background: var(--panel);
+}
+.env-card-head { display: flex; align-items: center; gap: 6px; }
+.env-card-title { font-size: 11.5px; color: var(--text-3); letter-spacing: .02em; }
+.env-card-chip {
+  font-size: 10.5px; color: var(--text-2); background: var(--panel-2);
+  border-radius: 999px; padding: 1px 7px;
+}
+.env-card-row { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; min-width: 0; }
+.env-card-name { font-size: 13px; color: var(--text); }
+.env-card-path {
+  font-size: 11px; color: var(--text-3);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.env-card-meta { margin-top: 5px; font-size: 11.5px; color: var(--text-2); }
+.env-card-note { margin-top: 6px; font-size: 11.5px; color: var(--text-3); }
+.env-card-act {
+  margin-top: 7px; padding: 0; border: 0; background: none;
+  color: var(--accent); font-size: 11.5px; cursor: pointer;
+}
+.env-card-act:hover { text-decoration: underline; }
