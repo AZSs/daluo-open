@@ -76,6 +76,7 @@ import { REFERENCE_PROMPT } from './refs.ts'
 import type { RouteDef } from './routes.ts'
 import { sessionsDirOf } from './session-summaries.ts'
 import type { ChatRequest } from './server-types.ts'
+import type { ToolActivity } from './tool-activity.ts'
 import type { DaluoServerOptions } from './server.ts'
 
 export interface ChatRoutesDeps {
@@ -92,6 +93,12 @@ export interface ChatRoutesDeps {
   readonly runs: RunRegistry
   /** **运行中的活日志**（按会话文件）：通道与队列必须写进**这条**实例（单写者）。 */
   readonly runningLogs: Map<string, EventLog>
+  /**
+   * **每调用**的工具运行登记（`spec/web-desktop-shell.md` 的 `D-29` 修正）：`/running` 靠它交付
+   * 「此刻在跑的 toolCallId 集合」。旧实现用会话级布尔代替，历史轮悬挂 intent 会被新的一轮复活成
+   * 「进行中」（对抗审查 `U-33` P1-1）。
+   */
+  readonly toolActivity: ToolActivity
   /** 应答通道（每 run 一个临时件）：`/answer` 从同一张表取。 */
   readonly channels: Map<string, AskChannel>
   /** 运行中的 TeamService（按会话文件；`/team` 的「运行中」只能来自它）。 */
@@ -444,6 +451,15 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             onIgnored: (info) => console.warn(
               `[daluo] 会话日志含本版本不认识的事件（${info.type}，第 ${info.line} 行）——已跳过（它来自更新的版本）`,
             ),
+            // **每调用**的工具运行登记（`D-29` 修正）：`/running` 把这份集合交给页面，页面按
+            // `toolCallId` 逐条判「进行中 / 中断」。只收**主代理**（`agent` 缺省）——子执行体的调用
+            // 写在别的日志里，不属于本会话 thread 的任何一行。
+            onToolCall: (event) => {
+              if (event.agent === undefined) deps.toolActivity.started(logFile, event.toolCallId)
+            },
+            onToolResult: (event) => {
+              if (event.agent === undefined) deps.toolActivity.finished(logFile, event.toolCallId)
+            },
             // 工作区 cwd：动态上下文块 + **文件变更前自动打点**（spec/workspace-rewind.md）——
             // 与 `toolResultsDir: toolResultsDirOf(deps.root())` 同一份根（此前这里不传 ⇒ 网页侧静默不打点）。
             env: { cwd: deps.root() },
@@ -574,6 +590,8 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
           if (chatLogFile !== undefined) {
             deps.channels.delete(chatLogFile) // 残留通道只会让 /answer 白等
             deps.runningLogs.delete(chatLogFile)
+            // 每调用的运行登记随这一轮收尾：不清的话，正常结束但没回 result 的调用会一直"进行中"
+            deps.toolActivity.clear(chatLogFile)
             deps.teamServices.delete(chatLogFile)
             // done 帧：页面据此收掉「进行中」气泡（丢帧数如实回报——页面可提示「以最终消息为准」）
             const dropped = deps.live.dropped.get(chatLogFile) ?? 0

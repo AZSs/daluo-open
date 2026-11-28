@@ -53,6 +53,8 @@ export interface 摘要 {
   readonly 失败: number
   /** 还在跑的次数（跨类别）。 */
   readonly 进行中: number
+  /** 投影说 running、但**这一条早就不在了**（进程退出留下的悬挂调用，跨类别）。 */
+  readonly 中断: number
   /** 一行文案；**没有任何调用时返回空串**（调用方据此不画那一行）。 */
   readonly 文案: string
 }
@@ -73,27 +75,35 @@ const 中文量词 = (类别: 工具类别, n: number): string => {
  * **文案顺序固定**（读 → 改 → 命令 → 搜 → 其它）：同一批调用在任何时候都得到同一句话，
  * 否则「摘要」会随渲染顺序变化而抖动（用户会以为出了新事）。
  */
-export function 汇总工具调用(调用们: readonly 调用形状[]): 摘要 {
+export function 汇总工具调用<T extends 调用形状>(调用们: readonly T[], 在跑?: (调: T) => boolean): 摘要 {
   const 次数: Partial<Record<工具类别, number>> = {}
   let 失败 = 0
   let 进行中 = 0
+  let 中断 = 0
   for (const 调 of 调用们) {
     const 类别 = 归类别(调.toolName)
     次数[类别] = (次数[类别] ?? 0) + 1
     if (调.state === 'error') 失败 += 1
-    else if (调.state === 'running') 进行中 += 1
+    else if (调.state === 'running') {
+      // **逐条**判（`D-29` 修正）：给了判据才分得出「这一条在跑」与「旧轮悬挂」；
+      // 没给（老调用方）就照旧一律算进行中——但页面那条路**必须**给，否则旧调用会污染摘要。
+      if (在跑 === undefined || 在跑(调)) 进行中 += 1
+      else 中断 += 1
+    }
   }
-  if (调用们.length === 0) return { 次数: {}, 失败: 0, 进行中: 0, 文案: '' }
+  if (调用们.length === 0) return { 次数: {}, 失败: 0, 进行中: 0, 中断: 0, 文案: '' }
 
   const 顺序: readonly 工具类别[] = ['读', '改', '命令', '搜', '其它']
   const 部分 = 顺序.filter((c) => (次数[c] ?? 0) > 0).map((c) => 中文量词(c, 次数[c] ?? 0))
   const 尾巴: string[] = []
   if (失败 > 0) 尾巴.push(`${String(失败)} 次失败`)
   if (进行中 > 0) 尾巴.push(`${String(进行中)} 个进行中`)
+  if (中断 > 0) 尾巴.push(`${String(中断)} 个中断`)
   return {
     次数,
     失败,
     进行中,
+    中断,
     文案: 尾巴.length === 0 ? 部分.join('，') : `${部分.join('，')}（${尾巴.join('、')}）`,
   }
 }

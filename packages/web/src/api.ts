@@ -367,9 +367,24 @@ export function undoTurnChanges(session: string, key: number): Promise<{ ok: boo
   return 请求('/turn-undo', JSON_POST({ session, key }))
 }
 
-/** 这个会话此刻是否真在跑（`GET /running?session=`，服务端 run 注册表的口径）。 */
-export function fetchRunning(session: string): Promise<{ readonly running: boolean }> {
-  return 请求<{ readonly running: boolean }>(`/running?session=${encodeURIComponent(session)}`)
+/**
+ * 这个会话此刻的运行快照（`GET /running?session=`，服务端 run 注册表 + 每调用登记的口径）。
+ *
+ * `toolCallIds` / `seq`（`D-29` 修正）：页面按 `toolCallId` **逐条**判「进行中 / 中断」，
+ * 不再用会话级布尔顶替（旧悬挂调用会被新的一轮复活）。字段可选 ⇒ 兼容还没有它们的老服务端：
+ * 缺省按空集合 + 无水位处理（只认集合，不乐观放行）。
+ */
+export interface RunningState {
+  readonly running: boolean
+  /** 此刻在跑的 `toolCallId` 集合。 */
+  readonly toolCallIds?: readonly string[]
+  /** 这份集合对应的日志 seq 水位（缺省 = 服务端没给）。 */
+  readonly seq?: number
+}
+
+/** 这个会话此刻是否真在跑（服务端 run 注册表的口径）+ 在跑调用集合。 */
+export function fetchRunning(session: string): Promise<RunningState> {
+  return 请求<RunningState>(`/running?session=${encodeURIComponent(session)}`)
 }
 
 /** 停掉该会话正在跑的回合（`POST /interrupt {session}`）。 */
