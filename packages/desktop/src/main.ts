@@ -25,7 +25,7 @@ import { 记入最近, 解析最近, 序列化最近, 窗口标题, 项目名 } 
 import { 构造菜单 } from './menu.ts'
 import { 造窗口槽 } from './window-slot.ts'
 import { 造远程Host } from './remote-host.ts'
-import { 读远程清单, type 远程条目 } from './remotes.ts'
+import { 检查清单权限, 读远程清单, type 远程条目 } from './remotes.ts'
 import { 借编号, 还编号, 解析分区登记, 序列化分区登记, type 分区登记 } from './partitions.ts'
 import { 本轮结论, 关窗时的在跑, 徽标数字, 新完成, 托盘标题, 通知文案, 该弹通知, type 现场, type 轮询结论 as 轮询结论类型 } from './attention.ts'
 import { 收敛到可见屏, 读窗口状态, 写窗口状态, 窗口状态文件, type 窗口状态 } from './window-state.ts'
@@ -597,7 +597,17 @@ async function 启动(): Promise<void> {
   }
   let 最近列表 = 读最近()
   /** 远程清单（`D-19`）：菜单里列出来，点一条就开远程窗口。 */
-  const 远程清单 = 读远程清单(拼路径(应用数据目录, 'remotes.json'))
+  const 远程文件 = 拼路径(应用数据目录, 'remotes.json')
+  /**
+   * **权限提醒**（`D-19` 技术债）：`remotes.json` 里有明文 token（等于那台远端的完全访问权）。
+   * 写时我们 chmod 600，但用户手建/拷贝来的可能是 644 —— **读之前查一眼并明确说出来**，
+   * 不静默用一份同机其他用户可读的凭证。（不擅自改属性：共享机器上那可能是有意的。）
+   */
+  const 权限 = 检查清单权限(远程文件)
+  if (权限 === '过宽') {
+    process.stderr.write(`[desktop] 警告：${远程文件} 对同组/其他用户可读，而里面是明文 token —— 建议 chmod 600\n`)
+  }
+  const 远程清单 = 读远程清单(远程文件)
   const 分区文件 = 拼路径(应用数据目录, 'partitions.json')
   分区表 = 解析分区登记(existsSync(分区文件) ? readFileSync(分区文件, 'utf8') : undefined)
   const 存分区表 = (): void => {
