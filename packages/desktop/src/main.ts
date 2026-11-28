@@ -925,6 +925,24 @@ async function 启动(): Promise<void> {
           ).catch(() => undefined)
           await new Promise((r) => setTimeout(r, 700))
         }
+        if (process.argv.includes('--probe-dom')) {
+          const 报告 = await 主窗口.webContents.executeJavaScript(
+            `(() => {
+               const note = document.querySelector('.commit-proposal .cp-note')
+               if (note === null) return 'NO-NOTE'
+               const r = note.getBoundingClientRect()
+               const cx = Math.round(r.x + r.width / 2)
+               const cy = Math.round(r.y + r.height / 2)
+               const hit = document.elementFromPoint(cx, cy)
+               const 描述 = (el) => el === null ? 'null' : (el.tagName + '.' + (el.className || '(none)'))
+               const 链 = []
+               let 父 = hit
+               while (父 !== null && 链.length < 5) { 链.push(描述(父)); 父 = 父.parentElement }
+               return JSON.stringify({ note: { x: cx, y: cy }, hit: 描述(hit), 链 })
+             })()`,
+          ).catch((e) => `ERR ${String(e)}`)
+          writeFileSync(拼路径(app.getPath('temp'), 'daluo-dom.txt'), String(报告))
+        }
         const 图 = await 主窗口.webContents.capturePage()
         const 目标 = 拼路径(app.getPath('temp'), `daluo-shot-${String(Date.now())}.png`)
         writeFileSync(目标, 图.toPNG())
