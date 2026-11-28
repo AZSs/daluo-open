@@ -13,7 +13,7 @@ import { 交付物们 } from '../deliverables.ts'
 import { 纠正正文, 是系统纠正 } from '../systemNudge.ts'
 import { 汇总工具调用 } from '../toolSummary.ts'
 import { 折叠可见, 变化量文案 } from '../toolFold.ts'
-import { 这一条在跑, 显示态, 状态文案, type 运行快照 } from '../toolState.ts'
+import { 这一条在跑, 是否收尾中, 显示态, 状态文案, type 运行快照 } from '../toolState.ts'
 import { 交付物行 } from './DeliverablesRow.tsx'
 
 interface ThreadProps {
@@ -549,13 +549,16 @@ export function Thread({ view, loading, error, liveText, liveDropped = 0, visibl
    * 最后一条助手消息**带工具调用**时不算（那是多步循环的中间态，下一步还要请求模型）⇒ 仍是思考中。
    */
   const 末块尾条 = 末块?.kind === 'assistant' ? 末块.parts.at(-1) : undefined
-  const 正文已落 =
-    末块?.kind === 'assistant' &&
-    liveText === '' &&
-    末块尾条 !== undefined &&
-    末块尾条.text.trim() !== '' &&
-    末块尾条.toolCalls.length === 0 &&
-    !末块.parts.some((part) => part.toolCalls.some((call) => 这一条在跑(call.toolCallId, part.seq, 快照)))
+  // `会话在跑` 用 UI 的 busy（服务端轮询可能晚 2s；busy=true 而快照还是上一拍时，启发式仍要能判）
+  const 正文已落 = 是否收尾中({ ...快照, 会话在跑: busy }, {
+    末块是助手,
+    liveText,
+    末条正文: 末块尾条?.text ?? '',
+    末条工具数: 末块尾条?.toolCalls.length ?? 0,
+    块内工具在跑: 末块?.kind === 'assistant'
+      ? 末块.parts.some((part) => part.toolCalls.some((call) => 这一条在跑(call.toolCallId, part.seq, 快照)))
+      : false,
+  })
   /** 末尾那一块的进度行（思考中 / 收尾中 / 已完成 / 已终止）——只在最后一块是助手时给。 */
   const 末块进度: 进度参数 | undefined =
     !末块是助手

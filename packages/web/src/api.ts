@@ -393,6 +393,11 @@ export interface RunningState {
   readonly toolCallIds?: readonly string[]
   /** 这份集合对应的日志 seq 水位（缺省 = 服务端没给）。 */
   readonly seq?: number
+  /**
+   * 运行阶段（`D-24` 第十五刀）：`post` = 主循环已结束、只剩记忆提取/上下文上报。
+   * 缺省 = 服务端没给（老服务端）⇒ 页面退回「正文已落」启发式。
+   */
+  readonly phase?: 'model' | 'tools' | 'post'
 }
 
 /** 这个会话此刻是否真在跑（服务端 run 注册表的口径）+ 在跑调用集合。 */

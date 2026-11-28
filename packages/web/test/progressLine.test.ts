@@ -27,13 +27,14 @@ const 视图 = (): ThreadData => ({
   total: 10,
 })
 
-const 画 = (busy: boolean, liveText = '', view: ThreadData = 视图()): string =>
+const 画 = (busy: boolean, liveText = '', view: ThreadData = 视图(), 运行快照?: import('../src/toolState.ts').运行快照): string =>
   renderToStaticMarkup(
     createElement(Thread, {
       view,
       loading: false,
       error: null,
       liveText,
+      ...(运行快照 === undefined ? {} : { 运行快照 }),
       visible: 2,
       onLoadEarlier: () => undefined,
       onRetry: () => undefined,
@@ -72,6 +73,14 @@ describe('[AC-66] 进度行：运行时与收尾同位同高', () => {
     expect(html).toContain('data-progress="done"')
     expect(html).toContain('已完成 · 用时 5 秒')
     expect(html).not.toContain('class="working"')
+  })
+
+  it('[AC-74] ★ 服务端 phase=post ⇒ 收尾中（不靠正文/工具启发式）', () => {
+    // 最后一条助手消息**没有正文**（启发式判不出收尾），但服务端说主循环已结束、只剩收尾段
+    const 空正文 = { ...视图(), turns: [用户(5, '2026-11-28T10:00:00.000Z'), { ...助手(10, '2026-11-28T10:00:05.000Z'), text: '' }] } as ThreadData
+    const html = 画(true, '', 空正文, { 会话在跑: true, 在跑调用: new Set(), 阶段: 'post' })
+    expect(html).toContain('data-progress="settling"')
+    expect(html).toContain('收尾中')
   })
 
   it('[AC-69] ★ 流式正文并进助手块：只有一个块、一条进度行（收尾不再合并/推挤）', () => {

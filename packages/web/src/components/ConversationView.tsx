@@ -74,6 +74,8 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
    */
   const [在跑调用, set在跑调用] = useState<ReadonlySet<string>>(() => new Set())
   const [水位, set水位] = useState<number | undefined>(undefined)
+  /** 服务端口径的运行阶段（`post` = 只剩记忆提取/上下文上报）；undefined = 老服务端。 */
+  const [阶段, set阶段] = useState<'model' | 'tools' | 'post' | undefined>(undefined)
   const [seconds, setSeconds] = useState(0)
   const busy = sending || running
   const [visible, setVisible] = useState(页大小)
@@ -168,11 +170,13 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
       setRunning(false)
       set在跑调用(new Set())
       set水位(undefined)
+      set阶段(undefined)
       return
     }
     // 换了会话 ⇒ 上一份集合/水位立刻作废（拿别的会话的 id 去判本会话，比"不知道"更糟）
     set在跑调用(new Set())
     set水位(undefined)
+    set阶段(undefined)
     let alive = true
     const 查 = async (): Promise<void> => {
       try {
@@ -180,6 +184,7 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
         if (!alive) return
         set在跑调用(new Set(state.toolCallIds ?? []))
         set水位(state.seq)
+        set阶段(state.phase)
         setRunning((was) => {
           if (was && !state.running) void reloadRef.current()
           return state.running
@@ -371,7 +376,7 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
             expired={expired}
             onAnswer={应答}
             busy={busy}
-            运行快照={{ 会话在跑: running, 在跑调用, ...(水位 === undefined ? {} : { 水位 }) }}
+            运行快照={{ 会话在跑: running, 在跑调用, ...(水位 === undefined ? {} : { 水位 }), ...(阶段 === undefined ? {} : { 阶段 }) }}
             onViewChanges={onViewChanges}
             onOpenFile={onOpenFile}
             onFork={onFork}

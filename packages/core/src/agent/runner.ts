@@ -339,6 +339,13 @@ export interface RunInput {
   onToolCall?: (event: { toolCallId: string; toolName: string; summary: string; agent?: ToolEventAgent }) => void
   /** 工具执行结束回调（G2）：含成败——失败也外发（不静默）。`preview` = 结果正文预览（刀13）。 */
   onToolResult?: (event: { toolCallId: string; toolName: string; ok: boolean; summary: string; preview: string; data?: unknown; agent?: ToolEventAgent }) => void
+  /**
+   * **运行阶段**（`D-24` 第十五刀）：主循环结束后、`turn` 边界段（自动记忆提取 / 上下文上报）开始前
+   * 回调一次 `'post'`。主循环期间的 `model` / `tools` 由调用方的工具回调与流式增量自然区分，
+   * 不需要 runner 重复报。删掉它，界面就只能靠“最后一条助手消息是否有正文”去猜收尾窗口
+   * （启发式在“正文已出、仍在提取记忆”的 10–20 秒里会误报成思考中）。
+   */
+  onPhase?: (phase: 'post') => void
   /** 每轮实测 usage（子运行经 `runSubagent` 接上、再由 `onAgentUsage` 带归属回传；主 run 不传）。 */
   onUsage?: (u: { promptTokens: number; completionTokens: number; cachedTokens?: number }) => void
   /** 子执行体的 usage（带归属）；`静默` 的后台子运行不发（它不属于当前屏上的活动面板）。 */
@@ -1226,6 +1233,8 @@ export class AgentRunner {
       })
     心跳?.start()
     try {
+      // 主循环已结束（正文落盘）：接下来只剩 turn 边界段。**先报 post**，再进（可能很慢的）提取。
+      input.onPhase?.('post')
       await 边界段(log, 边界signal)
     } finally {
       心跳?.stop()

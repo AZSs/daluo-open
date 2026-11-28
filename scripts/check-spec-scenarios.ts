@@ -122,6 +122,7 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
       'packages/server/test/git-commit.test.ts',
       'packages/web/test/commitPanel.test.ts',
       'packages/core/test/session/run-aborted.test.ts',
+      'packages/core/test/agent/run-phase.test.ts',
       'packages/web/test/dock.test.ts',
       'packages/web/test/commitProposal.test.ts',
       'packages/desktop/test/menu.test.ts',

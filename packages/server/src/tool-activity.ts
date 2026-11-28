@@ -27,6 +27,10 @@ export interface 工具运行登记 {
   started(logFile: string, toolCallId: string): void
   /** 工具结束（成功/失败/被拒都算）。 */
   finished(logFile: string, toolCallId: string): void
+  /** 主循环结束、只剩 turn 边界段（记忆提取/上下文上报）——`run` 的 `onPhase('post')` 调它。 */
+  markPost(logFile: string): void
+  /** 这个会话此刻是否在**收尾段**（post）。 */
+  post(logFile: string): boolean
   /** 这一轮收尾：整表清掉（**只清本会话**，并发会话互不影响）。 */
   clear(logFile: string): void
   /** 此刻在跑的调用 id（按开始顺序；用于 `/running` 的交付）。 */
@@ -37,6 +41,7 @@ export interface 工具运行登记 {
 
 export class ToolActivity implements 工具运行登记 {
   private readonly 表 = new Map<string, Set<string>>()
+  private readonly post表 = new Set<string>()
 
   started(logFile: string, toolCallId: string): void {
     const 集 = this.表.get(logFile)
@@ -51,8 +56,17 @@ export class ToolActivity implements 工具运行登记 {
     if (集.size === 0) this.表.delete(logFile)
   }
 
+  markPost(logFile: string): void {
+    this.post表.add(logFile)
+  }
+
+  post(logFile: string): boolean {
+    return this.post表.has(logFile)
+  }
+
   clear(logFile: string): void {
     this.表.delete(logFile)
+    this.post表.delete(logFile)
   }
 
   running(logFile: string): readonly string[] {
@@ -62,4 +76,20 @@ export class ToolActivity implements 工具运行登记 {
   entries(): readonly (readonly [string, readonly string[]])[] {
     return [...this.表].map(([file, 集]) => [file, [...集]] as const)
   }
+}
+
+
+/** 运行阶段的封闭集合（`/running` 的 `phase`；界面据此画「收尾中」而不是靠猜）。 */
+export type 运行阶段 = 'model' | 'tools' | 'post'
+
+/**
+ * 由三份进程内事实算阶段（纯函数，判据直接喂）：
+ * - 会话没在跑 ⇒ `undefined`（不发阶段，页面不拿旧值当现在）；
+ * - post（主循环已结束、只剩边界段）⇒ `'post'`；
+ * - 有在跑的工具 ⇒ `'tools'`；否则 `'model'`（等模型/流式中）。
+ */
+export function 运行阶段(会话在跑: boolean, 在跑工具数: number, post: boolean): 运行阶段 | undefined {
+  if (!会话在跑) return undefined
+  if (post) return 'post'
+  return 在跑工具数 > 0 ? 'tools' : 'model'
 }

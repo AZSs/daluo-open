@@ -16,7 +16,7 @@ import { resolveSessionFile } from './events.ts'
 import { NOSNIFF, json } from './http-primitives.ts'
 import type { RouteDef } from './routes.ts'
 import { sessionsDirOf, type SessionRunningOf } from './session-summaries.ts'
-import type { ToolActivity } from './tool-activity.ts'
+import { 运行阶段, type ToolActivity } from './tool-activity.ts'
 
 export interface RunRoutesDeps {
   /** 当前根（载体里的 `let`，切根会变 ⇒ 只收 getter）。 */
@@ -58,9 +58,16 @@ export function runRoutes(deps: RunRoutesDeps): RouteDef[] {
         // ①快照**之后**才起的调用（当前这一轮刚起，乐观按在跑）与 ②快照之前的悬挂调用（旧轮遗留，中断）。
         // 没有活日志就不给 `seq`：页面只认集合，不猜。
         const log = runningLogs.get(file)
+        const 在跑 = runningOf(file)
         return json(200, {
-          running: runningOf(file),
+          running: 在跑,
           toolCallIds: toolActivity.running(file),
+          // 阶段（`D-24` 第十五刀）：post = 主循环已结束、只剩记忆提取/上下文上报。
+          // 没有在跑就不发阶段（页面不把上一次的值当现在）。
+          ...(() => {
+            const phase = 运行阶段(在跑, toolActivity.running(file).length, toolActivity.post(file))
+            return phase === undefined ? {} : { phase }
+          })(),
           ...(log === undefined ? {} : { seq: log.nextSeq() - 1 }),
         })
       },
