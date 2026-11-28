@@ -44,6 +44,8 @@ interface 冒烟结果 {
   接口状态: Record<string, number>
   /** `D-08`：本轮现场结论（`ok` = 三条端点都取到且形状对）。 */
   现场结论: string
+  /** `D-18`：真开一个附加窗口后的三项事实（分区/独立 host/窗口数）。 */
+  多窗口: { 窗口数: number; 分区: string; 独立host: boolean; 第二窗口根: string | null } | null
 }
 
 async function main(): Promise<void> {
@@ -96,6 +98,24 @@ async function main(): Promise<void> {
     // ── D-10 拖入真路径 ──
     [结果.桥_拖入路径 === 'function', `拖入兜底通道没接上（typeof 拖入路径 = ${String(结果.桥_拖入路径)}）`],
     [结果.桥_pathForFile === 'function', `pathForFile 没接上（typeof = ${String(结果.桥_pathForFile)}）`],
+
+    // ── D-18 多窗口 ──
+    [结果.多窗口 !== null, '多窗口：真开一个附加窗口失败（见主进程日志）'],
+    [结果.多窗口?.窗口数 === 2, `多窗口：应有 2 个窗口，实际 ${String(结果.多窗口?.窗口数)}`],
+    [结果.多窗口?.分区 === 'own', '多窗口：附加窗口必须有自己的 session 分区（同一分区 ⇒ `protocol.handler` 后者覆盖前者 ⇒ 两窗口看同一项目）'],
+    [结果.多窗口?.独立host === true, '多窗口：附加窗口必须有**独立的 host**（否则"每窗口一个项目"不成立）'],
+    [
+      结果.多窗口?.第二窗口根 !== null && 结果.多窗口?.第二窗口根 !== undefined && 结果.多窗口.第二窗口根.length > 0,
+      `多窗口：经**第二窗口自己的 session** 请求 /workspaces 读不到根（读回 ${String(结果.多窗口?.第二窗口根)}）`,
+    ],
+    /**
+     * **根必须不同**（`U-34` 审查的 P0）：只断言"能开两个窗口"会被「两个窗口都指向 host[0]」蒙过去。
+     * 冒烟里开的是临时目录，所以第二窗口的 active 必须是它、而不是仓根。
+     */
+    [
+      结果.多窗口?.第二窗口根 !== undefined && 结果.多窗口?.第二窗口根 !== null && 结果.多窗口.第二窗口根.includes('daluo-smoke-win-'),
+      `多窗口：第二窗口的项目根应是自己传进去的那个临时目录，实际 ${String(结果.多窗口?.第二窗口根)}`,
+    ],
   ]
   for (const [通过, 消息] of 断言) {
     if (!通过) throw new Error(消息)
