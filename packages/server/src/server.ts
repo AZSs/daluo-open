@@ -246,7 +246,6 @@ export interface DaluoFetchHandle {
   close(): Promise<void>
 }
 
-
 /**
  * 附件收件箱（spec/attachments.md 决策 1/2）：`<工作区>/.daluo/uploads`。
  * **上限不另开特例**——就是请求体上限：给上传开一个更大的口子等于在传输硬化上开洞，
@@ -615,6 +614,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       runningOf,
       runningLogs,
       channels,
+      newLogFile, // `POST /sessions` 与 `/chat` 共用同一个编号器
       ensureActiveRootRegistered: () => ensureActiveRootRegistered(activeRoot, configDir()),
       maxExportBytes: opts.maxExportBytes ?? DEFAULT_MAX_EXPORT_BYTES,
     }),

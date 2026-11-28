@@ -33,6 +33,11 @@ interface ConversationViewProps {
   readonly onTrajectory: () => void
   /** 顶栏「旁路对话」入口（P1-73 SideChat）。 */
   readonly onSideChat?: () => void
+  /** **导出会话**（`D-26`）：顶栏 ↗。没给就不画那枚按钮。 */
+  readonly onExport?: () => void
+  /** **更多**（`D-26`）：顶栏 ⋯，开命令面板。没给就不画。 */
+  readonly onMore?: () => void
+
   /** 回合改动卡「查看变更」→ 打开右栏「改动」tab（App 负责 dock 的开/切）。 */
   readonly onViewChanges?: () => void
   /** 工具卡「看文件」→ 打开右栏「文件」页签并定位行（issue #89；App 负责 dock 的开/切）。 */
@@ -49,7 +54,7 @@ interface ConversationViewProps {
 const 页大小 = 12
 
 /** 会话页：顶栏 + 真会话流（`/thread` 投影 + `/events` 跟随）+ 输入卡 + 断线/失败/载入态。 */
-export function ConversationView({ title, session, thread, onToggleTheme, onSend, onStop, onBack, onTrajectory, onSideChat, onViewChanges, onOpenFile, onFork, onReanswer, focusSeq }: ConversationViewProps) {
+export function ConversationView({ title, session, thread, onToggleTheme, onSend, onStop, onBack, onTrajectory, onSideChat, onExport, onMore, onViewChanges, onOpenFile, onFork, onReanswer, focusSeq }: ConversationViewProps) {
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   // 拖拽投递：整个会话页都是投递区；文件交给输入卡（附件状态只在那边存一份）。
@@ -304,7 +309,8 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
       <TopBar
         title={title}
         running={busy}
-        showShare
+        {...(onExport === undefined ? {} : { onShare: onExport })}
+        {...(onMore === undefined ? {} : { onMore })}
         onToggleTheme={onToggleTheme}
         onTrajectory={onTrajectory}
         {...(onSideChat === undefined ? {} : { onSideChat })}

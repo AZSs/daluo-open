@@ -34,3 +34,14 @@ export function sendPrompt(
     ...(planMode === undefined ? {} : { planMode }),
   }))
 }
+
+/**
+ * **建一个空会话**（`D-27`）：`POST /sessions` ⇒ `{ logFile, sessionId }`。
+ *
+ * 为什么需要它：`POST /chat` **阻塞到整轮结束**才返回 `logFile`，所以「从空态发一句话」
+ * 之前必须等跑完才能开标签页（真实现场：服务端在干活、界面停在空态）。
+ * 现在先建会话 ⇒ 立刻开标签 ⇒ 再带 `logFile` 发消息；顺带 `/live` 增量也能按 logFile 接上。
+ */
+export function createSession(): Promise<{ logFile: string; sessionId: string }> {
+  return 请求<{ logFile: string; sessionId: string }>('/sessions', JSON_POST({}))
+}

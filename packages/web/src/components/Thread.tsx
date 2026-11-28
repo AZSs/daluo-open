@@ -10,7 +10,9 @@ import { pathOfInput } from '../openFile.ts'
 import { ExpiredAskCard, QuestionCard, type ExpiredAsk } from './AskCards.tsx'
 import { TurnChangesCard } from './TurnChangesCard.tsx'
 import { 交付物们 } from '../deliverables.ts'
+import { 纠正正文, 是系统纠正 } from '../systemNudge.ts'
 import { 汇总工具调用 } from '../toolSummary.ts'
+import { 显示态, 状态文案 } from '../toolState.ts'
 import { 交付物行 } from './DeliverablesRow.tsx'
 
 interface ThreadProps {
@@ -117,7 +119,12 @@ const 工具名 = (name: string): string => {
 
 const 时间是终端 = (name: string): boolean => ['bash', 'run_command', 'shell'].includes(name)
 
-function 工具行({ call, onOpenFile }: { readonly call: ThreadToolCallData; readonly onOpenFile?: (path: string, line: number) => void }) {
+function 工具行({ call, onOpenFile, 干活中 }: { readonly call: ThreadToolCallData; readonly onOpenFile?: (path: string, line: number) => void; readonly 干活中: boolean }) {
+  /**
+   * **中断 ≠ 进行中**（`D-29`）：重启后最后一条 `tool/intent` 没有 `result`，
+   * 照 `state === 'running'` 渲染会永远显示「进行中」（用户以为"发了没反应"）。
+   */
+  const 态 = 显示态(call.state, 干活中)
   const outputText = 无输出(call.output)
   // 结构化入参里带路径就能「看文件」（不从正文猜；issue #89）。有输出的行本身是 button，
   // 不能把可交互元素塞进去（HTML 内容模型）——那种行不放胶囊。
@@ -130,8 +137,8 @@ function 工具行({ call, onOpenFile }: { readonly call: ThreadToolCallData; re
   }, [call.state])
   const 行 = (
     <>
-      <span className={call.state === 'running' ? 'ic g g-run' : call.state === 'error' ? 'ic g g-err' : 'ic g g-ok'}>
-        {call.state === 'running' ? '◌' : call.state === 'error' ? '✕' : '✓'}
+      <span className={态 === 'running' ? 'ic g g-run' : 态 === 'err' ? 'ic g g-err' : 态 === 'interrupted' ? 'ic g g-dim' : 'ic g g-ok'}>
+        {态 === 'running' ? '◌' : 态 === 'err' ? '✕' : 态 === 'interrupted' ? '⊘' : '✓'}
       </span>
       <span className="name">{工具名(call.toolName)}</span>
       <span className="target" title={工具标题(call)}>{工具标题(call)}</span>
@@ -158,8 +165,8 @@ function 工具行({ call, onOpenFile }: { readonly call: ThreadToolCallData; re
         </span>
       )}
       {有输出 ? <span className="out-hint">{open ? '收起输出' : '展开输出'}</span> : null}
-      <span className={call.state === 'running' ? 'state' : 'state ok'}>
-        {call.state === 'running' ? '进行中' : call.state === 'error' ? '失败' : '完成'}
+      <span className={态 === 'running' ? 'state' : 态 === 'interrupted' ? 'state dim' : 'state ok'} title={态 === 'interrupted' ? '进程已退出：这条调用没有结果' : undefined}>
+        {状态文案(态)}
       </span>
     </>
   )
@@ -202,7 +209,7 @@ function 思考块({ text }: { readonly text: string }) {
 }
 
 /** 一个助手块 = 同一轮的多条助手消息（思考 / 工具调用 / 正文），只画一次头像与名字。 */
-function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewChanges, onOpenFile, 分叉, onFork, forkError }: {
+function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewChanges, onOpenFile, 分叉, onFork, forkError, 干活中 }: {
   readonly parts: readonly ThreadTurnData[]
   readonly model?: string
   /** 本轮耗时（日志时间戳算出来的；没时间戳就没有这个行）。 */
@@ -220,6 +227,8 @@ function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewCh
   readonly onFork?: (target: { readonly at: number; readonly quote: string; readonly round: number; readonly ts?: string; readonly kind: 'user' | 'assistant' }) => void
   /** 分叉失败的服务端原话（挂在这条消息下面）。 */
   readonly forkError?: string | null
+  /** 这个会话此刻真的有一轮在跑吗（`D-29`：没有就是「中断」而不是「进行中」）。 */
+  readonly 干活中: boolean
 }) {
   const 首条 = parts[0]
   const [复制态, set复制态] = useState<'ok' | 'err' | null>(null)
@@ -260,7 +269,7 @@ function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewCh
                     {汇总工具调用(part.toolCalls).文案}
                   </div>
                 )}
-                {part.toolCalls.map((call) => <工具行 call={call} key={call.toolCallId} onOpenFile={onOpenFile} />)}
+                {part.toolCalls.map((call) => <工具行 call={call} key={call.toolCallId} 干活中={干活中} onOpenFile={onOpenFile} />)}
               </div>
             )
           })}
@@ -427,6 +436,8 @@ export function Thread({ view, loading, error, liveText, liveDropped = 0, visibl
   const turns = view.turns.filter((turn) => turn.source !== 'context')
   const hidden = Math.max(0, turns.length - visible)
   const shown = hidden === 0 ? turns : turns.slice(hidden)
+  /** 最后一个可见块是助手吗（决定流式尾巴要不要重复画头像/名字）——`D-28`。 */
+  const 末块是助手 = 分块(shown).at(-1)?.kind === 'assistant'
   const done = view.todos.filter((todo) => todo.status === 'completed').length
 
   if (turns.length === 0 && liveText === '') {
@@ -551,7 +562,18 @@ export function Thread({ view, loading, error, liveText, liveDropped = 0, visibl
                       })}
                     </div>
                   )}
-                  {纯图片占位(block.turn.text) ? null : (
+                  {纯图片占位(block.turn.text) ? null : 是系统纠正(block.turn.text) ? (
+                    /*
+                     * **系统纠正条**（`D-25`，用户口径 A）：计划/完成/拒绝守卫以
+                     * `message/user` + `[system 纠正]` 前缀注入纠正（模型需要"用户口吻"才收尾）。
+                     * 照用户气泡渲染会让用户以为是自己打的字 —— 改成居中灰条：
+                     * **保留可见**（解释"它为什么突然收尾"），但**不冒充用户**。
+                     */
+                    <div className="sys-nudge" role="note">
+                      <span className="sn-tag">系统</span>
+                      <span className="sn-body">{纠正正文(block.turn.text)}</span>
+                    </div>
+                  ) : (
                     <div className="user-bubble">
                       {splitMentions(block.turn.text).map((segment, segmentIndex) =>
                         segment.mention ? (
@@ -588,6 +610,7 @@ export function Thread({ view, loading, error, liveText, liveDropped = 0, visibl
               durationMs={耗时值}
               收尾={收尾}
               改动={改动项}
+              干活中={busy === true}
               session={view?.session}
               onViewChanges={onViewChanges}
               onOpenFile={onOpenFile}
@@ -603,15 +626,22 @@ export function Thread({ view, loading, error, liveText, liveDropped = 0, visibl
 
       {busy ? <思考中 等确认={questions.length} 静默秒={静默秒} /> : null}
 
+      {/*
+        **流式尾巴并进上一个助手块**（`D-28`）：原来流式文本自成一个 `.turn`（带第二份「大罗」头像/名字），
+        跑完 `liveText` 清空、内容被并进合并块 ⇒ 用户看到"分成几块，结束一下合到一块"。
+        现在：上一块是助手就**不重复画头像/名字**，看起来是同一块的续写。
+      */}
       {liveText === '' ? null : (
-        <div className="turn">
+        <div className={末块是助手 ? 'turn live-tail' : 'turn'}>
           <div className="ai">
-            <div className="ai-avatar g">●</div>
+            {末块是助手 ? null : <div className="ai-avatar g">●</div>}
             <div className="ai-body">
-              <div className="ai-head">
-                <span className="ai-name">大罗</span>
-                {view.model === undefined ? null : <span className="ai-model">{view.model}</span>}
-              </div>
+              {末块是助手 ? null : (
+                <div className="ai-head">
+                  <span className="ai-name">大罗</span>
+                  {view?.model === undefined ? null : <span className="ai-model">{view.model}</span>}
+                </div>
+              )}
               {renderMarkdown(liveText)}
               <span className="live-cursor">▌</span>
               {liveDropped > 0 ? (

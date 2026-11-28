@@ -1,12 +1,26 @@
 :root {
-    --bg: #f6f6f7;
-    --panel: #ffffff;
-    --panel-2: #fbfbfc;
-    --border: #e6e6e9;
-    --border-strong: #d9d9de;
-    --text: #16171a;
-    --text-2: #5c5f66;
-    --text-3: #8e929b;
+    /**
+     * **暖中性色板**（`D-24`，2026-11-28 用户口径：不要这种白，要参照设计那套）。
+     * 原来全是**冷灰**（`#f6f6f7` / 纯白 `#ffffff` / 冷边 `#e6e6e9`），
+     * 屏幕大面积看会发青发刺。参照设计是**暖白/米灰**：底偏米、面板近白但带一点暖、边是暖灰。
+     * 只改这七个 token —— 全站颜色都从这里出，不逐个组件调。
+     */
+    /**
+     * **暖灰阶**（`D-24`）：数值取自参照实现的 `--cds-gray-*`（用户要求"看它的配色"）。
+     * 只取**色值**，不取它的组件或结构 —— 色值是可对照的事实，代码另说（`D-22`）。
+     *
+     *   gray-0 #fff / 10 #fcfcfb / 20 #f9f9f7 / 30 #f6f6f4 / 40 #f3f3f0
+     *   100 #e1e0d9 / 150 #d2d1c7 / 200 #c3c2b7 / 300 #a5a49a / 400 #898781
+     *   500 #6d6b67 / 600 #52514e / 700 #383835 / 800 #20201f / 900 #0b0b0b
+     */
+    --bg: #f6f6f4;          /* gray-30：窗口底与侧栏（比内容区略深，才有层次） */
+    --panel: #fcfcfb;       /* gray-10：内容区面板 */
+    --panel-2: #f3f3f0;     /* gray-40：次级块（筛选框/段头/悬停） */
+    --border: #e1e0d9;      /* gray-100 */
+    --border-strong: #d2d1c7; /* gray-150 */
+    --text: #20201f;        /* gray-800 */
+    --text-2: #52514e;      /* gray-600 */
+    --text-3: #898781;      /* gray-400 */
     --accent: #4c6ef5;
     /**
      * `D-24`：**选中态中性化**。原来选中行是淡蓝（`#eef1ff`），与「中性极简」的取向相反；
@@ -222,10 +236,14 @@
   /* 宽度上限放在**外层**：气泡自己的 `max-width:%` 在 shrink-to-fit 的 flex 项里会解析成很窄的值
      （长 ASCII 串时整条气泡缩成一条竖排）——`__TOOL_ACCEPT__` 验收时踩到 */
   .user-turn > div { max-width: 78%; min-width: 0; }
+  /**
+   * **用户气泡**（`D-24` 会话区对齐）：参照设计里用户消息是**一块浅灰圆角**，
+   * 无描边、无投影、四角同半径 —— 现在的白底+描边+右下小角看起来像"卡片"，不像"我说的话"。
+   */
   .user-bubble {
-    max-width: 100%; background: var(--panel); border: 1px solid var(--border);
-    border-radius: var(--radius-lg) var(--radius-lg) 6px var(--radius-lg);
-    padding: 11px 15px; box-shadow: var(--shadow-sm); font-size: 14px;
+    max-width: 100%; background: var(--panel-2); border: 0;
+    border-radius: 14px;
+    padding: 12px 16px; font-size: 14px;
     /* 用户原文可能是长 ASCII 串（`__TOOL_ACCEPT__`）——必须换行，不能把气泡挤成一条 */
     overflow-wrap: anywhere; word-break: break-word; min-width: 0;
   }
@@ -297,13 +315,18 @@
   .plan-list .step-note { margin-left: auto; font-size: 11px; color: var(--text-3); white-space: nowrap; }
 
   /* tool rows */
+  /**
+   * **工具行**（`D-24`）：参照设计里工具行是**一条紧凑的清单行**（`Read index.html ›`），
+   * 不是一张张小卡片。行列之间有细分隔、悬停给底色；去描边去投影，密度才上得来。
+   */
   .tool-row {
     display: flex; align-items: center; gap: 9px;
-    padding: 8px 12px; margin: 6px 0;
-    border: 1px solid var(--border); border-radius: 9px;
-    background: var(--panel); font-size: 12.8px; color: var(--text-2);
-    box-shadow: var(--shadow-sm);
+    padding: 5px 10px; margin: 1px 0;
+    border: 0; border-radius: 7px;
+    background: transparent; font-size: 12.5px; color: var(--text-2);
   }
+  .tool-row:hover { background: var(--panel-2); }
+  .tool-row + .tool-row { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); border-radius: 0; }
   .tool-row .ic {
     width: 18px; flex: 0 0 18px; text-align: center;
     font-family: var(--mono); font-size: 13px; color: var(--text-3);
@@ -835,3 +858,36 @@
     font-size: 12px; color: var(--text-3);
     margin-left: 2px;
   }
+
+  /**
+   * **系统纠正条**（`D-25`）：居中的灰条，**不是用户气泡**。
+   * 依据：守卫以 `message/user` 注入 `[system 纠正]`（模型要"用户口吻"才收尾），
+   * 但界面不能冒充用户 —— 保留可见是为了解释"它为什么突然收尾"。
+   */
+  .sys-nudge {
+    display: flex; align-items: flex-start; gap: 8px;
+    max-width: 100%; margin: 6px 0;
+    padding: 8px 12px;
+    background: var(--panel-2);
+    border: 1px dashed var(--border-strong);
+    border-radius: 10px;
+    font-size: 12.5px; color: var(--text-2); line-height: 1.6;
+  }
+  .sys-nudge .sn-tag {
+    flex: 0 0 auto;
+    font-size: 11px; color: var(--text-3);
+    border: 1px solid var(--border-strong); border-radius: 999px;
+    padding: 0 7px; line-height: 18px;
+  }
+  .sys-nudge .sn-body { min-width: 0; overflow-wrap: anywhere; }
+
+  /**
+   * **流式尾巴**（`D-28`）：它是上一个助手块的续写（没有第二份头像/名字）。
+   * 所以不能带块的顶部间隔，否则看起来仍是"另一块"。
+   */
+  .turn.live-tail { margin-top: 0; }
+  .turn.live-tail .ai { align-items: flex-start; }
+  .turn.live-tail .ai-body { padding-top: 2px; }
+
+  /* 中断态（`D-29`）：不能再显示成"进行中"，所以用弱化的灰而不是运行中的强调色 */
+  .tool-row .state.dim { color: var(--text-3); }
