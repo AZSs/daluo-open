@@ -68,6 +68,7 @@ interface ThreadProps {
  */
 type 进度参数 =
   | { readonly 模式: '思考'; readonly 等确认: number; readonly 静默秒: number }
+  | { readonly 模式: '收尾' }
   | { readonly 模式: '完成'; readonly 毫秒?: number }
   | { readonly 模式: '终止' }
 
@@ -81,9 +82,13 @@ function 进度行(参数: 进度参数) {
   }, [参数.模式])
   const 秒 = Math.max(0, Math.round((now - 起点.current) / 1000))
   return (
-    <div className="progress-line" data-progress={参数.模式 === '思考' ? 'running' : 参数.模式 === '完成' ? 'done' : 'aborted'} aria-live="polite">
+    <div
+      className="progress-line"
+      data-progress={参数.模式 === '思考' ? 'running' : 参数.模式 === '收尾' ? 'settling' : 参数.模式 === '完成' ? 'done' : 'aborted'}
+      aria-live="polite"
+    >
       <span className={参数.模式 === '思考' ? 'pl-mark g' : 'pl-mark g g-dim'} aria-hidden="true">
-        {参数.模式 === '思考' ? '✦' : 参数.模式 === '完成' ? '✓' : '⊘'}
+        {参数.模式 === '思考' ? '✦' : 参数.模式 === '收尾' ? '◌' : 参数.模式 === '完成' ? '✓' : '⊘'}
       </span>
       {参数.模式 === '思考'
         ? 参数.等确认 > 0
@@ -91,9 +96,11 @@ function 进度行(参数: 进度参数) {
           : 参数.静默秒 >= 15
             ? <span>已 {参数.静默秒} 秒无新输出（仍在跑，可停止）· 已 {秒} 秒</span>
             : <span>思考中，用时 {秒} 秒…</span>
-        : 参数.模式 === '完成'
-          ? <span>{参数.毫秒 === undefined ? '已完成' : `已完成 · 用时 ${耗时(参数.毫秒)}`}</span>
-          : <span>已终止 · 应用退出</span>}
+        : 参数.模式 === '收尾'
+          ? <span>收尾中…（整理上下文与记忆）</span>
+          : 参数.模式 === '完成'
+            ? <span>{参数.毫秒 === undefined ? '已完成' : `已完成 · 用时 ${耗时(参数.毫秒)}`}</span>
+            : <span>已终止 · 应用退出</span>}
     </div>
   )
 }
@@ -495,12 +502,30 @@ export function Thread({ view, loading, error, liveText, liveDropped = 0, visibl
       if (上次用户 > 0 && 末 !== undefined && 末 > 上次用户) 末尾耗时 = 末 - 上次用户
     }
   }
-  /** 末尾那一块的进度行（运行中 / 已完成 / 已终止）——只在最后一块是助手时给。 */
+  /**
+   * **收尾中**（渲染层判定，不动服务端语义）：正文已经落进最后一条助手消息、没有流式尾巴、
+   * 这一块也没有还在跑的工具 ⇒ 这一轮剩下的只可能是收尾步骤（`context/report` / `memory/extract`），
+   * 这时再写「思考中」是在骗人（用户实测：正文已出还显示思考中 10–20 秒）。
+   * 最后一条助手消息**带工具调用**时不算（那是多步循环的中间态，下一步还要请求模型）⇒ 仍是思考中。
+   */
+  const 末块尾条 = 末块?.kind === 'assistant' ? 末块.parts.at(-1) : undefined
+  const 正文已落 =
+    末块?.kind === 'assistant' &&
+    liveText === '' &&
+    末块尾条 !== undefined &&
+    末块尾条.text.trim() !== '' &&
+    末块尾条.toolCalls.length === 0 &&
+    !末块.parts.some((part) => part.toolCalls.some((call) => 这一条在跑(call.toolCallId, part.seq, 快照)))
+  /** 末尾那一块的进度行（思考中 / 收尾中 / 已完成 / 已终止）——只在最后一块是助手时给。 */
   const 末块进度: 进度参数 | undefined =
     !末块是助手
       ? undefined
       : busy
-        ? { 模式: '思考', 等确认: questions.length, 静默秒 }
+        ? questions.length > 0
+          ? { 模式: '思考', 等确认: questions.length, 静默秒 }
+          : 正文已落
+            ? { 模式: '收尾' }
+            : { 模式: '思考', 等确认: 0, 静默秒 }
         : view.aborted !== undefined
           ? { 模式: '终止' }
           : 末尾耗时 === undefined ? { 模式: '完成' } : { 模式: '完成', 毫秒: 末尾耗时 }

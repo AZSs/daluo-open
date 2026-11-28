@@ -3,7 +3,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
-import type { ThreadData, ThreadTurnData } from '../src/api.ts'
+import type { ThreadData, ThreadToolCallData, ThreadTurnData } from '../src/api.ts'
 import { Thread } from '../src/components/Thread.tsx'
 
 /**
@@ -27,13 +27,13 @@ const 视图 = (): ThreadData => ({
   total: 10,
 })
 
-const 画 = (busy: boolean): string =>
+const 画 = (busy: boolean, liveText = '', view: ThreadData = 视图()): string =>
   renderToStaticMarkup(
     createElement(Thread, {
-      view: 视图(),
+      view,
       loading: false,
       error: null,
-      liveText: '',
+      liveText,
       visible: 2,
       onLoadEarlier: () => undefined,
       onRetry: () => undefined,
@@ -45,9 +45,20 @@ const 画 = (busy: boolean): string =>
     }),
   )
 
+/** 一条**已完成**的工具调用（多步循环的中间态：工具跑完、下一步还要请求模型）。 */
+const 工具调用 = (): ThreadToolCallData => ({ toolCallId: 'c1', toolName: 'bash', input: { command: 'ls' }, output: 'ok', state: 'done' })
+
+const 带工具的视图 = (): ThreadData => ({
+  ...视图(),
+  turns: [
+    用户(5, '2026-11-28T10:00:00.000Z'),
+    { seq: 10, role: 'assistant', ts: '2026-11-28T10:00:01.000Z', text: '我看看', reasoning: '', toolCalls: [工具调用()] },
+  ],
+})
+
 describe('[AC-66] 进度行：运行时与收尾同位同高', () => {
   it('★ 运行中：一行「思考中」，class 是 `progress-line`（不是盒子 `.working`）', () => {
-    const html = 画(true)
+    const html = 画(true, '流式正文正在写')
     expect(html).toContain('class="progress-line"')
     expect(html).toContain('data-progress="running"')
     expect(html).toContain('思考中，用时')
@@ -64,13 +75,7 @@ describe('[AC-66] 进度行：运行时与收尾同位同高', () => {
   })
 
   it('[AC-69] ★ 流式正文并进助手块：只有一个块、一条进度行（收尾不再合并/推挤）', () => {
-    const html = renderToStaticMarkup(
-      createElement(Thread, {
-        view: 视图(), loading: false, error: null, liveText: '流式正文正在写', visible: 2,
-        onLoadEarlier: () => undefined, onRetry: () => undefined, onBack: () => undefined,
-        questions: [], expired: [], onAnswer: async () => undefined, busy: true,
-      }),
-    )
+    const html = 画(true, '流式正文正在写')
     expect((html.match(/class="progress-line"/g) ?? []).length, '★ 进度行只许一条（两条会上下各跳一次）').toBe(1)
     expect(html, '★ 流式正文不许另起 live-tail 块').not.toContain('live-tail')
     expect(html).toContain('流式正文正在写')
@@ -106,7 +111,7 @@ describe('[AC-66] 进度行：运行时与收尾同位同高', () => {
   })
 
   it('★ 两种态都在**内容末尾**（同一位置），不在助手块开头', () => {
-    const 运行 = 画(true)
+    const 运行 = 画(true, '流式正文正在写')
     const 完成 = 画(false)
     for (const html of [运行, 完成]) {
       const 进度 = html.indexOf('class="progress-line"')
@@ -114,6 +119,26 @@ describe('[AC-66] 进度行：运行时与收尾同位同高', () => {
       expect(进度, '★ 在最后一段正文之后（同一位置）').toBeGreaterThan(html.lastIndexOf('assistant-part'))
       expect(html.slice(进度).includes('assistant-part'), '★ 进度行之后没有正文块（它就在末尾）').toBe(false)
     }
+  })
+
+  it('[AC-70] ★ 正文已落、无流式尾巴、无在跑工具 ⇒ 「收尾中…」，不再写「思考中」', () => {
+    const html = 画(true)
+    expect(html).toContain('data-progress="settling"')
+    expect(html).toContain('收尾中…（整理上下文与记忆）')
+    expect(html, '★ 这时再说「思考中」是在骗人（用户实测：正文已出仍显示思考 10–20 秒）').not.toContain('思考中')
+  })
+
+  it('[AC-70] ★ 最后一条助手消息还带工具调用（多步中间态）⇒ 仍是「思考中」', () => {
+    const html = 画(true, '', 带工具的视图())
+    expect(html).toContain('data-progress="running"')
+    expect(html).toContain('思考中')
+    expect(html).not.toContain('收尾中')
+  })
+
+  it('[AC-70] ★ 还在流式输出 ⇒ 「思考中」（收尾中只在流式尾巴清空后出现）', () => {
+    const html = 画(true, '流式正文还在写')
+    expect(html).toContain('data-progress="running"')
+    expect(html).not.toContain('收尾中')
   })
 
   it('★ CSS 钉住「同一高度、不是盒子」：固定行高、无边框、无背景', () => {
