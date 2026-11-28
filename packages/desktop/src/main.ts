@@ -25,6 +25,7 @@ import { 记入最近, 解析最近, 序列化最近, 窗口标题, 项目名 } 
 import { 构造菜单 } from './menu.ts'
 import { 造窗口槽 } from './window-slot.ts'
 import { 造远程Host } from './remote-host.ts'
+import { 读远程清单, type 远程条目 } from './remotes.ts'
 import { 本轮结论, 关窗时的在跑, 徽标数字, 新完成, 托盘标题, 通知文案, 该弹通知, type 现场, type 轮询结论 as 轮询结论类型 } from './attention.ts'
 import { 收敛到可见屏, 读窗口状态, 写窗口状态, 窗口状态文件, type 窗口状态 } from './window-state.ts'
 import { 处理选择目录 } from './picker.ts'
@@ -338,6 +339,7 @@ async function 启动(): Promise<void> {
     打开工作目录: () => { void 打开目录(app.getPath('home'), '工作目录') },
     /** 切到某个最近项目（`D-09`）：走服务端的「按路径切」，成功后重载窗口。 */
     新窗口: () => { void 开附加窗口() },
+    连远程: (条: 远程条目) => { void 开远程窗口(条) },
     // **多窗口**（`D-18`）：最近项目在**新窗口**里打开（每窗口一份 host ⇒ 各自的项目根）
     打开最近: (根: string) => { void 开附加窗口(根) },
     打开日志目录: () => { void 打开目录(app.getPath('userData'), '应用数据（日志/窗口状态）') },
@@ -362,7 +364,7 @@ async function 启动(): Promise<void> {
   }
   const 刷新应用菜单 = (): void => {
     try {
-      Menu.setApplicationMenu(Menu.buildFromTemplate(构造菜单(动作, 最近列表) as Parameters<typeof Menu.buildFromTemplate>[0]))
+      Menu.setApplicationMenu(Menu.buildFromTemplate(构造菜单(动作, 最近列表, 远程清单.remotes) as Parameters<typeof Menu.buildFromTemplate>[0]))
     } catch {
       // 菜单建不出来不该让应用起不来（此时仍有托盘与快捷键后的默认行为）
     }
@@ -439,6 +441,50 @@ async function 启动(): Promise<void> {
     }
     新窗口.webContents.on('will-navigate', 锁住导航)
     // `will-redirect` 也要拦（审查 P1，安全）：主窗口有这条，附加窗口第一版漏了
+    新窗口.webContents.on('will-redirect', 锁住导航)
+    新窗口.webContents.setWindowOpenHandler(({ url }: { url: string }) => {
+      if (该交给系统浏览器(url)) void shell.openExternal(url)
+      return { action: 'deny' }
+    })
+    await 新窗口.loadURL('app://daluo/')
+  }
+  /**
+   * **连一台远端**（`D-19`）：走 `造远程Host`（ssh 隧道 + token 换 cookie），窗口槽拿到的
+   * host 形状与本地一致 ⇒ 协议/窗口/菜单都不用区分本地还是远端。
+   */
+  const 开远程窗口 = async (条: 远程条目): Promise<void> => {
+    const 序号 = ++窗口序号
+    let 槽: Awaited<ReturnType<typeof 造窗口槽>>
+    try {
+      槽 = await 造窗口槽({
+        序号,
+        webDir,
+        资源: { 图标Icns: 资源.图标Icns, 图标Png: 资源.图标Png, preload: 资源.预加载 },
+        造host: () => 造远程Host({ 配置: { 目标: 条.目标, 远端端口: 条.端口, 令牌: 条.令牌, 本地端口: 0 } }),
+        造窗: (opts: Electron.BrowserWindowConstructorOptions) => new BrowserWindow({ ...opts, title: `${条.名称}（远程）`, icon: 资源.图标Icns }),
+        窗口选项: { width: 1280, height: 860, show: false },
+      })
+    } catch (error) {
+      await dialog.showMessageBox({ type: 'error', message: `连不上 ${条.名称}`, detail: error instanceof Error ? error.message : String(error) })
+      return
+    }
+    const 新窗口 = 槽.窗口
+    const 记: 槽记录 = { 序号, 窗口: 新窗口, host: 槽.host, 释放: () => 槽.dispose(), 已收: false }
+    槽们.push(记)
+    新窗口.on('closed', () => {
+      if (记.已收) return
+      记.已收 = true
+      void 槽.dispose().catch(() => undefined)
+      const 位 = 槽们.indexOf(记)
+      if (位 >= 0) 槽们.splice(位, 1)
+    })
+    新窗口.once('ready-to-show', () => { 新窗口.show() })
+    const 锁住导航 = (event: Electron.Event, url: string): void => {
+      if (允许导航(url)) return
+      event.preventDefault()
+      if (该交给系统浏览器(url)) void shell.openExternal(url)
+    }
+    新窗口.webContents.on('will-navigate', 锁住导航)
     新窗口.webContents.on('will-redirect', 锁住导航)
     新窗口.webContents.setWindowOpenHandler(({ url }: { url: string }) => {
       if (该交给系统浏览器(url)) void shell.openExternal(url)
@@ -535,6 +581,8 @@ async function 启动(): Promise<void> {
     }
   }
   let 最近列表 = 读最近()
+  /** 远程清单（`D-19`）：菜单里列出来，点一条就开远程窗口。 */
+  const 远程清单 = 读远程清单(拼路径(应用数据目录, 'remotes.json'))
   const 存最近 = (list: string[]): void => {
     最近列表 = list
     try {
