@@ -273,6 +273,34 @@
       "fixed": 11,
       "verdict": "fixed",
       "evidence": "提问文件 /tmp/u32-desktop.md（桌面壳对抗审查）；3 P1 + 8 P2 已修 + 新增接线门；1 条（冒烟只断言 5 条）同批改进中"
+    },
+    {
+      "id": "U-33",
+      "date": "2026-11-28",
+      "scope": [
+        "packages/server/src/server.ts",
+        "packages/server/src/session-routes.ts",
+        "packages/server/test/auth.test.ts",
+        "packages/server/test/routes.test.ts",
+        "packages/server/test/sessions-create.test.ts",
+        "packages/server/test/skills-portability.test.ts",
+        "packages/web/src/App.tsx",
+        "packages/web/src/chatSendApi.ts",
+        "packages/web/src/components/ConversationView.tsx",
+        "packages/web/src/components/Thread.tsx",
+        "packages/web/src/components/TopBar.tsx",
+        "packages/web/src/styles/app-shell.css",
+        "packages/web/src/systemNudge.ts",
+        "packages/web/src/toolState.ts",
+        "packages/web/test/systemNudge.test.ts",
+        "packages/web/test/toolState.test.ts",
+        "packages/web/test/topBarHandlers.test.ts"
+      ],
+      "rounds": 1,
+      "findings": 8,
+      "fixed": 0,
+      "verdict": "pass",
+      "evidence": "提问文件 .scratch/d-24-adversarial.md（D-24 批次对抗审查，commit 980cc526）；2 P1 未修（会话级 busy 让历史悬挂 intent 复活为「进行中」· 建会话成功但发送失败会留空会话且重试再建一个）+ 4 P2（token 只覆盖部分着色 · live-tail 仍是独立 .turn · [AC-64] 无渲染判据 · 色值来源未核实）；成立 3 条（[AC-61]/[AC-62]/[AC-63]+路由计数）"
     }
   ]
 }

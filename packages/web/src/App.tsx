@@ -457,7 +457,6 @@ export function App() {
         loading={loading}
         loadError={loadError}
         onNewChat={newChat}
-        onOpenFolder={桌面 === null ? undefined : openFolder}
         onRename={async (row, nextTitle) => {
           await renameSession(row.name, nextTitle)
           if (activeName === row.name) setTitle(nextTitle)
