@@ -80,6 +80,7 @@ Web 端已经能跑（React/Vite 产物由 `@daluo/server` 托管），但用户
 - AC-53：假设跑远端自检，则**读到的工作区根等于本机 cwd 必须判失败**（说明请求打到了本机服务：隧道没建 / 端口指错）；参数不合法 ⇒ 退出码 **2**，链路失败 ⇒ **1**。
 - AC-54：假设平台是 `win32`，则菜单里**不允许出现任何 `Cmd+` 加速键**（Electron 把它映射到 Super 键，不是 Ctrl），且不出现 `hide`/`hideOthers`/`unhide` 三个 macOS 专属角色；`darwin` 仍用 `Cmd+`。
 - AC-55：假设打包目标与当前平台不同（如 macOS 上 `--target=win`），则**必须 fail loud** 并说清缺的是哪个运行时二进制、为什么不能用交叉下载糊过去。
+- AC-56：假设组装 Windows 包，则产物里必须是 `大罗.exe`（不是 `electron.exe`）、`resources/app/` 里有我们的 `main.cjs`/`host.mjs` 与 `ui-web/`、Electron 的 `default_app.asar` 被清掉、差异说明随产物走；缺 `electron.exe` 时**立刻抛且不留半个包**；`发布` 目录里有别人的内容（无 `.exe`）时**拒绝覆盖**。
 
 ## Solution（决策）
 
@@ -639,6 +640,30 @@ mac 目标照旧 `exit 0` 出包。
 路径分隔符与 `app.getPath` 不同 · pty 依赖 node-pty 的 win32 prebuild。
 
 **还没做**：Windows 包的组装步骤（要在 Windows 真机上落地）、托盘 `.ico`、安装路径。
+
+#### Windows 包组装（`D-21` 第二刀，2026-11-28）
+
+**分工说清楚**：运行时来源必须同平台（`electron.exe` 只有 Windows 装了才有）——这半只能 Windows 真机验；
+**组装是纯文件搬运**，所以用**伪造的 electron dist**（临时目录里放个 `electron.exe` 占位）在 macOS 上**真跑**，
+判据验的是「产物布局对不对」。
+
+布局（Electron 标准发行版 + 我们的 app）：
+
+```
+大罗-win32-x64/
+  ├─ 大罗.exe            ← 由 electron.exe 改名（用户双击的是它）
+  ├─ *.dll / locales/    ← 运行时其它文件必须跟着走（少一个 dll 就起不来）
+  └─ resources/app/      ← main.cjs / host.mjs / ui-web / package.json
+     └─ (default_app.asar 必须清掉，否则可能加载 Electron 默认页)
+```
+
+**两条 fail loud**：
+1. 缺 `electron.exe` ⇒ 立刻抛，**不产出半个包**（半个包比没有更糟：用户双击得到说不清的错误）；
+2. `发布` 目录里有内容但没有 `.exe`（不像上次我们的产物）⇒ **拒绝覆盖**（防手滑，`发布` 指错时别 rm 别人的东西）。
+
+**差异说明随产物走**（`Windows-已知差异.md`）：SmartScreen / 无 Dock / 菜单栏在窗口内 / 无 OS 沙箱后端 / 路径与 pty。
+
+**未验的**：真 Windows 上装 electron 后跑 `--pack --target=win` 的实际产出 —— 需要 Windows 真机。
 
 ## 演进节（实测记录）
 

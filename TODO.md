@@ -96,7 +96,7 @@
 | `D-18` | **C 多窗口**：每窗口**一份独立 host** | P1 | 大 | ✅ 2026-11-28 **技术债清完**：任务/子代理按 host 隔离 · 分区编号借还 + `clearStorageData` 回收 · **通知也按 host 收窄**（同会话名也不会串）；真机 **21 条断言** |
 | `D-19` | **D 远程 SSH/WSL**：远端跑完整 daluo server、本地只是客户端 | P1 | 大 | ✅ 2026-11-28 全部完成（隧道 + `/auth` + 清单菜单 + 端口自挑 + 权限校验 + 自检命令 + **真机端到端**：真 ssh 隧道读到 `/tmp/remote-proj`、桌面窗口标题 `remote-proj — 大罗`、错 token/错端口各自 fail loud）。**WSL 见 `D-21`** |
 | `D-20` | **引导输入当场校验**：粘错栏要当场说、不许保存后等 `serve` 报错 | P2 | 小 | ✅ 2026-11-28（用户真机现场：API Key 被粘进「API 地址」栏，直到 serve 才炸「非法值 DALUO_LLM_BASE_URL」；`onboarding-input.ts` 5 条 + 交互层 1 条判据；**红证 5/5**） |
-| `D-21` | **Windows 支持**（用户 2026-11-28 立项） | P1 | 大 | ⚙️ 第一刀完成：**加速键平台化**（`Cmd+` 在 Windows 上是 Super 键）· macOS 专属菜单角色按平台挂 · `packDesktop` 平台守卫（macOS 上 `--target=win` ⇒ **exit 1 且说清**）。**剩**：Windows 包组装步骤（需 Windows 真机）· 托盘 `.ico` · 安装路径 |
+| `D-21` | **Windows 支持**（用户 2026-11-28 立项） | P1 | 大 | ⚙️ 第二刀完成：**Windows 包组装**（`win-pack.ts`：改名 `大罗.exe` / 清 `default_app.asar` / 放 `ui-web` / 差异说明随产物 / 缺 exe 不留半包 / 防手滑拒覆盖）；用**伪造 electron dist 真跑** 4 条判据、红证 5/5。**剩**：Windows 真机上跑 `--pack --target=win` 的实际产出 · 托盘 `.ico` |
 | `D-22` | **评估：能否基于 OpenClaudeDesktop 重做桌面端** | P2 | 小 | ⛔ **否决**（2026-11-28 核查）：它是**把官方 Claude Desktop 的组件切出来重组**（`app/src/generated` 103MB / 4651 文件），MIT 只覆盖作者自己的胶水；再分发他人闭源应用的前端不是「参考实现」。且架构对不上（见章节） |
 | `U-22` | 皮肤设置分区整页白掉（渲染期未声明状态） | P0 | 小 | ✅ 2026-11-27（补 `useState` + 假 React 渲染判据，红证 `提示 is not defined`；`postmortem/0015`） |
 | `U-20` | 沙箱出网默认放行（`DALUO_SANDBOX_NETWORK=0` 关闭） | P0 | 小 | ✅ 2026-11-27（解析纯函数 + 三后端翻默认；真机 curl 200 / `=0` 000；文件边界不变） |
