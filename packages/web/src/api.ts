@@ -362,6 +362,14 @@ export interface TurnChangesData {
   readonly reason?: string
 }
 
+/**
+ * 提交**本轮**改动（`POST /git/commit`）：只提交显式列出的路径（服务端再过路径门）、
+ * 信息由用户填、**不 push**；有会话在跑时服务端 409。
+ */
+export function commitTurnChanges(paths: readonly string[], message: string): Promise<{ readonly commit: string }> {
+  return 请求('/git/commit', JSON_POST({ paths, message }))
+}
+
 /** 每一轮改了哪些文件（真快照 diff）；`ok:false` = 快照不可用，页面不显示卡（不编 0）。 */
 export function fetchTurnChanges(session: string): Promise<TurnChangesData> {
   return 请求<TurnChangesData>(`/turn-changes?session=${encodeURIComponent(session)}`)

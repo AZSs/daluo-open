@@ -32,6 +32,7 @@ export type { AssistantDelta, CompactionSummary, ContentPart, Goal, GoalSet, Mes
 // 系统提示词那一行（env.gitStatus）也用它的格式化产物——一处算、两处用。
 export { GIT_DIFF_MAX_BYTES, GIT_MAX_FILES, GIT_TIMEOUT_MS, formatGitStatus, parsePorcelainZ, readGitDiff, readGitFacts, safeGitPath, statusLabel } from './git/facts.ts'
 export { branchNameProblem, checkoutGitBranch, listGitBranches, type GitBranch } from './git/branches.ts'
+export { commitGitPaths, GIT_COMMIT_MESSAGE_MAX, GIT_COMMIT_TIMEOUT_MS, type GitCommitCode, type GitCommitResult } from './git/commit.ts'
 export type { GitChangedFile, GitFacts } from './git/facts.ts'
 
 // ── 终端 → @daluo/terminal（2026-11-05 拆出，内核边界收敛第 3 刀） ──
