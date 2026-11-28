@@ -1,9 +1,9 @@
 {
   "redline": 1500,
   "files": {
-    "packages/server/src/server.ts": 758,
-    "packages/core/src/agent/runner.ts": 1320,
-    "packages/core/src/session/event/schema.ts": 1080,
+    "packages/server/src/server.ts": 748,
+    "packages/core/src/agent/runner.ts": 1318,
+    "packages/core/src/session/event/schema.ts": 1079,
     "packages/plugin-boot-animation/src/client/boot-screen.js": 1072,
     "packages/terminal/src/session.ts": 868,
     "scripts/check-docs-site.ts": 829,
@@ -752,6 +752,24 @@
       "from": 1200,
       "to": 1500,
       "reason": "**用户口径（2026-11-28 原话：「代码行数量限制改成1500吧」）**：把「新巨石」红线从 1200 抬到 1500。这是**产品方决定**，不是为某次改动开的口子 —— 已入账留痕（P3 静默上调闸据此放行）。注意它只影响「不在账本 files 里的新文件」的判定线；账本里各文件自己的 ceiling **仍然只降不升**。"
+    },
+    {
+      "date": "2026-11-28",
+      "file": "packages/server/src/server.ts",
+      "from": 758,
+      "to": 748
+    },
+    {
+      "date": "2026-11-28",
+      "file": "packages/core/src/agent/runner.ts",
+      "from": 1320,
+      "to": 1318
+    },
+    {
+      "date": "2026-11-28",
+      "file": "packages/core/src/session/event/schema.ts",
+      "from": 1080,
+      "to": 1079
     }
   ]
 }
