@@ -98,6 +98,7 @@
 | `D-20` | **引导输入当场校验**：粘错栏要当场说、不许保存后等 `serve` 报错 | P2 | 小 | ✅ 2026-11-28（用户真机现场：API Key 被粘进「API 地址」栏，直到 serve 才炸「非法值 DALUO_LLM_BASE_URL」；`onboarding-input.ts` 5 条 + 交互层 1 条判据；**红证 5/5**） |
 | `D-21` | **Windows 支持**（用户 2026-11-28 立项） | P1 | 大 | ⚙️ 第二刀完成：**Windows 包组装**（`win-pack.ts`：改名 `大罗.exe` / 清 `default_app.asar` / 放 `ui-web` / 差异说明随产物 / 缺 exe 不留半包 / 防手滑拒覆盖）；用**伪造 electron dist 真跑** 4 条判据、红证 5/5。**剩**：Windows 真机上跑 `--pack --target=win` 的实际产出 · 托盘 `.ico` |
 | `D-22` | **评估：能否基于 OpenClaudeDesktop 重做桌面端** | P2 | 小 | ⛔ **否决**（2026-11-28 核查）：它是**把官方 Claude Desktop 的组件切出来重组**（`app/src/generated` 103MB / 4651 文件），MIT 只覆盖作者自己的胶水；再分发他人闭源应用的前端不是「参考实现」。且架构对不上（见章节） |
+| `D-23` | 参照 Claude Desktop 调整 Web：**工具行合并摘要** | P2 | 小 | ✅ 2026-11-28（`toolSummary.ts` 6 条 + 渲染 3 条判据；**红证 4/4**）。**未做**：右栏 Environment 卡（重排）、`Commit changes`（要端点+确认语义）、Context 折叠面板 |
 | `U-22` | 皮肤设置分区整页白掉（渲染期未声明状态） | P0 | 小 | ✅ 2026-11-27（补 `useState` + 假 React 渲染判据，红证 `提示 is not defined`；`postmortem/0015`） |
 | `U-20` | 沙箱出网默认放行（`DALUO_SANDBOX_NETWORK=0` 关闭） | P0 | 小 | ✅ 2026-11-27（解析纯函数 + 三后端翻默认；真机 curl 200 / `=0` 000；文件边界不变） |
 

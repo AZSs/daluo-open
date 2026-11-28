@@ -10,6 +10,7 @@ import { pathOfInput } from '../openFile.ts'
 import { ExpiredAskCard, QuestionCard, type ExpiredAsk } from './AskCards.tsx'
 import { TurnChangesCard } from './TurnChangesCard.tsx'
 import { 交付物们 } from '../deliverables.ts'
+import { 汇总工具调用 } from '../toolSummary.ts'
 import { 交付物行 } from './DeliverablesRow.tsx'
 
 interface ThreadProps {
@@ -249,6 +250,16 @@ function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewCh
               <div className="assistant-part" key={`${String(part.seq)}-${String(index)}`}>
                 {reasoning === '' ? null : <思考块 text={reasoning} />}
                 {part.text.trim() === '' ? null : renderMarkdown(part.text)}
+                {/*
+                  **工具行合并摘要**（`D-23`，参照 Claude Desktop 的会话视图）：
+                  一轮里十几个调用会把回答挤出屏幕，而用户此刻要的是「它动了什么」。
+                  **只加一行、不替代行本身** —— 折叠掉信息是另一种骗人。
+                */}
+                {part.toolCalls.length === 0 ? null : (
+                  <div className="tool-summary" title="本轮工具调用汇总">
+                    {汇总工具调用(part.toolCalls).文案}
+                  </div>
+                )}
                 {part.toolCalls.map((call) => <工具行 call={call} key={call.toolCallId} onOpenFile={onOpenFile} />)}
               </div>
             )

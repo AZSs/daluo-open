@@ -440,3 +440,11 @@ button.pill.on { background: var(--text); color: var(--panel); border-color: var
   text-decoration: underline dotted;
 }
 .turn-deliverables .td-file:hover { text-decoration: underline solid; }
+
+/* 工具行合并摘要（`D-23`）：一行淡色小字，在工具行上方。**不折叠行本身** —— 只减少扫视成本。 */
+.tool-summary {
+  margin: 4px 0 2px;
+  font-size: 12px;
+  color: var(--fg-dim, #8a8f98);
+  letter-spacing: .01em;
+}
