@@ -202,6 +202,7 @@ class Span implements 遥测Span {
 
 export class OtlpTelemetry implements 遥测, GenerationTelemetry {
   readonly 采集正文: boolean
+  get capturesContent(): boolean { return this.采集正文 }
   private readonly 配置: OtlpTelemetryConfig
   private readonly fetchImpl: typeof fetch
   private readonly 队列: SpanRecord[] = []

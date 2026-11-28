@@ -15,6 +15,7 @@
 - AC-4：假设真起 server、假 LLM 要求一次 bash 再收尾，当跑完一轮并 flush，则本地 OTLP stub 收到 root + 两次 generation + tool（工具名/状态对得上）；假设不注入遥测、只在 `<configHome>/telemetry.json` 写 `{endpoint}`，则该配置也能启用（桌面端双击启动拿不到 shell 环境变量），server 关闭时 flush 完成。
 - AC-5：假设 CLI/TUI 跑一轮，当经 `跑一轮`/`带遥测工具`，则 run 包一条 trace（sessionId/模型）、工具回调出入 tool span，原 UI 回调照旧各调一次；假设没有遥测，则直接 `runner.run`、不建 span（行为与从前一字不差）。
 - AC-6：假设用 Langfuse v4 的 observation 模型，当导出一次 run，则**每个** span（root / generation / attempt / tool）都带 `langfuse.session.id` 与 `langfuse.trace.name`（可按会话/名字过滤），root/generation/tool 分别带 `gen_ai.operation.name=invoke_agent/chat/execute_tool`；请求带 `x-langfuse-ingestion-version: 4`；不使用旧 SDK 与 `/api/public/ingestion`。
+- AC-7：假设显式打开 `captureContent`（`telemetry.json` 或 `DALUO_OTEL_CAPTURE_CONTENT=1`），当一次 LLM 请求完成，则 generation span 带 `langfuse.observation.input`（请求 messages 的 JSON）与 `langfuse.observation.output`（回复正文；只调工具时是工具调用），截断 16k；假设关闭，则两者都不出现（且不序列化 messages，零开销）。
 
 ## 设计
 
