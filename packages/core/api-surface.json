@@ -2,7 +2,7 @@
   "schema": 1,
   "package": "@daluo/core",
   "note": "契约快照（2026-09-13 起公开面已策展）：覆盖**策展入口** index.ts——显式列举、不许 export *；内部实现走 @daluo/core/internal（无兼容承诺）。任何变化都必须更新本文件，让 diff 可评审。npm run api:surface 重新生成。",
-  "count": 429,
+  "count": 440,
   "exports": [
     {
       "name": "AgentProfile",
@@ -257,6 +257,10 @@
       "kind": "value"
     },
     {
+      "name": "GenerationTelemetry",
+      "kind": "type"
+    },
+    {
       "name": "GitBranch",
       "kind": "type"
     },
@@ -426,6 +430,14 @@
     },
     {
       "name": "ModelDelta",
+      "kind": "type"
+    },
+    {
+      "name": "OtlpTelemetry",
+      "kind": "both"
+    },
+    {
+      "name": "OtlpTelemetryConfig",
       "kind": "type"
     },
     {
@@ -614,6 +626,10 @@
     },
     {
       "name": "RunStopReason",
+      "kind": "type"
+    },
+    {
+      "name": "RunTraceInfo",
       "kind": "type"
     },
     {
@@ -949,6 +965,10 @@
       "kind": "value"
     },
     {
+      "name": "ToolSpanInfo",
+      "kind": "type"
+    },
+    {
       "name": "TornTailInfo",
       "kind": "type"
     },
@@ -1149,11 +1169,19 @@
       "kind": "value"
     },
     {
+      "name": "createOtlpTelemetry",
+      "kind": "value"
+    },
+    {
       "name": "createPolicy",
       "kind": "value"
     },
     {
       "name": "createRequestStep",
+      "kind": "value"
+    },
+    {
+      "name": "createTelemetryFromEnv",
       "kind": "value"
     },
     {
@@ -1577,6 +1605,10 @@
       "kind": "value"
     },
     {
+      "name": "telemetryConfigFromEnv",
+      "kind": "value"
+    },
+    {
       "name": "toolProblem",
       "kind": "value"
     },
@@ -1715,6 +1747,18 @@
     {
       "name": "读读位",
       "kind": "value"
+    },
+    {
+      "name": "遥测",
+      "kind": "type"
+    },
+    {
+      "name": "遥测Span",
+      "kind": "type"
+    },
+    {
+      "name": "遥测值",
+      "kind": "type"
     },
     {
       "name": "项目级忽略提示",

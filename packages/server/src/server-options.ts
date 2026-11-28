@@ -10,7 +10,7 @@
  *    都写明「判据必须注入」——它们是判据隔离的前提，不是可选项。
  * 2. 凡放宽安全面的项（`trust`）都写明「必须显式写下来的一行，不能由别的配置间接推出来」。
  */
-import type { LlmClient, PolicyProfile, RunBudget, SkillRegistry, SkillRoot, SubagentRole, Tool } from '@daluo/core'
+import type { LlmClient, PolicyProfile, RunBudget, SkillRegistry, SkillRoot, SubagentRole, Tool, 遥测 } from '@daluo/core'
 import type { AskQuestion, PermissionRequest } from '@daluo/core/internal'
 import type { RequestVerifier } from './auth.ts'
 import type { RouteDef } from './routes.ts'
@@ -20,6 +20,12 @@ import type { WebServerOptions } from './web.ts'
 
 export interface DaluoServerOptions extends WebServerOptions {
   llm: LlmClient
+  /**
+   * **遥测**（`D-26`，`spec/observability.md`）：缺省从环境变量建（`createTelemetryFromEnv`，
+   * 没有 `LANGFUSE_*`/`OTEL_*` 就 `null` = 零开销）；显式传入 = 嵌入方自持（server 不 shutdown 它）。
+   * **判据注入本地 OTLP stub**，不碰真实 Langfuse。
+   */
+  telemetry?: 遥测
   /** 会话落盘目录基准（缺省 process.cwd()——同 CLI 的 .daluo/sessions 约定）。 */
   cwd?: string
   /**

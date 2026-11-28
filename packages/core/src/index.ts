@@ -27,6 +27,10 @@ export { cleanTitleText, fallbackSessionTitle, sessionTitleOf, truncateTitleUtf8
 export { clampFontSize, loadSettingsForProject, loadSettingsSync, 合并项目级设置, 项目级忽略提示, normalizeGoalMode, normalizeProcessDisplay, normalizeSendWhileBusy, normalizeSessionOrder, normalizeTheme, normalizeUiScale, normalizeVim, SETTING_AGENT_PERSONA_FILE, SETTING_PERMISSION_READ_ROOTS, SETTING_PERMISSION_RULES, SETTING_PERMISSION_READ_ONLY_PROGRAMS, SETTING_HOOKS_COMMANDS, SETTING_PLUGINS_DISABLED, 外部Hook配置, SETTING_UI_FONT_SIZE, SETTING_UI_GOAL_MODE, SETTING_UI_PROCESS_DISPLAY, SETTING_UI_SCALE, SETTING_UI_SEND_WHILE_BUSY, SETTING_UI_SESSION_ORDER, SETTING_UI_THEME, SETTING_UI_VIM, UI_FONT_SIZE_DEFAULT, UI_FONT_SIZE_MAX, UI_FONT_SIZE_MIN, UI_SCALE_STEPS } from './settings/settings.ts'
 export type { AssistantDelta, CompactionSummary, ContentPart, Goal, GoalSet, MessageAssistant, MessageUser, PlanMode, SessionCreated, SubagentReport, SubagentStart, TaskEvidence, TeamMemberCreate, TeamMessage, TeamMessageDelivered, TeamMessageQueued, TeamTask, TeamTaskResult, TeamTaskUpdate, Todo, TodoUpdate, ToolResult, WorkflowEnd, WorkflowNode, WorkflowStart } from './session/event/schema.ts'
 
+// ── 遥测（OTLP/HTTP JSON；spec/observability.md，`D-26`）──
+export { createOtlpTelemetry, createTelemetryFromEnv, OtlpTelemetry, telemetryConfigFromEnv, type OtlpTelemetryConfig } from './telemetry/otlp.ts'
+export type { GenerationTelemetry, RunTraceInfo, ToolSpanInfo, 遥测, 遥测Span, 遥测值 } from './telemetry/types.ts'
+
 // ── 工作区 git 事实（spec/web-git.md） ──
 // 只读派生：分支/上游/领先落后/变更清单 + 单文件 diff。页面的「变更」面板用它，
 // 系统提示词那一行（env.gitStatus）也用它的格式化产物——一处算、两处用。

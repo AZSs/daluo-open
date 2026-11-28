@@ -6,8 +6,9 @@
  * 不被当作真相读写），而 `server.ts` 只该留「建一份 + 注入各路由」的接线。放在一起也让
  * 「关服务时要给在跑的会话补 `run/aborted`」与 run 注册表在同一处可读。
  */
-import { RunRegistry, type EventLog, type SessionEvent } from '@daluo/core'
+import { createTelemetryFromEnv, RunRegistry, type EventLog, type SessionEvent, type 遥测 } from '@daluo/core'
 
+import { telemetryEnvFromFile } from './telemetry-config.ts'
 import { ToolActivity } from './tool-activity.ts'
 
 /**
@@ -21,14 +22,31 @@ export interface 运行态 {
   readonly runs: RunRegistry
   /** 每调用工具登记（`/running` 的 `toolCallIds`）。 */
   readonly toolActivity: ToolActivity
+  /** 遥测（`D-26`）：没有配置就是 null（零开销）。 */
+  readonly telemetry: 遥测 | null
+  /** 这份遥测是不是本实例建的（注入的由嵌入方自己关）。 */
+  readonly 自建遥测: boolean
 }
 
 /**
  * 每个 server 实例一份（不是进程单例）：一个进程里两个 server（测试里遍地都是）不该互相看见
  * 对方的 run / 工具调用。
  */
-export function create运行态(): 运行态 {
-  return { runs: new RunRegistry(), toolActivity: new ToolActivity() }
+export function create运行态(input: {
+  readonly injected?: 遥测
+  readonly env: Readonly<Record<string, string | undefined>>
+  readonly configDir: string
+}): 运行态 {
+  const 自建遥测 = input.injected === undefined
+  // 配置来源：`<configHome>/telemetry.json`（桌面端唯一可行的入口）先读，**环境变量优先**。
+  const telemetry = input.injected ?? createTelemetryFromEnv({ ...telemetryEnvFromFile(input.configDir), ...input.env })
+  return { runs: new RunRegistry(), toolActivity: new ToolActivity(), telemetry, 自建遥测 }
+}
+
+/** 关闭时 flush 遥测（可观测性自身不该成为关闭路径的故障源）。 */
+export async function 关闭遥测(telemetry: 遥测 | null, 自建: boolean): Promise<void> {
+  if (!自建 || telemetry === null) return
+  try { await telemetry.shutdown() } catch { /* 旁路 */ }
 }
 
 /**
