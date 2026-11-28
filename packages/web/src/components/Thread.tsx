@@ -66,27 +66,32 @@ interface ThreadProps {
  * - 有挂起的提问/审批 ⇒ 「等待你确认」（别让它看起来像模型在发呆）；
  * - 长时间没有新事件 ⇒ 「已 N 秒无新输出（仍在跑，可停止）」——真挂住的证据在这里。
  */
-function 进度行(参数: { readonly 模式: '思考'; readonly 等确认: number; readonly 静默秒: number } | { readonly 模式: '完成'; readonly 毫秒?: number }) {
+function 进度行(参数:
+  | { readonly 模式: '思考'; readonly 等确认: number; readonly 静默秒: number }
+  | { readonly 模式: '完成'; readonly 毫秒?: number }
+  | { readonly 模式: '终止' }) {
   const 起点 = useRef(Date.now())
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
-    if (参数.模式 === '完成') return
+    if (参数.模式 !== '思考') return
     const timer = setInterval(() => { setNow(Date.now()) }, 1000)
     return () => { clearInterval(timer) }
   }, [参数.模式])
   const 秒 = Math.max(0, Math.round((now - 起点.current) / 1000))
   return (
-    <div className="progress-line" data-progress={参数.模式 === '完成' ? 'done' : 'running'} aria-live="polite">
-      <span className={参数.模式 === '完成' ? 'pl-mark g g-dim' : 'pl-mark g'} aria-hidden="true">
-        {参数.模式 === '完成' ? '✓' : '✦'}
+    <div className="progress-line" data-progress={参数.模式 === '思考' ? 'running' : 参数.模式 === '完成' ? 'done' : 'aborted'} aria-live="polite">
+      <span className={参数.模式 === '思考' ? 'pl-mark g' : 'pl-mark g g-dim'} aria-hidden="true">
+        {参数.模式 === '思考' ? '✦' : 参数.模式 === '完成' ? '✓' : '⊘'}
       </span>
-      {参数.模式 === '完成'
-        ? <span>{参数.毫秒 === undefined ? '已完成' : `已完成 · 用时 ${耗时(参数.毫秒)}`}</span>
-        : 参数.等确认 > 0
+      {参数.模式 === '思考'
+        ? 参数.等确认 > 0
           ? <span>等待你确认（{参数.等确认} 条待回答）· 已 {秒} 秒</span>
           : 参数.静默秒 >= 15
             ? <span>已 {参数.静默秒} 秒无新输出（仍在跑，可停止）· 已 {秒} 秒</span>
-            : <span>思考中，用时 {秒} 秒…</span>}
+            : <span>思考中，用时 {秒} 秒…</span>
+        : 参数.模式 === '完成'
+          ? <span>{参数.毫秒 === undefined ? '已完成' : `已完成 · 用时 ${耗时(参数.毫秒)}`}</span>
+          : <span>已终止 · 应用退出</span>}
     </div>
   )
 }
@@ -678,9 +683,11 @@ export function Thread({ view, loading, error, liveText, liveDropped = 0, visibl
       */}
       {busy
         ? <进度行 模式="思考" 等确认={questions.length} 静默秒={静默秒} />
-        : 末块是助手
-          ? <进度行 模式="完成" {...(末尾耗时 === undefined ? {} : { 毫秒: 末尾耗时 })} />
-          : null}
+        : view.aborted !== undefined
+          ? <进度行 模式="终止" />
+          : 末块是助手
+            ? <进度行 模式="完成" {...(末尾耗时 === undefined ? {} : { 毫秒: 末尾耗时 })} />
+            : null}
 
       {questions.map((ask) => <QuestionCard ask={ask} key={ask.id} onAnswer={onAnswer} />)}
       {expired.map((record) => <ExpiredAskCard record={record} key={`${record.id}-${String(record.atMs)}`} />)}

@@ -19,7 +19,7 @@ import { describe, expect, it } from 'vitest'
 import { SESSION_EVENT_TYPES } from '../../../src/session/event/schema.ts'
 
 /**
- * 冻结基线：48 个 type（2026-11-05 冻结时点从 `SESSION_EVENT_TYPES` 逐字誊抄；2026-11-19 加 `tool/intent` + `compaction/prune` + `hook/exec`）。
+ * 冻结基线：49 个 type（2026-11-05 冻结时点从 `SESSION_EVENT_TYPES` 逐字誊抄；2026-11-19 加 `tool/intent` + `compaction/prune` + `hook/exec`；2026-11-28 加 `run/aborted`）。
  * 断言先取源——基线抄错了下面的比对就是假绿，所以第三条用例先钉基线自身的健全性。
  */
 const 冻结词汇表: readonly string[] = [
@@ -49,6 +49,7 @@ const 冻结词汇表: readonly string[] = [
   'policy/profile',
   'prompt/cache-break',
   'prompt/system',
+  'run/aborted',
   'session/archived',
   'session/branch-summary',
   'session/created',
@@ -99,6 +100,15 @@ const 变更账: readonly { date: string; action: string; why: string }[] = [
       + 'spec 出处：spec/external-hooks.md 演进「幂等回执 + 会话起止事件」。',
   },
   {
+    date: '2026-11-28',
+    action: 'add run/aborted',
+    why: '终止态（`D-24`，`U-33` 之后用户选 A：只标终止、不续跑、不改写结局）：应用退出时服务端为'
+      + '在跑的会话补一条，读侧据此如实说「已终止 · 应用退出」。删掉它，fold 还能不能算对当前态？'
+      + '不能——「这一轮是被应用退出终止的」是跨进程仍成立的事实，进程内的 run 注册表死了就没了；'
+      + '崩溃场景写不了日志，仍只能靠悬挂 intent + 无运行态推断，这条不替代那条。'
+      + 'spec 出处：spec/session-event.md「演进加入：run/aborted」。',
+  },
+  {
     date: '2026-11-19',
     action: 'add compaction/prune',
     why: '分级回收（P0-4）：长会话常被几条旧巨型 tool result 撑爆，而摘要要花钱/丢细节。'
@@ -108,7 +118,7 @@ const 变更账: readonly { date: string; action: string; why: string }[] = [
   },
 ]
 
-describe('事件词汇表冻结（48 type 封顶棘轮）', () => {
+describe('事件词汇表冻结（49 type 封顶棘轮）', () => {
   it('★ 双向冻结：联合的 type 集合与基线逐字一致（多一条 = 契约膨胀，少一条 = 旧日志读不回）', () => {
     const live = [...SESSION_EVENT_TYPES].sort()
     const added = live.filter((t) => !冻结词汇表.includes(t))
@@ -127,11 +137,11 @@ describe('事件词汇表冻结（48 type 封顶棘轮）', () => {
     ).toEqual([])
   })
 
-  it('★ 基线自身健全：48 条、无重复、已排序（表塌了或抄错了，上面的比对就是假绿）', () => {
-    expect(冻结词汇表.length, '基线条数 = 冻结时点的 48').toBe(48)
-    expect(new Set(冻结词汇表).size, '无重复').toBe(48)
+  it('★ 基线自身健全：49 条、无重复、已排序（表塌了或抄错了，上面的比对就是假绿）', () => {
+    expect(冻结词汇表.length, '基线条数 = 冻结时点的 49').toBe(49)
+    expect(new Set(冻结词汇表).size, '无重复').toBe(49)
     expect([...冻结词汇表], '已排序（新增插对位置，别破坏这条）').toEqual([...冻结词汇表].sort())
-    expect(SESSION_EVENT_TYPES.size, '活集合与基线同数（上面那条红了会先给出更准的方向）').toBe(48)
+    expect(SESSION_EVENT_TYPES.size, '活集合与基线同数（上面那条红了会先给出更准的方向）').toBe(49)
   })
 
   it('★ 变更账非空且每条带出处形状（账本空了 = 表被改过但没交代）', () => {

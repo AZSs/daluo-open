@@ -63,6 +63,12 @@ export interface ThreadView {
   readonly title?: string
   readonly model?: string
   readonly total: number
+  /**
+   * **终止态**（`run/aborted`，`D-24` 选 A）：应用退出时服务端补的终止记录。
+   * 只在它是日志**最后一条**时给出——之后又落了任何事件（消息/工具结果）说明这一轮继续了，
+   * 那时它不再是"当前态"（仍留在日志里可审计）。
+   */
+  readonly aborted?: { readonly seq: number; readonly ts: string; readonly reason: 'app-exit' }
 }
 
 /** 可变的中间态（对外只读，内部装配需要就地补 tool/result）。 */
@@ -152,6 +158,9 @@ export function buildThread(events: readonly SessionEvent[]): ThreadView {
     ...(folded.sessionId === undefined ? {} : { sessionId: folded.sessionId }),
     ...(folded.title === undefined ? {} : { title: folded.title }),
     ...(folded.model === undefined ? {} : { model: folded.model }),
+    ...(last !== undefined && last.type === 'run/aborted'
+      ? { aborted: { seq: last.seq, ts: last.ts, reason: last.reason } }
+      : {}),
     total: last === undefined ? 0 : last.seq,
   }
 }

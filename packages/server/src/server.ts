@@ -95,7 +95,7 @@ import { ensureActiveRootRegistered } from './workspace-registry.ts'
 import { uiRoutes } from './ui-routes.ts'
 import { askRoutes } from './ask-routes.ts'
 import { runRoutes } from './run-routes.ts'
-import { ToolActivity } from './tool-activity.ts'
+import { create运行态, 标记在跑会话终止 } from './run-state.ts'
 import { settingsRoutes } from './settings-routes.ts'
 import { sessionRoutes } from './session-routes.ts'
 import { pluginManagementRoutes } from './plugin-management.ts'
@@ -434,22 +434,9 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
   const runningLogs = new Map<string, EventLog>()
   /** 运行中的 TeamService（按会话文件；`/team` 的「运行中」只能来自它，见 team-panel.ts 头注）。 */
   const teamServices = new Map<string, TeamService>()
-  /**
-   * **run 注册表**（R10；spec/run-registry.md）：此前这里是两个**内部 Map**——`runningAborts`
-   * （中断控制器）与 `channels`（应答通道），外部拿不到；`GET /running` 只答「这个会话在不在跑」一个布尔；
-   * `/interrupt` 与它还是**两张表各查各的**。现在统一投影自注册表：
-   * `/runs`、`/runs/:id`、`POST /runs/:id/cancel`，以及既有的 `/running`、`/interrupt`、
-   * 会话摘要里的 `running` 位——**一份事实，多处只读**。
-   *
-   * **每实例一个**（不是进程单例）：一个进程里两个 server（测试里遍地都是）不该互相看见对方的 run。
-   * `handle.runs` 把它暴露给装配方（诊断/自审/直接查）。
-   */
-  const runs = new RunRegistry()
-  /**
-   * **每调用**的工具运行登记（`D-29` 修正）：`/running` 交付「此刻在跑的 toolCallId 集合」，
-   * 页面按 id 逐条判「进行中 / 中断」。进程内运行态（进程死即灭），不进日志。
-   */
-  const toolActivity = new ToolActivity()
+  // 运行态接线（run 注册表 + 每调用工具登记）：拆去 `run-state.ts`（源码预算账本的治本路径；
+  // `handle.runs` 仍把它暴露给装配方）。
+  const { runs, toolActivity } = create运行态()
   /** 给会话摘要用：这个文件此刻在本进程里跑着吗（**只对活动根有意义**，见 SessionSummary 的注释）。 */
   const runningOf: SessionRunningOf = (file) => runs.list({ status: 'running' }).some((r) => r.logFile === file)
   /** `/live` 的广播面（订阅者表 + 丢帧计数 + 命令流转发）：拆 `server.ts` 第 11 刀搬去 `live-hub.ts`。 */
@@ -658,6 +645,9 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     // R4：适配器在**读 body 之前**问上限（body 是在派发/匹配之前读进来的）
     maxBodyBytesFor,
     close: async () => {
+      // **先给在跑的会话补终止记录**（`D-24` 选 A：只标终止）——放在资源释放之前：
+      // 后面的 `工具.close()` 即使失败，终止事实也已经落地；本函数逐条 try/catch，绝不阻塞关闭。
+      await 标记在跑会话终止(runningLogs)
       // 关闭时释放派生索引的 sqlite 句柄：索引是**进程级复用**的长连接，不释放会在 Windows 上
       // 锁住 .daluo/index/*.sqlite（删目录/重建报 EBUSY；POSIX 因允许 unlink 打开中的文件而掩盖）。
       // 装配失败的 promise 直接吞掉：半路抛错时资源未建成（或已由调用方善后），close 不该再抛。

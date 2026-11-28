@@ -162,6 +162,12 @@ export interface FoldedSession {
   /** 会话显示名（session/renamed 最新值；元数据，compaction 不触碰——同 goal/todos 既有约定）。 */
   title?: string
   /**
+   * 最后一次 run 终止记录（`run/aborted`，`D-24` 终止态）：**应用退出**时补的终止事实。
+   * 元数据事件——不进 messages、compaction 不触碰（同 goal/todos 的既有约定）。
+   * 呈现层只在它是日志**最后一条**时当成当前态（见 `buildThread` 的 `aborted`）。
+   */
+  abortedRun?: { seq: number; ts: string; reason: 'app-exit' }
+  /**
    * 这个名字**谁起的**（`G3-41`）：`'user'`（含旧日志缺省）还是 `'auto'`（自动标题）。
    * 投影层据此**拒绝自动标题覆盖用户名字**——「永不覆盖」在 fold 里成立，而不是靠调用方自觉。
    */
@@ -646,6 +652,11 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       //
       // **显式列在这里而不是落进 `default`**：`default` 是"契约演进越界"的 fail loud 分支，
       // 拿它当 no-op 会让"新事件没被处理"与"故意不处理"长得一模一样。
+      return state
+    case 'run/aborted':
+      // 终止态（`D-24` 选 A：**只标终止**，不续跑、不改写结局）。应用退出时由服务端补记——
+      // 「这一轮是被应用退出终止的」是跨进程仍成立的事实，进程内的 run 注册表死了就没了。
+      state.abortedRun = { seq: event.seq, ts: event.ts, reason: event.reason }
       return state
     case 'workflow/start':
     case 'workflow/end':
