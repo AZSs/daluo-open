@@ -137,6 +137,22 @@ describe('[AC-2] OTLP 导出：父子关系 / TTFT / usage / 默认脱敏', () =
     for (const s of spans) expect(属性(s, 'langfuse.observation.input')).toBeUndefined()
   })
 
+  it('★ 重试计数落到 `langfuse.observation.metadata.retries`', async () => {
+    const stub = await 起stub()
+    stubs.push(stub)
+    const tele = createOtlpTelemetry(配置(stub.url))
+    遥测们.push(tele)
+    await tele.run({ sessionId: 's' }, async () => {
+      const g = tele.startGeneration({ model: 'm' })
+      g.markRetry()
+      g.markRetry()
+      g.end({ status: 'ok' })
+    })
+    await tele.flush()
+    const gen = 取spans(stub.收件).find((s) => 属性(s, 'langfuse.observation.type') === 'generation')!
+    expect(属性(gen, 'langfuse.observation.metadata.retries')).toBe('2')
+  })
+
   it('★ 采样率 0 ⇒ 一个 span 都不发（仍正常跑 fn）', async () => {
     const stub = await 起stub()
     stubs.push(stub)

@@ -113,6 +113,7 @@ interface SpanRecord {
   readonly attrs: Record<string, 遥测值>
   status?: { readonly code: number; readonly message?: string }
   firstTokenMs?: number
+  retries?: number
   input?: string
   output?: string
 }
@@ -123,6 +124,7 @@ const 空span: 遥测Span = {
   setInput: () => undefined,
   setOutput: () => undefined,
   markFirstToken: () => undefined,
+  markRetry: () => undefined,
   end: () => undefined,
 }
 
@@ -157,6 +159,11 @@ class Span implements 遥测Span {
   markFirstToken(): void {
     if (this.ended || this.记录.firstTokenMs !== undefined) return
     this.记录.firstTokenMs = Date.now()
+  }
+
+  markRetry(): void {
+    if (this.ended) return
+    this.记录.retries = (this.记录.retries ?? 0) + 1
   }
 
   end(info: { status?: 'ok' | 'error'; message?: string; attributes?: Readonly<Record<string, 遥测值 | undefined>> } = {}): void {
@@ -342,6 +349,7 @@ function 序列化(config: OtlpTelemetryConfig, 批: readonly SpanRecord[]): unk
           const attrs: Record<string, 遥测值> = { ...r.attrs }
           if (r.firstTokenMs !== undefined) attrs['langfuse.observation.completion_start_time'] = new Date(r.firstTokenMs).toISOString()
           if (r.status?.code === 2) attrs['langfuse.observation.level'] = 'ERROR'
+          if (r.retries !== undefined && r.retries > 0) attrs['langfuse.observation.metadata.retries'] = r.retries
           if (r.status?.message !== undefined) attrs['langfuse.observation.status_message'] = r.status.message
           if (r.input !== undefined) attrs['langfuse.observation.input'] = JSON.stringify(r.input)
           if (r.output !== undefined) attrs['langfuse.observation.output'] = JSON.stringify(r.output)

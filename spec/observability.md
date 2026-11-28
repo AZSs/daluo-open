@@ -11,7 +11,7 @@
 
 - AC-1：假设没有任何遥测配置，当装配服务端/客户端，则**不建立导出器**、不发任何网络请求（零开销）；假设只给了 `LANGFUSE_PUBLIC_KEY`+`LANGFUSE_SECRET_KEY`，则端点解析为 `<LANGFUSE_HOST 或 cloud.langfuse.com>/api/public/otel/v1/traces`、鉴权为 Basic、并带 `x-langfuse-ingestion-version: 4`；假设给的是标准 `OTEL_EXPORTER_OTLP_*`，则按标准端点/头解析；采样率与正文采集开关由 `DALUO_OTEL_SAMPLE_RATIO` / `DALUO_OTEL_CAPTURE_CONTENT` 控制。
 - AC-2：假设一次 run 里有一次 generation 与一次工具调用，当导出到 OTLP stub，则收到 **root（`daluo run`）+ generation + tool** 三个 span；generation/tool 的 `parentSpanId` 指向 root、`traceId` 相同；generation 带 `langfuse.observation.type=generation`、`gen_ai.request.model`、`gen_ai.usage.*`、`langfuse.observation.completion_start_time`（首包时标）；默认**不带** input/output；导出端点不可达时 `flush` 不抛、run 照常返回。
-- AC-3：假设给 `LlmClient` 注入 generation 遥测，当它完成 `complete`/`completeStream`，则一次请求一个 span，结束带 usage/finishReason/真实模型（`servedModel`）；流式首包只在第一次标 TTFT；请求失败时 span 标 ERROR 且异常照旧抛给调用方；经 `withModel` 等派生出来的 client 不丢遥测。
+- AC-3：假设给 `LlmClient` 注入 generation 遥测，当它完成 `complete`/`completeStream`，则一次请求一个 span，结束带 usage/finishReason/真实模型（`servedModel`）；流式首包只在第一次标 TTFT；传输层每重试一次 `langfuse.observation.metadata.retries` +1；请求失败时 span 标 ERROR 且异常照旧抛给调用方；经 `withModel` 等派生出来的 client 不丢遥测。
 - AC-4：假设真起 server、假 LLM 要求一次 bash 再收尾，当跑完一轮并 flush，则本地 OTLP stub 收到 root + 两次 generation + tool（工具名/状态对得上）；假设不注入遥测、只在 `<configHome>/telemetry.json` 写 `{endpoint}`，则该配置也能启用（桌面端双击启动拿不到 shell 环境变量），server 关闭时 flush 完成。
 
 ## 设计
@@ -27,7 +27,7 @@
 | 我们的 span | Langfuse 属性 |
 |---|---|
 | root（`daluo run`） | `langfuse.trace.name`、`langfuse.session.id`、`langfuse.trace.metadata.log_file` |
-| generation | `langfuse.observation.type=generation`、`gen_ai.request.model`、`gen_ai.response.model`、`gen_ai.usage.input_tokens/output_tokens/cached_tokens/reasoning_tokens`、`langfuse.observation.completion_start_time`、`langfuse.observation.metadata.finish_reason` |
+| generation | `langfuse.observation.type=generation`、`gen_ai.request.model`、`gen_ai.response.model`、`gen_ai.usage.input_tokens/output_tokens/cached_tokens/reasoning_tokens`、`langfuse.observation.completion_start_time`、`langfuse.observation.metadata.finish_reason`、`langfuse.observation.metadata.retries` |
 | tool | `langfuse.observation.type=tool`、`gen_ai.tool.name`、`gen_ai.tool.call.id` |
 
 `level=ERROR` + `status_message` 由 `end({status:'error'})` 推出；OTLP `status.code` 同步。
@@ -49,7 +49,7 @@
 
 | 不做 | 为什么 | 条件 |
 |---|---|---|
-| 逐次重试/回退的 span | 传输层内部重试不外露；一次 generation 覆盖整次调用（与 `durationMs` 同口径） | 需要区分每次重试时，在 `fetchWithRetry` 内加子 event/span |
+| 逐次重试/回退的 **span** | 传输层内部重试不外露；一次 generation 覆盖整次调用（与 `durationMs` 同口径）。**次数**已落 `metadata.retries` | 需要区分每次重试的起止/原因时，在 `fetchWithRetry` 内加子 event/span |
 | metrics / logs | Langfuse 的 OTLP 主面是 traces；本仓没有指标/日志采集需求 | 出现明确的指标看板需求 |
 | gRPC / OTel Collector 内置 | Langfuse 只收 OTLP/HTTP；Collector 是部署方的事 | 有现成 Collector 时用 `OTEL_EXPORTER_OTLP_*` 指过去即可 |
 | CLI/TUI 的 trace | 本轮只接 server/desktop 的 run 边界 | 需要 CLI 的 run 生命周期接线时再加 |

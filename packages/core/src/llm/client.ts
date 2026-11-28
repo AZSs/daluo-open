@@ -27,7 +27,7 @@ import { generationBodyKeys, mergeGeneration, messagesMentionJson, resolveRespon
 import {
   createToolCallAcc, finishToolCalls, pushToolCallDeltas, type ToolCallAcc, type ToolCallDelta,
 } from './stream-tool-calls.ts'
-import type { GenerationTelemetry, 遥测值 } from '../telemetry/types.ts'
+import type { GenerationTelemetry, 遥测Span, 遥测值 } from '../telemetry/types.ts'
 
 /**
  * 用户消息的内容块（OpenAI 兼容的多模态形态）。**图像只能挂在 `user` 消息上**：
@@ -444,7 +444,7 @@ export class LlmClient {
     // generation span 覆盖**整次调用**（含内部重试/fallback，与 `durationMs` 同口径）。
     const 生成 = this.遥测?.startGeneration({ model: primary, provider: this.config.protocol })
     try {
-      const 结果 = await this.withModelFallback(primary, (model) => this.completeOnce(messages, { ...options, model }))
+      const 结果 = await this.withModelFallback(primary, (model) => this.completeOnce(messages, { ...options, model }, 生成))
       生成?.end({ status: 'ok', attributes: 生成属性(结果, primary) })
       return 结果
     } catch (error) {
@@ -457,8 +457,9 @@ export class LlmClient {
   private async completeOnce(
     messages: readonly ChatMessage[],
     options: { model?: string; tools?: readonly LlmToolDef[]; signal?: AbortSignal } & LlmGenerationParams,
+    生成?: 遥测Span,
   ): Promise<LlmResponse> {
-    const response = await this.fetchWithRetry(messages, { ...options, stream: false })
+    const response = await this.fetchWithRetry(messages, { ...options, stream: false }, 生成)
     const 体 = await 读响应体<unknown>(response, this.timeoutMs)
     // 协议分叉（`X-02`）：解析器各自认自己的形状，但**产出同一个 `LlmResponse`**
     if (this.config.protocol === 'anthropic') return parseAnthropicResponse(体)
@@ -508,7 +509,7 @@ export class LlmClient {
           },
         }
     try {
-      const 结果 = await this.withModelFallback(primary, (model) => this.completeStreamOnce(messages, { ...带上首包, model }))
+      const 结果 = await this.withModelFallback(primary, (model) => this.completeStreamOnce(messages, { ...带上首包, model }, 生成))
       生成?.end({ status: 'ok', attributes: 生成属性(结果, primary) })
       return 结果
     } catch (error) {
@@ -520,8 +521,9 @@ export class LlmClient {
   private async completeStreamOnce(
     messages: readonly ChatMessage[],
     options: { model?: string; tools?: readonly LlmToolDef[]; onDelta?: (d: { kind: 'text' | 'reasoning'; text: string }) => void; signal?: AbortSignal } & LlmGenerationParams,
+    生成?: 遥测Span,
   ): Promise<LlmResponse> {
-    const response = await this.fetchWithRetry(messages, { ...options, stream: true })
+    const response = await this.fetchWithRetry(messages, { ...options, stream: true }, 生成)
     if (!response.body) throw new Error('LLM streaming: response has no body')
     /**
      * **`stream:true` 被忽略 ⇒ 按非流式解析**（2026-09-19，被一条既有判据逼出来的）。
@@ -782,6 +784,7 @@ export class LlmClient {
   private async fetchWithRetry(
     messages: readonly ChatMessage[],
     options: { model?: string; tools?: readonly LlmToolDef[]; stream: boolean; signal?: AbortSignal } & LlmGenerationParams,
+    生成?: 遥测Span,
   ): Promise<Response> {
     const retryOpts: WithRetryOptions<Response> = {
       maxRetries: this.maxRetries,
@@ -789,6 +792,7 @@ export class LlmClient {
       isRetryable: isRetryableError,
       retryAfterMs: (err) => (err instanceof LlmHttpError ? err.retryAfterMs : undefined),
       signal: options.signal, // 外部 abort（subagent stop）在退避 sleep 期间也打断（withRetry abort-aware sleep）
+      onRetry: () => { 生成?.markRetry() },
       attempt: () => this.fetchOnce(messages, options),
     }
     return withRetry(retryOpts)
