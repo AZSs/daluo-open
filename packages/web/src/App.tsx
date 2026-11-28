@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { archiveSession, deleteSession, fetchSessions, forkSession, interruptSession, renameSession, setSessionLabels, setSessionOrder, switchWorkspace, type SessionGroupInfo, type SessionRow, type ThreadImageData } from './api.ts'
 import { createSession, sendPrompt } from './chatSendApi.ts'
+import { 发送首句 } from './emptySessionSend.ts'
 import { 取桌面桥 } from './desktopBridge.ts'
 import { ackReminder, fetchReminders, type ReminderData } from './api.ts'
 import { 首个待提醒 } from './reminderBanner.ts'
@@ -67,8 +68,12 @@ export function App() {
   /** 工具卡「看文件」：带路径+行号的一次性打开请求（Dock 监听并切到「文件」页签；issue #89）。 */
   const [openFileSignal, setOpenFileSignal] = useState<{ readonly path: string; readonly line: number; readonly rel?: string; readonly nonce: number } | null>(null)
   const [sendError, setSendError] = useState<string | null>(null)
-  /** 模块 20：最近一次失败的发送 payload（只存内存；成功/取消后清掉）。 */
-  const [retry, setRetry] = useState<{ readonly text: string; readonly images?: readonly { readonly path: string }[] } | null>(null)
+  /**
+   * 模块 20：最近一次失败的发送 payload（只存内存；成功/取消后清掉）。
+   * `会话`（`U-33` P1-2）：**空态首句失败时**建出来的那个会话——重试只往它里面发，
+   * **绝不再 createSession**（旧行为会再建一个，第一个成孤儿）。
+   */
+  const [retry, setRetry] = useState<{ readonly text: string; readonly images?: readonly { readonly path: string }[]; readonly 会话?: string } | null>(null)
   const [retrying, setRetrying] = useState(false)
   /** 模块 20：一次性提示（重答成功等）；与错误横幅共用一个位置。 */
   const [notice, setNotice] = useState<string | null>(null)
@@ -323,11 +328,16 @@ export function App() {
       .catch((error: unknown) => { setSendError(error instanceof Error ? error.message : String(error)) })
   }
 
-  const send = async (text: string, images?: readonly { readonly path: string }[]): Promise<void> => {
-    if (activeName === null) return
+  /**
+   * 发一条输入（`指定会话` = 重试时显式指定的那个会话，见 `retry.会话`）。
+   * 不传就发当前会话——与从前逐字一致。
+   */
+  const send = async (text: string, images?: readonly { readonly path: string }[], 指定会话?: string): Promise<void> => {
+    const 目标 = 指定会话 ?? activeName
+    if (目标 === null) return
     setSendError(null)
     try {
-      await sendPrompt(text, activeName, thread.view?.sessionId, images)
+      await sendPrompt(text, 目标, 指定会话 === undefined ? thread.view?.sessionId : undefined, images)
       setRetry(null)
       setNotice(null)
     } catch (error) {
@@ -350,22 +360,28 @@ export function App() {
       return
     }
     setSendError(null)
-    try {
-      /*
-       * **先建会话、立刻开标签**（`D-27`）：`/chat` 会阻塞到整轮结束才给 `logFile`，
-       * 照原来的写法，界面在跑完之前一直停在空态（用户看到"没反应"）。
-       */
-      const 新会话 = await createSession()
-      openSession(新会话.logFile, text.length > 24 ? `${text.slice(0, 24)}…` : text)
-      const result = await sendPrompt(text, 新会话.logFile, undefined, images, planMode)
+    /*
+     * **先建会话、立刻开标签**（`D-27`）：`/chat` 会阻塞到整轮结束才给 `logFile`，
+     * 照原来的写法，界面在跑完之前一直停在空态（用户看到"没反应"）。
+     *
+     * 失败处理（`U-33` P1-2）：**不回滚会话**（可能已经落了用户那句话，关掉等于把用户打的字藏起来），
+     * 而是把会话记进 `retry.会话`，重试只往它里面发——**不再 createSession**。
+     */
+    const 结果 = await 发送首句({
+      createSession,
+      openSession,
+      sendPrompt: (t, logFile, pm) => sendPrompt(t, logFile, undefined, images, pm),
+    }, text, null, planMode)
+    if (结果.ok) {
       setRetry(null)
-      // 服务端可能给出与本地不同的名字（理论上同名）：以响应为准再对齐一次
-      if (result.logFile !== 新会话.logFile) openSession(result.logFile, text.length > 24 ? `${text.slice(0, 24)}…` : text)
+      setNotice(null)
       await reload()
-    } catch (error) {
-      setSendError(error instanceof Error ? error.message : String(error))
-      setRetry({ text, ...(images === undefined ? {} : { images }) })
+      return
     }
+    setSendError(结果.error ?? '发送失败')
+    setRetry({ text, ...(images === undefined ? {} : { images }), 会话: 结果.会话 })
+    // 会话清单要刷新：这个会话是**留着**的（侧栏与页签里都看得到），重试会接着用它
+    await reload()
   }
 
   /** 分叉锚点：这条用户消息**之前**最近一条事件的 seq（没有更早的就从 session/created=1 起）。 */
@@ -373,9 +389,9 @@ export function App() {
    * 模块 20「重答」：从这条用户消息之前分叉 → 新会话 → 自动重发同一 prompt（+图片）。
    * append-only 不能原地改写，所以源会话原样保留；新会话如实标「重答自 <源会话>」。
    */
-  const reanswer = async (target: { readonly seq: number; readonly text: string; readonly ts?: string; readonly images?: readonly ThreadImageData[] }): Promise<void> => {
-    if (activeName === null) return
-    const source = activeName
+  const reanswer = async (target: { readonly seq: number; readonly text: string; readonly ts?: string; readonly images?: readonly ThreadImageData[] }, 指定源?: string): Promise<void> => {
+    const source = 指定源 ?? activeName
+    if (source === null) return
     const at = 分叉锚在之前(thread.view?.turns ?? [], target.seq)
     const result = await forkSession(source, at)
     openSession(result.session)
@@ -407,17 +423,23 @@ export function App() {
     setSendError(null)
     setNotice(null)
     try {
-      if (activeName === null) {
+      /*
+       * **失败时记住的会话优先**（`U-33` P1-2）：空态首句失败后重试只往那个会话发，
+       * **绝不再 createSession**（旧行为会再建一个，第一个成孤儿）。
+       */
+      const 目标会话 = payload.会话 ?? activeName
+      if (目标会话 === null) {
         await sendFromEmpty(payload.text, payload.images)
         return
       }
-      const turns = thread.view?.turns ?? []
+      if (目标会话 !== activeName) openSession(目标会话)
+      const turns = 目标会话 === activeName ? (thread.view?.turns ?? []) : []
       const lastUser = [...turns].reverse().find((turn) => turn.role === 'user' && turn.source !== 'context' && turn.text.trim() !== '')
       if (重试去向(turns, payload.text) === 'reanswer' && lastUser !== undefined) {
-        await reanswer({ seq: lastUser.seq, text: lastUser.text, ...(lastUser.images === undefined ? {} : { images: lastUser.images }) })
+        await reanswer({ seq: lastUser.seq, text: lastUser.text, ...(lastUser.images === undefined ? {} : { images: lastUser.images }) }, 目标会话)
         return
       }
-      await send(payload.text, payload.images)
+      await send(payload.text, payload.images, 目标会话)
     } finally {
       setRetrying(false)
     }
