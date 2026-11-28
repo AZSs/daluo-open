@@ -759,6 +759,23 @@ mac 目标照旧 `exit 0` 出包。
 `persist:` 分区 **HTTP 缓存跨进程存活**，改完前端仍拿旧 JS/CSS。
 已在 `--shot` 下加 `clearCache()` + 清 `cachestorage/serviceworkers`（正常启动不清，那是冷启动优化）。
 
+#### UI 验证通道：`--probe-dom`（`D-24` 元改进，2026-11-28）
+
+界面改动**只看代码验不出来**，而截图也可能骗人。所以补一个探针：
+`npm run desktop:smoke -- --shot --shot-tab=变更 --probe-dom` ⇒ 把被测元素的
+`getBoundingClientRect()` / `getComputedStyle()` / `elementFromPoint()` 写到临时文件。
+
+它已经抓出两件靠肉眼看不到的事：
+1. **`--dump-dom` 不能用** —— 那是 Chromium 自己的开关，Electron 会把它吞掉（改名 `--probe-dom` 才生效）；
+2. **截图可能整批是旧的** —— 桌面端 `persist:` 分区的 HTTP 缓存**跨进程存活**，
+   连续多次截图哈希完全相同就是这个原因（`--shot` 下已加 `clearCache()`）。
+
+**它还在用的案例**：提议卡下半截不可见。探针结论：五个子元素**全部在 DOM、有布局位置、
+`display:block`/`visible`/`opacity:1`**，父容器高度也够；但在 note 自己的中心点做
+`elementFromPoint` 命中的是**外层 `DIV.dock-body-wrap.diff`**，不是 note 本身。
+⇒ 卡片下半截既没被画出来、也不参与命中测试，**根因仍未定位**（下一步查祖先链的
+`pointer-events` / `z-index` / 是否有覆盖层，而不是继续调 flex）。
+
 ## 演进节（实测记录）
 
 - **2026-11-27 探针**（`.scratch` 外的一次性 Electron 工程，`/tmp` 下，不入库）：
