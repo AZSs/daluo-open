@@ -14,6 +14,7 @@
 - AC-3：假设给 `LlmClient` 注入 generation 遥测，当它完成 `complete`/`completeStream`，则一次请求一个 generation span，结束带 usage/finishReason/真实模型（`servedModel`）；流式首包只在第一次标 TTFT；**每次尝试（含首次与每次重试）各一个子 span**（`llm.attempt #N`，父=generation，带尝试序号与模型），重试的起止可单独看，且 generation 收尾记 `langfuse.observation.metadata.retries`；请求失败时 span 标 ERROR 且异常照旧抛给调用方；经 `withModel` 等派生出来的 client 不丢遥测。
 - AC-4：假设真起 server、假 LLM 要求一次 bash 再收尾，当跑完一轮并 flush，则本地 OTLP stub 收到 root + 两次 generation + tool（工具名/状态对得上）；假设不注入遥测、只在 `<configHome>/telemetry.json` 写 `{endpoint}`，则该配置也能启用（桌面端双击启动拿不到 shell 环境变量），server 关闭时 flush 完成。
 - AC-5：假设 CLI/TUI 跑一轮，当经 `跑一轮`/`带遥测工具`，则 run 包一条 trace（sessionId/模型）、工具回调出入 tool span，原 UI 回调照旧各调一次；假设没有遥测，则直接 `runner.run`、不建 span（行为与从前一字不差）。
+- AC-6：假设用 Langfuse v4 的 observation 模型，当导出一次 run，则**每个** span（root / generation / attempt / tool）都带 `langfuse.session.id` 与 `langfuse.trace.name`（可按会话/名字过滤），root/generation/tool 分别带 `gen_ai.operation.name=invoke_agent/chat/execute_tool`；请求带 `x-langfuse-ingestion-version: 4`；不使用旧 SDK 与 `/api/public/ingestion`。
 
 ## 设计
 
@@ -33,6 +34,17 @@
 | attempt（generation 子 span） | `langfuse.observation.type=span`、`langfuse.observation.metadata.attempt`、`gen_ai.request.model`、status（失败 ERROR） |
 
 `level=ERROR` + `status_message` 由 `end({status:'error'})` 推出；OTLP `status.code` 同步。
+
+### Langfuse v4 兼容
+
+- 只用 OTLP/HTTP（`/api/public/otel`）+ `x-langfuse-ingestion-version: 4`，**不用旧 SDK / 旧 ingestion**；
+- v4 是 observation 为中心的：trace 级属性（`langfuse.session.id` / `langfuse.trace.name` /
+  `langfuse.trace.metadata.*` / `langfuse.release`）**传播到每个 span**，否则 observation 级过滤/聚合
+  查不到（只放 root 上等于没有）；
+- root/generation/tool 带 `gen_ai.operation.name`（`invoke_agent` / `chat` / `execute_tool`）——v4 的
+  智能 span 过滤看 `gen_ai.*`，root 不带会被当噪音；
+- trace-level input/output 已废弃：v4 用 root observation 的 input/output；我们默认不采集正文，
+  显式 `captureContent` 时也不写 trace 级字段。
 
 ### 配置（环境变量优先于文件）
 

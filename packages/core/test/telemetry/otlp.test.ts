@@ -150,6 +150,7 @@ describe('[AC-2] OTLP 导出：父子关系 / TTFT / usage / 默认脱敏', () =
     expect(root.name).toBe('daluo run')
     expect(属性(root, 'langfuse.session.id')).toBe('s-1')
     expect(属性(root, 'langfuse.trace.name')).toBe('daluo run')
+    expect(属性(root, 'gen_ai.operation.name')).toBe('invoke_agent')
     const gen = spans.find((s) => 属性(s, 'langfuse.observation.type') === 'generation')!
     expect(gen.parentSpanId).toBe(root.spanId)
     expect(属性(gen, 'gen_ai.request.model')).toBe('m')
@@ -157,10 +158,15 @@ describe('[AC-2] OTLP 导出：父子关系 / TTFT / usage / 默认脱敏', () =
     expect(属性(gen, 'gen_ai.usage.output_tokens')).toBe('7')
     expect(属性(gen, 'langfuse.observation.completion_start_time')).toMatch(/^\d{4}-\d\d-\d\dT/u)
     expect(gen.traceId).toBe(root.traceId)
+    // v4：trace 级属性要传播到每个 span（observation 为中心）
+    expect(属性(gen, 'langfuse.session.id')).toBe('s-1')
+    expect(属性(gen, 'langfuse.trace.name')).toBe('daluo run')
     const tool = spans.find((s) => 属性(s, 'langfuse.observation.type') === 'tool')!
     expect(属性(tool, 'gen_ai.tool.name')).toBe('bash')
     expect(tool.parentSpanId).toBe(root.spanId)
     expect(tool.status).toMatchObject({ code: 1 })
+    expect(属性(tool, 'langfuse.session.id')).toBe('s-1')
+    expect(属性(tool, 'langfuse.trace.name')).toBe('daluo run')
     // 默认不采集正文
     for (const s of spans) expect(属性(s, 'langfuse.observation.input')).toBeUndefined()
   })
@@ -234,6 +240,34 @@ describe('[AC-2] OTLP 导出：父子关系 / TTFT / usage / 默认脱敏', () =
     } finally {
       await new Promise<void>((r) => { server.close(() => { r() }) })
     }
+  })
+
+  it('[AC-6] ★ v4 兼容：root/generation/attempt/tool 每个 span 都带 trace 级属性 + gen_ai.operation.name', async () => {
+    const stub = await 起stub()
+    stubs.push(stub)
+    const tele = createOtlpTelemetry(配置(stub.url))
+    遥测们.push(tele)
+    await tele.run({ sessionId: 's-v4', logFile: 's-v4.jsonl', model: 'm' }, async () => {
+      const g = tele.startGeneration({ model: 'm', provider: 'openai' })
+      const a = g.startAttempt(1)
+      a.end({ status: 'ok' })
+      g.end({ status: 'ok' })
+      const t = tele.startTool({ toolCallId: 'c1', toolName: 'bash' })
+      t.end({ status: 'ok' })
+    })
+    await tele.flush()
+    const spans = 取spans(stub.收件)
+    expect(spans.length).toBe(4)
+    for (const sp of spans) {
+      expect(属性(sp, 'langfuse.session.id'), `${String(sp.name)} 缺 session.id`).toBe('s-v4')
+      expect(属性(sp, 'langfuse.trace.name'), `${String(sp.name)} 缺 trace.name`).toBe('daluo run')
+    }
+    const root = spans.find((sp) => sp.parentSpanId === undefined)!
+    expect(属性(root, 'gen_ai.operation.name')).toBe('invoke_agent')
+    const gen = spans.find((sp) => 属性(sp, 'langfuse.observation.type') === 'generation')!
+    expect(属性(gen, 'gen_ai.operation.name')).toBe('chat')
+    const tool = spans.find((sp) => 属性(sp, 'langfuse.observation.type') === 'tool')!
+    expect(属性(tool, 'gen_ai.operation.name')).toBe('execute_tool')
   })
 
   it('★ 采样率 0 ⇒ 一个 span 都不发（仍正常跑 fn）', async () => {
