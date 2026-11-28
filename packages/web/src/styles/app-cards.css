@@ -442,3 +442,13 @@ button.pill.on { background: var(--text); color: var(--panel); border-color: var
   color: var(--text-3);
   letter-spacing: .01em;
 }
+
+
+/* 折叠摘要（`D-24` 第十三刀）：按钮化但不改观感；chevron 靠右。 */
+.tool-summary.toggle {
+  display: flex; align-items: center; gap: 6px; width: 100%;
+  text-align: left; background: none; border: 0; padding: 0; cursor: pointer;
+  font: inherit; color: inherit; letter-spacing: inherit;
+}
+.tool-summary.toggle:hover { color: var(--text-2); }
+.tool-summary .chev { margin-left: auto; font-size: 10px; color: var(--text-3); }

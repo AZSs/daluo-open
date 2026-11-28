@@ -12,6 +12,7 @@ import { TurnChangesCard } from './TurnChangesCard.tsx'
 import { 交付物们 } from '../deliverables.ts'
 import { 纠正正文, 是系统纠正 } from '../systemNudge.ts'
 import { 汇总工具调用 } from '../toolSummary.ts'
+import { 折叠可见, 变化量文案 } from '../toolFold.ts'
 import { 这一条在跑, 显示态, 状态文案, type 运行快照 } from '../toolState.ts'
 import { 交付物行 } from './DeliverablesRow.tsx'
 
@@ -238,6 +239,49 @@ function 思考块({ text }: { readonly text: string }) {
   )
 }
 
+/** 工具摘要 + 折叠后的行（`D-24` 第十三刀）。导出仅为渲染判据能直接喂它。 */
+export function 工具组({ calls, seq, 运行快照, 改动, onOpenFile }: {
+  readonly calls: readonly ThreadToolCallData[]
+  readonly seq: number
+  readonly 运行快照: 运行快照
+  readonly 改动?: { readonly added: number; readonly removed: number }
+  readonly onOpenFile?: (path: string, line: number) => void
+}) {
+  const [展开, set展开] = useState(false)
+  const { 可见, 折叠数 } = 折叠可见(calls, 展开)
+  const 摘要 = 汇总工具调用(calls, (call) => 这一条在跑(call.toolCallId, seq, 运行快照)).文案
+  const 变化 = 变化量文案(改动)
+  const 可折叠 = 折叠数 > 0
+  const 文案 = `${摘要}${变化 === '' ? '' : ` · ${变化}`}${可折叠 && !展开 ? `（${String(折叠数)} 条已折叠）` : ''}`
+  const 内容 = <span>{文案}</span>
+  return (
+    <>
+      {可折叠 ? (
+        <button
+          type="button"
+          className="tool-summary toggle"
+          aria-expanded={展开}
+          title={展开 ? '收起已完成的调用（进行中/失败/中断始终可见）' : '展开已完成的调用（进行中/失败/中断始终可见）'}
+          onClick={() => { set展开((值) => !值) }}
+        >
+          {内容}
+          <span className="chev" aria-hidden="true">{展开 ? '▾' : '▸'}</span>
+        </button>
+      ) : (
+        <div className="tool-summary" title="本轮工具调用汇总">{内容}</div>
+      )}
+      {可见.map((call) => (
+        <工具行
+          call={call}
+          key={call.toolCallId}
+          在跑={这一条在跑(call.toolCallId, seq, 运行快照)}
+          onOpenFile={onOpenFile}
+        />
+      ))}
+    </>
+  )
+}
+
 /** 一个助手块 = 同一轮的多条助手消息（思考 / 工具调用 / 正文），只画一次头像与名字。 */
 function 助手块({ parts, model, 收尾, 改动, session, liveText, 进度, onViewChanges, onOpenFile, 分叉, onFork, forkError, 运行快照 }: {
   readonly parts: readonly ThreadTurnData[]
@@ -294,18 +338,14 @@ function 助手块({ parts, model, 收尾, 改动, session, liveText, 进度, on
                   **只加一行、不替代行本身** —— 折叠掉信息是另一种骗人。
                 */}
                 {part.toolCalls.length === 0 ? null : (
-                  <div className="tool-summary" title="本轮工具调用汇总">
-                    {汇总工具调用(part.toolCalls, (call) => 这一条在跑(call.toolCallId, part.seq, 运行快照)).文案}
-                  </div>
-                )}
-                {part.toolCalls.map((call) => (
-                  <工具行
-                    call={call}
-                    key={call.toolCallId}
-                    在跑={这一条在跑(call.toolCallId, part.seq, 运行快照)}
-                    onOpenFile={onOpenFile}
+                  <工具组
+                    calls={part.toolCalls}
+                    seq={part.seq}
+                    运行快照={运行快照}
+                    {...(index === parts.length - 1 && 改动 !== undefined ? { 改动 } : {})}
+                    {...(onOpenFile === undefined ? {} : { onOpenFile })}
                   />
-                ))}
+                )}
               </div>
             )
           })}
