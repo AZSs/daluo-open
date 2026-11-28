@@ -898,6 +898,24 @@ async function 启动(): Promise<void> {
              return false
            })()`,
         ).catch(() => undefined)
+        /**
+         * **截图前可切页签**（`--shot-tab=变更`）：右栏默认停在「开始」，
+         * 截不到变更阅读器。只影响截图，不改产品行为。
+         */
+        const 页签参数 = process.argv.find((a) => a.startsWith('--shot-tab='))
+        const 页签名 = 页签参数?.slice('--shot-tab='.length)
+        if (页签名 !== undefined && 页签名 !== '') {
+          await 主窗口.webContents.executeJavaScript(
+            `(() => {
+               const 目标 = ${JSON.stringify(页签名)}
+               const 全部 = Array.from(document.querySelectorAll('button,[role="tab"],.tab'))
+               const 命中 = 全部.find((el) => (el.textContent ?? '').trim().startsWith(目标))
+               if (命中 instanceof HTMLElement) { 命中.click(); return true }
+               return false
+             })()`,
+          ).catch(() => undefined)
+          await new Promise((r) => setTimeout(r, 700))
+        }
         const 图 = await 主窗口.webContents.capturePage()
         const 目标 = 拼路径(app.getPath('temp'), `daluo-shot-${String(Date.now())}.png`)
         writeFileSync(目标, 图.toPNG())

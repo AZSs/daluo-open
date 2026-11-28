@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import { fetchGitDiff, type GitFacts } from '../../api.ts'
-import { 改动字母, 解析补丁 } from '../../dock.ts'
+import { 改动字母, 切片diff, 解析补丁 } from '../../dock.ts'
 
 interface ChangesTabProps {
   /** 外层读好的 git facts（树也要用它打标，所以提到 Dock 一层）。 */
@@ -12,44 +12,58 @@ interface ChangesTabProps {
   readonly onRefresh: () => void
 }
 
-/** 改动 tab（P0）：真 git facts + 逐文件真 diff（双列行号、+/− 着色、每文件增删统计）。 */
+/** 一个文件的 diff 读取态（懒加载：展开才拉）。 */
+interface 文件diff {
+  readonly diff: string
+  readonly truncated: boolean
+}
+
+/**
+ * **每段默认显示多少行**（`D-24` 参照设计的「Show more lines」）。
+ * 为什么不是全显示：一个 lockfile 的 diff 能有几千行，全渲染会把整个面板卡住；
+ * 而**截断必须说出来**（下面有「显示更多行」按钮），不能悄悄只显示前 200 行。
+ */
+/**
+ * 变更 tab（`D-24` 起是**文档阅读器**，不再是「文件列表 + 一个选中文件」）：
+ * 顶部 `分支 → 工作树` 方向头，下面是**逐文件可折叠的 diff 段**（懒加载、行号、+/− 着色、
+ * 每段各自的增删统计、超过 200 行给「显示更多行」）。
+ *
+ * 参照设计里所有段默认展开；我们默认**只展开第一个**并懒加载其余 —— 真实仓库里
+ * 一次改动几十个文件时，全展开意味着几十个请求。
+ */
 export function ChangesTab({ facts, factsError, refreshKey, onRefresh }: ChangesTabProps) {
   const [error, setError] = useState<string | null>(null)
   const [filter, setFilter] = useState('')
-  const [diffPath, setDiffPath] = useState<string | null>(null)
-  const [diff, setDiff] = useState('')
-  const [diffTruncated, setDiffTruncated] = useState(false)
-  const [loadingDiff, setLoadingDiff] = useState(false)
-  const [expandAll, setExpandAll] = useState(false)
+  const [展开集, set展开集] = useState<readonly string[]>([])
+  const [diffs, setDiffs] = useState<Readonly<Record<string, 文件diff>>>({})
+  const [加载中, set加载中] = useState<readonly string[]>([])
+  const [全展开段, set全展开段] = useState<readonly string[]>([])
 
-  useEffect(() => {
-    // 外层刷新后重新拉当前文件的 diff（facts 由外层负责）
-    if (diffPath !== null) void openDiff(diffPath)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refreshKey])
-
-  const openDiff = useCallback(async (path: string): Promise<void> => {
-    setDiffPath(path)
-    setDiff('')
-    setLoadingDiff(true)
+  const 拉diff = useCallback(async (path: string): Promise<void> => {
+    set加载中((当前) => (当前.includes(path) ? 当前 : [...当前, path]))
     try {
       const result = await fetchGitDiff(path)
-      setDiff(result.diff)
-      setDiffTruncated(result.truncated)
+      setDiffs((当前) => ({ ...当前, [path]: { diff: result.diff, truncated: result.truncated } }))
       setError(null)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
-      setLoadingDiff(false)
+      set加载中((当前) => 当前.filter((p) => p !== path))
     }
   }, [])
 
-  // 进 tab 默认展示第一个文件的 diff（与模块 4 定稿一致：默认看 diff，可展开）
+  // 进 tab 默认展开第一个文件（其余折叠，点开才拉）
   useEffect(() => {
-    if (facts === null || facts.changed.length === 0) return
-    if (diffPath !== null) return
-    void openDiff(facts.changed[0]?.path ?? '')
-  }, [facts, diffPath, openDiff])
+    const 首 = facts?.changed[0]?.path
+    if (首 === undefined) return
+    set展开集((当前) => (当前.length === 0 ? [首] : 当前))
+  }, [facts])
+
+  // 外层刷新：已展开的重拉（facts 由外层负责）
+  useEffect(() => {
+    for (const path of 展开集) void 拉diff(path)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshKey])
 
   if (factsError !== null && facts === null) {
     return <div className="dock-empty">读取 git 状态失败：{factsError}</div>
@@ -68,18 +82,24 @@ export function ChangesTab({ facts, factsError, refreshKey, onRefresh }: Changes
   }
 
   const 过滤后 = facts.changed.filter((file) => filter.trim() === '' || file.path.toLowerCase().includes(filter.trim().toLowerCase()))
-  const parsed = diffPath === null ? null : 解析补丁(diff)
-  const 增 = parsed?.增 ?? 0
-  const 删 = parsed?.删 ?? 0
+
+  const 切换 = (path: string): void => {
+    const 已开 = 展开集.includes(path)
+    if (已开) {
+      set展开集(展开集.filter((p) => p !== path))
+      return
+    }
+    set展开集([...展开集, path])
+    if (diffs[path] === undefined) void 拉diff(path)
+  }
 
   return (
-    <div className={expandAll ? 'changes expanded' : 'changes'}>
+    <div className="changes reader">
+      {/* 方向头：`分支 → 工作树`（参照设计；只说分支会让人分不清在看哪一侧） */}
       <div className="changes-head">
         <span className="branch" title={facts.root}>{facts.branch ?? 'HEAD'}</span>
-        <span className="sum">{facts.changed.length} 个改动</span>
-        {parsed === null ? null : (
-          <span className="stat" title="当前选中文件的增删"><span className="plus">+{增}</span><span className="minus">−{删}</span></span>
-        )}
+        <span className="arrow" aria-hidden="true">→</span>
+        <span className="sum">工作树 · {facts.changed.length} 个改动</span>
         <span className="grow" />
         <button className="link-btn" onClick={onRefresh}>刷新</button>
       </div>
@@ -97,44 +117,55 @@ export function ChangesTab({ facts, factsError, refreshKey, onRefresh }: Changes
         />
         {filter === '' ? null : <button className="clear" title="清空 (Esc)" onClick={() => { setFilter('') }}>✕</button>}
       </div>
-      {expandAll ? null : (
-        <div className="changes-list">
-          {过滤后.map((file) => {
-            const letter = 改动字母(file)
-            return (
-              <div
-                key={file.path}
-                className={diffPath === file.path ? 'change sel' : 'change'}
-                title={file.path}
-                onClick={() => { void openDiff(file.path) }}
-              >
+      {error === null ? null : <div className="diff-error">读取 diff 失败：{error}</div>}
+      <div className="diff-sections">
+        {过滤后.map((file) => {
+          const 开 = 展开集.includes(file.path)
+          const 数据 = diffs[file.path]
+          const 解析 = 数据 === undefined ? null : 解析补丁(数据.diff)
+          const 行 = 解析?.行 ?? []
+          const 已展开全部 = 全展开段.includes(file.path)
+          const 片 = 切片diff(行, 已展开全部)
+          const 显示 = 片.显示
+          const 剩余 = 片.剩余
+          const letter = 改动字母(file)
+          return (
+            <div className={开 ? 'diff-section open' : 'diff-section'} key={file.path}>
+              <button className="section-head" onClick={() => { 切换(file.path) }} title={file.path}>
+                <span className="chev" aria-hidden="true">{开 ? '▾' : '▸'}</span>
                 <span className={`st ${letter}`}>{letter}</span>
                 <span className="p">{file.path}</span>
-              </div>
-            )
-          })}
-          {过滤后.length === 0 ? <div className="tree-hint">没有匹配的改动</div> : null}
-        </div>
-      )}
-      {diffPath === null ? null : (
-        <div className={expandAll ? 'diff expanded' : 'diff'}>
-          <div className="diff-head">
-            <span className="path" title={diffPath}>{diffPath}</span>
-            {parsed === null ? null : <span className="stat"><span className="plus">+{parsed.增}</span><span className="minus">−{parsed.删}</span></span>}
-            <button className="link-btn" onClick={() => { setExpandAll((value) => !value) }}>{expandAll ? '收起' : '展开'}</button>
-          </div>
-          {diffTruncated ? <div className="hunk">（diff 太大，已截断）</div> : null}
-          {loadingDiff ? <div className="hunk">读取 diff…</div> : null}
-          {!loadingDiff && diff === '' ? <div className="hunk">（无 diff 内容）</div> : null}
-          {parsed?.行.map((row, index) => (
-            <div key={index} className={`dl ${row.kind === 'add' ? 'a' : row.kind === 'del' ? 'd' : row.kind === 'hunk' ? 'h' : row.kind === 'meta' ? 'm' : 'x'}`}>
-              <span className="dn">{row.oldLine ?? ''}</span>
-              <span className="dn">{row.newLine ?? ''}</span>
-              <span className="dc">{row.text}</span>
+                <span className="grow" />
+                {/* 统计只在**读过 diff 之后**才显示：facts 里没有行数，编一个假数字更糟 */}
+                {解析 === null ? null : (
+                  <span className="stat"><span className="plus">+{解析.增}</span><span className="minus">−{解析.删}</span></span>
+                )}
+                {加载中.includes(file.path) ? <span className="hunk-note">读取…</span> : null}
+              </button>
+              {!开 ? null : (
+                <div className="diff-body">
+                  {数据 === undefined ? <div className="hunk">读取 diff…</div> : null}
+                  {数据 !== undefined && 数据.diff === '' ? <div className="hunk">（无 diff 内容）</div> : null}
+                  {数据?.truncated === true ? <div className="hunk">（diff 太大，服务端已截断）</div> : null}
+                  {显示.map((row, index) => (
+                    <div key={index} className={`dl ${row.kind === 'add' ? 'a' : row.kind === 'del' ? 'd' : row.kind === 'hunk' ? 'h' : row.kind === 'meta' ? 'm' : 'x'}`}>
+                      <span className="dn">{row.oldLine ?? ''}</span>
+                      <span className="dn">{row.newLine ?? ''}</span>
+                      <span className="dc">{row.text}</span>
+                    </div>
+                  ))}
+                  {剩余 > 0 ? (
+                    <button className="more-lines" onClick={() => { set全展开段([...全展开段, file.path]) }}>
+                      显示更多行（还有 {剩余} 行）
+                    </button>
+                  ) : null}
+                </div>
+              )}
             </div>
-          ))}
-        </div>
-      )}
+          )
+        })}
+        {过滤后.length === 0 ? <div className="tree-hint">没有匹配的改动</div> : null}
+      </div>
     </div>
   )
 }

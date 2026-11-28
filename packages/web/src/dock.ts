@@ -656,3 +656,24 @@ export function 保存浮出固定(storage: StorageLike | null = 浏览器storag
   }
   return pinned
 }
+
+
+/**
+ * **diff 段的行切片**（`D-24`）：长 diff 只渲染前 N 行，剩下的给「显示更多行」按钮。
+ *
+ * 为什么单独抽出来：这是「截断」逻辑，**截断必须能被判据钉住** ——
+ * 悄悄只显示前 200 行而不说，比不显示更糟（用户会以为 diff 就这么短）。
+ */
+export const 每段行数 = 200
+
+export interface 切片结果<T> {
+  readonly 显示: readonly T[]
+  /** 还没显示的行数（0 = 已全部显示）。 */
+  readonly 剩余: number
+}
+
+export function 切片diff<T>(行: readonly T[], 全部: boolean, 上限: number = 每段行数): 切片结果<T> {
+  if (全部) return { 显示: 行, 剩余: 0 }
+  const 显示 = 行.slice(0, 上限)
+  return { 显示, 剩余: 行.length - 显示.length }
+}
