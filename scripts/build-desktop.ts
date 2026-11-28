@@ -15,7 +15,7 @@
  */
 import { execFileSync, spawn } from 'node:child_process'
 
-import { WINDOWS_已知差异, 能打这个目标, type 打包目标 } from '../packages/desktop/src/packaging.ts'
+import { 能打这个目标, type 打包目标 } from '../packages/desktop/src/packaging.ts'
 import { existsSync } from 'node:fs'
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
@@ -114,10 +114,17 @@ export async function packDesktop(打包到: 打包目标 = 'mac'): Promise<void
   const 判 = 能打这个目标(打包到, process.platform === 'win32' ? 'win32' : process.platform === 'linux' ? 'linux' : 'darwin')
   if (!判.ok) throw new Error(判.原因)
   if (打包到 === 'win') {
-    throw new Error(
-      `Windows 打包尚未实现：判据（${判.产物}）与差异清单已就绪，组装步骤待 Windows 真机落地。\n` +
-      `已知差异：\n${WINDOWS_已知差异.map((l) => `  · ${l}`).join('\n')}`,
-    )
+    // **组装步骤已实现**（`win-pack.ts`）；这里把它接到构建流水线上。
+    // 只在 Windows 上会走到（上面那句平台判定已经把跨平台挡掉）。
+    const { 组装Windows包 } = await import('../packages/desktop/src/win-pack.ts')
+    const 结果 = await 组装Windows包({
+      electronDist: join(仓根, 'node_modules', 'electron', 'dist'),
+      产物,
+      前端产物,
+      发布: join(桌面包, 'release'),
+    })
+    console.log(`✓ 打包完成：${结果.根}（unsigned ⇒ 首次运行会被 SmartScreen 拦，见同目录 Windows-已知差异.md）`)
+    return
   }
   const 模板 = join(仓根, 'node_modules', 'electron', 'dist', 'Electron.app')
   if (!existsSync(模板)) throw new Error(`缺 Electron.app：${模板}（先 npm install）`)

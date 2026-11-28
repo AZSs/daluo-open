@@ -104,6 +104,7 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
       'packages/desktop/test/partitions.test.ts',
       'packages/desktop/test/remote-selfcheck.test.ts',
       'packages/desktop/test/packaging.test.ts',
+      'packages/desktop/test/win-pack.test.ts',
       'packages/desktop/test/menu.test.ts',
       'packages/core/test/agent/background-notice.test.ts',
       'packages/web/test/reminderBanner.test.ts',
