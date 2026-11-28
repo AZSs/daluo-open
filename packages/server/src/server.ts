@@ -294,6 +294,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
    * 每会话的运行中通道（spec/ask-channel.md 决策 3）：`/answer` 必须拿到**跑那个会话的通道**——
    * 应答要写进同一个 `EventLog` 实例（单写者），而实例是 run 内部建的，故按 logFile 索引。
    */
+  /** 本 host 的归属 id（`D-18`）：同进程多 host 时区分「谁起的后台任务」，见 `host-scope.ts`。 */
+  const hostOwner = `host-${Math.random().toString(36).slice(2, 10)}`
   const channels = new Map<string, AskChannel>()
   /**
    * 每会话的**权限授予账本**（`spec/permission-response.md` 决策 3）：`allow-session` 选中后，
@@ -566,7 +568,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     // 工作区文件面五条（拆 `server.ts` 第 12 刀）：`/files` `/file` `/file/raw` `/file-version` `/watch`。
     ...fileRoutes({ root: () => activeRoot, watches }),
     // 读侧三条线（拆 `server.ts` 第 13 刀）：`/tasks` `/task-stop`（后台任务）、`/git*`、`/feedback`。
-    ...repoRoutes({ root: () => activeRoot, profile: opts.profile ?? null, runningLogs }),
+    ...repoRoutes({ root: () => activeRoot, profile: opts.profile ?? null, runningLogs, hostOwner }),
     // 模块 13（spec/web-ui.md）：团队 / 子智能体 / 后台任务的路由体在 team-panel.ts，这里只注入运行态入口。
     ...teamRoutes({ sessionsDir: () => sessionsDirOf(activeRoot), running: (file) => runningOf(file) || runningLogs.has(file), liveWriterPid, writerBusyMessage, service: (file) => teamServices.get(file), projectDir: () => activeRoot }),
     // 模块 18（spec/web-ui.md）：目标 / 计划模式的用户写入口（spec/goal-ops.md、spec/plan-mode.md）。
@@ -634,6 +636,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     routes: endpointRoutes,
     staticMounts,
     verifier,
+    hostOwner,
     ...(opts.trust === undefined ? {} : { trust: opts.trust }),
     ...(opts.maxBodyBytes === undefined ? {} : { maxBodyBytes: opts.maxBodyBytes }),
     serveStatic,
@@ -657,8 +660,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       // `.daluo/index/*.sqlite`；插件 `ctx.effect` 里可能 spawn 子进程/开监听/挂 watcher。
       // 装配失败的 promise 直接吞掉：半路抛错时资源未建成（或已由调用方善后），close 不该再抛。
       await 工具.close()
-      // 后台 bash 任务同样是进程内运行态：服务关了还跑着，就是「进程被吊住」或「它成孤儿」（issue #48）
-      backgroundRegistry().shutdown()
+      // 后台任务同样是进程内运行态；**只停自己的**（`D-18`：不加归属会杀掉别的窗口的活，实测过）。
+      backgroundRegistry().shutdown({ owner: hostOwner })
       // 终端是本进程起的长驻 shell：**必须一起收**，否则服务关了、shell 还挂着（孤儿进程；
       // 上游 terminal 服务的 dispose 同理是 awaited 收尾）。注册表在这个闭包里，所以收在这里。
       await terminals.closeAll()

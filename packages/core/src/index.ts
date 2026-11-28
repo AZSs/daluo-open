@@ -107,6 +107,7 @@ export { SessionLabelError, assertLabelsOk, labelsOf, setLabels } from './sessio
 export { 空读位表, 取读位, 序列化读位, 解析读位, 记读位, 读位上限, 读位文件, 读读位, 写读位 } from './session/read-positions.ts'
 export type { 读位, 读位表 } from './session/read-positions.ts'
 export { 空提醒表, 加提醒, 删提醒, 该提醒, 确认提醒, 序列化提醒, 解析提醒, 提醒上限, 提醒文件, 读提醒, 写提醒 } from './session/reminders.ts'
+export { currentHost, runAsHost } from './agent/host-scope.ts'
 export type { 提醒, 提醒表 } from './session/reminders.ts'
 export type { SessionLabelMap } from './session/labels.ts'
 export { MAX_LABELS, MAX_LABEL_KEY_CHARS, MAX_LABEL_VALUE_CHARS } from './session/event/schema.ts'

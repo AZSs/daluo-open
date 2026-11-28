@@ -28,6 +28,8 @@ export interface RepoRoutesDeps {
   readonly profile: string | null
   /** 本进程正在写的会话日志：`/feedback` 要拿到**活日志**，别另开一份读（跑着的那一轮读的是内存 fold 态）。 */
   readonly runningLogs: ReadonlyMap<string, EventLog>
+  /** 本 host 的归属 id（`D-18`）：`/tasks` 只列自己起的后台任务。 */
+  readonly hostOwner: string
 }
 
 export function repoRoutes(deps: RepoRoutesDeps): RouteDef[] {
@@ -44,7 +46,8 @@ export function repoRoutes(deps: RepoRoutesDeps): RouteDef[] {
       run: async (request, ctx) => {
         const { url, method } = ctx
         // 统一执行态在 core 一处映射（`agent/task-status.ts`）：机器枚举 + 屏上文案都给，页面不再各写词表。
-        const tasks = backgroundRegistry().list().map((task) => mapBackgroundTask(task))
+        // **只列本 host 的**（`D-18` 多窗口）：每窗口只看自己起的后台任务。
+        const tasks = backgroundRegistry().list({ owner: deps.hostOwner }).map((task) => mapBackgroundTask(task))
         return json(200, { tasks }, NOSNIFF)
       },
     },
@@ -61,6 +64,15 @@ export function repoRoutes(deps: RepoRoutesDeps): RouteDef[] {
         if (body === null) return json(400, { error: 'body 非 JSON', code: 'bad-request' })
         const taskId = typeof body.taskId === 'string' ? body.taskId : ''
         if (taskId === '') return json(400, { error: '缺 taskId', code: 'bad-request' })
+        /**
+         * **只能停自己的**（`D-18`）：多窗口下 A 窗口不该停掉 B 窗口起的任务
+         * （同一条纪律：可见面按归属收窄，动作用同一个口径校验）。
+         */
+        const 目标 = backgroundRegistry().get(taskId)
+        // 口径与 `list` 一致：自己的 + **无归属的**（谁也都能看见 ⇒ 谁也都能停）。
+        if (目标 !== undefined && 目标.owner !== deps.hostOwner && 目标.owner !== undefined) {
+          return json(404, { error: '没有这条任务（它可能属于另一个窗口）', code: 'not-found' })
+        }
         return json(200, backgroundRegistry().stop(taskId))
       },
     },

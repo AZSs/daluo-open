@@ -52,6 +52,7 @@ export * from './session/labels.ts'
 // 「收窄不许丢符号」那道闸就是靠 `internal` 是超集来兜的。
 export * from './session/read-positions.ts'
 export * from './session/reminders.ts'
+export * from './agent/host-scope.ts'
 export * from './session/commands.ts'
 export * from './session/builtin-commands.ts'
 export * from './session/token-estimator.ts'
