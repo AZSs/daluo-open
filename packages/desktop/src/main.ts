@@ -869,6 +869,43 @@ async function 启动(): Promise<void> {
     const 状态路径 = 窗口状态文件(应用数据目录)
     const 状态回读 = existsSync(状态路径) ? readFileSync(状态路径, 'utf8') : ''
     const 菜单项数 = Menu.getApplicationMenu()?.items.length ?? 0
+    /**
+     * **截图**（`D-24` 起点）：UI 改动只看代码是验不出来的，得有前后对比图。
+     * `--shot` 时把主窗口截到 `packages/desktop/release/shot.png`，并在冒烟输出里给出路径。
+     * 用 `capturePage()`（不是系统截屏）：只截这个窗口，不受桌面其它窗口干扰。
+     */
+    let 截图 = ''
+    if (process.argv.includes('--shot')) {
+      try {
+        /**
+         * **先等开场动画退场**：开机那 3 秒有一层全屏 boot 遮罩，直接截会得到一张黑图
+         * （第一版就是这样 —— 截图里只有「大罗 DALUO」开场字）。这不是抓不到，是抓早了。
+         */
+        await 主窗口.webContents.executeJavaScript(
+          `(async () => {
+             const t0 = Date.now()
+             while (Date.now() - t0 < 15000) {
+               // 实际标记是 data-daluo-boot-anim（启动动画插件自己的属性；这行在模板字符串里，不能用反引号）
+               const boot = document.querySelector('[data-daluo-boot-anim],.boot-screen,.boot,#boot-screen')
+               if (boot === null) return true
+               // 开场动画是「播完自动进 / 点一下提前进」——截图时点掉它（不是改产品行为）
+               try {
+                 boot.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+                 boot.click()
+               } catch {}
+               await new Promise((r) => setTimeout(r, 200))
+             }
+             return false
+           })()`,
+        ).catch(() => undefined)
+        const 图 = await 主窗口.webContents.capturePage()
+        const 目标 = 拼路径(app.getPath('temp'), `daluo-shot-${String(Date.now())}.png`)
+        writeFileSync(目标, 图.toPNG())
+        截图 = 目标
+      } catch (error) {
+        截图 = `失败：${error instanceof Error ? error.message : String(error)}`
+      }
+    }
     process.stdout.write(`DESKTOP_SMOKE ${JSON.stringify({
       ...结果,
       窗口数: BrowserWindow.getAllWindows().length,
@@ -950,6 +987,7 @@ async function 启动(): Promise<void> {
       窗口状态回读: 状态回读.trim(),
       窗口标题: 主窗口.getTitle(),
       最近项目: 最近列表,
+      截图,
       现场结论,
     })}\n`)
     app.exit(0)
