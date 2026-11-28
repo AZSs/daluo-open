@@ -12,7 +12,7 @@ import { TurnChangesCard } from './TurnChangesCard.tsx'
 import { 交付物们 } from '../deliverables.ts'
 import { 纠正正文, 是系统纠正 } from '../systemNudge.ts'
 import { 汇总工具调用 } from '../toolSummary.ts'
-import { 显示态, 状态文案 } from '../toolState.ts'
+import { 这一条在跑, 显示态, 状态文案, type 运行快照 } from '../toolState.ts'
 import { 交付物行 } from './DeliverablesRow.tsx'
 
 interface ThreadProps {
@@ -34,6 +34,11 @@ interface ThreadProps {
   readonly onAnswer: (body: AnswerBody) => Promise<void>
   /** 会话正在跑（等第一段文本时显示「思考中，用时 N 秒」的进度行）。 */
   readonly busy: boolean
+  /**
+   * **每调用**的运行快照（`D-29` 修正 / `U-33` P1-1）：服务端 `/running` 下发「此刻在跑的
+   * toolCallId 集合 + 日志水位」，工具行据此逐条判「进行中 / 中断」。缺省 = 只认集合（不乐观放行）。
+   */
+  readonly 运行快照?: 运行快照
   /** 回合改动卡「查看变更」→ 打开右栏「改动」tab（App 打开 dock 并切 tab 的信号）。 */
   readonly onViewChanges?: () => void
   /** 工具卡「看文件」→ 打开右栏文件预览并定位行（issue #89；App 打开 dock 并切 tab）。 */
@@ -119,12 +124,13 @@ const 工具名 = (name: string): string => {
 
 const 时间是终端 = (name: string): boolean => ['bash', 'run_command', 'shell'].includes(name)
 
-function 工具行({ call, onOpenFile, 干活中 }: { readonly call: ThreadToolCallData; readonly onOpenFile?: (path: string, line: number) => void; readonly 干活中: boolean }) {
+function 工具行({ call, onOpenFile, 在跑 }: { readonly call: ThreadToolCallData; readonly onOpenFile?: (path: string, line: number) => void; readonly 在跑: boolean }) {
   /**
-   * **中断 ≠ 进行中**（`D-29`）：重启后最后一条 `tool/intent` 没有 `result`，
-   * 照 `state === 'running'` 渲染会永远显示「进行中」（用户以为"发了没反应"）。
+   * **中断 ≠ 进行中**（`D-29` / `U-33` P1-1）：重启后最后一条 `tool/intent` 没有 `result`，
+   * 照 `state === 'running'` 渲染会永远显示「进行中」。判定是**每调用**的（`在跑` 由
+   * `toolCallId` + 日志水位算出），不是"这个会话有没有活在跑"。
    */
-  const 态 = 显示态(call.state, 干活中)
+  const 态 = 显示态(call.state, 在跑)
   const outputText = 无输出(call.output)
   // 结构化入参里带路径就能「看文件」（不从正文猜；issue #89）。有输出的行本身是 button，
   // 不能把可交互元素塞进去（HTML 内容模型）——那种行不放胶囊。
@@ -209,7 +215,7 @@ function 思考块({ text }: { readonly text: string }) {
 }
 
 /** 一个助手块 = 同一轮的多条助手消息（思考 / 工具调用 / 正文），只画一次头像与名字。 */
-function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewChanges, onOpenFile, 分叉, onFork, forkError, 干活中 }: {
+function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewChanges, onOpenFile, 分叉, onFork, forkError, 运行快照 }: {
   readonly parts: readonly ThreadTurnData[]
   readonly model?: string
   /** 本轮耗时（日志时间戳算出来的；没时间戳就没有这个行）。 */
@@ -227,8 +233,8 @@ function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewCh
   readonly onFork?: (target: { readonly at: number; readonly quote: string; readonly round: number; readonly ts?: string; readonly kind: 'user' | 'assistant' }) => void
   /** 分叉失败的服务端原话（挂在这条消息下面）。 */
   readonly forkError?: string | null
-  /** 这个会话此刻真的有一轮在跑吗（`D-29`：没有就是「中断」而不是「进行中」）。 */
-  readonly 干活中: boolean
+  /** 每调用的运行快照（`D-29` 修正：按 `toolCallId` 逐条判「进行中 / 中断」）。 */
+  readonly 运行快照: 运行快照
 }) {
   const 首条 = parts[0]
   const [复制态, set复制态] = useState<'ok' | 'err' | null>(null)
@@ -266,10 +272,17 @@ function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewCh
                 */}
                 {part.toolCalls.length === 0 ? null : (
                   <div className="tool-summary" title="本轮工具调用汇总">
-                    {汇总工具调用(part.toolCalls).文案}
+                    {汇总工具调用(part.toolCalls, (call) => 这一条在跑(call.toolCallId, part.seq, 运行快照)).文案}
                   </div>
                 )}
-                {part.toolCalls.map((call) => <工具行 call={call} key={call.toolCallId} 干活中={干活中} onOpenFile={onOpenFile} />)}
+                {part.toolCalls.map((call) => (
+                  <工具行
+                    call={call}
+                    key={call.toolCallId}
+                    在跑={这一条在跑(call.toolCallId, part.seq, 运行快照)}
+                    onOpenFile={onOpenFile}
+                  />
+                ))}
               </div>
             )
           })}
@@ -313,7 +326,12 @@ function 助手块({ parts, model, durationMs, 收尾, 改动, session, onViewCh
 }
 
 /** 会话流：真 thread（`/thread` 投影）+ 流式文本 + 历史分页 + 载入/失败/空态。 */
-export function Thread({ view, loading, error, liveText, liveDropped = 0, visible, onLoadEarlier, onRetry, onBack, questions, expired, onAnswer, busy, onViewChanges, onOpenFile, onFork, onReanswer, focusSeq }: ThreadProps) {
+export function Thread({ view, loading, error, liveText, liveDropped = 0, visible, onLoadEarlier, onRetry, onBack, questions, expired, onAnswer, busy, 运行快照, onViewChanges, onOpenFile, onFork, onReanswer, focusSeq }: ThreadProps) {
+  /**
+   * 没给快照时退回「会话没在跑 + 空集合」：所有 `state==='running'` 的调用显示「中断」。
+   * **绝不**退回会话级 `busy`——那正是 `U-33` P1-1 修掉的错（旧悬挂调用会被新的一轮复活）。
+   */
+  const 快照: 运行快照 = 运行快照 ?? { 会话在跑: false, 在跑调用: new Set() }
   /** 最近一次「有变化」的时刻（view / 流式正文 / 待答数变化）——静默提示用它，不用挂载时间。 */
   const 最后活动 = useRef(Date.now())
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -610,7 +628,7 @@ export function Thread({ view, loading, error, liveText, liveDropped = 0, visibl
               durationMs={耗时值}
               收尾={收尾}
               改动={改动项}
-              干活中={busy === true}
+              运行快照={快照}
               session={view?.session}
               onViewChanges={onViewChanges}
               onOpenFile={onOpenFile}

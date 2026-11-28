@@ -1,7 +1,7 @@
 {
   "redline": 1500,
   "files": {
-    "packages/server/src/server.ts": 751,
+    "packages/server/src/server.ts": 758,
     "packages/core/src/agent/runner.ts": 1320,
     "packages/core/src/session/event/schema.ts": 1080,
     "packages/plugin-boot-animation/src/client/boot-screen.js": 1072,
@@ -10,6 +10,13 @@
     "packages/team/src/service.ts": 1530
   },
   "notes": [
+    {
+      "date": "2026-11-28",
+      "file": "packages/server/src/server.ts",
+      "from": 751,
+      "to": 758,
+      "reason": "`D-24` P1-1（`U-33` 对抗审查）：`/running` 要交付**每调用**在跑集合 + 日志 seq 水位，载体侧只加接线（`ToolActivity` 实例 1 行 + 注释 5 行 + 两处注入各 1 行，其中 `runRoutes` 那处是同行改写）；登记表实现全在新文件 `packages/server/src/tool-activity.ts`（进程内运行态，不进日志）。**治本路径**：把运行态接线（`runs` / `toolActivity` / 关闭时补 `run/aborted`）拆成 `packages/server/src/run-state.ts`，触发条件 = 下一次再往 `server.ts` 加运行态接线（`run/aborted` 落地时若再涨，就按这条拆）。"
+    },
     {
       "date": "2026-11-14",
       "file": "packages/core/src/session/storage/jsonl.ts",

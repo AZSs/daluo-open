@@ -41,3 +41,26 @@ describe('[AC-57] 工具调用汇总', () => {
     expect(甲).toBe(乙)
   })
 })
+
+/**
+ * **[AC-57] 摘要的「进行中」也必须是**每调用**判定（`D-29` 修正）**：
+ * 摘要行与工具行不能各说一套——旧轮悬挂的调用如果被摘要算成「进行中」，
+ * 用户看到的就是"摘要说在跑、下面那行说中断"。
+ */
+describe('[AC-57] 摘要逐条判定进行中', () => {
+  it('★ 给了判据：投影 running 但已中断的**不算进行中**，单独标「中断」', () => {
+    const s = 汇总工具调用(
+      [{ toolName: 'bash', state: 'running' }, { toolName: 'bash', state: 'running' }],
+      () => false,
+    )
+    expect(s.进行中).toBe(0)
+    expect(s.中断).toBe(2)
+    expect(s.文案).toBe('跑了 2 条命令（2 个中断）')
+  })
+
+  it('★ 同一条调用**不许**同时算进行中与中断', () => {
+    const s = 汇总工具调用([{ toolName: 'read_file', state: 'running' }], () => true)
+    expect(s.进行中).toBe(1)
+    expect(s.中断).toBe(0)
+  })
+})

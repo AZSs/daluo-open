@@ -10,12 +10,13 @@
  * **一条纪律**：`?session=`（会话 **id**）与 `?file=`（日志文件名）是**两个参数**，不做宽容匹配——
  * 仓里这两样东西在别处同名不同义（`/running?session=` 要的是文件名），混着认会静默查错。
  */
-import { RunRegistry, SessionLabelError, assertLabelsOk } from '@daluo/core'
+import { RunRegistry, SessionLabelError, assertLabelsOk, type EventLog } from '@daluo/core'
 
 import { resolveSessionFile } from './events.ts'
 import { NOSNIFF, json } from './http-primitives.ts'
 import type { RouteDef } from './routes.ts'
 import { sessionsDirOf, type SessionRunningOf } from './session-summaries.ts'
+import type { ToolActivity } from './tool-activity.ts'
 
 export interface RunRoutesDeps {
   /** 当前根（载体里的 `let`，切根会变 ⇒ 只收 getter）。 */
@@ -24,11 +25,15 @@ export interface RunRoutesDeps {
   readonly runs: RunRegistry
   /** 本进程的运行态探针（按**解析后的日志文件**判，不是按会话名）。 */
   readonly runningOf: SessionRunningOf
+  /** 运行中的活日志（取 seq 水位用；不在表里 = 这个会话此刻没有活日志）。 */
+  readonly runningLogs: ReadonlyMap<string, EventLog>
+  /** 每调用的在跑集合（`D-29` 修正：页面按 `toolCallId` 逐条判定，不再用会话级布尔顶替）。 */
+  readonly toolActivity: ToolActivity
 }
 
 export function runRoutes(deps: RunRoutesDeps): RouteDef[] {
   const root = deps.root
-  const { runs, runningOf } = deps
+  const { runs, runningOf, runningLogs, toolActivity } = deps
   return [
     {
       method: 'GET',
@@ -47,7 +52,17 @@ export function runRoutes(deps: RunRoutesDeps): RouteDef[] {
           return json(400, { error: error instanceof Error ? error.message : String(error) })
         }
         // 与改动前同口径：按**解析后的日志文件**判（`runningOf` 就是干这个的），而不是按会话名
-        return json(200, { running: runningOf(file) })
+        //
+        // `toolCallIds` + `seq`（`D-29` 修正）：页面**逐条**判定「进行中 / 中断」。集合是进程内登记
+        // （进程死即灭，原则 1 的豁免）；`seq` 是这份快照对应的日志水位——页面拿它区分
+        // ①快照**之后**才起的调用（当前这一轮刚起，乐观按在跑）与 ②快照之前的悬挂调用（旧轮遗留，中断）。
+        // 没有活日志就不给 `seq`：页面只认集合，不猜。
+        const log = runningLogs.get(file)
+        return json(200, {
+          running: runningOf(file),
+          toolCallIds: toolActivity.running(file),
+          ...(log === undefined ? {} : { seq: log.nextSeq() - 1 }),
+        })
       },
     },
     /**

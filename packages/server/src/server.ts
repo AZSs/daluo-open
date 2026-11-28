@@ -95,6 +95,7 @@ import { ensureActiveRootRegistered } from './workspace-registry.ts'
 import { uiRoutes } from './ui-routes.ts'
 import { askRoutes } from './ask-routes.ts'
 import { runRoutes } from './run-routes.ts'
+import { ToolActivity } from './tool-activity.ts'
 import { settingsRoutes } from './settings-routes.ts'
 import { sessionRoutes } from './session-routes.ts'
 import { pluginManagementRoutes } from './plugin-management.ts'
@@ -444,6 +445,11 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
    * `handle.runs` 把它暴露给装配方（诊断/自审/直接查）。
    */
   const runs = new RunRegistry()
+  /**
+   * **每调用**的工具运行登记（`D-29` 修正）：`/running` 交付「此刻在跑的 toolCallId 集合」，
+   * 页面按 id 逐条判「进行中 / 中断」。进程内运行态（进程死即灭），不进日志。
+   */
+  const toolActivity = new ToolActivity()
   /** 给会话摘要用：这个文件此刻在本进程里跑着吗（**只对活动根有意义**，见 SessionSummary 的注释）。 */
   const runningOf: SessionRunningOf = (file) => runs.list({ status: 'running' }).some((r) => r.logFile === file)
   /** `/live` 的广播面（订阅者表 + 丢帧计数 + 命令流转发）：拆 `server.ts` 第 11 刀搬去 `live-hub.ts`。 */
@@ -498,6 +504,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       runner,
       runs,
       runningLogs,
+      toolActivity,
       channels,
       teamServices,
       live: liveHub,
@@ -582,7 +589,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       busyReason: (file) => writerBusyReason({ runningOf, runningLogs, channels }, file),
     }),
     // 运行态四条（拆 `server.ts` 第 9 刀）：`/running` 与 `/runs*`（注册表由载体持有，这四条只读）。
-    ...runRoutes({ root: () => activeRoot, runs, runningOf }),
+    ...runRoutes({ root: () => activeRoot, runs, runningOf, runningLogs, toolActivity }),
     // 终端面板九条路由（拆分第 2 刀搬去 `terminal-routes.ts`）：注册表由载体持有，根走 getter
     ...terminalRoutes({ terminals, root: () => activeRoot, env: opts.env ?? process.env }),
     // 授权应答面三条（拆 `server.ts` 第 8 刀）：`/answer` / `/grants` / `/grants/revoke`。

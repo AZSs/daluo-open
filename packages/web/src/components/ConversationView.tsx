@@ -67,6 +67,13 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
   // 服务端口径的「真在跑」：拉 `/running` 得到。**不信本地那次请求的 Promise**——请求一断
   // （页面刷新、网络抖动、服务端重启）就永远收不掉「思考中」，2026-11-04 用户踩到过。
   const [running, setRunning] = useState(false)
+  /**
+   * **每调用**的运行快照（`D-29` 修正 / `U-33` P1-1）：服务端 `/running` 交付「此刻在跑的
+   * toolCallId 集合 + 该快照的日志 seq 水位」。工具行据此逐条判「进行中 / 中断」——
+   * 会话级 `busy` 判不出"这条旧调用早就不在了"。
+   */
+  const [在跑调用, set在跑调用] = useState<ReadonlySet<string>>(() => new Set())
+  const [水位, set水位] = useState<number | undefined>(undefined)
   const [seconds, setSeconds] = useState(0)
   const busy = sending || running
   const [visible, setVisible] = useState(页大小)
@@ -159,13 +166,20 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
   useEffect(() => {
     if (session === null) {
       setRunning(false)
+      set在跑调用(new Set())
+      set水位(undefined)
       return
     }
+    // 换了会话 ⇒ 上一份集合/水位立刻作废（拿别的会话的 id 去判本会话，比"不知道"更糟）
+    set在跑调用(new Set())
+    set水位(undefined)
     let alive = true
     const 查 = async (): Promise<void> => {
       try {
         const state = await fetchRunning(session)
         if (!alive) return
+        set在跑调用(new Set(state.toolCallIds ?? []))
+        set水位(state.seq)
         setRunning((was) => {
           if (was && !state.running) void reloadRef.current()
           return state.running
@@ -357,6 +371,7 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
             expired={expired}
             onAnswer={应答}
             busy={busy}
+            运行快照={{ 会话在跑: running, 在跑调用, ...(水位 === undefined ? {} : { 水位 }) }}
             onViewChanges={onViewChanges}
             onOpenFile={onOpenFile}
             onFork={onFork}
