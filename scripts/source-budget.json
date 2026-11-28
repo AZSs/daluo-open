@@ -1,7 +1,7 @@
 {
   "redline": 1200,
   "files": {
-    "packages/server/src/server.ts": 749,
+    "packages/server/src/server.ts": 752,
     "packages/core/src/agent/runner.ts": 1320,
     "packages/core/src/session/event/schema.ts": 1080,
     "packages/plugin-boot-animation/src/client/boot-screen.js": 1072,
@@ -724,6 +724,13 @@
       "from": 1319,
       "to": 1320,
       "reason": "`N-01`：`createTaskSources` 多传一个会话 id（`task_list`/`task_wait` 按会话收窄），+1 行注释。属正确性接线（不然能读出别的会话的命令与输出），不是压行。"
+    },
+    {
+      "date": "2026-11-28",
+      "file": "packages/server/src/server.ts",
+      "from": 749,
+      "to": 752,
+      "reason": "上调 3 行（**显式入账**，`D-18` 多窗口第一刀）：为后台任务加归属需要在装配点生成 host id（1 行）并让 `/tasks` 与收尾按它收窄（`repoRoutes` 多传一位、`shutdown({owner})`）。已先压掉 5 行注释；剩下 3 行是**装配接线**，此刻把窗口/host 装配拆出 server.ts 风险大于收益（拆到一半会让两条路径并存）。**下一次为本文件新增能力前先拆**，候选切法 = 把 `createFetchHandler` 那一段（含 hostOwner 生成）独立成 `server-assembly.ts`，届时本账本随之下调。"
     }
   ]
 }

@@ -8,6 +8,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { unlink } from 'node:fs/promises'
 import { defaultShell } from './tools/shell.ts'
 import { scrubbedParentEnv } from './env-scrub.ts'
+import { currentHost } from './host-scope.ts'
 import { interpretNonZeroExit } from './command-semantics.ts'
 import { 记录子进程 } from './orphan-reaper.ts'
 import { 杀pid, 杀进程组, 子孙pid快照, 进程组宽限毫秒 } from './process-group.ts'
@@ -24,6 +25,12 @@ export type BackgroundTaskStatus = 'running' | 'completed' | 'stopped' | 'error'
 
 export interface BackgroundTask {
   taskId: string
+  /**
+   * **哪个 host 起的**（`D-18` 多窗口）：一个进程里可以有多个 host（每窗口一份）。
+   * 收尾必须**只停自己的** —— 否则关掉窗口 A 会把窗口 B 正在跑的长任务杀掉（实测过）。
+   * 进程内单 host（CLI / 单窗口）时它是 `undefined`，行为与从前一致。
+   */
+  owner?: string
   /** 起它的时候跑的那条命令（**原样**，不脱敏不截断——页面/工具都要据此认出「这是哪件事」）。 */
   command: string
   status: BackgroundTaskStatus
@@ -95,6 +102,8 @@ export class BackgroundRegistry {
   spawn(command: string, opts: {
     cwd?: string
     sessionId?: string
+    /** 归属（见 `BackgroundTask.owner`）：收尾 / 列表都按它收窄。 */
+    owner?: string
     launch?: BackgroundLaunch
     /**
      * **给人和模型看的**那条命令（缺省 = `command`）。
@@ -110,6 +119,9 @@ export class BackgroundRegistry {
     const task: BackgroundTask = {
       taskId, command: opts.displayCommand ?? command, status: 'running', output: '', startedAt: new Date().toISOString(),
       ...(opts.sessionId !== undefined ? { sessionId: opts.sessionId } : {}),
+      // **归属在唯一一处取**：显式给了用它，否则从当前 host 作用域取（`D-18`）。
+      // 放在 spawn 里而不是让每个调用方传 —— 否则总有人忘（第一版就是这样漏的）。
+      ...((opts.owner ?? currentHost()) !== undefined ? { owner: opts.owner ?? currentHost() } : {}),
       ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
     }
     this.tasks.set(taskId, task)
@@ -346,8 +358,19 @@ export class BackgroundRegistry {
     return { stopped: true }
   }
 
-  list(): BackgroundTask[] {
-    return [...this.tasks.values()]
+  /**
+   * 列出任务。`owner` 给了就**只列那一个 host 的**（`D-18` 多窗口：窗口只看到自己的活）；
+   * 不给就是全部（CLI / 单窗口的既有行为）。
+   */
+  list(opts: { owner?: string } = {}): BackgroundTask[] {
+    const 全 = [...this.tasks.values()]
+    if (opts.owner === undefined) return 全
+    /**
+     * **无归属的任务两边都看得见**（`D-18`）：它们不是任何 host 起的（例如测试里直接 `spawn`，
+     * 或将来别的调用方没进作用域）。把它们藏起来会让「明明起了却看不到」变成一个哑谜；
+     * 归谁的都没有，所以谁也都能看见。
+     */
+    return 全.filter((t) => t.owner === opts.owner || t.owner === undefined)
   }
 
   /** 此刻仍在跑的任务数（**只读**）：`run` 收尾把它外化进结构化输出（issue #48）。 */
@@ -378,8 +401,20 @@ export class BackgroundRegistry {
    *
    * 幂等（再调一次 `pending=0`）。返回值是**收尾前**的读数，供入口外化给宿主（「这次停止有没有留下尾巴」）。
    */
-  shutdown(): BackgroundShutdown {
-    const 在跑 = [...this.tasks.values()].filter((t) => t.status === 'running')
+  /**
+   * 收尾：停掉**在跑的**后台任务。
+   *
+   * **`owner` 给了就只停那一个 host 的**（`D-18`）：多窗口下关窗口 A 不许杀掉窗口 B 正在跑的活
+   * （实测过：不加归属时 `A.close()` 会把全体任务变 `stopped`）。
+   */
+  shutdown(opts: { owner?: string } = {}): BackgroundShutdown {
+    /**
+     * 收尾的收窄口径与 `list` **一致**：自己的 + **无归属的**。
+     * 无归属的既然谁也都能看见，就由**先关的那个 host** 收走（否则它会一直挂着，把进程吊住）。
+     */
+    const 在跑 = [...this.tasks.values()].filter(
+      (t) => t.status === 'running' && (opts.owner === undefined || t.owner === opts.owner || t.owner === undefined),
+    )
     const 组: number[] = []
     /** 幸存到收尾的**子孙**快照（`U-10`：job control 另开组的那些 `kill(-pgid)` 收不到）。 */
     const 孙们: number[] = []

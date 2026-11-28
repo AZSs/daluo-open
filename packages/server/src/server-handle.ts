@@ -22,6 +22,8 @@ import { classifiedErrorResponse } from './error-classify.ts'
 import { json } from './http-primitives.ts'
 import { resolveMaxBodyBytes, type RouteTable } from './routes.ts'
 import { DEFAULT_STATIC_AUTH, matchStaticMount, type StaticMount } from './static.ts'
+import { runAsHost } from '@daluo/core'
+
 import { evaluateTrust, type PublicTrustPolicy } from './trust.ts'
 
 export interface FetchHandlerDeps {
@@ -36,6 +38,12 @@ export interface FetchHandlerDeps {
   readonly maxBodyBytes?: number
   /** 静态挂载的读取器（`webDir` / 产物目录属于载体）。 */
   readonly serveStatic: (mount: StaticMount, subPath: string, method: string, pathname: string) => Promise<Response>
+  /**
+   * **这个 host 的归属 id**（`D-18` 多窗口）：同一进程里可并存多个 host（每窗口一份）。
+   * 每个请求整段包进 `runAsHost` ⇒ 这一段里起的后台任务记成"这个 host 的"，
+   * 关掉一个 host 时只收自己的活。缺省 `undefined` ⇒ 行为与单 host 逐字一致。
+   */
+  readonly hostOwner?: string
 }
 
 export interface FetchHandler {
@@ -56,6 +64,10 @@ export function createFetchHandler(deps: FetchHandlerDeps): FetchHandler {
   void resolveMaxBodyBytes(undefined, deps.maxBodyBytes) // 装配期 fail loud（值本身不缓存：路由级可能覆盖它）
 
   const handle = async (request: Request): Promise<Response> => {
+    if (deps.hostOwner === undefined) return 处理(request)
+    return runAsHost(deps.hostOwner, () => 处理(request))
+  }
+  const 处理 = async (request: Request): Promise<Response> => {
     const url = new URL(request.url)
     const method = request.method
     try {
