@@ -2,7 +2,7 @@
   "redline": 1500,
   "files": {
     "packages/server/src/server.ts": 748,
-    "packages/core/src/agent/runner.ts": 1318,
+    "packages/core/src/agent/runner.ts": 1327,
     "packages/core/src/session/event/schema.ts": 1079,
     "packages/plugin-boot-animation/src/client/boot-screen.js": 1072,
     "packages/terminal/src/session.ts": 868,
@@ -10,6 +10,13 @@
     "packages/team/src/service.ts": 1530
   },
   "notes": [
+    {
+      "date": "2026-11-29",
+      "file": "packages/core/src/agent/runner.ts",
+      "from": 1318,
+      "to": 1327,
+      "reason": "`D-24` 第十五刀：「收尾中」升级为服务端 phase —— runner 增 `RunInput.onPhase('post')`（字段 1 行 + 契约注释 5 行 + 主循环结束后、边界段之前调用 1 行 + 调用点注释 2 行），载体把它经 `ToolActivity.markPost` 交给 `GET /running.phase`。**治本路径**：把 turn 边界段（自动记忆提取/心跳/阶段上报）的装配抽成 `packages/core/src/agent/turn-boundary.ts`，触发条件 = 下一次再往边界段加回调或步骤。"
+    },
     {
       "date": "2026-11-28",
       "file": "packages/server/src/server.ts",

@@ -34,6 +34,8 @@ export interface 运行快照 {
    * 那就只认集合，不乐观放行——宁可短暂显示「中断」也不把旧悬挂调用说成在跑。
    */
   readonly 水位?: number
+  /** 运行阶段（`/running` 的 `phase`）；`post` = 主循环已结束、只剩收尾段。缺省 = 老服务端。 */
+  readonly 阶段?: 'model' | 'tools' | 'post'
 }
 
 /**
@@ -64,4 +66,31 @@ export function 状态文案(态: 工具显示态): string {
     case 'running': return '进行中'
     case 'interrupted': return '中断'
   }
+}
+
+
+/** 判断「收尾中」所需的最小事实（与 Thread 的渲染上下文对应；判据直接喂）。 */
+export interface 收尾事实 {
+  readonly 末块是助手: boolean
+  readonly liveText: string
+  readonly 末条正文: string
+  readonly 末条工具数: number
+  readonly 块内工具在跑: boolean
+}
+
+/**
+ * **这一轮是否只剩收尾段**（`D-24` 第十五刀）。
+ *
+ * 首选服务端 `phase === 'post'`（`run` 主循环结束后、记忆提取/上下文上报之前上报的事实）；
+ * 服务端没给（老版本）才退回启发式：正文已落、无流式尾巴、末条不带工具、块内没有在跑的工具。
+ * 启发式在「正文已出、仍在提取记忆」的 10–20 秒里也能判对，但它是猜——有事实就用事实。
+ */
+export function 是否收尾中(快照: 运行快照, 事实: 收尾事实): boolean {
+  if (快照.阶段 === 'post') return true
+  if (!快照.会话在跑) return false
+  return 事实.末块是助手
+    && 事实.liveText === ''
+    && 事实.末条正文.trim() !== ''
+    && 事实.末条工具数 === 0
+    && !事实.块内工具在跑
 }

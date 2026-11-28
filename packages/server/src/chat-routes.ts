@@ -460,6 +460,11 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             onToolResult: (event) => {
               if (event.agent === undefined) deps.toolActivity.finished(logFile, event.toolCallId)
             },
+            // 主循环结束、只剩 turn 边界段（记忆提取/上下文上报）：`/running` 的 `phase='post'`
+            // 让界面在这 10–20 秒里显示「收尾中」，而不是靠"最后一条助手消息有没有正文"去猜。
+            onPhase: (phase) => {
+              if (phase === 'post') deps.toolActivity.markPost(logFile)
+            },
             // 工作区 cwd：动态上下文块 + **文件变更前自动打点**（spec/workspace-rewind.md）——
             // 与 `toolResultsDir: toolResultsDirOf(deps.root())` 同一份根（此前这里不传 ⇒ 网页侧静默不打点）。
             env: { cwd: deps.root() },
