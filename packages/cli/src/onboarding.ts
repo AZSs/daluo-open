@@ -8,6 +8,7 @@
  */
 import { createInterface } from 'node:readline/promises'
 
+import { 校验引导输入, type 引导字段 } from './onboarding-input.ts'
 import { activeProvider, configFilePath, hasCredentials, loadUserConfig, providerNameOf, saveUserConfig, userConfigDir } from './user-config.ts'
 import type { ProviderEntry, UserConfig } from './user-config.ts'
 
@@ -100,9 +101,13 @@ export async function ensureCredentials(input: EnsureCredentialsInput): Promise<
 
   try {
     write('\ndaluo 首次使用：需要 LLM 凭证（只需配一次，之后所有项目通用）。\n\n')
-    const baseUrl = (await ask(`API 地址 [${DEFAULTS.baseUrl}]: `)).trim() || DEFAULTS.baseUrl
-    const apiKey = (await ask('API Key: ')).trim()
-    const model = (await ask(`模型名 [${DEFAULTS.model}]: `)).trim() || DEFAULTS.model
+    const baseUrl = await 问且验(ask, write, 'baseUrl', `API 地址 [${DEFAULTS.baseUrl}]: `, DEFAULTS.baseUrl)
+    const apiKey = await 问且验(ask, write, 'apiKey', 'API Key: ')
+    const model = await 问且验(ask, write, 'model', `模型名 [${DEFAULTS.model}]: `, DEFAULTS.model)
+    if (baseUrl === null || model === null) {
+      write('\n配置已取消（连续三次输入不合格）。可稍后运行 `daluo config`。\n\n')
+      return { onboarded: false }
+    }
     if (!apiKey) {
       write('\n未填写 API Key，已跳过。可稍后运行 `daluo config` 重新配置。\n\n')
       return { onboarded: false }
@@ -119,6 +124,29 @@ export async function ensureCredentials(input: EnsureCredentialsInput): Promise<
   } finally {
     close?.()
   }
+}
+
+/**
+ * **问了就校验**（`D-20`）：不合格当场说清原因并重问（最多 3 次）。
+ *
+ * 为什么不在保存后才报：用户粘错栏时人就停在那一行，当场说「这看起来是 API Key」他能立刻改；
+ * 等 `serve` 才炸「非法值 DALUO_LLM_BASE_URL」，他会以为配置坏了，而不是"我填错了一个字段"。
+ */
+async function 问且验(
+  ask: ((q: string) => Promise<string>) | undefined,
+  write: (s: string) => void,
+  字段: 引导字段,
+  问题: string,
+  缺省?: string,
+): Promise<string | null> {
+  for (let 第 = 1; 第 <= 3; 第 += 1) {
+    const 原文 = ((await ask?.(问题)) ?? '').trim()
+    const 值 = 原文 === '' && 缺省 !== undefined ? 缺省 : 原文
+    const 验 = 校验引导输入(字段, 值)
+    if (验.ok) return 值
+    write(`\n  ✗ ${验.原因}\n\n`)
+  }
+  return null
 }
 
 /** `daluo config`：显式重新配置（已有值时回车保留）。 */
@@ -143,9 +171,13 @@ export async function runConfigCommand(input: {
   try {
     const cur = activeProvider(existing)
     write(`\n配置 LLM 凭证（回车保留现值；保存到 ${file}）\n\n`)
-    const baseUrl = (await ask(`API 地址 [${cur?.baseUrl ?? DEFAULTS.baseUrl}]: `)).trim() || cur?.baseUrl || DEFAULTS.baseUrl
-    const apiKey = (await ask(`API Key${cur?.apiKey ? ' [已设置，回车保留]' : ''}: `)).trim() || cur?.apiKey || ''
-    const model = (await ask(`模型名 [${cur?.model ?? DEFAULTS.model}]: `)).trim() || cur?.model || DEFAULTS.model
+    const baseUrl = await 问且验(ask, write, 'baseUrl', `API 地址 [${cur?.baseUrl ?? DEFAULTS.baseUrl}]: `, cur?.baseUrl ?? DEFAULTS.baseUrl)
+    const apiKey = await 问且验(ask, write, 'apiKey', `API Key${cur?.apiKey ? ' [已设置，回车保留]' : ''}: `, cur?.apiKey ?? '')
+    const model = await 问且验(ask, write, 'model', `模型名 [${cur?.model ?? DEFAULTS.model}]: `, cur?.model ?? DEFAULTS.model)
+    if (baseUrl === null || apiKey === null || model === null) {
+      write('\n配置已取消（连续三次输入不合格）。\n\n')
+      return
+    }
     // 模型上下文窗口：**客户自己声明**（2026-09-15 用户裁定）。窗口是提供商属性、随模型而变，
     // 我们不替客户猜（猜小 → 每轮压缩的活锁；猜大 → 撞窗口 400）。留空 = 按保守兜底 128k 压缩。
     const win = (await ask(`模型上下文窗口 tokens（可留空=按保守默认 128k；如 128000 / 1000000）${cur?.contextWindowTokens ? ` [${cur.contextWindowTokens}]` : ''}: `)).trim() || cur?.contextWindowTokens
