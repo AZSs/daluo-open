@@ -26,6 +26,7 @@ import { 构造菜单 } from './menu.ts'
 import { 造窗口槽 } from './window-slot.ts'
 import { 造远程Host } from './remote-host.ts'
 import { 读远程清单, type 远程条目 } from './remotes.ts'
+import { 借编号, 还编号, 解析分区登记, 序列化分区登记, type 分区登记 } from './partitions.ts'
 import { 本轮结论, 关窗时的在跑, 徽标数字, 新完成, 托盘标题, 通知文案, 该弹通知, type 现场, type 轮询结论 as 轮询结论类型 } from './attention.ts'
 import { 收敛到可见屏, 读窗口状态, 写窗口状态, 窗口状态文件, type 窗口状态 } from './window-state.ts'
 import { 处理选择目录 } from './picker.ts'
@@ -66,7 +67,8 @@ interface 槽记录 {
   已收: boolean
 }
 const 槽们: 槽记录[] = []
-let 窗口序号 = 0
+/** 分区编号的借还登记（`D-18` 技术债：不回收会攒出 `win-1..win-999`）。 */
+let 分区表: 分区登记 = { 下一个: 1, 回收池: [] }
 /** 窗口全关后点 Dock 图标要「补一个窗口」——`开附加窗口` 在 ready 内，这里留一个回调。 */
 let 补窗口: (() => void) | null = null
 /** 当前工作区根（服务端 `/workspaces` 的 active）；路径闸与「显示当前项目」都用它。 */
@@ -403,7 +405,7 @@ async function 启动(): Promise<void> {
     })
 
   const 开附加窗口 = async (根?: string): Promise<void> => {
-    const 序号 = ++窗口序号
+    const 序号 = 借分区()
     let 槽: Awaited<ReturnType<typeof 造窗口槽>>
     try {
       // **走 `window-slot.ts`**（`U-34` 审查的另一个 P0：第一版主进程里内联了一份，
@@ -417,7 +419,12 @@ async function 启动(): Promise<void> {
         窗口选项: { width: 1280, height: 860, show: false },
       })
     } catch (error) {
-      await dialog.showMessageBox({ type: 'error', message: '这个窗口起不来', detail: error instanceof Error ? error.message : String(error) })
+      // **先落 stderr 再弹框**：无头（冒烟）时模态框会把真错因吞掉，
+      // 而"窗口起不来"最需要知道的恰恰是那句话。
+      process.stderr.write(`[desktop] 附加窗口起不来：${error instanceof Error ? error.stack ?? error.message : String(error)}\n`)
+      if (!冒烟) {
+        await dialog.showMessageBox({ type: 'error', message: '这个窗口起不来', detail: error instanceof Error ? error.message : String(error) })
+      }
       return
     }
     const 新窗口 = 槽.窗口
@@ -428,9 +435,15 @@ async function 启动(): Promise<void> {
       记.已收 = true
       // `槽.dispose()` 幂等且**包含 `protocol.unhandle`** —— 内联版漏了这一步（审查 P1：handler 闭包
       // 会一直持有 host ⇒ LSP/MCP 引用收不掉）
-      void 槽.dispose().catch(() => undefined)
       const 位 = 槽们.indexOf(记)
       if (位 >= 0) 槽们.splice(位, 1)
+      /**
+       * **等 `dispose` 完成再还号**：`protocol.unhandle` 是异步的，号码提前还回去会被下一个窗口
+       * 立刻借走，而那时旧 handler 还在 ⇒ 新窗口注册失败（实测：冒烟里"开第二个窗口失败"）。
+       */
+      void 槽.dispose().catch(() => undefined).finally(() => {
+        还分区(`persist:win-${String(序号)}`, 序号)
+      })
     }
     新窗口.on('closed', 收掉)
     新窗口.once('ready-to-show', () => { 新窗口.show() })
@@ -453,7 +466,7 @@ async function 启动(): Promise<void> {
    * host 形状与本地一致 ⇒ 协议/窗口/菜单都不用区分本地还是远端。
    */
   const 开远程窗口 = async (条: 远程条目): Promise<void> => {
-    const 序号 = ++窗口序号
+    const 序号 = 借分区()
     let 槽: Awaited<ReturnType<typeof 造窗口槽>>
     try {
       槽 = await 造窗口槽({
@@ -474,9 +487,11 @@ async function 启动(): Promise<void> {
     新窗口.on('closed', () => {
       if (记.已收) return
       记.已收 = true
-      void 槽.dispose().catch(() => undefined)
       const 位 = 槽们.indexOf(记)
       if (位 >= 0) 槽们.splice(位, 1)
+      void 槽.dispose().catch(() => undefined).finally(() => {
+        还分区(`persist:win-${String(序号)}`, 序号)
+      })
     })
     新窗口.once('ready-to-show', () => { 新窗口.show() })
     const 锁住导航 = (event: Electron.Event, url: string): void => {
@@ -583,6 +598,31 @@ async function 启动(): Promise<void> {
   let 最近列表 = 读最近()
   /** 远程清单（`D-19`）：菜单里列出来，点一条就开远程窗口。 */
   const 远程清单 = 读远程清单(拼路径(应用数据目录, 'remotes.json'))
+  const 分区文件 = 拼路径(应用数据目录, 'partitions.json')
+  分区表 = 解析分区登记(existsSync(分区文件) ? readFileSync(分区文件, 'utf8') : undefined)
+  const 存分区表 = (): void => {
+    try {
+      writeFileSync(分区文件, 序列化分区登记(分区表))
+    } catch {
+      // 记不住编号最多是多攒几个分区，不该打断开窗
+    }
+  }
+  /** 借一个分区编号（优先复用已释放的）。 */
+  const 借分区 = (): number => {
+    const 结果 = 借编号(分区表)
+    分区表 = 结果.登记
+    存分区表()
+    return 结果.编号
+  }
+  /**
+   * 还一个分区编号并**清掉它的落盘数据**（`D-18` 技术债）。
+   * 只用公开 API（`clearStorageData`），**不去猜** Electron 的内部目录结构去 rm —— 猜错就是删用户缓存。
+   */
+  const 还分区 = (分区名: string, 编号: number): void => {
+    分区表 = 还编号(分区表, 编号)
+    存分区表()
+    void session.fromPartition(分区名).clearStorageData().catch(() => undefined)
+  }
   const 存最近 = (list: string[]): void => {
     最近列表 = list
     try {
@@ -821,7 +861,7 @@ async function 启动(): Promise<void> {
        * 它是独立分区（不是 defaultSession）、它有独立的 host、两个窗口的 host 不是同一个对象。
        * 只断言"能开两个窗口"是不够的：同一分区会让两个窗口看同一个项目（`protocol.handle` 后者覆盖前者）。
        */
-      多窗口: await (async (): Promise<{ 窗口数: number; 分区: string; 独立host: boolean; 第二窗口根: string | null } | null> => {
+      多窗口: await (async (): Promise<{ 窗口数: number; 分区: string; 独立host: boolean; 第二窗口根: string | null; 分区被复用: boolean } | null> => {
         try {
           // **开一个不同根的窗口**（`U-34` 审查：只开同根窗口证明不了「每窗口一个项目」）
           const 别处 = mkdtempSync(join(tmpdir(), 'daluo-smoke-win-'))
@@ -843,11 +883,34 @@ async function 启动(): Promise<void> {
               return null
             }
           })()
+          /**
+           * **分区编号会被复用**（`D-18` 技术债的真机证据）：把第二个窗口关掉、再开一个，
+           * 新窗口拿到的编号应当是刚还回去的那个（否则长期只开一两个窗口也会攒出 win-1..win-999）。
+           */
+          /**
+           * **关窗前把事实取完**：`BrowserWindow.close()` 之后 `webContents` 会被销毁，
+           * 再去读 `末.窗口.webContents.session` 会抛「Object has been destroyed」
+           * （第一版就这么写的 —— 真机冒烟当场炸，只是被外层 catch 吞成了 null）。
+           */
+          const 原序号 = 末.序号
+          const 是独立分区 = 末.窗口.webContents.session !== session.defaultSession
+          const 是独立host = 末.host !== 槽们[0]?.host
+          const 关前数 = 槽们.length
+          末.窗口.close()
+          // 等「槽表落回去」（`closed` + `dispose` 是异步的；不等就会撞上旧 handler 未 unhandle）
+          const 截止2 = Date.now() + 3000
+          while (Date.now() < 截止2 && 槽们.length >= 关前数) {
+            await new Promise((r) => setTimeout(r, 25))
+          }
+          await 开附加窗口(别处)
+          const 新末 = 槽们[槽们.length - 1]
+          const 分区被复用 = 新末 !== undefined && 新末.序号 === 原序号
           return {
             窗口数: BrowserWindow.getAllWindows().length,
-            分区: 末.窗口.webContents.session === session.defaultSession ? 'default' : 'own',
-            独立host: 末.host !== 槽们[0]?.host,
+            分区: 是独立分区 ? 'own' : 'default',
+            独立host: 是独立host,
             第二窗口根: 根,
+            分区被复用,
           }
         } catch {
           return null
