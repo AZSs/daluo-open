@@ -443,8 +443,10 @@ export class LlmClient {
     const primary = options.model ?? this.config.model
     // generation span 覆盖**整次调用**（含内部重试/fallback，与 `durationMs` 同口径）。
     const 生成 = this.遥测?.startGeneration({ model: primary, provider: this.config.protocol })
+    if (this.遥测?.capturesContent === true) 生成?.setInput(请求正文(messages))
     try {
       const 结果 = await this.withModelFallback(primary, (model) => this.completeOnce(messages, { ...options, model }, 生成))
+      if (this.遥测?.capturesContent === true) 生成?.setOutput(结果正文(结果))
       生成?.end({ status: 'ok', attributes: 生成属性(结果, primary) })
       return 结果
     } catch (error) {
@@ -497,6 +499,7 @@ export class LlmClient {
   ): Promise<LlmResponse> {
     const primary = options.model ?? this.config.model
     const 生成 = this.遥测?.startGeneration({ model: primary, provider: this.config.protocol })
+    if (this.遥测?.capturesContent === true) 生成?.setInput(请求正文(messages))
     let 已首包 = false
     const 原delta = options.onDelta
     const 带上首包 = 生成 === undefined
@@ -510,6 +513,7 @@ export class LlmClient {
         }
     try {
       const 结果 = await this.withModelFallback(primary, (model) => this.completeStreamOnce(messages, { ...带上首包, model }, 生成))
+      if (this.遥测?.capturesContent === true) 生成?.setOutput(结果正文(结果))
       生成?.end({ status: 'ok', attributes: 生成属性(结果, primary) })
       return 结果
     } catch (error) {
@@ -944,4 +948,27 @@ function 生成属性(结果: LlmResponse, 请求模型: string): Record<string,
     if (结果.usage.reasoningTokens !== undefined) attrs['gen_ai.usage.reasoning_tokens'] = 结果.usage.reasoningTokens
   }
   return attrs
+}
+
+
+/** 请求正文（仅在显式 captureContent 时调用；Span 侧再截断 16k）。 */
+function 请求正文(messages: readonly ChatMessage[]): string {
+  try {
+    return JSON.stringify(messages)
+  } catch {
+    return '[messages 无法序列化]'
+  }
+}
+
+/** 回复正文：有正文给正文；只调工具时给工具调用（否则 trace 里看不到模型要求了什么）。 */
+function 结果正文(结果: LlmResponse): string {
+  if (结果.content.trim() !== '') return 结果.content
+  if (结果.tool_calls !== undefined && 结果.tool_calls.length > 0) {
+    try {
+      return JSON.stringify(结果.tool_calls)
+    } catch {
+      return '[tool_calls 无法序列化]'
+    }
+  }
+  return 结果.reasoning ?? ''
 }

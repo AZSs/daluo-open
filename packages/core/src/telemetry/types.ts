@@ -43,6 +43,11 @@ export interface 遥测Span {
 
 /** `LlmClient` 只需要这一半（不把整个遥测塞进传输层）。 */
 export interface GenerationTelemetry {
+  /**
+   * 是否采集正文（`telemetry.json` 的 `captureContent` / `DALUO_OTEL_CAPTURE_CONTENT`）。
+   * 传输层据此决定**要不要序列化 messages/回复**——关闭时连 JSON.stringify 都不做（零开销）。
+   */
+  readonly capturesContent?: boolean
   startGeneration(info: { readonly model: string; readonly provider?: string }): 遥测Span
 }
 

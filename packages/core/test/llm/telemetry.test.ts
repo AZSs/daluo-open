@@ -12,12 +12,14 @@ interface 记录 {
   readonly provider?: string
   readonly events: string[]
   attrs: Record<string, 遥测值>
+  input?: string
+  output?: string
   end?: { status?: 'ok' | 'error'; message?: string; attributes?: Readonly<Record<string, 遥测值 | undefined>> }
 }
 
 interface 尝试记录 { readonly n: number; status?: 'ok' | 'error' }
 
-function 假遥测(): { telemetry: GenerationTelemetry; 记录s: 记录[]; 尝试s: 尝试记录[] } {
+function 假遥测(capture = false): { telemetry: GenerationTelemetry; 记录s: 记录[]; 尝试s: 尝试记录[] } {
   const 记录s: 记录[] = []
   const 尝试s: 尝试记录[] = []
   const 空 = (): 遥测Span => ({
@@ -26,14 +28,15 @@ function 假遥测(): { telemetry: GenerationTelemetry; 记录s: 记录[]; 尝�
     startAttempt: () => 空(), end: () => undefined,
   })
   const telemetry: GenerationTelemetry = {
+    capturesContent: capture,
     startGeneration: (info) => {
       const 记: 记录 = { model: info.model, ...(info.provider === undefined ? {} : { provider: info.provider }), events: [], attrs: {} }
       记录s.push(记)
       const span: 遥测Span = {
         setAttribute: (k, v) => { if (v !== undefined) 记.attrs[k] = v },
         setAttributes: (vals) => { for (const [k, v] of Object.entries(vals)) if (v !== undefined) 记.attrs[k] = v },
-        setInput: () => undefined,
-        setOutput: () => undefined,
+        setInput: (text) => { 记.input = text },
+        setOutput: (text) => { 记.output = text },
         markFirstToken: () => { 记.events.push('ttft') },
         markRetry: () => { 记.events.push('retry') },
         startAttempt: (n) => {
@@ -128,6 +131,22 @@ describe('[AC-3] LlmClient → generation span', () => {
     expect(记录s[0]!.end?.status).toBe('ok')
     // 每次尝试一个子 span：第 1 次失败、第 2 次成功
     expect(尝试s.map((a) => [a.n, a.status])).toEqual([[1, 'error'], [2, 'ok']])
+  })
+
+  it('[AC-7] ★ captureContent=true：generation 带请求 messages 与回复正文', async () => {
+    const { telemetry, 记录s } = 假遥测(true)
+    const llm = 客户端((async () => 普通响应()) as unknown as typeof fetch).withTelemetry(telemetry)
+    await llm.complete([{ role: 'user', content: '把这句话记下来' }])
+    expect(记录s[0]!.input).toContain('把这句话记下来')
+    expect(记录s[0]!.output).toBe('好')
+  })
+
+  it('[AC-7] ★ captureContent=false：不带正文（零开销路径）', async () => {
+    const { telemetry, 记录s } = 假遥测(false)
+    const llm = 客户端((async () => 普通响应()) as unknown as typeof fetch).withTelemetry(telemetry)
+    await llm.complete([{ role: 'user', content: 'secret' }])
+    expect(记录s[0]!.input).toBeUndefined()
+    expect(记录s[0]!.output).toBeUndefined()
   })
 
   it('★ 没有遥测：行为完全不变（零开销路径）', async () => {
