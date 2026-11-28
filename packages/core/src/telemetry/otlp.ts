@@ -49,7 +49,8 @@ export function telemetryConfigFromEnv(
   const pk = env.LANGFUSE_PUBLIC_KEY?.trim()
   const sk = env.LANGFUSE_SECRET_KEY?.trim()
   if (pk !== undefined && pk !== '' && sk !== undefined && sk !== '') {
-    const host = (env.LANGFUSE_HOST?.trim() || 'https://cloud.langfuse.com').replace(/\/+$/u, '')
+    // 官方 SDK 用 `LANGFUSE_BASE_URL`，本仓先写的是 `LANGFUSE_HOST`——两个都认（前者优先按官方名）。
+    const host = (env.LANGFUSE_HOST?.trim() || env.LANGFUSE_BASE_URL?.trim() || 'https://cloud.langfuse.com').replace(/\/+$/u, '')
     return {
       endpoint: `${host}/api/public/otel/v1/traces`,
       headers: {

@@ -84,6 +84,9 @@ describe('[AC-1] 遥测配置（默认关闭）', () => {
     expect(c.captureContent).toBe(false)
     const 自建 = telemetryConfigFromEnv({ LANGFUSE_PUBLIC_KEY: 'pk', LANGFUSE_SECRET_KEY: 'sk', LANGFUSE_HOST: 'https://lf.example.com/' })!
     expect(自建.endpoint).toBe('https://lf.example.com/api/public/otel/v1/traces')
+    // 官方 SDK 的变量名 `LANGFUSE_BASE_URL` 也认
+    const 官方名 = telemetryConfigFromEnv({ LANGFUSE_PUBLIC_KEY: 'pk', LANGFUSE_SECRET_KEY: 'sk', LANGFUSE_BASE_URL: 'https://us.cloud.langfuse.com' })!
+    expect(官方名.endpoint).toBe('https://us.cloud.langfuse.com/api/public/otel/v1/traces')
   })
 
   it('★ 标准 OTLP：base 端点补 /v1/traces；headers 解析；采样/正文开关', () => {
