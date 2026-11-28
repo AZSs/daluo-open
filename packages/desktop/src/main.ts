@@ -366,7 +366,13 @@ async function 启动(): Promise<void> {
   }
   const 刷新应用菜单 = (): void => {
     try {
-      Menu.setApplicationMenu(Menu.buildFromTemplate(构造菜单(动作, 最近列表, 远程清单.remotes) as Parameters<typeof Menu.buildFromTemplate>[0]))
+      Menu.setApplicationMenu(Menu.buildFromTemplate(构造菜单(
+        动作,
+        最近列表,
+        远程清单.remotes,
+        // **真实平台**（`D-21`）：菜单的加速键与文案按它分支（Windows 上 `Cmd+` 是 Super 键）
+        process.platform === 'win32' ? 'win32' : process.platform === 'linux' ? 'linux' : 'darwin',
+      ) as Parameters<typeof Menu.buildFromTemplate>[0]))
     } catch {
       // 菜单建不出来不该让应用起不来（此时仍有托盘与快捷键后的默认行为）
     }

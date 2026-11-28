@@ -48,6 +48,20 @@ export interface 菜单项 {
   submenu?: 菜单项[]
 }
 
+/** 壳跑在哪个平台（判据要能喂两种输入，所以是参数不是 `process.platform`）。 */
+export type 桌面平台 = 'darwin' | 'win32' | 'linux'
+
+/**
+ * **加速键**（`D-21` 平台化）：macOS 用 `Cmd`，其它平台必须是 `Ctrl`。
+ *
+ * 为什么不能一律写 `Cmd+`：Electron 里 `Cmd` 在 Windows/Linux 上映射的是 **Super（Windows 键）**，
+ * 不是 Ctrl —— 于是「Ctrl+N 开新窗口」在 Windows 上**根本按不出来**，而且不会报错。
+ * 这是纯函数判据能直接钉住的一类错（喂 `'win32'` 进去看前缀）。
+ */
+function 加速键(基础: string, 平台: 桌面平台): string {
+  return 平台 === 'darwin' ? `Cmd+${基础}` : `Ctrl+${基础}`
+}
+
 /** 标一下「这是我们自己的项，必须有 click」—— 判据据此遍历，不靠 label 猜。 */
 const 自定 = (label: string, click: () => void, accelerator?: string): 菜单项 =>
   ({ label, click, ...(accelerator !== undefined ? { accelerator } : {}) })
@@ -61,24 +75,31 @@ export function 构造菜单(
   最近项目: readonly string[] = [],
   /** 远程清单（`D-19`）：空时给一条不可点的占位，别整块消失。 */
   远程们: readonly { 名称: string }[] = [],
+  /** 平台（`D-21`）：决定加速键前缀与「Finder / 资源管理器」这类文案。 */
+  平台: 桌面平台 = 'darwin',
 ): 菜单项[] {
+  const 是mac = 平台 === 'darwin'
   return [
     {
       label: '大罗',
       submenu: [
         自定('关于大罗', 动作.关于),
-        自定('设置…', 动作.设置, 'Cmd+,'),
-        { role: 'hide' },
-        { role: 'hideOthers' },
-        { role: 'unhide' },
+        自定('设置…', 动作.设置, 加速键(',', 平台)),
+        /**
+         * **macOS 专属的三个角色**：`hide` / `hideOthers` / `unhide` 在 Windows 上没有对应动作
+         * （Windows 没有"隐藏应用"这个概念）。照旧塞进去在 Windows 上会出现**点了没反应**的菜单项。
+         */
+        ...(是mac
+          ? [{ role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }] as 菜单项[]
+          : []),
         { role: 'quit' },
       ],
     },
     {
       label: '文件',
       submenu: [
-        自定('新窗口', 动作.新窗口, 'Cmd+N'),
-        自定('打开工作目录…', 动作.打开工作目录, 'Cmd+O'),
+        自定('新窗口', 动作.新窗口, 加速键('N', 平台)),
+        自定('打开工作目录…', 动作.打开工作目录, 加速键('O', 平台)),
         {
           label: '最近项目',
           submenu: 最近项目.length === 0
@@ -95,10 +116,11 @@ export function 构造菜单(
             ? [{ label: '（在 remotes.json 里加一台）', enabled: false } as 菜单项]
             : 远程们.map((条) => ({ label: 条.名称, click: () => { 动作.连远程(条 as never) } })),
         },
-        自定('在 Finder 中显示项目', 动作.在Finder中显示, 'Alt+Cmd+R'),
+        // 文案也平台化：Windows 没有 Finder（照抄会让人去找一个不存在的程序）
+        自定(是mac ? '在 Finder 中显示项目' : '在资源管理器中显示项目', 动作.在Finder中显示, 是mac ? 'Alt+Cmd+R' : 'Ctrl+Alt+R'),
         { type: 'separator' },
         { role: 'close' },
-        自定('退出', 动作.退出, 'Cmd+Q'),
+        自定('退出', 动作.退出, 加速键('Q', 平台)),
       ],
     },
     {
@@ -116,14 +138,14 @@ export function 构造菜单(
     {
       label: '视图',
       submenu: [
-        自定('重新加载', 动作.重新加载, 'Cmd+R'),
-        自定('开发者工具', 动作.开发者工具, 'Alt+Cmd+I'),
+        自定('重新加载', 动作.重新加载, 加速键('R', 平台)),
+        自定('开发者工具', 动作.开发者工具, 是mac ? 'Alt+Cmd+I' : 'Ctrl+Shift+I'),
         { type: 'separator' },
-        自定('放大', 动作.放大, 'Cmd+Plus'),
-        自定('缩小', 动作.缩小, 'Cmd+-'),
-        自定('实际大小', 动作.实际大小, 'Cmd+0'),
+        自定('放大', 动作.放大, 加速键('Plus', 平台)),
+        自定('缩小', 动作.缩小, 加速键('-', 平台)),
+        自定('实际大小', 动作.实际大小, 加速键('0', 平台)),
         { type: 'separator' },
-        自定('切换全屏', 动作.全屏, 'Ctrl+Cmd+F'),
+        自定('切换全屏', 动作.全屏, 是mac ? 'Ctrl+Cmd+F' : 'F11'),
       ],
     },
   ]

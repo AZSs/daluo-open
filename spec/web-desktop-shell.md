@@ -78,6 +78,8 @@ Web 端已经能跑（React/Vite 产物由 `@daluo/server` 托管），但用户
 - AC-51：假设不给本地端口，则客户端必须**自己挑一个确定端口**再用 `-L`（`-L …:0` 由 ssh 挑、而 ssh **不回报**挑了哪个 ⇒ 客户端会去连不存在的地址）。
 - AC-52：假设 `remotes.json` 对组/其他用户可读（里面有明文 token），则**读之前必须报出来**（`过宽`），且不擅自改文件属性；文件不存在要能与"权限过宽"区分。
 - AC-53：假设跑远端自检，则**读到的工作区根等于本机 cwd 必须判失败**（说明请求打到了本机服务：隧道没建 / 端口指错）；参数不合法 ⇒ 退出码 **2**，链路失败 ⇒ **1**。
+- AC-54：假设平台是 `win32`，则菜单里**不允许出现任何 `Cmd+` 加速键**（Electron 把它映射到 Super 键，不是 Ctrl），且不出现 `hide`/`hideOthers`/`unhide` 三个 macOS 专属角色；`darwin` 仍用 `Cmd+`。
+- AC-55：假设打包目标与当前平台不同（如 macOS 上 `--target=win`），则**必须 fail loud** 并说清缺的是哪个运行时二进制、为什么不能用交叉下载糊过去。
 
 ## Solution（决策）
 
@@ -609,6 +611,34 @@ A 起的任务会把**命令文本**投进 B 的模型上下文 —— 而 `N-01
 2. 第二次换了目录但 root 仍被**设置里的「上次选的项目」**覆盖（优先级：显式目录 > 设置 > cwd）⇒
    必须 `daluo serve 3901 --cwd /tmp/remote-proj` 才算真隔离。
 **这两次都是「判据对、我的测试搭错了」** —— 如果判据只看 HTTP 200，两次都会绿。
+
+### `D-21` Windows 支持第一刀（2026-11-28）
+
+用户：「后续还是要支持 windows 的」。
+
+**先修两个"在 Windows 上必坏且不报错"的地方**：
+
+1. **加速键全是 `Cmd+`** —— Electron 里 `Cmd` 在 Windows/Linux 上映射的是 **Super（Windows 键）**，
+   不是 Ctrl。于是「Ctrl+N 开新窗口」在 Windows 上**按不出来**，而且没有任何报错。
+   现在 `加速键()` 按平台给前缀，判据直接喂 `'win32'` 看前缀（一个 `Cmd+` 都不许剩）。
+2. **三个 macOS 专属菜单角色**（`hide`/`hideOthers`/`unhide`）—— Windows 没有「隐藏应用」这回事，
+   照旧塞进去会出现**点了没反应**的项。现在只在 darwin 挂。「在 Finder 中显示」也按平台改文案。
+
+**打包目标加平台守卫**：`packDesktop(打包到)` 先判「这台机器能不能打这个目标」。
+Electron 运行时是**按平台分发**的二进制（`Electron.app` / `electron.exe`），
+我们的手工组装是「拷运行时 + 塞 app 资源」⇒ **跨平台组装需要交叉下载运行时，那是另一件事**（未做）。
+实测：macOS 上 `--pack --target=win` ⇒ `exit 1` 且原因写明「需要 electron.exe / 交叉下载未做」；
+mac 目标照旧 `exit 0` 出包。
+
+**沙箱缺口不用重做**：`SANDBOX_CHAINS.win32 = []` 早已有判据钉着可见文案
+（`sandbox-availability.test.ts` 的「win32 → none，且说明是缺口 + 有参照」）。
+这一项核实时**已有**，不是这次加的。
+
+**Windows 已知差异清单**（`WINDOWS_已知差异`，随产物一起说清）：
+未签名会被 SmartScreen 拦 · 没有 Dock 徽标 · 菜单栏在窗口内 · 无 OS 沙箱后端（会明确说明）·
+路径分隔符与 `app.getPath` 不同 · pty 依赖 node-pty 的 win32 prebuild。
+
+**还没做**：Windows 包的组装步骤（要在 Windows 真机上落地）、托盘 `.ico`、安装路径。
 
 ## 演进节（实测记录）
 
