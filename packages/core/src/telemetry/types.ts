@@ -27,6 +27,8 @@ export interface 遥测Span {
   setOutput(text: string): void
   /** 首次收到模型增量时调（generation 的 TTFT）。 */
   markFirstToken(): void
+  /** 传输层发生一次重试（generation 收尾落 `langfuse.observation.metadata.retries`）。 */
+  markRetry(): void
   end(info?: {
     readonly status?: 'ok' | 'error'
     readonly message?: string

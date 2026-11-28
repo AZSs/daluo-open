@@ -27,6 +27,7 @@ function 假遥测(): { telemetry: GenerationTelemetry; 记录s: 记录[] } {
         setInput: () => undefined,
         setOutput: () => undefined,
         markFirstToken: () => { 记.events.push('ttft') },
+        markRetry: () => { 记.events.push('retry') },
         end: (info) => { 记.events.push('end'); 记.end = info },
       }
       return span
@@ -92,6 +93,26 @@ describe('[AC-3] LlmClient → generation span', () => {
     await llm.complete([{ role: 'user', content: 'hi' }])
     expect(记录s[0]!.model).toBe('m2')
     expect(记录s[0]!.end?.attributes).toMatchObject({ 'gen_ai.response.model': 'm2' })
+  })
+
+  it('★ 重试计数：500 重试一次成功 ⇒ 生成 span 收到一次 markRetry', async () => {
+    let 次 = 0
+    const fetchMock = (async () => {
+      次 += 1
+      if (次 === 1) return new Response('boom', { status: 500 })
+      return 普通响应()
+    }) as unknown as typeof fetch
+    const { telemetry, 记录s } = 假遥测()
+    const llm = new LlmClient(
+      { baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' },
+      fetchMock,
+      undefined,
+      { maxRetries: 2, baseDelayMs: 1 },
+    ).withTelemetry(telemetry)
+    const r = await llm.complete([{ role: 'user', content: 'hi' }])
+    expect(r.content).toBe('好')
+    expect(记录s[0]!.events.filter((e) => e === 'retry')).toHaveLength(1)
+    expect(记录s[0]!.end?.status).toBe('ok')
   })
 
   it('★ 没有遥测：行为完全不变（零开销路径）', async () => {
