@@ -49,7 +49,7 @@ import { 遮蔽提示 } from './permission-panel.ts'
 import { modelChoices, type DeclaredProvider, type ModelChoice, type ModelChoices, type ModelTarget } from './models.ts'
 import { fileIndex } from './file-index.ts'
 import { createPromptBridge, type PromptBridge } from './prompt.ts'
-import { buildSession, runOpts, type Session } from './session.ts'
+import { buildSession, runOpts, 带遥测工具, 跑一轮, type Session } from './session.ts'
 import { resolveTheme, THEME_CHOICES, 主题名 } from './theme.ts'
 import { 标题序列, 标题文案, 清标题序列, 完成提示序列, 进度序列 } from './terminal-osc.ts'
 import { 压缩设置读数 } from '../compact-settings.ts'
@@ -64,7 +64,12 @@ export async function tuiOnce(prompt: string, cwd: string, 命令行关自动召
   const s = await buildSession(cwd, undefined, undefined, 命令行关自动召回)
   try {
     let model = emptyTui(`daluo TUI · model ${s.llm.model} · ${s.sessionId}`)
-    const result = await s.runner.run({
+    const 工具 = 带遥测工具(
+      s,
+      (e: ToolCallEvent) => { model = pushToolCall(model, e) },
+      (e: ToolResultEvent) => { model = resolveTool(model, e.toolCallId, e.ok, e.preview, 数据摘要(e.data)) },
+    )
+    const result = await 跑一轮(s, {
       prompt,
       sessionId: s.sessionId,
       logFile: s.logFile,
@@ -72,8 +77,8 @@ export async function tuiOnce(prompt: string, cwd: string, 命令行关自动召
       onModelDelta: () => undefined,
       // 工具进度（G2）：headless 这条路此前**不画工具行**（只有交互面板传了 onToolCall）—— 一次性运行的输出就是「它在干什么」的全部证据，少了这两条只剩「等一会儿 → 突然有回复」。
       // 推进**同一份模型**（`pushTool`），不往 stdout 侧写：输出仍然只从 `renderLines` 一处来。
-      onToolCall: (e) => { model = pushToolCall(model, e) },
-      onToolResult: (e) => { model = resolveTool(model, e.toolCallId, e.ok, e.preview, 数据摘要(e.data)) },
+      onToolCall: 工具.onToolCall,
+      onToolResult: 工具.onToolResult,
     })
     model.entries.push({ role: 'user', text: prompt }, { role: 'assistant', text: result.reply })
     return { reply: result.reply, output: renderLines(model).join('\n') }
@@ -81,6 +86,8 @@ export async function tuiOnce(prompt: string, cwd: string, 命令行关自动召
     收尾后台任务() // issue #48：一次性入口与 `run` 同一条纪律（它跑完就 `return`，进程靠事件循环退出）
     await s.assemblyClose()
     await s.decision.fiber.dispose()
+    await s.telemetry?.shutdown()
+    await s.telemetry?.shutdown()
   }
 }
 
@@ -379,13 +386,14 @@ export async function tuiChat(argv: string[]): Promise<void> {
   ): Promise<RunResult> => {
     // 压缩还在飞就先等它（见 `压缩中` 的注释：同一份日志不能有两个写者）
     if (压缩中 !== undefined) await 压缩中
+    const 工具遥测 = 带遥测工具(s, onToolCall, onToolResult)
     const signal = interrupt.beginTurn()
     // 刀20：这一轮开始就摆忙碌标题 + 让 tab 转起来（零宽序列，屏上的东西一个字不动）
     const 起跑 = Date.now()
     外提示(摆标题(true) + 进度序列('运行中'))
     let 失败 = false
     try {
-      const r = await s.runner.run({
+      const r = await 跑一轮(s, {
         // 增量**原样透传**（刀15）：正文与思维链同一条通道、`kind` 在载荷里——此前这里只放行
         // `text`，把 core 已经送到的思维链白丢了（「能力在、壳没接」）。
         prompt, sessionId: 当前.sessionId, logFile: 当前.logFile,
@@ -393,7 +401,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
         // 用户附的图（刀72）：引用进事件、字节在磁盘（`message/user.images`）
         ...(images === undefined || images.length === 0 ? {} : { images: [...images] }),
         // 工具进度（G2/刀3）：结构透传，由 screen 的 pushToolCall/resolveTool 落行并配对状态
-        onToolCall, onToolResult, ...(onAgentUsage !== undefined ? { onAgentUsage } : {}),
+        onToolCall: 工具遥测.onToolCall, onToolResult: 工具遥测.onToolResult, ...(onAgentUsage !== undefined ? { onAgentUsage } : {}),
       })
       /**
        * 金额（刀25 改口径）：core 给的 `r.cost` 是**这一轮**的（`BudgetState` 每次 `run()` 新建）——
@@ -814,6 +822,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
     try { unmount() } catch { /* ignore */ }
     await s.assemblyClose()
     await s.decision.fiber.dispose()
+    await s.telemetry?.shutdown()
   }
   disposeFn = dispose
   interrupt.attach() // Ctrl-C：回合中 → 中断；空闲 → dispose + 退出

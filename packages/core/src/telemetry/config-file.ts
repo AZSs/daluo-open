@@ -1,5 +1,6 @@
 /**
  * **遥测的用户级配置**（`D-26`，`spec/observability.md`）：`<configHome>/telemetry.json`。
+ * 放在 core：**CLI/TUI 与 server 共用同一份读取/映射**（两处各写一遍必然漂）。
  *
  * 为什么需要它：桌面端双击启动**拿不到 shell 环境变量**。只支持 env 的话，`LANGFUSE_*` 只有
  * 从终端起的 CLI/开发实例能配，用户正在用的 `/Applications/大罗.app` 永远上报不了。

@@ -29,6 +29,11 @@ export interface 遥测Span {
   markFirstToken(): void
   /** 传输层发生一次重试（generation 收尾落 `langfuse.observation.metadata.retries`）。 */
   markRetry(): void
+  /**
+   * 为**第 N 次尝试**开一个子 span（1=首次；重试=2..）。返回的子 span 在尝试结束/失败时 `end`，
+   * 重试的起止于是能在 Langfuse 里单独看到（generation 仍只记次数）。
+   */
+  startAttempt(attemptNo: number): 遥测Span
   end(info?: {
     readonly status?: 'ok' | 'error'
     readonly message?: string

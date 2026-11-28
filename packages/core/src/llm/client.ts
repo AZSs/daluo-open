@@ -793,7 +793,19 @@ export class LlmClient {
       retryAfterMs: (err) => (err instanceof LlmHttpError ? err.retryAfterMs : undefined),
       signal: options.signal, // 外部 abort（subagent stop）在退避 sleep 期间也打断（withRetry abort-aware sleep）
       onRetry: () => { 生成?.markRetry() },
-      attempt: () => this.fetchOnce(messages, options),
+      attempt: async (attemptNo) => {
+        // 每次尝试一个子 span（重试的起止可单独看）；流式下它止于**响应头**，整段流由 generation 覆盖。
+        const 尝试 = 生成?.startAttempt(attemptNo)
+        尝试?.setAttribute('gen_ai.request.model', options.model ?? this.config.model)
+        try {
+          const response = await this.fetchOnce(messages, options)
+          尝试?.end({ status: 'ok' })
+          return response
+        } catch (error) {
+          尝试?.end({ status: 'error', message: error instanceof Error ? error.message : String(error) })
+          throw error
+        }
+      },
     }
     return withRetry(retryOpts)
   }
