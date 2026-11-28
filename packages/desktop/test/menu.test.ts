@@ -133,3 +133,44 @@ interface 未知项 {
   自定义?: boolean
   submenu?: 未知项[]
 }
+
+/**
+ * **[AC-54] 菜单平台化（`D-21`）**：所有快捷键一律写 `Cmd+` 在 Windows 上是**真 bug** ——
+ * Electron 把 `Cmd` 映射到 Super（Windows 键），于是「Ctrl+N 开新窗口」按不出来且不报错。
+ * 判据喂两种平台，直接看前缀。
+ */
+describe('[AC-54] 菜单平台化：darwin 用 Cmd，其它用 Ctrl', () => {
+  const 收加速键 = (模板: readonly unknown[]): string[] => {
+    const 出: string[] = []
+    const 走 = (项们: readonly unknown[]): void => {
+      for (const 项 of 项们) {
+        const o = 项 as { accelerator?: string; submenu?: unknown[] }
+        if (typeof o.accelerator === 'string') 出.push(o.accelerator)
+        if (Array.isArray(o.submenu)) 走(o.submenu)
+      }
+    }
+    走(模板)
+    return 出
+  }
+
+  it('★ darwin：自定义项的快捷键都是 `Cmd+` 前缀（Finder 文案也在）', () => {
+    const 键 = 收加速键(构造菜单(动作, [], [], 'darwin'))
+    expect(键).toContain('Cmd+N')
+    expect(键).toContain('Cmd+O')
+    expect(键).toContain('Cmd+Q')
+    expect(JSON.stringify(构造菜单(动作, [], [], 'darwin'))).toContain('在 Finder 中显示项目')
+  })
+
+  it('★ win32：**一个 `Cmd+` 都不许有**（那是 Windows 键），且没有 macOS 专属角色', () => {
+    const 模板 = 构造菜单(动作, [], [], 'win32')
+    const 键 = 收加速键(模板)
+    expect(键.filter((k) => k.startsWith('Cmd+')), '★ `Cmd+` 在 Windows 上是 Super 键').toEqual([])
+    expect(键).toContain('Ctrl+N')
+    expect(键).toContain('Ctrl+O')
+    const 文 = JSON.stringify(模板)
+    for (const 禁 of ['"hide"', '"hideOthers"', '"unhide"']) {
+      expect(文, `★ Windows 上没有「隐藏应用」这回事：不该出现 ${禁}`).not.toContain(禁)
+    }
+    expect(文, '文案要换成资源管理器').toContain('在资源管理器中显示项目')
+  })
+})

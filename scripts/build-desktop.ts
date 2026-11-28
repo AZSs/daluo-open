@@ -14,6 +14,8 @@
  *   packages/desktop/dist/package.json
  */
 import { execFileSync, spawn } from 'node:child_process'
+
+import { WINDOWS_已知差异, 能打这个目标, type 打包目标 } from '../packages/desktop/src/packaging.ts'
 import { existsSync } from 'node:fs'
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
@@ -103,7 +105,20 @@ export async function buildDesktop(): Promise<void> {
  *
  * 改过 Resources 之后 Electron 自带的签名必然失效，所以最后做一次 ad-hoc 签名（`-`）。
  */
-export async function packDesktop(): Promise<void> {
+export async function packDesktop(打包到: 打包目标 = 'mac'): Promise<void> {
+  /**
+   * **先判「这台机器能不能打这个目标」**（`D-21`）：Electron 运行时是按平台分发的二进制，
+   * 跨平台组装需要交叉下载运行时（未做）。不判的话症状是「缺 Electron.app」这种说不清的错，
+   * 或者在 macOS 上误以为能出 Windows 包。
+   */
+  const 判 = 能打这个目标(打包到, process.platform === 'win32' ? 'win32' : process.platform === 'linux' ? 'linux' : 'darwin')
+  if (!判.ok) throw new Error(判.原因)
+  if (打包到 === 'win') {
+    throw new Error(
+      `Windows 打包尚未实现：判据（${判.产物}）与差异清单已就绪，组装步骤待 Windows 真机落地。\n` +
+      `已知差异：\n${WINDOWS_已知差异.map((l) => `  · ${l}`).join('\n')}`,
+    )
+  }
   const 模板 = join(仓根, 'node_modules', 'electron', 'dist', 'Electron.app')
   if (!existsSync(模板)) throw new Error(`缺 Electron.app：${模板}（先 npm install）`)
   const 发布 = join(桌面包, 'release')
@@ -153,8 +168,11 @@ const 直接跑 = process.argv[1] !== undefined && import.meta.url === pathToFil
 if (直接跑) {
   buildDesktop()
     .then(async () => {
+      const 目标参数 = process.argv.find((a) => a.startsWith('--target='))
+      const 目标值 = 目标参数?.slice('--target='.length) ?? 'mac'
+      if (目标值 !== 'mac' && 目标值 !== 'win') throw new Error(`--target 只认 mac / win，收到 ${目标值}`)
       if (process.argv.includes('--pack')) {
-        await packDesktop()
+        await packDesktop(目标值)
       } else if (process.argv.includes('--run')) {
         起窗口()
       }
