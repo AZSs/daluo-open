@@ -97,6 +97,7 @@
 | `D-19` | **D 远程 SSH/WSL**：远端跑完整 daluo server、本地只是客户端 | P1 | 大 | ✅ 2026-11-28 全部完成（隧道 + `/auth` + 清单菜单 + 端口自挑 + 权限校验 + 自检命令 + **真机端到端**：真 ssh 隧道读到 `/tmp/remote-proj`、桌面窗口标题 `remote-proj — 大罗`、错 token/错端口各自 fail loud）。**WSL 见 `D-21`** |
 | `D-20` | **引导输入当场校验**：粘错栏要当场说、不许保存后等 `serve` 报错 | P2 | 小 | ✅ 2026-11-28（用户真机现场：API Key 被粘进「API 地址」栏，直到 serve 才炸「非法值 DALUO_LLM_BASE_URL」；`onboarding-input.ts` 5 条 + 交互层 1 条判据；**红证 5/5**） |
 | `D-21` | **Windows 支持**（用户 2026-11-28 立项） | P1 | 大 | ⚙️ 第一刀完成：**加速键平台化**（`Cmd+` 在 Windows 上是 Super 键）· macOS 专属菜单角色按平台挂 · `packDesktop` 平台守卫（macOS 上 `--target=win` ⇒ **exit 1 且说清**）。**剩**：Windows 包组装步骤（需 Windows 真机）· 托盘 `.ico` · 安装路径 |
+| `D-22` | **评估：能否基于 OpenClaudeDesktop 重做桌面端** | P2 | 小 | ⛔ **否决**（2026-11-28 核查）：它是**把官方 Claude Desktop 的组件切出来重组**（`app/src/generated` 103MB / 4651 文件），MIT 只覆盖作者自己的胶水；再分发他人闭源应用的前端不是「参考实现」。且架构对不上（见章节） |
 | `U-22` | 皮肤设置分区整页白掉（渲染期未声明状态） | P0 | 小 | ✅ 2026-11-27（补 `useState` + 假 React 渲染判据，红证 `提示 is not defined`；`postmortem/0015`） |
 | `U-20` | 沙箱出网默认放行（`DALUO_SANDBOX_NETWORK=0` 关闭） | P0 | 小 | ✅ 2026-11-27（解析纯函数 + 三后端翻默认；真机 curl 200 / `=0` 000；文件边界不变） |
 
@@ -1629,6 +1630,38 @@ C/D 等用户拍板，但**地基可以先摸**——这轮做了一个一次性
 1. 不签名的情况下**必须**明说 SmartScreen 会拦（与 macOS 那条"网络安装"的诚实一致）；
 2. 沙箱缺口在 `doctor` / ask 文案里**可见**；
 3. 至少：`daluo serve` + 桌面窗口起得来 + 一个真回合（bash/powershell + 读写文件）。
+
+### `D-22` 基于 OpenClaudeDesktop 重做桌面端？⛔ 否决（2026-11-28 核查）
+
+**问题**：用户给出 <https://github.com/oleyyu/OpenClaudeDesktop.git>，问能否基于它重新开发桌面端。
+
+**查到的硬事实**（`git clone --depth 1` 后实测，仓库 370MB / 14420 文件）：
+
+| 项 | 事实 |
+|---|---|
+| 许可证 | 顶层 `LICENSE` 是 **MIT**（作者自己的胶水） |
+| 它是什么 | README 原话：「the components are **sliced out of the official app** by generators and run as they are, with a thin host layer that lets them drive other AI cores」 |
+| 切片规模 | `next-4.16336.0/app/src/generated` = **103MB / 4651 个文件**（生成产物，非可维护源码） |
+| 定位 | 「A 1:1 open-source recreation of **Claude Desktop**」——它复刻的是 Anthropic 的闭源应用 |
+| 目录结构 | `old-2.31226.0` / `new-2.42304.0` / `next-4.16336.0` 是**三个版本的解包产物**，不是一条源码线 |
+
+**否决理由（按分量排序）**：
+
+1. **法律**：MIT 只能给作者自己写的部分授权。`app/src/generated` 那 103MB 是**从 Anthropic 的闭源应用里切出来的代码**——
+   搬进 daluo 就是把别人的专有代码放进我们产品。这与「参考实现、自己写」是两件事：
+   我们的红线允许**复刻产品层的行为**，不允许**再分发别人的产物**。
+2. **架构对不上**：它的前提是「保留官方 UI，换内核适配器」。我们内核是自研 event-sourced + steps，
+   不是 CLI 包装；对不上的地方不在适配层，而在「UI 假设的会话/工具模型」。
+3. **它解决不了我们的缺口**：我们缺的是 Windows 产物、更新渠道、远程表单；
+   它提供的是「Claude Desktop 的 UI 复刻」，而我们的 Web UI 已经有 **36 个组件**且与内核同源。
+4. **维护面**：4651 个生成文件 + 每版都要重新切片，等于把上游的闭源变更变成我们的维护债。
+
+**能正当借鉴的（想法，不是代码）**：
+- 「薄宿主层 + 内核适配器」的分层 —— 我们已经用「`remote-host` 返回与本地 host **同形状**」做到了等价效果；
+- 它对「无 Claude 账号、直连各家 provider」的产品定位，与我们一致（我们本来就不依赖账号体系）。
+
+**如果将来真想要那套 UI**：可行的路是自己实现 + 只参考**行为**（截图/交互），不接触它的生成产物。
+
 
 ### 六项决定（2026-11-27 用户确认，开工前定）
 
