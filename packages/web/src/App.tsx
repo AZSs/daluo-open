@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { archiveSession, deleteSession, fetchSessions, forkSession, interruptSession, renameSession, setSessionLabels, setSessionOrder, switchWorkspace, type SessionGroupInfo, type SessionRow, type ThreadImageData } from './api.ts'
-import { sendPrompt } from './chatSendApi.ts'
+import { createSession, sendPrompt } from './chatSendApi.ts'
 import { 取桌面桥 } from './desktopBridge.ts'
 import { ackReminder, fetchReminders, type ReminderData } from './api.ts'
 import { 首个待提醒 } from './reminderBanner.ts'
@@ -351,9 +351,16 @@ export function App() {
     }
     setSendError(null)
     try {
-      const result = await sendPrompt(text, undefined, undefined, images, planMode)
+      /*
+       * **先建会话、立刻开标签**（`D-27`）：`/chat` 会阻塞到整轮结束才给 `logFile`，
+       * 照原来的写法，界面在跑完之前一直停在空态（用户看到"没反应"）。
+       */
+      const 新会话 = await createSession()
+      openSession(新会话.logFile, text.length > 24 ? `${text.slice(0, 24)}…` : text)
+      const result = await sendPrompt(text, 新会话.logFile, undefined, images, planMode)
       setRetry(null)
-      openSession(result.logFile, text.length > 24 ? `${text.slice(0, 24)}…` : text)
+      // 服务端可能给出与本地不同的名字（理论上同名）：以响应为准再对齐一次
+      if (result.logFile !== 新会话.logFile) openSession(result.logFile, text.length > 24 ? `${text.slice(0, 24)}…` : text)
       await reload()
     } catch (error) {
       setSendError(error instanceof Error ? error.message : String(error))
@@ -527,6 +534,21 @@ export function App() {
             onReanswer={reanswer}
             focusSeq={初始焦点}
             onTrajectory={() => { setView('trajectory') }}
+            /*
+             * **更多 / 分享**（`D-26`）：这两枚按钮之前是**空壳**（有图标、有 title、
+             * 点了什么都不发生）。现在：⋯ = 命令面板（复用 ⌘K 那套），↗ = 导出会话 JSONL。
+             */
+            onMore={() => { setPalette(true) }}
+            {...(activeName === null ? {} : {
+              onExport: () => {
+                // 用浏览器原生下载（服务端 `/sessions/export?session=<名字>` 已存在），
+                // 不在前端拼文件内容 —— 会话可能几百 MB，必须走流。
+                const a = document.createElement('a')
+                a.href = `/sessions/export?session=${encodeURIComponent(activeName)}`
+                a.rel = 'noopener'
+                a.click()
+              },
+            })}
             {...(activeName === null ? {} : { onSideChat: () => { setSideChatOpen(true) } })}
             onViewChanges={() => { setDockOpen(true); setChangesSignal((value) => value + 1) }}
             onOpenFile={(path, line) => {

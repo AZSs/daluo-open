@@ -188,10 +188,12 @@ describe('端点表接线（迁移进度闸）', () => {
      */
     const { routes, close } = await 内建路由表()
     try {
-      // **102 = 96 + 2 + 4**：
+      // **103 = 96 + 2 + 4 + 1**：
       //   + 2 `D-17` 读位（`GET/POST /read-position` —— 会话读位存服务端，跨载体跟着走）
       //   + 4 `D-16` 提醒（`GET/POST/DELETE /reminders` + `POST /reminders/ack` —— 到点只提醒、不自动跑）
-      expect(routes.length, '内建路由条数：加端点写明新增能力，删端点写明退役理由；拆文件不动它').toBe(102)
+      //   + 1 `D-27` 建空会话（`POST /sessions` —— /chat 阻塞到整轮结束才给 logFile，
+      //       有了它前端先建会话、立刻开标签，新会话的流式增量才接得上）
+      expect(routes.length, '内建路由条数：加端点写明新增能力，删端点写明退役理由；拆文件不动它').toBe(103)
     } finally {
       await close()
     }

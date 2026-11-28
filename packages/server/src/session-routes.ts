@@ -21,6 +21,7 @@ import { rm, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 
 import { EventLog, SETTING_UI_SESSION_ORDER, normalizeSessionOrder, withLogLock, 取读位, 写读位, 读位文件, 读读位, 记读位, 加提醒, 删提醒, 写提醒, 提醒文件, 读提醒, 确认提醒, 该提醒 } from '@daluo/core'
+import { ensureSession } from '@daluo/core/internal'
 import {
   LifecycleUserError,
   SessionLabelError,
@@ -61,6 +62,11 @@ export interface SessionRoutesDeps {
   readonly runningOf: SessionRunningOf
   /** 本进程正在写的会话日志（`/chat` 期间持有；按 logFile 索引）。 */
   readonly runningLogs: ReadonlyMap<string, EventLog>
+  /**
+   * 建一个新会话文件名（`D-27`：`POST /sessions` 用）。
+   * 与 `/chat` 用**同一个**函数（`server.ts:newLogFile`）——两处各造一套编号会撞名。
+   */
+  readonly newLogFile: (root: string, ts: number) => string
   /** 本进程的 ask 通道（有通道 = 这个会话正在跑）。 */
   readonly channels: ReadonlyMap<string, AskChannel>
   /** 把活动根补进工作区登记表（幂等；分组视图要先调它，才看得见"我正在这个项目里"）。 */
@@ -196,6 +202,29 @@ export function sessionRoutes(deps: SessionRoutesDeps): RouteDef[] {
         const 新表 = 记读位(表, 入.session, { seq: 入.seq, visible: 入.visible })
         await 写读位(路径, 新表)
         return json(200, { ok: true, position: 取读位(新表, 入.session) ?? null }, NOSNIFF)
+      },
+    },
+    {
+      /**
+       * **建一个空会话**（`D-27`）：`POST /sessions` ⇒ `{ logFile, sessionId }`。
+       *
+       * 为什么必须有：`POST /chat` 是**阻塞**的（`chat-routes.ts` 跑完整轮才 `return json`），
+       * 而新会话的 `logFile` 只有响应里才有 ⇒ 前端「从空态发一句话」必须**等整轮跑完**才能
+       * 建标签页（真实现场：Docker 里在跑、界面停在空态）。有了这个端点，前端可以先建会话、
+       * **立刻开标签**，再带着 `logFile` 发消息 —— 顺带 `/live` 增量也能按 logFile 接上。
+       */
+      method: 'POST',
+      path: '/sessions',
+      auth: 'any',
+      run: async () => {
+        const ts = Date.now()
+        const sessionId = `s-${ts}`
+        const logFile = deps.newLogFile(deps.root(), ts)
+        const log = await EventLog.restore(logFile, { onTruncated: () => undefined })
+        // 用**同一条**建会话规矩（`ensureSession`，幂等）：空日志只落一条 `session/created`，
+        // 不在这里另写一套「建会话」——两套写法迟早分叉。
+        await ensureSession(log, sessionId)
+        return json(200, { logFile: basename(logFile), sessionId })
       },
     },
     {
