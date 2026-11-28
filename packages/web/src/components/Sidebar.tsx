@@ -13,7 +13,6 @@ interface SidebarProps {
   readonly loadError: string | null
   readonly onNewChat: () => void
   /** 桌面独有：打开系统目录选择器选工作区（浏览器没有桌面桥 ⇒ 不传，按钮不出现）。 */
-  readonly onOpenFolder?: () => void
   /** 模块 20 补丁：跨工作区的会话点开时，把所在分组一并交给 App（自动切根再打开）。 */
   readonly onSelect: (row: SessionRow, group: SessionGroupInfo) => void
   readonly onRename: (row: SessionRow, title: string) => Promise<void>
@@ -79,7 +78,7 @@ const 排序选项: readonly (readonly [排序方式, string])[] = [['manual', '
 const 筛选选项: readonly (readonly [筛选方式, string])[] = [['active', '隐藏已归档'], ['all', '全部对话（显示已归档）'], ['archived', '仅显示已归档']]
 
 /** 左栏：品牌 + 新会话 + 搜索 + 按工作目录分组 + 行操作（重命名 / 置顶 / 复制链接 / 标签 / 归档 / 删除）+ 已归档区。 */
-export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onOpenFolder, onSelect, onRename, onDelete, onPin, onArchive, onLabels, onReload, onOpenSettings, onOpenSearchHit }: SidebarProps) {
+export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onSelect, onRename, onDelete, onPin, onArchive, onLabels, onReload, onOpenSettings, onOpenSearchHit }: SidebarProps) {
   const [query, setQuery] = useState('')
   /** 模块 22：跨工作区内容命中（标题过滤仍在本地；内容检索走 /search?all=1）。 */
   const [contentHits, setContentHits] = useState<readonly SearchHitData[]>([])
@@ -279,15 +278,6 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onO
         新会话
         <kbd>⌘N</kbd>
       </button>
-
-      {onOpenFolder !== undefined ? (
-        <button className="open-folder" data-dsh-part="open-folder" title="选择本机文件夹作为工作区（系统对话框）" onClick={onOpenFolder}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-          </svg>
-          打开文件夹…
-        </button>
-      ) : null}
 
       <div className="search-line" ref={viewMenuRef}>
               <div className={query === '' ? 'search' : 'search searching'}>
