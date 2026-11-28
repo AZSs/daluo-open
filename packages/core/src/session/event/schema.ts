@@ -8,13 +8,14 @@ import { PermissionOptionSchema } from './permission-schema.ts'
 // 2026-10-22 拆分（见账本 note）：骨架与纯遥测事件各成模块，本文件只做联合登记。
 import { BaseEventSchema } from './schema-base.ts'
 import { ContextReportSchema, PromptCacheBreakSchema } from './schema-telemetry.ts'
-
+import { RunAbortedSchema } from './schema-run.ts'
 // 2026-10-23 拆出（见 schema-assistant.ts 头注释）：content 块 / usage / assistant 三块自包含。
 // `import` 与 `export … from` **两条都要**：后者不进本文件作用域，而下面还有 `usage: LlmUsageSchema` 等内部使用。
 import { CompactionPruneSchema, ContentPartSchema, HookExecSchema, LlmUsageSchema, MessageAssistantSchema, SideCallAccounting, ToolBatchSchema, ToolIntentSchema } from './schema-assistant.ts'
 
 export { PermissionOptionSchema, PermissionRuleSchema } from './permission-schema.ts'
 export { ContextReportSchema, PromptCacheBreakSchema } from './schema-telemetry.ts'
+export { RunAbortedSchema } from './schema-run.ts'
 export { CompactionPruneSchema, ContentPartSchema, HookExecSchema, LlmUsageSchema, MessageAssistantSchema, SideCallAccounting, ToolBatchSchema, ToolIntentSchema } from './schema-assistant.ts'
 
 
@@ -1003,6 +1004,7 @@ export const SessionEvent = z.discriminatedUnion('type', [
   SessionLabelsSchema,
   CommandRunSchema,
   CommandDoneSchema,
+  RunAbortedSchema,
 ])
 
 /**
@@ -1059,7 +1061,6 @@ export type SessionArchived = z.infer<typeof SessionArchivedSchema>
 export type SessionLabels = z.infer<typeof SessionLabelsSchema>
 export type CommandRun = z.infer<typeof CommandRunSchema>
 export type CommandDone = z.infer<typeof CommandDoneSchema>
-
 /** type guard：text 内容块（判别谓词单一来源，fold/to-llm 复用，避免各处重复手写）。 */
 export function isTextPart(part: ContentPart): part is ContentPart & { type: 'text'; text: string } {
   return part.type === 'text'

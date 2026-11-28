@@ -63,6 +63,21 @@ describe('[AC-66] 进度行：运行时与收尾同位同高', () => {
     expect(html).not.toContain('class="working"')
   })
 
+  it('★ 终止态（`run/aborted`）：显示「已终止 · 应用退出」，**不**显示「已完成」', () => {
+    const 终止 = { ...视图(), aborted: { seq: 11, ts: '2026-11-28T10:00:09.000Z', reason: 'app-exit' as const } }
+    const html = renderToStaticMarkup(
+      createElement(Thread, {
+        view: 终止, loading: false, error: null, liveText: '', visible: 2,
+        onLoadEarlier: () => undefined, onRetry: () => undefined, onBack: () => undefined,
+        questions: [], expired: [], onAnswer: async () => undefined, busy: false,
+      }),
+    )
+    expect(html).toContain('data-progress="aborted"')
+    expect(html).toContain('已终止 · 应用退出')
+    expect(html, '★ 终止 ≠ 完成（不许盖「已完成」章）').not.toContain('已完成')
+    expect(html).not.toContain('思考中')
+  })
+
   it('★ 没有时间戳也算收尾（只写「已完成」）——不能因为没算出秒数就让整行消失、内容上跳', () => {
     const 无时刻 = { ...视图(), turns: [{ ...用户(5, ''), ts: undefined }, { ...助手(10, ''), ts: undefined }] } as ThreadData
     const html = renderToStaticMarkup(

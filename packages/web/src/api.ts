@@ -321,6 +321,11 @@ export interface ThreadData {
   readonly title?: string
   readonly model?: string
   readonly total: number
+  /**
+   * **终止态**（`run/aborted`，`D-24` 选 A）：应用退出时服务端补的终止记录；只在它是日志
+   * 最后一条时由服务端交付（之后又落了消息 = 这一轮继续了，不再是当前态）。
+   */
+  readonly aborted?: { readonly seq: number; readonly ts: string; readonly reason: 'app-exit' }
 }
 
 /** 会话页一份完整投影（`GET /thread`）。404 = 日志不存在（服务端不伪装成空会话）。 */
