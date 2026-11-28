@@ -80,6 +80,7 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
       'packages/core/test/telemetry/otlp.test.ts',
       'packages/core/test/llm/telemetry.test.ts',
       'packages/server/test/telemetry.test.ts',
+      'packages/cli/test/tui-telemetry.test.ts',
     ],
   },
   {

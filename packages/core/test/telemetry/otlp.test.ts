@@ -1,8 +1,12 @@
 import { createServer, type Server } from 'node:http'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { createOtlpTelemetry, createTelemetryFromEnv, telemetryConfigFromEnv } from '../../src/telemetry/otlp.ts'
+import { telemetryEnvFromFile } from '../../src/telemetry/config-file.ts'
 import type { OtlpTelemetryConfig } from '../../src/telemetry/otlp.ts'
 
 /**
@@ -89,6 +93,27 @@ describe('[AC-1] 遥测配置（默认关闭）', () => {
     expect(官方名.endpoint).toBe('https://us.cloud.langfuse.com/api/public/otel/v1/traces')
   })
 
+  it('★ 用户文件映射：keys / endpoint / headers / 采样 / 正文 / service；坏 JSON 归空', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-tfile-'))
+    try {
+      await writeFile(join(dir, 'telemetry.json'), JSON.stringify({
+        publicKey: 'pk-x', secretKey: 'sk-y', host: 'https://h.example',
+        endpoint: 'http://c/v1/traces', headers: { 'x-key': 'v' },
+        sampleRatio: 0.5, captureContent: true, serviceName: 'svc',
+      }))
+      const env = telemetryEnvFromFile(dir)
+      expect(env).toMatchObject({
+        LANGFUSE_PUBLIC_KEY: 'pk-x', LANGFUSE_SECRET_KEY: 'sk-y', LANGFUSE_HOST: 'https://h.example',
+        OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: 'http://c/v1/traces', OTEL_EXPORTER_OTLP_HEADERS: 'x-key=v',
+        DALUO_OTEL_SAMPLE_RATIO: '0.5', DALUO_OTEL_CAPTURE_CONTENT: '1', DALUO_OTEL_SERVICE_NAME: 'svc',
+      })
+      await writeFile(join(dir, 'telemetry.json'), '{坏 JSON')
+      expect(telemetryEnvFromFile(dir)).toEqual({})
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('★ 标准 OTLP：base 端点补 /v1/traces；headers 解析；采样/正文开关', () => {
     const c = telemetryConfigFromEnv({
       OTEL_EXPORTER_OTLP_ENDPOINT: 'http://collector:4318',
@@ -154,6 +179,61 @@ describe('[AC-2] OTLP 导出：父子关系 / TTFT / usage / 默认脱敏', () =
     await tele.flush()
     const gen = 取spans(stub.收件).find((s) => 属性(s, 'langfuse.observation.type') === 'generation')!
     expect(属性(gen, 'langfuse.observation.metadata.retries')).toBe('2')
+  })
+
+  it('★ 每次尝试一个子 span：重试起止可单独看（父=generation）', async () => {
+    const stub = await 起stub()
+    stubs.push(stub)
+    const tele = createOtlpTelemetry(配置(stub.url))
+    遥测们.push(tele)
+    await tele.run({ sessionId: 's' }, async () => {
+      const g = tele.startGeneration({ model: 'm' })
+      const a1 = g.startAttempt(1)
+      a1.end({ status: 'error', message: 'boom' })
+      const a2 = g.startAttempt(2)
+      a2.end({ status: 'ok' })
+      g.end({ status: 'ok' })
+    })
+    await tele.flush()
+    const spans = 取spans(stub.收件)
+    const gen = spans.find((s) => 属性(s, 'langfuse.observation.type') === 'generation')!
+    const tries = spans.filter((s) => String(s.name).startsWith('llm.attempt'))
+    expect(tries).toHaveLength(2)
+    for (const t of tries) expect(t.parentSpanId).toBe(gen.spanId)
+    const 一 = tries.find((t) => 属性(t, 'langfuse.observation.metadata.attempt') === '1')!
+    expect(一.status).toMatchObject({ code: 2 })
+    const 二 = tries.find((t) => 属性(t, 'langfuse.observation.metadata.attempt') === '2')!
+    expect(二.status).toMatchObject({ code: 1 })
+  })
+
+  it('★ 标准 OTLP 的头照原样发送（`OTEL_EXPORTER_OTLP_HEADERS`）', async () => {
+    const 头s: Record<string, string>[] = []
+    const server = createServer((req, res) => {
+      let body = ''
+      req.setEncoding('utf8')
+      req.on('data', (c: string) => { body += c })
+      req.on('end', () => {
+        头s.push({ ...(req.headers as Record<string, string>) })
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end('{}')
+      })
+    })
+    await new Promise<void>((r) => { server.listen(0, '127.0.0.1', () => { r() }) })
+    const url = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}/v1/traces`
+    try {
+      const tele = createOtlpTelemetry({
+        endpoint: url,
+        headers: { authorization: 'Bearer x', 'x-api-key': 'k' },
+        sampleRatio: 1, captureContent: false, serviceName: 'daluo', flushIntervalMs: 60_000,
+      })
+      遥测们.push(tele)
+      await tele.run({ sessionId: 's' }, async () => { const g = tele.startGeneration({ model: 'm' }); g.end({ status: 'ok' }) })
+      await tele.flush()
+      expect(头s[0]?.['x-api-key']).toBe('k')
+      expect(头s[0]?.authorization).toBe('Bearer x')
+    } finally {
+      await new Promise<void>((r) => { server.close(() => { r() }) })
+    }
   })
 
   it('★ 采样率 0 ⇒ 一个 span 都不发（仍正常跑 fn）', async () => {

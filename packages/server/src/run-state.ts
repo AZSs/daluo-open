@@ -6,9 +6,8 @@
  * 不被当作真相读写），而 `server.ts` 只该留「建一份 + 注入各路由」的接线。放在一起也让
  * 「关服务时要给在跑的会话补 `run/aborted`」与 run 注册表在同一处可读。
  */
-import { createTelemetryFromEnv, RunRegistry, type EventLog, type SessionEvent, type 遥测 } from '@daluo/core'
+import { createTelemetryFromEnv, RunRegistry, telemetryEnvFromFile, type EventLog, type SessionEvent, type 遥测 } from '@daluo/core'
 
-import { telemetryEnvFromFile } from './telemetry-config.ts'
 import { ToolActivity } from './tool-activity.ts'
 
 /**

@@ -29,6 +29,7 @@ export type { AssistantDelta, CompactionSummary, ContentPart, Goal, GoalSet, Mes
 
 // ── 遥测（OTLP/HTTP JSON；spec/observability.md，`D-26`）──
 export { createOtlpTelemetry, createTelemetryFromEnv, OtlpTelemetry, telemetryConfigFromEnv, type OtlpTelemetryConfig } from './telemetry/otlp.ts'
+export { telemetryEnvFromFile } from './telemetry/config-file.ts'
 export type { GenerationTelemetry, RunTraceInfo, ToolSpanInfo, 遥测, 遥测Span, 遥测值 } from './telemetry/types.ts'
 
 // ── 工作区 git 事实（spec/web-git.md） ──

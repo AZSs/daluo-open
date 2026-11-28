@@ -15,8 +15,16 @@ interface 记录 {
   end?: { status?: 'ok' | 'error'; message?: string; attributes?: Readonly<Record<string, 遥测值 | undefined>> }
 }
 
-function 假遥测(): { telemetry: GenerationTelemetry; 记录s: 记录[] } {
+interface 尝试记录 { readonly n: number; status?: 'ok' | 'error' }
+
+function 假遥测(): { telemetry: GenerationTelemetry; 记录s: 记录[]; 尝试s: 尝试记录[] } {
   const 记录s: 记录[] = []
+  const 尝试s: 尝试记录[] = []
+  const 空 = (): 遥测Span => ({
+    setAttribute: () => undefined, setAttributes: () => undefined, setInput: () => undefined,
+    setOutput: () => undefined, markFirstToken: () => undefined, markRetry: () => undefined,
+    startAttempt: () => 空(), end: () => undefined,
+  })
   const telemetry: GenerationTelemetry = {
     startGeneration: (info) => {
       const 记: 记录 = { model: info.model, ...(info.provider === undefined ? {} : { provider: info.provider }), events: [], attrs: {} }
@@ -28,12 +36,17 @@ function 假遥测(): { telemetry: GenerationTelemetry; 记录s: 记录[] } {
         setOutput: () => undefined,
         markFirstToken: () => { 记.events.push('ttft') },
         markRetry: () => { 记.events.push('retry') },
+        startAttempt: (n) => {
+          const 尝试: 尝试记录 = { n }
+          尝试s.push(尝试)
+          return { ...空(), end: (info) => { 尝试.status = info?.status ?? 'ok' } }
+        },
         end: (info) => { 记.events.push('end'); 记.end = info },
       }
       return span
     },
   }
-  return { telemetry, 记录s }
+  return { telemetry, 记录s, 尝试s }
 }
 
 const 客户端 = (fetchMock: typeof fetch): LlmClient =>
@@ -102,7 +115,7 @@ describe('[AC-3] LlmClient → generation span', () => {
       if (次 === 1) return new Response('boom', { status: 500 })
       return 普通响应()
     }) as unknown as typeof fetch
-    const { telemetry, 记录s } = 假遥测()
+    const { telemetry, 记录s, 尝试s } = 假遥测()
     const llm = new LlmClient(
       { baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' },
       fetchMock,
@@ -113,6 +126,8 @@ describe('[AC-3] LlmClient → generation span', () => {
     expect(r.content).toBe('好')
     expect(记录s[0]!.events.filter((e) => e === 'retry')).toHaveLength(1)
     expect(记录s[0]!.end?.status).toBe('ok')
+    // 每次尝试一个子 span：第 1 次失败、第 2 次成功
+    expect(尝试s.map((a) => [a.n, a.status])).toEqual([[1, 'error'], [2, 'ok']])
   })
 
   it('★ 没有遥测：行为完全不变（零开销路径）', async () => {

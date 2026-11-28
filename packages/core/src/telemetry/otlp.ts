@@ -126,6 +126,7 @@ const 空span: 遥测Span = {
   setOutput: () => undefined,
   markFirstToken: () => undefined,
   markRetry: () => undefined,
+  startAttempt: () => 空span,
   end: () => undefined,
 }
 
@@ -165,6 +166,22 @@ class Span implements 遥测Span {
   markRetry(): void {
     if (this.ended) return
     this.记录.retries = (this.记录.retries ?? 0) + 1
+  }
+
+  startAttempt(attemptNo: number): 遥测Span {
+    if (this.ended) return 空span
+    return new Span(this.遥测, {
+      traceId: this.记录.traceId,
+      spanId: randomBytes(8).toString('hex'),
+      parentSpanId: this.记录.spanId,
+      name: `llm.attempt #${String(attemptNo)}`,
+      kind: 1,
+      startMs: Date.now(),
+      attrs: {
+        'langfuse.observation.type': 'span',
+        'langfuse.observation.metadata.attempt': attemptNo,
+      },
+    })
   }
 
   end(info: { status?: 'ok' | 'error'; message?: string; attributes?: Readonly<Record<string, 遥测值 | undefined>> } = {}): void {

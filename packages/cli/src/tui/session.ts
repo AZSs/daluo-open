@@ -11,14 +11,14 @@
  */
 import { join } from 'node:path'
 import {
-  AgentRunner, EventLog, LlmClient, TokenEstimator,
-  type Context, type IgnoredEventInfo, type LlmConfig,
+  AgentRunner, EventLog, LlmClient, TokenEstimator, createTelemetryFromEnv, telemetryEnvFromFile,
+  type Context, type IgnoredEventInfo, type LlmConfig, type 遥测,
 } from '@daluo/core'
 import type { MemoryStores } from '@daluo/memory'
 // 引擎边界段（@daluo/memory，第 5 刀）：自动记忆提取的「怎么做」注入。
 import { autoExtractBoundary } from '@daluo/memory'
 import { createTeamAssembly } from '@daluo/team'
-import { interruptedCallsReport, 自动召回开着, type CloseInterruptedTurnResult } from '@daluo/core/internal'
+import { interruptedCallsReport, userConfigDir, 自动召回开着, type CloseInterruptedTurnResult } from '@daluo/core/internal'
 import { setupSession, createConfirmChannel, charsPerTokenOf } from '../cli-shared.ts'
 import { permissionModeOf } from '../permission-mode.ts'
 // 可读根的来源（刀71）：类型只在这里过一手，文案与结构在 `read-roots.ts`
@@ -33,6 +33,11 @@ export interface Session {
   resolveUnknownOutcome?: boolean
   runner: AgentRunner
   llm: LlmClient
+  /**
+   * 遥测（`D-26`，`spec/observability.md`）：CLI/TUI 与 server 共用同一份配置/语义。
+   * null = 没有配置（零开销）。run 包 trace、工具出入 span、退出时 shutdown。
+   */
+  telemetry: 遥测 | null
   /**
    * 这份会话**装配时**的 LLM 配置（连接 + 能力位）。`/model` 跨提供方切换时要按新家重算
    * （`withLlmConfig`）——只换 baseUrl 会把一家的视觉位/窗口带到另一家（刀53）。
@@ -203,10 +208,14 @@ export async function buildSession(
     : undefined
   const memorySession = { injected: new Set<string>(), used: 0 }
   const tokenEstimator = new TokenEstimator(1 / charsPerTokenOf(s.llmConfig)) // 初始密度来自配置声明（spec/token-meter.md）
+  // 遥测：环境变量 > `<configHome>/telemetry.json`（与 server 同一份实现；默认 null）。
+  const telemetry = createTelemetryFromEnv({ ...telemetryEnvFromFile(userConfigDir(process.env)), ...process.env })
+  const llm = telemetry === null ? s.llm : s.llm.withTelemetry(telemetry)
   return {
     projectDocsDisabled: s.projectDocsDisabled,
     runner: new AgentRunner(),
-    llm: s.llm,
+    llm,
+    telemetry,
     llmConfig: s.llmConfig,
     decision: s.decision,
     memory: s.memory,
@@ -300,5 +309,34 @@ export function runOpts(s: Session, memorySession: Session['memorySession']) {
     onIgnored: (info: IgnoredEventInfo) => process.stderr.write(
       `  ⚠ 会话日志含本版本不认识的事件（${info.type}，第 ${info.line} 行）——已跳过（它来自更新的版本）\n`,
     ),
+  }
+}
+
+
+/** 一次 run 包 trace（CLI/TUI 与 server 同一语义：run → generation/tool 子 span）。 */
+export function 跑一轮(
+  s: Session,
+  输入: Parameters<AgentRunner['run']>[0],
+): Promise<Awaited<ReturnType<AgentRunner['run']>>> {
+  return s.telemetry === null
+    ? s.runner.run(输入)
+    : s.telemetry.run({ sessionId: s.sessionId, logFile: s.logFile, model: s.llm.model }, () => s.runner.run(输入))
+}
+
+/** 把工具回调包上 tool span（调用方原有的 UI 更新照旧执行）。 */
+export function 带遥测工具<T extends { toolCallId: string; toolName: string }, R extends { toolCallId: string; ok: boolean }>(
+  s: Session,
+  onCall: (e: T) => void,
+  onResult: (e: R) => void,
+): { onToolCall: (e: T) => void; onToolResult: (e: R) => void } {
+  return {
+    onToolCall: (e) => {
+      s.telemetry?.startTool({ toolCallId: e.toolCallId, toolName: e.toolName })
+      onCall(e)
+    },
+    onToolResult: (e) => {
+      s.telemetry?.endTool(e.toolCallId, { status: e.ok ? 'ok' : 'error' })
+      onResult(e)
+    },
   }
 }
