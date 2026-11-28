@@ -110,6 +110,7 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
       'packages/web/test/systemNudge.test.ts',
       'packages/web/test/topBarHandlers.test.ts',
       'packages/web/test/toolState.test.ts',
+      'packages/web/test/emptySessionSend.test.ts',
       'packages/web/test/toolStateRow.test.ts',
       'packages/server/test/sessions-create.test.ts',
       'packages/server/test/tool-activity.test.ts',
