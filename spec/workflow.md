@@ -423,3 +423,20 @@ S1 的 CAS 只能兜「基于过期内容写」，静态可预知的冲突应提
 - `workflow.test.ts`：零事件 node ⇒ workflow/end `unverified`、下游 skipped、report status=unverified +
   `__evidence_unverified__`；空/缺失 logFile 同样 unverified；
 - `workflow-orchestrator.test.ts`：execute 返回 unverified ⇒ 依赖它的 node skipped。
+
+## 演进：改造总清单 S8 — 节点级重试 + 中断（2026-11-29）
+
+**要什么**：`nodes[].retries`（缺省 0，只重试 failed，不重试 skipped/unverified）；
+`WorkflowDeps.nodeSignal(nodeId)` 只停该 node，不污染 workflow 级 signal；report 带 `attempt`。
+
+**落法**：
+- `execute` 改为 `1..retries+1` 次循环：每次 `subagent/start` + 独立子日志文件名
+  （`${subagentId}#attempt-N`，sessionId 仍是原 `subagentId`）——**不复用同一个文件**，否则第二次
+  `EventLog.restore` 会把第一次的事件一起读进证据门/复现门。第一次沿用原文件名（兼容既有路径）。
+- `nodeSignal` 与 workflow 级 `signal` 用 `AbortSignal.any` 合并；node 级已中止 ⇒ 失败后**不再重试**。
+- report 每次尝试都落（`attempt` 1..N）；最终 `workflow/end` 只取最后一次状态。
+- 上限 `WORKFLOW_MAX_RETRIES = 10`（`validateWorkflow` + 注册表 schema 同步），防无限重试。
+
+**判据**（`workflow.test.ts`「节点级重试 + 中断」4 条）：retries=1 首次抛错 ⇒ 跑 2 次、report
+attempt 1 failed / 2 completed、end completed；unverified 不重试；nodeSignal 只停 b、a 照常；
+retries>10 fail loud。

@@ -37,6 +37,8 @@ export const WORKFLOW_MAX_CONCURRENCY = 8
  * 超长 id 会让 `EventLog` 抛 ENAMETOOLONG（节点 failed 而不是崩，但归因绕）。128 给文件名留足余量。
  */
 export const WORKFLOW_NODE_ID_MAX = 128
+/** 单 node 重试次数上限（S8）：重试是网络抖动/限流的兜底，不是无限循环的许可。 */
+export const WORKFLOW_MAX_RETRIES = 10
 
 /**
  * execute 注入：跑单个 node（workflow 工具注入 runSubagent）。返回 failed 而非抛错（fatal/non-fatal 分离）。
@@ -154,6 +156,9 @@ export function validateWorkflow(spec: WorkflowSpec): { ok: true; spec: Workflow
      */
     if (n.id === '__proto__') {
       return { ok: false, error: "workflow: node id 不可为 '__proto__'（会命中对象原型，DAG 事件无法保真落盘）——换个名字" }
+    }
+    if (n.retries !== undefined && n.retries > WORKFLOW_MAX_RETRIES) {
+      return { ok: false, error: `workflow: node '${n.id}' 的 retries ${String(n.retries)} 超上限 ${WORKFLOW_MAX_RETRIES}` }
     }
     if (n.id.length > WORKFLOW_NODE_ID_MAX) {
       return { ok: false, error: `workflow: node id 超长（${n.id.length} > ${WORKFLOW_NODE_ID_MAX}）——它要进子会话日志文件名` }

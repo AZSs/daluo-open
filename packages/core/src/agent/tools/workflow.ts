@@ -41,6 +41,11 @@ export interface WorkflowDeps {
    * 非法值（<1 / 非整数）由 `runWorkflow` fail loud，工具出口转 error 结果。
    */
   maxConcurrency?: number
+  /**
+   * **节点级中断**（S8）：按 nodeId 返回独立 signal（只停该 node，不污染 workflow 级 signal）。
+   * 缺省不传 = 只有 workflow 级 signal。
+   */
+  nodeSignal?: (nodeId: string) => AbortSignal | undefined
 }
 
 /** 从工具 input 解析 WorkflowSpec（dispatch 层 schema 已校验结构，这里做语义校验）。 */
@@ -394,11 +399,8 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
         parsed,
         async (node, { upstream }) => {
           const subagentId = `${workflowId}/${node.id}`
-          const attempt = 1 // S8 引入重试后 >1；先固定 1，让 report 结构一次加完（D2）
-          await deps.annotate({ type: 'subagent/start', subagentId, task: node.task })
           // 持久 session（对齐 subagent）：子会话真相保留可审计；subagentId 含 / 需 sanitize 成文件名
           mkdirSync(SUBAGENTS_DIR, { recursive: true })
-          const logFile = join(SUBAGENTS_DIR, nodeLogFileName(subagentId))
           /**
            * ⑤：`tools === undefined` = 没声明 ⇒ 继承全部；声明了 ⇒ 按**声明顺序**取（校验已保证每个名字
            * 都在本载体的工具面里）。不再用 `named.length > 0` 把「有没有声明」和「声明了非空」压成一条。
@@ -407,92 +409,113 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
           const tools = 声明工具 === undefined
             ? deps.subagentTools
             : [...new Set(声明工具)].flatMap((name) => (deps.subagentTools ?? []).filter((t) => t.name === name))
-          try {
-            const result = await deps.runSubagent({
-              // 依赖边是**数据管道**（`G5-18`）：把上游产出按声明顺序拼进下游 prompt（有上限、超了如实截断）
-              prompt: 下游提示(node.task, upstream),
-              // 中断传播（`G5-21`）：父 run 被叫停 ⇒ node 的子 run 也停（不然它会一路跑完）
-              ...(signal !== undefined ? { signal } : {}),
-              logFile,
-              tools,
-              sessionId: subagentId,
-              ...(node.model === undefined ? {} : { roleModel: node.model }),
-              // 来源（S-06；`spec/permission-provenance.md` 决策 2/3）：node 命中的 `ask` 由此标明
-              // 「哪个 workflow 的哪个 node、哪一次编排派的」。`kind` 是闭集里的 `workflow-node`
-              // （不是 `subagent`——node 的寻址与生命周期与一次性子代理不同）；
-              // `childSessionId` / `parentSessionId` 由 runner 那一层补全。
-              origin: {
-                kind: 'workflow-node',
-                agentId: subagentId, // = `${workflowId}/${node.id}`（与它的 sessionId 同值）
-                description: node.task,
-                ...(typeof input.toolCallId === 'string' && input.toolCallId !== '' ? { parentToolCallId: input.toolCallId } : {}),
-              },
-            })
-            /**
-             * 交付证据门（spec/workflow.md 演进节，G5-47）：worker 的「干完了」**不能只凭「那次 run 没抛错」**。
-             * 主控读完子会话事件，用完成门**同一张表**机械提取证据（evidence-gate.ts）。
-             *
-             * ⑥ 两处修正：①读的是 `RunOutput.logFile`（子 run **自报**的落点）而不是工具自己拼的那条路径——
-             * 注入方把日志写到别处时，读自拼路径会得到空日志、三道门同时失效；②空日志不再等于
-             * 「只读 node」（`nodeDeliveryVerdict` 会判 failed 并点名「没有任何事件」）。
-             */
-            // 空串/类型外的 undefined 不拿去 `EventLog.restore`（会先炸成不可读的 TypeError）——
-            // 退回工具自拼路径：读不到就按「零事件」failed，路径也在理由里点名（不假绿）。
-            const 证据日志 = typeof result.logFile === 'string' && result.logFile !== '' ? result.logFile : logFile
-            const 证据 = inspectNodeEvidence((await EventLog.restore(证据日志)).snapshot(), 证据日志, subagentId)
-            const 裁决 = nodeDeliveryVerdict(证据)
-            if (裁决.status === 'unverified') {
-              // D3：取不到证据是 unverified（已结算，但下游级联 skipped）；与 failed 的 report 可区分
+
+          /**
+           * S8：节点级重试 / 中断。
+           * - `retries` 只重试 **failed**（skipped 不会进 execute；unverified 是「取不到证据」，重试也不会有）；
+           * - 每次尝试用**独立子日志文件**（sessionId 仍是原 subagentId）：否则第二次 `restore` 会把第一次的
+           *   证据一起读进来，证据门/复现门全被污染；
+           * - `nodeSignal` 只影响本 node（与 workflow 级 signal 用 `AbortSignal.any` 合并）；已中断就**不再重试**。
+           */
+          const 最大尝试 = (node.retries ?? 0) + 1
+          const nodeSignal = deps.nodeSignal?.(node.id)
+
+          const 一次 = async (attempt: number, logFile: string): Promise<{ status: 'completed' | 'failed' | 'unverified'; result?: string }> => {
+            const 信号们 = [signal, nodeSignal].filter((x): x is AbortSignal => x !== undefined)
+            const 本node信号 = 信号们.length === 0 ? undefined : 信号们.length === 1 ? 信号们[0] : AbortSignal.any(信号们)
+            await deps.annotate({ type: 'subagent/start', subagentId, task: node.task })
+            try {
+              const result = await deps.runSubagent({
+                // 依赖边是**数据管道**（`G5-18`）：把上游产出按声明顺序拼进下游 prompt（有上限、超了如实截断）
+                prompt: 下游提示(node.task, upstream),
+                // 中断传播（`G5-21`）：父 run 被叫停 / 本 node 被单独叫停 ⇒ node 的子 run 也停
+                ...(本node信号 !== undefined ? { signal: 本node信号 } : {}),
+                logFile,
+                tools,
+                sessionId: subagentId,
+                ...(node.model === undefined ? {} : { roleModel: node.model }),
+                // 来源（S-06；`spec/permission-provenance.md` 决策 2/3）：node 命中的 `ask` 由此标明
+                // 「哪个 workflow 的哪个 node、哪一次编排派的」。`kind` 是闭集里的 `workflow-node`
+                // （不是 `subagent`——node 的寻址与生命周期与一次性子代理不同）；
+                // `childSessionId` / `parentSessionId` 由 runner 那一层补全。
+                origin: {
+                  kind: 'workflow-node',
+                  agentId: subagentId, // = `${workflowId}/${node.id}`（与它的 sessionId 同值）
+                  description: node.task,
+                  ...(typeof input.toolCallId === 'string' && input.toolCallId !== '' ? { parentToolCallId: input.toolCallId } : {}),
+                },
+              })
+              /**
+               * 交付证据门（spec/workflow.md 演进节，G5-47）：worker 的「干完了」**不能只凭「那次 run 没抛错」**。
+               * ⑥ 两处修正：读 `RunOutput.logFile`（子 run 自报落点）；空日志不再等于「只读 node」。
+               * S11/D3：取不到证据判 unverified（已结算，下游级联 skipped）。
+               */
+              const 证据日志 = typeof result.logFile === 'string' && result.logFile !== '' ? result.logFile : logFile
+              const 证据 = inspectNodeEvidence((await EventLog.restore(证据日志)).snapshot(), 证据日志, subagentId)
+              const 裁决 = nodeDeliveryVerdict(证据)
+              if (裁决.status === 'unverified') {
+                await deps.annotate({
+                  type: 'subagent/report', subagentId, result: `__evidence_unverified__: ${裁决.reason}`,
+                  status: 'unverified', attempt,
+                })
+                return { status: 'unverified' as const, result: 裁决.reason }
+              }
+              if (裁决.status === 'failed') {
+                // 与旁边既有的 `__subagent_error__:` 同形：标记可机械识别，回放看得出「为什么这是 failed」。
+                await deps.annotate({
+                  type: 'subagent/report', subagentId, result: `__evidence_missing__: ${裁决.reason}`,
+                  status: 'failed', failureKind: 'evidence-missing', attempt,
+                })
+                return { status: 'failed' as const, result: 裁决.reason }
+              }
+              // 交付复现门（spec/workflow.md 演进「node 交付复现门」，G5-47 第三件）：证据门证明「worker 自己
+              // 跑过并通过」，主控拿 worker 自报的那条命令**亲手再跑一遍**。不可复现 ⇒ failed，下游级联 skipped。
+              const 复现 = await recheckNodeDelivery({ evidence: 证据, ...(runCommand === undefined ? {} : { runCommand }) })
+              if (复现.status !== 'not-run') {
+                复现记录.push({
+                  nodeId: node.id,
+                  command: 复现.command,
+                  ok: 复现.status === 'reproduced',
+                  ...(复现.status === 'failed' ? { detail: 复现.reason } : {}),
+                })
+              }
+              if (复现.status === 'failed') {
+                await deps.annotate({
+                  type: 'subagent/report', subagentId, result: `__verify_not_reproduced__: ${复现.reason}`,
+                  status: 'failed', failureKind: 'verify-not-reproduced', attempt,
+                })
+                return { status: 'failed' as const, result: 复现.reason }
+              }
               await deps.annotate({
-                type: 'subagent/report', subagentId, result: `__evidence_unverified__: ${裁决.reason}`,
-                status: 'unverified', attempt,
+                type: 'subagent/report', subagentId, result: result.reply, status: 'completed', attempt,
+                ...(result.usage === undefined ? {} : { usage: result.usage }),
+                ...(result.cost === undefined ? {} : { cost: result.cost }),
               })
-              return { status: 'unverified' as const, result: 裁决.reason }
-            }
-            if (裁决.status === 'failed') {
-              // 与旁边既有的 `__subagent_error__:` 同形：标记可机械识别，回放看得出「为什么这是 failed」。
-              // 此处**不做修复**（有界重派是另一片）：failed 交给主控，由它决定重派还是改计划。
+              return { status: 'completed' as const, result: result.reply }
+            } catch (error) {
+              const message = error instanceof Error ? error.message : String(error)
               await deps.annotate({
-                type: 'subagent/report', subagentId, result: `__evidence_missing__: ${裁决.reason}`,
-                status: 'failed', failureKind: 'evidence-missing', attempt,
+                type: 'subagent/report', subagentId, result: `__subagent_error__: ${message}`,
+                status: 'failed', failureKind: 'subagent-error', attempt,
               })
-              return { status: 'failed' as const, result: 裁决.reason }
+              return { status: 'failed' as const, result: message }
             }
-            // 交付复现门（spec/workflow.md 演进「node 交付复现门」，G5-47 第三件）：证据门证明了「worker 自己
-            // **跑过并通过**」，但那条通过**可不可复现**没人核——主控在这里拿 worker 自报的那条命令**亲手再跑一遍**
-            // （命令与「该不该跑」都来自上面那份证据，零新增提取；执行器是既有 bash 工具，与波间门**同一份**）。
-            // 挂在 **node 粒度** ⇒ 顺带覆盖波间门够不到的**末波**。不可复现 ⇒ 本 node failed，下游自动级联 skipped。
-            const 复现 = await recheckNodeDelivery({ evidence: 证据, ...(runCommand === undefined ? {} : { runCommand }) })
-            if (复现.status !== 'not-run') {
-              复现记录.push({
-                nodeId: node.id,
-                command: 复现.command,
-                ok: 复现.status === 'reproduced',
-                ...(复现.status === 'failed' ? { detail: 复现.reason } : {}),
-              })
-            }
-            if (复现.status === 'failed') {
-              // 与相邻两个前缀同形：可机械识别「为什么这是 failed」。同样**不做修复**（有界重派是另一片）。
-              await deps.annotate({
-                type: 'subagent/report', subagentId, result: `__verify_not_reproduced__: ${复现.reason}`,
-                status: 'failed', failureKind: 'verify-not-reproduced', attempt,
-              })
-              return { status: 'failed' as const, result: 复现.reason }
-            }
-            await deps.annotate({
-              type: 'subagent/report', subagentId, result: result.reply, status: 'completed', attempt,
-              ...(result.usage === undefined ? {} : { usage: result.usage }),
-              ...(result.cost === undefined ? {} : { cost: result.cost }),
-            })
-            return { status: 'completed' as const, result: result.reply }
-          } catch (error) {
-            const message = error instanceof Error ? error.message : String(error)
-            await deps.annotate({
-              type: 'subagent/report', subagentId, result: `__subagent_error__: ${message}`,
-              status: 'failed', failureKind: 'subagent-error', attempt,
-            })
-            return { status: 'failed' as const, result: message }
           }
+
+          let 最后: { status: 'completed' | 'failed' | 'unverified'; result?: string } = { status: 'failed', result: '未执行' }
+          for (let attempt = 1; attempt <= 最大尝试; attempt += 1) {
+            // 第一次沿用原文件名；重试用独立文件（防上一次的事件污染证据门）
+            const logFile = join(SUBAGENTS_DIR, nodeLogFileName(attempt === 1 ? subagentId : `${subagentId}#attempt-${attempt}`))
+            最后 = await 一次(attempt, logFile)
+            if (最后.status === 'failed' && attempt < 最大尝试) {
+              if (nodeSignal?.aborted === true) {
+                return { status: 'failed' as const, result: `${最后.result ?? ''}（node 被单独中断，不再重试）` }
+              }
+              continue
+            }
+            break
+          }
+          return 最后
         },
         // 中断传播（`G5-21`）：编排是最长的工具调用 —— 父 run 停了，未开跑的 node 不再派出去
         {

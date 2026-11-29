@@ -21,7 +21,7 @@ import { z } from 'zod'
 import { WorkflowNodeSchema, type WorkflowNode } from '../../session/event/schema.ts'
 import { projectWorkflowsFile } from '../../session/project-paths.ts'
 import { appendEventLine, loadEventLinesRepairing } from '../../session/storage/log-io.ts'
-import { compareNodeIds, validateWorkflow, WORKFLOW_MAX_NODES, type WorkflowSpec } from './orchestrator.ts'
+import { compareNodeIds, validateWorkflow, WORKFLOW_MAX_NODES, WORKFLOW_MAX_RETRIES, type WorkflowSpec } from './orchestrator.ts'
 
 /** 流程名长度上限（模型可见的标识；过长名字在回显与列表里不可读）。 */
 export const WORKFLOW_DEF_NAME_MAX = 64
@@ -47,7 +47,7 @@ const RegisteredNodeSchema = WorkflowNodeSchema.extend({
   tools: z.array(z.string().trim().min(1, '工具名不能为空')).optional(),
   model: z.string().trim().min(1).optional(),
   writes: z.array(z.string().trim().min(1)).optional(),
-  retries: z.number().int().nonnegative().optional(),
+  retries: z.number().int().nonnegative().max(WORKFLOW_MAX_RETRIES).optional(),
 })
 
 /** 一条注册定义：名字 + DAG 纯数据（node 复用事件词汇表的同一份 schema 再收窄——类型单一来源）。 */
