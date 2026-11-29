@@ -499,6 +499,21 @@
       "fixed": 7,
       "verdict": "fixed",
       "evidence": "提问文件 .scratch/w-03-s12s14-adversarial.md（S12/S13/S14 复审，claude-code adv-s12s14，静态推演）。S13 无生产入口（已接 RunInput.resumeWorkflow + CLI flag + 续跑结果自日志）· resume 不闭合（已校验依赖全 completed）· completed 无 result（seed 跳过）。S14 resumeFrom 误入 runSubagent 入参（已删）· 父 messageInbox 共享会抢 steer（已删透传）· cwd per-node worktree 说法不实（spec 改「继承会话 cwd」）。S12 waves 无消费方（trace-tree attrs.waves）· 判据补 diamond。其余边界见文件"
+    },
+    {
+      "id": "W-03-bounds",
+      "date": "2026-11-29",
+      "scope": [
+        "packages/core/src/agent/workflow/evidence-gate.ts",
+        "packages/core/src/agent/workflow/orchestrator.ts",
+        "packages/core/src/agent/tools/workflow.ts",
+        "spec/workflow.md"
+      ],
+      "rounds": 1,
+      "findings": 11,
+      "fixed": 7,
+      "verdict": "fixed",
+      "evidence": "提问文件 .scratch/w-03-bounds-adversarial.md（四个已知边界收口复审，claude-code adv-bounds，静态推演）。B1 spec 旧文与新节矛盾（已回改）；B2 末波门整批连坐（改为按命令归属，补一红一绿判据）；B3 resume node 被末波门误翻红（本次执行集合过滤，补判据）；N1 hasActivity 收紧并如实记收益；N2 verification-missing 例外补判据；N3 fatal catch 扩到 resumeFrom/末波门（补判据）；N5 wave 编号、N6 abort 守卫已修；N4 in-flight sibling、N7 非验证形状命令记边界"
     }
   ]
 }

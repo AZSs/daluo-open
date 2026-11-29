@@ -50,8 +50,9 @@ export interface NodeEvidence {
    */
   stopReason?: string
   /**
-   * 日志里是否有**实质事件**（除 `session/created` 外至少一条）。真实子 run 一开始就落
+   * 日志里是否有**实质事件**（message/user、message/assistant 或 tool/*）。真实子 run 一开始就落
    * `session/created`，所以「零事件」判断不到「启动了但什么都没干」；该字段补这一档。
+   * 只算「用户消息/助手/工具」——`context/injected`、`plan/mode` 这类元事件不算干了活。
    */
   hasActivity: boolean
   /**
@@ -106,7 +107,7 @@ export function inspectNodeEvidence(
     : undefined
   return {
     eventCount: events.length,
-    hasActivity: events.some((e) => e.type !== 'session/created'),
+    hasActivity: events.some((e) => e.type === 'message/user' || e.type === 'message/assistant' || e.type.startsWith('tool/')),
     ...(logFile === undefined ? {} : { logFile }),
     ...(stopReason === undefined ? {} : { stopReason }),
     ...(sessionMismatch === undefined ? {} : { sessionMismatch }),

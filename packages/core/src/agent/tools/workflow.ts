@@ -439,6 +439,8 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
       const 门记录: WaveGateRecord[] = []
       /** 已被波间门评估过的 node（末波不评估，留下的 verify 在 run 之后做终态裁决）。 */
       const 已评估 = new Set<string>()
+      /** **本轮真的执行过**的 node（resume 播种的 completed 不算——它们的 verify 不在本轮重跑）。 */
+      const 本次执行 = new Set<string>()
       const 复现记录 = new Map<string, RecheckRecord>()
       const nodeById = new Map(parsed.nodes.map((n) => [n.id, n]))
       const gateOpts =
@@ -465,9 +467,9 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
               },
             }
 
-      const resumeFrom = deps.resumeFrom === undefined ? undefined : await deps.resumeFrom()
-      let results: WorkflowResults
+      let results: WorkflowResults = Object.create(null) as WorkflowResults
       try {
+        const resumeFrom = deps.resumeFrom === undefined ? undefined : await deps.resumeFrom()
         results = await runWorkflow(
         parsed,
         async (node, { upstream }) => {
@@ -494,6 +496,7 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
           const nodeSignal = deps.nodeSignal?.(node.id)
 
           const 一次 = async (attempt: number, logFile: string): Promise<{ status: 'completed' | 'failed' | 'unverified'; result?: string }> => {
+            本次执行.add(node.id)
             const 信号们 = [signal, nodeSignal].filter((x): x is AbortSignal => x !== undefined)
             const 本node信号 = 信号们.length === 0 ? undefined : 信号们.length === 1 ? 信号们[0] : AbortSignal.any(信号们)
             await deps.annotate({ type: 'subagent/start', subagentId, task: node.task })
@@ -614,37 +617,47 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
             ...(resumeFrom === undefined ? {} : { resumeFrom }),
           },
         )
-      } catch (error) {
-        // ③ 致命错也收尾：补 workflow/end（不再留「有 start 无 end」的半截轨迹），然后把原错上抛给工具出口
-        if (error instanceof WorkflowFatalError) {
-          try {
-            await deps.annotate({ type: 'workflow/end', workflowId, results: 结果条目(error.partial) })
-          } catch {
-            // 收尾失败不遮原始致命错
-          }
-        }
-        throw error
-      }
 
       /**
        * **末波 verify 的终态裁决**（边界②）：`runWorkflow` 的波间门只在「还有未跑 node」时评估，
        * 所以末波（以及**平铺 DAG** = 只有一波）声明的 `verify` 一次都不会跑。这里在 run 之后对
-       * 「声明了 verify 但从未被门评估」且已 completed 的 node 补跑一次：
+       * 「本轮真执行过、声明 verify、从未被门评估、且 completed」的 node 补跑一次：
        * - 通过 ⇒ 只留痕；
-       * - 不过 ⇒ 把这些 node 判 `failed`（没有下一波可拦，只能对终态做裁决）。
-       * 没有 runCommand（装配方未给执行器）⇒ 门本就不跑，这里也不跑。
+       * - 不过 ⇒ **按命令归属**只把声明失败命令的 node 判 failed（不整波连坐）。
+       * 没有 runCommand ⇒ 门本就不跑；父 run 已中止也不跑；resume 播种的 node 不在 `本次执行`
+       * ⇒ 不重跑上一轮 verify（避免上游翻红、下游已跑完）。
        */
-      if (runCommand !== undefined) {
-        const 末波待验 = parsed.nodes.filter((n) => n.verify !== undefined && !已评估.has(n.id) && results[n.id]?.status === 'completed')
+      if (runCommand !== undefined && signal?.aborted !== true) {
+        const 末波待验 = parsed.nodes.filter((n) =>
+          n.verify !== undefined && 本次执行.has(n.id) && !已评估.has(n.id) && results[n.id]?.status === 'completed')
         if (末波待验.length > 0) {
           const commands = [...new Set(末波待验.map((n) => n.verify!))]
-          const record = await evaluateWaveGate({ wave: 门记录.length, commands, runCommand })
+          const record = await evaluateWaveGate({ wave: Math.max(0, waves.length - 1), commands, runCommand })
           门记录.push(record)
-          if (!record.passed) {
-            const 理由 = formatWaveGate(record).join('\n')
-            for (const n of 末波待验) results[n.id] = { status: 'failed', result: `末波波间门未通过：${理由}` }
+          const 失败命令 = new Set(
+            record.checks.filter((c) => c.status === 'failed' || (c.blocking === true && c.status !== 'passed')).map((c) => c.command),
+          )
+          for (const n of 末波待验) {
+            if (!失败命令.has(n.verify!)) continue
+            results[n.id] = { status: 'failed', result: `末波波间门未通过：${n.verify}` }
           }
         }
+      }
+      } catch (error) {
+        // ③ 收尾：start 之后任何 throw（fatal / resumeFrom / 末波门执行器）都补一条 workflow/end，
+        // 不再留半截轨迹；原始错误照旧上抛（G5-42 不吞）。
+        const message = error instanceof Error ? error.message : String(error)
+        const partial = error instanceof WorkflowFatalError
+          ? error.partial
+          : (Object.keys(results).length > 0
+              ? results
+              : (Object.fromEntries(parsed.nodes.map((n) => [n.id, { status: 'skipped' as const, result: `编排致命错误：${message}` }])) as WorkflowResults))
+        try {
+          await deps.annotate({ type: 'workflow/end', workflowId, results: 结果条目(partial) })
+        } catch {
+          // 收尾失败不遮原始错误
+        }
+        throw error
       }
 
       // results 按 nodeId 规范序（防子代理完成时序导致重放 diff 不稳）
