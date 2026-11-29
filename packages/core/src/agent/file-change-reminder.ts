@@ -126,7 +126,9 @@ function 渲染提醒(path: string, 片段: 变化片段结果 | undefined): str
 /** 刷新一个文件的外部改动基线（报过之后调用；保留窗口与 dirty 等其它字段）。 */
 function 刷新基线(state: FileState, path: string, 种子: FileStamp, mtimeMs: number, bytes: Uint8Array): FileStamp {
   const 内容 = 解码基线(bytes)
-  const 新: FileStamp = { ...种子, mtimeMs, contentHash: 字节指纹(bytes) }
+  // `size` 必须一起刷新：它是 S1 写前 CAS 的一级判据；只刷 mtime/hash 会让「提醒已把当前内容展示给
+  // 模型、它照着改」仍然被大小判据拒掉（file-change-reminder-runner 的真实用例抓到的）。
+  const 新: FileStamp = { ...种子, mtimeMs, size: bytes.byteLength, contentHash: 字节指纹(bytes) }
   if (内容 === undefined) delete 新.content
   else 新.content = 内容
   state.set(path, 新)
