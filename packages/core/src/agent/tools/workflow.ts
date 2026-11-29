@@ -26,7 +26,7 @@ import { EventLog } from '../../session/event-log.ts'
 import { WORKFLOW } from './names.ts'
 
 export interface WorkflowDeps {
-  runSubagent: (input: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; origin?: Omit<AskOrigin, 'childSessionId' | 'parentSessionId'> }) => Promise<RunOutput>
+  runSubagent: (input: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; roleModel?: string; origin?: Omit<AskOrigin, 'childSessionId' | 'parentSessionId'> }) => Promise<RunOutput>
   annotate: (event: EventBody) => Promise<void>
   subagentTools?: readonly Tool[]
   /** 主控侧**所有真跑命令的门共用的一份执行器**（spec/workflow.md 演进「波间门」+「复现门」）：
@@ -49,12 +49,12 @@ function parseSpec(input: Record<string, unknown>): WorkflowSpec | { error: stri
     if (!id) return { error: 'workflow: 每个 node 须有非空 id' }
     if (!task) return { error: `workflow: node '${id}' 须有非空 task` }
     /**
-     * `tools` 的**三态**必须保住（⑤）：`undefined` = 没声明（继承全部）；`[]` = 显式零工具（不可执行，
-     * 由 `校验节点工具声明` fail loud）；`[名字...]` = 子集。此前「非空才写入」把前两态压成一态，
-     * 于是 `tools: []` 静默变成「继承全部」。
+     * `tools` 的**三态**（S3 / D4）：`undefined` = 没声明（继承全部）；`[]` = 显式零工具（**合法**：
+     * 只读/纯推理任务）；`[名字...]` = 子集。此前「非空才写入」把前两态压成一态，`tools: []`
+     * 会静默放大成「继承全部」。
      */
     let tools: string[] | undefined
-    if (n?.tools !== undefined) {
+    if (Object.hasOwn(n, 'tools')) {
       if (!Array.isArray(n.tools)) return { error: `workflow: node '${id}' 的 tools 须为字符串数组` }
       tools = []
       for (const t of n.tools) {
@@ -65,11 +65,38 @@ function parseSpec(input: Record<string, unknown>): WorkflowSpec | { error: stri
     }
     // 波间门的验证命令（spec/workflow.md 演进「波间门」）：可选；空白串按「没声明」处理（不当空命令去跑）
     const verify = typeof n?.verify === 'string' && n.verify.trim() !== '' ? n.verify.trim() : undefined
+    /** S3/D4：node 级模型（透传子 run 的 roleModel）。 */
+    let model: string | undefined
+    if (Object.hasOwn(n, 'model')) {
+      if (typeof n.model !== 'string' || n.model.trim() === '') return { error: `workflow: node '${id}' 的 model 须为非空字符串` }
+      model = n.model.trim()
+    }
+    /** S3/D4：该 node 会改的路径/目录 glob（S7 用来算写集冲突边）。 */
+    let writes: string[] | undefined
+    if (Object.hasOwn(n, 'writes')) {
+      if (!Array.isArray(n.writes)) return { error: `workflow: node '${id}' 的 writes 须为字符串数组` }
+      writes = []
+      for (const w of n.writes) {
+        if (typeof w !== 'string' || w.trim() === '') return { error: `workflow: node '${id}' 的 writes 含非字符串或空路径` }
+        writes.push(w.trim())
+      }
+    }
+    /** S3/D4：失败重试次数（S8 消费）；只重试 failed，不重试 skipped。 */
+    let retries: number | undefined
+    if (Object.hasOwn(n, 'retries')) {
+      if (typeof n.retries !== 'number' || !Number.isInteger(n.retries) || n.retries < 0) {
+        return { error: `workflow: node '${id}' 的 retries 须为 ≥ 0 的整数` }
+      }
+      retries = n.retries
+    }
     nodes.push({
       id,
       task,
       ...(tools === undefined ? {} : { tools }),
       ...(verify === undefined ? {} : { verify }),
+      ...(model === undefined ? {} : { model }),
+      ...(writes === undefined ? {} : { writes }),
+      ...(retries === undefined ? {} : { retries }),
     })
   }
   const rawDependsOn = input.dependsOn
@@ -108,11 +135,10 @@ function parseSpec(input: Record<string, unknown>): WorkflowSpec | { error: stri
 function 校验节点工具声明(nodes: WorkflowSpec['nodes'], subagentTools: readonly Tool[] | undefined): string | undefined {
   for (const node of nodes) {
     if (node.tools === undefined) continue
+    // 显式 `[]` = 零工具：不需要工具面也成立（S3 语义；旧实现把它当「不可执行」拒掉）
+    if (node.tools.length === 0) continue
     if (subagentTools === undefined) {
       return `workflow: 本载体未装配子代理工具面（deps.subagentTools 缺失）——node '${node.id}' 声明了 tools 无法解析；去掉 tools 或补装配`
-    }
-    if (node.tools.length === 0) {
-      return `workflow: node '${node.id}' 的 tools 声明为空数组（零工具不可执行）——要继承全部子代理工具就别声明该字段`
     }
     const 可用 = new Set(subagentTools.map((t) => t.name))
     const 未知名 = node.tools.filter((name) => !可用.has(name))
@@ -238,12 +264,19 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
             properties: {
               id: { type: 'string', description: '节点 ID（workflow 内唯一）' },
               task: { type: 'string', description: '节点任务描述' },
-              tools: { type: 'array', items: { type: 'string' }, description: '该节点可用工具名子集（缺省继承全部）' },
+              tools: { type: 'array', items: { type: 'string' }, description: '该节点可用工具名子集。缺省继承全部；显式 [] = 零工具（纯推理/只读任务）' },
               verify: {
                 type: 'string',
                 description:
                   '该节点的验证命令（形如测试/编译；波边界由主控真跑，不过则拦住下一波）。缺省不声明 ⇒ 该波不跑门',
               },
+              model: { type: 'string', description: '该节点使用的模型（透传子代理 roleModel）；缺省用子代理缺省模型' },
+              writes: {
+                type: 'array',
+                items: { type: 'string' },
+                description: '该节点会改的路径/目录 glob（写集相交的 node 会自动加依赖边，避免并发覆盖）',
+              },
+              retries: { type: 'integer', minimum: 0, description: '失败重试次数（缺省 0；只重试 failed，不重试 skipped）' },
             },
             required: ['id', 'task'],
           },
@@ -374,6 +407,7 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
               logFile,
               tools,
               sessionId: subagentId,
+              ...(node.model === undefined ? {} : { roleModel: node.model }),
               // 来源（S-06；`spec/permission-provenance.md` 决策 2/3）：node 命中的 `ask` 由此标明
               // 「哪个 workflow 的哪个 node、哪一次编排派的」。`kind` 是闭集里的 `workflow-node`
               // （不是 `subagent`——node 的寻址与生命周期与一次性子代理不同）；

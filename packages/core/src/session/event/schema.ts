@@ -7,12 +7,14 @@ import { z } from 'zod'
 import { PermissionOptionSchema } from './permission-schema.ts'
 // 2026-10-22 拆分（见账本 note）：骨架与纯遥测事件各成模块，本文件只做联合登记。
 import { BaseEventSchema } from './schema-base.ts'
+import { WorkflowEndSchema, WorkflowNodeSchema, WorkflowStartSchema } from './schema-workflow.ts'
 import { ContextReportSchema, PromptCacheBreakSchema } from './schema-telemetry.ts'
 import { RunAbortedSchema } from './schema-run.ts'
 // 2026-10-23 拆出（见 schema-assistant.ts 头注释）：content 块 / usage / assistant 三块自包含。
 // `import` 与 `export … from` **两条都要**：后者不进本文件作用域，而下面还有 `usage: LlmUsageSchema` 等内部使用。
 import { CompactionPruneSchema, ContentPartSchema, HookExecSchema, LlmUsageSchema, MessageAssistantSchema, SideCallAccounting, ToolBatchSchema, ToolIntentSchema } from './schema-assistant.ts'
 
+export { WorkflowEndSchema, WorkflowNodeSchema, WorkflowStartSchema } from './schema-workflow.ts'
 export { PermissionOptionSchema, PermissionRuleSchema } from './permission-schema.ts'
 export { ContextReportSchema, PromptCacheBreakSchema } from './schema-telemetry.ts'
 export { RunAbortedSchema } from './schema-run.ts'
@@ -427,41 +429,6 @@ export const GoalSetSchema = BaseEventSchema.extend({
   objective: z.string(),
   status: z.enum(['active', 'paused', 'completed', 'blocked']),
   criteria: z.string().optional(),
-})
-
-/**
- * workflow 节点（声明式 DAG 的 node——纯数据，非脚本）。tools 可选工具子集（缺省继承）。
- * `verify` 可选：该 node 的**验证命令**（spec/workflow.md 演进「波间门」）——波边界上由**主控自己**跑
- * （不是 worker 自报），不过就拦住下一波。缺省不声明 ⇒ 该波不跑门。
- * 类型单一来源：orchestrator 的 WorkflowSpec 复用本 schema 的 z.infer。
- */
-export const WorkflowNodeSchema = z.object({
-  id: z.string(),
-  task: z.string(),
-  tools: z.array(z.string()).optional(),
-  verify: z.string().optional(),
-})
-
-/**
- * workflow/start（演进加入，spec/workflow.md）：声明式 DAG 编排发起。
- * DAG 完整定义进日志——可回放重建编排结构（对齐 dsh agent-team「声明式任务 DAG + fold 回放」）。
- */
-export const WorkflowStartSchema = BaseEventSchema.extend({
-  type: z.literal('workflow/start'),
-  workflowId: z.string(),
-  nodes: z.array(WorkflowNodeSchema),
-  dependsOn: z.record(z.string(), z.array(z.string())),
-})
-
-/** workflow/end（演进加入，spec/workflow.md）：完整执行结果（含 skipped 的 node）。 */
-export const WorkflowEndSchema = BaseEventSchema.extend({
-  type: z.literal('workflow/end'),
-  workflowId: z.string(),
-  results: z.array(z.object({
-    nodeId: z.string(),
-    status: z.enum(['completed', 'failed', 'skipped']),
-    result: z.string().optional(),
-  })),
 })
 
 /**

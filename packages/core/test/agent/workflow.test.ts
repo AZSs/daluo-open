@@ -236,12 +236,12 @@ describe('node 工具声明（⑤：声明语义不静默）', () => {
     expect(received[0]?.map((t) => t.name)).toEqual(['bash', 'read_file'])
   })
 
-  it('声明空数组 ⇒ error（显式「零工具」不是「继承全部」，也不是空跑成功）', async () => {
-    const { tool, 事件类型 } = 装配([工具('read_file')])
+  it('声明空数组 ⇒ 零工具（合法：纯推理/只读任务；不放大成全部工具）', async () => {
+    const { tool, received, 事件类型 } = 装配([工具('read_file')])
     const out = await tool.run({ nodes: [{ id: 'a', task: 't', tools: [] }] })
-    expect(out.kind).toBe('error')
-    expect(out.kind === 'error' ? out.message : '').toContain('tools')
-    expect(事件类型, '校验失败不落任何编排事件（含 workflow/start）').toEqual([])
+    expect(out.kind).toBe('success')
+    expect(received[0], '子 run 真的拿到 0 个工具').toEqual([])
+    expect(事件类型).toContain('workflow/start')
   })
 
   it('声明了不存在的工具名 ⇒ error 点名（不静默 filter 成零工具空跑）', async () => {
@@ -264,6 +264,66 @@ describe('node 工具声明（⑤：声明语义不静默）', () => {
     expect(out.kind).toBe('error')
     expect(out.kind === 'error' ? out.message : '').toContain('subagentTools')
     expect(事件类型).toEqual([])
+  })
+})
+
+describe('node 声明面（S3/D4：model / writes / retries）', () => {
+  it('model 透传子 run 的 roleModel，并进 workflow/start', async () => {
+    const 收到: (string | undefined)[] = []
+    const events: EventBody[] = []
+    const tool = createWorkflowTool({
+      annotate: async (e: EventBody) => { events.push(e) },
+      subagentTools: [],
+      runSubagent: async ({ logFile, sessionId, roleModel }: { prompt: string; logFile: string; sessionId?: string; roleModel?: string }) => {
+        收到.push(roleModel)
+        await 写子会话日志(logFile, sessionId ?? 'child')
+        return { reply: 'ok', logFile, sessionId: sessionId ?? 'x' }
+      },
+    })
+    const out = await tool.run({ nodes: [{ id: 'a', task: 't', model: 'model-x' }] })
+    expect(out.kind).toBe('success')
+    expect(收到).toEqual(['model-x'])
+    const start = events.find((e) => e.type === 'workflow/start')
+    expect(start?.type === 'workflow/start' ? start.nodes[0]?.model : undefined).toBe('model-x')
+  })
+
+  it('writes/retries 原样进 workflow/start（S7/S8 的数据来源）', async () => {
+    const events: EventBody[] = []
+    const tool = createWorkflowTool({
+      annotate: async (e: EventBody) => { events.push(e) },
+      subagentTools: [],
+      runSubagent: async ({ logFile, sessionId }: { prompt: string; logFile: string; sessionId?: string }) => {
+        await 写子会话日志(logFile, sessionId ?? 'child')
+        return { reply: 'ok', logFile, sessionId: sessionId ?? 'x' }
+      },
+    })
+    const out = await tool.run({ nodes: [{ id: 'a', task: 't', writes: ['src/a.ts'], retries: 2 }] })
+    expect(out.kind).toBe('success')
+    const start = events.find((e) => e.type === 'workflow/start')
+    const node = start?.type === 'workflow/start' ? start.nodes[0] : undefined
+    expect(node?.writes).toEqual(['src/a.ts'])
+    expect(node?.retries).toBe(2)
+  })
+
+  it('非法 model / writes / retries ⇒ error，且不落任何编排事件', async () => {
+    const cases = [
+      { model: '' },
+      { model: 1 },
+      { writes: 'src/a.ts' },
+      { writes: [''] },
+      { retries: -1 },
+      { retries: 1.5 },
+      { retries: '2' },
+    ]
+    for (const extra of cases) {
+      const tool = createWorkflowTool({
+        annotate: async () => { throw new Error('不该落事件') },
+        subagentTools: [],
+        runSubagent: async () => { throw new Error('不该派子代理') },
+      })
+      const out = await tool.run({ nodes: [{ id: 'a', task: 't', ...extra }] })
+      expect(out.kind, JSON.stringify(extra)).toBe('error')
+    }
   })
 })
 

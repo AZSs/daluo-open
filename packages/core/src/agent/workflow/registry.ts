@@ -44,7 +44,10 @@ const RegisteredNodeSchema = WorkflowNodeSchema.extend({
    * `tools` 与内联路径**同一契约**（⑤续，2026-11-29 对抗审查）：`[]` 不可执行、名字前后空白
    * 会让「内联能跑、注册后跑不了」（内联 parseSpec 会 trim）。存储侧就归一，别把脏定义留给 run 期。
    */
-  tools: z.array(z.string().trim().min(1, '工具名不能为空')).min(1, 'tools 须为非空数组（要继承全部就别声明该字段）').optional(),
+  tools: z.array(z.string().trim().min(1, '工具名不能为空')).optional(),
+  model: z.string().trim().min(1).optional(),
+  writes: z.array(z.string().trim().min(1)).optional(),
+  retries: z.number().int().nonnegative().optional(),
 })
 
 /** 一条注册定义：名字 + DAG 纯数据（node 复用事件词汇表的同一份 schema 再收窄——类型单一来源）。 */
