@@ -251,3 +251,5 @@ export * from './session/storage/log-io.ts'
 export * from './agent/tools/sandbox.ts'
 export { permissionStats, permissionSuggestion, renderPermissionStats, type ToolPermissionStat } from './session/permission-stats.ts'
 export { 释放Repl会话, replContextFor, MAX_REPL_SESSIONS } from './agent/repl-session.ts'
+
+export { 数据摘要, 数据摘要简短, 字节文本, type BashData, type ReadFileData, type GrepData } from './agent/tool-data-summary.ts'

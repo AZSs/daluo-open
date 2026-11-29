@@ -666,6 +666,31 @@
       "fixed": 15,
       "verdict": "fixed",
       "evidence": "Claude Code 对抗审查 adv-v08-r1：P0×1（指纹用 mtimeMs:size，同毫秒同字节数改写会命中「文件里已不存在的内容」，违反 C3——会话索引正因此改用 mtimeNs:size:ino，我在注释里却写成「同款」）+ P1×5（ensure 的能力性失败不报 indexError、spec 写 docs.db 而代码是 docs.sqlite、预算截断/目录读失败会让 sync 把没扫到的源当「已删除」清掉、AC-2 只测未接线的纯函数而真实路径每次全量读盘、零召回一律加「索引可能落后」的假告警且 via 标错）+ P2×9（application_id 与会话共用、Number(docKey)||0 产生打不开的行号、localeCompare 排序不可复现、硬链接重复、预算只记第一个触发项、目录读失败=空目录、off 时每次全量读盘、无索引文案猜原因、TODO 的 AC/测试数失真）。已修 15：指纹改纳秒+inode、sync 返回成败且支持「保留未出现的源」、ensure 暴露 最近错误、via/零召回语义改正、application_id 参数化（文档用独立值）、行号 ≥1 校验、字节序排序、inode 去重、目录读失败单列、spec 文件名与决策 4 改成事实、TODO 数改准。红证：三次变异（指纹恒定→AC-2 红、单文件预算失效→AC-6 红、吞边界错→AC-8 红）还原后 14 条全绿。另：新增配置旋钮 DALUO_DOC_INDEX 已登记 config-registry 并重生成 knob-names.generated.ts；无索引时输出不再猜「off」。"
+    },
+    {
+      "id": "X-01",
+      "date": "2026-11-29",
+      "scope": [
+        "spec/tool-result-data.md",
+        "packages/core/src/agent/tool-data-summary.ts",
+        "packages/core/src/internal.ts",
+        "packages/core/src/session/thread.ts",
+        "packages/cli/src/tui/tool-data.ts",
+        "packages/web/src/api.ts",
+        "packages/web/src/toolDigest.ts",
+        "packages/web/src/components/Thread.tsx",
+        "packages/web/src/styles/app-cards.css",
+        "scripts/check-spec-scenarios.ts",
+        "TODO.md",
+        "packages/core/test/session/thread.test.ts",
+        "packages/core/test/agent/tool-data-summary.test.ts",
+        "packages/web/test/toolDigest.test.ts"
+      ],
+      "rounds": 1,
+      "findings": 8,
+      "fixed": 8,
+      "verdict": "fixed",
+      "evidence": "Claude Code 对抗审查 adv-x01-r1：P1×2（spec 的「不做」里仍写着「不做 web 侧的消费」，与新增 AC-6/7 和决策 6 自相矛盾；AC-6/7 只测了 buildThread 与转发函数，删掉 Thread.tsx 里画摘要的 JSX 测试仍全绿——正是「纯函数判据管不到接线」）+ P2×6（摘要重复 path/pattern、窄屏 flex 会把状态挤出、TODO 详细条目未同步、决策 6 落在边界节之下、转发函数测试有重复且没真传 data、摘要文案每帧算三次）。已修 8：spec 那条改成「演进：web 侧已接」并把决策 6 移回决策节；web 测试改为 renderToStaticMarkup 渲**真实工具行**（读 `toolDigest.test.ts`）并加「只有 data 不画」的反向判据；摘要拆 `数据摘要`（TUI 带 path/pattern）与 `数据摘要简短`（网页不带，共用 `判定形状` 单点）；`.tool-digest` 改 `flex:0 1 auto; min-width:0`；TODO 详细条目补本轮；`摘要文案` 每帧只算一次。红证：删掉画摘要的接线 ⇒ AC-6 变红、还原后 3 条绿。零回归核对（审查给出）：TUI 导入路径不变、`数据摘要` 与 HEAD 逐字一致、`data` 仍未进 to-llm、data 从落盘到网页各跳都不丢。"
     }
   ]
 }

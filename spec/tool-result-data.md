@@ -55,19 +55,33 @@ wave / CC 的做法是**同一个工具结果分两份**：给模型 `text`、�
   grep 有 `pattern`+`hits`+`files`）。
 - AC-4：假设给 `数据摘要()` 三种形状，当调它，则各给一行可读摘要；假设形状不认或缺省，则返回 `undefined`（渲染层回落文本）。
 - AC-5：假设 `data` 存在，当 TUI 画工具卡，则显示摘要行，且**不改变**原有正文折行行为。
+- AC-6：假设一次 `bash` 调用的结果带 `data`，当网页读 `/thread` 投影，则该调用同时带 `data` 与服务端算好的 `摘要`，工具行显示这行摘要。
+- AC-7：假设 `data` 形状不认识（或只有 `data` 没有摘要），当网页渲染工具行，则**不猜**、不显示摘要，回落原有的文本行为（零回归）。
 
 ## 不做（明确否决）
 
 - **不做**「每个工具都必须给 data」：给不出来（或没必要）的工具继续只用文本，不为了统一而编造结构。
 - **不做** dispatch 侧的形状推断 / 归一化：谁产出谁定义，dispatch 只搬运。
-- **不做** web 侧的消费（第一版）。**这条原先把理由写错了**（2026-11-26 用户问「为啥 web 不接」时核出来的）：
-  当时写的是「Web 工具卡按 `preview` 渲染，要改 `/live` 帧形状」——**不对**。Web 的工具卡走的是
-  **`/thread` 投影**，不是 `/live`：`tool/result` 事件经 `core/src/session/thread.ts:137` 的 `buildThread`
-  抄成 `ThreadToolCallData`（`packages/web/src/api.ts:232`，形状里**根本没有 `data` 字段**），
-  再由 `packages/web/src/components/Thread.tsx:95` 的 `工具标题` **从 `input` 反猜**
-  （`command` / `path` / `pattern` / `url` / `query` / `file_path`）。所以「web 没接」= **三层都没接**
-  （投影层没抄、契约层没字段、渲染层没位置），而不是「少画一行」。
 - **不做**「让模型看到 data」：见决策 2。
+
+### 决策 6：摘要在**服务端**按 `data` 算好，页面只显示（2026-11-29，web 侧接线）
+
+`数据摘要()` 实现在内核（`packages/core/src/agent/tool-data-summary.ts`），TUI 与 `buildThread` 共用；
+`/thread` 投影里同时带 `data` 与 `摘要`。页面**不重算**形状——两个渲染层各写一份判定，迟早各说各话；
+而「猜一个陌生形状」产出的错误摘要比没有摘要更坏（决策 5 的三条纪律不变）。
+
+## 演进：web 侧已接（2026-11-29）
+
+第一版明写「不做 web 侧的消费」，并且**先把理由写对过一次**：web 的工具卡走的是 **`/thread` 投影**，
+不是 `/live`——所以「web 没接」= **三层都没接**（投影层没抄 `data`、契约层没字段、渲染层没位置），
+不是「少画一行」。
+
+本轮补齐三层：
+
+- **投影层**：`core/src/session/thread.ts` 的 `buildThread` 在 `tool/result` 处同时抄 `data` 与
+  `摘要`（摘要由内核 `数据摘要简短` 算，见决策 6）；
+- **契约层**：`ThreadToolCallData` 加 `data?` / `摘要?`（向后兼容，老投影没有这两个字段照常渲染）；
+- **渲染层**：`Thread.tsx` 的工具行在 `.target` 之后显示 `.tool-digest`；页面**不**从 `data` 反推形状。
 
 ## 边界（如实记）
 

@@ -26,6 +26,30 @@ describe('buildThread（事件 → 回合视图，模块 5 的呈现投影）', 
     expect(view.total).toBe(3)
   })
 
+  it('[AC-6] ★ tool/result 的 data 随投影下来，并附服务端算好的一行摘要（网页据此显示）', () => {
+    const view = buildThread([
+      ev(1, 'message/assistant', {
+        content: [{ type: 'tool-call', toolCallId: 't1', toolName: 'bash', input: { command: 'npm run check' } }],
+      }),
+      ev(2, 'tool/result', { toolCallId: 't1', output: { ok: true, output: 'all green' }, data: { code: 0, lines: 12 } }),
+    ])
+    const call = view.turns[0]?.toolCalls[0]
+    expect(call?.data).toEqual({ code: 0, lines: 12 })
+    expect(call?.摘要).toBe('exit 0 · 12 行输出')
+  })
+
+  it('[AC-7] ★ data 形状不认识时不给摘要（不猜；页面回落原文本，零回归）', () => {
+    const view = buildThread([
+      ev(1, 'message/assistant', {
+        content: [{ type: 'tool-call', toolCallId: 't1', toolName: 'bash', input: { command: 'x' } }],
+      }),
+      ev(2, 'tool/result', { toolCallId: 't1', output: { ok: true, output: 'x' }, data: { 未来形状: 1 } }),
+    ])
+    const call = view.turns[0]?.toolCalls[0]
+    expect(call?.data).toEqual({ 未来形状: 1 })
+    expect(call?.摘要).toBeUndefined()
+  })
+
   it('用户随消息附的图原样带出（模块 17：页面据此画缩略图，别只留一句占位文本）', () => {
     const 图 = { path: '/ws/.daluo/uploads/a.png', mediaType: 'image/png', bytes: 16883, width: 520, height: 340 }
     const view = buildThread([ev(1, 'message/user', { content: '[图片 #1]', images: [图] })])
