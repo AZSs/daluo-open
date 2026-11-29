@@ -348,3 +348,20 @@ contentHash 不符 ⇒ 内容 hash 分支拦；④同 session 连续写不误拦
 
 **判据**（`workflow.test.ts`「并发可配」2 条）：①`maxConcurrency: 2` + 5 个独立 node ⇒ 实测峰值 = 2；
 ②0 / NaN ⇒ error 且文案点名 `maxConcurrency`。
+
+## 演进：改造总清单 S7 — `writes` 写集冲突自动加边（2026-11-29）
+
+**缺口**：并发 node 改同一仓库时，唯一约束是模型手写的 `dependsOn`；模型不会主动想「这两个会撞文件」。
+S1 的 CAS 只能兜「基于过期内容写」，静态可预知的冲突应提前排开（零等待、无死锁）。
+
+**落法**（`orchestrator.ts`）：
+- `写集相交(a, b)`：路径归一（`\`→`/`、去 `./`、折叠 `//`）后做**保守** glob 相交——字面 vs glob
+  比字面前缀；两个 glob 比基目录（同目录/互相包含即算相交）。保守多判一条边的代价是少并行，不是错。
+- `validateWorkflow` 在**副本**上加边：按 nodes **声明序** `i<j`，写集相交且两向都不可达 ⇒ 给 `j`
+  加 `j→i`；已可达的一对跳过（幂等）。加完**重跑环检测**（用加边后的图）。
+- 返回值带 **`validation.spec`**（最终图）：workflow 工具、注册表 define、`runWorkflow` 都必须用
+  它——`workflow/start`、调度、S12 的 waves 要同一张图。注册表把自动边一起落盘（最终图即真相）。
+
+**判据**：`workflow-orchestrator.test.ts`「写集冲突自动加边」6 条（同文件/glob/不相交/已有依赖双向/
+幂等/未声明不猜）+ `workflow.test.ts`「workflow/start 带自动边且 b 等 a」+ `workflow-defs-tool.test.ts`
+「define 落盘带自动边」。
