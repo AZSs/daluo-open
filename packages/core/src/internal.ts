@@ -255,3 +255,5 @@ export { 释放Repl会话, replContextFor, MAX_REPL_SESSIONS } from './agent/rep
 export { 数据摘要, 数据摘要简短, 字节文本, type BashData, type ReadFileData, type GrepData } from './agent/tool-data-summary.ts'
 
 export { 无通道拒绝标记, 是无通道拒绝 } from './agent/denial.ts'
+
+export { 无审批通道错误 } from './agent/guardian.ts'

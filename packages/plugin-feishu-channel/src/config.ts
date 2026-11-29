@@ -41,7 +41,8 @@ const appId形态 = /^cli_[0-9a-fA-F]{16}$/
 const id形态: Record<飞书id类型, RegExp> = {
   open_id: /^ou_[A-Za-z0-9_-]+$/,
   union_id: /^on_[A-Za-z0-9_-]+$/,
-  user_id: /^[A-Za-z0-9_-]{1,64}$/,
+  // `user_id` 不是 open_id/union_id：不排除前缀的话 `ou_xxx` 会被当成合法 user_id（配了却不生效）
+  user_id: /^(?!ou_|on_)[A-Za-z0-9_-]{1,64}$/,
 }
 
 const 是id类型 = (v: string): v is 飞书id类型 => v === 'open_id' || v === 'user_id' || v === 'union_id'

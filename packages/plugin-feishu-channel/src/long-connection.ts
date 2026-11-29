@@ -93,6 +93,10 @@ export function 建长连接(
       回调.onError?.(
         new Error('事件处理返回了 Promise——handler 里不许 await（飞书要求 3 秒内返回，否则超时重推）'),
       )
+      // async 处理器即使被拒绝也不算"没发生"：挂 catch，别让未处理拒绝把进程带走
+      ;(返回 as Promise<unknown>).catch((e: unknown) => {
+        回调.onError?.(e instanceof Error ? e : new Error(String(e)))
+      })
     }
   }
   return 依赖.create({ appId: 配置.appId, appSecret: 配置.appSecret }, 包)

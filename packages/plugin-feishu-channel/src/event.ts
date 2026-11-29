@@ -71,7 +71,8 @@ const 过触发闸 = (
     return { 原因: `群消息没以触发词「${前缀}」开头（groupTrigger=prefix；私聊不设闸）` }
   }
   // mention：拿 mentions[].id 与 botOpenId 比（SDK 类型里 id 含 open_id/user_id/union_id）
-  const 被提及 = mentions.some((m) => 文本(记录(记录(m).id)[选项.allowFromIdType]) === 选项.botOpenId)
+  // 机器人的 id 恒为 open_id（`botOpenId` 的语义就是它）；`allowFromIdType` 只管人，不能拿来查机器人
+  const 被提及 = mentions.some((m) => 文本(记录(记录(m).id).open_id) === 选项.botOpenId)
   return 被提及 ? { 文本: text } : { 原因: '群消息没有 @ 到本机器人（groupTrigger=mention）' }
 }
 

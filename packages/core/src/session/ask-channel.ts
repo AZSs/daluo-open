@@ -84,6 +84,11 @@ export interface PermissionRequest {
 export type PermissionAnswer = ResolvedPermission
 
 export interface AskChannel {
+  /**
+   * 本 run **明确没有审批 UI**（`L-01` 的 IM 渠道）：调用方（Guardian/doom-loop 的 confirm）看到它
+   * 就该**立即按拒绝收尾**，而不是把问题挂进通道等 5 分钟超时。
+   */
+  readonly noApproval?: boolean
   /** 权限布尔（`RunInput.askUser` 的形状）。超时/拒绝 → false。**这条路不做会话授予**。 */
   askUser(question: string): Promise<boolean>
   /** 结构化权限确认（`RunInput.askPermission` 的形状）。 */
@@ -109,6 +114,8 @@ export function createAskChannel(
      * 不传 ⇒ 行为与改动前逐字相同（只靠应答 / 5 分钟超时）。
      */
     signal?: AbortSignal
+    /** 本 run 没有审批 UI（见 `AskChannel.noApproval`）。 */
+    noApproval?: boolean
   } = {},
 ): AskChannel {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_ASK_TIMEOUT_MS
@@ -271,6 +278,7 @@ export function createAskChannel(
   }
 
   return {
+    ...(opts.noApproval === true ? { noApproval: true as const } : {}),
     async askUser(question: string): Promise<boolean> {
       const decision = await request('permission', { question }, {}, opts.signal)
       return decision.allow === true
