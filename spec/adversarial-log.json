@@ -427,6 +427,47 @@
       "fixed": 3,
       "verdict": "fixed",
       "evidence": "提问文件 .scratch/w-03-s10-adversarial.md（S10 report 结构化，claude-code adv-s10f，静态推演）。阻塞：verify.ts 第 10 个生产点未带结构化字段 + trace-tree 不读 status ⇒ 验证者失败显示 ok（已修：verify 加 status/failureKind；trace-tree 按 status 映射 failed/inconclusive；workflow-end unverified 也映射；补 3 条判据；口径 9→10）。非阻塞：后台/续写/task/team usage 仍丢、status 不看 stopReason、attempt 仅 workflow、A1/A2/A5 断言缺口 —— spec 如实记边界"
+    },
+    {
+      "id": "W-03-S3",
+      "date": "2026-11-29",
+      "scope": [
+        "packages/core/src/agent/tools/workflow.ts",
+        "packages/core/src/session/event/schema-workflow.ts",
+        "packages/core/src/agent/workflow/registry.ts"
+      ],
+      "rounds": 1,
+      "findings": 5,
+      "fixed": 4,
+      "verdict": "fixed",
+      "evidence": "提问文件 .scratch/w-03-s3-adversarial.md（S3 node 声明面，claude-code adv-s3f，静态推演）。阻塞：writes/retries 描述承诺未接线行为 —— 已由 S7/S8 落地 + retries 上限 10。N1 显式 undefined 口径已统一；N3 旧文案/spec 已改；N4 假判据改写 + 事件往返/注册表零工具判据；N2 零工具非最小权限记边界"
+    },
+    {
+      "id": "W-03-S5",
+      "date": "2026-11-29",
+      "scope": [
+        "packages/core/src/agent/tools/workflow.ts",
+        "packages/core/src/agent/runner.ts",
+        "scripts/config-registry.ts"
+      ],
+      "rounds": 1,
+      "findings": 5,
+      "fixed": 4,
+      "verdict": "fixed",
+      "evidence": "提问文件 .scratch/w-03-s5-adversarial.md（S5 并发可配，claude-code adv-s5f，静态推演）。阻塞：deps 无生产装配可达 —— 已接线 RunInput + DALUO_WORKFLOW_MAX_CONCURRENCY + 配置注册表。N1 校验前移（不留半截 workflow/start）；N2 峰值判据补 5 个都跑；N3 env/1/null 判据；N4 三旋钮作用域写清"
+    },
+    {
+      "id": "W-03-S7",
+      "date": "2026-11-29",
+      "scope": [
+        "packages/core/src/agent/workflow/orchestrator.ts",
+        "packages/core/src/agent/tools/workflow.ts"
+      ],
+      "rounds": 1,
+      "findings": 9,
+      "fixed": 4,
+      "verdict": "fixed",
+      "evidence": "提问文件 .scratch/w-03-s7-adversarial.md（S7 写集自动加边，claude-code adv-s7f，静态推演）。阻塞：根锚定 ** 与目录字面量漏判（会真并发覆盖）——已修 + 3 条负向判据；spec Out of Scope 矛盾已改；自动边排序语义写进下游提示；b 等 a 补手动闸判据。绝对/相对、..、大小写、过度串行记边界"
     }
   ]
 }

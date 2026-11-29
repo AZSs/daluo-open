@@ -1872,10 +1872,14 @@ Claude Code / Codex / Kimi / Pi 的本地源码里**没有桌面端目录**（�
   `workflow/start`（S7/S8 的数据源）。事件契约 `WorkflowNodeSchema` 加三个可选字段；注册表同步；三件 workflow schema 拆到 `schema-workflow.ts`（schema.ts 1079→1046，兑现预算账本的拆分交代）。
   判据：`workflow.test.ts` 声明面 3 条 + 零工具 1 条；`workflow-defs-tool.test.ts` 4 条。
 - **S5 并发可配** ✅ 2026-11-29：`WorkflowDeps.maxConcurrency`（D5 装配方定）透传 `runWorkflow`；
-  缺省 8 不变；非法值 fail loud → 工具 error。判据 2 条（峰值=2 / 0·NaN error）。
+  **真接线**：`RunInput.workflowMaxConcurrency` + `DALUO_WORKFLOW_MAX_CONCURRENCY`（runner 统一解析、
+  配置注册表已登记）；非法值在 `workflow/start` **之前** fail loud → 工具 error（不留半截事件）；
+  缺省 8 不变；口径：只限 node 子 run，不含 node 内工具并发/后台 20 槽。判据 4 条（峰值=2+5 个都跑 /
+  0·NaN·null error 且零事件 / env 解析 / maxConcurrency 1）。
 - **S7 writes 自动加边** ✅ 2026-11-29：`validateWorkflow` 在副本上按声明序给写集相交且互不可达的 node
   加 `j→i`（glob 保守相交 + 幂等 + 加边后环检测），返回 `validation.spec`；工具/注册表/`runWorkflow`
-  都用最终图。判据 8 条（同文件/glob/不相交/已有依赖/幂等/未声明 + workflow/start + define 落盘）。
+  都用最终图。对抗补漏：根锚定 `**` 与目录字面量此前漏判（会真并发覆盖），已修 + 3 条负向判据；
+  Out of Scope 的「大罗不做写集冲突检测」已改正；自动边=排序语义写进下游提示。判据 12 条。
 - **S10 report 结构化** ✅ 2026-11-29：事件增 status/failureKind/usage/cost/attempt（D2 一次加完；
   usage 复用 LlmUsage）；拆出 `schema-subagent.ts`；**10 个生产点**全加（subagent 5 + workflow 4 + verifier 1），
   `收完` 不再丢 RunOutput.usage/cost。`trace-tree` 展示层改读 status（failed/inconclusive）。判据 8 条，含「回复以 `__evidence_missing__` 开头仍 status=completed」与「改过文件且验证通过也如此」。

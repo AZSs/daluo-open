@@ -282,6 +282,15 @@ describe('写集冲突自动加边（S7）', () => {
     expect(deps['b']).toEqual(['a'])
   })
 
+  it('★ 根锚定 ** 与目录字面量也要判相交（adv-s7f 的两个漏判）', () => {
+    const 根glob = 加边({ nodes: [withWrites('a', ['**/*.ts']), withWrites('b', ['src/**'])], dependsOn: {} })
+    expect(根glob['b']).toEqual(['a'])
+    const 目录 = 加边({ nodes: [withWrites('a', ['src']), withWrites('b', ['src/a.ts'])], dependsOn: {} })
+    expect(目录['b']).toEqual(['a'])
+    const 目录glob = 加边({ nodes: [withWrites('a', ['src/**']), withWrites('b', ['src'])], dependsOn: {} })
+    expect(目录glob['b']).toEqual(['a'])
+  })
+
   it('不相交的写集不加边', () => {
     const deps = 加边({ nodes: [withWrites('a', ['src/a.ts']), withWrites('b', ['src/b.ts'])], dependsOn: {} })
     expect(deps['b']).toBeUndefined()

@@ -84,4 +84,5 @@ export const 已知旋钮名: readonly string[] = [
   'DALUO_VERIFY_SMALL_EDIT_LINES',
   'DALUO_WEB_SEARCH_KEY',
   'DALUO_WEB_SEARCH_URL',
+  'DALUO_WORKFLOW_MAX_CONCURRENCY',
 ]
