@@ -316,7 +316,7 @@ describe.skipIf(!能跑真verify命令())('workflow node 交付复现门（真 A
   })
 
   it('⑤未注入命令执行器 ⇒ 门不跑、不拦（逃生阀；模块级判据，理由见 spec 边界）', async () => {
-    const 证据: NodeEvidence = { eventCount: 10, mutated: true, files: ['a.ts'], verifiedBy: 'make -f /tmp/none.Makefile verify-fixture' }
+    const 证据: NodeEvidence = { eventCount: 10, hasActivity: true, mutated: true, files: ['a.ts'], verifiedBy: 'make -f /tmp/none.Makefile verify-fixture' }
     // 不传执行器 ⇒ 门不跑（与波间门同一份注入：缺省就是不装，**不是静默放行**）
     const 无 = await recheckNodeDelivery({ evidence: 证据 })
     expect(无.status).toBe('not-run')

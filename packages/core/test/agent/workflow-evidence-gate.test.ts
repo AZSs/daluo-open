@@ -281,6 +281,35 @@ describe('inspectNodeEvidence / nodeDeliveryVerdict（⑥：空日志不是「�
   })
 })
 
+describe('边界①：会话骨架与 stopReason 不能判 completed', () => {
+  const 骨架 = [{ sessionId: 'wf/a', seq: 1, ts: new Date().toISOString(), type: 'session/created' as const }]
+  const 有活动 = [
+    ...骨架,
+    { sessionId: 'wf/a', seq: 2, ts: new Date().toISOString(), type: 'message/user' as const, content: '看看' },
+  ]
+
+  it('只有 session/created（没有 message/tool）⇒ unverified', () => {
+    const 证据 = inspectNodeEvidence(骨架, '/x.jsonl', 'wf/a')
+    expect(证据.hasActivity).toBe(false)
+    const 裁决 = nodeDeliveryVerdict(证据)
+    expect(裁决.status).toBe('unverified')
+    expect(裁决.status === 'unverified' ? 裁决.reason : '').toContain('会话骨架')
+  })
+
+  it('有活动但 stopReason 非空（预算/熔断/让出）⇒ unverified，即使只读', () => {
+    const 证据 = inspectNodeEvidence(有活动, '/x.jsonl', 'wf/a', 'budget-turns')
+    expect(证据.stopReason).toBe('budget-turns')
+    const 裁决 = nodeDeliveryVerdict(证据)
+    expect(裁决.status).toBe('unverified')
+    expect(裁决.status === 'unverified' ? 裁决.reason : '').toContain('budget-turns')
+  })
+
+  it('有活动且无 stopReason ⇒ 只读 node 仍 completed（不误伤）', () => {
+    const 证据 = inspectNodeEvidence(有活动, '/x.jsonl', 'wf/a')
+    expect(nodeDeliveryVerdict(证据).status).toBe('completed')
+  })
+})
+
 describe('证据归属（2026-11-29 对抗补漏：读到别人的日志不许算证据）', () => {
   it('首事件 sessionId 与期望 node 不符 ⇒ failed，理由点名两个会话', async () => {
     const events = [{

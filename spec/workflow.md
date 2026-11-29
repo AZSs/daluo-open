@@ -10,7 +10,7 @@ agent 面对「多个独立子任务 + 依赖关系」时，串行 subagent 慢�
 
 1. **编排结构 = 纯数据 DAG**（`WorkflowSpec`：nodes + dependsOn），非脚本（dsh workflow 的「模型写 JS」= 命令式，否掉）、非硬编码状态机（Tianshu starflow 违反三原则③）、非 LLM 隐式决策（claudecode/codex 不可重放）。对齐三原则③「声明式编排」。
 
-2. **确定性调度器**（`agent/workflow/orchestrator.ts`，纯函数可单测）：`validateWorkflow`（node id 唯一 + 引用存在 + **无环**，环 → fail loud）→ 就绪队列 + 并发上限驱动的**逐批 barrier**：每轮把 `ready` 填进 running 到上限 → 每轮 `Promise.all` 跑完整批 → 结算（完成者解锁下游进 `ready`、失败者级联 `skipped`）→ 评估波间门（非末波）→ 下一轮。**失败传播**：node 失败 → 依赖它的 node 合成 `skipped`（不 execute），结果保留（绝不静默丢弃——Tianshu 的 join 语义）。
+2. **确定性调度器**（`agent/workflow/orchestrator.ts`，纯函数可单测）：`validateWorkflow`（node id 唯一 + 引用存在 + **无环**，环 → fail loud）→ 就绪队列 + 并发上限驱动的**逐批 barrier**：每轮把 `ready` 填进 running 到上限 → 每轮 `Promise.all` 跑完整批 → 结算（完成者解锁下游进 `ready`、失败者级联 `skipped`）→ 评估波间门（非末波；末波在工具层做终态裁决，见「四个已知边界收口」）→ 下一轮。**失败传播**：node 失败 → 依赖它的 node 合成 `skipped`（不 execute），结果保留（绝不静默丢弃——Tianshu 的 join 语义）。
    > **2026-11-29 口径定案**（此前正文写「node 一就绪即补位」、G5-21 写「每轮 `Promise.all` 跑完这一批并 join 后才进下一轮」——两处自相矛盾）：**barrier 是正解，批次不是滑动窗口**。
    > `ready` 只在**整批结算后**补位，不在单条完成时抽人。理由：①波间门 / 逐波验收需要**确定性边界**（本批 = 波）；②按完成时序补位会让「谁和谁同波、门验哪条命令」随调度时序变化，确定性与可重放一起失守（本仓调度器的卖点就是「确定性」）。
    > **已知代价**：同批里短 node 的依赖要等长 node 一起结算——实测 `{"slow":1,"fast":1,"c":129}`（c 只依赖 10ms 的 fast，却等到 129ms）。这是 barrier 换确定性的代价，**不是 bug**；判据 `workflow-orchestrator.test.ts` 的「③ 同批 barrier」把这条钉住（改成完成即补位的滑动窗口，该判据必红）。
@@ -255,8 +255,9 @@ nodeIds = 整批」钉住末波不评估门、非末波一次门拿到整批 `['
 判据：`workflow.test.ts`「结果回显的确定性」2 条（插入序相反 ⇒ 输出逐字相同；大小写/中文混排走码点序）。
 
 **已知边界**（对抗审查 N5/N6）：
-- **平铺 DAG（全部无依赖）只有一批 ⇒ 波间门一次都不评估**，`verify` 只由 node 级复现门覆盖。`verify` 的
-  工具描述与 spec 已写明「末波不跑波间门」；平铺 DAG 属同一形态，别误以为主控会跑那条命令。
+- **平铺 DAG / 末波的 `verify`**：`runWorkflow` 的波间门仍只在「还有未跑 node」时评估（orchestrator 判据
+  不变）；但**工具层在 run 之后**对「声明了 verify 且从未被门评估、且已 completed」的 node 补跑一次终态
+  裁决——不过就把这些 node 判 `failed`（没有下一波可拦）。所以平铺 DAG 的 verify 现在**真的会跑**。
 - **fatal（`execute` 抛错）** 仍按 `G5-42` 上抛：不等同批其它 node 收尾，日志可能留下
   `workflow/start` 而无 `workflow/end`（工具出口会转成 error 结果，不补写 end）。这是已知观感缺口。
 
@@ -272,7 +273,7 @@ nodeIds = 整批」钉住末波不评估门、非末波一次门拿到整批 `['
 | N4 | 证据只数事件、不校验 `sessionId`：撞名时子 run 在前一个 node 的会话里续跑，证据门会假绿 | `inspectNodeEvidence` 增 `expectedSessionId` → `sessionMismatch`；裁决先判归属；工具传 `subagentId`；单测 + 工具级判据 |
 | N5 | `RunOutput.logFile` 空串时理由不点名路径；undefined 会先炸 TypeError | 空串/非字符串退回工具自拼路径（读不到仍 failed 且点名）；1 条判据 |
 | N6 | 夹具缺 `session/created`；⑤ 未断言不落 `workflow/start`；注册表 tools 无判据；corrupt 无下游 skipped 组合 | 夹具补 `session/created`；⑤ 断言「不落任何编排事件」；注册表 tools 3 条；corrupt 补下游 skipped |
-| N3 | 真实子 run 至少落 `session/created`，`eventCount===0` 主要命中「日志指向空/别处」；只落会话骨架仍按只读 completed（不看 `stopReason`） | **已知边界**：本门判据是「交付证据」，不把「没干活」单独定罪；要治需引入 stopReason 分档（另片） |
+| N3 | 真实子 run 至少落 `session/created`，`eventCount===0` 主要命中「日志指向空/别处」；只落会话骨架仍按只读 completed（不看 `stopReason`） | **已收口（2026-11-29）**：只有 `session/created`、无 message/tool ⇒ `unverified`；任何非空 `stopReason`（除 `verification-missing`，那交给证据门判 failed）⇒ `unverified` |
 | N7 | `renderResults` 按完成时序插入 ⇒ 回显顺序抖动（`workflow/end` 已排序） | **归 ③ 的确定性片**（`renderResults` 按 id 排序 + 判据，随 ③ 提交） |
 
 **判据增量**：`workflow-defs-tool.test.ts` 5 条（tools 3 + `__proto__` 2）；`workflow-evidence-gate.test.ts` 1 条
@@ -464,7 +465,7 @@ waves 必须按**加边后的最终图**、且与波间门逐波一致。
 **落法**：`computeWaves(spec, maxConcurrency)` 与 `runWorkflow` 的逐批 barrier **同构**——每轮从 `ready`
 取前 `maxConcurrency` 个成波，结算后按 `dependents` 顺序补就绪下游；所有 node 视为成功（这是计划的
 分母）。批次按 **`nodes` 声明序**（不是结果回显用的码点序）——别拿 waves 与 `results` 直接逐项对齐。工具在 `workflow/start` 前算好并写入（并发取 `deps.maxConcurrency ?? 8`），schema 加可选
-`waves`（老日志零迁移）。**末波不评门**：判据比对 `waves.slice(0,-1)` 与真实 gate 调用序列。
+`waves`（老日志零迁移）。**orchestrator 层末波不评门**：判据比对 `waves.slice(0,-1)` 与真实 gate 调用序列；**工具层**另有末波终态裁决（见四个边界收口）。
 
 **判据**：`workflow-orchestrator.test.ts`「波次计划」3 条（并发 2 切批 / 写集自动边改变波次 /
 waves 与 gate 逐波一致）；`workflow.test.ts`「workflow/start 带 waves」。
@@ -513,3 +514,22 @@ waves 与 gate 逐波一致）；`workflow.test.ts`「workflow/start 带 waves�
   `cwd` 是**会话级/统一指定**，不是 per-node worktree（spec 措辞已改）。
 - **S12 消费方**：`trace-tree` 的 workflow span 记 `attrs.waves`（进度条分母）；补 diamond + 并发 1
   与门逐波一致的判据。
+
+
+## 演进：四个已知边界收口（2026-11-29）
+
+1. **只落会话骨架 / stopReason**：`inspectNodeEvidence` 增 `hasActivity`（除 `session/created` 外是否有
+   message/tool 事件）与 `stopReason`。只有骨架 ⇒ `unverified`；有活动但 `stopReason` 非空 ⇒ `unverified`；
+   **例外 `verification-missing`** 仍交给证据门判 `failed`（failureKind=evidence-missing）。
+   判据：证据门 3 条 + 工具层骨架/budget-turns 各 1 条。
+2. **平铺 DAG / 末波 verify**：工具层在 run 后对「声明 verify 但从未被门评估且 completed」的 node 补跑
+   `evaluateWaveGate`；不过 ⇒ 这些 node 终态 `failed`（理由「末波波间门未通过」）。判据：平铺 DAG
+   失败/通过各 1 条。
+3. **fatal 半截轨迹**：`runWorkflow` 的致命错改为抛 `WorkflowFatalError`（携带已产出的部分结果，未跑
+   node 标 skipped「编排致命错误」）；工具出口 catch 里补一条 `workflow/end` 再返回 error——**不吞异常**
+   （G5-42 不变），只是把轨迹收完整。判据：orchestrator partial + 工具「start → end」各 1 条。
+4. **判据强度 / 多进程**：barrier 用例的固定 30ms 睡眠改为「两个宏任务」——barrier 下不存在慢机假失败，
+   滑动窗口突变会在微任务内起跑、必被抓到。**多进程**：workflow node 经 `runSubagent` 在**同进程**执行，
+   `串行写` 与 fileState 都是进程内；跨进程编辑器不在 workflow node 场景内，其外部写由写前 mtime/size/hash
+   CAS 兜（存在 read→stat 的跨进程 TOCTOU 窗口，未加跨进程锁，如实记为边界；不做压力验证——没有对应
+   生产拓扑）。
