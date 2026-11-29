@@ -52,6 +52,9 @@ export interface 飞书插件状态 {
   readonly appId: string
   readonly 白名单人数: number
   readonly 群触发: 飞书配置['groupTrigger']
+  /** 绑定快照的读取态：首屏还没读完时是「读取中」，失败时「失败」+ 原因（不许静默当空）。 */
+  readonly 绑定读取态: '未读取' | '读取中' | '就绪' | '失败'
+  readonly 绑定读取错误?: string
   readonly 绑定: Readonly<Record<string, ChannelBinding>>
   /** 配置错误（坏配置不再炸整机装配，而是**在这里可见**）。 */
   readonly 配置错误?: string
@@ -86,6 +89,7 @@ export function apply(ctx: 飞书插件宿主, rawConfig: unknown = {}, 依赖: 
         appId: '',
         白名单人数: 0,
         群触发: 'prefix',
+        绑定读取态: '未读取',
         绑定: {},
       }),
     })
@@ -106,6 +110,7 @@ export function apply(ctx: 飞书插件宿主, rawConfig: unknown = {}, 依赖: 
         appId: 配置.appId,
         白名单人数: 配置.allowFrom.length,
         群触发: 配置.groupTrigger,
+        绑定读取态: '未读取',
         绑定: {},
       }),
     })
@@ -131,18 +136,31 @@ export function apply(ctx: 飞书插件宿主, rawConfig: unknown = {}, 依赖: 
     ...(依赖.现在 === undefined ? {} : { 现在: 依赖.现在 }),
   })
 
-  // 状态页：绑定目录可能很大，页面 get 是同步的 ⇒ 维护一份"最近一次看到的快照"
+  // 状态页：绑定目录可能很大，页面 get 是同步的 ⇒ 维护一份"最近一次看到的快照"，
+  // 并把**读取态**一起报出去（首屏为空与"读取失败"不能让用户分不清）
   let 绑定快照: Readonly<Record<string, ChannelBinding>> = {}
+  let 绑定读取态: '未读取' | '读取中' | '就绪' | '失败' = '读取中'
+  let 绑定读取错误: string | undefined
   const 刷新快照 = (): void => {
     const 带全部 = 绑定 as BindingStore & { 全部?(): Promise<Record<string, ChannelBinding>> }
     带全部.全部?.().then(
       (全部) => {
         绑定快照 = 全部
+        绑定读取态 = '就绪'
+        绑定读取错误 = undefined
       },
-      () => undefined,
+      (error: unknown) => {
+        绑定读取态 = '失败'
+        绑定读取错误 = error instanceof Error ? error.message : String(error)
+      },
     )
   }
-  刷新快照()
+  if ((绑定 as BindingStore & { 全部?: unknown }).全部 === undefined) {
+    绑定读取态 = '失败'
+    绑定读取错误 = '绑定存储没有枚举能力（状态页无法列出会话）'
+  } else {
+    刷新快照()
+  }
 
   const 处理 = (data: unknown): void => {
     const 转换 = 转ChannelInbound(data, {
@@ -206,6 +224,8 @@ export function apply(ctx: 飞书插件宿主, rawConfig: unknown = {}, 依赖: 
       appId: 配置.appId,
       白名单人数: 配置.allowFrom.length,
       群触发: 配置.groupTrigger,
+      绑定读取态,
+      ...(绑定读取错误 === undefined ? {} : { 绑定读取错误 }),
       绑定: 绑定快照,
     }),
   })

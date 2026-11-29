@@ -46,6 +46,12 @@ describe('飞书配置', () => {
     if ('错误' in mention) expect(mention.错误).toContain('botOpenId')
   })
 
+  it('enabled 必须是布尔：字符串 "false" 不能当成"开着"', () => {
+    const r = 解析飞书配置({ ...好, enabled: 'false' })
+    expect('错误' in r).toBe(true)
+    if ('错误' in r) expect(r.错误).toContain('enabled')
+  })
+
   it('enabled:false 时不校验其它字段（关掉的通道不该被缺凭证拦住启动）', () => {
     const r = 解析飞书配置({ enabled: false })
     expect('配置' in r).toBe(true)

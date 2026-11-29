@@ -114,6 +114,19 @@ describe('飞书桥', () => {
     expect(发出).toHaveLength(1)
   })
 
+  it('★ 回复发送失败：不当成「已回复」，上抛（投递失败没有第二条路可走）', async () => {
+    const 日志: string[] = []
+    const 桥 = new 飞书桥({
+      配置,
+      客户端: { 跑一轮: async () => ({ reply: '正文', logFile: 's.jsonl', deniedWithoutChannel: 0, interrupted: false }) },
+      适配器: { send: async () => { throw new Error('群不存在') } },
+      绑定: { get: () => undefined, put: () => undefined },
+      日志: (line) => 日志.push(line),
+    })
+    await expect(桥.处理(入站())).rejects.toThrow(/群不存在/)
+    expect(日志.join('\n')).toContain('回复发送失败')
+  })
+
   it('★ /chat 失败：把可读原因回投到群，并上抛（调用方记日志）', async () => {
     const { 桥, 发出, 写入 } = 搭(async () => {
       throw new Error('写者忙')

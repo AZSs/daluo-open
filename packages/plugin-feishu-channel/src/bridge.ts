@@ -102,14 +102,23 @@ export class 飞书桥 {
         this.依赖.日志?.(`飞书桥：审批提示发送失败——${error instanceof Error ? error.message : String(error)}`)
       })
     }
+    const 回投 = async (text: string): Promise<void> => {
+      try {
+        await 适配器.send({ conversationId: 会话id, text })
+      } catch (error) {
+        // 投递失败时没有第二条路可走（回投本身也发不出去）：记日志并上抛，别当成"已回复"
+        const 原因 = error instanceof Error ? error.message : String(error)
+        this.依赖.日志?.(`飞书桥：回复发送失败——${原因}`)
+        throw error
+      }
+    }
     if (结果.reply.trim() === '') {
-      await 适配器.send({
-        conversationId: 会话id,
-        text: 结果.interrupted ? '（这一轮被中断了，没有文本回复）' : '（这一轮没有文本回复：只调了工具）',
-      })
+      await 回投(
+        结果.interrupted ? '（这一轮被中断了，没有文本回复）' : '（这一轮没有文本回复：只调了工具）',
+      )
       return { kind: '已回复', reply: '', 审批未达: 结果.deniedWithoutChannel }
     }
-    await 适配器.send({ conversationId: 会话id, text: 结果.reply })
+    await 回投(结果.reply)
     return { kind: '已回复', reply: 结果.reply, 审批未达: 结果.deniedWithoutChannel }
   }
 }

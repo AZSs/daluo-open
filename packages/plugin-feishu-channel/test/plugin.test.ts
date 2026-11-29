@@ -91,10 +91,11 @@ describe('飞书插件入口', () => {
     await new Promise((r) => setTimeout(r, 10))
     expect(h.调用).toEqual(['跑一下'])
     expect(h.发出.map((x) => x.text)).toEqual(['绿了'])
-    const 状态 = h.页面.当前?.() as { 通道: string; 白名单人数: number; 绑定: Record<string, unknown> }
+    const 状态 = h.页面.当前?.() as { 通道: string; 白名单人数: number; 绑定: Record<string, unknown>; 绑定读取态: string }
     expect(状态.通道).toBe('feishu')
     expect(状态.白名单人数).toBe(1)
     expect(Object.keys(状态.绑定)).toEqual(['group:oc_1'])
+    expect(状态.绑定读取态).toBe('就绪')
     dispose()
     expect(h.关闭).toBe(1)
     expect(h.注销).toBe(1)
@@ -127,6 +128,16 @@ describe('飞书插件入口', () => {
     回调?.onError?.(new Error('鉴权失败'))
     expect(状态()).toMatchObject({ 连接态: '错误', 最后错误: '鉴权失败' })
     dispose()
+  })
+
+  it('[AC-7] ★ 绑定读取失败：状态页报「失败」+ 原因（不许静默当空表）', async () => {
+    const h = 搭()
+    const 坏绑定 = { get: () => undefined, put: () => undefined, 全部: async () => { throw new Error('权限不足') } }
+    apply(h.ctx, 好配置, { ...h.依赖, 绑定: 坏绑定 })
+    await new Promise((r) => setTimeout(r, 10))
+    const 状态 = h.页面.当前?.() as { 绑定读取态: string; 绑定读取错误?: string }
+    expect(状态.绑定读取态).toBe('失败')
+    expect(状态.绑定读取错误).toContain('权限不足')
   })
 
   it('插件身份常量', () => {
