@@ -267,6 +267,46 @@ describe('node 工具声明（⑤：声明语义不静默）', () => {
   })
 })
 
+describe('并发可配（S5/D5：装配方 deps.maxConcurrency）', () => {
+  it('★ maxConcurrency: 2 ⇒ 实测最大并发 = 2（5 个独立 node）', async () => {
+    let 在跑 = 0
+    let 峰值 = 0
+    const tool = createWorkflowTool({
+      annotate: async () => {},
+      subagentTools: [],
+      maxConcurrency: 2,
+      runSubagent: async ({ logFile, sessionId }: { prompt: string; logFile: string; sessionId?: string }) => {
+        在跑 += 1
+        峰值 = Math.max(峰值, 在跑)
+        await new Promise((r) => setTimeout(r, 15))
+        在跑 -= 1
+        await 写子会话日志(logFile, sessionId ?? 'child')
+        return { reply: 'ok', logFile, sessionId: sessionId ?? 'x' }
+      },
+    })
+    const out = await tool.run({
+      nodes: Array.from({ length: 5 }, (_, i) => ({ id: `n${i}`, task: `t${i}` })),
+      dependsOn: {},
+    })
+    expect(out.kind).toBe('success')
+    expect(峰值, '受装配方上限约束').toBe(2)
+  })
+
+  it('非法 maxConcurrency（0 / NaN）⇒ error 结果，不崩（runWorkflow fail loud 被工具出口收口）', async () => {
+    for (const maxConcurrency of [0, Number.NaN]) {
+      const tool = createWorkflowTool({
+        annotate: async () => {},
+        subagentTools: [],
+        maxConcurrency,
+        runSubagent: async () => ({ reply: 'x', logFile: 'x', sessionId: 'x' }),
+      })
+      const out = await tool.run({ nodes: [{ id: 'a', task: 't' }] })
+      expect(out.kind, String(maxConcurrency)).toBe('error')
+      expect(out.kind === 'error' ? out.message : '').toContain('maxConcurrency')
+    }
+  })
+})
+
 describe('node 声明面（S3/D4：model / writes / retries）', () => {
   it('model 透传子 run 的 roleModel，并进 workflow/start', async () => {
     const 收到: (string | undefined)[] = []

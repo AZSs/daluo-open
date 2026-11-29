@@ -336,3 +336,15 @@ contentHash 不符 ⇒ 内容 hash 分支拦；④同 session 连续写不误拦
   新内容、两 session 并发写恰好一个赢、edit 入口、multiedit 整批零写盘、拒绝后戳标脏）。
 - **已知边界**：局部读/截断读没有全文 hash（只有 mtime+size）→ 同 size + mtime 保持型改动可穿透；
   `multiedit` 相对路径的 gate 键按 `process.cwd()`（与工具会话 cwd 可能不同）；删除后重建走新文件分支。
+
+## 演进：改造总清单 S5 — 并发可配（D5，2026-11-29）
+
+**决策 D5**：并发上限在**装配方**（`WorkflowDeps.maxConcurrency`），不暴露给模型（node 级）——
+额度/算力是宿主事实，不是任务声明；模型把并发调小只会让编排更慢，调大则打爆本地额度。
+
+**落法**：`WorkflowDeps` 增 `maxConcurrency?: number`，透传 `runWorkflow` 的 opts；缺省仍是
+`WORKFLOW_MAX_CONCURRENCY`（8，**不改缺省值**——S5 只加旋钮）。非法值（<1 / 非整数 / NaN）由
+`runWorkflow` fail loud，工具出口统一兜底成 `{kind:'error'}`（不崩会话）。
+
+**判据**（`workflow.test.ts`「并发可配」2 条）：①`maxConcurrency: 2` + 5 个独立 node ⇒ 实测峰值 = 2；
+②0 / NaN ⇒ error 且文案点名 `maxConcurrency`。
