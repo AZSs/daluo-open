@@ -2,7 +2,7 @@
   "redline": 1500,
   "files": {
     "packages/server/src/server.ts": 748,
-    "packages/core/src/agent/runner.ts": 1338,
+    "packages/core/src/agent/runner.ts": 1344,
     "packages/core/src/session/event/schema.ts": 1046,
     "packages/plugin-boot-animation/src/client/boot-screen.js": 1072,
     "packages/terminal/src/session.ts": 868,
@@ -10,6 +10,13 @@
     "packages/team/src/service.ts": 1530
   },
   "notes": [
+    {
+      "date": "2026-11-29",
+      "file": "packages/core/src/agent/runner.ts",
+      "from": 1338,
+      "to": 1344,
+      "reason": "S13/S14 对抗收口：RunnerInput 增 resumeWorkflow 字段+注释（4 行）、装配处接续跑闭包（1 行）、移除父 messageInbox 透传（−1）、补注释（2）。**再次确认治本路径**：把 workflow 工具装配段（bash 门执行器/注册表路径/并发解析/续跑闭包/直跑入口）抽成 agent/workflow/assemble.ts，抽走约 20 行、可回降 ceiling；本次受改动面收敛约束未做，下次动 runner 该段前必须先抽。"
+    },
     {
       "date": "2026-11-29",
       "file": "packages/core/src/agent/runner.ts",

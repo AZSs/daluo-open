@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@daluo/cordis'
-import { createWorkflowTool, nodeLogFileName, renderResults, resolveWorkflowMaxConcurrency, WORKFLOW_MAX_CONCURRENCY_ENV } from '../../src/agent/tools/workflow.ts'
+import { createWorkflowTool, nodeLogFileName, renderResults, resolveWorkflowMaxConcurrency, 续跑结果自日志, WORKFLOW_MAX_CONCURRENCY_ENV } from '../../src/agent/tools/workflow.ts'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { EventLog } from '../../src/session/event-log.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
@@ -368,8 +368,9 @@ describe('断点续跑（S13，工具层）', () => {
   it('★ deps.resumeFrom 的 completed node 不派子代理，其产出进下游 prompt', async () => {
     const 提示: Record<string, string> = {}
     const 派过: string[] = []
+    const events: EventBody[] = []
     const tool = createWorkflowTool({
-      annotate: async () => {},
+      annotate: async (e: EventBody) => { events.push(e) },
       subagentTools: [],
       resumeFrom: () => ({ a: { status: 'completed', result: 'A-已完成的结论' } }),
       runSubagent: async ({ prompt, logFile, sessionId }: { prompt: string; logFile: string; sessionId?: string }) => {
@@ -383,6 +384,8 @@ describe('断点续跑（S13，工具层）', () => {
     expect(out.kind).toBe('success')
     expect(派过.some((id) => id.endsWith('/a')), 'a 已完成，不重跑').toBe(false)
     expect(提示[派过.find((id) => id.endsWith('/b'))!]).toContain('A-已完成的结论')
+    const end = events.find((e) => e.type === 'workflow/end') as unknown as { results: { nodeId: string; status: string }[] }
+    expect(end.results.find((r) => r.nodeId === 'a')).toMatchObject({ status: 'completed' })
   })
 })
 
@@ -403,14 +406,12 @@ describe('波次进事件（S12）与 deps 契约（S14）', () => {
     expect(start?.type === 'workflow/start' ? start.waves : undefined).toEqual([['a', 'b'], ['c']])
   })
 
-  it('cwd / messageInbox 透传给子 run（S14）', async () => {
+  it('cwd 透传给子 run（S14；messageInbox 刻意不共享父闭包——那会被 node 抢父 steer）', async () => {
     const 收到: { cwd?: string; inbox?: unknown }[] = []
-    const inbox = () => undefined
     const tool = createWorkflowTool({
       annotate: async () => {},
       subagentTools: [],
-      cwd: '/tmp/node-worktree',
-      messageInbox: inbox,
+      cwd: '/tmp/session-cwd',
       runSubagent: async ({ logFile, sessionId, cwd, messageInbox }: {
         prompt: string; logFile: string; sessionId?: string; cwd?: string; messageInbox?: () => unknown
       }) => {
@@ -420,8 +421,20 @@ describe('波次进事件（S12）与 deps 契约（S14）', () => {
       },
     })
     await tool.run({ nodes: [{ id: 'a', task: 't' }] })
-    expect(收到[0]?.cwd).toBe('/tmp/node-worktree')
-    expect(收到[0]?.inbox).toBe(inbox)
+    expect(收到[0]?.cwd).toBe('/tmp/session-cwd')
+    expect(收到[0]?.inbox, '不传父 inbox，子 run 用自己日志的缺省收件箱').toBeUndefined()
+  })
+
+  it('续跑结果自日志：取最后一条 workflow/end 的 completed（无 result 的不取）', () => {
+    const events = [
+      { type: 'workflow/end', results: [{ nodeId: 'old', status: 'completed', result: '旧' }] },
+      { type: 'workflow/end', results: [
+        { nodeId: 'a', status: 'completed', result: 'A' },
+        { nodeId: 'b', status: 'failed', result: 'B' },
+        { nodeId: 'c', status: 'completed' },
+      ] },
+    ] as unknown as Parameters<typeof 续跑结果自日志>[0]
+    expect(续跑结果自日志(events)).toEqual({ a: { status: 'completed', result: 'A' } })
   })
 })
 
@@ -825,9 +838,14 @@ describe('node 子会话日志命名（④：sanitize 不许撞名）', () => {
     expect(nodeLogFileName('wf-1/a\uD800')).not.toBe(nodeLogFileName('wf-1/a\uFFFD'))
   })
 
+  it('★ attempt 是结构化哈希参数：node a 的第 2 次 ≠ node「a#attempt-2」的第 1 次', () => {
+    expect(nodeLogFileName('wf/a', 2)).not.toBe(nodeLogFileName('wf/a#attempt-2', 1))
+    expect(nodeLogFileName('wf/a', 1)).not.toBe(nodeLogFileName('wf/a', 2))
+  })
+
   it('确定性：文件名 = 原 id 的 sha256(utf16le) 前 10 位（golden，挡随机/时间戳实现）', () => {
     const id = 'wf-abc/api/v1'
-    const 期望 = createHash('sha256').update(id, 'utf16le').digest('hex').slice(0, 10)
+    const 期望 = createHash('sha256').update(JSON.stringify([id, 1]), 'utf16le').digest('hex').slice(0, 10)
     expect(nodeLogFileName(id)).toBe(`wf-abc_api_v1-${期望}.jsonl`)
     expect(nodeLogFileName(id)).toBe(nodeLogFileName(id))
   })

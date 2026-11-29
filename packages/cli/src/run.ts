@@ -18,6 +18,7 @@ import type { SessionEvent } from '@daluo/core'
 import { EventLog, globalSettingsFile, interruptedCallsReport, maybeAutoTitle, projectWorkflowsFile, readWorkflowDefinitions, serializeEvent } from '@daluo/core/internal'
 import { sessionsDirOf, sessionIndexFileOf, toolResultsDirOf, setupSession, createConfirmChannel, 设置错位出声 } from './cli-shared.ts'
 import { permissionModeOf } from './permission-mode.ts'
+import { 直跑失败节点 } from './workflow-exit.ts'
 import { 收尾后台任务 } from './background-teardown.ts'
 import { 未识别旋钮出声 } from './knob-notice.ts'
 import { parseCliArgs, missingValueError, resolveResumeTarget, VALUE_OPTIONS } from './args.ts'
@@ -39,18 +40,6 @@ import { cliVersion } from './version.ts'
  * 为什么抽成函数：以前只有「报错时打一遍」这一条路，于是 `daluo --help` 落成未知命令 exit 42——
  * 显式求助被当成出错（`daluo --help | less` 直接断在 42）。同一份文本两处引用，不抄第二份。
  */
-
-/**
- * 直跑流程里失败的 node（读**日志真相**：最后一条 `workflow/end` 的 results 里 status=failed 的 id）。
- *
- * 为什么读日志而不是解析工具返回的正文：正文是给人/模型看的（带 ✓/✗ 与摘要，还会过结果预算），
- * 退出码要挂在**不会被改写的事实**上——这正是 `workflow/end` 事件存在的理由。
- */
-function 直跑失败节点(events: readonly SessionEvent[]): string[] {
-  const 末 = [...events].reverse().find((e) => e.type === 'workflow/end')
-  if (末 === undefined || 末.type !== 'workflow/end') return []
-  return 末.results.filter((r) => r.status === 'failed').map((r) => r.nodeId)
-}
 
 async function main() {
   const args = process.argv.slice(2)
@@ -531,6 +520,8 @@ async function main() {
       onInterruptedTurn: (info) => console.error(interruptedCallsReport(info.calls)),
       enableSubagent: true,
       enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md），同 subagent 主会话开启
+      // S13 断点续跑：读本会话最后一条 workflow/end，已完成 node 不重跑
+      ...(parsed.flags.has('resume-workflow') ? { resumeWorkflow: true } : {}),
       // 直跑注册流程（spec/workflow.md 演进「流程注册表」）：不进 scheduler，node 内仍是真子会话。
       ...(workflowName === undefined ? {} : { runWorkflow: workflowName }),
       teamAssembly: createTeamAssembly(), // Agent Teams 对等协作（spec/agent-team.md）——主会话是隐式 Lead（第 7 刀：引擎在 @daluo/team）

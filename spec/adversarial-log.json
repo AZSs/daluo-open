@@ -468,6 +468,37 @@
       "fixed": 4,
       "verdict": "fixed",
       "evidence": "提问文件 .scratch/w-03-s7-adversarial.md（S7 写集自动加边，claude-code adv-s7f，静态推演）。阻塞：根锚定 ** 与目录字面量漏判（会真并发覆盖）——已修 + 3 条负向判据；spec Out of Scope 矛盾已改；自动边排序语义写进下游提示；b 等 a 补手动闸判据。绝对/相对、..、大小写、过度串行记边界"
+    },
+    {
+      "id": "W-03-S8S11",
+      "date": "2026-11-29",
+      "scope": [
+        "packages/core/src/agent/tools/workflow.ts",
+        "packages/cli/src/run.ts",
+        "packages/cli/src/workflow-exit.ts",
+        "packages/core/src/agent/workflow/evidence-gate.ts"
+      ],
+      "rounds": 1,
+      "findings": 13,
+      "fixed": 8,
+      "verdict": "fixed",
+      "evidence": "提问文件 .scratch/w-03-s8s11-adversarial.md（S8/S11 复审，claude-code adv-s8s11，静态推演）。S8：重试日志 (id,attempt) 撞名（已改结构化哈希 + 判据）· 真实优雅中止被判 completed（已先看 signal.aborted；补判据）· 复现记录跨 attempt（按 node 取最后）· 重试隔离判据 · 父中断不阻止重试。S11：直跑退出码漏 unverified（抽 cli/workflow-exit.ts + 3 条判据）· spec/判定表仍写 failed（已改）。其余边界见文件"
+    },
+    {
+      "id": "W-03-S12S14",
+      "date": "2026-11-29",
+      "scope": [
+        "packages/core/src/agent/workflow/orchestrator.ts",
+        "packages/core/src/agent/tools/workflow.ts",
+        "packages/core/src/agent/runner.ts",
+        "packages/cli/src/run.ts",
+        "packages/core/src/session/trace-tree.ts"
+      ],
+      "rounds": 1,
+      "findings": 12,
+      "fixed": 7,
+      "verdict": "fixed",
+      "evidence": "提问文件 .scratch/w-03-s12s14-adversarial.md（S12/S13/S14 复审，claude-code adv-s12s14，静态推演）。S13 无生产入口（已接 RunInput.resumeWorkflow + CLI flag + 续跑结果自日志）· resume 不闭合（已校验依赖全 completed）· completed 无 result（seed 跳过）。S14 resumeFrom 误入 runSubagent 入参（已删）· 父 messageInbox 共享会抢 steer（已删透传）· cwd per-node worktree 说法不实（spec 改「继承会话 cwd」）。S12 waves 无消费方（trace-tree attrs.waves）· 判据补 diamond。其余边界见文件"
     }
   ]
 }

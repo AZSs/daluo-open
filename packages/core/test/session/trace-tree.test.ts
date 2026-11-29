@@ -66,6 +66,15 @@ describe('buildTraceTree：run 是根', () => {
     expect(tree.preamble).toHaveLength(1)
     expect(tree.preamble[0]).toMatchObject({ kind: 'workflow', name: 'wf1' })
   })
+
+  it('workflow/start.waves 进 span.attrs（S12：进度条分母有消费方）', () => {
+    const tree = buildTraceTree([
+      ev(1, { type: 'workflow/start', workflowId: 'wf2', nodes: [{ id: 'a', task: '甲' }, { id: 'b', task: '乙' }], dependsOn: {}, waves: [['a'], ['b']] }),
+      ev(2, { type: 'workflow/end', workflowId: 'wf2', results: [{ nodeId: 'a', status: 'completed' }, { nodeId: 'b', status: 'completed' }] }),
+      user(3),
+    ])
+    expect(tree.preamble[0]?.attrs?.waves).toBe(2)
+  })
 })
 
 describe('buildTraceTree：工具批次与调用', () => {

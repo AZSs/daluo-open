@@ -1892,6 +1892,22 @@ Claude Code / Codex / Kimi / Pi 的本地源码里**没有桌面端目录**（�
   `WorkflowDeps.resumeFrom` 工具 seam；判据 3 条。
 - **S14 deps 契约补齐** ✅ 2026-11-29：`runSubagent` 补 signal/cwd/roleModel/messageInbox，
   `WorkflowDeps` 透传 cwd/messageInbox；runner 装配接线；判据 1 条 + typecheck。
+
+**提交证据**（按落地序，每笔都过了全量 `npm run check`）：
+- `b7ec3341` + `14b36f6e`：S1 写前 CAS（含 B1/B2 与复审收口；19 条判据）
+- `f6d710c3`：S3 声明面（tools 三态/model/writes/retries + schema 拆分）
+- `d08d04a0`：S5 deps.maxConcurrency（内核 seam）
+- `e81d0ddd`：S7 writes 写集自动加边（最终图）
+- `76d93856`：S8 节点重试 + 中断
+- `b6c56077` + `95ce0ab3`：S10 report 结构化（10 个生产点 + trace 消费者）
+- `c2d42477`：S11 unverified 三态
+- `91bd082a`：S12 waves + S13 断点续跑 + S14 deps 契约
+- `d69b59ed`：S3/S5/S7 对抗补漏（宿主可达 / 前移校验 / 根 glob 与目录字面量）
+- S2/S4/S6/S9 已核实在前序 `4575459a` / `33493ed7` / `cf3e50b2`（原型污染、注册表坏行、barrier 定案、子日志撞名）。
+- 对抗台账：`spec/adversarial-log.json` 的 `W-03-S1/S1b/S3/S5/S7/S8S11/S10/S12S14`。
+- 最终复审又修：重试日志 (id,attempt) 撞名、真实优雅中止被判 completed、直跑退出码漏 unverified、
+  spec 零事件口径、resume 生产入口与闭合校验、`resumeFrom` 误入 runSubagent 入参、父 messageInbox
+  共享、cwd per-node 说法；CLI 入口 `--resume-workflow`。
 - **S11 unverified 三态** ✅ 2026-11-29：D3 定为「已结算 + 级联 skipped（fail-closed）」；
   `NodeDeliveryVerdict`/`WorkflowNodeStatus`/`workflow-end` 增 unverified；零事件 ⇒ unverified
   （不是 completed/failed），report `status:'unverified'` + `__evidence_unverified__` 前缀，下游 skipped。

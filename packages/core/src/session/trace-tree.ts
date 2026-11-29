@@ -236,7 +236,11 @@ export function buildTraceTree(events: readonly SessionEvent[]): TraceTree {
 
     if (event.type === 'workflow/start') {
       const span = 基础('workflow', event.workflowId)
-      span.attrs = { nodes: event.nodes.length, edges: Object.values(event.dependsOn).flat().length }
+      span.attrs = {
+        nodes: event.nodes.length,
+        edges: Object.values(event.dependsOn).flat().length,
+        ...(event.waves === undefined ? {} : { waves: event.waves.length }), // S12：进度条分母
+      }
       for (const node of event.nodes) {
         const 节点 = 基础('workflow-node', node.id)
         节点.attrs = { task: node.task }
