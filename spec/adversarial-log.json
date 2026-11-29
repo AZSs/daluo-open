@@ -527,6 +527,20 @@
       "fixed": 7,
       "verdict": "fixed",
       "evidence": "Claude Code 敌对审查 adv-v01（静态推演：其沙箱 don't-ask 拒跑命令）+ 实现者 7 项真变异（M1–M6 红，含边界 tool/result 漏区间 M4a）；未修 2 条：跨层超集（spec/compaction.md 边界节登记）、SDK 手搓缺 seq 的右界回落（无测试，真实重放不会缺）"
+    },
+    {
+      "id": "V-02",
+      "date": "2026-11-29",
+      "scope": [
+        "packages/core/src/agent/request-step.ts",
+        "packages/core/src/agent/context-pressure.ts",
+        "scripts/config-registry.ts"
+      ],
+      "rounds": 1,
+      "findings": 8,
+      "fixed": 7,
+      "verdict": "fixed",
+      "evidence": "Claude Code 敌对审查 adv-v02（静态推演，沙箱拒绝执行）：P1 跨档整段快照重发、P2×7；实现者改为独立 context 小事件并补 AC-5..8，10 项真变异全红（含 P1 的『静态块只追加一次』）。留存：压缩后旧档位小文本靠静态提醒兜底，不回撤。"
     }
   ]
 }
