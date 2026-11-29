@@ -206,11 +206,37 @@ describe('注册表读取失败（②：工具错误是结果不是崩溃）', (
  * `__proto__` 依赖键静默丢掉（内联路径会 fail loud、注册路径却「成功」）。
  */
 describe('注册表定义复用 tools / dependsOn 契约', () => {
-  it('define `tools: []` ⇒ error（不是「注册成功、run 才炸」）', async () => {
+  it('define `tools: []` ⇒ 成功且存 []（零工具合法，S3/D4）', async () => {
     const { tool, file } = await 装配()
     const out = await tool.run({ action: 'define', name: 'empty-tools', nodes: [{ id: 'a', task: 't', tools: [] }] })
-    expect(out.kind).toBe('error')
-    expect((await readWorkflowDefinitions(file)).size).toBe(0)
+    expect(out.kind).toBe('success')
+    expect((await readWorkflowDefinitions(file)).get('empty-tools')?.nodes[0]?.tools).toEqual([])
+  })
+
+  it('define 的 model/writes/retries 落盘可读回；按名跑透传 roleModel（S3/D4）', async () => {
+    const { tool, file } = await 装配()
+    const out = await tool.run({
+      action: 'define',
+      name: 'full',
+      nodes: [{ id: 'a', task: 't', model: 'm1', writes: ['src/**'], retries: 1 }],
+    })
+    expect(out.kind).toBe('success')
+    const def = (await readWorkflowDefinitions(file)).get('full')
+    expect(def?.nodes[0]).toMatchObject({ model: 'm1', writes: ['src/**'], retries: 1 })
+
+    const 收到: (string | undefined)[] = []
+    const 新会话 = createWorkflowTool({
+      annotate: async () => {},
+      subagentTools: [],
+      runSubagent: async ({ logFile, sessionId, roleModel }: { prompt: string; logFile: string; sessionId?: string; roleModel?: string }) => {
+        收到.push(roleModel)
+        await 写子会话日志(logFile, sessionId ?? 'child')
+        return { reply: 'ok', logFile, sessionId: sessionId ?? 'x' }
+      },
+      definitionsFile: file,
+    })
+    expect((await 新会话.run({ name: 'full' })).kind).toBe('success')
+    expect(收到).toEqual(['m1'])
   })
 
   it('define 的工具名会被 trim（内联能跑 ⇔ 注册后能跑）', async () => {

@@ -157,11 +157,14 @@ key 为 `__proto__` 时赋值命中原型 setter ⇒ 依赖边被静默抹掉，
 
 **落法**（`校验节点工具声明`，在 `workflow/start` 落事件**之前** fail loud）：
 - `undefined` = 没声明 ⇒ 继承全部子代理工具（原行为保留）；
-- `[]` = 显式零工具 ⇒ error（不可执行；要继承就别声明）；
+- `[]` = 显式零工具 ⇒ **合法**（只读/纯推理任务；S3 起按此口径，早期实现曾 error）；
 - 未知工具名 ⇒ error 并点名 + 列出可用工具；
 - 非字符串/空名 ⇒ error（不再静默丢掉那一项）；
 - 装配方没给 `subagentTools` 却声明了 tools ⇒ error（不假装「继承全部」）；
 - 合法子集按**声明顺序**取（重复名去重）。
+
+> **2026-11-29 S3 口径修正**：`tools: []` 从「error」改为「零工具合法」——这是改造总清单 S3 的
+> 明确验收（`tools: []` → 子 run 拿到 0 个工具）。
 
 ### ⑥ 证据门：零事件不是「只读交付」
 
@@ -306,3 +309,17 @@ dirty 戳（本会话自己写的）继续放行顺序写。
 ①A 读→B 写→A 写 ⇒ A error 且磁盘保留 B 的内容；②mtime 回拨 ⇒ 仍拦；③同 mtime/size 但
 contentHash 不符 ⇒ 内容 hash 分支拦；④同 session 连续写不误拦；⑤新文件 write 不需 read；
 ⑥size 不一致直接拒。旧实现（`cur > mtime`）在 ②③ 上会绿着放行。
+
+
+## 演进：改造总清单 S3 — node 声明面（D4，2026-11-29）
+
+**决策 D4（node 声明面最终字段集）**：`id` / `task` / `tools?` / `verify?` / `model?` / `writes?` / `retries?`。
+- `tools`：缺省继承全部；**显式 `[]` = 零工具（合法）**；未知/非字符串名 fail loud；
+- `model`：非空字符串，透传子 run 的 `roleModel`；
+- `writes`：路径/目录 glob 数组，S7 用来算写集冲突边；
+- `retries`：≥0 整数，S8 消费（只重试 failed，不重试 skipped）。
+事件契约 `WorkflowNodeSchema` 同步加这三个可选字段（老日志零迁移）；注册表 `RegisteredNodeSchema`
+对 `model/writes` 做 trim、`retries` 保持非负整数，`tools: []` 原样存（不再拒）。
+
+**判据**：`workflow.test.ts`「node 声明面」3 条 + 「声明空数组 ⇒ 零工具」；`workflow-defs-tool.test.ts`
+的 define `tools: []` 成功、model/writes/retries 落盘并可读回、按名跑透传 `roleModel`。

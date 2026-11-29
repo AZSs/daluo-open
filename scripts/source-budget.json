@@ -3,13 +3,20 @@
   "files": {
     "packages/server/src/server.ts": 748,
     "packages/core/src/agent/runner.ts": 1327,
-    "packages/core/src/session/event/schema.ts": 1079,
+    "packages/core/src/session/event/schema.ts": 1046,
     "packages/plugin-boot-animation/src/client/boot-screen.js": 1072,
     "packages/terminal/src/session.ts": 868,
     "scripts/check-docs-site.ts": 829,
     "packages/team/src/service.ts": 1530
   },
   "notes": [
+    {
+      "date": "2026-11-29",
+      "file": "packages/core/src/session/event/schema.ts",
+      "from": 1079,
+      "to": 1046,
+      "reason": "改造总清单 S3/D4：workflow 的 node/start/end 三件搬到 `session/event/schema-workflow.ts`（只依赖 z + BaseEventSchema，单向无循环）。S3 要给 node 加 model/writes/retries，撞上 1079 ceiling；按账本里反复交代的「下次动它前先拆子 schema 模块」照办，而不是上调 ceiling。`schema.ts` 仍是 SessionEvent 联合的唯一登记处，并原样 re-export（import + export…from 两条都写，防变 any）⇒ 对外导出面不变。ceiling 跟着收紧到实测 1046。"
+    },
     {
       "date": "2026-11-29",
       "file": "packages/core/src/agent/runner.ts",

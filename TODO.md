@@ -105,7 +105,7 @@
 | `U-22` | 皮肤设置分区整页白掉（渲染期未声明状态） | P0 | 小 | ✅ 2026-11-27（补 `useState` + 假 React 渲染判据，红证 `提示 is not defined`；`postmortem/0015`） |
 | `U-20` | 沙箱出网默认放行（`DALUO_SANDBOX_NETWORK=0` 关闭） | P0 | 小 | ✅ 2026-11-27（解析纯函数 + 三后端翻默认；真机 curl 200 / `=0` 000；文件边界不变） |
 | `W-02` | **workflow 编排簇审查修复**（①原型污染 ②读日志崩溃 ③barrier 口径 ④子日志撞名 ⑤tools 静默 ⑥证据门空日志） | P0 | 中 | ✅ 2026-11-29：**①⑤⑥**（同一条失败链：node 从结果表消失 → 零工具空跑 → 空跑判成功）+ **④**（文件名对原 id 单射 + 全篇会话归属）+ **②**（工具层统一兜底 + 注册表读失败/残行修复）+ **③**（barrier 定案 + 回显码点序）。三轮对抗审查 `W-02-2/3/4`；判据见章节。 |
-| `W-03` | **daluo 改造总清单 S1–S14**（来自 `/Users/zhangzhi/Downloads/daluo-改造总清单.md`） | P0 | 大 | ⚙️ 进行中 2026-11-29：**S1 已完成**（跨 session 写前 CAS：mtime→size→hash）；其余见章节 |
+| `W-03` | **daluo 改造总清单 S1–S14**（来自 `/Users/zhangzhi/Downloads/daluo-改造总清单.md`） | P0 | 大 | ⚙️ 进行中 2026-11-29：**S1 已完成**（跨 session 写前 CAS：mtime→size→hash）；**S3 已完成**（tools 三态 + model/writes/retries + roleModel）；其余见章节 |
 
 ### `T-02` SendUserFile ✅ 已完成（2026-11-26）
 
@@ -1864,5 +1864,9 @@ Claude Code / Codex / Kimi / Pi 的本地源码里**没有桌面端目录**（�
   spec 三处矛盾已消；`{"slow":1,"fast":1,"c":129}` 记为已知代价，判据钉住 barrier 语义。
 - **S9 子日志撞名** ✅ 已核实（前序 `33493ed7` + `cf3e50b2`）：`nodeLogFileName` 对原 id 单射
   （utf16le 摘要），全篇 sessionId 归属校验；两 node 两份日志有判据。
+- **S3 声明面** ✅ 2026-11-29：`tools: []` = **零工具（合法）**（原实现 error，按清单验收反转）；
+  未知/非字符串名 fail loud；`model` 透传子 run `roleModel`；`writes`/`retries` 解析并进
+  `workflow/start`（S7/S8 的数据源）。事件契约 `WorkflowNodeSchema` 加三个可选字段；注册表同步；三件 workflow schema 拆到 `schema-workflow.ts`（schema.ts 1079→1046，兑现预算账本的拆分交代）。
+  判据：`workflow.test.ts` 声明面 3 条 + 零工具 1 条；`workflow-defs-tool.test.ts` 4 条。
 - **S11 零事件** ⚠️ 部分：零事件已判 failed、证据读 `RunOutput.logFile`（前序）；但清单要求的
   `unverified` 三态裁决尚未落（等 D3，见下）。
