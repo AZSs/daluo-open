@@ -644,6 +644,30 @@
       "fixed": 11,
       "verdict": "fixed",
       "evidence": "Claude Code 敌对审查 adv-v07：P0（组校验按每个收窄子会话的工具面重跑 ⇒ 验证者/子代理启动即抛）+ P1×4（REPL 内层绕过组门、lint 未用 import、spec 边界缺失、TODO）+ P2×8（MCP 无会话暴露、workflow runCommand 绕过、空事件契约、fold 事件内重复等）。修复后 7 项真变异全红。留存：daluo mcp 纯函数层验证未跑真 stdio E2E、并发 load_tools 窗口未测（fold 去重无害，spec 已记）。"
+    },
+    {
+      "id": "G-01",
+      "date": "2026-11-29",
+      "scope": [
+        "spec/web-workbench-regions.md",
+        "packages/web/src/workbench/regions/types.ts",
+        "packages/web/src/workbench/regions/registry.ts",
+        "packages/web/src/workbench/regions/model.ts",
+        "packages/web/src/workbench/regions/drop.ts",
+        "packages/web/src/workbench/regions/persist.ts",
+        "packages/web/src/workbench/layoutStore.ts",
+        "packages/web/src/workbench/useWorkbenchLayout.ts",
+        "packages/web/src/components/workbench/Regions.tsx",
+        "packages/web/src/components/workbench/useDockPanels.tsx",
+        "packages/web/src/styles/workbench-regions.css",
+        "packages/web/src/App.tsx",
+        "packages/web/test/workbench-regions.test.ts"
+      ],
+      "rounds": 2,
+      "findings": 36,
+      "fixed": 31,
+      "verdict": "fixed",
+      "evidence": "Claude Code 对抗审查 adv-regions-r1（其沙箱拒绝写 /tmp 与跑 vitest，故为逐行静态比对 + 手工推演）：P0×1 四区域未接线（已接：Regions 进 App，旧 Dock.tsx 删除，vite build 通过，web 329 测试全绿）；P1×3 节流与 pagehide flush 零实现（已补 layoutStore + useWorkbenchLayout + AC-16）/ AC-8「再读布局仍可见」与收敛矛盾（已措辞并改测）/ AC-2「右栏中部」不存在（改为拖入口条并串 drop→move）；P2×10 与假绿×10 全部处理（死函数删除、AC 编号校正、spec 路径、契约 3/7 措辞、apply 过规范化、index NaN 兜底、live∩hidden 去重、drop 含源串联用例、契约 1-4 直测、rail/bottom 覆盖）。测试从 15 条扩到 20 条，4 变异全红；spec 场景闸 18 份通过。 第二轮 adv-wiring-r2 专审接线：P0×1（隐藏面板无取回入口，rewind 从第一天就打不开）+ P1×4（会话侧栏 CSS 选择器漏掉 .dock-panel 一层、FilesTab 宽度写死 480 在 272px 卡片里强行三栏、终端「新建」信号挂在 mount 上导致刷新即多一个真 PTY、无「新增工具」路径）。已修 7：左栏加「添加/取回工具」菜单（隐藏面板唯一回收入口）、rail 入口条、CSS 改后代选择器并给 height:100%、FilesTab 交 0 走单栏、去掉终端 mount 自增（改由面板内「新建终端」发起）、onOpenSession 改稳定 useCallback 免得击穿 memo、会话数摘要接上。其余 5 条按「声明而非假装」处理：右栏拖宽与双击复位、底部状态行、窄屏断点、首挂载重写载荷、旧 dock.ts/app-dock.css 残留——均写入 spec「已知差异」，旧代码清理立 TODO G-02。 真页面验证：daluo web 起服务 + Chrome headless 截图（1600x1000），DOM 里确认 dock-region-toolbar / dock-tools-button / dock-entry-rail / data-entry=rail 均在。"
     }
   ]
 }

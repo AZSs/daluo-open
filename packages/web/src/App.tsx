@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { archiveSession, deleteSession, fetchSessions, forkSession, interruptSession, renameSession, setSessionLabels, setSessionOrder, switchWorkspace, type SessionGroupInfo, type SessionRow, type ThreadImageData } from './api.ts'
 import { createSession, sendPrompt } from './chatSendApi.ts'
@@ -12,7 +12,9 @@ import type { SearchHitData } from './searchApi.ts'
 import { 分叉锚在之前, 重试去向 } from './retrySend.ts'
 import { CommandPalette } from './components/CommandPalette.tsx'
 import { ConversationView } from './components/ConversationView.tsx'
-import { Dock } from './components/Dock.tsx'
+import { Regions } from './components/workbench/Regions.tsx'
+import { useDockPanels } from './components/workbench/useDockPanels.tsx'
+import { useWorkbenchLayout } from './workbench/useWorkbenchLayout.ts'
 import { EmptyView } from './components/EmptyView.tsx'
 import { ForkDoneDialog, type ForkDoneInfo } from './components/ForkDoneDialog.tsx'
 import { SettingsPage } from './components/SettingsPage.tsx'
@@ -60,13 +62,23 @@ export function App() {
     [groups],
   )
   const [title, setTitle] = useState('新会话')
-  const [dockOpen, setDockOpen] = useState(true)
   /** 旁路对话面板（P1-73 SideChat）：独立于主会话，不写主日志。 */
   const [sideChatOpen, setSideChatOpen] = useState(false)
-  // 回合改动卡「查看变更」：自增一次 = 打开右栏并切到「变更」页签（Dock 监听这个信号）
-  const [changesSignal, setChangesSignal] = useState(0)
   /** 工具卡「看文件」：带路径+行号的一次性打开请求（Dock 监听并切到「文件」页签；issue #89）。 */
   const [openFileSignal, setOpenFileSignal] = useState<{ readonly path: string; readonly line: number; readonly rel?: string; readonly nonce: number } | null>(null)
+  /** 布局是本地 UI 偏好（不进会话日志）；`sessions` 面板的内容在下面由 App 注入。 */
+  const 工作台 = useWorkbenchLayout()
+  const 打开会话引用 = useRef<(name: string) => void>(() => {})
+  /** 稳定引用：`useDockPanels` 的 memo 依赖它，内联箭头会让 memo 每帧失效。 */
+  const 会话跳转 = useCallback((name: string) => {
+    打开会话引用.current(name)
+  }, [])
+  const 面板 = useDockPanels({
+    workspaceRoot: groups.find((group) => group.active)?.root ?? groups[0]?.root ?? '',
+    session: activeName,
+    openFileSignal,
+    onOpenSession: 会话跳转,
+  })
   const [sendError, setSendError] = useState<string | null>(null)
   /**
    * 模块 20：最近一次失败的发送 payload（只存内存；成功/取消后清掉）。
@@ -101,7 +113,7 @@ export function App() {
   const [forkDone, setForkDone] = useState<ForkDoneInfo | null>(null)
   const thread = useThread(activeName, (帧) => {
     if (帧.kind === '打开文件' || 帧.kind === '交付文件') {
-      setDockOpen(true)
+      工作台.派发({ type: 'open', panel: 'files' })
       // 交付文件与「打开文件」走**同一条**预览通道：差别只在语义（一个是定位、一个是产物）。
       const line = 帧.kind === '打开文件' ? 帧.line : 0
       setOpenFileSignal({ path: 帧.path, line, ...(帧.rel === undefined ? {} : { rel: 帧.rel }), nonce: Date.now() })
@@ -213,6 +225,7 @@ export function App() {
     setTitle(nextTitle ?? name)
     history.replaceState(null, '', `/?session=${encodeURIComponent(name)}`)
   }
+  打开会话引用.current = openSession
 
   const newChat = (): void => {
     setView('empty')
@@ -473,7 +486,17 @@ export function App() {
 
   return (
     <div className="app" data-dsh-surface="root">
-      <Sidebar
+      <Regions
+        布局={工作台.布局}
+        派发={工作台.派发}
+        面板摘要数据={{
+          ...面板.面板摘要数据,
+          sessions: { 会话数: groups.reduce((合计, group) => 合计 + group.sessions.length, 0) },
+        }}
+        面板内容={{
+          ...面板.面板内容,
+          sessions: (
+            <Sidebar
         groups={groups}
         activeName={activeName}
         loading={loading}
@@ -507,10 +530,12 @@ export function App() {
         }}
         onOpenSettings={() => { setView('settings') }}
         onSelect={selectRow}
-        onOpenSearchHit={打开搜索命中}
-      />
-
-      <main className="main" data-dsh-surface="conversation">
+              onOpenSearchHit={打开搜索命中}
+            />
+          ),
+        }}
+        对话={
+          <main className="main" data-dsh-surface="conversation">
         <SessionTabs
           tabs={页签s}
           active={activeName}
@@ -571,9 +596,9 @@ export function App() {
               },
             })}
             {...(activeName === null ? {} : { onSideChat: () => { setSideChatOpen(true) } })}
-            onViewChanges={() => { setDockOpen(true); setChangesSignal((value) => value + 1) }}
+            onViewChanges={() => { 工作台.派发({ type: 'open', panel: 'diff' }) }}
             onOpenFile={(path, line) => {
-              setDockOpen(true)
+              工作台.派发({ type: 'open', panel: 'files' })
               setOpenFileSignal({ path, line, nonce: Date.now() })
             }}
           />
@@ -583,22 +608,13 @@ export function App() {
             onSend={(text, images, planMode) => { void sendFromEmpty(text, images, planMode) }}
           />
         )}
-      </main>
+          </main>
+        }
+      />
 
       <SideChat open={sideChatOpen && activeName !== null} mainTitle={title} onClose={() => { setSideChatOpen(false) }} />
 
       {palette ? <CommandPalette items={paletteItems} onClose={() => { setPalette(false) }} /> : null}
-      <Dock
-        collapsed={!dockOpen}
-        changesSignal={changesSignal}
-        openFileSignal={openFileSignal}
-        workspaceRoot={groups.find((group) => group.active)?.root ?? groups[0]?.root ?? ''}
-        onToggle={() => setDockOpen((open) => !open)}
-        onOpenTrajectory={() => { setView('trajectory') }}
-        onOpenPalette={() => { setPalette(true) }}
-        session={activeName}
-        onOpenSession={(name) => { openSession(name) }}
-      />
       {forkDone === null ? null : (
         <ForkDoneDialog
           info={forkDone}
