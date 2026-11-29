@@ -47,9 +47,13 @@ interface FoldedSession {
 
 ### 2. messages 的形状
 
-- `message/user` → push `{ role: 'user', content: string }`。
-- `message/assistant` → push `{ role: 'assistant', content: ContentPart[] }`（content 里含 text/tool-call 块，**不含 result**——与契约一致）。
+- `message/user` → push `{ role: 'user', content: string, seq: number }`。
+- `message/assistant` → push `{ role: 'assistant', content: ContentPart[], seq: number }`（content 里含 text/tool-call 块，**不含 result**——与契约一致）。
 - 投影的 message 就是事件载荷的投影形态，不发明新包装。
+- `seq` = **这条消息来自哪条日志事件**（`message/user` / `message/assistant` / `context/injected` / `session/branch-summary`
+  的 `event.seq`；压缩摘要消息取 `compaction/summary` 的 seq）。字段**可选**（SDK 侧手搓投影消息时可缺），
+  用途见 `spec/compaction.md` 演进「折叠边界给 seq 区间」：压缩时从被折消息的来源 seq 算区间，
+  因此区间是事件的纯函数、老日志重放零迁移。
 
 ### 3. toolCalls：从 assistant 消息扫描 + result 补 output
 

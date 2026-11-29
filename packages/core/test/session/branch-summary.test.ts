@@ -140,7 +140,7 @@ describe('forkSession(branchSummary)：把被放弃路径注入新会话', () =>
     expect(last.source).toBe('context') // 与真实用户消息区分（既有约定）
     // 前缀两条 messages 原样（第一问 / 第一答）+ 摘要一条
     expect(forked.state.messages).toHaveLength(3)
-    expect(forked.state.messages[0]).toEqual({ role: 'user', content: '第一问' })
+    expect(forked.state.messages[0]).toEqual({ role: 'user', content: '第一问', seq: 2 })
   })
 
   it('★ atSeq = 末条（fork 整个会话）⇒ **不注入**（没有可放弃路径）', async () => {

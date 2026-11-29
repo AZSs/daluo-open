@@ -16,6 +16,12 @@ export interface FoldedUserMessage {
   role: 'user'
   content: string
   /**
+   * 这条消息来自**哪条日志事件**（`seq`）。压缩摘要要给出「被折叠事件的 seq 区间」时按它算
+   * min/max——区间因此是**事件的纯函数**：老日志重放同样算得出，零迁移（`spec/compaction.md`
+   * 演进「折叠边界给 seq 区间」）。可选：SDK 侧手搓投影消息（不经事件）时没有来源 seq。
+   */
+  seq?: number
+  /**
    * 用户随这条消息附上的图（刀72）。**只记引用**（路径/mime/字节/宽高），字节在磁盘上：
    * 请求侧按 `planUserImages` 决定这次附不附、附哪几张（模型声明没声明视觉）。
    */
@@ -75,6 +81,8 @@ export interface InboxItem {
 export interface FoldedAssistantMessage {
   role: 'assistant'
   content: ContentPart[]
+  /** 来源事件 seq（同 `FoldedUserMessage.seq`：压缩摘要的折叠区间靠它算；摘要消息自身取 `compaction/summary` 的 seq）。 */
+  seq?: number
 }
 
 export type SessionMessage = FoldedUserMessage | FoldedAssistantMessage
@@ -344,6 +352,50 @@ function 存活toolCallIds(messages: readonly SessionMessage[]): Set<string> {
 }
 
 /**
+ * 被折叠消息对应的**事件 seq 区间**，供摘要的折叠边界行给出直达坐标（`V-01`）。
+ *
+ * **左界**（`from`）= 被折消息的来源 seq 最小值——即这批对话在日志里最早出现的位置。
+ * **右界**（`to`）不取"被折消息的最大 seq"：被折前缀的最后一条可能是 assistant tool-call，
+ * 它那条 `tool/result` 的 seq 比消息本身大一条、却同样被 `toolCalls.delete` 掉——只看消息的 max
+ * 会把这条被折的工具结果漏在区间外（`session_read(from,to)` 读不到它）。所以右界取
+ * **保留窗口第一条消息的 seq − 1**（折叠段在日志里一直延伸到保留窗口之前）；`keepMessages = 0`
+ * 时没有保留窗口，取**本次 `compaction/summary` 事件 seq − 1**。两个边界都包含折叠段里夹着的
+ * `tool/result` / 元数据事件。
+ *
+ * **跨层**：上一条摘要消息自己带 `compaction/summary` 的 seq；下一层折到它时，`from` 取 min
+ * 会把前一层保留窗口一并覆盖，右界与"被折消息 max"取大值保证不把被折的摘要事件漏掉
+ * （已知超集：仍可见的那条可能落在区间内，见 spec/compaction.md 演进节边界）。
+ *
+ * 有任一**被折消息**缺 seq（SDK 手搓的投影消息，非事件重放）⇒ 返回 undefined：
+ * 宁可不给坐标，也不给错坐标。
+ *
+ * @param messages 被折掉的消息（保留窗口前缀之外的那批）
+ * @param kept 保留窗口（后缀；空 = 全折叠）
+ * @param boundarySeq 本次 `compaction/summary` 事件的 seq
+ */
+function 折叠seq区间(
+  messages: readonly SessionMessage[],
+  kept: readonly SessionMessage[],
+  boundarySeq: number,
+): { from: number; to: number } | undefined {
+  if (messages.length === 0) return undefined
+  let from = Number.POSITIVE_INFINITY
+  let 被折max = Number.NEGATIVE_INFINITY
+  for (const message of messages) {
+    if (message.seq === undefined) return undefined
+    if (message.seq < from) from = message.seq
+    if (message.seq > 被折max) 被折max = message.seq
+  }
+  const 首条保留seq = kept[0]?.seq
+  const 右界 = kept.length === 0
+    ? boundarySeq - 1
+    : 首条保留seq !== undefined
+      ? 首条保留seq - 1
+      : 被折max // 保留窗口消息缺 seq：退到被折内容自身，不猜边界
+  return { from, to: Math.max(被折max, 右界) }
+}
+
+/**
  * 把单个事件折叠进投影（原地变异 state）。未知 type / result 先于 call → throw。
  * 注意：调用方必须从 `emptySession()`（或上次 fold 结果）起步，勿对同一 state 折叠两次。
  */
@@ -474,6 +526,7 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       state.messages.push({
         role: 'user',
         content: event.content,
+        seq: event.seq,
         ...(delivered !== undefined ? { inboxId: delivered } : {}),
         // 用户附的图（刀72）：**可选**，没有就不建键（老日志形态不变，判据也好写）
         ...(event.images !== undefined && event.images.length > 0 ? { images: event.images } : {}),
@@ -483,10 +536,10 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
     case 'context/injected':
       // 动态上下文块（spec/system-prompt.md 决策 7）：渲染成 **user 侧消息**（与从前注入的形态一致），
       // 但位置**固定在日志里**——从前的临时注入每轮重建、跨用户轮会跳位（前缀从那儿断）。
-      state.messages.push({ role: 'user', content: event.content, source: 'context' })
+      state.messages.push({ role: 'user', content: event.content, source: 'context', seq: event.seq })
       return state
     case 'message/assistant':
-      state.messages.push({ role: 'assistant', content: event.content })
+      state.messages.push({ role: 'assistant', content: event.content, seq: event.seq })
       scanToolCalls(state, event.content)
       return state
     case 'tool/intent': {
@@ -529,21 +582,29 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
     case 'compaction/summary': {
       // 折叠旧历史（spec/compaction.md）：messages = [摘要] + 保留最近 keepMessages 条；清被遮蔽 tool result。
       // 摘要消息是 fold 投影产物（非事件）——真相是 compaction/summary 事件，重放时重新生成。
-      // **折叠条数从投影算**（`P1-30` 的「尾巴可寻址」）：压缩前 messages 长度 − 事件里的保留条数。
-      // 这是纯函数（不落新字段）⇒ 老日志重放同样得到，零迁移；keepMessages ≥ 长度时不追加（没折掉东西）。
+      // **折叠条数与 seq 区间都从投影算**（`P1-30` / `V-01`）：压缩前 messages 长度 − 事件里的保留条数；
+      // 区间 = 被折掉那些消息的来源事件 seq 的 min..max。纯函数（不落新字段）⇒ 老日志重放同样得到。
       const 折叠条数 = Math.max(0, state.messages.length - event.keepMessages)
+      // 被折掉的是**前缀**（保留窗口是后缀），区间只取这段——多次压缩时上一条摘要消息自己带
+      // `compaction/summary` 的 seq，所以「这一层折掉了哪些事件」各层只算各层的，不串。
+      const kept = event.keepMessages === 0 ? [] : state.messages.slice(-event.keepMessages)
+      const 折叠区间 = 折叠条数 > 0
+        ? 折叠seq区间(state.messages.slice(0, state.messages.length - kept.length), kept, event.seq)
+        : undefined
       const summaryMessage: SessionMessage = {
         role: 'assistant',
+        // 摘要消息也不是无源之水：它对应这次 `compaction/summary` 事件。下一层折到它时，
+        // 这个 seq 让区间能接着上一层的边界算（零新字段）。
+        seq: event.seq,
         // 重注的文件内容**挂在摘要消息里**（不新增 source、不改 messages 形态——见
         // `renderCompactionAttachments` 的注释：不与动态 context 块的「最后一条逐字去重」耦合）。
         content: [{
           type: 'text',
           text: `${SUMMARY_PREFIX} ${event.summary}`
-            + (折叠条数 > 0 ? foldedNote(折叠条数) : '')
+            + (折叠条数 > 0 ? foldedNote(折叠条数, 折叠区间) : '')
             + renderCompactionAttachments(event),
         }],
       }
-      const kept = event.keepMessages === 0 ? [] : state.messages.slice(-event.keepMessages)
       state.messages = [summaryMessage, ...kept]
       // 保留的 tool-call **从 kept 重新推导**，不信事件自报的 `shadowedToolCallIds`（issue #19）。
       // 自报清单仍留在事件里：读侧要比对、诊断写入方 bug 时它是证据——但**投影不依赖它**。
@@ -635,7 +696,7 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       // 分支摘要（spec/session-tree.md 决策 2）：折成**模型可见**的 user 侧消息——「回退不是删除」
       // 全靠这一步（新分支据此知道被放弃的那条路走过什么）。`[分支摘要]` 头与 `[前文摘要]` 对称；
       // `source: 'context'` 与真实用户消息区分（既有约定，同 context/injected）。
-      state.messages.push({ role: 'user', content: `${BRANCH_SUMMARY_PREFIX} ${event.summary}`, source: 'context' })
+      state.messages.push({ role: 'user', content: `${BRANCH_SUMMARY_PREFIX} ${event.summary}`, source: 'context', seq: event.seq })
       return state
     case 'command/run':
     case 'command/done':
